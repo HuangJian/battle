@@ -18,9 +18,9 @@ run ──→ _setup ──→ _setup_common
 
 本仓通例是「调用者依赖被调用者」（把被调用的一簇挂到调用者那一侧）。本簇**破例**，因为
 `_evalboard_idle` 有入边——两个 mixin 以 `self.` 调它：`trainer/loop_remote_job.py`（1 处；
-S4 第二十二刀前在 `trainer/loop_remote.py`，调用者是 `_remote_ppo_publish`）与
+P0-1 第十二刀前在 `trainer/loop_remote_drive.py`，调用者是 `_remote_ppo_publish`）与
 `trainer/loop_round_steps.py`（2 处）。新混入要同时是这两个 caller 的祖先才接得住；而
-`set(RoundSteps.__mro__) ∩ set(TrainingRemote.__mro__) == {object}` —— **交集为空**，任何
+`set(RoundSteps.__mro__) ∩ set(TrainingSteps.__mro__) == {object}` —— **交集为空**，任何
 sibling 宿主都不存在。唯一出路 = 组合根 `TrainingLoop`（`__bases__` 三件套 → 末位追加第四件）。
 本文件把这条判据写成**机器可检**的形式（见 `test_host_verdict_is_the_composition_root`）。
 
@@ -52,7 +52,7 @@ from pathlib import Path
 NN_ROOT = Path(__file__).resolve().parents[2]
 LIFE_PY = NN_ROOT / "trainer/loop_lifecycle.py"
 CORE_PY = NN_ROOT / "trainer/loop_core.py"
-REMOTE_PY = NN_ROOT / "trainer/loop_remote.py"
+REMOTE_DRIVE_PY = NN_ROOT / "trainer/loop_remote_drive.py"
 ROUND_STEPS_PY = NN_ROOT / "trainer/loop_round_steps.py"
 
 #: 这一簇的成员（闭集）：9 个方法 —— 新方法要么住在新家，要么改这张表。
@@ -143,7 +143,7 @@ FORBIDDEN_IMPORTS = frozenset(
     {
         "trainer.loop_core",
         "trainer.loop_eval",
-        "trainer.loop_remote",
+        "trainer.loop_remote_drive",
         "trainer.loop_round_steps",
         "trainer.loop_volume",
     }
@@ -257,7 +257,6 @@ def test_composition_appends_the_new_mixin() -> None:
     from trainer.loop_core import TrainingLoop
     from trainer.loop_guards import TrainingGuards
     from trainer.loop_lifecycle import TrainingLifecycle
-    from trainer.loop_remote import TrainingRemote
     from trainer.loop_round_steps import RoundSteps
     from trainer.loop_steps import TrainingSteps
 
@@ -270,8 +269,8 @@ def test_composition_appends_the_new_mixin() -> None:
     # 旧三刀钉的「追加不插队」纪律仍逐字成立（元组已随各刀末位追加演进：S17 追加 `TrainingEval`、
     # S21 追加的 `TrainingExport` 已改成协作对象（不再是基类）；前两项逐字不变。
 
-    assert TrainingSteps.__bases__ == (TrainingRemote,)
-    assert TrainingSteps.__mro__[1] is TrainingRemote
+    assert TrainingSteps.__bases__ == (object,)
+    assert TrainingSteps.__mro__[1] is object
     # P0-1 第五刀：采集簇是协作对象 ⇒ `RoundSteps` 已无基类。
     assert RoundSteps.__bases__ == (object,)
     # 本簇只要**在场**（入边要它同时被 RoundSteps 与 TrainingRemote 看到）；顺序无契约。
@@ -283,8 +282,8 @@ def test_host_verdict_is_the_composition_root() -> None:
     """★ 宿主判据的机器形式：入边存在 ⇒ 定义只能挂组合根，sibling 宿主不存在。"""
     from trainer.loop_core import TrainingLoop
     from trainer.loop_lifecycle import TrainingLifecycle
-    from trainer.loop_remote import TrainingRemote
     from trainer.loop_round_steps import RoundSteps
+    from trainer.loop_steps import TrainingSteps
 
     # ① 入边真的存在（两个 caller 以 self. 调它）——Job 出列后由宿主命令在 core 调用。
     for rel, want in INBOUND_CALLS.items():
@@ -293,13 +292,13 @@ def test_host_verdict_is_the_composition_root() -> None:
         assert "def _evalboard_idle" not in src, f"{rel} 就地定义了它"
     # ② 两个 caller 的祖先集交集为空 ⇒ 任何 sibling 都接不住这条入边。
     anc_rs = set(RoundSteps.__mro__)
-    anc_tr = set(TrainingRemote.__mro__)
-    assert anc_rs & anc_tr == {object}
+    anc_ts = set(TrainingSteps.__mro__)
+    assert anc_rs & anc_ts == {object}
     assert not hasattr(RoundSteps, "_evalboard_idle")
-    assert not hasattr(TrainingRemote, "_evalboard_idle")
+    assert not hasattr(TrainingSteps, "_evalboard_idle")
     # ③ 定义在组合根上 ⇒ 同一条入边在真组合上照旧解析。
     assert TrainingLifecycle in TrainingLoop.__mro__
-    assert TrainingLifecycle not in anc_rs and TrainingLifecycle not in anc_tr
+    assert TrainingLifecycle not in anc_rs and TrainingLifecycle not in anc_ts
     probe = TrainingLoop.__new__(TrainingLoop)
     assert probe._evalboard_idle.__func__ is TrainingLifecycle._evalboard_idle
 

@@ -60,10 +60,10 @@ from common.protocol import (
 from remote.publish_spec import LandSpec
 from tests.helpers.iter_exec import stub_exec
 from trainer.loop_remote_fail import RemoteFailPolicy
-from trainer.loop_steps import TrainingSteps
 from worker.iter_job import build_iter_spec
 from worker.iter_rollout import run_iter_rollout, scan_shard_dirs, verify_shards
 from worker.iter_run import IterRunSpec
+from worker.loop_round import RemotePpoJob
 
 # ------------------------------------------------------------------ fixtures
 
@@ -2086,8 +2086,8 @@ def test_ensure_ts_code_requires_sha(tmp_path: Path) -> None:
 # ------------------------------------------------------------------ 上云轮失败语义
 
 
-class _IterStub(TrainingSteps):
-    """承载 `_remote_iter` 的最小宿主（真远端要 hub/隧道/打包，这里只需失败分类）。"""
+class _IterStub:
+    """承载真实 `RemoteDrive` 的最小宿主（真远端要 hub/隧道/打包，这里只需失败分类）。"""
 
     def __init__(self, tmp_path: Path, exc: BaseException) -> None:
         w = tmp_path / "w.json"
@@ -2102,7 +2102,10 @@ class _IterStub(TrainingSteps):
             course="",
         )
         self.bun = "bun"
-        self._traj_dir = tmp_path
+        from trainer.loop_remote_drive import RemoteDrive
+
+        self._traj_root = tmp_path
+        self.remote_drive = RemoteDrive(self)
         self._jsonl_path = tmp_path / "training_log.jsonl"
         self._jsonl_path.write_text("", encoding="utf-8")
         self._leg_abort = False
@@ -2115,6 +2118,10 @@ class _IterStub(TrainingSteps):
         self.exc = exc
 
     @property
+    def traj_root(self) -> Path:
+        return Path(self._traj_root)
+
+    @property
     def jsonl_path(self) -> Path:
         return Path(self._jsonl_path)
 
@@ -2124,6 +2131,24 @@ class _IterStub(TrainingSteps):
 
     def abort_leg(self) -> None:
         self._leg_abort = True
+
+    def _remote_ppo_publish(self, *args: Any, **kwargs: Any) -> RemotePpoJob:
+        raise AssertionError("整轮上云不走三相发布")
+
+    def _remote_ppo_probe(self, sess: RemotePpoJob) -> dict | None:
+        raise AssertionError("整轮上云不走相位探活")
+
+    def _remote_ppo_fetch(self, sess: RemotePpoJob) -> dict:
+        raise AssertionError("整轮上云不走相位取回")
+
+    def _remote_ppo_land(self, sess: RemotePpoJob, result: dict) -> dict:
+        raise AssertionError("整轮上云不走相位落位")
+
+    def _handle_remote_failure(self, it: int, e: BaseException) -> bool:
+        return self.remote_fail.handle_remote_failure(it, e)
+
+    def _bump_remote_fail(self, it: int, what: str) -> bool:
+        return self.remote_fail.bump_remote_fail(it, what)
 
     def _abort_node_failure(self, it: int, e: BaseException, *, where: str) -> None:
         self.remote_fail.abort_node_failure(it, e, where=where)
@@ -2135,6 +2160,11 @@ class _IterStub(TrainingSteps):
     @property
     def report(self) -> dict:
         return self._report
+
+    def land_remote_iter(self, report: dict, node_rollout_sec: float) -> None:
+        self._report = report
+        self._node_rollout_sec = node_rollout_sec
+        self.land_iter_ledger({"_rollout_sec": node_rollout_sec})
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:
         self.ledger_fields.update(fields)
@@ -2165,7 +2195,7 @@ def _stub_iter_spec(monkeypatch) -> None:
 
 
 class _SuccessfulIterStub(_IterStub):
-    def _remote_ppo(self, *args: object, **kwargs: object) -> dict:
+    def _remote_ppo(self, *args: Any, **kwargs: Any) -> dict:
         self.calls += 1
         return {
             "report": {
@@ -2177,12 +2207,27 @@ class _SuccessfulIterStub(_IterStub):
         }
 
 
+def test_composition_root_owns_remote_iter_shared_landing(monkeypatch) -> None:
+    from trainer.loop_core import TrainingLoop
+
+    loop = TrainingLoop.__new__(TrainingLoop)
+    fields: dict[str, object] = {}
+    monkeypatch.setattr(loop, "land_iter_ledger", fields.update)
+    report = {"games": 3, "elapsedSec": 12.5}
+
+    loop.land_remote_iter(report, 12.5)
+
+    assert loop.report is report
+    assert loop.node_rollout_sec == 12.5
+    assert fields == {"_rollout_sec": 12.5}
+
+
 def test_remote_iter_success_lands_node_clock_through_shared_entry(
     tmp_path: Path, monkeypatch
 ) -> None:
     _stub_iter_spec(monkeypatch)
     st = _SuccessfulIterStub(tmp_path, RuntimeError("unused"))
-    rc = st._remote_iter(4, [(0, 0)])
+    rc = st.remote_drive.remote_iter(4, [(0, 0)])
     assert rc is None
     assert st.node_rollout_sec == 12.5
     assert st.ledger_fields == {"_rollout_sec": 12.5}
@@ -2202,7 +2247,7 @@ def test_remote_iter_fatal_http_aborts_without_retry(tmp_path: Path, monkeypatch
     _stub_iter_spec(monkeypatch)
     st = _IterStub(tmp_path, HubClientError('wait_job: HTTP 403: {"error": "ip blocked"}'))
     with pytest.raises(HubClientError):
-        st._remote_iter(4, [(0, 0)])
+        st.remote_drive.remote_iter(4, [(0, 0)])
     ev = st.events()
     assert [e["event"] for e in ev] == ["gate_verdict"]
     assert ev[0]["verdict"] == "ABORT" and ev[0]["iter"] == 4
@@ -2218,7 +2263,7 @@ def test_remote_iter_transient_failure_stays_retryable(tmp_path: Path, monkeypat
     _stub_iter_spec(monkeypatch)
     st = _IterStub(tmp_path, HubClientError("wait_job: HTTP 502: bad gateway"))
     with pytest.raises(HubClientError):
-        st._remote_iter(4, [(0, 0)])
+        st.remote_drive.remote_iter(4, [(0, 0)])
     assert st.events() == []
     assert st.remote_fail.state().leg_aborted is False
     assert st.calls == 1
@@ -2242,12 +2287,12 @@ def test_remote_iter_workers_zero_means_node_decides(tmp_path: Path, monkeypatch
     st = _IterStub(tmp_path, HubClientError("boom"))
     st.args.workers = 8  # 训练机配额（旧行为会把它发下去）
     with pytest.raises(HubClientError):
-        st._remote_iter(4, [(0, 0)])
+        st.remote_drive.remote_iter(4, [(0, 0)])
     assert seen["workers"] == 0, "0 = 节点自定；不得回退 args.workers"
     seen.clear()
     st.args.remote_iter_workers = 3
     with pytest.raises(HubClientError):
-        st._remote_iter(4, [(0, 0)])
+        st.remote_drive.remote_iter(4, [(0, 0)])
     assert seen["workers"] == 3, "正整数 = 操作员加压阀"
 
 

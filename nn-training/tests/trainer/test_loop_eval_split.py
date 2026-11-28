@@ -156,12 +156,11 @@ def test_composition_keeps_eval_out_of_the_mro() -> None:
     from trainer.loop_core import TrainingLoop
     from trainer.loop_guards import TrainingGuards
     from trainer.loop_lifecycle import TrainingLifecycle
-    from trainer.loop_remote import TrainingRemote
     from trainer.loop_round_steps import RoundSteps
     from trainer.loop_steps import TrainingSteps
 
-    assert TrainingSteps.__bases__ == (TrainingRemote,)
-    assert TrainingSteps.__mro__[1] is TrainingRemote
+    assert TrainingSteps.__bases__ == (object,)
+    assert TrainingSteps.__mro__[1] is object
     assert TrainingLoop.__bases__ == (
         RoundSteps,
         TrainingSteps,

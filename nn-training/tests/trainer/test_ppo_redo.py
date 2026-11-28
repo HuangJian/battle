@@ -1,6 +1,6 @@
 """M3（plan/ppo-job-lifecycle-ownership §4）：「重发本轮 PPO」意图的**消费语义**（细粒度路径）。
 
-被测 = `TrainingRemoteDrive._maybe_consume_redo` 接在 `_remote_ppo_step` 那一拍上的行为，
+被测 = `RemoteDrive.maybe_consume_redo` 接在 `_remote_ppo_step` 那一拍上的行为，
 意图文件 = 控制台写的 `tmp/<课>/redo-ppo.json`（形状 `{version,it,at}`，契约住
 `worker/loop_control.py`，控制台半边由 `dashboard/tests/redo-ppo.test.ts` 钉）。
 
@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
 
 import trainer.loop_remote_drive as drive_mod
 from trainer.loop_core import TrainingLoop
+from trainer.loop_remote_drive import RemoteDrive
 from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_control import read_redo_applied
 from worker.loop_round import RemotePpoJob, RoundContext
@@ -65,7 +66,8 @@ class _Rig:
         self.step._leg_abort = False
         self.step.remote_fail = RemoteFailPolicy(self.step)
         self.step._traj_root = traj_root  # 课程级目录：意图文件就住这里（不是 it<N>/）
-        self.step._redo_err_note = ""  # TrainingLoop.__init__ 的槽位（声明式；rig 自己填）
+        self.step._jsonl_path = traj_root / "training_log.jsonl"
+        self.step.remote_drive = RemoteDrive(self.step)
         self.calls: list[str] = []
         self.cancelled: list[str] = []
         self.published: list[RemotePpoJob] = []
@@ -93,9 +95,9 @@ class _Rig:
         _stub(self.step, "_remote_ppo_probe", probe)
         _stub(self.step, "_remote_ppo_fetch", lambda _s: {"agg": {}})
         _stub(self.step, "_remote_ppo_land", lambda _s, r: r)
-        _stub(self.step, "_cancel_remote_job", cancel)
-        _stub(self.step, "_remote_wait_report", lambda sess, now: None)
-        _stub(self.step, "_remote_ppo_lost", never_lost)
+        _stub(self.step.remote_drive, "cancel_remote_job", cancel)
+        _stub(self.step.remote_drive, "remote_wait_report", lambda sess, now: None)
+        _stub(self.step.remote_drive, "remote_ppo_lost", never_lost)
 
 
 def _write_intent(traj: Path, *, it: int, at: float) -> None:

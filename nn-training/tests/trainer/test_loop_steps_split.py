@@ -100,7 +100,7 @@ def test_ledger_slots_are_written_only_through_the_entry() -> None:
         (STEPS_PY, "TrainingSteps"),
         (STEPS_PY, "IterSupport"),
         (JOB_PY, "RemoteJob"),
-        (DRIVE_PY, "TrainingRemoteDrive"),
+        (DRIVE_PY, "RemoteDrive"),
         (ROUND_PY, "RoundSteps"),
         (TRIP_PY, "TrainingGuardsTrip"),
     ):

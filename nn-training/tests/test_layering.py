@@ -135,8 +135,9 @@ UPPER_PACKAGES = ("remote", "hub", "worker", "trainer")
 #: 函数内 import）⇒ 同样先红、再登记（第六次）。
 #: 同日（S4 第二十二刀）：`loop_remote` 的 862 行连通分量按判据同源切成四簇——`loop_remote_push`
 #: / `loop_remote_job` / `loop_remote_fail` / `loop_remote_drive`。四者**都**经 `trainer.loop_transport`
-#: （或直接 `remote.push_client`）传递可达 remote，故全部登记；`loop_remote` 退成组合根后仍经
-#: `trainer.loop_remote_drive` 可达 ⇒ 名字不动（第七次）。
+#: （或直接 `remote.push_client`）传递可达 remote，故全部登记。
+#: 2026-11-28（P0-1 第十二刀）：`loop_remote_drive` 也退成协作对象后，`loop_remote` 不再有
+#: 任何 import，回到纯组合点 ⇒ 从本集合删除。
 #: 2026-09-25（合并 `origin/goal-nn`）：本机 rollout 接长驻池 —— `trainer.queue_local` / `trainer.dispatch`
 #: 改直 `import worker.serve_pool`（DECISIONS `§2026-09-23-goalnn-layering-common-sink` 早已把
 #: `serve_pool` 列为 rl 允许的 remote 目标），于是它们成为**直接**编排成员；而 `batch_*` 执行面 /
@@ -215,7 +216,6 @@ TRAINER_ORCHESTRATION = frozenset(
         "loop_ledger",
         "loop_lifecycle",
         "loop_plan",
-        "loop_remote",
         "loop_remote_drive",
         "loop_remote_fail",
         "loop_remote_job",

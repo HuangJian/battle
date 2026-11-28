@@ -29,6 +29,29 @@
 
 ---
 
+## §402 P0-1 第十二刀：远端驱动链独立成 `RemoteDrive`（2026-11-28）
+
+`trainer/loop_remote_drive.py::TrainingRemoteDrive` 改成 `RemoteDrive` 协作对象，宿主接缝由
+`RemoteDriveHost` 声明。六个公开方法（轮内三相、等待报告、lost 看门狗、redo 消费、撤单、
+整轮上云）整簇迁移；`_redo_err_note` 只在对象 `__init__` 初始化，不再进组合根。
+
+标量与路径宿主依赖走活 property；Job 五相与失败策略经宿主壳调用，`remote_fail` 是装配完成的
+协作对象句柄。整轮上云的报告与节点墙钟经组合根 `land_remote_iter()` 唯一落位，该命令同时
+写 `IterLedger` 的 `_rollout_sec`，驱动不直接写共享槽。组合根保留 `_remote_ppo_step` /
+`_remote_iter` 两个旧名一行壳，既有轮次调用与 patch 路径不变。
+
+本刀同时退役已无 import、无方法、无状态的 `trainer/loop_remote.py::TrainingRemote`：它再留在
+`trainer/` 会违反「只放编排模块」的分层门禁。`TrainingSteps` 因此成为无基类组合点，组合根
+MRO **12 → 10**（驱动与空组合点各减一）。`loop_remote_drive` 的显式 `Any` **1 不变**；
+同名散落 170 → 176，六个新增族都是 Job 五相与 `abort_leg` 的宿主协议镜像，已逐族记入复用账本。
+私有断言基线只记录增长项：`test_loop_remote_split` 4 → 6；e2e 私有 patch 3 → 2，删掉传输
+测试的旧条目。结构守卫覆盖六成员、单槽、Protocol、单次装配、一行壳与退役模块不存在。
+
+门禁：完整 `nn-python-gate` ruff + mypy + pytest **7116 passed / 4 skipped**；根
+`bun run check` 绿。
+
+---
+
 ## §401 P0-1 第十一刀：in-loop 评估链独立成 `EvalSupport`（2026-11-28）
 
 `trainer/loop_eval.py::TrainingEval` 改成 `EvalSupport` 协作对象，宿主接缝由

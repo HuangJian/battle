@@ -8,11 +8,11 @@ S4 第二步把「远端 PPO 腿」13 个方法（862 行，**一条连通分量
 |---|---|---|---|
 | `PushTransport` | 把一份 job **送到节点**（提交 / 首发 / 取回） | `trainer/loop_remote_push.py` | `submit_node` · `submit_first` · `fetch` |
 | `RemoteJob` | **一份远端 PPO job 的四步** + 组合入口（协作对象） | `trainer/loop_remote_job.py` | `_remote_ppo` · `_remote_ppo_publish` · `_remote_ppo_probe` · `_remote_ppo_fetch` · `_remote_ppo_land` |
-| `TrainingRemoteDrive` | **谁驱动这条腿**（轮内 / 整轮；整段已退役） | `trainer/loop_remote_drive.py` | `_remote_ppo_step` · `_remote_iter` |
+| `RemoteDrive` | **谁驱动这条腿**（轮内 / 整轮；整段已退役） | `trainer/loop_remote_drive.py` | `remote_ppo_step` · `remote_iter` |
 
-Drive 依赖宿主组合根上的 Job 旧名壳。直推传输自 P0-1 第八刀起、Job 自第九刀起、
-失败策略自第七刀起都是协作对象，均不进 MRO。`TrainingRemote` 退成**零方法的组合根**（仍住
-`trainer/loop_remote.py` ⇒ `from trainer.loop_remote import TrainingRemote` 零迁移）。
+Drive 依赖宿主组合根上的 Job 旧名壳。直推传输、Job、失败策略与驱动自 P0-1 第八/九/七/十二刀起
+都是协作对象，均不进 MRO。第十二刀把空组合点 `TrainingRemote` 一并退役，`TrainingSteps`
+不再有基类。
 
 本文件钉住这条切分不腐烂的若干面：定义面唯一 · 对象恒等 · 组装逐字 · 组合根零方法 ·
 **借用声明闭集 = 派生集** · 入边 / 出边 / 槽位写手闭集 · 顶层与延迟 import 闭集 · 禁反向边 ·
@@ -37,33 +37,26 @@ NN_ROOT = Path(__file__).resolve().parents[2]
 RL = NN_ROOT / "trainer"
 
 #: 仍是 MRO 混入的成员 → (文件, 类)。协作对象的实现与壳由 core 守卫负责。
-HOMES: dict[str, tuple[str, str]] = {
-    "_remote_ppo_step": ("loop_remote_drive.py", "TrainingRemoteDrive"),
-    "_remote_iter": ("loop_remote_drive.py", "TrainingRemoteDrive"),
-    # ★ 2026-09-25（并入 `origin/goal-nn`）：`_remote_run_segment`（半离线整段）退役，
-    # 从本表摘除——退役的正面守卫在 `tests/trainer/test_offline_leg_retired.py`。
-}
+HOMES: dict[str, tuple[str, str]] = {}
 MEMBERS = tuple(HOMES)
 PUSH_SHELLS = frozenset({"_push_submit_node", "_push_submit_first", "_push_fetch"})
 JOB_SHELLS = frozenset(
     {"_remote_ppo", "_remote_ppo_publish", "_remote_ppo_probe", "_remote_ppo_fetch", "_remote_ppo_land"}
 )
 
-#: 一族五个文件 → 类名（组合根在第一位；后三个是协作对象，不是基类）。
+#: 一族四个文件 → 类名（全是协作对象，不是基类）。
 FAMILY: dict[str, str] = {
-    "loop_remote.py": "TrainingRemote",
     "loop_remote_push.py": "PushTransport",
     "loop_remote_job.py": "RemoteJob",
     "loop_remote_fail.py": "RemoteFailPolicy",
-    "loop_remote_drive.py": "TrainingRemoteDrive",
+    "loop_remote_drive.py": "RemoteDrive",
 }
 
 #: 组装逐字：文件 → (自己写的基类元组, 类名)。
 BASES: dict[str, tuple[tuple[str, ...], str]] = {
     "loop_remote_push.py": (("object",), "PushTransport"),
     "loop_remote_job.py": (("object",), "RemoteJob"),
-    "loop_remote_drive.py": (("object",), "TrainingRemoteDrive"),
-    "loop_remote.py": (("TrainingRemoteDrive",), "TrainingRemote"),
+    "loop_remote_drive.py": (("object",), "RemoteDrive"),
 }
 
 #: 入边闭集：成员 → {文件: 呼叫点数}（`self.<成员>(` 的**真实 Call**；新入边必须改这张表）。
@@ -71,30 +64,17 @@ INBOUND_CALLS: dict[str, dict[str, int]] = {
     # 2026-09-25：drive 侧少一个呼叫点（退役的 `_remote_run_segment` 是原来第二个）。
     # P0-1 第三刀（2026-11-28）：导出簇改成协作对象后，它的那条入边改走组合根的公开入口
     # `remote_ppo`（壳本身也解析 `_remote_ppo`）⇒ 呼叫点从 loop_export 挪到 loop_core。
-    "_remote_ppo": {"loop_core.py": 1, "loop_remote_drive.py": 1},
-    "_remote_ppo_fetch": {"loop_remote_drive.py": 1, "loop_remote_job.py": 1},
-    "_remote_ppo_land": {"loop_remote_drive.py": 1, "loop_remote_job.py": 1},
-    "_remote_ppo_probe": {"loop_remote_drive.py": 1},
-    "_remote_ppo_publish": {"loop_remote_drive.py": 1, "loop_remote_job.py": 1},
+    "_remote_ppo": {"loop_core.py": 1},
     "_remote_ppo_step": {"loop_round_steps.py": 1},
     "_remote_iter": {"loop_round_steps.py": 1},
 }
 
 #: 出边闭集：文件 → 它调用的**跨簇**兄弟方法（同簇互调不算；经继承或组合根壳解析）。
 OUTBOUND_HANDS: dict[str, frozenset[str]] = {
-    "loop_remote.py": frozenset(),
     "loop_remote_push.py": frozenset(),
     "loop_remote_job.py": frozenset(),
     "loop_remote_fail.py": frozenset(),
-    "loop_remote_drive.py": frozenset(
-        {
-            "_remote_ppo",
-            "_remote_ppo_fetch",
-            "_remote_ppo_land",
-            "_remote_ppo_probe",
-            "_remote_ppo_publish",
-        }
-    ),
+    "loop_remote_drive.py": frozenset(),
 }
 
 #: 外部助手（**不在**本族里）→ 哪个文件声明了它（必须声明，否则 mypy 报 attr-defined）。
@@ -114,7 +94,7 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_collect_child": frozenset(),
     "_demo_raw": frozenset({"loop_remote_job.py"}),
     "_kl_cum": frozenset(),
-    "_host": frozenset({"loop_remote_fail.py", "loop_remote_push.py", "loop_remote_job.py"}),
+    "_host": frozenset({"loop_remote_fail.py", "loop_remote_push.py", "loop_remote_job.py", "loop_remote_drive.py"}),
     "_ppo_cloud_sec": frozenset(),
     "_ppo_sec": frozenset(),
     # 零落盘（2026-10-28）：发布那一刻的 `name → manifest` 快照，验收相位的活目录对账要读它。
@@ -124,17 +104,16 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     # 停腿标记归宿主；失败计数只由协作对象持有。
     "_leg_abort": frozenset(),
     "_remote_fail": frozenset({"loop_remote_fail.py"}),
-    "_node_rollout_sec": frozenset({"loop_remote_drive.py"}),
-    "_report": frozenset({"loop_remote_drive.py"}),
+    "_node_rollout_sec": frozenset(),
+    "_report": frozenset(),
     "_rollout_sec": frozenset(),
     # ★M3（2026-10-13，plan/ppo-job-lifecycle-ownership §4）：redo 意图的「坏文件只喊一次」
-    # 去重（见 `_maybe_consume_redo`）——写手只有驱动这一处。
+    # 去重（见 `maybe_consume_redo`）——写手只有驱动这一处。
     "_redo_err_note": frozenset({"loop_remote_drive.py"}),
 }
 
 #: 顶层 import 面（非 stdlib）：逐文件闭集。
 TOP_IMPORTS: dict[str, frozenset[str]] = {
-    "loop_remote.py": frozenset({"trainer.loop_remote_drive"}),
     "loop_remote_push.py": frozenset(
         {"common.protocol", "remote.push_client", "common.log", "worker.loop_round", "trainer.loop_transport"}
     ),
@@ -157,6 +136,7 @@ TOP_IMPORTS: dict[str, frozenset[str]] = {
     "loop_remote_drive.py": frozenset(
         {
             "common.protocol",
+            "trainer.loop_remote_fail",
             "common.distribution",
             "worker.events",
             "common.log",
@@ -171,7 +151,6 @@ STDLIB_IMPORTS = frozenset(
 
 #: 延迟 import（方法体内）逐文件闭集——它们各自服务一段，不许在模块级长出。
 DELAYED_IMPORTS: dict[str, frozenset[str]] = {
-    "loop_remote.py": frozenset(),
     "loop_remote_push.py": frozenset({"common.protocol"}),
     "loop_remote_job.py": frozenset(
         {
@@ -227,18 +206,6 @@ FORBIDDEN_IMPORTS = frozenset(
         "trainer.loop_volume",
     }
 )
-
-#: 组合根**不得**持有的模块全局（陈旧 patch 会静默失效）。
-GONE_FROM_ROOT = (
-    "common.distribution",
-    "log",
-    "_push_submit",
-    "_push_wait_result",
-    "_run_wait_sec",
-    "write_gate_verdict",
-    "write_event",
-)
-
 
 # ─────────────────────────────── 解析助手 ───────────────────────────────
 
@@ -354,27 +321,19 @@ def test_members_live_in_exactly_their_new_home() -> None:
     assert crept_back == [], f"这些方法又回到 TrainingSteps 了：{crept_back}"
 
 
-def test_identity_through_the_composition_root() -> None:
-    """`TrainingRemote.X is 新家.X`——接线是**对象级**，不是同名副本。
+def test_drive_is_owned_by_the_composition_root() -> None:
+    """驱动实现不再占 MRO；两个旧入口由组合根一行壳提供。"""
+    from trainer.loop_core import TrainingLoop
+    from trainer.loop_remote_drive import RemoteDrive
 
-    点分名走 `source_scan.logic_dotted`：`f"rl.{fname[:-3]}"` 那种**模板串**是文本改写
-    看不见的形状，2026-09-30 刀 5（整包别名 `rl/` → `trainer/`）就是被它顶红一次
-    （`ModuleNotFoundError: No module named 'rl'`）。
-    """
-    import trainer.loop_remote as root
-
-    for member, (fname, cls_name) in HOMES.items():
-        dotted = source_scan.logic_dotted(str(NN_ROOT), fname)
-        home = getattr(__import__(dotted, fromlist=[cls_name]), cls_name)
-        got = getattr(root.TrainingRemote, member)
-        assert got is getattr(home, member), member
-        assert got.__module__ == dotted, member
+    assert RemoteDrive not in TrainingLoop.__mro__
+    assert TrainingLoop._remote_ppo_step.__module__ == "trainer.loop_core"
+    assert TrainingLoop._remote_iter.__module__ == "trainer.loop_core"
 
 
 def test_composition_is_exact() -> None:
     """组装逐字：传输链 + `TrainingSteps` / `TrainingLoop` 的元组一行不改。"""
     import trainer.loop_core as core
-    import trainer.loop_remote as root
     import trainer.loop_remote_drive as drive
     import trainer.loop_remote_job as job
     import trainer.loop_remote_push as push
@@ -384,15 +343,11 @@ def test_composition_is_exact() -> None:
         "loop_remote_push.py": push,
         "loop_remote_job.py": job,
         "loop_remote_drive.py": drive,
-        "loop_remote.py": root,
     }
     for fname, (want, cls_name) in BASES.items():
         cls = getattr(mods[fname], cls_name)
         assert tuple(c.__name__ for c in cls.__bases__) == want, fname
-    # 组合根仍在原文件、仍是被 `TrainingSteps` 继承的第一个基类。
-    assert root.TrainingRemote.__module__ == "trainer.loop_remote"
-    assert steps.TrainingSteps.__bases__ == (root.TrainingRemote,)
-    assert steps.TrainingSteps.__mro__[1] is root.TrainingRemote
+    assert steps.TrainingSteps.__bases__ == (object,)
     assert core.TrainingLoop.__bases__ == (
         core.RoundSteps,
         steps.TrainingSteps,
@@ -400,45 +355,23 @@ def test_composition_is_exact() -> None:
         core.TrainingLifecycle,
     )
     # 真混入不是组合类的直接基类（挂在 TrainingSteps 一侧的链）。
-    assert drive.TrainingRemoteDrive not in core.TrainingLoop.__bases__
-    assert drive.TrainingRemoteDrive in core.TrainingLoop.__mro__
+    assert drive.RemoteDrive not in core.TrainingLoop.__bases__
+    assert drive.RemoteDrive not in core.TrainingLoop.__mro__
     assert push.PushTransport not in core.TrainingLoop.__mro__
     assert job.RemoteJob not in core.TrainingLoop.__mro__
 
 
-def test_composition_root_has_zero_methods() -> None:
-    """组合根**正面**断言零方法——比「13 个搬走的成员不在」更硬：它挡的是
-    「顺手在入口补个小函数」，而层号看不出「只长了一个小函数」。"""
-    fns = [m.name for m in _cls(RL / "loop_remote.py", "TrainingRemote").body if isinstance(m, ast.FunctionDef)]
-    assert fns == [], fns
-    assert _declared(RL / "loop_remote.py", "TrainingRemote") == set()
-    import trainer.loop_remote as root
+def test_retired_composition_root_leaves_no_module() -> None:
+    """空组合点已退役，不得在 trainer/ 留下不达远端的纯逻辑模块。"""
+    import importlib.util
 
-    for name in GONE_FROM_ROOT:
-        assert not hasattr(root, name), f"组合根不该持有 {name}"
+    assert importlib.util.find_spec("trainer.loop_remote") is None
+    assert not (RL / "loop_remote.py").exists()
 
-
-def test_borrowed_declarations_are_exactly_the_touched_set() -> None:
-    """借用声明闭集 == 派生集（跨 MRO 的并集）：多一个（死声明）/ 少一个（mypy 报 attr-defined）都红。"""
-    all_declared: set[str] = set()
-    for fname, cls_name in FAMILY.items():
-        if fname in ("loop_remote_fail.py", "loop_remote_push.py", "loop_remote_job.py"):
-            continue
-        all_declared |= _declared(RL / fname, cls_name)
-
-    touched: set[str] = set()
-    own_methods: set[str] = set()
-    top_names: set[str] = set()
-    for fname, cls_name in FAMILY.items():
-        if fname in ("loop_remote.py", "loop_remote_drive.py"):
-            ms = _methods(RL / fname, cls_name)
-            own_methods |= set(ms)
-            for m in ms.values():
-                touched |= _self_attrs(m)
-            top_names |= _top_level_names(RL / fname)
-    derived = {n for n in touched - own_methods - top_names if not n.startswith("__")}
-    assert derived, "派生集为空说明解析坏了"
-    assert all_declared == derived, sorted(all_declared ^ derived)
+def test_drive_keeps_no_borrowed_class_state() -> None:
+    """驱动只经 Protocol 借宿主；重发去重状态由协作对象 __init__ 持有。"""
+    assert _declared(RL / "loop_remote_drive.py", "RemoteDrive") == set()
+    assert "RemoteDriveHost" in _top_level_names(RL / "loop_remote_drive.py")
 
 
 def test_helper_hands_are_declared_where_they_are_used() -> None:
@@ -554,7 +487,6 @@ class _FailHost:
 
 def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: pytest.MonkeyPatch) -> None:
     """节点失败判决与日志都按 `trainer.loop_remote_fail` 的全局解析。"""
-    import trainer.loop_remote as root_mod
     import trainer.loop_remote_fail as fail_mod
     from trainer.loop_remote_fail import RemoteFailPolicy
 
@@ -563,10 +495,6 @@ def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: py
     logs: list[str] = []
     monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: verdicts.append((a, k)))
     monkeypatch.setattr(fail_mod, "log", lambda m: logs.append(str(m)))
-    root_seen: list = []
-    monkeypatch.setattr(root_mod, "write_gate_verdict", lambda *a, **k: root_seen.append(a), raising=False)
-    monkeypatch.setattr(root_mod, "log", lambda m: root_seen.append(m), raising=False)
-
     host.policy.abort_node_failure(7, ValueError("node lacks bun"), where="远端 PPO")
 
     assert host.policy.state().leg_aborted is True
@@ -574,7 +502,6 @@ def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: py
     (spec,), _kwargs = verdicts[0]
     assert spec.it == 7 and spec.verdict == "ABORT" and spec.decider == "loop"
     assert logs and "GATE ABORT" in logs[0]
-    assert root_seen == [], f"补丁打在旧家却仍有输出：{root_seen}"
 
 
 def test_fail_policy_stops_the_leg(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -626,4 +553,4 @@ def test_cross_cluster_handoff_resolves_to_one_object(monkeypatch: pytest.Monkey
     assert RemoteJob not in TrainingLoop.__mro__
     for name in ("_remote_ppo_step", "_remote_iter"):
         owners = [k.__name__ for k in TrainingLoop.__mro__ if name in vars(k)]
-        assert owners == ["TrainingRemoteDrive"], (name, owners)
+        assert owners == ["TrainingLoop"], (name, owners)

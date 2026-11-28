@@ -298,7 +298,9 @@ def _fake_dist(monkeypatch: pytest.MonkeyPatch) -> None:
     # 让位期间的「在等什么」打点同样会直问 hub 的状态端（`_wait_state_note` → `_request`）：
     # 它只是**观测**（生产里也是 best-effort，失败不影响等待语义），本文件逐条钉的是调度形状。
     # 打点自带的节流/文案由 `tests/trainer/test_ppo_watchdog.py` 与 wait-starvation 那批钉住。
-    monkeypatch.setattr(TrainingLoop, "_remote_wait_report", lambda _self, sess, now: None)
+    from trainer.loop_remote_drive import RemoteDrive
+
+    monkeypatch.setattr(RemoteDrive, "remote_wait_report", lambda _self, sess, now: None)
 
 
 def _ledger_iters(course_dir: Path) -> list[int]:

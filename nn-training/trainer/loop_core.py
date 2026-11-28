@@ -44,6 +44,7 @@ from trainer.loop_guards import TrainingGuards
 from trainer.loop_iter_dir import IterWorkspace
 from trainer.loop_ledger import IterLedger, IterLedgerView
 from trainer.loop_lifecycle import TrainingLifecycle
+from trainer.loop_remote_drive import RemoteDrive
 from trainer.loop_remote_fail import RemoteFailPolicy, RemoteFailState
 from trainer.loop_remote_job import RemoteJob
 from trainer.loop_remote_push import PushTransport
@@ -65,6 +66,7 @@ from worker.loop_round import (
     RoundContext,
     RoundOutcome,
     RoundYieldError,
+    StepResult,
 )
 
 if TYPE_CHECKING:
@@ -161,6 +163,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     iter_support: IterSupport
     #: in-loop 评估链协作对象（共享线程/闸门仍归宿主）。
     eval_support: EvalSupport
+    #: 远端驱动协作对象（P0-1 第十二刀；拥有重发意图去重状态）。
+    remote_drive: RemoteDrive
     #: 远端失败策略协作对象（P0-1 第七刀；只拥有连续失败计数）。
     remote_fail: RemoteFailPolicy
     #: 远端 PPO job 生命周期协作对象（P0-1 第九刀；拥有发布快照与落位读数）。
@@ -183,6 +187,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.ledger = IterLedger(self)
         self.iter_support = IterSupport(self)
         self.eval_support = EvalSupport(self)
+        self.remote_drive = RemoteDrive(self)
         self.remote_fail = RemoteFailPolicy(self)
         self.remote_job = RemoteJob(self)
         self.push = PushTransport(self)
@@ -230,8 +235,6 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         #: 生命周期 = 一轮（`begin(it)` 换轮即清空）；rollout 期填、打包期取。
         #: 放组合根是因为两个派发入口（首波/补波）与远端发布分属三个混入。
         self._payload_parts = ShardSegments()
-        #: M3（plan/ppo-job-lifecycle-ownership §4）：重发意图的「坏文件只喊一次」去重。
-        self._redo_err_note = ""
         # M2（plan/ppo-job-lifecycle-ownership §3）：腿启动 = 上一代 runId 的活整体作废
         # （写账本 + 兑现到磁盘）。**只在这里**发生（不是发布时）——publish 前的
         # `cancel_stale_jobs` 仍是兜底。任何失败都只降级，绝不阻断开课。
@@ -614,6 +617,18 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     def _remote_ppo_land(self, sess: RemotePpoJob, result: dict) -> dict:
         return self.remote_job._remote_ppo_land(sess, result)
+
+    def land_remote_iter(self, report: dict, node_rollout_sec: float) -> None:
+        """整轮上云的采集报告与节点墙钟落位（报告、轮级墙钟与账本的唯一写面）。"""
+        self._report = report
+        self._node_rollout_sec = node_rollout_sec
+        self.land_iter_ledger({"_rollout_sec": node_rollout_sec})
+
+    def _remote_ppo_step(self, ctx: RoundContext) -> StepResult | None:
+        return self.remote_drive.remote_ppo_step(ctx)
+
+    def _remote_iter(self, it: int, pairs: list[tuple[int, int]]) -> str | None:
+        return self.remote_drive.remote_iter(it, pairs)
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:
         self.ledger.land(fields)

@@ -288,6 +288,25 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_per_stage_quota": "per_stage_quota",
         },
     ),
+    # P0-1 第十二刀：远端驱动与重发意图去重状态。
+    "trainer/loop_remote_drive.py": (
+        "RemoteDrive",
+        "remote_drive",
+        "RemoteDriveHost",
+        (
+            "remote_ppo_step",
+            "remote_wait_report",
+            "remote_ppo_lost",
+            "maybe_consume_redo",
+            "cancel_remote_job",
+            "remote_iter",
+        ),
+        {"_redo_err_note"},
+        {
+            "_remote_ppo_step": "remote_ppo_step",
+            "_remote_iter": "remote_iter",
+        },
+    ),
     # P0-1 第十一刀：in-loop 评估链（共享线程/闸门仍归宿主）。
     "trainer/loop_eval.py": (
         "EvalSupport",
@@ -416,6 +435,9 @@ STAYS = (
     "eval_thread",
     "set_eval_thread",
     "node_rollout_sec",
+    "land_remote_iter",
+    "_remote_ppo_step",
+    "_remote_iter",
     "eval_join_sec",
     "collect_fallback",
     "wire",
@@ -491,8 +513,6 @@ MRO_NAMES = [
     "TrainingLoop",
     "RoundSteps",
     "TrainingSteps",
-    "TrainingRemote",
-    "TrainingRemoteDrive",
     "TrainingGuards",
     # S4 第二十三刀把 `TrainingGuards` 的 13 个成员按判据同源切成四簇；组合根仍在原位，
     # 四簇作为它的基类紧随其后（互不调用、零重名 ⇒ 元组顺序惰性，但 MRO 名单是**全量**）。
@@ -543,7 +563,6 @@ FORBIDDEN_IMPORTS = frozenset(
         "trainer.loop_core",
         "trainer.loop_eval",
         "trainer.loop_lifecycle",
-        "trainer.loop_remote",
         "trainer.loop_round_steps",
         "trainer.loop_steps",
         "trainer.loop_volume",
@@ -851,6 +870,7 @@ def test_composition_is_exact() -> None:
     from trainer.loop_export import BundleExporter
     from trainer.loop_iter_dir import IterWorkspace
     from trainer.loop_ledger import IterLedger
+    from trainer.loop_remote_drive import RemoteDrive
     from trainer.loop_remote_fail import RemoteFailPolicy
     from trainer.loop_remote_job import RemoteJob
     from trainer.loop_remote_push import PushTransport
@@ -864,6 +884,7 @@ def test_composition_is_exact() -> None:
         EvalSupport,
         VolumePlanner,
         IterLedger,
+        RemoteDrive,
         RemoteFailPolicy,
         RemoteJob,
         PushTransport,

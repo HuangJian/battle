@@ -257,7 +257,10 @@ BASELINE_CLONE = 18
 #: 声明 `eval_thread` / `eval_gate` 两个共享句柄，与组合根 getter、`IterLedger` /
 #: `worker/eval_gate.py` 的同名读数凑成 ≥3。它们是同一个线程/闸门的只读协议镜像，
 #: 写面仍只有组合根的 `land_eval_handles()`；不是复制实现。
-BASELINE_SAME_NAME_GE3 = 170
+#: **2026-11-28 再抬同名 6 格（170 → 176）的账**：P0-1 第十二刀的 `RemoteDriveHost`
+#: 声明五个 Job 相位名与 `abort_leg`，与组合根旧名壳、`RemoteJob` / `RemoteFailPolicy`
+#: 凑成 ≥3。它们是同一组宿主接缝的协议镜像，实现没有复制。
+BASELINE_SAME_NAME_GE3 = 176
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

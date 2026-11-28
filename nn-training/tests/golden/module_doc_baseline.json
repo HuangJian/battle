@@ -6,7 +6,7 @@
   "remote/code_snapshot.py": 64,
   "remote/offline_boot.py": 53,
   "remote/opt_delta.py": 60,
-  "trainer/__init__.py": 90,
+  "trainer/__init__.py": 89,
   "trainer/loop_lifecycle.py": 53,
   "worker/stream_collect.py": 55
 }

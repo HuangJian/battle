@@ -1,4 +1,4 @@
-"""R2c-3：远端 PPO 三相驱动（`TrainingSteps._remote_ppo_step`）的让位语义。
+"""R2c-3：远端 PPO 三相驱动（`RemoteDrive.remote_ppo_step`）的让位语义。
 
 拆相的全部价值都在这几条性质上，逐条钉住：
 
@@ -9,7 +9,7 @@
 4. **失败走同一份判决**（`_handle_remote_failure`）：恒返回 True ⇒ 上抛本轮失败，
    没有「降级到本机」这一档。
 
-`_remote_ppo_step` 是 `TrainingRemoteDrive` 的普通方法（不碰 torch / 网络 / 盘），所以这里
+`remote_ppo_step` 是 `RemoteDrive` 的协作对象方法（不碰 torch / 网络 / 盘），所以这里
 裸建组合根并把四个相位方法换成假件——被测的正是「三相怎么串」这件事本身。
 """
 
@@ -27,6 +27,7 @@ import pytest
 
 from common.protocol import JobFailedError
 from trainer.loop_core import TrainingLoop
+from trainer.loop_remote_drive import RemoteDrive
 from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_round import RemotePpoJob, RoundContext
 
@@ -35,7 +36,7 @@ def _stub(obj: object, name: str, fn: object) -> None:
     setattr(obj, name, fn)
 
 
-#: 本腿的声明依赖 `_jsonl_path`（`TrainingRemoteDrive` 里就有它）：`_remote_ppo_lost` 的
+#: 本腿的声明依赖 `_jsonl_path`（`RemoteDriveHost` 里就有它）：`_remote_ppo_lost` 的
 #: 「本地账本净态」那一支读它（2026-10-17，plan/export-must-not-cancel-live-job §4）。
 #: 这些用例只关心三相串法 ⇒ 给一个**必须不存在**的路径（语义 = 「账本里没有这份活」）。
 _NO_LEDGER = Path(__file__).with_name("_phases-no-ledger.jsonl")
@@ -54,7 +55,7 @@ def _sess(it: int = 1) -> RemotePpoJob:
 
 
 class _Rig:
-    """搭一台「只记调用」的三相假件，把相位方法替换进真 mixin 实例。"""
+    """搭一台「只记调用」的三相假件，把相位方法替换进真协作对象。"""
 
     def __init__(self, *, probe_result: dict | None, policy_raises: bool = True) -> None:
         assert not _NO_LEDGER.exists(), f"哨兵文件必须不存在：{_NO_LEDGER}"
@@ -63,6 +64,8 @@ class _Rig:
         self.step._leg_abort = False
         self.step.remote_fail = RemoteFailPolicy(self.step)
         self.step._jsonl_path = _NO_LEDGER
+        self.step._traj_root = _NO_LEDGER.parent
+        self.step.remote_drive = RemoteDrive(self.step)
         self.calls: list[str] = []
         self.published: list[RemotePpoJob] = []
         self.landed: list[dict] = []
@@ -103,7 +106,7 @@ class _Rig:
         # 看门狗（M1）不是本文件的被测物：它真去问 hub（`hub_url="http://hub.invalid"`）
         # ⇒ 用例里串的是**本机代理/DNS 的超时**（实测 2×4.4s，随机器与代理配置漂）。
         # 判据（404 宽限 / 账本终局 / lost 后重发）在 `test_ppo_redo` 与看门狗用例里钉。
-        _stub(self.step, "_remote_ppo_lost", lambda sess, it: False)
+        _stub(self.step.remote_drive, "remote_ppo_lost", lambda sess, it: False)
 
 
 def test_not_ready_and_resumable_yields_without_fetch() -> None:
@@ -198,6 +201,7 @@ def test_real_policy_is_wired_into_the_phase_driver(
     st._jsonl_path = tmp_path / "training_log.jsonl"
     st._leg_abort = False
     st.remote_fail = RemoteFailPolicy(st)
+    st.remote_drive = RemoteDrive(st)
     st._bump_remote_fail(2, "seed one")
     st._bump_remote_fail(2, "seed two")
 

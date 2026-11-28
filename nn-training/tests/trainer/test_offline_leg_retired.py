@@ -651,8 +651,10 @@ def test_remote_iter_skips_the_round_instead_of_killing_the_course(
 
     lines: list[str] = []
     monkeypatch.setattr(drive, "log", lines.append)
+    from trainer.loop_remote_drive import RemoteDrive
+
     host: Any = SimpleNamespace(args=SimpleNamespace(target_transitions=24576))
-    assert drive.TrainingRemoteDrive._remote_iter(host, 1, []) == ROUND_SKIP
+    assert RemoteDrive(host).remote_iter(1, []) == ROUND_SKIP
     assert lines, "冲突必须响亮地喊一声（ERROR 行）——静默跳过等于把配置错藏起来"
 
 

@@ -1,6 +1,6 @@
 """M1（plan/ppo-job-lifecycle-ownership §2）：远端 PPO 的 **lost 看门狗** + 等待打点。
 
-被测 = `TrainingRemoteDrive._remote_ppo_step` 在「已发布、未就绪、可让位」那一支上的行为：
+被测 = `RemoteDrive.remote_ppo_step` 在「已发布、未就绪、可让位」那一支上的行为：
 
 1. hub 侧持续答「不认识这个 jid」（`/jobs/{id}/status` 404）超过宽限 ⇒ 撤单，
    下一拍**重发同一 jid**（幂等键不含 code/时间——「重发」就是同一份活的复活）；
@@ -29,7 +29,7 @@ import remote.hub_http as hub_http
 import trainer.loop_remote_drive as drive_mod
 from common.ports import PortPair
 from trainer.loop_core import TrainingLoop
-from trainer.loop_remote_drive import LOST_GRACE_SEC, LOST_PROBE_SEC
+from trainer.loop_remote_drive import LOST_GRACE_SEC, LOST_PROBE_SEC, RemoteDrive
 from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_round import RemotePpoJob, RoundContext
 
@@ -66,10 +66,12 @@ class _Rig:
         self.step.args = types.SimpleNamespace()
         self.step._leg_abort = False
         self.step.remote_fail = RemoteFailPolicy(self.step)
-        #: `_jsonl_path` 是这条腿的**声明依赖**（`TrainingRemoteDrive` 里就声明了它）；看门狗的
+        #: `_jsonl_path` 是这条腿的**声明依赖**（`RemoteDriveHost` 里就声明了它）；看门狗的
         #: 本地账本那一支（2026-10-17）读它。夹具必须给——不给就是夹具不完整（不许静默降级）。
         #: 传 `tmp_path / "training_log.jsonl"`（不创建）就等价于「账本里没有任何行」。
         self.step._jsonl_path = ledger
+        self.step._traj_root = ledger.parent
+        self.step.remote_drive = RemoteDrive(self.step)
         self.liveness = liveness
         self.calls: list[str] = []
         self.cancelled: list[str] = []
@@ -98,10 +100,10 @@ class _Rig:
         _stub(self.step, "_remote_ppo_probe", probe)
         _stub(self.step, "_remote_ppo_fetch", lambda _s: {"agg": {}})
         _stub(self.step, "_remote_ppo_land", lambda _s, r: r)
-        _stub(self.step, "_cancel_remote_job", cancel)
+        _stub(self.step.remote_drive, "cancel_remote_job", cancel)
         _stub(self.step, "_bump_remote_fail", bump)
         if stub_report:
-            _stub(self.step, "_remote_wait_report", lambda sess, now: None)
+            _stub(self.step.remote_drive, "remote_wait_report", lambda sess, now: None)
 
 
 def _patch_liveness(monkeypatch, rig: _Rig) -> None:
