@@ -1,7 +1,7 @@
 """EvalBoard 心跳失败必须看得见（`worker/eval_heartbeat.write_state` 的两个训练侧调用点）。
 
 为什么单列一个文件：这两处（`Dispatcher.evalboard_yield` 关窗 /
-`LoopLifecycle._evalboard_idle` 开窗）原先都是 `except Exception: pass`。静默的后果不是
+`LoopLifecycle.evalboard_idle` 开窗）原先都是 `except Exception: pass`。静默的后果不是
 「少写一个 JSON」，而是 console 的「训练忙碌中 / 已等 N 分钟」**永久停在旧值**——训练侧一切正常，
 屏幕上却像卡住，而这条链的读者正是靠那一个文件判断要不要干预。
 
@@ -92,8 +92,8 @@ def test_evalboard_idle_reports_heartbeat_failure_once(
         types.SimpleNamespace(maybe_dispatch_batch=lambda *a, **k: claimed.append(a[6])),
     )
 
-    probe._evalboard_idle(3, None)
-    probe._evalboard_idle(4, None)
+    probe.evalboard_idle(3, None)
+    probe.evalboard_idle(4, None)
 
     out = capsys.readouterr().out
     assert out.count("开窗心跳没写成") == 1, f"同一 key 只许喊一次，实际：{out!r}"

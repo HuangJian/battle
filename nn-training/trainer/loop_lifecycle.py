@@ -378,7 +378,7 @@ class LoopLifecycle:
 
     def run(self) -> None:
         args = self._host.args
-        self._setup()
+        self.setup()
         # ★ 2026-10-07：`--export-bundle` 的**启动期**拒导（理由与现场见 `export_refusal`）。
         # 位置在这里而不是轮内：课跑满之后轮体一次都不进，轮内那条拒导够不着。
         refusal = export_refusal(
@@ -413,7 +413,7 @@ class LoopLifecycle:
             if outcome.status == ROUND_HELD_EXIT:
                 # ★P1-2（plan §3.5）：单课程入口也把被接管的课当**等待**，不是收工——退避后再问
                 # 同一轮（`it -= 1` 语义同 `ROUND_WAIT`）。为什么不能 `return`：return 会落到
-                # 下面的收官（`_park_after_completion` → `finish_course`）——被接管的课由此变成
+                # 下面的收官（`park_after_completion` → `finish_course`）——被接管的课由此变成
                 # 「已收官 + run_complete」，而云机那边还在跑（R1-e）。
                 # ★M2：接管解除（云机交还 / 900s 无进度自动恢复）后，下一问即离开 `COLLECT_HELD`。
                 it -= 1
@@ -438,7 +438,7 @@ class LoopLifecycle:
                 time.sleep(WAIT_RETRY_SEC)
 
         # 收官 eval 的调用矩阵（plan/eval-final-round-and-dropped §4.1）：
-        #   · 停车路径（默认）：经 `_park_after_completion` → `finish_course`（drain 与
+        #   · 停车路径（默认）：经 `park_after_completion` → `finish_course`（drain 与
         #     run_complete 同一处，先派发后横幅）；
         #   · exit-on-done / 熔断（`_tripped`）：不写 run_complete 的终止路径，各自显式
         #     drain（进程即将退出，必须跑完才返回）；
@@ -454,7 +454,7 @@ class LoopLifecycle:
                 # drain → return；本路径不写 run_complete/PAUSE）。
                 self._host.drain_pending_eval(block=True)
             return
-        self._park_after_completion(it)
+        self.park_after_completion(it)
 
     def run_one_round(self, it: int) -> RoundOutcome:
         """跑一轮（R2c-2 从 `run()` 抽出；R2c-3 起由**步骤表**驱动，仍是同一套控制流）。
@@ -519,7 +519,7 @@ class LoopLifecycle:
         `run_complete`**——横幅只保证 drain 已派发，不保证已结算，plan/eval-final-round-
         and-dropped §4.1）；④ 账本落 `run_complete` 事件（console「已完成」横幅派生源）。
 
-        **为什么从 `_park_after_completion` 里拆出来**：停车（死循环等重启）的语义前提是
+        **为什么从 `park_after_completion` 里拆出来**：停车（死循环等重启）的语义前提是
         「这个进程就是这门课」。单进程多课程（`trainer/loop_serve.py`）下停车会**冻住所有课**，
         所以那条路径只做本方法、调度器把该课队列置 `done`；单课程前台入口 = 本方法 + 停车
         （进程即该课）。两条路径因此共用同一份收官副作用（不会一边落 `run_complete`、
@@ -570,7 +570,7 @@ class LoopLifecycle:
             "（课程运行中直接改则下一拍生效）"
         )
 
-    def _park_after_completion(self, it: int) -> None:
+    def park_after_completion(self, it: int) -> None:
         """正常收官（ALL DONE）→ 停车不断进程（2026-09-12 用户定案）。
 
         三件事（收敛采集 / 云机 PAUSE / `run_complete` 落账）在 `finish_course` 里；本方法
@@ -595,7 +595,7 @@ class LoopLifecycle:
                     dist_cfg = common.distribution.load_dist_config()
                 except Exception:
                     dist_cfg = None
-                self._evalboard_idle(it, dist_cfg)
+                self.evalboard_idle(it, dist_cfg)
             except Exception as e:
                 log(f"[run_rl] 停车期认领失败（忽略）：{type(e).__name__}: {e}")
             if parked_min % 60 == 0:
@@ -603,7 +603,7 @@ class LoopLifecycle:
 
     # ---------------------------------------------------------------- 启动
 
-    def _setup(self) -> None:
+    def setup(self) -> None:
         args = self._host.args
 
         # ===== 训练路径延迟导入（B7，2026-09-02）：collect-only 子进程已提前 return，
@@ -622,9 +622,9 @@ class LoopLifecycle:
             "[run_rl] single PPO path: hub torch-free (D2) — PPO runs on a claimed worker; "
             "rollout/eval stay local"
         )
-        self._setup_common()
+        self.setup_common()
 
-    def _setup_common(self) -> None:
+    def setup_common(self) -> None:
         """两模式（local/remote）共享的启动尾部：traj 目录 / rotateSeed / run_start 账本 /
         日志 / eval 稀疏化 / 断点续跑定位。remote 分支在跳过 torch 构建后也走这里。"""
         args = self._host.args
@@ -738,7 +738,7 @@ class LoopLifecycle:
                 "（I2 停腿判据读账本，重启不洗白）"
             )
         self._host.reset_trip()
-        # 收工原因随进程内状态复位（`_setup()` = 引擎重建/重启 ⇒ 上一次的收工原因作废；
+        # 收工原因随进程内状态复位（`setup()` = 引擎重建/重启 ⇒ 上一次的收工原因作废；
         # 不然「本段跑满」会顶着上一段的 `max_hours` 写进 `run_complete.cause`）。
         self._host.clear_stop()
         # it 断点续跑：--start-it 显式，否则自动 = 账本最后完成迭代 + 1
@@ -766,7 +766,7 @@ class LoopLifecycle:
         }
         self._host.land_eval_schedule(eval_every, eval_at_set)
 
-    def _evalboard_idle(self, it: int, dist_cfg: dict | None) -> None:
+    def evalboard_idle(self, it: int, dist_cfg: dict | None) -> None:
         """训练空闲窗（rollout 收官后 / A-eval 收官后）：开窗并认领最早 pending 批。
 
         与 A-eval 轮解耦（2026-09-11 用户）：采集结束后即可领（含 remote PPO

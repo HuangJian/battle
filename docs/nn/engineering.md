@@ -29,6 +29,24 @@
 
 ---
 
+## §405 P0-8 第九刀：生命周期 patch 面改打公开协作者接缝（2026-11-28）
+
+`LoopLifecycle` 的四个生命周期操作 `_park_after_completion` / `_setup` / `_setup_common` /
+`_evalboard_idle` 升成公开方法；对象内部调用同步改名，`TrainingLoop` 的四个旧私有入口仍保留为
+一行转发壳，既有生产调用与外部替换点不挪位。测试不再 patch 协作对象私有方法，也不 patch
+组合根私有包装；云机停机与 eval drain 直接打公开 `sync_cloud_halt` / `drain_pending_eval`，
+启动/停车/EvalBoard 空闲步骤直接打 `loop.lifecycle` 的公开能力。
+
+这是一次纯接缝迁移：方法体、顺序与共享状态归属不变，MRO 保持 5。AST 守卫把十个生命周期
+成员与十根壳逐一配对，明确允许表达式壳与 `return` 壳，并继续钉单次装配、Protocol 闭集、
+顶层 import 闭集与协作对象不进入 MRO。G19 从本刀父提交的 **159 / 64 → 141 / 62**；
+`test_finish_course_drains_eval` 的 11 处与 `test_loop_park` 的 7 处私有 patch 归零。
+聚焦回归 **93 passed**；完整 Python 门禁（ruff / mypy / pytest）绿，canonical 全量 pytest
+（`tests/ + e2e/`）**7096 passed / 4 skipped**，根 `bun run check` 绿；独立只读审查无具体发现。
+三个仅有注释/单行接缝改动的文件仍有既存格式差异，本刀不夹带整文件格式化。
+
+---
+
 ## §404 P0-1 第十四刀：主循环生命周期独立成 `LoopLifecycle`（2026-11-28）
 
 `trainer/loop_lifecycle.py::TrainingLifecycle` 改成 `LoopLifecycle` 协作对象，宿主接缝由

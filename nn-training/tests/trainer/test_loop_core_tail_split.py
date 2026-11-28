@@ -47,7 +47,7 @@ S18/S19 的守卫各自钉过一份（两处逐字重复、会各自漂）⇒ �
 4. 组合根的方法闭集**恰好** `{__init__, _run_inspect}`；
 5. 三簇的**借用声明**闭集 = 派生集（同 `trainer/loop_volume.py` 的约定），且类体零带值槽位；
 6. **入边闭集**（谁以 `self.` 调本簇成员）+ **出边为空**（三簇互不调兄弟方法）
-   + **槽位读者**（本刀三簇恰各一处）与**写手唯一**（赋值点只许 `loop_lifecycle._setup_common`）；
+   + **槽位读者**（本刀三簇恰各一处）与**写手唯一**（赋值点只许 `loop_lifecycle.setup_common`）；
 7. 顶层 import 闭集 / 禁反向 import / DI seam 只许方法体内延迟 import；
 8. ★ **功能性**：`_check_quota_incident` 真跑（含 `log` seam 在本模块 = 打 `trainer.loop_core.log` 收不到）
    · `_eval_on_round` 位置契约（真实现压住占位；裸 `TrainingEval` 调它**响亮报错**）
@@ -330,10 +330,10 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "stop_reason",
             "collect_child",
             "finish_course",
-            "_park_after_completion",
-            "_setup",
-            "_setup_common",
-            "_evalboard_idle",
+            "park_after_completion",
+            "setup",
+            "setup_common",
+            "evalboard_idle",
         ),
         set(),
         {
@@ -343,10 +343,10 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "stop_reason": "stop_reason",
             "collect_child": "collect_child",
             "finish_course": "finish_course",
-            "_park_after_completion": "_park_after_completion",
-            "_setup": "_setup",
-            "_setup_common": "_setup_common",
-            "_evalboard_idle": "_evalboard_idle",
+            "_park_after_completion": "park_after_completion",
+            "_setup": "setup",
+            "_setup_common": "setup_common",
+            "_evalboard_idle": "evalboard_idle",
         },
     ),
     # P0-1 第十三刀：四叶训练护栏（共享停腿原因/云机态仍归宿主）。
@@ -668,7 +668,7 @@ INBOUND_CALLS = {
 }
 
 #: 槽位读者闭集（S4 第十九刀那条表移交过来的）：槽位 → **本刀三簇里**的读者。
-#: 写手另有所有权断言（`test_slot_writer_is_unique`：赋值点只许在 `loop_lifecycle._setup_common`）。
+#: 写手另有所有权断言（`test_slot_writer_is_unique`：赋值点只许在 `loop_lifecycle.setup_common`）。
 #: 这两个槽位**归组合根独占**：协作对象只经宿主读面 `host.course_fp` / `host.corpus_fp` 取值
 #: （协议声明，见 `test_collaborator_host_surface_is_declared`）⇒ 生产面零直接读者，写手唯一。
 WRITE_OWNED_SLOTS = ("_course_fp", "_corpus_fp")
@@ -1075,7 +1075,7 @@ def test_inbound_hands_closed_set() -> None:
 
 
 def test_slot_writer_is_unique() -> None:
-    """★ 写手唯一：这两个槽位**只在** `loop_lifecycle._setup_common` 被赋值（读≠写）。
+    """★ 写手唯一：这两个槽位**只在** `loop_lifecycle.setup_common` 被赋值（读≠写）。
 
     为什么单列：读者侧随手一改就会把「谁拥有这份状态」的账翻错（本刀三簇是纯读者）。
     只数「谁碰到这个名字」不够——`loop_lifecycle.run_one_round` 也**读** `_course_fp`

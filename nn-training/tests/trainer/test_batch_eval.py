@@ -138,7 +138,7 @@ def test_hooks_decoupled_from_a_eval() -> None:
     assert refs.isdisjoint({"maybe_dispatch_batch"}), (
         "rollout 又自己领批了（B/C 批只许由 idle 窗领取）"
     )
-    # S4 第十九/二十刀起，EvalBoard 的两个口子分住两处（认领口 `_evalboard_idle` →
+    # S4 第十九/二十刀起，EvalBoard 的两个口子分住两处（认领口 `evalboard_idle` →
     # `trainer/loop_lifecycle.py`；让位口 `_evalboard_yield` → `trainer/loop_dispatch.py`）⇒ 本断言按
     # **持有者**在整个 `trainer/` 源码树里读，不按写死的文件路径读（同 S16 的修法：写死路径的守卫
     # 会在下一次搬家时静默失效或假红——本文件已因此修过两次）。
@@ -158,7 +158,7 @@ def test_hooks_decoupled_from_a_eval() -> None:
         if isinstance(n, ast.FunctionDef)
         and not (len(n.body) == 1 and isinstance(n.body[0], ast.Return))
     ]
-    for name in ("_evalboard_idle", "evalboard_yield"):
+    for name in ("evalboard_idle", "evalboard_yield"):
         assert defined.count(name) == 1, f"{name} 搬家后必须恰好一处定义"
     loop_refs = {n.id for n in ast.walk(loop_tree) if isinstance(n, ast.Name)}
     assert loop_refs >= {"maybe_dispatch_batch"}

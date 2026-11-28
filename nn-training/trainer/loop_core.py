@@ -512,16 +512,16 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         self.lifecycle.finish_course(it, drain=drain, block=block)
 
     def _park_after_completion(self, it: int) -> None:
-        self.lifecycle._park_after_completion(it)
+        self.lifecycle.park_after_completion(it)
 
     def _setup(self) -> None:
-        self.lifecycle._setup()
+        self.lifecycle.setup()
 
     def _setup_common(self) -> None:
-        self.lifecycle._setup_common()
+        self.lifecycle.setup_common()
 
     def _evalboard_idle(self, it: int, dist_cfg: dict | None) -> None:
-        self.lifecycle._evalboard_idle(it, dist_cfg)
+        self.lifecycle.evalboard_idle(it, dist_cfg)
 
     def _run_inspect(self, *args: Any, **kwargs: Any) -> None:
         """自动巡检的**委托点**（步骤 mixin 不能 import 本模块，否则成环）。

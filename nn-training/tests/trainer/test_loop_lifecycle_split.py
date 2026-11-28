@@ -18,11 +18,23 @@ CLUSTER = (
     "stop_reason",
     "collect_child",
     "finish_course",
-    "_park_after_completion",
-    "_setup",
-    "_setup_common",
-    "_evalboard_idle",
+    "park_after_completion",
+    "setup",
+    "setup_common",
+    "evalboard_idle",
 )
+ROOT_SHELLS = {
+    "resume_state": "resume_state",
+    "run": "run",
+    "run_one_round": "run_one_round",
+    "stop_reason": "stop_reason",
+    "collect_child": "collect_child",
+    "finish_course": "finish_course",
+    "_park_after_completion": "park_after_completion",
+    "_setup": "setup",
+    "_setup_common": "setup_common",
+    "_evalboard_idle": "evalboard_idle",
+}
 CLUSTER_MODULE_NAMES = (
     "WAIT_RETRY_SEC",
     "_course_file_fp",
@@ -101,10 +113,14 @@ def test_members_live_only_in_the_collaborator() -> None:
     home = _methods(LIFE_PY, "LoopLifecycle")
     core = _methods(CORE_PY, "TrainingLoop")
     assert set(CLUSTER) <= set(home)
-    assert set(CLUSTER) <= set(core)
-    for name in CLUSTER:
-        assert len(core[name].body) == 1
-        assert isinstance(core[name].body[0], (ast.Return, ast.Expr))
+    assert set(ROOT_SHELLS) <= set(core)
+    for shell, target in ROOT_SHELLS.items():
+        assert len(core[shell].body) == 1
+        call = core[shell].body[0]
+        assert isinstance(call, (ast.Expr, ast.Return)) and isinstance(call.value, ast.Call)
+        assert ast.unparse(call.value.func) == f"self.lifecycle.{target}"
+    for old in ("_park_after_completion", "_setup", "_setup_common", "_evalboard_idle"):
+        assert old not in home
     life_attrs = {
         n.attr
         for m in home.values()
@@ -273,6 +289,6 @@ def test_evalboard_idle_reuses_live_thread_handle() -> None:
         patch("worker.eval_heartbeat.write_state"),
         patch("trainer.batch_eval.maybe_dispatch_batch", return_value=thread),
     ):
-        LoopLifecycle(host)._evalboard_idle(1, None)
+        LoopLifecycle(host).evalboard_idle(1, None)
     host.eb_window.set.assert_called_once_with()
     assert host.eb_thread is thread

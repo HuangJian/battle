@@ -131,7 +131,6 @@ def _make_loop(
         "_hot_reload_course",
         "_course_iter",
         "_volume_topup",
-        "_evalboard_idle",
         "_dispatch_delayed_eval",
         "_maybe_dispatch_baseline_eval",
         "_export_weights",
@@ -139,6 +138,7 @@ def _make_loop(
         "_rotate_cleanup",
     ):
         _stub(loop, name, lambda *a, **kw: None)
+    _stub(loop.lifecycle, "evalboard_idle", lambda *a, **kw: None)
     _stub(loop, "_iteration_pairs", lambda it: [])
     _stub(loop, "_evalboard_yield", lambda: None)
     _stub(loop, "_log_report", lambda it, t0: None)

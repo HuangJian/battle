@@ -35,7 +35,7 @@ class TrainingGuards:
     _traj_root: Any
     #: 云端停机达令当前置位态（门判决 → set_cloud_halt 联动；重启即复位）。
     _cloud_halted: bool
-    #: R2a 账本视图（`loop_lifecycle._setup_common` 建立；缺失时各使用点退化，不阻断训练）。
+    #: R2a 账本视图（`loop_lifecycle.setup_common` 建立；缺失时各使用点退化，不阻断训练）。
     _ledger: Any
 
     def guard_state(self) -> GuardStateView:

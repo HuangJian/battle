@@ -6,7 +6,7 @@ B1–B3（plan §5.5.4）把规划面 / 台账面 / 执行面依次搬出，`bat
   ① **门面契约**（结构）：模块级 `def` 闭集 = {`maybe_dispatch_batch`} · 再导出表**闭集**且
      对象级恒等 · 刻意**不**转发的名字在门面上**响亮** AttributeError · 门面**不改写** store
      交回的台账 dict（每次台账变更都经具名转移 —— 门面不是第二写者）。
-  ② **`maybe_dispatch_batch` 的直接功能性**：此前它只被轮内（`loop_lifecycle._evalboard_idle` /
+  ② **`maybe_dispatch_batch` 的直接功能性**：此前它只被轮内（`loop_lifecycle.evalboard_idle` /
      `loop_dispatch._evalboard_yield`）间接覆盖，`tests/` 里**没有一条**直接调用 —— 而它是门面里
      唯一还活着的逻辑。这里覆盖「认领 → 规划 → 定型 → 起线程」主线 + **三条 requeue 路径**
      （模式不适 / 规划失败 / nn 缺权重）+ 判决批的权重取 unit 而非批次级 `rl_path`。

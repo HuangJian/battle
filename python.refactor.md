@@ -126,9 +126,14 @@ G19 **169 / 63**（累计 384 / 91 → 169 / 63，−215 次 / −28 文件）�
 **批八（同日）**：`worker/ppo/common` 8 处（`_xla_fetch_cat` / `_xla_fetch_cpu`）收进 `D2HPorts`
 （`is_xla` 一并迁，否则判据仍看真实设备）；G19 **161 / 62**（累计 384 / 91 → 161 / 62，
 −223 次 / −29 文件）。
-**下一个已知口径**：`TrainingLoop._*` 15 处（与 P0-1 同批 —— 它们是**类方法**，需要的是协作者/
-公开读数，而不是模块级端口），然后按 G19 存量降序（`test_finish_course_drains_eval` 11 ·
-`test_ppo_backend_switch` 9 · `test_offline_bc_course` / `test_loop_park` 7 · …）。
+**2026-11-28 增量（P0-8 第九刀，生命周期公开接缝）**：`LoopLifecycle` 的启动准备、启动公共段、
+完成后停车与 EvalBoard 空闲四步升成公开方法，`TrainingLoop` 四个旧私有入口继续一行委派；
+测试改打 `loop.lifecycle` 公开能力与 `sync_cloud_halt` / `drain_pending_eval`。本刀父提交实测
+G19 **159 / 64 → 141 / 62**，两个生命周期测试文件的私有 patch 归零，行为与 MRO（5）不变。
+全文 → `docs/nn/engineering.md` §405；P0-8 余下私有 patch 继续按实测存量降序清理。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_ppo_backend_switch` 9 ·
+`test_offline_bc_course` 7 · …），并区分可迁移的实现接缝与第三方/实例线程入口。
 全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
