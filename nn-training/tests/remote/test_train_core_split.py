@@ -178,8 +178,12 @@ def _core_params() -> tuple[list[str], list[str]]:
 
 
 def _train_spec_fields() -> list[str]:
+    # 2026-11-28（P′-4a）：`TrainSpec` 随「training-core LOC 预算」下沉到 L3 的
+    # `train_common`（核 L4 已到 1032 行）；调用点不变，字段表从新家读。
     cls = next(
-        n for n in _tree(CORE_FILE).body if isinstance(n, ast.ClassDef) and n.name == "TrainSpec"
+        n
+        for n in _tree(CORE_FILE.parent / "train_common.py").body
+        if isinstance(n, ast.ClassDef) and n.name == "TrainSpec"
     )
     return [
         n.target.id
@@ -299,7 +303,6 @@ def test_the_core_touches_only_downward_clusters() -> None:
         # 2026-10-27（Paddle 双生）：框架无关判据/课程装配拆到 L2（两条核共用一份）。
         "remote.train_common",
         "remote.weights_delta",
-        "remote.wire",
     ], tops
 
 

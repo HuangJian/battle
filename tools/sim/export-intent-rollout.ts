@@ -675,6 +675,10 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       Object.entries(dimAcc).map(([k, xs]) => [k, xs.map((x) => +x.toFixed(5))]),
     ),
     ...(wver ? { wver, node: nodeLabel } : {}),
+    // D14：pack 容器里的 manifest = 这份 summary（零落盘 shard 没有盘上 manifest），
+    // 漏了血缘 ⇒ trainer 发布端把整轮 shard 判成异血缘、payload 为空、课程 abort。
+    ...(courseFp ? { course_fp: courseFp } : {}),
+    ...(corpusFp ? { corpus_fp: corpusFp } : {}),
   }
   console.log(perGame.join('\n'))
   console.log(`\n=== INTENT-RL on-policy rollout (intent-window-v1) ===`)

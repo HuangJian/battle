@@ -115,7 +115,7 @@ class IntentNet(StudentNet):
         return d
 
 
-def export_intent_weights(model: IntentNet, out_path: str) -> None:
+def export_intent_weights(model: torch.nn.Module, out_path: str) -> None:
     """weights_io 同构 JSON 导出（预注册 #8 校验内置）。
 
     stem/blocks/fc 键与 StudentNet 完全同名同 shape（迁移可复用既有 bc 权重做

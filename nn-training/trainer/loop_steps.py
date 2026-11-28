@@ -361,21 +361,30 @@ class TrainingSteps(TrainingRemote, TrainingEval):
             _ctx_reset()
             args._kl_coef = 0.0
             return
-        if getattr(self, "_course_reward_fn", None) is None:
-            from biz.reward_library import build_reward_fn
+        if str(getattr(args, "mode", "per-tick")) == "intent":
+            # intent 的窗口奖励由 TS 导出器落 `reward.npy`，本地训练器不消费 reward_fn
+            # （与 `remote/train_common.course_prep` 同一条判据）——无 reward 块的课程
+            # 不能在这里被 `build_reward_fn` 误判。清掉上一门课的 per-tick 上下文。
+            from biz.reward_context import reset as _ctx_reset
 
-            self._course_reward_fn = build_reward_fn(course.reward_spec())
-            log(f"[course] reward_fn compiled: formula_len={len(course.reward.formula)}")
-        spec = course.reward_spec()
-        from biz.reward_context import update as _ctx_update
+            _ctx_reset()
+            self._course_reward_fn = None
+        else:
+            if getattr(self, "_course_reward_fn", None) is None:
+                from biz.reward_library import build_reward_fn
 
-        _ctx_update(
-            reward_fn=self._course_reward_fn,
-            gamma=float(getattr(args, "gamma", 0.995)),
-            lam=float(getattr(args, "lam", 0.95)),
-            it=it,
-            identity={"course": course.name, "formula_hash": spec.identity()},
-        )
+                self._course_reward_fn = build_reward_fn(course.reward_spec())
+                log(f"[course] reward_fn compiled: formula_len={len(course.reward.formula)}")
+            spec = course.reward_spec()
+            from biz.reward_context import update as _ctx_update
+
+            _ctx_update(
+                reward_fn=self._course_reward_fn,
+                gamma=float(getattr(args, "gamma", 0.995)),
+                lam=float(getattr(args, "lam", 0.95)),
+                it=it,
+                identity={"course": course.name, "formula_hash": spec.identity()},
+            )
         sch: dict = {}
         if course.ppo_schedule:
             from worker.schedule import resolve_ppo_schedule

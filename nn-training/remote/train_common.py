@@ -26,10 +26,12 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from common.log_bundle import LogBundle
 from common.logutil import secs
 from common.protocol import (
     BLOB_OPT,
@@ -39,9 +41,132 @@ from common.protocol import (
     encode_weights_json,
     pack_result_v2,
 )
-from remote.wire import _wire_block
+from remote.wire import _wire_block, _wire_time, note_ppo_tail
 from worker.ppo.demo import DEMO_BANK_FIELDS, DemoBank
 from worker.ppo.rng import PPORng
+
+if TYPE_CHECKING:
+    import torch
+
+
+class IntentApi(Protocol):
+    """`worker.ppo.intent` 的**结构型端口**（远端 worker 注入；训练核不 import 它）。
+
+    只需声明训练核真正调用的那一个方法：mypy 对模块对象做结构匹配（实测可过），
+    `build_policy` 因此不必 `getattr`/`cast` 成 `Any`。
+    """
+
+    build_rl_net: Callable[[str | None], torch.nn.Module]
+
+
+def policy_mode(manifest: Mapping[str, object]) -> str:
+    """manifest.mode → 训练核分派键（per-tick / intent；goal 在入口已被拒）。"""
+    return str(manifest.get("mode", "per-tick") or "per-tick")
+
+
+def build_policy(
+    manifest: Mapping[str, object],
+    weights: str | Path | None,
+    intent_api: IntentApi | None,
+    per_tick_build: Callable[[str | None], torch.nn.Module],
+) -> torch.nn.Module:
+    """按 mode 建 PPO 网络。
+
+    per-tick = 注入的 `ppo.engine.build_ppo`（StudentNet 三头）；intent = 注入的
+    `ppo.intent.build_rl_net`（IntentNet + value 头）。两条线都是**参数注入**：本模块在
+    `train_common`(L3)，不能顶层 import `worker.ppo.intent`(L4)，否则训练核的反向边会
+    把分层图打红（tests/test_remote_dag.py）。
+    """
+    path = str(weights) if (weights is not None and Path(weights).exists()) else None
+    if policy_mode(manifest) == "intent":
+        if intent_api is None:
+            raise ProtocolError("intent 训练核缺少注入的 intent_api（远端 worker 未装配）——拒收")
+        return intent_api.build_rl_net(path)
+    return per_tick_build(path)
+
+
+def reject_unsupported_intent_knobs(
+    manifest: Mapping[str, object], demo_bank: object, demo_coef: float, value_anchor: float
+) -> None:
+    """intent 训练核**不消费**的 per-tick 旋钮：响亮拒收，不静默丢。
+
+    `HeadUpdateSpec` 没有 demo bank / value_anchor / ent_coef 字段（intent 的熵系数是
+    模块常量 0.08）。静默忽略会让「课程写了却没生效」变成训练日志里看不出来的假象。
+    """
+    if demo_bank is not None or float(demo_coef) > 0:
+        raise ProtocolError("intent 训练核不支持 demo bank（demo_bc_coef/demo_per_mb）——拒收")
+    if float(value_anchor) != 0.0:
+        raise ProtocolError("intent 训练核不支持 value_anchor（per-tick 门控牵引）——拒收")
+    if manifest.get("ent_coef") is not None:
+        raise ProtocolError(
+            "intent 训练核的熵系数是模块常量（0.08），不支持 manifest.ent_coef 覆盖——拒收"
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class TrainSpec:
+    """一次训练核的**全部输入**（签名曾摊成 27 个关键字参数）。
+
+    `backend` 是节点本地事实（`torch` / `paddle`）；Paddle 双生读同一对象，只是忽略它。
+    """
+
+    jid: str
+    job_dir: Path
+    work_dir: Path
+    manifest: dict
+    iter_info: dict | None
+    blob_root: Path
+    payload_bytes: int
+    payload_dl_sec: float
+    unpack_sec: float
+    ts_code_bytes: int
+    ts_code_hit: bool
+    device: object
+    torch_threads: int
+    preloaded: dict | None
+    #: intent 训练核的注入端口（`worker.ppo.intent` 模块对象）：远端 worker 按 mode 装配，
+    #: 训练核**不** import 它（L4 → L4 会是反向边）。None = 非 intent / 未装配。
+    intent_api: IntentApi | None = None
+    init_w: Path | None
+    weights_src: str
+    weights_wire_bytes: int
+    blob_hits: int
+    blob_miss_bytes: int
+    prune_dirs: int = 0
+    #: D10（plan/replay-corpus.plan.md）：replay pre-pass 的读数（full 路径 None）。
+    replay_info: Mapping[str, object] | None = None
+    epoch_mult: float = 1.0
+    backend: str = "torch"
+    prep: LogBundle | None = None
+    t_prep: float = 0.0
+    should_cancel: Callable[[], bool] | None = None
+    on_ppo_start: Callable[[], None] | None = None
+    log: Callable[[str], None] = lambda _msg: None
+
+
+def ppo_done_log(
+    jid: str, elapsed: float, train_b: LogBundle, chunks: list, total_steps: int, agg: dict
+) -> float:
+    """PPO 收尾读数（两条核同一组账、同一行措辞）→ 返回 `ppo_sec`（产物账要用）。
+
+    `elapsed` 由调用方量（本模块不直读墙钟：train_common 的预算里没有它）。
+    """
+    from worker.ppo.trainer import chunk_count, chunk_rows, loader_desc
+
+    ppo_sec = round(elapsed, 1)
+    _wire_time(jid, "ppo", elapsed)
+    train_b.add("steps", f"{chunk_rows(chunks)}/{total_steps}（训练/池子）")
+    train_b.add("chunks", chunk_count(chunks))
+    train_b.add("loader", loader_desc(chunks))
+    train_b.add("kl", agg.get("kl"))
+    # D8/D10：逐步 KL 与 clip fraction（旧 worker 无键 ⇒ 回落 kl / 0）。
+    per_step_kl = agg.get("per_step_kl", agg.get("kl"))
+    train_b.add("per_step_kl", per_step_kl)
+    train_b.add("clip", agg.get("clip_fraction"))
+    ppo_line = train_b.text()
+    if ppo_line:
+        note_ppo_tail(jid, ppo_line)
+    return ppo_sec
 
 
 def effective_epochs(manifest_epochs: int, epoch_mult: float) -> int:
@@ -159,17 +284,26 @@ def course_prep(manifest: dict, job_dir: Path, epoch_mult: float, prep_b: Any) -
             f"course formula_hash 与快照不符：manifest={manifest['formula_hash']} "
             f"本地算={course.reward_spec().identity()}"
         )
-    from biz.reward_context import update as ctx_update
-    from biz.reward_library import build_reward_fn
+    if str(manifest.get("mode", "per-tick") or "per-tick") == "intent":
+        # intent 的 reward 由导出器按意图窗口算好落进 `reward.npy`（`intent-window-v1`），
+        # 训练侧不再消费课程 reward 公式 ⇒ 不为它编译 reward_fn（否则无 reward 块的
+        # 课程会在这里误报「既无 formula 也无 builtin」）。清掉上一份 per-tick 上下文，
+        # 避免同一 worker 进程跨 job 残留。
+        from biz.reward_context import reset as ctx_reset
 
-    ctx_update(
-        reward_fn=build_reward_fn(course.reward_spec()),
-        gamma=float(manifest["gamma"]),
-        lam=float(manifest["lam"]),
-        it=int(manifest["it"]),
-        metrics_version=int(manifest["metrics_version"]),
-        identity={"course": course.name, "formula_hash": manifest["formula_hash"]},
-    )
+        ctx_reset()
+    else:
+        from biz.reward_context import update as ctx_update
+        from biz.reward_library import build_reward_fn
+
+        ctx_update(
+            reward_fn=build_reward_fn(course.reward_spec()),
+            gamma=float(manifest["gamma"]),
+            lam=float(manifest["lam"]),
+            it=int(manifest["it"]),
+            metrics_version=int(manifest["metrics_version"]),
+            identity={"course": course.name, "formula_hash": manifest["formula_hash"]},
+        )
     prep_b.add("课程", f"{secs(time.time() - t0)}s（load_course+reward）")
     # ★ 2026-10-26（用户口径）：训练侧放大只改 PPO **更新遍数**；manifest 本身**不重写**
     #   （hub 对账/产物指纹都绑在它上面），缺省 1.0 时不打任何新日志。
@@ -287,10 +421,34 @@ class _CoreRun:
 
 
 def _load_ppo_data(st: _CoreRun, engine) -> None:
-    """读 shard 并分块（torch/paddle 两条核共用同一组引擎契约）。"""
+    """读 shard 并分块（torch/paddle 两条核共用同一组引擎契约）。
+
+    intent 走自己的 semi-MDP 装载器（`ppo.intent.load_episodes_intent`：变步长 GAE、
+    adv+ret 双归一、`inject`/`dt` 字段），与 per-tick 的 `load_ppo_episodes` 并列分派。
+    """
     spec = st.spec
     manifest = spec.manifest
     prep_b = st.prep_b
+    if str(manifest.get("mode", "per-tick") or "per-tick") == "intent":
+        api = st.spec.intent_api
+        if api is None:
+            raise ProtocolError("intent 训练核缺少注入的 intent_api（远端 worker 未装配）——拒收")
+        episodes = api.load_episodes_intent(
+            st.shards_root,
+            gamma=float(manifest["gamma"]),
+            lam=float(manifest["lam"]),
+            normalize_adv=str(manifest.get("adv_norm", "auto")) != "none",
+        )
+        from worker.ppo.trainer import corpus_samples
+
+        st.total_steps = corpus_samples(episodes)
+        st.chunks = api.chunk_episodes(
+            episodes,
+            int(manifest["mb"]),
+            shuffle=bool(manifest["shuffle"]),
+            rng=st.rng.chunk,
+        )
+        return
     # P3（plan/replay-corpus.plan.md D6）：eager/lazy 的**唯一分派点**是
     # `load_ppo_episodes`（两条训练核共用）——这里不再各写一份是否 lazy 的判断。
     episodes = load_ppo_episodes(st.shards_root, manifest, prep_b)

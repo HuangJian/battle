@@ -410,12 +410,36 @@ def _save_buffered(path: str, obj) -> None:
         torch.save(obj, f)
 
 
+def densify_opt_state(opt) -> int:
+    """给**还没有 Adam 状态**的参数补零节点（返回新增数）。
+
+    为什么（2026-11-28 hier-option-3 it2 现场）：`warmup_iters=1` 的 it1 只训 value 头，
+    Adam 对策略参数没建 state ⇒ 落盘的 `opt.pt` 只有 `state.46/47`；it2 第一次训全参数时
+    `opt delta` 的基准缺 `state.0.step` 被 `pack_opt_delta` 判成结构不一致，连败 5 次停课。
+    零节点（step=0 / exp_avg=0 / exp_avg_sq=0）与「Adam 首次见梯度时懒建」语义等价，
+    补进 checkpoint 让基准稠密。
+    """
+    created = 0
+    for group in opt.param_groups:
+        for p in group["params"]:
+            if p in opt.state:
+                continue
+            opt.state[p] = {
+                "step": torch.zeros((), dtype=torch.float32),
+                "exp_avg": torch.zeros_like(p),
+                "exp_avg_sq": torch.zeros_like(p),
+            }
+            created += 1
+    return created
+
+
 def _ppo_save(ckpt_path: str, model, opt, epochs_done: int, rng: PPORng) -> None:
     """epoch 粒度 checkpoint：model+optimizer 状态 + 已完成 epoch 数 + 三条随机流的状态。
 
     恢复粒度 = 一个 epoch（从最近 checkpoint 续，重跑该 epoch 的梯度步，秒级）。
     RNG 存的是**每条流的 `bit_generator.state`**（§P1-7）：全局 MT19937 状态不再参与续跑。"""
     os.makedirs(ckpt_path, exist_ok=True)
+    densify_opt_state(opt)
     t0 = time.monotonic()
     model_cpu = _to_cpu_state(model.state_dict())
     _log_if_slow("权重取回(ckpt)", t0)

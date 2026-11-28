@@ -1,6 +1,6 @@
 """PPO 收尾行合并进 wire 总账行（2026-10-28）。
 
-纪律来源：`remote/train_core._ppo_done_log` 不再单列 `job … PPO done in …｜steps=…｜chunks=…｜kl=…`，
+纪律来源：`remote/train_common.ppo_done_log` 不再单列 `job … PPO done in …｜steps=…｜chunks=…｜kl=…`，
 而是把 steps/chunks/kl（+ engine 折叠读数）写入 `_WIRE[jid]["ppo_line"]`，由 `remote/wire._wire_flush`
 拼到传输总账行尾。判据：**训练侧不得再为 PPO 收尾单独打一行**，否则 log 节食失败（用户 2026-10-28 报障：
 epoch 行 + PPO done 行 + wire 行三行叠着刷屏）。
@@ -13,13 +13,11 @@ hermetic：不碰真网络、不跑真 PPO；用假 chunks + LogBundle 直接驱
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 import pytest
 
 from common.log_bundle import SEP, LogBundle
-from remote import train_core
+from remote import train_common
 from remote import wire as wire_mod
 
 #: 总账行里必须出现的**字段名**（值随耗时变，所以只钉在场，不钉数值）。
@@ -66,9 +64,7 @@ def test_ppo_done_no_longer_emits_a_separate_line() -> None:
     train_b = LogBundle(None)
     chunks = _fake_chunks(10, 3)  # 30 步
     try:
-        ppo_sec = train_core._ppo_done_log(
-            jid, time.time() - 2.0, train_b, chunks, 30, {"kl": 0.0051}
-        )
+        ppo_sec = train_common.ppo_done_log(jid, 2.0, train_b, chunks, 30, {"kl": 0.0051})
         assert ppo_sec == 2.0, ppo_sec
         # 没有单独 emit ⇒ train_b 仍攒着（pending 为真）。
         assert train_b.pending() is True
@@ -90,7 +86,7 @@ def test_ppo_line_appended_to_wire_summary_tail() -> None:
     train_b = LogBundle(None)
     chunks = _fake_chunks(10, 3)
     try:
-        train_core._ppo_done_log(jid, time.time() - 2.0, train_b, chunks, 30, {"kl": 0.0051})
+        train_common.ppo_done_log(jid, 2.0, train_b, chunks, 30, {"kl": 0.0051})
         ppo_line = wire_mod._WIRE[jid]["ppo_line"]  # flush 会 pop 掉整个账，先留副本
         assert ppo_line
         lines: list[str] = []

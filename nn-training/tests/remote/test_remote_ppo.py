@@ -319,8 +319,10 @@ def test_manifest_normalize_wrong_proto_fails() -> None:
 
 
 def test_manifest_normalize_mode_redline() -> None:
-    with pytest.raises(ProtocolError, match="per-tick"):
-        normalize_manifest(_mini_manifest(mode="intent"))
+    """per-tick / intent 可上云（P′-4a 起）；goal 仍无远端训练核 ⇒ 拒收。"""
+    assert normalize_manifest(_mini_manifest(mode="intent"))["mode"] == "intent"
+    with pytest.raises(ProtocolError, match="per-tick / intent"):
+        normalize_manifest(_mini_manifest(mode="goal"))
 
 
 # ------------------------------------------------------------------ data_fp / 幂等

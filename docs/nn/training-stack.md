@@ -8,6 +8,22 @@
 
 ---
 
+## §78 远端 PPO 接 intent：三处 mode 红线解冻 + worker 注入（2026-11-28）
+
+`hier-option-3` 开课报 `SystemExit: mode='intent' 无远端 PPO 实现`。根因不是控制台，而是训练栈三处「仅 per-tick」红线 + `remote/train_core.py` 只有 per-tick 的建网/装载/更新/产物链。
+
+**改动**（决策 → `DECISIONS.md` §2026-11-28-hier-p4a-remote-intent）：
+
+1. **入口**：`worker/config.py::validate_args`、`remote/job_shell.py::check_mode_and_d14`、`common/manifest.py::_check_red_lines` 从 `per-tick` 放成 `per-tick / intent`；`goal` 仍拒（无远端实现）。
+2. **训练核**：`_policy_mode` / `build_policy` / `reject_unsupported_intent_knobs` 放 `remote/train_common.py`（L3）；intent 走 `build_rl_net` / `load_episodes_intent` / `update` / `export_intent_weights`。intent 的 `HeadUpdateSpec` 没有 demo bank / value_anchor / ent_coef ⇒ 显式拒收，不静默丢。
+3. **注入而非反向边**：`worker.ppo.intent` 是 L4，`train_core` 也是 L4 ⇒ `remote.worker`(L5) 用 `_intent_api_for()` 装配 `IntentApi`（Protocol 只有 `build_rl_net` 一个 callable 属性）并写进 `TrainSpec.intent_api`。`TrainSpec` / `ppo_done_log` 同时下沉 `train_common`，让核回到 LOC < 1000。
+4. **发布面**：`value_warmup_epochs` 只在 >0 时进 manifest；intent 的 `corpus_fmt` 强制 `full`；`iter_shard_dirs(metrics_version=None)`（intent shard 无 `metrics.npy`）；`course_prep` 的 reward 上下文在 intent 下 `reset()` 而不编译课程 `reward_fn`（窗口奖励已由导出器落 `reward.npy`）。
+5. **Paddle**：IntentNet 无 Paddle twin ⇒ `run_training_core` 在 import paddle 前拒收。
+
+**验证**：`worker.course_args.course_openable('hier-option-3') → (True, '')`；控制台 `POST /api/openCourse` HTTP 200；合成 shard 冒烟（intentDim=6/injectDim=7、warmup KL=0、export 2704 B opt tar）；`tests/remote/test_intent_core.py`；`bun run pygate` 7123 pass；`bun run check` 2935 pass；`bun run build` 绿。
+
+**教训**：开课判据必须与训练栈同一条链；控制台先开成功、worker 再炸是最贵的失败形态。新增 mode 支持时，入口红线、装载器、发布过滤、reward 装配、DAG 方向、LOC 预算要一起过。
+
 ## §77 demo BC 的 `extra` 只在 Paddle 侧进模型：同 bank 两侧输入不同（2026-11-16）
 
 **背景**（做 `demo_bank` 类型化时发现）：`demo_bank` 的 `.npz` 有五个字段

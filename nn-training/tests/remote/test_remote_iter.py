@@ -199,7 +199,10 @@ def test_spec_argv_whitelist_rejects_arbitrary_executable() -> None:
     with pytest.raises(ProtocolError) as e:
         validate_rollout_spec(bad)
     assert "白名单" in str(e.value)
-    assert ROLLOUT_SCRIPTS == ("tools/sim/export-rl-rollout.ts",)
+    assert ROLLOUT_SCRIPTS == (
+        "tools/sim/export-rl-rollout.ts",
+        "tools/sim/export-intent-rollout.ts",
+    )
 
 
 @pytest.mark.parametrize("evil", ["../escape", "/abs/path", "~/x", ""])

@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,17 +66,21 @@ from remote.download import (
 from remote.job_fs import pack_opt_tar, unpack_opt_tar
 from remote.job_lifecycle import job_body_error
 from remote.train_common import (
+    TrainSpec,
     _core_result,
     _CoreRun,
     _load_ppo_data,
     blob_wanted,
+    build_policy,
     check_demo_bank,
     course_prep,
     decode_demo_bank,
     kick_kl_value,
+    policy_mode,
+    ppo_done_log,
     ppo_shards_root,
+    reject_unsupported_intent_knobs,
 )
-from remote.wire import _wire_time, note_ppo_tail
 from worker.ppo.demo import DemoBank
 from worker.ppo.rng import PPORng
 from worker.ppo.update_spec import PaddleUpdateSpec, TorchUpdateSpec
@@ -358,70 +362,6 @@ def _fetch_demo(
     return coef, per_mb, demo_raw, demo_src, hit, miss
 
 
-def _ppo_done_log(
-    jid: str, t_ppo: float, train_b: LogBundle, chunks: list, total_steps: int, agg: dict
-) -> float:
-    """PPO 收尾读数（两条核同一组账、同一行措辞）→ 返回 `ppo_sec`（产物账要用）。
-
-    不再单列 `job … PPO done in …` 一行：steps/chunks/kl + engine 折叠读数并入下游 wire
-    总账行（`wire._wire_flush` 读取 `_WIRE[jid]["ppo_line"]` 拼到行尾，2026-10-28）。
-    """
-    from worker.ppo.trainer import chunk_count, chunk_rows, loader_desc
-
-    ppo_sec = round(time.time() - t_ppo, 1)
-    _wire_time(jid, "ppo", time.time() - t_ppo)
-    train_b.add("steps", f"{chunk_rows(chunks)}/{total_steps}（训练/池子）")
-    train_b.add("chunks", chunk_count(chunks))
-    train_b.add("loader", loader_desc(chunks))
-    train_b.add("kl", agg.get("kl"))
-    # D8/D10：逐步 KL 与 clip fraction（旧 worker 无键 ⇒ 回落 kl / 0）。
-    per_step_kl = agg.get("per_step_kl", agg.get("kl"))
-    train_b.add("per_step_kl", per_step_kl)
-    train_b.add("clip", agg.get("clip_fraction"))
-    ppo_line = train_b.text()
-    if ppo_line:
-        note_ppo_tail(jid, ppo_line)
-    return ppo_sec
-
-
-@dataclass(frozen=True, kw_only=True)
-class TrainSpec:
-    """一次训练核的**全部输入**（签名曾摊成 27 个关键字参数）。
-
-    `backend` 是节点本地事实（`torch` / `paddle`）；Paddle 双生读同一对象，只是忽略它。
-    """
-
-    jid: str
-    job_dir: Path
-    work_dir: Path
-    manifest: dict
-    iter_info: dict | None
-    blob_root: Path
-    payload_bytes: int
-    payload_dl_sec: float
-    unpack_sec: float
-    ts_code_bytes: int
-    ts_code_hit: bool
-    device: Any
-    torch_threads: int
-    preloaded: dict | None
-    init_w: Path | None
-    weights_src: str
-    weights_wire_bytes: int
-    blob_hits: int
-    blob_miss_bytes: int
-    prune_dirs: int = 0
-    #: D10（plan/replay-corpus.plan.md）：replay pre-pass 的读数（full 路径 None）。
-    replay_info: Mapping[str, object] | None = None
-    epoch_mult: float = 1.0
-    backend: str = "torch"
-    prep: Any = None
-    t_prep: float = 0.0
-    should_cancel: Callable[[], bool] | None = None
-    on_ppo_start: Callable[[], None] | None = None
-    log: Callable[[str], None] = lambda _msg: None
-
-
 def _load_demo_bank(st: _CoreRun) -> None:
     """demo bank 的内容寻址、解码与校验（两条核共用）。"""
     spec = st.spec
@@ -497,10 +437,12 @@ def _torch_model(st: _CoreRun) -> None:
     # 标注为 torch.nn.Module（而非推断出的 PPOStudent）：多卡分支要把 model 换成
     # DataParallel，且下游 save_weights_json / load_state_into 收的就是 Module。
     t_build = time.time()
-    model: torch.nn.Module = ppo_engine.build_ppo(
-        str(init_w) if (init_w is not None and init_w.exists()) else None
+    model: torch.nn.Module = build_policy(manifest, init_w, spec.intent_api, ppo_engine.build_ppo)
+    prep_b.add(
+        "建模型",
+        f"{secs(time.time() - t_build)}s"
+        f"（build_{'intent' if policy_mode(manifest) == 'intent' else 'ppo'}）",
     )
-    prep_b.add("建模型", f"{secs(time.time() - t_build)}s（build_ppo）")
     # 设备解析（2026-09-10 TPU 接力）：--device tpu/xla 走 torch_xla 的 xla_device()，
     # 而不是 torch.device("xla")——后者在部分 torch_xla 版本上拿不到带序号的设备句柄。
     # torch_xla 只在真的选了 TPU 时才 import（未装 torch_xla 的机器行为不变）。
@@ -761,7 +703,7 @@ def _torch_ref(st: _CoreRun) -> None:
         # 重演（而它只会被写成一行云机日志，训练侧看到的是超时）。
         try:
             t_ref = time.time()
-            ref_model = ppo_engine.build_ppo(str(ref_path))
+            ref_model = build_policy(manifest, ref_path, spec.intent_api, ppo_engine.build_ppo)
             load_state_into(ref_model, str(ref_path))
             for p in ref_model.parameters():
                 p.requires_grad = False
@@ -789,6 +731,12 @@ def _torch_ppo(st: _CoreRun) -> None:
     epochs_eff, ref_model, kick_kl = st.epochs_eff, st.ref_model, st.kick_kl
     demo_bank, demo_coef, demo_per_mb = st.demo_bank, st.demo_coef, st.demo_per_mb
     import worker.ppo.engine as ppo_engine
+
+    mode = policy_mode(manifest)
+    if mode == "intent":
+        reject_unsupported_intent_knobs(
+            manifest, demo_bank, demo_coef, float(manifest.get("value_anchor", 0.0) or 0.0)
+        )
 
     st.shards_root = ppo_shards_root(spec.job_dir, iter_info)
     # ---- PPO：load → chunk → update（同一 backend 调用链，D4） ----
@@ -840,38 +788,57 @@ def _torch_ppo(st: _CoreRun) -> None:
     # 才走 mmap + 逐批上卡。lazy 是独立开关，回滚 = 不带这个键。
     ppo_loader = str(manifest.get("ppo_loader", "eager") or "eager")
     try:
-        _load_ppo_data(st, ppo_engine)
+        _load_ppo_data(st, st.spec.intent_api if mode == "intent" else ppo_engine)
         total_steps, chunks = st.total_steps, st.chunks
-        agg = ppo_engine.ppo_update(
-            TorchUpdateSpec(
-                model=model,
-                opt=opt,
-                chunks=chunks,
-                epochs=epochs_eff,
-                device=device_t,
-                kl_coef=float(manifest["kl_coef"]),
-                # ent_coef：None（旧 hub / 未配）→ 引擎常量 ENT_COEF；0.0 是合法值，不能 `or` 兜底。
-                ent_coef=(
-                    None if manifest.get("ent_coef") is None else float(manifest["ent_coef"])
-                ),
-                ref_model=ref_model,
-                kickstart_kl=kick_kl,
-                demo_bank=demo_bank,
-                demo_bc_coef=demo_coef,
-                demo_per_mb=demo_per_mb,
-                # value 门控牵引（x26-obs it90 诊断；缺席 = 0.0 = 关，老行为逐字节不变）。
-                value_anchor=float(manifest.get("value_anchor", 0.0) or 0.0),
+        if mode == "intent":
+            # intent 的更新入口收 `**update_kwargs`（HeadUpdateSpec 端口）：只有它认识的
+            # 旋钮——warmup / ref / kickstart KL / RNG / seed。demo/value_anchor/ent_coef
+            # 已在上面响亮拒收。api 由远端 worker 注入（本核不 import L4 的 ppo.intent）。
+            api = st.spec.intent_api
+            if api is None:
+                raise ProtocolError("intent 训练核缺少注入的 intent_api——拒收")
+            agg = api.update(
+                model,
+                opt,
+                chunks,
+                epochs_eff,
+                device_t,
                 rng=st.rng,
-                # ★ 取消接线（R2-5）：今天这条调用**没有**传它——不传则取消延迟永远是
-                # 「跑完才响应」。训练侧那条（`trainer/stream.py`）传的是双缓冲预采回调，
-                # 与这里不是同一个调用点，别去动那一条。
-                on_epoch_done=_cancel_at_epoch_boundary if should_cancel is not None else None,
-                # 组 3（日志节食）：epoch 行 + PPO 完成行攒成一行，未完成时每 60s 心跳一次。
-                progress=train_b,
-                progress_head=f"job {jid}: PPO 训练中",
-                lazy=ppo_loader == "lazy",
+                ref_model=ref_model,
+                kl_coef=float(kick_kl),
+                value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
             )
-        )
+        else:
+            agg = ppo_engine.ppo_update(
+                TorchUpdateSpec(
+                    model=model,
+                    opt=opt,
+                    chunks=chunks,
+                    epochs=epochs_eff,
+                    device=device_t,
+                    kl_coef=float(manifest["kl_coef"]),
+                    # ent_coef：None（旧 hub / 未配）→ 引擎常量 ENT_COEF；0.0 是合法值，不能 `or` 兜底。
+                    ent_coef=(
+                        None if manifest.get("ent_coef") is None else float(manifest["ent_coef"])
+                    ),
+                    ref_model=ref_model,
+                    kickstart_kl=kick_kl,
+                    demo_bank=demo_bank,
+                    demo_bc_coef=demo_coef,
+                    demo_per_mb=demo_per_mb,
+                    # value 门控牵引（x26-obs it90 诊断；缺席 = 0.0 = 关，老行为逐字节不变）。
+                    value_anchor=float(manifest.get("value_anchor", 0.0) or 0.0),
+                    rng=st.rng,
+                    # ★ 取消接线（R2-5）：今天这条调用**没有**传它——不传则取消延迟永远是
+                    # 「跑完才响应」。训练侧那条（`trainer/stream.py`）传的是双缓冲预采回调，
+                    # 与这里不是同一个调用点，别去动那一条。
+                    on_epoch_done=_cancel_at_epoch_boundary if should_cancel is not None else None,
+                    # 组 3（日志节食）：epoch 行 + PPO 完成行攒成一行，未完成时每 60s 心跳一次。
+                    progress=train_b,
+                    progress_head=f"job {jid}: PPO 训练中",
+                    lazy=ppo_loader == "lazy",
+                )
+            )
     except ProtocolError:
         raise
     except JobCancelledError:
@@ -882,7 +849,7 @@ def _torch_ppo(st: _CoreRun) -> None:
     except Exception as e:
         raise job_body_error("grad（PPO 更新）", e) from e
     # P0.5：T_ppo 进传输账（与 T_in/T_out 同一条 `wire` 行 ⇒ 占比可复算，不用人肉拼日志）。
-    ppo_sec = _ppo_done_log(jid, t_ppo, train_b, chunks, total_steps, agg)
+    ppo_sec = ppo_done_log(jid, time.time() - t_ppo, train_b, chunks, total_steps, agg)
     # ---- P1-4（2026-10-21）：产物段自己的账（save_weights_json / _ppo_save / pack_*）----    # 这一段在关键路径上、**不属于 `ppo=`**（`t_ppo` 在 `ppo_update` 之后就已结束），
     # 但日志的 `other=` 格又被当成「准备段 CPU」解释了 ⇒ 归因不闭合。读数只在
     # `PPO_CUDA_DIAG=1` 时打一行（稳态不增行，日志节食的约束不变）。
@@ -912,8 +879,6 @@ def _torch_artifacts(st: _CoreRun) -> None:
     # 尚未执行的惰性图（权重是最新一轮 `mark_step` 时的快照，不是本轮终态）。
     import torch
 
-    from worker.data.weights_io import save_weights_json
-
     xla_mark_step(device_t)
     # ⚠ 用 raw_model 而非 model：DP 包装的 state_dict 键带 "module." 前缀（已实证），写出去会让
     #   ckpt 与单卡路径互不兼容（课程 resume 会炸）。raw_model 与 DP 共享参数对象，视图对两者等价。
@@ -924,7 +889,14 @@ def _torch_artifacts(st: _CoreRun) -> None:
     host = HostModule(raw_model)
     _a0 = time.time()
     wj_path = job_dir / "weights.json"
-    save_weights_json(host, str(wj_path))
+    if policy_mode(manifest) == "intent":
+        from worker.models.intent_net import export_intent_weights
+
+        export_intent_weights(host, str(wj_path))
+    else:
+        from worker.data.weights_io import save_weights_json
+
+        save_weights_json(host, str(wj_path))
     _a1 = time.time()
     # ★ opt-blob-diet（2026-09-24，§3.2 W1 / §3.6-8）：把本轮产出的 weights.json **原始
     # 字节**也写进 blob_cache（键 = sha256）。下一轮 hub 的 `init_weights_fp` =
@@ -1024,6 +996,13 @@ def run_training_core(base_url: str, token: str, spec: TrainSpec) -> tuple[dict,
     if spec.backend == "paddle":
         # ★ Paddle 核是**独立函数**（下面）而不是本函数里的分支：本函数第一段就 `import torch`，
         #   而 AI Studio 的训练任务镜像里根本没有 torch ⇒ 必须在它之前分出去。
+        # intent 没有 Paddle twin（`IntentNet` 只有 torch 版；DECISIONS §2026-11-28
+        # hier-p4a-option6 的 Paddle 边界）⇒ 响亮拒收，不让它拿 per-tick 的 Paddle 核跑错。
+        if policy_mode(spec.manifest) == "intent":
+            raise ProtocolError(
+                "intent 训练核只有 torch 实现（IntentNet 无 Paddle twin）——拒收；"
+                "请把该 job 派给 torch worker"
+            )
         return _run_training_core_paddle(base_url, token, spec)
     if spec.backend != "torch":
         raise ProtocolError(f"未知训练后端 backend={spec.backend!r}（只认 torch / paddle）")
@@ -1279,7 +1258,9 @@ def _paddle_ppo(st: _CoreRun) -> None:
         raise
     except Exception as e:
         raise job_body_error("grad（PPO 更新）", e) from e
-    st.ppo_sec = _ppo_done_log(jid, t_ppo, train_b, st.chunks, st.total_steps, agg)
+    st.ppo_sec = ppo_done_log(
+        jid, time.time() - t_ppo, train_b, st.chunks, st.total_steps, agg
+    )
     st.agg = agg
     st.steps_box = steps_box
 

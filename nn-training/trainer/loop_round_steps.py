@@ -379,7 +379,8 @@ class RoundSteps:
         """A2：**同机腿强制 `full`**，其余听请求（每轮边界重算，`args` 是共享可变体）。
 
         判据（plan/replay-corpus.plan.md §2 原文）：「同机没有 wire 收益，转换只会白烧 CPU」。
-        ⇒ 只有 `kind=ppo`（本机/节点 rollout → 远端 PPO）允许 `replay`：
+        ⇒ 只有 `kind=ppo`（本机/节点 rollout → 远端 PPO）允许 `replay`；intent 的
+        semi-MDP shard 没有 replay pre-pass（`export-intent-rollout.ts` 恒 full）⇒ 强制 full：
 
           | 轮形态 | rollout 在 | PPO 在 | replay |
           |---|---|---|---|
@@ -408,16 +409,23 @@ class RoundSteps:
             self._corpus_fmt_global_note = g
             log(f"[run_rl] 语料格式：控制台全局档 {g} 压过课程请求 {base}")
         same_machine = src == "node" or bool(getattr(args, "export_bundle", ""))
-        want = "full" if same_machine else req
+        # intent 的语料（`inject`/`a_intent`/`dt`）没有 replay 转换器：请求 replay 只会让
+        # 发布端 `ShardSlim` 判 `corpus_fmt` 不一致而拒发。强制 full（与同机腿同一条降级）。
+        intent = str(getattr(args, "mode", "per-tick")) == "intent"
+        want = "full" if (same_machine or intent) else req
         if want != req and want != getattr(self, "_corpus_fmt_note", ""):
             self._corpus_fmt_note = want
-            log(
-                f"[run_rl] 语料格式：请求 {req} 被降级为 {want} —— "
-                f"rollout_src={src or 'local'}"
-                f"{'/--export-bundle' if getattr(args, 'export_bundle', '') else ''}"
-                " 是**同机** rollout+PPO（kind=iter/run），语料不上路：replay 零收益，"
-                "且节点盘上不再有 obs（同机读 shard 的腿会断）"
+            why = (
+                "intent 线的 semi-MDP 语料没有 replay 转换器（导出器恒 full）"
+                if intent
+                else (
+                    f"rollout_src={src or 'local'}"
+                    f"{'/--export-bundle' if getattr(args, 'export_bundle', '') else ''}"
+                    " 是**同机** rollout+PPO（kind=iter/run）：语料不上路、replay 零收益，"
+                    "且节点盘上不再有 obs（同机读 shard 的腿会断）"
+                )
             )
+            log(f"[run_rl] 语料格式：请求 {req} 被降级为 {want} —— {why}")
         args.corpus_fmt = want
 
     def _note_collect_fallback(

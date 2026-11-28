@@ -1601,6 +1601,11 @@ function killChildTree(child: ChildProcess): void {
   t.unref?.()
 }
 
+/** D14 语料血缘参数：goal exporter 不认 `--course-fp`，其余（per-tick/intent/BC）都写。 */
+export function courseFpArgs(courseFp: string, isGoalRollout: boolean): string[] {
+  return courseFp && !isGoalRollout ? ['--course-fp', courseFp] : []
+}
+
 async function runGame(
   stage: number,
   seed: number,
@@ -1778,9 +1783,8 @@ async function runGame(
         if (isBcV6) {
           // v6 BC：权重已由 /v1/task 按 label_policy sha 缓存；argmax=教师标签，
           // sampled=策略采样标签。course_fp 进 export-rl-rollout 的 shard manifest。
-          // sampled=策略采样标签。course_fp 进 export-rl-rollout 的 shard manifest。
           // `--teacher-argmax` 已在上方按 labelMode 统一拼，这里不再重复。
-          if (courseFp) args.push('--course-fp', courseFp)
+          args.push(...courseFpArgs(courseFp, false))
         } else {
           if (isIntentRollout && replan > 0) args.push('--replan', String(replan))
           if (isGoalRollout) {
@@ -1789,9 +1793,9 @@ async function runGame(
           }
           // goal-nn 卡 A3：dodge 模式覆盖（''=不传，导出器按 stage 解析默认）。
           if (dodge) args.push('--dodge', dodge)
-          // D14：语料血缘 course_fp 进 shard manifest（仅 per-tick rollout——
-          // goal/intent exporter 不认识该参数）
-          if (courseFp && !isGoalRollout && !isIntentRollout) args.push('--course-fp', courseFp)
+          // D14：语料血缘 course_fp 进 shard manifest（intent exporter 也认该参数；
+          // 漏传 ⇒ 发布端 D14 全剔 ⇒ 空 payload abort）。
+          args.push(...courseFpArgs(courseFp, isGoalRollout))
         }
       }
       args.push(

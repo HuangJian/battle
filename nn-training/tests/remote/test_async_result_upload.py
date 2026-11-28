@@ -244,7 +244,8 @@ def test_worker_loop_starts_the_next_job_before_the_upload_ends(
         up_started = threading.Event()
         releaser: dict[str, bool] = {}
 
-        def _upload(base, token, jid, result, **k):
+        def _upload(spec):
+            jid = spec.jid
             _stamp(f"up_block:{jid}")
             up_started.set()
             up_release.wait(30.0)
@@ -319,9 +320,9 @@ def test_worker_loop_marks_out_as_overlapped_in_the_phases_line(
     """
     logs: list[str] = []
 
-    def _upload(base, token, jid, result, **k):
+    def _upload(spec):
         # 真实 `post_result` 会在内部记这一段；这里照抄它的记账（25s = 用户口径的 out）
-        W._wire_add(jid, "result", 1024 * 1024, 25.0)
+        W._wire_add(spec.jid, "result", 1024 * 1024, 25.0)
         return 200
 
     monkeypatch.setattr(W, "post_result", _upload, raising=True)
@@ -368,8 +369,8 @@ def test_once_waits_for_the_result_and_nonzero_exit_on_failure(
 
     posted: list[str] = []
 
-    def _ok(b, t, jid, r, **k):
-        posted.append(jid)
+    def _ok(spec):
+        posted.append(spec.jid)
         return 200
 
     monkeypatch.setattr(W, "post_result", _ok, raising=True)
@@ -389,7 +390,7 @@ def test_once_waits_for_the_result_and_nonzero_exit_on_failure(
     )
     assert n == 1 and posted == [JID1], f"回传必须已经送出去（drain）：n={n} {ok_logs}"
 
-    def _boom(b, t, jid, r, **k):
+    def _boom(spec):
         raise RetryableError("result POST 重试 5 次仍失败: HTTP None")
 
     monkeypatch.setattr(W, "post_result", _boom, raising=True)
@@ -429,8 +430,8 @@ def test_cancelled_job_never_uploads_and_still_gets_its_wire_line(
     monkeypatch.setattr(JR, "abandon_job", lambda *a, **k: None, raising=True)
     posted: list[str] = []
 
-    def _post(b, t, jid, r, **k):
-        posted.append(jid)
+    def _post(spec):
+        posted.append(spec.jid)
         return 200
 
     monkeypatch.setattr(W, "post_result", _post, raising=True)

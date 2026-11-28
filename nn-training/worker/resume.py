@@ -313,11 +313,22 @@ def merge_memory_shards(ask: ShardMergeSpec) -> tuple[int, int, int, str, str]:
     state_init = ask.state_init
     metrics_version = ask.metrics_version
     skipped, skipped_init, skipped_mver, first_init, first_mver = counters
+    # 首 3 例点名（与磁盘腿 `shard_lineage_ok` 同口径）：零落盘整轮被剔时，只给一个计数
+    # 没法判断是「节点没传 course_fp」还是「课程改过血缘」——2026-11-28 hier-option-3
+    # 现场只能靠重启二分。
+    mem_logged = 0
     for name, mm in sorted(mem.items()):
         if name in cands:
             continue
         if (course_fp or corpus_fp) and not d14_corpus_match(course_fp, corpus_fp, mm):
             skipped += 1
+            if mem_logged < 3:
+                mem_logged += 1
+                log(
+                    f"[publish] D14 mem: 剔除 {name}（shard 血缘 "
+                    f"{str(mm.get('course_fp'))[:12]}…/{str(mm.get('corpus_fp') or '-')[:12]}… != "
+                    f"job {course_fp[:12]}…/{corpus_fp[:12] or '-'}…）"
+                )
             continue
         if state_init and not shard_state_init_ok(mm, True):
             skipped_init += 1

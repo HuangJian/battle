@@ -335,12 +335,14 @@ def validate_args(args) -> None:
     #   ① 采集与 PPO 的 wave 级重叠（stream）不再存在：恒置 0（PPO 窗口由云 worker 承担，
     #      本机没有 PPO 窗口可重叠）；
     #   ② double-buffer 预采同规置 0；
-    #   ③ 本机 PPO 只有 per-tick 实现 ⇒ intent/goal 无路可走：**入口冻结、响亮拒启**
-    #      （实现保留，不静默报废能力）。盘上实测 0 门课程在用这两个 mode。
-    if getattr(args, "mode", "per-tick") != "per-tick":
+    #   ③ worker 训练核实现 per-tick 与 intent（2026-11-28 P′-4a：option 选择层是
+    #      intent 步 semi-MDP）；goal 仍无远端实现 ⇒ **入口冻结、响亮拒启**
+    #      （实现保留，不静默报废能力）。盘上实测 0 门课程在用 goal。
+    _mode = getattr(args, "mode", "per-tick")
+    if _mode not in ("per-tick", "intent"):
         raise SystemExit(
-            f"[run_rl] mode={getattr(args, 'mode', 'per-tick')!r} 无远端 PPO 实现（v1 红线只有 "
-            "per-tick）——本机 PPO 路径已随 §3 单一 PPO 路径退役，该 mode 入口暂冻结"
+            f"[run_rl] mode={_mode!r} 无远端 PPO 实现（worker 训练核只有 per-tick / intent）"
+            "——本机 PPO 路径已随 §3 单一 PPO 路径退役，goal 入口暂冻结"
             "（实现保留）；见 plan/accident.plan.md §3 的范围发现表"
         )
     args.stream = 0
@@ -349,12 +351,16 @@ def validate_args(args) -> None:
     # 缰绳必须 it1 就勒住（smash 轮）——warmup_iters!=0 会让首轮系数归零（见
     # run_rl.update_kwargs），属配置自相矛盾，启动期响亮拒绝。
     if bool(getattr(args, "kickstart_ref", False)):
-        if getattr(args, "mode", "per-tick") != "per-tick":
+        _kmode = getattr(args, "mode", "per-tick")
+        if _kmode not in ("per-tick", "intent"):
             raise SystemExit(
-                "[run_rl] kickstart_ref 只支持 per-tick（intent/goal 自带 out 系 ref，"
-                "双锚定语义冲突）——关掉课程 kickstart_ref"
+                "[run_rl] kickstart_ref 只支持 per-tick / intent —— goal 无远端 PPO，"
+                "关掉课程 kickstart_ref"
             )
-        if int(getattr(args, "warmup_iters", 1) or 0) != 0:
+        # intent 的 warmup 与缰绳可以共存：warmup 期策略权重零梯度（KL 恒 0），
+        # 缰绳从 it=warmup+1 起按 campaign 原点衰减（`schedule.kickstart_coef` 的
+        # policy_iter = (it-start_it)-warmup+1）。per-tick 没有 warmup 语义 ⇒ 仍要求 0。
+        if _kmode == "per-tick" and int(getattr(args, "warmup_iters", 1) or 0) != 0:
             raise SystemExit(
                 "[run_rl] kickstart_ref 要求 warmup_iters=0（缰绳 it1 必须生效；"
                 f"当前 {getattr(args, 'warmup_iters', 1)} 会让首轮系数归零）"
@@ -444,6 +450,14 @@ def apply_course(args, course: CourseConfig) -> None:
             f"[course] 课程 mode={course.mode} 与启动 mode={getattr(args, 'mode', 'per-tick')} "
             "不一致——课程自带 mode，勿再用 --mode 覆盖"
         )
+    # 课程是 mode 的最终来源：`run_rl` 在 argparse 后已跑过一次 `apply_mode_flags`，
+    # 但 serve 路径只传 `--course`，课程可能把 mode 从 per-tick 改成 intent ⇒
+    # `intent_rollout`/`goal_rollout` 必须按**最终** mode 重算（否则 dist 派
+    # `export-rl-rollout` 加载 IntentNet 权重，报 missing "conv.0.weight"）。
+    args.goal = course.mode == "goal"
+    from worker.modes import apply_mode_flags
+
+    apply_mode_flags(args)
 
 
 # ────────────── 多课程本机并发配额（plan multi-course-parallel-training §3.4 / P4-W1） ──

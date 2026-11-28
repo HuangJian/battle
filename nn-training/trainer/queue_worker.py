@@ -337,7 +337,10 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
 
             _sj = stage_json_for_args(q.args, task[0])
             _ov = args_rollout_overrides(q.args)
-            _cfp = course_fp_for_args(q.args)  # D14 语料血缘
+            # D14 语料血缘：本轮发布口径（`q.course_fp`，来自 loop 的启动冻结字节）优先；
+            # 只在本轮没给时回退到按 args 现算。逐任务重算会与发布端分叉
+            # （2026-11-28 hier-option-3：dist 任务缺 course_fp，整轮 shard 被 D14 剔空）。
+            _cfp = q.course_fp or course_fp_for_args(q.args)
             # 节点能力握手（4 个能力位，fail-closed）拆到传输层，
             # 见 common.task_client.check_node_capabilities。
             common.task_client.check_node_capabilities(

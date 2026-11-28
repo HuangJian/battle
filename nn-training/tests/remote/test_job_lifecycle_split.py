@@ -39,7 +39,7 @@ if str(ROOT) not in sys.path:
 
 import remote.job_lifecycle as jl_mod
 import remote.worker as worker_mod
-from remote.job_lifecycle import AcquireSpec
+from remote.job_lifecycle import AcquireSpec, PostResultSpec
 from tests.helpers import remote_dag as dag
 
 JL_FILE = ROOT / "remote" / "job_lifecycle.py"
@@ -276,14 +276,31 @@ def test_host_reference_counts_as_a_seam_keeps_post_result_patches_alive() -> No
                 for n in ast.walk(node)
                 if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
             }
-    assert "post_result" in loads.get("_open_loop", set()), (
-        "会话装配（`_open_loop`）不再引用 post_result ⇒ `patch remote.worker.post_result` 变空操作，"
+    # 适配器（旧 4 参 + kw → PostResultSpec）内部按模块全局调 `post_result`，
+    # 于是 `patch remote.worker.post_result` 仍能拦住真正的回传。
+    assert "post_result" in loads.get("_upload_result", set()), (
+        "适配器不再引用 post_result ⇒ `patch remote.worker.post_result` 变空操作，"
         "那批测试要改指 remote.job_lifecycle"
     )
-    # 而且它是被**传值**（关键字实参 `upload=`），不是被调用——这正是「无调用点但接缝仍在」
-    # 的形态。哪天改成调用（`upload=post_result(...)`）或属性式（`jl.post_result`），语义就变了。
-    assert "post_result" not in _bare_calls(WORKER_FILE), (
-        "worker.py 里出现了 post_result 的调用点——该行不再是「传值引用」，分档需重判"
-    )
+    assert "_upload_result" in loads.get("_open_loop", set())
     src = WORKER_FILE.read_text(encoding="utf-8")
-    assert "upload=post_result" in src, "引用形态变了（不再是关键字实参传值）——seam 需重判"
+    assert "upload=_upload_result" in src, "引用形态变了（不再是关键字实参传值）——seam 需重判"
+
+
+def test_upload_adapter_builds_post_result_spec(monkeypatch) -> None:
+    """旧 4 参 + kw 的回传形状必须装进 `PostResultSpec`（2026-11-28 现场：
+    `post_result() got an unexpected keyword argument 'lease_token'`）。"""
+    seen: list[PostResultSpec] = []
+
+    def _fake(spec: PostResultSpec) -> int:
+        seen.append(spec)
+        return 200
+
+    monkeypatch.setattr(worker_mod, "post_result", _fake)
+    rc = worker_mod._upload_result(
+        "http://hub", "tok", "jid1", {"a": 1}, lease_token="L", mode="backup", worker_id="w"
+    )
+    assert rc == 200
+    spec = seen[0]
+    assert (spec.base_url, spec.token, spec.jid, spec.result) == ("http://hub", "tok", "jid1", {"a": 1})
+    assert (spec.lease_token, spec.mode, spec.worker_id) == ("L", "backup", "w")

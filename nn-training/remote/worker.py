@@ -33,7 +33,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from common.cli import house_parser, run_main
 from common.log_bundle import LogBundle
@@ -233,6 +233,9 @@ from remote.job_fs import (
     unpack_payload_or_fail as unpack_payload_or_fail,
 )
 from remote.job_lifecycle import AcquireSpec as AcquireSpec
+from remote.job_lifecycle import (
+    PostResultSpec as PostResultSpec,
+)
 
 # 作业取活 / 生命周期 / 回传面（S4 第八刀 → `remote/job_lifecycle.py`）：**显式转发**。
 # 宿主（`run_job` / `worker_loop` / `_prefetch_fill`，仍在本模块）经这些转发名调用 ⇒
@@ -335,6 +338,7 @@ from remote.result_upload import (
 from remote.result_upload import (
     ResultUploader as ResultUploader,
 )
+from remote.train_common import IntentApi
 from remote.train_core import TrainSpec as TrainSpec
 from remote.train_core import (
     run_training_core as run_training_core,
@@ -513,6 +517,21 @@ def _guard_code_and_device(st: JobState) -> None:
         )
 
 
+def _intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
+    """intent 训练核的注入端口（P′-4a）：`train_core`(L4) 不能 import
+    `worker.ppo.intent`(L4)——L4→L4 是反向边。本模块(L5)站在它上面，按 mode 装配后
+    **向下注入**；Paddle 镜像没有 torch，故只在 torch + intent 时才 import（paddle 由
+    训练核入口响亮拒收）。
+    """
+    if str(manifest.get("mode", "per-tick")) != "intent" or backend == "paddle":
+        return None
+    import worker.ppo.intent as ppo_intent
+
+    # 模块对象对 Protocol 的结构匹配在**赋值**处 mypy 不认（函数实参处认）；
+    # 运行时模块就带 `build_rl_net`，cast 只补类型。
+    return cast("IntentApi", ppo_intent)
+
+
 def run_job(spec: RunJobSpec) -> dict:
     """执行单个 job：下载 → 校验 → PPO → 产出 weights_json + opt tar → POST。
 
@@ -582,6 +601,7 @@ def run_job(spec: RunJobSpec) -> dict:
     # 本模块只剩「作业壳」：网络 / 校验 / 分叉 / 上报。核不认识 hub 的作业面，也不 import
     # 本模块（守卫钉住）；它读的模块全局都是**它自己命名空间**的（seam-free，见那边头部）。
     try:
+        intent_api = _intent_api_for(st.manifest, st.backend)
         train_spec = TrainSpec(
             jid=st.jid,
             job_dir=st.job_dir,
@@ -601,6 +621,7 @@ def run_job(spec: RunJobSpec) -> dict:
             epoch_mult=epoch_mult,
             backend=st.backend,
             preloaded=preloaded,
+            intent_api=intent_api,
             # opt-blob-diet：五源解析在壳里做完（必须早于 rollout），训练核只消费结果。
             init_w=st.init_w,
             weights_src=st.weights_src,
@@ -852,6 +873,35 @@ class _LoopServices:
     prev_p1_observer: object
 
 
+def _upload_result(
+    base_url: str,
+    token: str,
+    jid: str,
+    result: dict,
+    *,
+    lease_token: str = "",
+    mode: str = "ok",
+    worker_id: str = "",
+) -> int:
+    """`ResultUploader` 的旧 4 参 + kw 协议 → `PostResultSpec`（P0-3 后唯一适配点）。
+
+    `post_result` 按调用时解析（模块全局）——`patch remote.worker.post_result` 的 9 处
+    注入仍然有效；不这么写，本地 worker 会在结果回传最后一米炸
+    `TypeError: post_result() got an unexpected keyword argument 'lease_token'`。
+    """
+    return post_result(
+        PostResultSpec(
+            base_url,
+            token,
+            jid,
+            result,
+            lease_token=lease_token,
+            mode=mode,
+            worker_id=worker_id,
+        )
+    )
+
+
 def _open_loop(spec: WorkerLoopSpec) -> _LoopServices:
     """起一次会话的会话级服务（让路 → hub 计划 → 身份/生命周期 → 回传 → 预取表）。
 
@@ -868,7 +918,7 @@ def _open_loop(spec: WorkerLoopSpec) -> _LoopServices:
     # P2.5：`post_result` 按**调用时**解析 ⇒ patch `remote.worker.post_result` 仍生效。
     uploader = make_uploader(
         UploadSpec(
-            upload=post_result,
+            upload=_upload_result,
             mode=spec.result_upload,
             log=log,
             record_wire=record_upload_wire,

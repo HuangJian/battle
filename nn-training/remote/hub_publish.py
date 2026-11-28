@@ -184,6 +184,12 @@ def _stage_manifest(spec: PublishSpec, facts: PublishFacts) -> tuple[dict[str, o
         "mb": spec.mb,
         "lr": spec.lr,
         "kl_coef": spec.kl_coef,
+        # intent 的 value 预热：只在 >0 时出现（per-tick 恒 0 ⇒ 旧 manifest 字节不变）。
+        **(
+            {"value_warmup_epochs": int(spec.value_warmup_epochs)}
+            if int(spec.value_warmup_epochs) > 0
+            else {}
+        ),
         "kl_cap": spec.kl_cap,
         "adv_norm": spec.adv_norm,
         "normalize_ret": bool(spec.normalize_ret),

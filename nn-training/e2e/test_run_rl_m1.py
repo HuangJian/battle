@@ -298,10 +298,19 @@ def test_validate_args_kickstart_gates() -> None:
         validate_args(ok)
     except SystemExit as e:
         raise AssertionError(f"合法组合不应拦截：{e}") from e
-    bad_mode = types.SimpleNamespace(mode="intent", kickstart_ref=True, warmup_iters=0)
+    # intent（P′-4a）：缰绳可与 value warmup 共存（warmup 期策略零梯度，KL 恒 0）。
+    for warm in (0, 1):
+        intent_ok = types.SimpleNamespace(
+            mode="intent", kickstart_ref=True, warmup_iters=warm
+        )
+        try:
+            validate_args(intent_ok)
+        except SystemExit as e:
+            raise AssertionError(f"intent + warmup={warm} 不应拦截：{e}") from e
+    bad_mode = types.SimpleNamespace(mode="goal", kickstart_ref=True, warmup_iters=0)
     try:
         validate_args(bad_mode)
-        raise AssertionError("intent + ref 应拦截")
+        raise AssertionError("goal + ref 应拦截")
     except SystemExit:
         pass
     bad_warm = types.SimpleNamespace(mode="per-tick", kickstart_ref=True, warmup_iters=1)
