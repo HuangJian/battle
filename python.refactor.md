@@ -89,7 +89,7 @@
 **仍开放的真欠账（按重要性 × 复杂度）**：
 
 1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import**：G19 只冻结「打私有名」（2026-11-28 已到 **352 / 83**，见下方增量节）；全量 4.7k 行含 `monkeypatch` 的面仍无闸，端口对象先行。
-2. **P0-1 `TrainingLoop`**：协作对象已收七刀（MRO 21 → 15），但 `TrainingSteps` / `TrainingRemote*` / `TrainingEval` / `TrainingGuards*` / `TrainingLifecycle` 仍是混入；按下方剩余簇逐刀迁移，不一次性改 MRO。
+2. **P0-1 `TrainingLoop`**：协作对象已收八刀（MRO 21 → 14），但 `TrainingSteps` / `TrainingRemote*` / `TrainingEval` / `TrainingGuards*` / `TrainingLifecycle` 仍是混入；按下方剩余簇逐刀迁移，不一次性改 MRO。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
 5. **P0-2 / P0-3 门禁收紧**：现在 200 行 / 8 参，目标是 120 行 / CC>40 / 7 参；CC 至今没有测量口径。
@@ -169,8 +169,13 @@ MRO **19 → 18**，`TrainingSteps.__bases__` = `(TrainingRemote, TrainingEval)`
 经 `leg_abort` 活读数与 `abort_leg()` 具名命令共享。组合根留五个一行壳，Drive 成功落位
 与 `loop_serve._revive_hygiene` 热引擎复活都走 `reset_remote_fail()`；MRO **16 → 15**。
 确定性失败不耗配额、鉴权/闭锁立即停腿、可重试失败三次停腿的语义不变。
+**P0-1 第八刀（同日，直推传输）**：`trainer/loop_remote_push.py::TrainingRemotePush` →
+`PushTransport` + `PushHost`。会话 `RemotePpoJob` 仍由发布相位持有、只活一轮；传输对象
+不缓存会话或字节，三个方法显式收下 `sess`。宿主只提供 `code_zip_path` / `smoke` 活读数
+与 `exporter` 协作对象句柄；组合根保留三个旧名一行壳并单次装配。MRO **15 → 14**，
+发布/换节点重提交/等待与 `wire_hub` 透传语义不变。
 
-**P0-1 剩余簇（2026-11-28，第七刀之后；`docs/nn/engineering.md` §395–§397 为每刀细节）**。
+**P0-1 剩余簇（2026-11-28，第八刀之后；`docs/nn/engineering.md` §395–§398 为每刀细节）**。
 排序判据 = 自有状态占比高、入边少的先做；每一刀仍是「对象拥有自己的状态 / 宿主读面走
 Protocol property / 组合根留一行壳 / 写面收成具名落位方法」。入边与跨簇调用是 2026-11-28 的 AST 实测。
 
@@ -180,7 +185,7 @@ Protocol property / 组合根留一行壳 / 写面收成具名落位方法」。
 | 2 | `TrainingSteps` 剩余课程/统计/取证（`loop_steps.py` / 6） | 12 处（Job 8 · RoundSteps 3 · core 1；Volume 经 core 的公开 `commit_journal` 接缝） | 无账本槽；仍借 `_node_rollout_sec` / `_payload_parts` / `_rotate_seed` 等宿主读数 | 结算账本已独立成 `IterLedger`，`_eval_thread` 仍归 Eval | ✅ **第六刀已落**：12 槽 + `land` / `view` + 三个落账方法归 `IterLedger`；本簇六个叶子方法尚未对象化 |
 | 3 | `TrainingEval`（`loop_eval.py` / 17） | 7 处（lifecycle 3 · round_steps 3 · gate 1） | `_eval_*` 10 格 | 读 `_eval_at_set` / `_eval_every` / `_traj_dir` / `_jsonl_path`；`_eval_thread` 被 Steps/Job 读写 | 占位 `_eval_on_round` 已由组合根壳压住，可随簇平移 |
 | 4 | ~~`TrainingRemoteFail`（4）~~ ✅ **第七刀已落（2026-11-28）** | 7 处（全在 Drive，经组合根壳） | `_remote_fail` 已归 `RemoteFailPolicy` | `_leg_abort` 仍归宿主；对象只读 `leg_abort`、经 `abort_leg()` 写 | 已完成：MRO 16 → 15；成功落位与复活卫生共用 `reset_remote_fail()` |
-| 5 | `TrainingRemotePush`（3） | 2 处（Job） | 无 | 读 `sess` / `exporter.ts_code_view()` | 先定 `sess` 所有权 |
+| 5 | ~~`TrainingRemotePush`（3）~~ ✅ **第八刀已落（2026-11-28）** | 2 处（Job，经组合根壳） | 无 | `sess` 仍由调用方按轮持有；读 `exporter.ts_code_view()` | 已完成：`PushTransport` 无会话/字节缓存；MRO 15 → 14 |
 | 6 | `TrainingRemoteJob`（20） | 6 处（Drive 5 · core 1） | `_wire` / `_code_sha256` / `_code_zip_path` / `_published_mem` / `_demo_raw` / `_bundle_index` | 借 `_commit_journal` / `_evalboard_idle` / `_forensics` / `_per_stage_quota`；账本改经 `land_iter_ledger` / `iter_ledger`；写 `_collect_child` / `_greedy_stats` | 统一 `sess`；`_collect_child` 需宿主 getter/setter |
 | 7 | `TrainingRemoteDrive`（6） | 2 处（round_steps） | `_node_rollout_sec` / `_redo_err_note`（`_rollout_sec` 已归 `IterLedger`，`_remote_fail` 归失败策略） | 经组合根调 Fail 7 · Job 5；账本经 `land_iter_ledger` 写；写 `_report`、经 `abort_leg()` 停腿 | 排在 5–6 之后（远程腿组合点） |
 | 8 | `TrainingGuards*`（Trip 2 / Leg 8 / Gate 4 / Sweep 1） | 各 1–2 处（round_steps） | `_tripped` / `_kl_streak` / `_ent_*` / `_burn_*` / `_pair_kill_streak` / `_stop_cause` / `_stop_detail` / `_soft_remediate_count` / `_gate_notes_logged` / `_min_train_warned` / `_cloud_halted` / `_leg_abort` | 借 `_ledger_apply` / `_sync_cloud_halt` / `_eval_on_round` / `_is_soft_verdict` | 先四叶，最后 `TrainingGuards`（入边 22 处 / 6 文件） |

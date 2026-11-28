@@ -43,6 +43,7 @@ from trainer.loop_iter_dir import IterWorkspace
 from trainer.loop_ledger import IterLedger, IterLedgerView
 from trainer.loop_lifecycle import TrainingLifecycle
 from trainer.loop_remote_fail import RemoteFailPolicy, RemoteFailState
+from trainer.loop_remote_push import PushTransport
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_steps import TrainingSteps
 from trainer.loop_volume import GreedyView, VolumePlanner, VolumeView
@@ -57,6 +58,7 @@ from worker.loop_round import (
     ROUND_SMOKE_STOP,
     ROUND_STOP,
     ROUND_WAIT,
+    RemotePpoJob,
     RoundContext,
     RoundOutcome,
     RoundYieldError,
@@ -143,6 +145,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     volume: VolumePlanner
     #: 远端失败策略协作对象（P0-1 第七刀；只拥有连续失败计数）。
     remote_fail: RemoteFailPolicy
+    #: 直推传输协作对象（P0-1 第八刀；无自有状态，会话由调用方持有）。
+    push: PushTransport
 
     def __init__(self, args, ppo_backend, bun, update_kwargs) -> None:
         """槽位声明分三段；顺序 = 旧 `__init__` 的赋值顺序，各 mixin 只读写。"""
@@ -158,6 +162,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.volume = VolumePlanner(self)
         self.ledger = IterLedger(self)
         self.remote_fail = RemoteFailPolicy(self)
+        self.push = PushTransport(self)
 
     def _init_core_state(self, args, ppo_backend, bun, update_kwargs) -> None:
         """构造入参与宿主句柄 / 迭代起点与派发状态 / 轨迹根与 JSONL 落点 / M2 启动清场。"""
@@ -345,6 +350,15 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         return Path(self._jsonl_path)
 
     @property
+    def code_zip_path(self) -> Path:
+        """本轮代码快照 zip（发布相位写；直推传输只读）。"""
+        return cast(Path, self._code_zip_path)
+
+    @property
+    def smoke(self) -> bool:
+        return bool(getattr(self.args, "smoke", False))
+
+    @property
     def leg_abort(self) -> bool:
         return self._leg_abort
 
@@ -484,6 +498,15 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     def _bump_remote_fail(self, it: int, what: str) -> bool:
         return self.remote_fail.bump_remote_fail(it, what)
+
+    def _push_submit_node(self, sess: RemotePpoJob, i: int) -> None:
+        self.push.submit_node(sess, i)
+
+    def _push_submit_first(self, sess: RemotePpoJob) -> None:
+        self.push.submit_first(sess)
+
+    def _push_fetch(self, sess: RemotePpoJob) -> dict:
+        return self.push.fetch(sess)
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:
         self.ledger.land(fields)

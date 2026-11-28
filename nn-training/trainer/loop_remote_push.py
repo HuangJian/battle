@@ -1,14 +1,14 @@
-"""loop_remote_push —— **直推腿** mixin（2026-09-25 S4 第二十二刀从 `trainer/loop_remote.py` 拆出）。
+"""loop_remote_push —— 直推传输协作对象（P0-1 第八刀）。
 
 判据同源：「**把一份 job 送到节点**」（提交 → 首发择机 → 取回择机）。三种上云形态
-（本机轮 / `kind=iter` 整轮 / `kind=run` 整段）都要走它；本簇**不碰**任何 PPO / 落位 / 事件
-语义，只依赖 `remote.push_client` 的两个入口与 `trainer.loop_transport._push_over_nodes`
+（本机轮 / `kind=iter` 整轮 / `kind=run` 整段）都要走它；本簇**不碰**任何 PPO / 落位 /
+事件语义，只依赖 `remote.push_client` 的两个入口与 `trainer.loop_transport._push_over_nodes`
 （failover 判决单源——与 `_push_job_round` 同一份）。
 
-依赖方向：`class TrainingRemoteJob(TrainingRemotePush)`——job 四步的发布/取回相位调用本簇，
-组合根 `TrainingRemote` 经它继承（**调用者依赖被调用者**）。
+会话 `RemotePpoJob` 由发布相位持有、只活一轮；传输对象**无自有状态**，每次调用显式收下它，
+不缓存 payload / weight 字节，也不缓存会话。宿主只提供代码包、出包器与 smoke 开关的活读数。
 
-**DI seam 是本模块自己的**：本簇的方法体读 `_push_submit` / `_push_wait_result` ⇒ 它们
+**DI seam 是本模块自己的**：方法体读 `_push_submit` / `_push_wait_result` ⇒ 它们
 在**本模块**命名空间解析，测本簇的用例必须 patch `trainer.loop_remote_push.*`（patch 旧的
 `trainer.loop_remote.*` 会变成静默空操作）。
 """
@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from common.log import log
 from common.protocol import ProtocolError, find_payload
@@ -30,20 +30,23 @@ if TYPE_CHECKING:
     from trainer.loop_export import BundleExporter
 
 
-class TrainingRemotePush:
-    """直推腿：把 job 提交给节点 / 首发择机 / 取回择机。"""
+class PushHost(Protocol):
+    @property
+    def code_zip_path(self) -> Path: ...
 
-    # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）。
-    # 与 `trainer/loop_steps.py` 的同类声明**有意并存**：混入的状态契约必须在**每个**文件里对
-    # mypy 可见（否则本文件里的 `self.args` 会被判成未声明属性），而运行期的唯一真相
-    # 是那个被实例化的组合类。下游混入（Job / Drive）经继承看得见这一组声明。
-    args: Any
-    #:`_remote_ppo_publish` 写入、本簇读取的两个传输产物（内容寻址的 code / TS 码 zip）。
-    _code_zip_path: Any
-    #: 产物出包协作对象（P0-1 第三刀）：TS 运行时 zip 的读者改问 `ts_code_view()`。
     exporter: BundleExporter
 
-    def _push_submit_node(self, sess: RemotePpoJob, i: int) -> None:
+    @property
+    def smoke(self) -> bool: ...
+
+
+class PushTransport:
+    """直推传输：提交 / 首发择机 / 取回择机；会话由调用方持有。"""
+
+    def __init__(self, host: PushHost) -> None:
+        self._host = host
+
+    def submit_node(self, sess: RemotePpoJob, i: int) -> None:
         """向第 i 个直推节点提交 job（**发布**动作），并把传输读数记进会话。
 
         payload / code / blob 一律**从 job 目录重读盘**：会话刻意不持有几十 MB 的字节
@@ -62,35 +65,35 @@ class TrainingRemotePush:
             if (bp := blob_path(job_dir, n)).exists()
         }
         # M0：submit_job 返回本轮实测传输账（body/payload/code 字节 + 上传秒）
-        ts_zip = self.exporter.ts_code_view().zip_path if sess.rollout_spec else None
+        ts_zip = self._host.exporter.ts_code_view().zip_path if sess.rollout_spec else None
         sess.submit_wire = _push_submit(
             str(node["url"]),
             str(node.get("authKey", "")),
             JobUpload(
                 manifest=sess.manifest,
                 payload_zip=_pl.read_bytes(),
-                code_zip=self._code_zip_path.read_bytes(),
+                code_zip=self._host.code_zip_path.read_bytes(),
                 blobs=blobs,
                 ts_code_zip=Path(ts_zip).read_bytes() if ts_zip is not None else None,
-                echo=bool(getattr(self.args, "smoke", False)),
+                echo=self._host.smoke,
                 log=log,
             ),
         )
         sess.node_i = i
         log(f"[run_rl] push: job {sess.jid} 已提交 -> {node['url']}（等待 GPU 完成）")
 
-    def _push_submit_first(self, sess: RemotePpoJob) -> None:
+    def submit_first(self, sess: RemotePpoJob) -> None:
         """按序找第一个收下这份 job 的节点；全失败时把**确定性原因**原样上抛。
 
-        failover 判决在 `_push_over_nodes`（与 `_push_job_round` / `_push_fetch` 同一份）。
+        failover 判决在 `_push_over_nodes`（与 `_push_job_round` / `fetch` 同一份）。
         """
 
         def step(i: int, _node: dict) -> None:
-            self._push_submit_node(sess, i)
+            self.submit_node(sess, i)
 
         _push_over_nodes(sess.nodes, 0, step, log)
 
-    def _push_fetch(self, sess: RemotePpoJob) -> dict:
+    def fetch(self, sess: RemotePpoJob) -> dict:
         """等已提交的节点回结果；该节点失败就换下一个（**重提交**），全失败照旧上抛。
 
         与组合入口 `_push_job_round` 同序（逐节点「提交 → 等」，任一环节失败即换人），
@@ -100,7 +103,7 @@ class TrainingRemotePush:
 
         def step(i: int, node: dict) -> dict:
             if sess.node_i != i:
-                self._push_submit_node(sess, i)
+                self.submit_node(sess, i)
             result = _push_wait_result(
                 str(node["url"]),
                 str(node.get("authKey", "")),

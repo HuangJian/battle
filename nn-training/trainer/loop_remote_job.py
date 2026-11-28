@@ -4,8 +4,8 @@
 探活（`_remote_ppo_probe`）→ 取回（`_remote_ppo_fetch`）→ 三重校验落位（`_remote_ppo_land`），
 外加**组合入口** `_remote_ppo`（发布 → 等结果 → 落位；四个既有调用点的行为不变）。
 
-依赖方向：`class TrainingRemoteJob(TrainingRemotePush)`——发布相位用 `_push_submit_first`、
-取回相位用 `_push_fetch`（直推腿）；`TrainingRemoteDrive` 继承本模块。
+依赖方向：发布相位经组合根壳调用 `PushTransport.submit_first`，取回相位经壳调用
+`PushTransport.fetch`；`TrainingRemoteDrive` 继承本模块。
 
 本模块的**延迟 import** 刻意逐方法自带（`_remote_ppo_publish` 里的 `remote.hub_client` /
 `biz.config` / `biz.reward_library` / `trainer.dispatch_queue` / `remote.bundle`；落位相位拆成
@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from common.log import log
 from common.protocol import coef_active
 from remote import weights_standard
-from trainer.loop_remote_push import TrainingRemotePush
 from trainer.loop_transport import (
     BundleExportedError,
     SmokeVoidRoundError,
@@ -163,11 +162,13 @@ class _PublishSetup(NamedTuple):
     demo_per_mb: int
 
 
-class TrainingRemoteJob(TrainingRemotePush):
+class TrainingRemoteJob:
     """一个远端 PPO job 的四步 + 组合入口。"""
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）。
-    # 「有意并存」的理由同 `trainer/loop_remote_push.py`；`args` / `_code_zip_path` 由基类声明。
+    # 「有意并存」的理由同 `trainer/loop_steps.py`；组合类才是运行期的唯一真相。
+    args: Any
+    _code_zip_path: Path | None
     _traj_dir: Any
     _jsonl_path: Any
     #: greedy 结果配额（plan/greedy-outcome-quota rev4）：预筛阶段写；plan 只经 getattr 读。
@@ -189,6 +190,9 @@ class TrainingRemoteJob(TrainingRemotePush):
     #: 在每个文件里类型可见，否则 mypy 报 attr-defined。
     _commit_journal: Any
     _ensure_ts_code: Any
+    #: 直推传输协作对象（P0-1 第八刀）：组合根保留旧名一行壳，Job 只借用不继承。
+    _push_submit_first: Callable[[RemotePpoJob], None]
+    _push_fetch: Callable[[RemotePpoJob], dict]
     #: 结算账本唯一写面（P0-1 第六刀；实现在 `IterLedger`，组合根留转发壳）。
     land_iter_ledger: Any
     iter_ledger: Callable[[], IterLedgerView]
@@ -514,7 +518,7 @@ class TrainingRemoteJob(TrainingRemotePush):
                 manifest=manifest,
                 plan_bytes=plan_bytes,
                 init_weights_path=args.out,
-                code_zip_path=self._code_zip_path,
+                code_zip_path=cast(Path, self._code_zip_path),
                 job_dir=Path(job_root) / jid,
                 hub_url=hub_url,
                 note=f"run_rl --export-bundle（it{manifest['it']} 之后整段；" f"course={getattr(args, 'course_name', '') or '-'}）",

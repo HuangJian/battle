@@ -29,6 +29,34 @@
 
 ---
 
+## §398 P0-1 第八刀：直推传输独立成 `PushTransport`（2026-11-28）
+
+`trainer/loop_remote_push.py::TrainingRemotePush` 从 MRO 出列，改成同文件里的
+`PushTransport` 协作对象；宿主接缝由 `PushHost` 声明。`RemotePpoJob` 仍是发布相位持有、
+只活一轮的会话，传输对象不缓存会话、payload 或权重字节：`submit_node(sess, i)` /
+`submit_first(sess)` / `fetch(sess)` 每次显式接收它，换节点时照旧从 job 目录重读 payload、
+code 与 blob。
+
+宿主只提供 `code_zip_path` / `smoke` 两个活 property 与已装配的 `exporter` 对象句柄。
+组合根保留三个旧名一行壳（`_push_submit_node` / `_push_submit_first` / `_push_fetch`），
+只在 `__init__` 装配一次 `self.push`。`TrainingRemoteJob` 不再继承 Push，改在本地声明
+`args`、可空的 `_code_zip_path` 与两个具名 Callable 借手；代码快照发布后两个消费点分别
+用 `cast(Path, ...)` 表达「已建快照」的内部不变量，运行期不新增校验。
+
+行为不变量逐条保留：发布相位只提交、等待相位从当前节点开始；当前节点等待失败时换下一
+节点并先补提交；全节点失败仍由 `_push_over_nodes` 上抛确定性原因；`submit_wire` 仍写回
+会话并随结果以 `wire_hub` 上浮；smoke 回显与 TS zip 读取口径不变。
+
+`TrainingRemoteJob` 的基类少一格，`TrainingLoop.__mro__` **15 → 14**。
+`loop_remote_push.py` 显式 `Any` **2 → 0**；`args: Any` 只是随所有权从 Push 移到 Job，
+全仓净减 1。结构守卫覆盖对象成员/空自有状态集/Protocol/单次装配/一行壳、传输对象不进
+MRO、真组合根壳接线；e2e 用真 `TrainingLoop` 壳与真 `PushTransport` 驱动发布和换节点重发。
+
+门禁：定向行为/结构/e2e **75 passed**；完整 `nn-python-gate` ruff + mypy（1119 文件）+
+pytest **7116 passed / 4 skipped**；根 `bun run check` 绿。
+
+---
+
 ## §397 P0-1 第七刀：远端失败策略独立成 `RemoteFailPolicy`（2026-11-28）
 
 `trainer/loop_remote_fail.py::TrainingRemoteFail` 从 MRO 出列，改成同文件里的

@@ -150,6 +150,18 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_bump_remote_fail": "bump_remote_fail",
         },
     ),
+    "trainer/loop_remote_push.py": (
+        "PushTransport",
+        "push",
+        "PushHost",
+        ("submit_node", "submit_first", "fetch"),
+        set(),
+        {
+            "_push_submit_node": "submit_node",
+            "_push_submit_first": "submit_first",
+            "_push_fetch": "fetch",
+        },
+    ),
     # P0-1 第四刀：派发与让位（无自有状态 —— 轮级槽位归组合根，结果经 `land_rollout` 落位）。
     "trainer/loop_dispatch.py": (
         "Dispatcher",
@@ -330,6 +342,12 @@ STAYS = (
     "_abort_node_failure",
     "_handle_remote_failure",
     "_bump_remote_fail",
+    # P0-1 第八刀：直推传输的宿主活读面与三个旧名壳。
+    "code_zip_path",
+    "smoke",
+    "_push_submit_node",
+    "_push_submit_first",
+    "_push_fetch",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -341,7 +359,7 @@ STAYS = (
 ROUND_STEPS_BASES = ("object",)
 #: `TrainingLoop` 的**全量 MRO 名单**（本文件是这份名单的**唯一所有者**；S18/S19/S20 那几处
 #: 只钉相对位置，避开同一份名单三处各自漂）。S4 第二十二刀把 `TrainingRemote` 变成组合根
-#: （`Push ← Job ← {Fail, Job} ← Drive`）⇒ 四个新混入插在 `TrainingRemote` 之后、`TrainingEval` 之前。
+#: （`Job ← {Fail, Job} ← Drive`）；P0-1 第七/八刀又把 Fail / Push 移出 MRO。
 MRO_NAMES = [
     "TrainingLoop",
     "RoundSteps",
@@ -349,7 +367,6 @@ MRO_NAMES = [
     "TrainingRemote",
     "TrainingRemoteDrive",
     "TrainingRemoteJob",
-    "TrainingRemotePush",
     "TrainingEval",
     "TrainingGuards",
     # S4 第二十三刀把 `TrainingGuards` 的 13 个成员按判据同源切成四簇；组合根仍在原位，
@@ -692,6 +709,7 @@ def test_composition_is_exact() -> None:
     from trainer.loop_iter_dir import IterWorkspace
     from trainer.loop_ledger import IterLedger
     from trainer.loop_remote_fail import RemoteFailPolicy
+    from trainer.loop_remote_push import PushTransport
     from trainer.loop_volume import VolumePlanner
 
     for cls in (
@@ -702,6 +720,7 @@ def test_composition_is_exact() -> None:
         VolumePlanner,
         IterLedger,
         RemoteFailPolicy,
+        PushTransport,
     ):
         assert cls not in TrainingLoop.__bases__
         assert cls not in TrainingLoop.__mro__
