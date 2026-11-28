@@ -1,7 +1,7 @@
 """EvalBoard 心跳失败必须看得见（`worker/eval_heartbeat.write_state` 的两个训练侧调用点）。
 
 为什么单列一个文件：这两处（`Dispatcher.evalboard_yield` 关窗 /
-`TrainingLifecycle._evalboard_idle` 开窗）原先都是 `except Exception: pass`。静默的后果不是
+`LoopLifecycle._evalboard_idle` 开窗）原先都是 `except Exception: pass`。静默的后果不是
 「少写一个 JSON」，而是 console 的「训练忙碌中 / 已等 N 分钟」**永久停在旧值**——训练侧一切正常，
 屏幕上却像卡住，而这条链的读者正是靠那一个文件判断要不要干预。
 
@@ -44,9 +44,7 @@ def _recorder(calls: list[dict[str, Any]]) -> types.ModuleType:
 
 def _yield_probe() -> Dispatcher:
     """最小宿主：`evalboard_yield` 只碰 `eb_window` / `eb_thread`（`eb_thread` 可写）。"""
-    return Dispatcher(
-        types.SimpleNamespace(eb_window=threading.Event(), eb_thread=None)
-    )
+    return Dispatcher(types.SimpleNamespace(eb_window=threading.Event(), eb_thread=None))
 
 
 def test_evalboard_yield_writes_closed_window(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,14 +73,17 @@ def test_evalboard_idle_reports_heartbeat_failure_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: Any
 ) -> None:
     """开窗一侧同理；且**认领单元**这一步照常走（心跳失败不许拖住派发）。"""
-    from trainer.loop_lifecycle import TrainingLifecycle
+    from trainer.loop_lifecycle import LoopLifecycle
 
-    probe = object.__new__(TrainingLifecycle)
-    probe._eb_window = threading.Event()
-    probe._eb_thread = None
-    probe.bun = None
-    probe.args = types.SimpleNamespace(out=tmp_path)
-    probe._traj_dir = tmp_path
+    probe = LoopLifecycle(
+        types.SimpleNamespace(
+            eb_window=threading.Event(),
+            eb_thread=None,
+            bun=None,
+            args=types.SimpleNamespace(out=tmp_path),
+            traj_dir=tmp_path,
+        )
+    )
     claimed: list[int] = []
     monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", None)
     monkeypatch.setitem(
@@ -112,9 +113,7 @@ def test_batch_heartbeat_writes_the_patch(monkeypatch: pytest.MonkeyPatch) -> No
     assert calls == [{"it": 7, "unit_total": 3}], "心跳入参必须原样落到 write_state"
 
 
-def test_batch_heartbeat_reports_failure_once(
-    monkeypatch: pytest.MonkeyPatch, capsys: Any
-) -> None:
+def test_batch_heartbeat_reports_failure_once(monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
     # `warn_once` 的去重是**进程级**的（同一 key 只喊一次）。别的用例也会走到这个 key
     # （`test_batch_runner_split` 的「心跳不抛」那条就先把 `write_state` 打爆），
     # 于是「喊了几次」取决于谁先跑 —— 换一个**新的** router 让本用例自足。

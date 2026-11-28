@@ -155,7 +155,7 @@ def test_cluster_is_defined_in_loop_eval_only() -> None:
 def test_composition_keeps_eval_out_of_the_mro() -> None:
     from trainer.loop_core import TrainingLoop
     from trainer.loop_guards import TrainingGuards
-    from trainer.loop_lifecycle import TrainingLifecycle
+    from trainer.loop_lifecycle import LoopLifecycle
     from trainer.loop_round_steps import RoundSteps
     from trainer.loop_steps import TrainingSteps
 
@@ -165,8 +165,8 @@ def test_composition_keeps_eval_out_of_the_mro() -> None:
         RoundSteps,
         TrainingSteps,
         TrainingGuards,
-        TrainingLifecycle,
     )
+    assert LoopLifecycle not in TrainingLoop.__mro__
     assert all("Eval" not in base.__name__ for base in TrainingLoop.__bases__)
     assert TrainingLoop._eval_on_round.__module__ == "trainer.loop_core"
 

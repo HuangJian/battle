@@ -180,11 +180,19 @@ def _bare_loop(tmp_path: Path) -> TrainingLoop:
     loop = TrainingLoop.__new__(TrainingLoop)
     loop.args = types.SimpleNamespace(smoke=False)
     loop._consec_fail = 0
+    loop._start_it = 1
+    loop._rotate_seed = 0
+    loop._soft_remediate_count = 0
+    loop._train_sec_total = 0.0
+    loop._train_samples_total = 0.0
     loop._jsonl_path = tmp_path / "training_log.jsonl"
     loop._leg_abort = False
     from worker.loop_guards_trip import GuardTrip
 
     loop.guard_trip = GuardTrip(loop)
+    from trainer.loop_lifecycle import LoopLifecycle
+
+    loop.lifecycle = LoopLifecycle(loop)
     _stub(loop, "_ledger_apply", lambda _ev: None)
     return loop
 

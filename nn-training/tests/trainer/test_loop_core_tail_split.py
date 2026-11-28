@@ -318,6 +318,37 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_remote_iter": "remote_iter",
         },
     ),
+    # P0-1 第十四刀：主循环生命周期（共享运行态仍归宿主）。
+    "trainer/loop_lifecycle.py": (
+        "LoopLifecycle",
+        "lifecycle",
+        "LifecycleHost",
+        (
+            "resume_state",
+            "run",
+            "run_one_round",
+            "stop_reason",
+            "collect_child",
+            "finish_course",
+            "_park_after_completion",
+            "_setup",
+            "_setup_common",
+            "_evalboard_idle",
+        ),
+        set(),
+        {
+            "resume_state": "resume_state",
+            "run": "run",
+            "run_one_round": "run_one_round",
+            "stop_reason": "stop_reason",
+            "collect_child": "collect_child",
+            "finish_course": "finish_course",
+            "_park_after_completion": "_park_after_completion",
+            "_setup": "_setup",
+            "_setup_common": "_setup_common",
+            "_evalboard_idle": "_evalboard_idle",
+        },
+    ),
     # P0-1 第十三刀：四叶训练护栏（共享停腿原因/云机态仍归宿主）。
     "worker/loop_guards_trip.py": (
         "GuardTrip",
@@ -573,6 +604,36 @@ STAYS = (
     "_warn_min_train_unreachable",
     "_budget_hard_cut",
     "_rotate_cleanup",
+    # P0-1 第十四刀：生命周期协作对象的宿主读面、具名命令与十个旧名壳。
+    "deadline",
+    "consec_fail",
+    "auto_inspect",
+    "total",
+    "collect_child_handle",
+    "reset_training_stack",
+    "land_run_paths",
+    "land_ledger",
+    "land_rotate_seed",
+    "land_training_totals",
+    "land_auto_inspect",
+    "land_total",
+    "reset_consec_fail",
+    "land_soft_remediate_count",
+    "reset_trip",
+    "clear_stop",
+    "land_start_it",
+    "land_eval_schedule",
+    "drain_pending_eval",
+    "resume_state",
+    "run",
+    "run_one_round",
+    "stop_reason",
+    "collect_child",
+    "finish_course",
+    "_park_after_completion",
+    "_setup",
+    "_setup_common",
+    "_evalboard_idle",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -590,10 +651,9 @@ MRO_NAMES = [
     "RoundSteps",
     "TrainingSteps",
     "TrainingGuards",
-    "TrainingLifecycle",
     "object",
 ]
-TRAINING_LOOP_BASES = ("RoundSteps", "TrainingSteps", "TrainingGuards", "TrainingLifecycle")
+TRAINING_LOOP_BASES = ("RoundSteps", "TrainingSteps", "TrainingGuards")
 
 #: 入边闭集：成员 → {模块名: 呼叫点数}（mixi 级 `self.<成员>(`；新入边必须改这张表）。
 INBOUND_CALLS = {
@@ -784,9 +844,9 @@ def test_members_live_in_the_new_homes_only() -> None:
         home = set(_methods(NN_ROOT / rel, cls))
         assert set(cnames) <= home, f"{rel}: 少了 {sorted(set(cnames) - home)}"
         # 壳名允许与对象的方法同名（壳是一行委派）；其余实现不许在组合根再有一份。
-        assert sorted((set(cnames) - set(shells)) & core) == [], (
-            "协作对象的方法不许在组合根再定义一份"
-        )
+        assert (
+            sorted((set(cnames) - set(shells) - set(SHELLS) - set(SHELLS.values())) & core) == []
+        ), "协作对象的方法不许在组合根再定义一份"
         assert sorted(set(cnames) & steps) == [], f"{rel}: 实现又住回 RoundSteps"
         # 壳名与对象方法同名（`ts_code_view`）不算「实现又住回家」。
         assert sorted(set(shells) - set(cnames) & home) == [], f"{rel}: 转发壳只许住组合根"
@@ -956,6 +1016,7 @@ def test_composition_is_exact() -> None:
     from trainer.loop_export import BundleExporter
     from trainer.loop_iter_dir import IterWorkspace
     from trainer.loop_ledger import IterLedger
+    from trainer.loop_lifecycle import LoopLifecycle
     from trainer.loop_remote_drive import RemoteDrive
     from trainer.loop_remote_fail import RemoteFailPolicy
     from trainer.loop_remote_job import RemoteJob
@@ -970,6 +1031,7 @@ def test_composition_is_exact() -> None:
         EvalSupport,
         VolumePlanner,
         IterLedger,
+        LoopLifecycle,
         RemoteDrive,
         RemoteFailPolicy,
         RemoteJob,
@@ -1019,9 +1081,11 @@ def test_slot_writer_is_unique() -> None:
     只数「谁碰到这个名字」不够——`loop_lifecycle.run_one_round` 也**读** `_course_fp`
     （S4 第十九刀的守卫曾用这个宽松口径，反探针 ⑬ 实测抓不住改名写手）。
     """
-    assigns = _self_assigns(LIFE_PY, "TrainingLifecycle")
+    all_assigns = _self_assigns(CORE_PY, "TrainingLoop")
+    assigns = {m: names for m, names in all_assigns.items() if not m.startswith("_init_")}
     for slot in WRITE_OWNED_SLOTS:
-        assert {m for m, names in assigns.items() if slot in names} == {"_setup_common"}, slot
+        assert {m for m, names in assigns.items() if slot in names} == {"land_run_paths"}, slot
+        assert not any(slot in names for names in _self_assigns(LIFE_PY, "LoopLifecycle").values())
 
 
 def test_top_level_imports_closed_no_reverse_edges() -> None:

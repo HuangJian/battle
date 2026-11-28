@@ -122,7 +122,7 @@ def test_finish_course_puts_the_stop_cause_into_run_complete(
     ③ 无限课程（`iters<=0`）从来不会"跑满"到这里 ⇒ `unknown`（**绝不编原因**）。
     """
     loop = _loop(tmp_path, iters=iters)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v, readings: None)
     loop._stop_cause, loop._stop_detail = cause, detail
     loop.finish_course(239, drain=False)
     row = json.loads((tmp_path / "training_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
@@ -169,7 +169,9 @@ def test_park_halts_cloud_writes_ledger_and_returns(
 ) -> None:
     loop = _loop(tmp_path)
     halts: list[tuple[int, str]] = []
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: halts.append((it, v)))
+    monkeypatch.setattr(
+        TrainingLoop, "_sync_cloud_halt", lambda self, it, v, readings: halts.append((it, v))
+    )
     calls = {"n": 0}
 
     def _sleep_once(_s: float) -> None:
@@ -190,7 +192,7 @@ def test_park_halts_cloud_writes_ledger_and_returns(
 
 def test_park_drains_live_precollect_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     loop = _loop(tmp_path)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v, readings: None)
     monkeypatch.setattr("time.sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt()))
 
     class _Child:
@@ -232,13 +234,11 @@ def test_park_keeps_claiming_evalboard_batches(
     import common.distribution
 
     loop = _loop(tmp_path)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v, readings: None)
     cfg: dict = {"nodes": [], "policy": {}}
     monkeypatch.setattr(common.distribution, "load_dist_config", lambda: cfg)
     idles: list[tuple[int, object]] = []
-    monkeypatch.setattr(
-        TrainingLoop, "_evalboard_idle", lambda self, it, dc: idles.append((it, dc))
-    )
+    monkeypatch.setattr(loop.lifecycle, "_evalboard_idle", lambda it, dc: idles.append((it, dc)))
     wakes = {"n": 0}
 
     def _sleep_3(_s: float) -> None:
@@ -257,12 +257,12 @@ def test_park_claim_failure_never_breaks_parking(
 ) -> None:
     """认领抛异常 → 自吞继续停车（不炸进程、不退出）。"""
     loop = _loop(tmp_path)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v, readings: None)
 
-    def _boom(self, it, dc):
+    def _boom(it, dc):
         raise RuntimeError("queue unreadable")
 
-    monkeypatch.setattr(TrainingLoop, "_evalboard_idle", _boom)
+    monkeypatch.setattr(loop.lifecycle, "_evalboard_idle", _boom)
     monkeypatch.setattr("time.sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt()))
     loop._park_after_completion(80)  # 不抛即过
     rows = [

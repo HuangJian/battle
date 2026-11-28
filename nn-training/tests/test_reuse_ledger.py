@@ -264,7 +264,11 @@ BASELINE_CLONE = 18
 #: 声明 `report` / `iter_ledger` / `ledger_apply` / `record_stop` / `sync_cloud_halt` /
 #: `stop_cause` 六组宿主接缝，与组合根及既有同名提供者凑成 ≥3。它们是同一读面/命令面的
 #: 协议镜像，实现仍各只有一份；没有复制业务逻辑。
-BASELINE_SAME_NAME_GE3 = 182
+#: **2026-11-28 再抬同名 15 格（182 → 197）的账**：P0-1 第十四刀的 `LifecycleHost` 把宿主
+#: 已有的运行态读数（`deadline` / `ledger_view` / `tripped` 等）与具名命令（`land_run_paths` /
+#: `land_ledger` / `reset_training_stack` / `clear_stop` 等）声明成协议接缝，与组合根及既有同名
+#: 提供者凑成 ≥3。它们是同一共享状态面的协议镜像，状态仍只有宿主一份，没有复制实现。
+BASELINE_SAME_NAME_GE3 = 197
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

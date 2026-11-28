@@ -288,7 +288,7 @@ def test_composition_root_only_forwards() -> None:
     """组装：`RoundSteps` 无基类；`TrainingLoop.__bases__` 四件套；装配一行。"""
     from trainer.loop_core import TrainingLoop
     from trainer.loop_guards import TrainingGuards
-    from trainer.loop_lifecycle import TrainingLifecycle
+    from trainer.loop_lifecycle import LoopLifecycle
     from trainer.loop_round_steps import RoundSteps
     from trainer.loop_steps import TrainingSteps
 
@@ -297,8 +297,8 @@ def test_composition_root_only_forwards() -> None:
         RoundSteps,
         TrainingSteps,
         TrainingGuards,
-        TrainingLifecycle,
     )
+    assert LoopLifecycle not in TrainingLoop.__mro__
     init = _methods(CORE_PY, "TrainingLoop")["__init__"]
     init_src = ast.get_source_segment(CORE_PY.read_text(encoding="utf-8"), init) or ""
     assert "self.volume = VolumePlanner(self)" in init_src

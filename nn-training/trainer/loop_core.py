@@ -8,9 +8,8 @@
 
 
 MRO：RoundSteps（轮内 13 步）→ TrainingSteps（远端 PPO 腿的既有组合点）→
-TrainingGuards（熔断/止损/轮转）→ TrainingLifecycle（主循环骨架）→ 本类（装配 +
-宿主读面 / 命令 + 一行壳）。mixin 方法以 self.* 共享同一实例状态；协作对象的私有槽位
-不再住组合根。
+TrainingGuards（护栏共享根）。主循环骨架由 LoopLifecycle 协作对象承载；mixin 方法以
+self.* 共享同一实例状态，协作对象经公开读面与一行壳接入。
 
 
 P0-1（2026-11-28）：混入组合开始让位给**协作对象**。已迁出本轮目录（IterWorkspace）、
@@ -42,7 +41,7 @@ from trainer.loop_export import BundleExporter, TsCodeView
 from trainer.loop_guards import TrainingGuards
 from trainer.loop_iter_dir import IterWorkspace
 from trainer.loop_ledger import IterLedger, IterLedgerView
-from trainer.loop_lifecycle import TrainingLifecycle
+from trainer.loop_lifecycle import LoopLifecycle
 from trainer.loop_remote_drive import RemoteDrive
 from trainer.loop_remote_fail import RemoteFailPolicy, RemoteFailState
 from trainer.loop_remote_job import RemoteJob
@@ -103,11 +102,8 @@ __all__ = [
 # 一轮的终态（`ROUND_*`）与 `RoundOutcome` 见 `biz/loop_round`（顶部已导入再导出）：
 # 步骤 mixin（`trainer/loop_round_steps`）也需要它们，而它被本模块 import——留在本模块会成环。
 #
-# 主循环骨架（run / run_one_round / finish_course / _park_after_completion / _setup /
-# _setup_common / _evalboard_idle）与随行的 7 个模块级定义已搬到
-# `trainer/loop_lifecycle.py::TrainingLifecycle`（S4 第十九刀）——见该模块头注的宿主判据：
-# 入边（`_evalboard_idle` 被 TrainingRemote / RoundSteps 以 self. 调）把新混入锁在
-# **组合根**，因为这两个 sibling 的祖先集交集为空。
+# 主循环骨架与随行的 7 个模块级定义已收进
+# `trainer/loop_lifecycle.py::LoopLifecycle` 协作对象；共享运行态仍归组合根。
 
 
 def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
@@ -137,17 +133,15 @@ def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
 # 主循环骨架（run / run_one_round / finish_course / _park_after_completion / _setup /
 # _setup_common / _evalboard_idle）与随行的 7 个模块级定义（WAIT_RETRY_SEC / _course_file_fp /
 # kickstart 自检两件 / KICKSTART_DEFAULT_WARN / 对照行 / should_park_on_done）已整体搬到
-# `trainer/loop_lifecycle.py::TrainingLifecycle`（S4 第十九刀，2026-09-25）。方向：入边
-# （`_evalboard_idle` 被 TrainingRemote / RoundSteps 调）把宿主锁在**组合根**，见该模块头注。
+# `trainer/loop_lifecycle.py::LoopLifecycle` 协作对象承载主循环骨架；共享状态归组合根。
 # ---------------------------------------------------------------------------------------
 
 
-class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle):
+class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     """RL 迭代主循环（run_training 的 OO 化；run() 为入口，失败重试内置）。
 
     MRO：RoundSteps（轮内步骤）→ TrainingSteps（远端腿的既有组合点）→
-    TrainingGuards（熔断/止损/轮转）→ TrainingLifecycle（主循环骨架）。协作对象只经
-    本类的公开读面与一行壳接入。
+    TrainingGuards（护栏共享根）。LoopLifecycle 协作对象只经本类的公开读面与一行壳接入。
     """
 
     #: 本轮目录协作对象。
@@ -178,6 +172,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     guard_leg: GuardLeg
     guard_gate: GuardGate
     guard_sweep: GuardSweep
+    #: 主循环骨架协作对象（共享运行态仍归组合根）。
+    lifecycle: LoopLifecycle
 
     def __init__(self, args, ppo_backend, bun, update_kwargs) -> None:
         """槽位声明分三段；顺序 = 旧 `__init__` 的赋值顺序，各 mixin 只读写。"""
@@ -202,6 +198,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.guard_leg = GuardLeg(self)
         self.guard_gate = GuardGate(self)
         self.guard_sweep = GuardSweep(self)
+        self.lifecycle = LoopLifecycle(self)
 
     def _init_core_state(self, args, ppo_backend, bun, update_kwargs) -> None:
         """构造入参与宿主句柄 / 迭代起点与派发状态 / 轨迹根与 JSONL 落点 / M2 启动清场。"""
@@ -213,7 +210,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self._start_it = 0
         self._collect_child: subprocess.Popen | None = None
         self._spawned_early = False
-        self._tripped = None
+        self._tripped: str | None = None
         #: 「这一轮为什么收工」的唯一记录（`run_complete.cause/detail` 的来源，2026-10-15）。
         #: **唯一写点** = 各停车判据自身（`_breaker` / `_stop_loss` / `_kickstart_burn` /
         #: `_paired_kill` / `_gate` 的 I2 停腿 / `_budget_hard_cut`），**唯一读点** =
@@ -223,9 +220,9 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self._stop_cause = ""
         self._stop_detail = ""
         self._consec_fail = 0
-        self._auto_inspect = False
+        self._auto_inspect: bool = False
         self._deadline: float | None = None
-        self._total = "0"
+        self._total: str = "0"
         self._eval_every = 1
         self._eval_at_set: set[int] = set()
         self._model: Any = None
@@ -271,7 +268,11 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
             log(
                 f"[run_rl] WARN 启动清理上一 runId 残留未完成（不影响开课）：{type(e).__name__}: {e}"
             )
-        self._rotate_seed = 0
+        self._rotate_seed: int | None = None
+        self._soft_remediate_count = 0
+        self._course_fp: str | None = None
+        self._corpus_fp: str | None = None
+        self._state_init = False
 
     def _init_remote_state(self) -> None:
         """本轮计量（rollout/PPO 秒）/ 节点采集标志 / iteration 事件共享面。"""
@@ -321,8 +322,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     # ------------------------------------------------------------------ 编排
     #
-    # 主循环骨架（setup / run 编排 / 轮派发 / 收官 / 停车；7 成员）仍是
-    # `trainer/loop_lifecycle.py::TrainingLifecycle` 混入（S4 第十九刀；宿主判据见该模块头注）。
+    # 主循环骨架（setup / run 编排 / 轮派发 / 收官 / 停车）已收进
+    # `trainer/loop_lifecycle.py::LoopLifecycle` 协作对象。
     # 原 RoundSteps 一侧的四个簇已全部改成协作对象：动态采集 VolumePlanner · it0 基线
     # BaselineEval · 轮级派发 Dispatcher · 本轮目录 IterWorkspace；结算账本 IterLedger 与
     # 出包 BundleExporter 也从 TrainingSteps 迁出。组合根因此不再长这些基类。
@@ -330,6 +331,26 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     # **本类余下的唯一非壳方法**是 `_run_inspect`：它与模块级 `run_inspect` 必须同住一个模块
     # （`_run_inspect` 按**模块全局**解析 `run_inspect`），而那个模块不能 import `trainer.loop_core`
     # ——本模块 import 它当基类 ⇒ 成环。故这对搭档只能住组合根（可替换点 = `trainer.loop_core.run_inspect`）。
+
+    @property
+    def deadline(self) -> float | None:
+        return self._deadline
+
+    @property
+    def consec_fail(self) -> int:
+        return self._consec_fail
+
+    @property
+    def auto_inspect(self) -> bool:
+        return self._auto_inspect
+
+    @property
+    def total(self) -> str:
+        return self._total
+
+    @property
+    def collect_child_handle(self) -> subprocess.Popen | None:
+        return self._collect_child
 
     @property
     def tripped(self) -> str | None:
@@ -354,6 +375,71 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     @property
     def soft_remediate_count(self) -> int:
         return self._soft_remediate_count
+
+    def reset_training_stack(self) -> None:
+        self.ppo_backend = None
+        self._model = None
+        self._opt = None
+        self._device = None
+        self._ref_model = None
+        self._bc_ref = None
+        self._ppo_mod = None
+        self._ppo_goal = None
+        self._ppo_intent = None
+        self._save_weights_json = None
+
+    def land_run_paths(
+        self,
+        traj_root: Path,
+        jsonl_path: Path,
+        course_fp: str | None,
+        corpus_fp: str | None,
+        state_init: bool,
+    ) -> None:
+        self._traj_root = traj_root
+        self._jsonl_path = jsonl_path
+        self._course_fp = course_fp
+        self._corpus_fp = corpus_fp
+        self._state_init = state_init
+
+    def land_ledger(self, ledger: LedgerView) -> None:
+        self._ledger = ledger
+
+    def land_rotate_seed(self, rotate_seed: int) -> None:
+        self._rotate_seed = rotate_seed
+
+    def land_training_totals(self, sec: float, samples: float) -> None:
+        self._train_sec_total = sec
+        self._train_samples_total = samples
+
+    def land_auto_inspect(self, enabled: bool) -> None:
+        self._auto_inspect = enabled
+
+    def land_total(self, total: str) -> None:
+        self._total = total
+
+    def reset_consec_fail(self) -> None:
+        self._consec_fail = 0
+
+    def land_soft_remediate_count(self, count: int) -> None:
+        self._soft_remediate_count = count
+
+    def reset_trip(self) -> None:
+        self._tripped = None
+
+    def clear_stop(self) -> None:
+        self._stop_cause = ""
+        self._stop_detail = ""
+
+    def land_start_it(self, start_it: int) -> None:
+        self._start_it = start_it
+
+    def land_eval_schedule(self, every: int, at_set: set[int]) -> None:
+        self._eval_every = every
+        self._eval_at_set = at_set
+
+    def drain_pending_eval(self, *, block: bool = True) -> None:
+        self._drain_pending_eval(block=block)
 
     def record_trip(self, reason: str) -> None:
         self._tripped = reason
@@ -406,6 +492,36 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     def _rotate_cleanup(self, it: int) -> None:
         self.guard_sweep._rotate_cleanup(it)
+
+    def resume_state(self):
+        return self.lifecycle.resume_state()
+
+    def run(self) -> None:
+        self.lifecycle.run()
+
+    def run_one_round(self, it: int) -> RoundOutcome:
+        return self.lifecycle.run_one_round(it)
+
+    def stop_reason(self) -> tuple[str, str]:
+        return self.lifecycle.stop_reason()
+
+    def collect_child(self) -> subprocess.Popen | None:
+        return self.lifecycle.collect_child()
+
+    def finish_course(self, it: int, *, drain: bool = True, block: bool = True) -> None:
+        self.lifecycle.finish_course(it, drain=drain, block=block)
+
+    def _park_after_completion(self, it: int) -> None:
+        self.lifecycle._park_after_completion(it)
+
+    def _setup(self) -> None:
+        self.lifecycle._setup()
+
+    def _setup_common(self) -> None:
+        self.lifecycle._setup_common()
+
+    def _evalboard_idle(self, it: int, dist_cfg: dict | None) -> None:
+        self.lifecycle._evalboard_idle(it, dist_cfg)
 
     def _run_inspect(self, *args: Any, **kwargs: Any) -> None:
         """自动巡检的**委托点**（步骤 mixin 不能 import 本模块，否则成环）。
@@ -509,7 +625,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     @property
     def eb_window(self) -> threading.Event:
         """EvalBoard 开窗标志（rollout 抢占时 clear）。"""
-        return cast("threading.Event", self._eb_window)
+        return self._eb_window
 
     @property
     def eb_thread(self) -> threading.Thread | None:

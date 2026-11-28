@@ -50,7 +50,7 @@ biz/<mod>.py  ⇔  <旧 rl 树里不属于 TRAINER_ORCHESTRATION 的模块>
 | | `loop_runner` | 训练主循环的启动/接管面 |
 | | `loop_serve` | 常驻服务模式（`--serve`：从 hub 领任务跑课程；`kind ∈ {rl, bc}`） |
 | **主循环组合** | `loop_core` | `TrainingLoop` **组合根**（只剩 `__init__` 槽位 + `_run_inspect`） |
-| | `loop_lifecycle` | `TrainingLifecycle` mixin（setup / run 编排 / 轮派发 / 收官 / 停车） |
+| | `loop_lifecycle` | `LoopLifecycle` 协作对象（setup / run 编排 / 轮派发 / 收官 / 停车） |
 | | `loop_steps` | `TrainingSteps` mixin（课程 / 落账 / 取证；基类 Remote + Eval + Export） |
 | | `loop_round_steps` | `RoundSteps`（一轮 13 步的执行体；基类 Volume/Baseline/IterDir/Dispatch） |
 | | `loop_control` | 控制面（暂停/恢复/减配的轮内检查点） |

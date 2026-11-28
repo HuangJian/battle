@@ -135,24 +135,36 @@ def test_hooks_decoupled_from_a_eval() -> None:
     # 注释/文档里提到 `maybe_dispatch_batch` 不该红。
     refs = {n.id for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Name)}
     refs |= {n.attr for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Attribute)}
-    assert refs.isdisjoint({"maybe_dispatch_batch"}), "rollout 又自己领批了（B/C 批只许由 idle 窗领取）"
+    assert refs.isdisjoint({"maybe_dispatch_batch"}), (
+        "rollout 又自己领批了（B/C 批只许由 idle 窗领取）"
+    )
     # S4 第十九/二十刀起，EvalBoard 的两个口子分住两处（认领口 `_evalboard_idle` →
     # `trainer/loop_lifecycle.py`；让位口 `_evalboard_yield` → `trainer/loop_dispatch.py`）⇒ 本断言按
     # **持有者**在整个 `trainer/` 源码树里读，不按写死的文件路径读（同 S16 的修法：写死路径的守卫
     # 会在下一次搬家时静默失效或假红——本文件已因此修过两次）。
     rl_dir = ROOT / "trainer"
-    # P0-1 第四刀：`_evalboard_yield` 的实现搬进协作对象 `Dispatcher`，组合根留一行壳
-    # （`loop_*.py` 的 glob 本来就含 `loop_core.py`；旧写法又追加了一份，壳就会被数两次）。
-    loop_src = "".join(
-        p.read_text(encoding="utf-8") for p in sorted(rl_dir.glob("loop_*.py"))
-    )
+    # 实现归协作对象，组合根的一行壳不参与实现计数；引用面仍扫完整主循环。
+    loop_src = "".join(p.read_text(encoding="utf-8") for p in sorted(rl_dir.glob("loop_*.py")))
     loop_tree = ast.parse(loop_src)
-    defined = [n.name for n in ast.walk(loop_tree) if isinstance(n, ast.FunctionDef)]
-    for name in ("_evalboard_idle", "_evalboard_yield"):
+    owner_src = "".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted(rl_dir.glob("loop_*.py"))
+        if p.name != "loop_core.py"
+    )
+    owner_tree = ast.parse(owner_src)
+    defined = [
+        n.name
+        for n in ast.walk(owner_tree)
+        if isinstance(n, ast.FunctionDef)
+        and not (len(n.body) == 1 and isinstance(n.body[0], ast.Return))
+    ]
+    for name in ("_evalboard_idle", "evalboard_yield"):
         assert defined.count(name) == 1, f"{name} 搬家后必须恰好一处定义"
     loop_refs = {n.id for n in ast.walk(loop_tree) if isinstance(n, ast.Name)}
     assert loop_refs >= {"maybe_dispatch_batch"}
-    loop_kwargs = {k.arg for n in ast.walk(loop_tree) if isinstance(n, ast.Call) for k in n.keywords}
+    loop_kwargs = {
+        k.arg for n in ast.walk(loop_tree) if isinstance(n, ast.Call) for k in n.keywords
+    }
     assert "window_event" in loop_kwargs, "让位口没把窗口事件传给认领口（EvalBoard 看不见 idle 窗）"
     ed = (ROOT / "trainer" / "eval_dispatch.py").read_text(encoding="utf-8")
     # 节点门判定在 eval_dispatch 里（2026-09-17 起 = check_code_hash，与 rollout 同源）
@@ -325,7 +337,13 @@ def test_window_close_no_new_games(tmp_path: Path, monkeypatch) -> None:
 
 
 def _run_unit(
-    tmp_path: Path, monkeypatch, *, cfg_policy: dict, fake_fetch, units_pick=None, nodes=None,
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    cfg_policy: dict,
+    fake_fetch,
+    units_pick=None,
+    nodes=None,
     window: float = 60.0,
 ):
     import types
@@ -497,7 +515,9 @@ def test_remote_zero_participation_is_loud(tmp_path: Path, monkeypatch) -> None:
         calls["n"] += 1
         if calls["n"] % 2 == 0:
             raise common.distribution.DistError(0, "boom")
-        raise common.distribution.DistError(0, "task fetch failed: connection reset", transient=True)
+        raise common.distribution.DistError(
+            0, "task fetch failed: connection reset", transient=True
+        )
 
     # 本机槽位签名（2026-11-21 起是对象）：`run_local_eval_game(EvalGameSpec(…))` ——
     # manifest 必须回显 wver（validate_eval_result 按 wver 对账）。
@@ -677,6 +697,7 @@ def test_settle_stall_exits_loudly_not_at_deadline(tmp_path: Path, monkeypatch) 
     assert out["settled"] == out["total"] - 1, f"应恰好丢一局：{out}"
     assert any("收尾僵死" in m for m in logs), f"缺局必须响亮收工：{logs[-6:]}"
 
+
 # ---- 每节点独立通道（2026-09-19 用户五条裁定）----
 #
 # 1. 权重下发与派发**不得**是串行阶段：某节点的权重一成功就**立即**派活，不等慢节点。
@@ -687,7 +708,13 @@ def test_settle_stall_exits_loudly_not_at_deadline(tmp_path: Path, monkeypatch) 
 
 
 def _channels_runner(
-    tmp_path: Path, monkeypatch, *, nodes: list, cfg_policy: dict | None = None, unit=None, window=30.0
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    nodes: list,
+    cfg_policy: dict | None = None,
+    unit=None,
+    window=30.0,
 ):
     """通道测试基座：调用方自己 patch `common.distribution.{node_ping,post_weights,fetch_task}`。"""
     import types
@@ -839,9 +866,7 @@ def test_unreachable_node_is_retried_then_joins(tmp_path: Path, monkeypatch) -> 
     assert any("ping 失败/超时" in m and "后重探" in m for m in logs), logs
 
 
-def test_fast_node_dispatches_without_waiting_for_slow_bringup(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_fast_node_dispatches_without_waiting_for_slow_bringup(tmp_path: Path, monkeypatch) -> None:
     """req 1：慢节点还在 ping/收权重，快节点就必须已经开派（旧的阶段串行会红）。
 
     事件驱动（2026-09-24 修 CPU 满载下的门禁 flake）：慢节点的 ping **阻塞等到快节点

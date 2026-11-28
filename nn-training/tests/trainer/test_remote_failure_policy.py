@@ -198,11 +198,19 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     loop = TrainingLoop.__new__(TrainingLoop)
     loop.args = SimpleNamespace(smoke=False)
     loop._consec_fail = 0
+    loop._start_it = 1
+    loop._rotate_seed = 0
+    loop._soft_remediate_count = 0
+    loop._train_sec_total = 0.0
+    loop._train_samples_total = 0.0
     loop._jsonl_path = tmp_path / "loop_log.jsonl"
     loop._leg_abort = True  # 由上面的判决段置位（真 RemoteFailPolicy 经宿主命令写的）
     from worker.loop_guards_trip import GuardTrip
 
     loop.guard_trip = GuardTrip(loop)
+    from trainer.loop_lifecycle import LoopLifecycle
+
+    loop.lifecycle = LoopLifecycle(loop)
     sleep_calls: list[float] = []
     publish_calls: list[str] = []
     loop._ledger_apply = lambda _ev: None

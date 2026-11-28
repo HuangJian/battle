@@ -59,7 +59,7 @@ def test_finish_course_drains_before_run_complete(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(
         TrainingLoop,
         "_sync_cloud_halt",
-        lambda self, it, v: order.append(("halt", it, v)),
+        lambda self, it, v, readings: order.append(("halt", it, v)),
     )
     monkeypatch.setattr(
         TrainingLoop, "_drain_pending_eval", lambda self, **kw: order.append(("drain", kw))
@@ -89,8 +89,8 @@ def test_finish_course_drains_before_run_complete(tmp_path: Path, monkeypatch) -
 
 
 def _prep_run(loop: TrainingLoop, monkeypatch, outcome: RoundOutcome) -> None:
-    monkeypatch.setattr(TrainingLoop, "_setup", lambda self: None)
-    monkeypatch.setattr(TrainingLoop, "run_one_round", lambda self, it: outcome)
+    monkeypatch.setattr(loop.lifecycle, "_setup", lambda: None)
+    monkeypatch.setattr(loop.lifecycle, "run_one_round", lambda it: outcome)
     loop._start_it = 1
     loop._course_fp = None  # _setup 被替身跳过，手动补齐读点
     loop._corpus_fp = None
@@ -103,15 +103,13 @@ def test_run_park_path_drains_via_finish_course(tmp_path: Path, monkeypatch) -> 
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
     drains: list = []
     parked: list[int] = []
-    monkeypatch.setattr(
-        TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw)
-    )
-    monkeypatch.setattr(
-        TrainingLoop, "_park_after_completion", lambda self, it: parked.append(it)
-    )
+    monkeypatch.setattr(TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw))
+    monkeypatch.setattr(loop.lifecycle, "_park_after_completion", lambda it: parked.append(it))
     loop.run()
     assert parked == [1], "默认停车路径必须进 _park_after_completion"
-    assert drains == [], "停车路径的 drain 在 finish_course 里（经 _park_after_completion），run() 不得再来一处"
+    assert drains == [], (
+        "停车路径的 drain 在 finish_course 里（经 _park_after_completion），run() 不得再来一处"
+    )
 
 
 def test_run_exit_on_done_still_drains(tmp_path: Path, monkeypatch) -> None:
@@ -119,13 +117,11 @@ def test_run_exit_on_done_still_drains(tmp_path: Path, monkeypatch) -> None:
     loop = _loop(tmp_path, exit_on_done=True)
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
     drains: list = []
+    monkeypatch.setattr(TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw))
     monkeypatch.setattr(
-        TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw)
-    )
-    monkeypatch.setattr(
-        TrainingLoop,
+        loop.lifecycle,
         "_park_after_completion",
-        lambda self, it: pytest.fail("exit-on-done 不得进停车"),
+        lambda it: pytest.fail("exit-on-done 不得进停车"),
     )
     loop.run()
     assert drains == [{"block": True}], drains
@@ -137,11 +133,9 @@ def test_run_tripped_drains_then_exits(tmp_path: Path, monkeypatch) -> None:
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
     loop._tripped = "loss-streak"
     drains: list = []
+    monkeypatch.setattr(TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw))
     monkeypatch.setattr(
-        TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw)
-    )
-    monkeypatch.setattr(
-        TrainingLoop, "_park_after_completion", lambda self, it: pytest.fail("熔断不得停车")
+        loop.lifecycle, "_park_after_completion", lambda it: pytest.fail("熔断不得停车")
     )
     with pytest.raises(SystemExit):
         loop.run()
@@ -153,11 +147,9 @@ def test_run_smoke_skips_drain(tmp_path: Path, monkeypatch) -> None:
     loop = _loop(tmp_path)
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_SMOKE_STOP, 1))
     drains: list = []
+    monkeypatch.setattr(TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw))
     monkeypatch.setattr(
-        TrainingLoop, "_drain_pending_eval", lambda self, **kw: drains.append(kw)
-    )
-    monkeypatch.setattr(
-        TrainingLoop, "_park_after_completion", lambda self, it: pytest.fail("smoke 不得停车")
+        loop.lifecycle, "_park_after_completion", lambda it: pytest.fail("smoke 不得停车")
     )
     loop.run()
     assert drains == [], drains

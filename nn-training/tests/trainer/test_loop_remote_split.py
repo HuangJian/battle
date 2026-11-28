@@ -41,7 +41,13 @@ HOMES: dict[str, tuple[str, str]] = {}
 MEMBERS = tuple(HOMES)
 PUSH_SHELLS = frozenset({"_push_submit_node", "_push_submit_first", "_push_fetch"})
 JOB_SHELLS = frozenset(
-    {"_remote_ppo", "_remote_ppo_publish", "_remote_ppo_probe", "_remote_ppo_fetch", "_remote_ppo_land"}
+    {
+        "_remote_ppo",
+        "_remote_ppo_publish",
+        "_remote_ppo_probe",
+        "_remote_ppo_fetch",
+        "_remote_ppo_land",
+    }
 )
 
 #: 一族四个文件 → 类名（全是协作对象，不是基类）。
@@ -94,7 +100,9 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_collect_child": frozenset(),
     "_demo_raw": frozenset({"loop_remote_job.py"}),
     "_kl_cum": frozenset(),
-    "_host": frozenset({"loop_remote_fail.py", "loop_remote_push.py", "loop_remote_job.py", "loop_remote_drive.py"}),
+    "_host": frozenset(
+        {"loop_remote_fail.py", "loop_remote_push.py", "loop_remote_job.py", "loop_remote_drive.py"}
+    ),
     "_ppo_cloud_sec": frozenset(),
     "_ppo_sec": frozenset(),
     # 零落盘（2026-10-28）：发布那一刻的 `name → manifest` 快照，验收相位的活目录对账要读它。
@@ -115,7 +123,13 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
 #: 顶层 import 面（非 stdlib）：逐文件闭集。
 TOP_IMPORTS: dict[str, frozenset[str]] = {
     "loop_remote_push.py": frozenset(
-        {"common.protocol", "remote.push_client", "common.log", "worker.loop_round", "trainer.loop_transport"}
+        {
+            "common.protocol",
+            "remote.push_client",
+            "common.log",
+            "worker.loop_round",
+            "trainer.loop_transport",
+        }
     ),
     # ★ 2026-10-15 登记一格 `remote`（离线 delta 事故）：发布出去的 init 权重必须是**整份**
     # —— delta 容器（`BWD1`，离线腿逐轮回传、hub 原样落位）会被云机当权重装载（`JSON.parse`
@@ -212,9 +226,7 @@ FORBIDDEN_IMPORTS = frozenset(
 
 def _cls(path: Path, cls_name: str) -> ast.ClassDef:
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    return next(
-        n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == cls_name
-    )
+    return next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == cls_name)
 
 
 def _methods(source: Path, cls_name: str) -> dict[str, ast.FunctionDef]:
@@ -225,9 +237,7 @@ def _self_attrs(node: ast.AST) -> set[str]:
     return {
         n.attr
         for n in ast.walk(node)
-        if isinstance(n, ast.Attribute)
-        and isinstance(n.value, ast.Name)
-        and n.value.id == "self"
+        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"
     }
 
 
@@ -241,7 +251,11 @@ def _self_assigns(node: ast.AST) -> set[str]:
         elif isinstance(n, (ast.AnnAssign, ast.AugAssign)):
             targets = [n.target]
         for t in targets:
-            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+            if (
+                isinstance(t, ast.Attribute)
+                and isinstance(t.value, ast.Name)
+                and t.value.id == "self"
+            ):
                 out.add(t.attr)
     return out
 
@@ -312,9 +326,7 @@ def _declared(path: Path, cls_name: str) -> set[str]:
 def test_members_live_in_exactly_their_new_home() -> None:
     """仍是 MRO 混入的成员各自只在新家定义一次；旧家（`TrainingSteps`）不得再有同名。"""
     for member, (fname, _cls_name) in HOMES.items():
-        definers = [
-            name for name, cn in FAMILY.items() if member in _methods(RL / name, cn)
-        ]
+        definers = [name for name, cn in FAMILY.items() if member in _methods(RL / name, cn)]
         assert definers == [fname], f"{member} 的定义面：{definers}（期望 {fname}）"
     left = _methods(NN_ROOT / "trainer" / "loop_steps.py", "TrainingSteps")
     crept_back = sorted(set(MEMBERS) & set(left))
@@ -352,7 +364,6 @@ def test_composition_is_exact() -> None:
         core.RoundSteps,
         steps.TrainingSteps,
         core.TrainingGuards,
-        core.TrainingLifecycle,
     )
     # 真混入不是组合类的直接基类（挂在 TrainingSteps 一侧的链）。
     assert drive.RemoteDrive not in core.TrainingLoop.__bases__
@@ -367,6 +378,7 @@ def test_retired_composition_root_leaves_no_module() -> None:
 
     assert importlib.util.find_spec("trainer.loop_remote") is None
     assert not (RL / "loop_remote.py").exists()
+
 
 def test_drive_keeps_no_borrowed_class_state() -> None:
     """驱动只经 Protocol 借宿主；重发去重状态由协作对象 __init__ 持有。"""
@@ -428,7 +440,9 @@ def test_slot_writers_closed_set() -> None:
             for slot in _self_assigns(m):
                 got.setdefault(slot, set()).add(fname)
     for slot, want in SLOT_WRITERS.items():
-        assert got.get(slot, set()) == set(want), f"{slot} 的写手变了：{sorted(got.get(slot, set()))}"
+        assert got.get(slot, set()) == set(want), (
+            f"{slot} 的写手变了：{sorted(got.get(slot, set()))}"
+        )
     extra = {k for k in got if k not in SLOT_WRITERS and not k.startswith("__")}
     assert extra == set(), f"本族多写了未登记的 self 属性：{sorted(extra)}"
 
@@ -440,16 +454,18 @@ def test_top_level_imports_closed() -> None:
     """顶层 import 面逐文件闭合（重依赖留在延迟 import 或调用方）。"""
     for fname in FAMILY:
         got = _top_imports(RL / fname)
-        real = {
-            d for d in got if d.split(".")[0] not in STDLIB_IMPORTS and d != "collections.abc"
-        }
+        real = {d for d in got if d.split(".")[0] not in STDLIB_IMPORTS and d != "collections.abc"}
         assert real == set(TOP_IMPORTS[fname]), f"{fname} 顶层 import 变了：{sorted(real)}"
 
 
 def test_delayed_imports_closed() -> None:
     """方法体内的延迟 import 逐文件闭合——它们各自服务一段，不许在模块级长出。"""
     for fname, cls_name in FAMILY.items():
-        got = {d for d in _delayed_imports(RL / fname, cls_name) if d.split(".")[0] not in STDLIB_IMPORTS}
+        got = {
+            d
+            for d in _delayed_imports(RL / fname, cls_name)
+            if d.split(".")[0] not in STDLIB_IMPORTS
+        }
         assert got == set(DELAYED_IMPORTS[fname]), f"{fname} 延迟 import 变了：{sorted(got)}"
 
 
@@ -485,7 +501,9 @@ class _FailHost:
         self._leg_abort = True
 
 
-def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fail_abort_writes_the_verdict_through_this_modules_seam(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """节点失败判决与日志都按 `trainer.loop_remote_fail` 的全局解析。"""
     import trainer.loop_remote_fail as fail_mod
     from trainer.loop_remote_fail import RemoteFailPolicy

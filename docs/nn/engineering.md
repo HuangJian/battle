@@ -29,6 +29,35 @@
 
 ---
 
+## §404 P0-1 第十四刀：主循环生命周期独立成 `LoopLifecycle`（2026-11-28）
+
+`trainer/loop_lifecycle.py::TrainingLifecycle` 改成 `LoopLifecycle` 协作对象，宿主接缝由
+`LifecycleHost` 声明。十个成员（启动准备、run 编排、轮派发、收官/停车、续跑读面与预采句柄）
+整簇迁移；对象只持有 `_host`，共享运行态仍住 `TrainingLoop`。四十个宿主槽不是对象私产，
+因此只把宿主读面声明成 Protocol property、把写面收成具名命令，不为了「零槽」再造一份状态。
+
+启动写面统一为 `land_run_paths` / `land_ledger` / `land_rotate_seed` /
+`land_training_totals` / `land_auto_inspect` / `land_deadline` / `land_total` /
+`reset_consec_fail` / `land_soft_remediate_count` / `reset_trip` / `clear_stop` /
+`land_start_it` / `land_eval_schedule`；训练栈复位收 `reset_training_stack`。预采子进程经
+`set_collect_child` 交接，EvalBoard 窗口保持宿主活引用、线程句柄允许宿主 setter。
+`resume_state()` 从 `ledger_view` 与宿主实时读数取续跑值，不再靠 `getattr` 兜底；空账本仍取
+默认摘要，`GuardTrip.restore()` 仍在 setup 阶段恢复账本连击。
+
+组合根只保留十个一行转发壳，既有公开调用入口不变；`TrainingLoop` 不再继承生命周期类，
+MRO **6 → 5**，只剩 `TrainingLoop` / `RoundSteps` / `TrainingSteps` / `TrainingGuards` /
+`object`。`finish_course` 的预采收敛 → 云机停机 → eval drain → 清停工原因 → 写收官账顺序，
+run 的让位与熔断出口，以及轮级异常分类均保持不变。
+
+守卫覆盖十成员、单槽、Protocol 闭集、顶层 import 闭集、单次装配、一行壳与对象不进入 MRO；
+行为用例直接装配真实协作对象，覆盖轮派发/异常、续跑、收官顺序与 EvalBoard 在飞线程复用。
+补正 §403 的验收
+读数：该刀提交前完整 pytest 的日志实为 **7101 passed / 4 skipped**，§403 的 6971 是前置运行值。
+本刀完整 pytest（`tests/ + e2e/`）**7096 passed / 4 skipped**（比 §403 少 5 条：生命周期守卫合并）；
+全仓 ruff check 绿、改动文件 format 绿，mypy **1119 文件**绿；根 `bun run check` 绿（TS **2867 pass / 0 fail**）。
+
+---
+
 ## §403 P0-1 第十三刀：四叶训练护栏独立成协作对象（2026-11-28）
 
 `TrainingGuardsTrip` / `TrainingGuardsLeg` / `TrainingGuardsGate` / `TrainingGuardsSweep` 分别改成
