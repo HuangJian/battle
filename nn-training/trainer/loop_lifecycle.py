@@ -13,7 +13,7 @@
 调用者那一侧的基类。本簇**破例**，因为入边把这条路堵死了——`_evalboard_idle` 被两个 mixin
 以 `self.` 调用：
 
-    trainer/loop_remote_job.py  （TrainingRemoteJob；S4 第二十二刀前在 loop_remote.py）
+    trainer/loop_remote_job.py  （RemoteJob；P0-1 第九刀前在 loop_remote.py）
     trainer/loop_round_steps.py （RoundSteps）
 
 新混入要同时是两者的祖先才接得住这条既有入边；而

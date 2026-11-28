@@ -29,6 +29,39 @@
 
 ---
 
+## §399 P0-1 第九刀：远端 job 生命周期独立成 `RemoteJob`（2026-11-28）
+
+`trainer/loop_remote_job.py::TrainingRemoteJob` 从 MRO 出列，改成 `RemoteJob` 协作对象，
+宿主接缝由 `RemoteJobHost` 声明。六个槽位（`_code_zip_path` / `_code_sha256` /
+`_published_mem` / `_demo_raw` / `_bundle_index` / `_wire`）只在对象 `__init__` 初始化；
+`RemotePpoJob` 会话仍由发布相位持有、只活一轮，对象不缓存会话。
+
+`_collect_child` 不搬：Lifecycle / RoundSteps / RemoteJob 都读写它，是宿主共享槽。
+`RemoteJob` 只经 `set_collect_child(child)` 具名命令交接下一轮预采子进程；EvalBoard 开启
+也收成 `open_evalboard(it)`，宿主内部读取 `_last_dist_cfg`，协作对象不新增宿主私有状态依赖。
+TS zip 与 replay 转换器直接问 `host.exporter` 对象，不再借 `_ensure_*` 旧名壳；直推仍走
+宿主 `_push_submit_first` / `_push_fetch` 两个公开壳。
+
+组合根新增五个一行壳（`_remote_ppo` / `_remote_ppo_publish` / `_remote_ppo_probe` /
+`_remote_ppo_fetch` / `_remote_ppo_land`）与 `code_zip_path` / `wire` 两个活读面，只在
+`__init__` 装配一次 `self.remote_job`。`TrainingRemoteDrive` 不再继承 Job，五个方法以
+Callable 借手声明；`TrainingRemote(TrainingRemoteDrive)` 的继承关系不变，公开
+`remote_ppo()` 仍在调用时解析 `_remote_ppo`，既有 patch 路径不变。
+
+行为不变量保留：发布只提交、等待与校验落位分三相；TS/replay 快照按内容缓存；预采子进程
+在成功后交接；kind=run 无 export_path 仍在发布咽喉点响亮拒绝；账本落位与 wire 读数不变。
+
+`TrainingLoop.__mro__` **14 → 13**。`loop_remote_job.py` 显式 `Any` **18 → 2**；Drive 新增
+动态 `args` 的一处 `Any`，全仓净减 15。同名散落 164 → 167，三项都是宿主契约镜像
+（`code_zip_path` / `open_evalboard` / `set_collect_child`），不是复制实现。结构守卫覆盖
+对象槽位/Protocol/单次装配/一行壳/对象不进 MRO，并区分活标量 property 与已装配对象句柄；
+真组合根壳、传输对象与 guard 拒绝用例都用真接线。
+
+门禁：完整 `nn-python-gate` ruff + mypy（1119 文件）+ pytest **7116 passed / 4 skipped**；
+根 `bun run check` 绿。
+
+---
+
 ## §398 P0-1 第八刀：直推传输独立成 `PushTransport`（2026-11-28）
 
 `trainer/loop_remote_push.py::TrainingRemotePush` 从 MRO 出列，改成同文件里的

@@ -243,12 +243,15 @@ BASELINE_CLONE = 18
 #: **2026-11-28 再抬同名 10 格（153 → 163）的账**：P0-1 第五刀把 `TrainingVolume` 混入拆成
 #: 协作对象 `VolumePlanner` 后，`VolumeHost` 声明了宿主已有的公开读数（`report` / `stream_meta`
 #: / `rotate_seed` / `traj_dir` / `payload_parts` …），且 `volume` 这个句柄要按**同一个名字**
-#: 出现在组合根、`RoundSteps`、`TrainingSteps`、`TrainingRemoteJob` 里（旧名壳转发 +
+#: 出现在组合根、`RoundSteps`、`TrainingSteps`、`RemoteJob` 里（旧名壳转发 +
 #: 跨簇只读视图都经它）。它们与前四格同判：同一个概念、同一个名字，不是又抄了一份实现。
 #: **2026-11-28 再抬同名 1 格（163 → 164）的账**：P0-1 第六刀的 `IterLedgerHost` 也声明
 #: `stream_meta` 只读 property，与 `loop_core` 的唯一 getter、`VolumeHost` 的同名读数构成同一
 #: 宿主接口面。它是协议镜像，不是第三份实现（真正的流元数据仍只由 VolumePlanner 持有）。
-BASELINE_SAME_NAME_GE3 = 164
+#: **2026-11-28 再抬同名 3 格（164 → 167）的账**：P0-1 第九刀的 `RemoteJobHost` 与组合根
+#: 共同给出 `code_zip_path` / `open_evalboard` / `set_collect_child` 三个具名接缝；前两个是
+#: 路径读数，后一个是共享预采子进程的唯一写命令。它们是宿主契约镜像，不是复制实现。
+BASELINE_SAME_NAME_GE3 = 167
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

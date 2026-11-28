@@ -1,25 +1,23 @@
-"""loop_remote_job —— **一个远端 PPO job 的四步** mixin（2026-09-25 S4 第二十二刀拆出）。
+"""loop_remote_job —— 远端 PPO job 生命周期协作对象（P0-1 第九刀）。
 
 判据同源：「**一份远端 PPO job 的完整生命周期**」——打包发布（`_remote_ppo_publish`）→
 探活（`_remote_ppo_probe`）→ 取回（`_remote_ppo_fetch`）→ 三重校验落位（`_remote_ppo_land`），
-外加**组合入口** `_remote_ppo`（发布 → 等结果 → 落位；四个既有调用点的行为不变）。
+外加**组合入口** `_remote_ppo`（发布 → 等结果 → 落位）。
 
-依赖方向：发布相位经组合根壳调用 `PushTransport.submit_first`，取回相位经壳调用
-`PushTransport.fetch`；`TrainingRemoteDrive` 继承本模块。
+代码快照、发布内存账、demo bank、离线包索引与传输读数只住 `RemoteJob`；会话仍由调用方
+按轮持有并显式传入。宿主经 `RemoteJobHost` 提供活路径、已装配协作者和具名命令；预采
+子进程是跨轮共享句柄，仍归宿主，经 `set_collect_child` 交接。
 
-本模块的**延迟 import** 刻意逐方法自带（`_remote_ppo_publish` 里的 `remote.hub_client` /
-`biz.config` / `biz.reward_library` / `trainer.dispatch_queue` / `remote.bundle`；落位相位拆成
-`_land_verified` / `_land_settled` / `_land_precollect` 等五段，各自的 `remote.hub_client` /
-`trainer.collect_only` 就住在用到它的那一段里）——它们各自服务一段，合成一份清单会重新长出拆相前的形状。
+本模块的**延迟 import** 刻意逐方法自带（发布 / 落位各自服务一段），合成一份清单会重新
+长出拆相前的形状。组合根保留五个旧名一行壳，既有调用点与 patch 点不变。
 """
 
 from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 
 from common.log import log
 from common.protocol import coef_active
@@ -42,9 +40,13 @@ from trainer.loop_transport import (
 from worker.loop_round import RemotePpoJob
 
 if TYPE_CHECKING:
+    import subprocess
+
     from biz.course_spec import CourseConfig
+    from remote.payload_pack import ShardSegments
     from trainer.loop_export import BundleExporter
     from trainer.loop_ledger import IterLedgerView
+    from trainer.loop_volume import VolumePlanner
 
 
 def _trim_shards_to_quota(
@@ -162,51 +164,64 @@ class _PublishSetup(NamedTuple):
     demo_per_mb: int
 
 
-class TrainingRemoteJob:
-    """一个远端 PPO job 的四步 + 组合入口。"""
+class RemoteJobHost(Protocol):
+    """`RemoteJob` 的宿主面：活路径 / 已装配协作者 / 具名写命令。"""
 
-    # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）。
-    # 「有意并存」的理由同 `trainer/loop_steps.py`；组合类才是运行期的唯一真相。
     args: Any
-    _code_zip_path: Path | None
-    _traj_dir: Any
-    _jsonl_path: Any
-    #: greedy 结果配额（plan/greedy-outcome-quota rev4）：预筛阶段写；plan 只经 getattr 读。
-    #: 零落盘（plan/payload-zero-disk §3.2）：本轮 dispatch 腿已打好的 shard 段账
-    #: （`remote.payload_pack.ShardSegments`，组合根建、派发注入点填）。本模块只读：
-    #: `_remote_ppo_publish` 用 `take(it, wire_diet=…)` 取本轮那份，交给 `publish_job`。
-    _payload_parts: Any
-    #: 零落盘：发布那一刻的 `name → manifest` 快照（验收相位的活目录对账用）。
-    _published_mem: Any
-    # 仅由方法体内自赋值产生（从未显式声明）；跨方法读到时需要类型可见。
-    _bundle_index: Any
-    _code_sha256: Any
-    _collect_child: Any
-    _demo_raw: Any
-    _wire: Any
 
-    #: 由其它 mixin 提供、在本模块里被**调用**的助手（组合实例上动态解析）。
-    #: 声明为 `Any` 的理由同 `trainer/loop_steps.py` 里的 `_ledger_apply`：混入间互调的方法必须
-    #: 在每个文件里类型可见，否则 mypy 报 attr-defined。
-    _commit_journal: Any
-    _ensure_ts_code: Any
-    #: 直推传输协作对象（P0-1 第八刀）：组合根保留旧名一行壳，Job 只借用不继承。
-    _push_submit_first: Callable[[RemotePpoJob], None]
-    _push_fetch: Callable[[RemotePpoJob], dict]
-    #: 结算账本唯一写面（P0-1 第六刀；实现在 `IterLedger`，组合根留转发壳）。
-    land_iter_ledger: Any
-    iter_ledger: Callable[[], IterLedgerView]
-    #: 产物出包协作对象（P0-1 第三刀）：TS 运行时缓存的读者改问它的公开读数。
-    exporter: BundleExporter
-    #: 采集协作对象（P0-1 第五刀）：greedy 槽位只经只读视图读、经 `merge_greedy` 写。
-    volume: Any
-    #: P2：replay 转换器 bundle 的懒构建（实现在 `trainer/loop_export.py`）。
-    _ensure_replay_converter: Any
-    #: `_remote_ppo_publish` 里以 `hasattr`/`getattr` 动态访问（EvalBoard 让位属于编排层）——
-    #: 声明只为让「借用声明闭集 = 派生集」这条不变式成立；注解不产生类属性，`hasattr` 语义不变。
-    _evalboard_idle: Any
-    _forensics: Any
-    _per_stage_quota: Any
+    @property
+    def traj_dir(self) -> Path: ...
+
+    @property
+    def jsonl_path(self) -> Path: ...
+
+    @property
+    def payload_parts(self) -> ShardSegments: ...
+
+    @property
+    def exporter(self) -> BundleExporter: ...
+
+    @property
+    def volume(self) -> VolumePlanner: ...
+
+    def commit_journal(self) -> Any: ...
+
+    def _forensics(self, tag: str) -> None: ...
+
+    def _per_stage_quota(self, it: int) -> int: ...
+
+    def _push_submit_first(self, sess: RemotePpoJob) -> None: ...
+
+    def _push_fetch(self, sess: RemotePpoJob) -> dict: ...
+
+    def open_evalboard(self, it: int) -> None: ...
+
+    def set_collect_child(self, child: subprocess.Popen | None) -> None: ...
+
+    def land_iter_ledger(self, fields: dict[str, object]) -> None: ...
+
+    def iter_ledger(self) -> IterLedgerView: ...
+
+
+class RemoteJob:
+    """一份远端 PPO job 的发布、等待、校验落位与结算。"""
+
+    def __init__(self, host: RemoteJobHost) -> None:
+        self._host = host
+        self._code_zip_path: Path | None = None
+        self._code_sha256 = ""
+        self._published_mem: dict[str, dict] | None = None
+        self._demo_raw: bytes | None = None
+        self._bundle_index: dict | None = None
+        self._wire: dict | None = None
+
+    @property
+    def code_zip_path(self) -> Path:
+        return cast(Path, self._code_zip_path)
+
+    @property
+    def wire(self) -> dict | None:
+        return self._wire
 
     def _remote_ppo(
         self,
@@ -266,21 +281,21 @@ class TrainingRemoteJob:
         `_PublishSetup`），`PublishSpec` 那一整块数据（是数据，不是逻辑）收进
         `_remote_publish_spec`；本方法只剩**顺序编排**与三相载体的成型。
         """
-        args = self.args
+        args = self._host.args
         t_ppo = time.time()
         self._remote_guard_plan(plan_bytes, rollout_spec, export_path)
         # I1 WAL：远端提交序列（打包→发布→等待→校验→落位）的 started/done 台账；
         # 重启后见 pending ⇒ 按同 it 重发 job（publish 幂等键 = run_id+it+wver，
         # verify_and_land 三重校验防错位落盘）。
-        self._commit_journal().start("ppo_remote", str(it))
-        self._forensics(f"remote_pre it{it}")
+        self._host.commit_journal().start("ppo_remote", str(it))
+        self._host._forensics(f"remote_pre it{it}")
         # 本相位只做「打包 + 发布」：等结果与校验落位各在自己的相位里（三相拆分后
         # 三处的导入也各自独立——一份 import 清单服务三段，是拆相前那种形状的残留）。
         # 发布前的装配（传输 / 课程+shard / 代码快照 / ckpt / kickstart）整段进
         # `_remote_publish_setup`；它必须留在 guard + journal 之后、打包之前。
         setup = self._remote_publish_setup(args, it, rollout_spec, export_path)
         # I1 取证：publish 前的临终对照点（上传大 payload 前的 RSS/磁盘基线）。
-        self._forensics(f"remote_pre_publish it{it}")
+        self._host._forensics(f"remote_pre_publish it{it}")
         # M0：打包（tar.xz + 编码）/ 落盘墙钟——iteration 事件的 wire.pack_sec。
         t_pack = time.time()
         pack = self._remote_pack_inputs(args, it, rollout_spec, setup.job_root, setup.mem)
@@ -327,13 +342,12 @@ class TrainingRemoteJob:
         # 否则「rollout 后才 enqueue」的批要等 PPO 收官后的第二次 idle，卡数十分钟。
         # **必须落在发布相位**：窗口要在「开始等」那一刻就开——细粒度路径会先让位，
         # 等到结果再开窗就永远错过那段空闲（那正是它要服务的窗口）。
-        if hasattr(self, "_evalboard_idle"):
-            self._evalboard_idle(it, getattr(self, "_last_dist_cfg", None))
+        self._host.open_evalboard(it)
         # 直推节点链路：**发布即提交**（三相拆分的关键约定）。探针要问「那份 job 现在怎么
         # 样了」，而节点上还没有这份 job 时它只会一直答「还没回」⇒ 提交必须落在发布相位，
         # 等待相位才可能真让位。提交本身是**有界**的上传（几十 MB），不是那 25 分钟的等待。
         if setup.gpu_nodes:
-            self._push_submit_first(sess)
+            self._host._push_submit_first(sess)
         return sess
 
     def _remote_publish_setup(
@@ -395,11 +409,11 @@ class TrainingRemoteJob:
         from biz.reward_library import METRICS_VERSION
         from remote.hub_publish import PublishSpec, publish_job
 
-        args = self.args
+        args = self._host.args
         return publish_job(
             PublishSpec(
                 job_root=setup.job_root,
-                jsonl_path=str(self._jsonl_path),
+                jsonl_path=str(self._host.jsonl_path),
                 run_id=setup.run_id,
                 it=it,
                 traj_dir=args.traj,
@@ -442,7 +456,7 @@ class TrainingRemoteJob:
                 schedule_raw=setup.course.ppo_schedule_dicts(),
                 # 严格样本量配额（target_transitions 路线）：与 _serial_ppo 同一个来源，
                 # 保证 remote 与本机两条 PPO 路径装载口径一致。0 = 全收（历史行为）。
-                per_stage_quota=self._per_stage_quota(it),
+                per_stage_quota=self._host._per_stage_quota(it),
                 # M2：瘦身开关 + 冒烟轮强制带 init_weights.json（echo 回显要用）。
                 slim=pack.slim,
                 keep_init_weights=bool(getattr(args, "smoke", False)),
@@ -471,9 +485,9 @@ class TrainingRemoteJob:
                 register=export_path is None,
                 # hub 中介推送的意图（hub 读它决定「这份活由我推」；缺席 = pull，字节不变）。
                 dispatch="push" if setup.hub_push else "",
-                ts_code_sha256=(self.exporter.ts_code_view().sha256 if rollout_spec else ""),
+                ts_code_sha256=(self._host.exporter.ts_code_view().sha256 if rollout_spec else ""),
                 ts_code_zip_path=(
-                    self.exporter.ts_code_view().zip_path if rollout_spec else None
+                    self._host.exporter.ts_code_view().zip_path if rollout_spec else None
                 ),
             ),
             log=log,
@@ -563,7 +577,7 @@ class TrainingRemoteJob:
         返回 `(course, course_text, course_fp, corpus_fp, shard_dirs, mem)`——发布相位
         只读这六个值；`self._published_mem` 的就地更新也在这里（验收相位要用同一份账）。
         """
-        it_dir = self._traj_dir
+        it_dir = self._host.traj_dir
         # 课程快照（D13/D14）：课程文件全文 + course_fp = sha256(文件字节)
         # ★ 顺序：**先**算血缘（course_fp/corpus_fp）、**再**扫 shard——扫描要用它们过滤。
         course = getattr(args, "course_obj", None)
@@ -612,8 +626,8 @@ class TrainingRemoteJob:
         #   就是它们的「目录替代物」（名字 + manifest）。轮号对不上（旧轮/没派发）⇒ 空表，
         #   下面每条腿都退回读盘（local 腿 / 旧轮次逐字节旧行为）。
         mem: dict[str, dict] = (
-            self._payload_parts.manifests()
-            if int(getattr(self._payload_parts, "it", -1)) == int(it)
+            self._host.payload_parts.manifests()
+            if int(getattr(self._host.payload_parts, "it", -1)) == int(it)
             else {}
         )
         local_shards = iter_shard_dirs(
@@ -640,17 +654,19 @@ class TrainingRemoteJob:
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
         #   PPO 侧 `per_stage_quota` 的截断保留作第二道保险（裁后几乎不会再有触发）。
         #   `exporting` 档（`--export-bundle`，只读快照 + 不训练）不裁：那份包是给人看的全量。
-        quota = self._per_stage_quota(it)
+        quota = self._host._per_stage_quota(it)
         protected: set[str] = set()
-        plan = self.volume.greedy_view().plan
+        plan = self._host.volume.greedy_view().plan
         if plan is not None and export_path is None and shard_dirs:
             # greedy 分层预筛（plan/greedy-outcome-quota rev4）：必须在配额裁剪**之前**，
             # 把多余 greedy 局按 outcome/逐关丢掉，保住子集交给 trim 的 protected。
             from worker.greedy_quota import (
+                GreedyQuotaPlan,
                 load_manifests,
                 select_greedy_shards,
             )
 
+            plan = cast("GreedyQuotaPlan", plan)
             manifests = load_manifests(shard_dirs, mem)
             sel = select_greedy_shards([p.name for p in shard_dirs], manifests, plan, it=it)
             if sel.drop:
@@ -661,7 +677,7 @@ class TrainingRemoteJob:
             # 读数覆盖：本方法在 `step_rollout` 之后、`record_iteration` 之前跑，两处事件
             # 读的是同一个槽位。预筛读数挂子键 ⇒ iteration 事件同时可归因采集与预筛
             # （plan rev4 §5.1/§5.2 的「是否触发降级要写 iteration 事件」）。
-            self.volume.merge_greedy(sel.stats)
+            self._host.volume.merge_greedy(sel.stats)
             log(f"it{it}: greedy 预筛 stats={sel.stats}")
         if quota > 0 and export_path is None:
             kept, n_trimmed, n_kept = _trim_shards_to_quota(
@@ -689,7 +705,7 @@ class TrainingRemoteJob:
         # 快照缺失（从没起过 hub/trainer，或 tmp 被清理过）⇒ **回落 per-course 打包**（改动前
         # 的逐字节行为）+ 响亮 WARN：绝不在这里悄悄把工作区变成新锚——那正是本需求要防的
         # 「改代码中开新课拿到不同代码」。进程内缓存保留：一进程一份，逐轮零成本。
-        if hasattr(self, "_code_sha256"):
+        if self._code_sha256:
             return
         from remote.code_snapshot import published_code_zip
 
@@ -721,7 +737,7 @@ class TrainingRemoteJob:
                 raise SystemExit(
                     "[run_rl] demo 三键须齐全（demo_bank/demo_bc_coef/demo_per_mb）——半开拒发"
                 )
-            if not hasattr(self, "_demo_raw"):
+            if self._demo_raw is None:
                 bp = Path(demo_bank_path)
                 if not bp.exists():
                     raise SystemExit(f"[run_rl] demo_bank 不存在：{demo_bank_path!r}——检查课程路径")
@@ -750,7 +766,7 @@ class TrainingRemoteJob:
         #   配额裁剪后补漏）由 `_pack_segmented` 现场读盘。轮号或 `wire_diet` 对不上 ⇒ `None`
         #   （宁可慢一轮，也不发一份与 manifest 自述不符的字节）。
         corpus_fmt = str(getattr(args, "corpus_fmt", "full") or "full")
-        _taken = self._payload_parts.take(it, wire_diet=wire_diet, corpus_fmt=corpus_fmt)
+        _taken = self._host.payload_parts.take(it, wire_diet=wire_diet, corpus_fmt=corpus_fmt)
         if mem and _taken is None:
             # 零落盘轮没有盘上副本可回退（`take` 的降级路只在有磁盘 shard 时成立）。
             raise SystemExit(
@@ -760,7 +776,7 @@ class TrainingRemoteJob:
         presegmented, diet_slim = _taken if _taken is not None else (None, None)
         if rollout_spec:
             # M3：TS 运行时 zip（一次打包，缓存在 self 上——sha 不变就不重打）。
-            self._ensure_ts_code(job_root, log=log)
+            self._host.exporter.ensure_ts_code(job_root, log=log)
         # P2：replay 语料的转换器 bundle（trainer 预构建、随 payload 下发；worker 只跑不建）。
         # kind=iter 的 rollout 由节点自己跑，本 plan 强制 full（请求 replay 直接拒）。
         replay_converter_path = ""
@@ -770,7 +786,7 @@ class TrainingRemoteJob:
                     f"[run_rl] it{it}: corpus_fmt=replay 只支持 kind=ppo（节点自跑 rollout 的 "
                     "kind=iter 强制 full）——拒绝发布一份节点无法转换的语料"
                 )
-            replay_converter_path, _conv_sha = self._ensure_replay_converter(job_root, log=log)
+            replay_converter_path, _conv_sha = self._host.exporter.ensure_replay_converter(job_root, log=log)
         # ★ 2026-10-15：发布出去的 init 必须是**整份**——`publish_job` 用它算
         #   `init_weights_fp`（= 云机下一轮 init 的内容地址）并把它当 init blob 上传；
         #   离线腿的 delta 容器会被云机当权重装载（`JSON.parse` 报 BWD1）且算不出有意义的地址。
@@ -778,7 +794,7 @@ class TrainingRemoteJob:
         return PackInputs(
             slim=slim,
             wire_diet=wire_diet,
-            presegmented=presegmented,
+            presegmented=cast("dict[str, bytes] | None", presegmented),
             diet_slim=diet_slim,
             corpus_fmt=corpus_fmt,
             replay_converter_path=replay_converter_path,
@@ -803,7 +819,7 @@ class TrainingRemoteJob:
         # 真正服务的训练循环，导出并行写会让重启后「在等什么」报出一条永远等不到的幽灵
         # job（与上方 `register=export_path is None` 同一个门）。
         if export_path is None:
-            self._commit_journal().attach(
+            self._host.commit_journal().attach(
                 "ppo_remote",
                 str(it),
                 jid=jid,
@@ -843,7 +859,7 @@ class TrainingRemoteJob:
         from remote.hub_http import WaitJobSpec
 
         if sess.transport == "push":
-            return self._push_fetch(sess)
+            return self._host._push_fetch(sess)
         return wait_job(
             WaitJobSpec(
                 base_url=sess.hub_url,
@@ -874,7 +890,7 @@ class TrainingRemoteJob:
 
     def _land_verified(self, sess: RemotePpoJob, result: dict) -> None:
         """三重校验 + 落位（D12）：任一不等响亮拒绝，不落盘；拒收 = 这份 job 的确定性终局。"""
-        args = self.args
+        args = self._host.args
         from remote.hub_client import TripleCheckError, cancel_job, verify_and_land
         from remote.publish_spec import LandSpec
         from worker.resume import state_init_enabled
@@ -889,7 +905,7 @@ class TrainingRemoteJob:
             weights_standard.ensure_standard_weights(args.out, log=log)
             # 零落盘：发布那一刻的内存账快照（`_remote_ppo_publish` 存在实例上）。活目录
             # 对账要把本轮回传的 shard 算进去，否则每轮都报一条假的「活目录不一致」。
-            published_mem = getattr(self, "_published_mem", None)
+            published_mem = self._published_mem
             verify_and_land(
                 LandSpec(
                     result=result,
@@ -910,7 +926,7 @@ class TrainingRemoteJob:
             # `_remote_ppo_step` 会清掉保留会话，下一次 attempt 重新发布/规划，
             # 不再把同一份坏结果重落 5 次（x24-stack5 事故的形状）。
             cancelled = cancel_job(
-                self._jsonl_path, sess.jid, it=sess.it, reason=f"三重校验拒收：{str(e)[:200]}"
+                self._host.jsonl_path, sess.jid, it=sess.it, reason=f"三重校验拒收：{str(e)[:200]}"
             )
             log(
                 f"[run_rl] remote ppo it{sess.it}: job {sess.jid} 三重校验拒收——"
@@ -922,11 +938,11 @@ class TrainingRemoteJob:
         """记账收口 + 冒烟作废：`job_completed` 先落，冒烟轮才有「已记账但作废」这一档。"""
         from remote.hub_client import mark_job_completed
 
-        mark_job_completed(self._jsonl_path, sess.jid)
+        mark_job_completed(self._host.jsonl_path, sess.jid)
         # I1：远端提交序列完成（校验落位 + job 记账）——WAL 收口。冒烟作废轮也算
         # 完成（commit 本身成功了；作废轮由 _prepare_iter_dir 清场后重试新轮）。
-        self._commit_journal().finish("ppo_remote", str(sess.it), jid=sess.jid)
-        self._forensics(f"remote_post it{sess.it}")
+        self._host.commit_journal().finish("ppo_remote", str(sess.it), jid=sess.jid)
+        self._host._forensics(f"remote_post it{sess.it}")
         if result.get("smoke"):
             # 冒烟回显（worker --echo）：全链路已验证，但权重 = init 回显非真 PPO——
             # 作废本轮。job_completed 已记账（审计链完整）；落位的 out 权重与
@@ -936,7 +952,7 @@ class TrainingRemoteJob:
 
     def _land_precollect(self, sess: RemotePpoJob) -> None:
         """H7：PPO 等待窗口后 spawn 下一轮首波预采（θ_N 快照，复用双缓冲机制）。"""
-        args = self.args
+        args = self._host.args
         # H7（review-hy）：--remote-precollect 1 → 在 PPO 等待窗口后 spawn 下一轮首波
         # 预采（θ_N 快照，复用 spawn_collect_next 双缓冲机制）。默认 0（Q10 测后开）
         # 时不可达。stale 分数上限 30% 的筛选（S5/F4）属 §6-D3 后续项，未在此实现。
@@ -949,23 +965,21 @@ class TrainingRemoteJob:
         ):
             from trainer.collect_only import spawn_collect_next
 
-            # H7（review-hy）：预采子进程句柄必须存入 self._collect_child，
-            # 否则主循环的 join_precollect_child（下一轮开头）接收 None 跳过
-            # 等待，预采首波可能尚未落盘即被 _prepare_iter_dir 清场。
-            self._collect_child = spawn_collect_next(args, sess.it)
-            if self._collect_child is not None:
-                log(
-                    f"[run_rl] remote precollect: next-round first-wave spawned (pid={self._collect_child.pid})"
-                )
+            # H7（review-hy）：预采子进程句柄必须交给宿主，否则主循环下一轮开头的
+            # join_precollect_child 收到 None 会跳过等待，首波可能尚未落盘即被清场。
+            child = spawn_collect_next(args, sess.it)
+            self._host.set_collect_child(child)
+            if child is not None:
+                log(f"[run_rl] remote precollect: next-round first-wave spawned (pid={child.pid})")
 
     def _land_settle_fields(self, sess: RemotePpoJob, result: dict) -> None:
         """结算字段（下游 breaker / stop-loss / events 账本原样消费，D4）+ 传输读数。"""
-        args = self.args
+        args = self._host.args
         agg = _remote_forward_agg(result.get("agg", {}))
         # 往返墙钟（含打包/上传/排队/下载）：分母是**发布时刻**，跨步也认同一份
         ppo_sec = round(time.time() - sess.t_ppo, 1)
         # 结算账本只经宿主唯一写面落位（P0-1 第六刀：与 `IterLedger.log_report` 同一条入口）。
-        self.land_iter_ledger(
+        self._host.land_iter_ledger(
             {
                 "_agg": agg,
                 "_chunks_n": int(result.get("agg", {}).get("chunks", 0)),
@@ -1004,8 +1018,8 @@ class TrainingRemoteJob:
 
     def _land_accept_log(self, sess: RemotePpoJob, result: dict) -> None:
         """启动协议的警示 + 本轮验收行（`accepted` 是运维读的那一行）。"""
-        args = self.args
-        ledger = self.iter_ledger()
+        args = self._host.args
+        ledger = self._host.iter_ledger()
         agg = cast("dict", ledger.agg)
         # 启动协议补丁（2026-09-08 vk1 事故）：kickstart_ref 已要求时，it1 校准把
         # 「缰绳真实落地」做进循环——云端 agg 无 kickstart 键或值恒 0 = worker 没跑

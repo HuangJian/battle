@@ -1795,7 +1795,7 @@ def test_remote_ppo_land_reject_cancels_poisoned_job(tmp_path: Path) -> None:
     import types
 
     from remote.hub_client import TripleCheckError
-    from trainer.loop_remote_job import TrainingRemoteJob
+    from trainer.loop_remote_job import RemoteJob
     from worker.loop_round import RemotePpoJob
 
     out = tmp_path / "weights.json"
@@ -1805,9 +1805,12 @@ def test_remote_ppo_land_reject_cancels_poisoned_job(tmp_path: Path) -> None:
         json.dumps({"event": "job_pending", "job_id": "poison-1", "it": 3, "ts": 1.0}) + "\n",
         encoding="utf-8",
     )
-    host = TrainingRemoteJob()
-    host.args = types.SimpleNamespace(out=str(out), traj=str(tmp_path))
-    host._jsonl_path = jl
+    host = RemoteJob(
+        types.SimpleNamespace(
+            args=types.SimpleNamespace(out=str(out), traj=str(tmp_path)),
+            jsonl_path=jl,
+        )
+    )
     sess = RemotePpoJob(
         it=3,
         jid="poison-1",

@@ -150,6 +150,20 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_bump_remote_fail": "bump_remote_fail",
         },
     ),
+    "trainer/loop_remote_job.py": (
+        "RemoteJob",
+        "remote_job",
+        "RemoteJobHost",
+        ("_remote_ppo", "_remote_ppo_publish", "_remote_ppo_probe", "_remote_ppo_fetch", "_remote_ppo_land"),
+        {"_code_zip_path", "_code_sha256", "_published_mem", "_demo_raw", "_bundle_index", "_wire"},
+        {
+            "_remote_ppo": "_remote_ppo",
+            "_remote_ppo_publish": "_remote_ppo_publish",
+            "_remote_ppo_probe": "_remote_ppo_probe",
+            "_remote_ppo_fetch": "_remote_ppo_fetch",
+            "_remote_ppo_land": "_remote_ppo_land",
+        },
+    ),
     "trainer/loop_remote_push.py": (
         "PushTransport",
         "push",
@@ -348,6 +362,14 @@ STAYS = (
     "_push_submit_node",
     "_push_submit_first",
     "_push_fetch",
+    # P0-1 第九刀：job 生命周期的宿主命令与五个旧名壳。
+    "open_evalboard",
+    "set_collect_child",
+    "_remote_ppo",
+    "_remote_ppo_publish",
+    "_remote_ppo_probe",
+    "_remote_ppo_fetch",
+    "_remote_ppo_land",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -359,14 +381,13 @@ STAYS = (
 ROUND_STEPS_BASES = ("object",)
 #: `TrainingLoop` 的**全量 MRO 名单**（本文件是这份名单的**唯一所有者**；S18/S19/S20 那几处
 #: 只钉相对位置，避开同一份名单三处各自漂）。S4 第二十二刀把 `TrainingRemote` 变成组合根
-#: （`Job ← {Fail, Job} ← Drive`）；P0-1 第七/八刀又把 Fail / Push 移出 MRO。
+#: （`Job ← {Fail, Job} ← Drive`）；P0-1 第七/八/九刀又把 Fail / Push / Job 移出 MRO。
 MRO_NAMES = [
     "TrainingLoop",
     "RoundSteps",
     "TrainingSteps",
     "TrainingRemote",
     "TrainingRemoteDrive",
-    "TrainingRemoteJob",
     "TrainingEval",
     "TrainingGuards",
     # S4 第二十三刀把 `TrainingGuards` 的 13 个成员按判据同源切成四簇；组合根仍在原位，
@@ -656,9 +677,13 @@ def test_collaborator_host_surface_is_declared() -> None:
             if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"
         }
         assert got_owned == {"_host"} | owned, sorted(got_owned)
-        # 宿主侧：每个声明名都得是**活**的读面（property），不是 `__init__` 里的副本。
+        # 已装配协作者是对象句柄（组合根 __init__ 赋值）；其余必须是活标量/路径读面。
+        object_handles = {entry[1] for entry in COLLABORATORS.values()}
         for name in proto_props:
-            assert isinstance(getattr(TrainingLoop, name, None), property), name
+            if name in object_handles:
+                assert name in TrainingLoop.__annotations__, name
+            else:
+                assert isinstance(getattr(TrainingLoop, name, None), property), name
         for name in proto_methods:
             assert callable(getattr(TrainingLoop, name, None)), name
         # 归对象的状态不许在组合根的声明段里再出现一份（双真相）。
@@ -709,6 +734,7 @@ def test_composition_is_exact() -> None:
     from trainer.loop_iter_dir import IterWorkspace
     from trainer.loop_ledger import IterLedger
     from trainer.loop_remote_fail import RemoteFailPolicy
+    from trainer.loop_remote_job import RemoteJob
     from trainer.loop_remote_push import PushTransport
     from trainer.loop_volume import VolumePlanner
 
@@ -720,6 +746,7 @@ def test_composition_is_exact() -> None:
         VolumePlanner,
         IterLedger,
         RemoteFailPolicy,
+        RemoteJob,
         PushTransport,
     ):
         assert cls not in TrainingLoop.__bases__

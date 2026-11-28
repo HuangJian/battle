@@ -43,6 +43,7 @@ from trainer.loop_iter_dir import IterWorkspace
 from trainer.loop_ledger import IterLedger, IterLedgerView
 from trainer.loop_lifecycle import TrainingLifecycle
 from trainer.loop_remote_fail import RemoteFailPolicy, RemoteFailState
+from trainer.loop_remote_job import RemoteJob
 from trainer.loop_remote_push import PushTransport
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_steps import TrainingSteps
@@ -141,10 +142,22 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     TrainingLifecycle（主循环骨架）。协作对象只经本类的公开读面与一行壳接入。
     """
 
+    #: 本轮目录协作对象。
+    iter_ws: IterWorkspace
+    #: it0 基线评估协作对象。
+    baseline: BaselineEval
+    #: 导出与代码快照协作对象。
+    exporter: BundleExporter
+    #: 轮级派发协作对象（无自有状态；槽位归组合根）。
+    dispatch: Dispatcher
     #: 动态采集协作对象（P0-1 第五刀；旧名壳经它转发）。
     volume: VolumePlanner
+    #: 迭代结算账本协作对象。
+    ledger: IterLedger
     #: 远端失败策略协作对象（P0-1 第七刀；只拥有连续失败计数）。
     remote_fail: RemoteFailPolicy
+    #: 远端 PPO job 生命周期协作对象（P0-1 第九刀；拥有发布快照与落位读数）。
+    remote_job: RemoteJob
     #: 直推传输协作对象（P0-1 第八刀；无自有状态，会话由调用方持有）。
     push: PushTransport
 
@@ -162,6 +175,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.volume = VolumePlanner(self)
         self.ledger = IterLedger(self)
         self.remote_fail = RemoteFailPolicy(self)
+        self.remote_job = RemoteJob(self)
         self.push = PushTransport(self)
 
     def _init_core_state(self, args, ppo_backend, bun, update_kwargs) -> None:
@@ -249,8 +263,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         # ⇒ 该课每秒重启一次、一轮都跑不完（h4-hurt-f75/f150 实测）。
         # 初值 False = 本地轮：即便真读到了早值，也只是把采集判成本地，不改变采集行为。
         self._node_rollout: bool = False
-        # M0 统一计量（iteration 事件的 wire 子字典）：由 TrainingRemoteJob._remote_ppo 赋值，
-        # 本地/旧路径从不赋值——读取一律走 getattr(self, "_wire", None)。
+        # M0 统一计量（iteration 事件的 wire 子字典）：由 RemoteJob._remote_ppo 赋值，
+        # 本地/旧路径从不赋值——读取一律走 getattr(self, "wire", None)。
         # 迭代期共享状态（在对应阶段方法内赋值；此处先声明供 mypy/阅读定位）
         self._traj_dir: Path = self._traj_root
         self._extra_wver: str | None = None
@@ -352,7 +366,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     @property
     def code_zip_path(self) -> Path:
         """本轮代码快照 zip（发布相位写；直推传输只读）。"""
-        return cast(Path, self._code_zip_path)
+        return self.remote_job.code_zip_path
 
     @property
     def smoke(self) -> bool:
@@ -440,7 +454,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     @property
     def wire(self) -> object | None:
-        return getattr(self, "_wire", None)
+        return self.remote_job.wire
 
     @property
     def ledger_view(self) -> LedgerView | None:
@@ -462,6 +476,12 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def commit_journal(self) -> Any:
         """PPO 提交台账（`TrainingSteps._commit_journal` 的公开入口；`VolumePlanner` 用）。"""
         return self._commit_journal()
+
+    def open_evalboard(self, it: int) -> None:
+        self._evalboard_idle(it, getattr(self, "_last_dist_cfg", None))
+
+    def set_collect_child(self, child: subprocess.Popen | None) -> None:
+        self._collect_child = child
 
     @property
     def eval_every(self) -> int:
@@ -507,6 +527,49 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     def _push_fetch(self, sess: RemotePpoJob) -> dict:
         return self.push.fetch(sess)
+
+    def _remote_ppo(
+        self,
+        it: int,
+        rollout_spec: dict | None = None,
+        *,
+        plan_bytes: bytes | None = None,
+        wait_timeout_sec: float = 0.0,
+        export_path: str | Path | None = None,
+    ) -> dict:
+        return self.remote_job._remote_ppo(
+            it,
+            rollout_spec,
+            plan_bytes=plan_bytes,
+            wait_timeout_sec=wait_timeout_sec,
+            export_path=export_path,
+        )
+
+    def _remote_ppo_publish(
+        self,
+        it: int,
+        rollout_spec: dict | None = None,
+        *,
+        plan_bytes: bytes | None = None,
+        wait_timeout_sec: float = 0.0,
+        export_path: str | Path | None = None,
+    ) -> RemotePpoJob:
+        return self.remote_job._remote_ppo_publish(
+            it,
+            rollout_spec,
+            plan_bytes=plan_bytes,
+            wait_timeout_sec=wait_timeout_sec,
+            export_path=export_path,
+        )
+
+    def _remote_ppo_probe(self, sess: RemotePpoJob) -> dict | None:
+        return self.remote_job._remote_ppo_probe(sess)
+
+    def _remote_ppo_fetch(self, sess: RemotePpoJob) -> dict:
+        return self.remote_job._remote_ppo_fetch(sess)
+
+    def _remote_ppo_land(self, sess: RemotePpoJob, result: dict) -> dict:
+        return self.remote_job._remote_ppo_land(sess, result)
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:
         self.ledger.land(fields)

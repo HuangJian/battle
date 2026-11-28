@@ -94,7 +94,7 @@ def test_ledger_slots_are_written_only_through_the_entry() -> None:
     for path, cls in (
         (CORE_PY, "TrainingLoop"),
         (STEPS_PY, "TrainingSteps"),
-        (JOB_PY, "TrainingRemoteJob"),
+        (JOB_PY, "RemoteJob"),
         (DRIVE_PY, "TrainingRemoteDrive"),
         (ROUND_PY, "RoundSteps"),
         (TRIP_PY, "TrainingGuardsTrip"),
@@ -223,24 +223,17 @@ def test_iter_ledger_reads_the_live_slots() -> None:
 
 def test_remote_settle_populates_the_shared_ledger_for_accept_log(monkeypatch) -> None:
     from trainer.loop_ledger import IterLedger
-    from trainer.loop_remote_job import TrainingRemoteJob
+    from trainer.loop_remote_job import RemoteJob
 
-    class _Job(TrainingRemoteJob):
-        def __init__(self) -> None:
-            self.args = SimpleNamespace(traj="traj", out="out", hub_push=None)
-            self.ledger = IterLedger(_host())
-
-        def land_iter_ledger(self, fields: dict[str, object]) -> None:
-            self.ledger.land(fields)
-
-        def iter_ledger(self) -> IterLedgerView:
-            return self.ledger.view()
-
-    job = _Job()
+    host = _host(args=SimpleNamespace(traj="traj", out="out", hub_push=None))
+    host.ledger = IterLedger(host)
+    host.land_iter_ledger = host.ledger.land
+    host.iter_ledger = host.ledger.view
+    job = RemoteJob(host)
     sess = cast("RemotePpoJob", _Sess())
     result = {"agg": {"chunks": 3, "steps": 9, "kl": 0.5, "entropy": 1.25}}
-    TrainingRemoteJob._land_settle_fields(job, sess, result)
-    view = job.iter_ledger()
+    job._land_settle_fields(sess, result)
+    view = host.iter_ledger()
     assert view.chunks_n == 3
     assert view.total_steps == 9
     assert view.kl_cum == 0.5
@@ -248,7 +241,7 @@ def test_remote_settle_populates_the_shared_ledger_for_accept_log(monkeypatch) -
 
     logs: list[str] = []
     monkeypatch.setattr("trainer.loop_remote_job.log", logs.append)
-    TrainingRemoteJob._land_accept_log(job, sess, result)
+    job._land_accept_log(sess, result)
     assert logs[-1].endswith(
         f"steps=9 chunks=3 kl=0.50000 entropy=1.2500 "
         f"({view.ppo_sec}s round-trip) -> out"

@@ -82,7 +82,7 @@ CLUSTER_MODULE_NAMES = (
 
 #: 入边闭集：谁以 `self.<名字>(` 调本模块（搬家前后**手数不变**，只是换了落点）。
 INBOUND_CALLS = {
-    "trainer/loop_remote_job.py": 1,
+    "trainer/loop_core.py": 1,
     "trainer/loop_round_steps.py": 2,
 }
 
@@ -286,7 +286,7 @@ def test_host_verdict_is_the_composition_root() -> None:
     from trainer.loop_remote import TrainingRemote
     from trainer.loop_round_steps import RoundSteps
 
-    # ① 入边真的存在（两个 caller 以 self. 调它）——搬家前后手数不变。
+    # ① 入边真的存在（两个 caller 以 self. 调它）——Job 出列后由宿主命令在 core 调用。
     for rel, want in INBOUND_CALLS.items():
         src = (NN_ROOT / rel).read_text(encoding="utf-8")
         assert src.count("self._evalboard_idle(") == want, f"{rel} 的入边数变了"
@@ -343,7 +343,7 @@ def test_borrowed_declarations_are_exactly_the_touched_set() -> None:
 
 def test_cross_module_inbound_hands_closed_set() -> None:
     """入边闭集：只有那两个文件、只有 `_evalboard_idle`（新入边必须改这张表）。"""
-    assert set(INBOUND_CALLS) == {"trainer/loop_remote_job.py", "trainer/loop_round_steps.py"}
+    assert set(INBOUND_CALLS) == {"trainer/loop_core.py", "trainer/loop_round_steps.py"}
     for rel in INBOUND_CALLS:
         src = (NN_ROOT / rel).read_text(encoding="utf-8")
         # 入边只有 `self._evalboard_idle(` 这一种形状；没有别的 `self.<本簇成员>(`。

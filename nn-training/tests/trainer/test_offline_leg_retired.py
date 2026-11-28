@@ -42,7 +42,6 @@ from tests.helpers.http_server import serve_fast
 from tests.hub.test_role_routing import OFF_JID, _manifest, _store
 from tests.remote.test_worker_bun_precheck import _job as _worker_job
 from trainer.loop_round_steps import RoundSteps
-from trainer.loop_steps import TrainingSteps
 from worker.loop_round import (
     COLLECT_HELD,
     COLLECT_LOCAL,
@@ -140,18 +139,18 @@ def test_run_manifest_is_published_from_exactly_one_place_with_export_path() -> 
     assert calls == ["trainer/loop_remote_job.py"], f"多出一个造 kind=run manifest 的生产点：{calls}"
 
 
-def test_publish_choke_point_refuses_a_run_queue_job_loudly(tmp_path: Path) -> None:
+def test_publish_choke_point_refuses_a_run_queue_job_loudly() -> None:
     """发布咽喉点：`plan_bytes` 而无 `export_path` ⇒ SystemExit，且**指路取包链**。
 
     为什么必须是**当场**拒：老行为是发出去、然后等 8h（`RUN_WAIT_DEFAULT_SEC`），而队列里
     已经没有消费者（`worker.py` 拒收 kind=run）⇒ 本机会静默白等一整段。症状（队列不降、
     没人报错）恰恰是最难查的那类。
     """
-    steps: Any = TrainingSteps.__new__(TrainingSteps)
-    steps.args = SimpleNamespace()
-    steps._traj_dir = tmp_path
+    from trainer.loop_remote_job import RemoteJob
+
+    job = RemoteJob(SimpleNamespace(args=SimpleNamespace()))
     with pytest.raises(SystemExit) as ei:
-        steps._remote_ppo_publish(1, None, plan_bytes=b"{}", export_path=None)
+        job._remote_ppo_publish(1, None, plan_bytes=b"{}", export_path=None)
     msg = str(ei.value)
     assert "退役" in msg and "battle.offline.ipynb" in msg, msg
     assert "--export-bundle" in msg, "拒绝消息必须给出本机此刻该走的那条路（任务包）"

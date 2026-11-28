@@ -7,10 +7,9 @@
 
 | 成员 | 判据（给出去的是什么） | 调用者（入边） |
 |---|---|---|
-| `_ensure_ts_code` | rollout 用的 TS 运行时 zip（内容寻址，同源码只传一次） | `loop_remote._remote_ppo_publish` |
+| `_ensure_ts_code` | rollout 用的 TS 运行时 zip（内容寻址，同源码只传一次） | `RemoteJob` 直接调用 `exporter.ensure_ts_code` |
 | `_volume_plan_block` | 离线计划里的**动态采集块** | `loop_export._export_offline_bundle`（半离线整段退役前还有一个呼叫者 `loop_remote._remote_run_segment`）|
-| `_export_offline_bundle` | 全离线任务包（`--export-bundle`） | `loop_round_steps.step_export_offline_bundle` |
-| `_export_weights` | 权重归档 | `loop_round_steps.step_export_weights` |
+| `_export_offline_bundle` | 全离线任务包（`--export-bundle`） | `loop_round_steps.step_export_offline_bundle` || `_export_weights` | 权重归档 | `loop_round_steps.step_export_weights` |
 
 **本文件里唯一一条方法间调用链**（`_export_offline_bundle` → `_volume_plan_block`）在这一簇里；
 搬走后 `loop_steps` **零方法间调用**（8 个成员全是叶子，各自被轮内步骤调用）——这一条由
@@ -86,11 +85,11 @@ STAYS = (
 STEPS_BASES = ("TrainingRemote", "TrainingEval")
 
 #: 入边闭集：**转发壳** → {rl 模块: 呼叫点数}（`self.<壳>(` 的真实形态；新入边必须改这张表）。
-#: 壳的实现住在协作对象；调用侧（`loop_remote_job` / `loop_round_steps`）与搬家前逐字相同。
+#: 壳的实现住在协作对象；第九刀后调用侧直接问 exporter 对象，不再借旧名壳。
 INBOUND_CALLS: dict[str, dict[str, int]] = {
-    "_ensure_ts_code": {"loop_remote_job.py": 1},
+    "_ensure_ts_code": {},
     # P2：replay 转换器 bundle 的懒构建（`_remote_ppo_publish` 在 corpus_fmt=replay 时调）。
-    "_ensure_replay_converter": {"loop_remote_job.py": 1},
+    "_ensure_replay_converter": {},
     "_export_offline_bundle": {"loop_round_steps.py": 1},
     "_export_weights": {"loop_round_steps.py": 1},
 }

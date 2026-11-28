@@ -203,13 +203,8 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 
 # ────────────────────────── S4 第二步：远端 PPO 腿（loop_remote） ──────────────────────────
 
-#: 仍在远端 MRO 混入里的 7 个方法（失败策略与直推传输自 P0-1 第七/八刀起是协作对象）。
+#: 仍在远端 MRO 混入里的方法（失败策略 / 直推传输 / Job 自 P0-1 第七~九刀起是协作对象）。
 REMOTE_LEG = (
-    "_remote_ppo",
-    "_remote_ppo_fetch",
-    "_remote_ppo_land",
-    "_remote_ppo_probe",
-    "_remote_ppo_publish",
     "_remote_ppo_step",
     "_remote_iter",
 )
@@ -223,7 +218,7 @@ def _class_methods(path: Path, cls_name: str) -> set[str]:
     return {m.name for m in cls.body if isinstance(m, ast.FunctionDef)}
 
 
-#: S4 第二十二刀后远端腿一族 = 组合根 + 两个真混入 + 两个协作对象。
+#: S4 第二十二刀后远端腿一族 = 组合根 + 一个真混入 + 三个协作对象。
 REMOTE_FAMILY = (
     "loop_remote.py",
     "loop_remote_push.py",
@@ -234,8 +229,8 @@ REMOTE_FAMILY = (
 
 
 def test_remote_leg_is_defined_in_the_remote_family_only() -> None:
-    """远端 PPO 腿定义在 `TrainingRemote` 的 **MRO** 里（Job / Drive 两个真混入）；
-    `TrainingSteps` 里**不得**再有同名方法。"""
+    """远端 PPO 腿的真混入成员定义在 `TrainingRemote` 的 **MRO** 里（Drive）；
+    协作对象的成员由 core 组合根壳提供，`TrainingSteps` 里都不得再有同名方法。"""
     from trainer.loop_remote import TrainingRemote
 
     defined = {n for k in TrainingRemote.__mro__ for n in vars(k)}
@@ -263,10 +258,10 @@ def test_training_steps_inherits_training_remote() -> None:
     # 上面那句 `__mro__[1] is TrainingRemote` 仍然逐字成立。
 
     assert steps.TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
-    # 组合类与两个「继承真混入」的测试宿主因此都不必改；组合根仍在 trainer/loop_remote.py，
-    # 但 7 个方法已按判据同源搬到两个新家（`_remote_ppo` ∈ Job）。
+    # 组合类与「继承真混入」的测试宿主因此都不必改；组合根仍在 trainer/loop_remote.py，
+    # 但 Job 五相位自 P0-1 第九刀起改由 core 组合根旧名壳转发。
     assert TrainingRemote.__module__ == "trainer.loop_remote"
-    assert TrainingRemote._remote_ppo.__module__ == "trainer.loop_remote_job"
+    assert TrainingRemote._remote_ppo_step.__module__ == "trainer.loop_remote_drive"
 
 
 def test_loop_remote_family_does_not_import_loop_steps() -> None:

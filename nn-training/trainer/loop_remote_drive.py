@@ -2,7 +2,7 @@
 
 判据同源：「**谁驱动这条腿**」——轮内细粒度三相（`_remote_ppo_step`，允许让位）·
 整轮上云（`_remote_iter`，`kind=iter`）。两者都只在**本机侧**做派发与结算，真正的
-打包/校验/落位全在 `TrainingRemoteJob`。
+打包/校验/落位全在 `RemoteJob` 协作对象。
 
 ★ 半离线整段（`_remote_run_segment`，`kind=run`）**已于 2026-09-25 退役**
 （`plan/online-offline-role-routing.plan.md` §7）：被接管的课改由云机**取任务包**接手，
@@ -11,9 +11,8 @@
 「发一份 kind=run 队列项、随后等 8h」那条腿与取包链干的是同一件事，两个执行者正是
 云机接错盘事故的结构。
 
-依赖方向：`class TrainingRemoteDrive(TrainingRemoteJob)`——驱动要经组合根的一行壳调用
-失败策略（`_abort_node_failure` / `_handle_remote_failure`）与 job 四步/组合入口。
-组合根 `TrainingRemote` 只有一个基类，就是本模块。
+依赖方向：驱动经组合根的一行壳调用失败策略（`_abort_node_failure` / `_handle_remote_failure`）
+与 `RemoteJob` 的发布 / 探活 / 取回 / 落位。组合根 `TrainingRemote` 只有一个基类，就是本模块。
 """
 
 from __future__ import annotations
@@ -21,11 +20,11 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import common.distribution
 from common.log import log
 from common.protocol import JobFailedError
-from trainer.loop_remote_job import TrainingRemoteJob
 from trainer.loop_transport import fatal_remote_http, remote_retryable_exceptions
 from worker.events import GateVerdict, write_gate_verdict
 from worker.loop_round import ROUND_SKIP, RemotePpoJob, RoundContext, StepResult, wait_for
@@ -61,13 +60,20 @@ def _self_healable_cancel(jsonl_path: Path, jid: str) -> bool:
     return str(ev.get("reason") or "").startswith(M2_CANCEL_REASON_PREFIX)
 
 
-class TrainingRemoteDrive(TrainingRemoteJob):
+class TrainingRemoteDrive:
     """两个驱动入口：轮内三相 / 整轮上云（半离线整段已退役，见模块头部）。"""
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）。
     # 「有意并存」的理由同 `trainer/loop_remote_push.py`。
+    _remote_ppo: Callable[..., dict]
+    _remote_ppo_publish: Callable[..., RemotePpoJob]
+    _remote_ppo_probe: Callable[[RemotePpoJob], dict | None]
+    _remote_ppo_fetch: Callable[[RemotePpoJob], dict]
+    _remote_ppo_land: Callable[[RemotePpoJob, dict], dict]
     _jsonl_path: Path
     _report: dict
+    args: Any
+    land_iter_ledger: Callable[[dict[str, object]], None]
     abort_leg: Callable[[], None]
     reset_remote_fail: Callable[[], None]
     _abort_node_failure: Callable[..., None]

@@ -477,6 +477,7 @@ def _push_session(tmp_path: Path, *, bad_first: bool = True):
     from common.protocol import PAYLOAD_NAME
     from trainer.loop_core import TrainingLoop
     from trainer.loop_export import BundleExporter
+    from trainer.loop_remote_job import RemoteJob
     from trainer.loop_remote_push import PushTransport
     from worker.loop_round import RemotePpoJob
 
@@ -485,8 +486,9 @@ def _push_session(tmp_path: Path, *, bad_first: bool = True):
     (job_root / "j7" / PAYLOAD_NAME).write_bytes(b"payload-bytes")
     st = TrainingLoop.__new__(TrainingLoop)
     st.args = SimpleNamespace(smoke=False)
-    st._code_zip_path = tmp_path / "code.zip"
-    st._code_zip_path.write_bytes(b"code-bytes")
+    st.remote_job = RemoteJob(st)
+    st.remote_job._code_zip_path = tmp_path / "code.zip"
+    st.remote_job.code_zip_path.write_bytes(b"code-bytes")
     st.exporter = BundleExporter(st)
     st.push = PushTransport(st)
     first = "http://bad.example" if bad_first else "http://good.example"
