@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 import io
 import json
@@ -252,6 +253,8 @@ def test_delivery_face_missing_sibling_fails_loudly(monkeypatch: pytest.MonkeyPa
     assert spec is not None and spec.loader is not None
     saved = list(sys.path)
     saved_mods = {k: sys.modules.pop(k) for k in list(sys.modules) if k.startswith("remote")}
+    # editable install 的 meta finder 能在 sys.path 之外找到仓库包；standalone 场景须排除它。
+    monkeypatch.setattr(sys, "meta_path", [importlib.machinery.PathFinder])
     for probe in ("offline_boot", "offline_deliverable"):
         sys.modules.pop(probe, None)
     try:
