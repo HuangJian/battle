@@ -789,9 +789,9 @@ def _revive_skipped(
 def _revive_hygiene(rt: CourseRuntime | None) -> None:
     """复活前清掉**这条腿的判决态**（2026-10-11 事故；评审 F1 的必修项）。
 
-    为什么必须有：`_leg_abort` / `_remote_fail` 是**引擎级终态**（`loop_remote_fail.py:111`
-    置位，`loop_core.__init__` 之外全仓无复位点），而复活**复用同一个引擎对象**
-    （C-0 前科：不重建 runtime/引擎）。不清的两种结局都不叫复活：
+    为什么必须有：`_leg_abort` 与 `RemoteFailPolicy` 的连败计数是**引擎级终态**
+    （`loop_remote_fail.py` 写判决，`loop_core.__init__` 之外无第二处初始化），而复活
+    **复用同一个引擎对象**（C-0 前科：不重建 runtime/引擎）。不清的两种结局都不叫复活：
     ① **同 it 复活**：保留的 `ctx.remote` 只 probe 同一 jid ⇒ 重落同一份坏结果，且
     `_leg_abort` 让 `round_failure` 立刻上抛 ⇒ 5×30s 后再停腿；
     ② **it 已前进复活**：成功收口一轮后 `step_ppo` 撞**陈旧的** `_leg_abort` ⇒
@@ -813,7 +813,6 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
     engine = rt.engine
     for attr, value in (
         ("_leg_abort", False),
-        ("_remote_fail", 0),
         ("_consec_fail", 0),
         # 收工原因（2026-10-15）：与 `runner.finished` 同一条理由——重开 = 人的续跑意图，
         # 上一次的收工原因不得顶着下一段的 `run_complete.cause`。
@@ -822,6 +821,9 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
     ):
         if hasattr(engine, attr):
             setattr(engine, attr, value)
+    reset_remote_fail = getattr(engine, "reset_remote_fail", None)
+    if callable(reset_remote_fail):
+        reset_remote_fail()
     runner = rt.runner
     if runner is not None:
         # 丢弃**保留的远端会话**（`_remote_ppo_step` 在落位失败时不清的那种）：

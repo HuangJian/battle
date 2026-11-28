@@ -59,6 +59,7 @@ from common.protocol import (
 )
 from remote.publish_spec import LandSpec
 from tests.helpers.iter_exec import stub_exec
+from trainer.loop_remote_fail import RemoteFailPolicy
 from trainer.loop_steps import TrainingSteps
 from worker.iter_job import build_iter_spec
 from worker.iter_rollout import run_iter_rollout, scan_shard_dirs, verify_shards
@@ -2105,12 +2106,27 @@ class _IterStub(TrainingSteps):
         self._jsonl_path = tmp_path / "training_log.jsonl"
         self._jsonl_path.write_text("", encoding="utf-8")
         self._leg_abort = False
+        self.remote_fail = RemoteFailPolicy(self)
         self._node_rollout = True
         self._report: dict = {}
         self._node_rollout_sec: float | None = None
         self.ledger_fields: dict[str, object] = {}
         self.calls = 0
         self.exc = exc
+
+    @property
+    def jsonl_path(self) -> Path:
+        return Path(self._jsonl_path)
+
+    @property
+    def leg_abort(self) -> bool:
+        return self._leg_abort
+
+    def abort_leg(self) -> None:
+        self._leg_abort = True
+
+    def _abort_node_failure(self, it: int, e: BaseException, *, where: str) -> None:
+        self.remote_fail.abort_node_failure(it, e, where=where)
 
     @property
     def node_rollout_sec(self) -> float | None:
@@ -2191,7 +2207,7 @@ def test_remote_iter_fatal_http_aborts_without_retry(tmp_path: Path, monkeypatch
     assert [e["event"] for e in ev] == ["gate_verdict"]
     assert ev[0]["verdict"] == "ABORT" and ev[0]["iter"] == 4
     assert "HTTP 403" in ev[0]["reason"] and "node" in ev[0]["reason"]
-    assert st.remote_fail_state().leg_aborted is True
+    assert st.remote_fail.state().leg_aborted is True
     assert st.calls == 1  # 一次就停，不重发
 
 
@@ -2204,7 +2220,7 @@ def test_remote_iter_transient_failure_stays_retryable(tmp_path: Path, monkeypat
     with pytest.raises(HubClientError):
         st._remote_iter(4, [(0, 0)])
     assert st.events() == []
-    assert st.remote_fail_state().leg_aborted is False
+    assert st.remote_fail.state().leg_aborted is False
     assert st.calls == 1
 
 

@@ -102,7 +102,6 @@
     "trainer/loop_iter_dir.py": 1,
     "trainer/loop_lifecycle.py": 47,
     "trainer/loop_plan.py": 1,
-    "trainer/loop_remote_fail.py": 1,
     "trainer/loop_remote_job.py": 17,
     "trainer/loop_remote_push.py": 2,
     "trainer/loop_round_steps.py": 42,

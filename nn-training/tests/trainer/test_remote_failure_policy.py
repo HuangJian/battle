@@ -12,7 +12,7 @@
   * 5xx/网络抖动（可重试）→ 按连败计数，满 3 次 ABORT 停腿；
   * `wait_job` 轮询：网络错误/5xx 指数退避，404（正常排队）不退避。
 
-免 torch：stub 直接把真 mixin 的 `_handle_remote_failure` 绑到最小宿主上。
+免 torch：stub 提供宿主读面与停腿命令，直接驱动真协作对象。
 """
 
 from __future__ import annotations
@@ -26,18 +26,29 @@ import pytest
 from common.ports import PortPair
 from common.protocol import JobFailedError
 from remote.hub_http import WaitJobSpec, wait_job  # 所有者（S5 第五刀）；旧家 hub_client 仍转发此名
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_remote_fail import RemoteFailPolicy
 
 
-class _Stub(TrainingSteps):
-    """最小宿主：继承真 mixin，拿真 `_handle_remote_failure` / `_abort_node_failure`。"""
+class _Stub:
+    """最小宿主：只提供失败策略需要的账本路径与共享停腿标记。"""
 
     def __init__(self, tmp_path: Path, **args_over: object) -> None:
         self.args = SimpleNamespace(**args_over)
         self._jsonl_path = tmp_path / "training_log.jsonl"
         self._jsonl_path.write_text("", encoding="utf-8")
-        self._remote_fail = 0
         self._leg_abort = False
+        self.policy = RemoteFailPolicy(self)
+
+    @property
+    def jsonl_path(self) -> Path:
+        return self._jsonl_path
+
+    @property
+    def leg_abort(self) -> bool:
+        return self._leg_abort
+
+    def abort_leg(self) -> None:
+        self._leg_abort = True
 
     def events(self) -> list[dict]:
         return [
@@ -51,25 +62,40 @@ def test_retryable_failures_abort_after_three(tmp_path: Path) -> None:
     """可重试失败：未满 3 次不写判决；第 3 次写 ABORT 并停腿（**不**下沉本机）。"""
     st = _Stub(tmp_path)
     for _ in range(2):
-        handled = st._handle_remote_failure(2, TimeoutError("wait_job 超时"))
+        handled = st.policy.handle_remote_failure(2, TimeoutError("wait_job 超时"))
         assert handled is True
-    assert st.events() == [] and st.remote_fail_state().leg_aborted is False
-    handled = st._handle_remote_failure(2, TimeoutError("wait_job 超时"))
+    assert st.events() == [] and st.policy.state().leg_aborted is False
+    handled = st.policy.handle_remote_failure(2, TimeoutError("wait_job 超时"))
     assert handled is True
     ev = st.events()
     assert [e["event"] for e in ev] == ["gate_verdict"]
     assert ev[0]["verdict"] == "ABORT" and ev[0]["iter"] == 2
     assert "无本机降级" in ev[0]["reason"]
-    assert st.remote_fail_state().leg_aborted is True
+    assert st.policy.state().leg_aborted is True
 
 
 def test_success_resets_counter_elsewhere(tmp_path: Path) -> None:
-    """连败计数的复位点在**成功路径**（`_remote_ppo_step` 落位后置 0）——这里钉住契约。"""
+    """连败计数的复位点是成功路径；复位只清计数，不清宿主停腿标记。"""
     st = _Stub(tmp_path)
-    st._remote_fail = 2
-    handled = st._handle_remote_failure(1, TimeoutError("boom"))
+    st.policy.handle_remote_failure(1, TimeoutError("boom"))
+    st.policy.handle_remote_failure(1, TimeoutError("boom"))
+    st.policy.reset()
+    handled = st.policy.handle_remote_failure(1, TimeoutError("boom"))
     assert handled is True
-    assert st.remote_fail_state().consecutive_failures == 3  # 判决只加不减；复位由成功路径负责
+    assert st.policy.state().consecutive_failures == 1
+    assert st.events() == []
+
+
+def test_reset_keeps_terminal_leg_abort(tmp_path: Path) -> None:
+    """成功清的是连败配额，不是终局：已停腿不能靠 reset 重新开腿。"""
+    st = _Stub(tmp_path)
+    for _ in range(3):
+        st.policy.handle_remote_failure(1, TimeoutError("boom"))
+    assert st.policy.state().leg_aborted is True
+    st.policy.reset()
+    state = st.policy.state()
+    assert state.consecutive_failures == 0
+    assert state.leg_aborted is True
 
 
 def test_fatal_remote_http_aborts_on_first_failure(tmp_path: Path) -> None:
@@ -82,13 +108,13 @@ def test_fatal_remote_http_aborts_on_first_failure(tmp_path: Path) -> None:
     from remote.hub_client import HubClientError
 
     st = _Stub(tmp_path)
-    st._handle_remote_failure(3, HubClientError('wait_job: HTTP 403: {"error": "ip blocked"}'))
+    st.policy.handle_remote_failure(3, HubClientError('wait_job: HTTP 403: {"error": "ip blocked"}'))
     ev = st.events()
     assert [e["event"] for e in ev] == ["gate_verdict"]
     assert ev[0]["verdict"] == "ABORT" and ev[0]["iter"] == 3
     assert "HTTP 403" in ev[0]["reason"]
-    assert st.remote_fail_state().leg_aborted is True
-    assert st.remote_fail_state().consecutive_failures == 0  # 确定性失败不消耗连败配额
+    assert st.policy.state().leg_aborted is True
+    assert st.policy.state().consecutive_failures == 0  # 确定性失败不消耗连败配额
 
 
 def test_retryable_http_still_counts_consecutive(tmp_path: Path) -> None:
@@ -96,11 +122,11 @@ def test_retryable_http_still_counts_consecutive(tmp_path: Path) -> None:
     from remote.hub_client import HubClientError
 
     st = _Stub(tmp_path)
-    st._handle_remote_failure(4, HubClientError("wait_job: HTTP 500: boom"))
-    st._handle_remote_failure(4, HubClientError("wait_job: HTTP 500: boom"))
+    st.policy.handle_remote_failure(4, HubClientError("wait_job: HTTP 500: boom"))
+    st.policy.handle_remote_failure(4, HubClientError("wait_job: HTTP 500: boom"))
     assert st.events() == []  # 未达 3 次：不写判决
-    st._handle_remote_failure(4, HubClientError("wait_job: HTTP 500: boom"))
-    state = st.remote_fail_state()
+    st.policy.handle_remote_failure(4, HubClientError("wait_job: HTTP 500: boom"))
+    state = st.policy.state()
     assert state.consecutive_failures == 3
     assert state.leg_aborted is True
 
@@ -124,7 +150,7 @@ def test_node_failure_aborts_on_first_failure_with_reason(tmp_path: Path) -> Non
     现在原因随 `JobFailedError` 到达 ⇒ 判决里写的是**真原因**，一眼能修。
     """
     st = _Stub(tmp_path)
-    st._handle_remote_failure(
+    st.policy.handle_remote_failure(
         6,
         JobFailedError(
             "job j 失败: bun 未安装（PATH 里没有 bun）[kind=ProtocolError]",
@@ -135,8 +161,8 @@ def test_node_failure_aborts_on_first_failure_with_reason(tmp_path: Path) -> Non
     assert [e["event"] for e in ev] == ["gate_verdict"]
     assert ev[0]["verdict"] == "ABORT" and ev[0]["iter"] == 6
     assert "bun 未安装" in ev[0]["reason"]
-    assert st.remote_fail_state().leg_aborted is True
-    assert st.remote_fail_state().consecutive_failures == 0  # 确定性失败不消耗连败配额
+    assert st.policy.state().leg_aborted is True
+    assert st.policy.state().consecutive_failures == 0  # 确定性失败不消耗连败配额
 
 
 def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
@@ -159,8 +185,8 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
 
     st = _Stub(tmp_path)
     err = JobFailedError("job 43a4eb01cf9fe35c 失败: BadZipFile[kind=ProtocolError]", kind="ProtocolError")
-    st._handle_remote_failure(58, err)
-    state = st.remote_fail_state()
+    st.policy.handle_remote_failure(58, err)
+    state = st.policy.state()
     assert state.leg_aborted is True
     assert state.consecutive_failures == 0  # 确定性失败不消耗连败配额
 
@@ -169,7 +195,7 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     loop.args = SimpleNamespace(smoke=False)
     loop._consec_fail = 0
     loop._jsonl_path = tmp_path / "loop_log.jsonl"
-    loop._leg_abort = True  # 由上面的判决段置位（真 mixin 写的）
+    loop._leg_abort = True  # 由上面的判决段置位（真 RemoteFailPolicy 经宿主命令写的）
     sleep_calls: list[float] = []
     publish_calls: list[str] = []
     loop._ledger_apply = lambda _ev: None

@@ -34,7 +34,7 @@
   "tests/trainer/test_loop_transport_split.py": 1,
   "tests/trainer/test_loop_volume_split.py": 1,
   "tests/trainer/test_offline_leg_retired.py": 11,
-  "tests/trainer/test_serve_aborted_revival.py": 3,
+  "tests/trainer/test_serve_aborted_revival.py": 2,
   "tests/trainer/test_single_resident_trainer.py": 1,
   "tests/worker/test_backend_contract.py": 1,
   "tests/worker/test_gate_inputs_split.py": 4,

@@ -75,7 +75,7 @@ biz/<mod>.py  ⇔  <旧 rl 树里不属于 TRAINER_ORCHESTRATION 的模块>
 | **远端腿** | `loop_remote` | `TrainingRemote` **组合根**（远端 PPO 腿；零方法） |
 | | `loop_remote_push` | 直推腿 mixin（把 job 送到节点） |
 | | `loop_remote_job` | 一个远端 PPO job 的四步 mixin（发布 → 探活 → 取回 → 三重校验落位） |
-| | `loop_remote_fail` | 远端失败策略 mixin（确定性失败停腿 / 连败配额） |
+| | `loop_remote_fail` | `RemoteFailPolicy` 协作对象（确定性失败停腿 / 连败配额；宿主读面 = `RemoteFailHost`） |
 | | `loop_remote_drive` | 驱动入口 mixin（轮内三相 / 整轮上云 / 半离线整段） |
 | **产物出包** | `loop_export` | `TrainingExport` mixin（TS 码 zip / 计划采集块 / 全离线包 / 权重归档） |
 | **BC 腿** | `bc_loop` | BC 训练主循环（云端/本地每 epoch 回传的消费与推进） |

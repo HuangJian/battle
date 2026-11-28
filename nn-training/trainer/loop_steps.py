@@ -141,8 +141,6 @@ class TrainingSteps(TrainingRemote, TrainingEval):
     _payload_parts: Any
     #: 远端连续失败 → 写 ABORT 后停腿（loop 在 PPO 步后检查）。
     _leg_abort: bool
-    #: 远端连续失败计数（成功即复位）。
-    _remote_fail: int
 
     _rotate_seed: int
     #: 动态采集（plan/dynamic-rollout-volume）：None = 本轮课程未开该模式。

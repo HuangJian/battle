@@ -29,6 +29,42 @@
 
 ---
 
+## §397 P0-1 第七刀：远端失败策略独立成 `RemoteFailPolicy`（2026-11-28）
+
+`trainer/loop_remote_fail.py::TrainingRemoteFail` 从 MRO 出列，改成同文件里的
+`RemoteFailPolicy` 协作对象；宿主接缝由 `RemoteFailHost` 逐项声明。失败计数
+`_remote_fail` 只在对象 `__init__` 初始化、由 `bump_remote_fail()` 自增、由 `reset()`
+复位；`state()` 返回 frozen `RemoteFailState`，把对象持有的计数与宿主持有的停腿标记
+合成一个读数。组合根新增五个一行壳（`remote_fail_state` / `reset_remote_fail` /
+`_abort_node_failure` / `_handle_remote_failure` / `_bump_remote_fail`），并只在
+`__init__` 装配一次 `self.remote_fail`。
+
+`_leg_abort` 仍归宿主：它是 Guards / RoundSteps / Lifecycle 共用的终态，不属于失败策略。
+策略只经 `host.leg_abort`（活 property）读取，经 `host.abort_leg()` 具名命令置位；
+`loop_remote_drive` 原先手工处理 fatal HTTP 时的直写也改走这个命令。对象不读任何宿主
+私有槽，也不反向 import `loop_steps`。
+
+行为不变量逐条保留：
+
+* `JobFailedError`（节点已回报原因）首次失败即写 ABORT 并停腿，不耗连败配额；
+* HTTP 400 / 401 / 403 同样立即 ABORT，不耗配额；
+* 其它可重试失败共用连续失败计数，第三次写 ABORT 并停腿；
+* `handle_remote_failure()` 恒返回 True，由调用方上抛；没有本机降级档；
+* 看门狗判 lost 仍复用 `_bump_remote_fail`，不另造阈值；
+* 成功落位经 `reset_remote_fail()` 只清失败计数，不清宿主停腿标记；热引擎复活经同一
+  公开入口清计数，并独立清 `_leg_abort`。
+
+`TrainingSteps` / `TrainingRemoteDrive` 的基类各少一格，`TrainingLoop.__mro__`
+**16 → 15**。`loop_remote_fail.py` 显式 `Any` **1 → 0**；驱动混入不新增 `Any`。
+结构守卫同时覆盖：对象成员/槽位/Protocol/单次装配/一行壳、失败对象不进 MRO、
+组合根壳真接线、watchdog 三败判决、成功复位与复活卫生。迁移后的测试宿主不再给
+`_remote_fail` 私有槽播种，而是用真 `RemoteFailPolicy` 计数。
+
+门禁：定向行为与结构用例 **229 passed**，完整 `tests/ + e2e/` **7116 passed / 4 skipped**；
+ruff 与 mypy（1119 文件）绿，根 `bun run check` 绿。
+
+---
+
 ## §396 P0-1 第六刀：结算账本独立成 `IterLedger`（2026-11-28）
 
 `TrainingSteps` 的账本职责移到 `trainer/loop_ledger.py::IterLedger`：12 个槽位

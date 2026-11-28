@@ -27,7 +27,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import trainer.loop_remote_drive as drive_mod
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_core import TrainingLoop
+from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_control import read_redo_applied
 from worker.loop_round import RemotePpoJob, RoundContext
 
@@ -59,10 +60,10 @@ class _Rig:
     """三相假件 + 真 `_maybe_consume_redo`（被测的就是「意图怎么被消费」这件事本身）。"""
 
     def __init__(self, traj_root: Path) -> None:
-        self.step = TrainingSteps()
+        self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._remote_fail = 0
         self.step._leg_abort = False
+        self.step.remote_fail = RemoteFailPolicy(self.step)
         self.step._traj_root = traj_root  # 课程级目录：意图文件就住这里（不是 it<N>/）
         self.step._redo_err_note = ""  # TrainingLoop.__init__ 的槽位（声明式；rig 自己填）
         self.calls: list[str] = []

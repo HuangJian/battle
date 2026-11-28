@@ -119,7 +119,7 @@ nn-training/
 │   ├── loop_remote.py       #    远端 PPO 腿**组合根**（零方法；TrainingSteps 的基类，S4 第二十二刀收口）
 │   ├── loop_remote_push.py  #    直推腿 mixin：把 job 送到节点（提交/首发/取回；S4 第二十二刀）
 │   ├── loop_remote_job.py   #    远端 PPO job 四步 mixin：发布 → 探活 → 取回 → 三重校验落位（S4 第二十二刀）
-│   ├── loop_remote_fail.py  #    远端失败策略 mixin：确定性失败立即停腿 / 可重试失败计连败配额（S4 第二十二刀）
+│   ├── loop_remote_fail.py  #    RemoteFailPolicy 协作对象：确定性失败立即停腿 / 可重试失败计连败配额（P0-1 第七刀）
 │   ├── loop_remote_drive.py #    驱动入口 mixin：轮内三相 / 整轮上云 / 半离线整段（S4 第二十二刀）
 │   ├── loop_eval.py         #    in-loop 评估链 mixin：派发 → 尾巴收拢 → PPO 收官 join/交棒 → 收官 drain（TrainingSteps 的基类，S4 第十七刀）
 │   ├── loop_volume.py       #    动态采集编排 mixin：初波/补波/连续配额 → 派发 → 报告合并 → WAL（RoundSteps 的基类，S4 第十八刀）

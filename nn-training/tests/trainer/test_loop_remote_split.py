@@ -8,13 +8,12 @@ S4 第二步把「远端 PPO 腿」13 个方法（862 行，**一条连通分量
 |---|---|---|---|
 | `TrainingRemotePush` | 把一份 job **送到节点**（提交 / 首发 / 取回） | `trainer/loop_remote_push.py` | `_push_submit_node` · `_push_submit_first` · `_push_fetch` |
 | `TrainingRemoteJob` | **一份远端 PPO job 的四步** + 组合入口 | `trainer/loop_remote_job.py` | `_remote_ppo` · `_remote_ppo_publish` · `_remote_ppo_probe` · `_remote_ppo_fetch` · `_remote_ppo_land` |
-| `TrainingRemoteFail` | **远端失败的唯一处置策略** | `trainer/loop_remote_fail.py` | `_abort_node_failure` · `_handle_remote_failure` |
 | `TrainingRemoteDrive` | **谁驱动这条腿**（轮内 / 整轮；整段已退役） | `trainer/loop_remote_drive.py` | `_remote_ppo_step` · `_remote_iter` |
 
-依赖是**一条链**（调用者依赖被调用者）：`Push ← Job ← {Fail, Job} ← Drive`。`TrainingRemote`
-退成**零方法的组合根**（仍住 `trainer/loop_remote.py` ⇒ `from trainer.loop_remote import TrainingRemote`
-零迁移），`TrainingSteps.__bases__` / `TrainingLoop.__bases__` 与四个「继承真混入」的测试宿主
-**一行不改**。
+依赖是一条链（调用者依赖被调用者）：`Push ← Job ← Drive`。失败策略自 P0-1 第七刀起是
+`RemoteFailPolicy` 协作对象：Drive 经组合根壳调用，不再进 MRO。`TrainingRemote` 退成
+**零方法的组合根**（仍住 `trainer/loop_remote.py` ⇒ `from trainer.loop_remote import TrainingRemote`
+零迁移）。
 
 本文件钉住这条切分不腐烂的若干面：定义面唯一 · 对象恒等 · 组装逐字 · 组合根零方法 ·
 **借用声明闭集 = 派生集** · 入边 / 出边 / 槽位写手闭集 · 顶层与延迟 import 闭集 · 禁反向边 ·
@@ -33,11 +32,12 @@ from typing import Any, cast
 import pytest
 
 from tests.helpers import source_scan
+from trainer.loop_remote_fail import RemoteFailPolicy
 
 NN_ROOT = Path(__file__).resolve().parents[2]
 RL = NN_ROOT / "trainer"
 
-#: 成员 → (文件, 类)。13 个，一个不漏。
+#: 成员 → (文件, 类)。远端传输与驱动成员，一个不漏。
 HOMES: dict[str, tuple[str, str]] = {
     "_push_submit_node": ("loop_remote_push.py", "TrainingRemotePush"),
     "_push_submit_first": ("loop_remote_push.py", "TrainingRemotePush"),
@@ -47,8 +47,6 @@ HOMES: dict[str, tuple[str, str]] = {
     "_remote_ppo_probe": ("loop_remote_job.py", "TrainingRemoteJob"),
     "_remote_ppo_fetch": ("loop_remote_job.py", "TrainingRemoteJob"),
     "_remote_ppo_land": ("loop_remote_job.py", "TrainingRemoteJob"),
-    "_abort_node_failure": ("loop_remote_fail.py", "TrainingRemoteFail"),
-    "_handle_remote_failure": ("loop_remote_fail.py", "TrainingRemoteFail"),
     "_remote_ppo_step": ("loop_remote_drive.py", "TrainingRemoteDrive"),
     "_remote_iter": ("loop_remote_drive.py", "TrainingRemoteDrive"),
     # ★ 2026-09-25（并入 `origin/goal-nn`）：`_remote_run_segment`（半离线整段）退役，
@@ -61,24 +59,20 @@ FAMILY: dict[str, str] = {
     "loop_remote.py": "TrainingRemote",
     "loop_remote_push.py": "TrainingRemotePush",
     "loop_remote_job.py": "TrainingRemoteJob",
-    "loop_remote_fail.py": "TrainingRemoteFail",
+    "loop_remote_fail.py": "RemoteFailPolicy",
     "loop_remote_drive.py": "TrainingRemoteDrive",
 }
 
 #: 组装逐字：文件 → (自己写的基类元组, 类名)。
 BASES: dict[str, tuple[tuple[str, ...], str]] = {
     "loop_remote_push.py": (("object",), "TrainingRemotePush"),
-    "loop_remote_fail.py": (("object",), "TrainingRemoteFail"),
     "loop_remote_job.py": (("TrainingRemotePush",), "TrainingRemoteJob"),
-    "loop_remote_drive.py": (("TrainingRemoteFail", "TrainingRemoteJob"), "TrainingRemoteDrive"),
+    "loop_remote_drive.py": (("TrainingRemoteJob",), "TrainingRemoteDrive"),
     "loop_remote.py": (("TrainingRemoteDrive",), "TrainingRemote"),
 }
 
 #: 入边闭集：成员 → {文件: 呼叫点数}（`self.<成员>(` 的**真实 Call**；新入边必须改这张表）。
 INBOUND_CALLS: dict[str, dict[str, int]] = {
-    # 2026-09-25：半离线整段（`_remote_run_segment`）退役后 drive 侧少一个呼叫点（3 → 1）。
-    "_abort_node_failure": {"loop_remote_drive.py": 1, "loop_remote_fail.py": 1},
-    "_handle_remote_failure": {"loop_remote_drive.py": 4},
     # 2026-09-25：drive 侧少一个呼叫点（退役的 `_remote_run_segment` 是原来第二个）。
     # P0-1 第三刀（2026-11-28）：导出簇改成协作对象后，它的那条入边改走组合根的公开入口
     # `remote_ppo`（壳本身也解析 `_remote_ppo`）⇒ 呼叫点从 loop_export 挪到 loop_core。
@@ -102,8 +96,6 @@ OUTBOUND_HANDS: dict[str, frozenset[str]] = {
     "loop_remote_fail.py": frozenset(),
     "loop_remote_drive.py": frozenset(
         {
-            "_abort_node_failure",
-            "_handle_remote_failure",
             "_remote_ppo",
             "_remote_ppo_fetch",
             "_remote_ppo_land",
@@ -137,15 +129,16 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_collect_child": frozenset({"loop_remote_job.py"}),
     "_demo_raw": frozenset({"loop_remote_job.py"}),
     "_kl_cum": frozenset(),
+    "_host": frozenset({"loop_remote_fail.py"}),
     "_ppo_cloud_sec": frozenset(),
     "_ppo_sec": frozenset(),
     # 零落盘（2026-10-28）：发布那一刻的 `name → manifest` 快照，验收相位的活目录对账要读它。
     "_published_mem": frozenset({"loop_remote_job.py"}),
     "_total_steps": frozenset(),
     "_wire": frozenset({"loop_remote_job.py"}),
-    # 停腿标记与连败计数：判据（Fail）与驱动（Drive）都要碰——这是**有意**的两处。
-    "_leg_abort": frozenset({"loop_remote_fail.py", "loop_remote_drive.py"}),
-    "_remote_fail": frozenset({"loop_remote_fail.py", "loop_remote_drive.py"}),
+    # 停腿标记归宿主；失败计数只由协作对象持有。
+    "_leg_abort": frozenset(),
+    "_remote_fail": frozenset({"loop_remote_fail.py"}),
     "_node_rollout_sec": frozenset({"loop_remote_drive.py"}),
     "_report": frozenset({"loop_remote_drive.py"}),
     "_rollout_sec": frozenset(),
@@ -183,7 +176,6 @@ TOP_IMPORTS: dict[str, frozenset[str]] = {
             "common.distribution",
             "worker.events",
             "common.log",
-            "trainer.loop_remote_fail",
             "trainer.loop_remote_job",
             "worker.loop_round",
             "trainer.loop_transport",
@@ -368,7 +360,7 @@ def _declared(path: Path, cls_name: str) -> set[str]:
 
 
 def test_members_live_in_exactly_their_new_home() -> None:
-    """13 个成员各自只在新家定义一次；旧家（`TrainingSteps`）里不得再有同名。"""
+    """10 个成员各自只在新家定义一次；旧家（`TrainingSteps`）里不得再有同名。"""
     for member, (fname, _cls_name) in HOMES.items():
         definers = [
             name for name, cn in FAMILY.items() if member in _methods(RL / name, cn)
@@ -397,18 +389,16 @@ def test_identity_through_the_composition_root() -> None:
 
 
 def test_composition_is_exact() -> None:
-    """组装逐字：五件链 + `TrainingSteps` / `TrainingLoop` 的元组一行不改。"""
+    """组装逐字：传输链 + `TrainingSteps` / `TrainingLoop` 的元组一行不改。"""
     import trainer.loop_core as core
     import trainer.loop_remote as root
     import trainer.loop_remote_drive as drive
-    import trainer.loop_remote_fail as fail_mod
     import trainer.loop_remote_job as job
     import trainer.loop_remote_push as push
     import trainer.loop_steps as steps
 
     mods = {
         "loop_remote_push.py": push,
-        "loop_remote_fail.py": fail_mod,
         "loop_remote_job.py": job,
         "loop_remote_drive.py": drive,
         "loop_remote.py": root,
@@ -426,8 +416,8 @@ def test_composition_is_exact() -> None:
         core.TrainingGuards,
         core.TrainingLifecycle,
     )
-    # 四个混入**都不是**组合类的直接基类（挂的是 TrainingSteps 一侧的链）。
-    for k in (drive.TrainingRemoteDrive, job.TrainingRemoteJob, fail_mod.TrainingRemoteFail, push.TrainingRemotePush):
+    # 三个真混入都不是组合类的直接基类（挂的是 TrainingSteps 一侧的链）。
+    for k in (drive.TrainingRemoteDrive, job.TrainingRemoteJob, push.TrainingRemotePush):
         assert k not in core.TrainingLoop.__bases__
         assert k in core.TrainingLoop.__mro__
 
@@ -448,12 +438,16 @@ def test_borrowed_declarations_are_exactly_the_touched_set() -> None:
     """借用声明闭集 == 派生集（跨 MRO 的并集）：多一个（死声明）/ 少一个（mypy 报 attr-defined）都红。"""
     all_declared: set[str] = set()
     for fname, cls_name in FAMILY.items():
+        if fname == "loop_remote_fail.py":
+            continue
         all_declared |= _declared(RL / fname, cls_name)
 
     touched: set[str] = set()
     own_methods: set[str] = set()
     top_names: set[str] = set()
     for fname, cls_name in FAMILY.items():
+        if fname == "loop_remote_fail.py":
+            continue
         ms = _methods(RL / fname, cls_name)
         own_methods |= set(ms)
         for m in ms.values():
@@ -506,8 +500,8 @@ def test_outbound_hands_closed_set() -> None:
 
 
 def test_slot_writers_closed_set() -> None:
-    """槽位写手闭集：除登记的两处跨模块共享（`_leg_abort` / `_remote_fail`）外，
-    每个槽位只有一个写它的文件——否则状态归属会悄悄裂成「谁都能写」。"""
+    """槽位写手闭集：`_remote_fail` 只归失败策略，`_leg_abort` 只归宿主；
+    每个槽位的写手必须与登记一致，否则状态归属会悄悄裂成「谁都能写」。"""
     got: dict[str, set[str]] = {}
     for fname, cls_name in FAMILY.items():
         for m in _methods(RL / fname, cls_name).values():
@@ -551,20 +545,33 @@ def test_no_reverse_edges() -> None:
 # ─────────────────────────────── 功能性 ───────────────────────────────
 
 
-def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: pytest.MonkeyPatch) -> None:
-    """★ `_abort_node_failure` 真跑：判决与日志都按 **`trainer.loop_remote_fail`** 的全局解析。
+class _FailHost:
+    def __init__(self, *, leg_abort: bool = False, remote_fail: int = 0) -> None:
+        self._jsonl_path = Path("unused.jsonl")
+        self._leg_abort = leg_abort
+        self.policy = RemoteFailPolicy(self)
+        for _ in range(remote_fail):
+            self.policy.bump_remote_fail(0, "seed")
 
-    打在本模块 → 命中；打在旧家 `trainer.loop_remote` → 一个字节都收不到（「seam 只剩一份」的
-    机械形式：同名 seam 在两个命名空间里是两个各自真实的注入点，patch 错的那个是**静默空操作**）。
-    """
+    @property
+    def jsonl_path(self) -> Path:
+        return self._jsonl_path
+
+    @property
+    def leg_abort(self) -> bool:
+        return self._leg_abort
+
+    def abort_leg(self) -> None:
+        self._leg_abort = True
+
+
+def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: pytest.MonkeyPatch) -> None:
+    """节点失败判决与日志都按 `trainer.loop_remote_fail` 的全局解析。"""
     import trainer.loop_remote as root_mod
     import trainer.loop_remote_fail as fail_mod
-    from trainer.loop_remote_fail import TrainingRemoteFail
+    from trainer.loop_remote_fail import RemoteFailPolicy
 
-    # 真实例（裸 `__new__`）：停腿结果经公开读数 `remote_fail_state()` 问 —— SimpleNamespace
-    # 上取不到那个方法，而「取不到」不是这条用例要说的事（G5 第十五批）。
-    host = TrainingRemoteFail.__new__(TrainingRemoteFail)
-    host._jsonl_path = Path("unused.jsonl")
+    host = _FailHost()
     verdicts: list[tuple[tuple, dict]] = []
     logs: list[str] = []
     monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: verdicts.append((a, k)))
@@ -573,9 +580,9 @@ def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: py
     monkeypatch.setattr(root_mod, "write_gate_verdict", lambda *a, **k: root_seen.append(a), raising=False)
     monkeypatch.setattr(root_mod, "log", lambda m: root_seen.append(m), raising=False)
 
-    host._abort_node_failure(7, ValueError("node lacks bun"), where="远端 PPO")
+    host.policy.abort_node_failure(7, ValueError("node lacks bun"), where="远端 PPO")
 
-    assert host.remote_fail_state().leg_aborted is True
+    assert host.policy.state().leg_aborted is True
     assert len(verdicts) == 1
     (spec,), _kwargs = verdicts[0]
     assert spec.it == 7 and spec.verdict == "ABORT" and spec.decider == "loop"
@@ -584,54 +591,50 @@ def test_fail_abort_writes_the_verdict_through_this_modules_seam(monkeypatch: py
 
 
 def test_fail_policy_stops_the_leg(monkeypatch: pytest.MonkeyPatch) -> None:
-    """★ `_handle_remote_failure` 真跑：确定性失败**不消耗配额**直接停腿；可重试失败第 3 次停腿。"""
+    """确定性失败不消耗配额直接停腿；可重试失败第 3 次停腿。"""
     import trainer.loop_remote_fail as fail_mod
     from common.protocol import JobFailedError
-    from trainer.loop_remote_fail import TrainingRemoteFail
 
     monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: None)
     monkeypatch.setattr(fail_mod, "log", lambda m: None)
     monkeypatch.setattr(fail_mod, "fatal_remote_http", lambda e: None)
 
-    class _FailHost(TrainingRemoteFail):
-        """**真子类**（不是 SimpleNamespace）：`_handle_remote_failure` 内部要
-        `self._abort_node_failure`，那条只能经真类解析——这本身就说明「这一簇是一个整体」。"""
-
-        def __init__(self, *, leg_abort: bool, remote_fail: int) -> None:
-            self._jsonl_path = Path("unused.jsonl")
-            self._leg_abort = leg_abort
-            self._remote_fail = remote_fail
-
-    # ① 节点已回报原因（确定性）⇒ 立即停腿、不消耗连败配额
-    host = _FailHost(leg_abort=False, remote_fail=0)
-    # 驱动入口的调用移出 assert 表达式（G5 口径：断言只留判据，别把私有调用包进去），
-    # 返回值仍旧逐字比对。
-    rc = host._handle_remote_failure(1, JobFailedError("no bun"))
+    host = _FailHost()
+    rc = host.policy.handle_remote_failure(1, JobFailedError("no bun"))
     assert rc is True
-    # 两个读数一起问（停腿 + 配额没被吃掉）：`remote_fail_state()` 就是这一簇的执行面。
-    st = host.remote_fail_state()
+    st = host.policy.state()
     assert st.leg_aborted is True and st.consecutive_failures == 0
 
-    # ② 可重试失败：计配额，第 3 次（2 → 3）停腿；**没有**本机降级这一档
-    host2 = _FailHost(leg_abort=False, remote_fail=2)
-    rc2 = host2._handle_remote_failure(5, TimeoutError("flaky"))
+    host2 = _FailHost(remote_fail=2)
+    rc2 = host2.policy.handle_remote_failure(5, TimeoutError("flaky"))
     assert rc2 is True
-    st2 = host2.remote_fail_state()
+    st2 = host2.policy.state()
     assert st2.consecutive_failures == 3 and st2.leg_aborted is True
 
 
-def test_cross_cluster_handoff_resolves_to_one_object() -> None:
-    """★ 跨簇交棒：Drive 借 Fail / Job，Job 借 Push——在**同一个对象**上解析到真实现。"""
+def test_cross_cluster_handoff_resolves_to_one_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drive 的组合根壳与 Job / Push 在同一个 TrainingLoop 对象上解析。"""
+    import trainer.loop_remote_fail as fail_mod
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_remote_fail import TrainingRemoteFail
+    from trainer.loop_remote_fail import RemoteFailPolicy
     from trainer.loop_remote_job import TrainingRemoteJob
     from trainer.loop_remote_push import TrainingRemotePush
 
-    assert TrainingLoop._abort_node_failure is TrainingRemoteFail._abort_node_failure
-    assert TrainingLoop._handle_remote_failure is TrainingRemoteFail._handle_remote_failure
+    monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: None)
+    monkeypatch.setattr(fail_mod, "log", lambda m: None)
+    monkeypatch.setattr(fail_mod, "fatal_remote_http", lambda e: None)
+    loop = TrainingLoop.__new__(TrainingLoop)
+    loop._jsonl_path = Path("unused.jsonl")
+    loop._leg_abort = False
+    loop.remote_fail = RemoteFailPolicy(loop)
+
+    rc = loop._handle_remote_failure(5, TimeoutError("flaky"))
+    assert rc is True
+    assert loop.remote_fail_state().consecutive_failures == 1
+    assert TrainingLoop._abort_node_failure.__module__ == "trainer.loop_core"
+    assert TrainingLoop._handle_remote_failure.__module__ == "trainer.loop_core"
     assert TrainingLoop._remote_ppo_publish is TrainingRemoteJob._remote_ppo_publish
     assert TrainingLoop._push_submit_first is TrainingRemotePush._push_submit_first
-    # 三个驱动入口的唯一所有者是 Drive（不是组合根，也不是 Job）。
     for name in ("_remote_ppo_step", "_remote_iter"):
         owners = [k.__name__ for k in TrainingLoop.__mro__ if name in vars(k)]
         assert owners == ["TrainingRemoteDrive"], (name, owners)

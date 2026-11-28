@@ -28,8 +28,9 @@ if str(ROOT) not in sys.path:
 import remote.hub_http as hub_http
 import trainer.loop_remote_drive as drive_mod
 from common.ports import PortPair
+from trainer.loop_core import TrainingLoop
 from trainer.loop_remote_drive import LOST_GRACE_SEC, LOST_PROBE_SEC
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_round import RemotePpoJob, RoundContext
 
 JID = "j" * 16
@@ -61,11 +62,11 @@ class _Rig:
     """只记调用的三相假件 + 被替换的看门狗副作用（撤单/连败/打点都进列表）。"""
 
     def __init__(self, liveness: str, *, ledger: Path, stub_report: bool = True) -> None:
-        self.step = TrainingSteps()
+        self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._remote_fail = 0
         self.step._leg_abort = False
-        #: `_jsonl_path` 是这条腿的**声明依赖**（`TrainingRemoteFail` 里就声明了它）；看门狗的
+        self.step.remote_fail = RemoteFailPolicy(self.step)
+        #: `_jsonl_path` 是这条腿的**声明依赖**（`TrainingRemoteDrive` 里就声明了它）；看门狗的
         #: 本地账本那一支（2026-10-17）读它。夹具必须给——不给就是夹具不完整（不许静默降级）。
         #: 传 `tmp_path / "training_log.jsonl"`（不创建）就等价于「账本里没有任何行」。
         self.step._jsonl_path = ledger
@@ -237,11 +238,11 @@ def test_bump_remote_fail_aborts_at_three_and_writes_verdict(tmp_path: Path) -> 
     用**真**策略方法（不经 rig 的假件）——这条判据的全部价值就在「只有一份阈值」。
     """
     jsonl = tmp_path / "training_log.jsonl"
-    obj = TrainingSteps()
+    obj = TrainingLoop.__new__(TrainingLoop)
     obj.args = types.SimpleNamespace()
     obj._jsonl_path = jsonl
-    obj._remote_fail = 0
     obj._leg_abort = False
+    obj.remote_fail = RemoteFailPolicy(obj)
     stopped = obj._bump_remote_fail(7, "第一次丢失")
     assert stopped is False
     stopped = obj._bump_remote_fail(7, "第二次丢失")

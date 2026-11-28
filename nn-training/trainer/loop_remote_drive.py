@@ -11,20 +11,20 @@
 「发一份 kind=run 队列项、随后等 8h」那条腿与取包链干的是同一件事，两个执行者正是
 云机接错盘事故的结构。
 
-依赖方向：`class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob)`——驱动要
-用失败策略（`_abort_node_failure` / `_handle_remote_failure`）与 job 四步/组合入口。
+依赖方向：`class TrainingRemoteDrive(TrainingRemoteJob)`——驱动要经组合根的一行壳调用
+失败策略（`_abort_node_failure` / `_handle_remote_failure`）与 job 四步/组合入口。
 组合根 `TrainingRemote` 只有一个基类，就是本模块。
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import common.distribution
 from common.log import log
 from common.protocol import JobFailedError
-from trainer.loop_remote_fail import TrainingRemoteFail
 from trainer.loop_remote_job import TrainingRemoteJob
 from trainer.loop_transport import fatal_remote_http, remote_retryable_exceptions
 from worker.events import GateVerdict, write_gate_verdict
@@ -61,13 +61,18 @@ def _self_healable_cancel(jsonl_path: Path, jid: str) -> bool:
     return str(ev.get("reason") or "").startswith(M2_CANCEL_REASON_PREFIX)
 
 
-class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
+class TrainingRemoteDrive(TrainingRemoteJob):
     """两个驱动入口：轮内三相 / 整轮上云（半离线整段已退役，见模块头部）。"""
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）。
-    # 「有意并存」的理由同 `trainer/loop_remote_push.py`；`args` / `_jsonl_path` /
-    # `_leg_abort` / `_remote_fail` 由基类声明（同一个对象的契约分片）。
+    # 「有意并存」的理由同 `trainer/loop_remote_push.py`。
+    _jsonl_path: Path
     _report: dict
+    abort_leg: Callable[[], None]
+    reset_remote_fail: Callable[[], None]
+    _abort_node_failure: Callable[..., None]
+    _handle_remote_failure: Callable[[int, BaseException], bool]
+    _bump_remote_fail: Callable[[int, str], bool]
     #: M3（plan/ppo-job-lifecycle-ownership §4）：重发意图的「坏文件只喊一次」去重（空 = 无错）。
     _redo_err_note: str
     #: M3：本轮节点侧采集墙钟；None = 本轮不在节点采集（本地轮）。必须在这里声明类型
@@ -80,7 +85,7 @@ class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
     def _remote_ppo_step(self, ctx: RoundContext) -> StepResult | None:
         """远端 PPO 的**三相驱动**（细粒度路径；R2c-3）。
 
-        返回 `None` = 本轮远端 PPO 已收口（成功，或已降级给本机）；返回 `StepResult`
+        返回 `None` = 本轮远端 PPO 已收口（成功，或已判失败）；返回 `StepResult`
         = 本轮结束（让位 / 停车）。
 
         与组合路径（`_remote_ppo`）共用同一批相位方法与同一份失败判决
@@ -99,7 +104,7 @@ class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
             except remote_retryable_exceptions() as e:
                 if self._handle_remote_failure(it, e):
                     raise
-                return None  # 已降级：调用方改走本机
+                return None  # 当前失败策略恒为 True；保留调用点的判定形状
             ctx.remote = sess
         try:
             result = self._remote_ppo_probe(sess)
@@ -138,7 +143,7 @@ class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
                 raise
             return None
         ctx.remote = None
-        self._remote_fail = 0
+        self.reset_remote_fail()
         return None
 
     # ------------------------------------------------------- M1 看门狗 / M3 重发（2026-10-13）
@@ -371,7 +376,7 @@ class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
                     f"[run_rl] GATE ABORT it{it}: 上云 node 轮远端 HTTP {fatal}"
                     f"（鉴权/闭锁类，非网络抖动）——不再重试，立即停腿"
                 )
-                self._leg_abort = True
+                self.abort_leg()
             raise
         rep = dict(result.get("report") or {})
         rep.pop("perGameSecs", None)  # 逐局秒数只用于诊断，不进 iteration 账本

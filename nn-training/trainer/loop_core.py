@@ -42,6 +42,7 @@ from trainer.loop_guards import TrainingGuards
 from trainer.loop_iter_dir import IterWorkspace
 from trainer.loop_ledger import IterLedger, IterLedgerView
 from trainer.loop_lifecycle import TrainingLifecycle
+from trainer.loop_remote_fail import RemoteFailPolicy, RemoteFailState
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_steps import TrainingSteps
 from trainer.loop_volume import GreedyView, VolumePlanner, VolumeView
@@ -140,6 +141,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     #: 动态采集协作对象（P0-1 第五刀；旧名壳经它转发）。
     volume: VolumePlanner
+    #: 远端失败策略协作对象（P0-1 第七刀；只拥有连续失败计数）。
+    remote_fail: RemoteFailPolicy
 
     def __init__(self, args, ppo_backend, bun, update_kwargs) -> None:
         """槽位声明分三段；顺序 = 旧 `__init__` 的赋值顺序，各 mixin 只读写。"""
@@ -154,6 +157,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.dispatch = Dispatcher(self)
         self.volume = VolumePlanner(self)
         self.ledger = IterLedger(self)
+        self.remote_fail = RemoteFailPolicy(self)
 
     def _init_core_state(self, args, ppo_backend, bun, update_kwargs) -> None:
         """构造入参与宿主句柄 / 迭代起点与派发状态 / 轨迹根与 JSONL 落点 / M2 启动清场。"""
@@ -276,8 +280,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         # min_train_samples 的分子：累计**样本通过量** Σ(samples × epochs)。
         self._train_samples_total = 0.0
         self._eval_join_sec = 0.0
-        # R9（2026-09-10 c6 it50 事故）：远端失败计数 / 已降级 / 停腿标记。
-        self._remote_fail = 0
+        # R9（2026-09-10 c6 it50 事故）：停腿标记由多个判据共享；失败计数已归
+        # `RemoteFailPolicy`，成功落位与热引擎复活都经 `reset_remote_fail` 复位。
         self._leg_abort = False
 
     # ------------------------------------------------------------------ 编排
@@ -339,6 +343,13 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def jsonl_path(self) -> Path:
         """本轮账本落点（`training_log.jsonl`）。"""
         return Path(self._jsonl_path)
+
+    @property
+    def leg_abort(self) -> bool:
+        return self._leg_abort
+
+    def abort_leg(self) -> None:
+        self._leg_abort = True
 
     @property
     def rotate_seed(self) -> int:
@@ -458,6 +469,21 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     # `self._prepare_iter_dir(...)` / `loop._check_quota_incident(...)` 调用；壳保持这两个名字
     # 在组合根上可解析，实现只在 `IterWorkspace` 一份。`test_loop_core_tail_split` 用 AST 钉住
     # 「壳体恰好一行委派」——加逻辑进去就红。
+
+    def remote_fail_state(self) -> RemoteFailState:
+        return self.remote_fail.state()
+
+    def reset_remote_fail(self) -> None:
+        self.remote_fail.reset()
+
+    def _abort_node_failure(self, it: int, e: BaseException, *, where: str) -> None:
+        self.remote_fail.abort_node_failure(it, e, where=where)
+
+    def _handle_remote_failure(self, it: int, e: BaseException) -> bool:
+        return self.remote_fail.handle_remote_failure(it, e)
+
+    def _bump_remote_fail(self, it: int, what: str) -> bool:
+        return self.remote_fail.bump_remote_fail(it, what)
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:
         self.ledger.land(fields)

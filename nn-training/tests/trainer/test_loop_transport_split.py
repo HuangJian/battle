@@ -27,7 +27,7 @@
    同名 seam 在多个模块并存是**几个各自真实的注入点**，不是重复定义。
    这一条是功能性的（真调一次），因为「patch 目标写错」正是这类拆分最容易犯、
    且**最静默**的错：测试会绿，而注入根本没生效。
-4. 远端一族（组合根 + 四个混入）都不得反向 import `trainer.loop_steps`（否则门面会变成环）。
+4. 远端一族（组合根 + 三个混入 + 失败策略协作对象）都不得反向 import `trainer.loop_steps`（否则门面会变成环）。
 5. 继承方向不得反过来（`TrainingRemote` 不能是 `TrainingSteps` 的子类）。
 6. 远端一族直接从 `trainer.loop_transport` 拿传输原语（首簇搬迁的预期收益）。
 
@@ -203,11 +203,8 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 
 # ────────────────────────── S4 第二步：远端 PPO 腿（loop_remote） ──────────────────────────
 
-#: 搬到 `TrainingRemote` 的 12 个方法（远端 PPO 腿；2026-09-25 退役半离线整段
-#: `_remote_run_segment` 后由 13 减到 12 —— 正面对账住 `tests/trainer/test_offline_leg_retired.py`）。
+#: 搬到远端传输链的 10 个方法（失败策略自 P0-1 第七刀起是协作对象，由组合根壳转发）。
 REMOTE_LEG = (
-    "_abort_node_failure",
-    "_handle_remote_failure",
     "_remote_ppo",
     "_remote_ppo_fetch",
     "_remote_ppo_land",

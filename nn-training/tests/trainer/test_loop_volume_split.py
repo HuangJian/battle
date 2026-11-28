@@ -137,7 +137,7 @@ SIBLING_SOURCES = (
     (NN_ROOT / "trainer" / "loop_remote.py", "TrainingRemote"),
     (NN_ROOT / "trainer" / "loop_remote_drive.py", "TrainingRemoteDrive"),
     (NN_ROOT / "trainer" / "loop_remote_job.py", "TrainingRemoteJob"),
-    (NN_ROOT / "trainer" / "loop_remote_fail.py", "TrainingRemoteFail"),
+    (NN_ROOT / "trainer" / "loop_remote_fail.py", "RemoteFailPolicy"),
     (NN_ROOT / "trainer" / "loop_remote_push.py", "TrainingRemotePush"),
     (NN_ROOT / "trainer" / "loop_guards.py", "TrainingGuards"),
     (NN_ROOT / "worker" / "loop_guards_trip.py", "TrainingGuardsTrip"),

@@ -136,6 +136,20 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_record_iteration": "record_iteration",
         },
     ),
+    "trainer/loop_remote_fail.py": (
+        "RemoteFailPolicy",
+        "remote_fail",
+        "RemoteFailHost",
+        ("state", "reset", "abort_node_failure", "handle_remote_failure", "bump_remote_fail"),
+        {"_remote_fail"},
+        {
+            "remote_fail_state": "state",
+            "reset_remote_fail": "reset",
+            "_abort_node_failure": "abort_node_failure",
+            "_handle_remote_failure": "handle_remote_failure",
+            "_bump_remote_fail": "bump_remote_fail",
+        },
+    ),
     # P0-1 第四刀：派发与让位（无自有状态 —— 轮级槽位归组合根，结果经 `land_rollout` 落位）。
     "trainer/loop_dispatch.py": (
         "Dispatcher",
@@ -308,6 +322,14 @@ STAYS = (
     "_log_report",
     "_record_rollout",
     "_record_iteration",
+    # P0-1 第七刀：远端失败策略的宿主停腿读面、命令与旧名壳。
+    "leg_abort",
+    "abort_leg",
+    "remote_fail_state",
+    "reset_remote_fail",
+    "_abort_node_failure",
+    "_handle_remote_failure",
+    "_bump_remote_fail",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -326,7 +348,6 @@ MRO_NAMES = [
     "TrainingSteps",
     "TrainingRemote",
     "TrainingRemoteDrive",
-    "TrainingRemoteFail",
     "TrainingRemoteJob",
     "TrainingRemotePush",
     "TrainingEval",
@@ -670,9 +691,18 @@ def test_composition_is_exact() -> None:
     from trainer.loop_export import BundleExporter
     from trainer.loop_iter_dir import IterWorkspace
     from trainer.loop_ledger import IterLedger
+    from trainer.loop_remote_fail import RemoteFailPolicy
     from trainer.loop_volume import VolumePlanner
 
-    for cls in (IterWorkspace, BaselineEval, BundleExporter, Dispatcher, VolumePlanner, IterLedger):
+    for cls in (
+        IterWorkspace,
+        BaselineEval,
+        BundleExporter,
+        Dispatcher,
+        VolumePlanner,
+        IterLedger,
+        RemoteFailPolicy,
+    ):
         assert cls not in TrainingLoop.__bases__
         assert cls not in TrainingLoop.__mro__
 
