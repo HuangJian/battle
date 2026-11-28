@@ -7,8 +7,8 @@
 同住一个模块，而那个模块不能 import 本模块当基类 ⇒ 成环。
 
 
-MRO：RoundSteps（轮内 13 步）→ TrainingSteps（课程 / 统计 / 取证；基类 = TrainingRemote
-远端 PPO 腿 + TrainingEval in-loop 评估链）→ TrainingGuards（熔断 / 止损 / 轮转）→
+MRO：RoundSteps（轮内 13 步）→ TrainingSteps（远端 PPO 腿 + in-loop 评估链的
+既有组合点；课程/统计/取证已归 IterSupport）→ TrainingGuards（熔断/止损/轮转）→
 TrainingLifecycle（主循环骨架）→ 本类（装配 + 宿主读面 / 命令 + 一行壳）。
 mixin 方法以 self.* 共享同一实例状态；协作对象的私有槽位不再住组合根。
 
@@ -46,7 +46,7 @@ from trainer.loop_remote_fail import RemoteFailPolicy, RemoteFailState
 from trainer.loop_remote_job import RemoteJob
 from trainer.loop_remote_push import PushTransport
 from trainer.loop_round_steps import RoundSteps
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_steps import IterSupport, TrainingSteps
 from trainer.loop_volume import GreedyView, VolumePlanner, VolumeView
 
 # 一轮的终态与轮内上下文（R2c-3 起由 `biz.loop_round` 定义）——本模块**原样再导出**：
@@ -66,6 +66,7 @@ from worker.loop_round import (
 )
 
 if TYPE_CHECKING:
+    from worker.commit_journal import CommitJournal
     from worker.train_ledger import LedgerView
 
 #: 本模块的公开面。`ROUND_*` / `RoundOutcome` / `RoundContext` / `RoundYieldError` 是
@@ -137,8 +138,8 @@ def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
 class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle):
     """RL 迭代主循环（run_training 的 OO 化；run() 为入口，失败重试内置）。
 
-    MRO：RoundSteps（轮内步骤）→ TrainingSteps（结算/统计；其基类为 TrainingRemote
-    远端 PPO 腿与 TrainingEval in-loop 评估链）→ TrainingGuards（熔断/止损/轮转）→
+    MRO：RoundSteps（轮内步骤）→ TrainingSteps（远端腿与 in-loop 评估链的既有组合点；
+    课程/统计/取证已归 IterSupport）→ TrainingGuards（熔断/止损/轮转）→
     TrainingLifecycle（主循环骨架）。协作对象只经本类的公开读面与一行壳接入。
     """
 
@@ -152,8 +153,10 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     dispatch: Dispatcher
     #: 动态采集协作对象（P0-1 第五刀；旧名壳经它转发）。
     volume: VolumePlanner
-    #: 迭代结算账本协作对象。
+    #: 迭代账本协作对象。
     ledger: IterLedger
+    #: 单轮课程、统计与取证协作对象。
+    iter_support: IterSupport
     #: 远端失败策略协作对象（P0-1 第七刀；只拥有连续失败计数）。
     remote_fail: RemoteFailPolicy
     #: 远端 PPO job 生命周期协作对象（P0-1 第九刀；拥有发布快照与落位读数）。
@@ -174,6 +177,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.dispatch = Dispatcher(self)
         self.volume = VolumePlanner(self)
         self.ledger = IterLedger(self)
+        self.iter_support = IterSupport(self)
         self.remote_fail = RemoteFailPolicy(self)
         self.remote_job = RemoteJob(self)
         self.push = PushTransport(self)
@@ -431,7 +435,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     @property
     def payload_parts(self) -> ShardSegments:
         """本轮零落盘段账（`ShardSegments`；首波/补波写、远端发布读）。"""
-        return cast("ShardSegments", self._payload_parts)
+        return self._payload_parts
 
     @property
     def eval_thread(self) -> object | None:
@@ -473,15 +477,41 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         """stream 采集的元数据（`land_rollout` 落位；无 stream 轮为 None）。"""
         return self._stream_meta
 
-    def commit_journal(self) -> Any:
-        """PPO 提交台账（`TrainingSteps._commit_journal` 的公开入口；`VolumePlanner` 用）。"""
-        return self._commit_journal()
+    def commit_journal(self) -> CommitJournal:
+        """PPO 提交台账（`IterSupport.commit_journal` 的公开入口；`VolumePlanner` 用）。"""
+        return self.iter_support.commit_journal()
 
     def open_evalboard(self, it: int) -> None:
         self._evalboard_idle(it, getattr(self, "_last_dist_cfg", None))
 
     def set_collect_child(self, child: subprocess.Popen | None) -> None:
         self._collect_child = child
+
+    def sync_optimizer_lr(self, lr: float) -> None:
+        opt = getattr(self, "_opt", None)
+        if opt is not None:
+            opt.param_groups[0]["lr"] = lr
+
+    def land_deadline(self, deadline: float | None) -> None:
+        self._deadline = deadline
+
+    def _hot_reload_course(self, it: int) -> None:
+        self.iter_support.hot_reload_course(it)
+
+    def _course_iter(self, it: int) -> None:
+        self.iter_support.course_iter(it)
+
+    def _write_iter_stats(self, it: int) -> None:
+        self.iter_support.write_iter_stats(it)
+
+    def _commit_journal(self) -> CommitJournal:
+        return self.iter_support.commit_journal()
+
+    def _forensics(self, tag: str) -> None:
+        self.iter_support.forensics(tag)
+
+    def _per_stage_quota(self, it: int) -> int:
+        return self.iter_support.per_stage_quota(it)
 
     @property
     def eval_every(self) -> int:

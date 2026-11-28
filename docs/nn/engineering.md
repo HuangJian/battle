@@ -29,6 +29,33 @@
 
 ---
 
+## §400 P0-1 第十刀：单轮课程/统计/取证独立成 `IterSupport`（2026-11-28）
+
+`trainer/loop_steps.py::TrainingSteps` 的六个叶子方法迁入 `IterSupport`，宿主接缝由
+`IterSupportHost` 声明：课程热加载、课程上下文、逐维统计、提交台账、取证与逐关配额。
+五个私有槽（`_hr_broken` / `_hr_verdict` / `_hr_reject_fp` / `_course_reward_fn` /
+`_commit_journal_obj`）只在对象 `__init__` 初始化，不再进组合根。
+
+标量与路径宿主依赖全是活 property；`_deadline` 经 `land_deadline()`、优化器 LR 经
+`sync_optimizer_lr()` 两个具名命令写入。LR 同步在协作对象边界无条件调用，根命令在远端
+没有 `_opt` 时安全无操作，因此本地与远端 schedule 都走同一判据。提交台账公开入口仍在
+`TrainingLoop.commit_journal()`，供 `VolumeHost` 使用；它与私有旧名壳都是一行委派。
+
+`TrainingSteps` **保留**为 `TrainingRemote` / `TrainingEval` 的既有组合点，自身已无方法，
+所以本刀 **MRO 保持 13**，不提前破坏远端/评估的继承关系。组合根只在 `__init__`装配一次
+`iter_support`，六个旧名壳保持既有调用与 patch 路径。
+
+行为不变量：不可读课程下轮重试但只记一次日志；拒绝后恢复发 `course_edit`；`max_hours`
+热应用同步截止时间；节点轮不扫本地统计；台账惰性复用；取证异常只记日志不中断训练。
+`loop_steps.py` 显式 `Any` **17 → 2**，组合根 **21 → 20**；同名散落 167 → 168（三处 `commit_journal` 是宿主
+契约镜像，不是复制实现）。通用守卫覆盖成员/五槽/Protocol/单次装配/一行壳，配额与 schedule
+测试改用真实协作对象装配；文本形态断言不增长。
+
+门禁：完整 `nn-python-gate` ruff + mypy + pytest **7118 passed / 4 skipped**；根
+`bun run check` 绿。
+
+---
+
 ## §399 P0-1 第九刀：远端 job 生命周期独立成 `RemoteJob`（2026-11-28）
 
 `trainer/loop_remote_job.py::TrainingRemoteJob` 从 MRO 出列，改成 `RemoteJob` 协作对象，

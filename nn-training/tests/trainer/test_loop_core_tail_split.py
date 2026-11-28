@@ -259,6 +259,35 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "greedy_view": "greedy_view",
         },
     ),
+    "trainer/loop_steps.py": (
+        "IterSupport",
+        "iter_support",
+        "IterSupportHost",
+        (
+            "hot_reload_course",
+            "course_iter",
+            "write_iter_stats",
+            "commit_journal",
+            "forensics",
+            "per_stage_quota",
+        ),
+        {
+            "_hr_broken",
+            "_hr_verdict",
+            "_hr_reject_fp",
+            "_course_reward_fn",
+            "_commit_journal_obj",
+        },
+        {
+            "_hot_reload_course": "hot_reload_course",
+            "_course_iter": "course_iter",
+            "_write_iter_stats": "write_iter_stats",
+            "commit_journal": "commit_journal",
+            "_commit_journal": "commit_journal",
+            "_forensics": "forensics",
+            "_per_stage_quota": "per_stage_quota",
+        },
+    ),
 }
 #: 组合根的转发壳：壳名 → 协作对象的方法名（壳体必须**恰好**一行委派）。
 SHELLS = {shell: target for spec in COLLABORATORS.values() for shell, target in spec[5].items()}
@@ -370,6 +399,15 @@ STAYS = (
     "_remote_ppo_probe",
     "_remote_ppo_fetch",
     "_remote_ppo_land",
+    # P0-1 第十刀：课程/统计/取证的宿主命令与六个旧名壳。
+    "sync_optimizer_lr",
+    "land_deadline",
+    "_hot_reload_course",
+    "_course_iter",
+    "_write_iter_stats",
+    "_commit_journal",
+    "_forensics",
+    "_per_stage_quota",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。

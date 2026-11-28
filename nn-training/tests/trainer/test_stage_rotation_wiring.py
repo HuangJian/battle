@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import pytest
 
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_steps import IterSupport
 from trainer.loop_volume import VolumePlanner
 from worker.stage_rotation import window_from_args
 from worker.volume_waves import parse_stages_arg, validate_volume_block, volume_block
@@ -47,12 +47,13 @@ def _args(**over: object) -> SimpleNamespace:
     return SimpleNamespace(**base)
 
 
-class _Quota(TrainingSteps):
-    """最小宿主：`self.args` + `self._rotate_seed`（窗口键与种子流同源）。"""
+class _Quota:
+    """最小宿主 + 配额协作对象（窗口键与种子流同源）。"""
 
     def __init__(self, **over: object) -> None:
         self.args = _args(**over)
-        self._rotate_seed = int(getattr(self.args, "rotate_seed", 0) or 0)
+        self.rotate_seed = int(getattr(self.args, "rotate_seed", 0) or 0)
+        self.support = IterSupport(cast(Any, self))
 
 
 class _Vol:
@@ -76,7 +77,7 @@ def test_per_stage_quota_follows_the_window() -> None:
     assert len(window) == 12
 
     expect = math.ceil(TARGET / len(window))
-    quota = _Quota()._per_stage_quota(5)
+    quota = _Quota().support.per_stage_quota(5)
     assert quota == expect
 
     block = volume_block(args, est_samples_per_game=0, stages_override=window)
@@ -89,7 +90,7 @@ def test_per_stage_quota_follows_the_window() -> None:
 def test_without_rotation_the_quota_is_byte_identical() -> None:
     """无 rotation ⇒ 分母仍是全集（`ceil(1200/35)=35`），老课程一行不差。"""
     stub = _Quota(rotation_mode="", rotation_per_it=0)
-    quota = stub._per_stage_quota(5)
+    quota = stub.support.per_stage_quota(5)
     assert quota == math.ceil(TARGET / 35)
     block = volume_block(stub.args, est_samples_per_game=0)
     assert block is not None and block["per_stage_quota"] == math.ceil(TARGET / 35)

@@ -1,4 +1,4 @@
-"""P0-1 第六刀：迭代账本是协作对象，唯一写面与唯一读面都归它。"""
+"""P0-1 第十刀：课程/统计/取证是协作对象；第六刀的账本唯一写读面继续成立。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
+
+import pytest
 
 if TYPE_CHECKING:
     from tests.trainer.test_loop_eval_split import CLUSTER_SLOTS as CLUSTER_EVAL_SLOTS
@@ -76,6 +78,8 @@ def _host(**over: Any) -> Any:
     host = SimpleNamespace(**base)
     host.set_eval_thread = lambda thread: setattr(host, "eval_thread", thread)
     host.ledger_apply = lambda event: None
+    host.sync_optimizer_lr = lambda lr: None
+    host.land_deadline = lambda deadline: None
     host.volume = SimpleNamespace(
         volume_view=lambda: SimpleNamespace(
             target=None, collected=None, capped=False, stage_stats=None
@@ -94,6 +98,7 @@ def test_ledger_slots_are_written_only_through_the_entry() -> None:
     for path, cls in (
         (CORE_PY, "TrainingLoop"),
         (STEPS_PY, "TrainingSteps"),
+        (STEPS_PY, "IterSupport"),
         (JOB_PY, "RemoteJob"),
         (DRIVE_PY, "TrainingRemoteDrive"),
         (ROUND_PY, "RoundSteps"),
@@ -116,8 +121,6 @@ def test_direct_ledger_guard_includes_write_only_access() -> None:
 
 
 def test_entry_rejects_unknown_slots_loudly() -> None:
-    import pytest
-
     from trainer.loop_ledger import IterLedger
 
     ledger = IterLedger(_host())
@@ -246,6 +249,51 @@ def test_remote_settle_populates_the_shared_ledger_for_accept_log(monkeypatch) -
         f"steps=9 chunks=3 kl=0.50000 entropy=1.2500 "
         f"({view.ppo_sec}s round-trip) -> out"
     )
+
+
+def test_hot_reload_restored_emits_event(monkeypatch) -> None:
+    from trainer.loop_steps import IterSupport
+
+    host = _host(
+        args=SimpleNamespace(
+            course_obj=object(), course_path="course.json", max_hours=2.0
+        ),
+        jsonl_path=Path("events.jsonl"),
+    )
+    support = IterSupport(host)
+    deadlines: list[float | None] = []
+    host.land_deadline = deadlines.append
+
+    def load_course(_path: str) -> object:
+        return object()
+
+    events: list[dict] = []
+    monkeypatch.setattr("worker.config.load_course", load_course)
+    verdicts = iter(("hot", "same", "rejected", "same"))
+    monkeypatch.setattr("biz.hot_reload.plan_reload", lambda _old, _new: (next(verdicts), {}, []))
+    monkeypatch.setattr("biz.hot_reload.changed_field_names", lambda _old, _new: [])
+    monkeypatch.setattr("biz.hot_reload.apply_hot_fields", lambda _args, _new: ["max_hours"])
+    monkeypatch.setattr("worker.config.corpus_identity_fp", lambda _course: "new")
+    monkeypatch.setattr("worker.events.write_event", lambda path, event: events.append(event))
+    monkeypatch.setattr("trainer.loop_steps.time.time", lambda: 100.0)
+    support.hot_reload_course(1)
+    support.hot_reload_course(2)
+    support.hot_reload_course(3)
+    support.hot_reload_course(4)
+    assert deadlines == [100.0 + 2.0 * 3600] and events[-1] == {
+        "event": "course_edit",
+        "verdict": "restored",
+        "it": 4,
+    }
+
+
+def test_commit_journal_is_lazy_and_reused(tmp_path: Path) -> None:
+    from trainer.loop_steps import IterSupport
+
+    support = IterSupport(_host(traj_dir=tmp_path))
+    first = support.commit_journal()
+    first.start("ppo", "rl_s1_seed1")
+    assert first is support.commit_journal() and (tmp_path / "commit_journal.jsonl").exists()
 
 
 class _Sess:

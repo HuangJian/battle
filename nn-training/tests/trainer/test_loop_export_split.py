@@ -70,15 +70,8 @@ MEMBERS = (
     "ts_code_view",
 )
 
-#: 留在 `loop_steps` 的 6 个成员（第六刀把结算账本迁出，本刀集合未再缩小）。
-STAYS = (
-    "_commit_journal",
-    "_course_iter",
-    "_forensics",
-    "_hot_reload_course",
-    "_per_stage_quota",
-    "_write_iter_stats",
-)
+#: `TrainingSteps` 现仅组合远端腿与 in-loop 评估，已无自有方法。
+STAYS = ()
 
 #: 组装：`TrainingSteps` 的基类元组（本刀末位追加第三项）。
 #: P0-1 第三刀：`TrainingExport` 出列 ⇒ 两件套。

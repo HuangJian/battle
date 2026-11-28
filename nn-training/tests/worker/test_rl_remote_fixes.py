@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_steps import TrainingSteps, _remote_forward_agg, kickstart_warn_kind
+from typing import Any, cast
+
+from trainer.loop_steps import IterSupport, _remote_forward_agg, kickstart_warn_kind
 from worker.config import CourseConfig, PpoScheduleEntry, RewardBlock
 
 # 与 p4-onset 课程同形的分段表 + 已知可编译的奖励公式（build_reward_fn 白名单内）。
@@ -55,12 +57,15 @@ def _course() -> CourseConfig:
     )
 
 
-def _steps(opt=None) -> TrainingSteps:
-    ts = TrainingSteps()
-    ts.args = SimpleNamespace(course_obj=_course(), gamma=0.995, lam=0.97)
-    if opt is not None:
-        ts._opt = opt
-    return ts
+def _steps(opt=None) -> SimpleNamespace:
+    host = SimpleNamespace(args=SimpleNamespace(course_obj=_course(), gamma=0.995, lam=0.97))
+    host.rotate_seed = 0
+    def sync_lr(lr: float) -> None:
+        if opt is not None:
+            opt.param_groups[0]["lr"] = lr
+    host.sync_optimizer_lr = sync_lr
+    host.support = IterSupport(cast(Any, host))
+    return host
 
 
 def test_remote_forward_agg_carries_kickstart() -> None:
@@ -148,13 +153,13 @@ def test_kickstart_warn_kind() -> None:
 def test_course_iter_folds_lr_into_args_remote() -> None:
     """remote 模式（hub 无 _opt）：schedule lr 折进 args.lr（publish_job 的来源）。"""
     ts = _steps()
-    ts._course_iter(1)
+    ts.support.course_iter(1)
     assert ts.args.lr == 3e-4, "warmup 段（it≤15）lr=3e-4 必须折进 args.lr"
     assert ts.args._kl_coef == 0.6
     assert ts.args._kl_cap == 1e9
-    ts._course_iter(20)
+    ts.support.course_iter(20)
     assert ts.args.lr == 1.5e-4
-    ts._course_iter(36)
+    ts.support.course_iter(36)
     assert ts.args.lr == 5e-5, "精调段（it≥36）lr=5e-5"
 
 
@@ -162,10 +167,10 @@ def test_course_iter_syncs_opt_local() -> None:
     """local 模式：args.lr 与 opt.param_groups 同步（保 Adam 动量原语义）。"""
     opt = SimpleNamespace(param_groups=[{"lr": 1e-9}])
     ts = _steps(opt)
-    ts._course_iter(1)
+    ts.support.course_iter(1)
     assert ts.args.lr == 3e-4
     assert opt.param_groups[0]["lr"] == 3e-4
-    ts._course_iter(36)
+    ts.support.course_iter(36)
     assert opt.param_groups[0]["lr"] == 5e-5
 
 

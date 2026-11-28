@@ -251,7 +251,9 @@ BASELINE_CLONE = 18
 #: **2026-11-28 再抬同名 3 格（164 → 167）的账**：P0-1 第九刀的 `RemoteJobHost` 与组合根
 #: 共同给出 `code_zip_path` / `open_evalboard` / `set_collect_child` 三个具名接缝；前两个是
 #: 路径读数，后一个是共享预采子进程的唯一写命令。它们是宿主契约镜像，不是复制实现。
-BASELINE_SAME_NAME_GE3 = 167
+#: **2026-11-28 再抬同名 1 格（167 → 168）的账**：P0-1 第十刀的 `commit_journal` 在
+#: `TrainingLoop` / `IterSupport` / `VolumeHost` 出现，是宿主契约镜像；实现只在协作对象。
+BASELINE_SAME_NAME_GE3 = 168
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

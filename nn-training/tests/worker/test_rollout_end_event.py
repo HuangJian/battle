@@ -30,8 +30,11 @@ import json
 import sys
 import types
 from pathlib import Path
+from typing import cast
 
 import pytest
+
+from remote.payload_pack import ShardSegments
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -155,7 +158,7 @@ def _rollout_host(tmp_path: Path, parts: object) -> TrainingLoop:
     loop._report = dict(REPORT)
     loop.land_iter_ledger({"_rollout_sec": 31.5})
     loop._ledger = LedgerView(path=loop._jsonl_path)
-    loop._payload_parts = parts
+    loop._payload_parts = cast(ShardSegments, parts)
     return loop
 
 

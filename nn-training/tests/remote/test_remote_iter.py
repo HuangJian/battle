@@ -2262,12 +2262,12 @@ def test_iter_stats_and_quota_check_skip_on_node_rollout(
     tmp_path: Path, monkeypatch
 ) -> None:
     from trainer import loop_steps as ls
+    from trainer.loop_steps import IterSupport
 
     msgs: list[str] = []
     monkeypatch.setattr(ls, "log", lambda m: msgs.append(m))
-    st = _IterStub(tmp_path, RuntimeError("unused"))
-    st._node_rollout_sec = 12.5
-    st._write_iter_stats(3)
+    support = IterSupport(cast(Any, SimpleNamespace(node_rollout_sec=12.5)))
+    support.write_iter_stats(3)
     assert any("云节点" in m for m in msgs), msgs
     # 没写任何 jsonl（否则巡检页会出现一份 shards=0 的假统计）
     assert not (tmp_path / "metrics_stats.jsonl").exists()
