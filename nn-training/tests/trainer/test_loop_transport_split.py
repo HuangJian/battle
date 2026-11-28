@@ -241,23 +241,13 @@ def test_remote_leg_is_defined_in_the_remote_family_only() -> None:
 
 
 def test_training_steps_inherits_training_remote() -> None:
-    """方向是**调用者依赖被调用者**：`TrainingSteps(TrainingRemote, TrainingEval)`（产物出包自 2026-11-28 起是协作对象）。
-
-    S4 第十七刀**追加**了 `TrainingEval`：追加而不是插队 ⇒ 2026-09-23 写下的那句
-    `__mro__[1] is TrainingRemote` 逐字仍然成立（追加时特意保住它，见
-    `trainer/loop_steps.py` 的 import 注释）。这里补上完整元组，免得「追加」变成「随便插」。
-    """
-    from trainer.loop_eval import TrainingEval
+    """方向是**调用者依赖被调用者**：`TrainingSteps(TrainingRemote)`；评估自第十一刀起是协作对象。"""
     from trainer.loop_remote import TrainingRemote
 
     assert issubclass(steps.TrainingSteps, TrainingRemote)
     assert not issubclass(TrainingRemote, steps.TrainingSteps)
     assert steps.TrainingSteps.__mro__[1] is TrainingRemote
-    # S4 第二十一刀曾**追加** `TrainingExport`；P0-1 第三刀（2026-11-28）把它改成协作对象
-    # `BundleExporter`（不再是基类）——本簇位置未动。
-    # 上面那句 `__mro__[1] is TrainingRemote` 仍然逐字成立。
-
-    assert steps.TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
+    assert steps.TrainingSteps.__bases__ == (TrainingRemote,)
     # 组合类与「继承真混入」的测试宿主因此都不必改；组合根仍在 trainer/loop_remote.py，
     # 但 Job 五相位自 P0-1 第九刀起改由 core 组合根旧名壳转发。
     assert TrainingRemote.__module__ == "trainer.loop_remote"

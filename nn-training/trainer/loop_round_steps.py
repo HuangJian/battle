@@ -106,7 +106,7 @@ class RoundSteps:
     _traj_dir: Any
     _jsonl_path: Any
     _course_fp: Any
-    _last_dist_cfg: Any
+    _last_dist_cfg: dict | None
     _collect_child: Any
     #: 收工原因（★2026-10-15）：本文件是 `_leg_abort` 的唯一读点 ⇒ 在这里兜底记因
     #: （`self._stop_cause or "leg_abort"`，先到先得）；初值在组合根 `TrainingLoop.__init__`。
@@ -129,8 +129,8 @@ class RoundSteps:
     _evalboard_idle: Any
     _export_offline_bundle: Any
     _remote_iter: Any
-    #: in-loop 评估链的入口（`_join_eval` / `_drain_pending_eval` 同簇）——独立实现住在
-    #: `trainer/loop_eval.py::TrainingEval`（S4 第十七刀）。
+    #: in-loop 评估链的组合根入口（`_join_eval` / `_drain_pending_eval` 同簇）——实现在
+    #: `trainer/loop_eval.py::EvalSupport`，经组合根一行壳调用。
     _dispatch_delayed_eval: Any
     _log_report: Any
     iter_ledger: Callable[[], IterLedgerView]

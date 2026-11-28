@@ -981,7 +981,7 @@ def test_it_eval_post_ppo_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     派发，读不可变归档。本用例把活指针与归档写成不同字节：若实现回退到读活
     指针，行 wver 即与归档指纹分叉，测试变红。
     """
-    from trainer.loop_steps import TrainingSteps
+    from trainer.loop_eval import EvalSupport
 
     srv, WEIGHTS, cfg, args, bun = _itest_env(monkeypatch, tmp_path)
     try:
@@ -1006,16 +1006,28 @@ def test_it_eval_post_ppo_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
                 "smoke": False,
             }
         )
-        ts = TrainingSteps()
-        ts.args = a
-        ts.bun = bun
-        ts._traj_dir = traj / "it6"
-        ts._traj_dir.mkdir(parents=True)
-        ts._jsonl_path = traj / "training_log.jsonl"
-        ts._report = {"winRate": 0.5}
-        ts._eval_on_round = lambda m: m % 5 == 0  # type: ignore[method-assign,assignment]
-        ts._dispatch_delayed_eval(6, cfg)
-        eval_thread = ts._eval_thread
+        host = types.SimpleNamespace(
+            args=a,
+            bun=bun,
+            traj_dir=traj / "it6",
+            traj_root=traj,
+            jsonl_path=traj / "training_log.jsonl",
+            report={"winRate": 0.5},
+            last_dist_cfg=cfg,
+            eval_thread=None,
+            eval_gate=None,
+            _eval_on_round=lambda m: m % 5 == 0,
+        )
+        host.traj_dir.mkdir(parents=True)
+
+        def land_handles(thread, gate) -> None:
+            host.eval_thread = thread
+            host.eval_gate = gate
+
+        host.land_eval_handles = land_handles
+        ts = EvalSupport(host)
+        ts.dispatch_delayed_eval(6, cfg)
+        eval_thread = host.eval_thread
         assert eval_thread is not None, "I10 delayed eval dispatched for round 6"
         eval_thread.join(timeout=120)
         fp5 = common.distribution.weights_fingerprint(str(arch5))

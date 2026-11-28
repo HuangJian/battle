@@ -253,7 +253,11 @@ BASELINE_CLONE = 18
 #: 路径读数，后一个是共享预采子进程的唯一写命令。它们是宿主契约镜像，不是复制实现。
 #: **2026-11-28 再抬同名 1 格（167 → 168）的账**：P0-1 第十刀的 `commit_journal` 在
 #: `TrainingLoop` / `IterSupport` / `VolumeHost` 出现，是宿主契约镜像；实现只在协作对象。
-BASELINE_SAME_NAME_GE3 = 168
+#: **2026-11-28 再抬同名 2 格（168 → 170）的账**：P0-1 第十一刀的 `EvalSupportHost`
+#: 声明 `eval_thread` / `eval_gate` 两个共享句柄，与组合根 getter、`IterLedger` /
+#: `worker/eval_gate.py` 的同名读数凑成 ≥3。它们是同一个线程/闸门的只读协议镜像，
+#: 写面仍只有组合根的 `land_eval_handles()`；不是复制实现。
+BASELINE_SAME_NAME_GE3 = 170
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

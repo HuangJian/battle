@@ -75,7 +75,7 @@ STAYS = ()
 
 #: 组装：`TrainingSteps` 的基类元组（本刀末位追加第三项）。
 #: P0-1 第三刀：`TrainingExport` 出列 ⇒ 两件套。
-STEPS_BASES = ("TrainingRemote", "TrainingEval")
+STEPS_BASES = ("TrainingRemote",)
 
 #: 入边闭集：**转发壳** → {rl 模块: 呼叫点数}（`self.<壳>(` 的真实形态；新入边必须改这张表）。
 #: 壳的实现住在协作对象；第九刀后调用侧直接问 exporter 对象，不再借旧名壳。
@@ -294,13 +294,12 @@ def test_assembly_is_a_single_line_and_not_on_the_mro() -> None:
 def test_composition_is_exact() -> None:
     """组装逐字：基类两件套 + `__mro__[1]` + 本簇**不在**组合类直接基类里。"""
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_eval import TrainingEval
     from trainer.loop_export import BundleExporter
     from trainer.loop_remote import TrainingRemote
     from trainer.loop_steps import TrainingSteps
 
     assert tuple(c.__name__ for c in TrainingSteps.__bases__) == STEPS_BASES
-    assert TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
+    assert TrainingSteps.__bases__ == (TrainingRemote,)
     # 「追加不插队」的把心：2026-09-23 写下的第 2 位断言逐字仍成立。
     assert TrainingSteps.__mro__[1] is TrainingRemote
     # 本簇**不是**组合类的直接基类，也（P0-1 第三刀后）不在 MRO 里。

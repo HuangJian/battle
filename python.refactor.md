@@ -89,7 +89,7 @@
 **仍开放的真欠账（按重要性 × 复杂度）**：
 
 1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import**：G19 只冻结「打私有名」（2026-11-28 已到 **352 / 83**，见下方增量节）；全量 4.7k 行含 `monkeypatch` 的面仍无闸，端口对象先行。
-2. **P0-1 `TrainingLoop`**：协作对象已收十刀（MRO 21 → 13），但 `TrainingSteps`（远端/评估组合点）/ `TrainingRemoteDrive` / `TrainingEval` / `TrainingGuards*` / `TrainingLifecycle` 仍是混入；按下方剩余簇逐刀迁移，不一次性改 MRO。
+2. **P0-1 `TrainingLoop`**：协作对象已收十一刀（MRO 21 → 12），但 `TrainingRemoteDrive` / `TrainingGuards*` / `TrainingLifecycle` 仍是混入；按下方剩余簇逐刀迁移，不一次性改 MRO。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
 5. **P0-2 / P0-3 门禁收紧**：现在 200 行 / 8 参，目标是 120 行 / CC>40 / 7 参；CC 至今没有测量口径。
@@ -186,8 +186,14 @@ Job，MRO **14 → 13**。`loop_remote_job` 的 `Any` 18 → 2，全仓净减 15
 旧名一行壳并单次装配；`TrainingSteps` 仍有 `TrainingRemote` / `TrainingEval` 两个基类，
 故本刀 **MRO 保持 13**。`loop_steps` 的 `Any` 17 → 2、`loop_core` 21 → 20；同名散落 167 → 168（`commit_journal`
 宿主契约镜像）。结构守卫覆盖六成员、五槽、Protocol、单次装配与一行壳。
+**P0-1 第十一刀（同日，in-loop 评估链）**：`TrainingEval` → `EvalSupport` +
+`EvalSupportHost`。八槽（尾巴/join 秒数/drain/runtime/补账/在飞集合等）归对象；
+`_eval_thread` / `_eval_gate` 跨簇共享，仍归宿主，经 `land_eval_handles()` 唯一交接。
+删除只为压占位的 `_eval_on_round`，轮次判据改由组合根一行委派 Dispatcher；
+`TrainingSteps` 只组合 `TrainingRemote`，MRO **13 → 12**。`loop_eval` 的 `Any` 8 → 1、
+组合根 20 不变；同名散落 168 → 170（两个共享句柄的协议镜像）。
 
-**P0-1 剩余簇（2026-11-28，第十刀之后；`docs/nn/engineering.md` §395–§400 为每刀细节）**。
+**P0-1 剩余簇（2026-11-28，第十一刀之后；`docs/nn/engineering.md` §395–§401 为每刀细节）**。
 排序判据 = 自有状态占比高、入边少的先做；每一刀仍是「对象拥有自己的状态 / 宿主读面走
 Protocol property / 组合根留一行壳 / 写面收成具名落位方法」。入边与跨簇调用是 2026-11-28 的 AST 实测。
 
@@ -195,7 +201,7 @@ Protocol property / 组合根留一行壳 / 写面收成具名落位方法」。
 |---|---|---|---|---|---|
 | 1 | ~~`TrainingVolume`（`loop_volume.py` / 20）~~ ✅ **第五刀已落（2026-11-28）** | 4 处（全在 `loop_round_steps`） | `_volume_*` 10 格 + `_greedy_*` 4 格 —— 已归 `VolumePlanner` | 外簇只经 `volume_view()` / `greedy_view()` 读、经 `reset_greedy` / `reset_ordinary_seeds` / `merge_greedy` 写；纯波次算术切到 `worker/volume_wave_plan.py` | 已完成：`VolumeHost` 16 个读面 + `land_collect` / `commit_journal` 写面；MRO 17 → 16，`RoundSteps.__bases__` = `("object",)` |
 | 2 | ~~`TrainingSteps` 剩余课程/统计/取证（`loop_steps.py` / 6）~~ ✅ **第十刀已落（2026-11-28）** | 12 处（Job 8 · RoundSteps 3 · core 1；Volume 经 core 的公开 `commit_journal` 接缝） | 五槽已归 `IterSupport`；宿主提供 `payload_parts` / `rotate_seed` / `node_rollout_sec` 等活读数 | 结算账本归 `IterLedger`，`_eval_thread` 仍归宿主共享 | 已完成：`IterSupportHost` + 六个一行壳；MRO 保持 13，`TrainingSteps` 仍组合远端与评估 |
-| 3 | `TrainingEval`（`loop_eval.py` / 15） | 7 处（lifecycle 3 · round_steps 3 · gate 1） | 八槽归 Eval；`_eval_thread` / `_eval_gate` 跨簇共享 | 宿主提供 `last_dist_cfg` / `eval_on_round` 接缝；共享线程与闸门不能搬进对象 | 占位 `_eval_on_round` 已由组合根壳压住；迁移后 `TrainingSteps` 只组合 `TrainingRemote`，MRO 13 → 12 |
+| 3 | ~~`TrainingEval`（`loop_eval.py` / 15）~~ ✅ **第十一刀已落（2026-11-28）** | 7 处（lifecycle 3 · round_steps 3 · gate 1） | 八槽已归 `EvalSupport`；`_eval_thread` / `_eval_gate` 跨簇共享 | 宿主提供 `last_dist_cfg` 活读数、`land_eval_handles()` 写面与私有 `_eval_on_round` 命令 | 已完成：`EvalSupportHost` + 14 个一行壳；MRO 13 → 12，`TrainingSteps` 只组合 `TrainingRemote` |
 | 4 | ~~`TrainingRemoteFail`（4）~~ ✅ **第七刀已落（2026-11-28）** | 7 处（全在 Drive，经组合根壳） | `_remote_fail` 已归 `RemoteFailPolicy` | `_leg_abort` 仍归宿主；对象只读 `leg_abort`、经 `abort_leg()` 写 | 已完成：MRO 16 → 15；成功落位与复活卫生共用 `reset_remote_fail()` |
 | 5 | ~~`TrainingRemotePush`（3）~~ ✅ **第八刀已落（2026-11-28）** | 2 处（Job，经组合根壳） | 无 | `sess` 仍由调用方按轮持有；读 `exporter.ts_code_view()` | 已完成：`PushTransport` 无会话/字节缓存；MRO 15 → 14 |
 | 6 | ~~`TrainingRemoteJob`（20）~~ ✅ **第九刀已落（2026-11-28）** | 6 处（Drive 5 · core 1） | 六槽已归 `RemoteJob` | 会话 `RemotePpoJob` 按轮持有；`_collect_child` 仍归宿主，经 `set_collect_child()` 写；账本经 `land_iter_ledger` / `iter_ledger` | 已完成：`RemoteJobHost` + 五个一行壳；MRO 14 → 13 |

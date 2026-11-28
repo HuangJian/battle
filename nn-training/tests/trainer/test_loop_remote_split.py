@@ -391,7 +391,7 @@ def test_composition_is_exact() -> None:
         assert tuple(c.__name__ for c in cls.__bases__) == want, fname
     # 组合根仍在原文件、仍是被 `TrainingSteps` 继承的第一个基类。
     assert root.TrainingRemote.__module__ == "trainer.loop_remote"
-    assert steps.TrainingSteps.__bases__ == (root.TrainingRemote, steps.TrainingEval)
+    assert steps.TrainingSteps.__bases__ == (root.TrainingRemote,)
     assert steps.TrainingSteps.__mro__[1] is root.TrainingRemote
     assert core.TrainingLoop.__bases__ == (
         core.RoundSteps,

@@ -70,8 +70,8 @@ class TrainingGuards(
     _traj_root: Any
     _traj_dir: Any
     _course_fp: Any
-    #: 真实现在 `trainer/loop_dispatch.py::TrainingDispatch`（S4 第二十刀，之前住 loop_core）；
-    #: 占位（MRO 破检测）在 `trainer/loop_eval.py::TrainingEval`（S4 第十七刀）。
+    #: 真实现在 `trainer/loop_dispatch.py::Dispatcher.eval_on_round`，经组合根
+    #: `trainer/loop_core.py::TrainingLoop._eval_on_round` 一行壳转发。
     _eval_on_round: Any
     #: 云端停机达令当前置位态（门判决 → set_cloud_halt 联动；重启即复位）。
     _cloud_halted: bool

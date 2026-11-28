@@ -288,6 +288,55 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_per_stage_quota": "per_stage_quota",
         },
     ),
+    # P0-1 第十一刀：in-loop 评估链（共享线程/闸门仍归宿主）。
+    "trainer/loop_eval.py": (
+        "EvalSupport",
+        "eval_support",
+        "EvalSupportHost",
+        (
+            "eval_policy_cfg",
+            "course_stopped",
+            "eval_open_threads",
+            "timing",
+            "join_sec",
+            "eval_course_fp",
+            "eval_join_soft_sec",
+            "sweep_eval_tail",
+            "join_eval",
+            "dispatch_delayed_eval",
+            "dispatch_eval_round",
+            "eval_covered",
+            "uncovered_eval_rounds",
+            "backfill_eval_gaps",
+            "drain_pending_eval",
+        ),
+        {
+            "_eval_tail",
+            "_eval_tail_start",
+            "_eval_join_sec",
+            "_eval_drain_thread",
+            "_eval_rt",
+            "_eval_backfill",
+            "_eval_open",
+            "_eval_pending_m",
+        },
+        {
+            "_eval_policy_cfg": "eval_policy_cfg",
+            "_course_stopped": "course_stopped",
+            "_eval_open_threads": "eval_open_threads",
+            "eval_timing": "timing",
+            "_eval_course_fp": "eval_course_fp",
+            "_eval_join_soft_sec": "eval_join_soft_sec",
+            "_sweep_eval_tail": "sweep_eval_tail",
+            "_join_eval": "join_eval",
+            "_dispatch_delayed_eval": "dispatch_delayed_eval",
+            "_dispatch_eval_round": "dispatch_eval_round",
+            "_eval_covered": "eval_covered",
+            "_uncovered_eval_rounds": "uncovered_eval_rounds",
+            "_backfill_eval_gaps": "backfill_eval_gaps",
+            "_drain_pending_eval": "drain_pending_eval",
+        },
+    ),
 }
 #: 组合根的转发壳：壳名 → 协作对象的方法名（壳体必须**恰好**一行委派）。
 SHELLS = {shell: target for spec in COLLABORATORS.values() for shell, target in spec[5].items()}
@@ -408,6 +457,24 @@ STAYS = (
     "_commit_journal",
     "_forensics",
     "_per_stage_quota",
+    # P0-1 第十一刀：评估协作对象的活读面、共享句柄交接与十四个旧名壳。
+    "last_dist_cfg",
+    "eval_gate",
+    "land_eval_handles",
+    "_eval_policy_cfg",
+    "_course_stopped",
+    "_eval_open_threads",
+    "eval_timing",
+    "_eval_course_fp",
+    "_eval_join_soft_sec",
+    "_sweep_eval_tail",
+    "_join_eval",
+    "_dispatch_delayed_eval",
+    "_dispatch_eval_round",
+    "_eval_covered",
+    "_uncovered_eval_rounds",
+    "_backfill_eval_gaps",
+    "_drain_pending_eval",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -426,7 +493,6 @@ MRO_NAMES = [
     "TrainingSteps",
     "TrainingRemote",
     "TrainingRemoteDrive",
-    "TrainingEval",
     "TrainingGuards",
     # S4 第二十三刀把 `TrainingGuards` 的 13 个成员按判据同源切成四簇；组合根仍在原位，
     # 四簇作为它的基类紧随其后（互不调用、零重名 ⇒ 元组顺序惰性，但 MRO 名单是**全量**）。
@@ -444,8 +510,8 @@ INBOUND_CALLS = {
     "_check_quota_incident": {"loop_round_steps.py": 1},
     "_prepare_iter_dir": {"loop_round_steps.py": 1},
     "_rollout_phase": {"loop_round_steps.py": 1},
-    # S4 第二十三刀：唯一的呼叫点 `self._eval_on_round(it)` 随 `_gate` 迁到 `loop_guards_gate.py`。
-    "_eval_on_round": {"loop_eval.py": 1, "loop_guards_gate.py": 1, "loop_round_steps.py": 1},
+    # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self._eval_on_round` 自调。
+    "_eval_on_round": {"loop_guards_gate.py": 1, "loop_round_steps.py": 1},
     "_evalboard_yield": {"loop_round_steps.py": 1},
     "_finalize_returned_shards": {"loop_round_steps.py": 1},
     "_maybe_dispatch_baseline_eval": {"loop_round_steps.py": 1},
@@ -484,8 +550,8 @@ FORBIDDEN_IMPORTS = frozenset(
     }
 )
 
-#: 登记在案的**占位**（`_eval_on_round` 的真实现必须在 MRO 里更靠前，见头注）。
-PLACEHOLDERS: dict[str, tuple[str, ...]] = {"_eval_on_round": ("loop_eval.py",)}
+#: 占位已随 P0-1 第十一刀移除；保留空表以免入边守卫误删定义面逻辑。
+PLACEHOLDERS: dict[str, tuple[str, ...]] = {}
 
 #: 搬走后旧家**不再持有**的模块全局（陈旧 patch 会响亮 AttributeError，而不是静默空操作）。
 GONE_FROM_CORE = (
@@ -533,8 +599,21 @@ def _self_call_counts(path: Path, only: frozenset[str] | None = None) -> Mapping
 
 
 def _defined_names(path: Path, only: frozenset[str] | None = None) -> frozenset[str]:
-    """源码里**会占住名字**的定义：顶层 def/class + 顶层类体的方法（文档字符串不算）。"""
-    return source_scan.top_level_defs(str(path), only)
+    """实现定义面；Protocol 的方法声明不占运行期名字。"""
+    names: set[str] = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+            if isinstance(node, ast.ClassDef) and not any(
+                isinstance(base, ast.Name) and base.id == "Protocol" for base in node.bases
+            ):
+                names.update(
+                    child.name
+                    for child in node.body
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and (only is None or child.name in only)
+                )
+    return frozenset(names)
 
 
 def _top_imports(path: Path) -> set[str]:
@@ -768,6 +847,7 @@ def test_composition_is_exact() -> None:
     # P0-1：协作对象都**不在** MRO / 直接基类里（它们归组合根持有，不是基类）。
     from trainer.loop_baseline import BaselineEval
     from trainer.loop_dispatch import Dispatcher
+    from trainer.loop_eval import EvalSupport
     from trainer.loop_export import BundleExporter
     from trainer.loop_iter_dir import IterWorkspace
     from trainer.loop_ledger import IterLedger
@@ -781,6 +861,7 @@ def test_composition_is_exact() -> None:
         BaselineEval,
         BundleExporter,
         Dispatcher,
+        EvalSupport,
         VolumePlanner,
         IterLedger,
         RemoteFailPolicy,
@@ -888,30 +969,15 @@ def test_quota_incident_runs_from_the_collaborator(tmp_path, monkeypatch) -> Non
 
 
 def test_eval_on_round_position_contract() -> None:
-    """★ 顺序契约：真实现压住 `TrainingEval` 的占位；占位被直接调用时**响亮报错**。
-
-    P0-1 第四刀把 `TrainingDispatch` 改成协作对象后，胜出者从「MRO 里更靠前的混入」变成
-    **组合根类体里的转发壳**：`TrainingLoop` 是 MRO 的第一项，且壳就定义在它自己的
-    `__dict__` 里 ⇒ 永远先于任何基类的占位解析。判据随之改成钉这件事（而不是下标比较）。
-    """
+    """★ 轮次判据是宿主命令：组合根壳委派 Dispatcher，评估对象不再占 MRO 位。"""
     import inspect
 
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_eval import TrainingEval
 
-    assert "_eval_on_round" in TrainingLoop.__dict__, "壳不在组合根类体里——占位可能上位"
-    assert TrainingLoop._eval_on_round is not TrainingEval._eval_on_round
-    # 壳是一行委派（由 `test_shells_delegate_to_the_collaborator` 钉形状）；这里只钉「它真的转发」。
+    assert "_eval_on_round" in TrainingLoop.__dict__
     src = inspect.getsource(TrainingLoop._eval_on_round)
     assert "eval_on_round" in src and "dispatch" in src, src
-    # 占位的语义：MRO 被改坏时必须响亮失败，而不是静默返回 falsy 把 eval 全关掉。
-    probe = object.__new__(TrainingEval)
-    try:
-        TrainingEval._eval_on_round(probe, 1)
-    except Exception:
-        pass
-    else:  # pragma: no cover - 失败分支
-        raise AssertionError("占位没有响亮报错")
+    assert all("Eval" not in base.__name__ for base in TrainingLoop.__mro__)
 
 
 def test_old_home_no_longer_absorbs_patches() -> None:

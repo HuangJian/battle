@@ -3,7 +3,7 @@
   "type_ignore": {
     "common/distribution.py": 1,
     "common/pid_probe.py": 1,
-    "e2e/test_run_rl.py": 2,
+    "e2e/test_run_rl.py": 1,
     "e2e/test_volume_e2e.py": 2,
     "hub/admin.py": 2,
     "hub/http_face.py": 1,
@@ -51,7 +51,7 @@
     "tests/trainer/test_remote_failure_policy.py": 1,
     "tests/worker/test_engine_pool.py": 1,
     "tests/worker/test_eval_census_fields.py": 1,
-    "tests/worker/test_eval_timing.py": 10,
+    "tests/worker/test_eval_timing.py": 4,
     "tests/worker/test_gate_check.py": 1,
     "tests/worker/test_greedy_round.py": 1,
     "tests/worker/test_measure_checkpoint_rss.py": 1,

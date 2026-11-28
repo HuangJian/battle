@@ -29,6 +29,31 @@
 
 ---
 
+## §401 P0-1 第十一刀：in-loop 评估链独立成 `EvalSupport`（2026-11-28）
+
+`trainer/loop_eval.py::TrainingEval` 改成 `EvalSupport` 协作对象，宿主接缝由
+`EvalSupportHost` 声明。原 15 个成员中的 `_eval_on_round` 只是让真实实现胜出的占位，
+迁移时删除；协作对象共 15 个成员（14 个既有方法 + `join_sec` 读数）。八个自有槽
+（尾巴/起点/join 秒数/drain 线程/runtime/补账/在飞集合/待补轮次）只在对象 `__init__`
+初始化；共享 `_eval_thread` / `_eval_gate` 仍归宿主，由 Dispatcher、账本与评估共同读写。
+
+标量与路径宿主依赖全是活 property；共享句柄经 `land_eval_handles(thread, gate)` 一次交接，
+派发/交棒/清空都经同一写面。轮次判据是宿主私有命令 `_eval_on_round`，组合根一行委派
+`Dispatcher.eval_on_round`，不再靠 mixin 顺序压住占位。`TrainingSteps` 只保留
+`TrainingRemote` 一个基类；组合根只在 `__init__` 装配一次 `eval_support`，14 个旧名壳保持。
+
+行为不变量：延迟评估仍消费上一轮已落位权重；未收工尾巴交棒到下一轮 rollout 边界；
+soft join 后保留在飞线程；课程指纹过滤、逐轮覆盖检查、缺口补账与收官 drain 顺序不变。
+`TrainingLoop.__mro__` **13 → 12**。`loop_eval` 显式 `Any` **8 → 1**，组合根 **20 不变**
+（新读面与线程元组直接用具体类型）；同名散落 168 → 170，仅 `eval_thread` / `eval_gate`
+两个共享句柄的协议镜像。结构守卫覆盖 15 成员/八槽/Protocol/单次装配/一行壳/对象不进 MRO；
+评估墙钟测试与延迟评估 e2e 改用真实协作对象。私有断言 7 → 1、类型抑制 12 → 5。
+
+门禁：完整 `nn-python-gate` ruff + mypy + pytest **7115 passed / 4 skipped**；根
+`bun run check` 绿。
+
+---
+
 ## §400 P0-1 第十刀：单轮课程/统计/取证独立成 `IterSupport`（2026-11-28）
 
 `trainer/loop_steps.py::TrainingSteps` 的六个叶子方法迁入 `IterSupport`，宿主接缝由

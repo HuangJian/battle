@@ -463,7 +463,6 @@ def test_composition_is_exact() -> None:
     """组合根仍是 `TrainingGuards`、仍住 `trainer/loop_guards.py`，基类元组逐字；组合类一行不改。"""
     import trainer.loop_guards as root
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_eval import TrainingEval
     from trainer.loop_guards import TrainingGuards
     from trainer.loop_lifecycle import TrainingLifecycle
     from trainer.loop_remote import TrainingRemote
@@ -489,7 +488,7 @@ def test_composition_is_exact() -> None:
         TrainingGuards,
         TrainingLifecycle,
     )
-    assert TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
+    assert TrainingSteps.__bases__ == (TrainingRemote,)
     quads = (TrainingGuardsTrip, TrainingGuardsLeg, TrainingGuardsGate, TrainingGuardsSweep)
     for k in quads:
         assert k not in TrainingLoop.__bases__

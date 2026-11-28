@@ -18,7 +18,7 @@
 
 新混入要同时是两者的祖先才接得住这条既有入边；而
 `ancestors(RoundSteps) = {RoundSteps, TrainingVolume}` 与
-`ancestors(TrainingRemote) = {TrainingSteps, TrainingRemote, TrainingEval}` 的**交集为空**
+`ancestors(TrainingRemote) = {TrainingSteps, TrainingRemote}` 的**交集为空**
 ⇒ 任何 sibling 都当不了宿主，唯一公共祖先是 `TrainingLoop` 本身。
 出边同指：`.run` / `.run_one_round` / `._setup` / `.finish_course` 的调用者全是
 `TrainingLoop` 实例（`trainer/loop_serve.py` 的 `engine` 是多态的 `BcLoop | TrainingLoop`，
@@ -34,7 +34,7 @@
 `loop_remote_job.py` / `loop_round_steps.py` → `self._evalboard_idle(...)`：搬家前它们解析到
 `loop_core` 里的定义，搬家后解析到本模块——**手数不变，只是换了落点**（两处源码一字不改）。
 反方向（本模块 → 其余混入）是混入常态的动态解析：`self.round_steps()` / `self.round_failure()`
-（RoundSteps）、`self._drain_pending_eval()`（TrainingEval）、`self._sync_cloud_halt()`
+（RoundSteps）、`self._drain_pending_eval()`（组合根壳 → `EvalSupport`）、`self._sync_cloud_halt()`
 （TrainingGuards）——同一条 `self`，同一把锁。
 
 ## 状态归属不变
@@ -374,7 +374,7 @@ class TrainingLifecycle:
 
     #: 兄弟混入的方法（混入常态：在组合实例上动态解析）——逐条声明类型，理由同
     #: `trainer/loop_volume.py`：混入间互调的方法必须在每个文件里类型可见。
-    _drain_pending_eval: Any  # TrainingEval（trainer/loop_eval.py）
+    _drain_pending_eval: Any  # 组合根壳 → EvalSupport（trainer/loop_eval.py）
     _sync_cloud_halt: Any  # TrainingGuards（trainer/loop_guards.py）
     round_steps: Any  # RoundSteps（trainer/loop_round_steps.py）
     #: `round_failure` 声明为**精确签名**而不是 `Any`：`run_one_round` 直接 `return` 它，

@@ -56,7 +56,7 @@ def test_eval_a_once_dispatches_through_in_loop_dispatcher() -> None:
         isinstance(n, ast.Constant) and n.value == "evalLocalSlots" for n in ast.walk(tree)
     ), "evalA 自造了并发数（份额要读 policy 的 evalLocalSlots）"
     # in-loop 的调用点也用同一模块（两边同源，不是各写一套）。
-    # 2026-09-24（S4 第十七刀）：in-loop 派发链（`_dispatch_delayed_eval` / `_drain_pending_eval`）
+    # 2026-09-24（S4 第十七刀）：in-loop 派发链
     # 从 `trainer/loop_steps.py` 搬到 `trainer/loop_eval.py`。这里**在业务源码树（`trainer/` + `biz/`）里找**「谁从 eval_dispatch
     # 拿 `dispatch_eval_bg`」，而不是写死一个路径 —— 写死的那份会在搬文件时静默失效（本仓已撞过
     # 五次）；同时把「拿到这个名字的模块里必须住着 in-loop 那一簇」也钉住，免得将来搬到别处后
@@ -75,7 +75,7 @@ def test_eval_a_once_dispatches_through_in_loop_dispatcher() -> None:
         )
     }
     assert "loop_eval" in holders, sorted(holders)
-    assert "_dispatch_delayed_eval" in holders["loop_eval"].read_text(encoding="utf-8")
+    assert "dispatch_delayed_eval" in holders["loop_eval"].read_text(encoding="utf-8")
 
 
 def _row(**kw) -> dict:

@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -20,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_eval import EvalSupport
 from worker.archive import find_archive_weights
 from worker.eval_local import (
     EVAL_JOIN_SOFT_SEC_DEFAULT,
@@ -63,8 +64,8 @@ def test_find_archive_weights(tmp_path: Path) -> None:
     assert find_archive_weights(str(tmp_path / "nope"), "x", 5) is None
 
 
-def _steps(tmp_path: Path, **over) -> TrainingSteps:
-    ts = TrainingSteps()
+def _steps(tmp_path: Path, **over) -> EvalSupport:
+    host = SimpleNamespace()
     tag = str(over.pop("_tag", "d"))
     base_dir = tmp_path / tag
     bdir = base_dir / "weights"
@@ -80,22 +81,35 @@ def _steps(tmp_path: Path, **over) -> TrainingSteps:
         "smoke": False,
     }
     base.update(over)
-    ts.args = SimpleNamespace(**base)
-    ts.bun = "bun-stub"
-    ts._traj_dir = base_dir / "traj" / "it6"
-    ts._traj_dir.mkdir(parents=True, exist_ok=True)
-    ts._jsonl_path = base_dir / "traj" / "training_log.jsonl"
-    ts._report = {"winRate": 0.5}
-    ts._last_dist_cfg = {}
-    ts._eval_on_round = _every5  # type: ignore[assignment]
+    host.args = SimpleNamespace(**base)
+    host.bun = "bun-stub"
+    host.traj_dir = base_dir / "traj" / "it6"
+    host.traj_dir.mkdir(parents=True, exist_ok=True)
+    host.traj_root = base_dir / "traj"
+    host.jsonl_path = base_dir / "traj" / "training_log.jsonl"
+    host.report = {"winRate": 0.5}
+    host.last_dist_cfg = {}
+    host.eval_thread = None
+    host.eval_gate = None
+    host._eval_on_round = _every5
+    def land_handles(thread, gate) -> None:
+        host.eval_thread = thread
+        host.eval_gate = gate
+
+    host.land_eval_handles = land_handles
+    ts = EvalSupport(host)
     # 补账（F1）默认关：本文件的既有用例只钉单轮派发 / 收尾；补账矩阵自带专属用例
     # （`test_dispatch_backfills_old_gaps_one_per_round` 显式把 `_eval_backfill` 复位成 None）。
     ts._eval_backfill = []
     return ts
 
 
-def _archive(ts: TrainingSteps, it: int, body: str) -> Path:
-    p = Path(str(ts.args.backup_dir)) / f"x.it{it}.20260101-000000.json"
+def _host(ts: EvalSupport) -> SimpleNamespace:
+    return cast(SimpleNamespace, ts._host)
+
+
+def _archive(ts: EvalSupport, it: int, body: str) -> Path:
+    p = Path(str(_host(ts).args.backup_dir)) / f"x.it{it}.20260101-000000.json"
     p.write_text(body, encoding="utf-8")
     return p
 
@@ -121,7 +135,7 @@ def test_dispatch_delayed_eval_wiring(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path)
     a5 = _archive(ts, 5, '{"w":5}')
-    ts._dispatch_delayed_eval(6, {})
+    ts.dispatch_delayed_eval(6, {})
     assert len(calls) == 1
     assert calls[0] == {
         "rl_path": str(a5),
@@ -129,7 +143,7 @@ def test_dispatch_delayed_eval_wiring(tmp_path: Path, monkeypatch: pytest.Monkey
         "local_gate": None,
         "local_fallback_only": True,
     }
-    view = ts.eval_timing()
+    view = ts.timing()
     assert view.round_thread is not None
     assert view.gate is None, "in-loop 不再建 local 份额门（只在集群全不可用时兜底）"
 
@@ -147,18 +161,18 @@ def test_dispatch_delayed_eval_skips(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path)
     _archive(ts, 5, "{}")
-    ts._dispatch_delayed_eval(7, {})  # M=6 非评估轮
-    view = ts.eval_timing()
+    ts.dispatch_delayed_eval(7, {})  # M=6 非评估轮
+    view = ts.timing()
     assert calls == [] and view.round_thread is None and view.gate is None
 
     ts2 = _steps(tmp_path, _tag="i", mode="intent")
-    ts2._dispatch_delayed_eval(6, {})
+    ts2.dispatch_delayed_eval(6, {})
     assert calls == []  # m1 流不受影响
 
     ts3 = _steps(tmp_path, _tag="l")  # 独立目录无归档 → 回落活指针
-    Path(str(ts3.args.out)).write_text("{}", encoding="utf-8")
-    ts3._dispatch_delayed_eval(6, {})
-    assert len(calls) == 1 and calls[0].rl_path == str(ts3.args.out) and calls[0].it == 5
+    Path(str(_host(ts3).args.out)).write_text("{}", encoding="utf-8")
+    ts3.dispatch_delayed_eval(6, {})
+    assert len(calls) == 1 and calls[0].rl_path == str(_host(ts3).args.out) and calls[0].it == 5
 
 
 # ---- in-loop eval 墙钟（2026-09-17）：软等可配 + 本机份额提前放行 ----------------
@@ -249,8 +263,8 @@ def test_dispatch_delayed_eval_never_builds_a_local_gate(
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path, epochs=4)
     _archive(ts, 5, "{}")
-    ts._dispatch_delayed_eval(6, {})
-    view = ts.eval_timing()
+    ts.dispatch_delayed_eval(6, {})
+    view = ts.timing()
     assert view.gate is None
     assert view.round_thread is not None
     assert seen == [{"local_gate": None, "local_fallback_only": True}]
@@ -259,7 +273,7 @@ def test_dispatch_delayed_eval_never_builds_a_local_gate(
     assert not hasattr(ts, "_local_gate_epoch_hook")
 
 
-class _AliveThread:
+class _AliveThread(threading.Thread):
     """挂着的 eval 线程替身：只记 join 收到的超时。"""
 
     def __init__(self, rec: list) -> None:
@@ -285,11 +299,11 @@ def test_join_eval_does_not_wait_by_default(
     """缺省不站等：`_join_eval` 一次 join 都不发，尾巴整根交棒给下一步。"""
     joins: list = []
     ts = _steps(tmp_path)
-    ts._eval_gate = threading.Event()
-    ts._eval_thread = _AliveThread(joins)  # type: ignore[assignment]
+    _host(ts).eval_gate = threading.Event()
+    _host(ts).eval_thread = _AliveThread(joins)
     ts._eval_tail_start = 100.0
-    ts._join_eval(2)
-    view = ts.eval_timing()
+    ts.join_eval(2)
+    view = ts.timing()
     assert joins == []  # 零固定秒数
     assert view.gate is not None and view.gate.is_set()  # 收官必放行（本机份额不得被卡死）
     assert view.tail is not None  # 交棒
@@ -302,22 +316,22 @@ def test_join_eval_soft_wait_is_opt_in_escape_hatch(
     """应急旋钮：policy.evalJoinSoftSec>0 才回到旧语义；上限仍受窗口预算夹住。"""
     joins: list = []
     ts = _steps(tmp_path, _tag="z")
-    ts._last_dist_cfg = {"policy": {"evalJoinSoftSec": 12.5}}
-    ts._eval_gate = threading.Event()
-    ts._eval_thread = _AliveThread(joins)  # type: ignore[assignment]
+    _host(ts).last_dist_cfg = {"policy": {"evalJoinSoftSec": 12.5}}
+    _host(ts).eval_gate = threading.Event()
+    _host(ts).eval_thread = _AliveThread(joins)
     ts._eval_tail_start = 5.0
-    ts._join_eval(2)
-    view = ts.eval_timing()
+    ts.join_eval(2)
+    view = ts.timing()
     assert joins == [12.5]
     assert view.tail is not None and view.tail[1] == 5.0
 
     # 显式值超过窗口预算 ⇒ 仍以预算为上限（不得等超过 eval_window_sec+60）
     joins.clear()
     ts3 = _steps(tmp_path, _tag="y", eval_window_sec=30)
-    ts3._last_dist_cfg = {"policy": {"evalJoinSoftSec": 9999}}
-    ts3._eval_gate = threading.Event()
-    ts3._eval_thread = _AliveThread(joins)  # type: ignore[assignment]
-    ts3._join_eval(2)
+    _host(ts3).last_dist_cfg = {"policy": {"evalJoinSoftSec": 9999}}
+    _host(ts3).eval_gate = threading.Event()
+    _host(ts3).eval_thread = _AliveThread(joins)
+    ts3.join_eval(2)
     assert joins == [90.0]
 
 
@@ -327,29 +341,29 @@ def test_sweep_eval_tail_at_rollout_boundary(tmp_path: Path) -> None:
     ts = _steps(tmp_path)
     ts._eval_tail = (_FinishedThread(joins), time.time() - 120.0)
     ts._eval_join_sec = 0.0
-    ts._sweep_eval_tail()
-    view = ts.eval_timing()
+    ts.sweep_eval_tail()
+    view = ts.timing()
     assert joins == [] and view.tail is None
 
     # 仍在跑：不 join、不计入 eval_join_sec（缺省 0 ⇒ 不补等）
     ts2 = _steps(tmp_path, _tag="running")
     ts2._eval_tail = (_AliveThread(joins), time.time() - 30.0)
-    ts2._sweep_eval_tail()
-    view2 = ts2.eval_timing()
+    ts2.sweep_eval_tail()
+    view2 = ts2.timing()
     assert joins == [] and view2.tail is None
     assert view2.join_sec == 0.0
 
     # 应急旋钮 >0：边界处补等，秒数计入 eval_join_sec
     ts3 = _steps(tmp_path, _tag="soft")
-    ts3._last_dist_cfg = {"policy": {"evalJoinSoftSec": 5}}
+    _host(ts3).last_dist_cfg = {"policy": {"evalJoinSoftSec": 5}}
     ts3._eval_tail = (_AliveThread(joins), time.time())
-    ts3._sweep_eval_tail()
+    ts3.sweep_eval_tail()
     assert joins == [5]
 
     # 无尾巴 = 纯空转（非评估轮也会走这里）
     ts4 = _steps(tmp_path, _tag="none")
-    ts4._sweep_eval_tail()
-    assert ts4.eval_timing().tail is None
+    ts4.sweep_eval_tail()
+    assert ts4.timing().tail is None
 
 
 def test_tail_harvested_when_next_rollout_ends(
@@ -362,17 +376,17 @@ def test_tail_harvested_when_next_rollout_ends(
     ts = _steps(tmp_path)
     ts._eval_tail = (_FinishedThread([]), time.time() - 300.0)
     _archive(ts, 5, "{}")
-    ts._dispatch_delayed_eval(6, {})  # 下一轮 rollout 收官
-    assert ts.eval_timing().tail is None  # 已收拢
+    ts.dispatch_delayed_eval(6, {})  # 下一轮 rollout 收官
+    assert ts.timing().tail is None  # 已收拢
 
     # 非评估轮（m=None）也要收拢：不是等评估轮才清账
     ts2 = _steps(tmp_path, _tag="none")
     ts2._eval_tail = (_FinishedThread([]), time.time())
-    ts2._dispatch_delayed_eval(7, {})
-    assert ts2.eval_timing().tail is None
+    ts2.dispatch_delayed_eval(7, {})
+    assert ts2.timing().tail is None
 
 
-class _FinishedThread:
+class _FinishedThread(threading.Thread):
     """已收官的尾巴替身。"""
 
     def __init__(self, rec: list) -> None:
@@ -391,7 +405,7 @@ def _summary(eval_log: Path, it: int, dropped: int) -> None:
         jf.write(json.dumps({"event": "eval_summary", "iter": it, "dropped": dropped}) + "\n")
 
 
-def _course(ts: TrainingSteps, *, opened: bool = True) -> Path:
+def _course(ts: EvalSupport, *, opened: bool = True) -> Path:
     """夹具切「课程模式」：开课标记住 traj 根（= `_traj_dir` 的父级）。
 
     控制台「停课」只删这个标记（暂停保留它）⇒ 它是训练侧唯一能区分两者的信号。
@@ -400,9 +414,9 @@ def _course(ts: TrainingSteps, *, opened: bool = True) -> Path:
     """
     from common.protocol import COURSE_ENABLE_MARKER
 
-    ts.args.course_obj = object()
-    root = Path(ts._traj_dir).parent
-    ts._traj_root = root
+    _host(ts).args.course_obj = object()
+    root = Path(_host(ts).traj_dir).parent
+    _host(ts).traj_root = root
     marker = root / COURSE_ENABLE_MARKER
     if opened:
         marker.write_text("", encoding="utf-8")
@@ -436,12 +450,12 @@ def test_drain_pending_eval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path)
-    elog = Path(str(ts._traj_dir).replace("it6", "")) / "eval_log.jsonl"
+    elog = Path(str(_host(ts).traj_dir).replace("it6", "")) / "eval_log.jsonl"
     _archive(ts, 5, "{}")
     a10 = _archive(ts, 10, "{}")
     a15 = _archive(ts, 15, "{}")
     _summary(elog, 5, 0)  # it5 完整⇒不派；it10/15 未覆盖⇒升序逐轮
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert calls == [
         {"rl_path": str(a10), "it": 10},
         {"rl_path": str(a15), "it": 15},
@@ -452,12 +466,12 @@ def test_drain_pending_eval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     joins.clear()
     _summary(elog, 10, 0)
     _summary(elog, 15, 0)
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert calls == [] and joins == []  # 全覆盖 → 跳过
 
     ts2 = _steps(tmp_path)  # 无归档 → 跳过（elog 同文件已有完整 summary）
-    ts2._traj_dir = ts._traj_dir
-    ts2._drain_pending_eval()
+    _host(ts2).traj_dir = _host(ts).traj_dir
+    ts2.drain_pending_eval()
     assert calls == []
 
 
@@ -467,25 +481,25 @@ def test_drain_early_exits_are_logged(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr("trainer.loop_eval.log", logs.append)
 
     ts = _steps(tmp_path, _tag="mode", mode="intent")
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert any("非 per-tick" in s for s in logs), logs
 
     logs.clear()
     ts = _steps(tmp_path, _tag="smoke", smoke=True)
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert any("smoke" in s for s in logs), logs
 
     logs.clear()
     ts = _steps(tmp_path, _tag="noarch")
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert any("无归档权重" in s for s in logs), logs
 
     logs.clear()
     ts = _steps(tmp_path, _tag="cov")
     _archive(ts, 5, "{}")
-    elog = Path(str(ts._traj_dir).replace("it6", "")) / "eval_log.jsonl"
+    elog = Path(str(_host(ts).traj_dir).replace("it6", "")) / "eval_log.jsonl"
     _summary(elog, 5, 0)
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert any("均已完整 summary" in s for s in logs), logs
 
 
@@ -549,24 +563,24 @@ def test_dispatch_backfills_old_gaps_one_per_round(
     _archive(ts, 55, "{}")
     _archive(ts, 60, "{}")
     a90 = _archive(ts, 90, "{}")
-    elog = Path(str(ts._traj_dir).replace("it6", "")) / "eval_log.jsonl"
+    elog = Path(str(_host(ts).traj_dir).replace("it6", "")) / "eval_log.jsonl"
     _summary(elog, 60, 0)  # 60 已完整覆盖 ⇒ 不补
 
-    ts._dispatch_delayed_eval(91, {})  # 正常派发 90（it-1）；本轮不再塞补账
+    ts.dispatch_delayed_eval(91, {})  # 正常派发 90（it-1）；本轮不再塞补账
     assert calls == [(90, str(a90))], calls
-    assert ts.eval_timing().backfill is None, "当前轮在场时不扫描旧缺口"
+    assert ts.timing().backfill is None, "当前轮在场时不扫描旧缺口"
 
-    ts._dispatch_delayed_eval(92, {})  # 91 非评估轮、上一轮已不在跑 ⇒ 补 50
+    ts.dispatch_delayed_eval(92, {})  # 91 非评估轮、上一轮已不在跑 ⇒ 补 50
     assert calls[-1] == (50, str(a50)) and len(calls) == 2, calls
-    backfill = ts.eval_timing().backfill
+    backfill = ts.timing().backfill
     assert backfill is not None
     assert [mm for mm, _p in backfill] == [55], "每轮只放行一个缺口"
 
-    ts._dispatch_delayed_eval(93, {})  # 队列空：补 55
+    ts.dispatch_delayed_eval(93, {})  # 队列空：补 55
     assert [it for it, _ in calls][-1] == 55 and len(calls) == 3, calls
-    assert ts.eval_timing().backfill == (), "缺口补完即止"
+    assert ts.timing().backfill == (), "缺口补完即止"
 
-    ts._dispatch_delayed_eval(94, {})  # 队列空：不再派
+    ts.dispatch_delayed_eval(94, {})  # 队列空：不再派
     assert len(calls) == 3, calls
 
 
@@ -588,17 +602,17 @@ def test_backfill_skips_smoke_and_is_a_noop_without_gaps(
     ts = _steps(tmp_path, _tag="smoke", smoke=True)
     ts._eval_backfill = None
     _archive(ts, 50, "{}")
-    ts._dispatch_delayed_eval(91, {})
-    assert ts.eval_timing().backfill is None, "smoke 不做补账扫描"
+    ts.dispatch_delayed_eval(91, {})
+    assert ts.timing().backfill is None, "smoke 不做补账扫描"
     assert 50 not in calls, calls
 
     fresh = _steps(tmp_path, _tag="fresh")
     fresh._eval_backfill = None
     _archive(fresh, 5, "{}")
-    fresh._dispatch_delayed_eval(6, {})  # 唯一的归档轮就是 it-1（正常派发负责）
+    fresh.dispatch_delayed_eval(6, {})  # 唯一的归档轮就是 it-1（正常派发负责）
     assert calls.count(5) == 1, "5 只由正常派发一次"
-    fresh._dispatch_delayed_eval(7, {})  # 上一轮已不在跑 ⇒ 这一刻才扫补账
-    assert fresh.eval_timing().backfill == (), "扫过且无缺口 ⇒ 空表"
+    fresh.dispatch_delayed_eval(7, {})  # 上一轮已不在跑 ⇒ 这一刻才扫补账
+    assert fresh.timing().backfill == (), "扫过且无缺口 ⇒ 空表"
 
 
 def test_backfill_yields_when_arbiter_has_same_course_round(
@@ -629,9 +643,9 @@ def test_backfill_yields_when_arbiter_has_same_course_round(
         ts._eval_backfill = None
         _archive(ts, 50, "{}")
         _archive(ts, 90, "{}")
-        ts._dispatch_delayed_eval(91, {})
+        ts.dispatch_delayed_eval(91, {})
         assert calls == [], f"本课已有轮在跑，却又派了新轮: {calls}"
-        view = ts.eval_timing()
+        view = ts.timing()
         assert view.pending_m == 90, "最新权重轮没有顺延"
         assert view.backfill is None, "闸忙时连扫描都不做（下一轮再看）"
     finally:
@@ -668,26 +682,26 @@ def test_dispatch_caps_open_rounds_and_keeps_latest_pending(
 
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path, _tag="cap")
-    ts._eval_on_round = lambda m: True  # type: ignore[assignment]
+    _host(ts)._eval_on_round = lambda m: True
     for m in (5, 6, 7, 8):
         _archive(ts, m, "{}")
 
-    ts._dispatch_delayed_eval(6, {})  # m=5：开一轮
+    ts.dispatch_delayed_eval(6, {})  # m=5：开一轮
     assert calls == [5], calls
-    ts._dispatch_delayed_eval(7, {})  # m=6：顺延
-    ts._dispatch_delayed_eval(8, {})  # m=7：覆盖顺延位（6 被更新值顶掉）
+    ts.dispatch_delayed_eval(7, {})  # m=6：顺延
+    ts.dispatch_delayed_eval(8, {})  # m=7：覆盖顺延位（6 被更新值顶掉）
     assert calls == [5], f"单轮上限失效: {calls}"
-    assert ts.eval_timing().pending_m == 7, "顺延位不是最新的权重轮"
+    assert ts.timing().pending_m == 7, "顺延位不是最新的权重轮"
 
     hold.set()
-    for th in ts.eval_timing().open_threads:
+    for th in ts.timing().open_threads:
         th.join(5)
-    assert ts.eval_timing().open_threads == ()
+    assert ts.timing().open_threads == ()
 
-    ts._dispatch_delayed_eval(9, {})  # 轮已收工：顺延位(7) 与当前(8) 取最新 = 8
+    ts.dispatch_delayed_eval(9, {})  # 轮已收工：顺延位(7) 与当前(8) 取最新 = 8
     assert calls == [5, 8], f"收工后没有派最新的顺延轮: {calls}"
-    assert ts.eval_timing().pending_m is None
-    for th in ts.eval_timing().open_threads:
+    assert ts.timing().pending_m is None
+    for th in ts.timing().open_threads:
         th.join(5)
 
 
@@ -711,17 +725,17 @@ def test_dispatch_defers_when_same_course_round_is_registered(
     arb.register(busy)  # type: ignore[arg-type]
     try:
         ts = _steps(tmp_path, _tag="registered")
-        ts._eval_on_round = lambda m: True  # type: ignore[assignment]
+        _host(ts)._eval_on_round = lambda m: True
         _archive(ts, 5, "{}")
         _archive(ts, 6, "{}")
-        ts._dispatch_delayed_eval(6, {})
-        assert calls == [] and ts.eval_timing().pending_m == 5
+        ts.dispatch_delayed_eval(6, {})
+        assert calls == [] and ts.timing().pending_m == 5
     finally:
         arb.unregister(busy)  # type: ignore[arg-type]
 
-    ts._dispatch_delayed_eval(7, {})  # 当前(6) 比顺延位(5) 新 ⇒ 派 6
+    ts.dispatch_delayed_eval(7, {})  # 当前(6) 比顺延位(5) 新 ⇒ 派 6
     assert calls == [6], calls
-    assert ts.eval_timing().pending_m is None
+    assert ts.timing().pending_m is None
 
 
 # ── 停课闸（2026-11-04 用户指令）：控制台停课 ⇒ 该课不再补任何 eval 空缺 ──────────
@@ -743,14 +757,14 @@ def test_stopped_course_dispatches_no_eval(tmp_path: Path, monkeypatch: pytest.M
     marker = _course(ts, opened=False)
     _archive(ts, 5, "{}")
     ts._eval_backfill = None  # 打开补账：停课时连扫描都不该发生
-    ts._dispatch_delayed_eval(6, {})
+    ts.dispatch_delayed_eval(6, {})
     assert calls == [], "停课还在派 eval"
-    view = ts.eval_timing()
+    view = ts.timing()
     assert view.backfill is None, "停课还去扫旧缺口"
     assert view.round_thread is None and view.gate is None
 
     marker.write_text("", encoding="utf-8")  # 重新开课
-    ts._dispatch_delayed_eval(6, {})
+    ts.dispatch_delayed_eval(6, {})
     assert calls == [5], "重开课后没恢复派发"
 
 
@@ -770,11 +784,11 @@ def test_stopped_course_skips_drain(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     marker = _course(ts, opened=False)
     _archive(ts, 10, "{}")
     _archive(ts, 15, "{}")
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert calls == [], "停课后 drain 还在补空缺"
 
     marker.write_text("", encoding="utf-8")
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert calls == [10, 15], "重开课后 drain 没恢复"
 
 
@@ -795,9 +809,9 @@ def test_drain_stops_between_rounds(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     marker = _course(ts, opened=True)
     _archive(ts, 10, "{}")
     _archive(ts, 15, "{}")
-    ts._drain_pending_eval()
+    ts.drain_pending_eval()
     assert calls == [10], f"停课后仍派了后面的轮: {calls}"
-    assert ts.eval_timing().round_thread is not None, "已派的轮不得被收回（在飞局不动）"
+    assert ts.timing().round_thread is not None, "已派的轮不得被收回（在飞局不动）"
 
 
 def test_legacy_non_course_run_keeps_dispatching(
@@ -815,10 +829,10 @@ def test_legacy_non_course_run_keeps_dispatching(
 
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path, _tag="legacy")
-    assert getattr(ts.args, "course_obj", None) is None
+    assert getattr(_host(ts).args, "course_obj", None) is None
     from common.protocol import COURSE_ENABLE_MARKER
 
     assert not (tmp_path / "legacy" / "traj" / COURSE_ENABLE_MARKER).exists()
     _archive(ts, 5, "{}")
-    ts._dispatch_delayed_eval(6, {})
+    ts.dispatch_delayed_eval(6, {})
     assert calls == [5], "无课程路径被停课闸误伤"

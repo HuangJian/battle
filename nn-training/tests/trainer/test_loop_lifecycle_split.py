@@ -97,7 +97,7 @@ OUTBOUND_HANDS = {
 
 #: 出边手的**归属类**（★ 功能性断言用：必须解析到这些类，不是同名副本）。
 OUTBOUND_OWNERS = {
-    "_drain_pending_eval": "trainer.loop_eval",
+    "_drain_pending_eval": "trainer.loop_core",
     "round_steps": "trainer.loop_round_steps",
     "round_failure": "trainer.loop_round_steps",
     "_sync_cloud_halt": "trainer.loop_guards",
@@ -259,7 +259,7 @@ def test_composition_appends_the_new_mixin() -> None:
     from trainer.loop_lifecycle import TrainingLifecycle
     from trainer.loop_remote import TrainingRemote
     from trainer.loop_round_steps import RoundSteps
-    from trainer.loop_steps import TrainingEval, TrainingSteps
+    from trainer.loop_steps import TrainingSteps
 
     assert TrainingLoop.__bases__ == (
         RoundSteps,
@@ -270,7 +270,7 @@ def test_composition_appends_the_new_mixin() -> None:
     # 旧三刀钉的「追加不插队」纪律仍逐字成立（元组已随各刀末位追加演进：S17 追加 `TrainingEval`、
     # S21 追加的 `TrainingExport` 已改成协作对象（不再是基类）；前两项逐字不变。
 
-    assert TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
+    assert TrainingSteps.__bases__ == (TrainingRemote,)
     assert TrainingSteps.__mro__[1] is TrainingRemote
     # P0-1 第五刀：采集簇是协作对象 ⇒ `RoundSteps` 已无基类。
     assert RoundSteps.__bases__ == (object,)

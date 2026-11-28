@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from common.log import log
-from trainer.loop_eval import TrainingEval
 from trainer.loop_remote import TrainingRemote
 
 if TYPE_CHECKING:
@@ -86,8 +85,8 @@ __all__ = [
 ]
 
 
-class TrainingSteps(TrainingRemote, TrainingEval):
-    """远端腿与 in-loop 评估的既有组合点；课程/统计/取证已归 `IterSupport`。"""
+class TrainingSteps(TrainingRemote):
+    """远端腿的既有组合点；课程/统计/取证与 in-loop 评估已归各自协作对象。"""
 
 
 class IterSupportHost(Protocol):

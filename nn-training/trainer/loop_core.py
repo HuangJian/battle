@@ -7,15 +7,16 @@
 同住一个模块，而那个模块不能 import 本模块当基类 ⇒ 成环。
 
 
-MRO：RoundSteps（轮内 13 步）→ TrainingSteps（远端 PPO 腿 + in-loop 评估链的
-既有组合点；课程/统计/取证已归 IterSupport）→ TrainingGuards（熔断/止损/轮转）→
-TrainingLifecycle（主循环骨架）→ 本类（装配 + 宿主读面 / 命令 + 一行壳）。
-mixin 方法以 self.* 共享同一实例状态；协作对象的私有槽位不再住组合根。
+MRO：RoundSteps（轮内 13 步）→ TrainingSteps（远端 PPO 腿的既有组合点）→
+TrainingGuards（熔断/止损/轮转）→ TrainingLifecycle（主循环骨架）→ 本类（装配 +
+宿主读面 / 命令 + 一行壳）。mixin 方法以 self.* 共享同一实例状态；协作对象的私有槽位
+不再住组合根。
 
 
 P0-1（2026-11-28）：混入组合开始让位给**协作对象**。已迁出本轮目录（IterWorkspace）、
 it0 基线（BaselineEval）、出包（BundleExporter）、轮级派发（Dispatcher）、动态采集
-（VolumePlanner）与结算账本（IterLedger）；其余簇仍是混入，逐步迁移。
+（VolumePlanner）、结算账本（IterLedger）、课程/统计/取证（IterSupport）与 in-loop
+评估（EvalSupport）；其余簇仍是混入，逐步迁移。
 
 
 重构纪律：控制流与日志逐字节沿用旧 run_training 内联实现——每段提取为私有
@@ -37,6 +38,7 @@ from common.proc import run_capture
 from remote.payload_pack import ShardSegments
 from trainer.loop_baseline import BaselineEval, BaselineEvalView
 from trainer.loop_dispatch import Dispatcher, RolloutOutcome
+from trainer.loop_eval import EvalSupport, EvalTimingView
 from trainer.loop_export import BundleExporter, TsCodeView
 from trainer.loop_guards import TrainingGuards
 from trainer.loop_iter_dir import IterWorkspace
@@ -138,9 +140,9 @@ def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
 class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle):
     """RL 迭代主循环（run_training 的 OO 化；run() 为入口，失败重试内置）。
 
-    MRO：RoundSteps（轮内步骤）→ TrainingSteps（远端腿与 in-loop 评估链的既有组合点；
-    课程/统计/取证已归 IterSupport）→ TrainingGuards（熔断/止损/轮转）→
-    TrainingLifecycle（主循环骨架）。协作对象只经本类的公开读面与一行壳接入。
+    MRO：RoundSteps（轮内步骤）→ TrainingSteps（远端腿的既有组合点）→
+    TrainingGuards（熔断/止损/轮转）→ TrainingLifecycle（主循环骨架）。协作对象只经
+    本类的公开读面与一行壳接入。
     """
 
     #: 本轮目录协作对象。
@@ -157,6 +159,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     ledger: IterLedger
     #: 单轮课程、统计与取证协作对象。
     iter_support: IterSupport
+    #: in-loop 评估链协作对象（共享线程/闸门仍归宿主）。
+    eval_support: EvalSupport
     #: 远端失败策略协作对象（P0-1 第七刀；只拥有连续失败计数）。
     remote_fail: RemoteFailPolicy
     #: 远端 PPO job 生命周期协作对象（P0-1 第九刀；拥有发布快照与落位读数）。
@@ -178,6 +182,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.volume = VolumePlanner(self)
         self.ledger = IterLedger(self)
         self.iter_support = IterSupport(self)
+        self.eval_support = EvalSupport(self)
         self.remote_fail = RemoteFailPolicy(self)
         self.remote_job = RemoteJob(self)
         self.push = PushTransport(self)
@@ -288,10 +293,6 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self._collect_fallback: str = ""
         self._eval_thread: threading.Thread | None = None
         self._eval_gate: threading.Event | None = None
-        # 2026-09-17：未收官的 eval 尾巴 (thread, 派发时刻)——由下一轮 rollout 收官时
-        # 收拢（_sweep_eval_tail，不站等固定秒数）。
-        self._eval_tail: tuple[threading.Thread, float] | None = None
-        self._eval_tail_start: float | None = None
         # it0 基线评估（bc 权重）的在飞线程与已落账指纹已随 `BaselineEval` 搬走
         # （2026-11-28，P0-1 第二刀）：那只被 `BaselineEval.maybe_dispatch` 读写。
         # EvalBoard idle 窗（2026-09-11 用户）：置位 = 可派 B/C 批；清位 = yield 给 rollout。
@@ -302,7 +303,6 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self._train_sec_total = 0.0
         # min_train_samples 的分子：累计**样本通过量** Σ(samples × epochs)。
         self._train_samples_total = 0.0
-        self._eval_join_sec = 0.0
         # R9（2026-09-10 c6 it50 事故）：停腿标记由多个判据共享；失败计数已归
         # `RemoteFailPolicy`，成功落位与热引擎复活都经 `reset_remote_fail` 复位。
         self._leg_abort = False
@@ -438,8 +438,18 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         return self._payload_parts
 
     @property
-    def eval_thread(self) -> object | None:
+    def eval_thread(self) -> threading.Thread | None:
         return self._eval_thread
+
+    @property
+    def eval_gate(self) -> threading.Event | None:
+        return self._eval_gate
+
+    def land_eval_handles(
+        self, thread: threading.Thread | None, gate: threading.Event | None
+    ) -> None:
+        self._eval_thread = thread
+        self._eval_gate = gate
 
     def set_eval_thread(self, thread: object | None) -> None:
         self._eval_thread = cast("threading.Thread | None", thread)
@@ -450,7 +460,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     @property
     def eval_join_sec(self) -> float:
-        return float(self._eval_join_sec or 0.0)
+        return self.eval_support.join_sec
 
     @property
     def collect_fallback(self) -> str:
@@ -471,6 +481,10 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def report(self) -> dict:
         """本轮采集报告（`land_collect` 落位；`IterLedger.log_report` 会消费私有传输键）。"""
         return self._report
+
+    @property
+    def last_dist_cfg(self) -> dict | None:
+        return self._last_dist_cfg
 
     @property
     def stream_meta(self) -> dict | None:
@@ -657,13 +671,54 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def land_rollout(self, outcome: RolloutOutcome) -> None:
         """一轮采集派发的六个结果落位（`Dispatcher` 的唯一写面；槽位归组合根）。"""
         self.land_collect(outcome.report, outcome.stream_meta)
-        self._eval_thread = outcome.eval_thread
-        self._eval_gate = outcome.eval_gate
+        self.land_eval_handles(outcome.eval_thread, outcome.eval_gate)
         self._collect_child = outcome.collect_child
         self._spawned_early = outcome.spawned_early
 
     def _eval_on_round(self, it: int) -> bool:
         return self.dispatch.eval_on_round(it)
+
+    def _eval_policy_cfg(self) -> dict:
+        return self.eval_support.eval_policy_cfg()
+
+    def _course_stopped(self) -> bool:
+        return self.eval_support.course_stopped()
+
+    def _eval_open_threads(self) -> tuple[threading.Thread, ...]:
+        return self.eval_support.eval_open_threads()
+
+    def eval_timing(self) -> EvalTimingView:
+        return self.eval_support.timing()
+
+    def _eval_course_fp(self) -> str:
+        return self.eval_support.eval_course_fp()
+
+    def _eval_join_soft_sec(self) -> float:
+        return self.eval_support.eval_join_soft_sec()
+
+    def _sweep_eval_tail(self) -> None:
+        self.eval_support.sweep_eval_tail()
+
+    def _join_eval(self, it: int) -> dict | None:
+        return self.eval_support.join_eval(it)
+
+    def _dispatch_delayed_eval(self, it: int, dist_cfg: dict | None) -> None:
+        self.eval_support.dispatch_delayed_eval(it, dist_cfg)
+
+    def _dispatch_eval_round(self, m: int, it: int, dist_cfg: dict | None) -> None:
+        self.eval_support.dispatch_eval_round(m, it, dist_cfg)
+
+    def _eval_covered(self, m: int, summaries: dict[int, list[dict]]) -> bool:
+        return self.eval_support.eval_covered(m, summaries)
+
+    def _uncovered_eval_rounds(self) -> tuple[dict[int, str], list[int]]:
+        return self.eval_support.uncovered_eval_rounds()
+
+    def _backfill_eval_gaps(self, it: int, *, gate_idle: bool) -> None:
+        self.eval_support.backfill_eval_gaps(it, gate_idle=gate_idle)
+
+    def _drain_pending_eval(self, *, block: bool = True) -> None:
+        self.eval_support.drain_pending_eval(block=block)
 
     def _evalboard_yield(self) -> None:
         self.dispatch.evalboard_yield()

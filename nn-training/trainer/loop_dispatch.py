@@ -20,12 +20,11 @@
 
 ## `_eval_on_round` 的顺序契约（本刀的关键）
 
-`trainer/loop_eval.py` 的同名成员是**占位**（body 用 `raise`，MRO 被改坏就响亮失败）。原先靠
-「`TrainingDispatch` 的线性化位置早于 `TrainingEval`」保证真实现胜出；拆成协作对象后，真正的
-保证变成**组合根本体的转发壳**：`TrainingLoop._eval_on_round` 是类体里定义的方法，而
-`TrainingLoop` 是所有混入的**第一个**类 ⇒ 永远先于任何基类解析，占位不可能反过来胜出。
-守卫（`test_loop_core_tail_split.py::test_eval_on_round_position_contract`）从「比 MRO 下标」
-改成钉这两件事：壳住在 `TrainingLoop.__dict__`、且它**不是** `TrainingEval` 的那个对象。
+`trainer/loop_eval.py` 的同名成员原先是**占位**（body 用 `raise`，MRO 被改坏就响亮失败）。
+原先靠「`TrainingDispatch` 的线性化位置早于 `TrainingEval`」保证真实现胜出；评估链改成协作对象后，
+占位已删除，真正的保证是**组合根本体的转发壳**：`TrainingLoop._eval_on_round` 直接委派
+`self.dispatch.eval_on_round`。守卫（`test_loop_core_tail_split.py::test_eval_on_round_position_contract`）
+钉壳住在 `TrainingLoop.__dict__`、确实委派 Dispatcher，且评估对象不在 MRO。
 
 ## DI seam
 
