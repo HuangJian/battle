@@ -127,8 +127,8 @@ HELPER_HANDS: dict[str, str] = {
 #: 槽位写手闭集：槽位 → {写它的文件}（跨模块共享的只能是登记的那几处）。
 SLOT_WRITERS: dict[str, frozenset[str]] = {
     # 结算账本槽（`_agg` / `_chunks_n` / `_total_steps` / `_kl_cum` / `_ppo_sec` /
-    # `_ppo_cloud_sec`）自 P0-1 第六刀前置步起只经 `TrainingSteps.land_iter_ledger`
-    # 落位（`loop_steps.py`）；本族一个都不许直接写，所以登记为空集。
+    # `_ppo_cloud_sec`）自 P0-1 第六刀起只经 `trainer/loop_ledger.py::IterLedger`
+    # 落位；本族一个都不许直接写，所以登记为空集。
     "_agg": frozenset(),
     "_bundle_index": frozenset({"loop_remote_job.py"}),
     "_chunks_n": frozenset(),
@@ -148,7 +148,7 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_remote_fail": frozenset({"loop_remote_fail.py", "loop_remote_drive.py"}),
     "_node_rollout_sec": frozenset({"loop_remote_drive.py"}),
     "_report": frozenset({"loop_remote_drive.py"}),
-    "_rollout_sec": frozenset({"loop_remote_drive.py"}),
+    "_rollout_sec": frozenset(),
     # ★M3（2026-10-13，plan/ppo-job-lifecycle-ownership §4）：redo 意图的「坏文件只喊一次」
     # 去重（见 `_maybe_consume_redo`）——写手只有驱动这一处。
     "_redo_err_note": frozenset({"loop_remote_drive.py"}),
@@ -190,7 +190,9 @@ TOP_IMPORTS: dict[str, frozenset[str]] = {
         }
     ),
 }
-STDLIB_IMPORTS = frozenset({"__future__", "dataclasses", "hashlib", "pathlib", "time", "typing"})
+STDLIB_IMPORTS = frozenset(
+    {"__future__", "collections.abc", "dataclasses", "hashlib", "pathlib", "time", "typing"}
+)
 
 #: 延迟 import（方法体内）逐文件闭集——它们各自服务一段，不许在模块级长出。
 DELAYED_IMPORTS: dict[str, frozenset[str]] = {
@@ -524,7 +526,9 @@ def test_top_level_imports_closed() -> None:
     """顶层 import 面逐文件闭合（重依赖留在延迟 import 或调用方）。"""
     for fname in FAMILY:
         got = _top_imports(RL / fname)
-        real = {d for d in got if d.split(".")[0] not in STDLIB_IMPORTS}
+        real = {
+            d for d in got if d.split(".")[0] not in STDLIB_IMPORTS and d != "collections.abc"
+        }
         assert real == set(TOP_IMPORTS[fname]), f"{fname} 顶层 import 变了：{sorted(real)}"
 
 

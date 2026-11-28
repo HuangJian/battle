@@ -210,6 +210,9 @@ TRAINER_ORCHESTRATION = frozenset(
         #: 那条跨包边随之消失）。同前：先红、再登记。
         "loop_hold",
         "loop_iter_dir",
+        #: 2026-11-28：迭代结算账本协作对象；它写 worker 事件、读 worker 账本视图，
+        #: 按同一机械口径属于编排模块（P0-1 第六刀）。
+        "loop_ledger",
         "loop_lifecycle",
         "loop_plan",
         "loop_remote",

@@ -24,7 +24,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import common.distribution
 from common.log import log
@@ -62,6 +62,9 @@ from worker.loop_round import (
     resolve_collect,
 )
 from worker.loop_tasks import ROUND_TASKS
+
+if TYPE_CHECKING:
+    from trainer.loop_ledger import IterLedgerView
 
 #: 被接管课的**唯一**执行者指路（日志/报错共用一句，免得几处各写一份说法）。
 #: 背景：半离线整段腿（发一份 `kind=run` 队列项、本机等 8h）2026-09-25 退役；
@@ -130,6 +133,7 @@ class RoundSteps:
     #: `trainer/loop_eval.py::TrainingEval`（S4 第十七刀）。
     _dispatch_delayed_eval: Any
     _log_report: Any
+    iter_ledger: Callable[[], IterLedgerView]
     #: 远端 PPO 的三相驱动（实现在 `TrainingSteps`）：`None` = 已收口，否则 = 让位/停车。
     _remote_ppo_step: Callable[[RoundContext], StepResult | None]
     #: 接管等待的**去重文案**（★M2；声明在 `loop_core` 的构造器里）。
@@ -168,13 +172,9 @@ class RoundSteps:
     _node_rollout_sec: float | None
     _spawned_early: Any
     _stream_meta: Any
-    _agg: Any
     _report: dict
-    _total_steps: int
     _train_sec_total: float
     _train_samples_total: float
-    _ppo_sec: float
-    _ppo_cloud_sec: float
     #: R2a：写入账本后把事件并入 `LedgerView` 的钩子（实现在 TrainingGuards）。
     _ledger_apply: Any
 
@@ -643,11 +643,12 @@ class RoundSteps:
         """
         args = self.args
         it = ctx.it
+        ledger = self.iter_ledger()
         self._record_iteration(it)
         self._check_quota_incident(it)
-        self._train_sec_total += float(self._ppo_cloud_sec or self._ppo_sec or 0.0)
+        self._train_sec_total += float(ledger.ppo_cloud_sec or ledger.ppo_sec or 0.0)
         self._train_samples_total += float(
-            (self._report or {}).get("totalSamples") or self._total_steps or 0.0
+            (self._report or {}).get("totalSamples") or ledger.total_steps or 0.0
         ) * float(getattr(args, "epochs", 1) or 1)
         # M1c：每 iter 指标统计落盘（非致命）
         self._write_iter_stats(it)
@@ -677,7 +678,7 @@ class RoundSteps:
         ④ G5 每轮预算兜底（`max_hours` 只在评估轮经门被查，非评估轮会过冲——到顶立即停车）。
         """
         it = ctx.it
-        if self._agg is not None and self._breaker(it):
+        if self.iter_ledger().agg is not None and self._breaker(it):
             return finish(ROUND_STOP)
         if self._stop_loss(it, ctx.eval_rec):
             return finish(ROUND_STOP)

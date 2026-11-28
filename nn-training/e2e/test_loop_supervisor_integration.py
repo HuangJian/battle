@@ -174,11 +174,15 @@ def _make_loop(
         return {"agg": {"kl": 0.0, "entropy": 1.0, "chunks": 1, "steps": 10}}
 
     def fake_land(_sess: RemotePpoJob, result: dict) -> dict:
-        loop._ppo_sec = 1.0
-        loop._ppo_cloud_sec = 0.5
-        loop._total_steps = 10
-        loop._chunks_n = 1
-        loop._agg = None  # agg=None ⇒ 真 _breaker 短路（不进连击、不告警）
+        loop.land_iter_ledger(
+            {
+                "_ppo_sec": 1.0,
+                "_ppo_cloud_sec": 0.5,
+                "_total_steps": 10,
+                "_chunks_n": 1,
+                "_agg": None,  # agg=None ⇒ 真 _breaker 短路（不进连击、不告警）
+            }
+        )
         return result
 
     _stub(loop, "_rollout_phase", fake_rollout)
@@ -230,11 +234,15 @@ def _install_fake_remote(loop: TrainingLoop, course: str, ready: dict[str, bool]
 
     def land(_sess: RemotePpoJob, result: dict) -> dict:
         # 结算字段：与真 `_remote_ppo_land` 同样的那几项（下游 breaker/止损/账本要用）
-        loop._ppo_sec = 1.0
-        loop._ppo_cloud_sec = 0.5
-        loop._total_steps = 10
-        loop._chunks_n = 1
-        loop._agg = None  # agg=None ⇒ 真 _breaker 短路（不进连击）
+        loop.land_iter_ledger(
+            {
+                "_ppo_sec": 1.0,
+                "_ppo_cloud_sec": 0.5,
+                "_total_steps": 10,
+                "_chunks_n": 1,
+                "_agg": None,  # agg=None ⇒ 真 _breaker 短路（不进连击）
+            }
+        )
         return result
 
     _stub(loop, "_remote_ppo_publish", publish)

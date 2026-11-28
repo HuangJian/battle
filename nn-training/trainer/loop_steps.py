@@ -2,8 +2,8 @@
 
 run_training 迭代体的「采集之后」各阶段里，**留在本文件**的是两类：
 课程读盘与配额（`_hot_reload_course` / `_course_iter` / `_per_stage_quota`）与
-落账/取证（`_write_iter_stats` / `_log_report` / `_record_iteration` / `_forensics` /
-`_commit_journal`）。八个成员彼此**零互调**（全部是叶子，各自被轮内步骤调用）。
+统计/取证（`_write_iter_stats` / `_forensics` / `_commit_journal`）。六个成员彼此
+**零互调**（全部是叶子，各自被轮内步骤调用）；结算账本已搬进 `IterLedger`。
 
 三簇移居基类（方向都是「调用者依赖被调用者」，组合类仍是
 `TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards)`）：
@@ -17,9 +17,7 @@ run_training 迭代体的「采集之后」各阶段里，**留在本文件**的
 
 from __future__ import annotations
 
-import json
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,32 +30,6 @@ from common.log import log
 # 零重名、零互调、零 `super()` ⇒ 顺序在今天是惰性的，没有理由动已记录的 MRO。
 from trainer.loop_eval import TrainingEval
 from trainer.loop_remote import TrainingRemote
-from worker.events import write_iteration, write_rollout_end
-
-
-def _rotation_event(args: Any, it: int, rotate_seed: Any) -> dict | None:
-    """本轮采样子集的账本读数（plan/it-stage-ratation §9.1；`rotation_mode` 缺席 ⇒ None）。
-
-    模块级函数而不是方法：两个落账点（`_record_rollout` / `_record_iteration`）在测试里以
-    `TrainingSteps._record_iteration(SimpleNamespace(...), it)` 的 unbound 形式驱动
-    （`tests/worker/test_iteration_collect_fallback.py`），那种宿主上没有本方法。
-
-    `rotate_seed` 传**循环实例上解析后的**那把键（`self._rotate_seed`）——与种子流同源；
-    拿不到（旧宿主/旧测试）时退到 0，与 `window_from_args` 的缺省口径一致。
-
-    配置非法（未知 mode / pinned 不在 `--stages`）在采集侧 `_volume_stages` 已经**响亮
-    SystemExit** 过同一份配置；这里再炸一次只会把「账本写入」拖下水（本轮已经采完了）。
-    所以捕住并留一行日志——**绝不静默**：否则「账本里没有 `rotation` 键」会被读成
-    「这门课没配轮换」，那是两件完全不同的事。
-    """
-    from worker.stage_rotation import event_from_args
-
-    try:
-        return event_from_args(args, int(it), rotate_seed=int(rotate_seed or 0))
-    except ValueError as e:
-        log(f"[run_rl] it{it}: rotation 读数生成失败（{e}）——该轮账本缺 rotation 键")
-        return None
-
 
 if TYPE_CHECKING:
     from worker.commit_journal import CommitJournal
@@ -129,57 +101,13 @@ __all__ = [
 ]
 
 
-#: 结算账本（iteration 事件 / 下游 breaker / stop-loss 的读数面）的槽位 —— `_log_report`
-#: 与 `TrainingRemoteJob._land_settle_fields` 是仅有的两个写者，都只经宿主 `land_iter_ledger`。
-#: `_eval_thread` 不在表内：它归评估簇（`TrainingEval` 的派生 / 收拢 / drain 三处会写它）。
-LEDGER_WRITE_SLOTS = (
-    "_agg",
-    "_chunks_n",
-    "_total_steps",
-    "_kl_cum",
-    "_ppo_sec",
-    "_ppo_cloud_sec",
-    "_rollout_sec",
-    "_halted_flag",
-    "_dropped_games",
-    "_load_sec",
-    "_tail_drain_sec",
-    "_waves_n",
-)
-
-
-@dataclass(frozen=True, slots=True)
-class IterLedgerView:
-    """本轮结算账本的**只读观测面**（iteration 事件的读数契约，不是内部布局的镜像）。
-
-    `_agg` / `_kl_cum` / `_dropped_games` 等是活引用（dict 不复制）；`eval_thread` 是
-    评估簇的句柄（`None` = 本轮没有延迟评估），`node_rollout_sec` 是 M3 节点自报墙钟。
-    """
-
-    agg: object | None
-    chunks_n: int
-    total_steps: int
-    kl_cum: object | None
-    ppo_sec: float
-    ppo_cloud_sec: float
-    rollout_sec: float
-    halted: bool
-    dropped_games: object | None
-    load_sec: object | None
-    tail_drain_sec: object | None
-    waves_n: object | None
-    eval_thread: object | None
-    node_rollout_sec: float | None
-
-
 class TrainingSteps(TrainingRemote, TrainingEval):
-    """单轮结算与账 mixin。
+    """课程、统计与轮内取证 mixin；结算账本归 `IterLedger` 协作对象。
 
     三个基类按「调用者依赖被调用者」挂在本类**末位之后**（追加不插队，`__mro__[1]` 仍是
     `TrainingRemote`）：远端 PPO 腿（`TrainingRemote`，13 方法；S4 第二十二刀切成
     Push / Job / Fail / Drive 四个混入，组合根仍住 `trainer/loop_remote.py`）· in-loop 评估链
-    （`TrainingEval`，8 成员）· 产物出包（`TrainingExport`，4 方法）。本类只被它们驱动，
-    全体由 `TrainingLoop` 组合。
+    （`TrainingEval`，8 成员）。本类只被它们驱动，全体由 `TrainingLoop` 组合。
     """
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
@@ -202,36 +130,21 @@ class TrainingSteps(TrainingRemote, TrainingEval):
     _ledger_apply: Any
     _report: dict
     _stream_meta: dict | None
-    _rollout_sec: float
     #: M3：本轮节点侧采集墙钟；None = 本轮不在节点采集（本地轮）。必须在这里声明类型
     #: ——只在 _remote_iter 里赋值会被 mypy 推成 float，子类的 `float | None` 就冲突。
     _node_rollout_sec: float | None
     #: 本轮降级原因（`""` = 没降级；plan/offline-hold-stale-fallback §3-S1e）：
     #: `_record_iteration` 把它写进 `iteration.collect_fallback`（只在非空时写键）。
     _collect_fallback: str
-    _ppo_sec: float
-    #: 云端 worker **自报**的真训练秒（load+chunk+update，不含上传/排队/下载）。
-    #: 与 `_ppo_sec`（往返墙钟）分开记——后者打包传输与排队，用于诊断/配额，
-    #: 不应当作"训练量"（排队越久越"达标"是错的，且本地采样期间云端空转它看不到）。
-    _ppo_cloud_sec: float
-    _total_steps: int
-    _chunks_n: int
-    _agg: Any
-    _kl_cum: Any
     #: 零落盘（2026-10-28）：本轮回传 shard 的内存账（`ShardSegments`）——`metrics_stats`
     #: 从这里取 `metrics.npy` 字节（磁盘上没有这些 shard）。
     _payload_parts: Any
-    _halted_flag: bool
     #: 远端连续失败 → 写 ABORT 后停腿（loop 在 PPO 步后检查）。
     _leg_abort: bool
     #: 远端连续失败计数（成功即复位）。
     _remote_fail: int
 
     _rotate_seed: int
-    _dropped_games: Any
-    _load_sec: Any
-    _tail_drain_sec: Any
-    _waves_n: Any
     #: 动态采集（plan/dynamic-rollout-volume）：None = 本轮课程未开该模式。
     #: 分关账（plan/rollout-stage-balance §4.2）：规则版本 + 分关 collected/games/est_s/
     #: cap_games + 缺口。None = 本轮不在连续配额链（旧路径/未开该模式）⇒ 事件里那两键为 None。
@@ -446,94 +359,8 @@ class TrainingSteps(TrainingRemote, TrainingEval):
         except Exception as e:  # 统计失败不打断训练（warn-only，评审 P1-4）
             log(f"[run_rl] WARN metrics_stats failed (non-fatal): {e}")
 
-    def land_iter_ledger(self, fields: dict[str, object]) -> None:
-        """结算账本的**唯一写面**（`_log_report` 与 `TrainingRemoteJob._land_settle_fields`）。
 
-        只接受 `LEDGER_WRITE_SLOTS` 里的槽位：多写一个（或拼错名字）当场 TypeError，
-        而不是在实例上长出一个没人读的字段。值原样落位（`None` 也是合法值）。
-        """
-        unknown = sorted(set(fields) - set(LEDGER_WRITE_SLOTS))
-        if unknown:
-            raise TypeError(f"[ledger] 未知的结算账本槽位：{unknown}")
-        for name, value in fields.items():
-            setattr(self, name, value)
 
-    def iter_ledger(self) -> IterLedgerView:
-        """本轮结算账本的只读快照（字段语义见 `IterLedgerView`；不改变任何状态）。"""
-        return IterLedgerView(
-            agg=self._agg,
-            chunks_n=int(self._chunks_n),
-            total_steps=int(self._total_steps),
-            kl_cum=self._kl_cum,
-            ppo_sec=float(self._ppo_sec),
-            ppo_cloud_sec=float(self._ppo_cloud_sec),
-            rollout_sec=float(self._rollout_sec),
-            halted=bool(self._halted_flag),
-            dropped_games=self._dropped_games,
-            load_sec=self._load_sec,
-            tail_drain_sec=self._tail_drain_sec,
-            waves_n=self._waves_n,
-            eval_thread=self._eval_thread,
-            node_rollout_sec=(
-                None if self._node_rollout_sec is None else float(self._node_rollout_sec)
-            ),
-        )
-
-    def _log_report(self, it: int, t_rollout: float) -> None:
-        """报告结算：stream 报告拆解（eval 线程句柄 / 阶段耗时 / 遥测）与日志行。"""
-        report = self._report
-        stream_meta = self._stream_meta
-        ledger: dict[str, object] = {
-            "_kl_cum": None,
-            "_halted_flag": False,
-            "_dropped_games": None,
-            "_load_sec": None,
-            "_tail_drain_sec": None,
-            "_waves_n": None,
-        }
-        if stream_meta is not None:
-            # 流式评估线程句柄随报告回传（R4）：jsonl 写回前 join。
-            # `_eval_thread` 归评估簇（不在 `LEDGER_WRITE_SLOTS` 里），这里直写它的槽。
-            self._eval_thread = report.pop("_eval_thread", None)
-            _sm = report.pop("_stream")
-            ppo_sec = _sm["ppo_sec"]
-            ledger.update(
-                {
-                    "_rollout_sec": _sm["rollout_sec"],
-                    "_ppo_sec": ppo_sec,
-                    "_ppo_cloud_sec": float(_sm.get("ppo_sec") or 0.0) or ppo_sec,
-                    "_total_steps": _sm["steps"],
-                    "_chunks_n": _sm["chunks"],
-                    "_agg": _sm["agg"],
-                    "_tail_drain_sec": _sm.get("tail_drain_sec"),
-                    "_kl_cum": _sm.get("kl_cum"),
-                    "_halted_flag": bool(_sm.get("halted", False)),
-                    "_dropped_games": _sm.get("dropped_games"),
-                    "_load_sec": _sm.get("load_sec"),
-                    "_waves_n": _sm.get("waves"),
-                }
-            )
-        elif self._node_rollout_sec is not None:
-            # M3 上云轮：t_rollout 含「等待节点跑完 rollout + PPO」的整段墙钟，拿它当
-            # rollout_sec 会把 PPO/传输全算进采集（假指标）。用节点自报的采集墙钟。
-            ledger["_rollout_sec"] = float(self._node_rollout_sec)
-        else:
-            ledger["_rollout_sec"] = round(time.time() - t_rollout, 1)
-        self.land_iter_ledger(ledger)
-        log(
-            f"[run_rl] rollout it{it}: games={report.get('games', 0)} "
-            f"winRate={report.get('winRate', 0.0)} "
-            f"outcomes={json.dumps(report.get('outcomes') or {})} "
-            f"samples={report.get('totalSamples', 0)} ticks={report.get('totalTicks', 0)}"
-        )
-        if "scoreStats" in report:
-            ss = report["scoreStats"]
-            log(
-                f"[run_rl] score it{it}: mean={ss['mean']:.4f} std={ss['std']:.4f} "
-                f"min={ss['min']:.4f} max={ss['max']:.4f}"
-            )
-        if "dimMeans" in report:
-            log(f"[run_rl] dims it{it}: {json.dumps(report['dimMeans'])}")
 
     def _commit_journal(self) -> CommitJournal:
         """I1 WAL（hy E4/dsf）：PPO 提交序列的 started/done 台账（懒建）。
@@ -621,142 +448,3 @@ class TrainingSteps(TrainingRemote, TrainingEval):
         if not window:
             return 0
         return int(target_per_stage(target, len(window)))
-
-    # ---- 产物出包：已搬到 `trainer/loop_export.py::TrainingExport`（S4 第二十一刀）------
-    #
-    # 这一簇 4 个成员是「这一轮要给出去的东西」：TS 运行时 zip（`_ensure_ts_code`）· 离线计划里的
-    # 动态采集块（`_volume_plan_block`）· 全离线任务包（`_export_offline_bundle`）· 权重归档
-    # （`_export_weights`）。**本文件原来唯一一条方法间调用链**（`_export_offline_bundle` →
-    # `_volume_plan_block`）就在这一簇里——搬走后本类**零方法间调用**（8 个成员全是叶子）。
-    #
-    # 方向：调用者依赖被调用者。调用者是 `RoundSteps`（`step_export_offline_bundle` /
-    # `step_export_weights`）与远端腿（S4 第二十二刀后：`TrainingRemoteJob._remote_ppo_publish`
-    # → `_ensure_ts_code`、`TrainingRemoteDrive._remote_run_segment` → `_volume_plan_block`），
-    # 两者都在本类的基类之前 ⇒ 本簇挂
-    # `TrainingSteps` 的**末位**基类（`class TrainingSteps(TrainingRemote, TrainingEval,
-    # TrainingExport)`）。依据（实测）：4 个成员名在既有混入里零同名定义，末位追加不会被遮罩。
-
-    # ------------------------------------------------- in-loop eval 墙钟（2026-09-17）
-    # 整簇（`_eval_policy_cfg` / `_eval_join_soft_sec` / `_sweep_eval_tail` / `_join_eval` /
-    # `_dispatch_delayed_eval` / `_eval_covered` / `_drain_pending_eval`，连同
-    # `_eval_on_round` 的占位）已搬到 `TrainingEval`（`trainer/loop_eval.py`，S4 第十七刀）——
-    # 那是本类里第一条被搬走的方法间调用链；留下的成员全是叶子（产物出包那一簇里还有一条
-    # `_export_offline_bundle` → `_volume_plan_block`，S4 第二十一刀一并搬去 `loop_export`）。
-
-    def _record_rollout(self, it: int) -> None:
-        """`rollout_end` 事件：**采集收官即刻**落账（不等 PPO / 权重回传）。
-
-        为什么单独一行：一轮 13 步里 `record_iteration` 排第 ⑪，前面压着 `ppo`
-        （远端模式 = 等云机跑完 + 权重回传，几十分钟量级）。于是控制台的走势图 /
-        指标表要等 W(it+1) 回来才多一个点 —— 采集早就结束了，操作员看到的是
-        「卡住」。采集一结束就落这一行 ⇒ 走势图立刻多出 it 那一点的 rollout 读数
-        （胜率 / 击杀 / 承伤 / 残血 / 道具 / 耗时），PPO 那几列是空缺口。
-
-        只带**采集侧**事实（report + 采集墙钟 `self._rollout_sec`）；PPO 侧字段此刻
-        不存在 ⇒ 不写键（缺键 = 空，读面按 NaN 处理，**不冒充 0**）。本轮 `iteration`
-        行落账后它即被覆盖（同 iter 取文件里最后一条）。
-
-        幂等：账本里已有本 it 的 `rollout_end` 行 ⇒ 直接返回（让步后重入 / 重放不重复记账）。
-
-        ★ 2026-11-04（用户报障「rollout 结束等 PPO 时只有胜率，击杀/耗时空着」）：
-        **先写逐局画像、再落这一行**。控制台的耗时/击杀/残血/道具四列只读
-        `it<N>/per-game.json`（零落盘/云机腿的单局 manifest 只活在内存账里），而它原先只在
-        轮末（`step_record_iteration` 最后、PPO 之后）写 ⇒ 远端轮在等 PPO 的几十分钟里四列
-        恒空。画像不依赖梯度步 ⇒ 在这一行上屏前落盘，数据源与轮末那份逐字相同。
-        轮末的 `_finalize_returned_shards` 照旧写（同内容幂等覆盖；`stage_est.json` 的顺序契约
-        不变，那里才有分关账）。
-        """
-        view = getattr(self, "_ledger", None)
-        seen = getattr(view, "rollout_ends", None)
-        if seen is not None and it in seen:
-            return
-        # 本轮内存账（轮号对不上 = 上一轮的迟到段账，不能冒充本轮）；盘上 shard 由
-        # `write_iter_actuals` 自己扫，两路都空 ⇒ 它不写（绝不拿空数组覆盖回传腿的文件）。
-        # `_traj_dir` / `_payload_parts` 都走 `getattr` 兜底（与 `_ledger` 同一条）：单测脚手架是
-        # 最小宿主，生产实例两格都由 `_setup_common` 赋值。
-        parts = getattr(self, "_payload_parts", None)
-        mem = (
-            parts.manifests()
-            if parts is not None and int(getattr(parts, "it", -1)) == int(it)
-            else {}
-        )
-        traj_dir = getattr(self, "_traj_dir", None)
-        if traj_dir is not None:
-            from trainer.zero_disk import write_iter_actuals
-
-            write_iter_actuals(traj_dir, mem)
-        self._ledger_apply(
-            write_rollout_end(
-                self._jsonl_path,
-                self.args,
-                it,
-                self._report,
-                self._rollout_sec,
-                # 采集侧事实：收官那一刻窗口与分关账已成定局（不等 PPO）。关闭时两者都是 None
-                # ⇒ `write_rollout_end` 不写键（老账本行逐字节不变）。
-                rotation=_rotation_event(
-                    self.args, it, getattr(self, "_rotate_seed", 0)
-                ),
-                volume_stage_stats=self.volume.volume_view().stage_stats,
-                greedy_quota_stats=self.volume.greedy_view().stats,
-            )
-        )
-
-    def _record_iteration(self, it: int) -> None:
-        """iteration 事件落账（字段契约在 worker/events.py::write_iteration）。
-
-        R2a：写入后立刻并入 `LedgerView`（`_ledger_apply`）——视图因此始终 == 盘上
-        账本，且没有第二次全文件扫描（用户 2026-09-18 裁决：每课只读一遍）。
-        """
-        volume = self.volume.volume_view()
-        greedy = self.volume.greedy_view()
-        self._ledger_apply(
-            write_iteration(
-                self._jsonl_path,
-                self.args,
-                it,
-                self._report,
-                {
-                    "rollout_sec": self._rollout_sec,
-                    "ppo_sec": self._ppo_sec,
-                    "ppo_cloud_sec": self._ppo_cloud_sec,
-                    # M0 统一计量（additive；本地/旧路径无此键 → None）。
-                    "wire": getattr(self, "_wire", None),
-                    "total_steps": self._total_steps,
-                    "chunks_n": self._chunks_n,
-                    "agg": self._agg,
-                    "kl_cum": self._kl_cum,
-                    "halted": self._halted_flag,
-                    "dropped_games": self._dropped_games,
-                    "waves": self._waves_n,
-                    "load_sec": self._load_sec,
-                    "tail_drain_sec": self._tail_drain_sec,
-                    "eval_join_sec": self._eval_join_sec,
-                    # 动态采集（None = 未开该模式；additive 字段，旧行无此键）
-                    "transitions_target": volume.target,
-                    "transitions_collected": volume.collected,
-                    # 降级轮的可归因（plan/offline-hold-stale-fallback §3-S1e）：空串 = 不写键。
-                    "collect_fallback": self._collect_fallback,
-                    "transitions_capped": True if volume.capped else None,
-                    # 分关采样分配（2026-10-07，plan/rollout-stage-balance §4.2）：规则版本与
-                    # 分关账（additive，旧行无此键 → None）。分关分配**不进** `corpus_identity_fp`
-                    # （与 est 同类），所以「哪一轮起换了分配口径」只能在这里读。
-                    "volume_alloc_rule": (
-                        volume.stage_stats.get("rule") if volume.stage_stats else None
-                    ),
-                    "volume_stage_stats": volume.stage_stats,
-                    "greedy_quota_stats": greedy.stats,
-                    # est 隔离：主 report 是全量，这两个键只带采样口径（见 events.py）。
-                    "sampling_samples": (greedy.stats or {})
-                    .get("sampling_report", {})
-                    .get("samples"),
-                    "sampling_games": (greedy.stats or {})
-                    .get("sampling_report", {})
-                    .get("games"),
-                    # 采样子集读数（plan §9.1；`rotation_mode` 缺席 ⇒ None ⇒ 不写键）。
-                    "rotation": _rotation_event(
-                        self.args, it, getattr(self, "_rotate_seed", 0)
-                    ),
-                },
-            )
-        )

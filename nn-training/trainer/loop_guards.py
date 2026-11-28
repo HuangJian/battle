@@ -9,9 +9,9 @@
 判据本体全在纯函数模块（`biz/breaker.py` / `biz/stop_loss.py` / `biz/kickstart_burn.py` /
 `biz/paired_kill.py` / `biz/gate_check.py`）；四簇只做「读训练状态 → 判 → 落日志/事件」。
 
-由 TrainingLoop(TrainingSteps, TrainingGuards) 混入；依赖的实例属性（_agg、
-_report、_kl_streak、_tripped 等）在 TrainingLoop.__init__/迭代方法中赋值，
-此处仅声明类型。
+由 TrainingLoop(TrainingSteps, TrainingGuards) 混入；依赖的实例属性（`_report`、
+`_kl_streak`、`_tripped` 等）在 TrainingLoop.__init__/迭代方法中赋值，结算账本读数
+统一经 `iter_ledger()`，此处仅声明其余类型。
 
 S4 第二十三刀把 13 个成员按**判据同源**切成四簇（trip / leg / gate / sweep），本文件
 **留作组合根**，余下四人恰好是 DAG 上的**共享 sink**（提供者留根、调用者出包）：
@@ -59,7 +59,6 @@ class TrainingGuards(
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
     args: Any
-    _agg: Any
     _report: dict
     _jsonl_path: Any
     _kl_streak: int

@@ -16,7 +16,8 @@ sink `self._ledger_apply` 留在组合根。依赖的实例属性此处仅声明
 from __future__ import annotations
 
 import math
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol, cast
 
 from common.log import log
 from common.stats import num_or_none as _num_or_none
@@ -41,12 +42,16 @@ def _is_nonfinite(v: Any) -> bool:
     return isinstance(v, float) and (math.isnan(v) or math.isinf(v))
 
 
+class _LedgerRead(Protocol):
+    @property
+    def agg(self) -> object | None: ...
+
+
 class TrainingGuardsTrip:
     """过程面硬边界 mixin（F4 熔断 / 止损）：连击式，看更新过程健不健康。"""
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
     args: Any
-    _agg: Any
     _report: dict
     _jsonl_path: Any
     _kl_streak: int
@@ -61,11 +66,12 @@ class TrainingGuardsTrip:
     _stop_detail: str
     #: 共享 sink：写入账本后并入 `LedgerView`（真实现住组合根 `trainer/loop_guards.py`）。
     _ledger_apply: Any
+    iter_ledger: Callable[[], _LedgerRead]
 
     def _breaker(self, it: int) -> bool:
         """F4 熔断 + KL/熵漂移告警（纯逻辑在 biz/breaker.py）。返回 True = 熔断停车。"""
         args = self.args
-        agg = self._agg
+        agg = cast("dict", self.iter_ledger().agg)
         assert agg is not None  # 调用方已门控（agg None 的轮不进此方法）
         # 课程键 `breakers_off: true` ⇒ 关闭全部**过程**熔断（KL / 熵 / NaN）。
         # 只给「换环境迁移」这类首轮 KL 天然爆表的场景用；默认 False。

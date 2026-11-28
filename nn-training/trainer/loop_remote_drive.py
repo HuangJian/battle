@@ -68,7 +68,6 @@ class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
     # 「有意并存」的理由同 `trainer/loop_remote_push.py`；`args` / `_jsonl_path` /
     # `_leg_abort` / `_remote_fail` 由基类声明（同一个对象的契约分片）。
     _report: dict
-    _rollout_sec: float
     #: M3（plan/ppo-job-lifecycle-ownership §4）：重发意图的「坏文件只喊一次」去重（空 = 无错）。
     _redo_err_note: str
     #: M3：本轮节点侧采集墙钟；None = 本轮不在节点采集（本地轮）。必须在这里声明类型
@@ -377,9 +376,9 @@ class TrainingRemoteDrive(TrainingRemoteFail, TrainingRemoteJob):
         rep = dict(result.get("report") or {})
         rep.pop("perGameSecs", None)  # 逐局秒数只用于诊断，不进 iteration 账本
         self._report = rep
-        # 节点侧采集墙钟（本机口径的 self._rollout_sec 在这里无意义——整轮都在云上）。
+        # 节点侧采集墙钟（本机口径的账本 rollout_sec 在这里无意义——整轮都在云上）。
         self._node_rollout_sec = float(rep.get("elapsedSec") or 0.0)
-        self._rollout_sec = self._node_rollout_sec
+        self.land_iter_ledger({"_rollout_sec": self._node_rollout_sec})
         log(
             f"[run_rl] remote iter it{it}: 节点采集 {rep.get('games')} 局 "
             f"（{self._node_rollout_sec}s），往返 {round(time.time() - t_roll, 1)}s"

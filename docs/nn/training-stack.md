@@ -1579,7 +1579,7 @@ probe 的设备字符串与 `paddle.set_device` 解析）。`battle.offline.ipyn
 - `worker/events.write_iteration`：`m["rotation"]` 非空才写键（缺席 ⇒ 老账本行逐字节不变）。
 - `worker/events.write_rollout_end(..., rotation=, volume_stage_stats=)`：**采集收官行也带**窗口与
   分关账 —— 两者都是采集侧事实，采集一收官就该上屏（等 PPO 回传 = 又回到「看起来卡住」）。
-- `trainer/loop_steps._rotation_event`（模块级函数，不是方法：两个落账点在测试里以 unbound 形式
+- `trainer/loop_ledger._rotation_event`（模块级函数，不是方法：两个落账点在测试里以 unbound 形式
   驱动）捕 `ValueError` 后**留一行日志**再返 None —— 采集侧 `_volume_stages` 已经 SystemExit 过同一份
   配置，这里再炸只会把账本写入拖下水；但绝不静默（否则「账本缺 `rotation` 键」会被读成「没配轮换」）。
 - 分关进度**不加新字段**：连续配额链收官写的 `volume_stage_stats` 本来就是按窗口关集算的

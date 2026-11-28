@@ -71,23 +71,14 @@ MEMBERS = (
     "ts_code_view",
 )
 
-#: 留在 `loop_steps` 的 9 个成员（本刀一个不动）。
-#: ★ 2026-10-19 追加一格 `_record_rollout`：采集收官即刻落账（控制台走势图不等 PPO 回传）。
-#:   它必须与 `_record_iteration` 同住 `loop_steps`（判据同源 = 写 `training_log.jsonl` 的结算簇），
-#:   理由同 `_write_iter_stats`——两处各写一遍落账口径必然漂。
+#: 留在 `loop_steps` 的 6 个成员（第六刀把结算账本迁出，本刀集合未再缩小）。
 STAYS = (
     "_commit_journal",
     "_course_iter",
     "_forensics",
     "_hot_reload_course",
-    "_log_report",
     "_per_stage_quota",
-    "_record_iteration",
-    "_record_rollout",
     "_write_iter_stats",
-    # P0-1 第六刀前置步：结算账本的只读读数面与唯一写面（两者同住本文件）。
-    "iter_ledger",
-    "land_iter_ledger",
 )
 
 #: 组装：`TrainingSteps` 的基类元组（本刀末位追加第三项）。
@@ -462,14 +453,10 @@ def test_top_level_imports_closed_no_reverse_edges() -> None:
 
 
 def test_loop_steps_left_has_zero_intra_calls() -> None:
-    """★ `loop_steps` 的方法间调用只剩**结算账本的唯一写面**（P0-1 第六刀前置步）。
-
-    本刀切掉的是导出那条链；`_log_report` → `land_iter_ledger(fields)` 是新增的唯一
-    具名落位入口（写面收口），除此之外仍然零互调。
-    """
+    """★ `loop_steps` 余下成员全是叶子；结算账本已整体搬进 `IterLedger`。"""
     per_method = _self_attrs(STEPS_PY, "TrainingSteps")
     own = set(per_method)
-    landing = {"land_iter_ledger"}
+    landing: set[str] = set()
     for name, names in per_method.items():
         intra = {n for n in names & own if n != name} - landing
         assert intra == set(), f"{name} 与 {sorted(intra)} 又连上了"

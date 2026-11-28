@@ -109,6 +109,33 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "ts_code_view": "ts_code_view",
         },
     ),
+    "trainer/loop_ledger.py": (
+        "IterLedger",
+        "ledger",
+        "IterLedgerHost",
+        ("land", "view", "log_report", "record_rollout", "record_iteration"),
+        {
+            "_agg",
+            "_chunks_n",
+            "_total_steps",
+            "_kl_cum",
+            "_ppo_sec",
+            "_ppo_cloud_sec",
+            "_rollout_sec",
+            "_halted_flag",
+            "_dropped_games",
+            "_load_sec",
+            "_tail_drain_sec",
+            "_waves_n",
+        },
+        {
+            "land_iter_ledger": "land",
+            "iter_ledger": "view",
+            "_log_report": "log_report",
+            "_record_rollout": "record_rollout",
+            "_record_iteration": "record_iteration",
+        },
+    ),
     # P0-1 第四刀：派发与让位（无自有状态 —— 轮级槽位归组合根，结果经 `land_rollout` 落位）。
     "trainer/loop_dispatch.py": (
         "Dispatcher",
@@ -196,7 +223,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
 #: 组合根的转发壳：壳名 → 协作对象的方法名（壳体必须**恰好**一行委派）。
 SHELLS = {shell: target for spec in COLLABORATORS.values() for shell, target in spec[5].items()}
 
-#: 组合根**只许**留这些成员：`__init__` 与五个**纯声明段**（`_init_*` 只做 `self.*` 赋值，
+#: 组合根**只许**留这些成员：`__init__` 与三个**纯声明段**（`_init_*` 只做 `self.*` 赋值，
 #: 2026-11-27 §385 按声明族切开）；`_run_inspect` 是结构性例外。
 STAYS = (
     "__init__",
@@ -204,7 +231,6 @@ STAYS = (
     "_init_core_state",
     "_init_remote_state",
     "_init_eval_state",
-    "_init_ledger_state",
     # P0-1（2026-11-28）：协作对象（`IterWorkspace` / `BaselineEval`）的宿主读面
     # （property，全部是**活**读数）与一字委派壳（形状由 `test_shells_delegate_to_the_collaborator` 钉住）。
     "traj_dir",
@@ -268,6 +294,20 @@ STAYS = (
     "volume_view",
     "greedy_view",
     "_finalize_returned_shards",
+    # P0-1 第六刀：迭代账本协作对象的活读面、写面与事件落盘壳。
+    "eval_thread",
+    "set_eval_thread",
+    "node_rollout_sec",
+    "eval_join_sec",
+    "collect_fallback",
+    "wire",
+    "ledger_view",
+    "ledger_apply",
+    "land_iter_ledger",
+    "iter_ledger",
+    "_log_report",
+    "_record_rollout",
+    "_record_iteration",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -624,13 +664,15 @@ def test_composition_is_exact() -> None:
     assert tuple(c.__name__ for c in RoundSteps.__bases__) == ROUND_STEPS_BASES
     assert tuple(c.__name__ for c in TrainingLoop.__bases__) == TRAINING_LOOP_BASES
     assert [c.__name__ for c in TrainingLoop.__mro__] == MRO_NAMES
-    # P0-1：四个协作对象都**不在** MRO / 直接基类里（它们归组合根持有，不是基类）。
+    # P0-1：协作对象都**不在** MRO / 直接基类里（它们归组合根持有，不是基类）。
     from trainer.loop_baseline import BaselineEval
     from trainer.loop_dispatch import Dispatcher
     from trainer.loop_export import BundleExporter
     from trainer.loop_iter_dir import IterWorkspace
+    from trainer.loop_ledger import IterLedger
+    from trainer.loop_volume import VolumePlanner
 
-    for cls in (IterWorkspace, BaselineEval, BundleExporter, Dispatcher):
+    for cls in (IterWorkspace, BaselineEval, BundleExporter, Dispatcher, VolumePlanner, IterLedger):
         assert cls not in TrainingLoop.__bases__
         assert cls not in TrainingLoop.__mro__
 

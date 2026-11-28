@@ -17,8 +17,9 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from common.log import log
 from common.protocol import coef_active
@@ -44,6 +45,7 @@ from worker.loop_round import RemotePpoJob
 if TYPE_CHECKING:
     from biz.course_spec import CourseConfig
     from trainer.loop_export import BundleExporter
+    from trainer.loop_ledger import IterLedgerView
 
 
 def _trim_shards_to_quota(
@@ -169,10 +171,6 @@ class TrainingRemoteJob(TrainingRemotePush):
     _traj_dir: Any
     _jsonl_path: Any
     #: greedy 结果配额（plan/greedy-outcome-quota rev4）：预筛阶段写；plan 只经 getattr 读。
-    _ppo_sec: float
-    _total_steps: int
-    _chunks_n: int
-    _agg: Any
     #: 零落盘（plan/payload-zero-disk §3.2）：本轮 dispatch 腿已打好的 shard 段账
     #: （`remote.payload_pack.ShardSegments`，组合根建、派发注入点填）。本模块只读：
     #: `_remote_ppo_publish` 用 `take(it, wire_diet=…)` 取本轮那份，交给 `publish_job`。
@@ -191,8 +189,9 @@ class TrainingRemoteJob(TrainingRemotePush):
     #: 在每个文件里类型可见，否则 mypy 报 attr-defined。
     _commit_journal: Any
     _ensure_ts_code: Any
-    #: 结算账本唯一写面（P0-1 第六刀前置步；实现在 `TrainingSteps`，组合实例上解析）。
+    #: 结算账本唯一写面（P0-1 第六刀；实现在 `IterLedger`，组合根留转发壳）。
     land_iter_ledger: Any
+    iter_ledger: Callable[[], IterLedgerView]
     #: 产物出包协作对象（P0-1 第三刀）：TS 运行时缓存的读者改问它的公开读数。
     exporter: BundleExporter
     #: 采集协作对象（P0-1 第五刀）：greedy 槽位只经只读视图读、经 `merge_greedy` 写。
@@ -961,7 +960,7 @@ class TrainingRemoteJob(TrainingRemotePush):
         agg = _remote_forward_agg(result.get("agg", {}))
         # 往返墙钟（含打包/上传/排队/下载）：分母是**发布时刻**，跨步也认同一份
         ppo_sec = round(time.time() - sess.t_ppo, 1)
-        # 结算账本只经宿主唯一写面落位（P0-1 第六刀前置步：`_log_report` 同一条入口）。
+        # 结算账本只经宿主唯一写面落位（P0-1 第六刀：与 `IterLedger.log_report` 同一条入口）。
         self.land_iter_ledger(
             {
                 "_agg": agg,
@@ -1002,6 +1001,8 @@ class TrainingRemoteJob(TrainingRemotePush):
     def _land_accept_log(self, sess: RemotePpoJob, result: dict) -> None:
         """启动协议的警示 + 本轮验收行（`accepted` 是运维读的那一行）。"""
         args = self.args
+        ledger = self.iter_ledger()
+        agg = cast("dict", ledger.agg)
         # 启动协议补丁（2026-09-08 vk1 事故）：kickstart_ref 已要求时，it1 校准把
         # 「缰绳真实落地」做进循环——云端 agg 无 kickstart 键或值恒 0 = worker 没跑
         # 缰绳（旧代码/模块钉住），响亮警示而非静默裸奔；正常值应为 0.1~0.6 量级。
@@ -1010,7 +1011,7 @@ class TrainingRemoteJob(TrainingRemotePush):
         _kick_kind = kickstart_warn_kind(
             kick_on=sess.kick_on,
             smoke=bool(result.get("smoke")),
-            agg_kickstart=float(self._agg.get("kickstart", 0.0)),
+            agg_kickstart=float(agg.get("kickstart", 0.0)),
             kick_coef=sess.kick_kl,
         )
         if _kick_kind == "warn":
@@ -1025,9 +1026,9 @@ class TrainingRemoteJob(TrainingRemotePush):
             )
         log(
             f"[run_rl] remote ppo it{sess.it}: job {sess.jid} accepted — "
-            f"steps={self._total_steps} chunks={self._chunks_n} "
-            f"kl={self._agg['kl']:.5f} entropy={self._agg['entropy']:.4f} "
-            + (f"kickstart={self._agg['kickstart']:.4f} " if sess.kick_on else "")
-            + (f"demo_bc={self._agg.get('demo_bc', 0.0):.4f} " if self._agg.get("demo_bc") else "")
-            + f"({self._ppo_sec}s round-trip) -> {args.out}"
+            f"steps={ledger.total_steps} chunks={ledger.chunks_n} "
+            f"kl={agg['kl']:.5f} entropy={agg['entropy']:.4f} "
+            + (f"kickstart={agg['kickstart']:.4f} " if sess.kick_on else "")
+            + (f"demo_bc={agg.get('demo_bc', 0.0):.4f} " if agg.get("demo_bc") else "")
+            + f"({ledger.ppo_sec}s round-trip) -> {args.out}"
         )

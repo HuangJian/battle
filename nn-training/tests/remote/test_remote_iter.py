@@ -2108,9 +2108,20 @@ class _IterStub(TrainingSteps):
         self._node_rollout = True
         self._report: dict = {}
         self._node_rollout_sec: float | None = None
-        self._rollout_sec = 0.0
+        self.ledger_fields: dict[str, object] = {}
         self.calls = 0
         self.exc = exc
+
+    @property
+    def node_rollout_sec(self) -> float | None:
+        return self._node_rollout_sec
+
+    @property
+    def report(self) -> dict:
+        return self._report
+
+    def land_iter_ledger(self, fields: dict[str, object]) -> None:
+        self.ledger_fields.update(fields)
 
     def _remote_ppo(
         self,
@@ -2135,6 +2146,32 @@ class _IterStub(TrainingSteps):
 def _stub_iter_spec(monkeypatch) -> None:
     """`build_iter_spec` 需要真课程对象——本用例只验失败分类，规格换桩。"""
     monkeypatch.setattr("worker.iter_job.build_iter_spec", lambda *a, **k: {"argv": [], "wver": "w"})
+
+
+class _SuccessfulIterStub(_IterStub):
+    def _remote_ppo(self, *args: object, **kwargs: object) -> dict:
+        self.calls += 1
+        return {
+            "report": {
+                "elapsedSec": 12.5,
+                "games": 3,
+                "totalSamples": 9,
+                "perGameSecs": [1.0, 2.0, 3.0],
+            }
+        }
+
+
+def test_remote_iter_success_lands_node_clock_through_shared_entry(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _stub_iter_spec(monkeypatch)
+    st = _SuccessfulIterStub(tmp_path, RuntimeError("unused"))
+    rc = st._remote_iter(4, [(0, 0)])
+    assert rc is None
+    assert st.node_rollout_sec == 12.5
+    assert st.ledger_fields == {"_rollout_sec": 12.5}
+    assert st.report["games"] == 3
+    assert set(st.report).isdisjoint({"perGameSecs"})
 
 
 def test_remote_iter_fatal_http_aborts_without_retry(tmp_path: Path, monkeypatch) -> None:

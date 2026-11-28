@@ -1,23 +1,4 @@
-"""P0-1 第六刀前置步的契约守卫：结算账本（iteration 事件读数）的**一个读面 + 一个写面**。
-
-## 这一刀切了什么
-
-`_log_report` 原先直接给 13 个槽位赋值，`TrainingRemoteJob._land_settle_fields` 又直接写其中 6 个
-（`_agg` / `_chunks_n` / `_total_steps` / `_kl_cum` / `_ppo_sec` / `_ppo_cloud_sec`）——
-同一份账本有两个写面、两个文件各写一遍。现在：
-
-* `TrainingSteps.land_iter_ledger(fields)` 是**唯一**写入口（只接受 `LEDGER_WRITE_SLOTS`，
-  拼错名字当场 `TypeError`），`_log_report` 与 `_land_settle_fields` 都经它；
-* `TrainingSteps.iter_ledger()` + `IterLedgerView` 是**唯一**读入口（活引用，不拷副本），
-  给测试与后续的协作对象一个具名读数；
-* `_eval_thread` **不在**写面里：它是评估簇的句柄（`TrainingEval` 三处会写它），只在读面出现。
-
-## 本文件钉住什么
-
-1. 两个写者文件里对账本槽位的 `self._x = …` **零**直接赋值（写面收口是结构事实，不是注释）；
-2. `land_iter_ledger` 的槽位表 == `LEDGER_WRITE_SLOTS`，未知槽位响亮 `TypeError`；
-3. `iter_ledger()` 覆盖全表 + `eval_thread` / `node_rollout_sec`，且读的是**活**槽位。
-"""
+"""P0-1 第六刀：迭代账本是协作对象，唯一写面与唯一读面都归它。"""
 
 from __future__ import annotations
 
@@ -25,20 +6,43 @@ import ast
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
+    from tests.trainer.test_loop_eval_split import CLUSTER_SLOTS as CLUSTER_EVAL_SLOTS
+    from trainer.loop_ledger import IterLedgerView
     from worker.loop_round import RemotePpoJob
 
 NN_ROOT = Path(__file__).resolve().parents[2]
+LEDGER_PY = NN_ROOT / "trainer" / "loop_ledger.py"
+CORE_PY = NN_ROOT / "trainer" / "loop_core.py"
 STEPS_PY = NN_ROOT / "trainer" / "loop_steps.py"
 JOB_PY = NN_ROOT / "trainer" / "loop_remote_job.py"
+DRIVE_PY = NN_ROOT / "trainer" / "loop_remote_drive.py"
+ROUND_PY = NN_ROOT / "trainer" / "loop_round_steps.py"
+TRIP_PY = NN_ROOT / "worker" / "loop_guards_trip.py"
 
 
 def _methods(path: Path, cls: str) -> dict[str, ast.FunctionDef]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls)
     return {m.name: m for m in node.body if isinstance(m, ast.FunctionDef)}
+
+
+def _self_attr_roles(fn: ast.FunctionDef) -> dict[str, set[ast.expr_context]]:
+    roles: dict[str, set[ast.expr_context]] = {}
+    for node in ast.walk(fn):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+        ):
+            roles.setdefault(node.attr, set()).add(node.ctx)
+    return roles
+
+
+def _direct_ledger_accesses(fn: ast.FunctionDef, slots: set[str]) -> set[str]:
+    return {attr for attr in _self_attr_roles(fn) if attr in slots}
 
 
 def _self_stores(fn: ast.FunctionDef) -> set[str]:
@@ -52,146 +56,212 @@ def _self_stores(fn: ast.FunctionDef) -> set[str]:
     }
 
 
+def _host(**over: Any) -> Any:
+    base: dict[str, Any] = dict(
+        args=SimpleNamespace(mode="per-tick", eval_window_sec=60),
+        report={},
+        stream_meta=None,
+        traj_dir=None,
+        jsonl_path=Path("unused.jsonl"),
+        payload_parts=None,
+        rotate_seed=0,
+        eval_thread=None,
+        node_rollout_sec=None,
+        eval_join_sec=0.0,
+        collect_fallback="",
+        wire=None,
+        ledger_view=None,
+    )
+    base.update(over)
+    host = SimpleNamespace(**base)
+    host.set_eval_thread = lambda thread: setattr(host, "eval_thread", thread)
+    host.ledger_apply = lambda event: None
+    host.volume = SimpleNamespace(
+        volume_view=lambda: SimpleNamespace(
+            target=None, collected=None, capped=False, stage_stats=None
+        ),
+        greedy_view=lambda: SimpleNamespace(stats=None, plan=None),
+    )
+    return host
+
+
 def test_ledger_slots_are_written_only_through_the_entry() -> None:
-    """两个写者零直接赋值：写面收口是结构事实（拼错的名字也长不出来）。"""
-    from trainer.loop_steps import LEDGER_WRITE_SLOTS
+    from tests.trainer.test_loop_eval_split import CLUSTER_SLOTS as CLUSTER_EVAL_SLOTS
+    from trainer.loop_ledger import LEDGER_WRITE_SLOTS
 
     slots = set(LEDGER_WRITE_SLOTS)
-    assert not any(slot == "_eval_thread" for slot in slots), "评估句柄归 TrainingEval，不属于账本写面"
-    for path, cls in ((STEPS_PY, "TrainingSteps"), (JOB_PY, "TrainingRemoteJob")):
+    assert slots.isdisjoint(CLUSTER_EVAL_SLOTS)
+    for path, cls in (
+        (CORE_PY, "TrainingLoop"),
+        (STEPS_PY, "TrainingSteps"),
+        (JOB_PY, "TrainingRemoteJob"),
+        (DRIVE_PY, "TrainingRemoteDrive"),
+        (ROUND_PY, "RoundSteps"),
+        (TRIP_PY, "TrainingGuardsTrip"),
+    ):
         offenders = {
             f"{name}:{attr}"
             for name, fn in _methods(path, cls).items()
-            for attr in _self_stores(fn) & slots
+            for attr in _direct_ledger_accesses(fn, slots)
         }
-        assert offenders == set(), f"{path.name} 还有直接写账本的路径：{sorted(offenders)}"
+        assert offenders == set(), f"{path.name} 还有直接读/写账本的路径：{sorted(offenders)}"
+
+
+def test_direct_ledger_guard_includes_write_only_access() -> None:
+    from trainer.loop_ledger import LEDGER_WRITE_SLOTS
+
+    fn = ast.parse("def probe(self):\n    self._agg = {}\n").body[0]
+    assert isinstance(fn, ast.FunctionDef)
+    assert _direct_ledger_accesses(fn, set(LEDGER_WRITE_SLOTS)) == {"_agg"}
 
 
 def test_entry_rejects_unknown_slots_loudly() -> None:
-    """拼错槽位 → TypeError（不是静默在实例上长一个没人读的字段）。"""
     import pytest
 
-    from trainer.loop_steps import TrainingSteps
+    from trainer.loop_ledger import IterLedger
 
-    ts = TrainingSteps()
+    ledger = IterLedger(_host())
     with pytest.raises(TypeError, match="未知的结算账本槽位"):
-        ts.land_iter_ledger({"agg": {}})
+        ledger.land({"agg": {}})
 
 
 def test_log_report_lands_through_the_entry() -> None:
-    """★ `_log_report` 的 12 个账本槽只经写面落位，值逐字相同（stream 与本地两条分支）。"""
-    from trainer.loop_steps import TrainingSteps
+    from trainer.loop_ledger import IterLedger
 
-    class _Recorder(TrainingSteps):
-        def __init__(self) -> None:
+    class _Recorder(IterLedger):
+        def __init__(self, host: Any) -> None:
+            super().__init__(host)
             self.landed: dict[str, object] = {}
 
-        def land_iter_ledger(self, fields: dict[str, object]) -> None:
+        def land(self, fields: dict[str, object]) -> None:
             self.landed.update(fields)
-            super().land_iter_ledger(fields)
+            super().land(fields)
 
-    ts = _Recorder()
-    ts._report = {
-        "_eval_thread": "thread-handle",
-        "_stream": {
-            "rollout_sec": 1.5,
-            "ppo_sec": 2.5,
-            "steps": 10,
-            "chunks": 2,
-            "agg": {"kl": 0.25},
-            "tail_drain_sec": 0.5,
-            "kl_cum": 0.25,
-            "halted": True,
-            "dropped_games": 3,
-            "load_sec": 0.7,
-            "waves": 4,
+    host = _host(
+        report={
+            "_eval_thread": "thread-handle",
+            "_stream": {
+                "rollout_sec": 1.5,
+                "ppo_sec": 2.5,
+                "steps": 10,
+                "chunks": 2,
+                "agg": {"kl": 0.25},
+                "tail_drain_sec": 0.5,
+                "kl_cum": 0.25,
+                "halted": True,
+                "dropped_games": 3,
+                "load_sec": 0.7,
+                "waves": 4,
+            },
+            "games": 4,
         },
-        "games": 4,
+        stream_meta={"stream": True},
+    )
+    ledger = _Recorder(host)
+    ledger.log_report(1, time.time())
+    assert ledger.landed == {
+        "_rollout_sec": 1.5,
+        "_ppo_sec": 2.5,
+        "_ppo_cloud_sec": 2.5,
+        "_total_steps": 10,
+        "_chunks_n": 2,
+        "_agg": {"kl": 0.25},
+        "_kl_cum": 0.25,
+        "_halted_flag": True,
+        "_dropped_games": 3,
+        "_load_sec": 0.7,
+        "_tail_drain_sec": 0.5,
+        "_waves_n": 4,
     }
-    ts._stream_meta = {"stream": True}
-    ts._node_rollout_sec = None
-    ts._log_report(1, time.time())
-    assert ts.landed.get("_rollout_sec") == 1.5
-    assert ts.landed.get("_ppo_sec") == 2.5
-    assert ts.landed.get("_ppo_cloud_sec") == 2.5
-    assert ts.landed.get("_total_steps") == 10
-    assert ts.landed.get("_chunks_n") == 2
-    assert ts.landed.get("_agg") == {"kl": 0.25}
-    assert ts.landed.get("_kl_cum") == 0.25
-    assert ts.landed.get("_halted_flag") is True
-    assert ts.landed.get("_dropped_games") == 3
-    assert ts.landed.get("_load_sec") == 0.7
-    assert ts.landed.get("_tail_drain_sec") == 0.5
-    assert ts.landed.get("_waves_n") == 4
-    assert not any(key == "_eval_thread" for key in ts.landed), "评估句柄不走账本写面"
-    assert ts.iter_ledger().eval_thread == "thread-handle"
+    assert ledger.view().eval_thread == "thread-handle"
+
+
+def test_log_report_uses_the_node_rollout_clock(monkeypatch) -> None:
+    from trainer.loop_ledger import IterLedger
+
+    monkeypatch.setattr("trainer.loop_ledger.time.time", lambda: 999.0)
+    ledger = IterLedger(_host(node_rollout_sec=12.5))
+    ledger.log_report(2, 1.0)
+    assert ledger.view().rollout_sec == 12.5
+
+
+def test_log_report_uses_the_local_wall_clock(monkeypatch) -> None:
+    from trainer.loop_ledger import IterLedger
+
+    monkeypatch.setattr("trainer.loop_ledger.time.time", lambda: 10.0)
+    ledger = IterLedger(_host())
+    ledger.log_report(3, 6.0)
+    assert ledger.view().rollout_sec == 4.0
 
 
 def test_iter_ledger_reads_the_live_slots() -> None:
-    """读面是活读数：槽位改了，下一次 `iter_ledger()` 立刻反映（不拷副本）。"""
-    from trainer.loop_steps import TrainingSteps
+    from trainer.loop_ledger import IterLedger
 
-    ts = TrainingSteps()
-    ts._agg = {"kl": 0.1}
-    ts._chunks_n = 2
-    ts._total_steps = 100
-    ts._kl_cum = 0.1
-    ts._ppo_sec = 3.0
-    ts._ppo_cloud_sec = 2.5
-    ts._rollout_sec = 4.0
-    ts._halted_flag = False
-    ts._dropped_games = None
-    ts._load_sec = None
-    ts._tail_drain_sec = None
-    ts._waves_n = None
-    ts._eval_thread = None
-    ts._node_rollout_sec = None
-
-    view = ts.iter_ledger()
-    assert view.chunks_n == 2
-    assert view.total_steps == 100
-    assert view.agg is ts.iter_ledger().agg, "agg 是活引用（事件侧读的就是同一份）"
-    assert view.agg == {"kl": 0.1}
-    ts.land_iter_ledger({"_chunks_n": 5})
-    assert ts.iter_ledger().chunks_n == 5
+    host = _host()
+    ledger = IterLedger(host)
+    agg = {"kl": 0.1}
+    ledger.land(
+        {
+            "_agg": agg,
+            "_chunks_n": 2,
+            "_total_steps": 100,
+            "_kl_cum": 0.1,
+            "_ppo_sec": 3.0,
+            "_ppo_cloud_sec": 2.5,
+            "_rollout_sec": 4.0,
+            "_halted_flag": False,
+        }
+    )
+    view = ledger.view()
+    assert view.chunks_n == 2 and view.total_steps == 100
+    assert view.agg is agg
+    host.eval_thread = "live-handle"
+    assert ledger.view().eval_thread == "live-handle"
+    ledger.land({"_chunks_n": 5})
+    assert ledger.view().chunks_n == 5
 
 
-def test_settle_fields_go_through_the_same_entry() -> None:
-    """`TrainingRemoteJob._land_settle_fields` 的 6 个字段也进同一个写面（同一份账本）。"""
+def test_remote_settle_populates_the_shared_ledger_for_accept_log(monkeypatch) -> None:
+    from trainer.loop_ledger import IterLedger
     from trainer.loop_remote_job import TrainingRemoteJob
 
-    class _Recorder(TrainingRemoteJob):
+    class _Job(TrainingRemoteJob):
         def __init__(self) -> None:
-            self.landed: dict[str, object] = {}
+            self.args = SimpleNamespace(traj="traj", out="out", hub_push=None)
+            self.ledger = IterLedger(_host())
 
         def land_iter_ledger(self, fields: dict[str, object]) -> None:
-            self.landed.update(fields)
+            self.ledger.land(fields)
 
-    job = _Recorder()
-    job.args = SimpleNamespace(traj="traj", out="out", hub_push=None)
-    TrainingRemoteJob._land_settle_fields(
-        job,
-        cast("RemotePpoJob", _Sess()),
-        {"agg": {"chunks": 3, "steps": 9, "kl": 0.5}},
+        def iter_ledger(self) -> IterLedgerView:
+            return self.ledger.view()
+
+    job = _Job()
+    sess = cast("RemotePpoJob", _Sess())
+    result = {"agg": {"chunks": 3, "steps": 9, "kl": 0.5, "entropy": 1.25}}
+    TrainingRemoteJob._land_settle_fields(job, sess, result)
+    view = job.iter_ledger()
+    assert view.chunks_n == 3
+    assert view.total_steps == 9
+    assert view.kl_cum == 0.5
+    assert view.ppo_cloud_sec == view.ppo_sec
+
+    logs: list[str] = []
+    monkeypatch.setattr("trainer.loop_remote_job.log", logs.append)
+    TrainingRemoteJob._land_accept_log(job, sess, result)
+    assert logs[-1].endswith(
+        f"steps=9 chunks=3 kl=0.50000 entropy=1.2500 "
+        f"({view.ppo_sec}s round-trip) -> out"
     )
-    agg = job.landed.get("_agg")
-    assert isinstance(agg, dict)
-    assert agg.get("kl") == 0.5
-    assert job.landed.get("_chunks_n") == 3
-    assert job.landed.get("_total_steps") == 9
-    assert job.landed.get("_kl_cum") == 0.5
-    ppo_sec = job.landed.get("_ppo_sec")
-    ppo_cloud_sec = job.landed.get("_ppo_cloud_sec")
-    assert isinstance(ppo_sec, float) and ppo_sec >= 0.0
-    # result 没有 worker 自报的 `ppo_sec` ⇒ 云端训练秒回落往返墙钟，值逐字相同。
-    assert ppo_cloud_sec == ppo_sec
 
 
 class _Sess:
-    """最小 `RemotePpoJob` 替身：`_land_settle_fields` 在账本之外只读这几格。"""
-
     t_ppo = time.time() - 2.0
     nodes = None
     hub_push = False
     pack_sec = 0.0
     rollout_spec = None
+    it = 2
+    jid = "job-2"
+    kick_on = False
+    kick_kl = 0.0

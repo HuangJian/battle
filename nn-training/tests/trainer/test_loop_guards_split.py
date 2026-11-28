@@ -158,10 +158,8 @@ INBOUND_CALLS: dict[str, dict[str, int]] = {
         "loop_guards_leg.py": 5,
         "loop_guards_trip.py": 3,
         "loop_round_steps.py": 1,
-        # ★ 2026-10-19：`loop_steps` 多了一处写侧（`_record_rollout` 落 `rollout_end`）。
-        #   `rollout_end` 对续跑/门禁**无语义**（它不推进 `next_it`），但既然落进账本，
-        #   就必须喂给增量视图 —— 否则「视图 == 盘上账本」这条就破了。
-        "loop_steps.py": 2,
+        # ★ 2026-11-28：两个落账方法搬进 `IterLedger`，经组合根的 `ledger_apply` 接缝转调。
+        "loop_core.py": 1,
     },
     "_is_soft_verdict": {"loop_guards.py": 1, "loop_guards_gate.py": 1},
     # ★ 2026-10-23：腿簇也要问停机模式（notify ⇒ 判据只提示、不停腿）。
@@ -187,7 +185,10 @@ OUTBOUND_HANDS: dict[str, frozenset[str]] = {
 #: 借用的**方法**（不在本簇里、以 `self.` 调）：文件 → {方法: 真实现住哪}。
 #: 它们必须在类体里声明 `Any`，否则 mypy 报 `attr-defined`（同 S22 的 HELPER_HANDS 口径）。
 BORROWED_METHODS: dict[str, dict[str, str]] = {
-    "loop_guards_trip.py": {"_ledger_apply": "trainer.loop_guards"},
+    "loop_guards_trip.py": {
+        "_ledger_apply": "trainer.loop_guards",
+        "iter_ledger": "trainer.loop_core",
+    },
     "loop_guards_leg.py": {
         "_ledger_apply": "trainer.loop_guards",
         "_sync_cloud_halt": "trainer.loop_guards",
@@ -263,7 +264,7 @@ TOP_IMPORTS: dict[str, frozenset[str]] = {
 
 #: 允许的 stdlib 顶层 import（闭集的一部分）。
 STDLIB_IMPORTS = frozenset(
-    {"__future__", "dataclasses", "json", "math", "time", "pathlib", "typing", "datetime"}
+    {"__future__", "collections.abc", "dataclasses", "json", "math", "time", "pathlib", "typing", "datetime"}
 )
 
 #: 反向边（禁）：成环或把叶子拉回编排上游。
@@ -697,7 +698,9 @@ def test_trip_breaker_really_trips_on_nonfinite(tmp_path: Path) -> None:
     jsonl = tmp_path / "training_log.jsonl"
     obj = _obj(
         args=_base_args(),
-        _agg={"kl": float("nan"), "entropy": 1.0, "policy": 0.0, "value": 0.0},
+        iter_ledger=lambda: SimpleNamespace(
+            agg={"kl": float("nan"), "entropy": 1.0, "policy": 0.0, "value": 0.0}
+        ),
         _report={"winRate": 0.5},
         _jsonl_path=jsonl,
         _kl_streak=0,

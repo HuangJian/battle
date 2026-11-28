@@ -48,6 +48,7 @@ from types import SimpleNamespace
 NN_ROOT = Path(__file__).resolve().parents[2]
 EVAL_PY = NN_ROOT / "trainer" / "loop_eval.py"
 STEPS_PY = NN_ROOT / "trainer" / "loop_steps.py"
+LEDGER_PY = NN_ROOT / "trainer" / "loop_ledger.py"
 CORE_PY = NN_ROOT / "trainer" / "loop_core.py"
 
 #: 这一簇的成员（闭集）：15 个方法 —— 新方法要么住在 `TrainingSteps`，要么改这张表。
@@ -84,12 +85,11 @@ CLUSTER_SLOTS = (
     "_eval_join_sec",
 )
 
-#: 旧类里对这几个槽位的**跨模块使用**（写者/读者留在 `trainer/loop_steps.py`，经继承解析）。
+#: 结算协作对象对评估簇的跨模块交棒（P0-1 第六刀）：不再直写评估私有槽。
 CROSS_MODULE_HANDS = (
-    ("_log_report", "_eval_thread", "Store"),
-    ("_record_iteration", "_eval_join_sec", "Load"),
-    # P0-1 第六刀前置步：迭代账本的只读观测面也把 eval 句柄读进去（`IterLedgerView.eval_thread`）。
-    ("iter_ledger", "_eval_thread", "Load"),
+    ("log_report", "set_eval_thread", "Call"),
+    ("record_iteration", "eval_join_sec", "Load"),
+    ("view", "eval_thread", "Load"),
 )
 
 #: 顶层 import 面的闭集（模块名）。
@@ -109,7 +109,12 @@ TOP_LEVEL_ALLOWED = {
 }
 
 #: DI 目标：只许**方法体内**延迟 import（测试 patch 的是这些实现模块）。
-DI_MODULES = ("trainer.eval_dispatch", "worker.eval_yield", "trainer.dispatch_queue", "worker.archive")
+DI_MODULES = (
+    "trainer.eval_dispatch",
+    "worker.eval_yield",
+    "trainer.dispatch_queue",
+    "worker.archive",
+)
 
 
 def _tree(path: Path) -> ast.Module:
@@ -117,9 +122,7 @@ def _tree(path: Path) -> ast.Module:
 
 
 def _class_node(path: Path, cls: str) -> ast.ClassDef:
-    return next(
-        n for n in ast.walk(_tree(path)) if isinstance(n, ast.ClassDef) and n.name == cls
-    )
+    return next(n for n in ast.walk(_tree(path)) if isinstance(n, ast.ClassDef) and n.name == cls)
 
 
 def _methods(path: Path, cls: str) -> dict[str, ast.FunctionDef]:
@@ -146,7 +149,9 @@ def _self_attr_roles(fn: ast.FunctionDef) -> dict[str, set[str]]:
             and isinstance(sub.value, ast.Name)
             and sub.value.id == "self"
         ):
-            roles.setdefault(sub.attr, set()).add("Store" if isinstance(sub.ctx, ast.Store) else "Load")
+            roles.setdefault(sub.attr, set()).add(
+                "Store" if isinstance(sub.ctx, ast.Store) else "Load"
+            )
     return roles
 
 
@@ -276,19 +281,40 @@ def test_slots_resolve_through_inheritance_on_a_bare_instance() -> None:
     assert bare.tail is None
 
 
-def test_cross_module_hands_are_the_two_declared_ones() -> None:
-    """旧类里对 eval 槽位的**跨模块使用**恰是申报的两处，且方向对得上。
-
-    「申报」不是形式：这两处替换成 `getattr` 或搬到新家都得显式改这张表——否则状态归属
-    会悄悄裂成「谁都能写」，而 `_eval_thread` 被覆盖正是 R4（jsonl 写回前 join）失效的样子。
-    """
+def test_cross_module_hands_are_the_declared_ones() -> None:
+    """账本协作对象只经具名宿主面交棒，不直接碰评估簇的五个私有槽。"""
+    methods = _methods(LEDGER_PY, "IterLedger")
     found: set[tuple[str, str, str]] = set()
-    for fn in _methods(STEPS_PY, "TrainingSteps").values():
+    for name, fn in methods.items():
         for attr, roles in _self_attr_roles(fn).items():
-            if attr in CLUSTER_SLOTS:
-                for role in roles:
-                    found.add((fn.name, attr, role))
-    assert found == set(CROSS_MODULE_HANDS), sorted(found ^ set(CROSS_MODULE_HANDS))
+            assert not (roles & set(CLUSTER_SLOTS) & {ast.Store}), (name, attr)
+            if "Load" in roles:
+                found.add((name, attr, "Load"))
+        for node in ast.walk(fn):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.ctx, ast.Load)
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "_host"
+                and isinstance(node.value.value, ast.Name)
+                and node.value.value.id == "self"
+            ):
+                found.add((name, node.attr, "Load"))
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "_host"
+            ):
+                found.add((name, node.func.attr, "Call"))
+    called = {(name, attr) for name, attr, role in found if role == "Call"}
+    hands = {
+        row
+        for row in found
+        if row[1] in {"set_eval_thread", "eval_join_sec", "eval_thread"}
+        and not (row[2] == "Load" and (row[0], row[1]) in called)
+    }
+    assert hands == set(CROSS_MODULE_HANDS), sorted(hands ^ set(CROSS_MODULE_HANDS))
 
 
 # ─────────────────────────────── 依赖面 ───────────────────────────────
@@ -336,18 +362,19 @@ class _AliveThread:
 
 
 def test_stream_report_thread_hands_off_across_the_module_boundary() -> None:
-    """★ 跨模块接线：写者住 `trainer/loop_steps.py`，读者住 `trainer/loop_eval.py`，落在同一个实例上。
+    """★ 跨模块接线：写者住 `trainer/loop_ledger.py`，读者住 `trainer/loop_eval.py`，落在同一个实例上。
 
-    `_log_report`（旧类）把 stream 报告里的 eval 线程句柄 pop 进 `_eval_thread`；
+    `IterLedger.log_report` 把 stream 报告里的 eval 线程句柄经宿主 `set_eval_thread` 交出；
     `_join_eval`（新家）读到它、放行本机份额并把没跑完的尾巴交棒给下一轮 rollout 边界。
     这一步走了「继承 + 混入组装」，是本刀最需要被钉住的一条真实链路。
     """
+    from trainer.loop_ledger import IterLedger
     from trainer.loop_steps import TrainingSteps
 
     ts = TrainingSteps()
     thread = _AliveThread()
     ts._stream_meta = {"stream": True}
-    ts._report = {
+    report = {
         "_eval_thread": thread,
         "_stream": {
             "rollout_sec": 1.0,
@@ -359,14 +386,24 @@ def test_stream_report_thread_hands_off_across_the_module_boundary() -> None:
         "games": 4,
         "winRate": 0.5,
     }
-    ts.args = SimpleNamespace(mode="per-tick", eval_window_sec=60)
+    ts._report = report
+    host = SimpleNamespace(
+        args=SimpleNamespace(mode="per-tick", eval_window_sec=60),
+        report=report,
+        stream_meta=ts._stream_meta,
+        eval_thread=None,
+        node_rollout_sec=None,
+    )
+    host.set_eval_thread = lambda value: setattr(host, "eval_thread", value)
+    ts.args = host.args
     # 软等关掉（policy.evalJoinSoftSec=0）：交棒路径上不该站着等任何固定秒数。
     ts._last_dist_cfg = {"policy": {"evalJoinSoftSec": 0}}
     # `_eval_gate` 是**纯注解**（无类级默认，随簇搬来时逐字保留原样）：真实组合实例上由
     # `TrainingLoop.__init__` 赋值，裸 mixin 脚手架要自己给——与 tests/worker/test_eval_timing.py 同款。
     ts._eval_gate = None
 
-    ts._log_report(5, time.time())  # 写：trainer/loop_steps.py::_log_report
+    IterLedger(host).log_report(5, time.time())
+    ts._eval_thread = host.eval_thread
     assert ts.eval_timing().round_thread is thread, "stream 报告的线程句柄没进在飞轮"
     ts._join_eval(5)  # 读：trainer/loop_eval.py::_join_eval
 

@@ -29,6 +29,40 @@
 
 ---
 
+## §396 P0-1 第六刀：结算账本独立成 `IterLedger`（2026-11-28）
+
+`TrainingSteps` 的账本职责移到 `trainer/loop_ledger.py::IterLedger`：12 个槽位
+（`_agg` / `_chunks_n` / `_total_steps` / `_kl_cum` / `_ppo_sec` / `_ppo_cloud_sec` /
+`_rollout_sec` / `_halted_flag` / `_dropped_games` / `_load_sec` / `_tail_drain_sec` /
+`_waves_n`）只在对象 `__init__` 初始化，外部写入只经 `land(fields)`，未知槽位当场
+`TypeError`；`view()` 返回 frozen `IterLedgerView`，`agg` / `kl_cum` 等保持活引用。
+`log_report` / `record_rollout` / `record_iteration` 三个方法也整体迁入对象。
+
+边界不变：`_eval_thread` 仍归 `TrainingEval`，账本只经宿主 `set_eval_thread` 交接；
+`_node_rollout_sec` 仍由远端腿持有；`_ledger` / `_ledger_apply` 是 resume 视角的事件增量，
+不是本轮结算账本，继续经 `ledger_view` / `ledger_apply` 两个宿主接缝使用。
+`loop_remote_drive` 原先额外直写 `_rollout_sec` 的那条路径也改走 `land_iter_ledger`，
+从此本机 stream、本地墙钟、远端 settle 三条写入路径共用同一个入口。
+
+组合根只新增五个一行壳（`land_iter_ledger` / `iter_ledger` / `_log_report` /
+`_record_rollout` / `_record_iteration`）与八个活宿主读面/命令；`TrainingSteps` 保留六个
+课程、统计与取证叶子方法，MRO **16 不变**。本轮不混入剩余混入的对象化，避免把账本迁移
+扩大成整张 MRO 与测试宿主的连锁改造。
+
+门禁：新模块显式 `Any` **0**；G14 五份基线分别降至 Job 17 / Steps 17 / Trip 6 /
+Guards 11 / RoundSteps 42；`time.time` 只是从 Steps 转记到 Ledger，墙钟基线不增；
+结构克隆、函数形态与私有键断言均保持基线，同名散落仅 `stream_meta` 的 Protocol 镜像
++1（163 → 164）。全量 pytest **7115 passed / 4 skipped**，ruff / mypy / 根
+`bun run check` 绿。
+
+守卫从“私有槽不得直读”升级为完整结构约束：组合根与 Job/Drive/RoundSteps/Trip 对 12 槽的
+AST 直读直写清零；`COLLABORATORS` 钉住对象成员、状态集、宿主 Protocol、单次装配与一行壳；
+`test_loop_steps_split.py` 实测未知槽拒绝、stream 的 12 值落位、活引用/活评估句柄与远端
+settle 同入口；eval 跨簇手与 rotation/iteration/rollout 事件用例改走新协议。
+`worker.stage_rotation` 与 `remote.artifacts` 的旧家指针同步改为 `loop_ledger`。
+
+---
+
 ## §395 P0-1 第一刀：混入组合开始让位给协作对象（`IterWorkspace`，2026-11-28）
 
 `python.refactor.md` §P0-1 的病灶是「12 个混入 + 全靠 `__init__` 里那几十行赋值」：改 `_prepare_iter_dir`
@@ -225,12 +259,11 @@ nn python 门禁 **7106 passed / 4 skipped**，ruff / mypy 绿。
 
 门禁 **7111 passed / 4 skipped**，ruff / mypy 绿。
 
-### 下一刀的口径（照同一形状）
+### 后续各刀的口径（照同一形状）
 
-P0-1 的剩余簇见 `python.refactor.md` 的处理状态表：下一个候选是 `TrainingSteps`（9 方法 / 15 处
-入边），它的前置步（`IterLedgerView` + 唯一写面）已落，接下来把账本槽搬进协作对象、宿主读面走
-Protocol、组合根只留一行壳。`TrainingRemote*` 四簇与 `TrainingEval` 的入边最多，应放在最后。
-每刀都要：对象拥有自己的状态、宿主读面走 Protocol、组合根只留一行壳、
+P0-1 的剩余簇见 `python.refactor.md` 的处理状态表：第六刀已把结算账本搬进 `IterLedger`，
+下一个候选是叶子簇 `TrainingRemoteFail`。`TrainingRemote*` 其余簇与 `TrainingEval` 的入边
+较多，应放在后面。每刀都要：对象拥有自己的状态、宿主读面走 Protocol、组合根只留一行壳、
 守卫从 `is` 同一性改成 AST 形状 —— **不要**把 `self.host._private` 当捷径（那就只是多绕一层）。
 
 ---

@@ -70,10 +70,10 @@ def _volume_view_for(ns: Any) -> Any:
     """最小采集读面（P0-1 第五刀）：`_record_iteration` 只经视图读这四个读数。"""
     return types.SimpleNamespace(
         volume_view=lambda: types.SimpleNamespace(
-            target=ns._volume_target,
-            collected=ns._volume_collected,
-            capped=ns._volume_capped,
-            stage_stats=ns._volume_stage_stats,
+            target=getattr(ns, "_volume_target", None),
+            collected=getattr(ns, "_volume_collected", None),
+            capped=getattr(ns, "_volume_capped", False),
+            stage_stats=getattr(ns, "_volume_stage_stats", None),
         ),
         greedy_view=lambda: types.SimpleNamespace(stats=None, plan=None),
     )
@@ -81,7 +81,8 @@ def _volume_view_for(ns: Any) -> Any:
 
 def test_record_iteration_forwards_the_engine_fact(monkeypatch) -> None:
     """`_record_iteration` 从引擎属性取值（不是第二轮计算）——与 `step_course_iter` 同源。"""
-    import trainer.loop_steps as ls
+    import trainer.loop_ledger as ledger_mod
+    from trainer.loop_ledger import IterLedger
 
     seen: dict[str, object] = {}
 
@@ -89,31 +90,33 @@ def test_record_iteration_forwards_the_engine_fact(monkeypatch) -> None:
         seen.update(m)
         return {"event": "iteration"}
 
-    monkeypatch.setattr(ls, "write_iteration", _write)
+    monkeypatch.setattr(ledger_mod, "write_iteration", _write)
     host: Any = types.SimpleNamespace(
-        _jsonl_path="unused.jsonl",
+        jsonl_path="unused.jsonl",
         args=_args(),
-        _report={},
-        _rollout_sec=1.0,
-        _ppo_sec=2.0,
-        _ppo_cloud_sec=2.0,
-        _total_steps=3,
-        _chunks_n=1,
-        _agg=None,
-        _kl_cum=None,
-        _halted_flag=False,
-        _dropped_games=None,
-        _waves_n=None,
-        _load_sec=None,
-        _tail_drain_sec=None,
-        _eval_join_sec=None,
-        _volume_target=None,
-        _volume_collected=None,
-        _volume_capped=False,
-        _volume_stage_stats=None,
-        _collect_fallback="node_unavailable",
-        _ledger_apply=lambda _ev: None,
+        report={},
+        traj_dir=None,
+        payload_parts=None,
+        rotate_seed=0,
+        eval_thread=None,
+        node_rollout_sec=None,
+        eval_join_sec=None,
+        collect_fallback="node_unavailable",
+        wire=None,
+        ledger_view=None,
+        ledger_apply=lambda _ev: None,
     )
+    host.set_eval_thread = lambda _thread: None
     host.volume = _volume_view_for(host)
-    ls.TrainingSteps._record_iteration(host, 3)
+    ledger = IterLedger(host)
+    ledger.land(
+        {
+            "_rollout_sec": 1.0,
+            "_ppo_sec": 2.0,
+            "_ppo_cloud_sec": 2.0,
+            "_total_steps": 3,
+            "_chunks_n": 1,
+        }
+    )
+    ledger.record_iteration(3)
     assert seen["collect_fallback"] == "node_unavailable"

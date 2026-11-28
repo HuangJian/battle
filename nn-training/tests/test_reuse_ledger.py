@@ -245,7 +245,10 @@ BASELINE_CLONE = 18
 #: / `rotate_seed` / `traj_dir` / `payload_parts` …），且 `volume` 这个句柄要按**同一个名字**
 #: 出现在组合根、`RoundSteps`、`TrainingSteps`、`TrainingRemoteJob` 里（旧名壳转发 +
 #: 跨簇只读视图都经它）。它们与前四格同判：同一个概念、同一个名字，不是又抄了一份实现。
-BASELINE_SAME_NAME_GE3 = 163
+#: **2026-11-28 再抬同名 1 格（163 → 164）的账**：P0-1 第六刀的 `IterLedgerHost` 也声明
+#: `stream_meta` 只读 property，与 `loop_core` 的唯一 getter、`VolumeHost` 的同名读数构成同一
+#: 宿主接口面。它是协议镜像，不是第三份实现（真正的流元数据仍只由 VolumePlanner 持有）。
+BASELINE_SAME_NAME_GE3 = 164
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

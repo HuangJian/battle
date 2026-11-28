@@ -33,6 +33,7 @@ from typing import Any, cast
 
 NN_ROOT = Path(__file__).resolve().parents[2]
 VOLUME_PY = NN_ROOT / "trainer" / "loop_volume.py"
+LEDGER_PY = NN_ROOT / "trainer" / "loop_ledger.py"
 CORE_PY = NN_ROOT / "trainer" / "loop_core.py"
 STEPS_PY = NN_ROOT / "trainer" / "loop_steps.py"
 ROUND_STEPS_PY = NN_ROOT / "trainer" / "loop_round_steps.py"
@@ -131,6 +132,7 @@ LAZY_ONLY = ("worker.volume_waves", "worker.volume_quota")
 #: 外簇（除组合根与协作对象自己）扫描面。
 SIBLING_SOURCES = (
     (STEPS_PY, "TrainingSteps"),
+    (LEDGER_PY, "IterLedger"),
     (ROUND_STEPS_PY, "RoundSteps"),
     (NN_ROOT / "trainer" / "loop_remote.py", "TrainingRemote"),
     (NN_ROOT / "trainer" / "loop_remote_drive.py", "TrainingRemoteDrive"),
@@ -354,11 +356,22 @@ def test_sibling_clusters_only_touch_views_and_commands() -> None:
                 if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
                     continue
                 owner = sub.func.value
+                direct = (
+                    isinstance(owner, ast.Attribute)
+                    and isinstance(owner.value, ast.Name)
+                    and owner.value.id == "self"
+                )
+                via_host = (
+                    isinstance(owner, ast.Attribute)
+                    and isinstance(owner.value, ast.Attribute)
+                    and owner.value.attr == "_host"
+                    and isinstance(owner.value.value, ast.Name)
+                    and owner.value.value.id == "self"
+                )
                 if not (
                     isinstance(owner, ast.Attribute)
                     and owner.attr == "volume"
-                    and isinstance(owner.value, ast.Name)
-                    and owner.value.id == "self"
+                    and (direct or via_host)
                 ):
                     continue
                 if sub.func.attr in VIEWS:

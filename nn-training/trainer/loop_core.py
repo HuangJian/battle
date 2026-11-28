@@ -1,23 +1,21 @@
 """loop_core —— TrainingLoop：RL 迭代主循环的**组合根**（2026-09-02 从 trainer/loop.py 类化）。
 
 
-入口 trainer/loop.py::run_training 是薄包装（构造 TrainingLoop + run()）。**本类已是纯组合类**
-（S4 第二十刀，2026-09-25）：全部 20 个方法都搬进了四个基类混入，余下的**只有**
-`__init__`（槽位声明，状态归属的唯一真相）与 `_run_inspect`（唯一的结构性例外：
-它与模块级 `run_inspect` 必须同住一个模块，而那个模块不能 import 本模块当基类 ⇒ 成环）。
+入口 trainer/loop.py::run_training 是薄包装（构造 TrainingLoop + run()）。**本类是组合根**：
+协作对象只持有自己的状态，宿主经公开 property 给活读数、经具名命令落位；本类只装配一次
+并保留旧方法名的一行转发壳。唯一结构性例外是 `_run_inspect`：它与模块级 `run_inspect` 必须
+同住一个模块，而那个模块不能 import 本模块当基类 ⇒ 成环。
 
 
-MRO（组合根，全仓唯一被实例化的类）：RoundSteps（轮内 13 步；基类 = TrainingVolume
-动态采集编排 + TrainingBaseline it0 基线评估 + TrainingDispatch 本轮派发与让位）→
-TrainingSteps（结算/导出/落账；基类 = TrainingRemote 远端 PPO 腿 + TrainingEval in-loop
-评估链）→ TrainingGuards（熔断/止损/轮转）→ TrainingLifecycle（主循环骨架）→
-本类（__init__ + _run_inspect + 协作对象读面/转发壳）。
-mixin 方法以 self.* 共享同一实例状态；**槽位声明全在 `__init__`**，各 mixin 只赋值/读取。
+MRO：RoundSteps（轮内 13 步）→ TrainingSteps（课程 / 统计 / 取证；基类 = TrainingRemote
+远端 PPO 腿 + TrainingEval in-loop 评估链）→ TrainingGuards（熔断 / 止损 / 轮转）→
+TrainingLifecycle（主循环骨架）→ 本类（装配 + 宿主读面 / 命令 + 一行壳）。
+mixin 方法以 self.* 共享同一实例状态；协作对象的私有槽位不再住组合根。
 
-P0-1（2026-11-28，第一刀）：混入组合开始让位给**协作对象**。第一个搬走的是
-`trainer/loop_iter_dir.py::IterWorkspace`（本轮目录与产出健康）——它自己的状态住对象里，
-宿主只按 `IterWorkspaceHost` 暴露活读数（property），组合根留两个**一行**转发壳。
-其余簇（基线 / 派发 / 远端腿 / 评估 / 出包 / 采集 / 骨架 / 护栏）仍是混入，逐步迁移。
+
+P0-1（2026-11-28）：混入组合开始让位给**协作对象**。已迁出本轮目录（IterWorkspace）、
+it0 基线（BaselineEval）、出包（BundleExporter）、轮级派发（Dispatcher）、动态采集
+（VolumePlanner）与结算账本（IterLedger）；其余簇仍是混入，逐步迁移。
 
 
 重构纪律：控制流与日志逐字节沿用旧 run_training 内联实现——每段提取为私有
@@ -31,7 +29,7 @@ import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from common.log import log
 from common.paths import REPO_ROOT
@@ -42,6 +40,7 @@ from trainer.loop_dispatch import Dispatcher, RolloutOutcome
 from trainer.loop_export import BundleExporter, TsCodeView
 from trainer.loop_guards import TrainingGuards
 from trainer.loop_iter_dir import IterWorkspace
+from trainer.loop_ledger import IterLedger, IterLedgerView
 from trainer.loop_lifecycle import TrainingLifecycle
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_steps import TrainingSteps
@@ -61,6 +60,9 @@ from worker.loop_round import (
     RoundOutcome,
     RoundYieldError,
 )
+
+if TYPE_CHECKING:
+    from worker.train_ledger import LedgerView
 
 #: 本模块的公开面。`ROUND_*` / `RoundOutcome` / `RoundContext` / `RoundYieldError` 是
 #: **再导出**（定义在 `biz.loop_round`，`trainer/loop_runner.py` 从这里取）——S4 第十九刀后本模块
@@ -131,22 +133,19 @@ def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
 class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle):
     """RL 迭代主循环（run_training 的 OO 化；run() 为入口，失败重试内置）。
 
-    MRO：RoundSteps（轮内 13 步，R2c-3；自身的基类 = TrainingVolume 动态采集编排）→
-    TrainingSteps（结算/导出/落账；自身的基类 = TrainingRemote 远端 PPO 腿 + TrainingEval
-    in-loop 评估链）→ TrainingGuards（熔断/止损/轮转）→ TrainingLifecycle（主循环骨架，
-    S4 第十九刀；它的 inbound 手 `_evalboard_idle` 要求它在两个 sibling 之上——见该类头注）
-    → 本类（__init__ 槽位声明 / 迭代目录 / 采集派发 / 基线评估 / EvalBoard 窗）。
+    MRO：RoundSteps（轮内步骤）→ TrainingSteps（结算/统计；其基类为 TrainingRemote
+    远端 PPO 腿与 TrainingEval in-loop 评估链）→ TrainingGuards（熔断/止损/轮转）→
+    TrainingLifecycle（主循环骨架）。协作对象只经本类的公开读面与一行壳接入。
     """
 
     #: 动态采集协作对象（P0-1 第五刀；旧名壳经它转发）。
     volume: VolumePlanner
 
     def __init__(self, args, ppo_backend, bun, update_kwargs) -> None:
-        """槽位声明分五段；顺序 = 旧 `__init__` 的赋值顺序，各 mixin 只读写。"""
+        """槽位声明分三段；顺序 = 旧 `__init__` 的赋值顺序，各 mixin 只读写。"""
         self._init_core_state(args, ppo_backend, bun, update_kwargs)
         self._init_remote_state()
         self._init_eval_state()
-        self._init_ledger_state()
         # P0-1（2026-11-28）：第一个**协作对象**。逻辑与它自己的状态住在 `IterWorkspace`，
         # 宿主只提供 `IterWorkspaceHost` 声明的读面（下面那组 property）与两个一行转发壳。
         self.iter_ws = IterWorkspace(self)
@@ -154,6 +153,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.exporter = BundleExporter(self)
         self.dispatch = Dispatcher(self)
         self.volume = VolumePlanner(self)
+        self.ledger = IterLedger(self)
 
     def _init_core_state(self, args, ppo_backend, bun, update_kwargs) -> None:
         """构造入参与宿主句柄 / 迭代起点与派发状态 / 轨迹根与 JSONL 落点 / M2 启动清场。"""
@@ -165,7 +165,6 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self._start_it = 0
         self._collect_child: subprocess.Popen | None = None
         self._spawned_early = False
-        self._agg = None
         self._tripped = None
         #: 「这一轮为什么收工」的唯一记录（`run_complete.cause/detail` 的来源，2026-10-15）。
         #: **唯一写点** = 各停车判据自身（`_breaker` / `_stop_loss` / `_kickstart_burn` /
@@ -232,7 +231,6 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
     def _init_remote_state(self) -> None:
         """本轮计量（rollout/PPO 秒）/ 节点采集标志 / iteration 事件共享面。"""
-        self._rollout_sec = 0.0
         # M3（rollout 上云）：本轮节点侧采集墙钟；None = 本轮不在节点采集（本地轮）。
         # 每轮开头复位——_write_iter_stats / _log_report 靠它区分两种口径。
         self._node_rollout_sec: float | None = None
@@ -242,11 +240,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         # ⇒ 该课每秒重启一次、一轮都跑不完（h4-hurt-f75/f150 实测）。
         # 初值 False = 本地轮：即便真读到了早值，也只是把采集判成本地，不改变采集行为。
         self._node_rollout: bool = False
-        self._ppo_sec = 0.0
-        # M0 统一计量（iteration 事件的 wire 子字典）：由 TrainingSteps._remote_ppo 赋值，
+        # M0 统一计量（iteration 事件的 wire 子字典）：由 TrainingRemoteJob._remote_ppo 赋值，
         # 本地/旧路径从不赋值——读取一律走 getattr(self, "_wire", None)。
-        self._total_steps = 0
-        self._chunks_n = 0
         # 迭代期共享状态（在对应阶段方法内赋值；此处先声明供 mypy/阅读定位）
         self._traj_dir: Path = self._traj_root
         self._extra_wver: str | None = None
@@ -276,43 +271,24 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         # 与 A-eval 轮解耦——训练不在 rollout/eval 时才领取队列。
         self._eb_window = threading.Event()
         self._eb_thread: threading.Thread | None = None
-        self._kl_cum = None
-        self._halted_flag = False
+        # G13 duty 的分子：累计有效训练秒（Σ 真训练秒 ppo_cloud_sec）。
+        self._train_sec_total = 0.0
+        # min_train_samples 的分子：累计**样本通过量** Σ(samples × epochs)。
+        self._train_samples_total = 0.0
+        self._eval_join_sec = 0.0
         # R9（2026-09-10 c6 it50 事故）：远端失败计数 / 已降级 / 停腿标记。
         self._remote_fail = 0
         self._leg_abort = False
 
-    def _init_ledger_state(self) -> None:
-        """训练秒与样本通过量 / 载入与尾段读数 / 零 shard 连击。"""
-        # G13 duty 的分子：累计有效训练秒（Σ 真训练秒 ppo_cloud_sec）。
-        # 初值从账本重算（跨重启不被低估——否则重启后占空比误报"在烧事故"）。
-        self._train_sec_total = 0.0
-        # min_train_samples 的分子：累计**样本通过量** Σ(samples × epochs)。
-        self._train_samples_total = 0.0
-        self._dropped_games = None
-        self._load_sec = None
-        self._tail_drain_sec = None
-        self._waves_n = None
-        self._eval_join_sec = 0.0
-        # 配额事故计数（plan P4-W3）已随 `IterWorkspace` 搬走（2026-11-28，P0-1）：
-        # 它只被 `IterWorkspace.check_quota` 读写 ⇒ 状态归那个对象，不再住组合根。
-
-
     # ------------------------------------------------------------------ 编排
     #
-    # 本类原本的四簇方法**全部**已搬进基类混入（它们在组合实例上照旧解析）：
-    #   动态采集（按样本量；9 成员 / 445 行）→ `trainer/loop_volume.py::TrainingVolume`
-    #     （S4 第十八刀；方向「调用者依赖被调用者」：生产入口全在 RoundSteps）。
-    #   主循环骨架（setup / run 编排 / 轮派发 / 收官 / 停车；7 成员）→
-    #     `trainer/loop_lifecycle.py::TrainingLifecycle`（S4 第十九刀；宿主判据见该模块头注）。
-    #   剩余的 7 个叶子分三簇（S4 第二十刀，2026-09-25）：
-    #     it0 基线评估 → `trainer/loop_baseline.py::TrainingBaseline` · 本轮派发与让位
-    #     （采集三路 / A-eval 稀疏化 / EvalBoard 关窗）→ 协作对象 `loop_dispatch.Dispatcher`；
-    #     两簇都挂 `RoundSteps` 一侧（唯一 mixin 调用者），组合根因此不必再长基类。
-    #     ★ 2026-11-28（P0-1 第一刀）：本轮目录与产出健康那一簇改成了**协作对象**
-    #     `trainer/loop_iter_dir.py::IterWorkspace`（不再是基类）——见本类尾部的读面与转发壳。
+    # 主循环骨架（setup / run 编排 / 轮派发 / 收官 / 停车；7 成员）仍是
+    # `trainer/loop_lifecycle.py::TrainingLifecycle` 混入（S4 第十九刀；宿主判据见该模块头注）。
+    # 原 RoundSteps 一侧的四个簇已全部改成协作对象：动态采集 VolumePlanner · it0 基线
+    # BaselineEval · 轮级派发 Dispatcher · 本轮目录 IterWorkspace；结算账本 IterLedger 与
+    # 出包 BundleExporter 也从 TrainingSteps 迁出。组合根因此不再长这些基类。
     #
-    # **本类余下的唯一方法**是 `_run_inspect`：它与模块级 `run_inspect` 必须同住一个模块
+    # **本类余下的唯一非壳方法**是 `_run_inspect`：它与模块级 `run_inspect` 必须同住一个模块
     # （`_run_inspect` 按**模块全局**解析 `run_inspect`），而那个模块不能 import `trainer.loop_core`
     # ——本模块 import 它当基类 ⇒ 成环。故这对搭档只能住组合根（可替换点 = `trainer.loop_core.run_inspect`）。
 
@@ -419,8 +395,38 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         return cast("ShardSegments", self._payload_parts)
 
     @property
+    def eval_thread(self) -> object | None:
+        return self._eval_thread
+
+    def set_eval_thread(self, thread: object | None) -> None:
+        self._eval_thread = cast("threading.Thread | None", thread)
+
+    @property
+    def node_rollout_sec(self) -> float | None:
+        return self._node_rollout_sec
+
+    @property
+    def eval_join_sec(self) -> float:
+        return float(self._eval_join_sec or 0.0)
+
+    @property
+    def collect_fallback(self) -> str:
+        return self._collect_fallback
+
+    @property
+    def wire(self) -> object | None:
+        return getattr(self, "_wire", None)
+
+    @property
+    def ledger_view(self) -> LedgerView | None:
+        return getattr(self, "_ledger", None)
+
+    def ledger_apply(self, event: dict) -> None:
+        self._ledger_apply(event)
+
+    @property
     def report(self) -> dict:
-        """本轮采集报告（`land_collect` 落位；协作对象只读）。"""
+        """本轮采集报告（`land_collect` 落位；`IterLedger.log_report` 会消费私有传输键）。"""
         return self._report
 
     @property
@@ -452,6 +458,21 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     # `self._prepare_iter_dir(...)` / `loop._check_quota_incident(...)` 调用；壳保持这两个名字
     # 在组合根上可解析，实现只在 `IterWorkspace` 一份。`test_loop_core_tail_split` 用 AST 钉住
     # 「壳体恰好一行委派」——加逻辑进去就红。
+
+    def land_iter_ledger(self, fields: dict[str, object]) -> None:
+        self.ledger.land(fields)
+
+    def iter_ledger(self) -> IterLedgerView:
+        return self.ledger.view()
+
+    def _log_report(self, it: int, t_rollout: float) -> None:
+        self.ledger.log_report(it, t_rollout)
+
+    def _record_rollout(self, it: int) -> None:
+        self.ledger.record_rollout(it)
+
+    def _record_iteration(self, it: int) -> None:
+        self.ledger.record_iteration(it)
 
     def _prepare_iter_dir(self, it: int) -> None:
         self.iter_ws.prepare(it)
