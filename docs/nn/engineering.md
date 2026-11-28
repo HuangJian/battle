@@ -29,6 +29,26 @@
 
 ---
 
+## §403 P0-1 第十三刀：四叶训练护栏独立成协作对象（2026-11-28）
+
+`TrainingGuardsTrip` / `TrainingGuardsLeg` / `TrainingGuardsGate` / `TrainingGuardsSweep` 分别改成
+`GuardTrip` / `GuardLeg` / `GuardGate` / `GuardSweep`，各自只认对应 `Protocol` 声明的宿主接缝。
+Trip 持有 KL/entropy/止损连击与上轮 entropy；Leg 持有干烧/配对连击与通知锁存；Gate 持有启动
+与最短训练告警锁存；Sweep 无自有状态。宿主标量与路径均为活 property，停腿、软判决计数与
+账本落位都走具名命令。续跑仍由 `GuardTrip.restore()` 从账本恢复连击，`_prev_entropy` 重置。
+
+`TrainingGuards` 保留为 MRO 中的共享根，只留 `guard_state` / `_ledger_apply` /
+`_is_soft_verdict` / `_gate_halt_mode` / `_sync_cloud_halt` 五个方法；共享停机原因、软判决
+计数与腿终止态仍归组合根。`set_cloud_halt` 与 `common.distribution` 两个既有 patch 锚点
+留在原模块。组合根新增四个一次性装配与九个旧名一行壳，轮内执行顺序不变，因此 **MRO
+保持 6**（10 → 10）；这一刀减少的是共享根的继承面，不是 MRO 项数。
+
+守卫覆盖四叶成员、自有槽、Protocol 闭集、单次装配、旧名一行壳与对象不进入 MRO；行为用例
+改用真实协作对象与 `GuardHost`，保留熔断、止损、干烧、配对杀臂、课程门、预算、清扫与续跑
+回归。完整 pytest **6971 passed / 4 skipped**，ruff、mypy（1119 文件）与根门禁绿。
+
+---
+
 ## §402 P0-1 第十二刀：远端驱动链独立成 `RemoteDrive`（2026-11-28）
 
 `trainer/loop_remote_drive.py::TrainingRemoteDrive` 改成 `RemoteDrive` 协作对象，宿主接缝由

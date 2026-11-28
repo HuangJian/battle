@@ -102,7 +102,7 @@ def test_ledger_slots_are_written_only_through_the_entry() -> None:
         (JOB_PY, "RemoteJob"),
         (DRIVE_PY, "RemoteDrive"),
         (ROUND_PY, "RoundSteps"),
-        (TRIP_PY, "TrainingGuardsTrip"),
+        (TRIP_PY, "GuardTrip"),
     ):
         offenders = {
             f"{name}:{attr}"
@@ -246,8 +246,7 @@ def test_remote_settle_populates_the_shared_ledger_for_accept_log(monkeypatch) -
     monkeypatch.setattr("trainer.loop_remote_job.log", logs.append)
     job._land_accept_log(sess, result)
     assert logs[-1].endswith(
-        f"steps=9 chunks=3 kl=0.50000 entropy=1.2500 "
-        f"({view.ppo_sec}s round-trip) -> out"
+        f"steps=9 chunks=3 kl=0.50000 entropy=1.2500 ({view.ppo_sec}s round-trip) -> out"
     )
 
 
@@ -255,9 +254,7 @@ def test_hot_reload_restored_emits_event(monkeypatch) -> None:
     from trainer.loop_steps import IterSupport
 
     host = _host(
-        args=SimpleNamespace(
-            course_obj=object(), course_path="course.json", max_hours=2.0
-        ),
+        args=SimpleNamespace(course_obj=object(), course_path="course.json", max_hours=2.0),
         jsonl_path=Path("events.jsonl"),
     )
     support = IterSupport(host)

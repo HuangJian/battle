@@ -260,7 +260,11 @@ BASELINE_CLONE = 18
 #: **2026-11-28 再抬同名 6 格（170 → 176）的账**：P0-1 第十二刀的 `RemoteDriveHost`
 #: 声明五个 Job 相位名与 `abort_leg`，与组合根旧名壳、`RemoteJob` / `RemoteFailPolicy`
 #: 凑成 ≥3。它们是同一组宿主接缝的协议镜像，实现没有复制。
-BASELINE_SAME_NAME_GE3 = 176
+#: **2026-11-28 再抬同名 6 格（176 → 182）的账**：P0-1 第十三刀的四个 Guard 协作对象
+#: 声明 `report` / `iter_ledger` / `ledger_apply` / `record_stop` / `sync_cloud_halt` /
+#: `stop_cause` 六组宿主接缝，与组合根及既有同名提供者凑成 ≥3。它们是同一读面/命令面的
+#: 协议镜像，实现仍各只有一份；没有复制业务逻辑。
+BASELINE_SAME_NAME_GE3 = 182
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:
@@ -380,9 +384,9 @@ def test_standalone_boot_modules_are_exempt_not_invisible() -> None:
     真的跑过」由上面那条用例的 `files/functions` 覆盖——本模块只需要**一份**扫描。
     """
     assert _stems(reuse_audit.STANDALONE_BOOT_MODULES) == _EXPECTED_EXEMPT_STEMS
-    assert all(
-        (reuse_audit.ROOT / rel).is_file() for rel in reuse_audit.STANDALONE_BOOT_MODULES
-    ), "豁免表里有点不出来的文件（账本腐烂）"
+    assert all((reuse_audit.ROOT / rel).is_file() for rel in reuse_audit.STANDALONE_BOOT_MODULES), (
+        "豁免表里有点不出来的文件（账本腐烂）"
+    )
 
 
 # ─────────────────────────── 账本自身的自证（合成源码）───────────────────────────

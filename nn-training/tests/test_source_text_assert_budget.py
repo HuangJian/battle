@@ -630,7 +630,9 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 宿主的 `land_collect`）在 `tests/trainer/test_loop_volume_split.py` 新增一条 AST 形状判据
 #: （混入里零 Store、落位点恰好 6 处、宿主入口恰好写两个槽、Dispatcher 走同一入口）——
 #: 被测物是「还有没有第二条写路径」，没有运行期出口（第二条写路径照样能跑）。
-BASELINE_FORM = 1541
+#: 2026-11-28 再抬口径 A 到 **1542**（+1，实测）：P0-1 第十三刀把四叶 Guard 混入迁成协作对象，
+#: 结构守卫新增「共享根只保留五个 sink」的成员闭集断言；运行期行为由真实 GuardHost 用例覆盖。
+BASELINE_FORM = 1542
 BASELINE_SRC = 1278
 
 

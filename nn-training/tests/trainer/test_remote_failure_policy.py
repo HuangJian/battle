@@ -108,7 +108,9 @@ def test_fatal_remote_http_aborts_on_first_failure(tmp_path: Path) -> None:
     from remote.hub_client import HubClientError
 
     st = _Stub(tmp_path)
-    st.policy.handle_remote_failure(3, HubClientError('wait_job: HTTP 403: {"error": "ip blocked"}'))
+    st.policy.handle_remote_failure(
+        3, HubClientError('wait_job: HTTP 403: {"error": "ip blocked"}')
+    )
     ev = st.events()
     assert [e["event"] for e in ev] == ["gate_verdict"]
     assert ev[0]["verdict"] == "ABORT" and ev[0]["iter"] == 3
@@ -184,7 +186,9 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     from worker.loop_round import ROUND_RETRY
 
     st = _Stub(tmp_path)
-    err = JobFailedError("job 43a4eb01cf9fe35c 失败: BadZipFile[kind=ProtocolError]", kind="ProtocolError")
+    err = JobFailedError(
+        "job 43a4eb01cf9fe35c 失败: BadZipFile[kind=ProtocolError]", kind="ProtocolError"
+    )
     st.policy.handle_remote_failure(58, err)
     state = st.policy.state()
     assert state.leg_aborted is True
@@ -196,6 +200,9 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     loop._consec_fail = 0
     loop._jsonl_path = tmp_path / "loop_log.jsonl"
     loop._leg_abort = True  # 由上面的判决段置位（真 RemoteFailPolicy 经宿主命令写的）
+    from worker.loop_guards_trip import GuardTrip
+
+    loop.guard_trip = GuardTrip(loop)
     sleep_calls: list[float] = []
     publish_calls: list[str] = []
     loop._ledger_apply = lambda _ev: None
@@ -248,7 +255,12 @@ def test_wait_job_poll_backoff_on_network_errors() -> None:
         hub_http.time.sleep = lambda s: sleeps.append(float(s))
         out = wait_job(
             WaitJobSpec(
-                base_url="http://x", token="t", jid="j1", timeout_sec=10, poll_sec=5.0, log=lambda m: None
+                base_url="http://x",
+                token="t",
+                jid="j1",
+                timeout_sec=10,
+                poll_sec=5.0,
+                log=lambda m: None,
             )
         )
     finally:
@@ -275,7 +287,12 @@ def test_wait_job_404_does_not_backoff() -> None:
         hub_http.time.sleep = lambda s: sleeps.append(float(s))
         wait_job(
             WaitJobSpec(
-                base_url="http://x", token="t", jid="j2", timeout_sec=10, poll_sec=5.0, log=lambda m: None
+                base_url="http://x",
+                token="t",
+                jid="j2",
+                timeout_sec=10,
+                poll_sec=5.0,
+                log=lambda m: None,
             )
         )
     finally:

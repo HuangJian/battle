@@ -57,6 +57,7 @@ def _stub(obj: object, name: str, fn: object) -> None:
     """
     setattr(obj, name, fn)
 
+
 # --------------------------------------------------------------- 表的不变式
 
 
@@ -181,6 +182,9 @@ def _bare_loop(tmp_path: Path) -> TrainingLoop:
     loop._consec_fail = 0
     loop._jsonl_path = tmp_path / "training_log.jsonl"
     loop._leg_abort = False
+    from worker.loop_guards_trip import GuardTrip
+
+    loop.guard_trip = GuardTrip(loop)
     _stub(loop, "_ledger_apply", lambda _ev: None)
     return loop
 

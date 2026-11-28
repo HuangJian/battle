@@ -81,7 +81,7 @@ nn-training/
 │   │                        #      · mirror · shard_split · weights_meta
 │   ├── train/               #    【训练器脚本】bc.py（masked CE + value MC）· goal_bc.py · intent_probe.py
 │   ├── scripts/             #    【辅助脚本】eval_bridge · eval_intent_m5 · gen_self_inj · init_scratch_weights · validate_export
-│   ├── loop_guards_*.py     #    四簇护栏混入（trip/leg/gate/sweep；组合根仍住 trainer/loop_guards.py）
+│   ├── loop_guards_*.py     #    四簇护栏协作对象（GuardTrip/GuardLeg/GuardGate/GuardSweep；共享根仍住 trainer/loop_guards.py）
 │   ├── gate_*.py            #    课程结束门：输入面 / 判决面 / 引擎（读的是训练读数 ⇒ 属训练栈）
 │   ├── config.py            #    启动参数校验层（pydantic）；语料身份今住 biz/corpus_fp.py（这里只 re-export）
 │   ├── rl_config_schema.py  #    rl-config.json 键白名单校验（只告警不拒；数据 = nn-training/rl_config.schema.json；刀 7 从顶层搬到本包）
@@ -127,8 +127,7 @@ nn-training/
 │   ├── loop_baseline.py     #    it0 基线评估 mixin：bc 权重指纹 + 落地摘 → 派/不派（RoundSteps 的基类，S4 第二十刀）
 │   ├── loop_iter_dir.py     #    本轮目录与产出健康 mixin：续跑保留/重建 + 零 shard 告警（RoundSteps 的基类，S4 第二十刀）
 │   ├── loop_dispatch.py     #    本轮派发与让位 mixin：采集三路 / A-eval 稀疏化 / EvalBoard 关窗（RoundSteps 的基类，S4 第二十刀）
-│   ├── loop_guards.py       #    训练护栏**组合根**：共享 sink（账本视图增量 + 判决→云机达令，S4 第二十三刀）
-│   │                        #      四簇混入（trip/leg/gate/sweep）住 worker/（刀 4 出包到 biz/，刀 6 随训练栈搬进 worker/）
+│   ├── loop_guards.py       #    训练护栏共享根：账本视图增量 + 判决→云机达令（四叶已是 worker/ 协作对象）
 │   ├── run_rl.py            #    【RL 入口 = CLI 壳】三模式 CLI（--mode per-tick/intent/goal）→ 分流到一次性腿；
 │   │                        #      常驻训练分支已于 2026-10-17（S3）删除 —— 常驻只允许 run_rl_cluster.py --serve
 │   ├── once_shot.py         #    一次性腿的唯一实现：冒烟 / 导出 / 预采（2026-10-17 S3 从 run_rl 拆出）

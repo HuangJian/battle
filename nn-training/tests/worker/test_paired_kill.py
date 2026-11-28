@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import worker.paired as paired_mod
-from trainer.loop_guards import TrainingGuards
+from tests.trainer.guard_fixtures import GuardHost
 from worker.config import CourseConfig
 from worker.paired_kill import (
     PAIRED_KILL_MARGIN_PP,
@@ -42,7 +42,9 @@ V = 20260921
 
 def _rows(pts: dict[int, float | None]) -> list[dict]:
     """`{it: 读数}` → eval_summary 行（None = 该轮无读数）。"""
-    return [{"event": "eval_summary", "iter": it, "winRate": v, "games": 50} for it, v in pts.items()]
+    return [
+        {"event": "eval_summary", "iter": it, "winRate": v, "games": 50} for it, v in pts.items()
+    ]
 
 
 def _own(*vs: float) -> list[dict]:
@@ -105,28 +107,14 @@ def test_overrides_and_switches_come_from_the_course_block() -> None:
 # ────────────────────────── ③ 执行面接线 ──────────────────────────
 
 
-def _guards(tmp: Path, *, declared: int | None = V, **kw) -> TrainingGuards:
-    """守卫桩：本臂 traj = `<tmp>/own`，对端 = `<tmp>/<peer>`（与生产同构）。"""
-    obj = TrainingGuards.__new__(TrainingGuards)
+def _guards(tmp: Path, *, declared: int | None = V, **kw) -> GuardHost:
     raw: dict[str, object] = {"name": "t-own", "mode": "per-tick"}
     if declared is not None:
         raw["paired_rotate_seed"] = declared
     course = CourseConfig.model_validate(raw)
-    obj.args = SimpleNamespace(
-        course_obj=course,
-        course="t-own",
-        course_path="curricula/t-own.jsonc",
-        out="tmp/out.json",
-        remote_hub_url="",
-        remote_token="",
-    )
-    obj._jsonl_path = tmp / "training_log.jsonl"
-    obj._traj_root = tmp / "own"
-    obj._ledger = None
-    obj._pair_kill_streak = 0
-    for k, v in kw.items():
-        setattr(obj.args, k, v)
-    return obj
+    host = GuardHost(tmp, course_obj=course, course="t-own", **kw)
+    host._traj_root = tmp / "own"
+    return host
 
 
 def _write_eval(dir_: Path, rows: list[dict]) -> None:
@@ -182,7 +170,7 @@ def test_single_leg_is_inert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
     _write_eval(tmp_path / "own", _own(0.40, 0.10, 0.10))
     g = _guards(tmp_path, declared=None)
-    killed = g._paired_kill(3)
+    killed = g.leg._paired_kill(3)
     assert killed is False
     assert _ledger_events(tmp_path) == []
 
@@ -198,7 +186,7 @@ def test_mispaired_peer_is_not_compared(tmp_path: Path, monkeypatch: pytest.Monk
     _write_peer_run_start(tmp_path, V + 82)  # 事故现场：差 82 秒的抖动量级
     g = _guards(tmp_path)
     g.args.paired_kill = {"enabled": True}  # 开火才走得到前提闸（否则默认关火直接退）
-    killed = g._paired_kill(3)
+    killed = g.leg._paired_kill(3)
     assert killed is False
     assert _ledger_events(tmp_path) == []
 
@@ -215,7 +203,9 @@ def test_guard_stops_the_leg_and_writes_a_replayable_event(
         return True
 
     monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
-    monkeypatch.setattr("trainer.loop_guards.common.distribution.course_name_of", lambda: "t-own", raising=True)
+    monkeypatch.setattr(
+        "trainer.loop_guards.common.distribution.course_name_of", lambda: "t-own", raising=True
+    )
     _write_eval(tmp_path / "own", _own(0.40, 0.35, 0.32))
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)
@@ -223,7 +213,7 @@ def test_guard_stops_the_leg_and_writes_a_replayable_event(
     g._cloud_halted = False
     g.args.paired_kill = {"enabled": True}  # args 物化快照 = 课程文件块
 
-    killed = g._paired_kill(3)
+    killed = g.leg._paired_kill(3)
     assert killed is True, "连续两点落后 ⇒ 该杀臂"
     events = _ledger_events(tmp_path)
     kill = [e for e in events if e["event"] == "paired_kill"][-1]
@@ -232,10 +222,12 @@ def test_guard_stops_the_leg_and_writes_a_replayable_event(
     assert calls == [(True, "t-own")], "杀臂就是停止烧钱：达令要按课程发给 hub"
     assert any(e["event"] == "gate_verdict" and e.get("verdict") == "ABORT" for e in events)
     # 回放：同一批 eval 行重算，必须得到同一份 streak（判据只有一个来源）
-    assert paired_kill_verdict(_own(0.40, 0.35, 0.32), _own(0.40, 0.40, 0.40)).streak == kill["streak"]
+    assert (
+        paired_kill_verdict(_own(0.40, 0.35, 0.32), _own(0.40, 0.40, 0.40)).streak == kill["streak"]
+    )
     # 状态转移才落账：同值再判一次不重复写**计数事件**（gate_verdict 会再写一条——
     # 生产侧命中即整腿终点（`step_gate` 当轮 finish），这里连调两次是为了钉住计数口径）。
-    killed = g._paired_kill(3)
+    killed = g.leg._paired_kill(3)
     assert killed is True
     again = _ledger_events(tmp_path)
     assert len([e for e in again if e["event"] == "paired_kill"]) == 1
@@ -272,7 +264,9 @@ def test_control_leg_trips_but_does_not_stop(
         return True
 
     monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
-    monkeypatch.setattr("trainer.loop_guards.common.distribution.course_name_of", lambda: "t-own", raising=True)
+    monkeypatch.setattr(
+        "trainer.loop_guards.common.distribution.course_name_of", lambda: "t-own", raising=True
+    )
     _write_eval(tmp_path / "own", _own(0.40, 0.35, 0.32))
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)
@@ -280,13 +274,13 @@ def test_control_leg_trips_but_does_not_stop(
     g._cloud_halted = False
     g.args.paired_kill = {"enabled": True, "self_kill": False}
 
-    killed = g._paired_kill(3)
+    killed = g.leg._paired_kill(3)
     assert killed is False, "对照臂命中也不停车"
     events = _ledger_events(tmp_path)
     assert any(e["event"] == "paired_kill" and e["streak"] == 2 for e in events), "计数不断线"
-    assert not any(
-        e["event"] == "gate_verdict" and e.get("verdict") == "ABORT" for e in events
-    ), "不落 ABORT 判决"
+    assert not any(e["event"] == "gate_verdict" and e.get("verdict") == "ABORT" for e in events), (
+        "不落 ABORT 判决"
+    )
     assert calls == [], "不下发云端停机"
 
 
@@ -306,9 +300,7 @@ def test_kill_is_opt_in_not_default() -> None:
     assert paired_kill_enabled({"enabled": True}) is True
 
 
-def test_disabled_guard_writes_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_disabled_guard_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """没开火的守卫：判据 tripped 也返回 False，且**零落账**（不写 streak，不写 verdict）。"""
     monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
     _write_eval(tmp_path / "own", _own(0.40, 0.35, 0.32))
@@ -316,6 +308,6 @@ def test_disabled_guard_writes_nothing(
     _write_peer_run_start(tmp_path, V)
     g = _guards(tmp_path)
 
-    killed = g._paired_kill(3)
+    killed = g.leg._paired_kill(3)
     assert killed is False
     assert _ledger_events(tmp_path) == []

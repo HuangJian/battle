@@ -110,8 +110,8 @@ class RoundSteps:
     _collect_child: Any
     #: 收工原因（★2026-10-15）：本文件是 `_leg_abort` 的唯一读点 ⇒ 在这里兜底记因
     #: （`self._stop_cause or "leg_abort"`，先到先得）；初值在组合根 `TrainingLoop.__init__`。
-    _stop_cause: Any
-    _stop_detail: Any
+    _stop_cause: str
+    _stop_detail: str
     _hot_reload_course: Any
     _course_iter: Any
     # 随基类继承而来、**不**在这里声明为 `Any` 的那些（声明会遮住基类实现，mypy 也会报不兼容）：
@@ -404,7 +404,11 @@ class RoundSteps:
         #   即恢复课程自己声明的值（`_corpus_fmt_req` 始终存**课程请求**，不被全局污染）。
         g = global_corpus_fmt()
         req = g if g in ("full", "replay") else base
-        if g in ("full", "replay") and g != base and g != getattr(self, "_corpus_fmt_global_note", ""):
+        if (
+            g in ("full", "replay")
+            and g != base
+            and g != getattr(self, "_corpus_fmt_global_note", "")
+        ):
             self._corpus_fmt_global_note = g
             log(f"[run_rl] 语料格式：控制台全局档 {g} 压过课程请求 {base}")
         same_machine = src == "node" or bool(getattr(args, "export_bundle", ""))
@@ -462,7 +466,7 @@ class RoundSteps:
         """
         it = ctx.it
         # 每轮清零：上一轮的 greedy plan/stats/report 不得影响本轮发布
-        #（held 分支不跑采集，但发布相位仍会读这三个槽位）。
+        # （held 分支不跑采集，但发布相位仍会读这三个槽位）。
         self.volume.reset_greedy()
         # 2026-11-10：greedy 采集已做成全节点能力（队列 / kind=iter / 半离线都带
         # --teacher-argmax），不再按 collect_mode 拒绝。node 分支的整轮编排由

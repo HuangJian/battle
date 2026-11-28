@@ -93,17 +93,28 @@ def test_write_run_complete_cause_keys_are_optional(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("cause", "detail", "iters", "want_cause", "want_reason_head"),
     [
-        ("max_hours", "墙钟 12h 预算到顶（从课程首启累计 19.5h）", 500, "max_hours", "正常收官（it239/500）："),
+        (
+            "max_hours",
+            "墙钟 12h 预算到顶（从课程首启累计 19.5h）",
+            500,
+            "max_hours",
+            "正常收官（it239/500）：",
+        ),
         ("", "", 500, "iters", "正常收官（it239/500）：跑满声明的轮数，"),
         ("", "", 0, "unknown", "正常收官（it239/∞），"),
     ],
     # ⚠ 参数里带中文 ⇒ 必须给 ASCII id：pytest 会把参数拼进 `tmp_path` 的目录名
-    #（Windows 上「：」「（」直接是非法路径字符，用例在 setup 阶段就炸）。
+    # （Windows 上「：」「（」直接是非法路径字符，用例在 setup 阶段就炸）。
     ids=["cause_from_guard", "iters_exhausted", "infinite_course_unknown"],
 )
 def test_finish_course_puts_the_stop_cause_into_run_complete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, detail: str, iters: int,
-    want_cause: str, want_reason_head: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cause: str,
+    detail: str,
+    iters: int,
+    want_cause: str,
+    want_reason_head: str,
 ) -> None:
     """收官账本行带 `cause`/`detail`，`reason` 保留旧词头与旧尾串（手工 grep / 老读面不受影响）。
 
@@ -133,21 +144,18 @@ def test_budget_hard_cut_records_the_max_hours_cause(
     """
     import time as _time
 
-    from worker.loop_guards_gate import TrainingGuardsGate
-
     loop = _loop(tmp_path, max_hours=12.0)
     started = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(_time.time() - 13 * 3600))
     loop._jsonl_path.write_text(
         json.dumps({"event": "run_start", "time": started}) + "\n", encoding="utf-8"
     )
-    cut = TrainingGuardsGate._budget_hard_cut(loop, 239)
+    cut = loop._budget_hard_cut(239)
     assert cut is True
     cause, detail = loop.stop_reason()
     assert cause == "max_hours"
     # 整串相等（不用子串：detail 的交付物就是这句给操作员读的话，全等比子串强，
     # 也不进 `test_source_text_assert_budget` 的计数口径）。
     assert detail == "墙钟 12.0h 预算到顶（从课程首启累计 13.0h）"
-
 
 
 def test_should_park_on_done() -> None:
@@ -161,9 +169,7 @@ def test_park_halts_cloud_writes_ledger_and_returns(
 ) -> None:
     loop = _loop(tmp_path)
     halts: list[tuple[int, str]] = []
-    monkeypatch.setattr(
-        TrainingLoop, "_sync_cloud_halt", lambda self, it, v: halts.append((it, v))
-    )
+    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: halts.append((it, v)))
     calls = {"n": 0}
 
     def _sleep_once(_s: float) -> None:
@@ -182,9 +188,7 @@ def test_park_halts_cloud_writes_ledger_and_returns(
     assert calls["n"] == 1  # 进过停车等待（没直接返回也没 hang）
 
 
-def test_park_drains_live_precollect_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_park_drains_live_precollect_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     loop = _loop(tmp_path)
     monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
     monkeypatch.setattr("time.sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt()))

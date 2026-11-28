@@ -23,12 +23,11 @@ it0 基线（BaselineEval）、出包（BundleExporter）、轮级派发（Dispa
 方法，跨阶段共享状态放 self._*（run() 局部别名 + 实例属性，不重排执行顺序）。
 """
 
-
 from __future__ import annotations
 
 import subprocess
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -51,6 +50,10 @@ from trainer.loop_remote_push import PushTransport
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_steps import IterSupport, TrainingSteps
 from trainer.loop_volume import GreedyView, VolumePlanner, VolumeView
+from worker.loop_guards_gate import GuardGate
+from worker.loop_guards_leg import GuardLeg
+from worker.loop_guards_sweep import GuardSweep
+from worker.loop_guards_trip import GuardTrip
 
 # 一轮的终态与轮内上下文（R2c-3 起由 `biz.loop_round` 定义）——本模块**原样再导出**：
 # `from trainer.loop_core import ROUND_NEXT` 这类既有调用点（loop_runner / CLI）不受影响。
@@ -171,6 +174,10 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     remote_job: RemoteJob
     #: 直推传输协作对象（P0-1 第八刀；无自有状态，会话由调用方持有）。
     push: PushTransport
+    guard_trip: GuardTrip
+    guard_leg: GuardLeg
+    guard_gate: GuardGate
+    guard_sweep: GuardSweep
 
     def __init__(self, args, ppo_backend, bun, update_kwargs) -> None:
         """槽位声明分三段；顺序 = 旧 `__init__` 的赋值顺序，各 mixin 只读写。"""
@@ -191,6 +198,10 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         self.remote_fail = RemoteFailPolicy(self)
         self.remote_job = RemoteJob(self)
         self.push = PushTransport(self)
+        self.guard_trip = GuardTrip(self)
+        self.guard_leg = GuardLeg(self)
+        self.guard_gate = GuardGate(self)
+        self.guard_sweep = GuardSweep(self)
 
     def _init_core_state(self, args, ppo_backend, bun, update_kwargs) -> None:
         """构造入参与宿主句柄 / 迭代起点与派发状态 / 轨迹根与 JSONL 落点 / M2 启动清场。"""
@@ -211,11 +222,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         #: 所以是普通赋值、不需要「先到先得」的判定。
         self._stop_cause = ""
         self._stop_detail = ""
-        self._prev_entropy = None
         self._consec_fail = 0
-        self._kl_streak = 0
-        self._ent_streak = 0
-        self._stop_loss_streak = 0
         self._auto_inspect = False
         self._deadline: float | None = None
         self._total = "0"
@@ -261,7 +268,9 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
                     log=log,
                 )
         except Exception as e:  # 清理失败不能阻断开关课（下一拍/下一进程还有机会）
-            log(f"[run_rl] WARN 启动清理上一 runId 残留未完成（不影响开课）：{type(e).__name__}: {e}")
+            log(
+                f"[run_rl] WARN 启动清理上一 runId 残留未完成（不影响开课）：{type(e).__name__}: {e}"
+            )
         self._rotate_seed = 0
 
     def _init_remote_state(self) -> None:
@@ -321,6 +330,82 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     # **本类余下的唯一非壳方法**是 `_run_inspect`：它与模块级 `run_inspect` 必须同住一个模块
     # （`_run_inspect` 按**模块全局**解析 `run_inspect`），而那个模块不能 import `trainer.loop_core`
     # ——本模块 import 它当基类 ⇒ 成环。故这对搭档只能住组合根（可替换点 = `trainer.loop_core.run_inspect`）。
+
+    @property
+    def tripped(self) -> str | None:
+        return self._tripped
+
+    @property
+    def stop_cause(self) -> str:
+        return self._stop_cause
+
+    @property
+    def stop_detail(self) -> str:
+        return self._stop_detail
+
+    @property
+    def train_sec_total(self) -> float:
+        return self._train_sec_total
+
+    @property
+    def train_samples_total(self) -> float:
+        return self._train_samples_total
+
+    @property
+    def soft_remediate_count(self) -> int:
+        return self._soft_remediate_count
+
+    def record_trip(self, reason: str) -> None:
+        self._tripped = reason
+
+    def record_stop(self, cause: str, detail: str) -> None:
+        self._stop_cause = cause
+        self._stop_detail = detail
+
+    def bump_soft_remediate(self) -> int:
+        self._soft_remediate_count += 1
+        return self._soft_remediate_count
+
+    def gate_halt_mode(self) -> str:
+        return self._gate_halt_mode()
+
+    def sync_cloud_halt(
+        self, it: int, verdict: str, readings: Sequence[object] | None = None
+    ) -> None:
+        self._sync_cloud_halt(it, verdict, readings)
+
+    def is_soft_verdict(self, verdict: str, readings: Sequence[object] | None) -> bool:
+        return self._is_soft_verdict(verdict, readings)
+
+    def burn_view(self):
+        return self.guard_leg.burn_view()
+
+    def _breaker(self, it: int) -> bool:
+        return self.guard_trip._breaker(it)
+
+    def _stop_loss(self, it: int, eval_rec) -> bool:
+        return self.guard_trip._stop_loss(it, eval_rec)
+
+    def _kickstart_burn(self, it: int) -> bool:
+        return self.guard_leg._kickstart_burn(it)
+
+    def _paired_kill(self, it: int) -> bool:
+        return self.guard_leg._paired_kill(it)
+
+    def _gate(self, it: int) -> bool:
+        return self.guard_gate._gate(it)
+
+    def _apply_verdict(self, it: int, res) -> bool:
+        return self.guard_gate._apply_verdict(it, res)
+
+    def _warn_min_train_unreachable(self, it: int, spec, budget) -> None:
+        self.guard_gate._warn_min_train_unreachable(it, spec, budget)
+
+    def _budget_hard_cut(self, it: int) -> bool:
+        return self.guard_gate._budget_hard_cut(it)
+
+    def _rotate_cleanup(self, it: int) -> None:
+        self.guard_sweep._rotate_cleanup(it)
 
     def _run_inspect(self, *args: Any, **kwargs: Any) -> None:
         """自动巡检的**委托点**（步骤 mixin 不能 import 本模块，否则成环）。
@@ -477,7 +562,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def ledger_view(self) -> LedgerView | None:
         return getattr(self, "_ledger", None)
 
-    def ledger_apply(self, event: dict) -> None:
+    def ledger_apply(self, event: dict | None) -> None:
         self._ledger_apply(event)
 
     @property
@@ -660,7 +745,9 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def _ensure_ts_code(self, job_root: str, *, log: Callable[[str], None]) -> None:
         self.exporter.ensure_ts_code(job_root, log=log)
 
-    def _ensure_replay_converter(self, job_root: str, *, log: Callable[[str], None]) -> tuple[str, str]:
+    def _ensure_replay_converter(
+        self, job_root: str, *, log: Callable[[str], None]
+    ) -> tuple[str, str]:
         return self.exporter.ensure_replay_converter(job_root, log=log)
 
     def _export_offline_bundle(self, it: int, pairs: list[tuple[int, int]], n: int) -> None:
@@ -810,14 +897,10 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
     def _volume_collect_greedy(self, it: int, dist_cfg: dict | None) -> None:
         self.volume.volume_collect_greedy(it, dist_cfg)
 
-    def _volume_continuous_loop(
-        self, it: int, dist_cfg: dict | None, state: Any
-    ) -> dict | None:
+    def _volume_continuous_loop(self, it: int, dist_cfg: dict | None, state: Any) -> dict | None:
         return self.volume.volume_continuous_loop(it, dist_cfg, state)
 
-    def _volume_continuous_settle(
-        self, it: int, state: Any, combined: dict | None
-    ) -> None:
+    def _volume_continuous_settle(self, it: int, state: Any, combined: dict | None) -> None:
         self.volume.volume_continuous_settle(it, state, combined)
 
     def _dispatch_greedy_wave(
@@ -830,9 +913,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         bins: dict,
         targets: dict,
     ) -> bool:
-        return self.volume.dispatch_greedy_wave(
-            it, pairs, dist_cfg, total, plan, bins, targets
-        )
+        return self.volume.dispatch_greedy_wave(it, pairs, dist_cfg, total, plan, bins, targets)
 
     def _greedy_budget(
         self,
@@ -873,9 +954,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
         *,
         stopped_no_games: bool,
     ) -> None:
-        self.volume.greedy_settle(
-            it, quota, targets, stopped_no_games=stopped_no_games
-        )
+        self.volume.greedy_settle(it, quota, targets, stopped_no_games=stopped_no_games)
 
     def _greedy_scan(self, it: int) -> Any:
         return self.volume.greedy_scan(it)
@@ -903,5 +982,3 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
             wait_timeout_sec=wait_timeout_sec,
             export_path=export_path,
         )
-
-

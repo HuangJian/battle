@@ -100,7 +100,12 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "export_weights",
             "ts_code_view",
         ),
-        {"_ts_code_sha256", "_ts_code_zip_path", "_replay_converter_sha256", "_replay_converter_path"},
+        {
+            "_ts_code_sha256",
+            "_ts_code_zip_path",
+            "_replay_converter_sha256",
+            "_replay_converter_path",
+        },
         {
             "_ensure_ts_code": "ensure_ts_code",
             "_ensure_replay_converter": "ensure_replay_converter",
@@ -154,7 +159,13 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         "RemoteJob",
         "remote_job",
         "RemoteJobHost",
-        ("_remote_ppo", "_remote_ppo_publish", "_remote_ppo_probe", "_remote_ppo_fetch", "_remote_ppo_land"),
+        (
+            "_remote_ppo",
+            "_remote_ppo_publish",
+            "_remote_ppo_probe",
+            "_remote_ppo_fetch",
+            "_remote_ppo_land",
+        ),
         {"_code_zip_path", "_code_sha256", "_published_mem", "_demo_raw", "_bundle_index", "_wire"},
         {
             "_remote_ppo": "_remote_ppo",
@@ -306,6 +317,48 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_remote_ppo_step": "remote_ppo_step",
             "_remote_iter": "remote_iter",
         },
+    ),
+    # P0-1 第十三刀：四叶训练护栏（共享停腿原因/云机态仍归宿主）。
+    "worker/loop_guards_trip.py": (
+        "GuardTrip",
+        "guard_trip",
+        "TripHost",
+        ("_breaker", "_stop_loss"),
+        {"_kl_streak", "_ent_streak", "_ent_peak", "_stop_loss_streak", "_prev_entropy"},
+        {"_breaker": "_breaker", "_stop_loss": "_stop_loss"},
+    ),
+    "worker/loop_guards_leg.py": (
+        "GuardLeg",
+        "guard_leg",
+        "LegHost",
+        ("_kickstart_burn", "_paired_kill", "burn_view"),
+        {"_burn_streak", "_pair_kill_streak", "_burn_fallback_logged", "_burn_notified"},
+        {
+            "_kickstart_burn": "_kickstart_burn",
+            "_paired_kill": "_paired_kill",
+            "burn_view": "burn_view",
+        },
+    ),
+    "worker/loop_guards_gate.py": (
+        "GuardGate",
+        "guard_gate",
+        "GateHost",
+        ("_gate", "_apply_verdict", "_warn_min_train_unreachable", "_budget_hard_cut"),
+        {"_gate_notes_logged", "_min_train_warned"},
+        {
+            "_gate": "_gate",
+            "_apply_verdict": "_apply_verdict",
+            "_warn_min_train_unreachable": "_warn_min_train_unreachable",
+            "_budget_hard_cut": "_budget_hard_cut",
+        },
+    ),
+    "worker/loop_guards_sweep.py": (
+        "GuardSweep",
+        "guard_sweep",
+        "SweepHost",
+        ("_rotate_cleanup",),
+        set(),
+        {"_rotate_cleanup": "_rotate_cleanup"},
     ),
     # P0-1 第十一刀：in-loop 评估链（共享线程/闸门仍归宿主）。
     "trainer/loop_eval.py": (
@@ -497,6 +550,29 @@ STAYS = (
     "_uncovered_eval_rounds",
     "_backfill_eval_gaps",
     "_drain_pending_eval",
+    # P0-1 第十三刀：护栏协作对象的宿主读面、写命令与九个旧名壳。
+    "tripped",
+    "stop_cause",
+    "stop_detail",
+    "train_sec_total",
+    "train_samples_total",
+    "soft_remediate_count",
+    "record_trip",
+    "record_stop",
+    "bump_soft_remediate",
+    "gate_halt_mode",
+    "sync_cloud_halt",
+    "is_soft_verdict",
+    "burn_view",
+    "_breaker",
+    "_stop_loss",
+    "_kickstart_burn",
+    "_paired_kill",
+    "_gate",
+    "_apply_verdict",
+    "_warn_min_train_unreachable",
+    "_budget_hard_cut",
+    "_rotate_cleanup",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -514,12 +590,6 @@ MRO_NAMES = [
     "RoundSteps",
     "TrainingSteps",
     "TrainingGuards",
-    # S4 第二十三刀把 `TrainingGuards` 的 13 个成员按判据同源切成四簇；组合根仍在原位，
-    # 四簇作为它的基类紧随其后（互不调用、零重名 ⇒ 元组顺序惰性，但 MRO 名单是**全量**）。
-    "TrainingGuardsTrip",
-    "TrainingGuardsLeg",
-    "TrainingGuardsGate",
-    "TrainingGuardsSweep",
     "TrainingLifecycle",
     "object",
 ]
@@ -531,7 +601,7 @@ INBOUND_CALLS = {
     "_prepare_iter_dir": {"loop_round_steps.py": 1},
     "_rollout_phase": {"loop_round_steps.py": 1},
     # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self._eval_on_round` 自调。
-    "_eval_on_round": {"loop_guards_gate.py": 1, "loop_round_steps.py": 1},
+    "_eval_on_round": {"loop_round_steps.py": 1},
     "_evalboard_yield": {"loop_round_steps.py": 1},
     "_finalize_returned_shards": {"loop_round_steps.py": 1},
     "_maybe_dispatch_baseline_eval": {"loop_round_steps.py": 1},
@@ -545,9 +615,17 @@ WRITE_OWNED_SLOTS = ("_course_fp", "_corpus_fp")
 
 #: 顶层 import 闭集（非 stdlib）：本模块不许长出重依赖。
 TOP_IMPORTS = {
-    "trainer/loop_baseline.py": frozenset({"common.distribution", "common.log", "trainer.dispatch_queue"}),
+    "trainer/loop_baseline.py": frozenset(
+        {"common.distribution", "common.log", "trainer.dispatch_queue"}
+    ),
     "trainer/loop_iter_dir.py": frozenset(
-        {"common.distribution", "common.platform_utils", "trainer.collect_only", "common.log", "worker.resume"}
+        {
+            "common.distribution",
+            "common.platform_utils",
+            "trainer.collect_only",
+            "common.log",
+            "worker.resume",
+        }
     ),
     # 2026-11-14：加 `common.log` —— `_evalboard_yield` 的心跳失败留痕（`warn_once`）。
     # 这是 L0 日志出口，同簇的 `loop_baseline` / `loop_iter_dir` 早已登记同一项；不是重依赖。
@@ -808,9 +886,13 @@ def test_collaborator_host_surface_is_declared() -> None:
             for t in (
                 list(node.targets)
                 if isinstance(node, ast.Assign)
-                else [node.target] if isinstance(node, ast.AnnAssign) else []
+                else [node.target]
+                if isinstance(node, ast.AnnAssign)
+                else []
             )
-            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"
+            if isinstance(t, ast.Attribute)
+            and isinstance(t.value, ast.Name)
+            and t.value.id == "self"
         }
         assert got_owned == {"_host"} | owned, sorted(got_owned)
         # 已装配协作者是对象句柄（组合根 __init__ 赋值）；其余必须是活标量/路径读面。
@@ -826,7 +908,9 @@ def test_collaborator_host_surface_is_declared() -> None:
         core_slots: set[str] = set()
         for names in _self_slots(CORE_PY, "TrainingLoop").values():
             core_slots |= names
-        assert sorted(owned & core_slots) == [], f"{cls} 的状态还在组合根里：{sorted(owned & core_slots)}"
+        assert sorted(owned & core_slots) == [], (
+            f"{cls} 的状态还在组合根里：{sorted(owned & core_slots)}"
+        )
 
 
 def test_collaborator_calls_no_sibling_method() -> None:
@@ -852,7 +936,9 @@ def test_collaborator_calls_no_sibling_method() -> None:
                 and isinstance(n.func.value, ast.Attribute)
                 and n.func.value.attr == "_host"
             }
-            assert called <= allowed.get(rel, set()), f"{name} 调了协议外的宿主方法 {sorted(called)}"
+            assert called <= allowed.get(rel, set()), (
+                f"{name} 调了协议外的宿主方法 {sorted(called)}"
+            )
 
 
 def test_composition_is_exact() -> None:

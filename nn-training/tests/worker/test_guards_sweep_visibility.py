@@ -11,23 +11,20 @@
 
 from __future__ import annotations
 
-import types
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.trainer.guard_fixtures import GuardHost
 from worker import loop_guards_sweep
-from worker.loop_guards_sweep import TrainingGuardsSweep
 
 
-def _probe(tmp_path: Path) -> TrainingGuardsSweep:
-    probe = object.__new__(TrainingGuardsSweep)
-    probe.args = types.SimpleNamespace(keep_iters=1, remote_job_root="")
-    probe._traj_root = tmp_path
-    probe._traj_dir = tmp_path / "run"
-    probe._traj_dir.mkdir()
-    return probe
+def _probe(tmp_path: Path) -> GuardHost:
+    host = GuardHost(tmp_path, keep_iters=1)
+    host._traj_dir = tmp_path / "run"
+    host._traj_dir.mkdir()
+    return host
 
 
 def test_sweep_failure_is_reported_but_not_fatal(
@@ -41,7 +38,7 @@ def test_sweep_failure_is_reported_but_not_fatal(
     monkeypatch.setattr(loop_guards_sweep, "sweep_failed_wave_dirs", _explode)
     # `log` 是模块级的（`from common.log import log`）：换掉它就能看到这一行到底有没有打。
     monkeypatch.setattr(loop_guards_sweep, "log", lines.append)
-    _probe(tmp_path)._rotate_cleanup(it=5)  # 不抛即契约
+    _probe(tmp_path).sweep._rotate_cleanup(it=5)  # 不抛即契约
 
     joined = "\n".join(lines)
     assert "workdir-sweep it5 skipped" in joined, f"失败必须有自己的一行，实际：{lines!r}"
@@ -60,4 +57,4 @@ def test_keyboard_interrupt_is_not_swallowed(
     monkeypatch.setattr(loop_guards_sweep, "sweep_failed_wave_dirs", _interrupted)
     monkeypatch.setattr(loop_guards_sweep, "log", lambda _m: None)
     with pytest.raises(KeyboardInterrupt):
-        _probe(tmp_path)._rotate_cleanup(it=6)
+        _probe(tmp_path).sweep._rotate_cleanup(it=6)

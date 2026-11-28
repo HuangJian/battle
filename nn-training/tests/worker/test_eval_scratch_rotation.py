@@ -14,18 +14,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
-import worker.loop_guards_sweep as sweep_mod
+from tests.trainer.guard_fixtures import GuardHost
 
 
-class _Sweep(sweep_mod.TrainingGuardsSweep):
-    """最小 mixin 宿主：只提供 `_rotate_cleanup` 读的三个属性。"""
-
-    def __init__(self, root: Path, keep_iters: int) -> None:
-        self.args = SimpleNamespace(keep_iters=keep_iters)
-        self._traj_root = root
-        self._traj_dir = root / "it1"
+def _sweep(root: Path, keep_iters: int) -> GuardHost:
+    return GuardHost(root, keep_iters=keep_iters)
 
 
 def _mk_eval_scratch(root: Path, it: int) -> Path:
@@ -55,7 +49,7 @@ def test_eval_scratch_survives_when_the_round_is_not_settled(tmp_path: Path) -> 
         ],
     )
 
-    _Sweep(root, keep_iters=3)._rotate_cleanup(9)  # cutoff = 6
+    _sweep(root, keep_iters=3).sweep._rotate_cleanup(9)  # cutoff = 6
 
     assert not it5.exists(), "已结算（dropped=0）且超窗的轮可以删"
     assert it6.exists(), "有缺口的轮可能还在飞/待补 —— 不得删（事故形状）"
@@ -66,7 +60,7 @@ def test_eval_scratch_without_summary_is_never_deleted(tmp_path: Path) -> None:
     root = tmp_path / "traj"
     root.mkdir()
     d = _mk_eval_scratch(root, 2)
-    _Sweep(root, keep_iters=1)._rotate_cleanup(99)
+    _sweep(root, keep_iters=1).sweep._rotate_cleanup(99)
     assert d.exists()
 
 
@@ -78,7 +72,7 @@ def test_legacy_it_dir_rotation_stays_as_is(tmp_path: Path) -> None:
     (root / "it8").mkdir()
     _write_summaries(root, [{"event": "eval_summary", "iter": 3, "dropped": 0}])
 
-    _Sweep(root, keep_iters=3)._rotate_cleanup(8)  # cutoff = 5
+    _sweep(root, keep_iters=3).sweep._rotate_cleanup(8)  # cutoff = 5
 
     assert not (root / "it3").exists()
     assert (root / "it8").exists()

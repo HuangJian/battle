@@ -72,6 +72,7 @@ from trainer.loop_steps import kickstart_coef
 from trainer.rollout_phase import join_precollect_child
 from worker.breaker import CIRCUIT_EXIT_CODE
 from worker.events import write_run_complete, write_run_start
+from worker.loop_guards_trip import GuardTrip
 from worker.loop_round import (
     ROUND_BUNDLE_EXIT,
     ROUND_HELD_EXIT,
@@ -341,36 +342,32 @@ class TrainingLifecycle:
     _device: Any
     _eb_thread: Any
     _eb_window: Any
-    _ent_peak: Any
-    _ent_streak: Any
     _eval_at_set: Any
     _eval_every: Any
+    guard_trip: GuardTrip
     _jsonl_path: Any
-    _kl_streak: Any
     _ledger: Any
     _model: Any
     _opt: Any
     _ppo_goal: Any
     _ppo_intent: Any
     _ppo_mod: Any
-    _prev_entropy: Any
     _ref_model: Any
     _rotate_seed: Any
     _save_weights_json: Any
-    _soft_remediate_count: Any
+    _soft_remediate_count: int
     _start_it: Any
     _state_init: Any
     #: 收工原因（★2026-10-15，plan/run-complete-cause-banner 写侧）：各停车判据写、本类的
     #: `finish_course` 读一次即清；初值在组合根 `TrainingLoop.__init__`。
-    _stop_cause: Any
-    _stop_detail: Any
-    _stop_loss_streak: Any
-    _total: Any
-    _train_samples_total: Any
-    _train_sec_total: Any
+    _stop_cause: str
+    _stop_detail: str
+    _total: str
+    _train_samples_total: float
+    _train_sec_total: float
     _traj_dir: Any
     _traj_root: Any
-    _tripped: Any
+    _tripped: str | None
 
     #: 兄弟混入的方法（混入常态：在组合实例上动态解析）——逐条声明类型，理由同
     #: `trainer/loop_volume.py`：混入间互调的方法必须在每个文件里类型可见。
@@ -387,13 +384,13 @@ class TrainingLifecycle:
         verdicts = tuple(
             str(getattr(v, "verdict", "") or "") for v in (getattr(ledger, "verdicts", []) or [])
         )
-        ent_peak = getattr(self, "_ent_peak", None)
+        ent_peak = self.guard_trip.ent_peak
         rotate_seed = getattr(self, "_rotate_seed", None)
         return ResumeState(
             start_it=int(getattr(self, "_start_it", 1) or 1),
             rotate_seed=None if rotate_seed is None else int(rotate_seed),
             soft_remediate_count=int(getattr(self, "_soft_remediate_count", 0) or 0),
-            kl_streak=int(getattr(self, "_kl_streak", 0) or 0),
+            kl_streak=self.guard_trip.kl_streak,
             ent_peak=None if ent_peak is None else float(ent_peak),
             train_sec_total=float(getattr(self, "_train_sec_total", 0.0) or 0.0),
             train_samples_total=float(getattr(self, "_train_samples_total", 0.0) or 0.0),
@@ -580,7 +577,9 @@ class TrainingLifecycle:
         #   不受影响：`正常收官（it238/500）` 仍是前缀）。
         cause, detail = self.stop_reason()
         if not cause:
-            cause, detail = ("iters", "跑满声明的轮数") if int(args.iters or 0) > 0 else ("unknown", "")
+            cause, detail = (
+                ("iters", "跑满声明的轮数") if int(args.iters or 0) > 0 else ("unknown", "")
+            )
         self._stop_cause, self._stop_detail = "", ""  # 读一次即清（重启/重开不得复用旧因）
         suffix = f"：{detail}" if detail else ""
         reason = f"正常收官（it{it}/{total}）{suffix}，本地停采、云机已停机"
@@ -694,7 +693,9 @@ class TrainingLifecycle:
             args.seed, getattr(args, "rotate_seed", None), prev_rs, int(time.time())
         )
         if rs_source == "explicit":
-            log(f"[run_rl] rotateSeed explicit override={rotate_seed} (paired-course mode; prev={prev_rs})")
+            log(
+                f"[run_rl] rotateSeed explicit override={rotate_seed} (paired-course mode; prev={prev_rs})"
+            )
         elif rs_source == "inherited":
             log(f"[run_rl] resume: inherited rotateSeed={prev_rs} (course continuity preserved)")
         self._rotate_seed = rotate_seed
@@ -745,21 +746,20 @@ class TrainingLifecycle:
 
         self._deadline = time.time() + args.max_hours * 3600 if args.max_hours > 0 else None
         self._total = "∞" if args.iters <= 0 else str(args.iters)
-        self._prev_entropy = None
         # consec_fail（重试连击）**不跨重启继承**：它是单腿内的进程级护栏（5 连击即抛），
         # 继承会让「重启即秒死」（一次失败就撞上历史 5 连击）。只在视图里观测。
         self._consec_fail = 0
         # F4 连击从账本继承（与 ent_peak §339 同理）：连击是**连续**计数，只有下一轮的
         # kl/entropy 再越线才继续，故继承既真又无害；不继承则重启即清零。
-        self._kl_streak = self._ledger.kl_streak  # F4: consecutive iters with kl >= KL_BREAK
-        self._ent_streak = self._ledger.ent_streak
-        # F4 ENT 相对崩塌基线（2026-09-06）：本轮之前见过的最大熵。None = 无历史
-        # （冷启动首轮）→ breaker 退回绝对电平判定。续跑时从 training_log.jsonl 回读，
-        # 否则每次重启 peak 归零，it9 会被当成"首轮"白送一次连击。
-        self._ent_peak: float | None = self._ledger.ent_peak
-        self._stop_loss_streak = (
-            self._ledger.stop_loss_streak
-        )  # P1-9: 止损连击（新 stop_loss 事件）
+        self.guard_trip.restore(
+            kl_streak=self._ledger.kl_streak,
+            ent_streak=self._ledger.ent_streak,
+            # F4 ENT 相对崩塌基线（2026-09-06）：本轮之前见过的最大熵。None = 无历史
+            # （冷启动首轮）→ breaker 退回绝对电平判定。续跑时从 training_log.jsonl 回读，
+            # 否则每次重启 peak 归零，it9 会被当成"首轮"白送一次连击。
+            ent_peak=self._ledger.ent_peak,
+            stop_loss_streak=self._ledger.stop_loss_streak,
+        )
         # I2（提示类门 REMEDIATE ×N 停腿）：计**整条账本**，不随进程重启洗白
         # （2026-09-18 修）。旧实现在内存里，重启后 4 次确认可以从头再来。
         self._soft_remediate_count = self._ledger.soft_remediate_count(
@@ -783,9 +783,9 @@ class TrainingLifecycle:
                 f"(weights resume from {args.out})"
             )
             # ENT 相对崩塌基线续跑继承（§339）：已在上面从视图赋值，这里只回显。
-            if self._ent_peak is not None:
+            if self.guard_trip.ent_peak is not None:
                 log(
-                    f"[run_rl] resume: inherited entropy peak={self._ent_peak:.3f} (F4 ENT baseline)"
+                    f"[run_rl] resume: inherited entropy peak={self.guard_trip.ent_peak:.3f} (F4 ENT baseline)"
                 )
         self._start_it = start_it
         _kickstart_startup_check(args, start_it)
