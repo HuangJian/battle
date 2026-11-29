@@ -65,6 +65,16 @@ def test_plan_units_skips_empty_and_rejects_negative_stage() -> None:
         emo.plan_units(_spec(units=[{"stageId": -1, "seeds": [1]}]))
 
 
+def test_plan_units_passes_custom_stage_json() -> None:
+    """A 层固定池：stageId 2000+ 的自定义关必须把 stageJson 原样传给 agent
+    （空串会让 export-eval-game 按内置关索引解析 → 评错关）。"""
+    units = emo.plan_units(
+        _spec(units=[{"stageId": 2000, "seeds": [1], "stageJson": '{"name":"s0"}'}])
+    )
+    assert units[0]["stageId"] == 2000
+    assert units[0]["stageJson"] == '{"name":"s0"}'
+
+
 def test_plan_units_keeps_ts_corpus_order() -> None:
     """行序口径：unit 顺序 = 调用方给的顺序（TS 侧按 stage 升序构造），seed 顺序原样。"""
     units = emo.plan_units(_spec(units=[{"stageId": 2, "seeds": [5, 4, 6]}]))

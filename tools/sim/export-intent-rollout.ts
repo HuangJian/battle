@@ -32,7 +32,7 @@ import { decodeStageGrid } from '../../src/nn/config-stage'
 import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
-import { START_LIVES, BASE_POS } from '../../src/constants'
+import { BASE_POS, START_LIVES } from '../../src/constants'
 import { OBS_SCHEMA_MAJOR, OBS_CHANNELS, BOARD, SCALAR_DIM } from '../../src/nn/obs-encoder'
 import { buildIntentModelFromText, type IntentModelLike } from '../../src/nn/infer'
 import { IntentExecutor } from '../../src/nn/intent-executor'
@@ -47,6 +47,13 @@ import { writeNpy } from '../../src/nn/npy'
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs'
 import { RNG } from '../../src/utils/RNG'
 import { buildPack, serviceElapsedSec } from './pack-container'
+import {
+  createGameTelemetry,
+  gameMetricValues,
+  observeGameEvents,
+  observeGameTick,
+  type GameTelemetry,
+} from './rollout-telemetry'
 import { runServe } from './serve-loop'
 import { INTENT_IDS } from '../../src/ai/intent/vocab'
 import {
@@ -57,7 +64,6 @@ import {
   shapingMult,
   settleWindow,
 } from '../../src/nn/intent-rl-reward'
-import { GRID, CELL, ENEMIES_PER_STAGE } from '../../src/constants'
 import {
   scoreRun,
   V7_SCORE_CONFIG,
@@ -129,26 +135,6 @@ export function sampleCat(
   return { idx: n - 1, logp: Math.log(ps[n - 1] + 1e-8) }
 }
 
-function countBaseWall(world: World): number {
-  // 与 runner 的 countBaseWall 同一环格定义（8 格保护圈，brick/steel 算完整）。
-  const bc = BASE_POS.col
-  const br = BASE_POS.row
-  let n = 0
-  for (let col = bc - 1; col <= bc + 2; col++) {
-    if (isSolid(world, col, br - 1)) n++
-  }
-  for (let row = br; row <= br + 1; row++) {
-    if (isSolid(world, bc - 1, row)) n++
-    if (isSolid(world, bc + 2, row)) n++
-  }
-  return n
-}
-
-function isSolid(world: World, col: number, row: number): boolean {
-  const t = world.tileMap.get(col, row)
-  return t === 'brick' || t === 'steel'
-}
-
 /** 基地保护环格（countBaseWall 口径）——环内清砖计入基地墙损、不计 BRICK_CLEAR。 */
 function isBaseRingCell(col: number, row: number): boolean {
   const bc = BASE_POS.col
@@ -192,6 +178,12 @@ interface RunResult {
   /** v7 godai-score 诊断（HTML 报告 score_mean/baseIntegrity/击杀数；reward 另用意图窗口）。 */
   score: number
   dims: Record<string, { value: number | null; raw: number }>
+  /** 逐局 telemetry（manifest 逐局字段的唯一来源；不进 shard）。 */
+  telemetry: GameTelemetry
+  /** canonical 逐局指标快照（plan/intent-course-full-metrics §2.1）。 */
+  metricValues: Record<string, number>
+  enemyTotal: number
+  startLives: number
 }
 
 // ---- v7 诊断打分配置（与 export-rl-rollout 同款守家优先 RL 败局带）----
@@ -307,23 +299,15 @@ export function runOne(
   world.loadStageData(stage as never, customStage ? 0 : stageIdx)
 
   const intentCounts = Array.from({ length: actDim }, () => 0)
+  // `kills` 是**事件口径**的玩家击杀（INTENT_REWARD.KILL 与 summary.totalKills 的历史口径）；
+  // 指标列 `kills` 走 `world.killCount`（含 bomb 清屏），两者刻意不同源——与 per-tick
+  // 导出器的分工一致，别在这里合并。
   let kills = 0
-  let prevWalls = countBaseWall(world)
-  const baseWallTotalInitial = prevWalls // 初始保护环格数（baseIntegrity 分母）
   let t = 0
   let outcome: string = 'timeout'
 
-  // ---- v7 诊断 telemetry（scoreRun 消费；与 export-rl-rollout 同口径）----
-  let playerShots = 0
-  let playerDeaths = 0
-  let powerUpsSpawned = 0
-  let powerUpsCollected = 0
-  let firstKillTick: number | undefined
-  let basePressureSum = 0
-  let basePressureSamples = 0
-  const cellsVisited = new Set<number>()
-  const seenPuIds = new Set<number>()
-  let prevLivePuIds = new Set<number>()
+  // ---- 逐局 telemetry（scoreRun + 控制台画像；类口径唯一实现 = rollout-telemetry.ts）----
+  const tel = createGameTelemetry(world, stage)
 
   while (t < maxTicks) {
     const phiBefore = potential(world)
@@ -334,20 +318,19 @@ export function runOne(
     windowShaping += shaping
 
     // 逐 tick 密集分量（窗口累计；击杀/清砖/拾取记产出）。
+    // 事件数组喂两个读者：`observeGameEvents`（逐局 telemetry 唯一实现）与下方 reward
+    // 分支（意图窗口奖励）。`consumeEvents()` 是一次性队列 ⇒ 先取一次再共享。
+    const events = world.consumeEvents()
+    const tally = observeGameEvents(tel, events, t)
     let dense = 0
-    let collectedThisTick = 0
-    for (const e of world.consumeEvents()) {
+    for (const e of events) {
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player') {
           dense += INTENT_REWARD.KILL
           kills++
-          if (firstKillTick === undefined) firstKillTick = t - 1
           windowOutput = true
         }
-        if (e.tank?.isPlayer) {
-          dense += INTENT_REWARD.LIFE_LOSS
-          playerDeaths++
-        }
+        if (e.tank.isPlayer) dense += INTENT_REWARD.LIFE_LOSS
       } else if (e.type === 'terrain_destroyed') {
         if (e.by === 'player' && !isBaseRingCell(e.col, e.row)) {
           dense += INTENT_REWARD.BRICK_CLEAR
@@ -355,40 +338,17 @@ export function runOne(
         }
       } else if (e.type === 'powerup_collected') {
         dense += INTENT_REWARD.PICKUP
-        powerUpsCollected++
-        collectedThisTick++
         windowOutput = true
-      } else if (e.type === 'bullet_fired' && (e.bullet as { isPlayer?: boolean })?.isPlayer) {
-        playerShots++
       }
     }
-    // power-up census（seen-ids + same-tick pickup 对账，镜像 export-rl-rollout）。
-    {
-      const live = new Set<number>()
-      for (const pu of world.powerUps) {
-        live.add(pu.id)
-        if (!seenPuIds.has(pu.id)) {
-          seenPuIds.add(pu.id)
-          powerUpsSpawned++
-        }
-      }
-      let vanished = 0
-      for (const id of prevLivePuIds) if (!live.has(id)) vanished++
-      powerUpsSpawned += Math.max(0, collectedThisTick - vanished)
-      prevLivePuIds = live
+    // 基地环墙损失 / 到访格 / 基地压力 / 停滞 / 清场 tick：全走共享的逐 tick 收尾。
+    // tick 传 `t + 1`：与 per-tick 导出器的「清场 tick = 已推进后的拍号」同口径。
+    const wallsBefore = tel.baseWallIntact
+    observeGameTick(tel, world, tally, { tick: t + 1, pressure: -phiAfter })
+    if (tel.baseWallIntact < wallsBefore) {
+      dense += (tel.baseWallIntact - wallsBefore) * INTENT_REWARD.BASE_WALL_LOSS
     }
-    const wallsNow = countBaseWall(world)
-    if (wallsNow < prevWalls) dense += (wallsNow - prevWalls) * INTENT_REWARD.BASE_WALL_LOSS
-    prevWalls = wallsNow
     windowReward += dense
-    if (world.player?.alive) {
-      const col = Math.floor((world.player.x + world.player.w / 2) / CELL)
-      const row = Math.floor((world.player.y + world.player.h / 2) / CELL)
-      cellsVisited.add(row * GRID + col)
-    }
-    // baseSafety 诊断：每 tick 采样 base pressure（= -potential，复用已算值）。
-    basePressureSum += -phiAfter
-    basePressureSamples++
 
     t++
     if (world.state === 'stageclear' || world.state === 'victory' || world.state === 'gameover') {
@@ -419,8 +379,8 @@ export function runOne(
 
   // ---- v7 诊断打分（HTML 报告 score_mean/baseIntegrity/击杀数；与 reward 解耦）----
   const baseAlive = !world.tileMap.isBaseDestroyed()
-  const baseWallIntact = countBaseWall(world)
-  const baseWallTotal = baseWallTotalInitial
+  const baseWallIntact = tel.baseWallIntact
+  const baseWallTotal = tel.baseWallTotal
   const scorable = {
     outcome,
     ticks: t,
@@ -429,21 +389,22 @@ export function runOne(
       lives: world.lives,
       baseAlive,
     },
-    firstKillTick,
+    firstKillTick: tel.firstKillTick,
     telemetry: {
-      enemyTotal: (stage as { enemyCount?: number })?.enemyCount ?? ENEMIES_PER_STAGE,
-      startLives: world.difficulty?.startLives ?? START_LIVES,
-      playerDeaths,
-      playerShots,
-      powerUpsSpawned,
-      powerUpsCollected,
-      starsCollected: 0,
+      enemyTotal: tel.enemyTotal,
+      startLives: tel.startLives,
+      playerDeaths: tel.playerDeaths,
+      playerShots: tel.playerShots,
+      powerUpsSpawned: tel.powerUpsSpawned,
+      powerUpsCollected: tel.powerUpsCollected,
+      starsCollected: tel.starsCollected,
       finalPlayerLevel: world.playerLevel,
       baseWallIntact,
       baseWallTotal,
-      basePressureMean: basePressureSamples > 0 ? basePressureSum / basePressureSamples : 0,
-      basePressureSamples,
-      cellsVisited: cellsVisited.size,
+      basePressureMean:
+        tel.basePressureSamples > 0 ? tel.basePressureSum / tel.basePressureSamples : 0,
+      basePressureSamples: tel.basePressureSamples,
+      cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
   } as never
@@ -464,6 +425,10 @@ export function runOne(
     optionLine,
     score: scored.score,
     dims,
+    telemetry: tel,
+    metricValues: gameMetricValues(tel, world, t),
+    enemyTotal: tel.enemyTotal,
+    startLives: tel.startLives,
   }
 }
 
@@ -572,6 +537,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let optionLine = false
   const intentAcc: number[] = []
   const perGame: string[] = []
+  /** 最近一局的单局 manifest（`--pack` 单局容器用：容器里必须是**逐局**画像，
+   *  不是批次 summary —— 2026-11-29 intent 四列/行为面板全空的根因）。 */
+  let lastManifest: Record<string, unknown> | null = null
   const scoreList: number[] = []
   const dimAcc: Record<string, number[]> = {}
 
@@ -621,12 +589,43 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         // v7 诊断（HTML 报告 baseIntegrity 等读取）。
         score: res.score,
         dims: res.dims,
+        // ---- 逐局画像（控制台四列/行为面板的数据源）----
+        // 键名 = `rollout-telemetry` 的 canonical 列名；`compact_per_game` 只留
+        // `_PER_GAME_FIELDS` 里的非空键，所以这里必须把**顶层同名列**一并写出来。
+        // ⚠ 不写 `metrics_version`：intent shard 没有 metrics.npy，加了会被发布端的
+        // 行宽门整轮剔掉（tests/remote/test_intent_core.py 守着）。
+        playerDamageTaken: res.telemetry.playerDamageTaken,
+        playerDeaths: res.telemetry.playerDeaths,
+        powerUpsCollected: res.telemetry.powerUpsCollected,
+        powerUpsSpawned: res.telemetry.powerUpsSpawned,
+        puSpawnBomb: res.telemetry.puSpawnBomb,
+        puSpawnTank: res.telemetry.puSpawnTank,
+        puSpawnFreeze: res.telemetry.puSpawnFreeze,
+        puSpawnShield: res.telemetry.puSpawnShield,
+        puSpawnStar: res.telemetry.puSpawnStar,
+        puGotBomb: res.telemetry.puGotBomb,
+        puGotTank: res.telemetry.puGotTank,
+        puGotFreeze: res.telemetry.puGotFreeze,
+        puGotShield: res.telemetry.puGotShield,
+        starsCollected: res.telemetry.starsCollected,
+        stuckTicks: res.telemetry.stuckTicks,
+        baseWallTotal: res.telemetry.baseWallTotal,
+        baseWallIntact: res.telemetry.baseWallIntact,
+        baseAlive: res.metricValues.baseAlive,
+        enemyTotal: res.enemyTotal,
+        startLives: res.startLives,
+        playerLevel: res.metricValues.playerLevel,
+        cellsVisited: res.metricValues.cellsVisited,
+        firstKillTick: res.metricValues.firstKillTick,
+        clearTick: res.metricValues.clearTick,
+        metricValues: res.metricValues,
         // M1d / D14：自定义关标记与语料血缘（PPO 远端装载校验用；自定义关会话级）。
         ...(stageJson ? { customStages: '1' } : {}),
         ...(courseFp ? { course_fp: courseFp } : {}),
         ...(corpusFp ? { corpus_fp: corpusFp } : {}),
         ...(wver ? { wver, node: nodeLabel } : {}),
       }
+      lastManifest = manifest
       if (res.shard.n > 0) writeIntentShard(`${outDir}/${shardName}`, res.shard, manifest, actDim)
       totalSamples += res.shard.n
       totalTicks += res.ticks
@@ -706,8 +705,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       name,
       data: readFileSync(`${shardDir}/${name}`),
     }))
+    // 容器 manifest = 批次 summary ∪ **单局** manifest（逐局画像优先）：
+    // `combine_reports` 仍能直通（`games`=1 + `outcomes` + `totalSamples` 由 summary 提供，
+    // `tests/remote/test_intent_core.py` 的 D14/聚合契约不变），而
+    // `payload_pack._manifests` → `compact_per_game` 拿到 kills/ticks/telemetry/metricValues。
     const packManifest = {
       ...summary,
+      ...lastManifest,
       stage: stages[0],
       seed: seeds[0],
       mode: 'rollout',

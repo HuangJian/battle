@@ -7,6 +7,43 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §173 intent 课程的评估读数补齐：A 层固定池 + `eval_log.jsonl` 单账本 + 公共 telemetry（2026-11-29）
+
+**背景（= §172 的余波）**：`hier-option-3` 的 391 轮里，训练 rollout 的逐局画像只有
+`{stage, seed}` 两键（`export-intent-rollout.ts --pack` 的 manifest 曾是**批次 summary**，
+不含逐局字段），干净评估的手搓 summary 只有 4 字段且写进 `training_log.jsonl`——而控制台
+（`dashboard/src/server/iters.ts::readEvalSummaries`）、门控趋势（`worker/gate_inputs.py::
+read_trend_rows`）与止损（`worker/stop_loss.py`）只读 `eval_log.jsonl` 的 `eval_summary`。
+结果：391 轮账本零条 summary，只有 35 局训练 rollout 的 ±7pp 噪声；人工补跑的 70 局面板
+（it391）25/70 = **35.7%** 才让「训练一直在进步」第一次可见。
+
+**三条口径（用户拍板）**
+1. **抽公共模块**：`tools/sim/rollout-telemetry.ts` 持有 `Telemetry`/`METRICS_DIM`/
+   `METRICS_COLUMN_NAMES`/`buildMetricsRow`/`countBaseWall`/`GameTelemetry` 等；
+   `export-rl-rollout.ts` 改为 import + re-export（历史 import 面不变），intent 导出器同一口径。
+2. **统一进 `eval_log.jsonl`**：`dispatch_eval_bg_m1` 先写逐局行（`write_m1_game_rows`）
+   再 `settle_eval_summary`（`wver/games/wins/winRate/outcomes/dropped/course_fp` 全字段），
+   `append_row` 补 `baseline`/`delta`/`panel`；不再写 `training_log.jsonl`；
+   `read_eval_summary` 先读新账本、回落旧文件。
+3. **评估切 A 层固定池**：`run_clean_eval` = 课程 `eval_stages`（2000-2034）×
+   `a_eval_seed_list(it, eval_seeds)`（固定池前缀 2000000001…）⇒ 与 per-tick A 面板逐点可比；
+   无课程 level 的旧调用落 legacy 面板（`all` × 1-N）并**响亮**记 `panel="legacy"`。
+
+**m1-eval 的 id 语义**：`--stages` 全部 ≥ 2000 ⇒ 自定义关 id 语义（`stageIndex` = 关 id，
+必须配 `--stage-json-file`，数组第 i 项 ↔ 2000+i）；否则旧 1-based 内置关位置（逐字节不变）；
+混用响亮 `exit 2`。分派 spec 的 unit 带 `stageJson`，`eval_m1_once.plan_units` 原样透传。
+
+**断代**：切点前后的 intent eval 不可混读（stage/seed 空间不同）。历史行保留、不迁移；
+新 summary 带 `panel`。首次 A 面板读数 = 部署后下一个评估点（`eval_every=10` ⇒ it400）。
+
+**不做**：93 列 Φ 全套（intent 奖励 `intent-window-v1` 无 Φ 语义；`metricValues` 只发
+canonical 可测子集，缺键 = unknown）；不写 `metrics_version`（发布端行宽门会整轮剔）。
+
+**验证**：`tests/sim/rollout-telemetry.test.ts`、`tests/intent-pack-metrics.test.ts`、
+`tests/m1-eval-stage-ids.test.ts`、`nn-training/tests/trainer/test_eval_m1_{pool,summary}.py`、
+`test_eval_m1_once.py`（stageJson 透传）；`bun run check` 2953 pass、`bun run build` 绿、
+dashboard `2253 pass`、`freeze:check` OK。
+
 ## §172 hier-option-3 的 **391 轮盲评**：课程 mode 后置把 `eval_at` 烤成空串，`eval_every` 被完全忽略（2026-11-29）
 
 **现象**：`tmp/hier-option-3/training_log.jsonl` 跑满 391 轮，`run_start.args` 里

@@ -14,7 +14,10 @@
   * 逐局行随 `scorable`（scoreV7 的完整输入：finalState + telemetry）原样回传——
     TS 侧用同一份 `scoreRun` 打分，不做字段级搬运 ⇒ 不会两端漂移。为此 runner 以
     `include_scorable=True` 打开（默认关，A/B/C 层的行逐字节不变）。
-  * 内置关 = `stageId` 0..34，`stageJson` 空 ⇒ agent/export-eval-game 走内置关解析。
+  * 关身份：内置关 = `stageId` 0..34（`stageJson` 空 ⇒ agent 走内置关解析）；
+    A 层固定池 = 课程自定义关 id `2000+`（`stageJson` 由 TS 侧从
+    `--stage-json-file` 按 id 取好传进来，agent 侧 `stageJsonSupport` 能力位门后
+    走 `export-eval-game --stage-json`）。
   * lives/level **不做覆盖**（unit 不带这两个键）：难度默认说了算，与 TS 分派路径
     不传 livesOverride 的语义一致（写死 3 会把难度默认硬编码成常数）。
   * 断点续跑 = runDir 里的 eval_log（同 wver 的 (stage,seed) 由 `_done_keys` 跳过）；
@@ -63,7 +66,8 @@ def plan_units(spec: dict) -> list[dict]:
     """spec → B 层 unit 列表（纯函数，可单测）。
 
     调用方显式给 units（TS 侧负责语料/重跑子集），本函数只做**校验 + 归一**：
-    每 unit 一个 stageId（内置关索引）+ 一组 seed，空 seed / 越界 stage 直接拒。
+    每 unit 一个 stageId（内置关索引 **或** 课程自定义关 id `2000+`）+ 一组 seed，
+    空 seed / 负数 stage 直接拒。`stageJson` 原样透传（自定义关必需；内置关空串）。
     这样 TS 的「错误局重跑」只需把子集 spec 再发一次，语料口径仍只有一处。
     """
     policy = str(spec.get("policy") or "nn")
@@ -74,14 +78,15 @@ def plan_units(spec: dict) -> list[dict]:
         if not seeds:
             continue
         if stage_id < 0:
-            raise ValueError(f"stageId must be >= 0 (built-in stage index), got {stage_id}")
+            raise ValueError(f"stageId must be >= 0 (built-in index or custom id), got {stage_id}")
         out.append(
             {
                 "rung": f"{policy}·s{stage_id}",
                 "stageId": stage_id,
                 "seeds": seeds,
-                # 内置关：空 stageJson（agent/export 侧按 stage 索引解析）
-                "stageJson": "",
+                # 内置关：空 stageJson（agent/export 侧按 stage 索引解析）；
+                # 自定义关（2000+）：TS 侧从 `--stage-json-file` 取好的 JSON 串。
+                "stageJson": str(u.get("stageJson") or ""),
                 "maxTicks": int(spec.get("maxTicks") or 36000),
                 "difficulty": str(spec.get("difficulty") or "hard"),
                 "ckpt": str(spec.get("weights") or ""),

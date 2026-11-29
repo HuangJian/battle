@@ -106,6 +106,18 @@
 
 ---
 
+## §76 intent 课程的 `metricValues` = canonical 子集（93 列 Φ 不存在；勿按 per-tick 面板期望）（2026-11-29）
+
+intent 逐局画像（`tools/sim/export-intent-rollout.ts` → `--pack` manifest →
+`worker/reports.py::_PER_GAME_FIELDS` → `compact_per_game`）的 `metricValues` 只发
+`tools/sim/rollout-telemetry.ts` 的 canonical 可测子集。`METRICS_COLUMN_NAMES` 的 93 列 Φ
+（wallPress/pickupDist/环内事件流…）在 intent 轨迹上**没有语义**（intent 奖励 =
+`intent-window-v1`，不消费 Φ）——**不要**按 per-tick 面板去期望这些列；缺键 = unknown，
+读方不得把缺失当 0。同一模块也是 per-tick 指标的单一定义点（`export-rl-rollout.ts` 仅
+re-export 保持历史 import 面）。
+
+---
+
 ## §75 评估链推理规则：B8/B10 空枪门接入 `inference_rules`（2026-11-13）
 
 **背景**：B8（通用废射门）与 B10（预测门）在 ep80/hard 的 700 对确认中分别

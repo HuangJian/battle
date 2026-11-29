@@ -37,7 +37,7 @@
  * （`policy.evalLocalSlots` → `rl.local_slots`，`--dist-local` 可显式覆盖）。
  */
 
-import { STAGES } from '../../src/config/stages'
+import { selectStages, type StageSelection } from './m1-stage-spec'
 import { DEFAULT_GOD_AI_PARAMS, type GodAIParams } from '../../src/ai/GodAIInput'
 import { AdaptiveSimWorkerPool, physicalCores } from './sim-pool'
 import {
@@ -264,20 +264,37 @@ async function main(): Promise<void> {
   }
   const iterId = arg('iter-id', `m1eval-${Date.now()}`)!
 
-  let stages
-  let stageNames: string[]
-  if (stageSpec === 'all') {
-    stages = STAGES
-    stageNames = STAGES.map((s) => s.name)
-  } else if (stageSpec.includes('-')) {
-    const [a, b] = stageSpec.split('-').map(Number)
-    stages = STAGES.slice(a - 1, b)
-    stageNames = stages.map((s) => s.name)
-  } else {
-    const idx = parseInt(stageSpec, 10) - 1
-    stages = [STAGES[idx]]
-    stageNames = [STAGES[idx].name]
+  // ---- 评估语料（2026-11-29，plan/intent-course-full-metrics §2.3）----
+  // `--stages` 两种语义：
+  //   · 旧（默认）：1-based **内置关位置**（`all` / `1-5` / `7`）——逐字节不变；
+  //   · 新：**stage id 列表**（全部 ≥ CUSTOM_STAGE_BASE=2000，如 `2000-2034`），必须配
+  //     `--stage-json-file`（JSON 数组，第 i 项 ↔ id `2000+i`）。id 与 per-tick A 层
+  //     同编号（`worker/eval_track.a_eval_seed_list` 的固定池）⇒ 读数逐点配对可比。
+  // 混用（`0-2001`）响亮退出：静默按某一种解释跑就是在评错关。
+  const stageJsonFile = arg('stage-json-file', '')
+  let stageJsonArr: unknown[] | null = null
+  if (stageJsonFile) {
+    try {
+      const parsed = JSON.parse(readFileSync(stageJsonFile, 'utf8')) as unknown
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        throw new Error('必须是非空的 stageJson 对象数组')
+      }
+      stageJsonArr = parsed
+    } catch (e) {
+      process.stderr.write(
+        `[m1-eval] --stage-json-file 非法（${stageJsonFile}）：${(e as Error).message}\n`,
+      )
+      process.exit(2)
+    }
   }
+  let selection: StageSelection
+  try {
+    selection = selectStages(stageSpec, stageJsonArr)
+  } catch (e) {
+    process.stderr.write(`[m1-eval] ${(e as Error).message}\n`)
+    process.exit(2)
+  }
+  const { stages, stageNames, ids: taskStageIds, stageJsonById } = selection
   const seeds = parseRange(seedSpec)
 
   process.stderr.write(
@@ -297,7 +314,9 @@ async function main(): Promise<void> {
         difficulty,
         params: DEFAULT_GOD_AI_PARAMS as GodAIParams,
         maxTicks,
-        stageIndex: si,
+        // id 语义下 `stageIndex` = 关 id（perGame / ledger / 分派 spec 的身份）；
+        // 旧语义 = 数组位置（历史行为逐字节不变）。
+        stageIndex: taskStageIds ? taskStageIds[si] : si,
         policy,
         nnWeightsDir: weightsDir,
         intentWeightsDir: intentWeights,
@@ -556,6 +575,7 @@ async function main(): Promise<void> {
     iterId,
     runDir: resolve(`${outPath}.m1run`),
     out: resolve(`${outPath}.m1run/rows.jsonl`),
+    ...(stageJsonById.size > 0 ? { stageJsonById } : {}),
   }
   // 错误局重跑（rollout clean-eval 的 CLEAN_EVAL_MAX_RETRY 语义）：错误局最多再跑 2 次。
   let todo = tasksTodo
@@ -896,6 +916,8 @@ export interface DistCtx {
   iterId: string
   runDir: string
   out: string
+  /** stage id → stageJson 串（自定义关 id 语义才非空；旧语义缺省）。 */
+  stageJsonById?: Map<number, string>
 }
 
 /** Python 侧 spec 契约（`nn-training/trainer/eval_m1_once.py --spec`）。 */
@@ -912,7 +934,7 @@ export interface M1DistSpec {
   fresh: boolean
   windowSec: number
   taskTimeoutSec: number
-  units: Array<{ stageId: number; seeds: number[] }>
+  units: Array<{ stageId: number; seeds: number[]; stageJson?: string }>
 }
 
 /**
@@ -946,7 +968,10 @@ export function buildDistSpec(ctx: DistCtx, tasks: SimTask[], fresh: boolean): M
     taskTimeoutSec: Math.round(ctx.maxTicks / 20 + 120),
     units: [...byStage.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([stageId, seeds]) => ({ stageId, seeds })),
+      .map(([stageId, seeds]) => {
+        const sj = ctx.stageJsonById?.get(stageId)
+        return sj ? { stageId, seeds, stageJson: sj } : { stageId, seeds }
+      }),
   }
 }
 
