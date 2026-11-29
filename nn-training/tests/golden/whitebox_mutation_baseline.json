@@ -414,8 +414,6 @@
     "tests/remote/test_offline_boot_push.py": 3,
     "tests/remote/test_offline_deliver_async.py": 1,
     "tests/remote/test_offline_deliver_proc.py": 1,
-    "tests/remote/test_offline_eval_cloud.py": 1,
-    "tests/remote/test_offline_eval_wiring.py": 5,
     "tests/remote/test_opt_delta_land.py": 1,
     "tests/remote/test_payload_slim.py": 1,
     "tests/remote/test_plan_rotation_cloud.py": 4,

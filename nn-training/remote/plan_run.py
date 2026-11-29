@@ -131,9 +131,6 @@ from remote.plan_handoff import (
     _seed_start_checkpoint as _seed_start_checkpoint,
 )
 from remote.plan_handoff import (
-    _setup_cloud_eval as _setup_cloud_eval,
-)
-from remote.plan_handoff import (
     _stored_opt_sha as _stored_opt_sha,
 )
 from remote.plan_handoff import (
@@ -141,6 +138,9 @@ from remote.plan_handoff import (
 )
 from remote.plan_handoff import (
     open_run_context as open_run_context,
+)
+from remote.plan_handoff import (
+    setup_cloud_eval as setup_cloud_eval,
 )
 from remote.plan_handoff import (
     verify_plan_file as verify_plan_file,
@@ -927,7 +927,7 @@ def _drain_cloud_eval(ctx: RunContext, it: int) -> None:
         ctx.log(f"WARN: 云机评估收线异常（忽略）：{type(e).__name__}: {e}")
 
 
-def _maybe_cloud_eval(ctx: RunContext, it: int) -> None:
+def maybe_cloud_eval(ctx: RunContext, it: int) -> None:
     """提交 + 立刻有界收线（**旧口径**：调用方在轮边界上，等评估落地才走）。
 
     ⚠ 生产路径（`_drive`）已改成「PPO 开跑时 `_submit_cloud_eval`、轮边界 `_drain_cloud_eval`」；
@@ -942,7 +942,7 @@ def runner_timeout(ctx: RunContext) -> float:
     return float(getattr(getattr(ctx, "eval_runner", None), "drain_timeout_sec", 600.0) or 600.0)
 
 
-def _close_eval(ctx: RunContext, *, timeout: float | None = None) -> None:
+def close_eval(ctx: RunContext, *, timeout: float | None = None) -> None:
     """段末收线：给在飞的云机评估有界时间落账（三个出口都要调）。**永不抛**。
 
     不调的话，段末那一刻还在飞的局随进程一起消失，那一轮没有 summary——白评一轮
@@ -1094,7 +1094,7 @@ def _drive(ctx: RunContext, *, session: list[dict], start_from: int) -> dict:
             seg_end_kind=_seg_end_kind(ctx.plan, state="noop", it_end=start_from),
         )
         ctx.close_delivery()
-        _close_eval(ctx)
+        close_eval(ctx)
         return _combined(ctx, last_it=start_from, session=session, state="noop")
     # rollout 并行度与段边界同**一行**（2026-10-29 日志瘦身）：它是每段一次的本机规模派生值，
     # 计划里钉着的是**导出机**的值——两者不同时说出来，「明明改大了并发却不见快」没法归因。
@@ -1172,11 +1172,11 @@ def _drive(ctx: RunContext, *, session: list[dict], start_from: int) -> dict:
         ctx.deliver_final(it_end=prev, state="failed", summary=fail_summary)
         ctx.close_delivery(timeout=min(DRAIN_FLUSH_SEC, 30.0))  # 失败收尾少等：先让人看到失败
         # 失败也要收评估：已评的局是「这条腿到底怎么样」的一手证据（比失败本身更有用）
-        _close_eval(ctx, timeout=min(runner_timeout(ctx), 120.0))
+        close_eval(ctx, timeout=min(runner_timeout(ctx), 120.0))
         raise
     # 收尾顺序刻意是「评估 → 产物打包 → 补传摘要」：finalize 打的 artifacts.zip 要**包含**
     # 刚收完线的评估账本（eval_log.jsonl），而摘要里报的行数/末轮才与包一致。
-    _close_eval(ctx)
+    close_eval(ctx)
     summary = {"last_it": prev, "rows": len(ctx.store.rows), "session": len(session)}
     ctx.store.finalize(
         state="complete" if stopped == "complete" else stopped,

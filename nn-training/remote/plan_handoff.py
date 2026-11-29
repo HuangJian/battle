@@ -7,14 +7,14 @@
 * **计划校验** —— `verify_plan_file`（sha / 形状 / pairs_fp 三道门；worker 在 kind=run 的尾巴上调用）。
 * **取包播种** —— `open_run_context` + 9 个助手（demo/ref blob / opt 字节 / TS 运行时树 / 起始 checkpoint）。
 * **上下文** —— `RunContext`（交接面与引擎之间的**唯一接口**；含 `deliver_*` 三薄委托）。
-* **评估装配** —— `_setup_cloud_eval` / `_eval_job_builder` / `_eval_round_done`：后台评估腿的**起始
-  半边**；驱动/收线半边（`_maybe_cloud_eval` / `_close_eval`）留守引擎——两半只通过 `ctx.eval_*` 槽位耦合。
+* **评估装配** —— `setup_cloud_eval` / `_eval_job_builder` / `_eval_round_done`：后台评估腿的**起始
+  半边**；驱动/收线半边（`maybe_cloud_eval` / `close_eval`）留守引擎——两半只通过 `ctx.eval_*` 槽位耦合。
 
 ## 槽位契约（`ctx.eval_*`：谁写谁读）
 
-本模块**写**：`eval_on_cloud` / `eval_plan` / `eval_slots` / `eval_runner`（`_setup_cloud_eval` 一处
+本模块**写**：`eval_on_cloud` / `eval_plan` / `eval_slots` / `eval_runner`（`setup_cloud_eval` 一处
 写入；失败路径只写 `eval_on_cloud=False`），并在 `_eval_job_builder` 里**读** `eval_game_timeout_sec`。
-引擎（`_maybe_cloud_eval` / `runner_timeout` / `_close_eval`）**读**前四个槽并驱动收线。
+引擎（`maybe_cloud_eval` / `runner_timeout` / `close_eval`）**读**前四个槽并驱动收线。
 改任一槽的名字/含义 = 同时改两模块（守卫 `tests/remote/test_plan_handoff_split.py` 钉住写入面）。
 
 ## 依赖方向
@@ -27,7 +27,7 @@ remote.offline_deliver, biz.plan}`（全向下，DAG）。**零**引用 `remote.
 
 本模块读的模块全局（`EVAL_ALTERNATE_WAIT_SEC` / `time` / `TS_TREE_DIR` …）解析在**本模块命名空间**：
 要拦交接面请 patch `remote.plan_handoff.*`（patch 门面 = 改副本，不生效）。注意
-`EVAL_ALTERNATE_WAIT_SEC` 有**双读者**：`_setup_cloud_eval`（本模块）与 `_maybe_cloud_eval`（引擎）
+`EVAL_ALTERNATE_WAIT_SEC` 有**双读者**：`setup_cloud_eval`（本模块）与 `_drain_cloud_eval`（引擎）
 各读各家的绑定——patch 一处不影响另一处（守卫钉住这条事实）。
 """
 
@@ -91,7 +91,7 @@ TS_CODE_ZIP_NAME = "ts_code.zip"
 
 #: 一轮评估**提交后**等它收线的时限（秒）——「交替」就是在这里做出来的。
 #:
-#: 为什么必须等（2026-09-25 云机卡死取证）：`_maybe_cloud_eval` 在 checkpoint 之后提交评估，
+#: 为什么必须等（2026-09-25 云机卡死取证）：`_drain_cloud_eval` 在 checkpoint 之后收线评估，
 #: 而**下一轮的第一步就是 rollout**（`_run_with_retries` → `run_job` → `run_iter_rollout`），
 #: 两条腿因此是**同时**各开满一份（96 核配额上 220+220；而那个 220 本身就是把宿主机报的
 #: 224 核当成配额的产物，见 `common.platform_utils.effective_cores`）—— 旧注释那句「rollout 与 eval
@@ -386,7 +386,7 @@ class RunContext:
         self.round_forms = round_forms
         #: TS 运行时树的**实际根**（云机评估的 `cwd`：`tools/sim/export-eval-game.ts` 在那儿）。
         self.ts_tree_dir = ts_tree_dir
-        #: 云机评估的后台执行者 / 口径（`_setup_cloud_eval` 装配；None = 不评估）。
+        #: 云机评估的后台执行者 / 口径（`setup_cloud_eval` 装配；None = 不评估）。
         #: 执行者在**后台线程**里跑局（与下一轮 PPO 并行），所以这里的属性是可变引用。
         self.eval_runner: Any = None
         self.eval_plan: Any = None
@@ -1046,7 +1046,7 @@ def _carry_ts_tree(ctx: RunContext, *, ts_code_cache_dir: Path | None, ts_tree: 
         ctx.log(f"TS 运行时拷贝失败（续跑时需自带 --ts-root）: {e}")
 
 
-def _setup_cloud_eval(ctx: RunContext) -> None:
+def setup_cloud_eval(ctx: RunContext) -> None:
     """建云机评估的**后台**执行者（与下一轮 PPO 并行）。无可评语料/环境不对 ⇒ 关掉，不拖训练。
 
     为什么不是「直接调 run_cloud_eval」：那是阻塞式（本机 100 局 × 0.8s ≈ 80s 占满一个
@@ -1092,9 +1092,6 @@ def _setup_cloud_eval(ctx: RunContext) -> None:
     ctx.eval_runner = CloudEvalRunner(
         _eval_job_builder(ctx, ep), log=ctx.log, on_round_done=_eval_round_done(ctx)
     )
-
-
-setup_cloud_eval = _setup_cloud_eval
 
 
 def _eval_round_done(ctx: RunContext) -> Callable[[int, dict], None]:
@@ -1274,7 +1271,7 @@ def _eval_job_builder(ctx: RunContext, ep: Any) -> Callable[[int], CloudEvalSpec
     #: 每轮 build 都重建一次（runner 串行评轮）⇒ 上一轮的 game 目录/权重当场回收，占用有界。
     holder = _EvalLayout()
     # 可选依赖：`remote.offline_eval` 在截断的代码快照里可能整个不在（`rl` 包缺席）。
-    # 这里与 `_setup_cloud_eval` 同口径延迟 import；它已在本模块的依赖闭集白名单里（L2 ⇐ L5）。
+    # 这里与 `setup_cloud_eval` 同口径延迟 import；它已在本模块的依赖闭集白名单里（L2 ⇐ L5）。
     from remote.offline_eval import CloudEvalSpec
 
     def _layout() -> scratch.ScratchLayout | None:

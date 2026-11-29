@@ -29,6 +29,28 @@
 
 ---
 
+## §463 P0-8 第四十七刀：云评估编排函数公开化（2026-11-30）
+
+`plan_handoff._setup_cloud_eval` / `plan_run._maybe_cloud_eval` / `plan_run._close_eval` 改为
+`setup_cloud_eval` / `maybe_cloud_eval` / `close_eval`，函数体与三个段末收线调用时序不变；
+删除原私有名与 `run_loop` 的三条私有转发，`plan_run` 按既有交接面守卫保留公开
+`setup_cloud_eval` 同对象转发。两个消费测试直接从实现所有者导入公开名，
+`test_offline_eval_wiring` 同时删除未使用的 `_HubQueue` / `_JobStore` 死 import。
+
+测试先改打公开名，在旧生产上确认 `close_eval` / `maybe_cloud_eval` 两个 ImportError；
+改名后行为与结构回归 **59 passed**，G21/G19/G5 守卫 **13 passed**，自主轮 e2e
+**3 passed**，合计 **75 passed**；改动文件 Ruff 与 mypy（12 文件）通过。独立 AST 汇总为
+monkeypatch **2,126/262**、私有属性赋值 **407/92**、私有 import **236/123 → 230/121**；
+`test_offline_eval_wiring` 与 `test_offline_eval_cloud` 的私有 import 条目归零。生成物重建对账
+与专项 **4 passed**；完整 Python 门禁重跑 **75s** 通过，根 `bun run check` **18s** 与
+`bun run build` 均通过。
+
+**被否决**：① 保留私有兼容别名 —— 公开化会留下两条可走的路；② 把私有 import 搬进共享
+helper —— 只是转移 G21 债务；③ 在 `run_loop` 新增公开转发 —— 消费方已直连实现所有者，
+入口没有读者。
+
+---
+
 ## §462 P0-8 第四十六刀：多课程 hub 构造与 push 夹具公开化（2026-11-30）
 
 `hub.queue.make_hub_queue` 成为多课程调度面的公开构造边界，只接收课程表与显式顺序，

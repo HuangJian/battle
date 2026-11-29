@@ -981,7 +981,7 @@ class OfflineDeliverer(
         hub 侧对重复投递走幂等分支（权重早已收下、不重写）但**仍然并账** eval 行
         （`_post_offline_artifact` → `merge_eval_rows`）⇒ 重投一次就把读数补齐。
 
-        非后台（同步）模式不做：那条路上评估本来就在投递之前跑完（`_close_eval` 的时序）。
+        非后台（同步）模式不做：那条路上评估本来就在投递之前跑完（`close_eval` 的时序）。
         子进程那条腿用它自己的循环调 `mark_repost`（同一个登记面，不依赖线程）。
         """
         if not self.background or self._thread is None:

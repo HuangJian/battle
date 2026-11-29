@@ -7,7 +7,7 @@
 
 做法：真的走 `remote.plan_run.run_plan_job`（离线段的唯一入口）+ 真的 `ArtifactStore`
 （产物在盘上）+ 真的账本，只把 **rollout/PPO 的执行体** 和 **评估执行体** 换成注入的桩
-（`run_job_fn` / `_setup_cloud_eval`）——坏就坏在编排的顺序与时机上，那正是本文件守的东西。
+（`run_job_fn` / `setup_cloud_eval`）——坏就坏在编排的顺序与时机上，那正是本文件守的东西。
 
 纪律：不 spawn bun/node、不加载 torch、不跑真 rollout/PPO；单用例 < 5s。
 """
@@ -110,7 +110,7 @@ def scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_eval_is_submitted_inside_a_ppo_window_not_between_rounds(scene) -> None:
     """★ 核心判据：评估提交只发生在**某轮 PPO 的墙钟里**，且评的是**上一轮**。
 
-    旧实现是在轮边界 `_maybe_cloud_eval`（提交 + 就地等），评估正好压在「下一轮 rollout
+    旧实现是在轮边界 `maybe_cloud_eval`（提交 + 就地等），评估正好压在「下一轮 rollout
     之前」——rollout 要 94 个 CPU 槽、评估要 80 个 ⇒ 真重叠会成批踩单局硬顶；
     不重叠就等于白等它跑完再开 rollout。
     """
