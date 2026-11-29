@@ -169,7 +169,7 @@ def run_once_shot(args, *, course_key: str) -> None:
         lock_path = course_lock_path(str(Path(__file__).resolve().parents[1]), course_key, "run_rl")
     except ValueError as e:
         raise SystemExit(f"[run_rl] {e}") from e
-    from trainer.run_rl import _acquire_run_rl_lock, _cleanup_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock, cleanup_run_rl_lock
 
     if not takes_course_lock(args):
         # ★ 2026-09-22（§course-error-isolation-loud）：`--export-bundle` = **只读快照**
@@ -181,7 +181,7 @@ def run_once_shot(args, *, course_key: str) -> None:
             f"[run_rl] --export-bundle：只读快照导出，不取 per-course 锁——若共享 trainer "
             f"正服务本课（{course_key}），以此为并行快照；导出的包是导出那一刻的进度"
         )
-    elif not _acquire_run_rl_lock(lock_path, force=bool(getattr(args, "force", False))):
+    elif not acquire_run_rl_lock(lock_path, force=bool(getattr(args, "force", False))):
         raise SystemExit(
             f"[run_rl] another run_rl is running for this course "
             f"(holder pid in {lock_path}) — refusing to start; "
@@ -190,7 +190,7 @@ def run_once_shot(args, *, course_key: str) -> None:
     else:
         import atexit
 
-        atexit.register(_cleanup_run_rl_lock, lock_path)
+        atexit.register(cleanup_run_rl_lock, lock_path)
 
     # ===== 启动即清空 hub 停机态（2026-09-12 it17 复盘）：上轮门判/人工停机残留的
     # halt 若带进新 run，首轮 PPO job 直接进无人区（训练机空等 30min 超时）。

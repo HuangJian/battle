@@ -15,7 +15,7 @@
 
 ## 为什么锁助手还住这里
 
-`_acquire_run_rl_lock` / `_cleanup_run_rl_lock` / `_runrl_pid_alive` 是**共享原语**而非本入口的
+`acquire_run_rl_lock` / `cleanup_run_rl_lock` / `_runrl_pid_alive` 是**共享原语**而非本入口的
 私货：serve 的集群锁（`trainer/loop_serve.py::acquire_cluster_lock`）、`run_bc.py` 的单实例锁、
 以及一串护栏用例都 import 这三个名字（评审 P1-F4）。S3 拆入口时它们**原地不动**。
 """
@@ -109,7 +109,7 @@ def _runrl_pid_alive(pid: int) -> bool:
     return _pid_alive_impl(pid)
 
 
-def _acquire_run_rl_lock(lock_path: str, *, force: bool = False) -> bool:
+def acquire_run_rl_lock(lock_path: str, *, force: bool = False) -> bool:
     """PID 文件单实例锁（**薄壳**：实现唯一住在 `common/instance_lock`）。
 
     2026-09-06 事故：旧启动器 start-training --kill-previous 漏杀旧 trainer（msys pgrep 对
@@ -125,7 +125,7 @@ def _acquire_run_rl_lock(lock_path: str, *, force: bool = False) -> bool:
     return acquire_instance_lock(lock_path, marker=(), tag="run_rl", force=force)
 
 
-def _cleanup_run_rl_lock(lock_path: str) -> None:
+def cleanup_run_rl_lock(lock_path: str) -> None:
     """仅清理自己持有的锁——锁已易主（--force 抢占）时不删别人的。"""
     release_instance_lock(lock_path)
 

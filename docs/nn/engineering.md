@@ -29,6 +29,19 @@
 
 ---
 
+## §471 P0-8 第五十五刀：多课程锁测试退出私有 import（2026-11-30）
+
+`trainer.run_rl` 的共享锁薄壳 `_acquire_run_rl_lock` / `_cleanup_run_rl_lock` 公开改名为
+`acquire_run_rl_lock` / `cleanup_run_rl_lock`；`loop_serve` / `once_shot` / `run_bc` 的全部
+生产调用点与两个消费测试同步，不留私有兼容别名。锁路径、`tag="run_rl"`、`force` 透传和
+仅释放本人锁的语义均未变，六个文件归一化公开改名后 AST 完全一致。
+
+旧公开导入先红 3 个 `ImportError`；迁移后锁测试、生产调用面与 G21 回归共 **68 passed /
+2 skipped**（Windows 专用），Ruff/mypy 与独立只读审查通过。私有 import
+**190/111→185/109**，两个测试文件 5→0；monkeypatch **2,126/264** 与私有属性赋值
+**407/92** 不变。完整 Python 门禁（74s）、根 check（28s）与 build（2s）均通过。下一刀继续清理
+剩余私有 import。
+
 ## §470 P0-8 第五十四刀：退役离线腿与角色路由退出私有 import（2026-11-30）
 
 `test_role_routing` 的 store/queue 构造改走既有公开 `make_job_store` / `make_hub_queue`，

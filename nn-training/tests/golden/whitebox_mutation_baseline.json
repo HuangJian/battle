@@ -360,7 +360,6 @@
     "e2e/test_volume_e2e.py": 28
   },
   "private_import": {
-    "tests/common/test_instance_lock.py": 1,
     "tests/common/test_offline_task_queue.py": 1,
     "tests/common/test_pid_probe_windows_safe.py": 4,
     "tests/hub/test_admin_cancel_job.py": 2,
@@ -432,7 +431,6 @@
     "tests/trainer/test_export_shard_gate.py": 1,
     "tests/trainer/test_loop_heartbeat_visibility.py": 1,
     "tests/trainer/test_loop_runner_budget.py": 1,
-    "tests/trainer/test_multi_course_locks.py": 4,
     "tests/trainer/test_node_probe_budgets.py": 2,
     "tests/trainer/test_node_speed.py": 2,
     "tests/trainer/test_ppo_watchdog.py": 1,

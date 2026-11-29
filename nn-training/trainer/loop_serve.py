@@ -166,19 +166,19 @@ def acquire_cluster_lock(lock_path: str, *, force: bool = False) -> bool:
     """进程级单实例锁（2026-09-19 / R3-5）：单进程服务**所有**课程 ⇒ 双开 = 两套调度器
     抢同一批 traj。按课锁拦不住这一类（两套调度器可以各跑一半课程，每门课都只有一个跑者）。
 
-    实现复用 `run_rl._acquire_run_rl_lock`（O_CREAT|O_EXCL；holder 死了自动收回）——
+    实现复用 `run_rl.acquire_run_rl_lock`（O_CREAT|O_EXCL；holder 死了自动收回）——
     锁文件里写 `pid|python|ts`，与其它锁同一种形状（控制台按同一读法看它）。
     """
-    from trainer.run_rl import _acquire_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock
 
-    return _acquire_run_rl_lock(str(lock_path), force=force)
+    return acquire_run_rl_lock(str(lock_path), force=force)
 
 
 def release_cluster_lock(lock_path: str) -> None:
-    """释放自己持有的单实例锁（已易主则不删——与 `_cleanup_run_rl_lock` 同契约）。"""
-    from trainer.run_rl import _cleanup_run_rl_lock
+    """释放自己持有的单实例锁（已易主则不删——与 `cleanup_run_rl_lock` 同契约）。"""
+    from trainer.run_rl import cleanup_run_rl_lock
 
-    _cleanup_run_rl_lock(str(lock_path))
+    cleanup_run_rl_lock(str(lock_path))
 
 
 def open_course(
@@ -200,7 +200,7 @@ def open_course(
     """
     if course_kind(course) == "bc":
         return _open_bc_course(course, argv=argv, traj_root=traj_root)
-    from trainer.run_rl import _acquire_run_rl_lock, _cleanup_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock, cleanup_run_rl_lock
 
     args = course_args(course, argv)
     # ★ 2026-10-23（plan/offline-hold-stale-fallback §3-S2）：`node` + 动态采集在本轮上云
@@ -225,12 +225,12 @@ def open_course(
         )
 
     lock_path = course_lock_path(str(NN_DIR), course, "run_rl")
-    if not _acquire_run_rl_lock(lock_path, force=bool(getattr(args, "force", False))):
+    if not acquire_run_rl_lock(lock_path, force=bool(getattr(args, "force", False))):
         raise SystemExit(
             f"[serve] 课程 {course} 已有 run_rl 在跑（锁 {lock_path}）——拒绝双开；"
             "先停掉持有者或加 --force 接管"
         )
-    atexit.register(_cleanup_run_rl_lock, lock_path)
+    atexit.register(cleanup_run_rl_lock, lock_path)
 
     if getattr(args, "out_log", ""):
         open_course_sink(course, args.out_log)
@@ -257,7 +257,7 @@ def _open_bc_course(
     同一门 BC 课必须互相看得见（2026-09-06 双 trainer 写同一 traj 的护栏）。
     """
     from trainer.bc_loop import bc_course_args, resolve_bc_runtime
-    from trainer.run_rl import _acquire_run_rl_lock, _cleanup_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock, cleanup_run_rl_lock
 
     # ★ 2026-09-28：serve = hub pull 模型，BC 课自己补 `--remote`（hub 地址/token 走
     #   rl-config，经 `resolve_bc_runtime` 自己的 dist_config 读入）。不补的话
@@ -282,9 +282,9 @@ def _open_bc_course(
         )
 
     lock_path = course_lock_path(str(NN_DIR), course, "run_bc")
-    if not _acquire_run_rl_lock(lock_path):
+    if not acquire_run_rl_lock(lock_path):
         raise SystemExit(f"[serve] BC 课程 {course} 已有 run_bc 在跑（锁 {lock_path}）——拒绝双开")
-    atexit.register(_cleanup_run_rl_lock, lock_path)
+    atexit.register(cleanup_run_rl_lock, lock_path)
 
     if runtime.transport == "hub":
         from remote.hub_client import clear_halt_on_startup
@@ -543,7 +543,7 @@ def _lock_signature(course: str) -> tuple[Any, ...]:
     """按课程锁的身份（缺失 ⇒ `(False,)`；在 ⇒ `(True, mtime_ns, holder, holder_alive)`）。
 
     持有者活着时签名稳定（不重试、不刷日志）；锁释放 / 换主 / 持有者死 ⇒ 签名变化 ⇒ 重试
-    （死锁由 `_acquire_run_rl_lock` 的自动收回接手，不需要重启整个 trainer）。
+    （死锁由 `acquire_run_rl_lock` 的自动收回接手，不需要重启整个 trainer）。
     """
     from common.pid_probe import pid_alive
     from worker.train.loop_util import course_lock_path

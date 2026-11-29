@@ -8,7 +8,7 @@
      （2026-10-11 满载 flake 回归：创建与写 PID 之间那个毫秒级窗口被后来的 starter 穿过）；
   3c. **收敛护栏**（2026-10-11 用户指令）：全仓生产码只有 `common/instance_lock.py` 手写
      `O_CREAT|O_EXCL`（AST 判据），且四个历史调用点里三处薄壳（`loop_util.acquire_lock` ·
-     `run_rl._acquire_run_rl_lock` · `code_snapshot._acquire_pack_lock`）在写入窗口里同行为；
+     `run_rl.acquire_run_rl_lock` · `code_snapshot._acquire_pack_lock`）在写入窗口里同行为；
   4. **PID 复用**（持有者活着但不是本程序）→ 核验身份后接管；
   5. 身份**读不到** → fail-closed 拒启（绝不静默双监听）；
   6. 默认锁路径按**端口**键控；
@@ -429,7 +429,7 @@ def test_former_lock_sites_share_the_write_window_gate(tmp_path: Path) -> None:
     钉住「一个实现」。
     """
     from remote import code_snapshot as cs
-    from trainer.run_rl import _acquire_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock
     from worker.train.loop_util import acquire_lock
 
     def _partial(name: str) -> Path:
@@ -440,7 +440,7 @@ def test_former_lock_sites_share_the_write_window_gate(tmp_path: Path) -> None:
     cases: list[tuple[str, str, Path]] = []
     for label, name, call in (
         ("loop_util.acquire_lock", ".run_rl.course-a.lock", lambda p: acquire_lock(str(p))),
-        ("run_rl._acquire_run_rl_lock", ".run_rl.course-b.lock", lambda p: _acquire_run_rl_lock(str(p))),
+        ("run_rl.acquire_run_rl_lock", ".run_rl.course-b.lock", lambda p: acquire_run_rl_lock(str(p))),
         ("code_snapshot._acquire_pack_lock", ".pack.lock", lambda p: cs._acquire_pack_lock(p, lambda _m: None)),
     ):
         lock = _partial(name)
