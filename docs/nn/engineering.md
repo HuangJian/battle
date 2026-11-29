@@ -29,6 +29,18 @@
 
 ---
 
+## §427 P0-8 第三十一刀：resume 竞态回归改打公开 OS 边界（2026-11-29）
+
+`test_rl_resume` 删除 `pathlib._NormalAccessor` / `_Accessor` / `Path._scandir` 的私有
+monkeypatch 与跨版本绑定分支，只替换公开 `os.scandir`：真实 `os.walk` 与 `shutil.rmtree`
+都在调用时读同一入口，首次下钻受害目录时删除它，再由 `os.walk(onerror=None)` 跳过。
+钩子自证继续钉住「看到 victim → 当场删除 → 真实 scandir 抛 ENOENT」，遍历、续跑对账、
+完成对与目录签名断言不变。零生产改动，G19 **30 / 25 → 29 / 24**，该文件条目归零。
+聚焦与结构预算首轮仅基线未收小而红，更新后邻域回归 **45 passed**，Ruff 通过；完整
+Python 门禁绿（51s），根门禁绿（19s），人工复审无行为发现。
+
+---
+
 ## §426 P0-8 第三十刀：可直接公开化的接缝统一转正（2026-11-29）
 
 `CLAIM_WAIT_SEC`、`RETIRED_SOURCE` / `RESTORE_UNSUPPORTED`、`rein_active`、

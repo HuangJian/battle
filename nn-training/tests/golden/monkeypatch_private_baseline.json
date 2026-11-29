@@ -22,6 +22,5 @@
   "tests/trainer/test_batch_lanes_split.py": 1,
   "tests/trainer/test_batch_store_txn.py": 1,
   "tests/trainer/test_rollout_dispatch_resilience.py": 1,
-  "tests/trainer/test_stream_collect_end.py": 1,
-  "tests/worker/test_rl_resume.py": 1
+  "tests/trainer/test_stream_collect_end.py": 1
 }
