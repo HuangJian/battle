@@ -29,6 +29,26 @@
 
 ---
 
+## §439 P0-3 第五十一刀：迟到评估行补账收 spec（2026-11-29）
+
+`worker.eval_track.reconcile_late_eval_rows` 的八个**全位置**参数收进 frozen + kw_only 的
+`LateEvalSpec`，入口只剩一个 `spec`；唯一生产调用点（`trainer/eval_dispatch` 的「todo 空」
+分支）按名装配，`LateEvalSpec` 进 `tests/worker/test_eval_track_split.py` 的
+`TRACK_ONLY_NAMES`。
+
+失效面全都不抛：`key16`（wver 身份串）与 `it`（轮号）互换后逐局行一条也匹配不上 ⇒ 返回 0，
+而 0 恰好读作「没有缺口可补」—— 本函数存在的目的（把账本从「缺 N 局」里拉回来）静默失效；
+`rollout_winrate`（float）与 `course_fp`（str）互换把血缘写进读数位；`append_row`（收 dict）
+与 `log_line`（收 str）互换把落账变成打日志。账本读取判据、缺口来源（末条 summary 的
+`dropped`）、补出的 `settled` 对账字段与幂等语义逐字不变。
+
+新守卫 `tests/worker/test_eval_track_late_spec.py` 钉字段闭集、单入参签名、全字段
+keyword-only 与不可变；eval-track/派发/形状预算邻域 **95 passed**，独立 AST 重扫七参存量
+**58 / 43 → 57 / 42**，`worker/eval_track.py` 基线条目归零删除。全文口径见 `python.refactor.md`
+§P0-3。
+
+---
+
 ## §438 P0-3 第五十刀：产物行与 pending 映射收 spec（2026-11-29）
 
 `remote.artifacts.metrics_row` 与 `remote.course_cache.record_pending` 的八个显式参数分别收进

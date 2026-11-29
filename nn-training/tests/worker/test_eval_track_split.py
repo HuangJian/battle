@@ -45,6 +45,7 @@ MOVED_NAMES = {
 TRACK_ONLY_NAMES = {
     "EVAL_DAILY_SEEDS",
     "EvalSettleSpec",
+    "LateEvalSpec",
     "EVAL_SEEDS_BASE",
     "MISSING_MAX",
     "ROLLOUT_SEED_MAX",

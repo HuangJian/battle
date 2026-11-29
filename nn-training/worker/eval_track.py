@@ -228,16 +228,29 @@ def eval_round_ledger_state(
     return all(p in keys for p in pairs), last
 
 
-def reconcile_late_eval_rows(
-    eval_jsonl: Path,
-    key16: str,
-    it: int,
-    pairs: list[tuple[int, int]],
-    append_row: Callable[[dict], None],
-    rollout_winrate: float | None,
-    course_fp: str | None,
-    log_line: Callable[[str], None],
-) -> int:
+@dataclass(frozen=True, kw_only=True)
+class LateEvalSpec:
+    """`reconcile_late_eval_rows` 的旋钮袋（P0-3：8 个位置参数 → 一个对象）。
+
+    旧签名全是位置位，且相邻格里放的都是**同型异义**的值：`key16`（wver 身份串）与
+    `it`（轮号）互换后 `r.get("wver") != key16` 恒成立 ⇒ 一条也读不到 ⇒ 返回 0，
+    而返回 0 的含义正是「没有缺口可补」—— 本函数存在的目的（把账本从「缺 N 局」里拉
+    回来）会静默失效；`rollout_winrate`（float）与 `course_fp`（str）互换会把血缘和读数
+    写进 summary 的对方字段；`append_row` 与 `log_line` 是两个**形状不同**的可调用
+    （收 dict / 收 str），互换后落账变成打日志。
+    """
+
+    eval_jsonl: Path
+    key16: str
+    it: int
+    pairs: list[tuple[int, int]]
+    append_row: Callable[[dict], None]
+    rollout_winrate: float | None
+    course_fp: str | None
+    log_line: Callable[[str], None]
+
+
+def reconcile_late_eval_rows(spec: LateEvalSpec) -> int:
     """`todo` 空时的迟到行补账：补了返回补账前的缺口，没补返回 0。
 
     现场（2026-11-03 z6-porter.it10）：旧轮级闸 `preempted` 收工（2026-11-04 退役）时
@@ -249,6 +262,8 @@ def reconcile_late_eval_rows(
 
     `log_line` 由调用方注入（课程前缀取自派发侧；本模块只有全局 `log`）。
     """
+    eval_jsonl, key16, it, pairs = spec.eval_jsonl, spec.key16, spec.it, spec.pairs
+    log_line = spec.log_line
     landed_all, prev = eval_round_ledger_state(eval_jsonl, key16, it, pairs)
     if not landed_all or prev is None:
         return 0
@@ -268,10 +283,10 @@ def reconcile_late_eval_rows(
             cleared_total=[0],
             outcomes={},
             node_games={},
-            append_row=append_row,
+            append_row=spec.append_row,
             t_eval_start=time.time(),
-            rollout_winrate=rollout_winrate,
-            course_fp=course_fp,
+            rollout_winrate=spec.rollout_winrate,
+            course_fp=spec.course_fp,
             left_pending=0,
             left_pairs=set(),
             close_reason="settled",
