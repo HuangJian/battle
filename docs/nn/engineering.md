@@ -29,6 +29,26 @@
 
 ---
 
+## §451 P0-2 第五十一刀：bootstrap 主入口按环境搭建阶段拆分（2026-11-30）
+
+`tools/bootstrap.py::main` 原为 153 行，把 CLI、体检、venv 重建、uv 准备、依赖同步、torch 自愈与
+机器档案揉成一条长流程。现用 frozen `_BootstrapSpec` 收五个 CLI 字段，拆成参数解析（17）、
+体检（15）、venv 重置（4）、uv 准备（14）、依赖同步（21）、torch 自愈（13）、档案写入（25）与
+安装编排（45）；`main` 23 行只保留探测、变体选择和两条入口。助手一律带 `bootstrap` 模块前缀，
+不新增跨模块同名；原嵌套日志闭包换成无状态的 `_bootstrap_log(*parts: object)`。
+
+**行为不变**：`--check` 的缺失/就绪返回码、uv 缺失提示、sync 失败/缺解释器/torch 不可用的
+1/3/4/5/6 返回码、绝对 uv 路径替换、`--python` 追加、reinstall→整库重建的命令顺序、档案字段与
+stdout 文案全部保留。`tests/tools/test_bootstrap_main.py` 先在旧入口跑绿，用七条确定性用例覆盖
+check 两态、uv 缺失、sync 失败、同步后缺解释器、成功落档与 torch 两级自愈；对 stdout 逐字断言，
+并钉住三条自愈命令和完整机器档案。
+
+**存量**：`LONG_FUNCS_BASELINE` 删除 `tools/bootstrap.py`，>150 行 **5 → 4**；>200 行与 >7 参数
+仍为 **0 / 0**。剩余四处：`lever_scan.main` 164、`spatial-probe.main` 158、`tpu-probe.main` 183、
+`wave2_judge.main` 189。完整 Python 门禁通过（91s），复用账本仍为 197。
+
+---
+
 ## §450 P0-2 第五十刀：M5 gate 主入口按四个阶段拆分（2026-11-30）
 
 `worker/scripts/eval_intent_m5.py::main` 原为 195 行，把 shard 切分、模型推理、报告组装与文件/

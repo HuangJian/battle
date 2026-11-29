@@ -30,6 +30,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -397,12 +398,16 @@ def cache_cross_fs_warning() -> str | None:
     return None
 
 
-# ---------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class _BootstrapSpec:
+    check: bool
+    recreate: bool
+    variant: str | None
+    python: str | None
+    no_install_uv: bool
 
 
-def main() -> int:
+def _parse_bootstrap_args() -> _BootstrapSpec:
     ap = house_parser(description="nn-training 环境 bootstrap")
     ap.add_argument("--check", action="store_true", help="只体检，不改任何东西")
     ap.add_argument("--recreate", action="store_true", help="强制重建 venv")
@@ -412,52 +417,46 @@ def main() -> int:
         "--no-install-uv", action="store_true", help="不允许自动安装 uv（缺则只给提示）"
     )
     args = ap.parse_args()
+    return _BootstrapSpec(
+        check=args.check,
+        recreate=args.recreate,
+        variant=args.variant,
+        python=args.python,
+        no_install_uv=args.no_install_uv,
+    )
 
-    system = platform.system()
 
-    def log(*a: Any) -> None:
-        print("[bootstrap]", *a, flush=True)
+def _bootstrap_log(*parts: object) -> None:
+    print("[bootstrap]", *parts, flush=True)
 
-    gpu = detect_gpu(system)
-    try:
-        variant, reason = pick_variant(system, gpu, args.variant)
-    except SystemExit as e:
-        print(e)
-        return 2
 
-    log(f"平台      : {system} {platform.machine()} (python {platform.python_version()})")
-    log(f"加速器    : {gpu['backend']} — {gpu['detail']}")
-    log(f"torch 变体: {variant}  ({reason})")
-
-    warn = cache_cross_fs_warning()
-    if warn:
-        log("⚠ " + warn)
-
-    if args.check:
-        vpy = venv_python(system)
-        if not vpy.exists():
-            log(f"环境未就绪：{vpy} 不存在。运行 `python nn-training/tools/bootstrap.py` 搭建。")
-            return 1
-        res = post_check(vpy)
-        log(f"已装 torch : {res.get('torch')}")
-        log(f"可用设备   : {res.get('device')}")
-        if res.get("device_error"):
-            log(f"⚠ 设备自检 : {res['device_error']}")
-        log(
-            json.dumps({"gpu": gpu, "variant": variant, "probe": res}, ensure_ascii=False, indent=2)
+def _bootstrap_check_environment(vpy: Path, gpu: dict[str, Any], variant: str) -> int:
+    if not vpy.exists():
+        _bootstrap_log(
+            f"环境未就绪：{vpy} 不存在。运行 `python nn-training/tools/bootstrap.py` 搭建。"
         )
-        return 0 if res.get("torch") else 1
+        return 1
+    res = post_check(vpy)
+    _bootstrap_log(f"已装 torch : {res.get('torch')}")
+    _bootstrap_log(f"可用设备   : {res.get('device')}")
+    if res.get("device_error"):
+        _bootstrap_log(f"⚠ 设备自检 : {res['device_error']}")
+    _bootstrap_log(
+        json.dumps({"gpu": gpu, "variant": variant, "probe": res}, ensure_ascii=False, indent=2)
+    )
+    return 0 if res.get("torch") else 1
 
-    # --- 环境健康度：venv 的 base interpreter 没了就重建 ---
-    vpy = venv_python(system)
-    if (args.recreate or venv_python_exists_but_broken(vpy)) and (HERE / ".venv").exists():
-        log(f"删除失效的 .venv（base interpreter 已不存在）: {HERE / '.venv'}")
+
+def _bootstrap_reset_venv(vpy: Path, recreate: bool) -> None:
+    if (recreate or venv_python_exists_but_broken(vpy)) and (HERE / ".venv").exists():
+        _bootstrap_log(f"删除失效的 .venv（base interpreter 已不存在）: {HERE / '.venv'}")
         shutil.rmtree(HERE / ".venv", ignore_errors=True)
 
-    # --- 确保 uv ---
+
+def _bootstrap_ensure_uv(system: str, no_install_uv: bool) -> str | None:
     uv = find_uv()
-    if uv is None and not args.no_install_uv:
-        log("未找到 uv，尝试安装…")
+    if uv is None and not no_install_uv:
+        _bootstrap_log("未找到 uv，尝试安装…")
         uv = install_uv(system)
     if uv is None:
         print(
@@ -467,60 +466,55 @@ def main() -> int:
             "  Unix    : curl -LsSf https://astral.sh/uv/install.sh | sh\n"
             "装好后重跑 `python nn-training/tools/bootstrap.py`（或加 --no-install-uv 跳过自动安装）。"
         )
-        return 3
+    return uv
 
-    # --- 同步依赖 ---
+
+def _bootstrap_sync(variant: str, uv: str, python_version: str | None) -> tuple[list[str], int]:
     cmd = sync_cmd(variant)
-    # 冷机器路径：uv 刚被 install_uv() 装到 ~/.local/bin，**当前会话的 PATH 还没有
-    # 它**（安装器只写注册表/未来 shell 的 PATH）。裸 `uv` 会 "command not found"。
-    # find_uv/install_uv 返回的是绝对路径（含目录分隔符）时就整体换掉 cmd[0]。
-    if uv and ("/" in uv or "\\" in uv):
+    # uv 刚安装时当前会话 PATH 还没更新；绝对路径必须整体替换 cmd[0]。
+    if "/" in uv or "\\" in uv:
         cmd[0] = uv
-    if args.python:
-        cmd += ["--python", args.python]
-    log("执行: " + " ".join(cmd))
+    if python_version:
+        cmd += ["--python", python_version]
+    _bootstrap_log("执行: " + " ".join(cmd))
     t0 = time.time()
     rc, out, err = run(cmd, timeout=1800)
     if out.strip():
         print(out.rstrip())
     if rc != 0:
         print(err.rstrip())
-        log(
+        _bootstrap_log(
             f"uv sync 失败（rc={rc}）。若报 index 解析错误，检查网络能否访问 "
             f"download.pytorch.org，或用 --variant cpu 强制 CPU 变体。"
         )
-        return 4
-    log(f"uv sync 完成，用时 {time.time() - t0:.1f}s")
+        return cmd, rc
+    _bootstrap_log(f"uv sync 完成，用时 {time.time() - t0:.1f}s")
+    return cmd, 0
 
-    # --- 装后自检 ---
-    vpy = venv_python(system)
-    if not vpy.exists():
-        log(f"ERROR: 同步后仍找不到 {vpy}")
-        return 5
-    res = post_check(vpy)
 
-    # --- 自愈：半截安装 ---
-    # uv 判断"已安装"看的是 site-packages 里的目录是否存在，而 dist-info 是最后才写的。
-    # 上一次 sync 被 Ctrl-C / 断电打断时，会留下一个有 torch/ 却没有 __init__.py 的
-    # 残骸 —— 之后每次 `uv sync` 都认为装好了、直接跳过，症状是 import torch 成功但
-    # 没有 __version__，任何真实调用都炸。is_available() 查不出来，uv 自己也查不出来。
+def _bootstrap_repair_torch(vpy: Path, cmd: list[str], res: dict[str, Any]) -> dict[str, Any]:
+    # uv 只看 site-packages 目录；中断安装会留下 torch/ 却没有 __init__.py 的残骸。
     if not res.get("torch"):
-        log(f"自检失败: {res.get('device_error')}")
-        log("多半是上次安装被中断留下的半截 torch —— 先强制重装该包…")
+        _bootstrap_log(f"自检失败: {res.get('device_error')}")
+        _bootstrap_log("多半是上次安装被中断留下的半截 torch —— 先强制重装该包…")
         rc2, _o2, _e2 = run([*cmd, "--reinstall-package", "torch"], timeout=1800)
         res = post_check(vpy) if rc2 == 0 else res
         if not res.get("torch"):
-            log("重装无效 —— 整个 venv 重建…")
+            _bootstrap_log("重装无效 —— 整个 venv 重建…")
             shutil.rmtree(HERE / ".venv", ignore_errors=True)
             rc3, _o3, _e3 = run(cmd, timeout=1800)
             res = post_check(vpy) if rc3 == 0 else res
+    return res
 
-    log(f"torch     : {res.get('torch')}")
-    log(f"可用设备  : {res.get('device')}")
-    if res.get("device_error"):
-        log(f"⚠ 设备自检: {res['device_error']}")
 
-    # --- 落机器档案 ---
+def _bootstrap_write_profile(
+    system: str,
+    gpu: dict[str, Any],
+    variant: str,
+    reason: str,
+    uv: str,
+    res: dict[str, Any],
+) -> Path:
     profile = {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "system": system,
@@ -537,24 +531,79 @@ def main() -> int:
     prof_path.write_text(
         json.dumps(profile, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    log(f"机器档案  : {prof_path}")
+    return prof_path
+
+
+def _bootstrap_install_environment(
+    system: str,
+    spec: _BootstrapSpec,
+    gpu: dict[str, Any],
+    variant: str,
+    reason: str,
+) -> int:
+    vpy = venv_python(system)
+    _bootstrap_reset_venv(vpy, spec.recreate)
+    uv = _bootstrap_ensure_uv(system, spec.no_install_uv)
+    if uv is None:
+        return 3
+
+    cmd, rc = _bootstrap_sync(variant, uv, spec.python)
+    if rc != 0:
+        return 4
+
+    vpy = venv_python(system)
+    if not vpy.exists():
+        _bootstrap_log(f"ERROR: 同步后仍找不到 {vpy}")
+        return 5
+    res = _bootstrap_repair_torch(vpy, cmd, post_check(vpy))
+
+    _bootstrap_log(f"torch     : {res.get('torch')}")
+    _bootstrap_log(f"可用设备  : {res.get('device')}")
+    if res.get("device_error"):
+        _bootstrap_log(f"⚠ 设备自检: {res['device_error']}")
+    prof_path = _bootstrap_write_profile(system, gpu, variant, reason, uv, res)
+    _bootstrap_log(f"机器档案  : {prof_path}")
 
     if not res.get("torch"):
-        log("ERROR: torch 无法导入 —— 环境未就绪。")
+        _bootstrap_log("ERROR: torch 无法导入 —— 环境未就绪。")
         return 6
     if variant != "cpu" and res.get("device") == "cpu":
-        log(
+        _bootstrap_log(
             f"⚠ 选了 {variant} 变体，但自检只拿到 cpu 设备 —— "
             f"通常是驱动与 wheel 的 CUDA 版本不匹配。可尝试 --variant cpu 或降级变体。"
         )
-    # ★ 2026-10-17（plan/single-resident-trainer §1.2）：这里曾打印「训练： … run_rl.py --course <name>」
-    #   —— 那条命令现在会被准入闸拒（常驻训练只允许共享调度器）。文案必须与实际允许的**同一**条。
-    log(
+    # 常驻训练命令必须与控制台准入口径一致。
+    _bootstrap_log(
         "环境就绪。训练： 常驻 → 控制台（bun run dashboard → 组件卡 TrainingLoop 启动），"
         "无头 → bun dashboard/src/launch/cli.ts --script trainer/run_rl_cluster.py；"
         "一次性腿 → --script trainer/run_rl.py --smoke"
     )
     return 0
+
+
+def main() -> int:
+    spec = _parse_bootstrap_args()
+    system = platform.system()
+    gpu = detect_gpu(system)
+    try:
+        variant, reason = pick_variant(system, gpu, spec.variant)
+    except SystemExit as e:
+        print(e)
+        return 2
+
+    _bootstrap_log(
+        f"平台      : {system} {platform.machine()} (python {platform.python_version()})"
+    )
+    _bootstrap_log(f"加速器    : {gpu['backend']} — {gpu['detail']}")
+    _bootstrap_log(f"torch 变体: {variant}  ({reason})")
+
+    warn = cache_cross_fs_warning()
+    if warn:
+        _bootstrap_log("⚠ " + warn)
+
+    if spec.check:
+        return _bootstrap_check_environment(venv_python(system), gpu, variant)
+    return _bootstrap_install_environment(system, spec, gpu, variant, reason)
 
 
 def venv_python_exists_but_broken(vpy: Path) -> bool:
