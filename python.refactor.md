@@ -245,10 +245,18 @@ spy 改成确定性假钟 + `read1` 假响应 + 真实判据，保留快窗、�
 验真实驱逐、不重发与盘上认领。先确认新接缝在旧生产上 1 红；聚焦与预算 **52 passed**，G19
 **62 / 45 → 59 / 44**。全文 → `docs/nn/engineering.md` §420。
 
+**2026-11-29 增量（P0-8 第二十五刀，notebook runtime 公开 OS/进程边界）**：零生产改动。
+TPU 占用诊断改在公开 `glob.glob` / `os.readlink` / `builtins.open` 边界伪造 `/proc`
+事实，让真实 `_tpu_holders` 完成筛选、PID 提取与 cmdline 解析；push-first 接管用例改打
+公开 `pid_alive`，真实 `_pid_alive` 薄壳继续在环上。TPU 环境设置、占用诊断、接管返回
+`-2` 与重跑提示均保留。聚焦与预算 **82 passed**，G19 **59 / 44 → 57 / 43**。完整
+Python 门禁 **7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**，人工复审
+无发现。全文 → `docs/nn/engineering.md` §421。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

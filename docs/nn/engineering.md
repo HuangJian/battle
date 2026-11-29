@@ -29,6 +29,19 @@
 
 ---
 
+## §421 P0-8 第二十五刀：notebook runtime 测试私有 patch 归零（2026-11-29）
+
+零生产改动。TPU 占用诊断不再替换 `_tpu_holders`，改在公开 `glob.glob` /
+`os.readlink` / `builtins.open` 边界伪造 `/proc` 事实，让真实 `_tpu_holders` 完成链接筛选、
+PID 提取与 cmdline 解析；push-first 接管用例改打公开 `pid_alive`，真实 `_pid_alive` 薄壳
+继续在环上。原断言保留：TPU 环境设置 `PJRT_DEVICE=TPU`、占用诊断可见，隧道已死时
+返回 `-2` 并提示重跑 cell。聚焦与预算 **82 passed**，Ruff 通过；G19
+**59 / 44 → 57 / 43**，`test_notebook_runtime.py` 条目归零。完整 Python 门禁
+**7100 passed / 4 skipped**；根门禁 **2867 pass / 16 skip / 0 fail**。人工复审确认两处
+替换均保留真实生产路径与原行为断言。
+
+---
+
 ## §420 P0-8 第二十四刀：serve BC 锁与钉住判据改打公开面（2026-11-29）
 
 `test_serve_bc` 的两处锁 patch 不再替换 `run_rl` 私有薄壳，改打薄壳已导入的公开
