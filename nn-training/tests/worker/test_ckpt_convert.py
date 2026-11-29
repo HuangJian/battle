@@ -9,7 +9,9 @@
   ③ **续跑语义**：Paddle 扁平表 + Paddle 的 Adam 更新公式（`lr*sqrt(1-b2^pow)/(1-b1^pow)`）
      走一步，与 torch 在原状态上走一步的权重在浮点噪声内相同 —— 这条直接钉住「pow 的指数
      取 t 还是 t+1」这类会让训练爆掉的错误；
-  ④ 拒收面：amsgrad / 半截节点 / step 不一致 / 非整数 step / 越界下标 / 形状不符。
+  ④ 拒收面：amsgrad / 半截节点 / 非整数 step / 越界下标 / 形状不符。
+     `step` **不齐**不是拒收面（2026-11-29）：torch 的 step 是 per-parameter 的，
+     死分支参数停在 0 ⇒ 按各自的 step 写 pow。
 """
 
 from __future__ import annotations
@@ -192,15 +194,28 @@ def test_rejects_half_node_and_bad_step() -> None:
         torch_state_to_paddle(_opt_like(step=torch.tensor(1.5)), NAMED)
 
 
-def test_rejects_inconsistent_steps() -> None:
-    st = _opt_like()
+def test_accepts_per_param_steps() -> None:
+    """★ 2026-11-29：per-param `step` 是 torch 的**合法**形态，不是拒收面。
+
+    现场（hier-option-def / 3x4 两个 job 全被拒）：torch Adam 的 `step` 逐参数走 ——
+    死分支参数永远停在 0，`densify_opt_state` 又把它们补成 `step=0` 的零节点
+    （`tmp/hier-option-def/it193/opt.pt` 实测 8/48 个节点 = 0）⇒ 旧判据「必须相同」把
+    所有合法 ckpt 拦在门外。Paddle 的 pow 是 per-parameter 累加器 ⇒ 按各自的 step 写。
+    """
+    st = _opt_like()  # state[0].step = 7
     st["state"][1] = {
-        "step": torch.tensor(8.0),
+        "step": torch.tensor(0.0),
         "exp_avg": torch.zeros(3, 4),
         "exp_avg_sq": torch.zeros(3, 4),
     }
-    with pytest.raises(ProtocolError, match="step 不一致"):
-        torch_state_to_paddle(st, NAMED)
+    flat, steps = torch_state_to_paddle(st, NAMED)
+    assert steps == 7  # 代表值 = 各节点最大值
+    assert flat["conv2d_0.w_0_beta1_pow_acc_0"][0] == pow_from_step(0.9, 7)
+    assert flat["conv2d_0.w_0_beta2_pow_acc_0"][0] == pow_from_step(0.999, 7)
+    assert flat["linear_0.w_0_beta1_pow_acc_0"][0] == pow_from_step(0.9, 0)
+    # 表里完全没有的参数（torch 惰性建 state）同样是「一次都没走过」。
+    assert flat["linear_0.b_0_beta1_pow_acc_0"][0] == pow_from_step(0.9, 0)
+    assert flat["linear_0.b_0_beta2_pow_acc_0"][0] == pow_from_step(0.999, 0)
 
 
 def test_rejects_out_of_range_and_shape_mismatch() -> None:
@@ -231,8 +246,8 @@ def test_partial_state_is_filled_with_zero_momentum() -> None:
     的累加器**必须**占位：`set_state_dict` 收半份表会在第一步炸（`Optimizer set error, … should in
     state dict`）—— 拒收那条路（旧行为）等于把 tower 档的续跑全挡在门外。
 
-    补齐语义 = 「走过 t 步、动量一直是 0」：与 torch 那边 `exp_avg=0, exp_avg_sq=0, step=t` 的节点
-    逐字段同义（bias correction 用与其它参数同一个 pow）。
+    补齐语义 = 「一次都没走过」：零动量 + step=0 的 pow（= β）。与 torch 那边
+    `exp_avg=0, exp_avg_sq=0, step=0` 的节点逐字段同义（首次见梯度时修正因子 1-β^1）。
     """
     model, opt = _trained_adam(steps=3)
     named = _real_named(model)
@@ -245,8 +260,8 @@ def test_partial_state_is_filled_with_zero_momentum() -> None:
     _, pname, shape = named[2]
     assert np.array_equal(flat[f"{pname}_moment1_0"], np.zeros(shape, np.float32))
     assert np.array_equal(flat[f"{pname}_moment2_0"], np.zeros(shape, np.float32))
-    assert flat[f"{pname}_beta1_pow_acc_0"][0] == pow_from_step(0.9, 3)
-    assert flat[f"{pname}_beta2_pow_acc_0"][0] == pow_from_step(0.999, 3)
+    assert flat[f"{pname}_beta1_pow_acc_0"][0] == pow_from_step(0.9, 0)
+    assert flat[f"{pname}_beta2_pow_acc_0"][0] == pow_from_step(0.999, 0)
     # 全表覆盖：`opt.set_state_dict` 只收完整表 —— 这正是补齐存在的理由。
     # （写成集合差而不是 `assert "…" in flat`：纯数据判据，不撞文本断言口径。）
     want = {
@@ -261,7 +276,8 @@ def test_partial_state_is_filled_with_zero_momentum() -> None:
             continue
         assert np.array_equal(flat[f"{pname_i}_moment1_0"], st["state"][idx]["exp_avg"].numpy())
         assert flat[f"{pname_i}_moment1_0"].shape == shape_i
-    # 往返回来就是「零动量 + 同一个 step」的那个节点。
+    # 往返：动量逐位保持；`step` 被**拍平**成 steps —— 已知残留（`ckpt_convert` 模块头
+    # 「残留」段：per-param step 回写要引擎维护 `param_steps`，单独立项）。
     back = paddle_state_to_torch(flat, named, steps=steps, lr=3e-4)
     assert set(back["state"]) == {0, 1, 2, 3}
     assert np.array_equal(back["state"][2]["exp_avg"], np.zeros(shape, np.float32))

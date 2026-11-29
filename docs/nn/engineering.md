@@ -29,6 +29,37 @@
 
 ---
 
+## §396 Paddle 载入 torch opt：`step` 不齐不是拒收面（2026-11-29）
+
+现场：`hier-option-def` / `hier-option-3x4` 两个 job 必红，日志
+`REJECTED: torch opt state 各参数的 step 不一致（18868 vs state[36]=0）——拒收`。
+
+根因是两处「补齐零节点」的语义分叉，隔一天互撞：
+
+* 2026-11-28 `worker/ppo/common.py::densify_opt_state` 为修 delta 基准缺 `state.0.step`
+  （hier-option-3 it2 连败 5 次）把没有 Adam state 的参数补成 **step=0** 的零节点 ⇒ 落盘 ckpt 的
+  `step` 从此不齐（`tmp/hier-option-def/it193/ppo_ckpt_remote/opt.pt` 实测 48 个节点里 8 个
+  step=0、动量全零：idx 36/37/38/39/42/43/44/45）。
+* 2026-10-27 `worker/ppo/ckpt_convert.py::torch_state_to_paddle` 的判据「各节点 step 必须相同」，
+  把这种**合法**形态当结构分歧整份拒收。两门课同起点 `hier-option-3.it391`（11-29 05:15 生成，
+  已在 densify 之后）⇒ 所有 paddle worker 一律接不了手。
+
+修法（`ckpt_convert`）：torch 的 `step` 本来就是 per-parameter 的（只有 `p.grad is not None`
+才 +1），Paddle 的 `beta*_pow_acc` 也是 per-parameter 累加器 ⇒ 每个参数按**自己的** step 写 pow；
+缺项（表里没有）按 step=0 写（= β），这才是 torch 惰性建 state 的语义（旧写法「与其它参数
+同一个 pow」描述的是 torch 从不产生的那种节点）。返回值 `steps` 改成各节点最大值，只作
+`steps_done` 记账代表值。
+
+读数（本机 paddle 3.3.1 CPU，`nn-training/tmp/verify_per_param_pow.py`）：两个真实 ckpt 都
+`load_opt_pt` 成功、走一步 Adam 不炸、48 个参数的 pow 逐位等于 `beta^(t+1)`。
+
+残留（**未修，单独立项**）：回写方向 `paddle_state_to_torch` 仍用一个 `steps` 给所有节点写
+`step` ⇒ per-param step 被拍平；对「一直无梯度、后来才拿梯度」的参数，首步更新幅度偏大
+~3.2 倍一次。真修 = 引擎维护 `param_steps` 并贯通 `engine_paddle` / `intent_paddle` /
+`train_core` 的 R3。
+
+---
+
 ## §395 P0-1 第一刀：混入组合开始让位给协作对象（`IterWorkspace`，2026-11-28）
 
 `python.refactor.md` §P0-1 的病灶是「12 个混入 + 全靠 `__init__` 里那几十行赋值」：改 `_prepare_iter_dir`

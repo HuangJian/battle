@@ -219,8 +219,8 @@ def _load_opt_state(model, opt, torch_state: Mapping[str, Any]) -> int:
         # ⚠ 2026-10-27（评审）：这里曾是**拒收**面 —— 「只覆盖 44/46 个参数」其实是 torch
         # 的正常形态（惰性建 state：死分支参数没有 grad ⇒ 没有节点），拒收等于把
         # `spatial_tower` 档的续跑全挡在门外。现在由 `torch_state_to_paddle` **补齐**缺项
-        # （零动量 + 同一个 pow），覆盖率判据因此从「用户可见的拒收」降级为**转换器的
-        # 后置条件**：它只在转换器哪天回归时才可能触发（用例：
+        # （零动量 + step=0 的 pow，见 `ckpt_convert` 模块头），覆盖率判据因此从「用户可见的
+        # 拒收」降级为**转换器的后置条件**：它只在转换器哪天回归时才可能触发（用例：
         # tests/worker/test_ckpt_convert.py 的「缺 2 个参数的表 ⇒ 补齐」）。
         covered = sum(1 for _, pname, _ in named if f"{pname}_moment1_0" in flat)
         if covered != len(named):
@@ -247,7 +247,9 @@ def load_opt_pt(model, opt, path: str | Path) -> int:
     """载入一份**裸** `opt.pt` ⇒ 已走的 Adam 步数（后续 `steps_done` 记账的起点）。
 
     Paddle 的 Adam 没有 `step`，步数只能来自 torch 格式里那个 0-dim `step`（`ckpt_convert`
-    模块头：从 beta 幂反解在大 t 上会因 f32 下溢失真）。
+    模块头：从 beta 幂反解在大 t 上会因 f32 下溢失真）。各节点的 `step` **允许不齐**
+    （torch 的 step 是 per-parameter 的，死分支参数停在 0）⇒ 载入按各参数自己的 step 写
+    pow，这里返回的是**最大值**（记账代表值）；回写方向的拍平残留见 `ckpt_convert` 模块头。
     """
     state = load_torch_pickle(Path(path).read_bytes())
     if not isinstance(state, Mapping):
