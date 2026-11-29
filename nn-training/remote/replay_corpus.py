@@ -215,7 +215,7 @@ def _run_oneshot(
 ) -> None:
     """一次性 spawn 转换一个事务目录（池不可用/池回退时的唯一路径）。"""
     # 绝对路径：一次性路径继承调用方 cwd，池里的 worker 的 cwd 是 **bundle 所在目录**
-    # （`ServePool._spawn` 用 ts_dir 当 cwd）⇒ 相对路径在池里必然解析错。
+    # （`ServePool.spawn` 用 ts_dir 当 cwd）⇒ 相对路径在池里必然解析错。
     argv = [runtime, str(converter), "--shard-dir", str(Path(tmp).resolve())]
     if verify_only:
         argv.append("--verify-only")

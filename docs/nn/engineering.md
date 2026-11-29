@@ -29,6 +29,20 @@
 
 ---
 
+## §426 P0-8 第三十刀：可直接公开化的接缝统一转正（2026-11-29）
+
+`CLAIM_WAIT_SEC`、`RETIRED_SOURCE` / `RESTORE_UNSUPPORTED`、`rein_active`、
+`read_rl_config`、`course_iters`、`revive_aborted`、`export_replays` 与
+`ServePool.spawn` 八个公开名接管原私有常量/函数/方法，生产调用点动态读取公开名；
+`loop_serve` 的配置读取重导出同步转正，相关注释指针一起更新。十个测试文件的十二处
+私有 patch 归零；`test_to_cpu_batch` 不再修改 torch 全局 `Module._apply`，改用签名完整的
+局部 `Linear` 子类拒绝写入，真实 `HostModule` 行为与产物字节断言不变。新接缝在旧生产上
+9 条用例按预期红，补实现后聚焦与结构预算 **184 passed**，Ruff 通过；G19
+**42 / 34 → 30 / 25**，九个文件条目归零，`test_batch_store_txn` 留一处 `_publish`。
+完整 Python 门禁绿（51s），根门禁绿；人工复审无行为发现。
+
+---
+
 ## §425 P0-8 第二十九刀：blob 与兄弟目录解析改打公开入口（2026-11-29）
 
 `remote.train_core` 把下载层 `_resolve_blob` 引入为公开 `resolve_blob`，批量未命中的单取与

@@ -244,7 +244,7 @@ def test_build_rows_budget_exhausted_reports_done(
     import trainer.run_rl_cluster as cluster
 
     _make_course(tmp_path, "c4-budget", it=41)
-    monkeypatch.setattr(cluster, "_course_iters", lambda _c: 40)
+    monkeypatch.setattr(cluster, "course_iters", lambda _c: 40)
     (r,) = build_rows(["c4-budget"], str(tmp_path), _supervisor())
     assert r["state"] == "done"
     assert r["waiting"]["kind"] == WAIT_IDLE and "40/40" in r["waiting"]["text"]

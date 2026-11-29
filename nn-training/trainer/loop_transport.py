@@ -143,7 +143,7 @@ ROLLOUT_SRCS_RETIRED: tuple[str, ...] = ("run",)
 
 def _note_retired_source(stem: str, val: str) -> None:
     """旧 `run` 配置的容忍读告警（按课去重：`_rollout_source` 每轮都被问一次）。"""
-    if not _RETIRED_SOURCE.mark((stem or "?", val)):
+    if not RETIRED_SOURCE.mark((stem or "?", val)):
         return
     from common.log import log
 
@@ -155,7 +155,7 @@ def _note_retired_source(stem: str, val: str) -> None:
 
 
 #: 已喊过的旧取值（课, 值）去重（P0-5：查与加是同一个动作，见 `common/warn_once.py`）。
-_RETIRED_SOURCE = WarnOnce()
+RETIRED_SOURCE = WarnOnce()
 
 
 def _rollout_source(args: Any) -> str:
@@ -225,7 +225,7 @@ def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
 
 #: 「离线自动复原」在显式 `--rollout-src` 下**不成立**——已喊过的（课, 实测值）去重：
 #: `_rollout_source` 每轮都会被问一次，不去重就是每轮刷一行。
-_RESTORE_UNSUPPORTED = WarnOnce()
+RESTORE_UNSUPPORTED = WarnOnce()
 
 
 def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
@@ -237,7 +237,7 @@ def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
     if mode != "node":
         return
     stem = _course_stem(args)
-    if not _RESTORE_UNSUPPORTED.mark((stem or "?", mode)):
+    if not RESTORE_UNSUPPORTED.mark((stem or "?", mode)):
         return
     from common.log import log
 

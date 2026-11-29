@@ -8,7 +8,7 @@
 2. **W5**：判据（课程文件 / 开课标记 / 账本）变了 ⇒ 复活；没变 ⇒ 不复活、不刷日志；
 3. **W3 复活卫生**：复活后**连续两轮仍活**——旧 `_leg_abort` 不清 = 立再死 / 一轮假收官
    （假引擎 `_FlakyLoop` 按真实 `step_ppo` 的形状建模「陈旧死腿判决 ⇒ 本轮立刻失败」）；
-4. **W4 去重**：同一「停→开」只复活一次（`_revive_aborted` 不被二次触发）；
+4. **W4 去重**：同一「停→开」只复活一次（`revive_aborted` 不被二次触发）；
 5. **W6**（2026-11-18，g6-speed-a1 it30 事故）：复活后跑满仍要收官——`done_hooked` 的旧名
    不摘 ⇒ 收官 drain（末点 eval）与 `run_complete` 一起静默丢失。
 
@@ -299,7 +299,7 @@ def test_aborted_course_revives_on_marker_bump(
 def test_aborted_course_revives_via_skipped_channel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """W2：停腿课「改一次课程文件」（`SKIP_KIND_STEP` 判据变）⇒ 走 `_revive_aborted`
+    """W2：停腿课「改一次课程文件」（`SKIP_KIND_STEP` 判据变）⇒ 走 `revive_aborted`
     复用原 runtime/引擎续跑（不重走 `open_course`、不重建引擎——C-0 前科）。"""
     curricula = _curricula(tmp_path, monkeypatch)
     open_course, calls = _fake_open(tmp_path)
@@ -384,13 +384,13 @@ def test_stop_start_revives_once_not_twice(tmp_path: Path, monkeypatch: pytest.M
     _FlakyLoop.fails_left = 5
 
     revive_calls: list[str] = []
-    orig_revive = loop_serve._revive_aborted
+    orig_revive = loop_serve.revive_aborted
 
     def spy(*args: Any, **kw: Any) -> Any:
         revive_calls.append(str(args[3]))
         return orig_revive(*args, **kw)
 
-    monkeypatch.setattr(loop_serve, "_revive_aborted", spy)
+    monkeypatch.setattr(loop_serve, "revive_aborted", spy)
 
     def bump() -> None:
         st = marker.stat()

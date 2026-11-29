@@ -858,13 +858,13 @@ def test_start_batches_spawns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         tmp_path, _STUB_SERVE_DELAY, name="stub_delay.py", ready=str(ready_dir), delay="0.25"
     )
     batch_ready: list[int] = []
-    real_spawn = serve_pool.ServePool._spawn
+    real_spawn = serve_pool.ServePool.spawn
 
     def timed(self: serve_pool.ServePool) -> serve_pool._Worker | None:
         batch_ready.append(len(list(ready_dir.iterdir())) if ready_dir.is_dir() else 0)
         return real_spawn(self)
 
-    monkeypatch.setattr(serve_pool.ServePool, "_spawn", timed)
+    monkeypatch.setattr(serve_pool.ServePool, "spawn", timed)
     pool = ServePool(
         sys.executable, tmp_path, 6, entry=script.name, ready_timeout_sec=30.0
     )

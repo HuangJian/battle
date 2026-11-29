@@ -491,7 +491,7 @@ def test_lock_busy_consumes_nothing_and_marks_nothing(tmp_path: Path, monkeypatc
     不可区分 ⇒ `consume_requests` 会把请求标成已消费却**没建批**（丢请求、无日志）。
     所以整轮消费必须一把锁（`_tx`），锁忙时整轮跳过、请求留给下一 idle 窗。
     """
-    monkeypatch.setattr(bs, "_CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
+    monkeypatch.setattr(bs, "CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
     lp = _hold_lock(tmp_path)
     _wreq(
         tmp_path,

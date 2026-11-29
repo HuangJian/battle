@@ -140,7 +140,7 @@ def _parse(args_argv: list[str]):
     # 启动参数默认取自 rl-config.json（单一事实来源；CLI 显式传参覆盖 json 默认）。
     # 查找优先级 rl.<mode> → intent_rl 遗留块（intent/goal 迁移期）→ rl（D2）。
     # 路径的唯一来源是 `biz.config.rl_config_path()`（`BCITY_RL_CONFIG` 可重定向）——与
-    # `trainer/loop_serve.py::_read_rl_config` 同源，用例才能用自带夹具做「解析链对拍」。
+    # `trainer/loop_serve.py::read_rl_config` 同源，用例才能用自带夹具做「解析链对拍」。
     from worker.config import read_rl_config_file
 
     _cfg = read_rl_config_file()

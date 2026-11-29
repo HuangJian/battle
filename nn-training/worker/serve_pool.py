@@ -206,7 +206,7 @@ def pool_for_bundle(
       * `fixed_mode='conv'`——`SERVE_MODE_BY_SCRIPT` 的值域必须与 `serve-any.ts::SERVE_MODES`
         逐字相同，不能为一个不进同质入口的脚本加键。
 
-    ⚠ 入口与 cwd 必须是**绝对路径**：`ServePool._spawn` 把 `entry` 拼在 `ts_dir` 后面、又拿
+    ⚠ 入口与 cwd 必须是**绝对路径**：`ServePool.spawn` 把 `entry` 拼在 `ts_dir` 后面、又拿
     `ts_dir` 当 cwd，相对路径会按 cwd 再解析一次 ⇒ 起不来且 `start()` 只返回 0（静默回退）。
 
     建不起来/一个都没就绪 ⇒ 返回 None（调用方走逐 shard 一次性 spawn：只慢不错）。
@@ -361,7 +361,7 @@ class ServePool:
 
     # ---------------- 生命周期 ----------------
 
-    def _spawn(self) -> _Worker | None:
+    def spawn(self) -> _Worker | None:
         argv0 = str(self.ts_dir / self.entry)
         try:
             proc = subprocess.Popen(
@@ -407,7 +407,7 @@ class ServePool:
         while attempted < self.max_workers and time.time() < deadline:
             batch: list[_Worker] = []
             for _ in range(min(SPAWN_BATCH_SIZE, self.max_workers - attempted)):
-                w = self._spawn()
+                w = self.spawn()
                 if w is None:
                     break
                 batch.append(w)
@@ -521,7 +521,7 @@ class ServePool:
                 or len(self._workers) >= self.max_workers
             ):
                 return None
-        fresh = self._spawn()
+        fresh = self.spawn()
         if fresh is None:
             return None
         budget = self.ready_timeout_sec

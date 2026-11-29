@@ -58,11 +58,11 @@ from worker.course_args import (
     COURSE_MACHINE_OVERRIDE_KEYS as COURSE_MACHINE_OVERRIDE_KEYS,
 )
 from worker.course_args import (
-    _read_rl_config as _read_rl_config,
-)
-from worker.course_args import (
     apply_course_machine_overrides,
     course_args,
+)
+from worker.course_args import (
+    read_rl_config as read_rl_config,
 )
 from worker.engine_pool import DEFAULT_CACHE_COURSES, DEFAULT_CACHE_MB, EnginePool
 from worker.loop_control import ControlApplier, read_control
@@ -148,7 +148,7 @@ def prepare_process(argv: list[str] | None = None) -> str:
     return bun
 
 
-#: 课程解析/校验链（白名单 + `_read_rl_config` + `apply_course_machine_overrides` +
+#: 课程解析/校验链（白名单 + `read_rl_config` + `apply_course_machine_overrides` +
 #: `course_args`）2026-10-05 整块搬去 `worker/course_args.py`（训练栈家——`trainer/` 只许
 #: 编排，见 `tests/test_layering.py::test_trainer_holds_only_orchestration_modules`）：serve 与只读视图
 #: （`course_openable`）**同源复用**同一条链（plan/course-startup-recover §4.1）；
@@ -394,7 +394,7 @@ def build_factory(
 def _ensure_course_lock(rt: CourseRuntime) -> bool:
     """跑课前重取本课锁（2026-11-07 用户口径：控制台停课会删本课锁）。
 
-    停课删锁后，恢复/重开走内存表（`sup.resume` / `_revive_aborted`）**不重取锁**——没有
+    停课删锁后，恢复/重开走内存表（`sup.resume` / `revive_aborted`）**不重取锁**——没有
     这道闸，该课就无锁裸跑（冒烟腿 / BC 一次性腿可与它双开写同一批 traj）。这里在每一步
     执行前补取：本进程已持有 ⇒ 零写盘；缺失/陈旧 ⇒ 接管重取；别的**活**进程持有 ⇒ False
     （调用方按 `SKIP_KIND_LOCK` 下线，持有者死后判据变 ⇒ 自动复活）。`acquire_lock` 的
@@ -836,7 +836,7 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
             runner.finish_reason = ""
 
 
-def _revive_aborted(
+def revive_aborted(
     sup: Supervisor,
     runtimes: dict[str, CourseRuntime],
     report: ServeReport,
@@ -924,7 +924,7 @@ def _discover_tick(
         if not course_enabled(course_traj(traj_root, _c)):
             continue  # 用户已停课：不重开（再开课时标记变 ⇒ 下一拍自然复活）
         if _c in runtimes:
-            _revive_aborted(
+            revive_aborted(
                 sup,
                 runtimes,
                 report,
@@ -1230,7 +1230,7 @@ def serve(spec: ServeSpec) -> ServeReport:
                 if trace.action == "aborted":
                     # ★ 停腿 = 一个**可复活**的跳过（2026-10-11 事故；W2）：记下判据
                     # （课程文件 / 开课标记 / 账本），变了就经 `reopenable_skipped` →
-                    # `_revive_aborted` 复活；判据没变不重试、不刷日志（与 SystemExit 同闸）。
+                    # `revive_aborted` 复活；判据没变不重试、不刷日志（与 SystemExit 同闸）。
                     # 只记一次：`_abort` 后该课 `runnable()` 恒假，`step()` 不会再返回它。
                     _record_skip(report, trace.course, SKIP_KIND_STEP, trace.detail, traj_root)
                 if max_steps and report.steps >= max_steps:

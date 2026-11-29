@@ -56,10 +56,9 @@ class _Leg(GuardHost):
 def _rein_alive(monkeypatch):
     """缺省：缰绳仍活跃（让用例显式打开「已退火」那一条）。
 
-    `raising=False`：修复前的版本没有 `_rein_active`，桩子照样能装上 ⇒ 旧版的红来自
-    **判据真的停腿了**，而不是「函数不存在」这种假红。
+    公开接缝缺失时由 monkeypatch 直接报错，不拿旧私有名兜底。
     """
-    monkeypatch.setattr(guard_mod, "_rein_active", lambda args, it: True, raising=False)
+    monkeypatch.setattr(guard_mod, "rein_active", lambda args, it: True)
 
 
 def _tripped_leg(tmp_path, **kw):
@@ -70,7 +69,7 @@ def _tripped_leg(tmp_path, **kw):
 
 def test_rein_exhausted_does_not_judge(tmp_path, monkeypatch):
     """缺陷 2：kk 归零后不再判「回锚」，并清空落后计数。"""
-    monkeypatch.setattr(guard_mod, "_rein_active", lambda args, it: False)
+    monkeypatch.setattr(guard_mod, "rein_active", lambda args, it: False)
     leg = _tripped_leg(tmp_path, block={"mode": "baseline"})
     leg.leg._burn_streak = 2
     tripped = leg.leg._kickstart_burn(15)

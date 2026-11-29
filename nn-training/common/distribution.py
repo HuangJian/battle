@@ -133,7 +133,7 @@ def rl_config_path() -> str:
     """rl-config.json 的**唯一**路径来源（env `BCITY_RL_CONFIG` > `nn-training/rl-config.json`）。
 
     为什么要有这个缝（2026-09-22，用户指令「测试应该使用自己的 fixtures」）：路径原本硬编码在
-    三处（`trainer/run_rl.py` / `trainer/loop_serve.py::_read_rl_config` / 本文件），于是**任何读它的用例都
+    三处（`trainer/run_rl.py` / `trainer/loop_serve.py::read_rl_config` / 本文件），于是**任何读它的用例都
     隐式依赖本机那份未入库的配置**——本机 `rl.stream=1` 就让「`course_args` ≡ `trainer/run_rl.py`」的
     解析对拍变红（`tests/trainer/test_serve_wiring.py` 实测）：绿不绿取决于**别人机器上文件的内容**。
     有缝之后用例自带 tmp 夹具，两侧的读取点都走同一个 env。

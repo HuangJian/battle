@@ -38,7 +38,7 @@ from worker.paired_kill import (
 from worker.schedule import kickstart_coef
 
 
-def _rein_active(args: Any, it: int) -> bool:
+def rein_active(args: Any, it: int) -> bool:
     """BC 缰绳在这一轮**是否还值得算**（`kk > NEGLIGIBLE_COEF`）。
 
     2026-10-23（y32-nohp it41 现场）：`kk` 已在 it30 前后退火到 ~1e-9 之下，日志白纸黑字
@@ -170,7 +170,7 @@ class GuardLeg:
         #   现场（y32-nohp it41）：`kickstart 系数已衰减到期（kk=0.0000）` 之后 1 秒即
         #   `CRITICAL KICKSTART-BURN`。系数与 `worker/schedule.kickstart_coef` **同源**；
         #   算不出来就照判（不静默放过真回锚）。
-        if not _rein_active(args, it):
+        if not rein_active(args, it):
             if int(getattr(self, "_burn_streak", 0) or 0):
                 log(
                     f"[run_rl] kickstart-burn it{it}: 缰绳已退火到期（kk≈0）——"

@@ -282,10 +282,18 @@ G19 **57 / 43 → 55 / 42**；完整 Python 门禁 **7100 passed / 4 skipped**�
 条目归零。完整 Python 门禁 **7100 passed / 4 skipped**、根门禁
 **2867 pass / 16 skip / 0 fail**，人工复审无发现。全文 → `docs/nn/engineering.md` §425。
 
+**2026-11-29 增量（P0-8 第三十刀，可直接公开化的接缝统一转正）**：`CLAIM_WAIT_SEC`、
+`RETIRED_SOURCE` / `RESTORE_UNSUPPORTED`、`rein_active`、`read_rl_config`、`course_iters`、
+`revive_aborted`、`export_replays` 与 `ServePool.spawn` 接管原私有名，生产调用点动态读取；
+`test_to_cpu_batch` 改用局部 `Linear` 子类拒绝 `_apply`，不再修改 torch 全局类。十个测试
+文件的十二处私有 patch 归零，新接缝在旧生产上 **9 红**；聚焦与结构预算 **184 passed**，
+G19 **42 / 34 → 30 / 25**，九个文件条目归零。完整 Python 门禁与根门禁均绿，人工复审
+无行为发现。全文 → `docs/nn/engineering.md` §426。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425 / §426。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

@@ -20,17 +20,8 @@
   "tests/remote/test_yield_adaptive.py": 1,
   "tests/tools/test_bootstrap_variant.py": 1,
   "tests/trainer/test_batch_lanes_split.py": 1,
-  "tests/trainer/test_batch_store_txn.py": 2,
-  "tests/trainer/test_eval_requests.py": 1,
-  "tests/trainer/test_loop_plan_waiting.py": 1,
-  "tests/trainer/test_offline_leg_retired.py": 2,
+  "tests/trainer/test_batch_store_txn.py": 1,
   "tests/trainer/test_rollout_dispatch_resilience.py": 1,
-  "tests/trainer/test_serve_aborted_revival.py": 1,
   "tests/trainer/test_stream_collect_end.py": 1,
-  "tests/worker/test_eval_replays_once.py": 1,
-  "tests/worker/test_kickstart_burn_guard.py": 2,
-  "tests/worker/test_remote_serve_pool.py": 1,
-  "tests/worker/test_rl_resume.py": 1,
-  "tests/worker/test_serve_course_overrides.py": 1,
-  "tests/worker/test_to_cpu_batch.py": 1
+  "tests/worker/test_rl_resume.py": 1
 }

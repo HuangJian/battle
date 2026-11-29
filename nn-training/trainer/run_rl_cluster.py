@@ -59,7 +59,7 @@ from worker.loop_scheduler import CourseQueue, Supervisor
 from worker.loop_tasks import Task, TaskResult, budget_exhausted
 
 
-def _course_iters(course: str) -> int:
+def course_iters(course: str) -> int:
     """课程声明里的预算 `iters`（0 = 不限）；读不到/不可解析 ⇒ 0（保持今天的行为，不猜）。
 
     只读 `curricula/<课>.jsonc`（`biz/course_archive.read_course_keys`）。★ 真 trainer 的预算
@@ -95,7 +95,7 @@ def build_rows(courses: list[str], traj_root: str, sup: Supervisor) -> list[dict
     for course in courses:
         traj = course_traj(traj_root, course)
         kind = course_kind(course)
-        iters = _course_iters(course)
+        iters = course_iters(course)
         it, tasks, facts = plan_course(course, traj, iters=iters)
         inflight = inflight_facts(course, traj)
         current = tasks[0].kind if tasks else ""
