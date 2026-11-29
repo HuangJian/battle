@@ -1,16 +1,24 @@
-"""m1-eval 干净评估管线（intent/goal 模式专用，自 run_rl_intent.py 原样迁入 —
+"""干净评估管线（intent/goal 模式专用，自 run_rl_intent.py 原样迁入 —
 RL 入口整合，plan/RL-Entry-Consolidation.md P3）。
 
 与 trainer/eval_dispatch.py（per-tick 模式）双轨并存（DECISIONS §307 D3）：两者的
-判门协议不同——本模块走 `tools/sim/m1-eval.ts --policy intent-exec|hier-option|goal`
-整批贪心局 + error 局整批重跑，**同一账本**（eval_log.jsonl：逐局行 + settle 口径的
-eval_summary，2026-11-29 plan/intent-course-full-metrics）；eval_dispatch 走逐局派发 +
-wver 键对账。语料两轨同源 = A 层固定池（课程 `eval_stages` ×
-`a_eval_seed_list`）；无课程 level 的旧调用响亮回落 legacy 面板。入口统一在
-trainer/run_rl.py，按 --mode 分派。
+判门协议不同——本模块走 `tools/sim/eval-course-ckpt.ts --policy <全部 7 种>` 整批贪心局
++ error 局整批重跑，**同一账本**（eval_log.jsonl：逐局行 + settle 口径的 eval_summary，
+2026-11-29 plan/intent-course-full-metrics）；eval_dispatch 走逐局派发 + wver 键对账。
+语料两轨同源 = A 层固定池（课程 `eval_stages` × `a_eval_seed_list`）；无课程 level 的
+旧调用响亮回落 legacy 面板。入口统一在 trainer/run_rl.py，按 --mode 分派。
+
+**2026-11-29 统一 eval 入口（用户裁定，DECISIONS §2026-11-29-remove-m1-eval）**：
+原先本模块 spawn `tools/sim/m1-eval.ts --workers 8` —— 那是本机无界并发，实测把
+Bun 单进程撑到 37.7GB、整机 commit limit 打爆（13:44 黑屏 + 15:38 重启后 OOM）。
+现改走 `tools/sim/eval-course-ckpt.ts`（Python BatchEvalRunner：一局一 bun 子进程、
+可池化/集群、无无界并发），且唯一 eval 入口覆盖全部 policy（god/nn/nn-goal/
+goal/goal-god/intent-exec/hier-option）。模块名/函数名保留**仅为兼容既有入口表与
+账本读者**（golden 计数 + layering 登记），不再是 m1-eval 的适配器。
 
 职责：
-  - parse_m1_eval_report：m1-eval 输出解析（纯函数，可单测）
+  - parse_m1_eval_report：历史 m1 合并文本解析（纯函数，保留给旧夹具/回读）
+  - parse_eval_course_jsonl：eval-course-ckpt 的 JSONL 逐局行解析（生产路径）
   - run_clean_eval：整批评估 + error 局自动重跑（≤3 次）
   - dispatch_eval_bg_m1：后台线程派发 → 逐局行 + eval_summary 进 eval_log.jsonl
   - read_eval_summary：回读该迭代最新 eval_summary（先新账本，再回落旧 training_log）
@@ -104,6 +112,80 @@ def parse_m1_json_stdout(stdout: str) -> dict | None:
     return None
 
 
+def parse_eval_course_jsonl(text: str) -> dict:
+    """把 `eval-course-ckpt.ts --out` 的 JSONL 逐局行解析成 run_clean_eval 的返回契约。
+
+    一行 = 一局（EvalCourseRow，见 tools/sim/eval-course-ckpt-worker.ts）。与旧的
+    m1 JSON 报告不同：这里没有 WIN RATE 横幅/顶层 outcomes，胜率必须从逐局行
+    `win` 字段算（`outcome` 列是终局原因：win/base_destroyed/timeout/…）。
+
+    ⚠ `stageId` 保持 2000+ 的自定义关 id 原值——账本 `pairs` 与 settle 都用这个
+    口径（`_eval_stage_ids` 给的是 2000-2034），减 2000 会让逐局行与 pairs 对不上、
+    `landed` 判空 → eval_summary 永远 settle 不出来。`stageName` 供追溯。
+    """
+    per_game: list[dict] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        stage_raw = row.get("stageId") or row.get("stage")
+        if stage_raw is None:
+            continue
+        try:
+            stage = int(stage_raw)
+        except (TypeError, ValueError):
+            continue
+        outcome = row.get("outcome") or ""
+        per_game.append(
+            {
+                "stage": stage,
+                "stageName": row.get("stageName"),
+                "seed": row.get("seed"),
+                "node": row.get("node"),
+                "ok": outcome != "error",
+                "outcome": outcome,
+                "win": bool(row.get("win")),
+                "cleared": bool(row.get("cleared")),
+                "ticks": row.get("ticks") or 0,
+                "kills": row.get("kills") or 0,
+                "powerUpsCollected": row.get("powerUpsCollected"),
+                "playerShots": row.get("playerShots"),
+                "cellsVisited": row.get("cellsVisited"),
+                "lives": row.get("lives"),
+                "baseAlive": row.get("baseAlive"),
+                "hitsByKind": row.get("hitsByKind"),
+                "killsByKind": row.get("killsByKind"),
+                "exposureByKind": row.get("exposureByKind"),
+                "firstHitKind": row.get("firstHitKind"),
+                "firstKillKind": row.get("firstKillKind"),
+                "killOrder": row.get("killOrder"),
+                "killerKinds": row.get("killerKinds"),
+                **({"targetMode": row["targetMode"]} if row.get("targetMode") else {}),
+                **(
+                    {"optionTelemetry": row["optionTelemetry"]}
+                    if row.get("optionTelemetry")
+                    else {}
+                ),
+            }
+        )
+    total = len(per_game)
+    wins = sum(1 for g in per_game if g["win"])
+    cleared = sum(1 for g in per_game if g["cleared"])
+    error = sum(1 for g in per_game if not g["ok"])
+    return {
+        "winRate": (wins / total) if total else None,
+        "total": total,
+        "cleared": cleared,
+        "error": error,
+        "perGame": per_game,
+    }
+
+
 # 干净评估最大重跑次数：error 局 > 0 就整批重跑（节点瞬态失败常见——it33 实测
 # 87% error、同权重重跑即干净）。超限后接受带 error 标记的结果，不再无限重试。
 CLEAN_EVAL_MAX_RETRY = 3
@@ -180,85 +262,107 @@ def _write_eval_stage_json(args, stage_ids: list[int]) -> Path | None:
     return out
 
 
-def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> dict:
-    """m1-eval 干净评估（**A 层固定池**：`eval_stages` × `a_eval_seed_list`，**派发远端 agents**）。
+def _clean_eval_course_path(args) -> str:
+    """评估用课程文件（启动期冻结值；手跑从 course_obj.name 解析）。空 = 无课程。"""
+    path = str(getattr(args, "course_path", "") or "")
+    if path:
+        return path
+    course = getattr(args, "course_obj", None)
+    name = getattr(course, "name", "") if course is not None else ""
+    if not name:
+        return ""
+    from worker.config import resolve_course
 
-    2026-11-29（plan/intent-course-full-metrics §2.3）：语料从「内置关 0..34 × 种子 1..N」
-    切到 per-tick A 层同一批 (stage,seed) —— stage = 课程 `eval_stages`（自定义关 id 2000+），
-    seed = `worker/eval_track.a_eval_seed_list(it, eval_seeds)`（池外固定池前缀）。
-    同一函数、同一前缀 ⇒ 与 per-tick A 面板**逐点配对可比**（`--eval-seeds 20` = 700 局）。
+    try:
+        return str(resolve_course(name))
+    except (OSError, ValueError):
+        return ""
 
-    没有课程 level（手跑/旧调用）⇒ 回落 legacy 面板并在日志/summary 里标 `panel=legacy`；
-    静默换语料正是本计划要消灭的东西。
 
-    `--dist-nodes` 把 N 关 × seeds 个局派到全部 agent；结果校验 + error 局整批重跑（≤3 次）。
-    `_runner` 供测试注入 fake runner（替换 subprocess 执行）。
+def _clean_eval_plan(
+    bun: str, rl_path: str, args, it: int
+) -> tuple[list[str], list[tuple[int, int]], str]:
+    """(cmd, pairs, panel)：语料池 + 统一入口 argv。纯组装（无 IO 副作用，
+    除 `_write_eval_stage_json` 写 stageJson 辅助文件），可单测。
+
+    a-fixed 面板：stage = 课程 eval_stages（2000+），seed = a_eval_seed_list 前缀；
+    eval-course 用 `--games=关数×种子数 --seed0=前缀首值` 覆盖同一批 (stage,seed)。
+    无课程 level / course_path ⇒ legacy 面板（内置关 × 种子 1-N，不可与 A 层相减）。
     """
     seeds = args.eval_seeds
     policy = "goal" if args.goal else intent_eval_policy(rl_path)
     target_mode = str(getattr(args, "intent_target", "nearest") or "nearest")
-    # hier-option 是 local-only（m1-eval 的 DIST_POLICIES 不含它）：旧命令恒带
-    # --dist-nodes，会让 m1-eval 直接 exit 2。defense 是同一批本地任务，不改变这一点。
-    dist_flags = ["--no-dist"] if policy == "hier-option" else [
-        "--dist-nodes",
-        "nn-training/rl-config.json",
-    ]
     stage_ids = _eval_stage_ids(args)
     sj_path = _write_eval_stage_json(args, stage_ids) if stage_ids else None
-    if sj_path is not None:
+    course_path = _clean_eval_course_path(args)
+    cmd_base = [bun, "tools/sim/eval-course-ckpt.ts", "--policy", policy, "--weights", rl_path]
+    if sj_path is not None and course_path:
         from worker.eval_track import a_eval_seed_list
 
         seeds_list = list(a_eval_seed_list(it, seeds))
         pairs = [(s, sd) for s in stage_ids for sd in seeds_list]
-        panel = "a-fixed"
         cmd = [
-            bun,
-            "tools/sim/m1-eval.ts",
-            "--stages",
-            f"{stage_ids[0]}-{stage_ids[-1]}",
-            "--seeds",
-            f"{seeds_list[0]}-{seeds_list[-1]}",
-            "--stage-json-file",
-            str(sj_path),
-            "--difficulty",
-            args.difficulty,
-            "--policy",
-            policy,
-            "--goal-weights" if args.goal else "--intent-weights",
-            rl_path,
-            *dist_flags,
-            "--workers",
-            str(max(2, min(8, args.workers))),
+            *cmd_base,
+            "--course",
+            course_path,
+            "--games",
+            str(len(pairs)),
+            "--seed0",
+            str(seeds_list[0]),
+            "--iter-id",
+            f"rl-it{it}",
         ]
-        if policy == "hier-option" and target_mode == "defense":
-            cmd += ["--target-mode", "defense"]
+        panel = "a-fixed"
+        if policy == "goal" and target_mode != "nearest":
+            # goal 执行器没有 target-mode 概念；defense 只服务 hier-option。
+            log(f"WARN intent eval: policy=goal 忽略 --intent-target={target_mode}")
     else:
         log(
-            "WARN intent eval: 无课程 level / 非自定义关 ⇒ legacy 面板 "
+            "WARN intent eval: 无课程 level / 无 course_path ⇒ legacy 面板 "
             "(built-in stages all × seeds 1-N)；读数与 A 层**不可配对**"
         )
         seeds_list = list(range(1, seeds + 1))
         pairs = [(i, sd) for i in range(35) for sd in seeds_list]
-        panel = "legacy"
+        # eval-course-ckpt 的 --course 对 `.jsonc` 后缀当路径用；classic35 是 level
+        # 不是 curriculum，单传名字会找 curricula/classic35.jsonc（不存在）。
         cmd = [
-            bun,
-            "tools/sim/m1-eval.ts",
-            "--stages",
-            "all",
-            "--seeds",
-            f"1-{seeds}",
-            "--difficulty",
-            args.difficulty,
-            "--policy",
-            policy,
-            "--goal-weights" if args.goal else "--intent-weights",
-            rl_path,
-            *dist_flags,
-            "--workers",
-            str(max(2, min(8, args.workers))),
+            *cmd_base,
+            "--course",
+            course_path or "nn-training/levels/classic35.jsonc",
+            "--games",
+            str(len(pairs)),
+            "--seed0",
+            "1",
+            "--iter-id",
+            f"rl-it{it}-legacy",
         ]
-        if policy == "hier-option" and target_mode == "defense":
-            cmd += ["--target-mode", "defense"]
+        panel = "legacy"
+    if policy == "hier-option" and target_mode == "defense":
+        cmd += ["--target-mode", "defense"]
+    return cmd, pairs, panel
+
+
+def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> dict:
+    """eval-course-ckpt 干净评估（**A 层固定池**：`eval_stages` × `a_eval_seed_list`）。
+
+    2026-11-29（plan/intent-course-full-metrics §2.3 + 统一 eval 入口裁定）：
+    stage = 课程 `eval_stages`（自定义关 id 2000+），seed =
+    `worker/eval_track.a_eval_seed_list(it, eval_seeds)`（池外固定池前缀，连续）。
+    `eval-course-ckpt.ts --games N --seed0 S` 的种子映射是 `seed0 + g//n_stages`、
+    stageLocal = `g%n_stages` ⇒ N = len(stage_ids)×len(seeds_list)、seed0 = seeds_list[0]
+    正好覆盖同一批 (stage, seed)；与 per-tick A 面板逐点配对可比。
+
+    入口统一为 `tools/sim/eval-course-ckpt.ts`（一局一 bun 子进程、Python
+    BatchEvalRunner 池化/集群），**不再**带 m1-eval 的 `--workers 8` 本机无界并发
+    ——那是 2026-11-29 整机 OOM 的根因。每次评估写 JSONL 到 `<out>.run/` 之外的
+    独立临时文件，读完即弃（逐局行已进 eval_log.jsonl 账本）。
+
+    没有课程 level（手跑/旧调用）⇒ 回落 legacy 面板并在日志/summary 里标 `panel=legacy`；
+    静默换语料正是本计划要消灭的东西。
+
+    error 局整批重跑（≤3 次）在调用方语义里保留；`_runner` 供测试注入 fake runner。
+    """
+    cmd, pairs, panel = _clean_eval_plan(bun, rl_path, args, it)
     attempts = 0
     while True:
         attempts += 1
@@ -286,13 +390,21 @@ def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> d
             )
             if proc.returncode != 0:
                 raise RuntimeError(
-                    f"m1-eval rc={proc.returncode}: {(proc.stderr or proc.stdout)[-400:]}"
+                    f"eval-course-ckpt rc={proc.returncode}: "
+                    f"{(proc.stderr or proc.stdout)[-400:]}"
                 )
-            res = parse_m1_eval_report(proc.stdout + "\n" + proc.stderr)
-            # D5(a)：逐局 perGame 只在干净 stdout 里（合并文本 json 必失败，见上）。
-            _doc = parse_m1_json_stdout(proc.stdout)
-            if isinstance(_doc, dict) and isinstance(_doc.get("perGame"), list):
-                res["perGame"] = _doc["perGame"]
+            # 统一入口的机器通道是 JSONL 文件（不是 stdout：stderr 的中文汇总与
+            # stdout 解析互不干扰）。iter-id 由本函数指定 ⇒ out 路径可预测：
+            # 不给 --out 时工具写 `tmp/eval-course-<iterId>.run/rows.jsonl`。
+            iter_id = cmd[cmd.index("--iter-id") + 1]
+            rows_path = REPO_ROOT / "tmp" / f"eval-course-{iter_id}.run" / "rows.jsonl"
+            try:
+                rows_text = rows_path.read_text(encoding="utf-8")
+            except OSError as e:
+                raise RuntimeError(
+                    f"eval-course-ckpt 未产出逐局行 ({rows_path}): {e}"
+                ) from e
+            res = parse_eval_course_jsonl(rows_text)
         err = res.get("error") or 0
         if err > 0 and attempts < CLEAN_EVAL_MAX_RETRY:
             log(

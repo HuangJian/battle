@@ -81,7 +81,7 @@ def test_run_clean_eval_rerun() -> None:
 
 
 def test_run_clean_eval_goal_cmd() -> None:
-    print("[fast] run_clean_eval 命令组装按 mode 分派（--policy goal/intent-exec）")
+    print("[fast] run_clean_eval 命令组装按 mode 分派（统一入口 eval-course-ckpt）")
     args = types.SimpleNamespace(eval_seeds=10, difficulty="hard", workers=8, goal=False)
     captured: list[str] = []
 
@@ -90,11 +90,13 @@ def test_run_clean_eval_goal_cmd() -> None:
         return {"winRate": 0.5, "total": 350, "cleared": 175, "error": 0}
 
     run_clean_eval("bun", "tmp/g.json", args, _runner=runner)
-    assert "--policy intent-exec" in captured[-1] and "--intent-weights" in captured[-1], "intent 用 intent-exec + --intent-weights"
+    assert "--policy intent-exec" in captured[-1], "intent 用 intent-exec"
+    assert "--weights tmp/g.json" in captured[-1], "统一入口同一份 --weights 通道"
+    assert "eval-course-ckpt.ts" in captured[-1] and "--workers" not in captured[-1], "绝不回退 m1-eval 的无界并发"
     captured.clear()
     args.goal = True
     run_clean_eval("bun", "tmp/g.json", args, _runner=runner)
-    assert "--policy goal" in captured[-1] and "--goal-weights" in captured[-1], "goal 用 goal + --goal-weights"
+    assert "--policy goal" in captured[-1], "goal 用 goal"
 
 
 def test_resolve_mode() -> None:

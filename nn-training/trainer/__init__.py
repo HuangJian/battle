@@ -62,7 +62,7 @@ biz/<mod>.py  ⇔  <旧 rl 树里不属于 TRAINER_ORCHESTRATION 的模块>
 | | `dispatch` | `RolloutDispatcher`（远端节点 + 本地槽位 + 竞速派档） |
 | **评估派发** | `eval_dispatch` | 干净评估分发（`EvalDispatcher` + 线程入口） |
 | | `eval_a_once` | A 层单次干净评估（一次一批） |
-| | `eval_m1` | m1-eval 管线（intent/goal 整批 + Δ 止损，DECISIONS §307） |
+| | `eval_m1` | 干净评估适配层（统一入口 eval-course-ckpt；intent/goal 整批 + Δ 止损，DECISIONS §307） |
 | | `loop_eval` | `TrainingEval` mixin（in-loop 评估链：派发 / 尾巴收拢 / join / drain） |
 | | `loop_dispatch` | `TrainingDispatch` mixin（采集三路 / A-eval 稀疏化 / EvalBoard 关窗） |
 | | `loop_baseline` | `TrainingBaseline` mixin（it0 基线评估：指纹 + 落地摘 → 派/不派） |

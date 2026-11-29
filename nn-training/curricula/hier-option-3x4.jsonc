@@ -67,8 +67,9 @@
   // 该 rollout 是 export-intent-rollout.ts；OpeningController 不在该链路。
   "opening_connect": false,
 
-  // 评估：修复 eval-at plan 后，intent 的干净评估 = m1-eval 35 关 × eval_seeds（默认 10
-  // = 350 局/点）；eval_every=10 ⇒ it10/20/30… 各一次。
+  // 评估：修复 eval-at plan 后，intent 的干净评估 = eval-course-ckpt 35 关 × eval_seeds
+  //（默认 10 = 350 局/点）；eval_every=10 ⇒ it10/20/30… 各一次。2026-11-29 起 m1-eval.ts
+  // 已删除（其 --workers 8 本机无界并发造成整机 OOM），统一走一局一子进程的池化入口。
   "eval_stages": "2000-2034",
   "eval_every": 10,
 

@@ -407,9 +407,14 @@ def run_local_eval_game(spec: EvalGameSpec) -> dict:
     # T1.2：非 nn 策略透传（god 局权重文件不需要，export 侧忽略 --weights）。
     if spec.policy and spec.policy != "nn":
         cmd += ["--policy", spec.policy]
-    # intent / hier-option 的执行器权重与 `--weights`（学生权重）分开，必须指向同一份快照。
+    # 执行器权重与 `--weights` 槽位分开：intent-exec/hier-option → --intent-weights，
+    # goal/goal-god → --goal-weights。统一 eval 入口（eval-course-ckpt.ts）把
+    # 同一份快照按 policy 透传，本机直跑必须与节点 sampler-agent 同口径：
+    # sampler-agent.ts runGame 对 goal 推 --goal-weights、对 intent 推 --intent-weights。
     if spec.policy in ("intent-exec", "hier-option"):
         cmd += ["--intent-weights", spec.weights_snapshot]
+    if spec.policy in ("goal", "goal-god"):
+        cmd += ["--goal-weights", spec.weights_snapshot]
     # intent target 规则：仅 defense 透传（nearest 命令逐字节不变）。
     if spec.target_mode == "defense":
         cmd += ["--target-mode", "defense"]

@@ -49,6 +49,26 @@ const DEFAULT_DIST_CFG = 'nn-training/rl-config.json'
 const PY_ENTRY = 'nn-training/trainer/eval_course_once.py'
 const PY_SAFE = 'tools/githook/nn-py-safe.sh'
 
+/**
+ * 统一 eval 入口支持的 policy（与 `export-eval-game.ts::KNOWN_EVAL_POLICIES` 同源）。
+ * 2026-11-29 用户裁定「删掉 m1-eval.ts，所有 eval 走本工具」：原先本工具只认
+ * nn/god/nn-goal/hier-option，goal / goal-god / intent-exec 只能走 m1-eval ⇒
+ * 那条路带 `--workers 8` 本机无界并发，实测把 Bun 撑到 37.7GB 触发整机 OOM。
+ * 统一后 policy 白名单下沉到这一处，底层执行器只认这 7 个（fail-closed）。
+ */
+export const EVAL_POLICIES = [
+  'nn',
+  'nn-goal',
+  'god',
+  'goal',
+  'goal-god',
+  'intent-exec',
+  'hier-option',
+] as const
+export type EvalPolicy = (typeof EVAL_POLICIES)[number]
+/** 无需权重文件的 policy（God 规则教师 / goal+God 导航的基线臂）。 */
+export const NO_WEIGHT_POLICIES: ReadonlySet<string> = new Set(['god'])
+
 interface CourseJson {
   stages?: Array<Record<string, unknown> & { name?: string }>
   /** 关卡引用（`nn-training/levels/<name>.jsonc`）：stages/difficulty/player 由关卡文件注入。 */
@@ -211,7 +231,7 @@ export interface CourseOnceSpec {
   weights: Array<{ label: string; path: string }>
   games: number
   seed0: number
-  policy: 'nn' | 'god' | 'hier-option'
+  policy: EvalPolicy
   iterId: string
   runDir: string
   out: string
@@ -235,7 +255,7 @@ export function buildSpec(o: {
   weights: Array<{ label: string; path: string }>
   games: number
   seed0: number
-  policy: 'nn' | 'god' | 'hier-option'
+  policy: EvalPolicy
   iterId: string
   runDir: string
   out: string
@@ -746,8 +766,8 @@ async function main(): Promise<void> {
     process.exit(2)
   }
   const policy = arg('policy') ?? 'nn'
-  if (policy !== 'nn' && policy !== 'god' && policy !== 'nn-goal' && policy !== 'hier-option') {
-    console.error(`[eval-course-ckpt] unknown --policy '${policy}' (nn|god|nn-goal|hier-option)`)
+  if (!(EVAL_POLICIES as readonly string[]).includes(policy)) {
+    console.error(`[eval-course-ckpt] unknown --policy '${policy}' (${EVAL_POLICIES.join('|')})`)
     process.exit(2)
   }
   // intent target 规则：只服务 hier-option；nearest 是缺省（不写 spec、命令不变）。
@@ -780,16 +800,17 @@ async function main(): Promise<void> {
     }
   }
   const weightPaths = argAll('weights')
-  if (
-    (policy === 'nn' || policy === 'nn-goal' || policy === 'hier-option') &&
-    weightPaths.length === 0
-  ) {
+  // God AI 是规则系统、不需要权重；其余 policy 都要一份权重文件（NN 学生 /
+  // intent 执行器 / goal 执行器 —— 各自的执行器从同一份 --weights 快照读）。
+  if (!NO_WEIGHT_POLICIES.has(policy) && weightPaths.length === 0) {
     console.error(
       `[eval-course-ckpt] --weights <file> required for --policy ${policy} (repeatable)`,
     )
     process.exit(2)
   }
-  const weights = policy === 'god' ? [{ path: '', label: 'god' }] : weightPaths.map(parseWeightSpec)
+  const weights = NO_WEIGHT_POLICIES.has(policy)
+    ? [{ path: '', label: 'god' }]
+    : weightPaths.map(parseWeightSpec)
   const games = parseRangeInt(arg('games'), 100)
   const seed0 = parseRangeInt(arg('seed0'), 0)
   const outPath = arg('out')
@@ -906,7 +927,7 @@ async function main(): Promise<void> {
     weights,
     games,
     seed0,
-    policy: policy as 'nn' | 'god' | 'hier-option',
+    policy: policy as EvalPolicy,
     iterId,
     runDir,
     out: outPath ?? `${runDir}/rows.jsonl`,

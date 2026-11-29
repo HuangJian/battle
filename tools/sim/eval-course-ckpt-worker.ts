@@ -6,7 +6,7 @@
  *   {
  *     weightsPath: string        // nn-weights JSON (student/bc/god arch); '' for god
  *     label: string              // row tag (usually the weights file name, or 'god')
- *     policy: string             // 'nn' | 'god' — passed through to runEvalOne
+ *     policy: string             // EVAL_POLICIES 之一 — passed through to runEvalOne
  *     difficulty, maxTicks, lives, level,
  *     stages: Array<{ name: string; json: string }>,   // single-stage JSON payloads
  *     jobs: Array<{ id: number; stageLocal: number; seed: number }>
@@ -177,8 +177,15 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload>): void => {
     // nn-goal 的目标源/软偏置显式透传（不依赖 Worker env 继承语义）。
     if (p.goalSource) process.env.GOAL_SOURCE = p.goalSource
     if (p.goalBias) process.env.GOAL_BIAS = p.goalBias
-    const weightsText =
-      p.policy === 'nn' || p.policy === 'nn-goal' ? readFileSync(p.weightsPath, 'utf8') : ''
+    // 统一 eval 入口的权重通道（2026-11-29）：同一份 --weights 快照按 policy 进
+    // runEvalOne 的对应槽位——nn/nn-goal → NN 模型，intent-exec/hier-option →
+    // intent 执行器，goal/goal-god → goal 执行器。god 无权重（导出的 else 分支
+    // 不读文件，避免空路径触发 ENOENT）。与 sampler-agent 的 mode=eval 同口径。
+    const needWeights = p.policy !== 'god' && p.policy !== ''
+    const weightsText = needWeights ? readFileSync(p.weightsPath, 'utf8') : ''
+    const intentWeightsText =
+      p.policy === 'intent-exec' || p.policy === 'hier-option' ? weightsText : ''
+    const goalWeightsText = p.policy === 'goal' || p.policy === 'goal-god' ? weightsText : ''
     const rows: EvalCourseRow[] = []
     for (const job of p.jobs) {
       const s = p.stages[job.stageLocal]
@@ -192,8 +199,8 @@ self.onmessage = (ev: MessageEvent<EvalCourseWorkerPayload>): void => {
         p.maxTicks,
         weightsText,
         p.policy,
-        '',
-        '',
+        intentWeightsText,
+        goalWeightsText,
         0,
         0,
         p.lives,

@@ -70,8 +70,9 @@
   // 显式 false 防误读为"已套开局接管"。
   "opening_connect": false,
 
-  // 评估：intent 模式的干净评估 = m1-eval `-1..-35` × eval_seeds（默认 10 = 350 局/点）；
-  // eval_stages/eval_every 保留给控制台读数（700 点估计走 --eval-seeds 20 的手工腿）。
+  // 评估：intent 模式的干净评估 = eval-course-ckpt `-1..-35` × eval_seeds（默认 10 = 350
+  // 局/点；2026-11-29 起统一入口，m1-eval.ts 已删除）；eval_stages/eval_every 保留给
+  // 控制台读数（700 点估计走 --eval-seeds 20 的手工腿）。
   "eval_stages": "2000-2034",
   "eval_every": 10,
 

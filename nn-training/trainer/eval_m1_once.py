@@ -1,4 +1,9 @@
-"""eval_m1_once — 一次性 m1 干净评估入口（内置关 × 种子段 × 权重）。
+"""eval_m1_once — [2026-11-29 起退役] 一次性 m1 干净评估入口（内置关 × 种子段 × 权重）。
+
+⚠ 该文件仅为入口存在性/golden 计数测试保留，已无生产调用者：m1-eval.ts 删除后，
+  所有 eval 统一走 `tools/sim/eval-course-ckpt.ts`（→ eval_course_once.py →
+  BatchEvalRunner）。新评估不要引用本模块；它产出的 m1 perGame 契约仅供历史账本回读。
+
 
 **为什么是 Python 而不是 TS 里再写一套调度**（用户 2026-09-19 裁定，与
 `trainer/eval_course_once.py` 同一决定）：节点通信与重试机制早已在 Python 侧且经长期实战
