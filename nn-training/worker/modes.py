@@ -47,6 +47,12 @@ _MODE_BACKUP_PREFIX: dict[str, str] = {
     "goal": "goal-rl-weights",
 }
 DEFAULT_EVAL_AT_INTENT = "5,10,15"
+#: 同一个默认值的**集合形态**（intent/goal 的 legacy 绝对评估点）。住这里而不是在 `trainer/` 里
+#: 再写一遍数字：两处一旦漂开，「没给 eval_at」的默认行为就分成两种。
+#: 消费面 = `trainer/loop_dispatch.py::Dispatcher.eval_on_round`（plan/eval-at-intent-course §2.1）。
+DEFAULT_EVAL_AT_INTENT_SET: frozenset[int] = frozenset(
+    int(x) for x in DEFAULT_EVAL_AT_INTENT.split(",") if x.strip()
+)
 
 
 def get_backend(mode: str):

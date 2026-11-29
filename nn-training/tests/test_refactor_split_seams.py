@@ -96,7 +96,9 @@ def test_worker_parser_table_is_frozen() -> None:
 def test_flag_rows_table_is_frozen() -> None:
     rows = cli._flag_rows("per-tick", {})
     assert len(rows) == 93
-    assert _digest(rows) == "a7ffba4ef0869c3d6eb7a7b37f4e8707f3ab17013dc4d0379f8ac8da77bc3bd1", (
+    # 2026-11-29（plan/eval-at-intent-course）：`--eval-every` / `--eval-at` 的 help 改写
+    #（intent/goal 也认周期、`--eval-every 0` = 显式关闭）⇒ 指纹有意更新；行数不变。
+    assert _digest(rows) == "7b6f7f1610eb637eeaa03f460ef7922a4baa2c2b0bb3d5cdd223484367e3cc9c", (
         "`_flag_rows` 的 93 行数据表变了；确认是有意改动后更新指纹"
     )
 

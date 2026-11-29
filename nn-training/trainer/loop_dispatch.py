@@ -49,6 +49,7 @@ from trainer.rollout_phase import (
     begin_payload_parts,
     dispatch_rollout_phase,
 )
+from worker.modes import DEFAULT_EVAL_AT_INTENT_SET
 
 
 @dataclass(frozen=True)
@@ -132,18 +133,43 @@ class Dispatcher:
 
     def eval_on_round(self, it: int) -> bool:
         """吞吐 T3：本轮是否派发干净评估。per-tick 按 eval-games/eval-every/eval-at
-        三条件；intent/goal 按 eval_at（默认 '5,10,15'）——别的模式不派发不 join。"""
+        三条件；intent/goal 按 eval-every/eval-at 同样两维 —— 别的模式不派发不 join。
+
+        ## intent/goal 的判据（2026-11-29，plan/eval-at-intent-course）
+
+        旧实现只认 `it in eval_at_set` —— 而 `--eval-at` 的默认值是**启动时按 argv 的 mode
+        烤死**的（`worker/cli.py`：intent/goal ⇒ `'5,10,15'`，否则空），课程驱动时 argv 没有
+        `--mode`（mode 由 `apply_course` 后置）⇒ 集合恒为空 ⇒ **一次干净评估都不跑**
+        （hier-option-3 跑到 it391 一条 `eval_summary` 都没有，全靠 35 局训练 rollout 的 ±7pp
+        噪声读数做判断）。`eval_every` 的 help 本来就是说「每 N 轮跑一次」，intent/goal 忽略
+        它就是语义缺口，不是「没到评估点」。
+
+        现规则（两维叠加，`eval_every` 优先、`eval_at` 当过滤器）：
+
+        · `eval_every <= 0` ⇒ 永不评估（**显式关闭**的唯一写法；不要再用空字符串当开关）；
+        · `eval_every > 1` ⇒ `it % N == 0` 且（无绝对点 或 `it` 在绝对点里）；
+        · `eval_every == 1` ⇒ 绝对点语义，空集回落到 legacy 默认点（`5,10,15`）——
+          legacy 行为逐字节不变，同时消灭「空集 ⇒ 永不评估」。
+
+        ★ 回落只住在这里（**不**在 `loop_lifecycle` 的 `_eval_at_set` 初始化里再填一份）：
+        槽位保留「参数给了什么」的原值，解释权在一处；两处都填就是两份真相，日后调默认点
+        必然只改一处。
+        """
         args = self._host.args
+        eval_every = self._host.eval_every
+        eval_at_set = self._host.eval_at_set
         if args.mode == "per-tick":
-            eval_every = self._host.eval_every
-            eval_at_set = self._host.eval_at_set
             return (
                 int(getattr(args, "eval_games_per_stage", 0) or 0) > 0
                 and eval_every > 0
                 and (eval_every == 1 or it % eval_every == 0)
                 and (not eval_at_set or it in eval_at_set)
             )
-        return it in self._host.eval_at_set
+        if eval_every <= 0:
+            return False
+        if eval_every > 1:
+            return it % eval_every == 0 and (not eval_at_set or it in eval_at_set)
+        return it in (eval_at_set or DEFAULT_EVAL_AT_INTENT_SET)
 
     def evalboard_yield(self) -> None:
         """rollout 抢占：关窗让出集群。在途 B/C 局停派新 seed（window_event 清位）。"""

@@ -7,6 +7,35 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §172 hier-option-3 的 **391 轮盲评**：课程 mode 后置把 `eval_at` 烤成空串，`eval_every` 被完全忽略（2026-11-29）
+
+**现象**：`tmp/hier-option-3/training_log.jsonl` 跑满 391 轮，`run_start.args` 里
+`mode="intent"`、`eval_every=10`、而 `eval_at=""`，`event=eval_summary` **0 条**、每轮
+`eval_join_sec=0.0`。391 轮全靠 35 局训练 rollout（±7pp 噪声）判断，直到人工补跑 m1-eval
+才看到 it391 在 70 局固定面板上 25/70 = 35.7%（per-tick 同面板 25/70，init 15/70）——
+**训练一直在进步，账本里却没有任何固定面板数据**。
+
+**根因**：`--eval-at` 的默认值在 parser 构造时按**argv** 的 mode 烤死（intent/goal ⇒
+`'5,10,15'`，否则 `""`）；课程驱动时 argv 没有 `--mode`，mode 由 `apply_course` 后置，
+`apply_mode_flags` 只重算 rollout flag ⇒ args 里留下 `""`；而 `Dispatcher.eval_on_round`
+对 intent/goal **只**认 `it in eval_at_set` ⇒ 空集 ⇒ 永不派发。与 6d710339 修的
+`intent_rollout` 是同一根因的漏网字段。
+
+**修法**（`trainer/loop_dispatch.py`，唯一解释点）：intent/goal 与 per-tick 一样吃
+`eval_every` 两维——`eval_every<=0` ⇒ 永不评估（显式关闭的唯一写法）；`>1` ⇒
+`it % N == 0` ∧（无绝对点 ∨ 在绝对点里）；`==1` ⇒ 绝对点语义，空集回落 legacy 默认
+`5,10,15`。默认点的**集合形态**（`worker.modes.DEFAULT_EVAL_AT_INTENT_SET`）与字符串同源，
+不在 `trainer/` 再写一份数字；`_eval_at_set` 槽位保留「参数给了什么」，回落在判据一处。
+
+**证据**：`tests/trainer/test_eval_on_round_intent.py` 8 条（含 `course_args('hier-option-3')`
+现场入口）；在 HEAD 上跑同文件红 5 条（两模式周期 / 回落 / `eval_every=0` / 控制台入口），
+修复后全绿；`nn-python-gate` **7142 passed**。`worker/cli.py` 两条 help 改写 ⇒
+`tests/test_refactor_split_seams.py::_flag_rows` 指纹更新（93 行不变）。
+
+**下一步**：resume `hier-option-3`（需先有 PPO worker）后，it400 的账本应有
+`event=eval_summary`、`games=350`、`eval_join_sec>0`，it401 不再出现；这也让「过门」从
+噪声读数重新变回固定面板读数。
+
 ## §171 P′-4a 实施：6 槽 option 线全链路（probe → E2′ 执行器 → rollout → 评估/课程）；init −14.3pp 是起点不是判决（2026-11-28）
 
 **背景**：P′-2a2 判定 `pathMode=break` 独活（+5.2pp，LCB +3.1），targetKind/target/param 砍；
