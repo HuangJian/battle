@@ -122,8 +122,8 @@ def test_push_spawn_carries_epoch_mult_only_when_configured(
         code_dir=tmp_path,
         log_path=tmp_path / "serve.log",
     )
-    pb.spawn_full_worker_server(**kw, epoch_mult=2.0)
+    pb.spawn_full_worker_server(pb.ServeBootSpec(**kw, epoch_mult=2.0))
     assert seen[-1][seen[-1].index("--epoch-mult") + 1] == "2"
 
-    pb.spawn_full_worker_server(**kw)
+    pb.spawn_full_worker_server(pb.ServeBootSpec(**kw))
     assert seen[-1].count("--epoch-mult") == 0

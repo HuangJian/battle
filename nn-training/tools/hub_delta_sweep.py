@@ -103,9 +103,9 @@ def _can_land(part: str, path: Path, *, course_dir: Path | None, course: str, sc
     的前半段就是它们，区别只在于后者会把结果写回盘。成功 ⇒ 返回整份的字节数摘要，失败 ⇒ 报原因。
     """
     if part == "weights":
-        full = weights_standard._standard_bytes(
-            path, course=course, traj_root=course_dir, extra_roots=()
-        )
+        full = weights_standard._standard_bytes(weights_standard.StandardBytesAsk(
+            path=path, course=course, traj_root=course_dir, extra_roots=()
+        ))
     else:
         full = opt_standard.land_opt_bytes(
             opt_standard.LandOptAsk(

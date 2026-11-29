@@ -728,9 +728,9 @@ def _register_or_warn(reg: Any, url: str, push_token: str, log) -> None:
     实现住在 `remote.push_register.register_or_warn`（与离线 push 腿**同一份**）：两条腿的差别
     只有 `reg.kind`，而「首拍 422 该不该重试 / 该怎么说」这种话术抄两份必然漂开。
     """
-    from remote.push_register import register_or_warn
+    from remote.push_register import RegisterAsk, register_or_warn
 
-    register_or_warn(reg, url, push_token, log)
+    register_or_warn(RegisterAsk(reg=reg, url=url, auth_key=push_token, log=log))
 
 
 def _refresh_registration(reg: Any, cf_log: Path, cur_url: str, push_token: str, log) -> str:

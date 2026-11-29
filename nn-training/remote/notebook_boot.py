@@ -219,7 +219,12 @@ def _push(cfg: dict, log, secret, keepalive_stop, ip: str, tok: str) -> int:
 
     sys.path.insert(0, CODE_DIR)
     from remote.notebook_runtime import ensure_replay_bun, resolve_device, run_notebook
-    from remote.push_bootstrap import requeue_job, spawn_full_worker_server, wait_ping
+    from remote.push_bootstrap import (
+        ServeBootSpec,
+        requeue_job,
+        spawn_full_worker_server,
+        wait_ping,
+    )
 
     rl_cfg: dict = {
         "mode": "push", "push_port": port, "push_token": tok,
@@ -238,9 +243,9 @@ def _push(cfg: dict, log, secret, keepalive_stop, ip: str, tok: str) -> int:
     ensure_replay_bun(rl_cfg, log)
     # 设备必须在 spawn 之前解析：spawn 传 --device，给 "auto" 会当场炸（2026-09-15 事故）
     rl_cfg["device_resolved"] = resolve_device(rl_cfg, log)
-    real = spawn_full_worker_server(
-        port, tok, work, str(rl_cfg["device_resolved"]), cdir, work / "serve.log",
-        epoch_mult=float(cfg.get("epoch_mult") or 1.0))
+    real = spawn_full_worker_server(ServeBootSpec(
+        port=port, token=tok, work_dir=work, device=str(rl_cfg["device_resolved"]), code_dir=cdir, log_path=work / "serve.log",
+        epoch_mult=float(cfg.get("epoch_mult") or 1.0)))
     if not wait_ping(port, tok, 30):
         log("worker_server 30s 未就绪——serve.log 尾部:")
         try:

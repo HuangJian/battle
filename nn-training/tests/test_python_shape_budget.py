@@ -72,18 +72,13 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: 第三批 6 个 / 4 文件（remote 的 `download×3` / `job_shell` / `deliver_zip` /
 #: `replay_corpus`）⇒ 29 / 22；第四批 8 个 / 8 文件（remote 的 `bc_job` / `error_report` /
 #: `node_upgrade` / `offline_push_client` / `opt_standard` / `payload_pack` / `payload_proc` /
-#: `plan_run`）⇒ 21 / 14。
+#: `plan_run`）⇒ 21 / 14；第五批 6 个 / 6 文件（`push_bootstrap` / `push_register` /
+#: `rollout_node` / `tailscale_boot` / `weights_standard` / `wire`）⇒ 15 / 8。
 WIDE_FUNCS_BASELINE: dict[str, int] = {
     "common/http_pool.py": 1,
     "common/proc.py": 1,
     "remote/offline_boot.py": 6,
     "remote/offline_push.py": 2,
-    "remote/push_bootstrap.py": 1,
-    "remote/push_register.py": 1,
-    "remote/rollout_node.py": 1,
-    "remote/tailscale_boot.py": 1,
-    "remote/weights_standard.py": 1,
-    "remote/wire.py": 1,
     "tools/e2a_readout.py": 1,
     "tools/p0_teacher_agreement.py": 1,
     "tools/spatial-probe.py": 1,

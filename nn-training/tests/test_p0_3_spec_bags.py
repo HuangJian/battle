@@ -31,7 +31,13 @@ from remote import opt_standard as ost
 from remote import payload_pack as pp
 from remote import payload_proc as pr
 from remote import plan_run as prun
+from remote import push_bootstrap as pbs
+from remote import push_register as prg
 from remote import replay_corpus as rc
+from remote import rollout_node as rn
+from remote import tailscale_boot as tb
+from remote import weights_standard as wst
+from remote import wire as wm
 from trainer import batch_eval as be
 from trainer import bc_ingest as bi
 from trainer import bc_local as bl
@@ -352,6 +358,54 @@ CASES = [
             "greedy",
             "full_per_stage",
         ),
+    ),
+    (
+        pbs.spawn_full_worker_server,
+        pbs.ServeBootSpec,
+        ("port", "token", "work_dir", "device", "code_dir", "log_path", "epoch_mult", "hub_url"),
+    ),
+    (
+        prg.register_or_warn,
+        prg.RegisterAsk,
+        ("reg", "url", "auth_key", "log", "wait_sec", "step_sec", "sleep", "now"),
+    ),
+    (
+        rn._start_cloudflared,
+        rn.CloudflaredAsk,
+        ("cfg", "port", "cf_log", "log", "protocol", "edge_ip", "debug", "env_posture"),
+    ),
+    (
+        tb._reroll_decision,
+        tb.BootRerollAsk,
+        (
+            "got",
+            "total",
+            "elapsed",
+            "floor_rate",
+            "budget_sec",
+            "probe_bytes",
+            "probe_sec",
+            "remaining",
+        ),
+    ),
+    (
+        wm._reroll_decision,
+        wm.RerollAsk,
+        (
+            "got",
+            "total",
+            "elapsed",
+            "min_rate",
+            "budget_sec",
+            "probe_bytes",
+            "probe_sec",
+            "remaining",
+        ),
+    ),
+    (
+        wst._standard_bytes,
+        wst.StandardBytesAsk,
+        ("path", "course", "traj_root", "extra_roots", "blob_root", "depth", "seen", "ctx"),
     ),
 ]
 

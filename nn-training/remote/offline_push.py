@@ -44,6 +44,7 @@ from common.proc import POPEN_NO_WINDOW
 from common.progress_text import progress_text, should_log_progress
 from remote.offline_push_face import PushFaceState, make_face_server
 from remote.push_register import (
+    RegisterAsk,
     Registry,
     RegistrySpec,
     default_node_id,
@@ -443,7 +444,9 @@ def _register_or_warn(reg: Registry, url: str, push_token: str, log: Callable[[s
     实现住在 `remote.push_register.register_or_warn`（**唯一一份**）：两条腿的差别只有 kind，
     而「注册失败该等多久 / 422 该怎么说」这种话术最容易被抄错一次就永远不同步。
     """
-    return register_or_warn(reg, url, push_token, log)
+    return register_or_warn(
+        RegisterAsk(reg=reg, url=url, auth_key=push_token, log=log)
+    )
 
 
 def _declare_dispatch_mount(reg: Registry, log: Callable[[str], None]) -> None:

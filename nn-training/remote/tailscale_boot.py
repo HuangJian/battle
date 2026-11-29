@@ -535,17 +535,25 @@ def _min_rate() -> float:
     return max(BOOT_MIN_RATE, _BEST_RATE / 4.0)
 
 
-def _reroll_decision(
-    got: int,
-    total: int,
-    elapsed: float,
-    *,
-    floor_rate: float | None = None,
-    budget_sec: float = BOOT_REROLL_BUDGET_SEC,
-    probe_bytes: int = BOOT_PROBE_BYTES,
-    probe_sec: float = BOOT_PROBE_SEC,
-    remaining: int | None = None,
-) -> tuple[bool, float, float]:
+
+@dataclass(frozen=True, kw_only=True)
+class BootRerollAsk:
+    """`_reroll_decision` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    与 `remote/wire._reroll_decision` 同判据不同名（`floor_rate` vs `min_rate`）；两份
+    spec 故意分开：合并会把两条腿的阈值名绑死，改一侧就静默改另一侧。
+    """
+
+    got: int
+    total: int
+    elapsed: float
+    floor_rate: float | None = None
+    budget_sec: float = BOOT_REROLL_BUDGET_SEC
+    probe_bytes: int = BOOT_PROBE_BYTES
+    probe_sec: float = BOOT_PROBE_SEC
+    remaining: int | None = None
+
+def _reroll_decision(spec: BootRerollAsk) -> tuple[bool, float, float]:
     """是否该断开重抽 → `(决定, 实测速率, 按此速率的预计剩余秒数)`。
 
     **纯函数**：判据只有一处实现（改阈值只改这里），也就能被单测直接钉住。
@@ -554,6 +562,11 @@ def _reroll_decision(
     `got`/`elapsed` 只是这一窗内的量，「还差多少收完」必须由调用方显式给；缺省 = 累计口径
     （`total - got`），与旧行为逐字相同。
     """
+
+    got, total, elapsed = spec.got, spec.total, spec.elapsed
+    floor_rate, budget_sec = spec.floor_rate, spec.budget_sec
+    probe_bytes, probe_sec = spec.probe_bytes, spec.probe_sec
+    remaining = spec.remaining
     if total <= 0 or got <= 0:
         return False, 0.0, 0.0  # 长度未知 / 零字节：都不判
     left = (total - got) if remaining is None else int(remaining)
@@ -682,12 +695,14 @@ def _read_body(
         now = time.time()
         if allow_reroll and now - win_t0 >= BOOT_PROBE_SEC:
             should, rate, remain = reroll_decision(
-                len(buf) - win_got,
-                total,
-                now - win_t0,
-                # 窗宽与判据同一把尺（`probe_sec` 是判据自己的「样本够大」门）
-                probe_sec=BOOT_PROBE_SEC,
-                remaining=(total - len(buf)) if total else 0,
+                BootRerollAsk(
+                    got=len(buf) - win_got,
+                    total=total,
+                    elapsed=now - win_t0,
+                    # 窗宽与判据同一把尺（`probe_sec` 是判据自己的「样本够大」门）
+                    probe_sec=BOOT_PROBE_SEC,
+                    remaining=(total - len(buf)) if total else 0,
+                )
             )
             win_t0, win_got = now, len(buf)
             if should:

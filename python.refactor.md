@@ -2757,3 +2757,10 @@ grep -rn "^\s*global " --include='*.py' common hub remote trainer worker biz | w
 > `plan_run._iter_manifest` → `IterManifestAsk`（字段 `rollout` 避免与入参 `spec` 同名）。
 > 机械改写两条纪律：插入点在 `(` 之后；位置参数同时转关键字，且已包判定要认限定名。
 > 存量 29 函数 / 22 文件 → 21 / 14（engineering §446）。
+> 2026-11-29 批次 E（升级/注册/重抽/权重六处）：`push_bootstrap.spawn_full_worker_server` →
+> `ServeBootSpec` · `push_register.register_or_warn` → `RegisterAsk`（`reg` 用 `Registry` 而非
+> `object`） · `rollout_node._start_cloudflared` → `CloudflaredAsk` ·
+> `wire._reroll_decision` / `tailscale_boot._reroll_decision` → `RerollAsk` / `BootRerollAsk`
+> （判据同形但阈值名不同，**故意**不合并） · `weights_standard._standard_bytes` →
+> `StandardBytesAsk`（递归改成重建 spec）。机械改写第三坑：插入点与首参同列时 sort 会把
+> `got=` 插到 `Spec(` 前面。存量 21 函数 / 14 文件 → 15 / 8（engineering §447）。

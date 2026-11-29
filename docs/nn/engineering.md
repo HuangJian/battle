@@ -29,6 +29,34 @@
 
 ---
 
+## §447 P0-3 批次 E：升级/注册/重抽/权重六处宽签名收 spec（2026-11-29）
+
+**交付物**：`ServeBootSpec`（`push_bootstrap.spawn_full_worker_server`）· `RegisterAsk`
+（`push_register.register_or_warn`）· `CloudflaredAsk`（`rollout_node._start_cloudflared`）·
+`RerollAsk` / `BootRerollAsk`（`wire` 与 `tailscale_boot` 的两份同判据函数）· `StandardBytesAsk`
+（`weights_standard._standard_bytes`，递归改成重建 spec）。
+
+**失效面**：`port`↔`token` 互换让子进程在凭据数的端口上 bind；`wait_sec`↔`step_sec` 互换把
+3 秒就绪窗口配 45 秒步长（第一次 `sleep` 就睡穿窗口）；`budget_sec`↔`probe_sec` 互换让
+「剩余预算」当「样本够大」门；`course`↔`traj_root` 互换让归档候选扫成 `archive/<绝对路径>`。
+
+**为什么不合并两份 reroll spec**：判据正文逐字相同，但阈值名不同（`floor_rate` vs
+`min_rate`）——共用一份 spec 会把两条腿的名字绑死，改一侧静默改另一侧。两份 spec、两份
+docstring 明写「故意分开」。
+
+**机械改写三坑**（本批新增第 3 条）：① 插入点在 `(` 之后；② 位置参数同时转关键字，已包判定
+认限定名；③ **插入点与首个参数同列**时，`sort(reverse=True)` 会先插 `Spec(` 再在同列插
+`got=` ⇒ 结果 `f(got=Spec(...))`。修法是同列插入按文本序或直接给首个参数加前缀。
+
+**顺手**：`RegisterAsk.reg` 用 `Registry` 而不是 `object`（object 让 13 处属性访问全红）；
+`push_register.py` 的 `Any` 预算 3 → 2（基线随实测下调）；`test_boot_wire_guard` 的判据替身
+改成收 spec。
+
+**守卫**：`tests/test_p0_3_spec_bags.py` 加 6 行；`WIDE_FUNCS_BASELINE` 删 6 文件条目。
+全量 nn 门禁 **7208 passed / 4 skipped**，存量 **21/14 → 15/8**。
+
+---
+
 ## §446 P0-3 批次 D：remote 散点八处宽签名收 spec（2026-11-29）
 
 **交付物**：`BcNamespaceSpec`（`_bc_train_namespace`）· `ErrorPayloadSpec`（`error_payload`）·

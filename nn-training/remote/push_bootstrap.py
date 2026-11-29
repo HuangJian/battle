@@ -22,6 +22,7 @@ import sys
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -182,17 +183,25 @@ def close_bootstrap_server(srv: ThreadingHTTPServer) -> None:
     srv.server_close()
 
 
-def spawn_full_worker_server(
-    port: int,
-    token: str,
-    work_dir: Path,
-    device: str,
-    code_dir: Path,
-    log_path: Path,
-    *,
-    epoch_mult: float = 1.0,
-    hub_url: str = "",
-) -> subprocess.Popen:
+
+@dataclass(frozen=True, kw_only=True)
+class ServeBootSpec:
+    """`spawn_full_worker_server` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`port` 与 `token` 相邻（端口 vs 凭据）——互换后子进程在 token 上千位数的端口上
+    bind、拿端口号当 token；`work_dir` 与 `log_path` 互换让 serve.log 写进工作目录。
+    """
+
+    port: int
+    token: str
+    work_dir: Path
+    device: str
+    code_dir: Path
+    log_path: Path
+    epoch_mult: float = 1.0
+    hub_url: str = ""
+
+def spawn_full_worker_server(spec: ServeBootSpec) -> subprocess.Popen:
     """在已解包的 code_dir 上起完整 remote_worker_serve。
 
     `epoch_mult`：训练侧放大（PPO 每轮更新遍数 × N，缺省 1.0 = manifest 原样）。
@@ -201,6 +210,11 @@ def spawn_full_worker_server(
     `hub_url`：hub 基址（与注册同址）。**非空才传** `--hub-url` —— 完整服务据此在
     PPO 出结果后给 hub 发 result-ready 通知（hub 立即来取）；空 = 纯轮询（旧行为）。
     """
+
+    port, token = spec.port, spec.token
+    work_dir, device, code_dir = spec.work_dir, spec.device, spec.code_dir
+    log_path, epoch_mult = spec.log_path, spec.epoch_mult
+    hub_url = spec.hub_url
     env = dict(os.environ)
     env["PYTHONPATH"] = str(code_dir) + os.pathsep + env.get("PYTHONPATH", "")
     argv = [
@@ -360,16 +374,16 @@ def run_push_first(cfg: dict[str, Any], log: Callable[[str], None]) -> int:
         close_bootstrap_server(srv)
         time.sleep(0.5)
     device = str(cfg.get("device_resolved") or cfg.get("device") or "cpu")
-    real = spawn_full_worker_server(
-        port,
-        token,
-        work,
-        device,
-        code_dir,
-        work / "serve.log",
+    real = spawn_full_worker_server(ServeBootSpec(
+        port=port,
+        token=token,
+        work_dir=work,
+        device=device,
+        code_dir=code_dir,
+        log_path=work / "serve.log",
         # 与注册同址（`registry_url` > `hub_url`）：通知只是「叫醒 hub」，地址不能是第二个旋钮。
         hub_url=str(cfg.get("registry_url") or cfg.get("hub_url") or "").strip().rstrip("/"),
-    )
+    ))
     if not wait_ping(port, token, 30):
         # 失败必须自解释：真因在子进程的 stdout/stderr 里（被重定向到 serve.log），
         # 不摊出来操作员在 cell 里什么都看不到（2026-09-15 事故）。

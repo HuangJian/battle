@@ -18,6 +18,7 @@ from typing import Any
 
 from remote.push_register import (
     RETRY_LADDER,
+    RegisterAsk,
     Registry,
     RegistrySpec,
     build_register_payload,
@@ -485,9 +486,9 @@ def test_register_or_warn_retries_through_a_not_yet_ready_tunnel() -> None:
     msgs: list[str] = []
     reg = _reg(opener, clock, msgs)
     assert (
-        register_or_warn(
-            reg, "https://t.trycloudflare.com", "sek", msgs.append, sleep=clock.sleep, now=clock
-        )
+        register_or_warn(RegisterAsk(
+            reg=reg, url="https://t.trycloudflare.com", auth_key="sek", log=msgs.append, sleep=clock.sleep, now=clock
+        ))
         is True
     )
     assert opener.calls == 3, "两次 422 之后第三次就该成功（不是等主循环的 15s）"
@@ -503,16 +504,16 @@ def test_register_or_warn_names_the_ping_gate_not_unreachable_hub() -> None:
     opener = _Steps(fails=99)
     msgs: list[str] = []
     reg = _reg(opener, clock, msgs)
-    ok = register_or_warn(
-        reg,
-        "https://t.trycloudflare.com",
-        "sek",
-        msgs.append,
+    ok = register_or_warn(RegisterAsk(
+        reg=reg,
+        url="https://t.trycloudflare.com",
+        auth_key="sek",
+        log=msgs.append,
         wait_sec=9.0,
         step_sec=3.0,
         sleep=clock.sleep,
         now=clock,
-    )
+    ))
     assert ok is False
     joined = "\n".join(msgs)
     assert "探活门" in joined, "422 必须说成「hub 打不通你的隧道」而不是「不可达/未配置」"
@@ -540,7 +541,7 @@ def test_register_or_warn_says_nothing_about_hubs_when_it_is_not_configured() ->
             now_fn=clock,
         )
     )
-    assert register_or_warn(reg, "https://t.trycloudflare.com", "sek", msgs.append) is False
+    assert register_or_warn(RegisterAsk(reg=reg, url="https://t.trycloudflare.com", auth_key="sek", log=msgs.append)) is False
     assert calls == [], "配置不全时一次请求都不该发"
     assert clock.slept == [], "不该烧就绪窗口"
     assert any("未配置" in m for m in msgs)

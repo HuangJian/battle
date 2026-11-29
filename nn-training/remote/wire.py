@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from remote.bulk_sched import BulkScheduler
@@ -287,17 +288,26 @@ def _min_rate() -> float:
     return rate_reference().floor()
 
 
-def _reroll_decision(
-    got: int,
-    total: int,
-    elapsed: float,
-    *,
-    min_rate: float | None = None,
-    budget_sec: float = WIRE_REROLL_BUDGET_SEC,
-    probe_bytes: int = WIRE_PROBE_BYTES,
-    probe_sec: float = WIRE_PROBE_SEC,
-    remaining: int | None = None,
-) -> tuple[bool, float, float]:
+
+@dataclass(frozen=True, kw_only=True)
+class RerollAsk:
+    """`_reroll_decision` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：三个位置参数 `got`/`total`/`elapsed` 相邻且都是数——互换后速率变成
+    「已收 / 总长」；`budget_sec` 与 `probe_sec` 相邻（剩余预算 vs 采样窗）——互换后
+    判据用「预算秒」当「样本够大」门。
+    """
+
+    got: int
+    total: int
+    elapsed: float
+    min_rate: float | None = None
+    budget_sec: float = WIRE_REROLL_BUDGET_SEC
+    probe_bytes: int = WIRE_PROBE_BYTES
+    probe_sec: float = WIRE_PROBE_SEC
+    remaining: int | None = None
+
+def _reroll_decision(spec: RerollAsk) -> tuple[bool, float, float]:
     """是否该断开重抽 → `(决定, 实测速率, 按此速率的预计剩余秒数)`。
 
     **纯函数**：判据只有一处实现（改阈值只改这里），也就能被单测直接钉住。
@@ -307,6 +317,11 @@ def _reroll_decision(
     必须由调用方显式给（它知道全程累计）。缺省 = `total - got`，即**累计口径**，
     与旧行为逐字相同（`got >= total` 时照旧不判）。
     """
+
+    got, total, elapsed = spec.got, spec.total, spec.elapsed
+    min_rate, budget_sec = spec.min_rate, spec.budget_sec
+    probe_bytes, probe_sec = spec.probe_bytes, spec.probe_sec
+    remaining = spec.remaining
     if total <= 0 or got <= 0:
         return False, 0.0, 0.0  # 长度未知 / 零字节：都不判
     left = (total - got) if remaining is None else int(remaining)

@@ -75,7 +75,7 @@
     "remote/prefetch.py": 1,
     "remote/push_bootstrap.py": 2,
     "remote/push_dispatch.py": 14,
-    "remote/push_register.py": 3,
+    "remote/push_register.py": 2,
     "remote/push_tunnel.py": 2,
     "remote/result_upload.py": 2,
     "remote/rollout_node.py": 11,

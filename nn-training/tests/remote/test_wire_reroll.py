@@ -44,6 +44,7 @@ from remote.bulk_sched import BULK_P1_CRITICAL, BULK_P2_PREFETCH, BulkPreemptErr
 from remote.download import TsCodeAsk
 from remote.http import WireGet, WireRequest
 from remote.job_lifecycle import PostResultSpec
+from remote.wire import RerollAsk
 
 MB = 1024 * 1024
 
@@ -109,9 +110,9 @@ class _FakeClock:
 
 def test_reroll_decision_matches_the_live_slow_draw() -> None:
     """12:59 现场：首块 256 KB 用了 39 s ⇒ 6.4 KB/s、预计剩余 ~1180 s ⇒ **该重抽**。"""
-    should, rate, remain = worker_mod._reroll_decision(
-        256 * 1024, 3486200, 39.0, min_rate=80 * 1024
-    )
+    should, rate, remain = worker_mod._reroll_decision(RerollAsk(
+        got=256 * 1024, total=3486200, elapsed=39.0, min_rate=80 * 1024
+    ))
     assert should is True
     assert rate < 80 * 1024
     assert remain > worker_mod.WIRE_REROLL_BUDGET_SEC
@@ -119,30 +120,30 @@ def test_reroll_decision_matches_the_live_slow_draw() -> None:
 
 def test_reroll_decision_matches_the_live_fast_draw() -> None:
     """同一份 body 的**好签**（同步 354 KB/s 那种）不该被重抽。"""
-    should, rate, _ = worker_mod._reroll_decision(256 * 1024, 3486200, 0.72, min_rate=80 * 1024)
+    should, rate, _ = worker_mod._reroll_decision(RerollAsk(got=256 * 1024, total=3486200, elapsed=0.72, min_rate=80 * 1024))
     assert should is False
     assert rate > 80 * 1024
 
 
 def test_reroll_decision_waits_for_a_usable_sample() -> None:
     """样本太小（既没够字节、也没够时间）不下结论——免得拿 2 KB 判一条链路。"""
-    should, _, _ = worker_mod._reroll_decision(1024, 10 * MB, 0.01, min_rate=80 * 1024)
+    should, _, _ = worker_mod._reroll_decision(RerollAsk(got=1024, total=10 * MB, elapsed=0.01, min_rate=80 * 1024))
     assert should is False
 
 
 def test_reroll_decision_handles_edge_inputs() -> None:
     """长度未知（无 Content-Length）/ 已收完 / 零字节：都不重抽（三个都是「不该赌」的形状）。"""
     for got, total in ((0, 0), (100, 0), (3486200, 3486200), (10 * MB, 10 * MB)):
-        should, _, _ = worker_mod._reroll_decision(got, total, 10.0, min_rate=80 * 1024)
+        should, _, _ = worker_mod._reroll_decision(RerollAsk(got=got, total=total, elapsed=10.0, min_rate=80 * 1024))
         assert should is False, (got, total)
 
 
 def test_reroll_decision_honours_the_remaining_time_budget() -> None:
     """慢，但**马上就完了**（预计剩余 < 20 s）⇒ 不折腾：重抽也有建连成本。"""
     # 8 KB/s、还剩 80 KB ⇒ 预计 10 s < 20 s
-    should, rate, remain = worker_mod._reroll_decision(
-        32 * 1024, 112 * 1024, 4.0, min_rate=80 * 1024
-    )
+    should, rate, remain = worker_mod._reroll_decision(RerollAsk(
+        got=32 * 1024, total=112 * 1024, elapsed=4.0, min_rate=80 * 1024
+    ))
     assert rate < 80 * 1024
     assert remain < worker_mod.WIRE_REROLL_BUDGET_SEC
     assert should is False
@@ -415,17 +416,17 @@ def test_reroll_decision_supports_a_window_sample() -> None:
     同 `(got, total, elapsed)` 两个结论不同 ⇒ 读到的一定是 `remaining`（而不是 `total - got`）。
     缺省（不给 `remaining`）逐字保留旧行为（上面的纯函数用例就是它的回归）。
     """
-    slow_then_leftover = worker_mod._reroll_decision(
-        15 * 1024, 100 * 1024, 3.0, min_rate=80 * 1024, remaining=400 * 1024
-    )
+    slow_then_leftover = worker_mod._reroll_decision(RerollAsk(
+        got=15 * 1024, total=100 * 1024, elapsed=3.0, min_rate=80 * 1024, remaining=400 * 1024
+    ))
     assert slow_then_leftover[0] is True and slow_then_leftover[2] == pytest.approx(80.0)
-    nearly_done = worker_mod._reroll_decision(
-        15 * 1024, 100 * 1024, 3.0, min_rate=80 * 1024, remaining=10 * 1024
-    )
+    nearly_done = worker_mod._reroll_decision(RerollAsk(
+        got=15 * 1024, total=100 * 1024, elapsed=3.0, min_rate=80 * 1024, remaining=10 * 1024
+    ))
     assert nearly_done[0] is False and nearly_done[2] == pytest.approx(2.0)
-    leftover_done = worker_mod._reroll_decision(
-        15 * 1024, 100 * 1024, 3.0, min_rate=80 * 1024, remaining=0
-    )
+    leftover_done = worker_mod._reroll_decision(RerollAsk(
+        got=15 * 1024, total=100 * 1024, elapsed=3.0, min_rate=80 * 1024, remaining=0
+    ))
     assert leftover_done[0] is False and leftover_done[2] == 0.0  # 已收完：不赌
 
 

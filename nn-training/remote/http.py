@@ -75,6 +75,7 @@ from remote.wire import (
     WIRE_REROLL_GAIN,
     WIRE_REROLL_MAX,
     WIRE_REROLL_PROBES,
+    RerollAsk,
     WireSlowError,
     _bulk_pace,
     _min_rate,
@@ -348,15 +349,15 @@ def _read_body(
             net_now = max(0.0, now - t_yield)
             win_elapsed = net_now - win_net0
             if win_elapsed >= WIRE_PROBE_SEC:
-                should, rate, remain = _reroll_decision(
-                    len(buf) - win_got,
-                    total,
-                    win_elapsed,
+                should, rate, remain = _reroll_decision(RerollAsk(
+                    got=len(buf) - win_got,
+                    total=total,
+                    elapsed=win_elapsed,
                     # 窗宽与判据用同一把尺（`probe_sec` 是判据自己的「样本够大」门）：
                     # 窗已证明「至少等了这么久」⇒ 两处必须读同一个常量，否则调窗宽时判据会静默失灵。
                     probe_sec=WIRE_PROBE_SEC,
                     remaining=(total - len(buf)) if total else 0,
-                )
+                ))
                 win_net0, win_got = net_now, len(buf)
                 if should:
                     slow_streak += 1
