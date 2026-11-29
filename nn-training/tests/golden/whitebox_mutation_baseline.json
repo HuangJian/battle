@@ -467,7 +467,7 @@
     "tests/worker/test_intent_probe_sampling.py": 3,
     "tests/worker/test_intent_probe_training_path.py": 7,
     "tests/worker/test_local_resume_lineage.py": 1,
-    "tests/worker/test_log_diet.py": 10,
+    "tests/worker/test_log_diet.py": 1,
     "tests/worker/test_loop_plan_bc_rows.py": 1,
     "tests/worker/test_model_build_warm_start.py": 2,
     "tests/worker/test_paired_seed_check.py": 1,

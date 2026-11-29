@@ -60,6 +60,7 @@ from common.protocol import (
 from remote.download import TsCodeAsk
 from remote.publish_spec import LandSpec
 from tests.helpers.iter_exec import stub_exec
+from tests.helpers.iter_fixtures import STUB_FLAKY, STUB_HANG, one_game_spec, ts_zip
 from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.iter_job import build_iter_spec
 from worker.iter_rollout import run_iter_rollout, scan_shard_dirs, verify_shards
@@ -1168,57 +1169,6 @@ def test_run_iter_rollout_reports_rc_failure(tmp_path: Path, monkeypatch) -> Non
 
 # ------------------------------------------------------------------ 单局看门狗（2026-09-22 it34 651s 停滞）
 
-#: 卡死的局：一个像素都不产（模拟 bun 子进程挂住）。
-_STUB_HANG = """\
-import time
-time.sleep(3600)
-"""
-
-#: 第一次失败（留下半截 shard 并以 rc=3 退场）、第二次正常产出的局（marker 文件区分两次尝试）。
-#:
-#: 刻意用 **rc≠0** 而不是卡死来造第一次失败：测试要的是「重试 + 清理半截产出」这条路径，
-#: 而卡死那条由看门狗用例（时间维度）覆盖——用 rc 就不依赖任何墙钟，重载机器上也不会闪红。
-#: 同样刻意不 import numpy（它要几百毫秒，在 xdist 并行满载时会越过测试里那个小硬顶）。
-_STUB_FLAKY = """\
-import json, sys
-from pathlib import Path
-a = sys.argv[1:]
-def val(flag):
-    return a[a.index(flag) + 1] if flag in a else ""
-out = Path(val("--out"))
-out.mkdir(parents=True, exist_ok=True)
-stage, seed, wver = int(val("--stages")), int(val("--seeds")), val("--wver")
-d = out / f"rl_s{stage}_seed{seed}"
-d.mkdir(parents=True, exist_ok=True)
-marker = Path(r"@MARKER@")
-if not marker.exists():
-    # 半截产出：manifest.json 已写、obs.npy 还没写 —— 被杀/崩掉时它就留在盘上，
-    # 而 scan_shard_dirs 只认「名字合法 + 有 manifest.json」，半截目录会被当成产出
-    (d / "manifest.json").write_text(json.dumps({"stage": stage, "seed": seed, "wver": wver, "half": True}))
-    marker.write_text("1")
-    sys.exit(3)
-(d / "obs.npy").write_bytes(b"OBS")
-(d / "manifest.json").write_text(json.dumps({"stage": stage, "seed": seed, "wver": wver, "half": False}))
-(out / "_rl_report.json").write_text(json.dumps({
-    "games": 1, "winRate": 1.0, "outcomes": {"stage_clear": 1},
-    "totalSamples": 2, "totalTicks": 20, "scoreList": [1.0], "dimLists": {"kills": [1.0]},
-}))
-"""
-
-
-def _one_game_spec(tmp_path: Path, script: Path, **over) -> dict:
-    """单局规格（假 bun = 本进程 python）。
-
-    缺省硬顶 3s（而不是 0.2s）：假 bun 是**真 python 进程启动**，xdist -n 12 满载时启动
-    就能到几百毫秒——0.2s 的硬顶会把「本该成功的局」误杀成失败（实测：整仓套件里闪红一次，
-    单跑却绿）。所以只有**故意要超时**的用例才显式给小于启动开销的硬顶。
-    """
-    argv = [[str(script), "--out", "w0", "--stages", "0", "--seeds", "0", "--wver", "W" * 64]]
-    s = {"argv": argv, "wver": "W" * 64, "workers": 1, "game_timeout_sec": 3.0,
-         "bun": sys.executable}
-    s.update(over)
-    return s
-
 
 def _fast_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
     """把轮询粒度调小（生产 0.5s）——否则每个用例都要等秒级。
@@ -1235,7 +1185,7 @@ def test_hung_game_is_retried_then_fails_loud(tmp_path: Path, monkeypatch) -> No
     _fast_watchdog(monkeypatch)
     monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 2)
     script = tmp_path / "hang.py"
-    script.write_text(_STUB_HANG, encoding="utf-8")
+    script.write_text(STUB_HANG, encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
@@ -1243,7 +1193,7 @@ def test_hung_game_is_retried_then_fails_loud(tmp_path: Path, monkeypatch) -> No
         run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir,
-                spec=_one_game_spec(tmp_path, script, game_timeout_sec=0.2),
+                spec=one_game_spec(script, game_timeout_sec=0.2),
                 log=msgs.append,
             )
         )
@@ -1257,14 +1207,14 @@ def test_flaky_game_is_retried_in_place_and_round_succeeds(tmp_path: Path, monke
     _fast_watchdog(monkeypatch)
     marker = tmp_path / "flaky.marker"
     script = tmp_path / "flaky.py"
-    script.write_text(_STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
+    script.write_text(STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job_dir,
-            spec=_one_game_spec(tmp_path, script),
+            spec=one_game_spec(script),
             log=msgs.append,
         )
     )
@@ -1292,7 +1242,7 @@ def test_clean_overrun_is_machine_stall_not_in_place_retry(
     _fast_watchdog(monkeypatch)
     marker = tmp_path / "flaky.marker"
     script = tmp_path / "flaky.py"
-    script.write_text(_STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
+    script.write_text(STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
@@ -1321,7 +1271,7 @@ def test_clean_overrun_is_machine_stall_not_in_place_retry(
         out = run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir,
-                spec=_one_game_spec(tmp_path, script),
+                spec=one_game_spec(script),
                 log=msgs.append,
             )
         )
@@ -1378,7 +1328,7 @@ def test_run_one_game_self_kills_when_the_attempt_was_abandoned(
             return getattr(self.proc, name)
 
     monkeypatch.setattr(iter_rollout.subprocess, "Popen", _AbandonOnReturnPopen)
-    argv = _one_game_spec(tmp_path, script)["argv"][0]
+    argv = one_game_spec(script)["argv"][0]
     with pytest.raises(UnreapableChildError) as ei:
         iter_rollout._run_one_game(
             iter_rollout.OneGameSpec(
@@ -1408,7 +1358,7 @@ def test_run_one_game_refuses_to_start_when_already_abandoned(
         raise AssertionError("被放弃的尝试不许再起进程")
 
     monkeypatch.setattr(iter_rollout.subprocess, "Popen", no_popen)
-    argv = _one_game_spec(tmp_path, script)["argv"][0]
+    argv = one_game_spec(script)["argv"][0]
     with pytest.raises(UnreapableChildError) as ei:
         iter_rollout._run_one_game(
             iter_rollout.OneGameSpec(
@@ -1443,11 +1393,11 @@ def test_plan_without_timeout_uses_node_fallback_cap(tmp_path: Path, monkeypatch
     monkeypatch.setattr(game_watch, "DEFAULT_GAME_TIMEOUT_SEC", 0.2)
     monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 1)
     script = tmp_path / "hang.py"
-    script.write_text(_STUB_HANG, encoding="utf-8")
+    script.write_text(STUB_HANG, encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
-    spec = _one_game_spec(tmp_path, script, game_timeout_sec=0.0)
+    spec = one_game_spec(script, game_timeout_sec=0.0)
     with pytest.raises(RetryableError) as e:
         run_iter_rollout(IterRunSpec(job_dir=job_dir, spec=spec, log=msgs.append))
     assert "硬顶 0.2s" in str(e.value)
@@ -1469,7 +1419,7 @@ def test_retry_gets_relaxed_cap_only_when_plan_did_not_set_one(
     # 显式 ⇒ 一字不改），而硬顶值就是本用例的固有开销（两个 hang 子进程各要真跑满它）。
     monkeypatch.setattr(game_watch, "DEFAULT_GAME_TIMEOUT_SEC", 0.05)
     script = tmp_path / "hang.py"
-    script.write_text(_STUB_HANG, encoding="utf-8")
+    script.write_text(STUB_HANG, encoding="utf-8")
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     msgs: list[str] = []
@@ -1477,7 +1427,7 @@ def test_retry_gets_relaxed_cap_only_when_plan_did_not_set_one(
         run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir,
-                spec=_one_game_spec(tmp_path, script, game_timeout_sec=0.0),
+                spec=one_game_spec(script, game_timeout_sec=0.0),
                 log=msgs.append,
             )
         )
@@ -1490,7 +1440,7 @@ def test_retry_gets_relaxed_cap_only_when_plan_did_not_set_one(
         run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir2,
-                spec=_one_game_spec(tmp_path, script, game_timeout_sec=0.05),
+                spec=one_game_spec(script, game_timeout_sec=0.05),
                 log=msgs_explicit.append,
             )
         )
@@ -1503,14 +1453,14 @@ def test_round_logs_game_time_distribution(tmp_path: Path, monkeypatch) -> None:
     _fast_watchdog(monkeypatch)
     marker = tmp_path / "flaky.marker"
     script = tmp_path / "flaky.py"
-    script.write_text(_STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
+    script.write_text(STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     run_iter_rollout(
         IterRunSpec(
             job_dir=job_dir,
-            spec=_one_game_spec(tmp_path, script),
+            spec=one_game_spec(script),
             log=msgs.append,
         )
     )
@@ -1532,7 +1482,7 @@ def test_slow_game_warn_names_the_game(tmp_path: Path, monkeypatch) -> None:
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job_dir,
-            spec=_one_game_spec(tmp_path, script, game_timeout_sec=20.0),
+            spec=one_game_spec(script, game_timeout_sec=20.0),
             log=msgs.append,
         )
     )
@@ -1739,7 +1689,7 @@ def test_a_child_that_cannot_be_reaped_is_retried_in_round_never_failing(
         out = run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir,
-                spec=_one_game_spec(tmp_path, script, game_timeout_sec=0.5),
+                spec=one_game_spec(script, game_timeout_sec=0.5),
                 log=msgs.append,
             )
         )
@@ -1785,7 +1735,7 @@ def test_reap_stall_round_retry_is_unbounded_unless_operator_caps_it(
             run_iter_rollout(
                 IterRunSpec(
                     job_dir=job_dir,
-                    spec=_one_game_spec(tmp_path, script, game_timeout_sec=0.2),
+                    spec=one_game_spec(script, game_timeout_sec=0.2),
                     log=msgs.append,
                 )
             )
@@ -1821,7 +1771,7 @@ def test_a_round_that_stalls_names_the_games_still_in_flight(
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job_dir,
-            spec=_one_game_spec(tmp_path, script, game_timeout_sec=20.0),
+            spec=one_game_spec(script, game_timeout_sec=20.0),
             log=msgs.append,
         )
     )
@@ -1841,7 +1791,7 @@ def test_a_round_that_stalls_names_the_games_still_in_flight(
     run_iter_rollout(
         IterRunSpec(
             job_dir=job_dir2,
-            spec=_one_game_spec(tmp_path, fast, game_timeout_sec=20.0),
+            spec=one_game_spec(fast, game_timeout_sec=20.0),
             log=msgs2.append,
         )
     )
@@ -1914,7 +1864,7 @@ def test_a_game_stuck_in_uncancellable_io_cannot_hold_the_round_hostage(
         out = run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir,
-                spec=_one_game_spec(tmp_path, script),
+                spec=one_game_spec(script),
                 log=msgs.append,
             )
         )
@@ -1975,7 +1925,7 @@ def test_a_round_end_scan_that_never_returns_stalls_the_round_loudly(
             run_iter_rollout(
                 IterRunSpec(
                     job_dir=job_dir,
-                    spec=_one_game_spec(tmp_path, script),
+                    spec=one_game_spec(script),
                     log=msgs.append,
                 )
             )
@@ -2000,17 +1950,6 @@ def test_resolve_bun_missing_is_loud() -> None:
 # ------------------------------------------------------------------ 节点侧 TS 运行时缓存
 
 
-def _ts_zip(files: dict[str, str]) -> bytes:
-    import io
-    import zipfile
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        for name, content in files.items():
-            zf.writestr(name, content)
-    return buf.getvalue()
-
-
 def test_ensure_ts_code_extracts_then_hits_cache(tmp_path: Path) -> None:
     """TS 运行时解包到内容寻址目录；第二次同 sha 直接命中（不再下载/解压）。
 
@@ -2019,7 +1958,7 @@ def test_ensure_ts_code_extracts_then_hits_cache(tmp_path: Path) -> None:
     """
     from remote.worker import _ensure_ts_code
 
-    raw = _ts_zip({"tools/sim/export-rl-rollout.ts": "// x", "src/a.ts": "// y"})
+    raw = ts_zip({"tools/sim/export-rl-rollout.ts": "// x", "src/a.ts": "// y"})
     sha = hashlib.sha256(raw).hexdigest()
     ts_root = tmp_path / "ts_code_cache"
     manifest = {"ts_code_sha256": sha}

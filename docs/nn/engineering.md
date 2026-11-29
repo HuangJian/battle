@@ -29,6 +29,29 @@
 
 ---
 
+## §457 P0-8 第四十一刀：共享测试夹具退出私有 import（2026-11-30）
+
+`test_log_diet` 与 `test_remote_iter` 不再互相 import 测试模块里的 `_kick_chunks`、
+`_kick_models`、`_STUB_HANG`、`_STUB_FLAKY`、`_one_game_spec` 和 `_ts_zip`：纯夹具搬进
+`tests/helpers/ppo_fixtures.py` 与 `tests/helpers/iter_fixtures.py`，统一改为公开名字。
+固定种子、batch 形状、flaky 分片恢复、假 bun 参数与 zip 内容均逐字保留；`one_game_spec`
+删除从未使用的 `tmp_path` 形参，`test_no_sleep_as_sync` 的文档锚点随名更新。
+
+环境突变不跟着搬：`_fast_watchdog` 会写 `GAME_POLL_SEC` 并装配 subprocess 替身，仍留在
+消费方自己的 setup。把这类写入塞进新 helper 只会把 G21 债务换文件，不能算降压。另一处
+`engine.log` patch 改为 `capsys` 观察真实 stdout，三条 epoch/diag 判据不减；观察方式按日志行
+前缀匹配（先剥掉日志时间戳），首轮全量门禁暴露的两条新增子串断言已收回，文本形态基线不抬。
+
+**存量**：`test_log_diet` 私有 import **10 → 1**，全仓私有 import **287/131 →
+278/131**；monkeypatch 仍为 **2,126/262**，私有属性赋值仍为 **407/92**。`test_log_diet`
+尚余生产接缝 `_ensure_ts_code`；下一处同类目标是 `test_role_routing` 的发布/推送夹具私有
+import 簇（含 `_publish_iter`）。
+聚焦回归 **130 passed**，Ruff 与 mypy 通过；首轮全量门禁的文本预算失败以失败子集 **12 passed**
+收敛，第二轮完整 Python 门禁通过（75s），根 `bun run check`（20s）与 `bun run build`（3s）
+均通过。
+
+---
+
 ## §456 P0-8 第四十刀：全量白盒写入面冻结为 G21（2026-11-30）
 
 P0-8 此前只有 G19 冻结「`monkeypatch` 打私有名」，公开名 patch、直接私有属性赋值与私有 import

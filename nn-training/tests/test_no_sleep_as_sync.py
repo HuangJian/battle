@@ -27,7 +27,7 @@ serve_pool 端到端 / `bulk_sched` 单通道 / `eval_local` 硬顶 / `push_prio
 当场回答「它属于哪一族、为什么」，答案落不进两族就说明它在拿时长当同步。
 
 为什么用 AST 而不是 grep：桩子进程的源码是以**字符串**内嵌的（
-`_STUB_HANG = "... time.sleep(3600) ..."`），那是子进程自己的行为、不是父进程的同步，
+`STUB_HANG = "... time.sleep(3600) ..."`），那是子进程自己的行为、不是父进程的同步，
 按行扫会误报一堆。AST 只看真的调用点。
 
 为什么 `Event.wait(timeout)` / `Thread.join(timeout)` 不在管辖范围：它们阻塞在**信号**

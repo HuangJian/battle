@@ -29,7 +29,7 @@ import numpy.typing as npt
 import torch
 
 from common.cli import run_main
-from common.schema import OBS_CHANNELS, SCALAR_DIM
+from tests.helpers.ppo_fixtures import kick_chunks, kick_models
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -176,43 +176,6 @@ def test_np_core_is_the_only_home_for_gae_and_shard_loading() -> None:
     )
 
 
-def _kick_chunks() -> list[dict]:
-    """§363 kickstart 数值夹具：B=8 合成 minibatch（numpy 口径，与 tensored 一致）。"""
-    rng = np.random.RandomState(3)
-    n = 8
-    return [
-        {
-            "obs": rng.randint(0, 255, (n, OBS_CHANNELS, 26, 26)).astype(np.uint8),
-            "scalars": (rng.randn(n, SCALAR_DIM)).astype(np.float32),
-            "a_move": rng.randint(0, 5, n).astype(np.int64),
-            "a_fire": rng.randint(0, 2, n).astype(np.int64),
-            "lp_move": (rng.randn(n) * 0.2).astype(np.float32),
-            "lp_fire": (rng.randn(n) * 0.2).astype(np.float32),
-            "adv": (rng.randn(n)).astype(np.float32),
-            "ret": (rng.randn(n) * 2 + 1).astype(np.float32),
-            "mask": np.ones((n, 7), dtype=np.int64),
-        }
-    ]
-
-
-def _kick_models():
-    import torch
-
-    from worker.models.arch_meta import NetSpec
-    from worker.models.student import PPOStudent
-
-    torch.manual_seed(0)
-    m = PPOStudent(NetSpec())
-    torch.manual_seed(0)
-    m2 = PPOStudent(NetSpec())
-    torch.manual_seed(1)
-    ref = PPOStudent(NetSpec())
-    ref.eval()
-    for p in ref.parameters():
-        p.requires_grad = False
-    return torch, m, m2, ref
-
-
 def _kick_state(m) -> list:
     return [p.detach().cpu().clone() for p in m.parameters()]
 
@@ -222,8 +185,8 @@ def test_ppo_update_kickstart_off_is_identity() -> None:
     相同的权重——旧行为回归锚。"""
     import worker.ppo.engine as engine
 
-    torch, m1, m2, ref = _kick_models()
-    chunks = _kick_chunks()
+    torch, m1, m2, ref = kick_models()
+    chunks = kick_chunks()
     o1 = torch.optim.Adam(m1.parameters(), lr=1e-4)
     o2 = torch.optim.Adam(m2.parameters(), lr=1e-4)
     np.random.seed(7)
@@ -251,8 +214,8 @@ def test_ppo_update_kickstart_bites_when_armed() -> None:
     """武装路径：ref 就绪＋kl>0 → kickstart 列 >0 且权重偏离关闭路径。"""
     import worker.ppo.engine as engine
 
-    torch, m1, m2, ref = _kick_models()
-    chunks = _kick_chunks()
+    torch, m1, m2, ref = kick_models()
+    chunks = kick_chunks()
     o1 = torch.optim.Adam(m1.parameters(), lr=1e-4)
     o2 = torch.optim.Adam(m2.parameters(), lr=1e-4)
     np.random.seed(7)
