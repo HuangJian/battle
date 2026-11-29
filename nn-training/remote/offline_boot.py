@@ -244,7 +244,7 @@ CODE_DIR = "/tmp/worker-code"
 #: （磁盘已是新版、`sys.modules` 里还是 08:09 那版，于是「看着新的、跑着旧的」）。
 #: notebook 打 `getattr(offline_boot, "BOOT_SELF", "<missing>")`，旧模块会显示 `<missing>`。
 #: **改本文件时把末位 +1**（纯人读约定，没有代码读它做判断）。
-BOOT_SELF = "boot-2026-11-29a"
+BOOT_SELF = "boot-2026-11-29b"
 
 #: 产物目录的三件「续跑真值」（与 `remote/artifacts.py::ArtifactStore` 逐字相同；测试守）。
 #: 三件齐全 = 本机有可续跑的产物（plan/offline-rerun-local-first §3 的判据）。
@@ -438,7 +438,7 @@ def _load_tailscale_boot() -> Any:
 
 
 class BootPorts(NamedTuple):
-    """离线引导「与这台机器打交道」的七步（P0-8 端口对象，2026-11-28）。
+    """离线引导「与这台机器打交道」的八步（P0-8 端口对象，2026-11-28）。
 
     本模块是 **standalone 运输单元**（notebook 从 GitHub raw 拉单个文件），所以协作者都是
     本文件里的模块级函数。端口把这些实现收成字段，缺省装配在 `12_entry`，测试改一个字段
@@ -471,6 +471,8 @@ class BootPorts(NamedTuple):
     bc_code_ready: Callable[[], bool]
     #: `_run_bc_once`：领一份 BC 作业并跑完 → 处理了几份。
     run_bc_once: Callable[..., int]
+    #: `_build_opener`：带 tailnet 代理判据的 urllib opener。
+    build_opener: Callable[[], urllib.request.OpenerDirector]
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -909,7 +911,7 @@ def probe_hub(hub: str, token: str, log: Callable[[str], None], timeout: float =
         req = urllib.request.Request(
             hub.rstrip("/") + "/ping", headers=_headers(token)
         )
-        with _build_opener().open(req, timeout=timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=timeout) as resp:
             resp.read(1)
         return True
     except urllib.error.HTTPError as e:
@@ -937,7 +939,7 @@ def _fetch_guarded(
     except ImportError as e:
         log(f"引导传输护栏不可用（{e}）——本次取包只有整超时，无停滞/低速判据")
         req = urllib.request.Request(url, headers=headers)
-        with _build_opener().open(req, timeout=total_timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=total_timeout) as resp:
             return resp.read()  # type: ignore[no-any-return]
     got: bytes = ts.fetch_guarded(
         ts.FetchSpec(
@@ -1099,7 +1101,7 @@ def fetch_resume(
     url = f"{hub.rstrip('/')}{OFFLINE_RESUME_PATH}?course={urllib.parse.quote(course)}"
     try:
         req = urllib.request.Request(url, headers=_headers(token))
-        with _build_opener().open(req, timeout=timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=timeout) as resp:
             meta = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         log(f"取续跑锚点失败（{type(e).__name__}: {e}）——从任务包自带起点跑")
@@ -1132,7 +1134,7 @@ def fetch_resume(
             q = f"{blob_url}&it={it}&name={urllib.parse.quote(name)}"
             try:
                 req = urllib.request.Request(q, headers=_headers(token))
-                with _build_opener().open(req, timeout=timeout) as resp:
+                with BOOT.build_opener().open(req, timeout=timeout) as resp:
                     data = resp.read()
             except Exception as e:
                 log(f"取续跑锚点件 {name} 失败（{type(e).__name__}: {e}）")
@@ -4332,7 +4334,7 @@ def try_take_bc_job(
 
 
 # ═══ part 12/12: 12_entry — 入口：run（三步曲编排）+ _redact ═══
-#: 缺省端口：七个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
+#: 缺省端口：八个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
 #: `11_bc`），这一行是它们在本模块唯一的点名处。
 BOOT = BootPorts(
     load_deliverable=_load_deliverable,
@@ -4342,6 +4344,7 @@ BOOT = BootPorts(
     explicit_leases=_explicit_leases,
     bc_code_ready=_bc_code_ready,
     run_bc_once=_run_bc_once,
+    build_opener=_build_opener,
 )
 
 

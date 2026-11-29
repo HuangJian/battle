@@ -29,6 +29,25 @@
 
 ---
 
+## §408 P0-8 第十二刀：离线下载 opener 收进 `BootPorts`（2026-11-29）
+
+`BootPorts` 新增 `build_opener`，`_build_opener()` 的 tailnet 代理判据不变；任务包兜底、续跑
+元信息与三件 blob 的四个调用点全部动态读取 `BOOT.build_opener()`，因此替换冻结端口会同时
+影响整条取件链，不会出现「只改到一个分支」的假绿。`test_offline_eval_wiring.py` 的 5 处
+`_build_opener` 私有 patch 与 `test_boot_wire_guard.py` 的关联 1 处都改为 `BOOT._replace(...)`。
+
+同一文件的 `OfflineDeliverer._thread` 私有 patch 也移除：用例通过公开 `start()` 起真实后台腿，
+用 `Event` 等第二次 POST，再 `close()` join 后验证幂等；不再伪造线程对象，也不与后台单写者
+并发调用 `_sync()`。`test_offline_eval_wiring.py` 的 6 处私有 patch 归零，关联文件
+`test_boot_wire_guard.py` 从 2 降到 1，G19 **121 / 60 → 114 / 59**。先写新端口测试并确认旧
+实现报 unexpected field（红），再补生产端口；聚焦回归 **96 passed**，生成物对账与 G19 门禁绿。
+根 `bun run check` 绿（TS **2867 pass / 16 skip / 0 fail**）；独立只读审查无具体发现。
+首轮全量门禁捕获端口返回类型写成 `Any` 会抬生产面基线，已收紧为 `OpenerDirector`；测试替身
+用显式 `cast` 标明边界，不新增抑制符。完整 Python 门禁（ruff / mypy / pytest）绿，canonical
+全量 pytest（`tests/ + e2e/`）**7096 passed / 4 skipped**。
+
+---
+
 ## §407 P0-8 第十一刀：BC 执行腿改打 `BootPorts` 公开端口（2026-11-29）
 
 `offline_boot.BootPorts` 新增 `bc_code_ready` / `run_bc_once` 两个字段，由 `12_entry.pyfrag`

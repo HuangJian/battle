@@ -54,6 +54,10 @@ def _quiet(_msg: str) -> None:
     pass
 
 
+def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(**fields))
+
+
 def _course(**over: object) -> SimpleNamespace:
     base: dict = {
         "eval_stages": "0-1",
@@ -489,7 +493,7 @@ def test_fetch_resume_pulls_all_three_parts_or_gives_up(
             raise RuntimeError("boom")
         return _Resp(b'{"w":7}')
 
-    monkeypatch.setattr(offline_boot, "_build_opener", lambda: SimpleNamespace(open=fake_open))
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=fake_open))
     logs: list[str] = []
     assert offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "r", logs.append) is None
     assert any("放弃该锚点" in m for m in logs)
@@ -511,17 +515,18 @@ def test_fetch_resume_pulls_all_three_parts_or_gives_up(
         name = url.split("name=")[1]
         return _Resp(b'{"w":7}' if name == "weights.json" else b"x")
 
-    monkeypatch.setattr(offline_boot, "_build_opener", lambda: SimpleNamespace(open=ok_open))
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=ok_open))
     got = offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "ok", logs.append)
     assert got == tmp_path / "ok" and (got / "resume.json").exists()
     assert (got / "it-007" / "weights.json").read_bytes() == b'{"w":7}'
     assert (got / "it-007" / "opt.tar").exists() and (got / "it-007" / "row.json").exists()
 
     # hub 说没有 ⇒ None（正常应答，不是失败）
-    monkeypatch.setattr(
-        offline_boot,
-        "_build_opener",
-        lambda: SimpleNamespace(open=lambda req, timeout=0: _Resp(b'{"course": "c", "resume": null}')),
+    _boot(
+        monkeypatch,
+        build_opener=lambda: SimpleNamespace(
+            open=lambda req, timeout=0: _Resp(b'{"course": "c", "resume": null}')
+        ),
     )
     assert offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "none", logs.append) is None
 
@@ -594,7 +599,7 @@ def test_fetch_resume_follows_the_names_the_hub_advertises(
         seen.append(getattr(req, "full_url", ""))
         return inner(req, timeout)
 
-    monkeypatch.setattr(offline_boot, "_build_opener", lambda: SimpleNamespace(open=open_))
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=open_))
     logs: list[str] = []
     got = offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "r", logs.append)
     assert got == tmp_path / "r"
@@ -609,9 +614,7 @@ def test_fetch_resume_follows_the_names_the_hub_advertises(
         meta2,
         bodies={"7:weights.delta": b"BWD1-legacy", "7:opt.tar": b"x", "7:row.json": b"{}"},
     )
-    monkeypatch.setattr(
-        offline_boot, "_build_opener", lambda: SimpleNamespace(open=fake2.open)
-    )
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=fake2.open))
     got2 = offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "r2", logs.append)
     assert got2 == tmp_path / "r2"
     assert (got2 / "it-007" / "weights.delta").read_bytes() == b"BWD1-legacy"
@@ -761,9 +764,12 @@ def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
     store.start({"start_it": 1, "end_it": 3, "pair_args": {}}, {"runId": "run-x"}, plan_sha256="s" * 64)
     store.checkpoint(1, weights_json=b'{"w":1}', opt_tar=b"o", row={"it": 1})
     posted: list[int] = []
+    reposted = threading.Event()
 
     def opener(_url: str, raw: bytes, _h: dict, _t: float) -> tuple[int, bytes]:
         posted.append(int(json.loads(raw.decode("utf-8"))["it"]))
+        if len(posted) == 2:
+            reposted.set()
         return 200, b"{}"
 
     def probe(force: bool = False) -> bool:
@@ -780,16 +786,17 @@ def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
             log=_quiet,
         )
     )
-    # 探活不是本用例的被测面（不真打网络）；`_thread` 只为了过 `submit_eval_round` 的守卫
-    # （「有后台线程才重投」——那条守卫本身由 `test_deliverer_*` 系列覆盖）。
+    # 探活不是本用例的被测面（不真打网络）；后台线程由公开 start() 启动。
     monkeypatch.setattr(d, "probe", probe)
-    monkeypatch.setattr(d, "_thread", threading.current_thread())
-    sent_n = d._sync()
-    assert sent_n == 1 and posted == [1], "首投按常规积压走"
-    sent_n = d._sync()
-    assert sent_n == 0 and posted == [1], "投过了就不再重复"
-    d.submit_eval_round(1)
-    sent_n = d._sync()
-    assert sent_n == 1 and posted == [1, 1], "评估落账后必须重投该轮（否则读数等段末）"
-    sent_n = d._sync()
-    assert sent_n == 0 and posted == [1, 1], "重投只补一次（幂等，不刷屏）"
+    d.start()
+    try:
+        sent_n = d._sync()
+        assert sent_n == 1 and posted == [1], "首投按常规积压走"
+        sent_n = d._sync()
+        assert sent_n == 0 and posted == [1], "投过了就不再重复"
+        d.submit_eval_round(1)
+        assert reposted.wait(10), "评估落账后必须重投该轮（否则读数等段末）"
+    finally:
+        d.close()
+    assert posted == [1, 1]
+    assert d.sync() == 0 and posted == [1, 1], "重投只补一次（幂等，不刷屏）"
