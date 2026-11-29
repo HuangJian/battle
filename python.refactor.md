@@ -2748,3 +2748,12 @@ grep -rn "^\s*global " --include='*.py' common hub remote trainer worker biz | w
 > 守卫加一行钉协议）。失效面：`manifest`↔`work_dir` 互换让 sha 校验读空、解包落 cwd；
 > `ts_root`↔`preloaded` 互换让缓存命中恒假。`download.py` 的 `Any` 6→5（删三个已不读的解包名），
 > 存量 35 函数 / 26 文件 → 29 / 22（engineering §445）。
+> 2026-11-29 批次 D（remote 散点八处）：`bc_job._bc_train_namespace` → `BcNamespaceSpec` ·
+> `error_report.error_payload` → `ErrorPayloadSpec` · `node_upgrade.upgrade_stale_nodes` →
+> `UpgradeScanSpec`（死参 `dirty` 随刀删除，两条用例改「传了也没用」为「签名里没有」） ·
+> `offline_push_client._open` → `OpenAsk` · `opt_standard.land_opt_bytes` → `LandOptAsk`
+> （三个调用点无递归依赖，统一改 `opt_standard.LandOptAsk`） · `payload_pack._pack_segmented` →
+> `SegmentedPackSpec` · `payload_proc.make_prefetcher` → `PrefetcherSpec` ·
+> `plan_run._iter_manifest` → `IterManifestAsk`（字段 `rollout` 避免与入参 `spec` 同名）。
+> 机械改写两条纪律：插入点在 `(` 之后；位置参数同时转关键字，且已包判定要认限定名。
+> 存量 29 函数 / 22 文件 → 21 / 14（engineering §446）。

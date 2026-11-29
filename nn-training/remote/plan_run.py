@@ -35,7 +35,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -398,17 +398,30 @@ def _apply_greedy_budget(ctx: RunContext, it: int, vol_probe, full_per_stage: in
     return vol_probe, _greedy
 
 
-def _iter_manifest(
-    ctx: RunContext,
-    it: int,
-    spec: dict,
-    init_fp: str,
-    epochs_eff: int,
-    vol,
-    greedy,
-    full_per_stage: int,
-) -> dict:
+
+@dataclass(frozen=True, kw_only=True)
+class IterManifestAsk:
+    """`_iter_manifest` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`epochs_eff` 与 `vol` 相邻（本轮遍数 vs 配额账）——互换后 manifest 的
+    `per_stage_quota` 变成遍数；`greedy` 与 `full_per_stage` 互换让减量口径按错分支取整。
+    """
+
+    ctx: RunContext
+    it: int
+    rollout: dict
+    init_fp: str
+    epochs_eff: int
+    vol: dict | None
+    greedy: bool
+    full_per_stage: int
+
+def _iter_manifest(spec: IterManifestAsk) -> dict:
     """合成第 it 轮 manifest（自 `_run_iteration` 原样搬出）：与 hub 发布的 kind=iter 同构。"""
+
+    ctx, it, rollout = spec.ctx, spec.it, spec.rollout
+    init_fp, epochs_eff = spec.init_fp, spec.epochs_eff
+    vol, greedy, full_per_stage = spec.vol, spec.greedy, spec.full_per_stage
     # ---- 合成第 it 轮 manifest：与 hub 发布的 kind=iter 逐字段同构 ----
     m = dict(ctx.manifest)
     m.update(
@@ -416,9 +429,9 @@ def _iter_manifest(
             "kind": "iter",
             "it": int(it),
             "epochs": epochs_eff,
-            "rollout": spec,
+            "rollout": rollout,
             "init_weights_fp": init_fp,
-            "data_fp": iter_expected_data_fp(spec),
+            "data_fp": iter_expected_data_fp(rollout),
             # opt 走内容寻址：上一轮 PPO 已把原始 tar 写进 blob_cache ⇒ 命中即零传输
             "opt_init": "",
             "opt_sha": str(ctx.last_opt_sha or ""),
@@ -656,7 +669,7 @@ def _run_iteration(
         prep_b.add_raw(
             f"放大×{ctx.sample_mult:g} ⇒ {len(pairs)} 局；epochs×{ctx.epoch_mult:g} ⇒ {epochs_eff}"
         )
-    m = _iter_manifest(ctx, it, spec, init_fp, epochs_eff, vol, _greedy, _full_per_stage)
+    m = _iter_manifest(IterManifestAsk(ctx=ctx, it=it, rollout=spec, init_fp=init_fp, epochs_eff=epochs_eff, vol=vol, greedy=_greedy, full_per_stage=_full_per_stage))
     result = _execute_iter(ctx, m, weights, prep_b, on_ppo_start)
     return _annotate_iter_result(
         ctx,

@@ -246,11 +246,13 @@ def _resolve_opt_init(
         # BOD1 容器（离线 delta 读侧，2026-10-15）：装载前落成整份。基准找不到就**响亮拒**
         # （拿错动量 = 形状对、数值错的静默降质，比拒收危险）。
         opt_raw = opt_standard.land_opt_bytes(
-            opt_raw,
-            blob_roots=(blob_root,),
-            extra_roots=(job_dir, Path(job_dir).parent),
-            log=log,
-            rebuild=rebuild,
+            opt_standard.LandOptAsk(
+                raw=opt_raw,
+                blob_roots=(blob_root,),
+                extra_roots=(job_dir, Path(job_dir).parent),
+                log=log,
+                rebuild=rebuild,
+            )
         )
         log(
             f"job {jid}: opt init 是 BOD1 容器 ⇒ 本机读侧落地成整份后再装载"

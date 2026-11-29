@@ -288,17 +288,25 @@ class ShardSegments:
             return dict(self._parts), self._slim
 
 
-def _pack_segmented(
-    shard_dirs: Sequence[Path],
-    zip_path: Path,
-    *,
-    extra_files: Sequence[Path],
-    perturb: bytes | None,
-    member_bytes: Callable[[Path, str], MemberBytes] | None,
-    shard_extra: Callable[[Path], Mapping[str, bytes]] | None,
-    chunks: int,
-    presegmented: Mapping[str, bytes] | None,
-) -> str:
+
+@dataclass(frozen=True, kw_only=True)
+class SegmentedPackSpec:
+    """`_pack_segmented` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`extra_files` 与 `perturb` 相邻（根级额外员 vs 自检扰动字节）——互换后自检
+    扰动被当文件读；`chunks` 与 `presegmented` 互换让分块数变成映射（`min()` 当场炸）。
+    """
+
+    shard_dirs: Sequence[Path]
+    zip_path: Path
+    extra_files: Sequence[Path]
+    perturb: bytes | None
+    member_bytes: Callable[[Path, str], MemberBytes] | None
+    shard_extra: Callable[[Path], Mapping[str, bytes]] | None
+    chunks: int
+    presegmented: Mapping[str, bytes] | None
+
+def _pack_segmented(spec: SegmentedPackSpec) -> str:
     """分块并行打包：每 shard 一段 tar → 各自 lzma → 按名排序拼接 + 根级段 + `TAR_END`。
 
     **为什么这段在 remote/ 而不是 common/payload.py**：`common.payload` 的 import 面是
@@ -310,6 +318,11 @@ def _pack_segmented(
     sampler 回传的字节就把段压好存住，这里直接取用；缺的（local 兜底腿 / 补漏）现场从盘补，
     **同一个 `shard_segment` 函数体**，没有第二条变换逻辑。
     """
+
+    shard_dirs, zip_path = spec.shard_dirs, spec.zip_path
+    extra_files, perturb = spec.extra_files, spec.perturb
+    member_bytes, shard_extra = spec.member_bytes, spec.shard_extra
+    chunks, presegmented = spec.chunks, spec.presegmented
     dirs = {Path(d).name: Path(d) for d in shard_dirs}
     names = sorted(dirs)  # 确定性：同内容必同字节序 ⇒ 同 sha
 
@@ -417,16 +430,16 @@ def pack_payload_zip(spec: PackSpec) -> str:
             #   `chunks == 1` 是**逐字节旧行为的总开关**：分块与 `presegmented` 一起跳过
             #   （plan/payload-zero-disk §4 判据 6：改回 1 就回到单流 tarfile）。
             #   **自检照走**（外层 for attempt 循环把它俩同等对待，否则分块路径没有护栏）。
-            sha = _pack_segmented(
-                shard_dirs,
-                Path(zip_path),
+            sha = _pack_segmented(SegmentedPackSpec(
+                shard_dirs=shard_dirs,
+                zip_path=Path(zip_path),
                 extra_files=list(extra_files),
                 perturb=perturb,
                 member_bytes=member_bytes,
                 shard_extra=shard_extra,
                 chunks=int(chunks),
                 presegmented=presegmented,
-            )
+            ))
         else:
             sha = pack_payload(
                 shard_dirs,

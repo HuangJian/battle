@@ -54,6 +54,7 @@ from remote import worker as W
 from remote.error_report import (
     WORKER_ERROR_DETAIL_MAX,
     WORKER_ERROR_REASON_MAX,
+    ErrorPayloadSpec,
     ErrorReportSpec,
     default_worker_id,
     error_payload,
@@ -151,7 +152,7 @@ def _wait_for(pred: Any, timeout: float = 5.0) -> bool:
 
 def test_payload_keys_match_the_console_projection() -> None:
     """键集逐项钉死：`it` 缺席 = 不可知（不编 0）；`severity` 只发两档。"""
-    p = error_payload(worker="kaggle-c:1", reason=REASON)
+    p = error_payload(ErrorPayloadSpec(worker="kaggle-c:1", reason=REASON))
     assert set(p) == {
         "worker",
         "component",
@@ -167,7 +168,7 @@ def test_payload_keys_match_the_console_projection() -> None:
     assert (p["severity"], p["course"], p["job_id"], p["detail"]) == ("warn", "", "", "")
     assert isinstance(p["ts"], float)
 
-    full = error_payload(
+    full = error_payload(ErrorPayloadSpec(
         worker="w",
         reason="boom",
         component="offline-worker",
@@ -176,18 +177,18 @@ def test_payload_keys_match_the_console_projection() -> None:
         job_id="j" * 16,
         it=7,
         severity="err",
-    )
+    ))
     assert (full["it"], full["component"], full["severity"]) == (7, "offline-worker", "err")
     # `it=None`（显式）= 与缺省同：键不出现
-    assert set(error_payload(worker="w", reason="boom", it=None)) == set(p)
+    assert set(error_payload(ErrorPayloadSpec(worker="w", reason="boom", it=None))) == set(p)
 
 
 def test_payload_coerces_severity_and_caps_lengths() -> None:
     """云机可能塞别的词 ⇒ 只认 `err`，其余一律 `warn`；长度封顶（hub 侧同量，三处对齐）。"""
-    p = error_payload(worker="w", reason="r", severity="CRITICAL")
+    p = error_payload(ErrorPayloadSpec(worker="w", reason="r", severity="CRITICAL"))
     assert p["severity"] == "warn"
 
-    long_p = error_payload(worker="w", reason="x" * 9999, detail="y" * 9999)
+    long_p = error_payload(ErrorPayloadSpec(worker="w", reason="x" * 9999, detail="y" * 9999))
     assert len(long_p["reason"]) == WORKER_ERROR_REASON_MAX
     assert len(long_p["detail"]) == WORKER_ERROR_DETAIL_MAX
 
@@ -205,7 +206,7 @@ def test_default_worker_id_names_the_machine_and_the_process() -> None:
 def test_post_error_reaches_the_endpoint_the_hub_dispatches() -> None:
     """真发一次：路径 = 常量、token 走 `Authorization`、体逐字段到齐 ⇒ 返回 True。"""
     with _FakeHub() as hub:
-        payload = error_payload(worker="w1", reason=REASON, job_id="j" * 16, it=3)
+        payload = error_payload(ErrorPayloadSpec(worker="w1", reason=REASON, job_id="j" * 16, it=3))
         assert post_error(hub.base, TOKEN, payload) is True
 
     assert len(hub.calls) == 1
@@ -218,16 +219,16 @@ def test_post_error_reaches_the_endpoint_the_hub_dispatches() -> None:
 def test_post_error_swallows_5xx_and_unreachable_hubs() -> None:
     """失败即丢：5xx / 连不上 / 没地址 / 没 token 一律 False，**绝不抛**（观测面坏掉不拖垮训练）。"""
     with _FakeHub(status=500) as hub:
-        assert post_error(hub.base, TOKEN, error_payload(worker="w", reason=REASON)) is False
+        assert post_error(hub.base, TOKEN, error_payload(ErrorPayloadSpec(worker="w", reason=REASON))) is False
         assert len(hub.calls) == 1  # 请求真的发出去了，只是被拒
 
     # 死端口用 `dead_port()`（接受即 RST）：Windows 上连没人监听的端口是 2s timeout，而旧写法
     # （bind 后 close）让这条用例每条都白等 2s —— 见 `tests/subproc_util.py::DeadPort`。
     with dead_port() as port:
         dead = f"http://127.0.0.1:{port}"
-        assert post_error(dead, TOKEN, error_payload(worker="w", reason=REASON)) is False
-    assert post_error("", TOKEN, error_payload(worker="w", reason=REASON)) is False
-    assert post_error("http://127.0.0.1:1", "", error_payload(worker="w", reason=REASON)) is False
+        assert post_error(dead, TOKEN, error_payload(ErrorPayloadSpec(worker="w", reason=REASON))) is False
+    assert post_error("", TOKEN, error_payload(ErrorPayloadSpec(worker="w", reason=REASON))) is False
+    assert post_error("http://127.0.0.1:1", "", error_payload(ErrorPayloadSpec(worker="w", reason=REASON))) is False
 
 
 def test_report_error_lands_in_a_real_hub_ring(tmp_path: Path) -> None:

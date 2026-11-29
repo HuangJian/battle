@@ -87,7 +87,7 @@ def test_identity_bits_stay_distinct() -> None:
         worker_id="kaggle-c:1",
     )
     assert (spec.course, spec.job_id, spec.worker_id) == ("c1-gae", "j-7", "kaggle-c:1")
-    payload = er.error_payload(worker=spec.worker_id, reason=spec.reason, course=spec.course)
+    payload = er.error_payload(er.ErrorPayloadSpec(worker=spec.worker_id, reason=spec.reason, course=spec.course))
     assert (payload["worker"], payload["course"], payload["reason"]) == ("kaggle-c:1", "c1-gae", "boom")
 
 
@@ -96,11 +96,11 @@ def test_round_and_severity_keep_their_types() -> None:
     spec = er.ErrorReportSpec(base_url="http://hub", token="tok", reason="boom")
     assert spec.it is None and spec.severity == "warn"
     # 键集判据（不是「字符串在不在」的语言断言）：`it` 缺席 ⇒ 控制台按不可知渲染。
-    keys = set(er.error_payload(worker="w", reason="r", it=spec.it))
+    keys = set(er.error_payload(er.ErrorPayloadSpec(worker="w", reason="r", it=spec.it)))
     assert keys == {"worker", "component", "course", "job_id", "severity", "reason", "detail", "ts"}
     err = er.ErrorReportSpec(base_url="http://hub", token="tok", reason="boom", it=3, severity="err")
     assert err.it == 3
-    assert er.error_payload(worker="w", reason="r", it=err.it, severity=err.severity)["severity"] == "err"
+    assert er.error_payload(er.ErrorPayloadSpec(worker="w", reason="r", it=err.it, severity=err.severity))["severity"] == "err"
 
 
 def test_without_a_hub_nothing_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:

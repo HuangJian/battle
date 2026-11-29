@@ -108,7 +108,13 @@ def _can_land(part: str, path: Path, *, course_dir: Path | None, course: str, sc
         )
     else:
         full = opt_standard.land_opt_bytes(
-            path.read_bytes(), path=path, traj_root=course_dir, work_dir=scratch, log=_quiet
+            opt_standard.LandOptAsk(
+                raw=path.read_bytes(),
+                path=path,
+                traj_root=course_dir,
+                work_dir=scratch,
+                log=_quiet,
+            )
         )
     return f"整份 {len(full)} B"
 

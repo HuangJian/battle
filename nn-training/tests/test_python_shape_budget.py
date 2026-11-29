@@ -70,20 +70,14 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: 第二批 9 个 / 7 文件（trainer 的 `queue_local×3` / `loop_volume` / `loop_serve` /
 #: `eval_course_once` / `bc_ingest` / `bc_local` / `batch_eval`）⇒ 35 / 26；
 #: 第三批 6 个 / 4 文件（remote 的 `download×3` / `job_shell` / `deliver_zip` /
-#: `replay_corpus`）⇒ 29 / 22。
+#: `replay_corpus`）⇒ 29 / 22；第四批 8 个 / 8 文件（remote 的 `bc_job` / `error_report` /
+#: `node_upgrade` / `offline_push_client` / `opt_standard` / `payload_pack` / `payload_proc` /
+#: `plan_run`）⇒ 21 / 14。
 WIDE_FUNCS_BASELINE: dict[str, int] = {
     "common/http_pool.py": 1,
     "common/proc.py": 1,
-    "remote/bc_job.py": 1,
-    "remote/error_report.py": 1,
-    "remote/node_upgrade.py": 1,
     "remote/offline_boot.py": 6,
     "remote/offline_push.py": 2,
-    "remote/offline_push_client.py": 1,
-    "remote/opt_standard.py": 1,
-    "remote/payload_pack.py": 1,
-    "remote/payload_proc.py": 1,
-    "remote/plan_run.py": 1,
     "remote/push_bootstrap.py": 1,
     "remote/push_register.py": 1,
     "remote/rollout_node.py": 1,

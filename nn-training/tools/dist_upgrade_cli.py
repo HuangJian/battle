@@ -137,14 +137,14 @@ def run_scan(spec: dict) -> dict:
                 }
             )
         return {"dirty": _report_dirty(), "results": results}
-    raw = remote.node_upgrade.upgrade_stale_nodes(
-        cfg,
+    raw = remote.node_upgrade.upgrade_stale_nodes(remote.node_upgrade.UpgradeScanSpec(
+        cfg=cfg,
         expected_hash=expected,
         branch=branch,
         status_timeout=status_timeout,
         restart_timeout=timeout,
         cooldown_sec=cooldown,
-    )
+    ))
     results = [
         {
             "id": str(r.get("id")),

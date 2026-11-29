@@ -318,7 +318,7 @@ from remote.job_shell import (
 from remote.job_spec import RunJobSpec
 from remote.lifecycle import Lifecycle, LifecycleSpec
 from remote.offline_greedy import collect_round
-from remote.payload_proc import PayloadProcess, make_prefetcher
+from remote.payload_proc import PayloadProcess, PrefetcherSpec, make_prefetcher
 from remote.prefetch import (
     PREFETCH_DEPTH_DEFAULT,
     PREFETCH_MODES,
@@ -752,12 +752,12 @@ def _ensure_pf_store(
     # `prefetch.PREFETCH_DEPTH_DEFAULT` 上的长注——「盘上的量 = 条数 × 实测体积」，
     # 条数是配置整数、体积每轮都在日志里，都不需要猜）。下限取 unpack_n：解包
     # 旋钮开到比 depth 大时，允许留的 staged 副本不该反而变少。
-    stores[hi] = make_prefetcher(
-        part_dir,
+    stores[hi] = make_prefetcher(PrefetcherSpec(
+        work_dir=part_dir,
         mode=prefetch_mode,
         log=log,
         staged_max=max(prefetch_depth, prefetch_unpack),
-    )
+    ))
     # 建 store 时先扫一遍：清上一会话遗留的残壳 / 崩溃孤儿（`prefetch/` 在
     # `prune_job_dirs` 豁免名单里，否则它们永远没人收；plan §2.3）。
     # 进程模式的 `init` 已经扫过（子进程是暂存区的**唯一写者**）⇒ 不重复下一道命令。

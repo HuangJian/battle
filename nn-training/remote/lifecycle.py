@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from remote.error_report import (
+    ErrorPayloadSpec,
     ErrorReportSpec,
     error_payload,
     post_error,
@@ -188,13 +189,13 @@ class Lifecycle:
         if not self._base or not self._token:
             return False
         if block:
-            payload = error_payload(
+            payload = error_payload(ErrorPayloadSpec(
                 worker=self._wid,
                 reason=reason,
                 component=LIFECYCLE_COMPONENT,
                 detail=detail,
                 severity=severity,
-            )
+            ))
             ok = post_error(self._base, self._token, payload)
             if not ok and self._log is not None:
                 self._log(f"生命周期上报未送达（观测腿，失败即丢）：{reason[:80]}")

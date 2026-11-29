@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from remote import payload_proc as PP
-from remote.payload_proc import PayloadProcess, make_prefetcher
+from remote.payload_proc import PayloadProcess, PrefetcherSpec, make_prefetcher
 from remote.prefetch import (
     PREFETCH_LINE_PREFIX,
     PREFETCH_MODE_ENV,
@@ -440,7 +440,7 @@ def test_orphan_reply_without_id_is_counted_not_logged(tmp_path: Path) -> None:
 
 def test_make_prefetcher_thread_mode_returns_the_store(tmp_path: Path) -> None:
     """`thread` 档 = 逐字旧行为（进程内 `PrefetchStore`，没有子进程）。"""
-    pf = make_prefetcher(tmp_path, mode="thread", staged_max=2)
+    pf = make_prefetcher(PrefetcherSpec(work_dir=tmp_path, mode="thread", staged_max=2))
     assert isinstance(pf, PrefetchStore)
     assert not hasattr(pf, "start_fill")
 
@@ -448,10 +448,10 @@ def test_make_prefetcher_thread_mode_returns_the_store(tmp_path: Path) -> None:
 def test_mode_env_is_between_the_argument_and_the_default(tmp_path: Path, monkeypatch) -> None:
     """解析顺序：显式参数 > `$NN_PREFETCH_MODE` > 缺省（process）。"""
     monkeypatch.setenv(PREFETCH_MODE_ENV, "thread")
-    assert isinstance(make_prefetcher(tmp_path, mode="thread"), PrefetchStore)
+    assert isinstance(make_prefetcher(PrefetcherSpec(work_dir=tmp_path, mode="thread")), PrefetchStore)
     monkeypatch.setenv(PREFETCH_MODE_ENV, "nonsense")
     logs: list[str] = []
-    pf = make_prefetcher(tmp_path, log=logs.append)
+    pf = make_prefetcher(PrefetcherSpec(work_dir=tmp_path, log=logs.append))
     assert isinstance(pf, PrefetchStore), "未知模式按 thread（不许静默起子进程）"
     assert logs, "未知模式必须壤亮一声（静默默认 = 后人看不出来）"
 

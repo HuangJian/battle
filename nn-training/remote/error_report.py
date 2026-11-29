@@ -64,23 +64,36 @@ def default_worker_id() -> str:
     return f"{host}:{os.getpid()}"
 
 
-def error_payload(
-    *,
-    worker: str,
-    reason: str,
-    component: str = "ppo-worker",
-    detail: str = "",
-    course: str = "",
-    job_id: str = "",
-    it: int | None = None,
-    severity: str = "warn",
-) -> dict[str, Any]:
+
+@dataclass(frozen=True, kw_only=True)
+class ErrorPayloadSpec:
+    """`error_payload` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`worker`/`course`/`job_id` 三个身份串相邻互换会把错误记到别的机器/课/活上；
+    `reason` 与 `detail` 互换把 4 KB traceback 塞进标题；`it` 与 `severity` 互换把 `err`
+    静默降级成 `warn`。
+    """
+
+    worker: str
+    reason: str
+    component: str = "ppo-worker"
+    detail: str = ""
+    course: str = ""
+    job_id: str = ""
+    it: int | None = None
+    severity: str = "warn"
+
+def error_payload(spec: ErrorPayloadSpec) -> dict[str, Any]:
     """上报体（**纯函数**，用例直接喂它）：字段名与 hub 读面、控制台投影同源。
 
     `severity` 只发两档（`err`/`warn`）：hub 侧也只认这两档（其余归 `warn`），而**兜底那条路**
     （`job_round.py` 的 `except Exception`）只准装真瞬态 ⇒ 缺省 `warn`。`it` 缺省不下发
     （`None` ⇒ 键缺席：控制台按「不可知」渲染，不编 0）。
     """
+
+    worker, reason, component = spec.worker, spec.reason, spec.component
+    detail, course, job_id = spec.detail, spec.course, spec.job_id
+    it, severity = spec.it, spec.severity
     rec: dict[str, Any] = {
         "worker": str(worker),
         "component": str(component),
@@ -163,7 +176,7 @@ def report_error(spec: ErrorReportSpec) -> None:
     reason, detail = spec.reason, spec.detail
     component, course, job_id = spec.component, spec.course, spec.job_id
     it, severity, worker_id, log = spec.it, spec.severity, spec.worker_id, spec.log
-    payload = error_payload(
+    payload = error_payload(ErrorPayloadSpec(
         worker=worker_id or default_worker_id(),
         reason=reason,
         component=component,
@@ -172,7 +185,7 @@ def report_error(spec: ErrorReportSpec) -> None:
         job_id=job_id,
         it=it,
         severity=severity,
-    )
+    ))
 
     def _send() -> None:
         ok = post_error(base_url, token, payload)

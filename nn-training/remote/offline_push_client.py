@@ -31,6 +31,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -59,22 +60,34 @@ def _auth_headers(key: str) -> dict[str, str]:
     return {AUTH_HEADER: f"Bearer {key}"}
 
 
-def _open(
-    url: str,
-    key: str,
-    path: str,
-    *,
-    query: dict[str, Any] | None = None,
-    method: str = "GET",
-    data: Any = None,
-    timeout: float = SMALL_TIMEOUT,
-    extra_headers: dict[str, str] | None = None,
-) -> Any:
+
+@dataclass(frozen=True, kw_only=True)
+class OpenAsk:
+    """`_open` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`method` 与 `data` 相邻——互换后 GET 带着请求体、POST 变空；`timeout` 与
+    `extra_headers` 互换让超时进头部字典。
+    """
+
+    url: str
+    key: str
+    path: str
+    query: dict[str, Any] | None = None
+    method: str = "GET"
+    data: Any = None
+    timeout: float = SMALL_TIMEOUT
+    extra_headers: dict[str, str] | None = None
+
+def _open(spec: OpenAsk) -> Any:
     """发一次请求 → 响应对象。
 
     **4xx/5xx 照抛 `HTTPError`**（那是有答，调用方要读状态码），其余异常（连不上/超时）
     收敛成 `None` —— 两种失败在调用方是两种决策，不能在这里糊成一种。
     """
+
+    url, key, path = spec.url, spec.key, spec.path
+    query, method = spec.query, spec.method
+    data, timeout, extra_headers = spec.data, spec.timeout, spec.extra_headers
     full = f"{url.rstrip('/')}{path}"
     if query:
         pairs = {k: v for k, v in query.items() if v != ""}
@@ -131,16 +144,16 @@ def call_json(
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         extra = {"Content-Type": "application/json"}
     try:
-        resp = _open(
-            url,
-            key,
-            path,
+        resp = _open(OpenAsk(
+            url=url,
+            key=key,
+            path=path,
             query=query,
             method=method,
             data=data,
             timeout=timeout,
             extra_headers=extra,
-        )
+        ))
     except urllib.error.HTTPError as e:
         resp = e
     if resp is None:
@@ -180,7 +193,7 @@ def _download(
     """流式落盘（先 `.part` 再换入）→ `(状态码, 字节数)`；非 200 不落文件。"""
     dest = Path(dest)
     try:
-        resp = _open(url, key, path, query=query, timeout=timeout)
+        resp = _open(OpenAsk(url=url, key=key, path=path, query=query, timeout=timeout))
     except urllib.error.HTTPError as e:
         return int(e.code), 0
     if resp is None:
@@ -264,15 +277,15 @@ def post_task(
         return None
     try:
         try:
-            resp = _open(
-                url,
-                key,
-                OFFLINE_PUSH_TASK_PATH,
+            resp = _open(OpenAsk(
+                url=url,
+                key=key,
+                path=OFFLINE_PUSH_TASK_PATH,
                 method="POST",
                 data=fh,
                 timeout=timeout,
                 extra_headers={"Content-Type": "application/zip", "Content-Length": str(size)},
-            )
+            ))
         except urllib.error.HTTPError as e:
             resp = e
     finally:

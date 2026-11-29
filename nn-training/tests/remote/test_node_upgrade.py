@@ -140,15 +140,13 @@ def test_upgrade_stale_nodes_scans_and_upgrades_only_stale() -> None:
         ]
     }
     try:
-        # dirty=[] 显式注入干净工作区（真实仓库可能是脏的——护栏用例单独测）。
-        res = nu.upgrade_stale_nodes(
-            cfg,
+        res = nu.upgrade_stale_nodes(nu.UpgradeScanSpec(
+            cfg=cfg,
             expected_hash=expected,
             branch="intent-ai",
             status_timeout=1.0,
             restart_timeout=3.0,
-            dirty=[],
-        )
+        ))
         by_id = {r["id"]: r for r in res}
         assert by_id["stale"]["upgraded"] is True, "stale 节点 → 指示升级"
         assert by_id["stale"]["reason"] == "restart-requested", by_id["stale"]["reason"]
@@ -311,16 +309,15 @@ def test_upgrade_stale_nodes_ignores_retired_dirty(monkeypatch) -> None:
     cfg = {"nodes": [{"id": "stale", "url": stale.url(), "authKey": "K1", "enabled": True}]}
     monkeypatch.setattr(nu, "is_self_node", lambda url, node_id="": False)  # 模拟非回环远端
     try:
-        res = nu.upgrade_stale_nodes(
-            cfg,
-            "current-hash-xyz",
-            "goal-nn",
+        res = nu.upgrade_stale_nodes(nu.UpgradeScanSpec(
+            cfg=cfg,
+            expected_hash="current-hash-xyz",
+            branch="goal-nn",
             status_timeout=1.0,
             restart_timeout=3.0,
-            dirty=["src/nn/rl-reward-toy.ts"],
-        )
+        ))
         by_id = {r["id"]: r for r in res}
-        assert by_id["stale"]["upgraded"] is True, "dirty 已退役 → 照常升级"
+        assert by_id["stale"]["upgraded"] is True, "dirty 已随签名退役 → 照常升级"
         assert by_id["stale"]["reason"] == "restart-requested", by_id["stale"]["reason"]
         assert len(stale.restart_calls) == 1, "应发出一次 restart POST"
         assert stale.restart_calls[0]["body"].get("pullBranch") == "goal-nn", (

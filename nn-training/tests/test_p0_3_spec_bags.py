@@ -20,9 +20,17 @@ from collections.abc import Callable
 
 import pytest
 
+from remote import bc_job as bj
 from remote import deliver_zip as dz
 from remote import download as dl
+from remote import error_report as er
 from remote import job_shell as js
+from remote import node_upgrade as nu
+from remote import offline_push_client as opc
+from remote import opt_standard as ost
+from remote import payload_pack as pp
+from remote import payload_proc as pr
+from remote import plan_run as prun
 from remote import replay_corpus as rc
 from trainer import batch_eval as be
 from trainer import bc_ingest as bi
@@ -243,6 +251,108 @@ CASES = [
         "log",
         "bundle",
     )),
+    (
+        bj._bc_train_namespace,
+        bj.BcNamespaceSpec,
+        (
+            "manifest",
+            "out_path",
+            "total_epochs",
+            "resume_epoch",
+            "seed_int",
+            "dev",
+            "jid",
+            "on_epoch",
+        ),
+    ),
+    (
+        er.error_payload,
+        er.ErrorPayloadSpec,
+        ("worker", "reason", "component", "detail", "course", "job_id", "it", "severity"),
+    ),
+    (
+        nu.upgrade_stale_nodes,
+        nu.UpgradeScanSpec,
+        (
+            "cfg",
+            "expected_hash",
+            "branch",
+            "status_timeout",
+            "restart_timeout",
+            "max_nodes",
+            "cooldown_sec",
+        ),
+    ),
+    (
+        opc._open,
+        opc.OpenAsk,
+        (
+            "url",
+            "key",
+            "path",
+            "query",
+            "method",
+            "data",
+            "timeout",
+            "extra_headers",
+        ),
+    ),
+    (
+        ost.land_opt_bytes,
+        ost.LandOptAsk,
+        (
+            "raw",
+            "path",
+            "blob_roots",
+            "extra_roots",
+            "traj_root",
+            "work_dir",
+            "log",
+            "rebuild",
+        ),
+    ),
+    (
+        pp._pack_segmented,
+        pp.SegmentedPackSpec,
+        (
+            "shard_dirs",
+            "zip_path",
+            "extra_files",
+            "perturb",
+            "member_bytes",
+            "shard_extra",
+            "chunks",
+            "presegmented",
+        ),
+    ),
+    (
+        pr.make_prefetcher,
+        pr.PrefetcherSpec,
+        (
+            "work_dir",
+            "mode",
+            "budget_bytes",
+            "staged_max",
+            "log",
+            "python",
+            "worker_module",
+            "spawn",
+        ),
+    ),
+    (
+        prun._iter_manifest,
+        prun.IterManifestAsk,
+        (
+            "ctx",
+            "it",
+            "rollout",
+            "init_fp",
+            "epochs_eff",
+            "vol",
+            "greedy",
+            "full_per_stage",
+        ),
+    ),
 ]
 
 

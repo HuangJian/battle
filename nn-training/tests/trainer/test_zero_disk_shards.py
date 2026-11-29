@@ -28,7 +28,12 @@ import common.manifest as cm
 from biz.reward_library import METRICS
 from common.shard import SHARD_FILES, write_shard
 from remote.hub_client import ShardScanSpec, iter_shard_dirs
-from remote.payload_pack import _pack_segmented, compress_segment, shard_segment
+from remote.payload_pack import (
+    SegmentedPackSpec,
+    _pack_segmented,
+    compress_segment,
+    shard_segment,
+)
 from trainer.loop_remote_job import _trim_shards_to_quota
 from trainer.zero_disk import PER_GAME_NAME, finalize_round_shards, write_iter_actuals
 from worker.metrics_stats import metrics_stats
@@ -245,16 +250,16 @@ def test_pack_segmented_never_reads_the_placeholder_dir(tmp_path: Path) -> None:
     pre = {name: compress_segment(seg)}
     zip_path = tmp_path / "payload.tar.xz"
 
-    _pack_segmented(
-        [tmp_path / "it5" / "dist" / MEM_SHARD_NODE / name],
-        zip_path,
+    _pack_segmented(SegmentedPackSpec(
+        shard_dirs=[tmp_path / "it5" / "dist" / MEM_SHARD_NODE / name],
+        zip_path=zip_path,
         extra_files=[],
         perturb=None,
         member_bytes=None,
         shard_extra=None,
         chunks=1,
         presegmented=pre,
-    )
+    ))
 
     import lzma
 

@@ -29,6 +29,31 @@
 
 ---
 
+## §446 P0-3 批次 D：remote 散点八处宽签名收 spec（2026-11-29）
+
+**交付物**：`BcNamespaceSpec`（`_bc_train_namespace`）· `ErrorPayloadSpec`（`error_payload`）·
+`UpgradeScanSpec`（`upgrade_stale_nodes`，顺手删死参 `dirty`）· `OpenAsk`（`offline_push_client._open`）·
+`LandOptAsk`（`opt_standard.land_opt_bytes`）· `SegmentedPackSpec`（`payload_pack._pack_segmented`）·
+`PrefetcherSpec`（`payload_proc.make_prefetcher`）· `IterManifestAsk`（`plan_run._iter_manifest`）。
+`report_error` / `lifecycle` / 三个 `land_opt_bytes` 调用点与测试侧全部改传对象。
+
+**为什么一起**：这八处彼此无关，但都是「8 个同型位置参数、调用点已经按名字写」的叶子 ——
+逐刀提交只会把同一套机械改写做八遍。挂在入口上的行为面比结构更值钱：`error_payload` 的
+身份串/严重度、`UpgradeScanSpec` 的 stale 判定、`PrefetcherSpec` 的模式解析都有现成用例。
+
+**失效面（各一例）**：`manifest`↔`out_path` 互换让 `data_dir` 指向输出文件、`epochs` 变负；
+`worker`/`course`/`job_id` 三串互换把错误记到别的机器/课/活；`blob_roots`↔`extra_roots` 互换
+让容器被当成「没有基准」整份重发；`budget_bytes`↔`staged_max` 互换（字节闸退役后）让条数闸变 0。
+
+**机械改写的两个坑**（都当场红过）：① 包装插入点是函数名之后、`(` 之前 ⇒ 必须插在 `(`
+之后，否则得到 `f(Spec((`；② 位置参数要同时改关键字（spec 是 kw_only），且「已包过」的
+判定要认限定名（`nu.UpgradeScanSpec` vs `UpgradeScanSpec`）——按裸名判会二次包装。
+
+**守卫**：`tests/test_p0_3_spec_bags.py` 加 8 行；`WIDE_FUNCS_BASELINE` 删 8 文件条目
+（每文件 1）。全量 nn 门禁 **7196 passed / 4 skipped**，存量 **29/22 → 21/14**。
+
+---
+
 ## §445 P0-3 批次 C：remote 物料/打包簇六处宽签名收 spec（2026-11-29）
 
 **交付物**：`remote/download.py` 的 `_ensure_payload` / `ensure_payload_raw` / `_ensure_ts_code`、

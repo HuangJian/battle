@@ -936,12 +936,14 @@ def _seed_opt_blob_cache(
     #   否则「起点动量」被种子成一个解不开的容器，声明的地址也与本机实际装载的字节对不上
     #   （消费者当场 `ReadError: invalid header`，而离线段没有下载通道可退）。
     raw = opt_standard.land_opt_bytes(
-        raw,
-        path=src_used,
-        blob_roots=_blob_roots_of(work_dir),
-        extra_roots=(Path(store_opt).parent.parent, Path(job_dir)),
-        work_dir=work_dir,
-        log=log,
+        opt_standard.LandOptAsk(
+            raw=raw,
+            path=src_used,
+            blob_roots=_blob_roots_of(work_dir),
+            extra_roots=(Path(store_opt).parent.parent, Path(job_dir)),
+            work_dir=work_dir,
+            log=log,
+        )
     )
     got_sha = sha256_bytes(raw)
     want = str(manifest.get("opt_sha", "") or "")

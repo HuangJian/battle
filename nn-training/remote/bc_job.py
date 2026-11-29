@@ -490,17 +490,31 @@ def _load_bc_trainer(backend: str, torch_threads: int):
     return bc_train, save_weights_json
 
 
-def _bc_train_namespace(
-    manifest: dict,
-    out_path: Path,
-    total_epochs: int,
-    resume_epoch: int,
-    seed_int: int,
-    dev,
-    jid: str,
-    on_epoch,
-):
+
+@dataclass(frozen=True, kw_only=True)
+class BcNamespaceSpec:
+    """`_bc_train_namespace` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`total_epochs` 与 `resume_epoch` 相邻（总数 vs 已跑）——互换后 `epochs` 变负，
+    训练器当场退化成「零轮」；`manifest` 与 `out_path` 相邻——互换后 `data_dir` 指向输出文件。
+    """
+
+    manifest: dict
+    out_path: Path
+    total_epochs: int
+    resume_epoch: int
+    seed_int: int
+    dev: object
+    jid: str
+    on_epoch: Callable[..., None]
+
+def _bc_train_namespace(spec: BcNamespaceSpec):
     """构建 `train/bc*.py` 的 argv 命名空间（自 `_run_bc_job` 原样搬出）。"""
+
+    manifest, out_path = spec.manifest, spec.out_path
+    total_epochs, resume_epoch = spec.total_epochs, spec.resume_epoch
+    seed_int, dev, jid = spec.seed_int, spec.dev, spec.jid
+    on_epoch = spec.on_epoch
     from types import SimpleNamespace
 
     job_dir = out_path.parent
@@ -664,15 +678,16 @@ def _bc_run(plan: _BcPlan, spec: BcJobSpec, bc_train, save_weights_json) -> tupl
         return result_metrics, plan.resume_weights
 
     ns = _bc_train_namespace(
-        plan.manifest,
-        plan.out_path,
-        total_epochs,
-        resume_epoch,
-        plan.seed_int,
-        plan.dev,
-        plan.jid,
-        _bc_epoch_reporter(plan, spec, save_weights_json),
-    )
+        BcNamespaceSpec(
+        manifest=plan.manifest,
+        out_path=plan.out_path,
+        total_epochs=total_epochs,
+        resume_epoch=resume_epoch,
+        seed_int=plan.seed_int,
+        dev=plan.dev,
+        jid=plan.jid,
+        on_epoch=_bc_epoch_reporter(plan, spec, save_weights_json),
+    ))
     if resume_epoch:
         resume_in = plan.job_dir / "bc-resume-in.json"
         resume_in.write_bytes(plan.resume_weights)
@@ -687,7 +702,7 @@ def _bc_run(plan: _BcPlan, spec: BcJobSpec, bc_train, save_weights_json) -> tupl
         f"job {plan.jid}: BC start backend={plan.backend} arch={ns.arch} epochs={ns.epochs} "
         f"batch={ns.batch} lr={ns.lr} device={plan.dev} seed={plan.seed_int}({plan.seed_src}) "
         f"shards={len(spec.shard_dirs)}" + (f" resume@{resume_epoch}" if resume_epoch else "")
-    )
+        )
     metrics = bc_train(ns)
     # 收尾补发：最后一个 epoch 的回传也可能吃 530——训练一结束就没有「下一个 epoch」
     # 来带它了，必须在这里再试一次（失败则留日志：那几行账本就是缺的）。
