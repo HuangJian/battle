@@ -17,7 +17,7 @@
   ⑤ **两条边界仍在**：未知路径 404、处理方法抛 `ProtocolError` ⇒ 400。
 
 口径上刻意**不**冻结路由条数：加端点不是欠债，让每次加端点都要改一个数字只会训练人
-「顺手改基线」。（④ 的探针沿用 `test_hub_routes_split.py::_Probe` 的写法：`object.__new__`
+「顺手改基线」。（④ 的探针沿用 `tests.helpers.hub_handler_probe.Probe` 的写法：`object.__new__`
 绕开 `BaseHTTPRequestHandler.__init__`，用子类重写而不是往实例上挂属性。）
 """
 

@@ -52,10 +52,8 @@ HubHandler(AdminRoutes, ScheduleRoutes, ResultRoutes, BlobRoutes, OfflineRoutes,
 from __future__ import annotations
 
 import ast
-from email.message import Message
 from io import BytesIO
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -65,6 +63,7 @@ import hub.result as result_mod
 import hub.schedule as schedule_mod
 from hub import server as hs
 from tests.helpers import remote_dag as dag
+from tests.helpers.hub_handler_probe import Probe
 
 NN_ROOT = Path(__file__).resolve().parents[2]
 HUB_DIR = NN_ROOT / "hub"
@@ -354,89 +353,6 @@ def test_the_ledger_puts_the_handler_above_all_mixins() -> None:
 # ───────────────────────── ④ 功能性：真 HubHandler，无 socket ─────────────────────────
 
 
-class _Probe(hs.HubHandler):
-    """**真 `HubHandler` 的子类**，只把三个「写出去」的方法换成记录。
-
-    没有 socket 可写（被测的是路由逻辑，不是 HTTP 栈）⇒ `_json` / `_bytes` 记进列表、
-    `_auth_ok` 答预设值。用**子类重写**而不是往实例上挂属性：后者是「替换方法」这个动作，
-    `mypy` 的 `method-assign` 与 `ruff` 的 `B010` 会在它身上打架（一个要求别赋值、另一个要求
-    别 `setattr`）；子类重写是两个 linter 都认的正当写法。`object.__new__` 绕开
-    `BaseHTTPRequestHandler.__init__`（那个会开始处理请求）。
-
-    实例字段与父类同名方法的关系：`path`/`headers`/`rfile`/`hub` 直接塞进去，因为
-    `__init__` 被绕过了（父类那份只在有连接时才需要）。
-    """
-
-    calls_json: list[tuple[object, int]]
-    calls_bytes: list[bytes]
-    calls_headers: list[dict[str, str]]
-    ok: bool
-
-    def __new__(cls, path: str, hub: Any = None) -> _Probe:
-        self = object.__new__(cls)
-        self.path = path
-        self.headers = Message()
-        self.rfile = BytesIO(b"")
-        self.hub = hub
-        self.calls_json = []
-        self.calls_bytes = []
-        self.calls_headers = []
-        self.ok = True
-        return self
-
-    def __init__(self, path: str, hub: Any = None) -> None:
-        """空实现：一切已在 `__new__` 里装好；父类那份会**开始处理请求**，必须绕开。"""
-
-    def _json(self, obj: object, status: int = 200) -> None:
-        self.calls_json.append((obj, status))
-
-    def _bytes(
-        self,
-        data: bytes,
-        status: int = 200,
-        ctype: str = "application/octet-stream",
-        filename: str = "",
-        extra_headers: dict[str, str] | None = None,
-    ) -> None:
-        # `extra_headers`（2026-10-12，Range 断点续传）：签名必须与父类**逐字一致**，否则 mypy
-        # 报 override 不兼容；这里额外收一份供断言用（`calls_bytes` 保持旧口径不动）。
-        self.calls_bytes.append(data)
-        self.calls_headers.append(dict(extra_headers or {}))
-
-    def _bytes_file(
-        self,
-        path: Path,
-        status: int = 200,
-        ctype: str = "application/octet-stream",
-        filename: str = "",
-        *,
-        extra_headers: dict[str, str] | None = None,
-        start: int = 0,
-        end: int | None = None,
-    ) -> None:
-        """`_serve_path` 2026-10-17 起走流式（plan/hub-server-memory-slim L1）。
-
-        本探针没有 socket ⇒ 按区间读出来转调上面那份 `_bytes`（**写出去这层仍然只此一份**）。
-        流式本身的判据（分块 / 峰值 / 区间字节）由 `tests/hub/test_hub_stream_send.py`
-        打**真实实现**钉住，不在这里重写一遍。
-        """
-        size = path.stat().st_size
-        lo = max(0, int(start))
-        hi = size - 1 if end is None else min(int(end), size - 1)
-        with open(path, "rb") as f:
-            f.seek(lo)
-            data = f.read(max(0, hi - lo + 1))
-        self._bytes(data, status, ctype, filename, extra_headers=extra_headers)
-
-    def _auth_ok(self) -> bool:
-        return self.ok
-
-    def auth(self, ok: bool) -> _Probe:
-        """（探针侧的旋钮，非父类成员）只改鉴权答案。"""
-        self.ok = ok
-        return self
-
-
 def _job(tmp_path: Path, jid: str = "j1", *, manifest: bool = False) -> Path:
     d = tmp_path / jid
     d.mkdir(parents=True, exist_ok=True)
@@ -452,12 +368,12 @@ def test_serve_path_reports_the_specific_reason(tmp_path: Path) -> None:
     是两条完全不同的下一步，退回通用 not found 就把这条信息抹掉了。
     """
     d = _job(tmp_path)
-    rec = _Probe("/jobs/j1/code", hub=_FakeHub(d)).auth(True)
+    rec = Probe("/jobs/j1/code", hub=_FakeHub(d)).auth(True)
     rec._get_code()
     assert rec.calls_json == [({"error": "no code zip"}, 404)], rec.calls_json
 
     (d / "code.zip").write_bytes(b"ZIP")
-    rec2 = _Probe("/jobs/j1/code", hub=_FakeHub(d)).auth(True)
+    rec2 = Probe("/jobs/j1/code", hub=_FakeHub(d)).auth(True)
     rec2._get_code()
     assert rec2.calls_bytes == [b"ZIP"], rec2.calls_bytes
     assert rec2.calls_json == [], rec2.calls_json
@@ -473,19 +389,19 @@ def test_job_or_404_gates_auth_then_identity_then_manifest(tmp_path: Path) -> No
     hub = _FakeHub(d)
 
     # 5 次调用全部在断言外（G5：私有方法不出现在 assert 表达式里），结果一次性对账。
-    rec = _Probe("/jobs/j1/status", hub=hub).auth(False)
+    rec = Probe("/jobs/j1/status", hub=hub).auth(False)
     denied = rec._job_or_404()
     denied_calls = list(rec.calls_json)
-    rec = _Probe("/jobs", hub=hub).auth(True)
+    rec = Probe("/jobs", hub=hub).auth(True)
     unknown = rec._job_or_404()
     unknown_calls = list(rec.calls_json)
-    rec = _Probe("/jobs/j1/status", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/status", hub=hub).auth(True)
     plain = rec._job_or_404()
-    rec = _Probe("/jobs/j1/start", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/start", hub=hub).auth(True)
     no_manifest = rec._job_or_404(known=True)
     no_manifest_calls = list(rec.calls_json)
     (d / "manifest.json").write_text("{}", encoding="utf-8")
-    rec = _Probe("/jobs/j1/start", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/start", hub=hub).auth(True)
     known = rec._job_or_404(known=True)
     assert (
         denied is None
@@ -509,17 +425,17 @@ def test_job_body_keeps_the_order_gate_then_body(tmp_path: Path) -> None:
     hub = _FakeHub(d)
 
     # 没有 manifest（= 未知 job）⇒ 404，尽管请求体也是空的：证明闸在读体**之前**。
-    rec = _Probe("/jobs/j1/start", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/start", hub=hub).auth(True)
     rec._post_start()
     assert rec.calls_json == [({"error": "not found"}, 404)], rec.calls_json
 
     # 闸放行、体为空 ⇒ 400（这次才走到读体那一步）。
     (d / "manifest.json").write_text("{}", encoding="utf-8")
-    rec = _Probe("/jobs/j1/start", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/start", hub=hub).auth(True)
     rec._post_start()
     assert rec.calls_json == [({"error": "空请求体"}, 400)], rec.calls_json
 
-    rec = _Probe("/jobs/j1/start", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/start", hub=hub).auth(True)
     rec.headers["Content-Length"] = "2"
     rec.rfile = BytesIO(b"{}")
     rec._post_start()
@@ -535,7 +451,7 @@ def test_ready_is_the_known_false_sibling_of_start(tmp_path: Path) -> None:
     """
     d = _job(tmp_path, manifest=False)
     hub = _FakeHub(d)
-    rec = _Probe("/jobs/j1/ready", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/ready", hub=hub).auth(True)
     rec.headers["Content-Length"] = "2"
     rec.rfile = BytesIO(b"{}")
     rec._post_ready()
@@ -549,13 +465,13 @@ def test_read_raw_body_leaves_the_bound_to_the_caller(tmp_path: Path) -> None:
     hub = _FakeHub(d)
     hub.BC_EPOCH_BODY_MAX = 4
 
-    rec = _Probe("/jobs/j1/epoch", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/epoch", hub=hub).auth(True)
     rec.headers["Content-Length"] = "9"
     rec.rfile = BytesIO(b"x" * 9)
     rec._post_bc_epoch()
     assert rec.calls_json == [({"error": "epoch body too large"}, 400)], rec.calls_json
 
-    rec = _Probe("/jobs/j1/epoch", hub=hub).auth(True)
+    rec = Probe("/jobs/j1/epoch", hub=hub).auth(True)
     rec.headers["Content-Length"] = "oops"  # 非法声明 ⇒ 与搬移前同一条 400
     rec._post_bc_epoch()
     assert rec.calls_json == [
@@ -566,7 +482,7 @@ def test_read_raw_body_leaves_the_bound_to_the_caller(tmp_path: Path) -> None:
 class _DeadBody(BytesIO):
     """`rfile` 的**坏形态**：`read()` 直接抛调用方指定的异常（对端断 / 我们自己的 bug）。
 
-    继承 `BytesIO` 而不是自写一个读面类：`_Probe.rfile` 的声明类型是 `BufferedIOBase`，
+    继承 `BytesIO` 而不是自写一个读面类：`Probe.rfile` 的声明类型是 `BufferedIOBase`，
     假读面只在**行为**上不同（不返回字节而是抛），用子类才能保持类型一致。
     """
 
@@ -590,8 +506,8 @@ def test_a_dead_body_is_a_400_but_our_own_bug_is_not(tmp_path: Path) -> None:
     """
     hub = _FakeHub(_job(tmp_path, manifest=True))
 
-    def _record() -> _Probe:
-        rec = _Probe("/jobs/j1/epoch", hub=hub).auth(True)
+    def _record() -> Probe:
+        rec = Probe("/jobs/j1/epoch", hub=hub).auth(True)
         rec.client_address = ("100.64.0.9", 12345)  # `log_message` 要知道对端
         rec.headers["Content-Length"] = "8"
         return rec

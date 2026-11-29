@@ -393,7 +393,6 @@
     "tests/hub/test_queue_observe_pill.py": 1,
     "tests/hub/test_relay_ping_cache.py": 1,
     "tests/hub/test_role_routing.py": 2,
-    "tests/hub/test_shared_code_snapshot.py": 4,
     "tests/hub/test_status_ledger_net.py": 3,
     "tests/hub/test_worker_attribution.py": 2,
     "tests/hub/test_worker_name_guard.py": 1,

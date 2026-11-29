@@ -29,6 +29,25 @@
 
 ---
 
+## §468 P0-8 第五十二刀：共享代码快照测试退出私有 import（2026-11-30）
+
+`test_shared_code_snapshot` 的 `_JobStore` / `_HubQueue` 构造改走既有公开工厂
+`make_job_store` / `make_hub_queue`；两处函数内跨测试导入的 `_Probe` 原样搬进零私有 import 的
+`tests/helpers/hub_handler_probe.py` 并转正为 `Probe`，两个消费测试共用，不留私有兼容别名。
+Probe 除类名与基类写法外 AST 完全一致；两个消费测试的测试名与可执行函数体 AST 相同，
+16 + 7 个测试、33 + 18 条 assert 未删减。两处仍引用旧 `_Probe` 的说明同步改指公开 helper。
+
+旧公开导入先在未迁移实现上红一个 ModuleNotFoundError；迁移后两个消费测试 **23 passed**，
+修正旧说明后的相关 hub 回归与 G21 守卫 **45 passed**，Ruff/mypy 通过。G21 私有 import
+**204/115→200/114**，`test_shared_code_snapshot.py` 4→0；monkeypatch **2,126/263** 与私有
+属性赋值 **407/92** 不变。独立只读审查无阻塞，核对了工厂同构性、Probe 方法体、导入层级、
+覆盖与基线；完整 Python 门禁（50s）、根 check（15s）与 build（1s）均通过。
+
+**历史口径纠正**：第五十一刀把两条 monkeypatch 随夹具从 `test_rollout_scratch` 搬到新 helper
+时，原文件仍有 16 条，因此非零文件数实际 **262→263**，总数仍为 2,126；第五十一刀记录的
+`2126/262` 文件数有误，基线 JSON 一直准确。下一刀审计 `tests/remote/test_error_report.py`
+的三条跨测试夹具 import 与函数内 `_HubQueue` import。
+
 ## §467 P0-8 第五十一刀：round-context 夹具退出私有 import（2026-11-30）
 
 `test_round_ctx` 从 `test_rollout_scratch` 私有导入的假本地盘、快轮询、桩 spec、job 目录与
