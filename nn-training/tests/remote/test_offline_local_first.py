@@ -515,7 +515,7 @@ def test_ensure_ts_tree_fills_a_dest_that_does_not_exist_yet(tmp_path: Path) -> 
 def test_ensure_ts_tree_takes_the_pack_ts_and_rewrites_the_segment_sha(tmp_path: Path) -> None:
     """★ 权威序对 ts 同样成立（B1「ts 同」）：包里的 TS 是权威 ⇒ 重铺 + 改写 `ts_code_sha256`。
 
-    不回写 ⇒ 下游 `download._ensure_ts_code` 按旧 sha 键缓存/对账：报「传输损坏」，或旧 cache
+    不回写 ⇒ 下游 `download.ensure_ts_code` 按旧 sha 键缓存/对账：报「传输损坏」，或旧 cache
     命中**静默跑旧 TS**（rollout 与权重血统不符，读数看起来完全正常，只有 sha 能揭穿）。
     """
     dest = _artifacts(tmp_path / "run", ts=TS_A)

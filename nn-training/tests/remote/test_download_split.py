@@ -1,12 +1,12 @@
 """拆分的**契约守卫**：下载簇永住 `remote/download.py`（S4 第七刀，2026-09-23）。
 
 搬走的组（252 行）：`_progress_logger` · `download_payload` · `download_code` ·
-`download_ts_code` · `download_blob` · `_cache_blob` · `_resolve_blob` · `_ensure_ts_code`。
+`download_ts_code` · `download_blob` · `_cache_blob` · `_resolve_blob` · `ensure_ts_code`。
 `remote/worker.py` 2579 → 2348 行。
 
 **S4 第十二刀（2026-09-24）扩到「物料落地三兄弟」**：`_ensure_payload`（payload → 清场重建
 `work_dir/<jid>/` + 解 shard）与 `_ensure_code`（code.zip → `code_cache/<sha>/` + `sys.path[0]`）
-从 `run_job` 整段搬进本模块，与原有的 `_ensure_ts_code` 并列。`worker.py` **1039 → 1033**
+从 `run_job` 整段搬进本模块，与原有的 `ensure_ts_code` 并列。`worker.py` **1039 → 1033**
 （净减不多：搬走 69 行，换回的是三兄弟的**返回值解包**与两条转发注释）；`download.py` 313 → 519。
 
 本文件钉六件事：
@@ -61,7 +61,7 @@ MOVED_NAMES = {
     "_cache_blob",
     "_ensure_code",
     "_ensure_payload",
-    "_ensure_ts_code",
+    "ensure_ts_code",
     "_progress_logger",
     "_resolve_blob",
     "download_blob",
@@ -70,7 +70,7 @@ MOVED_NAMES = {
     "download_ts_code",
 }
 #: 物料落地三兄弟（宿主 `run_job` 按裸名字读它们 ⇒ 它们是**活**的 `remote.worker` 转发名）。
-LANDING_NAMES = ("_ensure_payload", "_ensure_code", "_ensure_ts_code")
+LANDING_NAMES = ("_ensure_payload", "_ensure_code", "ensure_ts_code")
 ALLOWED_IMPORTS = {
     # ★ 2026-10-30（用户口径「准备完成行只留必要读数」）：`common.logutil`（L0 stdlib-only）
     # 提供**秒数/字节**的紧凑口径（`secs` / `kb`）——两处各写一种小数位就是两种口径。
@@ -223,7 +223,7 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
         f"job_shell.py 的 `download_*` 宿主变了：{set(host)}"
     )
     assert "MATERIALS" in host["land_materials"], "land_materials 不再读公开物料端口"
-    assert "_ensure_ts_code" in host["run_iter_phase"], "run_iter_phase 不再读 _ensure_ts_code"
+    assert "ensure_ts_code" in host["run_iter_phase"], "run_iter_phase 不再读 ensure_ts_code"
     for name in ("_ensure_payload", "_ensure_code"):
         assert name not in host["land_materials"], f"land_materials 绕过端口直读 {name}"
     for name in ("download_payload", "download_code"):
@@ -277,7 +277,7 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
     for name in ("_ensure_payload", "_ensure_code"):
         assert name not in called["land_materials"], f"land_materials 绕过端口直调 {name}"
     assert {"MATERIALS.ensure_payload", "MATERIALS.ensure_code"} <= port_calls
-    assert "_ensure_ts_code" in called["run_iter_phase"], "run_iter_phase 没有调 _ensure_ts_code"
+    assert "ensure_ts_code" in called["run_iter_phase"], "run_iter_phase 没有调 ensure_ts_code"
 
 
 def test_landing_call_sites_pass_every_parameter() -> None:

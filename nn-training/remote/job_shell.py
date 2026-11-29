@@ -55,8 +55,8 @@ from remote.download import (
     WeightsAsk,
     _ensure_code,
     _ensure_payload,
-    _ensure_ts_code,
     _resolve_weights,
+    ensure_ts_code,
 )
 from remote.job_fs import _persist_result
 from remote.job_spec import BcJobSpec
@@ -192,7 +192,7 @@ def land_materials(st: JobState) -> None:
     jid, manifest, log, prep_b = st.jid, st.manifest, st.log, st.prep_b
 
     # ---- 物料落地（S4 第十二刀）：payload 与 code.zip 的「取字节 + 摆好」整段在
-    # `remote/download.py`（与 kind=iter 的 `_ensure_ts_code` 并列成三兄弟）。
+    # `remote/download.py`（与 kind=iter 的 `ensure_ts_code` 并列成三兄弟）。
     # 这一刀之后 `run_job` 不再认识缓存树 / 解包 / 清场细节——它读 `MATERIALS` 两个落地端口
     # 的**返回值**，那些返回值（`PayloadLanded` / `CodeLanded`）就是「摆到哪儿了」的完整答案。
     # E1（plan/aistudio-transfer-hardening §4）：准备段的**计时**拆出来。
@@ -344,7 +344,7 @@ def run_iter_phase(st: JobState, *, collect_round) -> None:
             if st.ts_code_cache_dir is not None
             else st.code_root.parent / "ts_code_cache"
         )
-        _ts_dir, ts_code_bytes, ts_code_hit = _ensure_ts_code(
+        _ts_dir, ts_code_bytes, ts_code_hit = ensure_ts_code(
             TsCodeAsk(
                 base_url=st.base_url,
                 token=st.token,

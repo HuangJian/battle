@@ -1892,14 +1892,14 @@ def test_ensure_ts_code_extracts_then_hits_cache(tmp_path: Path) -> None:
     这条缓存是本轮上云唯一「只付一次」的部分：命中失效 = 每轮多传一份 TS 树，
     而字节数又与 opt 同量级——且没有任何日志会显得不对劲。
     """
-    from remote.worker import _ensure_ts_code
+    from remote.worker import ensure_ts_code
 
     raw = ts_zip({"tools/sim/export-rl-rollout.ts": "// x", "src/a.ts": "// y"})
     sha = hashlib.sha256(raw).hexdigest()
     ts_root = tmp_path / "ts_code_cache"
     manifest = {"ts_code_sha256": sha}
 
-    cache, n, hit = _ensure_ts_code(
+    cache, n, hit = ensure_ts_code(
         TsCodeAsk(
             base_url="http://unused",
             token="tok",
@@ -1913,7 +1913,7 @@ def test_ensure_ts_code_extracts_then_hits_cache(tmp_path: Path) -> None:
     assert cache == ts_root / sha and (cache / "tools/sim/export-rl-rollout.ts").exists()
 
     # 第二轮：同 sha（不同 job）——不该再要字节，也不该再解一次
-    cache2, n2, hit2 = _ensure_ts_code(
+    cache2, n2, hit2 = ensure_ts_code(
         TsCodeAsk(
             base_url="http://unused",
             token="tok",
@@ -1930,11 +1930,11 @@ def test_ensure_ts_code_extracts_then_hits_cache(tmp_path: Path) -> None:
 
 def test_ensure_ts_code_sha_mismatch_is_retryable(tmp_path: Path) -> None:
     """sha 不符 = 传输损坏（瞬时）→ RetryableError（与 payload/code 同规）。"""
-    from remote.worker import _ensure_ts_code
+    from remote.worker import ensure_ts_code
 
     manifest = {"ts_code_sha256": "0" * 64}
     with pytest.raises(RetryableError) as e:
-        _ensure_ts_code(
+        ensure_ts_code(
             TsCodeAsk(
                 base_url="http://unused",
                 token="tok",
@@ -1950,10 +1950,10 @@ def test_ensure_ts_code_sha_mismatch_is_retryable(tmp_path: Path) -> None:
 
 def test_ensure_ts_code_requires_sha(tmp_path: Path) -> None:
     """manifest 缺 ts_code_sha256 → 响亮失败（不静默当成「没有 TS 运行时」）。"""
-    from remote.worker import _ensure_ts_code
+    from remote.worker import ensure_ts_code
 
     with pytest.raises(ProtocolError) as e:
-        _ensure_ts_code(
+        ensure_ts_code(
             TsCodeAsk(
                 base_url="http://unused",
                 token="tok",

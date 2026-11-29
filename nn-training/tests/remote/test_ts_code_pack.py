@@ -1,7 +1,7 @@
 """ts_code.zip 白名单门禁（2026-09-21）：native 共享库必须随包走。
 
 为什么值得一条单测：离线训练任务的 rollout 跑在 PPO 云机上，云机**既没有 clang、也不持仓库**
-（worker 只拿到 ts_code.zip 解出来的一棵树，见 remote/worker.py::_ensure_ts_code）。native
+（worker 只拿到 ts_code.zip 解出来的一棵树，见 remote/worker.py::ensure_ts_code）。native
 features 后端是 `src/nn/conv/conv_native_adapter.ts` 用**模块相对路径** `prebuilt/<平台>/…`
 找库的，所以只要打包白名单漏了 `.dll/.so/.dylib`，云机上就是「无库可加载 ⇒ 首用 attestation
 跳过 ⇒ 静默回落 wasm」——不报错、只是每局回到 1338ms。这条测试就是那个静默的哨兵。

@@ -140,9 +140,6 @@ from remote.download import (
     _ensure_payload as _ensure_payload,
 )
 from remote.download import (
-    _ensure_ts_code as _ensure_ts_code,
-)
-from remote.download import (
     _progress_logger as _progress_logger,
 )
 from remote.download import (
@@ -162,6 +159,9 @@ from remote.download import (
 )
 from remote.download import (
     download_ts_code as download_ts_code,
+)
+from remote.download import (
+    ensure_ts_code as ensure_ts_code,
 )
 
 # HTTP 传输核心（S4 第五步 → `remote/http.py`）：**显式转发**，见该模块头部。

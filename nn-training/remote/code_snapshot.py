@@ -174,7 +174,7 @@ class CodeSnapshot:
     ts_zip_path: Path | None = None
     #: 元数据里记的 ts zip sha256（**不在 `read_*` 里核验**：读面带 code.zip 一次哈希是 1.4MB，
     #: 再加 2.5MB 的 ts 就白付在两件都不看的调用方身上；核验推迟到 `published_ts_code_zip`，
-    #: 它每个进程只被调一次——`_ensure_ts_code` 有进程内缓存）。
+    #: 它每个进程只被调一次——`ensure_ts_code` 有进程内缓存）。
     ts_sha256: str = ""
     #: ts zip 字节数（0 = 不可知/缺席）。
     ts_bytes: int = 0
@@ -607,7 +607,7 @@ def published_ts_code_zip(
     **绝不建快照**）。两点差异，都是 ts 件的性质决定的：
 
       * **这里才核验 ts 件的 sha**（`read_cluster_snapshot` 只做形状/存在性）：本函数每个
-        进程只被调一次（`_ensure_ts_code` 有进程内缓存），而读面带 code.zip 一次哈希已经
+        进程只被调一次（`ensure_ts_code` 有进程内缓存），而读面带 code.zip 一次哈希已经
         1.4MB——再叠 2.5MB 的 ts 就是给「两件都不看的调用方」白付（见 `CodeSnapshot.ts_sha256`）。
         核验失败（被截断/手改）⇒ WARN + 回落 per-course：不把一份对不上 sha 的字节送去云端
         （那会在云机侧报「传输损坏」，与本地实测不符的错指向）。

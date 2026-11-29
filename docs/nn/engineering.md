@@ -29,6 +29,25 @@
 
 ---
 
+## §459 P0-8 第四十三刀：TS 运行时落地接缝公开化（2026-11-30）
+
+`remote.download._ensure_ts_code` 改名为公开 `ensure_ts_code`，`remote.worker` 保留同对象显式转发，
+`remote.job_shell.run_iter_phase` 直接消费公开名；`__all__`、下载簇结构守卫与 P0-3 spec 形状表同步
+转正。缓存布局、sha 不匹配拒收、缺 sha 失败、零字节命中记账、bundle 攒行与 prune 时机均未改动。
+
+测试先改打公开名并在旧生产上确认 **6 红**（另有 spec 表收集错误），改名后行为回归转绿。
+`test_remote_iter` 三条私有 import 与 `test_log_diet` 一条私有 import 归零，两个文件条目从 G21
+基线删除；`test_p0_3_spec_bags` 的私有属性读取本就不计入私有 import。全仓私有 import
+**266/131 → 262/129**，monkeypatch 仍为 **2,126/262**，私有属性赋值仍为 **407/92**。
+G21 扫描面活性锚改指仍保留私有 import 的 `test_rollout_relay`，不抬高任何基线。
+
+聚焦回归 **327 passed**，离线启动分片说明同步改名并重建，生成物对账 **4 passed**；Ruff 与
+mypy 通过。首轮完整 Python 门禁因生成物与分片漂移红 1 条，按生成器重建后失败子集转绿；
+第二轮完整 Python 门禁通过（78s），根 `bun run check`（26s）与 `bun run build`（1s）均绿。
+下一处继续按 G21 剩余私有 import 存量审计公开边界与跨测试私有夹具，不把环境突变搬进零基线 helper。
+
+---
+
 ## §458 P0-8 第四十二刀：发布与 push 夹具退出私有 import（2026-11-30）
 
 `test_role_routing` / `test_push_priority_dispatch` 不再从其它测试模块导入 `_publish`、

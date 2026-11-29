@@ -194,7 +194,7 @@ def export_bundle(spec: BundleSpec) -> dict:
         ts_p = cand if cand.exists() else None
     if ts_p is None or not ts_p.exists():
         raise ProtocolError(
-            "缺 ts_code.zip（云机靠它跑 rollout：导出器是 TS）——先经 _ensure_ts_code 打包"
+            "缺 ts_code.zip（云机靠它跑 rollout：导出器是 TS）——先经 ensure_ts_code 打包"
         )
     init_p = Path(init_weights_path)
     if not init_p.exists():

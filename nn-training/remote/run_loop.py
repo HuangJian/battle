@@ -122,7 +122,7 @@ def load_planned_manifest(path: str | Path) -> tuple[dict, dict]:
 def ensure_ts_cache_layout(root: Path, *, ts_tree: Path | None, sha: str) -> Path | None:
     """把产物里的 TS 树布置成 worker 认的 **cache 布局**（`<root>/<sha>/`）。
 
-    worker 的 `_ensure_ts_code` 只认内容寻址的 cache 目录；产物里带的是普通树（拷一次，
+    worker 的 `ensure_ts_code` 只认内容寻址的 cache 目录；产物里带的是普通树（拷一次，
     比每轮重建便宜）。已有布局则原样复用（**幂等**：同一目录反复续跑不重复拷贝）。
     """
     if not sha:

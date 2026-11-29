@@ -228,7 +228,7 @@ CASES = [
         ),
     ),
     (
-        dl._ensure_ts_code,
+        dl.ensure_ts_code,
         dl.TsCodeAsk,
         ("base_url", "token", "jid", "manifest", "ts_root", "preloaded", "log", "bundle"),
     ),

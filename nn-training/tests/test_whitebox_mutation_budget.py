@@ -166,7 +166,7 @@ def test_scan_floor_and_known_surfaces() -> None:
         assert total >= sanity_floor(_baseline()[kind]), f"{kind} 扫描面可能坏了：只数到 {total}"
     assert actual["monkeypatch"].get("tests/remote/test_rollout_node.py", 0) > 0
     assert actual["private_assign"].get("e2e/test_volume_e2e.py", 0) > 0
-    assert actual["private_import"].get("tests/worker/test_log_diet.py", 0) > 0
+    assert actual["private_import"].get("tests/remote/test_rollout_relay.py", 0) > 0
     assert sum(1 for _ in _iter_face_py()) >= 500
 
 

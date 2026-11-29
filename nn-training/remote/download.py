@@ -14,7 +14,7 @@
 |---|---|---|
 | `_ensure_payload` | payload.tar.xz | 清场重建 `work_dir/<jid>/` + 解出 shard 目录 |
 | `_ensure_code` | code.zip | `code_cache/<sha>/` + `sys.path[0]`（内容寻址，跨课复用） |
-| `_ensure_ts_code` | TS 运行时 zip | `ts_code_cache/<sha>/`（bun 的 cwd，**另一棵树**） |
+| `ensure_ts_code` | TS 运行时 zip | `ts_code_cache/<sha>/`（bun 的 cwd，**另一棵树**） |
 
 三者同规：按 sha 内容寻址 + tmp 原子改名 + sha 不匹配 ⇒ `RetryableError`（传输损坏，
 重下可修复，不是内容决定性失败）。放在一起的理由不是「都跟下载有关」，而是它们的
@@ -32,13 +32,13 @@
 
 `download_*` 的调用点分三档，**patch 目标随实现走**：
 
-1. **组内**（`_resolve_blob` → `download_blob`、`_ensure_ts_code` → `download_ts_code`、
+1. **组内**（`_resolve_blob` → `download_blob`、`ensure_ts_code` → `download_ts_code`、
    `_ensure_payload` → `download_payload`、`_ensure_code` → `download_code`）⇒ 全部解析在
    **本模块**，测试必须 patch `remote.download.*`。第十二刀把物料落地整段搬进本模块之后，
    **`payload` / `code` 两个下载函数**的调用点也归到了这一档。
 2. **`job_round._prefetch_fill`**（第十刀搬走的预取填充器）⇒ patch `remote.job_round.*`。
 3. **`remote.worker`**：宿主 `run_job` 现在自己读的只有**物料落地三兄弟**
-   （`_ensure_payload` / `_ensure_code` / `_ensure_ts_code`）——`download_*` / `_cache_blob` /
+   （`_ensure_payload` / `_ensure_code` / `ensure_ts_code`）——`download_*` / `_cache_blob` /
    `_resolve_blob` / `_progress_logger` 在 `worker` 命名空间**已无读者**，那些转发仍留着是因为
    tests 把 `remote.worker` 当**取名字的入口**直接调（名字是契约，位置不是）；但它们**不再是注入点**
    ——`monkeypatch.setattr(worker, "download_payload", …)` 会静默失效（这正是
@@ -96,7 +96,6 @@ __all__ = [
     "_cache_produced_weights",
     "_ensure_code",
     "_ensure_payload",
-    "_ensure_ts_code",
     "_progress_logger",
     "_resolve_blob",
     "_resolve_weights",
@@ -106,6 +105,7 @@ __all__ = [
     "download_code",
     "download_payload",
     "download_ts_code",
+    "ensure_ts_code",
     "parse_blob_batch",
     "prune_caches",
     "resolve_blobs_batch",
@@ -829,7 +829,7 @@ def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
 
 
 class PayloadLanded(NamedTuple):
-    """payload 落地的结果（物料三兄弟之一，另两个见 `_ensure_code` / `_ensure_ts_code`）。
+    """payload 落地的结果（物料三兄弟之一，另两个见 `_ensure_code` / `ensure_ts_code`）。
 
     * `payload_nbytes` —— 原始字节**数**（调用方拿它记传输账，不重读文件）。⚠ 不是字节本身：
       staged 路径（预取已解好）上根本没有字节——旧字段名 `payload_bytes` 会让人以为能 `len()`。
@@ -1199,7 +1199,7 @@ def _ensure_code(spec: CodeAsk) -> CodeLanded:
 
 @dataclass(frozen=True, kw_only=True)
 class TsCodeAsk:
-    """`_ensure_ts_code` 的旋钮袋（P0-3：8 参 → 一个对象）。
+    """`ensure_ts_code` 的旋钮袋（P0-3：8 参 → 一个对象）。
 
     与 `PayloadAsk` 故意**不共用**：这里没有 `work_dir`，多出必填的 `ts_root`（另一棵
     按 sha 的内容寻址缓存树）。失效面：`ts_root` 与 `preloaded` 相邻 —— 互换后
@@ -1217,7 +1217,7 @@ class TsCodeAsk:
     bundle: Any = None
 
 
-def _ensure_ts_code(spec: TsCodeAsk) -> tuple[Path, int, bool]:
+def ensure_ts_code(spec: TsCodeAsk) -> tuple[Path, int, bool]:
     """M3 kind=iter：把 TS 运行时 zip 解包到内容寻址目录，返回 `(目录, 字节数, 缓存命中)`。
 
     与 code.zip 同口径（按 sha 隔离 + tmp 原子改名），但**另一棵缓存树**：Python 代码走

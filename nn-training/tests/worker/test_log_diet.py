@@ -9,7 +9,7 @@
   ② `ppo/engine.ppo_update(progress=…)`：epoch 行 + 收尾行 → 一行；不传时逐字不变；
   ③ `worker/iter_rollout.run_iter_rollout`：轮设置/看门狗/池/进度/收尾/单局耗时 → 一行，
      **中断时也要打**（否则「为什么被杀了」无从归因）；
-  ④ `remote/worker` 侧的两个攒行出口（`prune_job_dirs` / `_ensure_ts_code`）。
+  ④ `remote/worker` 侧的两个攒行出口（`prune_job_dirs` / `ensure_ts_code`）。
 
 断言一律看**可观察行为**（打了什么行、哪一行里有什么），不看源码行号。
 """
@@ -299,12 +299,12 @@ def test_ts_code_cache_hit_reports_into_the_bundle(tmp_path: Path) -> None:
     """重复的第二轮（同 sha 命中）在 bundle 里留痕，不再单独一行。"""
     import hashlib
 
-    from remote.worker import _ensure_ts_code
+    from remote.worker import ensure_ts_code
 
     raw = ts_zip({"tools/sim/export-rl-rollout.ts": "// x"})
     manifest = {"ts_code_sha256": hashlib.sha256(raw).hexdigest()}
     ts_root = tmp_path / "ts_code_cache"
-    _ensure_ts_code(
+    ensure_ts_code(
         TsCodeAsk(
             base_url="http://unused",
             token="tok",
@@ -317,7 +317,7 @@ def test_ts_code_cache_hit_reports_into_the_bundle(tmp_path: Path) -> None:
     )
     b, lines = _rig()
     logs: list[str] = []
-    _cache, n, hit = _ensure_ts_code(
+    _cache, n, hit = ensure_ts_code(
         TsCodeAsk(
             base_url="http://unused",
             token="tok",
