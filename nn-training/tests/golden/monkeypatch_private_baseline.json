@@ -14,7 +14,6 @@
   "tests/remote/test_deliver_outbox.py": 1,
   "tests/remote/test_http_split.py": 1,
   "tests/remote/test_job_log_course.py": 2,
-  "tests/remote/test_job_round_split.py": 4,
   "tests/remote/test_node_toolchain.py": 1,
   "tests/remote/test_notebook_runtime.py": 2,
   "tests/remote/test_offline_deliver_async.py": 2,

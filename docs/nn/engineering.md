@@ -29,6 +29,21 @@
 
 ---
 
+## §415 P0-8 第十九刀：job-round 拆分测试私有 patch 归零（2026-11-29）
+
+零生产改动。`test_host_bookkeeping_reads_the_round_outcome` 删掉 patch
+`remote.worker._release_cloud_machine`：该用例只驱动 `uploaded` / `stop` 两条回读分支，
+`worker_loop` 的收尾不调用停机腿，旧 patch 是静默空操作。BC / PPO 预取用例不再 patch
+`_prefetch_fill` / `_wire_start` / `_wire_flush`，改用真实 `PrefetchStore` 与既有公开
+`peek_jobs` / `PREFETCH_ROUND_SEC` / `report_prefetch`；PPO 腿在取消回调里等待公开
+`peek_jobs` 事件，既消除线程调度竞态，也让断言覆盖真实填充器的启动。
+
+聚焦回归 **16 passed**，私有 patch / LOC / Any 预算 **15 passed**，Ruff 通过。
+完整 Python 门禁 **7099 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**；
+独立只读审查无发现。G19 **79 / 50 → 75 / 49**，`test_job_round_split.py` 条目归零。
+
+---
+
 ## §414 P0-8 第十八刀：直推提交与等待改打公开接缝（2026-11-29）
 
 `trainer.loop_transport` 与 `trainer.loop_remote_push` 直接导入公开 `submit_job` /

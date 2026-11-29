@@ -501,7 +501,6 @@ def test_host_bookkeeping_reads_the_round_outcome(monkeypatch, tmp_path: Path) -
 
     monkeypatch.setattr(worker_mod, "run_one_round", _fake_round)
     monkeypatch.setattr(worker_mod, "acquire_job", _acquire)
-    monkeypatch.setattr(worker_mod, "_release_cloud_machine", lambda *a, **k: None)
 
     n = worker_mod.worker_loop(
         WorkerLoopSpec(
@@ -524,28 +523,28 @@ def test_bc_round_starts_no_prefetch_but_ppo_round_does(monkeypatch, tmp_path: P
 
     started = threading.Event()
 
-    class _PF:
-        def take(self, _jid):
-            return None
-
-        def release_handoff(self) -> None:
-            pass
-
     class _Uploader:
         def submit(self, _task) -> None:
             pass
 
-    def _cancel(*_a, **_k):
-        raise JobCancelledError("test")
+    def _peek(*_a, **_k):
+        started.set()
+        return ([], False)
 
-    monkeypatch.setattr(round_mod, "_prefetch_fill", lambda *_a, **_k: started.set())
+    monkeypatch.setattr(round_mod, "peek_jobs", _peek)
+    monkeypatch.setattr(round_mod, "PREFETCH_ROUND_SEC", 0.01)
+    monkeypatch.setattr(round_mod, "report_prefetch", lambda *_a, **_k: False)
     monkeypatch.setattr(round_mod, "start_cancel_watcher", lambda *_a, **_k: None)
     monkeypatch.setattr(round_mod, "abandon_job", lambda *_a, **_k: None)
-    monkeypatch.setattr(round_mod, "_wire_start", lambda *_a, **_k: None)
-    monkeypatch.setattr(round_mod, "_wire_flush", lambda *_a, **_k: None)
 
     def _round(kind: str) -> bool:
         started.clear()
+
+        def _cancel(*_a, **_k):
+            if kind == "ppo":
+                assert started.wait(2), "PPO 轮没启动预取填充"
+            raise JobCancelledError("test")
+
         job = {
             "job_id": "b" * 16,
             "manifest": {"kind": kind, "it": 1},
@@ -559,7 +558,7 @@ def test_bc_round_starts_no_prefetch_but_ppo_round_does(monkeypatch, tmp_path: P
                 job=job,
                 part_dir=tmp_path,
                 code_cache_dir=None,
-                pf_store=cast(Any, _PF()),  # 鸭子类型假件：只为断言「有没有起填充」
+                pf_store=PrefetchStore(tmp_path / "prefetch", budget_bytes=1 << 20),
                 polls_since_accept=0,
                 worker_id="w-1",
                 device="cpu",

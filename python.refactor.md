@@ -201,10 +201,17 @@ Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip /
 **2867 pass / 16 skip / 0 fail**，独立审查无发现；G19 **86 / 52 → 79 / 50**。全文 →
 `docs/nn/engineering.md` §414。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_job_round_split` 4 ·
-`test_wire_reroll` 4）；`test_rollout_relay` 的 5 处已在 `RelayPorts`
-文档中明确记为暂缓（请求/线程入口不适合塞进数据端口）。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414。
+**2026-11-29 增量（P0-8 第十九刀，job-round 测试公开接缝）**：零生产改动。
+`test_job_round_split` 删掉不会生效的停机腿私有 patch；BC / PPO 预取改用真实
+`PrefetchStore` 与公开 `peek_jobs` / `PREFETCH_ROUND_SEC` / `report_prefetch`，PPO 腿在
+取消回调里等公开事件以消除线程竞态。聚焦 **16 passed**、预算 **15 passed**；G19
+**79 / 50 → 75 / 49**。完整 Python 门禁 **7099 passed / 4 skipped**、根门禁
+**2867 pass / 16 skip / 0 fail**，独立审查无发现。全文 → `docs/nn/engineering.md` §415。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_wire_reroll` 4）；
+`test_rollout_relay` 的 5 处已在 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进
+数据端口）。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
