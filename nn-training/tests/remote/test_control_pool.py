@@ -25,6 +25,7 @@ import inspect
 import sys
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -230,8 +231,10 @@ def test_non_loopback_control_call_goes_through_the_pool(monkeypatch) -> None:
         seen.append(url)
         return 200, b"{}"
 
-    monkeypatch.setattr(http_mod, "_control_pool_request", _pool)
-    st, body = http_mod._request(WireRequest("http://hub.invalid:500", "tok", "/jobs/peek?n=1", timeout=5.0))
+    monkeypatch.setattr(http_mod.control_pool, "request", _pool)
+    st, body = http_mod._request(
+        WireRequest("http://hub.invalid:500", "tok", "/jobs/peek?n=1", timeout=5.0)
+    )
     assert (st, body) == (200, b"{}")
     assert len(seen) == 1, f"控制面没走池：{seen}"
 
@@ -244,7 +247,7 @@ def test_loopback_control_call_does_not_go_through_the_pool(monkeypatch) -> None
         seen.append(url)
         raise AssertionError("回环不该走连接池")
 
-    monkeypatch.setattr(http_mod, "_control_pool_request", _boom)
+    monkeypatch.setattr(http_mod.control_pool, "request", _boom)
 
     class _FakeSock:
         status = 200
@@ -259,7 +262,9 @@ def test_loopback_control_call_does_not_go_through_the_pool(monkeypatch) -> None
             return False
 
     monkeypatch.setattr(http_mod.net_http, "urlopen", lambda *_a, **_k: _FakeSock())
-    st, body = http_mod._request(WireRequest("http://127.0.0.1:500", "tok", "/jobs/peek?n=1", timeout=5.0))
+    st, body = http_mod._request(
+        WireRequest("http://127.0.0.1:500", "tok", "/jobs/peek?n=1", timeout=5.0)
+    )
     assert (st, body) == (200, b"{}")
     assert seen == []
 
@@ -272,7 +277,7 @@ def test_bulk_never_goes_through_the_pool(monkeypatch) -> None:
         seen.append(url)
         raise AssertionError("bulk 不该走连接池")
 
-    monkeypatch.setattr(http_mod, "_control_pool_request", _boom)
+    monkeypatch.setattr(http_mod.control_pool, "request", _boom)
 
     class _FakeSock:
         status = 200
@@ -290,8 +295,10 @@ def test_bulk_never_goes_through_the_pool(monkeypatch) -> None:
         def open(self, *_a, **_k):
             return _FakeSock()
 
-    monkeypatch.setattr(http_mod, "_get_opener", lambda: _FakeOpener())
-    st, body = http_mod._request(WireRequest("http://hub.invalid:500", "tok", "/jobs/j1/payload", timeout=5.0))
+    monkeypatch.setattr(http_mod, "openers", lambda: SimpleNamespace(get=lambda: _FakeOpener()))
+    st, body = http_mod._request(
+        WireRequest("http://hub.invalid:500", "tok", "/jobs/j1/payload", timeout=5.0)
+    )
     assert (st, body) == (200, b"payload")
     assert seen == []
 
@@ -309,8 +316,10 @@ def test_control_call_is_retried_once_and_bulk_is_not(monkeypatch) -> None:
             raise OSError("第一次坏")
         return 200, b"{}"
 
-    monkeypatch.setattr(http_mod, "_control_pool_request", _flaky)
-    st, body = http_mod._request(WireRequest("http://hub.invalid:500", "tok", "/jobs/peek?n=1", timeout=5.0))
+    monkeypatch.setattr(http_mod.control_pool, "request", _flaky)
+    st, body = http_mod._request(
+        WireRequest("http://hub.invalid:500", "tok", "/jobs/peek?n=1", timeout=5.0)
+    )
     assert (st, body) == (200, b"{}")
     assert len(calls) == cp.CONTROL_ATTEMPTS, f"控制面应尝试 {cp.CONTROL_ATTEMPTS} 次：{calls}"
 
@@ -321,9 +330,11 @@ def test_control_call_is_retried_once_and_bulk_is_not(monkeypatch) -> None:
             opens.append(1)
             raise OSError("链路坏了")
 
-    monkeypatch.setattr(http_mod, "_get_opener", lambda: _DeadOpener())
+    monkeypatch.setattr(http_mod, "openers", lambda: SimpleNamespace(get=lambda: _DeadOpener()))
     try:
-        http_mod._request(WireRequest("http://hub.invalid:500", "tok", "/jobs/j1/payload", timeout=5.0))
+        http_mod._request(
+            WireRequest("http://hub.invalid:500", "tok", "/jobs/j1/payload", timeout=5.0)
+        )
     except OSError:
         pass
     assert len(opens) == 1, f"bulk 不该在传输层自重试（重抽是 `_get_with_retry` 的事）：{opens}"
@@ -469,6 +480,7 @@ def test_close_closes_every_connection_and_tolerates_the_rest(monkeypatch) -> No
     assert pool.count() == 2
     pool.close()
     assert pool.count() == 0
+
     # 没有 close 方法的替身（旧 `_FakeConn` 就是这个形状）：drop 只作废、不抛。
     class _NoClose:
         def __init__(self, host: str, port: int | None = None, **_kw) -> None:

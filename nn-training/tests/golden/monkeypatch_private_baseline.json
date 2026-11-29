@@ -12,7 +12,6 @@
   "tests/remote/test_cache_persist.py": 1,
   "tests/remote/test_cloud_pool.py": 1,
   "tests/remote/test_control_plane_bypass.py": 1,
-  "tests/remote/test_control_pool.py": 6,
   "tests/remote/test_corpus_capability.py": 1,
   "tests/remote/test_deliver_outbox.py": 1,
   "tests/remote/test_http_split.py": 1,

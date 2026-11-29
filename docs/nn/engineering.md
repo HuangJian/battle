@@ -29,6 +29,23 @@
 
 ---
 
+## §409 P0-8 第十三刀：控制面池与 opener 改打公开持有者（2026-11-29）
+
+`remote/http.py` 不再把 `control_pool.request` 提前绑成私有别名，而是动态经公开模块
+`control_pool.request(...)` 调用；连接池的启用判据、回环旁路、bulk 排除与失败重抽语义均未改。
+`test_control_pool.py` 的 4 处 `_control_pool_request` 私有 patch 改为
+`http_mod.control_pool.request`，另 2 处 `_get_opener` 改为公开 `http_mod.openers` 持有者；
+测试仍覆盖非回环控制请求入池、回环/bulk 旁路、失败换连接重试与 opener 回落。
+
+先写迁移用例并确认旧实现 **4 红 2 绿**（`remote.http` 尚无 `control_pool` 公开属性），再补
+动态调用；聚焦回归 **28 passed**，G19 门禁与 ruff 均绿。基线实测 **114 / 58 → 108 / 57**，
+`test_control_pool.py` 条目归零。上一刀 §408 与本轮早先笔记的文件数 `59` 是笔误：HEAD 基线
+JSON 实读为 58 个文件，次数 114 无误，本次一并纠正。完整 Python 门禁（ruff / mypy / pytest）
+绿，canonical 全量 pytest **7096 passed / 4 skipped**；根 `bun run check` 绿（TS **2867 pass /
+16 skip / 0 fail**）；独立只读审查无具体发现。
+
+---
+
 ## §408 P0-8 第十二刀：离线下载 opener 收进 `BootPorts`（2026-11-29）
 
 `BootPorts` 新增 `build_opener`，`_build_opener()` 的 tailnet 代理判据不变；任务包兜底、续跑
@@ -39,7 +56,7 @@
 同一文件的 `OfflineDeliverer._thread` 私有 patch 也移除：用例通过公开 `start()` 起真实后台腿，
 用 `Event` 等第二次 POST，再 `close()` join 后验证幂等；不再伪造线程对象，也不与后台单写者
 并发调用 `_sync()`。`test_offline_eval_wiring.py` 的 6 处私有 patch 归零，关联文件
-`test_boot_wire_guard.py` 从 2 降到 1，G19 **121 / 60 → 114 / 59**。先写新端口测试并确认旧
+`test_boot_wire_guard.py` 从 2 降到 1，G19 **121 / 60 → 114 / 58**。先写新端口测试并确认旧
 实现报 unexpected field（红），再补生产端口；聚焦回归 **96 passed**，生成物对账与 G19 门禁绿。
 根 `bun run check` 绿（TS **2867 pass / 16 skip / 0 fail**）；独立只读审查无具体发现。
 首轮全量门禁捕获端口返回类型写成 `Any` 会抬生产面基线，已收紧为 `OpenerDirector`；测试替身

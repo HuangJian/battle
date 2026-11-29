@@ -57,6 +57,7 @@ from common.protocol import (
     ProtocolError,
     RetryableError,
 )
+from remote import control_pool as control_pool
 from remote.bulk_sched import BULK_P1_CRITICAL, BULK_P2_PREFETCH, BulkPreemptError, control_path
 
 # 控制面连接池（B2）：**单独成模块** —— `http.py` 顶层不许再多一份可变容器（护栏见
@@ -66,9 +67,6 @@ from remote.control_pool import (
 )
 from remote.control_pool import (
     CONTROL_POOL_ENABLED as CONTROL_POOL_ENABLED,
-)
-from remote.control_pool import (
-    request as _control_pool_request,
 )
 from remote.wire import (
     _BULK,
@@ -601,7 +599,7 @@ def _request(spec: WireRequest) -> tuple[int, bytes]:
         for _t in range(_tries):
             try:
                 if _use_pool:
-                    return _control_pool_request(
+                    return control_pool.request(
                         url,
                         method=method or ("POST" if data is not None else "GET"),
                         headers={AUTH_HEADER: f"Bearer {token}", **hdr_extra},

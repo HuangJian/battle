@@ -149,12 +149,19 @@ hold 互斥、best-effort 异常消化与执行顺序不变。全文 → `docs/n
 `build_opener`，任务包兜底与续跑三件下载的四个调用点动态读端口；`test_offline_eval_wiring`
 的 5 处 opener 私有 patch 归零，`OfflineDeliverer` 用例也不再伪造 `_thread`，改用公开
 `start()` / `close()` 与事件同步验证真实后台重投。关联 `test_boot_wire_guard` 同步迁移 1 处，
-G19 **121 / 60 → 114 / 59**；代理判据、URL 形状、失败回落与重投幂等语义不变。
+G19 **121 / 60 → 114 / 58**；代理判据、URL 形状、失败回落与重投幂等语义不变。
 全文 → `docs/nn/engineering.md` §408。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_control_pool` 6 ·
-`test_soft_hold_prefetch` 6 · …），并区分可迁移的实现接缝与第三方/实例线程入口。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408。
+**2026-11-29 增量（P0-8 第十三刀，控制面公开模块调用）**：`remote/http.py` 动态经
+`control_pool.request(...)` 发控制面请求，不再提前绑定私有函数别名；`test_control_pool.py`
+的 4 处池 patch 改打公开模块，2 处 `_get_opener` 改打公开 `openers()` 持有者。先确认旧实现
+4 红 2 绿，再补生产调用；G19 **114 / 58 → 108 / 57**，该测试文件私有 patch 归零。完整
+Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip / 0 fail**，独立审查
+无发现。全文 → `docs/nn/engineering.md` §409。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_soft_hold_prefetch` 6 ·
+…），并区分可迁移的实现接缝与第三方/实例线程入口。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
