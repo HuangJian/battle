@@ -28,6 +28,7 @@ from common.logutil import course_tag, tagged
 from common.protocol import ROLE_ONLINE
 from remote import push_dispatch
 from remote.job_spec import RunJobSpec
+from remote.result_upload import Outcome, UploaderLike, UploadTask
 
 JID = "0123456789abcdef"
 COURSE = "g2-classic35"
@@ -68,15 +69,17 @@ def _assert_all_tagged(msgs: list[str]) -> None:
 
 
 class _Uploader:
-    def submit(self, _task: Any) -> None:
-        pass
+    off_critical_path = False
+
+    def submit(self, task: UploadTask) -> None:
+        assert task.jid == JID
+        assert task.on_settled is not None
+        task.on_settled(task.jid, Outcome(status=200))
 
 
 def _pull_round(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: dict, msgs: list[str]) -> None:
     monkeypatch.setattr(job_round, "job_ready", lambda *a, **k: None)
     monkeypatch.setattr(job_round, "start_cancel_watcher", lambda *a, **k: None)
-    monkeypatch.setattr(job_round, "_wire_start", lambda *a, **k: None)
-    monkeypatch.setattr(job_round, "_wire_flush", lambda *a, **k: None)
 
     def _run_job(spec: RunJobSpec) -> dict:
         assert spec.log is not None
@@ -99,7 +102,7 @@ def _pull_round(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: dict, msgs
             restart_argv=None,
             role=ROLE_ONLINE,
             prefetch_depth=1,
-            uploader=cast(Any, _Uploader()),
+            uploader=cast(UploaderLike, _Uploader()),
             run_job_fn=_run_job,
             log=msgs.append,
         )
@@ -123,6 +126,9 @@ def test_pull_round_logs_carry_the_course_name(
     # 前缀之后仍是那两行原话（tag 只加前缀，不改正文）
     assert msgs[0].split(TAG, 1)[1].startswith(f"job {JID} claimed")
     assert any(m.endswith("PPO 训练中｜epochs=1/2") for m in msgs), msgs
+    wire = [m for m in msgs if f"job {JID}: wire " in m]
+    assert len(wire) == 1, msgs
+    assert wire[0].startswith(TAG + f"job {JID}: wire ")
 
 
 def test_pull_round_keeps_old_lines_without_course_name(

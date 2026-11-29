@@ -253,10 +253,17 @@ TPU 占用诊断改在公开 `glob.glob` / `os.readlink` / `builtins.open` 边�
 Python 门禁 **7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**，人工复审
 无发现。全文 → `docs/nn/engineering.md` §421。
 
+**2026-11-29 增量（P0-8 第二十六刀，job-log 测试走真实 wire 收账）**：零生产改动。
+删除 `_wire_start` / `_wire_flush` 两处私有 patch；`_Uploader` 按公开 `UploaderLike`
+形状在 `submit` 中触发真实 `on_settled`，生产起账、落定结算与 finally 收尾全部执行。
+原课程前缀断言保留，新增恰好一条带前缀 wire 行的判据。聚焦与结构预算 **24 passed**，
+G19 **57 / 43 → 55 / 42**；完整 Python 门禁 **7100 passed / 4 skipped**、根门禁
+**2867 pass / 16 skip / 0 fail**，人工复审无发现。全文 → `docs/nn/engineering.md` §422。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

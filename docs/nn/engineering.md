@@ -29,6 +29,18 @@
 
 ---
 
+## §422 P0-8 第二十六刀：job-log 课程测试走真实 wire 收账（2026-11-29）
+
+零生产改动。`test_job_log_course` 删除 `job_round._wire_start` / `_wire_flush` 两处
+私有替换；`_Uploader` 按公开 `UploaderLike` 形状声明 `off_critical_path=False`，`submit`
+用具体 `UploadTask` 触发真实 `on_settled`，于是生产起账、落定结算与 finally 收尾全部在环上。
+原课程前缀断言保留，并新增「恰好一条 wire 行且仍带课程前缀」，钉住真实 flush 与不重复收账。
+聚焦与结构预算 **24 passed**，Ruff 通过；G19 **57 / 43 → 55 / 42**，
+`test_job_log_course.py` 条目归零。完整 Python 门禁 **7100 passed / 4 skipped**，根门禁
+**2867 pass / 16 skip / 0 fail**；人工复审无行为发现。
+
+---
+
 ## §421 P0-8 第二十五刀：notebook runtime 测试私有 patch 归零（2026-11-29）
 
 零生产改动。TPU 占用诊断不再替换 `_tpu_holders`，改在公开 `glob.glob` /
