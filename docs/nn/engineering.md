@@ -29,6 +29,79 @@
 
 ---
 
+## §397 intent 线的 replay 语料运输：编码点必须落在**帧内**（2026-11-30）
+
+plan/intent-replay-corpus.plan.md 的 P0–P2 落地：intent 课程可以 `corpus_fmt=replay`，
+rollout 只产小字段 + `replay.json`/`replay_meta.json`，PPO worker 用预建的
+`replay_converter.js`（唯一 TS 实现 `tools/sim/replay-to-shard.ts`）重建 `obs.npy`/`scalars.npy`。
+
+实测（本机，`tmp/hier-option-3x4/weights.json`，stage 0 / seed 0 / 3000 tick，98 决策点）：
+10 个文件**逐字节相同**（C1）· pack 33,221 B → **5,012 B**（6.6×，140 局外推 ≈0.70 MB ≤ 1.2 MB）
+· 转换 **110.7 ms/3000 tick = 0.037 ms/tick**（per-tick 基准 0.1 ms/tick：intent 更快，无 A\*）。
+
+### 编码点：`Simulation.tick(beforePlayerInput?)`（D7）
+
+intent 的策略在 `HierOptionExecutor.decide()` / `IntentExecutor.decide()` 里
+`encoder.encode(world)`，而 `decide()` 由 `updatePlayerTank()` 内的**第一条输入读**触发 ——
+那一刻 `Simulation.tick()` **已经**做了三件改世界的事：
+
+| 动作 | 进 obs/scalars 的通道 |
+|---|---|
+| `world.frame++` | `now = world.frame * TICK_MS` 派生的各类倒计时 |
+| 计时器递减（spawn/freeze/emp/pickupWindow/boat/mine） | ch15 出生倒计时、s21 `freezeTimer/POWERUP_DURATION_MS` |
+| `spawn.updateSpawnTimers()` / `updateSpawning()` | 同上 + 敌集合 |
+
+⇒ 「pre-tick 世界编码」与「策略实际看到的 obs」**不是同一帧**：按 pre-tick 重建，`obsHash`
+立刻不符（实测 `a968d24f…` vs `08ad0249…`，98 个决策点全部错位一帧）。
+
+修法是给 `tick()` 加一个**可选只读**钩子（缺省 `null` ⇒ 生产/GameLoop/所有既有调用方逐字节
+不变），转换器在 intent 模式下把「编码本 tick 到期样本」的稳定闭包传进去（`hookTick` 游标，
+不在每 tick 新建箭头函数，AGENTS §14.1）。否决备选：① 把导出器改成 pre-tick 编码 —— 那是给
+PPO 喂**错一帧**的观测（训练正确性，不是格式问题）；② 转换器手工复刻 tick 前半段 —— 复刻引擎
+顺序，改一版就悄悄漂。
+
+### 转换器自判 mode（D4）：不加命令行参数
+
+`replay-to-shard.ts::detectIntentMode` 三判据（`replay_meta.mode === 'intent'` ∨ 目录里有
+`inject.npy` ∨ shard manifest 的 `collector === 'INTENT-RL'`）⇒ intent 模式：标签清单换成
+`a_intent/done/mask/dt`、**不产 `extra.npy`**（intent 清单里没有它，多出来会被 `validate_result`
+拒）。为什么不用 `--mode intent`：converter 是预建 bundle，多一个参数就多一处 pack/manifest
+版本对账；而 shard 自身已经带够信息。
+
+配套两处：`common/shard.py::_shard_files_for` 判据顺序 `BC → intent+replay → intent → replay
+→ full`（full 臂必须仍命中纯 intent 清单）；`remote/replay_corpus.py::corpus_products` 按
+job manifest 的 `mode` 取产物集（intent 没有 `extra.npy`，验收侧与转换器必须同源）。
+
+### 切换锚：`corpus_fmt_switch`（P2，账本断代的唯一落点）
+
+两课**不重开**（用户判定，对 AGENTS §15.5 的明确豁免）⇒ 同一本 `training_log.jsonl` 里会出现
+「形态断代」。写入时机 = 形态**真的变了**的那一轮边界（`_resolve_corpus_fmt` 之后），字段：
+`iter` / `from` / `to` / `why`(`global`|`same_machine`|`course`) / `mode` / `collect` /
+`course_fp` / `corpus_fp`。
+
+* `from: null` = **不知道**上一轮是什么（旧账本里一条锚都没有）。这不是噪声：它标的就是
+  「从这一轮起形态是 to」；凭空补 `from: "full"` 是在账本里写推测。
+* 跨重启靠 `worker/events.py::scan_corpus_fmt` 回读尾部：**只认锚点**，不认
+  `run_start.args.corpus_fmt`（后者是启动**请求值**，被同机降级/全局档改写过；拿它冒充
+  「上一轮实际用的形态」会在最需要锚点的那一次静默漏记）。`trained=False`（账本里还没有任何
+  `iteration`）⇒ 不写：新纪元没有断代。
+* **`payload_sha` 不在这一行**：边界上本轮 payload 还不存在（发布阶段才打包），上一轮的也没
+  留在内存。真实字节身份/体积在每轮 `manifest.payload_sha256`（hub）与
+  `iteration.wire.payload_bytes`（账本）里。
+* 没变就一行都不写 ⇒ 普通课程/普通轮的事件流逐字节不变。
+
+切换首轮的全量对账**不需要新代码**：`replay-to-shard.ts` 本来就逐 shard 零容差校验
+`obsHash` / `tickHash` 链 / 终局，任一局不符 ⇒ 非零退出 ⇒ `replay_corpus` 抛 `ProtocolError`
+⇒ **该轮不进 PPO**（没有「悄悄退回 full」的路）。140 局全量对账因此是每轮默认行为，不是切换
+当轮的特例。
+
+### P0 途中修掉的两个真 bug（不修则样本数与世界状态都会错）
+
+1. `recordFrame(executor)` 走 `getMoveDirection()/isFiring()`，而这两个方法在 `thought === false`
+   的帧上会**补一次 `decide()`** ⇒ 凭空多采样（98 → 100 样本、同局 kills 4 → 13）。修法：两个
+   执行器加 `peekInput()`（只读 `moveDir`/`firing`），录制侧走只读适配器。
+2. 编码点在 tick 之前（见上）。
+
 ## §396 Paddle 载入 torch opt：`step` 不齐不是拒收面（2026-11-29）
 
 现场：`hier-option-def` / `hier-option-3x4` 两个 job 必红，日志
