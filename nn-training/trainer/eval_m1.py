@@ -122,6 +122,12 @@ def parse_eval_course_jsonl(text: str) -> dict:
     ⚠ `stageId` 保持 2000+ 的自定义关 id 原值——账本 `pairs` 与 settle 都用这个
     口径（`_eval_stage_ids` 给的是 2000-2034），减 2000 会让逐局行与 pairs 对不上、
     `landed` 判空 → eval_summary 永远 settle 不出来。`stageName` 供追溯。
+
+    2026-11-29：这里**不再做第二道字段白名单**。逐局行原样透传给
+    `worker.eval_rows.eval_row`（唯一行构造点），只补 `stage`/`seed` 的规范键与
+    `ok`/`win`/`cleared` 的判据形态。此前只留约 20 键，导致 eval-course-ckpt
+    已产出的 v8–v14 指标（idleTicks / wallPressTicks / 威胁族 / 环内族 …）在落
+    `eval_log.jsonl` 时被静默丢掉。
     """
     per_game: list[dict] = []
     for line in text.splitlines():
@@ -141,38 +147,17 @@ def parse_eval_course_jsonl(text: str) -> dict:
         except (TypeError, ValueError):
             continue
         outcome = row.get("outcome") or ""
-        per_game.append(
-            {
-                "stage": stage,
-                "stageName": row.get("stageName"),
-                "seed": row.get("seed"),
-                "node": row.get("node"),
-                "ok": outcome != "error",
-                "outcome": outcome,
-                "win": bool(row.get("win")),
-                "cleared": bool(row.get("cleared")),
-                "ticks": row.get("ticks") or 0,
-                "kills": row.get("kills") or 0,
-                "powerUpsCollected": row.get("powerUpsCollected"),
-                "playerShots": row.get("playerShots"),
-                "cellsVisited": row.get("cellsVisited"),
-                "lives": row.get("lives"),
-                "baseAlive": row.get("baseAlive"),
-                "hitsByKind": row.get("hitsByKind"),
-                "killsByKind": row.get("killsByKind"),
-                "exposureByKind": row.get("exposureByKind"),
-                "firstHitKind": row.get("firstHitKind"),
-                "firstKillKind": row.get("firstKillKind"),
-                "killOrder": row.get("killOrder"),
-                "killerKinds": row.get("killerKinds"),
-                **({"targetMode": row["targetMode"]} if row.get("targetMode") else {}),
-                **(
-                    {"optionTelemetry": row["optionTelemetry"]}
-                    if row.get("optionTelemetry")
-                    else {}
-                ),
-            }
-        )
+        game = dict(row)
+        game["stage"] = stage
+        try:
+            game["seed"] = int(row["seed"])
+        except (KeyError, TypeError, ValueError):
+            pass
+        game["ok"] = outcome != "error"
+        game["outcome"] = outcome
+        game["win"] = bool(row.get("win"))
+        game["cleared"] = bool(row.get("cleared"))
+        per_game.append(game)
     total = len(per_game)
     wins = sum(1 for g in per_game if g["win"])
     cleared = sum(1 for g in per_game if g["cleared"])

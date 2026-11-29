@@ -5,19 +5,20 @@
 （dashboard/src/evalboard/ingest.ts，经 ingest-cli.ts 调用）——本模块只产
 与 `RawEvalRow` 兼容的 dict，不自建第二条写入路径（附录 P1-1）。
 
-m1 链路逐局行落盘（D5 取 a）：m1-eval stdout JSON 自带 `perGame` 数组；
-`write_m1_game_rows` 把它们写进 eval_log.jsonl（与 per-tick 链路同文件、
-同 `event="eval"` 口径，wver+iter 键对账）。m1 跑的是 sim-worker 而非
-export-eval-game，天然缺 playerHits/enemyHits/playerDamageTaken/stuckTicks/
-pu 分类型/score——写 None，ingest 侧进覆盖率豁免清单，不伪造。
+m1 链路逐局行落盘（D5 取 a）：`eval-course-ckpt.ts` 的 JSONL 逐局行经
+`write_m1_game_rows` 写进 eval_log.jsonl（与 per-tick 链路同文件、同
+`event="eval"` 口径，wver+iter 键对账）。2026-11-29 起本模块**不再自己拼行**：
+`m1_game_row` 委托 `worker.eval_rows.eval_row`（唯一行构造点），只补 m1 专有的
+`policy` / `targetMode` / `optionTelemetry`。缺键由 eval_row 按 per-tick 同约处理
+（v8–v14 族整键省略、核心列 None），不再有第二份字段白名单。
 """
 
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
+from worker.eval_rows import eval_row as _eval_row
 from worker.eval_track import EVAL_SEEDS_BASE
 
 #: B/C 层段基址（与 `dashboard/src/evalboard/store.ts::EVAL_SEED0` 同值；跨语言常量）。
@@ -63,69 +64,26 @@ def m1_game_row(
     node: str = "m1",
     target_mode: str = "",
 ) -> dict:
-    """m1-eval perGame 条目 → eval_log.jsonl 行（event=eval，键与 record() 对齐）。
+    """m1 逐局行 → eval_log 行：委托唯一构造点 `eval_rows.eval_row` + m1 专有字段。
 
-    ⚠ 本通道**不接** v9 命中方位/v10 差距列/aim-dodge 8 列（plan/aim-dodge-levers
-    §6.2-9 显式裁决）：m1 perGame 快照没有这些键，硬接会写出伪值（0 是合法读数 ⇒
-    静默错读）。需要这些列请走 `eval_rows.eval_row` / `batch_runner` 通道。
+    2026-11-29：删掉本函数自己的字段白名单。此前它硬把 20+ 列写成 `None`（v9/v10/
+    aim-dodge/机制闸…），而 `eval-course-ckpt.ts` 逐局行本来有这些读数 ⇒ 账本静默失明。
+    现在整条 manifest 交给 `eval_row`，缺键由它按 per-tick 同约处理（核心列 None，
+    v8–v14 族整键省略，0 是合法读数不伪造）。
     """
-    win = bool(g.get("win"))
-    row = {
-        "event": "eval",
-        "iter": it,
-        "wver": wver16,
-        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "stage": g.get("stage"),
-        "seed": g.get("seed"),
-        "node": node,
-        "outcome": g.get("outcome"),
-        "win": 1 if win else 0,
-        "cleared": 1 if g.get("cleared") else 0,
-        "ticks": g.get("ticks"),
-        "score": None,
-        "kills": g.get("kills"),
-        "enemyHits": None,
-        "hitRate": None,
-        "powerUpsCollected": g.get("powerUpsCollected"),
-        # x5⑧③ schema 对齐：m1 perGame 通常无这些键 → None；有则透传。
-        "powerUpsSpawned": g.get("powerUpsSpawned"),
-        "starsCollected": g.get("starsCollected"),
-        "playerDamageTaken": None,
-        "playerHits": None,
-        "policy": policy,
-        "enemyTotal": g.get("enemyTotal"),
-        "playerDeaths": g.get("playerDeaths"),
-        "playerShots": g.get("playerShots"),
-        "playerLevel": g.get("playerLevel"),
-        "cellsVisited": g.get("cellsVisited"),
-        "firstKillTick": g.get("firstKillTick"),
-        "stuckTicks": None,
-        "puSpawnBomb": None,
-        "puSpawnTank": None,
-        "puSpawnFreeze": None,
-        "puSpawnShield": None,
-        "puSpawnStar": None,
-        "puGotBomb": None,
-        "puGotTank": None,
-        "puGotFreeze": None,
-        "puGotShield": None,
-        "puGotOther": g.get("puGotOther"),
-        "elapsedSec": None,
-        # Phase 0 逐敌种画像七列：m1 scorecard perGame 通常无这些键 → None；
-        # 有则透传（列名与 A/B 层逐局行一致，ingest.ts 同一映射）。
-        "hitsByKind": g.get("hitsByKind"),
-        "killsByKind": g.get("killsByKind"),
-        "exposureByKind": g.get("exposureByKind"),
-        "firstHitKind": g.get("firstHitKind"),
-        "firstKillKind": g.get("firstKillKind"),
-        "killOrder": g.get("killOrder"),
-        "killerKinds": g.get("killerKinds"),
-    }
-    # 实验臂身份：只有 defense 写（nearest 旧行形状逐字节不变）。m1 perGame 本身
-    # 没有这个键，但逐局行必须能回答「这局是哪条 target 规则跑的」——同一 wver
-    # 的两臂共用权重 sha，缺失就只能靠 out 路径猜。
-    if target_mode:
-        row["targetMode"] = target_mode
+    # write_m1_game_rows 已在落盘前挡掉缺/非整数 stage、seed 的行；直接调用方同理。
+    task = (int(g["stage"]), int(g["seed"]))
+    manifest = dict(g)
+    # policy 是训练侧按权重算出的执行器身份，逐局 JSONL 没有该列 ⇒ 调用方给。
+    manifest["policy"] = policy
+    row = _eval_row(manifest, it=it, key16=wver16, task=task, node=node)
+    # 实验臂身份：同一 wver 的 nearest/defense 两臂共用权重 sha，行里必须能回答
+    # 「这局是哪条 target 规则跑的」。缺值不写（旧行形状不变）。
+    arm = target_mode or manifest.get("targetMode")
+    if arm:
+        row["targetMode"] = arm
+    if manifest.get("optionTelemetry"):
+        row["optionTelemetry"] = manifest["optionTelemetry"]
     return row
 
 

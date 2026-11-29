@@ -206,3 +206,30 @@ def test_parse_eval_course_jsonl_keeps_stage_id() -> None:
     assert r["winRate"] == pytest.approx(1 / 3)
     assert r["perGame"][0]["stage"] == 2000  # 原样，不减 2000
     assert r["perGame"][2]["ok"] is False
+
+
+def test_parse_eval_course_jsonl_passes_full_row_to_shared_builder() -> None:
+    """parse 只做规范化，不再筛掉 eval-course 的逐局指标列。"""
+    text = json.dumps(
+        {
+            "stageId": 2000,
+            "seed": 2000000001,
+            "stageName": "s2000",
+            "outcome": "stage_clear",
+            "win": True,
+            "cleared": True,
+            "ticks": 3000,
+            "kills": 20,
+            "idleTicks": 456,
+            "wallPressTicks": 78,
+            "playerHpRatio": 0.6,
+            "targetMode": "defense",
+            "optionTelemetry": {"replans": 3},
+        }
+    )
+    g = parse_eval_course_jsonl(text)["perGame"][0]
+    assert g["stage"] == 2000 and g["seed"] == 2000000001
+    assert g["idleTicks"] == 456 and g["wallPressTicks"] == 78
+    assert g["playerHpRatio"] == 0.6
+    assert g["targetMode"] == "defense"
+    assert g["optionTelemetry"] == {"replans": 3}

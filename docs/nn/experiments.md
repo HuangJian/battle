@@ -7,6 +7,28 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §176 intent 逐局评估行收口：删掉两道白名单，统一走 `eval_row`（2026-11-29）
+
+**现场**：`plan/intent-course-full-metrics.plan.md` 上线后，`hier-option-3x4/it103` 的
+rollout 逐局画像有 42 键，但 eval 侧 `eval_log.jsonl` 的逐局行仍没有
+`idleTicks` / `wallPressTicks` 等 v8–v14 读数，dashboard 行为面板显示 `—`。
+
+**根因（两道漏斗）**：`tools/sim/eval-course-ckpt-worker.ts:249/279` 已把这两列写进
+逐局 JSONL；`trainer/eval_m1.py::parse_eval_course_jsonl` 重建 `per_game` 时只保留约
+20 键；`worker/eval_ingest.py::m1_game_row` 又把 20+ 列硬写成 `None`（docstring 明写
+「不接 v10/aim-dodge」）。per-tick 轨只有 `worker/eval_rows.py:492::eval_row` 一个
+行构造点，m1 轨等于造了第二份 schema 真相。
+
+**改动**：`parse_eval_course_jsonl` 改为整行透传 + 只补 `stage`/`seed` 规范键与
+`ok`/`win`/`cleared` 判据形态；`m1_game_row` 委托 `eval_rows.eval_row`，`policy`
+由调用方按权重覆盖，`targetMode` / `optionTelemetry` 按需补写。缺键语义与 per-tick
+一致（核心列 `None`，v8–v14 族整键省略，0 不当未知），历史行不回填。
+
+**验证**：`test_eval_ingest.py`（全量指标透传）、`test_eval_m1_pool.py`（parse
+透传 + stageId 2000+ 原值）；定向 37 pass；`nn-python-gate` ruff + mypy(1128 文件)
++ pytest **7164 passed / 13 skipped** 全绿。决策 → `DECISIONS.md
+§2026-11-29-m1-row-single-builder`。
+
 ## §175 intent 两课的 it10 评估「跑了但没落账」：stageJson 写错目录 + stdout 前缀污染；it0 基线补接（2026-11-29）
 
 **现场**：`hier-option-3x4` / `hier-option-def` 在 it10 各出现一条 `eval_summary`，但
