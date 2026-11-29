@@ -29,6 +29,28 @@
 
 ---
 
+## §458 P0-8 第四十二刀：发布与 push 夹具退出私有 import（2026-11-30）
+
+`test_role_routing` / `test_push_priority_dispatch` 不再从其它测试模块导入 `_publish`、
+`_publish_iter`、`_pump`、`_wait_until` 和 `_workers_with`。run/iter/push 三类确定性发布夹具
+分别住进 `tests/helpers/run_fixtures.py`、`tests/helpers/iter_fixtures.py` 与
+`tests/helpers/push_fixtures.py`；manifest 字段、plan/payload 字节、opt blob 条件、worker 登记和
+显式 `tick()` 打拍逻辑不变。push 发布从私有 `hub._stores[course]` 改为公开
+`hub.course_store(course)`，新 helper 只声明 `JobStore` / `PushHub` 结构协议，不引入生产私有名。
+
+环境突变与 monkeypatch 仍归消费方；hub 构造也保持本地。`test_push_priority_dispatch` 仅剩的
+`_hub` 跨测试 import 没有机械搬走：把它抄进新 helper 会把 `_HubQueue` / `_JobStore` 的私有生产
+import 带进零基线新文件，只是换账本。`test_role_routing` 自己拼同样的 hub，保留原有两条生产
+私有 import。
+
+**存量**：`test_role_routing` 私有 import **9 → 2**，`test_push_priority_dispatch`
+**6 → 1**，全仓私有 import **278/131 → 266/131**；monkeypatch 仍为 **2,126/262**，私有属性
+赋值仍为 **407/92**。五个直接受影响文件 **180 passed**，G21 / 文本断言 / sleep 守卫
+**13 passed**，Ruff 与 mypy 通过。完整 Python 门禁通过（76s），根 `bun run check` 通过（27s）、
+`bun run build` 通过（2s）。下一处生产接缝是 `test_log_diet` 剩余的 `_ensure_ts_code`。
+
+---
+
 ## §457 P0-8 第四十一刀：共享测试夹具退出私有 import（2026-11-30）
 
 `test_log_diet` 与 `test_remote_iter` 不再互相 import 测试模块里的 `_kick_chunks`、

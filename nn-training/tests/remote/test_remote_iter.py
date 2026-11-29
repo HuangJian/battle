@@ -60,7 +60,14 @@ from common.protocol import (
 from remote.download import TsCodeAsk
 from remote.publish_spec import LandSpec
 from tests.helpers.iter_exec import stub_exec
-from tests.helpers.iter_fixtures import STUB_FLAKY, STUB_HANG, one_game_spec, ts_zip
+from tests.helpers.iter_fixtures import (
+    STUB_FLAKY,
+    STUB_HANG,
+    iter_spec,
+    one_game_spec,
+    publish_iter,
+    ts_zip,
+)
 from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.iter_job import build_iter_spec
 from worker.iter_rollout import run_iter_rollout, scan_shard_dirs, verify_shards
@@ -96,44 +103,10 @@ def _mini_manifest(**over) -> dict:
         "data_fp": "d" * 64,
         "payload_sha256": "p" * 64,
         "kind": "iter",
-        "rollout": _spec(games=[(0, 0)]),
+        "rollout": iter_spec(games=[(0, 0)]),
     }
     m.update(over)
     return m
-
-
-def _argv(stage: int, seed: int, out: str, wver: str = "W" * 64) -> list[str]:
-    return [
-        "tools/sim/export-rl-rollout.ts",
-        "--weights",
-        INIT_WEIGHTS_NAME,
-        "--out",
-        out,
-        "--stages",
-        str(stage),
-        "--seeds",
-        str(seed),
-        "--max-ticks",
-        "12000",
-        "--difficulty",
-        "hard",
-        "--wver",
-        wver,
-        "--node-label",
-        "node",
-    ]
-
-
-def _spec(games: list[tuple[int, int]], **over) -> dict:
-    s = {
-        "argv": [_argv(st, sd, f"w{i}") for i, (st, sd) in enumerate(games)],
-        "wver": "W" * 64,
-        "workers": 2,
-        "game_timeout_sec": 0.0,
-        "bun": "bun",
-    }
-    s.update(over)
-    return s
 
 
 def _write_shard(d: Path, stage: int, seed: int, wver: str = "W" * 64) -> None:
@@ -192,12 +165,12 @@ def test_ppo_manifest_untouched_by_iter_support() -> None:
 
 def test_spec_rejects_unknown_keys_not_ignores() -> None:
     with pytest.raises(ProtocolError) as e:
-        validate_rollout_spec({**_spec([(0, 0)]), "surprise": 1})
+        validate_rollout_spec({**iter_spec([(0, 0)]), "surprise": 1})
     assert "未知字段" in str(e.value)
 
 
 def test_spec_argv_whitelist_rejects_arbitrary_executable() -> None:
-    bad = _spec([(0, 0)])
+    bad = iter_spec([(0, 0)])
     bad["argv"][0][0] = "sh"
     with pytest.raises(ProtocolError) as e:
         validate_rollout_spec(bad)
@@ -207,7 +180,7 @@ def test_spec_argv_whitelist_rejects_arbitrary_executable() -> None:
 
 @pytest.mark.parametrize("evil", ["../escape", "/abs/path", "~/x", ""])
 def test_spec_argv_paths_must_stay_inside_job_dir(evil: str) -> None:
-    bad = _spec([(0, 0)])
+    bad = iter_spec([(0, 0)])
     i = bad["argv"][0].index("--out") + 1
     bad["argv"][0][i] = evil
     with pytest.raises(ProtocolError):
@@ -226,7 +199,7 @@ def test_spec_argv_paths_must_stay_inside_job_dir(evil: str) -> None:
 )
 def test_spec_argv_weights_must_be_relative(evil: str) -> None:
     """盘符/UNC 路径必须在**任何平台**都被拒（节点的 cwd 契约不随 hub 内核变）。"""
-    bad = _spec([(0, 0)])
+    bad = iter_spec([(0, 0)])
     i = bad["argv"][0].index("--weights") + 1
     bad["argv"][0][i] = evil
     with pytest.raises(ProtocolError):
@@ -236,14 +209,14 @@ def test_spec_argv_weights_must_be_relative(evil: str) -> None:
 def test_spec_argv_plain_relative_paths_still_pass() -> None:
     """反向断言：收紧盘符判定不得误伤正常相对路径（含带点的目录名）。"""
     for ok in ("weights.json", "sub/dir/w.json", "./w.json", "w-1.2.json", "a_b/c.json"):
-        good = _spec([(0, 0)])
+        good = iter_spec([(0, 0)])
         i = good["argv"][0].index("--weights") + 1
         good["argv"][0][i] = ok
         assert validate_rollout_spec(good)["argv"][0][i] == ok
 
 
 def test_spec_rejects_duplicate_game() -> None:
-    bad = _spec([(0, 0), (0, 0)])
+    bad = iter_spec([(0, 0), (0, 0)])
     with pytest.raises(ProtocolError) as e:
         validate_rollout_spec(bad)
     assert "重复" in str(e.value)
@@ -251,7 +224,7 @@ def test_spec_rejects_duplicate_game() -> None:
 
 def test_spec_rejects_duplicated_stage_flag() -> None:
     """`--stages 0 --stages 1` 会被导出器只吃一个，而声明集可能按另一个算 ⇒ 拒收。"""
-    bad = _spec([(0, 0)])
+    bad = iter_spec([(0, 0)])
     bad["argv"][0] += ["--stages", "1"]
     with pytest.raises(ProtocolError) as e:
         validate_rollout_spec(bad)
@@ -260,7 +233,7 @@ def test_spec_rejects_duplicated_stage_flag() -> None:
 
 def test_spec_rejects_missing_out_or_weights() -> None:
     for flag in ("--out", "--weights"):
-        bad = _spec([(0, 0)])
+        bad = iter_spec([(0, 0)])
         a = bad["argv"][0]
         i = a.index(flag)
         bad["argv"][0] = a[:i] + a[i + 2 :]
@@ -270,11 +243,11 @@ def test_spec_rejects_missing_out_or_weights() -> None:
 
 def test_spec_workers_and_timeout_validated() -> None:
     # 0 = 节点自定（2026-10-09，plan/course-workers-removal §3-S2-1）；负值仍拒收。
-    assert validate_rollout_spec(_spec([(0, 0)], workers=0))["workers"] == 0
+    assert validate_rollout_spec(iter_spec([(0, 0)], workers=0))["workers"] == 0
     with pytest.raises(ProtocolError):
-        validate_rollout_spec(_spec([(0, 0)], workers=-1))
+        validate_rollout_spec(iter_spec([(0, 0)], workers=-1))
     with pytest.raises(ProtocolError):
-        validate_rollout_spec(_spec([(0, 0)], game_timeout_sec=-1))
+        validate_rollout_spec(iter_spec([(0, 0)], game_timeout_sec=-1))
 
 
 # ------------------------------------------------------------------ data_fp
@@ -285,7 +258,7 @@ def test_expected_data_fp_equals_actual_dirs_fp(tmp_path: Path) -> None:
 
     这条是节点侧 `verify_shards` 的立论基础——不是「像」，是同一个函数的两次调用。
     """
-    spec = validate_rollout_spec(_spec([(3, 7), (3, 8)]))
+    spec = validate_rollout_spec(iter_spec([(3, 7), (3, 8)]))
     for st, sd in ((3, 7), (3, 8)):
         _write_shard(tmp_path / shard_name(st, sd), st, sd)
     dirs = scan_shard_dirs(tmp_path)
@@ -293,7 +266,7 @@ def test_expected_data_fp_equals_actual_dirs_fp(tmp_path: Path) -> None:
 
 
 def test_declared_entries_follow_argv_order_independent_of_input() -> None:
-    spec = validate_rollout_spec(_spec([(9, 1), (3, 2)]))
+    spec = validate_rollout_spec(iter_spec([(9, 1), (3, 2)]))
     ents = iter_declared_entries(spec)
     assert [e[0] for e in ents] == [
         shard_name(9, 1),
@@ -305,7 +278,7 @@ def test_declared_entries_follow_argv_order_independent_of_input() -> None:
 def test_verify_shards_rejects_extra_and_missing(tmp_path: Path) -> None:
     import shutil
 
-    spec = validate_rollout_spec(_spec([(3, 7), (3, 8)]))
+    spec = validate_rollout_spec(iter_spec([(3, 7), (3, 8)]))
     exp = iter_expected_data_fp(spec)
     _write_shard(tmp_path / shard_name(3, 7), 3, 7)  # 少一局
     with pytest.raises(ProtocolError) as e:
@@ -329,7 +302,7 @@ def test_verify_shards_rejects_extra_and_missing(tmp_path: Path) -> None:
 
 def test_verify_shards_rejects_wver_drift(tmp_path: Path) -> None:
     """同 (stage,seed) 但 wver 不同 = 用别的权重采的语料 —— data_fp 必须露出来。"""
-    spec = validate_rollout_spec(_spec([(3, 7)]))
+    spec = validate_rollout_spec(iter_spec([(3, 7)]))
     _write_shard(tmp_path / shard_name(3, 7), 3, 7, wver="X" * 64)
     with pytest.raises(ProtocolError):
         verify_shards(tmp_path, iter_expected_data_fp(spec))
@@ -618,67 +591,6 @@ def test_build_iter_spec_dodge_and_custom_stage_flow_through() -> None:
 # ------------------------------------------------------------------ 发布 / 落位（hub 侧整链）
 
 
-def _publish_iter(
-    tmp_path: Path,
-    *,
-    games=((3, 7),),
-    slim: bool = False,
-    init_weights_path: str | None = None,
-    with_ckpt: bool = False,
-) -> tuple[dict, Path]:
-    """发布一份 kind=iter job。
-
-    `with_ckpt`：造上一轮的 `ppo_ckpt_remote`（**新形状 = 只有 opt.pt**）⇒ `use_opt_blob=True`。
-    它决定 payload 带不带 `init_weights.json`（旧条件 `not use_opt_blob or keep_init_weights`）：
-    有 opt blob ⇒ 不带（权重走 init blob）；首轮/导出包无 opt blob ⇒ 带（bundle 要它）。
-    """
-
-    w = tmp_path / "init_weights.json"
-    w.write_text('{"format":"nn-weights-json","params":{}}', encoding="utf-8")
-    jsonl = tmp_path / "run.jsonl"
-    jsonl.write_text("", encoding="utf-8")
-    ts = tmp_path / TS_CODE_NAME
-    ts.write_bytes(b"PK\x03\x04" + b"ts-bytes" * 10)
-    spec = validate_rollout_spec(_spec(list(games)))
-    ckpt = tmp_path / "it1" / "ppo_ckpt_remote"
-    if with_ckpt:
-        ckpt.mkdir(parents=True)
-        (ckpt / "opt.pt").write_bytes(b"adam-state")
-    m = publish_job(
-        PublishSpec(
-            job_root=tmp_path / "jobs",
-            jsonl_path=jsonl,
-            run_id="r",
-            it=1,
-            traj_dir=tmp_path / "traj",
-            shard_dirs=[],
-            commit="c" * 40,
-            code_sha256="z" * 64,
-            course='{"reward":{"formula":"score"}}',
-            course_fp="f" * 64,
-            corpus_fp="",
-            reward_formula="score",
-            formula_hash="h" * 40,
-            metrics_version=1,
-            gamma=0.995,
-            lam=0.95,
-            mode="per-tick",
-            epochs=1,
-            mb=512,
-            lr=3e-4,
-            init_weights_path=str(w) if init_weights_path is None else init_weights_path,
-            ckpt_remote_dir=str(ckpt) if with_ckpt else None,
-            kind="iter",
-            rollout_spec=spec,
-            ts_code_sha256="t" * 64,
-            ts_code_zip_path=ts,
-            slim=slim,
-        ),
-        log=lambda _m: None,
-    )
-    return m, w
-
-
 def _payload_names(tmp_path: Path, m: dict) -> set[str]:
     import tarfile as _tarfile
 
@@ -698,7 +610,7 @@ def test_publish_iter_slim_ships_init_blob_without_payload_weights(tmp_path: Pat
     """
     from common.protocol import BLOB_INIT, blob_path
 
-    m, w = _publish_iter(tmp_path, slim=True, with_ckpt=True)
+    m, w = publish_iter(tmp_path, slim=True, with_ckpt=True)
     jd = tmp_path / "jobs" / str(m["job_id"])
     assert m["slim"] is True and m["opt_sha"]
     assert m["init_weights_fp"] == hashlib.sha256(w.read_bytes()).hexdigest()
@@ -718,7 +630,7 @@ def test_publish_iter_first_round_keeps_payload_weights(tmp_path: Path) -> None:
     """
     from common.protocol import BLOB_INIT, blob_path
 
-    m, w = _publish_iter(tmp_path, slim=True)
+    m, w = publish_iter(tmp_path, slim=True)
     jd = tmp_path / "jobs" / str(m["job_id"])
     assert m["opt_sha"] == "", "首轮没有 ckpt_remote ⇒ 无 opt blob"
     assert blob_path(jd, BLOB_INIT).exists(), "init blob 仍落盘（节点走 W0，两条腿都在）"
@@ -735,7 +647,7 @@ def test_publish_iter_requires_init_weights(tmp_path: Path) -> None:
     from remote.hub_client import HubClientError
 
     with pytest.raises(HubClientError) as e:
-        _publish_iter(tmp_path, init_weights_path="")
+        publish_iter(tmp_path, init_weights_path="")
     assert "init 权重" in str(e.value)
 
 
@@ -748,7 +660,7 @@ def test_verify_and_land_extracts_opt_only_tar(tmp_path: Path) -> None:
     from remote.hub_client import verify_and_land
     from remote.worker import pack_opt_tar
 
-    m, w = _publish_iter(tmp_path)
+    m, w = publish_iter(tmp_path)
     ckpt_src = tmp_path / "ckpt_src"
     ckpt_src.mkdir()
     (ckpt_src / "opt.pt").write_bytes(b"\x00" * 32)
@@ -788,9 +700,8 @@ def test_publish_iter_manifest_and_layout(tmp_path: Path) -> None:
 
     from common.protocol import find_payload
 
-
-    spec = validate_rollout_spec(_spec([(3, 7), (3, 8)]))
-    m, w = _publish_iter(tmp_path, games=((3, 7), (3, 8)))
+    spec = validate_rollout_spec(iter_spec([(3, 7), (3, 8)]))
+    m, w = publish_iter(tmp_path, games=((3, 7), (3, 8)))
     assert m["kind"] == "iter"
     assert m["data_fp"] == iter_expected_data_fp(spec)
     assert m["ts_code_sha256"] == "t" * 64
@@ -811,7 +722,7 @@ def test_publish_iter_refuses_local_shards(tmp_path: Path) -> None:
     """混着发（既有本地 shard 又声明上云）= 双份采集 —— 发布端就拒。"""
     from remote.hub_client import HubClientError
 
-    spec = validate_rollout_spec(_spec([(3, 7)]))
+    spec = validate_rollout_spec(iter_spec([(3, 7)]))
     sd = tmp_path / shard_name(3, 7)
     _write_shard(sd, 3, 7)
     w = tmp_path / "w.json"
@@ -858,7 +769,7 @@ def test_publish_iter_needs_ts_code_sha(tmp_path: Path) -> None:
 
 def _publish_iter_missing_ts(tmp_path: Path) -> dict:
 
-    spec = validate_rollout_spec(_spec([(3, 7)]))
+    spec = validate_rollout_spec(iter_spec([(3, 7)]))
     w = tmp_path / "w.json"
     w.write_text("{}", encoding="utf-8")
     return publish_job(
@@ -902,7 +813,7 @@ def test_verify_and_land_iter_uses_declared_data_fp(tmp_path: Path) -> None:
     from common.protocol import encode_opt_tar, encode_weights_json
     from remote.hub_client import HubClientError, verify_and_land
 
-    m, w = _publish_iter(tmp_path)
+    m, w = publish_iter(tmp_path)
     buf = io.BytesIO()
     with _tarfile.open(fileobj=buf, mode="w:") as tf:
         info = _tarfile.TarInfo("model.pt")
@@ -982,10 +893,26 @@ def _stub_spec(tmp_path: Path, games: list[tuple[int, int]], **over) -> dict:
     stub.write_text(_STUB, encoding="utf-8")
     argv = []
     for i, (st, sd) in enumerate(games):
-        argv.append([str(stub), "--out", f"w{i}", "--stages", str(st), "--seeds", str(sd),
-                     "--wver", "W" * 64])
-    s = {"argv": argv, "wver": "W" * 64, "workers": 2, "game_timeout_sec": 0.0,
-         "bun": sys.executable}
+        argv.append(
+            [
+                str(stub),
+                "--out",
+                f"w{i}",
+                "--stages",
+                str(st),
+                "--seeds",
+                str(sd),
+                "--wver",
+                "W" * 64,
+            ]
+        )
+    s = {
+        "argv": argv,
+        "wver": "W" * 64,
+        "workers": 2,
+        "game_timeout_sec": 0.0,
+        "bun": sys.executable,
+    }
     s.update(over)
     return s
 
@@ -1121,7 +1048,9 @@ def test_workers_cap_falls_back_to_cores_on_garbage_env(monkeypatch: pytest.Monk
     assert iter_rollout.workers_cap() == 0
 
 
-def test_workers_cap_reads_the_container_quota_not_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_workers_cap_reads_the_container_quota_not_the_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """云机现场：`os.cpu_count()` 报 **224**（宿主机）而 cgroup 只给 **96** ⇒ 上限 **94**。
 
     这就是「不要把 96 核读成 240/224 核」那颗钉子：核数走 `common.platform_utils.effective_cores()`
@@ -1222,15 +1151,13 @@ def test_flaky_game_is_retried_in_place_and_round_succeeds(tmp_path: Path, monke
     shard = Path(out["shard_dirs"][0])
     assert (shard / "obs.npy").exists(), sorted(p.name for p in shard.iterdir())
     # 收下的必须是**重跑那一份**（`half=False`），不是被杀那一次留下的半截 manifest
-    assert json.loads((shard / "manifest.json").read_text()) ["half"] is False
+    assert json.loads((shard / "manifest.json").read_text())["half"] is False
     assert out["report"]["games"] == 1 and out["report"]["totalSamples"] == 2
     assert any("单局重试 2/3" in m and "rc=3" in m for m in msgs), msgs
     assert marker.exists()
 
 
-def test_clean_overrun_is_machine_stall_not_in_place_retry(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_clean_overrun_is_machine_stall_not_in_place_retry(tmp_path: Path, monkeypatch) -> None:
     """★ 清理超界 ⇒ **机器级停滞**（不就地重跑），且**重试行先于清理**（2026-10-07 评审 P0-1/P0-2）。
 
     旧形态两处都反着：`_clean_attempt` 裸调、且排在 `retry_line` **之前** —— 挂住的挂载点上
@@ -1332,8 +1259,14 @@ def test_run_one_game_self_kills_when_the_attempt_was_abandoned(
     with pytest.raises(UnreapableChildError) as ei:
         iter_rollout._run_one_game(
             iter_rollout.OneGameSpec(
-                sys.executable, argv, job_dir, tmp_path, "w0", 5.0,
-                log=msgs.append, abandoned=abandoned,
+                sys.executable,
+                argv,
+                job_dir,
+                tmp_path,
+                "w0",
+                5.0,
+                log=msgs.append,
+                abandoned=abandoned,
             )
         )
     assert "超界后自清" in str(ei.value) and "s0/d0" in str(ei.value)
@@ -1341,9 +1274,7 @@ def test_run_one_game_self_kills_when_the_attempt_was_abandoned(
     assert not (job_dir / "w0" / "rl_s0_seed0").exists(), "被放弃的尝试不许产出"
 
 
-def test_run_one_game_refuses_to_start_when_already_abandoned(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_run_one_game_refuses_to_start_when_already_abandoned(tmp_path: Path, monkeypatch) -> None:
     """被放弃的链**不再开写**：`Popen` 根本不该被构造（连 `mkdir` 之前就拦住）。"""
     _fast_watchdog(monkeypatch)
     script = tmp_path / "ok.py"
@@ -1362,8 +1293,14 @@ def test_run_one_game_refuses_to_start_when_already_abandoned(
     with pytest.raises(UnreapableChildError) as ei:
         iter_rollout._run_one_game(
             iter_rollout.OneGameSpec(
-                sys.executable, argv, job_dir, tmp_path, "w0", 5.0,
-                log=msgs.append, abandoned=abandoned,
+                sys.executable,
+                argv,
+                job_dir,
+                tmp_path,
+                "w0",
+                5.0,
+                log=msgs.append,
+                abandoned=abandoned,
             )
         )
     assert "不再开写" in str(ei.value)
@@ -1405,9 +1342,7 @@ def test_plan_without_timeout_uses_node_fallback_cap(tmp_path: Path, monkeypatch
     assert any("看门狗" in m and "兜底" in m for m in msgs), msgs
 
 
-def test_retry_gets_relaxed_cap_only_when_plan_did_not_set_one(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_retry_gets_relaxed_cap_only_when_plan_did_not_set_one(tmp_path: Path, monkeypatch) -> None:
     """重试的上限：plan 没给 ⇒ ×4；plan 给了 ⇒ 首次一字不改、**重试** ×`EXPLICIT_RETRY_FACTOR`。
 
     2026-10-25 修正（真机 y34-hitfix 云机段）：plan 写死 20s、三次尝试全 20s ⇒ 一条 stage-2000
@@ -1629,7 +1564,9 @@ def test_kill_and_reap_bounds_the_wait_and_books_the_leftover(monkeypatch) -> No
         pu.sweep_unreaped()
 
 
-def _flaky_popen(monkeypatch: pytest.MonkeyPatch, script: Path, *, fail_first: int) -> type[_FlakyPopen]:
+def _flaky_popen(
+    monkeypatch: pytest.MonkeyPatch, script: Path, *, fail_first: int
+) -> type[_FlakyPopen]:
     """把 `subprocess.Popen` 换成「前 `fail_first` 个**本局**子进程收不了尸」的替身。"""
     _FlakyPopen.real = subprocess.Popen
     _FlakyPopen.match = str(script)
@@ -1666,6 +1603,7 @@ def test_a_child_that_cannot_be_reaped_is_retried_in_round_never_failing(
     _fast_watchdog(monkeypatch)
     # 留 2 次好让「万一走了单局重跑」在日志里看得出来（默认 3 次会把重跑藏进正常重试里）
     monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 2)
+
     # ⚠ 硬顶值 = 本用例的固有开销：**第一次（替身）必须把硬顶跑满**才能走到「杀不掉」
     # 那条路。判据分档：**只裁替身那一次**（`_FlakyPopen.made < fail_first` = 替身还没
     # 被 spawn 过）—— 之后（整轮重投的真跑）给 20s。只按 `attempt <= 1` 分档不够：重投的
@@ -1752,9 +1690,7 @@ def test_reap_stall_round_retry_is_unbounded_unless_operator_caps_it(
     assert iter_rollout.round_retry_max() == 0
 
 
-def test_a_round_that_stalls_names_the_games_still_in_flight(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_a_round_that_stalls_names_the_games_still_in_flight(tmp_path: Path, monkeypatch) -> None:
     """★ 整轮停滞必须当场点名（带还在飞的局身份）。
 
     为什么（2026-09-25 现场）：进度行与心跳都挂在「有局结算」上 ⇒ 所有线程一起卡住时它们
@@ -2139,7 +2075,9 @@ class _IterStub:
 
 def _stub_iter_spec(monkeypatch) -> None:
     """`build_iter_spec` 需要真课程对象——本用例只验失败分类，规格换桩。"""
-    monkeypatch.setattr("worker.iter_job.build_iter_spec", lambda *a, **k: {"argv": [], "wver": "w"})
+    monkeypatch.setattr(
+        "worker.iter_job.build_iter_spec", lambda *a, **k: {"argv": [], "wver": "w"}
+    )
 
 
 class _SuccessfulIterStub(_IterStub):
@@ -2251,9 +2189,7 @@ def test_remote_iter_workers_zero_means_node_decides(tmp_path: Path, monkeypatch
 # 后者写一份 shards=0 的假精度统计。两处都已有显式跳过，这里锁住。
 
 
-def test_iter_stats_and_quota_check_skip_on_node_rollout(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_iter_stats_and_quota_check_skip_on_node_rollout(tmp_path: Path, monkeypatch) -> None:
     from trainer import loop_steps as ls
     from trainer.loop_steps import IterSupport
 
@@ -2333,13 +2269,16 @@ def test_rollout_reports_every_settled_game_to_the_progress_hook(
     monkeypatch.delitem(sys.modules, progress_hook.HOOK_NAME)
     job_dir2 = tmp_path / "job2"
     job_dir2.mkdir()
-    assert run_iter_rollout(
-        IterRunSpec(
-            job_dir=job_dir2,
-            spec=spec,
-            log=lambda _m: None,
-        )
-    )["report"]["games"] == 3
+    assert (
+        run_iter_rollout(
+            IterRunSpec(
+                job_dir=job_dir2,
+                spec=spec,
+                log=lambda _m: None,
+            )
+        )["report"]["games"]
+        == 3
+    )
 
 
 def test_volume_line_merges_into_the_rollout_line(tmp_path: Path, monkeypatch) -> None:

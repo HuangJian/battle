@@ -38,7 +38,6 @@ from common.protocol import (
     CAP_OFFLINE_PUSH,
     RESULT_READY_PATH,
     ProtocolError,
-    normalize_manifest,
     pick_push_worker,
     push_job_wants_hub_push,
     push_worker_from_node,
@@ -52,43 +51,18 @@ from remote.push_dispatch import PushDispatcher, PushDispatchSpec, PushWorkers
 from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers import net_seams
 from tests.helpers.http_server import serve_fast
+from tests.helpers.push_fixtures import (
+    PING_TIMEOUT,
+    publish_push,
+    pump,
+    push_manifest,
+    push_workers,
+    quiet,
+    wait_until,
+)
 from tests.helpers.push_worker import PAYLOAD, result_of
 
 # ------------------------------------------------------------------ 夹具与工具
-
-
-def _quiet(_msg: str) -> None:
-    pass
-
-
-def _manifest(jid: str, it: int = 1, *, dispatch: str = "push") -> dict:
-    """最小合法 manifest（必填齐全）；`dispatch` 是 hub 认领「这份活由我推」的字段。"""
-    m: dict = {
-        "proto": 1,
-        "runId": "push-run",
-        "it": it,
-        "job_id": jid,
-        "commit": "c" * 40,
-        "code_sha256": "z" * 64,
-        "course": '// course jsonc\n{"reward": {"formula": "score"}}',
-        "course_fp": "f" * 64,
-        "reward_formula": "score",
-        "formula_hash": "h" * 40,
-        "metrics_version": 1,
-        "gamma": 0.995,
-        "lam": 0.95,
-        "mode": "per-tick",
-        "seed": "s" * 64,
-        "epochs": 2,
-        "mb": 512,
-        "lr": 3e-4,
-        "init_weights_fp": "w" * 64,
-        "data_fp": "d" * 64,
-        "payload_sha256": "p" * 64,
-    }
-    if dispatch:
-        m["dispatch"] = dispatch
-    return normalize_manifest(m)
 
 
 def _hub(tmp_path: Path, courses: list[str]) -> _HubQueue:
@@ -97,51 +71,6 @@ def _hub(tmp_path: Path, courses: list[str]) -> _HubQueue:
         for c in courses
     }
     return _HubQueue(stores, order=courses)
-
-
-def _publish(hub: _HubQueue, course: str, jid: str, it: int = 1, *, dispatch: str = "push") -> dict:
-    """发布一份 job（真 store.publish：落 payload + manifest + 账本 job_pending）。
-
-    payload_sha256 必须是**真 sha**：假 worker 也照 worker_server 的契约逐字节对账
-    （否则「hub 推了一份坏 body」这类回归会被假 worker 放过去）。
-    """
-    m = _manifest(jid, it, dispatch=dispatch)
-    m["payload_sha256"] = hashlib.sha256(PAYLOAD).hexdigest()
-    hub._stores[course].publish(jid, m, PAYLOAD)
-    return m
-
-
-def _wait_until(pred, *, timeout: float = 5.0, step: float = 0.02) -> bool:
-    end = time.time() + timeout
-    while time.time() < end:
-        if pred():
-            return True
-        # sleep-ok: 轮询步长（等的是谓词/状态，超时只当挂起兜底）
-        time.sleep(step)
-    return bool(pred())
-
-
-#: 假 worker 的 HTTP 全在本机（正常 <5ms）——超时给足余量是因为门禁拿 xdist -n 12 跑：
-#: 满载时一次本机请求也能 >0.5s，过短的探测超时会把**健康** worker 误判为「没答」，
-#: 派发器随即把它当忙/离场 ⇒ 没有机器能接活 ⇒ 偶发红（2026-09-18 全量门禁实测）。
-_PING_TIMEOUT = 2.0
-
-
-def _pump(disp: PushDispatcher, pred, *, timeout: float = 20.0, step: float = 0.02) -> bool:
-    """持续打拍直到 pred 成立——模拟生产里派发循环（`start()` 的那条线程）。
-
-    测试用显式 `tick()` 而不是起线程：拍与断言在同一个线程里，失败可复现。
-    拍本身也是**探活**的驱动（`is_online` 只在 `ping_all()` 里更新），所以「落死判定→
-    回落队首→换人重推」这条链必须靠打拍推进。
-    """
-    end = time.time() + timeout
-    while time.time() < end:
-        if pred():
-            return True
-        disp.tick()
-        # sleep-ok: 轮询步长（打拍节奏：等的是谓词/状态，20s 只当挂起兜底）
-        time.sleep(step)
-    return bool(pred())
 
 
 # ------------------------------------------------------------------ ① 纯函数
@@ -157,7 +86,10 @@ def test_push_worker_from_node_mirrors_trainer_side_filter() -> None:
     }
     # 非 push 节点 / 显式停用 / 无 url —— 一律不进登记表
     assert push_worker_from_node({"id": "a", "url": "https://a"}) is None
-    assert push_worker_from_node({"id": "a", "url": "https://a", "gpu_push": True, "enabled": False}) is None
+    assert (
+        push_worker_from_node({"id": "a", "url": "https://a", "gpu_push": True, "enabled": False})
+        is None
+    )
     assert push_worker_from_node({"id": "a", "gpu_push": True}) is None
     assert push_worker_from_node("nope") is None
     # id 缺省回落 url、concurrency 显式值生效（缺省 1 = 单 GPU 一次一份）
@@ -202,14 +134,12 @@ def test_push_workers_capability_filtering(tmp_path: Path) -> None:
             {"id": "plain", "url": "https://plain"},
         ],
     )
-    gpu = PushWorkers(cfg, log=_quiet, ping_timeout=_PING_TIMEOUT)
+    gpu = PushWorkers(cfg, log=quiet, ping_timeout=PING_TIMEOUT)
     assert gpu.reload(force=True) is True
     assert [w["id"] for w in gpu.snapshot()] == ["g1", "both"]
     assert gpu.state()["capability"] == "gpu_push"
 
-    off = PushWorkers(
-        cfg, log=_quiet, ping_timeout=_PING_TIMEOUT, capability=CAP_OFFLINE_PUSH
-    )
+    off = PushWorkers(cfg, log=quiet, ping_timeout=PING_TIMEOUT, capability=CAP_OFFLINE_PUSH)
     assert off.reload(force=True) is True
     assert [w["id"] for w in off.snapshot()] == ["o1", "both"]
     assert off.state()["capability"] == "offline_push"
@@ -311,7 +241,7 @@ def test_blocked_nodes_are_visible_with_a_reason(tmp_path: Path) -> None:
             {"id": "gpu-only", "url": "https://g", "gpu_push": True, "enabled": False},
         ],
     )
-    ws = PushWorkers(cfg, log=_quiet, ping_timeout=_PING_TIMEOUT, capability=CAP_OFFLINE_PUSH)
+    ws = PushWorkers(cfg, log=quiet, ping_timeout=PING_TIMEOUT, capability=CAP_OFFLINE_PUSH)
     assert ws.reload(force=True) is True
     assert [w["id"] for w in ws.snapshot()] == ["ok"]
     blocked = {r["id"]: r["why"] for r in ws.state()["blocked"]}
@@ -327,7 +257,7 @@ def test_push_workers_hot_reload_and_probe(tmp_path: Path, worker_factory) -> No
     # 未知 ⇒ 当局忙）与端口号无关。
     dead = net_seams.dead_loopback_url()
     _write_cfg(cfg, [{"id": "g1", "url": dead, "gpu_push": True}])
-    ws = PushWorkers(cfg, log=_quiet, ping_timeout=_PING_TIMEOUT)
+    ws = PushWorkers(cfg, log=quiet, ping_timeout=PING_TIMEOUT)
     assert ws.reload(force=True) is True
     assert [w["id"] for w in ws.snapshot()] == ["g1"]
     # 内容没变 ⇒ 不再重读（mtime 判定）
@@ -380,36 +310,21 @@ def _dispatcher(
             poll_sec=poll_sec,
             timeout_sec=timeout_sec,
             push_attempts=push_attempts,
-            log=_quiet,
+            log=quiet,
         )
     )
-
-
-def _workers_with(tmp_path: Path, factory, *specs, now_fn=None) -> PushWorkers:
-    """登记表用**测试自己的**配置路径：绝不能落回仓库的 rl-config.json
-    （那会让用例依赖开发机上的真实节点列表——本机有 gpu_push 节点时行为就变了）。"""
-    ws = PushWorkers(
-        tmp_path / "push-config.json",
-        log=_quiet,
-        ping_sec=0.0,
-        ping_timeout=_PING_TIMEOUT,
-        now_fn=now_fn if now_fn is not None else time.time,
-    )
-    for i, (w, kw) in enumerate(specs):
-        ws.add({"id": kw.pop("id", f"g{i}"), "url": w.url, "authKey": "sekret", **kw})
-    return ws
 
 
 def test_dispatch_pushes_to_idle_worker_and_ingests_result(tmp_path: Path, worker_factory) -> None:
     """happy path：队首 push job → 空闲 worker → 结果按契约入账 → hub 端点能读到。"""
     w1 = worker_factory()
     hub = _hub(tmp_path, ["x2"])
-    m = _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    m = publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
 
     disp.tick()
-    assert _wait_until(lambda: hub.get_result("j" * 16) is not None), "结果应落盘"
+    assert wait_until(lambda: hub.get_result("j" * 16) is not None), "结果应落盘"
     assert w1.received == ["j" * 16]
     # 真 hub 端点读它（训练侧 wait_job 走的就是这条）：
     srv = make_server(hub, 0, "sekret", host="127.0.0.1")
@@ -449,21 +364,21 @@ def test_busy_worker_is_skipped_and_held_course_is_not_dispatched(
     busy = worker_factory(busy=True)
     idle = worker_factory()
     hub = _hub(tmp_path, ["on", "off"])
-    _publish(hub, "on", "a" * 16)
-    _publish(hub, "off", "b" * 16)
+    publish_push(hub, "on", "a" * 16)
+    publish_push(hub, "off", "b" * 16)
     hub.note_hold("off", worker_id="cloud-1", token="tok")
-    ws = _workers_with(tmp_path, worker_factory, (busy, {"id": "g1"}), (idle, {"id": "g2"}))
+    ws = push_workers(tmp_path, worker_factory, (busy, {"id": "g1"}), (idle, {"id": "g2"}))
     disp = _dispatcher(hub, ws)
 
     disp.tick()
-    assert _wait_until(lambda: idle.received == ["a" * 16])
+    assert wait_until(lambda: idle.received == ["a" * 16])
     assert busy.received == []
     # 被接管的课：队列里躺着也没人推（job 仍在池里等接管解除/掉线）
     assert hub.claimable_job_ids("off") == ["b" * 16]
     assert hub.role_blocked("b" * 16, "online").startswith("held:")
     assert hub.get_result("b" * 16) is None
     # 在线课推完即出结果
-    assert _wait_until(lambda: hub.get_result("a" * 16) is not None)
+    assert wait_until(lambda: hub.get_result("a" * 16) is not None)
 
 
 def test_bc_job_is_never_backed_up_by_the_push_leg(
@@ -479,11 +394,11 @@ def test_bc_job_is_never_backed_up_by_the_push_leg(
     w1 = worker_factory()
     hub = _hub(tmp_path, ["bc-c", "ppo-c"])
     # bc 那份手写发布：kind 决定它是不是双角色作业（`_publish` 的夹具不带 kind）
-    bc_m = _manifest("b" * 16)
+    bc_m = push_manifest("b" * 16)
     bc_m["kind"] = "bc"
     bc_m["payload_sha256"] = hashlib.sha256(PAYLOAD).hexdigest()
     hub._stores["bc-c"].publish("b" * 16, bc_m, PAYLOAD)
-    _publish(hub, "ppo-c", "p" * 16)
+    publish_push(hub, "ppo-c", "p" * 16)
     tried: list[tuple[str, str]] = []
 
     def spy(spec: LeaseSpec) -> str | None:
@@ -492,7 +407,7 @@ def test_bc_job_is_never_backed_up_by_the_push_leg(
         return None  # 一律不发租约：本用例只看「试没试哪一份」
 
     monkeypatch.setattr(hub, "claim", spy)
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     # 预置两条「主副本在飞」的派发账（真推送不在本用例范围：`_run_one` 不该被走到）
     for course, jid in (("bc-c", "b" * 16), ("ppo-c", "p" * 16)):
@@ -513,7 +428,9 @@ def test_bc_job_is_never_backed_up_by_the_push_leg(
     assert tried == [("p" * 16, CLAIM_MODE_BACKUP)], tried
 
 
-def _in_flight_primary(disp: PushDispatcher, jid: str, course: str, *, worker: str, url: str) -> None:
+def _in_flight_primary(
+    disp: PushDispatcher, jid: str, course: str, *, worker: str, url: str
+) -> None:
     """预置一条「主副本在飞」的派发账（真推送不在这些用例的范围，只摆状态）。"""
     disp._inflight[jid] = {
         "job_id": jid,
@@ -547,12 +464,12 @@ def test_backup_claim_of_settled_job_is_refused_by_the_store_gate(
     w1 = worker_factory()
     hub = _hub(tmp_path, ["c1"])
     jid = "j" * 16
-    _publish(hub, "c1", jid)
+    publish_push(hub, "c1", jid)
     # 主副本赢下首写（result/ 落盘）——它此刻可能还没 pop 在飞记录
     assert hub.store_result(jid, {"job_id": jid, "agg": {}}) is True
     assert hub.claimable_job_ids("c1") == [], "已落盘 ⇒ 出池（这一半是既有语义）"
 
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     _in_flight_primary(disp, jid, "c1", worker="gX", url="http://127.0.0.1:1")
     monkeypatch.setattr(disp, "job_priority_of", lambda _jid: PRIORITY_LOW)
@@ -563,7 +480,7 @@ def test_backup_claim_of_settled_job_is_refused_by_the_store_gate(
     # 立刻断言「什么也没收到」——**不需要** sleep 等「它会不会真发出去」（2026-11-01）：
     # `started` 是 `_dispatch` 里**唯一**的推送线程生成点（`t.start()` 之后紧接着 append），
     # 它为空 ⇒ 本进程此刻没有任何在飞的推送线程 ⇒ 这一读之后也不会有 POST 冒出来。
-    # 原来这里是 `_wait_until(timeout=2.0)`：绿的时候白等满 2s（这条用例 2.02s 全是它），
+    # 原来这里是 `wait_until(timeout=2.0)`：绿的时候白等满 2s（这条用例 2.02s 全是它），
     # 而红的时候上面第一条断言就已经当场红（收到与否是同一事实的另一面）。
     assert w1.received == [], f"已结算的活被推给了机器（白烧一轮 GPU）：{w1.received}"
     assert disp.state()["pushed"] == 0
@@ -587,8 +504,8 @@ def test_dispatch_reads_its_own_state_once_per_tick(
     w1 = worker_factory()
     hub = _hub(tmp_path, ["c1"])
     jid = "j" * 16
-    _publish(hub, "c1", jid)
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    publish_push(hub, "c1", jid)
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     _in_flight_primary(disp, jid, "c1", worker="g1", url=w1.url)
     popped = {"n": 0}
@@ -605,7 +522,7 @@ def test_dispatch_reads_its_own_state_once_per_tick(
     assert popped["n"] == 1, "夹具没走到「备份值不值得开」那一步"
     assert tick["started"] == [], tick
     # 与上一条同理（2026-11-01）：`started` 空 = 没有推送线程，立刻断言即可，
-    # 原来的 `_wait_until(timeout=2.0)` 在绿的情形下白等满 2s（这条用例 2.01s 全是它）。
+    # 原来的 `wait_until(timeout=2.0)` 在绿的情形下白等满 2s（这条用例 2.01s 全是它）。
     assert w1.received == [], f"同一份活被推给刚跑完它的机器：{w1.received}"
     assert disp.state()["pushed"] == 0
 
@@ -617,17 +534,17 @@ def test_dead_worker_requeues_to_queue_head_and_another_worker_takes_it(
     dying = worker_factory(complete=False)
     rescue = worker_factory()
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (dying, {"id": "g1"}), (rescue, {"id": "g2"}))
+    publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (dying, {"id": "g1"}), (rescue, {"id": "g2"}))
     disp = _dispatcher(hub, ws)
 
     disp.tick()  # ping 全绿 → 派给 g1（队首/注册序）
-    assert _wait_until(lambda: dying.received == ["j" * 16])
+    assert wait_until(lambda: dying.received == ["j" * 16])
 
     dying.fail_ping = True  # 推出去之后这台挂了（结果永远出不来）
     disp.timeout_sec = 60.0  # 把兜底上限拉远：本次要验证的是「探活判死」而不是超时
-    assert _pump(disp, lambda: disp.requeued >= 1), "失联必须触发回落"
-    assert _pump(disp, lambda: hub.get_result("j" * 16) is not None)
+    assert pump(disp, lambda: disp.requeued >= 1), "失联必须触发回落"
+    assert pump(disp, lambda: hub.get_result("j" * 16) is not None)
     assert rescue.received == ["j" * 16], "回落队首后必须改推另一台"
     assert dying.received == ["j" * 16], "跑死它的那台不得再拿同一份活"
     assert disp.state()["avoid"]["j" * 16] == ["g1"]
@@ -638,12 +555,12 @@ def test_push_timeout_requeues(tmp_path: Path, worker_factory) -> None:
     """兜底上限：worker 一直吊着（202）⇒ 到点回落队首换人（不等训练侧 30min 超时）。"""
     slow = worker_factory(complete=False)
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (slow, {"id": "g1"}))
+    publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (slow, {"id": "g1"}))
     disp = _dispatcher(hub, ws, timeout_sec=0.2)
 
     disp.tick()
-    assert _pump(disp, lambda: disp.requeued >= 1)
+    assert pump(disp, lambda: disp.requeued >= 1)
     assert hub.get_result("j" * 16) is None
     assert disp.state()["pushed"] == 1 and slow.received == ["j" * 16]
     # 回落 = 租约已放掉：job 立刻回到可领池（换 worker 的下一次 tick 会重新挑）
@@ -655,22 +572,20 @@ def test_worker_refusing_job_requeues_to_another(tmp_path: Path, worker_factory)
     refusing = worker_factory(refuse=True)
     ok = worker_factory()
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (refusing, {"id": "g1"}), (ok, {"id": "g2"}))
+    publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (refusing, {"id": "g1"}), (ok, {"id": "g2"}))
     # attempts=1：本用例测的是**调度层**「409 ⇒ 回落队首换一台」，不是 push_client 的
     # 瞬时重试梯子（2s/4s 退避白等 6s，2026-09-20 耗时预算揭出）。梯子本身由下面
     # test_submit_job_transient_retry_ladder 直接钉住（快、不打真 sleep）。
     disp = _dispatcher(hub, ws, push_attempts=1)
 
     disp.tick()
-    assert _pump(disp, lambda: hub.get_result("j" * 16) is not None)
+    assert pump(disp, lambda: hub.get_result("j" * 16) is not None)
     assert refusing.received == [] and ok.received == ["j" * 16]
     assert disp.state()["requeued"] >= 1
 
 
-def test_single_worker_cooldown_expires_and_job_is_retried(
-    tmp_path: Path, worker_factory
-) -> None:
+def test_single_worker_cooldown_expires_and_job_is_retried(tmp_path: Path, worker_factory) -> None:
     """单 worker 池里的避让必须**会过期**（★2026-10-30 真机：z2-r5g2lr 停在 it15 94 分钟）。
 
     事故链：gpu_push 池只有一台 kaggleC → 推 it15 那一下撞上 trycloudflare 换 URL
@@ -685,11 +600,11 @@ def test_single_worker_cooldown_expires_and_job_is_retried(
     """
     flaky = worker_factory(refuse=True)
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
+    publish_push(hub, "x2", "j" * 16)
     clock = {"t": 1000.0}  # 假钟：冷却窗由它推进，不与墙钟/负载赛跑
     # Same-clock fix as test_slow_result (2026-11-06): registry + dispatcher must share
-    # the fake clock or re-pinging dies after the first probe (see _workers_with).
-    ws = _workers_with(tmp_path, worker_factory, (flaky, {"id": "g1"}), now_fn=lambda: clock["t"])
+    # the fake clock or re-pinging dies after the first probe (see push_workers).
+    ws = push_workers(tmp_path, worker_factory, (flaky, {"id": "g1"}), now_fn=lambda: clock["t"])
     logs: list[str] = []
     disp = PushDispatcher(
         PushDispatchSpec(
@@ -706,7 +621,7 @@ def test_single_worker_cooldown_expires_and_job_is_retried(
     )
 
     disp.tick()  # 推给唯一那台 → 409 拒收 → 回落 + 避让
-    assert _wait_until(lambda: disp.state()["requeued"] >= 1)
+    assert wait_until(lambda: disp.state()["requeued"] >= 1)
     assert disp.state()["avoid"]["j" * 16] == ["g1"]
 
     flaky.refuse = False  # 节点恢复（当晚的等价物：tunnel 已换到新 URL）
@@ -716,7 +631,7 @@ def test_single_worker_cooldown_expires_and_job_is_retried(
     assert any("冷却" in ln for ln in logs), f"跳过时必须留一行可查的日志：{logs[-6:]}"
 
     clock["t"] += 601.0  # 冷却到期
-    assert _pump(disp, lambda: hub.get_result("j" * 16) is not None), (
+    assert pump(disp, lambda: hub.get_result("j" * 16) is not None), (
         "冷却到期必须重试——否则单 worker 机群会把一次瞬时抖动变成本课程的永久停摆"
     )
     assert flaky.received == ["j" * 16]
@@ -734,8 +649,8 @@ def test_slow_upload_logs_a_loud_line(tmp_path: Path, worker_factory, monkeypatc
 
     w1 = worker_factory()
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     logs: list[str] = []
     disp = PushDispatcher(
         PushDispatchSpec(
@@ -751,7 +666,7 @@ def test_slow_upload_logs_a_loud_line(tmp_path: Path, worker_factory, monkeypatc
 
     monkeypatch.setattr(pc, "submit_job", slow_submit)
     disp.tick()
-    assert _wait_until(lambda: disp.state()["slow_upload"] >= 1), logs[-5:]
+    assert wait_until(lambda: disp.state()["slow_upload"] >= 1), logs[-5:]
 
 
 def test_slow_result_fetch_logs_a_loud_line(tmp_path: Path, worker_factory, monkeypatch) -> None:
@@ -764,14 +679,14 @@ def test_slow_result_fetch_logs_a_loud_line(tmp_path: Path, worker_factory, monk
 
     w1 = worker_factory()
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
+    publish_push(hub, "x2", "j" * 16)
     clock = {"t": 1000.0}
     # Same clock for registry and dispatcher (flake, 2026-11-06): PushDispatcher.tick()
     # decides "due to ping" by now - workers.last_ping_at(). Workers default to real time,
     # so a frozen fake clock (1000.0) vs real epoch (~1.7e9) makes the delta hugely
     # negative after the first ping -> never re-ping -> if that one ping misses under
     # xdist load, the worker is forever offline and nothing dispatches.
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}), now_fn=lambda: clock["t"])
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}), now_fn=lambda: clock["t"])
     logs: list[str] = []
     disp = PushDispatcher(
         PushDispatchSpec(
@@ -799,10 +714,9 @@ def test_slow_result_fetch_logs_a_loud_line(tmp_path: Path, worker_factory, monk
     # Wait for the counter, not just the result: accept_result() makes the result visible
     # before _warn_slow_result() increments slow_result, so waiting only on get_result
     # can return (and assert) before the increment lands under load.
-    assert _pump(
+    assert pump(
         disp,
-        lambda: hub.get_result("j" * 16) is not None
-        and disp.state()["slow_result"] >= 1,
+        lambda: hub.get_result("j" * 16) is not None and disp.state()["slow_result"] >= 1,
     ), logs[-5:]
 
 
@@ -879,7 +793,11 @@ def test_submit_job_transient_retry_ladder(monkeypatch) -> None:
             "http://node.local",
             "tok",
             pc.JobUpload(
-                manifest=manifest, payload_zip=b"payload", code_zip=None, attempts=3, log=lambda _m: None
+                manifest=manifest,
+                payload_zip=b"payload",
+                code_zip=None,
+                attempts=3,
+                log=lambda _m: None,
             ),
         )
     assert calls["n"] == 3, calls
@@ -894,12 +812,12 @@ def test_tampered_result_is_rejected_not_stored(tmp_path: Path, worker_factory) 
     """
     bad = worker_factory(tamper=True)
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (bad, {"id": "g1"}))
+    publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (bad, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
 
     disp.tick()
-    assert _pump(disp, lambda: disp.requeued >= 1)
+    assert pump(disp, lambda: disp.requeued >= 1)
     assert hub.get_result("j" * 16) is None, "对不上账的结果绝不能落盘"
     assert not (tmp_path / "x2" / "remote-jobs" / ("j" * 16) / "result").exists()
     assert hub.claimable_job_ids("x2") == ["j" * 16]
@@ -909,8 +827,8 @@ def test_pull_job_head_is_not_pushed(tmp_path: Path, worker_factory) -> None:
     """队首不归 hub 推（`dispatch` 缺席 = pull/本机）⇒ 本拍一份都不推，且不越过它。"""
     w1 = worker_factory()
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "p" * 16, dispatch="")  # 队首：pull 活
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    publish_push(hub, "x2", "p" * 16, dispatch="")  # 队首：pull 活
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
 
     for _ in range(3):
@@ -923,9 +841,9 @@ def test_pull_job_head_is_not_pushed(tmp_path: Path, worker_factory) -> None:
 def test_no_idle_worker_leaves_job_at_head(tmp_path: Path, worker_factory) -> None:
     """没有空闲 worker ⇒ 什么都不推（等下一拍），job 留在队首、无租约残留。"""
     hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
+    publish_push(hub, "x2", "j" * 16)
     ws = PushWorkers(
-        tmp_path / "push-config.json", log=_quiet, ping_sec=0.0, ping_timeout=_PING_TIMEOUT
+        tmp_path / "push-config.json", log=quiet, ping_sec=0.0, ping_timeout=PING_TIMEOUT
     )
     disp = _dispatcher(hub, ws)
 
@@ -948,7 +866,7 @@ def _queue_worker(tmp_path: Path, started: list[str]):
     srv = make_worker_server(WorkerServerSpec(state=state, port=0, token="sekret"))
     # 构造时注入的是真 starter（会跑 run_job/PPO）——在任何 POST 之前换掉。
     state.set_starter(lambda jid, item: started.append(jid))
-    # `_manifest` 的 code_sha256 恒为 "z"*64：在节点侧造一个「已缓存」标记，
+    # `push_manifest` 的 code_sha256 恒为 "z"*64：在节点侧造一个「已缓存」标记，
     # 否则 `submit_job` 会因「节点无 code 缓存且本次未携带 code.zip」直接回落
     # （那是另一条腿的契约，不该陪跑预推用例）。
     cache = state.work_dir / "code_cache"
@@ -961,12 +879,12 @@ def _queue_worker(tmp_path: Path, started: list[str]):
 
 def _two_course_hub(tmp_path: Path) -> tuple[_HubQueue, dict[str, dict]]:
     hub = _hub(tmp_path, ["a", "b"])
-    return hub, {"a": _publish(hub, "a", "a" * 16), "b": _publish(hub, "b", "b" * 16)}
+    return hub, {"a": publish_push(hub, "a", "a" * 16), "b": publish_push(hub, "b", "b" * 16)}
 
 
 def _worker_registry(tmp_path: Path, url: str) -> PushWorkers:
     ws = PushWorkers(
-        tmp_path / "push-config.json", log=_quiet, ping_sec=0.0, ping_timeout=_PING_TIMEOUT
+        tmp_path / "push-config.json", log=quiet, ping_sec=0.0, ping_timeout=PING_TIMEOUT
     )
     ws.add({"id": "g1", "url": url, "authKey": "sekret"})
     return ws
@@ -995,22 +913,20 @@ def test_push_ahead_queues_the_next_job_and_defers_start_marker(tmp_path: Path) 
             timeout_sec=10.0,
             push_ahead=1,
             now_fn=lambda: clock[0],
-            log=_quiet,
+            log=quiet,
         )
     )
     try:
         # `ping=True`：假时钟是**冻结**的，靠它判「到点探活」永远不 due（那需要墙钟推进）。
         disp.tick(ping=True)
-        assert _wait_until(lambda: len(started) == 1), disp.state()
+        assert wait_until(lambda: len(started) == 1), disp.state()
         first = started[0]
         first_course = "a" if first == "a" * 16 else "b"
         second_course = "b" if first_course == "a" else "a"
         second = second_course * 16
 
         disp.tick(ping=True)  # 忙机 + 还有接单位 ⇒ 预推第二份
-        assert _wait_until(
-            lambda: (state.get(second) or {}).get("state") == "queued"
-        ), disp.state()
+        assert wait_until(lambda: (state.get(second) or {}).get("state") == "queued"), disp.state()
         assert state.queued() == 1
         assert hub.job_status(second)["computing_at"] is None
 
@@ -1019,17 +935,12 @@ def test_push_ahead_queues_the_next_job_and_defers_start_marker(tmp_path: Path) 
         state.kick()
         # 先把第一份收尾干净再跳钟（否则假时钟越过 a 的 10s 预算、而 hub 还没收到它的
         # 结果时，会被「无结果」回落——那是测试自己挤出来的竞态，不是被测语义）。
-        assert _wait_until(lambda: hub.get_result(first) is not None)
-        assert _wait_until(lambda: second in started), (started, disp.state())
+        assert wait_until(lambda: hub.get_result(first) is not None)
+        assert wait_until(lambda: second in started), (started, disp.state())
         clock[0] += 5.0  # 总龄 13s > timeout 10s，但开算后才 5s
-        assert _wait_until(
-            lambda: hub.job_status(second)["computing_at"]
-            is not None
-        ), disp.state()
+        assert wait_until(lambda: hub.job_status(second)["computing_at"] is not None), disp.state()
         state.set_result(second, result_of(ms[second_course]))
-        assert _wait_until(
-            lambda: hub.get_result(second) is not None
-        ), disp.state()
+        assert wait_until(lambda: hub.get_result(second) is not None), disp.state()
         assert disp.state()["requeued"] == 0
     finally:
         disp.stop()
@@ -1051,12 +962,12 @@ def test_push_ahead_zero_keeps_the_busy_worker_untouched(tmp_path: Path) -> None
             poll_sec=0.01,
             timeout_sec=10.0,
             push_ahead=0,
-            log=_quiet,
+            log=quiet,
         )
     )
     try:
         disp.tick()
-        assert _wait_until(lambda: len(started) == 1), disp.state()
+        assert wait_until(lambda: len(started) == 1), disp.state()
         for _ in range(3):
             # `started` 是**唯一**的推送线程生成点 ⇒ 每拍同步断言「没有起新的推送」，
             # 不必用 `time.sleep(0.05)` 赌「多收的那一份还没到」（2026-11-01：3 拍白付 0.15s；
@@ -1117,15 +1028,15 @@ def test_trainer_publish_with_dispatch_flag_flows_through_hub_push(
             init_weights_path=str(wfile),
             dispatch="push",
         ),
-        log=_quiet,
+        log=quiet,
     )
     jid = m["job_id"]
     assert m["dispatch"] == "push" and push_job_wants_hub_push(m)
 
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     disp.tick()
-    assert _wait_until(lambda: store.get_result(jid) is not None)
+    assert wait_until(lambda: store.get_result(jid) is not None)
     assert w1.received == [jid]
     got = store.get_result(jid)
     assert got is not None and got["data_fp"] == m["data_fp"]
@@ -1134,7 +1045,7 @@ def test_trainer_publish_with_dispatch_flag_flows_through_hub_push(
 def test_push_workers_admin_endpoint(tmp_path: Path, worker_factory) -> None:
     """`GET/POST /admin/push-workers`：看登记表与派发器状态；运行时增删；未启用时 409。"""
     hub = _hub(tmp_path, ["x2"])
-    ws = _workers_with(tmp_path, worker_factory)
+    ws = push_workers(tmp_path, worker_factory)
     disp = _dispatcher(hub, ws)
     srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
     th = serve_fast(srv)
@@ -1188,7 +1099,7 @@ def test_admin_push_workers_read_face_never_returns_credentials(
     registry、`reload` 的 workers、派发器 `inflight[]`（`key`/`lease`）、离线 `assignments[]`。
     """
     hub = _hub(tmp_path, ["x2"])
-    ws = _workers_with(tmp_path, worker_factory)
+    ws = push_workers(tmp_path, worker_factory)
     ws.add({"id": "g1", "url": "https://w1.example", "authKey": "sekret-key"})
     disp = _dispatcher(hub, ws)
     srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
@@ -1275,9 +1186,7 @@ def _send(req: urllib.request.Request) -> tuple[int, dict]:
 # ------------------------------------------------------------------ 结果就绪通知（2026-10-26）
 
 
-def test_result_ready_wakes_the_waiter_within_one_poll(
-    tmp_path: Path, worker_factory
-) -> None:
+def test_result_ready_wakes_the_waiter_within_one_poll(tmp_path: Path, worker_factory) -> None:
     """worker 敲一下 ⇒ 派发器**立刻**来取（不必等满 `poll_sec`）。
 
     旧行为（只有定时轮询）在这里必红：worker 侧第一次 GET 已回 202，随后睡满 5s；
@@ -1286,28 +1195,28 @@ def test_result_ready_wakes_the_waiter_within_one_poll(
     w1 = worker_factory(complete=False)
     hub = _hub(tmp_path, ["x2"])
     jid = "r" * 16
-    m = _publish(hub, "x2", jid)
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    m = publish_push(hub, "x2", jid)
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws, poll_sec=5.0, timeout_sec=60.0)
 
     disp.tick()
-    assert _wait_until(lambda: jid in w1.received), "派发器应把活推给假 worker"
-    assert _wait_until(lambda: jid in w1.polled), "等待线程应先问过一次（拿到 202）"
+    assert wait_until(lambda: jid in w1.received), "派发器应把活推给假 worker"
+    assert wait_until(lambda: jid in w1.polled), "等待线程应先问过一次（拿到 202）"
 
     # 第一下：只叫醒、不造结果——被叫醒的 GET 仍应看到 202（结果还没放）。
     assert disp.note_ready(jid) is True
-    assert _wait_until(
-        lambda: w1.polled.count(jid) >= 2, timeout=3.0
-    ), "通知应让等待线程立刻再问一次（旧行为要等满 5s 的那一拍）"
+    assert wait_until(lambda: w1.polled.count(jid) >= 2, timeout=3.0), (
+        "通知应让等待线程立刻再问一次（旧行为要等满 5s 的那一拍）"
+    )
     assert hub.get_result(jid) is None, "通知本身绝不能入账"
 
     with w1._lock:
         w1.results[jid] = result_of(m)
     assert disp.note_ready(jid) is True
     t0 = time.monotonic()
-    assert _wait_until(
-        lambda: hub.get_result(jid) is not None, timeout=3.0
-    ), "通知后结果应在 3s 内落地（旧行为要等满 5s 的那一拍）"
+    assert wait_until(lambda: hub.get_result(jid) is not None, timeout=3.0), (
+        "通知后结果应在 3s 内落地（旧行为要等满 5s 的那一拍）"
+    )
     # timing-ok: 夹具模拟——poll_sec=5s，「3s 内落地」区分「被叫醒」与「等满一拍」。
     assert time.monotonic() - t0 < 3.0
 
@@ -1321,8 +1230,8 @@ def test_result_ready_endpoint_auth_and_shapes(tmp_path: Path, worker_factory) -
     """
     hub = _hub(tmp_path, ["x2"])
     jid = "e" * 16
-    _publish(hub, "x2", jid)
-    ws = _workers_with(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
+    publish_push(hub, "x2", jid)
+    ws = push_workers(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
     th = serve_fast(srv)
@@ -1336,7 +1245,7 @@ def test_result_ready_endpoint_auth_and_shapes(tmp_path: Path, worker_factory) -
         # 错 token 401（且不影响随后的正确调用）
         assert _post_ready(base, jid, "wrong")[0] == 401
         assert _post_ready(base, jid, "sekret")[0] == 200
-        # 派发器缺省 token 之外，任一登记 worker 的 authKey 也认（`_workers_with` 写的是 sekret）
+        # 派发器缺省 token 之外，任一登记 worker 的 authKey 也认（`push_workers` 写的是 sekret）
         assert disp.worker_token_ok("sekret") is True
         assert disp.worker_token_ok("wrong") is False
     finally:
@@ -1371,8 +1280,10 @@ def test_start_beacon_failure_is_logged(tmp_path: Path) -> None:
             raise OSError("hub 不可达")
 
     # 登记表在本用例里没人读（`_mark_started` 只碰 hub + 日志），给一份空表即可。
-    ws = PushWorkers(tmp_path / "push.json", log=_quiet)
-    disp = PushDispatcher(PushDispatchSpec(hub=_BrokenHub(), workers=ws, token="sekret", log=logs.append))
+    ws = PushWorkers(tmp_path / "push.json", log=quiet)
+    disp = PushDispatcher(
+        PushDispatchSpec(hub=_BrokenHub(), workers=ws, token="sekret", log=logs.append)
+    )
     disp._mark_started("jid-beacon-1", "w1")
 
     assert len(logs) == 1, logs
@@ -1381,9 +1292,7 @@ def test_start_beacon_failure_is_logged(tmp_path: Path) -> None:
     assert cause.startswith("OSError('hub 不可达')")
 
 
-def test_a_priority_bug_is_not_read_as_nobody_is_doing_it(
-    tmp_path: Path, worker_factory
-) -> None:
+def test_a_priority_bug_is_not_read_as_nobody_is_doing_it(tmp_path: Path, worker_factory) -> None:
     """`job_priority_of` 的判据（P0-7 第二十二批）：进程内本地读面，不许再宽捕。
 
     `PRIORITY_HIGHEST` 的语义是「没人在做这一份」⇒ **备份不派**。旧宽捕把 hub 方法自己的
@@ -1393,7 +1302,7 @@ def test_a_priority_bug_is_not_read_as_nobody_is_doing_it(
     from common.protocol import PRIORITY_HIGHEST
 
     hub = _hub(tmp_path, ["ppo-c"])
-    disp = _dispatcher(hub, _workers_with(tmp_path, worker_factory, (worker_factory(), {})))
+    disp = _dispatcher(hub, push_workers(tmp_path, worker_factory, (worker_factory(), {})))
 
     class _BuggyHub:
         def job_priority_of(self, _jid: str) -> str:

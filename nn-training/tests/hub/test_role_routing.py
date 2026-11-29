@@ -48,6 +48,9 @@ from hub.server import _HubQueue, _JobStore
 from hub.store_leases import LeaseSpec
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec
 from tests.helpers.hub_poll import ROLE_HEADER as HELPER_ROLE_HEADER
+from tests.helpers.iter_fixtures import publish_iter
+from tests.helpers.push_fixtures import publish_push, pump, push_workers
+from tests.helpers.run_fixtures import publish_run
 
 JID = "j" * 16
 OFF_JID = "k" * 16
@@ -84,6 +87,14 @@ def _manifest(jid: str = JID, **over: object) -> dict:
 
 def _store(tmp_path: Path) -> _JobStore:
     return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+
+
+def _hub(tmp_path: Path, courses: list[str]) -> _HubQueue:
+    stores = {
+        c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
+        for c in courses
+    }
+    return _HubQueue(stores, order=courses)
 
 
 # ═══════════════════════════ ① 映射（纯函数） ═══════════════════════════
@@ -177,9 +188,7 @@ def test_publish_writes_role_from_the_kind_snapshot(tmp_path: Path) -> None:
 
     为什么断言盘上那份：hub 的闸读的是 `job_root/<id>/manifest.json`，不是内存里的返回值。
     """
-    from tests.worker.test_run_segment import _publish as _publish_run
-
-    m, _plan = _publish_run(tmp_path, n=2)
+    m, _plan = publish_run(tmp_path, n=2)
     assert m["kind"] == "run"
     assert m[ROLE_FIELD] == ROLE_OFFLINE
     on_disk = json.loads(
@@ -191,21 +200,17 @@ def test_publish_writes_role_from_the_kind_snapshot(tmp_path: Path) -> None:
 
 def test_publish_writes_online_role_for_iter_jobs(tmp_path: Path) -> None:
     """`kind=iter`（整轮上云，节点只做一轮）⇒ 在线盘的活。"""
-    from tests.remote.test_remote_iter import _publish_iter
-
-    m, _ = _publish_iter(tmp_path)
+    m, _ = publish_iter(tmp_path)
     assert m["kind"] == "iter"
     assert m[ROLE_FIELD] == ROLE_ONLINE
 
 
 def test_publish_role_override_is_honored(tmp_path: Path) -> None:
     """显式 `role=` 覆盖 kind 推导（离线盘手工排活 / 将来加 kind 时的逃生口）。"""
-    from tests.worker.test_run_segment import _publish as _publish_run
-
-    m, _ = _publish_run(tmp_path, n=2, role="online")
+    m, _ = publish_run(tmp_path, n=2, role="online")
     assert m["kind"] == "run" and m[ROLE_FIELD] == ROLE_ONLINE
     # 非法的覆盖值**不**静默生效（回落 kind 快照，而不是把垃圾写进字段）
-    m2, _ = _publish_run(tmp_path, n=2, role="nonsense")
+    m2, _ = publish_run(tmp_path, n=2, role="nonsense")
     assert m2[ROLE_FIELD] == ROLE_OFFLINE
 
 
@@ -234,11 +239,12 @@ def test_role_gate_lives_in_the_lease_critical_section() -> None:
     # `common/manifest.py`；将来再加双角色 kind 只改那一行）。
     j = src.index("def role_blocked(")
     gate = src[j : j + 2200]
-    assert "if self.job_kind(job_id) not in BOTH_ROLE_KINDS and self.job_role(job_id) != role" in gate
-    assert "return self.hold_blocked()" in gate
     assert (
-        gate.index("self.job_kind(job_id) not in BOTH_ROLE_KINDS")
-        < gate.index("self.hold_blocked()")
+        "if self.job_kind(job_id) not in BOTH_ROLE_KINDS and self.job_role(job_id) != role" in gate
+    )
+    assert "return self.hold_blocked()" in gate
+    assert gate.index("self.job_kind(job_id) not in BOTH_ROLE_KINDS") < gate.index(
+        "self.hold_blocked()"
     ), "Q5 的分支顺序是语义：双角色豁免 → 角色 → hold"
     # 判据本身不许再读停摆位（注释里提它是为了让后人知道为什么删了）
     assert "self.parked" not in gate, "旧停摆闸不许回来（M1c 已删：模式不再是派发输入）"
@@ -263,7 +269,7 @@ def test_hold_mirror_is_synced_from_the_dispatch_record_on_startup(tmp_path: Pat
                     "at": time.time(),
                     "last_progress_at": time.time(),
                     "touch_at": time.time(),
-                }
+                },
             }
         ),
         encoding="utf-8",
@@ -321,10 +327,7 @@ _EXPECTED_CALL_SITES: dict[tuple[str, str], int] = {
 #: 为什么是目录而不是三个文件名：枚举式判据的强度全在扫描面上——只列已知文件，第 5 条路径
 #: 只要落在一个新拆出来的 `hub/*.py` 里就不见了（而它的表现是静默的：活被错的盘领走）。
 _CALL_SITE_MODULES = (
-    *sorted(
-        str(p.relative_to(ROOT)).replace("\\", "/")
-        for p in (ROOT / "hub").glob("*.py")
-    ),
+    *sorted(str(p.relative_to(ROOT)).replace("\\", "/") for p in (ROOT / "hub").glob("*.py")),
     "remote/push_dispatch.py",
 )
 
@@ -403,7 +406,12 @@ def test_queue_state_reports_pending_roles(tmp_path: Path) -> None:
 def _disp(hub: _HubQueue, ws) -> PushDispatcher:
     return PushDispatcher(
         PushDispatchSpec(
-            hub=hub, workers=ws, token="sekret", poll_sec=0.02, timeout_sec=30.0, log=lambda _m: None
+            hub=hub,
+            workers=ws,
+            token="sekret",
+            poll_sec=0.02,
+            timeout_sec=30.0,
+            log=lambda _m: None,
         )
     )
 
@@ -415,17 +423,16 @@ def test_push_leg_never_pushes_an_offline_role_job(tmp_path: Path, worker_factor
     也可能只是装置没打拍，而这个用例的意义正是「推得出去的东西**故意**不推」。
     """
     from tests.helpers.push_worker import PAYLOAD
-    from tests.remote.test_hub_push_dispatch import _hub, _publish, _pump, _workers_with
 
     w1 = worker_factory(complete=False)
     hub = _hub(tmp_path, ["x2"])
-    m = _publish(hub, "x2", JID, dispatch="push")
+    m = publish_push(hub, "x2", JID, dispatch="push")
     store = hub._stores["x2"]
     # 同一份活改成「整段」（离线盘的活）：kind=run ⇒ role=offline（重发覆盖 manifest）
     store.publish(JID, {**m, "kind": "run"}, PAYLOAD)
     assert store.job_role(JID) == ROLE_OFFLINE
 
-    ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _disp(hub, ws)
     try:
         # 同步断言（2026-11-01）：`_dispatch` 里 `started` 是**唯一**的推送线程生成点
@@ -439,6 +446,6 @@ def test_push_leg_never_pushes_an_offline_role_job(tmp_path: Path, worker_factor
         # 对照组：换回在线归属（同一 job_id / 同一 worker / 同一 kind=ppo 形状）⇒ 推得出去
         store.publish(JID, {**m, ROLE_FIELD: ROLE_ONLINE}, PAYLOAD)
         assert store.job_role(JID) == ROLE_ONLINE
-        assert _pump(disp, lambda: bool(w1.received)), "对照组没推出去 ⇒ 上面的「没推」不算证据"
+        assert pump(disp, lambda: bool(w1.received)), "对照组没推出去 ⇒ 上面的「没推」不算证据"
     finally:
         disp.stop()
