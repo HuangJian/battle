@@ -29,6 +29,22 @@
 
 ---
 
+## §416 P0-8 第二十刀：wire 重抽测试私有 patch 归零（2026-11-29）
+
+`test_wire_reroll` 的三处 `_reroll_decision` spy 全部删除，改用确定性假钟、`read1`
+假响应与真实纯判据：快窗不关闭判据、连续两窗慢才断、让路扣减后的净值速率不误判、真慢仍触发
+重抽，全部由 `WireSlowError` 的公开字段断言。`_BULK._released` 私有替换改成
+`BulkScheduler.set_wait_observer` 公开观察面；夹具等「首次开始等槽位」事件后再模拟传输，
+线程退出时还原旧观察者，直接用例钉住一次排队只通知一次。
+
+先确认新公开缝在旧生产上 4 红，再补最小实现。审查后把净值用例收紧为第二窗
+`WireSlowError.rate == bytes / 0.7`，并消除观察者 check/call 竞态、让一次排队用例确实经过
+多轮等待。聚焦与预算 **74 passed**，Ruff 通过；G19 **75 / 49 → 71 / 48**，
+`test_wire_reroll.py` 条目归零。完整 Python 门禁 **7100 passed / 4 skipped**，根门禁
+**2867 pass / 16 skip / 0 fail**；独立复审无发现。
+
+---
+
 ## §415 P0-8 第十九刀：job-round 拆分测试私有 patch 归零（2026-11-29）
 
 零生产改动。`test_host_bookkeeping_reads_the_round_outcome` 删掉 patch

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -174,12 +174,21 @@ class BulkScheduler:
         #: 父侧由 `worker_loop` 装一个「广播给预取子进程」的回调（见 `set_p1_observer`）。
         #: 缺省 None = 逐字旧行为（库层零副作用）。
         self._on_p1: Any = None
+        self._on_wait: Callable[[], None] | None = None
 
     # ------------------------------------------------------------------ 槽位
 
     def set_log(self, log: Any) -> None:
         """注入日志函数（worker 在进入循环时把现场日志交给调度器）。"""
         self._log = log
+
+    def set_wait_observer(
+        self, observer: Callable[[], None] | None
+    ) -> Callable[[], None] | None:
+        """装「开始等槽位」观察者，返回旧值供还原。"""
+        prev = self._on_wait
+        self._on_wait = observer
+        return prev
 
     # ------------------------------------------------------------------ 跨进程 P1
 
@@ -281,7 +290,11 @@ class BulkScheduler:
                         # 本次传输的让路账从零开始（S2 的累计上限按它算）
                         self._yield_cur = {"token": token, "count": 0, "sec": 0.0}
                         break
-                waited = True
+                if not waited:
+                    waited = True
+                    observer = self._on_wait
+                    if observer is not None:
+                        observer()
                 self._released.wait(self._wait_step)
         finally:
             if prio == BULK_P1_CRITICAL:

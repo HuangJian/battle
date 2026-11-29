@@ -44,10 +44,6 @@ from remote.bulk_sched import BULK_P1_CRITICAL, BULK_P2_PREFETCH, BulkPreemptErr
 from remote.http import WireGet, WireRequest
 from remote.job_lifecycle import PostResultSpec
 
-# 跨测试模块复用可观测等待原语（先例：`test_role_routing` → `test_run_segment._publish`）。
-# 同款夹具在 `test_bulk_sched` 已用于「单通道并发排队」。
-from tests.remote.test_bulk_sched import _CountingEvent
-
 MB = 1024 * 1024
 
 
@@ -80,20 +76,16 @@ class _FakeResp:
         return self._chunks.pop(0) if self._chunks else b""
 
 
-class _WindowedResp:
-    """`read1` 形状的假响应（M1）：每次只吐 `size` 字节；`read` 故意抛（别再退回定长读）。"""
+class _Read1Resp:
+    """按给定块吐数据的 `read1` 响应；`read` 故意抛，钉住单次 recv 读路。"""
 
-    def __init__(self, chunks: int, size: int, total: int | None = None):
-        self.chunks = chunks
-        self.size = size
-        self.headers = {"Content-Length": str(total if total is not None else chunks * size)}
+    def __init__(self, chunks: list[bytes], total: int):
+        self._chunks = list(chunks)
+        self.headers = {"Content-Length": str(total)}
         self.status = 200
 
     def read1(self, _n: int) -> bytes:
-        if self.chunks <= 0:
-            return b""
-        self.chunks -= 1
-        return b"x" * self.size
+        return self._chunks.pop(0) if self._chunks else b""
 
     def read(self, _n: int) -> bytes:
         raise AssertionError("body 读回到了定长 read（M1：必须走 read1）")
@@ -400,34 +392,20 @@ def test_exhausted_rerolls_still_fail_loudly(monkeypatch) -> None:
 
 
 def test_read_body_samples_by_time_window_and_needs_two_slow_windows(monkeypatch) -> None:
-    """★ 2026-10-13 取代 `test_read_body_probes_only_its_first_chunk`。
-
-    旧不变式是「判据只在首块跑一次 ⇒ 重抽浪费 ≤ 一块」。它在两条链路上都失效：
-
-      · 慢链路：样本要等**一块**（块不返回就没有样本）⇒ 现场那块花了 300 s；
-      · 快链路：首块太小 ⇒ 判一次 `should=False` 就把标记永久置上（现场 343.5 s 的行）。
-
-    新不变式：**按时间窗采样 + 连续两窗慢才断** ⇒ 浪费的上界变成「≤ 连续 2 窗」，
-    而判据不再被第一个样本关掉（下面第 1、2 次判「快」就是这条的回归）。
-    """
+    """快窗不关判据，连续两个慢窗才断；窗口字节与真实剩余一起喂给纯判据。"""
     monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
     monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
     monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
-    seen: list[tuple[int, int, float, dict]] = []
-    verdicts = iter([False, False, True, True])
-
-    def spy(got: int, total: int, elapsed: float, **kw):
-        seen.append((got, total, elapsed, kw))
-        return next(verdicts, False), 6.4 * 1024, 1180.0
-
-    # 同上：`_read_body` 在 `remote.http` 里解析 `_reroll_decision`。
-    monkeypatch.setattr(http_mod, "_reroll_decision", spy)
-    resp = _WindowedResp(chunks=8, size=256)
-    with pytest.raises(worker_mod.WireSlowError):
+    fast = 256 * 1024
+    slow = 256
+    resp = _Read1Resp(
+        [b"x" * fast, b"x" * fast, b"y" * slow, b"y" * slow], total=8 * MB
+    )
+    with pytest.raises(worker_mod.WireSlowError) as ei:
         worker_mod._read_body(resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True)
-    assert len(seen) == 4, f"快窗把判据关掉了（只判了 {len(seen)} 次）"
-    assert seen[0][0] == 256  # 样品是**窗内**字节：每窗一块
-    assert seen[0][3]["remaining"] == 2048 - 256  # 真实剩余显式传入（不是 total - 窗内字节）
+    assert ei.value.bytes_read == 2 * fast + 2 * slow
+    assert ei.value.rate == pytest.approx(float(slow))
+    assert ei.value.remain_sec > worker_mod.WIRE_REROLL_BUDGET_SEC
 
 
 def test_reroll_decision_supports_a_window_sample() -> None:
@@ -649,36 +627,20 @@ def test_post_result_never_rerolls_but_is_accounted(monkeypatch) -> None:
 
 
 def test_reroll_probe_uses_the_net_elapsed(monkeypatch) -> None:
-    """速率判据拿到的 `elapsed` = **墙钟 − Σ让路**（让路不是链路的错）。
-
-    2026-10-13 起判据按**时间窗**采样（窗宽与判据看同一把尺 = `WIRE_PROBE_SEC`，这里压到 0.3s），
-    时钟换成确定性假钟：**墙钟走 1.0s，其中 0.3s 是让路 ⇒ 判据只该看到 0.7s**。
-    相对判据（2026-09-26）：绝对上界在满载下是假红，只看「扣没扣」。
-    """
-    seen: list[float] = []
-
-    def spy(got: int, total: int, elapsed: float, **kw):
-        seen.append(elapsed)
-        return False, 0.0, 0.0  # 本用例只关心它拿到了什么时间
-
-    # patch 面：`_read_body` 的 global 解析在 `remote.http`（S4 第五步拆分）——
-    # patch `remote.worker` 的名字只改转发名，改动不了 http 里的解析（静默空操作）。
-    monkeypatch.setattr(http_mod, "_reroll_decision", spy)
+    """墙钟 1s、让路 0.3s：速率必须按每窗净值 0.7s 计算，不能按墙钟或错误扣减。"""
     monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 0.3)
+    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 1)
     monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
-    calls = {"n": 0}
-
-    def pace() -> float:
-        calls["n"] += 1
-        return 0.3 if calls["n"] == 1 else 0.0  # 只有首块前那一次让路
-
-    resp = _FakeResp([b"x" * (256 * 1024)], total=256 * 1024)  # 声明=实收（本用例只测净值判据）
-    out = worker_mod._read_body(
-        resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True, pace=pace
-    )
-    assert len(out) == 256 * 1024
-    assert len(seen) == 1, f"这一窗只该判一次：{seen}"
-    assert seen[0] == pytest.approx(0.7), "让路时间没被扣掉（净值 ≠ 墙钟 − Σ让路）"
+    total = 8 * MB
+    first = 64 * 1024
+    second = 32 * 1024
+    resp = _Read1Resp([b"x" * first, b"y" * second], total=total)
+    with pytest.raises(worker_mod.WireSlowError) as ei:
+        worker_mod._read_body(
+            resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True, pace=lambda: 0.3
+        )
+    assert ei.value.bytes_read == first + second
+    assert ei.value.rate == pytest.approx(second / 0.7)
 
 
 def test_net_elapsed_does_not_extend_the_wall_clock_timeout() -> None:
@@ -713,26 +675,17 @@ def test_preempt_error_carries_the_bytes_already_read() -> None:
 
 
 def test_reroll_probe_still_fires_when_the_link_is_really_slow(monkeypatch) -> None:
-    """净值 ≠ 万灵药：**真**慢（没有让路可扣）仍必须重抽（别把支路修死）。
-
-    2026-10-13：迟滞要**连续两窗**慢 ⇒ 两块各开一窗，第二窗动手（作废 = 两块）。
-    """
-    seen: list[float] = []
-
-    def spy(got: int, total: int, elapsed: float, **kw):
-        seen.append(elapsed)
-        return True, 6.4 * 1024, 1180.0  # 判「该重抽」
-
-    monkeypatch.setattr(http_mod, "_reroll_decision", spy)
+    """净值 ≠ 万灵药：真慢仍须重抽，且连续两个慢窗后才动手。"""
     monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
     monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
-    resp = _FakeResp([b"x" * (256 * 1024), b"y" * (256 * 1024)], total=8 * MB)
+    chunk = 64 * 1024
+    resp = _Read1Resp([b"x" * chunk, b"y" * chunk], total=8 * MB)
     with pytest.raises(worker_mod.WireSlowError) as ei:
         worker_mod._read_body(
             resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True, pace=lambda: 0.0
         )
-    assert len(seen) == 2 and seen[0] >= 0.0
-    assert ei.value.bytes_read == 512 * 1024  # 两窗判慢那一刻收到的两块
+    assert ei.value.bytes_read == 2 * chunk
+    assert ei.value.rate == pytest.approx(float(chunk))
 
 
 def test_preempt_retries_do_not_consume_attempts(monkeypatch) -> None:
@@ -838,28 +791,22 @@ def test_real_failures_still_consume_attempts_after_preempts(monkeypatch) -> Non
 # 根本不可比（`tools/wire_report.py` 文档里「与 hub 侧同段对账即可本地化慢腿」的前提被破坏）。
 
 
-def _hold_slot_for(seconds: float, monkeypatch) -> threading.Thread:
-    """占住唯一 bulk 通道：**等被测调用真的排上队**，再模拟它还传 `seconds` 秒（事件驱动）。
-
-    为什么不能让持有者按墙钟放手（2026-10-04 门禁 flake 修）：旧版从本函数返回就开始
-    `sleep(seconds)`——满载时主线程还没被调度进 `slot()`，持有者已经放手 ⇒ 调用方
-    `waited=False`、排队账恒 0（`wait=0.0` 假红；`queue_waits>=1`、「排队」日志同族判据
-    被一起吃）。而 `slot()` 的等待者自己不发出任何信号，只能从等待原语上观测 ⇒ 换成
-    可观测 Event（`_CountingEvent`），等到有线程真卡在 `_released` 上才开始计时：
-    「排上队」是构造性的，与调度无关。10s 只是挂起兜底：等不到就照旧放手，由用例断言
-    响亮失败（不再静默偶发）。
-    """
+def _hold_slot_for(seconds: float) -> threading.Thread:
+    """占住唯一 bulk 通道，等公开等待观察面报信后再模拟 `seconds` 秒传输。"""
     holding = threading.Event()
-    waiting = _CountingEvent()
-    # 只换等待原语（仍是 Event，`slot()` 的等/唤醒语义不变）；monkeypatch 用例结束还原。
-    monkeypatch.setattr(worker_mod._BULK, "_released", waiting)
+    waiting = threading.Event()
+    prev = worker_mod._BULK.set_wait_observer(waiting.set)
 
     def holder() -> None:
-        with worker_mod._BULK.slot(BULK_P1_CRITICAL, label="holder"):
-            holding.set()
-            waiting.wait_until(1, timeout=10.0)
-            # sleep-ok: 夹具模拟的工作量：从「排上队」起算的占位时长（不是同步手段）
-            time.sleep(seconds)
+        try:
+            with worker_mod._BULK.slot(BULK_P1_CRITICAL, label="holder"):
+                holding.set()
+                if not waiting.wait(10.0):
+                    return
+                # sleep-ok: 夹具模拟的工作量：从「排上队」起算的占位时长（不是同步手段）
+                time.sleep(seconds)
+        finally:
+            worker_mod._BULK.set_wait_observer(prev)
 
     th = threading.Thread(target=holder, daemon=True)
     th.start()
@@ -875,7 +822,7 @@ def _segment_seconds(line: str, seg: str) -> float:
 
 def test_segment_seconds_exclude_the_queue_wait(monkeypatch) -> None:
     """下载段账 = **纯传输**（排队归调度账 `wait=` / `排队 … 才拿到单通道`）。"""
-    th = _hold_slot_for(0.3, monkeypatch)
+    th = _hold_slot_for(0.3)
     monkeypatch.setattr(
         http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 128), add=http_mod.WIRE.add)
     )
@@ -912,7 +859,7 @@ def test_queue_log_label_carries_the_priority(monkeypatch) -> None:
     """
     worker_mod._WIRE.clear()
     worker_mod._BULK.reset()
-    th = _hold_slot_for(1.05, monkeypatch)  # >1.0s 才触发 `slot()` 的「排队」日志（既有阈值）
+    th = _hold_slot_for(1.05)  # >1.0s 才触发 `slot()` 的「排队」日志（既有阈值）
     monkeypatch.setattr(
         http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 16), add=http_mod.WIRE.add)
     )
@@ -943,7 +890,7 @@ def test_queue_wait_is_attributed_by_jid(monkeypatch) -> None:
     """S3d/G5：排队按 jid 归属——预取（合成 id）的排队只进预取的账，job 的 `wait=` 不带它。"""
     worker_mod._WIRE.clear()
     worker_mod._BULK.reset()
-    th = _hold_slot_for(0.2, monkeypatch)
+    th = _hold_slot_for(0.2)
     # 确定性复现 2026-10-04 门禁 flake：模拟「主线程在到达 slot() 前被调度延迟」——
     # 修复前持有者按墙钟早就放手，调用方 waited=False、wait=0.0（必红）；事件驱动后
     # 持有者等排队观测再计时，延迟多久都归账（必绿）。这不是睡眠同步，是回归探针。
@@ -983,7 +930,7 @@ def test_queue_wait_is_attributed_by_jid(monkeypatch) -> None:
 
 def test_result_segment_seconds_exclude_the_queue_wait(monkeypatch) -> None:
     """回传段同理（现场 `result=0.63MB/18-19s` 的主角）。"""
-    th = _hold_slot_for(0.3, monkeypatch)
+    th = _hold_slot_for(0.3)
     monkeypatch.setattr(JL, "WIRE", PortPair(lambda *a, **kw: (200, b'{"ok":1}'), add=JL.WIRE.add))
     status = worker_mod.post_result(
         PostResultSpec("http://hub", "t", "jr", {"a": 1}, log=lambda _m: None)

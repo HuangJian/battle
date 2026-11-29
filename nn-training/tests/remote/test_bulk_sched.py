@@ -173,6 +173,45 @@ def test_p1_waits_for_p1_then_runs():
     assert order == ["first-enter", "first-exit", "second-enter"]
 
 
+def test_wait_observer_fires_once_for_a_queued_slot():
+    """公开等待观察面只在申请者首次开始等槽位时通知一次。"""
+    s = _sched(wait_step_sec=0.001)
+    entered = threading.Event()
+    release = threading.Event()
+    observed = threading.Event()
+    calls: list[None] = []
+
+    def on_wait() -> None:
+        calls.append(None)
+        observed.set()
+
+    def first() -> None:
+        with s.slot(BULK_P1_CRITICAL, label="first"):
+            entered.set()
+            release.wait(5)
+
+    def second() -> None:
+        with s.slot(BULK_P1_CRITICAL, label="second"):
+            pass
+
+    prev = s.set_wait_observer(on_wait)
+    try:
+        t1 = threading.Thread(target=first, daemon=True)
+        t2 = threading.Thread(target=second, daemon=True)
+        t1.start()
+        assert entered.wait(5)
+        t2.start()
+        assert observed.wait(5), "等待观察者没收到槽位排队通知"
+        # sleep-ok: 夹具模拟的占位传输：让等待者确实经过多轮 wait，钉住「一次排队只通知一次」
+        time.sleep(0.05)
+        release.set()
+        t1.join(5)
+        t2.join(5)
+        assert calls == [None]
+    finally:
+        s.set_wait_observer(prev)
+
+
 # --------------------------------------------------------------- 2. 抢占语义
 
 

@@ -208,10 +208,18 @@ Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip /
 **79 / 50 → 75 / 49**。完整 Python 门禁 **7099 passed / 4 skipped**、根门禁
 **2867 pass / 16 skip / 0 fail**，独立审查无发现。全文 → `docs/nn/engineering.md` §415。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_wire_reroll` 4）；
+**2026-11-29 增量（P0-8 第二十刀，wire 重抽测试公开接缝）**：三处 `_reroll_decision`
+spy 改成确定性假钟 + `read1` 假响应 + 真实判据，保留快窗、连续两窗慢、净值速率与真慢重抽
+覆盖；`_BULK._released` 私有替换改成 `BulkScheduler.set_wait_observer` 公开观察面，并补
+「一次排队只通知一次」直接用例。先确认新公开缝在旧生产上 4 红；审查后净值用例改为
+精确断言第二窗速率，观察者也改为单次快照调用。聚焦与预算 **74 passed**；G19
+**75 / 49 → 71 / 48**。完整 Python 门禁 **7100 passed / 4 skipped**、根门禁
+**2867 pass / 16 skip / 0 fail**，独立复审无发现。全文 → `docs/nn/engineering.md` §416。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_body_transfer_guard` 3）；
 `test_rollout_relay` 的 5 处已在 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进
 数据端口）。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
