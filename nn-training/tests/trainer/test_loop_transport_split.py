@@ -20,8 +20,8 @@
 1. 那些名字在目标模块里**定义**，且**不再**在 `loop_steps` 里定义（门面只能是门面，
    不许哪天有人「就地补一个」）；
 2. 门面 re-export 的是**同一个对象**（`is`，不是同名副本）；
-3. **DI seam 随实现走**：`_push_job_round` 读 `trainer.loop_transport._push_submit`，
-   `RemoteDrive` 依赖的宿主壳最终读 `trainer.loop_remote_push._push_submit`——
+3. **DI seam 随实现走**：`_push_job_round` 读 `trainer.loop_transport.submit_job`，
+   `RemoteDrive` 依赖的宿主壳最终读 `trainer.loop_remote_push.submit_job`——
    同名 seam 在多个模块并存是**几个各自真实的注入点**，不是重复定义。
    这一条是功能性的（真调一次），因为「patch 目标写错」正是这类拆分最容易犯、
    且**最静默**的错：测试会绿，而注入根本没生效。
@@ -174,12 +174,12 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 
     # `trainer.loop_steps` 现在**根本不持有**这两个名字（S4 第二步后连 import 都没有）——
     # 这正是「seam 只剩一份、住在实现所在模块」的机械形式。
-    for name in ("_push_submit", "_push_wait_result"):
+    for name in ("submit_job", "wait_result"):
         assert name not in vars(steps), f"{name} 不应再出现在 trainer.loop_steps 的命名空间"
         monkeypatch.setattr(transport, name, boom, raising=False)
 
-    monkeypatch.setattr(transport, "_push_submit", fake_submit)
-    monkeypatch.setattr(transport, "_push_wait_result", fake_wait)
+    monkeypatch.setattr(transport, "submit_job", fake_submit)
+    monkeypatch.setattr(transport, "wait_result", fake_wait)
 
     out = transport._push_job_round(
         PushJobRoundSpec(
@@ -271,15 +271,15 @@ def _module_class_reads(path: Path) -> set[str]:
 def test_remote_leg_methods_read_their_own_module_seams() -> None:
     """seam 住在**实现所在模块**：每条腿的方法体读的是它**新家**的全局。
 
-    S4 第二十二刀把 13 个方法切成四簇，DI seam 随之分散（`_push_submit` /
-    `_push_wait_result` 在直推腿，`common.distribution` 在驱动入口）。功能侧的证明在 e2e 的
+    S4 第二十二刀把 13 个方法切成四簇，DI seam 随之分散（`submit_job` /
+    `wait_result` 在直推腿，`common.distribution` 在驱动入口）。功能侧的证明在 e2e 的
     `test_push_publish_phase_submits_and_wait_phase_switches_node`（patch
     `trainer.loop_remote_push.*` 并驱动真宿主 `st._push_submit_first` / `st._push_fetch`）。
     """
     # 口径 = **方法体里读到的绑定名**（`_module_class_reads` 收 `ast.Name` Load），
     # 所以模块写根名：`import common.distribution` ⇒ `common`（刀 2 前是单段 `dist_common`）。
     expect = {
-        "loop_remote_push.py": ("_push_submit", "_push_wait_result", "log"),
+        "loop_remote_push.py": ("submit_job", "wait_result", "log"),
         "loop_remote_job.py": ("log",),
         "loop_remote_fail.py": ("log",),
         "loop_remote_drive.py": ("common", "log"),

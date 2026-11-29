@@ -8,7 +8,7 @@
 会话 `RemotePpoJob` 由发布相位持有、只活一轮；传输对象**无自有状态**，每次调用显式收下它，
 不缓存 payload / weight 字节，也不缓存会话。宿主只提供代码包、出包器与 smoke 开关的活读数。
 
-**DI seam 是本模块自己的**：方法体读 `_push_submit` / `_push_wait_result` ⇒ 它们
+**DI seam 是本模块自己的**：方法体读 `submit_job` / `wait_result` ⇒ 它们
 在**本模块**命名空间解析，测本簇的用例必须 patch `trainer.loop_remote_push.*`（patch 旧的
 `trainer.loop_remote.*` 会变成静默空操作）。
 """
@@ -20,9 +20,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from common.log import log
 from common.protocol import ProtocolError, find_payload
-from remote.push_client import JobUpload
-from remote.push_client import submit_job as _push_submit
-from remote.push_client import wait_result as _push_wait_result
+from remote.push_client import JobUpload, submit_job, wait_result
 from trainer.loop_transport import _push_over_nodes
 from worker.loop_round import RemotePpoJob
 
@@ -66,7 +64,7 @@ class PushTransport:
         }
         # M0：submit_job 返回本轮实测传输账（body/payload/code 字节 + 上传秒）
         ts_zip = self._host.exporter.ts_code_view().zip_path if sess.rollout_spec else None
-        sess.submit_wire = _push_submit(
+        sess.submit_wire = submit_job(
             str(node["url"]),
             str(node.get("authKey", "")),
             JobUpload(
@@ -104,7 +102,7 @@ class PushTransport:
         def step(i: int, node: dict) -> dict:
             if sess.node_i != i:
                 self.submit_node(sess, i)
-            result = _push_wait_result(
+            result = wait_result(
                 str(node["url"]),
                 str(node.get("authKey", "")),
                 sess.jid,

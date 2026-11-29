@@ -8,9 +8,9 @@ kickstart 系数、远端可重试异常集合。它们没有一个是方法，�
 本模块承载**传输与发布策略**这一职责；`trainer/loop_steps.py` 只留 mixin，并对本模块做门面
 re-export（既有 `from trainer.loop_steps import X` 调用点与测试的 monkeypatch seam 因此不变）。
 
-⚠ **DI seam 的命名空间（勿静默踩）**：本模块的 `common.distribution` / `_push_submit` /
-`_push_wait_result` 是**测试用的注入点**，patch 目标随实现走——测本模块自由函数的用例
-patch `trainer.loop_transport.*`；测 `TrainingSteps` **方法**的用例仍 patch `trainer.loop_steps.*`
+⚠ **DI seam 的命名空间（勿静默踩）**：本模块的 `common.distribution` / `submit_job` /
+`wait_result` 是**测试用的注入点**，patch 目标随实现走——测本模块自由函数的用例
+patch `trainer.loop_transport.*`；测直推协作对象的用例 patch `trainer.loop_remote_push.*`
 （两边各自解析自己的模块全局；同名的两个 seam 是有意分开的，见 tests/test_layering.py）。
 """
 
@@ -33,9 +33,7 @@ from common.protocol import (
 )
 from common.settings import push_node_from_env
 from common.warn_once import WarnOnce
-from remote.push_client import JobUpload
-from remote.push_client import submit_job as _push_submit
-from remote.push_client import wait_result as _push_wait_result
+from remote.push_client import JobUpload, submit_job, wait_result
 from worker.schedule import kickstart_coef as _kickstart_coef
 
 
@@ -534,7 +532,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
     未命中时随 body 上传（sha 不变则整段腿只传一次）。
 
     R2c-3 之后它退为**薄组合**：failover 循环在 `_push_over_nodes`，提交/等待两个原语分别
-    是 `_push_submit` / `_push_wait_result`——与三相路径（`_push_submit_node` + `_push_fetch`）
+    是 `submit_job` / `wait_result`——与三相路径（`_push_submit_node` + `_push_fetch`）
     同源，于是「换节点」的行为只有一处定义。本函数的入参是**内存里的字节**（调用方已经
     读好），三相路径则是从 job 目录重读——这是两者唯一的区别。
 
@@ -548,7 +546,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
     def step(_i: int, node: dict) -> dict:
         url, key = node["url"], node.get("authKey", "")
         # M0：submit_job 返回本轮实测传输账（body/payload/code 字节 + 上传秒）
-        submit_wire = _push_submit(
+        submit_wire = submit_job(
             url,
             key,
             JobUpload(
@@ -562,7 +560,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
             ),
         )
         log(f"[run_rl] push: job {jid} 已提交 -> {url}（等待 GPU 完成）")
-        result = _push_wait_result(url, key, jid, timeout_sec=timeout_sec, log=log)
+        result = wait_result(url, key, jid, timeout_sec=timeout_sec, log=log)
         if isinstance(submit_wire, dict) and isinstance(result, dict):
             # 挂在结果上随返回一路上浮（_wire_from_result 消费）——不改 result 的
             # 校验字段，纯 additive。

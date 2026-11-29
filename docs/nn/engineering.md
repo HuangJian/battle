@@ -29,6 +29,22 @@
 
 ---
 
+## §414 P0-8 第十八刀：直推提交与等待改打公开接缝（2026-11-29）
+
+`trainer.loop_transport` 与 `trainer.loop_remote_push` 直接导入公开 `submit_job` /
+`wait_result`，组合入口与直推协作对象都在调用点动态读公开名字；旧私有导入名删除，不再保留
+第二套注入缝。`e2e/test_push_mode_integration.py` 的 5 处私有 patch 与
+`tests/trainer/test_loop_transport_split.py` 的 2 处私有 patch 全部迁移，拆分契约的静态期望
+同步改为公开名且仍真调一次；`tests/remote/test_job_fail_report.py` 的两处私有直接赋值也改成
+`monkeypatch` 公开入口。
+
+先确认旧实现 **6 条用例失败**，再改生产导入与调用点；聚焦回归 **46 passed**，私有 patch /
+LOC / Any 预算 **15 passed**，Ruff 通过。G19 **86 / 52 → 79 / 50**，两个测试文件条目归零。
+完整 Python 门禁绿（**7099 passed / 4 skipped**），根 `bun run check` 绿（TS
+**2867 pass / 16 skip / 0 fail**）；独立只读审查无发现，LOC 预算保持 **< 1000**。
+
+---
+
 ## §413 P0-8 第十七刀：push 派发优先级与 HTTP 改打公开接缝（2026-11-29）
 
 `remote.push_dispatch` 新增公开 `job_priority_of` / `http_request` 别名，生产侧的备份目标选择、

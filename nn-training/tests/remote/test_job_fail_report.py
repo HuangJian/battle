@@ -329,7 +329,9 @@ def test_republish_same_job_clears_failure_marker(tmp_path: Path) -> None:
     assert store.claimable_job_ids() == [jid]  # 重发即重试
 
 
-def test_push_round_promotes_node_failure_over_retryable() -> None:
+def test_push_round_promotes_node_failure_over_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """push：节点 410（JobFailedError）不得被包成 RetryableError（那会重试 3 次）。"""
     from types import SimpleNamespace
 
@@ -340,27 +342,24 @@ def test_push_round_promotes_node_failure_over_retryable() -> None:
     def _boom(*_a: object, **_k: object) -> dict:
         raise JobFailedError("job j 失败: bun 未安装 [kind=ProtocolError]", kind="ProtocolError")
 
-    orig_submit, orig_wait = lt._push_submit, lt._push_wait_result
-    lt._push_submit = lambda *a, **k: {}
-    lt._push_wait_result = _boom
-    try:
-        nodes = [{"url": "http://a", "authKey": ""}, {"url": "http://b", "authKey": ""}]
-        with pytest.raises(JobFailedError) as ei:
-            lt._push_job_round(
-                PushJobRoundSpec(
-                    nodes=nodes,
-                    manifest={},
-                    jid="j",
-                    payload_bytes=b"",
-                    code_bytes=b"",
-                    args=SimpleNamespace(smoke=False),
-                    timeout_sec=60.0,
-                    log=_QUIET,
-                )
+    monkeypatch.setattr(lt, "submit_job", lambda *a, **k: {})
+    monkeypatch.setattr(lt, "wait_result", _boom)
+
+    nodes = [{"url": "http://a", "authKey": ""}, {"url": "http://b", "authKey": ""}]
+    with pytest.raises(JobFailedError) as ei:
+        lt._push_job_round(
+            PushJobRoundSpec(
+                nodes=nodes,
+                manifest={},
+                jid="j",
+                payload_bytes=b"",
+                code_bytes=b"",
+                args=SimpleNamespace(smoke=False),
+                timeout_sec=60.0,
+                log=_QUIET,
             )
-        assert "bun" in str(ei.value)  # 原因原样上浮，不被 RetryableError 吃掉
-    finally:
-        lt._push_submit, lt._push_wait_result = orig_submit, orig_wait
+        )
+    assert "bun" in str(ei.value)  # 原因原样上浮，不被 RetryableError 吃掉
 
 
 def test_push_node_failure_is_410_and_fails_fast(tmp_path: Path) -> None:

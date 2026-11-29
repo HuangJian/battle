@@ -192,10 +192,19 @@ Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip /
 审查指出的探活覆盖缺口已补。
 全文 → `docs/nn/engineering.md` §413。
 
+**2026-11-29 增量（P0-8 第十八刀，直推提交/等待公开接缝）**：`trainer.loop_transport` 与
+`trainer.loop_remote_push` 直接导入公开 `submit_job` / `wait_result`，组合入口、提交与取回
+都在调用点动态读公开名字；旧私有导入名删除。`test_push_mode_integration` 的 5 处与
+`test_loop_transport_split` 的 2 处私有 patch 归零，`test_job_fail_report` 的两处私有直接
+赋值也改成 monkeypatch 公开入口。先确认 **6 条用例失败**，聚焦 **46 passed**、预算
+**15 passed**；完整 Python 门禁 **7099 passed / 4 skipped**、根门禁 TS
+**2867 pass / 16 skip / 0 fail**，独立审查无发现；G19 **86 / 52 → 79 / 50**。全文 →
+`docs/nn/engineering.md` §414。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_job_round_split` 4 ·
 `test_wire_reroll` 4）；`test_rollout_relay` 的 5 处已在 `RelayPorts`
 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口）。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
