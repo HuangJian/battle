@@ -76,40 +76,12 @@ from common.protocol import (
 )
 from hub.server import _JobStore, make_server
 from tests.helpers.hub_poll import hub_poll
+from tests.helpers.hub_server import mini_manifest
 
 REPO = ROOT.parent  # git 根（hub_client.REPO_ROOT 与 git_head 用）
 
 
 # ------------------------------------------------------------------ fixtures
-
-
-def _mini_manifest(**over) -> dict:
-    """最小合法 manifest（必填齐全；over 覆盖任意字段）。"""
-    m = {
-        "proto": 1,
-        "runId": "test-run",
-        "it": 3,
-        "job_id": "j" * 16,
-        "commit": "c" * 40,
-        "code_sha256": "z" * 64,
-        "course": '// course jsonc\n{"reward": {"formula": "score"}}',
-        "course_fp": "f" * 64,
-        "reward_formula": "score",
-        "formula_hash": "h" * 40,
-        "metrics_version": 1,
-        "gamma": 0.995,
-        "lam": 0.95,
-        "mode": "per-tick",
-        "seed": "s" * 64,
-        "epochs": 2,
-        "mb": 512,
-        "lr": 3e-4,
-        "init_weights_fp": "w" * 64,
-        "data_fp": "d" * 64,
-        "payload_sha256": "p" * 64,
-    }
-    m.update(over)
-    return m
 
 
 def _write_shard(
@@ -237,7 +209,7 @@ def test_result_v2_rejects_truncated_or_padded_body() -> None:
 def test_job_v2_wire_roundtrip_and_size() -> None:
     """M2 B5：/job 体走 v2（payload/code/blob 裸二进制段）—— 逐字段回旧 JSON 形状，
     省掉 base64 的 33%，且魔数不与旧 JSON 体互认。"""
-    manifest = normalize_manifest(_mini_manifest())
+    manifest = normalize_manifest(mini_manifest())
     payload = b"PK\x03\x04" + bytes(range(256)) * 40
     code = b"zip-code-bytes" * 20
     blobs = {"opt": b"\x00\x01" * 5000, "ref": b"ref-weights" * 100}
@@ -270,7 +242,7 @@ def test_job_v2_wire_roundtrip_and_size() -> None:
 
 def test_job_v2_rejects_truncated_or_padded_body() -> None:
     """v2 job 体同样**响亮拒绝**截断/尾部余料/缺魔数——绝不让残缺 job 静默通过。"""
-    manifest = normalize_manifest(_mini_manifest())
+    manifest = normalize_manifest(mini_manifest())
     v2 = pack_job_v2(manifest, b"p" * 64, b"c" * 16, {"opt": b"o" * 32})
     for bad, why in (
         (v2[:-7], "截断"),
@@ -285,7 +257,7 @@ def test_job_v2_rejects_truncated_or_padded_body() -> None:
 
 
 def test_manifest_normalize_required_and_defaults() -> None:
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     for k in MANIFEST_REQUIRED:
         assert k in m, f"必填字段 {k} 被归一化丢弃"
     # 可选字段默认值
@@ -299,7 +271,7 @@ def test_manifest_normalize_required_and_defaults() -> None:
 
 
 def test_manifest_normalize_missing_field_fails() -> None:
-    m = _mini_manifest()
+    m = mini_manifest()
     del m["course_fp"]
     with pytest.raises(ProtocolError, match="course_fp"):
         normalize_manifest(m)
@@ -307,7 +279,7 @@ def test_manifest_normalize_missing_field_fails() -> None:
 
 def test_manifest_rejects_unknown_ppo_loader() -> None:
     """P3：装载器拼错时**拒收**，不得静默退化成 eager（manifest 与日志各说各话）。"""
-    m = _mini_manifest()
+    m = mini_manifest()
     m["ppo_loader"] = "lazi"
     with pytest.raises(ProtocolError, match="ppo_loader"):
         normalize_manifest(m)
@@ -315,12 +287,12 @@ def test_manifest_rejects_unknown_ppo_loader() -> None:
 
 def test_manifest_normalize_wrong_proto_fails() -> None:
     with pytest.raises(ProtocolError, match="proto"):
-        normalize_manifest(_mini_manifest(proto=99))
+        normalize_manifest(mini_manifest(proto=99))
 
 
 def test_manifest_normalize_mode_redline() -> None:
     with pytest.raises(ProtocolError, match="per-tick"):
-        normalize_manifest(_mini_manifest(mode="intent"))
+        normalize_manifest(mini_manifest(mode="intent"))
 
 
 # ------------------------------------------------------------------ data_fp / 幂等
@@ -348,14 +320,14 @@ def test_data_fp_changes_with_shard_content(tmp_path: Path) -> None:
 
 
 def test_idempotency_key_and_job_id_stable() -> None:
-    m1 = _mini_manifest()
-    m2 = _mini_manifest()  # 同幂等键（runId/it/init_weights_fp/data_fp 相同）
+    m1 = mini_manifest()
+    m2 = mini_manifest()  # 同幂等键（runId/it/init_weights_fp/data_fp 相同）
     k1, k2 = idempotency_key(m1), idempotency_key(m2)
     assert k1 == k2
     assert make_job_id(m1) == make_job_id(m2)
     assert len(make_job_id(m1)) == 16
     # 幂等键任一分量变 → job_id 变
-    m3 = _mini_manifest(data_fp="e" * 64)
+    m3 = mini_manifest(data_fp="e" * 64)
     assert make_job_id(m3) != make_job_id(m1)
 
 
@@ -365,7 +337,7 @@ def test_manifest_course_name_is_optional_and_job_id_stable() -> None:
     `course`（全文快照）/`course_name`（短名）/`course_fp`（血缘）三字段分工：
     短名只做可读归属，绝不影响 job 幂等（否则旧 job 全部换 jid 重发）。
     """
-    m = _mini_manifest()
+    m = mini_manifest()
     tagged = normalize_manifest({**m, "course_name": "s-dodge-mix"})
     assert tagged["course_name"] == "s-dodge-mix"
     # 旧 manifest（无 course_name）逐字段通过：未知/可选键不阻塞 wire 兼容
@@ -388,7 +360,7 @@ def test_job_seed_deterministic_and_distinct() -> None:
 def test_pack_unpack_payload_roundtrip(tmp_path: Path) -> None:
     shard_dir = tmp_path / "rl_s1_seed10"
     _write_shard(shard_dir, 1, 10)
-    m = _mini_manifest(data_fp=data_fp([shard_dir]))
+    m = mini_manifest(data_fp=data_fp([shard_dir]))
     zip_path = tmp_path / "payload.zip"
     sha = pack_payload([shard_dir], m, zip_path)
     assert sha == hashlib.sha256(zip_path.read_bytes()).hexdigest()
@@ -403,7 +375,7 @@ def test_pack_unpack_payload_roundtrip(tmp_path: Path) -> None:
 
 def test_pack_payload_missing_shard_fails(tmp_path: Path) -> None:
     with pytest.raises(ProtocolError):
-        pack_payload([tmp_path / "nope"], _mini_manifest(), tmp_path / "x.zip")
+        pack_payload([tmp_path / "nope"], mini_manifest(), tmp_path / "x.zip")
 
 
 def test_payload_container_is_tarxz_and_smaller(tmp_path: Path) -> None:
@@ -413,7 +385,7 @@ def test_payload_container_is_tarxz_and_smaller(tmp_path: Path) -> None:
     """
     shard_dir = tmp_path / "rl_s1_seed10"
     _write_shard(shard_dir, 1, 10)
-    m = _mini_manifest(data_fp=data_fp([shard_dir]))
+    m = mini_manifest(data_fp=data_fp([shard_dir]))
 
     out = tmp_path / PAYLOAD_NAME
     pack_payload([shard_dir], m, out)
@@ -477,7 +449,7 @@ def test_find_payload_prefers_new_name_then_legacy(tmp_path: Path) -> None:
 
 
 def test_result_commit_mismatch_rejected() -> None:
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     r = {
         "job_id": m["job_id"],
         "data_fp": m["data_fp"],
@@ -492,7 +464,7 @@ def test_result_commit_mismatch_rejected() -> None:
 
 
 def test_result_job_id_mismatch_rejected() -> None:
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     r = {
         "job_id": "x" * 16,
         "data_fp": m["data_fp"],
@@ -506,7 +478,7 @@ def test_result_job_id_mismatch_rejected() -> None:
 
 
 def test_result_data_fp_drift_rejected() -> None:
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     r = {
         "job_id": m["job_id"],
         "data_fp": "e" * 64,  # 云训了别的语料
@@ -520,7 +492,7 @@ def test_result_data_fp_drift_rejected() -> None:
 
 
 def test_result_agg_missing_fields_rejected() -> None:
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     r = {
         "job_id": m["job_id"],
         "data_fp": m["data_fp"],
@@ -784,7 +756,7 @@ def test_hub_serves_ts_code_and_blob_endpoints(tmp_path: Path) -> None:
     """
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
         jd = store._job_dir(jid)
@@ -809,7 +781,7 @@ def test_hub_serves_ts_code_and_blob_endpoints(tmp_path: Path) -> None:
         assert st == 400
         # 没有 ts_code.zip 的旧 job（普通 ppo）→ 404（不是崩）
         # 另一个 job id（同 manifest 字段会撞同一个 job_id）
-        m2 = normalize_manifest(_mini_manifest(job_id="k" * 16))
+        m2 = normalize_manifest(mini_manifest(job_id="k" * 16))
         store.publish(m2["job_id"], m2, b"PK\x03\x04fake")
         assert m2["job_id"] != jid
         st, _ = _http_raw(base, "sekret", f"/jobs/{m2['job_id']}/ts_code")
@@ -837,7 +809,7 @@ def test_hub_workers_halt_flow(tmp_path: Path) -> None:
         assert body == {"job_id": None, "halt": True}
 
         # 停机状态下发布任务 → 任务与停机达令同批下发（云机先试停机、停不掉照常干活）
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
         body = _next(base)
@@ -934,7 +906,7 @@ def _mini_result(manifest: dict, **over) -> dict:
 
 def test_validate_result_accepts_wire_additive() -> None:
     """M0：wire 子字典是 additive 的——缺失照旧通过（旧行无键），存在也被接受。"""
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     validate_result(_mini_result(m), m, commit_echo_must_match=False)
     validate_result(
         _mini_result(m, wire={"payload_bytes": 10}, wire_hub={"sent_bytes": 10}),
@@ -1026,7 +998,7 @@ def test_hub_wire_stats_recorded(tmp_path: Path) -> None:
     """M0：hub-server 实测传输字节（sent=payload 服务字节，recv=result 收体字节）。"""
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         payload = b"PK\x03\x04" + b"x" * 123
         store.publish(jid, manifest, payload)
@@ -1063,9 +1035,9 @@ def test_hub_wire_stats_recorded(tmp_path: Path) -> None:
 def test_manifest_m2_fields_optional() -> None:
     """M2：opt_sha/ref_sha/slim/opt_bytes 是**可选**字段（旧 hub/旧 worker 的 job
     不得因缺它们被拒收）——进 MANIFEST_OPTIONAL_DEFAULTS 而非 REQUIRED。"""
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     assert m["opt_sha"] == "" and m["ref_sha"] == "" and m["slim"] is False
-    m2 = normalize_manifest(_mini_manifest(opt_sha="a" * 64, ref_sha="b" * 64, slim=True, opt_bytes=5))
+    m2 = normalize_manifest(mini_manifest(opt_sha="a" * 64, ref_sha="b" * 64, slim=True, opt_bytes=5))
     assert m2["opt_sha"] == "a" * 64 and m2["slim"] is True and m2["opt_bytes"] == 5
     for k in ("opt_sha", "ref_sha", "slim", "opt_bytes", "ref_bytes"):
         assert k not in MANIFEST_REQUIRED
@@ -1207,7 +1179,7 @@ def test_hub_blob_endpoint(tmp_path: Path) -> None:
     """M2 B3：GET /jobs/{id}/blob?name=opt|ref|init —— 命中回 raw，未知名 400，缺失 404。"""
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
         blob_path(store._job_dir(jid), BLOB_OPT).write_bytes(b"optraw")
@@ -1297,7 +1269,7 @@ def test_hub_server_auth_and_job_lifecycle(tmp_path: Path) -> None:
             assert e.code == 401
 
         # hub 侧磁盘 IPC 发布（模拟 publish_job 的写盘行为）
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         jd = store._job_dir(jid)
         jd.mkdir(parents=True, exist_ok=True)
@@ -1352,7 +1324,7 @@ def test_hub_server_accepts_v2_result_body(tmp_path: Path) -> None:
     的字符串形态落盘 —— 故 result.json 格式与下游 decode_* 零改动。"""
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         jd = store._job_dir(jid)
         jd.mkdir(parents=True, exist_ok=True)
@@ -1400,7 +1372,7 @@ def test_hub_server_late_worker_writeback_rejected(tmp_path: Path) -> None:
     """旧 worker 迟到写回：结果已存在 → 409 拒收（防重复写回覆盖）。"""
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
         # §343 竞速：胜者直 POST（无租约头）；409 语义不变 = 首写锁定防迟到覆盖
@@ -1437,7 +1409,7 @@ def test_hub_server_commit_mismatch_rejected_at_post(tmp_path: Path) -> None:
     """commit 不一致的结果在 server 端 POST 时即被拒收（400）。"""
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
         result = {
@@ -1467,7 +1439,7 @@ def test_hub_server_result_excludes_from_pool(tmp_path: Path) -> None:
     结果落盘后（未验收）同样从可领取池剔除，迟到写回由首写锁定拒绝。"""
     base, store, srv, th = _boot_server(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
         # worker A 领取 → 设独占租约
@@ -1506,7 +1478,7 @@ def test_hub_server_result_excludes_from_pool(tmp_path: Path) -> None:
 def test_claimable_pool_rebuilt_from_ledger(tmp_path: Path) -> None:
     """D8：可领取池 = jsonl（job_pending）+ 租约重算——进程重启纯重读即可重建。"""
     store1 = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
-    manifest = normalize_manifest(_mini_manifest())
+    manifest = normalize_manifest(mini_manifest())
     jid = manifest["job_id"]
     store1.publish(jid, manifest, b"PK\x03\x04fake")
     # 模拟 hub kill -9：新 store（同磁盘）纯重读
@@ -1651,8 +1623,8 @@ def test_store_release_returns_to_pool(tmp_path: Path) -> None:
 
 def test_run_job_result_cache_reuse(tmp_path: Path, monkeypatch) -> None:
     """上次算完但回传失败 → 重领同 job 直接复用缓存结果，不再下载/重算。"""
-    m = _mini_manifest()
-    jid = m["job_id"]
+    m = mini_manifest()
+    jid = str(m["job_id"])
     cached = {
         "job_id": jid,
         "data_fp": m["data_fp"],
@@ -1693,23 +1665,23 @@ def test_run_job_result_cache_reuse(tmp_path: Path, monkeypatch) -> None:
 def test_manifest_normalize_ret_default_and_passthrough() -> None:
     """R5：normalize_ret 缺失默认 False（旧 hub 兼容）；显式 True 透传；
     非 bool 响亮拒绝。"""
-    assert normalize_manifest(_mini_manifest())["normalize_ret"] is False
-    m = normalize_manifest(_mini_manifest(normalize_ret=True))
+    assert normalize_manifest(mini_manifest())["normalize_ret"] is False
+    m = normalize_manifest(mini_manifest(normalize_ret=True))
     assert m["normalize_ret"] is True
     with pytest.raises(ProtocolError, match="normalize_ret"):
-        normalize_manifest(_mini_manifest(normalize_ret=1))
+        normalize_manifest(mini_manifest(normalize_ret=1))
 
 
 def test_manifest_kickstart_defaults_and_reject() -> None:
     """§363：kickstart 三键缺失默认（0.0/""/""）；显式透传；负系数拒收。"""
-    m = normalize_manifest(_mini_manifest())
+    m = normalize_manifest(mini_manifest())
     assert m["kickstart_kl"] == 0.0
     assert m["ref_weights_b64"] == ""
     assert m["ref_weights_fp"] == ""
-    m2 = normalize_manifest(_mini_manifest(kickstart_kl=0.5))
+    m2 = normalize_manifest(mini_manifest(kickstart_kl=0.5))
     assert m2["kickstart_kl"] == 0.5
     with pytest.raises(ProtocolError, match="kickstart_kl"):
-        normalize_manifest(_mini_manifest(kickstart_kl=-1.0))
+        normalize_manifest(mini_manifest(kickstart_kl=-1.0))
 
 
 # ------------------------------------------------------------------ §381 悬空 job 清理
@@ -1718,7 +1690,7 @@ def test_manifest_kickstart_defaults_and_reject() -> None:
 def test_hub_pool_excludes_cancelled_job(tmp_path: Path) -> None:
     """§381：job_cancelled 账本事件 → 该 job 退出可领取池（悬空清理后不再派发给 worker）。"""
     store = _JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
-    manifest = normalize_manifest(_mini_manifest())
+    manifest = normalize_manifest(mini_manifest())
     jid = manifest["job_id"]
     store.publish(jid, manifest, b"PK\x03\x04fake")
     assert store.claimable_job_ids() == [jid]
@@ -1814,7 +1786,7 @@ def test_remote_ppo_land_reject_cancels_poisoned_job(tmp_path: Path) -> None:
     sess = RemotePpoJob(
         it=3,
         jid="poison-1",
-        manifest=_mini_manifest(),
+        manifest=mini_manifest(),
         transport="hub",
         hub_url="http://hub.invalid",
         hub_token="t",

@@ -11,7 +11,7 @@ hub/boot.py        引导链（L6）：as_hub / make_server / main（argparse + 
 hub/{admin,schedule,result,blob,offline}.py   五组路由混入（第十一刀）
 hub/{store,store_*}.py                        _JobStore 组合类 + 六个域混入（第十四刀）
 hub/{queue,queue_*}.py                        _HubQueue 组合类 + 七个域混入 + 声明面（第十五刀）
-hub/auth.py                                   _AuthGuard + _is_loopback（第十五刀）
+hub/auth.py                                   _AuthGuard + is_loopback（第十五刀）
 ```
 
 ## 这个模块的**唯一职责**：名字
@@ -53,7 +53,7 @@ from common.cli import run_main
 # 反向禁止：`hub/*` **不得** import 本模块（否则与「本模块 import 它们」成环，而本仓的
 # 环只有「下沉共同依赖」与「参数注入」两种处理方式，`DEFERRED_CYCLES` 至今为空）。
 from hub.auth import _AuthGuard as _AuthGuard
-from hub.auth import _is_loopback as _is_loopback
+from hub.auth import is_loopback as is_loopback
 from hub.boot import DISCOVER_SCAN_SEC as DISCOVER_SCAN_SEC
 from hub.boot import as_hub as as_hub
 from hub.boot import main as main
@@ -126,10 +126,10 @@ __all__ = [
     "_HubQueue",
     "_JobStore",
     "_is_ip_literal",
-    "_is_loopback",
     "as_hub",
     "attributed_source",
     "decide_task_pack",
+    "is_loopback",
     "main",
     "make_server",
     "reset_task_pack_miss_triggers",

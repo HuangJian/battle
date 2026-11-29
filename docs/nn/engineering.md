@@ -29,6 +29,24 @@
 
 ---
 
+## §464 P0-8 第四十八刀：hub 共享夹具与 loopback 判据公开化（2026-11-30）
+
+`hub.auth._is_loopback` 转正为 `is_loopback`，`http_face` 的四处判据与 `hub.server` 门面同步
+改名；`127/8`、`::1`、IPv4-mapped loopback 与 `localhost` 的识别，以及 loopback 鉴权失败
+不计数、不封禁的行为不变。`mini_manifest` 收进 `tests/helpers/hub_server.py`，七个消费测试
+停止复制定义或跨测试导入；`boot_hub` / `http_json` / `hub_poll` 与公开 `job_root` 承接剩余
+hub 夹具和路径读取。跨测试私有 import 已从 `test_remote_ppo` 降到仅剩 `_write_shard` 一条。
+
+`test_hub_auth_d9_order` 的公开名导入先在旧生产上红一个收集错误，改名后 API/门面守卫
+**33 passed**、受影响 hub/remote 邻域 **153 passed**。为测试防御性封禁状态而注入
+`_auth_blocked_until` 的白盒做法明确保留，仍计入 G21 私有属性赋值，不伪装成已消除。
+
+全仓 G21 实测 **2,126/262 · 407/92 · 230/121 → 2,126/262 · 407/92 · 215/117**：私有
+import 减少 15 条，`test_hub_auth_d9_order` / `test_hub_jobs_next_claimed` /
+`test_wait_starvation` / `test_worker_server_error_detail` 四个文件条目归零。Ruff、mypy 与
+G21 **6 passed** 通过；完整 Python 门禁（69s）、根 check（29s）与 build（0s）均通过。
+下一刀处理 `test_job_fail_report` 剩余的 `_write_shard` 跨测试 import。
+
 ## §463 P0-8 第四十七刀：云评估编排函数公开化（2026-11-30）
 
 `plan_handoff._setup_cloud_eval` / `plan_run._maybe_cloud_eval` / `plan_run._close_eval` 改为

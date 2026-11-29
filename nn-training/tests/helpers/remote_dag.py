@@ -166,7 +166,7 @@ LAYERS: dict[str, int] = {
     "remote.bundle": 0,
     "remote.colab_bc": 0,
     "hub.admin": 0,
-    # 鉴权原语（S4 第十五刀）：`_is_loopback` + `_AuthGuard`（D9 闭锁）从 `hub_server` 下沉到这里。
+    # 鉴权原语（S4 第十五刀）：`is_loopback` + `_AuthGuard`（D9 闭锁）从 `hub_server` 下沉到这里。
     # 只靠标准库 ⇒ L0；`hub.store`（组合类）与 `hub.queue_auth`（鉴权域混入）都站在它上面。
     "hub.auth": 0,
     # B7-P3：`_HubQueue` 的两张状态表（课程表 / worker 板）——零仓内 import 的纯状态叶子。

@@ -52,7 +52,7 @@ class _HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
 同一刀还把**两个组合类搬出自己的家**（这是本刀能成立的**使能缝**，不是顺手清洁）：第十四刀只搬了
 `_JobStore` 的六个混入，组合类还在 `hub_server` 里；而 `queue_scope.add_course` 要**构造** store、
 `_store_of` 要**注解**它，`hub/*` 又不得 import `hub_server`（成环）⇒
-`_AuthGuard`/`_is_loopback` → `hub/auth.py`、`_JobStore` → `hub/store.py`。
+`_AuthGuard`/`is_loopback` → `hub/auth.py`、`_JobStore` → `hub/store.py`。
 
 ## 为什么是「混入」而不是「协作对象」（与第十四刀同源）
 

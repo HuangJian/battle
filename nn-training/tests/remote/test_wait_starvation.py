@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-# 复用现有测试基建（`boot_hub` / `_mini_manifest`）
+# 复用现有测试基建（`boot_hub` / `mini_manifest`）
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -32,14 +32,13 @@ from common.protocol import JobFailedError, normalize_manifest
 from hub.store_leases import LeaseSpec
 from remote.hub_client import HubClientError, JobCancelledError, cancel_job, wait_job
 from remote.hub_http import WaitJobSpec
-from tests.helpers.hub_server import boot_hub
-from tests.remote.test_remote_ppo import _mini_manifest
+from tests.helpers.hub_server import boot_hub, mini_manifest
 
 
 def _publish_unclaimed(tmp_path: Path):
     """起 hub-server 并发布一个**无人认领**的 job；返回 (base, store, srv, th, jid)。"""
     base, store, srv, th = boot_hub(tmp_path)
-    manifest = normalize_manifest(_mini_manifest())
+    manifest = normalize_manifest(mini_manifest())
     jid = manifest["job_id"]
     store.publish(jid, manifest, b"PK\x03\x04fake")
     return base, store, srv, th, jid

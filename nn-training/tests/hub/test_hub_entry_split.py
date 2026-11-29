@@ -118,7 +118,7 @@ FACADE = (
     "_HubQueue",
     "_JobStore",
     "_is_ip_literal",
-    "_is_loopback",
+    "is_loopback",
     "as_hub",
     "attributed_source",
     "decide_task_pack",

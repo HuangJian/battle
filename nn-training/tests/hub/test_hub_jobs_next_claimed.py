@@ -9,36 +9,33 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tests.remote.test_remote_ppo import (
-    _boot_server,
-    _mini_manifest,
-    _next,
-    normalize_manifest,
-)
+from common.protocol import normalize_manifest
+from tests.helpers.hub_poll import hub_poll
+from tests.helpers.hub_server import boot_hub, mini_manifest
 
 
 def test_jobs_next_touches_claimed_and_returns_200(tmp_path: Path) -> None:
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
 
         # 修复前：handler 调 self._now() → AttributeError → 500
-        body = _next(base)
-        assert body["job_id"] == jid
+        body = hub_poll(base, "sekret")
+        assert body is not None and body["job_id"] == jid
         assert body.get("lease_token"), "独占发放必须下发 lease_token（P3b）"
 
-        claimed = store._job_dir(jid) / "claimed"
+        claimed = store.job_root / jid / "claimed"
         assert claimed.exists(), "首次下发必须 touch claimed（console 排队超时依赖）"
         ts = float(claimed.read_text(encoding="utf-8"))
         assert ts > 0
 
         # 再次轮询：claimed 保持唯一，不重写导致 mtime 重置（排队时钟不被轮询打断）
         mtime1 = claimed.stat().st_mtime_ns
-        body2 = _next(base)
+        body2 = hub_poll(base, "sekret")
         # P3b 独占：租约期内同一 job 不重发——排队时钟同样不被打断
-        assert body2["job_id"] is None, body2
+        assert body2 is None, body2
         assert claimed.stat().st_mtime_ns == mtime1
     finally:
         srv.shutdown()
