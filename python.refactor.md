@@ -275,10 +275,17 @@ G19 **57 / 43 → 55 / 42**；完整 Python 门禁 **7100 passed / 4 skipped**�
 离线评估临时文件抖动红，隔离绿后全量复跑绿；根门禁 **2867 pass / 16 skip / 0 fail**，
 人工复审无发现。全文 → `docs/nn/engineering.md` §424。
 
+**2026-11-29 增量（P0-8 第二十九刀，blob 与兄弟目录解析公开入口）**：`train_core` 把下载层
+`_resolve_blob` 引入为公开 `resolve_blob`，两个单取点动态读取；`sibling_reuse._resolve_dir`
+提为公开 `resolve_dir` 并同步唯一调用点。四个测试文件的五处私有 patch 改打公开入口，新接缝
+在旧生产上 **5 红**；聚焦与结构预算 **124 passed**，G19 **47 / 37 → 42 / 34**，三个文件
+条目归零。完整 Python 门禁 **7100 passed / 4 skipped**、根门禁
+**2867 pass / 16 skip / 0 fail**，人工复审无发现。全文 → `docs/nn/engineering.md` §425。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

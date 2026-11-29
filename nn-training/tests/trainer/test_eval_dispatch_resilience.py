@@ -1683,7 +1683,7 @@ def test_sibling_eval_rows_land_without_dispatch(tmp_path, monkeypatch) -> None:
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        sr, "_resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
+        sr, "resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
     )
     calls = {"n": 0}
 

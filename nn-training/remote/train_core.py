@@ -19,11 +19,9 @@
 宿主仍只**注入回调**（`should_cancel` / `on_ppo_start`）——「取消信号从哪来」是宿主的事
 （`start_cancel_watcher` 在 L3）。
 
-★ 注入点：本模块读的模块全局（`time` / `_resolve_blob` / `pack_opt_tar` / `_wire_time` …）都是
-**本模块命名空间**的——测试要拦它们请 patch `remote.train_core.*`。这一刀是 **seam-free** 的：
-全仓实测**没有任何**测试 patch 过这一族的名字（`_resolve_blob` / `time` / `pack_opt_tar` /
-`unpack_opt_tar` / `job_body_error` / `_wire_block` / `_persist_result` / `should_cancel` … 零命中），
-所以 `worker` 侧不必留转发名（只 `run_training_core` 一个是新名字）。
+★ 注入点：本模块读的模块全局（`time` / `resolve_blob` / `pack_opt_tar` / `_wire_time` …）都是
+**本模块命名空间**的——测试要拦它们请 patch `remote.train_core.*`。`resolve_blob` 是下载层
+私有实现的公开别名，调用点动态读它；批量结果命中时仍完全不碰单取路径。
 
 ★ **顶层零 torch / 零 numpy / 零 ppo**：三者都是**函数内**延迟 import（`_run_bc_job` 那条纪律的
 同款；`tests/remote/test_train_core_split.py` 机械钉住「顶层没有」+「函数体里有」）。
@@ -60,8 +58,10 @@ from remote.download import (
     BlobAsk,
     _cache_blob,
     _cache_produced_weights,
-    _resolve_blob,
     resolve_blobs_batch,
+)
+from remote.download import (
+    _resolve_blob as resolve_blob,
 )
 from remote.job_fs import pack_opt_tar, unpack_opt_tar
 from remote.job_lifecycle import job_body_error
@@ -127,7 +127,7 @@ def _resolved(spec: ResolvedSpec) -> tuple[bytes, bool, str]:
     got: tuple[bytes, bool, str] | None = (batch or {}).get(name)
     if got is not None:
         return got
-    return _resolve_blob(
+    return resolve_blob(
         BlobAsk(
             blob_root=blob_root,
             name=name,
@@ -338,7 +338,7 @@ def _fetch_demo(
     demo_sha = str(manifest.get("demo_sha", "") or "")
     if not demo_sha:
         raise ProtocolError(f"job {jid}: demo_bc_coef>0 但无 demo_sha——拒收")
-    demo_raw, demo_hit, demo_src = _resolve_blob(
+    demo_raw, demo_hit, demo_src = resolve_blob(
         BlobAsk(
             blob_root=blob_root,
             name=BLOB_DEMO,

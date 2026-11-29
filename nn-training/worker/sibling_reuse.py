@@ -80,7 +80,7 @@ def enabled(args: Any) -> bool:
         return True
 
 
-def _resolve_dir(raw: str) -> Path | None:
+def resolve_dir(raw: str) -> Path | None:
     """课程里写的相对路径 → 真目录（依次试 cwd / nn-training / 仓库根，与训练进程同口径）。"""
     if not raw:
         return None
@@ -120,7 +120,7 @@ def sibling_courses(course: Any) -> list[tuple[str, Path]]:
         # 读成「不重复用」，训练照跑但复用默默死了。
         if episode_identity_fp(other) != want:
             continue
-        root = _resolve_dir(str(other.traj))
+        root = resolve_dir(str(other.traj))
         if root is None:
             continue
         out.append((other.name, root))

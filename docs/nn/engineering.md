@@ -29,6 +29,19 @@
 
 ---
 
+## §425 P0-8 第二十九刀：blob 与兄弟目录解析改打公开入口（2026-11-29）
+
+`remote.train_core` 把下载层 `_resolve_blob` 引入为公开 `resolve_blob`，批量未命中的单取与
+demo 单取都在调用点动态读它；`worker.sibling_reuse._resolve_dir` 直接提为公开 `resolve_dir`，
+唯一调用点同步改名。`test_train_core_split` 两处、`test_sibling_reuse` /
+`test_eval_dispatch_resilience` / `test_rollout_dispatch_resilience` 各一处私有 patch 改打公开
+入口。新接缝在旧生产上 **5 红**，补实现后聚焦与结构预算 **124 passed**，Ruff 通过；
+G19 **47 / 37 → 42 / 34**，三个文件条目归零，rollout dispatch 留一处线程入口 patch。
+完整 Python 门禁 **7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**；
+人工复审无行为发现。
+
+---
+
 ## §424 P0-8 第二十八刀：云机停机测试统一改打公开接缝（2026-11-29）
 
 零生产改动。`test_prefetch_proc` / `test_yield_adaptive` / `test_worker_reap_stall` /

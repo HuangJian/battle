@@ -433,7 +433,7 @@ def test_resolved_prefers_the_batch_result(monkeypatch) -> None:
     """批量解析里有这件 ⇒ 直接用（**不**再走一次 `_resolve_blob`：那会各发一次 GET）。"""
     monkeypatch.setattr(
         core_mod,
-        "_resolve_blob",
+        "resolve_blob",
         lambda **_k: (_ for _ in ()).throw(AssertionError("批量已给结果，不该再单取")),
     )
     raw = b"opt-bytes"
@@ -460,7 +460,7 @@ def test_resolved_delegates_when_the_batch_has_no_such_piece(monkeypatch) -> Non
     退回而不是重写，才不会把 `_resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
     """
     sentinel = (b"inline-bytes", True, "inline")
-    monkeypatch.setattr(core_mod, "_resolve_blob", lambda _spec: sentinel)
+    monkeypatch.setattr(core_mod, "resolve_blob", lambda _spec: sentinel)
     got = core_mod._resolved(
         core_mod.ResolvedSpec(
             jid="j1",

@@ -564,7 +564,7 @@ def test_sibling_reuse_filters_tasks_before_any_dispatch(tmp_path, monkeypatch) 
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        sr, "_resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
+        sr, "resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
     )
     calls = {"n": 0}
 
