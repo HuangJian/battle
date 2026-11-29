@@ -464,7 +464,7 @@ def ensure(cfg: dict, log) -> dict:
         log(_ts("status", timeout=30).stdout[-1500:])
         raise RuntimeError("Tailscale 未能获取 IP")
     # already-running 时 mode 不含 "userspace"，靠探测 SOCKS 端口判断
-    is_userspace = mode.startswith("userspace") or (already and _port_listening(PROXY))
+    is_userspace = mode.startswith("userspace") or (already and port_listening(PROXY))
     if is_userspace:
         if cfg.get("proxy_env", True):
             set_proxy_env(cfg)
@@ -476,7 +476,7 @@ def ensure(cfg: dict, log) -> dict:
     return {"ip": ip, "mode": mode, "sock": SOCK, "proxy": PROXY}
 
 
-def _port_listening(addr: str) -> bool:
+def port_listening(addr: str) -> bool:
     """addr 形如 'localhost:1055'——探测 TCP 端口是否在监听。"""
     import socket
 

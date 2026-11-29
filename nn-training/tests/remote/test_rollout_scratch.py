@@ -485,12 +485,12 @@ def test_drain_refuses_a_mismatched_copy(
     src = tmp_path / "scratch" / "w0"
     dst = tmp_path / "job" / "w0"
     _game_tree(src)
-    real_stat = scratch._dir_stat
+    real_stat = scratch.dir_stat
 
     def stat(p: Path) -> tuple[int, int]:
         return (0, 0) if Path(p).parent.name.endswith(scratch.DRAIN_STAGE_SUFFIX) else real_stat(p)
 
-    monkeypatch.setattr(scratch, "_dir_stat", stat)
+    monkeypatch.setattr(scratch, "dir_stat", stat)
     with pytest.raises(ProtocolError):
         scratch.drain_tree(src, dst)
     assert not dst.exists(), "校验不过时绝不许安装"

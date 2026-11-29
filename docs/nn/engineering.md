@@ -29,6 +29,17 @@
 
 ---
 
+## §429 P0-8 第三十三刀：端口、目录对账与 eval 忙碌态接缝（2026-11-29）
+
+`tailscale_boot.port_listening` 与 `scratch.dir_stat` 接管原私有函数，already-running
+的 SOCKS 探测与搬回对账都在调用点动态读取公开名。`test_cloud_pool` 不再替换私有
+`_EVAL_BUSY` Event，改用公开 `eval_busy()` / `set_eval_busy()` 保存、清零并在 teardown
+恢复原态。两个新接缝在旧生产上按预期红，云池夹具用例在旧生产上即绿；聚焦回归
+**54 passed**，Ruff 通过；G19 **26 / 21 → 23 / 18**，三个文件条目归零。完整 Python
+门禁绿（48s），根门禁绿（17s），人工复审无行为发现。
+
+---
+
 ## §428 P0-8 第三十二刀：common 层三个测试接缝公开化（2026-11-29）
 
 `http_pool.proxy_for`、`instance_lock.create_exclusive` 与 `platform_utils.read_text`
