@@ -6,7 +6,6 @@
   "tests/common/test_platform_utils_cores.py": 1,
   "tests/remote/test_async_result_upload.py": 1,
   "tests/remote/test_boot_wire_guard.py": 1,
-  "tests/remote/test_bootstrap_proxy.py": 3,
   "tests/remote/test_cache_persist.py": 1,
   "tests/remote/test_cloud_pool.py": 1,
   "tests/remote/test_control_plane_bypass.py": 1,

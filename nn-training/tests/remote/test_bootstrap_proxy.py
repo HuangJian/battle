@@ -16,12 +16,15 @@
 from __future__ import annotations
 
 import inspect
+import io
 import os
+import zipfile
 from pathlib import Path
 
 import pytest
 
 import remote.notebook_boot as nb
+import remote.notebook_runtime as runtime
 import remote.tailscale_boot as ts
 
 TAILNET_HTTP = f"http://{ts.PROXY}"
@@ -125,28 +128,32 @@ def test_start_daemon_engine_order(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(ts, "STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setattr(ts, "DAEMON_LOG", str(tmp_path / "tailscaled.log"))
     monkeypatch.setattr(ts, "state", lambda: "Running")
-    seen: list[list[str]] = []
+    seen: list[tuple[list[str], dict]] = []
 
-    def _spawn(log, argv, fd):
-        seen.append(list(argv))
+    def _popen(argv, **kwargs):
+        seen.append((list(argv), kwargs))
         Path(ts.SOCK).write_text("", encoding="utf-8")  # _alive 要求 socket 在
         return _FakeProc()
 
-    monkeypatch.setattr(ts, "_spawn", _spawn)
+    monkeypatch.setattr(ts.subprocess, "Popen", _popen)
 
     assert ts.start_daemon(lambda _m: None, "userspace") == "userspace"
-    assert seen == [
-        [
-            "tailscaled",
-            "--tun=userspace-networking",
-            f"--socks5-server={ts.PROXY}",
-            f"--outbound-http-proxy-listen={ts.PROXY}",
-        ]
+    suffix = [f"--socket={ts.SOCK}", f"--statedir={ts.STATE_DIR}"]
+    assert len(seen) == 1
+    assert seen[0][0] == [
+        "tailscaled",
+        "--tun=userspace-networking",
+        f"--socks5-server={ts.PROXY}",
+        f"--outbound-http-proxy-listen={ts.PROXY}",
+        *suffix,
     ]
+    assert seen[0][1]["stderr"] == ts.subprocess.STDOUT
+    assert seen[0][1]["start_new_session"] is True
+    assert seen[0][1]["stdout"] is not None
 
     seen.clear()
     assert ts.start_daemon(lambda _m: None) == "kernel"
-    assert seen[0] == ["tailscaled"], "默认顺序必须仍是 kernel 优先"
+    assert seen[0][0] == ["tailscaled", *suffix], "默认顺序必须仍是 kernel 优先"
 
 
 # ─────────────────────────── run()：凭据前置（核心回归） ───────────────────────────
@@ -163,11 +170,38 @@ def _rl_cfg() -> dict:
         "ts_authkey": "",
         "ts_ephemeral": True,
         "push_port": 8790,
+        "device": "cpu",
+        "max_session_hours": 2,
+        "epoch_mult": 1.25,
     }
 
 
+@pytest.fixture
+def _pull_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """让真实 `_pull` 解包空 ZIP，并在公开下载/运行时边界捕获参数。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w"):
+        pass
+    raw = buf.getvalue()
+    captured: dict = {"specs": [], "configs": []}
+
+    def _fetch(spec):
+        captured["specs"].append(spec)
+        return raw
+
+    def _run(cfg):
+        captured["configs"].append(cfg)
+        return 0
+
+    monkeypatch.setattr(nb, "CODE_DIR", str(tmp_path / "worker-code"))
+    monkeypatch.setattr(nb.sys, "path", list(nb.sys.path))
+    monkeypatch.setattr(nb.tailscale_boot, "fetch_guarded", _fetch)
+    monkeypatch.setattr(runtime, "run_notebook", _run)
+    return captured
+
+
 def test_run_reads_credentials_before_installing_tailnet_proxy(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, _pull_capture: dict
 ) -> None:
     """★ 回归：引导（userspace 代理装上）之后不得再读凭据。
 
@@ -196,31 +230,28 @@ def test_run_reads_credentials_before_installing_tailnet_proxy(
         log("Tailscale IP = 100.64.0.5 (mode=userspace)")
         return {"ip": "100.64.0.5", "mode": "userspace", "sock": ts.SOCK, "proxy": ts.PROXY}
 
-    captured: dict = {}
-
-    def _fake_pull(cfg, log, keepalive_stop, hub, hub_tok, push_tok):
-        captured.update(hub=hub, hub_tok=hub_tok, push_tok=push_tok)
-        return 0
-
     monkeypatch.setattr(nb.tailscale_boot, "ensure", _fake_ensure)
-    monkeypatch.setattr(nb, "_pull", _fake_pull)
 
     assert nb.run(_rl_cfg(), lambda _m: None, _fake_secret, None) == 0
     assert calls == ["TS_AUTHKEY", "HUB_TOKEN", "PUSH_TOKEN", "HUB_IP"]
-    assert captured == {
-        # HUB_IP 凭据（100.64.0.5）压过 CFG 的 hub_url（100.64.0.9）
-        "hub": "http://100.64.0.5:8787",
-        "hub_tok": "ht",
-        "push_tok": "pt",
-    }
+    assert len(_pull_capture["specs"]) == len(_pull_capture["configs"]) == 1
+    spec = _pull_capture["specs"][0]
+    # HUB_IP 凭据（100.64.0.5）压过 CFG 的 hub_url（100.64.0.9）
+    assert spec.url == "http://100.64.0.5:8787/code"
+    assert spec.headers == {"Authorization": "Bearer ht"}
+    assert spec.label == "code.zip"
+    runtime_cfg = _pull_capture["configs"][0]
+    assert runtime_cfg["mode"] == "pull"
+    assert runtime_cfg["hub_url"] == "http://100.64.0.5:8787"
+    assert runtime_cfg["hub_token"] == "ht"
+    assert runtime_cfg["push_token"] == "pt"
+    assert runtime_cfg["epoch_mult"] == 1.25
 
 
 def test_run_falls_back_to_cfg_hub_url_when_hub_ip_unset(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, _pull_capture: dict
 ) -> None:
     """`HUB_IP` 未设（老会话没建这个 Secret）时仍按 CFG 手填的 `hub_url` 连——不破旧用法。"""
-    captured: dict = {}
-
     monkeypatch.setattr(
         nb.tailscale_boot,
         "ensure",
@@ -231,14 +262,14 @@ def test_run_falls_back_to_cfg_hub_url_when_hub_ip_unset(
             "proxy": ts.PROXY,
         },
     )
-    monkeypatch.setattr(nb, "_pull", lambda cfg, log, k, hub, tok, ptok: captured.update(hub=hub) or 0)
 
     def _cfg_only_secret(key: str, cfg_val: str = "") -> str:
         # 老会话：只有 TS_AUTHKEY / HUB_TOKEN，没建 HUB_IP
         return {"TS_AUTHKEY": "ak", "HUB_TOKEN": "ht"}.get(key, "")
 
     assert nb.run(_rl_cfg(), lambda _m: None, _cfg_only_secret, None) == 0
-    assert captured == {"hub": "http://100.64.0.9:8787"}
+    assert _pull_capture["specs"][0].url == "http://100.64.0.9:8787/code"
+    assert _pull_capture["configs"][0]["hub_url"] == "http://100.64.0.9:8787"
 
 
 def test_pull_takes_no_secret_reader() -> None:

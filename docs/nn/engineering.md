@@ -29,6 +29,21 @@
 
 ---
 
+## §418 P0-8 第二十二刀：bootstrap 代理测试私有 patch 归零（2026-11-29）
+
+零生产改动。`test_start_daemon_engine_order` 不再替换 `_spawn`，改在公开
+`subprocess.Popen` 边界伪造进程并让真实 `_spawn` 自己补 socket/state 参数；引擎顺序、
+userspace 参数与进程启动选项都由实际调用断言。两个 `run()` 用例也不再替换 `_pull`：
+公开 `fetch_guarded` 返回真实空 ZIP，公开 `run_notebook` 捕获运行时配置，真实 `_pull`
+完成 URL/鉴权头构造、解包与 `sys.path` 前插；HUB_IP 压过 CFG、旧会话回落、push token
+与 `epoch_mult` 转发均有断言。临时目录与 `sys.path` 副本由 monkeypatch 还原，不触真网络、
+进程或平台 Secrets。聚焦与预算 **24 passed**，Ruff 通过；G19 **68 / 47 → 65 / 46**，
+`test_bootstrap_proxy.py` 条目归零。完整 Python 门禁 **7100 passed / 4 skipped**（首轮一条
+无关 hub 重启用例红，隔离重跑绿后全量复跑绿）；零生产改动，根 TS 门禁沿用第二十刀结果。
+独立审查无发现。
+
+---
+
 ## §417 P0-8 第二十一刀：body 传输守卫测试私有 patch 归零（2026-11-29）
 
 零生产改动。两处 `_get_opener` patch 改打既有公开持有者 `http.openers().get`；删除

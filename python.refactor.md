@@ -224,10 +224,18 @@ spy 改成确定性假钟 + `read1` 假响应 + 真实判据，保留快窗、�
 零生产改动，根 TS 门禁沿用第二十刀结果；独立复审无发现。全文 →
 `docs/nn/engineering.md` §417。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_bootstrap_proxy` 3）；
-`test_rollout_relay` 的 5 处已在 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进
-数据端口）。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417。
+**2026-11-29 增量（P0-8 第二十二刀，bootstrap 代理测试公开接缝）**：零生产改动。
+`test_start_daemon_engine_order` 改打公开 `subprocess.Popen`，让真实 `_spawn` 自己补启动参数；
+两个 `run()` 用例改打公开 `fetch_guarded` / `run_notebook`，让真实 `_pull` 完成 ZIP 解包
+与运行时配置转发。HUB_IP 优先、旧会话回落、鉴权头、push token 与 `epoch_mult` 均有断言。
+聚焦与预算 **24 passed**；G19 **68 / 47 → 65 / 46**。完整 Python 门禁
+**7100 passed / 4 skipped**（首轮无关 hub 重启用例隔离重跑绿后全量复跑绿）；独立审查无发现。
+全文 → `docs/nn/engineering.md` §418。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
+`RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余 3 处文件按
+启动/执行边界可测性继续挑选。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
