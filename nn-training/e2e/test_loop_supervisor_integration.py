@@ -7,7 +7,7 @@
 真 TrainingLoop（真 args/真 _setup_common/真 run_one_round 控制流）
   ├─ 真账本写入（_record_iteration → training_log.jsonl）
   ├─ 真门禁/熔断/止损/预算判定（agg=None ⇒ 不熔断；per-tick ⇒ 不止损；无 gates ⇒ 门恒 False）
-  └─ 假：_rollout_phase / _serial_ppo / _join_eval / 预采 / 巡检 / 轮转 / 报告打印
+  └─ 假：rollout_phase / _serial_ppo / _join_eval / 预采 / 巡检 / 轮转 / 报告打印
 真 Supervisor（按课分批 + 资源票 + 四态收敛 + 按课隔离）
 真 LoopRunner（planner 读账本；RoundOutcome → 四态）
 ```
@@ -185,7 +185,7 @@ def _make_loop(
         )
         return result
 
-    _stub(loop, "_rollout_phase", fake_rollout)
+    _stub(loop, "rollout_phase", fake_rollout)
     _stub(loop, "_remote_ppo_publish", fake_publish)
     _stub(loop, "_remote_ppo_probe", fake_probe)
     _stub(loop, "_remote_ppo_land", fake_land)
@@ -270,14 +270,12 @@ def _fake_dist(monkeypatch: pytest.MonkeyPatch) -> None:
     for mod in (lrs,):
         if hasattr(mod, "resolve_course_quota"):
             monkeypatch.setattr(mod, "resolve_course_quota", lambda cfg, key, w, s: (w, s, ""))
-        if hasattr(mod, "_rollout_source"):
-            monkeypatch.setattr(mod, "_rollout_source", lambda args: "local")
+        monkeypatch.setattr(mod, "rollout_source", lambda args: "local")
         # ★M2：接管判据是**双通道 IO**（hub 直问 + 控制文件）——本文件的用例一律不碰网络/盘。
         # 要「被接管」的用例自己覆盖它（见 2b 那两条）。
         if hasattr(mod, "course_held"):
             monkeypatch.setattr(mod, "course_held", lambda args, **kw: False)
-        if hasattr(mod, "_run_segment_iters"):
-            monkeypatch.setattr(mod, "_run_segment_iters", lambda args: 0)
+        monkeypatch.setattr(mod, "run_segment_iters", lambda args: 0)
         if hasattr(mod, "spawn_next_collect"):
             monkeypatch.setattr(mod, "spawn_next_collect", lambda *a, **kw: None)
     # 引擎的失败退避（time.sleep(30)）在测试里不真睡——失败语义本身仍然被验证。

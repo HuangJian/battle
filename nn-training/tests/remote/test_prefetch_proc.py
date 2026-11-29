@@ -507,7 +507,7 @@ def test_worker_loop_fills_through_the_child_not_a_local_thread(
     monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
     monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
     monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(JR, "_prefetch_fill", _bomb)
+    monkeypatch.setattr(JR, "prefetch_fill", _bomb)
 
     pf, child = _proc(tmp_path)
     monkeypatch.setattr(W, "make_prefetcher", lambda *_a, **_kw: pf)

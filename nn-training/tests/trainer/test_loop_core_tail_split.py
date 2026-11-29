@@ -9,7 +9,7 @@
 |---|---|---|
 | `trainer/loop_baseline.py::TrainingBaseline` | `_baseline_eval_weights` · `_maybe_dispatch_baseline_eval` | it0 基线（wver 指纹 + 落地摘）——`step_course_iter` |
 | `trainer/loop_iter_dir.py::IterWorkspace` | `prepare` · `check_quota`（组合根留一行转发壳 `_prepare_iter_dir` / `_check_quota_incident`） | **本轮目录里有没有本轮的活**——`step_prepare_iter` / `step_course_iter` |
-| `trainer/loop_dispatch.py::TrainingDispatch` | `_rollout_phase` · `_eval_on_round` · `_evalboard_yield` | **本轮把活派给谁 / 让位给谁**——`step_rollout` / `step_eval_dispatch` / `step_record_iteration` |
+| `trainer/loop_dispatch.py::TrainingDispatch` | `rollout_phase` · `_eval_on_round` · `_evalboard_yield` | **本轮把活派给谁 / 让位给谁**——`step_rollout` / `step_eval_dispatch` / `step_record_iteration` |
 
 组合根余下 **只有** `__init__`（槽位持有者）与 `_run_inspect`（见下）。
 
@@ -197,7 +197,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         {
             "_eval_on_round": "eval_on_round",
             "_evalboard_yield": "evalboard_yield",
-            "_rollout_phase": "rollout_phase",
+            "rollout_phase": "rollout_phase",
             "_finalize_returned_shards": "finalize_returned_shards",
         },
     ),
@@ -489,7 +489,7 @@ STAYS = (
     "land_rollout",
     "_eval_on_round",
     "_evalboard_yield",
-    "_rollout_phase",
+    "rollout_phase",
     # P0-1 第五刀：采集协作对象的读面 / 写面 / 命令入口与全部旧名壳。
     "report",
     "stream_meta",
@@ -659,7 +659,7 @@ TRAINING_LOOP_BASES = ("RoundSteps", "TrainingSteps", "TrainingGuards")
 INBOUND_CALLS = {
     "_check_quota_incident": {"loop_round_steps.py": 1},
     "_prepare_iter_dir": {"loop_round_steps.py": 1},
-    "_rollout_phase": {"loop_round_steps.py": 1},
+    "rollout_phase": {"loop_round_steps.py": 1},
     # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self._eval_on_round` 自调。
     "_eval_on_round": {"loop_round_steps.py": 1},
     "_evalboard_yield": {"loop_round_steps.py": 1},
@@ -1071,6 +1071,8 @@ def test_inbound_hands_closed_set() -> None:
         # 定义面唯一：只有持有者定义它，**加上**登记在案的占位（再多一份 = 遮罩/漂移）。
         definers = {name for name, names in defined.items() if member in names}
         want_definers = {owners[member]} | set(PLACEHOLDERS.get(member, ()))
+        if member == "rollout_phase":
+            want_definers.add("loop_dispatch.py")
         assert definers == want_definers, f"{member} 的定义面：{sorted(definers)}"
 
 

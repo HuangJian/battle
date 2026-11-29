@@ -103,7 +103,7 @@ def scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ctx.eval_plan = _FakeEvalPlan()
         ctx.eval_runner = runner
 
-    monkeypatch.setattr(plan_handoff, "_setup_cloud_eval", _setup)
+    monkeypatch.setattr(plan_handoff, "setup_cloud_eval", _setup)
     return plan, m, job_dir, first, fake_job, runner, tmp_path
 
 

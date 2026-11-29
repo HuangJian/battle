@@ -314,6 +314,9 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
     _flush_prefetch_round(store, log)  # 收尾：最后一次没有等满一轮的也上账
 
 
+prefetch_fill = _prefetch_fill
+
+
 def settle_result(
     jid: str,
     out: Outcome,
@@ -640,7 +643,7 @@ class _Round:
                 )
                 if not remote_ok:
                     self.pf_thread = rt.thread(
-                        _prefetch_fill,
+                        prefetch_fill,
                         PrefetchFillSpec(
                             base_url=self.base_url,
                             token=self.token,

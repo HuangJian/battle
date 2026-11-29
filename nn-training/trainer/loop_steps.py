@@ -49,6 +49,8 @@ from trainer.loop_transport import (
     require_remote_transport,
     resolve_hub_push,
     resolve_transport,
+    rollout_source,
+    run_segment_iters,
 )
 
 #: 协作对象 + 传输/发布层门面。列全是为了让 ruff 的 F401 认得「这些 import 是
@@ -81,6 +83,8 @@ __all__ = [
     "require_remote_transport",
     "resolve_hub_push",
     "resolve_transport",
+    "rollout_source",
+    "run_segment_iters",
 ]
 
 

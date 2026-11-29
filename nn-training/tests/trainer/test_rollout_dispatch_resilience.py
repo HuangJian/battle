@@ -706,7 +706,7 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
 
     assert report["missing"] == [], report.get("missing")
     # 单局回队后立刻又被取走 ⇒ 队列仍是「已全部派出」，只需 drain 边沿；
-    # active（回队后仍有剩活）由 stream 的假 `_rollout_phase` 用例直接钉住。
+    # active（回队后仍有剩活）由 stream 的假 `rollout_phase` 用例直接钉住。
     assert edges.count("drain") >= 1, f"派发清空没有触发 eval 闸的 drain 边沿：{edges}"
     assert report["dist"]["waste"]["alloc_timeout_requeued"] >= 1, report["dist"]
     assert report["dist"]["waste"]["local_idle_thread_sec"] >= 0.0, report["dist"]

@@ -34,9 +34,9 @@ from trainer.loop_hold import course_hold_facts
 from trainer.loop_steps import (
     BundleExportedError,
     SmokeVoidRoundError,
-    _rollout_source,
-    _run_segment_iters,
     node_volume_conflict,
+    rollout_source,
+    run_segment_iters,
 )
 from trainer.rollout_phase import join_precollect_child, precollect_ready, spawn_next_collect
 from worker.config import course_key_of, global_corpus_fmt, resolve_course_quota
@@ -117,13 +117,13 @@ class RoundSteps:
     # 随基类继承而来、**不**在这里声明为 `Any` 的那些（声明会遮住基类实现，mypy 也会报不兼容）：
     #   · 动态采集的四个入口（`_iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
     #     / `_volume_topup`）—— 基类 `TrainingVolume`（`trainer/loop_volume.py`，S4 第十八刀）
-    #   · 本轮派发与让位（`_rollout_phase` / `_eval_on_round` /
+    #   · 本轮派发与让位（`rollout_phase` / `_eval_on_round` /
     #     `_evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
     #   本轮目录与产出健康（`_prepare_iter_dir` / `_check_quota_incident`）自 2026-11-28（P0-1）
     #   起**不再**是基类：住在协作对象 `trainer/loop_iter_dir.py::IterWorkspace`，本类经组合根
     #   上的一行转发壳调用（`self` 在组合实例上解析，与搬家前逐字相同）。
     # P0-1 第四刀：派发簇的三条手现在是组合根上的壳 ⇒ 本类按「借来的方法」声明（mypy 可见）。
-    _rollout_phase: Callable[..., None]
+    rollout_phase: Callable[..., None]
     _eval_on_round: Callable[[int], bool]
     _evalboard_yield: Callable[[], None]
     _evalboard_idle: Any
@@ -304,8 +304,8 @@ class RoundSteps:
         # ★M2（plan/worker-type-dispatch-model §3-M2）：「被接管」不再是配置声明，而是**每轮
         #   边界问一次事实**（`trainer/loop_hold.course_held`：hub 直问 ∨ 控制文件缓存；
         #   ≤3s、异常全消化）——这是本模块唯一新增的轮边界 IO。
-        src = _rollout_source(args)
-        ctx.seg = _run_segment_iters(args)
+        src = rollout_source(args)
+        ctx.seg = run_segment_iters(args)
         # ★★ A2（2026-11-17，plan/replay-corpus.plan.md §2）：**语料格式在轮边界裁决一次**。
         # 判据不是"用户想要什么"，而是"rollout 与 PPO 是否同一台机器"——
         #   · `kind=ppo`（本机/节点 rollout → **远端** PPO）：语料要上路 ⇒ replay 有收益；
@@ -459,7 +459,7 @@ class RoundSteps:
 
         · `node`（整轮上云）：发 kind=iter job，本机不采样；
         · `local`（默认）：配额课程走**连续配额采集**（2026-09-19 VOLUME_RULE_V2，它自己
-          实时读账本派批 + 软停 + 采纳报告，离散补波因此退役）；否则本机 `_rollout_phase`；
+          实时读账本派批 + 软停 + 采纳报告，离散补波因此退役）；否则本机 `rollout_phase`；
         · `held`（本课被接管）：**不该走到这里**——上一步（`step_course_iter`）已让本轮以
           `ROUND_HELD_EXIT` 收官。真走到这里 = 步骤被改动过，**响亮报错**而不是静默退化成
           「本机自己采样」（那会与云机取包链双跑）。
@@ -527,7 +527,7 @@ class RoundSteps:
                 # target/cap；课程 volume 块保持原样。
                 self._volume_collect_greedy(it, ctx.dist_cfg)
             else:
-                self._rollout_phase(
+                self.rollout_phase(
                     it,
                     ctx.pairs,
                     ctx.dist_cfg,

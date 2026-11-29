@@ -941,7 +941,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _evalboard_yield(self) -> None:
         self.dispatch.evalboard_yield()
 
-    def _rollout_phase(
+    def rollout_phase(
         self,
         it: int,
         pairs: list[tuple[int, int]],

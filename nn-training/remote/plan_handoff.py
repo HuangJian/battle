@@ -612,7 +612,7 @@ def open_run_context(setup: RunSetup) -> RunContext:
             f"训练放大：样本×{ctx.sample_mult:g}、PPO epochs×{ctx.epoch_mult:g}"
             "（只作用于训练采样/更新；评估语料与计划身份不变）"
         )
-    _setup_cloud_eval(ctx)
+    setup_cloud_eval(ctx)
     last = int(state.get("last_it", plan["start_it"]))
     _seed_demo_blob_cache(
         manifest=manifest,
@@ -1090,6 +1090,9 @@ def _setup_cloud_eval(ctx: RunContext) -> None:
     ctx.eval_runner = CloudEvalRunner(
         _eval_job_builder(ctx, ep), log=ctx.log, on_round_done=_eval_round_done(ctx)
     )
+
+
+setup_cloud_eval = _setup_cloud_eval
 
 
 def _eval_round_done(ctx: RunContext) -> Callable[[int, dict], None]:

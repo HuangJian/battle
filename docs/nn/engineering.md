@@ -29,6 +29,19 @@
 
 ---
 
+## §434 P0-8 第三十八刀：剩余训练编排 callable 接缝公开化（2026-11-29）
+
+`job_round.prefetch_fill`、`plan_handoff.setup_cloud_eval`、
+`loop_transport.rollout_source` / `run_segment_iters` 接管原私有函数，预取线程、云机评估
+装配与轮边界解析都在调用点动态读取公开名；`TrainingLoop.rollout_phase` 直接提为公开
+方法，`RoundSteps` 同步改调公开入口，组合根唯一性守卫同时钉住宿主壳与 `Dispatcher`
+实现。五处测试锚点先转正并在旧生产上确认 **4 红**（supervisor 的两处同属一个夹具），
+补实现后受影响模块与结构预算 **167 passed**，Ruff 通过。G19 **13 / 8 → 8 / 4**，四个
+文件条目归零，relay 五处仍延期；完整 Python 门禁绿（102s），根门禁绿（18s），人工复审
+无行为发现。
+
+---
+
 ## §433 P0-8 第三十七刀：三个 callable 接缝公开化（2026-11-29）
 
 `tailscale_boot.reroll_decision`、`job_round.start_wire` 与 `queue_local.thread_for` 接管原

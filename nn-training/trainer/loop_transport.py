@@ -197,6 +197,9 @@ def _rollout_source(args: Any) -> str:
     return val
 
 
+rollout_source = _rollout_source
+
+
 def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
     """`node` 与动态采集在本轮上云路径上是否**不相容** → `""`（相容）或一句人话。
 
@@ -213,7 +216,7 @@ def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
     """
     if int(getattr(args, "target_transitions", 0) or 0) <= 0:
         return ""
-    src = _rollout_source(args) if source is None else str(source or "")
+    src = rollout_source(args) if source is None else str(source or "")
     if src != "node":
         return ""
     return (
@@ -286,6 +289,9 @@ def _run_segment_iters(args: Any) -> int:
             f"rl-config 的 run_iters 解析不成整数（{raw!r}）——按 0（关）处理",
         )
         return 0
+
+
+run_segment_iters = _run_segment_iters
 
 
 def _gpu_push_nodes(remote_token: str) -> list[dict]:
