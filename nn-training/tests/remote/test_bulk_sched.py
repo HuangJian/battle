@@ -415,6 +415,23 @@ def test_yield_stops_at_budget_even_if_control_stays():
     # 故删除：契约由 `spent`（循环记账）+ `yield_count`（步数）确定性钉住。
 
 
+def test_configure_yield_pacing_switches_and_restores(monkeypatch) -> None:
+    """公开节奏接缝返回旧值；新预算/步长立即生效，且可精确还原。"""
+    s = _sched(yield_budget_sec=0.2, yield_step_sec=0.03)
+    prev = s.configure_yield_pacing(budget_sec=0.01, step_sec=0.004)
+    assert prev == (0.2, 0.03)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("remote.bulk_sched.time.sleep", sleeps.append)
+    with s.slot(BULK_P1_CRITICAL, label="result") as tok, s.control(label="/jobs/x/status"):
+        spent = s.pause_if_needed(tok)
+
+    assert spent == pytest.approx(0.01)
+    assert sleeps == pytest.approx([0.004, 0.004, 0.002])
+    assert s.stats()["yield_count"] == 3
+    assert s.configure_yield_pacing(budget_sec=prev[0], step_sec=prev[1]) == (0.01, 0.004)
+
+
 def test_no_yield_when_no_control(monkeypatch):
     """没有控制面在途 ⇒ 让路点零成本（不能让每次分片都睡一格）。
 

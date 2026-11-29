@@ -29,6 +29,21 @@
 
 ---
 
+## §410 P0-8 第十四刀：云机停机与 bulk 让路改打公开接缝（2026-11-29）
+
+`remote.worker.release_cloud_machine` 成为云机停机的公开调用点，`_poll_halt` 动态经它落地；
+旧 `_release_cloud_machine` 实现保留为默认腿，所以既有私有 patch 仍能生效，不会出现「生产走新
+壳、测试补丁被绕过」的假绿。`BulkScheduler.configure_yield_pacing` 公开切换让路预算与步长并
+返回旧值；`test_soft_hold_prefetch` 用 `pytest` finalizer 精确还原，失败路径也不污染同进程的
+后续用例。`test_bulk_sched` 新增确定性用例，以假时钟钉住新预算、步长序列、统计与还原结果。
+
+先确认迁移用例在旧实现上 **6 红**（公开停机函数与节奏方法均不存在），再补两个最小接缝；
+聚焦回归 **97 passed**，ruff check 与 G19 均绿。G19 基线 **108 / 57 → 102 / 56**，该测试文件
+条目归零。完整 Python 门禁绿（canonical 全量 **7097 passed / 4 skipped**），根 `bun run check`
+绿（TS **2867 pass / 16 skip / 0 fail**）；独立只读审查无具体发现。
+
+---
+
 ## §409 P0-8 第十三刀：控制面池与 opener 改打公开持有者（2026-11-29）
 
 `remote/http.py` 不再把 `control_pool.request` 提前绑成私有别名，而是动态经公开模块

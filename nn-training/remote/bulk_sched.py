@@ -395,6 +395,15 @@ class BulkScheduler:
             oldest = min(self._control_starts)
         return float(self._clock()) - oldest
 
+    def configure_yield_pacing(
+        self, *, budget_sec: float, step_sec: float
+    ) -> tuple[float, float]:
+        """切换让路预算/步长并返回旧值，供调用方在退出时精确还原。"""
+        prev = (self._yield_budget, self._yield_step)
+        self._yield_budget = float(budget_sec)
+        self._yield_step = float(step_sec)
+        return prev
+
     def configure_yield(
         self, *, after_sec: float, total_budget_sec: float | None
     ) -> tuple[float, float | None]:

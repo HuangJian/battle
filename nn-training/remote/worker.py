@@ -472,6 +472,12 @@ from remote.worker_session import (
 
 _log = tag_logger("worker", lambda: time)  # 日志格式/时间戳的唯一实现；监督器单点用 log_line
 
+
+def release_cloud_machine(log=_log) -> None:
+    """公开的云机停机注入口；保留私有实现作为默认落地腿。"""
+    _release_cloud_machine(log)
+
+
 # ------------------------------------------------------------------ PPO 执行
 
 
@@ -767,7 +773,7 @@ def _poll_halt(job: object, hi: int, halt_seen: dict[int, bool], log) -> None:
         # 停不掉（Kaggle 无 API）→ **照常执行下面的任务**（云机活着就不闲置，能继续训练）。
         halt_seen[hi] = True
         log("云端停机达令已送达：先尝试停机宿主实例（停不掉则照常执行任务）")
-        _release_cloud_machine(log)
+        release_cloud_machine(log)
     elif not got_halt and halt_seen.get(hi):
         halt_seen[hi] = False  # 停机条件消失（hub resume）→ 复位
 

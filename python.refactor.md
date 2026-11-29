@@ -159,9 +159,17 @@ G19 **121 / 60 → 114 / 58**；代理判据、URL 形状、失败回落与重�
 Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip / 0 fail**，独立审查
 无发现。全文 → `docs/nn/engineering.md` §409。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_soft_hold_prefetch` 6 ·
-…），并区分可迁移的实现接缝与第三方/实例线程入口。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409。
+**2026-11-29 增量（P0-8 第十四刀，停机/让路公开接缝）**：`remote.worker.release_cloud_machine`
+成为 `_poll_halt` 的动态调用点，旧私有实现继续作默认腿；`BulkScheduler.configure_yield_pacing`
+切换预算/步长并返回旧值，预取测试用 finalizer 精确还原。先确认旧实现 **6 红**，聚焦回归
+**97 passed**；G19 **108 / 57 → 102 / 56**，`test_soft_hold_prefetch` 条目归零。完整 Python 门禁
+**7097 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip / 0 fail**，独立审查无发现。
+全文 → `docs/nn/engineering.md` §410。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_offline_local_first` 5 ·
+`test_rollout_relay` 5 · `test_bc_xla` 5 · `test_hub_push_dispatch` 4 · `test_job_round_split` 4 ·
+`test_wire_reroll` 4），并区分可迁移的实现接缝与第三方/实例线程入口。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
