@@ -26,13 +26,13 @@ from common.ports import PortPair
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec
 from remote.worker_server import WorkerServerState
 from tests.helpers.push_fixtures import (
+    make_push_hub,
     publish_push,
     pump,
     push_workers,
     quiet,
     wait_until,
 )
-from tests.remote.test_hub_push_dispatch import _hub
 
 # `worker_factory` 夹具由 `tests/conftest.py` 提供（无需 import，见那里的说明）。
 
@@ -55,7 +55,7 @@ def test_primary_then_one_backup_then_cap(tmp_path: Path, worker_factory) -> Non
     """主副本 → 备份副本 → 到上限停（缺省 1 主 + 1 备份）。"""
     w1 = worker_factory(complete=False)
     w2 = worker_factory(complete=False)
-    hub = _hub(tmp_path, ["x2"])
+    hub = make_push_hub(tmp_path, ["x2"])
     m = publish_push(hub, "x2", "j" * 16)
     jid = m["job_id"]
     ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}), (w2, {"id": "g2"}))
@@ -105,7 +105,7 @@ def test_landed_cancels_the_other_copy(tmp_path: Path, worker_factory, monkeypat
 
     monkeypatch.setattr(PC, "cancel_job", _fake_cancel, raising=True)
 
-    hub = _hub(tmp_path, ["x2"])
+    hub = make_push_hub(tmp_path, ["x2"])
     publish_push(hub, "x2", "j" * 16)
     ws = push_workers(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
     disp = _disp(hub, ws)
@@ -145,7 +145,7 @@ def test_backup_result_is_accepted_not_reported_as_failure(tmp_path: Path, worke
     """备份副本的回传走 `_backup_authorized` ⇒ 200（不是 403 ⇒ 不是 report_job_failure）。"""
     w1 = worker_factory(complete=False)
     w2 = worker_factory()  # 备份先赢（有结果）
-    hub = _hub(tmp_path, ["x2"])
+    hub = make_push_hub(tmp_path, ["x2"])
     m = publish_push(hub, "x2", "j" * 16)
     jid = m["job_id"]
     ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}), (w2, {"id": "g2"}))

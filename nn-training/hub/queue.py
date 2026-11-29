@@ -431,3 +431,10 @@ class _HubQueue(
     @_we_lock.setter
     def _we_lock(self, value: Lock) -> None:
         self.dispatch._we_lock = value
+
+
+def make_hub_queue(
+    stores: dict[str, _JobStore], order: list[str] | None = None
+) -> _HubQueue:
+    """Public construction boundary for a multi-course hub queue."""
+    return _HubQueue(stores, order=order)

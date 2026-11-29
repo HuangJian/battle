@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Protocol
 
 from common.protocol import normalize_manifest
+from hub.queue import make_hub_queue
+from hub.store import make_job_store
 from remote.push_dispatch import PushDispatcher, PushWorkers
 from tests.helpers.push_worker import PAYLOAD
 
@@ -19,6 +21,22 @@ class JobStore(Protocol):
 
 class PushHub(Protocol):
     def course_store(self, course: str) -> JobStore | None: ...
+
+    def get_result(self, job_id: str) -> dict | None: ...
+
+    def job_failure(self, job_id: str) -> dict | None: ...
+
+
+def make_push_hub(tmp_path: Path, courses: list[str]) -> PushHub:
+    """Build an isolated multi-course hub with the standard per-course disk layout."""
+    stores = {
+        course: make_job_store(
+            tmp_path / course / "remote-jobs",
+            tmp_path / course / "training_log.jsonl",
+        )
+        for course in courses
+    }
+    return make_hub_queue(stores, order=courses)
 
 
 def quiet(_msg: str) -> None:

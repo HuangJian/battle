@@ -421,7 +421,6 @@
     "tests/remote/test_plan_rotation_cloud.py": 4,
     "tests/remote/test_plan_run_cloud_sampling.py": 2,
     "tests/remote/test_prefetch_proc.py": 2,
-    "tests/remote/test_push_priority_dispatch.py": 1,
     "tests/remote/test_push_register.py": 1,
     "tests/remote/test_remote_ppo.py": 2,
     "tests/remote/test_rollout_relay.py": 1,

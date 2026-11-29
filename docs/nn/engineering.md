@@ -29,6 +29,28 @@
 
 ---
 
+## §462 P0-8 第四十六刀：多课程 hub 构造与 push 夹具公开化（2026-11-30）
+
+`hub.queue.make_hub_queue` 成为多课程调度面的公开构造边界，只接收课程表与显式顺序，
+原样委托 `_HubQueue`；锁、课程表、worker 板、派发状态与 hold 同步仍由原构造链负责。
+`tests.helpers.push_fixtures.make_push_hub` 用公开 `make_job_store` / `make_hub_queue` 按既有
+每课程 `remote-jobs` + `training_log.jsonl` 布局装配隔离 hub，结构协议只补结果读取与失败
+读取两个能力。`test_push_priority_dispatch` 的三处构造改消费共享 helper，退出最后一条跨测试
+私有 import；没有把 `_JobStore` / `_HubQueue` 私有 import 搬进 helper。
+
+公开工厂的课程顺序与 store 身份用例、push 优先级模块先在旧生产上确认两个收集错误；实现后
+队列结构与 push 优先级 **33 passed**，G21/G19/G5 预算守卫 **14 passed**，改动文件 Ruff 与
+mypy（4 文件）通过；完整 Python 门禁通过（77s），根 `bun run check` 通过（22s），
+`bun run build` 通过（1s）。独立 AST 汇总为 monkeypatch **2,126/262**、私有属性赋值
+**407/92**、私有 import **237/124 → 236/123**；`test_push_priority_dispatch` 的私有 import
+条目归零。
+
+**被否决**：① helper 直接 import 两个私有构造类 —— 只是把 G21 债务换文件；② 在
+`hub.server` 增转发名 —— 实现所有者可直接提供公开工厂，门面不应留无读者的名字；③ 给工厂
+补发现、假钟等测试旋钮 —— 本刀只开当前需要的构造边界，不扩张 API。
+
+---
+
 ## §461 P0-8 第四十五刀：offline-deliver 共享夹具退出私有 import（2026-11-30）
 
 `hub.store.make_job_store` 成为磁盘任务库的公开构造边界；`remote.deliver_worker.write_status`

@@ -103,8 +103,8 @@ import hub.queue_scope as scope_mix
 import hub.queue_store_face as face_mix
 import hub.store as store_mod
 from hub import server as hs
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import _HubQueue, make_hub_queue
+from hub.store import _JobStore, make_job_store
 from hub.store_leases import LeaseSpec
 from tests.helpers import remote_dag as dag
 
@@ -1020,6 +1020,18 @@ def test_the_missing_store_default_is_the_declared_one_per_method(tmp_path: Path
     # `claim` 未知 job → None（与 `claimable_job_ids` 空表同一语义）
     assert hub.claim(LeaseSpec(unknown)) is None
     assert hub.claimable_job_ids("") == []
+
+
+def test_public_queue_factory_preserves_order_and_store_identity(tmp_path: Path) -> None:
+    stores = {
+        "b": make_job_store(tmp_path / "b" / "jobs", tmp_path / "b" / "log.jsonl"),
+        "a": make_job_store(tmp_path / "a" / "jobs", tmp_path / "a" / "log.jsonl"),
+    }
+    hub = make_hub_queue(stores, order=["a", "b"])
+    assert isinstance(hub, _HubQueue)
+    assert hub.courses() == ["a", "b"]
+    assert hub.course_store("a") is stores["a"]
+    assert hub.course_store("b") is stores["b"]
 
 
 # ────────────── ④ 状态归属（声明在八个模块里，但账只有一张） ──────────────
