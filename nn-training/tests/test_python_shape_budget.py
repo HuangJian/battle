@@ -64,7 +64,7 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 
 #: 存量：包含 >7 个**显式**参数函数的文件 → 个数（绑定方法的 self/cls 不计）。
 #: 2026-11-29 门禁从 >8 收到 >7，并修正旧口径把 self/cls 也算进去的问题；当时实测
-#: **53 个 / 40 文件**。这是迁移基线，不是豁免清单：只许调小，归零的条目必须删。
+#: **51 个 / 39 文件**。这是迁移基线，不是豁免清单：只许调小，归零的条目必须删。
 WIDE_FUNCS_BASELINE: dict[str, int] = {
     "common/http_pool.py": 1,
     "common/proc.py": 1,
@@ -72,7 +72,6 @@ WIDE_FUNCS_BASELINE: dict[str, int] = {
     "remote/deliver_zip.py": 1,
     "remote/download.py": 3,
     "remote/error_report.py": 1,
-    "remote/job_lifecycle.py": 2,
     "remote/job_shell.py": 1,
     "remote/node_upgrade.py": 1,
     "remote/offline_boot.py": 6,

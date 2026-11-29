@@ -61,7 +61,13 @@ from common.protocol import (
 )
 from hub.server import _HubQueue, _JobStore, make_server
 from hub.store_leases import LeaseSpec
-from remote.job_lifecycle import AcquireSpec, ClaimSpec, PostResultSpec
+from remote.job_lifecycle import (
+    AcquireSpec,
+    CancelWatchSpec,
+    ClaimSpec,
+    PostResultSpec,
+    PriorityAsk,
+)
 from remote.job_spec import RunJobSpec
 from remote.worker import WorkerLoopSpec
 from tests.helpers import hub_seams
@@ -348,7 +354,7 @@ def test_peek_registers_worker_for_avoidance_chain(tmp_path: Path) -> None:
         W.peek_jobs(base, TOKEN, worker_id="w1")
         W.peek_jobs(base, TOKEN, worker_id="w2")
         assert hub.active_worker_count() == 2
-        W.request_priority(base, TOKEN, worker_id="w3", held=[JID])
+        W.request_priority(PriorityAsk(base_url=base, token=TOKEN, worker_id="w3", held=[JID]))
         assert hub.active_worker_count() == 3
 
 
@@ -406,7 +412,7 @@ def test_http_priority_claim_start_ready_flow(tmp_path: Path) -> None:
     """
     _publish_online_course(tmp_path)
     with _hub(tmp_path) as (base, hub):
-        pr = W.request_priority(base, TOKEN, worker_id="A", held=[JID])
+        pr = W.request_priority(PriorityAsk(base_url=base, token=TOKEN, worker_id="A", held=[JID]))
         assert pr["priorities"][JID] == PRIORITY_HIGHEST
         assert isinstance(pr["epoch"], int) and pr["reasons"][JID]
 
@@ -415,7 +421,7 @@ def test_http_priority_claim_start_ready_flow(tmp_path: Path) -> None:
         assert got["manifest"]["job_id"] == JID
         assert got["halt"] is False
         # 认领后：别人看到「有人承诺在跑」
-        busy = W.request_priority(base, TOKEN, worker_id="B", held=[JID])
+        busy = W.request_priority(PriorityAsk(base_url=base, token=TOKEN, worker_id="B", held=[JID]))
         assert busy["priorities"][JID] == PRIORITY_MEDIUM
         # 第二名拿同一个 epoch 来领 ⇒ demoted（不是错误、不是 409）
         second = W.claim_job(ClaimSpec(base, TOKEN, JID, worker_id="B", expected_epoch=pr["epoch"]))
@@ -433,7 +439,9 @@ def test_http_priority_claim_start_ready_flow(tmp_path: Path) -> None:
         st2 = W.job_status(base, TOKEN, JID)
         assert st2 is not None and st2["ready"] is True
         # ready 只降别人优先级，**永不**取消（§1.3.2）：landed 仍为 False，别人判 low
-        after_ready = W.request_priority(base, TOKEN, worker_id="B", held=[JID])
+        after_ready = W.request_priority(
+            PriorityAsk(base_url=base, token=TOKEN, worker_id="B", held=[JID])
+        )
         assert after_ready["priorities"][JID] == PRIORITY_LOW
         st3 = W.job_status(base, TOKEN, JID)
         assert st3 is not None and st3["landed"] is False
@@ -660,7 +668,15 @@ def test_cancel_watcher_sets_event_only_on_landed(monkeypatch: pytest.MonkeyPatc
     stop = threading.Event()
     fired = threading.Event()
     th = W.start_cancel_watcher(
-        "http://hub", "tok", JID, stop, fired, interval=0.0, log=lambda m: None
+        CancelWatchSpec(
+            base_url="http://hub",
+            token="tok",
+            jid=JID,
+            stop=stop,
+            cancelled=fired,
+            interval=0.0,
+            log=lambda m: None,
+        )
     )
     th.join(timeout=5)
     assert fired.is_set()
@@ -686,7 +702,15 @@ def test_cancel_watcher_sets_event_only_on_landed(monkeypatch: pytest.MonkeyPatc
 
     threading.Thread(target=_stop_soon, daemon=True).start()
     W.start_cancel_watcher(
-        "http://hub", "tok", JID, stop2, never, interval=0.01, log=lambda m: None
+        CancelWatchSpec(
+            base_url="http://hub",
+            token="tok",
+            jid=JID,
+            stop=stop2,
+            cancelled=never,
+            interval=0.01,
+            log=lambda m: None,
+        )
     ).join(timeout=5)
     assert saw_poll and saw_poll[0], "取消探针 10s 内一次都没问到（用例前提失效）"
     assert never.is_set() is False, "landed=False 永不取消（ready 更不取消）"
@@ -799,7 +823,7 @@ def test_peek_offers_a_replica_for_an_inflight_job(tmp_path: Path) -> None:
         assert [c["job_id"] for c in cands] == [JID]
         assert cands[0]["mode"] == CLAIM_MODE_BACKUP
         # 优先级表照旧：B 看到「有人在做」（中档）——按表排序由客户端做
-        pr = W.request_priority(base, TOKEN, worker_id="B", held=[JID])
+        pr = W.request_priority(PriorityAsk(base_url=base, token=TOKEN, worker_id="B", held=[JID]))
         assert pr["priorities"][JID] == PRIORITY_MEDIUM
         # 拿着这个候选去认领 = 备份（无 token、双方回传都放行、首写定胜负）
         b = W.claim_job(ClaimSpec(base, TOKEN, JID, mode=CLAIM_MODE_BACKUP, worker_id="B"))

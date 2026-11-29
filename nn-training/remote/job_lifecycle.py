@@ -221,17 +221,26 @@ def report_prefetch(
     return True
 
 
-def request_priority(
-    base_url: str,
-    token: str,
-    *,
-    worker_id: str = "",
-    held: list[str] | tuple[str, ...] = (),
-    computing: str = "",
-    ready_upload: str = "",
-    timeout: float = CONTROL_TIMEOUT_SEC,
-    log: Any = None,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class PriorityAsk:
+    """`request_priority` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`held`（list）与 `computing` / `ready_upload`（str）是三个相邻的「本机在拿什么」
+    槽位 —— 互换后 `[str(j) for j in held]` 会把一个 jid 拆成一个个字符当好几个「持有的活」
+    报上去，hub 侧优先级表因此多出一批不存在的 job（不抛）。
+    """
+
+    base_url: str
+    token: str
+    worker_id: str = ""
+    held: list[str] | tuple[str, ...] = ()
+    computing: str = ""
+    ready_upload: str = ""
+    timeout: float = CONTROL_TIMEOUT_SEC
+    log: Any = None
+
+
+def request_priority(spec: PriorityAsk) -> dict:
     """`POST /jobs/priority` → `{epoch, priorities, reasons}`；不可达 → `{epoch:None,...}`。
 
     不可达时的回落是**有意的**：拿不到优先级就按「无人在做」（highest）选——
@@ -242,6 +251,9 @@ def request_priority(
     （`CONTROL_ATTEMPTS`），所以走到这里的是**两次都失败**。日志必须写明这一点——旧文案
     只写「失败」，会把「链路卡了 6s×2」读成「一次没接上」，进而误判要不要去和别人抢同一份活。
     """
+    base_url, token, worker_id = spec.base_url, spec.token, spec.worker_id
+    held, computing, ready_upload = spec.held, spec.computing, spec.ready_upload
+    timeout, log = spec.timeout, spec.log
     payload = json.dumps(
         {
             "worker_id": worker_id,
@@ -449,17 +461,27 @@ def job_status(
     return data if isinstance(data, dict) else None
 
 
-def start_cancel_watcher(
-    base_url: str,
-    token: str,
-    jid: str,
-    stop: threading.Event,
-    cancelled: threading.Event,
-    *,
-    interval: float = JOB_CANCEL_POLL_SEC,
-    timeout: float = CONTROL_TIMEOUT_SEC,
-    log: Any = None,
-) -> threading.Thread:
+@dataclass(frozen=True, kw_only=True)
+class CancelWatchSpec:
+    """`start_cancel_watcher` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    两个相邻的 `threading.Event` 是这道护栏的全部语义：`stop` = 调用方让观察线程收工，
+    `cancelled` = 观察到 hub 已落账后**告诉训练**停算。互换后观察线程会在一个永远不置位的
+    事件上等，而 landed 时置的是「收工」那个 —— 线程不退、`cancelled` 永不为真 ⇒
+    已被人赢下的 job 继续烧卡，而本函数存在的理由正是防这个。两者同型同值域，不抛。
+    """
+
+    base_url: str
+    token: str
+    jid: str
+    stop: threading.Event
+    cancelled: threading.Event
+    interval: float = JOB_CANCEL_POLL_SEC
+    timeout: float = CONTROL_TIMEOUT_SEC
+    log: Any = None
+
+
+def start_cancel_watcher(spec: CancelWatchSpec) -> threading.Thread:
     """计算期间盯 `landed`（**唯一**硬取消信号）——独立线程走 P0 小包。
 
     为什么必须有它：backup 副本与掉了队的重领者都可能正在算一份**已经有人赢下**的 job，
@@ -469,6 +491,9 @@ def start_cancel_watcher(
     `landed=True` 时置 `cancelled`，由 `run_job` 在 epoch 边界抛出 —— 延迟判据 <20s
     （R1-6）；实测值由调用方记进 `cancel_latency_s`。
     """
+    base_url, token, jid = spec.base_url, spec.token, spec.jid
+    stop, cancelled = spec.stop, spec.cancelled
+    interval, timeout, log = spec.interval, spec.timeout, spec.log
 
     def _loop() -> None:
         while not stop.wait(interval):
@@ -558,11 +583,13 @@ def acquire_job(spec: AcquireSpec) -> dict | None:
     if not cands:
         return {"halt": True} if halt else None
     pr = request_priority(
-        base_url,
-        token,
-        worker_id=worker_id,
-        held=[c["job_id"] for c in cands],
-        log=log,
+        PriorityAsk(
+            base_url=base_url,
+            token=token,
+            worker_id=worker_id,
+            held=[c["job_id"] for c in cands],
+            log=log,
+        )
     )
     prios = pr.get("priorities") or {}
     epoch = pr.get("epoch") if isinstance(pr.get("epoch"), int) else None

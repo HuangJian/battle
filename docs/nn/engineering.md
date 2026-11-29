@@ -29,6 +29,27 @@
 
 ---
 
+## §442 P0-3 第五十四刀：取消环与优先级问询收 spec（2026-11-29）
+
+`remote.job_lifecycle.start_cancel_watcher` / `request_priority` 的八个参数分别收进 frozen +
+kw_only 的 `CancelWatchSpec` / `PriorityAsk`，入口只剩 `spec`。生产调用点两处（`job_round` 起取消环、
+`acquire_job` 问优先级）、优先级调度与取消观察用例、控制面预算守卫全部改按名装配。
+
+最硬的失效面是两个相邻 `threading.Event`：`stop`（调用方让观察线程收工）与 `cancelled`
+（观察到 hub 已落账后告诉训练停算）互换后，观察线程会在一个永远不置位的事件上等，而 landed
+时置的是「收工」那个 —— 线程不退、`cancelled` 永不为真 ⇒ 已被人赢下的 job 继续烧卡，
+而这正是本函数存在的理由。`PriorityAsk` 那侧：`held`（list）与 `computing` / `ready_upload`
+（str）互换会把一个 jid 拆成字符当好几个「持有的活」报上去，hub 优先级表凭空多出一批 job。
+
+轮询间隔与超时缺省的来源（`CONTROL_TIMEOUT_SEC`）、只能靠**正面证据**（`landed is True`）
+置位、独立线程的 scope/名字、payload 字段与降级返回值逐字不变；控制面预算守卫从读函数形参
+改成读 spec 字段缺省（意图不变）。新守卫 `tests/remote/test_job_lifecycle_specs.py` 钉两个字段
+闭集、单入参、keyword-only、不可变与「两个 Event 仍分开」；优先级/取消/控制面邻域与形状预算
+**92 passed**，完整 Python 门禁 **7134 passed / 4 skipped**，独立 AST 重扫七参存量
+**53 / 40 → 51 / 39**，`remote/job_lifecycle.py` 基线条目归零删除。
+
+---
+
 ## §441 P0-3 第五十三刀：worker 侧服务两条入口收 spec，旋钮收成一份（2026-11-29）
 
 `remote.worker_server.make_worker_server` 与 `serve_forever` 的八个参数分别收进 frozen + kw_only 的

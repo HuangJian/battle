@@ -342,9 +342,13 @@ def test_control_call_is_retried_once_and_bulk_is_not(monkeypatch) -> None:
 
 def test_control_timeouts_share_one_short_budget() -> None:
     """控制面端点共用 `CONTROL_TIMEOUT_SEC`（改一处改全部），且预算对心跳是安全的。"""
-    for fn in (jl.peek_jobs, jl.job_status, jl.start_cancel_watcher, jl.request_priority):
+    for fn in (jl.peek_jobs, jl.job_status):
         d = inspect.signature(fn).parameters["timeout"].default
         assert d == CONTROL_TIMEOUT_SEC, f"{fn.__name__} 的 timeout 缺省不是控制面预算：{d}"
+    # P0-3 收口后这两条的预算住在各自的 spec 里（入口只剩一个 `spec`）。
+    for spec in (jl.CancelWatchSpec, jl.PriorityAsk):
+        d = spec.__dataclass_fields__["timeout"].default
+        assert d == CONTROL_TIMEOUT_SEC, f"{spec.__name__}.timeout 缺省不是控制面预算：{d}"
 
 
 def test_the_calls_without_a_timeout_parameter_use_the_same_budget(monkeypatch) -> None:
@@ -381,7 +385,9 @@ def test_a_failed_priority_ask_retried_and_says_how_many_times(monkeypatch) -> N
 
     monkeypatch.setattr(jl, "WIRE", PortPair(_dead))
     logs: list[str] = []
-    out = jl.request_priority("http://hub.invalid:500", "tok", log=logs.append)
+    out = jl.request_priority(
+        jl.PriorityAsk(base_url="http://hub.invalid:500", token="tok", log=logs.append)
+    )
     assert out == {"epoch": None, "priorities": {}, "reasons": {}}
     # ★ 这一层只调**一次**：重抽住在传输层（`http._request`，由
     #   `test_control_call_is_retried_once_and_bulk_is_not` 钉住次数）。这里再套一层循环

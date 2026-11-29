@@ -65,6 +65,7 @@ from remote.download import download_payload
 from remote.error_report import ErrorReportSpec, report_error
 from remote.job_fs import backup_failed_result
 from remote.job_lifecycle import (
+    CancelWatchSpec,
     FailReportSpec,
     _failure_detail,
     abandon_job,
@@ -676,7 +677,16 @@ class _Round:
         # 代价是每 1.5s 一个 P0 小包。取消点在 epoch 边界（<20s），实测值进 cancel_latency_s。
         self.cancel = threading.Event()
         self.watch_stop = threading.Event()
-        start_cancel_watcher(self.base_url, self.token, self.jid, self.watch_stop, self.cancel, log=self.log)
+        start_cancel_watcher(
+            CancelWatchSpec(
+                base_url=self.base_url,
+                token=self.token,
+                jid=self.jid,
+                stop=self.watch_stop,
+                cancelled=self.cancel,
+                log=self.log,
+            )
+        )
         self.t_ppo0 = time.time()
         self.beacon = (
             None
