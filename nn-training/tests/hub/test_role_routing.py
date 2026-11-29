@@ -44,10 +44,12 @@ from common.protocol import (
     role_from_header,
     role_of,
 )
-from hub.server import _HubQueue, _JobStore
+from hub.queue import make_hub_queue
+from hub.store import make_job_store
 from hub.store_leases import LeaseSpec
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec
 from tests.helpers.hub_poll import ROLE_HEADER as HELPER_ROLE_HEADER
+from tests.helpers.hub_server import mini_manifest
 from tests.helpers.iter_fixtures import publish_iter
 from tests.helpers.push_fixtures import publish_push, pump, push_workers
 from tests.helpers.run_fixtures import publish_run
@@ -58,43 +60,19 @@ OFF_JID = "k" * 16
 
 def _manifest(jid: str = JID, **over: object) -> dict:
     """最小合法 job manifest（必填齐全，与 hub 的账本/租约无关——纯形状）。"""
-    m: dict = {
-        "proto": 1,
-        "runId": "test-run",
-        "it": 1,
-        "job_id": jid,
-        "commit": "c" * 40,
-        "code_sha256": "z" * 64,
-        "course": '// course jsonc\n{"reward": {"formula": "score"}}',
-        "course_fp": "f" * 64,
-        "reward_formula": "score",
-        "formula_hash": "h" * 40,
-        "metrics_version": 1,
-        "gamma": 0.995,
-        "lam": 0.95,
-        "mode": "per-tick",
-        "seed": "s" * 64,
-        "epochs": 1,
-        "mb": 512,
-        "lr": 3e-4,
-        "init_weights_fp": "w" * 64,
-        "data_fp": "d" * 64,
-        "payload_sha256": "p" * 64,
-    }
-    m.update(over)
-    return m
+    return mini_manifest(**{"job_id": jid, "it": 1, "epochs": 1, **over})
 
 
-def _store(tmp_path: Path) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+def _store(tmp_path: Path):
+    return make_job_store(tmp_path / "jobs", tmp_path / "training_log.jsonl")
 
 
-def _hub(tmp_path: Path, courses: list[str]) -> _HubQueue:
+def _hub(tmp_path: Path, courses: list[str]):
     stores = {
-        c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
+        c: make_job_store(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
         for c in courses
     }
-    return _HubQueue(stores, order=courses)
+    return make_hub_queue(stores, order=courses)
 
 
 # ═══════════════════════════ ① 映射（纯函数） ═══════════════════════════
@@ -256,7 +234,7 @@ def test_hold_mirror_is_synced_from_the_dispatch_record_on_startup(tmp_path: Pat
     （旧用例钉的是 `set_mode` → `parked` 同步；★M1c 随 `parked` 一起退役，换成这一条：
     重启/发现后闸不许是空的，否则一台盘能领走另一台正在跑的课。）
     """
-    store = _JobStore(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "log.jsonl")
+    store = make_job_store(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "log.jsonl")
     store.publish(JID, _manifest(JID), b"PK\x03\x04fake")
     (tmp_path / "c5-gae").mkdir(parents=True, exist_ok=True)
     (tmp_path / "c5-gae" / "offline-dispatch.json").write_text(
@@ -274,7 +252,7 @@ def test_hold_mirror_is_synced_from_the_dispatch_record_on_startup(tmp_path: Pat
         ),
         encoding="utf-8",
     )
-    hub = _HubQueue({"c5-gae": store}, order=["c5-gae"])
+    hub = make_hub_queue({"c5-gae": store}, order=["c5-gae"])
     assert store.leases.hold_meta.get("worker_id") == "cloud-1", store.leases.hold_meta
     got = hub.claim_next(worker_id="on", role=ROLE_ONLINE)
     assert got is None, "接管中的课不许被在线盘领走（闸没推给 store 就是静默失效）"
@@ -373,10 +351,10 @@ def test_claim_paths_are_enumerated_and_all_carry_role() -> None:
 
 def test_claim_next_partitions_courses_by_job_role(tmp_path: Path) -> None:
     """`claim_next` 按 job 的归属分区；`queue_state` 把归属报出来（事后能对账）。"""
-    store = _JobStore(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "log.jsonl")
+    store = make_job_store(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "log.jsonl")
     store.publish(JID, _manifest(JID), b"PK\x03\x04fake")  # 无 kind ⇒ online
     store.publish(OFF_JID, _manifest(OFF_JID, kind="run"), b"PK\x03\x04fake")  # 离线盘
-    hub = _HubQueue({"c5-gae": store}, order=["c5-gae"])
+    hub = make_hub_queue({"c5-gae": store}, order=["c5-gae"])
 
     got_on = hub.claim_next(worker_id="online-disk", role=ROLE_ONLINE)
     assert got_on is not None and got_on[1] == JID, "在线盘只能拿到在线盘的活"
@@ -390,10 +368,10 @@ def test_claim_next_partitions_courses_by_job_role(tmp_path: Path) -> None:
 
 def test_queue_state_reports_pending_roles(tmp_path: Path) -> None:
     """待领池里两类归属并存时（模式刚热切过的常态），观测面必须说清「谁在等谁」。"""
-    store = _JobStore(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "log.jsonl")
+    store = make_job_store(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "log.jsonl")
     store.publish(JID, _manifest(JID), b"PK\x03\x04fake")
     store.publish(OFF_JID, _manifest(OFF_JID, kind="run"), b"PK\x03\x04fake")
-    hub = _HubQueue({"c5-gae": store}, order=["c5-gae"])
+    hub = make_hub_queue({"c5-gae": store}, order=["c5-gae"])
     assert hub.queue_state()["courses"]["c5-gae"]["roles"] == {
         JID: ROLE_ONLINE,
         OFF_JID: ROLE_OFFLINE,
@@ -403,7 +381,7 @@ def test_queue_state_reports_pending_roles(tmp_path: Path) -> None:
 # ═══════════════════════════ ④ 推腿 ═══════════════════════════
 
 
-def _disp(hub: _HubQueue, ws) -> PushDispatcher:
+def _disp(hub, ws) -> PushDispatcher:
     return PushDispatcher(
         PushDispatchSpec(
             hub=hub,

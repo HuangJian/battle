@@ -35,12 +35,16 @@ from common.protocol import (
     ROLE_HEADER,
     ROLE_HEADER_VALUE,
     ProtocolError,
+    normalize_manifest,
 )
-from hub.server import _HubQueue, make_server
+from hub.queue import make_hub_queue
+from hub.server import make_server
+from hub.store import make_job_store
 from remote import worker as W
 from tests.helpers.http_server import serve_fast
-from tests.hub.test_role_routing import OFF_JID, _manifest, _store
-from tests.remote.test_worker_bun_precheck import _job as _worker_job
+from tests.helpers.hub_server import mini_manifest
+from tests.helpers.run_fixtures import run_manifest
+from tests.hub.test_role_routing import OFF_JID
 from trainer.loop_round_steps import RoundSteps
 from worker.loop_round import (
     COLLECT_HELD,
@@ -61,6 +65,38 @@ TOKEN = "sekret"
 PROD_DIRS = ("trainer", "biz", "remote")
 #: 根目录上的两块生产代码（与 `trainer/`、`biz/` 同级，别漏）。
 PROD_FILES = ("trainer/run_rl.py", "common/distribution.py")
+
+
+def _store(tmp_path: Path):
+    return make_job_store(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+
+
+def _worker_job() -> dict:
+    manifest = run_manifest()
+    manifest.update(
+        runId="run-buncheck",
+        mb=8,
+        rollout={
+            "argv": [
+                [
+                    "tools/sim/export-rl-rollout.ts",
+                    "--out",
+                    "w0",
+                    "--weights",
+                    "w0/weights.json",
+                    "--stages",
+                    "3",
+                    "--seeds",
+                    "11",
+                ]
+            ],
+            "wver": "w" * 64,
+            "workers": 1,
+            "game_timeout_sec": 0.0,
+            "bun": "bun",
+        },
+    )
+    return {"job_id": manifest["job_id"], "manifest": normalize_manifest(manifest)}
 
 
 def _prod_sources() -> dict[str, str]:
@@ -179,7 +215,7 @@ def test_worker_refuses_a_run_kind_job_before_any_download(
             W.RunJobSpec(
                 base_url="http://hub",
                 token="tok",
-                job=_worker_job("run"),
+                job=_worker_job(),
                 work_dir=tmp_path,
             )
         )
@@ -499,8 +535,10 @@ def test_hub_readout_names_the_unclaimable_offline_residue(tmp_path: Path) -> No
     这类项今天只可能来自「盘上遗留 / 手写参数 / 混部期旧 hub」——本机已不再发它、也不再等它。
     """
     store = _store(tmp_path)
-    store.publish(OFF_JID, _manifest(OFF_JID, kind="run"), b"PK\x03\x04fake")
-    hub = _HubQueue({"c5-gae": store}, order=["c5-gae"])
+    store.publish(
+        OFF_JID, mini_manifest(job_id=OFF_JID, it=1, epochs=1, kind="run"), b"PK\x03\x04fake"
+    )
+    hub = make_hub_queue({"c5-gae": store}, order=["c5-gae"])
 
     r = hub.offline_disk_readout()
     assert r["recent_n"] == 0 and r["last_seen_ago"] is None, "还没人报过名"
@@ -516,7 +554,7 @@ def test_hub_readout_names_the_unclaimable_offline_residue(tmp_path: Path) -> No
 
 def test_queue_state_carries_the_offline_disk_readout(tmp_path: Path) -> None:
     """`/admin/queue` 的体里必须有它（否则读数只活在测试里 = 没人看得见）。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = make_hub_queue({}, discover_root=tmp_path)
     assert "offline_disk" in hub.queue_state()
 
 
@@ -525,7 +563,7 @@ def test_offline_face_registers_the_disk_identity(tmp_path: Path) -> None:
 
     这是「本环境有没有离线盘」唯一的报到面：跑 `battle.offline.ipynb` 的机器不碰 `/jobs/*`。
     """
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = make_hub_queue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"

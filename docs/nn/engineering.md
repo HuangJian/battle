@@ -29,6 +29,19 @@
 
 ---
 
+## §470 P0-8 第五十四刀：退役离线腿与角色路由退出私有 import（2026-11-30）
+
+`test_role_routing` 的 store/queue 构造改走既有公开 `make_job_store` / `make_hub_queue`，
+并删除两个私有类型注解；`test_offline_leg_retired` 同步改用公开工厂，不再跨测试导入
+`_manifest` / `_store` / `_job`。角色 manifest 用公开 `mini_manifest` 加 `it=1` / `epochs=1`
+显式覆盖，退役 worker job 用 `run_manifest` 加原 `runId`、`mb` 与 rollout 覆盖后重新归一化，
+避免两个夹具默认字段不同造成静默漂移。生产代码与测试断言未改。
+
+旧/新角色 manifest 四组字段逐项相同，退役 worker job 字典完全相同；聚焦行为与 G21
+回归 **67 passed**，Ruff/mypy 与独立只读审查通过。私有 import **196/113→190/111**，两个消费文件分别
+2→0 与 4→0；monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。完整 Python 门禁（51s）、根 check（16s）与 build（1s）均通过。下一刀继续清理
+剩余私有 import。
+
 ## §469 P0-8 第五十三刀：错误上报测试退出私有 import（2026-11-30）
 
 `test_error_report` 不再从另一个测试私有导入 `_job` / `_patch_hub` / `_run_loop`：三个纯
