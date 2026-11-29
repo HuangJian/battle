@@ -567,6 +567,9 @@ def _reroll_decision(
     return (rate < floor and remain_sec > budget_sec), rate, remain_sec
 
 
+reroll_decision = _reroll_decision
+
+
 class BootBodyError(Exception):
     """引导期大 body 传输失败——**正文带已收字节/速率/原因**。
 
@@ -678,7 +681,7 @@ def _read_body(
         buf += block
         now = time.time()
         if allow_reroll and now - win_t0 >= BOOT_PROBE_SEC:
-            should, rate, remain = _reroll_decision(
+            should, rate, remain = reroll_decision(
                 len(buf) - win_got,
                 total,
                 now - win_t0,

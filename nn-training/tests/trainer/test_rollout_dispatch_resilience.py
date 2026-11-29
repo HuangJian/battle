@@ -928,7 +928,7 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
         t.start = start  # type: ignore[method-assign]
         return t
 
-    monkeypatch.setattr(ql, "_thread_for", _factory)
+    monkeypatch.setattr(ql, "thread_for", _factory)
     alive: list = []
     threads: list = []
     extra: list = []

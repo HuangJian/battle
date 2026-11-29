@@ -29,6 +29,17 @@
 
 ---
 
+## §433 P0-8 第三十七刀：三个 callable 接缝公开化（2026-11-29）
+
+`tailscale_boot.reroll_decision`、`job_round.start_wire` 与 `queue_local.thread_for` 接管原
+私有函数，传输重抽、预取/作业起账与节点线程孵化都在调用点动态读取公开名；旧私有实现
+保留为默认腿，真实判据、wire 记账与启动失败回滚路径不变。三个测试锚点同步转正，旧生产
+按预期 **6 红**；受影响文件 **60 passed**、job-round 邻域 **28 passed**、G19 预算
+**4 passed**，Ruff 通过。G19 **16 / 11 → 13 / 8**，三个文件条目归零，relay 五处仍延期。
+完整 Python 门禁绿（56s），根门禁绿（20s），人工复审无行为发现。
+
+---
+
 ## §432 P0-8 第三十六刀：bulk 调度器步长与假时钟接缝（2026-11-29）
 
 `configure_yield_pacing` 支持只传 `step_sec`（`None` 侧不变），控制面旁路夹具据此把让路

@@ -91,7 +91,8 @@ from remote.prefetch import (
     prefetch_worth_it,
 )
 from remote.result_upload import Outcome, UploaderLike, UploadTask
-from remote.wire import _wire_flush, _wire_hit, _wire_start, _wire_totals
+from remote.wire import _wire_flush, _wire_hit, _wire_totals
+from remote.wire import _wire_start as start_wire
 from remote.worker_proc import HOT_RELOAD_EXIT, _request_reload
 
 
@@ -255,7 +256,7 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
             # 起算 —— 否则排队那几分钟既不进 `wall` 也不进 phases，读账时 `wait=` 与 `wall=`
             # 割裂（现场 P2：`wait=290.1s` 而 `wall=2.6s`）。空轮**不**标：预取常态是 0 候选，
             # 每轮多一行零信息的 wire 行就是刷屏（2026-10-06 用户令删过同类噪声）。
-            _wire_start(PREFETCH_WIRE_ID)
+            start_wire(PREFETCH_WIRE_ID)
         for i, cand in enumerate(picked):
             if stop.is_set():
                 break
@@ -566,7 +567,7 @@ class _Round:
         # 预取的下行腿会抢带宽，而 BC 占用的是整张卡/整门课，下一个 job 也不该在它跑着时
         # 提前下别人的 payload（尤其 PPO：那会白传一整份，还可能与另一个 worker 抢课）。
         _is_bc = str(manifest.get("kind") or "") == "bc"
-        _wire_start(self.jid)  # 阶段占比（in/out/ppo/other）的 wall 从 claim 起算
+        start_wire(self.jid)  # 阶段占比（in/out/ppo/other）的 wall 从 claim 起算
         self.lease_token = str(self.job.get("lease_token", "") or "")
         self.claim_mode = str(self.job.get("status") or "ok")  # ok（独占）| backup（无租约副本）
         self.log(

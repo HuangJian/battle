@@ -256,7 +256,7 @@ def _stub_decision(monkeypatch, verdicts: list[bool]) -> dict:
         state["calls"] += 1
         return should, 6.4 * 1024, 1180.0
 
-    monkeypatch.setattr(ts, "_reroll_decision", fake)
+    monkeypatch.setattr(ts, "reroll_decision", fake)
     return state
 
 

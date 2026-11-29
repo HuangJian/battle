@@ -264,7 +264,7 @@ def _one_round_prefetch(monkeypatch, store, cands: list[dict]) -> list[str]:
     events: list[str] = []
     monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.01)
     monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(JR, "_wire_start", lambda jid: events.append(f"start:{jid}"))
+    monkeypatch.setattr(JR, "start_wire", lambda jid: events.append(f"start:{jid}"))
 
     def _peek(*_a, **_k):
         if not cands:

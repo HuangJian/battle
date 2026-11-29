@@ -333,10 +333,17 @@ bun/cloudflared 下载与 payload 包装均动态读取公开名；四个测试�
 两个文件条目归零，时钟类型收紧使该文件 `Any` 7→6。Ruff、完整 Python 门禁与根门禁均绿；全文 →
 `docs/nn/engineering.md` §432。
 
+**2026-11-29 增量（P0-8 第三十七刀，三个 callable 接缝公开化）**：
+`tailscale_boot.reroll_decision`、`job_round.start_wire` 与 `queue_local.thread_for`
+接管原私有函数，生产调用点动态读取公开名；三个测试锚点同步转正，真实重抽判据、wire
+记账与线程启动失败回滚不变。旧生产 **6 红**，受影响文件 **60 passed**、job-round 邻域
+**28 passed**、G19 预算 **4 passed**；G19 **16 / 11 → 13 / 8**，三个文件条目归零，
+relay 五处仍延期。Ruff、完整 Python 门禁与根门禁均绿；全文 → `docs/nn/engineering.md` §433。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425 / §426 / §427 / §428 / §429 / §430 / §431 / §432。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425 / §426 / §427 / §428 / §429 / §430 / §431 / §432 / §433。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

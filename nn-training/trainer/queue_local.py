@@ -52,6 +52,9 @@ def _thread_for(target, args):
     return threading.Thread(target=target, args=args, daemon=True, name=f"node-worker:{name}")
 
 
+thread_for = _thread_for
+
+
 def spawn_node_workers(
     nd: dict,
     *,
@@ -82,7 +85,7 @@ def spawn_node_workers(
     first = True
     for _ in range(nd["c"]):
         try:
-            t = _thread_for(worker, (nd,))
+            t = thread_for(worker, (nd,))
             t.start()
         except RuntimeError as e:
             if first:
