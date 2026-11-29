@@ -60,6 +60,7 @@ from common.protocol import (
 # PPO 后端（2026-10-27，Paddle 双生）：**节点本地能力**，hub 不可见（用户口径②）；取值域 /
 # 设备归一化同住 `remote/bc_job.py`（PPO 作业的纯判据簇）。`PPO_BACKENDS` 现在只喂 argparse
 # 的 `choices`（显式参数的取值域）——env 那条通道已删，见 bc_job 头部。
+from remote import job_shell as job_shell
 from remote.bc_job import (
     PPO_BACKENDS as PPO_BACKENDS,
 )
@@ -487,9 +488,10 @@ def _guard_code_and_device(st: JobState) -> None:
     # sys.path.insert 只影响**尚未导入**的模块；已进 sys.modules 的 ppo/rl 不会重读。
     # 不查就会用旧代码跑出新结果：零报错、commit_echo 也照样回显，只有 sha 能揭穿。
     _job_sha = str(manifest["code_sha256"])
-    _pinned = _CODE.active
+    code = code_session()
+    _pinned = code.active
     if _pinned is None:
-        _CODE.pin(_job_sha)
+        code.pin(_job_sha)
         st.prep_b.add("进程代码 sha", f"{_job_sha[:12]}…")
     elif _job_sha != _pinned:
         raise CodeChangedError(_pinned, _job_sha)
@@ -621,7 +623,7 @@ def run_job(spec: RunJobSpec) -> dict:
         if st.rctx is not None:
             st.rctx.cleanup(log=log)
     validate_result(result, st.manifest, commit_echo_must_match=False)  # 自查
-    _persist_result(work_dir, st.jid, result)
+    job_shell.MATERIALS.persist_result(work_dir, st.jid, result)
     return result
 
 
@@ -665,6 +667,11 @@ class CodeSession:
 
 #: 本进程那份会话指纹（`_guard_code_and_device` 唯一读者；`CodeChangedError` 见 `remote/hotswap`）。
 _CODE = CodeSession()
+
+
+def code_session() -> CodeSession:
+    return _CODE
+
 
 #: 空闲期存活日志的间隔（秒）。**两处**调用（无 job / 纯停机达令）必须同频：
 #: 它们是同一条读数的两个相位，各写一份就会各自漂（2026-09-11 现场：停机期日志静默被误读成

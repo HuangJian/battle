@@ -27,7 +27,6 @@
   "tests/remote/test_offline_eval_wiring.py": 6,
   "tests/remote/test_offline_local_first.py": 5,
   "tests/remote/test_pack_full.py": 1,
-  "tests/remote/test_ppo_backend_switch.py": 9,
   "tests/remote/test_prefetch_adaptive.py": 1,
   "tests/remote/test_prefetch_proc.py": 2,
   "tests/remote/test_remote_hotswap.py": 1,

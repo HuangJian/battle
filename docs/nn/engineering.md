@@ -29,6 +29,30 @@
 
 ---
 
+## §406 P0-8 第十刀：后端探针与物料步骤改打公开端口（2026-11-29）
+
+`remote/bc_job.py` 的框架可用性探针收进 frozen `BackendProbes` / `BACKENDS`，
+`resolve_ppo_backend("auto")` 仍按 torch → paddle → torch 的旧序探测；显式 backend 在探针之前
+返回，测试用会抛错的探针钉住「不二次兜底」。`remote/job_shell.py` 新增 frozen
+`MaterialPorts` / `MATERIALS`，payload/code 落地、权重五源解析与结果落盘成为四个公开能力；
+`PayloadLanding` 用 `Protocol` 的 static `__call__` 保留八个参数的精确签名与 keyword-only
+边界，同时不把 `self` 计入宽函数门禁。
+
+`worker._guard_code_and_device()` 改经公开 `code_session()` 读取既有 `_CODE` 单例，单例归属与
+`CodeChangedError` 语义不变；PPO 收尾通过 `job_shell.MATERIALS.persist_result(...)` 动态读端口，
+因此测试替换 `SHELL.MATERIALS` 会同时影响 echo 与正常 PPO 收尾。`test_ppo_backend_switch`
+的 9 处私有 patch 全部改为替换公开 frozen 端口，真实 `CodeLanded` 替回旧 `SimpleNamespace`；
+下载分层守卫继续禁止绕过端口，并逐项检查 payload/code 的完整参数转发。最终独立审查又补两条
+判据：PPO 收尾必须实际调用一次 `MATERIALS.persist_result` 且参数正确；参数守卫直接检查
+`MATERIALS` 上装配的 callable，而不是其私有实现名。
+
+G19 **141 / 62 → 132 / 61**，`test_ppo_backend_switch.py` 私有 patch 归零。聚焦回归
+**41 passed**；完整 Python 门禁（ruff / mypy / pytest）绿，canonical 全量 pytest
+（`tests/ + e2e/`）**7096 passed / 4 skipped**，根 `bun run check` 绿（TS **2867 pass /
+16 skip / 0 fail**）。
+
+---
+
 ## §405 P0-8 第九刀：生命周期 patch 面改打公开协作者接缝（2026-11-28）
 
 `LoopLifecycle` 的四个生命周期操作 `_park_after_completion` / `_setup` / `_setup_common` /

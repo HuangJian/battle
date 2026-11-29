@@ -132,9 +132,16 @@ G19 **169 / 63**（累计 384 / 91 → 169 / 63，−215 次 / −28 文件）�
 G19 **159 / 64 → 141 / 62**，两个生命周期测试文件的私有 patch 归零，行为与 MRO（5）不变。
 全文 → `docs/nn/engineering.md` §405；P0-8 余下私有 patch 继续按实测存量降序清理。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_ppo_backend_switch` 9 ·
-`test_offline_bc_course` 7 · …），并区分可迁移的实现接缝与第三方/实例线程入口。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394。
+**2026-11-29 增量（P0-8 第十刀，后端/物料公开端口）**：`bc_job` 的框架可用性探针收进
+frozen `BackendProbes` / `BACKENDS`；`job_shell` 的 payload/code 落地、权重解析与结果落盘收进
+`MaterialPorts` / `MATERIALS`，worker 的 PPO 收尾也走同一结果落盘端口；会话代码指纹新增公开
+`code_session()` 读面，`_CODE` 单例归属不变。`test_ppo_backend_switch` 的 9 处私有 patch 全部
+改为替换公开端口，G19 **141 / 62 → 132 / 61**；显式 backend/device、零下载拒单与 auto 探测契约不变。
+全文 → `docs/nn/engineering.md` §406。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_offline_bc_course` 7 · …），
+并区分可迁移的实现接缝与第三方/实例线程入口。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

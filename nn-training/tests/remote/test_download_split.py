@@ -210,7 +210,7 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
     """宿主侧相反档位：裸名字解析在**调用点所在的模块**。
 
     * `land_materials`（`remote/job_shell.py`，2026-11-18 从 `run_job` 搬出）只读
-      **物料落地三兄弟**——`download_payload` / `download_code` 的调用点已随第十二刀
+      公开物料端口 `MATERIALS`——`download_payload` / `download_code` 的调用点已随第十二刀
       进了 `remote.download` ⇒ 对它们 patch `remote.worker` / `remote.job_shell` 都**静默失效**；
     * `_prefetch_fill`（第十刀搬到 `remote/job_round.py`）仍读 `download_payload` ⇒
       `tests/remote/test_soft_hold_prefetch.py` 要 patch `remote.job_round`。
@@ -222,9 +222,10 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
     assert set(host) == {"land_materials", "run_iter_phase"}, (
         f"job_shell.py 的 `download_*` 宿主变了：{set(host)}"
     )
-    for name in ("_ensure_payload", "_ensure_code", "_ensure_ts_code"):
-        owner = "run_iter_phase" if name == "_ensure_ts_code" else "land_materials"
-        assert name in host[owner], f"{owner} 不再读 {name}（落地搬走了吗？）"
+    assert "MATERIALS" in host["land_materials"], "land_materials 不再读公开物料端口"
+    assert "_ensure_ts_code" in host["run_iter_phase"], "run_iter_phase 不再读 _ensure_ts_code"
+    for name in ("_ensure_payload", "_ensure_code"):
+        assert name not in host["land_materials"], f"land_materials 绕过端口直读 {name}"
     for name in ("download_payload", "download_code"):
         assert name not in host["land_materials"], (
             f"land_materials 又直接读 {name} 了——物料落地应当只在 remote.download 里发生"
@@ -247,6 +248,7 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
     另抄一段内联逻辑而不碰任何名字表，AST 级的「不许有调用点」两种都挡。
     """
     called: dict[str, set[str]] = {}
+    port_calls: set[str] = set()
     for node in _tree(SHELL_FILE).body:
         if not isinstance(node, ast.FunctionDef) or node.name not in {
             "land_materials",
@@ -258,6 +260,14 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
             for n in ast.walk(node)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
         }
+        if node.name == "land_materials":
+            port_calls = {
+                ast.unparse(n.func)
+                for n in ast.walk(node)
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and ast.unparse(n.func).startswith("MATERIALS.")
+            }
     assert called, "没找到 land_materials / run_iter_phase"
     for func, names in called.items():
         stray = sorted(
@@ -265,7 +275,8 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
         )
         assert stray == [], f"{func} 里还有下载/缓存的调用点：{stray}——物料落地应当在 _ensure_* 里"
     for name in ("_ensure_payload", "_ensure_code"):
-        assert name in called["land_materials"], f"land_materials 没有调 {name}"
+        assert name not in called["land_materials"], f"land_materials 绕过端口直调 {name}"
+    assert {"MATERIALS.ensure_payload", "MATERIALS.ensure_code"} <= port_calls
     assert "_ensure_ts_code" in called["run_iter_phase"], "run_iter_phase 没有调 _ensure_ts_code"
 
 
@@ -277,18 +288,22 @@ def test_landing_call_sites_pass_every_parameter() -> None:
     """
     import inspect
 
+    from remote import job_shell as shell_mod
+
     sigs = {
-        name: inspect.signature(getattr(download_mod, name))
-        for name in ("_ensure_payload", "_ensure_code")
+        "MATERIALS.ensure_payload": inspect.signature(shell_mod.MATERIALS.ensure_payload),
+        "MATERIALS.ensure_code": inspect.signature(shell_mod.MATERIALS.ensure_code),
     }
     seen: set[str] = set()
     for node in _tree(SHELL_FILE).body:
         if not isinstance(node, ast.FunctionDef) or node.name != "land_materials":
             continue
         for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
-            if not isinstance(call.func, ast.Name) or call.func.id not in sigs:
+            if not isinstance(call.func, ast.Attribute):
                 continue
-            func = call.func.id
+            func = ast.unparse(call.func)
+            if func not in sigs:
+                continue
             seen.add(func)
             params = list(sigs[func].parameters)
             positional = [
@@ -304,7 +319,7 @@ def test_landing_call_sites_pass_every_parameter() -> None:
                 f"{func} 的形参没被完整覆盖：漏了 {sorted(set(params) - covered)}；"
                 f"多传/打错名 {sorted(covered - set(params))}"
             )
-    assert seen == {"_ensure_payload", "_ensure_code"}, f"land_materials 没调全落地函数：{seen}"
+    assert seen == set(sigs), f"land_materials 没调全落地端口：{seen}"
 
 
 def test_payload_and_code_downloads_resolve_in_this_module(monkeypatch, tmp_path: Path) -> None:

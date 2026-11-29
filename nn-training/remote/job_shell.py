@@ -32,6 +32,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 from common.log_bundle import LogBundle
 from common.logutil import secs
@@ -47,6 +48,8 @@ from remote.cloud_pool import acquire_rollout, release_rollout
 from remote.download import (
     WEIGHT_SOURCES,
     CodeAsk,
+    CodeLanded,
+    PayloadLanded,
     WeightsAsk,
     _ensure_code,
     _ensure_payload,
@@ -58,6 +61,38 @@ from remote.job_spec import BcJobSpec
 from remote.wire import _wire_block
 from worker.iter_rollout import RoundContext, resolve_bun
 from worker.stream_collect import StreamCollector
+
+
+class PayloadLanding(Protocol):
+    # The port is an eight-argument function, not a bound method.
+    @staticmethod
+    def __call__(
+        base_url: str,
+        token: str,
+        jid: str,
+        manifest: dict,
+        work_dir: Path,
+        *,
+        preloaded: dict | None,
+        log: Callable[[str], None],
+        bundle: LogBundle,
+    ) -> PayloadLanded: ...
+
+
+@dataclass(frozen=True)
+class MaterialPorts:
+    ensure_payload: PayloadLanding
+    ensure_code: Callable[[CodeAsk], CodeLanded]
+    resolve_weights: Callable[[WeightsAsk], tuple[Path | None, str, int]]
+    persist_result: Callable[[Path, str, dict], None]
+
+
+MATERIALS = MaterialPorts(
+    _ensure_payload,
+    _ensure_code,
+    _resolve_weights,
+    _persist_result,
+)
 
 
 @dataclass
@@ -166,15 +201,15 @@ def land_materials(st: JobState) -> None:
 
     # ---- 物料落地（S4 第十二刀）：payload 与 code.zip 的「取字节 + 摆好」整段在
     # `remote/download.py`（与 kind=iter 的 `_ensure_ts_code` 并列成三兄弟）。
-    # 这一刀之后 `run_job` 不再认识缓存树 / 解包 / 清场细节——它读三个 `_ensure_*` 的**返回值**，
-    # 那些返回值（`PayloadLanded` / `CodeLanded`）就是「摆到哪儿了」的完整答案。
+    # 这一刀之后 `run_job` 不再认识缓存树 / 解包 / 清场细节——它读 `MATERIALS` 两个落地端口
+    # 的**返回值**，那些返回值（`PayloadLanded` / `CodeLanded`）就是「摆到哪儿了」的完整答案。
     # E1（plan/aistudio-transfer-hardening §4）：准备段的**计时**拆出来。
     # 为什么值得：慢链路上「准备 95s」分不清是**在传**还是在**本地处理**；解包/blob 解析
     # 是纯 CPU，把它们从准备合计里切出来，剩下的差额就是链路（而链路正是本 plan 的病灶）。
     # ★ 2026-10-30（用户口径「准备完成行只留必要读数」）：「物料落地」**合计**段删掉——
     #   它是「下载 + 解包 + code」三项的加总，而三项各自都已单独报（解包/blob 解析/payload），
     #   每轮再打一遍加总只是重复。分项秒数仍进 wire 账（机器可读的那份没少）。
-    landed = _ensure_payload(
+    landed = MATERIALS.ensure_payload(
         st.base_url,
         st.token,
         jid,
@@ -202,7 +237,7 @@ def land_materials(st: JobState) -> None:
         f"{secs(st.unpack_sec)}s → {len(st.shard_dirs)} shard",
     )
     # `code_cache_dir` 是 run_job 的**入参**（共享根提示），落地后换成 per-sha 目录。
-    code = _ensure_code(
+    code = MATERIALS.ensure_code(
         CodeAsk(st.base_url,
         st.token,
         jid,
@@ -261,7 +296,7 @@ def resolve_job_weights(st: JobState) -> None:
     blob_hits = 0
     blob_miss_bytes = 0
     t_blob = time.time()
-    init_w, weights_src, weights_wire_bytes = _resolve_weights(
+    init_w, weights_src, weights_wire_bytes = MATERIALS.resolve_weights(
         WeightsAsk(job_dir=st.job_dir,
         init_weights_fp=str(manifest["init_weights_fp"]),
         # R0（M0）：本机 f32 副本的身份命中面（旧 hub 无 `opt_from` ⇒ 空串 ⇒ 不试）
@@ -465,6 +500,6 @@ def echo_smoke_result(st: JobState) -> dict:
     result["wire"]["result_bytes"] = len(pack_result_v2(result))
     result["wire"]["result_bytes"] = len(pack_result_v2(result))
     validate_result(result, manifest, commit_echo_must_match=False)
-    _persist_result(st.work_dir, jid, result)
+    MATERIALS.persist_result(st.work_dir, jid, result)
     log(f"job {jid}: ECHO (smoke) — init 权重原样回传（未跑 PPO）")
     return result

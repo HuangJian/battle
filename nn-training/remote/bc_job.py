@@ -15,8 +15,8 @@ resume 接续 → `train/bc.py::train` → 每 epoch 回传 → 结果自查/落
 
 ## 注入点
 
-本组**无 monkeypatch 接缝**（全仓对 `_bc_*` / `normalize_ppo_device` / `resolve_bc_seed` /
-`_run_bc_job` 只有直接调用与 `from remote.worker import …`）⇒ `worker.py` 的显式转发就够。
+后端可用性探针收成公开端口 `BACKENDS`（`BackendProbes.module_available`）；测试用
+`dataclasses.replace` 换整个 frozen 端口，不 patch 私有探针。其余 `_bc_*` 调用面不变。
 唯一与传输层有关的接缝是 `_request` 本身，而它已在 `remote.http`（第五步）。
 
 ## 为什么 `d14_corpus_match` 在本模块也有一份
@@ -66,6 +66,7 @@ WIRE: WirePort = PortPair(request=_request)
 _BC_HTTP_ERRORS = (OSError, RetryableError, ProtocolError)
 
 __all__ = [
+    "BACKENDS",
     "BC_EPOCH_BACKLOG_MAX",
     "PPO_BACKENDS",
     "_bc_backlog_add",
@@ -334,6 +335,14 @@ def _module_available(name: str) -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class BackendProbes:
+    module_available: Callable[[str], bool] = _module_available
+
+
+BACKENDS = BackendProbes()
+
+
 def resolve_ppo_backend(requested: str) -> str:
     """`--backend` → 实际训练后端（`"torch"` / `"paddle"`）。
 
@@ -349,9 +358,9 @@ def resolve_ppo_backend(requested: str) -> str:
         raise ProtocolError(f"未知 PPO backend={requested!r}（只认 {'/'.join(PPO_BACKENDS)}）")
     if req != "auto":
         return req
-    if _module_available("torch"):
+    if BACKENDS.module_available("torch"):
         return "torch"
-    if _module_available("paddle"):
+    if BACKENDS.module_available("paddle"):
         return "paddle"
     return "torch"
 
