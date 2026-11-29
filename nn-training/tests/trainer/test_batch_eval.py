@@ -890,8 +890,8 @@ def test_fast_node_dispatches_without_waiting_for_slow_bringup(tmp_path: Path, m
             t["slow_ping_done"] = time.monotonic()
         return _ok_ping()
 
-    def fake_post(url, *a, **k):
-        if "slow" in url:
+    def fake_post(spec):
+        if "slow" in spec.url:
             t["slow_weights_done"] = time.monotonic()
         return "kept"
 

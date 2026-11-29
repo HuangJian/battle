@@ -97,6 +97,7 @@ def spawn_node_workers(
         extra_threads.append(t)
         first = False
 
+
 #: 本机腿交给长驻池的单局硬顶（秒）——**故意远大于任何合法长局**。
 #:
 #: 本机口径一直是「不限」（`game_watch` 对 `DEFAULT_GAME_TIMEOUT_SEC` 的注释：本机卡住的是
@@ -573,9 +574,7 @@ def run_local_rollout(
     return report
 
 
-def _rescan_stale_code(
-    nid: str, n: dict, ping: dict, code_hash: str, upgrade_branch
-) -> bool:
+def _rescan_stale_code(nid: str, n: dict, ping: dict, code_hash: str, upgrade_branch) -> bool:
     """rescan 的 codeHash 门（自 `rescan_nodes` 原样搬出）。
 
     ping 与本地一致 ⇒ False（继续正常回场）；不一致 ⇒ 视情形请求 guarded 重启、
@@ -643,13 +642,15 @@ def _rescan_push_weights(
         common.distribution.forget_weights_node(nid)
     try:
         return common.weights_client.post_weights(
-            n["url"],
-            n.get("authKey", ""),
-            iter_id,
-            wver,
-            weights_bytes,
-            timeout=min(300.0, max(60.0, task_timeout)),
-            kind=wkind,
+            common.weights_client.PostWeightsSpec(
+                url=n["url"],
+                auth_key=n.get("authKey", ""),
+                iter_id=iter_id,
+                sha=wver,
+                weights_bytes=weights_bytes,
+                timeout=min(300.0, max(60.0, task_timeout)),
+                kind=wkind,
+            )
         )
     except common.distribution.DistError as e:
         log(f"[dist] rescan {nid}: weights POST failed ({e}) — skip this round")
@@ -765,9 +766,7 @@ def _rescan_ready(spec: RescanSpec, n: dict, nid: str, ping: dict, iter_id: str)
     # 中途上线/回场前再核一次本轮 bootId（与 dispatch 的钉**同一个键**——两处必
     # 共用 `round_key("rollout", iter_id)`，见 biz/node_identity 与它的接线守卫）：
     # 不一致 = 这一轮里这个端口换过进程 ⇒ 本轮不再回场（下一轮重新钉）。
-    boot_why = node_identity.note_ping(
-        node_identity.round_key("rollout", iter_id), nid, ping
-    )
+    boot_why = node_identity.note_ping(node_identity.round_key("rollout", iter_id), nid, ping)
     if boot_why:
         log(f"[dist] rescan {nid}: {boot_why} — 本轮不再回场")
         return False

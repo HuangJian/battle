@@ -29,6 +29,21 @@
 
 ---
 
+## §437 P0-3 第四十九刀：权重下发两入口收 spec（2026-11-29）
+
+`common.weights_client.post_weights` / `refresh_weights` 的八个显式参数分别收进
+frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩一个 `spec`；
+并行下发、409 就地重发与 `post_weights_cached` 的内部转手同步改传对象，生产调用点全部
+按名装配。探针命中不传 body、`course=None` 读进程身份而空串显式落旧桶、gzip 编码、
+409 清缓存后仅成功重记与并行结果保持入参顺序，行为均不变。
+
+新守卫 `tests/common/test_weights_client_specs.py` 先确认缺 spec 时红，再钉字段闭集、
+单入参签名、全字段 keyword-only 与不可变；测试替身也改收 spec，避免旧位置签名继续
+藏住调用错误。聚焦权重/分发/调度邻域 **158 passed**，独立 AST 重扫八参存量
+**62 / 46 → 60 / 45**，`common/weights_client.py` 基线条目归零删除。
+
+---
+
 ## §436 P0-3 复核：参数门禁改数显式参数、收紧到七参（2026-11-29）
 
 旧门禁把绑定方法的 `self` / `cls` 也计入参数，表面上的 85 个「八参函数」里有 20 个实际

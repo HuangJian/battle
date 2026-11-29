@@ -68,7 +68,6 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 WIDE_FUNCS_BASELINE: dict[str, int] = {
     "common/http_pool.py": 1,
     "common/proc.py": 1,
-    "common/weights_client.py": 2,
     "remote/artifacts.py": 1,
     "remote/bc_job.py": 1,
     "remote/course_cache.py": 1,

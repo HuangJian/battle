@@ -42,7 +42,9 @@ def _make_request_stub(script: list[tuple[int, bytes]], calls: list[_Call]):
     """按序回放 (status, body)；记录每次 node_request 的入参。"""
 
     def _request(url, auth_key, timeout, data=None, headers=None, method=None):
-        calls.append(_Call(method or ("POST" if data is not None else "GET"), url, headers or {}, data))
+        calls.append(
+            _Call(method or ("POST" if data is not None else "GET"), url, headers or {}, data)
+        )
         if not script:
             raise AssertionError(f"unexpected extra request: {method} {url}")
         status, body = script.pop(0)
@@ -57,12 +59,14 @@ def test_probe_hit_skips_body(monkeypatch) -> None:
     monkeypatch.setattr(common.distribution, "node_request", _make_request_stub(script, calls))
 
     mode = common.weights_client.post_weights(
-        "http://node",
-        "tok",
-        "run.19",
-        "a" * 64,
-        b'{"w":1}',
-        kind="rollout",
+        common.weights_client.PostWeightsSpec(
+            url="http://node",
+            auth_key="tok",
+            iter_id="run.19",
+            sha="a" * 64,
+            weights_bytes=b'{"w":1}',
+            kind="rollout",
+        )
     )
     assert mode == "kept"
     assert len(calls) == 1
@@ -85,7 +89,11 @@ def test_probe_unsupported_falls_back_to_full_post(monkeypatch) -> None:
     ]
     monkeypatch.setattr(common.distribution, "node_request", _make_request_stub(script, calls))
 
-    mode = common.weights_client.post_weights("http://node", "tok", "run.19", sha, weights)
+    mode = common.weights_client.post_weights(
+        common.weights_client.PostWeightsSpec(
+            url="http://node", auth_key="tok", iter_id="run.19", sha=sha, weights_bytes=weights
+        )
+    )
     assert mode == "kept"
     assert len(calls) == 2
     assert calls[0].method == "GET"
@@ -107,7 +115,11 @@ def test_probe_uncached_full_post_purged(monkeypatch) -> None:
     ]
     monkeypatch.setattr(common.distribution, "node_request", _make_request_stub(script, calls))
 
-    mode = common.weights_client.post_weights("http://node", "tok", "run.19", "c" * 64, b"{}")
+    mode = common.weights_client.post_weights(
+        common.weights_client.PostWeightsSpec(
+            url="http://node", auth_key="tok", iter_id="run.19", sha="c" * 64, weights_bytes=b"{}"
+        )
+    )
     assert mode == "purged"
     assert len(calls) == 2
     assert calls[1].method == "POST"
@@ -126,7 +138,11 @@ def test_probe_network_error_falls_back(monkeypatch) -> None:
         return 200, json.dumps({"cache": "purged"}).encode()
 
     monkeypatch.setattr(common.distribution, "node_request", _request)
-    mode = common.weights_client.post_weights("http://node", "tok", "run.19", "d" * 64, b"x")
+    mode = common.weights_client.post_weights(
+        common.weights_client.PostWeightsSpec(
+            url="http://node", auth_key="tok", iter_id="run.19", sha="d" * 64, weights_bytes=b"x"
+        )
+    )
     assert mode == "purged"
     assert [c.method for c in calls] == ["GET", "POST"]
 
@@ -155,11 +171,11 @@ def test_post_weights_parallel_order_and_failures(monkeypatch) -> None:
     seen: list[str] = []
     logs: list[str] = []
 
-    def fake_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
-        seen.append(url)
-        if "mac" in url:
+    def fake_post(spec):
+        seen.append(spec.url)
+        if "mac" in spec.url:
             raise common.distribution.DistError(503, "busy")
-        return "kept" if "self" in url else "purged"
+        return "kept" if "self" in spec.url else "purged"
 
     monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
     alive = common.weights_client.post_weights_parallel(
@@ -192,7 +208,7 @@ def test_post_weights_parallel_timings_come_from_the_injected_clock(monkeypatch)
     nodes = [{"id": "self", "url": "http://self", "key": "k", "c": 8}]
     logs: list[str] = []
 
-    def fake_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
+    def fake_post(spec):
         return "kept"
 
     # 单节点 ⇒ 四个读数全在主线程、顺序确定：t0 / 提交 / 完成 / 收尾。
@@ -227,8 +243,8 @@ def test_post_weights_parallel_excludes_node_on_raw_socket_error(monkeypatch) ->
     ]
     logs: list[str] = []
 
-    def fake_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
-        if "kaggle" in url:
+    def fake_post(spec):
+        if "kaggle" in spec.url:
             raise URLError(ConnectionResetError(10054, "forcibly closed by the remote host"))
         return "purged"
 
@@ -261,8 +277,8 @@ def test_weights_push_cache_reuse_partition_and_forget(monkeypatch) -> None:
     common.distribution.weights_push_cache_reset()
     calls: list[str] = []
 
-    def fake_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
-        calls.append(url)
+    def fake_post(spec):
+        calls.append(spec.url)
         return "purged"
 
     monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
@@ -297,8 +313,8 @@ def test_weights_push_cache_reuse_partition_and_forget(monkeypatch) -> None:
 def test_post_weights_parallel_notes_cache(monkeypatch) -> None:
     common.distribution.weights_push_cache_reset()
 
-    def fake_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
-        if "bad" in url:
+    def fake_post(spec):
+        if "bad" in spec.url:
             raise common.distribution.DistError(500, "x")
         return "kept"
 
@@ -328,14 +344,14 @@ def test_post_weights_parallel_on_alive_fires_per_success(monkeypatch) -> None:
     order: list[str] = []
     together = threading.Barrier(2, timeout=10.0)
 
-    def fake_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
-        order.append(f"post:{url.rsplit('/', 1)[-1]}")
-        if "fail" not in url:
+    def fake_post(spec):
+        order.append(f"post:{spec.url.rsplit('/', 1)[-1]}")
+        if "fail" not in spec.url:
             together.wait()
-        if "slow" in url:
+        if "slow" in spec.url:
             # sleep-ok: 夹具模拟的工作量：慢节点收权重的那一段耗时
             time.sleep(0.15)
-        if "fail" in url:
+        if "fail" in spec.url:
             raise common.distribution.DistError(500, "x")
         return "purged"
 

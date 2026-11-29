@@ -128,8 +128,8 @@ class _Harness:
         stub_toolchain(monkeypatch, ed, "1.1.0")
         monkeypatch.setattr(ed, "log", self.logs.append)
 
-        def fake_refresh(node: dict, **kw: Any) -> bool:
-            self.refreshed.append({"node": node["id"], **kw})
+        def fake_refresh(spec: common.weights_client.RefreshWeightsSpec) -> bool:
+            self.refreshed.append({**vars(spec), "node": spec.node["id"]})
             return True
 
         monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
@@ -138,12 +138,12 @@ class _Harness:
         """装好假节点（不碰网络）后跑一轮，返回 eval_log.jsonl 全部行。"""
         common.distribution.weights_push_cache_reset()
         self.mp.setattr(common.task_client, "fetch_task", fetch)
-        ed.dispatch_eval_round(EvalDispatchSpec("bun", str(self.weights), self.traj, self.args, self.cfg, "rid.c", 5))
+        ed.dispatch_eval_round(
+            EvalDispatchSpec("bun", str(self.weights), self.traj, self.args, self.cfg, "rid.c", 5)
+        )
         rows = [
             json.loads(line)
-            for line in (self.work / "eval_log.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
+            for line in (self.work / "eval_log.jsonl").read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
         return rows
@@ -179,7 +179,9 @@ def test_transient_502_does_not_trip_node_and_games_settle(tmp_path, monkeypatch
 
     rows = h.run(fetch)
     played = [r for r in rows if r.get("event") == "eval"]
-    assert len(played) == 4, f"应 4 局全结算（旧实现会丢局/熔断）: {[r.get('seed') for r in played]}"
+    assert len(played) == 4, (
+        f"应 4 局全结算（旧实现会丢局/熔断）: {[r.get('seed') for r in played]}"
+    )
     assert {r["node"] for r in played} == {"a97"}
     summ = [r for r in rows if r.get("event") == "eval_summary"]
     assert summ and summ[-1]["games"] == 4
@@ -438,6 +440,7 @@ def test_shared_classifier_covers_tunnel_and_backpressure(status: int) -> None:
     """三层共用判据：隧道/背压状态码一律 transient（不得计节点故障）。"""
     assert common.distribution.is_transient_error(common.distribution.DistError(status, "")) is True
 
+
 # ---------------------------------------------------------------------------
 # 2026-09-19 审计 B1–B5（门/收工形态）行为钉：
 #   B2 门串行 ping（Σ 每台延迟，两台超时即 ~7s）→ 改并行；
@@ -594,9 +597,7 @@ class _LaneHarness:
             "elapsedSec": 0.001,
         }
 
-    def play(
-        self, fetch, *, run_id: str = "rid.lane", it: int = 7
-    ) -> tuple[list[dict], float]:
+    def play(self, fetch, *, run_id: str = "rid.lane", it: int = 7) -> tuple[list[dict], float]:
         """跑一轮（假节点，不碰网络），返回 (全部日志行, 墙钟秒)。
 
         `run_id` 决定 `eval_iter_id`（= 节点 resultCache 的迭代键）：两轮并发用例靠它
@@ -607,17 +608,19 @@ class _LaneHarness:
         self.mp.setattr(common.task_client, "fetch_task", fetch)
         t0 = self.time.monotonic()
         self.play_t0 = t0
-        ed.dispatch_eval_round(EvalDispatchSpec(
-            "bun",
-            str(self.weights),
-            self.traj,
-            self.args,
-            self.cfg,
-            run_id,
-            it,
-            local_gate=self.gate,
-            local_fallback_only=self.fallback_only,
-        ))
+        ed.dispatch_eval_round(
+            EvalDispatchSpec(
+                "bun",
+                str(self.weights),
+                self.traj,
+                self.args,
+                self.cfg,
+                run_id,
+                it,
+                local_gate=self.gate,
+                local_fallback_only=self.fallback_only,
+            )
+        )
         elapsed = self.time.monotonic() - t0
         ledger = self.work / "eval_log.jsonl"
         # 整轮跳过（无节点也无本机）时不建账本文件——退回空行集。
@@ -680,9 +683,7 @@ def test_gate_pings_nodes_in_parallel(tmp_path, monkeypatch) -> None:
     ping 永远等不到同伴 ⇒ 屏障超时（`broken` 非空）⇒ 响亮地红。原判据在满载机器上
     会把「并行但被抢占」误判成「串行」（04:xx 连跑里同类墙钟断言红过）。
     """
-    nodes = [
-        {"id": f"n{i}", "url": f"http://n{i}.local", "concurrency": 1} for i in range(3)
-    ]
+    nodes = [{"id": f"n{i}", "url": f"http://n{i}.local", "concurrency": 1} for i in range(3)]
     barrier = threading.Barrier(len(nodes))
     broken: list[str] = []
 
@@ -692,9 +693,7 @@ def test_gate_pings_nodes_in_parallel(tmp_path, monkeypatch) -> None:
         except threading.BrokenBarrierError:
             broken.append(nid)
 
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=1, nodes=nodes, local_slots=0, ping_hook=_hook
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=1, nodes=nodes, local_slots=0, ping_hook=_hook)
     rows, _ = h.play(_fast_fetch(h))
     assert not broken, f"门是串行的：这些 ping 没等到同伴（{broken}）"
     assert sorted(h.pinged) == ["n0", "n1", "n2"], "每台都要探到"
@@ -724,9 +723,7 @@ def test_ping_failure_is_logged_with_node_id(tmp_path, monkeypatch) -> None:
 def test_all_weight_posts_failed_falls_back_to_local(tmp_path, monkeypatch) -> None:
     """B5：POST 全败但本机槽位可用 ⇒ 走 local-only（旧实现整轮 0 局 + return）。"""
     nodes = [{"id": "a97", "url": "http://a97.local", "concurrency": 1}]
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=2, nodes=nodes, local_slots=2, post_ok=False
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=2, nodes=nodes, local_slots=2, post_ok=False)
     rows, _ = h.play(_fast_fetch(h))
     played = [r for r in rows if r.get("event") == "eval"]
     assert len(played) == 2 and {r["node"] for r in played} == {"local"}, played
@@ -756,9 +753,7 @@ def test_fallback_only_healthy_node_never_starts_local(tmp_path, monkeypatch) ->
 
 def test_fallback_only_no_nodes_runs_local(tmp_path, monkeypatch) -> None:
     """兜底模式 + 无节点 ⇒ 本机启动并落 local 行（集群全挂时的唯一执行面）。"""
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=2, nodes=[], local_slots=2, fallback_only=True
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=2, nodes=[], local_slots=2, fallback_only=True)
     rows, _ = h.play(_fast_fetch(h))
     played = [r for r in rows if r.get("event") == "eval"]
     assert len(played) == 2 and {r["node"] for r in played} == {"local"}, played
@@ -788,9 +783,7 @@ def test_fallback_only_partial_post_success_is_remote_only(tmp_path, monkeypatch
         {"id": "a97", "url": "http://a97.local", "concurrency": 1},
         {"id": "a96", "url": "http://a96.local", "concurrency": 1},
     ]
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=2, nodes=nodes, local_slots=1, fallback_only=True
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=2, nodes=nodes, local_slots=1, fallback_only=True)
     h.mp.setattr(
         common.weights_client,
         "post_weights_parallel",
@@ -806,9 +799,7 @@ def test_fallback_only_partial_post_success_is_remote_only(tmp_path, monkeypatch
 
 def test_fallback_only_slots_zero_skips_without_local(tmp_path, monkeypatch) -> None:
     """兜底模式 + 无节点 + evalLocalSlots=0 ⇒ 不跑本机，按既有 skip 路径收工。"""
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=2, nodes=[], local_slots=0, fallback_only=True
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=2, nodes=[], local_slots=0, fallback_only=True)
     rows, _ = h.play(_fast_fetch(h))
     assert [r for r in rows if r.get("event") == "eval"] == []
     assert h.local_games == []
@@ -909,17 +900,13 @@ def test_window_expiry_still_lands_inflight_games(tmp_path, monkeypatch) -> None
     # 窗长就是本用例的固有开销（fetch 必须真等到窗过期）；局在 `play()` 一开局就派出去
     # （mock 节点、零延迟）⇒ 0.4s 对「在窗内起跑」仍有 10× 余量。
     nodes = [{"id": "a97", "url": "http://a97.local", "concurrency": 1}]
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=1, nodes=nodes, local_slots=0, window_sec=0.4
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=1, nodes=nodes, local_slots=0, window_sec=0.4)
     past_window: list[bool] = []
 
     def fetch(*_a, **kw):
         kw = dict(_a[0].__dict__) if _a else kw
         past_window.append(
-            _wait_until(
-                lambda: h.time.monotonic() - h.play_t0 >= h.window_sec + 0.05, timeout=30.0
-            )
+            _wait_until(lambda: h.time.monotonic() - h.play_t0 >= h.window_sec + 0.05, timeout=30.0)
         )
         return h.manifest(kw["stage"], kw["seed"]), {}
 
@@ -1374,9 +1361,7 @@ def test_settled_full_requires_landed_not_claimed(tmp_path, monkeypatch) -> None
     monkeypatch.setattr(ed, "eval_row", flaky_eval_row)
     rows = h.run(fetch)
     joined = "\n".join(h.logs)
-    assert "settled 满（2/2）" not in joined, (
-        "认领满但落盘 1/2 时不得打「settled 满」：" + joined
-    )
+    assert "settled 满（2/2）" not in joined, "认领满但落盘 1/2 时不得打「settled 满」：" + joined
     played = [r for r in rows if r.get("event") == "eval"]
     assert len(played) == 1
 
@@ -1421,7 +1406,7 @@ class _LocalHarness(_Harness):
         gate_delay: float | None = None,
         gate: threading.Event | None = None,
     ) -> list[dict]:
-        """"gate_delay`/`gate`：控制本机份额何时放行（默认立即）。
+        """ "gate_delay`/`gate`：控制本机份额何时放行（默认立即）。
 
         改派的确定性靠这里的窗口：gate 未放行时节点只消耗到队列剩 `reserved` 局就停手，
         本机拿到的那一局必然是本机先失败 — 否则调度快慢会决定「本机有没有撞过一局」。
@@ -1439,24 +1424,24 @@ class _LocalHarness(_Harness):
                 timer = threading.Timer(gate_delay, gate.set)
                 timer.start()
         try:
-            ed.dispatch_eval_round(EvalDispatchSpec(
-                "bun",
-                str(self.weights),
-                self.traj,
-                self.args,
-                self.cfg,
-                "rid.c",
-                5,
-                local_gate=gate,
-            ))
+            ed.dispatch_eval_round(
+                EvalDispatchSpec(
+                    "bun",
+                    str(self.weights),
+                    self.traj,
+                    self.args,
+                    self.cfg,
+                    "rid.c",
+                    5,
+                    local_gate=gate,
+                )
+            )
         finally:
             if timer is not None:
                 timer.cancel()
         return [
             json.loads(line)
-            for line in (self.work / "eval_log.jsonl")
-            .read_text(encoding="utf-8")
-            .splitlines()
+            for line in (self.work / "eval_log.jsonl").read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
 
@@ -1528,9 +1513,7 @@ def test_local_failure_is_redispatched_to_a_live_node(tmp_path, monkeypatch) -> 
         # sleep-ok: 夹具模拟的工作量：真机一局 ~1s；不等一下本机会在节点线程起来前烧完整队
         time.sleep(0.2)
         local_calls.append((spec.stage, spec.seed))
-        raise LocalEvalProcessError(
-            1, "error: ENOENT: no such file or directory, open 'w.json'"
-        )
+        raise LocalEvalProcessError(1, "error: ENOENT: no such file or directory, open 'w.json'")
 
     def fetch(*_a, **kw):
         kw = dict(_a[0].__dict__) if _a else kw
@@ -1796,15 +1779,11 @@ def _ledger_rows(h) -> list[dict]:
     if not ledger.exists():
         return []
     return [
-        json.loads(line)
-        for line in ledger.read_text(encoding="utf-8").splitlines()
-        if line.strip()
+        json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
 
 
-def test_rollout_freeze_stops_new_grants_and_keeps_inflight(
-    tmp_path, monkeypatch
-) -> None:
+def test_rollout_freeze_stops_new_grants_and_keeps_inflight(tmp_path, monkeypatch) -> None:
     """rollout 活跃期：只冻结 eval 新投递，在飞局自然落账，窗口钟停走。
 
     用户口径（2026-11-04）：「在飞 eval 局不动，只是停止分派新的 eval 局，直至所有
@@ -1815,9 +1794,7 @@ def test_rollout_freeze_stops_new_grants_and_keeps_inflight(
     from worker.eval_gate import eval_gate
 
     nodes = [{"id": "a97", "url": "http://a97.local", "concurrency": 1}]
-    h = _LaneHarness(
-        tmp_path, monkeypatch, games=3, nodes=nodes, local_slots=0, window_sec=1.0
-    )
+    h = _LaneHarness(tmp_path, monkeypatch, games=3, nodes=nodes, local_slots=0, window_sec=1.0)
     started = threading.Event()
     release = threading.Event()
     calls = {"n": 0}
@@ -1870,9 +1847,7 @@ def test_rollout_freeze_stops_new_grants_and_keeps_inflight(
     assert calls["n"] == 3, f"解冻后应派完全部 3 局（实测 {calls['n']} 次）"
 
 
-def test_course_rollout_does_not_freeze_sibling_course_eval(
-    tmp_path, monkeypatch
-) -> None:
+def test_course_rollout_does_not_freeze_sibling_course_eval(tmp_path, monkeypatch) -> None:
     """A 课 rollout 只冻结 A 课：B 课同进程的轮照常派完，A 课解冻后补齐（§113）。
 
     现场（2026-11-04 13:27–15:41 z7-maze-v2 / z7-maze-kill）：两课各 91 轮采集交替
@@ -1940,8 +1915,8 @@ def test_course_rollout_does_not_freeze_sibling_course_eval(
 
         rows_b, _ = hb.play(fetch, run_id="rid.b", it=8)
         played_b = [r for r in rows_b if r.get("event") == "eval"]
-        assert len(played_b) == 2, (
-            f"兄弟课的 eval 被 A 的 rollout 冻住了: {rows_b}\n" + "\n".join(hb.logs)
+        assert len(played_b) == 2, f"兄弟课的 eval 被 A 的 rollout 冻住了: {rows_b}\n" + "\n".join(
+            hb.logs
         )
         assert calls["b"] == 2, calls
 
@@ -2170,10 +2145,7 @@ def test_post_weights_is_deferred_until_thaw(tmp_path, monkeypatch) -> None:
 
     def post(nodes, *_a, **_k):
         post_called.set()
-        return [
-            {"id": n["id"], "url": n["url"], "key": "", "c": 1, "baseC": 1}
-            for n in nodes
-        ]
+        return [{"id": n["id"], "url": n["url"], "key": "", "c": 1, "baseC": 1} for n in nodes]
 
     monkeypatch.setattr(common.weights_client, "post_weights_parallel", post)
 

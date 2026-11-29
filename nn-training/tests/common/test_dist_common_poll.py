@@ -196,7 +196,9 @@ def test_task_lost_classification_table() -> None:
     assert tl(ConnectionResetError(10054, "x")) is False
     assert tl(ValueError("corrupt container")) is False
     # 与瞬断**分开**：处置不同（回队重跑 vs 背压退避），404 不属背压分类
-    assert common.distribution.is_transient_error(common.distribution.DistError(404, marker)) is False
+    assert (
+        common.distribution.is_transient_error(common.distribution.DistError(404, marker)) is False
+    )
 
 
 def test_forget_weights_node_scope() -> None:
@@ -223,8 +225,8 @@ def test_refresh_weights_reposts_and_forgets_cache(monkeypatch) -> None:
     node = {"id": "a97", "url": "http://node-a97", "key": "k"}
     seen: list[tuple] = []
 
-    def ok_post(url, auth_key, iter_id, sha, weights_bytes, timeout=120.0, kind="rollout"):
-        seen.append((url, auth_key, iter_id, sha, kind))
+    def ok_post(spec):
+        seen.append((spec.url, spec.auth_key, spec.iter_id, spec.sha, spec.kind))
         return "purged"
 
     monkeypatch.setattr(common.weights_client, "post_weights", ok_post)
@@ -234,12 +236,14 @@ def test_refresh_weights_reposts_and_forgets_cache(monkeypatch) -> None:
     logs: list[str] = []
     assert (
         common.weights_client.refresh_weights(
-            node,
-            iter_id="it1",
-            wver="w1",
-            weights_bytes=b"{}",
-            kind="rollout",
-            log=logs.append,
+            common.weights_client.RefreshWeightsSpec(
+                node=node,
+                iter_id="it1",
+                wver="w1",
+                weights_bytes=b"{}",
+                kind="rollout",
+                log=logs.append,
+            )
         )
         is True
     )
@@ -254,8 +258,8 @@ def test_refresh_weights_failure_stays_cold(monkeypatch) -> None:
     node = {"id": "a97", "url": "http://node-a97", "authKey": "k2"}  # authKey 兼容键
     seen: list[str] = []
 
-    def boom(url, auth_key, *_a, **_kw):
-        seen.append(auth_key)
+    def boom(spec):
+        seen.append(spec.auth_key)
         raise common.distribution.DistError(503, "busy")
 
     monkeypatch.setattr(common.weights_client, "post_weights", boom)
@@ -263,7 +267,9 @@ def test_refresh_weights_failure_stays_cold(monkeypatch) -> None:
     logs: list[str] = []
     assert (
         common.weights_client.refresh_weights(
-            node, iter_id="it1", wver="w1", weights_bytes=b"{}", log=logs.append
+            common.weights_client.RefreshWeightsSpec(
+                node=node, iter_id="it1", wver="w1", weights_bytes=b"{}", log=logs.append
+            )
         )
         is False
     )
@@ -362,15 +368,13 @@ def test_transient_judgement_defined_once_and_wired() -> None:
         "common.distribution.forget_weights_node",
     ):
         assert name in rollout_called, f"{name} 没接线"
+
     def has_409(tree: ast.AST) -> bool:
-        return any(
-            isinstance(n, ast.Constant) and n.value == 409 for n in ast.walk(tree)
-        )
+        return any(isinstance(n, ast.Constant) and n.value == 409 for n in ast.walk(tree))
 
     def has_task_lost_literal(tree: ast.AST) -> bool:
         return any(
-            isinstance(n, ast.Constant) and n.value == "task lost on node"
-            for n in ast.walk(tree)
+            isinstance(n, ast.Constant) and n.value == "task lost on node" for n in ast.walk(tree)
         )
 
     rollout_trees = [ast.parse(src) for src in a_layers]
@@ -426,6 +430,7 @@ def test_post_weights_parallel_logs_per_node_and_ready(monkeypatch) -> None:
     assert any("weights[eval] -> n1 (kept," in line for line in lines), lines
     assert any("ready on 1/1 nodes" in line and "sha abababababab" in line for line in lines), lines
 
+
 def test_abort_active_requests_never_blocks_and_gates_new_requests() -> None:
     """收工断连必须「立即！马上！」：close() 可能被响应体的读线程持锁阻塞。
 
@@ -477,7 +482,9 @@ def test_abort_active_requests_never_blocks_and_gates_new_requests() -> None:
         common.distribution._REQUESTS.untrack(key)
         common.distribution.clear_abort()
         common.distribution.set_request_tag("")
-        assert common.distribution.abort_scope("t-abort") is False  # clear_abort 复位（下一单元可用）
+        assert (
+            common.distribution.abort_scope("t-abort") is False
+        )  # clear_abort 复位（下一单元可用）
 
 
 def test_clear_abort_is_scope_selective() -> None:

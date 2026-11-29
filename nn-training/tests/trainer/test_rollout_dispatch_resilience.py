@@ -122,15 +122,13 @@ class _Harness:
         # rescan 线程在自己的模块里持有 log 引用（trainer.queue_local.log），单 patcher 不够。
         monkeypatch.setattr(ql, "log", self.logs.append)
 
-        def fake_refresh(node: dict, **kw: Any) -> bool:
-            self.refreshed.append({"node": node["id"], **kw})
+        def fake_refresh(spec: common.weights_client.RefreshWeightsSpec) -> bool:
+            self.refreshed.append({**vars(spec), "node": spec.node["id"]})
             return True
 
         monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
 
-        def fake_post(
-            nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None
-        ):
+        def fake_post(nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None):
             on_alive = hooks.on_alive if hooks is not None else None
             out = []
             for n in nodes:
@@ -149,8 +147,13 @@ class _Harness:
         monkeypatch.setattr(common.weights_client, "post_weights_parallel", fake_post)
 
     def run(
-        self, fetch, halt_event=None, on_shard=None,
-        on_queue_drained=None, on_queue_active=None, pool_halt: bool = False,
+        self,
+        fetch,
+        halt_event=None,
+        on_shard=None,
+        on_queue_drained=None,
+        on_queue_active=None,
+        pool_halt: bool = False,
     ) -> dict:
         common.distribution.weights_push_cache_reset()
         self.mp.setattr(common.task_client, "fetch_task", fetch)
@@ -710,9 +713,7 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
     assert edges.count("drain") >= 1, f"派发清空没有触发 eval 闸的 drain 边沿：{edges}"
     assert report["dist"]["waste"]["alloc_timeout_requeued"] >= 1, report["dist"]
     assert report["dist"]["waste"]["local_idle_thread_sec"] >= 0.0, report["dist"]
-    assert len(calls) == 2, (
-        f"同一局应只执行两次（原请求 + 重排），实测 {len(calls)}；logs={h.logs}"
-    )
+    assert len(calls) == 2, f"同一局应只执行两次（原请求 + 重排），实测 {len(calls)}；logs={h.logs}"
     assert any(t.startswith("rollout:") for t in aborted), (
         f"reaper 没有取消原请求的断连作用域：{aborted}"
     )
@@ -853,7 +854,10 @@ def test_reference_code_hash_prefers_self_node() -> None:
         ("a97", {"codeHash": "aaa"}),
         ("self", {"codeHash": "bbb"}),
     ]
-    nodes = [{"id": "a97", "url": "http://a97:8443"}, {"id": "self", "url": "http://127.0.0.1:8443"}]
+    nodes = [
+        {"id": "a97", "url": "http://a97:8443"},
+        {"id": "self", "url": "http://127.0.0.1:8443"},
+    ]
     assert common.codehash_ref.reference_code_hash(nodes, probes) == "bbb"
 
 
@@ -906,6 +910,7 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
     旧实现先打标记再 start ⇒ 该节点整轮静默判死，任务在窗口到期时全记 missing
     （2026-11-15 门禁偶发：一轮两局都 missing，日志里只有 push 线程被 abort）。
     """
+
     class _Boom:
         def __init__(self, fail: bool) -> None:
             self.fail = fail
