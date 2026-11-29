@@ -405,7 +405,7 @@
     "tests/remote/test_error_report.py": 4,
     "tests/remote/test_greedy_offline_wiring.py": 2,
     "tests/remote/test_hub_push_dispatch.py": 2,
-    "tests/remote/test_job_fail_report.py": 2,
+    "tests/remote/test_job_fail_report.py": 1,
     "tests/remote/test_job_identity_collision.py": 2,
     "tests/remote/test_local_worker_multi_course.py": 2,
     "tests/remote/test_loopback_http_no_proxy.py": 2,

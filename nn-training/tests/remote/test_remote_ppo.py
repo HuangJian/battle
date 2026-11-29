@@ -38,7 +38,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from biz.reward_library import METRICS_DIM  # numpy-only 模块，守免 torch 原则
 from common.protocol import (
     AUTH_HEADER,
     BLOB_INIT,
@@ -77,36 +76,9 @@ from common.protocol import (
 from hub.server import _JobStore, make_server
 from tests.helpers.hub_poll import hub_poll
 from tests.helpers.hub_server import mini_manifest
+from tests.helpers.ppo_fixtures import write_shard
 
 REPO = ROOT.parent  # git 根（hub_client.REPO_ROOT 与 git_head 用）
-
-
-# ------------------------------------------------------------------ fixtures
-
-
-def _write_shard(
-    dirpath: Path, stage: int, seed: int, wver: str = "w" * 64, course_fp: str | None = "f" * 64
-) -> dict:
-    """写一个最小完整 shard（obs.npy + metrics.npy + manifest.json）。"""
-    dirpath.mkdir(parents=True, exist_ok=True)
-    np.save(dirpath / "obs.npy", np.zeros((4, 14, 26, 26), dtype=np.uint8))
-    np.save(dirpath / "metrics.npy", np.zeros((5, METRICS_DIM), dtype=np.float64))
-    np.save(dirpath / "value.npy", np.zeros(4, dtype=np.float32))
-    mm = {
-        "stage": stage,
-        "seed": seed,
-        "wver": wver,
-        "nSamples": 4,
-        "score": 10.0,
-        "outcome": "win",
-        "ticks": 100,
-    }
-    if course_fp is not None:
-        mm["course_fp"] = course_fp
-    (dirpath / "manifest.json").write_text(
-        json.dumps(mm, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return mm
 
 
 # ------------------------------------------------------------------ 协议编解码
@@ -300,8 +272,8 @@ def test_manifest_normalize_mode_redline() -> None:
 
 def test_data_fp_deterministic_and_order_independent(tmp_path: Path) -> None:
     d1 = tmp_path / "it1"
-    _write_shard(d1 / "rl_s1_seed10", 1, 10)
-    _write_shard(d1 / "rl_s2_seed20", 2, 20)
+    write_shard(d1 / "rl_s1_seed10", 1, 10)
+    write_shard(d1 / "rl_s2_seed20", 2, 20)
     dirs = [d1 / "rl_s1_seed10", d1 / "rl_s2_seed20"]
     fp_a = data_fp(dirs)
     fp_b = data_fp(list(reversed(dirs)))  # 排序后路径一致 → 同指纹
@@ -311,11 +283,11 @@ def test_data_fp_deterministic_and_order_independent(tmp_path: Path) -> None:
 
 def test_data_fp_changes_with_shard_content(tmp_path: Path) -> None:
     d1 = tmp_path / "it1"
-    _write_shard(d1 / "rl_s1_seed10", 1, 10, wver="w" * 64)
+    write_shard(d1 / "rl_s1_seed10", 1, 10, wver="w" * 64)
     dirs = [d1 / "rl_s1_seed10"]
     fp_a = data_fp(dirs)
     # 换权重 → manifest.wver 变 → data_fp 变（云训练语料漂移可被检出）
-    _write_shard(d1 / "rl_s1_seed10", 1, 10, wver="x" * 64)
+    write_shard(d1 / "rl_s1_seed10", 1, 10, wver="x" * 64)
     assert data_fp(dirs) != fp_a
 
 
@@ -359,7 +331,7 @@ def test_job_seed_deterministic_and_distinct() -> None:
 
 def test_pack_unpack_payload_roundtrip(tmp_path: Path) -> None:
     shard_dir = tmp_path / "rl_s1_seed10"
-    _write_shard(shard_dir, 1, 10)
+    write_shard(shard_dir, 1, 10)
     m = mini_manifest(data_fp=data_fp([shard_dir]))
     zip_path = tmp_path / "payload.zip"
     sha = pack_payload([shard_dir], m, zip_path)
@@ -384,7 +356,7 @@ def test_payload_container_is_tarxz_and_smaller(tmp_path: Path) -> None:
     实测口径（20 个真实 shard，裸 22.3 MB）：241,382 -> 123,788 B（−48.7%），打包耗时持平。
     """
     shard_dir = tmp_path / "rl_s1_seed10"
-    _write_shard(shard_dir, 1, 10)
+    write_shard(shard_dir, 1, 10)
     m = mini_manifest(data_fp=data_fp([shard_dir]))
 
     out = tmp_path / PAYLOAD_NAME
@@ -418,7 +390,7 @@ def test_payload_unpack_accepts_legacy_zip(tmp_path: Path) -> None:
     import zipfile
 
     shard_dir = tmp_path / "rl_s1_seed10"
-    _write_shard(shard_dir, 1, 10)
+    write_shard(shard_dir, 1, 10)
     legacy = tmp_path / "payload.zip"
     with zipfile.ZipFile(legacy, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(shard_dir.iterdir()):
@@ -600,14 +572,14 @@ def test_resume_course_fp_filter(tmp_path: Path) -> None:
     from worker.resume import completed_pairs
 
     traj = tmp_path / "traj" / "it3"
-    _write_shard(traj / "rl_s1_seed10", 1, 10, course_fp="a" * 64)
-    _write_shard(traj / "rl_s2_seed20", 2, 20, course_fp="b" * 64)
+    write_shard(traj / "rl_s1_seed10", 1, 10, course_fp="a" * 64)
+    write_shard(traj / "rl_s2_seed20", 2, 20, course_fp="b" * 64)
     wver = "w" * 64
     assert len(completed_pairs(traj, wver)) == 2  # 无过滤：全部算数
     assert completed_pairs(traj, wver, course_fp="a" * 64) == {(1, 10)}
     assert completed_pairs(traj, wver, course_fp="z" * 64) == set()
     # 无 course_fp 的旧 shard（None=不过滤旧行为）在过滤后不混入
-    _write_shard(traj / "rl_s3_seed30", 3, 30, course_fp=None)
+    write_shard(traj / "rl_s3_seed30", 3, 30, course_fp=None)
     assert completed_pairs(traj, wver, course_fp="a" * 64) == {(1, 10)}
 
 
@@ -1050,7 +1022,7 @@ def test_publish_job_slim_blob_and_payload_diet(tmp_path: Path) -> None:
     from remote.opt_delta import opt_tar_bytes as _opt_tar_bytes
 
     shard_dir = tmp_path / "rl_s1_seed10"
-    _write_shard(shard_dir, 1, 10)
+    write_shard(shard_dir, 1, 10)
     init_w = tmp_path / "init_weights.json"
     init_w.write_bytes(b'{"meta": 1}')
     ckpt = tmp_path / "it1" / "ppo_ckpt_remote"
@@ -1120,7 +1092,7 @@ def test_publish_job_slim_off_restores_legacy_inline(tmp_path: Path) -> None:
     from remote.opt_delta import opt_tar_bytes as _opt_tar_bytes
 
     shard_dir = tmp_path / "rl_s1_seed10"
-    _write_shard(shard_dir, 1, 10)
+    write_shard(shard_dir, 1, 10)
     init_w = tmp_path / "init_weights.json"
     init_w.write_bytes(b'{"meta": 1}')
     ckpt = tmp_path / "it1" / "ppo_ckpt_remote"

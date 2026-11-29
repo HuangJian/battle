@@ -2,9 +2,38 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import numpy as np
 
+from biz.reward_library import METRICS_DIM
 from common.schema import OBS_CHANNELS, SCALAR_DIM
+
+
+def write_shard(
+    dirpath: Path, stage: int, seed: int, wver: str = "w" * 64, course_fp: str | None = "f" * 64
+) -> dict:
+    """写一个最小完整 shard（obs.npy + metrics.npy + manifest.json）。"""
+    dirpath.mkdir(parents=True, exist_ok=True)
+    np.save(dirpath / "obs.npy", np.zeros((4, 14, 26, 26), dtype=np.uint8))
+    np.save(dirpath / "metrics.npy", np.zeros((5, METRICS_DIM), dtype=np.float64))
+    np.save(dirpath / "value.npy", np.zeros(4, dtype=np.float32))
+    mm = {
+        "stage": stage,
+        "seed": seed,
+        "wver": wver,
+        "nSamples": 4,
+        "score": 10.0,
+        "outcome": "win",
+        "ticks": 100,
+    }
+    if course_fp is not None:
+        mm["course_fp"] = course_fp
+    (dirpath / "manifest.json").write_text(
+        json.dumps(mm, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return mm
 
 
 def kick_chunks() -> list[dict]:

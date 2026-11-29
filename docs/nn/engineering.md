@@ -29,6 +29,19 @@
 
 ---
 
+## §465 P0-8 第四十九刀：shard 写入夹具退出跨测试私有 import（2026-11-30）
+
+`test_remote_ppo._write_shard` 原样搬进零私有 import 的 `tests/helpers/ppo_fixtures.py` 并转正为
+`write_shard`；`test_remote_ppo` 的十二处调用与 `test_job_fail_report` 的唯一跨测试消费同步
+改名，不留私有别名。obs/metrics/value 三个数组的形状与 dtype、manifest 字段、可选
+`course_fp`、单次 indent=2 落盘与返回值均未改；迁移前后签名与函数体 AST 逐项相同。
+
+新公开入口先在旧实现上红一个 ImportError；迁移后远程 PPO 与失败回报 **79 passed**，
+共享 helper 的 PPO common / log-diet 消费方 **21 passed**，Ruff/mypy 通过。G21 私有 import
+**215/117→214/116**，`test_job_fail_report` 2→1；monkeypatch **2126/262** 与私有属性赋值
+**407/92** 不变，G21 **6 passed**；完整 Python 门禁（50s）、根 check（17s）与 build（1s）
+均通过。下一刀审计 `tests/remote/test_bundle.py` 的五条私有 import。
+
 ## §464 P0-8 第四十八刀：hub 共享夹具与 loopback 判据公开化（2026-11-30）
 
 `hub.auth._is_loopback` 转正为 `is_loopback`，`http_face` 的四处判据与 `hub.server` 门面同步

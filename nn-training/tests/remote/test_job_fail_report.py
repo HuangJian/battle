@@ -33,7 +33,7 @@ import pytest
 
 from remote.hub_publish import PublishSpec, publish_job
 
-# 复用现有测试基建（`boot_hub` / `http_json` / `mini_manifest` / `_write_shard`）
+# 复用现有测试基建（`boot_hub` / `http_json` / `mini_manifest` / `write_shard`）
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -45,7 +45,7 @@ from remote.hub_client import report_job_failure, wait_job
 from remote.hub_http import HubFailSpec, WaitJobSpec
 from tests.helpers.http_server import serve_fast
 from tests.helpers.hub_server import boot_hub, http_json, mini_manifest
-from tests.remote.test_remote_ppo import _write_shard
+from tests.helpers.ppo_fixtures import write_shard
 
 _QUIET = lambda _m: None  # noqa: E731 — 测试日志静音
 
@@ -292,7 +292,7 @@ def test_republish_same_job_clears_failure_marker(tmp_path: Path) -> None:
     """
     jroot = tmp_path / "jobs"
     shard = tmp_path / "shard"
-    _write_shard(shard, 0, 1)
+    write_shard(shard, 0, 1)
     kwargs = dict(
         job_root=jroot,
         jsonl_path=tmp_path / "log.jsonl",
