@@ -307,7 +307,6 @@ export function runOne(
     const { idx, logp } = sampleCat(model.intentLogits, mask, rng)
     // replay 的 obsHash 按**决策序**喂入（与 shard 的 obs 行序同源）。
     obsHasher?.update(obs)
-    picksSeen++
     // 决策 tick 按**每次 pick** 记（不按帧去重）。`thought` 门保证每帧至多一次 `decide()`
     // ⇒ 列表严格递增（转换器按严格递增校验）；`while` 只是省掉「每帧查一次 Set」。
     if (recorder) decisionTickList.push(t)
@@ -372,8 +371,6 @@ export function runOne(
    * `rlPick` 在 `sim.tick()` 内部被调、此时世界还没推进 ⇒ 记录**当前帧号 t** 即同义。
    */
   const decisionTickList: number[] = []
-  /** `rlPick` 被调次数（一帧最多一次；多出来的会让 nSamples 与 list 长度不符，响亮失败）。 */
-  let picksSeen = 0
   const obsHashHex = (): string => `sha256:${(obsHasher as Bun.CryptoHasher).digest('hex')}`
 
   const intentCounts = Array.from({ length: actDim }, () => 0)
