@@ -276,12 +276,14 @@ def test_partial_state_is_filled_with_zero_momentum() -> None:
             continue
         assert np.array_equal(flat[f"{pname_i}_moment1_0"], st["state"][idx]["exp_avg"].numpy())
         assert flat[f"{pname_i}_moment1_0"].shape == shape_i
-    # 往返：动量逐位保持；`step` 被**拍平**成 steps —— 已知残留（`ckpt_convert` 模块头
-    # 「残留」段：per-param step 回写要引擎维护 `param_steps`，单独立项）。
+    # 往返：动量逐位保持。`step` 不给 `node_steps` 时回落统一 `steps`（旧行为）；
+    # 给了就**逐参数**写 —— 引擎记账的口径（`backend.advance_param_steps`，§396）。
     back = paddle_state_to_torch(flat, named, steps=steps, lr=3e-4)
     assert set(back["state"]) == {0, 1, 2, 3}
     assert np.array_equal(back["state"][2]["exp_avg"], np.zeros(shape, np.float32))
     assert float(back["state"][2]["step"]) == 3.0
+    exact = paddle_state_to_torch(flat, named, steps=steps, lr=3e-4, node_steps=[3, 3, 0, 3])
+    assert float(exact["state"][2]["step"]) == 0.0
 
 
 def _one_node(idx: int, value: float) -> dict:

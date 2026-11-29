@@ -34,16 +34,15 @@ Paddle（`paddle.optimizer.Adam.state_dict()`）是**一张扁平的 `{name: ten
 （`tmp/hier-option-def/it193` 实测 8/48 个 = 0）。Paddle 的 `beta*_pow_acc` 也是 per-parameter
 的 ⇒ 按**各自的** step 写 pow；返回值 `steps` = 各节点最大值，只作 `steps_done` 记账代表值。
 
-## 缺项与残留
+## 缺项与回写的逐参数 step（§396）
 
 * 缺项（torch 惰性建 state：死分支参数没有 grad，`spatial_tower` 档实测 44/46）必须补齐 ——
   Paddle `set_state_dict` 收半份表第一步就炸。补齐 = 零动量 + **step=0 的 pow（= β）**，
   这才是 torch「首次见梯度时 step 从 0 起跳」的语义；回传侧靠 `drop_vacuous_nodes` 按基准
   投影掉这些节点（delta 容器不允许凭空多路径）。
-* 残留（未修）：`paddle_state_to_torch` 仍用一个 `steps` 给所有节点写 step ⇒ 回写时
-  per-param step 被拍平（只影响「长期无梯度、后来才拿梯度」的参数，首步幅度 ~3.2 倍一次）。
-  真修 = 引擎维护 `param_steps` 贯通 `engine_paddle` / `intent_paddle` / `train_core` R3；
-  出处 `docs/nn/engineering.md` §396。
+* 回写：`paddle_state_to_torch(..., node_steps=...)` 按**逐参数**写 step（引擎用
+  `backend.advance_param_steps` 记账：只有 `p.grad is not None` 的参数 +1）。不给则回落
+  统一 `steps`（旧行为）。出处 `docs/nn/engineering.md` §396。
 """
 
 from __future__ import annotations
@@ -110,6 +109,7 @@ def torch_state_to_paddle(
     named: Sequence[ParamRef],
     *,
     betas: tuple[float, float] = DEFAULT_BETAS,
+    node_steps_out: list[int] | None = None,
 ) -> tuple[dict[str, np.ndarray], int]:
     """torch Adam state_dict → `(Paddle 扁平 state_dict, 已走步数 t)`。
 
@@ -117,12 +117,15 @@ def torch_state_to_paddle(
     Paddle 的 Adam 超参是构造参数，`set_state_dict` 不负责它们（lr 由调用方 `set_lr`）。
 
     beta 幂是**逐参数**的（模块头：torch 的 `step` per-parameter，Paddle 的 pow 也是）。
-    `t` 返回各节点 step 的最大值，只作记账代表值。
+    `t` 返回各节点 step 的最大值，只作记账代表值。`node_steps_out`（长度 = `len(named)`）
+    原地接收逐参数 step —— 缺节点的位置填 0（「一次都没走过」），供引擎续跑记账。
     """
     nodes = state.get("state")
     if not isinstance(nodes, Mapping):
         raise ProtocolError("torch opt state_dict 缺 'state' 映射")
     if not nodes:
+        if node_steps_out is not None:
+            node_steps_out[:] = [0] * len(named)
         return {}, 0
 
     steps: int | None = None
@@ -155,6 +158,11 @@ def torch_state_to_paddle(
         )
 
     assert steps is not None
+    if node_steps_out is not None:
+        # 缺节点的参数 = torch 惰性建 state ⇒ 「一次都没走过」，步数 0（不是全局 t）。
+        node_steps_out[:] = [0] * len(named)
+        for i, t_i in node_step.items():
+            node_steps_out[i] = t_i
     beta1, beta2 = (float(betas[0]), float(betas[1]))
     pow_cache: dict[tuple[float, int], np.float32] = {}
 
@@ -234,16 +242,25 @@ def paddle_state_to_torch(
     betas: tuple[float, float] = DEFAULT_BETAS,
     eps: float = DEFAULT_EPS,
     weight_decay: float = 0.0,
+    node_steps: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Paddle 扁平 state_dict → torch Adam state_dict（可直接喂 `torch.optim.Adam`）。
 
-    `steps` 由调用方记账（Paddle 只有 beta 幂，反解会在大 t 上失真，见模块头）。
+    `steps` 由调用方记账（Paddle 只有 beta 幂，反解会在大 t 上失真，见模块头）；
+    `node_steps` 给**逐参数**步数（长度 = `len(named)`）时按它写 `step`，缺项回落 `steps`。
     `param_groups` 的键序 = torch 2.7 `Adam.state_dict()` 的实际输出顺序（逐项对照过
     `tmp/probe-opt/opt.pt`）。
     """
     t = int(steps)
     if t < 0:
         raise ProtocolError(f"steps={steps} 不能为负")
+    if node_steps is not None and not node_steps:
+        node_steps = None  # 空序列 = 「没有逐参数信息」（引擎拿不到载入偏移时就是空表）
+    if node_steps is not None and len(node_steps) != len(named):
+        raise ProtocolError(
+            f"node_steps 长度 {len(node_steps)} != 模型参数数 {len(named)} ——"
+            "逐参数步数必须与 named 一一对应"
+        )
     state: dict[int, dict[str, np.ndarray]] = {}
     for idx, (_torch_name, paddle_name, shape) in enumerate(named):
         m1 = flat.get(f"{paddle_name}_moment1_0")
@@ -255,8 +272,9 @@ def paddle_state_to_torch(
                 f"Paddle opt state 半截：{paddle_name} 只有 "
                 f"{'moment1' if m1 is not None else 'moment2'}（另一半缺失）——拒收"
             )
+        t_node = t if node_steps is None else _step_int(node_steps[idx], f"node_steps[{idx}]")
         state[idx] = {
-            "step": np.array(float(t), dtype=np.float32),
+            "step": np.array(float(t_node), dtype=np.float32),
             "exp_avg": _as_f32(m1, f"{paddle_name}.moment1", shape),
             "exp_avg_sq": _as_f32(m2, f"{paddle_name}.moment2", shape),
         }

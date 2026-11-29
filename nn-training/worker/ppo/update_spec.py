@@ -95,5 +95,9 @@ class PaddleUpdateSpec(BaseUpdateSpec):
 
     #: 引擎**自己数出来的**步数写回这里（调用方不许用 `epochs × len(chunks)` 重算）。
     steps_out: dict[str, int] | None = None
+    #: 逐参数 Adam `step`（长度 = 参数数；引擎**原地**推进 `+1`，只给拿到梯度的参数）。
+    #: 调用方已自行 restore opt 时传初始值；None = 引擎自己从 ckpt 读或全 0。
+    #: 不给它就会在回写时把「死分支参数」的 step 拍平成 `steps_done`（§396）。
+    param_steps: list[int] | None = None
     #: 侧路日志（Paddle 侧没有 `LogBundle`）。
     log: Callable[[str], None] = _noop_log

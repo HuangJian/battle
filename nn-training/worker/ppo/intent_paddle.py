@@ -24,6 +24,7 @@ from worker.models.intent_net_paddle import (
     load_state_into,
     save_weights_json,
 )
+from worker.ppo.backend import advance_param_steps
 from worker.ppo.engine_paddle import _paddle_backend, tensored_chunks
 from worker.ppo.intent_shard import (
     discover_intent_shards,
@@ -80,6 +81,9 @@ class IntentUpdateSpec:
     on_epoch_done: Callable[[int, object], None] | None = None
     rng: PPORng | None = None
     steps_out: dict[str, int] | None = None
+    #: 逐参数 Adam `step`（长度 = 参数数；引擎**原地** +1，只给拿到梯度的参数）。
+    #: 调用方已自行 restore opt 时传初始值；不给就会在回写时把死分支参数拍平（§396）。
+    param_steps: list[int] | None = None
 
 
 def _forward(model, obs, sc, inj, mask, bk):
@@ -156,7 +160,10 @@ def ppo_update_intent(spec: IntentUpdateSpec) -> dict[str, float | bool]:
     rng = spec.rng if spec.rng is not None else PPORng.from_seed(spec.seed)
     tensored = tensored_chunks(chunks)
     stats: list[dict[str, float]] = []
-    start_epoch, steps_done = load_ckpt(model, spec.opt, spec.ckpt_path, rng)
+    param_steps: list[int] = spec.param_steps if spec.param_steps is not None else []
+    start_epoch, steps_done = load_ckpt(
+        model, spec.opt, spec.ckpt_path, rng, param_steps_out=param_steps
+    )
     early_stopped = False
     for ep in range(start_epoch, spec.epochs):
         warmup = ep < spec.value_warmup_epochs
@@ -178,6 +185,8 @@ def ppo_update_intent(spec: IntentUpdateSpec) -> dict[str, float | bool]:
                 )
             )
             steps_done += 1
+            if param_steps:
+                advance_param_steps(model, param_steps)
         if spec.ckpt_path:
             save_ckpt(
                 model,
@@ -186,6 +195,7 @@ def ppo_update_intent(spec: IntentUpdateSpec) -> dict[str, float | bool]:
                 epochs_done=ep + 1,
                 steps_done=steps_done,
                 rng=rng,
+                node_steps=param_steps or None,
             )
         if spec.on_epoch_done is not None:
             spec.on_epoch_done(ep + 1, model)

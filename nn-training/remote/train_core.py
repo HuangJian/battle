@@ -1108,7 +1108,9 @@ def _paddle_opt(st: _CoreRun) -> None:
             opt = paddle.optimizer.Adam(
                 learning_rate=float(manifest["lr"]), parameters=st.model.parameters()
             )
-            steps_init = checkpoint_paddle.load_opt_pt(st.model, opt, opt_dir / "opt.pt")
+            steps_init = checkpoint_paddle.load_opt_pt(
+                st.model, opt, opt_dir / "opt.pt", param_steps_out=st.param_steps
+            )
             opt_restore_sec = round(time.time() - t_opt, 3)
             prep_b.add("opt", f"{opt_src}恢复 {secs(opt_restore_sec)}s 动量延续")
         else:
@@ -1257,6 +1259,8 @@ def _paddle_ppo(st: _CoreRun) -> None:
                     progress=train_b,
                     progress_head=f"job {jid}: PPO 训练中",
                     steps_out=steps_box,
+                    # 逐参数 step 初值来自上半场的 opt tar；引擎**原地** +1。
+                    param_steps=st.param_steps,
                     # 判据来自装载器本身（`LazyChunks.lazy`），不重读 manifest —— 避免「说 lazy
                     # 实际 eager」的错账；eager list 没有这个属性 ⇒ False。
                     lazy=bool(getattr(st.chunks, "lazy", False)),
@@ -1312,7 +1316,8 @@ def _paddle_artifacts(st: _CoreRun) -> None:
         str(ckpt_dir),
         epochs_done=st.epochs_eff,
         steps_done=steps_total,
-        rng=st.rng,
+        # 逐参数 step（死分支参数停在载入值，不跟着 steps_done 跑）；空表 = 旧行为。
+        rng=st.rng, node_steps=st.param_steps,
     )
     opt_tar_raw = pack_opt_tar(ckpt_dir)
     _cache_blob(blob_root, hashlib.sha256(opt_tar_raw).hexdigest(), opt_tar_raw, spec.log)
@@ -1326,7 +1331,7 @@ def _paddle_artifacts(st: _CoreRun) -> None:
         # 与 torch 版 `torch.load(opt_dir / "opt.pt")` 读的是同一个文件。
         base_state = torch_pickle.load_torch_pickle((st.opt_dir / "opt.pt").read_bytes())
         sent_state = checkpoint_paddle.torch_opt_state(
-            model, opt, steps_done=steps_total, node_ref=base_state
+            model, opt, steps_done=steps_total, node_steps=st.param_steps, node_ref=base_state
         )
         if len(sent_state["state"]) != len(base_state["state"]):
             # 缺项补齐会在活优化器里留下「基准里没有的零动量节点」⇒ 回传前按基准投影掉

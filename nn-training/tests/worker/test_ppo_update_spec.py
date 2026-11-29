@@ -80,7 +80,7 @@ def test_spec_is_frozen_and_keyword_only() -> None:
 def test_side_specs_only_add_their_own_knobs() -> None:
     assert _names(BaseUpdateSpec) == BASE_FIELDS
     assert _names(TorchUpdateSpec) == [*BASE_FIELDS, "target_kl"]
-    assert _names(PaddleUpdateSpec) == [*BASE_FIELDS, "steps_out", "log"]
+    assert _names(PaddleUpdateSpec) == [*BASE_FIELDS, "steps_out", "param_steps", "log"]
     # 超集 spec 是明确否决的做法：两侧独有的字段不得互相渗透。
     assert SIDE_FIELDS.isdisjoint(set(BASE_FIELDS))
 

@@ -107,6 +107,25 @@ class StepState:
     demo_t: dict[str, Any] = field(default_factory=dict)
     #: torch 的复用索引缓冲（XLA 上每步现造会让每步都是一张新图）；Paddle 传 None。
     demo_idx_buf: Any = None
+    #: 逐参数 Adam `step`（**Paddle 专属**；torch 的 Adam 自己管）。None = 不记账，
+    #: 热路径零开销 —— 只有「载入时 step 就参差」的课才启用（见 `advance_param_steps`）。
+    param_steps: list[int] | None = None
+
+
+def advance_param_steps(model, param_steps: list[int]) -> None:
+    """按 torch Adam 的语义推进逐参数 `step`：**只有 `p.grad is not None` 的参数 +1**。
+
+    Paddle 的 Adam 对全部参数无条件推进 beta 幂（`_add_moments_pows`），而 torch 的
+    `_init_group` 只给拿到梯度的参数 `step += 1`。若回写时统一写全局 `steps_done`，
+    「从没走过的死分支参数」会被写成走了 t 步（`docs/nn/engineering.md §396` 的拍平）。
+    判据与 torch 逐字相同：`grad is None` = 没进过反向图 —— Paddle 实测同样是 None
+    （`clear_grad` 只清有梯度的参数，死参数的 grad 保持 None）。
+
+    长度必须 = `len(model.parameters())`；调用方保证（`named_params` 同序同长）。
+    """
+    for idx, p in enumerate(model.parameters()):
+        if p.grad is not None:
+            param_steps[idx] += 1
 
 
 def _forward_terms(bk, model, e, layout):
@@ -277,6 +296,9 @@ def run_step(
     loss = loss + float(cfg.demo_bc_coef) * demo_bc_mean
 
     gn, value_new_rms, policy_new_rms = _apply_step(bk, model, opt, cfg, loss)
+    # 记账必须在 `_apply_step` 之后（grad 还挂着；`zero_grad` 在下一步开头才跑）。
+    if st.param_steps is not None:
+        advance_param_steps(model, st.param_steps)
 
     with bk.no_grad():
         # 一次同步取全部标量：逐项 `.item()` 在 CUDA 上每次都是全设备同步。

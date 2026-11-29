@@ -103,6 +103,7 @@ def paddle_intent_update(st: _CoreRun, steps_box: dict[str, int], on_epoch_done:
             value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
             on_epoch_done=on_epoch_done,
             steps_out=steps_box,
+            param_steps=st.param_steps,
         ),
     )
 
@@ -434,6 +435,9 @@ class _CoreRun:
     opt_src: str = ""
     steps_init: int = 0
     steps_box: dict[str, int] = field(default_factory=dict)
+    #: 逐参数 Adam `step`（Paddle 核专用）：载入 opt tar 时从 torch `step` 读入，引擎
+    #: **原地** +1（只给拿到梯度的参数），R3 回写按它写 step（§396 的拍平修复）。
+    param_steps: list[int] = field(default_factory=list)
     weights_src: str = ""
     blob_hits: int = 0
     blob_miss_bytes: int = 0

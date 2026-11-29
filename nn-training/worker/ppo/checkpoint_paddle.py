@@ -12,6 +12,8 @@
 * `state.json` 多写一个 `steps_done`：Paddle 的 Adam 只有 beta 幂没有 `step`，续跑转回
   torch 格式时需要整数步数（反解 pow 在大 t 上会失真，见 `ckpt_convert` 模块头）。
   torch 的 `_ppo_load` 只读 `epochs_done`/`rng`，多这个键不改变任何 torch 行为。
+* 逐参数 `step`（2026-11-29）：torch 的 `step` 是 per-parameter 的，回写时按调用方给的
+  `node_steps` 写（引擎用 `backend.advance_param_steps` 记账）；不给则全表 = `steps_done`。
 
 ## 与 torch 侧的两处**有意的**语义对齐
 
@@ -28,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -92,13 +94,22 @@ def _write_bytes(path: str, data: bytes) -> None:
 
 
 def torch_opt_state(
-    model, opt, *, steps_done: int, node_ref: Mapping[str, Any] | None = None
+    model,
+    opt,
+    *,
+    steps_done: int,
+    node_steps: Sequence[int] | None = None,
+    node_ref: Mapping[str, Any] | None = None,
 ) -> dict:
     """活优化器 → **torch Adam `state_dict()` 形状**（numpy 叶子；hub 侧直接 `torch.load` 读）。
 
     `save_ckpt` 与回传 delta 的 R3（`train_core` 的 Paddle 核）共用这一份：两边各写一遍
     「Paddle 扁平表 → torch 节点」就会在 `step` 记账上分叉（一个 +1 一个不 +1，形状全对、
     第二轮的 bias correction 全错）。
+
+    `node_steps`（2026-11-29）：**逐参数**步数（引擎记账，见 `advance_param_steps`）。
+    torch 的 `step` 是 per-parameter 的 —— 死分支参数停在 0；不给它就会全表拍平成
+    `steps_done`，跨后端往返把「从没走过的参数」写成「走了 t 步」（模块头「残留」段）。
 
     `node_ref`（2026-10-27 评审）：delta 容器要求**节点集继承基准**，而 Paddle 侧为了让
     `set_state_dict` 收下会把 torch 的缺项补成零动量（`ckpt_convert.torch_state_to_paddle`
@@ -114,6 +125,7 @@ def torch_opt_state(
         lr=float(opt.get_lr()),
         betas=_betas_of(opt),
         eps=float(opt._epsilon),
+        node_steps=node_steps,
     )
     if not state["state"] and int(steps_done) > 0:
         raise ProtocolError(
@@ -133,8 +145,12 @@ def save_ckpt(
     epochs_done: int,
     steps_done: int,
     rng: PPORng,
+    node_steps: Sequence[int] | None = None,
 ) -> None:
-    """epoch 粒度 checkpoint（与 `worker.ppo.common._ppo_save` 同布局，Paddle 侧实现）。"""
+    """epoch 粒度 checkpoint（与 `worker.ppo.common._ppo_save` 同布局，Paddle 侧实现）。
+
+    `node_steps` = 逐参数步数（引擎记账）；不给则回落到「全表 = `steps_done`」的旧行为。
+    """
     os.makedirs(ckpt_path, exist_ok=True)
     model_state = OrderedDict(
         (str(k), np.array(v.numpy(), copy=True)) for k, v in model.state_dict().items()
@@ -145,7 +161,10 @@ def save_ckpt(
     )
     _write_bytes(
         os.path.join(ckpt_path, OPT_FILE),
-        dump_torch_pickle(torch_opt_state(model, opt, steps_done=steps_done), prefix="archive"),
+        dump_torch_pickle(
+            torch_opt_state(model, opt, steps_done=steps_done, node_steps=node_steps),
+            prefix="archive",
+        ),
     )
     with open(os.path.join(ckpt_path, STATE_FILE), "w", encoding="utf-8") as f:
         json.dump(
@@ -210,11 +229,15 @@ def _load_model_state(model, state: Mapping[str, Any]) -> None:
             current[k].set_value(paddle.to_tensor(np.ascontiguousarray(arr)))
 
 
-def _load_opt_state(model, opt, torch_state: Mapping[str, Any]) -> int:
+def _load_opt_state(
+    model, opt, torch_state: Mapping[str, Any], *, param_steps_out: list[int] | None = None
+) -> int:
     _check_param_group(torch_state, opt)
     sanitize_adam_sq_np(torch_state)
     named = named_params(model)
-    flat, steps = torch_state_to_paddle(torch_state, named, betas=_betas_of(opt))
+    flat, steps = torch_state_to_paddle(
+        torch_state, named, betas=_betas_of(opt), node_steps_out=param_steps_out
+    )
     if torch_state["state"]:
         # ⚠ 2026-10-27（评审）：这里曾是**拒收**面 —— 「只覆盖 44/46 个参数」其实是 torch
         # 的正常形态（惰性建 state：死分支参数没有 grad ⇒ 没有节点），拒收等于把
@@ -243,28 +266,51 @@ def load_model_pt(model, path: str | Path) -> None:
     _load_model_state(model, state)
 
 
-def load_opt_pt(model, opt, path: str | Path) -> int:
+def load_opt_pt(model, opt, path: str | Path, *, param_steps_out: list[int] | None = None) -> int:
     """载入一份**裸** `opt.pt` ⇒ 已走的 Adam 步数（后续 `steps_done` 记账的起点）。
 
     Paddle 的 Adam 没有 `step`，步数只能来自 torch 格式里那个 0-dim `step`（`ckpt_convert`
     模块头：从 beta 幂反解在大 t 上会因 f32 下溢失真）。各节点的 `step` **允许不齐**
     （torch 的 step 是 per-parameter 的，死分支参数停在 0）⇒ 载入按各参数自己的 step 写
-    pow，这里返回的是**最大值**（记账代表值）；回写方向的拍平残留见 `ckpt_convert` 模块头。
+    pow，这里返回的是**最大值**（记账代表值）；逐参数值经 `param_steps_out` 原地给出
+    （长度 = 参数数，缺节点填 0），供引擎续跑记账。
     """
     state = load_torch_pickle(Path(path).read_bytes())
     if not isinstance(state, Mapping):
         raise ProtocolError(f"{path}: opt.pt 顶层不是映射")
-    return _load_opt_state(model, opt, state)
+    return _load_opt_state(model, opt, state, param_steps_out=param_steps_out)
 
 
-def load_ckpt(model, opt, ckpt_path: str | None, rng: PPORng) -> tuple[int, int]:
+def _seed_param_steps(model, param_steps_out: list[int] | None) -> None:
+    """只在调用方**没给**初值（空表）时填全 0；已给初值就保留。
+
+    区分两种「没有 ckpt」：引擎独立跑（空表 ⇒ 从 0 起记账）与 `train_core` 已经自行
+    restore 过 opt（非空表 ⇒ 初值来自 hub 的 opt tar，不能被清成 0）。
+    """
+    if param_steps_out is not None and not param_steps_out:
+        # 只数个数（`parameters()` 就够）：调用方可能是测试替身，没有 `named_parameters`。
+        param_steps_out[:] = [0] * sum(1 for _ in model.parameters())
+
+
+def load_ckpt(
+    model,
+    opt,
+    ckpt_path: str | None,
+    rng: PPORng,
+    *,
+    param_steps_out: list[int] | None = None,
+) -> tuple[int, int]:
     """载入 torch 格式 checkpoint，返回 `(epochs_done, steps_done)`；目录不全 ⇒ `(0, 0)`。
 
     语义与 `worker.ppo.common._ppo_load` 一致：三件套缺一就算「没有 checkpoint」；
     model/opt/RNG 三者任一读不动都**响亮**失败（不做半份续跑）；旧 ckpt 缺 `rng_streams`
     时只记一行 WARN（模型/优化器照常用，顺序从种子重建）。
+
+    `param_steps_out`：逐参数步数（长度 = 参数数）。目录不全 / 无 opt 时填**全 0**
+    （但调用方已给初值时保留，见 `_seed_param_steps`）。
     """
     if not ckpt_path:
+        _seed_param_steps(model, param_steps_out)
         return (0, 0)
     paths = {
         key: os.path.join(ckpt_path, name)
@@ -275,11 +321,12 @@ def load_ckpt(model, opt, ckpt_path: str | None, rng: PPORng) -> tuple[int, int]
         )
     }
     if not all(os.path.exists(p) for p in paths.values()):
+        _seed_param_steps(model, param_steps_out)
         return (0, 0)
     with open(paths["state"], encoding="utf-8") as f:
         st = json.load(f)
     load_model_pt(model, paths["model"])
-    steps = load_opt_pt(model, opt, paths["opt"])
+    steps = load_opt_pt(model, opt, paths["opt"], param_steps_out=param_steps_out)
     if not rng.restore(st.get("rng_streams")):
         from common.log import log as _log
 

@@ -53,10 +53,28 @@
 读数（本机 paddle 3.3.1 CPU，`nn-training/tmp/verify_per_param_pow.py`）：两个真实 ckpt 都
 `load_opt_pt` 成功、走一步 Adam 不炸、48 个参数的 pow 逐位等于 `beta^(t+1)`。
 
-残留（**未修，单独立项**）：回写方向 `paddle_state_to_torch` 仍用一个 `steps` 给所有节点写
-`step` ⇒ per-param step 被拍平；对「一直无梯度、后来才拿梯度」的参数，首步更新幅度偏大
-~3.2 倍一次。真修 = 引擎维护 `param_steps` 并贯通 `engine_paddle` / `intent_paddle` /
-`train_core` 的 R3。
+### 同日第二刀：回写不再拍平（`node_steps`）
+
+回写方向原来用一个 `steps` 给所有节点写 `step` ⇒ 载入时 step=0 的参数，跑完一段就被写成
+`steps_done`，下一轮 torch 接手时从 t 起跳（首步 bias correction 1-β^t≈1，正确是 1-β^1）。
+
+记账单源 = `backend.advance_param_steps`（判据与 torch `_init_group` 逐字相同：
+`p.grad is None` 的参数不 +1）。链路：
+
+* 引擎（`engine_paddle` / `intent_paddle`）在 `optimizer_step` 之后推进 `spec.param_steps`；
+* `train_core` 的 `_CoreRun.param_steps` 是**同一个 list**（载入 opt tar 时初始化），引擎原地
+  改，R3 的 `save_ckpt` / `torch_opt_state` 直接读它；
+* `paddle_state_to_torch(..., node_steps=...)` / `save_ckpt(..., node_steps=...)` 按逐参数写；
+  不给就回落统一 `steps`（旧行为，parity 与 torch 侧不受影响）。
+
+判据（`tests/worker/test_paddle_param_steps.py`）：载入 step=7 的 live + step=0 的 dead，跑
+3 步（第 3 步 dead 才进图）⇒ live 写 10、dead 写 **1**（不是 10）；再载入逐参数完整回来。
+另有一条钉住「`parameters()` 与 `named_params()` 同序」（真实 48 参数 intent 模型，顺序错一格
+就是给错的参数记账）。门禁：`nn-python-gate` 7175 passed / 13 skipped。
+
+顺带记一个实测事实：**死参数在 Paddle 侧没有累加器**（`set_state_dict` 挂起的表要等
+`_add_accumulator` 认领，死参数永不认领）⇒ 它们根本不会出现在回写的 `opt.pt` 里，torch
+下一轮照旧当「没建 state」。所以「拍平」真正伤人的只有「本段中途复活」那一格。
 
 ---
 
