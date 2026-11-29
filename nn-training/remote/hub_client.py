@@ -42,7 +42,7 @@ from common.fs import append_jsonl, extract_tar_bytes
 from common.hashing import sha256_bytes, sha256_file
 from common.logutil import tag_logger
 from common.platform_utils import rmtree_best_effort
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from common.protocol import (
     data_fp,
     decode_opt_tar,
@@ -147,7 +147,7 @@ def git_head(repo_root: Path = REPO_ROOT) -> str:
     各方使用（这些场景可能有未跟踪文件且不生产发布 job）。
     """
     try:
-        r = run_capture(["git", "rev-parse", "HEAD"], cwd=repo_root, timeout=30)
+        r = run_capture(CaptureSpec(cmd=["git", "rev-parse", "HEAD"], cwd=repo_root, timeout=30))
     except Exception as e:  # git 不存在 / 超时 / cwd 没了：结论一样，但成因必须带上去
         raise HubClientError(
             f"无法解析 git HEAD（{e!r}）——远程模式要求 hub 在 git 工作区内"

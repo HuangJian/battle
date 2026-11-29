@@ -33,7 +33,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from common import runtime
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from remote import tailscale_boot
 
 #: bun 镜像安装的真失败形态：网络/盘（OSError）、下载重试用尽（我们自己的 RuntimeError）、
@@ -78,7 +78,7 @@ def sh(
     `env` 只给需要单次改写环境变量的下载用（例：bun 安装器认 `GITHUB` 基址）。
     """
     try:
-        return run_capture(cmd, cwd=cwd, timeout=timeout, env=env)
+        return run_capture(CaptureSpec(cmd=cmd, cwd=cwd, timeout=timeout, env=env))
     except (OSError, subprocess.SubprocessError) as e:
         return SimpleNamespace(returncode=127, stdout="", stderr=str(e))
 

@@ -471,15 +471,15 @@ def node_request(
     # **竞速 connect**（§149 的 IPv6 税修复住那里）与 urllib 的异常语义（HTTPError/URLError）；
     # `NODE_HTTP_POOL=0` 逐字节回退到下面的 racing_urlopen 分支。
     if http_pool.enabled():
-        return http_pool.request(
-            url,
+        return http_pool.request(http_pool.RequestSpec(
+            url=url,
             timeout=timeout,
             data=data,
             headers=auth,
             method=method,
             scope=scope,
             bucket=pool_bucket(request_kind() or _kind_from_url(url)),
-        )
+        ))
     req = urllib.request.Request(url, data=data, headers=auth, method=method)
     # 竞速 connect（2026-11-11）：云机隧道主机名解析出多个地址，stdlib 串行试、每个地址
     # 各给一份 timeout ⇒ 本机无 IPv6 路由时一次 ping 的 tcp 段就要 16s（见 common/net_http.py）。

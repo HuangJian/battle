@@ -57,7 +57,7 @@ import sys
 import time
 
 from common.pid_probe import pid_alive, proc_cmdline_nt
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 
 __all__ = [
     "acquire_instance_lock",
@@ -105,10 +105,10 @@ def _win_cmdline_wmic(pid: int) -> str | None:
     import subprocess
 
     try:
-        r = run_capture(
-            ["wmic", "process", "where", f"processid={pid}", "get", "CommandLine", "/value"],
+        r = run_capture(CaptureSpec(
+            cmd=["wmic", "process", "where", f"processid={pid}", "get", "CommandLine", "/value"],
             timeout=5,
-        )
+        ))
     except (OSError, subprocess.SubprocessError):
         return None
     for line in (r.stdout or "").splitlines():
@@ -134,8 +134,8 @@ def _win_cmdline_cim(pid: int) -> str | None:
     import subprocess
 
     try:
-        r = run_capture(
-            [
+        r = run_capture(CaptureSpec(
+            cmd=[
                 "pwsh",
                 "-NoProfile",
                 "-NonInteractive",
@@ -143,7 +143,7 @@ def _win_cmdline_cim(pid: int) -> str | None:
                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine",
             ],
             timeout=10,
-        )
+        ))
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:

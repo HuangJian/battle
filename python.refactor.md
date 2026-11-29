@@ -2764,3 +2764,11 @@ grep -rn "^\s*global " --include='*.py' common hub remote trainer worker biz | w
 > （判据同形但阈值名不同，**故意**不合并） · `weights_standard._standard_bytes` →
 > `StandardBytesAsk`（递归改成重建 spec）。机械改写第三坑：插入点与首参同列时 sort 会把
 > `got=` 插到 `Spec(` 前面。存量 21 函数 / 14 文件 → 15 / 8（engineering §447）。
+> 2026-11-29 批次 F（公共底座 + 工具链七处）：`common/http_pool.request` → `RequestSpec` ·
+> `common/proc.run_capture` → `CaptureSpec`（字段 `input` → `stdin`：dataclass 类作用域遮蔽
+> 内建不吃 `# noqa: A002`，函数体里再映射回 `subprocess.run(input=…)`） ·
+> `tools/e2a_readout._run_one` → `GameRunSpec`（线程池按一个对象提交） ·
+> `tools/p0_teacher_agreement.build_report` → `AgreementSpec` · `spatial-probe._probe_linear_bufa`
+> → `LinearProbeSpec` · `tools/tpu-probe` 的 `run_steps` / `run_engine_steps` →
+> `RunStepsSpec` / `EngineStepsSpec`（探针脚本句柄用 `Any`，tools/ 不在 Any 预算面；
+> notebook 副本随 `sync_tpu_probe_nb.py` 重建）。存量 15 函数 / 8 文件 → 8 / 3（engineering §448）。

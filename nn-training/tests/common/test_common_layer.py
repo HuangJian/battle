@@ -221,7 +221,9 @@ def test_run_capture_survives_undecodable_bytes_and_keeps_chinese() -> None:
         "sys.stdout.buffer.write(b'\\xff\\xfe bad bytes\\n')\n"
         "sys.stdout.buffer.flush()\n"
     )
-    proc = common.proc.run_capture([sys.executable, "-c", child], timeout=30)
+    proc = common.proc.run_capture(
+        common.proc.CaptureSpec(cmd=[sys.executable, "-c", child], timeout=30)
+    )
     assert proc.stdout is not None, "解码死在读线程 ⇒ stdout 丢成 None（§19 的哑巴错误）"
     assert "中文行 ok" in proc.stdout
     assert "bad bytes" in proc.stdout

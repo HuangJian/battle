@@ -20,6 +20,8 @@ from collections.abc import Callable
 
 import pytest
 
+from common import http_pool as hp
+from common import proc
 from remote import bc_job as bj
 from remote import deliver_zip as dz
 from remote import download as dl
@@ -38,6 +40,8 @@ from remote import rollout_node as rn
 from remote import tailscale_boot as tb
 from remote import weights_standard as wst
 from remote import wire as wm
+from tools import e2a_readout as e2a
+from tools import p0_teacher_agreement as tea
 from trainer import batch_eval as be
 from trainer import bc_ingest as bi
 from trainer import bc_local as bl
@@ -406,6 +410,35 @@ CASES = [
         wst._standard_bytes,
         wst.StandardBytesAsk,
         ("path", "course", "traj_root", "extra_roots", "blob_root", "depth", "seen", "ctx"),
+    ),
+    (
+        hp.request,
+        hp.RequestSpec,
+        ("url", "timeout", "data", "headers", "method", "scope", "bucket", "no_proxy"),
+    ),
+    (
+        proc.run_capture,
+        proc.CaptureSpec,
+        ("cmd", "cwd", "timeout", "stdin", "env", "check", "encoding", "errors"),
+    ),
+    (
+        e2a._run_one,
+        e2a.GameRunSpec,
+        ("bun", "weights", "course", "stage", "stage_idx", "seed", "ablate", "out_dir"),
+    ),
+    (
+        tea.build_report,
+        tea.AgreementSpec,
+        (
+            "games",
+            "shards_root",
+            "n_shards_total",
+            "teacher_a",
+            "teacher_b",
+            "pickup_near",
+            "n_boot",
+            "boot_seed",
+        ),
     ),
 ]
 

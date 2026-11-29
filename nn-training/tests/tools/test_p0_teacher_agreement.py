@@ -99,8 +99,8 @@ def test_report_rejects_below_threshold_and_counts_strata(tmp_path: Path) -> Non
     a.write_text("a", encoding="utf-8")
     b.write_text("b", encoding="utf-8")
     games = [game(16, 0, 7, 6, 10), game(16, 1, 7, 6, 10)]
-    res = C.build_report(
-        games,
+    res = C.build_report(C.AgreementSpec(
+        games=games,
         shards_root="fake",
         n_shards_total=2,
         teacher_a=str(a),
@@ -108,7 +108,7 @@ def test_report_rejects_below_threshold_and_counts_strata(tmp_path: Path) -> Non
         pickup_near=6.0,
         n_boot=50,
         boot_seed=7,
-    )
+    ))
     assert res["rows"][C.ALL]["primary"] == pytest.approx(0.7)
     assert res["rows"][C.ALL]["full"] == pytest.approx(0.6)
     assert res["rows"][C.ALL]["move"] == pytest.approx(0.8)
@@ -128,8 +128,8 @@ def test_report_rejects_hold_lowered_full_rate(tmp_path: Path) -> None:
     a, b = tmp_path / "a.json", tmp_path / "b.json"
     a.write_text("a", encoding="utf-8")
     b.write_text("b", encoding="utf-8")
-    res = C.build_report(
-        [game(16, 0), game(16, 1)],
+    res = C.build_report(C.AgreementSpec(
+        games=[game(16, 0), game(16, 1)],
         shards_root="fake",
         n_shards_total=2,
         teacher_a=str(a),
@@ -137,7 +137,7 @@ def test_report_rejects_hold_lowered_full_rate(tmp_path: Path) -> None:
         pickup_near=6.0,
         n_boot=0,
         boot_seed=7,
-    )
+    ))
     assert res["rows"][C.ALL]["primary"] == pytest.approx(0.9)
     assert res["rows"][C.ALL]["full"] == pytest.approx(0.5)
     assert res["verdict"]["global_mix"] == "reject_global_mix"

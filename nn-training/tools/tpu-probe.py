@@ -291,17 +291,25 @@ def build_ref_cache(bk: Backend, ref_model, dev_chunks: list[dict], mark: bool =
     return out
 
 
-def run_steps(
-    bk: Backend,
-    model,
-    opt,
-    dev_chunks,
-    epochs,
-    *,
-    sync_mode: str = "batched",
-    ref_model=None,
-    ref_cache=None,
-) -> tuple[float, int]:
+
+@dataclass(frozen=True, kw_only=True)
+class RunStepsSpec:
+    """`run_steps` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`ref_model` 与 `ref_cache` 相邻（每步现算 vs 预计算复用）——互换后预取缓存被
+    当模型调用；`sync_mode` 与 `epochs` 相邻——互换后步数变模式串。
+    """
+
+    bk: Backend
+    model: Any
+    opt: Any
+    dev_chunks: Any
+    epochs: int
+    sync_mode: str = "batched"
+    ref_model: Any = None
+    ref_cache: Any = None
+
+def run_steps(spec: RunStepsSpec) -> tuple[float, int]:
     """跑 epochs x len(chunks) 个梯度步，返回 (总秒数, 步数)。
 
     sync_mode: none（不同步，算力下限）/ per-item（旧引擎 8 次 .item()）/
@@ -310,6 +318,11 @@ def run_steps(
 
     ref_model 非空 -> 旧行为（每步现算 ref）；ref_cache 非空 -> 新行为（预计算复用）。
     """
+
+    bk, model, opt = spec.bk, spec.model, spec.opt
+    dev_chunks, epochs = spec.dev_chunks, spec.epochs
+    sync_mode, ref_model = spec.sync_mode, spec.ref_model
+    ref_cache = spec.ref_cache
     n_steps = len(dev_chunks) * epochs
     t0 = time.time()
     for _ep in range(epochs):
@@ -419,16 +432,25 @@ def _xla_metrics() -> dict | None:
         return None
 
 
-def run_engine_steps(
-    bk: Backend,
-    model,
-    opt,
-    dev_chunks: list[dict],
-    epochs: int,
-    ref_cache: list | None = None,
-    per_step: bool = False,
-    step_mark: bool = False,
-) -> tuple[float, int, list[float]]:
+
+@dataclass(frozen=True, kw_only=True)
+class EngineStepsSpec:
+    """`run_engine_steps` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`per_step` 与 `step_mark` 相邻（逐步骤计时 vs 每步图边界）——互换后「每步都
+    慢」的读数变成每步强制 drain 的读数。
+    """
+
+    bk: Backend
+    model: Any
+    opt: Any
+    dev_chunks: list
+    epochs: int
+    ref_cache: list | None = None
+    per_step: bool = False
+    step_mark: bool = False
+
+def run_engine_steps(spec: EngineStepsSpec) -> tuple[float, int, list[float]]:
     """复刻 ppo/engine.py::ppo_update 主循环（2026-09-11 慢 job 复现）。
 
     与探针 run_steps 的差异（= 真实 job 与"干净"探针的全部差异，逐项对应现役
@@ -449,6 +471,10 @@ def run_engine_steps(
     per_step=True：打印每个梯度步 wall time（ms），直接看「每步都慢」还是
     「首步慢后续快」。返回 (总秒, 步数, 步耗时 ms 序列)。
     """
+
+    bk, model, opt = spec.bk, spec.model, spec.opt
+    dev_chunks, epochs = spec.dev_chunks, spec.epochs
+    ref_cache, per_step, step_mark = spec.ref_cache, spec.per_step, spec.step_mark
     total = len(dev_chunks) * epochs
     seq: list[float] = []
     t0 = time.time()
@@ -548,19 +574,19 @@ def _engine_mode(bk: Backend, args) -> None:
     else:
         cache_noexec = build_ref_cache(bk, ref, dev_chunks, mark=False)
         print("  … E0 现役形态（perm + ref 预计算不执行）…", flush=True)
-        e0_s, _n0, seq0 = run_engine_steps(
-            bk, model, opt, dev_chunks, args.epochs, ref_cache=cache_noexec, per_step=args.per_step
-        )
+        e0_s, _n0, seq0 = run_engine_steps(EngineStepsSpec(
+            bk=bk, model=model, opt=opt, dev_chunks=dev_chunks, epochs=args.epochs, ref_cache=cache_noexec, per_step=args.per_step
+        ))
         m0 = _xla_metrics()
 
     # E1：修复候选 —— ref 预计算后立即执行（对齐探针 build_ref_cache 默认行为）
     cache_exec = build_ref_cache(bk, ref, dev_chunks, mark=True)
     _tag1 = "（ref 预计算立即执行" + (" + 每步 mark 边界" if args.step_mark else "") + "）"
     print(f"  … E1 {_tag1}…", flush=True)
-    e1_s, _n1, seq1 = run_engine_steps(
-        bk, model, opt, dev_chunks, args.epochs, ref_cache=cache_exec,
+    e1_s, _n1, seq1 = run_engine_steps(EngineStepsSpec(
+        bk=bk, model=model, opt=opt, dev_chunks=dev_chunks, epochs=args.epochs, ref_cache=cache_exec,
         per_step=args.per_step, step_mark=args.step_mark,
-    )
+    ))
     m1 = _xla_metrics()
 
     # E2：干净基准（顺序、无 ref、无 perm）—— bench_case batched 稳态
@@ -664,29 +690,29 @@ def bench_case(case: BenchCaseSpec) -> tuple[float, int]:
     opt = torch.optim.Adam(model.parameters(), lr=1.5e-4)
     dev_chunks = prepare(bk, chunks)
     for _ in range(warmup):
-        run_steps(
-            bk,
-            model,
-            opt,
-            dev_chunks[: min(2, len(dev_chunks))],
-            1,
+        run_steps(RunStepsSpec(
+            bk=bk,
+            model=model,
+            opt=opt,
+            dev_chunks=dev_chunks[: min(2, len(dev_chunks))],
+            epochs=1,
             sync_mode=sync_mode,
             ref_model=ref_model,
             ref_cache=ref_cache,
-        )
+        ))
     best = float("inf")
     n = 0
     for _ in range(repeat):
-        s, n = run_steps(
-            bk,
-            model,
-            opt,
-            dev_chunks,
-            epochs,
+        s, n = run_steps(RunStepsSpec(
+            bk=bk,
+            model=model,
+            opt=opt,
+            dev_chunks=dev_chunks,
+            epochs=epochs,
             sync_mode=sync_mode,
             ref_model=ref_model,
             ref_cache=ref_cache,
-        )
+        ))
         best = min(best, s)
     return best / n, n
 

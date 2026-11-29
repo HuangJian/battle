@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from common.logutil import tag_logger
-from common.proc import POPEN_NO_WINDOW, run_capture
+from common.proc import POPEN_NO_WINDOW, CaptureSpec, run_capture
 
 #: `trycloudflare` 的 quick tunnel URL（cloudflared 日志里的唯一形状）。
 _URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
@@ -68,7 +68,7 @@ def find_cloudflared(
     log("cloudflared 未找到，自动安装…")
     try:
         target = CF_INSTALL_PATH
-        run_capture(["curl", "-fsSL", CF_DOWNLOAD_URL, "-o", target], check=True, timeout=60)
+        run_capture(CaptureSpec(cmd=["curl", "-fsSL", CF_DOWNLOAD_URL, "-o", target], check=True, timeout=60))
         os.chmod(target, 0o755)
         log(f"cloudflared 已安装 -> {target}")
         return target

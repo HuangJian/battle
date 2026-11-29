@@ -371,17 +371,26 @@ def _request_target(url: str, scheme: str, proxy: str) -> str:
     return url if (proxy and scheme == "http") else path_qs
 
 
-def request(
-    url: str,
-    *,
-    timeout: float = 30.0,
-    data: bytes | None = None,
-    headers: dict[str, str] | None = None,
-    method: str | None = None,
-    scope: str = "",
-    bucket: str = "",
-    no_proxy: bool = False,
-) -> tuple[int, bytes]:
+
+@dataclass(frozen=True, kw_only=True)
+class RequestSpec:
+    """`request` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`scope` 与 `bucket` 相邻（中止作用域 vs 计数分桶）——互换后中止面读成课名、
+    计数分桶读成作用域（两者都不抛，只在统计/停机时错位）；`data` 与 `headers` 互换把
+    请求体当头部字典。
+    """
+
+    url: str
+    timeout: float = 30.0
+    data: bytes | None = None
+    headers: dict[str, str] | None = None
+    method: str | None = None
+    scope: str = ""
+    bucket: str = ""
+    no_proxy: bool = False
+
+def request(spec: RequestSpec) -> tuple[int, bytes]:
     """发一个请求，返回 `(status, body)`。≥400 抛 `HTTPError`，传输失败抛 `URLError`。
 
     `bucket` = 计数分桶标签（`common.distribution.pool_bucket()` 拼的 `<course>/<kind>`）。
@@ -390,6 +399,11 @@ def request(
     `no_proxy=True` = **强制直连**（不看 `HTTPS_PROXY`/注册表），给「摘代理」那条路由用：
     池键里就带着代理，所以同 host 的直连与走代理是两条连接，互不串味。
     """
+
+    url = spec.url
+    timeout, data = spec.timeout, spec.data
+    headers, method = spec.headers, spec.method
+    scope, bucket, no_proxy = spec.scope, spec.bucket, spec.no_proxy
     parts = urlsplit(url)
     scheme = (parts.scheme or "http").lower()
     host = parts.hostname or ""

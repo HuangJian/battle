@@ -29,6 +29,34 @@
 
 ---
 
+## §448 P0-3 批次 F：公共底座与工具链七处宽签名收 spec（2026-11-29）
+
+**交付物**：`RequestSpec`（`common/http_pool.request`）· `CaptureSpec`（`common/proc.run_capture`）·
+`GameRunSpec`（`tools/e2a_readout._run_one`，线程池按一个对象提交）· `AgreementSpec`
+（`tools/p0_teacher_agreement.build_report`）· `LinearProbeSpec`（`spatial-probe._probe_linear_bufa`）·
+`RunStepsSpec` / `EngineStepsSpec`（`tools/tpu-probe`）。
+
+**口径选择**：`request` / `run_capture` 是**全局热入口**（29 + 19 处调用），全部机械改写；
+`tools/` 的四个探针只改本文件调用点。`tools/` 不在 Any 预算扫描面（`FACE` 不含 tools），
+所以探针 spec 里的不透明句柄用 `Any` —— `object` 会让 `model(...)` / `opt.zero_grad()` 全红，
+而给探针造 Protocol 是给一次性脚本加噪音。
+
+**一处刻意的 API 改名**：`CaptureSpec.stdin` 而非 `input`（原签名靠 `# noqa: A002` 豁免）。
+dataclass 字段是类作用域赋值，`# noqa` 口径不同且 A001 抓的是「遮蔽内建」本身；改名后
+`subprocess.run(input=stdin)` 在函数体里完成映射，调用点语义不变（`stdin=` 比 `input=` 更准）。
+
+**失效面**：`scope`↔`bucket`（中止作用域 vs 计数分桶，都不抛）；`stdin`↔`env`；
+`teacher_a`↔`teacher_b`（报告按反方向算一致率）；`is_train`/`is_val`/`is_test` 三掩码互换
+（把训练集当验证集照样报 AUC）；`per_step`↔`step_mark`（「每步都慢」的读数变成每步 drain 的读数）。
+
+**守卫**：表加 4 行（两个探针脚本是连字符文件名，装载要走 `tests/tools/probe_loader`，
+守卫不引它，探针靠计数口径 + 各自用例）；`WIDE_FUNCS_BASELINE` 删 5 文件条目
+（`http_pool` / `proc` / `e2a_readout` / `p0_teacher_agreement` / `spatial-probe`，`tpu-probe` 2）。
+notebook 副本随 `sync_tpu_probe_nb.py` 重建。全量 nn 门禁 **7216 passed / 4 skipped**，
+存量 **15/8 → 8/3**。
+
+---
+
 ## §447 P0-3 批次 E：升级/注册/重抽/权重六处宽签名收 spec（2026-11-29）
 
 **交付物**：`ServeBootSpec`（`push_bootstrap.spawn_full_worker_server`）· `RegisterAsk`

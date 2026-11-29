@@ -209,9 +209,9 @@ def test_send_budget_is_one_timeout_across_routes(monkeypatch: pytest.MonkeyPatc
     clock = {"t": 1000.0}
     seen: list[float] = []
 
-    def fake_request(url: str, **kw: Any) -> tuple[int, bytes]:
-        seen.append(float(kw["timeout"]))
-        clock["t"] += float(kw["timeout"])
+    def fake_request(spec: rr.http_pool.RequestSpec) -> tuple[int, bytes]:
+        seen.append(float(spec.timeout))
+        clock["t"] += float(spec.timeout)
         raise urllib.error.URLError(TimeoutError("sim"))
 
     monkeypatch.setattr(rr.time, "monotonic", lambda: clock["t"])
@@ -501,9 +501,9 @@ def test_poll_falls_back_to_direct_when_proxy_route_hangs(
     hub_url, _state, hub_srv = _fake_hub([])
     real_send = rr.http_pool.request
 
-    def _hang(url: str, **kw: Any) -> tuple[int, bytes]:
-        if kw.get("no_proxy"):  # 「直连」那条腿必须还是真的（否则这条用例只是在测桩）
-            return real_send(url, **kw)
+    def _hang(spec: rr.http_pool.RequestSpec) -> tuple[int, bytes]:
+        if spec.no_proxy:  # 「直连」那条腿必须还是真的（否则这条用例只是在测桩）
+            return real_send(spec)
         raise urllib.error.URLError(TimeoutError("timed out"))
 
     logs: list[str] = []
@@ -1026,13 +1026,13 @@ def test_gateway_route_does_not_stop_the_other_route(monkeypatch: pytest.MonkeyP
     real_send = rr.http_pool.request
     seen: list[str] = []
 
-    def _gateway_on_proxy(url: str, **kw: Any) -> tuple[int, bytes]:
-        if kw.get("no_proxy"):
+    def _gateway_on_proxy(spec: rr.http_pool.RequestSpec) -> tuple[int, bytes]:
+        if spec.no_proxy:
             seen.append("direct")
-            return real_send(url, **kw)
+            return real_send(spec)
         seen.append("inherit")
         raise urllib.error.HTTPError(
-            url, 502, "Bad Gateway", _cf_headers(), BytesIO(b'{"error":1033}')
+            spec.url, 502, "Bad Gateway", _cf_headers(), BytesIO(b'{"error":1033}')
         )
 
     logs: list[str] = []

@@ -288,17 +288,31 @@ def _bootstrap_ci(
     return [float(np.percentile(rates, 2.5)), float(np.percentile(rates, 97.5))]
 
 
-def build_report(
-    games: list[GameStat],
-    *,
-    shards_root: str,
-    n_shards_total: int,
-    teacher_a: str,
-    teacher_b: str,
-    pickup_near: float,
-    n_boot: int,
-    boot_seed: int,
-) -> dict[str, Any]:
+
+@dataclass(frozen=True, kw_only=True)
+class AgreementSpec:
+    """`build_report` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`teacher_a` 与 `teacher_b` 相邻（A/B 两份 oracle）——互换后整份报告按反方向
+    算一致率；`n_boot` 与 `boot_seed` 相邻（次数 vs 种子）——互换后拿种子当次数（跑 305
+    万次 bootstrap）。
+    """
+
+    games: list[GameStat]
+    shards_root: str
+    n_shards_total: int
+    teacher_a: str
+    teacher_b: str
+    pickup_near: float
+    n_boot: int
+    boot_seed: int
+
+def build_report(spec: AgreementSpec) -> dict[str, Any]:
+
+    games = spec.games
+    shards_root, n_shards_total = spec.shards_root, spec.n_shards_total
+    teacher_a, teacher_b = spec.teacher_a, spec.teacher_b
+    pickup_near, n_boot, boot_seed = spec.pickup_near, spec.n_boot, spec.boot_seed
     if not games:
         raise ValueError("没有可用 shard")
     agg = {name: empty_stat() for name in STRATA}
@@ -492,8 +506,8 @@ def main() -> int:
         print("✗ 重复 (stage, seed) shard", file=sys.stderr)
         return 2
 
-    res = build_report(
-        games,
+    res = build_report(AgreementSpec(
+        games=games,
         shards_root=args.shards,
         n_shards_total=len(shards),
         teacher_a=args.teacher_a,
@@ -501,7 +515,7 @@ def main() -> int:
         pickup_near=args.pickup_near,
         n_boot=args.boot,
         boot_seed=args.boot_seed,
-    )
+    ))
     res["elapsed_sec"] = round(time.time() - t0, 1)
     out, md = Path(args.out), Path(args.md)
     out.parent.mkdir(parents=True, exist_ok=True)

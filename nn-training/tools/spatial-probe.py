@@ -267,17 +267,30 @@ def tower_features(model: TowerProbe, bufa: np.ndarray, batch: int = 128) -> np.
 
 # ---------------- 主流程 ----------------
 
-def _probe_linear_bufa(
-    bufa: np.ndarray,
-    threat: np.ndarray,
-    hit: np.ndarray,
-    pincer: np.ndarray,
-    is_train: np.ndarray,
-    is_val: np.ndarray,
-    is_test: np.ndarray,
-    seed: int,
-) -> dict:
+
+@dataclass(frozen=True, kw_only=True)
+class LinearProbeSpec:
+    """`_probe_linear_bufa` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`is_train`/`is_val`/`is_test` 三个布尔掩码相邻——任意互换都不抛，
+    只是把训练集当验证集报 AUC（看起来照样「有数」）。
+    """
+
+    bufa: np.ndarray
+    threat: np.ndarray
+    hit: np.ndarray
+    pincer: np.ndarray
+    is_train: np.ndarray
+    is_val: np.ndarray
+    is_test: np.ndarray
+    seed: int
+
+def _probe_linear_bufa(spec: LinearProbeSpec) -> dict:
     """S0′-1：bufA 线性探针（自 `main` 原样搬出）。"""
+
+    bufa, threat, hit = spec.bufa, spec.threat, spec.hit
+    pincer = spec.pincer
+    is_train, is_val, is_test, seed = spec.is_train, spec.is_val, spec.is_test, spec.seed
     lab_names = ["front", "back", "left", "right"]
     log("[probe] S0′-1 线性探针（bufA 43k 维）...")
     x_flat_train = bufa[is_train].reshape(int(is_train.sum()), -1).astype(np.float32)
@@ -449,9 +462,9 @@ def main() -> None:
     }
 
     # ================= S0′-1：线性探针 on bufA =================
-    readings["S0p1_linear_bufA"] = _probe_linear_bufa(
-        bufa, threat, hit, pincer, is_train, is_val, is_test, args.seed
-    )
+    readings["S0p1_linear_bufA"] = _probe_linear_bufa(LinearProbeSpec(
+        bufa=bufa, threat=threat, hit=hit, pincer=pincer, is_train=is_train, is_val=is_val, is_test=is_test, seed=args.seed
+    ))
 
     # ================= S0′-1b：旧输入对照（pooled+scalars）=================
     log("[probe] S0′-1b 线性探针（pooled 64 + scalars 30）...")

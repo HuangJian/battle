@@ -30,7 +30,7 @@ from typing import Protocol, TypedDict
 from common.errors import ProtocolError
 from common.log_bundle import LogBundle
 from common.platform_utils import physical_cores, rmtree_best_effort
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from common.runtime import Runtime
 
 CONVERTER_NAME = "replay_converter.js"
@@ -220,7 +220,7 @@ def _run_oneshot(
     argv = [runtime, str(converter), "--shard-dir", str(Path(tmp).resolve())]
     if verify_only:
         argv.append("--verify-only")
-    p = run_capture(argv, timeout=timeout_sec)
+    p = run_capture(CaptureSpec(cmd=argv, timeout=timeout_sec))
     if p.returncode != 0:
         raise ProtocolError(
             f"replay 转换失败（{label}，rc={p.returncode}）：" f"{(p.stderr or p.stdout)[-800:]}"

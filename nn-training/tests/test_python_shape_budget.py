@@ -73,16 +73,12 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: `replay_corpus`）⇒ 29 / 22；第四批 8 个 / 8 文件（remote 的 `bc_job` / `error_report` /
 #: `node_upgrade` / `offline_push_client` / `opt_standard` / `payload_pack` / `payload_proc` /
 #: `plan_run`）⇒ 21 / 14；第五批 6 个 / 6 文件（`push_bootstrap` / `push_register` /
-#: `rollout_node` / `tailscale_boot` / `weights_standard` / `wire`）⇒ 15 / 8。
+#: `rollout_node` / `tailscale_boot` / `weights_standard` / `wire`）⇒ 15 / 8；
+#: 第六批 7 个 / 5 文件（`http_pool` / `proc` / `e2a_readout` /
+#: `p0_teacher_agreement` / `spatial-probe` / `tpu-probe×2`）⇒ 8 / 3。
 WIDE_FUNCS_BASELINE: dict[str, int] = {
-    "common/http_pool.py": 1,
-    "common/proc.py": 1,
     "remote/offline_boot.py": 6,
     "remote/offline_push.py": 2,
-    "tools/e2a_readout.py": 1,
-    "tools/p0_teacher_agreement.py": 1,
-    "tools/spatial-probe.py": 1,
-    "tools/tpu-probe.py": 2,
 }
 
 #: `common/` 里**允许**在运行期被改写的模块级容器（P0-5 的存量，拆完即删）。

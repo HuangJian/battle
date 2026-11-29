@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from common.log import log
 from common.paths import REPO_ROOT
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from remote.payload_pack import ShardSegments
 from trainer.loop_baseline import BaselineEval, BaselineEvalView
 from trainer.loop_dispatch import Dispatcher, RolloutOutcome
@@ -112,8 +112,8 @@ def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
     非致命：巡检失败仅记录 warning，绝不中断训练主线（AGENTS §14 / 训练可用性优先）。
     显式传 --traj-dir（intent/goal 的非默认 traj 也要能出巡检 HTML）。"""
     try:
-        run_capture(
-            [
+        run_capture(CaptureSpec(
+            cmd=[
                 bun,
                 "tools/diag/rl-hourly-inspect.ts",
                 "--up-to",
@@ -123,7 +123,7 @@ def run_inspect(bun: str, it: int, traj_dir: Path) -> None:
             ],
             cwd=REPO_ROOT,
             timeout=180,
-        )
+        ))
         log(f"[run_rl] inspection HTML regenerated (up to it{it})")
     except Exception as e:
         log(f"[run_rl] WARN inspection failed (non-fatal): {e}")
