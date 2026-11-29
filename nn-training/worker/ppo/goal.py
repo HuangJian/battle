@@ -61,7 +61,7 @@ from worker.ppo.cli import run as run_cli
 # `backend._ppo_load`）—— 更新循环搬去 `worker/ppo/loop.py` 后本模块不再直接用它，
 # 但这个名字必须留在模块命名空间里。
 from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
-from worker.ppo.common import log, masked_logsoftmax
+from worker.ppo.common import log, masked_logsoftmax, unwrap_module
 from worker.ppo.loop import HeadSpec, HeadUpdateSpec, LossTerms, run_ppo
 from worker.ppo.np_core import (
     LoadEpisodesSpec,
@@ -177,7 +177,9 @@ def policy_logprobs(model, obs, sc, inj, mask):
     mask 宽 676：直接 masked_logsoftmax(goal_logits)。
     mask 宽 169：块级 logsumexp 聚合后再 masked_logsoftmax（T9a 块级动作，
     log-prob 只记块级，执行侧块内 mask 约束 argmax 由采集器负责）。"""
-    goal, engage, val = model.forward_rl(obs, sc, inj)
+    # cuda-dp：DP 只代理 forward，不代理 forward_rl ⇒ 先剥壳（与 intent 同因，
+    # 2026-11-29 双 T4 现场）。共享参数，数值不变。
+    goal, engage, val = cast(GoalNet, unwrap_module(model)).forward_rl(obs, sc, inj)
     n = action_dim_of(mask.shape[1])
     logits = coarse_block_logsumexp(goal) if n == COARSE_DIM else goal
     lp = masked_logsoftmax(logits, mask)

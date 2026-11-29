@@ -8,6 +8,22 @@
 
 ---
 
+## §80 cuda-dp 的 PPO `forward_rl`：`DataParallel` 只代理 `forward`，必须先剥壳（2026-11-29）
+
+- **现场**：双 T4 远端 worker 领到 `hier-option-3x4` / `hier-option-def` 的 intent job，shard 装载与
+  kickstart 都正常，PPO 更新段崩溃：`AttributeError: 'DataParallel' object has no attribute 'forward_rl'`；
+  job 被内容决定性拒收（重领同字节同处炸）。
+- **根因**：`remote/train_core` 在 `cuda-dp` 下把模型包成 `torch.nn.DataParallel`；DP 只把
+  `__call__/forward` 代理到底层模块，**不代理 `forward_rl` 这类自定义方法**。intent/goal 的
+  `LossTerms.forward` 直接调 `model.forward_rl(...)` ⇒ 更新段必炸；per-tick 走 `model(...)` 所以没暴露。
+- **修法**：`worker/ppo/intent.py::_forward_intent` 与 `worker/ppo/goal.py::policy_logprobs` 统一
+  `unwrap_module(model).forward_rl(...)`（`worker/ppo/common.py::unwrap_module`，DP/DDP 最多剥 8 层）。
+  DP 与底层模块共享参数 ⇒ 剥壳只改调用面，不影响梯度/数值；多卡前向不再拆分，但 PPO 更新正确性优先。
+- **回归**：`tests/worker/test_ppo_intent.py::test_forward_intent_unwraps_dataparallel`（CPU 上
+  `DataParallel(device_ids=[])` 包装，断言 `_forward_intent` 正常产出 `(2,8)` logp / value）。
+- **教训**：任何在 `model.xxx()` 直接调自定义方法的训练路径，都要先问「cuda-dp 下这个方法是 DP 代理的吗」；
+  默认答案是否。
+
 ## §79 intent target 规则 `intent_target`（nearest/defense）：执行器语义、血缘与能力位（2026-11-29）
 
 - **口径**：`intent_target` 是**执行器 target 规则**，不是学习头：nearest（缺省）= IB 受威胁打离玩家最近敌、

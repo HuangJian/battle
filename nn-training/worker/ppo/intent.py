@@ -57,7 +57,7 @@ from worker.ppo.cli import run as run_cli
 # `backend._ppo_load`）—— 更新循环搬去 `worker/ppo/loop.py` 后本模块不再直接用它，
 # 但这个名字必须留在模块命名空间里。
 from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
-from worker.ppo.common import log, masked_logsoftmax
+from worker.ppo.common import log, masked_logsoftmax, unwrap_module
 from worker.ppo.loop import HeadSpec, HeadUpdateSpec, LossTerms, run_ppo
 from worker.ppo.np_core import (
     LoadEpisodesSpec,
@@ -211,8 +211,14 @@ _SPEC = HeadSpec(tag="ppo_intent", a_key="a_intent", lp_key="lp_intent", mask_ke
 
 
 def _forward_intent(model, obs, sc, inj, mask):
-    """意图头前向：三头 logits → 掩码 log-softmax（无辅助项 ⇒ 第二项恒 `None`）。"""
-    i_log, _en, _an, val = model.forward_rl(obs, sc, inj)
+    """意图头前向：三头 logits → 掩码 log-softmax（无辅助项 ⇒ 第二项恒 `None`）。
+
+    `model` 在 `cuda-dp` 下是 `DataParallel` 包装器；DP 只代理 `forward`，不代理
+    `forward_rl` 这类自定义方法 ⇒ 必须先剥壳（`unwrap_module`），否则 PPO 更新
+    在 `AttributeError: 'DataParallel' object has no attribute 'forward_rl'` 处崩溃
+    （2026-11-29 双 T4 现场）。DP 与底层模块共享参数，剥壳不影响梯度/数值。
+    """
+    i_log, _en, _an, val = cast(IntentRLNet, unwrap_module(model)).forward_rl(obs, sc, inj)
     return masked_logsoftmax(i_log, mask), None, val
 
 
