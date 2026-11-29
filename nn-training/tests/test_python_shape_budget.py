@@ -2,8 +2,8 @@
 
 两条护栏，都是「**存量按文件冻结、新增即红**」的口径：
 
-1. **函数形状**：单个函数 > 150 行（存量闸）、> 200 行（硬顶，零容忍）、或参数
-   （posonly + args + kwonly）> 8 个。为什么粒度是「文件」而不是「函数名」：函数名会随重构改，
+1. **函数形状**：单个函数 > 150 行（存量闸）、> 200 行（硬顶，零容忍）、或**显式参数**
+   （posonly + args + kwonly，绑定方法不计 self/cls）> 7 个。为什么粒度是「文件」而不是「函数名」：函数名会随重构改，
    文件路径稳定；存量计数已经是最松的判定——只要不再变胖就绿，降下来之后把基线调低。
    **两道线必顶并存**（2026-11-23）：150 是预警圈（存量冻结、降了就改基线），200 是硬顶
    （任何文件都不许有）—— 只留 150 会让「151 → 199」在已登记的文件里悄忆长胖，
@@ -35,7 +35,7 @@ PROD_DIRS = ("biz", "common", "hub", "remote", "train", "trainer", "tools", "wor
 #: 函数给自己发「还没坏」的通行证，而它里面照旧塞着三件事（engineering §328）。
 FUNC_LINE_LIMIT = 150
 FUNC_LINE_HARD_LIMIT = 200
-PARAM_LIMIT = 8
+PARAM_LIMIT = 7
 
 #: 硬顶：包含 >200 行函数的文件 → 该文件里这类函数的**个数**。
 #: 2026-11-19 **清零**（第 37 刀拆掉最后一个 `_remote_ppo_publish`）⇒ 此后任何 >200 行函数
@@ -45,7 +45,7 @@ LONG_FUNCS_HARD_BASELINE: dict[str, int] = {}
 
 #: 逐文件读数的磁盘缓存版本（`tests/helpers/scan_cache.py`）：计数口径变了就 +1。
 #: 缓存的是五个整数，不常驻 AST；命中时只付读盘 + sha256。
-_CACHE_VERSION = 1
+_CACHE_VERSION = 2
 
 #: 存量：包含 >150 行函数的文件 → 个数（2026-11-23 阈值 200 → 150 当天实测 **71 个 / 60 文件**）。
 #: 这张表是**预警圈**而不是清零目标：150~200 行的函数大多是「一个循环 + 三段收尾」，拆它们
@@ -62,13 +62,57 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
     "worker/scripts/eval_intent_m5.py": 1,
 }
 
-#: 存量：包含 >8 参数函数的文件 → 个数。
-#: 2026-11-23 **清零**：`python.refactor.md` §P0-3 的最后三条（`verify_and_land` /
-#: `verify_and_land_bc` / `merge_memory_shards`）收成 `LandSpec` / `BcLandSpec` / `ShardMergeSpec`
-#: 之后，全仓已无 >8 参函数 ⇒ 此后任何一处都是新增，直接红。加条目的规矩同上
-#: （日期 + 理由 + 守卫用例）；「哪一刀收了哪份签名」的历史见 `python.refactor.md` §P0-3 的批表
-#: 与 `docs/nn/engineering.md` §229–§327，不再往本文件抄一遍。
-WIDE_FUNCS_BASELINE: dict[str, int] = {}
+#: 存量：包含 >7 个**显式**参数函数的文件 → 个数（绑定方法的 self/cls 不计）。
+#: 2026-11-29 门禁从 >8 收到 >7，并修正旧口径把 self/cls 也算进去的问题；当时实测
+#: **62 个 / 46 文件**。这是迁移基线，不是豁免清单：只许调小，归零的条目必须删。
+WIDE_FUNCS_BASELINE: dict[str, int] = {
+    "common/http_pool.py": 1,
+    "common/proc.py": 1,
+    "common/weights_client.py": 2,
+    "remote/artifacts.py": 1,
+    "remote/bc_job.py": 1,
+    "remote/course_cache.py": 1,
+    "remote/deliver_zip.py": 1,
+    "remote/download.py": 3,
+    "remote/error_report.py": 1,
+    "remote/hub_client.py": 2,
+    "remote/job_lifecycle.py": 2,
+    "remote/job_shell.py": 1,
+    "remote/node_upgrade.py": 1,
+    "remote/offline_boot.py": 6,
+    "remote/offline_push.py": 2,
+    "remote/offline_push_client.py": 1,
+    "remote/opt_standard.py": 1,
+    "remote/payload_pack.py": 1,
+    "remote/payload_proc.py": 1,
+    "remote/plan_run.py": 1,
+    "remote/push_bootstrap.py": 1,
+    "remote/push_register.py": 1,
+    "remote/replay_corpus.py": 1,
+    "remote/rollout_node.py": 1,
+    "remote/tailscale_boot.py": 1,
+    "remote/weights_standard.py": 1,
+    "remote/wire.py": 1,
+    "remote/worker_server.py": 2,
+    "tools/e2a_readout.py": 1,
+    "tools/p0_teacher_agreement.py": 1,
+    "tools/spatial-probe.py": 1,
+    "tools/tpu-probe.py": 2,
+    "trainer/batch_eval.py": 1,
+    "trainer/bc_ingest.py": 1,
+    "trainer/bc_local.py": 1,
+    "trainer/eval_course_once.py": 1,
+    "trainer/loop_serve.py": 1,
+    "trainer/loop_volume.py": 1,
+    "trainer/queue_local.py": 3,
+    "worker/bc_corpus.py": 1,
+    "worker/bc_eval.py": 1,
+    "worker/eval_track.py": 1,
+    "worker/ppo/backend.py": 1,
+    "worker/ppo/lazy_corpus.py": 1,
+    "worker/serve_pool.py": 1,
+    "worker/volume_alloc.py": 2,
+}
 
 #: `common/` 里**允许**在运行期被改写的模块级容器（P0-5 的存量，拆完即删）。
 #: 2026-11-13：`log` / `fs` / `weights_ledger` 已改成显式对象（`LogRouter` / `JsonlLedger` /
@@ -131,10 +175,34 @@ class Shape(NamedTuple):
     globs: dict[str, int]
 
 
+def _bound_method_nodes(tree: ast.AST) -> set[int]:
+    """真正会绑定接收者的类方法（staticmethod 不绑，模块函数名 self/cls 也不豁免）。"""
+    out: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        for child in node.body:
+            if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            decorators = {
+                item.id if isinstance(item, ast.Name) else item.attr
+                for item in child.decorator_list
+                if isinstance(item, (ast.Name, ast.Attribute))
+            }
+            if "staticmethod" in decorators:
+                continue
+            positional = child.args.posonlyargs + child.args.args
+            if positional and positional[0].arg in {"self", "cls"}:
+                out.add(id(child))
+    return out
+
+
 def _shape_of_file(source: str, filename: str) -> tuple[int, int, int, int, int]:
     """一个文件的 `(>150, >200, 宽参, 函数总数, global 语句)`，五项共用一次 `ast.walk`。"""
     long_ = hard = wide = total = globs = 0
-    for node in ast.walk(ast.parse(source, filename=filename)):
+    tree = ast.parse(source, filename=filename)
+    bound_methods = _bound_method_nodes(tree)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Global):
             globs += 1
             continue
@@ -147,7 +215,10 @@ def _shape_of_file(source: str, filename: str) -> tuple[int, int, int, int, int]
             long_ += 1
         if length > FUNC_LINE_HARD_LIMIT:
             hard += 1
-        if len(args.posonlyargs) + len(args.args) + len(args.kwonlyargs) > PARAM_LIMIT:
+        positional = args.posonlyargs + args.args
+        if id(node) in bound_methods:
+            positional = positional[1:]
+        if len(positional) + len(args.kwonlyargs) > PARAM_LIMIT:
             wide += 1
     return long_, hard, wide, total, globs
 
@@ -309,6 +380,24 @@ def test_shape_metric_semantics() -> None:
     fn: ast.FunctionDef = ast.parse(src).body[0]  # type: ignore[assignment]
     assert len(fn.args.posonlyargs) + len(fn.args.args) + len(fn.args.kwonlyargs) == 10
     assert (fn.end_lineno or fn.lineno) - fn.lineno + 1 == 4
+
+
+def test_wide_parameter_metric_excludes_only_real_method_receivers(monkeypatch) -> None:
+    """七参上限数显式参数：绑定方法不计 self/cls，staticmethod 与模块函数照计。"""
+    monkeypatch.setitem(globals(), "PARAM_LIMIT", 7)
+    src = (
+        "class C:\n"
+        "    def method(self, a, b, c, d, e, f, g):\n"
+        "        pass\n"
+        "    @staticmethod\n"
+        "    def static(self, a, b, c, d, e, f, g, h):\n"
+        "        pass\n"
+        "def plain(self, a, b, c, d, e, f, g, h):\n"
+        "    pass\n"
+        "def boundary(a, b, c, d, e, f, g):\n"
+        "    pass\n"
+    )
+    assert _shape_of_file(src, "synthetic.py")[2] == 2
 
 
 @lru_cache(maxsize=1)

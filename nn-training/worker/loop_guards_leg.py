@@ -15,6 +15,7 @@ from common.protocol import coef_active
 from worker.events import (
     GateVerdict,
     KickstartBurn,
+    PairedKillSpec,
     write_gate_verdict,
     write_kickstart_burn,
     write_paired_kill,
@@ -437,14 +438,16 @@ class GuardLeg:
                 )
             self._host.ledger_apply(
                 write_paired_kill(
-                    self._host.jsonl_path,
-                    it,
-                    streak,
-                    best_peer,
-                    best.delta_pp,
-                    best.own,
-                    best.peer,
-                    margin_pp,
+                    PairedKillSpec(
+                        jsonl_path=self._host.jsonl_path,
+                        it=it,
+                        streak=streak,
+                        peer=best_peer,
+                        delta_pp=best.delta_pp,
+                        own=best.own,
+                        peer_wr=best.peer,
+                        margin_pp=margin_pp,
+                    )
                 )
             )
         self._pair_kill_streak = streak

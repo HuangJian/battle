@@ -29,6 +29,22 @@
 
 ---
 
+## §436 P0-3 复核：参数门禁改数显式参数、收紧到七参（2026-11-29）
+
+旧门禁把绑定方法的 `self` / `cls` 也计入参数，表面上的 85 个「八参函数」里有 20 个实际
+只有七个显式参数。门禁现在只数 `posonlyargs + args + kwonlyargs`，并仅对真实类方法
+豁免第一个名为 `self` / `cls` 的接收者；`staticmethod` 与模块级同名函数照计。合成用例
+钉住这三种边界，扫描缓存版本随口径一起升级。
+
+上限由 `>8` 收到 `>7`，首批同时把 `worker.events` 的 `write_paired_kill` /
+`write_rollout_end` / `write_circuit_break` 收成 frozen + kw_only 的 `PairedKillSpec` /
+`RolloutEndSpec` / `CircuitBreakSpec`。生产调用与既有事件 schema 不变，新守卫钉单 spec
+入参、字段闭集与不可变性；相关邻域 **60 passed**。按真实调用面重扫后冻结
+**62 个 / 46 文件**，不再按错误口径改公开 API；剩余全部是恰好八个显式参数的函数，
+后续按域分批收 spec。完整 Python 门禁绿（65s），根门禁绿（22s），人工复审无行为发现。
+
+---
+
 ## §435 P0-8 第三十九刀：非延期私有测试锚点清零（2026-11-29）
 
 `BootPorts` 新增 `load_land_provider`，`_landing_provider` 动态读取端口；供者模块以

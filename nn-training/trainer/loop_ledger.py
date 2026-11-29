@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from common.log import log
 from remote.payload_pack import ShardSegments
 from trainer.loop_volume import VolumePlanner
-from worker.events import write_iteration, write_rollout_end
+from worker.events import RolloutEndSpec, write_iteration, write_rollout_end
 
 if TYPE_CHECKING:
     from worker.train_ledger import LedgerView
@@ -215,14 +215,16 @@ class IterLedger:
             write_iter_actuals(traj_dir, mem)
         self._host.ledger_apply(
             write_rollout_end(
-                self._host.jsonl_path,
-                self._host.args,
-                it,
-                self._host.report,
-                self._rollout_sec,
-                rotation=_rotation_event(self._host.args, it, self._host.rotate_seed),
-                volume_stage_stats=self._host.volume.volume_view().stage_stats,
-                greedy_quota_stats=self._host.volume.greedy_view().stats,
+                RolloutEndSpec(
+                    jsonl_path=self._host.jsonl_path,
+                    args=self._host.args,
+                    it=it,
+                    report=self._host.report,
+                    rollout_sec=self._rollout_sec,
+                    rotation=_rotation_event(self._host.args, it, self._host.rotate_seed),
+                    volume_stage_stats=self._host.volume.volume_view().stage_stats,
+                    greedy_quota_stats=self._host.volume.greedy_view().stats,
+                )
             )
         )
 

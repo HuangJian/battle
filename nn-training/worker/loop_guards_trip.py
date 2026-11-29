@@ -22,7 +22,13 @@ from worker.breaker import (
     BreakerSpec,
     breaker_update,
 )
-from worker.events import GateVerdict, write_circuit_break, write_gate_verdict, write_stop_loss
+from worker.events import (
+    CircuitBreakSpec,
+    GateVerdict,
+    write_circuit_break,
+    write_gate_verdict,
+    write_stop_loss,
+)
 from worker.stop_loss import eval_sigma, stop_loss_hit
 
 
@@ -135,14 +141,16 @@ class GuardTrip:
             self._host.record_trip(tripped_now)
         if self._host.tripped is not None:
             write_circuit_break(
-                self._host.jsonl_path,
-                it,
-                self._host.tripped,
-                agg,
-                kl_streak,
-                ent_streak,
-                self._host.report,
-                args,
+                CircuitBreakSpec(
+                    jsonl_path=self._host.jsonl_path,
+                    it=it,
+                    tripped=self._host.tripped,
+                    agg=agg,
+                    kl_streak=kl_streak,
+                    ent_streak=ent_streak,
+                    report=self._host.report,
+                    args=args,
+                )
             )
             # 收工原因（2026-10-15）：`run_complete.cause` 的唯一来源就在这些命中点。
             self._host.record_stop("breaker", f"F4 熔断：{self._host.tripped}")

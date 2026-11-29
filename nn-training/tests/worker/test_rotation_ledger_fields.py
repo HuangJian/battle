@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from trainer.loop_ledger import IterLedger
-from worker.events import write_iteration, write_rollout_end
+from worker.events import RolloutEndSpec, write_iteration, write_rollout_end
 
 #: 最小 `m`（字段契约见 `worker/events.py::write_iteration`）。
 M: dict[str, object] = {
@@ -87,17 +87,21 @@ def test_iteration_writes_rotation_only_when_present(tmp_path: Path) -> None:
 def test_rollout_end_carries_rotation_and_stage_stats(tmp_path: Path) -> None:
     """采集收官行也带窗口与分关账（两者都是采集侧事实）；缺省不写键。"""
     p = tmp_path / "training_log.jsonl"
-    plain = write_rollout_end(p, _args(), 3, {"winRate": 0.5}, 12.0)
+    plain = write_rollout_end(
+        RolloutEndSpec(jsonl_path=p, args=_args(), it=3, report={"winRate": 0.5}, rollout_sec=12.0)
+    )
     for key in ("rotation", "volume_stage_stats"):
         assert key not in plain, key
     row = write_rollout_end(
-        p,
-        _args(),
-        4,
-        {"winRate": 0.5},
-        12.0,
-        rotation=_rotation(),
-        volume_stage_stats=VOLUME_STATS,
+        RolloutEndSpec(
+            jsonl_path=p,
+            args=_args(),
+            it=4,
+            report={"winRate": 0.5},
+            rollout_sec=12.0,
+            rotation=_rotation(),
+            volume_stage_stats=VOLUME_STATS,
+        )
     )
     assert row["rotation"]["window"] == [3, 7]
     assert row["volume_stage_stats"]["quota"] == 17
