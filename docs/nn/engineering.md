@@ -29,6 +29,17 @@
 
 ---
 
+## §428 P0-8 第三十二刀：common 层三个测试接缝公开化（2026-11-29）
+
+`http_pool.proxy_for`、`instance_lock.create_exclusive` 与 `platform_utils.read_text`
+接管原私有函数，生产调用点在请求选路、首次建锁/陈旧锁重试、meminfo/cgroup/cpuinfo
+读取处动态读取公开名；三个测试的私有 patch 同步转正，当前 plan 与 transport 文档指针
+一并更新。新接缝在旧生产上 **3 红**，补实现后完整文件回归 **57 passed / 2 skipped**
+（Windows 专用），Ruff 通过；G19 **29 / 24 → 26 / 21**，三个 common 文件条目归零。
+完整 Python 门禁绿（56s），根门禁绿（14s），人工复审无行为发现。
+
+---
+
 ## §427 P0-8 第三十一刀：resume 竞态回归改打公开 OS 边界（2026-11-29）
 
 `test_rl_resume` 删除 `pathlib._NormalAccessor` / `_Accessor` / `Path._scandir` 的私有

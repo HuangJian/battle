@@ -33,7 +33,7 @@ socket 同时 bind 同一端口（后绑定者不报错，静默变成「永远�
   * 持有者活着、命令行读不到（无 `/proc`、命令行工具不可用）→ **拒启**并打印持有者 pid
     （fail-closed：宁可让操作员确认后删锁，也不静默双监听）。
 
-**写入窗口**（2026-10-11 事故）：`_create_exclusive` 的 `O_CREAT|O_EXCL` 与 `os.write` 是
+**写入窗口**（2026-10-11 事故）：`create_exclusive` 的 `O_CREAT|O_EXCL` 与 `os.write` 是
 两次系统调用，中间那个毫秒级窗口里文件是**空的**。满载下三个 starter 同时抢一个锁时，
 后来的进程能完整穿过窗口；旧实现把「解析不出」一律读成「陈旧锁」⇒ **删掉先行者刚创建
 的锁**再接管，两层后果：① 真持有者的锁文件被删/易主，「锁在 ∧ 端口答 200」的读数从此
@@ -200,7 +200,7 @@ def _lock_age_sec(lock_path: str) -> float | None:
         return None
 
 
-def _create_exclusive(lock_path: str) -> int | None:
+def create_exclusive(lock_path: str) -> int | None:
     """`O_CREAT|O_EXCL` 原子创建（原子性正是本锁的全部价值）；已存在 → None。
 
     其它 `OSError`（只读 FS / 权限不足）**不在此吞**——由 `acquire_instance_lock` 判定
@@ -251,7 +251,7 @@ def acquire_instance_lock(
         except OSError:
             pass
     try:
-        fd = _create_exclusive(lock_path)
+        fd = create_exclusive(lock_path)
     except OSError as e:
         # 只读 FS / 权限不足：写不下锁 ≠ 有实例在跑。守卫是纵深防御的第二道闸（第一道是
         # 端口守卫），此处**fail-open**并响亮告警——不能让「写不下锁」变成启动拦路鬼。
@@ -307,7 +307,7 @@ def acquire_instance_lock(
             os.remove(lock_path)
         except OSError:
             pass
-        fd = _create_exclusive(lock_path)
+        fd = create_exclusive(lock_path)
         if fd is None:
             _say(f"[{tag}] ERROR: 锁 {lock_path} 被并发启动者抢占——拒绝启动（再试一次即可）")
             return False

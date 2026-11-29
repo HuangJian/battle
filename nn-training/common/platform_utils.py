@@ -153,7 +153,7 @@ _CGROUP_V1_PERIOD = "/sys/fs/cgroup/cpu/cpu.cfs_period_us"
 _CGROUP_V1_PERIOD_DEFAULT = 100_000
 
 
-def _read_text(path: str) -> str | None:
+def read_text(path: str) -> str | None:
     """读一个内核伪文件；读不到/无权限 ⇒ None（诊断用途，绝不抛）。"""
     try:
         with open(path, encoding="utf-8") as f:
@@ -175,7 +175,7 @@ def available_memory_bytes() -> int | None:
     （诚实未知，不做「总量当可用」的猜测）。零新依赖：不引 psutil。
     """
     if sys.platform.startswith("linux"):
-        for line in (_read_text("/proc/meminfo") or "").splitlines():
+        for line in (read_text("/proc/meminfo") or "").splitlines():
             if line.startswith("MemAvailable:"):
                 try:
                     return int(line.split()[1]) * 1024
@@ -287,7 +287,7 @@ def cgroup_cpu_quota() -> int | None:
     v2：`/sys/fs/cgroup/cpu.max`（`"9600000 100000"`；`"max 100000"` = 不限）；
     v1：`cpu.cfs_quota_us`（`-1` = 不限）÷ `cpu.cfs_period_us`。
     """
-    raw = _read_text(_CGROUP_V2_CPU_MAX)
+    raw = read_text(_CGROUP_V2_CPU_MAX)
     if raw:
         parts = raw.split()
         if len(parts) >= 2 and parts[0] != "max":
@@ -299,8 +299,8 @@ def cgroup_cpu_quota() -> int | None:
                 if quota > 0 and period > 0:
                     return max(1, -(-quota // period))  # 向上取整
     try:
-        quota = int(_read_text(_CGROUP_V1_QUOTA) or "0")
-        period = int(_read_text(_CGROUP_V1_PERIOD) or str(_CGROUP_V1_PERIOD_DEFAULT))
+        quota = int(read_text(_CGROUP_V1_QUOTA) or "0")
+        period = int(read_text(_CGROUP_V1_PERIOD) or str(_CGROUP_V1_PERIOD_DEFAULT))
     except ValueError:
         return None
     if quota > 0 and period > 0:
@@ -437,7 +437,7 @@ def host_physical_cores() -> int | None:
         return _win_physical_cores()
     if sys.platform == "darwin":
         return _macos_physical_cores()
-    return parse_cpuinfo_physical_cores(_read_text(_PROC_CPUINFO) or "")
+    return parse_cpuinfo_physical_cores(read_text(_PROC_CPUINFO) or "")
 
 
 def physical_cores() -> int:

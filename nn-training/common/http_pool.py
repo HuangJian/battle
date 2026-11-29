@@ -217,7 +217,7 @@ def _close_quiet(conn: http.client.HTTPConnection) -> None:
 # ---------------------------------------------------------------- 代理（urllib 语义）
 
 
-def _proxy_for(scheme: str, host: str) -> str:
+def proxy_for(scheme: str, host: str) -> str:
     """该 URL 的代理（空串 = 直连）。判据唯一来源在 `net_http.bypass_proxy`：
 
     回环 + **operator 在 `NO_PROXY` 里点名的网段**（含 CIDR）一律绕开。后者是 2026-11-14 修的：
@@ -396,7 +396,7 @@ def request(
     if not host:
         raise urllib.error.URLError(ValueError(f"invalid url: {url!r}"))
     port = parts.port or (443 if scheme == "https" else 80)
-    proxy = "" if no_proxy else _proxy_for(scheme, host)
+    proxy = "" if no_proxy else proxy_for(scheme, host)
     target = _request_target(url, scheme, proxy)
     verb = method or ("POST" if data is not None else "GET")
     hdrs = dict(headers or {})

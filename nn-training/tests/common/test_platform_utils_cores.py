@@ -27,12 +27,12 @@ import common.platform_utils as pu
 
 
 def _fake_fs(files: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
-    """把 `_read_text` 换成内存字典（不碰真文件系统；缺失路径读不到 = None）。"""
+    """把 `read_text` 换成内存字典（不碰真文件系统；缺失路径读不到 = None）。"""
 
     def read(path: str) -> str | None:
         return files.get(path)
 
-    monkeypatch.setattr(pu, "_read_text", read)
+    monkeypatch.setattr(pu, "read_text", read)
 
 
 def test_cgroup_v2_quota_converts_to_cores(monkeypatch: pytest.MonkeyPatch) -> None:

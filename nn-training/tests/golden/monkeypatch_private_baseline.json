@@ -1,9 +1,6 @@
 {
   "e2e/test_autonomous_round_flow_e2e.py": 1,
   "e2e/test_loop_supervisor_integration.py": 2,
-  "tests/common/test_http_pool.py": 1,
-  "tests/common/test_instance_lock.py": 1,
-  "tests/common/test_platform_utils_cores.py": 1,
   "tests/remote/test_boot_wire_guard.py": 1,
   "tests/remote/test_cloud_pool.py": 1,
   "tests/remote/test_control_plane_bypass.py": 1,

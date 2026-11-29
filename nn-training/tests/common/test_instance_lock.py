@@ -101,7 +101,7 @@ def test_partial_lock_in_the_write_window_is_not_taken_over(tmp_path: Path) -> N
     """★ 2026-10-11 满载 flake 回归（`test_simultaneous_*` 偶发红）：创建与写 PID 之间的**空文件**
     不得被当成陈旧锁接管。
 
-    现场形状：`_create_exclusive` 的 `O_CREAT|O_EXCL` 与随后的 `os.write` 是两次系统调用，
+    现场形状：`create_exclusive` 的 `O_CREAT|O_EXCL` 与随后的 `os.write` 是两次系统调用，
     中间那个毫秒级窗口里文件是**空的**（解析不出持有者）。旧实现把「解析不出」一律读成
     「陈旧锁（已残缺不可解析）」⇒ **删掉先行者刚创建的锁**再接管；满载下三个 starter 抢同一个
     锁时，后来的进程能完整穿过这个窗口，后果两层：① 真持有者的锁文件被删/易主，
@@ -234,7 +234,7 @@ def test_unwritable_lock_fails_open(
     def _boom(_p: str) -> int:
         raise OSError(30, "Read-only file system")
 
-    monkeypatch.setattr(il, "_create_exclusive", _boom)
+    monkeypatch.setattr(il, "create_exclusive", _boom)
     assert il.acquire_instance_lock(str(tmp_path / "x.lock"), marker="hub_server", tag="hub") is True
     out = capsys.readouterr().out
     assert "WARN" in out and "无法创建" in out
