@@ -119,15 +119,6 @@ from remote.plan_handoff import (
     _reseed_anchors as _reseed_anchors,
 )
 from remote.plan_handoff import (
-    _seed_demo_blob_cache as _seed_demo_blob_cache,
-)
-from remote.plan_handoff import (
-    _seed_opt_blob_cache as _seed_opt_blob_cache,
-)
-from remote.plan_handoff import (
-    _seed_ref_blob_cache as _seed_ref_blob_cache,
-)
-from remote.plan_handoff import (
     _seed_start_checkpoint as _seed_start_checkpoint,
 )
 from remote.plan_handoff import (
@@ -138,6 +129,15 @@ from remote.plan_handoff import (
 )
 from remote.plan_handoff import (
     open_run_context as open_run_context,
+)
+from remote.plan_handoff import (
+    seed_demo_blob_cache as seed_demo_blob_cache,
+)
+from remote.plan_handoff import (
+    seed_opt_blob_cache as seed_opt_blob_cache,
+)
+from remote.plan_handoff import (
+    seed_ref_blob_cache as seed_ref_blob_cache,
 )
 from remote.plan_handoff import (
     setup_cloud_eval as setup_cloud_eval,

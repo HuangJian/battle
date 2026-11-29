@@ -13,7 +13,7 @@
 
 ## 为什么是**下沉**而不是「注入作业执行器」
 
-它依赖的东西最深到 L3（`download._resolve_blob` 的 blob 内容寻址、`job_fs` 的作业工作区、
+它依赖的东西最深到 L3（`download.resolve_blob` 的 blob 内容寻址、`job_fs` 的作业工作区、
 `job_lifecycle.job_body_error`），而 `wire`/`http` 在 L1/L2 ⇒ 本模块的**拓扑秩只能是 L4**
 （账本里与 `hub_server` 同层：一个组装训练，一个组装 hub），`worker` 因此升到 L5。
 宿主仍只**注入回调**（`should_cancel` / `on_ppo_start`）——「取消信号从哪来」是宿主的事
@@ -61,7 +61,7 @@ from remote.download import (
     resolve_blobs_batch,
 )
 from remote.download import (
-    _resolve_blob as resolve_blob,
+    resolve_blob as resolve_blob,
 )
 from remote.job_fs import pack_opt_tar, unpack_opt_tar
 from remote.job_lifecycle import job_body_error
@@ -113,11 +113,11 @@ class ResolvedSpec:
 
 
 def _resolved(spec: ResolvedSpec) -> tuple[bytes, bool, str]:
-    """先查本轮批量解析的结果（`resolve_blobs_batch`），查不到再逐字退回 `_resolve_blob`。
+    """先查本轮批量解析的结果（`resolve_blobs_batch`），查不到再逐字退回 `resolve_blob`。
 
-    为什么要有这一层而不是直接改 `_resolve_blob`：批量只覆盖「sha 非空 **且** 本轮真需要」
+    为什么要有这一层而不是直接改 `resolve_blob`：批量只覆盖「sha 非空 **且** 本轮真需要」
     的件；其余形状（sha 空 + inline、旧 hub 回退、kick 关闭）必须走老路径。**退回而不是
-    重写**，才不会把 `_resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
+    重写**，才不会把 `resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
     """
     # 旧签名 10 参 → 一个 spec（P0-3）；下面一次展开，函数体逐字不动。
     jid, name, sha = spec.jid, spec.name, spec.sha

@@ -48,9 +48,9 @@ HANDOFF_NAMES = {
     "_log_default",
     "_opt_bytes_from_manifest",
     "_read_opt_file",
-    "_seed_demo_blob_cache",
-    "_seed_opt_blob_cache",
-    "_seed_ref_blob_cache",
+    "seed_demo_blob_cache",
+    "seed_opt_blob_cache",
+    "seed_ref_blob_cache",
     "_seed_start_checkpoint",
     "setup_cloud_eval",
     "_stored_opt_sha",
@@ -108,7 +108,7 @@ ALLOWED_IMPORTS = {
     # 与 deliver_proc 同一条理由：加白名单前先量过方向。
     "remote.job_lifecycle",
     # 2026-10-15（离线 opt delta 的读侧落地，与 `weights_standard` 同一条口径）：交接面的两个
-    # 播种点（`_seed_opt_blob_cache` / `_stored_opt_sha`）手里那份可能是 **BOD1 容器**（现场
+    # 播种点（`seed_opt_blob_cache` / `_stored_opt_sha`）手里那份可能是 **BOD1 容器**（现场
     # `tmp/y5-term` it-237）——不落地就种出一个解不开的容器、声明一个拿不到的地址。
     # `remote.opt_standard` 是 **L1**（只依赖 `remote.opt_delta`(L0) + `common.*` 叶子）⇒ 本模块
     # 站 L5，边严格向下（层号账本 `tests/test_remote_dag.py`）。

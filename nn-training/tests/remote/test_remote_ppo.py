@@ -1179,11 +1179,11 @@ def test_resolve_blob_safety_valve_and_inline_fallback(tmp_path: Path, monkeypat
     def _missing(*_a, **_k):
         raise ProtocolError("blob opt: HTTP 404")
 
-    # `_resolve_blob` 已随下载簇搬进 `remote.download`（S4 第七刀），它在本模块命名空间解析
+    # `resolve_blob` 已随下载簇搬进 `remote.download`（S4 第七刀），它在本模块命名空间解析
     # `download_blob` ⇒ 注入点必须是 `remote.download`（patch `worker` 会静默失效）。
     monkeypatch.setattr(download_mod, "download_blob", _missing)
     with pytest.raises(ProtocolError):
-        worker_mod._resolve_blob(
+        worker_mod.resolve_blob(
             BlobAsk(blob_root=root,
             name=BLOB_OPT,
             sha="a" * 64,
@@ -1195,7 +1195,7 @@ def test_resolve_blob_safety_valve_and_inline_fallback(tmp_path: Path, monkeypat
             log=lambda _m: None),
         )
     # 无 sha = 未开瘦身 → 内联解析（旧行为不变）
-    raw, hit, src = worker_mod._resolve_blob(
+    raw, hit, src = worker_mod.resolve_blob(
         BlobAsk(blob_root=root,
         name=BLOB_OPT,
         sha="",
@@ -1213,7 +1213,7 @@ def test_resolve_blob_sha_mismatch_is_retryable(tmp_path: Path, monkeypatch) -> 
     """M2：blob 取回字节 sha 不符 = 传输损坏 → RetryableError（重下可修复），非静默接受。"""
     monkeypatch.setattr(download_mod, "download_blob", lambda *_a, **_k: b"wrong-bytes")
     with pytest.raises(RetryableError):
-        worker_mod._resolve_blob(
+        worker_mod.resolve_blob(
             BlobAsk(blob_root=tmp_path / "blob_cache",
             name=BLOB_REF,
             sha="b" * 64,

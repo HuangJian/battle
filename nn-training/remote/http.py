@@ -971,7 +971,7 @@ def _get_with_retry(spec: WireGet) -> bytes:
     #   旧行为是 urllib 抛 `ValueError: unknown url type: '/jobs/…/blob?name=opt'`，被当成
     #   瞬时抖动退避重试 3 次（白等 6s+，日志还引导不到根因）。最常见来源：自主段/离线段的
     #   合成轮用 `run_job("", "")` 跑——blob 必须随包或锚点带到节点并种子进 blob_cache
-    #   （见 `plan_handoff._seed_opt_blob_cache` / `_seed_ref_blob_cache`，以及 `import_bundle`
+    #   （见 `plan_handoff.seed_opt_blob_cache` / `seed_ref_blob_cache`，以及 `import_bundle`
     #   对 `opt.tar` 的落位）；在线腿则是 --hub-url/hub_ip 没给。别抱着唯一通道睡觉之前
     #   先把这条判掉：下面进来就会占一个 bulk 槽位。
     if not str(spec.base_url or "").strip():

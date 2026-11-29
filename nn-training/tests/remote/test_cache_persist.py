@@ -120,12 +120,12 @@ def test_a_blob_cache_hit_touches_mtime(tmp_path: Path) -> None:
 
 
 def test_a_blob_cache_read_hit_touches_mtime(tmp_path: Path) -> None:
-    """★ 读路径的命中也要 touch（`_resolve_blob` / `resolve_blobs_batch`）。
+    """★ 读路径的命中也要 touch（`resolve_blob` / `resolve_blobs_batch`）。
 
-    现场（2026-11-11 07:33，o2-notax it163）：段启动时 `_seed_ref_blob_cache` 把 kickstart ref
+    现场（2026-11-11 07:33，o2-notax it163）：段启动时 `seed_ref_blob_cache` 把 kickstart ref
     写进 `blob_cache/<sha>`，此后**每轮都命中、但一次也没 touch** —— 于是它在合计预算的
     prune 里永远是「最旧」的那一件。跑了约 100 分钟后 prune 终于把它挑中删掉，下一轮
-    `_resolve_blob` 只能向空 base_url 要字节 ⇒ `ProtocolError` 打死整段（自主腿没有下载通道，
+    `resolve_blob` 只能向空 base_url 要字节 ⇒ `ProtocolError` 打死整段（自主腿没有下载通道，
     确定性、重试不会变好）。
 
     `_cache_blob` 早就有这条规则（见上一个用例），写路径修了、读路径漏了。
@@ -138,7 +138,7 @@ def test_a_blob_cache_read_hit_touches_mtime(tmp_path: Path) -> None:
     p.write_bytes(raw)
     os.utime(p, (time.time() - 10_000, time.time() - 10_000))
     before = p.stat().st_mtime
-    got, hit, src = dl._resolve_blob(
+    got, hit, src = dl.resolve_blob(
         BlobAsk(blob_root=root,
         name=dl.BLOB_REF,
         sha=sha,
@@ -219,7 +219,7 @@ def test_anchor_shas_takes_only_content_addressed_values() -> None:
 def test_reseed_anchors_refills_a_missing_ref_without_any_network(tmp_path: Path) -> None:
     """★ C：每轮开跑前的自愈 —— 缓存里没了就从产物目录/包根补回，**不发任何网络请求**。
 
-    这是 07:33 现场的直译：贮子（blob_cache）被 prune 清掉后，旧行为是 `_resolve_blob` 向
+    这是 07:33 现场的直译：贮子（blob_cache）被 prune 清掉后，旧行为是 `resolve_blob` 向
     空 base_url 发 GET ⇒ ProtocolError 打死整段；新行为是这一轮先自己把字节种回去。
     """
     raw = b"ref" * 1024
@@ -236,7 +236,7 @@ def test_reseed_anchors_refills_a_missing_ref_without_any_network(tmp_path: Path
     assert filled == 1
     assert (work / "blob_cache" / sha).read_bytes() == raw
     # 链下游真的能拿到：空 base_url 也命中缓存（= 这一轮不会去打网）
-    got, hit, src = dl._resolve_blob(
+    got, hit, src = dl.resolve_blob(
         BlobAsk(blob_root=work / "blob_cache",
         name=dl.BLOB_REF,
         sha=sha,

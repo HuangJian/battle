@@ -159,7 +159,7 @@ def test_take_rejects_a_tampered_copy(tmp_path: Path) -> None:
 def test_payload_is_staged_once_and_never_copied_into_blob_cache(tmp_path: Path) -> None:
     """暂存区那一份就是唯一那份：**不写** `blob_cache/<payload_sha>`（plan/prefetch-stage-unpack §3）。
 
-    内容寻址那一层只服务 `opt/init/ref/demo`（`_resolve_blob` 只查那四个名字的 sha），payload 的
+    内容寻址那一层只服务 `opt/init/ref/demo`（`resolve_blob` 只查那四个名字的 sha），payload 的
     sha **从不被查** ⇒ 旧行为每 job 往最慢的盘上白写 2.5–2.7MB（首包 6.8MB）且永远没人读。
     """
     store = PrefetchStore(tmp_path)

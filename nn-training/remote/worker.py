@@ -120,7 +120,7 @@ from remote.bulk_sched import (
 # 注入点分档（第十二刀后重划）：
 #   * 物料落地三兄弟的**调用点**已随 `run_job` 的相位搬到 `remote/job_shell.py`
 #     ⇒ 要拦它们请 patch **`remote.job_shell.*`**（打在 worker 上是空操作）；
-#   * `download_*` / `_cache_blob` / `_resolve_blob` / `_progress_logger` 的**调用点**已全部
+#   * `download_*` / `_cache_blob` / `resolve_blob` / `_progress_logger` 的**调用点**已全部
 #     落在 `remote.download` 内部（组内互调）或 `remote.job_round`（预取填充器）⇒ 要拦物料
 #     下载请 patch **`remote.download.*`**（打在 worker 上会**静默失效**——在 worker 命名空间
 #     没人再读它们了）。
@@ -143,9 +143,6 @@ from remote.download import (
     _progress_logger as _progress_logger,
 )
 from remote.download import (
-    _resolve_blob as _resolve_blob,
-)
-from remote.download import (
     _resolve_weights as _resolve_weights,
 )
 from remote.download import (
@@ -162,6 +159,9 @@ from remote.download import (
 )
 from remote.download import (
     ensure_ts_code as ensure_ts_code,
+)
+from remote.download import (
+    resolve_blob as resolve_blob,
 )
 
 # HTTP 传输核心（S4 第五步 → `remote/http.py`）：**显式转发**，见该模块头部。

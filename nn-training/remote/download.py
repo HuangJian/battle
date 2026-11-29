@@ -2,7 +2,7 @@
 
 从 `remote/worker.py` 搬出来的「把 hub 上的物料取到本地」：`_progress_logger`（进度行工厂）·
 `download_payload` / `download_code` / `download_ts_code` / `download_blob`（四类 GET，
-缺省 P1、带空闲超时与进度行）· `_cache_blob` / `_resolve_blob`（内容寻址 blob 缓存 +
+缺省 P1、带空闲超时与进度行）· `_cache_blob` / `resolve_blob`（内容寻址 blob 缓存 +
 安全阀：manifest 带 sha 且取不到就**响亮失败**，绝不静默退回 warm-start）。
 
 ## 「物料落地三兄弟」（S4 第十二刀，2026-09-24）
@@ -32,14 +32,14 @@
 
 `download_*` 的调用点分三档，**patch 目标随实现走**：
 
-1. **组内**（`_resolve_blob` → `download_blob`、`ensure_ts_code` → `download_ts_code`、
+1. **组内**（`resolve_blob` → `download_blob`、`ensure_ts_code` → `download_ts_code`、
    `_ensure_payload` → `download_payload`、`_ensure_code` → `download_code`）⇒ 全部解析在
    **本模块**，测试必须 patch `remote.download.*`。第十二刀把物料落地整段搬进本模块之后，
    **`payload` / `code` 两个下载函数**的调用点也归到了这一档。
 2. **`job_round._prefetch_fill`**（第十刀搬走的预取填充器）⇒ patch `remote.job_round.*`。
 3. **`remote.worker`**：宿主 `run_job` 现在自己读的只有**物料落地三兄弟**
    （`_ensure_payload` / `_ensure_code` / `ensure_ts_code`）——`download_*` / `_cache_blob` /
-   `_resolve_blob` / `_progress_logger` 在 `worker` 命名空间**已无读者**，那些转发仍留着是因为
+   `resolve_blob` / `_progress_logger` 在 `worker` 命名空间**已无读者**，那些转发仍留着是因为
    tests 把 `remote.worker` 当**取名字的入口**直接调（名字是契约，位置不是）；但它们**不再是注入点**
    ——`monkeypatch.setattr(worker, "download_payload", …)` 会静默失效（这正是
    `tests/remote/test_remote_ppo.py` 的缓存命中用例要交给本模块的原因）。
@@ -97,7 +97,6 @@ __all__ = [
     "_ensure_code",
     "_ensure_payload",
     "_progress_logger",
-    "_resolve_blob",
     "_resolve_weights",
     "anchor_shas",
     "download_blob",
@@ -108,6 +107,7 @@ __all__ = [
     "ensure_ts_code",
     "parse_blob_batch",
     "prune_caches",
+    "resolve_blob",
     "resolve_blobs_batch",
 ]
 
@@ -255,7 +255,7 @@ def parse_blob_batch(body: bytes) -> dict[str, bytes]:
     """解批量 blob 响应体（`name\\n<len>\\n` + raw 重复）→ `{name: raw}`（纯函数）。
 
     解析**任一环节不对就抛 ValueError**：调用方据此整批回退到逐个单取。绝不返回「半份」
-    ——安全阀那条路（`_resolve_blob`）要求 sha 非空时只认内容寻址，半份会被读成全拿到。
+    ——安全阀那条路（`resolve_blob`）要求 sha 非空时只认内容寻址，半份会被读成全拿到。
     """
     out: dict[str, bytes] = {}
     i = 0
@@ -297,7 +297,7 @@ def download_blobs(
     **任一环节 404/400/解析失败 ⇒ 整批逐个回退** `download_blob` 单取 —— 旧 hub 收到
     逗号名会走 `blob_path` 的未知名 400，所以这条回退链就是「旧 hub 兼容」本身。
 
-    返回的 dict **可能缺键**（某件在 hub 侧不存在）；`_resolve_blob` 的安全阀口径不变：
+    返回的 dict **可能缺键**（某件在 hub 侧不存在）；`resolve_blob` 的安全阀口径不变：
     sha 非空时只认内容寻址，缺件 = 响亮失败，绝不静默 warm-start。
     """
     names = [str(n) for n in names if str(n)]
@@ -349,10 +349,10 @@ def resolve_blobs_batch(
 ) -> dict[str, tuple[bytes, bool, str]]:
     """一次 GET 解析**多件** blob → `{name: (raw, hit, src)}`（plan §3.4 B1）。
 
-    `wanted = {name: sha}`。`sha` 为空的名字**不进本函数**——那走 `_resolve_blob` 的
-    inline/legacy 路径（`_resolve_blob` 与安全阀同口径，不在这里复制一遍）。
+    `wanted = {name: sha}`。`sha` 为空的名字**不进本函数**——那走 `resolve_blob` 的
+    inline/legacy 路径（`resolve_blob` 与安全阀同口径，不在这里复制一遍）。
 
-    与 `_resolve_blob` 的三条同规（判据同源，改一条必须改两条）：
+    与 `resolve_blob` 的三条同规（判据同源，改一条必须改两条）：
       ① 缓存命中 ⇒ `hit=True`，零字节；② sha 不符 ⇒ `RetryableError`（瞬时，重下可修）；
       ③ **缺件就少一个键，绝不编造**（`raw is None` 与「取不到」在调用方是同一件事，
          由调用方按安全阀响亮失败，绝不静默 warm-start）。
@@ -587,7 +587,7 @@ def prune_caches(
 
 @dataclass(frozen=True, kw_only=True)
 class BlobAsk:
-    """`_resolve_blob` 的旋钮袋（P0-3：九参 → 一个对象）。"""
+    """`resolve_blob` 的旋钮袋（P0-3：九参 → 一个对象）。"""
 
     blob_root: Path
     name: str
@@ -600,7 +600,7 @@ class BlobAsk:
     log: Callable[[str], None]
 
 
-def _resolve_blob(spec: BlobAsk) -> tuple[bytes, bool, str]:
+def resolve_blob(spec: BlobAsk) -> tuple[bytes, bool, str]:
     """解析一个 M2 blob → (raw, hit, src)；src ∈ cache|preloaded|download|inline|none。
 
     安全阀（plan §4.3）：`sha` 非空时**只认内容寻址路径** —— 缓存命中 / preloaded /
@@ -719,7 +719,7 @@ def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
       W2 `preloaded["blobs"]["init"]`（push 腿）
       W3 `GET /jobs/{id}/blob?name=init`（换机首次；sha 必校）
 
-    **失败分类**（§3.2，与 `_resolve_blob` 的安全阀同口径）：W1–W3 的**瞬时**失败
+    **失败分类**（§3.2，与 `resolve_blob` 的安全阀同口径）：W1–W3 的**瞬时**失败
     （5xx / 网络 / 下回来的字节 sha 不符）在函数内就抛 `RetryableError` —— 那是「重领重下
     能修」的，绝不能报成确定性失败（`report_job_failure` 会停掉一条腿）。W3 的**确定性**
     不可得（404 / 旧 hub 的 400 未知名）只记一行并返回 `none`：由调用方决定走 W4 还是
@@ -798,9 +798,9 @@ def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
             path.unlink()
         except OSError:
             pass
-    # ---- W1/W2/W3：一律走 `_resolve_blob`（内容寻址 + sha 校验 + 命中即写 cache）----
+    # ---- W1/W2/W3：一律走 `resolve_blob`（内容寻址 + sha 校验 + 命中即写 cache）----
     try:
-        raw, hit, src = _resolve_blob(
+        raw, hit, src = resolve_blob(
             BlobAsk(
                 blob_root=blob_root,
                 name=BLOB_INIT,

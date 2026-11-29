@@ -77,7 +77,7 @@ def blob_wanted(
 
     * `opt` —— 只要有 sha 就必进批（每轮都有的那一件）；
     * `ref` —— **只在 kick 打开时**进批（关了就不该为它付一次取字节的代价）；
-    * sha 为空的名字**不进本批**（那走 `_resolve_blob` 的 inline/legacy 路径）。
+    * sha 为空的名字**不进本批**（那走 `resolve_blob` 的 inline/legacy 路径）。
     * `skip` —— 调用方已经**本机**拿到、确定不需要下行的名字（今天只有 opt：身份命中）。
       它是纯参数（不读环境/不写盘），所以「命中就不下」可以单测；`ref` 不在 skip 里——
       kick 打开时它是另一件字节。

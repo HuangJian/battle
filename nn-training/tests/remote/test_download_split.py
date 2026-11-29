@@ -1,7 +1,7 @@
 """拆分的**契约守卫**：下载簇永住 `remote/download.py`（S4 第七刀，2026-09-23）。
 
 搬走的组（252 行）：`_progress_logger` · `download_payload` · `download_code` ·
-`download_ts_code` · `download_blob` · `_cache_blob` · `_resolve_blob` · `ensure_ts_code`。
+`download_ts_code` · `download_blob` · `_cache_blob` · `resolve_blob` · `ensure_ts_code`。
 `remote/worker.py` 2579 → 2348 行。
 
 **S4 第十二刀（2026-09-24）扩到「物料落地三兄弟」**：`_ensure_payload`（payload → 清场重建
@@ -16,7 +16,7 @@
    `remote.bulk_sched`（全向下），不得 import `remote.worker`；
 3. **转发同一对象**；
 4. **顶层无新增可变容器**；
-5. ✭ **注入点分档（本刀的主坑）**：`_resolve_blob` 调 `download_blob` 是**组内互调**，
+5. ✭ **注入点分档（本刀的主坑）**：`resolve_blob` 调 `download_blob` 是**组内互调**，
    在本模块命名空间解析 ⇒ 必须 patch `remote.download`；而**宿主**（`run_job` /
    `_prefetch_fill`）调的 `download_*` 仍按**裸名字**解析在**各自所在的宿主模块** ⇒
    `run_job` ⇒ patch `remote.worker`；`_prefetch_fill` ⇒ patch `remote.job_round`
@@ -63,7 +63,7 @@ MOVED_NAMES = {
     "_ensure_payload",
     "ensure_ts_code",
     "_progress_logger",
-    "_resolve_blob",
+    "resolve_blob",
     "download_blob",
     "download_code",
     "download_payload",
@@ -147,7 +147,7 @@ def test_download_has_no_top_level_mutable_container() -> None:
 
 
 def test_intra_module_seam_is_the_download_module(monkeypatch, tmp_path: Path) -> None:
-    """✭ 组内互调：`_resolve_blob` → `download_blob` 解析在 **`remote.download`**。
+    """✭ 组内互调：`resolve_blob` → `download_blob` 解析在 **`remote.download`**。
 
     「把 `remote.worker.download_blob` 换成炸弹、`remote.download.download_blob` 返回真字节」
     必须仍然成功——反过来（只 patch worker）就是本步最容易犯的静默错误。
@@ -158,7 +158,7 @@ def test_intra_module_seam_is_the_download_module(monkeypatch, tmp_path: Path) -
         worker_mod, "download_blob", lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏"))
     )
     monkeypatch.setattr(download_mod, "download_blob", lambda *a, **k: raw)
-    got, hit, src = download_mod._resolve_blob(
+    got, hit, src = download_mod.resolve_blob(
         BlobAsk(blob_root=tmp_path / "blob_cache",
         name=BLOB_OPT,
         sha=sha,
@@ -271,7 +271,7 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
     assert called, "没找到 land_materials / run_iter_phase"
     for func, names in called.items():
         stray = sorted(
-            n for n in names if n.startswith("download_") or n in {"_cache_blob", "_resolve_blob"}
+            n for n in names if n.startswith("download_") or n in {"_cache_blob", "resolve_blob"}
         )
         assert stray == [], f"{func} 里还有下载/缓存的调用点：{stray}——物料落地应当在 _ensure_* 里"
     for name in ("_ensure_payload", "_ensure_code"):

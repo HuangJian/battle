@@ -614,14 +614,14 @@ def open_run_context(setup: RunSetup) -> RunContext:
         )
     setup_cloud_eval(ctx)
     last = int(state.get("last_it", plan["start_it"]))
-    _seed_demo_blob_cache(
+    seed_demo_blob_cache(
         manifest=manifest,
         job_dir=Path(job_dir),
         work_dir=Path(work_dir),
         artifacts_root=store.root,
         log=log,
     )
-    _seed_ref_blob_cache(
+    seed_ref_blob_cache(
         manifest=manifest,
         job_dir=Path(job_dir),
         work_dir=Path(work_dir),
@@ -646,7 +646,7 @@ def open_run_context(setup: RunSetup) -> RunContext:
     return ctx
 
 
-def _seed_demo_blob_cache(
+def seed_demo_blob_cache(
     *,
     manifest: dict,
     job_dir: str | Path,
@@ -655,7 +655,7 @@ def _seed_demo_blob_cache(
     log: Callable[[str], None] = _log_default,
 ) -> None:
     """run 启动期 demo bank 种子（x20 后续）：manifest.demo_sha 非空时，把 demo 字节
-    落进 `work_dir/blob_cache/<sha>`（与 worker `_resolve_blob` 的缓存键同规），此后逐轮
+    落进 `work_dir/blob_cache/<sha>`（与 worker `resolve_blob` 的缓存键同规），此后逐轮
     缓存命中、零传输。
 
     字节来源（按序）：产物目录 `demo.npz`（bundle 导入布局）→ job 目录 blob 文件
@@ -702,7 +702,7 @@ def _seed_demo_blob_cache(
     )
 
 
-def _seed_ref_blob_cache(
+def seed_ref_blob_cache(
     *,
     manifest: dict,
     job_dir: str | Path,
@@ -710,7 +710,7 @@ def _seed_ref_blob_cache(
     artifacts_root: str | Path | None,
     log: Callable[[str], None] = _log_default,
 ) -> None:
-    """run 启动期 ref 权重种子（§363 kickstart BC 锚）：与 `_seed_demo_blob_cache` 同规——
+    """run 启动期 ref 权重种子（§363 kickstart BC 锚）：与 `seed_demo_blob_cache` 同规——
     manifest.ref_sha 非空时，把 ref 原始字节落进 `work_dir/blob_cache/<sha>`（内容寻址键 =
     sha256(raw) = ref_weights_fp），此后逐轮缓存命中、零传输。
 
@@ -721,7 +721,7 @@ def _seed_ref_blob_cache(
     文件或缓存。
 
     ★ 2026-10-03 现场（x20-adv-hurt 首跑）：bundle 带了 code/ts/init 却没带 ref ⇒ 云端
-    `plan_run._run_iteration` 用 `run_job("", "", …)` 合成轮次，`_resolve_blob` 未命中后向
+    `plan_run._run_iteration` 用 `run_job("", "", …)` 合成轮次，`resolve_blob` 未命中后向
     **空 base_url** 发 GET：`ValueError: unknown url type` ×3 重试耗尽，it1 处整段失败。
     """
     sha = str(manifest.get("ref_sha", "") or "")
@@ -779,14 +779,14 @@ def _reseed_anchors(
     管的是**已经没了**的情形：从产物目录 `ref_weights.json` / `demo.npz`、包根 `blob.ref` 重种。
 
     只看「在不在」，**不重算 sha**：命中路径由一个 stat 走完（每轮哈希 0.4MB 是无谓开销）；
-    损坏的件由 `_resolve_blob` 的 sha 校验兜（它会报“cache 命中但 sha 不符”并重取）。
+    损坏的件由 `resolve_blob` 的 sha 校验兜（它会报“cache 命中但 sha 不符”并重取）。
     在 = 完全不动（不写盘、不改 mtime，否则 prune 的读数会失真）。
     """
     cache = Path(work_dir) / "blob_cache"
     filled = 0
     for sha_key, seed in (
-        ("ref_sha", _seed_ref_blob_cache),
-        ("demo_sha", _seed_demo_blob_cache),
+        ("ref_sha", seed_ref_blob_cache),
+        ("demo_sha", seed_demo_blob_cache),
     ):
         sha = str(manifest.get(sha_key, "") or "")
         if not sha or (cache / sha).is_file():
@@ -834,20 +834,20 @@ def _seed_start_checkpoint(ctx: RunContext, *, job_dir: Path, start_it: int, las
 
     ★ 2026-10-04 现场（x20-adv-acc，离线盘占在线课程）：起点有 `opt.tar` 字节、`last_opt_sha`
     也照它算了，但**没人把它写进 `blob_cache`** —— 而自主段用 `run_job("", "")` 合成轮次、
-    `_resolve_blob` 只认 `blob_cache/<sha>`（cache / preloaded / download 三源）⇒ it196 解析
+    `resolve_blob` 只认 `blob_cache/<sha>`（cache / preloaded / download 三源）⇒ it196 解析
     opt 时 miss，向空 base_url 发 GET：`unknown url type: '/jobs/…/blob?name=opt'` ×3 重试耗尽，
     整段停在 PPO 之前（rollout 每重试一次白跑 33s）。
 
     失败链的两处（本次都堵掉）：
       ① 字节在**手边**（产物目录 `it-{n}/opt.tar` / 包根 `opt.tar` / job 目录 `blob.opt`）却
-         从不进 blob_cache ⇒ `_seed_opt_blob_cache`（与 `_seed_ref_blob_cache` 同规）；
+         从不进 blob_cache ⇒ `seed_opt_blob_cache`（与 `seed_ref_blob_cache` 同规）；
       ② `last_opt_sha` 原来会**退回 manifest.opt_sha** —— 那是 hub 侧字节的地址，自主段没有
          下载通道 ⇒ 声明一个拿不到的 sha = 必失败。没有本地字节就如实置空（本段 Adam 从头，
          日志响亮说明），**绝不**幽灵声明。
     """
     if last_it > start_it or ctx.store.weights_path(start_it).exists():
         # 起点已在产物里（bundle 导入 / 续跑锚点 / 上一会话的尾巴）：只补 cache 与 sha。
-        ctx.last_opt_sha = _seed_opt_blob_cache(
+        ctx.last_opt_sha = seed_opt_blob_cache(
             manifest=ctx.manifest,
             store_opt=ctx.store.opt_path(start_it),
             job_dir=job_dir,
@@ -877,7 +877,7 @@ def _seed_start_checkpoint(ctx: RunContext, *, job_dir: Path, start_it: int, las
         ctx.log(
             f"起点已落盘：it{start_it}（{src.name}{' + opt' if opt else '，无 opt（Adam 从头）'}）"
         )
-        ctx.last_opt_sha = _seed_opt_blob_cache(
+        ctx.last_opt_sha = seed_opt_blob_cache(
             manifest=ctx.manifest,
             store_opt=ctx.store.opt_path(start_it),
             job_dir=job_dir,
@@ -893,7 +893,7 @@ def _seed_start_checkpoint(ctx: RunContext, *, job_dir: Path, start_it: int, las
         )
 
 
-def _seed_opt_blob_cache(
+def seed_opt_blob_cache(
     *,
     manifest: dict,
     store_opt: Path,
@@ -903,7 +903,7 @@ def _seed_opt_blob_cache(
 ) -> str:
     """把起点动量种子进 `blob_cache/<sha>`，返回**可兑现的** sha（无本地字节 ⇒ 空串）。
 
-    为什么必须进 blob_cache：自主段的合成轮用 `run_job("", "")`，`_resolve_blob` 只认
+    为什么必须进 blob_cache：自主段的合成轮用 `run_job("", "")`，`resolve_blob` 只认
     `blob_cache/<sha>`（cache / preloaded / download 三源）⇒ 字节留在产物目录 = 每轮 miss。
     为什么不用 `manifest.opt_sha` 当声明：那是 hub 侧字节的地址，自主段没有下载通道；本地
     这份字节的 sha 才是能兑现的（不符时记一行——包与 job 不同源的体检）。
@@ -1018,7 +1018,7 @@ def _blob_roots(ctx: RunContext) -> list[Path]:
 
 
 def _blob_roots_of(work_dir: str | Path) -> list[Path]:
-    """没有 `ctx` 时的同一份候选根判据（`_seed_opt_blob_cache` / `_seed_ref_blob_cache` 这些
+    """没有 `ctx` 时的同一份候选根判据（`seed_opt_blob_cache` / `seed_ref_blob_cache` 这些
     只拿得到 `work_dir` 的调用点用；顺序与 `_blob_roots` 一致）。
 
     判据的**唯一实现**在 `remote/land_provider.blob_roots_of`（2026-10-22：notebook 一键包也要

@@ -109,7 +109,7 @@ _REPLACE_POLL_SEC = 0.02
 _SHARE_WINERRORS = frozenset({5, 32})
 
 
-def _replace_when_released(tmp: Path, out: Path, *, timeout: float = _REPLACE_WAIT_SEC) -> None:
+def replace_when_released(tmp: Path, out: Path, *, timeout: float = _REPLACE_WAIT_SEC) -> None:
     """`tmp.replace(out)`，碰到 **Windows 共享冲突**时有界等句柄释放。
 
     现场（2026-11-01，与 `tests/hub/test_offline_task_pack.py` 的 flake 同一个机制）：
@@ -270,7 +270,7 @@ def export_bundle(spec: BundleSpec) -> dict:
         z.writestr(README_NAME, _readme(index))
         for name, raw in parts.items():
             z.writestr(name, raw)
-    _replace_when_released(tmp, out)
+    replace_when_released(tmp, out)
     _write_bundle_meta(out, index)
     return index
 

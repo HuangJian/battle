@@ -29,6 +29,21 @@
 
 ---
 
+## §466 P0-8 第五十刀：bundle 测试退出私有 import（2026-11-30）
+
+`test_bundle` 的五条私有 import 对应五个真实生产边界：`bundle.replace_when_released`、
+`download.resolve_blob` 与 `plan_handoff` 的 `seed_demo_blob_cache` /
+`seed_ref_blob_cache` / `seed_opt_blob_cache`。本刀在实现所有者处转正，不留私有别名；
+所有生产调用点、`download.__all__`、worker/train_core 的下载门面与
+plan_run/run_loop 的三个 seed 同对象转发同步改名。函数体、参数与调用时序未改。
+
+测试先改打公开名，在旧生产上确认 `replace_when_released` ImportError 后转绿；最终
+bundle/缓存/PPO/run-loop 邻域与结构、G21 守卫共 **209 passed**，19 个源码文件 Ruff、
+mypy 通过。G21 私有 import **214/116→209/111**，`test_bundle.py` 5→0；monkeypatch
+**2126/262** 与私有属性赋值 **407/92** 不变。独立只读审查无阻塞问题；完整 Python
+门禁（50s）、根 check（16s）与 build（1s）均通过。下一刀审计
+`tests/remote/test_round_ctx.py` 的五条私有 import。
+
 ## §465 P0-8 第四十九刀：shard 写入夹具退出跨测试私有 import（2026-11-30）
 
 `test_remote_ppo._write_shard` 原样搬进零私有 import 的 `tests/helpers/ppo_fixtures.py` 并转正为

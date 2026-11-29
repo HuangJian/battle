@@ -62,19 +62,19 @@ from remote.plan_run import (
     _log_default as _log_default,
 )
 from remote.plan_run import (
-    _seed_demo_blob_cache as _seed_demo_blob_cache,
-)
-from remote.plan_run import (
-    _seed_opt_blob_cache as _seed_opt_blob_cache,
-)
-from remote.plan_run import (
-    _seed_ref_blob_cache as _seed_ref_blob_cache,
-)
-from remote.plan_run import (
     open_run_context as open_run_context,
 )
 from remote.plan_run import (
     run_plan_job as run_plan_job,
+)
+from remote.plan_run import (
+    seed_demo_blob_cache as seed_demo_blob_cache,
+)
+from remote.plan_run import (
+    seed_opt_blob_cache as seed_opt_blob_cache,
+)
+from remote.plan_run import (
+    seed_ref_blob_cache as seed_ref_blob_cache,
 )
 from remote.plan_run import (
     verify_plan_file as verify_plan_file,
@@ -325,7 +325,7 @@ def apply_resume_overlay(ctx: RunContext, resume_dir: str | Path | None) -> int:
     #   的 `run_job("", "")`）解析 opt 时只认 `blob_cache/<sha>`（cache / preloaded / download），
     #   留在 `it-{n}/opt.tar` 就是每轮 miss ⇒ 向空 base_url 发 GET（unknown url type，整段失败）。
     #   同一个种子函数返回**可兑现的** sha（没有本地字节则空串 → 本段 Adam 从头，绝不幽灵声明）。
-    ctx.last_opt_sha = _seed_opt_blob_cache(
+    ctx.last_opt_sha = seed_opt_blob_cache(
         manifest=ctx.manifest,
         store_opt=ctx.store.opt_path(it),
         job_dir=ctx.store.root,
