@@ -568,6 +568,11 @@ def _baseline_summary_rows(eval_jsonl: Path, wver16: str) -> list[dict]:
     return rows
 
 
+def baseline_summary_landed_at(eval_jsonl: Path, wver16: str) -> bool:
+    """it0 基线是否已落账（**直接给账本路径**；intent 的 eval_log 在课程根目录）。"""
+    return bool(_baseline_summary_rows(eval_jsonl, wver16))
+
+
 def baseline_summary_landed(traj_dir: Path, wver16: str) -> bool:
     """it0 基线是否已落账：eval_log.jsonl 里存在**同权重指纹**的 `iter=0` summary 行。
 
@@ -578,7 +583,7 @@ def baseline_summary_landed(traj_dir: Path, wver16: str) -> bool:
     ⚠ 它只判「行在不在」：`games=0 / dropped=200`（节点全挂那一轮照样会写 summary）
     也算落账 ⇒ 「缺口大到不算落账」是另一条判据 `baseline_needs_retry`（2026-10-08）。
     """
-    return bool(_baseline_summary_rows(traj_dir.parent / "eval_log.jsonl", wver16))
+    return baseline_summary_landed_at(traj_dir.parent / "eval_log.jsonl", wver16)
 
 
 def baseline_needs_retry(

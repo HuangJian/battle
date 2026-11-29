@@ -7,6 +7,27 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §175 intent 两课的 it10 评估「跑了但没落账」：stageJson 写错目录 + stdout 前缀污染；it0 基线补接（2026-11-29）
+
+**现场**：`hier-option-3x4` / `hier-option-def` 在 it10 各出现一条 `eval_summary`，但
+`games=0 / dropped=350 / close_reason=window`，逐局行 0 条；it0 完全没有基线。
+
+**两个根因**
+1. **stageJson 写错目录**：`run_clean_eval::_write_eval_stage_json` 用 `Path(args.out) / 文件名`，
+   而 `args.out` 是**权重文件** `tmp/<课>/weights.json` ⇒ `mkdir` 在文件上失败（OSError 被吞）
+   ⇒ 恒回落 legacy 面板（`--stages all --seeds 1-N`）。改为 `args.out` 带后缀时取其父目录。
+2. **stdout 前缀污染**：本机 worker 的 `[features] native …` 日志落在 m1-eval stdout，纯
+   `json.loads(stdout)` 失败 ⇒ `perGame` 整列丢失（summary 有 winRate、逐局行 0 条）。
+   新增 `parse_m1_json_stdout`（按 `{"policy"` 定位 + `raw_decode`，忽略尾部日志）。
+
+**it0 基线**
+`BaselineEval.weights` 原来只认 `mode=per-tick`，intent/goal 的 bc 基线被挡在门外；
+现在 intent/goal 走 `dispatch_eval_bg_m1`（bc 权重、iter=0、同一 eval_stages/eval_seeds），
+`eval_log.jsonl` 从课程根目录读（新增 `baseline_summary_landed_at`，不改 per-tick 契约）。
+
+**验证**：`test_eval_m1_pool.py`（weights 文件旁的 stageJson、stdout 前缀提取）、
+`test_baseline_eval.py`（intent baseline 走 m1、it=0）；运行中的 trainer 需重启才会加载本修复。
+
 ## §174 intent 守家目标变体 `intent_target=defense`：700 局配对筛查 **+3.43pp / LCB +0.57**（预注册通过）；同时修掉 eval-course 的 spawn 期多余 decide（2026-11-29）
 
 **背景**：per-tick 线已被 700 局证明平台化（g11.it580 41.3%，再开 per-tick 课只是烧算力）。

@@ -73,6 +73,37 @@ def parse_m1_eval_report(text: str) -> dict:
     return {"winRate": win, "total": total, "cleared": cleared, "error": error, "perGame": per_game}
 
 
+def parse_m1_json_stdout(stdout: str) -> dict | None:
+    """从 m1-eval 的 stdout 提取顶层 JSON 报告（容忍前缀日志污染）。
+
+    2026-11-29 it10 现场：本机 worker 的 `[features] native …` 日志会落在 stdout，
+    纯 `json.loads(stdout)` 必然失败 ⇒ `perGame` 整列丢失（summary 有 winRate、
+    但 `write_m1_game_rows` 收到 0 行）。这里先按报告头 `{"policy"` 定位，再用
+    `raw_decode` 解析（自动忽略尾部日志），最后才回退逐 `{` 扫描。
+    """
+    decoder = json.JSONDecoder()
+    for marker in ('{\n  "policy"', '{"policy"'):
+        i = stdout.rfind(marker)
+        if i < 0:
+            continue
+        try:
+            doc, _end = decoder.raw_decode(stdout[i:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(doc, dict):
+            return doc
+    for i, ch in enumerate(stdout):
+        if ch != '{':
+            continue
+        try:
+            doc, _end = decoder.raw_decode(stdout[i:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(doc, dict):
+            return doc
+    return None
+
+
 # 干净评估最大重跑次数：error 局 > 0 就整批重跑（节点瞬态失败常见——it33 实测
 # 87% error、同权重重跑即干净）。超限后接受带 error 标记的结果，不再无限重试。
 CLEAN_EVAL_MAX_RETRY = 3
@@ -134,7 +165,13 @@ def _write_eval_stage_json(args, stage_ids: list[int]) -> Path | None:
             payload.append(json.loads(sj))
         except (TypeError, ValueError):
             return None
-    out = Path(args.out) / f"_eval-stages-{stage_ids[0]}-{stage_ids[-1]}.json"
+    # `args.out` 是**权重文件**（`tmp/<课>/weights.json`），不是目录：产出必须落在它的
+    # 父目录。此前写成 `Path(args.out)/...` ⇒ mkdir 在文件上失败（OSError 被吞）⇒
+    # 恒回 legacy 面板（2026-11-29 it10 现场：panel=legacy、350 局自定义关全丢）。
+    out_base = Path(args.out)
+    if out_base.suffix:
+        out_base = out_base.parent
+    out = out_base / f"_eval-stages-{stage_ids[0]}-{stage_ids[-1]}.json"
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -253,12 +290,9 @@ def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> d
                 )
             res = parse_m1_eval_report(proc.stdout + "\n" + proc.stderr)
             # D5(a)：逐局 perGame 只在干净 stdout 里（合并文本 json 必失败，见上）。
-            try:
-                _doc = json.loads(proc.stdout)
-                if isinstance(_doc, dict) and isinstance(_doc.get("perGame"), list):
-                    res["perGame"] = _doc["perGame"]
-            except (json.JSONDecodeError, ValueError):
-                pass
+            _doc = parse_m1_json_stdout(proc.stdout)
+            if isinstance(_doc, dict) and isinstance(_doc.get("perGame"), list):
+                res["perGame"] = _doc["perGame"]
         err = res.get("error") or 0
         if err > 0 and attempts < CLEAN_EVAL_MAX_RETRY:
             log(

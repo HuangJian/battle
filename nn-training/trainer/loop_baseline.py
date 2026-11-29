@@ -86,17 +86,21 @@ class BaselineEval:
         节点（`nodes=[]` 的纯本地路径本就不派 A-eval）/ bc 权重文件在盘上。
         """
         args = self._host.args
-        if args.mode != "per-tick":
+        mode = str(getattr(args, "mode", "per-tick") or "per-tick")
+        if mode not in ("per-tick", "intent", "goal"):
             return None
         if getattr(args, "course_obj", None) is None:
             return None
-        if int(getattr(args, "eval_games_per_stage", 0) or 0) <= 0:
-            return None
         if self._host.eval_every <= 0:
             return None
-        nodes = (dist_cfg or {}).get("nodes") or []
-        if not any(n.get("enabled", True) for n in nodes):
-            return None
+        # per-tick 的 A-eval 需要一个 enabled 节点（纯本地不派）；intent/goal 的
+        # m1 干净评估可以本机跑（hier-option local-only），不设节点门。
+        if mode == "per-tick":
+            if int(getattr(args, "eval_games_per_stage", 0) or 0) <= 0:
+                return None
+            nodes = (dist_cfg or {}).get("nodes") or []
+            if not any(n.get("enabled", True) for n in nodes):
+                return None
         bc = str(getattr(args, "bc", "") or "")
         if not bc or not Path(bc).exists():
             return None
@@ -141,9 +145,11 @@ class BaselineEval:
                 return
             from worker.eval_local import (
                 BASELINE_DROP_FRAC_MAX,
+                BASELINE_EVAL_ITER,
                 BASELINE_RETRY_MAX,
                 baseline_needs_retry,
                 baseline_summary_landed,
+                baseline_summary_landed_at,
             )
 
             try:
@@ -152,8 +158,14 @@ class BaselineEval:
                 return  # bc 读不了（检查后被删？）：不派，派发侧同样会失败
             if wver16 == self._landed_wver:
                 return
-            ledger = Path(self._host.traj_dir).parent / "eval_log.jsonl"
-            landed = baseline_summary_landed(self._host.traj_dir, wver16)
+            mode = str(getattr(self._host.args, "mode", "per-tick") or "per-tick")
+            if mode in ("intent", "goal"):
+                # intent/goal 的 eval_log 在课程根目录（不是 per-tick 的 itN 子目录）。
+                ledger = Path(self._host.traj_dir) / "eval_log.jsonl"
+                landed = baseline_summary_landed_at(ledger, wver16)
+            else:
+                ledger = Path(self._host.traj_dir).parent / "eval_log.jsonl"
+                landed = baseline_summary_landed(self._host.traj_dir, wver16)
             if landed and not baseline_needs_retry(ledger, wver16):
                 self._landed_wver = wver16
                 return
@@ -162,8 +174,24 @@ class BaselineEval:
                     f"[eval] it0 基线 summary 在但缺口 > {BASELINE_DROP_FRAC_MAX:.0%} "
                     f"（重派预算 {BASELINE_RETRY_MAX} 轮，计数按 wver 记在账本里）——重派补缺口"
                 )
+            if mode in ("intent", "goal"):
+                # intent/goal 走 m1 固定语料整批（与 it10 起的 clean eval 同一执行器）。
+                from trainer.eval_m1 import dispatch_eval_bg_m1
+
+                self._thread = dispatch_eval_bg_m1(
+                    self._host.bun,
+                    bc,
+                    self._host.args,
+                    BASELINE_EVAL_ITER,
+                    Path(self._host.traj_dir) / "training_log.jsonl",
+                    float(getattr(self._host.args, "baseline", 0.0) or 0.0),
+                )
+                log(
+                    f"[eval] it0 baseline (m1) dispatched（bc 权重：{bc}）——"
+                    "落账前每轮重试，结果见后续 [eval] 行"
+                )
+                return
             from trainer.eval_dispatch import EvalDispatchSpec, dispatch_eval_bg
-            from worker.eval_local import BASELINE_EVAL_ITER
 
             self._thread = dispatch_eval_bg(EvalDispatchSpec(
                 self._host.bun,

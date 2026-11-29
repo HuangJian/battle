@@ -15,7 +15,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from trainer.eval_m1 import run_clean_eval
+from trainer.eval_m1 import (
+    _eval_stage_ids,
+    _write_eval_stage_json,
+    parse_m1_json_stdout,
+    run_clean_eval,
+)
 
 
 class _Course:
@@ -90,6 +95,38 @@ def test_hier_option_defense_is_local_and_tagged(tmp_path: Path) -> None:
     _res2, cmd2 = _run(args, tmp_path)
     assert "--no-dist" in cmd2 and "--dist-nodes" not in cmd2
     assert cmd2.count("--target-mode") == 0
+
+
+def test_stage_json_lands_next_to_weights_file(tmp_path: Path) -> None:
+    """`args.out` 是权重文件（weights.json）时，stageJson 必须落在父目录。
+
+    2026-11-29 it10 现场：`Path(args.out)/文件名` 把 weights.json 当目录 ⇒ mkdir 在
+    文件上失败（OSError 被吞）⇒ 恒回 legacy 面板，350 局自定义关全部丢失。
+    """
+    weights = tmp_path / "weights.json"
+    weights.write_text("{}", encoding="utf-8")
+    args = _Args(tmp_path)
+    args.out = str(weights)
+    path = _write_eval_stage_json(args, _eval_stage_ids(args))
+    assert path is not None
+    assert path.parent == tmp_path
+    assert path.exists()
+
+
+def test_parse_stdout_tolerates_features_prefix() -> None:
+    """本机 worker 的 `[features]` 日志落在 stdout 时，perGame 仍要提取出来。
+
+    2026-11-29 it10 现场：纯 json.loads(stdout) 失败 ⇒ perGame 全丢，summary
+    有 winRate 但逐局行 0 条。
+    """
+    doc = {
+        "policy": "hier-option",
+        "total": 1,
+        "perGame": [{"stage": 2000, "seed": 2000000001, "win": True}],
+    }
+    text = "[features] native 启用（…）\n" + json.dumps(doc)
+    assert parse_m1_json_stdout(text) == doc
+    assert parse_m1_json_stdout("no json here") is None
 
 
 def test_legacy_panel_when_no_course(tmp_path: Path) -> None:
