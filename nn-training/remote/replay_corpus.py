@@ -44,6 +44,22 @@ REPLAY_NAME = "replay.json"
 #: 36000 tick 约 3.6s；900s 是「机器假死」与「真慢」的分界。
 SHARD_TIMEOUT_SEC = 900.0
 
+#: per-tick 线的转换产物（三张）。
+PRODUCTS_PETICK: tuple[str, ...] = ("obs.npy", "scalars.npy", "extra.npy")
+#: 意图线的转换产物：**没有 `extra.npy`**（`INTENT_SHARD_FILES` 里没有它，多写一份会被
+#: `validate_result` 判成清单外文件 —— plan/intent-replay-corpus.plan.md D4）。
+PRODUCTS_INTENT: tuple[str, ...] = ("obs.npy", "scalars.npy")
+
+
+def corpus_products(manifest: dict) -> tuple[str, ...]:
+    """转换器必须产出的张量集（转换完成断言 + 标记复用判据共用一份）。
+
+    判据 = job manifest 的 `mode`（`--mode intent`），不是 shard 内的自述：转换器自判
+    `mode` 是为了不产 extra，而**验收**这一侧要有同一份判据，否则 intent 语料会被
+    「产物缺失 extra.npy」整轮拒收。
+    """
+    return PRODUCTS_INTENT if str(manifest.get("mode") or "per-tick") == "intent" else PRODUCTS_PETICK
+
 #: 池化宽度**按机器物理核数推导**，不是写死值（2026-11-17，8 物理 / 16 逻辑，700 shard /
 #: 5,035,728 tick）：write 8w = 物理核数 8；verify-only 11w = ⌈11/8 × 物理核⌉。
 #: verify-only 只读重建可轻微过订阅（8w 8.23–8.50 s → 11w 7.51–7.89 s）；write 受盘回收
@@ -130,8 +146,8 @@ def verify_converter(job_dir: str | Path, manifest: dict) -> tuple[Path, str]:
     return p, want
 
 
-def _marker_ok(shard_dir: Path, converter_sha: str) -> bool:
-    """完成标记 + 三张产物齐全 + 转换器 sha 匹配 ⇒ 可复用。"""
+def _marker_ok(shard_dir: Path, converter_sha: str, products: tuple[str, ...]) -> bool:
+    """完成标记 + `products` 齐全 + 转换器 sha 匹配 ⇒ 可复用。"""
     marker = shard_dir / MARKER_NAME
     if not marker.is_file():
         return False
@@ -143,7 +159,7 @@ def _marker_ok(shard_dir: Path, converter_sha: str) -> bool:
         return False
     if str(meta.get("converter_sha256", "")) != converter_sha:
         return False
-    return all((shard_dir / n).is_file() for n in ("obs.npy", "scalars.npy", "extra.npy"))
+    return all((shard_dir / n).is_file() for n in products)
 
 
 def _link_or_copy(src: str, dst: str) -> str:
@@ -170,9 +186,9 @@ def _clean_stale_transaction(shard_dir: Path) -> None:
             old.rename(shard_dir)
 
 
-def _prepare_shard(shard_dir: Path, converter_sha: str) -> Path | None:
+def _prepare_shard(shard_dir: Path, converter_sha: str, products: tuple[str, ...]) -> Path | None:
     """开事务：返回待转换的临时目录；`None` = 标记命中，直接复用（不跑子进程）。"""
-    if _marker_ok(shard_dir, converter_sha):
+    if _marker_ok(shard_dir, converter_sha, products):
         return None
     _clean_stale_transaction(shard_dir)
     parent, name = shard_dir.parent, shard_dir.name
@@ -181,10 +197,10 @@ def _prepare_shard(shard_dir: Path, converter_sha: str) -> Path | None:
     return tmp
 
 
-def _finish_shard(shard_dir: Path, tmp: Path, converter_sha: str) -> None:
+def _finish_shard(shard_dir: Path, tmp: Path, converter_sha: str, products: tuple[str, ...]) -> None:
     """校验产物 → 写完成标记 → 原子换入（失败复位）。"""
     name = shard_dir.name
-    missing = [n for n in ("obs.npy", "scalars.npy", "extra.npy") if not (tmp / n).is_file()]
+    missing = [n for n in products if not (tmp / n).is_file()]
     if missing:
         raise ProtocolError(f"replay 转换器返回 0 但产物缺失（{name}: {missing}）——拒收")
     replay = tmp / "replay.json"
@@ -233,6 +249,7 @@ def _convert_tx(
     converter_sha: str,
     runtime: str,
     timeout_sec: float,
+    products: tuple[str, ...] = PRODUCTS_PETICK,
     submit: Callable[[Path], None] | None = None,
 ) -> bool:
     """事务化转换一个 shard；返回 True = 复用标记（未跑子进程）。
@@ -242,7 +259,7 @@ def _convert_tx(
     事务本身与两条路径无关：输入硬链接到 `<shard>.conv-tmp` → 转换 → 校验 + 写标记 →
     原子换入。**失败时原目录一字未动。**
     """
-    tmp = _prepare_shard(shard_dir, converter_sha)
+    tmp = _prepare_shard(shard_dir, converter_sha, products)
     if tmp is None:
         return True
     run = submit or (
@@ -253,7 +270,7 @@ def _convert_tx(
     ok = False
     try:
         run(tmp)
-        _finish_shard(shard_dir, tmp, converter_sha)
+        _finish_shard(shard_dir, tmp, converter_sha, products)
         ok = True
         return False
     except subprocess.TimeoutExpired as e:
@@ -275,6 +292,7 @@ def convert_shard(
     converter_sha: str,
     runtime: str,
     timeout_sec: float = SHARD_TIMEOUT_SEC,
+    products: tuple[str, ...] = PRODUCTS_PETICK,
 ) -> bool:
     """转换一个 shard（**一次性路径**）；返回 True = 复用标记（未跑子进程）。
 
@@ -286,6 +304,7 @@ def convert_shard(
         converter_sha=converter_sha,
         runtime=runtime,
         timeout_sec=timeout_sec,
+        products=products,
     )
 
 
@@ -388,6 +407,9 @@ def convert_replay_corpus(
     converter, conv_sha = verify_converter(job_dir, manifest)
     runtime = resolve_js_runtime()
     runtime_name = Path(runtime).name
+    # 产物集按语料线取（intent 没有 extra.npy）：验收侧的判据必须与转换器自判的 mode 同源，
+    # 否则 intent 语料会被「产物缺失 extra.npy」整轮拒收。
+    products = corpus_products(manifest)
     n_workers = convert_workers(workers, len(dirs), verify_only=verify_only)
     # ★ 2026-11-18：运行时**开场就报**，别等到转换完才在第一行里看见。这里也是「回落到 node」
     #   唯一会被人看见的地方 —— 之前只有末尾那行 `runtime=node`，读者得先意识到「本该是 bun」。
@@ -449,6 +471,7 @@ def convert_replay_corpus(
             converter_sha=conv_sha,
             runtime=runtime,
             timeout_sec=SHARD_TIMEOUT_SEC,
+            products=products,
             submit=lambda tmp: _submit_via_pool(tmp, sd.name),
         )
         return reused_one, time.monotonic() - t
@@ -626,12 +649,15 @@ __all__ = [
     "CONVERTER_NAME",
     "MARKER_NAME",
     "OBS_NAME",
+    "PRODUCTS_INTENT",
+    "PRODUCTS_PETICK",
     "REPLAY_NAME",
     "attach_converter",
     "convert_replay_corpus",
     "convert_shard",
     "convert_workers",
     "converter_sha",
+    "corpus_products",
     "prepass",
     "resolve_js_runtime",
     "verify_converter",

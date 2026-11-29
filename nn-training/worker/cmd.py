@@ -101,6 +101,14 @@ def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
         # （classic35 id 2000+）与语料血缘必须随命令走，否则 2000+i 在导出器侧
         # 走到 STAGES[2000] 未定义，整批静默 SKIP；远端 PPO 还会因缺 course_fp 拒收。
         _append_stage_lineage(cmd, args, stage)
+        # P1（plan/intent-replay-corpus.plan.md）：意图线的 replay 语料 —— 只产小字段 +
+        # replay 两成员，obs/scalars 由 worker 的转换器重建。闸门与 per-tick 完全同形
+        # （`not node_side` + `args.corpus_fmt`）：同机腿语料不上路，replay 零收益而盘上会
+        # 少 obs；判据的单一出处仍是 `trainer/loop_round_steps._resolve_corpus_fmt`。
+        # `--code-sha` 同一条分支：`replay_meta.codeSha` 只有 replay 语料才有，而 replay
+        # 恒为本机腿（node_side 一律 full），拿 hub 的 hash 当远端身份就是撒谎。
+        if not node_side and str(getattr(args, "corpus_fmt", "full") or "full") == "replay":
+            cmd += ["--corpus-fmt", "replay", "--code-sha", code_sha or local_code_sha()]
     else:
         cmd = [
             bun,

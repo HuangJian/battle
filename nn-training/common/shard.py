@@ -44,6 +44,17 @@ def replay_shard_files() -> tuple[str, ...]:
     return tuple(f for f in SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
 
 
+def intent_replay_shard_files() -> tuple[str, ...]:
+    """**意图线** + `corpus_fmt=replay` 的结果文件集（plan/intent-replay-corpus.plan.md D3）。
+
+    = `INTENT_SHARD_FILES` 去掉 obs/scalars（worker 的转换器从 replay 重建，intent 本来就
+    没有 `extra.npy`）+ replay 两成员。与 `replay_shard_files()` 的差别只在标签清单：
+    意图线的动作是 `a_intent`/`lp_intent` + `dt`，没有 `a_move`/`a_fire`/`metrics`。
+    """
+    drop = {"obs.npy", "scalars.npy"}
+    return tuple(f for f in INTENT_SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
+
+
 #: **可选** shard 文件（2026-10-20，B1 v6）：出现了才允许，**不强制要求**。
 #:
 #: v6 的三头 shard 多落这两列（`hold` 的动作与 logp），legacy 5/2 shard 没有它们。
@@ -140,15 +151,33 @@ RL_F16_FIELDS: tuple[str, ...] = ("lp_move", "lp_fire")
 
 
 # ---------------- 结果校验（先验后落盘的红线所在） ----------------
+def _is_intent_line(manifest: dict) -> bool:
+    """意图 RL 线的两条判据（`collector` 或 `a_intent.npy` 键）——`_shard_files_for` 与
+    `remote.replay_corpus.corpus_products` 共用，避免两处各写一份判据后漂开。"""
+    return manifest.get("collector") == "INTENT-RL" or "a_intent.npy" in manifest
+
+
+def _is_replay_fmt(manifest: dict) -> bool:
+    """`corpus_fmt=replay`（缺键 = full，与 `payload_slim`/`replay_corpus` 同口径）。"""
+    return str(manifest.get("corpus_fmt") or "full") == "replay"
+
+
 def _shard_files_for(manifest: dict) -> tuple:
     """BC 语料 shard（collector=BC-GOD）用 BC_SHARD_FILES；意图 RL shard（collector=
-    INTENT-RL）用 INTENT_SHARD_FILES；其余 per-tick SHARD_FILES。"""
+    INTENT-RL）用 INTENT_SHARD_FILES；其余 per-tick SHARD_FILES。
+
+    判据顺序（`plan/intent-replay-corpus.plan.md` D3）：`BC → intent+replay → intent →
+    replay → full`。**intent+replay 必须先于纯 intent** —— full 臂的 manifest 也带
+    `collector=INTENT-RL`，两者只能靠 `corpus_fmt` 区分（同 `_is_intent_line`）。
+    """
     if manifest.get("collector") == BC_COLLECTOR:
         return BC_SHARD_FILES
-    if manifest.get("collector") == "INTENT-RL" or "a_intent.npy" in manifest:
+    if _is_intent_line(manifest) and _is_replay_fmt(manifest):
+        return intent_replay_shard_files()
+    if _is_intent_line(manifest):
         return INTENT_SHARD_FILES
     # replay 语料（P2）：只少 obs/scalars/extra、多 replay 两成员。旧 manifest 无该键 = full。
-    if str(manifest.get("corpus_fmt") or "full") == "replay":
+    if _is_replay_fmt(manifest):
         return replay_shard_files()
     return SHARD_FILES
 

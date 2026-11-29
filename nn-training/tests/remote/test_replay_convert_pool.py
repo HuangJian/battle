@@ -284,3 +284,57 @@ def test_pool_width_and_readout_follow_workers(
     # 显式 width 覆盖（同样受 shard 数约束）
     got2 = rc.convert_replay_corpus(job, shards, man, workers=3, pool_factory=fake_factory)
     assert seen == [2, 2] and got2['convert_workers'] == 2
+
+
+# ---------------- 意图线（plan/intent-replay-corpus.plan.md P1）----------------
+#: 只写 obs/scalars 的假转换器 —— 意图线的真实形态（`INTENT_SHARD_FILES` 里没有 extra）。
+CONV_INTENT = """\
+import sys, json
+from pathlib import Path
+import numpy as np
+args = sys.argv[1:]
+d = Path(args[args.index('--shard-dir') + 1])
+n = json.loads((d / 'replay_meta.json').read_text(encoding='utf-8'))['nSamples']
+np.save(d / 'obs.npy', np.zeros((n, 2), dtype=np.uint8))
+np.save(d / 'scalars.npy', np.zeros((n, 3), dtype=np.float32))
+print('ok')
+"""
+
+
+def _intent_job(tmp_path: Path) -> tuple[Path, dict, list[Path]]:
+    job, man, shards = _job(tmp_path, n_shards=1)
+    conv = CONV_INTENT.encode()
+    (job / rc.CONVERTER_NAME).write_bytes(conv)
+    man['mode'] = 'intent'
+    man['replay_converter_sha256'] = _sha(conv)
+    return job, man, shards
+
+
+def test_corpus_products_follow_the_policy_line() -> None:
+    """产物集由 job manifest 的 `mode` 决定（intent 没有 extra.npy）。"""
+    assert rc.corpus_products({'mode': 'intent'}) == ('obs.npy', 'scalars.npy')
+    assert rc.corpus_products({'mode': 'per-tick'}) == rc.PRODUCTS_PETICK
+    assert rc.corpus_products({}) == rc.PRODUCTS_PETICK, '缺键 = per-tick（与 corpus_fmt 同口径）'
+
+
+def test_intent_line_converts_without_extra(tmp_path: Path) -> None:
+    """意图线：转换成功、无 extra.npy、标记可复用（第二遍全 reused）。"""
+    job, man, shards = _intent_job(tmp_path)
+    got = rc.convert_replay_corpus(job, shards, man)
+    assert got['convert_jobs'] == 1 and got['reused'] == 0
+    d = shards[0]
+    assert (d / 'obs.npy').is_file() and (d / 'scalars.npy').is_file()
+    assert not (d / 'extra.npy').exists(), 'intent 清单里没有 extra.npy ⇒ 不该出现'
+    assert (d / rc.MARKER_NAME).is_file()
+    again = rc.convert_replay_corpus(job, shards, man)
+    assert again['reused'] == 1 and again['convert_jobs'] == 0
+
+
+def test_petick_line_still_demands_extra(tmp_path: Path) -> None:
+    """反向：同一份「不写 extra」的转换器在 per-tick 线上必须被拒 —— 验收不能靠宽容放过。"""
+    job, man, shards = _job(tmp_path, n_shards=1)  # 无 mode ⇒ per-tick
+    conv = CONV_INTENT.encode()
+    (job / rc.CONVERTER_NAME).write_bytes(conv)
+    man['replay_converter_sha256'] = _sha(conv)
+    with pytest.raises(rc.ProtocolError, match='extra'):
+        rc.convert_replay_corpus(job, shards, man)

@@ -321,3 +321,37 @@ def test_write_shard_persists_optional_files(tmp_path) -> None:
     out2 = tmp_path / "rl_s3_seed8"
     shard_mod.write_shard(files2, m, str(out2))
     assert {p.name for p in out2.iterdir()} == set(shard_mod.SHARD_FILES) | {"manifest.json"}
+
+
+def test_intent_replay_member_set() -> None:
+    """意图线 + replay（plan/intent-replay-corpus.plan.md D3）：清单少 obs/scalars、多 replay 两成员。
+
+    只断**公开清单**；分支选择（`_shard_files_for` 的判据顺序）由下面那条用例从
+    `validate_result` 的行为面钉住 —— 预算要求「断言可观察行为而不是私有量」。
+    """
+    want = tuple(f for f in INTENT if f not in ("obs.npy", "scalars.npy"))
+    assert tuple(shard_mod.intent_replay_shard_files()) == (*want, "replay.json", "replay_meta.json")
+
+
+def test_validate_result_accepts_intent_replay_fileset() -> None:
+    """结果容器校验认意图 replay，且分支顺序是 `intent+replay → intent → replay`。
+
+    1. 意图 replay 成员集 + 带 `corpus_fmt=replay` 的意图 manifest ⇒ 通过；
+    2. 同一份成员集混进 `obs.npy` ⇒ 清单外拒收（full 臂的意图清单没有被顶掉）；
+    3. 缺一个 replay 成员 ⇒ 拒收（required 是硬的）；
+    4. **per-tick 的 replay 清单**（带 a_move/metrics）在意图 manifest 下 ⇒ 拒收
+       （证明 intent+replay 先命中，没落到 `replay_shard_files()`）；
+    5. 同一份意图 replay 成员集放到**缺 corpus_fmt**（= full）的意图 manifest 下 ⇒ 拒收
+       （证明纯 intent 分支要 obs/scalars，没被 replay 分支顶掉）。
+    """
+    man = {"wver": "w1", "stage": 2, "seed": 5, "collector": "INTENT-RL", "corpus_fmt": "replay"}
+    files = {name: b"\x00\x01" for name in shard_mod.intent_replay_shard_files()}
+    assert shard_mod.validate_result(man, files, "w1", {(2, 5)}, set()) is None
+    mixed = {**files, "obs.npy": b"\x00"}
+    assert shard_mod.validate_result(man, mixed, "w1", {(2, 5)}, set()) is not None
+    lack = {k: v for k, v in files.items() if k != "replay_meta.json"}
+    assert shard_mod.validate_result(man, lack, "w1", {(2, 5)}, set()) is not None
+    petick_replay = {name: b"\x00\x01" for name in shard_mod.replay_shard_files()}
+    assert shard_mod.validate_result(man, petick_replay, "w1", {(2, 5)}, set()) is not None
+    full_intent = {"wver": "w1", "stage": 2, "seed": 5, "collector": "INTENT-RL"}
+    assert shard_mod.validate_result(full_intent, files, "w1", {(2, 5)}, set()) is not None
