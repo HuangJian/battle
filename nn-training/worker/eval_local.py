@@ -363,6 +363,8 @@ class EvalGameSpec:
     #: Hybrid opening（一次性课程评估 `--opening-connect`）：与节点 agent 同口径；
     #: 激活时**绕开长驻池**（池 worker 的旗标在启动时就固定了）。
     opening_connect: bool = False
+    #: intent target 规则（2026-11-29）：空 = nearest；`defense` 透传为 `--target-mode`。
+    target_mode: str = ""
 
 
 def run_local_eval_game(spec: EvalGameSpec) -> dict:
@@ -405,6 +407,12 @@ def run_local_eval_game(spec: EvalGameSpec) -> dict:
     # T1.2：非 nn 策略透传（god 局权重文件不需要，export 侧忽略 --weights）。
     if spec.policy and spec.policy != "nn":
         cmd += ["--policy", spec.policy]
+    # intent / hier-option 的执行器权重与 `--weights`（学生权重）分开，必须指向同一份快照。
+    if spec.policy in ("intent-exec", "hier-option"):
+        cmd += ["--intent-weights", spec.weights_snapshot]
+    # intent target 规则：仅 defense 透传（nearest 命令逐字节不变）。
+    if spec.target_mode == "defense":
+        cmd += ["--target-mode", "defense"]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:

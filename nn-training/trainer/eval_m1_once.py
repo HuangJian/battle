@@ -54,7 +54,7 @@ sys.stdout = sys.stderr
 #: 可经 agent 分派的 policy（kind 见 trainer/batch_plan.KIND_FOR_POLICY；`trainer.batch_eval`
 #: 只是它的再导出门面，S25/B1 起实现住 `biz/batch_plan.py`）。其余 policy
 #: （intent / intent-oracle / goal-god）无远端对应物，TS 侧只在本机跑，不进这里。
-DISPATCHABLE = ("nn", "intent-exec", "goal", "god")
+DISPATCHABLE = ("nn", "intent-exec", "hier-option", "goal", "god")
 
 
 def _log(msg: str) -> None:
@@ -124,6 +124,9 @@ def to_m1_row(row: dict) -> dict:
         "playerLevel": row.get("playerLevel"),
         "cellsVisited": row.get("cellsVisited"),
         "scorable": scorable,
+        # 实验臂身份（intent_target）：只有 defense / option 线才有；旧行无键。
+        **({"targetMode": row["targetMode"]} if row.get("targetMode") else {}),
+        **({"optionTelemetry": row["optionTelemetry"]} if row.get("optionTelemetry") else {}),
     }
 
 
@@ -189,6 +192,8 @@ def main() -> int:
         mode="per-tick",
         out="",
         eval_window_sec=float(spec.get("windowSec") or 86400),
+        # intent target 规则：空 = nearest；defense 只对 policy=hier-option。
+        target_mode=str(spec.get("targetMode") or ""),
     )
     bun = shutil.which("bun") or "bun"
     epoch = common.codehash.compute_engine_epoch()

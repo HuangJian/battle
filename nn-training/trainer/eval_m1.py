@@ -159,6 +159,13 @@ def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> d
     """
     seeds = args.eval_seeds
     policy = "goal" if args.goal else intent_eval_policy(rl_path)
+    target_mode = str(getattr(args, "intent_target", "nearest") or "nearest")
+    # hier-option 是 local-only（m1-eval 的 DIST_POLICIES 不含它）：旧命令恒带
+    # --dist-nodes，会让 m1-eval 直接 exit 2。defense 是同一批本地任务，不改变这一点。
+    dist_flags = ["--no-dist"] if policy == "hier-option" else [
+        "--dist-nodes",
+        "nn-training/rl-config.json",
+    ]
     stage_ids = _eval_stage_ids(args)
     sj_path = _write_eval_stage_json(args, stage_ids) if stage_ids else None
     if sj_path is not None:
@@ -182,11 +189,12 @@ def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> d
             policy,
             "--goal-weights" if args.goal else "--intent-weights",
             rl_path,
-            "--dist-nodes",
-            "nn-training/rl-config.json",
+            *dist_flags,
             "--workers",
             str(max(2, min(8, args.workers))),
         ]
+        if policy == "hier-option" and target_mode == "defense":
+            cmd += ["--target-mode", "defense"]
     else:
         log(
             "WARN intent eval: 无课程 level / 非自定义关 ⇒ legacy 面板 "
@@ -208,11 +216,12 @@ def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> d
             policy,
             "--goal-weights" if args.goal else "--intent-weights",
             rl_path,
-            "--dist-nodes",
-            "nn-training/rl-config.json",
+            *dist_flags,
             "--workers",
             str(max(2, min(8, args.workers))),
         ]
+        if policy == "hier-option" and target_mode == "defense":
+            cmd += ["--target-mode", "defense"]
     attempts = 0
     while True:
         attempts += 1
@@ -328,6 +337,14 @@ def dispatch_eval_bg_m1(
                     it=it,
                     wver16=_wver16,
                     policy="goal" if args.goal else intent_eval_policy(rl_path),
+                    target_mode=(
+                        "defense"
+                        if str(getattr(args, "intent_target", "nearest") or "nearest")
+                        == "defense"
+                        and not args.goal
+                        and intent_eval_policy(rl_path) == "hier-option"
+                        else ""
+                    ),
                 )
                 log(f"eval it{it}: m1 per-game rows={n_rows} -> eval_log.jsonl")
             except Exception as e_rows:
@@ -349,6 +366,14 @@ def dispatch_eval_bg_m1(
                 row["baseline"] = baseline
                 row["delta"] = round(float(wr) - baseline, 4) if wr is not None else None
                 row["panel"] = er.get("panel") or "legacy"
+                # 实验臂身份：只有 defense 写（nearest 旧 summary 形状不变）。
+                if (
+                    str(getattr(args, "intent_target", "nearest") or "nearest")
+                    == "defense"
+                    and not args.goal
+                    and intent_eval_policy(rl_path) == "hier-option"
+                ):
+                    row["targetMode"] = "defense"
                 append_jsonl(eval_log, row)
 
             settle_eval_summary(

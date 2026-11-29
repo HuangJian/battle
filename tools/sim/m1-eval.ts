@@ -48,6 +48,8 @@ import {
 } from './simulation-runner'
 import type { SimTask, SimTaskResult } from './sim-worker'
 import type { ModifierLevel } from './intent-option-search'
+import { OPTION_DIM, type OptionTargetMode } from '../../src/ai/intent/options'
+import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import {
@@ -162,6 +164,24 @@ async function main(): Promise<void> {
     process.stderr.write(
       '[m1-eval] --suppress-useless-fire 与 --suppress-lead-miss-fire 同机制，不得同时开启\n',
     )
+    process.exit(2)
+  }
+  // intent_target 实验：target 规则只服务 6 维 option 线；其他 policy 给了就响亮退出，
+  // 不能让 worker 静默忽略（否则两臂实际跑同一条 nearest 规则）。
+  const targetModeRaw = arg('target-mode', 'nearest')!
+  if (targetModeRaw !== 'nearest' && targetModeRaw !== 'defense') {
+    process.stderr.write(`[m1-eval] --target-mode 非法（${targetModeRaw}；只认 nearest|defense）\n`)
+    process.exit(2)
+  }
+  const targetMode = targetModeRaw as OptionTargetMode
+  if (targetMode === 'defense' && policy !== 'hier-option') {
+    process.stderr.write('[m1-eval] --target-mode defense 只支持 --policy hier-option\n')
+    process.exit(2)
+  }
+  // option 线诊断（IB/HOLD 窗口数、威胁窗口、targetId 命中/丢失）：只对 hier-option 有定义。
+  const wantOptionTelemetry = flag('option-telemetry')
+  if (wantOptionTelemetry && policy !== 'hier-option') {
+    process.stderr.write('[m1-eval] --option-telemetry 只支持 --policy hier-option\n')
     process.exit(2)
   }
   const weightsDir = arg('weights-dir')
@@ -332,6 +352,8 @@ async function main(): Promise<void> {
         riskGated,
         baseCadence: baseCadence || undefined,
         dangerCadence: dangerCadence || undefined,
+        intentTargetMode: policy === 'hier-option' ? targetMode : undefined,
+        recordOptionTelemetry: wantOptionTelemetry || undefined,
         // P′-0：B8/B10 与 branchTotals 透传（默认关 = 旧行为）。
         suppressUselessFire: suppressUselessFire || undefined,
         suppressLeadMissFire: suppressLeadMissFire || undefined,
@@ -768,6 +790,8 @@ async function main(): Promise<void> {
         ? resolve(intentWeights)
         : null,
     playerLevel: playerLevel ?? null,
+    // intent_target 实验臂身份：defense 才写（nearest 报告保持旧形状）；不从 wver 推断。
+    ...(targetMode === 'defense' ? { targetMode } : {}),
     openingConnect: false, // m1-eval 不套 OpeningController（NN 的历史 39.7% 走训练评估链）
     dodge: policy === 'nn' ? 'none' : 'builtin',
     // P′-2a-B：搜索臂必须自描述（H / 搜索周期随读数走）。
@@ -800,6 +824,8 @@ async function main(): Promise<void> {
     perStage: stageReports,
     // P′-0：--branch-totals 时给出跨局汇总（逐 key 求和；P′-1 的 branchCounts 表）。
     ...(wantBranchTotals ? { branchTotals: sumBranchTotals(results) } : {}),
+    // option 线诊断：IB/HOLD 窗口是否足够支撑 target 规则比较（阶段 0 筛查的准入读数）。
+    ...(wantOptionTelemetry ? { optionTelemetry: sumOptionTelemetry(results) } : {}),
     /**
      * 逐局行（EvalBench D5(a) 入账用：eval_m1.py 逐行写 eval_log.jsonl）。
      * m1 跑的是 sim-worker（非 export-eval-game），天然缺 playerHits/enemyHits/
@@ -901,6 +927,29 @@ export function sumBranchTotals(
   for (const r of results) {
     if (!r?.branchTotals) continue
     for (const [k, v] of Object.entries(r.branchTotals)) out[k] = (out[k] ?? 0) + v
+  }
+  return out
+}
+
+/** option 线逐局诊断求和（slotWindows 逐槽相加；缺 telemetry 的局跳过）。 */
+export function sumOptionTelemetry(
+  results: Array<{ optionTelemetry?: OptionTelemetry } | undefined>,
+): OptionTelemetry {
+  const out: OptionTelemetry = {
+    replans: 0,
+    threatened: 0,
+    slotWindows: Array<number>(OPTION_DIM).fill(0),
+    enemyTargetWindows: 0,
+    targetLost: 0,
+  }
+  for (const r of results) {
+    const t = r?.optionTelemetry
+    if (!t) continue
+    out.replans += t.replans
+    out.threatened += t.threatened
+    out.enemyTargetWindows += t.enemyTargetWindows
+    out.targetLost += t.targetLost
+    for (let i = 0; i < out.slotWindows.length; i++) out.slotWindows[i] += t.slotWindows[i] ?? 0
   }
   return out
 }

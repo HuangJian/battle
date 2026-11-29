@@ -94,6 +94,9 @@ def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
             "--replan",
             str(getattr(args, "replan", 30)),
         ]
+        # intent_target 实验（2026-11-29）：只有 defense 追加；nearest 命令逐字节不变。
+        if str(getattr(args, "intent_target", "nearest") or "nearest") == "defense":
+            cmd += ["--target-mode", "defense"]
         # M1d / D14（2026-11-28，P′-4a）：意图线与 per-tick 同规——自定义关
         # （classic35 id 2000+）与语料血缘必须随命令走，否则 2000+i 在导出器侧
         # 走到 STAGES[2000] 未定义，整批静默 SKIP；远端 PPO 还会因缺 course_fp 拒收。

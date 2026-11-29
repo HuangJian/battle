@@ -16,6 +16,7 @@ import {
   parseCourseJsonc,
   parseWeightSpec,
   stripTrailingCommas,
+  sumOptionTelemetry,
 } from '../tools/sim/eval-course-ckpt'
 
 describe('eval-course-ckpt JSONC 管线', () => {
@@ -101,6 +102,54 @@ describe('spec 构造（透传给 Python 引擎的参数）', () => {
     expect(explicit.distCfgPath).toBe('nn-training/rl-config.json')
     expect(explicit.noNodes).toBe(true)
     expect(explicit.policy).toBe('nn')
+  })
+
+  it('hier-option 的 targetMode：只有 defense 写进 spec（nearest 缺省零漂移）', () => {
+    const base = {
+      course: 'nn-training/curricula/hier-option-3x4.jsonc',
+      weights: [{ label: 'it391', path: 'tmp/w.json' }],
+      games: 700,
+      seed0: 2000000001,
+      policy: 'hier-option' as const,
+      iterId: 'def',
+      runDir: 'tmp/def.run',
+      out: 'tmp/def.jsonl',
+      noNodes: false,
+    }
+    expect(buildSpec({ ...base, targetMode: 'defense' }).targetMode).toBe('defense')
+    expect('targetMode' in buildSpec({ ...base, targetMode: 'nearest' })).toBe(false)
+  })
+
+  it('sumOptionTelemetry：逐局求和，缺诊断的局跳过', () => {
+    const sum = sumOptionTelemetry([
+      {
+        optionTelemetry: {
+          replans: 10,
+          threatened: 3,
+          slotWindows: [1, 2, 3, 4, 5, 6],
+          enemyTargetWindows: 2,
+          targetLost: 1,
+        },
+      },
+      {},
+      {
+        optionTelemetry: {
+          replans: 5,
+          threatened: 1,
+          slotWindows: [2, 1, 1, 1, 0, 0],
+          enemyTargetWindows: 3,
+          targetLost: 0,
+        },
+      },
+    ])
+    expect(sum).toMatchObject({
+      replans: 15,
+      threatened: 4,
+      slotWindows: [3, 3, 4, 5, 5, 6],
+      enemyTargetWindows: 5,
+      targetLost: 1,
+    })
+    expect(sumOptionTelemetry([{}])).toBeNull()
   })
 })
 

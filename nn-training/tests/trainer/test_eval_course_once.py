@@ -106,6 +106,35 @@ def test_to_tool_row_does_not_fabricate_missing_columns() -> None:
     assert row["firstHitKind"] is None
 
 
+def test_to_tool_row_passes_arm_identity_when_present() -> None:
+    """defense / option telemetry 是实验臂身份：只有 B 层行带键时才过桥。"""
+    raw = {
+        "stage": 2000,
+        "seed": 5,
+        "outcome": "stage_clear",
+        "win": 1,
+        "cleared": 1,
+        "targetMode": "defense",
+        "optionTelemetry": {"replans": 3},
+        "ckpt_sha16": "abc",
+    }
+    meta = {("abc", 2000, 5): {"label": "it391", "weightIdx": 0, "stageName": "s"}}
+    row = eco._to_tool_row(raw, meta, 1, 5, 1)
+    assert row["targetMode"] == "defense"
+    assert row["optionTelemetry"] == {"replans": 3}
+
+
+def test_knobs_resolve_level_reference() -> None:
+    """`level: classic35` 课程必须走 load_course 解析（裸 JSONC 会误判「无自定义关」）。"""
+    course = ROOT / "nn-training" / "curricula" / "hier-option-3x4.jsonc"
+    knobs = eco._course_once_knobs(str(course), {})
+    assert knobs is not None
+    assert len(knobs.stages) == 35
+    assert knobs.difficulty == "hard"
+    assert knobs.max_ticks == 36000
+    assert knobs.lives == 3 and knobs.level == 0
+
+
 def test_reset_run_ledgers_clears_both_ledgers(tmp_path) -> None:
     """runDir 复用时两个账本都要清（否则 provenance 会被上一轮的记录污染）。
 

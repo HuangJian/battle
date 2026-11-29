@@ -15,10 +15,13 @@ import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
 import { START_LIVES } from '../../src/constants'
-import { OPTION_DIM } from '../../src/ai/intent/options'
+import { OPTION_DIM, type OptionTargetMode } from '../../src/ai/intent/options'
 import { HierOptionExecutor, argmaxOptionSlot } from '../../src/nn/hier-option-executor'
 import { cloneWorld } from '../../src/snapshot/WorldSerializer'
 import { canonicalizeIds } from '../support/canonicalize-ids'
+import { DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
+import { runSimulation } from '../../tools/sim/simulation-runner'
+import { runEvalOne } from '../../tools/sim/export-eval-game'
 
 function makeWorld(seed: number): World {
   const world = new World()
@@ -35,11 +38,13 @@ function makeWorld(seed: number): World {
 function makeExec(
   seed: number,
   pick: (tick: number) => number,
+  targetMode: OptionTargetMode = 'nearest',
 ): { world: World; exec: HierOptionExecutor; sim: Simulation } {
   const world = makeWorld(seed)
   const exec = new HierOptionExecutor(world, {
     rlPick: (_obs, _scal, _inj, tick) => pick(tick),
     replanEvery: 30,
+    targetMode,
   })
   const sim = new Simulation(world, exec)
   exec.reset()
@@ -84,6 +89,42 @@ describe('P′-4a HierOptionExecutor', () => {
     expect(b.exec.slotTrace).toEqual(a.exec.slotTrace)
   })
 
+  it('targetMode=defense 同 seed 双跑逐字节一致（World + slotTrace）', () => {
+    const seed = 20261204
+    const a = makeExec(seed, (tick) => (tick % 120 < 60 ? 2 : 4), 'defense')
+    const b = makeExec(seed, (tick) => (tick % 120 < 60 ? 2 : 4), 'defense')
+    for (let t = 0; t < 900; t++) {
+      if (a.world.state !== 'playing' || b.world.state !== 'playing') break
+      a.sim.tick()
+      a.exec.endFrame()
+      b.sim.tick()
+      b.exec.endFrame()
+    }
+    expect(canonicalizeIds(cloneWorld(b.world))).toEqual(canonicalizeIds(cloneWorld(a.world)))
+    expect(b.exec.slotTrace).toEqual(a.exec.slotTrace)
+  })
+
+  it('optionTelemetry：窗口计数自洽；nearest 不产生敌目标/丢失计数', () => {
+    const run = (mode: OptionTargetMode) => {
+      const { exec, sim, world } = makeExec(20261204, (tick) => (tick % 120 < 60 ? 2 : 4), mode)
+      for (let t = 0; t < 900; t++) {
+        if (world.state !== 'playing') break
+        sim.tick()
+        exec.endFrame()
+      }
+      return exec.optionTelemetry()
+    }
+    const def = run('defense')
+    expect(def.replans).toBeGreaterThan(0)
+    expect(def.slotWindows.reduce((a, b) => a + b, 0)).toBe(def.replans)
+    expect(def.slotWindows).toHaveLength(OPTION_DIM)
+    expect(def.enemyTargetWindows).toBeGreaterThanOrEqual(0)
+    expect(def.targetLost).toBeLessThanOrEqual(def.enemyTargetWindows)
+    const near = run('nearest')
+    expect(near.enemyTargetWindows).toBe(0)
+    expect(near.targetLost).toBe(0)
+  })
+
   it('非 6 维权重构造期拒绝', () => {
     const world = makeWorld(20261203)
     // intent-golden 是现役 8 意图档（intentDim=8）——option 线必须响亮拒绝。
@@ -98,5 +139,45 @@ describe('P′-4a HierOptionExecutor', () => {
       params: golden.params,
     })
     expect(() => new HierOptionExecutor(world, { weightsText })).toThrow(/intentDim=8/)
+  })
+
+  it('eval-course 与 m1 引擎同 seed 逐局一致（出生/死亡帧不额外 decide）', () => {
+    // 2026-11-29 现场：export-eval-game 在 spawnTimer>0 的帧仍调 isStopTick/isFireTick，
+    // 给 HierOptionExecutor 多一次 decide() ⇒ 同一 seed 在 243/700 局上与 m1-eval 分叉。
+    // 该 seed 的首个 replan(30) 落在出生护盾内，正好能抓住回归。
+    const seed = 2000000009
+    const si = 1
+    const weightsPath = 'nn-training/weights/hier-option-3/hier-option-3.it391.20261129-051546.json'
+    const weightsText = readFileSync(weightsPath, 'utf8')
+    const a = runSimulation({
+      seed,
+      stage: STAGES[si],
+      difficulty: 'hard',
+      godAIParams: DEFAULT_GOD_AI_PARAMS,
+      playerLevel: 0,
+      stageIndex: si,
+      maxTicks: 36000,
+      policy: 'hier-option',
+      intentWeightsDir: weightsPath,
+    })
+    const b = runEvalOne(
+      si,
+      STAGES[si],
+      seed,
+      'hard',
+      36000,
+      '{}',
+      'hier-option',
+      weightsText,
+      '',
+      0,
+      0,
+      null,
+      0,
+    )
+    expect(b.outcome).toBe(a.outcome)
+    expect(b.ticks).toBe(a.ticks)
+    expect(b.kills).toBe(a.finalState.killCount)
+    expect(b.lives).toBe(a.finalState.lives)
   })
 })

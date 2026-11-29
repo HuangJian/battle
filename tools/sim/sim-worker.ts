@@ -19,6 +19,7 @@ import {
 } from './simulation-runner'
 import type { GodAIParams } from '../../src/ai/GodAIInput'
 import type { ModifierLevel } from './intent-option-search'
+import type { OptionTargetMode } from '../../src/ai/intent/options'
 import type { StageData } from '../../src/types'
 
 export interface SimTask {
@@ -91,6 +92,10 @@ export interface SimTask {
   modifierLevel?: ModifierLevel
   /** M7① risk-gated（Q7）：危险窗口 cadence 动态压缩。 */
   riskGated?: boolean
+  /** intent 执行器 target 规则（仅 hier-option；缺省 nearest = 旧行为）。 */
+  intentTargetMode?: OptionTargetMode
+  /** 返回 option 线每局诊断（replan/威胁/槽窗口/目标命中；只读，默认关）。 */
+  recordOptionTelemetry?: boolean
   baseCadence?: number
   dangerCadence?: number
   /** Weights directory for the 'nn' policy (auto-discovers latest). */
@@ -138,6 +143,8 @@ export interface SimTaskResult {
   replayResult?: SimResult
   /** P′-0：本局 branchCounts 快照（only when the task requested branchTotals）。 */
   branchTotals?: Record<string, number>
+  /** option 线每局诊断（only when the task requested recordOptionTelemetry）。 */
+  optionTelemetry?: SimResult['optionTelemetry']
 }
 
 declare var self: Worker
@@ -179,6 +186,8 @@ self.onmessage = (event: MessageEvent<SimTask>) => {
       riskGated: task.riskGated,
       baseCadence: task.baseCadence,
       dangerCadence: task.dangerCadence,
+      intentTargetMode: task.intentTargetMode,
+      recordOptionTelemetry: task.recordOptionTelemetry === true,
     })
     msg = {
       id: task.id,
@@ -213,6 +222,7 @@ self.onmessage = (event: MessageEvent<SimTask>) => {
     if (task.threatLedger === true) msg.ledger = result.ledger
     if (task.powerupCensus === true) msg.powerupCensus = result.powerupCensus
     if (task.branchTotals === true) msg.branchTotals = result.branchTotals
+    if (task.recordOptionTelemetry === true) msg.optionTelemetry = result.optionTelemetry
   } catch {
     msg = { id: task.id, ok: false, outcome: 'error', ticks: 0, killCount: 0, baseAlive: false }
   }

@@ -130,8 +130,9 @@ def test_dispatchable_policies_match_kind_table() -> None:
     """可分派集合与 kind 分桶表必须互相对得上（kind 错 = 一律 409，静默全 error）。"""
     from trainer.batch_eval import KIND_FOR_POLICY, kind_for_policy
 
-    assert set(emo.DISPATCHABLE) == {"nn", "intent-exec", "goal", "god"}
+    assert set(emo.DISPATCHABLE) == {"nn", "intent-exec", "hier-option", "goal", "god"}
     assert kind_for_policy("intent-exec") == "intent"
+    assert kind_for_policy("hier-option") == "intent"
     assert kind_for_policy("goal") == "goal"
     assert kind_for_policy("nn") == "rollout"
     assert kind_for_policy("god") == "rollout"

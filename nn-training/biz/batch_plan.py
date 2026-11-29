@@ -137,6 +137,10 @@ def eval_rules_reject_reason(args: object, ping: dict) -> str | None:
         return "缺 openingConnectSupport 能力位（旧 agent）——hybrid opening 任务被拒；不降级"
     if bool(getattr(args, "decision_events", False)) and not node_supports_decision_events(ping):
         return "缺 decisionEventsSupport 能力位（旧 agent）——事件任务被拒；不降级"
+    if str(getattr(args, "target_mode", "") or "") == "defense" and (
+        ping.get("targetModeSupport") is not True
+    ):
+        return "缺 targetModeSupport 能力位（旧 agent）——defense target 任务被拒；不降级"
     return None
 
 
@@ -149,6 +153,8 @@ def eval_rule_kwargs(args: object) -> dict:
         "suppress_lead_miss_fire": bool(getattr(args, "suppress_lead_miss_fire", False)),
         # Hybrid opening：eval/deploy 与训练 rollout 共用的 policy wrapper。
         "opening_connect": bool(getattr(args, "opening_connect", False)),
+        # intent target 规则（2026-11-29）：空 = nearest；defense 只对 hier-option 有意义。
+        "target_mode": str(getattr(args, "target_mode", "") or ""),
     }
 
 
@@ -160,6 +166,7 @@ KIND_FOR_POLICY: dict[str, str] = {
     "nn": "rollout",
     "god": "rollout",
     "intent-exec": "intent",
+    "hier-option": "intent",
     "goal": "goal",
     "goal-god": "rollout",
 }

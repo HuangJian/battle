@@ -8,6 +8,26 @@
 
 ---
 
+## §79 intent target 规则 `intent_target`（nearest/defense）：执行器语义、血缘与能力位（2026-11-29）
+
+- **口径**：`intent_target` 是**执行器 target 规则**，不是学习头：nearest（缺省）= IB 受威胁打离玩家最近敌、
+  HOLD 用离玩家最近锚点；defense = IB 受威胁打离基地最近敌（`targetId` 逐 tick 追踪，目标消失回退子链）、
+  HOLD 锚点换到该敌最近的一侧（仍是环外格）。HUNT 与奖励/PPO/任务侧零改动。
+- **接线**：课程 `intent_target` → `flat_overrides` → `args.intent_target` → `worker/cmd.py --target-mode`（仅 defense）
+  → `export-intent-rollout`；远端 rollout 走 `FetchTaskSpec.target_mode` → `?targetMode=defense` → sampler-agent
+  → `export-eval-game/export-intent-rollout --target-mode`。评估同规：`eval-course-ckpt --policy hier-option
+  --target-mode defense` → Python `BatchEvalRunner`（池化/集群）→ 本地/远端 eval 命令。
+- **wver 与血缘**：`targetMode` **不进 wver**（wver 恒 = 权重 sha，不同臂同权重同 wver 是有意的）；defense
+  **才进** `corpus_identity_fp`（nearest 存量指纹零漂移）。实验臂身份放 report/summary/逐局行的 `targetMode`，
+  两臂必须不同 `--out`/`--traj`（AGENTS §15.5）。
+- **能力位**：sampler-agent `/v1/ping.targetModeSupport`；旧 agent 缺位时 `eval_rules_reject_reason` /
+  `check_node_capabilities` **fail-closed 拒派**，不静默跑 nearest。
+- **评估读数**：hier-option 报告默认带 `optionTelemetry`（replans / threatened / 6 槽窗口 / enemyTargetWindows /
+  targetLost）；`eval-course-ckpt` 汇总打一行，用于检查 IB/HOLD 窗口是否足够支撑比较（<200 不下结论）。
+- **验证**：`tests/intent-options.test.ts`、`tests/nn/hier-option-executor.test.ts`、`tests/eval-course-ckpt.test.ts`、
+  `tests/agent/decision-events-taskkey.test.ts`、`nn-training/tests/{worker/test_rl_cmd,worker/test_inference_rules_course,
+  trainer/test_eval_m1_pool,trainer/test_eval_m1_once,biz/test_course_env_override}.py`。
+
 ## §78 远端 PPO 接 intent：三处 mode 红线解冻 + worker 注入（2026-11-28）
 
 `hier-option-3` 开课报 `SystemExit: mode='intent' 无远端 PPO 实现`。根因不是控制台，而是训练栈三处「仅 per-tick」红线 + `remote/train_core.py` 只有 per-tick 的建网/装载/更新/产物链。

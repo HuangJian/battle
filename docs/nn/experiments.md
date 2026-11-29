@@ -7,6 +7,54 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §174 intent 守家目标变体 `intent_target=defense`：700 局配对筛查 **+3.43pp / LCB +0.57**（预注册通过）；同时修掉 eval-course 的 spawn 期多余 decide（2026-11-29）
+
+**背景**：per-tick 线已被 700 局证明平台化（g11.it580 41.3%，再开 per-tick 课只是烧算力）。
+并行 A/B 的唯一变量改为 option 执行器的 target 规则：nearest（控制臂）vs defense（处理臂，
+IB 受威胁打「离基地最近敌」+ `targetId` 逐 tick 追踪，HOLD 锚点换到该敌最近的一侧）。
+同起点 it391、同 30 拍 replan、同奖励/PPO/样本量；任务侧零改动。
+
+**实现**：`OptionTargetMode`（`src/ai/intent/options.ts`）→ `HierOptionExecutor` → rollout / m1-eval /
+`export-eval-game`；课程 `intent_target` → `flat_overrides` → `args.intent_target` → `worker/cmd.py`
+（仅 defense 追加 `--target-mode`）；远端 `FetchTaskSpec.target_mode` → `?targetMode=defense` →
+sampler-agent（`targetModeSupport` fail-closed）；评估走 `tools/sim/eval-course-ckpt.ts --policy hier-option
+--target-mode`（Python `BatchEvalRunner` 池化/集群）。defense 才进 `corpus_identity_fp`，wver 保持权重 sha。
+
+**阶段 0（预注册判据见 `plan/hier-options-prereg.v1.json` `p_def`）**：固定 it391，classic35 / hard /
+35 关 × seeds 2000000001-20 = 700 局，nearest 与 defense 各一遍，逐 (stage,seed) 配对：
+
+| 读数 | 值 |
+|---|---|
+| nearest | 221/700 = **31.57%** |
+| defense | 245/700 = **35.00%** |
+| 配对差 | **+3.43pp**（def-only 108 / near-only 84） |
+| McNemar 单侧 | **p = 0.0483** |
+| stage-cluster bootstrap 95% LCB | **+0.57pp**（10000 次，seed 20261129） |
+| IB/HOLD replan 窗口 | nearest 14,853 / defense 14,255（≫200 准入线） |
+| telemetry | defense `enemyTargetWindows=10,446`、`targetLost=626` |
+
+**判决**：预注册门槛（点估计 ≥+3pp 且 LCB>0）**通过** ⇒ 允许开训练臂
+`hier-option-3x4`（nearest）/ `hier-option-def`（defense）。仍属开发点估计（700 局、p 边缘），
+训练后必须用同面板重新配对，不许拿本读数当最终结论。
+
+**同时修掉的评估链 bug（关键）**：`export-eval-game.ts` 在 `world.player.spawnTimer>0` / 死亡 /
+终局帧仍调 `isStopTick/isFireTick`，`HierOptionExecutor` 因此**多一次 `decide()`**（replan 帧会推进槽/
+命令/槽龄）。实测同一 seed 在 **243/700 局**上与 m1-eval `runSimulation` 分叉；修复为只在
+`state==='playing' && player.alive && spawnTimer<=0` 时读输入后，逐 tick 对拍零分叉
+（`tests/nn/hier-option-executor.test.ts` 新增回归用例）。
+
+**面板不可直接相减（新发现）**：`world.score` 进 obs 标量 26（`obs-encoder.ts`），而 `stageIndex`
+改变击杀/通关分（`1.05^index`）⇒ 同一关 `loadStageData(index=0)` 与 `index=si` 会改变策略观测。
+`eval-course` 自定义关走 `loadIndex=0`（与训练 `export-intent-rollout --stage-json` 同口径），
+历史 m1-eval 内置关走 `index=0..34` ⇒ **31.57% 与历史 35.1% 不可相减**；本次 A/B 在同一
+eval-course 面板内配对，结论成立。
+
+**验证**：`bun run check` 绿、`bun run build` 绿、`nn-python-gate` **7157 passed / 13 skipped**、
+`freeze:check` **FROZEN-SIGNATURE OK**；`tests/intent-options.test.ts`、`tests/nn/hier-option-executor.test.ts`、
+`tests/eval-course-ckpt.test.ts`、`tests/agent/decision-events-taskkey.test.ts`、`nn-training/tests/{worker/test_rl_cmd,
+worker/test_inference_rules_course,trainer/test_eval_m1_pool,trainer/test_eval_m1_once,trainer/test_eval_course_once,
+biz/test_course_env_override}.py`。nearest rollout 与 HEAD 的 11 个产物哈希全同（同 seed 逐字节基线）。
+
 ## §173 intent 课程的评估读数补齐：A 层固定池 + `eval_log.jsonl` 单账本 + 公共 telemetry（2026-11-29）
 
 **背景（= §172 的余波）**：`hier-option-3` 的 391 轮里，训练 rollout 的逐局画像只有

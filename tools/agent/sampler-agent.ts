@@ -1658,6 +1658,9 @@ async function runGame(
   // 接单时刻：透给导出器，让它在打包时自己写 manifest.elapsedSec
   // （单一来源 tools/sim/pack-container.ts::serviceElapsedSec）。0 = 旧口径（本机直跑）。
   serviceStartedAtMs = 0,
+  // intent target 规则（2026-11-29）：只有 defense 追加 `--target-mode defense`；
+  // 仅 intent rollout 消费（eval/其他 kind 在 /v1/task 已拒）。空串 = nearest 旧行为。
+  targetMode = '',
 ): Promise<Buffer> {
   if (signal?.aborted) throw new Error('task cancelled')
   // 多桶：按 (course, kind, wver) 精确取——同节点可同时服务多个课程/权重的训练流。
@@ -1740,6 +1743,12 @@ async function runGame(
           args.push('--policy', policy)
           const iw = latestWeightsOfKind('intent')
           if (policy === 'intent-exec' && iw) args.push('--intent-weights', iw.file)
+          // P′-4a option 线：一次性评估把权重按 kind='eval' 上传，直接复用本任务
+          // 已缓存的 wfile（latestWeightsOfKind('intent') 在这条通道上可能是旧权重）。
+          if (policy === 'hier-option') args.push('--intent-weights', wfile)
+          // intent target 规则：只对 hier-option 有定义；nearest 不拼 flag。
+          if (policy === 'hier-option' && targetMode === 'defense')
+            args.push('--target-mode', 'defense')
           // T8.5：goal 策略权重经 kind='goal' 桶缓存。
           const gw = latestWeightsOfKind('goal')
           if (policy === 'goal' && gw) args.push('--goal-weights', gw.file)
@@ -1787,6 +1796,8 @@ async function runGame(
           args.push(...courseFpArgs(courseFp, false))
         } else {
           if (isIntentRollout && replan > 0) args.push('--replan', String(replan))
+          // defense 只改 target 规则；nearest 不拼 flag（旧命令逐字节不变）。
+          if (isIntentRollout && targetMode === 'defense') args.push('--target-mode', 'defense')
           if (isGoalRollout) {
             args.push('--heartbeat', String(heartbeat))
             if (goalCoarse) args.push('--coarse')
@@ -2034,6 +2045,9 @@ export function taskKey(
   // replay 语料（plan/replay-corpus.plan.md P2）：同 (stage,seed) 的 full/replay 是不同
   // 产物，仅 replay 时进 `:cfr` 后缀（full 键逐字节不变）。
   cf = '',
+  // intent target 规则：defense 与 nearest 是不同局，仅激活时进 `:tmdefense`
+  // （旧键逐字节不变；Python `common.task_key` 同配方）。
+  tm = '',
 ): string {
   let base: string
   if (sjHash && courseFp)
@@ -2041,7 +2055,7 @@ export function taskKey(
   else if (sjHash) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:${sjHash}`
   else if (courseFp) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:c${courseFp.slice(0, 16)}`
   else base = `${iterId}:${mode}:${kind}:${stage}:${seed}`
-  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}`
+  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}`
 }
 
 function beginTask(
@@ -2086,6 +2100,8 @@ function beginTask(
   labelMode: string = 'argmax',
   // P2：`replay` = 导出器逐局录 replay、不产 obs/scalars/extra（仅 per-tick RL rollout）。
   corpusFmt: 'full' | 'replay' = 'full',
+  // intent target 规则（仅 defense 拼 flag；空串 = nearest 旧行为）。
+  targetMode = '',
 ): void {
   const task = newInflightTask(stage, seed)
   inflight.set(key, task)
@@ -2122,6 +2138,7 @@ function beginTask(
     corpusFmt,
     task.signal,
     task.startedAt,
+    targetMode,
   )
     .then((buf) => {
       serveResult(key, buf)
@@ -2480,6 +2497,23 @@ async function handle(req: Request): Promise<Response> {
     const suppressLeadMissFire = url.searchParams.get('suppressLeadMissFire') === '1'
     // Hybrid opening：评估/rollout 共用（缺省 = 老行为）。
     const openingConnect = url.searchParams.get('openingConnect') === '1'
+    // intent target 规则（2026-11-29）：只对 intent rollout 生效；值非法/用错 kind
+    // 一律 400（旧 agent 会静默跑 nearest，正是本通道要防的假实验）。
+    const tmRaw = url.searchParams.get('targetMode')
+    if (tmRaw !== null && tmRaw !== 'defense')
+      return jsonResponse({ error: `targetMode invalid: ${tmRaw}` }, 400)
+    const targetMode = tmRaw === 'defense' ? 'defense' : ''
+    if (
+      targetMode &&
+      !((mode !== 'eval' && kind === 'intent') || (mode === 'eval' && policy === 'hier-option'))
+    )
+      return jsonResponse(
+        {
+          error:
+            'targetMode=defense 只支持 mode=rollout & kind=intent（或 mode=eval & policy=hier-option）',
+        },
+        400,
+      )
     // P2（plan/replay-corpus.plan.md）：`?corpusFmt=replay` 让 rollout 只产 replay+标签。
     // 值非法 = 400；eval/BC/intent/goal 强制 full（请求 replay 直接拒，不静默降级）。
     const cfRaw = url.searchParams.get('corpusFmt')
@@ -2535,6 +2569,7 @@ async function handle(req: Request): Promise<Response> {
       suppressLeadMissFire ? '1' : '',
       openingConnect ? '1' : '',
       corpusFmt === 'replay' ? 'replay' : '',
+      targetMode,
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -2591,6 +2626,7 @@ async function handle(req: Request): Promise<Response> {
         openingConnect,
         labelMode,
         corpusFmt,
+        targetMode,
       )
       return jsonResponse({ status: 'accepted', token: key }, 202)
     }
@@ -2645,6 +2681,7 @@ async function handle(req: Request): Promise<Response> {
           corpusFmt,
           task.signal,
           task.startedAt,
+          targetMode,
         )
           .then((buf) => {
             if (hb) clearInterval(hb)
@@ -2720,6 +2757,8 @@ async function handle(req: Request): Promise<Response> {
     const ocPoll = url.searchParams.get('openingConnect') === '1' ? '1' : ''
     // P2：replay 语料键后缀（与提交端同配方；缺席 = 老键不变）。
     const cfPoll = url.searchParams.get('corpusFmt') === 'replay' ? 'replay' : ''
+    // intent target 规则：与提交端同配方（缺席 = 老键不变）。
+    const tmPoll = url.searchParams.get('targetMode') === 'defense' ? 'defense' : ''
     const key = taskKey(
       iterId,
       mode,
@@ -2737,6 +2776,7 @@ async function handle(req: Request): Promise<Response> {
       slmPoll,
       ocPoll,
       cfPoll,
+      tmPoll,
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -2883,6 +2923,9 @@ async function handle(req: Request): Promise<Response> {
       // 旧 agent 无此字段 ⇒ 训练侧不派 K≠10 任务（fail-closed：旧 agent 会静默按
       // K=10 跑，混批比不派更坏；同 decisionEventsSupport）。
       decisionKSupport: true,
+      // intent target 规则支持位：`/v1/task?targetMode=defense` 拼 `--target-mode defense`。
+      // 旧 agent 无此字段 ⇒ trainer fail-closed 不派 defense（否则节点静默跑 nearest）。
+      targetModeSupport: true,
       // 评估/部署链推理规则支持位（课程 inference_rules.skip_steel_only_shots）：
       // `/v1/task?skipSteelOnlyShots=1` 时评估局拼 --skip-steel-only-shots。
       // 旧 agent 无此字段 ⇒ 训练侧不派开启批（fail-closed，同 decisionKSupport）。

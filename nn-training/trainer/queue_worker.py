@@ -341,10 +341,16 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
             # 只在本轮没给时回退到按 args 现算。逐任务重算会与发布端分叉
             # （2026-11-28 hier-option-3：dist 任务缺 course_fp，整轮 shard 被 D14 剔空）。
             _cfp = q.course_fp or course_fp_for_args(q.args)
-            # 节点能力握手（4 个能力位，fail-closed）拆到传输层，
+            # 节点能力握手（stageJson / 事件 / K / greedy / targetMode，fail-closed）拆到传输层，
             # 见 common.task_client.check_node_capabilities。
+            _tm = (
+                "defense"
+                if str(getattr(q.args, "intent_target", "nearest") or "nearest")
+                == "defense"
+                else ""
+            )
             common.task_client.check_node_capabilities(
-                q.args, nd_id, nd, stage_json=_sj
+                q.args, nd_id, nd, stage_json=_sj, target_mode=_tm
             )
             manifest, files = common.task_client.fetch_task(
                 common.task_client.FetchTaskSpec(
@@ -382,6 +388,7 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
                     course_fp=_cfp,
                     # P2：语料格式（仅 per-tick RL rollout；eval/BC 不走这条腿）。
                     corpus_fmt=str(getattr(q.args, "corpus_fmt", "full") or "full"),
+                    target_mode=_tm,
                     # 竞速收尾洞修复（2026-09-06）：all_settled 后竞速副本必是
                     # 输家——fetch 内部轮询立即放弃，trainer 不再等慢节点把
                     # 注定丢弃的局跑完（实测拖住发布 4.5 分钟）。

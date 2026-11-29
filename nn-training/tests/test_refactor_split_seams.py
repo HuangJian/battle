@@ -4,7 +4,7 @@
 把「差分当时证明了什么」固化成不依赖 git 历史的回归判据：
 
 1. **声明表**：`run_loop._build_parser` / `remote.worker._worker_parser` / `worker.cli._flag_rows`
-   的 27 / 20 / 93 行逐项指纹。拆成多段后最容易发生的退化是漏一行、默认值串位、顺序漂移。
+   的 27 / 20 / 94 行逐项指纹。拆成多段后最容易发生的退化是漏一行、默认值串位、顺序漂移。
 2. **补传构造**：四个 `_init_*` 各跑一次（曾经拆出过一次重复 `_init_probe_state` +
    `_load_ledger`，空目录下看不出、有账本时会丢拒收指纹并重复日志）。
 3. **云端起步**：`rollout_node._run_plan` 的磁盘 / bun 失败必须返回 `None`（由 `run` 统一
@@ -95,11 +95,12 @@ def test_worker_parser_table_is_frozen() -> None:
 
 def test_flag_rows_table_is_frozen() -> None:
     rows = cli._flag_rows("per-tick", {})
-    assert len(rows) == 93
-    # 2026-11-29（plan/eval-at-intent-course）：`--eval-every` / `--eval-at` 的 help 改写
-    #（intent/goal 也认周期、`--eval-every 0` = 显式关闭）⇒ 指纹有意更新；行数不变。
-    assert _digest(rows) == "7b6f7f1610eb637eeaa03f460ef7922a4baa2c2b0bb3d5cdd223484367e3cc9c", (
-        "`_flag_rows` 的 93 行数据表变了；确认是有意改动后更新指纹"
+    assert len(rows) == 94
+    # 2026-11-29（.trae/documents/intent-defense-target.plan.md）：新增 `--intent-target`
+    #（nearest/defense；defense 只对 mode=intent 的 6 维 option 线生效）⇒ 93→94，
+    # 指纹有意更新。
+    assert _digest(rows) == "794dbce3a32dc740cf3408def1b5fdcb0d9ee1e7a13af7017f7d8bff4b30581e", (
+        "`_flag_rows` 的 94 行数据表变了；确认是有意改动后更新指纹"
     )
 
 

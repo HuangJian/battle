@@ -116,7 +116,7 @@ def _identity_payload(course: CourseConfig, *, drop_reward: bool = False) -> dic
         if isinstance(course.stages, list)
         else course.stages
     )
-    payload = {
+    payload: dict[str, object] = {
         # 编码布局：schema bump / 指纹变化 ⇒ 「一个样本是什么」已变，身份必须跟着变
         "obs_schema_major": OBS_SCHEMA_MAJOR,
         "obs_schema_fingerprint": SCHEMA_FINGERPRINT,
@@ -129,6 +129,14 @@ def _identity_payload(course: CourseConfig, *, drop_reward: bool = False) -> dic
         # 本来就正确，祖父保留。
         "move_label_semantics": MOVE_LABEL_SEMANTICS,
         "mode": course.mode,
+        # intent target 规则（2026-11-29）：defense 改变同一 (stage,seed) 的轨迹 ⇒
+        # 新实验必须异血缘；nearest 是缺省旧行为，**不进** payload ⇒ 存量课程
+        # corpus_fp 零漂移、在跑的腿继续接得上。与 target_transitions 同待遇。
+        **(
+            {"intent_target": course.intent_target}
+            if getattr(course, "intent_target", "nearest") != "nearest"
+            else {}
+        ),
         "stages": stages,
         "difficulty": course.difficulty,
         "max_ticks": course.max_ticks,

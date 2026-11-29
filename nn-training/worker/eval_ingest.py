@@ -61,6 +61,7 @@ def m1_game_row(
     wver16: str,
     policy: str,
     node: str = "m1",
+    target_mode: str = "",
 ) -> dict:
     """m1-eval perGame 条目 → eval_log.jsonl 行（event=eval，键与 record() 对齐）。
 
@@ -69,7 +70,7 @@ def m1_game_row(
     静默错读）。需要这些列请走 `eval_rows.eval_row` / `batch_runner` 通道。
     """
     win = bool(g.get("win"))
-    return {
+    row = {
         "event": "eval",
         "iter": it,
         "wver": wver16,
@@ -120,6 +121,12 @@ def m1_game_row(
         "killOrder": g.get("killOrder"),
         "killerKinds": g.get("killerKinds"),
     }
+    # 实验臂身份：只有 defense 写（nearest 旧行形状逐字节不变）。m1 perGame 本身
+    # 没有这个键，但逐局行必须能回答「这局是哪条 target 规则跑的」——同一 wver
+    # 的两臂共用权重 sha，缺失就只能靠 out 路径猜。
+    if target_mode:
+        row["targetMode"] = target_mode
+    return row
 
 
 def write_m1_game_rows(
@@ -129,6 +136,7 @@ def write_m1_game_rows(
     it: int,
     wver16: str,
     policy: str,
+    target_mode: str = "",
 ) -> int:
     """m1 逐局行落盘（D5-a）。已有同 (wver,iter,stage,seed) 行则跳过（幂等）。"""
     done: set[tuple] = set()
@@ -169,7 +177,14 @@ def write_m1_game_rows(
             if key in done:
                 continue
             done.add(key)
-            f.write(json.dumps(m1_game_row(g, it=it, wver16=wver16, policy=policy)) + "\n")
+            f.write(
+                json.dumps(
+                    m1_game_row(
+                        g, it=it, wver16=wver16, policy=policy, target_mode=target_mode
+                    )
+                )
+                + "\n"
+            )
             n += 1
     return n
 

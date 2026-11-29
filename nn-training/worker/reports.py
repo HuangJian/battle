@@ -135,6 +135,9 @@ _PER_GAME_FIELDS: tuple[str, ...] = (
     # 耗时·击杀·残血·道具四列）必须能区分 greedy 局与采样局；旧 manifest 无该键
     # ⇒ compact_per_game 只带非空字段，老账本逐字节不变。
     "labelMode",
+    # 2026-11-29 intent_defense 实验：逐局臂身份（只有 defense manifest 写该键；
+    # nearest 旧行无键 ⇒ compact 输出逐字节不变）。同一 wver 的两臂权重 sha 相同。
+    "targetMode",
 )
 
 

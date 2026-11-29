@@ -51,6 +51,9 @@ class TaskKeySpec:
     # replay 语料（plan/replay-corpus.plan.md P2）：同 (stage, seed) 的 full/replay 是
     # 不同产物 ⇒ 仅 replay 时进 `:cfr`（full 键逐字节不变）。
     corpus_fmt: str = ""
+    # intent target 规则（2026-11-29）：同一权重/seed 下 defense 与 nearest 是不同局
+    # ⇒ 仅 defense 进 `:tmdefense`（旧键逐字节不变）。
+    target_mode: str = ""
 
 
 def task_key(spec: TaskKeySpec) -> str:
@@ -83,4 +86,5 @@ def task_key(spec: TaskKeySpec) -> str:
         + (":suppressLeadMissFire" if spec.suppress_lead_miss_fire else "")
         + (":hybridOpen" if spec.opening_connect else "")
         + (":cfr" if spec.corpus_fmt else "")
+        + (f":tm{spec.target_mode}" if spec.target_mode else "")
     )

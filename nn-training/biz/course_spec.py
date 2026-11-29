@@ -924,6 +924,10 @@ class CourseConfig(BaseModel, CustomStagesMixin):
     version: int = 5
     name: str = "unnamed"
     mode: Literal["per-tick", "intent", "goal"] = "per-tick"
+    #: intent 执行器 target 规则（2026-11-29 intent_defense 实验）：
+    #: nearest（缺省）= 旧规则；defense = IB 受威胁打离基地最近敌 / HOLD 锚点靠向该敌。
+    #: 仅 mode=intent 可用；进 corpus_fp **仅 defense**（nearest 存量指纹零漂移）。
+    intent_target: Literal["nearest", "defense"] = "nearest"
     #: 关卡引用（`nn-training/levels/<name>.jsonc` 或路径）。设置后 stages/difficulty/
     #: player 三类环境键**只能**来自关卡文件（load_course 合并；课程侧重复声明 = 配置冲突
     #: raise）；四类环境覆盖（`stage_select`/`enemies`/`lives`/`star`）与 `max_ticks` 可由
@@ -1011,6 +1015,16 @@ class CourseConfig(BaseModel, CustomStagesMixin):
     #: ⚠ 刻意**不进** `flat_overrides` / `corpus_identity_fp`：它是执行变体（同 `sample_mult`），
     #: 每轮账本 `sampling_profile` 留痕；GPU/TPU 段各自独立 run/traj。
     autonomous_cloud_overrides: AutonomousCloudOverridesBlock | None = None
+
+    @model_validator(mode="after")
+    def _intent_target_requires_intent_mode(self) -> CourseConfig:
+        """defense 只服务 6 维 option 线（mode=intent）；其他模式静默忽略 = 最坏的假实验。"""
+        if self.intent_target == "defense" and self.mode != "intent":
+            raise ValueError(
+                f"intent_target='defense' 只在 mode='intent' 下生效（当前 mode={self.mode!r}）"
+                "——per-tick/goal 没有 option IB/HOLD target 规则"
+            )
+        return self
 
     @model_validator(mode="after")
     def _rotation_requires_dynamic_volume(self) -> CourseConfig:
@@ -1346,6 +1360,9 @@ class CourseConfig(BaseModel, CustomStagesMixin):
         explicit = self.model_fields_set
         mapping = {
             "mode": "mode",
+            # intent target 规则（2026-11-29）：漏映射 = 课程写了 defense 仍跑 nearest，
+            # 账本上却显示 defense（最坏的一类静默失效）。
+            "intent_target": "intent_target",
             "difficulty": "difficulty",
             "max_ticks": "max_ticks",
             "seed_rotate": "seed_rotate",

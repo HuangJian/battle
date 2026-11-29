@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import common.distribution as dist
 import common.task_client as task
 
@@ -87,8 +89,55 @@ def test_task_key_matches_agent_vectors() -> None:
         (bare(suppress_lead_miss_fire="1"), ":suppressLeadMissFire"),
         (bare(opening_connect="1"), ":hybridOpen"),
         (bare(corpus_fmt="replay"), ":cfr"),
+        (bare(target_mode="defense"), ":tmdefense"),
     ):
         assert key == f"it1:rollout:rollout:2000:7{tail}", (key, tail)
+
+
+def test_target_mode_reaches_url_and_task_key() -> None:
+    """defense 必须同时进提交 URL、on_key 与轮询配方；nearest 旧形状零变化。"""
+    keys: list[str] = []
+    spec = task.FetchTaskSpec(
+        url="http://node:1",
+        auth_key="k",
+        iter_id="it1",
+        wver="w",
+        stage=2000,
+        seed=7,
+        max_ticks=100,
+        difficulty="hard",
+        timeout=1.0,
+        kind="intent",
+        target_mode="defense",
+        on_key=keys.append,
+    )
+    params = task._task_params(spec)
+    assert params["targetMode"] == "defense"
+    assert keys == ["it1:rollout:intent:2000:7:tmdefense"]
+    nearest = task._task_params(
+        task.FetchTaskSpec(
+            url="http://node:1",
+            auth_key="k",
+            iter_id="it1",
+            wver="w",
+            stage=2000,
+            seed=7,
+            max_ticks=100,
+            difficulty="hard",
+            timeout=1.0,
+            kind="intent",
+        )
+    )
+    assert "targetMode" not in nearest
+
+
+def test_target_mode_capability_is_fail_closed() -> None:
+    args = type("A", (), {"decision_events": False, "decision_k": 10})()
+    with pytest.raises(task.DistError, match="targetModeSupport"):
+        task.check_node_capabilities(args, "old", {"ping": {}}, target_mode="defense")
+    task.check_node_capabilities(
+        args, "new", {"ping": {"targetModeSupport": True}}, target_mode="defense"
+    )
 
 
 def test_cancel_task_posts_key(monkeypatch) -> None:

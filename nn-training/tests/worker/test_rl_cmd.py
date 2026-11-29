@@ -86,6 +86,15 @@ def test_intent_cmd_supports_custom_stage_json() -> None:
     assert cmd[cmd.index("--replan") + 1] == "30"
 
 
+def test_intent_target_defense_appends_flag_only_when_active() -> None:
+    """defense 只追加 `--target-mode defense`；nearest（缺省）命令逐字节不变。"""
+    plain = _cmd(intent_rollout=True, replan=30)
+    assert plain.count("--target-mode") == 0
+    defense = _cmd(intent_rollout=True, replan=30, intent_target="defense")
+    assert defense[defense.index("--target-mode") + 1] == "defense"
+    assert defense.count("--target-mode") == 1
+
+
 def test_replay_corpus_passes_local_code_sha() -> None:
     """2026-11-17（docs/nn/remote-transport.md §154）：replay 语料透传本机 codeHash。
 

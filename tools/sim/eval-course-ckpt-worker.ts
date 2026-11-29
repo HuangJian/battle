@@ -19,6 +19,7 @@
 import { decodeStageGrid } from '../../src/nn/config-stage'
 import { readFileSync } from 'fs'
 import { runEvalOne } from './export-eval-game'
+import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 export interface EvalJob {
   id: number
@@ -51,6 +52,10 @@ export interface EvalCourseRow {
   /** 本局执行者（`node:<id>` / `local`）——参与度账的唯一依据（Python 侧逐单元也打）。
    *  本地 worker 路径不填（该路径没有节点语义）；分布式路径的行必有值。 */
   node?: string | null
+  /** intent target 实验臂（2026-11-29）：只有 defense 行才有；旧行无键。 */
+  targetMode?: 'nearest' | 'defense'
+  /** option 线每局诊断（仅 policy=hier-option 的新报告；旧行无键）。 */
+  optionTelemetry?: OptionTelemetry
   outcome: string
   win: boolean
   cleared: boolean

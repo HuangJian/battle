@@ -7,11 +7,12 @@ import type { DecisionReadout } from '../../src/nn/decision-gate'
 import { GoalExecutor } from '../../src/nn/goal-executor'
 import { IntentPlayer } from '../../src/nn/intent-player'
 import { IntentExecutor } from '../../src/nn/intent-executor'
-import { HierOptionExecutor } from '../../src/nn/hier-option-executor'
+import { HierOptionExecutor, type OptionTelemetry } from '../../src/nn/hier-option-executor'
 import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
 import { IntentOptionProbe } from '../../src/nn/intent-option-probe'
 import { IntentSearchInput } from './intent-search-input'
 import { IntentOptionSearch, type ModifierLevel } from './intent-option-search'
+import type { OptionTargetMode } from '../../src/ai/intent/options'
 import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { CELL, GRID, BASE_POS, ENEMIES_PER_STAGE, START_LIVES } from '../../src/constants'
@@ -200,6 +201,8 @@ export interface SimResult {
   replanIntentTrace?: Array<{ tick: number; intent: number; margin: number }>
   /** intent-exec 策略实际承诺（切换生效）的意图序列（only when `recordIntentTrace`）。 */
   committedIntentTrace?: number[]
+  /** option 线每局诊断（only when `recordOptionTelemetry`；nearest/defense 通用）。 */
+  optionTelemetry?: OptionTelemetry
   /** M4 star census (only when `powerupCensus: true`). */
   powerupCensus?: {
     spawned: number
@@ -523,6 +526,10 @@ export interface RunOptions {
   modifierLevel?: ModifierLevel
   /** M7① risk-gated（Q7）：危险窗口 cadence 动态压缩。 */
   riskGated?: boolean
+  /** intent 执行器 target 规则（仅 hier-option；缺省 nearest = 旧行为）。 */
+  intentTargetMode?: OptionTargetMode
+  /** 返回 option 线每局诊断（replan/威胁/槽窗口/目标命中；只读，默认关）。 */
+  recordOptionTelemetry?: boolean
   baseCadence?: number
   dangerCadence?: number
   /** 返回 intent-exec 策略每 replan 的原始 argmax 意图 trace（只读，零 RNG，默认关）。
@@ -746,6 +753,7 @@ export function runSimulation(opts: RunOptions): SimResult {
                     weightsText: readFileSync(opts.intentWeightsDir ?? '', 'utf8'),
                     rng: godRng, // §47：执行器内部 God-AI 独立 RNG（与 world 解耦）
                     replanEvery: opts.replanEvery,
+                    targetMode: opts.intentTargetMode,
                   }) as unknown as GodAIInput)
                 : policy === 'intent-option-search'
                   ? (new IntentOptionSearch(world, {
@@ -1306,6 +1314,11 @@ export function runSimulation(opts: RunOptions): SimResult {
     }
     if (ex.replanTrace && ex.replanTrace.length) result.replanIntentTrace = ex.replanTrace
     if (ex.intentTrace && ex.intentTrace.length) result.committedIntentTrace = ex.intentTrace
+  }
+
+  if (opts.recordOptionTelemetry === true && policy === 'hier-option') {
+    const ex = input as unknown as { optionTelemetry?: () => OptionTelemetry }
+    if (ex.optionTelemetry) result.optionTelemetry = ex.optionTelemetry()
   }
 
   if (wantForensics) {

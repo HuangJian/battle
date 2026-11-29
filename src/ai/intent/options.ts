@@ -20,6 +20,13 @@
  * pathMode=break 只对 **enemy** 目标生效（与 P′-2a2 L3 同规则）；anchor/powerup 目标
  * 一律 direct，HOLD_break 因此天然退化为 direct（仍整槽掩码，防策略浪费探索）。
  *
+ * targetMode（2026-11-29 intent_target=defense 实验；默认 nearest = 上面规则逐字节不变）：
+ *   INTERCEPT_BASE  受威胁且有 threatEnemyId → 该敌（`targetId` 逐 tick 追踪）；其他情况仍 nearest anchor
+ *   HOLD            threatAnchor ?? 玩家最近 anchor（锚点仍是基地环外格，只换朝向哪一侧）
+ *   HUNT            不变
+ * `baseThreatInfo` 的「威胁」= 离基地曼哈顿最近的活敌（不是弹道/开火威胁模型）；
+ * 它只是 target 规则输入，不改 World、不消费 RNG。defense 仅服务 6 维 option 线。
+ *
  * 本文件是槽位/映射/掩码的唯一实现：executor、rollout 导出、m1-eval 与测试都从这里取，
  * 禁止第二份表（与 vocab.ts 同一纪律）。
  */
@@ -32,6 +39,7 @@ export const OPTION_IDS = ['HUNT', 'INTERCEPT_BASE', 'HOLD'] as const
 export type OptionId = (typeof OPTION_IDS)[number]
 
 export type OptionPathMode = 'direct' | 'break'
+export type OptionTargetMode = 'nearest' | 'defense'
 
 export interface OptionSlot {
   id: string
@@ -127,20 +135,24 @@ export function playerCellOf(world: World): NNOptionTarget {
   }
 }
 
-/** 最近的基地锚点（环外一格、可站立）；全被占/不可站 ⇒ null。 */
-export function nearestBaseAnchor(world: World): NNOptionTarget | null {
-  const pc = playerCellOf(world)
+/** 离指定格最近的基地锚点（环外一格、可站立）；全被占/不可站 ⇒ null。 */
+export function nearestAnchorTo(world: World, cell: NNOptionTarget): NNOptionTarget | null {
   let best: NNOptionTarget | null = null
   let bestD = Infinity
   for (const c of baseAnchorCells()) {
     if (!standable(world, c.col, c.row)) continue
-    const d = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+    const d = Math.abs(c.col - cell.col) + Math.abs(c.row - cell.row)
     if (d < bestD) {
       bestD = d
       best = c
     }
   }
   return best
+}
+
+/** 最近的基地锚点（环外一格、可站立）；全被占/不可站 ⇒ null。 */
+export function nearestBaseAnchor(world: World): NNOptionTarget | null {
+  return nearestAnchorTo(world, playerCellOf(world))
 }
 
 export function hasLiveEnemy(world: World): boolean {
@@ -158,12 +170,44 @@ export function hasLivePowerUp(world: World): boolean {
   return false
 }
 
+/**
+ * defense target 规则的「威胁」输入：**离基地最近的活敌**（曼哈顿距离，tie 取小 id）。
+ * 不是弹道威胁评估——`enemyCanShootBase` 需要 GodAIInput，本规则刻意不引入那层依赖。
+ * 纯 World 读，不消费 RNG。
+ */
+export interface BaseThreatInfo {
+  enemyId: number
+  enemyCell: NNOptionTarget
+  /** 离该敌最近的基地锚点（全被占/不可站 ⇒ null）。 */
+  anchor: NNOptionTarget | null
+}
+
+export function baseThreatInfo(world: World): BaseThreatInfo | null {
+  let best: { id: number; cell: NNOptionTarget; d: number } | null = null
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]
+    if (!t.alive || t.isPlayer || t.spawnTimer > 0) continue
+    const cell = { col: Math.round(t.x / CELL), row: Math.round(t.y / CELL) }
+    const d = Math.abs(cell.col - BASE_POS.col) + Math.abs(cell.row - BASE_POS.row)
+    if (!best || d < best.d || (d === best.d && t.id < best.id)) {
+      best = { id: t.id, cell, d }
+    }
+  }
+  if (!best) return null
+  return { enemyId: best.id, enemyCell: best.cell, anchor: nearestAnchorTo(world, best.cell) }
+}
+
 /** `buildOptionCommand` 的纯输入（测试可脱离 World 构造）。 */
 export interface OptionCommandContext {
   hasEnemy: boolean
   hasPowerUp: boolean
   threatened: boolean
   anchor: NNOptionTarget | null
+  /** defense：基地最近活敌 id（缺省 = 走 nearest 规则）。 */
+  threatEnemyId?: number | null
+  /** defense：该敌方向最近的基地锚点（缺省 = 回落 anchor）。 */
+  threatAnchor?: NNOptionTarget | null
 }
 
 /**
@@ -174,6 +218,7 @@ export interface OptionCommandContext {
 export function buildOptionCommandFromContext(
   slot: number,
   ctx: OptionCommandContext,
+  targetMode: OptionTargetMode = 'nearest',
 ): NNOptionCommand {
   const def = OPTION_SLOTS[slot] ?? OPTION_SLOTS[0]
   const base: NNOptionCommand = {
@@ -185,23 +230,34 @@ export function buildOptionCommandFromContext(
   }
   let targetKind: NNOptionCommand['targetKind'] = 'none'
   let target: NNOptionTarget | null = null
+  let targetId: number | null = null
   if (def.option === 'HUNT') {
     if (ctx.hasEnemy) targetKind = 'enemy'
     else if (ctx.hasPowerUp) targetKind = 'powerup'
   } else if (def.option === 'INTERCEPT_BASE') {
-    if (ctx.threatened && ctx.hasEnemy) targetKind = 'enemy'
-    else if (ctx.anchor) {
+    if (ctx.threatened && ctx.hasEnemy) {
+      targetKind = 'enemy'
+      // defense：只换「受威胁时打谁」；空闲 IB 仍守玩家侧 anchor（收窄语义）。
+      if (targetMode === 'defense' && ctx.threatEnemyId != null) targetId = ctx.threatEnemyId
+    } else if (ctx.anchor) {
       targetKind = 'anchor'
       target = ctx.anchor
     }
   } else if (ctx.anchor) {
     // HOLD：守基地锚点（break 在掩码里，且非 enemy 目标强制 direct）。
+    // defense 只换锚点朝向：离基地最近敌那一侧的环外格；无 threatAnchor 回落原锚点。
     targetKind = 'anchor'
-    target = ctx.anchor
+    target = targetMode === 'defense' ? (ctx.threatAnchor ?? ctx.anchor) : ctx.anchor
   }
   // break 只对 enemy 目标生效（L0：不为 anchor/powerup 拆墙）。
   const pathMode = def.pathMode === 'break' && targetKind === 'enemy' ? 'break' : 'direct'
-  return { ...base, targetKind, target, pathMode }
+  return {
+    ...base,
+    targetKind,
+    target,
+    ...(targetId != null ? { targetId } : {}),
+    pathMode,
+  }
 }
 
 /** World + 威胁标志 → 注入命令（executor 每 replan 调用一次）。 */
@@ -209,13 +265,20 @@ export function buildOptionCommand(
   slot: number,
   world: World,
   threatened: boolean,
+  targetMode: OptionTargetMode = 'nearest',
 ): NNOptionCommand {
-  return buildOptionCommandFromContext(slot, {
-    hasEnemy: hasLiveEnemy(world),
-    hasPowerUp: hasLivePowerUp(world),
-    threatened,
-    anchor: nearestBaseAnchor(world),
-  })
+  const threat = targetMode === 'defense' ? baseThreatInfo(world) : null
+  return buildOptionCommandFromContext(
+    slot,
+    {
+      hasEnemy: hasLiveEnemy(world),
+      hasPowerUp: hasLivePowerUp(world),
+      threatened,
+      anchor: nearestBaseAnchor(world),
+      ...(threat ? { threatEnemyId: threat.enemyId, threatAnchor: threat.anchor } : {}),
+    },
+    targetMode,
+  )
 }
 
 /** 调试/日志用：槽 id（越界返回 '?'）。 */

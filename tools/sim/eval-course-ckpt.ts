@@ -39,6 +39,7 @@ import { computeCodeHash } from '../agent/codehash-files'
 import { requestNodeUpgrades, resolveUpgradeBranch, upgradeLogLines } from '../lib/node-upgrade'
 import { configLocalSlots, pickDistLocal, type LocalSlotsFromConfig } from '../lib/dist-node-gate'
 import type { EvalCourseRow, EvalCourseWorkerPayload } from './eval-course-ckpt-worker'
+import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 const REPO_ROOT_WORKER = new URL('./eval-course-ckpt-worker.ts', import.meta.url).href
 const REPO_ROOT = resolve(import.meta.dir, '..', '..')
@@ -49,10 +50,28 @@ const PY_ENTRY = 'nn-training/trainer/eval_course_once.py'
 const PY_SAFE = 'tools/githook/nn-py-safe.sh'
 
 interface CourseJson {
-  stages: Array<Record<string, unknown> & { name?: string }>
+  stages?: Array<Record<string, unknown> & { name?: string }>
+  /** 关卡引用（`nn-training/levels/<name>.jsonc`）：stages/difficulty/player 由关卡文件注入。 */
+  level?: string
   difficulty?: string
   max_ticks?: number
   player?: { lives?: number; level?: number }
+}
+
+/** 关卡文件路径（与 Python `biz.course_resolve.resolve_level` 同口径）。 */
+function resolveLevelPath(nameOrPath: string): string {
+  if (nameOrPath.endsWith('.jsonc') || nameOrPath.endsWith('.json')) return nameOrPath
+  return `nn-training/levels/${nameOrPath}.jsonc`
+}
+
+/** 课程/关卡文件里的 stages（level 引用时读关卡文件；空 = 调用方响亮拒）。 */
+export function courseStagesOf(course: CourseJson): CourseJson['stages'] {
+  if (Array.isArray(course.stages) && course.stages.length > 0) return course.stages
+  if (typeof course.level === 'string' && course.level.trim()) {
+    const lv = parseCourseJsonc(readFileSync(resolveLevelPath(course.level), 'utf8')) as CourseJson
+    if (Array.isArray(lv.stages) && lv.stages.length > 0) return lv.stages
+  }
+  return []
 }
 
 function arg(name: string): string | undefined {
@@ -192,7 +211,7 @@ export interface CourseOnceSpec {
   weights: Array<{ label: string; path: string }>
   games: number
   seed0: number
-  policy: 'nn' | 'god'
+  policy: 'nn' | 'god' | 'hier-option'
   iterId: string
   runDir: string
   out: string
@@ -207,6 +226,8 @@ export interface CourseOnceSpec {
   decisionK?: number
   /** Hybrid opening：True ⇒ 每局 eval 都套 OpeningController（部署口径）。缺席 = bare。 */
   openingConnect?: boolean
+  /** intent 执行器 target 规则（2026-11-29）：仅 policy=hier-option；缺席/nearest = 旧行为。 */
+  targetMode?: 'nearest' | 'defense'
 }
 
 export function buildSpec(o: {
@@ -214,7 +235,7 @@ export function buildSpec(o: {
   weights: Array<{ label: string; path: string }>
   games: number
   seed0: number
-  policy: 'nn' | 'god'
+  policy: 'nn' | 'god' | 'hier-option'
   iterId: string
   runDir: string
   out: string
@@ -225,6 +246,7 @@ export function buildSpec(o: {
   decisionEvents?: boolean
   decisionK?: number
   openingConnect?: boolean
+  targetMode?: 'nearest' | 'defense'
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -244,6 +266,8 @@ export function buildSpec(o: {
   // 决策周期 K：仅非默认值写进 spec（缺席/10 = 老行为，spec 逐字节不变）。
   if (o.decisionK !== undefined && o.decisionK !== 10) spec.decisionK = o.decisionK
   if (o.openingConnect) spec.openingConnect = true
+  // target 规则：只有 defense 写进 spec（nearest 是缺省旧行为，spec 逐字节不变）。
+  if (o.targetMode === 'defense') spec.targetMode = 'defense'
   return spec
 }
 
@@ -570,6 +594,15 @@ function summarize(
       `[eval-course-ckpt] ⚠ WARN 远端 0 参与 —— 本批全由本机跑（逐局口径不变，但墙钟慢约 10x）：` +
         `先 ping 各节点 / 确认集群未被训练作业占满\n`,
     )
+  // option 线诊断（阶段 0 筛查的准入读数：IB/HOLD 窗口是否足够支撑 target 规则比较）。
+  const tele = sumOptionTelemetry(rows)
+  if (tele && tele.replans > 0) {
+    process.stderr.write(
+      `[eval-course-ckpt] option telemetry: replans=${tele.replans} threatened=${tele.threatened}` +
+        ` slotWindows=[${tele.slotWindows.join(',')}]` +
+        ` enemyTargetWindows=${tele.enemyTargetWindows} targetLost=${tele.targetLost}\n`,
+    )
+  }
   process.stderr.write(
     // `pass` = win ∪ cleared（单关场景二者等价，见 LabelAgg.passed 注释）；
     // win/cleared 的原始计数仍逐局落在 JSONL 里，需要细分时可离线重算。
@@ -583,6 +616,32 @@ function readRows(outPath: string): EvalCourseRow[] {
   const text = readFileSync(outPath, 'utf8').trim()
   if (!text) return []
   return text.split('\n').map((l) => JSON.parse(l) as EvalCourseRow)
+}
+
+/** option 线逐局诊断求和（缺 telemetry 的行跳过；无任何诊断 ⇒ null）。 */
+export function sumOptionTelemetry(
+  rows: Array<{ optionTelemetry?: OptionTelemetry }>,
+): OptionTelemetry | null {
+  let out: OptionTelemetry | null = null
+  for (const r of rows) {
+    const t = r.optionTelemetry
+    if (!t) continue
+    if (!out) {
+      out = {
+        replans: 0,
+        threatened: 0,
+        slotWindows: Array<number>(t.slotWindows.length).fill(0),
+        enemyTargetWindows: 0,
+        targetLost: 0,
+      }
+    }
+    out.replans += t.replans
+    out.threatened += t.threatened
+    out.enemyTargetWindows += t.enemyTargetWindows
+    out.targetLost += t.targetLost
+    for (let i = 0; i < out.slotWindows.length; i++) out.slotWindows[i] += t.slotWindows[i] ?? 0
+  }
+  return out
 }
 
 /**
@@ -687,8 +746,19 @@ async function main(): Promise<void> {
     process.exit(2)
   }
   const policy = arg('policy') ?? 'nn'
-  if (policy !== 'nn' && policy !== 'god' && policy !== 'nn-goal') {
-    console.error(`[eval-course-ckpt] unknown --policy '${policy}' (nn|god|nn-goal)`)
+  if (policy !== 'nn' && policy !== 'god' && policy !== 'nn-goal' && policy !== 'hier-option') {
+    console.error(`[eval-course-ckpt] unknown --policy '${policy}' (nn|god|nn-goal|hier-option)`)
+    process.exit(2)
+  }
+  // intent target 规则：只服务 hier-option；nearest 是缺省（不写 spec、命令不变）。
+  const targetModeRaw = arg('target-mode') ?? 'nearest'
+  if (targetModeRaw !== 'nearest' && targetModeRaw !== 'defense') {
+    console.error(`[eval-course-ckpt] --target-mode 非法（${targetModeRaw}；只认 nearest|defense）`)
+    process.exit(2)
+  }
+  const targetMode = targetModeRaw as 'nearest' | 'defense'
+  if (targetMode === 'defense' && policy !== 'hier-option') {
+    console.error('[eval-course-ckpt] --target-mode defense 只支持 --policy hier-option')
     process.exit(2)
   }
   // goal 层测试：nn-goal 的外部目标源（god|heuristic）+ 软偏置强度，透传 env/payload。
@@ -710,7 +780,10 @@ async function main(): Promise<void> {
     }
   }
   const weightPaths = argAll('weights')
-  if ((policy === 'nn' || policy === 'nn-goal') && weightPaths.length === 0) {
+  if (
+    (policy === 'nn' || policy === 'nn-goal' || policy === 'hier-option') &&
+    weightPaths.length === 0
+  ) {
     console.error(
       `[eval-course-ckpt] --weights <file> required for --policy ${policy} (repeatable)`,
     )
@@ -722,7 +795,19 @@ async function main(): Promise<void> {
   const outPath = arg('out')
   const coursePath = resolveCourse(courseArg)
   const course = parseCourseJsonc(readFileSync(coursePath, 'utf8')) as CourseJson
-  const stages = course.stages
+  // level 引用（classic35 等）：stages/difficulty/player 由关卡文件注入，与 Python
+  // `load_course` 同一解析面（此前只认内联 stages，level 课程会被误拒）。
+  const levelDoc =
+    !Array.isArray(course.stages) && course.level
+      ? (parseCourseJsonc(readFileSync(resolveLevelPath(course.level), 'utf8')) as CourseJson)
+      : null
+  const env = {
+    difficulty: course.difficulty ?? levelDoc?.difficulty ?? 'hard',
+    maxTicks: course.max_ticks ?? levelDoc?.max_ticks ?? 36000,
+    lives: course.player?.lives ?? levelDoc?.player?.lives ?? 3,
+    level: course.player?.level ?? levelDoc?.player?.level ?? 0,
+  }
+  const stages = courseStagesOf(course)
   if (!Array.isArray(stages) || stages.length === 0) {
     console.error(`[eval-course-ckpt] course has no custom stages: ${courseArg}`)
     process.exit(2)
@@ -794,10 +879,10 @@ async function main(): Promise<void> {
       seed0,
       stagePayloads,
       {
-        difficulty: course.difficulty ?? 'hard',
-        maxTicks: course.max_ticks ?? 36000,
-        lives: course.player?.lives ?? 3,
-        level: course.player?.level ?? 0,
+        difficulty: env.difficulty,
+        maxTicks: env.maxTicks,
+        lives: env.lives,
+        level: env.level,
       },
       policy,
       defaultWorkerCount(),
@@ -821,7 +906,7 @@ async function main(): Promise<void> {
     weights,
     games,
     seed0,
-    policy: policy as 'nn' | 'god',
+    policy: policy as 'nn' | 'god' | 'hier-option',
     iterId,
     runDir,
     out: outPath ?? `${runDir}/rows.jsonl`,
@@ -839,6 +924,7 @@ async function main(): Promise<void> {
     decisionK,
     // Hybrid opening：显式开关才开（bare 默认；hybrid 是部署口径）。
     openingConnect: flag('opening-connect') || undefined,
+    targetMode,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,
@@ -848,13 +934,14 @@ async function main(): Promise<void> {
   writeFileSync(specPath, JSON.stringify(spec, null, 1))
   process.stderr.write(
     `[eval-course-ckpt] course=${coursePath} stages=${stages.length} games/weights=${games} ` +
-      `policy=${policy} weights=${weights.length} difficulty=${course.difficulty ?? 'hard'} ` +
-      `max_ticks=${course.max_ticks ?? 36000} lives=${course.player?.lives ?? 3} ` +
-      `level=${course.player?.level ?? 0} ` +
+      `policy=${policy} weights=${weights.length} difficulty=${env.difficulty} ` +
+      `max_ticks=${env.maxTicks} lives=${env.lives} ` +
+      `level=${env.level} ` +
       (distCfgPath ? `dist=${distCfgPath}` : 'dist=local') +
       ` distLocal=${distLocal}` +
       // 决策周期 K：仅非默认值时打印（缺席/10 = 老日志逐字不变；可审计「这批是几拍评估」）。
       (decisionK !== undefined && decisionK !== 10 ? ` decisionK=${decisionK}` : '') +
+      (targetMode === 'defense' ? ' targetMode=defense' : '') +
       ` iterId=${iterId} runDir=${runDir}\n`,
   )
 

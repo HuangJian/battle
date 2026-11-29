@@ -37,6 +37,8 @@ class _Args:
     workers = 4
     eval_seeds = 10
     eval_stages = "2000-2034"
+    #: intent target 规则（2026-11-29）：defense 时 m1-eval 追加 --target-mode。
+    intent_target = "nearest"
     course_obj: object = _Course()
 
     def __init__(
@@ -71,6 +73,23 @@ def test_a_fixed_pool_cmd(tmp_path: Path) -> None:
     assert res["games"] == 350
     assert res["pairs"][0] == (2000, 2000000001)
     assert res["pairs"][-1] == (2034, 2000000010)
+
+
+def test_hier_option_defense_is_local_and_tagged(tmp_path: Path) -> None:
+    """hier-option 是 local-only：旧命令恒带 --dist-nodes 会被 m1-eval exit 2。
+    defense 只追加 `--target-mode defense`；nearest 不追加（旧命令形状不变）。"""
+    # `_run` 固定传 tmp_path/w.json 作为权重路径；写 6 维 arch 让它走 hier-option。
+    (tmp_path / "w.json").write_text(json.dumps({"arch": {"intentDim": 6}}), encoding="utf-8")
+    args = _Args(tmp_path)
+    args.intent_target = "defense"
+    _res, cmd = _run(args, tmp_path)
+    assert "--no-dist" in cmd and "--dist-nodes" not in cmd
+    assert cmd[cmd.index("--target-mode") + 1] == "defense"
+
+    args.intent_target = "nearest"
+    _res2, cmd2 = _run(args, tmp_path)
+    assert "--no-dist" in cmd2 and "--dist-nodes" not in cmd2
+    assert cmd2.count("--target-mode") == 0
 
 
 def test_legacy_panel_when_no_course(tmp_path: Path) -> None:

@@ -26,6 +26,7 @@ import {
   OPTION_SLOT_MASK,
   buildOptionCommand,
   optionSlotId,
+  type OptionTargetMode,
 } from '../ai/intent/options'
 import { DURATION_MAX_TICKS } from '../ai/intent/vocab'
 import { ObsEncoder } from './obs-encoder'
@@ -43,6 +44,42 @@ export interface HierOptionExecutorOptions {
    * sampler 负责网络前向 + 采样 + logp/value 记录（collector 侧持有模型）。
    */
   rlPick?: (obs: Uint8Array, scalars: Float32Array, inject: Float32Array, tick: number) => number
+  /** target 规则（intent_target 实验）：nearest 缺省 = 旧规则；defense 仅换 IB 受威胁目标 / HOLD 锚点。 */
+  targetMode?: OptionTargetMode
+}
+
+/** 每局 option 线诊断（m1-eval `--option-telemetry` 时回传；零 RNG、零 World 写入）。 */
+export interface OptionTelemetry {
+  /** replan 窗口数。 */
+  replans: number
+  /** 其中 `isBaseUnderThreat()` 为真的窗口数。 */
+  threatened: number
+  /** 每个槽被承诺的 replan 窗口数（下标 = 槽）。 */
+  slotWindows: number[]
+  /** 命令带 `targetId` 的窗口数（defense 的 IB 敌目标命中）。 */
+  enemyTargetWindows: number
+  /** 上一次 replan 指定的 targetId 到本窗口已不可用（死亡/消失）的次数。 */
+  targetLost: number
+}
+
+function newOptionTelemetry(): OptionTelemetry {
+  return {
+    replans: 0,
+    threatened: 0,
+    slotWindows: Array<number>(OPTION_DIM).fill(0),
+    enemyTargetWindows: 0,
+    targetLost: 0,
+  }
+}
+
+/** 指定 id 是否仍是场上活敌（defense targetId 的诊断口径）。 */
+function isLiveEnemyId(world: World, id: number): boolean {
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]
+    if (t.id === id) return t.alive && !t.isPlayer && t.spawnTimer <= 0
+  }
+  return false
 }
 
 const NN_OPTION_SET: ReadonlySet<string> = new Set(['nnOption'])
@@ -72,6 +109,7 @@ export class HierOptionExecutor implements InputLike {
   private god: GodAIInput
   private replanEvery: number
   private rlPick: HierOptionExecutorOptions['rlPick']
+  private targetMode: OptionTargetMode
 
   private thought = false
   private moveDir: Direction | null = null
@@ -85,6 +123,8 @@ export class HierOptionExecutor implements InputLike {
 
   /** telemetry：每 replan 的槽 (0..5)。 */
   readonly slotTrace: number[] = []
+  /** 每局诊断（option 线；`optionTelemetry()` 返回快照）。 */
+  private telemetryState = newOptionTelemetry()
 
   constructor(world: World, opts: HierOptionExecutorOptions) {
     this.world = world
@@ -96,6 +136,7 @@ export class HierOptionExecutor implements InputLike {
       )
     }
     this.rlPick = opts.rlPick
+    this.targetMode = opts.targetMode ?? 'nearest'
     this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
     this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
   }
@@ -125,6 +166,7 @@ export class HierOptionExecutor implements InputLike {
     this.duration = 0
     this.currentSlot = -1
     this.slotTrace.length = 0
+    this.telemetryState = newOptionTelemetry()
     this.god.reset()
     this.god._optionCmd = null
     this.god._candidateOverride = null
@@ -143,6 +185,17 @@ export class HierOptionExecutor implements InputLike {
       this.moveDir = this.god._moveDir
       this.firing = this.god._fire
       return
+    }
+
+    // 诊断：本窗口是否受威胁，以及上一窗口指定的 targetId 是否已消失。
+    // `isBaseUnderThreat()` 在 getMoveDirection 之后走 tick 缓存，纯读、零 RNG。
+    const threatened = this.god.isBaseUnderThreat()
+    const tel = this.telemetryState
+    tel.replans++
+    if (threatened) tel.threatened++
+    if (this.targetMode === 'defense') {
+      const prevId = this.god._optionCmd?.targetId
+      if (prevId != null && !isLiveEnemyId(this.world, prevId)) tel.targetLost++
     }
 
     this.encoder.encode(this.world)
@@ -164,12 +217,15 @@ export class HierOptionExecutor implements InputLike {
         this.prevSlot = slot
         this.duration = 1
       }
+      tel.slotWindows[slot]++
       // RL/argmax 输出即承诺（不做 margin 门控；切换成本由奖励治理）。
       if (slot !== this.currentSlot) {
         this.currentSlot = slot
         this.slotTrace.push(slot)
-        this.applySlot(slot)
+        this.applySlot(slot, threatened)
       }
+      // 命令冻结时 targetId 也冻结；每次 replan 计一个「带显式敌目标」窗口。
+      if (this.god._optionCmd?.targetId != null) tel.enemyTargetWindows++
     }
 
     this.moveDir = this.god._moveDir
@@ -177,9 +233,17 @@ export class HierOptionExecutor implements InputLike {
   }
 
   /** 槽 → 注入命令 + E2′ 候选 override（命令从下一拍生效，与 E1/E2′ 探针同语义）。 */
-  private applySlot(slot: number): void {
-    this.god._optionCmd = buildOptionCommand(slot, this.world, this.god.isBaseUnderThreat())
+  private applySlot(slot: number, threatened: boolean): void {
+    this.god._optionCmd = buildOptionCommand(slot, this.world, threatened, this.targetMode)
     this.god._candidateOverride = NN_OPTION_SET
+  }
+
+  /** 诊断快照（副本：调用方修改不污染计数器）。 */
+  optionTelemetry(): OptionTelemetry {
+    return {
+      ...this.telemetryState,
+      slotWindows: [...this.telemetryState.slotWindows],
+    }
   }
 
   /** 诊断：当前承诺槽 id（未承诺 = '?'）。 */

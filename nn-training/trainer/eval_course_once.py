@@ -41,7 +41,6 @@ from typing import NamedTuple
 # 已改名 `trainer/dispatch_queue.py`（plan/nn-training-reuse-and-deps.plan.md §S1），scrub 删除。
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "nn-training"))
-from biz.course_spec import InferenceRulesBlock
 from biz.reward_library import METRICS
 from common.cli import house_parser, run_main
 
@@ -256,6 +255,9 @@ def _to_tool_row(row: dict, meta: dict, n_stages: int, seed0: int, games: int) -
         "stopRuns": row.get("stopRuns"),
         # 来源（B 层行自带）：判读「这批局谁跑的」不再靠 TS 自报
         "node": row.get("node"),
+        # 实验臂身份（2026-11-29 intent_target）：只有 defense / option 线才有；旧行无键。
+        **({"targetMode": row["targetMode"]} if row.get("targetMode") else {}),
+        **({"optionTelemetry": row["optionTelemetry"]} if row.get("optionTelemetry") else {}),
     }
 
 
@@ -308,27 +310,31 @@ def _course_once_run_dir(spec: dict) -> Path:
 
 
 def _course_once_knobs(course_path: str, spec: dict) -> _CourseKnobs | None:
-    """课程正文 → 评估旋钮；`None` = 没有自定义关卡（调用方响亮退 2）。"""
-    from common.jsonc import load as jsonc_load
+    """课程正文 → 评估旋钮；`None` = 没有自定义关卡（调用方响亮退 2）。
 
-    course = jsonc_load(course_path)
-    stages = course.get("stages") or []
+    走 `load_course`（不是裸 JSONC 读取）：m1-eval 的课程可以只写
+    `"level": "classic35"`，stages/difficulty/player 由关卡文件注入；这里必须与
+    训练/评估同一解析面，否则 level 课程会被误判成「没有自定义关」。
+    """
+    from biz.course_resolve import load_course
+
+    cfg = load_course(course_path)
+    stages = (
+        [s.model_dump() for s in cfg.stages] if isinstance(cfg.stages, list) else []
+    )
     if not stages:
         return None
-    player = course.get("player") or {}
-    # 评估/部署链的推理侧规则（默认全关；训练链不认）：块内键名拼错 = 响亮拒，
-    # 不静默忽略（`InferenceRulesBlock` 是 extra="forbid"）。
-    inference_rules = InferenceRulesBlock(**(course.get("inference_rules") or {}))
+    rules = cfg.inference_rules
     return _CourseKnobs(
         stages=stages,
-        max_ticks=int(course.get("max_ticks") or spec.get("maxTicks") or 36000),
-        lives=int(player.get("lives", 3)),
-        level=int(player.get("level", 0)),
-        difficulty=str(course.get("difficulty") or spec.get("difficulty") or "hard"),
-        skip_steel_only_shots=bool(inference_rules.skip_steel_only_shots),
-        break_bricks_on_path=bool(inference_rules.break_bricks_on_path),
-        suppress_useless_fire=bool(inference_rules.suppress_useless_fire),
-        suppress_lead_miss_fire=bool(inference_rules.suppress_lead_miss_fire),
+        max_ticks=int(cfg.max_ticks or spec.get("maxTicks") or 36000),
+        lives=int(cfg.player.lives if cfg.player.lives is not None else 3),
+        level=int(cfg.player.level if cfg.player.level is not None else 0),
+        difficulty=str(cfg.difficulty or spec.get("difficulty") or "hard"),
+        skip_steel_only_shots=bool(rules.skip_steel_only_shots),
+        break_bricks_on_path=bool(rules.break_bricks_on_path),
+        suppress_useless_fire=bool(rules.suppress_useless_fire),
+        suppress_lead_miss_fire=bool(rules.suppress_lead_miss_fire),
     )
 
 
@@ -376,6 +382,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     # Hybrid opening：一次性课程评估 `--opening-connect`（TS 侧 spec）。
     # 走 eval_rule_kwargs 同时透传到本机 run_local_eval_game 与远端 fetch_task。
     args.opening_connect = bool(spec.get("openingConnect"))
+    # intent target 规则（2026-11-29）：空 = nearest；defense 只对 policy=hier-option。
+    args.target_mode = str(spec.get("targetMode") or "")
     return args
 
 
@@ -484,6 +492,7 @@ def main() -> int:
         f"break_bricks_on_path={knobs.break_bricks_on_path} "
         f"suppress_useless_fire={knobs.suppress_useless_fire} "
         f"suppress_lead_miss_fire={knobs.suppress_lead_miss_fire}"
+        + (f" targetMode={spec['targetMode']}" if spec.get("targetMode") else "")
     )
 
     eval_log = run_dir / "eval_log.jsonl"

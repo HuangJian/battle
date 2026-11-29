@@ -25,6 +25,8 @@
  * Usage:
  *   bun tools/sim/export-intent-rollout.ts --weights tmp/intent-rl/weights.json \
  *       --out tmp/intent-rl-traj/it1 --stages 0-3 --seeds 0-3 --max-ticks 12000
+ *   # intent_target 实验（只对 6 维 option 权重）：
+ *       ... --target-mode defense
  */
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
@@ -42,6 +44,7 @@ import {
   OPTION_SLOT_IDS,
   OPTION_SLOT_MASK,
   optionSlotShapingMult,
+  type OptionTargetMode,
 } from '../../src/ai/intent/options'
 import { writeNpy } from '../../src/nn/npy'
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs'
@@ -209,6 +212,7 @@ export function runOne(
   weightsText: string,
   replanEvery: number,
   customStage = false,
+  targetMode: OptionTargetMode = 'nearest',
 ): RunResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -225,6 +229,14 @@ export function runOne(
   if (!optionLine && actDim !== INTENT_DIM) {
     throw new Error(
       `export-intent-rollout: 权重 intentDim=${actDim}（只认 ${INTENT_DIM} intent / ${OPTION_DIM} option）`,
+    )
+  }
+  // defense 是 option target 规则；8 维 intent 线没有锚点/IB 语义，必须响亮拒绝，
+  // 不能让它静默按 nearest 跑出一条看似 defense 的轨迹。
+  if (targetMode === 'defense' && !optionLine) {
+    throw new Error(
+      `export-intent-rollout: --target-mode defense 需要 ${OPTION_DIM} 维 option 权重` +
+        `（当前 intentDim=${actDim}）`,
     )
   }
   const mask: readonly number[] = optionLine ? OPTION_SLOT_MASK : INTENT_MASK
@@ -292,7 +304,7 @@ export function runOne(
 
   // P′-4a：option 线走 HierOptionExecutor（6 槽 + E2′ 注入），legacy 8 意图走 IntentExecutor。
   const executor = optionLine
-    ? new HierOptionExecutor(world, { rng: godRng, rlPick, replanEvery })
+    ? new HierOptionExecutor(world, { rng: godRng, rlPick, replanEvery, targetMode })
     : new IntentExecutor(world, { rng: godRng, rlPick, replanEvery, riskGated: false })
   const sim = new Simulation(world, executor as never)
   // 自定义关（classic35，id 2000+）与 export-rl-rollout 同口径：World.stageIndex 记 0。
@@ -507,6 +519,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let stageJson = ''
   let courseFp = ''
   let corpusFp = ''
+  let targetMode: OptionTargetMode = 'nearest'
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--out') outDir = args[++i]
     else if (args[i] === '--difficulty') difficulty = args[++i]
@@ -521,6 +534,14 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     else if (args[i] === '--stage-json') stageJson = args[++i]
     else if (args[i] === '--course-fp') courseFp = args[++i]
     else if (args[i] === '--corpus-fp') corpusFp = args[++i]
+    else if (args[i] === '--target-mode') {
+      const v = args[++i]
+      if (v !== 'nearest' && v !== 'defense') {
+        console.error(`[export-intent-rollout] --target-mode 非法（${v}；只认 nearest|defense）`)
+        process.exit(2)
+      }
+      targetMode = v
+    }
   }
   const stages = parseRange(stagesStr)
   const seeds = parseRange(seedsStr)
@@ -552,7 +573,17 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     for (const seed of seeds) {
       // 守卫①（同 export-rl-rollout）：--stage-json 时先解码自定义关，短路 STAGES 解析。
       const stage = stageJson ? decodeStageGrid(stageJson, si, seed) : baseStage!
-      const res = runOne(si, stage, seed, difficulty, maxTicks, weightsText, replan, !!stageJson)
+      const res = runOne(
+        si,
+        stage,
+        seed,
+        difficulty,
+        maxTicks,
+        weightsText,
+        replan,
+        !!stageJson,
+        targetMode,
+      )
       if (actDim === 0) {
         actDim = res.actDim
         optionLine = res.optionLine
@@ -583,6 +614,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         ticks: res.ticks,
         nSamples: res.shard.n,
         replan,
+        ...(targetMode === 'defense' ? { targetMode } : {}),
         kills: res.kills,
         intentCounts: res.intentCounts,
         switchCost: SWITCH_COST,
@@ -664,6 +696,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     totalKills,
     intentCounts: intentAcc,
     replan,
+    ...(targetMode === 'defense' ? { targetMode } : {}),
     switchCost: SWITCH_COST,
     // v7 诊断：scoreList/dimLists 供 run_rl_intent 聚合 score_mean/baseIntegrity 与
     // HTML 巡检「本段各关表现」读取。

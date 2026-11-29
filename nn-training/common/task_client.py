@@ -112,6 +112,7 @@ def check_node_capabilities(
     nd: dict,
     *,
     stage_json: str | None = "",
+    target_mode: str = "",
 ) -> None:
     """节点能力握手（fail-closed）：缺能力位的旧 agent 一律拒派，绝不静默降级。
 
@@ -142,6 +143,12 @@ def check_node_capabilities(
             0,
             f"node {node_id} 缺 decisionKSupport 能力位（旧 agent）——"
             f"K={dk} 任务被拒；不降级（升级 agent 后自动加入）",
+        )
+    if str(target_mode or "") == "defense" and not ping.get("targetModeSupport"):
+        raise DistError(
+            0,
+            f"node {node_id} 缺 targetModeSupport 能力位（旧 agent）——"
+            "intent target=defense 任务被拒；不降级（否则节点静默跑 nearest）",
         )
     if bool(getattr(args, "rollout_argmax", False)) and not ping.get("greedyRolloutSupport"):
         raise DistError(
@@ -218,6 +225,10 @@ class FetchTaskSpec:
     suppress_lead_miss_fire: bool = False
     opening_connect: bool = False
     corpus_fmt: str = "full"
+    #: intent 执行器 target 规则（仅 mode=intent 的 hier-option rollout；空 = nearest）。
+    #: 只有 defense 进 URL（旧 URL 逐字节不变）；agent 缺能力位时由
+    #: `check_node_capabilities` fail-closed 拒派。
+    target_mode: str = ""
     on_key: Callable[[str], None] | None = None
 
 
@@ -273,6 +284,8 @@ def _task_params(spec: FetchTaskSpec) -> dict:
         params["openingConnect"] = "1"
     if str(spec.corpus_fmt or "full") == "replay":
         params["corpusFmt"] = "replay"
+    if str(spec.target_mode or "") == "defense":
+        params["targetMode"] = "defense"
     if spec.course_fp:
         params["courseFp"] = spec.course_fp
     # v5 多课程：任务自报课程——agent 按 (course, kind) 取权重桶。缺省走进程级身份
@@ -306,6 +319,7 @@ def _task_params(spec: FetchTaskSpec) -> dict:
                     suppress_lead_miss_fire=str(params.get("suppressLeadMissFire", "")),
                     opening_connect=str(params.get("openingConnect", "")),
                     corpus_fmt=str(params.get("corpusFmt", "")),
+                    target_mode=str(params.get("targetMode", "")),
                 )
             )
         )
@@ -427,6 +441,9 @@ def _poll_result(
     # v6 BC：labelMode 进提交端 taskKey 后缀，轮询端必须同配方（否则 async 必 404）。
     if params.get("labelMode"):
         qparams["labelMode"] = params["labelMode"]
+    # intent target 规则：agent taskKey 含 `:tmdefense` 后缀，轮询端必须同配方。
+    if params.get("targetMode"):
+        qparams["targetMode"] = params["targetMode"]
     qs = urllib.parse.urlencode(qparams)
     deadline = time.monotonic() + max(POLL_MIN_BUDGET_SEC, budget)
     while True:

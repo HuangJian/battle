@@ -41,6 +41,7 @@ def _entry_flags(mode: str, _d: _Default) -> _Rows:
         (("--goal",), {"action": "store_true", "help": "兼容别名：--mode goal（原 run_rl_intent --goal）"}),
         # ---- intent/goal 模式专属（原 run_rl_intent 参数；全模式注册不报错，未用即忽略）----
         (("--replan",), {"type": int, "default": _d("replan", 30), "help": "intent replan cadence（M7① 定稿 30）"}),
+        (("--intent-target",), {"choices": ["nearest", "defense"], "default": _d("intent_target", "nearest"), "help": "intent 执行器 target 规则：nearest（缺省）/ defense（IB 受威胁打基地最近敌 + HOLD 锚点靠向该敌；仅 mode=intent）"}),
         (("--heartbeat",), {"type": int, "default": _d("heartbeat", 240), "help": "goal 承诺期 T ticks（--mode goal 时生效）"}),
         (("--goal-coarse",), {"action": "store_true", "help": "T9a：169 路块级动作空间（logsumexp 聚合）"}),
         (("--warmup-iters",), {"type": int, "default": _d("warmup_iters", 1), "help": "前 N 迭代只训 value 头（intent/goal 冷启动 value 随机 → 先学回报基线）"}),

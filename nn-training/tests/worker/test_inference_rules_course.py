@@ -149,6 +149,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "suppress_lead_miss_fire": False,
         # Hybrid opening：默认关；课程显式开时才进 kwargs。
         "opening_connect": False,
+        # intent target 规则：空 = nearest（defense 才透传 --target-mode）。
+        "target_mode": "",
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))
@@ -369,3 +371,58 @@ def test_node_capability_gate() -> None:
         })
         is None
     )
+    # intent target 规则：defense 需要节点能力位（旧 agent 静默跑 nearest = 假实验）。
+    assert (
+        eval_rules_reject_reason(types.SimpleNamespace(target_mode="defense"), {})
+        is not None
+    )
+    assert (
+        eval_rules_reject_reason(
+            types.SimpleNamespace(target_mode="defense"), {"targetModeSupport": True}
+        )
+        is None
+    )
+    assert eval_rules_reject_reason(types.SimpleNamespace(target_mode=""), {}) is None
+
+
+def test_local_eval_hier_option_defense_cmd(monkeypatch, tmp_path: Path) -> None:
+    """本机评估腿：hier-option 必须带 --intent-weights；defense 才拼 --target-mode。"""
+    import worker.eval_local as eval_local_mod
+
+    seen: list[list[str]] = []
+
+    def fake_capture(cmd, timeout_sec, **kw):
+        seen.append(list(cmd))
+        out_dir = Path(cmd[cmd.index("--out") + 1])
+        (out_dir / "_eval_report.json").write_text(
+            json.dumps({"outcome": "stage_clear", "ticks": 1}), encoding="utf-8"
+        )
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(eval_local_mod, "run_eval_runner_capture", fake_capture)
+
+    def run(out: str, mode: str) -> list[str]:
+        run_local_eval_game(
+            EvalGameSpec(
+                bun="bun",
+                weights_snapshot="tmp/option.json",
+                stage=2000,
+                seed=7,
+                out_dir=tmp_path / out,
+                max_ticks=100,
+                difficulty="hard",
+                timeout_sec=5.0,
+                wver="abc",
+                policy="hier-option",
+                target_mode=mode,
+            )
+        )
+        return seen[-1]
+
+    nearest = run("nearest", "")
+    assert nearest[nearest.index("--policy") + 1] == "hier-option"
+    assert nearest[nearest.index("--intent-weights") + 1] == "tmp/option.json"
+    assert "--target-mode" not in nearest
+
+    defense = run("defense", "defense")
+    assert defense[defense.index("--target-mode") + 1] == "defense"
