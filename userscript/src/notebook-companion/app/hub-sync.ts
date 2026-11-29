@@ -201,6 +201,11 @@ export function startHubUrlSync(deps: HubSyncDeps): HubSyncHandle {
               return { ok: true, detail: `kept ${plan.replaced}` }
             } else if (!plan.changed) {
               return { ok: true, detail: `unchanged ${hub.url}` }
+            } else if (deps.adapter.sourceText(located.cell) !== source) {
+              // 两次读到的源码不同（虚拟化重渲染 / 用户同时在编辑）⇒ 本拍不写，下一拍重算。
+              // 否则 plan 的偏移对不上编辑器的当前内容，写回会落到错误的行。
+              reason = 'CFG cell 内容在同步期间变化（本拍跳过）'
+              retry = true
             } else {
               const r = await deps.adapter.replaceCellSource(located.cell, plan.text)
               if (r.ok) return { ok: true, detail: `updated ${hub.url}` }

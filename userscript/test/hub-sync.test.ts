@@ -499,4 +499,75 @@ describe('Kaggle CM6 写回：只替换最小差异区间', () => {
     expect(adapter.sourceText(cell)).toBe(before)
     w.close()
   })
+
+  // 2026-11-29：Kaggle 偶发把首行 `# @title` 注释换成一长串字符，而真 hub_url 没变。
+  // 机制 = `textContent` 把多行拼成一行 + 两次读到的源码不一致 ⇒ minimalEdit 从 0 开始
+  // ⇒ insertText 把整段源码插到第一行。下面两条把「逐行还原」和「fail closed」钉住。
+  const CM6_HTML =
+    '<div class="jp-Notebook">' +
+    '<div class="jp-Cell jp-CodeCell" data-uuid="v" data-windowed-list-index="0">' +
+    '<div class="jp-InputArea"><div class="cm-content">' +
+    '<div class="cm-line"><span># @title Battle GPU Worker</span></div>' +
+    '<div class="cm-line">CFG = {</div>' +
+    '<div class="cm-line">    "hub_url": "<span>https://old.trycloudflare.com</span>",</div>' +
+    '<div class="cm-line">    "mode": "pull",</div>' +
+    '<div class="cm-line">}</div>' +
+    '</div></div></div></div>'
+
+  it('sourceText 逐行还原换行；语法高亮拆 span 也不改偏移', async () => {
+    const w = loadDom(CM6_HTML)
+    const doc = w.document as unknown as Document
+    const adapter = new KaggleFrameAdapter(doc, {
+      wait: async () => {},
+      nextFrame: async () => {},
+      insertText: insertViaSelection(doc),
+    })
+    const cell = adapter.cells()[0]!
+    const before = adapter.sourceText(cell)
+    expect(before).toBe(
+      [
+        '# @title Battle GPU Worker',
+        'CFG = {',
+        '    "hub_url": "https://old.trycloudflare.com",',
+        '    "mode": "pull",',
+        '}',
+      ].join('\n'),
+    )
+    const plan = planHubUrlEdit(before, HUB)
+    if (!plan.ok) throw new Error(plan.reason)
+    if (!plan.changed) throw new Error('no change')
+    const r = await adapter.replaceCellSource(cell, plan.text)
+    expect(r.ok).toBe(true)
+    expect(adapter.sourceText(cell)).toBe(plan.text)
+    expect(adapter.sourceText(cell).startsWith('# @title Battle GPU Worker\n')).toBe(true)
+    w.close()
+  })
+
+  it('快照漂移（只读到首行）⇒ 拒绝整段写入，第一行注释保持原样', async () => {
+    const w = loadDom(CM6_HTML)
+    const doc = w.document as unknown as Document
+    let writes = 0
+    const adapter = new KaggleFrameAdapter(doc, {
+      wait: async () => {},
+      nextFrame: async () => {},
+      insertText: () => {
+        writes++
+        return true
+      },
+    })
+    const cell = adapter.cells()[0]!
+    const full = adapter.sourceText(cell)
+    const original = doc.querySelector('.cm-content')?.textContent ?? ''
+    const plan = planHubUrlEdit(full, HUB)
+    if (!plan.ok) throw new Error(plan.reason)
+    if (!plan.changed) throw new Error('no change')
+    // 虚拟化重渲染 / 用户同时编辑：replaceCellSource 内部读到的是首行残片。
+    adapter.sourceText = () => full.split('\n')[0]!
+    const r = await adapter.replaceCellSource(cell, plan.text)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain('拒绝整段写入')
+    expect(writes).toBe(0)
+    expect(doc.querySelector('.cm-content')?.textContent).toBe(original)
+    w.close()
+  })
 })
