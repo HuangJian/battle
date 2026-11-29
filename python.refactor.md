@@ -71,7 +71,7 @@
 | G6 `# noqa: F401` | 0 | **0** | 全仓归零（2026-11-19） |
 | §9 模块 docstring > 50 行 | 13 → 现 12 文件 | **11 文件** | `common/game_watch.py` 之后又降一个 |
 | §9 文本形态断言 | 1,536 | **1,536** | 与基线一致 |
-| P0-2 / P0-3 形状 | 45 个 > 200 行、124 个 > 8 参 | **>200 / >7 均 0；>150 剩 3** | 两张零容忍基线已清空；150 行存量闸逐文件冻结、只减不增（§P0-2 复核） |
+| P0-2 / P0-3 形状 | 45 个 > 200 行、124 个 > 8 参 | **>200 / >7 / >150 均 0** | 三张基线均已清空；150 行存量闸逐文件冻结、只减不增（§P0-2 复核） |
 
 **读法**：`= 基线` 的行说明「正文数与门禁一致」；`> 基线` 的行不是回归 —— 是门禁在**新合入的代码**上
 重新冻结过（每次抬格都在对应测试文件头有日期与理由）。真正**过期**的是「50 → 0」那条：G18 的基线
@@ -84,7 +84,7 @@
 - G14 `Any` **1,207 / 184**（11-23 为 1,211 / 185）；G17 墙钟 **521 / 102**；G6 `type: ignore` **166 / 68**。
 - P1-1 `sys.path` **444 文件**（11-23 为 439）；函数内 import 596 未动。
 - P0-8 含 `monkeypatch` 的行 **4,763**（11-23 为 4,630，仍在涨）；G19 审查时 **392 / 95**（本轮后 384 / 91）；私有属性赋值 **429**、`from x import _name` **71**。
-- 形状（2026-11-30）：>200 行 / >7 参 **0 / 0**；>150 行只剩 1 个，为 `tools/wave2_judge.py::main`（189 行）。§P0-2 的「`bc_paddle.run_epochs` 200 行、推荐下一刀」**已过期**：当前 AST 57 行，`train` 141 行。
+- 形状（2026-11-30）：>200 行 / >7 参 / >150 行 **0 / 0 / 0**。§P0-2 的「`bc_paddle.run_epochs` 200 行、推荐下一刀」**已过期**：当前 AST 57 行，`train` 141 行；最后一个 >150 函数 `tools/wave2_judge.py::main` 已从 189 拆到 45 行。
 
 **仍开放的真欠账（按重要性 × 复杂度）**：
 
@@ -92,7 +92,7 @@
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
-5. **P0-2 剩余存量 / P0-3 已清零**：200 行硬顶与七参数门禁均已清零；150 行存量闸现剩 **1 个 / 1 文件**，为 `tools/wave2_judge.py::main`（189 行）。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main` 与 `tpu-probe.main`（6→1，详见 `docs/nn/engineering.md` §450–§454）；120 行 / CC>40 仍待定义口径。
+5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §450–§455）；120 行 / CC>40 仍待定义口径。
 6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。
 
@@ -740,10 +740,9 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
   | `hub/queue_offline.py::offline_tasks` | 197 | 793/1000 | 可切：hub 侧离线队列的「领任务 / 发 blob / 收工」三相，但文件只剩 207 行预算，切出来要**搬模块**（同 §295 手法），不是纯方法拆分 |
   | `remote/http.py::_get_with_retry` | 190 | 512/1000 | 收益递减：重试循环与错误映射能分开，但 §265 刚把它收成 `WireGet`，再拆只是换形状、不减路径 |
 
-* **不动的**：`tools/*.main`（`tpu-probe` 183 行 / `wave2_judge` 189 行）按本节早先的口径「一次性工具、
-  可接受度略高」保留 —— 它们没有第二个消费者，拆开只会多一层只有自己用的私有函数。
-  **2026-11-30 更新**：`tpu-probe.main` 已按 A/B/C/D 与报表阶段拆成 20 行编排（§454）；这里只保留
-  `wave2_judge.main` 189 行作为 >150 存量闸的最后一格。
+* **已收口**：`tools/*.main` 曾按本节早先口径作为一次性工具保留；形状门禁收紧到 150 行后，
+  `tpu-probe.main`（§454）与 `wave2_judge.main`（§455）也已按真实阶段拆成 20 / 45 行编排，
+  全仓 >150 行存量随之清零。
 
 **为什么这是问题**
 
@@ -2744,6 +2743,13 @@ grep -rn "^\s*global " --include='*.py' common hub remote trainer worker biz | w
 > `arch_meta`）· `worker/ppo/backend.run_step` 153→55（forward 31 / policy 42 / kickstart 17 /
 > demo 26 / apply 10；无注解返回元组保 Any=21）；3+3+3 组差分 0（含 step 后参数 `torch.equal`），
 > 存量 9 文件 / 9 → 6 / 6（engineering §387）。
+> 2026-11-30 第五十五格：`tools/wave2_judge.py::main` 189→45，按剂量-响应 / §11 逐条阈值 /
+> 止损诊断 / 独立日常复现拆成 20 / 46 / 45 / 33 行四段。四条刻画覆盖完整健康报表、缺账本、
+> 样本不足与未知权重/缺局/缺日常账本；真实载入与配对算术不变，完整 stdout 和返回码逐字特征化。
+> 存量 1 文件 / 1 → 0 / 0（engineering §455）。
+> 2026-11-30 第五十四格：`tools/tpu-probe.py::main` 183→20，`_ProbeRun` 收共享状态，按
+> A/B、变化尾块、ref、汇总、优化效果与判据分段；九条刻画在旧/新实现都全绿，11 次 benchmark
+> 顺序与完整 stdout 不变。存量 2 文件 / 2 → 1 / 1（engineering §454）。
 > 2026-11-30 第五十三格：`tools/lever_scan.py::main` 164→15，按台账载入 / 报表头 / 剂量 /
 > 结局与相位 / 逐局相关 / 课程腿趋势 / 致死边界 / 动作分布拆开；frozen `_LeverScanData` 收行、
 > 未知权重计数与定位问题。三臂三轮假台账对完整 103 行 stdout 逐字特征化，并分别覆盖未知权重

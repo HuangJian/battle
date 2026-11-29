@@ -29,6 +29,28 @@
 
 ---
 
+## §455 P0-2 第五十五刀：wave2-judge 报告入口按报表段拆分（2026-11-30）
+
+`tools/wave2_judge.py::main` 原为 189 行，是全仓最后一个 >150 行函数。现将剂量-响应、§11
+逐条阈值、止损诊断与独立日常复现四段分别搬进 `_print_dose_response`（20）、`_print_guardrails`
+（46）、`_print_stop_diagnosis`（45）与 `_print_daily_replication`（33）；`main` 45 行只保留缺
+账本早退、健康位合成、既有报表助手与四段固定调用顺序。共享读数仍显式传参，不新增状态对象。
+
+**行为不变**：权重归属、真实 `load_rows` / `daily_series` / `point_stats` 与 `paired_power` 算术
+不变；报表顺序、十三条守卫线、timeout 计数、kickstart_burn 事件与坏 JSON 忽略、日常段方向判断、
+全部 stdout 与 0/1 返回码保留。`tests/tools/test_wave2_judge_main.py` 的四条刻画先在未拆分实现
+上全绿，再对拆分后复跑：完整健康报表、缺判据账本、单局样本不足、未知权重 + 缺局 + 缺日常账本。
+完整 stdout 以 JSON 快照逐字比较并保留表格尾空格；替身只 patch 公开 `key_map`、`LEDGERS`、
+`DAILY_LEDGER` 与 `ROOT`，不新增 G19 私有锚点或文本形态断言。
+
+**存量**：`LONG_FUNCS_BASELINE` 删除最后一条，>150 行 **1 → 0**；>200 行与 >7 参数仍为
+**0 / 0**。Wave 2 聚焦测试 20 条、原子写回归 4 条、Ruff 与 mypy 通过；完整 Python 门禁通过（71s），
+根 `bun run check` 与 `bun run build` 均通过。提交钩子首轮在未改动的迟到评估补账用例暴露
+`common.fs.atomic_write_bytes` 的并发 `.tmp` 同名冲突：确定性双线程用例先红后绿，临时文件名改为
+`pid + thread id`，保留同目录原子替换与 Windows 有界重试。
+
+---
+
 ## §454 P0-2 第五十四刀：tpu-probe 报告入口按探针阶段拆分（2026-11-30）
 
 `tools/tpu-probe.py::main` 原为 183 行，把参数、设备横幅、A/B/C/D 四段计时、汇总、优化效果与

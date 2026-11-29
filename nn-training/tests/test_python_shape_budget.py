@@ -53,9 +53,8 @@ _CACHE_VERSION = 2
 #: ① **只减不增**（新文件出现 = 直接红）；② **降了就往下改**（`test_long_funcs_baseline_is_current`
 #: 要求逐文件相等，防「表比现实松」）；③ 真要先加一格，写清日期 + 理由 + 守卫用例。
 #: 注：`remote/offline_boot.py` 是生成物（12 段 `.pyfrag` 拼回，工程 §118）——它那 5 个要改分片。
-LONG_FUNCS_BASELINE: dict[str, int] = {
-    "tools/wave2_judge.py": 1,
-}
+#: 2026-11-30 **清零**（P0-2 第五十五刀拆掉 `tools/wave2_judge.py::main`）。
+LONG_FUNCS_BASELINE: dict[str, int] = {}
 
 #: 存量：包含 >7 个**显式**参数函数的文件 → 个数（绑定方法的 self/cls 不计）。
 #: 2026-11-29 门禁从 >8 收到 >7，并修正旧口径把 self/cls 也算进去的问题；当时实测

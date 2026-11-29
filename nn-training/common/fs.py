@@ -62,7 +62,8 @@ def atomic_write_bytes(path: Path | str, data: bytes) -> None:
     """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
+    # 同一路径可由后台线程与调用方并发写；共享 tmp 会让先 replace 的一方删掉另一方的待换文件。
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(data)
     for attempt in range(ATOMIC_REPLACE_ATTEMPTS):
         try:
