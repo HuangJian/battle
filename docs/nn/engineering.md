@@ -76,6 +76,29 @@
 `_add_accumulator` 认领，死参数永不认领）⇒ 它们根本不会出现在回写的 `opt.pt` 里，torch
 下一轮照旧当「没建 state」。所以「拍平」真正伤人的只有「本段中途复活」那一格。
 
+### 同日第三刀：回写补齐「基准有、活优化器没有」的节点（it194/195 ABORT 的根因）
+
+现场（00:13–00:17，两课各三次，`tmp/hier-option-{3x4,def}/training_log.jsonl`）::
+
+    iter_error   ProtocolError: delta 缺 state.36.step（结构不一致——拒收而不是猜）
+    iter_error   TripleCheckError: init_weights_fp 不匹配（云起点 ≠ 当前 args.out）
+    gate_verdict ABORT —— 远端 PPO 连续失败 5 次（单一 PPO 路径：无本机降级）
+
+因果：`drop_vacuous_nodes` 只处理「新版**多出来**的节点」，从没处理**新版少的**。而 Paddle
+的累加器**永不认领死参数**（`set_state_dict` 挂起的整份表要等 `_add_accumulator` 逐个认领，
+没进过反向图的参数永远等不到）⇒ 活优化器的 `state_dict()` 只有 40/48 个节点；hub 的
+`apply_opt_delta` 以 base（torch 的 densify 产物，48 节点）为骨架逐叶取 delta ⇒ 缺一个就
+整份拒收。第二条 `init_weights_fp` 是衍生的二次伤害：本轮权重没落地 ⇒ 云起点与本机
+`args.out` 脱钩，后续 job 连三件套校验都过不去。
+
+修法：`ckpt_convert.restore_missing_nodes(state, ref, named)` —— 按**基准原样**补回缺失
+节点（**不是补零**：基准节点可能带着动量，补零等于伪造一次衰减）。`torch_opt_state(node_ref=...)`
+里先补后摘（父子契约的两个方向各一刀）。
+
+判据（`tests/worker/test_paddle_param_steps.py`）：base 4 节点、活优化器只认领 2 个 ⇒
+不带基准的回写只有 `{0,1}`（现场形态），带基准后 `{0,1,2,3}` 且补回的节点与 base 逐字段
+相等；`pack_opt_delta` + `apply_opt_delta_np` 全程不抛，重建后仍是 4 节点。
+
 ---
 
 ## §395 P0-1 第一刀：混入组合开始让位给协作对象（`IterWorkspace`，2026-11-28）

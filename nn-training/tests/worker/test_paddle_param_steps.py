@@ -118,6 +118,62 @@ def test_real_intent_model_param_order_matches_named_params() -> None:
     assert len(named_params(model)) == 48  # 现场 ckpt 的节点数（8 个 step=0）
 
 
+def test_writeback_fills_nodes_the_live_optimizer_never_created(tmp_path: Path) -> None:
+    """★ 现场（hier-option-3x4 / def 的 it194/195 连败 5 次 ABORT）：基准 48 节点，活优化器
+    只有 40 个 —— 死参数永不认领累加器 ⇒ 回写比基准少节点 ⇒ hub 侧 `apply_opt_delta` 报
+    `delta 缺 state.36.step`。
+
+    判据：`torch_opt_state(node_ref=base)` 的节点集必须与 base **逐个相同**（缺的按基准原样
+    补回），于是 `pack_opt_delta` 不抛、`apply_opt_delta_np` 能重建，且补回来的节点与基准
+    逐字段相等（delta = 0，状态不变）。
+    """
+    paddle, model, live, _dead, opt = _paddle_dead_branch()
+    from common.torch_pickle import dump_torch_pickle
+    from remote.opt_delta import apply_opt_delta_np, pack_opt_delta
+    from worker.ppo.checkpoint_paddle import load_opt_pt, named_params, torch_opt_state
+
+    named = named_params(model)
+    # 基准：4 个节点全在，dead 两个是 densify 补出来的零节点（动量 0、step 0）。
+    # 用 `paddle_state_to_torch` 造 base，`param_groups` 才与回写侧同形（pack 会逐叶比）。
+    flat_base: dict[str, object] = {}
+    for i, (_tn, pname, shape) in enumerate(named):
+        flat_base[f"{pname}_moment1_0"] = np.full(shape, 0.5 if i < 2 else 0.0, np.float32)
+        flat_base[f"{pname}_moment2_0"] = np.full(shape, 0.25 if i < 2 else 0.0, np.float32)
+    base = paddle_state_to_torch(
+        flat_base, named, steps=7, lr=1e-3, node_steps=[7, 7, 0, 0]
+    )
+    seed_path = tmp_path / "seed.pt"
+    seed_path.write_bytes(dump_torch_pickle(base, prefix="archive"))
+
+    ps: list[int] = []
+    assert load_opt_pt(model, opt, seed_path, param_steps_out=ps) == 7
+    assert ps == [7, 7, 0, 0], ps
+
+    # 只让 live 走一步 ⇒ 只有 live 的累加器被认领，dead 仍不在活优化器里。
+    live(paddle.ones([2, 4])).sum().backward()
+    opt.step()
+    opt.clear_grad()
+    advance_param_steps(model, ps)
+    assert ps == [8, 8, 0, 0], ps
+
+    # 不传基准：只剩活优化器认领过的节点 —— 这正是现场被 hub 打回的形态。
+    bare = torch_opt_state(model, opt, steps_done=8, node_steps=ps)
+    assert set(bare["state"]) == {0, 1}, set(bare["state"])
+
+    sent = torch_opt_state(model, opt, steps_done=8, node_steps=ps, node_ref=base)
+    assert set(sent["state"]) == {0, 1, 2, 3}, set(sent["state"])
+    for idx in (2, 3):
+        assert float(sent["state"][idx]["step"]) == 0.0
+        assert np.array_equal(sent["state"][idx]["exp_avg"], base["state"][idx]["exp_avg"])
+
+    raw = pack_opt_delta(base, sent, base_sha="")
+    rebuilt = apply_opt_delta_np(base, raw)
+    assert set(rebuilt["state"]) == {0, 1, 2, 3}
+    for idx in (2, 3):
+        assert np.array_equal(rebuilt["state"][idx]["exp_avg"], base["state"][idx]["exp_avg"])
+        assert float(rebuilt["state"][idx]["step"]) == 0.0
+
+
 def test_ckpt_roundtrip_keeps_dead_param_step_zero(tmp_path: Path) -> None:
     """★ 现场判据：torch 侧 densify 出的「step=0 零节点」载入 Paddle、本段中途才进图时，
     它的 `step` 从 0 起跳（= 1），不是全局 `steps_done`（= 10）—— 这就是被拍平的那个量。

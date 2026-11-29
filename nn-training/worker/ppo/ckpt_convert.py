@@ -43,6 +43,8 @@ Paddle（`paddle.optimizer.Adam.state_dict()`）是**一张扁平的 `{name: ten
 * 回写：`paddle_state_to_torch(..., node_steps=...)` 按**逐参数**写 step（引擎用
   `backend.advance_param_steps` 记账：只有 `p.grad is not None` 的参数 +1）。不给则回落
   统一 `steps`（旧行为）。出处 `docs/nn/engineering.md` §396。
+* 节点集两刀：`restore_missing_nodes` 补「基准有、活优化器没有」的（Paddle 永不认领死参数
+  的累加器），`drop_vacuous_nodes` 摘「基准没有、且恒为零」的 —— 缺一刀 delta 就被打回。
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ __all__ = [
     "drop_vacuous_nodes",
     "paddle_state_to_torch",
     "pow_from_step",
+    "restore_missing_nodes",
     "torch_state_to_paddle",
 ]
 
@@ -192,6 +195,51 @@ def torch_state_to_paddle(
             (1,), _pow(beta2, t_here), dtype=np.float32
         )
     return flat, steps
+
+
+def restore_missing_nodes(
+    state: Mapping[str, object],
+    ref: Mapping[str, object],
+    named: Sequence[ParamRef],
+) -> tuple[dict, list[int]]:
+    """把 `ref` 有、`state` **没有**的节点按**基准原样**补回 ⇒ `(补齐后的 state, 补了哪些下标)`。
+
+    与 `drop_vacuous_nodes` 是同一份父子契约的两面（`remote/opt_delta.pack_opt_delta` 只遍历
+    **新版**的路径，hub 侧 `apply_opt_delta` 以 base 为骨架逐叶取 delta ⇒ 新版少一个节点就
+    「delta 缺 state.36.step」整份拒收）。
+
+    为什么必须补（2026-11-30 现场，`hier-option-3x4` / `hier-option-def` it194/195 连败 5 次
+    ABORT）：Paddle 的累加器**永不认领死参数** —— `set_state_dict` 挂起的整份表要等
+    `_add_accumulator` 逐个认领，而没进过反向图的参数永远等不到 ⇒ 活优化器的 `state_dict()`
+    比基准少那几个节点。补「基准原样」的语义 = **本段没碰过它 ⇒ 状态不变**；不是补零
+    （基准里的节点可能带着动量，补零等于伪造一次衰减）。
+    """
+    nodes = state.get("state")
+    ref_nodes = ref.get("state")
+    if not isinstance(nodes, Mapping) or not isinstance(ref_nodes, Mapping):
+        raise ProtocolError("restore_missing_nodes：两侧都必须有 'state' 映射")
+    out = {int(k): v for k, v in nodes.items()}
+    filled: list[int] = []
+    for raw_idx, ref_node in ref_nodes.items():
+        idx = int(raw_idx)
+        if idx in out:
+            continue
+        if idx < 0 or idx >= len(named):
+            raise ProtocolError(
+                f"基准里有参数 {idx} 的节点，但模型只有 {len(named)} 个参数 —— 结构不一致"
+            )
+        if not isinstance(ref_node, Mapping):
+            raise ProtocolError(f"基准 state[{idx}] 不是映射")
+        _, paddle_name, shape = named[idx]
+        out[idx] = {
+            "step": np.array(float(ref_node["step"]), dtype=np.float32),
+            "exp_avg": _as_f32(ref_node["exp_avg"], f"ref state[{idx}].exp_avg", shape),
+            "exp_avg_sq": _as_f32(ref_node["exp_avg_sq"], f"ref state[{idx}].exp_avg_sq", shape),
+        }
+        filled.append(idx)
+    out_state = dict(state)
+    out_state["state"] = out
+    return out_state, filled
 
 
 def drop_vacuous_nodes(state: Mapping[str, Any], ref: Mapping[str, Any]) -> tuple[dict, list[int]]:

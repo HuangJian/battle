@@ -43,6 +43,7 @@ from worker.ppo.ckpt_convert import (
     ParamRef,
     drop_vacuous_nodes,
     paddle_state_to_torch,
+    restore_missing_nodes,
     torch_state_to_paddle,
 )
 from worker.ppo.rng import PPORng
@@ -116,11 +117,17 @@ def torch_opt_state(
     —— torch 惰性建 state：死分支参数没有节点）⇒ 回传前按基准投影，摘掉那些「基准里没有
     且恒为零」的节点（`ckpt_convert.drop_vacuous_nodes`；动量非零 = 真结构分歧 ⇒ 拒发）。
     `save_ckpt`（整份落盘，没有父容器）不传它。
+
+    `node_ref` 的反方向（2026-11-30）：Paddle 的累加器永不认领死参数 ⇒ 活优化器比基准**少**
+    节点，而 hub 的 `apply_opt_delta` 以 base 为骨架逐叶取 delta ⇒ 缺一个就整份拒收
+    （`delta 缺 state.36.step`，it194/195 连败 5 次 ABORT）。故回传前还按基准**补齐**
+    （`ckpt_convert.restore_missing_nodes`，补「基准原样」= 本段没碰过它）。
     """
     flat = {str(k): np.array(v.numpy(), copy=True) for k, v in opt.state_dict().items()}
+    named = named_params(model)
     state = paddle_state_to_torch(
         flat,
-        named_params(model),
+        named,
         steps=int(steps_done),
         lr=float(opt.get_lr()),
         betas=_betas_of(opt),
@@ -133,6 +140,10 @@ def torch_opt_state(
             "写出这份 opt.pt 会静默丢动量"
         )
     if node_ref is not None:
+        # 两个方向各一刀：先补基准有、活优化器没有的节点（死参数永不认领累加器），
+        # 再摘掉基准没有、且恒为零的（torch 惰性建 state 的语义）。缺一步都会被
+        # `pack_opt_delta` / `apply_opt_delta` 的父子契约打回（§396 的同日第三刀）。
+        state, _filled = restore_missing_nodes(state, node_ref, named)
         state, _dropped = drop_vacuous_nodes(state, node_ref)
     return state
 
