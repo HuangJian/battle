@@ -29,6 +29,21 @@
 
 ---
 
+## §412 P0-8 第十六刀：BC XLA 初始化与分片改打公开接缝（2026-11-29）
+
+`worker.train.bc` 新增公开 `xla_spmd_mesh` / `mark_sharding`，分别保留 `_xla_spmd_mesh` /
+`_mark_sharding` 为默认实现；`_xla_entry`、`_shard_model` 与 `_shard_batch` 都在调用点动态读公开
+名字。`test_bc_xla.py` 的 5 处私有 patch 随之迁移，原有直接测试私有实现的 SPMD 顺序、降级、
+锁复用与 mesh 形状判据继续有效，不靠改测试口径换绿。
+
+先确认旧实现 **4 条用例失败**（5 个 patch 中两个共用 `_fake_xla`），再补两个最小转发壳；
+XLA 与相邻 BC 回归 **60 passed**，ruff check 与 G19 均绿。公开接缝类型用 `object` 而不是新增
+`Any`，本文件 `Any` 基线保持 10。G19 基线 **97 / 55 → 92 / 54**，该测试文件条目归零。完整 Python 门禁绿
+（**7099 passed / 4 skipped**），根 `bun run check` 绿（TS **2867 pass / 16 skip / 0 fail**）；
+独立只读审查无发现。
+
+---
+
 ## §411 P0-8 第十五刀：离线取件与容量判据改打公开接缝（2026-11-29）
 
 `test_offline_local_first.py` 的两处 `_fetch_guarded` patch 改打既有 `BootPorts`：替身照公开

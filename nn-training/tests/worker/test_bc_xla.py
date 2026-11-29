@@ -52,7 +52,7 @@ def _write_shard(root: Path, name: str, seed: int) -> None:
 
 def _fake_xla(monkeypatch: pytest.MonkeyPatch, calls: dict[str, int]) -> None:
     """把 XLA 设备/助手换成 CPU 替身：训练循环本身在 CPU 张量上照样跑得通。"""
-    monkeypatch.setattr(bc_mod, "_xla_spmd_mesh", lambda: (None, 1))  # 单设备 XLA
+    monkeypatch.setattr(bc_mod, "xla_spmd_mesh", lambda: (None, 1))  # 单设备 XLA
     monkeypatch.setattr(bc_mod, "is_xla", lambda _dev: True)
     monkeypatch.setattr(bc_mod, "xla_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(bc_mod, "xla_enable_compile_cache", lambda _p: "fake")
@@ -149,7 +149,7 @@ def test_xla_entry_rejects_a_non_tpu_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """torch_xla 的 CPU 插件也返回 `xla:0`：只看设备串会把「TPU 机跑 CPU」当正常。"""
-    monkeypatch.setattr(bc_mod, "_xla_spmd_mesh", lambda: (None, 1))
+    monkeypatch.setattr(bc_mod, "xla_spmd_mesh", lambda: (None, 1))
     monkeypatch.setattr(bc_mod, "xla_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(bc_mod, "xla_enable_compile_cache", lambda _p: "fake")
     monkeypatch.setattr(
@@ -274,7 +274,7 @@ def test_spmd_shards_batches_on_dim0_and_replicates_params(
     def _mark(t: Any, _mesh: Any, spec: tuple) -> None:
         seen.append((tuple(t.shape), spec))
 
-    monkeypatch.setattr(bc_mod, "_mark_sharding", _mark)
+    monkeypatch.setattr(bc_mod, "mark_sharding", _mark)
     model = torch.nn.Linear(4, 3)
     assert bc_mod._shard_model(model, object()) == 2
     assert [s for _shape, s in seen] == [(None, None), (None,)]
@@ -305,13 +305,13 @@ def test_spmd_train_shards_every_batch_and_skips_optimizer_step(
     _write_shard(corpus, "s0", 11)
     _write_shard(corpus, "s1", 12)
     _fake_xla(monkeypatch, {"step": 0, "mark": 0, "cpu_fetch": 0})
-    monkeypatch.setattr(bc_mod, "_xla_spmd_mesh", lambda: (object(), 8))
+    monkeypatch.setattr(bc_mod, "xla_spmd_mesh", lambda: (object(), 8))
     sharded: list[tuple[int, ...]] = []
 
     def _mark(t: Any, _mesh: Any, _spec: tuple) -> None:
         sharded.append(tuple(t.shape))
 
-    monkeypatch.setattr(bc_mod, "_mark_sharding", _mark)
+    monkeypatch.setattr(bc_mod, "mark_sharding", _mark)
 
     def _no_xla_optimizer_step(*_a: Any, **_kw: Any) -> None:
         raise AssertionError("SPMD 下不得调 xm.optimizer_step（会二次归约）")
