@@ -29,6 +29,29 @@
 
 ---
 
+## §452 P0-2 第五十二刀：spatial-probe 评估入口按数据与探针阶段拆分（2026-11-30）
+
+`tools/spatial-probe.py::main` 原为 158 行，把 dump 载入、trunk 批处理、标签与局级切分、四组探针
+和读数落盘揉成一条长流程。现用 frozen `_SpatialProbeSpec` 收四个 CLI 字段，`_SpatialProbeData`
+收重算后的 bufA、标签与 pooled 对账读数，`_SpatialSplit` 收三个样本掩码和三个局数；`main` 32 行
+只负责装配与固定调用顺序。阶段拆成载入/重算/切分（47）、局级切分（20）、基线读数（19）、旧输入
+探针（25）、小塔与冻结特征探针（57）和落盘（4）。既有 `_probe_linear_bufa` 与
+`_probe_region16` 保持原实现，不为行数另造一层转发。
+
+**行为不变**：CLI 默认值、权重相对/绝对路径、trunk batch 与 f16 缓存、pooled 对账、标签阈值、
+70/15/15 按 `(stage, seed)` 切分、线性/小塔/冻结特征/16 类探针顺序、seed 派生、JSON 字段与落盘
+路径全部保留。`tests/tools/test_spatial_probe_main.py` 先在旧入口跑绿：用 10 个唯一局与固定 dump
+走完整流程，只 patch 公开依赖，保留两个私有探针助手为真；完整报告（除 16 类随机准确率只校验
+形状与值域）、stdout/stderr、7/1/2 切分及全部 train seed 调用顺序均有确定性断言，不新增 G19
+私有 monkeypatch。
+
+**存量**：`LONG_FUNCS_BASELINE` 删除 `tools/spatial-probe.py`，>150 行 **4 → 3**；>200 行与
+>7 参数仍为 **0 / 0**。剩余三处：`lever_scan.main` 164、`tpu-probe.main` 183、
+`wave2_judge.main` 189。完整 Python 门禁通过（72s）；首轮仅未改动的 reconnect 用例在全并发下
+出现 `/ping` 调用顺序抖动，隔离重跑通过。
+
+---
+
 ## §451 P0-2 第五十一刀：bootstrap 主入口按环境搭建阶段拆分（2026-11-30）
 
 `tools/bootstrap.py::main` 原为 153 行，把 CLI、体检、venv 重建、uv 准备、依赖同步、torch 自愈与

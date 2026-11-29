@@ -55,7 +55,6 @@ _CACHE_VERSION = 2
 #: 注：`remote/offline_boot.py` 是生成物（12 段 `.pyfrag` 拼回，工程 §118）——它那 5 个要改分片。
 LONG_FUNCS_BASELINE: dict[str, int] = {
     "tools/lever_scan.py": 1,
-    "tools/spatial-probe.py": 1,
     "tools/tpu-probe.py": 1,
     "tools/wave2_judge.py": 1,
 }
