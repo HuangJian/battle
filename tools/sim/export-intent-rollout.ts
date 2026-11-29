@@ -48,6 +48,11 @@ import {
 } from '../../src/ai/intent/options'
 import { writeNpy } from '../../src/nn/npy'
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs'
+import { InputRecorder } from '../../src/replay/InputRecorder'
+import type { InputLike } from '../../src/game/Input'
+import { serializeReplayFile } from '../../src/replay/file'
+import { replayTypeFromOutcome } from '../../src/replay/types'
+import { replayCodeSha, type ReplayArtifact } from './export-rl-rollout'
 import { RNG } from '../../src/utils/RNG'
 import { buildPack, serviceElapsedSec } from './pack-container'
 import {
@@ -96,6 +101,21 @@ export const INTENT_SHARD_FILES = [
   'mask.npy',
   'dt.npy',
 ] as const
+
+/**
+ * replay 语料（`--corpus-fmt replay`）的成员集：去掉 obs/scalars（worker 的
+ * `replay_converter.js` 从 replay 重建），换成 replay 两成员。其余 8 个小字段照传——
+ * 它们占整份 payload 的 2.3%（实测 6.3 MB / 281.6 MB），重建它们等于把执行器的决策
+ * 再实现一遍，收益不成比例。
+ *
+ * 顺序 = `writeIntentShard` 的落盘顺序（小字段 → replay），与 per-tick 的
+ * `replayShardFileNames` 同约定。
+ */
+export function intentShardFiles(corpusFmt: 'full' | 'replay'): readonly string[] {
+  if (corpusFmt === 'full') return INTENT_SHARD_FILES
+  const dropped = new Set(['obs.npy', 'scalars.npy'])
+  return [...INTENT_SHARD_FILES.filter((n) => !dropped.has(n)), 'replay.json', 'replay_meta.json']
+}
 
 // ---- 轻量可复现 PRNG（mulberry32）——采样 RNG，独立于 world.rng/godRng ----
 function mulberry32(seed: number): () => number {
@@ -187,6 +207,8 @@ interface RunResult {
   metricValues: Record<string, number>
   enemyTotal: number
   startLives: number
+  /** `--corpus-fmt replay` 时的逐局 replay 产物；full = null（旧路径零变化）。 */
+  replay: ReplayArtifact | null
 }
 
 // ---- v7 诊断打分配置（与 export-rl-rollout 同款守家优先 RL 败局带）----
@@ -213,6 +235,9 @@ export function runOne(
   replanEvery: number,
   customStage = false,
   targetMode: OptionTargetMode = 'nearest',
+  /** `--corpus-fmt replay`：逐局录整帧输入（`InputRecorder`），不写 obs/scalars。
+   *  缺省 full = 旧路径逐字节不变（不建 recorder、不 clone 世界、不算 tickHash）。 */
+  corpusFmt: 'full' | 'replay' = 'full',
 ): RunResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -280,6 +305,12 @@ export function runOne(
   ): number => {
     model.intentForward(obs, scalars, inject)
     const { idx, logp } = sampleCat(model.intentLogits, mask, rng)
+    // replay 的 obsHash 按**决策序**喂入（与 shard 的 obs 行序同源）。
+    obsHasher?.update(obs)
+    picksSeen++
+    // 决策 tick 按**每次 pick** 记（不按帧去重）。`thought` 门保证每帧至多一次 `decide()`
+    // ⇒ 列表严格递增（转换器按严格递增校验）；`while` 只是省掉「每帧查一次 Set」。
+    if (recorder) decisionTickList.push(t)
     // 结算上一窗口（切换判定用新采样意图）。
     settle(idx, tick, false)
     // 记录新意图步。
@@ -310,6 +341,41 @@ export function runOne(
   // 自定义关（classic35，id 2000+）与 export-rl-rollout 同口径：World.stageIndex 记 0。
   world.loadStageData(stage as never, customStage ? 0 : stageIdx)
 
+  // replay 语料（plan/intent-replay-corpus.plan.md D1）：录**整帧输入**，世界重建只由
+  // frames 驱动（`replay-to-shard.ts` 的契约是「不重跑策略、不用 a_* 驱动」）。
+  // startNew 必须在 loadStageData **之后**：initialSnapshot 要是「已加载关卡」的开局态。
+  const recorder = corpusFmt === 'replay' ? new InputRecorder() : null
+  recorder?.startNew(world)
+  /**
+   * `recordFrame` 的输入适配器：只读 `peekInput()` 快照。
+   *
+   * 不能直接把 `executor` 交给 `recordFrame` —— 它读 `getMoveDirection()`/`isFiring()`，
+   * 而这两个方法在 `thought === false` 的帧上会**补一次 `decide()`**：多消费一次采样
+   * RNG、多产一个意图样本，`decisionTicksList` 与 `nSamples` 立刻错位（P0 实测 98 vs 100，
+   * 同一局 kills 4 → 13）。`peekInput()` 返回的仍是 Simulation **本 tick 实际消费**的值
+   * （recordFrame 在 `sim.tick()` 之后、`endFrame()` 之前调用）。
+   */
+  const framesInput: InputLike | null = recorder
+    ? {
+        getMoveDirection: () => executor.peekInput().dir,
+        isFiring: () => executor.peekInput().firing,
+        wasItemPressed: () => false,
+        endFrame: () => {},
+        reset: () => {},
+      }
+    : null
+  /** `obsHash` = `sha256(concat(obs_i))`（决策序）——converter 重建后的零容差对账判据。 */
+  const obsHasher = recorder ? new Bun.CryptoHasher('sha256') : null
+  /**
+   * 决策 tick（相对 replay 帧序号）：converter 在这些帧的 **pre-tick** 世界编码 obs
+   * （`replay-to-shard.ts` 的 `ticks[di] === t` 就位于 `sim.tick()` 之前）。
+   * `rlPick` 在 `sim.tick()` 内部被调、此时世界还没推进 ⇒ 记录**当前帧号 t** 即同义。
+   */
+  const decisionTickList: number[] = []
+  /** `rlPick` 被调次数（一帧最多一次；多出来的会让 nSamples 与 list 长度不符，响亮失败）。 */
+  let picksSeen = 0
+  const obsHashHex = (): string => `sha256:${(obsHasher as Bun.CryptoHasher).digest('hex')}`
+
   const intentCounts = Array.from({ length: actDim }, () => 0)
   // `kills` 是**事件口径**的玩家击杀（INTENT_REWARD.KILL 与 summary.totalKills 的历史口径）；
   // 指标列 `kills` 走 `world.killCount`（含 bomb 清屏），两者刻意不同源——与 per-tick
@@ -324,6 +390,7 @@ export function runOne(
   while (t < maxTicks) {
     const phiBefore = potential(world)
     sim.tick()
+    if (framesInput) recorder!.recordFrame(framesInput)
     executor.endFrame() // 每 tick 重置 thought（InputLike 契约），否则 decide 只跑一次
     const phiAfter = potential(world)
     const shaping = shapingStep(phiBefore, phiAfter)
@@ -426,6 +493,80 @@ export function runOne(
     dims[k] = { value: scored.dims[k].value, raw: scored.dims[k].raw }
   }
 
+  // ---- replay 产物（corpusFmt=full 时 rec=null，旧路径逐字节不变）----
+  // `obsHash` = `sha256(concat(obs_i))`（决策序）——converter 重建后拿它做零容差对账，
+  // 这是「replay 与 full 两种运输形态逐字节等价」的唯一机器判据。
+  const rec = recorder?.finalize() ?? null
+  const replayStage = customStage ? 0 : stageIdx
+  const stageName = String((stage as { name?: unknown })?.name ?? stageIdx)
+  const replay: ReplayArtifact | null = rec
+    ? {
+        file: serializeReplayFile({
+          source: 'sim',
+          seed,
+          sim: {
+            seed,
+            difficulty,
+            stageIndex: replayStage,
+            stageName,
+            outcome,
+            status: replayTypeFromOutcome(outcome),
+            maxTicks,
+          },
+          finalState: {
+            score: scored.score,
+            lives: world.lives,
+            killCount: world.killCount,
+            ticks: t,
+          },
+          initialSnapshot: rec.snapshot,
+          frames: rec.frames,
+          totalTicks: rec.tickCount,
+          metadata: {
+            stage: replayStage,
+            stageName,
+            difficulty,
+            lives: world.lives,
+            playerLevel: world.playerLevel,
+            score: scored.score,
+            killCount: world.killCount,
+            enemiesTotal: tel.enemyTotal,
+            playTimeMs: rec.tickCount * (1000 / 60),
+          },
+          tickHashes: rec.tickHashes,
+        }),
+        meta: {
+          version: 1,
+          corpus_fmt: 'replay',
+          /** intent 专属：converter 据此**不产** `extra.npy`（intent 清单里没有它）。 */
+          mode: 'intent',
+          stage: replayStage,
+          stageName,
+          seed,
+          difficulty,
+          /** 意图线的决策周期 = replanEvery（converter 只在缺 `decisionTicksList` 时用它）。 */
+          k: replanEvery,
+          ticks: rec.tickCount,
+          decisionTicks: decisionTickList.length,
+          decisionTicksList: decisionTickList,
+          nSamples: shard.n,
+          obsHash: obsHashHex(),
+          tickHashes: rec.tickHashes.length,
+          /** intent 没有单独的录制计时（per-tick 有），给 0 保持字段集一致。 */
+          recordMs: 0,
+          codeSha: replayCodeSha(),
+          initTick: 0,
+        },
+      }
+    : null
+  if (replay) replay.meta.bytes = Buffer.byteLength(replay.file, 'utf8')
+  if (replay && decisionTickList.length !== shard.n) {
+    throw new Error(
+      `export-intent-rollout: 决策 tick ${decisionTickList.length} != 样本数 ${shard.n}` +
+        '（一帧内多次 rlPick 或漏记 —— replay 的 obs 采点会与 shard 错位）',
+    )
+  }
+
   return {
     shard,
     outcome,
@@ -441,6 +582,7 @@ export function runOne(
     metricValues: gameMetricValues(tel, world, t),
     enemyTotal: tel.enemyTotal,
     startLives: tel.startLives,
+    replay,
   }
 }
 
@@ -449,12 +591,16 @@ export function writeIntentShard(
   d: ShardData,
   manifest: unknown,
   actDim: number = INTENT_DIM,
+  corpusFmt: 'full' | 'replay' = 'full',
+  replay: ReplayArtifact | null = null,
 ): void {
   const N = d.n
   if (N === 0) return
-  // 行宽 SSOT = 编码器常量（2026-09-14 x2-start it1 全灭回归同类）。
-  const obs = new Uint8Array(N * OBS_CHANNELS * BOARD * BOARD)
-  const scalars = new Float32Array(N * SCALAR_DIM)
+  // replay 语料不产 obs/scalars（worker 的 `replay_converter.js` 重建）⇒ 连大缓冲都不分配：
+  // 每样本 obs 是 11,492 B，1939 样本/局 ≈ 22 MB，省下来是白得的。
+  const full = corpusFmt === 'full'
+  const obs = full ? new Uint8Array(N * OBS_CHANNELS * BOARD * BOARD) : null
+  const scalars = full ? new Float32Array(N * SCALAR_DIM) : null
   const injectDim = actDim + 1
   const inject = new Float32Array(N * injectDim)
   const a = new Uint8Array(N)
@@ -467,8 +613,8 @@ export function writeIntentShard(
   const maskRow = actDim === INTENT_DIM ? INTENT_MASK : OPTION_SLOT_MASK
   for (let i = 0; i < N; i++) {
     const s = d.steps[i]
-    obs.set(s.obs, i * OBS_CHANNELS * BOARD * BOARD)
-    scalars.set(s.scalars, i * SCALAR_DIM)
+    obs?.set(s.obs, i * OBS_CHANNELS * BOARD * BOARD)
+    scalars?.set(s.scalars, i * SCALAR_DIM)
     inject.set(s.inject, i * injectDim)
     a[i] = s.a
     lp[i] = s.lp
@@ -478,8 +624,10 @@ export function writeIntentShard(
     for (let j = 0; j < actDim; j++) mask[i * actDim + j] = maskRow[j]
     dt[i] = s.dt
   }
-  writeNpy(`${dir}/obs.npy`, obs, [N, OBS_CHANNELS, BOARD, BOARD], 'u1')
-  writeNpy(`${dir}/scalars.npy`, scalars, [N, SCALAR_DIM], 'f4')
+  if (obs && scalars) {
+    writeNpy(`${dir}/obs.npy`, obs, [N, OBS_CHANNELS, BOARD, BOARD], 'u1')
+    writeNpy(`${dir}/scalars.npy`, scalars, [N, SCALAR_DIM], 'f4')
+  }
   writeNpy(`${dir}/inject.npy`, inject, [N, injectDim], 'f4')
   writeNpy(`${dir}/a_intent.npy`, a, [N], 'u1')
   writeNpy(`${dir}/lp_intent.npy`, lp, [N], 'f4')
@@ -488,6 +636,10 @@ export function writeIntentShard(
   writeNpy(`${dir}/done.npy`, done, [N], 'u1')
   writeNpy(`${dir}/mask.npy`, mask, [N, actDim], 'u1')
   writeNpy(`${dir}/dt.npy`, dt, [N], 'u2')
+  if (replay) {
+    writeFileSync(`${dir}/replay.json`, replay.file)
+    writeFileSync(`${dir}/replay_meta.json`, JSON.stringify(replay.meta, null, 2))
+  }
   writeFileSync(`${dir}/manifest.json`, JSON.stringify(manifest, null, 2))
 }
 
@@ -520,6 +672,8 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let courseFp = ''
   let corpusFp = ''
   let targetMode: OptionTargetMode = 'nearest'
+  /** `full` = 旧路径（obs/scalars 直接落盘）；`replay` = 只落小字段 + replay 两成员。 */
+  let corpusFmt: 'full' | 'replay' = 'full'
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--out') outDir = args[++i]
     else if (args[i] === '--difficulty') difficulty = args[++i]
@@ -534,7 +688,14 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     else if (args[i] === '--stage-json') stageJson = args[++i]
     else if (args[i] === '--course-fp') courseFp = args[++i]
     else if (args[i] === '--corpus-fp') corpusFp = args[++i]
-    else if (args[i] === '--target-mode') {
+    else if (args[i] === '--corpus-fmt') {
+      const v = args[++i]
+      if (v !== 'full' && v !== 'replay') {
+        console.error(`[export-intent-rollout] --corpus-fmt 非法（${v}；只认 full|replay）`)
+        process.exit(2)
+      }
+      corpusFmt = v
+    } else if (args[i] === '--target-mode') {
       const v = args[++i]
       if (v !== 'nearest' && v !== 'defense') {
         console.error(`[export-intent-rollout] --target-mode 非法（${v}；只认 nearest|defense）`)
@@ -583,6 +744,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         replan,
         !!stageJson,
         targetMode,
+        corpusFmt,
       )
       if (actDim === 0) {
         actDim = res.actDim
@@ -614,6 +776,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         ticks: res.ticks,
         nSamples: res.shard.n,
         replan,
+        // 语料形态（plan/intent-replay-corpus.plan.md）：只有 replay 才写，full 逐字节不变。
+        // 发布端 `_shard_files_for` / `payload_slim` 都按这个键分派。
+        ...(corpusFmt === 'replay' ? { corpus_fmt: 'replay' } : {}),
         ...(targetMode === 'defense' ? { targetMode } : {}),
         kills: res.kills,
         intentCounts: res.intentCounts,
@@ -658,7 +823,15 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         ...(wver ? { wver, node: nodeLabel } : {}),
       }
       lastManifest = manifest
-      if (res.shard.n > 0) writeIntentShard(`${outDir}/${shardName}`, res.shard, manifest, actDim)
+      if (res.shard.n > 0)
+        writeIntentShard(
+          `${outDir}/${shardName}`,
+          res.shard,
+          manifest,
+          actDim,
+          corpusFmt,
+          res.replay,
+        )
       totalSamples += res.shard.n
       totalTicks += res.ticks
       perGame.push(
@@ -734,7 +907,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       )
       process.exit(3)
     }
-    const entries = INTENT_SHARD_FILES.map((name) => ({
+    const entries = intentShardFiles(corpusFmt).map((name) => ({
       name,
       data: readFileSync(`${shardDir}/${name}`),
     }))

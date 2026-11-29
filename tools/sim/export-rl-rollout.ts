@@ -642,7 +642,12 @@ let replayCodeShaMemo: string | null = null
  * 覆盖值带到下一局。
  */
 let replayCodeShaOverride = ''
-function replayCodeSha(): string {
+/**
+ * `replay_meta.codeSha` 的唯一实现（per-tick 与 intent 两条导出器共用）。
+ * 导出给 `export-intent-rollout.ts`：replay 语料的 codeSha 必须同一个口径，
+ * 两处各写一份会在哪天分叉（converter 拿它判「重建端代码是否同源」）。
+ */
+export function replayCodeSha(): string {
   if (replayCodeShaOverride) return replayCodeShaOverride
   if (replayCodeShaMemo === null) {
     try {

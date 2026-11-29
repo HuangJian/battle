@@ -148,13 +148,26 @@ export class Simulation {
     this.pendingSpectateDual = null
   }
 
-  /** Run one simulation tick (1/60s) */
-  tick(): void {
+  /**
+   * Run one simulation tick (1/60s).
+   *
+   * `beforePlayerInput` — 可选**只读**帧内钩子，在 `updatePlayerTank()`（玩家输入被消费的
+   * 那一刻）之前调用；默认 null ⇒ 生产路径行为与之前逐字节相同。
+   *
+   * 存在的唯一理由：replay 语料重建器（`tools/sim/replay-to-shard.ts`）要重建出与训练
+   * 语料**逐字节相同**的 obs。intent 线的策略是在 `updatePlayerTank()` 内部的 `decide()`
+   * 里编码 obs 的，而本函数在它之前已经推了 `world.frame`、扣了各类计时器、跑了刷怪计时
+   * —— 这些量全部进 obs/scalars（ch15 出生倒计时、s21 `freezeTimer`、
+   * `world.frame * TICK_MS` 派生的倒计时），所以编码点必须钉在同一处，不能放在 tick 之前。
+   *
+   * 契约：钩子**不得修改 World**（AGENTS §2.1 的 One-Author 不变式），也不得消费 RNG。
+   */
+  tick(beforePlayerInput?: (() => void) | null): void {
     const w = this.world
     w.frame++
 
     if (w.state === 'playing') {
-      this.updatePlaying()
+      this.updatePlaying(beforePlayerInput)
     } else if (w.state === 'stageclear') {
       this.s.effects.updateStageClear()
     } else if (w.state === 'gameover') {
@@ -166,7 +179,7 @@ export class Simulation {
   // Playing state
   // ================================================================
 
-  private updatePlaying(): void {
+  private updatePlaying(beforePlayerInput?: (() => void) | null): void {
     const w = this.world
     const s = this.s
 
@@ -242,6 +255,8 @@ export class Simulation {
     s.spawn.updateSpawning()
 
     // Player input (both players)
+    // 钩子点 = 策略编码 obs 的位置（正好在输入被消费之前，见 tick() 的注释）。
+    if (beforePlayerInput) beforePlayerInput()
     s.player.updatePlayerTank(w.player, this.input)
     s.player.updatePlayerTank(w.player2, this.input2)
 

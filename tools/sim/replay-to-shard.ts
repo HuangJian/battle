@@ -44,6 +44,12 @@ import type { GameState } from '../../src/types'
 export interface ReplayMeta {
   version: number
   corpus_fmt?: string
+  /**
+   * 语料线（缺省 = per-tick）。`intent` ⇒ **不产 `extra.npy`**：intent 的 shard 清单
+   * （`INTENT_SHARD_FILES`）里没有它，多写一份会被 `validate_result` 按「清单外文件」拒收
+   * （plan/intent-replay-corpus.plan.md D4）。
+   */
+  mode?: string
   stage: number
   seed: number
   difficulty: string
@@ -126,6 +132,26 @@ function writeNpyAtomic(
 }
 
 /**
+ * 语料线自判（plan/intent-replay-corpus.plan.md D4）：**不加命令行参数**。
+ *
+ * 判据：`replay_meta.mode === 'intent'`，或 shard 目录里带 `inject.npy`（intent 独有，
+ * per-tick 线没有这个文件），或 manifest 的 `collector == "INTENT-RL"`。
+ * 前两条任一条命中即 intent 模式 ⇒ 不产 `extra.npy`、标签文件换 intent 清单。
+ */
+function detectIntentMode(shardDir: string, meta: ReplayMeta): boolean {
+  if (meta.mode === 'intent') return true
+  if (existsSync(`${shardDir}/inject.npy`)) return true
+  const manifestPath = `${shardDir}/manifest.json`
+  if (!existsSync(manifestPath)) return false
+  try {
+    const m = JSON.parse(readFileSync(manifestPath, 'utf8')) as { collector?: string }
+    return m.collector === 'INTENT-RL'
+  } catch {
+    return false // 坏 manifest 不是「模式判据失败」，后面按 per-tick 口径报缺文件更清楚
+  }
+}
+
+/**
  * 重建一个 shard 的 obs/scalars/extra 并做确定性校验。
  * 任一校验失败抛错（worker 侧据此把 shard 判为确定性失败，**不得**重试掩盖）。
  */
@@ -179,9 +205,11 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
     }
     let prev = -1
     for (const t of list) {
+      // **严格**递增：`thought` 门保证每帧至多一次 decide ⇒ 同帧双决策是导出器 bug，
+      // 不是可容忍的形状（同帧两个样本 = 同一世界状态重复入样）。
       if (!Number.isInteger(t) || t <= prev) {
         throw new Error(
-          `[replay-to-shard] decisionTicksList not strictly increasing at ${String(t)}`,
+          `[replay-to-shard] decisionTicksList not strictly increasing at ${String(t)}（prev=${String(prev)}）`,
         )
       }
       if (t < 0 || t >= replay.totalTicks) {
@@ -203,7 +231,12 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
     }
   }
   // ---- 标签行数必须与决策 tick 对齐（缺文件 = 确定性失败） ----
-  for (const label of ['a_move.npy', 'a_fire.npy', 'done.npy', 'mask.npy']) {
+  // 两条线的标签清单不同：per-tick 是 move/fire，intent 是 a_intent + dt（窗口时长）。
+  const isIntent = detectIntentMode(shardDir, meta)
+  const labelFiles = isIntent
+    ? ['a_intent.npy', 'done.npy', 'mask.npy', 'dt.npy']
+    : ['a_move.npy', 'a_fire.npy', 'done.npy', 'mask.npy']
+  for (const label of labelFiles) {
     const p = `${shardDir}/${label}`
     if (!existsSync(p)) throw new Error(`[replay-to-shard] missing ${label}`)
     const rows = npyRowCount(p)
@@ -246,9 +279,12 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
   const snapFrom = Number(process.env.CONV_SNAP_FROM ?? '-1')
   const snapTo = Number(process.env.CONV_SNAP_TO ?? '-1')
 
-  for (let t = 0; t < replay.totalTicks; t++) {
-    // `ticks` 已校验为严格递增 ⇒ 单调游标与 Set 查表等价（且每 tick 零查表）。
-    if (di < N && ticks[di] === t) {
+  /**
+   * 编码本 tick 到期的决策样本。`ticks` 已校验为**严格递增** ⇒ 这个 `while` 每 tick 至多
+   * 命中一次（保留 `while` 只是为了不新增「每帧查一次 Set」的写法）。
+   */
+  const encodeDue = (t: number): void => {
+    while (di < N && ticks[di] === t) {
       // 直写：把编码器的三块缓冲绑到大张量的本样本窗口（新建、全 0）——
       // 省掉三次 `.set()`（其中 obs 是 51 KB/样本），也不用再 `fill(0)`。
       const o0 = di * obsStride
@@ -263,7 +299,20 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
       encoder.encode(world)
       di++
     }
-    sim.tick()
+  }
+  /**
+   * intent 线的编码点 = `Simulation.tick()` 内部、`updatePlayerTank()` 之前
+   * （策略在 `decide()` 里编码）。用模块级游标 + 稳定闭包，避免每 tick 新建箭头函数
+   * （AGENTS §14.1）。per-tick 线不用它：那条件里 obs 就是在 tick 之前编码的。
+   */
+  let hookTick = -1
+  const midTickHook = (): void => encodeDue(hookTick)
+
+  for (let t = 0; t < replay.totalTicks; t++) {
+    hookTick = t
+    // per-tick：tick 之前编码；intent：tick 内部编码（见 midTickHook）。
+    if (!isIntent) encodeDue(t)
+    sim.tick(isIntent ? midTickHook : null)
     input.advance()
     // 与 export-rl-rollout 主循环同序：每 tick 消费事件，tickHash 才与录像一致。
     world.consumeEvents()
@@ -341,8 +390,11 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
     const files: Array<[string, ArrayBufferView, number[], 'u1' | 'f4']> = [
       ['obs.npy', obsFlat, [N, OBS_CHANNELS, BOARD, BOARD], 'u1'],
       ['scalars.npy', scalarsFlat, [N, SCALAR_DIM], 'f4'],
-      ['extra.npy', extraFlat, [N, POLICY_EXTRA_DIM], 'f4'],
     ]
+    // intent 语料没有 `extra.npy`（清单里没有它）⇒ 写了会被发布端判成清单外文件。
+    if (!isIntent) {
+      files.push(['extra.npy', extraFlat, [N, POLICY_EXTRA_DIM], 'f4'])
+    }
     for (const [name, view, shape, dtype] of files) {
       writeNpyAtomic(`${outDir}/${name}`, view, shape, dtype)
       written.push(name)

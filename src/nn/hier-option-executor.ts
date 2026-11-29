@@ -151,6 +151,17 @@ export class HierOptionExecutor implements InputLike {
     return this.firing
   }
 
+  /**
+   * 只读输入快照（**不触发 decide**）——replay 录制专用。
+   *
+   * 为什么不能用 `getMoveDirection()`：它在 `thought=false` 的帧上会补一次 `decide()`，
+   * 而 `Simulation` 有些帧根本不读输入 ⇒ 录制会给这些帧凭空造一次决策（多消费一次采样
+   * RNG、多产一个意图样本）。实测同一局：full 98 样本 / 4 杀，误用方法后 100 样本 / 13 杀。
+   */
+  peekInput(): { dir: Direction | null; firing: boolean } {
+    return { dir: this.moveDir, firing: this.firing }
+  }
+
   wasItemPressed(): false {
     return false // AI 不使用主动道具
   }
