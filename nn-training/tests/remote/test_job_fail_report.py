@@ -365,10 +365,10 @@ def test_push_round_promotes_node_failure_over_retryable(
 def test_push_node_failure_is_410_and_fails_fast(tmp_path: Path) -> None:
     """push：节点把 failed 从 500 改成 410 —— wait_result 立刻抛，不再重试到预算耗尽。"""
     from remote.push_client import wait_result
-    from remote.worker_server import WorkerServerState, make_worker_server
+    from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 
     state = WorkerServerState(tmp_path / "work")
-    srv = make_worker_server(state, 0, "tok")
+    srv = make_worker_server(WorkerServerSpec(state=state, port=0, token="tok"))
     th = serve_fast(srv)
     th.start()
     try:

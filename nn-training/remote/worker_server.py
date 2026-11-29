@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -630,19 +630,61 @@ def _worker_post(
         respond_json(handler, {"error": "internal"}, 500)
 
 
-def make_worker_server(
-    state: WorkerServerState,
-    port: int,
-    token: str,
-    *,
-    device: str = "cpu",
-    torch_threads: int = 0,
-    epoch_mult: float = 1.0,
-    hub_url: str = "",
-    host: str = "0.0.0.0",
-) -> ThreadingHTTPServer:
+@dataclass(frozen=True, kw_only=True)
+class WorkerKnobs:
+    """一个 PPO worker 的执行旋钮（`make_worker_server` / `serve_forever` 共用一份）。
+
+    为什么要共用：这四个值原先在两条入口各写一遍，而 `serve_forever` 还要**手抄**成
+    `make_worker_server(..., device=device, torch_threads=..., epoch_mult=..., hub_url=...)`
+    —— 加一个新旋钮时漏抄一处就是「命令行给的值被静默丢掉」。嵌对象后传递只有
+    `knobs=spec.knobs` 一条路径。
+
+    同型异义面：`torch_threads`（int）与 `epoch_mult`（float）相邻 —— 互换后 4 线程变 4×
+    轮数，训练变慢/变多，但不报错；`device` 与 `hub_url` 互换会让 `torch.device("https://…")`
+    （响亮）与「通知打到 cpu」两者只活一个，所以它们不相邻排。
+    """
+
+    device: str = "cpu"
+    torch_threads: int = 0
+    #: 训练侧放大（2026-10-26）：PPO 每轮更新遍数 × N（缺省 1.0 = manifest 原样）。
+    epoch_mult: float = 1.0
+    hub_url: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class WorkerServerSpec:
+    """`make_worker_server` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    state: WorkerServerState
+    port: int
+    token: str
+    knobs: WorkerKnobs = WorkerKnobs()
+    host: str = "0.0.0.0"
+
+
+@dataclass(frozen=True, kw_only=True)
+class WorkerServeSpec:
+    """`serve_forever` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    与 `WorkerServerSpec` 分开：这里是**进程入口**（多 `work_dir` 与单实例锁），
+    而那边是**已建好 state 的服务**（多 `state` / `host`）——一键入口各自装配自己那半，
+    `knobs` 是同一份。
+    """
+
+    port: int
+    token: str
+    work_dir: Path
+    knobs: WorkerKnobs = WorkerKnobs()
+    #: 单实例锁路径；空 = 按端口键控的缺省位置。
+    lock_file: str = ""
+
+
+def make_worker_server(spec: WorkerServerSpec) -> ThreadingHTTPServer:
+    state, port, token = spec.state, spec.port, spec.token
+    knobs = spec.knobs
+    device, torch_threads, hub_url = knobs.device, knobs.torch_threads, knobs.hub_url
     # 校验只在这里做一次：HTTP 面拿到的永远是合法倍数（非法值启动即停，不静默当 1.0）。
-    epoch_mult = epoch_mult_of(epoch_mult)
+    epoch_mult = epoch_mult_of(knobs.epoch_mult)
 
     def log(msg: str) -> None:
         log_line("worker-serve", msg)
@@ -692,28 +734,19 @@ def make_worker_server(
         )
 
     state.set_starter(_starter)
-    return ThreadingHTTPServer((host, port), Handler)
+    return ThreadingHTTPServer((spec.host, port), Handler)
 
 
-def serve_forever(
-    port: int,
-    token: str,
-    work_dir: Path,
-    *,
-    device: str = "cpu",
-    torch_threads: int = 0,
-    epoch_mult: float = 1.0,
-    hub_url: str = "",
-    lock_file: str = "",
-) -> None:
+def serve_forever(spec: WorkerServeSpec) -> None:
     """阻塞运行（调用方负责进程生命周期）；token 缺失响亮报错。"""
+    port, token, work_dir = spec.port, spec.token, spec.work_dir
     if not token:
         raise SystemExit("[worker-serve] ERROR: 需要 --token（与 HUB 共享密钥）")
     # §单实例锁（第二道闸，同 hub_server，2026-09-17）：端口守卫是「探测 → bind」的 TOCTOU
     # （两个 starter 同时探测会双双通过），Windows 的 SO_REUSEADDR 又允许双绑（后启动者静默
     # 变僵尸）。锁把启动串行化，并能在**核验身份**后接管陈旧锁（PID 复用 / 崩溃残留）。
     # 指纹给多个：本服务既有 `-m remote_worker_serve` 入口，也可能被以模块名拉起。
-    lock_path = lock_file or default_instance_lock_path("worker_server", port)
+    lock_path = spec.lock_file or default_instance_lock_path("worker_server", port)
     if not acquire_instance_lock(
         lock_path, marker=("remote.remote_worker_serve", "worker_server"), tag="worker-serve"
     ):
@@ -726,21 +759,21 @@ def serve_forever(
     except RuntimeError as e:
         raise SystemExit(f"[worker-serve] ERROR: {e}") from None
     state = WorkerServerState(work_dir)
-    epoch_mult = epoch_mult_of(epoch_mult)
+    epoch_mult = epoch_mult_of(spec.knobs.epoch_mult)
     srv = make_worker_server(
-        state,
-        port,
-        token,
-        device=device,
-        torch_threads=torch_threads,
-        epoch_mult=epoch_mult,
-        hub_url=hub_url,
+        WorkerServerSpec(
+            state=state,
+            port=port,
+            token=token,
+            # 一条路径：旋钮整份传下去，不再逐字段手抄（漏抄 = 命令行值被静默丢掉）。
+            knobs=replace(spec.knobs, epoch_mult=epoch_mult),
+        )
     )
     print(
         f"[{time.strftime('%H:%M:%S')}] [worker-serve] listening on 0.0.0.0:{port} "
         f"work={state.work_dir} pid={os.getpid()}"
         + (f" PPO epochs×{epoch_mult:g}" if epoch_mult != 1.0 else "")
-        + (f" notify={hub_url}" if hub_url else " notify=off"),
+        + (f" notify={spec.knobs.hub_url}" if spec.knobs.hub_url else " notify=off"),
         flush=True,
     )
     try:

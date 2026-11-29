@@ -38,7 +38,7 @@ from common.protocol import (
     unpack_job_v2,
 )
 from remote.push_client import JobUpload, submit_job, wait_result
-from remote.worker_server import WorkerServerState, make_worker_server
+from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers.http_server import serve_fast
 from trainer.loop_steps import _push_job_round, require_remote_transport
 from trainer.loop_transport import PushJobRoundSpec
@@ -563,7 +563,7 @@ class _LiveWorker:
 
     def __init__(self, tmp_path: Path, token: str = "tok") -> None:
         self.state = WorkerServerState(tmp_path / "work")
-        self.srv = make_worker_server(self.state, 0, token)
+        self.srv = make_worker_server(WorkerServerSpec(state=self.state, port=0, token=token))
         self.port = self.srv.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
         self.token = token

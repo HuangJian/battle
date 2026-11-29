@@ -51,7 +51,7 @@ from common.protocol import (
 )
 from remote.hub_client import mark_job_completed, wait_job
 from remote.hub_http import WaitJobSpec
-from remote.worker_server import WorkerServerState, make_worker_server
+from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers.console_stub import NoHandoffConsole
 from tests.helpers.http_server import serve_fast
 from tests.subproc_util import spawn_bound_port
@@ -141,7 +141,7 @@ class _LiveWorker:
 
     def __init__(self, work_dir: Path) -> None:
         self.state = WorkerServerState(work_dir)
-        self.srv = make_worker_server(self.state, 0, TOKEN)
+        self.srv = make_worker_server(WorkerServerSpec(state=self.state, port=0, token=TOKEN))
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self.started: list[str] = []
         self._thread = serve_fast(self.srv)

@@ -49,7 +49,7 @@ from hub.admin import AdminRoutes
 from hub.server import _HubQueue, _JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec, PushWorkers
-from remote.worker_server import WorkerServerState, make_worker_server
+from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers import net_seams
 from tests.helpers.http_server import serve_fast
 from tests.helpers.push_worker import PAYLOAD, result_of
@@ -945,7 +945,7 @@ def _queue_worker(tmp_path: Path, started: list[str]):
     `kick` 在上一份结束后拉起队首。这些都不能用假 handler 手搓——抄错的假体就是下一个 bug。
     """
     state = WorkerServerState(tmp_path / "queue-work")
-    srv = make_worker_server(state, 0, "sekret")
+    srv = make_worker_server(WorkerServerSpec(state=state, port=0, token="sekret"))
     # 构造时注入的是真 starter（会跑 run_job/PPO）——在任何 POST 之前换掉。
     state.set_starter(lambda jid, item: started.append(jid))
     # `_manifest` 的 code_sha256 恒为 "z"*64：在节点侧造一个「已缓存」标记，

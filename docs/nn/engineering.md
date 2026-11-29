@@ -29,6 +29,27 @@
 
 ---
 
+## §441 P0-3 第五十三刀：worker 侧服务两条入口收 spec，旋钮收成一份（2026-11-29）
+
+`remote.worker_server.make_worker_server` 与 `serve_forever` 的八个参数分别收进 frozen + kw_only 的
+`WorkerServerSpec` / `WorkerServeSpec`，两者共用同一个 `WorkerKnobs`（`device` /
+`torch_threads` / `epoch_mult` / `hub_url`）。入口只剩 `spec`。
+
+真正的失效面是**手抄**：`serve_forever` 原先把四个旋钮逐字段转给 `make_worker_server`，加一个
+新旋钮时漏抄一处，命令行的值就被静默丢掉（且另一条入口 `WorkerServerSpec` 的缺省值会顶上）。
+现在传递只有 `knobs=replace(spec.knobs, epoch_mult=…)` 一条路径。另外 `torch_threads`（int）与
+`epoch_mult`（float）相邻：互换后 4 线程变 4× 更新遍数，不报错只是训练变慢。两条入口的
+输入面不同（进程入口多 `work_dir` / `lock_file`，建服务那侧多 `state` / `host`）——所以
+两份 spec 分开，只共享 knobs。
+
+`epoch_mult_of` 的校验时机、单实例锁与端口守卫顺序、banner 文本、`JobExecSpec` 的装配逐字不变。
+新守卫 `tests/remote/test_worker_server_specs.py`（入口按名字取，避开 `serve_fast` 源码守卫对裸
+`serve_forever` 引用的误报）钉字段闭集、单入参、keyword-only、不可变与「两条入口同一个 knobs
+类」；服务/推送派发邻域与形状预算 **64 passed**，完整 Python 门禁 **7129 passed / 4 skipped**，
+独立 AST 重扫七参存量 **55 / 41 → 53 / 40**，`remote/worker_server.py` 基线条目归零删除。
+
+---
+
 ## §440 P0-3 第五十二刀：打包端两个 shard 扫描入口各收一份 spec（2026-11-29）
 
 `remote.hub_client.iter_shard_dirs` / `iter_bc_shard_dirs` 的八个参数分别收进 frozen + kw_only 的
