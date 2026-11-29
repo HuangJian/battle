@@ -867,7 +867,11 @@ def _make_pool(
     if len(scripts) != 1:
         return None
     # 池同质（入口固定），`for_script` 只用作准入门槛（见 `make_pool` 的注释）。
-    return serve_pool.make_pool(bun, ts_dir, workers, log, for_script=argvs[0][0])
+    return serve_pool.make_pool(
+        serve_pool.PoolBuildSpec(
+            bun=bun, ts_dir=ts_dir, workers=workers, log=log, for_script=argvs[0][0]
+        )
+    )
 
 
 

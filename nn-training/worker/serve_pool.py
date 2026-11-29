@@ -52,6 +52,8 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -154,17 +156,27 @@ def serve_capable(argv: list[str]) -> bool:
     return any(entry.rsplit("/", 1)[-1] == base for entry in SERVE_CAPABLE_SCRIPTS)
 
 
-def make_pool(
-    bun: str,
-    ts_dir: str | Path,
-    workers: int,
-    log=lambda msg: None,
-    *,
-    for_script: str | None = None,
-    entry: str = SERVE_ANY_SCRIPT,
-    ready_timeout_sec: float = READY_TIMEOUT_SEC,
-    fixed_mode: str | None = None,
-) -> ServePool | None:
+@dataclass(frozen=True, kw_only=True)
+class PoolBuildSpec:
+    """`make_pool` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`for_script`（准入判据）与 `entry`（池的入口）是相邻的两个路径字符串 ——
+    互换后「哪条腿」与「起什么」同时错位，而两条腿共用的那个入口恰好也能跑起来 ⇒
+    **不抛**、只是准入按错脚本判；`ready_timeout_sec`（float）与 `workers`（int）相邻，
+    互换后等 8 秒/起 20 个 worker，池照样建出来。
+    """
+
+    bun: str
+    ts_dir: str | Path
+    workers: int
+    log: Callable[[str], None] = lambda _m: None
+    for_script: str | None = None
+    entry: str = SERVE_ANY_SCRIPT
+    ready_timeout_sec: float = READY_TIMEOUT_SEC
+    fixed_mode: str | None = None
+
+
+def make_pool(spec: PoolBuildSpec) -> ServePool | None:
     """两件**便宜且确定**的事，不靠试：开关开着、且本条腿要跑的导出器在准入名单内。
 
     ⚠ `for_script` 不是「池是哪种 worker」，而是「**本轮要池化的是哪条腿**」：池永远是同一个
@@ -177,6 +189,9 @@ def make_pool(
     池的**生命周期由调用方拥有**：rollout = 一个 job（= 一个权重版本）；eval = 一轮评估
     （`run_cloud_eval`）。用 `with` 或 try/finally 保证 `close()`（否则留下常驻进程）。
     """
+    bun, ts_dir, workers, log = spec.bun, spec.ts_dir, spec.workers, spec.log
+    for_script, entry, fixed_mode = spec.for_script, spec.entry, spec.fixed_mode
+    ready_timeout_sec = spec.ready_timeout_sec
     if not pool_enabled():
         return None
     if for_script is None or not serve_capable([str(for_script)]):
@@ -213,13 +228,15 @@ def pool_for_bundle(
     """
     bundle_dir = Path(converter).resolve().parent
     pool = make_pool(
-        runtime,
-        bundle_dir,
-        max(1, int(workers)),
-        log,
-        for_script=str(converter),
-        entry=Path(converter).name,
-        fixed_mode=_BUNDLE_MODE,
+        PoolBuildSpec(
+            bun=runtime,
+            ts_dir=bundle_dir,
+            workers=max(1, int(workers)),
+            log=log,
+            for_script=str(converter),
+            entry=Path(converter).name,
+            fixed_mode=_BUNDLE_MODE,
+        )
     )
     if pool is None:
         return None

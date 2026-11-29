@@ -65,6 +65,8 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: 存量：包含 >7 个**显式**参数函数的文件 → 个数（绑定方法的 self/cls 不计）。
 #: 2026-11-29 门禁从 >8 收到 >7，并修正旧口径把 self/cls 也算进去的问题；当时实测
 #: **51 个 / 39 文件**。这是迁移基线，不是豁免清单：只许调小，归零的条目必须删。
+#: 2026-11-29 第一批清零 7 个 / 6 文件（`worker/{volume_alloc×2,bc_corpus,bc_eval,serve_pool}`、
+#: `worker/ppo/{lazy_corpus,backend}`，守卫 `tests/test_p0_3_spec_bags.py`）⇒ 44 / 33。
 WIDE_FUNCS_BASELINE: dict[str, int] = {
     "common/http_pool.py": 1,
     "common/proc.py": 1,
@@ -99,12 +101,6 @@ WIDE_FUNCS_BASELINE: dict[str, int] = {
     "trainer/loop_serve.py": 1,
     "trainer/loop_volume.py": 1,
     "trainer/queue_local.py": 3,
-    "worker/bc_corpus.py": 1,
-    "worker/bc_eval.py": 1,
-    "worker/ppo/backend.py": 1,
-    "worker/ppo/lazy_corpus.py": 1,
-    "worker/serve_pool.py": 1,
-    "worker/volume_alloc.py": 2,
 }
 
 #: `common/` 里**允许**在运行期被改写的模块级容器（P0-5 的存量，拆完即删）。

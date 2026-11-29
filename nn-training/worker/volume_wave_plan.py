@@ -72,6 +72,7 @@ def plan_continuous_wave(
 ) -> WavePlan:
     """按盘上账本算下一波：est → 候选池（或冷启动满铺）→ 派发表。"""
     from worker.volume_alloc import (
+        PoolPlanSpec,
         pick_stage_est,
         pool_games_by_stage,
         pull_est_low,
@@ -111,14 +112,16 @@ def plan_continuous_wave(
         #   池里剩下的候选**从不运行**。墙钟由「配额达成时刻」决定，与池多大无关，
         #   因此 est 的 ±40% 跳变不再换来「第二批」。
         games = pool_games_by_stage(
-            stages=state.stages,
-            collected=collected,
-            games_done=games_done,
-            target_transitions=state.target,
-            ests=est_dispatch,
-            game_caps=state.stage_caps,
-            width=0,  # 池远大于槽位 ⇒ 不需要（也没法）知道集群有几个槽
-            mult=pool_mult,
+            PoolPlanSpec(
+                stages=state.stages,
+                collected=collected,
+                games_done=games_done,
+                target_transitions=state.target,
+                ests=est_dispatch,
+                game_caps=state.stage_caps,
+                width=0,  # 池远大于槽位 ⇒ 不需要（也没法）知道集群有几个槽
+                mult=pool_mult,
+            )
         )
         pool_note = f"池 {sum(games.values())} 局（×{pool_mult}）"
         capped = False

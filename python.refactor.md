@@ -407,6 +407,18 @@ frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`；产物行唯一生产调
 聚焦邻域 **92 passed**，完整门禁 **7134 passed / 4 skipped**，独立重扫存量
 **53 / 40 → 51 / 39**，`remote/job_lifecycle.py` 条目归零。全文 → `docs/nn/engineering.md` §442。
 
+**2026-11-29 增量（P0-3 批次 A，worker 侧七处宽签名一次收 spec）**：
+`worker/volume_alloc.{topup_games_by_stage,pool_games_by_stage}` →
+`TopUpBatchSpec` / `PoolPlanSpec`、`worker/ppo/lazy_corpus.load_lazy_corpus` → `LazyCorpusSpec`、
+`worker/bc_corpus.apply_corpus_policy` → `CorpusPolicySpec`、`worker/bc_eval._run_bc_eval_one` →
+`BcEvalOneSpec`、`worker/serve_pool.make_pool` → `PoolBuildSpec`、`worker/ppo/backend.run_step` →
+`StepSpec`（全部 frozen + kw_only，入口只剩 `spec`）。三处非纯搬移：`load_lazy_corpus` 的 `mb`
+是死旋钮（留字段、不解包，F841 会抓到谁再读它）；`run_step` 的 torch/paddle 句柄标 `object`
+而非 `Any`（Any 预算不动）；每 minibatch 一次 spec 构造的容差写进 docstring（§14 是每 tick 的
+规矩，不是这一层）。守卫改表驱动一份 `tests/test_p0_3_spec_bags.py`（字段闭集/单入参/frozen+
+kw_only），避免五十刀复制同一段断言。聚焦邻域全绿，完整门禁 **7150 passed / 4 skipped**，
+独立重扫存量 **51 / 39 → 44 / 33**，六个基线条目归零删除。全文 → `docs/nn/engineering.md` §443。
+
 **下一个已知口径**：P0-8 的非延期 G19 存量已清零；`test_rollout_relay` 的 5 处继续按
 `RelayPorts` 文档暂缓（请求/线程入口不适合塞进数据端口）。P0-3 的七参门禁已收紧，
 剩余 51 个函数按文件存量逐批下降；更广的全量 monkeypatch、私有属性赋值与私有 import

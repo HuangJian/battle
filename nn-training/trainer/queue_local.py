@@ -314,7 +314,11 @@ def make_local_pool(
         return None
     # 池是同质入口（`tools/sim/serve-any.ts`）——本轮跑哪个导出器由**每行的 mode token** 带过去，
     # `cmd[1]` 只用作准入门槛（名单外 ⇒ None ⇒ 整轮逐局 spawn，与加池前逐字节相同）。
-    pool = serve_pool.make_pool(bun, REPO_ROOT, workers, log, for_script=cmd[1])
+    pool = serve_pool.make_pool(
+        serve_pool.PoolBuildSpec(
+            bun=bun, ts_dir=REPO_ROOT, workers=workers, log=log, for_script=cmd[1]
+        )
+    )
     if pool is None:
         return None
     ready = pool.start()

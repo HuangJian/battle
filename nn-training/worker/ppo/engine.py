@@ -62,7 +62,7 @@ from worker.models.arch_meta import build_ppo as build_ppo_from_arch
 from worker.models.student import PPOStudent
 
 # 共享 PPO 基础设施（ppo_common.py；行为与旧内联实现逐字节一致，见其模块 doc）。
-from worker.ppo.backend import Backend, StepConfig, StepState, run_step
+from worker.ppo.backend import Backend, StepConfig, StepSpec, StepState, run_step
 from worker.ppo.common import (
     _ppo_load,
     _ppo_save,
@@ -700,7 +700,13 @@ def _train_step(
             xla_mark_step(device)
     else:
         e = st.tensored[int(i)]
-    ctx.stats.append(run_step(bk, ctx.model, ctx.opt, st, cfg, ctx.rng, i, batch=e))
+    ctx.stats.append(
+        run_step(
+            StepSpec(
+                bk=bk, model=ctx.model, opt=ctx.opt, st=st, cfg=cfg, rng=ctx.rng, i=i, batch=e
+            )
+        )
+    )
     # 2026-09-11 根因修复（TPU）：每步强制图执行边界。torch_xla 惰性模式下
     # materialize（.tolist()）只断言其依赖子图，backward/optimizer 环节的
     # 在途节点不 drain，跨步骤累积 → 图线性膨胀 → 单步耗时随步数线性增长

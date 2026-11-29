@@ -638,9 +638,9 @@ def test_the_local_pool_serves_every_game_with_the_snapshot(tmp_path, monkeypatc
         def close(self) -> None:
             self.closed = True
 
-    def fake_make_pool(bun, ts_dir, workers, log_fn, **kw):
-        scripts.append(str(kw.get("for_script")))
-        p = _FakePool(str(kw.get("for_script")))
+    def fake_make_pool(spec):
+        scripts.append(str(spec.for_script))
+        p = _FakePool(str(spec.for_script))
         pools.append(p)
         return p
 

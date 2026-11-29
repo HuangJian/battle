@@ -142,7 +142,11 @@ def _greedy_plan_games(
     stages, collected, games, est_s, est_global, game_caps, width, target: int
 ) -> dict:
     """这一波的逐关派发局数（自 `_volume_collect_greedy` 搬出；本地池按缺口 1× 派）。"""
-    from worker.volume_alloc import pool_games_by_stage, spread_games_by_stage
+    from worker.volume_alloc import (
+        PoolPlanSpec,
+        pool_games_by_stage,
+        spread_games_by_stage,
+    )
 
     learned = {
         s: learned_samples_per_game(collected.get(s, 0), games.get(s, 0)) for s in stages
@@ -158,14 +162,16 @@ def _greedy_plan_games(
         # （2026-11-09 S3 实测 18407/8602）。远端队列仍靠 halt 逐局熔断，
         # 少派候选不会改变墙钟，只少一层无用的排队。
         return pool_games_by_stage(
-            stages=stages,
-            collected=collected,
-            games_done=games,
-            target_transitions=target,
-            ests=est_dispatch,
-            game_caps=game_caps,
-            width=0,
-            mult=1.0,
+            PoolPlanSpec(
+                stages=stages,
+                collected=collected,
+                games_done=games,
+                target_transitions=target,
+                ests=est_dispatch,
+                game_caps=game_caps,
+                width=0,
+                mult=1.0,
+            )
         )
     # 冷启动（无历史、无本轮结算）⇒ 按机器宽度满铺，不猜 est。
     return spread_games_by_stage(

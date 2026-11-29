@@ -29,6 +29,53 @@
 
 ---
 
+## §443 P0-3 批次 A：worker 侧七处宽签名一次收 spec（2026-11-29）
+
+七参门禁收紧后剩下的 51 个函数全是**恰好八参**，逐个走「一刀一提交」会把同一道机械工序重
+复五十遍。这一批按**文件成簇**清：`worker/volume_alloc.py`（`topup_games_by_stage` /
+`pool_games_by_stage`）、`worker/ppo/lazy_corpus.py`（`load_lazy_corpus`）、
+`worker/bc_corpus.py`（`apply_corpus_policy`）、`worker/bc_eval.py`（`_run_bc_eval_one`）、
+`worker/serve_pool.py`（`make_pool`）、`worker/ppo/backend.py`（`run_step`）—— 存量
+**51 / 39 → 44 / 33**，六个基线条目全部归零删除。
+
+| 入口 | spec | 互换不抛相邻位（静默的那几对） |
+|---|---|---|
+| `topup_games_by_stage` | `TopUpBatchSpec` | `collected` ↔ `games_done`：「已达标」与「已触顶」两族判据读错账，只差几局 |
+| `pool_games_by_stage` | `PoolPlanSpec` | 同上，外加 `width` ↔ `mult`（52 槽的宽度被当候选倍数） |
+| `load_lazy_corpus` | `LazyCorpusSpec` | `gamma` ↔ `lam`（优势估计换衰减）；`per_stage_quota` ↔ `mb`（配额被 512 步一块截断） |
+| `apply_corpus_policy` | `CorpusPolicySpec` | `scope` ↔ `source`（全局重算却记成 stage 来源）；`corpus_fp` ↔ `it`（账本对不上） |
+| `_run_bc_eval_one` | `BcEvalOneSpec` | `stage` ↔ `seed`（跑的是「第 seed 关第 stage 号种子」）；`iter_id` ↔ `wver`（拉错权重集） |
+| `make_pool` | `PoolBuildSpec` | `for_script` ↔ `entry`（准入按错脚本判，同质入口照样起得来） |
+| `run_step` | `StepSpec` | `i` ↔ `batch`（拿 minibatch 当下标）；`model` ↔ `opt` / `st` ↔ `cfg`（同型对象位） |
+
+三处不是纯搬移：
+
+1. **`load_lazy_corpus` 的 `mb` 是死旋钮**（装载器不切块，切块在 `ppo_update` 按训练配置现切）。
+   它在 spec 里**留字段但不解包**，并写明「只为与 `PPOCorpusSpec` 逐字段对齐」——解包会立刻
+   被 ruff 的 F841 抓到，正好证伪「它还有人在读」。
+2. **`run_step` 的三个不透明句柄用 `object` 而不是 `Any`**（§326 同一口径）：本模块不 import
+   torch/paddle，标 `Any` 等于把「本层不认识这两个类型」写成「什么都行」。`Any` 预算因此没动。
+   `BcEvalOneSpec.log` 同理从无注解收紧成 `Callable[[str], None]`。
+3. **每优化步一次 spec 构造**在热路径容差内：一次 ~100ns 对一步（CPU 数 ms、TPU ~44ms）是
+   噪声；§14 的每 tick 规则不适用于「每 minibatch」这一层。这句写进了 `StepSpec` 的 docstring，
+   免得后来人拿 §14 把它改回去。
+
+守卫换成**表驱动**一份：`tests/test_p0_3_spec_bags.py` 用 `(入口, spec, 字段序)` 七行钉
+「字段闭集 + 单入参 + frozen + keyword-only」，再补两条行为面（冻结拒绝改字段、错字段名是
+`TypeError` 而不是静默落缺省）。**为什么不每刀一个文件**：这七刀的断言逐字相同，复制七遍只会
+让下一刀更容易漏写守卫；`WIDE_FUNCS_BASELINE` 是计数口径、这份表是形状口径，两者都要。
+
+顺带付掉的三笔账：`test_remote_serve_pool` 里 `make_pool` 的替身（旧签名 + `**kw`）改成
+`dataclasses.replace(spec, ready_timeout_sec=0.3)`；`test_state_init` / `test_offline_eval_pool` /
+`test_replay_convert_pool` 三个 `make_pool` 替身改读 spec 字段；`test_local_rollout_pool` 的
+`spy_make` 同名两处只改了一处、全量门禁抓出第二个（**机械改写要按调用点全扫，不要按名字改一处**）。
+`suppression_baseline.json` 的 `type_ignore` 条目随旧签名替身一起归零删除。
+
+验证：完整 Python 门禁 **7150 passed / 4 skipped**（skip 全是 Windows 专用分支）；独立 AST 重扫
+七参存量 **44 / 33**（与基线逐文件相等）；`test_p0_3_spec_bags` + 形状预算 + 各入口邻域全绿。
+
+---
+
 ## §442 P0-3 第五十四刀：取消环与优先级问询收 spec（2026-11-29）
 
 `remote.job_lifecycle.start_cancel_watcher` / `request_priority` 的八个参数分别收进 frozen +

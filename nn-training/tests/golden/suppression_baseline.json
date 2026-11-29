@@ -55,7 +55,6 @@
     "tests/worker/test_greedy_round.py": 1,
     "tests/worker/test_measure_checkpoint_rss.py": 1,
     "tests/worker/test_node_identity.py": 1,
-    "tests/worker/test_remote_serve_pool.py": 1,
     "tests/worker/test_rollout_volume.py": 6,
     "tests/worker/test_stream_collect.py": 1,
     "tests/worker/test_xla_step_diag.py": 2,

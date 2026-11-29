@@ -1,0 +1,164 @@
+"""P0-3「参数收 spec」的批量契约守卫（每刀往表里加一行，直到存量为 0）。
+
+为什么是**表**而不是每刀一个文件：这一批改的都是同一件事——一个宽签名收成一个 frozen
+kw_only 的旋钮袋，入口只剩 `spec`。守卫的三条断言（字段闭集 / 单入参 / frozen+kw_only）
+对每个条目逐字相同，把它们复制 50 遍只会让「新加一刀忘了写守卫」更容易漏过去。
+
+字段闭集是这里的核心：多一个字段 = 有调用方还在逐字段手抄（P0-3 要消灭的正是那个面）；
+少一个字段 = spec 与函数体解包静默不一致（构造函数不会报，运行到那一行才 NameError）。
+
+`tests/test_python_shape_budget.py::WIDE_FUNCS_BASELINE` 是**计数**口径（>7 显式参数）；
+本文件是**形状**口径（这个 spec 长什么样）。两者都要，缺一个就会出现「计数降了、
+但 spec 其实是个随便塞的袋子」。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import inspect
+from collections.abc import Callable
+
+import pytest
+
+from worker.bc_corpus import CorpusPolicySpec, apply_corpus_policy
+from worker.bc_eval import BcEvalOneSpec, _run_bc_eval_one
+from worker.ppo.backend import StepSpec, run_step
+from worker.ppo.lazy_corpus import LazyCorpusSpec, load_lazy_corpus
+from worker.serve_pool import PoolBuildSpec, make_pool
+from worker.volume_alloc import (
+    PoolPlanSpec,
+    TopUpBatchSpec,
+    pool_games_by_stage,
+    topup_games_by_stage,
+)
+
+#: (入口, spec, 字段序) —— 字段序 = dataclass 的声明序，改顺序也要在这里显式认领。
+CASES = [
+    (
+        topup_games_by_stage,
+        TopUpBatchSpec,
+        (
+            "stages",
+            "collected",
+            "games_done",
+            "target_transitions",
+            "ests",
+            "game_caps",
+            "batches_left",
+            "last_lo_factor",
+        ),
+    ),
+    (
+        pool_games_by_stage,
+        PoolPlanSpec,
+        (
+            "stages",
+            "collected",
+            "games_done",
+            "target_transitions",
+            "ests",
+            "game_caps",
+            "width",
+            "mult",
+        ),
+    ),
+    (
+        load_lazy_corpus,
+        LazyCorpusSpec,
+        (
+            "data_root",
+            "gamma",
+            "lam",
+            "normalize_adv",
+            "normalize_ret",
+            "per_stage_quota",
+            "mb",
+            "bundle",
+        ),
+    ),
+    (
+        apply_corpus_policy,
+        CorpusPolicySpec,
+        (
+            "data_dir",
+            "policy",
+            "corpus_fp",
+            "it",
+            "target",
+            "scope",
+            "source",
+            "log",
+        ),
+    ),
+    (
+        _run_bc_eval_one,
+        BcEvalOneSpec,
+        ("node", "stage", "seed", "iter_id", "wver", "src", "level_name", "log"),
+    ),
+    (
+        make_pool,
+        PoolBuildSpec,
+        (
+            "bun",
+            "ts_dir",
+            "workers",
+            "log",
+            "for_script",
+            "entry",
+            "ready_timeout_sec",
+            "fixed_mode",
+        ),
+    ),
+    (
+        run_step,
+        StepSpec,
+        ("bk", "model", "opt", "st", "cfg", "rng", "i", "batch"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("entry", "spec", "fields"), CASES)
+def test_entry_takes_one_closed_spec(entry, spec, fields) -> None:
+    assert tuple(field.name for field in dataclasses.fields(spec)) == fields
+    assert list(inspect.signature(entry).parameters) == ["spec"]
+
+
+@pytest.mark.parametrize(("entry", "spec", "fields"), CASES)
+def test_spec_is_frozen_and_keyword_only(entry, spec, fields) -> None:
+    params = inspect.signature(spec).parameters
+    assert params
+    assert {param.kind for param in params.values()} == {inspect.Parameter.KEYWORD_ONLY}
+
+
+def test_a_frozen_spec_rejects_rebinding() -> None:
+    spec = TopUpBatchSpec(
+        stages=[0],
+        collected={},
+        games_done={},
+        target_transitions=1,
+        ests={0: 1},
+        game_caps={},
+        batches_left=1,
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        spec.__setattr__("batches_left", 2)
+
+
+def test_unknown_field_is_a_type_error_not_a_silent_sink() -> None:
+    """字段名打错必须当场响：漏写一个 `**kwargs` 就会静默落到缺省值。
+
+    这里故意用 `Callable[..., object]` 绕过类型检查：本用例要跑的就是「类型检查反对的那个
+    调用」在**运行期**的拒绝，直接写 `PoolPlanSpec(target_transition=…)` 会让 mypy 先把
+    它拦下来，测不到运行期。
+    """
+    invoke: Callable[..., object] = PoolPlanSpec
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        invoke(
+            stages=[0],
+            collected={},
+            games_done={},
+            target_transitions=1,
+            ests={},
+            game_caps={},
+            target_transition=1,  # 少一个 s
+        )

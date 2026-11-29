@@ -254,17 +254,26 @@ def _build_eval_sources(*, course_env: bool, course, eval_levels: list[str]) -> 
     return sources
 
 
-def _run_bc_eval_one(
-    node: dict,
-    stage: int,
-    seed: int,
-    *,
-    iter_id: str,
-    wver: str,
-    src: dict,
-    level_name: str,
-    log,
-) -> tuple[dict | None, str]:
+@dataclass(frozen=True, kw_only=True)
+class BcEvalOneSpec:
+    """`_run_bc_eval_one` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`stage` / `seed` 是两个相邻 int，进 `FetchTaskSpec` 的两个相邻字段 —— 互换后
+    派出去的仍是合法 task，跑出来的是「第 seed 关第 stage 号种子」的错局，账本上看不出；
+    `iter_id` / `wver` 同为指针字符串，互换后拉错权重集（`wver` 变轮次 ⇒ 节点找不到包）。
+    """
+
+    node: dict
+    stage: int
+    seed: int
+    iter_id: str
+    wver: str
+    src: dict
+    level_name: str
+    log: Callable[[str], None]
+
+
+def _run_bc_eval_one(spec: BcEvalOneSpec) -> tuple[dict | None, str]:
     """单局 BC 评估；**busy 走退避重排**（2026-09-14，与 biz/bc_dispatch 同语义）。
 
     为什么加：节点并发槽满时回 503 busy，旧实现把它当普通失败「立刻重试一次」，
@@ -275,6 +284,8 @@ def _run_bc_eval_one(
     返回 `(manifest, "")` = 成功；`(None, reason)` = 本局放弃（原因进机器健康账）。
     自 `dispatch_bc_eval` 的 `_run_one` 闭包原样搬出（求值参数改为显式透传）。
     """
+    node, stage, seed, src, log = spec.node, spec.stage, spec.seed, spec.src, spec.log
+    iter_id, wver, level_name = spec.iter_id, spec.wver, spec.level_name
     attempts = 0
     busy_tries = 0
     last_err = ""
@@ -439,14 +450,16 @@ def _eval_source(run: _EvalRun, src: dict, slots: list[dict]) -> dict[str, objec
             except _q.Empty:
                 return
             m, err = _run_bc_eval_one(
-                node,
-                stage,
-                seed,
-                iter_id=run.iter_id,
-                wver=run.wver,
-                src=src,
-                level_name=level_name,
-                log=run.log,
+                BcEvalOneSpec(
+                    node=node,
+                    stage=stage,
+                    seed=seed,
+                    iter_id=run.iter_id,
+                    wver=run.wver,
+                    src=src,
+                    level_name=level_name,
+                    log=run.log,
+                )
             )
             with lock:
                 if m is None:

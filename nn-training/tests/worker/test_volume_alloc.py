@@ -27,6 +27,7 @@ from worker.volume_alloc import (
     DEFAULT_LAST_BATCH_LO_FACTOR,
     DEFAULT_TOPUP_MAX_BATCHES,
     VOLUME_ALLOC_RULE,
+    TopUpBatchSpec,
     alloc_games_by_stage,
     default_game_caps,
     est_hi,
@@ -153,13 +154,15 @@ def test_alloc_no_estimate_is_one_game_per_stage() -> None:
 def test_topup_omits_met_and_capped_stages() -> None:
     """已达标的关不进结果；触 hard cap 的关也不进（调用方负责把「未达标 + 触顶」记事件）。"""
     plan = topup_games_by_stage(
-        stages=STAGES,
-        collected={2000: QUOTA, 2001: 11000, 2002: 0, 2003: 0},
-        games_done={2000: 30, 2001: 36, 2002: 0, 2003: 200},
-        target_transitions=TARGET,
-        ests={2000: 422, 2001: 310, 2002: 241, 2003: 327},
-        game_caps={2000: 152, 2001: 164, 2002: 144, 2003: 148},
-        batches_left=2,
+        TopUpBatchSpec(
+            stages=STAGES,
+            collected={2000: QUOTA, 2001: 11000, 2002: 0, 2003: 0},
+            games_done={2000: 30, 2001: 36, 2002: 0, 2003: 200},
+            target_transitions=TARGET,
+            ests={2000: 422, 2001: 310, 2002: 241, 2003: 327},
+            game_caps={2000: 152, 2001: 164, 2002: 144, 2003: 148},
+            batches_left=2,
+        )
     )
     assert 2000 not in plan  # 已达标
     assert 2003 not in plan  # games_done 200 ≥ cap 148 ⇒ 触顶（响亮由调用方做）
@@ -174,22 +177,26 @@ def test_topup_last_batch_is_conservative() -> None:
     ests = dict(IT168_EST)
     caps = {s: 0 for s in STAGES}
     not_last = topup_games_by_stage(
-        stages=STAGES,
-        collected=collected,
-        games_done=games_done,
-        target_transitions=TARGET,
-        ests=ests,
-        game_caps=caps,
-        batches_left=2,
+        TopUpBatchSpec(
+            stages=STAGES,
+            collected=collected,
+            games_done=games_done,
+            target_transitions=TARGET,
+            ests=ests,
+            game_caps=caps,
+            batches_left=2,
+        )
     )
     last = topup_games_by_stage(
-        stages=STAGES,
-        collected=collected,
-        games_done=games_done,
-        target_transitions=TARGET,
-        ests=ests,
-        game_caps=caps,
-        batches_left=1,
+        TopUpBatchSpec(
+            stages=STAGES,
+            collected=collected,
+            games_done=games_done,
+            target_transitions=TARGET,
+            ests=ests,
+            game_caps=caps,
+            batches_left=1,
+        )
     )
     assert set(not_last) == {2002}
     assert not_last[2002] == 14  # ceil(3368/241)
@@ -204,24 +211,28 @@ TARGET1 = QUOTA
 def test_topup_truncates_at_cap_room() -> None:
     """`game_cap` 是硬顶：本批也不许越（越界就是「下批才停」的软顶）。"""
     plan = topup_games_by_stage(
-        stages=[2002],
-        collected={2002: 0},
-        games_done={2002: 140},
-        target_transitions=TARGET1,
-        ests={2002: 241},
-        game_caps={2002: 144},
-        batches_left=3,
-    )
-    assert plan == {2002: 4}
-    assert (
-        topup_games_by_stage(
+        TopUpBatchSpec(
             stages=[2002],
             collected={2002: 0},
-            games_done={2002: 144},
+            games_done={2002: 140},
             target_transitions=TARGET1,
             ests={2002: 241},
             game_caps={2002: 144},
             batches_left=3,
+        )
+    )
+    assert plan == {2002: 4}
+    assert (
+        topup_games_by_stage(
+            TopUpBatchSpec(
+                stages=[2002],
+                collected={2002: 0},
+                games_done={2002: 144},
+                target_transitions=TARGET1,
+                ests={2002: 241},
+                game_caps={2002: 144},
+                batches_left=3,
+            )
         )
         == {}
     )
@@ -230,13 +241,15 @@ def test_topup_truncates_at_cap_room() -> None:
 def test_topup_refuses_missing_est() -> None:
     with pytest.raises(ValueError, match="est"):
         topup_games_by_stage(
-            stages=STAGES,
-            collected={s: 0 for s in STAGES},
-            games_done={s: 0 for s in STAGES},
-            target_transitions=TARGET,
-            ests={2000: 400},
-            game_caps={s: 0 for s in STAGES},
-            batches_left=2,
+            TopUpBatchSpec(
+                stages=STAGES,
+                collected={s: 0 for s in STAGES},
+                games_done={s: 0 for s in STAGES},
+                target_transitions=TARGET,
+                ests={2000: 400},
+                game_caps={s: 0 for s in STAGES},
+                batches_left=2,
+            )
         )
 
 

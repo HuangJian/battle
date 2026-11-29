@@ -365,13 +365,15 @@ def _step_case(v6: bool, *, pm: bool, ref: bool, demo: bool):
         max_grad_norm=1.0,
     )
     row = backend.run_step(
-        _torch_backend(torch.device("cpu")),
-        model,
-        opt,
-        st,
-        cfg,
-        types.SimpleNamespace(demo=np.random.default_rng(0)),
-        0,
+        backend.StepSpec(
+            bk=_torch_backend(torch.device("cpu")),
+            model=model,
+            opt=opt,
+            st=st,
+            cfg=cfg,
+            rng=types.SimpleNamespace(demo=np.random.default_rng(0)),
+            i=0,
+        )
     )
     return row, float(sum(p.sum() for p in params))
 

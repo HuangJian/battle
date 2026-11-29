@@ -772,7 +772,13 @@ def _acquire_eval_pool(
             )
     if pool is None:
         pool = serve_pool.make_pool(
-            bun_bin, ts, requested, log, for_script=serve_pool.EVAL_SCRIPT
+            serve_pool.PoolBuildSpec(
+                bun=bun_bin,
+                ts_dir=ts,
+                workers=requested,
+                log=log,
+                for_script=serve_pool.EVAL_SCRIPT,
+            )
         )
     if pool is not None and not getattr(pool, "closed", False):
         # `take` 返回的暖池已经 `begin_round`；只有新池才 `start()`。
