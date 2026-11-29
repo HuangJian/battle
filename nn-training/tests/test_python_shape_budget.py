@@ -59,7 +59,6 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
     "tools/spatial-probe.py": 1,
     "tools/tpu-probe.py": 1,
     "tools/wave2_judge.py": 1,
-    "worker/scripts/eval_intent_m5.py": 1,
 }
 
 #: 存量：包含 >7 个**显式**参数函数的文件 → 个数（绑定方法的 self/cls 不计）。

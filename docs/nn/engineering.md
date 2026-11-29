@@ -29,6 +29,29 @@
 
 ---
 
+## §450 P0-2 第五十刀：M5 gate 主入口按四个阶段拆分（2026-11-30）
+
+`worker/scripts/eval_intent_m5.py::main` 原为 195 行，把 shard 切分、模型推理、报告组装与文件/
+stdout 输出揉在一个入口里。现按既有阶段边界搬成 `_select_val_shards`（17）→ `_score_shard`（69）→
+`_build_m5_report`（70）→ `_write_report`（15），`main` 24 行只保留 CLI 与调用顺序；跨 shard 的三张
+混淆矩阵、六项计数和 ±3 扰动账收进 `_Totals`（工厂建独立容器，无模块状态），模型句柄用
+`_IntentModel` 结构 Protocol 描述，不新增 `Any`。报告助手取名 `_build_m5_report`：首轮全量
+门禁抓到通用名 `_build_report` 会凑成第三个跨模块同名（复用账本 197→198），因此改专属名，
+不抬基线。
+
+**行为不变**：多根合并/排序/同 seed 验证切分、空 shard 跳过、主干整批缓存、teacher 注入、self-feed
+逐帧回灌、路由激活集比较、base 桶过滤、扰动时长口径、JSON 字段/四位小数、stdout 省略两张
+8×8 表以及两条 stderr 的顺序全部保留。`tests/worker/test_eval_intent_m5_split.py` 用固定
+`[0,1,1,2,0]` shard 与「回显注入 prev」的假头，对完整落盘报告（含 item1–4、三张混淆表、
+perClassRecall）、stdout 子集和 stderr 逐字断言；该特征化用例先在旧 195 行入口上跑绿。
+
+**存量**：`LONG_FUNCS_BASELINE` 删除该文件条目，>150 行 **6 → 5**；>200 行与 >7 参数仍为
+**0 / 0**。剩余五处全是 `tools/` 一次性脚本：`bootstrap.main` 153、`lever_scan.main` 164、
+`spatial-probe.main` 158、`tpu-probe.main` 183、`wave2_judge.main` 189。更名后第二轮完整
+Python 门禁通过（94s），复用账本仍以 197 为基线。
+
+---
+
 ## §449 P0-3 批次 G：offline_boot 六刀 + offline_push 两刀，存量归零（2026-11-29）
 
 **交付物**：`DeliverSpec` / `Ping409Ask` / `CoursesAsk` / `BatchRlAsk` / `BlackoutAsk` /
