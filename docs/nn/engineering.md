@@ -29,6 +29,26 @@
 
 ---
 
+## §456 P0-8 第四十刀：全量白盒写入面冻结为 G21（2026-11-30）
+
+P0-8 此前只有 G19 冻结「`monkeypatch` 打私有名」，公开名 patch、直接私有属性赋值与私有 import
+仍可无成本增长。新增 `tests/test_whitebox_mutation_budget.py`，基于同一份 AST 同时统计三类真实写入：
+`monkeypatch.setattr/delattr/setitem/delitem`、`Assign/AnnAssign/AugAssign` 的私有属性目标（含解包），
+以及 `ImportFrom/Import` 的私有导入名。扫描面 = `tests/**` + `e2e/**`；dunder、普通读取、注释与字符串不计。
+
+**首轮存量**：monkeypatch 变更 **2,126 / 262 文件**，私有属性赋值 **407 / 92**，私有 import
+**287 / 131**，按文件写入 `tests/golden/whitebox_mutation_baseline.json`。三类各自「新增即红」，
+共用「基线只减不增」、90% 扫描地板与已知文件锚点。`pytest.MonkeyPatch.context()` 与
+`monkeypatch.context()` 的局部别名、直接构造器与带类型的 fixture 参数也计入，避免改名绕过；
+其他对象的 `setattr` 不算。
+
+**验证**：临时探针同时新增三类写入，三条增长门禁全部按预期先红；删除探针后，G21 + G19 + G5
+共 14 条通过，Ruff / mypy 通过，完整 Python 门禁通过（73s），根 `bun run check` 与
+`bun run build` 均通过。门禁只冻结债务，不把存量误报为已清零；后续按文件存量降序迁移到公开端口、
+构造注入或可观察行为。
+
+---
+
 ## §455 P0-2 第五十五刀：wave2-judge 报告入口按报表段拆分（2026-11-30）
 
 `tools/wave2_judge.py::main` 原为 189 行，是全仓最后一个 >150 行函数。现将剂量-响应、§11
