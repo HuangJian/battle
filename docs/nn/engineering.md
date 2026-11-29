@@ -29,6 +29,20 @@
 
 ---
 
+## §420 P0-8 第二十四刀：serve BC 锁与钉住判据改打公开面（2026-11-29）
+
+`test_serve_bc` 的两处锁 patch 不再替换 `run_rl` 私有薄壳，改打薄壳已导入的公开
+`acquire_instance_lock` / `release_instance_lock`；真实 `_acquire_run_rl_lock` /
+`_cleanup_run_rl_lock` 与 `atexit` 释放注册继续在环上，课程锁名与单次取锁断言不变。
+轮内钉住判据 `_pinned_mid_round` 提成公开 `pinned_mid_round`，`_build_service` 动态读取，
+驱逐用例只替换这条公开策略，仍要求真实发生驱逐、逐轮不重发且重建后认领盘上 job。
+先确认新钉住接缝在旧生产上 1 红；聚焦与预算 **52 passed**，Ruff 通过；G19
+**62 / 45 → 59 / 44**，`test_serve_bc.py` 条目归零。完整 Python 门禁
+**7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**；独立审查无行为发现，
+旧文档指针已同步为公开符号名。
+
+---
+
 ## §419 P0-8 第二十三刀：forensics RSS 测试改打公开探针面（2026-11-29）
 
 `worker.forensics` 新增公开 `probe_rss(errors)`，按原 `os.name == "nt"` 分支分派 Windows /

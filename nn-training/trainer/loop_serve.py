@@ -464,7 +464,7 @@ def build_executor(
     return execute
 
 
-def _pinned_mid_round(sup: Supervisor) -> Callable[[str], bool]:
+def pinned_mid_round(sup: Supervisor) -> Callable[[str], bool]:
     """「这门课**本轮还没跑完**」——`EnginePool.pinned` 的 serve 侧判据（2026-10-02 事故）。
 
     判据 = `CourseQueue.mid_round`（本轮已经动过手）——**不能**用 `tasks` 非空：`_finish_round`
@@ -1134,7 +1134,7 @@ def _build_service(
     # 引擎没有轮内属性（`_node_rollout` 等），而调度器队列仍停在该轮之后的步骤 ⇒ 一步一崩
     # （h4-hurt-f75/f150：1076 次 run_start / 0 条 iteration）。判据挂在**队列**上：
     # `tasks` 非空 = 这一轮还没走完（含 WAIT 等外部）⇒ 此刻不许抽栈。
-    pool.pinned = _pinned_mid_round(sup)
+    pool.pinned = pinned_mid_round(sup)
 
     # 初始队列内容用**盘上事实**算（不构建引擎：扫到但没在训的课不该拉起 torch）。
     _enqueue_opened(
