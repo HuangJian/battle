@@ -187,7 +187,7 @@ def test_ensure_payload_carries_replay_readout(tmp_path: Path, monkeypatch) -> N
     landed = dl.PayloadLanded(
         payload_nbytes=1, job_dir=job, shard_dirs=[], dl_sec=0.0, unpack_sec=0.0
     )
-    monkeypatch.setattr(dl, "_ensure_payload_raw", lambda *_a, **_k: landed)
+    monkeypatch.setattr(dl, "ensure_payload_raw", lambda *_a, **_k: landed)
     monkeypatch.setattr(
         rc,
         "prepass",

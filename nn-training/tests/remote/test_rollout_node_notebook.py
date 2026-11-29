@@ -249,7 +249,7 @@ def test_public_downloads_are_wrapped_in_platform_net_env() -> None:
     for func, matches in (
         (nt.ensure_bun, _url_literal("curl -fsSL https://bun.sh/install")),
         # cloudflared 的直连产物是模块常量（`CLOUDFLARED_ASSET_URL`），这里盯下载动作本身。
-        (nt.ensure_cloudflared, _call_named("_download_retry")),
+        (nt.ensure_cloudflared, _call_named("download_retry")),
     ):
         hits, unwrapped = _statements_inside_public_net(func, matches)
         assert hits, f"{func.__name__} 里找不到公网下载（守卫锚点该更新了）"

@@ -428,7 +428,7 @@ def test_close_reports_unsent_work_loudly(
         now=lambda: NOW,
         log=logs.append),
     )
-    monkeypatch.setattr(ob, "_write_round", lambda _it: False)
+    monkeypatch.setattr(ob, "write_round", lambda _it: False)
     ob.close(0.0)
     assert any("还有 1 轮没物化" in m for m in logs), logs
     assert not round_path(tmp_path / "outbox", 1).exists(), "打桩失败就不该有 body"

@@ -29,6 +29,18 @@
 
 ---
 
+## §430 P0-8 第三十四刀：物化、下载重试与 payload 落地接缝（2026-11-29）
+
+`LocalOutboxDeliverer.write_round`、`node_toolchain.download_retry` 与
+`download.ensure_payload_raw` 接管原私有方法/函数；补传物化、bun 镜像、cloudflared
+下载与 payload 包装都在调用点动态读取公开名，原重试/落地实现仍在真实路径上。
+四个测试锚点同步转正（含 notebook 的下载守卫），旧生产上四条按预期红；完整受影响
+文件与 G19 预算回归 **95 passed**，Ruff 通过。G19 **23 / 18 → 20 / 15**，三个文件条目
+归零；独立清点确认延期的 `test_rollout_relay.py` 五处仍在，旧名残留与 `git diff --check`
+均干净。完整 Python 门禁绿（49s），根门禁绿（18s），人工复审无行为发现。
+
+---
+
 ## §429 P0-8 第三十三刀：端口、目录对账与 eval 忙碌态接缝（2026-11-29）
 
 `tailscale_boot.port_listening` 与 `scratch.dir_stat` 接管原私有函数，already-running
@@ -7473,7 +7485,7 @@ assert 表达式**，判据本体一律不动。G5 **507 → 449**（122 → 119
 | 旧判据 | 换成 |
 |---|---|
 | `rn._github_candidates` / `_bun_install_bases` | `nt.github_candidates` / `_bun_install_bases` |
-| `rn._speed_probe` / `_rank_fastest` / `_download_retry` | `nt.speed_probe` / `rank_fastest` / `_download_retry` |
+| `rn._speed_probe` / `_rank_fastest` / `download_retry` | `nt.speed_probe` / `rank_fastest` / `download_retry` |
 | `rn._ensure_bun` / `_find_cloudflared` / `_bin_cache_dir` | `nt.ensure_bun` / `find_cloudflared` / `bin_cache_dir` |
 | `rn._cached_bin` / `_store_bin` / `_install_bun_mirror` | `nt.cached_bin` / `store_bin` / `install_bun_mirror` |
 
@@ -7493,7 +7505,7 @@ bun 版本不再自带实现，改调 `common.proc.bun_version(bun, fallback="")
 
 notebook 守卫同步改锚点：`test_public_downloads_are_wrapped_in_platform_net_env` 现在扫
 `node_toolchain` 的 `with public_net():` 块（bun 盯 `curl -fsSL https://bun.sh/install` 字面量；
-cloudflared 盯 `_download_retry` 调用本身 —— 直连产物是模块常量，不在函数体里）。
+cloudflared 盯 `download_retry` 调用本身 —— 直连产物是模块常量，不在函数体里）。
 
 **留下的 8 处**都是 `rn._status` / `_slot_count` / `_start_cloudflared` / `_open_tailscale`
 的**调用**（驱动被测入口，不是读私有状态），以及 notebook 守卫里同一形态的 3 处；监护循环

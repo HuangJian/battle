@@ -181,7 +181,7 @@ def _retry_delay(rnd: int) -> float:
     return DOWNLOAD_BACKOFF[min(rnd, len(DOWNLOAD_BACKOFF) - 1)] if DOWNLOAD_BACKOFF else 0.0
 
 
-def _download_retry(
+def download_retry(
     urls: list[str],
     dest: str | Path,
     log: Callable[[str], None],
@@ -284,7 +284,7 @@ def install_bun_mirror(cfg: dict, log: Callable[[str], None]) -> str:
         log(f"bun 镜像下载: {url}")
         with tempfile.TemporaryDirectory() as td:
             zp = Path(td) / "bun.zip"
-            if not _download_retry([url], zp, log, label="bun 镜像", rounds=2, max_time=600):
+            if not download_retry([url], zp, log, label="bun 镜像", rounds=2, max_time=600):
                 raise RuntimeError("镜像二进制下载失败")
             with zipfile.ZipFile(zp) as z:
                 z.extractall(td)
@@ -477,7 +477,7 @@ def ensure_cloudflared(cfg: dict, log: Callable[[str], None]) -> str:
     log("安装 cloudflared…（公网下载，代理已还原）")
     with public_net():
         # 自动换路（不填开关）：候选并行测速后按实测快慢依次下载；全挂退避重试
-        got = _download_retry(
+        got = download_retry(
             rank_fastest(
                 [(u, u) for u in github_candidates(cfg, CLOUDFLARED_ASSET_URL)],
                 "cloudflared",

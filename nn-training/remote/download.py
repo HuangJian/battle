@@ -944,7 +944,7 @@ def _ensure_payload(
     位置契约：转换必须在 D14/PPO 装载**之前**完成 —— 后面两步都要看到重建出的 obs.npy。
     保留本名作为调用入口（`run_job` 的 patch 接缝 = `remote.worker._ensure_payload`）。
     """
-    landed = _ensure_payload_raw(
+    landed = ensure_payload_raw(
         base_url, token, jid, manifest, work_dir, preloaded=preloaded, log=log, bundle=bundle
     )
     if landed is not None:
@@ -985,7 +985,7 @@ class CodeLanded(NamedTuple):
     blob_root: Path
 
 
-def _ensure_payload_raw(
+def ensure_payload_raw(
     base_url: str,
     token: str,
     jid: str,

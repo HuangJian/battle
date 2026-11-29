@@ -1974,7 +1974,7 @@ epoch 重算重发）；收尾补发也失败 ⇒ 留一行 WARN，那几行账�
 
 **落地**（零配置，无新开关）：
 
-* `remote/rollout_node.py::_download_retry`：每轮按测速顺序把候选**全试一遍**，全挂则
+* `remote/node_toolchain.py::download_retry`：每轮按测速顺序把候选**全试一遍**，全挂则
   退避（2s / 5s）后整轮重来，缺省 3 轮；每跳 curl 另带
   `--retry 2 --retry-delay 1 --retry-connrefused`（秒级抖动就地重试）。
   cloudflared 下载改走它（成功返回所用 URL）。
