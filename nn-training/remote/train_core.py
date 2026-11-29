@@ -889,10 +889,27 @@ def _torch_ppo(st: _CoreRun) -> None:
     st.agg, st.ppo_sec = agg, ppo_sec
 
 
+def _record_pending(st: _CoreRun, wj_raw: bytes, opt_tar_raw: bytes) -> None:
+    spec = st.spec
+    manifest = spec.manifest
+    course_cache.record_pending(
+        course_cache.PendingSpec(
+            cache_root=course_cache.cache_root_of(spec.blob_root),
+            course_fp=str(manifest.get("course_fp", "") or ""),
+            job_id=spec.jid,
+            it=int(manifest.get("it", 0) or 0),
+            run_id=str(manifest.get("runId", "") or ""),
+            weights=(hashlib.sha256(wj_raw).hexdigest(), len(wj_raw)),
+            opt=(hashlib.sha256(opt_tar_raw).hexdigest(), len(opt_tar_raw)),
+            log=spec.log,
+        )
+    )
+
+
 def _torch_artifacts(st: _CoreRun) -> None:
     """weights / ckpt / delta / blob_cache / 身份映射的产物段。"""
     spec = st.spec
-    jid, job_dir, manifest, blob_root = spec.jid, spec.job_dir, spec.manifest, spec.blob_root
+    job_dir, manifest, blob_root = spec.job_dir, spec.manifest, spec.blob_root
     init_w, log = spec.init_w, spec.log
     model, opt, device_t, epochs_eff = st.model, st.opt, st.device_t, st.epochs_eff
     opt_raw, opt_dir = st.opt_raw, st.opt_dir
@@ -988,16 +1005,7 @@ def _torch_artifacts(st: _CoreRun) -> None:
     # 只记 sha+字节数（两份副本本来就在 `blob_cache` 里，**不**复制字节）。它此时**还不算**
     # 可用起点：要等回传受理（`job_round` 的 settled 回调）才 `confirm` 升成 `latest`——
     # 输了竞速的那台也算出过一份产物，把它的链当 hub 权威链的延续点会静默分叉。
-    course_cache.record_pending(
-        course_cache.cache_root_of(blob_root),
-        str(manifest.get("course_fp", "") or ""),
-        job_id=jid,
-        it=int(manifest.get("it", 0) or 0),
-        run_id=str(manifest.get("runId", "") or ""),
-        weights=(hashlib.sha256(wj_raw).hexdigest(), len(wj_raw)),
-        opt=(hashlib.sha256(opt_tar_raw).hexdigest(), len(opt_tar_raw)),
-        log=log,
-    )
+    _record_pending(st, wj_raw, opt_tar_raw)
 
     # 产物段的秒数不再靠 `PPO_CUDA_DIAG`（那要人记得开）：随 `wire.art_sec` 进账本行，
     # 由 `plan_run` 拼进既有的落盘行（零新增行、每轮都有读数）。
@@ -1286,7 +1294,7 @@ def _paddle_ppo(st: _CoreRun) -> None:
 
 def _paddle_artifacts(st: _CoreRun) -> None:
     spec = st.spec
-    jid, job_dir, manifest, blob_root = spec.jid, spec.job_dir, spec.manifest, spec.blob_root
+    job_dir, manifest, blob_root = spec.job_dir, spec.manifest, spec.blob_root
     model, opt = st.model, st.opt
     import worker.models.student_paddle as student_paddle
     import worker.ppo.checkpoint_paddle as checkpoint_paddle
@@ -1353,16 +1361,7 @@ def _paddle_artifacts(st: _CoreRun) -> None:
     st.wj_raw, st.wj_sent_raw = wj_raw, wj_sent_raw
     st.opt_tar_raw, st.opt_sent_raw = opt_tar_raw, opt_sent_raw
     st.opt_tar_b64 = encode_opt_tar(opt_sent_raw)
-    course_cache.record_pending(
-        course_cache.cache_root_of(blob_root),
-        str(manifest.get("course_fp", "") or ""),
-        job_id=jid,
-        it=int(manifest.get("it", 0) or 0),
-        run_id=str(manifest.get("runId", "") or ""),
-        weights=(hashlib.sha256(wj_raw).hexdigest(), len(wj_raw)),
-        opt=(hashlib.sha256(opt_tar_raw).hexdigest(), len(opt_tar_raw)),
-        log=spec.log,
-    )
+    _record_pending(st, wj_raw, opt_tar_raw)
 
 
 def _run_training_core_paddle(base_url: str, token: str, spec: TrainSpec) -> tuple[dict, Any]:

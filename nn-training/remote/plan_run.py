@@ -30,7 +30,6 @@ job 再喂回 `run_job`——离线轮与 hub 监管轮走的是字面同一条�
 模块全局请去新家（patch 门面不生效）。
 """
 
-
 from __future__ import annotations
 
 import math
@@ -68,6 +67,7 @@ from common.protocol import (
 )
 from remote.artifacts import (
     ArtifactStore,
+    MetricsRowSpec,
     metrics_row,
     sha256_bytes,
     sha256_file,
@@ -181,9 +181,7 @@ def with_rollout_workers(spec: dict, workers: int) -> dict:
 SAMPLE_SEED_STRIDE = 1 << 30
 
 
-def _scaled_pairs(
-    pairs: list[tuple[int, int]], mult: float
-) -> list[tuple[int, int]]:
+def _scaled_pairs(pairs: list[tuple[int, int]], mult: float) -> list[tuple[int, int]]:
     """固定对集课的样本倍数：补 `ceil(n×mult) − n` 局**同分布的新种子**。
 
     不复用原 `(stage, seed)`：同一局重跑只会得到逐字节相同的 shard（确定性），是白烧墙钟
@@ -361,9 +359,7 @@ def _round_volume(ctx: RunContext, it: int):
                     f"it{it} 首批按本机宽度重铺：{sum(int(v) for v in _per.values())} → "
                     f"{sum(_wide.values())} 局（workers={_width}）"
                 )
-                vol_probe = dict(
-                    vol_probe, games_per_stage_by_stage=_wide, widen_width=_width
-                )
+                vol_probe = dict(vol_probe, games_per_stage_by_stage=_wide, widen_width=_width)
     return vol_probe, window_override, rotation_override, _plan_in, profile
 
 
@@ -442,9 +438,7 @@ def _iter_manifest(
     if isinstance(vol, dict):
         # greedy 激活时用**减量前**的整轮值（见上面 B 口径那段：减量后的值会连 greedy 一起截掉）。
         want = (
-            int(full_per_stage or vol["per_stage_quota"])
-            if greedy
-            else int(vol["per_stage_quota"])
+            int(full_per_stage or vol["per_stage_quota"]) if greedy else int(vol["per_stage_quota"])
         )
         have = int(m.get("per_stage_quota", 0) or 0)
         drift = have if (have and have != want) else 0
@@ -739,9 +733,7 @@ def _sampling_profile(ctx: RunContext) -> cloud_sampling.CloudProfile | None:
     return profile
 
 
-def rotation_window_for_round(
-    plan: dict, it: int, policy: str
-) -> tuple[list[int] | None, str]:
+def rotation_window_for_round(plan: dict, it: int, policy: str) -> tuple[list[int] | None, str]:
     """笔记本开关（`--rotation` 三态）→ `(窗口覆盖, 留痕标记)`。
 
     * `auto`：不覆盖 —— 计划带轮换就按配方逐轮解（`worker/plan.volume_for_round`）；
@@ -812,20 +804,24 @@ def _row_extra(result: dict, phase: str) -> dict | None:
     return extra or None
 
 
-def _checkpoint(ctx: RunContext, it: int, result: dict, *, wall_sec: float, phase: str = "train") -> dict:
+def _checkpoint(
+    ctx: RunContext, it: int, result: dict, *, wall_sec: float, phase: str = "train"
+) -> dict:
     """把一轮结果落进产物目录（权重 + opt + 账本行），返回账本行。"""
     agg = dict(result.get("agg", {}) or {})
     report = result.get("report")
     wire = dict(result.get("wire", {}) or {})
     row = metrics_row(
-        agg=agg,
-        report=report if isinstance(report, dict) else None,
-        wall_sec=wall_sec,
-        ppo_sec=float(result.get("ppo_sec", 0.0) or 0.0),
-        rollout_sec=float(wire.get("rollout_sec", 0.0) or 0.0),
-        steps=int(agg.get("steps", 0) or 0),
-        chunks=int(agg.get("chunks", 0) or 0),
-        extra=_row_extra(result, phase),
+        MetricsRowSpec(
+            agg=agg,
+            report=report if isinstance(report, dict) else None,
+            wall_sec=wall_sec,
+            ppo_sec=float(result.get("ppo_sec", 0.0) or 0.0),
+            rollout_sec=float(wire.get("rollout_sec", 0.0) or 0.0),
+            steps=int(agg.get("steps", 0) or 0),
+            chunks=int(agg.get("chunks", 0) or 0),
+            extra=_row_extra(result, phase),
+        )
     )
     # 字节先取到外面（`_weight_bytes` / `_opt_bytes_from_result` 对坏载荷抛 `ValueError`——那是
     # 「结果不可用」，不是「盘写不下去」，两者不能混成同一条归因）。
@@ -889,7 +885,9 @@ def _submit_cloud_eval(ctx: RunContext, it: int) -> None:
         if not runner.submit(it):
             return  # 上一轮还在飞（`submit` 自己已记过一笔）
         # ★ 2026-10-25（用户口径）：进度行要说清这一段在干**什么**。
-        games = int((getattr(getattr(ctx, "eval_plan", None), "plan", None) or {}).get("games", 0) or 0)
+        games = int(
+            (getattr(getattr(ctx, "eval_plan", None), "plan", None) or {}).get("games", 0) or 0
+        )
         progress_hook.report("eval", it=int(it), done=0, total=games, force=True)
     except Exception as e:
         ctx.log(f"WARN: 云机评估提交失败（忽略）：{type(e).__name__}: {e}")
@@ -944,9 +942,7 @@ def _close_eval(ctx: RunContext, *, timeout: float | None = None) -> None:
         cur = runner.inflight_it() or runner.pending_it()
         if cur is not None:
             limit = runner.drain_timeout_sec if timeout is None else float(timeout)
-            ctx.log(
-                f"段末收线：等云机评估 it{cur} 落账（在飞的局跑完即走，最多等 {limit:.0f}s）"
-            )
+            ctx.log(f"段末收线：等云机评估 it{cur} 落账（在飞的局跑完即走，最多等 {limit:.0f}s）")
         runner.drain(timeout)
     except Exception as e:
         ctx.log(f"WARN: 段末评估收线异常（忽略）：{type(e).__name__}: {e}")
@@ -1095,7 +1091,11 @@ def _drive(ctx: RunContext, *, session: list[dict], start_from: int) -> dict:
     ctx.log(
         f"自主段开始：{len(todo)} 轮待跑（it{todo[0]} → it{todo[-1]}）"
         f"｜rollout 并发={ctx.rollout_workers} 局"
-        + (f"（计划钉着 {pinned} = 导出机规模，已按本机覆盖）" if pinned and pinned != ctx.rollout_workers else "")
+        + (
+            f"（计划钉着 {pinned} = 导出机规模，已按本机覆盖）"
+            if pinned and pinned != ctx.rollout_workers
+            else ""
+        )
         + f"｜核数出处 {cores_note()}"
     )
     # ★M3 / Q2：轮边界的第二层打点（第一层在 `worker/iter_rollout.py` 的每结算一局）。
@@ -1139,9 +1139,7 @@ def _drive(ctx: RunContext, *, session: list[dict], start_from: int) -> dict:
                 break
             t0 = time.time()
             progress_hook.report("round-start", it=it, force=True)
-            result = _run_with_retries(
-                ctx, it, prev_it=prev, on_ppo_start=_submit_pending_eval
-            )
+            result = _run_with_retries(ctx, it, prev_it=prev, on_ppo_start=_submit_pending_eval)
             session.append(_checkpoint(ctx, it, result, wall_sec=round(time.time() - t0, 2)))
             # 轮边界「上传前」那一句：落盘/补传都已完成（`_checkpoint` 内部先落盘再尽力出网）。
             progress_hook.report("round-done", it=it, force=True)

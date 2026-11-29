@@ -92,7 +92,7 @@
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
-5. **P0-2 / P0-3 门禁继续收紧**：200 行硬顶已清零，150 行存量闸与七参数门禁已生效；七参存量 **60 / 45 文件**（2026-11-29），目标是清零；120 行 / CC>40 仍待定义口径。
+5. **P0-2 / P0-3 门禁继续收紧**：200 行硬顶已清零，150 行存量闸与七参数门禁已生效；七参存量 **58 / 43 文件**（2026-11-29），目标是清零；120 行 / CC>40 仍待定义口径。
 6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。
 
@@ -371,11 +371,19 @@ kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`；并行下发、409 自愈
 独立重扫存量 **62 / 46 → 60 / 45**，`common/weights_client.py` 条目归零。全文 →
 `docs/nn/engineering.md` §437。
 
+**2026-11-29 增量（P0-3 第五十刀，产物行与 pending 映射收 spec）**：
+`remote.artifacts.metrics_row` / `remote.course_cache.record_pending` 的八个显式参数分别收进
+frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`；产物行唯一生产调用点、torch/Paddle
+两处 pending 落点经共用三参助手按名装配。账本行全部字段、pending JSON 与写失败只丢优化
+的策略不变。字段闭集/单入参/不可变守卫先红后绿，聚焦邻域与形状预算 **86 passed**，
+独立重扫存量 **60 / 45 → 58 / 43**，两个文件条目归零。全文 →
+`docs/nn/engineering.md` §438。
+
 **下一个已知口径**：P0-8 的非延期 G19 存量已清零；`test_rollout_relay` 的 5 处继续按
 `RelayPorts` 文档暂缓（请求/线程入口不适合塞进数据端口）。P0-3 的七参门禁已收紧，
-剩余 60 个函数按文件存量逐批下降；更广的全量 monkeypatch、私有属性赋值与私有 import
+剩余 58 个函数按文件存量逐批下降；更广的全量 monkeypatch、私有属性赋值与私有 import
 仍是开放面，需先有公开边界再逐项迁移。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425 / §426 / §427 / §428 / §429 / §430 / §431 / §432 / §433 / §434 / §435 / §436 / §437。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425 / §426 / §427 / §428 / §429 / §430 / §431 / §432 / §433 / §434 / §435 / §436 / §437 / §438。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

@@ -29,6 +29,23 @@
 
 ---
 
+## §438 P0-3 第五十刀：产物行与 pending 映射收 spec（2026-11-29）
+
+`remote.artifacts.metrics_row` 与 `remote.course_cache.record_pending` 的八个显式参数分别收进
+frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`，入口都只剩一个 `spec`；唯一产物行
+生产调用点、torch/Paddle 两处 pending 落点与测试夹具全部按名装配，`PendingSpec` 进入
+`course_cache.__all__`。torch/Paddle 两处 pending 落点共用三参 `_record_pending` 助手，避免同一张
+字段表在 `train_core.py` 抄两遍并触及 LOC 上限。账本行的指标、报告摘要、逐维度均值、逐局画像
+与 extra 合并规则不变；pending 的 JSON 字段、原子写、写失败只丢优化的策略也不变，默认日志
+改为模块级空实现。
+
+新守卫 `tests/remote/test_artifact_specs.py` 先确认缺 spec 时红，再钉两个字段闭集、单入参
+签名、全字段 keyword-only 与不可变。产物行/pending/云机评估/轮形态/拆分接缝邻域与形状
+预算 **86 passed**，Ruff 通过，独立 AST 重扫七参存量 **60 / 45 → 58 / 43**，
+`remote/artifacts.py` 与 `remote/course_cache.py` 基线条目归零删除。
+
+---
+
 ## §437 P0-3 第四十九刀：权重下发两入口收 spec（2026-11-29）
 
 `common.weights_client.post_weights` / `refresh_weights` 的八个显式参数分别收进

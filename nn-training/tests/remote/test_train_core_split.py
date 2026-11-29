@@ -519,10 +519,10 @@ def test_delta_form_branch_keeps_the_local_f32_copy() -> None:
        （`pack_opt_tar` / `save_weights_json` → 身份映射与 blob_cache 的输入）**都在这一段里**
        —— 只调回传侧 = 下一轮起点降质（转 delta 回不到原链）；只调本机侧 = 回传没瘦；
     ③ `record_pending`（身份映射的 pending）也在同一段：M0 与 R1/R3 必须共处一个函数，否则
-       「本机权威副本」与「回传形态」两天各说一套。
+       「本机权威副本」与「回传形态」两天各说一套（两后端经共用 `_record_pending` 装配）。
     """
     called: set[str] = set()
-    for name in ("_torch_artifacts", "_paddle_artifacts"):
+    for name in ("_torch_artifacts", "_paddle_artifacts", "_record_pending"):
         try:
             called |= _named_calls(_func(CORE_FILE, name))
         except StopIteration:
