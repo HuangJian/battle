@@ -1,6 +1,3 @@
 {
-  "tests/remote/test_http_split.py": 1,
-  "tests/remote/test_pack_full.py": 1,
-  "tests/remote/test_rollout_relay.py": 5,
-  "tests/tools/test_bootstrap_variant.py": 1
+  "tests/remote/test_rollout_relay.py": 5
 }

@@ -29,6 +29,19 @@
 
 ---
 
+## §435 P0-8 第三十九刀：非延期私有测试锚点清零（2026-11-29）
+
+`BootPorts` 新增 `load_land_provider`，`_landing_provider` 动态读取端口；供者模块以
+`LandProviderModule` 结构协议声明实际会用的两项能力，`Any` 基线不增。生成物从
+`_offline_boot` 三处分片重建，旧生产上新增字段按预期 **1 红**。bootstrap 的 XPU 探测改打
+公开 `shutil.which`，真实 `_has` 仍在环上；HTTP 拆分管线不再私有替换转发的 `_request`，
+改为同时钉住函数对象、`__globals__` 同一性与公开 `WIRE` 端口行为，worker 无请求调用点的
+结构守卫保留。三个文件锚点归零，受影响邻域与预算 **120 passed**，Ruff 通过；G19
+**8 / 4 → 5 / 1**，剩余五处全是文档早先明确延期的 relay 请求/线程入口。完整 Python
+门禁绿（65s），根门禁绿（28s），人工复审无行为发现。
+
+---
+
 ## §434 P0-8 第三十八刀：剩余训练编排 callable 接缝公开化（2026-11-29）
 
 `job_round.prefetch_fill`、`plan_handoff.setup_cloud_eval`、

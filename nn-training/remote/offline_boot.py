@@ -80,9 +80,9 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 # ── 交付面（S5 第十四刀）住兄弟文件 `remote/offline_deliverable.py` ────────────────────
 # notebook 把它与 `offline_boot.py` / `tailscale_boot.py` 一起从 GitHub raw 拉进同一目录
@@ -198,7 +198,7 @@ def package_pending_full(
 def _landing_provider(cfg: dict, log: Callable[[str], None]) -> Any:
     """`cfg` → 整份提供者（blob 根从 `work_dir` 推；拿不到模块 ⇒ `None` = 旧行为）。"""
     try:
-        land = _load_land_provider()
+        land = BOOT.load_land_provider()
     except ImportError as e:
         log(f"[pack] {e}（包内权重是回传件：本机可解，换机需要基准）")
         return None
@@ -437,8 +437,13 @@ def _load_tailscale_boot() -> Any:
     raise ImportError("找不到 tailscale_boot（远端引导模块拉取失败？）")
 
 
+class LandProviderModule(Protocol):
+    blob_roots_of: Callable[[str | Path], list[Path]]
+    provider: Callable[..., Callable[[Path, int], Mapping[str, Path]]]
+
+
 class BootPorts(NamedTuple):
-    """离线引导「与这台机器打交道」的八步（P0-8 端口对象，2026-11-28）。
+    """离线引导「与这台机器打交道」的九步（P0-8 端口对象，2026-11-28）。
 
     本模块是 **standalone 运输单元**（notebook 从 GitHub raw 拉单个文件），所以协作者都是
     本文件里的模块级函数。端口把这些实现收成字段，缺省装配在 `12_entry`，测试改一个字段
@@ -453,14 +458,17 @@ class BootPorts(NamedTuple):
       存注解，没有这个前提；`_replace` 就是「换一个字段」的同义面。
 
     ★ 调用点一律 `BOOT.x(...)`（调用时读模块全局）；绑成缺省参数会让 `patch … BOOT` 静默打空。
-      两个 loader 的返回类型只能是 `Any`：`importlib.import_module` 拿到的兄弟模块没有静态
-      声明面（本模块既不能静态 import 它，也不应替它复制一份字段表）。
+      前两个 loader 的返回类型只能是 `Any`：`importlib.import_module` 拿到的兄弟模块没有静态
+      声明面（本模块既不能静态 import 它，也不应替它复制一份字段表）；供者模块只用
+      `LandProviderModule` 声明本文件真正会读的两个能力。
     """
 
     #: `_load_deliverable`：交付面兄弟模块（可报错 —— 拉取名单缺它时响亮说）。
     load_deliverable: Callable[[], Any]
     #: `_load_tailscale_boot`：tailscale 引导模块（同样按兄弟文件 / 包内两种形态找）。
     load_tailscale_boot: Callable[[], Any]
+    #: `_load_land_provider`：可选整份权重提供者（缺模块时由打包腿响亮回落）。
+    load_land_provider: Callable[[], LandProviderModule]
     #: `_post_json`：控制面小 POST → `(状态码, dict)`（连不上 = `(0, {})`）。
     post_json: Callable[..., tuple[int, dict]]
     #: `_run_batch`：一批课程的串行执行腿。
@@ -4334,11 +4342,12 @@ def try_take_bc_job(
 
 
 # ═══ part 12/12: 12_entry — 入口：run（三步曲编排）+ _redact ═══
-#: 缺省端口：八个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
+#: 缺省端口：九个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
 #: `11_bc`），这一行是它们在本模块唯一的点名处。
 BOOT = BootPorts(
     load_deliverable=_load_deliverable,
     load_tailscale_boot=_load_tailscale_boot,
+    load_land_provider=_load_land_provider,
     post_json=_post_json,
     run_batch=_run_batch,
     explicit_leases=_explicit_leases,

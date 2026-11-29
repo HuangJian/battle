@@ -23,6 +23,7 @@ import json
 import sys
 import zipfile
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -233,10 +234,14 @@ def test_notebook_pack_falls_back_loudly_without_the_provider_module(
     store, _ = _delta_rounds(tmp_path, n=1, base_dir=tmp_path / "w" / "blob_cache")
     logs: list[str] = []
 
-    def _missing() -> object:
+    def _missing() -> NoReturn:
         raise ImportError("找不到 land_provider（notebook 引导格没拉它？）")
 
-    monkeypatch.setattr(offline_boot, "_load_land_provider", _missing)
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(load_land_provider=_missing),
+    )
     made = offline_boot.package_pending_full(_nb_cfg(tmp_path, store.root), logs.append)
     assert [p.name for p in made] == ["deliver-c5-gae@land-it1.zip"], logs
     with zipfile.ZipFile(made[0]) as z:
