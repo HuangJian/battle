@@ -29,6 +29,18 @@
 
 ---
 
+## §417 P0-8 第二十一刀：body 传输守卫测试私有 patch 归零（2026-11-29）
+
+零生产改动。两处 `_get_opener` patch 改打既有公开持有者 `http.openers().get`；删除
+`_stub_decision`，`_DripResp` 改按块长序列吐字节，快/慢窗用例直接驱动真实判据：
+三快两慢才断、窗内字节不是累计值、孤立慢窗不触发、快窗重置后再次出现的慢窗对仍触发，
+全部由 `WireSlowError` 的公开字段断言。审查后补公开 `rate_reference().clear_samples()`
+夹具，消除真实判据对进程级速率参照的顺序依赖。聚焦与预算 **33 passed**，Ruff 通过；G19
+**71 / 48 → 68 / 47**，`test_body_transfer_guard.py` 条目归零。完整 Python 门禁
+**7100 passed / 4 skipped**；零生产改动，根 TS 门禁沿用第二十刀结果；独立复审无发现。
+
+---
+
 ## §416 P0-8 第二十刀：wire 重抽测试私有 patch 归零（2026-11-29）
 
 `test_wire_reroll` 的三处 `_reroll_decision` spy 全部删除，改用确定性假钟、`read1`
