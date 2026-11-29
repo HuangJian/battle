@@ -10,8 +10,8 @@ TS 树安装、**长驻池建池 + 94 个 cold start**。批越小占比越高�
   3. **池的所有权随 ctx 转移**：`ctx=None` ⇒ 本轮自建自收（逐字今天）；传 ctx ⇒ 本批**不**收，
      由调用方 `RoundContext.close()` 收（补差跑完、PPO 之前）。
 
-`ctx=None` 的逐字行为由 `tests/remote/test_remote_iter.py` + `test_rollout_scratch.py` 守
-（那两个文件一个字都不用改）。夹具（假 bun + 桩导出器 + 假本地盘）复用 `test_rollout_scratch`。
+`ctx=None` 的逐字行为由 `tests/remote/test_remote_iter.py` + `test_rollout_scratch.py` 守。
+夹具（假 bun + 桩导出器 + 假本地盘）由公开 `tests.helpers.rollout_scratch_fixtures` 共用。
 """
 
 from __future__ import annotations
@@ -30,12 +30,12 @@ import common.scratch as scratch
 import worker.iter_rollout as iter_rollout
 from common.protocol import INIT_WEIGHTS_NAME, ProtocolError
 from tests.helpers.iter_exec import stub_exec
-from tests.remote.test_rollout_scratch import (
-    _job_dir,
-    _local_root,
-    _only_candidate,
-    _stub_spec,
-    _watchdog,
+from tests.helpers.rollout_scratch_fixtures import (
+    job_dir,
+    local_root,
+    only_candidate,
+    stub_spec,
+    watchdog,
 )
 from worker.iter_rollout import RoundContext, run_iter_rollout
 from worker.iter_run import IterRunSpec
@@ -107,8 +107,8 @@ def test_round_ctx_reuses_pick_tree_and_pool_across_batches(
     （那是 `serve_pool` 自己的守卫，见 `rollout-serve-pool-readiness`）——而判据是同一条：
     **一轮只建一次池、只冷启动一次**。真池的行为由 `test_remote_iter` / `serve_pool` 自己的用例守。
     """
-    _watchdog(monkeypatch)
-    _only_candidate(monkeypatch, _local_root(tmp_path))
+    watchdog(monkeypatch)
+    only_candidate(monkeypatch, local_root(tmp_path))
     counts = _count_pick_and_tree(monkeypatch)
     pools: list[_FakePool] = []
 
@@ -117,13 +117,13 @@ def test_round_ctx_reuses_pick_tree_and_pool_across_batches(
         return pools[-1]
 
     stub_exec(monkeypatch, make_pool=make_pool)
-    job = _job_dir(tmp_path)
+    job = job_dir(tmp_path)
     rctx = RoundContext()
     msgs: list[str] = []
     run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0)]),
+            spec=stub_spec(tmp_path, [(0, 0)]),
             log=msgs.append,
             ctx=rctx,
         )
@@ -136,7 +136,7 @@ def test_round_ctx_reuses_pick_tree_and_pool_across_batches(
     second = run_iter_rollout(
         IterRunSpec(
             job_dir=sub,
-            spec=_stub_spec(tmp_path, [(1, 1)]),
+            spec=stub_spec(tmp_path, [(1, 1)]),
             log=msgs.append,
             ctx=rctx,
         )
@@ -146,7 +146,7 @@ def test_round_ctx_reuses_pick_tree_and_pool_across_batches(
     assert (pools[0].started, pools[0].closed) == (1, 0), "只冷启动一次，且本批不收（还要给补差批用）"
     assert second["report"]["shards"] == 1
     # ★ 批级产出根 = 轮 scratch 目录下**镜像**该批相对位置的那个子目录（§3.5）
-    round_dir = scratch.layout_for(_local_root(tmp_path), job).job
+    round_dir = scratch.layout_for(local_root(tmp_path), job).job
     assert (round_dir / "topup1" / "r" / "w0" / "rl_s1_seed1" / "manifest.json").exists()
     assert not (sub / "w0").exists(), "§3.5：产出不许落在真 job 目录"
     # 两批**同一个**装载根（PPO 只收一个 root；递归扫拿到全部批）——这是 §3.5/P0-1 的承重面
@@ -156,21 +156,21 @@ def test_round_ctx_reuses_pick_tree_and_pool_across_batches(
     # 轮末回收（PPO 之后由调用方叫）：清掉轮 scratch 目录，ts 家不动
     rctx.cleanup()
     assert not list(round_dir.iterdir()), "轮末由 ctx.cleanup() 回收本地盘占用"
-    assert list(_local_root(tmp_path).glob(f"{scratch.SCRATCH_TS_PREFIX}*")), "ts 家永不清"
+    assert list(local_root(tmp_path).glob(f"{scratch.SCRATCH_TS_PREFIX}*")), "ts 家永不清"
 
 
 def test_pool_ownership_moves_to_the_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`ctx=None` ⇒ 轮末自收（逐字今天）；传 ctx ⇒ 本批不收，由 `ctx.close()` 收。"""
-    _watchdog(monkeypatch)
-    _only_candidate(monkeypatch, _local_root(tmp_path))
-    job = _job_dir(tmp_path)
+    watchdog(monkeypatch)
+    only_candidate(monkeypatch, local_root(tmp_path))
+    job = job_dir(tmp_path)
 
     own = _FakePool()
     stub_exec(monkeypatch, make_pool=lambda *a, **kw: own)
     run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0)]),
+            spec=stub_spec(tmp_path, [(0, 0)]),
             log=lambda _m: None,
         )
     )
@@ -185,7 +185,7 @@ def test_pool_ownership_moves_to_the_ctx(tmp_path: Path, monkeypatch: pytest.Mon
     run_iter_rollout(
         IterRunSpec(
             job_dir=job2,
-            spec=_stub_spec(tmp_path, [(0, 0)]),
+            spec=stub_spec(tmp_path, [(0, 0)]),
             log=lambda _m: None,
             ctx=rctx,
         )
@@ -207,15 +207,15 @@ def test_a_failing_batch_leaves_the_pool_for_the_owner(
     所以约定是：**ctx 归调用方所有 ⇒ 调用方用 try/finally 罩住整段**（`remote/worker.py`），
     而本事例钉的是「抛出后 ctx 里还握着那个池」——漏了就静默泄。
     """
-    _watchdog(monkeypatch)
-    _only_candidate(monkeypatch, _local_root(tmp_path))
+    watchdog(monkeypatch)
+    only_candidate(monkeypatch, local_root(tmp_path))
     pool = _FakePool()
     stub_exec(monkeypatch, make_pool=lambda *a, **kw: pool)
-    job = _job_dir(tmp_path)
+    job = job_dir(tmp_path)
     # 空局（rc=0 但什么都没写）⇒ verify_shards 响亮（抛点在池建立**之后**）
     empty = tmp_path / "empty_exporter.py"
     empty.write_text("print('nothing')\n", encoding="utf-8")
-    spec = _stub_spec(tmp_path, [(0, 0)])
+    spec = stub_spec(tmp_path, [(0, 0)])
     spec["argv"] = [
         [str(empty), "--out", "w0", "--stages", "0", "--seeds", "0", "--wver", "W" * 64,
          "--weights", INIT_WEIGHTS_NAME]
@@ -236,8 +236,8 @@ def test_pool_is_built_at_the_round_slot_width_for_topup_rounds(
     否则（旧形状）1 宽的暖池服务不了接下来的宽批：除 1 局外全部一次性 spawn，且很快就把
     `breaker_after = max(4, 1//4)` 拉到熔断（停补位）——A1 的收益当场归零。
     """
-    _watchdog(monkeypatch)
-    _only_candidate(monkeypatch, _local_root(tmp_path))
+    watchdog(monkeypatch)
+    only_candidate(monkeypatch, local_root(tmp_path))
     monkeypatch.setattr(iter_rollout, "cpu_worker_slots", lambda cores=None: 4)
     monkeypatch.setattr(iter_rollout, "workers_cap", lambda: 0)
     widths: list[int] = []
@@ -247,13 +247,13 @@ def test_pool_is_built_at_the_round_slot_width_for_topup_rounds(
         return _FakePool(width=int(workers))
 
     stub_exec(monkeypatch, make_pool=make_pool)
-    spec = _stub_spec(tmp_path, [(0, 0)])  # 首批 1 局
+    spec = stub_spec(tmp_path, [(0, 0)])  # 首批 1 局
     spec["workers"] = 0  # 节点自定 ⇒ 槽位 = cpu_worker_slots() = 4
     spec["volume"] = {"topup": {"max_batches": 3}}
     rctx = RoundContext()
     run_iter_rollout(
         IterRunSpec(
-            job_dir=_job_dir(tmp_path),
+            job_dir=job_dir(tmp_path),
             spec=spec,
             log=lambda _m: None,
             ctx=rctx,
@@ -267,8 +267,8 @@ def test_narrow_pool_is_rebuilt_to_the_round_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A2 的保险丝：上游遗留的窄池（`max_workers < 本批想要的宽`）⇒ 关旧建新。"""
-    _watchdog(monkeypatch)
-    _only_candidate(monkeypatch, _local_root(tmp_path))
+    watchdog(monkeypatch)
+    only_candidate(monkeypatch, local_root(tmp_path))
     monkeypatch.setattr(iter_rollout, "workers_cap", lambda: 0)
     monkeypatch.setattr(iter_rollout, "cpu_worker_slots", lambda cores=None: 8)
     narrow = _FakePool(width=1)
@@ -280,13 +280,13 @@ def test_narrow_pool_is_rebuilt_to_the_round_slot(
         return wide
 
     stub_exec(monkeypatch, make_pool=make_pool)
-    job = _job_dir(tmp_path)
+    job = job_dir(tmp_path)
     rctx = RoundContext()
     rctx.resolved = True  # 轮级资源已解析（本例只关心池）
     rctx.workers = 8
     rctx.job_dir = job
     rctx.pool = narrow
-    spec = _stub_spec(tmp_path, [(0, 0)])
+    spec = stub_spec(tmp_path, [(0, 0)])
     spec["workers"] = 8
     spec["volume"] = {"topup": {"max_batches": 3}}
     run_iter_rollout(IterRunSpec(job_dir=job, spec=spec, log=lambda _m: None, ctx=rctx))
@@ -296,15 +296,15 @@ def test_narrow_pool_is_rebuilt_to_the_round_slot(
 
 def test_round_ctx_fallback_picks_once_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """回退档（候选链空）同样只解一次：抄 `SCRATCH_CANDIDATES=()` 时不该每批重跑一遍落点链。"""
-    _watchdog(monkeypatch)
+    watchdog(monkeypatch)
     monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", ())
     counts = _count_pick_and_tree(monkeypatch)
-    job = _job_dir(tmp_path)
+    job = job_dir(tmp_path)
     rctx = RoundContext()
     run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0)]),
+            spec=stub_spec(tmp_path, [(0, 0)]),
             log=lambda _m: None,
             ctx=rctx,
         )
@@ -314,7 +314,7 @@ def test_round_ctx_fallback_picks_once_too(tmp_path: Path, monkeypatch: pytest.M
     run_iter_rollout(
         IterRunSpec(
             job_dir=sub,
-            spec=_stub_spec(tmp_path, [(1, 1)]),
+            spec=stub_spec(tmp_path, [(1, 1)]),
             log=lambda _m: None,
             ctx=rctx,
         )

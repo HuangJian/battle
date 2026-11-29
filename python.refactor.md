@@ -42,7 +42,7 @@
 | P0-1 / P0-2 / P0-3 / P0-4 / P0-7 / P0-8，P1-1 / 4 / 5 / 6 / 7 / 8 / 11 / 12 | **部分修** | 结构与契约类改造，按 §10 的 B3–B8 分批；§8 的验收条件即各批 DoD。已落地的三笔：**P0-7 的「宽泛捕获 + 只 pass」面**已由 G9 锁住增长，并有 3 批落地（日志层 `warn_once` · 退役模块 5 处 · `job_lifecycle` 6 处控制面通知 · 开算打点 3 处，现已 35 处 —— 日志层 / 退役模块 / `job_lifecycle` / 开算打点 / 行泵 / `unassign` / 心跳两处 / 补传转发 十三批，55 → 35，其余未动；**P1-11 的死代码**清掉了 `worker/train/loop_util.py` 的全部退役循环工具（该入口 2026-10-17 退役，`_emit` / `_TrainTee` / `heartbeat` / `auto_export_corpus` / `parse_val_loss_from_output` 全仓零调用，文件 321 → 109 行）。P1-11 的转发名清了两批（2026-11-16：`worker/ppo/engine.py` 11 → 1、`trainer/` 四处 12 → 0，见 §P1-11 第四/五批；`noqa: F401` 18 → 6 → **0**（2026-11-19 全仓归零，见 G6 行）），其余（兼容壳 / 其他转发名）与 P0-1 / P0-8 等仍在；**P1-4 的第一步**（`warn_unused_ignores=true` + `platform="linux"`，清掉 111 条无用 ignore，`type: ignore` 271/98 → 163/68）已落地；`Any` 那半边**已加门禁 G14**（1178/181 冻结，只减不增）+ 实测否决「批量换 `object`」。**2026-11-25**：本地新建容器「只改不读」做成常驻门禁 G20（`tests/test_write_only_containers.py`，生产面 4805 函数 / 0 处，§341）；三刀回归扫（`offline_tasks` / `run_slot` / `evaluate`）对拆分前 `24b1b799` 全字段差分全同（161 场景·640 组合 / 12 场景 / 10370 用例，§342）；**P0-1（2026-11-28）**：十四刀已全部落地，轮级簇、远端链、评估、四叶 Guard 与生命周期均收成协作对象，MRO **21 → 5**；原迁移顺序 / 状态面 / 跨簇调用见下一节「P0-1 剩余簇」 |
 | `remote/offline_boot.py` 3554 行单文件（§0.4-12 / §7.6 / §10-B8） | **已落地（生成式拆分）** | 发行物改**生成物**：源码拆在 `remote/_offline_boot/*.pyfrag` **12 段**（按顶层块边界切，最大 441 行），`tools/build_offline_boot.py` 逐字节拼回 `remote/offline_boot.py`（6 行「不要手改」文件头 + 12 行分段头 + 段间 11 个空行 ⇒ 与拆分前 **+29 行，其余逐字节相同**）。为什么分片是 `.pyfrag` 而不是 `.py`：生产树的静态门禁（print / 宽捕获 / `Any` / 函数形状 / LOC / 层级账本 / 抑制符）都按 `rglob("*.py")` 扫**发行物**，分片若叫 `.py` 同一行字会被数两遍 ⇒ 要么抬基线（本仓禁）、要么给每个门禁加排除名单（= 让门禁看不见代码）；`.pyfrag` 让「被检查的东西」与「被运输的东西」是同一个文件。守卫 `tests/remote/test_offline_boot_is_generated.py`（提交物 == `build()` · 分片目录无表外分片 / 无 `.py` · 分段头编号与位置一致 · 每段以换行收尾），四向证伪实测红（手改生成物 / 加表外分片 / 加 `.py` / 分段头漂号）。LOC 豁免**改成有条件的**：`test_python_loc_budget.py` 新增逐分片 LOC 判据（同一个 `loc_of`；实测往 `12_entry.pyfrag` 塞 1000 行 ⇒ 红）—— 「拆不开」已不再是理由，只剩「运输契约要单文件」。`test_module_doc_budget`（53 行）与 G3/G4/G14 读数**全部不动**（扫描面仍是发行物那一个文件） |
 | P1-6 并发（没有生命周期管理） | **已修（`Runtime` + G16 · 时钟 + G17 · 裸线程 + G18：就地建池 0 处，裸 `Thread(` 剩 9 处 / 4 文件（冻结））** | 全仓 10 处就地建池（生产包 9 + `tools/` 1）→ **0 处**：新增 `common/runtime.py`（L0，stdlib-only）的 `Runtime`，做成 `ThreadPoolExecutor` 的**同形替身**（`with Runtime(scope=…, workers=N) as ex:` 后 `ex.submit/map` 照旧，转发默认池 `"main"`）—— 单一所有者（`close()` 一次收完，`__exit__` 调它）· 线程名 `<scope>-<pool>`（scope 必填；G15 只管 `Thread(`，池这一半在这里）· 取消点 `request_stop()` / `check()` / `sleep()` / `submit|map` 拒新活（**已开跑的不打断** —— Python 线程杀不掉）· `describe()` 第一次让「开了几个线程、超没超」可读。**三条有意不做**：不静默节流（`workers=N` 是调用方的决定，上限只约束隐式请求并只报数）· 不读 env（上限走参数，G13 不抬）· 不替调用方接 `halt_event`（6 模块的 halt 语义要真跑；`stop=` 已吃 `Event`）。新增**零容忍门禁 G16** `tests/test_executor_ownership.py`（生产包只许 `common/runtime.py` 构造池 + `Runtime(` 必须带 `scope=` + 迁移处数下限），迁移前实测红（9 违规 / 0 使用）、迁移后绿。基线两笔逐笔记账：SOURCE 1159→1160 · 同名散落 110→113（协议名 + `describe`；exact 14 / clone 17 未动）。`iter_rollout` 的 LOC 仍 999。**第二刀（时钟）**：`Runtime(clock=, monotonic=)` 两个零参可调用（墙钟只做时间戳 / 单调钟只做时长，缺省就是 `time` 那两个），`describe()["clock"]` 报可调用名；首个迁移点 `post_weights_parallel` 的 4 处计时走 `ex.monotonic()`，并因形状门禁（>7 参数）把 `log`/`on_alive`/`monotonic` 收进 `PushHooks`（签名 9→7）；存量 482 处 / 92 文件冻结进 `tests/golden/wall_clock_baseline.json`（只许调小，`common/runtime.py` 与引导期单文件豁免），新门禁 **G17** `tests/test_wall_clock_budget.py`（冻结 + 只降 + 扫描自检 + seam 点分调用 ≥4 的两向护栏） |
-| P0-8 测试耦合（第 3/4/5 项） | **部分修（G19 私有 patch 已收尾，G21 全量写入面已冻结）** | `check()`/`FAILS` 脚本壳 → 真 `assert`（9 文件 / 345 处；conftest 的 `_no_silent_check_failures` 与 5 条自证用例退役，`tests/test_conftest_hooks.py` 只留两条 hook 契约）；根 conftest 不再改写 stdlib `BaseServer.serve_forever`（66 处改用 `tests/helpers/http_server.py::serve_fast`，G6 的 conftest `type: ignore` 随之清零）；G19 私有名 monkeypatch 现为 **5 / 1**（仅剩延期 relay）。**2026-11-30 G21**：`tests/test_whitebox_mutation_budget.py` 基于同一份 AST 冻结全量 monkeypatch 变更、私有属性直接赋值与私有 import，扫描 `tests/**` + `e2e/**`；首轮 **2,126/262 · 407/92 · 287/131**，现为 **2,126/262 · 407/92 · 209/111**，三类新增即红、基线只减不增，context 别名/构造器/类型 fixture 也计入。迁移仍按端口对象先行，完整口径 → `docs/nn/engineering.md` §456 / §457 / §458 / §459 / §460 |
+| P0-8 测试耦合（第 3/4/5 项） | **部分修（G19 私有 patch 已收尾，G21 全量写入面已冻结）** | `check()`/`FAILS` 脚本壳 → 真 `assert`（9 文件 / 345 处；conftest 的 `_no_silent_check_failures` 与 5 条自证用例退役，`tests/test_conftest_hooks.py` 只留两条 hook 契约）；根 conftest 不再改写 stdlib `BaseServer.serve_forever`（66 处改用 `tests/helpers/http_server.py::serve_fast`，G6 的 conftest `type: ignore` 随之清零）；G19 私有名 monkeypatch 现为 **5 / 1**（仅剩延期 relay）。**2026-11-30 G21**：`tests/test_whitebox_mutation_budget.py` 基于同一份 AST 冻结全量 monkeypatch 变更、私有属性直接赋值与私有 import，扫描 `tests/**` + `e2e/**`；首轮 **2,126/262 · 407/92 · 287/131**，现为 **2,126/262 · 407/92 · 204/115**，三类新增即红、基线只减不增，context 别名/构造器/类型 fixture 也计入。迁移仍按端口对象先行，完整口径 → `docs/nn/engineering.md` §456 / §457 / §458 / §459 / §460 |
 | B7 壳收敛（S1/S3/S2，2026-11-19） | **已修** | `queue_discover` 并入 `queue_scope`；5 条 `_job_or_404` 私有断言提出 `assert`；`QueueScope` 切成协作对象 + 组合类 26 个同名转发壳 ⇒ `_HubQueue` bases **9 → 7**、MRO **14 → 12**，hub 私有断言 **25 → 19**。锁对象/顺序与 `_solo` 借表语义逐字不变；`queue*.py` 4 035 → 4 207（+172 全是壳，七个域文件本身 −38）。见 `docs/nn/engineering.md` §225 |
 | B7 前半：`hub/http_face.py` 的 55 支 `elif` 路由 + 五份进程级类属性状态 | **已修（路由表 + `HubState`）** | ① 两个端点面各 30 支顺序 `elif` → **数据表** `GET_ROUTES`(30) / `POST_ROUTES`(28) + 纯函数 `match_route`；`do_GET` / `do_POST` **68/72 → 18/18 行**。表存**方法名**（在实例之前就存在，import 即可断言），9 个带参端点各一个零参包装方法 ⇒ 表里没有闭包、没有 `(*args)` 间接面。新守卫 `tests/hub/test_hub_route_table.py`（方法存在 / `(形态,参数)` 不重复 / 逐行代表路径只命中自己 / AST 零路径比较 / 三族参数绑定从**公开入口**验 / 404 与 `ProtocolError⇒400` 两条边界）；`test_admin_mem` 的接线判据从「AST 找 `Compare`」改成「问表」（旧写法钉的是形状）。**刻意不冻结路由条数**（加端点不是欠债）。② 五份可变类属性（`_blocked_logged` / `_seen_worker_sources` / `_worker_source_warned` / `_worker_pulse` / **`_REJECT_WARN_AT`**）收进 `HubState`（`state: HubState = HubState()`），写点变成 `self.state.…`，用例隔离改成整份换新；第五份是新守卫抓到的（附录行只点了四份）。守卫 `tests/hub/test_hub_state.py`（类体不许再有可变容器类属性 / 两个 `HubState` 互不共享 / 跨请求实例看到同一份）。文件 LOC 572 → 564 → **567**。见 `docs/nn/engineering.md` §217/§218 |
 | P1-7 RNG 建在全局 `np.random` 上 | **已修** | 新 `worker/ppo/rng.py::PPORng` 持三条显式流（`chunk`/`epoch`/`demo`，派生自 `common/runtime.py` 的 `substream(seed, name)` = blake2b·128bit·stdlib-only）；ckpt 改存 `state.json["rng_streams"]`（每条流的 `bit_generator.state`），旧 ckpt ⇒ `restore()` False + 响亮 WARN；`chunk_episodes(shuffle=True)` 缺 rng ⇒ `ValueError`；四条训练线 + `remote/train_core`（种子改完整 hex）+ `trainer/stream` 显式传；AST 零容忍门禁 `tests/worker/test_ppo_rng_streams.py`。有意代价：PCG64 ≠ MT19937 ⇒ 与历史轨迹数值断代 |
@@ -87,7 +87,7 @@
 
 **仍开放的真欠账（按重要性 × 复杂度）**：
 
-1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import 迁移**：G19 只冻结「打私有名」（现 **5 / 1**，仅剩延期 relay）；G21 已冻结全量真实写入（**2,126/262 · 407/92 · 209/111**），新增即红、存量只减不增。剩余工作是按公开端口/构造注入逐文件降压，不再是「无闸债务」。
+1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import 迁移**：G19 只冻结「打私有名」（现 **5 / 1**，仅剩延期 relay）；G21 已冻结全量真实写入（**2,126/262 · 407/92 · 204/115**），新增即红、存量只减不增。剩余工作是按公开端口/构造注入逐文件降压，不再是「无闸债务」。
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
@@ -443,9 +443,19 @@ manifest 字段、可选课程血缘与单次 indent=2 落盘不变，迁移前�
 原子替换、blob 解析与三个缓存 seed 函数在实现所有者处公开化，生产调用点与显式同对象
 门面同步，`test_bundle` 直连所有者；五个函数体未改。旧生产先红一个 ImportError，最终
 聚焦行为/结构/G21 回归 **209 passed**，Ruff/mypy 与独立审查通过；完整 Python 门禁
-（50s）、根 check（16s）与 build（1s）通过。私有 import **214/116→209/111**，
+（50s）、根 check（16s）与 build（1s）通过。私有 import **214/116→209/116**，
 `test_bundle.py` 5→0，monkeypatch 与私有属性赋值不变；全文 →
 `docs/nn/engineering.md` §466。下一刀审计 `tests/remote/test_round_ctx.py` 的五条私有 import。
+
+**2026-11-30 增量（P0-8 第五十一刀，round-context 夹具退出私有 import）**：
+五个 scratch 夹具与 `_STUB` 原样搬进公开 `tests.helpers.rollout_scratch_fixtures`，两个消费
+测试同步改打公开名，无私有兼容别名；五个签名、函数体与导出器 AST 逐项相同。旧公开导入
+先红 ModuleNotFoundError，行为回归 **43 passed**、G21/转发活性 **9 passed**，Ruff/mypy
+通过。私有 import **209/116→204/115**，`test_round_ctx.py` 5→0；monkeypatch 总数
+**2126/262** 不变（两条随夹具从 scratch 18→16 搬到 helper 0→2），私有属性赋值
+**407/92** 不变。独立只读审查无代码阻塞，并纠正历史文件数口径为 **209/116→204/115**；
+完整 Python 门禁（51s）、根 check（16s）与 build（1s）通过；全文 →
+`docs/nn/engineering.md` §467。下一刀审计 `tests/hub/test_shared_code_snapshot.py` 的四条私有 import。
 
 **2026-11-29 增量（P0-3 第四十八刀，七参数门禁与事件 spec 首批）**：复核发现旧门禁
 把绑定方法的 `self` / `cls` 也算进参数，表面的 85 个「八参」里 20 个实际只有七个显式
@@ -523,10 +533,10 @@ annotations 下 dataclasses 会对每个注解查 `KW_ONLY` 哨兵）；`maybe_d
 
 **下一个已知口径**：P0-8 的非延期 G19 存量已清零；`test_rollout_relay` 的 5 处继续按
 `RelayPorts` 文档暂缓（请求/线程入口不适合塞进数据端口）。G21 已把全量 monkeypatch 变更、私有属性
-赋值与私有 import 冻结为 **2,126/262 · 407/92 · 209/111**，后续按公开边界逐项降压；共享测试
+赋值与私有 import 冻结为 **2,126/262 · 407/92 · 204/115**，后续按公开边界逐项降压；共享测试
 夹具、TS 运行时落地、intent-probe 数据/训练接缝、offline-deliver、多课程 hub 构造与云评估
-编排与 bundle/缓存 seed 均已退出私有 import。下一刀审计 `test_round_ctx.py` 的五条私有
-import，优先复用已有公开接缝与只读状态面。P0-3 的七参
+编排、bundle/缓存 seed 与 round-context 夹具均已退出私有 import。下一刀从剩余私有 import
+存量继续，优先复用已有公开接缝与零私有 import 的共享 helper。P0-3 的七参
 门禁已收紧并**清零**（8/3→0/0，engineering §449）；P1-4 的 `Any` 与 mypy 非 strict 仍是开放面。
 全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423 / §424 / §425 / §426 / §427 / §428 / §429 / §430 / §431 / §432 / §433 / §434 / §435 / §436 / §437 / §438 / §439 / §440 / §441 / §442 / §456 / §457 / §458 / §459 / §460 / §461 / §462 / §463。
 
@@ -2081,7 +2091,7 @@ def build_argparser() -> argparse.ArgumentParser:
 | G18 | 就地 `Thread(...)` 的存量只减不增（所有者 = `Runtime.thread()`） | `tests/test_thread_ownership_budget.py`（**零容忍**：生产面就地 `Thread(...)` 一处都不许 + 扫描自检「>200 文件 + 所有者本人那处数得出」 + `rt.thread(` ≥40 的两向护栏；豁免 `common/runtime.py` / `remote/*_boot.py` / `remote/push_bootstrap.py`） |
 | G16 | 线程池只能由 `common.runtime.Runtime` 建（带 `scope=`） | `tests/test_executor_ownership.py`（AST；**零容忍无基线** —— 2026-11-17 把 10 处就地建池全收进 `Runtime`） |
 | G19 | 测试面「`monkeypatch` 打私有名」只减不增 | `tests/test_monkeypatch_targets_budget.py`（AST；基线 `tests/golden/monkeypatch_private_baseline.json`，**现 5 处 / 1 文件**冻结；dunder 与非字面量目标不算；2026-11-19 新增，对应 §P0-8 第四项） |
-| G21 | 测试/e2e 全量白盒写入只减不增 | `tests/test_whitebox_mutation_budget.py`（AST；基线 `tests/golden/whitebox_mutation_baseline.json`，**2,126/262 · 407/92 · 209/111**；monkeypatch 四种变更 / 私有属性赋值 / 私有 import；2026-11-30 新增） |
+| G21 | 测试/e2e 全量白盒写入只减不增 | `tests/test_whitebox_mutation_budget.py`（AST；基线 `tests/golden/whitebox_mutation_baseline.json`，**2,126/262 · 407/92 · 204/115**；monkeypatch 四种变更 / 私有属性赋值 / 私有 import；2026-11-30 新增） |
 
 **注意**：这些门禁全部是"冻结存量 + 禁止新增"，**不要求一次性清零**——这是本仓门禁文化
 （`EXEMPT_FILES` + 防漂移检查）的自然延伸，也不会让提交被卡死。

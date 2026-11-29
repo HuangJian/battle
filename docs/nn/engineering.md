@@ -29,6 +29,22 @@
 
 ---
 
+## §467 P0-8 第五十一刀：round-context 夹具退出私有 import（2026-11-30）
+
+`test_round_ctx` 从 `test_rollout_scratch` 私有导入的假本地盘、快轮询、桩 spec、job 目录与
+单候选五个夹具，连同 `_STUB` 一起搬进零私有 import 的
+`tests/helpers/rollout_scratch_fixtures.py`，公开为 `local_root` / `watchdog` / `stub_spec` /
+`job_dir` / `only_candidate`；两个消费测试同步改打公开 helper，不留私有别名。五个函数的
+签名、函数体与 `_STUB` AST 逐项相同。
+
+公开导入先在旧实现上红一个 ModuleNotFoundError；迁移后 scratch/round-context **43 passed**，
+G21 与转发活性 **9 passed**，Ruff/mypy 通过。G21 私有 import **209/116→204/115**，
+`test_round_ctx.py` 5→0；monkeypatch **2126/262** 与私有属性赋值 **407/92** 总数不变，
+其中两条 patch 随夹具从 `test_rollout_scratch`（18→16）搬到 helper（0→2）。
+独立只读审查无代码阻塞，AST、调用点、公开性与基线均核对通过，并纠正历史文件数口径为
+209/116→204/115（基线 JSON 本来就准确）。完整 Python 门禁（51s）、根 check（16s）与
+build（1s）均通过。下一刀审计 `tests/hub/test_shared_code_snapshot.py` 的四条私有 import。
+
 ## §466 P0-8 第五十刀：bundle 测试退出私有 import（2026-11-30）
 
 `test_bundle` 的五条私有 import 对应五个真实生产边界：`bundle.replace_when_released`、
@@ -39,7 +55,7 @@ plan_run/run_loop 的三个 seed 同对象转发同步改名。函数体、参�
 
 测试先改打公开名，在旧生产上确认 `replace_when_released` ImportError 后转绿；最终
 bundle/缓存/PPO/run-loop 邻域与结构、G21 守卫共 **209 passed**，19 个源码文件 Ruff、
-mypy 通过。G21 私有 import **214/116→209/111**，`test_bundle.py` 5→0；monkeypatch
+mypy 通过。G21 私有 import **214/116→209/116**，`test_bundle.py` 5→0；monkeypatch
 **2126/262** 与私有属性赋值 **407/92** 不变。独立只读审查无阻塞问题；完整 Python
 门禁（50s）、根 check（16s）与 build（1s）均通过。下一刀审计
 `tests/remote/test_round_ctx.py` 的五条私有 import。

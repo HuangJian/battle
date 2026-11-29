@@ -48,91 +48,19 @@ import worker.iter_rollout as iter_rollout
 from common import game_watch
 from common.platform_utils import sandbox_delete_blocked
 from common.protocol import INIT_WEIGHTS_NAME, ProtocolError
-from tests.helpers.iter_exec import stub_exec
+from tests.helpers.rollout_scratch_fixtures import (
+    job_dir,
+    local_root,
+    only_candidate,
+    stub_spec,
+    watchdog,
+)
 from worker.iter_rollout import run_iter_rollout, scan_shard_dirs
 from worker.iter_run import IterRunSpec
-
-# ------------------------------------------------------------------ 桩与夹具
-
-#: 桩导出器：**照真导出器的形状**落盘（shard 在 `--out` **里面**，不是平铺），并把 `--weights`
-#: 原样打出来 —— 换根有没有生效（`--weights` 指向 scratch）就靠这一行断言。
-_STUB = """\
-import json, sys
-from pathlib import Path
-a = sys.argv[1:]
-def val(flag):
-    return a[a.index(flag) + 1] if flag in a else ""
-print("weights=" + val("--weights"))
-mark = val("--mark")
-if mark:
-    with open(mark, "a", encoding="utf-8") as f:
-        f.write("run\\n")
-out = Path(val("--out"))
-out.mkdir(parents=True, exist_ok=True)
-stage, seed, wver = int(val("--stages")), int(val("--seeds")), val("--wver")
-d = out / f"rl_s{stage}_seed{seed}"
-d.mkdir(parents=True, exist_ok=True)
-(d / "manifest.json").write_text(json.dumps({"stage": stage, "seed": seed, "wver": wver}))
-(out / "_rl_report.json").write_text(json.dumps({
-    "games": 1, "winRate": 1.0, "outcomes": {"stage_clear": 1},
-    "totalSamples": 3, "totalTicks": 30, "scoreList": [1.0],
-    "dimLists": {"kills": [2.0]},
-}))
-print("stub ok")
-"""
-
-
-def _local_root(tmp_path: Path) -> Path:
-    """假「节点本地盘」（候选链里唯一那一档）。"""
-    root = tmp_path / "local-disk"
-    root.mkdir(exist_ok=True)
-    return root
-
-
-def _watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
-    """假 bun（本进程 python）+ 快轮询（生产 0.5s）。"""
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
-    stub_exec(monkeypatch, bun=sys.executable, ver="")
-
-
-def _stub_spec(
-    tmp_path: Path, games: list[tuple[int, int]], *, with_weights: bool = True, mark: Path | None = None
-) -> dict:
-    stub = tmp_path / "stub_exporter.py"
-    stub.write_text(_STUB, encoding="utf-8")
-    argv = []
-    for i, (st, sd) in enumerate(games):
-        one = [str(stub), "--out", f"w{i}", "--stages", str(st), "--seeds", str(sd), "--wver", "W" * 64]
-        if with_weights:
-            one += ["--weights", INIT_WEIGHTS_NAME]
-        if mark is not None:
-            one += ["--mark", str(mark)]
-        argv.append(one)
-    return {
-        "argv": argv,
-        "wver": "W" * 64,
-        "workers": 2,
-        "game_timeout_sec": 3.0,
-        "bun": sys.executable,
-    }
-
 
 #: 沙箱 safe-delete 配额耗尽时，把「删除没落地」判成**环境**而非回归（仓内既有约定，
 #: 见 `platform_utils.sandbox_delete_blocked`）。`and` 短路保证探针只在已失败的路径上跑。
 _SKIP_BLOCKED = "沙箱 safe-delete 配额耗尽拦截删除（环境，非回归）——换 turn 重跑即绿"
-
-
-def _job_dir(tmp_path: Path, *, with_weights: bool = True) -> Path:
-    job = tmp_path / "job"
-    job.mkdir(exist_ok=True)
-    if with_weights:
-        (job / INIT_WEIGHTS_NAME).write_text('{"w": 1}', encoding="utf-8")
-    return job
-
-
-def _only_candidate(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
-    """候选链只留一个假本地盘（真 POSIX 候选在 Windows/CI 上不可控）。"""
-    monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", (str(root),))
 
 
 def _half_shard(root: Path, stage: int = 0, seed: int = 0) -> Path:
@@ -151,7 +79,7 @@ def test_resolve_takes_the_first_candidate_that_passes_the_capacity_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """候选链是优先级：第一个过**容量闸**的就要用（速度闸已删 ⇒ 只剩这一道）。"""
-    first, second = _local_root(tmp_path) / "a", _local_root(tmp_path) / "b"
+    first, second = local_root(tmp_path) / "a", local_root(tmp_path) / "b"
     got = scratch.resolve_scratch_root(
         tmp_path / "job", need_bytes=1, candidates=(str(first), str(second))
     )
@@ -162,7 +90,7 @@ def test_resolve_skips_a_candidate_that_is_too_small(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """容量闸：free < need × 比值 ⇒ 看下一个（`/dev/shm` 默认 64MB 就是这么被弹掉的）。"""
-    tiny, roomy = _local_root(tmp_path) / "tiny", _local_root(tmp_path) / "roomy"
+    tiny, roomy = local_root(tmp_path) / "tiny", local_root(tmp_path) / "roomy"
     tiny.mkdir()
     roomy.mkdir()
     monkeypatch.setattr(
@@ -181,7 +109,7 @@ def test_resolve_never_touches_the_job_root(tmp_path: Path) -> None:
     判据不看符号名（那是「删掉删除即红」的形状），只看**行为**：解析前后 job 目录的内容与
     它的哨兵文件 mtime 零变化（旧实现会在这里留下 `.nn-scratch-probe-<pid>` 那一笔写 + fsync）。
     """
-    cand = _local_root(tmp_path) / "ok"
+    cand = local_root(tmp_path) / "ok"
     cand.mkdir()
     job = tmp_path / "job"
     job.mkdir()
@@ -230,7 +158,7 @@ def test_env_off_forces_the_fallback_hatch(
     `plan/rollout-topup-fastpath.plan.md:939` 的「回退」列）。
     """
     monkeypatch.chdir(tmp_path)  # 「cwd 下有没有冒出 off/」要被判据看见
-    local = _local_root(tmp_path)
+    local = local_root(tmp_path)
     monkeypatch.setenv(scratch.SCRATCH_ENV, "off")
     msgs: list[str] = []
     got = scratch.resolve_scratch_root(
@@ -251,7 +179,7 @@ def test_round_capacity_budget_covers_the_topup_batches(
     于是在轮中途 ENOSPC（写盘失败 → 逐局重试 → 机器级停滞重投），而缺盘本该在**进这一轮之前**
     就回退档。本用例盯的就是传给落点闸的那个数。
     """
-    _watchdog(monkeypatch)
+    watchdog(monkeypatch)
     seen: dict[str, float] = {}
 
     def fake_open(job_root: object, *, need_bytes: float, log: object = None) -> None:
@@ -264,21 +192,21 @@ def test_round_capacity_budget_covers_the_topup_batches(
     (tmp_path / "c").mkdir(exist_ok=True)
     run_iter_rollout(
         IterRunSpec(
-            job_dir=_job_dir(tmp_path),
-            spec=_stub_spec(tmp_path, [(0, 0), (1, 1)]),
+            job_dir=job_dir(tmp_path),
+            spec=stub_spec(tmp_path, [(0, 0), (1, 1)]),
             log=lambda _m: None,
         )
     )
     assert seen["need"] == scratch.need_bytes_for(2), "没配 volume ⇒ 就是首批（与旧行为一致）"
 
-    spec = _stub_spec(tmp_path, [(0, 0), (1, 1)])
+    spec = stub_spec(tmp_path, [(0, 0), (1, 1)])
     spec["volume"] = {"topup": {"max_batches": 3}}
-    run_iter_rollout(IterRunSpec(job_dir=_job_dir(tmp_path / "b"), spec=spec, log=lambda _m: None))
+    run_iter_rollout(IterRunSpec(job_dir=job_dir(tmp_path / "b"), spec=spec, log=lambda _m: None))
     assert seen["need"] == scratch.need_bytes_for(2 * (1 + 3)), seen
 
-    bad = _stub_spec(tmp_path, [(0, 0)])
+    bad = stub_spec(tmp_path, [(0, 0)])
     bad["volume"] = {"topup": {"max_batches": "nonsense"}}
-    run_iter_rollout(IterRunSpec(job_dir=_job_dir(tmp_path / "c"), spec=bad, log=lambda _m: None))
+    run_iter_rollout(IterRunSpec(job_dir=job_dir(tmp_path / "c"), spec=bad, log=lambda _m: None))
     assert seen["need"] == scratch.need_bytes_for(1), "畸形字段 ⇒ 当成没配（不把整轮推去回退档）"
 
 
@@ -290,7 +218,7 @@ def test_round_capacity_budget_uses_the_round_slot_not_the_first_batch(
     现场形状：首批 1 局、槽位 94、max_batches 64、est=0。旧估算 `1 × (1+64) = 65 局`；
     而基准若直接乘 `(1+64)`（= 6110 局）会把整轮推去回退档（真包快回找不到）。
     """
-    _watchdog(monkeypatch)
+    watchdog(monkeypatch)
     seen: dict[str, float] = {}
 
     def fake_open(job_root: object, *, need_bytes: float, log: object = None) -> None:
@@ -303,7 +231,7 @@ def test_round_capacity_budget_uses_the_round_slot_not_the_first_batch(
     # ① 冷启动（est=0、无历史）⇒ 有界盘预算 = 首批 + 常规补差批数（3）
     cold = tmp_path / "cold"
     cold.mkdir()
-    spec = _stub_spec(tmp_path, [(2000, 1)])
+    spec = stub_spec(tmp_path, [(2000, 1)])
     spec["workers"] = 94
     spec["volume"] = {
         "topup": {"max_batches": 64},
@@ -316,7 +244,7 @@ def test_round_capacity_budget_uses_the_round_slot_not_the_first_batch(
     # ② est 可求（190 samples/局 ⇒ 待补 ≈ 127 局 ⇒ 2 批）⇒ 94 × 3，不是 94 × 65
     est = tmp_path / "est"
     est.mkdir()
-    spec2 = _stub_spec(tmp_path, [(2000, 1)])
+    spec2 = stub_spec(tmp_path, [(2000, 1)])
     spec2["workers"] = 94
     spec2["volume"] = {
         "topup": {"max_batches": 64},
@@ -342,7 +270,7 @@ def test_env_override_wins_even_with_no_candidates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """操作员显式指定 ⇒ 无条件用它（连候选链都不看：那是他的决定）。"""
-    forced = _local_root(tmp_path) / "forced"
+    forced = local_root(tmp_path) / "forced"
     forced.mkdir()
     monkeypatch.setenv(scratch.SCRATCH_ENV, str(forced))
     got = scratch.resolve_scratch_root(tmp_path / "job", need_bytes=1, candidates=())
@@ -374,7 +302,7 @@ def test_scratch_dir_is_job_scoped_and_cleanup_stays_local(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """F5：两个作业（哪怕同名 `run`）各自的 scratch 目录不同；清一个不碰另一个。"""
-    root = _local_root(tmp_path)
+    root = local_root(tmp_path)
     (tmp_path / "sess-a" / "run").mkdir(parents=True)
     (tmp_path / "sess-b" / "run").mkdir(parents=True)
     a = scratch.layout_for(root, tmp_path / "sess-a" / "run")
@@ -395,7 +323,7 @@ def test_scratch_dir_is_job_scoped_and_cleanup_stays_local(
 
 def test_ts_home_is_content_addressed_across_jobs(tmp_path: Path) -> None:
     """TS 家按 sha 寻址、与作业无关 ⇒ 两条腿（不同进程/不同作业根）命中同一份。"""
-    root = _local_root(tmp_path)
+    root = local_root(tmp_path)
     one = scratch.layout_for(root, tmp_path / "worker-job")
     two = scratch.layout_for(root, tmp_path / "artifacts")
     assert one.ts_for("deadbeef") == two.ts_for("deadbeef")
@@ -559,7 +487,7 @@ def test_staging_dir_is_invisible_to_the_shard_scan(tmp_path: Path) -> None:
     旧形状（`job_dir/w{i}.__drain__/`）下这个半截 shard 会被当成合法产出，而 `data_fp`
     只读 manifest 的 `{wver,stage,seed}` ⇒ 对账也拦不住 ⇒ 截断的 obs 进训练语料。
     """
-    job = _job_dir(tmp_path, with_weights=False)
+    job = job_dir(tmp_path, with_weights=False)
     stage_root = scratch.drain_stage_root(job)
     assert stage_root == job.parent / f"{job.name}{scratch.DRAIN_STAGE_SUFFIX}"
     assert job not in stage_root.parents and stage_root != job, "暂存必须在 job 目录之外"
@@ -584,15 +512,15 @@ def test_rollout_reroots_and_keeps_the_produce_in_scratch(
     ② `job_dir` 下不再出现 `w{i}/` 产出副本（= 真没搬回）；③ `shards_root` = 轮 scratch 目录
     （节点自己的 PPO 读它；评审 P0-1 的承重面）。
     """
-    _watchdog(monkeypatch)
-    local = _local_root(tmp_path)
-    _only_candidate(monkeypatch, local)
-    job = _job_dir(tmp_path)
+    watchdog(monkeypatch)
+    local = local_root(tmp_path)
+    only_candidate(monkeypatch, local)
+    job = job_dir(tmp_path)
     msgs: list[str] = []
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0), (1, 1)]),
+            spec=stub_spec(tmp_path, [(0, 0), (1, 1)]),
             log=msgs.append,
         )
     )
@@ -623,14 +551,14 @@ def test_rollout_falls_back_byte_for_byte_when_no_candidate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """F9：候选链全不过 ⇒ **逐字**走今天的行为（不换根、产出住真 job 目录）。"""
-    _watchdog(monkeypatch)
+    watchdog(monkeypatch)
     monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", ())
-    job = _job_dir(tmp_path)
+    job = job_dir(tmp_path)
     msgs: list[str] = []
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0)]),
+            spec=stub_spec(tmp_path, [(0, 0)]),
             log=msgs.append,
         )
     )
@@ -651,15 +579,15 @@ def test_rollout_reports_the_landing_point_and_keeps_the_scratch_path(
     与旧「界内 ⇒ 照旧换根」用例等价的那一半（候选可用 ⇒ 真换根、产出落本地盘、装载根 =
     轮目录）保留；新增的唯一一条是读数：`落点=本地:<路径>｜建布局 x.xxs`。
     """
-    _watchdog(monkeypatch)
-    local = _local_root(tmp_path)
+    watchdog(monkeypatch)
+    local = local_root(tmp_path)
     monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", (str(local),))
-    job = _job_dir(tmp_path)
+    job = job_dir(tmp_path)
     msgs: list[str] = []
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0)]),
+            spec=stub_spec(tmp_path, [(0, 0)]),
             log=msgs.append,
         )
     )
@@ -687,15 +615,15 @@ def test_settlement_is_future_return_and_missing_produce_is_loud(
       ② 「结了算却没产出」不再能静默溜过 —— 轮末逐位对账（`verify_shards`）响亮拒收。
      ⚠ 这是一次**判据前移**（发现从「搬回那一刻」退到「轮末」）——代价已记进 DECISIONS。
     """
-    _watchdog(monkeypatch)
-    local = _local_root(tmp_path)
-    _only_candidate(monkeypatch, local)
-    job = _job_dir(tmp_path)
+    watchdog(monkeypatch)
+    local = local_root(tmp_path)
+    only_candidate(monkeypatch, local)
+    job = job_dir(tmp_path)
     msgs: list[str] = []
     out = run_iter_rollout(
         IterRunSpec(
             job_dir=job,
-            spec=_stub_spec(tmp_path, [(0, 0), (1, 1)]),
+            spec=stub_spec(tmp_path, [(0, 0), (1, 1)]),
             log=msgs.append,
         )
     )
@@ -705,7 +633,7 @@ def test_settlement_is_future_return_and_missing_produce_is_loud(
     # ② 空局（rc=0 但什么都没写）：轮末响亮（而不是“已经结算了两局”就这么过去）
     empty = tmp_path / "empty_exporter.py"
     empty.write_text("print('nothing')\n", encoding="utf-8")
-    spec = _stub_spec(tmp_path, [(0, 0)])
+    spec = stub_spec(tmp_path, [(0, 0)])
     spec["argv"] = [
         [str(empty), "--out", "w0", "--stages", "0", "--seeds", "0", "--wver", "W" * 64,
          "--weights", INIT_WEIGHTS_NAME]
@@ -836,8 +764,8 @@ def test_eval_builder_moves_ts_weights_and_games_to_scratch(
     from remote.artifacts import ArtifactStore
     from remote.plan_handoff import _eval_job_builder
 
-    local = _local_root(tmp_path)
-    _only_candidate(monkeypatch, local)
+    local = local_root(tmp_path)
+    only_candidate(monkeypatch, local)
     ctx = _eval_ctx(tmp_path)
     msgs: list[str] = []
     ctx.log = msgs.append
@@ -875,8 +803,8 @@ def test_eval_builder_falls_back_when_a_step_exceeds_its_ceiling(
     from remote import plan_handoff as ph
     from remote.plan_handoff import _eval_job_builder
 
-    local = _local_root(tmp_path)
-    _only_candidate(monkeypatch, local)
+    local = local_root(tmp_path)
+    only_candidate(monkeypatch, local)
     monkeypatch.setattr(game_watch, "DRAIN_CEILING_SEC", 0.3)
 
     release = threading.Event()
@@ -942,8 +870,8 @@ def test_eval_builder_clears_the_previous_round(
     """占用有界：上一轮的 game 目录与权重在下一轮开始时回收（轮与轮串行，不会删到在跑的）。"""
     from remote.plan_handoff import _eval_job_builder
 
-    local = _local_root(tmp_path)
-    _only_candidate(monkeypatch, local)
+    local = local_root(tmp_path)
+    only_candidate(monkeypatch, local)
     ctx = _eval_ctx(tmp_path)
     build = _eval_job_builder(cast(Any, ctx), _eval_plan())
     build(3)
