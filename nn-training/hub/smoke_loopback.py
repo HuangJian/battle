@@ -48,6 +48,7 @@ from common.protocol import find_payload
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM  # 合成语料形状随 schema
 from hub.server import _JobStore, make_server
 from remote.hub_client import (
+    ShardScanSpec,
     git_head,
     iter_shard_dirs,
     mark_job_completed,
@@ -304,7 +305,7 @@ def _boot(args, log) -> _Boot:
     wver = init_weights_fp  # 与 rollout 对账口径一致：wver = 发布时 init 权重指纹
     for i in range(max(1, args.iters)):
         _write_synthetic_shard(it1 / f"rl_s2000_seed{i}", 2000, i, wver, course_fp)
-    shard_dirs = iter_shard_dirs(str(traj_dir), 1)
+    shard_dirs = iter_shard_dirs(ShardScanSpec(traj_dir=str(traj_dir), it=1))
     assert len(shard_dirs) == max(1, args.iters), f"iter_shard_dirs 找到 {len(shard_dirs)}"
     log(f"synthetic shards: {[d.name for d in shard_dirs]}")
 
@@ -372,7 +373,7 @@ def _tick(rd: int, args, boot: _Boot, out_weights: Path, prev_ckpt: Path | None,
         if dst_it.exists():
             rmtree_best_effort(dst_it)
         shutil.copytree(src_it, dst_it)
-    shard_dirs_r = iter_shard_dirs(str(boot.traj_dir), rd)
+    shard_dirs_r = iter_shard_dirs(ShardScanSpec(traj_dir=str(boot.traj_dir), it=rd))
     assert shard_dirs_r, f"it{rd} 无 shard"
     init_path = str(out_weights) if rd > 1 else str(boot.init_w)
     m = publish_job(

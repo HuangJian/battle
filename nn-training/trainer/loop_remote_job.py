@@ -619,7 +619,7 @@ class RemoteJob:
         # ppo_schedule 解析后值（执行用）——_course_iter 已按 it 折算进 args。
         # （提到扫 shard 之前：行宽版本门也要用它。）
         from biz.reward_library import METRICS_VERSION
-        from remote.hub_client import iter_shard_dirs
+        from remote.hub_client import ShardScanSpec, iter_shard_dirs
         from worker.resume import state_init_enabled
 
         # ★ 零落盘（2026-10-28）：dispatch 腿回传的 shard **从来不在盘上** —— 本轮的内存账
@@ -631,17 +631,19 @@ class RemoteJob:
             else {}
         )
         local_shards = iter_shard_dirs(
-            args.traj,
-            it,
-            log=(lambda _m: None) if (rollout_spec or export_path is not None) else log,
-            course_fp=course_fp,
-            corpus_fp=corpus_fp,
-            state_init=state_init_enabled(args),
-            # 行宽版本门（2026-09-29 事故）：节点侧 rollout 代码比本机旧/新时，shard 的
-            # metrics 行宽与云端读取口径不符 ⇒ 发布端按 shard 自己的声明拦下，不把
-            # 「必炸的字节」送去占 GPU。判据同源 = 本进程的 METRICS_VERSION。
-            metrics_version=int(METRICS_VERSION),
-            mem=mem,
+            ShardScanSpec(
+                traj_dir=args.traj,
+                it=it,
+                log=(lambda _m: None) if (rollout_spec or export_path is not None) else log,
+                course_fp=course_fp,
+                corpus_fp=corpus_fp,
+                state_init=state_init_enabled(args),
+                # 行宽版本门（2026-09-29 事故）：节点侧 rollout 代码比本机旧/新时，shard 的
+                # metrics 行宽与云端读取口径不符 ⇒ 发布端按 shard 自己的声明拦下，不把
+                # 「必炸的字节」送去占 GPU。判据同源 = 本进程的 METRICS_VERSION。
+                metrics_version=int(METRICS_VERSION),
+                mem=mem,
+            )
         )
         shard_dirs = _gate_round_shards(
             local_shards=local_shards,

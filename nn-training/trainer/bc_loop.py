@@ -51,6 +51,7 @@ from remote.code_snapshot import (
     workspace_code_sha,
 )
 from remote.hub_client import (
+    BcShardScanSpec,
     git_head,
     iter_bc_shard_dirs,
     mark_job_completed,
@@ -266,15 +267,17 @@ def publish_bc_job(spec: PublishBcSpec) -> dict:
     # 指纹剔掉；job extra 的 corpus_source=fixed 会让云端同样跳过 D14（见 bc_job）。
     fixed_source = course.corpus.source == "fixed"
     shard_dirs = iter_bc_shard_dirs(
-        traj,
-        it,
-        round_name,
-        log=log,
-        course_fp="" if fixed_source else course_fp,
-        corpus_fp="" if fixed_source else corpus_fp,
-        data_root=data_round_dir,
-        # fixed 语料常来自 RL 导出器（rl_s*_seed*），BC 采集课则是 bc_s*_seed*。
-        name_pattern="*_s*_seed*" if fixed_source else "bc_s*_seed*",
+        BcShardScanSpec(
+            traj_dir=traj,
+            it=it,
+            round_name=round_name,
+            log=log,
+            course_fp="" if fixed_source else course_fp,
+            corpus_fp="" if fixed_source else corpus_fp,
+            data_root=data_round_dir,
+            # fixed 语料常来自 RL 导出器（rl_s*_seed*），BC 采集课则是 bc_s*_seed*。
+            name_pattern="*_s*_seed*" if fixed_source else "bc_s*_seed*",
+        )
     )
     if not shard_dirs:
         root_hint = (

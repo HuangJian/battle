@@ -408,14 +408,14 @@ def test_scan_shards_drops_shards_that_did_not_start_from_a_snapshot(tmp_path: P
 
 def test_publish_set_excludes_shards_that_did_not_start_from_a_snapshot(tmp_path: Path) -> None:
     """hub 打包端同一条规则：标准开局的 shard 不进 payload（data_fp 照样匹配 = 静默换实验）。"""
-    from remote.hub_client import iter_shard_dirs
+    from remote.hub_client import ShardScanSpec, iter_shard_dirs
 
     ok = _shard(tmp_path / "it1", 2000, 11, init_tick=300)
     bad = _shard(tmp_path / "it1", 2000, 12, init_tick=None)
     for d in (ok, bad):
         (d / "obs.npy").write_bytes(b"")
-    assert iter_shard_dirs(tmp_path, 1) == [ok, bad]
-    assert iter_shard_dirs(tmp_path, 1, state_init=True) == [ok]
+    assert iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=1)) == [ok, bad]
+    assert iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=1, state_init=True)) == [ok]
 
 
 def test_corpus_identity_carries_the_start_distribution(tmp_path: Path) -> None:

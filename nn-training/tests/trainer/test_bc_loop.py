@@ -298,8 +298,8 @@ def test_publish_bc_job_fixed_uses_rl_shard_pattern(
     )
     captured: dict[str, Any] = {}
 
-    def fake_iter(traj: Any, it: int, round_name: str = "", **kw: Any) -> list:
-        captured.update(kw)
+    def fake_iter(spec: Any) -> list:
+        captured["spec"] = spec
         return []
 
     monkeypatch.setattr(bc_loop, "iter_bc_shard_dirs", fake_iter)
@@ -319,9 +319,10 @@ def test_publish_bc_job_fixed_uses_rl_shard_pattern(
             )
         )
 
-    assert captured["name_pattern"] == "*_s*_seed*"
-    assert Path(captured["data_root"]) == fixed_dir
-    assert captured["course_fp"] == "" and captured["corpus_fp"] == ""
+    scan = captured["spec"]
+    assert scan.name_pattern == "*_s*_seed*"
+    assert Path(scan.data_root) == fixed_dir
+    assert scan.course_fp == "" and scan.corpus_fp == ""
 
 
 # ------------------------------------------------------------ 指针 / 生命周期

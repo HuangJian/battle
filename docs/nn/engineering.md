@@ -29,6 +29,28 @@
 
 ---
 
+## §440 P0-3 第五十二刀：打包端两个 shard 扫描入口各收一份 spec（2026-11-29）
+
+`remote.hub_client.iter_shard_dirs` / `iter_bc_shard_dirs` 的八个参数分别收进 frozen + kw_only 的
+`ShardScanSpec` / `BcShardScanSpec`，入口都只剩一个 `spec`。两份**故意不共用**：
+`round_name` / `data_root` / `name_pattern` 只在 BC 侧存在，合进一份会把「fixed 源」的两种扫描
+口径揉成一堆都可选字段（同 §309 的裁定）。生产四个调用点（发布端 verify 的活目录对账、
+`publish_bc_job` 的 data_fp 重算、`bc_loop` 的取件、`loop_remote_job` 的本机 shard 集）与
+清零/state_init/行宽版本三组用例全部改按名装配。
+
+失效面：`course_fp` / `corpus_fp` 两栅相邻血缘串互换后每张 shard 都被判异血缘 ⇒ 发布出空
+payload（云端只报「无完整 shard」）；`state_init`（bool）与 `metrics_version`（int）互换后
+`state_init=7` 为真、`metrics_version=True == 1`，两族过滤同时在错的判据上生效，仍不抛。
+扫描顺序、同名去重（manifest mtime 最早胜）、memory shard 合并与三种剔除日志逐字不变；缺省
+日志换成模块级 `_quiet_log`（两份 spec 同一条）。
+
+新守卫 `tests/remote/test_shard_scan_specs.py` 钉两个字段闭集、单入参签名、全字段
+keyword-only、不可变与「缺省日志是同一个对象」；打包/清零/行宽/BC 链邻域与形状预算
+**130 passed**，完整 Python 门禁 **7124 passed / 4 skipped**，独立 AST 重扫七参存量
+**57 / 42 → 55 / 41**，`remote/hub_client.py` 基线条目归零删除。
+
+---
+
 ## §439 P0-3 第五十一刀：迟到评估行补账收 spec（2026-11-29）
 
 `worker.eval_track.reconcile_late_eval_rows` 的八个**全位置**参数收进 frozen + kw_only 的
