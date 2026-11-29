@@ -42,6 +42,18 @@ export interface ComponentView {
   secret?: string
   /** 非正常退出原因（§380 消费；服务端填充由该条目实施方完成）。 */
   error?: string | null
+
+  // ── 接管事实（plan/dashboard-orphan-adoption §4；**只加不改**：status 枚举保持三值） ──
+  /** 账本里有条目且登记的那个 pid 还活着（=「这是我起来并管着的」）。 */
+  managed?: boolean
+  /** 「这个 pid 是谁说的」：账本 / 组件自报 / 心跳 / 锁。null = 没有可信来源。 */
+  pidSource?: 'registry' | 'self-report' | 'heartbeat' | 'lock' | null
+  /** 启动时刻（epoch ms；账本 / 自报 / 锁三者的优先序）。 */
+  startedAt?: number | null
+  /** 已通过身份校验：点「启动」即可接管（不重启、不丢作业）。 */
+  adoptable?: boolean
+  /** 身份事实的人话摘要（「外部实例：sampler-agent，… 启动」/「身份未通过：…」）。 */
+  detail?: string | null
 }
 
 /** push 执行面（**机群级**事实，2026-09-19：课程与 worker 节点正交 ⇒ 不再按课程键控）。

@@ -22,6 +22,16 @@ export interface ActionResult {
   ok: boolean
   message: string
   detail?: string[]
+  /** 业务失败类别（`conflict` = 端口上有身份不明的实例，只能重启）。 */
+  code?: 'conflict'
+  /** 失败后是否该给「重启」按钮（服务端 `canRestart`）。 */
+  canRestart?: boolean
+  /** 本次启动实为接管已有实例（没起第二个进程）。 */
+  adopted?: boolean
+  /** 接管/冲突/重启涉及的 PID。 */
+  pid?: number | null
+  /** 重启步骤轨迹（停旧 → 等端口 → 起新 → 账本）。 */
+  steps?: string[]
 }
 
 export async function postAction(
@@ -46,9 +56,19 @@ export async function postAction(
       message += `\n${(data.detail as string[]).join('\n')}`
     }
     if (r.status === 409 && (!data.message || String(data.message).includes('动作进行中'))) {
-      message = '该组件正在执行另一动作（启动/停止/冒烟），请稍候再试'
+      message = '该组件正在执行另一动作（启动/停止/冒烟/重启），请稍候再试'
     }
-    return { ok: r.ok && data.ok !== false, message, detail: data.detail as string[] | undefined }
+    return {
+      ok: r.ok && data.ok !== false,
+      message,
+      detail: data.detail as string[] | undefined,
+      // 接管/冲突/重启的业务字段：跨层时**原样透传**（UI 按 code 渲染按钮，不重新解释）。
+      code: data.code === 'conflict' ? 'conflict' : undefined,
+      canRestart: data.canRestart === true,
+      adopted: data.adopted === true,
+      pid: typeof data.pid === 'number' ? data.pid : null,
+      steps: Array.isArray(data.steps) ? (data.steps as string[]) : undefined,
+    }
   } catch (e) {
     return { ok: false, message: String(e) }
   }

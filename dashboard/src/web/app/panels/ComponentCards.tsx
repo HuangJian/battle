@@ -25,11 +25,13 @@ import { SectionHeader } from '../../components/SectionHeader'
 import { StatusRow, type RowBadge } from '../../components/StatusRow'
 import { useEffect } from 'preact/hooks'
 import type { StatusTone } from '../../components/StatusDot'
+import type { ActionResult } from '../lib/api-client'
 
 export interface ComponentCardsProps {
   stateView: ConsoleStateView | null
-  /** 返回 POST 结果——失败时卡立即解锁（状态不会切换，效果判定会永远等下去）。 */
-  onAction: (act: string, body: Record<string, unknown>) => Promise<{ ok: boolean }>
+  /** 返回 POST 结果——失败时卡立即解锁（状态不会切换，效果判定会永远等下去）。
+   *  `steps` 是重启的步骤轨迹（卡内展开显示）。 */
+  onAction: (act: string, body: Record<string, unknown>) => Promise<ActionResult>
   /** TrainingLoop 卡「启动」回调（App 打开模式弹窗）。 */
   onLaunchTrainer: () => void
   /** 当前查看课程（日志页链接带 ?course=，保持同课程查看）。 */
@@ -113,18 +115,32 @@ export function codeSnapshotBadge(
  *  running 且明确不健康 → warn；healthy=null（未探）不冒充绿——只对「无探测语义」的
  *  组件（trainingLoop/localWorker 服务端恒 true）出绿。cloudflared hub 不通时服务端
  *  会写 healthy=false → warn（2026-09-18）。busy 优先（动作进行中）。 */
+/** 运行中但账本不认（plan/dashboard-orphan-adoption §4 的「未接管」）。
+ *
+ *  `managed === undefined` 一律当「已接管」：旧服务端（没这个字段）的 `running` 只可能是
+ *  账本条目活着——把兼容性判断放在这里，行内就不必到处写三重条件。 */
+function unmanaged(c: ComponentView): boolean {
+  return c.status === 'running' && c.managed === false
+}
+
 function dotTone(c: ComponentView): StatusTone {
   if (c.busy) return 'warn'
-  if (c.status === 'running') return c.healthy === false ? 'warn' : 'ok'
+  if (c.status === 'running') {
+    if (c.healthy === false) return 'warn'
+    // 未接管但可接管 = 好好的服务只是没登记（绿）；身份不明 = 需要人处理（黄）。
+    return unmanaged(c) && c.adoptable !== true ? 'warn' : 'ok'
+  }
   if (c.status === 'exited') return 'err'
   return 'off'
 }
 
 /** 状态点的悬停解释（颜色/形状不是唯一信息载体）。 */
 function dotTitle(c: ComponentView): string {
-  if (c.busy) return '动作进行中（启停 pending）'
-  if (c.status === 'running')
+  if (c.busy) return '动作进行中（启停/重启 pending）'
+  if (c.status === 'running') {
+    if (unmanaged(c)) return `running（未接管）— ${c.detail ?? '账本里没有它'}`
     return c.healthy === false ? 'running，但健康探测未通过' : 'running（进程存活）'
+  }
   if (c.status === 'exited') return 'exited：登记仍在但进程已死'
   return 'stopped：无存活进程'
 }
@@ -139,6 +155,9 @@ export function ComponentCards({
   const [open, setOpen] = useState<string | null>(null)
   // §367：pending[key] = 点击时的 status；效果层在状态切换完成后移除（解锁）。
   const [pending, setPending] = useState<Record<string, string>>({})
+  // 重启的步骤轨迹（每个键最近一次）：留在卡里而不是只闪一下浮层——「卡在哪一步」是
+  // 排障的依据，而浮层 8s 就没了（重启失败的现场恰恰需要回头对账）。
+  const [trace, setTrace] = useState<Record<string, string[]>>({})
 
   useEffect(() => {
     if (!stateView || Object.keys(pending).length === 0) return
@@ -161,16 +180,44 @@ export function ComponentCards({
       return next
     })
 
-  /** 启/停 统一入口：立即本地锁定（按钮随即 disable），等状态切换完成后由效果层解锁；
-   *  POST 失败直接解锁（状态不会切换，效果层判定会永远等不到差异）；另设 60s 安全网——
+  /** 启/停/接管 统一入口：立即本地锁定（按钮随即 disable），等状态切换完成后由效果层解锁；
+   *  POST 失败直接解锁（状态不会切换，效果层判定会永远等不到差异）；另设安全网——
    *  覆盖「幂等成功但状态不变」（registry/进程不一致的"已在运行"）等永不切换的角落。
    *  60s 大于任何组件动作耗时（hubServer 就绪等待上限 45s），不会在动作中途误解锁。 */
-  const fire = (c: ComponentView, act: string): void => {
+  const fire = (c: ComponentView, act: string, timeoutMs = 60_000): void => {
     setPending((p) => (p[c.key] !== undefined ? p : { ...p, [c.key]: c.status }))
     void onAction(act, { component: c.key }).then((r) => {
       if (!r.ok) release(c.key)
     })
-    setTimeout(() => release(c.key), 60_000)
+    setTimeout(() => release(c.key), timeoutMs)
+  }
+
+  /** 一键重启（plan/dashboard-orphan-adoption §7）：确认框展示证据（PID/启动时间/身份判定），
+   *  点确认 = 明确授权停旧起新。超时才强杀（`actions/restart.ts` 的契约）。 */
+  const restart = (c: ComponentView): void => {
+    const lines = [
+      `重启 ${componentName(c.key)}？`,
+      c.detail ?? '',
+      c.pid ? `PID：${c.pid}` : '',
+      c.startedAt ? `启动于：${fmtTs(c.startedAt)}` : '',
+      c.key === 'trainingLoop'
+        ? '共享 trainer：重启会停掉所有课程的训练（队列/账本不动，重启后继续领活）。'
+        : '',
+      c.key === 'hubServer' ? 'hub 重启：在飞租约失效，未完成的作业回池重新派发。' : '',
+      '流程：停旧 → 等端口释放 → 起新 → 更新账本。',
+    ].filter(Boolean)
+    if (!window.confirm(lines.join('\n'))) return
+    // 与 `fire` 同形，但只发**一次**请求（重启自己拿 steps，不能先 fire 再发一遍）。
+    setPending((p) => (p[c.key] !== undefined ? p : { ...p, [c.key]: c.status }))
+    setTrace((t) => ({ ...t, [c.key]: ['重启中…'] }))
+    void onAction('restart', { component: c.key }).then((r) => {
+      if (r.steps && r.steps.length > 0) {
+        setTrace((t) => ({ ...t, [c.key]: r.steps! }))
+        setOpen(c.key)
+      }
+      if (!r.ok) release(c.key)
+    })
+    setTimeout(() => release(c.key), 120_000)
   }
 
   if (!stateView) return null
@@ -201,6 +248,13 @@ export function ComponentCards({
             // 作用域徽章（「共享」/「单例」）**不上屏**（2026-09-20 用户指令）：一族里每一行都
             // 同一个作用域，逐行重复等于噪声；族标题已经说了这件事。
             if (c.mode) badges.push({ text: c.mode, cls: 'tc-cc__mode' })
+            // 接管事实（plan §7）：未接管但可接管 = 黄；身份不明 = 红——两者的按钮也不一样。
+            if (unmanaged(c))
+              badges.push({
+                text: c.adoptable === true ? '未接管' : '身份不明',
+                tone: c.adoptable === true ? 'y' : 'r',
+                title: c.detail ?? undefined,
+              })
             if (fleet) {
               const pb = pushBadge(fleet)
               if (pb) badges.push(pb)
@@ -218,6 +272,17 @@ export function ComponentCards({
                 // 悬停 = 这个服务干什么用（用户指令 2026-09-20）+ key；没有角色名的 key 不出提示。
                 nameTitle={roleHover || undefined}
                 badges={badges}
+                meta={
+                  unmanaged(c) && c.pid
+                    ? [
+                        {
+                          text: `PID ${c.pid}`,
+                          title: c.detail ?? undefined,
+                          mono: true,
+                        },
+                      ]
+                    : []
+                }
                 onToggle={toggle}
                 expanded={isOpen}
                 readOnly={readOnly}
@@ -257,7 +322,46 @@ export function ComponentCards({
                         ⚠
                       </a>
                     ) : null}
-                    {isRunning ? (
+                    {isRunning && unmanaged(c) ? (
+                      // 运行中但账本不认它：能证明身份 ⇒ 「接管」（写账本、不重启）；
+                      // 证明不了 ⇒ 只剩「重启」（先停旧再起新，全程不用命令行）。
+                      <>
+                        {c.adoptable === true ? (
+                          <button
+                            type="button"
+                            className="tc-btn tc-btn--sm tc-btn--primary"
+                            disabled={locked}
+                            aria-label={`接管 ${c.label}`}
+                            title={
+                              readOnly ? RO_TITLE : '接管已在运行的实例：写账本，不重启、不丢作业'
+                            }
+                            onClick={() => fire(c, 'start')}
+                          >
+                            接管
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="tc-btn tc-btn--sm"
+                          disabled={locked}
+                          aria-label={`重启 ${c.label}`}
+                          title={
+                            readOnly ? RO_TITLE : '停旧 → 等端口释放 → 起新；只停身份校验过的进程'
+                          }
+                          onClick={() => restart(c)}
+                        >
+                          重启
+                        </button>
+                        <a
+                          className="tc-iconbtn"
+                          aria-label={`日志 ${c.label}`}
+                          title={`${c.label} 的日志（独立页 /log/${c.key}）`}
+                          href={logHref}
+                        >
+                          ≡
+                        </a>
+                      </>
+                    ) : isRunning ? (
                       <>
                         <button
                           type="button"
@@ -315,6 +419,8 @@ export function ComponentCards({
                 detail={
                   <pre className="tc-cc__detail">
                     {[
+                      trace[c.key] ? `restart:\n${(trace[c.key] ?? []).join('\n')}` : null,
+                      c.detail ? `identity: ${c.detail}` : null,
                       c.error ? `exit-error: ${c.error}` : null,
                       c.log ? `log: ${c.log}` : null,
                       c.course ? `course: ${c.course}` : null,

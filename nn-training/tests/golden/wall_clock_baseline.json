@@ -9,6 +9,7 @@
     "common/instance_lock.py": 2,
     "common/task_client.py": 6,
     "common/net_http.py": 3,
+    "hub/boot.py": 1,
     "hub/http_face.py": 6,
     "hub/offline.py": 4,
     "hub/smoke_loopback.py": 2,

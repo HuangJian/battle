@@ -21,6 +21,7 @@ import {
   releaseCourseHold,
   rebuildCodeSnapshot,
   reloadPushWorkers,
+  restartComponent,
   removePushWorker,
   setCoursePaused,
   setMode,
@@ -223,6 +224,13 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
         const key = bodyStr(body, 'component') as Component
         if (!ALL_COMPONENTS.includes(key)) return errResp(`未知组件: ${key}`, 400)
         return okResp(await stopComponent(key, ctx.course))
+      }
+      // ---- 一键重启（plan/dashboard-orphan-adoption §6.2）：停旧 → 等端口 → 起新 → 账本 ----
+      // 只给「身份不明」或「接管不安全」的现场用；正常已接管的组件不需要它（停止+启动即可）。
+      case 'restart': {
+        const key = bodyStr(body, 'component') as Component
+        if (!ALL_COMPONENTS.includes(key)) return errResp(`未知组件: ${key}`, 400)
+        return okResp(await restartComponent(key, ctx.course))
       }
       case 'stopAll':
         return okResp(await stopAll())

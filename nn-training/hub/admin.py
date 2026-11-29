@@ -34,11 +34,13 @@ import json
 import os
 import random
 import re
+import threading
 import time
 import urllib.parse
 from email.message import Message
 from io import BufferedIOBase
 from pathlib import Path
+from socketserver import BaseServer
 from typing import Any
 
 from common import distribution
@@ -276,6 +278,10 @@ class AdminRoutes:
     #: 离线 push 派发器（`--offline-push` 时注入；None = 未启用，端点 409）。类型是 `Any`：
     #: `hub.admin` 是 L0，不许为了一个注解去 import L3 的派发器（会当场红分层账本）。
     offline_push: Any
+    #: 宿主的 server 对象（`BaseHTTPRequestHandler.server`）。用 typeshed 的 `BaseServer`（与基类
+    #: 逐字一致，否则 mypy 报 `server` 不兼容）；身份块是 `hub/boot.py` 另行挂上的加法字段 ⇒ 用
+    #: `getattr` 取（不把 "hub 一定挂过它" 变成类型断言，旧构造路径仍会得到 500 而不是 AttributeError）。
+    server: BaseServer
     # `BaseHTTPRequestHandler` / `StreamRequestHandler` 的属性——混入不继承它们，故需自行声明
     # （否则 mypy 报 attr-defined）。
     # ⚠ 类型必须与 typeshed **逐字一致**（`headers: email.message.Message`、
@@ -332,6 +338,41 @@ class AdminRoutes:
         course = self._query_course()
         halt = self.hub.halt_of(course) if course else self.hub.all_halted()
         self._json({"halt": halt}, 200)
+
+    # ---- GET /admin/identity（2026-11-29，plan/dashboard-orphan-adoption §5.2） ----
+    def _admin_identity(self) -> None:
+        """进程自证身份：`{pid, startedAt, role, tokenFingerprint, configHash}`。
+
+        为什么需要它：控制台拿「端口答得好好的」当「它是我管的」用了很久，于是旧 dashboard
+        留下的 hub 在新控制台上永远显示「未启动」（账本没条目），点启动又回「已在运行」。
+        身份端点让接管有**证据**：pid + 启动时刻 + token 指纹。
+
+        安全（fail-closed）：与其余 `/admin/*` 同一个 Bearer 闸（回环仍要 token，行不例外）；
+        **永不回 token**，只有指纹。可能拒绝应答的字段一律缺省，不猜。
+        """
+        if not self._auth_ok():
+            return
+        ident = getattr(self.server, "identity", None)
+        if not isinstance(ident, dict):
+            self._json({"error": "identity unavailable"}, 500)
+            return
+        self._json({"ok": True, **ident}, 200)
+
+    # ---- POST /admin/shutdown（2026-11-29，同上 §6.3） ----
+    def _admin_shutdown(self) -> None:
+        """要求本进程自己退出（一键重启的**优雅**停旧；超时才由控制台 kill）。
+
+        为什么要这个端点：`serve_forever` 正常返回会走 `_serve` 的 finally（停两个派发器
+        线程）与 `atexit`（释放单实例锁）——比 SIGTERM 少一个「新进程把旧锁判为陈旧」的窗口，
+        而这正是一键重启里最容易撞上的窗口。
+
+        实现约束：`BaseServer.shutdown()` 必须从**另一个**线程调用（它会等 `serve_forever`
+        退出，在请求线程里直接调就是死等）⇒ 这里起一个 daemon 线程叫它。
+        """
+        if not self._auth_ok():
+            return
+        self._json({"ok": True, "shutting_down": True, "pid": os.getpid()}, 200)
+        threading.Thread(target=self.server.shutdown, name="hub-shutdown", daemon=True).start()
 
     # ---- GET /admin/mem（2026-10-17，plan/hub-server-memory-slim L3） ----
     def _admin_mem(self) -> None:

@@ -63,7 +63,7 @@ const html = (s: ConsoleStateView): string =>
   renderToString(
     h(ComponentCards, {
       stateView: s,
-      onAction: async () => ({ ok: true }),
+      onAction: async () => ({ ok: true, message: '' }),
       onLaunchTrainer: () => {},
     }),
   )

@@ -1,6 +1,19 @@
 /** views.ts — 组件视图与节点视图组装（状态探测 → 视图对象）。 */
 import { httpOk, pidAlive } from '../../core/net'
-import { componentScope, entryForCourse, loadRegistry, scopeOf } from '../../core/registry'
+import {
+  type ComponentIdentity,
+  type IdentityIO,
+  identityDetail,
+  probeComponentIdentity,
+  probeTrainerIdentity,
+} from '../../core/identity'
+import {
+  componentScope,
+  entryForCourse,
+  loadRegistry,
+  pidHolderOf,
+  scopeOf,
+} from '../../core/registry'
 import type { Component, RlConfig } from '../../core/types'
 import type { ComponentView, DiskFactsView, NodeView } from '../../web/view'
 import { heartbeatAlive } from '../../core/trainer-heartbeat'
@@ -28,6 +41,21 @@ export function cloudflaredHealthy(
  *  但不必为它的健康探测等一个超时窗口。 */
 export type ComponentHealthMap = ReadonlyMap<Component, boolean | null>
 
+/** trainer「有人在服务」的判据：账本 pid 活 ∧ 心跳不陈旧，**或** 锁 + 新鲜心跳自证。
+ *
+ *  第二半是 plan/dashboard-orphan-adoption §4 的推论：账本只记控制台 spawn 的那个 pid，
+ *  孤儿/换代（trainer M8 的 `/v1/restart` 交接在控制台之外发起）的 serve 只能靠自证。
+ *  不含它 ⇒ 卡片把正在跑的孤儿 trainer 画成「未启动」，而点「启动」却回 conflict——
+ *  正是本 plan 要消掉的死局。判据与接管同源（`probeTrainerIdentity`），不另开一套。 */
+function trainerServing(): boolean {
+  if (heartbeatAlive()) return true
+  try {
+    return probeTrainerIdentity().reason === null
+  } catch {
+    return false
+  }
+}
+
 /** 探一次共享/单例组件的健康（不落缓存；落缓存由机群级 SWR 负责）。 */
 /** 健康探活的注入面（单测用；默认真实 `httpOk`）。 */
 export interface ComponentHealthIO {
@@ -52,7 +80,10 @@ export async function computeComponentHealth(
       //   `cloudflared` **不走这条**：它的健康是 **hub 派生**的（hub 通 ∧ 条目无 url ⇒ true，
       //   见下面的分支）——拿它当存活判据会把「隧道进程已死」渲染成 `running`（评审 F3）。
       //   trainingLoop / localWorker 没有端点 ⇒ 维持原路。
-      if (!pidAlive(e?.pid) && !HEALTHY_PORTS[key]) return
+      //   ★ 2026-11-29：**trainer 例外**——它的判据本来就不是端口，而是文件证据（锁 + 新鲜心跳）
+      //   自证。在这里提前 return 会让孤儿 trainer 在健康表里直接缺席（`h.get` = undefined），
+      //   于是视图把它画成 `stopped`，而启动动作回 conflict（两种判据不一致 = 同一个死局）。
+      if (!pidAlive(e?.pid) && !HEALTHY_PORTS[key] && key !== 'trainingLoop') return
       const probe = HEALTHY_PORTS[key]?.(cfg, '')
       if (probe) {
         // 超时与正常路径**同值**：这是后台 SWR 探测（请求路径上永不探测），没有理由给
@@ -85,7 +116,9 @@ export async function computeComponentHealth(
         // ★ 2026-10-17（plan/single-resident-trainer §2）：这里从「存活即健康」改成**真实心跳判据**
         //   ——serve 单线程轮转，卡死时进程还在，旧的写死 true 会让「判得出来」在控制台上不成立。
         //   `heartbeatAlive()` 内部已含「账本 pid 活 ∧ 心跳不陈旧」（不可知一律不判死）。
-        out.set(key, heartbeatAlive())
+        //   ★ 2026-11-29：再加「锁 + 新鲜心跳」自证（见 `trainerServing`）——否则孤儿 trainer 被画成
+        //   stopped，而它的启动动作会回 conflict（两种判据不一致 = 同一个死局换了个位置）。
+        out.set(key, trainerServing())
         return
       }
       if (key === 'localWorker') {
@@ -103,55 +136,97 @@ export async function componentViews(
   course: string,
   /** 共享组件健康（机群级缓存）；缺席 = 本函数自己探一次（直连调用方/单测）。 */
   health?: ComponentHealthMap,
+  /** 身份取证（生产路径 = 机群级 SWR；缺席 = 本函数现场探一次，见 `IdentityIO.lookup`）。 */
+  io: IdentityIO = {},
 ): Promise<ComponentView[]> {
   const h = health ?? (await computeComponentHealth(cfg))
   const reg = loadRegistry()
-  return ALL_COMPONENTS.map((key): ComponentView => {
-    // 展示路径：严格按槽取条目（旧扁平键已在 P5 移除，R2）。共享组件（hub/隧道）
-    // 恒读 `''` 槽——任何课程页看到的都是**同一个**共享实例，并带上 shared 标记。
-    const e = entryForCourse(reg, key, scopeOf(key, course))
-    // 账本 pid 死 ≠ 组件死：健康探到「有实例在服务」也算 alive（2026-10-10 现场：账本 8340 已死、
-    // 真身 21300 在正常应答 ⇒ 卡片报「已退出」，而同一页的 `nodes.self.online` / 达标 10/10 全是好的）。
-    // pid 只是账本里的开销提示**之一**，不再是判决依据（plan §2-S1）。
-    const alive = pidAlive(e?.pid) || h.get(key) === true
-    const status: ComponentView['status'] = e ? (alive ? 'running' : 'exited') : 'stopped'
-    // 健康只在**在跑**时有意义（停了的组件没有「健康」这回事，陈旧探测不得上屏）。
-    let healthy: boolean | null = status === 'running' ? (h.get(key) ?? null) : null
-    if (status === 'running' && key === 'trainingLoop') {
-      // ★ 2026-10-17（plan/single-resident-trainer §2）：trainingLoop 不再写死 true ——
-      //   它现在有心跳判据（`computeComponentHealth` 同上）；**结构**事实仍现算（不经探测缓存，
-      //   否则刚启的进程要等一拍才变绿：缓存里还是「那时它不在跑」）。localWorker 维持写死 true。
-      healthy = heartbeatAlive()
-    }
-    if (status === 'running' && key === 'localWorker') {
-      healthy = true
-    }
-    // 运行时动态查找（§374）：静态映射 ≠ 实际落盘文件（cloudflared 动态文件名、
-    // 课程子目录日志、tmp 清理后重建）——组件表日志/尾行与 /log/<key> 页同源。
-    const logRel = resolveComponentLog(key, cfg, course)
-    return {
-      key,
-      label: COMPONENT_LABELS[key],
-      status,
-      pid: e?.pid ?? null,
-      url: e?.url ?? null,
-      course: e?.course ?? null,
-      mode: e?.mode ?? null,
-      healthy,
-      log: logRel,
-      logTail: logRel ? logTail(logRel) : [],
-      /** §380：非正常退出原因（exit-watchdog 记录），UI 显示"已退出"处展示。 */
-      error: e?.error ?? null,
-      // 与动作实际加的 busy 键同源（按课键控组件带 course）；否则页面显示「未忙碌」
-      // 而服务端 409（2026-09-14 事故：trainingLoop 启动永远返回 409）。
-      busy: componentBusy(key, scopeOf(key, course)),
-      // 作用域（单例/共享/按课程）——卡片分组的唯一判据（R3-3）。服务端算一次，
-      // 客户端不许自己按 key 猜（第二份名单 = 漂开 = 某个组件从 UI 上消失）。
-      scope: componentScope(key),
-      // cloudflared 卡展示隧道 auth key（复制用）；其余组件无密钥字段
-      ...(key === 'cloudflared' ? { secret: cfg.rl.remote_token } : {}),
-    }
-  })
+  return Promise.all(
+    ALL_COMPONENTS.map(async (key): Promise<ComponentView> => {
+      // 展示路径：严格按槽取条目（旧扁平键已在 P5 移除，R2）。共享组件（hub/隧道）
+      // 恒读 `''` 槽——任何课程页看到的都是**同一个**共享实例，并带上 shared 标记。
+      const scope = scopeOf(key, course)
+      const e = entryForCourse(reg, key, scope)
+      // 账本 pid 死 ≠ 组件死：健康探到「有实例在服务」也算 alive（2026-10-10 现场：账本 8340 已死、
+      // 真身 21300 在正常应答 ⇒ 卡片报「已退出」，而同一页的 `nodes.self.online` / 达标 10/10 全是好的）。
+      // pid 只是账本里的开销提示**之一**，不再是判决依据（plan §2-S1）。
+      const alive = pidAlive(e?.pid) || h.get(key) === true
+      // ★ 2026-11-29（plan/dashboard-orphan-adoption §4）：顺序反过来了——**「有人在服务」才是
+      //   running**，账本只决定「是不是我管的」。旧式 `e ? (alive ? … : 'exited') : 'stopped'` 在
+      //   「账本没这条、端口答得好好的」时恒为 `stopped`，于是 UI 说「未启动」、动作说「已在运行」，
+      //   死局就是这么来的。`exited` 的语义（登记还在但进程已死）保持原样。
+      const status: ComponentView['status'] = alive ? 'running' : e ? 'exited' : 'stopped'
+      /** 账本里登记的 pid 还活着 = 这个实例是控制台起并管着的（唯一「已接管」的定义）。 */
+      const managed = pidAlive(e?.pid)
+      // 健康只在**在跑**时有意义（停了的组件没有「健康」这回事，陈旧探测不得上屏）。
+      let healthy: boolean | null = status === 'running' ? (h.get(key) ?? null) : null
+      if (status === 'running' && key === 'trainingLoop') {
+        // ★ 2026-10-17（plan/single-resident-trainer §2）：trainingLoop 不再写死 true ——
+        //   它现在有心跳判据（`computeComponentHealth` 同上）；**结构**事实仍现算（不经探测缓存，
+        //   否则刚启的进程要等一拍才变绿：缓存里还是「那时它不在跑」）。localWorker 维持写死 true。
+        //   ★ 2026-11-29：现算的判据与 `computeComponentHealth` **同源**（`trainerServing`），
+        //   否则孤儿的绿点会在这里被 `heartbeatAlive()` 又拨回去。
+        healthy = trainerServing()
+      }
+      if (status === 'running' && key === 'localWorker') {
+        healthy = true
+      }
+      // 运行时动态查找（§374）：静态映射 ≠ 实际落盘文件（cloudflared 动态文件名、
+      // 课程子目录日志、tmp 清理后重建）——组件表日志/尾行与 /log/<key> 页同源。
+      const logRel = resolveComponentLog(key, cfg, course)
+      // ── 接管事实（§4/§5）：只在「有实例在服务、但账本不认它」时探身份 ──
+      //  为什么只在那一档探：这是罕见现场（孤儿/换代/另一个 dashboard），不值得让每次
+      //  /api/state 都为它多发一轮回环请求；账本已对齐时 pid 就是答案。
+      //  ★ 请求路径**永不**等探测（2026-11-29 复核：直接 await `/v1/ping` 会把孤儿实例的
+      //  1.2s 超时压在第一帧上，`server-api-course-switch` 的闸立刻红）。生产路径注入
+      //  `io.lookup`（机群级 SWR 缓存里上一拍的证据，本帧不冷算）；单测/直连调用方才现场探。
+      const identity: ComponentIdentity | null =
+        status === 'running' && !managed
+          ? io.lookup
+            ? io.lookup(key)
+            : await probeComponentIdentity(key, cfg, io)
+          : null
+      // 身份自报的 pid 可能被**另一条登记**认领（跨课程/跨组件撞车，2026-09-17 前科）——
+      // 那时不能在这里接管（写账本会变成错配），但 pid 仍要上屏。
+      const holder = identity?.pid ? pidHolderOf(reg, { key, course: scope }, identity.pid) : null
+      const adoptable =
+        identity !== null && identity.pid !== null && identity.reason === null && holder === null
+      let detail: string | null = null
+      if (identity) {
+        detail = holder
+          ? `该 PID 已被 ${holder.key}${holder.course ? `[${holder.course}]` : ''} 认领——不能在此接管（先停掉那条登记）`
+          : identityDetail(identity) + (adoptable ? '（点「启动」接管，或点「重启」停旧起新）' : '')
+      }
+      return {
+        key,
+        label: COMPONENT_LABELS[key],
+        status,
+        pid: managed ? (e?.pid ?? null) : (identity?.pid ?? e?.pid ?? null),
+        url: e?.url ?? null,
+        course: e?.course ?? null,
+        mode: e?.mode ?? null,
+        healthy,
+        log: logRel,
+        logTail: logRel ? logTail(logRel) : [],
+        /** §380：非正常退出原因（exit-watchdog 记录），UI 显示"已退出"处展示。 */
+        error: e?.error ?? null,
+        // 与动作实际加的 busy 键同源（按课键控组件带 course）；否则页面显示「未忙碌」
+        // 而服务端 409（2026-09-14 事故：trainingLoop 启动永远返回 409）。
+        busy: componentBusy(key, scopeOf(key, course)),
+        // 作用域（单例/共享/按课程）——卡片分组的唯一判据（R3-3）。服务端算一次，
+        // 客户端不许自己按 key 猜（第二份名单 = 漂开 = 某个组件从 UI 上消失）。
+        scope: componentScope(key),
+        // cloudflared 卡展示隧道 auth key（复制用）；其余组件无密钥字段
+        ...(key === 'cloudflared' ? { secret: cfg.rl.remote_token } : {}),
+        // ── 接管事实（plan §4）：只加不改，`status` 仍是三值 ──
+        managed,
+        pidSource: managed ? 'registry' : (identity?.source ?? null),
+        startedAt: managed ? (e?.startedAt ?? null) : (identity?.startedAt ?? e?.startedAt ?? null),
+        adoptable,
+        detail,
+      }
+    }),
+  )
 }
 
 /** 节点**结构行**（rl-config + 内存 busy）：**便宜、无 IO**，故**随请求现算**。

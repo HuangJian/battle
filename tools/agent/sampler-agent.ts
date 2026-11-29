@@ -2847,6 +2847,11 @@ async function handle(req: Request): Promise<Response> {
       pid: process.pid,
       bootId: BOOT_ID,
       instanceGuard,
+      // 身份自证（2026-11-29，plan/dashboard-orphan-adoption §5.1）：控制台用它把「端口上这个
+      // 进程」认成 self-node 并写回账本（接管），`entry` 让人一眼看出是谁在答。
+      // `startedAt` = epoch ms（与 `/v1/status.uptimeSec` 同一基准），旧消费方忽略。
+      startedAt,
+      entry: 'sampler-agent',
       codeHash: memoizedCodeHash(),
       bunVersion: Bun.version,
       agentVersion: cachedGitShortHash(),

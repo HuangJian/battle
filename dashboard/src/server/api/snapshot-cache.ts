@@ -1,5 +1,6 @@
 /** snapshot-cache.ts — 慢部件快照：类型定义与冷算实现（节点 ping / 组件探测 / 池历史）。 */
 import path from 'path'
+import { type ComponentIdentity, probeComponentIdentity } from '../../core/identity'
 import { tmpCourseDir } from '../../core/paths'
 import type { Component, RlConfig } from '../../core/types'
 import { assemblePushFleet, probePushFleetHealth } from '../../stack/push-config'
@@ -36,6 +37,7 @@ import {
   nodeProbeResults,
   nodeStructure,
 } from './views'
+import { ALL_COMPONENTS } from './component-meta'
 
 // ────────────────────────── 慢部件快照缓存（§366：页面加载 <1s） ──────────────────────────
 // 节点 ping（超时 1.5s）、组件健康探测（1.5-2.5s）、池历史聚合（磁盘）全部移出请求路径：
@@ -71,6 +73,11 @@ export interface FleetProbes {
   pushProbes: Map<string, boolean | null>
   /** 共享/单例组件健康（hub / 隧道 / 采集 agent）；缺席 = 探不了/没在跑。 */
   componentHealth: Map<Component, boolean | null>
+  /** 组件**自证身份**（plan/dashboard-orphan-adoption §4）：只有「健康为真」的组件才探
+   *  （没在服务的组件没有身份可言）。住在这里而不是 `componentViews` 里现场探，是同一
+   *  条纪律的两个面：身份取证也是 1.2s 级的网络/文件 IO，**请求路径不许等它**——
+   *  `/api/state` 只读上一拍的结果（缺席 ⇒ 卡片先只有「未接管 + 重启」，下一拍就有「接管」）。 */
+  componentIdentity: Map<Component, ComponentIdentity>
   /** 首页贡献度缩略（plan/dashboard-reload-perf R1）：**同一份 `agg` 的裁剪**，
    *  在后台顺手产出 —— 请求路径（`state-view.ts`）只读它，**永不**裸调聚合。
    *  窗口 = `'24h'` 滚动档（2026-10-03 用户口径，取代 `'today'`——自然日凌晨归零且跨日回退）；
@@ -181,6 +188,15 @@ export async function computeFleetProbes(cfg: RlConfig): Promise<FleetProbes> {
     probePushFleetHealth(cfg),
     computeComponentHealth(cfg),
   ])
+  // 身份取证（§4）：只对「有实例在服务」的组件做——`status === 'stopped'` 时没有身份可言，
+  // 探一次只是白付 1.2s 超时。与健康探活并行不冲突（它依赖健康结果，故排在后面）。
+  const componentIdentity = new Map<Component, ComponentIdentity>()
+  await Promise.all(
+    ALL_COMPONENTS.map(async (key): Promise<void> => {
+      if (componentHealth.get(key) !== true) return
+      componentIdentity.set(key, await probeComponentIdentity(key, cfg))
+    }),
+  )
   return {
     nodes,
     slowById,
@@ -188,6 +204,7 @@ export async function computeFleetProbes(cfg: RlConfig): Promise<FleetProbes> {
     localContrib,
     pushProbes,
     componentHealth,
+    componentIdentity,
     contributionBrief,
     ppoWorkerLive,
   }
@@ -205,7 +222,10 @@ export async function computeSlowSnapshot(
   /** 首帧：结构现算、探测留空（见 `getFirstPaintSnapshot`）。缺省 false = 探测已就位。 */
   probesPending = false,
 ): Promise<SlowSnapshot> {
-  const components = await componentViews(cfg, course, probes.componentHealth)
+  const components = await componentViews(cfg, course, probes.componentHealth, {
+    // 上一拍的取证结果（不被注入 ⇒ 现场探，见 `IdentityIO.lookup`）
+    lookup: (key) => probes.componentIdentity.get(key) ?? null,
+  })
   // 当前训练阶段（训练循环日志尾解析）。
   const logTail = components.find((c) => c.key === 'trainingLoop')?.logTail ?? []
   const phase = parsePhaseFromLog(logTail)
@@ -258,6 +278,7 @@ export const EMPTY_FLEET_PROBES: FleetProbes = {
   localContrib: -1,
   pushProbes: new Map(),
   componentHealth: new Map(),
+  componentIdentity: new Map(),
   contributionBrief: null,
   ppoWorkerLive: null,
 }
