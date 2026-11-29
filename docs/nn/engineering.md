@@ -362,7 +362,8 @@ frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`，入口都只剩一个 `s
 新守卫 `tests/remote/test_artifact_specs.py` 先确认缺 spec 时红，再钉两个字段闭集、单入参
 签名、全字段 keyword-only 与不可变。产物行/pending/云机评估/轮形态/拆分接缝邻域与形状
 预算 **86 passed**，Ruff 通过，独立 AST 重扫七参存量 **60 / 45 → 58 / 43**，
-`remote/artifacts.py` 与 `remote/course_cache.py` 基线条目归零删除。
+`remote/artifacts.py` 与 `remote/course_cache.py` 基线条目归零删除。完整 Python 门禁与根门禁
+均绿，人工复审无行为发现。
 
 ---
 
