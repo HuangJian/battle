@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -424,14 +425,16 @@ class BcWait:
                     # 短 job（短于一个轮询间隔）会一次 drain 都没有。审计前必须把最后
                     # 一批 /bc-metrics 入账，否则末轮（常是唯一一轮）的 bc_epoch 永久丢失。
                     ingest_bc_metrics(
-                        self,
-                        hub_url=hub_url,
-                        token=token,
-                        jsonl_path=jsonl_path,
-                        it=it,
-                        course=course,
-                        cfg=cfg,
-                        logger=logger,
+                        BcMetricsSpec(
+                            wait=self,
+                            hub_url=hub_url,
+                            token=token,
+                            jsonl_path=jsonl_path,
+                            it=it,
+                            course=course,
+                            cfg=cfg,
+                            logger=logger,
+                        )
                     )
                     # 末轮兜底：末 epoch 的 bc-metrics 行可能丢了，但 result 已带回实际完成数。
                     # 只在 result 明确给 `epochs_completed` 时用，旧 result 没有该键就不猜。
@@ -485,35 +488,49 @@ class BcWait:
             )
         # ---- job 在跑：拉每 epoch 指标增量（控制台可见）+ eval 边界 ----
         ingest_bc_metrics(
-            self,
-            hub_url=hub_url,
-            token=token,
-            jsonl_path=jsonl_path,
-            it=it,
-            course=course,
-            cfg=cfg,
-            logger=logger,
+            BcMetricsSpec(
+                wait=self,
+                hub_url=hub_url,
+                token=token,
+                jsonl_path=jsonl_path,
+                it=it,
+                course=course,
+                cfg=cfg,
+                logger=logger,
+            )
         )
         return PENDING, None
 
 
-def ingest_bc_metrics(
-    wait: BcWait,
-    *,
-    hub_url: str,
-    token: str,
-    jsonl_path: Path,
-    it: int,
-    course: BcCourseConfig,
-    cfg: dict | None,
-    logger=log,
-) -> int:
+@dataclass(frozen=True, kw_only=True)
+class BcMetricsSpec:
+    """`ingest_bc_metrics` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`hub_url` 与 `token` 相邻（地址 vs 凭据），互换后请求打不开、日志只会回一条
+    「指标拉取失败」的告警（观测面故意不抛）；`it`（轮次）与 `jsonl_path`（账本）互换后
+    游标按路径回读、事件写进轮次 —— 面板曲线整段错位而训练照跑。
+    """
+
+    wait: BcWait
+    hub_url: str
+    token: str
+    jsonl_path: Path
+    it: int
+    course: BcCourseConfig
+    cfg: dict | None
+    logger: Callable[[str], None] = log
+
+
+def ingest_bc_metrics(spec: BcMetricsSpec) -> int:
     """拉一次 job 的每 epoch 指标增量 → `bc_epoch` 账本事件 + eval 边界（返回新游标）。
 
     失败**不抛**（指标/评估是观测面，绝不打断训练等待）；无进展超时只告警一次。
     """
     from remote.hub_http import WIRE  # 同 `poll_once`：可被 monkeypatch 替换
 
+    wait, hub_url, token = spec.wait, spec.hub_url, spec.token
+    jsonl_path, it, course = spec.jsonl_path, spec.it, spec.course
+    cfg, logger = spec.cfg, spec.logger
     eval_cfg = course.eval
     try:
         # ★2026-11-12：进程重启后的第一次入账前，先把「这个 job 已经算过什么」从账本读回来；

@@ -57,6 +57,7 @@ from remote.hub_client import (
     mark_job_completed,
 )
 from remote.hub_publish import PublishSpec, publish_job
+from trainer.bc_local import BcLocalSpec as BcLocalSpec
 from trainer.bc_local import _strip_stamp as _strip_stamp
 from trainer.bc_local import train_local_bc as train_local_bc
 from trainer.bc_round_job import (
@@ -1062,14 +1063,16 @@ class BcLoop:
             data_round_dir = Path(collected)
         if rt.transport == "local":
             metrics = train_local_bc(
-                rt.course,
-                data_round_dir,
-                rt.out_weights,
-                smoke=rt.smoke,
-                jsonl_path=rt.jsonl_path,
-                it=it,
-                cfg=rt.cfg,
-                log=self.log,
+                BcLocalSpec(
+                    course=rt.course,
+                    data_round_dir=data_round_dir,
+                    out_weights=rt.out_weights,
+                    smoke=rt.smoke,
+                    jsonl_path=rt.jsonl_path,
+                    it=it,
+                    cfg=rt.cfg,
+                    log=self.log,
+                )
             )
             self._close_round(it, metrics, smoke=rt.smoke)
             return None

@@ -419,6 +419,16 @@ frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`；产物行唯一生产调
 kw_only），避免五十刀复制同一段断言。聚焦邻域全绿，完整门禁 **7150 passed / 4 skipped**，
 独立重扫存量 **51 / 39 → 44 / 33**，六个基线条目归零删除。全文 → `docs/nn/engineering.md` §443。
 
+**2026-11-29 增量（P0-3 批次 B，trainer 侧九处宽签名收 spec）**：
+`trainer/queue_local` 三处（`SpawnWorkersSpec` / `LocalRolloutSpec` / `RescanPushSpec`，该文件
+宽签名归零）、`loop_volume.GreedyPlanSpec`、`loop_serve.DiscoverTickSpec`、
+`eval_course_once.CourseUnitsSpec`、`bc_ingest.BcMetricsSpec`、`bc_local.BcLocalSpec`、
+`batch_eval.BatchDispatchSpec`（住 `batch_runner`、门面自别名导出，门面的 def 闭集守卫不放宽）。
+两处非纯搬移：`CourseUnitsSpec` 逼出「importlib 装载器必须先注册 `sys.modules`」（future
+annotations 下 dataclasses 会对每个注解查 `KW_ONLY` 哨兵）；`maybe_dispatch_batch` 的 `it` 是
+死参（解包即被 F841 抓到，只留字段）。聚焦 92 passed、完整门禁 **7168 passed / 4 skipped**，
+独立重扫存量 **44 / 33 → 35 / 26**。全文 → `docs/nn/engineering.md` §444。
+
 **下一个已知口径**：P0-8 的非延期 G19 存量已清零；`test_rollout_relay` 的 5 处继续按
 `RelayPorts` 文档暂缓（请求/线程入口不适合塞进数据端口）。P0-3 的七参门禁已收紧，
 剩余 51 个函数按文件存量逐批下降；更广的全量 monkeypatch、私有属性赋值与私有 import

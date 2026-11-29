@@ -144,11 +144,12 @@ def rec(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     def archive_round(course: Any, key: str, it: int, out: str, metrics: dict, *, smoke: bool):
         r.archived.append(int(it))
 
-    def train_local_bc(course: Any, data: Path, out: str, **kw: Any) -> dict:
-        it = int(kw.get("it") or 0)
+    def train_local_bc(spec: Any) -> dict:
+        it = int(spec.it or 0)
         r.local_train.append(it)
-        Path(out).parent.mkdir(parents=True, exist_ok=True)
-        Path(out).write_text("{}", encoding="utf-8")
+        out = Path(spec.out_weights)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("{}", encoding="utf-8")
         return {"epochs": 1, "move_acc": 0.5}
 
     class FakeSubmit:

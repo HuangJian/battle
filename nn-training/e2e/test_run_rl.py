@@ -476,19 +476,13 @@ class _StubPpo:
         return {"adv": np.zeros(1, dtype=np.float32)}
 
 
-def _stub_local_rollout(
-    bun: str,
-    rl_path: str,
-    traj_dir: Path,
-    idx: int,
-    task: tuple[int, int],
-    args,
-    wver: str,
-    pool=None,  # 本机长驻池（生产签名带它；桩不吃池，见 e2e/conftest 的 NN_SERVE_POOL=0）
-) -> dict:
-    """本地直跑桩（v3.14b 编排化重构）：返回与 export-rl-rollout 报告同构的最小
-    summary（win_of / by_node 消费的字段），并写盘最小 shard 文件使 stream 的
-    _shard_dir 能检测到 obs.npy，避免 _load_wave 因目录空而跳过。"""
+def _stub_local_rollout(spec) -> dict:
+    """本地直跑桩（P0-3：入口收 spec；池不吃，见 e2e/conftest 的 NN_SERVE_POOL=0）。
+
+    返回与 export-rl-rollout 报告同构的最小 summary（win_of / by_node 消费的字段），并写盘
+    最小 shard 文件使 stream 的 `_shard_dir` 能检测到 obs.npy，避免 `_load_wave` 因目录空而跳过。
+    """
+    traj_dir, idx, task, wver = spec.traj_dir, spec.idx, spec.task, spec.wver
     si, sd = task
     out_dir = Path(traj_dir) / f"w{idx}" / f"rl_s{si}_seed{sd}"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -671,11 +665,11 @@ def test_it_stream_local_loser_retire(tmp_path: Path, monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(_rdispatch, "log", _capture_log)
 
-    def _slow_stub(bun_: str, rl_path: str, traj_dir, idx: int, task, a, wver: str, pool=None) -> dict:
+    def _slow_stub(spec) -> dict:
         # 赌的是**相对快慢**（节点那侧是即时假服务），不是「等对方先跑」；
         # sleep-ok: 夹具模拟的工作量：让本地 worker 比节点慢一拍（制造本地做 dup 输家）
         time.sleep(0.35)
-        return _stub_local_rollout(bun_, rl_path, traj_dir, idx, task, a, wver, pool)
+        return _stub_local_rollout(spec)
 
     monkeypatch.setattr(_rdispatch, "run_local_rollout", _slow_stub)
     try:

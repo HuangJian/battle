@@ -32,6 +32,7 @@ import os
 import shutil
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -100,17 +101,26 @@ def weight_key16(w: dict) -> str:
     return common.distribution.weights_fingerprint(path)[:16]
 
 
-def build_course_units(
-    weights: list[dict],
-    stages: list[dict],
-    plan: list[list[int]],
-    *,
-    max_ticks: int,
-    difficulty: str,
-    lives: int,
-    level: int,
-    base_stage_id: int = 2000,
-) -> tuple[list[dict], dict[tuple[str, int, int], dict]]:
+@dataclass(frozen=True, kw_only=True)
+class CourseUnitsSpec:
+    """`build_course_units` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`lives` 与 `level` 是相邻的两个 int（命数 vs 玩家星级），互换后每局都能跑完，
+    只是难度基线换了一档；`max_ticks`（子进程上界）与 `base_stage_id`（stageId 起号）同为
+    int，互换后 stageId 从 500 起、上界 2000 秒 —— 账本按 stageId 索引，整份面板错位。
+    """
+
+    weights: list[dict]
+    stages: list[dict]
+    plan: list[list[int]]
+    max_ticks: int
+    difficulty: str
+    lives: int
+    level: int
+    base_stage_id: int = 2000
+
+
+def build_course_units(spec: CourseUnitsSpec) -> tuple[list[dict], dict[tuple[str, int, int], dict]]:
     """(units, meta)：**每个权重一个单元**、跨该权重的全部关卡（纯函数，单测覆盖）。
 
     meta 键 = `(weight_key16, stageId, seed)`（多权重调用下逐权重分表，见 weight_key16）。
@@ -124,6 +134,9 @@ def build_course_units(
     `unit["stageParams"]` 带逐关参数），直到它的全部 (关, 种子) 结算完。
     unit 级字段仍保留（= 第一关），供只认旧字段的消费方读。
     """
+    weights, stages, plan = spec.weights, spec.stages, spec.plan
+    max_ticks, difficulty, lives = spec.max_ticks, spec.difficulty, spec.lives
+    level, base_stage_id = spec.level, spec.base_stage_id
     units: list[dict] = []
     meta: dict[tuple[str, int, int], dict] = {}
     for wi, w in enumerate(weights):
@@ -501,13 +514,15 @@ def main() -> int:
     epoch = common.codehash.compute_engine_epoch()
 
     units, meta = build_course_units(
-        weights if policy != "god" else [{"label": "god", "path": ""}],
-        knobs.stages,
-        plan,
-        max_ticks=knobs.max_ticks,
-        difficulty=knobs.difficulty,
-        lives=knobs.lives,
-        level=knobs.level,
+        CourseUnitsSpec(
+            weights=weights if policy != "god" else [{"label": "god", "path": ""}],
+            stages=knobs.stages,
+            plan=plan,
+            max_ticks=knobs.max_ticks,
+            difficulty=knobs.difficulty,
+            lives=knobs.lives,
+            level=knobs.level,
+        )
     )
     if not units:
         _log("[course-once] no pairs to evaluate (empty seed plan?)")

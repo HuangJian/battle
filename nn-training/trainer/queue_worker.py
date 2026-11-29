@@ -19,6 +19,7 @@ from common.platform_utils import rmtree_best_effort
 from trainer.queue_local import (
     LaneSpec,
     LocalLane,
+    LocalRolloutSpec,
     QueueEdgeGate,
     ReapSpec,
     RescanSpec,
@@ -319,7 +320,16 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
             _idx = q.next_idx[0]
             q.next_idx[0] += 1
             summary = q.run_local_rollout(
-                q.bun, q.rl_path, q.traj_dir, _idx, task, q.args, q.wver, q.local_pool
+                LocalRolloutSpec(
+                    bun=q.bun,
+                    rl_path=q.rl_path,
+                    traj_dir=q.traj_dir,
+                    idx=_idx,
+                    task=task,
+                    args=q.args,
+                    wver=q.wver,
+                    pool=q.local_pool,
+                )
             )
         else:
             # M1d：课程自定义关 stageJson / 命数星级覆盖（本地 slot 分支经

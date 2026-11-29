@@ -89,6 +89,25 @@ def _heartbeat(**patch: object) -> None:
 
 
 @dataclass(frozen=True, kw_only=True)
+class BatchDispatchSpec:
+    """`maybe_dispatch_batch` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`rl_path`（学生权重）与 `traj_dir`（落盘根）相邻 —— 互换后 B 层拿目录当权重
+    路径，`None` 的语义（god 策略不吃权重）也让这次错位看起来像「合法配置」；`run_id` 与
+    `it` 互换后批的归属写到别的轮次（`claim` 按轮次去重，等于悄悄重跑）。
+    """
+
+    bun: str
+    rl_path: str | None
+    traj_dir: Path
+    args: object
+    cfg: dict
+    run_id: str
+    it: int
+    window_event: threading.Event | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class RunnerSpec:
     """一个单元的全部输入（`BatchEvalRunner` 与 `dispatch_batch_bg` 共用一张字段表）。
 

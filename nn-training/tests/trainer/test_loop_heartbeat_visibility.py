@@ -85,11 +85,16 @@ def test_evalboard_idle_reports_heartbeat_failure_once(
         )
     )
     claimed: list[int] = []
+    from trainer.batch_runner import BatchDispatchSpec
+
     monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", None)
     monkeypatch.setitem(
         sys.modules,
         "trainer.batch_eval",
-        types.SimpleNamespace(maybe_dispatch_batch=lambda *a, **k: claimed.append(a[6])),
+        types.SimpleNamespace(
+            BatchDispatchSpec=BatchDispatchSpec,
+            maybe_dispatch_batch=lambda spec: claimed.append(spec.it),
+        ),
     )
 
     probe.evalboard_idle(3, None)

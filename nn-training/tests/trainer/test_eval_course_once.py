@@ -25,7 +25,15 @@ def _load():
     )
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    # 必须**先**注册再 exec：本模块 `from __future__ import annotations`，dataclasses 对每个
+    # 字符串注解都会走 `_is_type` → `sys.modules.get(cls.__module__).__dict__`（为找 `KW_ONLY`
+    # 哨兵）；名字不在 sys.modules 里 ⇒ 装载期 AttributeError（2026-11-29 收 spec 时踩到）。
+    sys.modules[spec.name] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(spec.name, None)
+        raise
     return mod
 
 
@@ -196,13 +204,15 @@ def test_build_course_units_one_continuous_unit_per_weight(tmp_path) -> None:
     plan = eco._stage_plan(games=6, n_stages=3, seed0=100)
     weights = [{"label": "w1", "path": str(w1)}, {"label": "w2", "path": str(w2)}]
     units, meta = eco.build_course_units(
-        weights,
-        stages,
-        plan,
-        max_ticks=500,
-        difficulty="hard",
-        lives=1,
-        level=2,
+        eco.CourseUnitsSpec(
+            weights=weights,
+            stages=stages,
+            plan=plan,
+            max_ticks=500,
+            difficulty="hard",
+            lives=1,
+            level=2,
+        )
     )
     assert len(units) == 2, f"每权重一个单元：{len(units)}"
     assert [u["rung"] for u in units] == ["w1·all3", "w2·all3"]

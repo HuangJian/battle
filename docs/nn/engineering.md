@@ -29,6 +29,53 @@
 
 ---
 
+## §444 P0-3 批次 B：trainer 侧九处宽签名收 spec（2026-11-29）
+
+第二批按文件成簇清 `trainer/`：`queue_local`（`spawn_node_workers` / `run_local_rollout` /
+`_rescan_push_weights`，该文件宽签名归零）、`loop_volume._greedy_plan_games`、
+`loop_serve._discover_tick`、`eval_course_once.build_course_units`、`bc_ingest.ingest_bc_metrics`、
+`bc_local.train_local_bc`、`batch_eval.maybe_dispatch_batch` —— 存量 **44 / 33 → 35 / 26**，
+七个基线条目归零。
+
+| 入口 | spec | 互换不抛相邻位 |
+|---|---|---|
+| `spawn_node_workers` | `SpawnWorkersSpec` | `alive` ↔ `threads`（节点进错账，`spawned_ids` 挡错人）；`threads` ↔ `extra_threads`（join 快照少一族） |
+| `run_local_rollout` | `LocalRolloutSpec` | `rl_path` ↔ `traj_dir`（`--out` 指进 `.npz`）；`idx` ↔ `task`（`w{idx}` 与派发参数同时错位） |
+| `_rescan_push_weights` | `RescanPushSpec` | `why` ↔ `wkind`（`rearm` 语义反转）；`iter_id` ↔ `wver`（轮次当 sha 推） |
+| `_greedy_plan_games` | `GreedyPlanSpec` | `est_s` ↔ `est_global`（每关按全局均值反解）；`collected` ↔ `games`（局均估计分母换） |
+| `_discover_tick` | `DiscoverTickSpec` | `done_hooked` ↔ `seen_marker`（已收官的课重新入队 = 同 seed 跑两遍） |
+| `build_course_units` | `CourseUnitsSpec` | `lives` ↔ `level`（难度基线换档）；`max_ticks` ↔ `base_stage_id`（stageId 从 500 起，面板整份错位） |
+| `ingest_bc_metrics` | `BcMetricsSpec` | `hub_url` ↔ `token`（观测面不抛，只回一条告警）；`it` ↔ `jsonl_path`（游标按路径回读） |
+| `train_local_bc` | `BcLocalSpec` | `data_round_dir` ↔ `out_weights`（从 `.npz` 读语料、权重写进轮次目录） |
+| `maybe_dispatch_batch` | `BatchDispatchSpec` | `rl_path` ↔ `traj_dir`（目录当权重，`None` 的 god 语义让错位看起来合法）；`run_id` ↔ `it`（批归属写到别的轮） |
+
+四处不是纯搬移：
+
+1. **`BatchDispatchSpec` 住 `trainer/batch_runner.py`**，门面用自别名再导出（`batch_eval` 的
+   AST 守卫钉「模块级 def 闭集 = {maybe_dispatch_batch}」，spec 塞在门面里会让那条守卫松掉）。
+   代价是两张闭集表各加一行（`RUNNER_EXPORTS` / `MOVED_PUBLIC`），这比放宽守卫便宜。
+2. **`CourseUnitsSpec` 与 `sys.modules`**：`test_eval_course_once` 用 importlib 装载模块却没注册，
+   而 `from __future__ import annotations` 下 dataclasses 对**每个**字符串注解都会走
+   `_is_type` → `sys.modules.get(cls.__module__).__dict__` ⇒ 装载期 `AttributeError`。修的是
+   测试装载器（先注册再 exec，失败回滚），不是把 spec 降级成 NamedTuple。
+3. **`BatchDispatchSpec.args` 用 `object`**（调用方是 SimpleNamespace / argparse 的不透明包），
+   `LocalRolloutSpec.args` 同理，`RescanPushSpec.weights_bytes` 用 `bytes` —— `Any` 预算没回涨。
+   `BcMetricsSpec.logger` 从无注解（隐式 Any）收成 `Callable[[str], None]`，`bc_ingest` 的
+   import 允许面因此登记 `collections.abc`。
+4. **`maybe_dispatch_batch` 的 `it` 是死参**：解包即被 ruff F841 抓到，只保留在 spec 里供
+   调用点沿用（与 `load_lazy_corpus.mb` 同一处置）。
+
+机械改写的两处教训（都已由全量门禁抓出）：`make_pool`/`run_local_rollout` 这类**被替身包过的
+入口**，替身签名要一起改（`test_run_rl` 的 `_stub_local_rollout` 与 `_slow_stub`、
+`test_bc_loop` 的 `train_local_bc`、`test_loop_heartbeat_visibility` 的假
+`trainer.batch_eval` 模块）；`from X import A, B` 形式的函数内导入，造假模块时**两个名字都得给**，
+否则 ImportError 会被外层的 try 吞掉、断言只剩「派发没发生」。
+
+验证：完整 Python 门禁 **7168 passed / 4 skipped**；独立 AST 重扫 **35 / 26**；守卫表
+`tests/test_p0_3_spec_bags.py` 现 16 行（7 + 9）。
+
+---
+
 ## §443 P0-3 批次 A：worker 侧七处宽签名一次收 spec（2026-11-29）
 
 七参门禁收紧后剩下的 51 个函数全是**恰好八参**，逐个走「一刀一提交」会把同一道机械工序重

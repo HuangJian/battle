@@ -31,7 +31,6 @@
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 
 import common.codehash
 import common.distribution
@@ -63,6 +62,7 @@ from biz.batch_plan import units_for_batch as units_for_batch
 from common.log import log
 
 # 执行面 → `trainer/batch_runner.py`（S27/B3）
+from trainer.batch_runner import BatchDispatchSpec as BatchDispatchSpec
 from trainer.batch_runner import BatchEvalRunner as BatchEvalRunner
 from trainer.batch_runner import RunnerSpec as RunnerSpec
 from trainer.batch_runner import dispatch_batch_bg as dispatch_batch_bg
@@ -93,16 +93,7 @@ from trainer.batch_store import write_batches as write_batches
 ONESHOT_EVAL_KIND = "eval"
 
 
-def maybe_dispatch_batch(
-    bun: str,
-    rl_path: str | None,
-    traj_dir: Path,
-    args,
-    cfg: dict,
-    run_id: str,
-    it: int,
-    window_event: threading.Event | None = None,
-) -> threading.Thread | None:
+def maybe_dispatch_batch(spec: BatchDispatchSpec) -> threading.Thread | None:
     """B 层轮次分配钩子（§6.4）：调用方保证 `not eval_on_round`（A/B 确定性分配，
     无饥饿）。认领最早 pending 批，跑其中第一个未完成单元；无批/无单元 → None。
 
@@ -110,6 +101,9 @@ def maybe_dispatch_batch(
     任何模式可跑。intent/goal + policy nn：B 层 nn 单元语义不适用（意图权重另
     桶），拒绝并记日志（未来扩展点，不静默跑错）。
     """
+    bun, rl_path, traj_dir = spec.bun, spec.rl_path, spec.traj_dir
+    args, cfg, run_id = spec.args, spec.cfg, spec.run_id
+    window_event = spec.window_event
     # store 现建现用：只持有 root（**不缓存台账**，见 trainer/batch_store 模块 docstring），
     # root 在**调用时**解析 —— 与原来的 `data_root()` 同口径。
     store = BatchStore()
@@ -122,7 +116,8 @@ def maybe_dispatch_batch(
     policy = str(batch.get("policy", "nn"))
     if not verdict and policy == "nn" and getattr(args, "mode", "per-tick") != "per-tick":
         log(
-            f"[batcheval] batch {batch.get('batch_id')}: nn unit 不适用于 mode={args.mode} — 退回队列"
+            f"[batcheval] batch {batch.get('batch_id')}: nn unit 不适用于 "
+            f"mode={getattr(args, 'mode', '')} — 退回队列"
         )
         store.requeue(str(batch.get("batch_id")))
         return None

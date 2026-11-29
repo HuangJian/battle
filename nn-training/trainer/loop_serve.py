@@ -879,17 +879,30 @@ def revive_aborted(
     return True
 
 
-def _discover_tick(
-    sup,
-    runtimes: dict[str, CourseRuntime],
-    report: ServeReport,
-    done_hooked: set[str],
-    seen_marker: dict[str, int],
-    argv: list[str] | None,
-    traj_root: str,
-    step_mode: bool,
-) -> None:
+@dataclass(frozen=True, kw_only=True)
+class DiscoverTickSpec:
+    """`_discover_tick` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`done_hooked`（已收官的课）与 `seen_marker`（已见过的 traj 标记）都是「按课名
+    索引的集合」—— 互换后重启会重扫已收官的课、把还在跑的课当新发现（重复入队 = 一轮两局
+    同 seed）；`traj_root` 与 `argv` 相邻（路径 vs 开关列表），互换后每拍都拿 argv 当目录扫。
+    """
+
+    sup: Supervisor
+    runtimes: dict[str, CourseRuntime]
+    report: ServeReport
+    done_hooked: set[str]
+    seen_marker: dict[str, int]
+    argv: list[str] | None
+    traj_root: str
+    step_mode: bool
+
+
+def _discover_tick(spec: DiscoverTickSpec) -> None:
     """发现模式每拍（自 `serve` 原样搬出）：收官重开 / 重试可复活跳过 / 发现新课程。"""
+    sup, runtimes, report = spec.sup, spec.runtimes, spec.report
+    done_hooked, seen_marker = spec.done_hooked, spec.seen_marker
+    argv, traj_root, step_mode = spec.argv, spec.traj_root, spec.step_mode
     # 收官后重开的课：只重置队列、复用原 runtime 与热引擎（2026-09-25）——
     # 重走 `_open_courses` 会建一个 runner=None 的新 runtime，而池里还是旧引擎，
     # `ensure_ready` 只对引擎对象不对 runner，之后每轮断言失败进无限 RETRY。
@@ -1244,14 +1257,16 @@ def serve(spec: ServeSpec) -> ServeReport:
                 break
             if discover:
                 _discover_tick(
-                    sup,
-                    runtimes,
-                    report,
-                    done_hooked,
-                    seen_marker,
-                    argv,
-                    traj_root,
-                    step_mode,
+                    DiscoverTickSpec(
+                        sup=sup,
+                        runtimes=runtimes,
+                        report=report,
+                        done_hooked=done_hooked,
+                        seen_marker=seen_marker,
+                        argv=argv,
+                        traj_root=traj_root,
+                        step_mode=step_mode,
+                    )
                 )
             # 心跳快照：这一拍的步数 + 每课状态。在**主线程**里取（只读 sup.courses），写线程
             # 只做落盘 —— 就不会有「写线程遍历主线程正在改的 dict」那种竞态。

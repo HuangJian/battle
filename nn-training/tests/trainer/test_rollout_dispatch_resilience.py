@@ -737,8 +737,8 @@ def test_local_slots_zero_spawns_no_local_threads(tmp_path, monkeypatch) -> None
         spawned.append(n)
         real_spawn(self, n)
 
-    def local_run(_bun, _rl, _traj, _idx, task, *_a, **_k):
-        local_calls.append(task)
+    def local_run(spec):
+        local_calls.append(spec.task)
         return h.manifest()
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
@@ -792,8 +792,8 @@ def test_local_slots_zero_falls_back_when_remote_dead(tmp_path, monkeypatch) -> 
         spawned.append(n)
         real_spawn(self, n)
 
-    def local_run(_bun, _rl, _traj, _idx, task, *_a, **_k):
-        local_calls.append(task)
+    def local_run(spec):
+        local_calls.append(spec.task)
         return h.manifest()
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
@@ -939,7 +939,8 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
     extra: list = []
     spawned: set[str] = set()
     nd = {"id": "a97", "c": 1}
-    kw: dict[str, Any] = dict(
+    spec = ql.SpawnWorkersSpec(
+        nd=nd,
         lock=threading.Lock(),
         alive=alive,
         spawned_ids=spawned,
@@ -948,8 +949,8 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
         worker=lambda _nd: None,
         log=lambda _m: None,
     )
-    ql.spawn_node_workers(nd, **kw)
+    ql.spawn_node_workers(spec)
     assert spawned == set(), "一线程都没起来就必须回滚，rescan 才能补孵"
     state["fail"] = False
-    ql.spawn_node_workers(nd, **kw)
+    ql.spawn_node_workers(spec)
     assert spawned == {"a97"} and started == ["started"] and len(threads) == 1

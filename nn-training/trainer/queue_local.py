@@ -55,17 +55,26 @@ def _thread_for(target, args):
 thread_for = _thread_for
 
 
-def spawn_node_workers(
-    nd: dict,
-    *,
-    lock: Any,
-    alive: list,
-    spawned_ids: set[str],
-    threads: list,
-    extra_threads: list,
-    worker: Callable[[dict], None],
-    log: Callable[[str], None],
-) -> None:
+@dataclass(frozen=True, kw_only=True)
+class SpawnWorkersSpec:
+    """`spawn_node_workers` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`alive`（这一轮还活着的节点）与 `threads`（本节点孵出的线程）是两份相邻的
+    列表 —— 互换后节点进错账，`spawned_ids` 的门就挡错了人；`threads` 与 `extra_threads`
+    互换会让 join 快照少一整族线程（收工早退、进程里留着在跑的采样）。这些都不抛。
+    """
+
+    nd: dict
+    lock: Any
+    alive: list
+    spawned_ids: set[str]
+    threads: list
+    extra_threads: list
+    worker: Callable[[dict], None]
+    log: Callable[[str], None]
+
+
+def spawn_node_workers(spec: SpawnWorkersSpec) -> None:
     """单节点权重就绪后立即孵化采样线程（POST 成功回调 / reuse / rescan）。
 
     2026-11-15 从 `trainer/dispatch.py` 搬来（那边已到 1000 LOC）。**先 start 再入列表**：
@@ -76,6 +85,9 @@ def spawn_node_workers(
     （同日门禁偶发：一轮两局全 missing，日志里只有 push 线程被 abort）。现在**一线程都
     没起来才回滚标记**（rescan 能在窗口内补孵），并响亮记一行。
     """
+    nd, lock, alive = spec.nd, spec.lock, spec.alive
+    spawned_ids, threads, extra_threads = spec.spawned_ids, spec.threads, spec.extra_threads
+    worker, log = spec.worker, spec.log
     with lock:
         if nd["id"] in spawned_ids:
             return
@@ -508,20 +520,32 @@ def run_rollout(bun: str, rl_path: str, traj_dir: Path, pairs: list[tuple[int, i
             pool.close()
 
 
-def run_local_rollout(
-    bun: str,
-    rl_path: str,
-    traj_dir: Path,
-    idx: int,
-    task: tuple[int, int],
-    args,
-    wver: str,
-    pool: serve_pool.ServePool | None = None,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class LocalRolloutSpec:
+    """`run_local_rollout` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`rl_path`（权重文件）与 `traj_dir`（本轮落盘根）是相邻的两个路径 —— 互换后
+    权重被当输出目录、`--out` 指进 `.npz`；`idx`（worker 槽号）与 `task`（stage, seed）
+    互换后 `w{idx}` 目录名与派发参数同时错位，账本只会「局数对不上」。
+    """
+
+    bun: str
+    rl_path: str
+    traj_dir: Path
+    idx: int
+    task: tuple[int, int]
+    args: object
+    wver: str
+    pool: serve_pool.ServePool | None = None
+
+
+def run_local_rollout(spec: LocalRolloutSpec) -> dict:
     """dispatcher 本机槽的单局（`pool` 非空时走长驻池，拿不准就地回退一次性 spawn）。
 
     兄弟课现成局走本模块的**本轮索引**（`reuse_index`，同 `wver` 只建一次）：命中就不 spawn。
     """
+    bun, rl_path, traj_dir = spec.bun, spec.rl_path, spec.traj_dir
+    idx, task, args, wver, pool = spec.idx, spec.task, spec.args, spec.wver, spec.pool
     si, sd = task
     wdir = traj_dir / f"w{idx}"
     wdir.mkdir(parents=True, exist_ok=True)
@@ -625,21 +649,39 @@ def _rescan_stale_code(nid: str, n: dict, ping: dict, code_hash: str, upgrade_br
     return True
 
 
-def _rescan_push_weights(
-    nid: str,
-    n: dict,
-    why: str,
-    iter_id: str,
-    wver: str,
-    weights_bytes,
-    task_timeout: float,
-    wkind: str,
-) -> str | None:
+@dataclass(frozen=True, kw_only=True)
+class RescanPushSpec:
+    """`_rescan_push_weights` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`why`（new|rearm）是唯一决定「要不要先 forget 再推」的开关，与 `wkind`
+    （权重族）同为短串且相邻 —— 互换后回场节点走缓存探针、新节点被强行重握手（只多一次
+    推送，但 `rearm` 的语义就此反转）；`iter_id` 与 `wver` 同为指针串，互换后把轮次当
+    sha 推下去，节点侧缓存全不命中。
+    """
+
+    nid: str
+    n: dict
+    why: str
+    iter_id: str
+    wver: str
+    weights_bytes: bytes
+    task_timeout: float
+    wkind: str
+
+
+def _rescan_push_weights(spec: RescanPushSpec) -> str | None:
     """为回场/新上线节点备好权重 → mode；POST 失败返回 None（调用方跳过本节点）。
 
     自 `rescan_nodes` 原样搬出：新节点走进程内复用缓存；回场节点强制重握手（先
     forget，post_weights 自带 cached 探针）。kind 与 rollout 腿一致的口径不变。
     """
+    nid, n, why, iter_id = spec.nid, spec.n, spec.why, spec.iter_id
+    wver, weights_bytes, task_timeout, wkind = (
+        spec.wver,
+        spec.weights_bytes,
+        spec.task_timeout,
+        spec.wkind,
+    )
     if why == "new" and common.distribution.weights_already_pushed(wver, nid, kind=wkind):
         return "kept(cache)"
     if why == "rearm":
@@ -909,7 +951,16 @@ def rescan_nodes(spec: RescanSpec) -> None:
                 n.get("concurrency"), ping.get("cpus"), ping.get("workers")
             )
             mode = _rescan_push_weights(
-                nid, n, why, iter_id, wver, weights_bytes, task_timeout, wkind
+                RescanPushSpec(
+                    nid=nid,
+                    n=n,
+                    why=why,
+                    iter_id=iter_id,
+                    wver=wver,
+                    weights_bytes=weights_bytes,
+                    task_timeout=task_timeout,
+                    wkind=wkind,
+                )
             )
             if mode is None:
                 continue

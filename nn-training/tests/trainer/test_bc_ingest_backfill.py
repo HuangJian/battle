@@ -18,7 +18,7 @@ import pytest
 import remote.hub_http as hub_http
 import trainer.bc_ingest as bc_ingest
 from common.ports import PortPair
-from trainer.bc_ingest import READY, BcWait, EpochEvalSpec, ingest_bc_metrics
+from trainer.bc_ingest import READY, BcMetricsSpec, BcWait, EpochEvalSpec, ingest_bc_metrics
 from worker.bc_config import BcCourseConfig, BcEvalBlock, BcTrainBlock
 
 
@@ -70,14 +70,16 @@ def test_late_backfill_row_is_ledgered_without_eval(
 
     wait = BcWait(jid="j" * 16)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=ledger,
-        it=1,
-        course=_course(),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=ledger,
+            it=1,
+            course=_course(),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     assert evaluated == [4, 6]
@@ -105,14 +107,16 @@ def test_duplicate_row_does_not_cancel_same_batch_boundary_eval(
 
     wait = BcWait(jid="j" * 16)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=ledger,
-        it=1,
-        course=_course(),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=ledger,
+            it=1,
+            course=_course(),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     assert evaluated == [2], "重复行不是迟到补发行；边界 ep2 的 eval 必须照派"
@@ -215,14 +219,16 @@ def test_in_order_rows_keep_evaluating_at_boundaries(
 
     wait = BcWait(jid="j" * 16)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=ledger,
-        it=1,
-        course=_course(),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=ledger,
+            it=1,
+            course=_course(),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     assert evaluated == [2]

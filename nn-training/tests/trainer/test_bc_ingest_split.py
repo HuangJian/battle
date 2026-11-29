@@ -58,6 +58,9 @@ ALLOWED_IMPORTS = {
     "os",
     "tempfile",
     "time",
+    # 2026-11-29（P0-3 批次 B）：`BcMetricsSpec.logger` 收成 `Callable[[str], None]`
+    # （原先无注解 = 隐式 Any），`collections.abc` 是这条注解的 stdlib 来源。
+    "collections.abc",
     "dataclasses",
     "pathlib",
     "worker.archive",

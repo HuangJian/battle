@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -276,18 +277,31 @@ def _local_read_metrics(plan: _LocalBcPlan, t0: float) -> dict:
     }
 
 
-def train_local_bc(
-    course: BcCourseConfig,
-    data_round_dir: Path,
-    out_weights: str,
-    *,
-    smoke: bool,
-    jsonl_path: Path | None = None,
-    it: int = 0,
-    cfg: dict | None = None,
-    log=log,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class BcLocalSpec:
+    """`train_local_bc` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`data_round_dir`（本轮语料）与 `out_weights`（权重落点）是相邻的两条路径 ——
+    互换后训练从 `.npz` 读语料、把权重写进轮次目录，子进程只回一行 traceback（而它的
+    「失败」语义要看 `smoke`，所以冒烟跑会静默成功）；`it` 与 `smoke` 相邻，互换后冒烟
+    局被记成第 1 轮。
+    """
+
+    course: BcCourseConfig
+    data_round_dir: Path
+    out_weights: str
+    smoke: bool
+    jsonl_path: Path | None = None
+    it: int = 0
+    cfg: dict | None = None
+    log: Callable[[str], None] = log
+
+
+def train_local_bc(spec: BcLocalSpec) -> dict:
     """--local：本机子进程 train/bc.py（训练机 venv torch；run_bc 本身保持 torch-free）。"""
+    course, data_round_dir, out_weights = spec.course, spec.data_round_dir, spec.out_weights
+    smoke, jsonl_path, it, cfg = spec.smoke, spec.jsonl_path, spec.it, spec.cfg
+    log = spec.log
     plan = _local_bc_plan(
         course,
         data_round_dir,

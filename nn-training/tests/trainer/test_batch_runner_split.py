@@ -52,7 +52,7 @@ LANES_SRC = LANES_PATH.read_text(encoding="utf-8")
 EVAL_SRC = EVAL_PATH.read_text(encoding="utf-8")
 
 #: 搬进执行器模块的成员：2 个公开名 + 1 个私有名 + 5 个执行器独占常量。
-MOVED_PUBLIC = ("BatchEvalRunner", "dispatch_batch_bg")
+MOVED_PUBLIC = ("BatchDispatchSpec", "BatchEvalRunner", "dispatch_batch_bg")
 MOVED_PRIVATE = ("_heartbeat",)
 #: 2026-11-20：五个执行侧常量跟着「谁读它」分两家 —— 开单元/收尾那三个留在执行器，
 #: 通道机器独占的两个（背压上限 / 收尾僵死宽限）随机器搬去 `trainer/batch_lanes.py`。

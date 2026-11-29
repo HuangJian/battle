@@ -20,6 +20,13 @@ from collections.abc import Callable
 
 import pytest
 
+from trainer import batch_eval as be
+from trainer import bc_ingest as bi
+from trainer import bc_local as bl
+from trainer import eval_course_once as eco
+from trainer import loop_serve as ls
+from trainer import loop_volume as lv
+from trainer import queue_local as ql
 from worker.bc_corpus import CorpusPolicySpec, apply_corpus_policy
 from worker.bc_eval import BcEvalOneSpec, _run_bc_eval_one
 from worker.ppo.backend import StepSpec, run_step
@@ -113,6 +120,60 @@ CASES = [
         run_step,
         StepSpec,
         ("bk", "model", "opt", "st", "cfg", "rng", "i", "batch"),
+    ),
+    (
+        ql.spawn_node_workers,
+        ql.SpawnWorkersSpec,
+        (
+            "nd",
+            "lock",
+            "alive",
+            "spawned_ids",
+            "threads",
+            "extra_threads",
+            "worker",
+            "log",
+        ),
+    ),
+    (
+        ql.run_local_rollout,
+        ql.LocalRolloutSpec,
+        ("bun", "rl_path", "traj_dir", "idx", "task", "args", "wver", "pool"),
+    ),
+    (
+        ql._rescan_push_weights,
+        ql.RescanPushSpec,
+        ("nid", "n", "why", "iter_id", "wver", "weights_bytes", "task_timeout", "wkind"),
+    ),
+    (
+        lv._greedy_plan_games,
+        lv.GreedyPlanSpec,
+        ("stages", "collected", "games", "est_s", "est_global", "game_caps", "width", "target"),
+    ),
+    (
+        ls._discover_tick,
+        ls.DiscoverTickSpec,
+        ("sup", "runtimes", "report", "done_hooked", "seen_marker", "argv", "traj_root", "step_mode"),
+    ),
+    (
+        eco.build_course_units,
+        eco.CourseUnitsSpec,
+        ("weights", "stages", "plan", "max_ticks", "difficulty", "lives", "level", "base_stage_id"),
+    ),
+    (
+        bi.ingest_bc_metrics,
+        bi.BcMetricsSpec,
+        ("wait", "hub_url", "token", "jsonl_path", "it", "course", "cfg", "logger"),
+    ),
+    (
+        bl.train_local_bc,
+        bl.BcLocalSpec,
+        ("course", "data_round_dir", "out_weights", "smoke", "jsonl_path", "it", "cfg", "log"),
+    ),
+    (
+        be.maybe_dispatch_batch,
+        be.BatchDispatchSpec,
+        ("bun", "rl_path", "traj_dir", "args", "cfg", "run_id", "it", "window_event"),
     ),
 ]
 

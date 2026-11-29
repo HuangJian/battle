@@ -83,7 +83,12 @@ STORE_EXPORTS = (
     "utc_now_iso",
     "write_batches",
 )
-RUNNER_EXPORTS = ("BatchEvalRunner", "RunnerSpec", "dispatch_batch_bg")
+RUNNER_EXPORTS = (
+    "BatchDispatchSpec",
+    "BatchEvalRunner",
+    "RunnerSpec",
+    "dispatch_batch_bg",
+)
 
 HOMES = {"biz.batch_plan": PLAN_EXPORTS, "trainer.batch_store": STORE_EXPORTS, "trainer.batch_runner": RUNNER_EXPORTS}
 HOME_MODULES = {"biz.batch_plan": bp, "trainer.batch_store": bs, "trainer.batch_runner": br}
@@ -228,13 +233,15 @@ def _weights(tmp_path: Path) -> str:
 
 def _call(tmp_path: Path, *, rl_path: str | None = None, mode: str = "per-tick"):
     return be.maybe_dispatch_batch(
-        "9.9.9",
-        rl_path,
-        tmp_path / "traj",
-        types.SimpleNamespace(mode=mode),
-        {},
-        "run1",
-        1,
+        be.BatchDispatchSpec(
+            bun="9.9.9",
+            rl_path=rl_path,
+            traj_dir=tmp_path / "traj",
+            args=types.SimpleNamespace(mode=mode),
+            cfg={},
+            run_id="run1",
+            it=1,
+        )
     )
 
 

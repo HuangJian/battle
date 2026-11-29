@@ -788,17 +788,19 @@ class LoopLifecycle:
         if t_prev is not None and t_prev.is_alive():
             return
         try:
-            from trainer.batch_eval import maybe_dispatch_batch
+            from trainer.batch_eval import BatchDispatchSpec, maybe_dispatch_batch
 
             t = maybe_dispatch_batch(
-                self._host.bun,
-                self._host.args.out,
-                self._host.traj_dir,
-                self._host.args,
-                dist_cfg or {},
-                RUN_ID,
-                it,
-                window_event=self._host.eb_window,
+                BatchDispatchSpec(
+                    bun=self._host.bun,
+                    rl_path=self._host.args.out,
+                    traj_dir=self._host.traj_dir,
+                    args=self._host.args,
+                    cfg=dist_cfg or {},
+                    run_id=RUN_ID,
+                    it=it,
+                    window_event=self._host.eb_window,
+                )
             )
             self._host.eb_thread = t
             if t is not None:

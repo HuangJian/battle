@@ -20,7 +20,7 @@ import pytest
 import remote.hub_http as hub_http
 import trainer.bc_ingest as bc_ingest
 from common.ports import PortPair
-from trainer.bc_ingest import BcWait, EpochEvalSpec, ingest_bc_metrics
+from trainer.bc_ingest import BcMetricsSpec, BcWait, EpochEvalSpec, ingest_bc_metrics
 from worker.bc_config import BcCourseConfig, BcEvalBlock, BcTrainBlock
 
 JID = "f375867375c1da8f"
@@ -99,14 +99,16 @@ def test_restart_does_not_reingest_or_reeval_known_epochs(
 
     wait = BcWait(jid=JID)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=ledger,
-        it=1,
-        course=_course(),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=ledger,
+            it=1,
+            course=_course(),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     epochs = [e["epoch"] for e in _ledger(ledger) if e["event"] == "bc_epoch"]
@@ -146,14 +148,16 @@ def test_restart_evaluates_boundary_with_metric_row_but_no_eval(
 
     wait = BcWait(jid=JID)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=ledger,
-        it=1,
-        course=_course(),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=ledger,
+            it=1,
+            course=_course(),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     assert evaluated == [4], "指标行已入账不等于 eval 已完成；缺 bc_eval 的边界必须补评"
@@ -186,14 +190,16 @@ def test_new_job_starts_from_scratch(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     wait = BcWait(jid=JID)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=ledger,
-        it=1,
-        course=_course(),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=ledger,
+            it=1,
+            course=_course(),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     epochs = [e["epoch"] for e in _ledger(ledger) if e["event"] == "bc_epoch"]
