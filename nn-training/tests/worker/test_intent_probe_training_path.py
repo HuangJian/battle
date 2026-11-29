@@ -4,9 +4,9 @@
 重点是与 `gen_self_inj.py` 的契约：self-feed 注入文件是 **N×9**（prev one-hot(8)+dur），
 缺失 shard 的哨兵必须同宽（全 -1），否则
 ① 混合数据根（部分 shard 有 self_inj、部分没有）在 `np.concatenate` 处 ValueError；
-② 全部缺失时 `_load_split` 产出 1-D 数组，`--ss-eps>0` 的 `xinj[:, 0]` 直接 IndexError。
+② 全部缺失时 `load_split` 产出 1-D 数组，`--ss-eps>0` 的 `xinj[:, 0]` 直接 IndexError。
 
-另外钉住 `_load_split` 的两个容量分支：`--max-train` 比第一个 shard 还小时不得返回空块；
+另外钉住 `load_split` 的两个容量分支：`--max-train` 比第一个 shard 还小时不得返回空块；
 只有一个 shard（train 划分必空）时应响亮退出而不是让 numpy 抛「need at least one array」。
 
 固定 seed，无墙钟。
@@ -25,14 +25,14 @@ from common.schema import BOARD, OBS_CHANNELS, SCALAR_DIM
 from worker.models.arch_meta import NetSpec
 from worker.train.intent_probe import (
     IntentProbeNet,
-    _fit,
-    _inject_features,
-    _load_split,
-    _predict_val,
-    _sample_train,
-    _Split,
-    _TrainSet,
+    Split,
+    TrainSet,
     build_injection,
+    fit_probe,
+    inject_features,
+    load_split,
+    predict_val,
+    sample_train,
 )
 
 
@@ -62,7 +62,7 @@ def test_load_split_pads_missing_self_inj_nine_wide(tmp_path: Path) -> None:
     """部分 shard 有 self_inj、部分没有 → 拼接得动，缺失行是 9 宽 -1 哨兵。"""
     d1 = _write_shard(tmp_path, "a", 4, self_inj=True)
     d2 = _write_shard(tmp_path, "b", 3, self_inj=False)
-    split = _load_split([str(d1), str(d2)], [0, 1], [0, 0], max_train=0)
+    split = load_split([str(d1), str(d2)], [0, 1], [0, 0], max_train=0)
 
     assert split.self_inj.shape == (7, 9)
     assert (split.self_inj[:4] == 0.5).all()
@@ -76,7 +76,7 @@ def test_scheduled_sampling_only_replaces_available_rows() -> None:
     self_inj[2:4] = 0.0
     self_inj[2, 0] = 1.0  # 第 2/3 帧是真实 self 注入（prev=0），其余是缺失哨兵
     self_inj[3, 8] = 2.0
-    split = _Split(
+    split = Split(
         obs=np.zeros((6, 1, 1, 1), np.float32),
         scal=np.zeros((6, 2), np.float32),
         intent=intent,
@@ -84,8 +84,8 @@ def test_scheduled_sampling_only_replaces_available_rows() -> None:
         root=np.zeros(6, np.int64),
         self_inj=self_inj,
     )
-    teacher = _inject_features(intent)
-    train = _sample_train(
+    teacher = inject_features(intent)
+    train = sample_train(
         split,
         teacher,
         SimpleNamespace(inject=True, max_train=0, quota=0, priority_root=-1, ss_eps=1.0),
@@ -101,9 +101,9 @@ def test_scheduled_sampling_only_replaces_available_rows() -> None:
 def test_scheduled_sampling_without_self_inj_files_is_a_noop(tmp_path: Path) -> None:
     """全部 shard 都没有 self_inj.npy：`--ss-eps=1` 也不该炸，teacher 注入原样保留。"""
     d = _write_shard(tmp_path, "solo", 6, self_inj=False)
-    split = _load_split([str(d)], [0], [0], max_train=0)
-    teacher = _inject_features(split.intent)
-    train = _sample_train(
+    split = load_split([str(d)], [0], [0], max_train=0)
+    teacher = inject_features(split.intent)
+    train = sample_train(
         split,
         teacher,
         SimpleNamespace(inject=True, max_train=0, quota=0, priority_root=-1, ss_eps=1.0),
@@ -119,7 +119,7 @@ def test_max_train_subsample_keeps_injection_aligned() -> None:
     rng = np.random.RandomState(4)
     obs = np.zeros((n, 1, 1, 1), np.float32)
     obs[:, 0, 0, 0] = np.arange(n)  # 行号带在 obs 里，便于反查全局下标
-    split = _Split(
+    split = Split(
         obs=obs,
         scal=rng.rand(n, 2).astype(np.float32),
         intent=rng.randint(0, 8, n).astype(np.int64),
@@ -127,8 +127,8 @@ def test_max_train_subsample_keeps_injection_aligned() -> None:
         root=np.zeros(n, np.int64),
         self_inj=np.full((n, 9), -1.0, np.float32),
     )
-    teacher = _inject_features(split.intent)
-    train = _sample_train(
+    teacher = inject_features(split.intent)
+    train = sample_train(
         split,
         teacher,
         SimpleNamespace(inject=True, max_train=10, quota=0, priority_root=-1, ss_eps=0.0),
@@ -144,7 +144,7 @@ def test_max_train_subsample_keeps_injection_aligned() -> None:
 def test_load_split_keeps_first_shard_when_cap_is_tiny(tmp_path: Path) -> None:
     """`--max-train` 远小于第一个 shard：上限是软的，块不得为空（否则 concat 抛错）。"""
     d = _write_shard(tmp_path, "big", 10, self_inj=False)
-    split = _load_split([str(d)], [0], [0], max_train=2)  # cap = 3 < 10
+    split = load_split([str(d)], [0], [0], max_train=2)  # cap = 3 < 10
     assert split.intent.shape == (10,)
 
 
@@ -152,14 +152,14 @@ def test_single_shard_is_a_clear_error(tmp_path: Path) -> None:
     """只有一个 shard ⇒ val 拿走唯一一个、train 为空：应响亮报错，而不是 numpy ValueError。"""
     _write_shard(tmp_path, "only", 5, self_inj=False)
     with pytest.raises(SystemExit):
-        probe._index_shards([str(tmp_path)], np.random.RandomState(1), 0.2)
+        probe.index_shards([str(tmp_path)], np.random.RandomState(1), 0.2)
 
 
 def test_fit_and_predict_round_trip() -> None:
-    """`_fit` 两 epoch 后 `_predict_val` 产出逐帧合法类别（训练路径端到端冒烟）。"""
+    """`fit_probe` 两 epoch 后 `predict_val` 产出逐帧合法类别（训练路径端到端冒烟）。"""
     n = 12
     rng = np.random.RandomState(3)
-    split = _Split(
+    split = Split(
         obs=rng.rand(n, OBS_CHANNELS, BOARD, BOARD).astype(np.float32),
         scal=rng.rand(n, SCALAR_DIM).astype(np.float32),
         intent=rng.randint(0, 8, n).astype(np.int64),
@@ -167,15 +167,15 @@ def test_fit_and_predict_round_trip() -> None:
         root=np.zeros(n, np.int64),
         self_inj=np.full((n, 9), -1.0, np.float32),
     )
-    train = _TrainSet(
+    train = TrainSet(
         obs=split.obs,
         scal=split.scal,
         intent=split.intent,
-        inj=_inject_features(split.intent),
+        inj=inject_features(split.intent),
     )
     model = IntentProbeNet(NetSpec(h=8, d=4), inject=True)
-    _fit(model, train, SimpleNamespace(epochs=2, batch=5, lr=1e-3))
+    fit_probe(model, train, SimpleNamespace(epochs=2, batch=5, lr=1e-3))
 
-    pred = _predict_val(model, split, _inject_features(split.intent))
+    pred = predict_val(model, split, inject_features(split.intent))
     assert pred.shape == (n,)
     assert ((pred >= 0) & (pred < 8)).all()

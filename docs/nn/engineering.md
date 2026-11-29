@@ -29,6 +29,23 @@
 
 ---
 
+## §460 P0-8 第四十四刀：intent-probe 数据与训练接缝公开化（2026-11-30）
+
+`worker.train.intent_probe` 的 `_Split` / `_TrainSet` 转为公开 `Split` / `TrainSet`，
+`_index_shards` / `_load_split` / `_inject_features` / `_sample_train` / `_fit` /
+`_predict_val` 转为 `index_shards` / `load_split` / `inject_features` / `sample_train` /
+`fit_probe` / `predict_val`；主入口与两个测试消费方同步改名，不留私有兼容别名。
+函数体、采样顺序、注入对齐、训练与评估行为均未改动。
+
+测试先改打公开名，在旧生产上确认两个收集错误；改名后行为与预算回归转绿。
+`test_intent_probe_sampling` 三条与 `test_intent_probe_training_path` 七条私有 import 归零，
+两个文件条目从 G21 基线删除；全仓私有 import **262/129 → 252/127**，monkeypatch 仍为
+**2,126/262**，私有属性赋值仍为 **407/92**。聚焦回归与 G21/文本守卫 **18 passed**，
+Ruff 与 mypy 通过，完整 Python 门禁通过（82s），根 `bun run check`（25s）与
+`bun run build`（0s）均绿。下一处优先审计 `test_offline_deliver` 的六条跨测试私有夹具 import。
+
+---
+
 ## §459 P0-8 第四十三刀：TS 运行时落地接缝公开化（2026-11-30）
 
 `remote.download._ensure_ts_code` 改名为公开 `ensure_ts_code`，`remote.worker` 保留同对象显式转发，

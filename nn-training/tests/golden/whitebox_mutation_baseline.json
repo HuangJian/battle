@@ -463,8 +463,6 @@
     "tests/worker/test_eval_replays_once.py": 3,
     "tests/worker/test_eval_seed_pool.py": 1,
     "tests/worker/test_greedy_rollout_chain.py": 1,
-    "tests/worker/test_intent_probe_sampling.py": 3,
-    "tests/worker/test_intent_probe_training_path.py": 7,
     "tests/worker/test_local_resume_lineage.py": 1,
     "tests/worker/test_loop_plan_bc_rows.py": 1,
     "tests/worker/test_model_build_warm_start.py": 2,
