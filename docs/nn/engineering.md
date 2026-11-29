@@ -29,6 +29,40 @@
 
 ---
 
+## §449 P0-3 批次 G：offline_boot 六刀 + offline_push 两刀，存量归零（2026-11-29）
+
+**交付物**：`DeliverSpec` / `Ping409Ask` / `CoursesAsk` / `BatchRlAsk` / `BlackoutAsk` /
+`TerminalAsk`（`remote/_offline_boot/{06_run,08_progress,09_session,10_batch}.pyfrag`，重建生成物
+`remote/offline_boot.py`）· `NoteStatusAsk` / `PushRunSpec`（`remote/offline_push.py`）。
+
+**为什么是 NamedTuple 而不是 frozen dataclass**：boot 脚本经 `spec_from_file_location` 装载，
+`sys.modules` 里没有它；dataclass 解析字符串注解时要回查 `sys.modules[cls.__module__]`
+⇒ 实测 `AttributeError: 'NoneType' object has no attribute '__dict__'`（`BootPorts` 的注释早记着
+同一个坑）。NamedTuple 惰性解析注解、字段只读、`__slots__ == ()`，形状守卫换成
+`spec.__annotations__`（`_fields` 被 `test_private_assert_budget` 记成读私有状态）。
+
+**调用点改写**：`resolve_courses` 19 处（18 在 `tests/common/test_offline_task_queue.py`、1 在
+`e2e/test_auto_handoff_e2e.py`）；测试里的 `fake_resolve(cfg, creds, log, **kw)` 全部变
+`fake_resolve(spec)`，`kw["probe"]/kw["holds"]/kw.get("skip")` 换成 spec 字段。**别做全局字符串
+替换**：同文件 `dns_fail(**kw)` / `fetch(**kw)` 的 `kw` 是 `fetch_task_list` 的关键字参数，被误改
+成 `spec.probe` 后 NameError（两处已还原）。
+
+**同列插入坑（新）**：单行调用 `f(arg0, …)` 里「插入 spec 开括号」和「给 arg0 加 `field=`」落在
+**同一列**（都是 `(` 之后），逆序应用时后插的 `field=` 会跑到 spec 构造**外面**，产出
+`f(cfg=Spec(...))`。批量脚本要么先给 arg0 加关键字再插开括号，要么事后按
+`field=Prefix(` → `Prefix(field=` 校正（本批 13 行）。
+
+**契约用例跟着接缝走**：`test_offline_notebook` 原先断言 `_run_batch_rl` 的**签名**里有
+`creds: dict`；收 spec 后改断言 `BatchRlAsk` 带该字段 + 函数体 `spec.creds` 早于
+`run_one_course(`（时序判据不变，位置从签名搬到 spec）。
+
+**清零**：独立 AST 重扫 `>7` 显式参数（绑方法去 self/cls）= **0 函数 / 0 文件**；
+`WIDE_FUNCS_BASELINE` 空表（不删，理由同 `LONG_FUNCS_HARD_BASELINE`）。`battle.offline.ipynb`
+的 W4 腿改为 `PushRunSpec(cfg=…, log=…, keepalive_stop=…)`，且 `from remote.offline_push import
+run_push` 保持**单独一行**（notebook 契约按该子串计数）。全量 nn 门禁 **7226 passed / 4 skipped**。
+
+---
+
 ## §448 P0-3 批次 F：公共底座与工具链七处宽签名收 spec（2026-11-29）
 
 **交付物**：`RequestSpec`（`common/http_pool.request`）· `CaptureSpec`（`common/proc.run_capture`）·

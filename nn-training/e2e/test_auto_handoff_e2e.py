@@ -623,21 +623,21 @@ def test_resolve_takes_every_claimable_course(tmp_path: Path) -> None:
         for dead in ("authority", "auto_handoff", "seize"):
             assert dead not in row_a and dead not in row_b, dead
 
-        from remote.offline_boot import resolve_courses
+        from remote.offline_boot import CoursesAsk, resolve_courses
 
-        got, blocked, _manifest = resolve_courses(
-            {"hub_url": hub.base}, {"HUB_TOKEN": TOKEN}, lambda _m: None
-        )
+        got, blocked, _manifest = resolve_courses(CoursesAsk(
+            cfg={"hub_url": hub.base}, creds={"HUB_TOKEN": TOKEN}, log=lambda _m: None
+        ))
         # hub 排序：state rank（ready 0 < no_pack 3）——客户端不再自己挑一门
         assert [t["course"] for t in got] == ["e2e-ready-a", "e2e-nopack-b"], got
         assert blocked == [], blocked
         # 已跑过的包（served 同 sha）⇒ 只剩另一门：过滤对整批同一套
-        got2, _b2, _m2 = resolve_courses(
-            {"hub_url": hub.base},
-            {"HUB_TOKEN": TOKEN},
-            lambda _m: None,
+        got2, _b2, _m2 = resolve_courses(CoursesAsk(
+            cfg={"hub_url": hub.base},
+            creds={"HUB_TOKEN": TOKEN},
+            log=lambda _m: None,
             served={"e2e-ready-a": str(row_a["pack"]["sha256"])},
-        )
+        ))
         assert [t["course"] for t in got2] == ["e2e-nopack-b"], got2
     finally:
         hub.close()

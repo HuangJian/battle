@@ -28,6 +28,8 @@ from remote import download as dl
 from remote import error_report as er
 from remote import job_shell as js
 from remote import node_upgrade as nu
+from remote import offline_boot as ob
+from remote import offline_push as op
 from remote import offline_push_client as opc
 from remote import opt_standard as ost
 from remote import payload_pack as pp
@@ -427,6 +429,25 @@ CASES = [
         ("bun", "weights", "course", "stage", "stage_idx", "seed", "ablate", "out_dir"),
     ),
     (
+        op.run_push,
+        op.PushRunSpec,
+        (
+            "cfg",
+            "log",
+            "keepalive_stop",
+            "face_state",
+            "registry",
+            "tick_sec",
+            "session_budget_sec",
+            "sleep",
+        ),
+    ),
+    (
+        op._note_status,
+        op.NoteStatusAsk,
+        ("phase", "task", "snap", "last_status", "last_status_at", "now", "t0", "log"),
+    ),
+    (
         tea.build_report,
         tea.AgreementSpec,
         (
@@ -447,6 +468,62 @@ CASES = [
 def test_entry_takes_one_closed_spec(entry, spec, fields) -> None:
     assert tuple(field.name for field in dataclasses.fields(spec)) == fields
     assert list(inspect.signature(entry).parameters) == ["spec"]
+
+
+#: `remote/offline_boot.py` 的六刀（P0-3 批次 G）。这一批**故意不用 dataclass**：
+#: boot 脚本经 `spec_from_file_location` 装载（`sys.modules` 里没有它），dataclass 解析
+#: 字符串注解时要回查 `sys.modules[cls.__module__]` ⇒ 实测 AttributeError（02_consts.pyfrag
+#: `BootPorts` 的注释记着同一个坑）。NamedTuple 惰性解析注解，且天然不可变。
+BOOT_SPECS: list[tuple[Callable[..., object], type[tuple], tuple[str, ...]]] = [
+    (
+        ob._deliver,
+        ob.DeliverSpec,
+        ("deliverable", "ccfg", "dest", "net", "course", "hub", "push_mode", "log"),
+    ),
+    (
+        ob._ping_handle_409,
+        ob.Ping409Ask,
+        ("state", "doc", "hub", "course", "token", "reclaim", "log", "url"),
+    ),
+    (
+        ob.resolve_courses,
+        ob.CoursesAsk,
+        ("cfg", "creds", "log", "served", "probe", "skip", "worker", "holds"),
+    ),
+    (
+        ob._run_batch_rl,
+        ob.BatchRlAsk,
+        ("cfg", "creds", "log", "keepalive_stop", "course", "multi", "ctx", "rest"),
+    ),
+    (
+        ob._wait_out_a_hub_blackout,
+        ob.BlackoutAsk,
+        ("waited", "hub_wait", "poll", "log", "keepalive_stop", "budget", "start", "rc"),
+    ),
+    (
+        ob._auto_terminal_step,
+        ob.TerminalAsk,
+        (
+            "terminal_since",
+            "now",
+            "names",
+            "knobs",
+            "keepalive_stop",
+            "start",
+            "rc",
+            "log",
+        ),
+    ),
+]
+
+
+@pytest.mark.parametrize(("entry", "spec", "fields"), BOOT_SPECS)
+def test_boot_entry_takes_one_closed_namedtuple(entry, spec, fields) -> None:
+    assert tuple(spec.__annotations__) == fields
+    assert list(inspect.signature(entry).parameters) == ["spec"]
+    # NamedTuple 的「不可变」是结构性的：实例没有 __dict__，字段只读（tuple 语义）。
+    assert spec.__slots__ == ()
+    assert issubclass(spec, tuple)
 
 
 @pytest.mark.parametrize(("entry", "spec", "fields"), CASES)

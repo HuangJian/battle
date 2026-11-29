@@ -43,7 +43,7 @@ def test_run_auto_puts_bc_and_rl_in_the_same_batch_with_kinds(
     """同等对待的接线：同一份清单里的 BC 行与 RL 行一起进 `_run_batch`（带 kind）。"""
     seen: dict[str, Any] = {}
 
-    def fake_resolve(cfg: dict, creds: dict, log: Any, **kw: Any) -> tuple[list, list, list]:
+    def fake_resolve(spec: Any) -> tuple[list, list, list]:
         return (
             [
                 {"course": "rl1", "pack_sha256": "aa" * 32, "kind": "rl"},

@@ -98,9 +98,9 @@ def test_run_auto_takes_bc_in_the_idle_branch_and_passes_my_holds(
     """接线：清单里全是别人的 hold（空档）⇒ 真去领 BC，并把「本盘还持着哪些课」带下去。"""
     seen: dict[str, Any] = {}
 
-    def fake_resolve(cfg: dict, creds: dict, log: Any, **kw: Any) -> tuple[list, list, list]:
+    def fake_resolve(spec: Any) -> tuple[list, list, list]:
         # 自己那门课还挂着 hold（Q5 的前置闸就该亮）：清单行既有别人的、也有自己的
-        kw["holds"]["mine"] = ["mine-held"]
+        spec.holds["mine"] = ["mine-held"]
         return [], [{"course": "a", "holder": "w2", "expires_in": 12.0}], []
 
     def fake_take(cfg: dict, creds: dict, log: Any, *, holding: bool = False) -> str:
@@ -120,7 +120,7 @@ def test_run_auto_does_not_take_bc_while_courses_are_runnable(
 ) -> None:
     """有课可跑就不碰 BC（空档才领——否则一段长 BC 会把可跑的课饿死）。"""
 
-    def fake_resolve(cfg: dict, creds: dict, log: Any, **kw: Any) -> tuple[list, list, list]:
+    def fake_resolve(spec: Any) -> tuple[list, list, list]:
         return [{"course": "a", "pack_sha256": "aa" * 32}], [], []
 
     def nope(*a: Any, **kw: Any) -> str:

@@ -73,12 +73,12 @@ def test_run_push_without_cloudflared_returns_minus2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sup, "find_cloudflared", lambda *a, **kw: "")
-    rc = sup.run_push(
-        {"work_dir": str(tmp_path), "push_port": 0, "push_token": "t"},
-        lambda _m: None,
+    rc = sup.run_push(sup.PushRunSpec(
+        cfg={"work_dir": str(tmp_path), "push_port": 0, "push_token": "t"},
+        log=lambda _m: None,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=lambda _m: None),
         registry=_FakeReg(),  # type: ignore[arg-type]
-    )
+    ))
     assert rc == -2
 
 
@@ -96,20 +96,20 @@ def test_run_push_registers_the_tunnel_then_unregisters_on_shutdown(
     stop = threading.Event()
     stop.set()  # 一拍都不守候：注册之后立刻收摊
     logs: list[str] = []
-    rc = sup.run_push(
-        {
+    rc = sup.run_push(sup.PushRunSpec(
+        cfg={
             "work_dir": str(tmp_path),
             "push_port": 0,
             "push_token": "t",
             "node_id": "offline-test",
             "session_budget_sec": 0,
         },
-        logs.append,
+        log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
         registry=reg,  # type: ignore[arg-type]
         tick_sec=0,
-    )
+    ))
     assert rc == 0
     assert reg.ensure_calls and reg.ensure_calls[0][0] == "https://abc-def.trycloudflare.com"
     assert reg.unregistered == 1
@@ -142,21 +142,21 @@ def test_status_line_only_speaks_when_the_state_changes(
         if pinned["n"] >= 3:
             stop.set()
 
-    rc = sup.run_push(
-        {
+    rc = sup.run_push(sup.PushRunSpec(
+        cfg={
             "work_dir": str(tmp_path),
             "push_port": 0,
             "push_token": "t",
             "node_id": "offline-test",
             "session_budget_sec": 0,
         },
-        logs.append,
+        log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
         registry=_FakeReg(),  # type: ignore[arg-type]
         tick_sec=0,
         sleep=_fast_sleep,
-    )
+    ))
     assert rc == 0
     assert pinned["n"] >= 3, "循环没走够拍（状态行去重需要多拍才可证伪）"
     n = sum(1 for m in logs if m.startswith(sup.STATUS_PREFIX))
@@ -181,14 +181,14 @@ def test_run_push_says_so_when_the_hub_has_no_dispatcher(
     logs: list[str] = []
     stop = threading.Event()
     stop.set()
-    rc = sup.run_push(
-        {"work_dir": str(tmp_path), "push_port": 0, "push_token": "t", "node_id": "offline-test"},
-        logs.append,
+    rc = sup.run_push(sup.PushRunSpec(
+        cfg={"work_dir": str(tmp_path), "push_port": 0, "push_token": "t", "node_id": "offline-test"},
+        log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
         registry=_FakeReg(),  # type: ignore[arg-type]
         tick_sec=0,
-    )
+    ))
     assert rc == 0
     assert NO_DISPATCH_NOTE in logs, "hub 没挂派发器时必须明说，别让人守着 idle 干等"
 
@@ -206,14 +206,14 @@ def test_run_push_stays_quiet_when_the_dispatcher_is_mounted(
     logs: list[str] = []
     stop = threading.Event()
     stop.set()
-    sup.run_push(
-        {"work_dir": str(tmp_path), "push_port": 0, "push_token": "t", "node_id": "offline-test"},
-        logs.append,
+    sup.run_push(sup.PushRunSpec(
+        cfg={"work_dir": str(tmp_path), "push_port": 0, "push_token": "t", "node_id": "offline-test"},
+        log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
         registry=_FakeReg(),  # type: ignore[arg-type]
         tick_sec=0,
-    )
+    ))
     assert NO_DISPATCH_NOTE not in logs
 
 def _wait_for_log(path: Path, want: int, timeout: float = 10.0) -> list[str]:

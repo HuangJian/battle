@@ -76,10 +76,10 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: `rollout_node` / `tailscale_boot` / `weights_standard` / `wire`）⇒ 15 / 8；
 #: 第六批 7 个 / 5 文件（`http_pool` / `proc` / `e2a_readout` /
 #: `p0_teacher_agreement` / `spatial-probe` / `tpu-probe×2`）⇒ 8 / 3。
-WIDE_FUNCS_BASELINE: dict[str, int] = {
-    "remote/offline_boot.py": 6,
-    "remote/offline_push.py": 2,
-}
+#: 2026-11-29 **清零**（P0-3 批次 G 收掉最后 8 个：offline_boot 6 + offline_push 2）。
+#: 空表不删：将来真有一时拆不动的存量，加条目同样要写日期 + 理由 + 守卫用例
+#:（同 `LONG_FUNCS_HARD_BASELINE` 的口径）。
+WIDE_FUNCS_BASELINE: dict[str, int] = {}
 
 #: `common/` 里**允许**在运行期被改写的模块级容器（P0-5 的存量，拆完即删）。
 #: 2026-11-13：`log` / `fs` / `weights_ledger` 已改成显式对象（`LogRouter` / `JsonlLedger` /

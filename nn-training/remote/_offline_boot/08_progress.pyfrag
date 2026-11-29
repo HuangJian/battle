@@ -41,18 +41,29 @@ def _ping_log_event(
         log(_progress_label(kind, it=int(it), done=int(done), total=int(total)))
 
 
-def _ping_handle_409(
-    state: _PingState,
-    doc: dict,
-    *,
-    hub: str,
-    course: str,
-    token: str,
-    reclaim: Callable[[], str] | None,
-    log: Callable[[str], None],
-    url: str,
-) -> str:
+
+class Ping409Ask(NamedTuple):
+    """`_ping_handle_409` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`hub`/`course`/`token` 三个身份位相邻——互换后进度打到别的 hub 或别的课；
+    `reclaim` 与 `log` 互换让回调进日志、日志进重领。
+    """
+
+    state: _PingState
+    doc: dict
+    hub: str
+    course: str
+    token: str
+    reclaim: Callable[[], str] | None
+    log: Callable[[str], None]
+    url: str
+
+def _ping_handle_409(spec: Ping409Ask) -> str:
     """409 分流（expired/taken 可重领；revoked 是人的意志）；返回（可能换过的）URL。"""
+
+    state, doc = spec.state, spec.doc
+    hub, course = spec.hub, spec.course
+    reclaim, log, url = spec.reclaim, spec.log, spec.url
     why = "revoked" if doc.get("revoked") else ("expired" if doc.get("expired") else "taken")
     holder = doc.get("holder") if isinstance(doc.get("holder"), dict) else {}
     # `expired`/`taken` 可以**重建会话**（plan §4.2-2）：重新 claim 拿到新 lease 再报进度；
@@ -222,16 +233,16 @@ def install_progress_pinger(spec: PingerSpec) -> Callable[[], str]:
             _ping_handle_ok(state, log)
             return True
         if code == 409:
-            url = _ping_handle_409(
-                state,
-                doc,
+            url = _ping_handle_409(Ping409Ask(
+                state=state,
+                doc=doc,
                 hub=hub,
                 course=course,
                 token=token,
                 reclaim=reclaim,
                 log=log,
                 url=url,
-            )
+            ))
             return False
         # 连不上（0）/ 5xx / 404：下一拍再试；连丢 PROGRESS_FAIL_LIMIT 拍 ⇒ **降频**（不永久哑）。
         _ping_handle_failure(

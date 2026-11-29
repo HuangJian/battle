@@ -2772,3 +2772,10 @@ grep -rn "^\s*global " --include='*.py' common hub remote trainer worker biz | w
 > → `LinearProbeSpec` · `tools/tpu-probe` 的 `run_steps` / `run_engine_steps` →
 > `RunStepsSpec` / `EngineStepsSpec`（探针脚本句柄用 `Any`，tools/ 不在 Any 预算面；
 > notebook 副本随 `sync_tpu_probe_nb.py` 重建）。存量 15 函数 / 8 文件 → 8 / 3（engineering §448）。
+> 2026-11-29 批次 G（收尾，存量 **8 函数 / 3 文件 → 0 / 0**）：`remote/_offline_boot/*.pyfrag` 六刀
+> （`DeliverSpec` / `Ping409Ask` / `CoursesAsk` / `BatchRlAsk` / `BlackoutAsk` / `TerminalAsk`，
+> 生成物 `offline_boot.py` 由 `tools/build_offline_boot.py` 重建；**NamedTuple 而非 dataclass**：
+> boot 经 `spec_from_file_location` 装载，dataclass 字符串注解回查 `sys.modules` 会炸）·
+> `remote/offline_push.py` 两刀（`NoteStatusAsk` / `PushRunSpec`，notebook W4 腿同步）。
+> 守卫形状口径对 boot 用 `__annotations__`（`_fields` 记私有断言）；`WIDE_FUNCS_BASELINE` 清零
+> 为空表。全量 nn 门禁 7226 passed / 4 skipped（engineering §449）。
