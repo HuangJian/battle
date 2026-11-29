@@ -928,39 +928,50 @@ def _adopt_staged(
     )
 
 
-def _ensure_payload(
-    base_url: str,
-    token: str,
-    jid: str,
-    manifest: dict,
-    work_dir: Path,
-    *,
-    preloaded: dict | None = None,
-    log=lambda msg: None,
-    bundle: Any = None,
-) -> PayloadLanded:
+@dataclass(frozen=True, kw_only=True)
+class PayloadAsk:
+    """`_ensure_payload` / `ensure_payload_raw` 共用的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`base_url` / `token` 相邻（地址 vs 凭据）—— 互换后每次下载 401，重试空转到
+    超时；`jid` / `manifest` 相邻（目录名 vs 元数据），互换后按 manifest 拼目录、按 jid 取
+    字段，落点与读取同时错位；`preloaded` 与 `bundle` 都是「push 携带」的旁路，互换后
+    push 腿静默退回下载（慢但不报错）。
+    """
+
+    base_url: str
+    token: str
+    jid: str
+    manifest: dict
+    work_dir: Path
+    preloaded: dict | None = None
+    log: Callable[[str], None] = lambda _m: None
+    bundle: Any = None
+
+
+def _ensure_payload(spec: PayloadAsk) -> PayloadLanded:
     """payload 落地 + replay 语料 pre-pass（P2；非 replay 原样返回，零行为变化）。
 
     位置契约：转换必须在 D14/PPO 装载**之前**完成 —— 后面两步都要看到重建出的 obs.npy。
     保留本名作为调用入口（`run_job` 的 patch 接缝 = `remote.worker._ensure_payload`）。
     """
-    landed = ensure_payload_raw(
-        base_url, token, jid, manifest, work_dir, preloaded=preloaded, log=log, bundle=bundle
-    )
+    manifest, log, bundle = spec.manifest, spec.log, spec.bundle
+    landed = ensure_payload_raw(spec)
     if landed is not None:
-        from remote.replay_corpus import prepass
+        from remote.replay_corpus import ReplayPrepassAsk, prepass
         from worker import serve_pool
 
         # 池工厂**在这里**注入而不是在 `replay_corpus` 里 import：`remote/` 不能依赖
         # `worker/`（`tests/test_remote_dag.py` 按 import 边算拓扑秩）。本模块是 L3，够得着。
         # payload 里只有预建 `replay_converter.js`（没有 TS 树）⇒ 走单模式 bundle 池。
         got = prepass(
-            landed.job_dir,
-            list(landed.shard_dirs),
-            manifest,
-            log=log,
-            bundle=bundle,
-            pool_factory=serve_pool.pool_for_bundle,
+            ReplayPrepassAsk(
+                job_dir=landed.job_dir,
+                shard_dirs=list(landed.shard_dirs),
+                manifest=manifest,
+                log=log,
+                bundle=bundle,
+                pool_factory=serve_pool.pool_for_bundle,
+            )
         )
         if got is not None:
             # D10：把转换读数随 landed 交给训练核，最终进 result["wire"]。
@@ -985,17 +996,7 @@ class CodeLanded(NamedTuple):
     blob_root: Path
 
 
-def ensure_payload_raw(
-    base_url: str,
-    token: str,
-    jid: str,
-    manifest: dict,
-    work_dir: Path,
-    *,
-    preloaded: dict | None = None,
-    log=lambda msg: None,
-    bundle: Any = None,
-) -> PayloadLanded:
+def ensure_payload_raw(spec: PayloadAsk) -> PayloadLanded:
     """把 payload 取到本地并摆好：下载（或 push 携带）→ sha 校验 → 清场 → 解包。
 
     ## 为什么「校验」在这里而不是调用方
@@ -1013,6 +1014,9 @@ def ensure_payload_raw(
     参数走显式传递（`base_url` / `token` / `jid` / `manifest` / `work_dir` + `preloaded`）：
     本模块**不认识** worker 的作业状态，也不知道有几个 hub（那都是宿主的事）。
     """
+    base_url, token, jid = spec.base_url, spec.token, spec.jid
+    manifest, work_dir = spec.manifest, spec.work_dir
+    preloaded, log, bundle = spec.preloaded, spec.log, spec.bundle
     # ---- staged 快路径（预取已解好）：只搬入，不写 payload、不解包（plan §2.2）----
     # 搬不动/不在位 ⇒ `_adopt_staged` 已经打了响的那一行，这里**就地回退**下面的关键下载
     # （预取是提前量不是任务：回退的代价是重下一遍，不是失败）。
@@ -1193,17 +1197,27 @@ def _ensure_code(spec: CodeAsk) -> CodeLanded:
     return CodeLanded(code_root=code_root, code_cache_dir=cache_dir, blob_root=blob_root)
 
 
-def _ensure_ts_code(
-    base_url: str,
-    token: str,
-    jid: str,
-    manifest: dict,
-    *,
-    ts_root: Path,
-    preloaded: dict | None,
-    log=lambda msg: None,
-    bundle: Any = None,
-) -> tuple[Path, int, bool]:
+@dataclass(frozen=True, kw_only=True)
+class TsCodeAsk:
+    """`_ensure_ts_code` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    与 `PayloadAsk` 故意**不共用**：这里没有 `work_dir`，多出必填的 `ts_root`（另一棵
+    按 sha 的内容寻址缓存树）。失效面：`ts_root` 与 `preloaded` 相邻 —— 互换后
+    `preloaded.get(...)` 打在一个 Path 上（AttributeError，响），但 `jid` ↔ `manifest`
+    互换只让缓存目录按元数据起名（不响，等于每次全量重解包）。
+    """
+
+    base_url: str
+    token: str
+    jid: str
+    manifest: dict
+    ts_root: Path
+    preloaded: dict | None
+    log: Callable[[str], None] = lambda _m: None
+    bundle: Any = None
+
+
+def _ensure_ts_code(spec: TsCodeAsk) -> tuple[Path, int, bool]:
     """M3 kind=iter：把 TS 运行时 zip 解包到内容寻址目录，返回 `(目录, 字节数, 缓存命中)`。
 
     与 code.zip 同口径（按 sha 隔离 + tmp 原子改名），但**另一棵缓存树**：Python 代码走
@@ -1212,6 +1226,9 @@ def _ensure_ts_code(
 
     返回的字节数用于 M0 计量（`wire.ts_code_bytes`；缓存命中时为 0 = 本轮没走这条线）。
     """
+    base_url, token, jid = spec.base_url, spec.token, spec.jid
+    manifest, ts_root = spec.manifest, spec.ts_root
+    preloaded, log, bundle = spec.preloaded, spec.log, spec.bundle
     import zipfile
 
     sha = str(manifest.get("ts_code_sha256", "") or "")

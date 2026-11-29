@@ -29,6 +29,33 @@
 
 ---
 
+## §445 P0-3 批次 C：remote 物料/打包簇六处宽签名收 spec（2026-11-29）
+
+**交付物**：`remote/download.py` 的 `_ensure_payload` / `ensure_payload_raw` / `_ensure_ts_code`、
+`remote/replay_corpus.py` 的 `prepass`、`remote/deliver_zip.py` 的 `_package_checks` 全部改收一个
+frozen + kw_only spec（`PayloadAsk` / `TsCodeAsk` / `ReplayPrepassAsk` / `PackageChecksSpec`）；
+`remote/job_shell.py` 的物料端口 `PayloadLanding.__call__` 同步改单入参（替身与真实现同一形状）。
+
+**为什么成簇**：`_ensure_payload` 是 `ensure_payload_raw` 的外壳（pre-pass 包下载），两者原本是
+同一张八格旋钮表的逐字副本；只收一个就会立刻出现「同名两形」。端口面同理：协议留 8 参、
+实参走 spec，类型检查抓不到中途的 `MATERIALS.ensure_payload` 替身。
+
+**失效面**：`manifest` 与 `work_dir` 相邻（自述 vs 落点）——互换后 sha 校验读空 dict、解包到
+cwd；`ts_root` 与 `preloaded` 相邻——互换把缓存根当预取件，命中判据恒假（每次全量重下）；
+`shard_dirs` 与 `manifest` 相邻（盘上事实 vs 自述）——互换后体检拿 manifest 当目录列表扫，
+只回一句「格式不符」，看不出是参数错。
+
+**顺手**：`_ensure_payload` 的旧解包删掉三个已不再使用的名字（`base_url`/`token`/`jid` 只经
+`spec` 转交 `ensure_payload_raw`），`remote/download.py` 的 `Any` 预算 6 → 5；`prepass` 的
+`Sequence` 注释并入 docstring（原注释夹在参数表中间）。
+
+**守卫**：`tests/test_p0_3_spec_bags.py` 加 6 行（含端口 `PayloadLanding.__call__` 一行 ——
+协议也必须是「一个 spec 入参」）；`WIDE_FUNCS_BASELINE` 删 4 文件条目（`deliver_zip` 1 /
+`download` 3 / `job_shell` 1 / `replay_corpus` 1）。全量 nn 门禁 **7180 passed / 4 skipped**
+（`Any` 基线随实测下调之后），存量 **35/26 → 29/22**。
+
+---
+
 ## §444 P0-3 批次 B：trainer 侧九处宽签名收 spec（2026-11-29）
 
 第二批按文件成簇清 `trainer/`：`queue_local`（`spawn_node_workers` / `run_local_rollout` /

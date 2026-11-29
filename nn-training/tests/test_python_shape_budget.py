@@ -68,15 +68,14 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: 2026-11-29 第一批清零 7 个 / 6 文件（`worker/{volume_alloc×2,bc_corpus,bc_eval,serve_pool}`、
 #: `worker/ppo/{lazy_corpus,backend}`，守卫 `tests/test_p0_3_spec_bags.py`）⇒ 44 / 33；
 #: 第二批 9 个 / 7 文件（trainer 的 `queue_local×3` / `loop_volume` / `loop_serve` /
-#: `eval_course_once` / `bc_ingest` / `bc_local` / `batch_eval`）⇒ 35 / 26。
+#: `eval_course_once` / `bc_ingest` / `bc_local` / `batch_eval`）⇒ 35 / 26；
+#: 第三批 6 个 / 4 文件（remote 的 `download×3` / `job_shell` / `deliver_zip` /
+#: `replay_corpus`）⇒ 29 / 22。
 WIDE_FUNCS_BASELINE: dict[str, int] = {
     "common/http_pool.py": 1,
     "common/proc.py": 1,
     "remote/bc_job.py": 1,
-    "remote/deliver_zip.py": 1,
-    "remote/download.py": 3,
     "remote/error_report.py": 1,
-    "remote/job_shell.py": 1,
     "remote/node_upgrade.py": 1,
     "remote/offline_boot.py": 6,
     "remote/offline_push.py": 2,
@@ -87,7 +86,6 @@ WIDE_FUNCS_BASELINE: dict[str, int] = {
     "remote/plan_run.py": 1,
     "remote/push_bootstrap.py": 1,
     "remote/push_register.py": 1,
-    "remote/replay_corpus.py": 1,
     "remote/rollout_node.py": 1,
     "remote/tailscale_boot.py": 1,
     "remote/weights_standard.py": 1,

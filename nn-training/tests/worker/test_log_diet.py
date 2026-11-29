@@ -27,6 +27,7 @@ import pytest
 # 打在 ppo.common 上会是**静默空操作**（名字还在、没人在读）。
 import worker.ppo.np_core as C
 from common.log_bundle import LogBundle
+from remote.download import TsCodeAsk
 from worker.ppo.update_spec import TorchUpdateSpec
 
 
@@ -286,25 +287,29 @@ def test_ts_code_cache_hit_reports_into_the_bundle(tmp_path: Path) -> None:
     manifest = {"ts_code_sha256": hashlib.sha256(raw).hexdigest()}
     ts_root = tmp_path / "ts_code_cache"
     _ensure_ts_code(
-        "http://unused",
-        "tok",
-        "j1",
-        manifest,
-        ts_root=ts_root,
-        preloaded={"ts_code_zip": raw},
-        log=lambda _m: None,
+        TsCodeAsk(
+            base_url="http://unused",
+            token="tok",
+            jid="j1",
+            manifest=manifest,
+            ts_root=ts_root,
+            preloaded={"ts_code_zip": raw},
+            log=lambda _m: None,
+        )
     )
     b, lines = _rig()
     logs: list[str] = []
     _cache, n, hit = _ensure_ts_code(
-        "http://unused",
-        "tok",
-        "j2",
-        manifest,
-        ts_root=ts_root,
-        preloaded=None,
-        log=logs.append,
-        bundle=b,
+        TsCodeAsk(
+            base_url="http://unused",
+            token="tok",
+            jid="j2",
+            manifest=manifest,
+            ts_root=ts_root,
+            preloaded=None,
+            log=logs.append,
+            bundle=b,
+        )
     )
     assert hit is True and n == 0
     assert logs == [], "命中那行也该进 bundle"

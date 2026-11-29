@@ -45,7 +45,7 @@ if str(ROOT) not in sys.path:
 import remote.download as download_mod
 import remote.worker as worker_mod
 from common.protocol import BLOB_OPT, ProtocolError, RetryableError
-from remote.download import BlobAsk, CodeAsk
+from remote.download import BlobAsk, CodeAsk, PayloadAsk
 from tests.helpers import remote_dag as dag
 from tests.helpers import source_scan
 
@@ -350,7 +350,15 @@ def test_payload_and_code_downloads_resolve_in_this_module(monkeypatch, tmp_path
     manifest = {"payload_sha256": "0" * 64, "code_sha256": "1" * 64}
     with pytest.raises(RetryableError):
         download_mod._ensure_payload(
-            "http://hub", "t", "j1", manifest, tmp_path, preloaded=None, log=lambda _m: None
+            PayloadAsk(
+                base_url="http://hub",
+                token="t",
+                jid="j1",
+                manifest=manifest,
+                work_dir=tmp_path,
+                preloaded=None,
+                log=lambda _m: None,
+            )
         )
     with pytest.raises(RetryableError):
         download_mod._ensure_code(
@@ -436,13 +444,15 @@ def test_staged_payload_is_adopted_without_download_or_unpack(
     monkeypatch.setattr(download_mod, "download_payload", _boom)
     monkeypatch.setattr(download_mod, "unpack_payload_or_fail", _boom)
     landed = download_mod._ensure_payload(
-        "http://hub",
-        "t",
-        "j1",
-        {"payload_sha256": "x" * 64},
-        tmp_path,
-        preloaded={"staged_dir": str(staged), "payload_nbytes": 4242, "unpack_sec": 3.3},
-        log=lambda _m: None,
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j1",
+            manifest={"payload_sha256": "x" * 64},
+            work_dir=tmp_path,
+            preloaded={"staged_dir": str(staged), "payload_nbytes": 4242, "unpack_sec": 3.3},
+            log=lambda _m: None,
+        )
     )
     assert landed.staged is True
     assert landed.payload_nbytes == 4242 and landed.dl_sec == 0.0 and landed.unpack_sec == 3.3
@@ -460,17 +470,19 @@ def test_staged_payload_missing_falls_back_to_the_critical_download(
     monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
     logs: list[str] = []
     landed = download_mod._ensure_payload(
-        "http://hub",
-        "t",
-        "j2",
-        {"payload_sha256": hashlib.sha256(packed).hexdigest()},
-        tmp_path,
-        preloaded={
-            "staged_dir": str(tmp_path / "gone" / "shards"),
-            "payload_nbytes": 1,
-            "unpack_sec": 1.0,
-        },
-        log=logs.append,
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j2",
+            manifest={"payload_sha256": hashlib.sha256(packed).hexdigest()},
+            work_dir=tmp_path,
+            preloaded={
+                        "staged_dir": str(tmp_path / "gone" / "shards"),
+                        "payload_nbytes": 1,
+                        "unpack_sec": 1.0,
+                    },
+            log=logs.append,
+        )
     )
     assert landed.staged is False and landed.payload_nbytes == len(packed)
     assert (landed.job_dir / "payload.tar.xz").exists(), "回退后必须走字节路径（写 payload + 解包）"
@@ -537,13 +549,15 @@ def test_payload_nbytes_equals_the_byte_length_on_the_byte_path(
     packed = _packed(tmp_path, tag="nb")
     monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
     landed = download_mod._ensure_payload(
-        "http://hub",
-        "t",
-        "j3",
-        {"payload_sha256": hashlib.sha256(packed).hexdigest()},
-        tmp_path,
-        preloaded=None,
-        log=lambda _m: None,
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j3",
+            manifest={"payload_sha256": hashlib.sha256(packed).hexdigest()},
+            work_dir=tmp_path,
+            preloaded=None,
+            log=lambda _m: None,
+        )
     )
     assert landed.staged is False and landed.payload_nbytes == len(packed)
 

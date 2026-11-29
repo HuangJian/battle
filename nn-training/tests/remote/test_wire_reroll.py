@@ -41,6 +41,7 @@ from remote import http as http_mod
 from remote import wire as wire_mod
 from remote import worker as worker_mod
 from remote.bulk_sched import BULK_P1_CRITICAL, BULK_P2_PREFETCH, BulkPreemptError
+from remote.download import TsCodeAsk
 from remote.http import WireGet, WireRequest
 from remote.job_lifecycle import PostResultSpec
 
@@ -580,13 +581,15 @@ def test_ts_code_cache_hit_is_accounted(tmp_path: Path) -> None:
     sha = "c" * 64
     (tmp_path / sha).mkdir()  # 内容寻址缓存已在盘上 ⇒ 命中路径
     cache, nbytes, hit = worker_mod._ensure_ts_code(
-        "http://hub",
-        "t",
-        "j8",
-        {"ts_code_sha256": sha},
-        ts_root=tmp_path,
-        preloaded=None,
-        log=lambda _m: None,
+        TsCodeAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j8",
+            manifest={"ts_code_sha256": sha},
+            ts_root=tmp_path,
+            preloaded=None,
+            log=lambda _m: None,
+        )
     )
     assert hit is True and nbytes == 0 and cache == tmp_path / sha
     lines: list[str] = []

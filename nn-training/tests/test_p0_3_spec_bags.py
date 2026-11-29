@@ -20,6 +20,10 @@ from collections.abc import Callable
 
 import pytest
 
+from remote import deliver_zip as dz
+from remote import download as dl
+from remote import job_shell as js
+from remote import replay_corpus as rc
 from trainer import batch_eval as be
 from trainer import bc_ingest as bi
 from trainer import bc_local as bl
@@ -175,6 +179,70 @@ CASES = [
         be.BatchDispatchSpec,
         ("bun", "rl_path", "traj_dir", "args", "cfg", "run_id", "it", "window_event"),
     ),
+    (
+        dl._ensure_payload,
+        dl.PayloadAsk,
+        (
+            "base_url",
+            "token",
+            "jid",
+            "manifest",
+            "work_dir",
+            "preloaded",
+            "log",
+            "bundle",
+        ),
+    ),
+    (
+        dl.ensure_payload_raw,
+        dl.PayloadAsk,
+        (
+            "base_url",
+            "token",
+            "jid",
+            "manifest",
+            "work_dir",
+            "preloaded",
+            "log",
+            "bundle",
+        ),
+    ),
+    (
+        dl._ensure_ts_code,
+        dl.TsCodeAsk,
+        ("base_url", "token", "jid", "manifest", "ts_root", "preloaded", "log", "bundle"),
+    ),
+    (
+        rc.prepass,
+        rc.ReplayPrepassAsk,
+        (
+            "job_dir",
+            "shard_dirs",
+            "manifest",
+            "log",
+            "bundle",
+            "pool_factory",
+            "workers",
+            "verify_only",
+        ),
+    ),
+    (
+        dz._package_checks,
+        dz.PackageChecksSpec,
+        ("base", "pkg_iters", "st", "names", "size", "partial", "meta", "meta_raw"),
+    ),
+    # 端口面：`MATERIALS.ensure_payload` 的协议也必须是「一个 spec 入参」，
+    # 否则 `_ensure_payload` 收了 spec、端口还按 8 参声明，替身与真实现各错一半。
+    (js.PayloadLanding.__call__, dl.PayloadAsk, (
+        "base_url",
+        "token",
+        "jid",
+        "manifest",
+        "work_dir",
+        "preloaded",
+        "log",
+        "bundle",
+    )),
 ]
 
 

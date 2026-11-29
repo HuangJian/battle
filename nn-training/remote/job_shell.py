@@ -49,7 +49,9 @@ from remote.download import (
     WEIGHT_SOURCES,
     CodeAsk,
     CodeLanded,
+    PayloadAsk,
     PayloadLanded,
+    TsCodeAsk,
     WeightsAsk,
     _ensure_code,
     _ensure_payload,
@@ -64,19 +66,9 @@ from worker.stream_collect import StreamCollector
 
 
 class PayloadLanding(Protocol):
-    # The port is an eight-argument function, not a bound method.
+    # 端口是「一个 spec 入参」的函数，不是绑定方法（P0-3：8 参 → 一个对象）。
     @staticmethod
-    def __call__(
-        base_url: str,
-        token: str,
-        jid: str,
-        manifest: dict,
-        work_dir: Path,
-        *,
-        preloaded: dict | None,
-        log: Callable[[str], None],
-        bundle: LogBundle,
-    ) -> PayloadLanded: ...
+    def __call__(spec: PayloadAsk) -> PayloadLanded: ...
 
 
 @dataclass(frozen=True)
@@ -210,14 +202,16 @@ def land_materials(st: JobState) -> None:
     #   它是「下载 + 解包 + code」三项的加总，而三项各自都已单独报（解包/blob 解析/payload），
     #   每轮再打一遍加总只是重复。分项秒数仍进 wire 账（机器可读的那份没少）。
     landed = MATERIALS.ensure_payload(
-        st.base_url,
-        st.token,
-        jid,
-        manifest,
-        st.work_dir,
-        preloaded=st.preloaded,
-        log=log,
-        bundle=prep_b,
+        PayloadAsk(
+            base_url=st.base_url,
+            token=st.token,
+            jid=jid,
+            manifest=manifest,
+            work_dir=st.work_dir,
+            preloaded=st.preloaded,
+            log=log,
+            bundle=prep_b,
+        )
     )
     st.job_dir = landed.job_dir
     st.shard_dirs = landed.shard_dirs
@@ -351,14 +345,16 @@ def run_iter_phase(st: JobState, *, collect_round) -> None:
             else st.code_root.parent / "ts_code_cache"
         )
         _ts_dir, ts_code_bytes, ts_code_hit = _ensure_ts_code(
-            st.base_url,
-            st.token,
-            jid,
-            manifest,
-            ts_root=ts_root,
-            preloaded=st.preloaded,
-            log=log,
-            bundle=st.prep_b,
+            TsCodeAsk(
+                base_url=st.base_url,
+                token=st.token,
+                jid=jid,
+                manifest=manifest,
+                ts_root=ts_root,
+                preloaded=st.preloaded,
+                log=log,
+                bundle=st.prep_b,
+            )
         )
         if st.echo:
             log(f"job {jid}: kind=iter + echo——跳过 rollout（只验传输链）")

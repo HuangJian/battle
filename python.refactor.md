@@ -2741,3 +2741,10 @@ grep -rn "^\s*global " --include='*.py' common hub remote trainer worker biz | w
 > `arch_meta`）· `worker/ppo/backend.run_step` 153→55（forward 31 / policy 42 / kickstart 17 /
 > demo 26 / apply 10；无注解返回元组保 Any=21）；3+3+3 组差分 0（含 step 后参数 `torch.equal`），
 > 存量 9 文件 / 9 → 6 / 6（engineering §387）。
+> 2026-11-29 批次 C（remote 物料/打包簇）：`download._ensure_payload` / `ensure_payload_raw` /
+> `_ensure_ts_code` → `PayloadAsk` / `TsCodeAsk`（共用一份八格表，外壳只透传 spec）；
+> `replay_corpus.prepass` → `ReplayPrepassAsk`；`deliver_zip._package_checks` →
+> `PackageChecksSpec`；`job_shell.PayloadLanding.__call__` 端口同步改单入参（替身与真实现同形，
+> 守卫加一行钉协议）。失效面：`manifest`↔`work_dir` 互换让 sha 校验读空、解包落 cwd；
+> `ts_root`↔`preloaded` 互换让缓存命中恒假。`download.py` 的 `Any` 6→5（删三个已不读的解包名），
+> 存量 35 函数 / 26 文件 → 29 / 22（engineering §445）。

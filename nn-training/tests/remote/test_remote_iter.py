@@ -57,6 +57,7 @@ from common.protocol import (
     validate_result,
     validate_rollout_spec,
 )
+from remote.download import TsCodeAsk
 from remote.publish_spec import LandSpec
 from tests.helpers.iter_exec import stub_exec
 from trainer.loop_remote_fail import RemoteFailPolicy
@@ -2024,25 +2025,29 @@ def test_ensure_ts_code_extracts_then_hits_cache(tmp_path: Path) -> None:
     manifest = {"ts_code_sha256": sha}
 
     cache, n, hit = _ensure_ts_code(
-        "http://unused",
-        "tok",
-        "j1",
-        manifest,
-        ts_root=ts_root,
-        preloaded={"ts_code_zip": raw},
+        TsCodeAsk(
+            base_url="http://unused",
+            token="tok",
+            jid="j1",
+            manifest=manifest,
+            ts_root=ts_root,
+            preloaded={"ts_code_zip": raw},
+        )
     )
     assert hit is False and n == len(raw)
     assert cache == ts_root / sha and (cache / "tools/sim/export-rl-rollout.ts").exists()
 
     # 第二轮：同 sha（不同 job）——不该再要字节，也不该再解一次
     cache2, n2, hit2 = _ensure_ts_code(
-        "http://unused",
-        "tok",
-        "j2",
-        manifest,
-        ts_root=ts_root,
-        preloaded=None,  # 命中就不该走到下载
-        log=lambda _m: None,
+        TsCodeAsk(
+            base_url="http://unused",
+            token="tok",
+            jid="j2",
+            manifest=manifest,
+            ts_root=ts_root,
+            preloaded=None,
+            log=lambda _m: None,
+        )
     )
     assert hit2 is True and n2 == 0 and cache2 == cache
     assert not list(ts_root.glob("*.tmp"))  # 临时目录要么改名、要么清干净
@@ -2055,13 +2060,15 @@ def test_ensure_ts_code_sha_mismatch_is_retryable(tmp_path: Path) -> None:
     manifest = {"ts_code_sha256": "0" * 64}
     with pytest.raises(RetryableError) as e:
         _ensure_ts_code(
-            "http://unused",
-            "tok",
-            "j1",
-            manifest,
-            ts_root=tmp_path / "ts_code_cache",
-            preloaded={"ts_code_zip": b"not-the-right-bytes"},
-            log=lambda _m: None,
+            TsCodeAsk(
+                base_url="http://unused",
+                token="tok",
+                jid="j1",
+                manifest=manifest,
+                ts_root=tmp_path / "ts_code_cache",
+                preloaded={"ts_code_zip": b"not-the-right-bytes"},
+                log=lambda _m: None,
+            )
         )
     assert "ts_code_sha256 不匹配" in str(e.value)
 
@@ -2072,13 +2079,15 @@ def test_ensure_ts_code_requires_sha(tmp_path: Path) -> None:
 
     with pytest.raises(ProtocolError) as e:
         _ensure_ts_code(
-            "http://unused",
-            "tok",
-            "j1",
-            {},
-            ts_root=tmp_path / "ts_code_cache",
-            preloaded=None,
-            log=lambda _m: None,
+            TsCodeAsk(
+                base_url="http://unused",
+                token="tok",
+                jid="j1",
+                manifest={},
+                ts_root=tmp_path / "ts_code_cache",
+                preloaded=None,
+                log=lambda _m: None,
+            )
         )
     assert "ts_code_sha256" in str(e.value)
 
