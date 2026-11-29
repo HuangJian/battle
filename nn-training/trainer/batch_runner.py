@@ -16,7 +16,7 @@ weights_client / runtime / log / proc）· `biz.batch_plan` · `remote.weights_s
   * 本模块（执行器那一侧）：`log`（单元开始/收尾行）· `TOOLCHAIN`（节点版本门的本机值，
     经 `common.proc.Toolchain` 端口）·
     `BatchStore`（台账写点）· `RECOVER_PING_SEC` / `NO_CONSUMER_GRACE_SEC` / `NODE_RECOVERY_TRIES`。
-  * `trainer.batch_lanes`（机器那一侧）：`log` · `_record_agent_meta` · `run_local_eval_game` ·
+  * `trainer.batch_lanes`（机器那一侧）：`log` · `record_agent_meta` · `run_local_eval_game` ·
     `BUSY_BACKOFF_CAP_SEC` / `STUCK_GRACE_SEC`。
   打在错的家 = **静默空操作**（名字还在、没人读）⇒ `tests/trainer/test_batch_runner_split.py`
   按「谁裸名读、谁必须绑定」逐名判，两边都算。

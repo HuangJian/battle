@@ -10,7 +10,7 @@
 
 **★ 注入点（patch 目标跟着读它的模块走）**：依赖注入靠模块全局，`monkeypatch.setattr` 必须打在
 **读它的那个模块**上：
-  * 本模块：`log`（通道日志）· `_record_agent_meta`（机器健康行）· `run_local_eval_game`
+  * 本模块：`log`（通道日志）· `record_agent_meta`（机器健康行）· `run_local_eval_game`
     （本机槽位）· `STUCK_GRACE_SEC` / `BUSY_BACKOFF_CAP_SEC`（机器独占常量）。
   * 仍住 `trainer.batch_runner`：`TOOLCHAIN`（版本门端口）/ `RECOVER_PING_SEC` / `NO_CONSUMER_GRACE_SEC` /
     `NODE_RECOVERY_TRIES` / `BatchStore`（执行器那一侧）。
@@ -50,7 +50,7 @@ from trainer.queue_local import (
     register_inflight,
 )
 from worker import node_identity
-from worker.agent_meta import record_agent_meta as _record_agent_meta
+from worker.agent_meta import record_agent_meta as record_agent_meta
 from worker.eval_local import (
     EVAL_TASK_ATTEMPTS,
     EvalGameSpec,
@@ -171,7 +171,7 @@ class _UnitLanes:
     """一个单元的**通道机器**（原 `_run_channels` 体内：状态 + 11 个闭包 + 起跑 + 主循环）。
 
     `self.*` = 本次单元运行的状态；执行器在 `self.owner`（面见 `LaneOwner`）。依赖注入
-    （`log` / `_record_agent_meta` / `run_local_eval_game` / `STUCK_GRACE_SEC`）按**本模块**
+    （`log` / `record_agent_meta` / `run_local_eval_game` / `STUCK_GRACE_SEC`）按**本模块**
     全局解析 —— 2026-11-20 起类住本模块，所以 patch 锚点就是 `trainer.batch_lanes.*`
     （打在旧家 `trainer.batch_runner.log` 是静默空操作，守卫在 `test_batch_runner_split`）。
     """
@@ -352,7 +352,7 @@ class _UnitLanes:
         if boot_why:
             lane["given_up"] = True
             log(f"[batcheval] node {nid}: {boot_why} — 本单元拒派（不再重探）")
-            _record_agent_meta(
+            record_agent_meta(
                 self.owner.eval_log.parent / "dist-agent-meta.jsonl",
                 {
                     "node": nid,
@@ -548,7 +548,7 @@ class _UnitLanes:
         # 每路径单写者（与 A 层同一条 `eval_log.jsonl` / `dist-agent-meta.jsonl`）：
         # B/C 行与重叠的 A 层评估轮也不会互相覆盖行首。
         append_jsonl(self.owner.eval_log, row)
-        _record_agent_meta(
+        record_agent_meta(
             self.owner.eval_log.parent / "dist-agent-meta.jsonl",
             {
                 "node": nd_id,

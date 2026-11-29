@@ -29,6 +29,17 @@
 
 ---
 
+## §431 P0-8 第三十五刀：batch 台账计数与健康行接缝（2026-11-29）
+
+`test_batch_store_txn` 不再替换 `BatchStore._publish`，只在公开 `os.replace` 边界按目标
+账本文件计数并原样转发，真实原子发布与全部 dirty-tracking 断言仍在环上。`batch_lanes`
+直接引入公开 `record_agent_meta`，拒派与正常收尾两处动态读取，DI 守卫、测试锚点与当前
+注入面文档同步转正。旧生产上健康行 **2 红**、台账计数即绿；聚焦与 G19 预算 **51 passed**，
+Ruff 通过；G19 **20 / 15 → 18 / 13**，两个文件条目归零，relay 五处仍延期。完整 Python
+门禁绿（60s），根门禁绿（16s），人工复审无行为发现。
+
+---
+
 ## §430 P0-8 第三十四刀：物化、下载重试与 payload 落地接缝（2026-11-29）
 
 `LocalOutboxDeliverer.write_round`、`node_toolchain.download_retry` 与
@@ -5325,7 +5336,7 @@ LOC 756（预算 1000，加 60 行仍在线下）；`Any` / exact / clone / 同�
 | 名字 | 旧锚点 | 新锚点 | 谁读 |
 |---|---|---|---|
 | `log` | `trainer.batch_runner` | **两家都绑**（收尾行在 runner、通道行在 lanes） | 两边都读 |
-| `_record_agent_meta` · `run_local_eval_game` | `trainer.batch_runner` | `trainer.batch_lanes` | 只有机器读 |
+| `record_agent_meta` · `run_local_eval_game` | `trainer.batch_runner` | `trainer.batch_lanes` | 只有机器读 |
 | `bun_version` | `trainer.batch_runner` | 不动 | 只有 `_open_unit` 读 |
 | `BUSY_BACKOFF_CAP_SEC` · `STUCK_GRACE_SEC` | `trainer.batch_runner` | `trainer.batch_lanes` | 只有机器读 |
 

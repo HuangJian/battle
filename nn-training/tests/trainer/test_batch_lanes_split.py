@@ -16,7 +16,7 @@ B5b 把那一整段按**状态所有者**收进 `_UnitLanes`：契约字段 → 
 
 **2026-11-20 换家**：机器 + `_UnitPlan` + 两个机器独占常量整块搬到 `trainer/batch_lanes.py`
 （原模块 LOC 顶在 999/1000，收尾要的 `UnitLedger` 没地方落）。① 「类只许住一个模块」的锚点
-换成新家（旧家长回一份也红）；② **patch 锚点跟着读它的模块走** —— `log` / `_record_agent_meta`
+换成新家（旧家长回一份也红）；② **patch 锚点跟着读它的模块走** —— `log` / `record_agent_meta`
 打在 `trainer.batch_lanes.*`（打在旧家 = 静默空操作）；③ 机器多一个方法 `ledger()`（本单元的
 15 个把手，收尾一次性交给 `BatchEvalRunner._settle_unit`）。
 """
@@ -301,7 +301,7 @@ def test_bringup_rejects_a_node_whose_bootid_changed_within_the_unit(monkeypatch
     """
     logged: list[str] = []
     monkeypatch.setattr(bl, "log", logged.append)
-    monkeypatch.setattr(bl, "_record_agent_meta", lambda *a, **k: None)
+    monkeypatch.setattr(bl, "record_agent_meta", lambda *a, **k: None)
 
     def _ping(boot: str, pid: int) -> dict:
         # 节点门（能力位 / bun / codeHash）全部放行 ⇒ 唯一变量就是 bootId
