@@ -212,7 +212,7 @@ def _patch_hub(monkeypatch, jobs: list[dict]) -> None:
     monkeypatch.setattr(W, "acquire_job", lambda *a, **k: seq.pop(0) if seq else None, raising=True)
     monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None, raising=True)
     monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None, raising=True)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None, raising=True)
 
 
 def _job(jid: str) -> dict:

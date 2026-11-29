@@ -48,14 +48,14 @@ def _job(jid: str) -> dict:
 def _patch_hub(monkeypatch: pytest.MonkeyPatch, jobs: list[dict]) -> None:
     """把 worker_loop 的 hub 面全换成假的（只剩我们要测的那条路径是真的）。
 
-    分档：`acquire_job` / `_release_cloud_machine` / `post_result` 的调用点仍在 `worker` 命名
+    分档：`acquire_job` / `release_cloud_machine` / `post_result` 的调用点仍在 `worker` 命名
     空间（宿主），而那三个一轮之内才用的面（`_HUB_FACES`）住在 `remote.job_round`。
     """
     seq = list(jobs)
     monkeypatch.setattr(W, "acquire_job", lambda *a, **k: seq.pop(0) if seq else None, raising=True)
     for name in _HUB_FACES:
         monkeypatch.setattr(JR, name, lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None, raising=True)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None, raising=True)
     # 回传也必须假（缺省 async：真 POST 会撞 502 然后退避重试 2+4+8+16s ⇒ 用例等成钟表）
     monkeypatch.setattr(W, "post_result", lambda *a, **k: 200, raising=True)
 

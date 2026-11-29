@@ -29,6 +29,18 @@
 
 ---
 
+## §424 P0-8 第二十八刀：云机停机测试统一改打公开接缝（2026-11-29）
+
+零生产改动。`test_prefetch_proc` / `test_yield_adaptive` / `test_worker_reap_stall` /
+`test_remote_hotswap` / `test_async_result_upload` / `test_cache_persist` 的六处
+`_release_cloud_machine` 私有替换全部改打既有公开 `release_cloud_machine`；真实
+`_poll_halt` 调用与默认私有落地腿仍在运行路径上，停机只尝试一次、解除后复位与任务继续执行等
+判据不变。聚焦与结构预算 **76 passed**，Ruff 通过；G19 **53 / 41 → 47 / 37**，四个测试
+文件条目归零，`prefetch_proc` / `yield_adaptive` 各留一处其它私有 patch。完整 Python 门禁
+首轮一条无关离线评估临时文件抖动红，隔离单跑绿后全量复跑绿；根门禁绿。人工复审无行为发现。
+
+---
+
 ## §423 P0-8 第二十七刀：离线交付测试改写真账本与状态文件（2026-11-29）
 
 零生产改动。`test_offline_deliver_async` 删除 `_result_done_from_disk` / `_child_status`

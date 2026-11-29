@@ -113,7 +113,7 @@ def _run_two_rounds(
     monkeypatch.setattr(W._BULK, "configure_yield", _spy)
     monkeypatch.setattr(W, "run_one_round", _fake_round)
     monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *_a, **_k: None)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *_a, **_k: None)
     logs: list[str] = []
     W.worker_loop(
         WorkerLoopSpec(

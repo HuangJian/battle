@@ -502,7 +502,7 @@ def test_worker_loop_fills_through_the_child_not_a_local_thread(
     monkeypatch.setattr(W, "acquire_job", _acquire)
     monkeypatch.setattr(W, "run_job", _run_job)
     monkeypatch.setattr(W, "post_result", lambda *a, **k: 200)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
     monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False))
     monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
     monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
