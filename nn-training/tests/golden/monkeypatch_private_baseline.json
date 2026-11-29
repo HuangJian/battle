@@ -12,7 +12,6 @@
   "tests/remote/test_deliver_outbox.py": 1,
   "tests/remote/test_http_split.py": 1,
   "tests/remote/test_node_toolchain.py": 1,
-  "tests/remote/test_offline_deliver_async.py": 2,
   "tests/remote/test_pack_full.py": 1,
   "tests/remote/test_prefetch_adaptive.py": 1,
   "tests/remote/test_prefetch_proc.py": 2,

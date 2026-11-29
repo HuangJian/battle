@@ -260,10 +260,17 @@ Python 门禁 **7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 
 G19 **57 / 43 → 55 / 42**；完整 Python 门禁 **7100 passed / 4 skipped**、根门禁
 **2867 pass / 16 skip / 0 fail**，人工复审无发现。全文 → `docs/nn/engineering.md` §422。
 
+**2026-11-29 增量（P0-8 第二十七刀，离线交付测试改写真账本与状态文件）**：零生产改动。
+删除 `_result_done_from_disk` / `_child_status` 两处私有 patch；重启用例写真实
+`result_done=False` 账本，优先级用例经公开 `Popen` 替身启动后从 `status_file` 写陈旧
+快照。final 重述、有界返回、公开状态读 False 与磁盘判据信账本均保留。聚焦与结构预算
+**34 passed**，G19 **55 / 42 → 53 / 41**；完整 Python 门禁 **7100 passed / 4 skipped**、
+根门禁 **2867 pass / 16 skip / 0 fail**，人工复审无发现。全文 → `docs/nn/engineering.md` §423。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419 / §420 / §421 / §422 / §423。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

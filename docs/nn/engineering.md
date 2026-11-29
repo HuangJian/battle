@@ -29,6 +29,18 @@
 
 ---
 
+## §423 P0-8 第二十七刀：离线交付测试改写真账本与状态文件（2026-11-29）
+
+零生产改动。`test_offline_deliver_async` 删除 `_result_done_from_disk` / `_child_status`
+两处私有替换：重启用例先写 `result_done=False` 的真实 `delivered.json`，仍要求重述 final
+且 `_append` 有界返回；优先级用例经公开 `subprocess.Popen` 替身执行 `start()`，从
+`status()["status_file"]` 写陈旧快照，先断言公开状态读为 False，再断言真实磁盘判据信账本。
+首轮聚焦暴露未启动时状态路径为空，补公开启动后转绿。聚焦与结构预算 **34 passed**，
+Ruff 通过；G19 **55 / 42 → 53 / 41**，该测试文件条目归零。完整 Python 门禁
+**7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**；人工复审无行为发现。
+
+---
+
 ## §422 P0-8 第二十六刀：job-log 课程测试走真实 wire 收账（2026-11-29）
 
 零生产改动。`test_job_log_course` 删除 `job_round._wire_start` / `_wire_flush` 两处
