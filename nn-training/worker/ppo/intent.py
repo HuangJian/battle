@@ -40,16 +40,12 @@ if _ilu.find_spec("common") is None:
 import os
 from typing import cast
 
-import numpy as np
-import numpy.typing as npt
-
 from common.cli import run_main
-from common.contracts import INTENT_EPISODE_FIELDS, IntentEpisode
+from common.contracts import IntentEpisode
 from worker.models.arch_meta import NetSpec
 from worker.models.intent_net import IntentNet, export_intent_weights, load_intent_weights
 
 # 共享 PPO 基础设施（ppo_common.py；行为与旧内联实现逐字节一致，见其模块 doc）。
-from worker.ppo._episode import episode_from_shard
 from worker.ppo.cli import CliSpec
 from worker.ppo.cli import run as run_cli
 
@@ -58,14 +54,23 @@ from worker.ppo.cli import run as run_cli
 # 但这个名字必须留在模块命名空间里。
 from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
 from worker.ppo.common import log, masked_logsoftmax, unwrap_module
-from worker.ppo.loop import HeadSpec, HeadUpdateSpec, LossTerms, run_ppo
-from worker.ppo.np_core import (
-    LoadEpisodesSpec,
-    compute_gae,
-    discover_shards,
-    load_episodes_common,
-    load_shard_fields,
+from worker.ppo.intent_shard import (
+    INTENT_SHARD_SPEC,
+    compute_gae_intent,
 )
+from worker.ppo.intent_shard import (
+    discover_intent_shards as discover_intent_shards,
+)
+from worker.ppo.intent_shard import (
+    load_episode_from_shard as _shard_load_episode,
+)
+from worker.ppo.intent_shard import (
+    load_episodes_intent as _shard_load_episodes,
+)
+from worker.ppo.intent_shard import (
+    load_intent_shard as load_intent_shard,
+)
+from worker.ppo.loop import HeadSpec, HeadUpdateSpec, LossTerms, run_ppo
 from worker.ppo.np_core import (
     # `chunk_episodes` 是 `worker/backend.py::RolloutBackend` 的成员（`trainer/stream.py` 调 `backend.chunk_episodes`）；
     # 本模块不再直接调用它，但这个名字必须留在模块命名空间里。
@@ -125,27 +130,9 @@ def build_rl_net(weights_path: str | None) -> IntentRLNet:
 
 
 # ---------------- trajectory loading ----------------
-# 意图 shard 字段表：{key: (filename, dtype)} —— 与旧 load_intent_shard 逐字段一致。
-_INTENT_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
-    "obs": ("obs.npy", np.uint8),
-    "scalars": ("scalars.npy", np.float32),
-    "inject": ("inject.npy", np.float32),
-    "a_intent": ("a_intent.npy", np.int64),
-    "lp_intent": ("lp_intent.npy", np.float32),
-    "value": ("value.npy", np.float32),
-    "reward": ("reward.npy", np.float32),
-    "done": ("done.npy", np.int64),
-    "mask": ("mask.npy", np.int64),
-    "dt": ("dt.npy", np.int64),
-}
-
-
-def discover_intent_shards(root: str) -> list[str]:
-    return discover_shards(root, ("reward.npy", "obs.npy", "dt.npy"))
-
-
-def load_intent_shard(dirpath: str) -> dict[str, np.ndarray]:
-    return load_shard_fields(dirpath, _INTENT_SHARD_SPEC)
+# 2026-11-29：字段表与装载下沉到框架无关的 `worker/ppo.intent_shard`，Paddle 双生共用。
+# 本模块的旧名字保留为 re-export（`tests/worker/test_ppo_intent.py` 等 import 面不变）。
+_INTENT_SHARD_SPEC = INTENT_SHARD_SPEC
 
 
 def compute_gae_variable(
@@ -157,52 +144,21 @@ def compute_gae_variable(
     rewards[t]=r_{t+1}（意图步回报），values[t]=V(s_t)，dones[t]=是否终局步。
     （实现统一收敛至 ppo_common.compute_gae(dt=...)，本名保留为兼容别名。）
     """
-    return compute_gae(rewards, values, dones, gamma_tick, lam, dt)
+    return compute_gae_intent(rewards, values, dones, dt, gamma_tick, lam)
 
 
 def load_episode_from_shard(
     dirpath: str, gamma: float = GAMMA_TICK, lam: float = LAM
 ) -> IntentEpisode | None:
-    """流式 backend 接口（trainer/stream.py）：意图 shard → 可训练 episode（adv/ret 未归一）。
-
-    与 ppo.load_episode_from_shard 同签名——run_rollout_stream 以 backend 参数复用
-    同一套流式基础设施（意图步变步长 GAE + inject/dt 字段）。
-
-    `gamma` / `lam` **必须收**：stream.py 恒传 `(shard, args.gamma, args.lam)`，而本函数以前
-    只收 `dirpath` ⇒ 逐 shard 装载全类型 TypeError，被 `except Exception` 吞成一行
-    `skip bad shard`（不崩、也不训）。值与模块常量同源（`GAMMA_TICK`/`LAM` = 0.995/0.95），
-    缺省时数值逐字节不变；传了就以调用方为准（与 per-tick 的 `load_episode_from_shard` 一致）。
-    """
-    ep = episode_from_shard(
-        load_intent_shard(dirpath),
-        lambda d: compute_gae_variable(
-            d["reward"], d["value"], d["done"], d["dt"], gamma_tick=gamma, lam=lam
-        ),
-        fields=INTENT_EPISODE_FIELDS,
-    )
-    # 键集与序就是上面那份契约（fields 从它派生）⇒ cast 只是把骨架的动态 dict 交回静态类型。
-    return None if ep is None else cast(IntentEpisode, ep)
+    """流式 backend 接口（stream.py）：委托框架无关的 `intent_shard` 实现。"""
+    return _shard_load_episode(dirpath, gamma, lam)
 
 
 def load_episodes_intent(
     data_root: str, gamma: float = GAMMA_TICK, lam: float = LAM, normalize_adv: bool = True
 ) -> list[dict]:
-    """全盘回退装载（stream.py 无新结算时调它，**同样带** gamma/lam）。"""
-    return load_episodes_common(
-        LoadEpisodesSpec(
-            data_root=data_root,
-            label="ppo_intent",
-            shard_kind="intent RL",
-            need_files=("reward.npy", "obs.npy", "dt.npy"),
-            shard_loader=load_intent_shard,
-            gae=lambda d: compute_gae_variable(
-                d["reward"], d["value"], d["done"], d["dt"], gamma_tick=gamma, lam=lam
-            ),
-            gae_name="variable-step GAE",
-            normalize_ret=True,  # intent：adv 与 ret 都全局归一（I13 逐关规范化）
-            normalize_adv=normalize_adv,
-        )
-    )
+    """全盘回退装载（stream.py 无新结算时调它，同样带 gamma/lam）。"""
+    return _shard_load_episodes(data_root, gamma, lam, normalize_adv)
 
 
 # ---------------- PPO update ----------------
@@ -255,7 +211,9 @@ def update(model, opt, chunks, epochs, device, **update_kwargs):
     不注解形参 = 与 `worker/ppo/engine.update` 同一种透传端口；旋钮名是 backend 私有的
     （`trainer/run_rl.update_kwargs`），写错在 `from_port` 构造 spec 时立刻 TypeError。
     """
-    return ppo_update_intent(HeadUpdateSpec.from_port(model, opt, chunks, epochs, device, **update_kwargs))
+    return ppo_update_intent(
+        HeadUpdateSpec.from_port(model, opt, chunks, epochs, device, **update_kwargs)
+    )
 
 
 # ---- stream backend 接口别名（trainer/stream.py 的 backend.update / load_episodes）----

@@ -7,6 +7,39 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §177 intent 的 Paddle 双生落地：IntentNet twin + 单头 PPO + 三步 parity（2026-11-29）
+
+**背景**：此前 intent 线在 Paddle 环境被 `remote/train_core.py` 在 import paddle 前
+响亮拒收——`IntentNet` 只有 torch 实现，`engine_paddle` 只覆盖 per-tick 的
+move/fire(/hold) 三头。用户要求把工程缺口补齐。
+
+**新增四块**
+1. `worker/models/intent_arch.py`：intent 维度 SSOT（8/6 + injectDim）+ `read_intent_arch_spec`
+   显式门。`arch.kind != "intent"` / `intentDim ∉ {8,6}` / `injectDim != dim+1` 全部拒收。
+2. `worker/models/intent_net_paddle.py`：复用 `student_paddle.StudentNet` 主干，追加
+   intent(8/6)/enemy(5)/anchor(16)/value(1) 四头与 `forward_rl`；权重 JSON 键名/形状
+   与 torch `IntentNet` 逐一对应。
+3. `worker/ppo/intent_shard.py`：字段表 / `load_intent_shard` / 变步长 GAE /
+   `load_episodes_intent` 的框架无关实现；torch `worker/ppo/intent.py` 改 re-export，
+   历史 import 面与数值不变。
+4. `worker/ppo/intent_paddle.py`：`IntentUpdateSpec` + 单头 PPO（masked log-softmax /
+   clip / entropy / value / warmup / kickstart KL / target_kl 早停 / ckpt / PPORng），
+   算子全部走 `worker/ppo/backend.py::Backend` 的 Paddle 表，不 import torch。
+
+**接线**：`remote/worker.py::_intent_api_for` 按 backend 装配 torch / paddle；`train_core.py`
+的 Paddle 路径按 `policy_mode` 选模型模块，`paddle_intent_update` 走注入 API；per-tick
+Paddle 路径与 torch 路径均逐字节不变。
+
+**数值对账（paddle 3.3.1，本机）**
+- `intent-fixture`（torch）：同权重 / 同 chunk / 同 RNG 一步。
+- `intent-check`（paddle）：多次运行 `fwd ≤6.8e-6`、`stats ≤5.9e-6`、`after ≤1.2e-5`。
+- `intent-verify`（torch 读 Paddle 写出的权重）：`fwd_rel ≤6.3e-7–5.9e-6`（tol 1e-4）。
+- 定向测试：arch 门 3 例、单 epoch 更新 2 例、同权重前向 1 例全绿。
+- `nn-python-gate`：ruff + mypy(1135 文件) + pytest **7171 passed / 13 skipped**。
+
+**边界**：XLA/TPU、DataParallel 仍拒收；Paddle GPU 真机墙钟/显存未测。决策 →
+`DECISIONS.md §2026-11-29-paddle-intent-ppo`。
+
 ## §176 intent 逐局评估行收口：删掉两道白名单，统一走 `eval_row`（2026-11-29）
 
 **现场**：`plan/intent-course-full-metrics.plan.md` 上线后，`hier-option-3x4/it103` 的

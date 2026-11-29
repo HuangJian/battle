@@ -29,6 +29,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from common.log_bundle import LogBundle
@@ -62,6 +63,48 @@ class IntentApi(Protocol):
 def policy_mode(manifest: Mapping[str, object]) -> str:
     """manifest.mode → 训练核分派键（per-tick / intent；goal 在入口已被拒）。"""
     return str(manifest.get("mode", "per-tick") or "per-tick")
+
+
+def paddle_model_api(st: _CoreRun) -> ModuleType:
+    """按 mode 选 Paddle 模型模块（intent twin / per-tick student）。
+
+    intent 的模块经 `spec.intent_api` **注入**（`remote/worker.py` 按 backend 装配），
+    本模块不 import intent_net_paddle —— 否则 `remote.train_common`(L3) 会与
+    `worker.models.intent_net_paddle`(L3) 成同层边。
+    """
+    if policy_mode(st.spec.manifest) == "intent":
+        api = st.spec.intent_api
+        if api is None:
+            raise ProtocolError("intent 训练核缺少注入的 intent_api（远端 worker 未装配）——拒收")
+        return cast(ModuleType, api)
+    import worker.models.student_paddle as student_paddle
+
+    return student_paddle
+
+
+def paddle_intent_update(st: _CoreRun, steps_box: dict[str, int], on_epoch_done: object) -> dict:
+    """intent 的 Paddle 更新段（train_core 的 LOC 预算把它留在这里）。"""
+    api = st.spec.intent_api
+    if api is None:
+        raise ProtocolError("intent 训练核缺少注入的 intent_api——拒收")
+    _load_ppo_data(st, api)
+    manifest = st.spec.manifest
+    return cast(
+        "dict",
+        api.update(
+            st.model,
+            st.opt,
+            st.chunks,
+            st.epochs_eff,
+            str(st.device_t or st.spec.device or "cpu"),
+            rng=st.rng,
+            ref_model=st.ref_model,
+            kl_coef=float(st.kick_kl),
+            value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
+            on_epoch_done=on_epoch_done,
+            steps_out=steps_box,
+        ),
+    )
 
 
 def build_policy(

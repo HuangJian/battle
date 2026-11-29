@@ -507,9 +507,7 @@ def _guard_code_and_device(st: JobState) -> None:
     # BC 分叉也是直接透传原始 device。
     _raw_dev = str(st.device or "cpu").strip().lower()
     # 探针按**本模块**的名字传入：`test_ppo_backend_switch` 打桩的是 `worker.paddle_cuda_available`。
-    st.device = normalize_job_device(
-        st.device, st.backend, paddle_probe=paddle_cuda_available
-    )
+    st.device = normalize_job_device(st.device, st.backend, paddle_probe=paddle_cuda_available)
     if st.device != _raw_dev:
         log(
             f"job {jid}: --device {_raw_dev!r} 未经解析，worker 兜底为 {st.device}"
@@ -523,13 +521,17 @@ def _intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
     **向下注入**；Paddle 镜像没有 torch，故只在 torch + intent 时才 import（paddle 由
     训练核入口响亮拒收）。
     """
-    if str(manifest.get("mode", "per-tick")) != "intent" or backend == "paddle":
+    if str(manifest.get("mode", "per-tick")) != "intent":
         return None
-    import worker.ppo.intent as ppo_intent
+    # 2026-11-29：Paddle 也有 intent twin 了（intent_net_paddle + intent_paddle），
+    # 两边都注入；Paddle 核在 import torch 之前就分出去，镜像里没有 torch。
+    import importlib
 
+    name = "worker.ppo.intent" if backend == "torch" else "worker.ppo.intent_paddle"
+    api = importlib.import_module(name)
     # 模块对象对 Protocol 的结构匹配在**赋值**处 mypy 不认（函数实参处认）；
     # 运行时模块就带 `build_rl_net`，cast 只补类型。
-    return cast("IntentApi", ppo_intent)
+    return cast("IntentApi", api)
 
 
 def run_job(spec: RunJobSpec) -> dict:
@@ -637,7 +639,7 @@ def run_job(spec: RunJobSpec) -> dict:
         result, course = run_training_core(base_url, token, train_spec)
     finally:
         # ★ 2026-10-11（§3.5）：产出不搬回 ⇒ 本地盘回收从「每批 finally」移到**全 job 收尾、PPO 之后**
-        #（PPO 读的就是这份产出）。清本轮 scratch 目录（ts 家不在里面、永不清）；失败也尽力清、
+        # （PPO 读的就是这份产出）。清本轮 scratch 目录（ts 家不在里面、永不清）；失败也尽力清、
         # 幂等、不抛（`cleanup` 自带墙钟上界，清不动只 WARN）。
         if st.rctx is not None:
             st.rctx.cleanup(log=log)
@@ -1232,6 +1234,7 @@ def _worker_parser():
         "（注：kind=run 那条腿 2026-09-25 退役后，离线课走取包链，不再经队列——见 plan §7）",
     )
     return ap
+
 
 def main() -> None:
     ap = _worker_parser()

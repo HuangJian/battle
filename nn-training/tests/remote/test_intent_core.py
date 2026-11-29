@@ -102,9 +102,7 @@ def test_build_policy_dispatches_by_mode(monkeypatch: pytest.MonkeyPatch) -> Non
         build_policy({"mode": "intent"}, None, cast("IntentApi", ppo_intent), lambda _p: ppo_model)
         is intent_model
     )
-    assert (
-        build_policy({"mode": "per-tick"}, None, None, lambda _p: ppo_model) is ppo_model
-    )
+    assert build_policy({"mode": "per-tick"}, None, None, lambda _p: ppo_model) is ppo_model
 
 
 def _minimal_spec(backend: str, manifest: dict) -> TrainSpec:
@@ -132,21 +130,34 @@ def _minimal_spec(backend: str, manifest: dict) -> TrainSpec:
     )
 
 
-def test_worker_injects_intent_api_only_for_torch_intent() -> None:
-    """注入面：torch+intent 拿到 `ppo.intent` 模块；其余两档都不装（paddle 无 torch/Twin）。"""
-    api = _intent_api_for({"mode": "intent"}, "torch")
-    assert api is not None
-    for name in ("build_rl_net", "load_episodes_intent", "chunk_episodes", "update"):
-        assert callable(getattr(api, name))
+def test_worker_injects_intent_api_for_torch_and_paddle() -> None:
+    """注入面：两种后端各自拿到本框架的 intent API；per-tick 不注入。"""
+    for backend in ("torch", "paddle"):
+        api = _intent_api_for({"mode": "intent"}, backend)
+        assert api is not None
+        for name in ("build_rl_net", "load_episodes_intent", "chunk_episodes", "update"):
+            assert callable(getattr(api, name)), (backend, name)
     assert _intent_api_for({"mode": "per-tick"}, "torch") is None
-    assert _intent_api_for({"mode": "intent"}, "paddle") is None
+    assert _intent_api_for({"mode": "per-tick"}, "paddle") is None
 
 
-def test_paddle_has_no_intent_twin() -> None:
-    """Paddle 核在 import paddle 之前就拒收 intent（IntentNet 只有 torch 版）。"""
-    spec = _minimal_spec("paddle", {"mode": "intent"})
-    with pytest.raises(ProtocolError, match="Paddle twin"):
-        run_training_core("", "", spec)
+def test_paddle_core_selects_intent_model_api() -> None:
+    """Paddle 训练核按 mode 选模型模块；intent 不再被拒（2026-11-29 twin 落地）。"""
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from remote.train_common import paddle_model_api
+
+    def st(mode: str, api: object | None) -> Any:
+        return cast(
+            "Any",
+            SimpleNamespace(spec=SimpleNamespace(manifest={"mode": mode}, intent_api=api)),
+        )
+
+    import worker.ppo.intent_paddle as intent_paddle
+
+    assert paddle_model_api(st("intent", intent_paddle)).__name__.endswith("intent_paddle")
+    assert paddle_model_api(st("per-tick", None)).__name__.endswith("student_paddle")
 
 
 def test_course_prep_intent_skips_reward_formula(tmp_path: Path) -> None:

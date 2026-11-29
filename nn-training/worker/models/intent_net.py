@@ -37,15 +37,19 @@ if _ilu.find_spec("common") is None:
 from common.cli import house_parser, run_main
 from common.schema import BOARD, OBS_CHANNELS, SCALAR_DIM
 from worker.models.arch_meta import NetSpec
+
+# 维度常量 SSOT 已搬到框架无关的 `worker.models.intent_arch`（Paddle twin 共用）；
+# 本模块保留同名 import，历史 `from worker.models.intent_net import INTENT_DIM` 不变。
+from worker.models.intent_arch import (
+    ANCHOR_HEAD_DIM,
+    ENEMY_HEAD_DIM,
+    INJECT_DIM,
+    INTENT_DIM,
+)
 from worker.models.student import StudentNet
 
 # 仓库根（models/ 上溯 3 层；2026-09-08 双 tmp 统一：相对 tmp/ 一律锚定仓库根 tmp/）
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-INTENT_DIM = 8
-ENEMY_HEAD_DIM = 5  # none + e0..e3
-ANCHOR_HEAD_DIM = 16  # role 槽位（vocab.ANCHOR_ROLE_IDS）
-INJECT_DIM = 9  # one-hot(8) + duration(1)
 
 
 class IntentNet(StudentNet):

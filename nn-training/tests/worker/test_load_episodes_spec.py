@@ -114,7 +114,7 @@ def test_unknown_knob_fails_loudly() -> None:
     [
         ("np_core.py", "load_episodes"),
         ("goal.py", "load_episodes_goal"),
-        ("intent.py", "load_episodes_intent"),
+        ("intent_shard.py", "load_episodes_intent"),
     ],
 )
 def test_production_tables_fill_the_dialect_by_name(file_name: str, table: str) -> None:

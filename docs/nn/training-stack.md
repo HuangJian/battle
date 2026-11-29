@@ -8,6 +8,22 @@
 
 ---
 
+## §81 intent 的 Paddle 双生（2026-11-29）
+
+`mode=intent` 现在两种后端都可用：torch 走 `worker/ppo/intent.py` + `IntentNet`；
+Paddle 走 `worker/ppo/intent_paddle.py` + `worker/models/intent_net_paddle.py`。
+
+- **入口**：`remote/worker.py::_intent_api_for` 按 `backend` 装配；`train_core.py` 的
+  Paddle 路径按 `policy_mode` 选模型模块，不再拒收 intent。
+- **架构门（硬）**：`read_intent_arch_spec` 只认 `arch.kind == "intent"`、`intentDim ∈ {8,6}`、
+  `injectDim = intentDim + 1`。不要用 `arch_meta.read_arch_spec` 直接建 intent 模型——
+  它会忽略这些字段，静默建出 per-tick 头。
+- **语料/GAE**：`worker/ppo/intent_shard.py` 是字段表 + npy 装载 + 变步长 GAE 的唯一
+  框架无关实现；torch `intent.py` 只是 re-export。
+- **验收**：`nn-training/tools/paddle_parity.py intent-fixture|intent-check|intent-verify`
+  三步；本机 paddle 3.3.1 实测 `fwd ≤6.8e-6 / stats ≤5.9e-6 / after ≤1.2e-5`。
+- **边界**：XLA/TPU、DataParallel 仍拒收；Paddle GPU 真机墙钟/显存未测。
+
 ## §80 cuda-dp 的 PPO `forward_rl`：`DataParallel` 只代理 `forward`，必须先剥壳（2026-11-29）
 
 - **现场**：双 T4 远端 worker 领到 `hier-option-3x4` / `hier-option-def` 的 intent job，shard 装载与

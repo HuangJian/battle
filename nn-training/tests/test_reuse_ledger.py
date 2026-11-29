@@ -245,7 +245,12 @@ BASELINE_CLONE = 18
 #: / `rotate_seed` / `traj_dir` / `payload_parts` …），且 `volume` 这个句柄要按**同一个名字**
 #: 出现在组合根、`RoundSteps`、`TrainingSteps`、`TrainingRemoteJob` 里（旧名壳转发 +
 #: 跨簇只读视图都经它）。它们与前四格同判：同一个概念、同一个名字，不是又抄了一份实现。
-BASELINE_SAME_NAME_GE3 = 163
+#: **2026-11-29 再抬 4 格（163 → 167）的账**：intent 的 Paddle twin 落地（`intent_arch` /
+#: `intent_net_paddle` / `intent_paddle` / `intent_shard`）。新增的是**门面转发名**，不是第二份实现：
+#: `build_rl_net` / `build_ppo` / `load_state_into` / `save_weights_json` / `load_episodes_intent` /
+#: `update` 按框架分文件但同名同义，`IntentApi` 协议（`remote/worker.py::_intent_api_for`）
+#: 与 torch/paddle 双生都靠同名装配。
+BASELINE_SAME_NAME_GE3 = 167
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:
