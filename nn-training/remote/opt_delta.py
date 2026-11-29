@@ -65,7 +65,7 @@ import io
 import json
 import struct
 import tarfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -227,6 +227,27 @@ def sanitize_adam_sq(state: Any) -> int:
             v.copy_(t.maximum(v, floor))
             raised += n
     return raised
+
+
+def _assert_missing_are_whole_nodes(missing: Sequence[str]) -> None:
+    """缺项只允许是**整节点**（某参数的三项全缺）；半截缺 = 坏件，拒收。
+
+    为什么（2026-11-30，hier-option it194/195 连败 5 次 ABORT）：Paddle 的累加器**永不
+    认领死参数**（`set_state_dict` 挂起的表要等 `_add_accumulator`，没进过反向图的参数
+    永远等不到）⇒ 它回写的 delta 天然缺那 8 个参数的节点（从 `state.36.step` 起）。
+    按 base 原样保留是**正确语义**（本段没碰过它）；「整份拒收」把两门课打死。
+
+    但放宽不能放到「半截缺」：那正是截断/坏件的形态，静默保留基准会把坏件当成功。
+    """
+    by_node: dict[str, set[str]] = {}
+    for path in missing:
+        parts = path.split(".")
+        if len(parts) < 3 or parts[0] != "state":
+            raise ProtocolError(f"delta 缺 {path}（不是 opt state 的节点项）——拒收")
+        by_node.setdefault(parts[1], set()).add(parts[2])
+    bad = {k: sorted(v) for k, v in by_node.items() if v != {"step", "exp_avg", "exp_avg_sq"}}
+    if bad:
+        raise ProtocolError(f"delta 缺半截节点 {sorted(bad)[:3]}（只缺一部分字段）——坏件，拒收")
 
 
 def pack_opt_delta(base: dict, new: dict, *, base_sha: str) -> bytes:
@@ -401,6 +422,7 @@ def apply_opt_delta(
     """
     t = _torch()
     declared = _parse_delta_header(raw, expect_base_sha)
+    missing: list[str] = []
 
     def rebuild(node: Any, prefix: str = "") -> Any:
         if isinstance(node, dict):
@@ -411,7 +433,10 @@ def apply_opt_delta(
             return node.__class__(rebuild(v, f"{prefix}.{i}") for i, v in enumerate(node))
         got = declared.pop(prefix, None)
         if got is None:
-            raise ProtocolError(f"delta 缺 {prefix}（结构不一致——拒收而不是猜）")
+            # 整节点缺失 = 本段没碰过它（Paddle 的死参数永不建累加器）⇒ 保留基准值。
+            # 半截缺失会让 `_assert_missing_are_whole_nodes` 拒掉。
+            missing.append(prefix)
+            return node.clone()
         kind, payload, dtype, shape = got
         if kind == "json":
             return payload
@@ -427,6 +452,13 @@ def apply_opt_delta(
         return node.float() + tensor.float()
 
     out = rebuild(base)
+    if missing:
+        _assert_missing_are_whole_nodes(missing)
+        if log is not None:
+            log(
+                f"opt delta 重建：{len(missing)} 项按基准原样保留"
+                f"（整节点缺失 = 本段没碰过它：{len({p.split('.')[1] for p in missing})} 个参数）"
+            )
     if declared:
         raise ProtocolError(f"delta 多出 base 里没有的项：{sorted(declared)[:3]}… —— 拒收")
     if not isinstance(out, dict):
@@ -459,6 +491,7 @@ def apply_opt_delta_np(
     """
     np = _np()
     declared = _parse_delta_header(raw, expect_base_sha)
+    missing: list[str] = []
 
     def rebuild(node: Any, prefix: str = "") -> Any:
         if isinstance(node, dict):
@@ -469,7 +502,9 @@ def apply_opt_delta_np(
             return node.__class__(rebuild(v, f"{prefix}.{i}") for i, v in enumerate(node))
         got = declared.pop(prefix, None)
         if got is None:
-            raise ProtocolError(f"delta 缺 {prefix}（结构不一致——拒收而不是猜）")
+            # 与 torch 版逐条同义：整节点缺失 = 本段没碰过它（Paddle 的死参数）。
+            missing.append(prefix)
+            return node.copy()
         kind, payload, dtype, shape = got
         if kind == "json":
             return payload
@@ -487,6 +522,13 @@ def apply_opt_delta_np(
         return node.astype(np.float32) + arr.astype(np.float32)
 
     out = rebuild(base)
+    if missing:
+        _assert_missing_are_whole_nodes(missing)
+        if log is not None:
+            log(
+                f"opt delta 重建（numpy）：{len(missing)} 项按基准原样保留"
+                f"（整节点缺失 = 本段没碰过它：{len({p.split('.')[1] for p in missing})} 个参数）"
+            )
     if declared:
         raise ProtocolError(f"delta 多出 base 里没有的项：{sorted(declared)[:3]}… —— 拒收")
     if not isinstance(out, dict):

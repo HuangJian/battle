@@ -99,6 +99,30 @@
 不带基准的回写只有 `{0,1}`（现场形态），带基准后 `{0,1,2,3}` 且补回的节点与 base 逐字段
 相等；`pack_opt_delta` + `apply_opt_delta_np` 全程不抛，重建后仍是 4 节点。
 
+### 第四刀：缺口容错放在**重建侧**（上一刀没止住血的真正原因）
+
+第三刀上线后两课仍在报同一句。用真实产物解码（`tmp/verify_delta_partial.py`）：
+
+```
+base 节点 48；delta 容器 305831 bytes，魔数 BOD1
+重建节点 48   ← 修好后
+```
+
+而修之前 worker 交的容器是 **180 items / 40 个 state 节点**（缺 `36/37/38/39/42/43/44/45`）——
+`pack_opt_delta` **只遍历新版路径**，缺节点它不抛；真正炸的是 hub 侧 `apply_opt_delta` 的
+`rebuild(base)`（以 base 为骨架逐叶取 delta）。所以只在「回写侧补齐」不够，**重建侧也要认
+「整节点缺失 = 本段没碰过它」**：
+
+* `_assert_missing_are_whole_nodes(missing)`（新）：缺项按 `state.<idx>.<field>` 归组，
+  只允许 **三项全缺**（死参数）；半截缺（截断/坏件）仍 `ProtocolError`。
+* `apply_opt_delta` / `apply_opt_delta_np` 的 `rebuild`：缺项不再抛，**保留基准叶子**
+  （`node.clone()` / `node.copy()`，避免 `sanitize_adam_sq` in-place 污染基准），收尾时校验
+  并记一行「N 项按基准原样保留（…：8 个参数）」。
+
+这样双保险：新 worker 交 48 节点（第三刀），旧 worker 交 40 节点也能被正确重建（第四刀）。
+判据：`tests/remote/test_opt_delta.py` 的 `test_missing_whole_node_keeps_base_value` /
+`test_missing_half_node_is_still_rejected`。门禁 7179 passed / 13 skipped。
+
 ---
 
 ## §395 P0-1 第一刀：混入组合开始让位给协作对象（`IterWorkspace`，2026-11-28）
