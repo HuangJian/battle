@@ -29,6 +29,29 @@
 
 ---
 
+## §454 P0-2 第五十四刀：tpu-probe 报告入口按探针阶段拆分（2026-11-30）
+
+`tools/tpu-probe.py::main` 原为 183 行，把参数、设备横幅、A/B/C/D 四段计时、汇总、优化效果与
+TPU 判据揉成一条流程。现用 `_ProbeRun` 收本轮共享参数、backend、固定 chunks、RNG、case 读数与
+D1/D2 结果，拆成横幅、A/B 基线、变化尾块、ref 对照、汇总、优化效果与判据七个阶段；
+`main` 20 行只负责 quick 覆盖、engine 早退、装配和固定阶段顺序，最长新助手 45 行。
+`_engine_mode` 本体未动；汇总与优化效果改读同一个 `STEPS_PER_ITER = 148`。
+
+**行为不变**：标准模式仍调用 11 次 benchmark（A / B_old / B_new / 六个 C / D1 / D2）；C 仍消耗
+`args.epochs` 但强制 `repeat=1`，A/B/D 复用同一组固定 chunks，六个 C 继续消耗同一 RNG 流，
+尾块顺序仍为 `[230, 39, 456, 365, 424, 65]`。quick 覆盖、三个 skip 开关、CUDA/DP 横幅顺序、
+torch seed 0 的位置、全部 stdout 格式与 CPU/GPU 判据阈值保留。`tests/tools/test_tpu_probe_main.py`
+的九条刻画先在未拆分的 HEAD 实现上全绿，再对拆分后实现复跑；完整 stdout 存 JSON 快照以保留
+表格故意的尾空格，另钉调用顺序、chunk 身份/serial、epoch、warmup/repeat、seed、独立跳过、
+两条 CPU 判据、CUDA/DP 与 engine 早退。替身只打公开依赖，不新增 G19 私有锚点或文本形态断言。
+
+**存量**：`LONG_FUNCS_BASELINE` 删除 `tools/tpu-probe.py`，>150 行 **2 → 1**；>200 行与
+>7 参数仍为 **0 / 0**。最后一处是 `tools/wave2_judge.py::main`（189 行）。notebook 内嵌脚本已
+逐字节重生成；聚焦守卫 32 条、Ruff 与 mypy 通过；完整 Python 门禁通过（66s），根
+`bun run check` 与 `bun run build` 均通过。
+
+---
+
 ## §453 P0-2 第五十三刀：lever-scan 报告入口按报表阶段拆分（2026-11-30）
 
 `tools/lever_scan.py::main` 原为 164 行，把权重定位、台账载入、§1–§10 报表与 c05 课程趋势

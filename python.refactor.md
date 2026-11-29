@@ -25,7 +25,7 @@
 | P1-5 配置散读（130 处 + 裸 `dict` CFG） | **部分修（门禁 + 第一批）** | 量出生产面 **94 处 / 44 个变量**，其中多读者只有 5 个、真分叉 2 个 ⇒ 不做「一个 `Settings` 对象穿透全部签名」，只建 `common/settings.py` 收**多读者**旋钮（`EVALBOARD_DATA` · `BATTLE_HUB_TOKEN`），形态 = 常量 + 调用时读 env 的纯函数（`env=` 可注入）。新**门禁 G13** `tests/test_env_reads_budget.py`：按文件冻结直读次数（**60 / 30**，只许调小）+ 旋钮单家判据；豁免 4 个 standalone 引导文件。**第二批（2026-11-18）**：重新按 AST 量出「≥2 个模块各解一次」的旋钮只剩 `REMOTE_PUSH_NODE`（`trainer/loop_transport` 两处 + `trainer/bc_loop` 一处，其中一处还包了 `str(... or "")`）⇒ 收进 `common/settings.py::push_node_from_env`（三个调用点改 import，G13 存量 63/32 → **60/30**，两个文件条目归零删除）；`PATH` 是两个引导文件读的系统变量，不是旋钮，不动。裸 `dict` CFG（notebook 侧 26 处）未动 —— 它的读者在 notebook cell 里，门禁看不到，需要时单独开一刀 |
 | P1-2 版本矩阵四者不一致 | **已修** | CI 矩阵加 3.10（下界）+ 3.12（钉住版本），`uv sync --python` 真用矩阵值；`tests/test_python_version_matrix.py` 钉死自洽 |
 | `-x`（CI 只报第一个失败） | **已修** | `addopts` 去掉 `-x` |
-| P0-2 函数形状无人管 | **已加门禁** | `tests/test_python_shape_budget.py`：>200 行硬顶零容忍、>150 行按文件冻结存量（现 2 个）、>7 显式参数零容忍；绑定方法只豁免真实 self/cls |
+| P0-2 函数形状无人管 | **已加门禁** | `tests/test_python_shape_budget.py`：>200 行硬顶零容忍、>150 行按文件冻结存量（现 1 个）、>7 显式参数零容忍；绑定方法只豁免真实 self/cls |
 | G3 生产包 `print` 增长 | **已加门禁 + 首批收敛** | `tests/test_no_print_in_prod.py`：AST 扫 `common/biz/hub/remote/train/trainer/worker`，按文件冻结存量（`tests/golden/print_baseline.json`，**123 处 / 38 文件**（2026-11-18 第三批：`biz/course.py` 3 → 0、`biz/ladder_ledger.py` 7 → 2，全走 `log_line`；`graduated` 那条顺手补上时间戳））；`tools/` 与 `worker/scripts/` 豁免。2026-11-14 两批：`hub/` 54 → **1 处**（`tunnel_ab_probe` 的机器读结果面）；`remote/` 88 → 47，全部是 `log=` 默认回调与 `def _log` 包装里手拼的 `[{time.strftime(…)}] [tag]`（13 文件 43 处）改走 `common.logutil`。基线同步删条目，并补了「基线只许调小」一条 |
 | P0-4 dict 即契约（manifest / result） | **已修** | `Manifest`（`common/manifest.py`）与 `CloudResult`（`common/protocol.py`）是字段级校验的**唯一实现**，`normalize_manifest` / `validate_result` 降为薄包装：严格标量（`bool` 不冒充 int、`"5"` 不冒充 number，`int` 仍是 `float` 的合法替身且**类型不变**）· `extra="allow"` 保留未知键 · 协议错误文案关键词逐字保留。代价：L0 契约①第一次有例外，**只放行 `pydantic`**（已声明依赖、纯 Python、随 code.zip 装），闭集三处（`common/__init__` / `test_common_layer::THIRD_PARTY_ALLOWED` / `test_manifest_split::ALLOWED_IMPORTS`）。见 §128 |
 | P1-9 `assert` 做运行时校验 | **已修（模块级全生产面归零 + 函数级冻结）** | 2026-11-14：`common/schema.py` 的 5 处模块级 assert 改成显式 `RuntimeError`（布局校验收进 `_check_layout`），新增 G7 扫 `common/**`；2026-11-18：G7 **扩到全部生产包**（`tests/test_module_asserts.py`，原 `test_common_module_asserts.py`），扩面时抓到仅剩的两处 —— `trainer/loop_round_steps.py` 的步骤表同步与 `worker/eval_track.py` 的种子池区间 —— 都改成 import 期显式 `raise`（`python -O` 不再可能静默跳过它们）。函数体里的 62 处按 P1-9 原裁定「热路径保留但注明」冻结进 `tests/golden/assert_baseline.json`（只许调小，豁免 `worker/scripts/` 与 `hub/smoke_loopback.py`）；同文件新增**第三条**门禁：可执行命令面（`.sh` / `Makefile` / CI / `package.json` scripts）不得出现 `python -O`。详见 `docs/nn/engineering.md` §129。 |
@@ -84,7 +84,7 @@
 - G14 `Any` **1,207 / 184**（11-23 为 1,211 / 185）；G17 墙钟 **521 / 102**；G6 `type: ignore` **166 / 68**。
 - P1-1 `sys.path` **444 文件**（11-23 为 439）；函数内 import 596 未动。
 - P0-8 含 `monkeypatch` 的行 **4,763**（11-23 为 4,630，仍在涨）；G19 审查时 **392 / 95**（本轮后 384 / 91）；私有属性赋值 **429**、`from x import _name` **71**。
-- 形状（2026-11-30）：>200 行 / >7 参 **0 / 0**；>150 行只剩 2 个，均为 `tools/` 一次性脚本。§P0-2 的「`bc_paddle.run_epochs` 200 行、推荐下一刀」**已过期**：当前 AST 57 行，`train` 141 行。
+- 形状（2026-11-30）：>200 行 / >7 参 **0 / 0**；>150 行只剩 1 个，为 `tools/wave2_judge.py::main`（189 行）。§P0-2 的「`bc_paddle.run_epochs` 200 行、推荐下一刀」**已过期**：当前 AST 57 行，`train` 141 行。
 
 **仍开放的真欠账（按重要性 × 复杂度）**：
 
@@ -92,7 +92,7 @@
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
-5. **P0-2 剩余存量 / P0-3 已清零**：200 行硬顶与七参数门禁均已清零；150 行存量闸现剩 **2 个 / 2 文件**，全是 `tools/` 一次性脚本（2026-11-30 拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main` 与 `lever_scan.main`，6→2）；120 行 / CC>40 仍待定义口径。
+5. **P0-2 剩余存量 / P0-3 已清零**：200 行硬顶与七参数门禁均已清零；150 行存量闸现剩 **1 个 / 1 文件**，为 `tools/wave2_judge.py::main`（189 行）。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main` 与 `tpu-probe.main`（6→1，详见 `docs/nn/engineering.md` §450–§454）；120 行 / CC>40 仍待定义口径。
 6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。
 
@@ -742,6 +742,8 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)
 
 * **不动的**：`tools/*.main`（`tpu-probe` 183 行 / `wave2_judge` 189 行）按本节早先的口径「一次性工具、
   可接受度略高」保留 —— 它们没有第二个消费者，拆开只会多一层只有自己用的私有函数。
+  **2026-11-30 更新**：`tpu-probe.main` 已按 A/B/C/D 与报表阶段拆成 20 行编排（§454）；这里只保留
+  `wave2_judge.main` 189 行作为 >150 存量闸的最后一格。
 
 **为什么这是问题**
 
