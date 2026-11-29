@@ -69,14 +69,15 @@ def test_thresholds_are_wired_to_the_module_constants() -> None:
 # ───────────────── ② 装配点：可观测地关 + 退出还原 ─────────────────
 
 
-def _seed_p0_ms(monkeypatch, ms_list: list[float]) -> None:
+def _seed_p0_ms(request: pytest.FixtureRequest, ms_list: list[float]) -> None:
     """往会话级控制面分位表里灌样本（**假时钟**，不真等几十秒）。
 
     走的是 `BulkScheduler.control()` 这个**公开**上下文（与生产同一条记账路径），
     只把时钟换成假的——否则「p95=30s」要真等 30s。
     """
     now = {"t": 10_000.0}
-    monkeypatch.setattr(W._BULK, "_clock", lambda: now["t"])
+    prev = W._BULK.configure_clock(lambda: now["t"])
+    request.addfinalizer(lambda: W._BULK.configure_clock(prev))
     for ms in ms_list:
         with W._BULK.control(label="probe"):
             now["t"] += ms / 1000.0
@@ -123,10 +124,12 @@ def _run_two_rounds(
     return logs, calls, prevs
 
 
-def test_slow_control_plane_lowers_yield_to_never_and_says_why(monkeypatch, tmp_path: Path) -> None:
+def test_slow_control_plane_lowers_yield_to_never_and_says_why(
+    monkeypatch, request: pytest.FixtureRequest, tmp_path: Path
+) -> None:
     """★ 功能性：p95 远超阈值 ⇒ 就地降到 never 语义 + 一行原因 + 退出还原。"""
     W._BULK.reset()
-    _seed_p0_ms(monkeypatch, [1_100.0] * 19 + [30_300.0])  # n=20 ⇒ p95=30300ms
+    _seed_p0_ms(request, [1_100.0] * 19 + [30_300.0])  # n=20 ⇒ p95=30300ms
     logs, calls, prevs = _run_two_rounds(monkeypatch, tmp_path)
 
     lowered = [c for c in calls if c.get("after_sec") == float("inf")]
@@ -142,19 +145,23 @@ def test_slow_control_plane_lowers_yield_to_never_and_says_why(monkeypatch, tmp_
     )
 
 
-def test_a_fast_control_plane_never_triggers_the_downgrade(monkeypatch, tmp_path: Path) -> None:
+def test_a_fast_control_plane_never_triggers_the_downgrade(
+    monkeypatch, request: pytest.FixtureRequest, tmp_path: Path
+) -> None:
     """控制面健康（p95 在阈值内）⇒ 一次都不降（降级是**一次性**的，误触发就没法回）。"""
     W._BULK.reset()
-    _seed_p0_ms(monkeypatch, [80.0] * 20)
+    _seed_p0_ms(request, [80.0] * 20)
     logs, calls, _prevs = _run_two_rounds(monkeypatch, tmp_path)
     assert not any(c.get("after_sec") == float("inf") for c in calls), f"健康会话被误关：{calls}"
     assert not any("让路自适应关闭" in m for m in logs)
 
 
-def test_bulk_yield_never_skips_the_adaptive_check_entirely(monkeypatch, tmp_path: Path) -> None:
+def test_bulk_yield_never_skips_the_adaptive_check_entirely(
+    monkeypatch, request: pytest.FixtureRequest, tmp_path: Path
+) -> None:
     """`--bulk-yield never` 起步就不需要自适应（再关一次是无信息增量的日志噪声）。"""
     W._BULK.reset()
-    _seed_p0_ms(monkeypatch, [1_100.0] * 19 + [30_300.0])
+    _seed_p0_ms(request, [1_100.0] * 19 + [30_300.0])
     logs, calls, _prevs = _run_two_rounds(monkeypatch, tmp_path, bulk_yield="never")
     # 起步装配本身就是 `after=inf`（`_bulk_yield_params("never")`），区分「装配」与「自适应降级」
     # 看的是**总预算**：装配传 `None`，降级传 0（见上面那条用例）。

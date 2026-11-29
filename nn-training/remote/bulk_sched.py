@@ -114,7 +114,7 @@ class BulkScheduler:
     def __init__(
         self,
         *,
-        clock: Any = time.time,
+        clock: Callable[[], float] = time.time,
         log: Any = None,
         wait_step_sec: float = BULK_WAIT_STEP_SEC,
         yield_budget_sec: float = PAUSE_BUDGET_SEC,
@@ -181,6 +181,12 @@ class BulkScheduler:
     def set_log(self, log: Any) -> None:
         """注入日志函数（worker 在进入循环时把现场日志交给调度器）。"""
         self._log = log
+
+    def configure_clock(self, clock: Callable[[], float]) -> Callable[[], float]:
+        """切换时钟并返回旧 callable，供调用方在退出时精确还原。"""
+        prev = self._clock
+        self._clock = clock
+        return prev
 
     def set_wait_observer(
         self, observer: Callable[[], None] | None
@@ -409,12 +415,14 @@ class BulkScheduler:
         return float(self._clock()) - oldest
 
     def configure_yield_pacing(
-        self, *, budget_sec: float, step_sec: float
+        self, *, budget_sec: float | None = None, step_sec: float | None = None
     ) -> tuple[float, float]:
-        """切换让路预算/步长并返回旧值，供调用方在退出时精确还原。"""
+        """切换让路预算/步长并返回旧值；`None` 表示该侧不变。"""
         prev = (self._yield_budget, self._yield_step)
-        self._yield_budget = float(budget_sec)
-        self._yield_step = float(step_sec)
+        if budget_sec is not None:
+            self._yield_budget = float(budget_sec)
+        if step_sec is not None:
+            self._yield_step = float(step_sec)
         return prev
 
     def configure_yield(

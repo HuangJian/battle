@@ -2,13 +2,11 @@
   "e2e/test_autonomous_round_flow_e2e.py": 1,
   "e2e/test_loop_supervisor_integration.py": 2,
   "tests/remote/test_boot_wire_guard.py": 1,
-  "tests/remote/test_control_plane_bypass.py": 1,
   "tests/remote/test_http_split.py": 1,
   "tests/remote/test_pack_full.py": 1,
   "tests/remote/test_prefetch_adaptive.py": 1,
   "tests/remote/test_prefetch_proc.py": 1,
   "tests/remote/test_rollout_relay.py": 5,
-  "tests/remote/test_yield_adaptive.py": 1,
   "tests/tools/test_bootstrap_variant.py": 1,
   "tests/trainer/test_rollout_dispatch_resilience.py": 1,
   "tests/trainer/test_stream_collect_end.py": 1

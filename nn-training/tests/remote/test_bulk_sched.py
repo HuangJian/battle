@@ -471,6 +471,41 @@ def test_configure_yield_pacing_switches_and_restores(monkeypatch) -> None:
     assert s.configure_yield_pacing(budget_sec=prev[0], step_sec=prev[1]) == (0.01, 0.004)
 
 
+def test_configure_yield_pacing_can_change_only_step(monkeypatch) -> None:
+    """公开节奏接缝可只改步长，预算保持不动且可精确还原。"""
+    s = _sched(yield_budget_sec=0.01, yield_step_sec=0.03)
+    prev = s.configure_yield_pacing(step_sec=0.004)
+    assert prev == (0.01, 0.03)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("remote.bulk_sched.time.sleep", sleeps.append)
+    with s.slot(BULK_P1_CRITICAL, label="result") as tok, s.control(label="/jobs/x/status"):
+        spent = s.pause_if_needed(tok)
+
+    assert spent == pytest.approx(0.01)
+    assert sleeps == pytest.approx([0.004, 0.004, 0.002])
+    assert s.configure_yield_pacing(budget_sec=prev[0], step_sec=prev[1]) == (0.01, 0.004)
+
+
+def test_configure_clock_switches_and_restores() -> None:
+    """公开时钟接缝立即生效并返回旧 callable，控制面记账走真实路径。"""
+    now = [10.0]
+    fake = [12.0]
+    s = _sched(clock=lambda: now[0])
+    prev = s.configure_clock(lambda: fake[0])
+    assert prev() == 10.0
+
+    with s.control(label="probe"):
+        fake[0] += 2.0
+    assert s.stats()["p0_rt_ms_max"] == pytest.approx(2000.0)
+
+    s.configure_clock(prev)
+    s.reset()
+    with s.control(label="probe"):
+        now[0] += 1.0
+    assert s.stats()["p0_rt_ms_max"] == pytest.approx(1000.0)
+
+
 def test_no_yield_when_no_control(monkeypatch):
     """没有控制面在途 ⇒ 让路点零成本（不能让每次分片都睡一格）。
 

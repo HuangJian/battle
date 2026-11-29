@@ -29,6 +29,18 @@
 
 ---
 
+## §432 P0-8 第三十六刀：bulk 调度器步长与假时钟接缝（2026-11-29）
+
+`configure_yield_pacing` 支持只传 `step_sec`（`None` 侧不变），控制面旁路夹具据此把让路
+单步调到 0.1s；新增 `configure_clock` 切换时钟并返回旧 callable，自适应让路用例经公开
+`control()` 灌入假时钟样本。两处都用 finalizer 精确还原，真实让路循环、分位记账与 HTTP
+往返判据不变；构造器时钟类型顺手收紧为 `Callable[[], float]`。新接缝在旧生产上 **8 红**
+（3 个夹具 setup + 5 条能力缺失），补实现后 bulk 邻域与 G19 **75 passed**，Ruff 通过。
+G19 **18 / 13 → 16 / 11**，两个文件条目归零，relay 五处仍延期；`bulk_sched.py` 的
+`Any` **7 → 6** 并同步基线。完整 Python 门禁绿（63s），根门禁绿（18s），人工复审无行为发现。
+
+---
+
 ## §431 P0-8 第三十五刀：batch 台账计数与健康行接缝（2026-11-29）
 
 `test_batch_store_txn` 不再替换 `BatchStore._publish`，只在公开 `os.replace` 边界按目标

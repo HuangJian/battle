@@ -44,7 +44,7 @@
     "hub/worker_pulse.py": 4,
     "remote/artifacts.py": 6,
     "remote/bc_job.py": 3,
-    "remote/bulk_sched.py": 7,
+    "remote/bulk_sched.py": 6,
     "remote/bundle.py": 1,
     "remote/child_proc.py": 1,
     "remote/cloud_pool.py": 10,
