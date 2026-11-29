@@ -139,9 +139,16 @@ frozen `BackendProbes` / `BACKENDS`；`job_shell` 的 payload/code 落地、权�
 改为替换公开端口，G19 **141 / 62 → 132 / 61**；显式 backend/device、零下载拒单与 auto 探测契约不变。
 全文 → `docs/nn/engineering.md` §406。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_offline_bc_course` 7 · …），
-并区分可迁移的实现接缝与第三方/实例线程入口。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406。
+**2026-11-29 增量（P0-8 第十一刀，BC 执行公开端口）**：`offline_boot.BootPorts` 增加
+`bc_code_ready` / `run_bc_once`，代码就绪探针、课程级 BC 与空档 BC 都在调用点动态读端口；
+`.pyfrag` 源码与生成物同步，保持 standalone 的 NamedTuple 装载契约。两个 BC 测试文件的
+11 处私有 patch 全部改为 `BOOT._replace(...)`，G19 **132 / 61 → 121 / 60**；BC 课程筛选、
+hold 互斥、best-effort 异常消化与执行顺序不变。全文 → `docs/nn/engineering.md` §407。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_offline_eval_wiring` 6 ·
+`test_control_pool` 6 · `test_soft_hold_prefetch` 6 · …），并区分可迁移的实现接缝与
+第三方/实例线程入口。全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 /
+§406 / §407。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

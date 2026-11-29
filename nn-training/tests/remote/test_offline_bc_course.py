@@ -27,6 +27,10 @@ def _ready(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ob, "worker_id_of", lambda work, log: "w1")
 
 
+def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
+    monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(**fields))
+
+
 def _row(**kw: Any) -> dict:
     base = {"course": "bc1", "kind": "bc", "state": "ready", "bc_owner": "", "bc_job": ""}
     base.update(kw)
@@ -90,7 +94,7 @@ def test_run_bc_course_bootstraps_code_before_the_first_job(
 ) -> None:
     """冷启动：没有任务包时也要能从 hub `/code` 取到同一权威源的代码。"""
     _ready(monkeypatch)
-    monkeypatch.setattr(ob, "_bc_code_ready", lambda: False)
+    _boot(monkeypatch, bc_code_ready=lambda: False)
     rows = [_row(), _row(state="completed")]
     monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [rows.pop(0)])
     seen: dict[str, Any] = {}
@@ -99,7 +103,7 @@ def test_run_bc_course_bootstraps_code_before_the_first_job(
         seen.update(pack=pack, **kw)
 
     monkeypatch.setattr(ob, "ensure_code", fake_ensure)
-    monkeypatch.setattr(ob, "_run_bc_once", lambda *a, **kw: 1)
+    _boot(monkeypatch, run_bc_once=lambda *a, **kw: 1)
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 0
     assert seen["pack"] is None
     assert seen["hub"] == "http://hub" and seen["token"] == "t"
@@ -118,7 +122,7 @@ def test_run_bc_course_stops_on_a_completed_course_row(
         touched.append(1)
         return 1
 
-    monkeypatch.setattr(ob, "_run_bc_once", boom)
+    _boot(monkeypatch, run_bc_once=boom)
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 0
     assert touched == []
 
@@ -135,7 +139,7 @@ def test_run_bc_course_drains_until_the_course_is_completed(
         seen.append(course)
         return 1
 
-    monkeypatch.setattr(ob, "_run_bc_once", run_once)
+    _boot(monkeypatch, run_bc_once=run_once)
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 0
     assert seen == ["bc1"]
 
@@ -147,8 +151,9 @@ def test_run_bc_course_leaves_a_course_owned_by_another_worker(
     monkeypatch.setattr(
         ob, "fetch_task_list", lambda *a, **kw: [_row(bc_owner="w2", bc_job="j1")]
     )
-    monkeypatch.setattr(
-        ob, "_run_bc_once", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该领"))
+    _boot(
+        monkeypatch,
+        run_bc_once=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该领")),
     )
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 0
 
@@ -158,8 +163,9 @@ def test_run_bc_course_rejects_a_rl_row_with_the_same_name(
 ) -> None:
     _ready(monkeypatch)
     monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [_row(kind="rl")])
-    monkeypatch.setattr(
-        ob, "_run_bc_once", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该领"))
+    _boot(
+        monkeypatch,
+        run_bc_once=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该领")),
     )
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 0
 
@@ -178,7 +184,7 @@ def test_run_bc_course_propagates_a_job_failure(
 ) -> None:
     _ready(monkeypatch)
     monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [_row()])
-    monkeypatch.setattr(ob, "_run_bc_once", lambda *a, **kw: -1)
+    _boot(monkeypatch, run_bc_once=lambda *a, **kw: -1)
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 1
 
 

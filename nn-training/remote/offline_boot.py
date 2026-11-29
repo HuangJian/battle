@@ -244,7 +244,7 @@ CODE_DIR = "/tmp/worker-code"
 #: （磁盘已是新版、`sys.modules` 里还是 08:09 那版，于是「看着新的、跑着旧的」）。
 #: notebook 打 `getattr(offline_boot, "BOOT_SELF", "<missing>")`，旧模块会显示 `<missing>`。
 #: **改本文件时把末位 +1**（纯人读约定，没有代码读它做判断）。
-BOOT_SELF = "boot-2026-11-22a"
+BOOT_SELF = "boot-2026-11-29a"
 
 #: 产物目录的三件「续跑真值」（与 `remote/artifacts.py::ArtifactStore` 逐字相同；测试守）。
 #: 三件齐全 = 本机有可续跑的产物（plan/offline-rerun-local-first §3 的判据）。
@@ -438,16 +438,13 @@ def _load_tailscale_boot() -> Any:
 
 
 class BootPorts(NamedTuple):
-    """离线引导「与这台机器打交道」的五步（P0-8 端口对象，2026-11-28）。
+    """离线引导「与这台机器打交道」的七步（P0-8 端口对象，2026-11-28）。
 
     本模块是 **standalone 运输单元**（notebook 从 GitHub raw 拉单个文件），所以协作者都是
-    本文件里的模块级函数 —— 测试面只能用 `monkeypatch.setattr(offline_boot, "_run_batch", …)`
-    打桩（两个文件 18 处），等于把五个私有名冻结成 API。
+    本文件里的模块级函数。端口把这些实现收成字段，缺省装配在 `12_entry`，测试改一个字段
+    只换自己关心的那一步：
 
-    端口只把这五步收成字段：缺省实现在本文件，装配行在 `12_entry`（那里五个实现都已定义），
-    用例改一个字段只换自己关心的那一步：
-
-        monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_batch=fake))
+        monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_bc_once=fake))
 
     ★ 为什么是 `NamedTuple` 而不是 `dataclass(frozen=True)`：本模块会被 `spec_from_file_location`
       **不注册 `sys.modules`** 地装载（`test_module_imports_without_remote_on_sys_path` 就是这么
@@ -470,6 +467,10 @@ class BootPorts(NamedTuple):
     run_batch: Callable[[BatchRunSpec], int]
     #: `_explicit_leases`：点名腿先 claim 再取包（单个真源是 hold）。
     explicit_leases: Callable[[dict, dict, Callable[[str], None]], dict]
+    #: `_bc_code_ready`：包内 worker 是否已可导入（BC 冷启动判据）。
+    bc_code_ready: Callable[[], bool]
+    #: `_run_bc_once`：领一份 BC 作业并跑完 → 处理了几份。
+    run_bc_once: Callable[..., int]
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -4100,7 +4101,7 @@ def _ensure_bc_code(hub: str, token: str, log: Callable[[str], None]) -> None:
     （任务包 → hub `/code` → 本机产物；本次 `pack=None`），把代码铺进 `CODE_DIR` 后再
     导入 `remote.worker`。
     """
-    if _bc_code_ready():
+    if BOOT.bc_code_ready():
         return
     log("BC：本机还没有包内代码 ⇒ 从 hub /code 取一份（与 RL 任务包同一权威源）")
     ensure_code(None, log, hub=hub, token=token)
@@ -4118,7 +4119,7 @@ def _run_bc_once(
 
     `course` 非空 ⇒ 只领这门的 BC job（课程级 drain 用）；空 ⇒ 旧行为（任意 BC job）。
 
-    **独立函数 = 注入点**：单测 patch 它，不在单测里拉包内代码 / 不起网络。
+    **公开端口 = 注入点**：单测替换 `BOOT.run_bc_once`，不在单测里拉包内代码 / 不起网络。
 
     代理 = 包内 `remote.worker.worker_loop(once=True, role="offline")`：它自己 peek →
     claim → `run_one_round`（**同一套单 job 生命周期**，不与协作盘另写一份）。归属闸
@@ -4193,7 +4194,7 @@ def run_bc_course(
     有人占着 RL 课时 BC 课永远排在后面。现在 `/offline/tasks` 把 BC 课列成 `kind=bc` 的
     普通课程行，`_run_batch` 按同一排序执行它，本函数就是它的执行腿：
 
-      · 反复调 `_run_bc_once(course=…)` 领**这门课**的 BC job（hub 的 `bc-exclusive.json`
+      · 反复调 `BOOT.run_bc_once(course=…)` 领**这门课**的 BC job（hub 的 `bc-exclusive.json`
         是课程级独占锁，同一时刻只有一台盘能跑）；
       · 一份 job 跑完立刻再问（`accept_result` 会 clear 课程的 BC 独占与进度锚，不占 900s）；
       · 课程 `completed` / `not_offline` / 被别的盘独占 / 停机 / 会话预算用尽 ⇒ 返回 0
@@ -4263,7 +4264,7 @@ def run_bc_course(
         except Exception as e:
             log(f"BC 课程 {course}：代码引导异常（{type(e).__name__}: {e}）⇒ 本课收工")
             return 1
-        done = _run_bc_once(cfg, hubs[0], token, log, course=course)
+        done = BOOT.run_bc_once(cfg, hubs[0], token, log, course=course)
         if done < 0:
             log(f"BC 课程 {course}：本份 job 失败（rc={done}）⇒ 停止本课")
             return 1
@@ -4317,7 +4318,7 @@ def try_take_bc_job(
         log("BC：本机还没有包内代码（先跑一门课 / 用任务包引导）——这一拍不领")
         return ""
     try:
-        done = _run_bc_once(cfg, hubs[0], token, log)
+        done = BOOT.run_bc_once(cfg, hubs[0], token, log)
     except SystemExit as e:  # 设备探测 FATAL 走 SystemExit：同样是「这条腿不致命」
         log(f"BC 领取/执行失败（不致命，不影响课程主循环）：SystemExit: {e.code}")
         return ""
@@ -4331,14 +4332,16 @@ def try_take_bc_job(
 
 
 # ═══ part 12/12: 12_entry — 入口：run（三步曲编排）+ _redact ═══
-#: 缺省端口：五个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch`），
-#: 这一行是它们在本模块唯一的点名处。
+#: 缺省端口：七个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
+#: `11_bc`），这一行是它们在本模块唯一的点名处。
 BOOT = BootPorts(
     load_deliverable=_load_deliverable,
     load_tailscale_boot=_load_tailscale_boot,
     post_json=_post_json,
     run_batch=_run_batch,
     explicit_leases=_explicit_leases,
+    bc_code_ready=_bc_code_ready,
+    run_bc_once=_run_bc_once,
 )
 
 

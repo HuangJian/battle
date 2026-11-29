@@ -1,7 +1,7 @@
 """tests/remote/test_offline_bc_leg.py — ★M5：自主腿的 BC 通道（`plan/worker-type-dispatch-model` §3-M5 / Q5 / 需求 7）。
 
 守卫的是**闸与接线形状**，不是训练：真实执行链在包内（`remote.worker.worker_loop`），
-所以用例把 `_run_bc_once` 当注入点（它的返回值就是「跑了几份」）：
+所以用例把 `BOOT.run_bc_once` 当注入点（它的返回值就是「跑了几份」）：
 
   * `holding=True`（本盘还带着课程 hold）⇒ **一枪不发**（Q5 的 hold × BC 互斥）；
   * hub 地址 / token / 包内代码任一缺 ⇒ 不领（best-effort 腿，绝不打断课程主循环）；
@@ -31,6 +31,10 @@ def _ready(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, hub: str = "http:
     monkeypatch.setattr(ob, "CODE_DIR", str(code))
 
 
+def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
+    monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(**fields))
+
+
 def test_holding_worker_never_takes_bc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Q5：带 hold 的盘不去领 BC（连注入点都不该被摸到）。"""
     _ready(monkeypatch, tmp_path)
@@ -40,7 +44,7 @@ def test_holding_worker_never_takes_bc(monkeypatch: pytest.MonkeyPatch, tmp_path
         touched.append(1)
         raise AssertionError("带 hold 的盘不许走到执行面")
 
-    monkeypatch.setattr(ob, "_run_bc_once", boom)
+    _boot(monkeypatch, run_bc_once=boom)
     assert ob.try_take_bc_job({}, {"HUB_TOKEN": "t"}, lambda _m: None, holding=True) == ""
     assert touched == []
 
@@ -66,10 +70,10 @@ def test_takes_bc_through_the_injection_point(
 ) -> None:
     """领到 ⇒ 摘要一行（含份数与 hub）；没领到（0 份）⇒ 空串。"""
     _ready(monkeypatch, tmp_path)
-    monkeypatch.setattr(ob, "_run_bc_once", lambda cfg, hub, token, log: 2)
+    _boot(monkeypatch, run_bc_once=lambda cfg, hub, token, log: 2)
     got = ob.try_take_bc_job({}, {"HUB_TOKEN": "t"}, lambda _m: None)
     assert "2" in got and "http://hub" in got, got
-    monkeypatch.setattr(ob, "_run_bc_once", lambda cfg, hub, token, log: 0)
+    _boot(monkeypatch, run_bc_once=lambda cfg, hub, token, log: 0)
     assert ob.try_take_bc_job({}, {"HUB_TOKEN": "t"}, lambda _m: None) == ""
 
 
@@ -83,7 +87,7 @@ def test_failure_is_swallowed_and_logged(
     def boom(*a: Any, **kw: Any) -> int:
         raise RuntimeError("hub 掉线")
 
-    monkeypatch.setattr(ob, "_run_bc_once", boom)
+    _boot(monkeypatch, run_bc_once=boom)
     assert ob.try_take_bc_job({}, {"HUB_TOKEN": "t"}, lines.append) == ""
     assert any("RuntimeError" in ln and "hub 掉线" in ln for ln in lines), lines
 

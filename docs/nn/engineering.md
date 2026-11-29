@@ -29,6 +29,22 @@
 
 ---
 
+## §407 P0-8 第十一刀：BC 执行腿改打 `BootPorts` 公开端口（2026-11-29）
+
+`offline_boot.BootPorts` 新增 `bc_code_ready` / `run_bc_once` 两个字段，由 `12_entry.pyfrag`
+装配原实现；`_ensure_bc_code()` 动态读取 `BOOT.bc_code_ready()`，课程级 BC 与空档 BC 都动态
+读取 `BOOT.run_bc_once(...)`。测试统一用 `BOOT._replace(...)` 替换冻结端口，不再 patch
+`_bc_code_ready` / `_run_bc_once`；NamedTuple 仍适配 standalone 的 `spec_from_file_location`
+装载方式，生成物仍只由 12 个 `.pyfrag` 重建，运行期行为与 BC 课程筛选参数不变。
+
+`test_offline_bc_course.py` 的 7 处与关联 `test_offline_bc_leg.py` 的 4 处私有 patch 归零，
+G19 **132 / 61 → 121 / 60**。先写新端口测试并确认旧实现报 unexpected fields（红），再补生产
+端口；聚焦回归 **74 passed**，生成物对账与私有 patch 基线门禁绿。完整 Python 门禁
+（ruff / mypy / pytest）绿，canonical 全量 pytest（`tests/ + e2e/`）**7096 passed / 4 skipped**；
+根 `bun run check` 绿（TS **2867 pass / 16 skip / 0 fail**）；独立只读审查无具体发现。
+
+---
+
 ## §406 P0-8 第十刀：后端探针与物料步骤改打公开端口（2026-11-29）
 
 `remote/bc_job.py` 的框架可用性探针收进 frozen `BackendProbes` / `BACKENDS`，
