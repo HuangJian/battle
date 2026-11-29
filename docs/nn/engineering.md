@@ -29,6 +29,22 @@
 
 ---
 
+## §411 P0-8 第十五刀：离线取件与容量判据改打公开接缝（2026-11-29）
+
+`test_offline_local_first.py` 的两处 `_fetch_guarded` patch 改打既有 `BootPorts`：替身照公开
+`FetchSpec` / `fetch_guarded(spec)` 形状装载，`ensure_code` 的「包内有代码就零下载、缺件才取
+hub 并写成权威」判据不变。三处 `_free_bytes` patch 改打新增的公开 `free_bytes`；`_why_unusable`
+动态经它读容量，旧私有实现保留为默认腿，容量不足与读不到时的回落措辞均不变。新增直接用例钉住
+公开入口读取 `disk_usage.free` 与 `OSError → None`，不只验证「替换得动」。
+
+先确认三条容量用例在旧实现上 **3 红**（没有公开 `free_bytes`），两条取件用例走既有端口即绿；
+补齐实现后聚焦 **84 passed**，ruff check 与 G19 均绿。G19 基线 **102 / 56 → 97 / 55**，该测试
+文件条目归零。独立审查的两条低风险意见已处理：私有实现注释不再宣称自己是注入口，并补上
+「容量读不到 → 网络根回落」的下游断言。完整 Python 门禁绿（**7099 passed / 4 skipped**），根
+`bun run check` 绿（TS **2867 pass / 16 skip / 0 fail**）。
+
+---
+
 ## §410 P0-8 第十四刀：云机停机与 bulk 让路改打公开接缝（2026-11-29）
 
 `remote.worker.release_cloud_machine` 成为云机停机的公开调用点，`_poll_halt` 动态经它落地；

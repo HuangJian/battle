@@ -25,6 +25,7 @@ import sys
 import urllib.error
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -429,11 +430,16 @@ def test_hub_code_is_fetched_only_when_the_pack_has_none(
     pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=CODE_B)
     fetched: list[str] = []
 
-    def fake_fetch(url: str, *a: object, **k: object) -> bytes:
-        fetched.append(url)
+    def fake_fetch(spec: ts.FetchSpec) -> bytes:
+        fetched.append(spec.url)
         return CODE_A
 
-    monkeypatch.setattr(offline_boot, "_fetch_guarded", fake_fetch)
+    fetcher = SimpleNamespace(FetchSpec=ts.FetchSpec, fetch_guarded=fake_fetch)
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(load_tailscale_boot=lambda: fetcher),
+    )
     code_dir = _code_dir(tmp_path)
     try:
         offline_boot.ensure_code(pack, _quiet, code_dir, dest=dest, hub="http://hub", token="t")
@@ -448,7 +454,12 @@ def test_hub_code_becomes_the_authority_when_the_pack_has_none(
     """包缺件（老包）⇒ 用 hub 那份，**并把它写成这一段的权威**（产物目录 + manifest）。"""
     dest = _artifacts(tmp_path / "run", code=CODE_B)
     pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=None)
-    monkeypatch.setattr(offline_boot, "_fetch_guarded", lambda *a, **k: CODE_A)
+    fetcher = SimpleNamespace(FetchSpec=ts.FetchSpec, fetch_guarded=lambda _spec: CODE_A)
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(load_tailscale_boot=lambda: fetcher),
+    )
     logs: list[str] = []
     code_dir = _code_dir(tmp_path)
     try:
@@ -844,6 +855,29 @@ def test_usable_local_root_gets_no_reason_and_is_created(tmp_path: Path) -> None
 # ──────────────── 持久面容量判据 B2（plan/offline-local-disk-first §3.2/§8） ────────────────
 
 
+def test_free_bytes_reads_capacity_and_swallows_os_errors(monkeypatch) -> None:
+    monkeypatch.setattr(
+        deliverable_mod.shutil, "disk_usage", lambda _path: SimpleNamespace(free=123)
+    )
+    assert deliverable_mod.free_bytes(Path("/disk")) == 123.0
+
+    def unreadable(_path: Path) -> None:
+        raise OSError("gone")
+
+    monkeypatch.setattr(deliverable_mod.shutil, "disk_usage", unreadable)
+    assert deliverable_mod.free_bytes(Path("/disk")) is None
+
+
+def test_unreadable_capacity_falls_back_to_the_net_side(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _path: None)
+    cfg = {"course": "c5-gae", "work_dir": str(tmp_path / "w"), "local_root": str(tmp_path / "local")}
+    got, why = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=100)
+    assert got == offline_boot.net_artifacts_dir(cfg, "c5-gae", multi=False)
+    assert "容量读不到" in why
+
+
 def test_artifact_budget_scales_with_the_segment_length() -> None:
     """B2 的算式：轮数 × 每轮估算 × 余量比值；取不到轮数 ⇒ 缺省段长（**不猜负数**）。"""
     need = deliverable_mod.artifact_need_bytes
@@ -861,10 +895,10 @@ def test_local_disk_too_small_for_the_segment_falls_back_to_the_net_side(
     """★ B2：本地盘装不下**这一段的产物** ⇒ 回落网络侧产物根，成因里带 free/need。
 
     「装不下」而不是「写不进」：产物根落本地盘之后段中盘满没有等价逃生门（scratch 两个候选盘
-    各有自己的容量闸），所以这一判据必须在**开段前**做——`_free_bytes` 是它的注入缝（真盘读数
+    各有自己的容量闸），所以这一判据必须在**开段前**做——`free_bytes` 是它的注入缝（真盘读数
     在这里不可能凑出「刚好装不下」）。
     """
-    monkeypatch.setattr(deliverable_mod, "_free_bytes", lambda _p: 100_000_000.0)  # 100MB
+    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _p: 100_000_000.0)  # 100MB
     cfg = {"course": "c5-gae", "work_dir": str(tmp_path / "w"), "local_root": str(tmp_path / "local")}
     got, why = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=100)
     assert got == offline_boot.net_artifacts_dir(cfg, "c5-gae", multi=False)
@@ -878,7 +912,7 @@ def test_a_longer_segment_needs_more_room(tmp_path: Path, monkeypatch: pytest.Mo
     长段被推去网络盘、短段留在本地盘——「段长进了判据」的可观测面。"""
     local = tmp_path / "local"
     cfg = {"course": "c5-gae", "work_dir": str(tmp_path / "w"), "local_root": str(local)}
-    monkeypatch.setattr(deliverable_mod, "_free_bytes", lambda _p: 5_000_000_000.0)  # 5GB
+    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _p: 5_000_000_000.0)  # 5GB
     got, why = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=100)
     assert (got, why) == (local, "")
     got_long, why_long = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=5000)
@@ -889,7 +923,7 @@ def test_run_one_course_falls_back_and_says_so_when_the_disk_is_too_small(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """端到端：容量不够 ⇒ `--artifacts` 指网络侧产物根 + 一行 WARN（拍板-2 的响亮口径）。"""
-    monkeypatch.setattr(deliverable_mod, "_free_bytes", lambda _p: 100_000_000.0)
+    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _p: 100_000_000.0)
     logs: list[str] = []
     argv, _calls = _run_course(tmp_path, monkeypatch, pack=None, log_sink=logs)
     assert argv[:2] == ["--artifacts", str(tmp_path / "w" / "run")]

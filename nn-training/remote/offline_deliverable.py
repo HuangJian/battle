@@ -186,13 +186,17 @@ def artifact_need_bytes(rounds: int) -> float:
 def _free_bytes(path: Path) -> float | None:
     """`path` 所在设备的可用字节；读不到（路径消失/`statvfs` 不可用）⇒ `None`（**不抛**）。
 
-    独立成函数是为了给用例一个**注入缝**：容量判据只能靠真实盘读数，而用例必须能确定性地
-    造出「盘满」（先例 = `common/scratch.free_bytes`，那边同样是可 patch 的一层薄壳）。
+    这是公开 `free_bytes` 的默认实现；调用与测试替换都应走公开入口。
     """
     try:
         return float(shutil.disk_usage(path).free)
     except OSError:
         return None
+
+
+def free_bytes(path: Path) -> float | None:
+    """公开的可用容量读入口；私有实现保留为默认落地腿。"""
+    return _free_bytes(path)
 
 
 def _why_unusable(root: Path, need_bytes: float = 0.0) -> str:
@@ -210,7 +214,7 @@ def _why_unusable(root: Path, need_bytes: float = 0.0) -> str:
     except OSError as e:
         return f"{type(e).__name__}: {e}"
     if need_bytes > 0:
-        free = _free_bytes(root)
+        free = free_bytes(root)
         if free is None:
             return f"容量读不到（{root}）"
         if free < float(need_bytes):

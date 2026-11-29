@@ -166,10 +166,18 @@ Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip /
 **7097 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip / 0 fail**，独立审查无发现。
 全文 → `docs/nn/engineering.md` §410。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_offline_local_first` 5 ·
-`test_rollout_relay` 5 · `test_bc_xla` 5 · `test_hub_push_dispatch` 4 · `test_job_round_split` 4 ·
-`test_wire_reroll` 4），并区分可迁移的实现接缝与第三方/实例线程入口。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410。
+**2026-11-29 增量（P0-8 第十五刀，离线取件/容量公开接缝）**：`test_offline_local_first` 的
+两处 `_fetch_guarded` 改打既有 `BootPorts.load_tailscale_boot`，替身保留公开 `FetchSpec` 形状；
+三处 `_free_bytes` 改打新增 `offline_deliverable.free_bytes`，`_why_unusable` 动态调用它，旧私有
+实现仍作默认腿。三条容量用例先红；聚焦 **84 passed**，G19 **102 / 56 → 97 / 55**，该文件归零。完整 Python 门禁
+**7099 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip / 0 fail**；独立审查两条低风险意见
+已补齐（旧注入口注释与容量读不到的下游回落断言）。
+全文 → `docs/nn/engineering.md` §411。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_bc_xla` 5 ·
+`test_hub_push_dispatch` 4 · `test_job_round_split` 4 · `test_wire_reroll` 4）；`test_rollout_relay`
+的 5 处已在 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口）。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
