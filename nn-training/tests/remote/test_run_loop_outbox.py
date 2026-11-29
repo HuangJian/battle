@@ -35,10 +35,9 @@ from remote.deliver_outbox import LocalOutboxDeliverer, read_state, round_path
 from remote.deliver_proc import make_deliverer
 from remote.plan_handoff import RunSetup
 from remote.run_loop import run_standalone
+from tests.helpers.run_fixtures import FakeRunJob, quiet
 from tests.remote.test_offline_deliver import RUN, _make_artifacts
 from tests.remote.test_run_loop import (
-    _FakeRunJob,
-    _quiet,
     _run,
     _warm_code_cache,
 )
@@ -61,12 +60,12 @@ def test_run_standalone_with_outbox_writes_rounds_and_constructs_no_http_leg(
     res = run_standalone(
               RunSetup(
                   artifacts_dir=art,
-                  run_job_fn=_FakeRunJob(tmp_path),
+                  run_job_fn=FakeRunJob(tmp_path),
                   device="cpu",
                   code_cache_dir=_warm_code_cache(tmp_path),
                   outbox_dir=out,
                   deliver=False,
-                  log=_quiet,
+                  log=quiet,
               )
           )
     planned = planned_iters(plan)
@@ -133,7 +132,7 @@ def test_make_deliverer_builds_an_outbox_leg_without_any_hub_credentials(tmp_pat
         artifacts_dir=root,
         outbox_dir=out,
         mode="thread",
-        log=_quiet),
+        log=quiet),
     )
     assert isinstance(leg, LocalOutboxDeliverer)
     leg.start()
@@ -147,7 +146,7 @@ def test_make_deliverer_builds_an_outbox_leg_without_any_hub_credentials(tmp_pat
 
     assert (
         make_deliverer(
-            FactorySpec(hub_url="", hub_token="", run_id=RUN, artifacts_dir=root, log=_quiet)
+            FactorySpec(hub_url="", hub_token="", run_id=RUN, artifacts_dir=root, log=quiet)
         )
         is None
     ), "没有 outbox 也没有 hub ⇒ 这条腿不存在（旧语义不变）"
@@ -181,7 +180,7 @@ def test_outbox_leg_reaches_the_body_through_the_parts_module(tmp_path: Path) ->
         artifacts_dir=root,
         run_id=RUN,
         parts=_Noop(),
-        log=_quiet),
+        log=quiet),
     )
     assert leg.sync() == 0
     assert not round_path(tmp_path / "outbox", 1).exists()

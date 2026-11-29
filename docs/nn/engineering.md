@@ -29,6 +29,32 @@
 
 ---
 
+## §461 P0-8 第四十五刀：offline-deliver 共享夹具退出私有 import（2026-11-30）
+
+`hub.store.make_job_store` 成为磁盘任务库的公开构造边界；`remote.deliver_worker.write_status`
+接管原私有状态写入函数，三处生产调用与消费测试同步转正，不留兼容别名。共享
+`tests.helpers.hub_server` 只从 `hub.store` / `hub.server` 消费公开 API，以结构协议声明用到的
+store 能力；HTTP helper 保留 Bearer、额外头、10 秒超时与 HTTPError JSON 回退。
+
+`test_offline_deliver` / `test_run_loop` / `test_round_forms` / `test_run_loop_outbox` /
+`test_wait_starvation` 与自主轮 e2e 改从 `tests.helpers.hub_server` / `run_fixtures` 取夹具，
+run-loop 原测试模块删除重复定义。`prepare_run` 的计划、清单、首个 result 与相对路径文件字节
+逐项与旧夹具一致；`FakeRunJob` 仍解真实 payload 并核对 init 权重 sha。没有把私有构造器或
+跨测试私有 import 搬进零基线 helper。
+
+公开名测试先在旧生产上确认收集失败；直接受影响行为回归 **121 passed**，状态写入单测
+**1 passed**，G21/文本守卫 **7 passed**，deliver worker / hub 结构邻域 **63 passed**，自主轮
+e2e **3 passed**，改动文件 Ruff 与 mypy（12 文件）通过，完整 Python 门禁通过（88s），
+根 `bun run check` 通过（23s），`bun run build` 通过（1s）。`test_offline_deliver` 与
+`test_round_forms` 条目归零，outbox / wait 与自主轮 e2e 同步降档；全仓私有 import
+**252/127 → 237/124**，monkeypatch 仍为 **2,126/262**，私有属性赋值仍为 **407/92**。
+
+**被否决**：① helper 直接 import `_JobStore` —— 只是把私有 import 换文件；② 给公开工厂加
+`now_fn` 等额外旋钮 —— 本刀只开构造边界，不扩张需求；③ 保留私有兼容别名 —— 会让测试继续
+有两条可走的路，公开化名存实亡。
+
+---
+
 ## §460 P0-8 第四十四刀：intent-probe 数据与训练接缝公开化（2026-11-30）
 
 `worker.train.intent_probe` 的 `_Split` / `_TrainSet` 转为公开 `Split` / `TrainSet`，

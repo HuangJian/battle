@@ -920,7 +920,7 @@ class LocalOutboxDeliverer(runtime.ThreadOwner):
     # ------------------------------------------------------------ 读面
 
     def status(self) -> dict:
-        """状态面（与 `DelivererLike.status()` 同形；`deliver_worker` 的 `_write_status` 读它）。"""
+        """状态面（与 `DelivererLike.status()` 同形；`deliver_worker` 的 `write_status` 读它）。"""
         with self._lock:
             done = [
                 it

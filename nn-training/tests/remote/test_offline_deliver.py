@@ -59,8 +59,8 @@ from remote.offline_deliver import (
 from remote.offline_deliver import main as deliver_main
 from remote.plan_handoff import RunSetup
 from remote.run_loop import run_plan_job
-from tests.remote.test_remote_ppo import _boot_server, _http
-from tests.remote.test_run_loop import _FakeRunJob, _prepare, _quiet
+from tests.helpers.hub_server import boot_hub, http_json
+from tests.helpers.run_fixtures import FakeRunJob, prepare_run, quiet
 
 
 @pytest.fixture(autouse=True)
@@ -210,7 +210,7 @@ def _deliverer(base: str, root: Path, *, token: str = "sekret", **kw: object) ->
     kw.setdefault("backup_grace", 0.0)
     return OfflineDeliverer(
         OfflineDelivererSpec(
-            base_url=base, token=token, run_id=RUN, artifacts_dir=root, log=_quiet, **kw  # type: ignore[arg-type]
+            base_url=base, token=token, run_id=RUN, artifacts_dir=root, log=quiet, **kw  # type: ignore[arg-type]
         )
     )
 
@@ -234,7 +234,7 @@ def _artifact_body(root: Path, it: int, *, run_id: str = RUN, fp: str = "") -> d
 
 def test_sync_pushes_backlog_lands_on_hub_and_does_not_touch_job_pool(tmp_path: Path) -> None:
     """每轮产物落到 `<job_root>/offline/<run>/it-NNN/`，且 **job 池一无所知**。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         d = _deliverer(base, root)
@@ -315,7 +315,7 @@ def test_backup_rewrites_a_round_whose_bytes_changed(tmp_path: Path) -> None:
 
 def test_backup_writes_nothing_when_everything_was_delivered(tmp_path: Path) -> None:
     """★ DoD-6（反探针）：补传全成功的一段 ⇒ 网络侧抽屉**连目录都不建**（常态零写入）。"""
-    base, _store, srv, th = _boot_server(tmp_path)
+    base, _store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         drawer = tmp_path / "net" / "backup"
@@ -354,7 +354,7 @@ def test_no_drawer_configured_means_no_backup(tmp_path: Path) -> None:
 
 def test_delivered_ledger_makes_redelivery_restart_safe(tmp_path: Path) -> None:
     """`delivered.json` 是唯一记账：**新会话**带着同一个目录接上时不重传已投递的轮次。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art", iters=(1, 2, 3))
         assert _deliverer(base, root).sync() == 3
@@ -386,7 +386,7 @@ def test_hub_unreachable_is_free_and_backlog_delivers_on_reconnect(
 
     # 中途连上了（同一目录、同一个 run）：放行真回环，让下面刚起的 server 能被连上
     hub_down.down = False
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         up = _deliverer(base, root)
         assert up.sync() == 3  # 积压补齐
@@ -693,7 +693,7 @@ def test_transport_exception_mid_batch_keeps_the_ledger_consistent(tmp_path: Pat
 
 def test_sync_cap_bounds_one_call_and_leftover_waits_for_next_round(tmp_path: Path) -> None:
     """积压再多也不把一次 `sync()` 拖成不可控的长调用（下轮继续）。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art", iters=(1, 2, 3, 4, 5))
         d = _deliverer(base, root, sync_cap=2)
@@ -711,11 +711,11 @@ def test_sync_cap_bounds_one_call_and_leftover_waits_for_next_round(tmp_path: Pa
 
 def test_run_id_traversal_is_rejected_and_writes_nothing(tmp_path: Path) -> None:
     """`run_id` 是 hub 上的目录名 ⇒ `../` 必须在入口被拒（否则就是任意文件写）。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         for bad in ("../evil", "..", "a/b", "C:evil", ".hidden", "x" * 65, ""):
-            status, body = _http(
+            status, body = http_json(
                 base,
                 "sekret",
                 OFFLINE_ARTIFACT_PATH,
@@ -732,11 +732,11 @@ def test_run_id_traversal_is_rejected_and_writes_nothing(tmp_path: Path) -> None
 
 def test_fingerprint_mismatch_is_rejected(tmp_path: Path) -> None:
     """传输损坏（声明指纹 ≠ 实收字节）必须**在入口**拦住，而不是让损坏权重进 eval/续跑。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         body = _artifact_body(root, 1, fp="f" * 64)
-        status, resp = _http(
+        status, resp = http_json(
             base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(body).encode("utf-8")
         )
         assert int(status) == 400
@@ -753,12 +753,12 @@ def test_row_fingerprint_mismatch_is_rejected(tmp_path: Path) -> None:
     这是节点自己产的证据（`ArtifactStore.checkpoint` 写完权重当场算的 sha）；两边对不上
     却收下，等于把一份自相矛盾的产物挂上 hub 的名义。
     """
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         body = _artifact_body(root, 1)
         body["row"] = {"it": 1, "weights_fp": "e" * 64}
-        status, resp = _http(
+        status, resp = http_json(
             base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(body).encode("utf-8")
         )
         assert int(status) == 400 and "账本行" in resp["error"]
@@ -773,15 +773,15 @@ def test_duplicate_artifact_keeps_the_first_write(tmp_path: Path) -> None:
 
     幂等重传必须是 200：409 会让节点把它当成失败、每轮把已投过的再传一遍。
     """
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         first = _artifact_body(root, 1)
         it_dir = store.offline_run_dir(RUN) / "it-001"
-        assert _http(base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(first).encode())[0] == 200
+        assert http_json(base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(first).encode())[0] == 200
         w1 = (it_dir / "weights.json").read_bytes()
 
-        status, resp = _http(
+        status, resp = http_json(
             base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(first).encode()
         )
         assert int(status) == 200 and resp["status"] == "duplicate"
@@ -803,19 +803,19 @@ def test_conflicting_artifact_is_409_and_never_overwrites(tmp_path: Path) -> Non
     """
     import hashlib
 
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         first = _artifact_body(root, 1)
         it_dir = store.offline_run_dir(RUN) / "it-001"
-        assert _http(base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(first).encode())[0] == 200
+        assert http_json(base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(first).encode())[0] == 200
         w1 = (it_dir / "weights.json").read_bytes()
 
         w2 = b'{"it":1,"w":999}'
         other = dict(first)
         other["weights_json"] = encode_weights_json(w2)  # 另一份字节
         other["weights_fp"] = hashlib.sha256(w2).hexdigest()
-        status, resp = _http(
+        status, resp = http_json(
             base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(other).encode()
         )
         assert int(status) == 409 and resp["status"] == "conflict"
@@ -854,13 +854,13 @@ def test_rowless_round_does_not_advance_the_active_weights(tmp_path: Path) -> No
     镜像/归档**照落**（它们是「算过什么」的证据），只有活动权重这一格被挡；
     判据看**请求体**的 `row`（落盘后的 `row.json` 无论真假都存在，反推不出来）。
     """
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         traj = store.jsonl_path.parent
         root = _make_artifacts(tmp_path / "art")
         rowless = _artifact_body(root, 1)
         rowless.pop("row")  # 起点形状：没有账本行
-        st, res = _http(
+        st, res = http_json(
             base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(rowless).encode()
         )
         assert int(st) == 200 and res["status"] == "accepted", res  # 权重照收
@@ -868,7 +868,7 @@ def test_rowless_round_does_not_advance_the_active_weights(tmp_path: Path) -> No
         assert not (traj / "weights.json").exists(), "无账本行不得推进活动权重"
         # 反向（防「这道断言恒真」）：带账本行的真轮次必须推进
         real = _artifact_body(root, 2)
-        st, res = _http(
+        st, res = http_json(
             base, "sekret", OFFLINE_ARTIFACT_PATH, "POST", data=json.dumps(real).encode()
         )
         assert int(st) == 200 and res["status"] == "accepted", res
@@ -882,10 +882,10 @@ def test_rowless_round_does_not_advance_the_active_weights(tmp_path: Path) -> No
 
 def test_offline_result_overwrites_latest_and_is_audited(tmp_path: Path) -> None:
     """段末摘要是「这条腿现在到哪了」的最新答案 ⇒ 覆盖写（与不可变的逐轮产物相反）。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         for it_end, state in ((5, "running"), (9, "complete")):
-            status, _resp = _http(
+            status, _resp = http_json(
                 base,
                 "sekret",
                 OFFLINE_RESULT_PATH,
@@ -904,13 +904,13 @@ def test_offline_result_overwrites_latest_and_is_audited(tmp_path: Path) -> None
 
 def test_offline_endpoints_require_auth(tmp_path: Path) -> None:
     """补传端点与其他端点同一条鉴权边界（Bearer），不是匿名接收器。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art")
         body = json.dumps(_artifact_body(root, 1)).encode("utf-8")
-        status, _ = _http(base, "wrong-token", OFFLINE_ARTIFACT_PATH, "POST", data=body)
+        status, _ = http_json(base, "wrong-token", OFFLINE_ARTIFACT_PATH, "POST", data=body)
         assert int(status) == 401
-        status, _ = _http(
+        status, _ = http_json(
             base,
             "wrong-token",
             OFFLINE_RESULT_PATH,
@@ -926,9 +926,9 @@ def test_offline_endpoints_require_auth(tmp_path: Path) -> None:
 
 def test_oversized_body_is_rejected(tmp_path: Path) -> None:
     """声明超过上限的体直接 413——不读进内存、不落盘。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
-        status, resp = _http(
+        status, resp = http_json(
             base,
             "sekret",
             OFFLINE_ARTIFACT_PATH,
@@ -958,8 +958,8 @@ def test_sanitize_run_id_accepts_real_ids_and_rejects_path_shapes() -> None:
 
 def test_run_plan_job_delivers_each_round_while_the_segment_runs(tmp_path: Path) -> None:
     """半离线段的每轮都在**跑的过程中**到达 hub（不是等段尾一次性交）；段末摘要落 state。"""
-    plan, m, job_dir, first = _prepare(tmp_path, iters=4, start_it=1)
-    base, store, srv, th = _boot_server(tmp_path)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=4, start_it=1)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         result = run_plan_job(
                      RunSetup(
@@ -971,8 +971,8 @@ def test_run_plan_job_delivers_each_round_while_the_segment_runs(tmp_path: Path)
                          artifacts_dir=tmp_path / "art",
                          hub_url=base,
                          hub_token="sekret",
-                         run_job_fn=_FakeRunJob(tmp_path),
-                         log=_quiet,
+                         run_job_fn=FakeRunJob(tmp_path),
+                         log=quiet,
                      ),
                          first,
                  )
@@ -999,8 +999,8 @@ def test_max_iters_capped_segment_does_not_claim_end_it_reached(tmp_path: Path) 
     这是最容易做错的一格：`stopped=="complete"` 只说明「这拍没活了」，而老实报
     `end_it_reached` 的是「计划终点已到」——两者在截断/预算场景下并不等价。
     """
-    plan, m, job_dir, first = _prepare(tmp_path, iters=4, start_it=1)
-    base, store, srv, th = _boot_server(tmp_path)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=4, start_it=1)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         result = run_plan_job(
                      RunSetup(
@@ -1013,8 +1013,8 @@ def test_max_iters_capped_segment_does_not_claim_end_it_reached(tmp_path: Path) 
                          max_iters=2,
                          hub_url=base,
                          hub_token="sekret",
-                         run_job_fn=_FakeRunJob(tmp_path),
-                         log=_quiet,
+                         run_job_fn=FakeRunJob(tmp_path),
+                         log=quiet,
                      ),
                          first,
                  )
@@ -1160,7 +1160,7 @@ def test_deliverer_carries_the_lease_token_only_when_it_has_one(tmp_path: Path) 
 
 def test_run_plan_job_ignores_delivery_failures(tmp_path: Path, hub_down: _RefusingHub) -> None:
     """补传坏掉（hub 没人听）时整段照常跑完 —— 这是本功能唯一不可让步的性质。"""
-    plan, m, job_dir, first = _prepare(tmp_path, iters=3, start_it=1)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=3, start_it=1)
     result = run_plan_job(
                  RunSetup(
                      manifest=m,
@@ -1171,8 +1171,8 @@ def test_run_plan_job_ignores_delivery_failures(tmp_path: Path, hub_down: _Refus
                      artifacts_dir=tmp_path / "art",
                      hub_url="http://127.0.0.1:1",
                      hub_token="sekret",
-                     run_job_fn=_FakeRunJob(tmp_path),
-                     log=_quiet,
+                     run_job_fn=FakeRunJob(tmp_path),
+                     log=quiet,
                  ),
                      first,
              )
@@ -1232,15 +1232,15 @@ def test_status_reports_the_drawer_capacity_line(tmp_path: Path) -> None:
 
 
 def test_child_status_surface_carries_the_drawer_readings(tmp_path: Path) -> None:
-    """子进程状态面是**白名单**（`deliver_worker._write_status`）⇒ 新读数不写进去 = 没实现（控制台看不见）。"""
-    from remote.deliver_worker import CtlReader, _write_status
+    """子进程状态面是**白名单**（`deliver_worker.write_status`）⇒ 新读数不写进去 = 没实现（控制台看不见）。"""
+    from remote.deliver_worker import CtlReader, write_status
 
     root = _make_artifacts(tmp_path / "art", iters=(1,))
     _write_eval_log(root, it=1, games=1)
     d = _deliverer("", root, backup_root=tmp_path / "net" / "backup")
     assert d.backup_pending() == 1
     sp = tmp_path / "status.json"
-    _write_status(sp, d, ctl=CtlReader(tmp_path / "ctl.jsonl", 0), last_ctl_at=0.0)
+    write_status(sp, d, ctl=CtlReader(tmp_path / "ctl.jsonl", 0), last_ctl_at=0.0)
     got = json.loads(sp.read_text(encoding="utf-8"))
     for k in (
         "drawer_bytes",
@@ -1355,7 +1355,7 @@ def test_reset_rejected_revives_the_round_even_while_the_session_is_alive(tmp_pa
     d = _deliverer("", root)
     state = d.deliver_state()
     assert 2 in state.rejected and 2 not in d.pending()
-    assert reset_rejected(root, run_id=RUN, it=2, log=_quiet) == 1
+    assert reset_rejected(root, run_id=RUN, it=2, log=quiet) == 1
     d._save_ledger()  # 活着的会话落盘一次
     state = d.deliver_state()
     assert 2 not in state.rejected and 2 in d.pending(), "重置必须真的生效，而不是被下一次落盘覆盖回去"
@@ -1376,7 +1376,7 @@ def test_reset_rejected_only_touches_the_named_round(tmp_path: Path) -> None:
     )
     d = _deliverer("", root)
     assert d.deliver_state().rejected == (2, 3)
-    assert reset_rejected(root, run_id=RUN, it=2, log=_quiet) == 1
+    assert reset_rejected(root, run_id=RUN, it=2, log=quiet) == 1
     d._save_ledger()
     assert d.deliver_state().rejected == (3,), "it3 的拒收不得被连坐放掉"
     assert 2 in d.pending() and 3 not in d.pending()
@@ -1388,7 +1388,7 @@ def test_reset_rejected_refuses_another_runs_ledger(tmp_path: Path) -> None:
 
     root = _make_artifacts(tmp_path / "art", iters=(1, 2))
     _write_ledger(root, run_id="other-run", rejected=[_rejected_row(root, 2, at=time.time())])
-    assert reset_rejected(root, run_id=RUN, it=2, log=_quiet) == 0
+    assert reset_rejected(root, run_id=RUN, it=2, log=quiet) == 0
     data = json.loads((root / OFFLINE_DELIVERED_NAME).read_text(encoding="utf-8"))
     assert [r["it"] for r in data["rejected"]] == [2]
 
@@ -1405,7 +1405,7 @@ def test_drawer_prunes_confirmed_rounds_after_they_land(tmp_path: Path) -> None:
 
     顺序就是这个用例的全部：`_delivered` 只在 200/201 时追加（且先落账本），而清理只读它。
     """
-    base, _store, srv, th = _boot_server(tmp_path)
+    base, _store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art", iters=(1, 2))
         drawer = tmp_path / "net" / "backup"
@@ -1597,7 +1597,7 @@ def test_a_stale_lease_still_lands_the_artifact(tmp_path: Path) -> None:
     `/offline/artifact` 本来就没有租约门（hub/offline.py）——本用例把它钉住：带一个没人认识
     的 lease 推上去，产物必须到达（现场「租约失效 ⇒ 整段不传」的另一半成因在这里）。
     """
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         root = _make_artifacts(tmp_path / "art", iters=(1,))
         d = _deliverer(base, root, hub_lease="lease-nobody-has")
@@ -2078,7 +2078,7 @@ def test_a_bad_run_id_is_the_only_constructor_failure(
             token="t",
             run_id="../evil",
             artifacts_dir=root,
-            log=_quiet,
+            log=quiet,
         )
     )
     assert bad.run_id == "", "非法 run_id ⇒ 不投产物（不是崩，也不是拼进路径）"
@@ -2096,7 +2096,7 @@ def test_a_bad_run_id_is_the_only_constructor_failure(
                 token="t",
                 run_id=RUN,
                 artifacts_dir=root,
-                log=_quiet,
+                log=quiet,
             )
         )
 

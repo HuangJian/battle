@@ -138,7 +138,7 @@ def _watch_stdin(parent_gone: threading.Event) -> None:
     parent_gone.set()
 
 
-def _write_status(
+def write_status(
     path: Path,
     d: OfflineDeliverer | LocalOutboxDeliverer,
     *,
@@ -406,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             if stop_deadline is not None and time.monotonic() >= stop_deadline:
                 break
             rounds = _drain_tick(d, stop_deadline)
-            _write_status(status_path, d, ctl=ctl, last_ctl_at=last_ctl_at)
+            write_status(status_path, d, ctl=ctl, last_ctl_at=last_ctl_at)
             if (
                 stop_deadline is None
                 and not parent_gone.is_set()
@@ -429,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(tick)
     except Exception as e:  # 任何意外都走退出码（父侧负责响亮记录）
         _log(f"补传子进程异常退出：{type(e).__name__}: {e}")
-        _write_status(status_path, d, ctl=ctl, last_ctl_at=last_ctl_at)
+        write_status(status_path, d, ctl=ctl, last_ctl_at=last_ctl_at)
         return 1
     if stop_deadline is not None and not saw_final:
         _log("收到 stop 但本会话没见过 final（段末摘要没提交？）——按「没送出去」处理")
@@ -438,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     elif reason == "stop":
         _log(f"段末收线完成（预算 {stop_budget:g}s）——退出 0")
     d.close(0.0)  # 段末核对：还有没送达的重投 / 摘要没送到 ⇒ 响亮一行（同步模式只是核对，不等）
-    _write_status(status_path, d, ctl=ctl, last_ctl_at=last_ctl_at)
+    write_status(status_path, d, ctl=ctl, last_ctl_at=last_ctl_at)
     return 0
 
 

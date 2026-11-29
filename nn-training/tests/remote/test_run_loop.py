@@ -38,8 +38,6 @@ import remote.run_loop as run_loop_mod
 from common.protocol import (
     ProtocolError,
     RetryableError,
-    encode_opt_tar,
-    encode_weights_json,
     normalize_manifest,
     pack_payload,
     unpack_payload,
@@ -47,7 +45,6 @@ from common.protocol import (
 )
 from remote import plan_run as plan_run_mod
 from remote.artifacts import ArtifactStore, sha256_bytes, sha256_file
-from remote.job_spec import RunJobSpec
 from remote.plan_handoff import RunSetup
 from remote.run_loop import (
     _combined,
@@ -56,183 +53,17 @@ from remote.run_loop import (
     run_standalone,
     verify_plan_file,
 )
+from tests.helpers.run_fixtures import (
+    ANCHOR_IN,
+    ANCHOR_OUT,
+    FakeRunJob,
+    iter_shaped_result,
+    prepare_run,
+    quiet,
+    run_loop_args,
+    run_manifest,
+)
 from worker.plan import PlanSpec, build_plan, dump_plan, pairs_for, planned_iters
-
-
-def _quiet(_msg: str) -> None:  # 测试日志静音
-    """吞掉 run_loop 的日志（只在断言失败时才需要看，那时直接改这里打印）。"""
-
-
-def _args(**over: object) -> SimpleNamespace:
-    """最小 args（与 tests/worker/test_plan.py 同）：默认 rotate 模式，argv 走真 `build_rollout_cmd`。"""
-    base: dict = {
-        "curriculum_stages": "",
-        "curriculum_start": 4,
-        "curriculum_every": 8,
-        "curriculum_grow": 4,
-        "seeds_per_stage": 2,
-        "rotate_stages": 2,
-        "stages": "0-3",
-        "seed_rotate": 0,
-        "seeds": "1-2",
-        "total_stages": 4,
-        "max_ticks": 700,
-        "difficulty": "hard",
-        "goal_rollout": False,
-        "intent_rollout": False,
-        "dodge": "",
-        "course_obj": None,
-        "course_frozen_bytes": None,
-    }
-    base.update(over)
-    return SimpleNamespace(**base)
-
-
-def _manifest(it: int = 1) -> dict:
-    """kind=run 的最小合法 manifest（必填齐全；run 追加项也齐）。"""
-    return normalize_manifest(
-        {
-            "proto": 1,
-            "kind": "run",
-            "runId": "run-runloop",
-            "it": int(it),
-            "job_id": "j" * 16,
-            "commit": "c" * 40,
-            "code_sha256": "z" * 64,
-            "course": "// course jsonc\n{}",
-            "course_fp": "f" * 64,
-            "reward_formula": "score",
-            "formula_hash": "h" * 40,
-            "metrics_version": 1,
-            "gamma": 0.995,
-            "lam": 0.95,
-            "mode": "per-tick",
-            "seed": "s" * 64,
-            "epochs": 1,
-            "mb": 8,
-            "lr": 3e-4,
-            "init_weights_fp": "w" * 64,
-            "data_fp": "d" * 64,
-            "payload_sha256": "p" * 64,
-            "ts_code_sha256": "t" * 64,
-            "rollout": {
-                "argv": [["tools/sim/export-rl-rollout.ts", "--out", "w0"]],
-                "wver": "w" * 64,
-                "workers": 1,
-                "game_timeout_sec": 0.0,
-                "bun": "bun",
-            },
-            "plan_sha256": "q" * 64,
-        }
-    )
-
-
-def _report(games: int = 4, win: float = 0.5) -> dict:
-    """与真 `combine_reports` 同形状的一轮采集报告（含 dimMeans/scoreStats）。"""
-    return {
-        "games": games,
-        "shards": games,
-        "winRate": win,
-        "totalSamples": games * 10,
-        "totalTicks": games * 100,
-        "elapsedSec": 1.5,
-        "outcomes": {"win": int(games * win), "loss": games - int(games * win)},
-        # 控制台那几列（kills/accuracy/loot 与 score）的数据源。产物行必须带上它们：
-        # 不带 ⇒ 导入后那张表在云机腿上恒空（与「本机腿」同一张表逐列不可比）。
-        "dimMeans": {"progress": 0.4, "accuracy": 0.12, "loot": 0.3},
-        "scoreStats": {"mean": 0.87, "std": 0.05},
-    }
-
-
-def _iter_shaped_result(m: dict, *, weights: bytes, opt: bytes, win: float, marker: str = "") -> dict:
-    """与真 worker 同形状的一轮结果（`validate_result` 必须过）。"""
-    return {
-        "job_id": m["job_id"],
-        "data_fp": m["data_fp"],
-        "init_weights_fp": m["init_weights_fp"],
-        "weights_json": encode_weights_json(weights),
-        "opt_tar_b64": encode_opt_tar(opt),
-        "agg": {
-            "policy": 0.1,
-            "value": 0.2,
-            "entropy": 0.3,
-            "kl": 0.01,
-            "mean_ret": float(win),
-            "steps": 100,
-            "chunks": 2,
-        },
-        "report": _report(win=win),
-        "commit_echo": m["commit"],
-        "ppo_sec": 1.25,
-        "wire": {"rollout_sec": 0.75, "rollout_bytes": 0, "marker": marker},
-    }
-
-
-class _FakeRunJob:
-    """`run_job` 替身：**开 payload 验 init 权重**、记录每次调用、产出确定性结果。
-
-    开 payload 这一步是刻意的：链条最容易错的地方就是「下一轮的 init_weights 到底是谁」。
-    替身把它从 preloaded payload 里解出来再对指纹，所以断言的是真字节而不是自报值。
-    """
-
-    def __init__(self, tmp_path: Path, *, fail_at: int | None = None) -> None:
-        self.tmp = tmp_path
-        self.fail_at = fail_at
-        self.calls: list[dict] = []
-
-    def __call__(self, spec: RunJobSpec) -> dict:
-        m = normalize_manifest(spec.job["manifest"])
-        payload = spec.preloaded
-        assert isinstance(payload, dict)
-        raw = payload["payload_zip"]
-        assert isinstance(raw, bytes)
-        zip_path = self.tmp / f"payload-{len(self.calls)}.tar.xz"
-        zip_path.write_bytes(raw)
-        dest = self.tmp / f"unpack-{len(self.calls)}"
-        dest.mkdir(parents=True, exist_ok=True)
-        unpack_payload(zip_path, dest)
-        init = (dest / "init_weights.json").read_bytes()
-        assert sha256_bytes(init) == m["init_weights_fp"], "payload 的 init 权重与清单不符"
-        if self.fail_at is not None and int(m["it"]) == self.fail_at:
-            self.calls.append({"manifest": m, "init": init, "weights": b""})
-            raise RetryableError(f"fake: it{m['it']} 单局超时（模拟瞬时失败）")
-        weights = json.dumps({"it": m["it"], "w": len(self.calls)}).encode("utf-8")
-        self.calls.append({"manifest": m, "init": init, "weights": weights})
-        return _iter_shaped_result(
-            m, weights=weights, opt=f"opt-{m['it']}".encode(), win=0.5 + 0.01 * int(m["it"])
-        )
-
-
-ANCHOR_IN = b'{"anchor":true}'  # job payload 里那份（= 本轮 it 的**输入**权重）
-ANCHOR_OUT = b'{"it":1,"w":0}'  # 本轮 it 的**输出**权重（first_result）
-
-
-def _prepare(tmp_path: Path, *, iters: int = 4, start_it: int = 1):
-    """造一个 kind=run 的交接现场：job 目录（payload 权重 + plan.json）+ 本轮结果。
-
-    ★ 2026-10-11 事故回归：`manifest.it` 必须是 **`plan.start_it + 1`**（不是相等）。
-      * `plan.start_it` = 计划区间左端点 = **已完成**的那一轮，其权重就是包里的
-        `init_weights.json` = `ANCHOR_IN`；
-      * `manifest.it` = 本 job 自己那一轮 = 包里要跑的第一轮。
-    旧夹具让两者相等（与真实导出相反：`loop_export` 传的是 `it-1`）⇒ 「断言 + 夹具互相印证一个
-    错误的世界模型」，真包里的差一永远照不出来。`build_plan(it=start_it)` 给出的就是 `start_it`。
-    """
-    plan = build_plan(
-        PlanSpec(
-            args=_args(), it=start_it, iters_total=iters - 1 + start_it, rotate_seed=4242, log=_quiet
-        )
-    )
-    m = _manifest(it=start_it + 1)
-    m["plan_sha256"] = sha256_bytes(dump_plan(plan))
-    m = normalize_manifest(m)
-    job_dir = tmp_path / "job"
-    job_dir.mkdir(parents=True, exist_ok=True)
-    (job_dir / "init_weights.json").write_bytes(ANCHOR_IN)
-    (job_dir / "plan.json").write_bytes(dump_plan(plan))
-    first = _iter_shaped_result(
-        m, weights=ANCHOR_OUT, opt=b"opt-anchor", win=0.4, marker="anchor"
-    )
-    return plan, m, job_dir, first
 
 
 def _run(
@@ -243,8 +74,8 @@ def _run(
     max_iters: int = 0,
     budget_sec: float = 0.0,
 ):
-    plan, m, job_dir, first = _prepare(tmp_path, iters=iters, start_it=start_it)
-    fake = _FakeRunJob(tmp_path)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=iters, start_it=start_it)
+    fake = FakeRunJob(tmp_path)
     result = run_plan_job(
                  RunSetup(
                      manifest=m,
@@ -256,7 +87,7 @@ def _run(
                      run_job_fn=fake,
                      max_iters=max_iters,
                      budget_sec=budget_sec,
-                     log=_quiet,
+                     log=quiet,
                  ),
                      first,
              )
@@ -306,7 +137,7 @@ def test_run_standalone_loads_course_snapshot_into_iter_spec(
     （plan/online-offline-role-routing §7）——`run_plan_job` 今天没有生产调用者，这条回归
     守的是「从首轮结果续下去」这个入口本身（任务包/产物目录续跑共用同一段驱动）。
     """
-    plan, m, job_dir, first = _prepare(tmp_path, iters=3, start_it=1)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=3, start_it=1)
     art = tmp_path / "art"
     # 先跑一段（anchor + 1 轮），让产物目录成形；再续跑就轮到 run_standalone 接管
     run_plan_job(
@@ -317,9 +148,9 @@ def test_run_standalone_loads_course_snapshot_into_iter_spec(
             plan=plan,
             plan_sha256=m["plan_sha256"],
             artifacts_dir=art,
-            run_job_fn=_FakeRunJob(tmp_path),
+            run_job_fn=FakeRunJob(tmp_path),
             max_iters=1,
-            log=_quiet,
+            log=quiet,
         ),
             first,
     )
@@ -342,8 +173,8 @@ def test_run_standalone_loads_course_snapshot_into_iter_spec(
             artifacts_dir=art,
             max_iters=0,
             code_cache_dir=_warm_code_cache(tmp_path),
-            run_job_fn=_FakeRunJob(tmp_path),
-            log=_quiet,
+            run_job_fn=FakeRunJob(tmp_path),
+            log=quiet,
         )
     )
     assert (
@@ -433,22 +264,26 @@ def test_iter_shaped_job_passes_protocol_validation(tmp_path: Path) -> None:
 
 def test_combined_rejects_result_without_any_report(tmp_path: Path) -> None:
     """没有一轮真采集报告 = 不是成功结果（`iters` 不得用占位凑数）。"""
-    _plan, m, job_dir, _first = _prepare(tmp_path, iters=2)
+    _plan, m, job_dir, _first = prepare_run(tmp_path, iters=2)
     store = ArtifactStore(tmp_path / "art2", run_id="run-runloop")
     store.start(
-        build_plan(PlanSpec(args=_args(), it=1, iters_total=2, rotate_seed=1, log=_quiet)),
+        build_plan(
+            PlanSpec(args=run_loop_args(), it=1, iters_total=2, rotate_seed=1, log=quiet)
+        ),
         m,
         plan_sha256=m["plan_sha256"],
     )
     ctx = open_run_context(
               RunSetup(
-                  plan=build_plan(PlanSpec(args=_args(), it=1, iters_total=2, rotate_seed=1, log=_quiet)),
+                  plan=build_plan(
+                      PlanSpec(args=run_loop_args(), it=1, iters_total=2, rotate_seed=1, log=quiet)
+                  ),
                   plan_sha256=m["plan_sha256"],
                   manifest=m,
                   job_dir=job_dir,
                   work_dir=tmp_path / "w2",
                   artifacts_dir=tmp_path / "art2",
-                  log=_quiet,
+                  log=quiet,
               )
           )
     with pytest.raises(ProtocolError) as ei:
@@ -525,7 +360,7 @@ def test_run_standalone_applies_both_multipliers(tmp_path: Path) -> None:
     """端到端（注入 run_job）：下一轮的采样局数与 PPO epochs 都按倍数生效。"""
     plan, _m, _fake, _result, art = _run(tmp_path, iters=3, budget_sec=1e-9)
     base_pairs = len(pairs_for(plan, planned_iters(plan)[1]))
-    fake = _FakeRunJob(tmp_path)
+    fake = FakeRunJob(tmp_path)
     run_standalone(
         RunSetup(
             artifacts_dir=art,
@@ -534,7 +369,7 @@ def test_run_standalone_applies_both_multipliers(tmp_path: Path) -> None:
             epoch_mult=1.5,
             code_cache_dir=_warm_code_cache(tmp_path),
             run_job_fn=fake,
-            log=_quiet,
+            log=quiet,
         )
     )
     assert len(fake.calls) == 1, fake.calls
@@ -555,14 +390,14 @@ def test_budget_stops_before_starting_next_iteration(tmp_path: Path) -> None:
     assert (st["state"], st["last_it"]) == ("budget", m["it"])
     assert result["run_state"] == "budget"
     assert [r["it"] for r in result["iters"]] == [m["it"]]  # 只有锚点轮
-    fake2 = _FakeRunJob(tmp_path)
+    fake2 = FakeRunJob(tmp_path)
     res2 = run_standalone(
                RunSetup(
                    artifacts_dir=art,
                    run_job_fn=fake2,
                    device="cpu",
                    code_cache_dir=_warm_code_cache(tmp_path),
-                   log=_quiet,
+                   log=quiet,
                )
            )
     assert res2["it_end"] == plan["end_it"]
@@ -589,14 +424,14 @@ def test_standalone_resume_continues_without_duplicate_rows(tmp_path: Path) -> N
     """**续跑（无 hub）**：从产物接上，不重跑也不重复记账（这条就是 start() 判据的回归）。"""
     plan, _m, _fake, _result, art = _run(tmp_path, max_iters=2)
     before = _ledger(art)
-    fake2 = _FakeRunJob(tmp_path)
+    fake2 = FakeRunJob(tmp_path)
     res = run_standalone(
               RunSetup(
                   artifacts_dir=art,
                   run_job_fn=fake2,
                   device="cpu",
                   code_cache_dir=_warm_code_cache(tmp_path),
-                  log=_quiet,
+                  log=quiet,
               )
           )
     assert [c["manifest"]["it"] for c in fake2.calls] == planned_iters(plan)[2:]
@@ -674,7 +509,7 @@ def test_drive_says_the_local_segment_is_done_not_just_noop(tmp_path: Path) -> N
             artifacts_dir=art,
             max_iters=0,
             code_cache_dir=_warm_code_cache(tmp_path),
-            run_job_fn=_FakeRunJob(tmp_path),
+            run_job_fn=FakeRunJob(tmp_path),
             log=logs.append,
         )
     )
@@ -689,10 +524,10 @@ def test_reclaim_skips_iterations_already_in_artifacts(tmp_path: Path) -> None:
     plan, m, _fake, _r, art = _run(tmp_path, max_iters=2)
     done = planned_iters(plan)[:2]
     job_dir = tmp_path / "job"
-    first = _iter_shaped_result(
+    first = iter_shaped_result(
         m, weights=(art / f"it-{done[-1]:03d}" / "weights.json").read_bytes(), opt=b"opt-anchor", win=0.4
     )
-    fake2 = _FakeRunJob(tmp_path)
+    fake2 = FakeRunJob(tmp_path)
     res = run_plan_job(
               RunSetup(
                   manifest=m,
@@ -702,7 +537,7 @@ def test_reclaim_skips_iterations_already_in_artifacts(tmp_path: Path) -> None:
                   plan_sha256=m["plan_sha256"],
                   artifacts_dir=art,
                   run_job_fn=fake2,
-                  log=_quiet,
+                  log=quiet,
               ),
                   first,
           )
@@ -713,9 +548,9 @@ def test_reclaim_skips_iterations_already_in_artifacts(tmp_path: Path) -> None:
 
 def test_iteration_failure_finalizes_artifacts_and_stays_resumable(tmp_path: Path) -> None:
     """中途失败：产物收尾（state=failed）+ 已跑完的轮次都在 —— 修好后接着跑，不重来。"""
-    plan, m, job_dir, first = _prepare(tmp_path, iters=4)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=4)
     art = tmp_path / "artf"
-    bad = _FakeRunJob(tmp_path, fail_at=3)
+    bad = FakeRunJob(tmp_path, fail_at=3)
     with pytest.raises(RetryableError):
         run_plan_job(
             RunSetup(
@@ -726,7 +561,7 @@ def test_iteration_failure_finalizes_artifacts_and_stays_resumable(tmp_path: Pat
                 plan_sha256=m["plan_sha256"],
                 artifacts_dir=art,
                 run_job_fn=bad,
-                log=_quiet,
+                log=quiet,
             ),
                 first,
         )
@@ -736,14 +571,14 @@ def test_iteration_failure_finalizes_artifacts_and_stays_resumable(tmp_path: Pat
     assert st["state"] == "failed" and st["last_it"] == 2
     assert (art / ArtifactStore.ALL_ZIP).exists()  # 失败也收尾（否则人拿不到中间产物）
     assert ArtifactStore(art, run_id="run-runloop").weights_path(2).exists()
-    good = _FakeRunJob(tmp_path)
+    good = FakeRunJob(tmp_path)
     res = run_standalone(
               RunSetup(
                   artifacts_dir=art,
                   run_job_fn=good,
                   device="cpu",
                   code_cache_dir=_warm_code_cache(tmp_path),
-                  log=_quiet,
+                  log=quiet,
               )
           )
     assert [c["manifest"]["it"] for c in good.calls] == [3, 4]
@@ -756,21 +591,23 @@ def test_iteration_failure_finalizes_artifacts_and_stays_resumable(tmp_path: Pat
 
 def test_verify_plan_file_rejects_tampered_or_mismatched(tmp_path: Path) -> None:
     """sha / pairs_fp / start_it 三道具名成立：任一不符都在**跑第一局之前**响。"""
-    plan = build_plan(PlanSpec(args=_args(), it=2, iters_total=5, rotate_seed=77, log=_quiet))
+    plan = build_plan(
+        PlanSpec(args=run_loop_args(), it=2, iters_total=5, rotate_seed=77, log=quiet)
+    )
     job_dir = tmp_path / "job"
     job_dir.mkdir(parents=True, exist_ok=True)
     raw = dump_plan(plan)
     (job_dir / "plan.json").write_bytes(raw)
     # ★ 合法值：`manifest.it == plan.start_it + 1`（plan.start_it=2 ⇒ it=3）
-    good = _manifest(it=3)
+    good = run_manifest(it=3)
     good["plan_sha256"] = sha256_bytes(raw)
     good = normalize_manifest(good)
-    got, sha = verify_plan_file(job_dir, good, log=_quiet)
+    got, sha = verify_plan_file(job_dir, good, log=quiet)
     assert got["end_it"] == plan["end_it"] and sha == sha256_bytes(raw)
 
     # ① sha 不符（payload 损坏/串包）
     with pytest.raises(ProtocolError) as ei:
-        verify_plan_file(job_dir, {**good, "plan_sha256": "0" * 64}, log=_quiet)
+        verify_plan_file(job_dir, {**good, "plan_sha256": "0" * 64}, log=quiet)
     assert "plan.json sha256" in str(ei.value)
 
     # ② 全段对集指纹不符（pair_args 与 hub 侧不一致 / build_pairs 漂移）
@@ -778,20 +615,20 @@ def test_verify_plan_file_rejects_tampered_or_mismatched(tmp_path: Path) -> None
     (job_dir / "plan.json").write_bytes(dump_plan(tampered))
     with pytest.raises(ProtocolError) as ei2:
         verify_plan_file(
-            job_dir, {**good, "plan_sha256": sha256_bytes(dump_plan(tampered))}, log=_quiet
+            job_dir, {**good, "plan_sha256": sha256_bytes(dump_plan(tampered))}, log=quiet
         )
     assert "对集指纹不符" in str(ei2.value)
 
     # ③ 计划与 job 不是同一段的交接（这里用旧夹具的那个错值：manifest.it == plan.start_it）
     (job_dir / "plan.json").write_bytes(raw)
     with pytest.raises(ProtocolError) as ei3:
-        verify_plan_file(job_dir, {**good, "it": 2}, log=_quiet)
+        verify_plan_file(job_dir, {**good, "it": 2}, log=quiet)
     assert "start_it" in str(ei3.value)
 
     # ④ 缺计划文件（手工递送时最容易漏的一样）
     (job_dir / "plan.json").unlink()
     with pytest.raises(ProtocolError) as ei4:
-        verify_plan_file(job_dir, good, log=_quiet)
+        verify_plan_file(job_dir, good, log=quiet)
     assert "plan.json" in str(ei4.value)
 
 
@@ -803,7 +640,7 @@ def test_open_run_context_rejects_misaligned_plan_and_manifest(tmp_path: Path) -
     加上夹具造的是「两者相等」⇒ 真包里的差一永远照不出来（事故就是它放过去的）。
     现在它住在唯一装配点，并在**任何落盘之前**响。
     """
-    plan, m, job_dir, _first = _prepare(tmp_path, iters=2)
+    plan, m, job_dir, _first = prepare_run(tmp_path, iters=2)
     bad = {**m, "it": plan["start_it"]}  # 旧夹具的错值（与真实导出相反）
     art = tmp_path / "art9"
     with pytest.raises(ProtocolError):
@@ -815,7 +652,7 @@ def test_open_run_context_rejects_misaligned_plan_and_manifest(tmp_path: Path) -
                 job_dir=job_dir,
                 work_dir=tmp_path / "w9",
                 artifacts_dir=art,
-                log=_quiet,
+                log=quiet,
             )
         )
     assert not art.exists(), "拒收必须发生在任何落盘之前（不留脏产物）"
@@ -830,7 +667,7 @@ def test_open_run_context_rejects_misaligned_plan_and_manifest(tmp_path: Path) -
                   job_dir=job_dir,
                   work_dir=tmp_path / "w9ok",
                   artifacts_dir=ok,
-                  log=_quiet,
+                  log=quiet,
               )
           )
     assert ctx.store.weights_path(plan["start_it"]).read_bytes() == ANCHOR_IN
@@ -838,7 +675,7 @@ def test_open_run_context_rejects_misaligned_plan_and_manifest(tmp_path: Path) -
 
 def test_seed_checkpoint_requires_payload_weights(tmp_path: Path) -> None:
     """缺起点权重 ⇒ 拒收（产物目录不能从「不存在的起点」上自洽）。"""
-    plan, m, job_dir, _first = _prepare(tmp_path, iters=2)
+    plan, m, job_dir, _first = prepare_run(tmp_path, iters=2)
     (job_dir / "init_weights.json").unlink()
     with pytest.raises(ProtocolError) as ei:
         open_run_context(
@@ -849,7 +686,7 @@ def test_seed_checkpoint_requires_payload_weights(tmp_path: Path) -> None:
                 job_dir=job_dir,
                 work_dir=tmp_path / "w3",
                 artifacts_dir=tmp_path / "art3",
-                log=_quiet,
+                log=quiet,
             )
         )
     assert "起点权重" in str(ei.value)
@@ -919,7 +756,7 @@ def test_checkpoint_write_failure_is_loud_and_stops_the_segment(tmp_path: Path) 
     lines: list[str] = []
     sent: list[int] = []
     art = blocker / "art"
-    m = _manifest(it=3)
+    m = run_manifest(it=3)
     ctx = SimpleNamespace(
         store=ArtifactStore(art, run_id="r", log=lines.append),
         log=lines.append,
@@ -929,7 +766,7 @@ def test_checkpoint_write_failure_is_loud_and_stops_the_segment(tmp_path: Path) 
         plan_run_mod._checkpoint(
             ctx,  # type: ignore[arg-type]  # 只用到 store/log/deliver_round（真 RunContext 要 torch）
             3,
-            _iter_shaped_result(m, weights=b"w" * 8, opt=b"o" * 4, win=0.5),
+            iter_shaped_result(m, weights=b"w" * 8, opt=b"o" * 4, win=0.5),
             wall_sec=1.0,
         )
     assert isinstance(ei.value.__cause__, OSError), "真因要留在 `__cause__` 里（不是新造一条无源错误）"

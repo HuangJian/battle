@@ -266,7 +266,7 @@ class OfflineDeliverer(
         #: 本会话的备份统计（只读面/日志用）：`(轮次, 字节, 失败, 账本未变跳过)`。
         self._backup_stat: tuple[int, int, int, int] = (0, 0, 0, 0)
         #: 抽屉字节读数 `(总字节, 两账本字节, 单轮均字节)`：由**写方**在 `backup_pending()` 里顺手量
-        #: —— `status()` 每拍被调（`deliver_worker._write_status`），而抽屉在网络盘上，读方必须零 IO。
+        #: —— `status()` 每拍被调（`deliver_worker.write_status`），而抽屉在网络盘上，读方必须零 IO。
         self._drawer_stat: tuple[int, int, int] = (0, 0, 0)
         #: 抽屉**清理**读数 `(删了几轮, 删失败, 孤儿保留, 不删的原因)`（D3）。
         self._prune_stat: tuple[int, int, int, str] = (0, 0, 0, "")
