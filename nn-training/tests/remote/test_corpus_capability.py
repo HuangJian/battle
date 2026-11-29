@@ -139,12 +139,16 @@ def test_ping_all_records_replay_corpus(tmp_path: Path, monkeypatch) -> None:
     pw = push_dispatch.PushWorkers(cfg, log=lambda _m: None)
     assert pw.reload(force=True) is True
 
-    def _fake_http(_url, _key, _path, **_kw):
+    paths: list[str] = []
+
+    def _fake_http(_url, _key, path, **_kw):
+        paths.append(path)
         body = {"ok": True, "busy": False, "capabilities": [CAP_REPLAY_CORPUS]}
         return 200, json.dumps(body).encode("utf-8")
 
-    monkeypatch.setattr(push_dispatch, "_http", _fake_http)
+    monkeypatch.setattr(push_dispatch, "http_request", _fake_http)
     assert pw.ping_all() == {"g1": "ok"}
+    assert paths == ["/ping"]
     rec = next(w for w in pw.snapshot() if w["id"] == "g1")
     assert rec["replay_corpus"] is True
 

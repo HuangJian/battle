@@ -233,7 +233,7 @@ def test_hub_result_intake_lines_carry_the_course_name(
     """hub 回传面（`_await_result` 的取结果腿）也带课名——410 终局失败那行。"""
     msgs: list[str] = []
     d = _dispatcher(tmp_path, msgs, online="w1")
-    monkeypatch.setattr(push_dispatch, "_http", lambda *_a, **_k: (410, b'{"error": "no bun"}'))
+    monkeypatch.setattr(push_dispatch, "http_request", lambda *_a, **_k: (410, b'{"error": "no bun"}'))
 
     d._await_result(
         push_dispatch.JobLeg(

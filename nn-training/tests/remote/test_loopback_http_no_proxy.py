@@ -8,7 +8,7 @@
 
 **回归口径**：把环境代理指到一个**死端口**（连不上就立刻失败，不会挂），再对本机真 HTTP
 服务发请求——必须成功。修复前：走代理 ⇒ 连接被拒；修复后：绕开 ⇒ 正常。三条最要紧的出口
-各钉一次：`hub_client._request`（训练侧↔hub）、`push_dispatch._http`（hub↔GPU worker）、
+各钉一次：`hub_client._request`（训练侧↔hub）、`push_dispatch.http_request`（hub↔GPU worker）、
 `worker._request`（worker↔hub，它平时刻意用显式 ProxyHandler，只有回环该绕）。
 """
 
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 from common import net_http
 from remote.http import WireRequest
 from remote.hub_client import _request as hub_request
-from remote.push_dispatch import _http as push_http
+from remote.push_dispatch import http_request as push_http
 from remote.worker import _request as worker_request
 from tests.helpers.http_server import serve_fast
 

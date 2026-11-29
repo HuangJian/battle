@@ -182,10 +182,20 @@ Python 门禁 **7096 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip /
 **2867 pass / 16 skip / 0 fail**，独立审查无发现。
 全文 → `docs/nn/engineering.md` §412。
 
-**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_hub_push_dispatch` 4 ·
-`test_job_round_split` 4 · `test_wire_reroll` 4）；`test_rollout_relay` 的 5 处已在 `RelayPorts`
+**2026-11-29 增量（P0-8 第十七刀，push 派发公开接缝）**：`remote.push_dispatch` 新增
+`job_priority_of` / `http_request` 公开别名，旧私有名只保留直接调用；备份目标选择、探活与
+结果轮询都动态读公开入口。`test_hub_push_dispatch` 的 4 处、`test_corpus_capability` 的
+1 处与 `test_job_log_course` 的 1 处私有 patch 归零，capability 用例额外断言探活确实经过
+公开 `/ping` 入口。先确认 **5 条用例失败**，聚焦与预算回归 **98 passed**；G19
+**92 / 54 → 86 / 52**，LOC 保持 **< 1000**。
+完整 Python 门禁 **7099 passed / 4 skipped**、根门禁 TS **2867 pass / 16 skip / 0 fail**；独立
+审查指出的探活覆盖缺口已补。
+全文 → `docs/nn/engineering.md` §413。
+
+**下一个已知口径**：按 G19 存量降序处理剩余私有 patch（`test_job_round_split` 4 ·
+`test_wire_reroll` 4）；`test_rollout_relay` 的 5 处已在 `RelayPorts`
 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口）。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象

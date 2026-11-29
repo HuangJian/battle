@@ -29,6 +29,23 @@
 
 ---
 
+## §413 P0-8 第十七刀：push 派发优先级与 HTTP 改打公开接缝（2026-11-29）
+
+`remote.push_dispatch` 新增公开 `job_priority_of` / `http_request` 别名，生产侧的备份目标选择、
+探活与结果轮询都在调用点动态读公开名字；旧私有名只保留直接调用，不再充当注入缝。公开 HTTP
+入口取名 `http_request` 而不是 `http`，避免遮蔽本模块已导入的 `http.client`。
+`test_hub_push_dispatch.py` 的 4 处私有 patch 全部迁移，`test_corpus_capability.py` 的探活
+patch 与 `test_job_log_course.py` 的结果腿 patch 也改打公开入口；capability 用例额外断言
+确实打到 `/ping`，回环代理回归同样直接消费公开 HTTP 入口。
+
+先确认旧实现 **5 条用例失败**，再补公开接缝；push 派发、回环代理、capability、课程日志、
+推模式集成与预算回归 **98 passed**，G19 **92 / 54 → 86 / 52**，两个测试文件条目归零、
+`test_job_log_course` 3→2。完整 Python 门禁绿
+（**7099 passed / 4 skipped**），根 `bun run check` 绿（TS **2867 pass / 16 skip / 0 fail**）；
+独立审查指出的探活覆盖缺口已补，LOC 预算保持 **< 1000**。
+
+---
+
 ## §412 P0-8 第十六刀：BC XLA 初始化与分片改打公开接缝（2026-11-29）
 
 `worker.train.bc` 新增公开 `xla_spmd_mesh` / `mark_sharding`，分别保留 `_xla_spmd_mesh` /

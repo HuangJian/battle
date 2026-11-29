@@ -508,7 +508,7 @@ def test_bc_job_is_never_backed_up_by_the_push_leg(
             "state": "upload",
             "started": 0.0,
         }
-    monkeypatch.setattr(disp, "_job_priority_of", lambda jid: PRIORITY_LOW)
+    monkeypatch.setattr(disp, "job_priority_of", lambda jid: PRIORITY_LOW)
     disp.tick()
     assert tried == [("p" * 16, CLAIM_MODE_BACKUP)], tried
 
@@ -555,7 +555,7 @@ def test_backup_claim_of_settled_job_is_refused_by_the_store_gate(
     ws = _workers_with(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     _in_flight_primary(disp, jid, "c1", worker="gX", url="http://127.0.0.1:1")
-    monkeypatch.setattr(disp, "_job_priority_of", lambda _jid: PRIORITY_LOW)
+    monkeypatch.setattr(disp, "job_priority_of", lambda _jid: PRIORITY_LOW)
 
     tick = disp.tick()
     assert tick["started"] == [], tick
@@ -575,7 +575,7 @@ def test_dispatch_reads_its_own_state_once_per_tick(
     """★ 2026-10-11（二）：挑活挑人**只用一份自有状态快照**——类的消除，不是逐处补闸。
 
     本用例把交错**确定性地**摆在两次读数之间：主副本的线程恰好在派发器读完「主副本在飞」
-    之后、挑人之前落地并 pop 掉在飞记录（`_job_priority_of` 被钩上即执行这一下）。
+    之后、挑人之前落地并 pop 掉在飞记录（`job_priority_of` 被钩上即执行这一下）。
     旧实现（两次读）此时拿到的在飞视图已经是**空的** ⇒ 刚跑完这份活的 `g1` 被当成空闲 ⇒
     第三份推送；新实现（`_snapshot`）挑人用的仍是同一份快照 ⇒ 快照里 `g1` 正在飞 ⇒ 挑不到人。
 
@@ -598,7 +598,7 @@ def test_dispatch_reads_its_own_state_once_per_tick(
         disp._inflight.pop(jid, None)  # 主副本线程恰在此刻落地并 pop 掉在飞记录
         return PRIORITY_LOW
 
-    monkeypatch.setattr(disp, "_job_priority_of", _priority_and_pop)
+    monkeypatch.setattr(disp, "job_priority_of", _priority_and_pop)
     monkeypatch.setattr(hub, "claim", lambda spec: "")  # 让开 store 闸：只证快照
 
     tick = disp.tick()
@@ -784,7 +784,7 @@ def test_slow_result_fetch_logs_a_loud_line(tmp_path: Path, worker_factory, monk
             log=logs.append,
         )
     )
-    real_http = pd._http
+    real_http = pd.http_request
     state = {"slow": 2}
 
     def slow_http(url, key, path, **kw):
@@ -794,7 +794,7 @@ def test_slow_result_fetch_logs_a_loud_line(tmp_path: Path, worker_factory, monk
             return 202, b'{"status": "running"}'
         return real_http(url, key, path, **kw)
 
-    monkeypatch.setattr(pd, "_http", slow_http)
+    monkeypatch.setattr(pd, "http_request", slow_http)
     disp.tick()
     # Wait for the counter, not just the result: accept_result() makes the result visible
     # before _warn_slow_result() increments slow_result, so waiting only on get_result
@@ -1384,7 +1384,7 @@ def test_start_beacon_failure_is_logged(tmp_path: Path) -> None:
 def test_a_priority_bug_is_not_read_as_nobody_is_doing_it(
     tmp_path: Path, worker_factory
 ) -> None:
-    """`_job_priority_of` 的判据（P0-7 第二十二批）：进程内本地读面，不许再宽捕。
+    """`job_priority_of` 的判据（P0-7 第二十二批）：进程内本地读面，不许再宽捕。
 
     `PRIORITY_HIGHEST` 的语义是「没人在做这一份」⇒ **备份不派**。旧宽捕把 hub 方法自己的
     bug（判据表换了形状 ⇒ `AttributeError`）读成那件事，现场就是「这一课莫名不备份」而日志
@@ -1401,9 +1401,9 @@ def test_a_priority_bug_is_not_read_as_nobody_is_doing_it(
 
     disp.hub = _BuggyHub()
     with pytest.raises(AttributeError):
-        disp._job_priority_of("p" * 16)
+        disp.job_priority_of("p" * 16)
 
     # 老 hub / 测试替身没有这个面 ⇒ 仍按「没人在做」（这条是既有契约，不许被上一条改掉）
     disp.hub = object()
-    prio = disp._job_priority_of("p" * 16)
+    prio = disp.job_priority_of("p" * 16)
     assert prio == PRIORITY_HIGHEST
