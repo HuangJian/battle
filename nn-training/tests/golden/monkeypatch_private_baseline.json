@@ -37,7 +37,6 @@
   "tests/trainer/test_serve_aborted_revival.py": 1,
   "tests/trainer/test_serve_bc.py": 3,
   "tests/trainer/test_stream_collect_end.py": 1,
-  "tests/worker/test_commit_journal.py": 3,
   "tests/worker/test_eval_replays_once.py": 1,
   "tests/worker/test_kickstart_burn_guard.py": 2,
   "tests/worker/test_remote_serve_pool.py": 1,

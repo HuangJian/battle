@@ -127,13 +127,18 @@ def _rss_mb_posix(errors: dict[str, str] | None = None) -> tuple[float, float] |
         return None
 
 
+def probe_rss(errors: dict[str, str] | None = None) -> tuple[float, float] | None:
+    """按平台分派 RSS 探针；异常由 `rss_mb()` 统一兜底。"""
+    return _rss_mb_windows(errors) if os.name == "nt" else _rss_mb_posix(errors)
+
+
 def rss_mb(errors: dict[str, str] | None = None) -> tuple[float, float]:
     """(当前 RSS, 峰值 RSS) 单位 MB；任何失败返回 (0.0, 0.0)——绝不出错。
 
     `errors` 非 None 时把失败原因记进去（`snapshot()` 用它给事故后的人留证据）。
     """
     try:
-        r = _rss_mb_windows(errors) if os.name == "nt" else _rss_mb_posix(errors)
+        r = probe_rss(errors)
     except Exception as e:  # 探针自身的 bug 也不许把取证变成新的故障面
         _note(errors, "rss", e)
         return (0.0, 0.0)

@@ -29,6 +29,18 @@
 
 ---
 
+## §419 P0-8 第二十三刀：forensics RSS 测试改打公开探针面（2026-11-29）
+
+`worker.forensics` 新增公开 `probe_rss(errors)`，按原 `os.name == "nt"` 分支分派 Windows /
+POSIX 探针；`rss_mb()` 在既有异常护栏内动态调用它，平台选择、错误记录与 `(0.0, 0.0)`
+降级语义不变。`test_commit_journal` 的三处 `_rss_mb_posix` 私有 patch 全部改打
+`probe_rss`，仍直接验证探针抛错时的零值、`probe_errors["rss"]` 与控制台字段名。
+先确认新接缝在旧生产上 3 红，再补最小实现。聚焦与预算 **36 passed / 1 skipped**，Ruff
+通过；G19 **65 / 46 → 62 / 45**，`test_commit_journal.py` 条目归零。完整 Python 门禁
+**7100 passed / 4 skipped**，根门禁 **2867 pass / 16 skip / 0 fail**；独立审查无发现。
+
+---
+
 ## §418 P0-8 第二十二刀：bootstrap 代理测试私有 patch 归零（2026-11-29）
 
 零生产改动。`test_start_daemon_engine_order` 不再替换 `_spawn`，改在公开

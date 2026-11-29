@@ -232,10 +232,17 @@ spy 改成确定性假钟 + `read1` 假响应 + 真实判据，保留快窗、�
 **7100 passed / 4 skipped**（首轮无关 hub 重启用例隔离重跑绿后全量复跑绿）；独立审查无发现。
 全文 → `docs/nn/engineering.md` §418。
 
+**2026-11-29 增量（P0-8 第二十三刀，forensics RSS 公开探针面）**：新增
+`worker.forensics.probe_rss(errors)` 承担原 Windows / POSIX 分派，`rss_mb()` 在既有异常
+护栏内动态调用；三个 `_rss_mb_posix` 私有 patch 改打公开探针面，零值、错误记录与日志
+字段断言不变。先确认新接缝在旧生产上 3 红；聚焦与预算 **36 passed / 1 skipped**，G19
+**65 / 46 → 62 / 45**。完整 Python 门禁 **7100 passed / 4 skipped**、根门禁
+**2867 pass / 16 skip / 0 fail**，独立审查无发现。全文 → `docs/nn/engineering.md` §419。
+
 **下一个已知口径**：按 G19 存量降序处理剩余私有 patch；`test_rollout_relay` 的 5 处已在
 `RelayPorts` 文档中明确记为暂缓（请求/线程入口不适合塞进数据端口），其余 3 处文件按
 启动/执行边界可测性继续挑选。
-全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418。
+全文 → `docs/nn/engineering.md` §389 / §391 / §392 / §393 / §394 / §406 / §407 / §408 / §409 / §410 / §411 / §412 / §413 / §414 / §415 / §416 / §417 / §418 / §419。
 
 **P0-1 第一刀（同日，混入 → 协作对象）**：`trainer/loop_iter_dir.py::TrainingIterDir`（`RoundSteps`
 第三个基类，2 方法）→ `IterWorkspace` 对象 + `IterWorkspaceHost` Protocol。状态归对象
