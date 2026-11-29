@@ -49,6 +49,7 @@ from common.protocol import (
     RetryableError,
     UnreapableChildError,
 )
+from hub.queue import make_hub_queue
 from remote import job_round as JR
 from remote import worker as W
 from remote.error_report import (
@@ -63,11 +64,8 @@ from remote.error_report import (
 )
 from remote.job_lifecycle import worker_tag
 from tests.helpers.http_server import serve_fast
-from tests.remote.test_worker_reap_stall import (
-    _job,
-    _patch_hub,
-    _run_loop,
-)
+from tests.helpers.worker_loop_fixtures import job as make_job
+from tests.helpers.worker_loop_fixtures import patch_hub, run_loop
 from tests.subproc_util import dead_port
 
 TOKEN = "tok-err"
@@ -237,9 +235,9 @@ def test_report_error_lands_in_a_real_hub_ring(tmp_path: Path) -> None:
     这一条防的是「上报方与 hub 各写各的路径字面量」：两边只在自己的用例里自洽时，
     线上表现为静默 404（观测腿**失败即丢**，所以连报错都不会有）。
     """
-    from hub.server import _HubQueue, make_server
+    from hub.server import make_server
 
-    hubq = _HubQueue({}, discover_root=tmp_path)
+    hubq = make_hub_queue({}, discover_root=tmp_path)
     srv = make_server(hubq, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     try:
@@ -358,8 +356,8 @@ def _round_with(
     返回 `(观测腿那一次的调用, 确定性失败回报的 jid 列表)`——前者 `{}` = 这一轮**没报**，
     后者非空 = 这一轮把失败钉成了终局（报告出的那几档都不该这样）。
     """
-    job = {**_job(jid), "course": "c1-gae", "manifest": {"job_id": jid, "it": 7}}
-    _patch_hub(monkeypatch, [job])
+    job = {**make_job(jid), "course": "c1-gae", "manifest": {"job_id": jid, "it": 7}}
+    patch_hub(monkeypatch, [job])
     reports: list[dict] = []
     # 替身接的是 spec（不是散参）：`vars(spec)` 就是调用点传进来的那张字段表 ——
     # 「这条上报带没带现场/归属」仍按同一组键断言，不必猜关键字顺序。
@@ -372,7 +370,7 @@ def _round_with(
     monkeypatch.setattr(
         JR, "report_job_failure", lambda *a, **k: failures.append(str(a[0].jid)), raising=True
     )
-    _run_loop(
+    run_loop(
         tmp_path,
         monkeypatch,
         records=[],
@@ -417,7 +415,7 @@ def test_the_three_transient_branches_report_with_scene_and_attribution(
     # 尾段 = 真正的原因那一帧（`类名: 消息`；非 builtin 的类名带定义模块前缀）
     head, _, msg = lines[-1].partition(": ")
     assert head.split(".")[-1] == name and msg == str(exc)
-    # 一个 hub/一条 token 走全程（`_run_loop` 的位置参数，见 test_worker_reap_stall.py）
+    # 一个 hub/一条 token 走全程（`run_loop` 的位置参数，见 test_worker_reap_stall.py）
     assert (rep["base_url"], rep["token"]) == ("http://hub", "tok")
 
 

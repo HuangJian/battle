@@ -1034,6 +1034,15 @@ def test_public_queue_factory_preserves_order_and_store_identity(tmp_path: Path)
     assert hub.course_store("b") is stores["b"]
 
 
+def test_public_queue_factory_forwards_discover_root(tmp_path: Path) -> None:
+    root = tmp_path / "traj"
+    (root / "c1" / "remote-jobs").mkdir(parents=True)
+    (root / "c1" / "training-enabled.txt").write_text("", encoding="utf-8")
+    hub = make_hub_queue({}, order=[], discover_root=root)
+    assert hub.discover() == ["c1"]
+    assert hub.courses() == ["c1"]
+
+
 # ────────────── ④ 状态归属（声明在八个模块里，但账只有一张） ──────────────
 
 

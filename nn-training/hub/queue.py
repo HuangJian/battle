@@ -434,7 +434,10 @@ class _HubQueue(
 
 
 def make_hub_queue(
-    stores: dict[str, _JobStore], order: list[str] | None = None
+    stores: dict[str, _JobStore],
+    order: list[str] | None = None,
+    *,
+    discover_root: str | Path | None = None,
 ) -> _HubQueue:
     """Public construction boundary for a multi-course hub queue."""
-    return _HubQueue(stores, order=order)
+    return _HubQueue(stores, order=order, discover_root=discover_root)

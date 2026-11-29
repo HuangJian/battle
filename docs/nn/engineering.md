@@ -29,6 +29,20 @@
 
 ---
 
+## §469 P0-8 第五十三刀：错误上报测试退出私有 import（2026-11-30）
+
+`test_error_report` 不再从另一个测试私有导入 `_job` / `_patch_hub` / `_run_loop`：三个纯
+worker-loop 夹具原样搬进公开 `tests/helpers/worker_loop_fixtures.py`，转正为 `job` /
+`patch_hub` / `run_loop`，两个消费测试共用，无私有兼容别名。签名、函数体与嵌套函数 AST
+逐项相同；`_HUB_FACES` 仍是 helper 私有实现细节。真实 hub 的构造从 `_HubQueue` 改走公开
+`make_hub_queue`，工厂新增 kw-only `discover_root` 透传，课程发现根与错误上报语义不变。
+
+旧公开 helper 导入先红 ModuleNotFoundError，旧公开工厂先红未知 `discover_root`；迁移后
+聚焦行为与 G21 回归 **50 passed**，Ruff/mypy 与独立只读审查通过。私有 import **200/114→196/113**，
+`test_error_report.py` 4→0；五条静态 monkeypatch 随 `patch_hub` 搬家、一条随 `run_loop`
+搬家，monkeypatch 总数仍 **2,126**，非零文件数 **263→264**；私有属性赋值 **407/92** 不变。完整 Python 门禁（50s）、根 check（16s）与 build（1s）均通过。
+下一刀继续按公开端口或共享 helper 清理剩余私有 import。
+
 ## §468 P0-8 第五十二刀：共享代码快照测试退出私有 import（2026-11-30）
 
 `test_shared_code_snapshot` 的 `_JobStore` / `_HubQueue` 构造改走既有公开工厂
