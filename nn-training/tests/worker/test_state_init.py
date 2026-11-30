@@ -382,12 +382,21 @@ WVER = "wv-si"
 
 
 def _shard(root: Path, stage: int, seed: int, *, init_tick: int | None) -> Path:
-    """最小完整 shard：`init_tick=None` 模拟标准开局的产物（老节点忽略 flag / 派发漏接）。"""
+    """最小完整 shard：`init_tick=None` 模拟标准开局的产物（老节点忽略 flag / 派发漏接）。
+
+    张量按 `SHARD_FILES` 全落：发布端（`iter_shard_dirs`）的完整性判据认「清单全在」，
+    只写 `manifest.json`（或只写 obs.npy）的目录不是 shard——落盘端
+    `common/shard.validate_result` 本来就要求文件集严格相等。
+    """
+    from common.shard import SHARD_FILES
+
     d = root / f"rl_s{stage}_seed{seed}"
     d.mkdir(parents=True, exist_ok=True)
     mm: dict = {"wver": WVER, "stage": stage, "seed": seed, "nSamples": 30}
     if init_tick is not None:
         mm["initTick"] = init_tick
+    for name in SHARD_FILES:
+        (d / name).write_bytes(b"")
     (d / "manifest.json").write_text(json.dumps(mm), encoding="utf-8")
     return d
 

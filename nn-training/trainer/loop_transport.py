@@ -17,6 +17,7 @@ patch `trainer.loop_transport.*`；测直推协作对象的用例 patch `trainer
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -738,6 +739,34 @@ def fatal_remote_http(e: BaseException) -> int:
     return code if code in FATAL_REMOTE_HTTP else 0
 
 
+def _corpus_fmt_mismatch(shard_dirs: list, corpus_fmt: str, it: int, it_dir: str) -> str:
+    """盘上 shard 的语料形态与本轮要发布的形态不一致时的**说人话**报错（否则返回空串）。
+
+    2026-11-30（`hier-option-5.it209`）：控制台全局档在 rollout 进行中把采样格式从
+    `full` 切成 `replay`，140 局全按 replay 落盘；随后重启，训练侧形态判定回到 `full`
+    ⇒ 若直接把 replay shard 打成 full 包，云端缺 `obs/scalars` 会在 grad 第一秒炸，
+    而错误只会报在「payload 缺件」这种假因上。反过来（盘 replay、请求 full）也是同一条。
+
+    判据 = shard 自己 manifest 里的 `corpus_fmt`（缺键 = full，与 `common.shard` 同口径）。
+    读不到 manifest 的条目跳过：`local_shards` 在本函数的既有用例里可以是任意占位值，
+    真正的发布链上它们刚过 `iter_shard_dirs` 的「文件集齐」门，manifest 必在。
+    """
+    for d in shard_dirs:
+        try:
+            mm = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        got = str(mm.get("corpus_fmt") or "full")
+        if got != corpus_fmt:
+            return (
+                f"[run_rl] remote it{it}: 盘上 shard 的语料形态是 {got}，本轮要发布 {corpus_fmt}"
+                f"（首例 {d}；目录 {it_dir}）。两种形态的包不通用——按 {corpus_fmt} 打包会在云端"
+                f"缺 obs/scalars 或读不出 replay 成员。修复：把控制台「采样格式」切到 {got}"
+                f" 后重跑本轮，或清掉这批 shard 让它按 {corpus_fmt} 重采。"
+            )
+    return ""
+
+
 def _gate_round_shards(
     *,
     local_shards: list,
@@ -745,6 +774,7 @@ def _gate_round_shards(
     exporting: bool,
     it: int,
     it_dir: str,
+    corpus_fmt: str = "",
 ) -> list:
     """走到远程 PPO 发布前时，**本轮该训的 shard 集**该是什么（纯函数；不合规则 raise）。
 
@@ -775,4 +805,8 @@ def _gate_round_shards(
         raise SystemExit(
             f"[run_rl] remote it{it}: 无完整 shard（traj {it_dir} 空）——无法发布 job"
         )
+    if corpus_fmt:
+        bad = _corpus_fmt_mismatch(local_shards, corpus_fmt, it, it_dir)
+        if bad:
+            raise SystemExit(bad)
     return local_shards

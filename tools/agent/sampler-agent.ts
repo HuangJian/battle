@@ -1651,7 +1651,7 @@ async function runGame(
   // 仅 mode=bc-v6 消费；legacy bc / rollout 保持原行为。
   labelMode: string = 'argmax',
   // P2（plan/replay-corpus.plan.md）：`replay` = 导出器逐局录 replay、不产 obs/scalars/extra。
-  // 只对 per-tick RL rollout 生效（eval/BC/intent/goal 由 /v1/task 提前 400，强制 full）。
+  // per-tick 与 intent RL rollout 都支持（eval/BC/goal 由 /v1/task 提前 400，强制 full）。
   corpusFmt: 'full' | 'replay' = 'full',
   // 取消信号（/v1/cancel）：abort ⇒ 杀子进程 / 回收长驻 worker，结果不再回包。
   signal?: AbortSignal,
@@ -1782,9 +1782,10 @@ async function runGame(
         if (decisionK !== DEFAULT_DECISION_K) args.push('--decision-k', String(decisionK))
         // Hybrid opening：rollout 也套同一个 controller（policy_mask 由导出器落）。
         if (openingConnect) args.push('--opening-connect')
-        // P2：replay 语料（仅 per-tick RL rollout；intent/goal 已在 /v1/task 拒收）。
-        if (corpusFmt === 'replay' && !isIntentRollout && !isGoalRollout)
-          args.push('--corpus-fmt', 'replay')
+        // P2：replay 语料。2026-11-30 起 intent 也接入（plan/intent-replay-corpus.plan.md
+        // D3/D4：`export-intent-rollout.ts` 认 `--corpus-fmt`、`intentShardFiles()` 按形态
+        // 出清单）。goal 线尚未接入，仍由 /v1/task 400 拦下。
+        if (corpusFmt === 'replay' && !isGoalRollout) args.push('--corpus-fmt', 'replay')
         // M1d：课程自定义关 stageJson + 命数/星级覆盖（plan §5.2，导出器端四守卫）。
         if (stageJson) args.push('--stage-json', stageJson)
         if (livesOverride) args.push('--lives-override', livesOverride)
@@ -2098,7 +2099,7 @@ function beginTask(
   openingConnect = false,
   // v6 BC 标签来源（argmax/sampled）；legacy bc/rollout 忽略。
   labelMode: string = 'argmax',
-  // P2：`replay` = 导出器逐局录 replay、不产 obs/scalars/extra（仅 per-tick RL rollout）。
+  // P2：`replay` = 导出器逐局录 replay、不产 obs/scalars/extra（per-tick 与 intent 均支持）。
   corpusFmt: 'full' | 'replay' = 'full',
   // intent target 规则（仅 defense 拼 flag；空串 = nearest 旧行为）。
   targetMode = '',
@@ -2515,17 +2516,23 @@ async function handle(req: Request): Promise<Response> {
         400,
       )
     // P2（plan/replay-corpus.plan.md）：`?corpusFmt=replay` 让 rollout 只产 replay+标签。
-    // 值非法 = 400；eval/BC/intent/goal 强制 full（请求 replay 直接拒，不静默降级）。
+    // 值非法 = 400；eval/BC/goal 强制 full（请求 replay 直接拒，不静默降级）。
+    // ★ 2026-11-30：intent **不再在拒收名单里**——Python 侧 `_resolve_corpus_fmt` 已按
+    // plan/intent-replay-corpus.plan.md D5 放开，而这条闸漏改，导致控制台全局档切 replay
+    // 时每一局 intent rollout 都 400、节点三连败熔断、整轮退回单机单飞
+    // （hier-option-5.it209：140 局本地串行 197.9s，线上 26 槽闲置）。
+    // 判据 = 导出器真的支持：`export-intent-rollout.ts` 认 `--corpus-fmt`，
+    // `common/shard.py::intent_replay_shard_files()` 是 Python 侧的清单对账。
     const cfRaw = url.searchParams.get('corpusFmt')
     if (cfRaw !== null && cfRaw !== 'full' && cfRaw !== 'replay')
       return jsonResponse({ error: `corpusFmt invalid: ${cfRaw}` }, 400)
     const corpusFmt: 'full' | 'replay' = cfRaw === 'replay' ? 'replay' : 'full'
     if (
       corpusFmt === 'replay' &&
-      (mode === 'eval' || mode === 'bc' || mode === 'bc-v6' || kind === 'intent' || kind === 'goal')
+      (mode === 'eval' || mode === 'bc' || mode === 'bc-v6' || kind === 'goal')
     )
       return jsonResponse(
-        { error: 'corpusFmt=replay 只支持 per-tick RL rollout（eval/BC/intent/goal 强制 full）' },
+        { error: 'corpusFmt=replay 只支持 RL rollout（eval/BC/goal 强制 full）' },
         400,
       )
     if (suppressUselessFire && suppressLeadMissFire)

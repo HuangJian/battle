@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from trainer.loop_steps import _gate_round_shards
@@ -73,3 +75,40 @@ def test_export_still_pins_the_publish_guards_for_real_rounds() -> None:
         _gate(exporting=False, rollout_spec=True, local_shards=["leftover"])
     with pytest.raises(SystemExit):
         _gate(exporting=False, local_shards=[])
+
+
+# ──────────────── 回归：盘上形态 vs 要发布的形态（2026-11-30 it209） ────────────────
+
+
+def _mk_shard(tmp_path, corpus_fmt: str):
+    d = tmp_path / "it7" / "rl_s2000_seed1"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(
+        json.dumps({"stage": 2000, "seed": 1, "corpus_fmt": corpus_fmt}), encoding="utf-8"
+    )
+    return d
+
+
+def test_replay_shards_with_full_request_is_refused(tmp_path) -> None:
+    """盘上 replay、请求 full：不许静默发一份云端会缺 obs 的包（现场：it209 全 local 采完）。
+
+    两个方向都走行为面（拒 / 放），不碰诊断文案——文本断言预算只许降。
+    """
+    d = _mk_shard(tmp_path, "replay")
+    with pytest.raises(SystemExit):
+        _gate(local_shards=[d], corpus_fmt="full")
+    assert _gate(local_shards=[d], corpus_fmt="replay") == [d]
+
+
+def test_matching_corpus_fmt_passes(tmp_path) -> None:
+    d = _mk_shard(tmp_path, "replay")
+    assert _gate(local_shards=[d], corpus_fmt="replay") == [d]
+
+
+def test_missing_manifest_key_counts_as_full(tmp_path) -> None:
+    """缺 `corpus_fmt` 键 = full（与 `common.shard._is_replay_fmt` 同口径）。"""
+    d = _mk_shard(tmp_path, "full")
+    body = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+    body.pop("corpus_fmt")
+    (d / "manifest.json").write_text(json.dumps(body), encoding="utf-8")
+    assert _gate(local_shards=[d], corpus_fmt="full") == [d]

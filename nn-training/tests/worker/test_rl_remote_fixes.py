@@ -182,12 +182,15 @@ def test_iter_shard_dirs_dedupes_same_name(tmp_path: Path) -> None:
     old = it / "w3" / "rl_s2000_seed42"
     new = it / "dist" / "mac" / "rl_s2000_seed42"
     uniq = it / "w4" / "rl_s2000_seed99"
-    partial = it / "w5" / "rl_s2000_seed77"  # 无 obs/metrics → 不完整，剔除
+    partial = it / "w5" / "rl_s2000_seed77"  # 只有 manifest、没有张量 → 不完整，剔除
+    from common.shard import SHARD_FILES
+
     for d in (old, new, uniq, partial):
         d.mkdir(parents=True)
         (d / "manifest.json").write_text("{}", encoding="utf-8")
     for d in (old, new, uniq):
-        (d / "obs.npy").write_bytes(b"x")
+        for name in SHARD_FILES:
+            (d / name).write_bytes(b"x")
     os.utime(old / "manifest.json", (1000, 1000))
     os.utime(new / "manifest.json", (2000, 2000))
 
@@ -201,9 +204,14 @@ def test_iter_shard_dirs_dedupes_same_name(tmp_path: Path) -> None:
 
 
 def _mk_shard(d: Path, manifest: dict) -> Path:
-    """建一个「完整」shard（obs.npy + manifest.json）——发布端可收的最小形状。"""
+    """建一个「完整」per-tick full shard —— 发布端的完整性判据按 manifest 形态认清单，
+    所以这里必须落**全部** `SHARD_FILES`（只写 obs.npy 的夹具不是真实 shard：
+    `common/shard.validate_result` 在落盘端就要求文件集严格相等）。"""
+    from common.shard import SHARD_FILES
+
     d.mkdir(parents=True)
-    (d / "obs.npy").write_bytes(b"x")
+    for name in SHARD_FILES:
+        (d / name).write_bytes(b"x")
     (d / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return d
 

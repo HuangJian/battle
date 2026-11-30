@@ -666,6 +666,8 @@ class RemoteJob:
             exporting=export_path is not None,
             it=it,
             it_dir=str(it_dir),
+            # 形态一致性门（2026-11-30，it209 事故）：盘上 shard 与要发布的包必须是同一形态。
+            corpus_fmt=str(getattr(args, "corpus_fmt", "full") or "full"),
         )
         # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `_trim_shards_to_quota`
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
