@@ -464,7 +464,7 @@ def require_remote_transport(
         )
 
 
-def _push_over_nodes(
+def push_over_nodes(
     nodes: list[dict],
     start_i: int,
     step: Callable[[int, dict], Any],
@@ -473,7 +473,7 @@ def _push_over_nodes(
     """逐节点执行 `step(i, node)`；单节点失败换下一个；全失败时**抛出**（确定性原因优先）。
 
     为什么做成模块级共用：节点 failover 的**判决**只该有一份。它现在有三个调用方——
-    组合入口 `_push_job_round`（节点轮/整段）与拆相后的 `_push_submit_first`（发布）/
+    组合入口 `push_job_round`（节点轮/整段）与拆相后的 `_push_submit_first`（发布）/
     `_push_fetch`（等待）——三份各自演化过的 failover 语义是没法再对齐的（这个仓库已经
     因为「同一件事两条实现」付过几次学费）。
 
@@ -526,7 +526,7 @@ class PushJobRoundSpec:
     ts_code_bytes: bytes | None = None
 
 
-def _push_job_round(spec: PushJobRoundSpec) -> dict:
+def push_job_round(spec: PushJobRoundSpec) -> dict:
     """（组合入口）按序向 push 节点提交 job 并等待结果；单节点失败换下一个，全部失败抛
     RetryableError（loop 原地重试同迭代）。--smoke 经 X-Smoke-Echo 头触发节点侧
     冒烟回显（不跑 PPO，结果带 smoke 标记 → 共享尾部作废本轮）。
@@ -537,7 +537,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
     ts_code_bytes（M3）：TS 运行时 zip（kind=iter 才非 None）；同样判节点缓存，只在
     未命中时随 body 上传（sha 不变则整段腿只传一次）。
 
-    R2c-3 之后它退为**薄组合**：failover 循环在 `_push_over_nodes`，提交/等待两个原语分别
+    R2c-3 之后它退为**薄组合**：failover 循环在 `push_over_nodes`，提交/等待两个原语分别
     是 `submit_job` / `wait_result`——与三相路径（`_push_submit_node` + `_push_fetch`）
     同源，于是「换节点」的行为只有一处定义。本函数的入参是**内存里的字节**（调用方已经
     读好），三相路径则是从 job 目录重读——这是两者唯一的区别。
@@ -573,7 +573,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
             result["wire_hub"] = submit_wire
         return result
 
-    return cast(dict, _push_over_nodes(list(nodes), 0, step, log))
+    return cast(dict, push_over_nodes(list(nodes), 0, step, log))
 
 
 def _kickstart_ref_payload(args: Any) -> tuple[str, str]:

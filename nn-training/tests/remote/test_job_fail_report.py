@@ -333,7 +333,7 @@ def test_push_round_promotes_node_failure_over_retryable(
     """push：节点 410（JobFailedError）不得被包成 RetryableError（那会重试 3 次）。"""
     from types import SimpleNamespace
 
-    # `_push_job_round` 与其 DI seam 都住在 trainer/loop_transport.py（S4 拆出）。
+    # `push_job_round` 与其 DI seam 都住在 trainer/loop_transport.py（S4 拆出）。
     import trainer.loop_transport as lt
     from trainer.loop_transport import PushJobRoundSpec
 
@@ -345,7 +345,7 @@ def test_push_round_promotes_node_failure_over_retryable(
 
     nodes = [{"url": "http://a", "authKey": ""}, {"url": "http://b", "authKey": ""}]
     with pytest.raises(JobFailedError) as ei:
-        lt._push_job_round(
+        lt.push_job_round(
             PushJobRoundSpec(
                 nodes=nodes,
                 manifest={},

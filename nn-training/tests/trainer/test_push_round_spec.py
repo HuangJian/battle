@@ -1,6 +1,6 @@
 """`PushJobRoundSpec` 的形状守卫（`python.refactor.md` §P0-3，批 D，2026-11-22）。
 
-`trainer/loop_transport._push_job_round` 旧签名 10 个形参，前七个是位置参数，里面排着
+`trainer/loop_transport.push_job_round` 旧签名 10 个形参，前七个是位置参数，里面排着
 **两对同类相邻位**：
 
   · `manifest`（dict）与 `jid`（str）—— 互换则 `JobUpload` 把 job id 当 manifest 发出去，
@@ -41,7 +41,7 @@ def _table(cls: type) -> list[tuple[str, object]]:
     return out
 
 
-#: `_push_job_round` 的 10 个形参（旧签名：前 8 个位置 + 2 个缺省）。
+#: `push_job_round` 的 10 个形参（旧签名：前 8 个位置 + 2 个缺省）。
 PUSH_ROUND_FIELDS: list[tuple[str, object]] = [
     ("nodes", MISSING),
     ("manifest", MISSING),
@@ -82,13 +82,13 @@ def test_spec_is_frozen_and_keyword_only() -> None:
 
 
 def test_entry_takes_exactly_one_spec() -> None:
-    params = list(inspect.signature(LT._push_job_round).parameters)
+    params = list(inspect.signature(LT.push_job_round).parameters)
     assert params == ["spec"]
 
 
 def test_old_positional_form_is_rejected() -> None:
     """旧调用面（8 个位置）必须响亮地拒：`manifest` / `jid` 互换是这条链上最贵的一种静默错。"""
-    call = cast(Callable[..., object], LT._push_job_round)
+    call = cast(Callable[..., object], LT.push_job_round)
     with pytest.raises(TypeError):
         call([], {}, "j", b"p", b"c", SimpleNamespace(smoke=False), 1.0, lambda _m: None)
 

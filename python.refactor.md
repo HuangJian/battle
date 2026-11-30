@@ -537,6 +537,17 @@ Python 门禁（61s）绿。私有 import **168/105→165/105**（`test_auto_han
 monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §480。
 下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第六十一刀，push e2e 的公开入口）**：
+`e2e/test_push_mode_integration` 的四处私有 import 分两类：`_push_job_round` /
+`_push_over_nodes` 是 `loop_transport` 的 failover 组合入口（DI seam 随实现），公开为
+`push_job_round` / `push_over_nodes`，`loop_steps` 门面与 `__all__`、`loop_remote_push` 的
+两处调用、拆分守卫表、签名/失败回报用例同步，判决与 seam 位置未动；原始线协议请求改走既有
+公开端口 `remote.hub_http.WIRE.request`，`_LiveWorker` 的 `_wait_ready` 与 428 守卫不再 import
+转发名 `remote.hub_client._request`（零生产改动）。聚焦（push e2e + 拆分/签名/失败回报 +
+G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私有 import
+**165/105→161/104**（该 e2e 文件 4→0），monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。
+全文 → `docs/nn/engineering.md` §481。下一刀继续清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

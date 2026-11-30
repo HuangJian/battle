@@ -2,7 +2,7 @@
 
 覆盖：
   1. `push_client.submit_job` / `wait_result` 线协议（428 补传 code、4xx 拒绝、轮询）；
-  2. `_push_job_round` 多节点 failover；
+  2. `push_job_round` 多节点 failover；
   3. 真 `worker_server` × 真 `push_client`（fake starter，不跑 PPO）；
   4. `require_remote_transport`：有 gpu_push 时 hub_url 可空（无本地 hub-server）；
   5. push-first bootstrap HTTP：/ping、无 code 428、code_b64 升级解包。
@@ -37,10 +37,11 @@ from common.protocol import (
     pack_job_v2,
     unpack_job_v2,
 )
+from remote.hub_http import WIRE
 from remote.push_client import JobUpload, submit_job, wait_result
 from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers.http_server import serve_fast
-from trainer.loop_steps import _push_job_round, require_remote_transport
+from trainer.loop_steps import push_job_round, require_remote_transport
 from trainer.loop_transport import PushJobRoundSpec
 
 
@@ -387,7 +388,7 @@ def test_wait_result_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
         wait_result("http://n", "tok", "j1", timeout_sec=5, poll_sec=0.01, log=lambda m: None)
 
 
-# ────────────────────────── _push_job_round failover ──────────────────────────
+# ────────────────────────── push_job_round failover ──────────────────────────
 
 
 def test_push_job_round_failover_to_second_node(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -404,14 +405,14 @@ def test_push_job_round_failover_to_second_node(monkeypatch: pytest.MonkeyPatch)
         waited.append(url)
         return {"job_id": jid, "from": url}
 
-    # `_push_job_round` 住在 trainer/loop_transport.py（S4 拆出）——patch 目标随实现走。
+    # `push_job_round` 住在 trainer/loop_transport.py（S4 拆出）——patch 目标随实现走。
     monkeypatch.setattr("trainer.loop_transport.submit_job", fake_submit)
     monkeypatch.setattr("trainer.loop_transport.wait_result", fake_wait)
     nodes = [
         {"url": "http://bad.example", "authKey": "k"},
         {"url": "http://good.example", "authKey": "k"},
     ]
-    result = _push_job_round(
+    result = push_job_round(
         PushJobRoundSpec(
             nodes=nodes,
             manifest={"job_id": "j9"},
@@ -434,7 +435,7 @@ def test_push_job_round_all_nodes_fail(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("trainer.loop_transport.submit_job", fake_submit)
     with pytest.raises(RetryableError, match="全部节点失败"):
-        _push_job_round(
+        push_job_round(
             PushJobRoundSpec(
                 nodes=[
                     {"url": "http://a", "authKey": "k"},
@@ -458,7 +459,7 @@ def test_push_over_nodes_prefers_the_deterministic_cause() -> None:
     等满超时）。这条是组合路径与拆相路径**共用**的那份 failover 判决。
     """
     from common.protocol import JobFailedError
-    from trainer.loop_steps import _push_over_nodes
+    from trainer.loop_steps import push_over_nodes
 
     def step(i: int, _node: dict):
         if i == 0:
@@ -466,7 +467,7 @@ def test_push_over_nodes_prefers_the_deterministic_cause() -> None:
         raise RetryableError("node down")
 
     with pytest.raises(JobFailedError, match="bun 未安装"):
-        _push_over_nodes([{"url": "http://a"}, {"url": "http://b"}], 0, step, lambda m: None)
+        push_over_nodes([{"url": "http://a"}, {"url": "http://b"}], 0, step, lambda m: None)
 
 
 # ──────────────── 三相拆分后的 push 相位（发布即提交 / 换节点重提交） ────────────────
@@ -594,11 +595,9 @@ class _LiveWorker:
 
 
 def _wait_ready(url: str, token: str) -> None:
-    from remote.hub_client import _request
-
     for _ in range(50):
         try:
-            st, _ = _request(url, token, "/ping", timeout=1.0)
+            st, _ = WIRE.request(url, token, "/ping", timeout=1.0)
             if st == 200:
                 return
         except Exception:
@@ -778,8 +777,6 @@ def test_e2e_node_reports_ts_code_missing_428(tmp_path: Path) -> None:
 
     直接打线协议（不走 push_client 的前置守卫），验的是**服务端**这一侧的门。
     """
-    from remote.hub_client import _request
-
     w = _LiveWorker(tmp_path)
     try:
         _wait_ready(w.url, w.token)
@@ -793,7 +790,7 @@ def test_e2e_node_reports_ts_code_missing_428(tmp_path: Path) -> None:
                 "code_b64": base64.b64encode(code).decode(),
             }
         ).encode()
-        status, resp = _request(
+        status, resp = WIRE.request(
             w.url,
             w.token,
             "/job",

@@ -33,6 +33,22 @@
 
 ---
 
+## §481 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
+
+`e2e/test_push_mode_integration` 的四处私有 import 分两类处理：
+
+- `_push_job_round` / `_push_over_nodes` 是 `loop_transport` 的 failover 组合入口（DI seam
+  随实现住那里），公开为 `push_job_round` / `push_over_nodes`。`loop_steps` 门面的 import 与
+  `__all__`、`loop_remote_push` 的两处调用与说明、拆分守卫的 MOVED_DEFS、`test_push_round_spec`
+  的签名/拒参用例与 `test_job_fail_report` 的调用同步；failover 判决与 seam 位置未动。
+- 原始线协议请求改走既有公开端口 `remote.hub_http.WIRE.request`（`WIRE` 一直由 `_request`
+  装配，本刀零生产改动）；`_LiveWorker` 的 `_wait_ready` 与 428 服务端守卫用例不再 import
+  转发名 `remote.hub_client._request`。
+
+聚焦（push e2e + 拆分/签名/失败回报 + G21）**57 passed**，Ruff/mypy（7 文件）通过；
+完整 Python 门禁绿（69s）。私有 import **165/105 → 161/104**（该 e2e 文件 4→0），
+monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
+
 ## §480 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
 
 `tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import

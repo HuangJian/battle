@@ -462,7 +462,6 @@
     "e2e/test_cloud_iter_e2e.py": 1,
     "e2e/test_hold_e2e.py": 1,
     "e2e/test_offline_push_e2e.py": 1,
-    "e2e/test_push_mode_integration.py": 4,
     "e2e/test_run_rl_m1.py": 1,
     "e2e/test_worker_name_ledger_e2e.py": 2
   }
