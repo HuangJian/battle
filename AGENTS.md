@@ -79,8 +79,8 @@ cd dashboard && bun install && bun run typecheck && bun run test   |   bun run d
 ```
 
 - `bun run test` 何时跑/跳、`HEAVY_TESTS` 名单的判据与复测法 → details §5.3。
-- `bun test` 必带 `--parallel=<物理核数> --timeout=50000`（门禁的 worker 数一律 = 物理核；两个包的 launcher 已代劳）；位置参数是子串过滤，排除目录只能用 `--path-ignore-patterns`。
-- **仿真配对评估参照 `tools/sim/eval-course-ckpt.ts`**：Bun 进程池 + 尽量分派 sampler 集群；一次性脚本多并发先证内存有界，禁本机 OOM（details §5.15）。
+- `bun test` 必带 `--parallel=<物理核数> --timeout=50000`；过滤/排除见 details §5.4。
+- **仿真配对评估**：`eval-course-ckpt` + 进程池 + sampler 集群（details §5.15）。
 
 ### Style & placement
 

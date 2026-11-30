@@ -428,6 +428,9 @@ The sim/AI profile is flat (max self-time 3.7%, spread over perception/combat/pa
 - `test.concurrent` does **not** help — it only cooperatively schedules on one thread and will not
   parallelize synchronous CPU-bound sim work. Bare `bun test` (no flags) is a regression: slow
   and/or timing out.
+- Positional args are **substring filters**; to exclude directories use `--path-ignore-patterns`
+  (shell globs / guessed `--ignore` flags silently select the wrong set). The launchers in both
+  packages already pass the physical-core `--parallel` value.
 
 ### 5.5 NEVER start the dev server to validate changes
 The dev server (`bun run dev`) is for the **human to playtest** — an agent must never start it (or
