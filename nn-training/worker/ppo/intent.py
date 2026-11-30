@@ -109,12 +109,19 @@ class IntentRLNet(IntentNet):
     `arch.intentDim=6` 传入。
     """
 
-    def __init__(self, spec: NetSpec, intent_dim: int = INTENT_DIM):
-        super().__init__(spec, inject=True, with_value=True, intent_dim=intent_dim)
+    def __init__(self, spec: NetSpec, intent_dim: int = INTENT_DIM, entity: bool = False):
+        super().__init__(
+            spec,
+            inject=True,
+            with_value=True,
+            intent_dim=intent_dim,
+            entity=entity,
+        )
 
 
 def build_rl_net(weights_path: str | None) -> IntentRLNet:
     h = d = dim = None
+    entity = False
     if weights_path and os.path.exists(weights_path):
         try:
             from worker.data.weights_io import load_weights_json
@@ -124,9 +131,14 @@ def build_rl_net(weights_path: str | None) -> IntentRLNet:
             h = a.get("h", 64)
             d = a.get("d", 8)
             dim = a.get("intentDim", INTENT_DIM)
+            entity = int(a.get("entityTokens", 0) or 0) > 0
         except Exception as e:  # 权重损坏/格式不符 → 回落默认架构（保留原行为，仅不再静默）
             log(f"[ppo_intent] WARN build_rl_net: ignoring {weights_path}: {e!r}")
-    return IntentRLNet(NetSpec(h=h or 64, d=d or 8), intent_dim=int(dim or INTENT_DIM))
+    return IntentRLNet(
+        NetSpec(h=h or 64, d=d or 8),
+        intent_dim=int(dim or INTENT_DIM),
+        entity=entity,
+    )
 
 
 # ---------------- trajectory loading ----------------
@@ -166,15 +178,20 @@ def load_episodes_intent(
 _SPEC = HeadSpec(tag="ppo_intent", a_key="a_intent", lp_key="lp_intent", mask_key="mask")
 
 
-def _forward_intent(model, obs, sc, inj, mask):
+def _forward_intent(model, obs, sc, inj, mask, entities=None, entity_mask=None):
     """意图头前向：三头 logits → 掩码 log-softmax（无辅助项 ⇒ 第二项恒 `None`）。
 
     `model` 在 `cuda-dp` 下是 `DataParallel` 包装器；DP 只代理 `forward`，不代理
     `forward_rl` 这类自定义方法 ⇒ 必须先剥壳（`unwrap_module`），否则 PPO 更新
     在 `AttributeError: 'DataParallel' object has no attribute 'forward_rl'` 处崩溃
     （2026-11-29 双 T4 现场）。DP 与底层模块共享参数，剥壳不影响梯度/数值。
+
+    P′-5：entity 权重必须喂 `entities`/`entity_mask`（`loop._step` 依据
+    `LossTerms.needs_entities` 从 minibatch 里取）；非 entity 权重传 None。
     """
-    i_log, _en, _an, val = cast(IntentRLNet, unwrap_module(model)).forward_rl(obs, sc, inj)
+    i_log, _en, _an, val = cast(IntentRLNet, unwrap_module(model)).forward_rl(
+        obs, sc, inj, entities=entities, entity_mask=entity_mask
+    )
     return masked_logsoftmax(i_log, mask), None, val
 
 

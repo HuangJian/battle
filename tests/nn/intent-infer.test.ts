@@ -28,6 +28,11 @@ const GOLDEN = JSON.parse(
   enemyLogits: number[]
   anchorLogits: number[]
   valueLogits?: number[] // M8（P1-5②）：value 头 137→1 与三头并列
+  /** P′-5：entity token golden（有则模型走 entity 分支）。 */
+  entityTokens?: number
+  entityFeatDim?: number
+  entities?: number[]
+  entityMask?: number[]
   params: Record<string, unknown>
 }
 
@@ -40,7 +45,14 @@ function maxAbsDiff(a: number[], b: Float32Array): number {
 describe('IntentNet TS/Py forward consistency (P3-4)', () => {
   const model = buildIntentModelFromText(
     JSON.stringify({
-      arch: { kind: 'intent', h: GOLDEN.h, d: GOLDEN.d },
+      arch: {
+        kind: 'intent',
+        h: GOLDEN.h,
+        d: GOLDEN.d,
+        ...(GOLDEN.entityTokens
+          ? { entityTokens: GOLDEN.entityTokens, entityFeatDim: GOLDEN.entityFeatDim }
+          : {}),
+      },
       params: GOLDEN.params,
     }),
   )
@@ -48,48 +60,52 @@ describe('IntentNet TS/Py forward consistency (P3-4)', () => {
   const obs = new Uint8Array(GOLDEN.obs)
   const scalars = new Float32Array(GOLDEN.scalars)
   const inject = new Float32Array(GOLDEN.inject)
+  const entities = GOLDEN.entities ? new Float32Array(GOLDEN.entities) : undefined
+  const entityMask = GOLDEN.entityMask ? Uint8Array.from(GOLDEN.entityMask) : undefined
+  const forward = (inj: Float32Array): void =>
+    model.intentForward(obs, scalars, inj, entities, entityMask)
 
   it('intent 头 logits 与 py golden ≤1e-4 一致', () => {
-    model.intentForward(obs, scalars, inject)
+    forward(inject)
     const diff = maxAbsDiff(GOLDEN.intentLogits, model.intentLogits)
     expect(diff).toBeLessThanOrEqual(1e-4)
   })
 
   it('enemy 头 logits 与 py golden ≤1e-4 一致', () => {
-    model.intentForward(obs, scalars, inject)
+    forward(inject)
     const diff = maxAbsDiff(GOLDEN.enemyLogits, model.enemyLogits)
     expect(diff).toBeLessThanOrEqual(1e-4)
   })
 
   it('anchor 头 logits 与 py golden ≤1e-4 一致', () => {
-    model.intentForward(obs, scalars, inject)
+    forward(inject)
     const diff = maxAbsDiff(GOLDEN.anchorLogits, model.anchorLogits)
     expect(diff).toBeLessThanOrEqual(1e-4)
   })
 
   it('M8: value 头 logits（137→1 消费注入）与 py golden ≤1e-4 一致', () => {
     expect(GOLDEN.valueLogits).toBeDefined()
-    model.intentForward(obs, scalars, inject)
+    forward(inject)
     const diff = maxAbsDiff(GOLDEN.valueLogits as number[], model.valueOut)
     expect(diff).toBeLessThanOrEqual(1e-4)
   })
 
   it('M8: 注入变化 → value 输出变化（value 必须看到承诺状态）', () => {
-    model.intentForward(obs, scalars, inject)
+    forward(inject)
     const base = model.valueOut[0]
     const inject2 = new Float32Array(9)
     inject2[7] = 1 // prev-intent = 最后一类
     inject2[8] = 0.9 // 长承诺期
-    model.intentForward(obs, scalars, inject2)
+    forward(inject2)
     expect(model.valueOut[0]).not.toBe(base)
   })
 
   it('注入变化 → 输出变化（注入路径确实被消费）', () => {
-    model.intentForward(obs, scalars, inject)
+    forward(inject)
     const base = [...model.intentLogits]
     const inject2 = new Float32Array(9)
     inject2[7] = 1 // prev-intent = 最后一类
-    model.intentForward(obs, scalars, inject2)
+    forward(inject2)
     let changed = false
     for (let i = 0; i < 8; i++) if (base[i] !== model.intentLogits[i]) changed = true
     expect(changed).toBe(true)

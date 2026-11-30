@@ -43,7 +43,14 @@ export interface HierOptionExecutorOptions {
    * 训练采样器（rollout collector）：在 replan 帧调用，返回槽 idx（替代 argmax）。
    * sampler 负责网络前向 + 采样 + logp/value 记录（collector 侧持有模型）。
    */
-  rlPick?: (obs: Uint8Array, scalars: Float32Array, inject: Float32Array, tick: number) => number
+  rlPick?: (
+    obs: Uint8Array,
+    scalars: Float32Array,
+    inject: Float32Array,
+    tick: number,
+    entities?: Float32Array,
+    entityMask?: Uint8Array,
+  ) => number
   /** target 规则（intent_target 实验）：nearest 缺省 = 旧规则；defense 仅换 IB 受威胁目标 / HOLD 锚点。 */
   targetMode?: OptionTargetMode
 }
@@ -216,9 +223,22 @@ export class HierOptionExecutor implements InputLike {
 
     let slot: number
     if (this.rlPick) {
-      slot = this.rlPick(this.encoder.obs, this.encoder.scalars, inject, f)
+      slot = this.rlPick(
+        this.encoder.obs,
+        this.encoder.scalars,
+        inject,
+        f,
+        this.encoder.entities,
+        this.encoder.entityMask,
+      )
     } else {
-      this.model!.intentForward(this.encoder.obs, this.encoder.scalars, inject)
+      this.model!.intentForward(
+        this.encoder.obs,
+        this.encoder.scalars,
+        inject,
+        this.encoder.entities,
+        this.encoder.entityMask,
+      )
       slot = argmaxOptionSlot(this.model!.intentLogits)
     }
 

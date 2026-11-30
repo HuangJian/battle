@@ -249,6 +249,47 @@ EXTRA_MIRROR_SWAPS = [
 # 对标量族是 `SCALAR_X_INDICES`（同族不同表）。TS 侧 `POLICY_EXTRA_MIRROR_NEG` 逐字同表。
 EXTRA_MIRROR_NEG = [32]
 
+# ---- P′-5 entity token schema（与 src/nn/obs-encoder.ts 逐字同表）----
+# 17 槽 = base 1 + enemy 4 + enemyBullet 6 + playerBullet 2 + powerup 4；
+# 每槽 16 维（5 类 one-hot + 相对位置/速度/朝向 + vital/threat/align/tier/aux）。
+# 槽位顺序与特征序都是 shard 语义的一部分，禁止重排。
+ENTITY_SCHEMA_MAJOR = 1
+ENTITY_TOKENS = 17
+ENTITY_FEAT_DIM = 16
+ENTITY_TYPE_NAMES = ("enemy", "enemyBullet", "playerBullet", "powerup", "base")
+ENTITY_FEATURE_NAMES = (
+    "enemy",
+    "enemyBullet",
+    "playerBullet",
+    "powerup",
+    "base",
+    "dx",
+    "dy",
+    "vx",
+    "vy",
+    "dirX",
+    "dirY",
+    "vital",
+    "threat",
+    "align",
+    "tier",
+    "aux",
+)
+ENTITY_SLOT_LAYOUT = (
+    ("base", 1),
+    ("enemy", 4),
+    ("enemyBullet", 6),
+    ("playerBullet", 2),
+    ("powerup", 4),
+)
+ENTITY_FEAT = {name: i for i, name in enumerate(ENTITY_FEATURE_NAMES)}
+if len(ENTITY_FEATURE_NAMES) != ENTITY_FEAT_DIM:
+    raise RuntimeError(f"ENTITY_FEATURE_NAMES must have {ENTITY_FEAT_DIM} entries")
+if sum(count for _, count in ENTITY_SLOT_LAYOUT) != ENTITY_TOKENS:
+    raise RuntimeError(f"ENTITY_SLOT_LAYOUT must sum to {ENTITY_TOKENS}")
+if {t for t, _ in ENTITY_SLOT_LAYOUT} != set(ENTITY_TYPE_NAMES):
+    raise RuntimeError("ENTITY_SLOT_LAYOUT types must cover ENTITY_TYPE_NAMES")
+
 SCALAR_LAYOUT = [
     (0, "slack"),  # min enemy killSlack, normalized 0..1
     (1, "baseDeadline"),  # min enemyDamageDeadline, normalized 0..1
@@ -335,6 +376,21 @@ def _fnv1a(s: str) -> str:
     for ch in s:
         h = ((h ^ ord(ch)) * 0x01000193) & 0xFFFFFFFF
     return format(h, "08x")
+
+
+#: entity token 布局指纹（与 src/nn/obs-encoder.ts::ENTITY_FINGERPRINT 同串）。
+ENTITY_FINGERPRINT = _fnv1a(
+    "|".join(
+        [
+            f"v{ENTITY_SCHEMA_MAJOR}",
+            str(ENTITY_TOKENS),
+            str(ENTITY_FEAT_DIM),
+            ",".join(ENTITY_TYPE_NAMES),
+            ",".join(ENTITY_FEATURE_NAMES),
+            ",".join(f"{t}:{n}" for t, n in ENTITY_SLOT_LAYOUT),
+        ]
+    )
+)
 
 
 # SCHEMA_FINGERPRINT（hy X4）：双端一致性机器锚——TS 侧 obs-encoder.ts 逐字对齐

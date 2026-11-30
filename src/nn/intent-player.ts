@@ -142,7 +142,13 @@ export class IntentPlayer implements InputLike {
     const inject = new Float32Array(9)
     if (this.prevIntentId >= 0) inject[this.prevIntentId] = 1
     inject[8] = Math.min(this.duration, 300) / 300 // DURATION_MAX_TICKS 归一化
-    this.model.intentForward(this.encoder.obs, this.encoder.scalars, inject)
+    this.model.intentForward(
+      this.encoder.obs,
+      this.encoder.scalars,
+      inject,
+      this.encoder.entities,
+      this.encoder.entityMask,
+    )
 
     const intentIdx = argmaxLogits(this.model.intentLogits, MASKED_INTENTS)
     // 注入态推进（与 tagger 相同语义）。

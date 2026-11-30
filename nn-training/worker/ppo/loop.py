@@ -35,13 +35,11 @@ TARGET_KL = 0.02
 #: 心跳日志间隔（秒）。
 HB_SEC = 60.0
 
-#: 前向：`(model, obs, scalars, inject, mask) → (logp_full, aux_logits, value)`。
-#: aux_logits 由 `LossTerms.aux` 消费（goal 的 engage 头；intent 不用，给 `None`）。
+#: 前向：`(model, obs, scalars, inject, mask[, entities, entity_mask]) →
+#: (logp_full, aux_logits, value)`。entity 两个关键字只在
+#: `LossTerms.needs_entities=True` 时传入（P′-5）；其余头保持 5 参。
 #: `model` 用 `object`（torch / paddle / 测试替身都是合法句柄，框架类型不进本模块）。
-Forward = Callable[
-    [object, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
-    tuple[torch.Tensor, torch.Tensor | None, torch.Tensor],
-]
+Forward = Callable[..., tuple[torch.Tensor, torch.Tensor | None, torch.Tensor]]
 #: 辅助项：`(aux_logits, chunk) → loss | None`（返回 None = 本 chunk 不训该项）。
 AuxLoss = Callable[[torch.Tensor, dict[str, torch.Tensor]], torch.Tensor | None]
 
@@ -238,7 +236,9 @@ def _step(
     adv = e["adv"]
     ret = e["ret"]
 
-    lp_new, aux_logits, val = terms.forward(model, obs, sc, inj, mask)
+    # P′-5：entity 语料的 minibatch 才带这两个键；其余头/旧语料的调用签名不变。
+    ent_kw = {"entities": e["entities"], "entity_mask": e["entity_mask"]} if "entities" in e else {}
+    lp_new, aux_logits, val = terms.forward(model, obs, sc, inj, mask, **ent_kw)
     lp_new_a = lp_new.gather(1, a.unsqueeze(1)).squeeze(1)
 
     value_loss = F.mse_loss(val.squeeze(-1), ret)
@@ -260,7 +260,7 @@ def _step(
                 loss = loss + aux_loss
         if ref_model is not None and kl_coef > 0:
             with torch.no_grad():
-                r_lp, _r_aux, _r_val = terms.forward(ref_model, obs, sc, inj, mask)
+                r_lp, _r_aux, _r_val = terms.forward(ref_model, obs, sc, inj, mask, **ent_kw)
             # KL(π_curr ‖ π_ref) = Σ_a π_curr·(log π_curr − log π_ref)
             kl_to_ref = (lp_new.exp() * (lp_new - r_lp)).sum(dim=-1).mean()
             loss = loss + kl_coef * kl_to_ref

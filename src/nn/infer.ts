@@ -15,7 +15,7 @@
  *   heads: move(5) / fire(2) / item(3); backbone ignores scalars.
  */
 
-import { OBS_CHANNELS, BOARD, SCALAR_DIM } from './obs-encoder'
+import { OBS_CHANNELS, BOARD, SCALAR_DIM, ENTITY_TOKENS, ENTITY_FEAT_DIM } from './obs-encoder'
 import { noteFeaturesTs, runStudentFeatures } from './conv/conv'
 import { runStudentConvTs, type ConvTsView } from './conv/conv_ts'
 import {
@@ -78,6 +78,10 @@ interface WeightsJson {
     /** M4：intent 头维度与注入维（缺省 8 / 9；P′-4a option 线 6 / 7）。 */
     intentDim?: number
     injectDim?: number
+    /** P′-5：entity token 数 / 特征维 / attention 隐宽（缺省 17 / 16 / 64）。 */
+    entityTokens?: number
+    entityFeatDim?: number
+    entityHidden?: number
   }
   params: Record<string, Param>
 }
@@ -372,6 +376,29 @@ export class StudentModel implements ModelLike {
   /** M4：intent 头维度（现役 8；P′-4a option 线 6）与注入维（intentDim+1）。 */
   readonly intentDim: number
   readonly injectDim: number
+  /** P′-5：entity token cross-attention（权重 arch.entityTokens 为唯一开关）。 */
+  readonly hasEntity: boolean
+  readonly entityTokens: number
+  readonly entityFeatDim: number
+  readonly entityHidden: number
+  private entityEmbed1W: Float32Array | null = null
+  private entityEmbed1B: Float32Array | null = null
+  private entityEmbed2W: Float32Array | null = null
+  private entityEmbed2B: Float32Array | null = null
+  private entityQW: Float32Array | null = null
+  private entityQB: Float32Array | null = null
+  private entityKW: Float32Array | null = null
+  private entityKB: Float32Array | null = null
+  private entityVW: Float32Array | null = null
+  private entityVB: Float32Array | null = null
+  private entityOutW: Float32Array | null = null
+  private entityOutB: Float32Array | null = null
+  private entityTokA: Float32Array = new Float32Array(0)
+  private entityTokB: Float32Array = new Float32Array(0)
+  private entityQ: Float32Array = new Float32Array(0)
+  private entityScores: Float32Array = new Float32Array(0)
+  private entityProbs: Float32Array = new Float32Array(0)
+  private entityCtx: Float32Array = new Float32Array(0)
   // Per-tick value head: **吃与策略头同一份 `pf`**（obs-v5，plan §2.6）——宽度随档位：
   // legacy 128（= hidden）/ 腿 A 165（hidden+extra37）/ 腿 B 189（tower+scalars40+extra37）。
   // 旧稿的「value 只吃 hidden 128」已由 DECISIONS §2026-10-12-goalnn-obs-v5-critic-superset 推翻，
@@ -444,6 +471,10 @@ export class StudentModel implements ModelLike {
       /** M4：intent 头维度（缺省 8）与注入维（缺省 intentDim+1）。 */
       intentDim?: number
       injectDim?: number
+      /** P′-5：entity token 架构（缺省关）。 */
+      entityTokens?: number
+      entityFeatDim?: number
+      entityHidden?: number
     },
     intentHeads?: boolean,
   ) {
@@ -457,6 +488,67 @@ export class StudentModel implements ModelLike {
     this.headHidden = 128
     this.intentDim = arch.intentDim ?? 8
     this.injectDim = arch.injectDim ?? this.intentDim + 1
+    // P′-5：entity token 架构由权重 arch 唯一决定；缺形/错形一律响亮拒绝
+    //（静默错档会让 shard 的 entities 被当成噪声或干脆不消费）。
+    const entTokens = arch.entityTokens ?? 0
+    const entFeat = arch.entityFeatDim ?? ENTITY_FEAT_DIM
+    const entHidden = arch.entityHidden ?? 64
+    if (entTokens > 0) {
+      if (entTokens !== ENTITY_TOKENS) {
+        throw new Error(
+          `StudentModel: 权重 entityTokens=${entTokens}，本编码器 ENTITY_TOKENS=${ENTITY_TOKENS}`,
+        )
+      }
+      if (entFeat !== ENTITY_FEAT_DIM) {
+        throw new Error(
+          `StudentModel: 权重 entityFeatDim=${entFeat}，本编码器 ENTITY_FEAT_DIM=${ENTITY_FEAT_DIM}`,
+        )
+      }
+      this.hasEntity = true
+      this.entityTokens = entTokens
+      this.entityFeatDim = entFeat
+      this.entityHidden = entHidden
+      this.entityEmbed1W = p('entity_embed1.weight')
+      this.entityEmbed1B = p('entity_embed1.bias')
+      this.entityEmbed2W = p('entity_embed2.weight')
+      this.entityEmbed2B = p('entity_embed2.bias')
+      this.entityQW = p('entity_q.weight')
+      this.entityQB = p('entity_q.bias')
+      this.entityKW = p('entity_k.weight')
+      this.entityKB = p('entity_k.bias')
+      this.entityVW = p('entity_v.weight')
+      this.entityVB = p('entity_v.bias')
+      this.entityOutW = p('entity_out.weight')
+      this.entityOutB = p('entity_out.bias')
+      const H = entHidden
+      const ok =
+        this.entityEmbed1W.length === H * entFeat &&
+        this.entityEmbed2W.length === H * H &&
+        this.entityQW.length === H * this.headHidden &&
+        this.entityKW.length === H * H &&
+        this.entityVW.length === H * H &&
+        this.entityOutW.length === this.headHidden * H &&
+        this.entityEmbed1B.length === H &&
+        this.entityEmbed2B.length === H &&
+        this.entityQB.length === H &&
+        this.entityKB.length === H &&
+        this.entityVB.length === H &&
+        this.entityOutB.length === this.headHidden
+      if (!ok) {
+        throw new Error('StudentModel: entity_* 权重形状与 arch.entityTokens/entityHidden 不符')
+      }
+      this.entityTokA = new Float32Array(entTokens * H)
+      this.entityTokB = new Float32Array(entTokens * H)
+      this.entityQ = new Float32Array(H)
+      this.entityScores = new Float32Array(entTokens)
+      this.entityProbs = new Float32Array(entTokens)
+      this.entityCtx = new Float32Array(H)
+    } else {
+      this.hasEntity = false
+      this.entityTokens = 0
+      this.entityFeatDim = 0
+      this.entityHidden = 0
+    }
     this.policyExtra = arch.policyExtra === true
     this.spatialTower = arch.spatialTower === true
     if (this.spatialTower && !this.policyExtra) {
@@ -741,7 +833,13 @@ export class StudentModel implements ModelLike {
    * 看到承诺状态，否则同 obs 不同意图龄的 value 估计系统性偏差。137 宽 value 头
    * 在此计算 valueOut；无 value 头（BC/intent 检查点）置 0（首个 RL 轮次零基线）。
    */
-  intentForward(obs: Uint8Array, scalars: Float32Array, inject: Float32Array): void {
+  intentForward(
+    obs: Uint8Array,
+    scalars: Float32Array,
+    inject: Float32Array,
+    entities?: Float32Array,
+    entityMask?: Uint8Array,
+  ): void {
     const iw = this.intentW
     const ew = this.enemyW
     const aw = this.anchorW
@@ -754,6 +852,15 @@ export class StudentModel implements ModelLike {
     }
     const inDim = this.hiddenInject.length
     this.features(obs, scalars)
+    if (this.hasEntity) {
+      if (!entities || !entityMask) {
+        throw new Error(
+          `StudentModel: entity 模型必须喂 entities(${ENTITY_TOKENS}x${ENTITY_FEAT_DIM})` +
+            ' 与 entityMask —— 缺省会静默退化成无实体注意力',
+        )
+      }
+      this.entityContext(entities, entityMask)
+    }
     this.hiddenInject.set(this.hidden)
     this.hiddenInject.set(inject, this.headHidden)
     this.linear(
@@ -828,6 +935,123 @@ export class StudentModel implements ModelLike {
     }
   }
 
+  /**
+   * P′-5：entity token cross-attention。query = CNN hidden，key/value = token
+   * embedding；单头 scaled dot-product，mask=0 的槽以 -1e9 屏蔽。
+   *
+   * 输出 = `hidden += entity_out(ctx)`（residual）。`entity_out` 在造起点权重时
+   * 零初始化 ⇒ 新机制上线首步行为与基线逐位相同。
+   * 全 mask（无玩家）⇒ 直接返回（不产「零 token 的均匀注意力」伪影）。
+   */
+  private entityContext(entities: Float32Array, mask: Uint8Array): void {
+    const T = this.entityTokens
+    const H = this.entityHidden
+    const F = this.entityFeatDim
+    const HH = this.headHidden
+    const w1 = this.entityEmbed1W as Float32Array
+    const b1 = this.entityEmbed1B as Float32Array
+    const w2 = this.entityEmbed2W as Float32Array
+    const b2 = this.entityEmbed2B as Float32Array
+    const wq = this.entityQW as Float32Array
+    const bq = this.entityQB as Float32Array
+    const wk = this.entityKW as Float32Array
+    const bk = this.entityKB as Float32Array
+    const wv = this.entityVW as Float32Array
+    const bv = this.entityVB as Float32Array
+    const wo = this.entityOutW as Float32Array
+    const bo = this.entityOutB as Float32Array
+    const tokA = this.entityTokA
+    const tokB = this.entityTokB
+    const q = this.entityQ
+    const scores = this.entityScores
+    const probs = this.entityProbs
+    const ctx = this.entityCtx
+
+    // embed1 / embed2（F → H → H，ReLU）
+    for (let t = 0; t < T; t++) {
+      const xb = t * F
+      const ob = t * H
+      for (let j = 0; j < H; j++) {
+        let acc = b1[j]
+        const wb = j * F
+        for (let k = 0; k < F; k++) acc += w1[wb + k] * entities[xb + k]
+        tokA[ob + j] = RELU(acc)
+      }
+    }
+    for (let t = 0; t < T; t++) {
+      const ib = t * H
+      for (let j = 0; j < H; j++) {
+        let acc = b2[j]
+        const wb = j * H
+        for (let k = 0; k < H; k++) acc += w2[wb + k] * tokA[ib + k]
+        tokB[ib + j] = RELU(acc)
+      }
+    }
+
+    // q = Wq · hidden + bq
+    for (let j = 0; j < H; j++) {
+      let acc = bq[j]
+      const wb = j * HH
+      for (let i = 0; i < HH; i++) acc += wq[wb + i] * this.hidden[i]
+      q[j] = acc
+    }
+
+    // scores = q·k / sqrt(H)；mask=0 ⇒ -1e9
+    const invSqrt = 1 / Math.sqrt(H)
+    let any = false
+    for (let t = 0; t < T; t++) {
+      if (mask[t] === 0) {
+        scores[t] = -1e9
+        continue
+      }
+      any = true
+      const ib = t * H
+      let dot = 0
+      for (let j = 0; j < H; j++) {
+        let kj = bk[j]
+        const wb = j * H
+        for (let k = 0; k < H; k++) kj += wk[wb + k] * tokB[ib + k]
+        dot += q[j] * kj
+      }
+      scores[t] = dot * invSqrt
+    }
+    if (!any) return
+
+    // softmax over tokens
+    let max = -Infinity
+    for (let t = 0; t < T; t++) if (scores[t] > max) max = scores[t]
+    let sum = 0
+    for (let t = 0; t < T; t++) {
+      const e = Math.exp(scores[t] - max)
+      probs[t] = e
+      sum += e
+    }
+    const invSum = 1 / sum
+    for (let t = 0; t < T; t++) probs[t] *= invSum
+
+    // ctx = Σ prob_t · v_t
+    ctx.fill(0)
+    for (let t = 0; t < T; t++) {
+      const a = probs[t]
+      if (a === 0) continue
+      const ib = t * H
+      for (let j = 0; j < H; j++) {
+        let vj = bv[j]
+        const wb = j * H
+        for (let k = 0; k < H; k++) vj += wv[wb + k] * tokB[ib + k]
+        ctx[j] += a * vj
+      }
+    }
+
+    // hidden += Wo · ctx + bo
+    for (let o = 0; o < HH; o++) {
+      let acc = bo[o]
+      const wb = o * H
+      for (let j = 0; j < H; j++) acc += wo[wb + j] * ctx[j]
+      this.hidden[o] += acc
+    }
+  }
+
   /** 主干：stem + ConvMixer + GAP + fc → this.hidden（forward/intentForward 共用）。 */
   private features(obs: Uint8Array, scalars: Float32Array): void {
     const sp = this.board * this.board
@@ -893,13 +1117,23 @@ export function buildModelFromJson(json: WeightsJson): ModelLike {
 
 /** M4: intent 三头模型的推理面（intentForward + 三组 logits）。M8: + valueOut。 */
 export interface IntentModelLike {
-  intentForward(obs: Uint8Array, scalars: Float32Array, inject: Float32Array): void
+  intentForward(
+    obs: Uint8Array,
+    scalars: Float32Array,
+    inject: Float32Array,
+    entities?: Float32Array,
+    entityMask?: Uint8Array,
+  ): void
   readonly intentLogits: Float32Array // [intentDim]（现役 8；P′-4a option 线 6）
   readonly enemyLogits: Float32Array // [5]
   readonly anchorLogits: Float32Array // [16]
   readonly valueOut: Float32Array // [1] — value head over the hidden+inject (P1-5②)
   readonly intentDim: number
   readonly injectDim: number
+  /** P′-5：entity token 架构（非 entity 权重为 false/0）。 */
+  readonly hasEntity?: boolean
+  readonly entityTokens?: number
+  readonly entityFeatDim?: number
 }
 
 /** 解析 intent 权重 JSON（arch.kind === 'intent'）→ IntentModelLike。 */

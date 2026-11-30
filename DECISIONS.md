@@ -11833,3 +11833,12 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **门**：P′-5 单机制 paired，对 def 基线非劣/正收益；模型参数/MAdds 不得超新预算；P′-2b1 仍按 H=120/240、2100 LCB>0。
 - **被否决**：① state-gated rescue（用户明确不做）；② 三件套一起上（无法归因）；③ 先开 P′-5 再补 deploy-budget（假红）；④ 在线逐拍搜索（b1 前）。
 - **证明/复现**：plan §9.0/§9.8；deploy-budget 更新；课程 `hier-option-5`。
+
+## §2026-11-30-p5-entity-tokens-v1（P′-5 第一机制落地：17×16 entity tokens + 单头 cross-attention；零初始化 residual）
+
+- **契约**：17 槽 × 16 维（base 1 / enemy 4 / enemyBullet 6 / playerBullet 2 / powerup 4），双端常量 `src/nn/obs-encoder.ts` ⇄ `nn-training/common/schema.py`，指纹 `3d453cd0`；槽序/特征序都是 shard 语义，禁止重排。
+- **模型**：CNN hidden 作 query 的单头 scaled dot-product attention（H=64），输出经 `entity_out` 残差加回 hidden；`entity_out` **零初始化**（`hier-option-5.it0` 与 def it408 行为逐位相同，机制收益可归因）。参数 106,663（+30,144），deploy-budget candidate 已记。
+- **数据**：intent shard 追加 `entities.npy` / `entity_mask.npy`，**仅** manifest `entityTokens>0` 时进入文件清单（旧 shard 零反向拒收）；replay 语料由 `replay-to-shard.ts` 用同一 `ObsEncoder` 确定性重建；`corpus_identity_fp` 在起点权重带 `entityTokens` 时加 `entity_schema`（与 def 异血缘）。
+- **三端**：torch `IntentNet` / Paddle twin / TS `intentForward` 同签名（`entities`/`entity_mask` 可选）；entity 权重缺输入 ⇒ 响亮拒绝；`option_probe`/非 entity 路径零变化。
+- **被否决**：① 三件套一起上（无法归因）；② entity 字段设为必需（历史 intent shard 全被反向拒收）；③ 把 token 塞进 obs 通道（schema MAJOR bump + conv 19ch 重做，远超单机制）；④ 整组 entity 零初始化（学不动，等于没加）。
+- **证明/复现**：`nn-training/worker/scripts/init_entity_leg.py`（it0 转换）、`tests/nn/entity-encoder.test.ts`、`tests/nn/intent-infer.test.ts`（entity golden）、`nn-training/tests/worker/test_intent_net_paddle.py`（forward+update parity）、`nn-training/tests/worker/test_intent_shard_entity.py`；课程 `nn-training/curricula/hier-option-5.jsonc`。

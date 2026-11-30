@@ -77,7 +77,14 @@ export interface IntentExecutorOptions {
    *  - 注入态（prev/duration）仍由 executor 单源维护并推进（自馈语义同 tagger）；
    *  - weightsText 可省略（executor 不再构建模型）。
    */
-  rlPick?: (obs: Uint8Array, scalars: Float32Array, inject: Float32Array, tick: number) => number
+  rlPick?: (
+    obs: Uint8Array,
+    scalars: Float32Array,
+    inject: Float32Array,
+    tick: number,
+    entities?: Float32Array,
+    entityMask?: Uint8Array,
+  ) => number
 }
 
 /**
@@ -212,7 +219,14 @@ export class IntentExecutor implements InputLike {
       const inject = new Float32Array(9)
       if (this.prevIntentId >= 0) inject[this.prevIntentId] = 1
       inject[8] = Math.min(this.duration, 300) / 300
-      const intentIdx = this.rlPick(this.encoder.obs, this.encoder.scalars, inject, f)
+      const intentIdx = this.rlPick(
+        this.encoder.obs,
+        this.encoder.scalars,
+        inject,
+        f,
+        this.encoder.entities,
+        this.encoder.entityMask,
+      )
       if (intentIdx >= 0) {
         if (this.prevIntentId === intentIdx) this.duration++
         else {
@@ -237,7 +251,13 @@ export class IntentExecutor implements InputLike {
     const inject = new Float32Array(9)
     if (this.prevIntentId >= 0) inject[this.prevIntentId] = 1
     inject[8] = Math.min(this.duration, 300) / 300
-    this.model!.intentForward(this.encoder.obs, this.encoder.scalars, inject)
+    this.model!.intentForward(
+      this.encoder.obs,
+      this.encoder.scalars,
+      inject,
+      this.encoder.entities,
+      this.encoder.entityMask,
+    )
 
     const intentIdx = argmaxWithMargin(this.model!.intentLogits, MASKED_INTENTS)
     if (this.prevIntentId === intentIdx) this.duration++

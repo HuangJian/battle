@@ -157,6 +157,17 @@ def test_shard_files_for_picks_by_collector_and_intent_marker() -> None:
     assert shard_mod._shard_files_for({"collector": "other"}) == shard_mod.SHARD_FILES
 
 
+def test_validate_result_requires_entity_members_when_declared() -> None:
+    """P′-5：manifest.entityTokens>0 时 entities/entity_mask 是必需成员（行为判据）。"""
+    man = {"wver": "w1", "stage": 3, "seed": 7, "collector": "INTENT-RL", "entityTokens": 17}
+    names = (*shard_mod.INTENT_SHARD_FILES, *shard_mod.INTENT_ENTITY_SHARD_FILES)
+    files = {name: b"\x00\x01" for name in names}
+    assert shard_mod.validate_result(man, files, "w1", {(3, 7)}, set()) is None
+    # 旧 intent 十件套（无 entity 两成员）在 entity 血缘下必须被拒。
+    stale = {k: v for k, v in files.items() if k not in shard_mod.INTENT_ENTITY_SHARD_FILES}
+    assert shard_mod.validate_result(man, stale, "w1", {(3, 7)}, set()) is not None
+
+
 def test_validate_result_accepts_replay_corpus_fileset() -> None:
     """P2（plan/replay-corpus.plan.md）：replay 结果容器 = 标签 + replay 两成员，无 obs 三张。"""
     man = {"wver": "w1", "stage": 3, "seed": 7, "corpus_fmt": "replay"}

@@ -50,16 +50,30 @@ PRODUCTS_PETICK: tuple[str, ...] = ("obs.npy", "scalars.npy", "extra.npy")
 #: 意图线的转换产物：**没有 `extra.npy`**（`INTENT_SHARD_FILES` 里没有它，多写一份会被
 #: `validate_result` 判成清单外文件 —— plan/intent-replay-corpus.plan.md D4）。
 PRODUCTS_INTENT: tuple[str, ...] = ("obs.npy", "scalars.npy")
+#: P′-5 entity 线的意图产物：多两张 token 张量（缺一不可，否则训练侧半随机）。
+PRODUCTS_INTENT_ENTITY: tuple[str, ...] = (
+    "obs.npy",
+    "scalars.npy",
+    "entities.npy",
+    "entity_mask.npy",
+)
 
 
 def corpus_products(manifest: dict) -> tuple[str, ...]:
     """转换器必须产出的张量集（转换完成断言 + 标记复用判据共用一份）。
 
-    判据 = job manifest 的 `mode`（`--mode intent`），不是 shard 内的自述：转换器自判
-    `mode` 是为了不产 extra，而**验收**这一侧要有同一份判据，否则 intent 语料会被
-    「产物缺失 extra.npy」整轮拒收。
+    判据 = job manifest 的 `mode`（`--mode intent`）与 `entityTokens`，不是 shard 内的
+    自述：转换器自判 `mode` 是为了不产 extra，而**验收**这一侧要有同一份判据，否则
+    intent 语料会被「产物缺失 extra.npy」整轮拒收；entity 线同理，漏判会让只产
+    obs/scalars 的半成品被标记为可复用。
     """
-    return PRODUCTS_INTENT if str(manifest.get("mode") or "per-tick") == "intent" else PRODUCTS_PETICK
+    if str(manifest.get("mode") or "per-tick") == "intent":
+        return (
+            PRODUCTS_INTENT_ENTITY
+            if int(manifest.get("entityTokens") or 0) > 0
+            else PRODUCTS_INTENT
+        )
+    return PRODUCTS_PETICK
 
 #: 池化宽度**按机器物理核数推导**，不是写死值（2026-11-17，8 物理 / 16 逻辑，700 shard /
 #: 5,035,728 tick）：write 8w = 物理核数 8；verify-only 11w = ⌈11/8 × 物理核⌉。

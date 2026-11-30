@@ -1,0 +1,52 @@
+// 课程 hier-option-5 — P′-5 表示层第一机制：entity tokens（2026-11-30）
+// ═══════════════════════════════════════════════════════════════════════════
+// 与控制臂 hier-option-def（it408）**同任务、同采样、同奖励、同 PPO**，唯一行为变量：
+//   student 主干新增 17 个 entity token 的 cross-attention（base 1 + enemy 4 +
+//   enemyBullet 6 + playerBullet 2 + powerup 4，每槽 16 维）。
+//   · 起点权重 hier-option-5.it0 = def it408 全量键 + entity_*（entity_out 零初始化）
+//     ⇒ it0 与 def it408 行为逐位相同，差异只来自训练；
+//   · 一次只加一个表示机制（entity → GRU → local crop），本课不加 GRU/local crop。
+//
+// 起点 = def it408（P′-4a 主臂 2100 局 47.57% vs per-tick 38.05%，LCB +5.00）。
+// 评估同口径：eval-course-ckpt + sampler 集群；700 筛查 → 2100 确认。
+// ⚠ 新实验：与 hier-option-def 分账/分轨迹，不得续跑或相加（AGENTS §15.5）。
+{
+  "version": 5,
+  "name": "hier-option-5",
+  "mode": "intent",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 与控制臂同采样面：35 关 × 4 个全新 seed = 140 局/轮。
+  "seed_rotate": 4,
+
+  // 起点：def it408 + entity_*（entity_out=0 ⇒ it0 行为与 def it408 逐位相同）。
+  "bc": "nn-training/weights/hier-option-5/hier-option-5.it0.json",
+  "kickstart_ref": true,
+  "kickstart_init": 0.1,
+  "kickstart_decay": 0.99,
+  "warmup_iters": 0,
+
+  "iters": 800,
+  "max_hours": 48.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+  "paired_rotate_seed": 20261130,
+  "opening_connect": false,
+
+  "eval_stages": "2000-2034",
+  "eval_every": 10,
+
+  "ent_break": 0.25,
+  "ent_break_consec": 8,
+  "ent_break_max_winrate": 0.0,
+
+  "out": "tmp/hier-option-5/weights.json",
+  "traj": "tmp/hier-option-5",
+  "backup_dir": "nn-training/weights/hier-option-5",
+  "backup_prefix": "hier-option-5",
+}

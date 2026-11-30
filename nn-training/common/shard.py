@@ -44,15 +44,17 @@ def replay_shard_files() -> tuple[str, ...]:
     return tuple(f for f in SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
 
 
-def intent_replay_shard_files() -> tuple[str, ...]:
+def intent_replay_shard_files(entity: bool = False) -> tuple[str, ...]:
     """**意图线** + `corpus_fmt=replay` 的结果文件集（plan/intent-replay-corpus.plan.md D3）。
 
-    = `INTENT_SHARD_FILES` 去掉 obs/scalars（worker 的转换器从 replay 重建，intent 本来就
-    没有 `extra.npy`）+ replay 两成员。与 `replay_shard_files()` 的差别只在标签清单：
-    意图线的动作是 `a_intent`/`lp_intent` + `dt`，没有 `a_move`/`a_fire`/`metrics`。
+    = `INTENT_SHARD_FILES`（entity 线追加两成员）去掉 obs/scalars（worker 的转换器从
+    replay 重建，intent 本来就没有 `extra.npy`）+ replay 两成员。与 `replay_shard_files()`
+    的差别只在标签清单：意图线的动作是 `a_intent`/`lp_intent` + `dt`，没有
+    `a_move`/`a_fire`/`metrics`。
     """
     drop = {"obs.npy", "scalars.npy"}
-    return tuple(f for f in INTENT_SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
+    files = INTENT_SHARD_FILES + (INTENT_ENTITY_SHARD_FILES if entity else ())
+    return tuple(f for f in files if f not in drop) + REPLAY_SHARD_EXTRA
 
 
 #: **可选** shard 文件（2026-10-20，B1 v6）：出现了才允许，**不强制要求**。
@@ -87,6 +89,10 @@ INTENT_SHARD_FILES = (
     "mask.npy",
     "dt.npy",
 )
+
+#: P′-5 entity 线在意图 shard 上的**追加**成员（manifest.entityTokens>0 才允许出现）。
+#: 旧 intent shard 没有它们 ⇒ 清单不把它们改成必需，避免反向拒收历史语料。
+INTENT_ENTITY_SHARD_FILES = ("entities.npy", "entity_mask.npy")
 
 # BC 语料 shard 清单（export-godai-bc.ts 产物，BC 整合 2026-09-13；与
 # nn-training/data/npyio.py SHARD_FILES + OPTIONAL_FILES 同表——bc.py 装载口径）。
@@ -172,10 +178,11 @@ def _shard_files_for(manifest: dict) -> tuple:
     """
     if manifest.get("collector") == BC_COLLECTOR:
         return BC_SHARD_FILES
+    entity = int(manifest.get("entityTokens") or 0) > 0
     if _is_intent_line(manifest) and _is_replay_fmt(manifest):
-        return intent_replay_shard_files()
+        return intent_replay_shard_files(entity)
     if _is_intent_line(manifest):
-        return INTENT_SHARD_FILES
+        return INTENT_SHARD_FILES + (INTENT_ENTITY_SHARD_FILES if entity else ())
     # replay 语料（P2）：只少 obs/scalars/extra、多 replay 两成员。旧 manifest 无该键 = full。
     if _is_replay_fmt(manifest):
         return replay_shard_files()

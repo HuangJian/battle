@@ -12,6 +12,23 @@
     "madds": null,
     "madds_source": "unknown arch — compute from the net before gating"
   },
+  "candidates": {
+    "p5_entity": {
+      "weights": "nn-training/weights/hier-option-5/hier-option-5.it0.json",
+      "kind": "intent",
+      "inCh": 17,
+      "board": 26,
+      "scalarDim": 46,
+      "params": 106663,
+      "entityTokens": 17,
+      "entityFeatDim": 16,
+      "entityHidden": 64,
+      "delta_vs_baseline": 30144,
+      "madds": null,
+      "madds_source": "attention/MLP share is small vs conv; measure before gating the MAdds leg",
+      "note": "entity_out zero-init: it0 behaviour is byte-identical to hier-option-def it408"
+    }
+  },
   "gate": {
     "params_max": 800000,
     "madds_max": null,

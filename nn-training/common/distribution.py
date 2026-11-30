@@ -89,6 +89,9 @@ from common.shard import (
     BC_SHARD_FILES as BC_SHARD_FILES,
 )
 from common.shard import (
+    INTENT_ENTITY_SHARD_FILES as INTENT_ENTITY_SHARD_FILES,
+)
+from common.shard import (
     INTENT_SHARD_FILES as INTENT_SHARD_FILES,
 )
 from common.shard import (

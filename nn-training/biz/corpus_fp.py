@@ -53,6 +53,24 @@ def _bc_action_space(bc_path: str) -> str:
     return "legacy"
 
 
+def _bc_entity_tokens(bc_path: str) -> int:
+    """读起点权重的 entity token 数（P′-5）：0 = 旧档，17 = entity 线。"""
+    if not bc_path:
+        return 0
+    try:
+        with open(bc_path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    arch = doc.get("arch") if isinstance(doc, dict) else None
+    if not isinstance(arch, dict):
+        return 0
+    try:
+        return int(arch.get("entityTokens", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def corpus_identity_fp(course: CourseConfig) -> str:
     """语料身份指纹（D14 语义版）：sha256(canonical(env+reward))。
 
@@ -157,6 +175,23 @@ def _identity_payload(course: CourseConfig, *, drop_reward: bool = False) -> dic
     # （它是路径不是语义，挪个目录不该断血缘）。
     if _bc_action_space(getattr(course, "bc", "") or "") == "v6":
         payload["action_space"] = MOVE_LABEL_SEMANTICS_V6
+    # P′-5 entity 语料（2026-11-30）：shard 多两张 token 张量 ⇒ 「一个样本是什么」
+    # 变了。判据同 action_space = 起点权重 arch（entityTokens>0 才进 payload），
+    # 旧课程指纹零漂移。
+    ent_tokens = _bc_entity_tokens(getattr(course, "bc", "") or "")
+    if ent_tokens > 0:
+        from common.schema import (
+            ENTITY_FEAT_DIM,
+            ENTITY_FINGERPRINT,
+            ENTITY_SCHEMA_MAJOR,
+        )
+
+        payload["entity_schema"] = {
+            "major": ENTITY_SCHEMA_MAJOR,
+            "tokens": ent_tokens,
+            "featDim": ENTITY_FEAT_DIM,
+            "fingerprint": ENTITY_FINGERPRINT,
+        }
     # 动态采集（2026-09-15）：target_transitions 与 seed_rotate 同类（决定**抽哪些**
     # 样本），进身份；规则版本常量随之进（规则变更必须能让 D14 一眼分辨）。
     # ⚠ **仅在键激活时进 payload**：无条件加入会让每一条既有课程的指纹全体漂移

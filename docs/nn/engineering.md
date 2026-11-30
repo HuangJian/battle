@@ -33,6 +33,29 @@
 
 ---
 
+## §476 P′-5 entity tokens v1（17×16 + 单头 cross-attention；零初始化 residual）（2026-11-30）
+
+**契约**：17 槽 × 16 维（base 1 / enemy 4 / enemyBullet 6 / playerBullet 2 / powerup 4），
+常量双端同表（`src/nn/obs-encoder.ts` ⇄ `common/schema.py`），指纹 `3d453cd0`。token 是
+**决策拍**采样（不是逐 tick），选取规则全确定性（距离/TTI → id）。
+
+**模型**：CNN hidden（128）作 query，token embedding（H=64）作 key/value，单头 scaled
+dot-product；`entity_out` 零初始化后残差加回 hidden ⇒ `hier-option-5.it0` 与 def it408
+**逐位相同**（机制收益可归因）。参数 76,519 → **106,663**（+30,144）。
+
+**数据**：intent shard 追加 `entities.npy` / `entity_mask.npy`，仅 manifest
+`entityTokens>0` 时进文件清单；旧 shard 双向零变化。`replay-to-shard.ts` 用同一
+`ObsEncoder` 从 replay 确定性重建；`corpus_identity_fp` 在起点权重带 entity 时加
+`entity_schema`（与 def 异血缘，D14 拒混）。
+
+**三端**：torch / Paddle / TS 的 `forward_rl` / `intentForward` 同签名（可选
+`entities`/`entity_mask`）；entity 权重缺输入 ⇒ 响亮拒绝。训练侧 `loop._step` 只按
+minibatch **是否带键**决定是否传，避免给 goal/per-tick 改签名。
+
+**验证**：TS golden（entity 输入）≤1e-4；Paddle twin forward + PPO 一步 update；shard
+可选装载与形状门；entity encoder 确定性/预算/坐标界；`bun run check` + `bun run build`
+绿。课程 `hier-option-5`（起点 = def it408 + entity_* 零残差）。
+
 ## §475 intent 的 TPU 步边界与云机评估执行器（2026-11-30）
 
 **A. 每步 XLA 边界**：`worker/ppo/loop.run_ppo`（intent/goal 的 numpy 头共用）此前只在整轮

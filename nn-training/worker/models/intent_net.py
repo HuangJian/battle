@@ -18,13 +18,16 @@ from __future__ import annotations
 
 import importlib.util as _ilu
 import json
+import math
 import os
 import sys as _sys
 from collections import OrderedDict
 from pathlib import Path as _Path
+from typing import cast
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 # 仓库根探测（B4，2026-09-02）：直接 `python worker/models/intent_net.py --golden` 时
 # sys.path[0]=worker/models/，需仓库根才能 import worker/models/ppo/common（此前漏加探针，
@@ -35,7 +38,7 @@ if _ilu.find_spec("common") is None:
     _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent.parent))
 
 from common.cli import house_parser, run_main
-from common.schema import BOARD, OBS_CHANNELS, SCALAR_DIM
+from common.schema import BOARD, ENTITY_FEAT_DIM, ENTITY_TOKENS, OBS_CHANNELS, SCALAR_DIM
 from worker.models.arch_meta import NetSpec
 
 # 维度常量 SSOT 已搬到框架无关的 `worker.models.intent_arch`（Paddle twin 共用）；
@@ -43,6 +46,7 @@ from worker.models.arch_meta import NetSpec
 from worker.models.intent_arch import (
     ANCHOR_HEAD_DIM,
     ENEMY_HEAD_DIM,
+    ENTITY_HIDDEN,
     INJECT_DIM,
     INTENT_DIM,
 )
@@ -65,26 +69,92 @@ class IntentNet(StudentNet):
         inject: bool = False,
         with_value: bool = False,
         intent_dim: int = INTENT_DIM,
+        entity: bool = False,
+        entity_hidden: int = ENTITY_HIDDEN,
     ):
         self.inject = inject
         self.intent_dim = intent_dim
         self.inject_dim = intent_dim + 1
+        self.entity = bool(entity)
+        self.entity_hidden = int(entity_hidden)
         super().__init__(spec)
         head_in = self.head_hidden + self.inject_dim
         self.intent_head = nn.Linear(head_in, intent_dim)
         self.enemy_head = nn.Linear(head_in, ENEMY_HEAD_DIM)
         self.anchor_head = nn.Linear(head_in, ANCHOR_HEAD_DIM)
         self.value_head = nn.Linear(head_in, 1) if with_value else None
+        if self.entity:
+            self.entity_embed1 = nn.Linear(ENTITY_FEAT_DIM, self.entity_hidden)
+            self.entity_embed2 = nn.Linear(self.entity_hidden, self.entity_hidden)
+            self.entity_q = nn.Linear(self.head_hidden, self.entity_hidden)
+            self.entity_k = nn.Linear(self.entity_hidden, self.entity_hidden)
+            self.entity_v = nn.Linear(self.entity_hidden, self.entity_hidden)
+            self.entity_out = nn.Linear(self.entity_hidden, self.head_hidden)
+            # StudentNet._init_weights 在 super().__init__ 里就跑完了（那时这些模块还
+            # 不存在）⇒ 这里显式初始化。entity_out 零初始化是本机制的**行为门**：
+            # 新机制上线首步与基线逐位相同，差异只来自后续训练。
+            for m in (
+                self.entity_embed1,
+                self.entity_embed2,
+                self.entity_q,
+                self.entity_k,
+                self.entity_v,
+            ):
+                nn.init.kaiming_uniform_(m.weight, nonlinearity="relu")
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            with torch.no_grad():
+                self.entity_out.weight.zero_()
+                if self.entity_out.bias is not None:
+                    self.entity_out.bias.zero_()
+
+    def _entity_context(
+        self,
+        h: torch.Tensor,
+        entities: torch.Tensor,
+        entity_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        """entity token cross-attention：query=h，key/value=token embedding。"""
+        e = F.relu(self.entity_embed1(entities.float()))
+        e = F.relu(self.entity_embed2(e))
+        q = self.entity_q(h)
+        k = self.entity_k(e)
+        v = self.entity_v(e)
+        scores = torch.einsum("bd,btd->bt", q, k) / math.sqrt(self.entity_hidden)
+        mask = entity_mask.float() > 0
+        scores = scores.masked_fill(~mask, -1e9)
+        alpha = torch.softmax(scores, dim=1)
+        ctx = torch.einsum("bt,btd->bd", alpha, v)
+        any_valid = mask.any(dim=1, keepdim=True).float()
+        return cast(torch.Tensor, self.entity_out(ctx) * any_valid)
+
+    def _trunk_hidden(
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        entities: torch.Tensor | None,
+        entity_mask: torch.Tensor | None,
+    ) -> torch.Tensor:
+        h = self.features(obs, scalars)
+        if not self.entity:
+            return h
+        if entities is None or entity_mask is None:
+            raise ValueError(
+                "IntentNet(entity=True) 必须喂 entities/entity_mask（entity token 架构门）"
+            )
+        return h + self._entity_context(h, entities, entity_mask)
 
     def forward(
         self,
         obs: torch.Tensor,
         scalars: torch.Tensor,
         inject: torch.Tensor | None = None,
+        entities: torch.Tensor | None = None,
+        entity_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """obs:(B,14,26,26)u1 scalars:(B,19)f4 inject:(B,9)f4
         → (intent_logits, enemy_logits, anchor_logits). inject=None 时置 0。"""
-        h = self.features(obs, scalars)
+        h = self._trunk_hidden(obs, scalars, entities, entity_mask)
         if inject is None:
             inject = torch.zeros(h.shape[0], self.inject_dim)
         h = torch.cat([h, inject.float()], dim=1)  # (B,137)
@@ -95,11 +165,13 @@ class IntentNet(StudentNet):
         obs: torch.Tensor,
         scalars: torch.Tensor,
         inject: torch.Tensor,
+        entities: torch.Tensor | None = None,
+        entity_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """M8（P1-5②）：value 头与三头并列消费同一 137 隐藏（128+9 注入）——
         value 必须看到承诺状态（同 obs 不同意图龄的 value 估计才不偏）。inject 必传。
         → (intent, enemy, anchor, value)。仅 when with_value（ppo_intent 用）。"""
-        h = self.features(obs, scalars)
+        h = self._trunk_hidden(obs, scalars, entities, entity_mask)
         h = torch.cat([h, inject.float()], dim=1)  # (B,137)
         v = self.value_head(h) if self.value_head is not None else torch.zeros(h.shape[0], 1)
         return self.intent_head(h), self.enemy_head(h), self.anchor_head(h), v
@@ -116,6 +188,14 @@ class IntentNet(StudentNet):
                 "injectDim": self.inject_dim,
             }
         )
+        if self.entity:
+            d.update(
+                {
+                    "entityTokens": ENTITY_TOKENS,
+                    "entityFeatDim": ENTITY_FEAT_DIM,
+                    "entityHidden": self.entity_hidden,
+                }
+            )
         return d
 
 
@@ -140,7 +220,16 @@ def export_intent_weights(model: torch.nn.Module, out_path: str) -> None:
     extra = [
         k
         for k in sd
-        if not k.startswith(("intent_head.", "enemy_head.", "anchor_head.", "value_head."))
+        if not k.startswith(
+            (
+                "intent_head.",
+                "enemy_head.",
+                "anchor_head.",
+                "value_head.",
+                # P′-5 entity token 分支（entity_embed1/2、entity_q/k/v/out）。
+                "entity_",
+            )
+        )
         and k not in ref
     ]
     if extra:
@@ -165,6 +254,8 @@ def build_intent_model(meta: dict, params: dict) -> IntentNet:
         ),
         inject=True,
         intent_dim=int(arch.get("intentDim", INTENT_DIM)),
+        entity=int(arch.get("entityTokens", 0) or 0) > 0,
+        entity_hidden=int(arch.get("entityHidden", ENTITY_HIDDEN) or ENTITY_HIDDEN),
     )
     model.load_state_dict(params, strict=False)
     model.eval()
@@ -187,6 +278,13 @@ def load_intent_weights(model: IntentNet, weights_path: str) -> None:
         raise AssertionError(
             f"load_intent_weights: missing heads {missing_heads} in {weights_path}"
         )
+    if bool(getattr(model, "entity", False)):
+        missing_entity = [k for k in sd if k.startswith("entity_") and k not in data]
+        if missing_entity:
+            raise AssertionError(
+                f"load_intent_weights: entity 模型缺 {missing_entity}（{weights_path}）——"
+                "实体分支必须整组装载，禁止半随机起步"
+            )
     filtered = OrderedDict()
     for k, v in data.items():
         if k in sd:
@@ -206,10 +304,15 @@ def main() -> None:
     ap.add_argument("--h", type=int, default=64)
     ap.add_argument("--d", type=int, default=8)
     ap.add_argument("--golden-seed", type=int, default=20260826)
+    ap.add_argument(
+        "--entity",
+        action="store_true",
+        help="P′-5：golden 带 entity token 分支（entities/entity_mask + entity_* 权重）",
+    )
     args = ap.parse_args()
 
     if args.golden:
-        export_golden(args.golden, args.h, args.d, args.golden_seed)
+        export_golden(args.golden, args.h, args.d, args.golden_seed, entity=args.entity)
         return
 
     m = IntentNet(NetSpec(h=args.h, d=args.d))
@@ -224,7 +327,7 @@ def main() -> None:
     print("export roundtrip ok")
 
 
-def export_golden(path: str, h: int, d: int, seed: int) -> None:
+def export_golden(path: str, h: int, d: int, seed: int, entity: bool = False) -> None:
     """P3-4：固定 seed 初始化瘦身 IntentNet → 固定输入 → 写期望 logits。
 
     输出 JSON 顶层结构：
@@ -248,11 +351,18 @@ def export_golden(path: str, h: int, d: int, seed: int) -> None:
     sc = (torch.rand(1, SCALAR_DIM, generator=rng) - 0.5) * 4  # 有正有负
     inj = torch.rand(1, INJECT_DIM, generator=rng)  # 非 one-hot 更严（时长非整数路径）
     inj[0, 0] = 1.0  # prev 类 0 热
+    # P′-5：entity 分支 golden 输入（有正有负 + 部分 mask，覆盖 masked softmax）。
+    ent = (torch.rand(1, ENTITY_TOKENS, ENTITY_FEAT_DIM, generator=rng) - 0.5) * 2
+    ent_mask = torch.zeros(1, ENTITY_TOKENS)
+    ent_mask[0, :8] = 1.0
 
     torch.manual_seed(seed + 1)
-    m = IntentNet(NetSpec(h=h, d=d), with_value=True).eval()
+    m = IntentNet(NetSpec(h=h, d=d), with_value=True, entity=entity).eval()
     with torch.no_grad():
-        i_log, e_log, a_log, v_log = m.forward_rl(obs, sc, inj)
+        if entity:
+            i_log, e_log, a_log, v_log = m.forward_rl(obs, sc, inj, ent, ent_mask)
+        else:
+            i_log, e_log, a_log, v_log = m.forward_rl(obs, sc, inj)
 
     from worker.data.weights_io import OBS_SCHEMA_MAJOR, tensor_to_b64
 
@@ -274,6 +384,16 @@ def export_golden(path: str, h: int, d: int, seed: int) -> None:
         "anchorLogits": [float(v) for v in a_log.flatten().tolist()],
         "valueLogits": [float(v) for v in v_log.flatten().tolist()],
         "params": params,
+        **(
+            {
+                "entityTokens": ENTITY_TOKENS,
+                "entityFeatDim": ENTITY_FEAT_DIM,
+                "entities": [float(v) for v in ent.flatten().tolist()],
+                "entityMask": [float(v) for v in ent_mask.flatten().tolist()],
+            }
+            if entity
+            else {}
+        ),
     }
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
