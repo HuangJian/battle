@@ -110,10 +110,10 @@ from common.protocol import (
 # 助手声明成 `Any` 并消费，实现只住本模块 —— 这条「实现一份、声明两份」是第十一刀定下的。
 from hub.admin import AdminRoutes
 
-# 第 151 行起的「来源判定」只用 `_is_loopback`（闭锁规则的一部分：回环永不计数/永不封禁）。
+# 第 151 行起的「来源判定」只用 `is_loopback`（闭锁规则的一部分：回环永不计数/永不封禁）。
 # `_AuthGuard`（进程级闭锁）不在这里 —— 它被 `hub.store` / `hub.queue_auth` 继承，
 # 本模块只经 `self.hub.auth_failure/her` 用它（调度面的方法），不直接碰状态。
-from hub.auth import _is_loopback
+from hub.auth import is_loopback
 from hub.blob import BlobRoutes
 from hub.offline import OfflineRoutes
 
@@ -222,10 +222,10 @@ def attributed_source(peer: str, cf_header: str) -> tuple[str, str]:
     这正是本方案**不需要**额外加「全局退避闸」的理由（失效时它只会把速率压下去，不增加安全）。
     """
     p = (peer or "").strip()
-    if not _is_loopback(p):
+    if not is_loopback(p):
         return p, "peer"
     cf = (cf_header or "").strip()
-    if cf and _is_ip_literal(cf) and not _is_loopback(cf):
+    if cf and _is_ip_literal(cf) and not is_loopback(cf):
         return cf, "cf"
     return p, "peer"
 
@@ -530,7 +530,7 @@ class HubHandler(
             self._json({"error": "ip blocked"}, 403)
             return False
         n = self.hub.auth_failure(ip)
-        if _is_loopback(ip):
+        if is_loopback(ip):
             counter, note = "AUTH FAIL", "（回环来源：不计数、不封禁）"
         else:
             counter = f"AUTH FAIL {n}/5"
@@ -1029,7 +1029,7 @@ class HubHandler(
         _ip, via = attributed_source(
             peer, self.headers.get(CF_SOURCE_HEADER, "") if self.headers else ""
         )
-        if via != "peer" or not _is_loopback(peer):
+        if via != "peer" or not is_loopback(peer):
             self._json({"error": "relay 调用面只接受本机回环（trainer 与 hub 同机）"}, 403)
             return
         # 探活短路：`/v1/ping` 拿「通道心跳 + 上次载荷」答，不等往返（见 `_serve_relay_ping`）。

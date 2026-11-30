@@ -19,7 +19,7 @@ from worker.train.option_probe import (
     OPTION_IDS,
     SLOT_TO_OPTION3,
     TOP1_GATE,
-    _build_option_report,
+    build_option_report,
 )
 
 
@@ -72,13 +72,13 @@ def test_report_gate_uses_absolute_top1() -> None:
     y = np.array([0, 0, 1, 2, 2, 2])
     pred = np.array([0, 0, 1, 2, 1, 2])
     bucket = np.zeros_like(y)
-    report = _build_option_report(y, pred, bucket, _Args(), ["s1"], n_train=6)
+    report = build_option_report(y, pred, bucket, _Args(), ["s1"], n_train=6)
     assert report["overall"]["acc"] == 5 / 6
     assert report["gatePass"] is True
     assert report["confusion3x3"][2][1] == 1
     # 只预测多数类（2）：accuracy = majority，绝对门按 0.65 判（此例 0.5 → fail）。
     pred_majority = np.full_like(y, 2)
-    report2 = _build_option_report(y, pred_majority, bucket, _Args(), ["s1"], n_train=6)
+    report2 = build_option_report(y, pred_majority, bucket, _Args(), ["s1"], n_train=6)
     assert report2["overall"]["acc"] == report2["overall"]["majorityAcc"]
     assert report2["gatePass"] is False
 
@@ -88,7 +88,7 @@ def test_report_option6_collapses_to_option3() -> None:
     y = np.array([0, 0, 1, 2, 4, 4])
     pred = np.array([0, 1, 0, 2, 0, 4])
     bucket = np.zeros_like(y)
-    report = _build_option_report(
+    report = build_option_report(
         y,
         pred,
         bucket,

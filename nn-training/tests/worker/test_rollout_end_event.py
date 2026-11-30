@@ -30,15 +30,18 @@ import json
 import sys
 import types
 from pathlib import Path
+from typing import cast
 
 import pytest
+
+from remote.payload_pack import ShardSegments
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from trainer.loop_core import TrainingLoop
-from worker.events import write_rollout_end
+from worker.events import RolloutEndSpec, write_rollout_end
 from worker.train_ledger import LedgerView, load_ledger
 
 TS = "2026-10-19 07:00:00"
@@ -76,7 +79,9 @@ def _args(**kw) -> types.SimpleNamespace:
 def test_rollout_end_schema_has_only_collect_side_fields(tmp_path: Path) -> None:
     """采集侧字段齐全；PPO 侧键**一个都不写**（缺键 ⇒ 读面 NaN 缺口，不冒充 0）。"""
     p = tmp_path / "training_log.jsonl"
-    row = write_rollout_end(p, _args(), 5, REPORT, 31.5)
+    row = write_rollout_end(
+        RolloutEndSpec(jsonl_path=p, args=_args(), it=5, report=REPORT, rollout_sec=31.5)
+    )
     assert row["event"] == "rollout_end"
     assert row["iter"] == 5
     assert row["time"] == TS or len(str(row["time"])) == 19
@@ -90,7 +95,17 @@ def test_rollout_end_schema_has_only_collect_side_fields(tmp_path: Path) -> None
     assert row["pure_collect_sec"] == 28.0
     assert row["dist_phase_sec"] == 2.5
     # PPO / 传输账：此刻不存在 ⇒ 不写键（写了 0 就是假零点）
-    for key in ("kl", "entropy", "policy", "value", "mean_ret", "lr", "ppo_sec", "ppo_cloud_sec", "wire"):
+    for key in (
+        "kl",
+        "entropy",
+        "policy",
+        "value",
+        "mean_ret",
+        "lr",
+        "ppo_sec",
+        "ppo_cloud_sec",
+        "wire",
+    ):
         assert key not in row, key
     # 落盘即一行 JSON
     assert json.loads(p.read_text(encoding="utf-8").strip())["event"] == "rollout_end"
@@ -102,7 +117,9 @@ def test_rollout_end_does_not_advance_resume_pointer(tmp_path: Path) -> None:
     破了这条 = 死在 PPO 前的一轮会被续跑跳过（采集白烧 + 账本自证跑过）。
     """
     p = tmp_path / "training_log.jsonl"
-    write_rollout_end(p, _args(), 3, REPORT, 30.0)
+    write_rollout_end(
+        RolloutEndSpec(jsonl_path=p, args=_args(), it=3, report=REPORT, rollout_sec=30.0)
+    )
     view = load_ledger(p)
     assert view.rollout_ends == {3}
     assert view.iterations_n == 0
@@ -153,9 +170,9 @@ def _rollout_host(tmp_path: Path, parts: object) -> TrainingLoop:
     loop._traj_dir = _iter_dir(tmp_path)
     loop._traj_dir.mkdir()
     loop._report = dict(REPORT)
-    loop._rollout_sec = 31.5
+    loop.land_iter_ledger({"_rollout_sec": 31.5})
     loop._ledger = LedgerView(path=loop._jsonl_path)
-    loop._payload_parts = parts
+    loop._payload_parts = cast(ShardSegments, parts)
     return loop
 
 
@@ -194,10 +211,12 @@ def test_record_rollout_ignores_previous_round_memory_shards(tmp_path: Path) -> 
 
 def test_record_rollout_is_idempotent(tmp_path: Path) -> None:
     """同一 it 重复进入采集收官步 ⇒ 只落一行（让步后重入 / 重放不重复记账）。"""
-    loop = TrainingLoop(_args(traj=str(tmp_path), out=str(tmp_path / "weights.json")), None, "bun", {})
+    loop = TrainingLoop(
+        _args(traj=str(tmp_path), out=str(tmp_path / "weights.json")), None, "bun", {}
+    )
     loop._jsonl_path = tmp_path / "training_log.jsonl"
     loop._report = dict(REPORT)
-    loop._rollout_sec = 31.5
+    loop.land_iter_ledger({"_rollout_sec": 31.5})
     loop._ledger = LedgerView(path=loop._jsonl_path)
     loop._record_rollout(6)
     loop._record_rollout(6)  # 让步后重入

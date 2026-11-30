@@ -15,6 +15,7 @@ TS 侧（`tools/sim/*` 的 serve 测试）。
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 import sys
@@ -567,18 +568,43 @@ def test_make_pool_is_the_shared_gate_for_both_legs(
     """
     monkeypatch.delenv(serve_pool.ENV_SWITCH, raising=False)
     for script in (serve_pool.ROLLOUT_SCRIPT, serve_pool.EVAL_SCRIPT):
-        pool = serve_pool.make_pool(sys.executable, tmp_path, 2, for_script=script)
+        pool = serve_pool.make_pool(
+            serve_pool.PoolBuildSpec(
+                bun=sys.executable, ts_dir=tmp_path, workers=2, for_script=script
+            )
+        )
         assert isinstance(pool, ServePool)
         assert pool.entry == serve_pool.SERVE_ANY_SCRIPT, "池入口必须恒为同质入口"
         pool.close()  # 没 start 过，close = 空操作（不残留进程）
+    assert (
+        serve_pool.make_pool(
+            serve_pool.PoolBuildSpec(
+                bun=sys.executable,
+                ts_dir=tmp_path,
+                workers=2,
+                for_script="tools/sim/export-goal-rollout.ts",
+            )
+        )
+        is None
+    )
     assert serve_pool.make_pool(
-        sys.executable, tmp_path, 2, for_script="tools/sim/export-goal-rollout.ts"
+        serve_pool.PoolBuildSpec(bun=sys.executable, ts_dir=tmp_path, workers=2, for_script="")
     ) is None
-    assert serve_pool.make_pool(sys.executable, tmp_path, 2, for_script="") is None
-    assert serve_pool.make_pool(sys.executable, tmp_path, 2) is None  # 不给脚本 = 不给准入门槛
+    # 不给脚本 = 不给准入门槛
+    assert (
+        serve_pool.make_pool(serve_pool.PoolBuildSpec(bun=sys.executable, ts_dir=tmp_path, workers=2))
+        is None
+    )
     monkeypatch.setenv(serve_pool.ENV_SWITCH, "0")
     assert (
-        serve_pool.make_pool(sys.executable, tmp_path, 2, for_script=serve_pool.ROLLOUT_SCRIPT)
+        serve_pool.make_pool(
+            serve_pool.PoolBuildSpec(
+                bun=sys.executable,
+                ts_dir=tmp_path,
+                workers=2,
+                for_script=serve_pool.ROLLOUT_SCRIPT,
+            )
+        )
         is None
     )
 
@@ -858,13 +884,13 @@ def test_start_batches_spawns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         tmp_path, _STUB_SERVE_DELAY, name="stub_delay.py", ready=str(ready_dir), delay="0.25"
     )
     batch_ready: list[int] = []
-    real_spawn = serve_pool.ServePool._spawn
+    real_spawn = serve_pool.ServePool.spawn
 
     def timed(self: serve_pool.ServePool) -> serve_pool._Worker | None:
         batch_ready.append(len(list(ready_dir.iterdir())) if ready_dir.is_dir() else 0)
         return real_spawn(self)
 
-    monkeypatch.setattr(serve_pool.ServePool, "_spawn", timed)
+    monkeypatch.setattr(serve_pool.ServePool, "spawn", timed)
     pool = ServePool(
         sys.executable, tmp_path, 6, entry=script.name, ready_timeout_sec=30.0
     )
@@ -1001,9 +1027,8 @@ def test_zero_real_ready_keeps_the_pool_instead_of_closing_it(
     # 池的就绪上限调小（60s 是生产口径；本用例只钉「零就绪分支」的处置，与绝对长度无关）。
     real_make = serve_pool.make_pool
 
-    def fast_make(bun: str, ts_dir: Path, workers: int, log: object, **kw: object):
-        kw["ready_timeout_sec"] = 0.3
-        return real_make(bun, ts_dir, workers, log, **kw)  # type: ignore[arg-type]
+    def fast_make(spec: serve_pool.PoolBuildSpec):
+        return real_make(dataclasses.replace(spec, ready_timeout_sec=0.3))
 
     monkeypatch.setattr(iter_rollout.serve_pool, "make_pool", fast_make)
     script = _write_stub(tmp_path, _STUB_SLOW_BOOT, name="stub_slow_boot.py", delay="3600")

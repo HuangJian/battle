@@ -2,7 +2,7 @@
 
 从 `remote/worker.py` 搬出来的「把 hub 上的物料取到本地」：`_progress_logger`（进度行工厂）·
 `download_payload` / `download_code` / `download_ts_code` / `download_blob`（四类 GET，
-缺省 P1、带空闲超时与进度行）· `_cache_blob` / `_resolve_blob`（内容寻址 blob 缓存 +
+缺省 P1、带空闲超时与进度行）· `_cache_blob` / `resolve_blob`（内容寻址 blob 缓存 +
 安全阀：manifest 带 sha 且取不到就**响亮失败**，绝不静默退回 warm-start）。
 
 ## 「物料落地三兄弟」（S4 第十二刀，2026-09-24）
@@ -14,7 +14,7 @@
 |---|---|---|
 | `_ensure_payload` | payload.tar.xz | 清场重建 `work_dir/<jid>/` + 解出 shard 目录 |
 | `_ensure_code` | code.zip | `code_cache/<sha>/` + `sys.path[0]`（内容寻址，跨课复用） |
-| `_ensure_ts_code` | TS 运行时 zip | `ts_code_cache/<sha>/`（bun 的 cwd，**另一棵树**） |
+| `ensure_ts_code` | TS 运行时 zip | `ts_code_cache/<sha>/`（bun 的 cwd，**另一棵树**） |
 
 三者同规：按 sha 内容寻址 + tmp 原子改名 + sha 不匹配 ⇒ `RetryableError`（传输损坏，
 重下可修复，不是内容决定性失败）。放在一起的理由不是「都跟下载有关」，而是它们的
@@ -32,14 +32,14 @@
 
 `download_*` 的调用点分三档，**patch 目标随实现走**：
 
-1. **组内**（`_resolve_blob` → `download_blob`、`_ensure_ts_code` → `download_ts_code`、
+1. **组内**（`resolve_blob` → `download_blob`、`ensure_ts_code` → `download_ts_code`、
    `_ensure_payload` → `download_payload`、`_ensure_code` → `download_code`）⇒ 全部解析在
    **本模块**，测试必须 patch `remote.download.*`。第十二刀把物料落地整段搬进本模块之后，
    **`payload` / `code` 两个下载函数**的调用点也归到了这一档。
 2. **`job_round._prefetch_fill`**（第十刀搬走的预取填充器）⇒ patch `remote.job_round.*`。
 3. **`remote.worker`**：宿主 `run_job` 现在自己读的只有**物料落地三兄弟**
-   （`_ensure_payload` / `_ensure_code` / `_ensure_ts_code`）——`download_*` / `_cache_blob` /
-   `_resolve_blob` / `_progress_logger` 在 `worker` 命名空间**已无读者**，那些转发仍留着是因为
+   （`_ensure_payload` / `_ensure_code` / `ensure_ts_code`）——`download_*` / `_cache_blob` /
+   `resolve_blob` / `_progress_logger` 在 `worker` 命名空间**已无读者**，那些转发仍留着是因为
    tests 把 `remote.worker` 当**取名字的入口**直接调（名字是契约，位置不是）；但它们**不再是注入点**
    ——`monkeypatch.setattr(worker, "download_payload", …)` 会静默失效（这正是
    `tests/remote/test_remote_ppo.py` 的缓存命中用例要交给本模块的原因）。
@@ -96,9 +96,7 @@ __all__ = [
     "_cache_produced_weights",
     "_ensure_code",
     "_ensure_payload",
-    "_ensure_ts_code",
     "_progress_logger",
-    "_resolve_blob",
     "_resolve_weights",
     "anchor_shas",
     "download_blob",
@@ -106,8 +104,10 @@ __all__ = [
     "download_code",
     "download_payload",
     "download_ts_code",
+    "ensure_ts_code",
     "parse_blob_batch",
     "prune_caches",
+    "resolve_blob",
     "resolve_blobs_batch",
 ]
 
@@ -255,7 +255,7 @@ def parse_blob_batch(body: bytes) -> dict[str, bytes]:
     """解批量 blob 响应体（`name\\n<len>\\n` + raw 重复）→ `{name: raw}`（纯函数）。
 
     解析**任一环节不对就抛 ValueError**：调用方据此整批回退到逐个单取。绝不返回「半份」
-    ——安全阀那条路（`_resolve_blob`）要求 sha 非空时只认内容寻址，半份会被读成全拿到。
+    ——安全阀那条路（`resolve_blob`）要求 sha 非空时只认内容寻址，半份会被读成全拿到。
     """
     out: dict[str, bytes] = {}
     i = 0
@@ -297,7 +297,7 @@ def download_blobs(
     **任一环节 404/400/解析失败 ⇒ 整批逐个回退** `download_blob` 单取 —— 旧 hub 收到
     逗号名会走 `blob_path` 的未知名 400，所以这条回退链就是「旧 hub 兼容」本身。
 
-    返回的 dict **可能缺键**（某件在 hub 侧不存在）；`_resolve_blob` 的安全阀口径不变：
+    返回的 dict **可能缺键**（某件在 hub 侧不存在）；`resolve_blob` 的安全阀口径不变：
     sha 非空时只认内容寻址，缺件 = 响亮失败，绝不静默 warm-start。
     """
     names = [str(n) for n in names if str(n)]
@@ -349,10 +349,10 @@ def resolve_blobs_batch(
 ) -> dict[str, tuple[bytes, bool, str]]:
     """一次 GET 解析**多件** blob → `{name: (raw, hit, src)}`（plan §3.4 B1）。
 
-    `wanted = {name: sha}`。`sha` 为空的名字**不进本函数**——那走 `_resolve_blob` 的
-    inline/legacy 路径（`_resolve_blob` 与安全阀同口径，不在这里复制一遍）。
+    `wanted = {name: sha}`。`sha` 为空的名字**不进本函数**——那走 `resolve_blob` 的
+    inline/legacy 路径（`resolve_blob` 与安全阀同口径，不在这里复制一遍）。
 
-    与 `_resolve_blob` 的三条同规（判据同源，改一条必须改两条）：
+    与 `resolve_blob` 的三条同规（判据同源，改一条必须改两条）：
       ① 缓存命中 ⇒ `hit=True`，零字节；② sha 不符 ⇒ `RetryableError`（瞬时，重下可修）；
       ③ **缺件就少一个键，绝不编造**（`raw is None` 与「取不到」在调用方是同一件事，
          由调用方按安全阀响亮失败，绝不静默 warm-start）。
@@ -587,7 +587,7 @@ def prune_caches(
 
 @dataclass(frozen=True, kw_only=True)
 class BlobAsk:
-    """`_resolve_blob` 的旋钮袋（P0-3：九参 → 一个对象）。"""
+    """`resolve_blob` 的旋钮袋（P0-3：九参 → 一个对象）。"""
 
     blob_root: Path
     name: str
@@ -600,7 +600,7 @@ class BlobAsk:
     log: Callable[[str], None]
 
 
-def _resolve_blob(spec: BlobAsk) -> tuple[bytes, bool, str]:
+def resolve_blob(spec: BlobAsk) -> tuple[bytes, bool, str]:
     """解析一个 M2 blob → (raw, hit, src)；src ∈ cache|preloaded|download|inline|none。
 
     安全阀（plan §4.3）：`sha` 非空时**只认内容寻址路径** —— 缓存命中 / preloaded /
@@ -719,7 +719,7 @@ def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
       W2 `preloaded["blobs"]["init"]`（push 腿）
       W3 `GET /jobs/{id}/blob?name=init`（换机首次；sha 必校）
 
-    **失败分类**（§3.2，与 `_resolve_blob` 的安全阀同口径）：W1–W3 的**瞬时**失败
+    **失败分类**（§3.2，与 `resolve_blob` 的安全阀同口径）：W1–W3 的**瞬时**失败
     （5xx / 网络 / 下回来的字节 sha 不符）在函数内就抛 `RetryableError` —— 那是「重领重下
     能修」的，绝不能报成确定性失败（`report_job_failure` 会停掉一条腿）。W3 的**确定性**
     不可得（404 / 旧 hub 的 400 未知名）只记一行并返回 `none`：由调用方决定走 W4 还是
@@ -798,9 +798,9 @@ def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
             path.unlink()
         except OSError:
             pass
-    # ---- W1/W2/W3：一律走 `_resolve_blob`（内容寻址 + sha 校验 + 命中即写 cache）----
+    # ---- W1/W2/W3：一律走 `resolve_blob`（内容寻址 + sha 校验 + 命中即写 cache）----
     try:
-        raw, hit, src = _resolve_blob(
+        raw, hit, src = resolve_blob(
             BlobAsk(
                 blob_root=blob_root,
                 name=BLOB_INIT,
@@ -829,7 +829,7 @@ def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
 
 
 class PayloadLanded(NamedTuple):
-    """payload 落地的结果（物料三兄弟之一，另两个见 `_ensure_code` / `_ensure_ts_code`）。
+    """payload 落地的结果（物料三兄弟之一，另两个见 `_ensure_code` / `ensure_ts_code`）。
 
     * `payload_nbytes` —— 原始字节**数**（调用方拿它记传输账，不重读文件）。⚠ 不是字节本身：
       staged 路径（预取已解好）上根本没有字节——旧字段名 `payload_bytes` 会让人以为能 `len()`。
@@ -928,39 +928,50 @@ def _adopt_staged(
     )
 
 
-def _ensure_payload(
-    base_url: str,
-    token: str,
-    jid: str,
-    manifest: dict,
-    work_dir: Path,
-    *,
-    preloaded: dict | None = None,
-    log=lambda msg: None,
-    bundle: Any = None,
-) -> PayloadLanded:
+@dataclass(frozen=True, kw_only=True)
+class PayloadAsk:
+    """`_ensure_payload` / `ensure_payload_raw` 共用的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`base_url` / `token` 相邻（地址 vs 凭据）—— 互换后每次下载 401，重试空转到
+    超时；`jid` / `manifest` 相邻（目录名 vs 元数据），互换后按 manifest 拼目录、按 jid 取
+    字段，落点与读取同时错位；`preloaded` 与 `bundle` 都是「push 携带」的旁路，互换后
+    push 腿静默退回下载（慢但不报错）。
+    """
+
+    base_url: str
+    token: str
+    jid: str
+    manifest: dict
+    work_dir: Path
+    preloaded: dict | None = None
+    log: Callable[[str], None] = lambda _m: None
+    bundle: Any = None
+
+
+def _ensure_payload(spec: PayloadAsk) -> PayloadLanded:
     """payload 落地 + replay 语料 pre-pass（P2；非 replay 原样返回，零行为变化）。
 
     位置契约：转换必须在 D14/PPO 装载**之前**完成 —— 后面两步都要看到重建出的 obs.npy。
     保留本名作为调用入口（`run_job` 的 patch 接缝 = `remote.worker._ensure_payload`）。
     """
-    landed = _ensure_payload_raw(
-        base_url, token, jid, manifest, work_dir, preloaded=preloaded, log=log, bundle=bundle
-    )
+    manifest, log, bundle = spec.manifest, spec.log, spec.bundle
+    landed = ensure_payload_raw(spec)
     if landed is not None:
-        from remote.replay_corpus import prepass
+        from remote.replay_corpus import ReplayPrepassAsk, prepass
         from worker import serve_pool
 
         # 池工厂**在这里**注入而不是在 `replay_corpus` 里 import：`remote/` 不能依赖
         # `worker/`（`tests/test_remote_dag.py` 按 import 边算拓扑秩）。本模块是 L3，够得着。
         # payload 里只有预建 `replay_converter.js`（没有 TS 树）⇒ 走单模式 bundle 池。
         got = prepass(
-            landed.job_dir,
-            list(landed.shard_dirs),
-            manifest,
-            log=log,
-            bundle=bundle,
-            pool_factory=serve_pool.pool_for_bundle,
+            ReplayPrepassAsk(
+                job_dir=landed.job_dir,
+                shard_dirs=list(landed.shard_dirs),
+                manifest=manifest,
+                log=log,
+                bundle=bundle,
+                pool_factory=serve_pool.pool_for_bundle,
+            )
         )
         if got is not None:
             # D10：把转换读数随 landed 交给训练核，最终进 result["wire"]。
@@ -985,17 +996,7 @@ class CodeLanded(NamedTuple):
     blob_root: Path
 
 
-def _ensure_payload_raw(
-    base_url: str,
-    token: str,
-    jid: str,
-    manifest: dict,
-    work_dir: Path,
-    *,
-    preloaded: dict | None = None,
-    log=lambda msg: None,
-    bundle: Any = None,
-) -> PayloadLanded:
+def ensure_payload_raw(spec: PayloadAsk) -> PayloadLanded:
     """把 payload 取到本地并摆好：下载（或 push 携带）→ sha 校验 → 清场 → 解包。
 
     ## 为什么「校验」在这里而不是调用方
@@ -1013,6 +1014,9 @@ def _ensure_payload_raw(
     参数走显式传递（`base_url` / `token` / `jid` / `manifest` / `work_dir` + `preloaded`）：
     本模块**不认识** worker 的作业状态，也不知道有几个 hub（那都是宿主的事）。
     """
+    base_url, token, jid = spec.base_url, spec.token, spec.jid
+    manifest, work_dir = spec.manifest, spec.work_dir
+    preloaded, log, bundle = spec.preloaded, spec.log, spec.bundle
     # ---- staged 快路径（预取已解好）：只搬入，不写 payload、不解包（plan §2.2）----
     # 搬不动/不在位 ⇒ `_adopt_staged` 已经打了响的那一行，这里**就地回退**下面的关键下载
     # （预取是提前量不是任务：回退的代价是重下一遍，不是失败）。
@@ -1193,17 +1197,27 @@ def _ensure_code(spec: CodeAsk) -> CodeLanded:
     return CodeLanded(code_root=code_root, code_cache_dir=cache_dir, blob_root=blob_root)
 
 
-def _ensure_ts_code(
-    base_url: str,
-    token: str,
-    jid: str,
-    manifest: dict,
-    *,
-    ts_root: Path,
-    preloaded: dict | None,
-    log=lambda msg: None,
-    bundle: Any = None,
-) -> tuple[Path, int, bool]:
+@dataclass(frozen=True, kw_only=True)
+class TsCodeAsk:
+    """`ensure_ts_code` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    与 `PayloadAsk` 故意**不共用**：这里没有 `work_dir`，多出必填的 `ts_root`（另一棵
+    按 sha 的内容寻址缓存树）。失效面：`ts_root` 与 `preloaded` 相邻 —— 互换后
+    `preloaded.get(...)` 打在一个 Path 上（AttributeError，响），但 `jid` ↔ `manifest`
+    互换只让缓存目录按元数据起名（不响，等于每次全量重解包）。
+    """
+
+    base_url: str
+    token: str
+    jid: str
+    manifest: dict
+    ts_root: Path
+    preloaded: dict | None
+    log: Callable[[str], None] = lambda _m: None
+    bundle: Any = None
+
+
+def ensure_ts_code(spec: TsCodeAsk) -> tuple[Path, int, bool]:
     """M3 kind=iter：把 TS 运行时 zip 解包到内容寻址目录，返回 `(目录, 字节数, 缓存命中)`。
 
     与 code.zip 同口径（按 sha 隔离 + tmp 原子改名），但**另一棵缓存树**：Python 代码走
@@ -1212,6 +1226,9 @@ def _ensure_ts_code(
 
     返回的字节数用于 M0 计量（`wire.ts_code_bytes`；缓存命中时为 0 = 本轮没走这条线）。
     """
+    base_url, token, jid = spec.base_url, spec.token, spec.jid
+    manifest, ts_root = spec.manifest, spec.ts_root
+    preloaded, log, bundle = spec.preloaded, spec.log, spec.bundle
     import zipfile
 
     sha = str(manifest.get("ts_code_sha256", "") or "")

@@ -7,10 +7,9 @@
 
 | 成员 | 判据（给出去的是什么） | 调用者（入边） |
 |---|---|---|
-| `_ensure_ts_code` | rollout 用的 TS 运行时 zip（内容寻址，同源码只传一次） | `loop_remote._remote_ppo_publish` |
+| `_ensure_ts_code` | rollout 用的 TS 运行时 zip（内容寻址，同源码只传一次） | `RemoteJob` 直接调用 `exporter.ensure_ts_code` |
 | `_volume_plan_block` | 离线计划里的**动态采集块** | `loop_export._export_offline_bundle`（半离线整段退役前还有一个呼叫者 `loop_remote._remote_run_segment`）|
-| `_export_offline_bundle` | 全离线任务包（`--export-bundle`） | `loop_round_steps.step_export_offline_bundle` |
-| `_export_weights` | 权重归档 | `loop_round_steps.step_export_weights` |
+| `_export_offline_bundle` | 全离线任务包（`--export-bundle`） | `loop_round_steps.step_export_offline_bundle` || `_export_weights` | 权重归档 | `loop_round_steps.step_export_weights` |
 
 **本文件里唯一一条方法间调用链**（`_export_offline_bundle` → `_volume_plan_block`）在这一簇里；
 搬走后 `loop_steps` **零方法间调用**（8 个成员全是叶子，各自被轮内步骤调用）——这一条由
@@ -71,35 +70,19 @@ MEMBERS = (
     "ts_code_view",
 )
 
-#: 留在 `loop_steps` 的 9 个成员（本刀一个不动）。
-#: ★ 2026-10-19 追加一格 `_record_rollout`：采集收官即刻落账（控制台走势图不等 PPO 回传）。
-#:   它必须与 `_record_iteration` 同住 `loop_steps`（判据同源 = 写 `training_log.jsonl` 的结算簇），
-#:   理由同 `_write_iter_stats`——两处各写一遍落账口径必然漂。
-STAYS = (
-    "_commit_journal",
-    "_course_iter",
-    "_forensics",
-    "_hot_reload_course",
-    "_log_report",
-    "_per_stage_quota",
-    "_record_iteration",
-    "_record_rollout",
-    "_write_iter_stats",
-    # P0-1 第六刀前置步：结算账本的只读读数面与唯一写面（两者同住本文件）。
-    "iter_ledger",
-    "land_iter_ledger",
-)
+#: `TrainingSteps` 现仅组合远端腿与 in-loop 评估，已无自有方法。
+STAYS = ()
 
 #: 组装：`TrainingSteps` 的基类元组（本刀末位追加第三项）。
 #: P0-1 第三刀：`TrainingExport` 出列 ⇒ 两件套。
-STEPS_BASES = ("TrainingRemote", "TrainingEval")
+STEPS_BASES = ("object",)
 
 #: 入边闭集：**转发壳** → {rl 模块: 呼叫点数}（`self.<壳>(` 的真实形态；新入边必须改这张表）。
-#: 壳的实现住在协作对象；调用侧（`loop_remote_job` / `loop_round_steps`）与搬家前逐字相同。
+#: 壳的实现住在协作对象；第九刀后调用侧直接问 exporter 对象，不再借旧名壳。
 INBOUND_CALLS: dict[str, dict[str, int]] = {
-    "_ensure_ts_code": {"loop_remote_job.py": 1},
+    "_ensure_ts_code": {},
     # P2：replay 转换器 bundle 的懒构建（`_remote_ppo_publish` 在 corpus_fmt=replay 时调）。
-    "_ensure_replay_converter": {"loop_remote_job.py": 1},
+    "_ensure_replay_converter": {},
     "_export_offline_bundle": {"loop_round_steps.py": 1},
     "_export_weights": {"loop_round_steps.py": 1},
 }
@@ -147,7 +130,6 @@ FORBIDDEN_IMPORTS = frozenset(
     {
         "trainer.loop_core",
         "trainer.loop_eval",
-        "trainer.loop_remote",
         "trainer.loop_remote_drive",
         "trainer.loop_remote_fail",
         "trainer.loop_remote_job",
@@ -311,15 +293,12 @@ def test_assembly_is_a_single_line_and_not_on_the_mro() -> None:
 def test_composition_is_exact() -> None:
     """组装逐字：基类两件套 + `__mro__[1]` + 本簇**不在**组合类直接基类里。"""
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_eval import TrainingEval
     from trainer.loop_export import BundleExporter
-    from trainer.loop_remote import TrainingRemote
     from trainer.loop_steps import TrainingSteps
 
     assert tuple(c.__name__ for c in TrainingSteps.__bases__) == STEPS_BASES
-    assert TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
-    # 「追加不插队」的把心：2026-09-23 写下的第 2 位断言逐字仍成立。
-    assert TrainingSteps.__mro__[1] is TrainingRemote
+    assert TrainingSteps.__bases__ == (object,)
+    assert TrainingSteps.__mro__[1] is object
     # 本簇**不是**组合类的直接基类，也（P0-1 第三刀后）不在 MRO 里。
     assert BundleExporter not in TrainingLoop.__bases__
     assert BundleExporter not in TrainingLoop.__mro__
@@ -462,14 +441,10 @@ def test_top_level_imports_closed_no_reverse_edges() -> None:
 
 
 def test_loop_steps_left_has_zero_intra_calls() -> None:
-    """★ `loop_steps` 的方法间调用只剩**结算账本的唯一写面**（P0-1 第六刀前置步）。
-
-    本刀切掉的是导出那条链；`_log_report` → `land_iter_ledger(fields)` 是新增的唯一
-    具名落位入口（写面收口），除此之外仍然零互调。
-    """
+    """★ `loop_steps` 余下成员全是叶子；结算账本已整体搬进 `IterLedger`。"""
     per_method = _self_attrs(STEPS_PY, "TrainingSteps")
     own = set(per_method)
-    landing = {"land_iter_ledger"}
+    landing: set[str] = set()
     for name, names in per_method.items():
         intra = {n for n in names & own if n != name} - landing
         assert intra == set(), f"{name} 与 {sorted(intra)} 又连上了"

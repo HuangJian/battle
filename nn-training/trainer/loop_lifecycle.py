@@ -1,66 +1,19 @@
-"""loop_lifecycle —— **主循环骨架** mixin（2026-09-25 从 trainer/loop_core.py 拆出，S4 第十九刀）。
+"""主循环生命周期协作对象：启动、轮派发、收官与停车。
 
-这一簇 7 个方法 = 一条真链（实测连通分量，非人工归类）：**启动准备 → run 编排 → 轮派发 →
-收官/停车**；另有 7 个模块级定义（`WAIT_RETRY_SEC` / `_course_file_fp` / kickstart 自检两件 /
-`KICKSTART_DEFAULT_WARN` / 对照行 / `should_park_on_done`）**只能随它走**（闭包实测 150 行），
-它们原先混在 `TrainingLoop` 本体里。实测：7 方法 351 行 + 7 模块级定义 150 行。
-`trainer/loop_core.py` 因此 **931 → 446 行**（本模块 **673 行** = 7 方法 351 + 7 模块级定义 150 + 借用声明块
-42 名与头注/import/类壳）。
-
-## 宿主判据：为什么是 `TrainingLoop`（组合根），而不是某个 sibling mixin
-
-本仓的组装修辞是「**调用者依赖被调用者**」（`trainer/loop_remote.py` 头注）：把被调用的一簇做成
-调用者那一侧的基类。本簇**破例**，因为入边把这条路堵死了——`_evalboard_idle` 被两个 mixin
-以 `self.` 调用：
-
-    trainer/loop_remote_job.py  （TrainingRemoteJob；S4 第二十二刀前在 loop_remote.py）
-    trainer/loop_round_steps.py （RoundSteps）
-
-新混入要同时是两者的祖先才接得住这条既有入边；而
-`ancestors(RoundSteps) = {RoundSteps, TrainingVolume}` 与
-`ancestors(TrainingRemote) = {TrainingSteps, TrainingRemote, TrainingEval}` 的**交集为空**
-⇒ 任何 sibling 都当不了宿主，唯一公共祖先是 `TrainingLoop` 本身。
-出边同指：`.run` / `.run_one_round` / `._setup` / `.finish_course` 的调用者全是
-`TrainingLoop` 实例（`trainer/loop_serve.py` 的 `engine` 是多态的 `BcLoop | TrainingLoop`，
-而 `BcLoop` 自带 `_setup`／`run_one_round`，与本簇无关）。
-
-代价与边界：`TrainingLoop.__bases__` 由三件套**追加**为
-`(RoundSteps, TrainingSteps, TrainingGuards, TrainingLifecycle)`——追加末位是因为
-**7 个成员名在既有混入里零同名定义**（实测），MRO 不会遮罩；`TrainingSteps.__bases__` /
-`RoundSteps.__bases__` / 各 `__mro__[1]` 逐字不变（S17/S18 的「追加不插队」纪律仍成立）。
-
-## 跨模块手（本模块是**被调用**的一方，且只此一条入边）
-
-`loop_remote_job.py` / `loop_round_steps.py` → `self._evalboard_idle(...)`：搬家前它们解析到
-`loop_core` 里的定义，搬家后解析到本模块——**手数不变，只是换了落点**（两处源码一字不改）。
-反方向（本模块 → 其余混入）是混入常态的动态解析：`self.round_steps()` / `self.round_failure()`
-（RoundSteps）、`self._drain_pending_eval()`（TrainingEval）、`self._sync_cloud_halt()`
-（TrainingGuards）——同一条 `self`，同一把锁。
-
-## 状态归属不变
-
-槽位声明**全在** `TrainingLoop.__init__`（跨轮字段的持有者不动），本模块只赋值/读取；
-`_course_fp` / `_corpus_fp` 由 `_setup_common` 赋值、被 `_prepare_iter_dir` / `_rollout_phase`
-读取——这条写-读手闭集写在 `tests/trainer/test_loop_lifecycle_split.py` 里。
-
-## patch 点
-
-7 个模块级名字**零 monkeypatch 点**（实测），只有 4 处普通 import，已同步到本模块：
-`trainer/collect_only.py`（延迟 import，保环断）、`tests/trainer/test_loop_park.py`、
-`tests/worker/test_paired_seed_check.py`、`e2e/test_run_rl_m1.py`。
-`trainer/loop_core.py::run_inspect`（`_run_inspect` 的委托点）**刻意留在旧家**——那是文档化的
-可替换点（`trainer/loop.py` 再导出它、测试替换它）。
+共享运行态仍由 TrainingLoop 持有；LoopLifecycle 只经 LifecycleHost 的活 property
+读取、经具名命令落位。旧入口由组合根的一行转发壳保留。
 """
 
 from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol
 
 import common.distribution
 from biz.course import resolve_rotate_seed
@@ -72,6 +25,7 @@ from trainer.loop_steps import kickstart_coef
 from trainer.rollout_phase import join_precollect_child
 from worker.breaker import CIRCUIT_EXIT_CODE
 from worker.events import write_run_complete, write_run_start
+from worker.loop_guards_trip import GuardTrip
 from worker.loop_round import (
     ROUND_BUNDLE_EXIT,
     ROUND_HELD_EXIT,
@@ -86,7 +40,7 @@ from worker.loop_round import (
     RoundYieldError,
 )
 from worker.resume import state_init_enabled
-from worker.train_ledger import LedgerSpec, load_ledger
+from worker.train_ledger import LedgerSpec, LedgerView, load_ledger
 
 #: `run()` 撞上 `ROUND_WAIT` 时的再问间隔（秒）。单课程驱动器是阻塞语义（退避后再问同一轮），
 #: 不是让位——真正的让位在 supervisor（`trainer/loop_runner` 的 `waiting()`，间隔 `poll_interval`）。
@@ -315,123 +269,141 @@ class ResumeState:
     verdicts: tuple[str, ...]
 
 
-class TrainingLifecycle:
-    """主循环骨架（7 方法 = 一条链；见本模块头注的宿主判据）。
-
-    本类**不是** `TrainingLoop` 的基类链上的一个 sibling——它由组合根 `TrainingLoop` 直接
-    继承（追加末位）。`_evalboard_idle` 的入边（`TrainingRemote` / `RoundSteps` 的 `self.`
-    调用）之所以仍解析，就是因为组合根在 MRO 里同时高于两者。
-    """
-
-    # 依赖的 `TrainingLoop` 实例属性（声明类型供 mypy/阅读；实际赋值在
-    # `TrainingLoop.__init__` / 本类自己的 `_setup_common`）。与各兄弟混入里的同类声明
-    # **有意并存**（同 `trainer/loop_volume.py`）：混入的状态契约必须在**每个**文件里对 mypy
-    # 可见，否则本文件里的 `self._traj_dir` 会被判成未声明属性；运行期的唯一真相仍是同一
-    # 实例上的那一份。用 `Any` 而不是精确类型：同一名字在兄弟文件里已各有声明。
+class LifecycleHost(Protocol):
     args: Any
-    bun: Any
-    ppo_backend: Any
-    _auto_inspect: Any
-    _bc_ref: Any
-    _collect_child: Any
-    _consec_fail: Any
-    _corpus_fp: Any
-    _course_fp: Any
-    _deadline: Any
-    _device: Any
-    _eb_thread: Any
-    _eb_window: Any
-    _ent_peak: Any
-    _ent_streak: Any
-    _eval_at_set: Any
-    _eval_every: Any
-    _jsonl_path: Any
-    _kl_streak: Any
-    _ledger: Any
-    _model: Any
-    _opt: Any
-    _ppo_goal: Any
-    _ppo_intent: Any
-    _ppo_mod: Any
-    _prev_entropy: Any
-    _ref_model: Any
-    _rotate_seed: Any
-    _save_weights_json: Any
-    _soft_remediate_count: Any
-    _start_it: Any
-    _state_init: Any
-    #: 收工原因（★2026-10-15，plan/run-complete-cause-banner 写侧）：各停车判据写、本类的
-    #: `finish_course` 读一次即清；初值在组合根 `TrainingLoop.__init__`。
-    _stop_cause: Any
-    _stop_detail: Any
-    _stop_loss_streak: Any
-    _total: Any
-    _train_samples_total: Any
-    _train_sec_total: Any
-    _traj_dir: Any
-    _traj_root: Any
-    _tripped: Any
+    bun: str
+    guard_trip: GuardTrip
 
-    #: 兄弟混入的方法（混入常态：在组合实例上动态解析）——逐条声明类型，理由同
-    #: `trainer/loop_volume.py`：混入间互调的方法必须在每个文件里类型可见。
-    _drain_pending_eval: Any  # TrainingEval（trainer/loop_eval.py）
-    _sync_cloud_halt: Any  # TrainingGuards（trainer/loop_guards.py）
-    round_steps: Any  # RoundSteps（trainer/loop_round_steps.py）
-    #: `round_failure` 声明为**精确签名**而不是 `Any`：`run_one_round` 直接 `return` 它，
-    #: `Any` 会让 mypy 报 no-any-return（方法体要逐字节保持搬前原样，所以把精度放在声明里）。
-    round_failure: Callable[..., RoundOutcome]  # RoundSteps（trainer/loop_round_steps.py）
+    @property
+    def start_it(self) -> int: ...
+    @property
+    def traj_root(self) -> Path: ...
+    @property
+    def traj_dir(self) -> Path: ...
+    @property
+    def course_fp(self) -> str | None: ...
+    @property
+    def corpus_fp(self) -> str | None: ...
+    @property
+    def deadline(self) -> float | None: ...
+    @property
+    def tripped(self) -> str | None: ...
+    @property
+    def stop_cause(self) -> str: ...
+    @property
+    def stop_detail(self) -> str: ...
+    @property
+    def train_sec_total(self) -> float: ...
+    @property
+    def train_samples_total(self) -> float: ...
+    @property
+    def soft_remediate_count(self) -> int: ...
+    @property
+    def rotate_seed(self) -> int: ...
+    @property
+    def consec_fail(self) -> int: ...
+    @property
+    def jsonl_path(self) -> Path: ...
+    @property
+    def ledger_view(self) -> LedgerView | None: ...
+    @property
+    def eb_window(self) -> threading.Event: ...
+    @property
+    def eb_thread(self) -> threading.Thread | None: ...
+    @eb_thread.setter
+    def eb_thread(self, value: threading.Thread | None) -> None: ...
+    @property
+    def collect_child_handle(self) -> subprocess.Popen | None: ...
+
+    def set_collect_child(self, child: subprocess.Popen | None) -> None: ...
+    def reset_training_stack(self) -> None: ...
+    def land_run_paths(
+        self,
+        traj_root: Path,
+        jsonl_path: Path,
+        course_fp: str | None,
+        corpus_fp: str | None,
+        state_init: bool,
+    ) -> None: ...
+    def land_ledger(self, ledger: LedgerView) -> None: ...
+    def land_rotate_seed(self, rotate_seed: int) -> None: ...
+    def land_training_totals(self, sec: float, samples: float) -> None: ...
+    def land_auto_inspect(self, enabled: bool) -> None: ...
+    def land_deadline(self, deadline: float | None) -> None: ...
+    def land_total(self, total: str) -> None: ...
+    def reset_consec_fail(self) -> None: ...
+    def land_soft_remediate_count(self, count: int) -> None: ...
+    def reset_trip(self) -> None: ...
+    def clear_stop(self) -> None: ...
+    def land_start_it(self, start_it: int) -> None: ...
+    def land_eval_schedule(self, every: int, at_set: set[int]) -> None: ...
+    def drain_pending_eval(self, *, block: bool = True) -> None: ...
+    def sync_cloud_halt(
+        self,
+        it: int,
+        verdict: str,
+        readings: Sequence[object] | None = None,
+    ) -> None: ...
+    def round_steps(self) -> list[Any]: ...
+    def round_failure(self, e: BaseException, it: int, *, backoff: bool) -> RoundOutcome: ...
+
+
+class LoopLifecycle:
+    """主循环骨架协作对象；共享运行态仍归组合根，经具名命令落位。"""
+
+    def __init__(self, host: LifecycleHost) -> None:
+        self._host = host
 
     def resume_state(self) -> ResumeState:
         """续跑接续面的公开读数（启动继承后的槽位 + 账本摘要；不重扫盘）。"""
-        ledger = getattr(self, "_ledger", None)
-        verdicts = tuple(
-            str(getattr(v, "verdict", "") or "") for v in (getattr(ledger, "verdicts", []) or [])
-        )
-        ent_peak = getattr(self, "_ent_peak", None)
-        rotate_seed = getattr(self, "_rotate_seed", None)
+        ledger = self._host.ledger_view
+        verdicts = tuple(str(v.verdict or "") for v in (ledger.verdicts if ledger else []))
+        ent_peak = self._host.guard_trip.ent_peak
         return ResumeState(
-            start_it=int(getattr(self, "_start_it", 1) or 1),
-            rotate_seed=None if rotate_seed is None else int(rotate_seed),
-            soft_remediate_count=int(getattr(self, "_soft_remediate_count", 0) or 0),
-            kl_streak=int(getattr(self, "_kl_streak", 0) or 0),
+            start_it=self._host.start_it,
+            rotate_seed=self._host.rotate_seed,
+            soft_remediate_count=self._host.soft_remediate_count,
+            kl_streak=self._host.guard_trip.kl_streak,
             ent_peak=None if ent_peak is None else float(ent_peak),
-            train_sec_total=float(getattr(self, "_train_sec_total", 0.0) or 0.0),
-            train_samples_total=float(getattr(self, "_train_samples_total", 0.0) or 0.0),
-            consec_fail=int(getattr(self, "_consec_fail", 0) or 0),
-            last_verdict=getattr(ledger, "last_verdict", None),
-            iterations_n=int(getattr(ledger, "iterations_n", 0) or 0),
-            next_it=int(getattr(ledger, "next_it", 1) or 1),
+            train_sec_total=self._host.train_sec_total,
+            train_samples_total=self._host.train_samples_total,
+            consec_fail=self._host.consec_fail,
+            last_verdict=None if ledger is None else ledger.last_verdict,
+            iterations_n=0 if ledger is None else ledger.iterations_n,
+            next_it=1 if ledger is None else ledger.next_it,
             verdicts=verdicts,
         )
 
     # ------------------------------------------------------------------ 编排
 
     def run(self) -> None:
-        args = self.args
-        self._setup()
+        args = self._host.args
+        self.setup()
         # ★ 2026-10-07：`--export-bundle` 的**启动期**拒导（理由与现场见 `export_refusal`）。
         # 位置在这里而不是轮内：课跑满之后轮体一次都不进，轮内那条拒导够不着。
         refusal = export_refusal(
             export_path=str(getattr(args, "export_bundle", "") or ""),
             iters_total=int(getattr(args, "iters", 0) or 0),
-            start_it=int(self._start_it),
+            start_it=int(self._host.start_it),
         )
         if refusal:
             raise SystemExit(refusal)
-        it = self._start_it - 1
+        it = self._host.start_it - 1
         smoke_void = False  # --smoke 作废干净退出：收官后仍退出进程（预演等待结束）
         while args.iters <= 0 or it < args.iters:
             it += 1
             # 吞吐 T4：本轮开头检查预采子进程产出（句柄消费后归零）
-            self._collect_child = join_precollect_child(
-                self._collect_child,
-                self._traj_root,
-                it,
-                args,
-                course_fp=self._course_fp,
-                corpus_fp=self._corpus_fp,
+            self._host.set_collect_child(
+                join_precollect_child(
+                    self._host.collect_child_handle,
+                    self._host.traj_root,
+                    it,
+                    args,
+                    course_fp=self._host.course_fp,
+                    corpus_fp=self._host.corpus_fp,
+                )
             )
-            if self._deadline is not None and time.time() >= self._deadline:
+            if self._host.deadline is not None and time.time() >= self._host.deadline:
                 log(f"[run_rl] max-hours={args.max_hours} reached — stopping before it{it}")
                 break
             outcome = self.run_one_round(it)
@@ -441,7 +413,7 @@ class TrainingLifecycle:
             if outcome.status == ROUND_HELD_EXIT:
                 # ★P1-2（plan §3.5）：单课程入口也把被接管的课当**等待**，不是收工——退避后再问
                 # 同一轮（`it -= 1` 语义同 `ROUND_WAIT`）。为什么不能 `return`：return 会落到
-                # 下面的收官（`_park_after_completion` → `finish_course`）——被接管的课由此变成
+                # 下面的收官（`park_after_completion` → `finish_course`）——被接管的课由此变成
                 # 「已收官 + run_complete」，而云机那边还在跑（R1-e）。
                 # ★M2：接管解除（云机交还 / 900s 无进度自动恢复）后，下一问即离开 `COLLECT_HELD`。
                 it -= 1
@@ -466,23 +438,23 @@ class TrainingLifecycle:
                 time.sleep(WAIT_RETRY_SEC)
 
         # 收官 eval 的调用矩阵（plan/eval-final-round-and-dropped §4.1）：
-        #   · 停车路径（默认）：经 `_park_after_completion` → `finish_course`（drain 与
+        #   · 停车路径（默认）：经 `park_after_completion` → `finish_course`（drain 与
         #     run_complete 同一处，先派发后横幅）；
         #   · exit-on-done / 熔断（`_tripped`）：不写 run_complete 的终止路径，各自显式
         #     drain（进程即将退出，必须跑完才返回）；
         #   · smoke：作废干净退出，不做任何收官副作用（旧行为）。
-        if not smoke_void and self._tripped is not None:
-            self._drain_pending_eval(block=True)
-        if self._tripped is not None:
+        if not smoke_void and self._host.tripped is not None:
+            self._host.drain_pending_eval(block=True)
+        if self._host.tripped is not None:
             sys.exit(CIRCUIT_EXIT_CODE)
         print(f"[{time.strftime('%H:%M:%S')}] [run_rl] ALL DONE -> {args.out}")
         if not should_park_on_done(args, smoke_void):
             if not smoke_void:
                 # `--exit-on-done`：进程即将退出，收官 drain 在 return 前跑完（旧行为：
                 # drain → return；本路径不写 run_complete/PAUSE）。
-                self._drain_pending_eval(block=True)
+                self._host.drain_pending_eval(block=True)
             return
-        self._park_after_completion(it)
+        self.park_after_completion(it)
 
     def run_one_round(self, it: int) -> RoundOutcome:
         """跑一轮（R2c-2 从 `run()` 抽出；R2c-3 起由**步骤表**驱动，仍是同一套控制流）。
@@ -501,7 +473,7 @@ class TrainingLifecycle:
         """
         ctx = RoundContext(it=it)
         try:
-            for step in self.round_steps():
+            for step in self._host.round_steps():
                 res = step(ctx)
                 if res is None:
                     continue
@@ -525,7 +497,7 @@ class TrainingLifecycle:
             # 四个 except 分支（BundleExportedError / SmokeVoidRoundError / SystemExit /
             # Exception）覆盖同一集合，分类判决搬进 `round_failure`。退避只在组合路径生效
             # （调度器的退避是 `TaskResult.retry` 的 resume_at，不在任务体里睡 30s）。
-            return self.round_failure(e, ctx.it, backoff=True)
+            return self._host.round_failure(e, ctx.it, backoff=True)
 
     def stop_reason(self) -> tuple[str, str]:
         """下一次收官会用的停腿原因 `(cause, detail)` —— **只读，不清账**。
@@ -533,11 +505,11 @@ class TrainingLifecycle:
         `finish_course` 把两格写进 `run_complete` 后立即清空（「读一次即清」：重启/重开不得
         复用旧因）。诊断与用例要在任意时刻问「现在是什么原因」，走这条读面，不去碰槽位。
         """
-        return str(self._stop_cause or ""), str(self._stop_detail or "")
+        return str(self._host.stop_cause or ""), str(self._host.stop_detail or "")
 
     def collect_child(self) -> subprocess.Popen | None:
         """在飞预采子进程（无 ⇒ `None`）。活引用：调用方只读（`poll()` / 观测）。"""
-        return cast("subprocess.Popen | None", self._collect_child)
+        return self._host.collect_child_handle
 
     def finish_course(self, it: int, *, drain: bool = True, block: bool = True) -> None:
         """**本课程**收官（一轮跑满）的四件事，不含停车循环（R2d 拆分）。
@@ -547,13 +519,13 @@ class TrainingLifecycle:
         `run_complete`**——横幅只保证 drain 已派发，不保证已结算，plan/eval-final-round-
         and-dropped §4.1）；④ 账本落 `run_complete` 事件（console「已完成」横幅派生源）。
 
-        **为什么从 `_park_after_completion` 里拆出来**：停车（死循环等重启）的语义前提是
+        **为什么从 `park_after_completion` 里拆出来**：停车（死循环等重启）的语义前提是
         「这个进程就是这门课」。单进程多课程（`trainer/loop_serve.py`）下停车会**冻住所有课**，
         所以那条路径只做本方法、调度器把该课队列置 `done`；单课程前台入口 = 本方法 + 停车
         （进程即该课）。两条路径因此共用同一份收官副作用（不会一边落 `run_complete`、
         另一边忘了）。
         """
-        args = self.args
+        args = self._host.args
         total = args.iters if args.iters > 0 else "∞"
         # 在飞预采子进程（门判决等中途 break 时可能残留）：收敛掉，不留孤儿空烧。
         # 正常跑满时 spawn_next_collect 已因 it==iters 短路，child 恒为 None。
@@ -565,13 +537,13 @@ class TrainingLifecycle:
                     log(f"[run_rl] 停车：收敛在飞预采子进程（it{it + 1} 未开跑）")
             except Exception as e:  # 收敛失败不阻断停车
                 log(f"[run_rl] 停车：预采子进程收敛失败（{type(e).__name__}: {e}）")
-            self._collect_child = None
-        self._sync_cloud_halt(it, "PAUSE")
+            self._host.set_collect_child(None)
+        self._host.sync_cloud_halt(it, "PAUSE")
         # ③ 收官 eval drain（G1）：最后一轮权重在任何部署形态下都有 eval 路径。多课程
         #    serve 传 block=False（派发即返回，不冻其它课，G2/N4）；单课程停车用默认
         #    block=True（等结算再进停车循环）。
         if drain:
-            self._drain_pending_eval(block=block)
+            self._host.drain_pending_eval(block=block)
         # ★ 2026-10-15（用户口径「横幅要说人话」）：把**收工原因**一起写进账本。
         #   来源 = 各停车判据写下的 `self._stop_cause/detail`（`loop_core.__init__` 初值）。
         #   空 ⇒ 只剩两种情况：① 正常跑满 `iters`（`while` 条件退出，没有任何判据）；
@@ -580,13 +552,15 @@ class TrainingLifecycle:
         #   不受影响：`正常收官（it238/500）` 仍是前缀）。
         cause, detail = self.stop_reason()
         if not cause:
-            cause, detail = ("iters", "跑满声明的轮数") if int(args.iters or 0) > 0 else ("unknown", "")
-        self._stop_cause, self._stop_detail = "", ""  # 读一次即清（重启/重开不得复用旧因）
+            cause, detail = (
+                ("iters", "跑满声明的轮数") if int(args.iters or 0) > 0 else ("unknown", "")
+            )
+        self._host.clear_stop()  # 读一次即清（重启/重开不得复用旧因）
         suffix = f"：{detail}" if detail else ""
         reason = f"正常收官（it{it}/{total}）{suffix}，本地停采、云机已停机"
         try:
             write_run_complete(
-                self._jsonl_path, it, int(args.iters or 0), reason, cause=cause, detail=detail
+                self._host.jsonl_path, it, int(args.iters or 0), reason, cause=cause, detail=detail
             )
         except OSError as e:
             log(f"[run_rl] 停车：run_complete 落账失败（{e}）— 仅横幅派生缺失，继续停车")
@@ -596,7 +570,7 @@ class TrainingLifecycle:
             "（课程运行中直接改则下一拍生效）"
         )
 
-    def _park_after_completion(self, it: int) -> None:
+    def park_after_completion(self, it: int) -> None:
         """正常收官（ALL DONE）→ 停车不断进程（2026-09-12 用户定案）。
 
         三件事（收敛采集 / 云机 PAUSE / `run_complete` 落账）在 `finish_course` 里；本方法
@@ -621,7 +595,7 @@ class TrainingLifecycle:
                     dist_cfg = common.distribution.load_dist_config()
                 except Exception:
                     dist_cfg = None
-                self._evalboard_idle(it, dist_cfg)
+                self.evalboard_idle(it, dist_cfg)
             except Exception as e:
                 log(f"[run_rl] 停车期认领失败（忽略）：{type(e).__name__}: {e}")
             if parked_min % 60 == 0:
@@ -629,8 +603,8 @@ class TrainingLifecycle:
 
     # ---------------------------------------------------------------- 启动
 
-    def _setup(self) -> None:
-        args = self.args
+    def setup(self) -> None:
+        args = self._host.args
 
         # ===== 训练路径延迟导入（B7，2026-09-02）：collect-only 子进程已提前 return，
         # 此刻起才允许拉起 torch / ppo.* / models.*（CPU 上 ~3-8s 的 torch 加载不再
@@ -643,32 +617,22 @@ class TrainingLifecycle:
         import numpy as np
 
         np.random.seed(args.seed)
-        self.ppo_backend = None
-        self._model = None
-        self._opt = None
-        self._device = None
-        self._ref_model = None
-        self._bc_ref = None
-        self._ppo_mod = None
-        self._ppo_goal = None
-        self._ppo_intent = None
-        self._save_weights_json = None
+        self._host.reset_training_stack()
         log(
             "[run_rl] single PPO path: hub torch-free (D2) — PPO runs on a claimed worker; "
             "rollout/eval stay local"
         )
-        self._setup_common()
+        self.setup_common()
 
-    def _setup_common(self) -> None:
+    def setup_common(self) -> None:
         """两模式（local/remote）共享的启动尾部：traj 目录 / rotateSeed / run_start 账本 /
         日志 / eval 稀疏化 / 断点续跑定位。remote 分支在跳过 torch 构建后也走这里。"""
-        args = self.args
+        args = self._host.args
         traj_root = Path(args.traj)
         traj_root.mkdir(parents=True, exist_ok=True)
-        self._traj_root = traj_root
-        self._jsonl_path = traj_root / "training_log.jsonl"
+        jsonl_path = traj_root / "training_log.jsonl"
         # D14 **文件**血缘：课程文件 sha256（None = 非课程运行，不过滤——旧行为字节不变）
-        self._course_fp = _course_file_fp(args)
+        course_fp = _course_file_fp(args)
         # D14 **语义**身份（§2/A，2026-09-21）：与远端发布/hub 打包/worker 装载同源
         # （`biz.cmd.corpus_fp_for_args` → `config.corpus_identity_fp`）。本地对账也要它：
         # 只比文件字节时，改一下课程里的预算/路径/注释就把自己历史的 shard 全判成异血缘
@@ -676,35 +640,38 @@ class TrainingLifecycle:
         # 由 `d14_corpus_match` 按同一条规则决定“优先比语义、缺则回退字节”。
         from worker.cmd import corpus_fp_for_args
 
-        self._corpus_fp = corpus_fp_for_args(args)
+        corpus_fp = corpus_fp_for_args(args)
         # 起始分布（plan/x20-state-init.plan.md P3.5）：本地对账/shard 侧的护栏开关。
         # 与 _course_fp/_corpus_fp 同一处建立（一次读 args，不猜、不缓存过期值）。
-        self._state_init = state_init_enabled(args)
+        state_init = state_init_enabled(args)
+        self._host.land_run_paths(traj_root, jsonl_path, course_fp, corpus_fp, state_init)
 
         # R2a（plan/r2-loop-task-queue §5）：**一次扫描**得到账本视图——续跑指针、累计量、
         # 熔断连击、提示类判决次数全由它重建（旧实现是 5 个扫描器各读一遍全文件）。
         # 视图同时是本进程的增量账本：写事件的调用点随后 apply_event ⇒ 永不重扫。
         # 用户裁决（2026-09-18）：门禁语义 = 扫账本，指标按课缓存、只在开课/续跑读一遍。
-        self._ledger = load_ledger(self._jsonl_path, LedgerSpec.from_args(args))
+        ledger = load_ledger(self._host.jsonl_path, LedgerSpec.from_args(args))
+        self._host.land_ledger(ledger)
         # 续跑继承 rotateSeed：已有 run_start 历史 → 沿用其 rotateSeed（课程连续 → it 续跑时
         # 下轮 (stage,seed) 与已落盘局一致 → 断点续跑剔除生效，不重跑已完成局）。
         # 全新开始（无 jsonl 历史，例如用户清空重建）才用当前时刻抖动种子。
-        prev_rs = self._ledger.rotate_seed
+        prev_rs = ledger.rotate_seed
         rotate_seed, rs_source = resolve_rotate_seed(
             args.seed, getattr(args, "rotate_seed", None), prev_rs, int(time.time())
         )
         if rs_source == "explicit":
-            log(f"[run_rl] rotateSeed explicit override={rotate_seed} (paired-course mode; prev={prev_rs})")
+            log(
+                f"[run_rl] rotateSeed explicit override={rotate_seed} (paired-course mode; prev={prev_rs})"
+            )
         elif rs_source == "inherited":
             log(f"[run_rl] resume: inherited rotateSeed={prev_rs} (course continuity preserved)")
-        self._rotate_seed = rotate_seed
+        self._host.land_rotate_seed(rotate_seed)
         # G13 duty 的分子：从账本重算累计有效训练（Σ 真训练秒）。
         # 进程内存累计重启会归零 → 占空比被低估 → 误报"在烧事故"；账本是 SSOT。
-        self._train_sec_total = self._ledger.train_sec_total
-        self._train_samples_total = self._ledger.train_samples_total
+        self._host.land_training_totals(ledger.train_sec_total, ledger.train_samples_total)
         # build_pairs 是 (rotateSeed, it) 的纯函数：不持有任何跨迭代的随机流状态，
         # 同一 it 在任意时刻重启都得到完全相同的一批局（断点续跑剔除的前提）。
-        write_run_start(self._jsonl_path, args, rotate_seed)
+        write_run_start(self._host.jsonl_path, args, rotate_seed)
         # §2.5 配对核对：本课声明 vs 实际生效（不等 ⇒ 拒启）+ 同 V 课程表与各臂账本读数（响亮）。
         # 位置：写 run_start **之后**（核对要读到本臂刚落的这一条）。
         _paired_seed_startup_check(args, rotate_seed, rs_source)
@@ -727,7 +694,7 @@ class TrainingLifecycle:
             + f" maxTicks={args.max_ticks} epochs={args.epochs} mb={args.mb} lr={args.lr} "
             f"workers={args.workers} keepIters={args.keep_iters}"
         )
-        log(f"training_log: {self._jsonl_path}")
+        log(f"training_log: {self._host.jsonl_path}")
         log(f"[run_rl] runId={RUN_ID}")
 
         # 自动巡检：per-tick 仅对默认 traj 生效（巡检脚本默认读 tmp/rl-traj）；
@@ -741,71 +708,71 @@ class TrainingLifecycle:
             log(
                 "[run_rl] per-iteration auto-inspection ENABLED (HTML report after each ppo_backend)"
             )
-        self._auto_inspect = auto_inspect
+        self._host.land_auto_inspect(auto_inspect)
 
-        self._deadline = time.time() + args.max_hours * 3600 if args.max_hours > 0 else None
-        self._total = "∞" if args.iters <= 0 else str(args.iters)
-        self._prev_entropy = None
+        self._host.land_deadline(
+            time.time() + args.max_hours * 3600 if args.max_hours > 0 else None
+        )
+        self._host.land_total("∞" if args.iters <= 0 else str(args.iters))
         # consec_fail（重试连击）**不跨重启继承**：它是单腿内的进程级护栏（5 连击即抛），
         # 继承会让「重启即秒死」（一次失败就撞上历史 5 连击）。只在视图里观测。
-        self._consec_fail = 0
+        self._host.reset_consec_fail()
         # F4 连击从账本继承（与 ent_peak §339 同理）：连击是**连续**计数，只有下一轮的
         # kl/entropy 再越线才继续，故继承既真又无害；不继承则重启即清零。
-        self._kl_streak = self._ledger.kl_streak  # F4: consecutive iters with kl >= KL_BREAK
-        self._ent_streak = self._ledger.ent_streak
-        # F4 ENT 相对崩塌基线（2026-09-06）：本轮之前见过的最大熵。None = 无历史
-        # （冷启动首轮）→ breaker 退回绝对电平判定。续跑时从 training_log.jsonl 回读，
-        # 否则每次重启 peak 归零，it9 会被当成"首轮"白送一次连击。
-        self._ent_peak: float | None = self._ledger.ent_peak
-        self._stop_loss_streak = (
-            self._ledger.stop_loss_streak
-        )  # P1-9: 止损连击（新 stop_loss 事件）
+        self._host.guard_trip.restore(
+            kl_streak=ledger.kl_streak,
+            ent_streak=ledger.ent_streak,
+            # F4 ENT 相对崩塌基线（2026-09-06）：本轮之前见过的最大熵。None = 无历史
+            # （冷启动首轮）→ breaker 退回绝对电平判定。续跑时从 training_log.jsonl 回读，
+            # 否则每次重启 peak 归零，it9 会被当成"首轮"白送一次连击。
+            ent_peak=ledger.ent_peak,
+            stop_loss_streak=ledger.stop_loss_streak,
+        )
         # I2（提示类门 REMEDIATE ×N 停腿）：计**整条账本**，不随进程重启洗白
         # （2026-09-18 修）。旧实现在内存里，重启后 4 次确认可以从头再来。
-        self._soft_remediate_count = self._ledger.soft_remediate_count(
-            TrainingGuards.NO_CLOUD_HALT_KINDS
-        )
-        if self._soft_remediate_count:
+        soft_count = ledger.soft_remediate_count(TrainingGuards.NO_CLOUD_HALT_KINDS)
+        self._host.land_soft_remediate_count(soft_count)
+        if soft_count:
             log(
-                f"[run_rl] resume: inherited soft-REMEDIATE count={self._soft_remediate_count} "
+                f"[run_rl] resume: inherited soft-REMEDIATE count={soft_count} "
                 "（I2 停腿判据读账本，重启不洗白）"
             )
-        self._tripped = None
-        # 收工原因随进程内状态复位（`_setup()` = 引擎重建/重启 ⇒ 上一次的收工原因作废；
+        self._host.reset_trip()
+        # 收工原因随进程内状态复位（`setup()` = 引擎重建/重启 ⇒ 上一次的收工原因作废；
         # 不然「本段跑满」会顶着上一段的 `max_hours` 写进 `run_complete.cause`）。
-        self._stop_cause = ""
-        self._stop_detail = ""
+        self._host.clear_stop()
         # it 断点续跑：--start-it 显式，否则自动 = 账本最后完成迭代 + 1
-        start_it = args.start_it if args.start_it is not None else self._ledger.next_it
+        start_it = args.start_it if args.start_it is not None else ledger.next_it
         if start_it > 1:
             log(
                 f"[run_rl] resume: continuing from iteration {start_it} "
                 f"(weights resume from {args.out})"
             )
             # ENT 相对崩塌基线续跑继承（§339）：已在上面从视图赋值，这里只回显。
-            if self._ent_peak is not None:
+            if self._host.guard_trip.ent_peak is not None:
                 log(
-                    f"[run_rl] resume: inherited entropy peak={self._ent_peak:.3f} (F4 ENT baseline)"
+                    f"[run_rl] resume: inherited entropy peak={self._host.guard_trip.ent_peak:.3f} (F4 ENT baseline)"
                 )
-        self._start_it = start_it
+        self._host.land_start_it(start_it)
         _kickstart_startup_check(args, start_it)
         # 吞吐 T3：eval 稀疏化周期（默认 1 = 每轮，字节一致；>1 = 每 N 轮一次）。
         # 2026-09-03 修正：`or 1` 曾把显式 eval_every=0 吞成 1（想关闭 eval 却变成
         # 每轮都跑——课程 _s5t 测试期实测）。现在 0 表示关闭；默认（cli/rl-config
         # 未给时 = 1）仍每轮，字节一致。
-        self._eval_every = int(getattr(args, "eval_every", 1) or 0)
+        eval_every = int(getattr(args, "eval_every", 1) or 0)
         # 吞吐 T3：eval 绝对迭代点集（复用 run_rl_intent 的 eval_at 语义；空 = 不启用该维）。
-        self._eval_at_set = {
+        eval_at_set = {
             int(x) for x in str(getattr(args, "eval_at", "") or "").split(",") if x.strip()
         }
+        self._host.land_eval_schedule(eval_every, eval_at_set)
 
-    def _evalboard_idle(self, it: int, dist_cfg: dict | None) -> None:
+    def evalboard_idle(self, it: int, dist_cfg: dict | None) -> None:
         """训练空闲窗（rollout 收官后 / A-eval 收官后）：开窗并认领最早 pending 批。
 
         与 A-eval 轮解耦（2026-09-11 用户）：采集结束后即可领（含 remote PPO
         等待期）；rollout 开始时 _evalboard_yield 关窗暂停。已有在途单元则只开窗不重复领。
         """
-        self._eb_window.set()
+        self._host.eb_window.set()
         # R4-G1 心跳：开窗（后续单元起止由 batch_eval 续写 batch/unit/rung）。
         # 失败不抛（心跳不得反过来打断训练），但按 key 喊一次：console 的「训练忙碌中」读的就是
         # 这个心跳 —— 写不进去与真卡住长得一模一样，而训练侧其实一切正常。
@@ -817,23 +784,25 @@ class TrainingLifecycle:
             default_router().warn_once(
                 "eval_heartbeat:open", f"开窗心跳没写成：{e!r}——console 会显示旧状态"
             )
-        t_prev = self._eb_thread
+        t_prev = self._host.eb_thread
         if t_prev is not None and t_prev.is_alive():
             return
         try:
-            from trainer.batch_eval import maybe_dispatch_batch
+            from trainer.batch_eval import BatchDispatchSpec, maybe_dispatch_batch
 
             t = maybe_dispatch_batch(
-                self.bun,
-                self.args.out,
-                self._traj_dir,
-                self.args,
-                dist_cfg or {},
-                RUN_ID,
-                it,
-                window_event=self._eb_window,
+                BatchDispatchSpec(
+                    bun=self._host.bun,
+                    rl_path=self._host.args.out,
+                    traj_dir=self._host.traj_dir,
+                    args=self._host.args,
+                    cfg=dist_cfg or {},
+                    run_id=RUN_ID,
+                    it=it,
+                    window_event=self._host.eb_window,
+                )
             )
-            self._eb_thread = t
+            self._host.eb_thread = t
             if t is not None:
                 log(f"[batcheval] idle window it{it}: claimed unit (thread={t.name})")
         except Exception as e:

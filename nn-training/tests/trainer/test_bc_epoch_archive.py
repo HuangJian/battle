@@ -12,7 +12,13 @@ import remote.hub_http as hub_http
 import trainer.bc_ingest as bc_ingest
 from common.ports import PortPair
 from common.protocol import encode_weights_json
-from trainer.bc_ingest import BcWait, EpochEvalSpec, ingest_bc_metrics, run_epoch_eval
+from trainer.bc_ingest import (
+    BcMetricsSpec,
+    BcWait,
+    EpochEvalSpec,
+    ingest_bc_metrics,
+    run_epoch_eval,
+)
 from worker.bc_config import BcCourseConfig, BcEvalBlock
 
 JID = "j" * 16
@@ -71,14 +77,16 @@ def test_ingest_archives_every_new_epoch(tmp_path: Path, monkeypatch) -> None:
     wait = BcWait(jid=JID)
 
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=tmp_path / "log.jsonl",
-        it=1,
-        course=course,
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=tmp_path / "log.jsonl",
+            it=1,
+            course=course,
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     assert wait.seen_metrics == 2
@@ -94,14 +102,16 @@ def test_archive_is_idempotent_for_replayed_epoch(tmp_path: Path, monkeypatch) -
     course = _course(tmp_path)
     for _ in range(2):
         ingest_bc_metrics(
-            BcWait(jid=JID),
-            hub_url="http://hub",
-            token="t",
-            jsonl_path=tmp_path / "log.jsonl",
-            it=1,
-            course=course,
-            cfg=None,
-            logger=lambda _m: None,
+            BcMetricsSpec(
+                wait=BcWait(jid=JID),
+                hub_url="http://hub",
+                token="t",
+                jsonl_path=tmp_path / "log.jsonl",
+                it=1,
+                course=course,
+                cfg=None,
+                logger=lambda _m: None,
+            )
         )
     assert len(_archived(tmp_path / "weights")) == 1
 
@@ -113,14 +123,16 @@ def test_no_backup_dir_means_no_archive(tmp_path: Path, monkeypatch) -> None:
     course = _course(tmp_path, backup=False)
 
     ingest_bc_metrics(
-        BcWait(jid=JID),
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=tmp_path / "log.jsonl",
-        it=1,
-        course=course,
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=BcWait(jid=JID),
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=tmp_path / "log.jsonl",
+            it=1,
+            course=course,
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
 
     assert not any(Path(p).parent.name == "epoch-weights" for p in paths)
@@ -180,14 +192,16 @@ def test_archive_failure_does_not_break_ingest(tmp_path: Path, monkeypatch, stat
     monkeypatch.setattr(hub_http, "WIRE", PortPair(request))
     wait = BcWait(jid=JID)
     ingest_bc_metrics(
-        wait,
-        hub_url="http://hub",
-        token="t",
-        jsonl_path=tmp_path / "log.jsonl",
-        it=1,
-        course=_course(tmp_path),
-        cfg=None,
-        logger=lambda _m: None,
+        BcMetricsSpec(
+            wait=wait,
+            hub_url="http://hub",
+            token="t",
+            jsonl_path=tmp_path / "log.jsonl",
+            it=1,
+            course=_course(tmp_path),
+            cfg=None,
+            logger=lambda _m: None,
+        )
     )
     assert wait.seen_metrics == 1
     assert _archived(tmp_path / "weights") == []

@@ -38,7 +38,7 @@ from common.protocol import (
     unpack_job_v2,
 )
 from remote.push_client import JobUpload, submit_job, wait_result
-from remote.worker_server import WorkerServerState, make_worker_server
+from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers.http_server import serve_fast
 from trainer.loop_steps import _push_job_round, require_remote_transport
 from trainer.loop_transport import PushJobRoundSpec
@@ -405,8 +405,8 @@ def test_push_job_round_failover_to_second_node(monkeypatch: pytest.MonkeyPatch)
         return {"job_id": jid, "from": url}
 
     # `_push_job_round` 住在 trainer/loop_transport.py（S4 拆出）——patch 目标随实现走。
-    monkeypatch.setattr("trainer.loop_transport._push_submit", fake_submit)
-    monkeypatch.setattr("trainer.loop_transport._push_wait_result", fake_wait)
+    monkeypatch.setattr("trainer.loop_transport.submit_job", fake_submit)
+    monkeypatch.setattr("trainer.loop_transport.wait_result", fake_wait)
     nodes = [
         {"url": "http://bad.example", "authKey": "k"},
         {"url": "http://good.example", "authKey": "k"},
@@ -432,7 +432,7 @@ def test_push_job_round_all_nodes_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_submit(url, key, upload, *, log=None, **kw):
         raise RetryableError(f"node {url} down")
 
-    monkeypatch.setattr("trainer.loop_transport._push_submit", fake_submit)
+    monkeypatch.setattr("trainer.loop_transport.submit_job", fake_submit)
     with pytest.raises(RetryableError, match="全部节点失败"):
         _push_job_round(
             PushJobRoundSpec(
@@ -475,16 +475,22 @@ def test_push_over_nodes_prefers_the_deterministic_cause() -> None:
 def _push_session(tmp_path: Path, *, bad_first: bool = True):
     """造一份直推会话 + 真 job 目录（换节点时要重读盘上 payload）。"""
     from common.protocol import PAYLOAD_NAME
-    from trainer.loop_steps import TrainingSteps
+    from trainer.loop_core import TrainingLoop
+    from trainer.loop_export import BundleExporter
+    from trainer.loop_remote_job import RemoteJob
+    from trainer.loop_remote_push import PushTransport
     from worker.loop_round import RemotePpoJob
 
     job_root = tmp_path / "remote-jobs"
     (job_root / "j7").mkdir(parents=True)
     (job_root / "j7" / PAYLOAD_NAME).write_bytes(b"payload-bytes")
-    st = TrainingSteps()
+    st = TrainingLoop.__new__(TrainingLoop)
     st.args = SimpleNamespace(smoke=False)
-    st._code_zip_path = tmp_path / "code.zip"
-    st._code_zip_path.write_bytes(b"code-bytes")
+    st.remote_job = RemoteJob(st)
+    st.remote_job._code_zip_path = tmp_path / "code.zip"
+    st.remote_job.code_zip_path.write_bytes(b"code-bytes")
+    st.exporter = BundleExporter(st)
+    st.push = PushTransport(st)
     first = "http://bad.example" if bad_first else "http://good.example"
     other = "http://good.example" if bad_first else "http://second.example"
     sess = RemotePpoJob(
@@ -522,10 +528,10 @@ def test_push_publish_phase_submits_and_wait_phase_switches_node(
         return {"job_id": jid, "from": url}
 
     # `_push_submit_first` / `_push_fetch` 住在 trainer/loop_remote_push.py（S4 第二十二刀从
-    # loop_remote.py 切出的直推腿）——patch 目标随实现走：`_push_submit` / `_push_wait_result`
+    # loop_remote.py 切出的直推腿）——patch 目标随实现走：公开 `submit_job` / `wait_result`
     # 在**新模块**命名空间解析，patch 旧的 `trainer.loop_remote.*` 会变成静默空操作。
-    monkeypatch.setattr("trainer.loop_remote_push._push_submit", fake_submit)
-    monkeypatch.setattr("trainer.loop_remote_push._push_wait_result", fake_wait)
+    monkeypatch.setattr("trainer.loop_remote_push.submit_job", fake_submit)
+    monkeypatch.setattr("trainer.loop_remote_push.wait_result", fake_wait)
     st, sess = _push_session(tmp_path)
 
     st._push_submit_first(sess)
@@ -557,7 +563,7 @@ class _LiveWorker:
 
     def __init__(self, tmp_path: Path, token: str = "tok") -> None:
         self.state = WorkerServerState(tmp_path / "work")
-        self.srv = make_worker_server(self.state, 0, token)
+        self.srv = make_worker_server(WorkerServerSpec(state=self.state, port=0, token=token))
         self.port = self.srv.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
         self.token = token

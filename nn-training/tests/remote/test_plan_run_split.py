@@ -32,17 +32,15 @@ job 执行器（那正是反向 import 的成因）。守卫钉的就是这条�
 | 名字 | 调用点解析在 | patch 目标 |
 |---|---|---|
 | `iter_spec` / `pairs_for` / `time` / `DRAIN_FLUSH_SEC` …（引擎读的模块全局） | **`remote.plan_run`** | **`plan_run`** |
-| 引擎的公开名（`run_plan_job` / `verify_plan_file` / `RunContext` / `_drive` …） | `run_loop` 只做**门面转发** | 取名字可以，**patch 无效**（同一对象） |
+| 入口仍转发的引擎名（`run_plan_job` / `verify_plan_file` / `RunContext` / `_drive` …） | `run_loop` 只做**门面转发** | 取名字可以，**patch 无效**（同一对象） |
 | ~~`worker.run_job` 侧：`plan_run.run_plan_job(..., run_job_fn=run_job)`~~ | — | — （kind=run 退役，2026-09-25） |
 
 `tests/remote/test_run_loop.py` 里那条 `monkeypatch.setattr(run_loop_mod, "iter_spec", spy)` 已随本刀迁到
 `plan_run`（`run_loop` **不再转发** `iter_spec` ⇒ patch 它是 AttributeError，**响亮**而不是静默）。
 
-★ 2026-09-27（S5 第十三刀）：**交接面 18→19 名下沉 `remote/plan_handoff`**（校验 / 取包播种 /
-`RunContext` / 评估装配；19 = 2026-10-03 加 `_seed_ref_blob_cache`；**20 = 2026-11-11 加
-`_reseed_anchors`**——每轮开跑前的锚点自愈）——`plan_run` 只余驱动引擎 +
-20 名 `X as X` 门面；`HANDOFF_NAMES`
-与交接面守卫见 `tests/remote/test_plan_handoff_split.py`。
+★ 2026-09-27（S5 第十三刀）：**交接面下沉 `remote/plan_handoff`**（校验 / 取包播种 /
+`RunContext` / 评估装配）——`plan_run` 保留驱动引擎，只转发实际消费的交接面名字；
+`HANDOFF_NAMES` 与交接面守卫见 `tests/remote/test_plan_handoff_split.py`。
 """
 
 from __future__ import annotations
@@ -74,11 +72,11 @@ SHELL_FILE = ROOT / "remote" / "job_shell.py"
 ENGINE_NAMES = {
     "ITER_RETRIES",
     "_checkpoint",
-    "_close_eval",
+    "close_eval",
     "_combined",
     "_drive",
     "_encode_opt",
-    "_maybe_cloud_eval",
+    "maybe_cloud_eval",
     "_opt_bytes_from_result",
     "_run_iteration",
     "_run_with_retries",
@@ -88,8 +86,8 @@ ENGINE_NAMES = {
     "with_rollout_workers",
 }
 
-#: 第十三刀搬去 `remote/plan_handoff.py` 的**交接面**名字（20）：校验 / 取包播种 / 上下文 / 评估装配。
-#: `plan_run` 只留 `X as X` 门面 ⇒ 历史 import 与 monkeypatch 面一行不改（「名字是契约，位置不是」）。
+#: 第十三刀搬去 `remote/plan_handoff.py` 的**交接面**名字：校验 / 取包播种 / 上下文 / 评估装配。
+#: `plan_run` 只转发实际消费项，不得重新实现（「名字是契约，位置不是」）。
 HANDOFF_NAMES = {
     "EVAL_ALTERNATE_WAIT_SEC",
     "RunContext",
@@ -103,11 +101,11 @@ HANDOFF_NAMES = {
     "_opt_bytes_from_manifest",
     "_read_opt_file",
     "_reseed_anchors",
-    "_seed_demo_blob_cache",
-    "_seed_opt_blob_cache",
-    "_seed_ref_blob_cache",
+    "seed_demo_blob_cache",
+    "seed_opt_blob_cache",
+    "seed_ref_blob_cache",
     "_seed_start_checkpoint",
-    "_setup_cloud_eval",
+    "setup_cloud_eval",
     "_stored_opt_sha",
     "_ts_tree_root",
     "open_run_context",
@@ -167,7 +165,7 @@ def test_engine_names_live_in_plan_run_and_not_redefined_in_run_loop() -> None:
 
 
 def test_handoff_names_live_in_plan_handoff_only() -> None:
-    """第十三刀：交接面 20 名只在 `plan_handoff.py` 里实现；`plan_run` 不得再实现（只留门面）。"""
+    """第十三刀：交接面名字只在 `plan_handoff.py` 里实现；`plan_run` 不得重新实现。"""
     assert _defined(HANDOFF_FILE) >= HANDOFF_NAMES, sorted(HANDOFF_NAMES - _defined(HANDOFF_FILE))
     moved_back = HANDOFF_NAMES & _defined(ENGINE_FILE)
     assert moved_back == set(), f"交接面名字又在 plan_run 里实现（应只做门面转发）：{sorted(moved_back)}"
@@ -311,8 +309,8 @@ def _top_level_imports(path: Path) -> set[str]:
 def test_run_loop_facade_forwards_the_same_objects() -> None:
     """门面是 `X as X` 转发 ⇒ 与实现模块里是**同一个对象**（不是副本）。
 
-    覆盖两段门面：引擎自有名（`plan_run` 直通）与交接面 20 名（`plan_run → plan_handoff` 两跳；
-    `run_loop` 读到的仍是同一对象）。
+    覆盖入口仍转发的名字：引擎自有名从 `plan_run` 直通，交接面名经
+    `plan_run → plan_handoff` 两跳；`run_loop` 读到的仍是同一对象。
     """
     for name in sorted(ENGINE_NAMES | HANDOFF_NAMES):
         if not hasattr(run_loop_mod, name):

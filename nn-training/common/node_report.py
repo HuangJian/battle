@@ -27,7 +27,7 @@ from pathlib import Path
 from common.distribution_limits import node_slots, node_slots_note
 from common.instance_lock import proc_cmdline
 from common.pid_probe import pid_alive
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 
 DISK_FLOOR_MB_DEFAULT = 2048
 DISK_WARN_MB_DEFAULT = 4096
@@ -290,7 +290,7 @@ def reclaim_signal(pid: int, *, interrupt: bool) -> bool:
         if interrupt:
             return False
         try:
-            run_capture(["taskkill", "/F", "/T", "/PID", str(pid)], timeout=10)
+            run_capture(CaptureSpec(cmd=["taskkill", "/F", "/T", "/PID", str(pid)], timeout=10))
         except OSError:
             return False  # taskkill 不在 PATH / 无权限：调用方会看到「还没退出」
         return True

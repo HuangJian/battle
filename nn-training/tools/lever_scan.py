@@ -29,6 +29,7 @@ import importlib.util
 import json
 import statistics
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -106,7 +107,9 @@ def cohens_d(a: list[float], b: list[float]) -> float:
     if len(a) < 2 or len(b) < 2:
         return 0.0
     sd_a, sd_b = statistics.stdev(a), statistics.stdev(b)
-    pooled = ((sd_a * sd_a * (len(a) - 1) + sd_b * sd_b * (len(b) - 1)) / (len(a) + len(b) - 2)) ** 0.5
+    pooled = (
+        (sd_a * sd_a * (len(a) - 1) + sd_b * sd_b * (len(b) - 1)) / (len(a) + len(b) - 2)
+    ) ** 0.5
     return (statistics.fmean(a) - statistics.fmean(b)) / pooled if pooled else 0.0
 
 
@@ -182,7 +185,13 @@ def leg_trend(ledger: Path) -> list[tuple[int, int, float, float, float]]:
         if isinstance(it, int):
             per.setdefault(it, []).append(row)
     return [
-        (it, len(g), mean_col(g, "win"), mean_col(g, "playerDamageTaken"), mean_col(g, "dmgFirst600"))
+        (
+            it,
+            len(g),
+            mean_col(g, "win"),
+            mean_col(g, "playerDamageTaken"),
+            mean_col(g, "dmgFirst600"),
+        )
         for it, g in sorted(per.items())
     ]
 
@@ -192,7 +201,9 @@ def _print_panel(rows_by_arm: dict[str, list[dict[str, Any]]]) -> None:
     # §1 面板体检
     print()
     print("§1 面板体检（分母先钉住）")
-    print(f"  {'臂':>4} {'局数':>6} {'清关':>6} {'阵亡':>6} {'阵亡率':>8} {'ticks/局':>9} {'dmg/局':>8}")
+    print(
+        f"  {'臂':>4} {'局数':>6} {'清关':>6} {'阵亡':>6} {'阵亡率':>8} {'ticks/局':>9} {'dmg/局':>8}"
+    )
     for a in WJ.ARMS:
         g = group_by_outcome(rows_by_arm[a])
         n = len(rows_by_arm[a])
@@ -201,12 +212,16 @@ def _print_panel(rows_by_arm: dict[str, list[dict[str, Any]]]) -> None:
             f"  {a:>4} {n:>6} {n_clear:>6} {n_dead:>6} {n_dead / n * 100 if n else 0:>7.1f}% "
             f"{mean_col(rows_by_arm[a], 'ticks'):>9.0f} {mean_col(rows_by_arm[a], 'playerDamageTaken'):>8.2f}"
         )
-    print(f"  （其他 outcome 取值：{sorted(set().union(*[set(group_by_outcome(v)) for v in rows_by_arm.values()]))}）")
+    print(
+        f"  （其他 outcome 取值：{sorted(set().union(*[set(group_by_outcome(v)) for v in rows_by_arm.values()]))}）"
+    )
 
     # §2 税基尺寸表
     print()
     print("§2 税基尺寸表（每笔税**实际压在多少 tick 上**；pooled = Σnum/Σticks）")
-    print(f"  {'可定价量':<22} {'占 ticks':>10} {'占 lane':>9} {'每局均值':>10} {'现役公式是否已用':<18}")
+    print(
+        f"  {'可定价量':<22} {'占 ticks':>10} {'占 lane':>9} {'每局均值':>10} {'现役公式是否已用':<18}"
+    )
     ref = rows_by_arm["b1"]
     lane_sum = sum_col(ref, "onLaneTicks")
     usage = {
@@ -219,7 +234,16 @@ def _print_panel(rows_by_arm: dict[str, list[dict[str, Any]]]) -> None:
         "playerDamageTaken": "**是**（wDmg 0.03）",
         "stuckTicks": "否",
     }
-    for key in ("onLaneTicks", "onLaneMoveTicks", "onLaneHoldFireTicks", "onLaneExemptTicks", "dangerTicks", "dmgFirst600", "playerDamageTaken", "stuckTicks"):
+    for key in (
+        "onLaneTicks",
+        "onLaneMoveTicks",
+        "onLaneHoldFireTicks",
+        "onLaneExemptTicks",
+        "dangerTicks",
+        "dmgFirst600",
+        "playerDamageTaken",
+        "stuckTicks",
+    ):
         share = tax_base_share(ref, key)
         of_lane = sum_col(ref, key) / lane_sum * 100 if lane_sum else 0.0
         print(
@@ -232,28 +256,43 @@ def _print_panel(rows_by_arm: dict[str, list[dict[str, Any]]]) -> None:
     print("     而 lane 全家只有 4.6% 的 tick ⇒ 这条轴「单位力度大、可动空间小」是结构性的。")
 
 
-def main() -> int:
+_LeverRows = dict[str, list[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class _LeverScanData:
+    rows_by_arm: _LeverRows
+    unknown: int
+    problems: tuple[str, ...]
+
+
+def _lever_load_data() -> _LeverScanData | None:
     wmap, problems = WJ.key_map()
     for pr in problems:
         print(f"  ✗ 权重定位：{pr} ⇒ 面板不可信")
-    rows_by_arm: dict[str, list[dict[str, Any]]] = {a: [] for a in WJ.ARMS}
+    rows_by_arm: _LeverRows = {a: [] for a in WJ.ARMS}
     unknown = 0
     if any(not p.exists() for p in WJ.LEDGERS.values()):
         print("判据段账本不在 tmp/h4-lane-judge/ ⇒ 扫描跳过（非失败）")
-        return 0
+        return None
     for it in WJ.ITS:
         part, n_unknown = WJ.load_rows(WJ.LEDGERS[it], wmap)
         unknown += n_unknown
         for a in WJ.ARMS:
             rows_by_arm[a].extend(part[a].values())
+    return _LeverScanData(rows_by_arm, unknown, tuple(problems))
+
+
+def _lever_print_header(data: _LeverScanData) -> None:
     print("=" * 100)
     print("塑形杠杆扫描（探索性读数；**不进** DoD/门/阈值，AGENTS §0.2）")
     print("=" * 100)
-    print(f"  语料：判据段 {sum(len(v) for v in rows_by_arm.values())} 局（未知权重键 {unknown} 行）")
+    print(
+        f"  语料：判据段 {sum(len(v) for v in data.rows_by_arm.values())} 局（未知权重键 {data.unknown} 行）"
+    )
 
-    _print_panel(rows_by_arm)
 
-    # §3 剂量扫描
+def _lever_dose_scan(rows_by_arm: _LeverRows) -> None:
     print()
     print("§3 剂量扫描（尾 3 点均值；Δ = 相对 b0）——「罚得更重之后，它把钱花在哪了」")
     print(f"  {'列':<22} {'b0':>10} {'b1':>10} {'b2':>10} {'Δb1':>8} {'Δb2':>8} {'形状':<12}")
@@ -262,15 +301,20 @@ def main() -> int:
         d1 = (m["b1"] / m["b0"] - 1) * 100 if m["b0"] else 0.0
         d2 = (m["b2"] / m["b0"] - 1) * 100 if m["b0"] else 0.0
         same_dir = d1 * d2 > 0
-        shape = "同向单调" if same_dir and abs(d2) > abs(d1) else ("同向非单调" if same_dir else "反向")
+        shape = (
+            "同向单调" if same_dir and abs(d2) > abs(d1) else ("同向非单调" if same_dir else "反向")
+        )
         print(
             f"  {key:<22} {m['b0']:>10.3f} {m['b1']:>10.3f} {m['b2']:>10.3f} "
             f"{d1:>7.1f}% {d2:>7.1f}% {shape:<12}"
         )
     print("  ⇒ 两档最醒目的付账方式：onLaneExemptTicks +131% / +110%（在线∧冻/盾翻倍）——")
-    print("     或为更多冻/盾、或为更会选择豁免窗上线；账本无冻/盾时长列 ⇒ 两者不可分辨（重开 lane 轴前先补列）。")
+    print(
+        "     或为更多冻/盾、或为更会选择豁免窗上线；账本无冻/盾时长列 ⇒ 两者不可分辨（重开 lane 轴前先补列）。"
+    )
 
-    # §4 结局解剖
+
+def _lever_outcome_and_phases(rows_by_arm: _LeverRows) -> None:
     print()
     print("§4 结局解剖（b1；清关 vs 阵亡；**逐 tick 归一**，避免「死得早所以量少」的假差）")
     g = group_by_outcome(rows_by_arm["b1"])
@@ -291,18 +335,35 @@ def main() -> int:
     for label, key in pairs:
         as_rate = key not in ("ticks", "kills", "firstKillTick", "cellsVisited")
         scale = 100.0 if as_rate else 1.0
-        a_vals = [float(r.get(key) or 0) * scale if not as_rate else per_tick(r, key) * scale for r in clear]
-        b_vals = [float(r.get(key) or 0) * scale if not as_rate else per_tick(r, key) * scale for r in dead]
-        txt_a = f"{statistics.fmean(a_vals):>9.3f}%" if as_rate else f"{statistics.fmean(a_vals):>10.2f}"
-        txt_b = f"{statistics.fmean(b_vals):>9.3f}%" if as_rate else f"{statistics.fmean(b_vals):>10.2f}"
+        a_vals = [
+            float(r.get(key) or 0) * scale if not as_rate else per_tick(r, key) * scale
+            for r in clear
+        ]
+        b_vals = [
+            float(r.get(key) or 0) * scale if not as_rate else per_tick(r, key) * scale
+            for r in dead
+        ]
+        txt_a = (
+            f"{statistics.fmean(a_vals):>9.3f}%"
+            if as_rate
+            else f"{statistics.fmean(a_vals):>10.2f}"
+        )
+        txt_b = (
+            f"{statistics.fmean(b_vals):>9.3f}%"
+            if as_rate
+            else f"{statistics.fmean(b_vals):>10.2f}"
+        )
         print(f"  {label:<26} {txt_a} {txt_b} {cohens_d(a_vals, b_vals):>7.2f}")
     print("  ⇒ d = 标准化差（合并 sd）；|d| 越大越说明该量区分胜负（探索性）。")
-    print("     ⚠ kills 与胜负**定义性重合**（clear = 全歼口径）⇒ 它的大 d 只当一致性检查，不当瓶颈证据。")
+    print(
+        "     ⚠ kills 与胜负**定义性重合**（clear = 全歼口径）⇒ 它的大 d 只当一致性检查，不当瓶颈证据。"
+    )
 
-    # §5 相位解剖
     print()
     print("§5 相位解剖（开局 600 tick vs 窗后；pooled = Σ伤害/Σtick，按结局分层）")
-    print(f"  {'分层':<14} {'开局密度':>10} {'窗后密度':>10} {'开局/窗后':>10} {'窗内占时长':>10} {'窗内占伤害':>10}")
+    print(
+        f"  {'分层':<14} {'开局密度':>10} {'窗后密度':>10} {'开局/窗后':>10} {'窗内占时长':>10} {'窗内占伤害':>10}"
+    )
     for label, grp in (("清关", clear), ("阵亡", dead), ("全体", rows_by_arm["b1"])):
         early, late, tick_share, dmg_share = phase_densities(grp)
         print(
@@ -312,10 +373,15 @@ def main() -> int:
     print("  ⇒ 「开局/窗后」>1 ⇒ 开局相位更危险；≈1 ⇒ 伤害按时间摊平、固定窗口不是热点。")
     print("     阵亡组 <1（伤害堆在死前）是「阵亡」的定义性后果之一，不是可定价的窗口。")
 
-    # §6 逐局相关
+
+def _lever_correlations(rows_by_arm: _LeverRows) -> None:
     print()
-    print("§6 逐局相关（探索性；含混淆：lane 率与 ticks 强负相关 ⇒ 短局被高估；kills 行 = 定义性重合）")
-    print(f"  {'臂':>4} {'r(lane率,dmg)':>14} {'r(lane率,kills)':>16} {'r(dmg,bad结局)':>15} {'r(kills,bad结局)':>17}")
+    print(
+        "§6 逐局相关（探索性；含混淆：lane 率与 ticks 强负相关 ⇒ 短局被高估；kills 行 = 定义性重合）"
+    )
+    print(
+        f"  {'臂':>4} {'r(lane率,dmg)':>14} {'r(lane率,kills)':>16} {'r(dmg,bad结局)':>15} {'r(kills,bad结局)':>17}"
+    )
     for a in WJ.ARMS:
         rs = rows_by_arm[a]
         lane_rate = [per_tick(r, "onLaneTicks") for r in rs]
@@ -327,7 +393,8 @@ def main() -> int:
             f"{PP.corr(dmg, bad):>15.3f} {PP.corr(kills, bad):>17.3f}"
         )
 
-    # §7 同款杠杆实测（c05 腿；防重复花钱）
+
+def _lever_leg_trends() -> None:
     print()
     print("§7 同款杠杆实测（c05 腿的日常段；it0 → 末点）——「这个杠杆买到行为了吗、买到胜负了吗」")
     for course, desc in C05_LEGS:
@@ -350,10 +417,13 @@ def main() -> int:
         )
     print("  ⇒ 读法：**机制动了 ≠ 胜负动了**——买到的行为若不在胜负瓶颈上，过绿线照样无望。")
 
-    # §9 致死余量：承伤与胜负的耦合有多松
+
+def _lever_lethality(rows_by_arm: _LeverRows) -> None:
     print()
     print("§9 致死余量（承伤 vs 胜负的耦合；lives=1）")
-    print(f"  {'臂':>4} {'结局':<13} {'n':>5} {'p10':>7} {'p50':>7} {'p90':>7} {'max':>7} {'hp率均':>8}")
+    print(
+        f"  {'臂':>4} {'结局':<13} {'n':>5} {'p10':>7} {'p50':>7} {'p90':>7} {'max':>7} {'hp率均':>8}"
+    )
     for a in WJ.ARMS:
         for oc in ("stage_clear", "gameover"):
             grp = [r for r in rows_by_arm[a] if r.get("outcome") == oc]
@@ -371,16 +441,26 @@ def main() -> int:
     print(
         f"  ⇒ b1：阵亡局承伤**下界 {lo_death:.0f}**，而清关局**上界 {hi_clear:.0f}** ⇒ 承伤总量不单调决定胜负。"
     )
-    print("     口径核实：`playerDamageTaken` = 非致死**真实扣血**累计（致死一击/星盾期不推）⇒ 总量是「挨过多少」而非当前血量；")
-    print("     `repair` 回血不回滚累计（默认 normal 掉落池，回复 100）⇒ 伤害类价若想改胜负，口径应落「速率/临近致死」而非总量。")
+    print(
+        "     口径核实：`playerDamageTaken` = 非致死**真实扣血**累计（致死一击/星盾期不推）⇒ 总量是「挨过多少」而非当前血量；"
+    )
+    print(
+        "     `repair` 回血不回滚累计（默认 normal 掉落池，回复 100）⇒ 伤害类价若想改胜负，口径应落「速率/临近致死」而非总量。"
+    )
 
-    # §10 行动分布
+
+def _lever_action_distribution(rows_by_arm: _LeverRows) -> None:
     print()
     print("§10 行动分布（moveHist 池化占比；桶 = [STOP, ↑, ↓, ←, →]）")
     print(f"  {'分层':<18} {'STOP':>7} {'↑':>7} {'↓':>7} {'←':>7} {'→':>7} {'idle率':>8}")
     for a in WJ.ARMS:
         sh = action_shares(rows_by_arm[a])
-        idle = statistics.fmean([per_tick(r, "idleTicks") for r in rows_by_arm[a] if r.get("idleTicks") is not None]) * 100
+        idle = (
+            statistics.fmean(
+                [per_tick(r, "idleTicks") for r in rows_by_arm[a] if r.get("idleTicks") is not None]
+            )
+            * 100
+        )
         if sh:
             print(f"  {a:<18} " + "".join(f"{v:>6.2f}%" for v in sh) + f" {idle:>7.2f}%")
     for oc in ("stage_clear", "gameover"):
@@ -391,11 +471,26 @@ def main() -> int:
         f"  ⇒ NN 几乎**从不选 STOP**（0.0x% 量级）；而仓库**已记录**的人类「开局段 STOP 率」= "
         f"{HUMAN_OPENING_STOP_PCT}%（引用：h5a/h5b 课程头注）"
     )
-    print("     ⚠ 这是**引用**不是本工具产出；且 eval 侧 `stopRuns` 覆盖太低（段数 ≈ 0.03/局）⇒ 立腿前先补测量。")
+    print(
+        "     ⚠ 这是**引用**不是本工具产出；且 eval 侧 `stopRuns` 覆盖太低（段数 ≈ 0.03/局）⇒ 立腿前先补测量。"
+    )
 
+
+def main() -> int:
+    data = _lever_load_data()
+    if data is None:
+        return 0
+    _lever_print_header(data)
+    _print_panel(data.rows_by_arm)
+    _lever_dose_scan(data.rows_by_arm)
+    _lever_outcome_and_phases(data.rows_by_arm)
+    _lever_correlations(data.rows_by_arm)
+    _lever_leg_trends()
+    _lever_lethality(data.rows_by_arm)
+    _lever_action_distribution(data.rows_by_arm)
     print()
     print("§8 结论与排序 → `docs/nn/experiments.md` §70（本文只出数，不立法）")
-    return 0 if unknown == 0 and not problems else 1
+    return 0 if data.unknown == 0 and not data.problems else 1
 
 
 if __name__ == "__main__":

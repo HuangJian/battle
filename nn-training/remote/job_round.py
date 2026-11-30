@@ -65,6 +65,7 @@ from remote.download import download_payload
 from remote.error_report import ErrorReportSpec, report_error
 from remote.job_fs import backup_failed_result
 from remote.job_lifecycle import (
+    CancelWatchSpec,
     FailReportSpec,
     _failure_detail,
     abandon_job,
@@ -91,7 +92,8 @@ from remote.prefetch import (
     prefetch_worth_it,
 )
 from remote.result_upload import Outcome, UploaderLike, UploadTask
-from remote.wire import _wire_flush, _wire_hit, _wire_start, _wire_totals
+from remote.wire import _wire_flush, _wire_hit, _wire_totals
+from remote.wire import _wire_start as start_wire
 from remote.worker_proc import HOT_RELOAD_EXIT, _request_reload
 
 
@@ -255,7 +257,7 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
             # 起算 —— 否则排队那几分钟既不进 `wall` 也不进 phases，读账时 `wait=` 与 `wall=`
             # 割裂（现场 P2：`wait=290.1s` 而 `wall=2.6s`）。空轮**不**标：预取常态是 0 候选，
             # 每轮多一行零信息的 wire 行就是刷屏（2026-10-06 用户令删过同类噪声）。
-            _wire_start(PREFETCH_WIRE_ID)
+            start_wire(PREFETCH_WIRE_ID)
         for i, cand in enumerate(picked):
             if stop.is_set():
                 break
@@ -311,6 +313,9 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
         _flush_prefetch_round(store, log)
         stop.wait(PREFETCH_ROUND_SEC)
     _flush_prefetch_round(store, log)  # 收尾：最后一次没有等满一轮的也上账
+
+
+prefetch_fill = _prefetch_fill
 
 
 def settle_result(
@@ -566,7 +571,7 @@ class _Round:
         # 预取的下行腿会抢带宽，而 BC 占用的是整张卡/整门课，下一个 job 也不该在它跑着时
         # 提前下别人的 payload（尤其 PPO：那会白传一整份，还可能与另一个 worker 抢课）。
         _is_bc = str(manifest.get("kind") or "") == "bc"
-        _wire_start(self.jid)  # 阶段占比（in/out/ppo/other）的 wall 从 claim 起算
+        start_wire(self.jid)  # 阶段占比（in/out/ppo/other）的 wall 从 claim 起算
         self.lease_token = str(self.job.get("lease_token", "") or "")
         self.claim_mode = str(self.job.get("status") or "ok")  # ok（独占）| backup（无租约副本）
         self.log(
@@ -639,7 +644,7 @@ class _Round:
                 )
                 if not remote_ok:
                     self.pf_thread = rt.thread(
-                        _prefetch_fill,
+                        prefetch_fill,
                         PrefetchFillSpec(
                             base_url=self.base_url,
                             token=self.token,
@@ -672,7 +677,16 @@ class _Round:
         # 代价是每 1.5s 一个 P0 小包。取消点在 epoch 边界（<20s），实测值进 cancel_latency_s。
         self.cancel = threading.Event()
         self.watch_stop = threading.Event()
-        start_cancel_watcher(self.base_url, self.token, self.jid, self.watch_stop, self.cancel, log=self.log)
+        start_cancel_watcher(
+            CancelWatchSpec(
+                base_url=self.base_url,
+                token=self.token,
+                jid=self.jid,
+                stop=self.watch_stop,
+                cancelled=self.cancel,
+                log=self.log,
+            )
+        )
         self.t_ppo0 = time.time()
         self.beacon = (
             None

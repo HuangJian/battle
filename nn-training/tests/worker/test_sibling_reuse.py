@@ -52,7 +52,7 @@ def _reuse_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     校验），实测 488 次解析 = 2.6s，而 `test_rollout_source_requires_same_wver` 要调两次
     `rollout_sources` ⇒ 整条用例 2.7s / 2.74s 全花在这上面（扫描本身与命中断言都在毫秒级）。
     收窄**不改任何判据**：本文件只断言这三门课的入选/排除，而 `_wire_trajs` 只给这三门建了
-    traj 根 ⇒ 其余 240 门课即便身份相同，`_resolve_dir` 也会返回 `None` 被跳过，扫不扫结果逐字一样
+    traj 根 ⇒ 其余 240 门课即便身份相同、`resolve_dir` 也会返回 `None` 被跳过，扫不扫结果逐字一样
     （`MAX_SOURCES=100` 也远够：映射里的候选最多 1 个）。
     """
     monkeypatch.delenv("NN_REUSE_SIBLINGS", raising=False)
@@ -73,7 +73,7 @@ def _wire_trajs(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, Path]) -> No
     def _resolve(raw: str) -> Path | None:
         return mapping.get(str(raw))
 
-    monkeypatch.setattr(sr, "_resolve_dir", _resolve)
+    monkeypatch.setattr(sr, "resolve_dir", _resolve)
 
 
 def _shard(root: Path, stage: int = 2000, seed: int = 7, *, wver: str = WVER) -> Path:

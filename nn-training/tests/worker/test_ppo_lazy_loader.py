@@ -34,7 +34,7 @@ from biz.reward_context import Scoped, reset
 from biz.reward_library import METRICS_DIM
 from worker.data.npyio import CorpusMemoryPlan
 from worker.ppo import np_core
-from worker.ppo.lazy_corpus import load_lazy_corpus
+from worker.ppo.lazy_corpus import LazyCorpusSpec, load_lazy_corpus
 from worker.ppo.update_spec import PaddleUpdateSpec, TorchUpdateSpec
 
 
@@ -86,7 +86,7 @@ def _eager(root: Path, **kwargs) -> list[dict]:
 
 def _lazy(root: Path, **kwargs):
     with Scoped(reward_fn=_zero_reward, it=1):
-        return load_lazy_corpus(str(root), **kwargs)
+        return load_lazy_corpus(LazyCorpusSpec(data_root=str(root), **kwargs))
 
 
 def test_loader_default_is_lazy() -> None:

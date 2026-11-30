@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -70,6 +71,12 @@ class BaselineEval:
         self._thread: threading.Thread | None = None
         #: 已落账基线的权重指纹（命中即不再派；原先住组合根 `__init__`）。
         self._landed_wver: str | None = None
+        #: m1 派发器注入点（`None` = 延迟 import 生产实现；测试/宿主可替换）。
+        self._m1_dispatch: Callable[..., threading.Thread] | None = None
+
+    def bind_m1_dispatch(self, dispatch: Callable[..., threading.Thread] | None) -> None:
+        """DI 接缝：替换 intent/goal 的 m1 派发器（`None` = 回到生产实现）。"""
+        self._m1_dispatch = dispatch
 
     def state(self) -> BaselineEvalView:
         """这一簇的公开读数（用例 / 诊断共用；不改变派发判据）。"""
@@ -176,9 +183,13 @@ class BaselineEval:
                 )
             if mode in ("intent", "goal"):
                 # intent/goal 走 m1 固定语料整批（与 it10 起的 clean eval 同一执行器）。
-                from trainer.eval_m1 import dispatch_eval_bg_m1
+                dispatch_fn = self._m1_dispatch
+                if dispatch_fn is None:
+                    from trainer.eval_m1 import dispatch_eval_bg_m1
 
-                self._thread = dispatch_eval_bg_m1(
+                    dispatch_fn = dispatch_eval_bg_m1
+
+                self._thread = dispatch_fn(
                     self._host.bun,
                     bc,
                     self._host.args,

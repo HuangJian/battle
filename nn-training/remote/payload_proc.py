@@ -501,23 +501,36 @@ class PayloadProcess:
         ev.set()
 
 
-def make_prefetcher(
-    work_dir: str | os.PathLike[str],
-    *,
-    mode: str = "",
-    budget_bytes: int = PREFETCH_BUDGET_BYTES_DEFAULT,
-    staged_max: int = 0,
-    log: Callable[[str], None] | None = None,
-    python: str | None = None,
-    worker_module: str = PAYLOAD_WORKER_MODULE,
-    spawn: Callable[[list[str]], subprocess.Popen] | None = None,
-) -> PrefetchStore | PayloadProcess:
+
+@dataclass(frozen=True, kw_only=True)
+class PrefetcherSpec:
+    """`make_prefetcher` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`budget_bytes` 与 `staged_max` 相邻（字节闸已退役，只剩条数闸）——互换后
+    `staged_max` 变 0、预算变成条数；`python` 与 `worker_module` 互换把模块名交给解释器。
+    """
+
+    work_dir: str | os.PathLike[str]
+    mode: str = ""
+    budget_bytes: int = PREFETCH_BUDGET_BYTES_DEFAULT
+    staged_max: int = 0
+    log: Callable[[str], None] | None = None
+    python: str | None = None
+    worker_module: str = PAYLOAD_WORKER_MODULE
+    spawn: Callable[[list[str]], subprocess.Popen] | None = None
+
+def make_prefetcher(spec: PrefetcherSpec) -> PrefetchStore | PayloadProcess:
     """按模式造预取器：`process`（独立子进程）/ `thread`（进程内填充，旧行为/逃生口）。
 
     解析顺序与补传腿同形：显式参数 > `$NN_PREFETCH_MODE` > `process`（`PREFETCH_MODE_DEFAULT`）。
     未知值 ⇒ 响亮一行 + 按 `thread`（**绝不**静默按 `process`：老包里的 `python -m` 起不来，
     降级虽然兜得住，但那是白试一次）。
     """
+
+    work_dir = spec.work_dir
+    mode, budget_bytes, staged_max = spec.mode, spec.budget_bytes, spec.staged_max
+    log, python = spec.log, spec.python
+    worker_module, spawn = spec.worker_module, spec.spawn
     kind = (
         str(mode or "").strip().lower()
         or os.environ.get(PREFETCH_MODE_ENV, "").strip().lower()

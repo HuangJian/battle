@@ -149,7 +149,7 @@ def test_bootstrap_passes_hub_url_only_when_configured(
     monkeypatch.setattr(pb.subprocess, "Popen", fake_popen)
     kw: dict[str, Any] = dict(port=1234, token="tok", work_dir=tmp_path, device="cpu",
                               code_dir=tmp_path, log_path=tmp_path / "serve.log")
-    pb.spawn_full_worker_server(**kw, hub_url="http://hub.example/")
+    pb.spawn_full_worker_server(pb.ServeBootSpec(**kw, hub_url="http://hub.example/"))
     assert seen[-1][seen[-1].index("--hub-url") + 1] == "http://hub.example"
-    pb.spawn_full_worker_server(**kw, hub_url="")
+    pb.spawn_full_worker_server(pb.ServeBootSpec(**kw, hub_url=""))
     assert seen[-1].count("--hub-url") == 0

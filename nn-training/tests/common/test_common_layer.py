@@ -221,7 +221,9 @@ def test_run_capture_survives_undecodable_bytes_and_keeps_chinese() -> None:
         "sys.stdout.buffer.write(b'\\xff\\xfe bad bytes\\n')\n"
         "sys.stdout.buffer.flush()\n"
     )
-    proc = common.proc.run_capture([sys.executable, "-c", child], timeout=30)
+    proc = common.proc.run_capture(
+        common.proc.CaptureSpec(cmd=[sys.executable, "-c", child], timeout=30)
+    )
     assert proc.stdout is not None, "解码死在读线程 ⇒ stdout 丢成 None（§19 的哑巴错误）"
     assert "中文行 ok" in proc.stdout
     assert "bad bytes" in proc.stdout
@@ -288,6 +290,37 @@ def test_atomic_write_json_replaces_and_append_jsonl_appends(tmp_path: Path) -> 
         common.fs.append_jsonl(ledger, {"i": i, "note": "中文"})
     rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
     assert rows == [{"i": 0, "note": "中文"}, {"i": 1, "note": "中文"}, {"i": 2, "note": "中文"}]
+
+
+def test_atomic_write_concurrent_writers_do_not_share_a_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "state.json"
+    write_bytes = Path.write_bytes
+    barrier = threading.Barrier(2)
+
+    def synchronized_write(path: Path, data: bytes) -> int:
+        written = write_bytes(path, data)
+        barrier.wait(timeout=5)
+        return written
+
+    monkeypatch.setattr(Path, "write_bytes", synchronized_write)
+    errors: list[Exception] = []
+
+    def writer(value: int) -> None:
+        try:
+            common.fs.atomic_write_json(target, {"value": value})
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(value,)) for value in (1, 2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+    assert not errors, f"并发写者不得共享临时文件：{errors!r}"
+    assert json.loads(target.read_text(encoding="utf-8")) in ({"value": 1}, {"value": 2})
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_atomic_write_retries_past_a_reader_holding_the_target(tmp_path: Path) -> None:

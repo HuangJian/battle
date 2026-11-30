@@ -46,6 +46,8 @@ import hashlib
 import json
 import os
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 #: `course_cache` 的目录名（`prune_job_dirs` 的豁免名单里必须是这个字面量）。
@@ -59,6 +61,7 @@ __all__ = [
     "CACHE_SUBDIR",
     "LATEST_NAME",
     "PENDING_NAME",
+    "PendingSpec",
     "cache_root_of",
     "confirm",
     "course_fp_of",
@@ -142,17 +145,25 @@ def read_latest(cache_root: Path | str, course_fp: str) -> dict | None:
     return _read_json(d / LATEST_NAME)
 
 
-def record_pending(
-    cache_root: Path | str,
-    course_fp: str,
-    *,
-    job_id: str,
-    it: int,
-    run_id: str,
-    weights: tuple[str, int],
-    opt: tuple[str, int],
-    log=lambda _m: None,
-) -> None:
+def _quiet_log(_msg: str) -> None:
+    return None
+
+
+@dataclass(frozen=True, kw_only=True)
+class PendingSpec:
+    """`record_pending` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    cache_root: Path | str
+    course_fp: str
+    job_id: str
+    it: int
+    run_id: str
+    weights: tuple[str, int]
+    opt: tuple[str, int]
+    log: Callable[[str], None] = _quiet_log
+
+
+def record_pending(spec: PendingSpec) -> None:
     """产物落盘后记下本机事实 `(job_id → blob_cache 里的两份 f32 全量)`。
 
     `weights`/`opt` = `(sha256, 字节数)`——两个 sha 就是 `blob_cache/<sha>` 的键。写失败只记一行
@@ -160,26 +171,24 @@ def record_pending(
     """
     try:
         _write_json(
-            identity_dir(cache_root, course_fp) / PENDING_NAME,
+            identity_dir(spec.cache_root, spec.course_fp) / PENDING_NAME,
             {
-                "job_id": str(job_id),
-                "it": int(it),
-                "run_id": str(run_id or ""),
-                "course_fp": str(course_fp),
-                "weights_sha": str(weights[0]),
-                "weights_bytes": int(weights[1]),
-                "opt_sha": str(opt[0]),
-                "opt_bytes": int(opt[1]),
+                "job_id": str(spec.job_id),
+                "it": int(spec.it),
+                "run_id": str(spec.run_id or ""),
+                "course_fp": str(spec.course_fp),
+                "weights_sha": str(spec.weights[0]),
+                "weights_bytes": int(spec.weights[1]),
+                "opt_sha": str(spec.opt[0]),
+                "opt_bytes": int(spec.opt[1]),
                 "updated_at": time.time(),
             },
         )
     except (OSError, ValueError) as e:
-        log(f"course_cache: pending 没写成（{type(e).__name__}: {e}）——只丢优化，不改本轮")
+        spec.log(f"course_cache: pending 没写成（{type(e).__name__}: {e}）——只丢优化，不改本轮")
 
 
-def confirm(
-    cache_root: Path | str, course_fp: str, job_id: str, *, log=lambda _m: None
-) -> bool:
+def confirm(cache_root: Path | str, course_fp: str, job_id: str, *, log=lambda _m: None) -> bool:
     """回传**受理后**把 pending 升成 latest（返回是否升了）。
 
     只认「pending 就是这份 job」——不然会把别人那轮的 pending 当成自己的起点。
@@ -200,9 +209,7 @@ def confirm(
     return True
 
 
-def invalidate(
-    cache_root: Path | str, course_fp: str, job_id: str, *, log=lambda _m: None
-) -> None:
+def invalidate(cache_root: Path | str, course_fp: str, job_id: str, *, log=lambda _m: None) -> None:
     """回传被拒/输了竞速 ⇒ 作废这份身份（本机那条链**不是** hub 权威链的延续点）。
 
     pending 与 latest 都按 job_id 严格对齐才动：那一轮可能是别人赢的，而 latest 若指向
@@ -314,7 +321,9 @@ def hit(
             "——回退内容寻址（宁可多下字节，不可错接一条链）"
         )
         return None
-    weights = _blob(blob_root, str(got.get("weights_sha") or ""), int(got.get("weights_bytes") or 0))
+    weights = _blob(
+        blob_root, str(got.get("weights_sha") or ""), int(got.get("weights_bytes") or 0)
+    )
     opt = _blob(blob_root, str(got.get("opt_sha") or ""), int(got.get("opt_bytes") or 0))
     if weights is None or opt is None:
         log(

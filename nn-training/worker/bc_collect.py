@@ -14,6 +14,7 @@ from common.log import log
 from worker.bc_config import BcCourseConfig, round_seeds
 from worker.bc_corpus import (
     OUTCOME_CLASSES,
+    CorpusPolicySpec,
     apply_corpus_policy,
     load_shards,
     validate_fixed_corpus,
@@ -239,14 +240,16 @@ def _apply_policy(spec: CollectSpec, plan: _CollectPlan) -> None:
     if plan.wins_only:
         return
     event = apply_corpus_policy(
-        spec.data_round_dir,
-        policy=plan.policy,
-        corpus_fp=spec.corpus_fp,
-        it=spec.it,
-        target=spec.course.corpus.target,
-        scope=str(spec.course.corpus.scope),
-        source="collect",
-        log=spec.log,
+        CorpusPolicySpec(
+            data_dir=spec.data_round_dir,
+            policy=plan.policy,
+            corpus_fp=spec.corpus_fp,
+            it=spec.it,
+            target=spec.course.corpus.target,
+            scope=str(spec.course.corpus.scope),
+            source="collect",
+            log=spec.log,
+        )
     )
     if spec.jsonl_path is not None:
         append_ledger(spec.jsonl_path, event)

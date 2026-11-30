@@ -131,18 +131,30 @@ def _skip(shard: Path, reason: str) -> None:
     )
 
 
-def apply_corpus_policy(
-    data_dir: str | Path,
-    *,
-    policy: str,
-    corpus_fp: str,
-    it: int,
-    target: BcCorpusTarget | Mapping[str, float] | None = None,
-    scope: str = "stage",
-    source: str = "collect",
-    log: Callable[[str], None] = lambda _m: None,
-) -> dict[str, Any]:
+@dataclass(frozen=True, kw_only=True)
+class CorpusPolicySpec:
+    """`apply_corpus_policy` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`policy` / `scope` 是两个相邻的字符串开关（all|ratio vs stage|global）——
+    互换后两个校验同时拒（吵），但 `source`（collect|replay）与 `scope` 互换**不抛**：
+    ratio 按全局重算却记成 stage 来源。`corpus_fp` / `it` 同为身份位（血缘指纹 vs 轮次）
+    进同一份账本事件，互换只让账本对不上，不改行为。
+    """
+
+    data_dir: str | Path
+    policy: str
+    corpus_fp: str
+    it: int
+    target: BcCorpusTarget | Mapping[str, float] | None = None
+    scope: str = "stage"
+    source: str = "collect"
+    log: Callable[[str], None] = lambda _m: None
+
+
+def apply_corpus_policy(spec: CorpusPolicySpec) -> dict[str, Any]:
     """执行 all/ratio 留用，返回 `bc_corpus_mix` 账本事件（调用方 append）。"""
+    data_dir, policy, corpus_fp, it = spec.data_dir, spec.policy, spec.corpus_fp, spec.it
+    target, scope, source, log = spec.target, spec.scope, spec.source, spec.log
     if policy not in ("all", "ratio"):
         raise ValueError(f"[bc-corpus] 未知 outcome_policy：{policy!r}")
     if scope not in ("stage", "global"):

@@ -52,7 +52,7 @@ class _HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
 同一刀还把**两个组合类搬出自己的家**（这是本刀能成立的**使能缝**，不是顺手清洁）：第十四刀只搬了
 `_JobStore` 的六个混入，组合类还在 `hub_server` 里；而 `queue_scope.add_course` 要**构造** store、
 `_store_of` 要**注解**它，`hub/*` 又不得 import `hub_server`（成环）⇒
-`_AuthGuard`/`_is_loopback` → `hub/auth.py`、`_JobStore` → `hub/store.py`。
+`_AuthGuard`/`is_loopback` → `hub/auth.py`、`_JobStore` → `hub/store.py`。
 
 ## 为什么是「混入」而不是「协作对象」（与第十四刀同源）
 
@@ -103,8 +103,8 @@ import hub.queue_scope as scope_mix
 import hub.queue_store_face as face_mix
 import hub.store as store_mod
 from hub import server as hs
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import _HubQueue, make_hub_queue
+from hub.store import _JobStore, make_job_store
 from hub.store_leases import LeaseSpec
 from tests.helpers import remote_dag as dag
 
@@ -1020,6 +1020,27 @@ def test_the_missing_store_default_is_the_declared_one_per_method(tmp_path: Path
     # `claim` 未知 job → None（与 `claimable_job_ids` 空表同一语义）
     assert hub.claim(LeaseSpec(unknown)) is None
     assert hub.claimable_job_ids("") == []
+
+
+def test_public_queue_factory_preserves_order_and_store_identity(tmp_path: Path) -> None:
+    stores = {
+        "b": make_job_store(tmp_path / "b" / "jobs", tmp_path / "b" / "log.jsonl"),
+        "a": make_job_store(tmp_path / "a" / "jobs", tmp_path / "a" / "log.jsonl"),
+    }
+    hub = make_hub_queue(stores, order=["a", "b"])
+    assert isinstance(hub, _HubQueue)
+    assert hub.courses() == ["a", "b"]
+    assert hub.course_store("a") is stores["a"]
+    assert hub.course_store("b") is stores["b"]
+
+
+def test_public_queue_factory_forwards_discover_root(tmp_path: Path) -> None:
+    root = tmp_path / "traj"
+    (root / "c1" / "remote-jobs").mkdir(parents=True)
+    (root / "c1" / "training-enabled.txt").write_text("", encoding="utf-8")
+    hub = make_hub_queue({}, order=[], discover_root=root)
+    assert hub.discover() == ["c1"]
+    assert hub.courses() == ["c1"]
 
 
 # ────────────── ④ 状态归属（声明在八个模块里，但账只有一张） ──────────────

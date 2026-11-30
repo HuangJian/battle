@@ -22,6 +22,7 @@ from common import node_report
 from remote import rollout_node as rn
 from remote import rollout_tunnel as rt
 from remote import tailscale_boot
+from remote.rollout_node import CloudflaredAsk
 
 # ---------------------------------------------------------------- resolve_link
 
@@ -1058,7 +1059,7 @@ def test_cf_cmd_carries_compat_flags(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
     monkeypatch.setattr(rn, "ensure_cloudflared", lambda *_a, **_k: "/bin/cloudflared")
     monkeypatch.setattr(rn.subprocess, "Popen", _popen)
-    proc = rn._start_cloudflared({}, 8443, tmp_path / "cf.log", lambda _m: None)
+    proc = rn._start_cloudflared(CloudflaredAsk(cfg={}, port=8443, cf_log=tmp_path / "cf.log", log=lambda _m: None))
     assert proc is not None
     assert captured["cmd"] == [
         "/bin/cloudflared",
@@ -1091,7 +1092,7 @@ def test_cf_cmd_direct_posture_uses_child_env(
     monkeypatch.setenv("HTTP_PROXY", "http://platform:3128")
     monkeypatch.setattr(rn, "ensure_cloudflared", lambda *_a, **_k: "/bin/cloudflared")
     monkeypatch.setattr(rn.subprocess, "Popen", _popen)
-    rn._start_cloudflared({}, 8443, tmp_path / "cf.log", lambda _m: None, env_posture="direct")
+    rn._start_cloudflared(CloudflaredAsk(cfg={}, port=8443, cf_log=tmp_path / "cf.log", log=lambda _m: None, env_posture="direct"))
     env = captured["env"]
     assert env is not None
     assert env.get("HTTP_PROXY") is None

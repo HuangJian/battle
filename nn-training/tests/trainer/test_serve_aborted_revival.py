@@ -8,7 +8,7 @@
 2. **W5**：判据（课程文件 / 开课标记 / 账本）变了 ⇒ 复活；没变 ⇒ 不复活、不刷日志；
 3. **W3 复活卫生**：复活后**连续两轮仍活**——旧 `_leg_abort` 不清 = 立再死 / 一轮假收官
    （假引擎 `_FlakyLoop` 按真实 `step_ppo` 的形状建模「陈旧死腿判决 ⇒ 本轮立刻失败」）；
-4. **W4 去重**：同一「停→开」只复活一次（`_revive_aborted` 不被二次触发）；
+4. **W4 去重**：同一「停→开」只复活一次（`revive_aborted` 不被二次触发）；
 5. **W6**（2026-11-18，g6-speed-a1 it30 事故）：复活后跑满仍要收官——`done_hooked` 的旧名
    不摘 ⇒ 收官 drain（末点 eval）与 `run_complete` 一起静默丢失。
 
@@ -66,8 +66,8 @@ class _Clock:
 
 class _FlakyLoop:
     """最小假引擎（轮粒度）：前 `fails_left` 次 `run_one_round` 抛普通异常（= 调度器级
-    5 连败停腿的形状），并在失败时置**引擎级** `_leg_abort`（`loop_remote_fail.py:111` 的
-    形状）——复活卫生（W3）的断言对象。
+    5 连败停腿的形状），并在失败时置**引擎级** `_leg_abort`（`RemoteFailPolicy` 写判决，
+    宿主置停腿标记的形状）——复活卫生（W3）的断言对象。
 
     ★ 陈旧死腿判决的形状按真实 `step_ppo` 建模：`_leg_abort` 还在 ⇒ 本轮**立刻失败**
     （`loop_round_steps.py:398-401` 的 finish(ROUND_STOP) / raise 路径）。没有这条，
@@ -85,7 +85,7 @@ class _FlakyLoop:
         self.finishes: list[int] = []
         self.rounds: list[int] = []
         self._leg_abort = False
-        self._remote_fail = 0
+        self.remote_failures = 0
         self._consec_fail = 0
         _FlakyLoop.instances.append(self)
 
@@ -96,6 +96,9 @@ class _FlakyLoop:
 
     def _setup(self) -> None:
         self.setups += 1
+
+    def reset_remote_fail(self) -> None:
+        self.remote_failures = 0
 
     def release_torch(self) -> None:
         pass
@@ -110,7 +113,7 @@ class _FlakyLoop:
             # 原始 5 连败（调度器级停腿的成因）：每次失败都把死腿判决留在引擎上。
             _FlakyLoop.fails_left -= 1
             self._leg_abort = True
-            self._remote_fail = 3
+            self.remote_failures = 3
             self._consec_fail += 1
             raise RuntimeError("boom: 远端不可用（调度器级 5 连败形状）")
         if self._leg_abort:
@@ -296,7 +299,7 @@ def test_aborted_course_revives_on_marker_bump(
 def test_aborted_course_revives_via_skipped_channel(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """W2：停腿课「改一次课程文件」（`SKIP_KIND_STEP` 判据变）⇒ 走 `_revive_aborted`
+    """W2：停腿课「改一次课程文件」（`SKIP_KIND_STEP` 判据变）⇒ 走 `revive_aborted`
     复用原 runtime/引擎续跑（不重走 `open_course`、不重建引擎——C-0 前科）。"""
     curricula = _curricula(tmp_path, monkeypatch)
     open_course, calls = _fake_open(tmp_path)
@@ -381,13 +384,13 @@ def test_stop_start_revives_once_not_twice(tmp_path: Path, monkeypatch: pytest.M
     _FlakyLoop.fails_left = 5
 
     revive_calls: list[str] = []
-    orig_revive = loop_serve._revive_aborted
+    orig_revive = loop_serve.revive_aborted
 
     def spy(*args: Any, **kw: Any) -> Any:
         revive_calls.append(str(args[3]))
         return orig_revive(*args, **kw)
 
-    monkeypatch.setattr(loop_serve, "_revive_aborted", spy)
+    monkeypatch.setattr(loop_serve, "revive_aborted", spy)
 
     def bump() -> None:
         st = marker.stat()
@@ -452,7 +455,7 @@ def test_step_fingerprint_tracks_ledger_mtime(
 
 
 def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
-    """W3 纯函数面：清 `_leg_abort`/`_remote_fail`/`_consec_fail`、只 pop 本课 ctx、空件不炸。
+    """W3 纯函数面：清 `_leg_abort`/`_consec_fail`、复位失败策略、只 pop 本课 ctx、空件不炸。
 
     ★ 2026-10-15（y5-term 假收官事故）：**`runner.finished` 也清**。它原先刻意留着（"真硬边界/
     预算的语义"），代价是「收官 → 停课 → 开课」这条最自然的续跑通道**假收官**：热复用的 runner
@@ -465,10 +468,35 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
     """
     # 这里**只能**裸读三个槽位（G5 第十五批认定，不是欠账）：
     #  ① 本模块有 autouse fixture 把 `loop_core.TrainingLoop` 整体换成 `_FlakyLoop` ⇒ 真实例
-    #     在这个文件里拿不到，`remote_fail_state()` / `resume_state()` 无从谈起；
+    #     在这个文件里拿不到；失败策略则用真 `RemoteFailPolicy` 接到最小宿主上；
     #  ② `_revive_hygiene` 是纯函数，它清的**就是这三个名字**（`hasattr` + `setattr` 的键）
     #     —— 名字本身即契约，换读数反而把「到底清了哪几个键」藏起来。
-    engine = SimpleNamespace(_leg_abort=True, _remote_fail=3, _consec_fail=5)
+    from trainer.loop_remote_fail import RemoteFailPolicy
+
+    class _ReviveEngine:
+        def __init__(self) -> None:
+            self._leg_abort = True
+            self._consec_fail = 5
+            self.policy = RemoteFailPolicy(self)
+            self.policy.bump_remote_fail(0, "seed one")
+            self.policy.bump_remote_fail(0, "seed two")
+
+        @property
+        def jsonl_path(self) -> Path:
+            return Path("unused.jsonl")
+
+        @property
+        def leg_abort(self) -> bool:
+            return self._leg_abort
+
+        def abort_leg(self) -> None:
+            self._leg_abort = True
+
+        def reset_remote_fail(self) -> None:
+            self.policy.reset()
+
+    engine = _ReviveEngine()
+    assert engine.policy.state().consecutive_failures == 2
     runner = SimpleNamespace(
         contexts={"bad": object(), "other": object()}, finished=True, finish_reason="硬边界停车"
     )
@@ -477,7 +505,8 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
     loop_serve._revive_hygiene(rt)
 
     assert engine._leg_abort is False
-    assert engine._remote_fail == 0
+    assert engine.policy.state().consecutive_failures == 0
+    assert engine.policy.state().leg_aborted is False
     assert engine._consec_fail == 0
     assert sorted(runner.contexts) == ["other"]  # 只 pop 本课 ctx；别的课不动
     assert runner.finished is False  # ★ 2026-10-15：重开 = 人的续跑意图，收工态必须清

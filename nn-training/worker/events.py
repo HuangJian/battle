@@ -11,6 +11,11 @@ import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
+
+
+class _WeightsArgs(Protocol):
+    out: str
 
 
 def write_event(jsonl_path: Path, event: dict) -> dict:
@@ -50,16 +55,21 @@ def write_stop_loss(jsonl_path: Path, it: int, streak: int, delta: float | None 
     )
 
 
-def write_paired_kill(
-    jsonl_path: Path,
-    it: int,
-    streak: int,
-    peer: str,
-    delta_pp: float | None = None,
-    own: float | None = None,
-    peer_wr: float | None = None,
-    margin_pp: float = 0.0,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class PairedKillSpec:
+    """`write_paired_kill` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    jsonl_path: Path
+    it: int
+    streak: int
+    peer: str
+    delta_pp: float | None = None
+    own: float | None = None
+    peer_wr: float | None = None
+    margin_pp: float = 0.0
+
+
+def write_paired_kill(spec: PairedKillSpec) -> dict:
     """paired_kill 事件：配对中点杀臂的**计数与依据**落账（plan/accident.plan.md 附 §5）。
 
     为什么必须落账：事故里那个条件**只在计划的散文里**（「连续 2 点 <−3pp」），于是它在
@@ -68,6 +78,14 @@ def write_paired_kill(
 
     写时机 = 命中或计数变化（每轮都写会把账本淹掉，同 `kickstart_burn`）。
     """
+    jsonl_path = spec.jsonl_path
+    it = spec.it
+    streak = spec.streak
+    peer = spec.peer
+    delta_pp = spec.delta_pp
+    own = spec.own
+    peer_wr = spec.peer_wr
+    margin_pp = spec.margin_pp
     return write_event(
         jsonl_path,
         {
@@ -439,11 +457,7 @@ def write_iteration(jsonl_path: Path, args, it: int, report: dict, m: dict) -> d
             # 降级轮的可归因（plan/offline-hold-stale-fallback §3-S1e）：
             # `hold_stale` = 云机接管已 stale；`node_unavailable` = node 路径带不了 volume。
             # 只在降级轮出现（普通轮无此键 ⇒ 既有行逐字节不变）。
-            **(
-                {"collect_fallback": m["collect_fallback"]}
-                if m.get("collect_fallback")
-                else {}
-            ),
+            **({"collect_fallback": m["collect_fallback"]} if m.get("collect_fallback") else {}),
             # P1-12：reward/dodge 臂版本落盘（历史实验可归因——
             # 此前奖励规格无记录，复盘无法区分 v7/toy 臂）
             "reward": getattr(args, "reward", ""),
@@ -482,17 +496,21 @@ def write_iteration(jsonl_path: Path, args, it: int, report: dict, m: dict) -> d
     )
 
 
-def write_rollout_end(
-    jsonl_path: Path,
-    args,
-    it: int,
-    report: dict,
-    rollout_sec: float,
-    *,
-    rotation: dict | None = None,
-    volume_stage_stats: dict | None = None,
-    greedy_quota_stats: dict | None = None,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class RolloutEndSpec:
+    """`write_rollout_end` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    jsonl_path: Path
+    args: object
+    it: int
+    report: dict
+    rollout_sec: float
+    rotation: dict | None = None
+    volume_stage_stats: dict | None = None
+    greedy_quota_stats: dict | None = None
+
+
+def write_rollout_end(spec: RolloutEndSpec) -> dict:
     """`rollout_end` 事件：本轮**采集收官即刻**落账（不等 PPO / 权重回传）。
 
     为什么另起一个事件名，而不是把 `iteration` 提前写：`iteration` 是**断点续跑的推进判据**
@@ -511,6 +529,14 @@ def write_rollout_end(
     为什么必须在 `rollout_end` 就带：控制台的窗口/分关进度不该等 PPO 回来——采集完那一刻
     就已成定局（与 2026-10-19「采集收官即多一点」同一口径）。
     """
+    jsonl_path = spec.jsonl_path
+    args = spec.args
+    it = spec.it
+    report = spec.report
+    rollout_sec = spec.rollout_sec
+    rotation = spec.rotation
+    volume_stage_stats = spec.volume_stage_stats
+    greedy_quota_stats = spec.greedy_quota_stats
     dm = report.get("dimMeans") or {}
     return write_event(
         jsonl_path,
@@ -587,17 +613,30 @@ def write_gate_verdict(spec: GateVerdict) -> dict:
     )
 
 
-def write_circuit_break(
-    jsonl_path: Path,
-    it: int,
-    tripped: str,
-    agg: dict,
-    kl_streak: int,
-    ent_streak: int,
-    report: dict,
-    args,
-) -> None:
+@dataclass(frozen=True, kw_only=True)
+class CircuitBreakSpec:
+    """`write_circuit_break` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    jsonl_path: Path
+    it: int
+    tripped: str
+    agg: dict
+    kl_streak: int
+    ent_streak: int
+    report: dict
+    args: _WeightsArgs
+
+
+def write_circuit_break(spec: CircuitBreakSpec) -> None:
     """circuit_break 事件：F4 熔断落地（训练 PAUSED 前的最后观测记录）。"""
+    jsonl_path = spec.jsonl_path
+    it = spec.it
+    tripped = spec.tripped
+    agg = spec.agg
+    kl_streak = spec.kl_streak
+    ent_streak = spec.ent_streak
+    report = spec.report
+    args = spec.args
     write_event(
         jsonl_path,
         {

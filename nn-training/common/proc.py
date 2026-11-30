@@ -49,17 +49,25 @@ __all__ = ["POPEN_NO_WINDOW", "TOOLCHAIN", "Toolchain", "bun_version", "run_capt
 _BUN_VERSION_TIMEOUT = 10.0
 
 
-def run_capture(
-    cmd: Sequence[str],
-    *,
-    cwd: str | Path | None = None,
-    timeout: float | None = None,
-    input: str | bytes | None = None,  # noqa: A002 — 与 subprocess.run 的形参同名
-    env: Mapping[str, str] | None = None,
-    check: bool = False,
-    encoding: str = "utf-8",
-    errors: str = "replace",
-) -> subprocess.CompletedProcess[str]:
+
+@dataclass(frozen=True, kw_only=True)
+class CaptureSpec:
+    """`run_capture` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`input` 与 `env` 相邻（stdin 文本 vs 子进程环境）——互换后环境变成字符串、
+    stdin 变成映射；`encoding` 与 `errors` 互换把 `replace` 当编码名。
+    """
+
+    cmd: Sequence[str]
+    cwd: str | Path | None = None
+    timeout: float | None = None
+    stdin: str | bytes | None = None
+    env: Mapping[str, str] | None = None
+    check: bool = False
+    encoding: str = "utf-8"
+    errors: str = "replace"
+
+def run_capture(spec: CaptureSpec) -> subprocess.CompletedProcess[str]:
     """`subprocess.run(capture_output=True, text=True)` 的 UTF-8 封装（见模块 docstring）。
 
     与裸调用的差异**只有**三处，且都是修 bug：
@@ -71,6 +79,11 @@ def run_capture(
     机器可读通道应为 ASCII/JSON（可解析性不受影响），人类可读行的中文正常显示。
     调用方若确需严格解码（拿编码错误当信号）可显式传 `errors="strict"`。
     """
+
+    cmd = spec.cmd
+    cwd, timeout, stdin = spec.cwd, spec.timeout, spec.stdin
+    env, check = spec.env, spec.check
+    encoding, errors = spec.encoding, spec.errors
     return subprocess.run(
         list(cmd),
         cwd=None if cwd is None else str(cwd),
@@ -79,7 +92,7 @@ def run_capture(
         encoding=encoding,
         errors=errors,
         timeout=timeout,
-        input=input,
+        input=stdin,
         env=None if env is None else dict(env),
         check=check,
         **POPEN_NO_WINDOW,
@@ -94,7 +107,7 @@ def _probe_bun_version(
     bun: str, *, timeout: float, require_zero: bool
 ) -> str | None:
     try:
-        proc = run_capture([bun, "--version"], timeout=timeout)
+        proc = run_capture(CaptureSpec(cmd=[bun, "--version"], timeout=timeout))
     except Exception:  # 找不到 bun / 超时 / 权限……探测失败都不致命
         return None
     if require_zero and proc.returncode != 0:

@@ -174,11 +174,21 @@ def _xla_spmd_mesh() -> tuple[Any, int]:
     return mesh, n
 
 
+def xla_spmd_mesh() -> tuple[object, int]:
+    """公开的 SPMD 初始化入口；私有实现保留为默认落地腿。"""
+    return _xla_spmd_mesh()
+
+
 def _mark_sharding(t: Any, mesh: Any, spec: tuple) -> None:
-    """`xs.mark_sharding` 的薄封装（测试注入点：SPMD 用例不 import 真 torch_xla）。"""
+    """`xs.mark_sharding` 的默认实现。"""
     import torch_xla.distributed.spmd as xs
 
     xs.mark_sharding(t, mesh, spec)
+
+
+def mark_sharding(t: object, mesh: object, spec: tuple) -> None:
+    """公开的张量分片注入口；私有实现保留为默认落地腿。"""
+    _mark_sharding(t, mesh, spec)
 
 
 def _shard_model(model: torch.nn.Module, mesh: Any) -> int:
@@ -186,7 +196,7 @@ def _shard_model(model: torch.nn.Module, mesh: Any) -> int:
     n = 0
     for p in model.parameters():
         if p.dim() > 0:
-            _mark_sharding(p, mesh, (None,) * p.dim())
+            mark_sharding(p, mesh, (None,) * p.dim())
             n += 1
     return n
 
@@ -195,7 +205,7 @@ def _shard_batch(t: torch.Tensor, mesh: Any) -> torch.Tensor:
     """batch 维（dim0）切到 `data` 轴，其余维复制（标签/掩码/return 同一切法）。"""
     if not torch.is_tensor(t) or t.dim() == 0:
         return t
-    _mark_sharding(t, mesh, (("data",),) + (None,) * (t.dim() - 1))
+    mark_sharding(t, mesh, (("data",),) + (None,) * (t.dim() - 1))
     return t
 
 
@@ -224,7 +234,7 @@ def _xla_entry(args: Any) -> tuple[torch.device, Any]:
     )
     # 编译缓存只设置 env（真正生效在首次计算时）；PPO 也在取设备之前调用。
     say(f"[train] XLA 编译缓存: {xla_enable_compile_cache(cache_dir)}")
-    mesh, n = _xla_spmd_mesh()
+    mesh, n = xla_spmd_mesh()
     say("[train] XLA 初始化：取设备句柄 …")
     dev = xla_device()
     say(f"[train] XLA 设备句柄 {dev}（{time.monotonic() - t0:.1f}s）")

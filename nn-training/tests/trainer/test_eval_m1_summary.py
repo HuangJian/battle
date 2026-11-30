@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import trainer.eval_m1 as em
+from worker.eval_track import a_eval_seed_list
 
 
 def _game(stage: int, seed: int, outcome: str, win: bool, kills: int) -> dict:
@@ -47,29 +48,36 @@ def _args(tmp_path: Path) -> tuple[SimpleNamespace, str]:
     )
     traj = tmp_path / "traj"
     traj.mkdir(parents=True, exist_ok=True)
+    class _Course:
+        name = "classic35"
+
+        def stage_json(self, _stage: int) -> str | None:
+            return "{}"
+
     args = SimpleNamespace(
         goal=False,
         difficulty="hard",
         workers=2,
         eval_seeds=2,
-        eval_stages="",
+        eval_stages="2000",
         out=str(traj),
-        course_obj=None,
+        course_obj=_Course(),
+        course_path="nn-training/levels/classic35.jsonc",
     )
     return args, str(weights)
 
 
-def test_summary_settled_into_eval_log(tmp_path: Path, monkeypatch) -> None:
+def test_summary_settled_into_eval_log(tmp_path: Path) -> None:
     args, weights = _args(tmp_path)
     jsonl = tmp_path / "traj" / "training_log.jsonl"
+    seeds = a_eval_seed_list(5, 2)
     per = [
-        _game(0, 1, "stage_clear", True, 20),
-        _game(0, 2, "max_ticks", False, 5),
+        _game(2000, seeds[0], "stage_clear", True, 20),
+        _game(2000, seeds[1], "max_ticks", False, 5),
     ]
-    monkeypatch.setattr(
-        em,
-        "run_clean_eval",
-        lambda *a, **k: {
+
+    def _fake_runner(_cmd) -> dict:
+        return {
             "winRate": 0.5,
             "total": 2,
             "cleared": 1,
@@ -79,9 +87,11 @@ def test_summary_settled_into_eval_log(tmp_path: Path, monkeypatch) -> None:
             "panel": "legacy",
             "perGame": per,
             "retries": 0,
-        },
+        }
+
+    thread = em.dispatch_eval_bg_m1(
+        "bun", weights, args, 5, jsonl, 0.4, runner=_fake_runner
     )
-    thread = em.dispatch_eval_bg_m1("bun", weights, args, 5, jsonl, 0.4)
     thread.join(timeout=30)
     assert not thread.is_alive()
 
@@ -98,7 +108,7 @@ def test_summary_settled_into_eval_log(tmp_path: Path, monkeypatch) -> None:
     assert s["outcomes"] == {"stage_clear": 1, "max_ticks": 1}
     assert s["dropped"] == 0 and s["close_reason"] == "settled"
     assert s["course_fp"] == ""
-    assert s["panel"] == "legacy"
+    assert s["panel"] == "a-fixed"
     assert s["baseline"] == 0.4
     assert s["delta"] == 0.1
     # 逐局行与 summary 同 wver（控制台按 (iter,wver) 配桶）

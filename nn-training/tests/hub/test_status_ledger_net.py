@@ -34,7 +34,7 @@ from hub.server import _JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.hub_client import cancel_job
 from tests.helpers.http_server import serve_fast
-from tests.remote.test_remote_ppo import _mini_manifest
+from tests.helpers.hub_server import mini_manifest
 
 TOKEN = "sekret"
 
@@ -51,7 +51,7 @@ def _boot(tmp_path: Path) -> tuple[str, _JobStore, ThreadingHTTPServer, threadin
 
 
 def _publish(store: _JobStore) -> str:
-    manifest = normalize_manifest(_mini_manifest())
+    manifest = normalize_manifest(mini_manifest())
     jid = str(manifest["job_id"])
     store.publish(jid, manifest, b"PK\x03\x04fake")
     return jid

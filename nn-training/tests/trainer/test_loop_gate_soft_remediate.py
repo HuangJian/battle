@@ -27,14 +27,12 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_guards import TrainingGuards
+from tests.trainer.guard_fixtures import GuardHost
 
 
-def _fake(hub: str = "http://hub", token: str = "tok", jsonl: Path | None = None) -> TrainingGuards:
-    obj = TrainingGuards.__new__(TrainingGuards)
-    obj.args = SimpleNamespace(remote_hub_url=hub, remote_token=token)
+def _fake(hub: str = "http://hub", token: str = "tok", jsonl: Path | None = None) -> GuardHost:
+    obj = GuardHost((jsonl or Path("tl.jsonl")).parent, remote_hub_url=hub, remote_token=token)
     obj._jsonl_path = jsonl
-    obj._cloud_halted = False
     return obj
 
 
@@ -87,9 +85,7 @@ def _gate_halt_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NN_GATE_HALT_LEG", "local")
 
 
-def test_plateau_only_remediate_does_not_halt_cloud(
-    tmp_path: Path, halt_calls: list[bool]
-) -> None:
+def test_plateau_only_remediate_does_not_halt_cloud(tmp_path: Path, halt_calls: list[bool]) -> None:
     """★ 核心回归：只有 G4(plateau) released ⇒ 记录 verdict 但**不发**停机达令。"""
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
     readings = (
@@ -98,7 +94,7 @@ def test_plateau_only_remediate_does_not_halt_cloud(
         _reading("G4", "plateau", released=True),  # ← 唯一 released
         _reading("G7", "course_valid", released=False),
     )
-    applied = TrainingGuards._apply_verdict(fake, 25, _res("REMEDIATE", readings))
+    applied = fake.gate._apply_verdict(25, _res("REMEDIATE", readings))
     assert applied is False
     assert halt_calls == []  # 关键：没有停机达令
     assert fake.guard_state().cloud_halted is False
@@ -111,7 +107,7 @@ def test_hard_gate_remediate_still_halts_cloud(tmp_path: Path, halt_calls: list[
     """G7(course_valid)/G13(duty) 这类硬门触发的 REMEDIATE 照常停机。"""
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
     readings = (_reading("G7", "course_valid", released=True),)
-    applied = TrainingGuards._apply_verdict(fake, 25, _res("REMEDIATE", readings))
+    applied = fake.gate._apply_verdict(25, _res("REMEDIATE", readings))
     assert applied is False
     assert halt_calls == [True]
     assert fake.guard_state().cloud_halted is True
@@ -124,23 +120,19 @@ def test_mixed_plateau_and_hard_still_halts(tmp_path: Path, halt_calls: list[boo
         _reading("G4", "plateau", released=True),
         _reading("G7", "course_valid", released=True),
     )
-    TrainingGuards._apply_verdict(fake, 25, _res("REMEDIATE", readings))
+    fake.gate._apply_verdict(25, _res("REMEDIATE", readings))
     assert halt_calls == [True]
 
 
-def test_empty_readings_keeps_legacy_halt_behaviour(
-    tmp_path: Path, halt_calls: list[bool]
-) -> None:
+def test_empty_readings_keeps_legacy_halt_behaviour(tmp_path: Path, halt_calls: list[bool]) -> None:
     """读不到 readings（老格式/异常）⇒ 维持既有停机行为，不因读不到而漏停。"""
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
-    applied = TrainingGuards._apply_verdict(fake, 3, _res("REMEDIATE", ()))
+    applied = fake.gate._apply_verdict(3, _res("REMEDIATE", ()))
     assert applied is False
     assert halt_calls == [True]
 
 
-def test_notify_mode_never_halts_even_for_hard_gate(
-    tmp_path: Path, halt_calls: list[bool]
-) -> None:
+def test_notify_mode_never_halts_even_for_hard_gate(tmp_path: Path, halt_calls: list[bool]) -> None:
     """★ notify 模式（平台开关）：连 G7 这类硬门也只提示、不停机。
 
     平台文件不存在 ⇒ CLI 启动参数兜底（`source=cli`）；这是「文件缺失」唯一允许的兜底。
@@ -148,7 +140,7 @@ def test_notify_mode_never_halts_even_for_hard_gate(
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
     fake.args.gate_halt_mode = "notify"
     readings = (_reading("G7", "course_valid", released=True),)
-    applied = TrainingGuards._apply_verdict(fake, 7, _res("REMEDIATE", readings))
+    applied = fake.gate._apply_verdict(7, _res("REMEDIATE", readings))
     assert applied is False
     assert halt_calls == []
     assert fake.guard_state().cloud_halted is False
@@ -171,14 +163,14 @@ def test_platform_file_beats_startup_arg_and_hot_switches(
     fake._traj_root = tmp_path
     (tmp_path / "gate-halt-mode.txt").write_text("notify\n", encoding="utf-8")
     _intent_file().write_text(json.dumps({"mode": "notify", "until": None}), encoding="utf-8")
-    mode = TrainingGuards._gate_halt_mode(fake)
+    mode = fake._gate_halt_mode()
     assert mode == "notify"
     readings = (_reading("G7", "course_valid", released=True),)
-    TrainingGuards._apply_verdict(fake, 7, _res("REMEDIATE", readings))
+    fake.gate._apply_verdict(7, _res("REMEDIATE", readings))
     assert halt_calls == []
     # 平台文件切回 halt ⇒ 立即恢复停机（旧 txt 仍写着 notify，但不生效）
     _intent_file().write_text(json.dumps({"mode": "halt"}), encoding="utf-8")
-    mode = TrainingGuards._gate_halt_mode(fake)
+    mode = fake._gate_halt_mode()
     assert mode == "halt"
 
 
@@ -187,13 +179,13 @@ def test_bad_platform_file_falls_back_to_halt(tmp_path: Path) -> None:
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
     fake.args.gate_halt_mode = "notify"
     _intent_file().write_text("garbage", encoding="utf-8")
-    mode = TrainingGuards._gate_halt_mode(fake)
+    mode = fake._gate_halt_mode()
     assert mode == "halt"  # 坏文件 ⇒ halt（红线 2）
     _intent_file().unlink()
-    mode = TrainingGuards._gate_halt_mode(fake)
+    mode = fake._gate_halt_mode()
     assert mode == "notify"  # 缺失 ⇒ CLI 兜底
     fake.args.gate_halt_mode = "whatever"
-    mode = TrainingGuards._gate_halt_mode(fake)
+    mode = fake._gate_halt_mode()
     assert mode == "halt"  # 都非法 ⇒ 缺省 halt
 
 
@@ -206,7 +198,7 @@ def test_legacy_txt_is_ignored_and_receipt_records_the_truth(
     fake._traj_root = tmp_path
     (tmp_path / "gate-halt-mode.txt").write_text("notify\n", encoding="utf-8")
     _intent_file().write_text(json.dumps({"mode": "notify", "until": None}), encoding="utf-8")
-    mode = TrainingGuards._gate_halt_mode(fake)
+    mode = fake._gate_halt_mode()
     assert mode == "notify"
     out = capsys.readouterr().out
     assert "忽略课程级 gate-halt-mode.txt" in out
@@ -216,14 +208,12 @@ def test_legacy_txt_is_ignored_and_receipt_records_the_truth(
     assert (ent["effective_mode"], ent["source"]) == ("notify", "platform")
 
 
-def test_pause_and_abort_not_affected_by_soft_logic(
-    tmp_path: Path, halt_calls: list[bool]
-) -> None:
+def test_pause_and_abort_not_affected_by_soft_logic(tmp_path: Path, halt_calls: list[bool]) -> None:
     """PAUSE/ABORT 与 readings 无关，永远停机。"""
     for v in ("PAUSE", "ABORT"):
         fake = _fake(jsonl=tmp_path / "tl.jsonl")
         readings = (_reading("G4", "plateau", released=True),)
-        TrainingGuards._apply_verdict(fake, 1, _res(v, readings))
+        fake.gate._apply_verdict(1, _res(v, readings))
     assert halt_calls == [True, True]
 
 
@@ -240,11 +230,11 @@ def test_soft_remediate_n_times_stops_leg(tmp_path: Path, halt_calls: list[bool]
     fake.args.gate_remediate_stop_after = 4
     readings = (_reading("G4", "plateau", released=True),)
     for i in range(3):
-        applied = TrainingGuards._apply_verdict(fake, 25 + i * 5, _res("REMEDIATE", readings))
+        applied = fake.gate._apply_verdict(25 + i * 5, _res("REMEDIATE", readings))
         assert applied is False
     assert fake.guard_state().leg_abort is False  # 未达阈值：照常继续
     # 第 4 次：停腿（返回 True = 训练该停）+ ABORT 落账
-    applied = TrainingGuards._apply_verdict(fake, 40, _res("REMEDIATE", readings))
+    applied = fake.gate._apply_verdict(40, _res("REMEDIATE", readings))
     assert applied is True
     assert fake.guard_state().leg_abort is True
     txt = (tmp_path / "tl.jsonl").read_text(encoding="utf-8")
@@ -260,11 +250,11 @@ def test_soft_remediate_counter_resets_on_hard_verdict(
     fake.args.gate_remediate_stop_after = 2
     soft = (_reading("G4", "plateau", released=True),)
     hard = (_reading("G7", "course_valid", released=True),)
-    TrainingGuards._apply_verdict(fake, 10, _res("REMEDIATE", soft))  # 计数=1
-    TrainingGuards._apply_verdict(fake, 15, _res("REMEDIATE", hard))  # 硬门：不计数
+    fake.gate._apply_verdict(10, _res("REMEDIATE", soft))  # 计数=1
+    fake.gate._apply_verdict(15, _res("REMEDIATE", hard))  # 硬门：不计数
     assert fake.guard_state().soft_remediate_count == 1
     assert fake.guard_state().leg_abort is False
-    applied = TrainingGuards._apply_verdict(fake, 20, _res("REMEDIATE", soft))  # 计数=2 → 停
+    applied = fake.gate._apply_verdict(20, _res("REMEDIATE", soft))  # 计数=2 → 停
     assert applied is True
 
 
@@ -274,7 +264,7 @@ def test_soft_remediate_stop_disabled_with_zero(tmp_path: Path, halt_calls: list
     fake.args.gate_remediate_stop_after = 0
     readings = (_reading("G4", "plateau", released=True),)
     for i in range(10):
-        applied = TrainingGuards._apply_verdict(fake, i, _res("REMEDIATE", readings))
+        applied = fake.gate._apply_verdict(i, _res("REMEDIATE", readings))
         assert applied is False
     assert fake.guard_state().leg_abort is False
 
@@ -285,8 +275,8 @@ def test_soft_remediate_counter_is_per_leg(tmp_path: Path) -> None:
     b = _fake(jsonl=tmp_path / "b.jsonl")
     a.args.gate_remediate_stop_after = 2
     readings = (_reading("G4", "plateau", released=True),)
-    TrainingGuards._apply_verdict(a, 5, _res("REMEDIATE", readings))
-    TrainingGuards._apply_verdict(a, 10, _res("REMEDIATE", readings))
+    a.gate._apply_verdict(5, _res("REMEDIATE", readings))
+    a.gate._apply_verdict(10, _res("REMEDIATE", readings))
     assert a.guard_state().leg_abort is True
     assert b.guard_state().soft_remediate_count == 0  # 新腿从零起算
     assert b.guard_state().leg_abort is False

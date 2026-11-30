@@ -790,7 +790,7 @@ def test_drain_is_bounded_and_reports_overrun(monkeypatch: pytest.MonkeyPatch) -
 def test_maybe_cloud_eval_only_submits_when_due_and_never_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from remote.run_loop import _maybe_cloud_eval
+    from remote.plan_run import maybe_cloud_eval
 
     submitted: list[int] = []
 
@@ -807,7 +807,7 @@ def test_maybe_cloud_eval_only_submits_when_due_and_never_raises(
         eval_on_cloud=True, eval_runner=_Runner(), eval_plan=_Plan(), log=_quiet
     )
     for it in range(1, 7):
-        _maybe_cloud_eval(ctx, it)
+        maybe_cloud_eval(ctx, it)
     assert submitted == [3, 6]
 
     class _Boom:
@@ -815,11 +815,11 @@ def test_maybe_cloud_eval_only_submits_when_due_and_never_raises(
             raise RuntimeError("boom")
 
     ctx.eval_runner = _Boom()
-    _maybe_cloud_eval(ctx, 9)  # 不抛
+    maybe_cloud_eval(ctx, 9)  # 不抛
 
     # 关掉开关 / 没装配 ⇒ 一律不动（不 import、不提交）
     ctx.eval_on_cloud = False
-    _maybe_cloud_eval(ctx, 12)
+    maybe_cloud_eval(ctx, 12)
 
 
 # ─────────────────────────── 断点续跑锚点（采纳侧） ───────────────────────────

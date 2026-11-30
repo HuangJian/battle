@@ -287,20 +287,15 @@ def test_host_reference_counts_as_a_seam_keeps_post_result_patches_alive() -> No
     assert "upload=_upload_result" in src, "引用形态变了（不再是关键字实参传值）——seam 需重判"
 
 
-def test_upload_adapter_builds_post_result_spec(monkeypatch) -> None:
+def test_upload_adapter_builds_post_result_spec() -> None:
     """旧 4 参 + kw 的回传形状必须装进 `PostResultSpec`（2026-11-28 现场：
-    `post_result() got an unexpected keyword argument 'lease_token'`）。"""
-    seen: list[PostResultSpec] = []
+    `post_result() got an unexpected keyword argument 'lease_token'`）。
 
-    def _fake(spec: PostResultSpec) -> int:
-        seen.append(spec)
-        return 200
-
-    monkeypatch.setattr(worker_mod, "post_result", _fake)
-    rc = worker_mod._upload_result(
+    2026-11-30 P0-8：形状由公开 `post_result_spec` 直接给出，不再 monkeypatch
+    `post_result` 再回读入参。
+    """
+    spec: PostResultSpec = worker_mod.post_result_spec(
         "http://hub", "tok", "jid1", {"a": 1}, lease_token="L", mode="backup", worker_id="w"
     )
-    assert rc == 200
-    spec = seen[0]
     assert (spec.base_url, spec.token, spec.jid, spec.result) == ("http://hub", "tok", "jid1", {"a": 1})
     assert (spec.lease_token, spec.mode, spec.worker_id) == ("L", "backup", "w")

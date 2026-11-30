@@ -266,7 +266,7 @@ def test_worker_halt_attempt_once_then_reset_on_clear(
     """§386：停机期间只尝试停机一次；停机条件消失（hub resume）后复位，可再次尝试。"""
     calls = {"n": 0}
     monkeypatch.setattr(
-        W, "_release_cloud_machine", lambda log=None: calls.update(n=calls["n"] + 1), raising=True
+        W, "release_cloud_machine", lambda log=None: calls.update(n=calls["n"] + 1), raising=True
     )
     # 假时钟：让 None 分支的 idle 判定确定性触发（job 重置 idle_since 后，末段 None 超限退出）。
     t = {"v": 0.0}

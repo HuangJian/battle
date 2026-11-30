@@ -67,6 +67,7 @@ from worker.eval_local import (
 from worker.eval_self_rescue import supervise_round
 from worker.eval_track import (
     EvalSettleSpec,
+    LateEvalSpec,
     course_logger,
     lost_by_node,
     reconcile_late_eval_rows,
@@ -434,8 +435,16 @@ class EvalDispatcher:
             )
             # 迟到行补账（2026-11-03 z6-porter.it10，判据与落账见 eval_track）
             reconcile_late_eval_rows(
-                eval_jsonl, key16, it, pairs, lambda row: append_jsonl(eval_jsonl, row),
-                rollout_winrate, course_fp, _log,
+                LateEvalSpec(
+                    eval_jsonl=eval_jsonl,
+                    key16=key16,
+                    it=it,
+                    pairs=pairs,
+                    append_row=lambda row: append_jsonl(eval_jsonl, row),
+                    rollout_winrate=rollout_winrate,
+                    course_fp=course_fp,
+                    log_line=_log,
+                )
             )
             return False
         # ---- 同族课程的现成读数（plan/episode-reuse.plan.md）----

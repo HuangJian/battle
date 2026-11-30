@@ -6,7 +6,7 @@ B1–B3（plan §5.5.4）把规划面 / 台账面 / 执行面依次搬出，`bat
   ① **门面契约**（结构）：模块级 `def` 闭集 = {`maybe_dispatch_batch`} · 再导出表**闭集**且
      对象级恒等 · 刻意**不**转发的名字在门面上**响亮** AttributeError · 门面**不改写** store
      交回的台账 dict（每次台账变更都经具名转移 —— 门面不是第二写者）。
-  ② **`maybe_dispatch_batch` 的直接功能性**：此前它只被轮内（`loop_lifecycle._evalboard_idle` /
+  ② **`maybe_dispatch_batch` 的直接功能性**：此前它只被轮内（`loop_lifecycle.evalboard_idle` /
      `loop_dispatch._evalboard_yield`）间接覆盖，`tests/` 里**没有一条**直接调用 —— 而它是门面里
      唯一还活着的逻辑。这里覆盖「认领 → 规划 → 定型 → 起线程」主线 + **三条 requeue 路径**
      （模式不适 / 规划失败 / nn 缺权重）+ 判决批的权重取 unit 而非批次级 `rl_path`。
@@ -83,7 +83,12 @@ STORE_EXPORTS = (
     "utc_now_iso",
     "write_batches",
 )
-RUNNER_EXPORTS = ("BatchEvalRunner", "RunnerSpec", "dispatch_batch_bg")
+RUNNER_EXPORTS = (
+    "BatchDispatchSpec",
+    "BatchEvalRunner",
+    "RunnerSpec",
+    "dispatch_batch_bg",
+)
 
 HOMES = {"biz.batch_plan": PLAN_EXPORTS, "trainer.batch_store": STORE_EXPORTS, "trainer.batch_runner": RUNNER_EXPORTS}
 HOME_MODULES = {"biz.batch_plan": bp, "trainer.batch_store": bs, "trainer.batch_runner": br}
@@ -228,13 +233,15 @@ def _weights(tmp_path: Path) -> str:
 
 def _call(tmp_path: Path, *, rl_path: str | None = None, mode: str = "per-tick"):
     return be.maybe_dispatch_batch(
-        "9.9.9",
-        rl_path,
-        tmp_path / "traj",
-        types.SimpleNamespace(mode=mode),
-        {},
-        "run1",
-        1,
+        be.BatchDispatchSpec(
+            bun="9.9.9",
+            rl_path=rl_path,
+            traj_dir=tmp_path / "traj",
+            args=types.SimpleNamespace(mode=mode),
+            cfg={},
+            run_id="run1",
+            it=1,
+        )
     )
 
 

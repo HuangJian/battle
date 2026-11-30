@@ -523,17 +523,25 @@ FIRST_REGISTER_WAIT_SEC = 45.0
 FIRST_REGISTER_STEP_SEC = 3.0
 
 
-def register_or_warn(
-    reg: Any,
-    url: str,
-    auth_key: str,
-    log: Callable[[str], None],
-    *,
-    wait_sec: float = FIRST_REGISTER_WAIT_SEC,
-    step_sec: float = FIRST_REGISTER_STEP_SEC,
-    sleep: Callable[[float], None] = time.sleep,
-    now: Callable[[], float] = time.time,
-) -> bool:
+
+@dataclass(frozen=True, kw_only=True)
+class RegisterAsk:
+    """`register_or_warn` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`wait_sec` 与 `step_sec` 相邻（就绪窗口 vs 快重试步长）——互换后 3s 窗口配 45s
+    步长（第一次 `sleep` 就睡穿窗口）；`sleep` 与 `now` 互换让时钟进 sleep、睡眠函数被当钟读。
+    """
+
+    reg: Registry
+    url: str
+    auth_key: str
+    log: Callable[[str], None]
+    wait_sec: float = FIRST_REGISTER_WAIT_SEC
+    step_sec: float = FIRST_REGISTER_STEP_SEC
+    sleep: Callable[[float], None] = time.sleep
+    now: Callable[[], float] = time.time
+
+def register_or_warn(spec: RegisterAsk) -> bool:
     """首拍注册 + 人话横幅；失败 ⇒ 打印**可粘贴**的手工片段（GPU / 离线两条腿共用）。
 
     为什么不是一个 `ensure(force=True)`（2026-10-24 真机事故）：quick tunnel 刚起来的几秒里 hub
@@ -551,6 +559,11 @@ def register_or_warn(
     「连不上 hub」（无应答 / 连接被拒 / 5xx）就地等没有信息增益 —— 交给主循环的退避梯子，
     操作员也该立刻看到手工片段（真机上 hub 长时间不可达是另一类故障）。
     """
+
+    reg, url, auth_key = spec.reg, spec.url, spec.auth_key
+    log = spec.log
+    wait_sec, step_sec = spec.wait_sec, spec.step_sec
+    sleep, now = spec.sleep, spec.now
     if not url:
         log("★ 没有隧道 URL，自动注册暂不可用——用下面一条手工登记：")
         if reg.node_id:

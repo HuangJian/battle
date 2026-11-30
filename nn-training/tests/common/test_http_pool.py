@@ -87,38 +87,38 @@ def srv():
 
 
 def test_reuses_connection(srv) -> None:
-    assert http_pool.request(f"{srv}/ok")[1] == b"ok"
-    assert http_pool.request(f"{srv}/ok")[0] == 200
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))[1] == b"ok"
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))[0] == 200
     st = http_pool.pool_stats()
     assert st["connect"] == 1 and st["reuse"] == 1, st
     assert _H.conns == 1, "第二次请求不该新建 TCP 连接"
 
 
 def test_reconnects_when_server_closes(srv) -> None:
-    http_pool.request(f"{srv}/close")
-    assert http_pool.request(f"{srv}/ok")[0] == 200
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/close"))
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))[0] == 200
     assert http_pool.pool_stats()["connect"] == 2
 
 
 def test_timeout_is_per_request(srv) -> None:
     # 池里这条连接是 timeout=0.2 建的；紧接着的慢请求用 5s —— 不刷新 socket timeout 就会误杀。
-    http_pool.request(f"{srv}/ok", timeout=0.2)
-    assert http_pool.request(f"{srv}/slow", timeout=5)[0] == 200
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok", timeout=0.2))
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/slow", timeout=5))[0] == 200
     assert http_pool.pool_stats()["reuse"] >= 1
     # 反过来：同一条连接改用 0.2s ⇒ 必须真的超时（说明 timeout 每次都被读）。
     with pytest.raises(urllib.error.URLError):
-        http_pool.request(f"{srv}/slow", timeout=0.2)
+        http_pool.request(http_pool.RequestSpec(url=f"{srv}/slow", timeout=0.2))
 
 
 def test_http_error_semantics(srv) -> None:
     with pytest.raises(urllib.error.HTTPError) as ei:
-        http_pool.request(f"{srv}/busy")
+        http_pool.request(http_pool.RequestSpec(url=f"{srv}/busy"))
     assert ei.value.code == 503
     assert b"busy" in ei.value.read()
 
 
 def test_retries_once_before_headers(srv) -> None:
-    assert http_pool.request(f"{srv}/drop")[0] == 200
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/drop"))[0] == 200
     st = http_pool.pool_stats()
     assert st["retry"] == 1 and st["drop"] >= 1, st
 
@@ -126,7 +126,7 @@ def test_retries_once_before_headers(srv) -> None:
 def test_no_retry_for_task_path(srv) -> None:
     """/v1/task 同步路径不幂等（agent 不认重名任务）⇒ 断连不重发。"""
     with pytest.raises(urllib.error.URLError):
-        http_pool.request(f"{srv}/v1/task")
+        http_pool.request(http_pool.RequestSpec(url=f"{srv}/v1/task"))
     assert http_pool.pool_stats()["retry"] == 0
 
 
@@ -135,7 +135,7 @@ def test_threads_do_not_share_connections(srv) -> None:
 
     def go() -> None:
         try:
-            http_pool.request(f"{srv}/ok")
+            http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
         except BaseException as e:  # pragma: no cover - 失败时带出原因
             errors.append(e)
 
@@ -150,14 +150,14 @@ def test_threads_do_not_share_connections(srv) -> None:
 
 def test_drop_reason_will_close(srv) -> None:
     """服务端回 `Connection: close` ⇒ drop 记 `drop_will_close`（「每请求重连」最常见的真因）。"""
-    http_pool.request(f"{srv}/close")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/close"))
     st = http_pool.pool_stats()
     assert st["drop"] == 1 and st.get("drop_will_close") == 1, st
 
 
 def test_drop_reason_error_before_headers(srv) -> None:
     """响应头之前被断 ⇒ `drop_error`（不是 will_close：两者修法完全不同）。"""
-    assert http_pool.request(f"{srv}/drop")[0] == 200
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/drop"))[0] == 200
     st = http_pool.pool_stats()
     assert st.get("drop_error") == 1, st
     assert st.get("drop_will_close", 0) == 0, st
@@ -165,8 +165,8 @@ def test_drop_reason_error_before_headers(srv) -> None:
 
 def test_kind_buckets_are_isolated(srv) -> None:
     """同一进程多课程/多用途并发时，读数必须按桶隔离（2026-11-14 评审）。"""
-    http_pool.request(f"{srv}/ok", bucket="c1/rollout")  # 建连
-    http_pool.request(f"{srv}/close", bucket="c1/eval")  # 复用该连接，服务端随即关掉
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok", bucket="c1/rollout"))  # 建连
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/close", bucket="c1/eval"))  # 复用该连接，服务端随即关掉
     ro = http_pool.pool_stats("c1/rollout")
     ev = http_pool.pool_stats("c1/eval")
     assert ro["connect"] == 1 and ro["reuse"] == 0, ro
@@ -180,8 +180,8 @@ def test_kind_buckets_are_isolated(srv) -> None:
 
 
 def test_stats_suffix_labels_bucket(srv) -> None:
-    http_pool.request(f"{srv}/ok", bucket="g4-special/rollout")
-    http_pool.request(f"{srv}/close", bucket="g4-special/rollout")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok", bucket="g4-special/rollout"))
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/close", bucket="g4-special/rollout"))
     # 行格式是操作员接口（日志行就是交付物）：整串前缀比较（不是子串断言，不计入口径 A）。
     assert http_pool.stats_suffix("g4-special/rollout").startswith(
         " pool[rollout] reuse=1 connect=1 drop=1(will_close=1) retry=0"
@@ -190,18 +190,18 @@ def test_stats_suffix_labels_bucket(srv) -> None:
 
 def test_connect_ms_recorded(srv) -> None:
     """握手耗时只在 miss 分支计时（热路径不新增分配）。"""
-    http_pool.request(f"{srv}/ok")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
     assert http_pool.pool_stats()["connect_ms"] >= 0
 
 
 def test_idle_age_eviction(srv, monkeypatch) -> None:
     """`NODE_HTTP_POOL_IDLE_SEC` > 0 时超龄连接主动重连；默认（未设）= 不老化。"""
-    http_pool.request(f"{srv}/ok")
-    http_pool.request(f"{srv}/ok")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
     assert http_pool.pool_stats()["connect"] == 1, "默认必须复用（常量未定前不老化）"
     monkeypatch.setenv("NODE_HTTP_POOL_IDLE_SEC", "0.01")
     time.sleep(0.05)  # sleep-ok: 夹具模拟——制造「连接空闲已超龄」的现场，上限由常量 0.01s 定义
-    http_pool.request(f"{srv}/ok")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
     st = http_pool.pool_stats()
     assert st["connect"] == 2 and st.get("drop_idle") == 1, st
 
@@ -211,7 +211,7 @@ def test_abort_scope_closes_inflight_and_never_retries(srv) -> None:
 
     def go() -> None:
         try:
-            http_pool.request(f"{srv}/slow", timeout=5, scope="done")
+            http_pool.request(http_pool.RequestSpec(url=f"{srv}/slow", timeout=5, scope="done"))
         except BaseException as e:
             err.append(e)
 
@@ -239,19 +239,19 @@ def test_no_proxy_forces_direct_and_keeps_its_own_connection(srv, monkeypatch) -
     # 代理指向一个死端口 ⇒ 本条只看「请求是不是被代理拦住了」，不需要 2s 的预算：死回环口在
     # Windows 上是 **timeout**（不是 refused，见 `tests/subproc_util.py::DeadPort`），2s 预算
     # 会让这一条白等 4s（实测 4.03s）。0.3s 足以区分「被代理拦住」与「直连成功」。
-    monkeypatch.setattr(http_pool, "_proxy_for", lambda *_a: "http://127.0.0.1:9")
+    monkeypatch.setattr(http_pool, "proxy_for", lambda *_a: "http://127.0.0.1:9")
     with pytest.raises(urllib.error.URLError):
-        http_pool.request(f"{srv}/ok", timeout=0.3)
-    assert http_pool.request(f"{srv}/ok", timeout=0.3, no_proxy=True)[1] == b"ok"
+        http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok", timeout=0.3))
+    assert http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok", timeout=0.3, no_proxy=True))[1] == b"ok"
 
 
 def test_close_thread_drops_connections_but_keeps_counters(srv) -> None:
     """线程退场用 `close_thread()`：连接关了，读数留着（`reset()` 会把统计一起清）。"""
-    http_pool.request(f"{srv}/ok")
-    http_pool.request(f"{srv}/ok")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
     assert _H.conns == 1
     http_pool.close_thread()
-    http_pool.request(f"{srv}/ok")
+    http_pool.request(http_pool.RequestSpec(url=f"{srv}/ok"))
     assert _H.conns == 2, "close_thread 之后必须重新建连"
     assert http_pool.pool_stats()["connect"] == 2, http_pool.pool_stats()
     assert http_pool.pool_stats()["reuse"] == 1

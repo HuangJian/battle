@@ -66,7 +66,7 @@ REQUESTS_FILE = "requests.jsonl"
 REQUESTS_DONE_FILE = "requests.done.jsonl"
 
 _CLAIM_LOCK_NAME = "claim.lock"
-_CLAIM_WAIT_SEC = 2.0
+CLAIM_WAIT_SEC = 2.0
 #: 进程内串行化（跨进程靠 `claim.lock` 文件锁）。模块级 ⇒ 同 root 的多个 store 实例
 #: （生产里每处都现建现用）共享同一把 RLock，与拆分前的语义逐字一致。
 _claim_local = threading.RLock()
@@ -212,7 +212,7 @@ class BatchStore:
                 return
             self.root.mkdir(parents=True, exist_ok=True)
             lock_path = str(self.root / _CLAIM_LOCK_NAME)
-            deadline = time.time() + _CLAIM_WAIT_SEC
+            deadline = time.time() + CLAIM_WAIT_SEC
             ok = False
             while True:
                 if acquire_lock(lock_path, tag="batcheval claim"):

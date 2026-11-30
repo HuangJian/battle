@@ -24,7 +24,7 @@ if str(ROOT) not in sys.path:
 
 from biz.reward_library import METRIC_INDEX, METRICS_DIM
 from common.cli import run_main
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 
 GOLDEN_DIR = ROOT / "tests" / "golden"
 OUT_PATH = GOLDEN_DIR / "v7_phi_ts_oracle.json"
@@ -84,7 +84,9 @@ def main() -> None:
     rows = _rows()
     jsonl = "\n".join(json.dumps(metrics_to_counters(m)) for m in rows)
     oracle_script = REPO / "tools" / "diag" / "v7-phi-oracle.ts"
-    proc = run_capture(["bun", str(oracle_script)], input=jsonl, cwd=REPO, timeout=120)
+    proc = run_capture(
+        CaptureSpec(cmd=["bun", str(oracle_script)], stdin=jsonl, cwd=REPO, timeout=120)
+    )
     if proc.returncode != 0:
         raise SystemExit(f"v7-phi-oracle 失败: {proc.stderr[:2000]}")
     phi = json.loads(proc.stdout)

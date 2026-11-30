@@ -24,6 +24,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import dataclass, field
+from typing import Protocol
 
 import numpy as np
 import torch
@@ -61,6 +63,26 @@ DEFENSIVE = {"INTERCEPT", "RETURN_DEFENSE", "HOLD_LANE"}
 AGGRESSIVE = {"HUNT", "CLEAR", "PICKUP", "CRUISE"}
 
 
+class _IntentModel(Protocol):
+    def features(self, obs: torch.Tensor, scalars: torch.Tensor) -> torch.Tensor: ...
+
+    def intent_head(self, x: torch.Tensor) -> torch.Tensor: ...
+
+
+@dataclass
+class _Totals:
+    conf_teach: np.ndarray = field(default_factory=lambda: np.zeros((8, 8), dtype=np.int64))
+    conf_self: np.ndarray = field(default_factory=lambda: np.zeros((8, 8), dtype=np.int64))
+    conf_base: np.ndarray = field(default_factory=lambda: np.zeros((8, 8), dtype=np.int64))
+    n_base: int = 0
+    n_route_mismatch: int = 0
+    n_route_preddiff: int = 0
+    n_total: int = 0
+    n_self_correct: int = 0
+    n_teach_correct: int = 0
+    pert: dict[int, list[int]] = field(default_factory=lambda: {k: [0, 0] for k in range(-3, 4)})
+
+
 def seq_features(seq: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """(prev one-hot (n,8), duration 标量 (n,1))，逐 shard 时序重建（frame 0 = zero prev + dur 1）。"""
     n = len(seq)
@@ -85,20 +107,10 @@ def shift_prev(seq: np.ndarray, k: int) -> np.ndarray:
     return prev
 
 
-
-
-def main() -> None:
-    ap = house_parser()
-    ap.add_argument("--data", nargs="+", required=True, help="shards 根（与训练同，多根合并）")
-    ap.add_argument("--weights", required=True, help="已导出的意图权重 JSON（intent_net 导出格式）")
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--val-shard-frac", type=float, default=0.2)
-    ap.add_argument("--seed", type=int, default=7, help="与训练同 seed 复刻 val 切分（A 臂默认 7）")
-    args = ap.parse_args()
-
+def _select_val_shards(data: list[str], seed: int, val_frac: float) -> tuple[list[str], list[int]]:
     # ---- 与 train_intent_probe 一致的 shard 索引 + val 切分 ----
     shards = []
-    for root in args.data:
+    for root in data:
         shards += [
             os.path.join(root, d)
             for d in sorted(os.listdir(root))
@@ -106,111 +118,98 @@ def main() -> None:
             and os.path.exists(os.path.join(root, d, "intent.npy"))
         ]
     shards = sorted(shards)
-    rng = np.random.RandomState(args.seed)
+    rng = np.random.RandomState(seed)
     perm = rng.permutation(len(shards))
-    n_val = max(1, int(len(shards) * args.val_shard_frac))
+    n_val = max(1, int(len(shards) * val_frac))
     val_idx = set(perm[:n_val].tolist())
     val_shards = [i for i in range(len(shards)) if i in val_idx]
-    print(
-        f"[m5gate] shards={len(shards)} val={len(val_shards)} weights={args.weights}",
-        file=sys.stderr,
-    )
+    return shards, val_shards
 
-    meta, params = load_weights_json(args.weights)
-    model = build_intent_model(meta, params)
 
-    # 累加器
-    conf_teach = np.zeros((8, 8), dtype=np.int64)  # teacher-feed 全量 8×8
-    conf_self = np.zeros((8, 8), dtype=np.int64)
-    conf_base = np.zeros((8, 8), dtype=np.int64)  # base 桶 8×8
-    n_base = 0
-    n_route_mismatch = 0
-    n_route_preddiff = 0
-    n_total = 0
-    n_self_correct = 0
-    n_teach_correct = 0
-    # 扰动 acc（k=-3..3，0 = teacher 无扰动）
-    pert = {k: [0, 0] for k in range(-3, 4)}  # k -> [correct, total]
+def _score_shard(model: _IntentModel, base: str, totals: _Totals) -> None:
+    obs = np.load(os.path.join(base, "obs.npy"))
+    scalars = np.load(os.path.join(base, "scalars.npy"))
+    intent = np.load(os.path.join(base, "intent.npy")).astype(np.int64)
+    bucket = np.load(os.path.join(base, "bucket.npy")).astype(np.int64)
+    n = len(intent)
+    if n == 0:
+        return
+    totals.n_total += n
 
-    with torch.no_grad():
-        for si in val_shards:
-            base = shards[si]
-            obs = np.load(os.path.join(base, "obs.npy"))
-            scalars = np.load(os.path.join(base, "scalars.npy"))
-            intent = np.load(os.path.join(base, "intent.npy")).astype(np.int64)
-            bucket = np.load(os.path.join(base, "bucket.npy")).astype(np.int64)
-            n = len(intent)
-            if n == 0:
-                continue
-            n_total += n
+    # 主干整批缓存 h（注入无关）
+    h = model.features(torch.from_numpy(obs), torch.from_numpy(scalars))  # (n, 128)
+    hc = torch.from_numpy(np.ascontiguousarray(h.numpy(), dtype=np.float32))
 
-            # 主干整批缓存 h（注入无关）
-            h = model.features(torch.from_numpy(obs), torch.from_numpy(scalars))  # (n, 128)
-            hc = torch.from_numpy(np.ascontiguousarray(h.numpy(), dtype=np.float32))
+    # ---- teacher-feed ----
+    prev, dur = seq_features(intent)
+    inj = np.concatenate([prev, np.minimum(dur, D_MAX)[:, None]], axis=1).astype(np.float32)
+    logits = model.intent_head(torch.cat([hc, torch.from_numpy(inj)], dim=1))
+    pred_t = logits.argmax(1).numpy()
+    totals.conf_teach += np.bincount(intent * 8 + pred_t, minlength=64).reshape(8, 8)
+    totals.n_teach_correct += int((pred_t == intent).sum())
 
-            # ---- teacher-feed ----
-            prev, dur = seq_features(intent)
-            inj = np.concatenate([prev, np.minimum(dur, D_MAX)[:, None]], axis=1).astype(np.float32)
-            logits = model.intent_head(torch.cat([hc, torch.from_numpy(inj)], dim=1))
-            pred_t = logits.argmax(1).numpy()
-            conf_teach += np.bincount(intent * 8 + pred_t, minlength=64).reshape(8, 8)
-            n_teach_correct += int((pred_t == intent).sum())
+    # ---- self-feed（逐帧线性头，注入 = 自预测序列）----
+    pred_s = np.zeros(n, dtype=np.int64)
+    prev_c, dur_c = 0, 1
+    inj0 = np.zeros(9, dtype=np.float32)
+    inj0[8] = 1.0  # dur=1, prev 全零（frame 0 语义）
+    for t in range(n):
+        if t == 0:
+            inj_t = inj0
+        else:
+            inj_t = np.zeros(9, dtype=np.float32)
+            inj_t[prev_c] = 1.0
+            inj_t[8] = min(dur_c, D_MAX)
+        logit = model.intent_head(torch.cat([hc[t], torch.from_numpy(inj_t)]).unsqueeze(0))
+        p = int(logit.argmax(1)[0])
+        pred_s[t] = p
+        if p == prev_c:
+            dur_c += 1
+        else:
+            dur_c = 1
+        prev_c = p
+    totals.conf_self += np.bincount(intent * 8 + pred_s, minlength=64).reshape(8, 8)
+    totals.n_self_correct += int((pred_s == intent).sum())
 
-            # ---- self-feed（逐帧线性头，注入 = 自预测序列）----
-            pred_s = np.zeros(n, dtype=np.int64)
-            prev_c, dur_c = 0, 1
-            inj0 = np.zeros(9, dtype=np.float32)
-            inj0[8] = 1.0  # dur=1, prev 全零（frame 0 语义）
-            for t in range(n):
-                if t == 0:
-                    inj_t = inj0
-                else:
-                    inj_t = np.zeros(9, dtype=np.float32)
-                    inj_t[prev_c] = 1.0
-                    inj_t[8] = min(dur_c, D_MAX)
-                logit = model.intent_head(torch.cat([hc[t], torch.from_numpy(inj_t)]).unsqueeze(0))
-                p = int(logit.argmax(1)[0])
-                pred_s[t] = p
-                if p == prev_c:
-                    dur_c += 1
-                else:
-                    dur_c = 1
-                prev_c = p
-            conf_self += np.bincount(intent * 8 + pred_s, minlength=64).reshape(8, 8)
-            n_self_correct += int((pred_s == intent).sum())
+    # ---- 路由错配（teacher-feed 预测）----
+    for t in range(n):
+        if pred_t[t] != intent[t]:
+            totals.n_route_preddiff += 1
+            if ACTIVATION[INTENT_IDS[int(pred_t[t])]] != ACTIVATION[INTENT_IDS[int(intent[t])]]:
+                totals.n_route_mismatch += 1
 
-            # ---- 路由错配（teacher-feed 预测）----
-            for t in range(n):
-                if pred_t[t] != intent[t]:
-                    n_route_preddiff += 1
-                    if (
-                        ACTIVATION[INTENT_IDS[int(pred_t[t])]]
-                        != ACTIVATION[INTENT_IDS[int(intent[t])]]
-                    ):
-                        n_route_mismatch += 1
+    # ---- base 桶混淆 + 安全级误判 ----
+    mb = bucket == 0
+    if mb.sum() > 0:
+        b_true = intent[mb]
+        b_pred = pred_t[mb]
+        totals.conf_base += np.bincount(b_true * 8 + b_pred, minlength=64).reshape(8, 8)
+        totals.n_base += int(mb.sum())
 
-            # ---- base 桶混淆 + 安全级误判 ----
-            mb = bucket == 0
-            if mb.sum() > 0:
-                b_true = intent[mb]
-                b_pred = pred_t[mb]
-                conf_base += np.bincount(b_true * 8 + b_pred, minlength=64).reshape(8, 8)
-                n_base += int(mb.sum())
+    # ---- prev ±3 tick 扰动 ----
+    for k in range(-3, 4):
+        p_k = shift_prev(intent, k)
+        oh = np.zeros((n, 8), dtype=np.float32)
+        oh[np.arange(n), p_k] = 1.0
+        inj_k = np.concatenate([oh, np.minimum(dur, D_MAX)[:, None]], axis=1).astype(np.float32)
+        lg = model.intent_head(torch.cat([hc, torch.from_numpy(inj_k)], dim=1))
+        totals.pert[k][0] += int((lg.argmax(1).numpy() == intent).sum())
+        totals.pert[k][1] += n
 
-            # ---- prev ±3 tick 扰动 ----
-            for k in range(-3, 4):
-                p_k = shift_prev(intent, k)
-                oh = np.zeros((n, 8), dtype=np.float32)
-                oh[np.arange(n), p_k] = 1.0
-                inj_k = np.concatenate([oh, np.minimum(dur, D_MAX)[:, None]], axis=1).astype(
-                    np.float32
-                )
-                lg = model.intent_head(torch.cat([hc, torch.from_numpy(inj_k)], dim=1))
-                pert[k][0] += int((lg.argmax(1).numpy() == intent).sum())
-                pert[k][1] += n
 
-    teach_acc = n_teach_correct / n_total if n_total else 0.0
-    self_acc = n_self_correct / n_total if n_total else 0.0
+def _build_m5_report(
+    weights: str,
+    shards: list[str],
+    val_shards: list[int],
+    seed: int,
+    totals: _Totals,
+) -> dict:
+    conf_teach, conf_self, conf_base = totals.conf_teach, totals.conf_self, totals.conf_base
+    n_total, n_base = totals.n_total, totals.n_base
+    n_route_mismatch, n_route_preddiff = totals.n_route_mismatch, totals.n_route_preddiff
+    pert = totals.pert
+    teach_acc = totals.n_teach_correct / n_total if n_total else 0.0
+    self_acc = totals.n_self_correct / n_total if n_total else 0.0
     _ = conf_base.sum()  # diagnostic: total predictions
     safety_cross = 0
     for r in range(8):
@@ -221,11 +220,11 @@ def main() -> None:
     safety_rate = safety_cross / n_base if n_base else 0.0
 
     report = {
-        "weights": args.weights,
+        "weights": weights,
         "shards": len(shards),
         "valShards": len(val_shards),
         "valFrames": int(n_total),
-        "seed": args.seed,
+        "seed": seed,
         "safetyGate": SAFETY_GATE,
         "item1": {
             "teacherAcc": round(float(teach_acc), 4),
@@ -267,9 +266,12 @@ def main() -> None:
         report["perClassRecall"][INTENT_IDS[c]] = (
             round(float(diag[c] / colsum[c]), 4) if colsum[c] else None
         )
+    return report
 
-    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
-    with open(args.out, "w", encoding="utf-8") as f:
+
+def _write_report(out: str, report: dict) -> None:
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     print(
         json.dumps(
@@ -281,7 +283,33 @@ def main() -> None:
             indent=2,
         )
     )
-    print(f"[m5gate] done -> {args.out}", file=sys.stderr)
+    print(f"[m5gate] done -> {out}", file=sys.stderr)
+
+
+def main() -> None:
+    ap = house_parser()
+    ap.add_argument("--data", nargs="+", required=True, help="shards 根（与训练同，多根合并）")
+    ap.add_argument("--weights", required=True, help="已导出的意图权重 JSON（intent_net 导出格式）")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--val-shard-frac", type=float, default=0.2)
+    ap.add_argument("--seed", type=int, default=7, help="与训练同 seed 复刻 val 切分（A 臂默认 7）")
+    args = ap.parse_args()
+
+    shards, val_shards = _select_val_shards(args.data, args.seed, args.val_shard_frac)
+    print(
+        f"[m5gate] shards={len(shards)} val={len(val_shards)} weights={args.weights}",
+        file=sys.stderr,
+    )
+
+    meta, params = load_weights_json(args.weights)
+    model = build_intent_model(meta, params)
+    totals = _Totals()
+    with torch.no_grad():
+        for si in val_shards:
+            _score_shard(model, shards[si], totals)
+
+    report = _build_m5_report(args.weights, shards, val_shards, args.seed, totals)
+    _write_report(args.out, report)
 
 
 if __name__ == "__main__":

@@ -1356,7 +1356,7 @@ BCV2 容器（**整包** gzip6）：实测一局 replay shard 容器 **32.4 KB**
    `connect_ms` 只在 miss 分支计时；`stats_suffix(bucket)` 行内标签取 kind 段；
    `NODE_HTTP_POOL_IDLE_SEC`（默认 **0 = 不老化**）超龄主动重连。
 2. `common/net_http.py`：`env_no_proxy()`（`*` / 精确 / `.suffix` / IPv4 CIDR）+ `bypass_proxy()`
-   = 回环 ∪ `NO_PROXY`；`urlopen` / `racing_urlopen` / `http_pool._proxy_for` 三处同一判据
+   = 回环 ∪ `NO_PROXY`；`urlopen` / `racing_urlopen` / `http_pool.proxy_for` 三处同一判据
    （`NODE_HTTP_POOL=0` 的回退腿也绕开 LAN 代理）。
 3. `common/distribution.py`：`set_request_tag(tag, kind=…)` / `set_request_kind()` / `request_kind()`
    + `_kind_from_url()`（`/v1/task|result` 按 `mode=eval` 分 rollout/eval）+ `pool_round_suffix()`。
@@ -1974,7 +1974,7 @@ epoch 重算重发）；收尾补发也失败 ⇒ 留一行 WARN，那几行账�
 
 **落地**（零配置，无新开关）：
 
-* `remote/rollout_node.py::_download_retry`：每轮按测速顺序把候选**全试一遍**，全挂则
+* `remote/node_toolchain.py::download_retry`：每轮按测速顺序把候选**全试一遍**，全挂则
   退避（2s / 5s）后整轮重来，缺省 3 轮；每跳 curl 另带
   `--retry 2 --retry-delay 1 --retry-connrefused`（秒级抖动就地重试）。
   cloudflared 下载改走它（成功返回所用 URL）。

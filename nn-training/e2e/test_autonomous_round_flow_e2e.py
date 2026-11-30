@@ -7,7 +7,7 @@
 
 做法：真的走 `remote.plan_run.run_plan_job`（离线段的唯一入口）+ 真的 `ArtifactStore`
 （产物在盘上）+ 真的账本，只把 **rollout/PPO 的执行体** 和 **评估执行体** 换成注入的桩
-（`run_job_fn` / `_setup_cloud_eval`）——坏就坏在编排的顺序与时机上，那正是本文件守的东西。
+（`run_job_fn` / `setup_cloud_eval`）——坏就坏在编排的顺序与时机上，那正是本文件守的东西。
 
 纪律：不 spawn bun/node、不加载 torch、不跑真 rollout/PPO；单用例 < 5s。
 """
@@ -28,7 +28,7 @@ from remote import plan_handoff
 from remote.artifacts import ArtifactStore
 from remote.plan_handoff import RunSetup
 from remote.plan_run import run_plan_job
-from tests.remote.test_run_loop import _iter_shaped_result, _prepare, _quiet
+from tests.helpers.run_fixtures import iter_shaped_result, prepare_run, quiet
 
 #: 桩里 rollout/PPO 各自的「耗时」（秒）——只用来造一个可辨认的时间窗。
 ROLLOUT_SEC = 0.02
@@ -56,7 +56,7 @@ class _FakeRunJob:
         self.rounds.append(
             {"it": int(m["it"]), "roll0": roll0, "roll1": roll1, "ppo0": ppo0, "ppo1": ppo1}
         )
-        return _iter_shaped_result(m, weights=b'{"w":1}', opt=b"opt", win=0.5, marker="it")
+        return iter_shaped_result(m, weights=b'{"w":1}', opt=b"opt", win=0.5, marker="it")
 
 
 class _FakeEvalPlan:
@@ -94,7 +94,7 @@ class _FakeEvalRunner:
 @pytest.fixture()
 def scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """造一个交接现场，并把评估执行体换成桩（装配点在 `plan_handoff`）。"""
-    plan, m, job_dir, first = _prepare(tmp_path, iters=5)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=5)
     fake_job = _FakeRunJob()
     runner = _FakeEvalRunner()
 
@@ -103,14 +103,14 @@ def scene(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         ctx.eval_plan = _FakeEvalPlan()
         ctx.eval_runner = runner
 
-    monkeypatch.setattr(plan_handoff, "_setup_cloud_eval", _setup)
+    monkeypatch.setattr(plan_handoff, "setup_cloud_eval", _setup)
     return plan, m, job_dir, first, fake_job, runner, tmp_path
 
 
 def test_eval_is_submitted_inside_a_ppo_window_not_between_rounds(scene) -> None:
     """★ 核心判据：评估提交只发生在**某轮 PPO 的墙钟里**，且评的是**上一轮**。
 
-    旧实现是在轮边界 `_maybe_cloud_eval`（提交 + 就地等），评估正好压在「下一轮 rollout
+    旧实现是在轮边界 `maybe_cloud_eval`（提交 + 就地等），评估正好压在「下一轮 rollout
     之前」——rollout 要 94 个 CPU 槽、评估要 80 个 ⇒ 真重叠会成批踩单局硬顶；
     不重叠就等于白等它跑完再开 rollout。
     """
@@ -125,7 +125,7 @@ def test_eval_is_submitted_inside_a_ppo_window_not_between_rounds(scene) -> None
             plan_sha256=m["plan_sha256"],
             run_job_fn=fake_job,
             deliver=False,
-            log=_quiet,
+            log=quiet,
         ),
             first,
     )
@@ -154,7 +154,7 @@ def test_each_round_leaves_a_complete_artifact_pair(scene) -> None:
                   plan_sha256=m["plan_sha256"],
                   run_job_fn=fake_job,
                   deliver=False,
-                  log=_quiet,
+                  log=quiet,
               ),
                   first,
           )
@@ -179,7 +179,7 @@ def test_round_loop_does_not_pause_for_eval(scene) -> None:
             plan_sha256=m["plan_sha256"],
             run_job_fn=fake_job,
             deliver=False,
-            log=_quiet,
+            log=quiet,
         ),
             first,
     )

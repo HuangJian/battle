@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -38,9 +39,14 @@ class FakePool:
 
 
 @pytest.fixture(autouse=True)
-def _enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def _enabled(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv(cloud_pool.ENV_KEEP, "1")
-    monkeypatch.setattr(cloud_pool, "_EVAL_BUSY", cloud_pool.threading.Event())
+    was_busy = cloud_pool.eval_busy()
+    cloud_pool.set_eval_busy(False)
+    try:
+        yield
+    finally:
+        cloud_pool.set_eval_busy(was_busy)
 
 
 def test_take_empty_is_none_and_put_then_take_same_object(tmp_path: Path) -> None:

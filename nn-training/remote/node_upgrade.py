@@ -284,22 +284,30 @@ def request_upgrade_guarded(spec: UpgradeAsk) -> tuple[bool, str]:
     return ok, ("restart-requested" if ok else "restart-failed")
 
 
-def upgrade_stale_nodes(
-    cfg: dict,
-    expected_hash: str,
-    branch: str,
-    status_timeout: float = 3.0,
-    restart_timeout: float = 20.0,
-    max_nodes: int = 16,
-    dirty: list[str] | None = None,
-    cooldown_sec: float | None = None,
-) -> list[dict]:
+
+@dataclass(frozen=True, kw_only=True)
+class UpgradeScanSpec:
+    """`upgrade_stale_nodes` 的旋钮袋（P0-3：8 参 → 一个对象；死参 `dirty` 随刀删除）。"""
+
+    cfg: dict
+    expected_hash: str
+    branch: str
+    status_timeout: float = 3.0
+    restart_timeout: float = 20.0
+    max_nodes: int = 16
+    cooldown_sec: float | None = None
+
+def upgrade_stale_nodes(spec: UpgradeScanSpec) -> list[dict]:
     """主动升级扫描：ping 每个 enabled 节点，codeHash ≠ expected（stale）→
     request_upgrade_guarded（跨代去重 + 先 git pull 再重启；`dirty` 参数仅为签名兼容保留）。
 
     返回 [{id, upgraded, reason}]（诊断用）。不可达/失败跳过——升级机制是 best-effort，
     绝不阻塞本轮 dispatch（stale 节点本轮仍不参与，待重启后由 rescan 纳入）。
     """
+
+    cfg, expected_hash, branch = spec.cfg, spec.expected_hash, spec.branch
+    status_timeout, restart_timeout = spec.status_timeout, spec.restart_timeout
+    max_nodes, cooldown_sec = spec.max_nodes, spec.cooldown_sec
     out: list[dict] = []
     for n in cfg.get("nodes", [])[:max_nodes]:
         if not n.get("enabled", True):

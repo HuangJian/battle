@@ -210,7 +210,7 @@ def test_claim_lock_busy_skips_without_deleting_holder(tmp_path: Path, monkeypat
     # 锁语义（拿不到 ⇒ 本轮跳过、绝不删别人的锁），故改址到它的新家。
     import trainer.batch_store as batch_store
 
-    monkeypatch.setattr(batch_store, "_CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
+    monkeypatch.setattr(batch_store, "CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
     lp = tmp_path / "claim.lock"
     # 写本进程 PID（_pid_alive 为真）模拟「另一活进程持锁」
     lp.write_text(f"{os.getpid()}|{sys.executable}|0", encoding="utf-8")

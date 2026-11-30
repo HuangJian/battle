@@ -326,7 +326,9 @@ def _task_params(spec: FetchTaskSpec) -> dict:
     return params
 
 
-def fetch_task(spec: FetchTaskSpec) -> tuple[dict, dict]:
+def fetch_task(
+    spec: FetchTaskSpec, *, request: Callable[..., tuple[int, bytes]] | None = None
+) -> tuple[dict, dict]:
     """获取一局结果 → (manifest, files)；失败抛 DistError。
 
     mode='eval' 请求干净评估局（agent 端贪心 runner、无 shards）；仅对 ping 返回
@@ -350,6 +352,7 @@ def fetch_task(spec: FetchTaskSpec) -> tuple[dict, dict]:
         sync 长连接无法中断，会把注定丢弃的局等满。
       · 环境变量 DIST_TASK_ASYNC=1（运维强制旧异步路径 / WAN 抖动排查）。
     """
+    request = request or distribution.node_request
     url, auth_key = spec.url, spec.auth_key
     params = _task_params(spec)
     qs = urllib.parse.urlencode(params)
@@ -358,7 +361,7 @@ def fetch_task(spec: FetchTaskSpec) -> tuple[dict, dict]:
     try:
         use_async = spec.abandon_event is not None or os.environ.get("DIST_TASK_ASYNC") == "1"
         hdrs = {"x-async": "1"} if use_async else None
-        status, body = distribution.node_request(
+        status, body = request(
             f"{base}/v1/task?{qs}", auth_key, spec.timeout, headers=hdrs
         )
         if status == 202:

@@ -65,7 +65,7 @@ def policy_mode(manifest: Mapping[str, object]) -> str:
     return str(manifest.get("mode", "per-tick") or "per-tick")
 
 
-def paddle_model_api(st: _CoreRun) -> ModuleType:
+def paddle_model_api(st: CoreRun) -> ModuleType:
     """按 mode 选 Paddle 模型模块（intent twin / per-tick student）。
 
     intent 的模块经 `spec.intent_api` **注入**（`remote/worker.py` 按 backend 装配），
@@ -82,12 +82,12 @@ def paddle_model_api(st: _CoreRun) -> ModuleType:
     return student_paddle
 
 
-def paddle_intent_update(st: _CoreRun, steps_box: dict[str, int], on_epoch_done: object) -> dict:
+def paddle_intent_update(st: CoreRun, steps_box: dict[str, int], on_epoch_done: object) -> dict:
     """intent 的 Paddle 更新段（train_core 的 LOC 预算把它留在这里）。"""
     api = st.spec.intent_api
     if api is None:
         raise ProtocolError("intent 训练核缺少注入的 intent_api——拒收")
-    _load_ppo_data(st, api)
+    load_ppo_data(st, api)
     manifest = st.spec.manifest
     return cast(
         "dict",
@@ -246,7 +246,7 @@ def blob_wanted(
 
     * `opt` —— 只要有 sha 就必进批（每轮都有的那一件）；
     * `ref` —— **只在 kick 打开时**进批（关了就不该为它付一次取字节的代价）；
-    * sha 为空的名字**不进本批**（那走 `_resolve_blob` 的 inline/legacy 路径）。
+    * sha 为空的名字**不进本批**（那走 `resolve_blob` 的 inline/legacy 路径）。
     * `skip` —— 调用方已经**本机**拿到、确定不需要下行的名字（今天只有 opt：身份命中）。
       它是纯参数（不读环境/不写盘），所以「命中就不下」可以单测；`ref` 不在 skip 里——
       kick 打开时它是另一件字节。
@@ -416,7 +416,7 @@ def _agg_block(agg: dict, chunks: Any, total_steps: int) -> dict:
 
 
 @dataclass
-class _CoreRun:
+class CoreRun:
     """一次训练核的派生状态；输入仍住 `TrainSpec`。"""
 
     base_url: str
@@ -451,7 +451,7 @@ class _CoreRun:
     shards_root: str = ""
     #: §P1-7 的三条显式随机流：两腿在算 per-job 种子那一行派生（`PPORng.from_seed`），
     #: 切块重排与 PPO 循环都从它取 —— 全局 `np.random` 不再进训练序列。缺省 = 种子 0，
-    #: 只为工具/测试手工构造的 `_CoreRun`（生产两条腿在训练前一定会覆盖它）。
+    #: 只为工具/测试手工构造的 `CoreRun`（生产两条腿在训练前一定会覆盖它）。
     rng: PPORng = field(default_factory=lambda: PPORng.from_seed(0))
     t_ppo: float = 0.0
     train_b: Any = None
@@ -467,7 +467,7 @@ class _CoreRun:
     t_art: float = 0.0
 
 
-def _load_ppo_data(st: _CoreRun, engine) -> None:
+def load_ppo_data(st: CoreRun, engine) -> None:
     """读 shard 并分块（torch/paddle 两条核共用同一组引擎契约）。
 
     intent 走自己的 semi-MDP 装载器（`ppo.intent.load_episodes_intent`：变步长 GAE、
@@ -509,7 +509,7 @@ def _load_ppo_data(st: _CoreRun, engine) -> None:
     )
 
 
-def _core_result(st: _CoreRun) -> tuple[dict, Any]:
+def _core_result(st: CoreRun) -> tuple[dict, Any]:
     """两条核共用的 result / wire 形状（字节已在产物段准备好）。"""
     spec = st.spec
     jid, manifest, iter_info = spec.jid, spec.manifest, spec.iter_info

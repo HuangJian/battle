@@ -13,6 +13,7 @@ import pytest
 
 from worker.bc_config import BcCourseConfig, bc_corpus_identity_fp
 from worker.bc_corpus import (
+    CorpusPolicySpec,
     apply_corpus_policy,
     fixed_data_fp,
     load_shards,
@@ -154,12 +155,14 @@ def test_ratio_keeps_all_wins_and_caps_nonwins(tmp_path: Path) -> None:
         _shard(tmp_path, 0, i, "timeout")
 
     event = apply_corpus_policy(
-        tmp_path,
-        policy="ratio",
-        corpus_fp="cfp",
-        it=1,
-        target={"win": 0.7, "loss": 0.2, "timeout": 0.1},
-        log=lambda _m: None,
+        CorpusPolicySpec(
+            data_dir=tmp_path,
+            policy="ratio",
+            corpus_fp="cfp",
+            it=1,
+            target={"win": 0.7, "loss": 0.2, "timeout": 0.1},
+            log=lambda _m: None,
+        )
     )
     assert event["collected"] == {"win": 3, "loss": 4, "timeout": 2}
     # N = 3/0.7 = 4.2857；loss=round(0.857)=1，timeout=round(0.428)=0
@@ -191,26 +194,30 @@ def test_ratio_scope_stage_vs_global(tmp_path: Path) -> None:
     make(tmp_path / "stage", 0, 1, 3)
     make(tmp_path / "stage", 1, 1, 0)
     stage = apply_corpus_policy(
-        tmp_path / "stage",
-        policy="ratio",
-        corpus_fp="cfp",
-        it=1,
-        target={"win": 0.5, "loss": 0.5, "timeout": 0.0},
-        scope="stage",
-        log=lambda _m: None,
+        CorpusPolicySpec(
+            data_dir=tmp_path / "stage",
+            policy="ratio",
+            corpus_fp="cfp",
+            it=1,
+            target={"win": 0.5, "loss": 0.5, "timeout": 0.0},
+            scope="stage",
+            log=lambda _m: None,
+        )
     )
     assert stage["kept"] == {"win": 2, "loss": 1, "timeout": 0}
 
     make(tmp_path / "global", 0, 1, 3)
     make(tmp_path / "global", 1, 1, 0)
     glob = apply_corpus_policy(
-        tmp_path / "global",
-        policy="ratio",
-        corpus_fp="cfp",
-        it=1,
-        target={"win": 0.5, "loss": 0.5, "timeout": 0.0},
-        scope="global",
-        log=lambda _m: None,
+        CorpusPolicySpec(
+            data_dir=tmp_path / "global",
+            policy="ratio",
+            corpus_fp="cfp",
+            it=1,
+            target={"win": 0.5, "loss": 0.5, "timeout": 0.0},
+            scope="global",
+            log=lambda _m: None,
+        )
     )
     assert glob["kept"] == {"win": 2, "loss": 2, "timeout": 0}
 
@@ -220,22 +227,26 @@ def test_ratio_is_deterministic_and_resume_safe(tmp_path: Path) -> None:
     for i in range(1, 7):
         _shard(tmp_path, 0, i, "lives_exhausted")
     first = apply_corpus_policy(
-        tmp_path,
-        policy="ratio",
-        corpus_fp="cfp",
-        it=1,
-        target={"win": 1.0, "loss": 0.0, "timeout": 0.0},
-        log=lambda _m: None,
+        CorpusPolicySpec(
+            data_dir=tmp_path,
+            policy="ratio",
+            corpus_fp="cfp",
+            it=1,
+            target={"win": 1.0, "loss": 0.0, "timeout": 0.0},
+            log=lambda _m: None,
+        )
     )
     assert first["kept"]["loss"] == 0
     # 二次调用（模拟断点续跑）不会把已 skip 的局重新选回来，也不会解除 marker。
     second = apply_corpus_policy(
-        tmp_path,
-        policy="ratio",
-        corpus_fp="cfp",
-        it=1,
-        target={"win": 1.0, "loss": 0.0, "timeout": 0.0},
-        log=lambda _m: None,
+        CorpusPolicySpec(
+            data_dir=tmp_path,
+            policy="ratio",
+            corpus_fp="cfp",
+            it=1,
+            target={"win": 1.0, "loss": 0.0, "timeout": 0.0},
+            log=lambda _m: None,
+        )
     )
     assert second["kept"]["loss"] == 0
     skipped = [
@@ -294,11 +305,13 @@ def test_all_keeps_valid_outcomes_but_drops_invalid(tmp_path: Path) -> None:
     _shard(tmp_path, 0, 2, "timeout")
     _shard(tmp_path, 0, 3, "error")
     event = apply_corpus_policy(
-        tmp_path,
-        policy="all",
-        corpus_fp="cfp",
-        it=1,
-        log=lambda _m: None,
+        CorpusPolicySpec(
+            data_dir=tmp_path,
+            policy="all",
+            corpus_fp="cfp",
+            it=1,
+            log=lambda _m: None,
+        )
     )
     assert event["kept"] == {"win": 1, "loss": 0, "timeout": 1}
     assert event["invalid_skipped"] == 1

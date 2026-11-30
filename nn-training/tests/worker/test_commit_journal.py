@@ -278,7 +278,7 @@ def test_snapshot_records_why_the_rss_probe_failed(
     def _boom(errors=None):
         raise OSError("/proc/self/status 不可读")
 
-    monkeypatch.setattr(forensics, "_rss_mb_posix", _boom)
+    monkeypatch.setattr(forensics, "probe_rss", _boom)
     snap = forensics.snapshot("oom-check", paths=[tmp_path])
     assert snap["rss_mb"] == 0.0 and snap["rss_peak_mb"] == 0.0
     # 取键即断言（缺 `rss` 会 KeyError）；前缀判据钉住「成因类型」而不钉文案全文。
@@ -295,7 +295,7 @@ def test_rss_mb_never_raises_even_when_the_probe_explodes(monkeypatch) -> None:
     def _boom(errors=None):
         raise RuntimeError("probe bug")
 
-    monkeypatch.setattr(forensics, "_rss_mb_posix", _boom)
+    monkeypatch.setattr(forensics, "probe_rss", _boom)
     assert forensics.rss_mb() == (0.0, 0.0)
 
 
@@ -326,7 +326,7 @@ def test_log_line_names_the_fields_that_could_not_be_measured(
     def _boom(errors=None):
         raise OSError("/proc/self/status 不可读")
 
-    monkeypatch.setattr(forensics, "_rss_mb_posix", _boom)
+    monkeypatch.setattr(forensics, "probe_rss", _boom)
     forensics.log_snapshot("t", tmp_path / "tl.jsonl")
     assert capsys.readouterr().out.count("probe_errors=rss") == 1
 

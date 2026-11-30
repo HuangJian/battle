@@ -410,7 +410,7 @@ def probe_hub(hub: str, token: str, log: Callable[[str], None], timeout: float =
         req = urllib.request.Request(
             hub.rstrip("/") + "/ping", headers=_headers(token)
         )
-        with _build_opener().open(req, timeout=timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=timeout) as resp:
             resp.read(1)
         return True
     except urllib.error.HTTPError as e:

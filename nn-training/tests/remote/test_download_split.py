@@ -1,12 +1,12 @@
 """拆分的**契约守卫**：下载簇永住 `remote/download.py`（S4 第七刀，2026-09-23）。
 
 搬走的组（252 行）：`_progress_logger` · `download_payload` · `download_code` ·
-`download_ts_code` · `download_blob` · `_cache_blob` · `_resolve_blob` · `_ensure_ts_code`。
+`download_ts_code` · `download_blob` · `_cache_blob` · `resolve_blob` · `ensure_ts_code`。
 `remote/worker.py` 2579 → 2348 行。
 
 **S4 第十二刀（2026-09-24）扩到「物料落地三兄弟」**：`_ensure_payload`（payload → 清场重建
 `work_dir/<jid>/` + 解 shard）与 `_ensure_code`（code.zip → `code_cache/<sha>/` + `sys.path[0]`）
-从 `run_job` 整段搬进本模块，与原有的 `_ensure_ts_code` 并列。`worker.py` **1039 → 1033**
+从 `run_job` 整段搬进本模块，与原有的 `ensure_ts_code` 并列。`worker.py` **1039 → 1033**
 （净减不多：搬走 69 行，换回的是三兄弟的**返回值解包**与两条转发注释）；`download.py` 313 → 519。
 
 本文件钉六件事：
@@ -16,7 +16,7 @@
    `remote.bulk_sched`（全向下），不得 import `remote.worker`；
 3. **转发同一对象**；
 4. **顶层无新增可变容器**；
-5. ✭ **注入点分档（本刀的主坑）**：`_resolve_blob` 调 `download_blob` 是**组内互调**，
+5. ✭ **注入点分档（本刀的主坑）**：`resolve_blob` 调 `download_blob` 是**组内互调**，
    在本模块命名空间解析 ⇒ 必须 patch `remote.download`；而**宿主**（`run_job` /
    `_prefetch_fill`）调的 `download_*` 仍按**裸名字**解析在**各自所在的宿主模块** ⇒
    `run_job` ⇒ patch `remote.worker`；`_prefetch_fill` ⇒ patch `remote.job_round`
@@ -45,7 +45,7 @@ if str(ROOT) not in sys.path:
 import remote.download as download_mod
 import remote.worker as worker_mod
 from common.protocol import BLOB_OPT, ProtocolError, RetryableError
-from remote.download import BlobAsk, CodeAsk
+from remote.download import BlobAsk, CodeAsk, PayloadAsk
 from tests.helpers import remote_dag as dag
 from tests.helpers import source_scan
 
@@ -61,16 +61,16 @@ MOVED_NAMES = {
     "_cache_blob",
     "_ensure_code",
     "_ensure_payload",
-    "_ensure_ts_code",
+    "ensure_ts_code",
     "_progress_logger",
-    "_resolve_blob",
+    "resolve_blob",
     "download_blob",
     "download_code",
     "download_payload",
     "download_ts_code",
 }
 #: 物料落地三兄弟（宿主 `run_job` 按裸名字读它们 ⇒ 它们是**活**的 `remote.worker` 转发名）。
-LANDING_NAMES = ("_ensure_payload", "_ensure_code", "_ensure_ts_code")
+LANDING_NAMES = ("_ensure_payload", "_ensure_code", "ensure_ts_code")
 ALLOWED_IMPORTS = {
     # ★ 2026-10-30（用户口径「准备完成行只留必要读数」）：`common.logutil`（L0 stdlib-only）
     # 提供**秒数/字节**的紧凑口径（`secs` / `kb`）——两处各写一种小数位就是两种口径。
@@ -147,7 +147,7 @@ def test_download_has_no_top_level_mutable_container() -> None:
 
 
 def test_intra_module_seam_is_the_download_module(monkeypatch, tmp_path: Path) -> None:
-    """✭ 组内互调：`_resolve_blob` → `download_blob` 解析在 **`remote.download`**。
+    """✭ 组内互调：`resolve_blob` → `download_blob` 解析在 **`remote.download`**。
 
     「把 `remote.worker.download_blob` 换成炸弹、`remote.download.download_blob` 返回真字节」
     必须仍然成功——反过来（只 patch worker）就是本步最容易犯的静默错误。
@@ -158,7 +158,7 @@ def test_intra_module_seam_is_the_download_module(monkeypatch, tmp_path: Path) -
         worker_mod, "download_blob", lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏"))
     )
     monkeypatch.setattr(download_mod, "download_blob", lambda *a, **k: raw)
-    got, hit, src = download_mod._resolve_blob(
+    got, hit, src = download_mod.resolve_blob(
         BlobAsk(blob_root=tmp_path / "blob_cache",
         name=BLOB_OPT,
         sha=sha,
@@ -210,7 +210,7 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
     """宿主侧相反档位：裸名字解析在**调用点所在的模块**。
 
     * `land_materials`（`remote/job_shell.py`，2026-11-18 从 `run_job` 搬出）只读
-      **物料落地三兄弟**——`download_payload` / `download_code` 的调用点已随第十二刀
+      公开物料端口 `MATERIALS`——`download_payload` / `download_code` 的调用点已随第十二刀
       进了 `remote.download` ⇒ 对它们 patch `remote.worker` / `remote.job_shell` 都**静默失效**；
     * `_prefetch_fill`（第十刀搬到 `remote/job_round.py`）仍读 `download_payload` ⇒
       `tests/remote/test_soft_hold_prefetch.py` 要 patch `remote.job_round`。
@@ -222,9 +222,10 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
     assert set(host) == {"land_materials", "run_iter_phase"}, (
         f"job_shell.py 的 `download_*` 宿主变了：{set(host)}"
     )
-    for name in ("_ensure_payload", "_ensure_code", "_ensure_ts_code"):
-        owner = "run_iter_phase" if name == "_ensure_ts_code" else "land_materials"
-        assert name in host[owner], f"{owner} 不再读 {name}（落地搬走了吗？）"
+    assert "MATERIALS" in host["land_materials"], "land_materials 不再读公开物料端口"
+    assert "ensure_ts_code" in host["run_iter_phase"], "run_iter_phase 不再读 ensure_ts_code"
+    for name in ("_ensure_payload", "_ensure_code"):
+        assert name not in host["land_materials"], f"land_materials 绕过端口直读 {name}"
     for name in ("download_payload", "download_code"):
         assert name not in host["land_materials"], (
             f"land_materials 又直接读 {name} 了——物料落地应当只在 remote.download 里发生"
@@ -247,6 +248,7 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
     另抄一段内联逻辑而不碰任何名字表，AST 级的「不许有调用点」两种都挡。
     """
     called: dict[str, set[str]] = {}
+    port_calls: set[str] = set()
     for node in _tree(SHELL_FILE).body:
         if not isinstance(node, ast.FunctionDef) or node.name not in {
             "land_materials",
@@ -258,15 +260,24 @@ def test_run_job_no_longer_calls_any_download_helper() -> None:
             for n in ast.walk(node)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
         }
+        if node.name == "land_materials":
+            port_calls = {
+                ast.unparse(n.func)
+                for n in ast.walk(node)
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and ast.unparse(n.func).startswith("MATERIALS.")
+            }
     assert called, "没找到 land_materials / run_iter_phase"
     for func, names in called.items():
         stray = sorted(
-            n for n in names if n.startswith("download_") or n in {"_cache_blob", "_resolve_blob"}
+            n for n in names if n.startswith("download_") or n in {"_cache_blob", "resolve_blob"}
         )
         assert stray == [], f"{func} 里还有下载/缓存的调用点：{stray}——物料落地应当在 _ensure_* 里"
     for name in ("_ensure_payload", "_ensure_code"):
-        assert name in called["land_materials"], f"land_materials 没有调 {name}"
-    assert "_ensure_ts_code" in called["run_iter_phase"], "run_iter_phase 没有调 _ensure_ts_code"
+        assert name not in called["land_materials"], f"land_materials 绕过端口直调 {name}"
+    assert {"MATERIALS.ensure_payload", "MATERIALS.ensure_code"} <= port_calls
+    assert "ensure_ts_code" in called["run_iter_phase"], "run_iter_phase 没有调 ensure_ts_code"
 
 
 def test_landing_call_sites_pass_every_parameter() -> None:
@@ -277,18 +288,22 @@ def test_landing_call_sites_pass_every_parameter() -> None:
     """
     import inspect
 
+    from remote import job_shell as shell_mod
+
     sigs = {
-        name: inspect.signature(getattr(download_mod, name))
-        for name in ("_ensure_payload", "_ensure_code")
+        "MATERIALS.ensure_payload": inspect.signature(shell_mod.MATERIALS.ensure_payload),
+        "MATERIALS.ensure_code": inspect.signature(shell_mod.MATERIALS.ensure_code),
     }
     seen: set[str] = set()
     for node in _tree(SHELL_FILE).body:
         if not isinstance(node, ast.FunctionDef) or node.name != "land_materials":
             continue
         for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
-            if not isinstance(call.func, ast.Name) or call.func.id not in sigs:
+            if not isinstance(call.func, ast.Attribute):
                 continue
-            func = call.func.id
+            func = ast.unparse(call.func)
+            if func not in sigs:
+                continue
             seen.add(func)
             params = list(sigs[func].parameters)
             positional = [
@@ -304,7 +319,7 @@ def test_landing_call_sites_pass_every_parameter() -> None:
                 f"{func} 的形参没被完整覆盖：漏了 {sorted(set(params) - covered)}；"
                 f"多传/打错名 {sorted(covered - set(params))}"
             )
-    assert seen == {"_ensure_payload", "_ensure_code"}, f"land_materials 没调全落地函数：{seen}"
+    assert seen == set(sigs), f"land_materials 没调全落地端口：{seen}"
 
 
 def test_payload_and_code_downloads_resolve_in_this_module(monkeypatch, tmp_path: Path) -> None:
@@ -335,7 +350,15 @@ def test_payload_and_code_downloads_resolve_in_this_module(monkeypatch, tmp_path
     manifest = {"payload_sha256": "0" * 64, "code_sha256": "1" * 64}
     with pytest.raises(RetryableError):
         download_mod._ensure_payload(
-            "http://hub", "t", "j1", manifest, tmp_path, preloaded=None, log=lambda _m: None
+            PayloadAsk(
+                base_url="http://hub",
+                token="t",
+                jid="j1",
+                manifest=manifest,
+                work_dir=tmp_path,
+                preloaded=None,
+                log=lambda _m: None,
+            )
         )
     with pytest.raises(RetryableError):
         download_mod._ensure_code(
@@ -421,13 +444,15 @@ def test_staged_payload_is_adopted_without_download_or_unpack(
     monkeypatch.setattr(download_mod, "download_payload", _boom)
     monkeypatch.setattr(download_mod, "unpack_payload_or_fail", _boom)
     landed = download_mod._ensure_payload(
-        "http://hub",
-        "t",
-        "j1",
-        {"payload_sha256": "x" * 64},
-        tmp_path,
-        preloaded={"staged_dir": str(staged), "payload_nbytes": 4242, "unpack_sec": 3.3},
-        log=lambda _m: None,
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j1",
+            manifest={"payload_sha256": "x" * 64},
+            work_dir=tmp_path,
+            preloaded={"staged_dir": str(staged), "payload_nbytes": 4242, "unpack_sec": 3.3},
+            log=lambda _m: None,
+        )
     )
     assert landed.staged is True
     assert landed.payload_nbytes == 4242 and landed.dl_sec == 0.0 and landed.unpack_sec == 3.3
@@ -445,17 +470,19 @@ def test_staged_payload_missing_falls_back_to_the_critical_download(
     monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
     logs: list[str] = []
     landed = download_mod._ensure_payload(
-        "http://hub",
-        "t",
-        "j2",
-        {"payload_sha256": hashlib.sha256(packed).hexdigest()},
-        tmp_path,
-        preloaded={
-            "staged_dir": str(tmp_path / "gone" / "shards"),
-            "payload_nbytes": 1,
-            "unpack_sec": 1.0,
-        },
-        log=logs.append,
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j2",
+            manifest={"payload_sha256": hashlib.sha256(packed).hexdigest()},
+            work_dir=tmp_path,
+            preloaded={
+                        "staged_dir": str(tmp_path / "gone" / "shards"),
+                        "payload_nbytes": 1,
+                        "unpack_sec": 1.0,
+                    },
+            log=logs.append,
+        )
     )
     assert landed.staged is False and landed.payload_nbytes == len(packed)
     assert (landed.job_dir / "payload.tar.xz").exists(), "回退后必须走字节路径（写 payload + 解包）"
@@ -522,13 +549,15 @@ def test_payload_nbytes_equals_the_byte_length_on_the_byte_path(
     packed = _packed(tmp_path, tag="nb")
     monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
     landed = download_mod._ensure_payload(
-        "http://hub",
-        "t",
-        "j3",
-        {"payload_sha256": hashlib.sha256(packed).hexdigest()},
-        tmp_path,
-        preloaded=None,
-        log=lambda _m: None,
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="j3",
+            manifest={"payload_sha256": hashlib.sha256(packed).hexdigest()},
+            work_dir=tmp_path,
+            preloaded=None,
+            log=lambda _m: None,
+        )
     )
     assert landed.staged is False and landed.payload_nbytes == len(packed)
 

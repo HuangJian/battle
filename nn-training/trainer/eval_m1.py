@@ -121,7 +121,7 @@ def parse_eval_course_jsonl(text: str) -> dict:
     `win` 字段算（`outcome` 列是终局原因：win/base_destroyed/timeout/…）。
 
     ⚠ `stageId` 保持 2000+ 的自定义关 id 原值——账本 `pairs` 与 settle 都用这个
-    口径（`_eval_stage_ids` 给的是 2000-2034），减 2000 会让逐局行与 pairs 对不上、
+    口径（`eval_stage_ids` 给的是 2000-2034），减 2000 会让逐局行与 pairs 对不上、
     `landed` 判空 → eval_summary 永远 settle 不出来。`stageName` 供追溯。
 
     2026-11-29：这里**不再做第二道字段白名单**。逐局行原样透传给
@@ -177,7 +177,7 @@ def parse_eval_course_jsonl(text: str) -> dict:
 CLEAN_EVAL_MAX_RETRY = 3
 
 
-def _eval_stage_ids(args) -> list[int]:
+def eval_stage_ids(args) -> list[int]:
     """课程声明的干净评估关集（`--eval-stages`，如 `2000-2034`）。
 
     空/不可解析 ⇒ `[]`（调用方回落 legacy 面板并响亮记一行——**不静默**换语料）。
@@ -194,7 +194,7 @@ def _eval_stage_ids(args) -> list[int]:
         return []
 
 
-def _write_eval_stage_json(args, stage_ids: list[int]) -> Path | None:
+def write_eval_stage_json(args, stage_ids: list[int]) -> Path | None:
     """把课程的逐关 `stageJson` 写成一个 JSON 数组文件（第 i 项 ↔ stage id `2000+i`）。
 
     `tools/sim/m1-eval.ts --stage-json-file` 与 `export-godai-labels.ts` 同一惯例。
@@ -253,7 +253,7 @@ def _clean_eval_plan(
     bun: str, rl_path: str, args, it: int
 ) -> tuple[list[str], list[tuple[int, int]], str]:
     """(cmd, pairs, panel)：语料池 + 统一入口 argv。纯组装（无 IO 副作用，
-    除 `_write_eval_stage_json` 写 stageJson 辅助文件），可单测。
+    除 `write_eval_stage_json` 写 stageJson 辅助文件），可单测。
 
     a-fixed 面板：stage = 课程 eval_stages（2000+），seed = a_eval_seed_list 前缀；
     eval-course 用 `--games=关数×种子数 --seed0=前缀首值` 覆盖同一批 (stage,seed)。
@@ -262,8 +262,8 @@ def _clean_eval_plan(
     seeds = args.eval_seeds
     policy = "goal" if args.goal else intent_eval_policy(rl_path)
     target_mode = str(getattr(args, "intent_target", "nearest") or "nearest")
-    stage_ids = _eval_stage_ids(args)
-    sj_path = _write_eval_stage_json(args, stage_ids) if stage_ids else None
+    stage_ids = eval_stage_ids(args)
+    sj_path = write_eval_stage_json(args, stage_ids) if stage_ids else None
     course_path = _clean_eval_course_path(args)
     cmd_base = [bun, "tools/sim/eval-course-ckpt.ts", "--policy", policy, "--weights", rl_path]
     if sj_path is not None and course_path:
@@ -410,12 +410,21 @@ def _ledger_pairs(eval_log: Path, wver16: str, it: int) -> set[tuple[int, int]]:
 
 
 def dispatch_eval_bg_m1(
-    bun: str, rl_path: str, args, it: int, jsonl_path: Path, baseline: float
+    bun: str,
+    rl_path: str,
+    args,
+    it: int,
+    jsonl_path: Path,
+    baseline: float,
+    *,
+    runner=None,
 ) -> threading.Thread:
     """干净评估后台线程（流式 on_ppo_started / 串行 rollout 收官后触发）：跑
     m1-eval → 逐局行进 `eval_log.jsonl` → **同一账本**里的 `eval_summary`（settle 口径）。
     返回线程句柄，主循环在 jsonl 写回前 join（与 eval_dispatch.dispatch_eval_bg
     同语义）。
+
+    `runner` 是执行器注入点（透传 `run_clean_eval(_runner=…)`；测试用，缺省走真子进程）。
 
     2026-11-29（plan/intent-course-full-metrics §2.2）：summary 不再写
     `training_log.jsonl`、也不再手搓 4 个字段 —— 统一由
@@ -431,7 +440,7 @@ def dispatch_eval_bg_m1(
     def _body() -> None:
         try:
             t_eval_start = rt.clock()
-            er = run_clean_eval(bun, rl_path, args, it)
+            er = run_clean_eval(bun, rl_path, args, it, _runner=runner)
             ev = er.get("winRate")
             delta = (ev - baseline) if ev is not None else None
             eval_log = Path(jsonl_path).parent / "eval_log.jsonl"

@@ -130,9 +130,9 @@ def test_pool_probe_skips_scripts_that_cannot_serve(tmp_path, monkeypatch) -> No
     built: list[str] = []
     real_make = serve_pool.make_pool
 
-    def spy_make(bun, ts_dir, workers, log_fn, **kw):
-        built.append(str(kw.get("for_script")))
-        return real_make(bun, ts_dir, workers, log_fn, **kw)
+    def spy_make(spec):
+        built.append(str(spec.for_script))
+        return real_make(spec)
 
     monkeypatch.setattr(serve_pool, "make_pool", spy_make)
     # 真跑一局太贵（intent 模式要 replan 参数）——只钉「探针按真 argv 选脚本」这一步：
@@ -163,8 +163,10 @@ def test_local_pool_is_built_on_the_homogeneous_entry(tmp_path, monkeypatch) -> 
         def close(self) -> None:
             pass
 
-    def spy_make(bun, ts_dir, workers, log_fn, **kw):
-        seen.append({"entry_default": serve_pool.SERVE_ANY_SCRIPT, "for_script": kw.get("for_script")})
+    def spy_make(spec):
+        seen.append(
+            {"entry_default": serve_pool.SERVE_ANY_SCRIPT, "for_script": spec.for_script}
+        )
         return FakePool()
 
     monkeypatch.setattr(serve_pool, "make_pool", spy_make)

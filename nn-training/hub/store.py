@@ -404,3 +404,7 @@ class _JobStore(
         """转发到 `LeaseBook.mark_completed`（B7-P2）。"""
         self.leases.mark_completed(job_id)
 
+
+def make_job_store(job_root: str | Path, jsonl_path: str | Path) -> _JobStore:
+    """Public construction boundary for the disk-backed job store."""
+    return _JobStore(job_root, jsonl_path)

@@ -52,6 +52,8 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -154,17 +156,27 @@ def serve_capable(argv: list[str]) -> bool:
     return any(entry.rsplit("/", 1)[-1] == base for entry in SERVE_CAPABLE_SCRIPTS)
 
 
-def make_pool(
-    bun: str,
-    ts_dir: str | Path,
-    workers: int,
-    log=lambda msg: None,
-    *,
-    for_script: str | None = None,
-    entry: str = SERVE_ANY_SCRIPT,
-    ready_timeout_sec: float = READY_TIMEOUT_SEC,
-    fixed_mode: str | None = None,
-) -> ServePool | None:
+@dataclass(frozen=True, kw_only=True)
+class PoolBuildSpec:
+    """`make_pool` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`for_script`（准入判据）与 `entry`（池的入口）是相邻的两个路径字符串 ——
+    互换后「哪条腿」与「起什么」同时错位，而两条腿共用的那个入口恰好也能跑起来 ⇒
+    **不抛**、只是准入按错脚本判；`ready_timeout_sec`（float）与 `workers`（int）相邻，
+    互换后等 8 秒/起 20 个 worker，池照样建出来。
+    """
+
+    bun: str
+    ts_dir: str | Path
+    workers: int
+    log: Callable[[str], None] = lambda _m: None
+    for_script: str | None = None
+    entry: str = SERVE_ANY_SCRIPT
+    ready_timeout_sec: float = READY_TIMEOUT_SEC
+    fixed_mode: str | None = None
+
+
+def make_pool(spec: PoolBuildSpec) -> ServePool | None:
     """两件**便宜且确定**的事，不靠试：开关开着、且本条腿要跑的导出器在准入名单内。
 
     ⚠ `for_script` 不是「池是哪种 worker」，而是「**本轮要池化的是哪条腿**」：池永远是同一个
@@ -177,6 +189,9 @@ def make_pool(
     池的**生命周期由调用方拥有**：rollout = 一个 job（= 一个权重版本）；eval = 一轮评估
     （`run_cloud_eval`）。用 `with` 或 try/finally 保证 `close()`（否则留下常驻进程）。
     """
+    bun, ts_dir, workers, log = spec.bun, spec.ts_dir, spec.workers, spec.log
+    for_script, entry, fixed_mode = spec.for_script, spec.entry, spec.fixed_mode
+    ready_timeout_sec = spec.ready_timeout_sec
     if not pool_enabled():
         return None
     if for_script is None or not serve_capable([str(for_script)]):
@@ -206,20 +221,22 @@ def pool_for_bundle(
       * `fixed_mode='conv'`——`SERVE_MODE_BY_SCRIPT` 的值域必须与 `serve-any.ts::SERVE_MODES`
         逐字相同，不能为一个不进同质入口的脚本加键。
 
-    ⚠ 入口与 cwd 必须是**绝对路径**：`ServePool._spawn` 把 `entry` 拼在 `ts_dir` 后面、又拿
+    ⚠ 入口与 cwd 必须是**绝对路径**：`ServePool.spawn` 把 `entry` 拼在 `ts_dir` 后面、又拿
     `ts_dir` 当 cwd，相对路径会按 cwd 再解析一次 ⇒ 起不来且 `start()` 只返回 0（静默回退）。
 
     建不起来/一个都没就绪 ⇒ 返回 None（调用方走逐 shard 一次性 spawn：只慢不错）。
     """
     bundle_dir = Path(converter).resolve().parent
     pool = make_pool(
-        runtime,
-        bundle_dir,
-        max(1, int(workers)),
-        log,
-        for_script=str(converter),
-        entry=Path(converter).name,
-        fixed_mode=_BUNDLE_MODE,
+        PoolBuildSpec(
+            bun=runtime,
+            ts_dir=bundle_dir,
+            workers=max(1, int(workers)),
+            log=log,
+            for_script=str(converter),
+            entry=Path(converter).name,
+            fixed_mode=_BUNDLE_MODE,
+        )
     )
     if pool is None:
         return None
@@ -361,7 +378,7 @@ class ServePool:
 
     # ---------------- 生命周期 ----------------
 
-    def _spawn(self) -> _Worker | None:
+    def spawn(self) -> _Worker | None:
         argv0 = str(self.ts_dir / self.entry)
         try:
             proc = subprocess.Popen(
@@ -407,7 +424,7 @@ class ServePool:
         while attempted < self.max_workers and time.time() < deadline:
             batch: list[_Worker] = []
             for _ in range(min(SPAWN_BATCH_SIZE, self.max_workers - attempted)):
-                w = self._spawn()
+                w = self.spawn()
                 if w is None:
                     break
                 batch.append(w)
@@ -521,7 +538,7 @@ class ServePool:
                 or len(self._workers) >= self.max_workers
             ):
                 return None
-        fresh = self._spawn()
+        fresh = self.spawn()
         if fresh is None:
             return None
         budget = self.ready_timeout_sec

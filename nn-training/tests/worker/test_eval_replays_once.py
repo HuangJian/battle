@@ -334,7 +334,7 @@ def test_main_crash_writes_fail_manifest_with_reason_prefix_and_returns_4(
     def boom(_args: object, _manifest: Path) -> int:
         raise RuntimeError("权重文件坏了")
 
-    monkeypatch.setattr(mod, "_export", boom)
+    monkeypatch.setattr(mod, "export_replays", boom)
     games = tmp_path / "games.json"
     games.write_text(json.dumps([{"stage": 1, "seed": 2}]), encoding="utf-8")
     manifest = tmp_path / "replay-export.json"

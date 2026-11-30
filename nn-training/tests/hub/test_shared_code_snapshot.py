@@ -15,15 +15,16 @@ from pathlib import Path
 
 import pytest
 
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import make_hub_queue
+from hub.store import make_job_store
 from remote import code_snapshot as cs
+from tests.helpers.hub_handler_probe import Probe
 
 
-def _store(root: Path, course: str) -> _JobStore:
+def _store(root: Path, course: str):
     traj = root / course
     traj.mkdir(parents=True, exist_ok=True)
-    return _JobStore(traj / "remote-jobs", traj / "training_log.jsonl")
+    return make_job_store(traj / "remote-jobs", traj / "training_log.jsonl")
 
 
 def _legacy_code_zip(root: Path, course: str, payload: bytes) -> Path:
@@ -63,11 +64,11 @@ def _write_snapshot(d: Path, payload: bytes = b"snapshot-code") -> Path:
 
 
 @pytest.fixture
-def hub(tmp_path: Path) -> tuple[_HubQueue, Path]:
+def hub(tmp_path: Path):
     root = tmp_path / "traj"
     _legacy_code_zip(root, "a", b"legacy-a")
     _legacy_code_zip(root, "b", b"legacy-b")
-    return _HubQueue({"a": _store(root, "a"), "b": _store(root, "b")}, order=["a", "b"]), root
+    return make_hub_queue({"a": _store(root, "a"), "b": _store(root, "b")}, order=["a", "b"]), root
 
 
 def test_snapshot_wins_and_course_arg_stops_mattering(
@@ -151,13 +152,11 @@ def test_shared_ts_code_falls_back_to_legacy_scan(
 
 def test_no_shared_ts_code_means_404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """都没有 ⇒ 读面 `None` + 真 handler 的 404 点名「快照里没有 TS 件」。"""
-    from tests.hub.test_hub_routes_split import _Probe
-
     root = tmp_path / "traj"
-    q = _HubQueue({"a": _store(root, "a")}, order=["a"])
+    q = make_hub_queue({"a": _store(root, "a")}, order=["a"])
     monkeypatch.setenv("BCITY_CODE_SNAPSHOT_DIR", str(tmp_path / "empty"))
     assert q.shared_ts_code_zip() is None
-    rec = _Probe("/ts_code", hub=q).auth(True)
+    rec = Probe("/ts_code", hub=q).auth(True)
     rec._get_shared_ts_code()
     assert len(rec.calls_json) == 1 and rec.calls_json[0][1] == 404
     err = rec.calls_json[0][0]
@@ -172,16 +171,14 @@ def test_no_snapshot_no_legacy_means_404(
     """都没有 ⇒ `None`，且经**真 handler** 的 404 措辞要点名「快照未建立」。
 
     为什么走 handler 而不是读 `blob.py` 源码：判据要落在**行为**上（真假源码文本对不上设计），
-    所以复用 `tests/hub/test_hub_routes_split.py` 的 `_Probe`（真 `HubHandler` 子类，只把
+    所以复用公开 `tests.helpers.hub_handler_probe` 的 `Probe`（真 `HubHandler` 子类，只把
     写出去的方法换成记录）——同一份路由接线，不另造一个假 handler。
     """
-    from tests.hub.test_hub_routes_split import _Probe
-
     root = tmp_path / "traj"
-    q = _HubQueue({"a": _store(root, "a")}, order=["a"])
+    q = make_hub_queue({"a": _store(root, "a")}, order=["a"])
     monkeypatch.setenv("BCITY_CODE_SNAPSHOT_DIR", str(tmp_path / "empty"))
     assert q.shared_code_zip("a") is None
-    rec = _Probe("/code", hub=q).auth(True)
+    rec = Probe("/code", hub=q).auth(True)
     rec._get_shared_code()
     assert len(rec.calls_json) == 1 and rec.calls_json[0][1] == 404
     err = rec.calls_json[0][0]

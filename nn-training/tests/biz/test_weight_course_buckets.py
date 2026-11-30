@@ -85,7 +85,11 @@ def test_post_weights_sends_course_header_from_env(
     rec = _Recorder()
     monkeypatch.setattr(common.distribution, "node_request", rec)
     monkeypatch.setenv(common.distribution.COURSE_ENV, "tiny-a")
-    common.weights_client.post_weights("http://n", "k", "run.3", "s" * 64, b"weights")
+    common.weights_client.post_weights(
+        common.weights_client.PostWeightsSpec(
+            url="http://n", auth_key="k", iter_id="run.3", sha="s" * 64, weights_bytes=b"weights"
+        )
+    )
     assert rec.posts[0]["headers"]["X-Course"] == "tiny-a"
     assert rec.posts[0]["headers"]["X-Kind"] == "rollout"
 
@@ -96,7 +100,11 @@ def test_post_weights_omits_course_header_when_unknown(
     """未知名 = 不发头（旧 agent 见到空头也无从使用，少一个字段少一份歧义）。"""
     rec = _Recorder()
     monkeypatch.setattr(common.distribution, "node_request", rec)
-    common.weights_client.post_weights("http://n", "k", "run.3", "s" * 64, b"weights")
+    common.weights_client.post_weights(
+        common.weights_client.PostWeightsSpec(
+            url="http://n", auth_key="k", iter_id="run.3", sha="s" * 64, weights_bytes=b"weights"
+        )
+    )
     assert "X-Course" not in rec.posts[0]["headers"]
 
 
@@ -107,7 +115,16 @@ def test_post_weights_explicit_empty_course_beats_env(
     rec = _Recorder()
     monkeypatch.setattr(common.distribution, "node_request", rec)
     monkeypatch.setenv(common.distribution.COURSE_ENV, "tiny-a")
-    common.weights_client.post_weights("http://n", "k", "run.3", "s" * 64, b"weights", course="")
+    common.weights_client.post_weights(
+        common.weights_client.PostWeightsSpec(
+            url="http://n",
+            auth_key="k",
+            iter_id="run.3",
+            sha="s" * 64,
+            weights_bytes=b"weights",
+            course="",
+        )
+    )
     assert "X-Course" not in rec.posts[0]["headers"]
 
 
@@ -116,7 +133,9 @@ def test_precheck_hit_skips_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
     rec = _Recorder(get_body={"cached": True})
     monkeypatch.setattr(common.distribution, "node_request", rec)
     monkeypatch.setenv(common.distribution.COURSE_ENV, "tiny-a")
-    mode = common.weights_client.post_weights_cached("http://n", "k", "run.3", "ab" * 32, b"x" * 1000)
+    mode = common.weights_client.post_weights_cached(
+        "http://n", "k", "run.3", "ab" * 32, b"x" * 1000
+    )
     assert mode == "cached"
     assert len(rec.posts) == 0, "命中还上传 = 白传 ~0.5MB"
     assert rec.query(rec.gets[0])["sha"] == ["ab" * 32]
@@ -126,7 +145,9 @@ def test_precheck_hit_skips_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_precheck_miss_posts_once(monkeypatch: pytest.MonkeyPatch) -> None:
     rec = _Recorder(get_body={"cached": False})
     monkeypatch.setattr(common.distribution, "node_request", rec)
-    mode = common.weights_client.post_weights_cached("http://n", "k", "run.3", "ab" * 32, b"x" * 1000)
+    mode = common.weights_client.post_weights_cached(
+        "http://n", "k", "run.3", "ab" * 32, b"x" * 1000
+    )
     assert mode == "purged"
     assert len(rec.posts) == 1
 
@@ -141,7 +162,10 @@ def test_precheck_unknown_falls_back_to_upload(
     """
     rec = _Recorder(get_status=status)
     monkeypatch.setattr(common.distribution, "node_request", rec)
-    assert common.weights_client.post_weights_cached("http://n", "k", "run.3", "ab" * 32, b"x") == "purged"
+    assert (
+        common.weights_client.post_weights_cached("http://n", "k", "run.3", "ab" * 32, b"x")
+        == "purged"
+    )
     assert len(rec.posts) == 1
 
 

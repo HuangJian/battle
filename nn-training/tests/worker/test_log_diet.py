@@ -9,7 +9,7 @@
   ② `ppo/engine.ppo_update(progress=…)`：epoch 行 + 收尾行 → 一行；不传时逐字不变；
   ③ `worker/iter_rollout.run_iter_rollout`：轮设置/看门狗/池/进度/收尾/单局耗时 → 一行，
      **中断时也要打**（否则「为什么被杀了」无从归因）；
-  ④ `remote/worker` 侧的两个攒行出口（`prune_job_dirs` / `_ensure_ts_code`）。
+  ④ `remote/worker` 侧的两个攒行出口（`prune_job_dirs` / `ensure_ts_code`）。
 
 断言一律看**可观察行为**（打了什么行、哪一行里有什么），不看源码行号。
 """
@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -26,7 +27,12 @@ import pytest
 # 它读的是**本模块**全局的 discover_shards / log ⇒ monkeypatch 必须打在 np_core 上，
 # 打在 ppo.common 上会是**静默空操作**（名字还在、没人在读）。
 import worker.ppo.np_core as C
+from common import game_watch
 from common.log_bundle import LogBundle
+from remote.download import TsCodeAsk
+from tests.helpers.iter_exec import stub_exec
+from tests.helpers.iter_fixtures import STUB_FLAKY, STUB_HANG, one_game_spec, ts_zip
+from tests.helpers.ppo_fixtures import kick_chunks, kick_models
 from worker.ppo.update_spec import TorchUpdateSpec
 
 
@@ -125,20 +131,20 @@ def test_load_without_bundle_is_byte_for_byte_the_old_output(
 # ------------------------------------------------------- ② epoch 行 + 收尾 → 一行
 
 
-def _engine_rig(monkeypatch: pytest.MonkeyPatch):
+def _engine_rig():
     import worker.ppo.engine as engine
-    from tests.worker.test_ppo_common import _kick_chunks, _kick_models
 
-    torch, model, _m2, _ref = _kick_models()
+    torch, model, _m2, _ref = kick_models()
     opt = torch.optim.Adam(model.parameters(), lr=1e-4)
     msgs: list[str] = []
-    monkeypatch.setattr(engine, "log", msgs.append)
-    return engine, torch, model, opt, _kick_chunks(), msgs
+    return engine, torch, model, opt, kick_chunks(), msgs
 
 
-def test_engine_folds_epochs_into_the_progress_bundle(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_engine_folds_epochs_into_the_progress_bundle(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """epoch 行不再单独打；两个 epoch 只留**最后一个**读数（同一行、位置不变）。"""
-    engine, torch, model, opt, chunks, msgs = _engine_rig(monkeypatch)
+    engine, torch, model, opt, chunks, msgs = _engine_rig()
     b = LogBundle(msgs.append)
     np.random.seed(7)
     engine.ppo_update(
@@ -152,6 +158,9 @@ def test_engine_folds_epochs_into_the_progress_bundle(monkeypatch: pytest.Monkey
             progress_head="job j1: PPO 训练中",
         )
     )
+    printed = capsys.readouterr().out
+    messages = [line.partition(" ")[2] for line in printed.splitlines()]
+    assert not any(message.startswith("[ppo] epoch") for message in messages), printed
     assert not any("epoch 1/2 done" in m for m in msgs), msgs
     assert not any("[ppo] epoch" in m for m in msgs), msgs
     assert b.pending() is True, "没 emit 之前内容必须还攒着（收尾由调用方补 steps/chunks）"
@@ -163,47 +172,59 @@ def test_engine_folds_epochs_into_the_progress_bundle(monkeypatch: pytest.Monkey
     assert msgs[-1].startswith("job j1: PPO done in 12.3s") and "epoch 2/2 done" in msgs[-1]
 
 
-def test_engine_without_bundle_still_logs_per_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_engine_without_bundle_still_logs_per_epoch(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """回退路径（CLI / 旧调用方）：不传 progress 时逐 epoch 一行，逐字不变。"""
-    engine, torch, model, opt, chunks, msgs = _engine_rig(monkeypatch)
+    engine, torch, model, opt, chunks, _msgs = _engine_rig()
     np.random.seed(7)
     engine.ppo_update(
         TorchUpdateSpec(model=model, opt=opt, chunks=chunks, epochs=1, device=torch.device("cpu"))
     )
-    assert any(m.startswith("[ppo] epoch 1/1 done") for m in msgs), msgs
+    printed = capsys.readouterr().out
+    messages = [line.partition(" ")[2] for line in printed.splitlines()]
+    assert any(message.startswith("[ppo] epoch 1/1 done") for message in messages), printed
 
 
-def test_engine_diag_is_one_line_not_one_per_window(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_engine_diag_is_one_line_not_one_per_window(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """XLA 诊断：逐窗口只累计 ⇒ CPU 上（无 diag）也不该出现逐窗口行；源码面由
     `tests/worker/test_xla_step_diag.py::test_diag_is_one_line_at_the_end` 钉住。"""
-    engine, torch, model, opt, chunks, msgs = _engine_rig(monkeypatch)
+    engine, torch, model, opt, chunks, _msgs = _engine_rig()
     np.random.seed(7)
     engine.ppo_update(
         TorchUpdateSpec(model=model, opt=opt, chunks=chunks, epochs=1, device=torch.device("cpu"))
     )
-    assert not any("diag s=" in m for m in msgs), msgs
+    printed = capsys.readouterr().out
+    messages = [line.partition(" ")[2] for line in printed.splitlines()]
+    assert not any(message.startswith("diag s=") for message in messages), printed
 
 
 # ------------------------------------------------- ③ rollout 一轮 → 一行（含中断）
 
 
+def _fast_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    stub_exec(monkeypatch, bun=sys.executable, ver="")
+
+
 def test_iter_round_is_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """成功一轮：**一行**收尾，且设置/进度/单局耗时都在那一行里。"""
-    from tests.remote.test_remote_iter import _STUB_FLAKY, _fast_watchdog, _one_game_spec
     from worker.iter_rollout import run_iter_rollout
     from worker.iter_run import IterRunSpec
 
     _fast_watchdog(monkeypatch)
     marker = tmp_path / "flaky.marker"
     script = tmp_path / "flaky.py"
-    script.write_text(_STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
+    script.write_text(STUB_FLAKY.replace("@MARKER@", str(marker)), encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     run_iter_rollout(
         IterRunSpec(
             job_dir=job_dir,
-            spec=_one_game_spec(tmp_path, script),
+            spec=one_game_spec(script),
             log=msgs.append,
         )
     )
@@ -232,13 +253,12 @@ def test_iter_abort_still_prints_the_watchdog_contract(
 ) -> None:
     """中断（整轮失败）也必须交代现场：看门狗口径 + 已结算到哪一局在同一行。"""
     from common.protocol import RetryableError
-    from tests.remote.test_remote_iter import _STUB_HANG, _fast_watchdog, _one_game_spec
     from worker.iter_rollout import run_iter_rollout
     from worker.iter_run import IterRunSpec
 
     _fast_watchdog(monkeypatch)
     script = tmp_path / "hang.py"
-    script.write_text(_STUB_HANG, encoding="utf-8")
+    script.write_text(STUB_HANG, encoding="utf-8")
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
@@ -246,7 +266,7 @@ def test_iter_abort_still_prints_the_watchdog_contract(
         run_iter_rollout(
             IterRunSpec(
                 job_dir=job_dir,
-                spec=_one_game_spec(tmp_path, script, game_timeout_sec=0.2),
+                spec=one_game_spec(script, game_timeout_sec=0.2),
                 log=msgs.append,
             )
         )
@@ -279,32 +299,35 @@ def test_ts_code_cache_hit_reports_into_the_bundle(tmp_path: Path) -> None:
     """重复的第二轮（同 sha 命中）在 bundle 里留痕，不再单独一行。"""
     import hashlib
 
-    from remote.worker import _ensure_ts_code
-    from tests.remote.test_remote_iter import _ts_zip
+    from remote.worker import ensure_ts_code
 
-    raw = _ts_zip({"tools/sim/export-rl-rollout.ts": "// x"})
+    raw = ts_zip({"tools/sim/export-rl-rollout.ts": "// x"})
     manifest = {"ts_code_sha256": hashlib.sha256(raw).hexdigest()}
     ts_root = tmp_path / "ts_code_cache"
-    _ensure_ts_code(
-        "http://unused",
-        "tok",
-        "j1",
-        manifest,
-        ts_root=ts_root,
-        preloaded={"ts_code_zip": raw},
-        log=lambda _m: None,
+    ensure_ts_code(
+        TsCodeAsk(
+            base_url="http://unused",
+            token="tok",
+            jid="j1",
+            manifest=manifest,
+            ts_root=ts_root,
+            preloaded={"ts_code_zip": raw},
+            log=lambda _m: None,
+        )
     )
     b, lines = _rig()
     logs: list[str] = []
-    _cache, n, hit = _ensure_ts_code(
-        "http://unused",
-        "tok",
-        "j2",
-        manifest,
-        ts_root=ts_root,
-        preloaded=None,
-        log=logs.append,
-        bundle=b,
+    _cache, n, hit = ensure_ts_code(
+        TsCodeAsk(
+            base_url="http://unused",
+            token="tok",
+            jid="j2",
+            manifest=manifest,
+            ts_root=ts_root,
+            preloaded=None,
+            log=logs.append,
+            bundle=b,
+        )
     )
     assert hit is True and n == 0
     assert logs == [], "命中那行也该进 bundle"

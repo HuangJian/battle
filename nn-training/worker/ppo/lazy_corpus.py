@@ -223,33 +223,52 @@ def load_ppo_corpus(spec: PPOCorpusSpec):
     if loader != "lazy":
         raise ValueError(f"ppo_loader={loader!r} 未知（只认 'eager' | 'lazy'）")
     return load_lazy_corpus(
-        data_root,
-        gamma=gamma,
-        lam=lam,
-        normalize_adv=normalize_adv,
-        normalize_ret=normalize_ret,
-        per_stage_quota=per_stage_quota,
-        mb=mb,
-        bundle=bundle,
+        LazyCorpusSpec(
+            data_root=data_root,
+            gamma=gamma,
+            lam=lam,
+            normalize_adv=normalize_adv,
+            normalize_ret=normalize_ret,
+            per_stage_quota=per_stage_quota,
+            mb=mb,
+            bundle=bundle,
+        )
     )
 
 
-def load_lazy_corpus(
-    data_root: str,
-    *,
-    gamma: float = np_core.GAMMA,
-    lam: float = np_core.LAM,
-    normalize_adv: bool = True,
-    normalize_ret: bool = False,
-    per_stage_quota: int = 0,
-    mb: int = 512,
-    bundle: LogBundle | None = None,
-) -> LazyCorpus:
+@dataclass(frozen=True, kw_only=True)
+class LazyCorpusSpec:
+    """`load_lazy_corpus` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`gamma` / `lam` 是相邻的两个 float（折扣 vs GAE λ）—— 互换后 GAE 用错的
+    衰减，训练照跑、loss 照降，只是优势估计悄悄换了口径；`per_stage_quota`（每关步数上限）
+    与 `mb`（minibatch 步数）同为 int，互换后每关配额变 512（mb 的缺省）⇒ 语料被静默截
+    成一小把，日志只会说「有 4 关」。
+    """
+
+    data_root: str
+    gamma: float = np_core.GAMMA
+    lam: float = np_core.LAM
+    normalize_adv: bool = True
+    normalize_ret: bool = False
+    per_stage_quota: int = 0
+    mb: int = 512
+    bundle: LogBundle | None = None
+
+
+def load_lazy_corpus(spec: LazyCorpusSpec) -> LazyCorpus:
     """Discover shards → mmap obs → per-shard GAE → global normalize → `LazyCorpus`.
 
     与 `np_core.load_episodes` 的差异只有「数据住哪」：GAE、配额截断、归一化顺序
     逐字节沿用（同一个 `compute_gae` / `trim_shard_arrays` 实现）。
     """
+    data_root = spec.data_root
+    gamma, lam = spec.gamma, spec.lam
+    normalize_adv, normalize_ret = spec.normalize_adv, spec.normalize_ret
+    per_stage_quota, bundle = spec.per_stage_quota, spec.bundle
+    # `spec.mb` 故意不解包：装载器**不切块**（分块在 `ppo_update` 按训练配置的 mb 现切，
+    # 见 `LazyCorpus.make_chunks`）。字段留着是为了 spec 与 eager 的 `PPOCorpusSpec`
+    # 逐字段对齐，让 `--ppo-loader` 的两条腿共用一份 CLI 参数——不是本函数的旋钮。
     shards = np_core.discover_rl_shards(data_root)
     if not shards:
         raise SystemExit(f"[ppo] no RL shards found under {data_root}")

@@ -24,14 +24,15 @@ from typing import Any
 
 from common.protocol import AUTH_HEADER
 from hub.boot import build_identity, file_sha256, token_fingerprint
-from hub.server import _HubQueue, make_server
+from hub.queue import make_hub_queue
+from hub.server import make_server
 from tests.helpers.http_server import serve_fast
 
 TOKEN = "sekret-token"
 
 
 def _boot(tmp_path: Path, **kw: Any):
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = make_hub_queue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1", **kw)
     thread = serve_fast(srv)
     thread.start()

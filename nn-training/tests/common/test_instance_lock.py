@@ -8,7 +8,7 @@
      （2026-10-11 满载 flake 回归：创建与写 PID 之间那个毫秒级窗口被后来的 starter 穿过）；
   3c. **收敛护栏**（2026-10-11 用户指令）：全仓生产码只有 `common/instance_lock.py` 手写
      `O_CREAT|O_EXCL`（AST 判据），且四个历史调用点里三处薄壳（`loop_util.acquire_lock` ·
-     `run_rl._acquire_run_rl_lock` · `code_snapshot._acquire_pack_lock`）在写入窗口里同行为；
+     `run_rl.acquire_run_rl_lock` · `code_snapshot._acquire_pack_lock`）在写入窗口里同行为；
   4. **PID 复用**（持有者活着但不是本程序）→ 核验身份后接管；
   5. 身份**读不到** → fail-closed 拒启（绝不静默双监听）；
   6. 默认锁路径按**端口**键控；
@@ -101,7 +101,7 @@ def test_partial_lock_in_the_write_window_is_not_taken_over(tmp_path: Path) -> N
     """★ 2026-10-11 满载 flake 回归（`test_simultaneous_*` 偶发红）：创建与写 PID 之间的**空文件**
     不得被当成陈旧锁接管。
 
-    现场形状：`_create_exclusive` 的 `O_CREAT|O_EXCL` 与随后的 `os.write` 是两次系统调用，
+    现场形状：`create_exclusive` 的 `O_CREAT|O_EXCL` 与随后的 `os.write` 是两次系统调用，
     中间那个毫秒级窗口里文件是**空的**（解析不出持有者）。旧实现把「解析不出」一律读成
     「陈旧锁（已残缺不可解析）」⇒ **删掉先行者刚创建的锁**再接管；满载下三个 starter 抢同一个
     锁时，后来的进程能完整穿过这个窗口，后果两层：① 真持有者的锁文件被删/易主，
@@ -234,7 +234,7 @@ def test_unwritable_lock_fails_open(
     def _boom(_p: str) -> int:
         raise OSError(30, "Read-only file system")
 
-    monkeypatch.setattr(il, "_create_exclusive", _boom)
+    monkeypatch.setattr(il, "create_exclusive", _boom)
     assert il.acquire_instance_lock(str(tmp_path / "x.lock"), marker="hub_server", tag="hub") is True
     out = capsys.readouterr().out
     assert "WARN" in out and "无法创建" in out
@@ -429,7 +429,7 @@ def test_former_lock_sites_share_the_write_window_gate(tmp_path: Path) -> None:
     钉住「一个实现」。
     """
     from remote import code_snapshot as cs
-    from trainer.run_rl import _acquire_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock
     from worker.train.loop_util import acquire_lock
 
     def _partial(name: str) -> Path:
@@ -440,7 +440,7 @@ def test_former_lock_sites_share_the_write_window_gate(tmp_path: Path) -> None:
     cases: list[tuple[str, str, Path]] = []
     for label, name, call in (
         ("loop_util.acquire_lock", ".run_rl.course-a.lock", lambda p: acquire_lock(str(p))),
-        ("run_rl._acquire_run_rl_lock", ".run_rl.course-b.lock", lambda p: _acquire_run_rl_lock(str(p))),
+        ("run_rl.acquire_run_rl_lock", ".run_rl.course-b.lock", lambda p: acquire_run_rl_lock(str(p))),
         ("code_snapshot._acquire_pack_lock", ".pack.lock", lambda p: cs._acquire_pack_lock(p, lambda _m: None)),
     ):
         lock = _partial(name)

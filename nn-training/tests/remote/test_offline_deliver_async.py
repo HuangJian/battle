@@ -558,11 +558,14 @@ def test_restart_restating_the_final_does_not_self_lock(
     没返回就不收线（收线也要拿那把锁，会跟着一起挂死），直接判失败。
     """
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    root = tmp_path / "art"
+    root.mkdir()
+    _seed_ledger(root, result_done=False)
     d = DelivererProcess(
         DelivererSpec(base_url="http://127.0.0.1:1",
         token="tok",
         run_id=RUN,
-        artifacts_dir=tmp_path / "art",
+        artifacts_dir=root,
         work_dir=tmp_path / "work",
         log=lambda _m: None),
     )
@@ -572,8 +575,7 @@ def test_restart_restating_the_final_does_not_self_lock(
     proc = d.child()
     assert proc is not None
     proc.kill()  # 子进程「崩了」（OOM / 被平台杀）
-    # `result_done` 还没落的窗口（hub 收到 POST ≠ 子进程已记账）⇒ 重启后要重述 final
-    monkeypatch.setattr(d, "_result_done_from_disk", lambda: False)
+    # `result_done=False` 的账本模拟「hub 收到 POST ≠ 子进程已记账」窗口 ⇒ 重启后要重述 final
     done = threading.Event()
 
     def call() -> None:
@@ -616,9 +618,19 @@ def test_result_done_prefers_the_ledger_over_a_stale_status_snapshot(
         work_dir=tmp_path / "work",
         log=lambda _m: None),
     )
-    # 状态面：**陈旧快照**（上一个 tick 写的，说没送）—— 0.5s 的窗口就在这
-    monkeypatch.setattr(d, "_child_status", lambda: {"pid": 4321, "result_done": False})
-    from_disk = d._result_done_from_disk()
-    assert from_disk is True, (
-        "账本说送了、快照还没刷新 ⇒ 必须信账本（否则重启白重述一次 ~1.9MB 的段末摘要）"
-    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    d.start()
+    try:
+        # 状态面：**陈旧快照**（上一个 tick 写的，说没送）—— 0.5s 的窗口就在这
+        status_file = Path(str(d.status()["status_file"]))
+        status_file.parent.mkdir(parents=True, exist_ok=True)
+        status_file.write_text(
+            json.dumps({"pid": 4321, "result_done": False}), encoding="utf-8"
+        )
+        assert d.status()["result_done"] is False
+        from_disk = d._result_done_from_disk()
+        assert from_disk is True, (
+            "账本说送了、快照还没刷新 ⇒ 必须信账本（否则重启白重述一次 ~1.9MB 的段末摘要）"
+        )
+    finally:
+        d.close(timeout=0.0)

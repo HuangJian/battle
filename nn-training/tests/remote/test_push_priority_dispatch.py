@@ -25,13 +25,13 @@ import remote.push_client as PC
 from common.ports import PortPair
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec
 from remote.worker_server import WorkerServerState
-from tests.remote.test_hub_push_dispatch import (
-    _hub,
-    _publish,
-    _pump,
-    _quiet,
-    _wait_until,
-    _workers_with,
+from tests.helpers.push_fixtures import (
+    make_push_hub,
+    publish_push,
+    pump,
+    push_workers,
+    quiet,
+    wait_until,
 )
 
 # `worker_factory` 夹具由 `tests/conftest.py` 提供（无需 import，见那里的说明）。
@@ -45,7 +45,7 @@ def _disp(hub, ws, **kw) -> PushDispatcher:
             token="sekret",
             poll_sec=0.02,
             timeout_sec=30.0,
-            log=_quiet,
+            log=quiet,
             **kw,
         )
     )
@@ -55,12 +55,10 @@ def test_primary_then_one_backup_then_cap(tmp_path: Path, worker_factory) -> Non
     """主副本 → 备份副本 → 到上限停（缺省 1 主 + 1 备份）。"""
     w1 = worker_factory(complete=False)
     w2 = worker_factory(complete=False)
-    hub = _hub(tmp_path, ["x2"])
-    m = _publish(hub, "x2", "j" * 16)
+    hub = make_push_hub(tmp_path, ["x2"])
+    m = publish_push(hub, "x2", "j" * 16)
     jid = m["job_id"]
-    ws = _workers_with(
-        tmp_path, worker_factory, (w1, {"id": "g1"}), (w2, {"id": "g2"})
-    )
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}), (w2, {"id": "g2"}))
     disp = _disp(hub, ws)
     try:
         # 主副本：独占 claim（`_claimed` 在持 ⇒ 下一次问询的 priority 不再是 highest）
@@ -70,16 +68,16 @@ def test_primary_then_one_backup_then_cap(tmp_path: Path, worker_factory) -> Non
         # 检查的状态。原来等 `received` 计数：满载时上传线程慢，20ms 打拍间隔内没落地就会被打
         # 第二拍 ⇒ 备份先落地 ⇒ `== [jid]` 红。那不是「双主副本」，是把**快慢**当成了**先后**
         # ——「主副本在途后备份立刻获授权」本身是 §2.9 的既定语义（同 `_backup_target`）。
-        assert _pump(
+        assert pump(
             disp,
             lambda: sum(1 for r in disp.inflight_records() if r["mode"] != "backup") >= 1,
         ), "主副本没被派出去"
-        assert _wait_until(
-            lambda: len(w1.received) + len(w2.received) >= 1
-        ), "主副本没送到 worker（等状态，不打拍）"
+        assert wait_until(lambda: len(w1.received) + len(w2.received) >= 1), (
+            "主副本没送到 worker（等状态，不打拍）"
+        )
         assert sorted(w1.received + w2.received) == [jid], "主副本只该推给一台"
         # 备份：同一份活的副本落到另一张空闲卡（hub 显式授权，无租约）
-        assert _pump(disp, lambda: len(w1.received) + len(w2.received) >= 2)
+        assert pump(disp, lambda: len(w1.received) + len(w2.received) >= 2)
         assert sorted(w1.received + w2.received) == [jid, jid], "备份应该是**同一份**活"
 
         # 上限：第三张卡闲着也不该再拿到同一份
@@ -107,21 +105,33 @@ def test_landed_cancels_the_other_copy(tmp_path: Path, worker_factory, monkeypat
 
     monkeypatch.setattr(PC, "cancel_job", _fake_cancel, raising=True)
 
-    hub = _hub(tmp_path, ["x2"])
-    _publish(hub, "x2", "j" * 16)
-    ws = _workers_with(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
+    hub = make_push_hub(tmp_path, ["x2"])
+    publish_push(hub, "x2", "j" * 16)
+    ws = push_workers(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
     disp = _disp(hub, ws)
     try:
         jid = "j" * 16
         with disp._lock:
             disp._inflight["primary"] = {
-                "job_id": jid, "slot": "primary", "worker": "g1", "url": "u1", "key": "k1",
+                "job_id": jid,
+                "slot": "primary",
+                "worker": "g1",
+                "url": "u1",
+                "key": "k1",
             }
             disp._inflight["backup"] = {
-                "job_id": jid, "slot": "backup", "worker": "g2", "url": "u2", "key": "k2",
+                "job_id": jid,
+                "slot": "backup",
+                "worker": "g2",
+                "url": "u2",
+                "key": "k2",
             }
             disp._inflight["other-job"] = {
-                "job_id": "z" * 16, "slot": "other-job", "worker": "g3", "url": "u3", "key": "k3",
+                "job_id": "z" * 16,
+                "slot": "other-job",
+                "worker": "g3",
+                "url": "u3",
+                "key": "k3",
             }
         disp._cancel_others(jid, "g1")
         assert calls == [("u2", "k2", jid)], f"只该向 g2 推、且只推一次：{calls}"
@@ -135,24 +145,23 @@ def test_backup_result_is_accepted_not_reported_as_failure(tmp_path: Path, worke
     """备份副本的回传走 `_backup_authorized` ⇒ 200（不是 403 ⇒ 不是 report_job_failure）。"""
     w1 = worker_factory(complete=False)
     w2 = worker_factory()  # 备份先赢（有结果）
-    hub = _hub(tmp_path, ["x2"])
-    m = _publish(hub, "x2", "j" * 16)
+    hub = make_push_hub(tmp_path, ["x2"])
+    m = publish_push(hub, "x2", "j" * 16)
     jid = m["job_id"]
-    ws = _workers_with(
-        tmp_path, worker_factory, (w1, {"id": "g1"}), (w2, {"id": "g2"})
-    )
+    ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}), (w2, {"id": "g2"}))
     disp = _disp(hub, ws)
     try:
         # 主副本给 g1（独占、无结果），备份给 g2（有结果）——顺序不保证，所以等两份都收下。
-        assert _pump(disp, lambda: len(w1.received) + len(w2.received) >= 2, timeout=30.0)
+        assert pump(disp, lambda: len(w1.received) + len(w2.received) >= 2, timeout=30.0)
         # 结果最终入账（首写锁定，谁先到都行）
-        assert _pump(disp, lambda: hub.get_result(jid) is not None, timeout=30.0)
+        assert pump(disp, lambda: hub.get_result(jid) is not None, timeout=30.0)
         assert hub.job_failure(jid) is None, "备份回传不得被报成确定性失败（403 ⇒ fail）"
     finally:
         disp.stop()
 
 
 # ---------------------------------------------------------------- 取消帧的节点侧
+
 
 def test_worker_server_cancel_is_idempotent(tmp_path: Path) -> None:
     """`POST /job/{id}/cancel` 的节点侧语义：幂等置 Event；未知 jid 也置位（先到先得）。
@@ -174,6 +183,7 @@ def test_worker_server_cancel_is_idempotent(tmp_path: Path) -> None:
 
 def test_cancel_job_unreachable_is_false_not_raise(monkeypatch) -> None:
     """取消帧推不到 ⇒ `False`（**不抛**）：让它跑完，409 丢弃（§2.4 的口径）。"""
+
     def _boom(*a, **k):
         raise OSError("隧道断了")
 

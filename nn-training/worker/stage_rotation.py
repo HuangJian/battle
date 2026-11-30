@@ -118,7 +118,7 @@ def event_from_args(args: Any, it: int, *, rotate_seed: int | None = None) -> di
       * `window` 排序（与 `volume.stages` 同规）；`all` = `--stages` 全关数（显示 `12/35`）。
       * `rotation_mode` 缺席 ⇒ None（调用方**不写键**，老账本行逐字节不变）。
       * 配置非法（`--stages` 缺失/不可解析、未知 mode、pinned 不在关集）**照旧响亮**
-        `ValueError`（本模块的统一纪律）；落账点的处理见 `trainer/loop_steps._rotation_event`
+        `ValueError`（本模块的统一纪律）；落账点的处理见 `trainer/loop_ledger._rotation_event`
         （采集侧 `_volume_stages` 已经 SystemExit 过同一份配置）。
     """
     mode = str(getattr(args, "rotation_mode", "") or "").strip()

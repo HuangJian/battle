@@ -264,17 +264,32 @@ def _apply_step(bk, model, opt, cfg, loss):
     return gn, value_new_rms, policy_new_rms
 
 
-def run_step(
-    bk: Backend,
-    model,
-    opt,
-    st: StepState,
-    cfg: StepConfig,
-    rng,
-    i: int,
-    *,
-    batch: dict | None = None,
-) -> dict[str, float]:
+@dataclass(frozen=True, kw_only=True)
+class StepSpec:
+    """`run_step` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    八个参数全是「这一次优化步的作用域」（后端 / 模型 / 优化器 / 状态 / 配置 / RNG / 下标 /
+    已物化的 minibatch），三处调用方（两个后端引擎 + 拆缝守卫用例）各自手抄这个顺序 ——
+    其中 `model` 与 `opt`、`st` 与 `cfg` 是相邻的同型对象位，抄反了要到 `_apply_step` 里才
+    响；`i`（下标）与 `batch`（数据）互换则静默落到「拿 minibatch 当下标」的错路。
+
+    热路径容差：本对象**每优化步**构造一次（不是每 tick），一次分配 ~100ns，对一步
+    （CPU 数 ms、TPU ~44ms）是可忽略量；每 tick 的热路径规则（§14）不适用于这一层。
+    """
+
+    bk: Backend
+    #: 模型 / 优化器 / RNG 一律 `object`：本模块不 import torch/paddle（后端表才是唯一接缝），
+    #: 给它们标 `Any` 等于把「本层不认识这两个类型」这个事实写成「什么都行」。
+    model: object
+    opt: object
+    st: StepState
+    cfg: StepConfig
+    rng: object
+    i: int
+    batch: dict | None = None
+
+
+def run_step(spec: StepSpec) -> dict[str, float]:
     """一个 minibatch：前向 → loss → backward → 裁剪 → step → 遥测（**唯一实现**）。
 
     返回统计行（11 个键，顺序即 `sync` 的取值顺序）——调用方只负责循环 / 心跳 / 诊断。
@@ -282,6 +297,8 @@ def run_step(
     `batch` = 调用方已物化好的当前 minibatch（P3 lazy：`tensored_batch` 现转的那份）；
     None = 从 `st.tensored[i]` 取（eager 路径，逐字节不变）。
     """
+    bk, model, opt, rng = spec.bk, spec.model, spec.opt, spec.rng
+    st, cfg, i, batch = spec.st, spec.cfg, spec.i, spec.batch
     e = st.tensored[int(i)] if batch is None else batch
     layout = st.layout
     val, move_logp, fire_logp, hold_logp, lp_new, lp_old = _forward_terms(bk, model, e, layout)

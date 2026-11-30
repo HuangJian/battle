@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_steps import TrainingSteps
-from worker.events import write_iteration, write_rollout_end
+from trainer.loop_ledger import IterLedger
+from worker.events import RolloutEndSpec, write_iteration, write_rollout_end
 
 #: 最小 `m`（字段契约见 `worker/events.py::write_iteration`）。
 M: dict[str, object] = {
@@ -87,17 +87,21 @@ def test_iteration_writes_rotation_only_when_present(tmp_path: Path) -> None:
 def test_rollout_end_carries_rotation_and_stage_stats(tmp_path: Path) -> None:
     """采集收官行也带窗口与分关账（两者都是采集侧事实）；缺省不写键。"""
     p = tmp_path / "training_log.jsonl"
-    plain = write_rollout_end(p, _args(), 3, {"winRate": 0.5}, 12.0)
+    plain = write_rollout_end(
+        RolloutEndSpec(jsonl_path=p, args=_args(), it=3, report={"winRate": 0.5}, rollout_sec=12.0)
+    )
     for key in ("rotation", "volume_stage_stats"):
         assert key not in plain, key
     row = write_rollout_end(
-        p,
-        _args(),
-        4,
-        {"winRate": 0.5},
-        12.0,
-        rotation=_rotation(),
-        volume_stage_stats=VOLUME_STATS,
+        RolloutEndSpec(
+            jsonl_path=p,
+            args=_args(),
+            it=4,
+            report={"winRate": 0.5},
+            rollout_sec=12.0,
+            rotation=_rotation(),
+            volume_stage_stats=VOLUME_STATS,
+        )
     )
     assert row["rotation"]["window"] == [3, 7]
     assert row["volume_stage_stats"]["quota"] == 17
@@ -107,37 +111,50 @@ def test_rollout_end_carries_rotation_and_stage_stats(tmp_path: Path) -> None:
 
 
 def _host(tmp_path: Path, **over: Any) -> Any:
-    """最小宿主（`Any` 而不是 `SimpleNamespace`：两个落账点以 unbound 形式驱动，
-    宿主只提供它们真正读的那些属性——与 `test_iteration_collect_fallback.py` 同规）。"""
+    """最小 `IterLedgerHost`：只提供落账点真正读取的公开宿主面。"""
     base: dict[str, Any] = {
-        "_jsonl_path": tmp_path / "training_log.jsonl",
+        "jsonl_path": tmp_path / "training_log.jsonl",
         "args": _args(),
-        "_report": {"winRate": 0.5},
-        "_rollout_sec": 12.0,
-        "_ppo_sec": 2.0,
-        "_ppo_cloud_sec": 2.0,
-        "_total_steps": 3,
-        "_chunks_n": 1,
-        "_agg": None,
-        "_kl_cum": None,
-        "_halted_flag": False,
-        "_dropped_games": None,
-        "_waves_n": None,
-        "_load_sec": None,
-        "_tail_drain_sec": None,
-        "_eval_join_sec": None,
+        "report": {"winRate": 0.5},
+        "rollout_sec": 12.0,
+        "ppo_sec": 2.0,
+        "ppo_cloud_sec": 2.0,
+        "total_steps": 3,
+        "chunks_n": 1,
+        "traj_dir": tmp_path,
+        "payload_parts": None,
+        "rotate_seed": 4242,
+        "eval_thread": None,
+        "node_rollout_sec": None,
+        "eval_join_sec": None,
+        "collect_fallback": "",
+        "wire": None,
+        "ledger_view": None,
+        "ledger_apply": lambda _ev: None,
+        "set_eval_thread": lambda _thread: None,
         "_volume_target": None,
         "_volume_collected": None,
         "_volume_capped": False,
         "_volume_stage_stats": None,
-        "_collect_fallback": "",
-        "_rotate_seed": 4242,
-        "_ledger_apply": lambda _ev: None,
     }
     base.update(over)
     ns = types.SimpleNamespace(**base)
     ns.volume = _volume_view_for(ns)
     return ns
+
+
+def _ledger(host: Any) -> IterLedger:
+    ledger = IterLedger(host)
+    ledger.land(
+        {
+            "_rollout_sec": host.rollout_sec,
+            "_ppo_sec": host.ppo_sec,
+            "_ppo_cloud_sec": host.ppo_cloud_sec,
+            "_total_steps": host.total_steps,
+            "_chunks_n": host.chunks_n,
+        }
+    )
+    return ledger
 
 
 def _volume_view_for(ns: Any) -> Any:
@@ -160,7 +177,7 @@ def _last(jsonl: Path) -> Any:
 def test_record_iteration_forwards_the_window_readout(tmp_path: Path) -> None:
     """`_record_iteration` 把窗口读数落进 `iteration`（读面「每轮窗口」那一列的来源）。"""
     host = _host(tmp_path)
-    TrainingSteps._record_iteration(host, 3)
+    _ledger(host).record_iteration(3)
     row = _last(tmp_path / "training_log.jsonl")
     assert row["event"] == "iteration"
     window = row["rotation"]["window"]
@@ -179,14 +196,14 @@ def test_record_iteration_forwards_the_window_readout(tmp_path: Path) -> None:
 def test_record_iteration_keeps_plain_rows_byte_identical(tmp_path: Path) -> None:
     """`rotation_mode` 缺席 ⇒ 事件里没有 `rotation` 键（老课程逐字节不变）。"""
     host = _host(tmp_path, args=_args(rotation_mode=""))
-    TrainingSteps._record_iteration(host, 3)
+    _ledger(host).record_iteration(3)
     assert "rotation" not in _last(tmp_path / "training_log.jsonl")
 
 
 def test_record_rollout_forwards_both(tmp_path: Path) -> None:
     """`_record_rollout` 同时带窗口与分关账（采集收官即可见，不等 PPO）。"""
     host = _host(tmp_path, _volume_stage_stats=VOLUME_STATS)
-    TrainingSteps._record_rollout(host, 4)
+    _ledger(host).record_rollout(4)
     row = _last(tmp_path / "training_log.jsonl")
     assert row["event"] == "rollout_end"
     assert row["rotation"]["all"] == 35

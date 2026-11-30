@@ -58,11 +58,11 @@ from worker.course_args import (
     COURSE_MACHINE_OVERRIDE_KEYS as COURSE_MACHINE_OVERRIDE_KEYS,
 )
 from worker.course_args import (
-    _read_rl_config as _read_rl_config,
-)
-from worker.course_args import (
     apply_course_machine_overrides,
     course_args,
+)
+from worker.course_args import (
+    read_rl_config as read_rl_config,
 )
 from worker.engine_pool import DEFAULT_CACHE_COURSES, DEFAULT_CACHE_MB, EnginePool
 from worker.loop_control import ControlApplier, read_control
@@ -148,7 +148,7 @@ def prepare_process(argv: list[str] | None = None) -> str:
     return bun
 
 
-#: 课程解析/校验链（白名单 + `_read_rl_config` + `apply_course_machine_overrides` +
+#: 课程解析/校验链（白名单 + `read_rl_config` + `apply_course_machine_overrides` +
 #: `course_args`）2026-10-05 整块搬去 `worker/course_args.py`（训练栈家——`trainer/` 只许
 #: 编排，见 `tests/test_layering.py::test_trainer_holds_only_orchestration_modules`）：serve 与只读视图
 #: （`course_openable`）**同源复用**同一条链（plan/course-startup-recover §4.1）；
@@ -166,19 +166,19 @@ def acquire_cluster_lock(lock_path: str, *, force: bool = False) -> bool:
     """进程级单实例锁（2026-09-19 / R3-5）：单进程服务**所有**课程 ⇒ 双开 = 两套调度器
     抢同一批 traj。按课锁拦不住这一类（两套调度器可以各跑一半课程，每门课都只有一个跑者）。
 
-    实现复用 `run_rl._acquire_run_rl_lock`（O_CREAT|O_EXCL；holder 死了自动收回）——
+    实现复用 `run_rl.acquire_run_rl_lock`（O_CREAT|O_EXCL；holder 死了自动收回）——
     锁文件里写 `pid|python|ts`，与其它锁同一种形状（控制台按同一读法看它）。
     """
-    from trainer.run_rl import _acquire_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock
 
-    return _acquire_run_rl_lock(str(lock_path), force=force)
+    return acquire_run_rl_lock(str(lock_path), force=force)
 
 
 def release_cluster_lock(lock_path: str) -> None:
-    """释放自己持有的单实例锁（已易主则不删——与 `_cleanup_run_rl_lock` 同契约）。"""
-    from trainer.run_rl import _cleanup_run_rl_lock
+    """释放自己持有的单实例锁（已易主则不删——与 `cleanup_run_rl_lock` 同契约）。"""
+    from trainer.run_rl import cleanup_run_rl_lock
 
-    _cleanup_run_rl_lock(str(lock_path))
+    cleanup_run_rl_lock(str(lock_path))
 
 
 def open_course(
@@ -200,7 +200,7 @@ def open_course(
     """
     if course_kind(course) == "bc":
         return _open_bc_course(course, argv=argv, traj_root=traj_root)
-    from trainer.run_rl import _acquire_run_rl_lock, _cleanup_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock, cleanup_run_rl_lock
 
     args = course_args(course, argv)
     # ★ 2026-10-23（plan/offline-hold-stale-fallback §3-S2）：`node` + 动态采集在本轮上云
@@ -225,12 +225,12 @@ def open_course(
         )
 
     lock_path = course_lock_path(str(NN_DIR), course, "run_rl")
-    if not _acquire_run_rl_lock(lock_path, force=bool(getattr(args, "force", False))):
+    if not acquire_run_rl_lock(lock_path, force=bool(getattr(args, "force", False))):
         raise SystemExit(
             f"[serve] 课程 {course} 已有 run_rl 在跑（锁 {lock_path}）——拒绝双开；"
             "先停掉持有者或加 --force 接管"
         )
-    atexit.register(_cleanup_run_rl_lock, lock_path)
+    atexit.register(cleanup_run_rl_lock, lock_path)
 
     if getattr(args, "out_log", ""):
         open_course_sink(course, args.out_log)
@@ -257,7 +257,7 @@ def _open_bc_course(
     同一门 BC 课必须互相看得见（2026-09-06 双 trainer 写同一 traj 的护栏）。
     """
     from trainer.bc_loop import bc_course_args, resolve_bc_runtime
-    from trainer.run_rl import _acquire_run_rl_lock, _cleanup_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock, cleanup_run_rl_lock
 
     # ★ 2026-09-28：serve = hub pull 模型，BC 课自己补 `--remote`（hub 地址/token 走
     #   rl-config，经 `resolve_bc_runtime` 自己的 dist_config 读入）。不补的话
@@ -282,9 +282,9 @@ def _open_bc_course(
         )
 
     lock_path = course_lock_path(str(NN_DIR), course, "run_bc")
-    if not _acquire_run_rl_lock(lock_path):
+    if not acquire_run_rl_lock(lock_path):
         raise SystemExit(f"[serve] BC 课程 {course} 已有 run_bc 在跑（锁 {lock_path}）——拒绝双开")
-    atexit.register(_cleanup_run_rl_lock, lock_path)
+    atexit.register(cleanup_run_rl_lock, lock_path)
 
     if runtime.transport == "hub":
         from remote.hub_client import clear_halt_on_startup
@@ -394,7 +394,7 @@ def build_factory(
 def _ensure_course_lock(rt: CourseRuntime) -> bool:
     """跑课前重取本课锁（2026-11-07 用户口径：控制台停课会删本课锁）。
 
-    停课删锁后，恢复/重开走内存表（`sup.resume` / `_revive_aborted`）**不重取锁**——没有
+    停课删锁后，恢复/重开走内存表（`sup.resume` / `revive_aborted`）**不重取锁**——没有
     这道闸，该课就无锁裸跑（冒烟腿 / BC 一次性腿可与它双开写同一批 traj）。这里在每一步
     执行前补取：本进程已持有 ⇒ 零写盘；缺失/陈旧 ⇒ 接管重取；别的**活**进程持有 ⇒ False
     （调用方按 `SKIP_KIND_LOCK` 下线，持有者死后判据变 ⇒ 自动复活）。`acquire_lock` 的
@@ -464,7 +464,7 @@ def build_executor(
     return execute
 
 
-def _pinned_mid_round(sup: Supervisor) -> Callable[[str], bool]:
+def pinned_mid_round(sup: Supervisor) -> Callable[[str], bool]:
     """「这门课**本轮还没跑完**」——`EnginePool.pinned` 的 serve 侧判据（2026-10-02 事故）。
 
     判据 = `CourseQueue.mid_round`（本轮已经动过手）——**不能**用 `tasks` 非空：`_finish_round`
@@ -543,7 +543,7 @@ def _lock_signature(course: str) -> tuple[Any, ...]:
     """按课程锁的身份（缺失 ⇒ `(False,)`；在 ⇒ `(True, mtime_ns, holder, holder_alive)`）。
 
     持有者活着时签名稳定（不重试、不刷日志）；锁释放 / 换主 / 持有者死 ⇒ 签名变化 ⇒ 重试
-    （死锁由 `_acquire_run_rl_lock` 的自动收回接手，不需要重启整个 trainer）。
+    （死锁由 `acquire_run_rl_lock` 的自动收回接手，不需要重启整个 trainer）。
     """
     from common.pid_probe import pid_alive
     from worker.train.loop_util import course_lock_path
@@ -789,9 +789,9 @@ def _revive_skipped(
 def _revive_hygiene(rt: CourseRuntime | None) -> None:
     """复活前清掉**这条腿的判决态**（2026-10-11 事故；评审 F1 的必修项）。
 
-    为什么必须有：`_leg_abort` / `_remote_fail` 是**引擎级终态**（`loop_remote_fail.py:111`
-    置位，`loop_core.__init__` 之外全仓无复位点），而复活**复用同一个引擎对象**
-    （C-0 前科：不重建 runtime/引擎）。不清的两种结局都不叫复活：
+    为什么必须有：`_leg_abort` 与 `RemoteFailPolicy` 的连败计数是**引擎级终态**
+    （`loop_remote_fail.py` 写判决，`loop_core.__init__` 之外无第二处初始化），而复活
+    **复用同一个引擎对象**（C-0 前科：不重建 runtime/引擎）。不清的两种结局都不叫复活：
     ① **同 it 复活**：保留的 `ctx.remote` 只 probe 同一 jid ⇒ 重落同一份坏结果，且
     `_leg_abort` 让 `round_failure` 立刻上抛 ⇒ 5×30s 后再停腿；
     ② **it 已前进复活**：成功收口一轮后 `step_ppo` 撞**陈旧的** `_leg_abort` ⇒
@@ -813,7 +813,6 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
     engine = rt.engine
     for attr, value in (
         ("_leg_abort", False),
-        ("_remote_fail", 0),
         ("_consec_fail", 0),
         # 收工原因（2026-10-15）：与 `runner.finished` 同一条理由——重开 = 人的续跑意图，
         # 上一次的收工原因不得顶着下一段的 `run_complete.cause`。
@@ -822,6 +821,9 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
     ):
         if hasattr(engine, attr):
             setattr(engine, attr, value)
+    reset_remote_fail = getattr(engine, "reset_remote_fail", None)
+    if callable(reset_remote_fail):
+        reset_remote_fail()
     runner = rt.runner
     if runner is not None:
         # 丢弃**保留的远端会话**（`_remote_ppo_step` 在落位失败时不清的那种）：
@@ -834,7 +836,7 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
             runner.finish_reason = ""
 
 
-def _revive_aborted(
+def revive_aborted(
     sup: Supervisor,
     runtimes: dict[str, CourseRuntime],
     report: ServeReport,
@@ -877,17 +879,30 @@ def _revive_aborted(
     return True
 
 
-def _discover_tick(
-    sup,
-    runtimes: dict[str, CourseRuntime],
-    report: ServeReport,
-    done_hooked: set[str],
-    seen_marker: dict[str, int],
-    argv: list[str] | None,
-    traj_root: str,
-    step_mode: bool,
-) -> None:
+@dataclass(frozen=True, kw_only=True)
+class DiscoverTickSpec:
+    """`_discover_tick` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`done_hooked`（已收官的课）与 `seen_marker`（已见过的 traj 标记）都是「按课名
+    索引的集合」—— 互换后重启会重扫已收官的课、把还在跑的课当新发现（重复入队 = 一轮两局
+    同 seed）；`traj_root` 与 `argv` 相邻（路径 vs 开关列表），互换后每拍都拿 argv 当目录扫。
+    """
+
+    sup: Supervisor
+    runtimes: dict[str, CourseRuntime]
+    report: ServeReport
+    done_hooked: set[str]
+    seen_marker: dict[str, int]
+    argv: list[str] | None
+    traj_root: str
+    step_mode: bool
+
+
+def _discover_tick(spec: DiscoverTickSpec) -> None:
     """发现模式每拍（自 `serve` 原样搬出）：收官重开 / 重试可复活跳过 / 发现新课程。"""
+    sup, runtimes, report = spec.sup, spec.runtimes, spec.report
+    done_hooked, seen_marker = spec.done_hooked, spec.seen_marker
+    argv, traj_root, step_mode = spec.argv, spec.traj_root, spec.step_mode
     # 收官后重开的课：只重置队列、复用原 runtime 与热引擎（2026-09-25）——
     # 重走 `_open_courses` 会建一个 runner=None 的新 runtime，而池里还是旧引擎，
     # `ensure_ready` 只对引擎对象不对 runner，之后每轮断言失败进无限 RETRY。
@@ -922,7 +937,7 @@ def _discover_tick(
         if not course_enabled(course_traj(traj_root, _c)):
             continue  # 用户已停课：不重开（再开课时标记变 ⇒ 下一拍自然复活）
         if _c in runtimes:
-            _revive_aborted(
+            revive_aborted(
                 sup,
                 runtimes,
                 report,
@@ -1132,7 +1147,7 @@ def _build_service(
     # 引擎没有轮内属性（`_node_rollout` 等），而调度器队列仍停在该轮之后的步骤 ⇒ 一步一崩
     # （h4-hurt-f75/f150：1076 次 run_start / 0 条 iteration）。判据挂在**队列**上：
     # `tasks` 非空 = 这一轮还没走完（含 WAIT 等外部）⇒ 此刻不许抽栈。
-    pool.pinned = _pinned_mid_round(sup)
+    pool.pinned = pinned_mid_round(sup)
 
     # 初始队列内容用**盘上事实**算（不构建引擎：扫到但没在训的课不该拉起 torch）。
     _enqueue_opened(
@@ -1228,7 +1243,7 @@ def serve(spec: ServeSpec) -> ServeReport:
                 if trace.action == "aborted":
                     # ★ 停腿 = 一个**可复活**的跳过（2026-10-11 事故；W2）：记下判据
                     # （课程文件 / 开课标记 / 账本），变了就经 `reopenable_skipped` →
-                    # `_revive_aborted` 复活；判据没变不重试、不刷日志（与 SystemExit 同闸）。
+                    # `revive_aborted` 复活；判据没变不重试、不刷日志（与 SystemExit 同闸）。
                     # 只记一次：`_abort` 后该课 `runnable()` 恒假，`step()` 不会再返回它。
                     _record_skip(report, trace.course, SKIP_KIND_STEP, trace.detail, traj_root)
                 if max_steps and report.steps >= max_steps:
@@ -1242,14 +1257,16 @@ def serve(spec: ServeSpec) -> ServeReport:
                 break
             if discover:
                 _discover_tick(
-                    sup,
-                    runtimes,
-                    report,
-                    done_hooked,
-                    seen_marker,
-                    argv,
-                    traj_root,
-                    step_mode,
+                    DiscoverTickSpec(
+                        sup=sup,
+                        runtimes=runtimes,
+                        report=report,
+                        done_hooked=done_hooked,
+                        seen_marker=seen_marker,
+                        argv=argv,
+                        traj_root=traj_root,
+                        step_mode=step_mode,
+                    )
                 )
             # 心跳快照：这一拍的步数 + 每课状态。在**主线程**里取（只读 sup.courses），写线程
             # 只做落盘 —— 就不会有「写线程遍历主线程正在改的 dict」那种竞态。

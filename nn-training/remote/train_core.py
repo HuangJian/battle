@@ -13,17 +13,15 @@
 
 ## 为什么是**下沉**而不是「注入作业执行器」
 
-它依赖的东西最深到 L3（`download._resolve_blob` 的 blob 内容寻址、`job_fs` 的作业工作区、
+它依赖的东西最深到 L3（`download.resolve_blob` 的 blob 内容寻址、`job_fs` 的作业工作区、
 `job_lifecycle.job_body_error`），而 `wire`/`http` 在 L1/L2 ⇒ 本模块的**拓扑秩只能是 L4**
 （账本里与 `hub_server` 同层：一个组装训练，一个组装 hub），`worker` 因此升到 L5。
 宿主仍只**注入回调**（`should_cancel` / `on_ppo_start`）——「取消信号从哪来」是宿主的事
 （`start_cancel_watcher` 在 L3）。
 
-★ 注入点：本模块读的模块全局（`time` / `_resolve_blob` / `pack_opt_tar` / `_wire_time` …）都是
-**本模块命名空间**的——测试要拦它们请 patch `remote.train_core.*`。这一刀是 **seam-free** 的：
-全仓实测**没有任何**测试 patch 过这一族的名字（`_resolve_blob` / `time` / `pack_opt_tar` /
-`unpack_opt_tar` / `job_body_error` / `_wire_block` / `_persist_result` / `should_cancel` … 零命中），
-所以 `worker` 侧不必留转发名（只 `run_training_core` 一个是新名字）。
+★ 注入点：本模块读的模块全局（`time` / `resolve_blob` / `pack_opt_tar` / `_wire_time` …）都是
+**本模块命名空间**的——测试要拦它们请 patch `remote.train_core.*`。`resolve_blob` 是下载层
+私有实现的公开别名，调用点动态读它；批量结果命中时仍完全不碰单取路径。
 
 ★ **顶层零 torch / 零 numpy / 零 ppo**：三者都是**函数内**延迟 import（`_run_bc_job` 那条纪律的
 同款；`tests/remote/test_train_core_split.py` 机械钉住「顶层没有」+「函数体里有」）。
@@ -60,22 +58,24 @@ from remote.download import (
     BlobAsk,
     _cache_blob,
     _cache_produced_weights,
-    _resolve_blob,
     resolve_blobs_batch,
+)
+from remote.download import (
+    resolve_blob as resolve_blob,
 )
 from remote.job_fs import pack_opt_tar, unpack_opt_tar
 from remote.job_lifecycle import job_body_error
 from remote.train_common import (
+    CoreRun,
     TrainSpec,
     _core_result,
-    _CoreRun,
-    _load_ppo_data,
     blob_wanted,
     build_policy,
     check_demo_bank,
     course_prep,
     decode_demo_bank,
     kick_kl_value,
+    load_ppo_data,
     paddle_intent_update,
     paddle_model_api,
     policy_mode,
@@ -119,11 +119,11 @@ class ResolvedSpec:
 
 
 def _resolved(spec: ResolvedSpec) -> tuple[bytes, bool, str]:
-    """先查本轮批量解析的结果（`resolve_blobs_batch`），查不到再逐字退回 `_resolve_blob`。
+    """先查本轮批量解析的结果（`resolve_blobs_batch`），查不到再逐字退回 `resolve_blob`。
 
-    为什么要有这一层而不是直接改 `_resolve_blob`：批量只覆盖「sha 非空 **且** 本轮真需要」
+    为什么要有这一层而不是直接改 `resolve_blob`：批量只覆盖「sha 非空 **且** 本轮真需要」
     的件；其余形状（sha 空 + inline、旧 hub 回退、kick 关闭）必须走老路径。**退回而不是
-    重写**，才不会把 `_resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
+    重写**，才不会把 `resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
     """
     # 旧签名 10 参 → 一个 spec（P0-3）；下面一次展开，函数体逐字不动。
     jid, name, sha = spec.jid, spec.name, spec.sha
@@ -133,7 +133,7 @@ def _resolved(spec: ResolvedSpec) -> tuple[bytes, bool, str]:
     got: tuple[bytes, bool, str] | None = (batch or {}).get(name)
     if got is not None:
         return got
-    return _resolve_blob(
+    return resolve_blob(
         BlobAsk(
             blob_root=blob_root,
             name=name,
@@ -252,11 +252,13 @@ def _resolve_opt_init(
         # BOD1 容器（离线 delta 读侧，2026-10-15）：装载前落成整份。基准找不到就**响亮拒**
         # （拿错动量 = 形状对、数值错的静默降质，比拒收危险）。
         opt_raw = opt_standard.land_opt_bytes(
-            opt_raw,
-            blob_roots=(blob_root,),
-            extra_roots=(job_dir, Path(job_dir).parent),
-            log=log,
-            rebuild=rebuild,
+            opt_standard.LandOptAsk(
+                raw=opt_raw,
+                blob_roots=(blob_root,),
+                extra_roots=(job_dir, Path(job_dir).parent),
+                log=log,
+                rebuild=rebuild,
+            )
         )
         log(
             f"job {jid}: opt init 是 BOD1 容器 ⇒ 本机读侧落地成整份后再装载"
@@ -344,7 +346,7 @@ def _fetch_demo(
     demo_sha = str(manifest.get("demo_sha", "") or "")
     if not demo_sha:
         raise ProtocolError(f"job {jid}: demo_bc_coef>0 但无 demo_sha——拒收")
-    demo_raw, demo_hit, demo_src = _resolve_blob(
+    demo_raw, demo_hit, demo_src = resolve_blob(
         BlobAsk(
             blob_root=blob_root,
             name=BLOB_DEMO,
@@ -364,7 +366,7 @@ def _fetch_demo(
     return coef, per_mb, demo_raw, demo_src, hit, miss
 
 
-def _load_demo_bank(st: _CoreRun) -> None:
+def _load_demo_bank(st: CoreRun) -> None:
     """demo bank 的内容寻址、解码与校验（两条核共用）。"""
     spec = st.spec
     jid, manifest = spec.jid, spec.manifest
@@ -401,7 +403,7 @@ def _load_demo_bank(st: _CoreRun) -> None:
     st.blob_hits, st.blob_miss_bytes = blob_hits, blob_miss_bytes
 
 
-def _torch_model(st: _CoreRun) -> None:
+def _torch_model(st: CoreRun) -> None:
     """课程上下文 / torch 设备 / 模型构建（原核的第一段）。"""
     spec = st.spec
     jid, job_dir, work_dir = spec.jid, spec.job_dir, spec.work_dir
@@ -534,7 +536,7 @@ def _torch_model(st: _CoreRun) -> None:
     st.model, st.device_t, st.use_dp = model, device_t, use_dp
 
 
-def _torch_opt(st: _CoreRun) -> None:
+def _torch_opt(st: CoreRun) -> None:
     """opt 解析 / restore / DataParallel 包装（原核的第二段）。"""
     spec = st.spec
     jid, job_dir, manifest = spec.jid, spec.job_dir, spec.manifest
@@ -662,7 +664,7 @@ def _torch_opt(st: _CoreRun) -> None:
     st.model, st.use_dp = model, use_dp
 
 
-def _torch_ref(st: _CoreRun) -> None:
+def _torch_ref(st: CoreRun) -> None:
     """BC kickstart ref 的字节安全阀 + 冻结装载。"""
     spec = st.spec
     jid, manifest, job_dir = spec.jid, spec.manifest, spec.job_dir
@@ -724,7 +726,7 @@ def _torch_ref(st: _CoreRun) -> None:
     st.blob_hits, st.blob_miss_bytes = blob_hits, blob_miss_bytes
 
 
-def _torch_ppo(st: _CoreRun) -> None:
+def _torch_ppo(st: CoreRun) -> None:
     """PPO 装载 / chunk / update 与取消接线。"""
     spec = st.spec
     jid, manifest, iter_info = spec.jid, spec.manifest, spec.iter_info
@@ -790,7 +792,7 @@ def _torch_ppo(st: _CoreRun) -> None:
     # 才走 mmap + 逐批上卡。lazy 是独立开关，回滚 = 不带这个键。
     ppo_loader = str(manifest.get("ppo_loader", "eager") or "eager")
     try:
-        _load_ppo_data(st, st.spec.intent_api if mode == "intent" else ppo_engine)
+        load_ppo_data(st, st.spec.intent_api if mode == "intent" else ppo_engine)
         total_steps, chunks = st.total_steps, st.chunks
         if mode == "intent":
             # intent 的更新入口收 `**update_kwargs`（HeadUpdateSpec 端口）：只有它认识的
@@ -858,10 +860,27 @@ def _torch_ppo(st: _CoreRun) -> None:
     st.agg, st.ppo_sec = agg, ppo_sec
 
 
-def _torch_artifacts(st: _CoreRun) -> None:
+def _record_pending(st: CoreRun, wj_raw: bytes, opt_tar_raw: bytes) -> None:
+    spec = st.spec
+    manifest = spec.manifest
+    course_cache.record_pending(
+        course_cache.PendingSpec(
+            cache_root=course_cache.cache_root_of(spec.blob_root),
+            course_fp=str(manifest.get("course_fp", "") or ""),
+            job_id=spec.jid,
+            it=int(manifest.get("it", 0) or 0),
+            run_id=str(manifest.get("runId", "") or ""),
+            weights=(hashlib.sha256(wj_raw).hexdigest(), len(wj_raw)),
+            opt=(hashlib.sha256(opt_tar_raw).hexdigest(), len(opt_tar_raw)),
+            log=spec.log,
+        )
+    )
+
+
+def _torch_artifacts(st: CoreRun) -> None:
     """weights / ckpt / delta / blob_cache / 身份映射的产物段。"""
     spec = st.spec
-    jid, job_dir, manifest, blob_root = spec.jid, spec.job_dir, spec.manifest, spec.blob_root
+    job_dir, manifest, blob_root = spec.job_dir, spec.manifest, spec.blob_root
     init_w, log = spec.init_w, spec.log
     model, opt, device_t, epochs_eff = st.model, st.opt, st.device_t, st.epochs_eff
     opt_raw, opt_dir = st.opt_raw, st.opt_dir
@@ -962,16 +981,7 @@ def _torch_artifacts(st: _CoreRun) -> None:
     # 只记 sha+字节数（两份副本本来就在 `blob_cache` 里，**不**复制字节）。它此时**还不算**
     # 可用起点：要等回传受理（`job_round` 的 settled 回调）才 `confirm` 升成 `latest`——
     # 输了竞速的那台也算出过一份产物，把它的链当 hub 权威链的延续点会静默分叉。
-    course_cache.record_pending(
-        course_cache.cache_root_of(blob_root),
-        str(manifest.get("course_fp", "") or ""),
-        job_id=jid,
-        it=int(manifest.get("it", 0) or 0),
-        run_id=str(manifest.get("runId", "") or ""),
-        weights=(hashlib.sha256(wj_raw).hexdigest(), len(wj_raw)),
-        opt=(hashlib.sha256(opt_tar_raw).hexdigest(), len(opt_tar_raw)),
-        log=log,
-    )
+    _record_pending(st, wj_raw, opt_tar_raw)
 
     # 产物段的秒数不再靠 `PPO_CUDA_DIAG`（那要人记得开）：随 `wire.art_sec` 进账本行，
     # 由 `plan_run` 拼进既有的落盘行（零新增行、每轮都有读数）。
@@ -1003,7 +1013,7 @@ def run_training_core(base_url: str, token: str, spec: TrainSpec) -> tuple[dict,
         return _run_training_core_paddle(base_url, token, spec)
     if spec.backend != "torch":
         raise ProtocolError(f"未知训练后端 backend={spec.backend!r}（只认 torch / paddle）")
-    st = _CoreRun(base_url=base_url, token=token, spec=spec)
+    st = CoreRun(base_url=base_url, token=token, spec=spec)
     _torch_model(st)
     _torch_opt(st)
     _torch_ref(st)
@@ -1013,7 +1023,7 @@ def run_training_core(base_url: str, token: str, spec: TrainSpec) -> tuple[dict,
     return _core_result(st)
 
 
-def _paddle_model(st: _CoreRun) -> None:
+def _paddle_model(st: CoreRun) -> None:
     spec = st.spec
     jid, job_dir, manifest = spec.jid, spec.job_dir, spec.manifest
     prep_b = LogBundle(spec.log) if spec.prep is None else spec.prep
@@ -1053,7 +1063,7 @@ def _paddle_model(st: _CoreRun) -> None:
     prep_b.add("建模型", f"{secs(time.time() - t_build)}s（paddle.build_ppo）")
 
 
-def _paddle_opt(st: _CoreRun) -> None:
+def _paddle_opt(st: CoreRun) -> None:
     spec = st.spec
     jid, job_dir, manifest = spec.jid, spec.job_dir, spec.manifest
     blob_root, log = spec.blob_root, spec.log
@@ -1139,7 +1149,7 @@ def _paddle_opt(st: _CoreRun) -> None:
     st.weights_src = weights_src
 
 
-def _paddle_ref(st: _CoreRun) -> None:
+def _paddle_ref(st: CoreRun) -> None:
     spec = st.spec
     jid = spec.jid
     model_api = paddle_model_api(st)
@@ -1181,7 +1191,7 @@ def _paddle_ref(st: _CoreRun) -> None:
     st.ref_model = ref_model
 
 
-def _paddle_ppo(st: _CoreRun) -> None:
+def _paddle_ppo(st: CoreRun) -> None:
     spec = st.spec
     jid, manifest, iter_info = spec.jid, spec.manifest, spec.iter_info
     model, opt = st.model, st.opt
@@ -1232,7 +1242,7 @@ def _paddle_ppo(st: _CoreRun) -> None:
                 _cancel_at_epoch_boundary if spec.should_cancel is not None else None,
             )
         else:
-            _load_ppo_data(st, ppo_np)
+            load_ppo_data(st, ppo_np)
             agg = engine_paddle.ppo_update(
                 PaddleUpdateSpec(
                     model=model,
@@ -1278,9 +1288,9 @@ def _paddle_ppo(st: _CoreRun) -> None:
     st.steps_box = steps_box
 
 
-def _paddle_artifacts(st: _CoreRun) -> None:
+def _paddle_artifacts(st: CoreRun) -> None:
     spec = st.spec
-    jid, job_dir, manifest, blob_root = spec.jid, spec.job_dir, spec.manifest, spec.blob_root
+    job_dir, manifest, blob_root = spec.job_dir, spec.manifest, spec.blob_root
     model, opt = st.model, st.opt
     import worker.ppo.checkpoint_paddle as checkpoint_paddle
     from common import torch_pickle
@@ -1348,16 +1358,7 @@ def _paddle_artifacts(st: _CoreRun) -> None:
     st.wj_raw, st.wj_sent_raw = wj_raw, wj_sent_raw
     st.opt_tar_raw, st.opt_sent_raw = opt_tar_raw, opt_sent_raw
     st.opt_tar_b64 = encode_opt_tar(opt_sent_raw)
-    course_cache.record_pending(
-        course_cache.cache_root_of(blob_root),
-        str(manifest.get("course_fp", "") or ""),
-        job_id=jid,
-        it=int(manifest.get("it", 0) or 0),
-        run_id=str(manifest.get("runId", "") or ""),
-        weights=(hashlib.sha256(wj_raw).hexdigest(), len(wj_raw)),
-        opt=(hashlib.sha256(opt_tar_raw).hexdigest(), len(opt_tar_raw)),
-        log=spec.log,
-    )
+    _record_pending(st, wj_raw, opt_tar_raw)
 
 
 def _run_training_core_paddle(base_url: str, token: str, spec: TrainSpec) -> tuple[dict, Any]:
@@ -1382,7 +1383,7 @@ def _run_training_core_paddle(base_url: str, token: str, spec: TrainSpec) -> tup
 
     顶层零 torch/numpy/paddle 的纪律同样适用：三个框架都是**函数内**延迟 import。
     """
-    st = _CoreRun(base_url=base_url, token=token, spec=spec)
+    st = CoreRun(base_url=base_url, token=token, spec=spec)
     _paddle_model(st)
     _paddle_opt(st)
     _paddle_ref(st)

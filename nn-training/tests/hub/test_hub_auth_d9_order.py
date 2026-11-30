@@ -19,7 +19,7 @@
      = 死锁，只能人工杀进程——B 从源头消掉「回环被连坐」这一类（cloudflared 回源把隧道
      流量也全归成 127.0.0.1，它的失败同样永不封禁）。
 
-测试分层：回环分支只能走**真 HTTP**（`_boot_server` 绑 127.0.0.1）；非回环分支走
+测试分层：回环分支只能走**真 HTTP**（`boot_hub` 绑 127.0.0.1）；非回环分支走
 **store 直调 + `_auth_ok` 桩**（`HubHandler.__new__` 不跑 BaseHTTPRequestHandler.__init__，
 只注入 handler 真正读的字段），这样两种来源的语义都被真代码路径覆盖。
 """
@@ -29,23 +29,19 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import pytest
 
 # 复用现有测试基建（随机端口的真 hub-server）
-from tests.remote.test_remote_ppo import (
-    _boot_server,
-    _http,
-    _mini_manifest,
-    _next,
-    normalize_manifest,
-)
+from common.protocol import normalize_manifest
+from hub.auth import is_loopback
+from tests.helpers.hub_poll import hub_poll
+from tests.helpers.hub_server import boot_hub, http_json, mini_manifest
 
 from hub.server import (  # isort: skip
     CF_SOURCE_HEADER,
     HubHandler,
-    _is_loopback,
     as_hub,
     attributed_source,
 )
@@ -54,19 +50,23 @@ BAD = "wrong-token"
 REMOTE = "203.0.113.7"  # TEST-NET-3：非回环、永不会真的出现
 
 
+class _BlockedStateStore(Protocol):
+    _auth_blocked_until: dict[str, float]
+
+
 def _ping(base: str, token: str) -> int:
-    st, _ = _http(base, token, "/ping")
+    st, _ = http_json(base, token, "/ping")
     return int(st)
 
 
-# ────────────────────────── _is_loopback 判定 ──────────────────────────
+# ────────────────────────── is_loopback 判定 ──────────────────────────
 
 
 def test_is_loopback_variants() -> None:
     for ip in ("127.0.0.1", "127.5.5.5", "::1", "::ffff:127.0.0.1", "::FFFF:127.0.0.1", "localhost"):
-        assert _is_loopback(ip) is True, ip
+        assert is_loopback(ip) is True, ip
     for ip in ("100.124.208.62", "10.0.0.1", "0.0.0.0", "", "203.0.113.7", "::2", "1270.0.0.1"):
-        assert _is_loopback(ip) is False, ip
+        assert is_loopback(ip) is False, ip
 
 
 # ────────────────────────── 回环分支（真 HTTP，B） ──────────────────────────
@@ -74,7 +74,7 @@ def test_is_loopback_variants() -> None:
 
 def test_loopback_failures_never_count_or_block(tmp_path: Path) -> None:
     """回环上无效鉴权照常 401，但**不计数、不封禁**（12 次远超 5 次阈值）。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
         for i in range(12):
             assert _ping(base, BAD) == 401, f"回环第 {i + 1} 次失败应仍是 401（永不 403）"
@@ -89,19 +89,19 @@ def test_loopback_failures_never_count_or_block(tmp_path: Path) -> None:
 
 def test_loopback_valid_token_always_200_and_business_alive(tmp_path: Path) -> None:
     """事故现场回归：回环上刷了一堆失败后，合法 token 的 console 健康检查与业务面照常。"""
-    base, store, srv, th = _boot_server(tmp_path)
+    base, store, srv, th = boot_hub(tmp_path)
     try:
-        manifest = normalize_manifest(_mini_manifest())
+        manifest = normalize_manifest(mini_manifest())
         jid = manifest["job_id"]
         store.publish(jid, manifest, b"PK\x03\x04fake")
 
         for _ in range(6):
-            _http(base, BAD, "/ping")
+            http_json(base, BAD, "/ping")
 
         assert _ping(base, "sekret") == 200, "console 健康检查（回环 + 合法 token）必须 200"
-        body = _next(base)
-        assert body["job_id"] == jid, f"worker 拉活必须成功: {body!r}"
-        st, _ = _http(base, "sekret", f"/jobs/{jid}/status")
+        body = hub_poll(base, "sekret")
+        assert body is not None and body["job_id"] == jid, f"worker 拉活必须成功: {body!r}"
+        st, _ = http_json(base, "sekret", f"/jobs/{jid}/status")
         assert st == 200, "训练主循环状态查询必须 200"
     finally:
         srv.shutdown()
@@ -110,7 +110,7 @@ def test_loopback_valid_token_always_200_and_business_alive(tmp_path: Path) -> N
 
 def test_token_still_required_on_loopback(tmp_path: Path) -> None:
     """回环豁免的是**封禁**，不是鉴权：无/坏 token 永远拿不到 200。"""
-    base, _store, srv, th = _boot_server(tmp_path)
+    base, _store, srv, th = boot_hub(tmp_path)
     try:
         for _ in range(6):
             assert _ping(base, "") == 401, "缺 token 绝不放行"
@@ -124,7 +124,7 @@ def test_token_still_required_on_loopback(tmp_path: Path) -> None:
 
 
 def test_remote_ip_bans_after_five_invalid_attempts(tmp_path: Path) -> None:
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for i in range(1, 6):
         store.auth_failure(REMOTE)
         if i < 5:
@@ -135,7 +135,7 @@ def test_remote_ip_bans_after_five_invalid_attempts(tmp_path: Path) -> None:
 
 def test_remote_ip_valid_auth_resets_counter(tmp_path: Path) -> None:
     """合法鉴权清零计数：与合法组件共用来源 IP 的坏客户端不会慢性累积到封禁。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(4):
         store.auth_failure(REMOTE)
     assert store.auth_state().failures.get(REMOTE) == 4
@@ -147,8 +147,8 @@ def test_remote_ip_valid_auth_resets_counter(tmp_path: Path) -> None:
 
 def test_loopback_is_blocked_guard_defensive(tmp_path: Path) -> None:
     """即便内存态里混进了回环封禁记录（旧版本残留/手工注入），也不生效。"""
-    store = _boot_server(tmp_path)[1]
-    store._auth_blocked_until["127.0.0.1"] = time.time() + 3600
+    store = boot_hub(tmp_path)[1]
+    cast(_BlockedStateStore, store)._auth_blocked_until["127.0.0.1"] = time.time() + 3600
     assert store.is_blocked("127.0.0.1") is False, "回环永不被封（防御性）"
 
 
@@ -192,7 +192,7 @@ def _auth_ok(stub: _Stub) -> bool:
 
 def test_valid_token_allowed_while_remote_ip_blocked(tmp_path: Path) -> None:
     """A 的核心断言：封禁期内**合法 token 必须放行**（修复前 = 403）。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(5):
         store.auth_failure(REMOTE)
     assert store.is_blocked(REMOTE) is True
@@ -203,7 +203,7 @@ def test_valid_token_allowed_while_remote_ip_blocked(tmp_path: Path) -> None:
 
 
 def test_blocked_remote_ip_invalid_token_gets_403(tmp_path: Path) -> None:
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(5):
         store.auth_failure(REMOTE)
     h = _stub_handler(store, "sekret", REMOTE, f"Bearer {BAD}")
@@ -214,7 +214,7 @@ def test_blocked_remote_ip_invalid_token_gets_403(tmp_path: Path) -> None:
 
 def test_invalid_attempts_end_in_ban_on_sixth(tmp_path: Path) -> None:
     """未封禁 → 前 5 次 401（第 5 次触发封禁），第 6 次起 403。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for i in range(1, 6):
         h = _stub_handler(store, "sekret", REMOTE, f"Bearer {BAD}")
         assert _auth_ok(h) is False
@@ -226,7 +226,7 @@ def test_invalid_attempts_end_in_ban_on_sixth(tmp_path: Path) -> None:
 
 def test_loopback_never_reaches_ban_through_handler(tmp_path: Path) -> None:
     """回环走 handler 也永不 403、永不产生封禁记录（B 的 handler 侧断言）。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(8):
         h = _stub_handler(store, "sekret", "127.0.0.1", f"Bearer {BAD}")
         assert _auth_ok(h) is False
@@ -263,7 +263,7 @@ def test_access_log_carries_attributed_source(capsys: Any, tmp_path: Path) -> No
 
     它才是 x1-rebirth 事故里最大的阻雾：回源流量全写成 `[hub-server 127.0.0.1]`，
     排障时分不清「本机组件」与「隧道里的陌生人」。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     line = '"GET /code HTTP/1.1" 200 -'
 
     # 隧道：回环对端 + CF 头 → 补 src=/via=cf
@@ -299,7 +299,7 @@ def test_access_log_is_one_write_per_line(
     """一行日志必须**一次 write**（正文 + 换行）：`print()` 分两次写，并发线程插进来就成
     `… 200 -[11:24:05] [hub-server …] "GET …" 200 -`——现场 relay 行成片粘接，
     而 hub-server.out 正是排查 relay 的唯一入口。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     writes: list[str] = []
 
     class _Rec:
@@ -325,7 +325,7 @@ def test_access_log_is_one_write_per_line(
 
 def test_access_log_survives_missing_headers(capsys: Any, tmp_path: Path) -> None:
     """早期错误路径（请求行都解析失败）时 `self.headers is None`：日志不得再抛一次异常。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     h = _stub_handler(store, "sekret", "127.0.0.1", "Bearer sekret")
     h.headers = None  # type: ignore[assignment]
     HubHandler.log_message(cast(HubHandler, h), '"GET /bad HTTP/1.1" 400 -')
@@ -336,7 +336,7 @@ def test_tunnel_source_gets_counted_and_banned(tmp_path: Path) -> None:
     """B 的核心：隧道（回环对端 + CF 头）连续 5 次无效 → **按归因 IP 封禁**，第 6 次 403。
 
     修复前：归因只认对端 ⇒ 回环被豁免 ⇒ 隧道入口永不计数（本用例红）。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for i in range(1, 6):
         h = _stub_handler(store, "sekret", "127.0.0.1", f"Bearer {BAD}", cf="203.0.113.7")
         assert _auth_ok(h) is False
@@ -351,7 +351,7 @@ def test_tunnel_source_gets_counted_and_banned(tmp_path: Path) -> None:
 
 def test_tunnel_valid_token_still_passes_while_attributed_banned(tmp_path: Path) -> None:
     """封禁只拒无效尝试：同一隧道来源的**合法 token**（Kaggle worker）照常 200。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(5):
         _auth_ok(_stub_handler(store, "sekret", "127.0.0.1", f"Bearer {BAD}", cf="203.0.113.7"))
     assert store.is_blocked("203.0.113.7") is True
@@ -364,7 +364,7 @@ def test_tunnel_valid_token_still_passes_while_attributed_banned(tmp_path: Path)
 
 def test_local_component_without_cf_header_still_exempt(tmp_path: Path) -> None:
     """回归护栏：本机组件（回环、无 CF 头）照旧不计数、不封禁 —— 2026-09-17 用户口径。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(12):
         h = _stub_handler(store, "sekret", "127.0.0.1", f"Bearer {BAD}")
         assert _auth_ok(h) is False
@@ -374,7 +374,7 @@ def test_local_component_without_cf_header_still_exempt(tmp_path: Path) -> None:
 
 def test_direct_peer_cannot_declare_itself(tmp_path: Path) -> None:
     """直连对端自带 CF 头不算数：归因=对端自己，5 次即封它自己（不得被头钓走）。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(5):
         _auth_ok(
             _stub_handler(
@@ -391,7 +391,7 @@ def test_forged_loopback_header_is_harmless(tmp_path: Path) -> None:
       * 伪造回环值 ⇒ 归因回退对端（回环）⇒ 免封（= 改假设前的现状）；
       * 伪造别人的 IP ⇒ 只拒那个 IP 的**无效**尝试，带合法 token 的请求（如 tailnet
         上的真 worker）照常放行 ⇒ 不构成对合法对端的 DoS。"""
-    store = _boot_server(tmp_path)[1]
+    store = boot_hub(tmp_path)[1]
     for _ in range(6):
         h = _stub_handler(store, "sekret", "127.0.0.1", f"Bearer {BAD}", cf="127.0.0.1")
         assert _auth_ok(h) is False

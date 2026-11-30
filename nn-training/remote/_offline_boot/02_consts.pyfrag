@@ -24,7 +24,7 @@ CODE_DIR = "/tmp/worker-code"
 #: （磁盘已是新版、`sys.modules` 里还是 08:09 那版，于是「看着新的、跑着旧的」）。
 #: notebook 打 `getattr(offline_boot, "BOOT_SELF", "<missing>")`，旧模块会显示 `<missing>`。
 #: **改本文件时把末位 +1**（纯人读约定，没有代码读它做判断）。
-BOOT_SELF = "boot-2026-11-22a"
+BOOT_SELF = "boot-2026-11-29b"
 
 #: 产物目录的三件「续跑真值」（与 `remote/artifacts.py::ArtifactStore` 逐字相同；测试守）。
 #: 三件齐全 = 本机有可续跑的产物（plan/offline-rerun-local-first §3 的判据）。
@@ -217,17 +217,19 @@ def _load_tailscale_boot() -> Any:
     raise ImportError("找不到 tailscale_boot（远端引导模块拉取失败？）")
 
 
+class LandProviderModule(Protocol):
+    blob_roots_of: Callable[[str | Path], list[Path]]
+    provider: Callable[..., Callable[[Path, int], Mapping[str, Path]]]
+
+
 class BootPorts(NamedTuple):
-    """离线引导「与这台机器打交道」的五步（P0-8 端口对象，2026-11-28）。
+    """离线引导「与这台机器打交道」的九步（P0-8 端口对象，2026-11-28）。
 
     本模块是 **standalone 运输单元**（notebook 从 GitHub raw 拉单个文件），所以协作者都是
-    本文件里的模块级函数 —— 测试面只能用 `monkeypatch.setattr(offline_boot, "_run_batch", …)`
-    打桩（两个文件 18 处），等于把五个私有名冻结成 API。
+    本文件里的模块级函数。端口把这些实现收成字段，缺省装配在 `12_entry`，测试改一个字段
+    只换自己关心的那一步：
 
-    端口只把这五步收成字段：缺省实现在本文件，装配行在 `12_entry`（那里五个实现都已定义），
-    用例改一个字段只换自己关心的那一步：
-
-        monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_batch=fake))
+        monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_bc_once=fake))
 
     ★ 为什么是 `NamedTuple` 而不是 `dataclass(frozen=True)`：本模块会被 `spec_from_file_location`
       **不注册 `sys.modules`** 地装载（`test_module_imports_without_remote_on_sys_path` 就是这么
@@ -236,20 +238,29 @@ class BootPorts(NamedTuple):
       存注解，没有这个前提；`_replace` 就是「换一个字段」的同义面。
 
     ★ 调用点一律 `BOOT.x(...)`（调用时读模块全局）；绑成缺省参数会让 `patch … BOOT` 静默打空。
-      两个 loader 的返回类型只能是 `Any`：`importlib.import_module` 拿到的兄弟模块没有静态
-      声明面（本模块既不能静态 import 它，也不应替它复制一份字段表）。
+      前两个 loader 的返回类型只能是 `Any`：`importlib.import_module` 拿到的兄弟模块没有静态
+      声明面（本模块既不能静态 import 它，也不应替它复制一份字段表）；供者模块只用
+      `LandProviderModule` 声明本文件真正会读的两个能力。
     """
 
     #: `_load_deliverable`：交付面兄弟模块（可报错 —— 拉取名单缺它时响亮说）。
     load_deliverable: Callable[[], Any]
     #: `_load_tailscale_boot`：tailscale 引导模块（同样按兄弟文件 / 包内两种形态找）。
     load_tailscale_boot: Callable[[], Any]
+    #: `_load_land_provider`：可选整份权重提供者（缺模块时由打包腿响亮回落）。
+    load_land_provider: Callable[[], LandProviderModule]
     #: `_post_json`：控制面小 POST → `(状态码, dict)`（连不上 = `(0, {})`）。
     post_json: Callable[..., tuple[int, dict]]
     #: `_run_batch`：一批课程的串行执行腿。
     run_batch: Callable[[BatchRunSpec], int]
     #: `_explicit_leases`：点名腿先 claim 再取包（单个真源是 hold）。
     explicit_leases: Callable[[dict, dict, Callable[[str], None]], dict]
+    #: `_bc_code_ready`：包内 worker 是否已可导入（BC 冷启动判据）。
+    bc_code_ready: Callable[[], bool]
+    #: `_run_bc_once`：领一份 BC 作业并跑完 → 处理了几份。
+    run_bc_once: Callable[..., int]
+    #: `_build_opener`：带 tailnet 代理判据的 urllib opener。
+    build_opener: Callable[[], urllib.request.OpenerDirector]
 
 
 def _build_opener() -> urllib.request.OpenerDirector:

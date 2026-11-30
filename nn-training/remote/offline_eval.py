@@ -90,7 +90,7 @@ class CloudEvalPlan:
     level: int | None
     #: 同时段在跑的 rollout 并行度（`plan.workers`；0 = 未知）。**只用于缺省并发**：
     #: 它不是课程属性（课程不知道包里的计划），所以由 `eval_plan_of` 留 0、调用方
-    #: `dataclasses.replace` 补上（见 `remote/plan_run._setup_cloud_eval`）。
+    #: `dataclasses.replace` 补上（见 `remote/plan_handoff.setup_cloud_eval`）。
     rollout_workers: int = 0
     #: 课程是 intent 档（mode=intent）：逐局执行器不能静态定 —— 由权重
     #: `arch.intentDim` 现读（`worker.eval_track.intent_eval_policy`，6=option/8=意图）。
@@ -158,7 +158,7 @@ def default_slots() -> int:
 
     ⚠ **那条前提必须先是真的**（2026-09-25 云机卡死）：旧版提交点恰好落在下一轮 rollout 的
     开跑瞬间 ⇒ 两条腿同时各开满一份（96 核配额上 220+220）⇒ 2× 超订 ⇒ 成批踩 5s 硬顶 ⇒
-    池回退放大 ⇒ 整轮停摆。现在「交替」由代码保证（`run_loop._maybe_cloud_eval` 提交后有界
+    池回退放大 ⇒ 整轮停摆。现在「交替」由代码保证（`plan_run.maybe_cloud_eval` 提交后有界
     等本轮评估收线）——同一份公式只在那个前提下成立，不再靠注释假设。
 
     ⚠ **核数也按物理数目**（同上）：缺省走 `effective_cores()`（容器配额/亲和掩码），所以
@@ -295,7 +295,7 @@ class CloudEvalRunner:
                 )
                 return False
             # ★ 只入队、不求值（D1）：`_build`（落点解析 + 当轮权重的逐字节拷贝）在后台线程跑。
-            # 安全性：调用点是 `plan_run._maybe_cloud_eval`（在 `_checkpoint` **之后**）⇒ 那一刻
+            # 安全性：调用点是 `plan_run.maybe_cloud_eval`（在 `_checkpoint` **之后**）⇒ 那一刻
             # `it-NNN/weights.json` 已原子落盘，延后取路径读到的仍是同一份不可变字节（`wver` 不变）。
             _it = int(it)
             self._pending = (_it, lambda: self._build(_it))
@@ -787,7 +787,13 @@ def _acquire_eval_pool(
             )
     if pool is None:
         pool = serve_pool.make_pool(
-            bun_bin, ts, requested, log, for_script=serve_pool.EVAL_SCRIPT
+            serve_pool.PoolBuildSpec(
+                bun=bun_bin,
+                ts_dir=ts,
+                workers=requested,
+                log=log,
+                for_script=serve_pool.EVAL_SCRIPT,
+            )
         )
     if pool is not None and not getattr(pool, "closed", False):
         # `take` 返回的暖池已经 `begin_round`；只有新池才 `start()`。
@@ -897,7 +903,7 @@ def run_cloud_eval(spec: CloudEvalSpec) -> dict:
         # 被 8 意图执行器评估（槽 id 当意图，语义全错）。
         policy = intent_eval_policy(str(wpath)) if plan.intent_mode else "nn"
 
-        # 调用方（`plan_run._setup_cloud_eval`）通常已经把缺省解析成具体数；直接调本函数时
+        # 调用方（`plan_handoff.setup_cloud_eval`）通常已经把缺省解析成具体数；直接调本函数时
         # 退回 `default_slots()`——同一口径，不依赖任何「对方在抢」的估算。
         n_slots = max(1, int(slots or 0) or default_slots())
         eb.add(

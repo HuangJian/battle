@@ -71,7 +71,7 @@ def kickstart_coef(args: Any, it: int, start_it: int = 1) -> float:
     """BC 缰绳系数：按 run 原点衰减，低于 `coef_active` 阈值直接归零。
 
     唯一事实源：`trainer/run_rl.update_kwargs`（PPO 更新参数）与本包
-    `loop_guards_leg._rein_active`（锚已退火则不判回锚）都调这里，不自写第二份公式。
+    `loop_guards_leg.rein_active`（锚已退火则不判回锚）都调这里，不自写第二份公式。
 
     锚点：`update_kwargs` 的衰减锚点是 `start_it`，而 resume 会把 start_it
     推到断点——直接复用导致 kk 在每次重启回到满额（c4-margin it31 manifest

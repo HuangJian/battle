@@ -1,27 +1,21 @@
-"""loop_guards_leg —— TrainingGuardsLeg mixin：**结果面**停腿（S4 第二十三刀）。
+"""loop_guards_leg —— `GuardLeg` 协作对象：结果面停腿（干烧回锚 / 配对杀臂）。
 
-两条「已经烧掉的不值得再烧」的停腿守卫——都**读 eval_log 趋势**、都**顺手把云机达令
-发下去**（停腿的意义就是**停止烧钱**：本地停了、云机接着领活就白停了）、都补一条
-`ABORT` 判决：
-  · `_kickstart_burn` —— 本腿 vs **自己的起点**（连续 points 个评估点低于基线 ⇒ 疑似回锚）；
-  · `_paired_kill`    —— 本臂 vs **对端腿**（同 it 配对差连续 points 个点 < −margin ⇒ 杀臂）。
-
-两者正交（一个问「我退了吗」，一个问「我比对照臂差吗」）；与
-`biz/loop_guards_trip.py` 的**过程面**判据（kl/ent/Δ 显著度）不同轴。判据本体在
-`biz/kickstart_burn.py` / `biz/paired_kill.py`；云机达令联动在组合根（`self._sync_cloud_halt`）。
+连击与通知锁存归对象所有；宿主经 `LegHost` 提供 eval 读数、路径、停机态与云机达令命令。
+判据本体在 `worker/kickstart_burn.py` / `worker/paired_kill.py`。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from common.log import log
 from common.protocol import coef_active
 from worker.events import (
     GateVerdict,
     KickstartBurn,
+    PairedKillSpec,
     write_gate_verdict,
     write_kickstart_burn,
     write_paired_kill,
@@ -45,7 +39,7 @@ from worker.paired_kill import (
 from worker.schedule import kickstart_coef
 
 
-def _rein_active(args: Any, it: int) -> bool:
+def rein_active(args: Any, it: int) -> bool:
     """BC 缰绳在这一轮**是否还值得算**（`kk > NEGLIGIBLE_COEF`）。
 
     2026-10-23（y32-nohp it41 现场）：`kk` 已在 it30 前后退火到 ~1e-9 之下，日志白纸黑字
@@ -86,35 +80,46 @@ class _BurnInput:
     peer_rows: tuple[dict, ...] | None
 
 
-class TrainingGuardsLeg:
-    """结果面停腿 mixin（干烧回锚 / 配对杀臂）：读趋势，停腿 + 停云机。"""
-
-    # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
+class LegHost(Protocol):
     args: Any
-    _jsonl_path: Any
-    _burn_streak: int
-    _pair_kill_streak: int
-    #: 收工原因（2026-10-15）：本簇两条停腿路径（干烧回锚 / 配对杀臂）命中即写，
-    #: `loop_lifecycle.finish_course` 读它落 `run_complete.cause/detail`。
-    _stop_cause: str
-    _stop_detail: str
-    #: 「配对模式解析不出唯一对端」那声警告只喊一次（本簇自己赋值，用 getattr 兜缺省）。
-    _burn_fallback_logged: bool
-    #: 共享 sink（真实现住组合根 `trainer/loop_guards.py`）：账本视图增量 / 判决 → 云机达令。
-    _ledger_apply: Any
-    _sync_cloud_halt: Any
-    #: 平台门禁停机模式（`halt` / `notify`；真实现住 `trainer/loop_guards.py`）。
-    #: 2026-10-23 起本簇也要读它：**notify = 判据只提示、不停腿**（此前只有云端达令守这条）。
-    _gate_halt_mode: Any
-    #: 「notify 模式已提示过」只喊一次（同 `_burn_fallback_logged` 的用处）。
-    _burn_notified: bool
+
+    @property
+    def jsonl_path(self) -> Any: ...
+
+    @property
+    def traj_root(self) -> Path: ...
+
+    @property
+    def stop_cause(self) -> str: ...
+
+    @property
+    def stop_detail(self) -> str: ...
+
+    def ledger_apply(self, event: dict | None) -> None: ...
+
+    def sync_cloud_halt(self, it: int, verdict: str, readings: Any = None) -> None: ...
+
+    def gate_halt_mode(self) -> str: ...
+
+    def record_stop(self, cause: str, detail: str) -> None: ...
+
+
+class GuardLeg:
+    """结果面停腿（干烧回锚 / 配对杀臂）：读趋势，停腿 + 停云机。"""
+
+    def __init__(self, host: LegHost) -> None:
+        self._host = host
+        self._burn_streak = 0
+        self._pair_kill_streak = 0
+        self._burn_fallback_logged = False
+        self._burn_notified = False
 
     def burn_view(self) -> BurnGuardView:
         """这一簇的公开读数（用例与诊断共用；判据与等待语义都不受影响）。"""
         return BurnGuardView(
             streak=int(getattr(self, "_burn_streak", 0) or 0),
-            stop_cause=str(getattr(self, "_stop_cause", "") or ""),
-            stop_detail=str(getattr(self, "_stop_detail", "") or ""),
+            stop_cause=str(self._host.stop_cause or ""),
+            stop_detail=str(self._host.stop_detail or ""),
             notified=bool(getattr(self, "_burn_notified", False)),
             fallback_logged=bool(getattr(self, "_burn_fallback_logged", False)),
         )
@@ -130,14 +135,18 @@ class TrainingGuardsLeg:
         过于敏感的判据，也不要拿一条选错的对照去停腿）。显式 `peer` 指了名但那边不在同一把 V
         上/账本读不到 ⇒ 同样返回 None。
         """
-        declared = declared_paired_seed(getattr(self.args, "course_obj", None))
+        declared = declared_paired_seed(getattr(self._host.args, "course_obj", None))
         if declared is None:
             return None  # 单腿口径：没有「对端」这回事
-        traj_root = Path(str(getattr(self, "_traj_root", Path(str(self._jsonl_path)).parent)))
+        traj_root = Path(str(self._host.traj_root))
         if peer_name:
             cands: list[tuple[str, Any]] = [(peer_name, None)]
         else:
-            cands = list(scan_paired_courses(declared, self_name=str(getattr(self.args, "course", "") or "")))
+            cands = list(
+                scan_paired_courses(
+                    declared, self_name=str(getattr(self._host.args, "course", "") or "")
+                )
+            )
         resolved: list[tuple[str, tuple]] = []
         for name, _v in cands:
             peer_dir = traj_root.parent / name
@@ -154,7 +163,7 @@ class TrainingGuardsLeg:
 
     def _burn_input(self, it: int) -> _BurnInput | None:
         """前置闸 + 读账本 + 解析参照物；`None` = 本轮不判（三条早退各自的作用已生效）。"""
-        args = self.args
+        args = self._host.args
         if not bool(getattr(args, "kickstart_ref", False)):
             return None
         # ★ 2026-10-23：**缰绳已退火到期就不判**。判据的前提是「锚主导更新把起点洗回去」，
@@ -162,7 +171,7 @@ class TrainingGuardsLeg:
         #   现场（y32-nohp it41）：`kickstart 系数已衰减到期（kk=0.0000）` 之后 1 秒即
         #   `CRITICAL KICKSTART-BURN`。系数与 `worker/schedule.kickstart_coef` **同源**；
         #   算不出来就照判（不静默放过真回锚）。
-        if not _rein_active(args, it):
+        if not rein_active(args, it):
             if int(getattr(self, "_burn_streak", 0) or 0):
                 log(
                     f"[run_rl] kickstart-burn it{it}: 缰绳已退火到期（kk≈0）——"
@@ -174,7 +183,7 @@ class TrainingGuardsLeg:
         # ——与 `_gate` 同一个源文件、同一个读者，不另开第二个读法）。
         try:
             rows = read_trend_rows(
-                getattr(self, "_traj_root", Path(str(self._jsonl_path)).parent) / "eval_log.jsonl",
+                self._host.traj_root / "eval_log.jsonl",
                 include_baseline=True,
             )
         except Exception as e:  # 读账本失败不得阻断训练（同 _gate 的兜底风格）
@@ -240,10 +249,10 @@ class TrainingGuardsLeg:
                 + detail
                 + "——再低就停腿（疑似回锚）"
             )
-        self._ledger_apply(
+        self._host.ledger_apply(
             write_kickstart_burn(
                 KickstartBurn(
-                    self._jsonl_path,
+                    self._host.jsonl_path,
                     it,
                     v.streak,
                     v.baseline,
@@ -265,11 +274,11 @@ class TrainingGuardsLeg:
                 "要真停腿请把平台开关拨到 halt（`tmp/gate-halt.json`）"
             )
             self._burn_notified = True
-        self._sync_cloud_halt(it, "ABORT")
-        self._ledger_apply(
+        self._host.sync_cloud_halt(it, "ABORT")
+        self._host.ledger_apply(
             write_gate_verdict(
                 GateVerdict(
-                    self._jsonl_path,
+                    self._host.jsonl_path,
                     it,
                     "ABORT",
                     f"kickstart-burn(notify, 不停腿): {v.reason}",
@@ -280,7 +289,7 @@ class TrainingGuardsLeg:
 
     def _burn_halt(self, it: int, v: BurnVerdict, *, peer: str) -> None:
         """真停腿：收官日志 + 云机达令 + ABORT 判决 + 收工原因。"""
-        args = self.args
+        args = self._host.args
         log(f"[run_rl] CRITICAL KICKSTART-BURN it{it}: {v.reason}")
         log(
             f"[run_rl] training PAUSED; weights kept at {args.out}; "
@@ -293,12 +302,12 @@ class TrainingGuardsLeg:
         # 本地停腿（本轮即终点）之外，顺手把远端云机的达令也发下去（按课程，
         # 共享 hub 不连坐其它课；无 hub/提示模式自动短路）——停腿的意义就是**停止烧钱**，
         # 本地停了、云机接着领活就白停了。
-        self._sync_cloud_halt(it, "ABORT")
+        self._host.sync_cloud_halt(it, "ABORT")
         # kickstart_burn 事件已在上面「状态转移」处写过（不重复写）：这里只补判决。
-        self._ledger_apply(
+        self._host.ledger_apply(
             write_gate_verdict(
                 GateVerdict(
-                    self._jsonl_path,
+                    self._host.jsonl_path,
                     it,
                     "ABORT",
                     f"kickstart-burn: {v.reason}",
@@ -306,7 +315,7 @@ class TrainingGuardsLeg:
                 ),
             )
         )
-        self._stop_cause, self._stop_detail = "kickstart_burn", f"干烧回锚：{v.reason}"
+        self._host.record_stop("kickstart_burn", f"干烧回锚：{v.reason}")
 
     def _kickstart_burn(self, it: int) -> bool:
         """§5 干烧熔断（结果面，plan/accident.plan.md §5.2）：返 True = 停腿告警。
@@ -353,7 +362,7 @@ class TrainingGuardsLeg:
         #   而本方法自己 `training PAUSED` + 收官 ⇒ 违反该契约，且日志会出现
         #   「notify → 只提示」紧接「training PAUSED」的自相矛盾（现场 18:06:28/18:23:12）。
         #   notify 的语义就是「只提示」：记账 + 喊一次，训练继续（切到 halt 立即生效）。
-        if self._gate_halt_mode() == "notify":
+        if self._host.gate_halt_mode() == "notify":
             self._burn_notify(it, v)
             return False
         self._burn_halt(it, v, peer=burn.peer)
@@ -374,20 +383,20 @@ class TrainingGuardsLeg:
         且对端账本末条 run_start 就是同一把 V；否则那两列读数来自不同种子流，Δ 不是配对差
         ——宁可不判，不用错配的读数杀掉一条正在跑的腿（同 §2.5「跨臂只告警不停止」的理由）。
         """
-        declared = declared_paired_seed(getattr(self.args, "course_obj", None))
+        declared = declared_paired_seed(getattr(self._host.args, "course_obj", None))
         if declared is None:
             return False  # 单腿口径：没有「对端」这回事
-        block = getattr(self.args, "paired_kill", None)
+        block = getattr(self._host.args, "paired_kill", None)
         if not paired_kill_enabled(block):
             # 默认关火（2026-09-26）：配对杀臂是实验设计，必须按课显式 opt-in；
             # 同 V 只是门派同源，不是配对实验——不对未开火的课读账本、落账、判杀。
             return False
-        self_name = str(getattr(self.args, "course", "") or "")
+        self_name = str(getattr(self._host.args, "course", "") or "")
         siblings = scan_paired_courses(declared, self_name=self_name)
         if not siblings:
             return False  # 无对端：启动自检已响亮告警过（§2.5），这里无可比
         margin_pp, points = paired_kill_overrides(block)
-        traj_root = Path(str(getattr(self, "_traj_root", Path(str(self._jsonl_path)).parent)))
+        traj_root = Path(str(self._host.traj_root))
         try:
             own_rows = read_trend_rows(traj_root / "eval_log.jsonl")
         except Exception as e:  # 读账本失败不得阻断训练（同 _kickstart_burn 的兜底风格）
@@ -427,16 +436,18 @@ class TrainingGuardsLeg:
                     f"[run_rl] WARN paired-kill it{it}: 同 it 配对差连续 {streak}/{points} 个点"
                     f" < −{margin_pp:.1f}pp（对端 {best_peer}）——再低就杀臂"
                 )
-            self._ledger_apply(
+            self._host.ledger_apply(
                 write_paired_kill(
-                    self._jsonl_path,
-                    it,
-                    streak,
-                    best_peer,
-                    best.delta_pp,
-                    best.own,
-                    best.peer,
-                    margin_pp,
+                    PairedKillSpec(
+                        jsonl_path=self._host.jsonl_path,
+                        it=it,
+                        streak=streak,
+                        peer=best_peer,
+                        delta_pp=best.delta_pp,
+                        own=best.own,
+                        peer_wr=best.peer,
+                        margin_pp=margin_pp,
+                    )
                 )
             )
         self._pair_kill_streak = streak
@@ -450,14 +461,16 @@ class TrainingGuardsLeg:
             return False
         log(f"[run_rl] CRITICAL PAIRED-KILL it{it}: {reason}")
         log(
-            f"[run_rl] training PAUSED; weights kept at {self.args.out}; "
+            f"[run_rl] training PAUSED; weights kept at {self._host.args.out}; "
             f"对照臂 {best_peer} 仍在跑——检查本臂的奖励/超参变更是否真带来了分岔"
         )
-        self._sync_cloud_halt(it, "ABORT")
-        self._ledger_apply(
+        self._host.sync_cloud_halt(it, "ABORT")
+        self._host.ledger_apply(
             write_gate_verdict(
-                GateVerdict(self._jsonl_path, it, "ABORT", f"paired-kill: {reason}", decider="loop")
+                GateVerdict(
+                    self._host.jsonl_path, it, "ABORT", f"paired-kill: {reason}", decider="loop"
+                )
             )
         )
-        self._stop_cause, self._stop_detail = "paired_kill", f"配对中点杀臂：{reason}"
+        self._host.record_stop("paired_kill", f"配对中点杀臂：{reason}")
         return True

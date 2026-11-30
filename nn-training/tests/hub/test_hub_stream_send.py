@@ -72,7 +72,7 @@ class _Host(HubHandler):
     没有 socket 可写（被测的是递送逻辑，不是 HTTP 栈）⇒ `send_response` / `send_header` /
     `end_headers` 记进列表、`_json` 也记。用**子类重写**而不是往实例上挂属性/绑函数：
     后者是「替换方法」这个动作，`mypy` 的 `method-assign` 与 `ruff` 的 `B010` 会在它身上
-    打架（同 `test_hub_routes_split._Probe` 的理由）；而且绑函数会让 mypy 报
+    打架（同 `tests.helpers.hub_handler_probe.Probe` 的理由）；而且绑函数会让 mypy 报
     `Invalid self argument`，逼人写 `type: ignore`——那等于把类型系统关掉。
     `object.__new__` 绕开 `BaseHTTPRequestHandler.__init__`（那个会开始处理请求）。
     """

@@ -83,10 +83,10 @@ def main(argv: list[str] | None = None) -> None:
     runtime = resolve_bc_runtime(args, cfg=dc.load_dist_config())
 
     # ---- 单实例锁（与 run_rl 同实现、按课命名；双开响亮拒启）----
-    from trainer.run_rl import _acquire_run_rl_lock, _cleanup_run_rl_lock
+    from trainer.run_rl import acquire_run_rl_lock, cleanup_run_rl_lock
 
     lock_path = course_lock_path(str(NN_ROOT), runtime.course_key, "run_bc")
-    if not _acquire_run_rl_lock(lock_path):
+    if not acquire_run_rl_lock(lock_path):
         raise SystemExit(
             f"[run_bc] another run_bc is running for this course "
             f"(holder pid in {lock_path}) — refusing to start"
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         BcLoop(runtime).run_blocking()
     finally:
-        _cleanup_run_rl_lock(lock_path)
+        cleanup_run_rl_lock(lock_path)
 
 
 if __name__ == "__main__":

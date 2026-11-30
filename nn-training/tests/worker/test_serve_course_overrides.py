@@ -11,8 +11,8 @@
 > （`monkeypatch.setattr` 临时装一个键）而不是被数据掏空的空断言。
 
 1. **课程机器侧覆盖**（`apply_course_machine_overrides`）：白名单、值域校验、缺字段跳过、
-   非白名单键一个字不碰；且**读取点单一**（`_read_rl_config` 是 `worker/course_args.py` 侧唯一的
-   rl-config 读——2026-10-05 该链整块搬去 `worker/course_args.py`，`loop_serve` 经旧名重导出；
+   非白名单键一个字不碰；且**读取点单一**（`read_rl_config` 是 `worker/course_args.py` 侧唯一的
+   rl-config 读——2026-10-05 该链整块搬去 `worker/course_args.py`，`loop_serve` 经公开名重导出；
    注入点随之搬到 course_args）。
 2. **进程级单实例锁**（`acquire_cluster_lock` / `release_cluster_lock`）：一个进程服务所有课程
    ⇒ 双开 = 两套调度器抢同一批 traj（按课锁拦不住这一类）。
@@ -143,11 +143,11 @@ def test_overlay_skips_keys_the_args_namespace_does_not_have(
 
 
 def test_overlay_reads_rl_config_through_one_seam(monkeypatch: pytest.MonkeyPatch) -> None:
-    """不传 cfg 时走 `_read_rl_config`（**唯一**读取点，也是用例的注入点）。"""
+    """不传 cfg 时走 `read_rl_config`（**唯一**读取点，也是用例的注入点）。"""
     monkeypatch.setattr(course_args, "COURSE_MACHINE_OVERRIDE_KEYS", ("workers",))
     monkeypatch.setattr(
         course_args,
-        "_read_rl_config",
+        "read_rl_config",
         lambda: {"courses": {"c5-tick": {"workers": 7}}},
     )
     args = _args()

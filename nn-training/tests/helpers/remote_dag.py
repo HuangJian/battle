@@ -92,7 +92,7 @@ def package_roots() -> dict[str, Path]:
 #:   计划校验 / 取包播种 / `RunContext` / 评估装配 —— 第十三刀从 `plan_run` 下沉，`plan_run` 站在
 #:   它上面）· `hub.store`（`_JobStore` 组合类：六个混入的组装，因 `store_offline` 在 L1 ⇒ 它只能是 L2）；
 #: * **L3 业务簇**：`bc_job` · `download`（取字节 + **物料落地三兄弟** `_ensure_payload` /
-#:   `_ensure_code` / `_ensure_ts_code`，因此也依赖 L1 的 `job_fs`）· `job_lifecycle` · `push_dispatch`
+#:   `_ensure_code` / `ensure_ts_code`，因此也依赖 L1 的 `job_fs`）· `job_lifecycle` · `push_dispatch`
 #:   · `plan_run`（半离线**驱动引擎**：迭代 / 检查点 / 收尾；站 L2 的 `plan_handoff` 上 ⇒ L3）；
 #: * **L3 业务簇**：… · `hub.offline`（离线段面：`store` + `task_pack` ⇒ L3）；
 #: * **L4 状态类/组合层**：`hub.queue`（`_HubQueue` 组合类：八个 L3 混入的组装）· `hub.result`
@@ -166,7 +166,7 @@ LAYERS: dict[str, int] = {
     "remote.bundle": 0,
     "remote.colab_bc": 0,
     "hub.admin": 0,
-    # 鉴权原语（S4 第十五刀）：`_is_loopback` + `_AuthGuard`（D9 闭锁）从 `hub_server` 下沉到这里。
+    # 鉴权原语（S4 第十五刀）：`is_loopback` + `_AuthGuard`（D9 闭锁）从 `hub_server` 下沉到这里。
     # 只靠标准库 ⇒ L0；`hub.store`（组合类）与 `hub.queue_auth`（鉴权域混入）都站在它上面。
     "hub.auth": 0,
     # B7-P3：`_HubQueue` 的两张状态表（课程表 / worker 板）——零仓内 import 的纯状态叶子。

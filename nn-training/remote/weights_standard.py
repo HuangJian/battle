@@ -286,23 +286,36 @@ def _cas_hit(blob_root: str | Path | None, base_sha: str) -> bytes | None:
     return raw if hashlib.sha256(raw).hexdigest() == base_sha else None
 
 
-def _standard_bytes(
-    path: Path,
-    *,
-    course: str,
-    traj_root: str | Path | None,
-    extra_roots: tuple[str | Path, ...],
-    blob_root: str | Path | None = None,
-    depth: int = 0,
-    seen: set[str] | None = None,
-    ctx: _SearchContext | None = None,
-) -> bytes:
+
+@dataclass(frozen=True, kw_only=True)
+class StandardBytesAsk:
+    """`_standard_bytes` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`course` 与 `traj_root` 相邻（课名 vs 树根）——互换后归档候选扫成
+    `archive/<绝对路径>`；`depth` 与 `seen` 互换让环检测读成整数。
+    """
+
+    path: Path
+    course: str
+    traj_root: str | Path | None
+    extra_roots: tuple[str | Path, ...]
+    blob_root: str | Path | None = None
+    depth: int = 0
+    seen: set[str] | None = None
+    ctx: _SearchContext | None = None
+
+def _standard_bytes(spec: StandardBytesAsk) -> bytes:
     """`path` 的**整份**字节（本身就是整份 ⇒ 原样返回；是容器 ⇒ 逐字节找基准后重建）。
 
     v2（2026-10-21）：所有递归共享一个 `_SearchContext`——同一路径只读一次、
     `BaseNotFoundError` 按路径负缓存、成功落地按内容 sha 正缓存，并受总读字节/候选数预算约束。
     预算撞顶抛 `SearchBudgetExceededError`（**终止性**失败），父层不得把它当「这个候选不行」吞掉。
     """
+
+    path = spec.path
+    course, traj_root = spec.course, spec.traj_root
+    extra_roots, blob_root = spec.extra_roots, spec.blob_root
+    depth, seen, ctx = spec.depth, spec.seen, spec.ctx
     ctx = _SearchContext() if ctx is None else ctx
     key = _path_key(path)
     cached_failure = ctx.failed.get(key)
@@ -370,8 +383,8 @@ def _standard_bytes(
             continue
         # 候选自己也是 delta：先落地再看 sha（链式往返；落地件才是下一轮的基准）。
         try:
-            landed = _standard_bytes(
-                cand,
+            landed = _standard_bytes(StandardBytesAsk(
+                path=cand,
                 course=course,
                 traj_root=traj_root,
                 extra_roots=extra_roots,
@@ -379,7 +392,7 @@ def _standard_bytes(
                 depth=depth + 1,
                 seen=seen,
                 ctx=ctx,
-            )
+            ))
         except SearchBudgetExceededError:
             # 预算是**终止性**的：父层不许把它当一次候选 miss 吞掉（v1 的 bug）。
             raise
@@ -444,13 +457,13 @@ def ensure_standard_weights(
     if not is_delta_weights_file(p):
         return p
     raw = p.read_bytes()
-    standard = _standard_bytes(
-        p,
+    standard = _standard_bytes(StandardBytesAsk(
+        path=p,
         course=course,
         traj_root=traj_root,
         extra_roots=tuple(extra_roots),
         blob_root=blob_root,
-    )
+    ))
     if p.suffix == DELTA_SUFFIX:
         target, aside = sibling(p, STANDARD_SUFFIX), p  # `.delta` 是正身：只写整份那份
     else:
@@ -508,13 +521,13 @@ def standard_weights_copy(
     cached = cache_dir / f"{key}.json"
     if cached.is_file() and cached.stat().st_size > 0:
         return cached
-    standard = _standard_bytes(
-        p,
+    standard = _standard_bytes(StandardBytesAsk(
+        path=p,
         course=course,
         traj_root=traj_root,
         extra_roots=tuple(extra_roots),
         blob_root=blob_root,
-    )
+    ))
     cache_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_bytes(cached, standard)
     return cached

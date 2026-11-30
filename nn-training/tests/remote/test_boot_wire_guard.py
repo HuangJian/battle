@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import sys
 import time
+import urllib.request
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -78,7 +80,7 @@ class _FakeOpener:
 
 def test_decision_flags_the_live_slow_draw() -> None:
     """现场坏签：首块 256 KB 用了 39 s ⇒ 6.4 KB/s、预计剩余 ~1180 s ⇒ 该重抽。"""
-    should, rate, remain = ts._reroll_decision(256 * 1024, 3486200, 39.0, floor_rate=80 * 1024)
+    should, rate, remain = ts._reroll_decision(ts.BootRerollAsk(got=256 * 1024, total=3486200, elapsed=39.0, floor_rate=80 * 1024))
     assert should is True
     assert rate < 80 * 1024
     assert remain > ts.BOOT_REROLL_BUDGET_SEC
@@ -86,27 +88,27 @@ def test_decision_flags_the_live_slow_draw() -> None:
 
 def test_decision_ignores_a_fast_draw() -> None:
     """好签（≈354 KB/s 那种）不该被重抽——重抽也有建连成本。"""
-    should, rate, _ = ts._reroll_decision(256 * 1024, 3486200, 1.0, floor_rate=80 * 1024)
+    should, rate, _ = ts._reroll_decision(ts.BootRerollAsk(got=256 * 1024, total=3486200, elapsed=1.0, floor_rate=80 * 1024))
     assert should is False
     assert rate > 80 * 1024
 
 
 def test_decision_waits_for_a_usable_sample() -> None:
     """样本太小（既没够字节也没够时间）不下结论——免得拿 2 KB 判一条链路。"""
-    should, _, _ = ts._reroll_decision(1024, 10 * MB, 0.01, floor_rate=80 * 1024)
+    should, _, _ = ts._reroll_decision(ts.BootRerollAsk(got=1024, total=10 * MB, elapsed=0.01, floor_rate=80 * 1024))
     assert should is False
 
 
 def test_decision_handles_edge_inputs() -> None:
     """长度未知（无 Content-Length）/ 已收完 / 零字节：三个都是「不该赌」的形状。"""
     for got, total in ((0, 0), (100, 0), (3486200, 3486200), (10 * MB, 10 * MB)):
-        should, _, _ = ts._reroll_decision(got, total, 10.0, floor_rate=80 * 1024)
+        should, _, _ = ts._reroll_decision(ts.BootRerollAsk(got=got, total=total, elapsed=10.0, floor_rate=80 * 1024))
         assert should is False, (got, total)
 
 
 def test_decision_honours_the_remaining_time_budget() -> None:
     """慢，但**马上就完了**（预计剩余 < 20 s）⇒ 不折腾。"""
-    should, rate, remain = ts._reroll_decision(32 * 1024, 112 * 1024, 4.0, floor_rate=80 * 1024)
+    should, rate, remain = ts._reroll_decision(ts.BootRerollAsk(got=32 * 1024, total=112 * 1024, elapsed=4.0, floor_rate=80 * 1024))
     assert rate < 80 * 1024
     assert remain < ts.BOOT_REROLL_BUDGET_SEC
     assert should is False
@@ -249,12 +251,12 @@ def _stub_decision(monkeypatch, verdicts: list[bool]) -> dict:
     monkeypatch.setattr(ts.time, "time", _FakeClock(step=1.0))
     state = {"calls": 0}
 
-    def fake(got: int, total: int, elapsed: float, **_kw: object):
+    def fake(spec: ts.BootRerollAsk):
         should = verdicts[min(state["calls"], len(verdicts) - 1)]
         state["calls"] += 1
         return should, 6.4 * 1024, 1180.0
 
-    monkeypatch.setattr(ts, "_reroll_decision", fake)
+    monkeypatch.setattr(ts, "reroll_decision", fake)
     return state
 
 
@@ -343,11 +345,11 @@ def test_guard_needs_two_consecutive_slow_windows(monkeypatch) -> None:
 
 def test_decision_supports_a_window_sample() -> None:
     """窗口口径（M2）：`remaining` 显式给真实剩余；缺省逐字保留旧行为。"""
-    slow = ts._reroll_decision(
-        15 * 1024, 100 * 1024, 3.0, floor_rate=80 * 1024, remaining=400 * 1024
-    )
+    slow = ts._reroll_decision(ts.BootRerollAsk(
+        got=15 * 1024, total=100 * 1024, elapsed=3.0, floor_rate=80 * 1024, remaining=400 * 1024
+    ))
     assert slow[0] is True and slow[2] == pytest.approx(80.0)
-    done = ts._reroll_decision(15 * 1024, 100 * 1024, 3.0, floor_rate=80 * 1024, remaining=0)
+    done = ts._reroll_decision(ts.BootRerollAsk(got=15 * 1024, total=100 * 1024, elapsed=3.0, floor_rate=80 * 1024, remaining=0))
     assert done[0] is False and done[2] == 0.0  # 已收完：不赌
 
 
@@ -479,12 +481,12 @@ def test_offline_task_pack_survives_without_tailscale_boot(monkeypatch, tmp_path
             return _Resp()
 
     lines: list[str] = []
-    monkeypatch.setattr(ob, "_build_opener", lambda: _Opener())
     monkeypatch.setattr(
         ob,
         "BOOT",
         ob.BOOT._replace(
-            load_tailscale_boot=lambda: (_ for _ in ()).throw(ImportError("没有 tailscale_boot"))
+            build_opener=lambda: cast(urllib.request.OpenerDirector, _Opener()),
+            load_tailscale_boot=lambda: (_ for _ in ()).throw(ImportError("没有 tailscale_boot")),
         ),
     )
     got = ob.fetch_task_pack("http://hub", "tok", "c5-gae", tmp_path, lines.append)

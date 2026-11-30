@@ -33,7 +33,7 @@ import pytest
 
 from remote.hub_publish import PublishSpec, publish_job
 
-# 复用现有测试基建（`_boot_server` / `_http` / `_mini_manifest` / `_write_shard`）
+# 复用现有测试基建（`boot_hub` / `http_json` / `mini_manifest` / `write_shard`）
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -44,27 +44,23 @@ from hub.store_leases import LeaseSpec
 from remote.hub_client import report_job_failure, wait_job
 from remote.hub_http import HubFailSpec, WaitJobSpec
 from tests.helpers.http_server import serve_fast
-from tests.remote.test_remote_ppo import (
-    _boot_server,
-    _http,
-    _mini_manifest,
-    _write_shard,
-)
+from tests.helpers.hub_server import boot_hub, http_json, mini_manifest
+from tests.helpers.ppo_fixtures import write_shard
 
 _QUIET = lambda _m: None  # noqa: E731 — 测试日志静音
 
 
 def _publish_min(tmp_path: Path):
     """起 hub-server 并发布一个最小 job；返回 (base, store, srv, th, jid)。"""
-    base, store, srv, th = _boot_server(tmp_path)
-    manifest = normalize_manifest(_mini_manifest())
+    base, store, srv, th = boot_hub(tmp_path)
+    manifest = normalize_manifest(mini_manifest())
     jid = manifest["job_id"]
     store.publish(jid, manifest, b"PK\x03\x04fake")
     return base, store, srv, th, jid
 
 
 def _post_fail(base: str, jid: str, payload: dict, lease: str = "") -> tuple[int, dict]:
-    status, body = _http(
+    status, body = http_json(
         base,
         "sekret",
         f"/jobs/{jid}/fail",
@@ -103,14 +99,14 @@ def test_post_fail_records_reason_and_makes_result_terminal(tmp_path: Path) -> N
         assert store.claimable_job_ids() == []
 
         # /result：410 = 不会有结果（不是 404「还没回来」，也不是 5xx「瞬时错误」）
-        st2, body2 = _http(base, "sekret", f"/jobs/{jid}/result")
+        st2, body2 = http_json(base, "sekret", f"/jobs/{jid}/result")
         assert st2 == 410, body2
         assert body2["failed"] is True
         assert "bun" in body2["error"]
         assert body2["fail_kind"] == "ProtocolError"
 
         # /status：终局 + 原因（控制台与 wait_job 收尾二次确认都读它）
-        st3, body3 = _http(base, "sekret", f"/jobs/{jid}/status")
+        st3, body3 = http_json(base, "sekret", f"/jobs/{jid}/status")
         assert st3 == 200 and body3["state"] == "failed", body3
         assert "bun" in body3["reason"] and body3["fail_kind"] == "ProtocolError"
 
@@ -136,9 +132,11 @@ def test_post_fail_first_write_wins_and_result_wins(tmp_path: Path) -> None:
         assert (st1, body1["status"]) == (200, "failed-recorded")
         st2, body2 = _post_fail(base, jid, {"reason": "第二个节点：别的原因", "worker": "b:2"})
         assert (st2, body2["status"]) == (200, "already-recorded")
-        assert store.job_failure(jid)["reason"] == "第一个节点：bun 未安装"
+        failure = store.job_failure(jid)
+        assert failure is not None
+        assert failure["reason"] == "第一个节点：bun 未安装"
         # 后到的失败不改写训练侧已读到的那条
-        st3, body3 = _http(base, "sekret", f"/jobs/{jid}/result")
+        st3, body3 = http_json(base, "sekret", f"/jobs/{jid}/result")
         assert st3 == 410 and body3["error"] == "第一个节点：bun 未安装"
     finally:
         srv.shutdown()
@@ -146,7 +144,7 @@ def test_post_fail_first_write_wins_and_result_wins(tmp_path: Path) -> None:
 
     # 有结果 → 准时失败回报不覆盖成功产物（与 store_result 首写锁定同向）
     store2 = _JobStore(tmp_path / "jobs2", tmp_path / "log2.jsonl")
-    manifest = normalize_manifest(_mini_manifest(job_id="k" * 16))
+    manifest = normalize_manifest(mini_manifest(job_id="k" * 16))
     jid2 = manifest["job_id"]
     store2.publish(jid2, manifest, b"PK\x03\x04fake")
     assert store2.store_result(jid2, {"a": 1}) is True
@@ -162,7 +160,7 @@ def test_post_fail_rejects_bad_body_and_foreign_lease(tmp_path: Path) -> None:
         assert token
         assert _post_fail(base, jid, {}, lease=token)[0] == 400  # reason 必填
         assert _post_fail(base, jid, {"reason": ""}, lease=token)[0] == 400
-        st_bad, _ = _http(
+        st_bad, _ = http_json(
             base,
             "sekret",
             f"/jobs/{jid}/fail",
@@ -294,7 +292,7 @@ def test_republish_same_job_clears_failure_marker(tmp_path: Path) -> None:
     """
     jroot = tmp_path / "jobs"
     shard = tmp_path / "shard"
-    _write_shard(shard, 0, 1)
+    write_shard(shard, 0, 1)
     kwargs = dict(
         job_root=jroot,
         jsonl_path=tmp_path / "log.jsonl",
@@ -329,7 +327,9 @@ def test_republish_same_job_clears_failure_marker(tmp_path: Path) -> None:
     assert store.claimable_job_ids() == [jid]  # 重发即重试
 
 
-def test_push_round_promotes_node_failure_over_retryable() -> None:
+def test_push_round_promotes_node_failure_over_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """push：节点 410（JobFailedError）不得被包成 RetryableError（那会重试 3 次）。"""
     from types import SimpleNamespace
 
@@ -340,36 +340,33 @@ def test_push_round_promotes_node_failure_over_retryable() -> None:
     def _boom(*_a: object, **_k: object) -> dict:
         raise JobFailedError("job j 失败: bun 未安装 [kind=ProtocolError]", kind="ProtocolError")
 
-    orig_submit, orig_wait = lt._push_submit, lt._push_wait_result
-    lt._push_submit = lambda *a, **k: {}
-    lt._push_wait_result = _boom
-    try:
-        nodes = [{"url": "http://a", "authKey": ""}, {"url": "http://b", "authKey": ""}]
-        with pytest.raises(JobFailedError) as ei:
-            lt._push_job_round(
-                PushJobRoundSpec(
-                    nodes=nodes,
-                    manifest={},
-                    jid="j",
-                    payload_bytes=b"",
-                    code_bytes=b"",
-                    args=SimpleNamespace(smoke=False),
-                    timeout_sec=60.0,
-                    log=_QUIET,
-                )
+    monkeypatch.setattr(lt, "submit_job", lambda *a, **k: {})
+    monkeypatch.setattr(lt, "wait_result", _boom)
+
+    nodes = [{"url": "http://a", "authKey": ""}, {"url": "http://b", "authKey": ""}]
+    with pytest.raises(JobFailedError) as ei:
+        lt._push_job_round(
+            PushJobRoundSpec(
+                nodes=nodes,
+                manifest={},
+                jid="j",
+                payload_bytes=b"",
+                code_bytes=b"",
+                args=SimpleNamespace(smoke=False),
+                timeout_sec=60.0,
+                log=_QUIET,
             )
-        assert "bun" in str(ei.value)  # 原因原样上浮，不被 RetryableError 吃掉
-    finally:
-        lt._push_submit, lt._push_wait_result = orig_submit, orig_wait
+        )
+    assert "bun" in str(ei.value)  # 原因原样上浮，不被 RetryableError 吃掉
 
 
 def test_push_node_failure_is_410_and_fails_fast(tmp_path: Path) -> None:
     """push：节点把 failed 从 500 改成 410 —— wait_result 立刻抛，不再重试到预算耗尽。"""
     from remote.push_client import wait_result
-    from remote.worker_server import WorkerServerState, make_worker_server
+    from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 
     state = WorkerServerState(tmp_path / "work")
-    srv = make_worker_server(state, 0, "tok")
+    srv = make_worker_server(WorkerServerSpec(state=state, port=0, token="tok"))
     th = serve_fast(srv)
     th.start()
     try:

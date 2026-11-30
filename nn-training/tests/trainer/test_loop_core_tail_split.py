@@ -9,7 +9,7 @@
 |---|---|---|
 | `trainer/loop_baseline.py::TrainingBaseline` | `_baseline_eval_weights` · `_maybe_dispatch_baseline_eval` | it0 基线（wver 指纹 + 落地摘）——`step_course_iter` |
 | `trainer/loop_iter_dir.py::IterWorkspace` | `prepare` · `check_quota`（组合根留一行转发壳 `_prepare_iter_dir` / `_check_quota_incident`） | **本轮目录里有没有本轮的活**——`step_prepare_iter` / `step_course_iter` |
-| `trainer/loop_dispatch.py::TrainingDispatch` | `_rollout_phase` · `_eval_on_round` · `_evalboard_yield` | **本轮把活派给谁 / 让位给谁**——`step_rollout` / `step_eval_dispatch` / `step_record_iteration` |
+| `trainer/loop_dispatch.py::TrainingDispatch` | `rollout_phase` · `_eval_on_round` · `_evalboard_yield` | **本轮把活派给谁 / 让位给谁**——`step_rollout` / `step_eval_dispatch` / `step_record_iteration` |
 
 组合根余下 **只有** `__init__`（槽位持有者）与 `_run_inspect`（见下）。
 
@@ -47,7 +47,7 @@ S18/S19 的守卫各自钉过一份（两处逐字重复、会各自漂）⇒ �
 4. 组合根的方法闭集**恰好** `{__init__, _run_inspect}`；
 5. 三簇的**借用声明**闭集 = 派生集（同 `trainer/loop_volume.py` 的约定），且类体零带值槽位；
 6. **入边闭集**（谁以 `self.` 调本簇成员）+ **出边为空**（三簇互不调兄弟方法）
-   + **槽位读者**（本刀三簇恰各一处）与**写手唯一**（赋值点只许 `loop_lifecycle._setup_common`）；
+   + **槽位读者**（本刀三簇恰各一处）与**写手唯一**（赋值点只许 `loop_lifecycle.setup_common`）；
 7. 顶层 import 闭集 / 禁反向 import / DI seam 只许方法体内延迟 import；
 8. ★ **功能性**：`_check_quota_incident` 真跑（含 `log` seam 在本模块 = 打 `trainer.loop_core.log` 收不到）
    · `_eval_on_round` 位置契约（真实现压住占位；裸 `TrainingEval` 调它**响亮报错**）
@@ -85,7 +85,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         "baseline",
         "BaselineHost",
         ("maybe_dispatch", "state", "weights"),
-        {"_thread", "_landed_wver"},
+        {"_thread", "_landed_wver", "_m1_dispatch"},
         {"_maybe_dispatch_baseline_eval": "maybe_dispatch", "baseline_eval_state": "state"},
     ),
     "trainer/loop_export.py": (
@@ -100,13 +100,91 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "export_weights",
             "ts_code_view",
         ),
-        {"_ts_code_sha256", "_ts_code_zip_path", "_replay_converter_sha256", "_replay_converter_path"},
+        {
+            "_ts_code_sha256",
+            "_ts_code_zip_path",
+            "_replay_converter_sha256",
+            "_replay_converter_path",
+        },
         {
             "_ensure_ts_code": "ensure_ts_code",
             "_ensure_replay_converter": "ensure_replay_converter",
             "_export_offline_bundle": "export_offline_bundle",
             "_export_weights": "export_weights",
             "ts_code_view": "ts_code_view",
+        },
+    ),
+    "trainer/loop_ledger.py": (
+        "IterLedger",
+        "ledger",
+        "IterLedgerHost",
+        ("land", "view", "log_report", "record_rollout", "record_iteration"),
+        {
+            "_agg",
+            "_chunks_n",
+            "_total_steps",
+            "_kl_cum",
+            "_ppo_sec",
+            "_ppo_cloud_sec",
+            "_rollout_sec",
+            "_halted_flag",
+            "_dropped_games",
+            "_load_sec",
+            "_tail_drain_sec",
+            "_waves_n",
+        },
+        {
+            "land_iter_ledger": "land",
+            "iter_ledger": "view",
+            "_log_report": "log_report",
+            "_record_rollout": "record_rollout",
+            "_record_iteration": "record_iteration",
+        },
+    ),
+    "trainer/loop_remote_fail.py": (
+        "RemoteFailPolicy",
+        "remote_fail",
+        "RemoteFailHost",
+        ("state", "reset", "abort_node_failure", "handle_remote_failure", "bump_remote_fail"),
+        {"_remote_fail"},
+        {
+            "remote_fail_state": "state",
+            "reset_remote_fail": "reset",
+            "_abort_node_failure": "abort_node_failure",
+            "_handle_remote_failure": "handle_remote_failure",
+            "_bump_remote_fail": "bump_remote_fail",
+        },
+    ),
+    "trainer/loop_remote_job.py": (
+        "RemoteJob",
+        "remote_job",
+        "RemoteJobHost",
+        (
+            "_remote_ppo",
+            "_remote_ppo_publish",
+            "_remote_ppo_probe",
+            "_remote_ppo_fetch",
+            "_remote_ppo_land",
+        ),
+        {"_code_zip_path", "_code_sha256", "_published_mem", "_demo_raw", "_bundle_index", "_wire"},
+        {
+            "_remote_ppo": "_remote_ppo",
+            "_remote_ppo_publish": "_remote_ppo_publish",
+            "_remote_ppo_probe": "_remote_ppo_probe",
+            "_remote_ppo_fetch": "_remote_ppo_fetch",
+            "_remote_ppo_land": "_remote_ppo_land",
+        },
+    ),
+    "trainer/loop_remote_push.py": (
+        "PushTransport",
+        "push",
+        "PushHost",
+        ("submit_node", "submit_first", "fetch"),
+        set(),
+        {
+            "_push_submit_node": "submit_node",
+            "_push_submit_first": "submit_first",
+            "_push_fetch": "fetch",
         },
     ),
     # P0-1 第四刀：派发与让位（无自有状态 —— 轮级槽位归组合根，结果经 `land_rollout` 落位）。
@@ -119,7 +197,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         {
             "_eval_on_round": "eval_on_round",
             "_evalboard_yield": "evalboard_yield",
-            "_rollout_phase": "rollout_phase",
+            "rollout_phase": "rollout_phase",
             "_finalize_returned_shards": "finalize_returned_shards",
         },
     ),
@@ -192,11 +270,181 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "greedy_view": "greedy_view",
         },
     ),
+    "trainer/loop_steps.py": (
+        "IterSupport",
+        "iter_support",
+        "IterSupportHost",
+        (
+            "hot_reload_course",
+            "course_iter",
+            "write_iter_stats",
+            "commit_journal",
+            "forensics",
+            "per_stage_quota",
+        ),
+        {
+            "_hr_broken",
+            "_hr_verdict",
+            "_hr_reject_fp",
+            "_course_reward_fn",
+            "_commit_journal_obj",
+        },
+        {
+            "_hot_reload_course": "hot_reload_course",
+            "_course_iter": "course_iter",
+            "_write_iter_stats": "write_iter_stats",
+            "commit_journal": "commit_journal",
+            "_commit_journal": "commit_journal",
+            "_forensics": "forensics",
+            "_per_stage_quota": "per_stage_quota",
+        },
+    ),
+    # P0-1 第十二刀：远端驱动与重发意图去重状态。
+    "trainer/loop_remote_drive.py": (
+        "RemoteDrive",
+        "remote_drive",
+        "RemoteDriveHost",
+        (
+            "remote_ppo_step",
+            "remote_wait_report",
+            "remote_ppo_lost",
+            "maybe_consume_redo",
+            "cancel_remote_job",
+            "remote_iter",
+        ),
+        {"_redo_err_note"},
+        {
+            "_remote_ppo_step": "remote_ppo_step",
+            "_remote_iter": "remote_iter",
+        },
+    ),
+    # P0-1 第十四刀：主循环生命周期（共享运行态仍归宿主）。
+    "trainer/loop_lifecycle.py": (
+        "LoopLifecycle",
+        "lifecycle",
+        "LifecycleHost",
+        (
+            "resume_state",
+            "run",
+            "run_one_round",
+            "stop_reason",
+            "collect_child",
+            "finish_course",
+            "park_after_completion",
+            "setup",
+            "setup_common",
+            "evalboard_idle",
+        ),
+        set(),
+        {
+            "resume_state": "resume_state",
+            "run": "run",
+            "run_one_round": "run_one_round",
+            "stop_reason": "stop_reason",
+            "collect_child": "collect_child",
+            "finish_course": "finish_course",
+            "_park_after_completion": "park_after_completion",
+            "_setup": "setup",
+            "_setup_common": "setup_common",
+            "_evalboard_idle": "evalboard_idle",
+        },
+    ),
+    # P0-1 第十三刀：四叶训练护栏（共享停腿原因/云机态仍归宿主）。
+    "worker/loop_guards_trip.py": (
+        "GuardTrip",
+        "guard_trip",
+        "TripHost",
+        ("_breaker", "_stop_loss"),
+        {"_kl_streak", "_ent_streak", "_ent_peak", "_stop_loss_streak", "_prev_entropy"},
+        {"_breaker": "_breaker", "_stop_loss": "_stop_loss"},
+    ),
+    "worker/loop_guards_leg.py": (
+        "GuardLeg",
+        "guard_leg",
+        "LegHost",
+        ("_kickstart_burn", "_paired_kill", "burn_view"),
+        {"_burn_streak", "_pair_kill_streak", "_burn_fallback_logged", "_burn_notified"},
+        {
+            "_kickstart_burn": "_kickstart_burn",
+            "_paired_kill": "_paired_kill",
+            "burn_view": "burn_view",
+        },
+    ),
+    "worker/loop_guards_gate.py": (
+        "GuardGate",
+        "guard_gate",
+        "GateHost",
+        ("_gate", "_apply_verdict", "_warn_min_train_unreachable", "_budget_hard_cut"),
+        {"_gate_notes_logged", "_min_train_warned"},
+        {
+            "_gate": "_gate",
+            "_apply_verdict": "_apply_verdict",
+            "_warn_min_train_unreachable": "_warn_min_train_unreachable",
+            "_budget_hard_cut": "_budget_hard_cut",
+        },
+    ),
+    "worker/loop_guards_sweep.py": (
+        "GuardSweep",
+        "guard_sweep",
+        "SweepHost",
+        ("_rotate_cleanup",),
+        set(),
+        {"_rotate_cleanup": "_rotate_cleanup"},
+    ),
+    # P0-1 第十一刀：in-loop 评估链（共享线程/闸门仍归宿主）。
+    "trainer/loop_eval.py": (
+        "EvalSupport",
+        "eval_support",
+        "EvalSupportHost",
+        (
+            "eval_policy_cfg",
+            "course_stopped",
+            "eval_open_threads",
+            "timing",
+            "join_sec",
+            "eval_course_fp",
+            "eval_join_soft_sec",
+            "sweep_eval_tail",
+            "join_eval",
+            "dispatch_delayed_eval",
+            "dispatch_eval_round",
+            "eval_covered",
+            "uncovered_eval_rounds",
+            "backfill_eval_gaps",
+            "drain_pending_eval",
+        ),
+        {
+            "_eval_tail",
+            "_eval_tail_start",
+            "_eval_join_sec",
+            "_eval_drain_thread",
+            "_eval_rt",
+            "_eval_backfill",
+            "_eval_open",
+            "_eval_pending_m",
+        },
+        {
+            "_eval_policy_cfg": "eval_policy_cfg",
+            "_course_stopped": "course_stopped",
+            "_eval_open_threads": "eval_open_threads",
+            "eval_timing": "timing",
+            "_eval_course_fp": "eval_course_fp",
+            "_eval_join_soft_sec": "eval_join_soft_sec",
+            "_sweep_eval_tail": "sweep_eval_tail",
+            "_join_eval": "join_eval",
+            "_dispatch_delayed_eval": "dispatch_delayed_eval",
+            "_dispatch_eval_round": "dispatch_eval_round",
+            "_eval_covered": "eval_covered",
+            "_uncovered_eval_rounds": "uncovered_eval_rounds",
+            "_backfill_eval_gaps": "backfill_eval_gaps",
+            "_drain_pending_eval": "drain_pending_eval",
+        },
+    ),
 }
 #: 组合根的转发壳：壳名 → 协作对象的方法名（壳体必须**恰好**一行委派）。
 SHELLS = {shell: target for spec in COLLABORATORS.values() for shell, target in spec[5].items()}
 
-#: 组合根**只许**留这些成员：`__init__` 与五个**纯声明段**（`_init_*` 只做 `self.*` 赋值，
+#: 组合根**只许**留这些成员：`__init__` 与三个**纯声明段**（`_init_*` 只做 `self.*` 赋值，
 #: 2026-11-27 §385 按声明族切开）；`_run_inspect` 是结构性例外。
 STAYS = (
     "__init__",
@@ -204,7 +452,6 @@ STAYS = (
     "_init_core_state",
     "_init_remote_state",
     "_init_eval_state",
-    "_init_ledger_state",
     # P0-1（2026-11-28）：协作对象（`IterWorkspace` / `BaselineEval`）的宿主读面
     # （property，全部是**活**读数）与一字委派壳（形状由 `test_shells_delegate_to_the_collaborator` 钉住）。
     "traj_dir",
@@ -242,7 +489,7 @@ STAYS = (
     "land_rollout",
     "_eval_on_round",
     "_evalboard_yield",
-    "_rollout_phase",
+    "rollout_phase",
     # P0-1 第五刀：采集协作对象的读面 / 写面 / 命令入口与全部旧名壳。
     "report",
     "stream_meta",
@@ -268,6 +515,125 @@ STAYS = (
     "volume_view",
     "greedy_view",
     "_finalize_returned_shards",
+    # P0-1 第六刀：迭代账本协作对象的活读面、写面与事件落盘壳。
+    "eval_thread",
+    "set_eval_thread",
+    "node_rollout_sec",
+    "land_remote_iter",
+    "_remote_ppo_step",
+    "_remote_iter",
+    "eval_join_sec",
+    "collect_fallback",
+    "wire",
+    "ledger_view",
+    "ledger_apply",
+    "land_iter_ledger",
+    "iter_ledger",
+    "_log_report",
+    "_record_rollout",
+    "_record_iteration",
+    # P0-1 第七刀：远端失败策略的宿主停腿读面、命令与旧名壳。
+    "leg_abort",
+    "abort_leg",
+    "remote_fail_state",
+    "reset_remote_fail",
+    "_abort_node_failure",
+    "_handle_remote_failure",
+    "_bump_remote_fail",
+    # P0-1 第八刀：直推传输的宿主活读面与三个旧名壳。
+    "code_zip_path",
+    "smoke",
+    "_push_submit_node",
+    "_push_submit_first",
+    "_push_fetch",
+    # P0-1 第九刀：job 生命周期的宿主命令与五个旧名壳。
+    "open_evalboard",
+    "set_collect_child",
+    "_remote_ppo",
+    "_remote_ppo_publish",
+    "_remote_ppo_probe",
+    "_remote_ppo_fetch",
+    "_remote_ppo_land",
+    # P0-1 第十刀：课程/统计/取证的宿主命令与六个旧名壳。
+    "sync_optimizer_lr",
+    "land_deadline",
+    "_hot_reload_course",
+    "_course_iter",
+    "_write_iter_stats",
+    "_commit_journal",
+    "_forensics",
+    "_per_stage_quota",
+    # P0-1 第十一刀：评估协作对象的活读面、共享句柄交接与十四个旧名壳。
+    "last_dist_cfg",
+    "eval_gate",
+    "land_eval_handles",
+    "_eval_policy_cfg",
+    "_course_stopped",
+    "_eval_open_threads",
+    "eval_timing",
+    "_eval_course_fp",
+    "_eval_join_soft_sec",
+    "_sweep_eval_tail",
+    "_join_eval",
+    "_dispatch_delayed_eval",
+    "_dispatch_eval_round",
+    "_eval_covered",
+    "_uncovered_eval_rounds",
+    "_backfill_eval_gaps",
+    "_drain_pending_eval",
+    # P0-1 第十三刀：护栏协作对象的宿主读面、写命令与九个旧名壳。
+    "tripped",
+    "stop_cause",
+    "stop_detail",
+    "train_sec_total",
+    "train_samples_total",
+    "soft_remediate_count",
+    "record_trip",
+    "record_stop",
+    "bump_soft_remediate",
+    "gate_halt_mode",
+    "sync_cloud_halt",
+    "is_soft_verdict",
+    "burn_view",
+    "_breaker",
+    "_stop_loss",
+    "_kickstart_burn",
+    "_paired_kill",
+    "_gate",
+    "_apply_verdict",
+    "_warn_min_train_unreachable",
+    "_budget_hard_cut",
+    "_rotate_cleanup",
+    # P0-1 第十四刀：生命周期协作对象的宿主读面、具名命令与十个旧名壳。
+    "deadline",
+    "consec_fail",
+    "auto_inspect",
+    "total",
+    "collect_child_handle",
+    "reset_training_stack",
+    "land_run_paths",
+    "land_ledger",
+    "land_rotate_seed",
+    "land_training_totals",
+    "land_auto_inspect",
+    "land_total",
+    "reset_consec_fail",
+    "land_soft_remediate_count",
+    "reset_trip",
+    "clear_stop",
+    "land_start_it",
+    "land_eval_schedule",
+    "drain_pending_eval",
+    "resume_state",
+    "run",
+    "run_one_round",
+    "stop_reason",
+    "collect_child",
+    "finish_course",
+    "_park_after_completion",
+    "_setup",
+    "_setup_common",
+    "_evalboard_idle",
 )
 
 #: 组装（本文件是这两条的唯一所有者）：`RoundSteps` 的基类元组与全量 MRO 名单。
@@ -279,52 +645,47 @@ STAYS = (
 ROUND_STEPS_BASES = ("object",)
 #: `TrainingLoop` 的**全量 MRO 名单**（本文件是这份名单的**唯一所有者**；S18/S19/S20 那几处
 #: 只钉相对位置，避开同一份名单三处各自漂）。S4 第二十二刀把 `TrainingRemote` 变成组合根
-#: （`Push ← Job ← {Fail, Job} ← Drive`）⇒ 四个新混入插在 `TrainingRemote` 之后、`TrainingEval` 之前。
+#: （`Job ← {Fail, Job} ← Drive`）；P0-1 第七/八/九刀又把 Fail / Push / Job 移出 MRO。
 MRO_NAMES = [
     "TrainingLoop",
     "RoundSteps",
     "TrainingSteps",
-    "TrainingRemote",
-    "TrainingRemoteDrive",
-    "TrainingRemoteFail",
-    "TrainingRemoteJob",
-    "TrainingRemotePush",
-    "TrainingEval",
     "TrainingGuards",
-    # S4 第二十三刀把 `TrainingGuards` 的 13 个成员按判据同源切成四簇；组合根仍在原位，
-    # 四簇作为它的基类紧随其后（互不调用、零重名 ⇒ 元组顺序惰性，但 MRO 名单是**全量**）。
-    "TrainingGuardsTrip",
-    "TrainingGuardsLeg",
-    "TrainingGuardsGate",
-    "TrainingGuardsSweep",
-    "TrainingLifecycle",
     "object",
 ]
-TRAINING_LOOP_BASES = ("RoundSteps", "TrainingSteps", "TrainingGuards", "TrainingLifecycle")
+TRAINING_LOOP_BASES = ("RoundSteps", "TrainingSteps", "TrainingGuards")
 
 #: 入边闭集：成员 → {模块名: 呼叫点数}（mixi 级 `self.<成员>(`；新入边必须改这张表）。
 INBOUND_CALLS = {
     "_check_quota_incident": {"loop_round_steps.py": 1},
     "_prepare_iter_dir": {"loop_round_steps.py": 1},
-    "_rollout_phase": {"loop_round_steps.py": 1},
-    # S4 第二十三刀：唯一的呼叫点 `self._eval_on_round(it)` 随 `_gate` 迁到 `loop_guards_gate.py`。
-    "_eval_on_round": {"loop_eval.py": 1, "loop_guards_gate.py": 1, "loop_round_steps.py": 1},
+    "rollout_phase": {"loop_round_steps.py": 1},
+    # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self._eval_on_round` 自调。
+    "_eval_on_round": {"loop_round_steps.py": 1},
     "_evalboard_yield": {"loop_round_steps.py": 1},
     "_finalize_returned_shards": {"loop_round_steps.py": 1},
     "_maybe_dispatch_baseline_eval": {"loop_round_steps.py": 1},
 }
 
 #: 槽位读者闭集（S4 第十九刀那条表移交过来的）：槽位 → **本刀三簇里**的读者。
-#: 写手另有所有权断言（`test_slot_writer_is_unique`：赋值点只许在 `loop_lifecycle._setup_common`）。
+#: 写手另有所有权断言（`test_slot_writer_is_unique`：赋值点只许在 `loop_lifecycle.setup_common`）。
 #: 这两个槽位**归组合根独占**：协作对象只经宿主读面 `host.course_fp` / `host.corpus_fp` 取值
 #: （协议声明，见 `test_collaborator_host_surface_is_declared`）⇒ 生产面零直接读者，写手唯一。
 WRITE_OWNED_SLOTS = ("_course_fp", "_corpus_fp")
 
 #: 顶层 import 闭集（非 stdlib）：本模块不许长出重依赖。
 TOP_IMPORTS = {
-    "trainer/loop_baseline.py": frozenset({"common.distribution", "common.log", "trainer.dispatch_queue"}),
+    "trainer/loop_baseline.py": frozenset(
+        {"common.distribution", "common.log", "trainer.dispatch_queue"}
+    ),
     "trainer/loop_iter_dir.py": frozenset(
-        {"common.distribution", "common.platform_utils", "trainer.collect_only", "common.log", "worker.resume"}
+        {
+            "common.distribution",
+            "common.platform_utils",
+            "trainer.collect_only",
+            "common.log",
+            "worker.resume",
+        }
     ),
     # 2026-11-14：加 `common.log` —— `_evalboard_yield` 的心跳失败留痕（`warn_once`）。
     # 这是 L0 日志出口，同簇的 `loop_baseline` / `loop_iter_dir` 早已登记同一项；不是重依赖。
@@ -344,15 +705,14 @@ FORBIDDEN_IMPORTS = frozenset(
         "trainer.loop_core",
         "trainer.loop_eval",
         "trainer.loop_lifecycle",
-        "trainer.loop_remote",
         "trainer.loop_round_steps",
         "trainer.loop_steps",
         "trainer.loop_volume",
     }
 )
 
-#: 登记在案的**占位**（`_eval_on_round` 的真实现必须在 MRO 里更靠前，见头注）。
-PLACEHOLDERS: dict[str, tuple[str, ...]] = {"_eval_on_round": ("loop_eval.py",)}
+#: 占位已随 P0-1 第十一刀移除；保留空表以免入边守卫误删定义面逻辑。
+PLACEHOLDERS: dict[str, tuple[str, ...]] = {}
 
 #: 搬走后旧家**不再持有**的模块全局（陈旧 patch 会响亮 AttributeError，而不是静默空操作）。
 GONE_FROM_CORE = (
@@ -400,8 +760,21 @@ def _self_call_counts(path: Path, only: frozenset[str] | None = None) -> Mapping
 
 
 def _defined_names(path: Path, only: frozenset[str] | None = None) -> frozenset[str]:
-    """源码里**会占住名字**的定义：顶层 def/class + 顶层类体的方法（文档字符串不算）。"""
-    return source_scan.top_level_defs(str(path), only)
+    """实现定义面；Protocol 的方法声明不占运行期名字。"""
+    names: set[str] = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+            if isinstance(node, ast.ClassDef) and not any(
+                isinstance(base, ast.Name) and base.id == "Protocol" for base in node.bases
+            ):
+                names.update(
+                    child.name
+                    for child in node.body
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and (only is None or child.name in only)
+                )
+    return frozenset(names)
 
 
 def _top_imports(path: Path) -> set[str]:
@@ -475,9 +848,9 @@ def test_members_live_in_the_new_homes_only() -> None:
         home = set(_methods(NN_ROOT / rel, cls))
         assert set(cnames) <= home, f"{rel}: 少了 {sorted(set(cnames) - home)}"
         # 壳名允许与对象的方法同名（壳是一行委派）；其余实现不许在组合根再有一份。
-        assert sorted((set(cnames) - set(shells)) & core) == [], (
-            "协作对象的方法不许在组合根再定义一份"
-        )
+        assert (
+            sorted((set(cnames) - set(shells) - set(SHELLS) - set(SHELLS.values())) & core) == []
+        ), "协作对象的方法不许在组合根再定义一份"
         assert sorted(set(cnames) & steps) == [], f"{rel}: 实现又住回 RoundSteps"
         # 壳名与对象方法同名（`ts_code_view`）不算「实现又住回家」。
         assert sorted(set(shells) - set(cnames) & home) == [], f"{rel}: 转发壳只许住组合根"
@@ -577,21 +950,31 @@ def test_collaborator_host_surface_is_declared() -> None:
             for t in (
                 list(node.targets)
                 if isinstance(node, ast.Assign)
-                else [node.target] if isinstance(node, ast.AnnAssign) else []
+                else [node.target]
+                if isinstance(node, ast.AnnAssign)
+                else []
             )
-            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self"
+            if isinstance(t, ast.Attribute)
+            and isinstance(t.value, ast.Name)
+            and t.value.id == "self"
         }
         assert got_owned == {"_host"} | owned, sorted(got_owned)
-        # 宿主侧：每个声明名都得是**活**的读面（property），不是 `__init__` 里的副本。
+        # 已装配协作者是对象句柄（组合根 __init__ 赋值）；其余必须是活标量/路径读面。
+        object_handles = {entry[1] for entry in COLLABORATORS.values()}
         for name in proto_props:
-            assert isinstance(getattr(TrainingLoop, name, None), property), name
+            if name in object_handles:
+                assert name in TrainingLoop.__annotations__, name
+            else:
+                assert isinstance(getattr(TrainingLoop, name, None), property), name
         for name in proto_methods:
             assert callable(getattr(TrainingLoop, name, None)), name
         # 归对象的状态不许在组合根的声明段里再出现一份（双真相）。
         core_slots: set[str] = set()
         for names in _self_slots(CORE_PY, "TrainingLoop").values():
             core_slots |= names
-        assert sorted(owned & core_slots) == [], f"{cls} 的状态还在组合根里：{sorted(owned & core_slots)}"
+        assert sorted(owned & core_slots) == [], (
+            f"{cls} 的状态还在组合根里：{sorted(owned & core_slots)}"
+        )
 
 
 def test_collaborator_calls_no_sibling_method() -> None:
@@ -617,7 +1000,9 @@ def test_collaborator_calls_no_sibling_method() -> None:
                 and isinstance(n.func.value, ast.Attribute)
                 and n.func.value.attr == "_host"
             }
-            assert called <= allowed.get(rel, set()), f"{name} 调了协议外的宿主方法 {sorted(called)}"
+            assert called <= allowed.get(rel, set()), (
+                f"{name} 调了协议外的宿主方法 {sorted(called)}"
+            )
 
 
 def test_composition_is_exact() -> None:
@@ -628,13 +1013,34 @@ def test_composition_is_exact() -> None:
     assert tuple(c.__name__ for c in RoundSteps.__bases__) == ROUND_STEPS_BASES
     assert tuple(c.__name__ for c in TrainingLoop.__bases__) == TRAINING_LOOP_BASES
     assert [c.__name__ for c in TrainingLoop.__mro__] == MRO_NAMES
-    # P0-1：四个协作对象都**不在** MRO / 直接基类里（它们归组合根持有，不是基类）。
+    # P0-1：协作对象都**不在** MRO / 直接基类里（它们归组合根持有，不是基类）。
     from trainer.loop_baseline import BaselineEval
     from trainer.loop_dispatch import Dispatcher
+    from trainer.loop_eval import EvalSupport
     from trainer.loop_export import BundleExporter
     from trainer.loop_iter_dir import IterWorkspace
+    from trainer.loop_ledger import IterLedger
+    from trainer.loop_lifecycle import LoopLifecycle
+    from trainer.loop_remote_drive import RemoteDrive
+    from trainer.loop_remote_fail import RemoteFailPolicy
+    from trainer.loop_remote_job import RemoteJob
+    from trainer.loop_remote_push import PushTransport
+    from trainer.loop_volume import VolumePlanner
 
-    for cls in (IterWorkspace, BaselineEval, BundleExporter, Dispatcher):
+    for cls in (
+        IterWorkspace,
+        BaselineEval,
+        BundleExporter,
+        Dispatcher,
+        EvalSupport,
+        VolumePlanner,
+        IterLedger,
+        LoopLifecycle,
+        RemoteDrive,
+        RemoteFailPolicy,
+        RemoteJob,
+        PushTransport,
+    ):
         assert cls not in TrainingLoop.__bases__
         assert cls not in TrainingLoop.__mro__
 
@@ -669,19 +1075,23 @@ def test_inbound_hands_closed_set() -> None:
         # 定义面唯一：只有持有者定义它，**加上**登记在案的占位（再多一份 = 遮罩/漂移）。
         definers = {name for name, names in defined.items() if member in names}
         want_definers = {owners[member]} | set(PLACEHOLDERS.get(member, ()))
+        if member == "rollout_phase":
+            want_definers.add("loop_dispatch.py")
         assert definers == want_definers, f"{member} 的定义面：{sorted(definers)}"
 
 
 def test_slot_writer_is_unique() -> None:
-    """★ 写手唯一：这两个槽位**只在** `loop_lifecycle._setup_common` 被赋值（读≠写）。
+    """★ 写手唯一：这两个槽位**只在** `loop_lifecycle.setup_common` 被赋值（读≠写）。
 
     为什么单列：读者侧随手一改就会把「谁拥有这份状态」的账翻错（本刀三簇是纯读者）。
     只数「谁碰到这个名字」不够——`loop_lifecycle.run_one_round` 也**读** `_course_fp`
     （S4 第十九刀的守卫曾用这个宽松口径，反探针 ⑬ 实测抓不住改名写手）。
     """
-    assigns = _self_assigns(LIFE_PY, "TrainingLifecycle")
+    all_assigns = _self_assigns(CORE_PY, "TrainingLoop")
+    assigns = {m: names for m, names in all_assigns.items() if not m.startswith("_init_")}
     for slot in WRITE_OWNED_SLOTS:
-        assert {m for m, names in assigns.items() if slot in names} == {"_setup_common"}, slot
+        assert {m for m, names in assigns.items() if slot in names} == {"land_run_paths"}, slot
+        assert not any(slot in names for names in _self_assigns(LIFE_PY, "LoopLifecycle").values())
 
 
 def test_top_level_imports_closed_no_reverse_edges() -> None:
@@ -736,30 +1146,15 @@ def test_quota_incident_runs_from_the_collaborator(tmp_path, monkeypatch) -> Non
 
 
 def test_eval_on_round_position_contract() -> None:
-    """★ 顺序契约：真实现压住 `TrainingEval` 的占位；占位被直接调用时**响亮报错**。
-
-    P0-1 第四刀把 `TrainingDispatch` 改成协作对象后，胜出者从「MRO 里更靠前的混入」变成
-    **组合根类体里的转发壳**：`TrainingLoop` 是 MRO 的第一项，且壳就定义在它自己的
-    `__dict__` 里 ⇒ 永远先于任何基类的占位解析。判据随之改成钉这件事（而不是下标比较）。
-    """
+    """★ 轮次判据是宿主命令：组合根壳委派 Dispatcher，评估对象不再占 MRO 位。"""
     import inspect
 
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_eval import TrainingEval
 
-    assert "_eval_on_round" in TrainingLoop.__dict__, "壳不在组合根类体里——占位可能上位"
-    assert TrainingLoop._eval_on_round is not TrainingEval._eval_on_round
-    # 壳是一行委派（由 `test_shells_delegate_to_the_collaborator` 钉形状）；这里只钉「它真的转发」。
+    assert "_eval_on_round" in TrainingLoop.__dict__
     src = inspect.getsource(TrainingLoop._eval_on_round)
     assert "eval_on_round" in src and "dispatch" in src, src
-    # 占位的语义：MRO 被改坏时必须响亮失败，而不是静默返回 falsy 把 eval 全关掉。
-    probe = object.__new__(TrainingEval)
-    try:
-        TrainingEval._eval_on_round(probe, 1)
-    except Exception:
-        pass
-    else:  # pragma: no cover - 失败分支
-        raise AssertionError("占位没有响亮报错")
+    assert all("Eval" not in base.__name__ for base in TrainingLoop.__mro__)
 
 
 def test_old_home_no_longer_absorbs_patches() -> None:

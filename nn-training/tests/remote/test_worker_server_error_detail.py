@@ -28,19 +28,16 @@ import threading
 import time
 from pathlib import Path
 
-# 复用现有测试基建（`_http` / `_mini_manifest` / `_boot_server`）
+# 复用现有测试基建（`http_json` / `mini_manifest`）
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import normalize_manifest
 from remote.push_dispatch import PUSH_FAILURE_DETAIL_FALLBACK, push_failure_record
-from remote.worker_server import WorkerServerState, make_worker_server
+from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers.http_server import serve_fast
-from tests.remote.test_remote_ppo import (
-    _http,
-    _mini_manifest,
-)
+from tests.helpers.hub_server import http_json, mini_manifest
 
 _DETAIL = (
     "Traceback (most recent call last):\n"
@@ -53,7 +50,7 @@ _DETAIL = (
 def _boot(tmp_path: Path) -> tuple[WorkerServerState, object, threading.Thread, str]:
     """起一个 push 云的 worker_server（随机端口）；返回 (state, srv, thread, base)。"""
     state = WorkerServerState(tmp_path / "work")
-    srv = make_worker_server(state, 0, "tok")
+    srv = make_worker_server(WorkerServerSpec(state=state, port=0, token="tok"))
     th = serve_fast(srv)
     th.start()
     return state, srv, th, f"http://127.0.0.1:{srv.server_address[1]}"
@@ -65,13 +62,13 @@ def test_410_body_carries_fail_detail(tmp_path: Path) -> None:
     try:
         state.set_state("j1", "running")
         state.set_error("j1", "ProtocolError: bun 未安装", kind="ProtocolError", detail=_DETAIL)
-        st, body = _http(base, "tok", "/job/j1/result")
+        st, body = http_json(base, "tok", "/job/j1/result")
         assert st == 410, body
         assert body["failed"] is True
         assert body["fail_kind"] == "ProtocolError"
         assert body["fail_detail"] == _DETAIL  # 逐字节原样（截断已在 exc_tail 里做过）
         # 终局仍可重复读（幂等）——现场不会在第二次读时消失
-        st2, body2 = _http(base, "tok", "/job/j1/result")
+        st2, body2 = http_json(base, "tok", "/job/j1/result")
         assert (st2, body2["fail_detail"]) == (410, _DETAIL)
     finally:
         srv.shutdown()  # type: ignore[attr-defined]
@@ -83,7 +80,7 @@ def test_legacy_set_error_has_the_key_but_empty(tmp_path: Path) -> None:
     state, srv, th, base = _boot(tmp_path)
     try:
         state.set_error("j2", "RuntimeError: boom", kind="RuntimeError")
-        st, body = _http(base, "tok", "/job/j2/result")
+        st, body = http_json(base, "tok", "/job/j2/result")
         assert st == 410, body
         assert body["fail_detail"] == ""
     finally:
@@ -107,13 +104,13 @@ def test_execute_job_failure_really_fills_detail(tmp_path: Path, monkeypatch) ->
         payload = b"PK\x03\x04not-a-real-zip"
         code = b"PK\x03\x04fake-code"
         manifest = normalize_manifest(
-            _mini_manifest(
+            mini_manifest(
                 payload_sha256=hashlib.sha256(payload).hexdigest(),
                 code_sha256=hashlib.sha256(code).hexdigest(),
             )
         )
         jid = manifest["job_id"]
-        st, _ = _http(
+        st, _ = http_json(
             base,
             "tok",
             "/job",
@@ -130,7 +127,7 @@ def test_execute_job_failure_really_fills_detail(tmp_path: Path, monkeypatch) ->
         deadline, st2 = time.time() + 20.0, 202
         body2: dict = {}
         while time.time() < deadline:
-            st2, body2 = _http(base, "tok", f"/job/{jid}/result")
+            st2, body2 = http_json(base, "tok", f"/job/{jid}/result")
             if st2 == 410:
                 break
             # sleep-ok: 轮询步长（等的是谓词：job 是否已落 failed；20s 只兜挂起）

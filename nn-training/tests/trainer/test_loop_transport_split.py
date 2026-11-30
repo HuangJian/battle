@@ -6,15 +6,13 @@
   节点 failover、kickstart 系数、远端可重试异常集合）——没有一个是方法 ⇒ 整体搬到
   `trainer/loop_transport.py`，`loop_steps` 留门面 re-export（既有 `from trainer.loop_steps import X`
   调用点不必改）。
-* **S4 第二步**：`TrainingSteps`（1715 行）里的**远端 PPO 腿** 13 个方法（发布 → 领取 →
-  三重校验落位 → failover → 事件落账）⇒ 搬到 `trainer/loop_remote.py::TrainingRemote`，
-  方向是 **`class TrainingSteps(TrainingRemote)`**（调用者依赖被调用者：簇的唯一入口
-  `_remote_ppo` 由 TrainingSteps 的其余方法调用）。这样组合类与测试宿主都不必改。
+* **S4 第二步**：`TrainingSteps` 里的**远端 PPO 腿**搬到远端簇。P0-1 第十二刀起
+  驱动收进 `RemoteDrive`，空组合点 `TrainingRemote` 退役，`TrainingSteps` 不再有基类。
 
 * **S4 第十七刀**：`TrainingSteps` 里的 **in-loop 评估链** 8 个成员（派发 → 尾巴收拢 →
   join/交棒 → 收官 drain，即本类里唯一一条真正的方法间调用链）⇒ 搬到
-  `trainer/loop_eval.py::TrainingEval`，**追加**在既有基类之后
-  （`class TrainingSteps(TrainingRemote, TrainingEval)`）。本文件只跟着改两条与基类元组
+  `trainer/loop_eval.py::TrainingEval`，当时追加在既有基类之后。
+  P0-1 第十一刀后它也成为协作对象。本文件只跟着改两条与基类元组
   相关的断言，完整契约在新家：`tests/trainer/test_loop_eval_split.py`。
 
 本文件钉住头两次拆分**不会腐烂**的六条：
@@ -22,20 +20,19 @@
 1. 那些名字在目标模块里**定义**，且**不再**在 `loop_steps` 里定义（门面只能是门面，
    不许哪天有人「就地补一个」）；
 2. 门面 re-export 的是**同一个对象**（`is`，不是同名副本）；
-3. **DI seam 随实现走**：`_push_job_round` 读 `trainer.loop_transport._push_submit`，
-   `TrainingRemote._push_submit_first/_push_fetch` 读 `trainer.loop_remote_push._push_submit`——
+3. **DI seam 随实现走**：`_push_job_round` 读 `trainer.loop_transport.submit_job`，
+   `RemoteDrive` 依赖的宿主壳最终读 `trainer.loop_remote_push.submit_job`——
    同名 seam 在多个模块并存是**几个各自真实的注入点**，不是重复定义。
    这一条是功能性的（真调一次），因为「patch 目标写错」正是这类拆分最容易犯、
    且**最静默**的错：测试会绿，而注入根本没生效。
-4. 远端一族（组合根 + 四个混入）都不得反向 import `trainer.loop_steps`（否则门面会变成环）。
-5. 继承方向不得反过来（`TrainingRemote` 不能是 `TrainingSteps` 的子类）。
+4. 远端一族（直推、Job、失败策略、驱动四个协作对象）都不得反向 import `trainer.loop_steps`（否则门面会变成环）。
+5. `TrainingSteps` 不再有远端或评估基类。
 6. 远端一族直接从 `trainer.loop_transport` 拿传输原语（首簇搬迁的预期收益）。
 
 > **S4 第二十二刀（2026-09-25）**：远端 PPO 腿的 862 行连通分量按判据同源切成四簇
 > （`loop_remote_push` / `loop_remote_job` / `loop_remote_fail` / `loop_remote_drive`），
-> `trainer/loop_remote.py` 退成**零方法的组合根**（`class TrainingRemote(TrainingRemoteDrive)`）。
-> 本文件里与「13 个方法住在同一个类」相关的几条断言因此演进：定义面改成读组合根的 **MRO**，
-> 入边/import 面改成读**一族**；完整契约在新家 `tests/trainer/test_loop_remote_split.py`。
+> 2026-11-28 P0-1 第十二刀后，`RemoteDrive` 也不再占 MRO；空组合点
+> `trainer/loop_remote.py` 已删除。完整契约在 `tests/trainer/test_loop_remote_split.py`。
 """
 
 from __future__ import annotations
@@ -177,12 +174,12 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 
     # `trainer.loop_steps` 现在**根本不持有**这两个名字（S4 第二步后连 import 都没有）——
     # 这正是「seam 只剩一份、住在实现所在模块」的机械形式。
-    for name in ("_push_submit", "_push_wait_result"):
+    for name in ("submit_job", "wait_result"):
         assert name not in vars(steps), f"{name} 不应再出现在 trainer.loop_steps 的命名空间"
         monkeypatch.setattr(transport, name, boom, raising=False)
 
-    monkeypatch.setattr(transport, "_push_submit", fake_submit)
-    monkeypatch.setattr(transport, "_push_wait_result", fake_wait)
+    monkeypatch.setattr(transport, "submit_job", fake_submit)
+    monkeypatch.setattr(transport, "wait_result", fake_wait)
 
     out = transport._push_job_round(
         PushJobRoundSpec(
@@ -203,21 +200,10 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 
 # ────────────────────────── S4 第二步：远端 PPO 腿（loop_remote） ──────────────────────────
 
-#: 搬到 `TrainingRemote` 的 12 个方法（远端 PPO 腿；2026-09-25 退役半离线整段
-#: `_remote_run_segment` 后由 13 减到 12 —— 正面对账住 `tests/trainer/test_offline_leg_retired.py`）。
+#: 远端 PPO 的旧入口自 P0-1 第十二刀起由组合根一行壳委派，不再占 MRO。
 REMOTE_LEG = (
-    "_abort_node_failure",
-    "_handle_remote_failure",
-    "_remote_ppo",
-    "_remote_ppo_fetch",
-    "_remote_ppo_land",
-    "_remote_ppo_probe",
-    "_remote_ppo_publish",
     "_remote_ppo_step",
     "_remote_iter",
-    "_push_fetch",
-    "_push_submit_first",
-    "_push_submit_node",
 )
 
 
@@ -229,9 +215,8 @@ def _class_methods(path: Path, cls_name: str) -> set[str]:
     return {m.name for m in cls.body if isinstance(m, ast.FunctionDef)}
 
 
-#: S4 第二十二刀后远端腿一族 = 组合根 + 四个混入（判据同源切簇）。
+#: 远端腿一族 = 四个协作对象。
 REMOTE_FAMILY = (
-    "loop_remote.py",
     "loop_remote_push.py",
     "loop_remote_job.py",
     "loop_remote_fail.py",
@@ -240,39 +225,24 @@ REMOTE_FAMILY = (
 
 
 def test_remote_leg_is_defined_in_the_remote_family_only() -> None:
-    """远端 PPO 腿定义在 `TrainingRemote` 的 **MRO** 里（S4 第二十二刀后 = 四个混入）；
-    `TrainingSteps` 里**不得**再有同名方法。"""
-    from trainer.loop_remote import TrainingRemote
+    """远端 PPO 旧入口只在 core 组合根定义壳，Drive 与 TrainingSteps 都不得再有同名方法。"""
+    from trainer.loop_core import TrainingLoop
+    from trainer.loop_remote_drive import RemoteDrive
 
-    defined = {n for k in TrainingRemote.__mro__ for n in vars(k)}
-    assert set(REMOTE_LEG) <= defined, sorted(set(REMOTE_LEG) - defined)
+    for name in REMOTE_LEG:
+        assert getattr(TrainingLoop, name).__module__ == "trainer.loop_core"
+        assert name not in _class_methods(NN_ROOT / "trainer" / "loop_remote_drive.py", "RemoteDrive")
     left = _class_methods(NN_ROOT / "trainer" / "loop_steps.py", "TrainingSteps")
     crept_back = sorted(set(REMOTE_LEG) & left)
     assert crept_back == [], f"这些方法又回到 TrainingSteps 了：{crept_back}"
 
 
-def test_training_steps_inherits_training_remote() -> None:
-    """方向是**调用者依赖被调用者**：`TrainingSteps(TrainingRemote, TrainingEval)`（产物出包自 2026-11-28 起是协作对象）。
+def test_training_steps_has_no_mixin_bases() -> None:
+    """远端与评估都出列后，TrainingSteps 不再承载任何混入。"""
+    from trainer.loop_steps import TrainingSteps
 
-    S4 第十七刀**追加**了 `TrainingEval`：追加而不是插队 ⇒ 2026-09-23 写下的那句
-    `__mro__[1] is TrainingRemote` 逐字仍然成立（追加时特意保住它，见
-    `trainer/loop_steps.py` 的 import 注释）。这里补上完整元组，免得「追加」变成「随便插」。
-    """
-    from trainer.loop_eval import TrainingEval
-    from trainer.loop_remote import TrainingRemote
-
-    assert issubclass(steps.TrainingSteps, TrainingRemote)
-    assert not issubclass(TrainingRemote, steps.TrainingSteps)
-    assert steps.TrainingSteps.__mro__[1] is TrainingRemote
-    # S4 第二十一刀曾**追加** `TrainingExport`；P0-1 第三刀（2026-11-28）把它改成协作对象
-    # `BundleExporter`（不再是基类）——本簇位置未动。
-    # 上面那句 `__mro__[1] is TrainingRemote` 仍然逐字成立。
-
-    assert steps.TrainingSteps.__bases__ == (TrainingRemote, TrainingEval)
-    # 组合类与四个「继承真混入」的测试宿主因此都不必改；组合根仍在 trainer/loop_remote.py，
-    # 但 13 个方法已按判据同源搬到四个新家（`_remote_ppo` ∈ Job）。
-    assert TrainingRemote.__module__ == "trainer.loop_remote"
-    assert TrainingRemote._remote_ppo.__module__ == "trainer.loop_remote_job"
+    assert TrainingSteps.__bases__ == (object,)
+    assert TrainingSteps.__mro__[1] is object
 
 
 def test_loop_remote_family_does_not_import_loop_steps() -> None:
@@ -301,15 +271,15 @@ def _module_class_reads(path: Path) -> set[str]:
 def test_remote_leg_methods_read_their_own_module_seams() -> None:
     """seam 住在**实现所在模块**：每条腿的方法体读的是它**新家**的全局。
 
-    S4 第二十二刀把 13 个方法切成四簇，DI seam 随之分散（`_push_submit` /
-    `_push_wait_result` 在直推腿，`common.distribution` 在驱动入口）。功能侧的证明在 e2e 的
+    S4 第二十二刀把 13 个方法切成四簇，DI seam 随之分散（`submit_job` /
+    `wait_result` 在直推腿，`common.distribution` 在驱动入口）。功能侧的证明在 e2e 的
     `test_push_publish_phase_submits_and_wait_phase_switches_node`（patch
     `trainer.loop_remote_push.*` 并驱动真宿主 `st._push_submit_first` / `st._push_fetch`）。
     """
     # 口径 = **方法体里读到的绑定名**（`_module_class_reads` 收 `ast.Name` Load），
     # 所以模块写根名：`import common.distribution` ⇒ `common`（刀 2 前是单段 `dist_common`）。
     expect = {
-        "loop_remote_push.py": ("_push_submit", "_push_wait_result", "log"),
+        "loop_remote_push.py": ("submit_job", "wait_result", "log"),
         "loop_remote_job.py": ("log",),
         "loop_remote_fail.py": ("log",),
         "loop_remote_drive.py": ("common", "log"),
@@ -318,10 +288,8 @@ def test_remote_leg_methods_read_their_own_module_seams() -> None:
         reads = _module_class_reads(NN_ROOT / "trainer" / fname)
         for name in names:
             assert name in reads, f"{fname} 的方法体里应读到 {name}"
-    # 组合根已退成薄门面：它**不再**读任何 DI seam（否则「seam 只剩一份」就不成立）。
-    root_reads = _module_class_reads(NN_ROOT / "trainer" / "loop_remote.py")
-    for name in ("_push_submit", "_push_wait_result", "common", "log"):
-        assert name not in root_reads, f"组合根不该再读 {name}"
+    # 旧组合点已删除，不得重新长出第二套 DI seam。
+    assert not (NN_ROOT / "trainer" / "loop_remote.py").exists()
 
 
 # ─────────────────────── `node` × 动态采集的能力判据（2026-10-23） ───────────────────────

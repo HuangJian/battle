@@ -93,17 +93,28 @@ def test_write_run_complete_cause_keys_are_optional(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("cause", "detail", "iters", "want_cause", "want_reason_head"),
     [
-        ("max_hours", "墙钟 12h 预算到顶（从课程首启累计 19.5h）", 500, "max_hours", "正常收官（it239/500）："),
+        (
+            "max_hours",
+            "墙钟 12h 预算到顶（从课程首启累计 19.5h）",
+            500,
+            "max_hours",
+            "正常收官（it239/500）：",
+        ),
         ("", "", 500, "iters", "正常收官（it239/500）：跑满声明的轮数，"),
         ("", "", 0, "unknown", "正常收官（it239/∞），"),
     ],
     # ⚠ 参数里带中文 ⇒ 必须给 ASCII id：pytest 会把参数拼进 `tmp_path` 的目录名
-    #（Windows 上「：」「（」直接是非法路径字符，用例在 setup 阶段就炸）。
+    # （Windows 上「：」「（」直接是非法路径字符，用例在 setup 阶段就炸）。
     ids=["cause_from_guard", "iters_exhausted", "infinite_course_unknown"],
 )
 def test_finish_course_puts_the_stop_cause_into_run_complete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, detail: str, iters: int,
-    want_cause: str, want_reason_head: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cause: str,
+    detail: str,
+    iters: int,
+    want_cause: str,
+    want_reason_head: str,
 ) -> None:
     """收官账本行带 `cause`/`detail`，`reason` 保留旧词头与旧尾串（手工 grep / 老读面不受影响）。
 
@@ -111,7 +122,7 @@ def test_finish_course_puts_the_stop_cause_into_run_complete(
     ③ 无限课程（`iters<=0`）从来不会"跑满"到这里 ⇒ `unknown`（**绝不编原因**）。
     """
     loop = _loop(tmp_path, iters=iters)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "sync_cloud_halt", lambda self, it, v, readings=None: None)
     loop._stop_cause, loop._stop_detail = cause, detail
     loop.finish_course(239, drain=False)
     row = json.loads((tmp_path / "training_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
@@ -133,21 +144,18 @@ def test_budget_hard_cut_records_the_max_hours_cause(
     """
     import time as _time
 
-    from worker.loop_guards_gate import TrainingGuardsGate
-
     loop = _loop(tmp_path, max_hours=12.0)
     started = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(_time.time() - 13 * 3600))
     loop._jsonl_path.write_text(
         json.dumps({"event": "run_start", "time": started}) + "\n", encoding="utf-8"
     )
-    cut = TrainingGuardsGate._budget_hard_cut(loop, 239)
+    cut = loop._budget_hard_cut(239)
     assert cut is True
     cause, detail = loop.stop_reason()
     assert cause == "max_hours"
     # 整串相等（不用子串：detail 的交付物就是这句给操作员读的话，全等比子串强，
     # 也不进 `test_source_text_assert_budget` 的计数口径）。
     assert detail == "墙钟 12.0h 预算到顶（从课程首启累计 13.0h）"
-
 
 
 def test_should_park_on_done() -> None:
@@ -162,7 +170,7 @@ def test_park_halts_cloud_writes_ledger_and_returns(
     loop = _loop(tmp_path)
     halts: list[tuple[int, str]] = []
     monkeypatch.setattr(
-        TrainingLoop, "_sync_cloud_halt", lambda self, it, v: halts.append((it, v))
+        TrainingLoop, "sync_cloud_halt", lambda self, it, v, readings=None: halts.append((it, v))
     )
     calls = {"n": 0}
 
@@ -171,7 +179,7 @@ def test_park_halts_cloud_writes_ledger_and_returns(
         raise KeyboardInterrupt  # 停车 sleep 可中断 → 干净返回
 
     monkeypatch.setattr("time.sleep", _sleep_once)
-    loop._park_after_completion(80)
+    loop.lifecycle.park_after_completion(80)
     assert halts == [(80, "PAUSE")]  # 云停机达令确有下发
     rows = [
         json.loads(line)
@@ -182,11 +190,9 @@ def test_park_halts_cloud_writes_ledger_and_returns(
     assert calls["n"] == 1  # 进过停车等待（没直接返回也没 hang）
 
 
-def test_park_drains_live_precollect_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_park_drains_live_precollect_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     loop = _loop(tmp_path)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "sync_cloud_halt", lambda self, it, v, readings=None: None)
     monkeypatch.setattr("time.sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt()))
 
     class _Child:
@@ -200,13 +206,13 @@ def test_park_drains_live_precollect_child(
 
     child = _Child()
     loop._collect_child = child  # type: ignore[assignment]
-    loop._park_after_completion(80)
+    loop.lifecycle.park_after_completion(80)
     assert child.terminated is True  # 在飞预采子进程被收敛，不留孤儿空烧
     assert loop.collect_child() is None
 
 
 def test_park_without_hub_is_still_quiet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """无 hub（纯本机）时 _sync_cloud_halt 真跑也不碰网络、不抛。"""
+    """无 hub（纯本机）时 sync_cloud_halt 真跑也不碰网络、不抛。"""
     import trainer.loop_guards as guards
 
     sent: list[tuple[str, str, bool]] = []
@@ -214,10 +220,10 @@ def test_park_without_hub_is_still_quiet(tmp_path: Path, monkeypatch: pytest.Mon
         guards, "set_cloud_halt", lambda url, tok, halt, **kw: sent.append((url, tok, halt))
     )
     loop = _loop(tmp_path, remote_hub_url="http://127.0.0.1:1", remote_token="t")
-    loop._sync_cloud_halt(80, "PAUSE")
+    loop.sync_cloud_halt(80, "PAUSE")
     assert sent == [("http://127.0.0.1:1", "t", True)]
     loop2 = _loop(tmp_path)  # 无 hub → 短路，零调用
-    loop2._sync_cloud_halt(80, "PAUSE")
+    loop2.sync_cloud_halt(80, "PAUSE")
     assert len(sent) == 1
 
 
@@ -228,13 +234,11 @@ def test_park_keeps_claiming_evalboard_batches(
     import common.distribution
 
     loop = _loop(tmp_path)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "sync_cloud_halt", lambda self, it, v, readings=None: None)
     cfg: dict = {"nodes": [], "policy": {}}
     monkeypatch.setattr(common.distribution, "load_dist_config", lambda: cfg)
     idles: list[tuple[int, object]] = []
-    monkeypatch.setattr(
-        TrainingLoop, "_evalboard_idle", lambda self, it, dc: idles.append((it, dc))
-    )
+    monkeypatch.setattr(loop.lifecycle, "evalboard_idle", lambda it, dc: idles.append((it, dc)))
     wakes = {"n": 0}
 
     def _sleep_3(_s: float) -> None:
@@ -243,7 +247,7 @@ def test_park_keeps_claiming_evalboard_batches(
             raise KeyboardInterrupt
 
     monkeypatch.setattr("time.sleep", _sleep_3)
-    loop._park_after_completion(80)
+    loop.lifecycle.park_after_completion(80)
     assert wakes["n"] == 3
     assert idles == [(80, cfg), (80, cfg)]  # 前两次唤醒各认领一次，第三次中断退出
 
@@ -253,14 +257,14 @@ def test_park_claim_failure_never_breaks_parking(
 ) -> None:
     """认领抛异常 → 自吞继续停车（不炸进程、不退出）。"""
     loop = _loop(tmp_path)
-    monkeypatch.setattr(TrainingLoop, "_sync_cloud_halt", lambda self, it, v: None)
+    monkeypatch.setattr(TrainingLoop, "sync_cloud_halt", lambda self, it, v, readings=None: None)
 
-    def _boom(self, it, dc):
+    def _boom(it, dc):
         raise RuntimeError("queue unreadable")
 
-    monkeypatch.setattr(TrainingLoop, "_evalboard_idle", _boom)
+    monkeypatch.setattr(loop.lifecycle, "evalboard_idle", _boom)
     monkeypatch.setattr("time.sleep", lambda _s: (_ for _ in ()).throw(KeyboardInterrupt()))
-    loop._park_after_completion(80)  # 不抛即过
+    loop.lifecycle.park_after_completion(80)  # 不抛即过
     rows = [
         json.loads(line)
         for line in (tmp_path / "training_log.jsonl").read_text(encoding="utf-8").splitlines()

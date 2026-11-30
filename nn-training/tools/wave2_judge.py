@@ -352,45 +352,7 @@ def _print_health(rows, unknown) -> tuple[dict, bool]:
     return games, healthy
 
 
-def main() -> int:
-    print("=" * 104)
-    print(
-        "Wave 2 判据段（预注册 → docs/nn/experiments.md §69；"
-        f"b0 零奖励 / b1 f={F_PCT['b1']}% / b2 f={F_PCT['b2']}%）"
-    )
-    print("=" * 104)
-    missing = [p for p in LEDGERS.values() if not p.exists()]
-    if missing:
-        print(f"  判据段账本不在（缺 {len(missing)}/{len(ITS)} 份）⇒ 跳过（非失败）。")
-        print(f"  预期位置：{LEDGERS[ITS[0]]}")
-        return 0
-
-    healthy, rows, unknown = _load_judge_rows()
-
-    # 1. 体检：局数 / seed 集合互等（配对前提）
-    games, health_ok = _print_health(rows, unknown)
-    healthy = healthy and health_ok
-
-    # 2. 臂水平 + 对照臂自漂（b0 无 it0 基线 ⇒ 以 it30 为参照点）
-    print()
-    print("  臂水平 rA2（%）与对照臂 b0 自漂（b0 无 it0 基线 ⇒ 以 it30 为参照点）：")
-    base30 = PP.arm_level(games[CONTROL], ITS[0])
-    print(f"  {'it':>4} " + "".join(f"{a + ' rA2%':>9} {a + ' 漂%':>9}" for a in ARMS))
-    for it in ITS:
-        txt = ""
-        for a in ARMS:
-            lvl = PP.arm_level(games[a], it)
-            txt += f"{lvl * 100:>9.3f} {(lvl / base30 - 1) * 100:>+9.1f}"
-        print(f"  {it:>4} {txt}")
-
-    # 3. 逐点配对 Δrel（主终点）
-    pts_rel = _print_point_deltas(rows)
-
-    # 4. 尾巴 3 点合并（预注册主判据）+ Q 前置
-    tail, tail_ok = _print_tail(rows, pts_rel)
-    healthy = healthy and tail_ok
-
-    # 5. 剂量-响应形状（线性锚 = §67 实测 f = 3.6% 档 −8.52%）
+def _print_dose_response(tail) -> None:
     print()
     print(f"  剂量-响应（f = wLane 对应的 killEV 份额；锚 f = {ANCHOR_F_PCT}% = Wave 1 的 a1 档）：")
     print(
@@ -411,7 +373,8 @@ def main() -> int:
         )
     print("  ⇒ 实测/预测 < 1 ⇒ 次线性（惩罚被策略适应吸收）；「到 16% 需 f%」是一阶外推，只作方向参考。")
 
-    # 6. §11 逐条阈值（方向 = 该线不许越过的方向）
+
+def _print_guardrails(rows) -> None:
     print()
     print(
         "  §11 逐条阈值（尾巴 3 点合并；目标线 = 主终点 rA2 / A1 终点，读作达标 / 未达标；"
@@ -458,7 +421,8 @@ def main() -> int:
         f"（共 {sum(to_cnt.values())} 局 / {total_rows}）"
     )
 
-    # 7. 止损诊断（训练已收官 ⇒ kickstart_burn 只能诊断：事件 + 事后配对差）
+
+def _print_stop_diagnosis() -> None:
     print()
     print(f"  止损诊断（`kickstart_burn`：METRIC=winRate / margin {BURN_MARGIN_PP}pp / points 3）：")
     print(
@@ -504,7 +468,8 @@ def main() -> int:
         " 本批止损是旧口径警告、未触发 ABORT；右两列是**事后**按新口径（配对差）补算的诊断。"
     )
 
-    # 8. 独立复现：日常段（另一套 seed，与判据段不相交；200 局/点）
+
+def _print_daily_replication(tail) -> None:
     print()
     print(
         "  独立复现（日常段 rA2：seed 860001–860200，与判据段 862001–862300 **不相交**；"
@@ -538,6 +503,49 @@ def main() -> int:
     else:
         print("  日常段账本缺 ⇒ 本小节跳过")
 
+
+def main() -> int:
+    print("=" * 104)
+    print(
+        "Wave 2 判据段（预注册 → docs/nn/experiments.md §69；"
+        f"b0 零奖励 / b1 f={F_PCT['b1']}% / b2 f={F_PCT['b2']}%）"
+    )
+    print("=" * 104)
+    missing = [p for p in LEDGERS.values() if not p.exists()]
+    if missing:
+        print(f"  判据段账本不在（缺 {len(missing)}/{len(ITS)} 份）⇒ 跳过（非失败）。")
+        print(f"  预期位置：{LEDGERS[ITS[0]]}")
+        return 0
+
+    healthy, rows, unknown = _load_judge_rows()
+
+    # 1. 体检：局数 / seed 集合互等（配对前提）
+    games, health_ok = _print_health(rows, unknown)
+    healthy = healthy and health_ok
+
+    # 2. 臂水平 + 对照臂自漂（b0 无 it0 基线 ⇒ 以 it30 为参照点）
+    print()
+    print("  臂水平 rA2（%）与对照臂 b0 自漂（b0 无 it0 基线 ⇒ 以 it30 为参照点）：")
+    base30 = PP.arm_level(games[CONTROL], ITS[0])
+    print(f"  {'it':>4} " + "".join(f"{a + ' rA2%':>9} {a + ' 漂%':>9}" for a in ARMS))
+    for it in ITS:
+        txt = ""
+        for a in ARMS:
+            lvl = PP.arm_level(games[a], it)
+            txt += f"{lvl * 100:>9.3f} {(lvl / base30 - 1) * 100:>+9.1f}"
+        print(f"  {it:>4} {txt}")
+
+    # 3. 逐点配对 Δrel（主终点）
+    pts_rel = _print_point_deltas(rows)
+
+    # 4. 尾巴 3 点合并（预注册主判据）+ Q 前置
+    tail, tail_ok = _print_tail(rows, pts_rel)
+    healthy = healthy and tail_ok
+
+    _print_dose_response(tail)
+    _print_guardrails(rows)
+    _print_stop_diagnosis()
+    _print_daily_replication(tail)
     print()
     print(f"  体检：{'通过' if healthy else '**未通过（上面有 ✗）**'}")
     return 0 if healthy else 1

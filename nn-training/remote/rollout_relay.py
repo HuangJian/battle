@@ -1059,15 +1059,15 @@ class RelayLink:
                 fails.append(f"{route}=跳过（预算已用尽）")
                 continue
             try:
-                status, raw = http_pool.request(
-                    url,
+                status, raw = http_pool.request(http_pool.RequestSpec(
+                    url=url,
                     method=method,
                     headers=headers,
                     data=body,
                     timeout=round(slice_sec, 3),
                     bucket="relay",
                     no_proxy=(route == "direct"),
-                )
+                ))
             except urllib.error.HTTPError as e:
                 code = int(getattr(e, "code", 0) or 0)
                 if code in GATEWAY_CODES:

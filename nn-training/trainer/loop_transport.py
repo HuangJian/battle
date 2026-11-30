@@ -8,9 +8,9 @@ kickstart 系数、远端可重试异常集合。它们没有一个是方法，�
 本模块承载**传输与发布策略**这一职责；`trainer/loop_steps.py` 只留 mixin，并对本模块做门面
 re-export（既有 `from trainer.loop_steps import X` 调用点与测试的 monkeypatch seam 因此不变）。
 
-⚠ **DI seam 的命名空间（勿静默踩）**：本模块的 `common.distribution` / `_push_submit` /
-`_push_wait_result` 是**测试用的注入点**，patch 目标随实现走——测本模块自由函数的用例
-patch `trainer.loop_transport.*`；测 `TrainingSteps` **方法**的用例仍 patch `trainer.loop_steps.*`
+⚠ **DI seam 的命名空间（勿静默踩）**：本模块的 `common.distribution` / `submit_job` /
+`wait_result` 是**测试用的注入点**，patch 目标随实现走——测本模块自由函数的用例
+patch `trainer.loop_transport.*`；测直推协作对象的用例 patch `trainer.loop_remote_push.*`
 （两边各自解析自己的模块全局；同名的两个 seam 是有意分开的，见 tests/test_layering.py）。
 """
 
@@ -33,9 +33,7 @@ from common.protocol import (
 )
 from common.settings import push_node_from_env
 from common.warn_once import WarnOnce
-from remote.push_client import JobUpload
-from remote.push_client import submit_job as _push_submit
-from remote.push_client import wait_result as _push_wait_result
+from remote.push_client import JobUpload, submit_job, wait_result
 from worker.schedule import kickstart_coef as _kickstart_coef
 
 
@@ -145,7 +143,7 @@ ROLLOUT_SRCS_RETIRED: tuple[str, ...] = ("run",)
 
 def _note_retired_source(stem: str, val: str) -> None:
     """旧 `run` 配置的容忍读告警（按课去重：`_rollout_source` 每轮都被问一次）。"""
-    if not _RETIRED_SOURCE.mark((stem or "?", val)):
+    if not RETIRED_SOURCE.mark((stem or "?", val)):
         return
     from common.log import log
 
@@ -157,7 +155,7 @@ def _note_retired_source(stem: str, val: str) -> None:
 
 
 #: 已喊过的旧取值（课, 值）去重（P0-5：查与加是同一个动作，见 `common/warn_once.py`）。
-_RETIRED_SOURCE = WarnOnce()
+RETIRED_SOURCE = WarnOnce()
 
 
 def _rollout_source(args: Any) -> str:
@@ -199,6 +197,9 @@ def _rollout_source(args: Any) -> str:
     return val
 
 
+rollout_source = _rollout_source
+
+
 def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
     """`node` 与动态采集在本轮上云路径上是否**不相容** → `""`（相容）或一句人话。
 
@@ -215,7 +216,7 @@ def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
     """
     if int(getattr(args, "target_transitions", 0) or 0) <= 0:
         return ""
-    src = _rollout_source(args) if source is None else str(source or "")
+    src = rollout_source(args) if source is None else str(source or "")
     if src != "node":
         return ""
     return (
@@ -227,7 +228,7 @@ def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
 
 #: 「离线自动复原」在显式 `--rollout-src` 下**不成立**——已喊过的（课, 实测值）去重：
 #: `_rollout_source` 每轮都会被问一次，不去重就是每轮刷一行。
-_RESTORE_UNSUPPORTED = WarnOnce()
+RESTORE_UNSUPPORTED = WarnOnce()
 
 
 def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
@@ -239,7 +240,7 @@ def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
     if mode != "node":
         return
     stem = _course_stem(args)
-    if not _RESTORE_UNSUPPORTED.mark((stem or "?", mode)):
+    if not RESTORE_UNSUPPORTED.mark((stem or "?", mode)):
         return
     from common.log import log
 
@@ -288,6 +289,9 @@ def _run_segment_iters(args: Any) -> int:
             f"rl-config 的 run_iters 解析不成整数（{raw!r}）——按 0（关）处理",
         )
         return 0
+
+
+run_segment_iters = _run_segment_iters
 
 
 def _gpu_push_nodes(remote_token: str) -> list[dict]:
@@ -534,7 +538,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
     未命中时随 body 上传（sha 不变则整段腿只传一次）。
 
     R2c-3 之后它退为**薄组合**：failover 循环在 `_push_over_nodes`，提交/等待两个原语分别
-    是 `_push_submit` / `_push_wait_result`——与三相路径（`_push_submit_node` + `_push_fetch`）
+    是 `submit_job` / `wait_result`——与三相路径（`_push_submit_node` + `_push_fetch`）
     同源，于是「换节点」的行为只有一处定义。本函数的入参是**内存里的字节**（调用方已经
     读好），三相路径则是从 job 目录重读——这是两者唯一的区别。
 
@@ -548,7 +552,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
     def step(_i: int, node: dict) -> dict:
         url, key = node["url"], node.get("authKey", "")
         # M0：submit_job 返回本轮实测传输账（body/payload/code 字节 + 上传秒）
-        submit_wire = _push_submit(
+        submit_wire = submit_job(
             url,
             key,
             JobUpload(
@@ -562,7 +566,7 @@ def _push_job_round(spec: PushJobRoundSpec) -> dict:
             ),
         )
         log(f"[run_rl] push: job {jid} 已提交 -> {url}（等待 GPU 完成）")
-        result = _push_wait_result(url, key, jid, timeout_sec=timeout_sec, log=log)
+        result = wait_result(url, key, jid, timeout_sec=timeout_sec, log=log)
         if isinstance(submit_wire, dict) and isinstance(result, dict):
             # 挂在结果上随返回一路上浮（_wire_from_result 消费）——不改 result 的
             # 校验字段，纯 additive。

@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,35 @@ from worker.modes import get_backend
 
 if TYPE_CHECKING:  # build_model 返回注解（future annotations 下不运行时求值）
     import torch
+
+
+@dataclass(frozen=True)
+class InitInvocation:
+    """intent/goal 首启子进程命令（纯数据；命令形状的公开判据面）。"""
+
+    argv: list[str]
+    cwd: str
+    check: bool
+
+
+def init_invocation(bc_path: str, rl_path: str, mode: str, workers: int) -> InitInvocation:
+    """intent/goal 首启的 `-m worker.ppo.*` 命令（纯函数；2026-11-28 路径回归的判据面）。"""
+    module = "worker.ppo.goal" if mode == "goal" else "worker.ppo.intent"
+    return InitInvocation(
+        argv=[
+            sys.executable,
+            "-m",
+            module,
+            "--init-from",
+            bc_path,
+            "--out",
+            rl_path,
+            "--threads",
+            str(max(1, min(8, workers))),
+        ],
+        cwd=str(REPO_ROOT),
+        check=True,
+    )
 
 
 def _build_intent_or_goal(
@@ -40,24 +70,9 @@ def _build_intent_or_goal(
         # 拼成 nn-training/nn-training/... 必然 FileNotFoundError（mode=intent/goal
         # 首启静默不可用）。改用模块入口 `-m worker.ppo.intent`：cwd 在 nn-training，
         # 既解析到包，又避免 `worker/ppo/common.py` 遮蔽顶层 `common` 包。
-        module = "worker.ppo.goal" if mode == "goal" else "worker.ppo.intent"
         log(f"init RL weights from BC ({bc_path}) -> {rl_path} ({mode} backend)")
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                module,
-                "--init-from",
-                bc_path,
-                "--out",
-                rl_path,
-                "--threads",
-                str(max(1, min(8, workers))),
-            ],
-            cwd=str(REPO_ROOT),
-            check=True,
-            **_POPEN_NO_WINDOW,
-        )
+        inv = init_invocation(bc_path, rl_path, mode, workers)
+        subprocess.run(inv.argv, cwd=inv.cwd, check=inv.check, **_POPEN_NO_WINDOW)
     model = PPO.build_rl_net(rl_path)
     if mode == "goal":
         ppo_goal.load_goal_weights(model, rl_path)

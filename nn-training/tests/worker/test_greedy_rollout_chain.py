@@ -29,7 +29,7 @@ if str(ROOT) not in sys.path:
 from trainer.loop_remote_job import _trim_shards_to_quota
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_volume import VolumePlanner
-from worker.events import write_iteration, write_rollout_end
+from worker.events import RolloutEndSpec, write_iteration, write_rollout_end
 from worker.greedy_quota import (
     greedy_progress,
     is_greedy_manifest,
@@ -41,9 +41,7 @@ from worker.greedy_quota import (
 from worker.loop_round import COLLECT_NODE
 
 
-def _shard(
-    root: Path, stage: int, seed: int, outcome: str, n: int, *, greedy: bool
-) -> Path:
+def _shard(root: Path, stage: int, seed: int, outcome: str, n: int, *, greedy: bool) -> Path:
     d = root / f"rl_s{stage}_seed{seed}"
     d.mkdir(parents=True, exist_ok=True)
     mm: dict = {"stage": stage, "seed": seed, "nSamples": n, "outcome": outcome}
@@ -82,13 +80,10 @@ def test_publish_chain_prefilter_protected_trim_and_mem(tmp_path: Path) -> None:
 
     # 零落盘路径：mem 优先于盘上 manifest，所以内存账必须是**同形**的（否则
     # 丢掉 labelMode/outcome 会让整批 greedy 认不出来）。
-    mem = {
-        d.name: json.loads((d / "manifest.json").read_text(encoding="utf-8")) for d in dirs
-    }
+    mem = {d.name: json.loads((d / "manifest.json").read_text(encoding="utf-8")) for d in dirs}
     manifests = load_manifests(dirs, mem)
     assert all(
-        is_greedy_manifest(manifests[d.name])
-        == (manifests[d.name].get("labelMode") == "greedy")
+        is_greedy_manifest(manifests[d.name]) == (manifests[d.name].get("labelMode") == "greedy")
         for d in dirs
     ), "mem 与盘上 manifest 必须同形"
 
@@ -123,9 +118,7 @@ def test_publish_chain_prefilter_protected_trim_and_mem(tmp_path: Path) -> None:
     assert set(final_mem) == {p.name for p in kept}
     assert all(n not in final_mem for n in sel.drop), "预筛丢掉的局不能进 payload 内存账"
 
-    bins, total = greedy_progress(
-        [p.name for p in kept], {p.name: manifests[p.name] for p in kept}
-    )
+    bins, total = greedy_progress([p.name for p in kept], {p.name: manifests[p.name] for p in kept})
     assert bins["win"] > 0 and bins["timeout"] > 0 and bins["loss"] == 0
     assert bins["win"] + bins["timeout"] == total, "greedy 总账只由三档构成"
 
@@ -158,10 +151,19 @@ def test_rollout_end_writes_greedy_stats_only_when_active(tmp_path: Path) -> Non
     p = tmp_path / "training_log.jsonl"
     stats = {"rule": 2, "degraded": True, "cap_hit": True, "waves": 3}
     row = write_rollout_end(
-        p, _args(), 1, {"winRate": 0.5}, 1.0, greedy_quota_stats=stats
+        RolloutEndSpec(
+            jsonl_path=p,
+            args=_args(),
+            it=1,
+            report={"winRate": 0.5},
+            rollout_sec=1.0,
+            greedy_quota_stats=stats,
+        )
     )
     assert row["greedy_quota_stats"] == stats
-    plain = write_rollout_end(p, _args(), 2, {"winRate": 0.5}, 1.0)
+    plain = write_rollout_end(
+        RolloutEndSpec(jsonl_path=p, args=_args(), it=2, report={"winRate": 0.5}, rollout_sec=1.0)
+    )
     assert {"greedy_quota_stats"}.isdisjoint(plain)
 
 
@@ -172,9 +174,7 @@ def test_iteration_writes_greedy_stats_only_when_active(tmp_path: Path) -> None:
         {"degraded": True, "cap_hit": True, "waves": 3},
         {"kept": 30, "dropped": 63},
     )
-    row = write_iteration(
-        p, _args(), 1, {"winRate": 0.5}, {**M, "greedy_quota_stats": merged}
-    )
+    row = write_iteration(p, _args(), 1, {"winRate": 0.5}, {**M, "greedy_quota_stats": merged})
     assert row["greedy_quota_stats"]["degraded"] is True
     assert row["greedy_quota_stats"]["cap_hit"] is True
     assert row["greedy_quota_stats"]["prefilter"]["kept"] == 30

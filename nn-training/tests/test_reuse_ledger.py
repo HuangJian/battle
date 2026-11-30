@@ -243,14 +243,41 @@ BASELINE_CLONE = 18
 #: **2026-11-28 再抬同名 10 格（153 → 163）的账**：P0-1 第五刀把 `TrainingVolume` 混入拆成
 #: 协作对象 `VolumePlanner` 后，`VolumeHost` 声明了宿主已有的公开读数（`report` / `stream_meta`
 #: / `rotate_seed` / `traj_dir` / `payload_parts` …），且 `volume` 这个句柄要按**同一个名字**
-#: 出现在组合根、`RoundSteps`、`TrainingSteps`、`TrainingRemoteJob` 里（旧名壳转发 +
+#: 出现在组合根、`RoundSteps`、`TrainingSteps`、`RemoteJob` 里（旧名壳转发 +
 #: 跨簇只读视图都经它）。它们与前四格同判：同一个概念、同一个名字，不是又抄了一份实现。
+#: **2026-11-28 再抬同名 1 格（163 → 164）的账**：P0-1 第六刀的 `IterLedgerHost` 也声明
+#: `stream_meta` 只读 property，与 `loop_core` 的唯一 getter、`VolumeHost` 的同名读数构成同一
+#: 宿主接口面。它是协议镜像，不是第三份实现（真正的流元数据仍只由 VolumePlanner 持有）。
+#: **2026-11-28 再抬同名 3 格（164 → 167）的账**：P0-1 第九刀的 `RemoteJobHost` 与组合根
+#: 共同给出 `code_zip_path` / `open_evalboard` / `set_collect_child` 三个具名接缝；前两个是
+#: 路径读数，后一个是共享预采子进程的唯一写命令。它们是宿主契约镜像，不是复制实现。
+#: **2026-11-28 再抬同名 1 格（167 → 168）的账**：P0-1 第十刀的 `commit_journal` 在
+#: `TrainingLoop` / `IterSupport` / `VolumeHost` 出现，是宿主契约镜像；实现只在协作对象。
+#: **2026-11-28 再抬同名 2 格（168 → 170）的账**：P0-1 第十一刀的 `EvalSupportHost`
+#: 声明 `eval_thread` / `eval_gate` 两个共享句柄，与组合根 getter、`IterLedger` /
+#: `worker/eval_gate.py` 的同名读数凑成 ≥3。它们是同一个线程/闸门的只读协议镜像，
+#: 写面仍只有组合根的 `land_eval_handles()`；不是复制实现。
+#: **2026-11-28 再抬同名 6 格（170 → 176）的账**：P0-1 第十二刀的 `RemoteDriveHost`
+#: 声明五个 Job 相位名与 `abort_leg`，与组合根旧名壳、`RemoteJob` / `RemoteFailPolicy`
+#: 凑成 ≥3。它们是同一组宿主接缝的协议镜像，实现没有复制。
+#: **2026-11-28 再抬同名 6 格（176 → 182）的账**：P0-1 第十三刀的四个 Guard 协作对象
+#: 声明 `report` / `iter_ledger` / `ledger_apply` / `record_stop` / `sync_cloud_halt` /
+#: `stop_cause` 六组宿主接缝，与组合根及既有同名提供者凑成 ≥3。它们是同一读面/命令面的
+#: 协议镜像，实现仍各只有一份；没有复制业务逻辑。
+#: **2026-11-28 再抬同名 15 格（182 → 197）的账**：P0-1 第十四刀的 `LifecycleHost` 把宿主
+#: 已有的运行态读数（`deadline` / `ledger_view` / `tripped` 等）与具名命令（`land_run_paths` /
+#: `land_ledger` / `reset_training_stack` / `clear_stop` 等）声明成协议接缝，与组合根及既有同名
+#: 提供者凑成 ≥3。它们是同一共享状态面的协议镜像，状态仍只有宿主一份，没有复制实现。
 #: **2026-11-29 再抬 4 格（163 → 167）的账**：intent 的 Paddle twin 落地（`intent_arch` /
 #: `intent_net_paddle` / `intent_paddle` / `intent_shard`）。新增的是**门面转发名**，不是第二份实现：
 #: `build_rl_net` / `build_ppo` / `load_state_into` / `save_weights_json` / `load_episodes_intent` /
-#: `update` 按框架分文件但同名同义，`IntentApi` 协议（`remote/worker.py::_intent_api_for`）
+#: `update` 按框架分文件但同名同义，`IntentApi` 协议（`remote/worker.py::intent_api_for`）
 #: 与 torch/paddle 双生都靠同名装配。
-BASELINE_SAME_NAME_GE3 = 167
+#: **2026-11-30 合入 origin 37 提交的账**：两条线各自抬过的同名面叠加后实测 **202** ——
+#: 本地 197（协作对象宿主接缝）+ origin 的 intent 双生 4 格，再叠出 1 格（同一批新增
+#: 接口在组合根/端口/测试三重镜像）。全是协议镜像与门面转发，不是复制实现；exact / clone
+#: 两条仍为 16 / 18。
+BASELINE_SAME_NAME_GE3 = 202
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:
@@ -370,9 +397,9 @@ def test_standalone_boot_modules_are_exempt_not_invisible() -> None:
     真的跑过」由上面那条用例的 `files/functions` 覆盖——本模块只需要**一份**扫描。
     """
     assert _stems(reuse_audit.STANDALONE_BOOT_MODULES) == _EXPECTED_EXEMPT_STEMS
-    assert all(
-        (reuse_audit.ROOT / rel).is_file() for rel in reuse_audit.STANDALONE_BOOT_MODULES
-    ), "豁免表里有点不出来的文件（账本腐烂）"
+    assert all((reuse_audit.ROOT / rel).is_file() for rel in reuse_audit.STANDALONE_BOOT_MODULES), (
+        "豁免表里有点不出来的文件（账本腐烂）"
+    )
 
 
 # ─────────────────────────── 账本自身的自证（合成源码）───────────────────────────

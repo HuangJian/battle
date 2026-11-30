@@ -20,7 +20,7 @@
 `_cache_produced_weights` 住 `remote/download.py`，产物段（`_cache_produced_weights` 的
 调用点）与 W4 restore 分流住 `remote/train_core.py`。三条测试约定因此跟搬：
   · **测试读的实现名**：仍可经 `worker.*` 的显式转发读（那正是门面承诺）；
-  · **patch 面**：`_resolve_blob` 调 `download_blob` 是**组内互调** ⇒ 探针必须写在
+  · **patch 面**：`resolve_blob` 调 `download_blob` 是**组内互调** ⇒ 探针必须写在
     `remote.download` 上（patch `remote.worker` 是静默空操作，见 `tests/remote/test_download_split.py`）；
   · **源码锚点**：一条口径跨两个模块的（产物段 + restore 分流）就把两份源码拼起来读。
 """
@@ -180,7 +180,7 @@ def test_resolve_weights_source_priority(tmp_path: Path, monkeypatch) -> None:
         seen.append(name)
         return raw
 
-    # patch 面 = `remote.download`（`_resolve_blob` → `download_blob` 是组内互调）。
+    # patch 面 = `remote.download`（`resolve_blob` → `download_blob` 是组内互调）。
     monkeypatch.setattr(download_mod, "download_blob", _dl)
     path3, src3, wire3 = _resolve(_job(tmp_path, "w3/job"), fp)
     assert (src3, wire3) == ("download", len(raw))
@@ -214,7 +214,7 @@ def test_resolve_weights_transient_is_retryable(tmp_path: Path, monkeypatch) -> 
 def test_resolve_weights_legacy_tar_without_init_blob(tmp_path: Path, monkeypatch) -> None:
     """旧形状 tar + 无 `init` blob（旧 hub）⇒ W1–W3 全 miss 但**不报错**，交 W4 兜底。
 
-    旧 hub 对 `?name=init` 回 400（未知名）⇒ `_resolve_blob` 抛 ProtocolError；
+    旧 hub 对 `?name=init` 回 400（未知名）⇒ `resolve_blob` 抛 ProtocolError；
     本函数该把它消化成 none，让 restore 段继续走 tar 里的 `model.pt`（§3.5 第三行）。
     """
 

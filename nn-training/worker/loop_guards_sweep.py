@@ -1,15 +1,13 @@
-"""loop_guards_sweep —— TrainingGuardsSweep mixin：轮级磁盘回收（S4 第二十三刀）。
+"""loop_guards_sweep —— `GuardSweep` 协作对象：轮级磁盘回收。
 
-`_rotate_cleanup`：keepIters 目录轮转（`it{N}/`）+ H9 远端 job 目录清理 + §374 失败波次
-孤儿目录清扫。判据 = 「本轮已结算、这些产物不再被消费」；删除被沙箱删除保护拦截时静默
-降级（`rmtree_best_effort`），磁盘轮转照旧、绝不阻断训练。
+keepIters 目录轮转、远端 job 目录与失败波次孤儿清扫；无自有状态，宿主只提供路径与参数。
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from common.log import log
 from common.platform_utils import rmtree_best_effort
@@ -44,13 +42,24 @@ def _settled_eval_iters(eval_log: Path) -> set[int]:
     return out
 
 
-class TrainingGuardsSweep:
-    """轮级磁盘回收 mixin（keepIters 轮转 / job 目录 / 孤儿波次清扫）。"""
-
-    # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
+class SweepHost(Protocol):
     args: Any
-    _traj_root: Any
-    _traj_dir: Any
+
+    @property
+    def traj_root(self) -> Path: ...
+
+    @property
+    def traj_dir(self) -> Path: ...
+
+    @property
+    def jsonl_path(self) -> Path: ...
+
+
+class GuardSweep:
+    """轮级磁盘回收（keepIters 轮转 / job 目录 / 孤儿波次清扫）。"""
+
+    def __init__(self, host: SweepHost) -> None:
+        self._host = host
 
     def _rotate_cleanup(self, it: int) -> None:
         """keepIters 目录轮转（沙箱删除保护拦截时静默降级，磁盘轮转照旧）。
@@ -63,9 +72,9 @@ class TrainingGuardsSweep:
         PPO 恒在节点上跑、旗标已删，该判据恒真/恒假的两种写法都是错，故改为**无条件**
         （job 目录清理是每个训练进程都要做的事）。
         """
-        args = self.args
+        args = self._host.args
         if args.keep_iters > 0:
-            for old in self._traj_root.glob("it*"):
+            for old in self._host.traj_root.glob("it*"):
                 try:
                     n_old = int(old.name[2:])
                 except ValueError:
@@ -75,7 +84,7 @@ class TrainingGuardsSweep:
                     rmtree_best_effort(old, ignore_errors=True)
             # H9：清理旧 job 目录（已完成的 job 不再需要 payload 与结果文件）
             job_root = Path(
-                getattr(args, "remote_job_root", "") or str(self._traj_root / "remote-jobs")
+                getattr(args, "remote_job_root", "") or str(self._host.traj_root / "remote-jobs")
             )
             if job_root.exists():
                 cutoff = it - args.keep_iters
@@ -86,7 +95,7 @@ class TrainingGuardsSweep:
                 # 只清失败件（保守：宁可不删）。冻结（`_frozen`）**不在此列**——它代表
                 # 「停下来问人」，盘上没有它的标记，这里天然碰不到。
                 cancelled: set[str] = set()
-                jsonl = getattr(self, "_jsonl_path", None)
+                jsonl = self._host.jsonl_path
                 if jsonl is not None:
                     _pending, _done, _terminal = scan_jobs(jsonl)
                     cancelled = _terminal - _done
@@ -114,7 +123,7 @@ class TrainingGuardsSweep:
             # `keep_iters` 一刀切就会删掉在飞的评估（2026-10-18 y22-lr it5 的第一嫌疑：
             # 79 局读失败 / 4 局写失败 = 删目录撞上 4 条本机线程）。
             eval_cands: list[tuple[int, Path]] = []
-            for old in self._traj_root.glob("_eval-it*"):
+            for old in self._host.traj_root.glob("_eval-it*"):
                 try:
                     n_ev = int(old.name[len("_eval-it") :])
                 except ValueError:
@@ -122,7 +131,7 @@ class TrainingGuardsSweep:
                 if n_ev <= it - args.keep_iters:
                     eval_cands.append((n_ev, old))
             if eval_cands:
-                settled = _settled_eval_iters(self._traj_root / "eval_log.jsonl")
+                settled = _settled_eval_iters(self._host.traj_root / "eval_log.jsonl")
                 for n_ev, old in eval_cands:
                     if n_ev in settled:
                         rmtree_best_effort(old, ignore_errors=True)
@@ -131,7 +140,7 @@ class TrainingGuardsSweep:
             # rollout.log 是死重，PPO/resume 都不消费）。完整波次目录是语料，永不删
             # （resume 依赖）；删除失败（沙箱保护/占用）跳过，训练照常。
             try:
-                swept = sweep_failed_wave_dirs(self._traj_dir, log=log)
+                swept = sweep_failed_wave_dirs(self._host.traj_dir, log=log)
                 if swept:
                     log(f"[run_rl] workdir-sweep it{it}: {swept} failed wave dir(s) removed")
             except Exception as e:

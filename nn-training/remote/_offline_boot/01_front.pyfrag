@@ -74,9 +74,9 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 # ── 交付面（S5 第十四刀）住兄弟文件 `remote/offline_deliverable.py` ────────────────────
 # notebook 把它与 `offline_boot.py` / `tailscale_boot.py` 一起从 GitHub raw 拉进同一目录
@@ -192,7 +192,7 @@ def package_pending_full(
 def _landing_provider(cfg: dict, log: Callable[[str], None]) -> Any:
     """`cfg` → 整份提供者（blob 根从 `work_dir` 推；拿不到模块 ⇒ `None` = 旧行为）。"""
     try:
-        land = _load_land_provider()
+        land = BOOT.load_land_provider()
     except ImportError as e:
         log(f"[pack] {e}（包内权重是回传件：本机可解，换机需要基准）")
         return None

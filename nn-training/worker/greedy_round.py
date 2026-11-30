@@ -52,7 +52,12 @@ from worker.greedy_quota import (
 )
 from worker.reports import combine_reports
 from worker.rollout_argv import flag_value, retarget_argv
-from worker.volume_alloc import default_game_caps, pool_games_by_stage, spread_games_by_stage
+from worker.volume_alloc import (
+    PoolPlanSpec,
+    default_game_caps,
+    pool_games_by_stage,
+    spread_games_by_stage,
+)
 from worker.volume_quota import DEFAULT_MAX_BATCHES, continuous_pairs
 
 #: greedy 产出根在 PPO 装载根下的目录名（`discover_shards` 按路径排序 ⇒ 它排在 `w0/` 之前）。
@@ -302,14 +307,16 @@ def run_greedy_round(spec: GreedyRoundSpec) -> dict:
                 s: max(1, int(learned.get(s) or est_map.get(s, 0) or 0)) for s in stage_list
             }
             plan_g = pool_games_by_stage(
-                stages=stage_list,
-                collected=collected,
-                games_done=games,
-                target_transitions=budget,
-                ests=est_dispatch,
-                game_caps=game_caps,
-                width=0,
-                mult=1.0,
+                PoolPlanSpec(
+                    stages=stage_list,
+                    collected=collected,
+                    games_done=games,
+                    target_transitions=budget,
+                    ests=est_dispatch,
+                    game_caps=game_caps,
+                    width=0,
+                    mult=1.0,
+                )
             )
         else:
             plan_g = spread_games_by_stage(

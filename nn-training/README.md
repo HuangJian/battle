@@ -81,7 +81,7 @@ nn-training/
 │   │                        #      · mirror · shard_split · weights_meta
 │   ├── train/               #    【训练器脚本】bc.py（masked CE + value MC）· goal_bc.py · intent_probe.py
 │   ├── scripts/             #    【辅助脚本】eval_bridge · eval_intent_m5 · gen_self_inj · init_scratch_weights · validate_export
-│   ├── loop_guards_*.py     #    四簇护栏混入（trip/leg/gate/sweep；组合根仍住 trainer/loop_guards.py）
+│   ├── loop_guards_*.py     #    四簇护栏协作对象（GuardTrip/GuardLeg/GuardGate/GuardSweep；共享根仍住 trainer/loop_guards.py）
 │   ├── gate_*.py            #    课程结束门：输入面 / 判决面 / 引擎（读的是训练读数 ⇒ 属训练栈）
 │   ├── config.py            #    启动参数校验层（pydantic）；语料身份今住 biz/corpus_fp.py（这里只 re-export）
 │   ├── rl_config_schema.py  #    rl-config.json 键白名单校验（只告警不拒；数据 = nn-training/rl_config.schema.json；刀 7 从顶层搬到本包）
@@ -116,20 +116,18 @@ nn-training/
 │   ├── eval_dispatch.py     #    评估轮派发（per-tick 贪心局 + eval_log 对账）
 │   ├── eval_m1.py           #    M1 评估协议（intent/goal 干净评估 + Δ 止损）
 │   ├── loop_transport.py    #    传输/发布层：rollout 源解析 + transport 选择 + hub 推送 + 节点 failover（2026-09-23 从 loop_steps.py 拆出，S4）
-│   ├── loop_remote.py       #    远端 PPO 腿**组合根**（零方法；TrainingSteps 的基类，S4 第二十二刀收口）
-│   ├── loop_remote_push.py  #    直推腿 mixin：把 job 送到节点（提交/首发/取回；S4 第二十二刀）
-│   ├── loop_remote_job.py   #    远端 PPO job 四步 mixin：发布 → 探活 → 取回 → 三重校验落位（S4 第二十二刀）
-│   ├── loop_remote_fail.py  #    远端失败策略 mixin：确定性失败立即停腿 / 可重试失败计连败配额（S4 第二十二刀）
-│   ├── loop_remote_drive.py #    驱动入口 mixin：轮内三相 / 整轮上云 / 半离线整段（S4 第二十二刀）
+│   ├── loop_remote_push.py  #    PushTransport 协作对象：直推腿（提交/首发/取回；P0-1 第八刀）
+│   ├── loop_remote_job.py   #    RemoteJob 协作对象：发布 → 探活 → 取回 → 三重校验落位（P0-1 第九刀）
+│   ├── loop_remote_fail.py  #    RemoteFailPolicy 协作对象：确定性失败立即停腿 / 可重试失败计连败配额（P0-1 第七刀）
+│   ├── loop_remote_drive.py #    RemoteDrive 协作对象：轮内三相 / 整轮上云（P0-1 第十二刀）
 │   ├── loop_eval.py         #    in-loop 评估链 mixin：派发 → 尾巴收拢 → PPO 收官 join/交棒 → 收官 drain（TrainingSteps 的基类，S4 第十七刀）
 │   ├── loop_volume.py       #    动态采集编排 mixin：初波/补波/连续配额 → 派发 → 报告合并 → WAL（RoundSteps 的基类，S4 第十八刀）
-│   ├── loop_lifecycle.py    #    主循环骨架 mixin：setup / run 编排 / 轮派发 / 收官 / 停车（TrainingLoop 的基类，S4 第十九刀）
+│   ├── loop_lifecycle.py    #    LoopLifecycle 协作对象：setup / run 编排 / 轮派发 / 收官 / 停车（共享运行态仍归 TrainingLoop；P0-1 第十四刀）
 │   ├── loop_export.py       #    产物出包 mixin：TS 码 zip / 计划采集块 / 全离线包 / 权重归档（TrainingSteps 的基类，S4 第二十一刀）
 │   ├── loop_baseline.py     #    it0 基线评估 mixin：bc 权重指纹 + 落地摘 → 派/不派（RoundSteps 的基类，S4 第二十刀）
 │   ├── loop_iter_dir.py     #    本轮目录与产出健康 mixin：续跑保留/重建 + 零 shard 告警（RoundSteps 的基类，S4 第二十刀）
 │   ├── loop_dispatch.py     #    本轮派发与让位 mixin：采集三路 / A-eval 稀疏化 / EvalBoard 关窗（RoundSteps 的基类，S4 第二十刀）
-│   ├── loop_guards.py       #    训练护栏**组合根**：共享 sink（账本视图增量 + 判决→云机达令，S4 第二十三刀）
-│   │                        #      四簇混入（trip/leg/gate/sweep）住 worker/（刀 4 出包到 biz/，刀 6 随训练栈搬进 worker/）
+│   ├── loop_guards.py       #    训练护栏共享根：账本视图增量 + 判决→云机达令（四叶已是 worker/ 协作对象）
 │   ├── run_rl.py            #    【RL 入口 = CLI 壳】三模式 CLI（--mode per-tick/intent/goal）→ 分流到一次性腿；
 │   │                        #      常驻训练分支已于 2026-10-17（S3）删除 —— 常驻只允许 run_rl_cluster.py --serve
 │   ├── once_shot.py         #    一次性腿的唯一实现：冒烟 / 导出 / 预采（2026-10-17 S3 从 run_rl 拆出）

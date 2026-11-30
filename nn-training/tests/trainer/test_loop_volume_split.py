@@ -33,6 +33,7 @@ from typing import Any, cast
 
 NN_ROOT = Path(__file__).resolve().parents[2]
 VOLUME_PY = NN_ROOT / "trainer" / "loop_volume.py"
+LEDGER_PY = NN_ROOT / "trainer" / "loop_ledger.py"
 CORE_PY = NN_ROOT / "trainer" / "loop_core.py"
 STEPS_PY = NN_ROOT / "trainer" / "loop_steps.py"
 ROUND_STEPS_PY = NN_ROOT / "trainer" / "loop_round_steps.py"
@@ -131,17 +132,17 @@ LAZY_ONLY = ("worker.volume_waves", "worker.volume_quota")
 #: 外簇（除组合根与协作对象自己）扫描面。
 SIBLING_SOURCES = (
     (STEPS_PY, "TrainingSteps"),
+    (LEDGER_PY, "IterLedger"),
     (ROUND_STEPS_PY, "RoundSteps"),
-    (NN_ROOT / "trainer" / "loop_remote.py", "TrainingRemote"),
-    (NN_ROOT / "trainer" / "loop_remote_drive.py", "TrainingRemoteDrive"),
-    (NN_ROOT / "trainer" / "loop_remote_job.py", "TrainingRemoteJob"),
-    (NN_ROOT / "trainer" / "loop_remote_fail.py", "TrainingRemoteFail"),
-    (NN_ROOT / "trainer" / "loop_remote_push.py", "TrainingRemotePush"),
+    (NN_ROOT / "trainer" / "loop_remote_drive.py", "RemoteDrive"),
+    (NN_ROOT / "trainer" / "loop_remote_job.py", "RemoteJob"),
+    (NN_ROOT / "trainer" / "loop_remote_fail.py", "RemoteFailPolicy"),
+    (NN_ROOT / "trainer" / "loop_remote_push.py", "PushTransport"),
     (NN_ROOT / "trainer" / "loop_guards.py", "TrainingGuards"),
-    (NN_ROOT / "worker" / "loop_guards_trip.py", "TrainingGuardsTrip"),
-    (NN_ROOT / "worker" / "loop_guards_leg.py", "TrainingGuardsLeg"),
-    (NN_ROOT / "worker" / "loop_guards_gate.py", "TrainingGuardsGate"),
-    (NN_ROOT / "worker" / "loop_guards_sweep.py", "TrainingGuardsSweep"),
+    (NN_ROOT / "worker" / "loop_guards_trip.py", "GuardTrip"),
+    (NN_ROOT / "worker" / "loop_guards_leg.py", "GuardLeg"),
+    (NN_ROOT / "worker" / "loop_guards_gate.py", "GuardGate"),
+    (NN_ROOT / "worker" / "loop_guards_sweep.py", "GuardSweep"),
 )
 
 
@@ -150,17 +151,11 @@ def _tree(path: Path) -> ast.Module:
 
 
 def _class_node(path: Path, cls: str) -> ast.ClassDef:
-    return next(
-        n for n in ast.walk(_tree(path)) if isinstance(n, ast.ClassDef) and n.name == cls
-    )
+    return next(n for n in ast.walk(_tree(path)) if isinstance(n, ast.ClassDef) and n.name == cls)
 
 
 def _classes(path: Path) -> dict[str, ast.ClassDef]:
-    return {
-        n.name: n
-        for n in ast.walk(_tree(path))
-        if isinstance(n, ast.ClassDef)
-    }
+    return {n.name: n for n in ast.walk(_tree(path)) if isinstance(n, ast.ClassDef)}
 
 
 def _methods(path: Path, cls: str) -> dict[str, ast.FunctionDef]:
@@ -224,9 +219,7 @@ def test_cluster_is_defined_in_the_planner_only() -> None:
     assert in_planner == {*PLANNER_METHODS, *VIEWS, *COMMANDS}, sorted(
         in_planner ^ {*PLANNER_METHODS, *VIEWS, *COMMANDS}
     )
-    assert "TrainingVolume" not in _classes(VOLUME_PY), (
-        "混入类没删干净——两套实现会各自漂"
-    )
+    assert "TrainingVolume" not in _classes(VOLUME_PY), "混入类没删干净——两套实现会各自漂"
     core = _methods(CORE_PY, "TrainingLoop")
     for legacy in (*PLANNER_METHODS.values(), *VIEWS, "_greedy_halted"):
         if legacy == "_greedy_halted":
@@ -262,8 +255,7 @@ def test_host_reads_are_live_properties_not_copies() -> None:
     declared = {
         m.name
         for m in host.body
-        if isinstance(m, ast.FunctionDef)
-        and any(_is_property(d) for d in m.decorator_list)
+        if isinstance(m, ast.FunctionDef) and any(_is_property(d) for d in m.decorator_list)
     }
     assert declared == set(HOST_READS), sorted(declared ^ set(HOST_READS))
     for name in HOST_READS:
@@ -296,7 +288,7 @@ def test_composition_root_only_forwards() -> None:
     """组装：`RoundSteps` 无基类；`TrainingLoop.__bases__` 四件套；装配一行。"""
     from trainer.loop_core import TrainingLoop
     from trainer.loop_guards import TrainingGuards
-    from trainer.loop_lifecycle import TrainingLifecycle
+    from trainer.loop_lifecycle import LoopLifecycle
     from trainer.loop_round_steps import RoundSteps
     from trainer.loop_steps import TrainingSteps
 
@@ -305,8 +297,8 @@ def test_composition_root_only_forwards() -> None:
         RoundSteps,
         TrainingSteps,
         TrainingGuards,
-        TrainingLifecycle,
     )
+    assert LoopLifecycle not in TrainingLoop.__mro__
     init = _methods(CORE_PY, "TrainingLoop")["__init__"]
     init_src = ast.get_source_segment(CORE_PY.read_text(encoding="utf-8"), init) or ""
     assert "self.volume = VolumePlanner(self)" in init_src
@@ -329,9 +321,7 @@ def test_composition_root_only_forwards() -> None:
 def test_slots_are_initialized_in_the_planner_only() -> None:
     """槽位只在 `VolumePlanner.__init__` 赋值；宿主与兄弟簇零写入。"""
     init = _methods(VOLUME_PY, "VolumePlanner")["__init__"]
-    stores = {
-        attr for attr, roles in _self_attr_roles(init).items() if "Store" in roles
-    }
+    stores = {attr for attr, roles in _self_attr_roles(init).items() if "Store" in roles}
     missing = sorted(set(PLANNER_SLOTS) - stores)
     assert missing == [], f"协作对象没初始化这些槽：{missing}"
 
@@ -354,11 +344,22 @@ def test_sibling_clusters_only_touch_views_and_commands() -> None:
                 if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
                     continue
                 owner = sub.func.value
+                direct = (
+                    isinstance(owner, ast.Attribute)
+                    and isinstance(owner.value, ast.Name)
+                    and owner.value.id == "self"
+                )
+                via_host = (
+                    isinstance(owner, ast.Attribute)
+                    and isinstance(owner.value, ast.Attribute)
+                    and owner.value.attr == "_host"
+                    and isinstance(owner.value.value, ast.Name)
+                    and owner.value.value.id == "self"
+                )
                 if not (
                     isinstance(owner, ast.Attribute)
                     and owner.attr == "volume"
-                    and isinstance(owner.value, ast.Name)
-                    and owner.value.id == "self"
+                    and (direct or via_host)
                 ):
                     continue
                 if sub.func.attr in VIEWS:
@@ -366,9 +367,7 @@ def test_sibling_clusters_only_touch_views_and_commands() -> None:
                 elif sub.func.attr in COMMANDS:
                     commands.add(sub.func.attr)
                 else:
-                    raise AssertionError(
-                        f"{path.name} 绕过视图直接调 volume.{sub.func.attr}()"
-                    )
+                    raise AssertionError(f"{path.name} 绕过视图直接调 volume.{sub.func.attr}()")
     assert "volume_view" in reads and "greedy_view" in reads, reads
     assert commands == {"reset_greedy", "reset_ordinary_seeds", "merge_greedy"}, commands
 
@@ -407,9 +406,7 @@ def _stream_host() -> Any:
         args=SimpleNamespace(target_transitions=100),
         stream_meta={"stream": True},
     )
-    ns.volume = __import__(
-        "trainer.loop_volume", fromlist=["VolumePlanner"]
-    ).VolumePlanner(ns)
+    ns.volume = __import__("trainer.loop_volume", fromlist=["VolumePlanner"]).VolumePlanner(ns)
     return ns
 
 
@@ -475,7 +472,9 @@ def test_legacy_shells_drive_the_collaborator() -> None:
         return False
 
     host = SimpleNamespace(
-        args=SimpleNamespace(target_transitions=0, stages="0-3", curriculum_stages="", rotate_stages=0),
+        args=SimpleNamespace(
+            target_transitions=0, stages="0-3", curriculum_stages="", rotate_stages=0
+        ),
         volume=SimpleNamespace(volume_active=fake_active),
     )
     assert TrainingLoop._volume_active(cast(Any, host)) is False

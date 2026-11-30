@@ -243,7 +243,7 @@ class _ReplayKnobs:
     每一项都必须与账本那一局**同口径**透传：`decision_k` 漏了会跑成另一个策略
     （2026-10-19 事故：y24-k4 的 22 局全 mismatch，败局重放成胜局）；推理规则漏了则
     「关/开」两态不是同一局。集中成一个 frozen 载体，是让**透传面在一处可读**——
-    原先它散在 `_export` 的 40 行里，抄漏一格没有任何报错。
+    原先它散在重放导出函数的 40 行里，抄漏一格没有任何报错。
     """
 
     max_ticks: int
@@ -410,7 +410,7 @@ def _run_games(
     return mismatch
 
 
-def _export(args: argparse.Namespace, manifest_path: Path) -> int:
+def export_replays(args: argparse.Namespace, manifest_path: Path) -> int:
     from common.platform_utils import force_utf8_stdio
 
     force_utf8_stdio()
@@ -526,7 +526,7 @@ def main() -> int:
     if not manifest_path.is_absolute():
         manifest_path = REPO / manifest_path
     try:
-        return _export(args, manifest_path)
+        return export_replays(args, manifest_path)
     except Exception as e:  # 未捕获异常也必须留痕（rc=4）：控制台只按 manifest 归因
         from common.platform_utils import force_utf8_stdio
 

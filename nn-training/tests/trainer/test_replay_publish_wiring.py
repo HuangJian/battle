@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import remote.hub_client as hub_client
 import remote.hub_publish as hub_publish
 from remote import weights_standard
-from trainer.loop_remote_job import PackInputs, TrainingRemoteJob
+from trainer.loop_remote_job import PackInputs, RemoteJob
 
 
 class _Course:
@@ -55,17 +55,29 @@ def _args(tmp: Path) -> SimpleNamespace:
     )
 
 
-class _Publisher(TrainingRemoteJob):
+class _Publisher(RemoteJob):
     """发布编排：相位的每一步助手换成桩，`publish_job` 由用例接管。"""
 
     pack: PackInputs
 
     def __init__(self, tmp: Path, args: SimpleNamespace) -> None:
-        self.args = args
-        self._traj_dir = tmp
-        self._jsonl_path = tmp / "log.jsonl"
+        host = SimpleNamespace(
+            args=args,
+            traj_dir=tmp,
+            jsonl_path=tmp / "log.jsonl",
+            open_evalboard=lambda it: None,
+        )
+        super().__init__(host)
         self._code_sha256 = "0" * 64
-        self._code_zip_path = None
+        host._remote_guard_plan = self._remote_guard_plan
+        host.commit_journal = self._commit_journal
+        host._forensics = self._forensics
+        host._remote_transport = self._remote_transport
+        host._remote_course_and_shards = self._remote_course_and_shards
+        host._remote_code_snapshot = self._remote_code_snapshot
+        host._remote_kickstart_demo = self._remote_kickstart_demo
+        host._remote_after_publish = self._remote_after_publish
+        host._per_stage_quota = self._per_stage_quota
 
     def _remote_guard_plan(self, *a, **k) -> None:
         return None
@@ -77,7 +89,7 @@ class _Publisher(TrainingRemoteJob):
         return None
 
     def _remote_transport(self, args) -> tuple:
-        return ("http://hub", "tok", [], False, str(self._traj_dir))
+        return ("http://hub", "tok", [], False, str(self._host.traj_dir))
 
     def _remote_course_and_shards(self, *a, **k) -> tuple:
         return (_Course(), "course", "cfp", "corpus", [], {})
@@ -98,17 +110,19 @@ class _Publisher(TrainingRemoteJob):
         return 0.0
 
 
-class _PackRig(TrainingRemoteJob):
+class _PackRig(RemoteJob):
     """只有 `_remote_pack_inputs` 是真的：段账与转换器构建换成桩。"""
 
     def __init__(self, tmp: Path, args: SimpleNamespace, conv: Path) -> None:
-        self.args = args
-        self._traj_dir = tmp
-        self._conv = str(conv)
-        self._payload_parts = SimpleNamespace(take=lambda *a, **k: None)
-
-    def _ensure_replay_converter(self, job_root, *, log) -> tuple[str, str]:
-        return self._conv, "sha"
+        host = SimpleNamespace(
+            args=args,
+            traj_dir=tmp,
+            payload_parts=SimpleNamespace(take=lambda *a, **k: None),
+            exporter=SimpleNamespace(
+                ensure_replay_converter=lambda *a, **k: (str(conv), "sha")
+            ),
+        )
+        super().__init__(host)
 
 
 def test_publish_spec_carries_replay_fmt_and_converter(tmp_path: Path, monkeypatch) -> None:
@@ -146,13 +160,13 @@ def test_pack_inputs_reports_the_fmt_it_packed_with(tmp_path: Path, monkeypatch)
     conv = tmp_path / "replay-to-shard.node.js"
     rig = _PackRig(tmp_path, _args(tmp_path), conv)
 
-    got = rig._remote_pack_inputs(rig.args, 7, None, str(tmp_path), {})
+    got = rig._remote_pack_inputs(rig._host.args, 7, None, str(tmp_path), {})
 
     assert got.corpus_fmt == "replay"
     assert got.replay_converter_path == str(conv)
 
     # full 轮：不建转换器，也不许把上一轮的路径漏进去。
-    rig.args.corpus_fmt = "full"
-    got_full = rig._remote_pack_inputs(rig.args, 7, None, str(tmp_path), {})
+    rig._host.args.corpus_fmt = "full"
+    got_full = rig._remote_pack_inputs(rig._host.args, 7, None, str(tmp_path), {})
     assert got_full.corpus_fmt == "full"
     assert got_full.replay_converter_path == ""

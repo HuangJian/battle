@@ -109,7 +109,7 @@ _REPLACE_POLL_SEC = 0.02
 _SHARE_WINERRORS = frozenset({5, 32})
 
 
-def _replace_when_released(tmp: Path, out: Path, *, timeout: float = _REPLACE_WAIT_SEC) -> None:
+def replace_when_released(tmp: Path, out: Path, *, timeout: float = _REPLACE_WAIT_SEC) -> None:
     """`tmp.replace(out)`，碰到 **Windows 共享冲突**时有界等句柄释放。
 
     现场（2026-11-01，与 `tests/hub/test_offline_task_pack.py` 的 flake 同一个机制）：
@@ -194,7 +194,7 @@ def export_bundle(spec: BundleSpec) -> dict:
         ts_p = cand if cand.exists() else None
     if ts_p is None or not ts_p.exists():
         raise ProtocolError(
-            "缺 ts_code.zip（云机靠它跑 rollout：导出器是 TS）——先经 _ensure_ts_code 打包"
+            "缺 ts_code.zip（云机靠它跑 rollout：导出器是 TS）——先经 ensure_ts_code 打包"
         )
     init_p = Path(init_weights_path)
     if not init_p.exists():
@@ -270,7 +270,7 @@ def export_bundle(spec: BundleSpec) -> dict:
         z.writestr(README_NAME, _readme(index))
         for name, raw in parts.items():
             z.writestr(name, raw)
-    _replace_when_released(tmp, out)
+    replace_when_released(tmp, out)
     _write_bundle_meta(out, index)
     return index
 

@@ -9,7 +9,7 @@ hub/boot.py              引导链（L6）：as_hub / make_server / main（argpa
 hub/{admin,schedule,result,blob,offline}.py   五组路由混入
 hub/{store,store_*}.py   _JobStore 组合类 + 六个域混入
 hub/{queue,queue_*}.py   _HubQueue 组合类 + 七个域混入 + 声明面（QueuePeer）
-hub/auth.py              _AuthGuard + _is_loopback
+hub/auth.py              _AuthGuard + is_loopback
 hub/task_pack.py         任务包新鲜度门 / 缺包自愈门（纯判据叶子）
 hub/{smoke_loopback,tunnel_ab_probe,backfill_offline}.py  站在门面上的运维/验收工具
 ```

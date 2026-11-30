@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,26 +41,36 @@ JID = "j" * 16
 
 def test_auto_prefers_torch_when_both_frameworks_exist(monkeypatch: pytest.MonkeyPatch) -> None:
     """混合机的行为必须逐字节不变：两个框架都在 ⇒ torch（今天的生产路径）。"""
-    monkeypatch.setattr(bc, "_module_available", lambda _name: True)
+    monkeypatch.setattr(bc, "BACKENDS", replace(bc.BACKENDS, module_available=lambda _name: True))
     assert bc.resolve_ppo_backend("auto") == "torch"
 
 
 def test_auto_falls_back_to_paddle_on_a_paddle_only_machine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(bc, "_module_available", lambda name: name == "paddle")
+    monkeypatch.setattr(
+        bc, "BACKENDS", replace(bc.BACKENDS, module_available=lambda name: name == "paddle")
+    )
     assert bc.resolve_ppo_backend("auto") == "paddle"
 
 
 def test_auto_with_no_framework_stays_torch(monkeypatch: pytest.MonkeyPatch) -> None:
     """两个都没有 ⇒ torch：让 `import torch` 在训练核里响亮失败，不在这里猜替代品。"""
-    monkeypatch.setattr(bc, "_module_available", lambda _name: False)
+    monkeypatch.setattr(bc, "BACKENDS", replace(bc.BACKENDS, module_available=lambda _name: False))
     assert bc.resolve_ppo_backend("auto") == "torch"
 
 
 def test_explicit_backend_is_not_second_guessed(monkeypatch: pytest.MonkeyPatch) -> None:
     """显式值原样返回（不做可用性兜底）——想要 paddle 却装不上，就该在那台机器上报错。"""
-    monkeypatch.setattr(bc, "_module_available", lambda _name: True)
+
+    def _unexpected_probe(_name: str) -> bool:
+        raise AssertionError("explicit backend must not probe framework availability")
+
+    monkeypatch.setattr(
+        bc,
+        "BACKENDS",
+        replace(bc.BACKENDS, module_available=_unexpected_probe),
+    )
     assert bc.resolve_ppo_backend("paddle") == "paddle"
     assert bc.resolve_ppo_backend(" TORCH ") == "torch"
 
@@ -260,37 +271,38 @@ def _drive_ppo_to_core(
     """把 kind=ppo 推到训练核调用点（下载/落地/权重解析全部打桩），返回调用关键字。"""
     job_dir = tmp_path / JID
     job_dir.mkdir(parents=True, exist_ok=True)
-    # 2026-11-18（长函数第三十五刀）：物料落地 / 权重五源搬进 `remote.job_shell`
-    # ⇒ 三个拦截点随之搬到该模块（打在 `worker` 上自本刀起是空操作）。
+    persisted: list[tuple[Path, str, dict]] = []
+
+    def _persist(work_dir: Path, jid: str, result: dict) -> None:
+        persisted.append((work_dir, jid, result))
+
+    # patch 面（AGENTS §P0-8）：打公开端口，不打 job_shell 的私有落地函数。
     monkeypatch.setattr(
         SHELL,
-        "_ensure_payload",
-        # 用**真的** `PayloadLanded`（不是手搓的替身）：真类型加了字段，这个替身不会跟着变
-        # ⇒ 替身与真类型脱节是**静默**的漂移源（上一轮给 `PayloadLanded` 加 `pruned_dirs`
-        # 时它就当场红了 —— 那正是它该响的时候）。
-        lambda *_a, **_k: DL.PayloadLanded(
-            payload_nbytes=0,
-            job_dir=job_dir,
-            shard_dirs=[],
-            dl_sec=0.0,
-            unpack_sec=0.0,
-            staged=False,
+        "MATERIALS",
+        replace(
+            SHELL.MATERIALS,
+            ensure_payload=lambda *_a, **_k: DL.PayloadLanded(
+                payload_nbytes=0,
+                job_dir=job_dir,
+                shard_dirs=[],
+                dl_sec=0.0,
+                unpack_sec=0.0,
+                staged=False,
+            ),
+            ensure_code=lambda *_a, **_k: DL.CodeLanded(
+                code_root=job_dir / "code",
+                code_cache_dir=tmp_path / "cc",
+                blob_root=tmp_path / "blob",
+            ),
+            resolve_weights=lambda _spec: (None, "payload", 0),
+            persist_result=_persist,
         ),
     )
-    monkeypatch.setattr(
-        SHELL,
-        "_ensure_code",
-        lambda *_a, **_k: SimpleNamespace(
-            code_root=job_dir / "code",
-            code_cache_dir=tmp_path / "cc",
-            blob_root=tmp_path / "blob",
-        ),
-    )
-    monkeypatch.setattr(SHELL, "_resolve_weights", lambda _spec: (None, "payload", 0))
-    monkeypatch.setattr(worker, "_CODE", worker.CodeSession())
+    code = worker.CodeSession()
+    monkeypatch.setattr(worker, "code_session", lambda: code)
     monkeypatch.setattr(worker, "paddle_cuda_available", probe)
     monkeypatch.setattr(worker, "validate_result", lambda *_a, **_k: None)
-    monkeypatch.setattr(worker, "_persist_result", lambda *_a, **_k: None)
     seen: dict = {}
 
     def _core(_base: object, _token: object, spec: object, **_kw: object) -> tuple[dict, None]:
@@ -308,6 +320,9 @@ def _drive_ppo_to_core(
             backend="paddle",
         )
     )
+    assert len(persisted) == 1
+    assert persisted[0][:2] == (tmp_path, JID)
+    assert persisted[0][2]["job_id"] == JID
     return seen
 
 

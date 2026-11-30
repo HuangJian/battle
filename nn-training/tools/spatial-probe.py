@@ -60,6 +60,7 @@ def log(msg: str) -> None:
 
 # ---------------- 基础设施 ----------------
 
+
 def rankdata(a: np.ndarray) -> np.ndarray:
     a = np.asarray(a, dtype=np.float64)
     sorter = np.argsort(a, kind="mergesort")
@@ -87,9 +88,13 @@ def auc_score(scores: np.ndarray, labels: np.ndarray) -> float:
 def load_model(weights_path: str) -> PPOStudent:
     meta, params = load_weights_json(weights_path)
     arch = meta.get("arch", meta) if isinstance(meta, dict) else {}
-    model = PPOStudent(NetSpec(h=int(arch.get("h", 64)),
-        d=int(arch.get("d", 8)),
-        head_hidden=int(arch.get("head_hidden", 128)),))
+    model = PPOStudent(
+        NetSpec(
+            h=int(arch.get("h", 64)),
+            d=int(arch.get("d", 8)),
+            head_hidden=int(arch.get("head_hidden", 128)),
+        )
+    )
     missing, unexpected = model.load_state_dict(params, strict=False)
     if missing:
         raise RuntimeError(f"权重缺键: {missing[:5]}...")
@@ -267,17 +272,31 @@ def tower_features(model: TowerProbe, bufa: np.ndarray, batch: int = 128) -> np.
 
 # ---------------- 主流程 ----------------
 
-def _probe_linear_bufa(
-    bufa: np.ndarray,
-    threat: np.ndarray,
-    hit: np.ndarray,
-    pincer: np.ndarray,
-    is_train: np.ndarray,
-    is_val: np.ndarray,
-    is_test: np.ndarray,
-    seed: int,
-) -> dict:
+
+@dataclass(frozen=True, kw_only=True)
+class LinearProbeSpec:
+    """`_probe_linear_bufa` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`is_train`/`is_val`/`is_test` 三个布尔掩码相邻——任意互换都不抛，
+    只是把训练集当验证集报 AUC（看起来照样「有数」）。
+    """
+
+    bufa: np.ndarray
+    threat: np.ndarray
+    hit: np.ndarray
+    pincer: np.ndarray
+    is_train: np.ndarray
+    is_val: np.ndarray
+    is_test: np.ndarray
+    seed: int
+
+
+def _probe_linear_bufa(spec: LinearProbeSpec) -> dict:
     """S0′-1：bufA 线性探针（自 `main` 原样搬出）。"""
+
+    bufa, threat, hit = spec.bufa, spec.threat, spec.hit
+    pincer = spec.pincer
+    is_train, is_val, is_test, seed = spec.is_train, spec.is_val, spec.is_test, spec.seed
     lab_names = ["front", "back", "left", "right"]
     log("[probe] S0′-1 线性探针（bufA 43k 维）...")
     x_flat_train = bufa[is_train].reshape(int(is_train.sum()), -1).astype(np.float32)
@@ -324,14 +343,14 @@ def _probe_linear_bufa(
             seed=seed + 17,
         )
     )
-    s1["pincer_auc"] = auc_score(clf_p(torch.from_numpy(x_flat_test)).detach().numpy(), pincer[is_test])
+    s1["pincer_auc"] = auc_score(
+        clf_p(torch.from_numpy(x_flat_test)).detach().numpy(), pincer[is_test]
+    )
     log(f"    pincer: testAUC={s1['pincer_auc']:.3f}")
     return s1
 
 
-def _probe_region16(
-    bufa: np.ndarray, is_train: np.ndarray, is_test: np.ndarray, seed: int
-) -> dict:
+def _probe_region16(bufa: np.ndarray, is_train: np.ndarray, is_test: np.ndarray, seed: int) -> dict:
     """S0′-2b：原始区块 16 类线性分类（诊断；自 `main` 原样搬出）。"""
     log("[probe] S0′-2b 原始区块 16 类线性分类...")
     n_b = min(2048, int(is_test.sum()) + int(is_train.sum()))
@@ -374,49 +393,42 @@ def _probe_region16(
     return {"test_acc": acc3, "baseline_1of16": 0.0625, "n": len(xb)}
 
 
-def main() -> None:
-    ap = house_parser()
-    ap.add_argument("--dump", default="tmp/spatial-probe/hu150")
-    ap.add_argument("--out", default="")
-    ap.add_argument("--seed", type=int, default=20261005)
-    ap.add_argument("--batch", type=int, default=256)
-    args = ap.parse_args()
+@dataclass(frozen=True)
+class _SpatialProbeSpec:
+    dump: Path
+    out: Path
+    seed: int
+    batch: int
 
-    t0 = time.time()
-    dump = Path(args.dump)
-    obs = np.load(dump / "obs.npy")
-    scalars = np.load(dump / "scalars.npy")
-    extra = np.load(dump / "extra.npy")
-    pooled_ts = np.load(dump / "pooled.npy")
-    index = np.load(dump / "index.npy")
-    meta = json.loads((dump / "meta.json").read_text(encoding="utf-8"))
-    n = len(obs)
-    log(f"[probe] N={n} games={meta['games']} weightsSha={meta['weightsSha16']}")
 
-    # ---- 前置：trunk 批处理 → bufA（f16 缓存）+ pooled 对账 ----
-    model = load_model(str(_ROOT / meta["weights"]) if not Path(meta["weights"]).is_absolute() else meta["weights"])
-    bufa = np.empty((n, BUF_CH, BOARD, BOARD), dtype=np.float16)
-    pooled_t = np.empty((n, BUF_CH), dtype=np.float32)
-    with torch.no_grad():
-        for i in range(0, n, args.batch):
-            ob = torch.from_numpy(obs[i : i + args.batch].astype(np.uint8))
-            feats = bufa_forward(model, ob)
-            pooled_t[i : i + args.batch] = feats.mean(dim=(2, 3)).numpy()
-            bufa[i : i + args.batch] = feats.half().numpy()
-            if i == 0:
-                log(f"[probe] trunk batch {args.batch}: {time.time()-t0:.1f}s (含权重加载)")
-    pooled_delta = float(np.abs(pooled_t - pooled_ts).max())
-    log(f"[probe] pooled TS↔torch max|Δ| = {pooled_delta:.3e}")
+@dataclass(frozen=True)
+class _SpatialProbeData:
+    dump: Path
+    seed: int
+    n: int
+    scalars: np.ndarray
+    pooled_ts: np.ndarray
+    bufa: np.ndarray
+    meta: dict
+    pooled_delta: float
+    threat: np.ndarray
+    hit: np.ndarray
+    pincer: np.ndarray
 
-    # ---- 标签 ----
-    threat = np.stack([extra[:, d] > 0 for d in range(4)], axis=1)  # 前/后/左/右
-    hit = np.stack([np.abs(extra[:, 4 + d] - HIT_NONE) > 1e-6 for d in range(4)], axis=1)
-    pincer = extra[:, 8] > 0
-    lab_names = ["front", "back", "left", "right"]
 
-    # ---- 局级切分（按 (stage,seed) 分组；70/15/15 train/val/test）----
+@dataclass(frozen=True)
+class _SpatialSplit:
+    is_train: np.ndarray
+    is_val: np.ndarray
+    is_test: np.ndarray
+    train_games: int
+    val_games: int
+    test_games: int
+
+
+def _spatial_game_split(index: np.ndarray, seed: int) -> _SpatialSplit:
     games = sorted({(int(a), int(b)) for a, b in zip(index[:, 0], index[:, 1], strict=True)})
-    rng = np.random.default_rng(args.seed)
+    rng = np.random.default_rng(seed)
     perm = rng.permutation(len(games))
     n_train = int(len(games) * 0.7)
     n_val = int(len(games) * 0.15)
@@ -433,105 +445,203 @@ def main() -> None:
         [(int(a), int(b)) in g_test for a, b in zip(index[:, 0], index[:, 1], strict=True)]
     )
     log(f"[probe] games train/val/test = {len(g_train)}/{len(g_val)}/{len(g_test)}")
+    return _SpatialSplit(is_train, is_val, is_test, len(g_train), len(g_val), len(g_test))
 
-    readings: dict = {
-        "dump": str(dump),
-        "N": n,
-        "games": meta["games"],
-        "weightsSha16": meta["weightsSha16"],
-        "pooled_ts_torch_max_abs_delta": pooled_delta,
+
+def _spatial_load_data(
+    spec: _SpatialProbeSpec, t0: float
+) -> tuple[_SpatialProbeData, _SpatialSplit]:
+    obs = np.load(spec.dump / "obs.npy")
+    scalars = np.load(spec.dump / "scalars.npy")
+    extra = np.load(spec.dump / "extra.npy")
+    pooled_ts = np.load(spec.dump / "pooled.npy")
+    index = np.load(spec.dump / "index.npy")
+    meta = json.loads((spec.dump / "meta.json").read_text(encoding="utf-8"))
+    n = len(obs)
+    log(f"[probe] N={n} games={meta['games']} weightsSha={meta['weightsSha16']}")
+
+    weights = (
+        str(_ROOT / meta["weights"]) if not Path(meta["weights"]).is_absolute() else meta["weights"]
+    )
+    model = load_model(weights)
+    bufa = np.empty((n, BUF_CH, BOARD, BOARD), dtype=np.float16)
+    pooled_t = np.empty((n, BUF_CH), dtype=np.float32)
+    with torch.no_grad():
+        for i in range(0, n, spec.batch):
+            ob = torch.from_numpy(obs[i : i + spec.batch].astype(np.uint8))
+            feats = bufa_forward(model, ob)
+            pooled_t[i : i + spec.batch] = feats.mean(dim=(2, 3)).numpy()
+            bufa[i : i + spec.batch] = feats.half().numpy()
+            if i == 0:
+                log(f"[probe] trunk batch {spec.batch}: {time.time() - t0:.1f}s (含权重加载)")
+    pooled_delta = float(np.abs(pooled_t - pooled_ts).max())
+    log(f"[probe] pooled TS↔torch max|Δ| = {pooled_delta:.3e}")
+
+    threat = np.stack([extra[:, d] > 0 for d in range(4)], axis=1)
+    hit = np.stack([np.abs(extra[:, 4 + d] - HIT_NONE) > 1e-6 for d in range(4)], axis=1)
+    pincer = extra[:, 8] > 0
+    split = _spatial_game_split(index, spec.seed)
+    data = _SpatialProbeData(
+        dump=spec.dump,
+        seed=spec.seed,
+        n=n,
+        scalars=scalars,
+        pooled_ts=pooled_ts,
+        bufa=bufa,
+        meta=meta,
+        pooled_delta=pooled_delta,
+        threat=threat,
+        hit=hit,
+        pincer=pincer,
+    )
+    return data, split
+
+
+def _spatial_base_readings(data: _SpatialProbeData, split: _SpatialSplit) -> dict:
+    lab_names = ["front", "back", "left", "right"]
+    return {
+        "dump": str(data.dump),
+        "N": data.n,
+        "games": data.meta["games"],
+        "weightsSha16": data.meta["weightsSha16"],
+        "pooled_ts_torch_max_abs_delta": data.pooled_delta,
         "label_prevalence": {
-            "threat": {lab_names[d]: float(threat[:, d].mean()) for d in range(4)},
-            "hit": {lab_names[d]: float(hit[:, d].mean()) for d in range(4)},
-            "pincer": float(pincer.mean()),
+            "threat": {lab_names[d]: float(data.threat[:, d].mean()) for d in range(4)},
+            "hit": {lab_names[d]: float(data.hit[:, d].mean()) for d in range(4)},
+            "pincer": float(data.pincer.mean()),
         },
-        "split": {"train_games": len(g_train), "val_games": len(g_val), "test_games": len(g_test)},
+        "split": {
+            "train_games": split.train_games,
+            "val_games": split.val_games,
+            "test_games": split.test_games,
+        },
     }
 
-    # ================= S0′-1：线性探针 on bufA =================
-    readings["S0p1_linear_bufA"] = _probe_linear_bufa(
-        bufa, threat, hit, pincer, is_train, is_val, is_test, args.seed
-    )
 
-    # ================= S0′-1b：旧输入对照（pooled+scalars）=================
+def _spatial_old_input(data: _SpatialProbeData, split: _SpatialSplit) -> dict:
     log("[probe] S0′-1b 线性探针（pooled 64 + scalars 30）...")
-    old_feat = np.concatenate([pooled_ts, scalars], axis=1)
-    om = old_feat[is_train].mean(axis=0, keepdims=True)
+    old_feat = np.concatenate([data.pooled_ts, data.scalars], axis=1)
+    om = old_feat[split.is_train].mean(axis=0, keepdims=True)
     old_feat = old_feat - om
     s1b: dict = {"threat_auc": {}, "hit_auc": {}}
-    for family, labels in (("threat", threat), ("hit", hit)):
+    lab_names = ["front", "back", "left", "right"]
+    for family, labels in (("threat", data.threat), ("hit", data.hit)):
         for d in range(4):
             clf, vauc = train_linear(
                 LinearTrainSpec(
-                    old_feat[is_train],
-                    labels[is_train, d],
-                    old_feat[is_val],
-                    labels[is_val, d],
-                    seed=args.seed + d,
+                    old_feat[split.is_train],
+                    labels[split.is_train, d],
+                    old_feat[split.is_val],
+                    labels[split.is_val, d],
+                    seed=data.seed + d,
                 )
             )
-            te = auc_score(clf(torch.from_numpy(old_feat[is_test])).detach().numpy(), labels[is_test, d])
+            te = auc_score(
+                clf(torch.from_numpy(old_feat[split.is_test])).detach().numpy(),
+                labels[split.is_test, d],
+            )
             s1b[f"{family}_auc"][lab_names[d]] = {"test_auc": te, "val_auc": vauc}
             log(f"    {family}/{lab_names[d]}: testAUC={te:.3f}")
-    readings["S0p1b_linear_old_input"] = s1b
+    return s1b
 
-    # ================= S0′-2 / S0′-2c：C=8 小塔 =================
+
+def _spatial_tower(data: _SpatialProbeData, split: _SpatialSplit) -> dict:
     log("[probe] S0′-2 / S0′-2c 小塔（1×1 64→8 + ReLU + 4×4 + FC）...")
-    bufa_train = bufa[is_train]  # f16（train_tower / tower_features 每 batch 转 f32）
-    bufa_val = bufa[is_val]
-    bufa_test = bufa[is_test]
-    s2: dict = {"threat_auc": {}, "hit_auc": {}, "relu_nonzero_rate": {}, "S0p2c_linear_auc": {}, "S0p2c_acc": {}}
-    for family, labels in (("threat", threat), ("hit", hit)):
+    bufa_train = data.bufa[split.is_train]
+    bufa_val = data.bufa[split.is_val]
+    bufa_test = data.bufa[split.is_test]
+    s2: dict = {
+        "threat_auc": {},
+        "hit_auc": {},
+        "relu_nonzero_rate": {},
+        "S0p2c_linear_auc": {},
+        "S0p2c_acc": {},
+    }
+    lab_names = ["front", "back", "left", "right"]
+    for family, labels in (("threat", data.threat), ("hit", data.hit)):
         for d in range(4):
             tp, vauc, nz = train_tower(
                 TowerTrainSpec(
                     bufa_train,
-                    labels[is_train, d],
+                    labels[split.is_train, d],
                     bufa_val,
-                    labels[is_val, d],
-                    seed=args.seed + d,
+                    labels[split.is_val, d],
+                    seed=data.seed + d,
                 )
             )
             with torch.no_grad():
                 out, _ = tp(torch.from_numpy(bufa_test).float())
-            te = auc_score(out.numpy(), labels[is_test, d])
+            te = auc_score(out.numpy(), labels[split.is_test, d])
             s2[f"{family}_auc"][lab_names[d]] = {"test_auc": te, "val_auc": vauc}
             s2["relu_nonzero_rate"][f"{family}/{lab_names[d]}"] = nz
-            # S0′-2c：冻结 W → 128 维特征 → 新鲜线性分类器
             f_tr = tower_features(tp, bufa_train)
             f_va = tower_features(tp, bufa_val)
             f_te = tower_features(tp, bufa_test)
             clf2, _ = train_linear(
                 LinearTrainSpec(
                     f_tr,
-                    labels[is_train, d],
+                    labels[split.is_train, d],
                     f_va,
-                    labels[is_val, d],
+                    labels[split.is_val, d],
                     epochs=60,
-                    seed=args.seed + d,
+                    seed=data.seed + d,
                 )
             )
             sc = clf2(torch.from_numpy(f_te)).detach().numpy()
-            auc2 = auc_score(sc, labels[is_test, d])
+            auc2 = auc_score(sc, labels[split.is_test, d])
             pred = sc > 0
-            acc = float((pred == labels[is_test, d]).mean())
-            base = max(float(labels[is_test, d].mean()), 1 - float(labels[is_test, d].mean()))
+            acc = float((pred == labels[split.is_test, d]).mean())
+            base = max(
+                float(labels[split.is_test, d].mean()),
+                1 - float(labels[split.is_test, d].mean()),
+            )
             s2["S0p2c_linear_auc"][f"{family}/{lab_names[d]}"] = auc2
             s2["S0p2c_acc"][f"{family}/{lab_names[d]}"] = {"acc": acc, "majority_base": base}
             log(
                 f"    {family}/{lab_names[d]}: towerAUC={te:.3f} nzRate={nz:.3f} "
                 f"2c-AUC={auc2:.3f} 2c-acc={acc:.3f} (base {base:.3f})"
             )
-    readings["S0p2_tower"] = s2
+    return s2
 
-    # ================= S0′-2b：原始区块 16 类（诊断）=================
-    readings["S0p2b_region16"] = _probe_region16(bufa, is_train, is_test, args.seed)
 
-    # ---- 落盘 ----
+def _spatial_write_readings(spec: _SpatialProbeSpec, t0: float, readings: dict) -> None:
+    spec.out.parent.mkdir(parents=True, exist_ok=True)
+    spec.out.write_text(json.dumps(readings, indent=2, ensure_ascii=False), encoding="utf-8")
+    log(f"[probe] readings → {spec.out}  ({time.time() - t0:.1f}s)")
+
+
+def main() -> None:
+    ap = house_parser()
+    ap.add_argument("--dump", default="tmp/spatial-probe/hu150")
+    ap.add_argument("--out", default="")
+    ap.add_argument("--seed", type=int, default=20261005)
+    ap.add_argument("--batch", type=int, default=256)
+    args = ap.parse_args()
+
+    t0 = time.time()
+    dump = Path(args.dump)
     out = Path(args.out) if args.out else dump / "readings.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(readings, indent=2, ensure_ascii=False), encoding="utf-8")
-    log(f"[probe] readings → {out}  ({time.time()-t0:.1f}s)")
+    spec = _SpatialProbeSpec(dump=dump, out=out, seed=args.seed, batch=args.batch)
+    data, split = _spatial_load_data(spec, t0)
+    readings = _spatial_base_readings(data, split)
+    readings["S0p1_linear_bufA"] = _probe_linear_bufa(
+        LinearProbeSpec(
+            bufa=data.bufa,
+            threat=data.threat,
+            hit=data.hit,
+            pincer=data.pincer,
+            is_train=split.is_train,
+            is_val=split.is_val,
+            is_test=split.is_test,
+            seed=args.seed,
+        )
+    )
+    readings["S0p1b_linear_old_input"] = _spatial_old_input(data, split)
+    readings["S0p2_tower"] = _spatial_tower(data, split)
+    readings["S0p2b_region16"] = _probe_region16(
+        data.bufa, split.is_train, split.is_test, args.seed
+    )
+    _spatial_write_readings(spec, t0, readings)
 
 
 if __name__ == "__main__":

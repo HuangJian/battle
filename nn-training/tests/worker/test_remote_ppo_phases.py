@@ -1,4 +1,4 @@
-"""R2c-3：远端 PPO 三相驱动（`TrainingSteps._remote_ppo_step`）的让位语义。
+"""R2c-3：远端 PPO 三相驱动（`RemoteDrive.remote_ppo_step`）的让位语义。
 
 拆相的全部价值都在这几条性质上，逐条钉住：
 
@@ -6,11 +6,11 @@
 2. **会话不重建**：再次进入同一步时不能再发布一遍（否则每次让位都会重传几十 MB
    payload、并在云上留下第二份 job）；
 3. **不可续跑 ⇒ 就地阻塞取结果**（组合路径语义：没人接手，让位等于永远不回来）；
-4. **失败走同一份判决**（`_handle_remote_failure`）：`True` ⇒ 上抛（本轮失败），
-   `False` ⇒ 已降级给本机（调用方接着跑本机 PPO）。
+4. **失败走同一份判决**（`_handle_remote_failure`）：恒返回 True ⇒ 上抛本轮失败，
+   没有「降级到本机」这一档。
 
-`_remote_ppo_step` 是 `TrainingSteps` 的普通方法（不碰 torch / 网络 / 盘），所以这里直接
-实例化 mixin 并把四个相位方法换成假件——被测的正是「三相怎么串」这件事本身。
+`remote_ppo_step` 是 `RemoteDrive` 的协作对象方法（不碰 torch / 网络 / 盘），所以这里
+裸建组合根并把四个相位方法换成假件——被测的正是「三相怎么串」这件事本身。
 """
 
 from __future__ import annotations
@@ -26,7 +26,9 @@ if str(ROOT) not in sys.path:
 import pytest
 
 from common.protocol import JobFailedError
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_core import TrainingLoop
+from trainer.loop_remote_drive import RemoteDrive
+from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_round import RemotePpoJob, RoundContext
 
 
@@ -34,7 +36,7 @@ def _stub(obj: object, name: str, fn: object) -> None:
     setattr(obj, name, fn)
 
 
-#: 本腿的**声明依赖** `_jsonl_path`（`TrainingRemoteFail` 里就有它）：`_remote_ppo_lost` 的
+#: 本腿的声明依赖 `_jsonl_path`（`RemoteDriveHost` 里就有它）：`_remote_ppo_lost` 的
 #: 「本地账本净态」那一支读它（2026-10-17，plan/export-must-not-cancel-live-job §4）。
 #: 这些用例只关心三相串法 ⇒ 给一个**必须不存在**的路径（语义 = 「账本里没有这份活」）。
 _NO_LEDGER = Path(__file__).with_name("_phases-no-ledger.jsonl")
@@ -53,14 +55,17 @@ def _sess(it: int = 1) -> RemotePpoJob:
 
 
 class _Rig:
-    """搭一台「只记调用」的三相假件，把相位方法替换进真 mixin 实例。"""
+    """搭一台「只记调用」的三相假件，把相位方法替换进真协作对象。"""
 
     def __init__(self, *, probe_result: dict | None, policy_raises: bool = True) -> None:
         assert not _NO_LEDGER.exists(), f"哨兵文件必须不存在：{_NO_LEDGER}"
-        self.step = TrainingSteps()
+        self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._remote_fail = 0
+        self.step._leg_abort = False
+        self.step.remote_fail = RemoteFailPolicy(self.step)
         self.step._jsonl_path = _NO_LEDGER
+        self.step._traj_root = _NO_LEDGER.parent
+        self.step.remote_drive = RemoteDrive(self.step)
         self.calls: list[str] = []
         self.published: list[RemotePpoJob] = []
         self.landed: list[dict] = []
@@ -101,7 +106,7 @@ class _Rig:
         # 看门狗（M1）不是本文件的被测物：它真去问 hub（`hub_url="http://hub.invalid"`）
         # ⇒ 用例里串的是**本机代理/DNS 的超时**（实测 2×4.4s，随机器与代理配置漂）。
         # 判据（404 宽限 / 账本终局 / lost 后重发）在 `test_ppo_redo` 与看门狗用例里钉。
-        _stub(self.step, "_remote_ppo_lost", lambda sess, it: False)
+        _stub(self.step.remote_drive, "remote_ppo_lost", lambda sess, it: False)
 
 
 def test_not_ready_and_resumable_yields_without_fetch() -> None:
@@ -141,6 +146,9 @@ def test_not_resumable_blocks_and_lands() -> None:
 
 def test_ready_probe_lands_without_fetch() -> None:
     rig = _Rig(probe_result={"agg": {}, "job": "job-1"})
+    rig.step._bump_remote_fail(0, "seed one")
+    rig.step._bump_remote_fail(0, "seed two")
+    assert rig.step.remote_fail_state().consecutive_failures == 2
     ctx = RoundContext(it=1, resumable=True)
     outcome = rig.step._remote_ppo_step(ctx)
     assert outcome is None
@@ -188,11 +196,14 @@ def test_real_policy_is_wired_into_the_phase_driver(
     """
     from remote.hub_client import HubClientError
 
-    st = TrainingSteps()
+    st = TrainingLoop.__new__(TrainingLoop)
     st.args = types.SimpleNamespace()
-    st._remote_fail = 2  # 已连败两次 ⇒ 本次失败即达 3
     st._jsonl_path = tmp_path / "training_log.jsonl"
     st._leg_abort = False
+    st.remote_fail = RemoteFailPolicy(st)
+    st.remote_drive = RemoteDrive(st)
+    st._bump_remote_fail(2, "seed one")
+    st._bump_remote_fail(2, "seed two")
 
     def boom(_it: int) -> RemotePpoJob:
         # 502 = 瞬时错误（不是 401/403 那类「重试无意义」），所以会走到连败判定

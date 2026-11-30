@@ -467,7 +467,7 @@ def test_bun_mirror_install_swallows_transport_and_bad_zip_only(
         Path(dest).write_bytes(b"not a zip")
         return True
 
-    monkeypatch.setattr(nt, "_download_retry", fake_download)
+    monkeypatch.setattr(nt, "download_retry", fake_download)
     monkeypatch.setattr(nt, "latest_bun_version", lambda _txt: "1.2.3")
     monkeypatch.setattr(
         urllib.request,

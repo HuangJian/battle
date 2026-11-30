@@ -355,7 +355,7 @@ def test_budget_exceeded_is_not_swallowed_by_the_parent(tmp_path: Path) -> None:
     limit = len(a.read_bytes()) + len(b.read_bytes()) + len(c.read_bytes()) - 1
     ctx.max_bytes = limit
     with pytest.raises(ws.SearchBudgetExceededError) as ei:
-        ws._standard_bytes(a, course="c", traj_root=None, extra_roots=(), ctx=ctx)
+        ws._standard_bytes(ws.StandardBytesAsk(path=a, course="c", traj_root=None, extra_roots=(), ctx=ctx))
     # 结构化读面：撞的是字节预算、限额是多少、当时累计读了多少（不挂中文文案）。
     assert (ei.value.kind, ei.value.limit) == ("bytes", limit)
     assert 0 < ei.value.used <= limit

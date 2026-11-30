@@ -159,7 +159,7 @@ def test_take_rejects_a_tampered_copy(tmp_path: Path) -> None:
 def test_payload_is_staged_once_and_never_copied_into_blob_cache(tmp_path: Path) -> None:
     """暂存区那一份就是唯一那份：**不写** `blob_cache/<payload_sha>`（plan/prefetch-stage-unpack §3）。
 
-    内容寻址那一层只服务 `opt/init/ref/demo`（`_resolve_blob` 只查那四个名字的 sha），payload 的
+    内容寻址那一层只服务 `opt/init/ref/demo`（`resolve_blob` 只查那四个名字的 sha），payload 的
     sha **从不被查** ⇒ 旧行为每 job 往最慢的盘上白写 2.5–2.7MB（首包 6.8MB）且永远没人读。
     """
     store = PrefetchStore(tmp_path)
@@ -604,7 +604,7 @@ def test_worker_loop_uses_prefetched_payload_without_downloading(tmp_path: Path,
     monkeypatch.setattr(W, "post_result", lambda *a, **k: 200)
     monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False))
     monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
     # 阶段通知 `job_ready`（`POST /jobs/{id}/ready`）**也要打桩**：不打就会对着
     # `base_url="http://hub"` 发真 HTTP，靠 `except Exception: pass` 吞掉连接失败。
     # 那条路径本机实测每次 1.4s（不可达地址 + 重试），两个 job = 2.9s 纯空等
@@ -656,7 +656,9 @@ class _FakeResp:
         return self._chunks.pop(0) if self._chunks else b""
 
 
-def test_prefetch_survives_the_cancel_watcher_control_ring(tmp_path: Path, monkeypatch) -> None:
+def test_prefetch_survives_the_cancel_watcher_control_ring(
+    tmp_path: Path, monkeypatch, request: pytest.FixtureRequest
+) -> None:
     """**现场回归（A1）**：取消环每 ~1.5s 打一个控制面小包时，预取仍能**传完并入库**。
 
     2026-09-24 现场（x20-dodge-l1/l3 双课程单云 worker）：预取**零命中**，每个 job 都刷一屏
@@ -679,8 +681,12 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(tmp_path: Path, monke
     # 是 `from remote.http import _request`（自己持一份引用）⇒ 上报腿仍会真发 HTTP（1.4s）。
     monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
     # 控制面窗口在本用例里一直开着 ⇒ 把让路预算压小，否则每次 `pace` 要停满 5s。
-    monkeypatch.setattr(W._BULK, "_yield_budget", 0.01)
-    monkeypatch.setattr(W._BULK, "_yield_step", 0.005)
+    prev_yield = W._BULK.configure_yield_pacing(budget_sec=0.01, step_sec=0.005)
+    request.addfinalizer(
+        lambda: W._BULK.configure_yield_pacing(
+            budget_sec=prev_yield[0], step_sec=prev_yield[1]
+        )
+    )
 
     def _fake_request(spec, **_kw):
         """真 `_request` 的替身：只换 HTTP；控制面标记 + `_read_body(pace=…)` 全是真的。"""
@@ -737,7 +743,7 @@ def test_worker_loop_restores_the_library_yield_defaults(tmp_path: Path, monkeyp
     继承 `auto`，它依赖的「无条件让路」断言会确定性变红。
     """
     monkeypatch.setattr(W, "acquire_job", lambda *a, **k: None)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
     before = W._BULK.configure_yield(after_sec=0.5, total_budget_sec=1.0)
     try:
         n = W.worker_loop(
@@ -804,7 +810,7 @@ def test_prefetch_hit_is_visible_in_the_wire_line(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
     monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
     monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)  # 第三条 HTTP 缝
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
     store = PrefetchStore(tmp_path)
     real_init = PrefetchStore.__init__
 
@@ -1068,7 +1074,7 @@ def test_worker_loop_hands_over_a_stage_and_cleans_it_at_job_end(
     monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
     monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
     monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(W, "_release_cloud_machine", lambda *a, **k: None)
+    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
     store = PrefetchStore(tmp_path)
     real_init = PrefetchStore.__init__
 

@@ -15,12 +15,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from worker.train.intent_probe import _inject_features, _sample_train, _Split
+from worker.train.intent_probe import Split, inject_features, sample_train
 
 
-def _split(n: int = 200) -> _Split:
+def _split(n: int = 200) -> Split:
     rng = np.random.RandomState(5)
-    return _Split(
+    return Split(
         obs=rng.rand(n, 3).astype(np.float32),
         scal=rng.rand(n, 4).astype(np.float32),
         intent=rng.randint(0, 8, n).astype(np.int64),
@@ -38,8 +38,8 @@ def _args(**over: object) -> SimpleNamespace:
 def test_a_arm_quota_returns_rows_and_sel() -> None:
     """A 臂（默认 priority_root=-1）必须跑完，每类 ≤ quota，三块同下标。"""
     split = _split()
-    inj = _inject_features(split.intent)
-    train = _sample_train(split, inj, _args(), np.random.RandomState(7))
+    inj = inject_features(split.intent)
+    train = sample_train(split, inj, _args(), np.random.RandomState(7))
 
     assert train.inj is not None
     assert train.intent.shape == train.inj.shape[:1]
@@ -50,8 +50,8 @@ def test_a_arm_quota_returns_rows_and_sel() -> None:
 def test_b_arm_matches_a_arm_contract() -> None:
     """B 臂（priority-root ≥ 0）返回同样的行数契约。"""
     split = _split()
-    inj = _inject_features(split.intent)
-    train = _sample_train(split, inj, _args(priority_root=0), np.random.RandomState(7))
+    inj = inject_features(split.intent)
+    train = sample_train(split, inj, _args(priority_root=0), np.random.RandomState(7))
 
     assert train.inj is not None
     assert train.intent.shape == train.inj.shape[:1]
@@ -61,9 +61,9 @@ def test_b_arm_matches_a_arm_contract() -> None:
 def test_sampling_is_seed_deterministic() -> None:
     """同 seed 两遍 → 逐元素相同（探针结论必须可复现）。"""
     split = _split()
-    inj = _inject_features(split.intent)
-    a = _sample_train(split, inj, _args(), np.random.RandomState(11))
-    b = _sample_train(split, inj, _args(), np.random.RandomState(11))
+    inj = inject_features(split.intent)
+    a = sample_train(split, inj, _args(), np.random.RandomState(11))
+    b = sample_train(split, inj, _args(), np.random.RandomState(11))
     assert np.array_equal(a.intent, b.intent)
     assert a.inj is not None and b.inj is not None
     assert np.array_equal(a.inj, b.inj)

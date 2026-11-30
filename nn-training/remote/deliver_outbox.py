@@ -684,7 +684,7 @@ class LocalOutboxDeliverer(runtime.ThreadOwner):
         raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         atomic_write_bytes(metrics_path(self.outbox, it), raw)
 
-    def _write_round(self, it: int) -> bool:
+    def write_round(self, it: int) -> bool:
         """物化一轮：`True` = 落盘（或按 `oversize` 记了账），`False` = 本拍写不了。"""
         eval_rows, _raw_b, _wire_b = self._parts.eval_rows_for(
             self.root,
@@ -776,7 +776,7 @@ class LocalOutboxDeliverer(runtime.ThreadOwner):
             course=self.course,
             now=float(self._now())),
         )
-        # 与 `_write_round` 同理（评审 F8）：body 与「ready」必须在同一把闸里，否则 ack 会
+        # 与 `write_round` 同理（评审 F8）：body 与「ready」必须在同一把闸里，否则 ack 会
         # 在两者之间删掉刚写的 final，而账本仍说它 ready —— hub 永远拉不到，永不收尾。
         with _outbox_gate(self.outbox):
             atomic_write_bytes(self.outbox / FINAL_NAME, raw)
@@ -795,7 +795,7 @@ class LocalOutboxDeliverer(runtime.ThreadOwner):
                 fresh = [it for it in self._disk_rounds() if it not in self._rounds]
             # 重投排前面：它们是「已经到岸过一次、只差读数」的那几轮。
             for it in (owed + [i for i in fresh if i not in set(owed)])[:SYNC_BATCH_ROUNDS]:
-                if self._write_round(int(it)):
+                if self.write_round(int(it)):
                     wrote += 1
             self._write_final()
             self._ticks += 1
@@ -908,7 +908,7 @@ class LocalOutboxDeliverer(runtime.ThreadOwner):
         返回 `{"removed": [...], "kept": [...], "metrics_removed": n, "final_removed": bool}`。
         """
         # 不在这里持 `self._lock`：`ack_outbox` 要拿 outbox 闸，而物化腿的顺序是「闸 → 账本锁」
-        # （评审 F8）——反着拿会与 `_write_round` 互相等死。
+        # （评审 F8）——反着拿会与 `write_round` 互相等死。
         out = ack_outbox(
             self.outbox, upto_it=int(upto_it), result=bool(result), revs=revs, log=self.log
         )
@@ -920,7 +920,7 @@ class LocalOutboxDeliverer(runtime.ThreadOwner):
     # ------------------------------------------------------------ 读面
 
     def status(self) -> dict:
-        """状态面（与 `DelivererLike.status()` 同形；`deliver_worker` 的 `_write_status` 读它）。"""
+        """状态面（与 `DelivererLike.status()` 同形；`deliver_worker` 的 `write_status` 读它）。"""
         with self._lock:
             done = [
                 it

@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,7 @@ from common.proc import POPEN_NO_WINDOW
 from common.progress_text import progress_text, should_log_progress
 from remote.offline_push_face import PushFaceState, make_face_server
 from remote.push_register import (
+    RegisterAsk,
     Registry,
     RegistrySpec,
     default_node_id,
@@ -275,17 +277,30 @@ def _note_progress(
     return last_seq, last_shown
 
 
-def _note_status(
-    phase: str,
-    task: dict,
-    snap: dict,
-    last_status: tuple,
-    last_status_at: float,
-    now: float,
-    t0: float,
-    log: Callable[[str], None],
-) -> tuple[tuple, float]:
+@dataclass(frozen=True, kw_only=True)
+class NoteStatusAsk:
+    """`_note_status` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`last_status` 与 `last_status_at` 相邻（上次的四元组 vs 上次打印时刻）——
+    互换后每个 tick 都判「变了」、心跳兜底恒不触发；`now` 与 `t0` 互换让 wait 变负。
+    """
+
+    phase: str
+    task: dict
+    snap: dict
+    last_status: tuple
+    last_status_at: float
+    now: float
+    t0: float
+    log: Callable[[str], None]
+
+
+def _note_status(spec: NoteStatusAsk) -> tuple[tuple, float]:
     """状态行只在变化时打；`STATUS_HEARTBEAT_SEC` 兜底一次「还活着」。"""
+
+    phase, task, snap = spec.phase, spec.task, spec.snap
+    last_status, last_status_at = spec.last_status, spec.last_status_at
+    now, t0, log = spec.now, spec.t0, spec.log
     cur = (
         phase,
         str(task.get("course") or "-"),
@@ -322,21 +337,34 @@ def _shutdown_push(
     log("offline push 服务已收摊")
 
 
-def run_push(
-    cfg: dict,
-    log: Callable[[str], None] = _log_push,
-    *,
-    keepalive_stop: Any = None,
-    face_state: PushFaceState | None = None,
-    registry: Registry | None = None,
-    tick_sec: float = TICK_SEC,
-    session_budget_sec: float | None = None,
-    sleep: Callable[[float], None] = time.sleep,
-) -> int:
+@dataclass(frozen=True, kw_only=True)
+class PushRunSpec:
+    """`run_push` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`tick_sec` 与 `session_budget_sec` 相邻（一拍墙钟 vs 会话总预算）——互换后
+    预算读成秒级 tick、会话永不收摊；`face_state` 与 `registry` 互换让注入点错位；
+    `keepalive_stop` 与 `registry` 互换则停机哨兵恒假、收摊时注销错对象。
+    """
+
+    cfg: dict
+    log: Callable[[str], None] = _log_push
+    keepalive_stop: Any = None
+    face_state: PushFaceState | None = None
+    registry: Registry | None = None
+    tick_sec: float = TICK_SEC
+    session_budget_sec: float | None = None
+    sleep: Callable[[float], None] = time.sleep
+
+
+def run_push(spec: PushRunSpec) -> int:
     """跑离线 push 服务（阻塞直到会话到顶/中断）。返回 0 = 干净收摊。
 
     `face_state` / `registry` 是测试注入点（生产 = 本函数自己装配）。
     """
+
+    cfg, log = spec.cfg, spec.log
+    keepalive_stop, face_state, registry = spec.keepalive_stop, spec.face_state, spec.registry
+    tick_sec, session_budget_sec, sleep = spec.tick_sec, spec.session_budget_sec, spec.sleep
     work = Path(str(cfg.get("work_dir") or "/tmp/offline-push")).expanduser()
     work.mkdir(parents=True, exist_ok=True)
     # `0` 是**合法的**（内核挑一个空闲端口；用例靠它并行跑）：只有缺省/空串才回 8791。
@@ -425,7 +453,16 @@ def run_push(
                 task = snap.get("task") or {}
                 last_seq, last_shown = _note_progress(state, last_seq, last_shown, log)
                 last_status, last_status_at = _note_status(
-                    phase, task, snap, last_status, last_status_at, now, t0, log
+                    NoteStatusAsk(
+                        phase=phase,
+                        task=task,
+                        snap=snap,
+                        last_status=last_status,
+                        last_status_at=last_status_at,
+                        now=now,
+                        t0=t0,
+                        log=log,
+                    )
                 )
                 last_tick = now
             # 一拍一醒（注入口 = 用例把「真墙钟」换成拍数，见 `tests/remote/test_offline_push_supervisor.py`）。
@@ -443,7 +480,9 @@ def _register_or_warn(reg: Registry, url: str, push_token: str, log: Callable[[s
     实现住在 `remote.push_register.register_or_warn`（**唯一一份**）：两条腿的差别只有 kind，
     而「注册失败该等多久 / 422 该怎么说」这种话术最容易被抄错一次就永远不同步。
     """
-    return register_or_warn(reg, url, push_token, log)
+    return register_or_warn(
+        RegisterAsk(reg=reg, url=url, auth_key=push_token, log=log)
+    )
 
 
 def _declare_dispatch_mount(reg: Registry, log: Callable[[str], None]) -> None:

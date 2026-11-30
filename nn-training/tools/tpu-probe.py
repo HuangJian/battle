@@ -47,6 +47,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import time
@@ -80,6 +81,7 @@ EPOCHS = 4
 
 CPU_LINE = 4.7  # 700 s / 148 steps
 GPU_LINE = 0.47  #  70 s / 148 steps
+STEPS_PER_ITER = 148  # 37 x 4，用于把 s/step 折成 s/轮
 
 
 # ---------------------------------------------------------------- 模型（内联副本）
@@ -291,17 +293,25 @@ def build_ref_cache(bk: Backend, ref_model, dev_chunks: list[dict], mark: bool =
     return out
 
 
-def run_steps(
-    bk: Backend,
-    model,
-    opt,
-    dev_chunks,
-    epochs,
-    *,
-    sync_mode: str = "batched",
-    ref_model=None,
-    ref_cache=None,
-) -> tuple[float, int]:
+
+@dataclass(frozen=True, kw_only=True)
+class RunStepsSpec:
+    """`run_steps` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`ref_model` 与 `ref_cache` 相邻（每步现算 vs 预计算复用）——互换后预取缓存被
+    当模型调用；`sync_mode` 与 `epochs` 相邻——互换后步数变模式串。
+    """
+
+    bk: Backend
+    model: Any
+    opt: Any
+    dev_chunks: Any
+    epochs: int
+    sync_mode: str = "batched"
+    ref_model: Any = None
+    ref_cache: Any = None
+
+def run_steps(spec: RunStepsSpec) -> tuple[float, int]:
     """跑 epochs x len(chunks) 个梯度步，返回 (总秒数, 步数)。
 
     sync_mode: none（不同步，算力下限）/ per-item（旧引擎 8 次 .item()）/
@@ -310,6 +320,11 @@ def run_steps(
 
     ref_model 非空 -> 旧行为（每步现算 ref）；ref_cache 非空 -> 新行为（预计算复用）。
     """
+
+    bk, model, opt = spec.bk, spec.model, spec.opt
+    dev_chunks, epochs = spec.dev_chunks, spec.epochs
+    sync_mode, ref_model = spec.sync_mode, spec.ref_model
+    ref_cache = spec.ref_cache
     n_steps = len(dev_chunks) * epochs
     t0 = time.time()
     for _ep in range(epochs):
@@ -419,16 +434,25 @@ def _xla_metrics() -> dict | None:
         return None
 
 
-def run_engine_steps(
-    bk: Backend,
-    model,
-    opt,
-    dev_chunks: list[dict],
-    epochs: int,
-    ref_cache: list | None = None,
-    per_step: bool = False,
-    step_mark: bool = False,
-) -> tuple[float, int, list[float]]:
+
+@dataclass(frozen=True, kw_only=True)
+class EngineStepsSpec:
+    """`run_engine_steps` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`per_step` 与 `step_mark` 相邻（逐步骤计时 vs 每步图边界）——互换后「每步都
+    慢」的读数变成每步强制 drain 的读数。
+    """
+
+    bk: Backend
+    model: Any
+    opt: Any
+    dev_chunks: list
+    epochs: int
+    ref_cache: list | None = None
+    per_step: bool = False
+    step_mark: bool = False
+
+def run_engine_steps(spec: EngineStepsSpec) -> tuple[float, int, list[float]]:
     """复刻 ppo/engine.py::ppo_update 主循环（2026-09-11 慢 job 复现）。
 
     与探针 run_steps 的差异（= 真实 job 与"干净"探针的全部差异，逐项对应现役
@@ -449,6 +473,10 @@ def run_engine_steps(
     per_step=True：打印每个梯度步 wall time（ms），直接看「每步都慢」还是
     「首步慢后续快」。返回 (总秒, 步数, 步耗时 ms 序列)。
     """
+
+    bk, model, opt = spec.bk, spec.model, spec.opt
+    dev_chunks, epochs = spec.dev_chunks, spec.epochs
+    ref_cache, per_step, step_mark = spec.ref_cache, spec.per_step, spec.step_mark
     total = len(dev_chunks) * epochs
     seq: list[float] = []
     t0 = time.time()
@@ -548,19 +576,19 @@ def _engine_mode(bk: Backend, args) -> None:
     else:
         cache_noexec = build_ref_cache(bk, ref, dev_chunks, mark=False)
         print("  … E0 现役形态（perm + ref 预计算不执行）…", flush=True)
-        e0_s, _n0, seq0 = run_engine_steps(
-            bk, model, opt, dev_chunks, args.epochs, ref_cache=cache_noexec, per_step=args.per_step
-        )
+        e0_s, _n0, seq0 = run_engine_steps(EngineStepsSpec(
+            bk=bk, model=model, opt=opt, dev_chunks=dev_chunks, epochs=args.epochs, ref_cache=cache_noexec, per_step=args.per_step
+        ))
         m0 = _xla_metrics()
 
     # E1：修复候选 —— ref 预计算后立即执行（对齐探针 build_ref_cache 默认行为）
     cache_exec = build_ref_cache(bk, ref, dev_chunks, mark=True)
     _tag1 = "（ref 预计算立即执行" + (" + 每步 mark 边界" if args.step_mark else "") + "）"
     print(f"  … E1 {_tag1}…", flush=True)
-    e1_s, _n1, seq1 = run_engine_steps(
-        bk, model, opt, dev_chunks, args.epochs, ref_cache=cache_exec,
+    e1_s, _n1, seq1 = run_engine_steps(EngineStepsSpec(
+        bk=bk, model=model, opt=opt, dev_chunks=dev_chunks, epochs=args.epochs, ref_cache=cache_exec,
         per_step=args.per_step, step_mark=args.step_mark,
-    )
+    ))
     m1 = _xla_metrics()
 
     # E2：干净基准（顺序、无 ref、无 perm）—— bench_case batched 稳态
@@ -664,29 +692,29 @@ def bench_case(case: BenchCaseSpec) -> tuple[float, int]:
     opt = torch.optim.Adam(model.parameters(), lr=1.5e-4)
     dev_chunks = prepare(bk, chunks)
     for _ in range(warmup):
-        run_steps(
-            bk,
-            model,
-            opt,
-            dev_chunks[: min(2, len(dev_chunks))],
-            1,
+        run_steps(RunStepsSpec(
+            bk=bk,
+            model=model,
+            opt=opt,
+            dev_chunks=dev_chunks[: min(2, len(dev_chunks))],
+            epochs=1,
             sync_mode=sync_mode,
             ref_model=ref_model,
             ref_cache=ref_cache,
-        )
+        ))
     best = float("inf")
     n = 0
     for _ in range(repeat):
-        s, n = run_steps(
-            bk,
-            model,
-            opt,
-            dev_chunks,
-            epochs,
+        s, n = run_steps(RunStepsSpec(
+            bk=bk,
+            model=model,
+            opt=opt,
+            dev_chunks=dev_chunks,
+            epochs=epochs,
             sync_mode=sync_mode,
             ref_model=ref_model,
             ref_cache=ref_cache,
-        )
+        ))
         best = min(best, s)
     return best / n, n
 
@@ -752,22 +780,22 @@ def _tpu_parser():
     return ap
 
 
-def main() -> None:
-    args = _tpu_parser().parse_args()
+@dataclass
+class _ProbeRun:
+    args: argparse.Namespace
+    bk: Backend
+    fixed: list[dict]
+    rng: np.random.Generator
+    cases: list[tuple[str, float]]
+    d1: float | None = None
+    d2: float | None = None
 
-    if args.quick:
-        args.chunks, args.epochs = 4, 1
 
-    bk = Backend(args.device)
-    if args.engine:
-        _engine_mode(bk, args)
-        return
-    n_par = sum(p.numel() for p in PPOStudent().parameters())
-    n_steps_iter = 148  # 37 x 4，用于把 s/step 折成 s/轮
-    def announce(tag: str, desc: str) -> None:
-        """case 级进度：TPU 上某些段慢到分钟级，不打印会误判成卡死。"""
-        print(f"  … 开始 {tag}: {desc}", flush=True)
+def _announce(tag: str, desc: str) -> None:
+    print(f"  … 开始 {tag}: {desc}", flush=True)
 
+
+def _probe_header(args: argparse.Namespace, bk: Backend, n_par: int) -> None:
     print("=" * 72)
     print(f"PPOStudent params={n_par:,}  device={args.device} -> {bk.device}")
     print(f"chunks={args.chunks} x epochs={args.epochs} = {args.chunks * args.epochs} steps")
@@ -779,14 +807,11 @@ def main() -> None:
             print("  ⚠ 你有多张卡但用了 --device cuda（只用第 0 张）。想跨卡跑用 --device cuda-dp。")
     print("=" * 72)
 
-    rng = np.random.default_rng(20260910)
-    fixed = [make_chunk(MB, rng) for _ in range(args.chunks)]
-    # 变化尾块：模拟真实每轮不同的 n mod 512（c5-margin 74 轮出现 66 种）
-    var_tails = [230, 39, 456, 365, 424, 65]
 
-    cases: list[tuple[str, float]] = []
+def _probe_base_cases(run: _ProbeRun) -> None:
+    args, bk, fixed = run.args, run.bk, run.fixed
 
-    announce("A", "纯 fwd+bwd+step（固定 shape, 无同步）")
+    _announce("A", "纯 fwd+bwd+step（固定 shape, 无同步）")
     s, n = bench_case(
         BenchCaseSpec(
             bk=bk,
@@ -797,11 +822,11 @@ def main() -> None:
             repeat=args.repeat,
         )
     )
-    cases.append(("A 纯 fwd+bwd+step（固定 shape, 无同步）", s))
+    run.cases.append(("A 纯 fwd+bwd+step（固定 shape, 无同步）", s))
     print(f"  A: {s * 1000:7.0f} ms/step", flush=True)
 
     if not args.skip_sync_tax:
-        announce("B_old", "8x .item()/step —— TPU 上每步 8 次整图 materialize，可能分钟级")
+        _announce("B_old", "8x .item()/step —— TPU 上每步 8 次整图 materialize，可能分钟级")
         s, n = bench_case(
             BenchCaseSpec(
                 bk=bk,
@@ -812,10 +837,10 @@ def main() -> None:
                 repeat=args.repeat,
             )
         )
-        cases.append(("B_old = A + 8x .item()/step（旧引擎）", s))
+        run.cases.append(("B_old = A + 8x .item()/step（旧引擎）", s))
         print(f"  B_old: {s * 1000:7.0f} ms/step", flush=True)
 
-    announce("B_new", "1x stack().tolist()（新引擎）")
+    _announce("B_new", "1x stack().tolist()（新引擎）")
     s, n = bench_case(
         BenchCaseSpec(
             bk=bk,
@@ -826,80 +851,91 @@ def main() -> None:
             repeat=args.repeat,
         )
     )
-    cases.append(("B_new = A + 1x stack().tolist()（新引擎）", s))
+    run.cases.append(("B_new = A + 1x stack().tolist()（新引擎）", s))
     print(f"  B_new: {s * 1000:7.0f} ms/step", flush=True)
 
-    if not args.skip_shapes:
-        worst = 0.0
-        for tail in var_tails:
-            ch = [make_chunk(MB, rng) for _ in range(max(1, args.chunks - 1))] + [
-                make_chunk(tail, rng)
-            ]
-            announce("C", f"变化尾块 tail={tail}（新 shape -> XLA 重编译，慢）")
-            s, n = bench_case(
-                BenchCaseSpec(
-                    bk=bk,
-                    chunks=ch,
-                    epochs=args.epochs,
-                    sync_mode="batched",
-                    warmup=args.warmup,
-                    repeat=1,
-                )
-            )
-            worst = max(worst, s)
-            print(f"  C tail={tail:4d}: {s * 1000:7.0f} ms/step", flush=True)
-        cases.append(("C = B + 变化尾块（XLA 重编译最坏值）", worst))
 
-    d1 = d2 = None
-    if not args.skip_ref:
-        torch.manual_seed(0)
-        ref = bk.wrap(bk.to(PPOStudent())).eval()
-        for p in ref.parameters():
-            p.requires_grad_(False)
-        dev_fixed = prepare(bk, fixed)
-        cache = build_ref_cache(bk, ref, dev_fixed)
-
-        announce("D1", "ref 每步重算（旧 engine）")
-        d1, n = bench_case(
+def _probe_shape_cases(run: _ProbeRun) -> None:
+    args, bk, rng = run.args, run.bk, run.rng
+    if args.skip_shapes:
+        return
+    worst = 0.0
+    for tail in [230, 39, 456, 365, 424, 65]:
+        ch = [make_chunk(MB, rng) for _ in range(max(1, args.chunks - 1))] + [
+            make_chunk(tail, rng)
+        ]
+        _announce("C", f"变化尾块 tail={tail}（新 shape -> XLA 重编译，慢）")
+        s, n = bench_case(
             BenchCaseSpec(
                 bk=bk,
-                chunks=fixed,
+                chunks=ch,
                 epochs=args.epochs,
                 sync_mode="batched",
-                ref_model=ref,
                 warmup=args.warmup,
-                repeat=args.repeat,
+                repeat=1,
             )
         )
-        cases.append(("D1 = B + ref 每步重算（旧 engine）", d1))
-        print(f"  D1: {d1 * 1000:7.0f} ms/step  (ref 每步现算)", flush=True)
+        worst = max(worst, s)
+        print(f"  C tail={tail:4d}: {s * 1000:7.0f} ms/step", flush=True)
+    run.cases.append(("C = B + 变化尾块（XLA 重编译最坏值）", worst))
 
-        announce("D2", "ref 预计算缓存（新 engine）")
-        d2, n = bench_case(
-            BenchCaseSpec(
-                bk=bk,
-                chunks=fixed,
-                epochs=args.epochs,
-                sync_mode="batched",
-                ref_cache=cache,
-                warmup=args.warmup,
-                repeat=args.repeat,
-            )
+
+def _probe_ref_cases(run: _ProbeRun) -> None:
+    args, bk, fixed = run.args, run.bk, run.fixed
+    if args.skip_ref:
+        return
+    torch.manual_seed(0)
+    ref = bk.wrap(bk.to(PPOStudent())).eval()
+    for p in ref.parameters():
+        p.requires_grad_(False)
+    dev_fixed = prepare(bk, fixed)
+    cache = build_ref_cache(bk, ref, dev_fixed)
+
+    _announce("D1", "ref 每步重算（旧 engine）")
+    run.d1, n = bench_case(
+        BenchCaseSpec(
+            bk=bk,
+            chunks=fixed,
+            epochs=args.epochs,
+            sync_mode="batched",
+            ref_model=ref,
+            warmup=args.warmup,
+            repeat=args.repeat,
         )
-        cases.append(("D2 = B + ref 预计算缓存（新 engine）", d2))
-        print(f"  D2: {d2 * 1000:7.0f} ms/step  (ref 每 chunk 一次)", flush=True)
+    )
+    run.cases.append(("D1 = B + ref 每步重算（旧 engine）", run.d1))
+    print(f"  D1: {run.d1 * 1000:7.0f} ms/step  (ref 每步现算)", flush=True)
 
+    _announce("D2", "ref 预计算缓存（新 engine）")
+    run.d2, n = bench_case(
+        BenchCaseSpec(
+            bk=bk,
+            chunks=fixed,
+            epochs=args.epochs,
+            sync_mode="batched",
+            ref_cache=cache,
+            warmup=args.warmup,
+            repeat=args.repeat,
+        )
+    )
+    run.cases.append(("D2 = B + ref 预计算缓存（新 engine）", run.d2))
+    print(f"  D2: {run.d2 * 1000:7.0f} ms/step  (ref 每 chunk 一次)", flush=True)
+
+
+def _probe_summary(run: _ProbeRun) -> None:
     print("=" * 72)
     print(f"{'case':<44}{'s/step':>10}{'s/轮':>10}")
     print("-" * 72)
-    for name, s in cases:
-        print(f"{name:<44}{s:>10.3f}{s * n_steps_iter:>10.0f}")
+    for name, s in run.cases:
+        print(f"{name:<44}{s:>10.3f}{s * STEPS_PER_ITER:>10.0f}")
     print("-" * 72)
     print(f"{'本机 CPU 实测线（用户口径）':<44}{CPU_LINE:>10.2f}{700:>10.0f}")
     print(f"{'Kaggle GPU 实测线（用户口径）':<44}{GPU_LINE:>10.2f}{70:>10.0f}")
     print("=" * 72)
 
-    got = dict(cases)
+
+def _probe_effects(run: _ProbeRun) -> None:
+    got = dict(run.cases)
     b_old = got.get("B_old = A + 8x .item()/step（旧引擎）")
     b = got["B_new = A + 1x stack().tolist()（新引擎）"]
     print()
@@ -913,16 +949,20 @@ def main() -> None:
         )
     else:
         print("[优化效果]  同步税 旧 B_old-A = （本次 --skip-sync-tax 跳过）")
-    if d1 and d2:
+    if run.d1 and run.d2:
         print(
-            f"[优化效果]  ref 缓存 D1-D2 = {(d1 - d2) * 1000:+.0f} ms/step "
-            f"({(d1 - d2) / d1 * 100:.1f}% of D1)"
+            f"[优化效果]  ref 缓存 D1-D2 = {(run.d1 - run.d2) * 1000:+.0f} ms/step "
+            f"({(run.d1 - run.d2) / run.d1 * 100:.1f}% of D1)"
         )
         print(
-            f"[优化效果]  真实形态端到端 = {d1:.3f} -> {d2:.3f} s/step "
-            f"({d1 / d2:.2f}x)，折算 {(d1 - d2) * n_steps_iter:.0f}s/轮"
+            f"[优化效果]  真实形态端到端 = {run.d1:.3f} -> {run.d2:.3f} s/step "
+            f"({run.d1 / run.d2:.2f}x)，折算 {(run.d1 - run.d2) * STEPS_PER_ITER:.0f}s/轮"
         )
     print()
+
+
+def _probe_verdict(run: _ProbeRun) -> None:
+    b = dict(run.cases)["B_new = A + 1x stack().tolist()（新引擎）"]
     if b < GPU_LINE:
         print(
             f"[TPU 判据] B={b:.3f}s/step < GPU 线 {GPU_LINE} —— TPU 可**顶替** GPU，值得全量接入。"
@@ -935,6 +975,30 @@ def main() -> None:
     else:
         print(f"[TPU 判据] B={b:.3f}s/step >= CPU 线 {CPU_LINE} —— TPU 不比本机 CPU 快。")
         print("           若 C 段远高于 B，先修尾块 shape（pad 到 mb，消掉每轮重编译）再测。")
+
+
+def main() -> None:
+    args = _tpu_parser().parse_args()
+
+    if args.quick:
+        args.chunks, args.epochs = 4, 1
+
+    bk = Backend(args.device)
+    if args.engine:
+        _engine_mode(bk, args)
+        return
+    n_par = sum(p.numel() for p in PPOStudent().parameters())
+    _probe_header(args, bk, n_par)
+
+    rng = np.random.default_rng(20260910)
+    fixed = [make_chunk(MB, rng) for _ in range(args.chunks)]
+    run = _ProbeRun(args=args, bk=bk, fixed=fixed, rng=rng, cases=[])
+    _probe_base_cases(run)
+    _probe_shape_cases(run)
+    _probe_ref_cases(run)
+    _probe_summary(run)
+    _probe_effects(run)
+    _probe_verdict(run)
 
 
 if __name__ == "__main__":

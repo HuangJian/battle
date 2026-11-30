@@ -108,7 +108,7 @@ def test_bad_policy_is_loud() -> None:
 
 
 def test_row_extra_carries_rotation_and_volume_stats() -> None:
-    """产物行带 `rotation` / `volume_stage_stats`（`_checkpoint` → `metrics_row(extra=…)`）。"""
+    """产物行带 `rotation` / `volume_stage_stats`（`_checkpoint` → `MetricsRowSpec(extra=…)`）。"""
     rot = {"mode": "even", "per_it": 2, "pinned": [], "all": 4, "window": [2000, 2001]}
     vstats = {"rule": "per-stage-v3", "quota": 1, "stages": {"2000": {"collected": 1}}}
     extra = _row_extra({"rotation": rot, "volume_stage_stats": vstats}, "train")

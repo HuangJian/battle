@@ -23,13 +23,14 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, TypedDict
 
 from common.errors import ProtocolError
 from common.log_bundle import LogBundle
 from common.platform_utils import physical_cores, rmtree_best_effort
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from common.runtime import Runtime
 
 CONVERTER_NAME = "replay_converter.js"
@@ -231,11 +232,11 @@ def _run_oneshot(
 ) -> None:
     """一次性 spawn 转换一个事务目录（池不可用/池回退时的唯一路径）。"""
     # 绝对路径：一次性路径继承调用方 cwd，池里的 worker 的 cwd 是 **bundle 所在目录**
-    # （`ServePool._spawn` 用 ts_dir 当 cwd）⇒ 相对路径在池里必然解析错。
+    # （`ServePool.spawn` 用 ts_dir 当 cwd）⇒ 相对路径在池里必然解析错。
     argv = [runtime, str(converter), "--shard-dir", str(Path(tmp).resolve())]
     if verify_only:
         argv.append("--verify-only")
-    p = run_capture(argv, timeout=timeout_sec)
+    p = run_capture(CaptureSpec(cmd=argv, timeout=timeout_sec))
     if p.returncode != 0:
         raise ProtocolError(
             f"replay 转换失败（{label}，rc={p.returncode}）：" f"{(p.stderr or p.stdout)[-800:]}"
@@ -576,20 +577,31 @@ def verify_corpus_format(shard_dirs: Sequence[Path | str], manifest: dict) -> No
         )
 
 
-def prepass(
-    job_dir: str | Path,
-    # `Sequence` 而不是 `list[Path | str]`（2026-11-20）：`list` 不变性让 `list[Path]` 的调用方
-    # （单测 / `convert_shard`）mypy 全红——与 `convert_replay_corpus` 同一个口径。
-    shard_dirs: Sequence[Path | str],
-    manifest: dict,
-    *,
-    log: Callable[[str], None] = lambda _m: None,
-    bundle: LogBundle | None = None,
-    pool_factory: Callable[[str, Path, int], ConvertPool | None] | None = None,
-    workers: int | None = None,
-    verify_only: bool = False,
-) -> ConvertReadout | None:
+@dataclass(frozen=True, kw_only=True)
+class ReplayPrepassAsk:
+    """`prepass` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`shard_dirs` 与 `manifest` 相邻（盘上事实 vs 自述）—— 互换后体检拿 manifest
+    当目录列表扫（`verify_corpus_format` 只回一句「格式不符」，看不出是参数错）；`workers`
+    与 `verify_only` 相邻（宽度 vs 只验）—— 互换后「只验」档被当成宽度 0，整段重放被跳过。
+    """
+
+    job_dir: str | Path
+    shard_dirs: Sequence[Path | str]
+    manifest: dict
+    log: Callable[[str], None] = lambda _m: None
+    bundle: LogBundle | None = None
+    pool_factory: Callable[[str, Path, int], ConvertPool | None] | None = None
+    workers: int | None = None
+    verify_only: bool = False
+
+
+def prepass(spec: ReplayPrepassAsk) -> ConvertReadout | None:
     """`run_job` 的 replay pre-pass 入口：非 replay 原样返回 None（零行为变化）。
+
+    `shard_dirs` 收 `Sequence` 而不是 `list[Path | str]`（2026-11-20）：`list` 不变性让
+    `list[Path]` 的调用方（单测 / `convert_shard`）mypy 全红——与 `convert_replay_corpus`
+    同一个口径。
 
     kind 闸在这里而不是散在宿主里：replay 只允许 kind=ppo（节点自跑 rollout 的 kind=iter
     强制 full，同机没有 wire 收益）。
@@ -598,6 +610,9 @@ def prepass(
     要过一遍「manifest 自述与 payload 真身对齐吗」，否则 format 对不上只会一路走到训练核
     才炸（`[ppo] no RL shards found`，弱到把整段云机会话带走）。
     """
+    job_dir, shard_dirs, manifest = spec.job_dir, spec.shard_dirs, spec.manifest
+    log, bundle = spec.log, spec.bundle
+    pool_factory, workers, verify_only = spec.pool_factory, spec.workers, spec.verify_only
     verify_corpus_format(shard_dirs, manifest)
     if str(manifest.get("corpus_fmt") or "full") != "replay":
         return None

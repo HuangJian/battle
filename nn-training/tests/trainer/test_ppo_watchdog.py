@@ -1,6 +1,6 @@
 """M1（plan/ppo-job-lifecycle-ownership §2）：远端 PPO 的 **lost 看门狗** + 等待打点。
 
-被测 = `TrainingRemoteDrive._remote_ppo_step` 在「已发布、未就绪、可让位」那一支上的行为：
+被测 = `RemoteDrive.remote_ppo_step` 在「已发布、未就绪、可让位」那一支上的行为：
 
 1. hub 侧持续答「不认识这个 jid」（`/jobs/{id}/status` 404）超过宽限 ⇒ 撤单，
    下一拍**重发同一 jid**（幂等键不含 code/时间——「重发」就是同一份活的复活）；
@@ -28,8 +28,9 @@ if str(ROOT) not in sys.path:
 import remote.hub_http as hub_http
 import trainer.loop_remote_drive as drive_mod
 from common.ports import PortPair
-from trainer.loop_remote_drive import LOST_GRACE_SEC, LOST_PROBE_SEC
-from trainer.loop_steps import TrainingSteps
+from trainer.loop_core import TrainingLoop
+from trainer.loop_remote_drive import LOST_GRACE_SEC, LOST_PROBE_SEC, RemoteDrive
+from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_round import RemotePpoJob, RoundContext
 
 JID = "j" * 16
@@ -61,14 +62,16 @@ class _Rig:
     """只记调用的三相假件 + 被替换的看门狗副作用（撤单/连败/打点都进列表）。"""
 
     def __init__(self, liveness: str, *, ledger: Path, stub_report: bool = True) -> None:
-        self.step = TrainingSteps()
+        self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._remote_fail = 0
         self.step._leg_abort = False
-        #: `_jsonl_path` 是这条腿的**声明依赖**（`TrainingRemoteFail` 里就声明了它）；看门狗的
+        self.step.remote_fail = RemoteFailPolicy(self.step)
+        #: `_jsonl_path` 是这条腿的**声明依赖**（`RemoteDriveHost` 里就声明了它）；看门狗的
         #: 本地账本那一支（2026-10-17）读它。夹具必须给——不给就是夹具不完整（不许静默降级）。
         #: 传 `tmp_path / "training_log.jsonl"`（不创建）就等价于「账本里没有任何行」。
         self.step._jsonl_path = ledger
+        self.step._traj_root = ledger.parent
+        self.step.remote_drive = RemoteDrive(self.step)
         self.liveness = liveness
         self.calls: list[str] = []
         self.cancelled: list[str] = []
@@ -97,10 +100,10 @@ class _Rig:
         _stub(self.step, "_remote_ppo_probe", probe)
         _stub(self.step, "_remote_ppo_fetch", lambda _s: {"agg": {}})
         _stub(self.step, "_remote_ppo_land", lambda _s, r: r)
-        _stub(self.step, "_cancel_remote_job", cancel)
+        _stub(self.step.remote_drive, "cancel_remote_job", cancel)
         _stub(self.step, "_bump_remote_fail", bump)
         if stub_report:
-            _stub(self.step, "_remote_wait_report", lambda sess, now: None)
+            _stub(self.step.remote_drive, "remote_wait_report", lambda sess, now: None)
 
 
 def _patch_liveness(monkeypatch, rig: _Rig) -> None:
@@ -237,11 +240,11 @@ def test_bump_remote_fail_aborts_at_three_and_writes_verdict(tmp_path: Path) -> 
     用**真**策略方法（不经 rig 的假件）——这条判据的全部价值就在「只有一份阈值」。
     """
     jsonl = tmp_path / "training_log.jsonl"
-    obj = TrainingSteps()
+    obj = TrainingLoop.__new__(TrainingLoop)
     obj.args = types.SimpleNamespace()
     obj._jsonl_path = jsonl
-    obj._remote_fail = 0
     obj._leg_abort = False
+    obj.remote_fail = RemoteFailPolicy(obj)
     stopped = obj._bump_remote_fail(7, "第一次丢失")
     assert stopped is False
     stopped = obj._bump_remote_fail(7, "第二次丢失")

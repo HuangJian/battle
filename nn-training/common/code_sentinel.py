@@ -37,7 +37,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 
 __all__ = [
     "CODE_META_NAME",
@@ -131,12 +131,12 @@ def run_import_sentinel(
         # 本文件同族的 `_git_head` 早就走 `run_capture` 了（details §20），漏的就是这一处。
         # `run_capture` 的形参与原来的裸调用**逐项等价**（capture_output + text + utf-8/replace +
         # timeout），所以这不是「顺手重构」，是收敛到唯一原语：旗标在那一份实现里，漏不掉。
-        proc = run_capture(
-            [python or sys.executable, "-c", _CHILD_SCRIPT],
+        proc = run_capture(CaptureSpec(
+            cmd=[python or sys.executable, "-c", _CHILD_SCRIPT],
             cwd=str(tree) if tree.is_dir() else None,
             env=env,
             timeout=float(timeout),
-        )
+        ))
     except subprocess.TimeoutExpired:
         # 挂住 ⇒ 这份树不能信任（换候选），**不是**环境缺件
         return False, "code", f"哨兵超时（>{timeout}s）"

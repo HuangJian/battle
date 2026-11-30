@@ -215,7 +215,7 @@ def _sync_manifest_sha(
     """把 `<root>/manifest.json` 的 `key` 改写成 `got`（**原子**；旧值进对照行）。
 
     段级 manifest 不是「不可动的账」：`ArtifactStore.start` 每个会话本来就重写这段快照
-    （`remote/artifacts.py`），而下游 `remote/download._ensure_code` / `_ensure_ts_code` 按它
+    （`remote/artifacts.py`），而下游 `remote/download._ensure_code` / `ensure_ts_code` 按它
     键 `code_cache/<sha>/` 缓存并**逐字节对账** ⇒ 代码/TS 换了源就必须连它一起换，否则要么
     报「传输损坏」（cache miss），要么命中旧 cache **静默跑旧代码**（比报错更难查）。
     还没有 manifest（首次跑）⇒ 不动：`ArtifactStore.start` 稍后写的那份本来就是按当前代码来的。
@@ -322,7 +322,7 @@ def ensure_ts_tree(pack: Path | None, log: Callable[[str], None], *, dest: str |
 
     权威序与 `code.zip` 同（B1/P2）：**包里的 `ts_code.zip` 是权威源**，本机那份只在包缺件
     时用。与权威源同字节 ⇒ 直接复用现有树（不重解，幂等）；不同 ⇒ 重铺树 + 把 manifest 的
-    `ts_code_sha256` 改写成权威值（旧值进对照行）——下游 `download._ensure_ts_code` 按那把 sha
+    `ts_code_sha256` 改写成权威值（旧值进对照行）——下游 `download.ensure_ts_code` 按那把 sha
     键缓存/对账，不回写就报「传输损坏」，或旧 cache 命中静默跑旧 TS（rollout 与权重血统不符，
     读数看起来完全正常，只有 sha 能揭穿，评审 F4）。
 

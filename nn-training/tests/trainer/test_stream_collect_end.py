@@ -1,7 +1,7 @@
 """stream 的采集收官回调（`on_collect_end`）。
 
 背景：旧 `step_rollout` 用 `with eval_gate().rollout(...)` 包住整个
-`_rollout_phase`，而 stream 的 `run_rollout_stream` 把采集 + PPO + 尾部 drain
+`rollout_phase`，而 stream 的 `run_rollout_stream` 把采集 + PPO + 尾部 drain
 放在同一个调用里 ⇒ eval 闸在 PPO 期间仍然冻着，采集结束后也不解冻。
 
 修法：stream 在 collector 线程真正退出后、尾部 drain 之前调 `on_collect_end`
@@ -212,8 +212,8 @@ def test_step_rollout_gate_refcount_survives_drain_refill_cycles(monkeypatch) ->
         on_collect_end()
         on_dispatch_drained()  # 收官后重复 drain：不得把计数打成负数
 
-    # P0-1 第四刀：`_rollout_phase` 是组合根上的壳（裸 `RoundSteps` 没有它）⇒ 直接注入实例属性。
-    monkeypatch.setattr(steps, "_rollout_phase", fake_rollout, raising=False)
+    # P0-1 第四刀：`rollout_phase` 是组合根上的公开壳（裸 `RoundSteps` 没有它）⇒ 直接注入实例属性。
+    monkeypatch.setattr(steps, "rollout_phase", fake_rollout, raising=False)
     ctx = RoundContext(it=1, pairs=[], collect_mode=COLLECT_LOCAL, eval_on_round=False)
 
     assert steps.step_rollout(ctx) is None

@@ -552,7 +552,7 @@ class InstallTicket:
         return self._gate._install(self._name, self._gen, Path(stage), Path(dst))
 
 
-def _dir_stat(path: Path) -> tuple[int, int]:
+def dir_stat(path: Path) -> tuple[int, int]:
     """(文件数, 总字节) —— 递归、不跟随符号链接。"""
     files = 0
     total = 0
@@ -591,7 +591,7 @@ def drain_tree(
     _remove_tree(stage)
     try:
         shutil.copytree(src, stage)
-        if _dir_stat(stage) != _dir_stat(src):
+        if dir_stat(stage) != dir_stat(src):
             raise ProtocolError(
                 f"搬回校验不过（{src} -> {stage} 的文件集/字节数不一致）——不安装半截拷贝"
             )

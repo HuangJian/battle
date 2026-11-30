@@ -217,22 +217,35 @@ def ensure_bun(
     return NODE.ensure_bun(Path(code_dir or "/tmp"), dict(cfg or {}), log or (lambda _m: None))
 
 
-def _start_cloudflared(
-    cfg: dict,
-    port: int,
-    cf_log: Path,
-    log: Callable[[str], None],
-    *,
-    protocol: str | None = "http2",
-    edge_ip: str | None = "4",
-    debug: bool = False,
-    env_posture: str = "inherit",
-) -> Any:
+
+@dataclass(frozen=True, kw_only=True)
+class CloudflaredAsk:
+    """`_start_cloudflared` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`protocol` 与 `edge_ip` 相邻（隧道协议 vs 边缘 IP 版本）——互换后 cloudflared
+    收到 `--protocol 4`；`env_posture` 与 `debug` 互换把日志档当网络姿态。
+    """
+
+    cfg: dict
+    port: int
+    cf_log: Path
+    log: Callable[[str], None]
+    protocol: str | None = "http2"
+    edge_ip: str | None = "4"
+    debug: bool = False
+    env_posture: str = "inherit"
+
+def _start_cloudflared(spec: CloudflaredAsk) -> Any:
     """起 cloudflared quick tunnel；二进制由 `node_toolchain.ensure_cloudflared` 备好。
 
     `protocol` / `edge_ip` 为 None = 不传，交给 cloudflared 自选（第 3 次 attempt 用）；
     参数顺序与 `hub/tunnel_ab_probe.py::_start_tunnel` 同形，避免两套写法漂移。
     """
+
+    cfg, port, cf_log = spec.cfg, spec.port, spec.cf_log
+    log = spec.log
+    protocol, edge_ip = spec.protocol, spec.edge_ip
+    debug, env_posture = spec.debug, spec.env_posture
     cf = ensure_cloudflared(cfg, log)
     if not cf:
         return None

@@ -148,20 +148,21 @@ def test_host_module_batches_once_and_keeps_values(fake_xla) -> None:
     assert all(t.device.type == "cpu" for t in sd.values())
 
 
-def test_host_module_never_writes_the_source_module(monkeypatch, fake_xla) -> None:
+def test_host_module_never_writes_the_source_module(fake_xla) -> None:
     """★ 2026-10-29 云机现场：XLA 上 `p.data = <CPU 张量>` 必炸
     （`RuntimeError: Attempted to call variable.set_data(tensor), but variable and tensor have
     incompatible tensor type`）⇒ 视图这条路**一次都不许**走源模块的写入面。
 
-    钉法：把 `Module._apply`（`.to()` 的实现，也是唯一会碰 Parameter 的入口）改成必抛，
-    视图仍要能出完整的 CPU 副本。
+    钉法：用一个会拒绝 `_apply` 的模块子类（`Module.to()` 的唯一写入入口），不修改
+    torch 的全局类；视图仍要能出完整的 CPU 副本。
     """
-    module = torch.nn.Linear(3, 2)
 
-    def boom(self, fn):
-        raise RuntimeError("Attempted to call `variable.set_data(tensor)` …")
+    class _NoWriteLinear(torch.nn.Linear):
+        def _apply(self, fn, recurse=True):
+            raise RuntimeError("Attempted to call `variable.set_data(tensor)` …")
 
-    monkeypatch.setattr(torch.nn.Module, "_apply", boom)
+    module = _NoWriteLinear(3, 2)
+
     host = common.HostModule(module)
     assert host.state_dict()["weight"].shape == (2, 3)
     assert len(list(host.parameters())) == 2, "`num_params` 那一格要的是源模块的参数"

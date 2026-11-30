@@ -2,13 +2,13 @@
 
 被钉的事实（六条，与既定守卫范式一致）：
 
-  ① **定义唯一**：18 名交接面名字只在 `plan_handoff.py` 里实现（`plan_run` / `run_loop` 只做门面）；
+  ① **定义唯一**：交接面名字只在 `plan_handoff.py` 里实现（`plan_run` / `run_loop` 不得实现）；
   ② **依赖面闭集**：`plan_handoff` 只 import 白名单里的模块（多一个即红；白名单也不许腐化）；
   ③ **禁反向 import**：不得 import `remote.plan_run` / `remote.worker` / `remote.run_loop`（含延迟）；
-  ④ **门面恒等**：`plan_run.X is plan_handoff.X`（18 名——`run_loop` 读到的仍是同一对象）；
+  ④ **门面恒等**：入口仍转发的 `plan_run.X is plan_handoff.X`（实现对象不复制）；
   ⑤ **功能性**：`verify_plan_file` 四道门（sha / pairs_fp / start_it / 缺文件）——搬走不改语义；
-  ⑥ **双命名空间事实**：`EVAL_ALTERNATE_WAIT_SEC` 的两个读点分家（`_maybe_cloud_eval` 读 `plan_run`、
-     `_setup_cloud_eval` 读 `plan_handoff`），patch 一处不动另一处；写入面四槽守恒（AST 钉）。
+  ⑥ **双命名空间事实**：`EVAL_ALTERNATE_WAIT_SEC` 的两个读点分家（`_drain_cloud_eval` 读 `plan_run`、
+     `setup_cloud_eval` 读 `plan_handoff`），patch 一处不动另一处；写入面四槽守恒（AST 钉）。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ HANDOFF_FILE = ROOT / "remote" / "plan_handoff.py"
 ENGINE_FILE = ROOT / "remote" / "plan_run.py"
 ENTRY_FILE = ROOT / "remote" / "run_loop.py"
 
-#: 交接面的 19 名（与 `tests/remote/test_plan_run_split.py::HANDOFF_NAMES` 是同一份事实的两个方向：
+#: 交接面名字（与 `tests/remote/test_plan_run_split.py::HANDOFF_NAMES` 是同一份事实的两个方向：
 #: 那边从「引擎划走」看，这里从「新家收下」看；改名/加名时必须一起改）。
 HANDOFF_NAMES = {
     "EVAL_ALTERNATE_WAIT_SEC",
@@ -48,11 +48,11 @@ HANDOFF_NAMES = {
     "_log_default",
     "_opt_bytes_from_manifest",
     "_read_opt_file",
-    "_seed_demo_blob_cache",
-    "_seed_opt_blob_cache",
-    "_seed_ref_blob_cache",
+    "seed_demo_blob_cache",
+    "seed_opt_blob_cache",
+    "seed_ref_blob_cache",
     "_seed_start_checkpoint",
-    "_setup_cloud_eval",
+    "setup_cloud_eval",
     "_stored_opt_sha",
     "_ts_tree_root",
     "open_run_context",
@@ -60,7 +60,7 @@ HANDOFF_NAMES = {
 }
 
 #: `plan_handoff` 的允许 import 面（**闭集**）：stdlib 八 + 仓内九。
-#: `remote.offline_eval` 是 `_setup_cloud_eval` 里的**函数内延迟 import**（随跨度逐字节搬来，
+#: `remote.offline_eval` 是 `setup_cloud_eval` 里的**函数内延迟 import**（随跨度逐字节搬来，
 #: 云机 A 层评估才需要）；offline_eval 站在 L1 ⇒ L2 的 `plan_handoff` 依赖方向合法。
 #:
 #: 2026-10-07 加 `remote.deliver_proc`（`plan/offline-deliver-isolation.plan.md` P1）：装配点
@@ -108,7 +108,7 @@ ALLOWED_IMPORTS = {
     # 与 deliver_proc 同一条理由：加白名单前先量过方向。
     "remote.job_lifecycle",
     # 2026-10-15（离线 opt delta 的读侧落地，与 `weights_standard` 同一条口径）：交接面的两个
-    # 播种点（`_seed_opt_blob_cache` / `_stored_opt_sha`）手里那份可能是 **BOD1 容器**（现场
+    # 播种点（`seed_opt_blob_cache` / `_stored_opt_sha`）手里那份可能是 **BOD1 容器**（现场
     # `tmp/y5-term` it-237）——不落地就种出一个解不开的容器、声明一个拿不到的地址。
     # `remote.opt_standard` 是 **L1**（只依赖 `remote.opt_delta`(L0) + `common.*` 叶子）⇒ 本模块
     # 站 L5，边严格向下（层号账本 `tests/test_remote_dag.py`）。
@@ -244,7 +244,7 @@ def test_handoff_never_imports_engine_or_worker() -> None:
 
 
 def test_engine_facade_forwards_the_same_objects() -> None:
-    """`plan_run` 留的是 `X as X` 转发 ⇒ 18 名与交接面里是**同一对象**（不是副本）。"""
+    """`plan_run` 留的是 `X as X` 转发 ⇒ 与交接面里是**同一对象**（不是副本）。"""
     for name in sorted(HANDOFF_NAMES):
         assert getattr(plan_run_mod, name) is getattr(handoff_mod, name), (
             f"remote.plan_run.{name} 不是 remote.plan_handoff.{name}（转发成了副本）"
@@ -308,23 +308,23 @@ def test_eval_alternate_wait_dual_namespace(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_dual_readers_read_their_own_home() -> None:
-    """读点所在的**家**要分开：`_drain_cloud_eval` 在引擎、`_setup_cloud_eval` 在交接面。
+    """读点所在的**家**要分开：`_drain_cloud_eval` 在引擎、`setup_cloud_eval` 在交接面。
 
-    ⚠ 2026-10-29：引擎侧的读者从 `_maybe_cloud_eval` 移到了 `_drain_cloud_eval`——生产者拆成
+    ⚠ 2026-10-29：引擎侧的读者从 `maybe_cloud_eval` 移到了 `_drain_cloud_eval`——生产者拆成
     「PPO 开跑时提交」（`_submit_cloud_eval`，不等）与「轮边界收线」（`_drain_cloud_eval`，读
-    这个常量做有界兜底）。`_maybe_cloud_eval` 仍是二者的合体（老调用点），但它自己不再直接读。
+    这个常量做有界兜底）。`maybe_cloud_eval` 仍是二者的合体（老调用点），但它自己不再直接读。
     """
     assert "EVAL_ALTERNATE_WAIT_SEC" in _func_loads(ENGINE_FILE, "_drain_cloud_eval")
-    assert "EVAL_ALTERNATE_WAIT_SEC" in _func_loads(HANDOFF_FILE, "_setup_cloud_eval")
+    assert "EVAL_ALTERNATE_WAIT_SEC" in _func_loads(HANDOFF_FILE, "setup_cloud_eval")
     assert "EVAL_ALTERNATE_WAIT_SEC" not in _func_loads(HANDOFF_FILE, "verify_plan_file")
 
 
 def test_eval_slot_writers_live_in_handoff() -> None:
-    """写入面四槽守恒：`_setup_cloud_eval` 写 `ctx.eval_on_cloud/eval_plan/eval_slots/eval_runner`；
+    """写入面四槽守恒：`setup_cloud_eval` 写 `ctx.eval_on_cloud/eval_plan/eval_slots/eval_runner`；
     引擎侧三个读者仍在（装配在交接面、驱动/收线在引擎——两半通过槽位耦合）。"""
     tree = _tree(HANDOFF_FILE)
     fn = next(
-        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_setup_cloud_eval"
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "setup_cloud_eval"
     )
     writers = {
         n.attr
@@ -336,7 +336,7 @@ def test_eval_slot_writers_live_in_handoff() -> None:
     }
     assert {"eval_on_cloud", "eval_plan", "eval_slots", "eval_runner"} <= writers, sorted(writers)
     engine_src = ENGINE_FILE.read_text(encoding="utf-8")
-    for reader in ("_maybe_cloud_eval", "runner_timeout", "_close_eval"):
+    for reader in ("maybe_cloud_eval", "runner_timeout", "close_eval"):
         assert f"def {reader}(" in engine_src, f"引擎侧读者 {reader} 不见了（槽位契约要重判）"
 
 

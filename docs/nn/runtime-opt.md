@@ -3739,7 +3739,7 @@ eval 有池）—— 范围更大、与本次「机制同质化」不同题，�
 - **落点**：`trainer/loop_core.py`（初值）· `trainer/loop_round_steps.py`（两处 getattr）·
   `worker/engine_pool.py`（`pinned` / `_is_pinned` / `_log_once` / `_evict`）·
   `worker/loop_scheduler.py`（`CourseQueue.mid_round` + 三处置位、两处清零）·
-  `trainer/loop_serve.py`（`_pinned_mid_round` + P2 自动上限）· 回归
+  `trainer/loop_serve.py`（`pinned_mid_round` + P2 自动上限）· 回归
   `tests/worker/test_engine_pool.py`（3 例）· `tests/trainer/test_loop_park.py`（P0 1 例）·
   `tests/trainer/test_serve_wiring.py`（P1 1 例 + P2 1 例）· 调整 `tests/trainer/test_serve_bc.py`（1 例触发方式）。
 

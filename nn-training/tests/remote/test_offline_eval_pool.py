@@ -117,8 +117,8 @@ def test_cloud_eval_builds_one_pool_and_hands_it_to_every_game(
     pool = FakePool(spawned=2)
     built: list[tuple] = []
 
-    def fake_make(bun: str, ts_dir: Path, workers: int, log: object, **kw: object):
-        built.append((bun, str(ts_dir), workers, kw.get("for_script")))
+    def fake_make(spec):
+        built.append((spec.bun, str(spec.ts_dir), spec.workers, spec.for_script))
         return pool
 
     monkeypatch.setattr(offline_eval.serve_pool, "make_pool", fake_make)

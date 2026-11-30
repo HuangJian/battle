@@ -80,9 +80,9 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 
 # ── 交付面（S5 第十四刀）住兄弟文件 `remote/offline_deliverable.py` ────────────────────
 # notebook 把它与 `offline_boot.py` / `tailscale_boot.py` 一起从 GitHub raw 拉进同一目录
@@ -198,7 +198,7 @@ def package_pending_full(
 def _landing_provider(cfg: dict, log: Callable[[str], None]) -> Any:
     """`cfg` → 整份提供者（blob 根从 `work_dir` 推；拿不到模块 ⇒ `None` = 旧行为）。"""
     try:
-        land = _load_land_provider()
+        land = BOOT.load_land_provider()
     except ImportError as e:
         log(f"[pack] {e}（包内权重是回传件：本机可解，换机需要基准）")
         return None
@@ -244,7 +244,7 @@ CODE_DIR = "/tmp/worker-code"
 #: （磁盘已是新版、`sys.modules` 里还是 08:09 那版，于是「看着新的、跑着旧的」）。
 #: notebook 打 `getattr(offline_boot, "BOOT_SELF", "<missing>")`，旧模块会显示 `<missing>`。
 #: **改本文件时把末位 +1**（纯人读约定，没有代码读它做判断）。
-BOOT_SELF = "boot-2026-11-22a"
+BOOT_SELF = "boot-2026-11-29b"
 
 #: 产物目录的三件「续跑真值」（与 `remote/artifacts.py::ArtifactStore` 逐字相同；测试守）。
 #: 三件齐全 = 本机有可续跑的产物（plan/offline-rerun-local-first §3 的判据）。
@@ -437,17 +437,19 @@ def _load_tailscale_boot() -> Any:
     raise ImportError("找不到 tailscale_boot（远端引导模块拉取失败？）")
 
 
+class LandProviderModule(Protocol):
+    blob_roots_of: Callable[[str | Path], list[Path]]
+    provider: Callable[..., Callable[[Path, int], Mapping[str, Path]]]
+
+
 class BootPorts(NamedTuple):
-    """离线引导「与这台机器打交道」的五步（P0-8 端口对象，2026-11-28）。
+    """离线引导「与这台机器打交道」的九步（P0-8 端口对象，2026-11-28）。
 
     本模块是 **standalone 运输单元**（notebook 从 GitHub raw 拉单个文件），所以协作者都是
-    本文件里的模块级函数 —— 测试面只能用 `monkeypatch.setattr(offline_boot, "_run_batch", …)`
-    打桩（两个文件 18 处），等于把五个私有名冻结成 API。
+    本文件里的模块级函数。端口把这些实现收成字段，缺省装配在 `12_entry`，测试改一个字段
+    只换自己关心的那一步：
 
-    端口只把这五步收成字段：缺省实现在本文件，装配行在 `12_entry`（那里五个实现都已定义），
-    用例改一个字段只换自己关心的那一步：
-
-        monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_batch=fake))
+        monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_bc_once=fake))
 
     ★ 为什么是 `NamedTuple` 而不是 `dataclass(frozen=True)`：本模块会被 `spec_from_file_location`
       **不注册 `sys.modules`** 地装载（`test_module_imports_without_remote_on_sys_path` 就是这么
@@ -456,20 +458,29 @@ class BootPorts(NamedTuple):
       存注解，没有这个前提；`_replace` 就是「换一个字段」的同义面。
 
     ★ 调用点一律 `BOOT.x(...)`（调用时读模块全局）；绑成缺省参数会让 `patch … BOOT` 静默打空。
-      两个 loader 的返回类型只能是 `Any`：`importlib.import_module` 拿到的兄弟模块没有静态
-      声明面（本模块既不能静态 import 它，也不应替它复制一份字段表）。
+      前两个 loader 的返回类型只能是 `Any`：`importlib.import_module` 拿到的兄弟模块没有静态
+      声明面（本模块既不能静态 import 它，也不应替它复制一份字段表）；供者模块只用
+      `LandProviderModule` 声明本文件真正会读的两个能力。
     """
 
     #: `_load_deliverable`：交付面兄弟模块（可报错 —— 拉取名单缺它时响亮说）。
     load_deliverable: Callable[[], Any]
     #: `_load_tailscale_boot`：tailscale 引导模块（同样按兄弟文件 / 包内两种形态找）。
     load_tailscale_boot: Callable[[], Any]
+    #: `_load_land_provider`：可选整份权重提供者（缺模块时由打包腿响亮回落）。
+    load_land_provider: Callable[[], LandProviderModule]
     #: `_post_json`：控制面小 POST → `(状态码, dict)`（连不上 = `(0, {})`）。
     post_json: Callable[..., tuple[int, dict]]
     #: `_run_batch`：一批课程的串行执行腿。
     run_batch: Callable[[BatchRunSpec], int]
     #: `_explicit_leases`：点名腿先 claim 再取包（单个真源是 hold）。
     explicit_leases: Callable[[dict, dict, Callable[[str], None]], dict]
+    #: `_bc_code_ready`：包内 worker 是否已可导入（BC 冷启动判据）。
+    bc_code_ready: Callable[[], bool]
+    #: `_run_bc_once`：领一份 BC 作业并跑完 → 处理了几份。
+    run_bc_once: Callable[..., int]
+    #: `_build_opener`：带 tailnet 代理判据的 urllib opener。
+    build_opener: Callable[[], urllib.request.OpenerDirector]
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -908,7 +919,7 @@ def probe_hub(hub: str, token: str, log: Callable[[str], None], timeout: float =
         req = urllib.request.Request(
             hub.rstrip("/") + "/ping", headers=_headers(token)
         )
-        with _build_opener().open(req, timeout=timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=timeout) as resp:
             resp.read(1)
         return True
     except urllib.error.HTTPError as e:
@@ -936,7 +947,7 @@ def _fetch_guarded(
     except ImportError as e:
         log(f"引导传输护栏不可用（{e}）——本次取包只有整超时，无停滞/低速判据")
         req = urllib.request.Request(url, headers=headers)
-        with _build_opener().open(req, timeout=total_timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=total_timeout) as resp:
             return resp.read()  # type: ignore[no-any-return]
     got: bytes = ts.fetch_guarded(
         ts.FetchSpec(
@@ -1098,7 +1109,7 @@ def fetch_resume(
     url = f"{hub.rstrip('/')}{OFFLINE_RESUME_PATH}?course={urllib.parse.quote(course)}"
     try:
         req = urllib.request.Request(url, headers=_headers(token))
-        with _build_opener().open(req, timeout=timeout) as resp:
+        with BOOT.build_opener().open(req, timeout=timeout) as resp:
             meta = json.loads(resp.read().decode("utf-8"))
     except Exception as e:
         log(f"取续跑锚点失败（{type(e).__name__}: {e}）——从任务包自带起点跑")
@@ -1131,7 +1142,7 @@ def fetch_resume(
             q = f"{blob_url}&it={it}&name={urllib.parse.quote(name)}"
             try:
                 req = urllib.request.Request(q, headers=_headers(token))
-                with _build_opener().open(req, timeout=timeout) as resp:
+                with BOOT.build_opener().open(req, timeout=timeout) as resp:
                     data = resp.read()
             except Exception as e:
                 log(f"取续跑锚点件 {name} 失败（{type(e).__name__}: {e}）")
@@ -1576,7 +1587,7 @@ def _sync_manifest_sha(
     """把 `<root>/manifest.json` 的 `key` 改写成 `got`（**原子**；旧值进对照行）。
 
     段级 manifest 不是「不可动的账」：`ArtifactStore.start` 每个会话本来就重写这段快照
-    （`remote/artifacts.py`），而下游 `remote/download._ensure_code` / `_ensure_ts_code` 按它
+    （`remote/artifacts.py`），而下游 `remote/download._ensure_code` / `ensure_ts_code` 按它
     键 `code_cache/<sha>/` 缓存并**逐字节对账** ⇒ 代码/TS 换了源就必须连它一起换，否则要么
     报「传输损坏」（cache miss），要么命中旧 cache **静默跑旧代码**（比报错更难查）。
     还没有 manifest（首次跑）⇒ 不动：`ArtifactStore.start` 稍后写的那份本来就是按当前代码来的。
@@ -1683,7 +1694,7 @@ def ensure_ts_tree(pack: Path | None, log: Callable[[str], None], *, dest: str |
 
     权威序与 `code.zip` 同（B1/P2）：**包里的 `ts_code.zip` 是权威源**，本机那份只在包缺件
     时用。与权威源同字节 ⇒ 直接复用现有树（不重解，幂等）；不同 ⇒ 重铺树 + 把 manifest 的
-    `ts_code_sha256` 改写成权威值（旧值进对照行）——下游 `download._ensure_ts_code` 按那把 sha
+    `ts_code_sha256` 改写成权威值（旧值进对照行）——下游 `download.ensure_ts_code` 按那把 sha
     键缓存/对账，不回写就报「传输损坏」，或旧 cache 命中静默跑旧 TS（rollout 与权重血统不符，
     读数看起来完全正常，只有 sha 能揭穿，评审 F4）。
 
@@ -1832,7 +1843,7 @@ def build_run_argv(spec: RunArgvSpec) -> list[str]:
         argv += ["--rotation", _rot]
     # rollout 并行局数：缺省（不传）= 按云机核数 `cpu_worker_slots`（≤4 核全给，否则
     # max(cores−2, cores×0.8)），与云机 eval 同一口径。
-    # 传了就完全按它——两边都不为对方预留，因为两者**真交替**（`run_loop._maybe_cloud_eval`
+    # 传了就完全按它——两边都不为对方预留，因为两者**真交替**（`remote/plan_run.maybe_cloud_eval`
     # 提交后有界等本轮评估收线，见那里的 EVAL_ALTERNATE_WAIT_SEC：两条腿同时开满会把单局
     # 墙钟推过 5s 硬顶，2026-09-25 云机卡死就是这么来的）。
     if int(cfg.get("rollout_workers") or 0):
@@ -2062,11 +2073,29 @@ def _probe_hub(ccfg: dict, creds: dict, token: str, log: Callable[[str], None], 
     return hub
 
 
-def _deliver(
-    deliverable, ccfg: dict, dest: Path, net: Path, course: str,
-    hub: str, push_mode: bool, log: Callable[[str], None],
-) -> None:
+
+class DeliverSpec(NamedTuple):
+    """`_deliver` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`dest` 与 `net` 相邻（本地产物根 vs 网络/备份侧）——互换后备份抽屉判定看错目录、
+    zip 打错位置；`hub` 与 `push_mode` 互换让「有 hub」读成 bool、push 档读成地址串。
+    """
+
+    deliverable: types.ModuleType
+    ccfg: dict
+    dest: Path
+    net: Path
+    course: str
+    hub: str
+    push_mode: bool
+    log: Callable[[str], None]
+
+def _deliver(spec: DeliverSpec) -> None:
     """段末交付面：按「无 hub / 有备份抽屉 / 显式 download_dir」决定打不打 zip。"""
+
+    deliverable, ccfg = spec.deliverable, spec.ccfg
+    dest, net, course = spec.dest, spec.net, spec.course
+    hub, push_mode, log = spec.hub, spec.push_mode, spec.log
     drawer = Path(net) / deliverable.BACKUP_DIR_NAME
     explicit_dl = bool(str(ccfg.get("download_dir") or "").strip())
     if push_mode:
@@ -2388,7 +2417,7 @@ def run_one_course(spec: CourseRunSpec) -> int:
     # 只有三种情形才落交付档：① **没有 hub**（纯手工递送：产物只在本地根，交付档是唯一动线）；
     # ② 网络侧**有备份抽屉**（= 有轮次没送出去，人需要一份能导入控制台的包）；③ 人显式点了
     # `download_dir`（那块钱由人主动付）。
-    _deliver(deliverable, targets.ccfg, dest, net, course, targets.hub, push_mode, log)
+    _deliver(DeliverSpec(deliverable=deliverable, ccfg=targets.ccfg, dest=dest, net=net, course=course, hub=targets.hub, push_mode=push_mode, log=log))
     return rc
 
 # ═══ part 7/12: 07_queue — 队列面：任务清单 / 认领 / 心跳 / 进度端点 / 重新领租约 ═══
@@ -2791,18 +2820,29 @@ def _ping_log_event(
         log(_progress_label(kind, it=int(it), done=int(done), total=int(total)))
 
 
-def _ping_handle_409(
-    state: _PingState,
-    doc: dict,
-    *,
-    hub: str,
-    course: str,
-    token: str,
-    reclaim: Callable[[], str] | None,
-    log: Callable[[str], None],
-    url: str,
-) -> str:
+
+class Ping409Ask(NamedTuple):
+    """`_ping_handle_409` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`hub`/`course`/`token` 三个身份位相邻——互换后进度打到别的 hub 或别的课；
+    `reclaim` 与 `log` 互换让回调进日志、日志进重领。
+    """
+
+    state: _PingState
+    doc: dict
+    hub: str
+    course: str
+    token: str
+    reclaim: Callable[[], str] | None
+    log: Callable[[str], None]
+    url: str
+
+def _ping_handle_409(spec: Ping409Ask) -> str:
     """409 分流（expired/taken 可重领；revoked 是人的意志）；返回（可能换过的）URL。"""
+
+    state, doc = spec.state, spec.doc
+    hub, course = spec.hub, spec.course
+    reclaim, log, url = spec.reclaim, spec.log, spec.url
     why = "revoked" if doc.get("revoked") else ("expired" if doc.get("expired") else "taken")
     holder = doc.get("holder") if isinstance(doc.get("holder"), dict) else {}
     # `expired`/`taken` 可以**重建会话**（plan §4.2-2）：重新 claim 拿到新 lease 再报进度；
@@ -2972,16 +3012,16 @@ def install_progress_pinger(spec: PingerSpec) -> Callable[[], str]:
             _ping_handle_ok(state, log)
             return True
         if code == 409:
-            url = _ping_handle_409(
-                state,
-                doc,
+            url = _ping_handle_409(Ping409Ask(
+                state=state,
+                doc=doc,
                 hub=hub,
                 course=course,
                 token=token,
                 reclaim=reclaim,
                 log=log,
                 url=url,
-            )
+            ))
             return False
         # 连不上（0）/ 5xx / 404：下一拍再试；连丢 PROGRESS_FAIL_LIMIT 拍 ⇒ **降频**（不永久哑）。
         _ping_handle_failure(
@@ -3191,17 +3231,24 @@ def _log_wait_rows(tasks: list[dict], log: Callable[[str], None]) -> None:
         log("不可领：" + "、".join(f"{_blocked_note(t)}" for t in wait_rows))
 
 
-def resolve_courses(
-    cfg: dict,
-    creds: dict,
-    log: Callable[[str], None],
-    *,
-    served: dict[str, str] | None = None,
-    probe: dict | None = None,
-    skip: set[str] | None = None,
-    worker: str = "",
-    holds: dict | None = None,
-) -> tuple[list[dict], list[dict], list[dict]]:
+
+class CoursesAsk(NamedTuple):
+    """`resolve_courses` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`served` 与 `probe` 相邻（已跑的课 vs 探活读数）——互换后清单去重读成
+    「不可达」；`skip` 与 `holds` 互换让「本会话放弃的课」变成租约表。
+    """
+
+    cfg: dict
+    creds: dict
+    log: Callable[[str], None]
+    served: dict[str, str] | None = None
+    probe: dict | None = None
+    skip: set[str] | None = None
+    worker: str = ""
+    holds: dict | None = None
+
+def resolve_courses(spec: CoursesAsk) -> tuple[list[dict], list[dict], list[dict]]:
     """本次要跑的课 → `([{"course", "pack_sha256", "kind"}], blocked, manifest)`。
 
     `picks` = 要跑的课；`kind` 区分 `rl` / `bc`（云机据它选 claim 课程还是 drain BC job）。
@@ -3229,6 +3276,10 @@ def resolve_courses(
     之后不再每轮刷一个必然失败的端点。`holds` 同形（`{"mine": [课…]}`）：★M5 的 BC
     前置闸读它（「本盘还带着课程 hold 吗」——Q5 的 hold×BC 互斥）。
     """
+
+    cfg, creds, log = spec.cfg, spec.creds, spec.log
+    served, probe = spec.served, spec.probe
+    skip, worker, holds = spec.skip, spec.worker, spec.holds
     explicit = BOOT.load_deliverable().requested_courses(cfg)
     if explicit:
         # 点名腿先按 RL 算；`run()` 会用 `_explicit_kinds` 查一次清单覆盖它。
@@ -3520,17 +3571,29 @@ def _run_batch_bc(
     return bc_rc
 
 
-def _run_batch_rl(
-    cfg: dict,
-    creds: dict,
-    log: Callable[[str], None],
-    keepalive_stop: threading.Event | None,
-    course: str,
-    multi: bool,
-    ctx: dict,
-    rest: list[str],
-) -> _BatchLeg:
+
+class BatchRlAsk(NamedTuple):
+    """`_run_batch_rl` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`course` 与 `multi` 相邻（课名 vs 连跑开关）——互换后每门课都按「多课」跑；
+    `ctx` 与 `rest` 互换让租约上下文读成剩余课列表。
+    """
+
+    cfg: dict
+    creds: dict
+    log: Callable[[str], None]
+    keepalive_stop: threading.Event | None
+    course: str
+    multi: bool
+    ctx: dict
+    rest: list[str]
+
+def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
     """RL 腿：领租约 →（心跳）→ run_one_course → 交还；中间态/放弃/跳过都收成信号。"""
+
+    cfg, creds, log = spec.cfg, spec.creds, spec.log
+    keepalive_stop, course, multi = spec.keepalive_stop, spec.course, spec.multi
+    ctx, rest = spec.ctx, spec.rest
     lease = ""
     beat: threading.Event | None = None
     if ctx:
@@ -3634,16 +3697,16 @@ def _run_batch(spec: BatchRunSpec) -> int:
             continue
         # 租约上下文取成局部 dict（不用 `leases[...]`）：helper 与交还都要用，而 `leases` 是
         # 可选的（None = 老行为、不领租约）。空 dict 即「这条腿不领」。
-        leg = _run_batch_rl(
-            cfg,
-            creds,
-            log,
-            keepalive_stop,
-            course,
-            multi,
-            leases if leases is not None else {},
-            rest,
-        )
+        leg = _run_batch_rl(BatchRlAsk(
+            cfg=cfg,
+            creds=creds,
+            log=log,
+            keepalive_stop=keepalive_stop,
+            course=course,
+            multi=multi,
+            ctx=leases if leases is not None else {},
+            rest=rest,
+        ))
         if leg.blocked:
             blockers[course] = leg.blocked
             continue
@@ -3763,22 +3826,33 @@ def _record_round_outcome(
     return True
 
 
-def _wait_out_a_hub_blackout(
-    *,
-    waited: float,
-    hub_wait: float,
-    poll: float,
-    log: Callable[[str], None],
-    keepalive_stop: threading.Event | None,
-    budget: float,
-    start: float,
-    rc: int,
-) -> int | None:
+
+class BlackoutAsk(NamedTuple):
+    """`_wait_out_a_hub_blackout` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`waited` 与 `hub_wait` 相邻（已等 vs 上限）——互换后第一拍就判超限；
+    `start` 与 `budget` 互换让会话预算读成单调钟起点。
+    """
+
+    waited: float
+    hub_wait: float
+    poll: float
+    log: Callable[[str], None]
+    keepalive_stop: threading.Event | None
+    budget: float
+    start: float
+    rc: int
+
+def _wait_out_a_hub_blackout(spec: BlackoutAsk) -> int | None:
     """清单连不上的这一拍：`None` = 继续等；`int` = 该收工的 rc。
 
     ``hub_wait_sec=0`` ⇒ 第一拍就收工（人要“立刻放弃”时的开关）。为什么默认等满 1800s：
     kernel 默认不退出，提前放弃省不下配额，而 hub 回来了还能把剩下的几小时用上。
     """
+
+    waited, hub_wait, poll = spec.waited, spec.hub_wait, spec.poll
+    log, keepalive_stop = spec.log, spec.keepalive_stop
+    budget, start, rc = spec.budget, spec.start, spec.rc
     if waited >= hub_wait:
         log(
             f"hub 清单已 {waited:.0f}s 连不上（上限 hub_wait_sec={hub_wait:g}s）⇒ 收工。\n"
@@ -3862,7 +3936,7 @@ def _auto_blackout_step(
             "hub 清单连不上 —— 先不判死："
             f"每 {knobs.poll:g}s 再问，上限 hub_wait_sec={knobs.hub_wait:g}s（不占 idle 预算）"
         )
-    _rc = _wait_out_a_hub_blackout(
+    _rc = _wait_out_a_hub_blackout(BlackoutAsk(
         waited=now - hub_since,
         hub_wait=knobs.hub_wait,
         poll=knobs.poll,
@@ -3871,7 +3945,7 @@ def _auto_blackout_step(
         budget=knobs.budget,
         start=start,
         rc=rc,
-    )
+    ))
     return _rc, hub_since
 
 
@@ -3903,18 +3977,29 @@ def _auto_blocked_step(
     return None, wait
 
 
-def _auto_terminal_step(
-    terminal_since: float | None,
-    now: float,
-    names: str,
-    *,
-    knobs: _AutoKnobs,
-    keepalive_stop: threading.Event | None,
-    start: float,
-    rc: int,
-    log: Callable[[str], None],
-) -> tuple[int | None, float | None]:
+
+class TerminalAsk(NamedTuple):
+    """`_auto_terminal_step` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`terminal_since` 与 `now` 相邻（锚点 vs 当下）——互换后等待窗口变负、立刻收工；
+    `start` 与 `rc` 互换让预算起点变退出码。
+    """
+
+    terminal_since: float | None
+    now: float
+    names: str
+    knobs: _AutoKnobs
+    keepalive_stop: threading.Event | None
+    start: float
+    rc: int
+    log: Callable[[str], None]
+
+def _auto_terminal_step(spec: TerminalAsk) -> tuple[int | None, float | None]:
     """清单全终态的一拍：起锚/到顶收工/报等待；返回 `(退出 rc 或 None, 新锚)`。"""
+
+    terminal_since, now, names = spec.terminal_since, spec.now, spec.names
+    knobs, keepalive_stop = spec.knobs, spec.keepalive_stop
+    start, rc, log = spec.start, spec.rc, spec.log
     if terminal_since is None:
         terminal_since = now
         log(
@@ -3974,16 +4059,16 @@ def _run_auto(
         # 它持久化在 `<work>/.worker-id`，重复调用只读文件（不打日志）。
         worker = worker_id_of(_queue_work_dir(cfg), log)
         holds.clear()
-        tasks, blocked_rows, manifest = resolve_courses(
-            cfg,
-            creds,
-            log,
+        tasks, blocked_rows, manifest = resolve_courses(CoursesAsk(
+            cfg=cfg,
+            creds=creds,
+            log=log,
             served=served,
             probe=probe,
             skip=gave_up,
             worker=worker,
             holds=holds,
-        )
+        ))
         if probe.get("unreachable"):
             # 2026-11-20 事故（Kaggle 排队 30h 后开机 5 秒 SystemExit）：连不上是**网络态**，
             # 不是「不知道跑哪几门课」。等它回来（开机 DNS 未就绪 / 网络抖动 / 隧道刚重启），
@@ -4045,16 +4130,16 @@ def _run_auto(
         #   判据走 `all_terminal(manifest, served)`——注意是**原始清单**：`tasks`/`blocked_rows` 都不带 `state`。
         if all_terminal(manifest, served):
             now = time.monotonic()
-            _rc, terminal_since = _auto_terminal_step(
-                terminal_since,
-                now,
-                "、".join(str(t.get("course") or "?") for t in manifest),
+            _rc, terminal_since = _auto_terminal_step(TerminalAsk(
+                terminal_since=terminal_since,
+                now=now,
+                names="、".join(str(t.get("course") or "?") for t in manifest),
                 knobs=knobs,
                 keepalive_stop=keepalive_stop,
                 start=start,
                 rc=rc,
                 log=log,
-            )
+            ))
             if _rc is not None:
                 return _rc
             time.sleep(knobs.poll)
@@ -4100,7 +4185,7 @@ def _ensure_bc_code(hub: str, token: str, log: Callable[[str], None]) -> None:
     （任务包 → hub `/code` → 本机产物；本次 `pack=None`），把代码铺进 `CODE_DIR` 后再
     导入 `remote.worker`。
     """
-    if _bc_code_ready():
+    if BOOT.bc_code_ready():
         return
     log("BC：本机还没有包内代码 ⇒ 从 hub /code 取一份（与 RL 任务包同一权威源）")
     ensure_code(None, log, hub=hub, token=token)
@@ -4118,7 +4203,7 @@ def _run_bc_once(
 
     `course` 非空 ⇒ 只领这门的 BC job（课程级 drain 用）；空 ⇒ 旧行为（任意 BC job）。
 
-    **独立函数 = 注入点**：单测 patch 它，不在单测里拉包内代码 / 不起网络。
+    **公开端口 = 注入点**：单测替换 `BOOT.run_bc_once`，不在单测里拉包内代码 / 不起网络。
 
     代理 = 包内 `remote.worker.worker_loop(once=True, role="offline")`：它自己 peek →
     claim → `run_one_round`（**同一套单 job 生命周期**，不与协作盘另写一份）。归属闸
@@ -4193,7 +4278,7 @@ def run_bc_course(
     有人占着 RL 课时 BC 课永远排在后面。现在 `/offline/tasks` 把 BC 课列成 `kind=bc` 的
     普通课程行，`_run_batch` 按同一排序执行它，本函数就是它的执行腿：
 
-      · 反复调 `_run_bc_once(course=…)` 领**这门课**的 BC job（hub 的 `bc-exclusive.json`
+      · 反复调 `BOOT.run_bc_once(course=…)` 领**这门课**的 BC job（hub 的 `bc-exclusive.json`
         是课程级独占锁，同一时刻只有一台盘能跑）；
       · 一份 job 跑完立刻再问（`accept_result` 会 clear 课程的 BC 独占与进度锚，不占 900s）；
       · 课程 `completed` / `not_offline` / 被别的盘独占 / 停机 / 会话预算用尽 ⇒ 返回 0
@@ -4263,7 +4348,7 @@ def run_bc_course(
         except Exception as e:
             log(f"BC 课程 {course}：代码引导异常（{type(e).__name__}: {e}）⇒ 本课收工")
             return 1
-        done = _run_bc_once(cfg, hubs[0], token, log, course=course)
+        done = BOOT.run_bc_once(cfg, hubs[0], token, log, course=course)
         if done < 0:
             log(f"BC 课程 {course}：本份 job 失败（rc={done}）⇒ 停止本课")
             return 1
@@ -4317,7 +4402,7 @@ def try_take_bc_job(
         log("BC：本机还没有包内代码（先跑一门课 / 用任务包引导）——这一拍不领")
         return ""
     try:
-        done = _run_bc_once(cfg, hubs[0], token, log)
+        done = BOOT.run_bc_once(cfg, hubs[0], token, log)
     except SystemExit as e:  # 设备探测 FATAL 走 SystemExit：同样是「这条腿不致命」
         log(f"BC 领取/执行失败（不致命，不影响课程主循环）：SystemExit: {e.code}")
         return ""
@@ -4331,14 +4416,18 @@ def try_take_bc_job(
 
 
 # ═══ part 12/12: 12_entry — 入口：run（三步曲编排）+ _redact ═══
-#: 缺省端口：五个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch`），
-#: 这一行是它们在本模块唯一的点名处。
+#: 缺省端口：九个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
+#: `11_bc`），这一行是它们在本模块唯一的点名处。
 BOOT = BootPorts(
     load_deliverable=_load_deliverable,
     load_tailscale_boot=_load_tailscale_boot,
+    load_land_provider=_load_land_provider,
     post_json=_post_json,
     run_batch=_run_batch,
     explicit_leases=_explicit_leases,
+    bc_code_ready=_bc_code_ready,
+    run_bc_once=_run_bc_once,
+    build_opener=_build_opener,
 )
 
 

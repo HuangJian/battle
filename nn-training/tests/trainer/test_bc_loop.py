@@ -144,11 +144,12 @@ def rec(monkeypatch: pytest.MonkeyPatch) -> Recorder:
     def archive_round(course: Any, key: str, it: int, out: str, metrics: dict, *, smoke: bool):
         r.archived.append(int(it))
 
-    def train_local_bc(course: Any, data: Path, out: str, **kw: Any) -> dict:
-        it = int(kw.get("it") or 0)
+    def train_local_bc(spec: Any) -> dict:
+        it = int(spec.it or 0)
         r.local_train.append(it)
-        Path(out).parent.mkdir(parents=True, exist_ok=True)
-        Path(out).write_text("{}", encoding="utf-8")
+        out = Path(spec.out_weights)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("{}", encoding="utf-8")
         return {"epochs": 1, "move_acc": 0.5}
 
     class FakeSubmit:
@@ -298,8 +299,8 @@ def test_publish_bc_job_fixed_uses_rl_shard_pattern(
     )
     captured: dict[str, Any] = {}
 
-    def fake_iter(traj: Any, it: int, round_name: str = "", **kw: Any) -> list:
-        captured.update(kw)
+    def fake_iter(spec: Any) -> list:
+        captured["spec"] = spec
         return []
 
     monkeypatch.setattr(bc_loop, "iter_bc_shard_dirs", fake_iter)
@@ -319,9 +320,10 @@ def test_publish_bc_job_fixed_uses_rl_shard_pattern(
             )
         )
 
-    assert captured["name_pattern"] == "*_s*_seed*"
-    assert Path(captured["data_root"]) == fixed_dir
-    assert captured["course_fp"] == "" and captured["corpus_fp"] == ""
+    scan = captured["spec"]
+    assert scan.name_pattern == "*_s*_seed*"
+    assert Path(scan.data_root) == fixed_dir
+    assert scan.course_fp == "" and scan.corpus_fp == ""
 
 
 # ------------------------------------------------------------ 指针 / 生命周期

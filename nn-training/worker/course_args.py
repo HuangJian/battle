@@ -56,7 +56,7 @@ COURSE_MACHINE_OVERRIDE_KEYS: tuple[str, ...] = (
 
 #: 课程文件里课程名 → 路径约定下的 stem（读 courses.<课> 块用）。
 
-def _read_rl_config() -> dict:
+def read_rl_config() -> dict:
     """读 rl-config.json（读不到 / 形状不对 → 空 dict）。
 
     **读面只读一处**：路径走 `biz.config.rl_config_path()`（env `BCITY_RL_CONFIG` 可重定向，
@@ -86,7 +86,7 @@ def apply_course_machine_overrides(
     """
     log_fn = log_fn or log
     if cfg is None:
-        cfg = _read_rl_config()
+        cfg = read_rl_config()
     block = ((cfg.get("courses") or {}).get(course) or {}) if isinstance(cfg, dict) else {}
     if not isinstance(block, dict):
         return []
@@ -127,7 +127,7 @@ def course_args(course: str, argv: list[str] | None = None) -> Any:
         raise SystemExit("[serve] 课程由课程列表给出，不要在附加参数里再传 --course/--course-file")
 
     mode = resolve_mode(extra)
-    cfg = _read_rl_config()  # 与 trainer/run_rl.py 同源（`BCITY_RL_CONFIG` 可重定向）
+    cfg = read_rl_config()  # 与 trainer/run_rl.py 同源（`BCITY_RL_CONFIG` 可重定向）
     rl_args, _src = merged_mode_args(cfg, mode)
 
     from worker.cli import build_argparser

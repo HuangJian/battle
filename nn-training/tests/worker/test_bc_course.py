@@ -849,7 +849,7 @@ def test_bc_shard_lineage_prefers_corpus_fp_over_file_sha(tmp_path: Path) -> Non
     这条锁的是 2026-11-05 评审 B1：`bc_dispatch` 已同时写 `course_fp`/`corpus_fp`，
     P5 不需要再补；只有 RL 血缘/手工改过 manifest 的存量 shard 才走 course_fp 回退。
     """
-    from remote.hub_client import iter_bc_shard_dirs
+    from remote.hub_client import BcShardScanSpec, iter_bc_shard_dirs
 
     round_dir = tmp_path / "bc-data" / "it1"
     keep = round_dir / "bc_s2000_seed1"
@@ -879,7 +879,7 @@ def test_bc_shard_lineage_prefers_corpus_fp_over_file_sha(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     got = iter_bc_shard_dirs(
-        tmp_path, 1, course_fp="new-file-sha", corpus_fp="stable-corpus-fp"
+        BcShardScanSpec(traj_dir=tmp_path, it=1, course_fp="new-file-sha", corpus_fp="stable-corpus-fp")
     )
     assert [p.name for p in got] == ["bc_s2000_seed1"]  # 改文件字节仍放行；异血缘剔除
 

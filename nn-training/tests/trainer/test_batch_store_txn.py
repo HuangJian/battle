@@ -174,16 +174,18 @@ def _seed(tmp_path: Path, *rows: dict) -> None:
     bs.write_batches(tmp_path, list(rows))
 
 
-def _pub_counter(monkeypatch) -> dict[str, int]:
-    """数一数「发布了几次」（`_publish` 是唯一写点 ⇒ 它被调几次 = 落盘几次）。"""
+def _pub_counter(monkeypatch, root: Path) -> dict[str, int]:
+    """数一数「发布了几次」：在公开 OS 边界数本账本的原子替换，真实 `_publish` 仍执行。"""
     holder = {"n": 0}
-    orig = bs.BatchStore._publish
+    real_replace = os.replace
+    live = root / bs.BATCHES_FILE
 
-    def counting(self: bs.BatchStore, batches: list[dict]) -> None:
-        holder["n"] += 1
-        orig(self, batches)
+    def counting(src, dst, *a, **kw) -> None:
+        if Path(dst) == live:
+            holder["n"] += 1
+        real_replace(src, dst, *a, **kw)
 
-    monkeypatch.setattr(bs.BatchStore, "_publish", counting)
+    monkeypatch.setattr(bs.os, "replace", counting)
     return holder
 
 
@@ -416,7 +418,7 @@ def test_transitions_publish_only_when_something_changed(tmp_path: Path, monkeyp
         },
     )
     store = bs.BatchStore(tmp_path)
-    n = _pub_counter(monkeypatch)
+    n = _pub_counter(monkeypatch, tmp_path)
 
     store.set_units_of("b1", 3)  # 已经是 3 ⇒ 不改
     assert n["n"] == 0
@@ -491,7 +493,7 @@ def test_lock_busy_consumes_nothing_and_marks_nothing(tmp_path: Path, monkeypatc
     不可区分 ⇒ `consume_requests` 会把请求标成已消费却**没建批**（丢请求、无日志）。
     所以整轮消费必须一把锁（`_tx`），锁忙时整轮跳过、请求留给下一 idle 窗。
     """
-    monkeypatch.setattr(bs, "_CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
+    monkeypatch.setattr(bs, "CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
     lp = _hold_lock(tmp_path)
     _wreq(
         tmp_path,

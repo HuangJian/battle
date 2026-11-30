@@ -60,10 +60,10 @@ def _args(**kw) -> types.SimpleNamespace:
 NODES = {"nodes": [{"id": "n1", "url": "http://n1"}]}
 
 
-def _loop(tmp_path: Path, **kw) -> TrainingLoop:
+def _loop(tmp_path: Path, *, course_root: bool = False, **kw) -> TrainingLoop:
     loop = TrainingLoop(_args(**kw), None, "bun", {})
     loop._traj_root = tmp_path
-    loop._traj_dir = tmp_path / "it1"
+    loop._traj_dir = tmp_path if course_root else tmp_path / "it1"
     return loop
 
 
@@ -246,7 +246,7 @@ def test_baseline_ignores_existing_gate(tmp_path, monkeypatch) -> None:
     assert not gate.is_set(), "既有门不得被基线偷偷放行"
 
 
-def test_intent_baseline_uses_m1_clean_eval(tmp_path, monkeypatch) -> None:
+def test_intent_baseline_uses_m1_clean_eval(tmp_path) -> None:
     """intent/goal 的 it0 基线走 m1 固定语料，不走 per-tick 的 dispatch_eval_bg。
 
     2026-11-29 现场：hier-option 两课 it0 没有基线——`weights()` 只认 per-tick，
@@ -254,8 +254,7 @@ def test_intent_baseline_uses_m1_clean_eval(tmp_path, monkeypatch) -> None:
     """
     bc = tmp_path / "bc.json"
     bc.write_text("{}", encoding="utf-8")
-    loop = _loop(tmp_path, mode="intent", bc=str(bc))
-    loop._traj_dir = tmp_path  # 课程根目录（eval_log.jsonl 就在这）
+    loop = _loop(tmp_path, mode="intent", bc=str(bc), course_root=True)
     assert loop.baseline.weights({"nodes": []}) == str(bc), "intent 不要求 enabled 节点"
     calls: list[tuple] = []
 
@@ -263,7 +262,7 @@ def test_intent_baseline_uses_m1_clean_eval(tmp_path, monkeypatch) -> None:
         calls.append((bun, rl_path, args, it, jsonl_path, baseline))
         return _FakeThread(False)
 
-    monkeypatch.setattr("trainer.eval_m1.dispatch_eval_bg_m1", _fake_m1)
+    loop.baseline.bind_m1_dispatch(_fake_m1)
     loop._maybe_dispatch_baseline_eval(NODES)
     assert len(calls) == 1
     assert calls[0][1] == str(bc), "基线评的是课程 bc 权重"

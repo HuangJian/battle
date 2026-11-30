@@ -19,7 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_steps import TrainingSteps, _remote_forward_agg, kickstart_warn_kind
+from typing import Any, cast
+
+from trainer.loop_steps import IterSupport, _remote_forward_agg, kickstart_warn_kind
 from worker.config import CourseConfig, PpoScheduleEntry, RewardBlock
 
 # 与 p4-onset 课程同形的分段表 + 已知可编译的奖励公式（build_reward_fn 白名单内）。
@@ -55,12 +57,15 @@ def _course() -> CourseConfig:
     )
 
 
-def _steps(opt=None) -> TrainingSteps:
-    ts = TrainingSteps()
-    ts.args = SimpleNamespace(course_obj=_course(), gamma=0.995, lam=0.97)
-    if opt is not None:
-        ts._opt = opt
-    return ts
+def _steps(opt=None) -> SimpleNamespace:
+    host = SimpleNamespace(args=SimpleNamespace(course_obj=_course(), gamma=0.995, lam=0.97))
+    host.rotate_seed = 0
+    def sync_lr(lr: float) -> None:
+        if opt is not None:
+            opt.param_groups[0]["lr"] = lr
+    host.sync_optimizer_lr = sync_lr
+    host.support = IterSupport(cast(Any, host))
+    return host
 
 
 def test_remote_forward_agg_carries_kickstart() -> None:
@@ -148,13 +153,13 @@ def test_kickstart_warn_kind() -> None:
 def test_course_iter_folds_lr_into_args_remote() -> None:
     """remote 模式（hub 无 _opt）：schedule lr 折进 args.lr（publish_job 的来源）。"""
     ts = _steps()
-    ts._course_iter(1)
+    ts.support.course_iter(1)
     assert ts.args.lr == 3e-4, "warmup 段（it≤15）lr=3e-4 必须折进 args.lr"
     assert ts.args._kl_coef == 0.6
     assert ts.args._kl_cap == 1e9
-    ts._course_iter(20)
+    ts.support.course_iter(20)
     assert ts.args.lr == 1.5e-4
-    ts._course_iter(36)
+    ts.support.course_iter(36)
     assert ts.args.lr == 5e-5, "精调段（it≥36）lr=5e-5"
 
 
@@ -162,16 +167,16 @@ def test_course_iter_syncs_opt_local() -> None:
     """local 模式：args.lr 与 opt.param_groups 同步（保 Adam 动量原语义）。"""
     opt = SimpleNamespace(param_groups=[{"lr": 1e-9}])
     ts = _steps(opt)
-    ts._course_iter(1)
+    ts.support.course_iter(1)
     assert ts.args.lr == 3e-4
     assert opt.param_groups[0]["lr"] == 3e-4
-    ts._course_iter(36)
+    ts.support.course_iter(36)
     assert opt.param_groups[0]["lr"] == 5e-5
 
 
 def test_iter_shard_dirs_dedupes_same_name(tmp_path: Path) -> None:
     """同一 seed 两份残留（竞速输家）只保留 manifest 最早一份，退役响亮日志。"""
-    from remote.hub_client import iter_shard_dirs
+    from remote.hub_client import ShardScanSpec, iter_shard_dirs
 
     it = tmp_path / "it7"
     old = it / "w3" / "rl_s2000_seed42"
@@ -187,7 +192,7 @@ def test_iter_shard_dirs_dedupes_same_name(tmp_path: Path) -> None:
     os.utime(new / "manifest.json", (2000, 2000))
 
     msgs: list[str] = []
-    dirs = iter_shard_dirs(str(tmp_path), 7, log=msgs.append)
+    dirs = iter_shard_dirs(ShardScanSpec(traj_dir=str(tmp_path), it=7, log=msgs.append))
     assert sorted(d.name for d in dirs) == ["rl_s2000_seed42", "rl_s2000_seed99"]
     kept = next(d for d in dirs if d.name == "rl_s2000_seed42")
     assert kept == old, "先写盘者（= 结算赢家）胜"
@@ -211,7 +216,7 @@ def test_iter_shard_dirs_drops_foreign_lineage(tmp_path: Path) -> None:
     等不到结果、worker 反复领同一份死活。成因是发布端（本函数）没按血缘过滤，而
     对账端（resume._scan_shards）与云端都在过滤——同一个目录两种口径。
     """
-    from remote.hub_client import iter_shard_dirs
+    from remote.hub_client import ShardScanSpec, iter_shard_dirs
 
     job_course, job_corpus = "A" * 64, "C" * 64
     it = tmp_path / "it16"
@@ -226,7 +231,9 @@ def test_iter_shard_dirs_drops_foreign_lineage(tmp_path: Path) -> None:
 
     msgs: list[str] = []
     dirs = iter_shard_dirs(
-        str(tmp_path), 16, log=msgs.append, course_fp=job_course, corpus_fp=job_corpus
+        ShardScanSpec(
+            traj_dir=str(tmp_path), it=16, log=msgs.append, course_fp=job_course, corpus_fp=job_corpus
+        )
     )
     assert sorted(d.name for d in dirs) == [same.name, semantic.name], (
         "异血缘 shard 必须被挡在 payload 外（否则云端整份拒收）"
@@ -234,20 +241,20 @@ def test_iter_shard_dirs_drops_foreign_lineage(tmp_path: Path) -> None:
     assert any("D14" in m and "剔除" in m for m in msgs), "剔除去向要响亮日志"
 
     # 不过滤（旧调用形状）时见到全部 3 份——即修复前会打进 payload 的那个集合
-    assert len(iter_shard_dirs(str(tmp_path), 16, log=lambda _m: None)) == 3
+    assert len(iter_shard_dirs(ShardScanSpec(traj_dir=str(tmp_path), it=16))) == 3
     # manifest 不可读 ⇒ 不收（宁可少一份，也不让云端整份退回）
     (it / "w0" / "rl_s2000_seed4").mkdir()
     (it / "w0" / "rl_s2000_seed4" / "obs.npy").write_bytes(b"x")
     (it / "w0" / "rl_s2000_seed4" / "manifest.json").write_text("{", encoding="utf-8")
     dirs2 = iter_shard_dirs(
-        str(tmp_path), 16, log=lambda _m: None, course_fp=job_course, corpus_fp=job_corpus
+        ShardScanSpec(traj_dir=str(tmp_path), it=16, course_fp=job_course, corpus_fp=job_corpus)
     )
     assert sorted(d.name for d in dirs2) == [same.name, semantic.name]
 
 
 def test_iter_bc_shard_dirs_drops_foreign_lineage(tmp_path: Path) -> None:
     """BC 同规（plan/bc-cloud-integration）：BC shard 也带 course_fp，同一判据同一过滤。"""
-    from remote.hub_client import iter_bc_shard_dirs
+    from remote.hub_client import BcShardScanSpec, iter_bc_shard_dirs
 
     job_course, job_corpus = "A" * 64, "C" * 64
     root = tmp_path / "bc-data" / "it7"
@@ -255,11 +262,11 @@ def test_iter_bc_shard_dirs_drops_foreign_lineage(tmp_path: Path) -> None:
     _mk_shard(root / "bc_s0_seed2", {"course_fp": "B" * 64, "corpus_fp": "D" * 64})
 
     dirs = iter_bc_shard_dirs(
-        str(tmp_path), 7, log=lambda _m: None, course_fp=job_course, corpus_fp=job_corpus
+        BcShardScanSpec(traj_dir=str(tmp_path), it=7, course_fp=job_course, corpus_fp=job_corpus)
     )
     assert [d.name for d in dirs] == [same.name]
     # 无血缘参数（旧调用形状）⇒ 不过滤（行为不变）
-    assert len(iter_bc_shard_dirs(str(tmp_path), 7, log=lambda _m: None)) == 2
+    assert len(iter_bc_shard_dirs(BcShardScanSpec(traj_dir=str(tmp_path), it=7))) == 2
 
 
 def test_iter_bc_shard_dirs_accepts_rl_pattern(tmp_path: Path) -> None:
@@ -269,14 +276,16 @@ def test_iter_bc_shard_dirs_accepts_rl_pattern(tmp_path: Path) -> None:
     `publish_bc_job` 只 `rglob("bc_s*_seed*")` ⇒ 一个 shard 都扫不到 ⇒ SystemExit
     「无完整 BC shard」，job 从未进 hub ⇒ kaggle worker 永远 no job。
     """
-    from remote.hub_client import iter_bc_shard_dirs
+    from remote.hub_client import BcShardScanSpec, iter_bc_shard_dirs
 
     root = tmp_path / "rollouts"
     _mk_shard(root / "rl_s16_seed0", {})
     _mk_shard(root / "rl_s16_seed1", {})
 
-    assert iter_bc_shard_dirs(str(tmp_path), 1, data_root=root) == []
-    got = iter_bc_shard_dirs(str(tmp_path), 1, data_root=root, name_pattern="*_s*_seed*")
+    assert iter_bc_shard_dirs(BcShardScanSpec(traj_dir=str(tmp_path), it=1, data_root=root)) == []
+    got = iter_bc_shard_dirs(
+        BcShardScanSpec(traj_dir=str(tmp_path), it=1, data_root=root, name_pattern="*_s*_seed*")
+    )
     assert [d.name for d in got] == ["rl_s16_seed0", "rl_s16_seed1"]
 
 

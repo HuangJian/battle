@@ -116,7 +116,9 @@ def test_detect_rocm_on_linux(monkeypatch) -> None:
 
 
 def test_detect_xpu(monkeypatch) -> None:
-    monkeypatch.setattr(bootstrap, "_has", lambda name: name == "sycl-ls")
+    monkeypatch.setattr(
+        bootstrap.shutil, "which", lambda name: "/tools/sycl-ls" if name == "sycl-ls" else None
+    )
     monkeypatch.setattr(bootstrap.Path, "exists", lambda self: False)
     gpu = bootstrap.detect_gpu("Windows", _runner({}))
     assert gpu["backend"] == "xpu"

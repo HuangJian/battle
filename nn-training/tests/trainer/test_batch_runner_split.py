@@ -52,7 +52,7 @@ LANES_SRC = LANES_PATH.read_text(encoding="utf-8")
 EVAL_SRC = EVAL_PATH.read_text(encoding="utf-8")
 
 #: 搬进执行器模块的成员：2 个公开名 + 1 个私有名 + 5 个执行器独占常量。
-MOVED_PUBLIC = ("BatchEvalRunner", "dispatch_batch_bg")
+MOVED_PUBLIC = ("BatchDispatchSpec", "BatchEvalRunner", "dispatch_batch_bg")
 MOVED_PRIVATE = ("_heartbeat",)
 #: 2026-11-20：五个执行侧常量跟着「谁读它」分两家 —— 开单元/收尾那三个留在执行器，
 #: 通道机器独占的两个（背压上限 / 收尾僵死宽限）随机器搬去 `trainer/batch_lanes.py`。
@@ -75,7 +75,7 @@ NOT_FORWARDED = (*MOVED_PRIVATE, *MOVED_CONSTS)
 
 #: 依赖注入点（模块全局），按**读它的模块**分家。裸名读 = patch 生效；限定名读 = 静默失效。
 RUNNER_DI = ("log",)
-LANES_DI = ("log", "_record_agent_meta", "run_local_eval_game")
+LANES_DI = ("log", "record_agent_meta", "run_local_eval_game")
 DI_NAMES = (*RUNNER_DI, *LANES_DI)
 
 #: 新家的顶层 import 闭集（多一个也红：新依赖必须显式登记在这里）。
@@ -120,7 +120,7 @@ RUNNER_IMPORTS = {
     "worker.eval_yield",
     "common.log",
     # 2026-11-14 登记（`trainer.dispatch_queue` 的 re-export 面退役）：`bun_version` 回
-    # `common.proc`（缺省 fallback 就是 `"?"`）。`_record_agent_meta` 自 2026-11-20 起只被
+    # `common.proc`（缺省 fallback 就是 `"?"`）。`record_agent_meta` 自 2026-11-20 起只被
     # 机器读 ⇒ 它绑在 `trainer.batch_lanes`（`monkeypatch.setattr(br, …)` 已失效）。
     "common.proc",
     # 2026-11-20：通道机器出包后，执行器只多一条**出边**（机器在 L0/L1 层，单向无环）；

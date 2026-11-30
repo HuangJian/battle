@@ -321,7 +321,7 @@ def test_big_upload_carries_an_explicit_content_length(monkeypatch) -> None:
             seen["body"] = req.data
             return _Resp()
 
-    monkeypatch.setattr(http_mod, "_get_opener", lambda: _Opener())
+    monkeypatch.setattr(http_mod.openers(), "get", lambda: _Opener())
     data = b"y" * (http_mod.BODY_CHUNK + 1)
     status, _body = http_mod._request(
         WireRequest("http://hub.invalid",
@@ -358,7 +358,7 @@ def test_small_upload_keeps_the_byte_body(monkeypatch) -> None:
             seen["body"] = req.data
             return _Resp()
 
-    monkeypatch.setattr(http_mod, "_get_opener", lambda: _Opener())
+    monkeypatch.setattr(http_mod.openers(), "get", lambda: _Opener())
     data = b"y" * 128
     http_mod._request(
         WireRequest("http://hub.invalid",
@@ -419,22 +419,20 @@ def _drip_http_server(count: int, gap: float):
 
 
 class _DripResp:
-    """`read1` 形状的假响应：每次只吐 `size` 字节（= 一次 `recv`）。
+    """`read1` 形状的假响应：按 `sizes` 序列逐块吐字节（每块 = 一次 `recv`）。
 
     `read` 故意抛 —— 定长读是本次事故的根因，守卫再走回去必须当场炸出来。
     """
 
-    def __init__(self, chunks: int, size: int = 1024, total: int | None = None):
-        self.chunks = chunks
-        self.size = size
-        self.headers = {"Content-Length": str(total if total is not None else chunks * size)}
+    def __init__(self, sizes: list[int], total: int | None = None):
+        self._sizes = list(sizes)
+        self.headers = {"Content-Length": str(total if total is not None else sum(sizes))}
         self.status = 200
 
     def read1(self, _n: int) -> bytes:
-        if self.chunks <= 0:
+        if not self._sizes:
             return b""
-        self.chunks -= 1
-        return b"x" * self.size
+        return b"x" * self._sizes.pop(0)
 
     def read(self, _n: int) -> bytes:
         raise AssertionError("body 读回到了定长 read（M1：必须走 read1）")
@@ -455,22 +453,18 @@ class _FakeClock:
         return self.now
 
 
-def _stub_decision(monkeypatch, verdicts: list[bool]) -> list[tuple]:
-    """把 `_reroll_decision` 换成按顺序出牌的替身；返回它每次收到的参数（供断言窗口径）。"""
-    seen: list[tuple] = []
-    it = iter(verdicts)
-
-    def fake(got: int, total: int, elapsed: float, **kw: object):
-        seen.append((got, total, elapsed, kw))
-        return next(it, False), 6.4 * 1024, 1180.0
-
-    monkeypatch.setattr(http_mod, "_reroll_decision", fake)
-    return seen
+@pytest.fixture
+def _fresh_rate_reference():
+    """真实判据读进程级速率参照；用例从空参照开始，并不污染后续用例。"""
+    reference = worker_mod.rate_reference()
+    reference.clear_samples()
+    yield
+    reference.clear_samples()
 
 
 def test_recv_some_prefers_read1_and_keeps_read_only_doubles_usable() -> None:
     """M1：真响应走 `read1`；只实现 `read` 的测试替身仍可用（回退不改字节流）。"""
-    got = http_mod._recv_some(_DripResp(chunks=1, size=8), 4096)
+    got = http_mod._recv_some(_DripResp([8]), 4096)
     assert got == b"x" * 8
 
     class _ReadOnly:
@@ -546,38 +540,48 @@ def test_guard_fires_inside_two_idle_timeouts_on_a_dripping_link(monkeypatch) ->
         srv.server_close()
 
 
+@pytest.mark.usefixtures("_fresh_rate_reference")
 def test_read_body_needs_two_consecutive_slow_windows(monkeypatch) -> None:
-    """★ R2′：判据按**时间窗**采样，且要**连续两窗**都慢才断。
-
-    序列「快、快、快、慢、慢」：现状（一次性首块 + 首块一到就置位）在第 1 次就永久关掉自己
-    （现场那条 343.5 s 的行就是这么来的）；新实现必须走到**第 5 窗**才动手。
-    """
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
-    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
-    clock = _FakeClock(step=1.0)
-    monkeypatch.setattr(http_mod.time, "time", clock)
-    seen = _stub_decision(monkeypatch, [False, False, False, True, True])
-    resp = _DripResp(chunks=8, size=1024)
-    with pytest.raises(worker_mod.WireSlowError) as ei:
-        worker_mod._read_body(resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True)
-    assert len(seen) == 5, f"快窗把判据关掉了（只判了 {len(seen)} 次）"
-    # 样本是**窗内**字节（不是累计），且真实剩余显式传入
-    assert [s[0] for s in seen] == [1024] * 5
-    assert all(s[3].get("remaining", 0) > 0 for s in seen)
-    # 作废的只有「到第二窗判慢」那一刻收到的字节
-    assert ei.value.bytes_read == 5 * 1024
-
-
-def test_a_single_slow_window_does_not_reroll(monkeypatch) -> None:
-    """迟滞的反面：一个窗口的坑（抖动 / 重连后的 TCP 慢启动）不该触发换连接。"""
+    """★ R2′：快窗不关闭判据，连续两个慢窗才断；窗口字节不是累计值。"""
     monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
     monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
     monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
-    seen = _stub_decision(monkeypatch, [True, False, True, False])  # 从不连续两窗慢
-    resp = _DripResp(chunks=10, size=1024)
-    out = worker_mod._read_body(resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True)
-    assert len(out) == 10 * 1024
-    assert len(seen) >= 3, f"判据又只跑了一次就关（{len(seen)} 次）"
+    fast = 256 * 1024
+    slow = 256
+    total = 8 * 1024 * 1024
+    resp = _DripResp([fast, fast, fast, slow, slow], total=total)
+    with pytest.raises(worker_mod.WireSlowError) as ei:
+        worker_mod._read_body(resp, idle_timeout=45.0, total_timeout=300.0, allow_reroll=True)
+    assert ei.value.bytes_read == 3 * fast + 2 * slow
+    assert ei.value.rate == pytest.approx(float(slow))
+    assert ei.value.remain_sec > worker_mod.WIRE_REROLL_BUDGET_SEC
+
+
+@pytest.mark.usefixtures("_fresh_rate_reference")
+def test_a_single_slow_window_does_not_reroll(monkeypatch) -> None:
+    """迟滞的反面：孤立慢窗不触发；快窗重置后再次出现的慢窗对仍须触发。"""
+    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
+    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
+    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
+    fast = 256 * 1024
+    slow = 256
+    isolated = [slow, fast, slow, fast]
+    out = worker_mod._read_body(
+        _DripResp(isolated), idle_timeout=45.0, total_timeout=300.0, allow_reroll=True
+    )
+    assert len(out) == sum(isolated)
+
+    later_pair = [slow, fast, slow, slow]
+    total = 8 * 1024 * 1024
+    with pytest.raises(worker_mod.WireSlowError) as ei:
+        worker_mod._read_body(
+            _DripResp(later_pair, total=total),
+            idle_timeout=45.0,
+            total_timeout=300.0,
+            allow_reroll=True,
+        )
+    assert ei.value.bytes_read == sum(later_pair)
+    assert ei.value.rate == pytest.approx(float(slow))
 
 
 def test_timeout_error_carries_the_bytes_already_received() -> None:

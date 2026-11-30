@@ -16,7 +16,7 @@ weights_client / runtime / log / proc）· `biz.batch_plan` · `remote.weights_s
   * 本模块（执行器那一侧）：`log`（单元开始/收尾行）· `TOOLCHAIN`（节点版本门的本机值，
     经 `common.proc.Toolchain` 端口）·
     `BatchStore`（台账写点）· `RECOVER_PING_SEC` / `NO_CONSUMER_GRACE_SEC` / `NODE_RECOVERY_TRIES`。
-  * `trainer.batch_lanes`（机器那一侧）：`log` · `_record_agent_meta` · `run_local_eval_game` ·
+  * `trainer.batch_lanes`（机器那一侧）：`log` · `record_agent_meta` · `run_local_eval_game` ·
     `BUSY_BACKOFF_CAP_SEC` / `STUCK_GRACE_SEC`。
   打在错的家 = **静默空操作**（名字还在、没人读）⇒ `tests/trainer/test_batch_runner_split.py`
   按「谁裸名读、谁必须绑定」逐名判，两边都算。
@@ -86,6 +86,25 @@ def _heartbeat(**patch: object) -> None:
             "eval_heartbeat:batch",
             f"批评估心跳没写成：{e!r}——console 的 runner_state 会停在旧值",
         )
+
+
+@dataclass(frozen=True, kw_only=True)
+class BatchDispatchSpec:
+    """`maybe_dispatch_batch` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`rl_path`（学生权重）与 `traj_dir`（落盘根）相邻 —— 互换后 B 层拿目录当权重
+    路径，`None` 的语义（god 策略不吃权重）也让这次错位看起来像「合法配置」；`run_id` 与
+    `it` 互换后批的归属写到别的轮次（`claim` 按轮次去重，等于悄悄重跑）。
+    """
+
+    bun: str
+    rl_path: str | None
+    traj_dir: Path
+    args: object
+    cfg: dict
+    run_id: str
+    it: int
+    window_event: threading.Event | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -35,14 +35,17 @@ from common.protocol import (
     ROLE_HEADER,
     ROLE_HEADER_VALUE,
     ProtocolError,
+    normalize_manifest,
 )
-from hub.server import _HubQueue, make_server
+from hub.queue import make_hub_queue
+from hub.server import make_server
+from hub.store import make_job_store
 from remote import worker as W
 from tests.helpers.http_server import serve_fast
-from tests.hub.test_role_routing import OFF_JID, _manifest, _store
-from tests.remote.test_worker_bun_precheck import _job as _worker_job
+from tests.helpers.hub_server import mini_manifest
+from tests.helpers.run_fixtures import run_manifest
+from tests.hub.test_role_routing import OFF_JID
 from trainer.loop_round_steps import RoundSteps
-from trainer.loop_steps import TrainingSteps
 from worker.loop_round import (
     COLLECT_HELD,
     COLLECT_LOCAL,
@@ -62,6 +65,38 @@ TOKEN = "sekret"
 PROD_DIRS = ("trainer", "biz", "remote")
 #: 根目录上的两块生产代码（与 `trainer/`、`biz/` 同级，别漏）。
 PROD_FILES = ("trainer/run_rl.py", "common/distribution.py")
+
+
+def _store(tmp_path: Path):
+    return make_job_store(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+
+
+def _worker_job() -> dict:
+    manifest = run_manifest()
+    manifest.update(
+        runId="run-buncheck",
+        mb=8,
+        rollout={
+            "argv": [
+                [
+                    "tools/sim/export-rl-rollout.ts",
+                    "--out",
+                    "w0",
+                    "--weights",
+                    "w0/weights.json",
+                    "--stages",
+                    "3",
+                    "--seeds",
+                    "11",
+                ]
+            ],
+            "wver": "w" * 64,
+            "workers": 1,
+            "game_timeout_sec": 0.0,
+            "bun": "bun",
+        },
+    )
+    return {"job_id": manifest["job_id"], "manifest": normalize_manifest(manifest)}
 
 
 def _prod_sources() -> dict[str, str]:
@@ -140,18 +175,18 @@ def test_run_manifest_is_published_from_exactly_one_place_with_export_path() -> 
     assert calls == ["trainer/loop_remote_job.py"], f"多出一个造 kind=run manifest 的生产点：{calls}"
 
 
-def test_publish_choke_point_refuses_a_run_queue_job_loudly(tmp_path: Path) -> None:
+def test_publish_choke_point_refuses_a_run_queue_job_loudly() -> None:
     """发布咽喉点：`plan_bytes` 而无 `export_path` ⇒ SystemExit，且**指路取包链**。
 
     为什么必须是**当场**拒：老行为是发出去、然后等 8h（`RUN_WAIT_DEFAULT_SEC`），而队列里
     已经没有消费者（`worker.py` 拒收 kind=run）⇒ 本机会静默白等一整段。症状（队列不降、
     没人报错）恰恰是最难查的那类。
     """
-    steps: Any = TrainingSteps.__new__(TrainingSteps)
-    steps.args = SimpleNamespace()
-    steps._traj_dir = tmp_path
+    from trainer.loop_remote_job import RemoteJob
+
+    job = RemoteJob(SimpleNamespace(args=SimpleNamespace()))
     with pytest.raises(SystemExit) as ei:
-        steps._remote_ppo_publish(1, None, plan_bytes=b"{}", export_path=None)
+        job._remote_ppo_publish(1, None, plan_bytes=b"{}", export_path=None)
     msg = str(ei.value)
     assert "退役" in msg and "battle.offline.ipynb" in msg, msg
     assert "--export-bundle" in msg, "拒绝消息必须给出本机此刻该走的那条路（任务包）"
@@ -180,7 +215,7 @@ def test_worker_refuses_a_run_kind_job_before_any_download(
             W.RunJobSpec(
                 base_url="http://hub",
                 token="tok",
-                job=_worker_job("run"),
+                job=_worker_job(),
                 work_dir=tmp_path,
             )
         )
@@ -437,7 +472,7 @@ def test_retired_run_source_is_tolerated_not_bricked(monkeypatch: pytest.MonkeyP
     from trainer import loop_transport as lt
 
     lines: list[str] = []
-    monkeypatch.setattr(lt, "_RETIRED_SOURCE", lt.WarnOnce())  # 每个用例一份干净的去重桶
+    monkeypatch.setattr(lt, "RETIRED_SOURCE", lt.WarnOnce())  # 每个用例一份干净的去重桶
     monkeypatch.setattr(common_log, "log", lines.append)
 
     # CLI 与 rl-config 两条入口都要容忍（一条拒启就够 brick 一门课）
@@ -474,7 +509,7 @@ def test_explicit_rollout_src_declares_restore_unsupported(
     from trainer import loop_transport as lt
 
     lines: list[str] = []
-    monkeypatch.setattr(lt, "_RESTORE_UNSUPPORTED", lt.WarnOnce())
+    monkeypatch.setattr(lt, "RESTORE_UNSUPPORTED", lt.WarnOnce())
     monkeypatch.setattr(common_log, "log", lines.append)
 
     args = SimpleNamespace(rollout_src="node", run_iters=0, course_path="curricula/c5-gae.jsonc")
@@ -500,8 +535,10 @@ def test_hub_readout_names_the_unclaimable_offline_residue(tmp_path: Path) -> No
     这类项今天只可能来自「盘上遗留 / 手写参数 / 混部期旧 hub」——本机已不再发它、也不再等它。
     """
     store = _store(tmp_path)
-    store.publish(OFF_JID, _manifest(OFF_JID, kind="run"), b"PK\x03\x04fake")
-    hub = _HubQueue({"c5-gae": store}, order=["c5-gae"])
+    store.publish(
+        OFF_JID, mini_manifest(job_id=OFF_JID, it=1, epochs=1, kind="run"), b"PK\x03\x04fake"
+    )
+    hub = make_hub_queue({"c5-gae": store}, order=["c5-gae"])
 
     r = hub.offline_disk_readout()
     assert r["recent_n"] == 0 and r["last_seen_ago"] is None, "还没人报过名"
@@ -517,7 +554,7 @@ def test_hub_readout_names_the_unclaimable_offline_residue(tmp_path: Path) -> No
 
 def test_queue_state_carries_the_offline_disk_readout(tmp_path: Path) -> None:
     """`/admin/queue` 的体里必须有它（否则读数只活在测试里 = 没人看得见）。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = make_hub_queue({}, discover_root=tmp_path)
     assert "offline_disk" in hub.queue_state()
 
 
@@ -526,7 +563,7 @@ def test_offline_face_registers_the_disk_identity(tmp_path: Path) -> None:
 
     这是「本环境有没有离线盘」唯一的报到面：跑 `battle.offline.ipynb` 的机器不碰 `/jobs/*`。
     """
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = make_hub_queue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -652,8 +689,10 @@ def test_remote_iter_skips_the_round_instead_of_killing_the_course(
 
     lines: list[str] = []
     monkeypatch.setattr(drive, "log", lines.append)
+    from trainer.loop_remote_drive import RemoteDrive
+
     host: Any = SimpleNamespace(args=SimpleNamespace(target_transitions=24576))
-    assert drive.TrainingRemoteDrive._remote_iter(host, 1, []) == ROUND_SKIP
+    assert RemoteDrive(host).remote_iter(1, []) == ROUND_SKIP
     assert lines, "冲突必须响亮地喊一声（ERROR 行）——静默跳过等于把配置错藏起来"
 
 

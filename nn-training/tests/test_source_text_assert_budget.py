@@ -630,10 +630,13 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 宿主的 `land_collect`）在 `tests/trainer/test_loop_volume_split.py` 新增一条 AST 形状判据
 #: （混入里零 Store、落位点恰好 6 处、宿主入口恰好写两个槽、Dispatcher 走同一入口）——
 #: 被测物是「还有没有第二条写路径」，没有运行期出口（第二条写路径照样能跑）。
+#: 2026-11-28 再抬口径 A 到 **1542**（+1，实测）：P0-1 第十三刀把四叶 Guard 混入迁成协作对象，
+#: 结构守卫新增「共享根只保留五个 sink」的成员闭集断言；运行期行为由真实 GuardHost 用例覆盖。
 #: 2026-11-29 再抬到 **1545**（+4，实测）：`intent_target=defense` 的本机 eval 命令判据
 #: （`--policy hier-option` / `--intent-weights` 指向同一快照 / nearest 不拼 `--target-mode` /
 #: defense 拼）——被测物是 argv 形状，没有运行期出口（flag 漏拼只会让评估跑错臂，
 #: `run_local_eval_game` 照样返回）。
+#: 2026-11-30 合入 origin 37 提交后实测 **1545**（两条线的文本判据合并后净 +3）。
 BASELINE_FORM = 1545
 BASELINE_SRC = 1278
 

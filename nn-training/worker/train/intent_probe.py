@@ -271,8 +271,8 @@ def _build_report(
 
 
 @dataclass(frozen=True)
-class _Split:
-    """一个数据划分（train / val）拼好的整块张量（`_load_split` 的返回）。"""
+class Split:
+    """一个数据划分（train / val）拼好的整块张量（`load_split` 的返回）。"""
 
     obs: np.ndarray
     scal: np.ndarray
@@ -283,8 +283,8 @@ class _Split:
 
 
 @dataclass(frozen=True)
-class _TrainSet:
-    """采样后的训练张量 + 注入特征（`_sample_train` 的返回）。"""
+class TrainSet:
+    """采样后的训练张量 + 注入特征（`sample_train` 的返回）。"""
 
     obs: np.ndarray
     scal: np.ndarray
@@ -292,7 +292,7 @@ class _TrainSet:
     inj: np.ndarray | None
 
 
-def _index_shards(
+def index_shards(
     roots: list[str], rng: np.random.RandomState, val_frac: float
 ) -> tuple[list[str], list[int], list[int], list[int]]:
     """索引各数据根下的 shards 并**按局**切 train/val（同局相邻帧不跨集）。
@@ -314,7 +314,7 @@ def _index_shards(
         print(f"[probe] no shards under {roots}", file=sys.stderr)
         sys.exit(1)
     if len(shards) < 2:
-        # 按局切分至少需要 2 个 shard；否则 train 划分必空，会在 `_load_split`
+        # 按局切分至少需要 2 个 shard；否则 train 划分必空，会在 `load_split`
         # 的 `np.concatenate([])` 处抛一句看不懂的 ValueError。
         sys.exit(
             f"[probe] 只有 {len(shards)} 个 shard（val_frac={val_frac}）"
@@ -330,9 +330,9 @@ def _index_shards(
     return shards, shard_roots, train_shards, val_shards
 
 
-def _load_split(
+def load_split(
     shards: list[str], indices: list[int], shard_roots: list[int], max_train: int
-) -> _Split:
+) -> Split:
     """把若干 shard 的 npy 按序拼成一块（`max_train` > 0 时按 1.5 倍设内存上限）。"""
     obs_l: list[np.ndarray] = []
     sc_l: list[np.ndarray] = []
@@ -363,7 +363,7 @@ def _load_split(
             if os.path.exists(sj)
             else np.full((o.shape[0], 9), -1.0, dtype=np.float32)
         )
-    return _Split(
+    return Split(
         obs=np.concatenate(obs_l),
         scal=np.concatenate(sc_l),
         intent=np.concatenate(in_l).astype(np.int64),
@@ -373,7 +373,7 @@ def _load_split(
     )
 
 
-def _inject_features(intent: np.ndarray) -> np.ndarray:
+def inject_features(intent: np.ndarray) -> np.ndarray:
     """teacher-forced 注入特征：(prev one-hot(8), duration) 拼成一列块。"""
     onehot, dur = build_injection(intent)
     # dtype 必须交给 concatenate：`build_injection` 的返回值 dtype 是 Any，
@@ -381,16 +381,16 @@ def _inject_features(intent: np.ndarray) -> np.ndarray:
     return np.concatenate([onehot, dur[:, None]], axis=1, dtype=np.float32)
 
 
-def _sample_train(
-    split: _Split, inj: np.ndarray | None, args, rng: np.random.RandomState
-) -> _TrainSet:
+def sample_train(
+    split: Split, inj: np.ndarray | None, args, rng: np.random.RandomState
+) -> TrainSet:
     """按混合上限与每类配额采样训练帧，注入特征按同一下标同步筛。
 
     注入特征**必须先于任何子采样构建**（P2-6c，2026-09-02 修复）：
     `build_injection` 依赖序列顺序（prev = seq[i-1]、dur 连续计数），而
     max_train / quota 采样都是乱序选取——在乱序后的 intent 上重建会把「上一帧」变成
     「随机他帧」（旧实现，探针结论不可信）。全量有序构建 → 按采样 sel 同步取行。
-    `_load_split` 输出在 shard 内部保持帧序，跨 shard 边界的 prev 断裂是既有的近似
+    `load_split` 输出在 shard 内部保持帧序，跨 shard 边界的 prev 断裂是既有的近似
     （注释已承认 per-shard 重建不可行，探针只测特征增益）。
     """
     xo, xs, xi, xb, xr = split.obs, split.scal, split.intent, split.bucket, split.root
@@ -428,10 +428,10 @@ def _sample_train(
         avail = xinj[:, 0] >= 0  # 有 self_inj 的帧
         mask = avail & (rng.rand(len(xi)) < args.ss_eps)
         inj = np.where(mask[:, None], xinj, inj)
-    return _TrainSet(obs=xo, scal=xs, intent=xi, inj=inj)
+    return TrainSet(obs=xo, scal=xs, intent=xi, inj=inj)
 
 
-def _fit(model: IntentProbeNet, train: _TrainSet, args) -> None:
+def fit_probe(model: IntentProbeNet, train: TrainSet, args) -> None:
     """CE 训练 intent 头（enemy/anchor 头保持随机初始化，留给 M8 接管）。"""
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     ce = nn.CrossEntropyLoss()
@@ -463,7 +463,7 @@ def _fit(model: IntentProbeNet, train: _TrainSet, args) -> None:
         )
 
 
-def _predict_val(model: IntentProbeNet, split: _Split, inj: np.ndarray | None) -> np.ndarray:
+def predict_val(model: IntentProbeNet, split: Split, inj: np.ndarray | None) -> np.ndarray:
     """对 val 划分批量前向，返回逐帧 argmax 预测。"""
     model.eval()
     preds = []
@@ -485,16 +485,16 @@ def main() -> None:
     rng = np.random.RandomState(args.seed)
 
     # ---- 索引 shards，按局切分 train/val（多数据根合并训练，shards[i] 为完整路径）----
-    shards, shard_roots, train_shards, val_shards = _index_shards(
+    shards, shard_roots, train_shards, val_shards = index_shards(
         args.data, rng, args.val_shard_frac
     )
-    train_split = _load_split(shards, train_shards, shard_roots, args.max_train)
-    # 注入特征先于任何子采样构建（理由见 `_sample_train`）。
-    train_inj = _inject_features(train_split.intent) if args.inject else None
-    train = _sample_train(train_split, train_inj, args, rng)
+    train_split = load_split(shards, train_shards, shard_roots, args.max_train)
+    # 注入特征先于任何子采样构建（理由见 `sample_train`）。
+    train_inj = inject_features(train_split.intent) if args.inject else None
+    train = sample_train(train_split, train_inj, args, rng)
 
-    val_split = _load_split(shards, val_shards, shard_roots, args.max_train)
-    val_inj = _inject_features(val_split.intent) if args.inject else None
+    val_split = load_split(shards, val_shards, shard_roots, args.max_train)
+    val_inj = inject_features(val_split.intent) if args.inject else None
 
     print(
         f"[probe] shards={len(shards)} (train {len(train_shards)} / val {len(val_shards)}) "
@@ -511,7 +511,7 @@ def main() -> None:
     model = IntentProbeNet(NetSpec(h=args.h, d=args.d), inject=args.inject).to(
         torch.device("cpu")
     )
-    _fit(model, train, args)
+    fit_probe(model, train, args)
 
     # M5：保存全尺寸权重（intent_net 导出格式，含主干 shape 断言 + 三头）。
     if args.save:
@@ -519,7 +519,7 @@ def main() -> None:
         print(f"[probe] weights saved -> {args.save}", file=sys.stderr)
 
     # ---- 评估：overall + 三桶 acc vs majority 余量 ----
-    pred = _predict_val(model, val_split, val_inj)
+    pred = predict_val(model, val_split, val_inj)
 
     report = _build_report(
         vi=val_split.intent,

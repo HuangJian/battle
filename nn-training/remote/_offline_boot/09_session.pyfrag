@@ -84,17 +84,24 @@ def _log_wait_rows(tasks: list[dict], log: Callable[[str], None]) -> None:
         log("不可领：" + "、".join(f"{_blocked_note(t)}" for t in wait_rows))
 
 
-def resolve_courses(
-    cfg: dict,
-    creds: dict,
-    log: Callable[[str], None],
-    *,
-    served: dict[str, str] | None = None,
-    probe: dict | None = None,
-    skip: set[str] | None = None,
-    worker: str = "",
-    holds: dict | None = None,
-) -> tuple[list[dict], list[dict], list[dict]]:
+
+class CoursesAsk(NamedTuple):
+    """`resolve_courses` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`served` 与 `probe` 相邻（已跑的课 vs 探活读数）——互换后清单去重读成
+    「不可达」；`skip` 与 `holds` 互换让「本会话放弃的课」变成租约表。
+    """
+
+    cfg: dict
+    creds: dict
+    log: Callable[[str], None]
+    served: dict[str, str] | None = None
+    probe: dict | None = None
+    skip: set[str] | None = None
+    worker: str = ""
+    holds: dict | None = None
+
+def resolve_courses(spec: CoursesAsk) -> tuple[list[dict], list[dict], list[dict]]:
     """本次要跑的课 → `([{"course", "pack_sha256", "kind"}], blocked, manifest)`。
 
     `picks` = 要跑的课；`kind` 区分 `rl` / `bc`（云机据它选 claim 课程还是 drain BC job）。
@@ -122,6 +129,10 @@ def resolve_courses(
     之后不再每轮刷一个必然失败的端点。`holds` 同形（`{"mine": [课…]}`）：★M5 的 BC
     前置闸读它（「本盘还带着课程 hold 吗」——Q5 的 hold×BC 互斥）。
     """
+
+    cfg, creds, log = spec.cfg, spec.creds, spec.log
+    served, probe = spec.served, spec.probe
+    skip, worker, holds = spec.skip, spec.worker, spec.holds
     explicit = BOOT.load_deliverable().requested_courses(cfg)
     if explicit:
         # 点名腿先按 RL 算；`run()` 会用 `_explicit_kinds` 查一次清单覆盖它。

@@ -24,7 +24,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import common.distribution
 from common.log import log
@@ -34,9 +34,9 @@ from trainer.loop_hold import course_hold_facts
 from trainer.loop_steps import (
     BundleExportedError,
     SmokeVoidRoundError,
-    _rollout_source,
-    _run_segment_iters,
     node_volume_conflict,
+    rollout_source,
+    run_segment_iters,
 )
 from trainer.rollout_phase import join_precollect_child, precollect_ready, spawn_next_collect
 from worker.config import course_key_of, global_corpus_fmt, resolve_course_quota
@@ -67,6 +67,9 @@ from worker.loop_round import (
     resolve_collect,
 )
 from worker.loop_tasks import ROUND_TASKS
+
+if TYPE_CHECKING:
+    from trainer.loop_ledger import IterLedgerView
 
 #: 被接管课的**唯一**执行者指路（日志/报错共用一句，免得几处各写一份说法）。
 #: 背景：半离线整段腿（发一份 `kind=run` 队列项、本机等 8h）2026-09-25 退役；
@@ -113,33 +116,34 @@ class RoundSteps:
     #: 写成 `Any` 又要抬 `tests/golden/any_baseline.json`。⇒ 统一走 `getattr(self, …, None)`
     #: （未走 `_setup` 的替身拿到的就是 None，锚点跳过）。
     _course_fp: Any
-    _last_dist_cfg: Any
+    _last_dist_cfg: dict | None
     _collect_child: Any
     #: 收工原因（★2026-10-15）：本文件是 `_leg_abort` 的唯一读点 ⇒ 在这里兜底记因
     #: （`self._stop_cause or "leg_abort"`，先到先得）；初值在组合根 `TrainingLoop.__init__`。
-    _stop_cause: Any
-    _stop_detail: Any
+    _stop_cause: str
+    _stop_detail: str
     _hot_reload_course: Any
     _course_iter: Any
     # 随基类继承而来、**不**在这里声明为 `Any` 的那些（声明会遮住基类实现，mypy 也会报不兼容）：
     #   · 动态采集的四个入口（`_iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
     #     / `_volume_topup`）—— 基类 `TrainingVolume`（`trainer/loop_volume.py`，S4 第十八刀）
-    #   · 本轮派发与让位（`_rollout_phase` / `_eval_on_round` /
+    #   · 本轮派发与让位（`rollout_phase` / `_eval_on_round` /
     #     `_evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
     #   本轮目录与产出健康（`_prepare_iter_dir` / `_check_quota_incident`）自 2026-11-28（P0-1）
     #   起**不再**是基类：住在协作对象 `trainer/loop_iter_dir.py::IterWorkspace`，本类经组合根
     #   上的一行转发壳调用（`self` 在组合实例上解析，与搬家前逐字相同）。
     # P0-1 第四刀：派发簇的三条手现在是组合根上的壳 ⇒ 本类按「借来的方法」声明（mypy 可见）。
-    _rollout_phase: Callable[..., None]
+    rollout_phase: Callable[..., None]
     _eval_on_round: Callable[[int], bool]
     _evalboard_yield: Callable[[], None]
     _evalboard_idle: Any
     _export_offline_bundle: Any
     _remote_iter: Any
-    #: in-loop 评估链的入口（`_join_eval` / `_drain_pending_eval` 同簇）——独立实现住在
-    #: `trainer/loop_eval.py::TrainingEval`（S4 第十七刀）。
+    #: in-loop 评估链的组合根入口（`_join_eval` / `_drain_pending_eval` 同簇）——实现在
+    #: `trainer/loop_eval.py::EvalSupport`，经组合根一行壳调用。
     _dispatch_delayed_eval: Any
     _log_report: Any
+    iter_ledger: Callable[[], IterLedgerView]
     #: 远端 PPO 的三相驱动（实现在 `TrainingSteps`）：`None` = 已收口，否则 = 让位/停车。
     _remote_ppo_step: Callable[[RoundContext], StepResult | None]
     #: 接管等待的**去重文案**（★M2；声明在 `loop_core` 的构造器里）。
@@ -178,13 +182,9 @@ class RoundSteps:
     _node_rollout_sec: float | None
     _spawned_early: Any
     _stream_meta: Any
-    _agg: Any
     _report: dict
-    _total_steps: int
     _train_sec_total: float
     _train_samples_total: float
-    _ppo_sec: float
-    _ppo_cloud_sec: float
     #: R2a：写入账本后把事件并入 `LedgerView` 的钩子（实现在 TrainingGuards）。
     _ledger_apply: Any
 
@@ -314,8 +314,8 @@ class RoundSteps:
         # ★M2（plan/worker-type-dispatch-model §3-M2）：「被接管」不再是配置声明，而是**每轮
         #   边界问一次事实**（`trainer/loop_hold.course_held`：hub 直问 ∨ 控制文件缓存；
         #   ≤3s、异常全消化）——这是本模块唯一新增的轮边界 IO。
-        src = _rollout_source(args)
-        ctx.seg = _run_segment_iters(args)
+        src = rollout_source(args)
+        ctx.seg = run_segment_iters(args)
         # ★★ A2（2026-11-17，plan/replay-corpus.plan.md §2）：**语料格式在轮边界裁决一次**。
         # 判据不是"用户想要什么"，而是"rollout 与 PPO 是否同一台机器"——
         #   · `kind=ppo`（本机/节点 rollout → **远端** PPO）：语料要上路 ⇒ replay 有收益；
@@ -422,7 +422,11 @@ class RoundSteps:
         #   即恢复课程自己声明的值（`_corpus_fmt_req` 始终存**课程请求**，不被全局污染）。
         g = global_corpus_fmt()
         req = g if g in ("full", "replay") else base
-        if g in ("full", "replay") and g != base and g != getattr(self, "_corpus_fmt_global_note", ""):
+        if (
+            g in ("full", "replay")
+            and g != base
+            and g != getattr(self, "_corpus_fmt_global_note", "")
+        ):
             self._corpus_fmt_global_note = g
             log(f"[run_rl] 语料格式：控制台全局档 {g} 压过课程请求 {base}")
         same_machine = src == "node" or bool(getattr(args, "export_bundle", ""))
@@ -538,14 +542,14 @@ class RoundSteps:
 
         · `node`（整轮上云）：发 kind=iter job，本机不采样；
         · `local`（默认）：配额课程走**连续配额采集**（2026-09-19 VOLUME_RULE_V2，它自己
-          实时读账本派批 + 软停 + 采纳报告，离散补波因此退役）；否则本机 `_rollout_phase`；
+          实时读账本派批 + 软停 + 采纳报告，离散补波因此退役）；否则本机 `rollout_phase`；
         · `held`（本课被接管）：**不该走到这里**——上一步（`step_course_iter`）已让本轮以
           `ROUND_HELD_EXIT` 收官。真走到这里 = 步骤被改动过，**响亮报错**而不是静默退化成
           「本机自己采样」（那会与云机取包链双跑）。
         """
         it = ctx.it
         # 每轮清零：上一轮的 greedy plan/stats/report 不得影响本轮发布
-        #（held 分支不跑采集，但发布相位仍会读这三个槽位）。
+        # （held 分支不跑采集，但发布相位仍会读这三个槽位）。
         self.volume.reset_greedy()
         # 2026-11-10：greedy 采集已做成全节点能力（队列 / kind=iter / 半离线都带
         # --teacher-argmax），不再按 collect_mode 拒绝。node 分支的整轮编排由
@@ -606,7 +610,7 @@ class RoundSteps:
                 # target/cap；课程 volume 块保持原样。
                 self._volume_collect_greedy(it, ctx.dist_cfg)
             else:
-                self._rollout_phase(
+                self.rollout_phase(
                     it,
                     ctx.pairs,
                     ctx.dist_cfg,
@@ -726,11 +730,12 @@ class RoundSteps:
         """
         args = self.args
         it = ctx.it
+        ledger = self.iter_ledger()
         self._record_iteration(it)
         self._check_quota_incident(it)
-        self._train_sec_total += float(self._ppo_cloud_sec or self._ppo_sec or 0.0)
+        self._train_sec_total += float(ledger.ppo_cloud_sec or ledger.ppo_sec or 0.0)
         self._train_samples_total += float(
-            (self._report or {}).get("totalSamples") or self._total_steps or 0.0
+            (self._report or {}).get("totalSamples") or ledger.total_steps or 0.0
         ) * float(getattr(args, "epochs", 1) or 1)
         # M1c：每 iter 指标统计落盘（非致命）
         self._write_iter_stats(it)
@@ -760,7 +765,7 @@ class RoundSteps:
         ④ G5 每轮预算兜底（`max_hours` 只在评估轮经门被查，非评估轮会过冲——到顶立即停车）。
         """
         it = ctx.it
-        if self._agg is not None and self._breaker(it):
+        if self.iter_ledger().agg is not None and self._breaker(it):
             return finish(ROUND_STOP)
         if self._stop_loss(it, ctx.eval_rec):
             return finish(ROUND_STOP)

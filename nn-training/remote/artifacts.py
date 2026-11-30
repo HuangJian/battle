@@ -48,6 +48,7 @@ import os
 import time
 import zipfile
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +78,7 @@ def weights_archive_root() -> Path:
     """
     raw = os.environ.get(WEIGHTS_ARCHIVE_ROOT_ENV, "")
     return Path(raw) if raw else WEIGHTS_ARCHIVE_ROOT
+
 
 # 本模块此前自留一份 `sha256_file` / `sha256_bytes`，注释理由是「不依赖 common.distribution 的
 # 导入，纯 stdlib（云端产物目录也可能被单独搬运）」。诉求成立，落点换成 `common.hashing`
@@ -117,16 +119,16 @@ def resolve_artifact_dir(
 ) -> Path:
     """产物根目录（显式 > 环境变量 > **本地盘** > Kaggle > Colab(Drive 优先) > 工作目录）。
 
-   顺序刻意如此：**显式永远赢**（自建节点/本机演练），其次 `BATTLE_ARTIFACT_DIR`，再次
-    **节点本地盘**（2026-10-14，`plan/offline-local-disk-first` §3.2：产物默认落本地盘，
-    网络盘只在回传失败时作备份），之后才是 Kaggle（官方 output 目录是唯一能一键下载的位置），
-   最后是 Colab 的 Drive（挂载可能失败——那时退回 `/content`，人用 `files.download` 拿）。
+    顺序刻意如此：**显式永远赢**（自建节点/本机演练），其次 `BATTLE_ARTIFACT_DIR`，再次
+     **节点本地盘**（2026-10-14，`plan/offline-local-disk-first` §3.2：产物默认落本地盘，
+     网络盘只在回传失败时作备份），之后才是 Kaggle（官方 output 目录是唯一能一键下载的位置），
+    最后是 Colab 的 Drive（挂载可能失败——那时退回 `/content`，人用 `files.download` 拿）。
 
-   ⚠ **本函数的默认分支不是拍板-1 的生效点**（评审 P0-1）：生产路径上恒有**显式**
-   `--artifacts`（`remote/offline_boot.build_run_argv` 无条件传），而显式永远赢 ⇒ 本地优先
-   这一档只是「无显式」时的**兜底**（唯一走默认分支的 `kind=run` 节点腿已退休，见
-   `remote/worker.py`）。生效点在 `offline_deliverable.resolve_local_root`（拆两个根）。
-   """
+    ⚠ **本函数的默认分支不是拍板-1 的生效点**（评审 P0-1）：生产路径上恒有**显式**
+    `--artifacts`（`remote/offline_boot.build_run_argv` 无条件传），而显式永远赢 ⇒ 本地优先
+    这一档只是「无显式」时的**兜底**（唯一走默认分支的 `kind=run` 节点腿已退休，见
+    `remote/worker.py`）。生效点在 `offline_deliverable.resolve_local_root`（拆两个根）。
+    """
     e = os.environ if env is None else env
     if explicit:
         return Path(explicit).expanduser()
@@ -236,7 +238,9 @@ def weights_fps(root: Path, it: int, prefer: str = "") -> Iterator[str]:
         yield prefer
     for name in ("weights.json", "weights.delta"):
         try:
-            yield sha256_bytes((root / f"{ArtifactStore.IT_PREFIX}{int(it):03d}" / name).read_bytes())
+            yield sha256_bytes(
+                (root / f"{ArtifactStore.IT_PREFIX}{int(it):03d}" / name).read_bytes()
+            )
         except OSError:
             continue
 
@@ -456,9 +460,10 @@ class ArtifactStore:
         try:
             # ★ 2026-10-30：每次 write syscall ~100ms（真机 dd 32×1MiB=3.13s）⇒ 加大写缓冲，
             #   zip 的成员写从「几十次 syscall」压到「一两次」。字节不变（同一 zipfile 实现）。
-            with open(self.root / self.LATEST_ZIP, "wb", buffering=1 << 20) as fh, zipfile.ZipFile(
-                fh, "w", zipfile.ZIP_DEFLATED
-            ) as z:
+            with (
+                open(self.root / self.LATEST_ZIP, "wb", buffering=1 << 20) as fh,
+                zipfile.ZipFile(fh, "w", zipfile.ZIP_DEFLATED) as z,
+            ):
                 z.writestr("metrics_row.json", json.dumps(entry, ensure_ascii=False, indent=1))
                 for p in (self.weights_path(it), self.opt_path(it)):
                     if p.exists():
@@ -541,10 +546,10 @@ class ArtifactStore:
 ====================================
 
 run_id      : {self.run_id}
-计划区间    : it{plan.get('start_it')} → it{plan.get('end_it')}（课程预算 iters_total={plan.get('iters_total')}）
+计划区间    : it{plan.get("start_it")} → it{plan.get("end_it")}（课程预算 iters_total={plan.get("iters_total")}）
 计划 sha256 : {plan_sha256}
-代码 commit : {manifest.get('commit', '')}
-课程指纹    : course_fp={manifest.get('course_fp', '')[:16]}… corpus_fp={str(manifest.get('corpus_fp', ''))[:16]}…
+代码 commit : {manifest.get("commit", "")}
+课程指纹    : course_fp={manifest.get("course_fp", "")[:16]}… corpus_fp={str(manifest.get("corpus_fp", ""))[:16]}…
 
 本目录里有什么
 --------------
@@ -621,7 +626,7 @@ LEDGER_FIELDS: tuple[tuple[str, str, str | tuple[str, ...]], ...] = (
     ("sampling_profile", "row", "sampling_profile"),
     ("volume_stage_stats", "row", "volume_stage_stats"),
     # greedy 语料账（2026-11-11，plan/greedy-offline-autonomous）：本机腿由
-    # `trainer/loop_steps.write_iteration` 写，云机腿由 `remote/plan_run._row_extra` 写。
+    # `trainer/loop_ledger.write_iteration` 写，云机腿由 `remote/plan_run._row_extra` 写。
     # 不搬这三键 ⇒ 自主腿的 greedy 采集在控制台/`worker/resume` 里完全不存在
     # （same 键名，两腿同一解析器）。
     ("greedy_quota_stats", "row", "greedy_quota_stats"),
@@ -682,28 +687,34 @@ def _ledger_time(ts: object) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", t)
 
 
-def metrics_row(
-    *,
-    agg: Mapping[str, Any],
-    report: Mapping[str, Any] | None,
-    wall_sec: float,
-    ppo_sec: float = 0.0,
-    rollout_sec: float = 0.0,
-    steps: int = 0,
-    chunks: int = 0,
-    extra: Mapping[str, Any] | None = None,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class MetricsRowSpec:
+    """`metrics_row` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    agg: Mapping[str, Any]
+    report: Mapping[str, Any] | None
+    wall_sec: float
+    ppo_sec: float = 0.0
+    rollout_sec: float = 0.0
+    steps: int = 0
+    chunks: int = 0
+    extra: Mapping[str, Any] | None = None
+
+
+def metrics_row(spec: MetricsRowSpec) -> dict:
     """一行账本（**只记人/复盘需要的**：训练指标 + 采集口径 + 墙钟）。
 
     刻意不塞 payload/原件：账本是给人看曲线的，体积要能承受几十上百轮。
     """
+    agg = spec.agg
+    report = spec.report
     row: dict[str, Any] = {
         "agg": {k: float(v) for k, v in (agg or {}).items()},
-        "wall_sec": round(float(wall_sec), 2),
-        "ppo_sec": round(float(ppo_sec or 0.0), 2),
-        "rollout_sec": round(float(rollout_sec or 0.0), 2),
-        "steps": int(steps or 0),
-        "chunks": int(chunks or 0),
+        "wall_sec": round(float(spec.wall_sec), 2),
+        "ppo_sec": round(float(spec.ppo_sec or 0.0), 2),
+        "rollout_sec": round(float(spec.rollout_sec or 0.0), 2),
+        "steps": int(spec.steps or 0),
+        "chunks": int(spec.chunks or 0),
     }
     if report:
         row["report"] = {
@@ -734,6 +745,6 @@ def metrics_row(
     _pg = report.get("perGame") if report else None
     if isinstance(_pg, list) and _pg:
         row["perGame"] = [e for e in _pg if isinstance(e, Mapping)]
-    if extra:
-        row.update({str(k): v for k, v in extra.items()})
+    if spec.extra:
+        row.update({str(k): v for k, v in spec.extra.items()})
     return row

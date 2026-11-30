@@ -12,7 +12,7 @@ from pathlib import Path
 
 from common.cli import house_parser, run_main
 from common.paths import REPO_ROOT
-from remote.worker_server import epoch_mult_of, serve_forever
+from remote.worker_server import WorkerKnobs, WorkerServeSpec, epoch_mult_of, serve_forever
 
 
 def main() -> None:
@@ -59,14 +59,18 @@ def main() -> None:
     if not work.is_absolute():
         work = REPO_ROOT / work
     serve_forever(
-        args.port,
-        token,
-        work,
-        device=args.device,
-        torch_threads=args.threads,
-        epoch_mult=args.epoch_mult,
-        hub_url=args.hub_url,
-        lock_file=args.lock_file,
+        WorkerServeSpec(
+            port=args.port,
+            token=token,
+            work_dir=work,
+            knobs=WorkerKnobs(
+                device=args.device,
+                torch_threads=args.threads,
+                epoch_mult=args.epoch_mult,
+                hub_url=args.hub_url,
+            ),
+            lock_file=args.lock_file,
+        )
     )
 
 

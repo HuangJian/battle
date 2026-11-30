@@ -11,9 +11,9 @@
 3. **状态住显式对象**（P0-5，2026-11-21）：`http.openers()`（懒建 opener）与
    `http.warn_throttle()`（60s 节流）各自唯一一份，`worker` 侧不再转发这两份状态；
 4. **注入点分档**（这一步最容易静默坏）：`_get_with_retry` / `_read_body` 在 `http` 命名空间
-   解析 `_request` / `_reroll_decision` / `BODY_PROGRESS_MIN_SEC` ⇒ 必须 patch `remote.http`；
-   而直调 `_request` 的**作业面**（`post_result` 等）在**各自定义模块**的命名空间解析 ⇒ patch
-   那个模块。两个方向各一条断言，防止「patch 打偏而测试全绿」。
+   解析公开 `WIRE` 端口 / `_reroll_decision` / `BODY_PROGRESS_MIN_SEC` ⇒ 必须 patch
+   `remote.http`；而直调 `_request` 的**作业面**（`post_result` 等）在**各自定义模块**的
+   命名空间解析 ⇒ patch 那个模块。两个方向各一条断言，防止「patch 打偏而测试全绿」。
 
 ⚠ 2026-09-23 第八刀之后：「直调 `_request` 的作业面」已搬到 `remote/job_lifecycle.py` ⇒
 档位二的注入点随它改指 `remote.job_lifecycle`；`remote.worker._request` 仍是**转发名**
@@ -162,16 +162,16 @@ def test_http_top_level_has_no_mutable_container_literal_at_all() -> None:
 def test_request_seam_for_the_moved_callers_is_the_http_module(
     monkeypatch,
 ) -> None:
-    """档位一：`_get_with_retry`（在 http）解析 `_request` 于 **http** 命名空间。
+    """档位一：worker 只是转发 `_get_with_retry`，函数仍在 http 的全局空间解析公开端口。
 
-    所以「patch `remote.http._request`，同时把 `remote.worker._request` 换成炸弹」
-    必须仍然成功——反过来（只 patch worker）是这一步最容易犯的静默错误。
+    现有转发同一性守卫钉住「worker 拿到的是同一个函数对象」；这里再检查它的
+    `__globals__` 属于 http，并把公开 `WIRE` 换成哨兵实际调用，证明请求只能走 http 的端口。
     """
-    monkeypatch.setattr(
-        worker_mod, "_request", lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏"))
-    )
+    member = "_get_with_retry"
+    get_with_retry = getattr(worker_mod, member)
+    assert get_with_retry.__globals__ is vars(http_mod)
     monkeypatch.setattr(http_mod, "WIRE", PortPair(lambda *a, **k: (200, b"payload-bytes")))
-    out = worker_mod._get_with_retry(
+    out = get_with_retry(
         WireGet("http://hub", "t", "/jobs/j1/payload", timeout=1.0, attempts=1, log=lambda _m: None)
     )
     assert out == b"payload-bytes"

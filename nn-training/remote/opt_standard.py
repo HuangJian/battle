@@ -316,23 +316,37 @@ def _landed_bytes_for(spec: LandedBytesSpec) -> bytes:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def land_opt_bytes(
-    raw: bytes,
-    *,
-    path: str | Path | None = None,
-    blob_roots: Iterable[str | Path] = (),
-    extra_roots: Iterable[str | Path] = (),
-    traj_root: str | Path | None = None,
-    work_dir: str | Path | None = None,
-    log=print,
-    rebuild: Callable[..., bytes] | None = None,
-) -> bytes:
+
+@dataclass(frozen=True, kw_only=True)
+class LandOptAsk:
+    """`land_opt_bytes` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`blob_roots` 与 `extra_roots` 相邻（内容寻址根 vs 链上的额外根）——互换后
+    基准解析扫错地方，容器被当成「没有基准」整份重发；`path` 与 `work_dir` 互换让临时
+    解包落到容器文件所在目录。
+    """
+
+    raw: bytes
+    path: str | Path | None = None
+    blob_roots: Iterable[str | Path] = ()
+    extra_roots: Iterable[str | Path] = ()
+    traj_root: str | Path | None = None
+    work_dir: str | Path | None = None
+    log: Callable[..., None] = print
+    rebuild: Callable[..., bytes] | None = None
+
+def land_opt_bytes(spec: LandOptAsk) -> bytes:
     """**字节级入口**：容器 ⇒ 整份 tar 字节；本来就是整份 ⇒ 原样返回（零成本）。
 
     给「手边只有字节、没有文件」的消费者用（`train_core` 的 restore 段：`opt_init` 内联 /
     blob 解析出来的那份都可能是容器）。`path` 可选：容器**所在文件**（知道就传，它所在目录
     会成为候选根之一——链上的基准往往就在隔壁那一轮里）。`rebuild` 见 `_landed_bytes_for`。
     """
+
+    raw = spec.raw
+    path, blob_roots, extra_roots = spec.path, spec.blob_roots, spec.extra_roots
+    traj_root, work_dir = spec.traj_root, spec.work_dir
+    log, rebuild = spec.log, spec.rebuild
     if not opt_delta.is_container(raw):
         return raw
     extra = (*extra_roots, *((traj_root,) if traj_root else ()))

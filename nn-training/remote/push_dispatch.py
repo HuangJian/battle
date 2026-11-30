@@ -108,11 +108,7 @@ def _status_of(body: bytes) -> str:
 #: 超时 / TLS），再加 `http.client.HTTPException`（状态行/体被截断）与 `ValueError`（URL 拼不对）。
 #: **4xx/5xx 不算**（那是「有答」，见 `_http` docstring）。把自家 bug 落进这个集，现场就是
 #: 「这台 worker 一会儿连得上一会儿连不上」，而调度据此把人换掉。
-_PUSH_HTTP_ERRORS: tuple[type[BaseException], ...] = (
-    *NET_ERRORS,
-    http.client.HTTPException,
-    ValueError,
-)
+_PUSH_HTTP_ERRORS: tuple[type[BaseException], ...] = (*NET_ERRORS, http.client.HTTPException, ValueError)
 
 
 def _http(
@@ -146,6 +142,10 @@ def _http(
             return e.code, b""
     except _PUSH_HTTP_ERRORS:
         return None
+
+
+# 公开接缝：生产调用与测试替换都经这个名字；旧私有名只保留直接调用。
+http_request = _http
 
 
 # ---------------------------------------------------------------- 节点终局失败（410）
@@ -447,7 +447,7 @@ class PushWorkers:
         out: dict[str, str] = {}
         for w in self.snapshot():
             wid = str(w["id"])
-            res = _http(w["url"], w.get("key", ""), "/ping", timeout=self.ping_timeout)
+            res = http_request(w["url"], w.get("key", ""), "/ping", timeout=self.ping_timeout)
             status = None if res is None else res[0]
             ok = status == 200
             body: dict = {}
@@ -883,6 +883,9 @@ class PushDispatcher(TickLoopHost):
         # 现场表现为「这一课莫名不备份」。抛出由 `run_tick_loop` 的边界接（一行日志 + 下一拍）。
         return str(fn(jid))
 
+    # 与模块级 http_request 同规：旧私有名只保留直接调用。
+    job_priority_of = _job_priority_of
+
     def _backup_target_in(self, view: _TickView, course: str) -> str | None:
         """该课「值得再派一份备份」的那份活的 jid；无 → None（判据全部取自**快照**）。
 
@@ -896,7 +899,7 @@ class PushDispatcher(TickLoopHost):
             jid = str(r.get("job_id") or "")
             if not jid:
                 continue
-            if self._job_priority_of(jid) in (
+            if self.job_priority_of(jid) in (
                 PRIORITY_HIGH,
                 PRIORITY_MEDIUM,
                 PRIORITY_LOW,
@@ -1347,7 +1350,7 @@ class PushDispatcher(TickLoopHost):
                 return
             # hub 是这份 job 的租约持有人：不续租就会被 pull worker 领走（同一份活两处跑）。
             self.hub.heartbeat(st.jid, st.lease)
-            res = _http(url, key, f"/job/{st.jid}/result", timeout=30.0)
+            res = http_request(url, key, f"/job/{st.jid}/result", timeout=30.0)
             if res is None:
                 # 问不到：只有「最后一眼还在队里」才拿队龄兜底（隧道断了的排队单不该无限占租约）。
                 if st.last_queued and self._await_queue_expired(st, log):

@@ -22,6 +22,7 @@ import json
 import shutil
 import sys
 from concurrent.futures import as_completed
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +34,7 @@ sys.path.insert(0, str(ROOT / "nn-training"))
 import common.runtime
 from biz.course_resolve import load_course
 from common.cli import house_parser, run_main
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from worker.eval_track import EVAL_SEEDS
 
 #: 闸的分母 / 阳性对照（plan §3.4）：ch16 翻转率 ≥ ch0 的 1/3。
@@ -132,17 +133,26 @@ def aggregate_ablate(reports: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _run_one(
-    bun: str,
-    weights: Path,
-    course: Any,
-    stage: Any,
-    stage_idx: int,
-    seed: int,
-    ablate: str,
-    out_dir: Path,
-) -> dict[str, Any]:
+
+@dataclass(frozen=True, kw_only=True)
+class GameRunSpec:
+    """`_run_one` 的旋钮袋（P0-3：8 参 → 一个对象；线程池按一个对象提交）。"""
+
+    bun: str
+    weights: Path
+    course: Any
+    stage: Any
+    stage_idx: int
+    seed: int
+    ablate: str
+    out_dir: Path
+
+def _run_one(spec: GameRunSpec) -> dict[str, Any]:
     """跑一局（`export-eval-game`），读回 `_eval_report.json`；失败返回 error 行。"""
+
+    bun, weights, course = spec.bun, spec.weights, spec.course
+    stage, stage_idx, seed = spec.stage, spec.stage_idx, spec.seed
+    ablate, out_dir = spec.ablate, spec.out_dir
     stage_json = json.dumps(stage.model_dump(), ensure_ascii=False, separators=(",", ":"))
     cmd = [
         bun,
@@ -170,7 +180,7 @@ def _run_one(
         "--out",
         str(out_dir),
     ]
-    p = run_capture(cmd, cwd=ROOT, timeout=180)
+    p = run_capture(CaptureSpec(cmd=cmd, cwd=ROOT, timeout=180))
     report = out_dir / "_eval_report.json"
     if p.returncode != 0 or not report.is_file():
         return {
@@ -236,14 +246,16 @@ def main() -> None:
         futs = {
             ex.submit(
                 _run_one,
-                bun,
-                weights,
-                course,
-                course.stages[si],
-                si,
-                seed,
-                args.ablate_ch,
-                d,
+                GameRunSpec(
+                    bun=bun,
+                    weights=weights,
+                    course=course,
+                    stage=course.stages[si],
+                    stage_idx=si,
+                    seed=seed,
+                    ablate=args.ablate_ch,
+                    out_dir=d,
+                ),
             ): (si, seed)
             for si, seed, d in jobs
         }

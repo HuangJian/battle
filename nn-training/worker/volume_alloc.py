@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
 from worker.volume_math import ceil_div as _ceil_div
 from worker.volume_quota import target_per_stage
@@ -234,17 +235,27 @@ def spread_games_by_stage(
     return {s: v for s, v in out.items() if v > 0}
 
 
-def topup_games_by_stage(
-    *,
-    stages: Sequence[int],
-    collected: Mapping[int, int],
-    games_done: Mapping[int, int],
-    target_transitions: int,
-    ests: Mapping[int, int],
-    game_caps: Mapping[int, int],
-    batches_left: int,
-    last_lo_factor: float = DEFAULT_LAST_BATCH_LO_FACTOR,
-) -> dict[int, int]:
+@dataclass(frozen=True, kw_only=True)
+class TopUpBatchSpec:
+    """`topup_games_by_stage` 的旋钮袋（P0-3：8 个关键字 → 一个对象）。
+
+    失效面：`collected` / `games_done` 是两栅相邻且同型的账本（已采样本 vs 已完成局数）
+    —— 互换后「已达标」与「已触顶」两族判据同时读错账，结果只是差几局，不抛；
+    `ests` 与 `game_caps` 同为 `Mapping[int, int]`（估计值 vs 硬顶），互换后每关按硬顶反解
+    缺口、拿估计值当硬顶截断 —— 同样不抛，只是派多/派少。
+    """
+
+    stages: Sequence[int]
+    collected: Mapping[int, int]
+    games_done: Mapping[int, int]
+    target_transitions: int
+    ests: Mapping[int, int]
+    game_caps: Mapping[int, int]
+    batches_left: int
+    last_lo_factor: float = DEFAULT_LAST_BATCH_LO_FACTOR
+
+
+def topup_games_by_stage(spec: TopUpBatchSpec) -> dict[int, int]:
     """补差批：逐关 `max(0, ceil((quota − collected) / est))`，`game_cap` 截断。
 
     ⚠ **2026-10-27 起云机侧不再走它**：逐局流式调度（`worker/stream_collect.py`）不回答
@@ -262,6 +273,10 @@ def topup_games_by_stage(
       几局换「不缺口」，代价有上界）。
     * 返回空 dict ⇒ 本轮不再补差。
     """
+    stages, collected, games_done = spec.stages, spec.collected, spec.games_done
+    target_transitions, ests = spec.target_transitions, spec.ests
+    game_caps, batches_left = spec.game_caps, spec.batches_left
+    last_lo_factor = spec.last_lo_factor
     stage_list = [int(s) for s in stages]
     if not stage_list:
         raise ValueError("topup_games_by_stage 需要至少一个 stage")
@@ -297,17 +312,26 @@ def topup_games_by_stage(
     )
 
 
-def pool_games_by_stage(
-    *,
-    stages: Sequence[int],
-    collected: Mapping[int, int],
-    games_done: Mapping[int, int],
-    target_transitions: int,
-    ests: Mapping[int, int],
-    game_caps: Mapping[int, int],
-    width: int = 0,
-    mult: float = DEFAULT_POOL_MULT,
-) -> dict[int, int]:
+@dataclass(frozen=True, kw_only=True)
+class PoolPlanSpec:
+    """`pool_games_by_stage` 的旋钮袋（P0-3：8 个关键字 → 一个对象）。
+
+    与 `TopUpBatchSpec` 同型的两组相邻账本（见那边 docstring）；多出的 `width`（铺满档的
+    机器宽度）与 `mult`（候选倍数）也是相邻数字位 —— 互换后 52 槽的宽度会被当倍数，
+    池子从「缺口 ×1」变成「缺口 × 52」。
+    """
+
+    stages: Sequence[int]
+    collected: Mapping[int, int]
+    games_done: Mapping[int, int]
+    target_transitions: int
+    ests: Mapping[int, int]
+    game_caps: Mapping[int, int]
+    width: int = 0
+    mult: float = DEFAULT_POOL_MULT
+
+
+def pool_games_by_stage(spec: PoolPlanSpec) -> dict[int, int]:
     """**候选池**（2026-10-21，用户口径）：一次派多少局的**上限**，不是"要采多少局"。
 
     与 `spread_games_by_stage` / `topup_games_by_stage` 的分工：
@@ -324,6 +348,9 @@ def pool_games_by_stage(
     `est ≤ 0` = 无估计 ⇒ 该关 **1 局**（不猜，与 `alloc_games_by_stage` 同口径）。
     `game_cap` 是硬顶（与 `spread_games_by_stage` 同：余量用完就不再发）。
     """
+    stages, collected, games_done = spec.stages, spec.collected, spec.games_done
+    target_transitions, ests = spec.target_transitions, spec.ests
+    game_caps, width, mult = spec.game_caps, spec.width, spec.mult
     stage_list = [int(s) for s in stages]
     if not stage_list:
         raise ValueError("pool_games_by_stage 需要至少一个 stage")

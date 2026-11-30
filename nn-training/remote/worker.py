@@ -60,6 +60,7 @@ from common.protocol import (
 # PPO 后端（2026-10-27，Paddle 双生）：**节点本地能力**，hub 不可见（用户口径②）；取值域 /
 # 设备归一化同住 `remote/bc_job.py`（PPO 作业的纯判据簇）。`PPO_BACKENDS` 现在只喂 argparse
 # 的 `choices`（显式参数的取值域）——env 那条通道已删，见 bc_job 头部。
+from remote import job_shell as job_shell
 from remote.bc_job import (
     PPO_BACKENDS as PPO_BACKENDS,
 )
@@ -119,7 +120,7 @@ from remote.bulk_sched import (
 # 注入点分档（第十二刀后重划）：
 #   * 物料落地三兄弟的**调用点**已随 `run_job` 的相位搬到 `remote/job_shell.py`
 #     ⇒ 要拦它们请 patch **`remote.job_shell.*`**（打在 worker 上是空操作）；
-#   * `download_*` / `_cache_blob` / `_resolve_blob` / `_progress_logger` 的**调用点**已全部
+#   * `download_*` / `_cache_blob` / `resolve_blob` / `_progress_logger` 的**调用点**已全部
 #     落在 `remote.download` 内部（组内互调）或 `remote.job_round`（预取填充器）⇒ 要拦物料
 #     下载请 patch **`remote.download.*`**（打在 worker 上会**静默失效**——在 worker 命名空间
 #     没人再读它们了）。
@@ -139,13 +140,7 @@ from remote.download import (
     _ensure_payload as _ensure_payload,
 )
 from remote.download import (
-    _ensure_ts_code as _ensure_ts_code,
-)
-from remote.download import (
     _progress_logger as _progress_logger,
-)
-from remote.download import (
-    _resolve_blob as _resolve_blob,
 )
 from remote.download import (
     _resolve_weights as _resolve_weights,
@@ -161,6 +156,12 @@ from remote.download import (
 )
 from remote.download import (
     download_ts_code as download_ts_code,
+)
+from remote.download import (
+    ensure_ts_code as ensure_ts_code,
+)
+from remote.download import (
+    resolve_blob as resolve_blob,
 )
 
 # HTTP 传输核心（S4 第五步 → `remote/http.py`）：**显式转发**，见该模块头部。
@@ -320,7 +321,7 @@ from remote.job_shell import (
 from remote.job_spec import RunJobSpec
 from remote.lifecycle import Lifecycle, LifecycleSpec
 from remote.offline_greedy import collect_round
-from remote.payload_proc import PayloadProcess, make_prefetcher
+from remote.payload_proc import PayloadProcess, PrefetcherSpec, make_prefetcher
 from remote.prefetch import (
     PREFETCH_DEPTH_DEFAULT,
     PREFETCH_MODES,
@@ -475,6 +476,12 @@ from remote.worker_session import (
 
 _log = tag_logger("worker", lambda: time)  # 日志格式/时间戳的唯一实现；监督器单点用 log_line
 
+
+def release_cloud_machine(log=_log) -> None:
+    """公开的云机停机注入口；保留私有实现作为默认落地腿。"""
+    _release_cloud_machine(log)
+
+
 # ------------------------------------------------------------------ PPO 执行
 
 
@@ -491,9 +498,10 @@ def _guard_code_and_device(st: JobState) -> None:
     # sys.path.insert 只影响**尚未导入**的模块；已进 sys.modules 的 ppo/rl 不会重读。
     # 不查就会用旧代码跑出新结果：零报错、commit_echo 也照样回显，只有 sha 能揭穿。
     _job_sha = str(manifest["code_sha256"])
-    _pinned = _CODE.active
+    code = code_session()
+    _pinned = code.active
     if _pinned is None:
-        _CODE.pin(_job_sha)
+        code.pin(_job_sha)
         st.prep_b.add("进程代码 sha", f"{_job_sha[:12]}…")
     elif _job_sha != _pinned:
         raise CodeChangedError(_pinned, _job_sha)
@@ -515,7 +523,7 @@ def _guard_code_and_device(st: JobState) -> None:
         )
 
 
-def _intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
+def intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
     """intent 训练核的注入端口（P′-4a）：`train_core`(L4) 不能 import
     `worker.ppo.intent`(L4)——L4→L4 是反向边。本模块(L5)站在它上面，按 mode 装配后
     **向下注入**；Paddle 镜像没有 torch，故只在 torch + intent 时才 import（paddle 由
@@ -603,7 +611,7 @@ def run_job(spec: RunJobSpec) -> dict:
     # 本模块只剩「作业壳」：网络 / 校验 / 分叉 / 上报。核不认识 hub 的作业面，也不 import
     # 本模块（守卫钉住）；它读的模块全局都是**它自己命名空间**的（seam-free，见那边头部）。
     try:
-        intent_api = _intent_api_for(st.manifest, st.backend)
+        intent_api = intent_api_for(st.manifest, st.backend)
         train_spec = TrainSpec(
             jid=st.jid,
             job_dir=st.job_dir,
@@ -644,7 +652,7 @@ def run_job(spec: RunJobSpec) -> dict:
         if st.rctx is not None:
             st.rctx.cleanup(log=log)
     validate_result(result, st.manifest, commit_echo_must_match=False)  # 自查
-    _persist_result(work_dir, st.jid, result)
+    job_shell.MATERIALS.persist_result(work_dir, st.jid, result)
     return result
 
 
@@ -688,6 +696,11 @@ class CodeSession:
 
 #: 本进程那份会话指纹（`_guard_code_and_device` 唯一读者；`CodeChangedError` 见 `remote/hotswap`）。
 _CODE = CodeSession()
+
+
+def code_session() -> CodeSession:
+    return _CODE
+
 
 #: 空闲期存活日志的间隔（秒）。**两处**调用（无 job / 纯停机达令）必须同频：
 #: 它们是同一条读数的两个相位，各写一份就会各自漂（2026-09-11 现场：停机期日志静默被误读成
@@ -762,12 +775,12 @@ def _ensure_pf_store(
     # `prefetch.PREFETCH_DEPTH_DEFAULT` 上的长注——「盘上的量 = 条数 × 实测体积」，
     # 条数是配置整数、体积每轮都在日志里，都不需要猜）。下限取 unpack_n：解包
     # 旋钮开到比 depth 大时，允许留的 staged 副本不该反而变少。
-    stores[hi] = make_prefetcher(
-        part_dir,
+    stores[hi] = make_prefetcher(PrefetcherSpec(
+        work_dir=part_dir,
         mode=prefetch_mode,
         log=log,
         staged_max=max(prefetch_depth, prefetch_unpack),
-    )
+    ))
     # 建 store 时先扫一遍：清上一会话遗留的残壳 / 崩溃孤儿（`prefetch/` 在
     # `prune_job_dirs` 豁免名单里，否则它们永远没人收；plan §2.3）。
     # 进程模式的 `init` 已经扫过（子进程是暂存区的**唯一写者**）⇒ 不重复下一道命令。
@@ -783,7 +796,7 @@ def _poll_halt(job: object, hi: int, halt_seen: dict[int, bool], log) -> None:
         # 停不掉（Kaggle 无 API）→ **照常执行下面的任务**（云机活着就不闲置，能继续训练）。
         halt_seen[hi] = True
         log("云端停机达令已送达：先尝试停机宿主实例（停不掉则照常执行任务）")
-        _release_cloud_machine(log)
+        release_cloud_machine(log)
     elif not got_halt and halt_seen.get(hi):
         halt_seen[hi] = False  # 停机条件消失（hub resume）→ 复位
 
@@ -875,6 +888,31 @@ class _LoopServices:
     prev_p1_observer: object
 
 
+def post_result_spec(
+    base_url: str,
+    token: str,
+    jid: str,
+    result: dict,
+    *,
+    lease_token: str = "",
+    mode: str = "ok",
+    worker_id: str = "",
+) -> PostResultSpec:
+    """旧 4 参 + kw 协议 → `PostResultSpec` 的唯一搬运点（公开判据面）。
+
+    2026-11-30 P0-8：适配形状本身可被单测直接断言，不必 monkeypatch `post_result`。
+    """
+    return PostResultSpec(
+        base_url,
+        token,
+        jid,
+        result,
+        lease_token=lease_token,
+        mode=mode,
+        worker_id=worker_id,
+    )
+
+
 def _upload_result(
     base_url: str,
     token: str,
@@ -892,7 +930,7 @@ def _upload_result(
     `TypeError: post_result() got an unexpected keyword argument 'lease_token'`。
     """
     return post_result(
-        PostResultSpec(
+        post_result_spec(
             base_url,
             token,
             jid,

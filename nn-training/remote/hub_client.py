@@ -27,7 +27,8 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 # ★ R3/M4 / R1/M3 的两个 delta 容器（`remote.opt_delta` / `remote.weights_delta`）**不在本模块顶层
@@ -41,7 +42,7 @@ from common.fs import append_jsonl, extract_tar_bytes
 from common.hashing import sha256_bytes, sha256_file
 from common.logutil import tag_logger
 from common.platform_utils import rmtree_best_effort
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from common.protocol import (
     data_fp,
     decode_opt_tar,
@@ -146,7 +147,7 @@ def git_head(repo_root: Path = REPO_ROOT) -> str:
     各方使用（这些场景可能有未跟踪文件且不生产发布 job）。
     """
     try:
-        r = run_capture(["git", "rev-parse", "HEAD"], cwd=repo_root, timeout=30)
+        r = run_capture(CaptureSpec(cmd=["git", "rev-parse", "HEAD"], cwd=repo_root, timeout=30))
     except Exception as e:  # git 不存在 / 超时 / cwd 没了：结论一样，但成因必须带上去
         raise HubClientError(
             f"无法解析 git HEAD（{e!r}）——远程模式要求 hub 在 git 工作区内"
@@ -172,17 +173,32 @@ def _sha256_bytes(b: bytes) -> str:
 # ------------------------------------------------------------------ 打包
 
 
-def iter_shard_dirs(
-    traj_dir: str | Path,
-    it: int,
-    log=lambda msg: None,
-    *,
-    course_fp: str = "",
-    corpus_fp: str = "",
-    state_init: bool = False,
-    metrics_version: int | None = None,
-    mem: Mapping[str, dict] | None = None,
-) -> list[Path]:
+def _quiet_log(_msg: str) -> None:
+    return None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ShardScanSpec:
+    """`iter_shard_dirs` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    旧签名把「扫哪个目录」的 `traj_dir` / `it` 与四个**同型异义**的过滤开关摆在一起：
+    `course_fp` 与 `corpus_fp` 是两栏相邻血缘串（互换 = 用 corpus 指纹去匹配每张 shard 的
+    course 血缘 ⇒ 每一张都被判异血缘 ⇒ 发布出空 payload，而云端只会报「无完整 shard」）；
+    `state_init`（bool）与 `metrics_version`（int）互换后 `state_init=7` 为真、
+    `metrics_version=True == 1` ⇒ 两族过滤同时“生效”在错的判据上，仍不抛。
+    """
+
+    traj_dir: str | Path
+    it: int
+    log: Callable[[str], None] = _quiet_log
+    course_fp: str = ""
+    corpus_fp: str = ""
+    state_init: bool = False
+    metrics_version: int | None = None
+    mem: Mapping[str, dict] | None = None
+
+
+def iter_shard_dirs(spec: ShardScanSpec) -> list[Path]:
     """本轮应训 shard 集：it{it} 下全部 rl_s*_seed*/manifest.json 目录（与
     `_serial_ppo` 的 load_episodes 装载口径一致——D1「wver 过滤 + resume 剔除
     后」由 _prepare_iter_dir 已保证目录内只有本轮 wver 匹配的完整 shard）。
@@ -213,6 +229,9 @@ def iter_shard_dirs(
     这里兜底崩溃/历史残留：按 manifest.json mtime 保留最早一份（先写盘者 =
     结算赢家），退役者响亮日志。
     """
+    traj_dir, it, log = spec.traj_dir, spec.it, spec.log
+    course_fp, corpus_fp = spec.course_fp, spec.corpus_fp
+    state_init, metrics_version, mem = spec.state_init, spec.metrics_version, spec.mem
     it_dir = Path(traj_dir) / f"it{it}"
     if not it_dir.exists() and not mem:
         return []
@@ -368,17 +387,28 @@ def _shard_mtime(d: Path) -> float:
         return float("inf")
 
 
-def iter_bc_shard_dirs(
-    traj_dir: str | Path,
-    it: int,
-    round_name: str = "",
-    log=lambda msg: None,
-    *,
-    course_fp: str = "",
-    corpus_fp: str = "",
-    data_root: str | Path | None = None,
-    name_pattern: str = "bc_s*_seed*",
-) -> list[Path]:
+@dataclass(frozen=True, kw_only=True)
+class BcShardScanSpec:
+    """`iter_bc_shard_dirs` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    与 `ShardScanSpec` **不共用**：`round_name` / `data_root` / `name_pattern` 是 BC 特有
+    的三格，硬塞进同一份会把「fixed 源」的两种扫描口径揉成一堆都可选字段（同
+    `CriticReportSpec` / `AucReportSpec` 的裁定，§309）。失效面同型：`course_fp` / `corpus_fp`
+    互换 ⇒ 每张 shard 都被判异血缘 ⇒ `publish_bc_job` 抛「无完整 BC shard」；
+    `round_name` 与 `name_pattern` 互换 ⇒ 扫一个不存在的轮次/模式，同样只得到空表。
+    """
+
+    traj_dir: str | Path
+    it: int
+    round_name: str = ""
+    log: Callable[[str], None] = _quiet_log
+    course_fp: str = ""
+    corpus_fp: str = ""
+    data_root: str | Path | None = None
+    name_pattern: str = "bc_s*_seed*"
+
+
+def iter_bc_shard_dirs(spec: BcShardScanSpec) -> list[Path]:
     """本轮 BC 语料 shard 集（plan/bc-cloud-integration.plan.md §4）：
     `<traj>/bc-data/<round>/bc_s*_seed*/`（含 manifest.json）；round 缺省 = `it{it}`，
     smoke 轮传 "smoke"（冒烟语料与真轮隔离，2026-09-13）。
@@ -390,6 +420,9 @@ def iter_bc_shard_dirs(
 
     同名 shard 去重与 PPO（iter_shard_dirs）同策略：按 manifest mtime 保留最早一份
     （先写盘者 = 结算赢家），退役者响亮日志。D14 血缘过滤同 PPO（同一判据、同一原因）。"""
+    traj_dir, it, round_name, log = spec.traj_dir, spec.it, spec.round_name, spec.log
+    course_fp, corpus_fp = spec.course_fp, spec.corpus_fp
+    data_root, name_pattern = spec.data_root, spec.name_pattern
     round_dir = round_name or f"it{it}"
     root = Path(data_root) if data_root is not None else Path(traj_dir) / "bc-data" / round_dir
     if not root.exists():
@@ -947,15 +980,16 @@ def verify_and_land(ask: LandSpec) -> str:
         # 的账（派给 slow 节点的计划局该在 rollout_end 前封盘），落位不该替它判死。
         try:
             live_dirs = iter_shard_dirs(
-                traj_dir,
-                it,
-                log=lambda _m: None,
-                course_fp=str(m.get("course_fp") or ""),
-                corpus_fp=str(m.get("corpus_fp") or ""),
-                state_init=state_init,
-                # 零落盘：本轮回传的 shard 不在盘上 —— 活目录对账必须把内存账算进去，
-                # 否则每轮都报一条假的「活目录与发布快照不一致」。
-                mem=mem,
+                ShardScanSpec(
+                    traj_dir=traj_dir,
+                    it=it,
+                    course_fp=str(m.get("course_fp") or ""),
+                    corpus_fp=str(m.get("corpus_fp") or ""),
+                    state_init=state_init,
+                    # 零落盘：本轮回传的 shard 不在盘上 —— 活目录对账必须把内存账算进去，
+                    # 否则每轮都报一条假的「活目录与发布快照不一致」。
+                    mem=mem,
+                )
             )
             live_fp = data_fp(live_dirs, mem=mem)
         except Exception as e:  # 目录被清/被删都不该阻断落位
@@ -1056,14 +1090,16 @@ def verify_and_land_bc(ask: BcLandSpec) -> str:
     # 得到空指纹 e3b0c442…，于是每次 READY 都拒收（w1/w2 fixed 课的实际死因）。
     local_fp = data_fp(
         iter_bc_shard_dirs(
-            traj_dir,
-            it,
-            round_name,
-            log=log,
-            course_fp="" if fixed_source else str(m.get("course_fp") or ""),
-            corpus_fp="" if fixed_source else str(m.get("corpus_fp") or ""),
-            data_root=data_root,
-            name_pattern="*_s*_seed*" if fixed_source else "bc_s*_seed*",
+            BcShardScanSpec(
+                traj_dir=traj_dir,
+                it=it,
+                round_name=round_name,
+                log=log,
+                course_fp="" if fixed_source else str(m.get("course_fp") or ""),
+                corpus_fp="" if fixed_source else str(m.get("corpus_fp") or ""),
+                data_root=data_root,
+                name_pattern="*_s*_seed*" if fixed_source else "bc_s*_seed*",
+            )
         )
     )
     if result["data_fp"] != local_fp:

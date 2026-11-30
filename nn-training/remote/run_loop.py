@@ -46,14 +46,11 @@ from remote.plan_run import (
     TS_TREE_DIR as TS_TREE_DIR,
 )
 
-# ---- 门面：引擎的公开名在入口侧转发一份（历史调用方与测试的 import 一行不改）--------
+# ---- 门面：引擎的名字在入口侧转发一份（历史调用方与测试的 import 一行不改）--------
 # 注入点口径：这些名字的**实现**在 `remote/plan_run.py`，patch 那里才生效；这里的转发名
 # 只为 import 兼容（`tests/remote/test_plan_run_split.py` 把两个方向都钉住）。
 from remote.plan_run import (
     RunContext as RunContext,
-)
-from remote.plan_run import (
-    _close_eval as _close_eval,
 )
 from remote.plan_run import (
     _combined as _combined,
@@ -65,25 +62,19 @@ from remote.plan_run import (
     _log_default as _log_default,
 )
 from remote.plan_run import (
-    _maybe_cloud_eval as _maybe_cloud_eval,
-)
-from remote.plan_run import (
-    _seed_demo_blob_cache as _seed_demo_blob_cache,
-)
-from remote.plan_run import (
-    _seed_opt_blob_cache as _seed_opt_blob_cache,
-)
-from remote.plan_run import (
-    _seed_ref_blob_cache as _seed_ref_blob_cache,
-)
-from remote.plan_run import (
-    _setup_cloud_eval as _setup_cloud_eval,
-)
-from remote.plan_run import (
     open_run_context as open_run_context,
 )
 from remote.plan_run import (
     run_plan_job as run_plan_job,
+)
+from remote.plan_run import (
+    seed_demo_blob_cache as seed_demo_blob_cache,
+)
+from remote.plan_run import (
+    seed_opt_blob_cache as seed_opt_blob_cache,
+)
+from remote.plan_run import (
+    seed_ref_blob_cache as seed_ref_blob_cache,
 )
 from remote.plan_run import (
     verify_plan_file as verify_plan_file,
@@ -122,7 +113,7 @@ def load_planned_manifest(path: str | Path) -> tuple[dict, dict]:
 def ensure_ts_cache_layout(root: Path, *, ts_tree: Path | None, sha: str) -> Path | None:
     """把产物里的 TS 树布置成 worker 认的 **cache 布局**（`<root>/<sha>/`）。
 
-    worker 的 `_ensure_ts_code` 只认内容寻址的 cache 目录；产物里带的是普通树（拷一次，
+    worker 的 `ensure_ts_code` 只认内容寻址的 cache 目录；产物里带的是普通树（拷一次，
     比每轮重建便宜）。已有布局则原样复用（**幂等**：同一目录反复续跑不重复拷贝）。
     """
     if not sha:
@@ -334,7 +325,7 @@ def apply_resume_overlay(ctx: RunContext, resume_dir: str | Path | None) -> int:
     #   的 `run_job("", "")`）解析 opt 时只认 `blob_cache/<sha>`（cache / preloaded / download），
     #   留在 `it-{n}/opt.tar` 就是每轮 miss ⇒ 向空 base_url 发 GET（unknown url type，整段失败）。
     #   同一个种子函数返回**可兑现的** sha（没有本地字节则空串 → 本段 Adam 从头，绝不幽灵声明）。
-    ctx.last_opt_sha = _seed_opt_blob_cache(
+    ctx.last_opt_sha = seed_opt_blob_cache(
         manifest=ctx.manifest,
         store_opt=ctx.store.opt_path(it),
         job_dir=ctx.store.root,

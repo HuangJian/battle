@@ -263,16 +263,10 @@ class EvalExecutors:
                     stage_json=stage_json_for_args(rnd.args, task[0]) or "",
                     decision_events=bool(getattr(rnd.args, "decision_events", False)),
                     decision_k=int(getattr(rnd.args, "decision_k", 10)),
-                    skip_steel_only_shots=bool(
-                        getattr(rnd.args, "skip_steel_only_shots", False)
-                    ),
+                    skip_steel_only_shots=bool(getattr(rnd.args, "skip_steel_only_shots", False)),
                     opening_connect=bool(getattr(rnd.args, "opening_connect", False)),
-                    break_bricks_on_path=bool(
-                        getattr(rnd.args, "break_bricks_on_path", False)
-                    ),
-                    suppress_useless_fire=bool(
-                        getattr(rnd.args, "suppress_useless_fire", False)
-                    ),
+                    break_bricks_on_path=bool(getattr(rnd.args, "break_bricks_on_path", False)),
+                    suppress_useless_fire=bool(getattr(rnd.args, "suppress_useless_fire", False)),
                     suppress_lead_miss_fire=bool(
                         getattr(rnd.args, "suppress_lead_miss_fire", False)
                     ),
@@ -291,14 +285,16 @@ class EvalExecutors:
                 isinstance(e, common.distribution.DistError)
                 and e.status == 409
                 and common.weights_client.refresh_weights(
-                    nd,
-                    iter_id=rnd.eval_iter_id,
-                    wver=rnd.wver,
-                    weights_bytes=rnd.weights_bytes or b"",
-                    timeout=min(300.0, max(60.0, rnd.task_timeout)),
-                    kind=rnd.weights_kind,
-                    err=err,
-                    log=lambda m: self._log_round(rnd, m),
+                    common.weights_client.RefreshWeightsSpec(
+                        node=nd,
+                        iter_id=rnd.eval_iter_id,
+                        wver=rnd.wver,
+                        weights_bytes=rnd.weights_bytes or b"",
+                        timeout=min(300.0, max(60.0, rnd.task_timeout)),
+                        kind=rnd.weights_kind,
+                        err=err,
+                        log=lambda m: self._log_round(rnd, m),
+                    )
                 )
             ):
                 transient = True
@@ -355,9 +351,7 @@ class EvalExecutors:
                     player_level=int(_ov["player_level"]) if "player_level" in _ov else None,
                     decision_events=bool(getattr(rnd.args, "decision_events", False)),
                     decision_k=int(getattr(rnd.args, "decision_k", 10)),
-                    skip_steel_only_shots=bool(
-                        getattr(rnd.args, "skip_steel_only_shots", False)
-                    ),
+                    skip_steel_only_shots=bool(getattr(rnd.args, "skip_steel_only_shots", False)),
                     opening_connect=bool(getattr(rnd.args, "opening_connect", False)),
                     break_bricks_on_path=bool(getattr(rnd.args, "break_bricks_on_path", False)),
                     suppress_useless_fire=bool(getattr(rnd.args, "suppress_useless_fire", False)),

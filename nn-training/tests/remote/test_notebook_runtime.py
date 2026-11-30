@@ -253,9 +253,24 @@ def test_resolve_device_tpu_sets_pjrt_and_reports_holders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _set_probes(monkeypatch, cuda=lambda log: _fake_probe(n=0))
-    monkeypatch.setattr(
-        nbr, "_tpu_holders", lambda: [(123, "/dev/vfio/0", "python -m remote.worker")]
-    )
+    links = ["/proc/123/fd/4", "/proc/999/fd/5", "/proc/777/fd/1"]
+    monkeypatch.setattr(nbr.glob, "glob", lambda pattern: links)
+    real_open = open
+
+    def fake_readlink(p: Any) -> str:
+        table = {links[0]: "/dev/vfio/0", links[1]: "", links[2]: "/dev/accel/0"}
+        v = table.get(p)
+        if v is None:
+            raise OSError("bad link")
+        return v
+
+    def fake_open(path: Any, *a: Any, **kw: Any):
+        if path == "/proc/123/cmdline":
+            return io.BytesIO(b"python\0-m\0remote.worker")
+        return real_open(path, *a, **kw)
+
+    monkeypatch.setattr(nbr.os, "readlink", fake_readlink)
+    monkeypatch.setattr("builtins.open", fake_open)
     real_find_spec = importlib.util.find_spec
     monkeypatch.setattr(
         importlib.util,
@@ -948,7 +963,7 @@ def test_push_already_serving_tunnel_dead_is_fatal_not_silent(
     clock = _FakeClock(step=20.0)
     monkeypatch.setattr(nbr, "time", clock)
     serve_pid = 424242
-    monkeypatch.setattr(nbr, "_pid_alive", lambda pid: int(pid) == serve_pid)
+    monkeypatch.setattr(nbr, "pid_alive", lambda pid: int(pid) == serve_pid)
     monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)

@@ -344,9 +344,9 @@ def test_plan_run_wires_both_halves(tmp_path: Path) -> None:
     from common.manifest import normalize_manifest
     from common.protocol import encode_opt_tar
     from remote.plan_run import run_plan_job
-    from tests.remote.test_run_loop import _iter_shaped_result, _prepare, _quiet
+    from tests.helpers.run_fixtures import iter_shaped_result, prepare_run, quiet
 
-    plan, m, job_dir, first = _prepare(tmp_path, iters=4, start_it=1)
+    plan, m, job_dir, first = prepare_run(tmp_path, iters=4, start_it=1)
     # 起点那一轮（= 首轮，被播种进 it-001）给一份**真整份** opt：它是后续 delta 的基准。
     first = dict(
         first,
@@ -358,7 +358,7 @@ def test_plan_run_wires_both_halves(tmp_path: Path) -> None:
         mm = normalize_manifest(spec.job["manifest"])
         assert spec.preloaded is not None
         seen.append((int(mm["it"]), str(mm.get("w_fmt") or "")))
-        return _iter_shaped_result(
+        return iter_shaped_result(
             mm,
             weights=json.dumps({"it": mm["it"]}).encode("utf-8"),
             opt=_tar_bytes(_state(900 + int(mm["it"])), tmp_path, f"job-{mm['it']}"),
@@ -375,7 +375,7 @@ def test_plan_run_wires_both_halves(tmp_path: Path) -> None:
             course=_Course(2),
             artifacts_dir=tmp_path / "art",
             run_job_fn=fake,
-            log=_quiet,
+            log=quiet,
         ),
             first,
     )

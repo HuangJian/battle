@@ -161,7 +161,7 @@ def test_publish_set_drops_shards_from_another_metrics_version(tmp_path: Path) -
     重领也炸 ⇒ 5 轮连续失败、整门课 aborted。同血缘、同 wver 的语料看不出版本差
     （`data_fp` 只按 (stage,seed,wver) 对账），故必须在发布端按 shard 自己的声明拦。
     """
-    from remote.hub_client import iter_shard_dirs
+    from remote.hub_client import ShardScanSpec, iter_shard_dirs
 
     it_dir = tmp_path / "it1"
     ok = _write_shard(
@@ -180,15 +180,17 @@ def test_publish_set_drops_shards_from_another_metrics_version(tmp_path: Path) -
     )
     logs: list[str] = []
     # 默认（不传）= 旧行为：两份都在（顺序按目录名排序）
-    assert iter_shard_dirs(tmp_path, 1) == [ok, old]
-    kept = iter_shard_dirs(tmp_path, 1, log=logs.append, metrics_version=METRICS_VERSION)
+    assert iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=1)) == [ok, old]
+    kept = iter_shard_dirs(
+        ShardScanSpec(traj_dir=tmp_path, it=1, log=logs.append, metrics_version=METRICS_VERSION)
+    )
     assert kept == [ok], "声明旧版本的 shard 必须被拦在 payload 之外"
     assert any("metrics" in m and "剔除 1" in m for m in logs), logs
 
 
 def test_publish_set_drops_shards_without_a_declared_version(tmp_path: Path) -> None:
     """声明缺失同样算不符（读不到 = 不收），且日志点名「缺字段」。"""
-    from remote.hub_client import iter_shard_dirs
+    from remote.hub_client import ShardScanSpec, iter_shard_dirs
 
     it_dir = tmp_path / "it1"
     _write_shard(
@@ -199,7 +201,12 @@ def test_publish_set_drops_shards_without_a_declared_version(tmp_path: Path) -> 
         {"nSamples": 4, "outcome": "timeout", "score": 0.0},
     )
     logs: list[str] = []
-    assert iter_shard_dirs(tmp_path, 1, log=logs.append, metrics_version=METRICS_VERSION) == []
+    assert (
+        iter_shard_dirs(
+            ShardScanSpec(traj_dir=tmp_path, it=1, log=logs.append, metrics_version=METRICS_VERSION)
+        )
+        == []
+    )
     assert any("缺字段" in m for m in logs), logs
 
 

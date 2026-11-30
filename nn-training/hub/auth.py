@@ -9,7 +9,7 @@
 
 ⇒ 共用原语**下沉**，依赖方向变成 `hub_server → hub.auth` 与 `hub.store → hub.auth`（都向下）。
 
-## 为什么 `_is_loopback` 住鉴权模块
+## 为什么 `is_loopback` 住鉴权模块
 
 它是**闭锁规则的一部分**，不是网络小工具：用户口径「本地 127.0.0.1 鉴权失败不要锁地址」
 落到实现上就是「回环来源永不计数、永不封禁」（见它的 docstring）。`attributed_source`
@@ -17,8 +17,8 @@
 
 ## 名字是契约，位置不是
 
-`hub.server` 仍 re-export `_is_loopback` / `_AuthGuard`（`tests/hub/test_hub_auth_d9_order.py`
-取 `_is_loopback`，`tests/hub/test_hub_job_store_split.py` 取 `_AuthGuard` 核 `_lock` 的唯一来源）。
+`hub.server` 仍 re-export `is_loopback` / `_AuthGuard`（`tests/hub/test_hub_auth_d9_order.py`
+取 `is_loopback`，`tests/hub/test_hub_job_store_split.py` 取 `_AuthGuard` 核 `_lock` 的唯一来源）。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ class AuthState:
     blocked_until: dict[str, float]
 
 
-def _is_loopback(ip: str) -> bool:
+def is_loopback(ip: str) -> bool:
     """回环来源（`127.0.0.0/8` / `::1` / IPv4-mapped `::ffff:127.0.0.1`）。
 
     **闭锁永不作用于回环**（2026-09-17 用户口径：「本地 127.0.0.1 鉴权失败不要锁地址」）：
@@ -74,9 +74,9 @@ class _AuthGuard:
         **hub 日志一行痕迹都没有**，训练循环被 cloudflared 回源 IP 连坐后
         连续 403 自杀退出，只能靠猜。故次数必须上浮到调用方记录。
 
-        **回环来源永不计数、永不封禁**（返回 0）——口径见 `_is_loopback`。
+        **回环来源永不计数、永不封禁**（返回 0）——口径见 `is_loopback`。
         """
-        if _is_loopback(ip):
+        if is_loopback(ip):
             return 0
         with self._lock:
             n = self._auth_fail.get(ip, 0) + 1
@@ -98,7 +98,7 @@ class _AuthGuard:
             self._auth_fail.pop(ip, None)
 
     def is_blocked(self, ip: str) -> bool:
-        if _is_loopback(ip):  # 回环永不被封（即便旧内存态里混进过记录）
+        if is_loopback(ip):  # 回环永不被封（即便旧内存态里混进过记录）
             return False
         with self._lock:
             until = self._auth_blocked_until.get(ip, 0.0)

@@ -27,8 +27,13 @@ import numpy as np
 import common.manifest as cm
 from biz.reward_library import METRICS
 from common.shard import SHARD_FILES, write_shard
-from remote.hub_client import iter_shard_dirs
-from remote.payload_pack import _pack_segmented, compress_segment, shard_segment
+from remote.hub_client import ShardScanSpec, iter_shard_dirs
+from remote.payload_pack import (
+    SegmentedPackSpec,
+    _pack_segmented,
+    compress_segment,
+    shard_segment,
+)
 from trainer.loop_remote_job import _trim_shards_to_quota
 from trainer.zero_disk import PER_GAME_NAME, finalize_round_shards, write_iter_actuals
 from worker.metrics_stats import metrics_stats
@@ -114,13 +119,13 @@ def test_write_shard_materialize_false_writes_nothing(tmp_path: Path) -> None:
 def test_iter_shard_dirs_sees_memory_shards(tmp_path: Path) -> None:
     """内存 shard 必须进「本轮应训集」——否则发布端看不见它们。"""
     (tmp_path / "it5").mkdir()
-    dirs = iter_shard_dirs(tmp_path, 5, mem=_mem())
+    dirs = iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=5, mem=_mem()))
     assert [p.name for p in dirs] == sorted(_mem())
     assert all(p.parent.name == MEM_SHARD_NODE for p in dirs)
     assert not any(p.exists() for p in dirs), "占位路径不该被创建"
 
     # 行宽版本门与磁盘腿同一条：缺 metrics_version 的 shard 在不匹配时被剔除。
-    assert iter_shard_dirs(tmp_path, 5, mem=_mem(), metrics_version=9) == []
+    assert iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=5, mem=_mem(), metrics_version=9)) == []
 
 
 def test_data_fp_memory_and_disk_are_identical(tmp_path: Path) -> None:
@@ -245,16 +250,16 @@ def test_pack_segmented_never_reads_the_placeholder_dir(tmp_path: Path) -> None:
     pre = {name: compress_segment(seg)}
     zip_path = tmp_path / "payload.tar.xz"
 
-    _pack_segmented(
-        [tmp_path / "it5" / "dist" / MEM_SHARD_NODE / name],
-        zip_path,
+    _pack_segmented(SegmentedPackSpec(
+        shard_dirs=[tmp_path / "it5" / "dist" / MEM_SHARD_NODE / name],
+        zip_path=zip_path,
         extra_files=[],
         perturb=None,
         member_bytes=None,
         shard_extra=None,
         chunks=1,
         presegmented=pre,
-    )
+    ))
 
     import lzma
 

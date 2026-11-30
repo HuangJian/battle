@@ -37,14 +37,19 @@ from remote.bundle import (
     BUNDLE_INDEX,
     BUNDLE_MAGIC,
     BundleSpec,
-    _replace_when_released,
     export_bundle,
     import_bundle,
     read_bundle_index,
+    replace_when_released,
 )
 from remote.download import BlobAsk
 from remote.job_spec import RunJobSpec
-from remote.plan_handoff import RunSetup
+from remote.plan_handoff import (
+    RunSetup,
+    seed_demo_blob_cache,
+    seed_opt_blob_cache,
+    seed_ref_blob_cache,
+)
 from remote.run_loop import run_standalone
 from worker.plan import PlanSpec, build_plan, dump_plan, planned_iters
 
@@ -175,7 +180,7 @@ def test_replace_wait_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(Path, "replace", never)
     with pytest.raises(PermissionError):
-        _replace_when_released(tmp, out, timeout=0.0)
+        replace_when_released(tmp, out, timeout=0.0)
 
 
 def _export(tmp_path: Path, *, it: int = 3, n: int = 3) -> tuple[Path, dict, dict]:
@@ -495,7 +500,6 @@ def test_export_import_carries_demo_blob(tmp_path: Path) -> None:
 def test_seed_demo_blob_cache_from_artifacts(tmp_path: Path) -> None:
     """启动期种子：产物目录 demo.npz → blob_cache/<sha>；二次调用命中；缺件响亮拒绝。"""
     from remote.artifacts import sha256_bytes as _sha
-    from remote.run_loop import _seed_demo_blob_cache
 
     raw = b"demo-npz" + b"z" * 32
     sha = _sha(raw)
@@ -504,18 +508,18 @@ def test_seed_demo_blob_cache_from_artifacts(tmp_path: Path) -> None:
     (art / "demo.npz").write_bytes(raw)
     work = tmp_path / "work"
     m = {"demo_sha": sha}
-    _seed_demo_blob_cache(
+    seed_demo_blob_cache(
         manifest=m, job_dir=tmp_path / "jd", work_dir=work, artifacts_root=art, log=_quiet
     )
     assert (work / "blob_cache" / sha).read_bytes() == raw
     # 二次调用走缓存命中（删源文件仍能过）
     (art / "demo.npz").unlink()
-    _seed_demo_blob_cache(
+    seed_demo_blob_cache(
         manifest=m, job_dir=tmp_path / "jd", work_dir=work, artifacts_root=art, log=_quiet
     )
     # 缺件：响亮拒绝（不等 it1 PPO 才炸）
     with pytest.raises(ProtocolError):
-        _seed_demo_blob_cache(
+        seed_demo_blob_cache(
             manifest=m,
             job_dir=tmp_path / "jd2",
             work_dir=tmp_path / "work2",
@@ -523,7 +527,7 @@ def test_seed_demo_blob_cache_from_artifacts(tmp_path: Path) -> None:
             log=_quiet,
         )
     # 未开 demo（无 sha）：静默 no-op
-    _seed_demo_blob_cache(
+    seed_demo_blob_cache(
         manifest={}, job_dir=tmp_path, work_dir=tmp_path / "work3", artifacts_root=None,
         log=_quiet,
     )
@@ -534,7 +538,7 @@ def test_seed_demo_blob_cache_from_artifacts(tmp_path: Path) -> None:
 #
 # 2026-10-03 现场（x20-adv-hurt 首跑）：发布 slim 把 ref 摘成内容寻址（manifest 只留
 # ref_sha），而 export_bundle 只带 code/ts/init —— 云端跑到 it1 的 PPO 装载才炸：离线段
-# 逐轮 manifest 是节点本地合成的（hub 上没有这份 job），`_resolve_blob` 未命中后向空
+# 逐轮 manifest 是节点本地合成的（hub 上没有这份 job），`resolve_blob` 未命中后向空
 # base_url 发 GET ⇒ `ValueError: unknown url type` 重试耗尽、整段失败。
 # 修法与 demo 同规：job 目录 blob.ref → 包件 ref_weights.json → 启动期种子 blob_cache。
 
@@ -628,7 +632,6 @@ def test_missing_ref_bytes_refuse_at_startup_not_it1(tmp_path: Path) -> None:
 
 def test_seed_ref_blob_cache_from_artifacts(tmp_path: Path) -> None:
     """启动期种子：产物目录 ref_weights.json → blob_cache/<sha>；二次调用命中；缺件响亮拒绝。"""
-    from remote.run_loop import _seed_ref_blob_cache
 
     raw = b'{"format":"nn-weights-json","params":{"w":2}}' + b"k" * 32
     sha = sha256_bytes(raw)
@@ -637,18 +640,18 @@ def test_seed_ref_blob_cache_from_artifacts(tmp_path: Path) -> None:
     (art / "ref_weights.json").write_bytes(raw)
     work = tmp_path / "workr"
     m = {"ref_sha": sha}
-    _seed_ref_blob_cache(
+    seed_ref_blob_cache(
         manifest=m, job_dir=tmp_path / "jdr", work_dir=work, artifacts_root=art, log=_quiet
     )
     assert (work / "blob_cache" / sha).read_bytes() == raw
     # 二次调用走缓存命中（删源文件仍能过）
     (art / "ref_weights.json").unlink()
-    _seed_ref_blob_cache(
+    seed_ref_blob_cache(
         manifest=m, job_dir=tmp_path / "jdr", work_dir=work, artifacts_root=art, log=_quiet
     )
     # 缺件：响亮拒绝（不等 it1 的 PPO 装载才炸——旧现场就是那里报 unknown url type）
     with pytest.raises(ProtocolError, match="kickstart ref"):
-        _seed_ref_blob_cache(
+        seed_ref_blob_cache(
             manifest=m,
             job_dir=tmp_path / "jdr2",
             work_dir=tmp_path / "workr2",
@@ -656,7 +659,7 @@ def test_seed_ref_blob_cache_from_artifacts(tmp_path: Path) -> None:
             log=_quiet,
         )
     # 未开 kickstart（无 ref_sha）：静默 no-op
-    _seed_ref_blob_cache(
+    seed_ref_blob_cache(
         manifest={}, job_dir=tmp_path, work_dir=tmp_path / "workr3", artifacts_root=None,
         log=_quiet,
     )
@@ -670,12 +673,12 @@ def test_offline_start_opt_reaches_blob_cache(tmp_path: Path) -> None:
     """★ 2026-10-04 现场回归（x20-adv-acc）：起点动量必须**在启动期**种进 blob_cache。
 
     旧行为：`opt.tar` 字节只在产物目录 / 包根，而合成轮（`plan_run` 用 `run_job("", "")`
-    跑）解析 opt 时 `_resolve_blob` 只认 `blob_cache/<sha>`（cache / preloaded / download）
+    跑）解析 opt 时 `resolve_blob` 只认 `blob_cache/<sha>`（cache / preloaded / download）
     ⇒ it196 处 miss ⇒ 向空 base_url 发 GET：`unknown url type: '/jobs/…/blob?name=opt'`
     ×3 重试耗尽，整段停在 PPO 之前（rollout 每次重试白跑 33s）。
     """
     from common.protocol import BLOB_OPT
-    from remote.download import _resolve_blob
+    from remote.download import resolve_blob
 
     zip_path, index, _plan = _export(tmp_path, it=3, n=2)
     assert "opt.tar" in index["parts"], "前置：这个包带了起点动量"
@@ -700,7 +703,7 @@ def test_offline_start_opt_reaches_blob_cache(tmp_path: Path) -> None:
     assert (dest / f"it-{_plan['start_it']:03d}" / "opt.tar").stat().st_size == len(opt_raw)
     # 与合成轮**同一次调用形态**：空 base_url + 缓存命中 ⇒ 零网络
     # （旧代码走到 download_blob ⇒ unknown url type ⇒ 整段失败）
-    got, hit, src = _resolve_blob(
+    got, hit, src = resolve_blob(
         BlobAsk(blob_root=dest / "work" / "blob_cache",
         name=BLOB_OPT,
         sha=opt_sha,
@@ -715,13 +718,12 @@ def test_offline_start_opt_reaches_blob_cache(tmp_path: Path) -> None:
 
 
 def test_seed_opt_blob_cache_sources_and_honest_sha(tmp_path: Path) -> None:
-    """`_seed_opt_blob_cache`：三个字节来源（产物 → 包根 → job 目录）+ 无字节 ⇒ 空串。
+    """`seed_opt_blob_cache`：三个字节来源（产物 → 包根 → job 目录）+ 无字节 ⇒ 空串。
 
     「空串」是**诚实语义**：合成的下一轮只声明能兑现的 sha —— manifest.opt_sha 是 hub 侧
     地址，自主段没有下载通道，它绝不能当声明往下传（幽灵 sha = 下一轮必失败）。
     """
     from common.protocol import blob_path
-    from remote.run_loop import _seed_opt_blob_cache
 
     raw = b"opt-tar" + b"o" * 48
     sha = sha256_bytes(raw)
@@ -730,7 +732,7 @@ def test_seed_opt_blob_cache_sources_and_honest_sha(tmp_path: Path) -> None:
     store_opt = tmp_path / "arto" / "it-007" / "opt.tar"
     store_opt.parent.mkdir(parents=True, exist_ok=True)
     store_opt.write_bytes(raw)
-    got = _seed_opt_blob_cache(
+    got = seed_opt_blob_cache(
         manifest={"opt_sha": sha},
         store_opt=store_opt,
         job_dir=tmp_path / "jdo",
@@ -743,7 +745,7 @@ def test_seed_opt_blob_cache_sources_and_honest_sha(tmp_path: Path) -> None:
     jd2 = tmp_path / "packrooto"
     jd2.mkdir(parents=True, exist_ok=True)
     (jd2 / "opt.tar").write_bytes(raw)
-    got2 = _seed_opt_blob_cache(
+    got2 = seed_opt_blob_cache(
         manifest={}, store_opt=tmp_path / "nope" / "opt.tar",
         job_dir=jd2, work_dir=work2, log=_quiet,
     )
@@ -753,14 +755,14 @@ def test_seed_opt_blob_cache_sources_and_honest_sha(tmp_path: Path) -> None:
     jd3 = tmp_path / "job3o"
     jd3.mkdir(parents=True, exist_ok=True)
     blob_path(jd3, "opt").write_bytes(raw)
-    got3 = _seed_opt_blob_cache(
+    got3 = seed_opt_blob_cache(
         manifest={}, store_opt=tmp_path / "nope2" / "opt.tar",
         job_dir=jd3, work_dir=work3, log=_quiet,
     )
     assert got3 == sha and (work3 / "blob_cache" / sha).read_bytes() == raw
     # ④ 全无本地字节：即便 manifest 声称有 opt_sha，也**只返回空串**（绝不幽灵声明）
     work4 = tmp_path / "worko4"
-    got4 = _seed_opt_blob_cache(
+    got4 = seed_opt_blob_cache(
         manifest={"opt_sha": "b" * 64},
         store_opt=tmp_path / "nope3" / "opt.tar",
         job_dir=tmp_path / "emptyjdo",

@@ -187,18 +187,34 @@ def test_ensure_payload_carries_replay_readout(tmp_path: Path, monkeypatch) -> N
     landed = dl.PayloadLanded(
         payload_nbytes=1, job_dir=job, shard_dirs=[], dl_sec=0.0, unpack_sec=0.0
     )
-    monkeypatch.setattr(dl, "_ensure_payload_raw", lambda *_a, **_k: landed)
+    monkeypatch.setattr(dl, "ensure_payload_raw", lambda *_a, **_k: landed)
     monkeypatch.setattr(
         rc,
         "prepass",
         lambda *_a, **_k: {"corpus_fmt": "replay", "sec": 1.2, "convert_jobs": 3},
     )
-    got = dl._ensure_payload("u", "t", "j" * 16, {"corpus_fmt": "replay"}, tmp_path)
+    got = dl._ensure_payload(
+        dl.PayloadAsk(
+            base_url="u",
+            token="t",
+            jid="j" * 16,
+            manifest={"corpus_fmt": "replay"},
+            work_dir=tmp_path,
+        )
+    )
     assert got.replay is not None
     assert got.replay["corpus_fmt"] == "replay" and got.replay["convert_jobs"] == 3
     # full：prepass 返回 None ⇒ landed.replay 保持 None（旧行为）。
     monkeypatch.setattr(rc, "prepass", lambda *_a, **_k: None)
-    got_full = dl._ensure_payload("u", "t", "j" * 16, {"corpus_fmt": "full"}, tmp_path)
+    got_full = dl._ensure_payload(
+        dl.PayloadAsk(
+            base_url="u",
+            token="t",
+            jid="j" * 16,
+            manifest={"corpus_fmt": "full"},
+            work_dir=tmp_path,
+        )
+    )
     assert got_full.replay is None
 
 
@@ -238,9 +254,21 @@ def test_full_manifest_over_replay_payload_is_rejected_at_prepass(tmp_path: Path
     """
     job, _man, shards = _job(tmp_path)
     with pytest.raises(ProtocolError, match="corpus_fmt"):
-        rc.prepass(job, shards, {"kind": "ppo"})  # 缺键 = full（旧发布端的形状）
+        rc.prepass(
+            rc.ReplayPrepassAsk(
+                job_dir=job,
+                shard_dirs=shards,
+                manifest={"kind": "ppo"},
+            )
+        )  # 缺键 = full（旧发布端的形状）
     with pytest.raises(ProtocolError, match="payload"):
-        rc.prepass(job, shards, {"kind": "ppo", "corpus_fmt": "full"})
+        rc.prepass(
+            rc.ReplayPrepassAsk(
+                job_dir=job,
+                shard_dirs=shards,
+                manifest={"kind": "ppo", "corpus_fmt": "full"},
+            )
+        )
 
 
 def test_replay_manifest_over_full_payload_is_rejected(tmp_path: Path) -> None:
@@ -250,7 +278,13 @@ def test_replay_manifest_over_full_payload_is_rejected(tmp_path: Path) -> None:
         (d / "replay.json").unlink()
         (d / "obs.npy").write_bytes(b"x")  # 已经有 obs = 这份不是 replay
     with pytest.raises(ProtocolError, match=r"replay\.json"):
-        rc.prepass(job, shards, man)
+        rc.prepass(
+            rc.ReplayPrepassAsk(
+                job_dir=job,
+                shard_dirs=shards,
+                manifest=man,
+            )
+        )
 
 
 def test_matching_full_corpus_keeps_the_old_noop(tmp_path: Path) -> None:
@@ -259,13 +293,25 @@ def test_matching_full_corpus_keeps_the_old_noop(tmp_path: Path) -> None:
     for d in shards:
         (d / "replay.json").unlink()
         (d / "obs.npy").write_bytes(b"x")
-    assert rc.prepass(job, shards, {"kind": "ppo", "corpus_fmt": "full"}) is None
+    assert rc.prepass(
+        rc.ReplayPrepassAsk(
+            job_dir=job,
+            shard_dirs=shards,
+            manifest={"kind": "ppo", "corpus_fmt": "full"},
+        )
+    ) is None
 
 
 def test_non_ppo_kinds_are_not_format_checked(tmp_path: Path) -> None:
     """别的 kind 不承诺语料格式（bc 自采集、iter 由节点自跑）⇒ 这道体检不碰它们。"""
     job, _man, shards = _job(tmp_path)
-    assert rc.prepass(job, shards, {"kind": "bc"}) is None
+    assert rc.prepass(
+        rc.ReplayPrepassAsk(
+            job_dir=job,
+            shard_dirs=shards,
+            manifest={"kind": "bc"},
+        )
+    ) is None
 
 
 def test_ppo_job_with_zero_shards_is_rejected(tmp_path: Path) -> None:
@@ -279,12 +325,30 @@ def test_ppo_job_with_zero_shards_is_rejected(tmp_path: Path) -> None:
     """
     job, man, _shards = _job(tmp_path)
     with pytest.raises(ProtocolError, match="没有任何 shard"):
-        rc.prepass(job, [], man)
+        rc.prepass(
+            rc.ReplayPrepassAsk(
+                job_dir=job,
+                shard_dirs=[],
+                manifest=man,
+            )
+        )
     with pytest.raises(ProtocolError, match="没有任何 shard"):
-        rc.prepass(job, [], {"kind": "ppo", "corpus_fmt": "full"})
+        rc.prepass(
+            rc.ReplayPrepassAsk(
+                job_dir=job,
+                shard_dirs=[],
+                manifest={"kind": "ppo", "corpus_fmt": "full"},
+            )
+        )
 
 
 def test_iter_job_with_zero_shards_stays_untouched(tmp_path: Path) -> None:
     """kind=iter 的 shard 由节点自跑产出（发布时本来就是空的）⇒ 这道体检不碰。"""
     job, _man, _shards = _job(tmp_path)
-    assert rc.prepass(job, [], {"kind": "iter", "corpus_fmt": "full"}) is None
+    assert rc.prepass(
+        rc.ReplayPrepassAsk(
+            job_dir=job,
+            shard_dirs=[],
+            manifest={"kind": "iter", "corpus_fmt": "full"},
+        )
+    ) is None

@@ -18,11 +18,11 @@ from pathlib import Path
 import pytest
 
 from trainer.eval_m1 import (
-    _eval_stage_ids,
-    _write_eval_stage_json,
+    eval_stage_ids,
     parse_eval_course_jsonl,
     parse_m1_json_stdout,
     run_clean_eval,
+    write_eval_stage_json,
 )
 
 
@@ -123,7 +123,7 @@ def test_stage_json_lands_next_to_weights_file(tmp_path: Path) -> None:
     weights.write_text("{}", encoding="utf-8")
     args = _Args(tmp_path)
     args.out = str(weights)
-    path = _write_eval_stage_json(args, _eval_stage_ids(args))
+    path = write_eval_stage_json(args, eval_stage_ids(args))
     assert path is not None
     assert path.parent == tmp_path
     assert path.exists()

@@ -17,15 +17,16 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from torch import nn
 
 from biz.reward_library import METRICS_VERSION, FormulaError
 from common.errors import ProtocolError
 from common.log_bundle import LogBundle
-from remote.hub_client import iter_shard_dirs
+from remote.hub_client import ShardScanSpec, iter_shard_dirs
 from remote.job_shell import check_mode_and_d14
-from remote.train_common import IntentApi, _CoreRun, _load_ppo_data, build_policy, course_prep
+from remote.train_common import CoreRun, IntentApi, build_policy, course_prep, load_ppo_data
 from remote.train_core import TrainSpec, run_training_core
-from remote.worker import _intent_api_for
+from remote.worker import intent_api_for
 from worker.config import load_course
 from worker.ppo import engine as ppo_engine
 from worker.ppo import intent as ppo_intent
@@ -65,7 +66,7 @@ def _write_intent_shard(root: Path, n: int = 8) -> Path:
     return shard
 
 
-def test_load_ppo_data_dispatches_intent_loader(tmp_path: Path) -> None:
+def testload_ppo_data_dispatches_intent_loader(tmp_path: Path) -> None:
     _write_intent_shard(tmp_path)
     manifest = {
         "mode": "intent",
@@ -75,7 +76,7 @@ def test_load_ppo_data_dispatches_intent_loader(tmp_path: Path) -> None:
         "mb": 4,
         "shuffle": True,
     }
-    st = _CoreRun(
+    st = CoreRun(
         base_url="",
         token="",
         spec=SimpleNamespace(jid="j", manifest=manifest, t_prep=0.0, intent_api=ppo_intent),
@@ -84,7 +85,7 @@ def test_load_ppo_data_dispatches_intent_loader(tmp_path: Path) -> None:
     st.shards_root = str(tmp_path)
     st.rng = PPORng.from_seed(1)
 
-    _load_ppo_data(st, engine=None)  # intent 分支不读 engine
+    load_ppo_data(st, engine=None)  # intent 分支不读 engine
 
     assert st.total_steps == 8
     assert len(st.chunks) == 2
@@ -92,17 +93,17 @@ def test_load_ppo_data_dispatches_intent_loader(tmp_path: Path) -> None:
         assert key in st.chunks[0]
 
 
-def test_build_policy_dispatches_by_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_policy_dispatches_by_mode() -> None:
     """两条线都走**注入的**建网函数；本模块不 import ppo.intent（L4→L4 反向边）。"""
-    intent_model = ppo_intent.build_rl_net(None)
-    ppo_model = ppo_engine.build_ppo(None)
-    monkeypatch.setattr(ppo_intent, "build_rl_net", lambda _p: intent_model)
+    intent_model = cast("nn.Module", object())
+    ppo_model = cast("nn.Module", object())
+    intent_api = cast("IntentApi", SimpleNamespace(build_rl_net=lambda _p: intent_model))
 
-    assert (
-        build_policy({"mode": "intent"}, None, cast("IntentApi", ppo_intent), lambda _p: ppo_model)
-        is intent_model
-    )
-    assert build_policy({"mode": "per-tick"}, None, None, lambda _p: ppo_model) is ppo_model
+    def build_ppo(_p: str | None) -> nn.Module:
+        return ppo_model
+
+    assert build_policy({"mode": "intent"}, None, intent_api, build_ppo) is intent_model
+    assert build_policy({"mode": "per-tick"}, None, None, build_ppo) is ppo_model
 
 
 def _minimal_spec(backend: str, manifest: dict) -> TrainSpec:
@@ -133,12 +134,12 @@ def _minimal_spec(backend: str, manifest: dict) -> TrainSpec:
 def test_worker_injects_intent_api_for_torch_and_paddle() -> None:
     """注入面：两种后端各自拿到本框架的 intent API；per-tick 不注入。"""
     for backend in ("torch", "paddle"):
-        api = _intent_api_for({"mode": "intent"}, backend)
+        api = intent_api_for({"mode": "intent"}, backend)
         assert api is not None
         for name in ("build_rl_net", "load_episodes_intent", "chunk_episodes", "update"):
             assert callable(getattr(api, name)), (backend, name)
-    assert _intent_api_for({"mode": "per-tick"}, "torch") is None
-    assert _intent_api_for({"mode": "per-tick"}, "paddle") is None
+    assert intent_api_for({"mode": "per-tick"}, "torch") is None
+    assert intent_api_for({"mode": "per-tick"}, "paddle") is None
 
 
 def test_paddle_core_selects_intent_model_api() -> None:
@@ -209,6 +210,9 @@ def test_intent_loader_reads_our_shard(tmp_path: Path) -> None:
 def test_publish_keeps_intent_shards_without_metrics_filter(tmp_path: Path) -> None:
     """intent shard 没有 metrics.npy：传 None 才留得下，按 METRICS_VERSION 筛会清空 payload。"""
     _write_intent_shard(tmp_path / "it1")
-    kept = iter_shard_dirs(tmp_path, 1, metrics_version=None)
+    kept = iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=1))
     assert [p.name for p in kept] == ["rl_s2000_seed1"]
-    assert iter_shard_dirs(tmp_path, 1, metrics_version=METRICS_VERSION) == []
+    assert (
+        iter_shard_dirs(ShardScanSpec(traj_dir=tmp_path, it=1, metrics_version=METRICS_VERSION))
+        == []
+    )

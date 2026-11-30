@@ -19,6 +19,7 @@ from common.platform_utils import rmtree_best_effort
 from trainer.queue_local import (
     LaneSpec,
     LocalLane,
+    LocalRolloutSpec,
     QueueEdgeGate,
     ReapSpec,
     RescanSpec,
@@ -184,11 +185,7 @@ def _claim(q: QueueState, nd: dict | None, local_slot: int | None) -> _Claim | N
             return None
         # B3：远端恢复后，失联期补孵的本机线程自行退场；远端再次失联时
         # watchdog 会按 cap_full 重新补孵。local_slots 以内的线程恒保留。
-        if (
-            nd is None
-            and local_slot is not None
-            and not q.local_lane.slot_allowed(local_slot)
-        ):
+        if nd is None and local_slot is not None and not q.local_lane.slot_allowed(local_slot):
             return None
         # v3.15 分配超时重入：扫描 in-flight 找到超时任务，重新进入 pending 队列。
         # 闪断节点（如 a96）抢走任务后实际挂起，其他节点为空闲但看不到这些任务。
@@ -250,9 +247,7 @@ def _claim(q: QueueState, nd: dict | None, local_slot: int | None) -> _Claim | N
             if nd is not None:
                 task_tag = next_attempt_tag(q.iter_id, q.tag_seq)
                 q.inflight_tags.setdefault(task, set()).add(task_tag)
-                cancel_target = note_cancel_target(
-                    q.inflight_targets, task, task_tag, nd
-                )
+                cancel_target = note_cancel_target(q.inflight_targets, task, task_tag, nd)
             q.inflight_nodes.setdefault(task, set()).add(nd_id)
             if nd is None:
                 q.local_active[0] += 1
@@ -279,9 +274,7 @@ def _claim(q: QueueState, nd: dict | None, local_slot: int | None) -> _Claim | N
                     if nd is not None:
                         task_tag = next_attempt_tag(q.iter_id, q.tag_seq)
                         q.inflight_tags.setdefault(task, set()).add(task_tag)
-                        cancel_target = note_cancel_target(
-                            q.inflight_targets, task, task_tag, nd
-                        )
+                        cancel_target = note_cancel_target(q.inflight_targets, task, task_tag, nd)
                     q.inflight_nodes.setdefault(task, set()).add(nd_id)
                     fanout_copy = True
                     if nd is None:
@@ -327,7 +320,16 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
             _idx = q.next_idx[0]
             q.next_idx[0] += 1
             summary = q.run_local_rollout(
-                q.bun, q.rl_path, q.traj_dir, _idx, task, q.args, q.wver, q.local_pool
+                LocalRolloutSpec(
+                    bun=q.bun,
+                    rl_path=q.rl_path,
+                    traj_dir=q.traj_dir,
+                    idx=_idx,
+                    task=task,
+                    args=q.args,
+                    wver=q.wver,
+                    pool=q.local_pool,
+                )
             )
         else:
             # M1d：课程自定义关 stageJson / 命数星级覆盖（本地 slot 分支经
@@ -375,16 +377,10 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
                     on_key=partial(remember_task_key, cancel_target),
                     # greedy 分层采集：labelMode=greedy 进 URL → agent 拼
                     # --teacher-argmax；该键已进 taskKey 与轮询配方，缓存隔离。
-                    label_mode="greedy"
-                    if getattr(q.args, "rollout_argmax", False)
-                    else "",
+                    label_mode="greedy" if getattr(q.args, "rollout_argmax", False) else "",
                     stage_json=_sj or "",
-                    lives_override=int(_ov["lives_override"])
-                    if "lives_override" in _ov
-                    else None,
-                    player_level=int(_ov["player_level"])
-                    if "player_level" in _ov
-                    else None,
+                    lives_override=int(_ov["lives_override"]) if "lives_override" in _ov else None,
+                    player_level=int(_ov["player_level"]) if "player_level" in _ov else None,
                     course_fp=_cfp,
                     # P2：语料格式（仅 per-tick RL rollout；eval/BC 不走这条腿）。
                     corpus_fmt=str(getattr(q.args, "corpus_fmt", "full") or "full"),
@@ -426,14 +422,16 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
             and isinstance(e, common.distribution.DistError)
             and e.status == 409
             and common.weights_client.refresh_weights(
-                nd,
-                iter_id=q.iter_id,
-                wver=q.wver,
-                weights_bytes=q.weights_bytes,
-                timeout=min(300.0, max(60.0, q.task_timeout)),
-                kind=q.wkind,
-                err=err,
-                log=q.log,
+                common.weights_client.RefreshWeightsSpec(
+                    node=nd,
+                    iter_id=q.iter_id,
+                    wver=q.wver,
+                    weights_bytes=q.weights_bytes,
+                    timeout=min(300.0, max(60.0, q.task_timeout)),
+                    kind=q.wkind,
+                    err=err,
+                    log=q.log,
+                )
             )
         ):
             transient_err = True  # 已自愈：同样不计故障、不耗 attempt 配额
@@ -457,9 +455,7 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
     )
 
 
-def _settle_success(
-    q: QueueState, claim: _Claim, res: _Exec, nd: dict | None
-) -> bool:
+def _settle_success(q: QueueState, claim: _Claim, res: _Exec, nd: dict | None) -> bool:
     """结算成功/重复副本（调用方持锁）；返回 True = 本 attempt 直接收工。"""
     task = claim.task
     assert task is not None
@@ -527,11 +523,7 @@ def _settle_success(
         summary["nodeId"] = nd_id
         # 训练机侧墙钟：本 attempt 派发→结算（含网络/轮询/本地 Popen）。
         # 不覆盖 elapsedSec（节点服务时长仍用于算力横向比）。
-        wall_sec = (
-            round(time.time() - t_task_start, 3)
-            if t_task_start is not None
-            else None
-        )
+        wall_sec = round(time.time() - t_task_start, 3) if t_task_start is not None else None
         summary["wallSec"] = wall_sec
         q.results.append(summary)
         q.record_agent_meta(
@@ -554,9 +546,7 @@ def _settle_success(
             try:
                 _el = float(el)
                 q.sum_game_sec[0] += _el
-                q.sum_game_sec_by_node[nd_id] = (
-                    q.sum_game_sec_by_node.get(nd_id, 0.0) + _el
-                )
+                q.sum_game_sec_by_node[nd_id] = q.sum_game_sec_by_node.get(nd_id, 0.0) + _el
             except (TypeError, ValueError):
                 # 上游口径变了（非数字）⇒ 不给 E 添一个假零头；
                 # 分子少算会让 E 偏低，读数是「下界」，不会误导成「很好」。
@@ -578,9 +568,7 @@ def _settle_success(
         return True
 
 
-def _settle_failure(
-    q: QueueState, claim: _Claim, res: _Exec, nd: dict | None
-) -> bool:
+def _settle_failure(q: QueueState, claim: _Claim, res: _Exec, nd: dict | None) -> bool:
     """结算失败/竞速输家（调用方持锁）；返回 True = 本 attempt 直接收工。"""
     task = claim.task
     assert task is not None
@@ -592,7 +580,7 @@ def _settle_failure(
     busy503 = res.busy503
     transient_err = res.transient_err
     task_lost = res.task_lost
-# v3.7 fan-out 副本失败：**永不回队**（防重复执行放大/死循环）。副本是竞速
+    # v3.7 fan-out 副本失败：**永不回队**（防重复执行放大/死循环）。副本是竞速
     # 用的冗余执行——输了即静默；主副本失败自会走下方正常回队/记 missing。
     # 教训（实测 2026-08-27）：初版在「主副本已 settled → inflight key 被删」时
     # 副本落入正常失败分支 → pending.append 把已结算任务重新派发 → 无限循环。

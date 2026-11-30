@@ -52,17 +52,29 @@ def _thread_for(target, args):
     return threading.Thread(target=target, args=args, daemon=True, name=f"node-worker:{name}")
 
 
-def spawn_node_workers(
-    nd: dict,
-    *,
-    lock: Any,
-    alive: list,
-    spawned_ids: set[str],
-    threads: list,
-    extra_threads: list,
-    worker: Callable[[dict], None],
-    log: Callable[[str], None],
-) -> None:
+thread_for = _thread_for
+
+
+@dataclass(frozen=True, kw_only=True)
+class SpawnWorkersSpec:
+    """`spawn_node_workers` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`alive`（这一轮还活着的节点）与 `threads`（本节点孵出的线程）是两份相邻的
+    列表 —— 互换后节点进错账，`spawned_ids` 的门就挡错了人；`threads` 与 `extra_threads`
+    互换会让 join 快照少一整族线程（收工早退、进程里留着在跑的采样）。这些都不抛。
+    """
+
+    nd: dict
+    lock: Any
+    alive: list
+    spawned_ids: set[str]
+    threads: list
+    extra_threads: list
+    worker: Callable[[dict], None]
+    log: Callable[[str], None]
+
+
+def spawn_node_workers(spec: SpawnWorkersSpec) -> None:
     """单节点权重就绪后立即孵化采样线程（POST 成功回调 / reuse / rescan）。
 
     2026-11-15 从 `trainer/dispatch.py` 搬来（那边已到 1000 LOC）。**先 start 再入列表**：
@@ -73,6 +85,9 @@ def spawn_node_workers(
     （同日门禁偶发：一轮两局全 missing，日志里只有 push 线程被 abort）。现在**一线程都
     没起来才回滚标记**（rescan 能在窗口内补孵），并响亮记一行。
     """
+    nd, lock, alive = spec.nd, spec.lock, spec.alive
+    spawned_ids, threads, extra_threads = spec.spawned_ids, spec.threads, spec.extra_threads
+    worker, log = spec.worker, spec.log
     with lock:
         if nd["id"] in spawned_ids:
             return
@@ -82,7 +97,7 @@ def spawn_node_workers(
     first = True
     for _ in range(nd["c"]):
         try:
-            t = _thread_for(worker, (nd,))
+            t = thread_for(worker, (nd,))
             t.start()
         except RuntimeError as e:
             if first:
@@ -93,6 +108,7 @@ def spawn_node_workers(
         threads.append(t)
         extra_threads.append(t)
         first = False
+
 
 #: 本机腿交给长驻池的单局硬顶（秒）——**故意远大于任何合法长局**。
 #:
@@ -310,7 +326,11 @@ def make_local_pool(
         return None
     # 池是同质入口（`tools/sim/serve-any.ts`）——本轮跑哪个导出器由**每行的 mode token** 带过去，
     # `cmd[1]` 只用作准入门槛（名单外 ⇒ None ⇒ 整轮逐局 spawn，与加池前逐字节相同）。
-    pool = serve_pool.make_pool(bun, REPO_ROOT, workers, log, for_script=cmd[1])
+    pool = serve_pool.make_pool(
+        serve_pool.PoolBuildSpec(
+            bun=bun, ts_dir=REPO_ROOT, workers=workers, log=log, for_script=cmd[1]
+        )
+    )
     if pool is None:
         return None
     ready = pool.start()
@@ -500,20 +520,32 @@ def run_rollout(bun: str, rl_path: str, traj_dir: Path, pairs: list[tuple[int, i
             pool.close()
 
 
-def run_local_rollout(
-    bun: str,
-    rl_path: str,
-    traj_dir: Path,
-    idx: int,
-    task: tuple[int, int],
-    args,
-    wver: str,
-    pool: serve_pool.ServePool | None = None,
-) -> dict:
+@dataclass(frozen=True, kw_only=True)
+class LocalRolloutSpec:
+    """`run_local_rollout` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`rl_path`（权重文件）与 `traj_dir`（本轮落盘根）是相邻的两个路径 —— 互换后
+    权重被当输出目录、`--out` 指进 `.npz`；`idx`（worker 槽号）与 `task`（stage, seed）
+    互换后 `w{idx}` 目录名与派发参数同时错位，账本只会「局数对不上」。
+    """
+
+    bun: str
+    rl_path: str
+    traj_dir: Path
+    idx: int
+    task: tuple[int, int]
+    args: object
+    wver: str
+    pool: serve_pool.ServePool | None = None
+
+
+def run_local_rollout(spec: LocalRolloutSpec) -> dict:
     """dispatcher 本机槽的单局（`pool` 非空时走长驻池，拿不准就地回退一次性 spawn）。
 
     兄弟课现成局走本模块的**本轮索引**（`reuse_index`，同 `wver` 只建一次）：命中就不 spawn。
     """
+    bun, rl_path, traj_dir = spec.bun, spec.rl_path, spec.traj_dir
+    idx, task, args, wver, pool = spec.idx, spec.task, spec.args, spec.wver, spec.pool
     si, sd = task
     wdir = traj_dir / f"w{idx}"
     wdir.mkdir(parents=True, exist_ok=True)
@@ -570,9 +602,7 @@ def run_local_rollout(
     return report
 
 
-def _rescan_stale_code(
-    nid: str, n: dict, ping: dict, code_hash: str, upgrade_branch
-) -> bool:
+def _rescan_stale_code(nid: str, n: dict, ping: dict, code_hash: str, upgrade_branch) -> bool:
     """rescan 的 codeHash 门（自 `rescan_nodes` 原样搬出）。
 
     ping 与本地一致 ⇒ False（继续正常回场）；不一致 ⇒ 视情形请求 guarded 重启、
@@ -619,34 +649,54 @@ def _rescan_stale_code(
     return True
 
 
-def _rescan_push_weights(
-    nid: str,
-    n: dict,
-    why: str,
-    iter_id: str,
-    wver: str,
-    weights_bytes,
-    task_timeout: float,
-    wkind: str,
-) -> str | None:
+@dataclass(frozen=True, kw_only=True)
+class RescanPushSpec:
+    """`_rescan_push_weights` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`why`（new|rearm）是唯一决定「要不要先 forget 再推」的开关，与 `wkind`
+    （权重族）同为短串且相邻 —— 互换后回场节点走缓存探针、新节点被强行重握手（只多一次
+    推送，但 `rearm` 的语义就此反转）；`iter_id` 与 `wver` 同为指针串，互换后把轮次当
+    sha 推下去，节点侧缓存全不命中。
+    """
+
+    nid: str
+    n: dict
+    why: str
+    iter_id: str
+    wver: str
+    weights_bytes: bytes
+    task_timeout: float
+    wkind: str
+
+
+def _rescan_push_weights(spec: RescanPushSpec) -> str | None:
     """为回场/新上线节点备好权重 → mode；POST 失败返回 None（调用方跳过本节点）。
 
     自 `rescan_nodes` 原样搬出：新节点走进程内复用缓存；回场节点强制重握手（先
     forget，post_weights 自带 cached 探针）。kind 与 rollout 腿一致的口径不变。
     """
+    nid, n, why, iter_id = spec.nid, spec.n, spec.why, spec.iter_id
+    wver, weights_bytes, task_timeout, wkind = (
+        spec.wver,
+        spec.weights_bytes,
+        spec.task_timeout,
+        spec.wkind,
+    )
     if why == "new" and common.distribution.weights_already_pushed(wver, nid, kind=wkind):
         return "kept(cache)"
     if why == "rearm":
         common.distribution.forget_weights_node(nid)
     try:
         return common.weights_client.post_weights(
-            n["url"],
-            n.get("authKey", ""),
-            iter_id,
-            wver,
-            weights_bytes,
-            timeout=min(300.0, max(60.0, task_timeout)),
-            kind=wkind,
+            common.weights_client.PostWeightsSpec(
+                url=n["url"],
+                auth_key=n.get("authKey", ""),
+                iter_id=iter_id,
+                sha=wver,
+                weights_bytes=weights_bytes,
+                timeout=min(300.0, max(60.0, task_timeout)),
+                kind=wkind,
+            )
         )
     except common.distribution.DistError as e:
         log(f"[dist] rescan {nid}: weights POST failed ({e}) — skip this round")
@@ -762,9 +812,7 @@ def _rescan_ready(spec: RescanSpec, n: dict, nid: str, ping: dict, iter_id: str)
     # 中途上线/回场前再核一次本轮 bootId（与 dispatch 的钉**同一个键**——两处必
     # 共用 `round_key("rollout", iter_id)`，见 biz/node_identity 与它的接线守卫）：
     # 不一致 = 这一轮里这个端口换过进程 ⇒ 本轮不再回场（下一轮重新钉）。
-    boot_why = node_identity.note_ping(
-        node_identity.round_key("rollout", iter_id), nid, ping
-    )
+    boot_why = node_identity.note_ping(node_identity.round_key("rollout", iter_id), nid, ping)
     if boot_why:
         log(f"[dist] rescan {nid}: {boot_why} — 本轮不再回场")
         return False
@@ -903,7 +951,16 @@ def rescan_nodes(spec: RescanSpec) -> None:
                 n.get("concurrency"), ping.get("cpus"), ping.get("workers")
             )
             mode = _rescan_push_weights(
-                nid, n, why, iter_id, wver, weights_bytes, task_timeout, wkind
+                RescanPushSpec(
+                    nid=nid,
+                    n=n,
+                    why=why,
+                    iter_id=iter_id,
+                    wver=wver,
+                    weights_bytes=weights_bytes,
+                    task_timeout=task_timeout,
+                    wkind=wkind,
+                )
             )
             if mode is None:
                 continue

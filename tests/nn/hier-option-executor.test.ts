@@ -8,7 +8,7 @@
  *   · 6 维以外的权重在构造期响亮拒绝（intentDim 必须 = 6）。
  */
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
 import { DIFFICULTIES } from '../../src/config/difficulty'
@@ -50,6 +50,9 @@ function makeExec(
   exec.reset()
   return { world, exec, sim }
 }
+
+const PARITY_WEIGHTS = 'nn-training/weights/hier-option-3/hier-option-3.it391.20261129-051546.json'
+const HAS_PARITY_WEIGHTS = existsSync(PARITY_WEIGHTS)
 
 describe('P′-4a HierOptionExecutor', () => {
   it('掩码 argmax 跳过 HOLD_break（槽 5）', () => {
@@ -141,43 +144,46 @@ describe('P′-4a HierOptionExecutor', () => {
     expect(() => new HierOptionExecutor(world, { weightsText })).toThrow(/intentDim=8/)
   })
 
-  it('eval-course 与 m1 引擎同 seed 逐局一致（出生/死亡帧不额外 decide）', () => {
-    // 2026-11-29 现场：export-eval-game 在 spawnTimer>0 的帧仍调 isStopTick/isFireTick，
-    // 给 HierOptionExecutor 多一次 decide() ⇒ 同一 seed 在 243/700 局上与 m1-eval 分叉。
-    // 该 seed 的首个 replan(30) 落在出生护盾内，正好能抓住回归。
-    const seed = 2000000009
-    const si = 1
-    const weightsPath = 'nn-training/weights/hier-option-3/hier-option-3.it391.20261129-051546.json'
-    const weightsText = readFileSync(weightsPath, 'utf8')
-    const a = runSimulation({
-      seed,
-      stage: STAGES[si],
-      difficulty: 'hard',
-      godAIParams: DEFAULT_GOD_AI_PARAMS,
-      playerLevel: 0,
-      stageIndex: si,
-      maxTicks: 36000,
-      policy: 'hier-option',
-      intentWeightsDir: weightsPath,
-    })
-    const b = runEvalOne(
-      si,
-      STAGES[si],
-      seed,
-      'hard',
-      36000,
-      '{}',
-      'hier-option',
-      weightsText,
-      '',
-      0,
-      0,
-      null,
-      0,
-    )
-    expect(b.outcome).toBe(a.outcome)
-    expect(b.ticks).toBe(a.ticks)
-    expect(b.kills).toBe(a.finalState.killCount)
-    expect(b.lives).toBe(a.finalState.lives)
-  })
+  it.skipIf(!HAS_PARITY_WEIGHTS)(
+    'eval-course 与 m1 引擎同 seed 逐局一致（出生/死亡帧不额外 decide）',
+    () => {
+      // 2026-11-29 现场：export-eval-game 在 spawnTimer>0 的帧仍调 isStopTick/isFireTick，
+      // 给 HierOptionExecutor 多一次 decide() ⇒ 同一 seed 在 243/700 局上与 m1-eval 分叉。
+      // 该 seed 的首个 replan(30) 落在出生护盾内，正好能抓住回归。
+      const seed = 2000000009
+      const si = 1
+      const weightsPath = PARITY_WEIGHTS
+      const weightsText = readFileSync(weightsPath, 'utf8')
+      const a = runSimulation({
+        seed,
+        stage: STAGES[si],
+        difficulty: 'hard',
+        godAIParams: DEFAULT_GOD_AI_PARAMS,
+        playerLevel: 0,
+        stageIndex: si,
+        maxTicks: 36000,
+        policy: 'hier-option',
+        intentWeightsDir: weightsPath,
+      })
+      const b = runEvalOne(
+        si,
+        STAGES[si],
+        seed,
+        'hard',
+        36000,
+        '{}',
+        'hier-option',
+        weightsText,
+        '',
+        0,
+        0,
+        null,
+        0,
+      )
+      expect(b.outcome).toBe(a.outcome)
+      expect(b.ticks).toBe(a.ticks)
+      expect(b.kills).toBe(a.finalState.killCount)
+      expect(b.lives).toBe(a.finalState.lives)
+    },
+  )
 })

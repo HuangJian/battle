@@ -52,21 +52,31 @@ def _put_blob(blob_root: Path, raw: bytes) -> tuple[str, int]:
     return sha, len(raw)
 
 
-def _record(blob_root: Path, cache_root: Path, *, weights: bytes, opt: bytes, job_id: str = JOB_ID,
-            course_fp: str = COURSE_FP) -> None:
+def _record(
+    blob_root: Path,
+    cache_root: Path,
+    *,
+    weights: bytes,
+    opt: bytes,
+    job_id: str = JOB_ID,
+    course_fp: str = COURSE_FP,
+) -> None:
     cc.record_pending(
-        cache_root,
-        course_fp,
-        job_id=job_id,
-        it=2,
-        run_id="run-1",
-        weights=_put_blob(blob_root, weights),
-        opt=_put_blob(blob_root, opt),
+        cc.PendingSpec(
+            cache_root=cache_root,
+            course_fp=course_fp,
+            job_id=job_id,
+            it=2,
+            run_id="run-1",
+            weights=_put_blob(blob_root, weights),
+            opt=_put_blob(blob_root, opt),
+        )
     )
 
 
-def _hit(blob_root: Path, cache_root: Path, *, opt_from: str = JOB_ID,
-         course_fp: str = COURSE_FP) -> dict[str, bytes] | None:
+def _hit(
+    blob_root: Path, cache_root: Path, *, opt_from: str = JOB_ID, course_fp: str = COURSE_FP
+) -> dict[str, bytes] | None:
     return cc.hit(
         cache_root=cache_root,
         blob_root=blob_root,
@@ -217,13 +227,15 @@ def test_write_failure_is_optimization_only(tmp_path: Path) -> None:
     d.rmdir()
     d.write_text("blocked", encoding="utf-8")
     cc.record_pending(
-        cache_root,
-        COURSE_FP,
-        job_id="job-2",
-        it=3,
-        run_id="run-1",
-        weights=("a" * 64, 8),
-        opt=("b" * 64, 8),
+        cc.PendingSpec(
+            cache_root=cache_root,
+            course_fp=COURSE_FP,
+            job_id="job-2",
+            it=3,
+            run_id="run-1",
+            weights=("a" * 64, 8),
+            opt=("b" * 64, 8),
+        )
     )
     assert cc.confirm(cache_root, COURSE_FP, "job-2") is False
     assert d.read_text(encoding="utf-8") == "blocked", "别把挡路的文件也动了"
@@ -341,18 +353,20 @@ def test_resolve_weights_prefers_identity_hit(tmp_path: Path) -> None:
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     path, src, nbytes = _resolve_weights(
-        WeightsAsk(job_dir=job_dir,
-        init_weights_fp="0" * 64,
-        blob_root=blob_root,
-        jid="j1",
-        base_url="",
-        token="",
-        preloaded=None,
-        course_fp=COURSE_FP,
-        opt_from=JOB_ID,
-        # 消费方是 it=N 的那一轮，`opt_from` 指向 it−1 的产物（`_record` 记的正是 it=2）
-        it=3,
-        log=_quiet),
+        WeightsAsk(
+            job_dir=job_dir,
+            init_weights_fp="0" * 64,
+            blob_root=blob_root,
+            jid="j1",
+            base_url="",
+            token="",
+            preloaded=None,
+            course_fp=COURSE_FP,
+            opt_from=JOB_ID,
+            # 消费方是 it=N 的那一轮，`opt_from` 指向 it−1 的产物（`_record` 记的正是 it=2）
+            it=3,
+            log=_quiet,
+        ),
     )
     assert (src, nbytes) == ("course_cache", 0)
     assert path is not None and path.read_bytes() == b"w" * 8
@@ -367,17 +381,19 @@ def test_resolve_weights_falls_back_when_identity_misses(tmp_path: Path) -> None
     job_dir.mkdir()
     (job_dir / "init_weights.json").write_bytes(b"payload-bytes")
     path, src, nbytes = _resolve_weights(
-        WeightsAsk(job_dir=job_dir,
-        init_weights_fp="",  # 非内容 sha ⇒ 走 payload 分支（旧口径）
-        blob_root=blob_root,
-        jid="j2",
-        base_url="",
-        token="",
-        preloaded=None,
-        course_fp=COURSE_FP,
-        opt_from="job-nowhere",
-        it=2,
-        log=_quiet),
+        WeightsAsk(
+            job_dir=job_dir,
+            init_weights_fp="",  # 非内容 sha ⇒ 走 payload 分支（旧口径）
+            blob_root=blob_root,
+            jid="j2",
+            base_url="",
+            token="",
+            preloaded=None,
+            course_fp=COURSE_FP,
+            opt_from="job-nowhere",
+            it=2,
+            log=_quiet,
+        ),
     )
     assert (src, nbytes) == ("payload", 0)
     assert path is not None and path.read_bytes() == b"payload-bytes"

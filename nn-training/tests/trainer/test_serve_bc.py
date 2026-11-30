@@ -37,6 +37,7 @@ import trainer.bc_round_job as bc_round_job
 import trainer.loop_core as loop_core
 import trainer.loop_plan as loop_plan
 import trainer.loop_serve as loop_serve
+import trainer.run_rl as run_rl
 import worker.bc_config as bc_config
 import worker.train_ledger as train_ledger
 from common.ports import PortPair
@@ -253,17 +254,15 @@ def world(bc_course: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Si
     monkeypatch.setattr(hub_client, "clear_halt_on_startup", fake_clear_halt)
 
     # 单实例锁：真实现会在 nn-training/ 下落锁文件（测试不得写仓内文件）。
-    # ⚠ 两处都要打桩：`_open_bc_course` 走 `run_rl._acquire_run_rl_lock`；`serve` 的
-    # `_setup` 还会用 `worker.train.loop_util.acquire_lock` 再拿同一把课锁
-    # （`loop_serve.py:428`）——只打前者会让后者在仓根落真锁，同文件后续用例被拒启
-    # （2026-11-08 门禁实测：PID 复用同一 pytest worker ⇒「未给身份指纹」拒启）。
+    # `_open_bc_course` 的薄壳动态读 run_rl 已导入的公开实例锁函数；`serve` 的
+    # `_ensure_course_lock` 另走 loop_util 薄壳，两处都换到同一公开边界。
     def fake_acquire(path: str, **kw: Any) -> bool:
         if str(path) not in locks:
             locks.append(str(path))
         return True
 
-    monkeypatch.setattr("trainer.run_rl._acquire_run_rl_lock", fake_acquire)
-    monkeypatch.setattr("trainer.run_rl._cleanup_run_rl_lock", lambda path: None)
+    monkeypatch.setattr(run_rl, "acquire_instance_lock", fake_acquire)
+    monkeypatch.setattr(run_rl, "release_instance_lock", lambda path: None)
     monkeypatch.setattr(loop_serve, "acquire_lock", fake_acquire)
 
     # ---- open_course：BC 课走**真**分支，RL 课给假 args ----
@@ -412,7 +411,7 @@ def test_bc_round_is_not_republished_when_the_engine_is_evicted(
     本用例验的是**重建后的语义**（认领而非重发），与「何时驱逐」正交 ⇒ 这里显式关掉钉住，
     让驱逐重新成为确定事件；真机上的驱逐发生在**轮间**（那时 `mid_round=False`）。
     """
-    monkeypatch.setattr(loop_serve, "_pinned_mid_round", lambda _sup: lambda _course: False)
+    monkeypatch.setattr(loop_serve, "pinned_mid_round", lambda _sup: lambda _course: False)
     clock = FakeClock()
     rep = serve(
         ServeSpec(

@@ -46,7 +46,7 @@ from common.cli import house_parser, run_main
 from common.log import log
 from worker.models.arch_meta import NetSpec
 from worker.models.student import DEFAULT_D, DEFAULT_H, StudentNet
-from worker.train.intent_probe import _index_shards, _load_split
+from worker.train.intent_probe import index_shards, load_split
 
 OPTION_IDS = ["HUNT", "INTERCEPT_BASE", "HOLD"]
 OPTION_DIM = len(OPTION_IDS)
@@ -181,7 +181,7 @@ def _predict_option(model: OptionProbeNet, obs, scal) -> np.ndarray:
     return np.concatenate(preds)
 
 
-def _build_option_report(
+def build_option_report(
     y,
     pred,
     bucket,
@@ -300,11 +300,11 @@ def main() -> None:
     ids = OPTION_IDS if slots == OPTION_DIM else OPTION6_SLOT_IDS
     label_map = OPTION3_MAP if slots == OPTION_DIM else OPTION6_MAP
 
-    shards, shard_roots, train_shards, val_shards = _index_shards(
+    shards, shard_roots, train_shards, val_shards = index_shards(
         args.data, rng, args.val_shard_frac
     )
-    train_split = _load_split(shards, train_shards, shard_roots, args.max_train)
-    val_split = _load_split(shards, val_shards, shard_roots, args.max_train)
+    train_split = load_split(shards, train_shards, shard_roots, args.max_train)
+    val_split = load_split(shards, val_shards, shard_roots, args.max_train)
 
     # 8 → slots（只映射标签；obs/scalars/bucket 原样）。
     train_y = label_map[train_split.intent]
@@ -329,7 +329,7 @@ def main() -> None:
     _fit_option(model, xo, xs, y, args)
     pred = _predict_option(model, val_split.obs, val_split.scal)
 
-    report = _build_option_report(
+    report = build_option_report(
         val_y,
         pred,
         val_split.bucket,

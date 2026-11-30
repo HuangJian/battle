@@ -177,10 +177,13 @@ def test_credentials_are_read_before_any_network_change() -> None:
     assert "spec: BatchRunSpec" in batch[:400], "_run_batch 必须收下已读好的凭据"
     # 2026-11-26：逐课 RL 腿搬进 `_run_batch_rl`（同一文件、只从 spec 拿 creds）——
     # 时序判据跟着接缝走：真正调 `run_one_course` 的地方必须收 `creds: dict`。
-    rl = src[src.index("def _run_batch_rl(") :]
+    rl = src[src.index("class BatchRlAsk(") :]
     rl = rl[: rl.index("\ndef ")]
-    assert rl.index("creds: dict") < rl.index("run_one_course("), (
-        "_run_batch_rl 必须收下已读好的凭据，再调 run_one_course"
+    assert "creds: dict" in rl, "BatchRlAsk 必须带 creds 字段（别让每条腿自己去读）"
+    rl_fn = src[src.index("def _run_batch_rl(") :]
+    rl_fn = rl_fn[: rl_fn.index("\ndef ")]
+    assert rl_fn.index("spec.creds") < rl_fn.index("run_one_course("), (
+        "_run_batch_rl 必须从 spec 拿已读好的凭据，再调 run_one_course"
     )
     assert "creds: dict" in src[src.index("def _run_auto(") :][:400], "_run_auto 同上"
     per_course = src[src.index("def run_one_course(") :]

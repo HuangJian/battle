@@ -10,7 +10,7 @@
 
 **★ 注入点（patch 目标跟着读它的模块走）**：依赖注入靠模块全局，`monkeypatch.setattr` 必须打在
 **读它的那个模块**上：
-  * 本模块：`log`（通道日志）· `_record_agent_meta`（机器健康行）· `run_local_eval_game`
+  * 本模块：`log`（通道日志）· `record_agent_meta`（机器健康行）· `run_local_eval_game`
     （本机槽位）· `STUCK_GRACE_SEC` / `BUSY_BACKOFF_CAP_SEC`（机器独占常量）。
   * 仍住 `trainer.batch_runner`：`TOOLCHAIN`（版本门端口）/ `RECOVER_PING_SEC` / `NO_CONSUMER_GRACE_SEC` /
     `NODE_RECOVERY_TRIES` / `BatchStore`（执行器那一侧）。
@@ -50,7 +50,7 @@ from trainer.queue_local import (
     register_inflight,
 )
 from worker import node_identity
-from worker.agent_meta import record_agent_meta as _record_agent_meta
+from worker.agent_meta import record_agent_meta as record_agent_meta
 from worker.eval_local import (
     EVAL_TASK_ATTEMPTS,
     EvalGameSpec,
@@ -96,6 +96,7 @@ BUSY_BACKOFF_CAP_SEC = 8.0
 #: 而不是干等到 deadline。取 10s：足够容纳回包 / 背压重排 / 节点重探的间隙。
 STUCK_GRACE_SEC = 10.0
 
+
 class _UnitPlan(NamedTuple):
     """一个单元的**派发前置条件** = `_open_unit` 的产出 = 通道机器与收尾要用的一切。
 
@@ -138,6 +139,7 @@ class _UnitPlan(NamedTuple):
     trace: bool
     req_scope: str
 
+
 class LaneOwner(Protocol):
     """机器认识的**执行器面**（唯一耦合）：11 个属性 + 收尾入口。
 
@@ -171,7 +173,7 @@ class _UnitLanes:
     """一个单元的**通道机器**（原 `_run_channels` 体内：状态 + 11 个闭包 + 起跑 + 主循环）。
 
     `self.*` = 本次单元运行的状态；执行器在 `self.owner`（面见 `LaneOwner`）。依赖注入
-    （`log` / `_record_agent_meta` / `run_local_eval_game` / `STUCK_GRACE_SEC`）按**本模块**
+    （`log` / `record_agent_meta` / `run_local_eval_game` / `STUCK_GRACE_SEC`）按**本模块**
     全局解析 —— 2026-11-20 起类住本模块，所以 patch 锚点就是 `trainer.batch_lanes.*`
     （打在旧家 `trainer.batch_runner.log` 是静默空操作，守卫在 `test_batch_runner_split`）。
     """
@@ -299,12 +301,12 @@ class _UnitLanes:
             ping_err = ""
         except Exception as e:  # node_ping 自吞异常；这里兜底防御
             ping = None
-            ping_err = f': {str(e)[:80]}'
+            ping_err = f": {str(e)[:80]}"
         dt = time.monotonic() - t0
         if ping is None:
             log(
-                f'[batcheval] node {nid}: ping 失败/超时（{dt:.2f}s{ping_err}）'
-                f' — {self.recover_ping_sec:.0f}s 后重探（就绪节点不会被重探）'
+                f"[batcheval] node {nid}: ping 失败/超时（{dt:.2f}s{ping_err}）"
+                f" — {self.recover_ping_sec:.0f}s 后重探（就绪节点不会被重探）"
             )
             lane["next_try"] = time.time() + self.recover_ping_sec
             return False
@@ -314,8 +316,8 @@ class _UnitLanes:
             # 首次 + 之后每 3 次喊一次（20s 一次的重探不刷屏；节点升级后自动加入）。
             if lane["tries"] == 1 or lane["tries"] % 3 == 0:
                 log(
-                    f'[batcheval] node {nid}: {why} — 拒派（{self.recover_ping_sec:.0f}s 后重探；'
-                    f'节点升级/修复后自动加入）'
+                    f"[batcheval] node {nid}: {why} — 拒派（{self.recover_ping_sec:.0f}s 后重探；"
+                    f"节点升级/修复后自动加入）"
                 )
             lane["next_try"] = time.time() + self.recover_ping_sec
             return False
@@ -323,23 +325,25 @@ class _UnitLanes:
         why_rules = eval_rules_reject_reason(getattr(self.owner, "args", None), ping)
         if why_rules:
             if lane["tries"] == 1 or lane["tries"] % 3 == 0:
-                log(f'[batcheval] node {nid}: {why_rules}')
+                log(f"[batcheval] node {nid}: {why_rules}")
             lane["next_try"] = time.time() + self.recover_ping_sec
             return False
         # 决策周期 K（plan/k5-rhythm.plan.md）：本批 K≠10 ⇒ 无能力位节点拒派
         # （旧 agent 静默跑 K=10 混入；与 decisionEventsSupport 同规；缺省 10 = 不查）。
-        if int(getattr(getattr(self.owner, "args", None), "decision_k", 10)) != 10 and not node_supports_decision_k(ping):
+        if int(
+            getattr(getattr(self.owner, "args", None), "decision_k", 10)
+        ) != 10 and not node_supports_decision_k(ping):
             if lane["tries"] == 1 or lane["tries"] % 3 == 0:
                 log(
-                    f'[batcheval] node {nid}: 缺 decisionKSupport 能力位（旧 agent）——'
-                    f'K≠10 任务被拒；不降级'
+                    f"[batcheval] node {nid}: 缺 decisionKSupport 能力位（旧 agent）——"
+                    f"K≠10 任务被拒；不降级"
                 )
             lane["next_try"] = time.time() + self.recover_ping_sec
             return False
         # 顶钢空枪门/拆砖：开启批只派给有能力位的节点（旧 agent 静默跑关闭态 = 混批）。
         if sso_why := eval_rules_reject_reason(getattr(self.owner, "args", None), ping):
             if lane["tries"] == 1 or lane["tries"] % 3 == 0:
-                log(f'[batcheval] node {nid}: {sso_why}')
+                log(f"[batcheval] node {nid}: {sso_why}")
             lane["next_try"] = time.time() + self.recover_ping_sec
             return False
         # 本轮（本单元）bootId 核（plan/sampler-single-instance.plan.md §8-Q2）：就绪节点永不
@@ -352,7 +356,7 @@ class _UnitLanes:
         if boot_why:
             lane["given_up"] = True
             log(f"[batcheval] node {nid}: {boot_why} — 本单元拒派（不再重探）")
-            _record_agent_meta(
+            record_agent_meta(
                 self.owner.eval_log.parent / "dist-agent-meta.jsonl",
                 {
                     "node": nid,
@@ -367,18 +371,20 @@ class _UnitLanes:
         t_w = time.monotonic()
         try:
             mode = common.weights_client.post_weights(
-                str(nd.get("url") or ""),
-                str(nd.get("key") or ""),
-                self.iter_id,
-                self.wver,
-                self.weights_bytes,
-                timeout=min(300.0, max(60.0, self.task_timeout)),
-                kind=self.kind,
+                common.weights_client.PostWeightsSpec(
+                    url=str(nd.get("url") or ""),
+                    auth_key=str(nd.get("key") or ""),
+                    iter_id=self.iter_id,
+                    sha=self.wver,
+                    weights_bytes=self.weights_bytes,
+                    timeout=min(300.0, max(60.0, self.task_timeout)),
+                    kind=self.kind,
+                )
             )
         except Exception as e:
             log(
-                f'[batcheval] node {nid}: weights POST 失败（{str(e)[:120]}）'
-                f' — {self.recover_ping_sec:.0f}s 后重探'
+                f"[batcheval] node {nid}: weights POST 失败（{str(e)[:120]}）"
+                f" — {self.recover_ping_sec:.0f}s 后重探"
             )
             lane["next_try"] = time.time() + self.recover_ping_sec
             return False
@@ -393,7 +399,7 @@ class _UnitLanes:
             self.node_ready_at[nid] = time.time()
             self.nodes_ready_ever.add(nid)
         log(
-            f'[batcheval] node {nid} 就绪（ping {dt:.2f}s + '
+            f"[batcheval] node {nid} 就绪（ping {dt:.2f}s + "
             f"weights {time.monotonic() - t_w:.2f}s, {mode}, {lane['c']} 槽）— 立即派单"
         )
         return True
@@ -414,7 +420,7 @@ class _UnitLanes:
             lane["given_up"] = True
             log(
                 f"[batcheval] node {lane['id']}: 连续 {lane['strikes']} 轮恢复后仍 0 局成功"
-                f' — 本单元不再等它（其余节点/本机槽位继续；查节点日志与 /v1/ping）'
+                f" — 本单元不再等它（其余节点/本机槽位继续；查节点日志与 /v1/ping）"
             )
 
     def _spawn(self, target, name: str, *args: object) -> threading.Thread:
@@ -455,8 +461,8 @@ class _UnitLanes:
                 return
             self.mark_tripped(lane)
             log(
-                f'[batcheval] node {nid} 掉线（连续真失败）— {self.recover_ping_sec:.0f}s 后重探，'
-                f'ping 通即重新派单'
+                f"[batcheval] node {nid} 掉线（连续真失败）— {self.recover_ping_sec:.0f}s 后重探，"
+                f"ping 通即重新派单"
             )
 
     def window_open(self) -> bool:
@@ -548,7 +554,7 @@ class _UnitLanes:
         # 每路径单写者（与 A 层同一条 `eval_log.jsonl` / `dist-agent-meta.jsonl`）：
         # B/C 行与重叠的 A 层评估轮也不会互相覆盖行首。
         append_jsonl(self.owner.eval_log, row)
-        _record_agent_meta(
+        record_agent_meta(
             self.owner.eval_log.parent / "dist-agent-meta.jsonl",
             {
                 "node": nd_id,
@@ -597,12 +603,12 @@ class _UnitLanes:
                     seed=task[1],
                     out_dir=self.owner.eval_log.parent
                     / "local-batcheval"
-                    / f'u{self.owner.unit_idx}_s{task[0]}_seed{task[1]}',
+                    / f"u{self.owner.unit_idx}_s{task[0]}_seed{task[1]}",
                     max_ticks=up["maxTicks"],
                     difficulty=up["difficulty"],
                     timeout_sec=self.task_timeout,
                     # 全量 wver：agent 按完整 sha 存桶；且本局 manifest.wver 就是它
-                    #（validate 用同一个值对账）。key16 只作行字段。
+                    # （validate 用同一个值对账）。key16 只作行字段。
                     wver=self.wver,
                     stage_json=up["stageJson"],
                     lives_override=up["lives"],
@@ -619,7 +625,8 @@ class _UnitLanes:
                 )
             )
         else:
-            m, _files = common.task_client.fetch_task(common.task_client.FetchTaskSpec(
+            m, _files = common.task_client.fetch_task(
+                common.task_client.FetchTaskSpec(
                     url=nd["url"],
                     auth_key=nd["key"],
                     iter_id=self.iter_id,
@@ -637,10 +644,13 @@ class _UnitLanes:
                     player_level=up["level"],
                     policy=self.owner.policy,
                     # R2 事件 rung / 决策周期 K / 推理规则：与本机份额同源（缺席 = 老行为）。
-                    decision_events=bool(getattr(getattr(self.owner, "args", None), "decision_events", False)),
+                    decision_events=bool(
+                        getattr(getattr(self.owner, "args", None), "decision_events", False)
+                    ),
                     decision_k=int(getattr(getattr(self.owner, "args", None), "decision_k", 10)),
                     **eval_rule_kwargs(getattr(self.owner, "args", None)),
-                ))
+                )
+            )
         why = common.task_client.validate_eval_result(m, self.wver)
         if why:
             raise common.distribution.DistError(0, why)
@@ -688,16 +698,16 @@ class _UnitLanes:
                     return _LanePick(stop=False, task=task, race_copy=True)
         return _LanePick(stop=False, task=None, race_copy=False)
 
-    def _lane_fetch(self, nd: dict, nid: str, task: tuple[int, int]) -> tuple[
-        bool, str, bool, dict | None, float
-    ]:
+    def _lane_fetch(
+        self, nd: dict, nid: str, task: tuple[int, int]
+    ) -> tuple[bool, str, bool, dict | None, float]:
         """跑一局并把异常归成 `(ok, err, transient)`；`in_flight` 在 finally 里归零。"""
         manifest: dict | None = None
         t_task = time.monotonic()
         with self.lock:
             self.in_flight[0] += 1
         if self.trace:
-            log(f'[batcheval] → {nid} s{task[0]}/seed{task[1]}')
+            log(f"[batcheval] → {nid} s{task[0]}/seed{task[1]}")
         try:
             manifest = self.fetch_manifest(nd, task)
             ok, err, transient = True, "", False
@@ -734,7 +744,7 @@ class _UnitLanes:
             # 收工后的副本回包是**噪**（收尾汇总里给计数）；在飞期间的逐条留作
             # 竞速证据（且只在开了事件追踪时打，训练循环的日志逐字不变）。
             if self.trace and not self.all_done.is_set():
-                log(f'[batcheval] dup settle s{task[0]}/seed{task[1]} node={nid} — dropped')
+                log(f"[batcheval] dup settle s{task[0]}/seed{task[1]} node={nid} — dropped")
             return True
         if manifest is None:
             return False
@@ -742,7 +752,7 @@ class _UnitLanes:
         if self.trace:
             # 事件：**单局结果返回**（含节点与耗时：与「→」配对可算在飞曲线）。
             log(
-                f'[batcheval] ← {nid} s{task[0]}/seed{task[1]} '
+                f"[batcheval] ← {nid} s{task[0]}/seed{task[1]} "
                 f"{time.monotonic() - t_task:.1f}s ticks={manifest.get('ticks')} "
                 f"{manifest.get('outcome')}"
             )
@@ -751,8 +761,8 @@ class _UnitLanes:
             # 立即！马上！right now！不等慢节点把尾巴算完（那些结果本就无用）。
             closing = common.distribution.abort_active_requests(self.req_scope)
             log(
-                f'[batcheval] settled 满（{len(self.seen)}/{self.total}）— 断连 {closing} 条'
-                f'在飞连接 + 拒发新请求，立即收工（慢节点/竞速副本不再等）'
+                f"[batcheval] settled 满（{len(self.seen)}/{self.total}）— 断连 {closing} 条"
+                f"在飞连接 + 拒发新请求，立即收工（慢节点/竞速副本不再等）"
             )
         return True
 
@@ -791,13 +801,13 @@ class _UnitLanes:
                 sleep_for = min(BUSY_BACKOFF_CAP_SEC, self.busy_backoff_sec * (2 ** (n - 1)))
                 if n == self.busy_retry_limit:
                     log(
-                        f'[batcheval] ⚠ {nid} 对 s{task[0]}/seed{task[1]} 已连续 {n} 次背压'
-                        f'（上限 {self.busy_retry_limit}）—— 任务继续排队，但该节点疑似持续'
-                        f'满负荷（退避封顶 {BUSY_BACKOFF_CAP_SEC:.0f}s，不再计入失败）'
+                        f"[batcheval] ⚠ {nid} 对 s{task[0]}/seed{task[1]} 已连续 {n} 次背压"
+                        f"（上限 {self.busy_retry_limit}）—— 任务继续排队，但该节点疑似持续"
+                        f"满负荷（退避封顶 {BUSY_BACKOFF_CAP_SEC:.0f}s，不再计入失败）"
                     )
                 log(
-                    f'[batcheval] {nid} s{task[0]}/seed{task[1]} 背压（{err[:90]}）'
-                    f'→ 退避 {sleep_for:.2f}s 重排（第 {n} 次；不计节点失败）'
+                    f"[batcheval] {nid} s{task[0]}/seed{task[1]} 背压（{err[:90]}）"
+                    f"→ 退避 {sleep_for:.2f}s 重排（第 {n} 次；不计节点失败）"
                 )
             else:
                 self.streaks[nid] = self.streaks.get(nid, 0) + 1
@@ -805,24 +815,24 @@ class _UnitLanes:
                 if attempt < EVAL_TASK_ATTEMPTS and task not in self.seen:
                     self.pending.append(task)
                     log(
-                        f'[batcheval] {nid} s{task[0]}/seed{task[1]} failed ({err}) — '
-                        f'requeued（第 {attempt}/{EVAL_TASK_ATTEMPTS} 次）'
+                        f"[batcheval] {nid} s{task[0]}/seed{task[1]} failed ({err}) — "
+                        f"requeued（第 {attempt}/{EVAL_TASK_ATTEMPTS} 次）"
                     )
                 else:
                     # 试满配额（或已结算）⇒ 不再重排，但**失败本身必须留痕**：
                     # 2026-09-19 实测「真失败计数 gcs=1」却在日志里查不到任何原因
-                    #（原实现只有「会重排」那条才打日志）——静默计数正是排查黑洞。
+                    # （原实现只有「会重排」那条才打日志）——静默计数正是排查黑洞。
                     log(
-                        f'[batcheval] {nid} s{task[0]}/seed{task[1]} failed ({err}) — '
-                        f'试满 {attempt}/{EVAL_TASK_ATTEMPTS} 次，本单元不再重排'
+                        f"[batcheval] {nid} s{task[0]}/seed{task[1]} failed ({err}) — "
+                        f"试满 {attempt}/{EVAL_TASK_ATTEMPTS} 次，本单元不再重排"
                     )
                 if self.streaks[nid] == self.fail_streak_max:
                     if nid != "local":
                         lane["tripped"] = True  # supervise 收工后会重探（req 5）
                     log(
-                        f'[batcheval] ⚠ 节点 {nid} 连续 {self.fail_streak_max} 次真失败'
-                        f' → 停派该节点，{self.recover_ping_sec:.0f}s 后重探'
-                        f'（其余节点继续；/v1/ping 看 codeHash 与节点日志）'
+                        f"[batcheval] ⚠ 节点 {nid} 连续 {self.fail_streak_max} 次真失败"
+                        f" → 停派该节点，{self.recover_ping_sec:.0f}s 后重探"
+                        f"（其余节点继续；/v1/ping 看 codeHash 与节点日志）"
                     )
         return sleep_for
 
@@ -844,10 +854,7 @@ class _UnitLanes:
             task = pick.task
             attempt = self.attempts[task]
             if pick.race_copy:
-                log(
-                    f'[batcheval] tail-race s{task[0]}/seed{task[1]} '
-                    f'node={nid} — race lane'
-                )
+                log(f"[batcheval] tail-race s{task[0]}/seed{task[1]} node={nid} — race lane")
             ok, err, transient, manifest, t_task = self._lane_fetch(nd, nid, task)
             if ok and self._lane_accept(nid, task, manifest, t_task):
                 continue
@@ -861,8 +868,8 @@ class _UnitLanes:
             with self.lock:
                 p, inf, st = len(self.pending), self.in_flight[0], self.settled[0]
             log(
-                f'[batcheval] ⏱ u{self.owner.unit_idx} pending={p} inflight={inf} '
-                f'settled={st}/{self.total}'
+                f"[batcheval] ⏱ u{self.owner.unit_idx} pending={p} inflight={inf} "
+                f"settled={st}/{self.total}"
             )
 
     def ledger(self, *, threads: list[threading.Thread]) -> UnitLedger:
@@ -887,7 +894,6 @@ class _UnitLanes:
             todo=self.todo,
             t_start=self.t_start,
         )
-
 
     def run(self) -> dict:
         threads: list[threading.Thread] = []
@@ -920,7 +926,9 @@ class _UnitLanes:
             # deadline（实测 settled=799/800、pending=0、inflight=0 空转两分钟，用户手动停）。
             # 队列空 + 无在飞 + 计数不再变化持续 STUCK_GRACE_SEC ⇒ 判定缺局，响亮收工。
             with self.lock:
-                _idle = (not self.pending) and self.in_flight[0] == 0 and len(self.seen) < self.total
+                _idle = (
+                    (not self.pending) and self.in_flight[0] == 0 and len(self.seen) < self.total
+                )
                 _settled_n = len(self.seen)
             if _idle:
                 if stuck_since is None:
@@ -928,9 +936,9 @@ class _UnitLanes:
                 elif time.time() - stuck_since > STUCK_GRACE_SEC:
                     log(
                         f"[batcheval] ⚠ {self.unit['rung']} u{self.owner.unit_idx}: 收尾僵死 — "
-                        f'settled={_settled_n}/{self.total}，队列空且无在飞；'
-                        f'{self.total - _settled_n} 局在重试配额耗尽后被丢弃（见上文 failed 行）'
-                        f'⇒ 立即收工，不再空等'
+                        f"settled={_settled_n}/{self.total}，队列空且无在飞；"
+                        f"{self.total - _settled_n} 局在重试配额耗尽后被丢弃（见上文 failed 行）"
+                        f"⇒ 立即收工，不再空等"
                     )
                     break
             else:
@@ -943,7 +951,7 @@ class _UnitLanes:
             ):
                 log(
                     f"[batcheval] {self.unit['rung']} u{self.owner.unit_idx}: 全部节点通道已放弃"
-                    f'（连续 {self.max_recovery_tries} 轮恢复后仍无进展）且本机槽位 0 — 收摊'
+                    f"（连续 {self.max_recovery_tries} 轮恢复后仍无进展）且本机槽位 0 — 收摊"
                 )
                 break
             if (
@@ -953,8 +961,8 @@ class _UnitLanes:
             ):
                 log(
                     f"[batcheval] {self.unit['rung']} u{self.owner.unit_idx}: {self.no_consumer_grace:.0f}s 内"
-                    f' 无任何节点就绪且本机槽位 0 — 本批无人可跑（deferred；查 /v1/ping、'
-                    f'codeHash 与 rl-config 的节点/本机槽位）'
+                    f" 无任何节点就绪且本机槽位 0 — 本批无人可跑（deferred；查 /v1/ping、"
+                    f"codeHash 与 rl-config 的节点/本机槽位）"
                 )
                 break
             self.all_done.wait(0.2)

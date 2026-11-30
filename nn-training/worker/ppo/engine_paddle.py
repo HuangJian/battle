@@ -27,7 +27,7 @@ import numpy as np
 import paddle
 
 from common.contracts import ActionSpace, head_layout
-from worker.ppo.backend import Backend, StepConfig, StepState, run_step
+from worker.ppo.backend import Backend, StepConfig, StepSpec, StepState, run_step
 from worker.ppo.checkpoint_paddle import load_ckpt, save_ckpt
 from worker.ppo.demo import DemoBank
 from worker.ppo.rng import PPORng
@@ -390,9 +390,26 @@ def ppo_update(spec: PaddleUpdateSpec):
                     # lazy：chunk 首次使用时现算（ref 冻结 ⇒ 与 eager 预计算逐位相同）。
                     with paddle.no_grad():
                         st.ref_cache[int(i)] = _ref_logprobs(ref_model, e)
-                stats.append(run_step(bk, model, opt, st, cfg, ppo_rng, int(i), batch=e))
+                stats.append(
+                    run_step(
+                        StepSpec(
+                            bk=bk,
+                            model=model,
+                            opt=opt,
+                            st=st,
+                            cfg=cfg,
+                            rng=ppo_rng,
+                            i=int(i),
+                            batch=e,
+                        )
+                    )
+                )
             else:
-                stats.append(run_step(bk, model, opt, st, cfg, ppo_rng, int(i)))
+                stats.append(
+                    run_step(
+                        StepSpec(bk=bk, model=model, opt=opt, st=st, cfg=cfg, rng=ppo_rng, i=int(i))
+                    )
+                )
             steps_done += 1
             if progress is not None:
                 now = time.time()

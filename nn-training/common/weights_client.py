@@ -79,7 +79,17 @@ def post_weights_cached(
     """
     if weights_cached_on_node(url, auth_key, sha, kind=kind):
         return "cached"
-    return post_weights(url, auth_key, iter_id, sha, weights_bytes, timeout=timeout, kind=kind)
+    return post_weights(
+        PostWeightsSpec(
+            url=url,
+            auth_key=auth_key,
+            iter_id=iter_id,
+            sha=sha,
+            weights_bytes=weights_bytes,
+            timeout=timeout,
+            kind=kind,
+        )
+    )
 
 
 def probe_weights_cached(
@@ -116,16 +126,21 @@ def probe_weights_cached(
     return bool(info.get("cached"))
 
 
-def post_weights(
-    url: str,
-    auth_key: str,
-    iter_id: str,
-    sha: str,
-    weights_bytes: bytes,
-    timeout: float = 120.0,
-    kind: str = "rollout",
-    course: str | None = None,
-) -> str:
+@dataclass(frozen=True, kw_only=True)
+class PostWeightsSpec:
+    """`post_weights` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    url: str
+    auth_key: str
+    iter_id: str
+    sha: str
+    weights_bytes: bytes
+    timeout: float = 120.0
+    kind: str = "rollout"
+    course: str | None = None
+
+
+def post_weights(spec: PostWeightsSpec) -> str:
     """POST /v1/weights → 'kept' | 'purged'；失败抛 DistError。
 
     kind（v3.7/M8）：'rollout'（per-tick RL 采样）/ 'intent'（意图权重桶——
@@ -144,23 +159,25 @@ def post_weights(
     # ⇒ 退化成整份重传」，但真因是串行 connect 的**每地址** timeout（15s 实测变成 30.83s，
     # 节点明明已有这份权重）。竞速后单请求 ≈1s，5s 够用；探针超时的代价仍是后面那次全额
     # POST，所以别顺手改成 0/跳过。
-    cached = probe_weights_cached(url, auth_key, sha, kind=kind, timeout=min(5.0, timeout))
+    cached = probe_weights_cached(
+        spec.url, spec.auth_key, spec.sha, kind=spec.kind, timeout=min(5.0, spec.timeout)
+    )
     if cached is True:
         return "kept"
-    course_name = course_name_of() if course is None else course
+    course_name = course_name_of() if spec.course is None else spec.course
     headers = {
         "Content-Encoding": "gzip",
-        "X-Iter-Id": iter_id,
-        "X-Weights-Sha256": sha,
-        "X-Kind": kind,
+        "X-Iter-Id": spec.iter_id,
+        "X-Weights-Sha256": spec.sha,
+        "X-Kind": spec.kind,
     }
     if course_name:
         headers["X-Course"] = course_name
     status, body = distribution.node_request(
-        url.rstrip("/") + "/v1/weights",
-        auth_key,
-        timeout,
-        data=gzip.compress(weights_bytes),
+        spec.url.rstrip("/") + "/v1/weights",
+        spec.auth_key,
+        spec.timeout,
+        data=gzip.compress(spec.weights_bytes),
         headers=headers,
         method="POST",
     )
@@ -173,17 +190,21 @@ def post_weights(
     return str(info.get("cache", "kept"))
 
 
-def refresh_weights(
-    node: dict,
-    *,
-    iter_id: str,
-    wver: str,
-    weights_bytes: bytes,
-    timeout: float = 120.0,
-    kind: str = "rollout",
-    err: str = "",
-    log=None,
-) -> bool:
+@dataclass(frozen=True, kw_only=True)
+class RefreshWeightsSpec:
+    """`refresh_weights` 的旋钮袋（P0-3：8 参 → 一个对象）。"""
+
+    node: dict
+    iter_id: str
+    wver: str
+    weights_bytes: bytes
+    timeout: float = 120.0
+    kind: str = "rollout"
+    err: str = ""
+    log: Callable[[str], None] | None = None
+
+
+def refresh_weights(spec: RefreshWeightsSpec) -> bool:
     """409「wver not cached here」的自愈路径：清 reuse 缓存 + 就地重发该权重。
 
     节点侧那份权重会**在客户端不知情的情况下消失**：per-kind 桶只保留 KEEP 份、
@@ -195,28 +216,34 @@ def refresh_weights(
     409 是**可刷新条件**而非节点故障：重发一次即可继续用同一节点。
     返回 True = 重发成功 ⇒ 调用方**不得**记节点失败 streak。
     """
-    nid = str(node.get("id") or node.get("url") or "?")
+    nid = str(spec.node.get("id") or spec.node.get("url") or "?")
     forget_weights_node(nid)  # 清脏缓存：下一次波次必须重新握手
     try:
         mode = post_weights(
-            node["url"],
-            str(node.get("key") if node.get("key") is not None else node.get("authKey", "")),
-            iter_id,
-            wver,
-            weights_bytes,
-            timeout=timeout,
-            kind=kind,
+            PostWeightsSpec(
+                url=spec.node["url"],
+                auth_key=str(
+                    spec.node.get("key")
+                    if spec.node.get("key") is not None
+                    else spec.node.get("authKey", "")
+                ),
+                iter_id=spec.iter_id,
+                sha=spec.wver,
+                weights_bytes=spec.weights_bytes,
+                timeout=spec.timeout,
+                kind=spec.kind,
+            )
         )
     except DistError as e:
-        if log is not None:
-            log(
-                f"[dist] node {nid}: wver not cached（409: {err[:60]}）就地重发失败"
+        if spec.log is not None:
+            spec.log(
+                f"[dist] node {nid}: wver not cached（409: {spec.err[:60]}）就地重发失败"
                 f"（{e}）—— 仍未持有权重，本任务回队"
             )
         return False
-    note_weights_pushed(wver, nid, kind=kind)
-    if log is not None:
-        log(
+    note_weights_pushed(spec.wver, nid, kind=spec.kind)
+    if spec.log is not None:
+        spec.log(
             f"[dist] node {nid}: wver not cached（409）—— 已就地重发权重（{mode}）"
             f"并清 reuse 缓存（可刷新条件，不记节点故障）"
         )
@@ -268,13 +295,15 @@ def post_weights_parallel(
         nid = str(nd.get("id") or nd.get("url") or "?")
         try:
             mode = post_weights(
-                nd["url"],
-                _key_of(nd),
-                iter_id,
-                wver,
-                weights_bytes,
-                timeout=timeout,
-                kind=kind,
+                PostWeightsSpec(
+                    url=nd["url"],
+                    auth_key=_key_of(nd),
+                    iter_id=iter_id,
+                    sha=wver,
+                    weights_bytes=weights_bytes,
+                    timeout=timeout,
+                    kind=kind,
+                )
             )
             return nid, nd, mode, None
         except (DistError, OSError) as e:

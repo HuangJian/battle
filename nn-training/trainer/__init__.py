@@ -50,7 +50,7 @@ biz/<mod>.py  ⇔  <旧 rl 树里不属于 TRAINER_ORCHESTRATION 的模块>
 | | `loop_runner` | 训练主循环的启动/接管面 |
 | | `loop_serve` | 常驻服务模式（`--serve`：从 hub 领任务跑课程；`kind ∈ {rl, bc}`） |
 | **主循环组合** | `loop_core` | `TrainingLoop` **组合根**（只剩 `__init__` 槽位 + `_run_inspect`） |
-| | `loop_lifecycle` | `TrainingLifecycle` mixin（setup / run 编排 / 轮派发 / 收官 / 停车） |
+| | `loop_lifecycle` | `LoopLifecycle` 协作对象（setup / run 编排 / 轮派发 / 收官 / 停车） |
 | | `loop_steps` | `TrainingSteps` mixin（课程 / 落账 / 取证；基类 Remote + Eval + Export） |
 | | `loop_round_steps` | `RoundSteps`（一轮 13 步的执行体；基类 Volume/Baseline/IterDir/Dispatch） |
 | | `loop_control` | 控制面（暂停/恢复/减配的轮内检查点） |
@@ -62,27 +62,26 @@ biz/<mod>.py  ⇔  <旧 rl 树里不属于 TRAINER_ORCHESTRATION 的模块>
 | | `dispatch` | `RolloutDispatcher`（远端节点 + 本地槽位 + 竞速派档） |
 | **评估派发** | `eval_dispatch` | 干净评估分发（`EvalDispatcher` + 线程入口） |
 | | `eval_a_once` | A 层单次干净评估（一次一批） |
-| | `eval_m1` | 干净评估适配层（统一入口 eval-course-ckpt；intent/goal 整批 + Δ 止损，DECISIONS §307） |
-| | `loop_eval` | `TrainingEval` mixin（in-loop 评估链：派发 / 尾巴收拢 / join / drain） |
-| | `loop_dispatch` | `TrainingDispatch` mixin（采集三路 / A-eval 稀疏化 / EvalBoard 关窗） |
-| | `loop_baseline` | `TrainingBaseline` mixin（it0 基线评估：指纹 + 落地摘 → 派/不派） |
+| | `eval_m1` | m1-eval 管线（intent/goal 整批 + Δ 止损，DECISIONS §307） |
+| | `loop_eval` | `EvalSupport` 协作对象（in-loop 评估链：派发 / 尾巴收拢 / join / drain） |
+| | `loop_dispatch` | `Dispatcher` 协作对象（采集三路 / A-eval 稀疏化 / EvalBoard 关窗） |
+| | `loop_baseline` | `BaselineEval` 协作对象（it0 基线评估：指纹 + 落地摘 → 派/不派） |
 | | `loop_iter_dir` | `IterWorkspace` 协作对象（本轮目录续跑保留/重建 + 零 shard 配额告警；宿主读面 = `IterWorkspaceHost`） |
 | **批处理（B 层）** | `batch_eval` | 批评估**门面**（`BatchEvalRunner` 的公开面） |
 | | `batch_plan` | 批语料规划 + 瞬时判据的薄转发（409 自愈的 B 层落点） |
 | | `batch_runner` | `BatchEvalRunner` / `dispatch_batch_bg`（执行面） |
 | | `batch_store` | 批台账（`BatchStore`；具名转移，零手写写盘） |
-| **护栏组合** | `loop_guards` | `TrainingGuards` **组合根**（共享 sink：账本视图增量 + 判决→云机达令；四簇混入住 `biz/`） |
-| **远端腿** | `loop_remote` | `TrainingRemote` **组合根**（远端 PPO 腿；零方法） |
-| | `loop_remote_push` | 直推腿 mixin（把 job 送到节点） |
-| | `loop_remote_job` | 一个远端 PPO job 的四步 mixin（发布 → 探活 → 取回 → 三重校验落位） |
-| | `loop_remote_fail` | 远端失败策略 mixin（确定性失败停腿 / 连败配额） |
-| | `loop_remote_drive` | 驱动入口 mixin（轮内三相 / 整轮上云 / 半离线整段） |
+| **护栏组合** | `loop_guards` | `TrainingGuards` 共享 sink（账本视图增量 + 判决→云机达令；四叶已独立为 `GuardTrip` / `GuardLeg` / `GuardGate` / `GuardSweep` 协作对象） |
+| **远端腿** | `loop_remote_push` | `PushTransport` 协作对象（直推腿：提交 / 首发 / 取回） |
+| | `loop_remote_job` | `RemoteJob` 协作对象（一个远端 PPO job：发布 → 探活 → 取回 → 三重校验落位） |
+| | `loop_remote_fail` | `RemoteFailPolicy` 协作对象（确定性失败停腿 / 连败配额；宿主读面 = `RemoteFailHost`） |
+| | `loop_remote_drive` | `RemoteDrive` 协作对象（驱动入口：轮内三相 / 整轮上云） |
 | **产物出包** | `loop_export` | `TrainingExport` mixin（TS 码 zip / 计划采集块 / 全离线包 / 权重归档） |
 | **BC 腿** | `bc_loop` | BC 训练主循环（云端/本地每 epoch 回传的消费与推进） |
 | | `bc_ingest` | BC job 回传消费（轮询会话 / 指标·eval 入账 + 节奏常量） |
 | **计划与轮** | `loop_plan` | 课程种类判定与轮计划（`kind ∈ {rl, bc}`） |
 
-> 纯逻辑（课程 / 奖励 / 门 / 账本 / 配额 / 四簇护栏混入 …）→ `biz/__init__.py`（64 个模块，含模块表）。
+> 纯逻辑（课程 / 奖励 / 门 / 账本 / 配额 / 四簇护栏的纯判据 …）→ `biz/__init__.py`（64 个模块，含模块表）。
 > 入口约定（2026-09-30 刀 7 更新）：入口**住在本包**，启动器按 `nn-training/` 下的相对路径取
 > 脚本（`--script trainer/run_rl.py`；`resolveTrainScript` 只拒绝对路径/盘符/`..`，子目录一直
 > 是允许的）。旧的裸文件名（`--script run_rl.py`）**不再接受**——它现在会响亮失败

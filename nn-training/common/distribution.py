@@ -133,7 +133,7 @@ def rl_config_path() -> str:
     """rl-config.json 的**唯一**路径来源（env `BCITY_RL_CONFIG` > `nn-training/rl-config.json`）。
 
     为什么要有这个缝（2026-09-22，用户指令「测试应该使用自己的 fixtures」）：路径原本硬编码在
-    三处（`trainer/run_rl.py` / `trainer/loop_serve.py::_read_rl_config` / 本文件），于是**任何读它的用例都
+    三处（`trainer/run_rl.py` / `trainer/loop_serve.py::read_rl_config` / 本文件），于是**任何读它的用例都
     隐式依赖本机那份未入库的配置**——本机 `rl.stream=1` 就让「`course_args` ≡ `trainer/run_rl.py`」的
     解析对拍变红（`tests/trainer/test_serve_wiring.py` 实测）：绿不绿取决于**别人机器上文件的内容**。
     有缝之后用例自带 tmp 夹具，两侧的读取点都走同一个 env。
@@ -471,15 +471,15 @@ def node_request(
     # **竞速 connect**（§149 的 IPv6 税修复住那里）与 urllib 的异常语义（HTTPError/URLError）；
     # `NODE_HTTP_POOL=0` 逐字节回退到下面的 racing_urlopen 分支。
     if http_pool.enabled():
-        return http_pool.request(
-            url,
+        return http_pool.request(http_pool.RequestSpec(
+            url=url,
             timeout=timeout,
             data=data,
             headers=auth,
             method=method,
             scope=scope,
             bucket=pool_bucket(request_kind() or _kind_from_url(url)),
-        )
+        ))
     req = urllib.request.Request(url, data=data, headers=auth, method=method)
     # 竞速 connect（2026-11-11）：云机隧道主机名解析出多个地址，stdlib 串行试、每个地址
     # 各给一份 timeout ⇒ 本机无 IPv6 路由时一次 ping 的 tcp 段就要 16s（见 common/net_http.py）。

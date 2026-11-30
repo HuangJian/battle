@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import os
-import pathlib
 import shutil
 from pathlib import Path
 
@@ -57,25 +56,13 @@ def _racy_scandir(monkeypatch: pytest.MonkeyPatch, victim: Path) -> list[str]:
 
     返回钩子实际拦到的 scandir 实参（路径字符串），供自证用例断言「钩子真的生效」。
 
-    事故栈是 `pathlib.py:440  with scandir(parent_path) as scandir_it:` 且报错路径就是
-    一个 **shard 目录**（被下钻的那层），所以交错点必须钉在「scandir 的实参 = 受害目录」
-    上（首版钉在父目录“列表”那一刻 ⇒ 受害目录从列表里消失但 scandir 不报错 ⇒ 钩子
-    静默失效、旧实现也“不抛”）。
-
-    **绑定点随 Python 版本变，必须钉住 pathlib / os 真正用来扫目录的那一层**：
-    - ≤3.11：`pathlib._NormalAccessor` / `_Accessor` 类属性锁存 `os.scandir`
-      （`pathlib.py:290  scandir = os.scandir`），只改 os 模块不够。
-    - ≥3.12：accessor 类已删；`Path._scandir()` 在**调用时**读 `os.scandir(self)`
-      （`pathlib.py:1059`），glob 选择器拿的是 `path_cls._scandir`。这里显式改
-      `Path._scandir` + `os.scandir`，避免将来再出现锁存时钩子静默失效。
-      同版本 `_WildcardSelector._select_from` 对 scandir 的 `except OSError: pass`
-      （pathlib.py:206）——pathlib 自身已并发容忍，故**不能再**用「rglob 必抛」
-      做钩子自证（那会变成假红）；自证改为断言拦截痕迹 + 删除时刻 + 后续 ENOENT。
+    只替换公开 `os.scandir`：生产的 `os.walk` 在调用时读取它，`shutil.rmtree` 的递归也走
+    同一公开入口。受害目录刚被父层列出、即将下钻时删除，随后真实 scandir 抛 ENOENT；
+    `os.walk(onerror=None)` 跳过该层，其余 shard 照常对账。无需绑定 pathlib 的内部 accessor。
     """
     real_scandir = os.scandir
-    # rmtree 内部走 os.walk → os.scandir；若钩子在删除中再次进入且又 rmtree，会无限
-    # 递归（Py3.12 起 Path._scandir 也打在同一钩子上，实测 RecursionError）。用旗标
-    # 只在**首次**命中受害目录时删除，删除过程中的 scandir 一律走 real_scandir。
+    # rmtree 内部也走 os.scandir；用旗标只在首次命中受害目录时删除，删除过程中的
+    # scandir 一律走 real_scandir，避免递归重入。
     deleting = False
     seen: list[str] = []
 
@@ -95,31 +82,6 @@ def _racy_scandir(monkeypatch: pytest.MonkeyPatch, victim: Path) -> list[str]:
         return real_scandir(path, *a, **kw)  # 受害目录已不在 ⇒ FileNotFoundError(victim)
 
     monkeypatch.setattr(os, "scandir", fake_scandir)
-
-    patched: list[str] = ["os.scandir"]
-    # Python ≤3.11：accessor 是**实例**属性访问，普通函数会被绑成方法（多一个 self
-    # 实参，真 scandir 收不住）。staticmethod 保持与 os.scandir 同形（首参即路径）。
-    acc = getattr(pathlib, "_NormalAccessor", None) or getattr(pathlib, "_Accessor", None)
-    if acc is not None:
-        monkeypatch.setattr(acc, "scandir", staticmethod(fake_scandir))
-        patched.append(getattr(acc, "__name__", type(acc).__name__))
-
-    # Python ≥3.12（及防御未来锁存）：Path._scandir 是 glob 真正拿走的绑定。
-    if hasattr(pathlib.Path, "_scandir"):
-        def _fake_path_scandir(self: pathlib.Path):
-            return fake_scandir(self)
-
-        monkeypatch.setattr(pathlib.Path, "_scandir", _fake_path_scandir)
-        patched.append("Path._scandir")
-
-    # 至少要有一处 pathlib 侧绑定；只有 os.scandir 时若 pathlib 又开始锁存，
-    # 钩子会静默失效（假绿）。3.12 起 _scandir 动态读 os.scandir，故 os.scandir
-    # 单独也可能有效——但 Path._scandir 必须可打补丁，否则说明内部结构又变了。
-    assert hasattr(pathlib.Path, "_scandir") or acc is not None, (
-        f"找不到 pathlib 的 scandir 绑定点（_NormalAccessor/_Accessor/_scandir 全无；"
-        f"已尝试 {patched}）——钩子失去意义，请更新本测试，"
-        "不要把「钩子失效」伪装成「测试通过」"
-    )
     return seen
 
 
@@ -130,11 +92,9 @@ def test_hook_intercepts_scandir_and_deletes_victim(
 
     有了这条，下面几条的绿色就不可能是「钩子没生效」的假绿。
 
-    Py3.12 起 `_WildcardSelector._select_from` 对 scandir 的 OSError 直接 `pass`
-    （pathlib.py:206），**pathlib 自身已并发容忍**——旧版「Path.rglob 必抛
-    FileNotFoundError」自证会变成假红（钩子在删、rglob 却不抛）。故自证改为钉住
-    钩子的可观察效果：① 看到了 victim 这个实参；② 那一刻目录已删；③ 紧接着对
-    victim 的真实 scandir 抛 FileNotFoundError（os.walk onerror=None 会跳过它）。
+    自证只钉公开 OS 边界上的可观察效果：① 看到了 victim 这个实参；② 那一刻目录已删；
+    ③ 紧接着对 victim 的真实 scandir 抛 FileNotFoundError（os.walk onerror=None 会跳过它）。
+    不绑定 pathlib 内部 accessor，也不把「rglob 是否吞 OSError」当作判据。
     """
     traj = tmp_path / "it9"
     _write_shard(traj, "w0", 0, 111)
@@ -149,8 +109,7 @@ def test_hook_intercepts_scandir_and_deletes_victim(
     assert str(victim) in seen, f"钩子未拦到 scandir(victim)（seen={seen}）——钩子失效"
     assert not victim.exists(), "拦截后受害目录应已被删除"
 
-    # 同一钩子下 Path.rglob 在 3.12+ 可能吞掉 OSError（并发容忍）——不强制抛错，
-    # 但也不该再把已删的 victim 报出来当结果。
+    # 已删目录不应再出现在任何遍历结果里；这里不再依赖 pathlib 的私有绑定。
     hits = [p for p in traj.rglob("rl_s*_seed*/manifest.json")]
     assert all(victim.name not in str(p) for p in hits), f"已删目录不应再出现在结果里（{hits}）"
 

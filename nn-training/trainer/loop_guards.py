@@ -1,30 +1,13 @@
-"""loop_guards —— TrainingGuards mixin：训练护栏（2026-09-02 从 trainer/loop_core.py 拆出）。
+"""loop_guards —— 训练护栏共享 sink（P0-1 第十三刀）。
 
-训练护栏的**组合根**。四簇护栏各自住一个模块（S4 第二十三刀，判据同源）：
-  · `worker/loop_guards_trip.py::TrainingGuardsTrip`  —— **过程面**硬边界（F4 熔断 / 止损）；
-  · `worker/loop_guards_leg.py::TrainingGuardsLeg`    —— **结果面**停腿（干烧回锚 / 配对杀臂）；
-  · `worker/loop_guards_gate.py::TrainingGuardsGate`  —— **课程结束门**（M1 第四守卫，
-    plan/course-exit-and-shutdown.md §4）求值 + 判决落地 + 预算硬断；
-  · `worker/loop_guards_sweep.py::TrainingGuardsSweep` —— keepIters 目录轮转与目录回收。
-判据本体全在纯函数模块（`biz/breaker.py` / `biz/stop_loss.py` / `biz/kickstart_burn.py` /
-`biz/paired_kill.py` / `biz/gate_check.py`）；四簇只做「读训练状态 → 判 → 落日志/事件」。
-
-由 TrainingLoop(TrainingSteps, TrainingGuards) 混入；依赖的实例属性（_agg、
-_report、_kl_streak、_tripped 等）在 TrainingLoop.__init__/迭代方法中赋值，
-此处仅声明类型。
-
-S4 第二十三刀把 13 个成员按**判据同源**切成四簇（trip / leg / gate / sweep），本文件
-**留作组合根**，余下四人恰好是 DAG 上的**共享 sink**（提供者留根、调用者出包）：
-  · `_ledger_apply`     —— 账本视图增量（3 簇共用：trip / leg / gate）；
-  · `_sync_cloud_halt`  —— 判决 → 云机达令（2 簇共用 + 外部 `loop_lifecycle.finish_course`）
-                           连同 `_is_soft_verdict` / `_gate_halt_mode` 与三个判决词表常量。
-★ 二者留根还有一条硬理由：它们是 `trainer.loop_guards` **patch 锚点**（`set_cloud_halt` /
-`common.distribution` 被四个测试文件以 `monkeypatch.setattr(..., raising=True)` 打桩）——搬走会
-让桩静静失效。四簇彼此零互调 ⇒ 基类元组顺序恒惰性（零重名、零 `super()`）。
+四叶已独立为 `GuardTrip` / `GuardLeg` / `GuardGate` / `GuardSweep` 协作对象；本类只留
+账本视图增量与判决到云机达令的共享实现。`set_cloud_halt` / `common.distribution` 是既有
+patch 锚点，必须留在本模块。共享停机原因、软判决计数与腿终止态仍归组合根。
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -32,10 +15,6 @@ import common.distribution
 import worker.gate_halt as gate_halt
 from common.log import log
 from remote.hub_client import set_cloud_halt
-from worker.loop_guards_gate import TrainingGuardsGate
-from worker.loop_guards_leg import TrainingGuardsLeg
-from worker.loop_guards_sweep import TrainingGuardsSweep
-from worker.loop_guards_trip import TrainingGuardsTrip
 
 
 @dataclass(frozen=True)
@@ -47,36 +26,16 @@ class GuardStateView:
     soft_remediate_count: int
 
 
-class TrainingGuards(
-    TrainingGuardsTrip, TrainingGuardsLeg, TrainingGuardsGate, TrainingGuardsSweep
-):
-    """训练护栏 mixin（组合根）：共享 sink —— 账本视图增量 + 判决 → 云机达令。
-
-    四簇（trip / leg / gate / sweep）各自住一个模块；本类只留**被多簇共用**的提供者，
-    基类元组顺序惰性（四簇互不调用、零重名、零 `super()`）。只有 `TrainingLoop` 会被
-    实例化——同一对象、同一把锁。
-    """
+class TrainingGuards:
+    """训练护栏共享 sink：账本视图增量与判决到云机达令。"""
 
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
     args: Any
-    _agg: Any
-    _report: dict
     _jsonl_path: Any
-    _kl_streak: int
-    _ent_streak: int
-    _ent_peak: float | None
-    _tripped: Any
-    _prev_entropy: Any
-    _stop_loss_streak: int
     _traj_root: Any
-    _traj_dir: Any
-    _course_fp: Any
-    #: 真实现在 `trainer/loop_dispatch.py::TrainingDispatch`（S4 第二十刀，之前住 loop_core）；
-    #: 占位（MRO 破检测）在 `trainer/loop_eval.py::TrainingEval`（S4 第十七刀）。
-    _eval_on_round: Any
     #: 云端停机达令当前置位态（门判决 → set_cloud_halt 联动；重启即复位）。
     _cloud_halted: bool
-    #: R2a 账本视图（`loop_lifecycle._setup_common` 建立；缺失时各使用点退化，不阻断训练）。
+    #: R2a 账本视图（`loop_lifecycle.setup_common` 建立；缺失时各使用点退化，不阻断训练）。
     _ledger: Any
 
     def guard_state(self) -> GuardStateView:
@@ -121,7 +80,7 @@ class TrainingGuards(
     #: 不留第二份字面量）。
     GATE_HALT_MODES = gate_halt.MODES
 
-    def _is_soft_verdict(self, verdict: str, readings: Any) -> bool:
+    def _is_soft_verdict(self, verdict: str, readings: Sequence[object] | None) -> bool:
         """REMEDIATE 是否**只**由提示类门（plateau）触发 ⇒ 不该下发 cloud halt。
 
         保守原则：readings 缺失/没有任何门 released 时返回 False（维持既有停机行为），
@@ -154,7 +113,9 @@ class TrainingGuards(
             log(f"[gate] WARN 回执写入失败（不影响训练）：{err}")
         return r.mode
 
-    def _sync_cloud_halt(self, it: int, verdict: str, readings: Any = None) -> None:
+    def _sync_cloud_halt(
+        self, it: int, verdict: str, readings: Sequence[object] | None = None
+    ) -> None:
         """§386 联动：门判决只作用于远端云机，TrainingLoop 永不停车。
 
         REMEDIATE/PAUSE/ABORT → 向 hub 下发停机达令（能自停的云机（Colab）

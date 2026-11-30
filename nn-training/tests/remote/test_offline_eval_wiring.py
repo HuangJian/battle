@@ -1,6 +1,6 @@
 """tests/remote/test_offline_eval_wiring.py —— 离线三件套的「接线」守卫（第 3、4、5 条指令）。
 
-  * 云机评估的**装配与段末收线**（`_setup_cloud_eval` / `_maybe_cloud_eval` / `_close_eval`）：
+  * 云机评估的**装配与段末收线**（`setup_cloud_eval` / `maybe_cloud_eval` / `close_eval`）：
     开着且课程配了语料 ⇒ 台账里有后台执行者、到点提交、段末 drain；没配语料 ⇒ 不假装评。
   * notebook → `run_loop` 的 argv 形状（`--eval-on-cloud` / `--eval-slots` / `--resume-dir`）
     与续跑锚点的**拉取**（三件不齐就放弃整个锚点，绝不半套）。
@@ -33,25 +33,23 @@ import remote.plan_run as plan_run_mod
 import remote.run_loop as run_loop
 from common.game_watch import DEFAULT_GAME_TIMEOUT_SEC
 from common.platform_utils import cpu_worker_slots
-from hub.server import _HubQueue, _JobStore
 from remote import offline_boot, offline_eval
 from remote import weights_delta as wd
 from remote.artifacts import ArtifactStore, sha256_bytes
 from remote.offline_eval import CloudEvalSpec
-from remote.plan_handoff import RunSetup
-from remote.run_loop import (
-    _close_eval,
-    _maybe_cloud_eval,
-    _setup_cloud_eval,
-    open_run_context,
-    with_rollout_workers,
-)
+from remote.plan_handoff import RunSetup, setup_cloud_eval
+from remote.plan_run import close_eval, maybe_cloud_eval
+from remote.run_loop import open_run_context, with_rollout_workers
 
 COURSE = "c5-gae"
 
 
 def _quiet(_msg: str) -> None:
     pass
+
+
+def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(**fields))
 
 
 def _course(**over: object) -> SimpleNamespace:
@@ -137,13 +135,13 @@ def test_cloud_eval_is_wired_as_a_background_runner(
     course = _course()
     ctx, logs = _run_ctx(tmp_path, eval_on_cloud=True, course=course)
     try:
-        _setup_cloud_eval(ctx)
+        setup_cloud_eval(ctx)
         assert ctx.eval_runner is not None, "开着却没装配执行者 = 静默不评"
         assert any("与下一轮 PPO 并行" in m for m in logs), "启用日志要说清它与 PPO 并行"
         # 不到点不提交；到点才提交（eval_every=2 ⇒ it2、it4）
-        _maybe_cloud_eval(ctx, 1)
-        _maybe_cloud_eval(ctx, 2)
-        _maybe_cloud_eval(ctx, 3)
+        maybe_cloud_eval(ctx, 1)
+        maybe_cloud_eval(ctx, 2)
+        maybe_cloud_eval(ctx, 3)
         assert ctx.eval_runner.wait_idle(10.0), "后台线程没跑完"
         assert [c.it for c in calls] == [2]
         assert calls[0].course is course
@@ -164,7 +162,7 @@ def test_cloud_eval_is_wired_as_a_background_runner(
         # 该轮的权重快照是**不可变**的 it-NNN/weights.json（不是活指针）
         assert Path(str(calls[0].weights_path)).name == "weights.json"
     finally:
-        _close_eval(ctx)
+        close_eval(ctx)
 
 
 def test_cloud_eval_weights_are_landed_before_the_exporter_parses_them(
@@ -195,8 +193,8 @@ def test_cloud_eval_weights_are_landed_before_the_exporter_parses_them(
     (store / "it-002").mkdir(parents=True, exist_ok=True)
     (store / "it-002" / "weights.json").write_bytes(delta)
     try:
-        _setup_cloud_eval(ctx)
-        _maybe_cloud_eval(ctx, 2)
+        setup_cloud_eval(ctx)
+        maybe_cloud_eval(ctx, 2)
         assert ctx.eval_runner.wait_idle(10.0), "后台线程没跑完"
         assert len(calls) == 1, calls
         got = Path(str(calls[0].weights_path)).read_bytes()
@@ -207,7 +205,7 @@ def test_cloud_eval_weights_are_landed_before_the_exporter_parses_them(
         # 落地件走**旁路缓存** ⇒ 产物本体保持 delta（deliver 腿字节 / hub 判据 / 账本指纹全不动）
         assert (store / "it-002" / "weights.json").read_bytes() == delta
     finally:
-        _close_eval(ctx)
+        close_eval(ctx)
 
 
 def test_cloud_eval_skips_the_round_when_the_delta_base_is_missing(
@@ -231,8 +229,8 @@ def test_cloud_eval_skips_the_round_when_the_delta_base_is_missing(
     (store / "it-002").mkdir(parents=True, exist_ok=True)
     (store / "it-002" / "weights.json").write_bytes(orphan)  # 基准 nowhere
     try:
-        _setup_cloud_eval(ctx)
-        _maybe_cloud_eval(ctx, 2)
+        setup_cloud_eval(ctx)
+        maybe_cloud_eval(ctx, 2)
         assert ctx.eval_runner.wait_idle(10.0), "后台线程没跑完"
         assert len(calls) == 1, calls
         # 空路径 =「没有权重可评」：`run_cloud_eval` 按「权重不在盘上」早退（绝不喂容器给 TS）。
@@ -240,7 +238,7 @@ def test_cloud_eval_skips_the_round_when_the_delta_base_is_missing(
         # （正常档一定交出整份），行为面已唯一确定分支；`logs` 留着只为排障时看得到现场。
         assert calls[0].weights_path == Path(""), f"落不了地就别把容器交出去：{calls[0]}"
     finally:
-        _close_eval(ctx)
+        close_eval(ctx)
 
 
 def test_default_slots_does_not_reserve_for_the_planned_rollout_workers(
@@ -260,16 +258,16 @@ def test_default_slots_does_not_reserve_for_the_planned_rollout_workers(
     ctx, logs = _run_ctx(
         tmp_path, eval_on_cloud=True, course=_course(), plan_workers=8
     )
-    _setup_cloud_eval(ctx)
+    setup_cloud_eval(ctx)
     assert ctx.eval_slots == cpu_worker_slots(40) == 38, "40 核 → 38（与 rollout 同一口径）"
     # rollout 的并行度仍然报出来（只是不再从公式里扣）：日志是排障时的第一手读数
     assert any(f"rollout 并行 {ctx.rollout_workers}" in m for m in logs)
-    _close_eval(ctx)
+    close_eval(ctx)
     # 显式配置优先：给了正数就完全按它（不夹取、不重算）
     ctx2, _ = _run_ctx(tmp_path / "explicit", eval_on_cloud=True, course=_course(), eval_slots=12)
-    _setup_cloud_eval(ctx2)
+    setup_cloud_eval(ctx2)
     assert ctx2.eval_slots == 12
-    _close_eval(ctx2)
+    close_eval(ctx2)
 
 
 def test_rollout_workers_default_is_the_same_formula_as_eval(
@@ -330,8 +328,8 @@ def test_eval_landing_triggers_a_repost_of_that_round(
     ctx, logs = _run_ctx(tmp_path, eval_on_cloud=True, course=_course(eval_every=1))
     deliv = _Deliverer()
     ctx.deliverer = deliv
-    _setup_cloud_eval(ctx)
-    _maybe_cloud_eval(ctx, 2)
+    setup_cloud_eval(ctx)
+    maybe_cloud_eval(ctx, 2)
     assert ctx.eval_runner is not None and ctx.eval_runner.wait_idle(10.0)
     # 重投动作由 `deliv.reposts` 实证（幂等补传，把刚产生的逐局行补齐）。原先那行
     # `已请求重投该轮` 人类可读日志在 2026-10 的 log 节食里被删（动作本身才是信号，
@@ -344,7 +342,7 @@ def test_close_eval_drains_and_is_safe_when_disabled(
 ) -> None:
     """段末收线：在飞的那一轮必须被**有界**等着落账（超时就只记一笔）。
 
-    刻意**不经 `_maybe_cloud_eval`**（它现在会先有界等本轮收线，那条语义由
+    刻意**不经 `maybe_cloud_eval`**（它现在会先有界等本轮收线，那条语义由
     `test_maybe_cloud_eval_waits_for_the_round_so_the_two_legs_really_alternate` 钉），
     这里直接 `submit` 把轮次置于「在飞」状态，才能确定性地断到收线那一支。
     """
@@ -358,11 +356,11 @@ def test_close_eval_drains_and_is_safe_when_disabled(
 
     monkeypatch.setattr(offline_eval, "run_cloud_eval", slow)
     ctx, logs = _run_ctx(tmp_path / "on", eval_on_cloud=True, course=_course(eval_every=1))
-    _setup_cloud_eval(ctx)
+    setup_cloud_eval(ctx)
     assert ctx.eval_runner is not None
     assert ctx.eval_runner.submit(2) is True
     assert started.wait(10), "评估没起跑"
-    _close_eval(ctx, timeout=0.3)  # 在飞 ⇒ 打收线行 + 收线超时也不报错
+    close_eval(ctx, timeout=0.3)  # 在飞 ⇒ 打收线行 + 收线超时也不报错
     assert any("段末收线" in m and "it2" in m for m in logs), logs
     release.set()
     assert ctx.eval_runner.wait_idle(10.0)
@@ -370,7 +368,7 @@ def test_close_eval_drains_and_is_safe_when_disabled(
 
     # 没开评估 / 没装配 ⇒ 空操作（不抛）
     ctx_off, _ = _run_ctx(tmp_path / "off")
-    _close_eval(ctx_off)
+    close_eval(ctx_off)
 
 
 def test_maybe_cloud_eval_waits_for_the_round_so_the_two_legs_really_alternate(
@@ -392,25 +390,25 @@ def test_maybe_cloud_eval_waits_for_the_round_so_the_two_legs_really_alternate(
         return {"ran": True, "settled": 1}
 
     monkeypatch.setattr(offline_eval, "run_cloud_eval", slow)
-    # patch 面 = `remote.plan_run`：`EVAL_ALTERNATE_WAIT_SEC` 由**引擎**读（`_maybe_cloud_eval`
+    # patch 面 = `remote.plan_run`：`EVAL_ALTERNATE_WAIT_SEC` 由**引擎**读（`_drain_cloud_eval`
     # 是引擎的函数），`run_loop` 是入口门面、不转发引擎的模块全局（分档见
     # `tests/remote/test_plan_run_split.py`：patch 门面 = 静默空操作，所以这里改指真家）。
     monkeypatch.setattr(plan_run_mod, "EVAL_ALTERNATE_WAIT_SEC", 0.3)
     ctx, logs = _run_ctx(tmp_path, eval_on_cloud=True, course=_course(eval_every=1))
-    _setup_cloud_eval(ctx)
-    _maybe_cloud_eval(ctx, 2)  # 在飞 + 等待超时 ⇒ 必须已返回（否则本用例挂到超时）
+    setup_cloud_eval(ctx)
+    maybe_cloud_eval(ctx, 2)  # 在飞 + 等待超时 ⇒ 必须已返回（否则本用例挂到超时）
     assert started.is_set(), "该提交的轮次没提交"
     assert any("未收线" in m and "训练继续" in m for m in logs), logs
     release.set()
     assert ctx.eval_runner is not None and ctx.eval_runner.wait_idle(10.0)
-    _close_eval(ctx)
+    close_eval(ctx)
 
 
 def test_cloud_eval_not_assembled_without_corpus(tmp_path: Path) -> None:
     ctx, logs = _run_ctx(
         tmp_path / "nocorpus", eval_on_cloud=True, course=_course(eval_games_per_stage=0)
     )
-    _setup_cloud_eval(ctx)
+    setup_cloud_eval(ctx)
     assert ctx.eval_runner is None
     assert any("不会真评" in m for m in logs)
 
@@ -489,7 +487,7 @@ def test_fetch_resume_pulls_all_three_parts_or_gives_up(
             raise RuntimeError("boom")
         return _Resp(b'{"w":7}')
 
-    monkeypatch.setattr(offline_boot, "_build_opener", lambda: SimpleNamespace(open=fake_open))
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=fake_open))
     logs: list[str] = []
     assert offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "r", logs.append) is None
     assert any("放弃该锚点" in m for m in logs)
@@ -511,17 +509,18 @@ def test_fetch_resume_pulls_all_three_parts_or_gives_up(
         name = url.split("name=")[1]
         return _Resp(b'{"w":7}' if name == "weights.json" else b"x")
 
-    monkeypatch.setattr(offline_boot, "_build_opener", lambda: SimpleNamespace(open=ok_open))
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=ok_open))
     got = offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "ok", logs.append)
     assert got == tmp_path / "ok" and (got / "resume.json").exists()
     assert (got / "it-007" / "weights.json").read_bytes() == b'{"w":7}'
     assert (got / "it-007" / "opt.tar").exists() and (got / "it-007" / "row.json").exists()
 
     # hub 说没有 ⇒ None（正常应答，不是失败）
-    monkeypatch.setattr(
-        offline_boot,
-        "_build_opener",
-        lambda: SimpleNamespace(open=lambda req, timeout=0: _Resp(b'{"course": "c", "resume": null}')),
+    _boot(
+        monkeypatch,
+        build_opener=lambda: SimpleNamespace(
+            open=lambda req, timeout=0: _Resp(b'{"course": "c", "resume": null}')
+        ),
     )
     assert offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "none", logs.append) is None
 
@@ -594,7 +593,7 @@ def test_fetch_resume_follows_the_names_the_hub_advertises(
         seen.append(getattr(req, "full_url", ""))
         return inner(req, timeout)
 
-    monkeypatch.setattr(offline_boot, "_build_opener", lambda: SimpleNamespace(open=open_))
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=open_))
     logs: list[str] = []
     got = offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "r", logs.append)
     assert got == tmp_path / "r"
@@ -609,9 +608,7 @@ def test_fetch_resume_follows_the_names_the_hub_advertises(
         meta2,
         bodies={"7:weights.delta": b"BWD1-legacy", "7:opt.tar": b"x", "7:row.json": b"{}"},
     )
-    monkeypatch.setattr(
-        offline_boot, "_build_opener", lambda: SimpleNamespace(open=fake2.open)
-    )
+    _boot(monkeypatch, build_opener=lambda: SimpleNamespace(open=fake2.open))
     got2 = offline_boot.fetch_resume("https://h", "t", COURSE, tmp_path / "r2", logs.append)
     assert got2 == tmp_path / "r2"
     assert (got2 / "it-007" / "weights.delta").read_bytes() == b"BWD1-legacy"
@@ -761,9 +758,12 @@ def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
     store.start({"start_it": 1, "end_it": 3, "pair_args": {}}, {"runId": "run-x"}, plan_sha256="s" * 64)
     store.checkpoint(1, weights_json=b'{"w":1}', opt_tar=b"o", row={"it": 1})
     posted: list[int] = []
+    reposted = threading.Event()
 
     def opener(_url: str, raw: bytes, _h: dict, _t: float) -> tuple[int, bytes]:
         posted.append(int(json.loads(raw.decode("utf-8"))["it"]))
+        if len(posted) == 2:
+            reposted.set()
         return 200, b"{}"
 
     def probe(force: bool = False) -> bool:
@@ -780,16 +780,17 @@ def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
             log=_quiet,
         )
     )
-    # 探活不是本用例的被测面（不真打网络）；`_thread` 只为了过 `submit_eval_round` 的守卫
-    # （「有后台线程才重投」——那条守卫本身由 `test_deliverer_*` 系列覆盖）。
+    # 探活不是本用例的被测面（不真打网络）；后台线程由公开 start() 启动。
     monkeypatch.setattr(d, "probe", probe)
-    monkeypatch.setattr(d, "_thread", threading.current_thread())
-    sent_n = d._sync()
-    assert sent_n == 1 and posted == [1], "首投按常规积压走"
-    sent_n = d._sync()
-    assert sent_n == 0 and posted == [1], "投过了就不再重复"
-    d.submit_eval_round(1)
-    sent_n = d._sync()
-    assert sent_n == 1 and posted == [1, 1], "评估落账后必须重投该轮（否则读数等段末）"
-    sent_n = d._sync()
-    assert sent_n == 0 and posted == [1, 1], "重投只补一次（幂等，不刷屏）"
+    d.start()
+    try:
+        sent_n = d._sync()
+        assert sent_n == 1 and posted == [1], "首投按常规积压走"
+        sent_n = d._sync()
+        assert sent_n == 0 and posted == [1], "投过了就不再重复"
+        d.submit_eval_round(1)
+        assert reposted.wait(10), "评估落账后必须重投该轮（否则读数等段末）"
+    finally:
+        d.close()
+    assert posted == [1, 1]
+    assert d.sync() == 0 and posted == [1, 1], "重投只补一次（幂等，不刷屏）"

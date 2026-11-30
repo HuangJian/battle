@@ -1,12 +1,16 @@
 # ═══ part 12/12: 12_entry — 入口：run（三步曲编排）+ _redact ═══
-#: 缺省端口：五个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch`），
-#: 这一行是它们在本模块唯一的点名处。
+#: 缺省端口：九个实现此时都已定义（`02_consts` / `07_queue` / `09_session` / `10_batch` /
+#: `11_bc`），这一行是它们在本模块唯一的点名处。
 BOOT = BootPorts(
     load_deliverable=_load_deliverable,
     load_tailscale_boot=_load_tailscale_boot,
+    load_land_provider=_load_land_provider,
     post_json=_post_json,
     run_batch=_run_batch,
     explicit_leases=_explicit_leases,
+    bc_code_ready=_bc_code_ready,
+    run_bc_once=_run_bc_once,
+    build_opener=_build_opener,
 )
 
 

@@ -51,11 +51,13 @@ from remote.code_snapshot import (
     workspace_code_sha,
 )
 from remote.hub_client import (
+    BcShardScanSpec,
     git_head,
     iter_bc_shard_dirs,
     mark_job_completed,
 )
 from remote.hub_publish import PublishSpec, publish_job
+from trainer.bc_local import BcLocalSpec as BcLocalSpec
 from trainer.bc_local import _strip_stamp as _strip_stamp
 from trainer.bc_local import train_local_bc as train_local_bc
 from trainer.bc_round_job import (
@@ -266,15 +268,17 @@ def publish_bc_job(spec: PublishBcSpec) -> dict:
     # 指纹剔掉；job extra 的 corpus_source=fixed 会让云端同样跳过 D14（见 bc_job）。
     fixed_source = course.corpus.source == "fixed"
     shard_dirs = iter_bc_shard_dirs(
-        traj,
-        it,
-        round_name,
-        log=log,
-        course_fp="" if fixed_source else course_fp,
-        corpus_fp="" if fixed_source else corpus_fp,
-        data_root=data_round_dir,
-        # fixed 语料常来自 RL 导出器（rl_s*_seed*），BC 采集课则是 bc_s*_seed*。
-        name_pattern="*_s*_seed*" if fixed_source else "bc_s*_seed*",
+        BcShardScanSpec(
+            traj_dir=traj,
+            it=it,
+            round_name=round_name,
+            log=log,
+            course_fp="" if fixed_source else course_fp,
+            corpus_fp="" if fixed_source else corpus_fp,
+            data_root=data_round_dir,
+            # fixed 语料常来自 RL 导出器（rl_s*_seed*），BC 采集课则是 bc_s*_seed*。
+            name_pattern="*_s*_seed*" if fixed_source else "bc_s*_seed*",
+        )
     )
     if not shard_dirs:
         root_hint = (
@@ -692,7 +696,7 @@ def finish_all_rounds(
        `tailNormalCompletion`（日志尾行 includes('ALL DONE')，大小写敏感）判「正常完成」。
        原来只打小写 `all rounds done` ⇒ BC 正常跑完被标成「TrainingLoop 意外退出——
        非正常退出」红告警（实测 2026-09-14 07:32，训练其实已全部成功归档）。
-    2. 落 `run_complete` 账本事件（RL 侧 `loop_lifecycle._park_after_completion` 同款）：
+    2. 落 `run_complete` 账本事件（RL 侧 `loop_lifecycle.park_after_completion` 同款）：
        console 的「✅ 训练已完成」info 横幅由账本尾行派生。
     3. **停机操作**：向 hub **申请**「干完才停」（`if_idle=1`）——用户 2026-11-12 口径：
        hub 要先看还有没有其它 BC 课 / PPO job 待领，都没有才给云机下发停机达令；
@@ -1059,14 +1063,16 @@ class BcLoop:
             data_round_dir = Path(collected)
         if rt.transport == "local":
             metrics = train_local_bc(
-                rt.course,
-                data_round_dir,
-                rt.out_weights,
-                smoke=rt.smoke,
-                jsonl_path=rt.jsonl_path,
-                it=it,
-                cfg=rt.cfg,
-                log=self.log,
+                BcLocalSpec(
+                    course=rt.course,
+                    data_round_dir=data_round_dir,
+                    out_weights=rt.out_weights,
+                    smoke=rt.smoke,
+                    jsonl_path=rt.jsonl_path,
+                    it=it,
+                    cfg=rt.cfg,
+                    log=self.log,
+                )
             )
             self._close_round(it, metrics, smoke=rt.smoke)
             return None

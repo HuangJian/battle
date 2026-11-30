@@ -10,7 +10,7 @@ net-probe（隧道 A/B 的确定性载荷）· 采样节点自动注册（`/admi
 路由由 `do_GET` / `do_POST` 的派发表调用，所以「组合类依赖混入」就是这个方向。本模块是**混入**：
 运行时状态（`self.hub` / `self.push`）与 4 个通用助手（`_auth_ok` / `_bytes` / `_json` /
 `_query_course`）由**组合类**提供，在此只声明类型供 mypy/阅读（混入的常态，同
-`trainer/loop_remote.py` 与 `trainer/loop_steps.py` 的约定）。
+`trainer/loop_remote_job.py` 与 `trainer/loop_remote_drive.py` 的约定）。
 
 ## 为什么 net-probe 的两个支撑名字**随本组一起搬**
 

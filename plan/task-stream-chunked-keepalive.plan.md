@@ -58,7 +58,7 @@
 `HTTPConnection` + `set_tunnel`（缺 TLS 包装）⇒ 代理回「plain HTTP to HTTPS port」；生产没触发是因为
 控制台把 `.trycloudflare.com` 写进 `NO_PROXY`（走直连）。修它需要一条 CONNECT 代理 stub 才够测。
 
-根因：`http_pool._proxy_for` 依赖 `urllib.request.proxy_bypass()`，而 Windows 上它读注册表、
+根因：`http_pool.proxy_for` 依赖 `urllib.request.proxy_bypass()`，而 Windows 上它读注册表、
 **不认 env `NO_PROXY`**（本机 `NO_PROXY=localhost,127.0.0.1,169.254.0.0/16,192.168.0.0/16`，
 operator 明确写着 LAN 不过代理；实测 `proxy_bypass('192.168.0.97') is False`）。于是 LAN 流量
 被塞进代理，代理对每条响应回 `Connection: close` ⇒ 池必然 drop，**agent 侧改什么 header 都救不了**。
@@ -146,13 +146,13 @@ operator 明确写着 LAN 不过代理；实测 `proxy_bypass('192.168.0.97') is
    `kind="batch"`；rollout 不需要显式设——URL 推断就是 rollout。
 6. `[dist] round done` 行尾改成 `+ common.distribution.pool_round_suffix()`（rollout + eval 两段）。
 
-### P1 — LAN 代理跳（`common/net_http.py` + `http_pool._proxy_for`）
+### P1 — LAN 代理跳（`common/net_http.py` + `http_pool.proxy_for`）
 
 1. `net_http.env_no_proxy(host|url)`：按 `no_proxy`/`NO_PROXY` 判定，支持 `*`、精确 host、
    `.suffix`/`*.suffix`、IPv4 CIDR（`ipaddress`，stdlib）。
 2. `net_http.bypass_proxy(url)` = `is_loopback(url) or env_no_proxy(url)`；
    `urlopen` / `racing_urlopen` 两条腿统一用它 ⇒ `NODE_HTTP_POOL=0` 回退路径同一政策。
-3. `http_pool._proxy_for` 先问 `bypass_proxy`，再保留 `proxy_bypass`（注册表/后缀）与原代理解析。
+3. `http_pool.proxy_for` 先问 `bypass_proxy`，再保留 `proxy_bypass`（注册表/后缀）与原代理解析。
 4. 代理判据的唯一答案仍在 `net_http`（没有第二份实现）。
 
 ### P2 — idle 老化（默认关）

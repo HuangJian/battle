@@ -107,17 +107,26 @@ def _weight_fp_matches(it_dir: Path, expected: str) -> bool:
     return False
 
 
-def _package_checks(
-    base: Path,
-    pkg_iters: list[int],
-    st: dict,
-    *,
-    names: int,
-    size: int,
-    partial: bool,
-    meta: dict,
-    meta_raw: dict,
-) -> list[dict]:
+@dataclass(frozen=True, kw_only=True)
+class PackageChecksSpec:
+    """`_package_checks` 的旋钮袋（P0-3：8 参 → 一个对象）。
+
+    失效面：`names`（包内 name 数）与 `size`（体上限）同为 int，互换后「体上限」按 name
+    数判（1 < 2GB ⇒ 永远 OK），「撞名」按字节数判（几乎必然误报）；`meta` 与 `meta_raw`
+    是同一份元数据的两种形态，互换后状态文件与末轮的一致性检查静默跳过。
+    """
+
+    base: Path
+    pkg_iters: list[int]
+    st: dict
+    names: int
+    size: int
+    partial: bool
+    meta: dict
+    meta_raw: dict
+
+
+def _package_checks(spec: PackageChecksSpec) -> list[dict]:
     """包的**体检报告**（plan §6.2-1 / DoD-5c）：一行一项 `{id, ok, detail}`。
 
     为什么值得单独做：门散在四处（形状/课名/撞名/体上限），失败时人只看到最后那一道；
@@ -127,6 +136,9 @@ def _package_checks(
     ⚠ 这是**报告不是门**：任何一项不过都不阻断导入（先落权重是这一半个功能的主价值），
     所以失败项进 message/detail，而不是抛异常。
     """
+    base, pkg_iters, st = spec.base, spec.pkg_iters, spec.st
+    names, size, partial = spec.names, spec.size, spec.partial
+    meta, meta_raw = spec.meta, spec.meta_raw
     out: list[dict] = []
     iters_ok = bool(pkg_iters)
     span = f"it{pkg_iters[0]} → it{pkg_iters[-1]}（{len(pkg_iters)} 轮）" if iters_ok else "没有 it-NNN/"
@@ -575,14 +587,16 @@ def _merge_import(
     # 体检在 `base` 还在盘上时做（读的是**包**里的字节：导入目录已被 merge 污染）。
     partial = int(pkg.st.get("last_it") or 0) > pkg_iters[-1]
     checks = _package_checks(
-        pkg.base,
-        pkg_iters,
-        pkg.st,
-        names=names_count,
-        size=size,
-        partial=partial,
-        meta=pkg.meta,
-        meta_raw=pkg.meta_raw,
+        PackageChecksSpec(
+            base=pkg.base,
+            pkg_iters=pkg_iters,
+            st=pkg.st,
+            names=names_count,
+            size=size,
+            partial=partial,
+            meta=pkg.meta,
+            meta_raw=pkg.meta_raw,
+        )
     )
     return _ImportMerged(
         pkg_iters=pkg_iters,

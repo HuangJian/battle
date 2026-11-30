@@ -61,7 +61,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     def _report(spec: LC.ErrorReportSpec) -> None:
         box.append(
             {
-                **LC.error_payload(
+                **LC.error_payload(LC.ErrorPayloadSpec(
                     worker=spec.worker_id,
                     reason=spec.reason,
                     component=spec.component,
@@ -70,7 +70,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
                     job_id=spec.job_id,
                     it=spec.it,
                     severity=spec.severity,
-                ),
+                )),
                 "block": False,
             }
         )

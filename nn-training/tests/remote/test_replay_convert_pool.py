@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import subprocess
@@ -155,8 +156,8 @@ def test_pool_passed_fixed_mode_and_bundle_entry() -> None:
     """池入口 = 预建 bundle 自己（payload 里没有 TS 树），mode 由池钉成 conv。"""
     seen: dict[str, object] = {}
 
-    def fake_make_pool(*a, **k):
-        seen.update(k)
+    def fake_make_pool(spec):
+        seen.update(dataclasses.asdict(spec))
         return None
 
     orig = serve_pool.make_pool

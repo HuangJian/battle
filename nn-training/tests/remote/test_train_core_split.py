@@ -27,7 +27,7 @@ _wire_block（两个调用方都要） ──►  wire.py（L1）          M0 wi
 ## 本文件钉住的东西
 
 1. **定义唯一**——训练核的名字只在 `train_core.py` 实现；作业壳里不许再出现那些调用
-   （`_resolve_blob` / `pack_opt_tar` / `job_body_error` / `build_ppo` …）；
+   （`resolve_blob` / `pack_opt_tar` / `job_body_error` / `build_ppo` …）；
 2. **★ 接口双向一致**——作业壳的调用点关键字集合 == 训练核的形参集合（**漏传一个参数**
    是这一刀最可能的失误形态，而且 mpy/ruff 只在「核里用到却没传」时才报）；
 3. **依赖方向**——`train_core` 不得 import `remote.worker` / `remote.run_loop`（含延迟）；
@@ -66,7 +66,7 @@ CORE_FN = "run_training_core"
 
 #: 随训练核搬走的模块级调用（作业壳里**不许**再有调用点）。
 MOVED_CALLS = (
-    "_resolve_blob",
+    "resolve_blob",
     "_cache_blob",
     "unpack_opt_tar",
     "pack_opt_tar",
@@ -433,10 +433,10 @@ def test_training_core_sits_below_the_host() -> None:
 
 
 def test_resolved_prefers_the_batch_result(monkeypatch) -> None:
-    """批量解析里有这件 ⇒ 直接用（**不**再走一次 `_resolve_blob`：那会各发一次 GET）。"""
+    """批量解析里有这件 ⇒ 直接用（**不**再走一次 `resolve_blob`：那会各发一次 GET）。"""
     monkeypatch.setattr(
         core_mod,
-        "_resolve_blob",
+        "resolve_blob",
         lambda **_k: (_ for _ in ()).throw(AssertionError("批量已给结果，不该再单取")),
     )
     raw = b"opt-bytes"
@@ -458,12 +458,12 @@ def test_resolved_prefers_the_batch_result(monkeypatch) -> None:
 
 
 def test_resolved_delegates_when_the_batch_has_no_such_piece(monkeypatch) -> None:
-    """批量里**没有**这件（ref 未开 / 旧 hub 回退 / sha 空）⇒ 逐字退回 `_resolve_blob`。
+    """批量里**没有**这件（ref 未开 / 旧 hub 回退 / sha 空）⇒ 逐字退回 `resolve_blob`。
 
-    退回而不是重写，才不会把 `_resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
+    退回而不是重写，才不会把 `resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
     """
     sentinel = (b"inline-bytes", True, "inline")
-    monkeypatch.setattr(core_mod, "_resolve_blob", lambda _spec: sentinel)
+    monkeypatch.setattr(core_mod, "resolve_blob", lambda _spec: sentinel)
     got = core_mod._resolved(
         core_mod.ResolvedSpec(
             jid="j1",
@@ -494,7 +494,7 @@ def test_ref_enters_the_batch_only_while_kick_is_on() -> None:
     assert core_mod.blob_wanted(mani, kick_kl=0.0) == {BLOB_OPT: "a" * 64}, (
         "kick 关了就不该为 ref 付一次取字节的代价"
     )
-    # sha 为空的名字**逐个**不进批（那走 `_resolve_blob` 的 inline/legacy 路径）。门槛是
+    # sha 为空的名字**逐个**不进批（那走 `resolve_blob` 的 inline/legacy 路径）。门槛是
     # 「这件自己有没有 sha」，**不是**「opt 在不在」——opt 走 inline 时 ref 仍可进批
     # （单名批 = `download_blobs` 委派 `download_blob`，与改造前逐字同路）。
     assert core_mod.blob_wanted({"opt_sha": "", "ref_sha": "b" * 64}, kick_kl=1.0) == {
@@ -522,10 +522,10 @@ def test_delta_form_branch_keeps_the_local_f32_copy() -> None:
        （`pack_opt_tar` / `save_weights_json` → 身份映射与 blob_cache 的输入）**都在这一段里**
        —— 只调回传侧 = 下一轮起点降质（转 delta 回不到原链）；只调本机侧 = 回传没瘦；
     ③ `record_pending`（身份映射的 pending）也在同一段：M0 与 R1/R3 必须共处一个函数，否则
-       「本机权威副本」与「回传形态」两天各说一套。
+       「本机权威副本」与「回传形态」两天各说一套（两后端经共用 `_record_pending` 装配）。
     """
     called: set[str] = set()
-    for name in ("_torch_artifacts", "_paddle_artifacts"):
+    for name in ("_torch_artifacts", "_paddle_artifacts", "_record_pending"):
         try:
             called |= _named_calls(_func(CORE_FILE, name))
         except StopIteration:
@@ -548,11 +548,11 @@ def test_paddle_core_uses_the_shared_corpus_dispatch() -> None:
     留 `check_ppo_loader` 则是把已经支持的 job 拒之门外。判据取函数真实引用的全局/属性名
     （`__code__.co_names`），不读源码文本。
     """
-    # 本仓把「读 shard + 切块」收进 `_load_ppo_data`（两条核共用），分派点住在它的函数体里
+    # 本仓把「读 shard + 切块」收进 `load_ppo_data`（两条核共用），分派点住在它的函数体里
     # ⇒ 判据同时看 Paddle 核的调用面与那个共用函数的引用面。
     names = set(core_mod._paddle_ppo.__code__.co_names)
-    assert names >= {"_load_ppo_data"}, "Paddle 核没走共用装载入口"
-    names |= set(core_mod._load_ppo_data.__code__.co_names)
+    assert names >= {"load_ppo_data"}, "Paddle 核没走共用装载入口"
+    names |= set(core_mod.load_ppo_data.__code__.co_names)
     assert names >= {"load_ppo_episodes"}, "Paddle 核没走共用分派点"
     assert names.isdisjoint({"load_episodes"}), "Paddle 核绕过了 ppo_loader（lazy 会静默退 eager）"
     assert names.isdisjoint({"check_ppo_loader"}), "lazy 已支持，不得再拒收"

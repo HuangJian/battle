@@ -122,15 +122,13 @@ class _Harness:
         # rescan 线程在自己的模块里持有 log 引用（trainer.queue_local.log），单 patcher 不够。
         monkeypatch.setattr(ql, "log", self.logs.append)
 
-        def fake_refresh(node: dict, **kw: Any) -> bool:
-            self.refreshed.append({"node": node["id"], **kw})
+        def fake_refresh(spec: common.weights_client.RefreshWeightsSpec) -> bool:
+            self.refreshed.append({**vars(spec), "node": spec.node["id"]})
             return True
 
         monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
 
-        def fake_post(
-            nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None
-        ):
+        def fake_post(nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None):
             on_alive = hooks.on_alive if hooks is not None else None
             out = []
             for n in nodes:
@@ -149,8 +147,13 @@ class _Harness:
         monkeypatch.setattr(common.weights_client, "post_weights_parallel", fake_post)
 
     def run(
-        self, fetch, halt_event=None, on_shard=None,
-        on_queue_drained=None, on_queue_active=None, pool_halt: bool = False,
+        self,
+        fetch,
+        halt_event=None,
+        on_shard=None,
+        on_queue_drained=None,
+        on_queue_active=None,
+        pool_halt: bool = False,
     ) -> dict:
         common.distribution.weights_push_cache_reset()
         self.mp.setattr(common.task_client, "fetch_task", fetch)
@@ -564,7 +567,7 @@ def test_sibling_reuse_filters_tasks_before_any_dispatch(tmp_path, monkeypatch) 
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        sr, "_resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
+        sr, "resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
     )
     calls = {"n": 0}
 
@@ -706,13 +709,11 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
 
     assert report["missing"] == [], report.get("missing")
     # 单局回队后立刻又被取走 ⇒ 队列仍是「已全部派出」，只需 drain 边沿；
-    # active（回队后仍有剩活）由 stream 的假 `_rollout_phase` 用例直接钉住。
+    # active（回队后仍有剩活）由 stream 的假 `rollout_phase` 用例直接钉住。
     assert edges.count("drain") >= 1, f"派发清空没有触发 eval 闸的 drain 边沿：{edges}"
     assert report["dist"]["waste"]["alloc_timeout_requeued"] >= 1, report["dist"]
     assert report["dist"]["waste"]["local_idle_thread_sec"] >= 0.0, report["dist"]
-    assert len(calls) == 2, (
-        f"同一局应只执行两次（原请求 + 重排），实测 {len(calls)}；logs={h.logs}"
-    )
+    assert len(calls) == 2, f"同一局应只执行两次（原请求 + 重排），实测 {len(calls)}；logs={h.logs}"
     assert any(t.startswith("rollout:") for t in aborted), (
         f"reaper 没有取消原请求的断连作用域：{aborted}"
     )
@@ -736,8 +737,8 @@ def test_local_slots_zero_spawns_no_local_threads(tmp_path, monkeypatch) -> None
         spawned.append(n)
         real_spawn(self, n)
 
-    def local_run(_bun, _rl, _traj, _idx, task, *_a, **_k):
-        local_calls.append(task)
+    def local_run(spec):
+        local_calls.append(spec.task)
         return h.manifest()
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
@@ -791,8 +792,8 @@ def test_local_slots_zero_falls_back_when_remote_dead(tmp_path, monkeypatch) -> 
         spawned.append(n)
         real_spawn(self, n)
 
-    def local_run(_bun, _rl, _traj, _idx, task, *_a, **_k):
-        local_calls.append(task)
+    def local_run(spec):
+        local_calls.append(spec.task)
         return h.manifest()
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
@@ -853,7 +854,10 @@ def test_reference_code_hash_prefers_self_node() -> None:
         ("a97", {"codeHash": "aaa"}),
         ("self", {"codeHash": "bbb"}),
     ]
-    nodes = [{"id": "a97", "url": "http://a97:8443"}, {"id": "self", "url": "http://127.0.0.1:8443"}]
+    nodes = [
+        {"id": "a97", "url": "http://a97:8443"},
+        {"id": "self", "url": "http://127.0.0.1:8443"},
+    ]
     assert common.codehash_ref.reference_code_hash(nodes, probes) == "bbb"
 
 
@@ -906,6 +910,7 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
     旧实现先打标记再 start ⇒ 该节点整轮静默判死，任务在窗口到期时全记 missing
     （2026-11-15 门禁偶发：一轮两局都 missing，日志里只有 push 线程被 abort）。
     """
+
     class _Boom:
         def __init__(self, fail: bool) -> None:
             self.fail = fail
@@ -928,13 +933,14 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
         t.start = start  # type: ignore[method-assign]
         return t
 
-    monkeypatch.setattr(ql, "_thread_for", _factory)
+    monkeypatch.setattr(ql, "thread_for", _factory)
     alive: list = []
     threads: list = []
     extra: list = []
     spawned: set[str] = set()
     nd = {"id": "a97", "c": 1}
-    kw: dict[str, Any] = dict(
+    spec = ql.SpawnWorkersSpec(
+        nd=nd,
         lock=threading.Lock(),
         alive=alive,
         spawned_ids=spawned,
@@ -943,8 +949,8 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
         worker=lambda _nd: None,
         log=lambda _m: None,
     )
-    ql.spawn_node_workers(nd, **kw)
+    ql.spawn_node_workers(spec)
     assert spawned == set(), "一线程都没起来就必须回滚，rescan 才能补孵"
     state["fail"] = False
-    ql.spawn_node_workers(nd, **kw)
+    ql.spawn_node_workers(spec)
     assert spawned == {"a97"} and started == ["started"] and len(threads) == 1

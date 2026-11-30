@@ -41,7 +41,7 @@ volume_collect_greedy（结果配额）──► greedy_scan / greedy_budget / g
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -138,12 +138,37 @@ def _greedy_collected(
     return collected, games
 
 
-def _greedy_plan_games(
-    stages, collected, games, est_s, est_global, game_caps, width, target: int
-) -> dict:
-    """这一波的逐关派发局数（自 `_volume_collect_greedy` 搬出；本地池按缺口 1× 派）。"""
-    from worker.volume_alloc import pool_games_by_stage, spread_games_by_stage
+@dataclass(frozen=True, kw_only=True)
+class GreedyPlanSpec:
+    """`_greedy_plan_games` 的旋钮袋（P0-3：8 参 → 一个对象）。
 
+    失效面：`est_s`（逐关局均估计）与 `est_global`（全局局均估计）是相邻的两个同量纲数
+    —— 互换后每一关都按全局均值反解，长局关欠采、短局关溢出，而日志只显示「派了 N 局」；
+    `collected`（已采样本）与 `games`（已完成局数）互换后局均估计变成 samples/样本数，
+    自校准静默失真（`_greedy_collected` 那侧读的正是这两本账）。
+    """
+
+    stages: Sequence[int]
+    collected: Mapping[int, int]
+    games: Mapping[int, int]
+    est_s: Mapping[int, int]
+    est_global: float
+    game_caps: Mapping[int, int]
+    width: int
+    target: int
+
+
+def _greedy_plan_games(spec: GreedyPlanSpec) -> dict:
+    """这一波的逐关派发局数（自 `_volume_collect_greedy` 搬出；本地池按缺口 1× 派）。"""
+    from worker.volume_alloc import (
+        PoolPlanSpec,
+        pool_games_by_stage,
+        spread_games_by_stage,
+    )
+
+    stages, collected, games = spec.stages, spec.collected, spec.games
+    est_s, est_global, game_caps = spec.est_s, spec.est_global, spec.game_caps
+    width, target = spec.width, spec.target
     learned = {
         s: learned_samples_per_game(collected.get(s, 0), games.get(s, 0)) for s in stages
     }
@@ -158,14 +183,16 @@ def _greedy_plan_games(
         # （2026-11-09 S3 实测 18407/8602）。远端队列仍靠 halt 逐局熔断，
         # 少派候选不会改变墙钟，只少一层无用的排队。
         return pool_games_by_stage(
-            stages=stages,
-            collected=collected,
-            games_done=games,
-            target_transitions=target,
-            ests=est_dispatch,
-            game_caps=game_caps,
-            width=0,
-            mult=1.0,
+            PoolPlanSpec(
+                stages=stages,
+                collected=collected,
+                games_done=games,
+                target_transitions=target,
+                ests=est_dispatch,
+                game_caps=game_caps,
+                width=0,
+                mult=1.0,
+            )
         )
     # 冷启动（无历史、无本轮结算）⇒ 按机器宽度满铺，不猜 est。
     return spread_games_by_stage(
@@ -1104,14 +1131,16 @@ class VolumePlanner:
             start_idx[s] = max(start_idx.get(s, 0), games.get(s, 0))
 
         plan_g = _greedy_plan_games(
-            stages,
-            collected,
-            games,
-            est_s,
-            est_global,
-            game_caps,
-            width,
-            collect_target,
+            GreedyPlanSpec(
+                stages=stages,
+                collected=collected,
+                games=games,
+                est_s=est_s,
+                est_global=est_global,
+                game_caps=game_caps,
+                width=width,
+                target=collect_target,
+            )
         )
         if not plan_g:
             return None

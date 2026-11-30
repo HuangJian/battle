@@ -50,7 +50,7 @@ from typing import Any, Protocol
 import common.distribution
 from common.log import log
 from common.paths import REPO_ROOT
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from common.protocol import RUN_SEGMENT_DEFAULT_ITERS
 from remote import weights_standard
 from worker.archive import backup_weights
@@ -164,8 +164,8 @@ class BundleExporter:
         out = out_dir / "replay-to-shard.node.js"
         tmp = out_dir / "replay-to-shard.node.js.tmp"
         bun = str(self._host.bun or "bun")
-        p = run_capture(
-            [
+        p = run_capture(CaptureSpec(
+            cmd=[
                 bun,
                 "build",
                 "tools/sim/replay-to-shard.ts",
@@ -174,7 +174,7 @@ class BundleExporter:
                 str(tmp),
             ],
             cwd=repo_root,
-        )
+        ))
         if p.returncode != 0:
             raise SystemExit(
                 f"[run_rl] replay 转换器 bundle 构建失败（bun build rc={p.returncode}）："

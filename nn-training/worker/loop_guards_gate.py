@@ -1,21 +1,14 @@
-"""loop_guards_gate —— TrainingGuardsGate mixin：课程结束门的求值与落地（S4 第二十三刀）。
+"""loop_guards_gate —— `GuardGate` 协作对象：课程结束门求值、判决落地与预算硬断。
 
-**第四守卫**（plan/course-exit-and-shutdown.md §4）一整族，四条成员一条判据链：
-  · `_gate`           —— 门求值（评估轮跑全门 / 非评估轮只查 duty）+ 启动期两条 warn-only；
-  · `_apply_verdict`  —— 终端判决落地：**永不因门停车**（§2026-09-11 用户定案），
-                         只落 `gate_verdict` 事件 + 把动作映射到远端云机，返回 False；
-  · `_warn_min_train_unreachable` —— I2 预算可行性投影（log once/leg，只提示不停车）；
-  · `_budget_hard_cut` —— G5 轮级兜底：max_hours 到顶立即停车（门族里**唯一**真停车路径）。
-
-判据本体在 `biz/gate_check.py`（纯函数，写盘/停机不归它）；判决 → 云机达令的联动在组合根
-（`trainer/loop_guards.py::_sync_cloud_halt`），本模块只以 `self.` 调它。
+启动告警锁存归对象所有；宿主经 `GateHost` 提供课程/预算读数与软判决、停腿、云机达令命令。
+判据本体在 `worker/gate_check.py`，共享云机达令实现仍在 `trainer/loop_guards.py`。
 """
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from common.log import log
 from worker.eval_track import a_eval_seed_list
@@ -56,28 +49,46 @@ def _gate_startup_notes(args: Any, course: Any, spec: Any) -> list[str]:
     return notes
 
 
-class TrainingGuardsGate:
-    """课程结束门 mixin（第四守卫）：求值 / 判决落地 / 预算硬断。"""
-
-    # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
+class GateHost(Protocol):
     args: Any
-    _jsonl_path: Any
-    _course_fp: Any
-    _traj_root: Any
-    _gate_notes_logged: bool
-    _min_train_warned: bool
-    _soft_remediate_count: int
-    _leg_abort: bool
-    #: 收工原因（2026-10-15）：本簇两条停腿路径（`_budget_hard_cut` / I2 REMEDIATE-STOP）
-    #: 命中即写，`loop_lifecycle.finish_course` 读它落 `run_complete.cause/detail`。
-    _stop_cause: str
-    _stop_detail: str
-    #: 共享 sink（真实现住组合根 `trainer/loop_guards.py`）：账本视图增量 / 判决 → 云机达令。
-    _ledger_apply: Any
-    _sync_cloud_halt: Any
-    _is_soft_verdict: Any
-    #: 评估轮判定（真实现住 `trainer/loop_dispatch.py`；`trainer/loop_eval.py` 的是响亮占位）。
-    _eval_on_round: Any
+
+    @property
+    def jsonl_path(self) -> Any: ...
+
+    @property
+    def course_fp(self) -> str | None: ...
+
+    @property
+    def traj_root(self) -> Path: ...
+
+    @property
+    def train_sec_total(self) -> float: ...
+
+    @property
+    def train_samples_total(self) -> float: ...
+
+    def ledger_apply(self, event: dict | None) -> None: ...
+
+    def sync_cloud_halt(self, it: int, verdict: str, readings: Any = None) -> None: ...
+
+    def is_soft_verdict(self, verdict: str, readings: Any) -> bool: ...
+
+    def bump_soft_remediate(self) -> int: ...
+
+    def record_stop(self, cause: str, detail: str) -> None: ...
+
+    def abort_leg(self) -> None: ...
+
+    def _eval_on_round(self, it: int) -> bool: ...
+
+
+class GuardGate:
+    """课程结束门（第四守卫）：求值 / 判决落地 / 预算硬断。"""
+
+    def __init__(self, host: GateHost) -> None:
+        self._host = host
+        self._gate_notes_logged = False
+        self._min_train_warned = False
 
     def _gate(self, it: int) -> bool:
         """第四守卫：课程结束门（M1，plan/course-exit-and-shutdown.md §4）。
@@ -93,13 +104,13 @@ class TrainingGuardsGate:
 
         返回 True = 训练该停（当前仅预算硬断等硬边界路径返回 True）。
         """
-        args = self.args
+        args = self._host.args
         course = getattr(args, "course_obj", None)
         spec = getattr(course, "gates", None)
         if spec is None:
             return False
         try:
-            eval_this_round = bool(self._eval_on_round(it))
+            eval_this_round = bool(self._host._eval_on_round(it))
         except AttributeError:
             eval_this_round = False
 
@@ -113,9 +124,9 @@ class TrainingGuardsGate:
             except Exception as e:  # 告警永不影响训练
                 log(f"[run_rl] gate notes skipped（{type(e).__name__}: {e}）")
 
-        course_fp = str(self._course_fp or "")
+        course_fp = str(self._host.course_fp or "")
         now = time.time()
-        traj_root = Path(self._traj_root)
+        traj_root = Path(self._host.traj_root)
         try:
             override = load_override(traj_root.parent / str(spec.override_file))
         except Exception as e:
@@ -123,15 +134,15 @@ class TrainingGuardsGate:
             return False
 
         budget = BudgetInfo(
-            started_at=first_run_start_ts(self._jsonl_path),
+            started_at=first_run_start_ts(self._host.jsonl_path),
             max_hours=float(getattr(args, "max_hours", 0.0) or 0.0),
             iters=int(getattr(args, "iters", 0) or 0),
             cur_iter=it,
-            train_sec=float(getattr(self, "_train_sec_total", 0.0) or 0.0),
-            train_samples=float(getattr(self, "_train_samples_total", 0.0) or 0.0),
+            train_sec=float(self._host.train_sec_total or 0.0),
+            train_samples=float(self._host.train_samples_total or 0.0),
             # G13 duty 输入（§385）：分母基线 = 首个完成迭代（起步热身不计账）。
-            duty_baseline_ts=first_iter_end_ts(self._jsonl_path),
-            duty_events=count_iteration_events(self._jsonl_path),
+            duty_baseline_ts=first_iter_end_ts(self._host.jsonl_path),
+            duty_events=count_iteration_events(self._host.jsonl_path),
         )
         # I2（roadmap I-P1）：min_train_samples 可达性投影——c6-bonus 教训（门要 4M、
         # 实测 ~1.67 万样本/轮，160 轮也到不了）。开腿 ≥10 轮后用实测速率外推全腿，
@@ -156,7 +167,7 @@ class TrainingGuardsGate:
                 log(f"[run_rl] gate it{it}: duty 求值异常（{type(e).__name__}: {e}）— 本轮跳过门")
                 return False
             if not res.terminal:
-                self._sync_cloud_halt(it, "HOLD")  # 停机条件消失 → 云机恢复
+                self._host.sync_cloud_halt(it, "HOLD")  # 停机条件消失 → 云机恢复
                 return False  # HOLD / duty-unknown（起步期、数据不足）→ 静默继续
             return self._apply_verdict(it, res)
 
@@ -191,7 +202,7 @@ class TrainingGuardsGate:
 
         if not res.terminal:
             log(f"[run_rl] gate it{it}: HOLD — {res.reason}")
-            self._sync_cloud_halt(it, "HOLD")  # 停机条件消失 → 云机恢复
+            self._host.sync_cloud_halt(it, "HOLD")  # 停机条件消失 → 云机恢复
             return False
         return self._apply_verdict(it, res)
 
@@ -229,56 +240,60 @@ class TrainingGuardsGate:
         （记录日志，绝不带病停车）。
         """
         try:
-            self._ledger_apply(
+            self._host.ledger_apply(
                 write_gate_verdict(
-                    GateVerdict(self._jsonl_path,
-                    it,
-                    res.verdict,
-                    res.reason,
-                    route=res.route,
-                    readings=[r.to_dict() for r in res.readings],
-                    override=dict(res.override) if res.override else None,
-                    seeds=res.seeds,
-                    decider="loop"),
+                    GateVerdict(
+                        self._host.jsonl_path,
+                        it,
+                        res.verdict,
+                        res.reason,
+                        route=res.route,
+                        readings=[r.to_dict() for r in res.readings],
+                        override=dict(res.override) if res.override else None,
+                        seeds=res.seeds,
+                        decider="loop",
+                    ),
                 )
             )
         except OSError as e:
             log(f"[run_rl] gate it{it}: gate_verdict 落盘失败（{e}）— 记录缺失，继续训练")
         log(f"[run_rl] GATE {res.verdict} it{it}: {res.reason}")
-        self._sync_cloud_halt(it, res.verdict, getattr(res, "readings", None))
+        self._host.sync_cloud_halt(it, res.verdict, getattr(res, "readings", None))
         # I2（roadmap）：提示类门（plateau）REMEDIATE N 次即停。c6-pickup3 6 次 /
         # c6-bonus 10 次 cloud halt 的教训：平台期每 5 轮必然复现 REMEDIATE——
         # 反复确认的"边际收益枯竭"就是停腿信号，不是继续烧钱的理由
         # （NO_CLOUD_HALT_KINDS 只是不杀云机，腿本身该停）。默认 4 次；0 = 关（旧行为）。
-        if res.verdict == "REMEDIATE" and self._is_soft_verdict(
+        if res.verdict == "REMEDIATE" and self._host.is_soft_verdict(
             res.verdict, getattr(res, "readings", None)
         ):
-            self._soft_remediate_count = int(getattr(self, "_soft_remediate_count", 0)) + 1
-            limit = int(getattr(self.args, "gate_remediate_stop_after", 4) or 0)
-            if 0 < limit <= self._soft_remediate_count:
+            soft_count = self._host.bump_soft_remediate()
+            limit = int(getattr(self._host.args, "gate_remediate_stop_after", 4) or 0)
+            if 0 < limit <= soft_count:
                 try:
-                    self._ledger_apply(
+                    self._host.ledger_apply(
                         write_gate_verdict(
-                            GateVerdict(self._jsonl_path,
-                            it,
-                            "ABORT",
-                            f"提示类门 REMEDIATE 已 {self._soft_remediate_count} 次（≥{limit}）"
-                            "——边际收益枯竭确认，停腿（I2）",
-                            decider="loop"),
+                            GateVerdict(
+                                self._host.jsonl_path,
+                                it,
+                                "ABORT",
+                                f"提示类门 REMEDIATE 已 {soft_count} 次（≥{limit}）"
+                                "——边际收益枯竭确认，停腿（I2）",
+                                decider="loop",
+                            ),
                         )
                     )
                 except OSError as e:
                     log(f"[run_rl] gate it{it}: ABORT 落盘失败（{e}）")
                 log(
-                    f"[run_rl] I2 REMEDIATE-STOP it{it}: 软判决 ×{self._soft_remediate_count} "
+                    f"[run_rl] I2 REMEDIATE-STOP it{it}: 软判决 ×{soft_count} "
                     f"≥ {limit} —— 停腿（gate_remediate_stop_after）"
                 )
-                self._stop_cause = "course_gate"
-                self._stop_detail = (
-                    f"课程门软判决 REMEDIATE 已 {self._soft_remediate_count} 次（≥{limit}）"
-                    "——边际收益枯竭，停腿（I2）"
+                self._host.record_stop(
+                    "course_gate",
+                    f"课程门软判决 REMEDIATE 已 {soft_count} 次（≥{limit}）"
+                    "——边际收益枯竭，停腿（I2）",
                 )
-                self._leg_abort = True
+                self._host.abort_leg()
                 return True
         return False
 
@@ -289,32 +304,31 @@ class TrainingGuardsGate:
         过了不会停、最多过冲 ~eval 周期（c6b 场合每 3 轮约 10-15min）。这里在
         每轮结束后硬查一次墙钟，到顶 → 落 `gate_verdict`(STOP)（exit-watchdog
         会识别为设计内停车，不标"意外退出"）→ True（调用方 break）。"""
-        args = self.args
+        args = self._host.args
         if not getattr(args, "max_hours", 0.0):
             return False
-        started = first_run_start_ts(self._jsonl_path)
+        started = first_run_start_ts(self._host.jsonl_path)
         if started is None:
             return False
         elapsed = time.time() - started
         if elapsed < float(args.max_hours) * 3600:
             return False
-        log(
-            f"[run_rl] max_hours {args.max_hours}h 到顶（轮级硬断）it{it} "
-            f"— wall {elapsed:.0f}s"
-        )
+        log(f"[run_rl] max_hours {args.max_hours}h 到顶（轮级硬断）it{it} — wall {elapsed:.0f}s")
         # 收工原因（2026-10-15）：detail 自带数字（预算与实际累计），屏上要说得清
         # 「为什么 12h 到了、为什么重启不续命」——预算基线是**课程首启**（`first_run_start_ts`）。
-        self._stop_cause = "max_hours"
-        self._stop_detail = (
-            f"墙钟 {float(args.max_hours)}h 预算到顶（从课程首启累计 {elapsed / 3600:.1f}h）"
+        self._host.record_stop(
+            "max_hours",
+            f"墙钟 {float(args.max_hours)}h 预算到顶（从课程首启累计 {elapsed / 3600:.1f}h）",
         )
         try:
             write_gate_verdict(
-                GateVerdict(self._jsonl_path,
-                it,
-                "STOP",
-                f"max_hours {args.max_hours}h 到顶（轮级硬断）",
-                decider="loop"),
+                GateVerdict(
+                    self._host.jsonl_path,
+                    it,
+                    "STOP",
+                    f"max_hours {args.max_hours}h 到顶（轮级硬断）",
+                    decider="loop",
+                ),
             )
         except OSError as e:
             log(f"[run_rl] gate_verdict 落盘失败（{e}）— 仍按 max_hours 停车")

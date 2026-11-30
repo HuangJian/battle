@@ -51,7 +51,7 @@ from common.errors import NET_ERRORS as _BASE_NET_ERRORS
 from common.logutil import tag_logger
 from common.pid_probe import pid_alive
 from common.ports import OpenResponse
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 from common.scratch import warn_if_tmpfs
 from remote.push_tunnel import find_cloudflared, start_quick_tunnel, tunnel_url_of
 
@@ -174,7 +174,7 @@ def _run_probe(log, code: str, what: str) -> dict | None:
     try:
         # run_capture 显式 UTF-8：这台机器上 torch 可能吐出带中文的 warning/错误行，
         # 裸 text=True 会在读线程里抛 UnicodeDecodeError ⇒ stdout 变成 None（§19）。
-        r = run_capture([sys.executable, "-u", "-c", code], timeout=60)
+        r = run_capture(CaptureSpec(cmd=[sys.executable, "-u", "-c", code], timeout=60))
     except (OSError, subprocess.SubprocessError) as e:
         # 子进程起不来（`OSError`：解释器没了 / 权限）/ 超时（`TimeoutExpired` 是
         # `SubprocessError`）⇒ 探测失败按未知。**故意不含 `BaseException`**：原来那条宽捕
@@ -728,9 +728,9 @@ def _register_or_warn(reg: Any, url: str, push_token: str, log) -> None:
     实现住在 `remote.push_register.register_or_warn`（与离线 push 腿**同一份**）：两条腿的差别
     只有 `reg.kind`，而「首拍 422 该不该重试 / 该怎么说」这种话术抄两份必然漂开。
     """
-    from remote.push_register import register_or_warn
+    from remote.push_register import RegisterAsk, register_or_warn
 
-    register_or_warn(reg, url, push_token, log)
+    register_or_warn(RegisterAsk(reg=reg, url=url, auth_key=push_token, log=log))
 
 
 def _refresh_registration(reg: Any, cf_log: Path, cur_url: str, push_token: str, log) -> str:

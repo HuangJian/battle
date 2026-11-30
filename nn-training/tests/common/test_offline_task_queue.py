@@ -489,7 +489,7 @@ def test_fetch_task_list_returns_none_on_an_old_hub(monkeypatch: pytest.MonkeyPa
 def test_resolve_courses_uses_cfg_and_never_asks_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """`CFG.course` 非空 ⇒ 老行为，清单端点一次都不问（老 hub 不该被每轮刷）。"""
     _no_net(monkeypatch)
-    got, blocked, _manifest = offline_boot.resolve_courses({"course": ["a", "b"]}, {}, lambda _m: None)
+    got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={"course": ["a", "b"]}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["a", "b"]
     assert all(t["pack_sha256"] == "" for t in got)
     assert blocked == []
@@ -506,7 +506,7 @@ def test_resolve_courses_filters_claimable_and_served(monkeypatch: pytest.Monkey
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
     lines: list[str] = []
-    got, _blocked, _manifest = offline_boot.resolve_courses({}, {}, lines.append, served={"b": "bb" * 32})
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append, served={"b": "bb" * 32}))
     assert [t["course"] for t in got] == ["a", "d"]
     assert any("已跑过这份包" in ln for ln in lines), lines
 
@@ -530,9 +530,9 @@ def test_resolve_courses_waits_out_a_transient_hub_blackout(
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", dns_fail)
     probe: dict = {}
-    got, blocked, manifest = offline_boot.resolve_courses(
-        {}, {}, lambda _m: None, probe=probe
-    )
+    got, blocked, manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(
+        cfg={}, creds={}, log=lambda _m: None, probe=probe
+    ))
     assert (got, blocked, manifest) == ([], [], [])
     assert probe.get("unreachable") is True
     assert probe.get("unsupported") is not True, "网络态不能被记成「老 hub，本会话已探过」"
@@ -555,7 +555,7 @@ def test_resolve_courses_falls_back_to_the_next_hub_candidate(
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://dead", "http://live"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", fetch)
     probe: dict = {}
-    got, _blocked, _manifest = offline_boot.resolve_courses({}, {}, lambda _m: None, probe=probe)
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None, probe=probe))
     assert [t["course"] for t in got] == ["a"]
     assert calls == ["http://dead", "http://live"]
     assert probe.get("unreachable") is False, "成功的那拍必须把黑障标记清掉"
@@ -608,7 +608,7 @@ def test_resolve_courses_probes_an_old_hub_only_once(monkeypatch: pytest.MonkeyP
     probe: dict = {}
     for _ in range(2):
         with pytest.raises(SystemExit):
-            offline_boot.resolve_courses({}, {}, lambda _m: None, probe=probe)
+            offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None, probe=probe))
     assert len(calls) == 1, "只探测一次"
     assert probe.get("unsupported") is True
 
@@ -621,7 +621,7 @@ def test_resolve_courses_skips_given_up_courses(monkeypatch: pytest.MonkeyPatch)
     ]
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
-    got, _blocked, _manifest = offline_boot.resolve_courses({}, {}, lambda _m: None, skip={"a"})
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None, skip={"a"}))
     assert [t["course"] for t in got] == ["b"]
 
 
@@ -658,7 +658,7 @@ def test_resolve_courses_renews_my_own_stale_lease(
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
     # 老调用形态（不传 worker）⇒ 谁也不认：空队列 + blocked 带回（两行都算「别人持有」）
     lines: list[str] = []
-    got0, blocked0, _m0 = offline_boot.resolve_courses({}, {}, lines.append)
+    got0, blocked0, _m0 = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert got0 == []
     assert blocked0 == [
         {"course": "mine", "holder": "w-me", "expires_in": 812.0},
@@ -668,7 +668,7 @@ def test_resolve_courses_renews_my_own_stale_lease(
     assert "mine[claimed；held: w-me；持有 w-me（812s 后过期）]" in note, lines
     # 带上自己的 worker id ⇒ 续领那一门（别人的租约仍不动）
     lines2: list[str] = []
-    got, _blocked, _manifest = offline_boot.resolve_courses({}, {}, lines2.append, worker="w-me")
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines2.append, worker="w-me"))
     assert [t["course"] for t in got] == ["mine"]
     assert any("续领自己未交还的租约：mine" in ln for ln in lines2), lines2
 
@@ -707,7 +707,7 @@ def test_resolve_courses_logs_why_a_row_is_blocked(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
     lines: list[str] = []
-    got, blocked, manifest = offline_boot.resolve_courses({}, {}, lines.append)
+    got, blocked, manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert (got, blocked) == ([], [])
     assert manifest == tasks, "第三个返回值必须是原始清单（终态判据要它的 state）"
     note = "\n".join(lines)
@@ -732,13 +732,13 @@ def test_resolve_courses_takes_the_claimable_batch_pending_export_last(
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
     lines: list[str] = []
-    got, _blocked, _manifest = offline_boot.resolve_courses({}, {}, lines.append)
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert [t["course"] for t in got] == ["ready-b", "ready-a", "exporting"]
     assert any("pending_export" in ln for ln in lines), lines
     # 已跑过的包（served 同 sha）⇒ 顺延下一门：过滤对两条腿同一套
-    got2, _b2, _m2 = offline_boot.resolve_courses(
-        {}, {}, lambda _m: None, served={"ready-b": "bb" * 32}
-    )
+    got2, _b2, _m2 = offline_boot.resolve_courses(offline_boot.CoursesAsk(
+        cfg={}, creds={}, log=lambda _m: None, served={"ready-b": "bb" * 32}
+    ))
     assert [t["course"] for t in got2] == ["ready-a", "exporting"]
 
 
@@ -754,12 +754,12 @@ def test_resolve_courses_picks_all_claimable_without_mode_keys(
     ]
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
-    got, _blocked, _manifest = offline_boot.resolve_courses({}, {}, lambda _m: None)
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["a-tie", "b-late"]
     assert all("seize" not in t and "authority" not in t for t in tasks), "夹具不得带退役键"
-    got2, _b2, _m2 = offline_boot.resolve_courses(
-        {}, {}, lambda _m: None, served={"a-tie": "aa" * 32}
-    )
+    got2, _b2, _m2 = offline_boot.resolve_courses(offline_boot.CoursesAsk(
+        cfg={}, creds={}, log=lambda _m: None, served={"a-tie": "aa" * 32}
+    ))
     assert [t["course"] for t in got2] == ["b-late"]
 
 
@@ -778,17 +778,17 @@ def test_resolve_courses_reports_my_own_holds_for_the_bc_gate(
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
     holds: dict = {}
-    got, _blocked, _manifest = offline_boot.resolve_courses(
-        {}, {}, lambda _m: None, worker="w-me", holds=holds
-    )
+    got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(
+        cfg={}, creds={}, log=lambda _m: None, worker="w-me", holds=holds
+    ))
     # 有可领的课就先去跑它；而「我自己还持着哪门」这件事**照样**要带出去（BC 闸读它）
     assert [t["course"] for t in got] == ["other"]
     assert holds["mine"] == ["mine"], holds
     # skip 掉的自持课不算「可跑」，但仍旧算「我持着」（BC 闸不能因此放行）
     holds2: dict = {}
-    got2, _b2, _m2 = offline_boot.resolve_courses(
-        {}, {}, lambda _m: None, worker="w-me", holds=holds2, skip={"mine"}
-    )
+    got2, _b2, _m2 = offline_boot.resolve_courses(offline_boot.CoursesAsk(
+        cfg={}, creds={}, log=lambda _m: None, worker="w-me", holds=holds2, skip={"mine"}
+    ))
     assert [t["course"] for t in got2] == ["other"]
     assert holds2["mine"] == ["mine"], holds2
 
@@ -820,7 +820,7 @@ def test_run_auto_waits_for_the_export_without_burning_idle_budget(
     """导包窗口（分钟级）不能被当成空转：全会话不因它提前收工（U2/P0-1）。"""
     state = {"n": 0}
 
-    def fake_resolve(cfg: dict, creds: dict, log: Any, **kw: Any) -> tuple[list[dict], list[dict], list[dict]]:
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
         state["n"] += 1
         if state["n"] == 1:
             return [{"course": "c5-gae", "pack_sha256": ""}], [], []
@@ -876,7 +876,7 @@ def test_run_auto_claims_runs_and_releases(monkeypatch: pytest.MonkeyPatch, tmp_
     """一轮的完整接线：问清单 → 领租约（带落盘的 worker id）→ 跑 → 交还 → 记 served。"""
     state = {"n": 0}
 
-    def fake_resolve(cfg: dict, creds: dict, log: Any, **kw: Any) -> tuple[list[dict], list[dict], list[dict]]:
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
         state["n"] += 1
         if state["n"] == 1:
             return [{"course": "c5-gae", "pack_sha256": "aa" * 32}], [], []
@@ -925,9 +925,7 @@ def test_run_auto_keeps_the_per_course_layout_when_the_next_round_has_one_course
     """
     rounds = {"n": 0}
 
-    def fake_resolve(
-        cfg: dict, creds: dict, log: Any, **kw: Any
-    ) -> tuple[list[dict], list[dict], list[dict]]:
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
         rounds["n"] += 1
         if rounds["n"] == 1:
             return [
@@ -965,14 +963,12 @@ def test_run_auto_keeps_polling_through_a_hub_blackout(
     """★ 2026-11-20 事故的修法：黑了先等（不占 idle 预算），一恢复就照常领活跑。"""
     rounds = {"n": 0}
 
-    def fake_resolve(
-        cfg: dict, creds: dict, log: Any, **kw: Any
-    ) -> tuple[list[dict], list[dict], list[dict]]:
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
         rounds["n"] += 1
         if rounds["n"] < 3:
-            kw["probe"]["unreachable"] = True
+            spec.probe["unreachable"] = True
             return [], [], []
-        kw["probe"]["unreachable"] = False
+        spec.probe["unreachable"] = False
         return [], [], []
 
     monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
@@ -997,10 +993,8 @@ def test_run_auto_bounds_the_wait_when_the_hub_never_comes_back(
 ) -> None:
     """窗口是**有界**的：`hub_wait_sec` 用满 ⇒ rc=3 收工，并把下一步写清（`HUB_URL`）。"""
 
-    def fake_resolve(
-        cfg: dict, creds: dict, log: Any, **kw: Any
-    ) -> tuple[list[dict], list[dict], list[dict]]:
-        kw["probe"]["unreachable"] = True
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
+        spec.probe["unreachable"] = True
         return [], [], []
 
     monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
@@ -1018,7 +1012,7 @@ def test_run_auto_once_mode_returns_on_an_empty_queue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """`queue_mode="once"`：队列空 = 正常收工（rc=0），不驻守。"""
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda cfg, creds, log, **kw: ([], [], []))
+    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], []))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "queue_mode": "once"}, {}, lines.append, None
@@ -1030,7 +1024,7 @@ def test_run_auto_drain_gives_up_after_idle_wait(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """缺省 drain：空队列驻守，等满 `idle_wait_sec` 才收工（空队列**不是**错误）。"""
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda cfg, creds, log, **kw: ([], [], []))
+    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], []))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "idle_wait_sec": 0}, {}, lines.append, None
@@ -1042,7 +1036,7 @@ def test_run_auto_stops_on_the_keepalive_signal(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """停机信号（notebook 保活）⇒ 收工，不再空驻守。"""
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda cfg, creds, log, **kw: ([], [], []))
+    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], []))
     stop = threading.Event()
     stop.set()
     lines: list[str] = []
@@ -1105,7 +1099,7 @@ def test_run_auto_all_terminal_uses_the_short_window(
         raise AssertionError("全终态 ⇒ 本拍不该跑任何课")
 
     monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=_no_batch))
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda cfg, creds, log, **kw: ([], [], manifest))
+    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], manifest))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1137,7 +1131,7 @@ def test_run_auto_stops_when_a_served_pack_comes_back_ready(
     ]
     state = {"n": 0}
 
-    def fake_resolve(cfg: dict, creds: dict, log: Any, **kw: Any) -> tuple[list[dict], list[dict], list[dict]]:
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
         state["n"] += 1
         if state["n"] == 1:
             return [{"course": "b", "pack_sha256": "b" * 64}], [], manifest
@@ -1178,7 +1172,7 @@ def test_run_auto_does_not_take_the_terminal_window_on_a_mixed_manifest(
         {"course": "done", "state": "completed", "claimable": False, "pack": {"sha256": "a" * 64}},
         {"course": "await-pack", "state": "no_pack", "claimable": False, "pack": None},
     ]
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda cfg, creds, log, **kw: ([], [], manifest))
+    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], manifest))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1204,7 +1198,7 @@ def test_run_auto_terminal_window_is_independent_of_idle_wait(
     证明三点：① 进的是终态分支（不是 idle 分支）；② 窗口没到点；③ 最终由会话预算退出。
     """
     manifest = [{"course": "done", "state": "completed", "claimable": False, "pack": {"sha256": "a" * 64}}]
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda cfg, creds, log, **kw: ([], [], manifest))
+    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], manifest))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1385,7 +1379,7 @@ def test_resolve_ignores_retired_mode_keys(monkeypatch: pytest.MonkeyPatch) -> N
     ]
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
-    got, blocked, _manifest = offline_boot.resolve_courses({}, {}, lambda _m: None)
+    got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["legacy"], got
     assert blocked == [], blocked
 
@@ -1409,7 +1403,7 @@ def test_resolve_picks_stale_holder_row(monkeypatch: pytest.MonkeyPatch) -> None
     ]
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
-    got, blocked, _manifest = offline_boot.resolve_courses({}, {}, lambda _m: None)
+    got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["dead-held"], got
     assert got[0]["pack_sha256"] == "cc" * 32
     assert blocked == [], blocked
@@ -1851,7 +1845,7 @@ def test_resolve_courses_puts_a_pending_export_row_last(monkeypatch: pytest.Monk
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
     monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
     lines: list[str] = []
-    got, blocked, _manifest = offline_boot.resolve_courses({}, {}, lines.append)
+    got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert [t["course"] for t in got] == ["ready", "also-ready", "exporting"]
     assert blocked == []
     assert any("导包" in ln and "最后" in ln for ln in lines), lines
@@ -1907,11 +1901,9 @@ def test_run_auto_does_not_reclaim_a_revoked_course(
     state = {"n": 0}
     seen_skip: list[set[str]] = []
 
-    def fake_resolve(
-        cfg: dict, creds: dict, log: Any, **kw: Any
-    ) -> tuple[list[dict], list[dict], list[dict]]:
+    def fake_resolve(spec: Any) -> tuple[list[dict], list[dict], list[dict]]:
         state["n"] += 1
-        seen_skip.append(set(kw.get("skip") or ()))
+        seen_skip.append(set(spec.skip or ()))
         if state["n"] == 1:
             return [{"course": "c5-gae", "pack_sha256": ""}], [], []
         return [], [], []
