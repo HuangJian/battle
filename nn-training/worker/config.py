@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 
-from pydantic import BaseModel, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 import common.distribution
 from biz.course_resolve import (
@@ -202,7 +202,11 @@ class RLConfig(BaseModel):
     stop_loss_at: int = 0
     stop_loss_delta: float = 0.0
     adv_norm: str = "auto"
-    eval_seeds: int = 10
+    #: 每关评估局数（2026-11-30 与课程字段 `eval_games_per_stage` 统一同一个名字；
+    #: `--eval-seeds` 仍是别名 flag，rl-config 的两个键都收）。
+    #: `ge=0` 而不是 `≥1`：0 = 关闭评估（per-tick 课程写 0 是常见写法），
+    #: 名字合并前它是另一个 dest（不受这条校验管），合并后必须放行。
+    eval_games_per_stage: int = Field(default=10, ge=0)
     eval_at: str = ""
     reward: str = ""
 
@@ -213,7 +217,7 @@ class RLConfig(BaseModel):
             raise ValueError("workers 非法（≥1）")
         return v
 
-    @field_validator("mb", "epochs", "eval_seeds")
+    @field_validator("mb", "epochs")
     @classmethod
     def _positive_int(cls, v: int) -> int:
         if v < 1:
@@ -221,7 +225,11 @@ class RLConfig(BaseModel):
         return v
 
     @field_validator(
-        "local_slots", "keep_iters", "stop_loss_at", "precollect_games", "precollect_samples"
+        "local_slots",
+        "keep_iters",
+        "stop_loss_at",
+        "precollect_games",
+        "precollect_samples",
     )
     @classmethod
     def _nonneg_int(cls, v: int) -> int:
@@ -319,7 +327,7 @@ def validate_args(args) -> None:
             stop_loss_at=getattr(args, "stop_loss_at", 0),
             stop_loss_delta=float(getattr(args, "stop_loss_delta", 0.0)),
             adv_norm=getattr(args, "adv_norm", "auto"),
-            eval_seeds=getattr(args, "eval_seeds", 10),
+            eval_games_per_stage=getattr(args, "eval_games_per_stage", 10),
             eval_at=getattr(args, "eval_at", ""),
             reward=getattr(args, "reward", ""),
         )
@@ -392,6 +400,15 @@ def apply_course(args, course: CourseConfig) -> None:
     overrides = course.flat_overrides()
     for k, v in overrides.items():
         setattr(args, k, v)
+    # mode 专属缺省（2026-11-30，plan/course-config-unification §3.5）：只补「课程没写」且
+    # 「与全局 CLI/rl-config 缺省**不同**」的那几项（目前只有 intent 的 lr / normalize_ret）。
+    # 不补的代价：课程没写 lr 就静默拿到 per-tick 口径 3e-4（intent 是 1e-4），训练跑起来了
+    # 但不是那个实验。优先级：课程显式 > mode 缺省 > rl-config/argparse。
+    from biz.course_modes import applied_defaults
+
+    _md = applied_defaults(course.mode, course.model_fields_set)
+    for _k, _v in _md.items():
+        setattr(args, _k, _v)
     args.course_obj = course
     args.course_name = course.name
     # 缰绳初值 vs 缰绳开关自洽（§5.1）：声明了初值却没开缰绳 = 配置自相矛盾
@@ -445,6 +462,9 @@ def apply_course(args, course: CourseConfig) -> None:
         f"[course] {course.name}: mode={course.mode} stages={course.stages_range()} "
         f"iters={course.iters} out={course.out} overrides={len(overrides)} 键"
     )
+    if _md:
+        # 不静默：缺省值也要能 grep 到（否则账本上看不出「这个数不是课里写的」）。
+        log(f"[course] {course.name}: mode={course.mode} 缺省补 {sorted(_md)}（课程没写这几项）")
     if course.mode != getattr(args, "mode", "per-tick"):
         raise SystemExit(
             f"[course] 课程 mode={course.mode} 与启动 mode={getattr(args, 'mode', 'per-tick')} "

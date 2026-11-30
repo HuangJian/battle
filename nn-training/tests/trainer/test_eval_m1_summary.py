@@ -58,7 +58,7 @@ def _args(tmp_path: Path) -> tuple[SimpleNamespace, str]:
         goal=False,
         difficulty="hard",
         workers=2,
-        eval_seeds=2,
+        eval_games_per_stage=2,
         eval_stages="2000",
         out=str(traj),
         course_obj=_Course(),

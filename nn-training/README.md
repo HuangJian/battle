@@ -14,7 +14,7 @@ nn-training/
 ├── .python-version          # uv 默认解释器档（3.10；tools/bootstrap.py 可用 --python 覆盖）
 ├── Makefile                 # 跨平台 task runner 的 make 封装（Git Bash 用户）
 ├── conftest.py              # pytest rootdir 全局守卫 —— **本目录下唯一的 .py**
-├── rl-config.json           # RL 训练配置（rl-mode 默认值、workers、eval-seeds 等）
+├── rl-config.json           # RL 训练配置（rl-mode 默认值、workers、eval-games-per-stage 等）
 ├── ../dashboard/src/       # 训练控制台 server.ts（bun run dashboard；组件启/停/冒烟/模式/节点/
 │                             #   变更检测重启）+ train.ts 无头单次启动器（venv 未就绪委派
 │                             #   tools/bootstrap.py；DECISIONS §346/§349）

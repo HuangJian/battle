@@ -297,7 +297,7 @@ def test_d14_predicate_is_single_implementation() -> None:
     assert via_worker is canonical
 
 
-def test_eval_seeds_support_200_games() -> None:
+def test_eval_games_per_stage_supports_200_games() -> None:
     """eval_games_per_stage:200 不再被常量截断；池在 rollout 抽签区间之外（2026-10-22）。
 
     池基址从 860001 迁到 2_000_000_001：`2**30 < base < 2**31` ⇒ 与训练种子永不相交，

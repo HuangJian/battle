@@ -259,7 +259,8 @@ def _clean_eval_plan(
     eval-course 用 `--games=关数×种子数 --seed0=前缀首值` 覆盖同一批 (stage,seed)。
     无课程 level / course_path ⇒ legacy 面板（内置关 × 种子 1-N，不可与 A 层相减）。
     """
-    seeds = args.eval_seeds
+    # 2026-11-30：与课程字段同名（`--eval-seeds` 已统一成 `eval_games_per_stage` 的别名）。
+    seeds = int(getattr(args, "eval_games_per_stage", 10))
     policy = "goal" if args.goal else intent_eval_policy(rl_path)
     target_mode = str(getattr(args, "intent_target", "nearest") or "nearest")
     stage_ids = eval_stage_ids(args)

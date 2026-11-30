@@ -43,7 +43,7 @@ class _Args:
     goal = False
     difficulty = "hard"
     workers = 4
-    eval_seeds = 10
+    eval_games_per_stage = 10
     eval_stages = "2000-2034"
     #: intent target 规则（2026-11-29）：defense 时统一入口追加 --target-mode。
     intent_target = "nearest"

@@ -11851,3 +11851,23 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 种子复制臂（只降方差，不回答机制）；② 同期 GRU 臂（违反一次只加一个机制）；③ 换任务/奖励的并行臂（与 P′-5 归因冲突）。
 - **算力前提**：单卡上两课时间切片，优先 `hier-option-5`；本臂只在多 worker/GPU 槽或 5 停课后补对照点时开。
 - **证明/复现**：`nn-training/curricula/hier-option-5ctl.jsonc`；`course_openable` 通过；corpus_fp 与 5/def 均不同；it0 行为与 5 逐位相同（entity_out=0）。
+
+## §2026-11-30-course-key-ledger（课程键收成一张账本 + 按 mode 的能力矩阵；v6 嵌套文件格式不做）
+
+- **决定**：课程键知识统一下沉到 `nn-training/biz/course_modes.py`：① `COURSE_KEYS`（74 行 = `CourseConfig` 字段 1:1，每行 = argparse dest + 类别 arg/arg_special/block/loader/meta/dead）；`flat_overrides()` 只从这里生成，`course_spec` 不再持有第二份手写映射表。② `MODE_FORBIDDEN` + `MODE_PROFILES` 按 mode 声明禁写集，`CourseConfig._mode_capability` 加载期**拒课**。③ `tools/course_lint.py` 用同一账本体检。
+- **为什么**：三类静默失效各有前科 —— 同效异名（`kickstart_init`→`kickstart_kl`）、近名异义（`seed_rotate` vs `paired_rotate_seed`）、**写了没有读者**（实测顶层 `ent_coef` 有 33 门课在写、零读点；`workers` 194 门）。键 vs 读点的关系此前只活在注释里，所以每加一个字段就可能再犯一次。
+- **禁写集的判据**是「该 mode 的执行链上有没有读点」，不是「这键像谁的」：`opening_connect`/`decision_events`/`decision_k`/`dodge`/`corpus_fmt` 训练 rollout 不读但 **eval 面读**（`worker/eval_exec.py`、`trainer/queue_worker.py`、`trainer/eval_dispatch.py`），故**不在**禁写集 —— 5 门在跑的 intent 课全都显式写了 `opening_connect: false`。
+- **零漂移**：`git archive HEAD` 出改造前副本，同一脚本对 369 门可加载课程 dump `flat_overrides()`，与改造后 **diff 为空**；课程文件字节未改（`course_fp` 不动）。
+- **被否决**：① v6 嵌套 canonical 格式 + v5 adapter（改字节 = 抖 `course_fp` = 换全部历史语料血缘；且「单一 schema」的收益已由账本拿到，代价是同一份 schema 变三种形状）；② 在禁写集里放 eval 面键（会把评估口径一起禁掉）；③ 加载期补 profile 缺省（intent 的 lr/ent_coef/normalize_ret 与 per-tick 不同，补缺省就改 `flat_overrides`，与「存量零漂移」直接冲突）；④ 每 mode 一份 `CourseConfig`。
+- **证明/复现**：`nn-training/biz/course_modes.py`（账本+矩阵）；`tests/biz/test_course_modes.py`（账本⟷模型同集同序、profile⟷禁写集、369 门零误拒）；`tests/biz/test_course_flat_overrides.py`（dest 归属、别名只出 dest 名、显式 0 仍覆盖）；`tools/course_lint.py --dir curricula` → 369 门 / 0 error；plan → `plan/course-config-unification.plan.md`。
+- **下一步**：加课程字段一律「账本加一行」，否则 `test_ledger_matches_model_fields_in_order` 红。
+
+## §2026-11-30-course-mode-defaults-and-eval-name（mode 缺省在加载期补；eval 计数名统一为一个 dest；死键不清算）
+
+- **背景**：§2026-11-30-course-key-ledger 遗留三个待拍板项（用户 2026-11-30 裁定：① A、② 统一、③ B）。
+- **① 死键不清算（A）**：`ent_coef` / `clip_eps` / `vf_coef` / `max_grad_norm` / `workers` / `est_samples_per_game` 继续只告警。补值或删键都要改课程字节 = 抖 `course_fp` = 换掉全部历史语料血缘；对 33 门写了顶层 `ent_coef` 的课，真相写在开课日志里比写在 git diff 里便宜。
+- **② eval 计数名统一**：`args.eval_games_per_stage` 成为唯一名字（= 课程字段同名）。`--eval-seeds` 与 `--eval-games-per-stage` 合并成**同一个 action / 同一个 dest**；rl-config 新键优先、旧键 `eval_seeds` 仅给 intent/goal 回落。**缺省按 mode**（per-tick 2 = A 池；intent/goal 10 = m1 整批）—— 合名字不能合缺省，否则 per-tick 评估成本 ×5。
+- **③ mode 缺省在 `apply_course` 层补（B）**：`MODE_DEFAULTS` 只列与全局缺省**不同**的项（目前仅 intent 的 `lr=1e-4` / `normalize_ret=1`），`applied_defaults()` 在课程覆盖之后补「课程没写」的那些，并打一行 `[course] … 缺省补 [...]`。**不进 `flat_overrides()`**：那一张的语义是「课程显式写了什么」，掺缺省就分不清「课里写的」与「mode 给的」，`course_fp`/热加载/对账全糊。per-tick 是空表 ⇒ 364 门存量 per-tick 课 args 零变化。
+- **顺手修的旧坑**：名字合并后才显形——`RLConfig.eval_games_per_stage` 原本按 `≥1` 校验，而 per-tick 课写 `0`（关评估）是常见写法；已移到 `≥0` 那条校验器（否则启动期拒启）。
+- **被否决**：① 删/补死键值（抖血缘）；② 合名字时把缺省也合了（per-tick 评估成本 ×5）；③ 把 mode 缺省写进 `flat_overrides`（污染“显式”语义）。
+- **证明/复现**：`nn-training/tests/worker/test_course_mode_defaults.py`（缺省表纯度、`apply_course` 接线、per-tick 不变、eval 别名同 dest、缺省按 mode）；`worker/cli.py` 的 `--eval-games-per-stage/--eval-seeds` 一行；`worker/config.py::apply_course`。

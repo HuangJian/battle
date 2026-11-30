@@ -47,7 +47,6 @@ def _entry_flags(mode: str, _d: _Default) -> _Rows:
         (("--warmup-iters",), {"type": int, "default": _d("warmup_iters", 1), "help": "前 N 迭代只训 value 头（intent/goal 冷启动 value 随机 → 先学回报基线）"}),
         (("--kickstart-kl",), {"type": float, "default": _d("kickstart_kl", 1.0), "help": "kickstarting KL 惩罚基础系数（plan #5；0=关闭）"}),
         (("--kickstart-decay",), {"type": float, "default": _d("kickstart_decay", 0.5), "help": "kickstarting 系数每策略迭代衰减因子"}),
-        (("--eval-seeds",), {"type": int, "default": _d("eval_seeds", 10), "help": "m1-eval 每关种子数（intent/goal 干净评估；350 局/轮 @10）"}),
         (("--baseline",), {"type": float, "default": _d("baseline", 0.723), "help": "intent/goal 干净评估 Δ 的参照基线（M7② 72.3 个百分点）"}),
         (("--stop-loss-at",), {"type": int, "default": _d("stop_loss_at", 15 if mode in ("intent", "goal") else 0), "help": "止损迭代：>= 此迭代且 Δ<=stop-loss-delta 即停车（0=关闭）"}),
         (("--stop-loss-delta",), {"type": float, "default": _d("stop_loss_delta", 0.0), "help": "止损 Δ 阈值（相对 baseline）"}),
@@ -141,7 +140,12 @@ def _eval_flags(mode: str, _d: _Default) -> _Rows:
     """干净评估 / 双缓冲预采 / collect-only 子进程通道。"""
     return (
         (("--eval-stages",), {"default": "", "help": "干净评估语料（goal-nn）：'' = 真实关 0..total_stages-1（旧行为）；" "传关卡规格如 '1000-1002' = arena 训练场自评（OOD 信号）"}),
-        (("--eval-games-per-stage",), {"type": int, "default": 2, "help": "干净评估：每关固定种子贪心局数（0=关闭）。rollout 收官后的 PPO 空窗期 " "分发到全部 ping.evalSupport 节点；结果追加 tmp/rl-traj/eval_log.jsonl"}),
+        # 2026-11-30（plan/course-config-unification §3.6）：**一个量一个名字**。
+        # `--eval-seeds`（intent 旧名）与 `--eval-games-per-stage` 自此是同一个 dest
+        # （= 课程字段 `eval_games_per_stage`）。但缺省**按 mode 给**：per-tick 2（A 池）、
+        # intent/goal 10（m1 整批）—— 合并名字不能合并缺省（否则 per-tick 评估成本×5）。
+        # rl-config 兼容两层：新键优先；`eval_seeds` 旧键**只**给 intent/goal 回落。
+        (("--eval-games-per-stage", "--eval-seeds"), {"dest": "eval_games_per_stage", "type": int, "default": _d("eval_games_per_stage", _d("eval_seeds", 10) if mode in ("intent", "goal") else 2), "help": "每关固定种子贪心局数（0=关闭）。per-tick：rollout 收官后的 PPO 空窗期分发到全部 ping.evalSupport 节点；intent/goal：干净评估每关种子数（350 局/轮 @10）。`--eval-seeds` 是同一参数的旧名"}),
         (("--eval-window-sec",), {"type": int, "default": _d("eval_window_sec", 1500), "help": "干净评估线程的墙钟预算；超时未结算的局放弃（不阻塞 PPO 与下一轮）"}),
         (("--eval-every",), {"type": int, "default": _d("eval_every", 1), "help": "干净评估稀疏化（吞吐 T3）：每 N 轮跑一次 eval。1 = 每轮（默认，字节一致）；N>1 = 非 eval 轮不派发不 join（集群尾段留给下一轮采集/双缓冲）。判门频率随之降为每 N 轮，判据不变（plan/goal-nn-throughput.md）。intent/goal 同样生效（与 --eval-at 取交集）；0 = 显式关闭干净评估。"}),
         (("--eval-at",), {"default": _d("eval_at", DEFAULT_EVAL_AT_INTENT if mode in ("intent", "goal") else ""), "help": "干净评估绝对迭代点集（复用 run_rl_intent 的 eval_at 语义，如 " "'5,10,15,20'）：只在列出的迭代派发 eval；空 = 不额外过滤（intent/goal 且 --eval-every<=1 时回落 legacy 默认点 5,10,15；关闭评估请用 " "--eval-every 0）。与 --eval-every 可叠加（intent/goal 下取交集，per-tick 也是两者都满足才跑）。"}),

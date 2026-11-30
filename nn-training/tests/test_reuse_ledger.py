@@ -197,7 +197,15 @@ _EXPECTED_EXEMPT_STEMS = frozenset(
 #: 或写法子去骗检测器。防线没松：真重复仍由 `BASELINE_EXACT` 抓，端口形状由 backend 契约两条
 #: 用例抓，13 个输入名由 `tests/worker/test_ppo_loop_core.py` 的字段表抓。
 BASELINE_EXACT = 16
-BASELINE_CLONE = 18
+#: **2026-11-30 抬 clone 1 格（18 → 19）的账**（plan/course-config-unification §3.6）：
+#: `eval_games_per_stage` 从 `RLConfig._positive_int`（≥1）改成字段级 `Field(ge=0)`——
+#: 「0 = 关闭评估」是 per-tick 课程的常见写法，名字合并前它走另一个 dest 不受这条校验管。
+#: 副作用：`_positive_int` 的装饰器从 3 名变 2 名，原来那个「三方同构组」
+#: （`course_spec._volume_nonneg` / `config._positive_int` / `bc_config._nonneg`）按骨架分裂成
+#: 两个两方组 ⇒ 组数 +1。**成员没多**：仍是同一对函数互为克隆，变的只是分组粒度。
+#: 要真消掉它，得再找一个 ≥1 字段或把 mb/epochs 也改成 `Field(gt=0)`（那会把 pydantic 的报错
+#: 文案换掉）——为计数改校验语义不如在这里记一笔。
+BASELINE_CLONE = 19
 #: 2026-11-19 合入上游（74 提交）实测 141（+2：relay / replay 的参数名与读取函数散落）。
 #: **2026-11-20 抬同名 1 格（141 → 142）的账**：`remote/replay_corpus.ConvertPool` 协议声明
 #: `summary()`（长驻转换池的唯一读面，生产实现 = `worker.serve_pool`），与 `course_archive` /

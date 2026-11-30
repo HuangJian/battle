@@ -1939,7 +1939,7 @@ def test_rl_config_validation() -> None:
         stop_loss_at=0,
         stop_loss_delta=0.0,
         adv_norm="auto",
-        eval_seeds=10,
+        eval_games_per_stage=10,
         eval_at="",
         reward="",
     )

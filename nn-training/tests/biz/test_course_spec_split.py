@@ -8,7 +8,8 @@
 本文件钉五件事：
 
 1. **定义唯一**——30 名不许在 `config.py` 里再实现一遍；
-2. **依赖面闭集**——stdlib + `pydantic` + `biz.reward_library`；唯一向上的引用是
+2. **依赖面闭集**——stdlib + `pydantic` + `biz.reward_library` + `biz.course_modes`（键账本，
+   2026-11-30 增）；唯一向上的引用是
    `GatesSpec` 跨课门校验对 `biz.course_resolve` 的**函数内**延迟导入（顶层禁止，防成环）；
 3. **无反向门面依赖**——顶层不得 import `biz.config` / `biz.course_resolve`；
 4. **转发同一对象**——门面每个名与新家是 `is`；
@@ -94,6 +95,9 @@ ALLOWED_IMPORTS = {
     "biz.reward_library",
     "biz.course_resolve",  # GatesSpec 校验期的**函数内**延迟导入（见下一条）
     "biz.course",  # CourseConfig.stage_ids 的**函数内**延迟导入（parse_range）
+    # 2026-11-30：课程键账本（`COURSE_KEYS` / `MODE_FORBIDDEN` / 死键文案）。
+    # 它是**数据模块**（stdlib only，不 import 本文件）⇒ 静态边单向 class面 → 账本，无环。
+    "biz.course_modes",
 }
 TOP_LEVEL_BANNED = {"worker.config", "biz.course_resolve"}
 

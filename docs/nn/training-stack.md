@@ -8,6 +8,49 @@
 
 ---
 
+## §84 课程键收成一张账本 + 按 mode 的能力矩阵（2026-11-30，DECISIONS §2026-11-30-course-key-ledger）
+
+**背景**：`CourseConfig` 74 个字段，「这门课写了这个键，谁来读」只散在注释里 ⇒ 三类静默失效反复复发：
+**同效异名**（`kickstart_init`→`kickstart_kl`）· **近名异义**（`seed_rotate` 每轮每关几局 vs
+`paired_rotate_seed` 配对种子基址）· **写了没有读者**（实测顶层 `ent_coef` 33 门课在写、零读点；
+`workers` 194 门）。`flat_overrides()` 里那张 42 行手写映射表就是漂移源（`ent_break` /
+`paired_rotate_seed` 两起事故）。
+
+**落地**
+- 新 `biz/course_modes.py`（纯数据 + 纯函数，stdlib only）：`COURSE_KEYS` 74 行（= `CourseConfig`
+  字段 1:1、同序）、`DEAD_KEY_MESSAGES` 6 条、`MODE_FORBIDDEN` / `MODE_PROFILES` / `MODE_DEFAULTS`、
+  `profile_for` / `capability_errors`。
+- `course_spec.flat_overrides()` 只遍历账本（`kind == "arg"` 的行），手写映射表删除；
+  新增 `_mode_capability` model validator：该 mode 执行链上无读点的键 = **加载期拒课**（不是告警）。
+- `tools/course_lint.py`：同一账本体检（未知键 / mode 禁写键 = error，死键 = warning，存量 v5 = info）。
+- `MODE_DEFAULTS` 在 `worker.config.apply_course` 层补（intent：`lr=1e-4` / `normalize_ret=1`，
+  课程写了就以课程为准），**刻意不进 `flat_overrides()`**——那张的语义是「课程显式写了什么」。
+- eval 计数名统一：`--eval-seeds` 与 `--eval-games-per-stage` 合并为同一 action / 同一 dest
+  `eval_games_per_stage`（= 课程字段同名）；缺省**按 mode**（per-tick 2 = A 池 / intent·goal 10 =
+  m1 整批），rl-config 旧键 `eval_seeds` 只给 intent/goal 回落。
+
+**证据**
+- 零漂移：`git archive HEAD` 出改造前副本，同一脚本对 **369 门**可加载课程 dump `flat_overrides()`，
+  与改造后 **diff 为空**（24 份 `*.bc.jsonc` 属 `BcCourseConfig` 另一份 schema，不在范围）。
+- `tools/course_lint.py --dir curricula` → 369 门 / **0 error** / 266 warning（全是既有死键）/ 369 门 v5。
+- 拒课命中：`tests/biz/test_course_modes.py::test_intent_course_rejects_per_tick_only_keys`；
+  零误拒守卫：`test_every_existing_course_passes_capability`（369 门）。
+
+**坑（同日实测）**
+- 名字合并才显形的旧坑：`RLConfig.eval_games_per_stage` 原按 `≥1` 校验，而 per-tick 课程写
+  `eval_games_per_stage: 0`（关评估）是常见写法 —— 合并后会被启动期拒启；已移到 `Field(ge=0)`。
+- `--eval-seeds` 不再单独占一行 ⇒ `_flag_rows("per-tick")` 94→93，指纹有意更新
+  （`tests/test_refactor_split_seams.py`）。
+- `_positive_int` 装饰器从 3 名变 2 名，「三方同构克隆组」按骨架分裂成两个两方组 ⇒
+  `tests/test_reuse_ledger.py` 的 `BASELINE_CLONE` 18→19（成员没多，变的只是分组粒度）。
+
+**不做**：v6 嵌套文件格式（改字节 = 抖 `course_fp` = 换掉全部历史语料血缘 / D14 去重键）；
+顶层死键清算（`ent_coef` / `clip_eps` / `vf_coef` / `max_grad_norm` / `workers` /
+`est_samples_per_game` 继续只告警，用户裁定）。
+
+**下一步**：加课程字段 = `COURSE_KEYS` 加一行；只加字段不加行 ⇒
+`test_ledger_matches_model_fields_in_order` 红。账本 / 矩阵细节见 `plan/course-config-unification.plan.md`。
+
 ## §83 Paddle 真机读数：AI Studio V100 32GB 单卡跑 intent PPO（2026-11-30）
 
 **背景**：§81 / `experiments.md §177` 记的是「Paddle GPU 真机墙钟/显存未测」。
