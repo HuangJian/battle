@@ -645,6 +645,21 @@ packed-refs write gotcha) — verify with `git show-ref`, not the fetch banner.
 
 ---
 
+### 5.15 仿真配对评估：`eval-course-ckpt` + 进程池 + sampler 集群（2026-11-30，用户裁定）
+
+- **唯一入口**：仿真配对评估一律参照 `tools/sim/eval-course-ckpt.ts`（Python `BatchEvalRunner`；
+  节点门 / 退避重试 / 失败连击停用 / 权重下发 / `wver` 都是训练栈长期实战的那一份）。
+- **并发**：本机用 Bun 进程池/worker 池，并发 = 物理核（或显式 `--dist-local N`）；能分派到
+  sampler 集群的尽量分派，本机只作份额。`--no-dist` 只用于小规模本机复现，不能当默认。
+- **禁**：一次性脚本里无界 `Promise.all` / 固定 `--workers 8` / 每局新起一个进程。
+  旧 `m1-eval --workers 8` 本机无界并发把 Bun 撑到 **37.7GB**、触发整机 OOM；工具已删除。
+- **一次性脚本**（不可避免时）：先在 1–2 个 seed 上量 RSS，证明内存有界再放大；必须有
+  in-flight 上限、逐局落盘、失败 fail-closed；不许把「多开几个 bun 进程」当并发方案。
+- **面板**：自定义关 `loadIndex=0`；不得与内置关历史面板相减；`--games N` 是总局数，
+  seed 按工具口径 `seed0 + g//n_stages` 派生。
+
+---
+
 ## §6 When in doubt — derive, then execute; recording is the exception
 
 The autonomy contract: make judgment calls instead of stalling. **A doubt is answered by deciding, not by filing an entry** — admission gates live in `docs/decisions/HOW-TO-ADD.md` and the default verdict is "don't write".
