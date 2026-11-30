@@ -37,7 +37,8 @@ Paddle 路径与 torch 路径均逐字节不变。
 - 定向测试：arch 门 3 例、单 epoch 更新 2 例、同权重前向 1 例全绿。
 - `nn-python-gate`：ruff + mypy(1135 文件) + pytest **7171 passed / 13 skipped**。
 
-**边界**：XLA/TPU、DataParallel 仍拒收；Paddle GPU 真机墙钟/显存未测。决策 →
+**边界**：XLA/TPU、DataParallel 仍拒收；2026-11-30 已在 AI Studio V100 32GB 实测
+（PPO p50 42.5–44.4 s/job，见 `docs/nn/training-stack.md §83`），显存峰值未打点、16GB 档未测。决策 →
 `DECISIONS.md §2026-11-29-paddle-intent-ppo`。
 
 ## §176 intent 逐局评估行收口：删掉两道白名单，统一走 `eval_row`（2026-11-29）
