@@ -13,6 +13,7 @@ import {
   pidHolderOf,
   saveAnyComponent,
   saveComponent,
+  saveCourseComponent,
   clearAnyComponent,
   scopeOf,
   type SharedComponent,
@@ -23,13 +24,23 @@ import { fail, info, log, ok, warn } from '../core/log'
 import { monitorTouch } from '../core/reload-touch'
 import {
   HUB_SERVER_ENTRY,
+  HUB_SERVER_LOG,
   SELF_NODE_ENTRY,
+  TRAINER_SERVE_ENTRY,
+  TRAINER_SERVE_LOG,
   cfTunnelArgs,
   hubServerSpec,
   resolveCfTunnel,
   resolveCloudflaredBin as specsResolveCloudflaredBin,
   selfNodeSpec,
 } from './specs'
+import {
+  type ComponentIdentity,
+  identityDetail,
+  probeHubIdentity,
+  probeSelfNodeIdentity,
+  probeTrainerIdentity,
+} from '../core/identity'
 import { sharedHubPort, sharedHubUrl, sharedTunnelMetricsPort } from '../core/slots'
 import type { Registry, RegistryEntry, RlConfig } from '../core/types'
 
@@ -168,6 +179,131 @@ export async function syncSelfNodeLedger(
   ;(io.save ?? ((e: RegistryEntry) => saveComponent('selfNode', e)))(next)
   info(`self-node 账本 pid 修正 ${entry?.pid ?? '(无)'} → ${pid}（换代接管）`)
   return pid
+}
+
+// ────────────────────────── 接管（plan/dashboard-orphan-adoption §5） ──────────────────────────
+
+/** 接管结果（三态；`conflict` 与「不存在」是两件事：一个是有人占着但身份不明，一个是没人跑）。 */
+export type AdoptStatus = 'managed' | 'adopted' | 'conflict'
+
+export interface AdoptResult {
+  status: AdoptStatus
+  pid: number | null
+  /** `conflict` 的人话原因；null = 没冲突。 */
+  reason: string | null
+  /** 身份事实摘要（进卡片 detail / 动作回显）。 */
+  detail: string | null
+}
+
+/** 接管的可注入面（单测用；默认真实探测 + 真账本 + 真落盘）。 */
+export interface AdoptIO {
+  identity?: (cfg: RlConfig) => Promise<ComponentIdentity> | ComponentIdentity
+  loadReg?: () => Registry
+  save?: (entry: RegistryEntry) => void
+}
+
+function conflict(identity: ComponentIdentity, reason?: string): AdoptResult {
+  return {
+    status: 'conflict',
+    pid: identity.pid,
+    reason: reason ?? identity.reason ?? '身份不可证',
+    detail: identityDetail(identity),
+  }
+}
+
+/** 把「已在服务、但账本没登记」的 self-node 写进账本（**不重启、不丢作业**）。
+ *
+ *  为什么先于启动动作：self-node 的换代可以由**控制台之外**发起（`/v1/restart` 交接），
+ *  而旧动作层的「已在运行」早退分支只印一行就走 —— 账本永远停在上一代 pid，界面就永远是
+ *  「未启动」。接管成功 = 新 pid + 启动时刻落盘，卡片从「未接管」变「已接管」。
+ *
+ *  `managed` 与 `adopted` 分开是因为**动作回显不同**：「已在运行」不需要告诉人「我接管了」。
+ */
+export async function adoptSelfNode(cfg: RlConfig, io: AdoptIO = {}): Promise<AdoptResult> {
+  const identity = await (io.identity ?? probeSelfNodeIdentity)(cfg)
+  if (identity.pid === null || identity.reason !== null) return conflict(identity)
+  const reg = (io.loadReg ?? loadRegistry)()
+  const entry = entryForCourse(reg, 'selfNode', '')
+  if (entry?.pid === identity.pid)
+    return { status: 'managed', pid: identity.pid, reason: null, detail: identityDetail(identity) }
+  const holder = pidHolderOf(reg, { key: 'selfNode', course: '' }, identity.pid)
+  if (holder)
+    return conflict(
+      identity,
+      `自报 PID ${identity.pid} 已被 ${holder.key}${holder.course ? `[${holder.course}]` : ''} 认领`,
+    )
+  const next: RegistryEntry = {
+    ...entry,
+    pid: identity.pid,
+    entry: entry?.entry ?? SELF_NODE_ENTRY,
+    startedAt: identity.startedAt ?? entry?.startedAt ?? Date.now(),
+  }
+  ;(io.save ?? ((e: RegistryEntry) => saveComponent('selfNode', e)))(next)
+  info(`self-node 已接管（PID ${identity.pid}，账本已登记）`)
+  return { status: 'adopted', pid: identity.pid, reason: null, detail: identityDetail(identity) }
+}
+
+/** 把「已在服务、但账本没登记」的 hub 写进账本。
+ *
+ *  与 self-node 同型，但**证据来自 `/admin/identity`**（旧 hub 没有这个端点 ⇒ conflict，不猜 pid）：
+ *  猜 pid 的代价是拿一个可能属于别的程序的 pid 去写账本、再在下次「停止」时杀掉它。
+ */
+export async function adoptHubServer(cfg: RlConfig, io: AdoptIO = {}): Promise<AdoptResult> {
+  const identity = await (io.identity ?? probeHubIdentity)(cfg)
+  if (identity.pid === null || identity.reason !== null) return conflict(identity)
+  const reg = (io.loadReg ?? loadRegistry)()
+  const entry = entryForCourse(reg, 'hubServer', '')
+  if (entry?.pid === identity.pid)
+    return { status: 'managed', pid: identity.pid, reason: null, detail: identityDetail(identity) }
+  const holder = pidHolderOf(reg, { key: 'hubServer', course: '' }, identity.pid)
+  if (holder)
+    return conflict(
+      identity,
+      `自报 PID ${identity.pid} 已被 ${holder.key}${holder.course ? `[${holder.course}]` : ''} 认领`,
+    )
+  const next: RegistryEntry = {
+    ...entry,
+    pid: identity.pid,
+    course: '',
+    entry: entry?.entry ?? HUB_SERVER_ENTRY,
+    url: entry?.url ?? `http://127.0.0.1:${sharedHubPort(cfg)}`,
+    log: entry?.log ?? HUB_SERVER_LOG,
+    startedAt: identity.startedAt ?? entry?.startedAt ?? Date.now(),
+  }
+  ;(io.save ?? ((e: RegistryEntry) => saveCourseComponent('hubServer', '', e)))(next)
+  info(`hub-server 已接管（PID ${identity.pid}，账本已登记）`)
+  return { status: 'adopted', pid: identity.pid, reason: null, detail: identityDetail(identity) }
+}
+
+/** 把「锁 + 心跳都对得上」的共享 trainer 写进账本。
+ *
+ *  没有这层时，锁被孤儿持有时启动动作只能回「先停掉它（或删除该锁文件）」——一句教用户去命令行
+ *  的话。现在两条出路都在 UI 上：能证明身份 ⇒ 接管；证明不了 ⇒ 「重启」（`actions/restart.ts`）。
+ */
+export async function adoptTrainer(cfg: RlConfig, io: AdoptIO = {}): Promise<AdoptResult> {
+  const identity = await (io.identity ?? (() => probeTrainerIdentity()))(cfg)
+  if (identity.pid === null || identity.reason !== null) return conflict(identity)
+  const reg = (io.loadReg ?? loadRegistry)()
+  const entry = entryForCourse(reg, 'trainingLoop', '')
+  if (entry?.pid === identity.pid)
+    return { status: 'managed', pid: identity.pid, reason: null, detail: identityDetail(identity) }
+  const holder = pidHolderOf(reg, { key: 'trainingLoop', course: '' }, identity.pid)
+  if (holder)
+    return conflict(
+      identity,
+      `PID ${identity.pid} 已被 ${holder.key}${holder.course ? `[${holder.course}]` : ''} 认领`,
+    )
+  const next: RegistryEntry = {
+    ...entry,
+    pid: identity.pid,
+    course: '',
+    entry: entry?.entry ?? TRAINER_SERVE_ENTRY,
+    log: entry?.log ?? TRAINER_SERVE_LOG,
+    startedAt: identity.startedAt ?? entry?.startedAt ?? Date.now(),
+  }
+  ;(io.save ?? ((e: RegistryEntry) => saveCourseComponent('trainingLoop', '', e)))(next)
+  info(`共享 trainer 已接管（PID ${identity.pid}，账本已登记）`)
+  return { status: 'adopted', pid: identity.pid, reason: null, detail: identityDetail(identity) }
 }
 
 /** self-node（sampler-agent）步骤。 */

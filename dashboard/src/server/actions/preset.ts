@@ -90,11 +90,28 @@ export async function startPreset(opts: PresetOpts = {}): Promise<ActionResult> 
     // （本机 worker 同）。课程由「开课」入队。
     const ctx: StartCtx = { course: '' }
     const detail: string[] = []
+    // ★ 2026-11-29（plan/dashboard-orphan-adoption §7）：`conflict` **不中断**后续步骤——
+    //   端口上有个身份不明的旧实例，不该连带把 hub / trainer 也拦住（它们各自独立）。
+    //   前两步可能刚刚接管/启动完，最后汇总「N 个需要重启」，由顶部的组件卡一键处理。
+    const conflicts: string[] = []
     for (const k of TRAIN_START_ORDER) {
       const r = await startComponent(k, ctx)
       detail.push(`${k}: ${r.message}${r.detail && !r.ok ? ` — ${r.detail[0] ?? ''}` : ''}`)
-      if (!r.ok) return done(false, `启动服务进程中断于 ${k}`, detail)
+      if (r.ok) continue
+      if (r.code === 'conflict') {
+        conflicts.push(k)
+        continue
+      }
+      return done(false, `启动服务进程中断于 ${k}`, detail)
     }
+    if (conflicts.length > 0)
+      return done(
+        false,
+        `服务进程已拉起，但 ${conflicts.length} 个组件身份不明、需要重启：${conflicts.join('、')}` +
+          '（点对应卡片上的「重启」即可，不需要命令行）',
+        detail,
+        { code: 'conflict', canRestart: true },
+      )
     const face = remoteExecutionFace(loadConfig())
     return done(
       true,

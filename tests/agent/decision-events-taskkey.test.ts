@@ -147,3 +147,33 @@ describe('taskKey B8/B10 空枪门后缀（评估/部署专用，仅激活时进
     )
   })
 })
+
+describe('taskKey intent target 后缀（2026-11-29）', () => {
+  it('nearest/缺席 = 历史键逐字节不变；defense = 尾缀 :tmdefense', () => {
+    const base = taskKey('it1', 'rollout', 'intent', 2000, 7)
+    expect(
+      taskKey('it1', 'rollout', 'intent', 2000, 7, '', '', '', '', '', '', '', '', '', '', '', ''),
+    ).toBe(base)
+    expect(
+      taskKey(
+        'it1',
+        'rollout',
+        'intent',
+        2000,
+        7,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'defense',
+      ),
+    ).toBe(`${base}:tmdefense`)
+  })
+})

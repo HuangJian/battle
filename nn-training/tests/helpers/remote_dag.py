@@ -666,6 +666,9 @@ LAYERS: dict[str, int] = {
     # 三处逐字节重复的实现（`arch` / `policy_input_dim` / `value_anchor_slices`）+ 一处
     # `build_ppo` 就此收敛。
     "worker.models.arch_meta": 1,
+    # 2026-11-29（Paddle intent twin）：intent 维度常量 + 权重 `arch` 门；顶层靠
+    # `worker.models.arch_meta`(L1) 与 `worker.data.weights_meta`(L0) ⇒ **L2**。
+    "worker.models.intent_arch": 2,
     # 2026-10-27（Paddle 双生）：`student` 的 Paddle 版（同键名/同形状/同布局）；顶层只
     # import `common.schema` 与 `worker.data.weights_meta`(L0) ⇒ **L1**。
     "worker.models.student_paddle": 2,
@@ -677,6 +680,9 @@ LAYERS: dict[str, int] = {
     # 2026-10-11（S3）：`load_episode_from_shard` 的骨架提到 `worker.ppo._episode`(L0)
     # （np-core 不再自含那两行）⇒ 从 L0 升为 **L1**。
     "worker.ppo.np_core": 1,
+    # 2026-11-29：intent semi-MDP shard 的框架无关装载面（字段表 / npy / 变步长 GAE）。
+    # 顶层靠 `worker.ppo.np_core`(L1) / `worker.ppo._episode`(L0) ⇒ **L2**。
+    "worker.ppo.intent_shard": 2,
     # 2026-11-19（B8 第十三刀）：torch / Paddle 共用的训练步与算子表。顶层只 import
     # `common.contracts` / `common.schema`（= common 面，L0）⇒ **L1**；两个后端的引擎
     # （`engine` L3 / `engine_paddle` L2）都向下指，反向为 0。
@@ -713,6 +719,9 @@ LAYERS: dict[str, int] = {
     "worker.gate_check": 3,
     "worker.models.goal_net": 3,
     "worker.models.intent_net": 3,
+    # 2026-11-29：IntentNet 的 Paddle twin（复用 student_paddle 主干 + 四个头）。
+    # 顶层靠 `worker.models.intent_arch`(L2) / `worker.models.student_paddle`(L2) ⇒ **L3**。
+    "worker.models.intent_net_paddle": 3,
     "worker.ppo.engine": 3,
     # 2026-11-19（B8 ④）：goal / intent 共用的更新循环。顶层靠 `worker.ppo.common`(L2) /
     # `worker.ppo.np_core`(L1) / `worker.ppo.rng`(L0) / `worker.ppo.trainer`(L0) ⇒ **L3**；
@@ -745,11 +754,16 @@ LAYERS: dict[str, int] = {
     "worker.ppo.bench": 4,
     "worker.ppo.goal": 4,
     "worker.ppo.intent": 4,
+    # 2026-11-29：intent 的 Paddle update（单头 + value，复用 Backend 算子表）。
+    # 顶层靠 `worker.models.intent_net_paddle`(L3) / `worker.ppo.engine_paddle`(L2) /
+    # `worker.ppo.intent_shard`(L2) ⇒ **L4**（与 torch intent 同层）。
+    "worker.ppo.intent_paddle": 4,
     "worker.scripts.eval_intent_m5": 4,
     "worker.scripts.gen_self_inj": 4,
     "worker.scripts.init_scratch_weights": 4,
     "worker.train.goal_bc": 4,
     "worker.train.intent_probe": 4,
+    "worker.train.option_probe": 5,
     # L5（3 个）
     "worker.model_build": 5,
     "worker.ppo.config": 5,

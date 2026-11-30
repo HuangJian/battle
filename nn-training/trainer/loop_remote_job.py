@@ -440,6 +440,15 @@ class RemoteJob:
                 mb=int(args.mb),
                 lr=float(args.lr),
                 kl_coef=float(getattr(args, "_kl_coef", 0.0) or 0.0),
+                # intent 的 value 预热（与 `run_rl.update_kwargs` 同一条判据）：
+                # `(it - start_it) < warmup_iters` 的轮次整轮只训 value 头。
+                value_warmup_epochs=(
+                    int(args.epochs)
+                    if str(getattr(args, "mode", "per-tick")) == "intent"
+                    and (it - int(getattr(self, "_start_it", 1)))
+                    < int(getattr(args, "warmup_iters", 0) or 0)
+                    else 0
+                ),
                 kl_cap=getattr(args, "_kl_cap", None),
                 ent_coef=getattr(args, "_ent_coef", None),
                 adv_norm=getattr(args, "adv_norm", "auto"),
@@ -641,7 +650,13 @@ class RemoteJob:
                 # 行宽版本门（2026-09-29 事故）：节点侧 rollout 代码比本机旧/新时，shard 的
                 # metrics 行宽与云端读取口径不符 ⇒ 发布端按 shard 自己的声明拦下，不把
                 # 「必炸的字节」送去占 GPU。判据同源 = 本进程的 METRICS_VERSION。
-                metrics_version=int(METRICS_VERSION),
+                # intent shard 没有 `metrics.npy`（窗口奖励 + inject/dt）：传 None = 不按行宽过滤，
+                # 否则每一个 shard 都会被判「缺字段」而清空 payload。
+                metrics_version=(
+                    None
+                    if str(getattr(args, "mode", "per-tick")) == "intent"
+                    else int(METRICS_VERSION)
+                ),
                 mem=mem,
             )
         )

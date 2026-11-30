@@ -363,6 +363,8 @@ class EvalGameSpec:
     #: Hybrid opening（一次性课程评估 `--opening-connect`）：与节点 agent 同口径；
     #: 激活时**绕开长驻池**（池 worker 的旗标在启动时就固定了）。
     opening_connect: bool = False
+    #: intent target 规则（2026-11-29）：空 = nearest；`defense` 透传为 `--target-mode`。
+    target_mode: str = ""
 
 
 def run_local_eval_game(spec: EvalGameSpec) -> dict:
@@ -405,6 +407,17 @@ def run_local_eval_game(spec: EvalGameSpec) -> dict:
     # T1.2：非 nn 策略透传（god 局权重文件不需要，export 侧忽略 --weights）。
     if spec.policy and spec.policy != "nn":
         cmd += ["--policy", spec.policy]
+    # 执行器权重与 `--weights` 槽位分开：intent-exec/hier-option → --intent-weights，
+    # goal/goal-god → --goal-weights。统一 eval 入口（eval-course-ckpt.ts）把
+    # 同一份快照按 policy 透传，本机直跑必须与节点 sampler-agent 同口径：
+    # sampler-agent.ts runGame 对 goal 推 --goal-weights、对 intent 推 --intent-weights。
+    if spec.policy in ("intent-exec", "hier-option"):
+        cmd += ["--intent-weights", spec.weights_snapshot]
+    if spec.policy in ("goal", "goal-god"):
+        cmd += ["--goal-weights", spec.weights_snapshot]
+    # intent target 规则：仅 defense 透传（nearest 命令逐字节不变）。
+    if spec.target_mode == "defense":
+        cmd += ["--target-mode", "defense"]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:
@@ -560,6 +573,11 @@ def _baseline_summary_rows(eval_jsonl: Path, wver16: str) -> list[dict]:
     return rows
 
 
+def baseline_summary_landed_at(eval_jsonl: Path, wver16: str) -> bool:
+    """it0 基线是否已落账（**直接给账本路径**；intent 的 eval_log 在课程根目录）。"""
+    return bool(_baseline_summary_rows(eval_jsonl, wver16))
+
+
 def baseline_summary_landed(traj_dir: Path, wver16: str) -> bool:
     """it0 基线是否已落账：eval_log.jsonl 里存在**同权重指纹**的 `iter=0` summary 行。
 
@@ -570,7 +588,7 @@ def baseline_summary_landed(traj_dir: Path, wver16: str) -> bool:
     ⚠ 它只判「行在不在」：`games=0 / dropped=200`（节点全挂那一轮照样会写 summary）
     也算落账 ⇒ 「缺口大到不算落账」是另一条判据 `baseline_needs_retry`（2026-10-08）。
     """
-    return bool(_baseline_summary_rows(traj_dir.parent / "eval_log.jsonl", wver16))
+    return baseline_summary_landed_at(traj_dir.parent / "eval_log.jsonl", wver16)
 
 
 def baseline_needs_retry(

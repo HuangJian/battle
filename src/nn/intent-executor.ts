@@ -142,6 +142,15 @@ export class IntentExecutor implements InputLike {
     return this.firing
   }
 
+  /**
+   * 只读输入快照（**不触发 decide**）——replay 录制专用。
+   * 判据同 `HierOptionExecutor.peekInput()`：`getMoveDirection()` 会在 thought=false 的帧
+   * 上补一次决策，凭空多一个样本。
+   */
+  peekInput(): { dir: Direction | null; firing: boolean } {
+    return { dir: this.moveDir, firing: this.firing }
+  }
+
   wasItemPressed(): false {
     return false // AI 不使用主动道具
   }

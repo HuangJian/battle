@@ -170,3 +170,28 @@ def test_env_overrides_reach_args_end_to_end(tmp_path: Path) -> None:
     assert args.stages == "2000,2001"
     assert args.max_ticks == 6000
     assert args.lives_override == 2 and args.player_level == 1
+
+
+def test_course_mode_reapplies_rollout_flags(tmp_path: Path) -> None:
+    """serve 只传 `--course`：课程把 mode 改成 intent 后，派生 flag 必须重算。
+
+    2026-11-28 hier-option-3 现场：`args.mode=intent` 但 `intent_rollout=False` ⇒
+    dist 派 `export-rl-rollout`，加载 IntentNet 权重报 missing `conv.0.weight`。
+    """
+    from types import SimpleNamespace
+
+    from worker.config import apply_course
+
+    course = load_course(
+        _write_course(
+            tmp_path,
+            {"name": "intent-flags", "mode": "intent", "level": "classic35"},
+        )
+    )
+    args = SimpleNamespace(
+        mode="per-tick", intent_rollout=False, goal_rollout=False, goal=False, kickstart_ref=False
+    )
+    apply_course(args, course)
+    assert args.mode == "intent"
+    assert args.intent_rollout is True
+    assert args.goal_rollout is False and args.goal is False

@@ -41,7 +41,12 @@ from trainer.loop_steps import (
 from trainer.rollout_phase import join_precollect_child, precollect_ready, spawn_next_collect
 from worker.config import course_key_of, global_corpus_fmt, resolve_course_quota
 from worker.eval_gate import eval_gate
-from worker.events import log_iter_error
+from worker.events import (
+    CorpusFmtSwitch,
+    log_iter_error,
+    scan_corpus_fmt,
+    write_corpus_fmt_switch,
+)
 from worker.loop_round import (
     COLLECT_HELD,
     COLLECT_LOCAL,
@@ -105,6 +110,11 @@ class RoundSteps:
     _traj_root: Any
     _traj_dir: Any
     _jsonl_path: Any
+    #: 为什么**不**在这里声明宿主的 `jsonl_path` / `course_fp` / `corpus_fp`（切换锚要用）：
+    #: 它们是 `TrainingLoop` 上的**只读 property**（`trainer/loop_core.py`），mixin 里写
+    #: `jsonl_path: Path` 会被 mypy 判「writeable attribute 覆盖 read-only property」，
+    #: 写成 `Any` 又要抬 `tests/golden/any_baseline.json`。⇒ 统一走 `getattr(self, …, None)`
+    #: （未走 `_setup` 的替身拿到的就是 None，锚点跳过）。
     _course_fp: Any
     _last_dist_cfg: dict | None
     _collect_child: Any
@@ -318,7 +328,7 @@ class RoundSteps:
         # 就是 `take()` 失配 → 零落盘轮 SystemExit）。
         # 为什么**不是**沉默改写：显式写了 replay 却被降级，必须有一行日志（去重），
         # 否则「我明明开了 replay」会变成一句没人能解释的话。
-        self._resolve_corpus_fmt(src)
+        self._resolve_corpus_fmt(src, it)
         # M3/接管：node 时本机**完全不采样**（也不预采/不补波），由 `_remote_iter`
         # （kind=iter）派发；被接管的课本机什么都不做。eval 不动（仍在本地 hub 跑，§5.4）。
         # ★ 2026-10-23（plan/offline-hold-stale-fallback §2/§3-S1）：降级是**正交事实**，
@@ -375,7 +385,7 @@ class RoundSteps:
             return finish(ROUND_HELD_EXIT, HELD_WAIT_HINT)
         return None
 
-    def _resolve_corpus_fmt(self, src: str) -> None:
+    def _resolve_corpus_fmt(self, src: str, it: int) -> None:
         """A2：**同机腿强制 `full`**，其余听请求（每轮边界重算，`args` 是共享可变体）。
 
         判据（plan/replay-corpus.plan.md §2 原文）：「同机没有 wire 收益，转换只会白烧 CPU」。
@@ -387,11 +397,19 @@ class RoundSteps:
           | `rollout_src=node`（kind=iter） | 节点 | **同一台节点** | ❌ 强制 full |
           | `--export-bundle`（kind=run） | 节点 | **同一台节点** | ❌ 强制 full |
 
+        ★ 2026-11-30（plan/intent-replay-corpus.plan.md D5）：**intent 线不再强制 full**。
+        原先那条降级（「semi-MDP 语料没有 replay 转换器，导出器恒 full」）在本 plan P0/P1
+        落地后不成立：导出器能只产 replay、`replay-to-shard.ts` 能按 shard 自判 intent 模式
+        重建 obs/scalars、Python 侧认 `intent_replay_shard_files()`。
+        ⇒ 判据收敛成一条：**rollout 与 PPO 是不是同一台机器**（与 per-tick 完全同源）。
+
         改的是 `args.corpus_fmt`（而不是某个局部变量）：下游四处**都读它**——`build_rollout_cmd`
         拼 argv、dispatch 的 `corpusFmt` 查询参数、`begin_payload_parts` 的段身份、`publish_job`
         的 manifest。任一处漏判都会让段身份与 manifest 打架（`take()` 失配 → 零落盘轮 SystemExit）。
         原始请求存进 `args._corpus_fmt_req`：本函数可重入（每轮都调），必须从**请求**而不是
         上一轮的**结果**起算，否则一次降级会把整门课永久钉在 full。
+
+        `it` 只服务切换锚（`_note_corpus_fmt_switch`）：形态真的变了要落一行账。
         """
         args = self.args
         base = str(
@@ -413,16 +431,81 @@ class RoundSteps:
             log(f"[run_rl] 语料格式：控制台全局档 {g} 压过课程请求 {base}")
         same_machine = src == "node" or bool(getattr(args, "export_bundle", ""))
         want = "full" if same_machine else req
+        # 切换锚的 `why`（谁把形态变成这样的）：同机降级 > 全局档 > 课程自己。
+        why = "course"
+        if same_machine and req != "full":
+            why = "same_machine"
+        elif g in ("full", "replay") and g != base:
+            why = "global"
         if want != req and want != getattr(self, "_corpus_fmt_note", ""):
             self._corpus_fmt_note = want
             log(
                 f"[run_rl] 语料格式：请求 {req} 被降级为 {want} —— "
                 f"rollout_src={src or 'local'}"
                 f"{'/--export-bundle' if getattr(args, 'export_bundle', '') else ''}"
-                " 是**同机** rollout+PPO（kind=iter/run），语料不上路：replay 零收益，"
+                " 是**同机** rollout+PPO（kind=iter/run）：语料不上路、replay 零收益，"
                 "且节点盘上不再有 obs（同机读 shard 的腿会断）"
             )
         args.corpus_fmt = want
+        self._note_corpus_fmt_switch(it, want, why, src)
+
+    def _note_corpus_fmt_switch(self, it: int, want: str, why: str, src: str) -> None:
+        """形态**真的变了**就在本轮边界落一行 `corpus_fmt_switch`（plan §5/P2 的切换锚）。
+
+        为什么必须有这一行（用户已定「两课不重开」）：`hier-option-def` / `hier-option-3x4`
+        在**现有** `out`/`traj` 上原地从 full 切到 replay ⇒ 同一本账本里出现形态断代。
+        §15.5（改语料语义 = 新实验/新 `out`）的豁免理由（C1：两种形态对 PPO 是逐字节同一份
+        输入）只有**能指出断代发生在哪一轮**时才可复核；否则「it194 前后能不能相减」只能靠
+        人记着（正是计划散文里的那种失效）。
+
+        判据分两段（进程内 / 跨重启）：
+          * 进程内 —— 上一轮的值就在 `self._corpus_fmt_eff`；
+          * 进程启动的第一轮 —— 从账本尾部回读（`worker.events.scan_corpus_fmt`，一轮一次
+            IO）：`fmt` 读不到（旧账本还没有锚点）⇒ `from: null`——那是**不知道**，不是
+            「没变」；`trained=False`（账本里还没有任何 `iteration`，纯新 `traj`）⇒ 不写，
+            新纪元没有断代。
+
+        OSError 静默：观测写失败不该让本轮不可跑（与 `log_iter_error` 同口径）。
+        """
+        path = getattr(self, "jsonl_path", None)
+        if path is None:
+            # 未走 `_setup` 的替身（老测试直接构造 mixin）没有账本落点：观测跳过，训练照跑。
+            return
+        prev = getattr(self, "_corpus_fmt_eff", None)
+        trained = prev is not None
+        if prev is None:
+            state = scan_corpus_fmt(path)
+            prev, trained = state.fmt, state.trained
+        self._corpus_fmt_eff = want
+        if prev == want:
+            return
+        if not trained:
+            return  # 新纪元（账本里还没有任何一轮）：没有断代可记
+        try:
+            event = write_corpus_fmt_switch(
+                CorpusFmtSwitch(
+                    jsonl_path=path,
+                    it=it,
+                    prev=prev,
+                    want=want,
+                    why=why,
+                    mode=str(getattr(self.args, "mode", "") or ""),
+                    collect=str(src or "local"),
+                    course_fp=getattr(self, "course_fp", None),
+                    corpus_fp=getattr(self, "corpus_fp", None),
+                )
+            )
+        except OSError:
+            log(f"[run_rl] 语料格式切换锚落盘失败（{want}）；账本里将缺一条断代，继续跑")
+            return
+        log(
+            f"[run_rl] 语料格式切换：{prev or '未知'} → {want}（it{it}，why={why}）"
+            + ("；切换首轮要求全量对账 PASS 才允许与切换前读数相减" if want == "replay" else "")
+        )
+        apply = getattr(self, "_ledger_apply", None)
+        if apply is not None:
+            # 未走 `_setup` 的替身（老测试直接构造 mixin）没有这个 sink：观测永不阻断训练。
+            apply(event)
 
     def _note_collect_fallback(
         self, fallback: str, silent_sec: float | None, volume_note: str

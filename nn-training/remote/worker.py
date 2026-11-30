@@ -33,7 +33,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from common.cli import house_parser, run_main
 from common.log_bundle import LogBundle
@@ -234,6 +234,9 @@ from remote.job_fs import (
     unpack_payload_or_fail as unpack_payload_or_fail,
 )
 from remote.job_lifecycle import AcquireSpec as AcquireSpec
+from remote.job_lifecycle import (
+    PostResultSpec as PostResultSpec,
+)
 
 # 作业取活 / 生命周期 / 回传面（S4 第八刀 → `remote/job_lifecycle.py`）：**显式转发**。
 # 宿主（`run_job` / `worker_loop` / `_prefetch_fill`，仍在本模块）经这些转发名调用 ⇒
@@ -336,6 +339,7 @@ from remote.result_upload import (
 from remote.result_upload import (
     ResultUploader as ResultUploader,
 )
+from remote.train_common import IntentApi
 from remote.train_core import TrainSpec as TrainSpec
 from remote.train_core import (
     run_training_core as run_training_core,
@@ -511,14 +515,31 @@ def _guard_code_and_device(st: JobState) -> None:
     # BC 分叉也是直接透传原始 device。
     _raw_dev = str(st.device or "cpu").strip().lower()
     # 探针按**本模块**的名字传入：`test_ppo_backend_switch` 打桩的是 `worker.paddle_cuda_available`。
-    st.device = normalize_job_device(
-        st.device, st.backend, paddle_probe=paddle_cuda_available
-    )
+    st.device = normalize_job_device(st.device, st.backend, paddle_probe=paddle_cuda_available)
     if st.device != _raw_dev:
         log(
             f"job {jid}: --device {_raw_dev!r} 未经解析，worker 兜底为 {st.device}"
             "（调用方应先 resolve_device；要多卡须显式 --device cuda-dp）"
         )
+
+
+def intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
+    """intent 训练核的注入端口（P′-4a）：`train_core`(L4) 不能 import
+    `worker.ppo.intent`(L4)——L4→L4 是反向边。本模块(L5)站在它上面，按 mode 装配后
+    **向下注入**；Paddle 镜像没有 torch，故只在 torch + intent 时才 import（paddle 由
+    训练核入口响亮拒收）。
+    """
+    if str(manifest.get("mode", "per-tick")) != "intent":
+        return None
+    # 2026-11-29：Paddle 也有 intent twin 了（intent_net_paddle + intent_paddle），
+    # 两边都注入；Paddle 核在 import torch 之前就分出去，镜像里没有 torch。
+    import importlib
+
+    name = "worker.ppo.intent" if backend == "torch" else "worker.ppo.intent_paddle"
+    api = importlib.import_module(name)
+    # 模块对象对 Protocol 的结构匹配在**赋值**处 mypy 不认（函数实参处认）；
+    # 运行时模块就带 `build_rl_net`，cast 只补类型。
+    return cast("IntentApi", api)
 
 
 def run_job(spec: RunJobSpec) -> dict:
@@ -590,6 +611,7 @@ def run_job(spec: RunJobSpec) -> dict:
     # 本模块只剩「作业壳」：网络 / 校验 / 分叉 / 上报。核不认识 hub 的作业面，也不 import
     # 本模块（守卫钉住）；它读的模块全局都是**它自己命名空间**的（seam-free，见那边头部）。
     try:
+        intent_api = intent_api_for(st.manifest, st.backend)
         train_spec = TrainSpec(
             jid=st.jid,
             job_dir=st.job_dir,
@@ -609,6 +631,7 @@ def run_job(spec: RunJobSpec) -> dict:
             epoch_mult=epoch_mult,
             backend=st.backend,
             preloaded=preloaded,
+            intent_api=intent_api,
             # opt-blob-diet：五源解析在壳里做完（必须早于 rollout），训练核只消费结果。
             init_w=st.init_w,
             weights_src=st.weights_src,
@@ -624,7 +647,7 @@ def run_job(spec: RunJobSpec) -> dict:
         result, course = run_training_core(base_url, token, train_spec)
     finally:
         # ★ 2026-10-11（§3.5）：产出不搬回 ⇒ 本地盘回收从「每批 finally」移到**全 job 收尾、PPO 之后**
-        #（PPO 读的就是这份产出）。清本轮 scratch 目录（ts 家不在里面、永不清）；失败也尽力清、
+        # （PPO 读的就是这份产出）。清本轮 scratch 目录（ts 家不在里面、永不清）；失败也尽力清、
         # 幂等、不抛（`cleanup` 自带墙钟上界，清不动只 WARN）。
         if st.rctx is not None:
             st.rctx.cleanup(log=log)
@@ -865,6 +888,60 @@ class _LoopServices:
     prev_p1_observer: object
 
 
+def post_result_spec(
+    base_url: str,
+    token: str,
+    jid: str,
+    result: dict,
+    *,
+    lease_token: str = "",
+    mode: str = "ok",
+    worker_id: str = "",
+) -> PostResultSpec:
+    """旧 4 参 + kw 协议 → `PostResultSpec` 的唯一搬运点（公开判据面）。
+
+    2026-11-30 P0-8：适配形状本身可被单测直接断言，不必 monkeypatch `post_result`。
+    """
+    return PostResultSpec(
+        base_url,
+        token,
+        jid,
+        result,
+        lease_token=lease_token,
+        mode=mode,
+        worker_id=worker_id,
+    )
+
+
+def _upload_result(
+    base_url: str,
+    token: str,
+    jid: str,
+    result: dict,
+    *,
+    lease_token: str = "",
+    mode: str = "ok",
+    worker_id: str = "",
+) -> int:
+    """`ResultUploader` 的旧 4 参 + kw 协议 → `PostResultSpec`（P0-3 后唯一适配点）。
+
+    `post_result` 按调用时解析（模块全局）——`patch remote.worker.post_result` 的 9 处
+    注入仍然有效；不这么写，本地 worker 会在结果回传最后一米炸
+    `TypeError: post_result() got an unexpected keyword argument 'lease_token'`。
+    """
+    return post_result(
+        post_result_spec(
+            base_url,
+            token,
+            jid,
+            result,
+            lease_token=lease_token,
+            mode=mode,
+            worker_id=worker_id,
+        )
+    )
+
+
 def _open_loop(spec: WorkerLoopSpec) -> _LoopServices:
     """起一次会话的会话级服务（让路 → hub 计划 → 身份/生命周期 → 回传 → 预取表）。
 
@@ -881,7 +958,7 @@ def _open_loop(spec: WorkerLoopSpec) -> _LoopServices:
     # P2.5：`post_result` 按**调用时**解析 ⇒ patch `remote.worker.post_result` 仍生效。
     uploader = make_uploader(
         UploadSpec(
-            upload=post_result,
+            upload=_upload_result,
             mode=spec.result_upload,
             log=log,
             record_wire=record_upload_wire,
@@ -1195,6 +1272,7 @@ def _worker_parser():
         "（注：kind=run 那条腿 2026-09-25 退役后，离线课走取包链，不再经队列——见 plan §7）",
     )
     return ap
+
 
 def main() -> None:
     ap = _worker_parser()

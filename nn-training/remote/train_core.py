@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,17 +66,23 @@ from remote.download import (
 from remote.job_fs import pack_opt_tar, unpack_opt_tar
 from remote.job_lifecycle import job_body_error
 from remote.train_common import (
+    CoreRun,
+    TrainSpec,
     _core_result,
-    _CoreRun,
-    _load_ppo_data,
     blob_wanted,
+    build_policy,
     check_demo_bank,
     course_prep,
     decode_demo_bank,
     kick_kl_value,
+    load_ppo_data,
+    paddle_intent_update,
+    paddle_model_api,
+    policy_mode,
+    ppo_done_log,
     ppo_shards_root,
+    reject_unsupported_intent_knobs,
 )
-from remote.wire import _wire_time, note_ppo_tail
 from worker.ppo.demo import DemoBank
 from worker.ppo.rng import PPORng
 from worker.ppo.update_spec import PaddleUpdateSpec, TorchUpdateSpec
@@ -360,71 +366,7 @@ def _fetch_demo(
     return coef, per_mb, demo_raw, demo_src, hit, miss
 
 
-def _ppo_done_log(
-    jid: str, t_ppo: float, train_b: LogBundle, chunks: list, total_steps: int, agg: dict
-) -> float:
-    """PPO 收尾读数（两条核同一组账、同一行措辞）→ 返回 `ppo_sec`（产物账要用）。
-
-    不再单列 `job … PPO done in …` 一行：steps/chunks/kl + engine 折叠读数并入下游 wire
-    总账行（`wire._wire_flush` 读取 `_WIRE[jid]["ppo_line"]` 拼到行尾，2026-10-28）。
-    """
-    from worker.ppo.trainer import chunk_count, chunk_rows, loader_desc
-
-    ppo_sec = round(time.time() - t_ppo, 1)
-    _wire_time(jid, "ppo", time.time() - t_ppo)
-    train_b.add("steps", f"{chunk_rows(chunks)}/{total_steps}（训练/池子）")
-    train_b.add("chunks", chunk_count(chunks))
-    train_b.add("loader", loader_desc(chunks))
-    train_b.add("kl", agg.get("kl"))
-    # D8/D10：逐步 KL 与 clip fraction（旧 worker 无键 ⇒ 回落 kl / 0）。
-    per_step_kl = agg.get("per_step_kl", agg.get("kl"))
-    train_b.add("per_step_kl", per_step_kl)
-    train_b.add("clip", agg.get("clip_fraction"))
-    ppo_line = train_b.text()
-    if ppo_line:
-        note_ppo_tail(jid, ppo_line)
-    return ppo_sec
-
-
-@dataclass(frozen=True, kw_only=True)
-class TrainSpec:
-    """一次训练核的**全部输入**（签名曾摊成 27 个关键字参数）。
-
-    `backend` 是节点本地事实（`torch` / `paddle`）；Paddle 双生读同一对象，只是忽略它。
-    """
-
-    jid: str
-    job_dir: Path
-    work_dir: Path
-    manifest: dict
-    iter_info: dict | None
-    blob_root: Path
-    payload_bytes: int
-    payload_dl_sec: float
-    unpack_sec: float
-    ts_code_bytes: int
-    ts_code_hit: bool
-    device: Any
-    torch_threads: int
-    preloaded: dict | None
-    init_w: Path | None
-    weights_src: str
-    weights_wire_bytes: int
-    blob_hits: int
-    blob_miss_bytes: int
-    prune_dirs: int = 0
-    #: D10（plan/replay-corpus.plan.md）：replay pre-pass 的读数（full 路径 None）。
-    replay_info: Mapping[str, object] | None = None
-    epoch_mult: float = 1.0
-    backend: str = "torch"
-    prep: Any = None
-    t_prep: float = 0.0
-    should_cancel: Callable[[], bool] | None = None
-    on_ppo_start: Callable[[], None] | None = None
-    log: Callable[[str], None] = lambda _msg: None
-
-
-def _load_demo_bank(st: _CoreRun) -> None:
+def _load_demo_bank(st: CoreRun) -> None:
     """demo bank 的内容寻址、解码与校验（两条核共用）。"""
     spec = st.spec
     jid, manifest = spec.jid, spec.manifest
@@ -461,7 +403,7 @@ def _load_demo_bank(st: _CoreRun) -> None:
     st.blob_hits, st.blob_miss_bytes = blob_hits, blob_miss_bytes
 
 
-def _torch_model(st: _CoreRun) -> None:
+def _torch_model(st: CoreRun) -> None:
     """课程上下文 / torch 设备 / 模型构建（原核的第一段）。"""
     spec = st.spec
     jid, job_dir, work_dir = spec.jid, spec.job_dir, spec.work_dir
@@ -499,10 +441,12 @@ def _torch_model(st: _CoreRun) -> None:
     # 标注为 torch.nn.Module（而非推断出的 PPOStudent）：多卡分支要把 model 换成
     # DataParallel，且下游 save_weights_json / load_state_into 收的就是 Module。
     t_build = time.time()
-    model: torch.nn.Module = ppo_engine.build_ppo(
-        str(init_w) if (init_w is not None and init_w.exists()) else None
+    model: torch.nn.Module = build_policy(manifest, init_w, spec.intent_api, ppo_engine.build_ppo)
+    prep_b.add(
+        "建模型",
+        f"{secs(time.time() - t_build)}s"
+        f"（build_{'intent' if policy_mode(manifest) == 'intent' else 'ppo'}）",
     )
-    prep_b.add("建模型", f"{secs(time.time() - t_build)}s（build_ppo）")
     # 设备解析（2026-09-10 TPU 接力）：--device tpu/xla 走 torch_xla 的 xla_device()，
     # 而不是 torch.device("xla")——后者在部分 torch_xla 版本上拿不到带序号的设备句柄。
     # torch_xla 只在真的选了 TPU 时才 import（未装 torch_xla 的机器行为不变）。
@@ -592,7 +536,7 @@ def _torch_model(st: _CoreRun) -> None:
     st.model, st.device_t, st.use_dp = model, device_t, use_dp
 
 
-def _torch_opt(st: _CoreRun) -> None:
+def _torch_opt(st: CoreRun) -> None:
     """opt 解析 / restore / DataParallel 包装（原核的第二段）。"""
     spec = st.spec
     jid, job_dir, manifest = spec.jid, spec.job_dir, spec.manifest
@@ -720,7 +664,7 @@ def _torch_opt(st: _CoreRun) -> None:
     st.model, st.use_dp = model, use_dp
 
 
-def _torch_ref(st: _CoreRun) -> None:
+def _torch_ref(st: CoreRun) -> None:
     """BC kickstart ref 的字节安全阀 + 冻结装载。"""
     spec = st.spec
     jid, manifest, job_dir = spec.jid, spec.manifest, spec.job_dir
@@ -763,7 +707,7 @@ def _torch_ref(st: _CoreRun) -> None:
         # 重演（而它只会被写成一行云机日志，训练侧看到的是超时）。
         try:
             t_ref = time.time()
-            ref_model = ppo_engine.build_ppo(str(ref_path))
+            ref_model = build_policy(manifest, ref_path, spec.intent_api, ppo_engine.build_ppo)
             load_state_into(ref_model, str(ref_path))
             for p in ref_model.parameters():
                 p.requires_grad = False
@@ -782,7 +726,7 @@ def _torch_ref(st: _CoreRun) -> None:
     st.blob_hits, st.blob_miss_bytes = blob_hits, blob_miss_bytes
 
 
-def _torch_ppo(st: _CoreRun) -> None:
+def _torch_ppo(st: CoreRun) -> None:
     """PPO 装载 / chunk / update 与取消接线。"""
     spec = st.spec
     jid, manifest, iter_info = spec.jid, spec.manifest, spec.iter_info
@@ -791,6 +735,12 @@ def _torch_ppo(st: _CoreRun) -> None:
     epochs_eff, ref_model, kick_kl = st.epochs_eff, st.ref_model, st.kick_kl
     demo_bank, demo_coef, demo_per_mb = st.demo_bank, st.demo_coef, st.demo_per_mb
     import worker.ppo.engine as ppo_engine
+
+    mode = policy_mode(manifest)
+    if mode == "intent":
+        reject_unsupported_intent_knobs(
+            manifest, demo_bank, demo_coef, float(manifest.get("value_anchor", 0.0) or 0.0)
+        )
 
     st.shards_root = ppo_shards_root(spec.job_dir, iter_info)
     # ---- PPO：load → chunk → update（同一 backend 调用链，D4） ----
@@ -842,38 +792,57 @@ def _torch_ppo(st: _CoreRun) -> None:
     # 才走 mmap + 逐批上卡。lazy 是独立开关，回滚 = 不带这个键。
     ppo_loader = str(manifest.get("ppo_loader", "eager") or "eager")
     try:
-        _load_ppo_data(st, ppo_engine)
+        load_ppo_data(st, st.spec.intent_api if mode == "intent" else ppo_engine)
         total_steps, chunks = st.total_steps, st.chunks
-        agg = ppo_engine.ppo_update(
-            TorchUpdateSpec(
-                model=model,
-                opt=opt,
-                chunks=chunks,
-                epochs=epochs_eff,
-                device=device_t,
-                kl_coef=float(manifest["kl_coef"]),
-                # ent_coef：None（旧 hub / 未配）→ 引擎常量 ENT_COEF；0.0 是合法值，不能 `or` 兜底。
-                ent_coef=(
-                    None if manifest.get("ent_coef") is None else float(manifest["ent_coef"])
-                ),
-                ref_model=ref_model,
-                kickstart_kl=kick_kl,
-                demo_bank=demo_bank,
-                demo_bc_coef=demo_coef,
-                demo_per_mb=demo_per_mb,
-                # value 门控牵引（x26-obs it90 诊断；缺席 = 0.0 = 关，老行为逐字节不变）。
-                value_anchor=float(manifest.get("value_anchor", 0.0) or 0.0),
+        if mode == "intent":
+            # intent 的更新入口收 `**update_kwargs`（HeadUpdateSpec 端口）：只有它认识的
+            # 旋钮——warmup / ref / kickstart KL / RNG / seed。demo/value_anchor/ent_coef
+            # 已在上面响亮拒收。api 由远端 worker 注入（本核不 import L4 的 ppo.intent）。
+            api = st.spec.intent_api
+            if api is None:
+                raise ProtocolError("intent 训练核缺少注入的 intent_api——拒收")
+            agg = api.update(
+                model,
+                opt,
+                chunks,
+                epochs_eff,
+                device_t,
                 rng=st.rng,
-                # ★ 取消接线（R2-5）：今天这条调用**没有**传它——不传则取消延迟永远是
-                # 「跑完才响应」。训练侧那条（`trainer/stream.py`）传的是双缓冲预采回调，
-                # 与这里不是同一个调用点，别去动那一条。
-                on_epoch_done=_cancel_at_epoch_boundary if should_cancel is not None else None,
-                # 组 3（日志节食）：epoch 行 + PPO 完成行攒成一行，未完成时每 60s 心跳一次。
-                progress=train_b,
-                progress_head=f"job {jid}: PPO 训练中",
-                lazy=ppo_loader == "lazy",
+                ref_model=ref_model,
+                kl_coef=float(kick_kl),
+                value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
             )
-        )
+        else:
+            agg = ppo_engine.ppo_update(
+                TorchUpdateSpec(
+                    model=model,
+                    opt=opt,
+                    chunks=chunks,
+                    epochs=epochs_eff,
+                    device=device_t,
+                    kl_coef=float(manifest["kl_coef"]),
+                    # ent_coef：None（旧 hub / 未配）→ 引擎常量 ENT_COEF；0.0 是合法值，不能 `or` 兜底。
+                    ent_coef=(
+                        None if manifest.get("ent_coef") is None else float(manifest["ent_coef"])
+                    ),
+                    ref_model=ref_model,
+                    kickstart_kl=kick_kl,
+                    demo_bank=demo_bank,
+                    demo_bc_coef=demo_coef,
+                    demo_per_mb=demo_per_mb,
+                    # value 门控牵引（x26-obs it90 诊断；缺席 = 0.0 = 关，老行为逐字节不变）。
+                    value_anchor=float(manifest.get("value_anchor", 0.0) or 0.0),
+                    rng=st.rng,
+                    # ★ 取消接线（R2-5）：今天这条调用**没有**传它——不传则取消延迟永远是
+                    # 「跑完才响应」。训练侧那条（`trainer/stream.py`）传的是双缓冲预采回调，
+                    # 与这里不是同一个调用点，别去动那一条。
+                    on_epoch_done=_cancel_at_epoch_boundary if should_cancel is not None else None,
+                    # 组 3（日志节食）：epoch 行 + PPO 完成行攒成一行，未完成时每 60s 心跳一次。
+                    progress=train_b,
+                    progress_head=f"job {jid}: PPO 训练中",
+                    lazy=ppo_loader == "lazy",
+                )
+            )
     except ProtocolError:
         raise
     except JobCancelledError:
@@ -884,14 +853,14 @@ def _torch_ppo(st: _CoreRun) -> None:
     except Exception as e:
         raise job_body_error("grad（PPO 更新）", e) from e
     # P0.5：T_ppo 进传输账（与 T_in/T_out 同一条 `wire` 行 ⇒ 占比可复算，不用人肉拼日志）。
-    ppo_sec = _ppo_done_log(jid, t_ppo, train_b, chunks, total_steps, agg)
+    ppo_sec = ppo_done_log(jid, time.time() - t_ppo, train_b, chunks, total_steps, agg)
     # ---- P1-4（2026-10-21）：产物段自己的账（save_weights_json / _ppo_save / pack_*）----    # 这一段在关键路径上、**不属于 `ppo=`**（`t_ppo` 在 `ppo_update` 之后就已结束），
     # 但日志的 `other=` 格又被当成「准备段 CPU」解释了 ⇒ 归因不闭合。读数只在
     # `PPO_CUDA_DIAG=1` 时打一行（稳态不增行，日志节食的约束不变）。
     st.agg, st.ppo_sec = agg, ppo_sec
 
 
-def _record_pending(st: _CoreRun, wj_raw: bytes, opt_tar_raw: bytes) -> None:
+def _record_pending(st: CoreRun, wj_raw: bytes, opt_tar_raw: bytes) -> None:
     spec = st.spec
     manifest = spec.manifest
     course_cache.record_pending(
@@ -908,7 +877,7 @@ def _record_pending(st: _CoreRun, wj_raw: bytes, opt_tar_raw: bytes) -> None:
     )
 
 
-def _torch_artifacts(st: _CoreRun) -> None:
+def _torch_artifacts(st: CoreRun) -> None:
     """weights / ckpt / delta / blob_cache / 身份映射的产物段。"""
     spec = st.spec
     job_dir, manifest, blob_root = spec.job_dir, spec.manifest, spec.blob_root
@@ -931,8 +900,6 @@ def _torch_artifacts(st: _CoreRun) -> None:
     # 尚未执行的惰性图（权重是最新一轮 `mark_step` 时的快照，不是本轮终态）。
     import torch
 
-    from worker.data.weights_io import save_weights_json
-
     xla_mark_step(device_t)
     # ⚠ 用 raw_model 而非 model：DP 包装的 state_dict 键带 "module." 前缀（已实证），写出去会让
     #   ckpt 与单卡路径互不兼容（课程 resume 会炸）。raw_model 与 DP 共享参数对象，视图对两者等价。
@@ -943,7 +910,14 @@ def _torch_artifacts(st: _CoreRun) -> None:
     host = HostModule(raw_model)
     _a0 = time.time()
     wj_path = job_dir / "weights.json"
-    save_weights_json(host, str(wj_path))
+    if policy_mode(manifest) == "intent":
+        from worker.models.intent_net import export_intent_weights
+
+        export_intent_weights(host, str(wj_path))
+    else:
+        from worker.data.weights_io import save_weights_json
+
+        save_weights_json(host, str(wj_path))
     _a1 = time.time()
     # ★ opt-blob-diet（2026-09-24，§3.2 W1 / §3.6-8）：把本轮产出的 weights.json **原始
     # 字节**也写进 blob_cache（键 = sha256）。下一轮 hub 的 `init_weights_fp` =
@@ -1034,10 +1008,12 @@ def run_training_core(base_url: str, token: str, spec: TrainSpec) -> tuple[dict,
     if spec.backend == "paddle":
         # ★ Paddle 核是**独立函数**（下面）而不是本函数里的分支：本函数第一段就 `import torch`，
         #   而 AI Studio 的训练任务镜像里根本没有 torch ⇒ 必须在它之前分出去。
+        # 2026-11-29：intent 已有 Paddle twin（intent_net_paddle + intent_paddle），
+        # `_run_training_core_paddle` 按 policy_mode 选模型/更新 API；per-tick 路径逐字节不变。
         return _run_training_core_paddle(base_url, token, spec)
     if spec.backend != "torch":
         raise ProtocolError(f"未知训练后端 backend={spec.backend!r}（只认 torch / paddle）")
-    st = _CoreRun(base_url=base_url, token=token, spec=spec)
+    st = CoreRun(base_url=base_url, token=token, spec=spec)
     _torch_model(st)
     _torch_opt(st)
     _torch_ref(st)
@@ -1047,7 +1023,7 @@ def run_training_core(base_url: str, token: str, spec: TrainSpec) -> tuple[dict,
     return _core_result(st)
 
 
-def _paddle_model(st: _CoreRun) -> None:
+def _paddle_model(st: CoreRun) -> None:
     spec = st.spec
     jid, job_dir, manifest = spec.jid, spec.job_dir, spec.manifest
     prep_b = LogBundle(spec.log) if spec.prep is None else spec.prep
@@ -1069,6 +1045,7 @@ def _paddle_model(st: _CoreRun) -> None:
         raise ProtocolError(
             f"job {jid}: paddle 设备 {dev_str!r} 不可用（{e}）——检查 --device 与本机是否编译了 CUDA"
         ) from None
+    st.device_t = dev_str
     prep_b.add("设备", f"{paddle.get_device()}｜backend=paddle｜cuda→gpu 由 paddle 归一")
 
     # ---- per-job 确定性种子（D5）：与 torch 版同一条公式、同一个播种点 ----
@@ -1077,24 +1054,25 @@ def _paddle_model(st: _CoreRun) -> None:
     # §P1-7：与 torch 版同一条派生（同 manifest ⇒ 两条核的切块顺序一致）。
     st.rng = PPORng.from_seed(int(seed_hex, 16))
 
-    import worker.models.student_paddle as student_paddle
+    model_api = paddle_model_api(st)
 
     t_build = time.time()
-    st.model = student_paddle.build_ppo(
+    st.model = model_api.build_ppo(
         str(spec.init_w) if (spec.init_w is not None and spec.init_w.exists()) else None
     )
-    prep_b.add("建模型", f"{secs(time.time() - t_build)}s（student_paddle.build_ppo）")
+    prep_b.add("建模型", f"{secs(time.time() - t_build)}s（paddle.build_ppo）")
 
 
-def _paddle_opt(st: _CoreRun) -> None:
+def _paddle_opt(st: CoreRun) -> None:
     spec = st.spec
     jid, job_dir, manifest = spec.jid, spec.job_dir, spec.manifest
     blob_root, log = spec.blob_root, spec.log
     prep_b = st.prep_b
     import paddle
 
-    import worker.models.student_paddle as student_paddle
     import worker.ppo.checkpoint_paddle as checkpoint_paddle
+
+    model_api = paddle_model_api(st)
 
     # ---- opt 解析（与 torch 版共用 `_resolve_opt_init`；只是 BOD1 落地换成 numpy 实现）----
     opt_raw, opt_src, _kick_kl, _wanted, _batch, _h, _m = _resolve_opt_init(
@@ -1126,7 +1104,7 @@ def _paddle_opt(st: _CoreRun) -> None:
             unpack_opt_tar(opt_raw, opt_dir)
             legacy_model = opt_dir / "model.pt"
             if spec.init_w is not None and spec.init_w.exists():
-                student_paddle.load_state_into(st.model, str(spec.init_w))
+                model_api.load_state_into(st.model, str(spec.init_w))
             elif legacy_model.exists():
                 checkpoint_paddle.load_model_pt(st.model, legacy_model)
                 weights_src = "legacy_tar"
@@ -1140,7 +1118,9 @@ def _paddle_opt(st: _CoreRun) -> None:
             opt = paddle.optimizer.Adam(
                 learning_rate=float(manifest["lr"]), parameters=st.model.parameters()
             )
-            steps_init = checkpoint_paddle.load_opt_pt(st.model, opt, opt_dir / "opt.pt")
+            steps_init = checkpoint_paddle.load_opt_pt(
+                st.model, opt, opt_dir / "opt.pt", param_steps_out=st.param_steps
+            )
             opt_restore_sec = round(time.time() - t_opt, 3)
             prep_b.add("opt", f"{opt_src}恢复 {secs(opt_restore_sec)}s 动量延续")
         else:
@@ -1152,7 +1132,7 @@ def _paddle_opt(st: _CoreRun) -> None:
                     " —— 拒收（不许静默 warm-start，D5）"
                 )
             t_warm = time.time()
-            student_paddle.load_state_into(st.model, str(spec.init_w))
+            model_api.load_state_into(st.model, str(spec.init_w))
             opt = paddle.optimizer.Adam(
                 learning_rate=float(manifest["lr"]), parameters=st.model.parameters()
             )
@@ -1169,10 +1149,10 @@ def _paddle_opt(st: _CoreRun) -> None:
     st.weights_src = weights_src
 
 
-def _paddle_ref(st: _CoreRun) -> None:
+def _paddle_ref(st: CoreRun) -> None:
     spec = st.spec
     jid = spec.jid
-    import worker.models.student_paddle as student_paddle
+    model_api = paddle_model_api(st)
 
     ref_model = None
     _ref = _fetch_ref(
@@ -1196,8 +1176,8 @@ def _paddle_ref(st: _CoreRun) -> None:
         st.blob_miss_bytes += _m
         try:
             t_ref = time.time()
-            ref_model = student_paddle.build_ppo(str(ref_path))
-            student_paddle.load_state_into(ref_model, str(ref_path))
+            ref_model = model_api.build_ppo(str(ref_path))
+            model_api.load_state_into(ref_model, str(ref_path))
             for p in ref_model.parameters():
                 # Paddle 的 requires_grad 是只读属性；冻结 = stop_gradient=True（语义等价）。
                 p.stop_gradient = True
@@ -1211,10 +1191,15 @@ def _paddle_ref(st: _CoreRun) -> None:
     st.ref_model = ref_model
 
 
-def _paddle_ppo(st: _CoreRun) -> None:
+def _paddle_ppo(st: CoreRun) -> None:
     spec = st.spec
     jid, manifest, iter_info = spec.jid, spec.manifest, spec.iter_info
     model, opt = st.model, st.opt
+    mode = policy_mode(manifest)
+    if mode == "intent":
+        reject_unsupported_intent_knobs(
+            manifest, st.demo_bank, st.demo_coef, float(manifest.get("value_anchor", 0.0) or 0.0)
+        )
     import worker.ppo.engine_paddle as engine_paddle
     import worker.ppo.np_core as ppo_np
 
@@ -1250,61 +1235,70 @@ def _paddle_ppo(st: _CoreRun) -> None:
     #: `steps_total` 那一段。
     steps_box: dict[str, int] = {}
     try:
-        _load_ppo_data(st, ppo_np)
-        agg = engine_paddle.ppo_update(
-            PaddleUpdateSpec(
-                model=model,
-                opt=opt,
-                chunks=st.chunks,
-                epochs=st.epochs_eff,
-                # `ckpt_path=None`：model/opt 已在本函数上半场按「hub 的 opt tar」恢复过；
-                # 再传一遍会让引擎按 state.json 二次 resume（那是离线盘的续跑口径）。
-                ckpt_path=None,
-                kl_coef=float(manifest["kl_coef"]),
-                ent_coef=(
-                    None if manifest.get("ent_coef") is None else float(manifest["ent_coef"])
-                ),
-                ref_model=st.ref_model,
-                kickstart_kl=st.kick_kl,
-                demo_bank=st.demo_bank,
-                demo_bc_coef=st.demo_coef,
-                demo_per_mb=st.demo_per_mb,
-                value_anchor=float(manifest.get("value_anchor", 0.0) or 0.0),
-                rng=st.rng,
-                on_epoch_done=(
-                    _cancel_at_epoch_boundary if spec.should_cancel is not None else None
-                ),
-                progress=train_b,
-                progress_head=f"job {jid}: PPO 训练中",
-                steps_out=steps_box,
-                # 判据来自装载器本身（`LazyChunks.lazy`），不重读 manifest —— 避免「说 lazy
-                # 实际 eager」的错账；eager list 没有这个属性 ⇒ False。
-                lazy=bool(getattr(st.chunks, "lazy", False)),
-                log=spec.log,
+        if mode == "intent":
+            agg = paddle_intent_update(
+                st,
+                steps_box,
+                _cancel_at_epoch_boundary if spec.should_cancel is not None else None,
             )
-        )
+        else:
+            load_ppo_data(st, ppo_np)
+            agg = engine_paddle.ppo_update(
+                PaddleUpdateSpec(
+                    model=model,
+                    opt=opt,
+                    chunks=st.chunks,
+                    epochs=st.epochs_eff,
+                    # `ckpt_path=None`：model/opt 已在本函数上半场按「hub 的 opt tar」恢复过；
+                    # 再传一遍会让引擎按 state.json 二次 resume（那是离线盘的续跑口径）。
+                    ckpt_path=None,
+                    kl_coef=float(manifest["kl_coef"]),
+                    ent_coef=(
+                        None if manifest.get("ent_coef") is None else float(manifest["ent_coef"])
+                    ),
+                    ref_model=st.ref_model,
+                    kickstart_kl=st.kick_kl,
+                    demo_bank=st.demo_bank,
+                    demo_bc_coef=st.demo_coef,
+                    demo_per_mb=st.demo_per_mb,
+                    value_anchor=float(manifest.get("value_anchor", 0.0) or 0.0),
+                    rng=st.rng,
+                    on_epoch_done=(
+                        _cancel_at_epoch_boundary if spec.should_cancel is not None else None
+                    ),
+                    progress=train_b,
+                    progress_head=f"job {jid}: PPO 训练中",
+                    steps_out=steps_box,
+                    # 逐参数 step 初值来自上半场的 opt tar；引擎**原地** +1。
+                    param_steps=st.param_steps,
+                    # 判据来自装载器本身（`LazyChunks.lazy`），不重读 manifest —— 避免「说 lazy
+                    # 实际 eager」的错账；eager list 没有这个属性 ⇒ False。
+                    lazy=bool(getattr(st.chunks, "lazy", False)),
+                    log=spec.log,
+                )
+            )
     except ProtocolError:
         raise
     except JobCancelledError:
         raise
     except Exception as e:
         raise job_body_error("grad（PPO 更新）", e) from e
-    st.ppo_sec = _ppo_done_log(jid, t_ppo, train_b, st.chunks, st.total_steps, agg)
+    st.ppo_sec = ppo_done_log(jid, time.time() - t_ppo, train_b, st.chunks, st.total_steps, agg)
     st.agg = agg
     st.steps_box = steps_box
 
 
-def _paddle_artifacts(st: _CoreRun) -> None:
+def _paddle_artifacts(st: CoreRun) -> None:
     spec = st.spec
     job_dir, manifest, blob_root = spec.job_dir, spec.manifest, spec.blob_root
     model, opt = st.model, st.opt
-    import worker.models.student_paddle as student_paddle
     import worker.ppo.checkpoint_paddle as checkpoint_paddle
     from common import torch_pickle
 
+    model_api = paddle_model_api(st)
     st.t_art = time.time()
     wj_path = job_dir / "weights.json"
-    student_paddle.save_weights_json(model, str(wj_path))
+    model_api.save_weights_json(model, str(wj_path))
     wj_raw = wj_path.read_bytes()
     _cache_produced_weights(blob_root, wj_raw, spec.log)
     wj_sent_raw = wj_raw
@@ -1332,7 +1326,8 @@ def _paddle_artifacts(st: _CoreRun) -> None:
         str(ckpt_dir),
         epochs_done=st.epochs_eff,
         steps_done=steps_total,
-        rng=st.rng,
+        # 逐参数 step（死分支参数停在载入值，不跟着 steps_done 跑）；空表 = 旧行为。
+        rng=st.rng, node_steps=st.param_steps,
     )
     opt_tar_raw = pack_opt_tar(ckpt_dir)
     _cache_blob(blob_root, hashlib.sha256(opt_tar_raw).hexdigest(), opt_tar_raw, spec.log)
@@ -1346,7 +1341,7 @@ def _paddle_artifacts(st: _CoreRun) -> None:
         # 与 torch 版 `torch.load(opt_dir / "opt.pt")` 读的是同一个文件。
         base_state = torch_pickle.load_torch_pickle((st.opt_dir / "opt.pt").read_bytes())
         sent_state = checkpoint_paddle.torch_opt_state(
-            model, opt, steps_done=steps_total, node_ref=base_state
+            model, opt, steps_done=steps_total, node_steps=st.param_steps, node_ref=base_state
         )
         if len(sent_state["state"]) != len(base_state["state"]):
             # 缺项补齐会在活优化器里留下「基准里没有的零动量节点」⇒ 回传前按基准投影掉
@@ -1388,7 +1383,7 @@ def _run_training_core_paddle(base_url: str, token: str, spec: TrainSpec) -> tup
 
     顶层零 torch/numpy/paddle 的纪律同样适用：三个框架都是**函数内**延迟 import。
     """
-    st = _CoreRun(base_url=base_url, token=token, spec=spec)
+    st = CoreRun(base_url=base_url, token=token, spec=spec)
     _paddle_model(st)
     _paddle_opt(st)
     _paddle_ref(st)

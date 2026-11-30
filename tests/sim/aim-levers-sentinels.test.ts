@@ -53,6 +53,9 @@ describe('口径源码哨兵：事件扩展（P2）', () => {
 
 describe('口径源码哨兵：训练导出器（P3）', () => {
   const roll = read('tools/sim/export-rl-rollout.ts')
+  // 2026-11-29：指标常量/回写从导出器搬到 `tools/sim/rollout-telemetry.ts`（intent 课程
+  // 共用）；导出器仍 re-export 历史 import 面 ⇒ 定义类哨兵改读新模块，接线类仍读导出器。
+  const tele = read('tools/sim/rollout-telemetry.ts')
 
   it('事件序：metrics 行在 sim.tick() 之前推，事件在 tick 之后消费', () => {
     const push = roll.indexOf('shard.metrics.push(metricsRow())')
@@ -64,8 +67,10 @@ describe('口径源码哨兵：训练导出器（P3）', () => {
   })
 
   it('回写只在打包前应用一次（applySuffixPatches），不逐 tick 应用', () => {
-    const defs = roll.match(/applySuffixPatches\(/g) ?? []
-    expect(defs.length).toBe(2) // 1 定义 + 1 调用
+    expect(tele).toContain('export function applySuffixPatches')
+    // 带实参的调用只允许一次（import / re-export 不算）
+    const calls = roll.match(/applySuffixPatches\(shard\.metrics, patches\)/g) ?? []
+    expect(calls.length).toBe(1)
     const apply = roll.indexOf('applySuffixPatches(shard.metrics, patches)')
     const score = roll.indexOf('const scored = scoreRun(')
     expect(apply).toBeGreaterThan(-1)
@@ -73,7 +78,7 @@ describe('口径源码哨兵：训练导出器（P3）', () => {
   })
 
   it('METRICS_VERSION = 18（v15 wallPressTicks + v16 pickupDist BFS + v17 baseIntruderTicks + v18 环内事件流）', () => {
-    expect(roll).toContain('export const METRICS_VERSION = 18')
+    expect(tele).toContain('export const METRICS_VERSION = 18')
   })
 
   it('metrics v11：bulletOwnerId 接线（3 处 push，且写在 bulletId 之后）', () => {
@@ -103,7 +108,7 @@ describe('口径源码哨兵：训练导出器（P3）', () => {
   })
 
   it('raw-only 名单有「仅审计，不得定价」注记（§3.6）', () => {
-    expect(roll).toContain('仅审计，不得定价')
+    expect(tele).toContain('仅审计，不得定价')
     expect(read('nn-training/biz/reward_library.py')).toContain('仅审计不得定价')
   })
 })

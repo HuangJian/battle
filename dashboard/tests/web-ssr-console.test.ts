@@ -125,8 +125,9 @@ describe('console SSR renderConsolePage', () => {
     expect(dom).toContain('>日志</span>')
     const cardsSrc = readFileSync('src/web/app/panels/ComponentCards.tsx', 'utf8')
     expect(cardsSrc).toContain('aria-label={`日志 ${c.label}`}')
-    // exited ⚠ + running ≡ = 恰好两处；少一处即某个分支被拆掉。
-    expect(cardsSrc.match(/href=\{logHref\}/g)?.length).toBe(2)
+    // exited ⚠ + running ≡ + 未接管 ≡（plan/dashboard-orphan-adoption：孤儿实例的日志正是
+    // 人要读的东西，那一支也得能去自己的日志页）= 恰好三处；少一处即某个分支被拆掉。
+    expect(cardsSrc.match(/href=\{logHref\}/g)?.length).toBe(3)
     // 退役的面板不得复活（它的唯一产物是这些）：
     expect(dom).not.toContain('日志 →')
     expect(dom).not.toContain('tc-preset')

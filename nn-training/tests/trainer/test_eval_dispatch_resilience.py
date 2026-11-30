@@ -1998,7 +1998,12 @@ def test_two_eval_rounds_share_dispatch_round_robin(tmp_path, monkeypatch) -> No
         release.set()
         ta.join(timeout=30.0)
         tb.join(timeout=30.0)
-        assert not ta.is_alive() and not tb.is_alive(), "两轮没有都收口"
+        # 判据 = **两轮都交回了结果**（`out` 的键只在 `play()` 返回后才出现），不是线程
+        # 存活标志：2026-11-30 全量门禁在满载机器上把「慢」读成了「没收口」——`it7` 那轮
+        # 还在跑、`it8` 已 DONE，于是 `is_alive()` 直接红而看不出是谁慢。改判状态之后
+        # 失败信息自带「哪一轮没回来」（本文件其余用例早已按事件驱动改过，见
+        # `test_gate_pings_nodes_in_parallel` 的 2026-09-24 同款修法）。
+        assert set(out) == {"a", "b"}, f"两轮没有都收口：{sorted(out)}（order={order}）"
     finally:
         release.set()
     # 唯一任务按轮轮转：A,B,A,B —— B 的第一局严格早于 A 的最后一局 = B 没等 A 收工。

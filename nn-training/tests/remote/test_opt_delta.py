@@ -250,3 +250,30 @@ def test_rebuilt_state_loads_into_a_fresh_adam() -> None:
     step = opt.state_dict()["state"][pid]["step"]
     assert step.dim() == 0
     assert torch.equal(step, new["state"][pid]["step"])
+
+
+# ───────── ⑧ 整节点缺失 = 本段没碰过它（Paddle 死参数，2026-11-30 it194/195） ─────────
+
+
+def test_missing_whole_node_keeps_base_value() -> None:
+    """★ 现场：Paddle 的累加器**永不认领死参数** ⇒ 它回写的 delta 天然缺那 8 个参数的节点.
+
+    （`hier-option-3x4` it195 / `hier-option-def` it194 报的 `delta 缺 state.36.step`）。
+    缺**整个**参数节点 = 本段没碰过它 ⇒ 按基准原样保留；旧行为是整份拒收 ⇒ 两课连败 5 次 ABORT。
+    """
+    base, new = _state(1), _state(2)
+    del new["state"]["2"]  # 参数 2 本段没走过（死分支）
+    got = od.apply_opt_delta(base, _pack(base, new), expect_base_sha=BASE_SHA)
+    assert set(got["state"]) == {"0", "1", "2"}
+    assert torch.equal(got["state"]["2"]["step"], base["state"]["2"]["step"])
+    assert torch.equal(got["state"]["2"]["exp_avg"], base["state"]["2"]["exp_avg"])
+    # 基准对象不被污染（`sanitize_adam_sq` 会 in-place 改 leaf）
+    assert torch.equal(base["state"]["2"]["exp_avg"], base["state"]["2"]["exp_avg"])
+
+
+def test_missing_half_node_is_still_rejected() -> None:
+    """放宽只到「整节点」：半截缺 = 截断/坏件，静默保留基准会把坏件当成功。"""
+    with pytest.raises(ProtocolError, match="半截"):
+        od._assert_missing_are_whole_nodes(["state.2.step", "state.2.exp_avg"])
+    with pytest.raises(ProtocolError, match="不是 opt state 的节点项"):
+        od._assert_missing_are_whole_nodes(["param_groups.0.eps"])

@@ -37,26 +37,41 @@ if _ilu.find_spec("common") is None:
 from common.cli import house_parser, run_main
 from common.schema import BOARD, OBS_CHANNELS, SCALAR_DIM
 from worker.models.arch_meta import NetSpec
+
+# 维度常量 SSOT 已搬到框架无关的 `worker.models.intent_arch`（Paddle twin 共用）；
+# 本模块保留同名 import，历史 `from worker.models.intent_net import INTENT_DIM` 不变。
+from worker.models.intent_arch import (
+    ANCHOR_HEAD_DIM,
+    ENEMY_HEAD_DIM,
+    INJECT_DIM,
+    INTENT_DIM,
+)
 from worker.models.student import StudentNet
 
 # 仓库根（models/ 上溯 3 层；2026-09-08 双 tmp 统一：相对 tmp/ 一律锚定仓库根 tmp/）
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-INTENT_DIM = 8
-ENEMY_HEAD_DIM = 5  # none + e0..e3
-ANCHOR_HEAD_DIM = 16  # role 槽位（vocab.ANCHOR_ROLE_IDS）
-INJECT_DIM = 9  # one-hot(8) + duration(1)
-
 
 class IntentNet(StudentNet):
-    """StudentNet 主干 + 三意图头（+可选 value 头，M8）。"""
+    """StudentNet 主干 + 意图头（+可选 value 头，M8）。
 
-    def __init__(self, spec: NetSpec, inject: bool = False, with_value: bool = False):
+    `intent_dim` 默认 8（现役 intent 线）；P′-4a 的 option 线用 6
+    （3 option × 2 pathMode 的联合槽位）。注入维 = intent_dim + 1。
+    """
+
+    def __init__(
+        self,
+        spec: NetSpec,
+        inject: bool = False,
+        with_value: bool = False,
+        intent_dim: int = INTENT_DIM,
+    ):
         self.inject = inject
-        self.inject_dim = INJECT_DIM
+        self.intent_dim = intent_dim
+        self.inject_dim = intent_dim + 1
         super().__init__(spec)
-        head_in = self.head_hidden + INJECT_DIM  # 137
-        self.intent_head = nn.Linear(head_in, INTENT_DIM)
+        head_in = self.head_hidden + self.inject_dim
+        self.intent_head = nn.Linear(head_in, intent_dim)
         self.enemy_head = nn.Linear(head_in, ENEMY_HEAD_DIM)
         self.anchor_head = nn.Linear(head_in, ANCHOR_HEAD_DIM)
         self.value_head = nn.Linear(head_in, 1) if with_value else None
@@ -95,16 +110,16 @@ class IntentNet(StudentNet):
         d.update(
             {
                 "kind": "intent",
-                "intentDim": INTENT_DIM,
+                "intentDim": self.intent_dim,
                 "enemyDim": ENEMY_HEAD_DIM,
                 "anchorDim": ANCHOR_HEAD_DIM,
-                "injectDim": INJECT_DIM,
+                "injectDim": self.inject_dim,
             }
         )
         return d
 
 
-def export_intent_weights(model: IntentNet, out_path: str) -> None:
+def export_intent_weights(model: torch.nn.Module, out_path: str) -> None:
     """weights_io 同构 JSON 导出（预注册 #8 校验内置）。
 
     stem/blocks/fc 键与 StudentNet 完全同名同 shape（迁移可复用既有 bc 权重做
@@ -149,6 +164,7 @@ def build_intent_model(meta: dict, params: dict) -> IntentNet:
             head_hidden=arch.get("head_hidden", 128),
         ),
         inject=True,
+        intent_dim=int(arch.get("intentDim", INTENT_DIM)),
     )
     model.load_state_dict(params, strict=False)
     model.eval()

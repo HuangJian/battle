@@ -231,6 +231,141 @@ def write_run_start(jsonl_path: Path, args, rotate_seed: int) -> dict:
     )
 
 
+# ------------------------------------------------- corpus_fmt_switch（切换锚）
+#
+# plan/intent-replay-corpus.plan.md §5/P2：两课**不重开**、在现有 `out`/`traj` 上原地把
+# 语料运输形态从 full 切到 replay ⇒ 同一本账本里出现「形态断代」。断代必须落盘，否则
+# 「it194 前后能不能相减」只能靠人记着（§15.5 的豁免理由也只在计划散文里）。
+
+@dataclass(frozen=True)
+class CorpusFmtState:
+    """账本尾部的语料形态事实（`scan_corpus_fmt` 的返回值）。
+
+    `fmt` = 最后一次**生效**的形态（`corpus_fmt_switch.to`；`None` = 不知道）。
+    `trained` = 账本里有没有 `iteration` —— 有 ⇒ 已经有语料进过 PPO，此刻换形态才是
+    **断代**（切换前后读数不可直接相减）；没有 ⇒ 新纪元，没有断代可记。
+    """
+
+    fmt: str | None = None
+    trained: bool = False
+
+
+#: 回读账本尾部时的窗口（先 64 KiB，不够翻倍；上限 4 MiB）。
+#: 为什么不整份读：账本按轮追加、几百轮可达数 MB，而锚点总是写在尾部附近（轮边界写、
+#: 每轮至多一条）。窗口不够就翻倍重读——病态情况下最多读 4 MiB 就放弃（返回默认值）。
+_TAIL_CHUNK_BYTES = 64 * 1024
+_TAIL_MAX_BYTES = 4 * 1024 * 1024
+
+
+def scan_corpus_fmt(jsonl_path: Path) -> CorpusFmtState:
+    """从账本**尾部**读回「最后一次生效的语料形态」+「有没有跑过轮」。
+
+    为什么需要它：`_resolve_corpus_fmt` 每轮重算 `args.corpus_fmt`，进程重启后内存里的
+    「上一轮是什么形态」就丢了。而锚点最要紧的一次恰恰是**重启时切换**（旧课程 ABORT 在
+    it194、重启换成 replay）——那一轮若不记，账本里就永远没有这条断代。
+
+    只认 `corpus_fmt_switch` 事件，**不认** `run_start.args.corpus_fmt`：后者记的是
+    「启动时的请求值」，它可能被同机降级或被上一轮的全局档改写过，拿它冒充「上一轮实际
+    用的形态」会在最需要锚点的地方静默漏记（错记成没变 ⇒ 一行都不写）。宁可返回 None
+    （= 不知道）让调用方记 `from: null`，也不猜。
+
+    失败面一律默认值：账本读不动/行半截/值不在白名单都不该阻断训练主链。
+    """
+    want = ("full", "replay")
+    fmt: str | None = None
+    trained = False
+    found_fmt = False
+    size = _TAIL_CHUNK_BYTES
+    while True:
+        try:
+            total = jsonl_path.stat().st_size
+        except OSError:
+            return CorpusFmtState()
+        start = max(0, total - size)
+        try:
+            with open(jsonl_path, "rb") as f:
+                f.seek(start)
+                raw = f.read()
+        except OSError:
+            return CorpusFmtState()
+        for chunk in reversed(raw.split(b"\n")):
+            if not chunk.strip():
+                continue
+            try:
+                rec = json.loads(chunk)
+            except (ValueError, UnicodeDecodeError):
+                continue  # 半截行（本轮正在写）/ 坏行：跳过，继续往前找
+            if not isinstance(rec, dict):
+                continue
+            name = rec.get("event")
+            if name == "iteration":
+                trained = True
+            elif name == "corpus_fmt_switch" and not found_fmt:
+                found_fmt = True
+                to = str(rec.get("to") or "")
+                fmt = to if to in want else None
+            if found_fmt and trained:
+                return CorpusFmtState(fmt=fmt, trained=trained)
+        if start == 0 or size >= _TAIL_MAX_BYTES:
+            return CorpusFmtState(fmt=fmt, trained=trained)
+        size = min(size * 2, _TAIL_MAX_BYTES)
+
+
+@dataclass(frozen=True)
+class CorpusFmtSwitch:
+    """`write_corpus_fmt_switch` 的旋钮袋（P0-3 同款：9 参 → 一个对象）。"""
+
+    jsonl_path: Path
+    it: int
+    prev: str | None
+    want: str
+    why: str
+    mode: str = ""
+    collect: str = ""
+    course_fp: str | None = None
+    corpus_fp: str | None = None
+
+
+def write_corpus_fmt_switch(spec: CorpusFmtSwitch) -> dict:
+    """`corpus_fmt_switch` 事件：**语料运输形态变了**（plan §5/P2 的切换锚）。
+
+    写入时机 = 形态**真的变了**的那一轮边界（含「进程重启且与账本末次不同」）：
+    `from` 是上一轮实际生效的值，`to` 是本轮即将生效的值。没变就一行都不写
+    （普通课程/普通轮的事件流逐字节不变）。
+
+    `from: null` = **不知道**上一轮是什么（旧账本里还没有任何锚点，例如本 plan 上线前
+    跑的 it194）。这不是噪声：它标记的正是「从这一轮起形态是 to」，后面的审计要的就是
+    这个位置；凭空补一个 `from: "full"` 反而是在账本里写推测。
+
+    `why` 是 ASCII 枚举，三档：
+      * `global` —— 控制台全局档（`rl.corpus_fmt_mode`）压过课程请求；
+      * `same_machine` —— 同机腿（`rollout_src=node` / `--export-bundle`）强制回 full；
+      * `course` —— 课程/CLI 自己声明变了（或重启后无从比较，见 `from: null`）。
+
+    `payload_sha` 为什么不在这里：本事件写在**轮边界**，这一刻本轮的 payload 还不存在
+    （它在发布阶段才打包），上一轮的也没有留在内存里。冒充一个哈希必然与 hub 上的
+    manifest 打架。真实字节身份与体积在**每轮**的 `manifest.payload_sha256`（hub）
+    与 `iteration.wire.payload_bytes`（账本）里，本锚点只负责「哪一轮起换了形态」。
+    `corpus_fp` / `course_fp` 照旧带上——它们是语料血缘（切换前后**应当相同**，相同才
+    说明换的只是运输形态，这正是 C1 的立场）。
+    """
+    return write_event(
+        spec.jsonl_path,
+        {
+            "event": "corpus_fmt_switch",
+            "iter": spec.it,
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "from": spec.prev,
+            "to": spec.want,
+            "why": spec.why,
+            "mode": spec.mode,
+            "collect": spec.collect,
+            "course_fp": spec.course_fp,
+            "corpus_fp": spec.corpus_fp,
+        },
+    )
+
+
 def write_iteration(jsonl_path: Path, args, it: int, report: dict, m: dict) -> dict:
     """iteration 事件（字段契约与旧 trainer/loop.py 内联写入逐字节一致）。
 

@@ -446,6 +446,22 @@ def eval_extra_fields(manifest: dict | None) -> dict:
     return out
 
 
+def eval_arm_fields(manifest: dict | None) -> dict:
+    """实验臂身份（2026-11-29 intent_target）：仅 manifest 带键时透传。
+
+    `targetMode` / `optionTelemetry` 只由 hier-option 评估报告写；旧策略的 manifest
+    没有这两个键 ⇒ 旧行逐字节不变。optionTelemetry 是诊断对象，原样过桥（不拆列）。
+    """
+    out: dict = {}
+    if not manifest:
+        return out
+    if manifest.get("targetMode"):
+        out["targetMode"] = manifest["targetMode"]
+    if manifest.get("optionTelemetry"):
+        out["optionTelemetry"] = manifest["optionTelemetry"]
+    return out
+
+
 def eval_metric_fields(manifest: dict | None) -> dict:
     """**metrics 族的唯一聚合入口** = extra ∪ v8 ∪ v9 ∪ v10 ∪ v11 ∪ v12 ∪ v13 ∪ mechanism。
 
@@ -467,6 +483,7 @@ def eval_metric_fields(manifest: dict | None) -> dict:
         eval_v12_fields,
         eval_v13_fields,
         eval_mechanism_fields,
+        eval_arm_fields,
     ):
         out.update(fn(manifest))
     return out

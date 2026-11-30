@@ -104,6 +104,13 @@ export function selfNodeSpec(cfg: RlConfig): ProcSpec {
 
 export const HUB_SERVER_ENTRY = 'nn-training/hub/server.py'
 
+/** 共享 hub 的日志（`tmp/hub-server.out`）。**单一来源**：spawn 写它、接管（`stack/hub.ts::adoptHubServer`）
+ *  写账本也写它——两处各拼一份路径，接管后的日志入口就会指向另一个文件。 */
+export const HUB_SERVER_LOG = path.join(LOG_DIR, 'hub-server.out')
+
+/** 共享 trainer 的日志（`tmp/trainer-cluster.log`；同上，供接管路径写账本）。 */
+export const TRAINER_SERVE_LOG = path.join(LOG_DIR, 'trainer-cluster.log')
+
 /** hub 的**实现文件**（`nn-training/hub/*.py`，仓库相对 posix 路径，排序）。
  *
  *  为什么哨兵必须跟着实现走（2026-09-24 S4 第十六刀）：hub 的代码在三次拆分（路由混入 / 状态类 /
@@ -193,7 +200,7 @@ export function hubServerSpec(cfg: RlConfig): ProcSpec {
       PYTHONPATH: sitePackages ? `${NN_TRAINING}${path.delimiter}${sitePackages}` : NN_TRAINING,
     },
     // 共享实例 ⇒ 日志也唯一（不再 per-course；与 api 侧 resolver 两半同步）
-    log: path.join(LOG_DIR, 'hub-server.out'),
+    log: HUB_SERVER_LOG,
     healthy: () => httpOk(`http://127.0.0.1:${port}/ping`, cfg.rl.remote_token),
     // 就绪归属：旧僵尸 hub 可能替新进程答 /ping（新实例被双监听守卫拒绝后秒退），
     // 那样账本会记新 pid 而实际服务的是旧进程（2026-09-17 事故相位）。
@@ -533,7 +540,7 @@ export function trainerServeSpec(
     //  trainer 连续两次「启动即退出」，而 hub/其余组件无恙——它们要么只用 stdlib，要么本就带了
     //  这一项）。与 localWorker / trainingLoop / BC spec 同规。
     env: { PYTHONPATH: `${venv.sitePackages}${path.delimiter}${NN_TRAINING}` },
-    log: path.join(LOG_DIR, 'trainer-cluster.log'),
+    log: TRAINER_SERVE_LOG,
     // ★ 2026-10-17（plan/single-resident-trainer §2，S2）：判据从「存活即健康」改成
     //   「存活 ∧ 心跳不陈旧」——serve 是单线程轮转，卡死时进程还在（旧判据照绿）。
     //   `heartbeatAlive` 里的三条「不判死」：pid 对不上（冒烟预演占同一槽）/ 文件缺失 /

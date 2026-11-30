@@ -131,3 +131,51 @@ def test_engine_epoch_derives_from_ssot_codehash() -> None:
     assert common.codehash.check_code_hash({}, ch) is not None
     assert common.codehash.check_code_hash({"codeHash": "0" * 64}, ch) is not None
     assert not hasattr(common.distribution, "check_engine_epoch")
+
+
+def test_m1_game_row_uses_shared_eval_row_with_full_metrics() -> None:
+    """第二道白名单已删：eval-course 产出的 v8–v14 指标必须原样进账本。
+
+    2026-11-29 事故：m1_game_row 把 20+ 列硬写成 None，idleTicks/wallPressTicks
+    在 dashboard 永远显示 —。本例锁住「委托 eval_row」这条唯一路径。
+    """
+    g = {
+        "stage": 2000,
+        "seed": 2000000001,
+        "outcome": "stage_clear",
+        "win": True,
+        "cleared": True,
+        "ticks": 3000,
+        "kills": 20,
+        "playerHits": 4,
+        "enemyHits": 25,
+        "playerDamageTaken": 123,
+        "stuckTicks": 9,
+        "idleTicks": 456,
+        "wallPressTicks": 78,
+        "aliveTicks": 2900,
+        "stopTicks": 200,
+        "fireHeldTicks": 500,
+        "threatTicks": 33,
+        "dangerTicks": 11,
+        "baseIntruderTicks": 7,
+        "playerHpRatio": 0.6,
+        "score": 0.7,
+        "elapsedSec": 12.5,
+        "optionTelemetry": {"replans": 3},
+    }
+    r = m1_game_row(
+        g, it=5, wver16="ab" * 8, policy="hier-option", target_mode="defense"
+    )
+    assert r["event"] == "eval" and r["iter"] == 5
+    assert r["stage"] == 2000 and r["seed"] == 2000000001
+    assert r["policy"] == "hier-option" and r["node"] == "m1"
+    for key in (
+        "playerHits", "enemyHits", "playerDamageTaken", "stuckTicks",
+        "idleTicks", "wallPressTicks", "aliveTicks", "stopTicks", "fireHeldTicks",
+        "threatTicks", "dangerTicks", "baseIntruderTicks", "playerHpRatio",
+        "score", "elapsedSec",
+    ):
+        assert r[key] == g[key], key
+    assert r["targetMode"] == "defense"
+    assert r["optionTelemetry"] == {"replans": 3}

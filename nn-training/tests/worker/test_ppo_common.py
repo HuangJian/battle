@@ -64,6 +64,25 @@ def test_cat_logprob_entropy() -> None:
     assert bool(torch.isclose(ent, manual).item()), "cat_entropy 与手算一致"
 
 
+def test_densify_opt_state_covers_untrained_params() -> None:
+    """warmup 冻结过的参数也要有零 Adam 节点（否则下一轮 opt delta 基准缺 `state.N.step`）。"""
+    import torch.nn as nn
+
+    model = nn.Linear(4, 2)
+    opt = torch.optim.Adam(model.parameters(), lr=0.1)
+    assert len(opt.state) == 0
+
+    created = ppo_common.densify_opt_state(opt)
+
+    assert created == 2 and len(opt.state) == 2
+    for st in opt.state.values():
+        assert float(st["step"]) == 0.0
+        assert float(st["exp_avg"].abs().sum()) == 0.0
+        assert float(st["exp_avg_sq"].abs().sum()) == 0.0
+    # 载入稠密 state 不炸（Adam 首次见梯度时本来就建同样的零节点）
+    torch.optim.Adam(model.parameters(), lr=0.1).load_state_dict(opt.state_dict())
+
+
 def test_ppo_save_load(tmp_path: Path) -> None:
     import torch.nn as nn
 

@@ -26,10 +26,14 @@
 > **2026-11-22 合并说明**：origin 侧新增的 §287（导出段长不再有上界）/§288（plan 重放不再白等）
 > 按先例**保号**；本地同号的十六节（P0-3 第三十四~四十九刀）改号为 **§289–§304**，全文与
 > `DECISIONS.md`、`docs/nn.progress.md`、`plan/`、`python.refactor.md` 里的引用同步跟改。
+>
+> **2026-11-30 合并说明**：origin 侧新增的 §396（Paddle 载入 torch opt）/§397（intent replay 语料）
+> 按先例**保号**；本地同号的 76 节（§396–§471：P0-1 第六~十四刀、P0-8 第九~五十五刀 等）改号为
+> **§398–§473**，全文与 `DECISIONS.md`、`docs/nn.progress.md`、`plan/`、`python.refactor.md` 里的引用同步跟改。
 
 ---
 
-## §471 P0-8 第五十五刀：多课程锁测试退出私有 import（2026-11-30）
+## §473 P0-8 第五十五刀：多课程锁测试退出私有 import（2026-11-30）
 
 `trainer.run_rl` 的共享锁薄壳 `_acquire_run_rl_lock` / `_cleanup_run_rl_lock` 公开改名为
 `acquire_run_rl_lock` / `cleanup_run_rl_lock`；`loop_serve` / `once_shot` / `run_bc` 的全部
@@ -42,7 +46,7 @@
 **407/92** 不变。完整 Python 门禁（74s）、根 check（28s）与 build（2s）均通过。下一刀继续清理
 剩余私有 import。
 
-## §470 P0-8 第五十四刀：退役离线腿与角色路由退出私有 import（2026-11-30）
+## §472 P0-8 第五十四刀：退役离线腿与角色路由退出私有 import（2026-11-30）
 
 `test_role_routing` 的 store/queue 构造改走既有公开 `make_job_store` / `make_hub_queue`，
 并删除两个私有类型注解；`test_offline_leg_retired` 同步改用公开工厂，不再跨测试导入
@@ -55,7 +59,7 @@
 2→0 与 4→0；monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。完整 Python 门禁（51s）、根 check（16s）与 build（1s）均通过。下一刀继续清理
 剩余私有 import。
 
-## §469 P0-8 第五十三刀：错误上报测试退出私有 import（2026-11-30）
+## §471 P0-8 第五十三刀：错误上报测试退出私有 import（2026-11-30）
 
 `test_error_report` 不再从另一个测试私有导入 `_job` / `_patch_hub` / `_run_loop`：三个纯
 worker-loop 夹具原样搬进公开 `tests/helpers/worker_loop_fixtures.py`，转正为 `job` /
@@ -69,7 +73,7 @@ worker-loop 夹具原样搬进公开 `tests/helpers/worker_loop_fixtures.py`，�
 搬家，monkeypatch 总数仍 **2,126**，非零文件数 **263→264**；私有属性赋值 **407/92** 不变。完整 Python 门禁（50s）、根 check（16s）与 build（1s）均通过。
 下一刀继续按公开端口或共享 helper 清理剩余私有 import。
 
-## §468 P0-8 第五十二刀：共享代码快照测试退出私有 import（2026-11-30）
+## §470 P0-8 第五十二刀：共享代码快照测试退出私有 import（2026-11-30）
 
 `test_shared_code_snapshot` 的 `_JobStore` / `_HubQueue` 构造改走既有公开工厂
 `make_job_store` / `make_hub_queue`；两处函数内跨测试导入的 `_Probe` 原样搬进零私有 import 的
@@ -88,7 +92,7 @@ Probe 除类名与基类写法外 AST 完全一致；两个消费测试的测试
 `2126/262` 文件数有误，基线 JSON 一直准确。下一刀审计 `tests/remote/test_error_report.py`
 的三条跨测试夹具 import 与函数内 `_HubQueue` import。
 
-## §467 P0-8 第五十一刀：round-context 夹具退出私有 import（2026-11-30）
+## §469 P0-8 第五十一刀：round-context 夹具退出私有 import（2026-11-30）
 
 `test_round_ctx` 从 `test_rollout_scratch` 私有导入的假本地盘、快轮询、桩 spec、job 目录与
 单候选五个夹具，连同 `_STUB` 一起搬进零私有 import 的
@@ -104,7 +108,7 @@ G21 与转发活性 **9 passed**，Ruff/mypy 通过。G21 私有 import **209/11
 209/116→204/115（基线 JSON 本来就准确）。完整 Python 门禁（51s）、根 check（16s）与
 build（1s）均通过。下一刀审计 `tests/hub/test_shared_code_snapshot.py` 的四条私有 import。
 
-## §466 P0-8 第五十刀：bundle 测试退出私有 import（2026-11-30）
+## §468 P0-8 第五十刀：bundle 测试退出私有 import（2026-11-30）
 
 `test_bundle` 的五条私有 import 对应五个真实生产边界：`bundle.replace_when_released`、
 `download.resolve_blob` 与 `plan_handoff` 的 `seed_demo_blob_cache` /
@@ -119,7 +123,7 @@ mypy 通过。G21 私有 import **214/116→209/116**，`test_bundle.py` 5→0�
 门禁（50s）、根 check（16s）与 build（1s）均通过。下一刀审计
 `tests/remote/test_round_ctx.py` 的五条私有 import。
 
-## §465 P0-8 第四十九刀：shard 写入夹具退出跨测试私有 import（2026-11-30）
+## §467 P0-8 第四十九刀：shard 写入夹具退出跨测试私有 import（2026-11-30）
 
 `test_remote_ppo._write_shard` 原样搬进零私有 import 的 `tests/helpers/ppo_fixtures.py` 并转正为
 `write_shard`；`test_remote_ppo` 的十二处调用与 `test_job_fail_report` 的唯一跨测试消费同步
@@ -132,7 +136,7 @@ mypy 通过。G21 私有 import **214/116→209/116**，`test_bundle.py` 5→0�
 **407/92** 不变，G21 **6 passed**；完整 Python 门禁（50s）、根 check（17s）与 build（1s）
 均通过。下一刀审计 `tests/remote/test_bundle.py` 的五条私有 import。
 
-## §464 P0-8 第四十八刀：hub 共享夹具与 loopback 判据公开化（2026-11-30）
+## §466 P0-8 第四十八刀：hub 共享夹具与 loopback 判据公开化（2026-11-30）
 
 `hub.auth._is_loopback` 转正为 `is_loopback`，`http_face` 的四处判据与 `hub.server` 门面同步
 改名；`127/8`、`::1`、IPv4-mapped loopback 与 `localhost` 的识别，以及 loopback 鉴权失败
@@ -150,7 +154,7 @@ import 减少 15 条，`test_hub_auth_d9_order` / `test_hub_jobs_next_claimed` /
 G21 **6 passed** 通过；完整 Python 门禁（69s）、根 check（29s）与 build（0s）均通过。
 下一刀处理 `test_job_fail_report` 剩余的 `_write_shard` 跨测试 import。
 
-## §463 P0-8 第四十七刀：云评估编排函数公开化（2026-11-30）
+## §465 P0-8 第四十七刀：云评估编排函数公开化（2026-11-30）
 
 `plan_handoff._setup_cloud_eval` / `plan_run._maybe_cloud_eval` / `plan_run._close_eval` 改为
 `setup_cloud_eval` / `maybe_cloud_eval` / `close_eval`，函数体与三个段末收线调用时序不变；
@@ -172,7 +176,7 @@ helper —— 只是转移 G21 债务；③ 在 `run_loop` 新增公开转发 �
 
 ---
 
-## §462 P0-8 第四十六刀：多课程 hub 构造与 push 夹具公开化（2026-11-30）
+## §464 P0-8 第四十六刀：多课程 hub 构造与 push 夹具公开化（2026-11-30）
 
 `hub.queue.make_hub_queue` 成为多课程调度面的公开构造边界，只接收课程表与显式顺序，
 原样委托 `_HubQueue`；锁、课程表、worker 板、派发状态与 hold 同步仍由原构造链负责。
@@ -194,7 +198,7 @@ mypy（4 文件）通过；完整 Python 门禁通过（77s），根 `bun run ch
 
 ---
 
-## §461 P0-8 第四十五刀：offline-deliver 共享夹具退出私有 import（2026-11-30）
+## §463 P0-8 第四十五刀：offline-deliver 共享夹具退出私有 import（2026-11-30）
 
 `hub.store.make_job_store` 成为磁盘任务库的公开构造边界；`remote.deliver_worker.write_status`
 接管原私有状态写入函数，三处生产调用与消费测试同步转正，不留兼容别名。共享
@@ -220,7 +224,7 @@ e2e **3 passed**，改动文件 Ruff 与 mypy（12 文件）通过，完整 Pyth
 
 ---
 
-## §460 P0-8 第四十四刀：intent-probe 数据与训练接缝公开化（2026-11-30）
+## §462 P0-8 第四十四刀：intent-probe 数据与训练接缝公开化（2026-11-30）
 
 `worker.train.intent_probe` 的 `_Split` / `_TrainSet` 转为公开 `Split` / `TrainSet`，
 `_index_shards` / `_load_split` / `_inject_features` / `_sample_train` / `_fit` /
@@ -237,7 +241,7 @@ Ruff 与 mypy 通过，完整 Python 门禁通过（82s），根 `bun run check`
 
 ---
 
-## §459 P0-8 第四十三刀：TS 运行时落地接缝公开化（2026-11-30）
+## §461 P0-8 第四十三刀：TS 运行时落地接缝公开化（2026-11-30）
 
 `remote.download._ensure_ts_code` 改名为公开 `ensure_ts_code`，`remote.worker` 保留同对象显式转发，
 `remote.job_shell.run_iter_phase` 直接消费公开名；`__all__`、下载簇结构守卫与 P0-3 spec 形状表同步
@@ -256,7 +260,7 @@ mypy 通过。首轮完整 Python 门禁因生成物与分片漂移红 1 条，�
 
 ---
 
-## §458 P0-8 第四十二刀：发布与 push 夹具退出私有 import（2026-11-30）
+## §460 P0-8 第四十二刀：发布与 push 夹具退出私有 import（2026-11-30）
 
 `test_role_routing` / `test_push_priority_dispatch` 不再从其它测试模块导入 `_publish`、
 `_publish_iter`、`_pump`、`_wait_until` 和 `_workers_with`。run/iter/push 三类确定性发布夹具
@@ -278,7 +282,7 @@ import 带进零基线新文件，只是换账本。`test_role_routing` 自己�
 
 ---
 
-## §457 P0-8 第四十一刀：共享测试夹具退出私有 import（2026-11-30）
+## §459 P0-8 第四十一刀：共享测试夹具退出私有 import（2026-11-30）
 
 `test_log_diet` 与 `test_remote_iter` 不再互相 import 测试模块里的 `_kick_chunks`、
 `_kick_models`、`_STUB_HANG`、`_STUB_FLAKY`、`_one_game_spec` 和 `_ts_zip`：纯夹具搬进
@@ -301,7 +305,7 @@ import 簇（含 `_publish_iter`）。
 
 ---
 
-## §456 P0-8 第四十刀：全量白盒写入面冻结为 G21（2026-11-30）
+## §458 P0-8 第四十刀：全量白盒写入面冻结为 G21（2026-11-30）
 
 P0-8 此前只有 G19 冻结「`monkeypatch` 打私有名」，公开名 patch、直接私有属性赋值与私有 import
 仍可无成本增长。新增 `tests/test_whitebox_mutation_budget.py`，基于同一份 AST 同时统计三类真实写入：
@@ -321,7 +325,7 @@ P0-8 此前只有 G19 冻结「`monkeypatch` 打私有名」，公开名 patch�
 
 ---
 
-## §455 P0-2 第五十五刀：wave2-judge 报告入口按报表段拆分（2026-11-30）
+## §457 P0-2 第五十五刀：wave2-judge 报告入口按报表段拆分（2026-11-30）
 
 `tools/wave2_judge.py::main` 原为 189 行，是全仓最后一个 >150 行函数。现将剂量-响应、§11
 逐条阈值、止损诊断与独立日常复现四段分别搬进 `_print_dose_response`（20）、`_print_guardrails`
@@ -343,7 +347,7 @@ P0-8 此前只有 G19 冻结「`monkeypatch` 打私有名」，公开名 patch�
 
 ---
 
-## §454 P0-2 第五十四刀：tpu-probe 报告入口按探针阶段拆分（2026-11-30）
+## §456 P0-2 第五十四刀：tpu-probe 报告入口按探针阶段拆分（2026-11-30）
 
 `tools/tpu-probe.py::main` 原为 183 行，把参数、设备横幅、A/B/C/D 四段计时、汇总、优化效果与
 TPU 判据揉成一条流程。现用 `_ProbeRun` 收本轮共享参数、backend、固定 chunks、RNG、case 读数与
@@ -366,7 +370,7 @@ torch seed 0 的位置、全部 stdout 格式与 CPU/GPU 判据阈值保留。`t
 
 ---
 
-## §453 P0-2 第五十三刀：lever-scan 报告入口按报表阶段拆分（2026-11-30）
+## §455 P0-2 第五十三刀：lever-scan 报告入口按报表阶段拆分（2026-11-30）
 
 `tools/lever_scan.py::main` 原为 164 行，把权重定位、台账载入、§1–§10 报表与 c05 课程趋势
 揉成一条长流程。现用 frozen `_LeverScanData` 收各臂行、未知权重计数与定位问题，拆出载入（15）、
@@ -390,7 +394,7 @@ Python 门禁通过（70s）。
 
 ----
 
-## §452 P0-2 第五十二刀：spatial-probe 评估入口按数据与探针阶段拆分（2026-11-30）
+## §454 P0-2 第五十二刀：spatial-probe 评估入口按数据与探针阶段拆分（2026-11-30）
 
 `tools/spatial-probe.py::main` 原为 158 行，把 dump 载入、trunk 批处理、标签与局级切分、四组探针
 和读数落盘揉成一条长流程。现用 frozen `_SpatialProbeSpec` 收四个 CLI 字段，`_SpatialProbeData`
@@ -413,7 +417,7 @@ Python 门禁通过（70s）。
 
 ---
 
-## §451 P0-2 第五十一刀：bootstrap 主入口按环境搭建阶段拆分（2026-11-30）
+## §453 P0-2 第五十一刀：bootstrap 主入口按环境搭建阶段拆分（2026-11-30）
 
 `tools/bootstrap.py::main` 原为 153 行，把 CLI、体检、venv 重建、uv 准备、依赖同步、torch 自愈与
 机器档案揉成一条长流程。现用 frozen `_BootstrapSpec` 收五个 CLI 字段，拆成参数解析（17）、
@@ -433,7 +437,7 @@ check 两态、uv 缺失、sync 失败、同步后缺解释器、成功落档与
 
 ---
 
-## §450 P0-2 第五十刀：M5 gate 主入口按四个阶段拆分（2026-11-30）
+## §452 P0-2 第五十刀：M5 gate 主入口按四个阶段拆分（2026-11-30）
 
 `worker/scripts/eval_intent_m5.py::main` 原为 195 行，把 shard 切分、模型推理、报告组装与文件/
 stdout 输出揉在一个入口里。现按既有阶段边界搬成 `_select_val_shards`（17）→ `_score_shard`（69）→
@@ -456,7 +460,7 @@ Python 门禁通过（94s），复用账本仍以 197 为基线。
 
 ---
 
-## §449 P0-3 批次 G：offline_boot 六刀 + offline_push 两刀，存量归零（2026-11-29）
+## §451 P0-3 批次 G：offline_boot 六刀 + offline_push 两刀，存量归零（2026-11-29）
 
 **交付物**：`DeliverSpec` / `Ping409Ask` / `CoursesAsk` / `BatchRlAsk` / `BlackoutAsk` /
 `TerminalAsk`（`remote/_offline_boot/{06_run,08_progress,09_session,10_batch}.pyfrag`，重建生成物
@@ -490,7 +494,7 @@ run_push` 保持**单独一行**（notebook 契约按该子串计数）。全量
 
 ---
 
-## §448 P0-3 批次 F：公共底座与工具链七处宽签名收 spec（2026-11-29）
+## §450 P0-3 批次 F：公共底座与工具链七处宽签名收 spec（2026-11-29）
 
 **交付物**：`RequestSpec`（`common/http_pool.request`）· `CaptureSpec`（`common/proc.run_capture`）·
 `GameRunSpec`（`tools/e2a_readout._run_one`，线程池按一个对象提交）· `AgreementSpec`
@@ -518,7 +522,7 @@ notebook 副本随 `sync_tpu_probe_nb.py` 重建。全量 nn 门禁 **7216 passe
 
 ---
 
-## §447 P0-3 批次 E：升级/注册/重抽/权重六处宽签名收 spec（2026-11-29）
+## §449 P0-3 批次 E：升级/注册/重抽/权重六处宽签名收 spec（2026-11-29）
 
 **交付物**：`ServeBootSpec`（`push_bootstrap.spawn_full_worker_server`）· `RegisterAsk`
 （`push_register.register_or_warn`）· `CloudflaredAsk`（`rollout_node._start_cloudflared`）·
@@ -546,7 +550,7 @@ docstring 明写「故意分开」。
 
 ---
 
-## §446 P0-3 批次 D：remote 散点八处宽签名收 spec（2026-11-29）
+## §448 P0-3 批次 D：remote 散点八处宽签名收 spec（2026-11-29）
 
 **交付物**：`BcNamespaceSpec`（`_bc_train_namespace`）· `ErrorPayloadSpec`（`error_payload`）·
 `UpgradeScanSpec`（`upgrade_stale_nodes`，顺手删死参 `dirty`）· `OpenAsk`（`offline_push_client._open`）·
@@ -571,7 +575,7 @@ docstring 明写「故意分开」。
 
 ---
 
-## §445 P0-3 批次 C：remote 物料/打包簇六处宽签名收 spec（2026-11-29）
+## §447 P0-3 批次 C：remote 物料/打包簇六处宽签名收 spec（2026-11-29）
 
 **交付物**：`remote/download.py` 的 `_ensure_payload` / `ensure_payload_raw` / `_ensure_ts_code`、
 `remote/replay_corpus.py` 的 `prepass`、`remote/deliver_zip.py` 的 `_package_checks` 全部改收一个
@@ -598,7 +602,7 @@ cwd；`ts_root` 与 `preloaded` 相邻——互换把缓存根当预取件，命
 
 ---
 
-## §444 P0-3 批次 B：trainer 侧九处宽签名收 spec（2026-11-29）
+## §446 P0-3 批次 B：trainer 侧九处宽签名收 spec（2026-11-29）
 
 第二批按文件成簇清 `trainer/`：`queue_local`（`spawn_node_workers` / `run_local_rollout` /
 `_rescan_push_weights`，该文件宽签名归零）、`loop_volume._greedy_plan_games`、
@@ -645,7 +649,7 @@ cwd；`ts_root` 与 `preloaded` 相邻——互换把缓存根当预取件，命
 
 ---
 
-## §443 P0-3 批次 A：worker 侧七处宽签名一次收 spec（2026-11-29）
+## §445 P0-3 批次 A：worker 侧七处宽签名一次收 spec（2026-11-29）
 
 七参门禁收紧后剩下的 51 个函数全是**恰好八参**，逐个走「一刀一提交」会把同一道机械工序重
 复五十遍。这一批按**文件成簇**清：`worker/volume_alloc.py`（`topup_games_by_stage` /
@@ -692,7 +696,7 @@ cwd；`ts_root` 与 `preloaded` 相邻——互换把缓存根当预取件，命
 
 ---
 
-## §442 P0-3 第五十四刀：取消环与优先级问询收 spec（2026-11-29）
+## §444 P0-3 第五十四刀：取消环与优先级问询收 spec（2026-11-29）
 
 `remote.job_lifecycle.start_cancel_watcher` / `request_priority` 的八个参数分别收进 frozen +
 kw_only 的 `CancelWatchSpec` / `PriorityAsk`，入口只剩 `spec`。生产调用点两处（`job_round` 起取消环、
@@ -713,7 +717,7 @@ kw_only 的 `CancelWatchSpec` / `PriorityAsk`，入口只剩 `spec`。生产调�
 
 ---
 
-## §441 P0-3 第五十三刀：worker 侧服务两条入口收 spec，旋钮收成一份（2026-11-29）
+## §443 P0-3 第五十三刀：worker 侧服务两条入口收 spec，旋钮收成一份（2026-11-29）
 
 `remote.worker_server.make_worker_server` 与 `serve_forever` 的八个参数分别收进 frozen + kw_only 的
 `WorkerServerSpec` / `WorkerServeSpec`，两者共用同一个 `WorkerKnobs`（`device` /
@@ -734,7 +738,7 @@ kw_only 的 `CancelWatchSpec` / `PriorityAsk`，入口只剩 `spec`。生产调�
 
 ---
 
-## §440 P0-3 第五十二刀：打包端两个 shard 扫描入口各收一份 spec（2026-11-29）
+## §442 P0-3 第五十二刀：打包端两个 shard 扫描入口各收一份 spec（2026-11-29）
 
 `remote.hub_client.iter_shard_dirs` / `iter_bc_shard_dirs` 的八个参数分别收进 frozen + kw_only 的
 `ShardScanSpec` / `BcShardScanSpec`，入口都只剩一个 `spec`。两份**故意不共用**：
@@ -756,7 +760,7 @@ keyword-only、不可变与「缺省日志是同一个对象」；打包/清零/
 
 ---
 
-## §439 P0-3 第五十一刀：迟到评估行补账收 spec（2026-11-29）
+## §441 P0-3 第五十一刀：迟到评估行补账收 spec（2026-11-29）
 
 `worker.eval_track.reconcile_late_eval_rows` 的八个**全位置**参数收进 frozen + kw_only 的
 `LateEvalSpec`，入口只剩一个 `spec`；唯一生产调用点（`trainer/eval_dispatch` 的「todo 空」
@@ -776,7 +780,7 @@ keyword-only 与不可变；eval-track/派发/形状预算邻域 **95 passed**�
 
 ---
 
-## §438 P0-3 第五十刀：产物行与 pending 映射收 spec（2026-11-29）
+## §440 P0-3 第五十刀：产物行与 pending 映射收 spec（2026-11-29）
 
 `remote.artifacts.metrics_row` 与 `remote.course_cache.record_pending` 的八个显式参数分别收进
 frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`，入口都只剩一个 `spec`；唯一产物行
@@ -794,7 +798,7 @@ frozen + kw_only 的 `MetricsRowSpec` / `PendingSpec`，入口都只剩一个 `s
 
 ---
 
-## §437 P0-3 第四十九刀：权重下发两入口收 spec（2026-11-29）
+## §439 P0-3 第四十九刀：权重下发两入口收 spec（2026-11-29）
 
 `common.weights_client.post_weights` / `refresh_weights` 的八个显式参数分别收进
 frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩一个 `spec`；
@@ -809,7 +813,7 @@ frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩�
 
 ---
 
-## §436 P0-3 复核：参数门禁改数显式参数、收紧到七参（2026-11-29）
+## §438 P0-3 复核：参数门禁改数显式参数、收紧到七参（2026-11-29）
 
 旧门禁把绑定方法的 `self` / `cls` 也计入参数，表面上的 85 个「八参函数」里有 20 个实际
 只有七个显式参数。门禁现在只数 `posonlyargs + args + kwonlyargs`，并仅对真实类方法
@@ -825,7 +829,7 @@ frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩�
 
 ---
 
-## §435 P0-8 第三十九刀：非延期私有测试锚点清零（2026-11-29）
+## §437 P0-8 第三十九刀：非延期私有测试锚点清零（2026-11-29）
 
 `BootPorts` 新增 `load_land_provider`，`_landing_provider` 动态读取端口；供者模块以
 `LandProviderModule` 结构协议声明实际会用的两项能力，`Any` 基线不增。生成物从
@@ -838,7 +842,7 @@ frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩�
 
 ---
 
-## §434 P0-8 第三十八刀：剩余训练编排 callable 接缝公开化（2026-11-29）
+## §436 P0-8 第三十八刀：剩余训练编排 callable 接缝公开化（2026-11-29）
 
 `job_round.prefetch_fill`、`plan_handoff.setup_cloud_eval`、
 `loop_transport.rollout_source` / `run_segment_iters` 接管原私有函数，预取线程、云机评估
@@ -851,7 +855,7 @@ frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩�
 
 ---
 
-## §433 P0-8 第三十七刀：三个 callable 接缝公开化（2026-11-29）
+## §435 P0-8 第三十七刀：三个 callable 接缝公开化（2026-11-29）
 
 `tailscale_boot.reroll_decision`、`job_round.start_wire` 与 `queue_local.thread_for` 接管原
 私有函数，传输重抽、预取/作业起账与节点线程孵化都在调用点动态读取公开名；旧私有实现
@@ -862,7 +866,7 @@ frozen + kw_only 的 `PostWeightsSpec` / `RefreshWeightsSpec`，入口都只剩�
 
 ---
 
-## §432 P0-8 第三十六刀：bulk 调度器步长与假时钟接缝（2026-11-29）
+## §434 P0-8 第三十六刀：bulk 调度器步长与假时钟接缝（2026-11-29）
 
 `configure_yield_pacing` 支持只传 `step_sec`（`None` 侧不变），控制面旁路夹具据此把让路
 单步调到 0.1s；新增 `configure_clock` 切换时钟并返回旧 callable，自适应让路用例经公开
@@ -874,7 +878,7 @@ G19 **18 / 13 → 16 / 11**，两个文件条目归零，relay 五处仍延期�
 
 ---
 
-## §431 P0-8 第三十五刀：batch 台账计数与健康行接缝（2026-11-29）
+## §433 P0-8 第三十五刀：batch 台账计数与健康行接缝（2026-11-29）
 
 `test_batch_store_txn` 不再替换 `BatchStore._publish`，只在公开 `os.replace` 边界按目标
 账本文件计数并原样转发，真实原子发布与全部 dirty-tracking 断言仍在环上。`batch_lanes`
@@ -885,7 +889,7 @@ Ruff 通过；G19 **20 / 15 → 18 / 13**，两个文件条目归零，relay 五
 
 ---
 
-## §430 P0-8 第三十四刀：物化、下载重试与 payload 落地接缝（2026-11-29）
+## §432 P0-8 第三十四刀：物化、下载重试与 payload 落地接缝（2026-11-29）
 
 `LocalOutboxDeliverer.write_round`、`node_toolchain.download_retry` 与
 `download.ensure_payload_raw` 接管原私有方法/函数；补传物化、bun 镜像、cloudflared
@@ -897,7 +901,7 @@ Ruff 通过；G19 **20 / 15 → 18 / 13**，两个文件条目归零，relay 五
 
 ---
 
-## §429 P0-8 第三十三刀：端口、目录对账与 eval 忙碌态接缝（2026-11-29）
+## §431 P0-8 第三十三刀：端口、目录对账与 eval 忙碌态接缝（2026-11-29）
 
 `tailscale_boot.port_listening` 与 `scratch.dir_stat` 接管原私有函数，already-running
 的 SOCKS 探测与搬回对账都在调用点动态读取公开名。`test_cloud_pool` 不再替换私有
@@ -908,7 +912,7 @@ Ruff 通过；G19 **20 / 15 → 18 / 13**，两个文件条目归零，relay 五
 
 ---
 
-## §428 P0-8 第三十二刀：common 层三个测试接缝公开化（2026-11-29）
+## §430 P0-8 第三十二刀：common 层三个测试接缝公开化（2026-11-29）
 
 `http_pool.proxy_for`、`instance_lock.create_exclusive` 与 `platform_utils.read_text`
 接管原私有函数，生产调用点在请求选路、首次建锁/陈旧锁重试、meminfo/cgroup/cpuinfo
@@ -919,7 +923,7 @@ Ruff 通过；G19 **20 / 15 → 18 / 13**，两个文件条目归零，relay 五
 
 ---
 
-## §427 P0-8 第三十一刀：resume 竞态回归改打公开 OS 边界（2026-11-29）
+## §429 P0-8 第三十一刀：resume 竞态回归改打公开 OS 边界（2026-11-29）
 
 `test_rl_resume` 删除 `pathlib._NormalAccessor` / `_Accessor` / `Path._scandir` 的私有
 monkeypatch 与跨版本绑定分支，只替换公开 `os.scandir`：真实 `os.walk` 与 `shutil.rmtree`
@@ -931,7 +935,7 @@ Python 门禁绿（51s），根门禁绿（19s），人工复审无行为发现�
 
 ---
 
-## §426 P0-8 第三十刀：可直接公开化的接缝统一转正（2026-11-29）
+## §428 P0-8 第三十刀：可直接公开化的接缝统一转正（2026-11-29）
 
 `CLAIM_WAIT_SEC`、`RETIRED_SOURCE` / `RESTORE_UNSUPPORTED`、`rein_active`、
 `read_rl_config`、`course_iters`、`revive_aborted`、`export_replays` 与
@@ -945,7 +949,7 @@ Python 门禁绿（51s），根门禁绿（19s），人工复审无行为发现�
 
 ---
 
-## §425 P0-8 第二十九刀：blob 与兄弟目录解析改打公开入口（2026-11-29）
+## §427 P0-8 第二十九刀：blob 与兄弟目录解析改打公开入口（2026-11-29）
 
 `remote.train_core` 把下载层 `_resolve_blob` 引入为公开 `resolve_blob`，批量未命中的单取与
 demo 单取都在调用点动态读它；`worker.sibling_reuse._resolve_dir` 直接提为公开 `resolve_dir`，
@@ -958,7 +962,7 @@ G19 **47 / 37 → 42 / 34**，三个文件条目归零，rollout dispatch 留一
 
 ---
 
-## §424 P0-8 第二十八刀：云机停机测试统一改打公开接缝（2026-11-29）
+## §426 P0-8 第二十八刀：云机停机测试统一改打公开接缝（2026-11-29）
 
 零生产改动。`test_prefetch_proc` / `test_yield_adaptive` / `test_worker_reap_stall` /
 `test_remote_hotswap` / `test_async_result_upload` / `test_cache_persist` 的六处
@@ -970,7 +974,7 @@ G19 **47 / 37 → 42 / 34**，三个文件条目归零，rollout dispatch 留一
 
 ---
 
-## §423 P0-8 第二十七刀：离线交付测试改写真账本与状态文件（2026-11-29）
+## §425 P0-8 第二十七刀：离线交付测试改写真账本与状态文件（2026-11-29）
 
 零生产改动。`test_offline_deliver_async` 删除 `_result_done_from_disk` / `_child_status`
 两处私有替换：重启用例先写 `result_done=False` 的真实 `delivered.json`，仍要求重述 final
@@ -982,7 +986,7 @@ Ruff 通过；G19 **55 / 42 → 53 / 41**，该测试文件条目归零。完整
 
 ---
 
-## §422 P0-8 第二十六刀：job-log 课程测试走真实 wire 收账（2026-11-29）
+## §424 P0-8 第二十六刀：job-log 课程测试走真实 wire 收账（2026-11-29）
 
 零生产改动。`test_job_log_course` 删除 `job_round._wire_start` / `_wire_flush` 两处
 私有替换；`_Uploader` 按公开 `UploaderLike` 形状声明 `off_critical_path=False`，`submit`
@@ -994,7 +998,7 @@ Ruff 通过；G19 **55 / 42 → 53 / 41**，该测试文件条目归零。完整
 
 ---
 
-## §421 P0-8 第二十五刀：notebook runtime 测试私有 patch 归零（2026-11-29）
+## §423 P0-8 第二十五刀：notebook runtime 测试私有 patch 归零（2026-11-29）
 
 零生产改动。TPU 占用诊断不再替换 `_tpu_holders`，改在公开 `glob.glob` /
 `os.readlink` / `builtins.open` 边界伪造 `/proc` 事实，让真实 `_tpu_holders` 完成链接筛选、
@@ -1007,7 +1011,7 @@ PID 提取与 cmdline 解析；push-first 接管用例改打公开 `pid_alive`�
 
 ---
 
-## §420 P0-8 第二十四刀：serve BC 锁与钉住判据改打公开面（2026-11-29）
+## §422 P0-8 第二十四刀：serve BC 锁与钉住判据改打公开面（2026-11-29）
 
 `test_serve_bc` 的两处锁 patch 不再替换 `run_rl` 私有薄壳，改打薄壳已导入的公开
 `acquire_instance_lock` / `release_instance_lock`；真实 `_acquire_run_rl_lock` /
@@ -1021,7 +1025,7 @@ PID 提取与 cmdline 解析；push-first 接管用例改打公开 `pid_alive`�
 
 ---
 
-## §419 P0-8 第二十三刀：forensics RSS 测试改打公开探针面（2026-11-29）
+## §421 P0-8 第二十三刀：forensics RSS 测试改打公开探针面（2026-11-29）
 
 `worker.forensics` 新增公开 `probe_rss(errors)`，按原 `os.name == "nt"` 分支分派 Windows /
 POSIX 探针；`rss_mb()` 在既有异常护栏内动态调用它，平台选择、错误记录与 `(0.0, 0.0)`
@@ -1033,7 +1037,7 @@ POSIX 探针；`rss_mb()` 在既有异常护栏内动态调用它，平台选择
 
 ---
 
-## §418 P0-8 第二十二刀：bootstrap 代理测试私有 patch 归零（2026-11-29）
+## §420 P0-8 第二十二刀：bootstrap 代理测试私有 patch 归零（2026-11-29）
 
 零生产改动。`test_start_daemon_engine_order` 不再替换 `_spawn`，改在公开
 `subprocess.Popen` 边界伪造进程并让真实 `_spawn` 自己补 socket/state 参数；引擎顺序、
@@ -1048,7 +1052,7 @@ userspace 参数与进程启动选项都由实际调用断言。两个 `run()` �
 
 ---
 
-## §417 P0-8 第二十一刀：body 传输守卫测试私有 patch 归零（2026-11-29）
+## §419 P0-8 第二十一刀：body 传输守卫测试私有 patch 归零（2026-11-29）
 
 零生产改动。两处 `_get_opener` patch 改打既有公开持有者 `http.openers().get`；删除
 `_stub_decision`，`_DripResp` 改按块长序列吐字节，快/慢窗用例直接驱动真实判据：
@@ -1060,7 +1064,7 @@ userspace 参数与进程启动选项都由实际调用断言。两个 `run()` �
 
 ---
 
-## §416 P0-8 第二十刀：wire 重抽测试私有 patch 归零（2026-11-29）
+## §418 P0-8 第二十刀：wire 重抽测试私有 patch 归零（2026-11-29）
 
 `test_wire_reroll` 的三处 `_reroll_decision` spy 全部删除，改用确定性假钟、`read1`
 假响应与真实纯判据：快窗不关闭判据、连续两窗慢才断、让路扣减后的净值速率不误判、真慢仍触发
@@ -1076,7 +1080,7 @@ userspace 参数与进程启动选项都由实际调用断言。两个 `run()` �
 
 ---
 
-## §415 P0-8 第十九刀：job-round 拆分测试私有 patch 归零（2026-11-29）
+## §417 P0-8 第十九刀：job-round 拆分测试私有 patch 归零（2026-11-29）
 
 零生产改动。`test_host_bookkeeping_reads_the_round_outcome` 删掉 patch
 `remote.worker._release_cloud_machine`：该用例只驱动 `uploaded` / `stop` 两条回读分支，
@@ -1091,7 +1095,7 @@ userspace 参数与进程启动选项都由实际调用断言。两个 `run()` �
 
 ---
 
-## §414 P0-8 第十八刀：直推提交与等待改打公开接缝（2026-11-29）
+## §416 P0-8 第十八刀：直推提交与等待改打公开接缝（2026-11-29）
 
 `trainer.loop_transport` 与 `trainer.loop_remote_push` 直接导入公开 `submit_job` /
 `wait_result`，组合入口与直推协作对象都在调用点动态读公开名字；旧私有导入名删除，不再保留
@@ -1107,7 +1111,7 @@ LOC / Any 预算 **15 passed**，Ruff 通过。G19 **86 / 52 → 79 / 50**，两
 
 ---
 
-## §413 P0-8 第十七刀：push 派发优先级与 HTTP 改打公开接缝（2026-11-29）
+## §415 P0-8 第十七刀：push 派发优先级与 HTTP 改打公开接缝（2026-11-29）
 
 `remote.push_dispatch` 新增公开 `job_priority_of` / `http_request` 别名，生产侧的备份目标选择、
 探活与结果轮询都在调用点动态读公开名字；旧私有名只保留直接调用，不再充当注入缝。公开 HTTP
@@ -1124,7 +1128,7 @@ patch 与 `test_job_log_course.py` 的结果腿 patch 也改打公开入口；ca
 
 ---
 
-## §412 P0-8 第十六刀：BC XLA 初始化与分片改打公开接缝（2026-11-29）
+## §414 P0-8 第十六刀：BC XLA 初始化与分片改打公开接缝（2026-11-29）
 
 `worker.train.bc` 新增公开 `xla_spmd_mesh` / `mark_sharding`，分别保留 `_xla_spmd_mesh` /
 `_mark_sharding` 为默认实现；`_xla_entry`、`_shard_model` 与 `_shard_batch` 都在调用点动态读公开
@@ -1139,7 +1143,7 @@ XLA 与相邻 BC 回归 **60 passed**，ruff check 与 G19 均绿。公开接缝
 
 ---
 
-## §411 P0-8 第十五刀：离线取件与容量判据改打公开接缝（2026-11-29）
+## §413 P0-8 第十五刀：离线取件与容量判据改打公开接缝（2026-11-29）
 
 `test_offline_local_first.py` 的两处 `_fetch_guarded` patch 改打既有 `BootPorts`：替身照公开
 `FetchSpec` / `fetch_guarded(spec)` 形状装载，`ensure_code` 的「包内有代码就零下载、缺件才取
@@ -1155,7 +1159,7 @@ hub 并写成权威」判据不变。三处 `_free_bytes` patch 改打新增的�
 
 ---
 
-## §410 P0-8 第十四刀：云机停机与 bulk 让路改打公开接缝（2026-11-29）
+## §412 P0-8 第十四刀：云机停机与 bulk 让路改打公开接缝（2026-11-29）
 
 `remote.worker.release_cloud_machine` 成为云机停机的公开调用点，`_poll_halt` 动态经它落地；
 旧 `_release_cloud_machine` 实现保留为默认腿，所以既有私有 patch 仍能生效，不会出现「生产走新
@@ -1170,7 +1174,7 @@ hub 并写成权威」判据不变。三处 `_free_bytes` patch 改打新增的�
 
 ---
 
-## §409 P0-8 第十三刀：控制面池与 opener 改打公开持有者（2026-11-29）
+## §411 P0-8 第十三刀：控制面池与 opener 改打公开持有者（2026-11-29）
 
 `remote/http.py` 不再把 `control_pool.request` 提前绑成私有别名，而是动态经公开模块
 `control_pool.request(...)` 调用；连接池的启用判据、回环旁路、bulk 排除与失败重抽语义均未改。
@@ -1180,14 +1184,14 @@ hub 并写成权威」判据不变。三处 `_free_bytes` patch 改打新增的�
 
 先写迁移用例并确认旧实现 **4 红 2 绿**（`remote.http` 尚无 `control_pool` 公开属性），再补
 动态调用；聚焦回归 **28 passed**，G19 门禁与 ruff 均绿。基线实测 **114 / 58 → 108 / 57**，
-`test_control_pool.py` 条目归零。上一刀 §408 与本轮早先笔记的文件数 `59` 是笔误：HEAD 基线
+`test_control_pool.py` 条目归零。上一刀 §410 与本轮早先笔记的文件数 `59` 是笔误：HEAD 基线
 JSON 实读为 58 个文件，次数 114 无误，本次一并纠正。完整 Python 门禁（ruff / mypy / pytest）
 绿，canonical 全量 pytest **7096 passed / 4 skipped**；根 `bun run check` 绿（TS **2867 pass /
 16 skip / 0 fail**）；独立只读审查无具体发现。
 
 ---
 
-## §408 P0-8 第十二刀：离线下载 opener 收进 `BootPorts`（2026-11-29）
+## §410 P0-8 第十二刀：离线下载 opener 收进 `BootPorts`（2026-11-29）
 
 `BootPorts` 新增 `build_opener`，`_build_opener()` 的 tailnet 代理判据不变；任务包兜底、续跑
 元信息与三件 blob 的四个调用点全部动态读取 `BOOT.build_opener()`，因此替换冻结端口会同时
@@ -1206,7 +1210,7 @@ JSON 实读为 58 个文件，次数 114 无误，本次一并纠正。完整 Py
 
 ---
 
-## §407 P0-8 第十一刀：BC 执行腿改打 `BootPorts` 公开端口（2026-11-29）
+## §409 P0-8 第十一刀：BC 执行腿改打 `BootPorts` 公开端口（2026-11-29）
 
 `offline_boot.BootPorts` 新增 `bc_code_ready` / `run_bc_once` 两个字段，由 `12_entry.pyfrag`
 装配原实现；`_ensure_bc_code()` 动态读取 `BOOT.bc_code_ready()`，课程级 BC 与空档 BC 都动态
@@ -1222,7 +1226,7 @@ G19 **132 / 61 → 121 / 60**。先写新端口测试并确认旧实现报 unexp
 
 ---
 
-## §406 P0-8 第十刀：后端探针与物料步骤改打公开端口（2026-11-29）
+## §408 P0-8 第十刀：后端探针与物料步骤改打公开端口（2026-11-29）
 
 `remote/bc_job.py` 的框架可用性探针收进 frozen `BackendProbes` / `BACKENDS`，
 `resolve_ppo_backend("auto")` 仍按 torch → paddle → torch 的旧序探测；显式 backend 在探针之前
@@ -1246,7 +1250,7 @@ G19 **141 / 62 → 132 / 61**，`test_ppo_backend_switch.py` 私有 patch 归零
 
 ---
 
-## §405 P0-8 第九刀：生命周期 patch 面改打公开协作者接缝（2026-11-28）
+## §407 P0-8 第九刀：生命周期 patch 面改打公开协作者接缝（2026-11-28）
 
 `LoopLifecycle` 的四个生命周期操作 `_park_after_completion` / `_setup` / `_setup_common` /
 `_evalboard_idle` 升成公开方法；对象内部调用同步改名，`TrainingLoop` 的四个旧私有入口仍保留为
@@ -1264,7 +1268,7 @@ G19 **141 / 62 → 132 / 61**，`test_ppo_backend_switch.py` 私有 patch 归零
 
 ---
 
-## §404 P0-1 第十四刀：主循环生命周期独立成 `LoopLifecycle`（2026-11-28）
+## §406 P0-1 第十四刀：主循环生命周期独立成 `LoopLifecycle`（2026-11-28）
 
 `trainer/loop_lifecycle.py::TrainingLifecycle` 改成 `LoopLifecycle` 协作对象，宿主接缝由
 `LifecycleHost` 声明。十个成员（启动准备、run 编排、轮派发、收官/停车、续跑读面与预采句柄）
@@ -1286,14 +1290,14 @@ run 的让位与熔断出口，以及轮级异常分类均保持不变。
 
 守卫覆盖十成员、单槽、Protocol 闭集、顶层 import 闭集、单次装配、一行壳与对象不进入 MRO；
 行为用例直接装配真实协作对象，覆盖轮派发/异常、续跑、收官顺序与 EvalBoard 在飞线程复用。
-补正 §403 的验收
-读数：该刀提交前完整 pytest 的日志实为 **7101 passed / 4 skipped**，§403 的 6971 是前置运行值。
-本刀完整 pytest（`tests/ + e2e/`）**7096 passed / 4 skipped**（比 §403 少 5 条：生命周期守卫合并）；
+补正 §405 的验收
+读数：该刀提交前完整 pytest 的日志实为 **7101 passed / 4 skipped**，§405 的 6971 是前置运行值。
+本刀完整 pytest（`tests/ + e2e/`）**7096 passed / 4 skipped**（比 §405 少 5 条：生命周期守卫合并）；
 全仓 ruff check 绿、改动文件 format 绿，mypy **1119 文件**绿；根 `bun run check` 绿（TS **2867 pass / 0 fail**）。
 
 ---
 
-## §403 P0-1 第十三刀：四叶训练护栏独立成协作对象（2026-11-28）
+## §405 P0-1 第十三刀：四叶训练护栏独立成协作对象（2026-11-28）
 
 `TrainingGuardsTrip` / `TrainingGuardsLeg` / `TrainingGuardsGate` / `TrainingGuardsSweep` 分别改成
 `GuardTrip` / `GuardLeg` / `GuardGate` / `GuardSweep`，各自只认对应 `Protocol` 声明的宿主接缝。
@@ -1313,7 +1317,7 @@ Trip 持有 KL/entropy/止损连击与上轮 entropy；Leg 持有干烧/配对�
 
 ---
 
-## §402 P0-1 第十二刀：远端驱动链独立成 `RemoteDrive`（2026-11-28）
+## §404 P0-1 第十二刀：远端驱动链独立成 `RemoteDrive`（2026-11-28）
 
 `trainer/loop_remote_drive.py::TrainingRemoteDrive` 改成 `RemoteDrive` 协作对象，宿主接缝由
 `RemoteDriveHost` 声明。六个公开方法（轮内三相、等待报告、lost 看门狗、redo 消费、撤单、
@@ -1336,7 +1340,7 @@ MRO **12 → 10**（驱动与空组合点各减一）。`loop_remote_drive` 的�
 
 ---
 
-## §401 P0-1 第十一刀：in-loop 评估链独立成 `EvalSupport`（2026-11-28）
+## §403 P0-1 第十一刀：in-loop 评估链独立成 `EvalSupport`（2026-11-28）
 
 `trainer/loop_eval.py::TrainingEval` 改成 `EvalSupport` 协作对象，宿主接缝由
 `EvalSupportHost` 声明。原 15 个成员中的 `_eval_on_round` 只是让真实实现胜出的占位，
@@ -1361,7 +1365,7 @@ soft join 后保留在飞线程；课程指纹过滤、逐轮覆盖检查、缺�
 
 ---
 
-## §400 P0-1 第十刀：单轮课程/统计/取证独立成 `IterSupport`（2026-11-28）
+## §402 P0-1 第十刀：单轮课程/统计/取证独立成 `IterSupport`（2026-11-28）
 
 `trainer/loop_steps.py::TrainingSteps` 的六个叶子方法迁入 `IterSupport`，宿主接缝由
 `IterSupportHost` 声明：课程热加载、课程上下文、逐维统计、提交台账、取证与逐关配额。
@@ -1388,7 +1392,7 @@ soft join 后保留在飞线程；课程指纹过滤、逐轮覆盖检查、缺�
 
 ---
 
-## §399 P0-1 第九刀：远端 job 生命周期独立成 `RemoteJob`（2026-11-28）
+## §401 P0-1 第九刀：远端 job 生命周期独立成 `RemoteJob`（2026-11-28）
 
 `trainer/loop_remote_job.py::TrainingRemoteJob` 从 MRO 出列，改成 `RemoteJob` 协作对象，
 宿主接缝由 `RemoteJobHost` 声明。六个槽位（`_code_zip_path` / `_code_sha256` /
@@ -1421,7 +1425,7 @@ Callable 借手声明；`TrainingRemote(TrainingRemoteDrive)` 的继承关系不
 
 ---
 
-## §398 P0-1 第八刀：直推传输独立成 `PushTransport`（2026-11-28）
+## §400 P0-1 第八刀：直推传输独立成 `PushTransport`（2026-11-28）
 
 `trainer/loop_remote_push.py::TrainingRemotePush` 从 MRO 出列，改成同文件里的
 `PushTransport` 协作对象；宿主接缝由 `PushHost` 声明。`RemotePpoJob` 仍是发布相位持有、
@@ -1449,7 +1453,7 @@ pytest **7116 passed / 4 skipped**；根 `bun run check` 绿。
 
 ---
 
-## §397 P0-1 第七刀：远端失败策略独立成 `RemoteFailPolicy`（2026-11-28）
+## §399 P0-1 第七刀：远端失败策略独立成 `RemoteFailPolicy`（2026-11-28）
 
 `trainer/loop_remote_fail.py::TrainingRemoteFail` 从 MRO 出列，改成同文件里的
 `RemoteFailPolicy` 协作对象；宿主接缝由 `RemoteFailHost` 逐项声明。失败计数
@@ -1485,7 +1489,7 @@ ruff 与 mypy（1119 文件）绿，根 `bun run check` 绿。
 
 ---
 
-## §396 P0-1 第六刀：结算账本独立成 `IterLedger`（2026-11-28）
+## §398 P0-1 第六刀：结算账本独立成 `IterLedger`（2026-11-28）
 
 `TrainingSteps` 的账本职责移到 `trainer/loop_ledger.py::IterLedger`：12 个槽位
 （`_agg` / `_chunks_n` / `_total_steps` / `_kl_cum` / `_ppo_sec` / `_ppo_cloud_sec` /
@@ -1516,6 +1520,175 @@ AST 直读直写清零；`COLLABORATORS` 钉住对象成员、状态集、宿主
 `test_loop_steps_split.py` 实测未知槽拒绝、stream 的 12 值落位、活引用/活评估句柄与远端
 settle 同入口；eval 跨簇手与 rotation/iteration/rollout 事件用例改走新协议。
 `worker.stage_rotation` 与 `remote.artifacts` 的旧家指针同步改为 `loop_ledger`。
+
+---
+
+## §397 intent 线的 replay 语料运输：编码点必须落在**帧内**（2026-11-30）
+
+plan/intent-replay-corpus.plan.md 的 P0–P2 落地：intent 课程可以 `corpus_fmt=replay`，
+rollout 只产小字段 + `replay.json`/`replay_meta.json`，PPO worker 用预建的
+`replay_converter.js`（唯一 TS 实现 `tools/sim/replay-to-shard.ts`）重建 `obs.npy`/`scalars.npy`。
+
+实测（本机，`tmp/hier-option-3x4/weights.json`，stage 0 / seed 0 / 3000 tick，98 决策点）：
+10 个文件**逐字节相同**（C1）· pack 33,221 B → **5,012 B**（6.6×，140 局外推 ≈0.70 MB ≤ 1.2 MB）
+· 转换 **110.7 ms/3000 tick = 0.037 ms/tick**（per-tick 基准 0.1 ms/tick：intent 更快，无 A\*）。
+
+### 编码点：`Simulation.tick(beforePlayerInput?)`（D7）
+
+intent 的策略在 `HierOptionExecutor.decide()` / `IntentExecutor.decide()` 里
+`encoder.encode(world)`，而 `decide()` 由 `updatePlayerTank()` 内的**第一条输入读**触发 ——
+那一刻 `Simulation.tick()` **已经**做了三件改世界的事：
+
+| 动作 | 进 obs/scalars 的通道 |
+|---|---|
+| `world.frame++` | `now = world.frame * TICK_MS` 派生的各类倒计时 |
+| 计时器递减（spawn/freeze/emp/pickupWindow/boat/mine） | ch15 出生倒计时、s21 `freezeTimer/POWERUP_DURATION_MS` |
+| `spawn.updateSpawnTimers()` / `updateSpawning()` | 同上 + 敌集合 |
+
+⇒ 「pre-tick 世界编码」与「策略实际看到的 obs」**不是同一帧**：按 pre-tick 重建，`obsHash`
+立刻不符（实测 `a968d24f…` vs `08ad0249…`，98 个决策点全部错位一帧）。
+
+修法是给 `tick()` 加一个**可选只读**钩子（缺省 `null` ⇒ 生产/GameLoop/所有既有调用方逐字节
+不变），转换器在 intent 模式下把「编码本 tick 到期样本」的稳定闭包传进去（`hookTick` 游标，
+不在每 tick 新建箭头函数，AGENTS §14.1）。否决备选：① 把导出器改成 pre-tick 编码 —— 那是给
+PPO 喂**错一帧**的观测（训练正确性，不是格式问题）；② 转换器手工复刻 tick 前半段 —— 复刻引擎
+顺序，改一版就悄悄漂。
+
+### 转换器自判 mode（D4）：不加命令行参数
+
+`replay-to-shard.ts::detectIntentMode` 三判据（`replay_meta.mode === 'intent'` ∨ 目录里有
+`inject.npy` ∨ shard manifest 的 `collector === 'INTENT-RL'`）⇒ intent 模式：标签清单换成
+`a_intent/done/mask/dt`、**不产 `extra.npy`**（intent 清单里没有它，多出来会被 `validate_result`
+拒）。为什么不用 `--mode intent`：converter 是预建 bundle，多一个参数就多一处 pack/manifest
+版本对账；而 shard 自身已经带够信息。
+
+配套两处：`common/shard.py::_shard_files_for` 判据顺序 `BC → intent+replay → intent → replay
+→ full`（full 臂必须仍命中纯 intent 清单）；`remote/replay_corpus.py::corpus_products` 按
+job manifest 的 `mode` 取产物集（intent 没有 `extra.npy`，验收侧与转换器必须同源）。
+
+### 切换锚：`corpus_fmt_switch`（P2，账本断代的唯一落点）
+
+两课**不重开**（用户判定，对 AGENTS §15.5 的明确豁免）⇒ 同一本 `training_log.jsonl` 里会出现
+「形态断代」。写入时机 = 形态**真的变了**的那一轮边界（`_resolve_corpus_fmt` 之后），字段：
+`iter` / `from` / `to` / `why`(`global`|`same_machine`|`course`) / `mode` / `collect` /
+`course_fp` / `corpus_fp`。
+
+* `from: null` = **不知道**上一轮是什么（旧账本里一条锚都没有）。这不是噪声：它标的就是
+  「从这一轮起形态是 to」；凭空补 `from: "full"` 是在账本里写推测。
+* 跨重启靠 `worker/events.py::scan_corpus_fmt` 回读尾部：**只认锚点**，不认
+  `run_start.args.corpus_fmt`（后者是启动**请求值**，被同机降级/全局档改写过；拿它冒充
+  「上一轮实际用的形态」会在最需要锚点的那一次静默漏记）。`trained=False`（账本里还没有任何
+  `iteration`）⇒ 不写：新纪元没有断代。
+* **`payload_sha` 不在这一行**：边界上本轮 payload 还不存在（发布阶段才打包），上一轮的也没
+  留在内存。真实字节身份/体积在每轮 `manifest.payload_sha256`（hub）与
+  `iteration.wire.payload_bytes`（账本）里。
+* 没变就一行都不写 ⇒ 普通课程/普通轮的事件流逐字节不变。
+
+切换首轮的全量对账**不需要新代码**：`replay-to-shard.ts` 本来就逐 shard 零容差校验
+`obsHash` / `tickHash` 链 / 终局，任一局不符 ⇒ 非零退出 ⇒ `replay_corpus` 抛 `ProtocolError`
+⇒ **该轮不进 PPO**（没有「悄悄退回 full」的路）。140 局全量对账因此是每轮默认行为，不是切换
+当轮的特例。
+
+### P0 途中修掉的两个真 bug（不修则样本数与世界状态都会错）
+
+1. `recordFrame(executor)` 走 `getMoveDirection()/isFiring()`，而这两个方法在 `thought === false`
+   的帧上会**补一次 `decide()`** ⇒ 凭空多采样（98 → 100 样本、同局 kills 4 → 13）。修法：两个
+   执行器加 `peekInput()`（只读 `moveDir`/`firing`），录制侧走只读适配器。
+2. 编码点在 tick 之前（见上）。
+
+## §396 Paddle 载入 torch opt：`step` 不齐不是拒收面（2026-11-29）
+
+现场：`hier-option-def` / `hier-option-3x4` 两个 job 必红，日志
+`REJECTED: torch opt state 各参数的 step 不一致（18868 vs state[36]=0）——拒收`。
+
+根因是两处「补齐零节点」的语义分叉，隔一天互撞：
+
+* 2026-11-28 `worker/ppo/common.py::densify_opt_state` 为修 delta 基准缺 `state.0.step`
+  （hier-option-3 it2 连败 5 次）把没有 Adam state 的参数补成 **step=0** 的零节点 ⇒ 落盘 ckpt 的
+  `step` 从此不齐（`tmp/hier-option-def/it193/ppo_ckpt_remote/opt.pt` 实测 48 个节点里 8 个
+  step=0、动量全零：idx 36/37/38/39/42/43/44/45）。
+* 2026-10-27 `worker/ppo/ckpt_convert.py::torch_state_to_paddle` 的判据「各节点 step 必须相同」，
+  把这种**合法**形态当结构分歧整份拒收。两门课同起点 `hier-option-3.it391`（11-29 05:15 生成，
+  已在 densify 之后）⇒ 所有 paddle worker 一律接不了手。
+
+修法（`ckpt_convert`）：torch 的 `step` 本来就是 per-parameter 的（只有 `p.grad is not None`
+才 +1），Paddle 的 `beta*_pow_acc` 也是 per-parameter 累加器 ⇒ 每个参数按**自己的** step 写 pow；
+缺项（表里没有）按 step=0 写（= β），这才是 torch 惰性建 state 的语义（旧写法「与其它参数
+同一个 pow」描述的是 torch 从不产生的那种节点）。返回值 `steps` 改成各节点最大值，只作
+`steps_done` 记账代表值。
+
+读数（本机 paddle 3.3.1 CPU，`nn-training/tmp/verify_per_param_pow.py`）：两个真实 ckpt 都
+`load_opt_pt` 成功、走一步 Adam 不炸、48 个参数的 pow 逐位等于 `beta^(t+1)`。
+
+### 同日第二刀：回写不再拍平（`node_steps`）
+
+回写方向原来用一个 `steps` 给所有节点写 `step` ⇒ 载入时 step=0 的参数，跑完一段就被写成
+`steps_done`，下一轮 torch 接手时从 t 起跳（首步 bias correction 1-β^t≈1，正确是 1-β^1）。
+
+记账单源 = `backend.advance_param_steps`（判据与 torch `_init_group` 逐字相同：
+`p.grad is None` 的参数不 +1）。链路：
+
+* 引擎（`engine_paddle` / `intent_paddle`）在 `optimizer_step` 之后推进 `spec.param_steps`；
+* `train_core` 的 `_CoreRun.param_steps` 是**同一个 list**（载入 opt tar 时初始化），引擎原地
+  改，R3 的 `save_ckpt` / `torch_opt_state` 直接读它；
+* `paddle_state_to_torch(..., node_steps=...)` / `save_ckpt(..., node_steps=...)` 按逐参数写；
+  不给就回落统一 `steps`（旧行为，parity 与 torch 侧不受影响）。
+
+判据（`tests/worker/test_paddle_param_steps.py`）：载入 step=7 的 live + step=0 的 dead，跑
+3 步（第 3 步 dead 才进图）⇒ live 写 10、dead 写 **1**（不是 10）；再载入逐参数完整回来。
+另有一条钉住「`parameters()` 与 `named_params()` 同序」（真实 48 参数 intent 模型，顺序错一格
+就是给错的参数记账）。门禁：`nn-python-gate` 7175 passed / 13 skipped。
+
+顺带记一个实测事实：**死参数在 Paddle 侧没有累加器**（`set_state_dict` 挂起的表要等
+`_add_accumulator` 认领，死参数永不认领）⇒ 它们根本不会出现在回写的 `opt.pt` 里，torch
+下一轮照旧当「没建 state」。所以「拍平」真正伤人的只有「本段中途复活」那一格。
+
+### 同日第三刀：回写补齐「基准有、活优化器没有」的节点（it194/195 ABORT 的根因）
+
+现场（00:13–00:17，两课各三次，`tmp/hier-option-{3x4,def}/training_log.jsonl`）::
+
+    iter_error   ProtocolError: delta 缺 state.36.step（结构不一致——拒收而不是猜）
+    iter_error   TripleCheckError: init_weights_fp 不匹配（云起点 ≠ 当前 args.out）
+    gate_verdict ABORT —— 远端 PPO 连续失败 5 次（单一 PPO 路径：无本机降级）
+
+因果：`drop_vacuous_nodes` 只处理「新版**多出来**的节点」，从没处理**新版少的**。而 Paddle
+的累加器**永不认领死参数**（`set_state_dict` 挂起的整份表要等 `_add_accumulator` 逐个认领，
+没进过反向图的参数永远等不到）⇒ 活优化器的 `state_dict()` 只有 40/48 个节点；hub 的
+`apply_opt_delta` 以 base（torch 的 densify 产物，48 节点）为骨架逐叶取 delta ⇒ 缺一个就
+整份拒收。第二条 `init_weights_fp` 是衍生的二次伤害：本轮权重没落地 ⇒ 云起点与本机
+`args.out` 脱钩，后续 job 连三件套校验都过不去。
+
+修法：`ckpt_convert.restore_missing_nodes(state, ref, named)` —— 按**基准原样**补回缺失
+节点（**不是补零**：基准节点可能带着动量，补零等于伪造一次衰减）。`torch_opt_state(node_ref=...)`
+里先补后摘（父子契约的两个方向各一刀）。
+
+判据（`tests/worker/test_paddle_param_steps.py`）：base 4 节点、活优化器只认领 2 个 ⇒
+不带基准的回写只有 `{0,1}`（现场形态），带基准后 `{0,1,2,3}` 且补回的节点与 base 逐字段
+相等；`pack_opt_delta` + `apply_opt_delta_np` 全程不抛，重建后仍是 4 节点。
+
+### 第四刀：缺口容错放在**重建侧**（上一刀没止住血的真正原因）
+
+第三刀上线后两课仍在报同一句。用真实产物解码（`tmp/verify_delta_partial.py`）：
+
+```
+base 节点 48；delta 容器 305831 bytes，魔数 BOD1
+重建节点 48   ← 修好后
+```
+
+而修之前 worker 交的容器是 **180 items / 40 个 state 节点**（缺 `36/37/38/39/42/43/44/45`）——
+`pack_opt_delta` **只遍历新版路径**，缺节点它不抛；真正炸的是 hub 侧 `apply_opt_delta` 的
+`rebuild(base)`（以 base 为骨架逐叶取 delta）。所以只在「回写侧补齐」不够，**重建侧也要认
+「整节点缺失 = 本段没碰过它」**：
+
+* `_assert_missing_are_whole_nodes(missing)`（新）：缺项按 `state.<idx>.<field>` 归组，
+  只允许 **三项全缺**（死参数）；半截缺（截断/坏件）仍 `ProtocolError`。
+* `apply_opt_delta` / `apply_opt_delta_np` 的 `rebuild`：缺项不再抛，**保留基准叶子**
+  （`node.clone()` / `node.copy()`，避免 `sanitize_adam_sq` in-place 污染基准），收尾时校验
+  并记一行「N 项按基准原样保留（…：8 个参数）」。
+
+这样双保险：新 worker 交 48 节点（第三刀），旧 worker 交 40 节点也能被正确重建（第四刀）。
+判据：`tests/remote/test_opt_delta.py` 的 `test_missing_whole_node_keeps_base_value` /
+`test_missing_half_node_is_still_rejected`。门禁 7179 passed / 13 skipped。
 
 ---
 

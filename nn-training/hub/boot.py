@@ -24,12 +24,14 @@ main()            argparse（单课程 / 多课程 / --discover / --push）→ �
 from __future__ import annotations
 
 import atexit
+import hashlib
 import importlib.util
+import os
 import sys
 import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import common.runtime
 
@@ -92,6 +94,61 @@ def as_hub(store_or_hub: _JobStore | _HubQueue) -> _HubQueue:
     return _HubQueue({"": store_or_hub}, order=[""])
 
 
+#: 本进程的启动时刻（epoch ms）。进程级常量：`/admin/identity` 自报它让控制台能说
+#: 「这个 hub 是 22:02 起的」而不是「不知道什么时候起的」。
+_BOOT_MS = int(time.time() * 1000)
+
+
+def token_fingerprint(token: str, *, length: int = 16) -> str:
+    """token 指纹 = `sha256(utf-8)` 的 hex 前 *length* 位。
+
+    与 dashboard `core/identity.ts::tokenFingerprint` **同算法**（两边都只回指纹，永不回 token）。
+    身份端点只靠它回答「你是不是本工作区的那一个」——凭据本身不在任何响应里出现。
+    """
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:length]
+
+
+def file_sha256(path: str) -> str:
+    """文件 sha256（hex）；读不到 ⇒ 空串（不比对，不判死）。"""
+    try:
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return ""
+
+
+class IdentityPayload(TypedDict):
+    """`/admin/identity` 的**字段表**（plan/dashboard-orphan-adoption §5.2）。
+
+    为什么是 TypedDict 而不是 `dict[str, Any]`：这是控制台 `core/identity.ts` 逐键消费的数据
+    边界，字段名/类型改了要让编译器看得见（G14：生产面 `Any` 只减不增）。
+    """
+
+    pid: int
+    startedAt: int
+    role: str
+    tokenFingerprint: str
+    configHash: str
+
+
+def build_identity(token: str, config_path: str = "") -> IdentityPayload:
+    """`/admin/identity` 的载荷（plan/dashboard-orphan-adoption §5.2）。
+
+    `configHash` = 启动时那份 rl-config 的 sha256：控制台拿它判断「配置在本 hub 启动后
+    变过没有」。它**不**参与接管判据（配置文件是活文件，变过是常态），只是给人看的事实。
+    """
+    return {
+        "pid": os.getpid(),
+        "startedAt": _BOOT_MS,
+        "role": "hub",
+        "tokenFingerprint": token_fingerprint(token),
+        "configHash": file_sha256(config_path) if config_path else "",
+    }
+
+
 def make_server(
     store_or_hub: _JobStore | _HubQueue,
     port: int,
@@ -101,6 +158,7 @@ def make_server(
     hub: _HubQueue | None = None,
     push: PushDispatcher | None = None,
     offline_push: Any = None,
+    identity: IdentityPayload | None = None,
 ) -> ThreadingHTTPServer:
     """构造 server（handler 注入调度面 + token）。
 
@@ -115,6 +173,9 @@ def make_server(
         def __init__(self) -> None:
             super().__init__((host, port), HubHandler)
             self.token = token
+            # 身份块（`GET /admin/identity` 的唯一数据源）：与 token 同规挂在 server 上，
+            # 用例可以整份换掉（`srv.identity = {...}`）而不必去 patch 进程常量。
+            self.identity = identity if identity is not None else build_identity(token)
 
     HubHandler.hub = hub if hub is not None else as_hub(store_or_hub)
     # push 派发器（可选）：只挂上，**不在此处启动** —— 起线程是启动器的动作，
@@ -517,7 +578,15 @@ def _serve(
 ) -> None:
     """起 server → 挂上派发器 → 前台跑；退出（含 Ctrl-C）时按反序停派发器。"""
     srv = make_server(
-        hub, args.port, token, host=args.host, push=push_disp, offline_push=offline_disp
+        hub,
+        args.port,
+        token,
+        host=args.host,
+        push=push_disp,
+        offline_push=offline_disp,
+        # `args.push_config` 是 Path（argparse type=Path）⇒ 显式转 str：`build_identity` 只吃路径字符串
+        # （它的唯一动作是 `open(path)`，Path 也开得动，但签名收窄成 str 才对得上调用面）。
+        identity=build_identity(token, str(args.push_config or DEFAULT_PUSH_CONFIG)),
     )
     if push_disp is not None:
         push_disp.start()

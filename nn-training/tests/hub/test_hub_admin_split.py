@@ -52,6 +52,10 @@ ADMIN_METHODS = (
     "_admin_nodes_unregister",
     # 2026-10-09（plan/dashboard-ppo-live-rows）：worker 预取状态上报的接收面（纯观测）。
     "_post_worker_prefetch",
+    # 2026-11-29（plan/dashboard-orphan-adoption §5.2/§6.3）：自证身份 + 优雅自退
+    # （接管/一键重启的两个端点；新方法必须同步加进本清单，否则守卫覆盖会静默变窄）。
+    "_admin_identity",
+    "_admin_shutdown",
 )
 
 

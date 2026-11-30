@@ -81,7 +81,7 @@ def test_run_clean_eval_rerun() -> None:
 
 
 def test_run_clean_eval_goal_cmd() -> None:
-    print("[fast] run_clean_eval 命令组装按 mode 分派（--policy goal/intent-exec）")
+    print("[fast] run_clean_eval 命令组装按 mode 分派（统一入口 eval-course-ckpt）")
     args = types.SimpleNamespace(eval_seeds=10, difficulty="hard", workers=8, goal=False)
     captured: list[str] = []
 
@@ -90,11 +90,13 @@ def test_run_clean_eval_goal_cmd() -> None:
         return {"winRate": 0.5, "total": 350, "cleared": 175, "error": 0}
 
     run_clean_eval("bun", "tmp/g.json", args, _runner=runner)
-    assert "--policy intent-exec" in captured[-1] and "--intent-weights" in captured[-1], "intent 用 intent-exec + --intent-weights"
+    assert "--policy intent-exec" in captured[-1], "intent 用 intent-exec"
+    assert "--weights tmp/g.json" in captured[-1], "统一入口同一份 --weights 通道"
+    assert "eval-course-ckpt.ts" in captured[-1] and "--workers" not in captured[-1], "绝不回退 m1-eval 的无界并发"
     captured.clear()
     args.goal = True
     run_clean_eval("bun", "tmp/g.json", args, _runner=runner)
-    assert "--policy goal" in captured[-1] and "--goal-weights" in captured[-1], "goal 用 goal + --goal-weights"
+    assert "--policy goal" in captured[-1], "goal 用 goal"
 
 
 def test_resolve_mode() -> None:
@@ -298,10 +300,19 @@ def test_validate_args_kickstart_gates() -> None:
         validate_args(ok)
     except SystemExit as e:
         raise AssertionError(f"合法组合不应拦截：{e}") from e
-    bad_mode = types.SimpleNamespace(mode="intent", kickstart_ref=True, warmup_iters=0)
+    # intent（P′-4a）：缰绳可与 value warmup 共存（warmup 期策略零梯度，KL 恒 0）。
+    for warm in (0, 1):
+        intent_ok = types.SimpleNamespace(
+            mode="intent", kickstart_ref=True, warmup_iters=warm
+        )
+        try:
+            validate_args(intent_ok)
+        except SystemExit as e:
+            raise AssertionError(f"intent + warmup={warm} 不应拦截：{e}") from e
+    bad_mode = types.SimpleNamespace(mode="goal", kickstart_ref=True, warmup_iters=0)
     try:
         validate_args(bad_mode)
-        raise AssertionError("intent + ref 应拦截")
+        raise AssertionError("goal + ref 应拦截")
     except SystemExit:
         pass
     bad_warm = types.SimpleNamespace(mode="per-tick", kickstart_ref=True, warmup_iters=1)

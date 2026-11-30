@@ -8,6 +8,95 @@
 
 ---
 
+## §82 intent 线的语料形态：可以走 replay 了（2026-11-30）
+
+`mode=intent` 的语料运输不再强制 `full`：控制台 `rl.corpus_fmt_mode`（auto/full/replay）与
+课程自声明对 intent **与 per-tick 同权**，判据收敛成一条 —— **rollout 与 PPO 是否同一台机器**
+（同机腿仍强制 full：语料不上路、replay 零收益，且节点盘上不再有 obs）。
+
+- **形态**：intent 的 replay 语料 = `inject/a_intent/lp_intent/value/reward/done/mask/dt` +
+  `replay.json` + `replay_meta.json`，**没有 obs/scalars**（10 → 11 个文件但省掉 97.7% 的字节）；
+  PPO worker 的 pre-pass 用预建 `replay_converter.js` 重建两张。体积实测 33,221 → 5,012 B/局
+  （6.6×），转换 0.037 ms/tick。
+- **判据顺序**（`common/shard.py::_shard_files_for`）：`BC → intent+replay → intent → replay →
+  full`。full 臂必须仍命中纯 intent 清单（`INTENT_SHARD_FILES` 10 个 npy 一个字不动）。
+- **对 PPO 是同一份输入**：`obs`/`scalars` 与 full 臂**逐字节相同**（不是"误差小"）⇒ 这是
+  「改运输形态」而不是「改语料语义」，因此 §15.5 的「新实验」纪律被明确豁免（两课不重开，
+  决定与保险丝见 `DECISIONS.md` 2026-11-30）。
+- **断代记账**：切换点落 `event=corpus_fmt_switch`（`iter`/`from`/`to`/`why`/血缘）。切换首轮
+  的 140 局全量对账是每轮默认行为（converter 逐 shard 零容差验 `obsHash`，任一局不符整轮不进
+  PPO），不需要另开开关。
+- **读数面**：`convert_sec` / `convert_fallback` 随 `iteration.wire` 进账本（pre-pass 不设限速，
+  用读数判是否挤压 rollout）。
+
+## §81 intent 的 Paddle 双生（2026-11-29）
+
+`mode=intent` 现在两种后端都可用：torch 走 `worker/ppo/intent.py` + `IntentNet`；
+Paddle 走 `worker/ppo/intent_paddle.py` + `worker/models/intent_net_paddle.py`。
+
+- **入口**：`remote/worker.py::_intent_api_for` 按 `backend` 装配；`train_core.py` 的
+  Paddle 路径按 `policy_mode` 选模型模块，不再拒收 intent。
+- **架构门（硬）**：`read_intent_arch_spec` 只认 `arch.kind == "intent"`、`intentDim ∈ {8,6}`、
+  `injectDim = intentDim + 1`。不要用 `arch_meta.read_arch_spec` 直接建 intent 模型——
+  它会忽略这些字段，静默建出 per-tick 头。
+- **语料/GAE**：`worker/ppo/intent_shard.py` 是字段表 + npy 装载 + 变步长 GAE 的唯一
+  框架无关实现；torch `intent.py` 只是 re-export。
+- **验收**：`nn-training/tools/paddle_parity.py intent-fixture|intent-check|intent-verify`
+  三步；本机 paddle 3.3.1 实测 `fwd ≤6.8e-6 / stats ≤5.9e-6 / after ≤1.2e-5`。
+- **边界**：XLA/TPU、DataParallel 仍拒收；Paddle GPU 真机墙钟/显存未测。
+
+## §80 cuda-dp 的 PPO `forward_rl`：`DataParallel` 只代理 `forward`，必须先剥壳（2026-11-29）
+
+- **现场**：双 T4 远端 worker 领到 `hier-option-3x4` / `hier-option-def` 的 intent job，shard 装载与
+  kickstart 都正常，PPO 更新段崩溃：`AttributeError: 'DataParallel' object has no attribute 'forward_rl'`；
+  job 被内容决定性拒收（重领同字节同处炸）。
+- **根因**：`remote/train_core` 在 `cuda-dp` 下把模型包成 `torch.nn.DataParallel`；DP 只把
+  `__call__/forward` 代理到底层模块，**不代理 `forward_rl` 这类自定义方法**。intent/goal 的
+  `LossTerms.forward` 直接调 `model.forward_rl(...)` ⇒ 更新段必炸；per-tick 走 `model(...)` 所以没暴露。
+- **修法**：`worker/ppo/intent.py::_forward_intent` 与 `worker/ppo/goal.py::policy_logprobs` 统一
+  `unwrap_module(model).forward_rl(...)`（`worker/ppo/common.py::unwrap_module`，DP/DDP 最多剥 8 层）。
+  DP 与底层模块共享参数 ⇒ 剥壳只改调用面，不影响梯度/数值；多卡前向不再拆分，但 PPO 更新正确性优先。
+- **回归**：`tests/worker/test_ppo_intent.py::test_forward_intent_unwraps_dataparallel`（CPU 上
+  `DataParallel(device_ids=[])` 包装，断言 `_forward_intent` 正常产出 `(2,8)` logp / value）。
+- **教训**：任何在 `model.xxx()` 直接调自定义方法的训练路径，都要先问「cuda-dp 下这个方法是 DP 代理的吗」；
+  默认答案是否。
+
+## §79 intent target 规则 `intent_target`（nearest/defense）：执行器语义、血缘与能力位（2026-11-29）
+
+- **口径**：`intent_target` 是**执行器 target 规则**，不是学习头：nearest（缺省）= IB 受威胁打离玩家最近敌、
+  HOLD 用离玩家最近锚点；defense = IB 受威胁打离基地最近敌（`targetId` 逐 tick 追踪，目标消失回退子链）、
+  HOLD 锚点换到该敌最近的一侧（仍是环外格）。HUNT 与奖励/PPO/任务侧零改动。
+- **接线**：课程 `intent_target` → `flat_overrides` → `args.intent_target` → `worker/cmd.py --target-mode`（仅 defense）
+  → `export-intent-rollout`；远端 rollout 走 `FetchTaskSpec.target_mode` → `?targetMode=defense` → sampler-agent
+  → `export-eval-game/export-intent-rollout --target-mode`。评估同规：`eval-course-ckpt --policy hier-option
+  --target-mode defense` → Python `BatchEvalRunner`（池化/集群）→ 本地/远端 eval 命令。
+- **wver 与血缘**：`targetMode` **不进 wver**（wver 恒 = 权重 sha，不同臂同权重同 wver 是有意的）；defense
+  **才进** `corpus_identity_fp`（nearest 存量指纹零漂移）。实验臂身份放 report/summary/逐局行的 `targetMode`，
+  两臂必须不同 `--out`/`--traj`（AGENTS §15.5）。
+- **能力位**：sampler-agent `/v1/ping.targetModeSupport`；旧 agent 缺位时 `eval_rules_reject_reason` /
+  `check_node_capabilities` **fail-closed 拒派**，不静默跑 nearest。
+- **评估读数**：hier-option 报告默认带 `optionTelemetry`（replans / threatened / 6 槽窗口 / enemyTargetWindows /
+  targetLost）；`eval-course-ckpt` 汇总打一行，用于检查 IB/HOLD 窗口是否足够支撑比较（<200 不下结论）。
+- **验证**：`tests/intent-options.test.ts`、`tests/nn/hier-option-executor.test.ts`、`tests/eval-course-ckpt.test.ts`、
+  `tests/agent/decision-events-taskkey.test.ts`、`nn-training/tests/{worker/test_rl_cmd,worker/test_inference_rules_course,
+  trainer/test_eval_m1_pool,trainer/test_eval_m1_once,biz/test_course_env_override}.py`。
+
+## §78 远端 PPO 接 intent：三处 mode 红线解冻 + worker 注入（2026-11-28）
+
+`hier-option-3` 开课报 `SystemExit: mode='intent' 无远端 PPO 实现`。根因不是控制台，而是训练栈三处「仅 per-tick」红线 + `remote/train_core.py` 只有 per-tick 的建网/装载/更新/产物链。
+
+**改动**（决策 → `DECISIONS.md` §2026-11-28-hier-p4a-remote-intent）：
+
+1. **入口**：`worker/config.py::validate_args`、`remote/job_shell.py::check_mode_and_d14`、`common/manifest.py::_check_red_lines` 从 `per-tick` 放成 `per-tick / intent`；`goal` 仍拒（无远端实现）。
+2. **训练核**：`_policy_mode` / `build_policy` / `reject_unsupported_intent_knobs` 放 `remote/train_common.py`（L3）；intent 走 `build_rl_net` / `load_episodes_intent` / `update` / `export_intent_weights`。intent 的 `HeadUpdateSpec` 没有 demo bank / value_anchor / ent_coef ⇒ 显式拒收，不静默丢。
+3. **注入而非反向边**：`worker.ppo.intent` 是 L4，`train_core` 也是 L4 ⇒ `remote.worker`(L5) 用 `_intent_api_for()` 装配 `IntentApi`（Protocol 只有 `build_rl_net` 一个 callable 属性）并写进 `TrainSpec.intent_api`。`TrainSpec` / `ppo_done_log` 同时下沉 `train_common`，让核回到 LOC < 1000。
+4. **发布面**：`value_warmup_epochs` 只在 >0 时进 manifest；intent 的 `corpus_fmt` 强制 `full`（⚠ **2026-11-30 起作废**：intent 已支持 replay 语料，见 §82）；`iter_shard_dirs(metrics_version=None)`（intent shard 无 `metrics.npy`）；`course_prep` 的 reward 上下文在 intent 下 `reset()` 而不编译课程 `reward_fn`（窗口奖励已由导出器落 `reward.npy`）。
+5. **Paddle**：IntentNet 无 Paddle twin ⇒ `run_training_core` 在 import paddle 前拒收。
+
+**验证**：`worker.course_args.course_openable('hier-option-3') → (True, '')`；控制台 `POST /api/openCourse` HTTP 200；合成 shard 冒烟（intentDim=6/injectDim=7、warmup KL=0、export 2704 B opt tar）；`tests/remote/test_intent_core.py`；`bun run pygate` 7123 pass；`bun run check` 2935 pass；`bun run build` 绿。
+
+**教训**：开课判据必须与训练栈同一条链；控制台先开成功、worker 再炸是最贵的失败形态。新增 mode 支持时，入口红线、装载器、发布过滤、reward 装配、DAG 方向、LOC 预算要一起过。
+
 ## §77 demo BC 的 `extra` 只在 Paddle 侧进模型：同 bank 两侧输入不同（2026-11-16）
 
 **背景**（做 `demo_bank` 类型化时发现）：`demo_bank` 的 `.npz` 有五个字段
@@ -87,6 +176,18 @@
 **验证**：`tests/biz/test_autonomous_cloud_overrides.py`（模型/前置/身份/倍数无关）、
 `tests/worker/test_cloud_sampling.py`（设备归一/缺档/档计划/volume 重解）、
 `tests/remote/test_plan_run_cloud_sampling.py`（倍数归 1/缓存/缺档/账本搬运）。
+
+---
+
+## §76 intent 课程的 `metricValues` = canonical 子集（93 列 Φ 不存在；勿按 per-tick 面板期望）（2026-11-29）
+
+intent 逐局画像（`tools/sim/export-intent-rollout.ts` → `--pack` manifest →
+`worker/reports.py::_PER_GAME_FIELDS` → `compact_per_game`）的 `metricValues` 只发
+`tools/sim/rollout-telemetry.ts` 的 canonical 可测子集。`METRICS_COLUMN_NAMES` 的 93 列 Φ
+（wallPress/pickupDist/环内事件流…）在 intent 轨迹上**没有语义**（intent 奖励 =
+`intent-window-v1`，不消费 Φ）——**不要**按 per-tick 面板去期望这些列；缺键 = unknown，
+读方不得把缺失当 0。同一模块也是 per-tick 指标的单一定义点（`export-rl-rollout.ts` 仅
+re-export 保持历史 import 面）。
 
 ---
 

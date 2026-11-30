@@ -178,8 +178,12 @@ def _core_params() -> tuple[list[str], list[str]]:
 
 
 def _train_spec_fields() -> list[str]:
+    # 2026-11-28（P′-4a）：`TrainSpec` 随「training-core LOC 预算」下沉到 L3 的
+    # `train_common`（核 L4 已到 1032 行）；调用点不变，字段表从新家读。
     cls = next(
-        n for n in _tree(CORE_FILE).body if isinstance(n, ast.ClassDef) and n.name == "TrainSpec"
+        n
+        for n in _tree(CORE_FILE.parent / "train_common.py").body
+        if isinstance(n, ast.ClassDef) and n.name == "TrainSpec"
     )
     return [
         n.target.id
@@ -299,7 +303,6 @@ def test_the_core_touches_only_downward_clusters() -> None:
         # 2026-10-27（Paddle 双生）：框架无关判据/课程装配拆到 L2（两条核共用一份）。
         "remote.train_common",
         "remote.weights_delta",
-        "remote.wire",
     ], tops
 
 
@@ -545,11 +548,11 @@ def test_paddle_core_uses_the_shared_corpus_dispatch() -> None:
     留 `check_ppo_loader` 则是把已经支持的 job 拒之门外。判据取函数真实引用的全局/属性名
     （`__code__.co_names`），不读源码文本。
     """
-    # 本仓把「读 shard + 切块」收进 `_load_ppo_data`（两条核共用），分派点住在它的函数体里
+    # 本仓把「读 shard + 切块」收进 `load_ppo_data`（两条核共用），分派点住在它的函数体里
     # ⇒ 判据同时看 Paddle 核的调用面与那个共用函数的引用面。
     names = set(core_mod._paddle_ppo.__code__.co_names)
-    assert names >= {"_load_ppo_data"}, "Paddle 核没走共用装载入口"
-    names |= set(core_mod._load_ppo_data.__code__.co_names)
+    assert names >= {"load_ppo_data"}, "Paddle 核没走共用装载入口"
+    names |= set(core_mod.load_ppo_data.__code__.co_names)
     assert names >= {"load_ppo_episodes"}, "Paddle 核没走共用分派点"
     assert names.isdisjoint({"load_episodes"}), "Paddle 核绕过了 ppo_loader（lazy 会静默退 eager）"
     assert names.isdisjoint({"check_ppo_loader"}), "lazy 已支持，不得再拒收"

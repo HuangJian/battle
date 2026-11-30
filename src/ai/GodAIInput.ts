@@ -20,6 +20,8 @@ import type { ActionIntent } from './god/StrategyPlanner'
 import { makeCandidateVerdict } from './god/ActionCandidates'
 import { thinkImpl, CANDIDATES } from './god/think'
 import { orderedCandidates, type DecisionContext, type Candidate } from './god/DecisionCore'
+import { NN_OPTION, type NNOptionCommand } from './god/NNOption'
+import { INTENT_IDS, candidateOverrideForIntent, type IntentId } from './intent/vocab'
 import {
   DEFAULT_GOD_AI_PARAMS,
   computeStageAdaptedParams,
@@ -166,6 +168,107 @@ export function setGodAIParamsOverride(o: Partial<GodAIParams> | null): void {
 export function godAIParamsOverride(): Partial<GodAIParams> | null {
   return paramsOverride
 }
+
+/**
+ * P′-0：GodAIInput 决策状态快照（分支 rollout / 状态恢复用）。
+ *
+ * 只覆盖「会影响后续决策」的 AI 内部状态；World 状态由
+ * `cloneWorld/restoreWorld`（src/snapshot/WorldSerializer.ts）单独负责。
+ * 二者必须取自同一 tick，且恢复顺序为：restoreWorld → restoreDecisionState。
+ *
+ * 字段分类（新增字段时必须重新归类）：
+ *   · capture     跨 tick 决策状态 = DECISION_STATE_FIELDS，深拷贝；
+ *   · 诊断        纯观察、不进决策（branchCounts/_lastBranch/...），不恢复；
+ *   · 身份/配置   world/rng/params/controlledTank/... 由构造方持有，不克隆；
+ *   · 纯 memo     见 §3.3 缓存注册表；restore 时整体清空——restoreWorld 会重建
+ *                 Tank 数组并使 tileMap.revision++，持引用/旧地形的缓存必须丢弃。
+ */
+export interface GodAIDecisionState {
+  version: 1
+  /** executor RNG 内部状态（RNG.getState()）。 */
+  rngState: number
+  fields: Record<string, unknown>
+}
+
+/**
+ * capture/restore 的字段清单（顺序即语义分组）。新增决策字段必须加在这里；
+ * 漏加会在分支对账里表现为「restore 后轨迹分叉」。
+ */
+const DECISION_STATE_FIELDS = [
+  // 本拍输出与 think 生命周期
+  '_moveDir',
+  '_fire',
+  '_pressGuard',
+  '_pressFrenzy',
+  '_thought',
+  // 导航
+  'path',
+  'replanTimer',
+  'reactionCounter',
+  'lastThreatId',
+  'aggressive',
+  '_lastPathCell',
+  // stuck / commit 状态
+  '_campTrack',
+  '_antiCampSuppress',
+  '_aggCampTrack',
+  '_aggNavTrack',
+  '_navStuckTrack',
+  '_pickupCommitActive',
+  '_pickupCommitTicks',
+  '_pickupCommitCol',
+  '_pickupCommitRow',
+  '_pickupCommitItemCol',
+  '_pickupCommitItemRow',
+  // dodge / sticky
+  '_lastDodgeDir',
+  '_lastDodgeThreatId',
+  '_dodgeFlipCount',
+  '_threatStickyHold',
+  '_midLaneStickyHold',
+  // hunt / defense / intent
+  '_huntCommitId',
+  '_huntCommitUntil',
+  '_defenseReturnLatch',
+  '_intent',
+  // coverage
+  '_coverageCell',
+  '_coverageUntil',
+  '_coverageMinDeadline',
+  '_coverageThreatIds',
+  '_coverageThreatCount',
+  '_coveragePlanFrame',
+  '_coverageIdSignature',
+  // 自杀交易 / 节流 / 执行器 override
+  '_suicideStanding',
+  '_suicideStandTicks',
+  '_suicideStandSuppress',
+  '_thinkCounter',
+  '_candidateOverride',
+  // P′-3 / E2′：注入的 option 指令（决定后续动作 ⇒ 必须进分支回档）
+  '_optionCmd',
+  // 开局清墙 / carve-dig
+  '_baseConnectClearActive',
+  '_baseConnectClearActiveTicks',
+  '_carveDigActive',
+  '_carveDigTicks',
+  '_carveDigTarget',
+  '_digBlockTicks',
+  '_digAnchorX',
+  '_digAnchorY',
+  // seal / 目标黑名单
+  '_sealLastCol',
+  '_sealLastRow',
+  '_sealStillTicks',
+  '_sealSuppressUntil',
+  '_blacklistEnemyId',
+  '_blacklistExpiryFrame',
+  '_lastSelectTargetId',
+  '_targetStuckTicks',
+  // 敌情感知模型
+  '_enemyModel',
+  '_enemyModelLastHp',
+] as const
 
 export class GodAIInput implements InputLike {
   // Shared state — public so the extracted ./god/* sub-modules can read/write
@@ -586,6 +689,22 @@ export class GodAIInput implements InputLike {
   _candidateOverride: ReadonlySet<string> | null = null
 
   /**
+   * P′-3 / E2′: 注入的 option 指令（plan §9.6）。null = 未启用；默认链不受影响。
+   * 只有 `_candidateOverride` 含 `'nnOption'` 时 `NN_OPTION` 才会读它。
+   * reset() 清空；分支回档走 DECISION_STATE_FIELDS（与 `_candidateOverride` 同组）。
+   */
+  _optionCmd: NNOptionCommand | null = null
+
+  /**
+   * P′-3 / E2′: option → 候选子链（每 reset 按 `_orderedCandidates` 预构建一次；
+   * 禁止逐 tick filter/alloc，AGENTS §14.1/14.3）。键 = 8 类意图词表。
+   */
+  _optionChains: Map<IntentId, Candidate[]> = new Map()
+
+  /** P′-3 / E2′: 含 `NN_OPTION` 的候选池；仅 override 含 'nnOption' 时使用。 */
+  _orderedCandidatesE2: Candidate[] = []
+
+  /**
    * Reusable scan results for scanAheadImpl — one buffer per direction index
    * (0=up, 1=down, 2=left, 3=right). Avoids allocating a result object per call.
    *
@@ -969,6 +1088,7 @@ export class GodAIInput implements InputLike {
     }
     this.params = this._baseParams
     this._orderedCandidates = orderedCandidates(CANDIDATES, this._baseParams.actionWeights)
+    this.rebuildOptionChains()
     // M3: initialize the EnemyModel (active flag resolved in reset() from the
     // stage-adapted params — the base params may not have the mode set).
     this._enemyModel = initEnemyModel(false)
@@ -1091,6 +1211,7 @@ export class GodAIInput implements InputLike {
     this._pressFrenzy = false // §167
     resetIntentTagger(this)
     this._candidateOverride = null // M6：执行器子链 override 每关重置
+    this._optionCmd = null // P′-3：E2′ 注入指令每关重置（调用方在 reset 后再注入）
     // §3.3: stage-scoped cache invalidation — the full registry lives in
     // invalidateStageCaches() above (scan memos + nav/carve/dig/ring/parry/
     // memo/pickup families).
@@ -1215,6 +1336,26 @@ export class GodAIInput implements InputLike {
     // M2: rebuild the candidate chain in effective-weight order from the
     // (possibly stage-adapted) params. Default = M1 chain order.
     this._orderedCandidates = orderedCandidates(CANDIDATES, this.params.actionWeights)
+    this.rebuildOptionChains()
+  }
+
+  /**
+   * P′-3 / E2′：按当前 `_orderedCandidates` 预构建「意图 → 候选子链」。
+   *
+   * 子链 = `candidateOverrideForIntent(intent)` 白名单在**同一有序池**上的 filter
+   * ——与 E1 的 `_candidateOverride` 子集同源、同序，故委托路径逐字节等价。
+   * 只在构造/reset（stage 切换）时调用一次；逐 tick 零分配。
+   */
+  private rebuildOptionChains(): void {
+    this._optionChains.clear()
+    for (const id of INTENT_IDS) {
+      const subset = candidateOverrideForIntent(id)
+      this._optionChains.set(
+        id,
+        subset ? this._orderedCandidates.filter((c) => subset.has(c.id)) : [],
+      )
+    }
+    this._orderedCandidatesE2 = [...this._orderedCandidates, NN_OPTION]
   }
 
   /**
@@ -1360,6 +1501,58 @@ export class GodAIInput implements InputLike {
         }
       }
     }
+  }
+
+  // ================================================================
+  // P′-0: decision-state capture / restore (branch rollout contract)
+  // ================================================================
+
+  /**
+   * P′-0：捕获决策状态（深拷贝；字段分类见 GodAIDecisionState）。
+   * 与 cloneWorld 配对：同一 tick 取二者才能复现分支。
+   */
+  captureDecisionState(): GodAIDecisionState {
+    const self = this as unknown as Record<string, unknown>
+    const fields: Record<string, unknown> = {}
+    for (const name of DECISION_STATE_FIELDS) fields[name] = structuredClone(self[name])
+    return { version: 1, rngState: this.rng.getState(), fields }
+  }
+
+  /**
+   * P′-0：恢复决策状态。必须在 restoreWorld(world, snap) 之后调用，且二者来自
+   * 同一 tick。restore 内再次深拷贝，因此同一份 state 可重复用于多个分支而不会
+   * 在分支之间串味。
+   */
+  restoreDecisionState(state: GodAIDecisionState): void {
+    if (!state || state.version !== 1) {
+      throw new Error(
+        `GodAIDecisionState: unsupported version ${(state as { version?: unknown })?.version}`,
+      )
+    }
+    const fields = state.fields
+    if (!fields || typeof fields !== 'object') {
+      throw new Error('GodAIDecisionState: missing fields')
+    }
+    for (const name of DECISION_STATE_FIELDS) {
+      if (!(name in fields)) throw new Error(`GodAIDecisionState: missing field ${name}`)
+    }
+    // 纯 memo / 引用型缓存整体作废：restoreWorld 重建 Tank 数组（旧引用失效）并让
+    // tileMap.revision++（rev-keyed 路径缓存不可能再命中旧地形）。
+    this.invalidatePerTickCaches()
+    this.invalidateStageCaches()
+    this._decisionCtx = null
+    this._enemies = []
+    this._otherTanks = []
+    this._scanAligned.length = 0
+    this._chokepointPlan = null
+    this._baseGuardAnchor = null
+    this._firingLaneCell = null
+    this._defCellValid = false
+    this._pathCostEId.fill(-1)
+    this._pathCostNext = 0
+    const self = this as unknown as Record<string, unknown>
+    for (const name of DECISION_STATE_FIELDS) self[name] = structuredClone(fields[name])
+    this.rng.reseed(state.rngState)
   }
 
   // ================================================================

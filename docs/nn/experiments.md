@@ -7,6 +7,668 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §177 intent 的 Paddle 双生落地：IntentNet twin + 单头 PPO + 三步 parity（2026-11-29）
+
+**背景**：此前 intent 线在 Paddle 环境被 `remote/train_core.py` 在 import paddle 前
+响亮拒收——`IntentNet` 只有 torch 实现，`engine_paddle` 只覆盖 per-tick 的
+move/fire(/hold) 三头。用户要求把工程缺口补齐。
+
+**新增四块**
+1. `worker/models/intent_arch.py`：intent 维度 SSOT（8/6 + injectDim）+ `read_intent_arch_spec`
+   显式门。`arch.kind != "intent"` / `intentDim ∉ {8,6}` / `injectDim != dim+1` 全部拒收。
+2. `worker/models/intent_net_paddle.py`：复用 `student_paddle.StudentNet` 主干，追加
+   intent(8/6)/enemy(5)/anchor(16)/value(1) 四头与 `forward_rl`；权重 JSON 键名/形状
+   与 torch `IntentNet` 逐一对应。
+3. `worker/ppo/intent_shard.py`：字段表 / `load_intent_shard` / 变步长 GAE /
+   `load_episodes_intent` 的框架无关实现；torch `worker/ppo/intent.py` 改 re-export，
+   历史 import 面与数值不变。
+4. `worker/ppo/intent_paddle.py`：`IntentUpdateSpec` + 单头 PPO（masked log-softmax /
+   clip / entropy / value / warmup / kickstart KL / target_kl 早停 / ckpt / PPORng），
+   算子全部走 `worker/ppo/backend.py::Backend` 的 Paddle 表，不 import torch。
+
+**接线**：`remote/worker.py::_intent_api_for` 按 backend 装配 torch / paddle；`train_core.py`
+的 Paddle 路径按 `policy_mode` 选模型模块，`paddle_intent_update` 走注入 API；per-tick
+Paddle 路径与 torch 路径均逐字节不变。
+
+**数值对账（paddle 3.3.1，本机）**
+- `intent-fixture`（torch）：同权重 / 同 chunk / 同 RNG 一步。
+- `intent-check`（paddle）：多次运行 `fwd ≤6.8e-6`、`stats ≤5.9e-6`、`after ≤1.2e-5`。
+- `intent-verify`（torch 读 Paddle 写出的权重）：`fwd_rel ≤6.3e-7–5.9e-6`（tol 1e-4）。
+- 定向测试：arch 门 3 例、单 epoch 更新 2 例、同权重前向 1 例全绿。
+- `nn-python-gate`：ruff + mypy(1135 文件) + pytest **7171 passed / 13 skipped**。
+
+**边界**：XLA/TPU、DataParallel 仍拒收；Paddle GPU 真机墙钟/显存未测。决策 →
+`DECISIONS.md §2026-11-29-paddle-intent-ppo`。
+
+## §176 intent 逐局评估行收口：删掉两道白名单，统一走 `eval_row`（2026-11-29）
+
+**现场**：`plan/intent-course-full-metrics.plan.md` 上线后，`hier-option-3x4/it103` 的
+rollout 逐局画像有 42 键，但 eval 侧 `eval_log.jsonl` 的逐局行仍没有
+`idleTicks` / `wallPressTicks` 等 v8–v14 读数，dashboard 行为面板显示 `—`。
+
+**根因（两道漏斗）**：`tools/sim/eval-course-ckpt-worker.ts:249/279` 已把这两列写进
+逐局 JSONL；`trainer/eval_m1.py::parse_eval_course_jsonl` 重建 `per_game` 时只保留约
+20 键；`worker/eval_ingest.py::m1_game_row` 又把 20+ 列硬写成 `None`（docstring 明写
+「不接 v10/aim-dodge」）。per-tick 轨只有 `worker/eval_rows.py:492::eval_row` 一个
+行构造点，m1 轨等于造了第二份 schema 真相。
+
+**改动**：`parse_eval_course_jsonl` 改为整行透传 + 只补 `stage`/`seed` 规范键与
+`ok`/`win`/`cleared` 判据形态；`m1_game_row` 委托 `eval_rows.eval_row`，`policy`
+由调用方按权重覆盖，`targetMode` / `optionTelemetry` 按需补写。缺键语义与 per-tick
+一致（核心列 `None`，v8–v14 族整键省略，0 不当未知），历史行不回填。
+
+**验证**：`test_eval_ingest.py`（全量指标透传）、`test_eval_m1_pool.py`（parse
+透传 + stageId 2000+ 原值）；定向 37 pass；`nn-python-gate` ruff + mypy(1128 文件)
++ pytest **7164 passed / 13 skipped** 全绿。决策 → `DECISIONS.md
+§2026-11-29-m1-row-single-builder`。
+
+## §175 intent 两课的 it10 评估「跑了但没落账」：stageJson 写错目录 + stdout 前缀污染；it0 基线补接（2026-11-29）
+
+**现场**：`hier-option-3x4` / `hier-option-def` 在 it10 各出现一条 `eval_summary`，但
+`games=0 / dropped=350 / close_reason=window`，逐局行 0 条；it0 完全没有基线。
+
+**两个根因**
+1. **stageJson 写错目录**：`run_clean_eval::_write_eval_stage_json` 用 `Path(args.out) / 文件名`，
+   而 `args.out` 是**权重文件** `tmp/<课>/weights.json` ⇒ `mkdir` 在文件上失败（OSError 被吞）
+   ⇒ 恒回落 legacy 面板（`--stages all --seeds 1-N`）。改为 `args.out` 带后缀时取其父目录。
+2. **stdout 前缀污染**：本机 worker 的 `[features] native …` 日志落在 m1-eval stdout，纯
+   `json.loads(stdout)` 失败 ⇒ `perGame` 整列丢失（summary 有 winRate、逐局行 0 条）。
+   新增 `parse_m1_json_stdout`（按 `{"policy"` 定位 + `raw_decode`，忽略尾部日志）。
+
+**it0 基线**
+`BaselineEval.weights` 原来只认 `mode=per-tick`，intent/goal 的 bc 基线被挡在门外；
+现在 intent/goal 走 `dispatch_eval_bg_m1`（bc 权重、iter=0、同一 eval_stages/eval_seeds），
+`eval_log.jsonl` 从课程根目录读（新增 `baseline_summary_landed_at`，不改 per-tick 契约）。
+
+**验证**：`test_eval_m1_pool.py`（weights 文件旁的 stageJson、stdout 前缀提取）、
+`test_baseline_eval.py`（intent baseline 走 m1、it=0）；运行中的 trainer 需重启才会加载本修复。
+
+## §174 intent 守家目标变体 `intent_target=defense`：700 局配对筛查 **+3.43pp / LCB +0.57**（预注册通过）；同时修掉 eval-course 的 spawn 期多余 decide（2026-11-29）
+
+**背景**：per-tick 线已被 700 局证明平台化（g11.it580 41.3%，再开 per-tick 课只是烧算力）。
+并行 A/B 的唯一变量改为 option 执行器的 target 规则：nearest（控制臂）vs defense（处理臂，
+IB 受威胁打「离基地最近敌」+ `targetId` 逐 tick 追踪，HOLD 锚点换到该敌最近的一侧）。
+同起点 it391、同 30 拍 replan、同奖励/PPO/样本量；任务侧零改动。
+
+**实现**：`OptionTargetMode`（`src/ai/intent/options.ts`）→ `HierOptionExecutor` → rollout / m1-eval /
+`export-eval-game`；课程 `intent_target` → `flat_overrides` → `args.intent_target` → `worker/cmd.py`
+（仅 defense 追加 `--target-mode`）；远端 `FetchTaskSpec.target_mode` → `?targetMode=defense` →
+sampler-agent（`targetModeSupport` fail-closed）；评估走 `tools/sim/eval-course-ckpt.ts --policy hier-option
+--target-mode`（Python `BatchEvalRunner` 池化/集群）。defense 才进 `corpus_identity_fp`，wver 保持权重 sha。
+
+**阶段 0（预注册判据见 `plan/hier-options-prereg.v1.json` `p_def`）**：固定 it391，classic35 / hard /
+35 关 × seeds 2000000001-20 = 700 局，nearest 与 defense 各一遍，逐 (stage,seed) 配对：
+
+| 读数 | 值 |
+|---|---|
+| nearest | 221/700 = **31.57%** |
+| defense | 245/700 = **35.00%** |
+| 配对差 | **+3.43pp**（def-only 108 / near-only 84） |
+| McNemar 单侧 | **p = 0.0483** |
+| stage-cluster bootstrap 95% LCB | **+0.57pp**（10000 次，seed 20261129） |
+| IB/HOLD replan 窗口 | nearest 14,853 / defense 14,255（≫200 准入线） |
+| telemetry | defense `enemyTargetWindows=10,446`、`targetLost=626` |
+
+**判决**：预注册门槛（点估计 ≥+3pp 且 LCB>0）**通过** ⇒ 允许开训练臂
+`hier-option-3x4`（nearest）/ `hier-option-def`（defense）。仍属开发点估计（700 局、p 边缘），
+训练后必须用同面板重新配对，不许拿本读数当最终结论。
+
+**同时修掉的评估链 bug（关键）**：`export-eval-game.ts` 在 `world.player.spawnTimer>0` / 死亡 /
+终局帧仍调 `isStopTick/isFireTick`，`HierOptionExecutor` 因此**多一次 `decide()`**（replan 帧会推进槽/
+命令/槽龄）。实测同一 seed 在 **243/700 局**上与 m1-eval `runSimulation` 分叉；修复为只在
+`state==='playing' && player.alive && spawnTimer<=0` 时读输入后，逐 tick 对拍零分叉
+（`tests/nn/hier-option-executor.test.ts` 新增回归用例）。
+
+**面板不可直接相减（新发现）**：`world.score` 进 obs 标量 26（`obs-encoder.ts`），而 `stageIndex`
+改变击杀/通关分（`1.05^index`）⇒ 同一关 `loadStageData(index=0)` 与 `index=si` 会改变策略观测。
+`eval-course` 自定义关走 `loadIndex=0`（与训练 `export-intent-rollout --stage-json` 同口径），
+历史 m1-eval 内置关走 `index=0..34` ⇒ **31.57% 与历史 35.1% 不可相减**；本次 A/B 在同一
+eval-course 面板内配对，结论成立。
+
+**验证**：`bun run check` 绿、`bun run build` 绿、`nn-python-gate` **7157 passed / 13 skipped**、
+`freeze:check` **FROZEN-SIGNATURE OK**；`tests/intent-options.test.ts`、`tests/nn/hier-option-executor.test.ts`、
+`tests/eval-course-ckpt.test.ts`、`tests/agent/decision-events-taskkey.test.ts`、`nn-training/tests/{worker/test_rl_cmd,
+worker/test_inference_rules_course,trainer/test_eval_m1_pool,trainer/test_eval_m1_once,trainer/test_eval_course_once,
+biz/test_course_env_override}.py`。nearest rollout 与 HEAD 的 11 个产物哈希全同（同 seed 逐字节基线）。
+
+## §173 intent 课程的评估读数补齐：A 层固定池 + `eval_log.jsonl` 单账本 + 公共 telemetry（2026-11-29）
+
+**背景（= §172 的余波）**：`hier-option-3` 的 391 轮里，训练 rollout 的逐局画像只有
+`{stage, seed}` 两键（`export-intent-rollout.ts --pack` 的 manifest 曾是**批次 summary**，
+不含逐局字段），干净评估的手搓 summary 只有 4 字段且写进 `training_log.jsonl`——而控制台
+（`dashboard/src/server/iters.ts::readEvalSummaries`）、门控趋势（`worker/gate_inputs.py::
+read_trend_rows`）与止损（`worker/stop_loss.py`）只读 `eval_log.jsonl` 的 `eval_summary`。
+结果：391 轮账本零条 summary，只有 35 局训练 rollout 的 ±7pp 噪声；人工补跑的 70 局面板
+（it391）25/70 = **35.7%** 才让「训练一直在进步」第一次可见。
+
+**三条口径（用户拍板）**
+1. **抽公共模块**：`tools/sim/rollout-telemetry.ts` 持有 `Telemetry`/`METRICS_DIM`/
+   `METRICS_COLUMN_NAMES`/`buildMetricsRow`/`countBaseWall`/`GameTelemetry` 等；
+   `export-rl-rollout.ts` 改为 import + re-export（历史 import 面不变），intent 导出器同一口径。
+2. **统一进 `eval_log.jsonl`**：`dispatch_eval_bg_m1` 先写逐局行（`write_m1_game_rows`）
+   再 `settle_eval_summary`（`wver/games/wins/winRate/outcomes/dropped/course_fp` 全字段），
+   `append_row` 补 `baseline`/`delta`/`panel`；不再写 `training_log.jsonl`；
+   `read_eval_summary` 先读新账本、回落旧文件。
+3. **评估切 A 层固定池**：`run_clean_eval` = 课程 `eval_stages`（2000-2034）×
+   `a_eval_seed_list(it, eval_seeds)`（固定池前缀 2000000001…）⇒ 与 per-tick A 面板逐点可比；
+   无课程 level 的旧调用落 legacy 面板（`all` × 1-N）并**响亮**记 `panel="legacy"`。
+
+**m1-eval 的 id 语义**：`--stages` 全部 ≥ 2000 ⇒ 自定义关 id 语义（`stageIndex` = 关 id，
+必须配 `--stage-json-file`，数组第 i 项 ↔ 2000+i）；否则旧 1-based 内置关位置（逐字节不变）；
+混用响亮 `exit 2`。分派 spec 的 unit 带 `stageJson`，`eval_m1_once.plan_units` 原样透传。
+
+**断代**：切点前后的 intent eval 不可混读（stage/seed 空间不同）。历史行保留、不迁移；
+新 summary 带 `panel`。首次 A 面板读数 = 部署后下一个评估点（`eval_every=10` ⇒ it400）。
+
+**不做**：93 列 Φ 全套（intent 奖励 `intent-window-v1` 无 Φ 语义；`metricValues` 只发
+canonical 可测子集，缺键 = unknown）；不写 `metrics_version`（发布端行宽门会整轮剔）。
+
+**验证**：`tests/sim/rollout-telemetry.test.ts`、`tests/intent-pack-metrics.test.ts`、
+`tests/m1-eval-stage-ids.test.ts`、`nn-training/tests/trainer/test_eval_m1_{pool,summary}.py`、
+`test_eval_m1_once.py`（stageJson 透传）；`bun run check` 2953 pass、`bun run build` 绿、
+dashboard `2253 pass`、`freeze:check` OK。
+
+## §172 hier-option-3 的 **391 轮盲评**：课程 mode 后置把 `eval_at` 烤成空串，`eval_every` 被完全忽略（2026-11-29）
+
+**现象**：`tmp/hier-option-3/training_log.jsonl` 跑满 391 轮，`run_start.args` 里
+`mode="intent"`、`eval_every=10`、而 `eval_at=""`，`event=eval_summary` **0 条**、每轮
+`eval_join_sec=0.0`。391 轮全靠 35 局训练 rollout（±7pp 噪声）判断，直到人工补跑 m1-eval
+才看到 it391 在 70 局固定面板上 25/70 = 35.7%（per-tick 同面板 25/70，init 15/70）——
+**训练一直在进步，账本里却没有任何固定面板数据**。
+
+**根因**：`--eval-at` 的默认值在 parser 构造时按**argv** 的 mode 烤死（intent/goal ⇒
+`'5,10,15'`，否则 `""`）；课程驱动时 argv 没有 `--mode`，mode 由 `apply_course` 后置，
+`apply_mode_flags` 只重算 rollout flag ⇒ args 里留下 `""`；而 `Dispatcher.eval_on_round`
+对 intent/goal **只**认 `it in eval_at_set` ⇒ 空集 ⇒ 永不派发。与 6d710339 修的
+`intent_rollout` 是同一根因的漏网字段。
+
+**修法**（`trainer/loop_dispatch.py`，唯一解释点）：intent/goal 与 per-tick 一样吃
+`eval_every` 两维——`eval_every<=0` ⇒ 永不评估（显式关闭的唯一写法）；`>1` ⇒
+`it % N == 0` ∧（无绝对点 ∨ 在绝对点里）；`==1` ⇒ 绝对点语义，空集回落 legacy 默认
+`5,10,15`。默认点的**集合形态**（`worker.modes.DEFAULT_EVAL_AT_INTENT_SET`）与字符串同源，
+不在 `trainer/` 再写一份数字；`_eval_at_set` 槽位保留「参数给了什么」，回落在判据一处。
+
+**证据**：`tests/trainer/test_eval_on_round_intent.py` 8 条（含 `course_args('hier-option-3')`
+现场入口）；在 HEAD 上跑同文件红 5 条（两模式周期 / 回落 / `eval_every=0` / 控制台入口），
+修复后全绿；`nn-python-gate` **7142 passed**。`worker/cli.py` 两条 help 改写 ⇒
+`tests/test_refactor_split_seams.py::_flag_rows` 指纹更新（93 行不变）。
+
+**下一步**：resume `hier-option-3`（需先有 PPO worker）后，it400 的账本应有
+`event=eval_summary`、`games=350`、`eval_join_sec>0`，it401 不再出现；这也让「过门」从
+噪声读数重新变回固定面板读数。
+
+## §171 P′-4a 实施：6 槽 option 线全链路（probe → E2′ 执行器 → rollout → 评估/课程）；init −14.3pp 是起点不是判决（2026-11-28）
+
+**背景**：P′-2a2 判定 `pathMode=break` 独活（+5.2pp，LCB +3.1），targetKind/target/param 砍；
+P′-4a 的动作空间由此定为 **3 option × pathMode = 6 联合槽**，HOLD_break 恒非法（L0）。
+本卡把「选择层」从测量仪器接成可训练产品线：
+
+| 件 | 交付 |
+|---|---|
+| 词表/规则 | `src/ai/intent/options.ts`：槽表、8 意图→槽映射（CLEAR→HUNT_break）、掩码、target 规则（HUNT 敌>道具、IB 威胁→敌否则锚点、HOLD 锚点；break 只对敌） |
+| 执行器 | `src/nn/hier-option-executor.ts`（InputLike）：replan=30、注入 7（6 one-hot + 槽龄）、`_optionCmd` + `{'nnOption'}` → E2′ |
+| 训练采集 | `tools/sim/export-intent-rollout.ts` 按权重 `arch.intentDim` 分支：8=legacy intent / 6=option（inject 7、mask 6、shaping 槽级表）；新增 `--stage-json`/`--course-fp`/`--corpus-fp` |
+| 评估 | m1-eval local-only `--policy hier-option`；`trainer/eval_m1.py::intent_eval_policy` 按 `arch.intentDim` 自动选（6→hier-option，8→intent-exec） |
+| 课程 | `nn-training/curricula/hier-option-3.jsonc`（mode=intent，seed_rotate=1，35 局/轮，bc=probe init） |
+
+**6 槽 probe（700 局语料，`tmp/option-probe-hard-700`）**：训练 60k 帧 / val 28,059；
+label dist train `[57646, 1221, 815, 0, 318, 0]` / val `[27002, 463, 414, 0, 180, 0]`
+（槽 3/5 无标签）。balanced CE 2 epochs：
+
+| 指标 | 值 |
+|---|---:|
+| 槽级 top-1 | 0.7305 |
+| majority（全 HUNT_direct） | 0.9623 |
+| balancedAcc | **0.7258** |
+| option3 折叠 top-1（预注册门 ≥0.65） | **0.8375 ✓** |
+| recall HUNT_direct / HUNT_break / IB_direct / HOLD_direct | 0.729 / 0.983 / 0.664 / 0.528 |
+
+⇒ 无类坍缩（HOLD 召回 >0）；槽级 top-1 低于 majority 是 balanced 权重的预期，不是退化。
+init 权重 `arch.intentDim=6 / injectDim=7`；PPO init（value 随机）76,519 参数。
+
+**链路自检**（全部绿）：
+- 1 局 rollout（s0/seed1，3000 拍）88 intent-steps，槽分布 `38/22/10/0/18/0`；
+  `inject (88,7)`、`mask (88,6)`、manifest `vocab=option6`。
+- PPO 单轮更新：entropy **1.0637**、kl 0.0018、policy 0.0772 ⇒ 6 槽未坍缩、可训练。
+- 自定义关：`--stage-json` 解 classic35 id 2000，结果与内置 stage 0 逐局一致（88 步/2707 拍/7 杀）。
+
+**同面板评估（70 局：35 关 × seeds 2000000001-2；hard / 0★ / m1-eval / no-dist）**
+
+| 臂 | 胜率 | 均杀 |
+|---|---:|---:|
+| `hier-option` init（本卡 probe 权重） | **21.4%**（15/70） | 11.16 |
+| per-tick `g11-ringkill.it580` | **35.7%**（25/70） | 12.56 |
+
+⚠ 两条口径说明：① 这是 **BC init**，不是 PPO 产物——P′-4a 门判的是训练后权重；
+② m1-eval 不套 OpeningController，与训练评估链的 39.7% 不可相减，只能在这条 70 局面板上配对。
+init 落后 −14.3pp 与 probe 的 HOLD 召回 0.53 一致：**起点偏低但方向可训练**，PPO 是否抬得动由
+课程首轮 eval 回答。
+
+**顺带修掉的阻断**（都在本卡路径上，均带回归用例）：
+1. `model_build._build_intent_or_goal` 调不存在的 `nn-training/ppo_intent.py`（flat 脚本已并包）
+   ⇒ mode=intent/goal 首启 `CalledProcessError`；改 `-m worker.ppo.intent|goal`（cwd=nn-training，
+   避开 `worker/ppo/common.py` 遮蔽顶层 `common`）。
+2. intent CLI 的 `update` 绑了只收 `HeadUpdateSpec` 的函数 ⇒ update 模式 TypeError；改绑端口 `update`。
+3. 意图 rollout 命令不传 `--stage-json`/血缘 ⇒ 2000+i 静默 SKIP、远端 PPO 拒收；已与 per-tick 同规。
+4. `trainer/eval_m1.py` 对 mode=intent 硬编码 `--policy intent-exec` ⇒ 6 槽权重会被 8 意图执行器
+   评估（语义全错）；改由 `arch.intentDim` 决定。
+
+**下一步**：控制台开 `hier-option-3`；首轮自检 `intent RL weights <- ...init.bc`、manifest
+`option6`、entropy≈1；600–1000 轮后按 700 筛查 → 2100 确认对 per-tick 非劣/正收益。
+
+**Paddle 边界**：`IntentNet` 无 Paddle twin（只有 `student_paddle` / `engine_paddle`）⇒ 本卡
+option 线只支持 torch（本地 / GPU 云），AI Studio TPU 排除；要上 TPU 需另立 twin/parity。
+
+---
+## §170 P′-4a 前置：option3 top-1 **0.885（加权）/0.973（不加权）**；不加权坍缩到全 HUNT，HOLD 自然窗口仅 93（2026-11-28）
+
+**背景**：P′-1 遗留的「top-1 ≥65%（tagger vs 规则链）未测」是 P′-4a 的前置。本卡先修
+语料导出器的 obs 形状 bug（`intent-label-core.ts` 写死 14 通道 vs 当前 `OBS_CHANNELS=17`
+⇒ numpy 读出截断帧，option 探针在 conv 层炸），再用
+`export-intent-labels.ts`（classic35 / hard / seeds 1-4 = 140 局）生成 28,376 个采样帧，
+把机械 tagger 的 8 意图按**预注册映射**折叠成 option3：
+
+- HUNT ← HUNT / CLEAR / PICKUP / CRUISE
+- INTERCEPT_BASE ← INTERCEPT / RETURN_DEFENSE
+- HOLD ← HOLD_LANE / ESCAPE
+
+探针 = `worker/train/option_probe.py`（StudentNet 主干 + linear head(3)，无注入，
+按局切 train/val，2 epochs）。预注册门：top-1 ≥ 0.65（`p4.top1Acc`）。
+
+**语料（自然分布，窗口口径）**：INTERCEPT 237 · RETURN_DEFENSE 0 · HUNT 1126 ·
+HOLD_LANE 93 · CLEAR 185 · PICKUP 1607 · CRUISE 1109 · ESCAPE 0（总 4,357 窗口）。
+⇒ option3 的 HOLD 只有 **93 窗口 < 200**（plan §6.1 rare-mode 阈值），
+RETURN_DEFENSE/ESCAPE 在白名单里结构性不可达（0）。
+
+**帧级标签（train / val）**：HUNT 22,366 / 5,389 · INTERCEPT_BASE 296 / 88 ·
+HOLD 173 / 64（HUNT 占 97.3%）。
+
+**读数**
+
+| 臂 | val top-1 | majority | balancedAcc | HUNT recall | IB recall | HOLD recall |
+|---|---:|---:|---:|---:|---:|---:|
+| 不加权 CE | 0.9726 | 0.9726 | — | 1.0 | 0.0 | 0.0 |
+| balanced CE | **0.8854** | 0.9726 | **0.6064** | 0.897 | **0.50** | **0.42** |
+
+- 不加权 = **完全坍缩到全 HUNT**（混淆矩阵只有第一列）：绝对 top-1 门「通过」但零信息。
+- balanced CE 下三类都有召回：IB 50%、HOLD 42%，balancedAcc 0.606（3 类 chance 0.333）。
+- 分桶（balanced）：base acc 0.756（majority 0.942）、combat 0.985、cruise 1.0 ⇒
+  基地压力帧是唯一有实质区分度的层，也是 option 层要学的核心。
+
+**判决**：top-1 预注册门（≥0.65）**通过**（balanced 0.885）；但「option 不坍缩」必须
+靠训练侧的类平衡/熵约束，且 **HOLD 低于 rare-mode 阈值**。§6.1 的规则是「<200 窗口先
+mask/禁用」，⇒ P′-4a 首版应把 HOLD 掩码（有效 2 类：HUNT / INTERCEPT_BASE），
+或明确论证保留；RETURN_DEFENSE/ESCAPE 不进 option 标签。
+
+**产物/复现**：`tmp/option-probe-hard/{probe-report-unweighted,probe-report-balanced}.json`
+（一次性，未入库）；语料 `tmp/option-probe-hard/shards`；`bun run check` 2924 pass。
+**下一步（P′-4a 施工前需定）**：3 类 option PPO 需要新 rollout/PPO/课程/模型维度链路
+（当前 intent 线硬编码 8 类 + inject 9）；是否先以「HUNT/INTERCEPT_BASE 2 类」或
+「复用 8 类 intent 线做 option-only 基线」推进，见 DECISIONS。
+
+---
+
+## §169 P′-2b1 executor→executor 单拍 headroom：**动作 0.049 / option 0.039（H=120）**，全层 CI>0（2026-11-28）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；执行器轨迹 = E2′
+`intent-option`（oracle 全链给 option，exec 走 `nnOption` 委托子链；`replanEvery=30`）；
+V bootstrap 权重 = g11-ringkill.it580（weightsSha `0b58484a…`，与 b0 同源）。采样点 =
+`frame % 10 == 0`，状态分层与配额同 b0。**动作臂**：24 动作（hold2 × move4 × fire3；
+执行器口径 **hold=1 ⇒ moveDir=null 原地不动**），强制拍走 `ForcedTickInput(decideFirst)`
+（inner 决策照常推进，只覆盖对外动作）；**option 臂**：把当前 option 换成 8 类之一并
+保持 H 拍（`execBranch` 从 `st.exec` 恢复、不跑 oracle 重规划），基线 = 保持当前 option。
+每分支 = `cloneWorld` + `IntentOptionProbe.captureDecisionState` 起跑，结束 restore
+（CRN）。self-check：强制实际动作 ≡ 不强制（H 拍后逐字段）—— 全程开启。
+
+**语料（b0 未用过的 seed 段）**：pilot H=60 seed0=1000000031（500 states）；
+confirm H=30 seed0=1000000041（1789 states）、H=120 seed0=1000000044（1774 states）。
+筛查 90% CI / 确认 95% CI（预注册 p2b）。
+
+**pilot（H=60；500 states；90% CI）**
+
+| 层 | n | action headroom | 90% CI | option headroom | option n |
+|---|---:|---:|---|---:|---:|
+| opening_300 | 100 | 0.0215 | [0.0154, 0.0275] | 0.0057 | 68 |
+| base_pressure | 100 | 0.1047 | [0.0500, 0.1593] | 0.1154 | 100 |
+| ring_enemy | 100 | 0.0937 | [0.0644, 0.1231] | 0.0811 | 100 |
+| combat | 100 | 0.0616 | [0.0390, 0.0842] | 0.0373 | 100 |
+| free_nav | 100 | 0.0456 | [0.0317, 0.0595] | 0.0242 | 100 |
+| **overall** | 500 | **0.0654** | [0.0517, 0.0791] | **0.0559** | 468 |
+
+**confirm（95% CI）**
+
+| 层 | H=30 action | 95% CI | H=120 action | 95% CI | H=30 option | H=120 option |
+|---|---:|---|---:|---|---:|---:|
+| opening_300 | 0.0260 | [0.0215, 0.0306] | 0.0197 | [0.0153, 0.0241] | 0.0093 | 0.0170 |
+| base_pressure | 0.0814 | [0.0648, 0.0981] | 0.0761 | [0.0606, 0.0916] | 0.0432 | 0.0697 |
+| ring_enemy | 0.0984 | [0.0693, 0.1275] | 0.0957 | [0.0530, 0.1384] | 0.0507 | 0.0565 |
+| combat | 0.0398 | [0.0303, 0.0493] | 0.0464 | [0.0345, 0.0584] | 0.0150 | 0.0291 |
+| free_nav | 0.0438 | [0.0355, 0.0521] | 0.0331 | [0.0258, 0.0404] | 0.0200 | 0.0275 |
+| **overall** | **0.0531** | [0.0473, 0.0589] | **0.0489** | [0.0425, 0.0554] | **0.0260** | **0.0392** |
+
+- 副读数（raw terminal）几乎为 0：H=30 actionTerminal 0.00126（CI [0.00051, 0.00201]）、
+  H=120 0.00020（CI 跨 0）⇒ H 内极少终局，主读数由 Φ + V bootstrap 承载。
+- `option` 列全部 95% CI > 0（H=30 [0.0210, 0.0309]；H=120 [0.0342, 0.0442]）；
+  n=1677/1662（少数状态尚未提交过 option，跳过）。
+
+**对照 b0（NN 轨迹，§166）**：b0 H=120 overall **0.059**；b1 H=120 action **0.049**
+≈ b0 的 83%。分层形状一致：**base_pressure / ring_enemy 最大**（b1 0.076/0.096，
+b0 0.112/0.091）。⇒ 低层 headroom 不是 NN 轨迹的 artifact，执行器轨迹上同样存在；
+P′-4b 的开门条件（b0/b1 有 headroom）成立。
+
+**边界**
+
+- option 臂的基线是「保持当前 option 到 H 拍」，不是「30 拍后由 oracle 重规划」；
+  它测的是**同状态改 option 的即时价值**，不能与 P′-2a-B 的窗口搜索读数直接相加。
+- option 臂的候选命令一律 `targetKind='none'`（纯委托），不含 P′-2a2 的 break 分支。
+- V 是 NN value 头在执行器状态上的**离分布**估计；主读数用它做 bootstrap，跨层比较
+  仍以同式为准，绝对值不作胜率解释。
+- 执行器轨迹 = option-only E2′；P′-2a2 的 **L3（option+break）**轨迹未测（后验）。
+
+**结论**：① b1 动作/option 两层 headroom 均显著 > 0，低层 residual（P′-4b）立项成立；
+② 最大 headroom 仍在基地压力/环内有敌，与 b0 一致；③ 下一步 = P′-4a（option+pathMode
+选择层）与 P′-4b（单 option residual）二选一/并行，按 plan §9.7 的门。
+
+**复现**：`tmp/p2b1/confirm-{h30,h120}.json` + `pilot-h60.json`（一次性，未入库）；
+工具 = `tools/sim/executor-branch-headroom.ts`；`bun run check` **2924 pass**
+（Campaign 前一次）。
+
+---
+
+## §168 P′-2a2 修饰维度 headroom：**pathMode=break 独活（+5.2pp，LCB +3.1）**，targetKind/target/param 全砍（2026-11-28）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds 2000000001–2000000060
+（35×60=2100，逐 (stage,seed) 配对）；codeHash `76705562…`。**option 固定 = oracle 全链意图**
+（与 `intent-option` 同源），exec = E2′ `nnOption`；`searchEvery=120`、`H=120`，
+窗口分 = `tools/sim/window-score.ts`（与 P′-2a-B 同一实现）。M0 = `intent-option --replan 120`
+（无修饰委托）。累积消融档 L1..L4，每档只加一个维度；判决 = 相邻臂配对 Δ 的单侧 95% LCB>0
+（预注册 `plan/hier-options-prereg.v1.json` `p2a2`）。
+
+**五臂（2100 局）**
+
+| arm | 修饰 | n | win | winRate | 95% CI | avgKills | avgTicks | 基毁率 |
+|---|---|---:|---:|---:|---|---:|---:|---:|
+| m0 | 无（纯委托 @120） | 2100 | 1464 | 69.7% | [67.7, 71.6] | 17.21 | 5442 | 26.7% |
+| l1 | + targetKind | 2100 | 1486 | 70.8% | [68.8, 72.7] | 17.33 | 5076 | 25.7% |
+| l2 | + target（显式槽） | 2100 | 1481 | 70.5% | [68.5, 72.4] | 17.25 | 4910 | 26.4% |
+| l3 | + pathMode（break） | 2100 | 1590 | **75.7%** | [73.8, 77.5] | 17.90 | 4694 | 21.8% |
+| l4 | + param（standoff） | 2100 | 1569 | 74.7% | [72.8, 76.5] | 17.78 | 4653 | 22.7% |
+
+**逐维度判决（相邻配对）**
+
+| 维度 | 对照 | Δ | McNemar p | bootstrap LCB95 | 判决 |
+|---|---|---:|---:|---:|---|
+| D1 targetKind | l1 − m0 | +1.0pp | 0.44 | **−1.05pp** | **砍** |
+| D2 target | l2 − l1 | −0.2pp | 0.88 | **−2.76pp** | **砍** |
+| D3 pathMode | l3 − l2 | **+5.2pp** | 2e-5 | **+3.14pp** | **保留 break** |
+| D4 param | l4 − l3 | −1.0pp | 0.29 | **−2.43pp** | **砍** |
+| TOTAL | l4 − m0 | +5.0pp | 1.4e-4 | +1.71pp | 参考 |
+| diag | l3 − m0 | **+6.0pp** | 7.7e-6 | **+3.14pp** | 最佳实测臂 |
+
+**选择频率（70 局普查，L4；2963 次搜索）**：targetKind 26.9% / target 8.8% /
+pathMode 9.0% / param 3.2%。break 只在约 1/11 的窗口被选中，却贡献了全部增量
+⇒ 价值集中在少数「隔墙追击」窗口，不是全局改道。
+
+**机制与口径边界**
+
+- `target` 维度 = `enemySlotOrder` 1..4 槽的显式 `targetId`（逐 tick 跟踪；目标死亡 ⇒ 回退
+  option 子链，不静默改就近目标）+ powerup 第 2 近显式格 + 基地锚点（ring 外一格可站立格）。
+- `pathMode` 的 **detour 在 E2′ 与 direct 同径**（`navigateTowards` 本来不穿砖）⇒ 不单列；
+  `break` 只挂在 enemy 目标上（避免拆自家环，L0 硬约束）。
+- `param` = standoff 0/3/6 格（enemy/anchor 目标；距离 ≤ 档位交回 option 子链）；powerup 强制 0。
+- **M0@120（69.7%）高于 intent-oracle@30（63.6%，§165）**：承诺期从 30 → 120 拍本身
+  ≈+6.1pp，不能与 P′-2a-A 的 63.6% 混算；这也是本卡用同 cadence M0 做基线的原因。
+- **限制**：累积设计没有「break-only（不配 targetKind/target）」臂；按 D1/D2 的负结果，
+  break 的收益不依赖显式选槽/选种头的增量，但「break + 规则最近敌」的独立臂未跑（后验）。
+
+**结论**：① P′-4a 选择层只保留 **option + pathMode（direct/break）** 头；targetKind/target/param
+不建学习头，target 由执行器规则（最近敌/最近道具/基地锚点）决定。② E2′ 目标执行层保留
+`break`，standoff 与显式槽选择不进入产品路径。③ 下一步 = P′-2b1（executor→executor 低层
+读数），其后 P′-4a option+break 版。
+
+**复现**：`tmp/p2a2/{m0,l1,l2,l3,l4}-2100.json`、`summary.md`（一次性，未入库）；
+工具 = `tools/sim/intent-option-search.ts`（policy `intent-option-search`，`--modifier-level 0..4`）；
+`bun run check` **2922 pass**（Campaign 前一次；codeHash 相符）。
+
+---
+
+## §167 P′-3 E2′：委托层 **byte-identical**、700 局 **0 差异**；目标执行层落地（2026-11-28）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds 2000000001–2000000020
+（700 局）；codeHash `1af986f7…`。E1 = `intent-oracle`（`_candidateOverride` 子链）；
+E2′ = `intent-option`（`_candidateOverride={'nnOption'}` + `_optionCmd.option`，
+`NN_OPTION` 委托到 `candidateOverrideForIntent` 的同一份子链）。
+
+**门 1：byte-identical（通过）**
+
+- 8 类意图 × 300 拍固定意图：`_moveDir/_fire` 逐拍相同、终局 `cloneWorld` 全字段相同、
+  AI RNG 状态相同（`tests/god/nn-option-parity.test.ts`）。
+- oracle 探针整局 800 拍：`intentTrace`、world.state/frame、终局快照全等
+  （`tests/god/intent-option-parity.test.ts`）。
+- 默认链不含 `nnOption`（`CANDIDATES` 未变、权重 0）；无注入时行为与 M1 parity 逐字节一致。
+
+**门 2：700 局质量门（通过，0 差异）**
+
+| arm | n | win | winRate | per-game 差异 |
+|---|---:|---:|---:|---:|
+| intent-oracle（E1） | 700 | 450 | 64.29% | — |
+| intent-option（E2′） | 700 | 450 | 64.29% | **0**（outcome/ticks/kills 全同） |
+
+⇒ `E2′ − E1 = 0.0pp`，远高于 ≥−3pp 的门；forced coverage / OTHER 与 E1 同步
+（委托候选的 `_lastBranch` 原样保留；`_candidateOverride` 的差异在白名单内）。
+
+**目标执行层（P′-2a2 / P′-4 的前置）**
+
+- `targetKind=powerup/enemy` + 显式 `target`；`pathMode=direct/detour` →
+  `navigateTowards`（默认 A* 不穿砖）；`pathMode=break` → `carvePathInfoCached`
+  （允许砖的代价路径）+ `carveFire` 逐块拆。
+- 无目标/无路 ⇒ 回退 option 子链（不吞 fallback）；非法 pathMode 在运行期 mask 回 direct。
+- 单测 4 例：powerup/direct、break 拆整列砖墙、无道具回退、非法 mode mask
+  （`tests/god/nn-option-exec.test.ts`）。
+- **边界**：本卡只把 target/pathMode 的执行面接通；这些注入臂的**收益**属于
+  P′-2a2（E2′ 后）与 P′-4，不在 P′-3 判决。
+
+**结论**：E2′ 的第一/第二门均过，且是**零差异**（不是 −3pp 边缘）；执行器路线可以从
+E1 切到 E2′，后续 target/param/mode 的实验都在同一生命周期里做。全文/复现 →
+`tmp/p3/`；`bun run check` 2915 pass。
+
+---
+
+## §166 P′-2b0 NN→NN 单拍 headroom：**全层非零**，基地压力/环内有敌最大（2026-11-28）
+
+**口径**：g11-ringkill.it580（weightsSha `0b58484a…`），NN 自身轨迹；在每个决策拍
+（`frame % 10 == 0`）把**下一拍**替换成 24 个动作之一（hold2 × move4 × fire3），
+随后交还 NN 跑 H−1 拍。强制拍走 P′-0 的 `ForcedTickInput`（不碰 Simulation/World）；
+每分支 = `cloneWorld` + `NNInput.captureDecisionState` 起跑，结束 `restoreWorld` +
+`restoreDecisionState`（CRN：世界 RNG 共享快照；NN 贪心、无 RNG）。
+评分 **主** = `Σ γ^k·ΔΦ + γ^H·V(s_H)`（γ=0.995；Φ 与训练同式 `tools/sim/rl-reward.ts`；
+终局改折现 `REWARD_SCALE·gatedScore`），**副** = raw terminal。self-check：
+「实际动作」分支必须与「不强制」分支在 H 拍后逐字段一致（逐状态 + 单测双保险）。
+
+**分层**（判据优先序）：`opening_300`（frame≤300）→ `ring_enemy`（任一活敌
+Manhattan 距基地 ≤2 格）→ `base_pressure`（`sampleBasePressure≥0.5`）→ `combat`
+（最近活敌 ≤4 格或有 incoming bullet）→ `free_nav`。首跑（seed 1000000001）把
+`base_pressure` 放前面导致 `ring_enemy` 永远采不到（n=0）⇒ 该批作废；修正为
+环内优先 + ≤2 格后再跑，以下数据全部来自修正后实现。
+
+**Pilot（H=60，500 状态，seeds 1000000002–3；90% CI）**
+
+| stratum | n | mean headroom | 90% CI | positiveRate |
+|---|---:|---:|---|---:|
+| opening_300 | 100 | 0.0354 | [0.0272, 0.0435] | 0.90 |
+| base_pressure | 100 | 0.0526 | [0.0337, 0.0714] | 0.67 |
+| ring_enemy | 100 | 0.0715 | [0.0507, 0.0923] | 0.81 |
+| combat | 100 | 0.0316 | [0.0215, 0.0417] | 0.71 |
+| free_nav | 100 | 0.0457 | [0.0360, 0.0554] | 0.85 |
+| **overall** | **500** | **0.0473** | **[0.0408, 0.0539]** | — |
+
+**确认 H=30（1776 状态，seeds 1000000004–6；95% CI）**
+
+| stratum | n | mean headroom | 95% CI |
+|---|---:|---:|---|
+| opening_300 | 400 | 0.0343 | [0.0290, 0.0397] |
+| base_pressure | 400 | 0.0742 | [0.0609, 0.0874] |
+| ring_enemy | 176 | **0.1332** | [0.0988, 0.1676] |
+| combat | 400 | 0.0538 | [0.0426, 0.0650] |
+| free_nav | 400 | 0.0406 | [0.0349, 0.0464] |
+| **overall** | **1776** | **0.0589** | **[0.0533, 0.0645]** |
+
+**确认 H=120（1836 状态，seeds 1000000007–9；95% CI）**
+
+| stratum | n | mean headroom | 95% CI |
+|---|---:|---:|---|
+| opening_300 | 400 | 0.0239 | [0.0203, 0.0274] |
+| base_pressure | 400 | **0.1120** | [0.0844, 0.1395] |
+| ring_enemy | 236 | 0.0909 | [0.0613, 0.1204] |
+| combat | 400 | 0.0456 | [0.0365, 0.0547] |
+| free_nav | 400 | 0.0361 | [0.0298, 0.0424] |
+| **overall** | **1836** | **0.0591** | **[0.0514, 0.0668]** |
+
+**结论**
+
+1. **b0 headroom 不为零**（与计划预期一致）：H=30 overall +0.059、H=120 +0.059（Φ 量纲），
+   全部 5 层 95% CI 下界 > 0 ⇒ 低层 residual/option 有可测 headroom，P′-4b 的低层线有理由开。
+2. **防守局是主矿**：H=120 的 base_pressure（0.112）与 ring_enemy（0.091）最高；
+   H=30 的 ring_enemy 更高（0.133）⇒ 短视界救环、长视界守基地。opening 层最小
+   （0.034/0.024），且首 20 拍大量 24 动作同分（早期动作不改结局，属预期）。
+3. **value 头已经在定价危险**：防守层的 mean V 为负（base_pressure −1.10/−0.53、
+   ring_enemy −0.63/−0.46），而 opening/free_nav/combat 为正 ⇒ headroom 来自
+   「在这些局面选更好的动作」，不是 value 看不见状态。
+4. **样本量**：`ring_enemy` 在 80 局里只采到 176/236（配额 400 未满），95% CI 仍排除 0；
+   其余四层按 400/层满额。
+5. **边界**：这是**状态级搜索上界**（1 拍替换 + H 拍回交），不证明可学习策略，
+   也不证明逐拍在线搜索值得部署；后者按 P′-4b/P′-5 的条件门另行裁决。
+
+**产物**（一次性，未入库）：`tools/sim/nn-branch-headroom.ts`；状态契约
+`NNInput.captureDecisionState/restoreDecisionState` + `valueEstimate`（`src/nn/policy-input.ts`，
+`StudentModel.hasValueHead` 判据）；产物 `tmp/p2b0/pilot2-h60.json` · `confirm-h30.json` ·
+`confirm-h120.json` + 同名 jsonl/log；单测 `tests/nn/nn-input-decision-state.test.ts`、
+`tests/nn/b0-branch-selfcheck.test.ts`。
+
+---
+
+## §165 P′-2a 确认（2100 局）：A **+25.5pp**（LCB +20.4）；B oracle-search **+3.0~3.2pp**（LCB +0.9~1.1）；H=60 不够（2026-11-28）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds **2000000001–2000000060**
+（35 关 × 60 = 2100），同 (stage,seed) 配对。A 的 per-tick 臂 = **g11-bare**
+（`opening_connect=false`，与 m1-eval intent-oracle 的 `openingConnect=false` 同开关；
+g11(open) 不参与 A 判决）。weightsSha `0b58484a…`；codeHash `5c3b82a1…`。
+B 的搜索执行器 RNG = `seed ^ 0x9e3779b9`（与 intent-oracle 的 exec 同源 ⇒ 两臂 CRN）；
+搜索/承诺周期 = H（`--search-every H`），分支视界 = H，评分 = T6 窗口分
+（`tools/sim/window-score.ts`，与语料导出同一实现）。
+
+**Board（2100 局）**
+
+| arm | n | win | winRate | 95% CI | avgKills | avgTicks | 基毁率 | avgDeaths |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| g11-bare | 2100 | 799 | 38.0% | [36.0, 40.1] | 13.00 | 5670 | 55.9% | 0.96 |
+| intent-oracle（E1） | 2100 | 1335 | 63.6% | [61.5, 65.6] | 16.48 | 5664 | 30.6% | 1.27 |
+| search H=60 | 2100 | 1362 | 64.9% | [62.8, 66.9] | 16.63 | 5599 | 28.8% | 1.25 |
+| search H=120 | 2100 | 1398 | 66.6% | [64.5, 68.6] | 16.84 | 5545 | 27.5% | 1.26 |
+| search H=240 | 2100 | 1403 | 66.8% | [64.8, 68.8] | 16.84 | 5494 | 26.6% | 1.27 |
+| search H=480 | 2100 | 1400 | 66.7% | [64.6, 68.7] | 16.80 | 5593 | 27.1% | 1.27 |
+
+**配对判决（A 在前）**
+
+| pair | both-win | A-only | B-only | both-lose | Δ | McNemar p | stage-cluster LCB95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A: intent-oracle − g11-bare | 539 | 796 | 260 | 505 | **+25.5pp** | 1e-63 | **+20.38pp** |
+| B(H=120): search − intent-oracle | 968 | 430 | 367 | 335 | **+3.0pp** | 0.028 | **+1.00pp** |
+| B(H=240): search − intent-oracle | 978 | 425 | 357 | 340 | **+3.2pp** | 0.017 | **+1.05pp** |
+| B(H=480): search − intent-oracle | 966 | 434 | 369 | 331 | **+3.1pp** | 0.024 | **+0.90pp** |
+| B(H=60): search − intent-oracle | 950 | 412 | 385 | 353 | +1.3pp | 0.36 | −0.62pp |
+| diag: search(H=120) − g11-bare | 571 | 827 | 228 | 474 | +28.5pp | 3e-80 | +22.90pp |
+
+**结论**
+
+1. **A 追平确认**：+25.5pp（700 池是 +28.2pp；新 40 seeds 回归到 25.5 属正常收缩），
+   LCB95 **+20.38pp > 0** ⇒ **P1 确认开线**。
+2. **B 超越确认**：H=120/240/480 均 LCB95 > 0，效应 **+3.0~3.2pp**（比计划预估 0.7–1.6pp
+   更大）；**H=60 不够**（+1.3pp，LCB −0.62）⇒ 搜索/参数化层开，承诺周期至少 120 拍。
+3. 搜索臂的伴随读数一致：基毁率 27% vs 36 E1 的 30.6% / bare 的 55.9%；avgKills 16.84
+   vs 16.48 / 13.00；avgTicks 相当 ⇒ 增益来自“少丢基地 + 多清场”，不是拖时间。
+4. **最弱关仍是 s2033**（search 22–30%、E1 32%、bare 13%）；s2019/s2007 次之。
+5. B 是**选择器上界**（真模拟 8 候选 × H 拍 + 手写窗口分），不是可部署策略；它只证明
+   「option 类选择有 3pp 级 headroom」⇒ P1 的选择层值得训练，搜索/参数化线可开。
+6. H=60 的失败同时说明 B 的效应需要跨过约 2 个 replan 窗（30 tick 的 tagger cadence）才显现。
+
+**实现/产物**（一次性，未入库）：`tools/sim/intent-search-input.ts`（新 policy
+`intent-search`，local-only）；`tools/sim/window-score.ts`（T6 窗口分唯一实现）；
+`tools/sim/m1-eval.ts --search-horizon/--search-every`；产物 `tmp/p2a/summary.md` ·
+`summary.json` · 六个臂的 json/log/html；汇总器 `tmp/p2a_summarize.py`。
+
+---
+
+## §164 P′-1 证据板（700 局池）：A 追平 **+28.2pp**；E1 不是 God 地板；B8/B10 在 g11 上不复现（2026-11-28）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds 2000000001–2000000020
+（35 关 × 20 = 700），同 (stage,seed) 配对。NN 臂 `opening_connect=true`（训练评估链），
+另加一条 `g11-bare` 对照；m1-eval 臂 `openingConnect=false`（God 不受影响）。
+codeHash `aa8f0cdd…`；g11 sha `0b58484a…`；g7-def sha `cc2d763e…`。
+
+**五基线 + B8/B10**
+
+| arm | n | win | winRate | 95% CI | avgKills | k/1000 | ringKillRate | 基毁率 |
+|---|---:|---:|---:|---|---:|---:|---:|---:|
+| God | 700 | 563 | 80.4% | [77.3, 83.2] | 18.33 | 3.363 | — | 17.0% |
+| intent-oracle（E1） | 700 | 450 | 64.3% | [60.7, 67.8] | 16.51 | 2.926 | — | 31.3% |
+| goal-god | 700 | 0 | 0.0% | [0.0, 0.5] | 0.91 | 0.246 | — | 95.1% |
+| g11-ringkill.it580 | 700 | 278 | 39.7% | [36.2, 43.4] | 13.51 | 2.415 | 21.9% | 54.1% |
+| g11-ringkill.it580（bare） | 700 | 253 | 36.1% | [32.7, 39.8] | 12.92 | 2.297 | 20.8% | 57.0% |
+| g7-def.it120 | 700 | 311 | 44.4% | [40.8, 48.1] | 14.35 | 2.651 | 21.3% | 49.6% |
+| g11 + B8 | 700 | 276 | 39.4% | [35.9, 43.1] | 13.74 | 2.557 | 19.6% | 53.1% |
+| g11 + B10 | 700 | 267 | 38.1% | [34.6, 41.8] | 13.33 | 2.447 | 20.4% | 54.3% |
+
+**四格表 / McNemar**（A 在前）
+
+| pair | both-win | A-only | B-only | both-lose | p |
+|---|---:|---:|---:|---:|---:|
+| God vs intent-oracle | 376 | 187 | 74 | 63 | 1.9e-12 |
+| God vs g11 | 222 | 341 | 56 | 81 | 6.0e-51 |
+| intent-oracle vs g11-bare | 169 | 281 | 84 | 166 | 6.1e-26 |
+| g11(open) vs g11-bare | 216 | 62 | 37 | 385 | 0.0154 |
+| intent-oracle vs g11(open) | 191 | 259 | 87 | 163 | 5.6e-21 |
+| g11 vs g7-def | 155 | 123 | 156 | 266 | 0.0552 |
+| g11 vs B8 | 151 | 127 | 125 | 297 | 0.9498 |
+| g11 vs B10 | 137 | 141 | 130 | 292 | 0.5436 |
+
+**三张附表**
+
+1. **authority-audit**（`bun tools/intent/authority-audit.ts`）：7 个名义意图 → 6 种有效候选集；
+   `HUNT ≡ CRUISE`、`PICKUP ⊂` 其余（除 CLEAR）；名义 2.81 bit/30tick → 有效 2.00 bit/30tick。
+2. **branchCounts（God，3,552,535 label ticks）**：navigate 2,712,619 · powerup 403,494 ·
+   aggressive 171,685 · dodge 113,819 · baseConnectClear 54,779 · t2a 43,417 · defenseIntercept
+   19,951 · baseLaneSeal 16,942 · baseLaneSentry 8,830 · midLaneDefense 3,750 · chokepoint 3,003 ·
+   t8 246；`carvePath/firingLane/midLaneHold/suicideReturn/survive/unifiedCandidates/dead/hold = 0`。
+3. **OTHER**：未知标签只有 `chokepoint` = 3,003 ticks = **0.085%**；shell 0；reflex（dodge）3.2%。
+
+**结论**
+
+1. **A 追平 = +28.2pp**：intent-oracle 64.3% − g11-bare 36.1%（配对 A-only 281 / B-only 84，
+   p=6.1e-26）；用 opening 版 g11 则是 **+24.6pp**。A 显著，P1 开。
+2. **E1 不是 God 地板**：64.3 vs 80.4 = **−16.1pp**，未过 `God−3pp`。E1 只能当下界 /
+   option-only；E2′（P′-3）从「主候选」升级为「补齐这 16pp 的必要路径」。
+3. **goal-god 0.0%**（0/700）⇒ E3 仍排最后。
+4. **B8/B10 在 g11.it580 上无增量**：39.4 / 38.1 vs 39.7（−0.3 / −1.6pp，p=.95 / .54），
+   环内击杀率反而降到 19.6 / 20.4（基线 21.9）⇒ 历史 +16.29 / +13.29pp（ep80）不可外推到
+   当前权重；**不设 interim baseline**，g11 39.7% 保持起跑线。
+5. **opening_connect 本身 +3.6pp**（39.7 vs 36.1，p=.015）⇒ 所有 NN 读数必须带开关标记，
+   不同开关的局不得混池。
+6. **g7-def.it120 比 g11.it580 高 +4.7pp**（p=.055，边缘）；g11 课没有超过自己的起点，
+   与 g11 结课结论一致。
+7. **复现校验**：g11 39.7%（计划基线）· g11 环内 21.9%（§163 报 21.87%）· g7 44.4%
+   （= 44.43 / 44.29）· God 80.4%（§161 报 78.9%）⇒ 工具链口径可信。
+8. **top-1 ≥65%（tagger vs 规则链）未测**：仓库没有该比较的仪器；列为 **P′-4a 前置**，
+   不阻塞 P′-2a / P′-2b。
+
+**产物**（一次性，未入库）：`tmp/p1/board.md` · `board.json` · `authority-audit.json` ·
+`campaign.log`；汇总器 `tmp/p1_summarize.py`；NN 臂驱动 `tmp/p1_nn_eval.py`。
+
+**下一步**：P′-2a A 确认（700 筛查已正 → 2100 确认）；P′-2b0 NN→NN 低层读数；
+P′-3 E2′ 先做 byte-identical 再测能否补上 E1 的 16pp。
+
+---
+
 ## §148 g7-lam98 / g7-hot11 判死（it100）——**λ 与采样密度都不动机制；"守家"在现有 obs/动作下不是可学技能**（2026-11-20）
 
 **背景**：§147 立的两条单旋钮腿各跑到 it101/103（2.16 min/轮，3.6h；5 条 `iter_error` 全在 16:22–16:23

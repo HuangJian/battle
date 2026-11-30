@@ -5,7 +5,7 @@
 或变短，后果是取消帧打不中这一局（训练侧继续白烧卡），或者两态不同的局撞成同一个键
 （full / replay 语料互相覆盖）。
 
-这里钉住：spec 是 frozen + kw_only · 16 个字段与缺省逐项对齐旧参数 · `task_key` 只收一份
+这里钉住：spec 是 frozen + kw_only · 17 个字段与缺省逐项对齐旧参数 · `task_key` 只收一份
 spec · 未知关键字 `TypeError`。键的**逐字节**配方不在这里，在 `test_task_cancel.py` 的固定
 向量里（与 `tools/agent` 的 TS 实现逐字节对拍）。
 """
@@ -20,7 +20,8 @@ import pytest
 
 from common.task_key import TaskKeySpec, task_key
 
-#: `(字段名, 缺省值)` —— 与收进 spec 之前的 16 个参数逐一对齐（前 5 个无缺省）。
+#: `(字段名, 缺省值)` —— 与收进 spec 之前的 16 个参数逐一对齐（前 5 个无缺省），
+#: 2026-11-29 新增 `target_mode`（intent_defense 实验）后 = 17。
 EXPECTED_FIELDS = [
     ("iter_id", dataclasses.MISSING),
     ("mode", dataclasses.MISSING),
@@ -38,6 +39,7 @@ EXPECTED_FIELDS = [
     ("suppress_lead_miss_fire", ""),
     ("opening_connect", ""),
     ("corpus_fmt", ""),
+    ("target_mode", ""),
 ]
 
 
@@ -46,7 +48,7 @@ def _bare() -> TaskKeySpec:
 
 
 def test_spec_is_frozen_and_fully_keyword_only() -> None:
-    """frozen：错就抛，不静默改；kw_only：16 个同型字段不许靠位置传。"""
+    """frozen：错就抛，不静默改；kw_only：17 个同型字段不许靠位置传。"""
     spec = _bare()
     field = sorted(f.name for f in dataclasses.fields(TaskKeySpec))[0]  # 变量而非字面量
     with pytest.raises(dataclasses.FrozenInstanceError):

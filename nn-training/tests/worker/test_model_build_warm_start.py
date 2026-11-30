@@ -72,3 +72,21 @@ def test_pretrained_value_head_is_not_zeroed() -> None:
     assert got.params["value_head.weight"].zeroed is False
     assert got.params["value_head.weight"].scale == 1.0
     assert got.params["move_head.weight"].scale == 3.0
+
+
+def test_intent_init_uses_module_entry() -> None:
+    """2026-11-28 回归：flat 脚本并包后，init 子进程必须走 `-m worker.ppo.intent`。
+
+    旧实现拼 `nn-training/ppo_intent.py`（cwd=nn-training）⇒ 路径不存在，
+    mode=intent/goal 首启直接 CalledProcessError（P′-4a 课程无法启动）。
+    2026-11-30 P0-8：命令形状由纯函数 `init_invocation` 给出，不再 monkeypatch
+    `subprocess.run` / 模型入口。
+    """
+    import worker.model_build as mb
+
+    inv = mb.init_invocation("bc.json", "rl.json", "intent", 4)
+
+    assert inv.argv[1:3] == ["-m", "worker.ppo.intent"]
+    assert not any(str(part).endswith("ppo_intent.py") for part in inv.argv)
+    assert inv.cwd == str(mb.REPO_ROOT)
+    assert inv.check is True

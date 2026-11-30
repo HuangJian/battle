@@ -41,6 +41,7 @@ def _entry_flags(mode: str, _d: _Default) -> _Rows:
         (("--goal",), {"action": "store_true", "help": "兼容别名：--mode goal（原 run_rl_intent --goal）"}),
         # ---- intent/goal 模式专属（原 run_rl_intent 参数；全模式注册不报错，未用即忽略）----
         (("--replan",), {"type": int, "default": _d("replan", 30), "help": "intent replan cadence（M7① 定稿 30）"}),
+        (("--intent-target",), {"choices": ["nearest", "defense"], "default": _d("intent_target", "nearest"), "help": "intent 执行器 target 规则：nearest（缺省）/ defense（IB 受威胁打基地最近敌 + HOLD 锚点靠向该敌；仅 mode=intent）"}),
         (("--heartbeat",), {"type": int, "default": _d("heartbeat", 240), "help": "goal 承诺期 T ticks（--mode goal 时生效）"}),
         (("--goal-coarse",), {"action": "store_true", "help": "T9a：169 路块级动作空间（logsumexp 聚合）"}),
         (("--warmup-iters",), {"type": int, "default": _d("warmup_iters", 1), "help": "前 N 迭代只训 value 头（intent/goal 冷启动 value 随机 → 先学回报基线）"}),
@@ -142,8 +143,8 @@ def _eval_flags(mode: str, _d: _Default) -> _Rows:
         (("--eval-stages",), {"default": "", "help": "干净评估语料（goal-nn）：'' = 真实关 0..total_stages-1（旧行为）；" "传关卡规格如 '1000-1002' = arena 训练场自评（OOD 信号）"}),
         (("--eval-games-per-stage",), {"type": int, "default": 2, "help": "干净评估：每关固定种子贪心局数（0=关闭）。rollout 收官后的 PPO 空窗期 " "分发到全部 ping.evalSupport 节点；结果追加 tmp/rl-traj/eval_log.jsonl"}),
         (("--eval-window-sec",), {"type": int, "default": _d("eval_window_sec", 1500), "help": "干净评估线程的墙钟预算；超时未结算的局放弃（不阻塞 PPO 与下一轮）"}),
-        (("--eval-every",), {"type": int, "default": _d("eval_every", 1), "help": "干净评估稀疏化（吞吐 T3）：每 N 轮跑一次 eval。1 = 每轮（默认，字节一致）；N>1 = 非 eval 轮不派发不 join（集群尾段留给下一轮采集/双缓冲）。判门频率随之降为每 N 轮，判据不变（plan/goal-nn-throughput.md）。"}),
-        (("--eval-at",), {"default": _d("eval_at", DEFAULT_EVAL_AT_INTENT if mode in ("intent", "goal") else ""), "help": "干净评估绝对迭代点集（复用 run_rl_intent 的 eval_at 语义，如 " "'5,10,15,20'）：只在列出的迭代派发 eval；空 = 关闭该维（配合 " "--eval-every 或默认每轮）。与 --eval-every 可叠加（两者都满足才跑）。"}),
+        (("--eval-every",), {"type": int, "default": _d("eval_every", 1), "help": "干净评估稀疏化（吞吐 T3）：每 N 轮跑一次 eval。1 = 每轮（默认，字节一致）；N>1 = 非 eval 轮不派发不 join（集群尾段留给下一轮采集/双缓冲）。判门频率随之降为每 N 轮，判据不变（plan/goal-nn-throughput.md）。intent/goal 同样生效（与 --eval-at 取交集）；0 = 显式关闭干净评估。"}),
+        (("--eval-at",), {"default": _d("eval_at", DEFAULT_EVAL_AT_INTENT if mode in ("intent", "goal") else ""), "help": "干净评估绝对迭代点集（复用 run_rl_intent 的 eval_at 语义，如 " "'5,10,15,20'）：只在列出的迭代派发 eval；空 = 不额外过滤（intent/goal 且 --eval-every<=1 时回落 legacy 默认点 5,10,15；关闭评估请用 " "--eval-every 0）。与 --eval-every 可叠加（intent/goal 下取交集，per-tick 也是两者都满足才跑）。"}),
         (("--double-buffer",), {"type": int, "default": _d("double_buffer", 0), "help": "吞吐 T4：双缓冲——本轮 PPO 收尾后 spawn 后台 collect-only 子进程预采" "下一轮（行为快照 θ_N，子进程读快照不读 args.out，防权重写回污染）；" "下轮开头 join 子进程后直接走盘上 shard 聚合重放（藏掉采集墙钟）。" "依赖 T3（--eval-at/--eval-every 释放集群尾段）。默认 0 = 原行为字节一致。"}),
         (("--precollect-early",), {"type": int, "default": _d("precollect_early", 0), "help": "吞吐 T4 提前量：预采 spawn 时机从『PPO 全收尾』提前到『第" "(epochs-提前量) 个 epoch 完成后』（如 1 = epoch3/4 后就 spawn，PO 藏进" "最后 1 个 epoch）。快照 θ_{N,e3} ≈ θ_N（差最后一段梯度），语义仍 on-policy 带内；" "配合 --precollect-games 只预采下一轮首波语料。0 = 原行为（PPO 后 spawn）。"}),
         (("--precollect-games",), {"type": int, "default": _d("precollect_games", 0), "help": "吞吐 T4 限制：预采子进程只采前 N 局（下一轮首波 wave 的语料），其余" "局由下轮以 θ_N 现场采集（严格 on-policy）。0 = 全量 150 局预采（原行为）。"}),

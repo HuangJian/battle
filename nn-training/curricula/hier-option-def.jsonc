@@ -1,0 +1,50 @@
+// 课程 hier-option-def — intent_defense 处理臂（2026-11-29）
+// ═══════════════════════════════════════════════════════════════════════════
+// 与 hier-option-3x4 **同起点、同采样、同奖励、同 PPO**，唯一行为变量：
+//   intent_target: "defense"
+//     · INTERCEPT_BASE 受威胁时打「离基地最近的活敌」（targetId 逐 tick 追踪）；
+//     · HOLD 的基地锚点换到离该敌最近的一侧（仍是环外格，不是新选项）。
+//   控制臂 = hier-option-3x4（intent_target: nearest）。
+//
+// ⚠ 开课前必须先跑固定权重 700 局配对筛查（plan v2 §2）；筛查不达标不开腿。
+// ⚠ 这是新实验：与 3x4 分账/分轨迹，不得续跑或相加（AGENTS §15.5）。
+{
+  "version": 5,
+  "name": "hier-option-def",
+  "mode": "intent",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 与控制臂同采样面：35 关 × 4 个全新 seed = 140 局/轮。
+  "seed_rotate": 4,
+
+  // 同起点 it391；kickstart 缰绳同控制臂。
+  "bc": "nn-training/weights/hier-option-3/hier-option-3.it391.20261129-051546.json",
+  "kickstart_ref": true,
+  "kickstart_init": 0.1,
+  "kickstart_decay": 0.99,
+  "warmup_iters": 0,
+
+  "iters": 800,
+  "max_hours": 48.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+  "paired_rotate_seed": 20261129,
+  "opening_connect": false,
+
+  "eval_stages": "2000-2034",
+  "eval_every": 10,
+
+  "ent_break": 0.25,
+  "ent_break_consec": 8,
+  "ent_break_max_winrate": 0.0,
+
+  "out": "tmp/hier-option-def/weights.json",
+  "traj": "tmp/hier-option-def",
+  "backup_dir": "nn-training/weights/hier-option-def",
+  "backup_prefix": "hier-option-def",
+}

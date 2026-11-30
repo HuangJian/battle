@@ -57,6 +57,12 @@ describe('intent rollout collector (M8)', () => {
     expect(a.shard.steps[0].dt).toBeGreaterThan(0)
   })
 
+  it('targetMode=defense 对 8 维 intent 权重响亮拒绝（不静默跑 nearest）', () => {
+    expect(() => runOne(0, STAGES[0], 12345, 'hard', 100, WEIGHTS, 30, false, 'defense')).toThrow(
+      /target-mode defense.*6/,
+    )
+  })
+
   it('不同 seed 产生不同采样轨迹（采样 RNG 生效）', () => {
     const a = runOne(0, STAGES[0], 111, 'hard', 1500, WEIGHTS, 30)
     const b = runOne(0, STAGES[0], 999, 'hard', 1500, WEIGHTS, 30)

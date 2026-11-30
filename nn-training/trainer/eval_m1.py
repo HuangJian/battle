@@ -1,16 +1,27 @@
-"""m1-eval 干净评估管线（intent/goal 模式专用，自 run_rl_intent.py 原样迁入 —
+"""干净评估管线（intent/goal 模式专用，自 run_rl_intent.py 原样迁入 —
 RL 入口整合，plan/RL-Entry-Consolidation.md P3）。
 
 与 trainer/eval_dispatch.py（per-tick 模式）双轨并存（DECISIONS §307 D3）：两者的
-语料/判门协议不同——本模块走 `tools/sim/m1-eval.ts --policy intent-exec|goal`
-固定语料（35 关 × eval_seeds）整批贪心局 + error 局整批重跑；eval_dispatch 走
-逐局派发 + eval_log.jsonl wver 键对账。入口统一在 trainer/run_rl.py，按 --mode 分派。
+判门协议不同——本模块走 `tools/sim/eval-course-ckpt.ts --policy <全部 7 种>` 整批贪心局
++ error 局整批重跑，**同一账本**（eval_log.jsonl：逐局行 + settle 口径的 eval_summary，
+2026-11-29 plan/intent-course-full-metrics）；eval_dispatch 走逐局派发 + wver 键对账。
+语料两轨同源 = A 层固定池（课程 `eval_stages` × `a_eval_seed_list`）；无课程 level 的
+旧调用响亮回落 legacy 面板。入口统一在 trainer/run_rl.py，按 --mode 分派。
+
+**2026-11-29 统一 eval 入口（用户裁定，DECISIONS §2026-11-29-remove-m1-eval）**：
+原先本模块 spawn `tools/sim/m1-eval.ts --workers 8` —— 那是本机无界并发，实测把
+Bun 单进程撑到 37.7GB、整机 commit limit 打爆（13:44 黑屏 + 15:38 重启后 OOM）。
+现改走 `tools/sim/eval-course-ckpt.ts`（Python BatchEvalRunner：一局一 bun 子进程、
+可池化/集群、无无界并发），且唯一 eval 入口覆盖全部 policy（god/nn/nn-goal/
+goal/goal-god/intent-exec/hier-option）。模块名/函数名保留**仅为兼容既有入口表与
+账本读者**（golden 计数 + layering 登记），不再是 m1-eval 的适配器。
 
 职责：
-  - parse_m1_eval_report：m1-eval 输出解析（纯函数，可单测）
+  - parse_m1_eval_report：历史 m1 合并文本解析（纯函数，保留给旧夹具/回读）
+  - parse_eval_course_jsonl：eval-course-ckpt 的 JSONL 逐局行解析（生产路径）
   - run_clean_eval：整批评估 + error 局自动重跑（≤3 次）
-  - dispatch_eval_bg_m1：后台线程派发 → eval_summary 写回 training_log.jsonl
-  - read_eval_summary：回读该迭代最新 eval_summary（断点/线程竞态下对账）
+  - dispatch_eval_bg_m1：后台线程派发 → 逐局行 + eval_summary 进 eval_log.jsonl
+  - read_eval_summary：回读该迭代最新 eval_summary（先新账本，再回落旧 training_log）
 """
 
 from __future__ import annotations
@@ -19,7 +30,6 @@ import json
 import re
 import subprocess
 import threading
-import time
 from pathlib import Path
 
 from common.log import log
@@ -71,46 +81,273 @@ def parse_m1_eval_report(text: str) -> dict:
     return {"winRate": win, "total": total, "cleared": cleared, "error": error, "perGame": per_game}
 
 
+def parse_m1_json_stdout(stdout: str) -> dict | None:
+    """从 m1-eval 的 stdout 提取顶层 JSON 报告（容忍前缀日志污染）。
+
+    2026-11-29 it10 现场：本机 worker 的 `[features] native …` 日志会落在 stdout，
+    纯 `json.loads(stdout)` 必然失败 ⇒ `perGame` 整列丢失（summary 有 winRate、
+    但 `write_m1_game_rows` 收到 0 行）。这里先按报告头 `{"policy"` 定位，再用
+    `raw_decode` 解析（自动忽略尾部日志），最后才回退逐 `{` 扫描。
+    """
+    decoder = json.JSONDecoder()
+    for marker in ('{\n  "policy"', '{"policy"'):
+        i = stdout.rfind(marker)
+        if i < 0:
+            continue
+        try:
+            doc, _end = decoder.raw_decode(stdout[i:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(doc, dict):
+            return doc
+    for i, ch in enumerate(stdout):
+        if ch != '{':
+            continue
+        try:
+            doc, _end = decoder.raw_decode(stdout[i:])
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(doc, dict):
+            return doc
+    return None
+
+
+def parse_eval_course_jsonl(text: str) -> dict:
+    """把 `eval-course-ckpt.ts --out` 的 JSONL 逐局行解析成 run_clean_eval 的返回契约。
+
+    一行 = 一局（EvalCourseRow，见 tools/sim/eval-course-ckpt-worker.ts）。与旧的
+    m1 JSON 报告不同：这里没有 WIN RATE 横幅/顶层 outcomes，胜率必须从逐局行
+    `win` 字段算（`outcome` 列是终局原因：win/base_destroyed/timeout/…）。
+
+    ⚠ `stageId` 保持 2000+ 的自定义关 id 原值——账本 `pairs` 与 settle 都用这个
+    口径（`eval_stage_ids` 给的是 2000-2034），减 2000 会让逐局行与 pairs 对不上、
+    `landed` 判空 → eval_summary 永远 settle 不出来。`stageName` 供追溯。
+
+    2026-11-29：这里**不再做第二道字段白名单**。逐局行原样透传给
+    `worker.eval_rows.eval_row`（唯一行构造点），只补 `stage`/`seed` 的规范键与
+    `ok`/`win`/`cleared` 的判据形态。此前只留约 20 键，导致 eval-course-ckpt
+    已产出的 v8–v14 指标（idleTicks / wallPressTicks / 威胁族 / 环内族 …）在落
+    `eval_log.jsonl` 时被静默丢掉。
+    """
+    per_game: list[dict] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if not isinstance(row, dict):
+            continue
+        stage_raw = row.get("stageId") or row.get("stage")
+        if stage_raw is None:
+            continue
+        try:
+            stage = int(stage_raw)
+        except (TypeError, ValueError):
+            continue
+        outcome = row.get("outcome") or ""
+        game = dict(row)
+        game["stage"] = stage
+        try:
+            game["seed"] = int(row["seed"])
+        except (KeyError, TypeError, ValueError):
+            pass
+        game["ok"] = outcome != "error"
+        game["outcome"] = outcome
+        game["win"] = bool(row.get("win"))
+        game["cleared"] = bool(row.get("cleared"))
+        per_game.append(game)
+    total = len(per_game)
+    wins = sum(1 for g in per_game if g["win"])
+    cleared = sum(1 for g in per_game if g["cleared"])
+    error = sum(1 for g in per_game if not g["ok"])
+    return {
+        "winRate": (wins / total) if total else None,
+        "total": total,
+        "cleared": cleared,
+        "error": error,
+        "perGame": per_game,
+    }
+
+
 # 干净评估最大重跑次数：error 局 > 0 就整批重跑（节点瞬态失败常见——it33 实测
 # 87% error、同权重重跑即干净）。超限后接受带 error 标记的结果，不再无限重试。
 CLEAN_EVAL_MAX_RETRY = 3
 
 
-def run_clean_eval(bun: str, rl_path: str, args, _runner=None) -> dict:
-    """m1-eval intent-exec/goal 固定语料贪心评估（35 关 × eval_seeds/关，**派发远端 agents**）。
+def intent_eval_policy(rl_path: str) -> str:
+    """intent 档的评估执行器：由权重 `arch.intentDim` 决定（单一来源）。
 
-    seeds 固定为 1..N 与 M7② 基线同语料 → 配对可比（P1-1k3 / §245 协议）。
-    --dist-nodes 把 350 局派到全部 agent（40+ 槽，~4–6min），**本机不再独占**。
+    - 8 = legacy intent 线 → `intent-exec`（IntentExecutor，8 意图）；
+    - 6 = P′-4a option 联合槽 → `hier-option`（HierOptionExecutor，6 槽 + E2′）。
+    读不到/异常 ⇒ 回退 `intent-exec`（历史行为；解析失败不静默换语义，但也不阻断评估）。
+    """
+    try:
+        with open(rl_path, encoding="utf-8") as f:
+            meta = json.load(f)
+        dim = int((meta.get("arch") or {}).get("intentDim", 8))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return "intent-exec"
+    return "hier-option" if dim == 6 else "intent-exec"
 
-    2026-08-27 §30 修订（两次教训）：① 取消『eval 本地跑』——远端算力必须被利用
-    （用户：纯 eval 任务也应分派 agents）；② 触发时机从『队列清空』改为 stream 的
-    on_ppo_started（PPO 启动 = 全量结算到账 + 节点空闲）——『队列清空』会撞尾局
-    tail_drain → eval 350 局与 rollout 残余并行抢槽 → 大批 503 → winRate 掉到
-    4.9%/6.9% → 假阳性止损（it25 实测）。PPO 本地跑、eval 远端跑、互不抢。
-    ③ **结果校验 + 自动重跑**（用户指令 2026-08-28）：跑完解析 outcomes.error，
-    非零即整批重跑（最多 CLEAN_EVAL_MAX_RETRY 次），杜绝假阳性胜率污染止损判定
-    （it33 首跑 87% error → 同权重重跑即干净 75% 量级的实证）。
-    `_runner` 供测试注入 fake runner（替换 subprocess 执行）。
+
+def eval_stage_ids(args) -> list[int]:
+    """课程声明的干净评估关集（`--eval-stages`，如 `2000-2034`）。
+
+    空/不可解析 ⇒ `[]`（调用方回落 legacy 面板并响亮记一行——**不静默**换语料）。
+    """
+    raw = str(getattr(args, "eval_stages", "") or "")
+    if not raw:
+        return []
+    from biz.course import parse_range
+
+    try:
+        return list(parse_range(raw))
+    except (TypeError, ValueError):
+        log(f"WARN intent eval: --eval-stages={raw!r} 不可解析 — 回落 legacy 面板")
+        return []
+
+
+def write_eval_stage_json(args, stage_ids: list[int]) -> Path | None:
+    """把课程的逐关 `stageJson` 写成一个 JSON 数组文件（第 i 项 ↔ stage id `2000+i`）。
+
+    `tools/sim/m1-eval.ts --stage-json-file` 与 `export-godai-labels.ts` 同一惯例。
+    没有 `course_obj` / 关集不是自定义关（<2000）/ 任一无 stageJson ⇒ `None`
+    （调用方回落 legacy 面板，并在 summary 行记 `panel:"legacy"`）。
+    """
+    course = getattr(args, "course_obj", None)
+    if course is None or not stage_ids:
+        return None
+    from biz.course_spec import CUSTOM_STAGE_BASE
+
+    if any(int(s) < CUSTOM_STAGE_BASE for s in stage_ids):
+        return None
+    payload: list[dict] = []
+    for s in stage_ids:
+        sj = course.stage_json(int(s))
+        if sj is None:
+            return None
+        try:
+            payload.append(json.loads(sj))
+        except (TypeError, ValueError):
+            return None
+    # `args.out` 是**权重文件**（`tmp/<课>/weights.json`），不是目录：产出必须落在它的
+    # 父目录。此前写成 `Path(args.out)/...` ⇒ mkdir 在文件上失败（OSError 被吞）⇒
+    # 恒回 legacy 面板（2026-11-29 it10 现场：panel=legacy、350 局自定义关全丢）。
+    out_base = Path(args.out)
+    if out_base.suffix:
+        out_base = out_base.parent
+    out = out_base / f"_eval-stages-{stage_ids[0]}-{stage_ids[-1]}.json"
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        return None
+    return out
+
+
+def _clean_eval_course_path(args) -> str:
+    """评估用课程文件（启动期冻结值；手跑从 course_obj.name 解析）。空 = 无课程。"""
+    path = str(getattr(args, "course_path", "") or "")
+    if path:
+        return path
+    course = getattr(args, "course_obj", None)
+    name = getattr(course, "name", "") if course is not None else ""
+    if not name:
+        return ""
+    from worker.config import resolve_course
+
+    try:
+        return str(resolve_course(name))
+    except (OSError, ValueError):
+        return ""
+
+
+def _clean_eval_plan(
+    bun: str, rl_path: str, args, it: int
+) -> tuple[list[str], list[tuple[int, int]], str]:
+    """(cmd, pairs, panel)：语料池 + 统一入口 argv。纯组装（无 IO 副作用，
+    除 `write_eval_stage_json` 写 stageJson 辅助文件），可单测。
+
+    a-fixed 面板：stage = 课程 eval_stages（2000+），seed = a_eval_seed_list 前缀；
+    eval-course 用 `--games=关数×种子数 --seed0=前缀首值` 覆盖同一批 (stage,seed)。
+    无课程 level / course_path ⇒ legacy 面板（内置关 × 种子 1-N，不可与 A 层相减）。
     """
     seeds = args.eval_seeds
-    cmd = [
-        bun,
-        "tools/sim/m1-eval.ts",
-        "--stages",
-        "all",
-        "--seeds",
-        f"1-{seeds}",
-        "--difficulty",
-        args.difficulty,
-        "--policy",
-        "goal" if args.goal else "intent-exec",
-        "--goal-weights" if args.goal else "--intent-weights",
-        rl_path,
-        "--dist-nodes",
-        "nn-training/rl-config.json",
-        "--workers",
-        str(max(2, min(8, args.workers))),
-    ]
+    policy = "goal" if args.goal else intent_eval_policy(rl_path)
+    target_mode = str(getattr(args, "intent_target", "nearest") or "nearest")
+    stage_ids = eval_stage_ids(args)
+    sj_path = write_eval_stage_json(args, stage_ids) if stage_ids else None
+    course_path = _clean_eval_course_path(args)
+    cmd_base = [bun, "tools/sim/eval-course-ckpt.ts", "--policy", policy, "--weights", rl_path]
+    if sj_path is not None and course_path:
+        from worker.eval_track import a_eval_seed_list
+
+        seeds_list = list(a_eval_seed_list(it, seeds))
+        pairs = [(s, sd) for s in stage_ids for sd in seeds_list]
+        cmd = [
+            *cmd_base,
+            "--course",
+            course_path,
+            "--games",
+            str(len(pairs)),
+            "--seed0",
+            str(seeds_list[0]),
+            "--iter-id",
+            f"rl-it{it}",
+        ]
+        panel = "a-fixed"
+        if policy == "goal" and target_mode != "nearest":
+            # goal 执行器没有 target-mode 概念；defense 只服务 hier-option。
+            log(f"WARN intent eval: policy=goal 忽略 --intent-target={target_mode}")
+    else:
+        log(
+            "WARN intent eval: 无课程 level / 无 course_path ⇒ legacy 面板 "
+            "(built-in stages all × seeds 1-N)；读数与 A 层**不可配对**"
+        )
+        seeds_list = list(range(1, seeds + 1))
+        pairs = [(i, sd) for i in range(35) for sd in seeds_list]
+        # eval-course-ckpt 的 --course 对 `.jsonc` 后缀当路径用；classic35 是 level
+        # 不是 curriculum，单传名字会找 curricula/classic35.jsonc（不存在）。
+        cmd = [
+            *cmd_base,
+            "--course",
+            course_path or "nn-training/levels/classic35.jsonc",
+            "--games",
+            str(len(pairs)),
+            "--seed0",
+            "1",
+            "--iter-id",
+            f"rl-it{it}-legacy",
+        ]
+        panel = "legacy"
+    if policy == "hier-option" and target_mode == "defense":
+        cmd += ["--target-mode", "defense"]
+    return cmd, pairs, panel
+
+
+def run_clean_eval(bun: str, rl_path: str, args, it: int = 0, _runner=None) -> dict:
+    """eval-course-ckpt 干净评估（**A 层固定池**：`eval_stages` × `a_eval_seed_list`）。
+
+    2026-11-29（plan/intent-course-full-metrics §2.3 + 统一 eval 入口裁定）：
+    stage = 课程 `eval_stages`（自定义关 id 2000+），seed =
+    `worker/eval_track.a_eval_seed_list(it, eval_seeds)`（池外固定池前缀，连续）。
+    `eval-course-ckpt.ts --games N --seed0 S` 的种子映射是 `seed0 + g//n_stages`、
+    stageLocal = `g%n_stages` ⇒ N = len(stage_ids)×len(seeds_list)、seed0 = seeds_list[0]
+    正好覆盖同一批 (stage, seed)；与 per-tick A 面板逐点配对可比。
+
+    入口统一为 `tools/sim/eval-course-ckpt.ts`（一局一 bun 子进程、Python
+    BatchEvalRunner 池化/集群），**不再**带 m1-eval 的 `--workers 8` 本机无界并发
+    ——那是 2026-11-29 整机 OOM 的根因。每次评估写 JSONL 到 `<out>.run/` 之外的
+    独立临时文件，读完即弃（逐局行已进 eval_log.jsonl 账本）。
+
+    没有课程 level（手跑/旧调用）⇒ 回落 legacy 面板并在日志/summary 里标 `panel=legacy`；
+    静默换语料正是本计划要消灭的东西。
+
+    error 局整批重跑（≤3 次）在调用方语义里保留；`_runner` 供测试注入 fake runner。
+    """
+    cmd, pairs, panel = _clean_eval_plan(bun, rl_path, args, it)
     attempts = 0
     while True:
         attempts += 1
@@ -138,16 +375,21 @@ def run_clean_eval(bun: str, rl_path: str, args, _runner=None) -> dict:
             )
             if proc.returncode != 0:
                 raise RuntimeError(
-                    f"m1-eval rc={proc.returncode}: {(proc.stderr or proc.stdout)[-400:]}"
+                    f"eval-course-ckpt rc={proc.returncode}: "
+                    f"{(proc.stderr or proc.stdout)[-400:]}"
                 )
-            res = parse_m1_eval_report(proc.stdout + "\n" + proc.stderr)
-            # D5(a)：逐局 perGame 只在干净 stdout 里（合并文本 json 必失败，见上）。
+            # 统一入口的机器通道是 JSONL 文件（不是 stdout：stderr 的中文汇总与
+            # stdout 解析互不干扰）。iter-id 由本函数指定 ⇒ out 路径可预测：
+            # 不给 --out 时工具写 `tmp/eval-course-<iterId>.run/rows.jsonl`。
+            iter_id = cmd[cmd.index("--iter-id") + 1]
+            rows_path = REPO_ROOT / "tmp" / f"eval-course-{iter_id}.run" / "rows.jsonl"
             try:
-                _doc = json.loads(proc.stdout)
-                if isinstance(_doc, dict) and isinstance(_doc.get("perGame"), list):
-                    res["perGame"] = _doc["perGame"]
-            except (json.JSONDecodeError, ValueError):
-                pass
+                rows_text = rows_path.read_text(encoding="utf-8")
+            except OSError as e:
+                raise RuntimeError(
+                    f"eval-course-ckpt 未产出逐局行 ({rows_path}): {e}"
+                ) from e
+            res = parse_eval_course_jsonl(rows_text)
         err = res.get("error") or 0
         if err > 0 and attempts < CLEAN_EVAL_MAX_RETRY:
             log(
@@ -156,7 +398,9 @@ def run_clean_eval(bun: str, rl_path: str, args, _runner=None) -> dict:
             )
             continue
         res["retries"] = attempts - 1
-        res["games"] = 35 * seeds  # 兼容 dispatch_eval_bg_m1 的 eval_summary 字段
+        res["games"] = len(pairs)  # 计划局数（真实落盘数由 settle 从账本算）
+        res["pairs"] = pairs
+        res["panel"] = panel
         if err > 0:
             log(
                 f"WARN clean eval accepted with {err} error games after {attempts} "
@@ -165,49 +409,136 @@ def run_clean_eval(bun: str, rl_path: str, args, _runner=None) -> dict:
         return res
 
 
+def _ledger_pairs(eval_log: Path, wver16: str, it: int) -> set[tuple[int, int]]:
+    """本 (wver, iter) 已落盘的逐局 (stage, seed) 集合（与 settle 的账本口径同源）。"""
+    from worker.eval_ingest import iter_eval_rows
+
+    out: set[tuple[int, int]] = set()
+    for r in iter_eval_rows(eval_log):
+        if r.get("wver") != wver16 or r.get("iter") != it:
+            continue
+        try:
+            out.add((int(r["stage"]), int(r["seed"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def dispatch_eval_bg_m1(
-    bun: str, rl_path: str, args, it: int, jsonl_path: Path, baseline: float
+    bun: str,
+    rl_path: str,
+    args,
+    it: int,
+    jsonl_path: Path,
+    baseline: float,
+    *,
+    runner=None,
 ) -> threading.Thread:
     """干净评估后台线程（流式 on_ppo_started / 串行 rollout 收官后触发）：跑
-    m1-eval → 结果写回 training_log.jsonl 的 eval_summary 事件 + 供止损判定。
+    m1-eval → 逐局行进 `eval_log.jsonl` → **同一账本**里的 `eval_summary`（settle 口径）。
     返回线程句柄，主循环在 jsonl 写回前 join（与 eval_dispatch.dispatch_eval_bg
-    同语义）。"""
+    同语义）。
+
+    `runner` 是执行器注入点（透传 `run_clean_eval(_runner=…)`；测试用，缺省走真子进程）。
+
+    2026-11-29（plan/intent-course-full-metrics §2.2）：summary 不再写
+    `training_log.jsonl`、也不再手搓 4 个字段 —— 统一由
+    `worker/eval_track.settle_eval_summary` 结算进 `eval_log.jsonl`（读者
+    `dashboard/src/server/iters.ts::readEvalSummaries` / `worker/gate_inputs.py::
+    read_trend_rows` 只认这一个文件）。m1 专有的止损读数 `baseline`/`delta` 在
+    `append_row` 里补写，`worker/stop_loss.py` 语义不变。
+    """
+
+    #: 本域时钟：墙钟由 Runtime 注入（预算守卫：生产面禁直读 time.time）。
+    rt = Runtime(scope=f"eval-m1-it{it}")
 
     def _body() -> None:
         try:
-            er = run_clean_eval(bun, rl_path, args)
+            t_eval_start = rt.clock()
+            er = run_clean_eval(bun, rl_path, args, it, _runner=runner)
             ev = er.get("winRate")
             delta = (ev - baseline) if ev is not None else None
-            rec = {
-                "event": "eval_summary",
-                "iter": it,
-                "time": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "winRate": round(ev, 4) if ev is not None else None,
-                "games": er["games"],
-                "baseline": baseline,
-                "delta": round(delta, 4) if delta is not None else None,
-            }
-            with open(jsonl_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec) + "\n")
+            eval_log = Path(jsonl_path).parent / "eval_log.jsonl"
             # D5(a)：m1 逐局行落盘（与 per-tick 链路同文件同口径，wver+iter 对账）。
-            try:
-                import common.distribution
-                from worker.eval_ingest import write_m1_game_rows
+            # 顺序：**先**逐局 → **再** settle（settle 按账本聚合，天然拿到 wins/games）。
+            import common.distribution
+            from common.fs import append_jsonl
+            from worker.cmd import course_fp_for_args
+            from worker.eval_ingest import write_m1_game_rows
+            from worker.eval_track import EvalSettleSpec, settle_eval_summary
 
-                _wver16 = common.distribution.weights_fingerprint(rl_path)[:16]
-                _n = write_m1_game_rows(
-                    Path(jsonl_path).parent / "eval_log.jsonl",
-                    list(er.get("perGame") or []),
+            _wver16 = common.distribution.weights_fingerprint(rl_path)[:16]
+            per_game = list(er.get("perGame") or [])
+            n_rows = 0
+            try:
+                n_rows = write_m1_game_rows(
+                    eval_log,
+                    per_game,
                     it=it,
                     wver16=_wver16,
-                    policy="goal" if args.goal else "intent-exec",
+                    policy="goal" if args.goal else intent_eval_policy(rl_path),
+                    target_mode=(
+                        "defense"
+                        if str(getattr(args, "intent_target", "nearest") or "nearest")
+                        == "defense"
+                        and not args.goal
+                        and intent_eval_policy(rl_path) == "hier-option"
+                        else ""
+                    ),
                 )
-                log(f"eval it{it}: m1 per-game rows={_n} -> eval_log.jsonl")
+                log(f"eval it{it}: m1 per-game rows={n_rows} -> eval_log.jsonl")
             except Exception as e_rows:
-                log(f"WARN m1 per-game rows failed (summary kept): {e_rows}")
+                log(f"WARN m1 per-game rows failed (summary still settled): {e_rows}")
+
+            landed = _ledger_pairs(eval_log, _wver16, it)
+            pairs = list(er.get("pairs") or [])
+            total = len(pairs) if pairs else len(per_game)
+            outcomes: dict[str, int] = {}
+            for g in per_game:
+                oc = str(g.get("outcome") or "?")
+                outcomes[oc] = outcomes.get(oc, 0) + 1
+            wins_est = round(ev * total) if ev is not None else 0
+            held = ev if ev is not None else 0.0
+
+            def _append_summary(row: dict) -> None:
+                # 止损读方（stop_loss / loop_guards_trip）只认 delta；写时补上。
+                wr = row.get("winRate")
+                row["baseline"] = baseline
+                row["delta"] = round(float(wr) - baseline, 4) if wr is not None else None
+                row["panel"] = er.get("panel") or "legacy"
+                # 实验臂身份：只有 defense 写（nearest 旧 summary 形状不变）。
+                if (
+                    str(getattr(args, "intent_target", "nearest") or "nearest")
+                    == "defense"
+                    and not args.goal
+                    and intent_eval_policy(rl_path) == "hier-option"
+                ):
+                    row["targetMode"] = "defense"
+                append_jsonl(eval_log, row)
+
+            settle_eval_summary(
+                EvalSettleSpec(
+                    eval_jsonl=eval_log,
+                    key16=_wver16,
+                    it=it,
+                    pairs=[(int(s), int(sd)) for s, sd in pairs],
+                    total=total,
+                    landed=landed,
+                    wins=[wins_est],
+                    cleared_total=[int(er.get("cleared") or 0)],
+                    outcomes=outcomes,
+                    node_games={"m1": len(landed)},
+                    append_row=_append_summary,
+                    t_eval_start=t_eval_start,
+                    rollout_winrate=None,
+                    course_fp=course_fp_for_args(args),
+                    close_reason="settled" if landed and len(landed) == total else "window",
+                )
+            )
             if ev is not None:
                 log(
-                    f"eval it{it}: clean winRate={ev:.1%} ({er['games']} games) "
+                    f"eval it{it}: clean winRate={held:.1%} ({total} planned, "
+                    f"{len(landed)} landed, panel={er.get('panel')}) "
                     f"Δ vs baseline={delta:+.1%}"
                 )
             else:
@@ -216,29 +547,36 @@ def dispatch_eval_bg_m1(
                 # → m1-eval rc=0 无横幅 → win=None → None.__format__ 崩溃）。
                 log(
                     f"eval it{it}: WARN clean winRate=null (banner missed) — "
-                    f"games={er['games']} baseline={baseline}"
+                    f"games={total} baseline={baseline} panel={er.get('panel')}"
                 )
         except Exception as e:
             log(f"WARN clean eval it{it} failed (ignored): {e}")
 
     #: 本轮 eval 的线程归这里（`eval-m1-it<轮>`）：调用方 `join` 的语义不变。
-    return Runtime(scope=f"eval-m1-it{it}").thread(_body, name="body", daemon=True)
+    return rt.thread(_body, name="body", daemon=True)
 
 
 def read_eval_summary(jsonl_path: Path, it: int) -> dict | None:
-    """回读该迭代最新 eval_summary（评估线程写入）——断点/线程竞态下仍可对上。"""
-    out = None
-    try:
-        if jsonl_path.exists():
-            for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                try:
-                    r = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if r.get("event") == "eval_summary" and r.get("iter") == it:
-                    out = r
-    except OSError:
-        pass
-    return out
+    """回读该迭代最新 eval_summary（评估线程写入）——断点/线程竞态下仍可对上。
+
+    2026-11-29 起 summary 住 `eval_log.jsonl`（与 per-tick 同账本）；老课程的
+    `training_log.jsonl` 行保留为回落（不迁移、不重写）。
+    """
+    for p in (Path(jsonl_path).parent / "eval_log.jsonl", Path(jsonl_path)):
+        out: dict | None = None
+        try:
+            if p.exists():
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if r.get("event") == "eval_summary" and r.get("iter") == it:
+                        out = r
+        except OSError:
+            out = None
+        if out is not None:
+            return out
+    return None

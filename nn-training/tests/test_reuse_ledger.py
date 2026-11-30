@@ -268,7 +268,16 @@ BASELINE_CLONE = 18
 #: 已有的运行态读数（`deadline` / `ledger_view` / `tripped` 等）与具名命令（`land_run_paths` /
 #: `land_ledger` / `reset_training_stack` / `clear_stop` 等）声明成协议接缝，与组合根及既有同名
 #: 提供者凑成 ≥3。它们是同一共享状态面的协议镜像，状态仍只有宿主一份，没有复制实现。
-BASELINE_SAME_NAME_GE3 = 197
+#: **2026-11-29 再抬 4 格（163 → 167）的账**：intent 的 Paddle twin 落地（`intent_arch` /
+#: `intent_net_paddle` / `intent_paddle` / `intent_shard`）。新增的是**门面转发名**，不是第二份实现：
+#: `build_rl_net` / `build_ppo` / `load_state_into` / `save_weights_json` / `load_episodes_intent` /
+#: `update` 按框架分文件但同名同义，`IntentApi` 协议（`remote/worker.py::intent_api_for`）
+#: 与 torch/paddle 双生都靠同名装配。
+#: **2026-11-30 合入 origin 37 提交的账**：两条线各自抬过的同名面叠加后实测 **202** ——
+#: 本地 197（协作对象宿主接缝）+ origin 的 intent 双生 4 格，再叠出 1 格（同一批新增
+#: 接口在组合根/端口/测试三重镜像）。全是协议镜像与门面转发，不是复制实现；exact / clone
+#: 两条仍为 16 / 18。
+BASELINE_SAME_NAME_GE3 = 202
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

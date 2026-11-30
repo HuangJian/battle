@@ -2,16 +2,21 @@
  * export-intent-rollout.ts — M8 意图 RL on-policy rollout collector（意图步 semi-MDP）。
  *
  * 与 export-rl-rollout.ts（per-tick move/fire）相对，本采集器按 **意图步** 记录：
- *   决策只在 replan tick（默认 replanEvery=30）发生；动作 = 采样的意图（8 类，
- *   ESCAPE 依死类掩码剔除）；窗口内意图冻结（IntentExecutor rlPick → God-AI 白名单
- *   子链共享委托）；奖励按窗口累计（intent-rl-reward.ts：击杀/清砖/拾取/阵亡/基地墙损
- *   + potential shaping + 无产出切换成本 + 终局）。
+ *   决策只在 replan tick（默认 replanEvery=30）发生；动作 = 采样的意图窗口动作；
+ *   窗口内动作冻结（IntentExecutor / HierOptionExecutor 的 God-AI 子链共享委托）；
+ *   奖励按窗口累计（intent-rl-reward.ts：击杀/清砖/拾取/阵亡/基地墙损 + potential
+ *   shaping + 无产出切换成本 + 终局）。
+ *
+ * P′-4a：动作维由**权重的 `arch.intentDim`** 决定（单一来源）：
+ *   8 = legacy intent 线（IntentExecutor，ESCAPE 死类掩码）；
+ *   6 = option 联合槽线（HierOptionExecutor，HOLD_break 掩码，target 走执行器规则）。
+ *   两种档位共用同一 shard 字段集（`inject` 宽 = actDim+1，`mask` 宽 = actDim）。
  *
  * 输出 shards（每局一个目录，npy + manifest；行宽 SSOT = 编码器常量
  * OBS_CHANNELS/BOARD/SCALAR_DIM，加/减通道只改编码器，禁止回字面量）：
- *   obs (N,C,H,W) u1 | scalars (N,S) f4 | inject (N,9) f4（prev one-hot 8 + duration）
+ *   obs (N,C,H,W) u1 | scalars (N,S) f4 | inject (N,actDim+1) f4（prev one-hot + duration）
  *   a_intent (N,) u1 | lp_intent (N,) f4 | value (N,) f4 | reward (N,) f4
- *   done (N,) u1 | mask (N,8) u1（死类掩码）| dt (N,) u2（窗口时长 tick，GAE 变步长 γ）
+ *   done (N,) u1 | mask (N,actDim) u1（死类/非法槽掩码）| dt (N,) u2（窗口时长 tick，GAE 变步长 γ）
  * ——ppo_intent.py 消费（γ_step = γ_tick^Δt）。
  *
  * 确定性：采样 RNG = mulberry32(seed ^ 0x85ebca6b)（与 export-rl-rollout 同族，独立于
@@ -20,20 +25,43 @@
  * Usage:
  *   bun tools/sim/export-intent-rollout.ts --weights tmp/intent-rl/weights.json \
  *       --out tmp/intent-rl-traj/it1 --stages 0-3 --seeds 0-3 --max-ticks 12000
+ *   # intent_target 实验（只对 6 维 option 权重）：
+ *       ... --target-mode defense
  */
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
+import { decodeStageGrid } from '../../src/nn/config-stage'
 import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
-import { START_LIVES, BASE_POS } from '../../src/constants'
+import { BASE_POS, START_LIVES } from '../../src/constants'
 import { OBS_SCHEMA_MAJOR, OBS_CHANNELS, BOARD, SCALAR_DIM } from '../../src/nn/obs-encoder'
 import { buildIntentModelFromText, type IntentModelLike } from '../../src/nn/infer'
 import { IntentExecutor } from '../../src/nn/intent-executor'
+import { HierOptionExecutor } from '../../src/nn/hier-option-executor'
+import {
+  OPTION_DIM,
+  OPTION_SLOT_IDS,
+  OPTION_SLOT_MASK,
+  optionSlotShapingMult,
+  type OptionTargetMode,
+} from '../../src/ai/intent/options'
 import { writeNpy } from '../../src/nn/npy'
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs'
+import { InputRecorder } from '../../src/replay/InputRecorder'
+import type { InputLike } from '../../src/game/Input'
+import { serializeReplayFile } from '../../src/replay/file'
+import { replayTypeFromOutcome } from '../../src/replay/types'
+import { replayCodeSha, type ReplayArtifact } from './export-rl-rollout'
 import { RNG } from '../../src/utils/RNG'
 import { buildPack, serviceElapsedSec } from './pack-container'
+import {
+  createGameTelemetry,
+  gameMetricValues,
+  observeGameEvents,
+  observeGameTick,
+  type GameTelemetry,
+} from './rollout-telemetry'
 import { runServe } from './serve-loop'
 import { INTENT_IDS } from '../../src/ai/intent/vocab'
 import {
@@ -44,7 +72,6 @@ import {
   shapingMult,
   settleWindow,
 } from '../../src/nn/intent-rl-reward'
-import { GRID, CELL, ENEMIES_PER_STAGE } from '../../src/constants'
 import {
   scoreRun,
   V7_SCORE_CONFIG,
@@ -56,7 +83,7 @@ import type { RunTelemetry } from './simulation-runner'
 
 const MAX_TICKS = 36000
 const DEFAULT_REPLAN = 30
-const INTENT_DIM = INTENT_IDS.length // 8
+const INTENT_DIM = INTENT_IDS.length // 8（legacy intent 档）
 
 // 死类掩码：ESCAPE（idx 7）reflex-only，不参与采样/训练（与 IntentExecutor MASKED_INTENTS 一致）。
 const INTENT_MASK = [1, 1, 1, 1, 1, 1, 1, 0] as const
@@ -74,6 +101,21 @@ export const INTENT_SHARD_FILES = [
   'mask.npy',
   'dt.npy',
 ] as const
+
+/**
+ * replay 语料（`--corpus-fmt replay`）的成员集：去掉 obs/scalars（worker 的
+ * `replay_converter.js` 从 replay 重建），换成 replay 两成员。其余 8 个小字段照传——
+ * 它们占整份 payload 的 2.3%（实测 6.3 MB / 281.6 MB），重建它们等于把执行器的决策
+ * 再实现一遍，收益不成比例。
+ *
+ * 顺序 = `writeIntentShard` 的落盘顺序（小字段 → replay），与 per-tick 的
+ * `replayShardFileNames` 同约定。
+ */
+export function intentShardFiles(corpusFmt: 'full' | 'replay'): readonly string[] {
+  if (corpusFmt === 'full') return INTENT_SHARD_FILES
+  const dropped = new Set(['obs.npy', 'scalars.npy'])
+  return [...INTENT_SHARD_FILES.filter((n) => !dropped.has(n)), 'replay.json', 'replay_meta.json']
+}
 
 // ---- 轻量可复现 PRNG（mulberry32）——采样 RNG，独立于 world.rng/godRng ----
 function mulberry32(seed: number): () => number {
@@ -116,26 +158,6 @@ export function sampleCat(
   return { idx: n - 1, logp: Math.log(ps[n - 1] + 1e-8) }
 }
 
-function countBaseWall(world: World): number {
-  // 与 runner 的 countBaseWall 同一环格定义（8 格保护圈，brick/steel 算完整）。
-  const bc = BASE_POS.col
-  const br = BASE_POS.row
-  let n = 0
-  for (let col = bc - 1; col <= bc + 2; col++) {
-    if (isSolid(world, col, br - 1)) n++
-  }
-  for (let row = br; row <= br + 1; row++) {
-    if (isSolid(world, bc - 1, row)) n++
-    if (isSolid(world, bc + 2, row)) n++
-  }
-  return n
-}
-
-function isSolid(world: World, col: number, row: number): boolean {
-  const t = world.tileMap.get(col, row)
-  return t === 'brick' || t === 'steel'
-}
-
 /** 基地保护环格（countBaseWall 口径）——环内清砖计入基地墙损、不计 BRICK_CLEAR。 */
 function isBaseRingCell(col: number, row: number): boolean {
   const bc = BASE_POS.col
@@ -173,9 +195,20 @@ interface RunResult {
   win: boolean
   kills: number
   intentCounts: number[]
+  /** 动作维 = 权重的 `arch.intentDim`（8 = legacy intent；6 = P′-4a option 线）。 */
+  actDim: number
+  optionLine: boolean
   /** v7 godai-score 诊断（HTML 报告 score_mean/baseIntegrity/击杀数；reward 另用意图窗口）。 */
   score: number
   dims: Record<string, { value: number | null; raw: number }>
+  /** 逐局 telemetry（manifest 逐局字段的唯一来源；不进 shard）。 */
+  telemetry: GameTelemetry
+  /** canonical 逐局指标快照（plan/intent-course-full-metrics §2.1）。 */
+  metricValues: Record<string, number>
+  enemyTotal: number
+  startLives: number
+  /** `--corpus-fmt replay` 时的逐局 replay 产物；full = null（旧路径零变化）。 */
+  replay: ReplayArtifact | null
 }
 
 // ---- v7 诊断打分配置（与 export-rl-rollout 同款守家优先 RL 败局带）----
@@ -200,6 +233,11 @@ export function runOne(
   maxTicks: number,
   weightsText: string,
   replanEvery: number,
+  customStage = false,
+  targetMode: OptionTargetMode = 'nearest',
+  /** `--corpus-fmt replay`：逐局录整帧输入（`InputRecorder`），不写 obs/scalars。
+   *  缺省 full = 旧路径逐字节不变（不建 recorder、不 clone 世界、不算 tickHash）。 */
+  corpusFmt: 'full' | 'replay' = 'full',
 ): RunResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -210,6 +248,23 @@ export function runOne(
   world.lives = world.difficulty?.startLives ?? START_LIVES
 
   const model: IntentModelLike = buildIntentModelFromText(weightsText)
+  // P′-4a：动作维 = 权重 arch.intentDim 的单一来源（8 = legacy intent；6 = option 联合槽）。
+  const actDim = model.intentDim
+  const optionLine = actDim === OPTION_DIM
+  if (!optionLine && actDim !== INTENT_DIM) {
+    throw new Error(
+      `export-intent-rollout: 权重 intentDim=${actDim}（只认 ${INTENT_DIM} intent / ${OPTION_DIM} option）`,
+    )
+  }
+  // defense 是 option target 规则；8 维 intent 线没有锚点/IB 语义，必须响亮拒绝，
+  // 不能让它静默按 nearest 跑出一条看似 defense 的轨迹。
+  if (targetMode === 'defense' && !optionLine) {
+    throw new Error(
+      `export-intent-rollout: --target-mode defense 需要 ${OPTION_DIM} 维 option 权重` +
+        `（当前 intentDim=${actDim}）`,
+    )
+  }
+  const mask: readonly number[] = optionLine ? OPTION_SLOT_MASK : INTENT_MASK
   const shard = newShard()
   const rng = mulberry32((seed ^ 0x85ebca6b) >>> 0)
   const godRng = new RNG((seed ^ 0x9e3779b9) >>> 0)
@@ -226,10 +281,12 @@ export function runOne(
     if (!pending) return
     const dt = tick - windowStart
     const switched = !terminal && currentIntent !== prevIntent
-    // shaping 按本窗口意图加权（INTENT_SHAPING_MULT）：防守类窗口的守家梯度放大，
-    // 反制 HUNT 单点坍缩；dense 分量不加权（语义无区分是坍缩根因，见 reward 注释）。
+    // shaping 按本窗口动作加权（intent 8 类 / option 6 槽各自的表）：防守类窗口的
+    // 守家梯度放大，反制 HUNT 单点坍缩；dense 分量不加权（语义无区分是坍缩根因，
+    // 见 reward 注释）。
     pending.reward = settleWindow(
-      windowReward + windowShaping * shapingMult(prevIntent),
+      windowReward +
+        windowShaping * (optionLine ? optionSlotShapingMult(prevIntent) : shapingMult(prevIntent)),
       switched,
       windowOutput,
     )
@@ -247,7 +304,12 @@ export function runOne(
     tick: number,
   ): number => {
     model.intentForward(obs, scalars, inject)
-    const { idx, logp } = sampleCat(model.intentLogits, INTENT_MASK, rng)
+    const { idx, logp } = sampleCat(model.intentLogits, mask, rng)
+    // replay 的 obsHash 按**决策序**喂入（与 shard 的 obs 行序同源）。
+    obsHasher?.update(obs)
+    // 决策 tick 按**每次 pick** 记（不按帧去重）。`thought` 门保证每帧至多一次 `decide()`
+    // ⇒ 列表严格递增（转换器按严格递增校验）；`while` 只是省掉「每帧查一次 Set」。
+    if (recorder) decisionTickList.push(t)
     // 结算上一窗口（切换判定用新采样意图）。
     settle(idx, tick, false)
     // 记录新意图步。
@@ -270,57 +332,81 @@ export function runOne(
     return idx
   }
 
-  const executor = new IntentExecutor(world, {
-    rng: godRng,
-    rlPick,
-    replanEvery,
-    riskGated: false,
-  })
+  // P′-4a：option 线走 HierOptionExecutor（6 槽 + E2′ 注入），legacy 8 意图走 IntentExecutor。
+  const executor = optionLine
+    ? new HierOptionExecutor(world, { rng: godRng, rlPick, replanEvery, targetMode })
+    : new IntentExecutor(world, { rng: godRng, rlPick, replanEvery, riskGated: false })
   const sim = new Simulation(world, executor as never)
-  world.loadStageData(stage as never, stageIdx)
+  // 自定义关（classic35，id 2000+）与 export-rl-rollout 同口径：World.stageIndex 记 0。
+  world.loadStageData(stage as never, customStage ? 0 : stageIdx)
 
-  const intentCounts = Array.from({ length: INTENT_DIM }, () => 0)
+  // replay 语料（plan/intent-replay-corpus.plan.md D1）：录**整帧输入**，世界重建只由
+  // frames 驱动（`replay-to-shard.ts` 的契约是「不重跑策略、不用 a_* 驱动」）。
+  // startNew 必须在 loadStageData **之后**：initialSnapshot 要是「已加载关卡」的开局态。
+  const recorder = corpusFmt === 'replay' ? new InputRecorder() : null
+  recorder?.startNew(world)
+  /**
+   * `recordFrame` 的输入适配器：只读 `peekInput()` 快照。
+   *
+   * 不能直接把 `executor` 交给 `recordFrame` —— 它读 `getMoveDirection()`/`isFiring()`，
+   * 而这两个方法在 `thought === false` 的帧上会**补一次 `decide()`**：多消费一次采样
+   * RNG、多产一个意图样本，`decisionTicksList` 与 `nSamples` 立刻错位（P0 实测 98 vs 100，
+   * 同一局 kills 4 → 13）。`peekInput()` 返回的仍是 Simulation **本 tick 实际消费**的值
+   * （recordFrame 在 `sim.tick()` 之后、`endFrame()` 之前调用）。
+   */
+  const framesInput: InputLike | null = recorder
+    ? {
+        getMoveDirection: () => executor.peekInput().dir,
+        isFiring: () => executor.peekInput().firing,
+        wasItemPressed: () => false,
+        endFrame: () => {},
+        reset: () => {},
+      }
+    : null
+  /** `obsHash` = `sha256(concat(obs_i))`（决策序）——converter 重建后的零容差对账判据。 */
+  const obsHasher = recorder ? new Bun.CryptoHasher('sha256') : null
+  /**
+   * 决策 tick（相对 replay 帧序号）：converter 在这些帧的 **pre-tick** 世界编码 obs
+   * （`replay-to-shard.ts` 的 `ticks[di] === t` 就位于 `sim.tick()` 之前）。
+   * `rlPick` 在 `sim.tick()` 内部被调、此时世界还没推进 ⇒ 记录**当前帧号 t** 即同义。
+   */
+  const decisionTickList: number[] = []
+  const obsHashHex = (): string => `sha256:${(obsHasher as Bun.CryptoHasher).digest('hex')}`
+
+  const intentCounts = Array.from({ length: actDim }, () => 0)
+  // `kills` 是**事件口径**的玩家击杀（INTENT_REWARD.KILL 与 summary.totalKills 的历史口径）；
+  // 指标列 `kills` 走 `world.killCount`（含 bomb 清屏），两者刻意不同源——与 per-tick
+  // 导出器的分工一致，别在这里合并。
   let kills = 0
-  let prevWalls = countBaseWall(world)
-  const baseWallTotalInitial = prevWalls // 初始保护环格数（baseIntegrity 分母）
   let t = 0
   let outcome: string = 'timeout'
 
-  // ---- v7 诊断 telemetry（scoreRun 消费；与 export-rl-rollout 同口径）----
-  let playerShots = 0
-  let playerDeaths = 0
-  let powerUpsSpawned = 0
-  let powerUpsCollected = 0
-  let firstKillTick: number | undefined
-  let basePressureSum = 0
-  let basePressureSamples = 0
-  const cellsVisited = new Set<number>()
-  const seenPuIds = new Set<number>()
-  let prevLivePuIds = new Set<number>()
+  // ---- 逐局 telemetry（scoreRun + 控制台画像；类口径唯一实现 = rollout-telemetry.ts）----
+  const tel = createGameTelemetry(world, stage)
 
   while (t < maxTicks) {
     const phiBefore = potential(world)
     sim.tick()
+    if (framesInput) recorder!.recordFrame(framesInput)
     executor.endFrame() // 每 tick 重置 thought（InputLike 契约），否则 decide 只跑一次
     const phiAfter = potential(world)
     const shaping = shapingStep(phiBefore, phiAfter)
     windowShaping += shaping
 
     // 逐 tick 密集分量（窗口累计；击杀/清砖/拾取记产出）。
+    // 事件数组喂两个读者：`observeGameEvents`（逐局 telemetry 唯一实现）与下方 reward
+    // 分支（意图窗口奖励）。`consumeEvents()` 是一次性队列 ⇒ 先取一次再共享。
+    const events = world.consumeEvents()
+    const tally = observeGameEvents(tel, events, t)
     let dense = 0
-    let collectedThisTick = 0
-    for (const e of world.consumeEvents()) {
+    for (const e of events) {
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player') {
           dense += INTENT_REWARD.KILL
           kills++
-          if (firstKillTick === undefined) firstKillTick = t - 1
           windowOutput = true
         }
-        if (e.tank?.isPlayer) {
-          dense += INTENT_REWARD.LIFE_LOSS
-          playerDeaths++
-        }
+        if (e.tank.isPlayer) dense += INTENT_REWARD.LIFE_LOSS
       } else if (e.type === 'terrain_destroyed') {
         if (e.by === 'player' && !isBaseRingCell(e.col, e.row)) {
           dense += INTENT_REWARD.BRICK_CLEAR
@@ -328,40 +414,17 @@ export function runOne(
         }
       } else if (e.type === 'powerup_collected') {
         dense += INTENT_REWARD.PICKUP
-        powerUpsCollected++
-        collectedThisTick++
         windowOutput = true
-      } else if (e.type === 'bullet_fired' && (e.bullet as { isPlayer?: boolean })?.isPlayer) {
-        playerShots++
       }
     }
-    // power-up census（seen-ids + same-tick pickup 对账，镜像 export-rl-rollout）。
-    {
-      const live = new Set<number>()
-      for (const pu of world.powerUps) {
-        live.add(pu.id)
-        if (!seenPuIds.has(pu.id)) {
-          seenPuIds.add(pu.id)
-          powerUpsSpawned++
-        }
-      }
-      let vanished = 0
-      for (const id of prevLivePuIds) if (!live.has(id)) vanished++
-      powerUpsSpawned += Math.max(0, collectedThisTick - vanished)
-      prevLivePuIds = live
+    // 基地环墙损失 / 到访格 / 基地压力 / 停滞 / 清场 tick：全走共享的逐 tick 收尾。
+    // tick 传 `t + 1`：与 per-tick 导出器的「清场 tick = 已推进后的拍号」同口径。
+    const wallsBefore = tel.baseWallIntact
+    observeGameTick(tel, world, tally, { tick: t + 1, pressure: -phiAfter })
+    if (tel.baseWallIntact < wallsBefore) {
+      dense += (tel.baseWallIntact - wallsBefore) * INTENT_REWARD.BASE_WALL_LOSS
     }
-    const wallsNow = countBaseWall(world)
-    if (wallsNow < prevWalls) dense += (wallsNow - prevWalls) * INTENT_REWARD.BASE_WALL_LOSS
-    prevWalls = wallsNow
     windowReward += dense
-    if (world.player?.alive) {
-      const col = Math.floor((world.player.x + world.player.w / 2) / CELL)
-      const row = Math.floor((world.player.y + world.player.h / 2) / CELL)
-      cellsVisited.add(row * GRID + col)
-    }
-    // baseSafety 诊断：每 tick 采样 base pressure（= -potential，复用已算值）。
-    basePressureSum += -phiAfter
-    basePressureSamples++
 
     t++
     if (world.state === 'stageclear' || world.state === 'victory' || world.state === 'gameover') {
@@ -392,8 +455,8 @@ export function runOne(
 
   // ---- v7 诊断打分（HTML 报告 score_mean/baseIntegrity/击杀数；与 reward 解耦）----
   const baseAlive = !world.tileMap.isBaseDestroyed()
-  const baseWallIntact = countBaseWall(world)
-  const baseWallTotal = baseWallTotalInitial
+  const baseWallIntact = tel.baseWallIntact
+  const baseWallTotal = tel.baseWallTotal
   const scorable = {
     outcome,
     ticks: t,
@@ -402,21 +465,22 @@ export function runOne(
       lives: world.lives,
       baseAlive,
     },
-    firstKillTick,
+    firstKillTick: tel.firstKillTick,
     telemetry: {
-      enemyTotal: (stage as { enemyCount?: number })?.enemyCount ?? ENEMIES_PER_STAGE,
-      startLives: world.difficulty?.startLives ?? START_LIVES,
-      playerDeaths,
-      playerShots,
-      powerUpsSpawned,
-      powerUpsCollected,
-      starsCollected: 0,
+      enemyTotal: tel.enemyTotal,
+      startLives: tel.startLives,
+      playerDeaths: tel.playerDeaths,
+      playerShots: tel.playerShots,
+      powerUpsSpawned: tel.powerUpsSpawned,
+      powerUpsCollected: tel.powerUpsCollected,
+      starsCollected: tel.starsCollected,
       finalPlayerLevel: world.playerLevel,
       baseWallIntact,
       baseWallTotal,
-      basePressureMean: basePressureSamples > 0 ? basePressureSum / basePressureSamples : 0,
-      basePressureSamples,
-      cellsVisited: cellsVisited.size,
+      basePressureMean:
+        tel.basePressureSamples > 0 ? tel.basePressureSum / tel.basePressureSamples : 0,
+      basePressureSamples: tel.basePressureSamples,
+      cellsVisited: tel.cellsVisited.size,
       deaths: [],
     } satisfies Omit<RunTelemetry, 'deaths'> & { deaths: never[] },
   } as never
@@ -426,6 +490,80 @@ export function runOne(
     dims[k] = { value: scored.dims[k].value, raw: scored.dims[k].raw }
   }
 
+  // ---- replay 产物（corpusFmt=full 时 rec=null，旧路径逐字节不变）----
+  // `obsHash` = `sha256(concat(obs_i))`（决策序）——converter 重建后拿它做零容差对账，
+  // 这是「replay 与 full 两种运输形态逐字节等价」的唯一机器判据。
+  const rec = recorder?.finalize() ?? null
+  const replayStage = customStage ? 0 : stageIdx
+  const stageName = String((stage as { name?: unknown })?.name ?? stageIdx)
+  const replay: ReplayArtifact | null = rec
+    ? {
+        file: serializeReplayFile({
+          source: 'sim',
+          seed,
+          sim: {
+            seed,
+            difficulty,
+            stageIndex: replayStage,
+            stageName,
+            outcome,
+            status: replayTypeFromOutcome(outcome),
+            maxTicks,
+          },
+          finalState: {
+            score: scored.score,
+            lives: world.lives,
+            killCount: world.killCount,
+            ticks: t,
+          },
+          initialSnapshot: rec.snapshot,
+          frames: rec.frames,
+          totalTicks: rec.tickCount,
+          metadata: {
+            stage: replayStage,
+            stageName,
+            difficulty,
+            lives: world.lives,
+            playerLevel: world.playerLevel,
+            score: scored.score,
+            killCount: world.killCount,
+            enemiesTotal: tel.enemyTotal,
+            playTimeMs: rec.tickCount * (1000 / 60),
+          },
+          tickHashes: rec.tickHashes,
+        }),
+        meta: {
+          version: 1,
+          corpus_fmt: 'replay',
+          /** intent 专属：converter 据此**不产** `extra.npy`（intent 清单里没有它）。 */
+          mode: 'intent',
+          stage: replayStage,
+          stageName,
+          seed,
+          difficulty,
+          /** 意图线的决策周期 = replanEvery（converter 只在缺 `decisionTicksList` 时用它）。 */
+          k: replanEvery,
+          ticks: rec.tickCount,
+          decisionTicks: decisionTickList.length,
+          decisionTicksList: decisionTickList,
+          nSamples: shard.n,
+          obsHash: obsHashHex(),
+          tickHashes: rec.tickHashes.length,
+          /** intent 没有单独的录制计时（per-tick 有），给 0 保持字段集一致。 */
+          recordMs: 0,
+          codeSha: replayCodeSha(),
+          initTick: 0,
+        },
+      }
+    : null
+  if (replay) replay.meta.bytes = Buffer.byteLength(replay.file, 'utf8')
+  if (replay && decisionTickList.length !== shard.n) {
+    throw new Error(
+      `export-intent-rollout: 决策 tick ${decisionTickList.length} != 样本数 ${shard.n}` +
+        '（一帧内多次 rlPick 或漏记 —— replay 的 obs 采点会与 shard 错位）',
+    )
+  }
+
   return {
     shard,
     outcome,
@@ -433,48 +571,72 @@ export function runOne(
     win: outcome === 'stage_clear',
     kills,
     intentCounts,
+    actDim,
+    optionLine,
     score: scored.score,
     dims,
+    telemetry: tel,
+    metricValues: gameMetricValues(tel, world, t),
+    enemyTotal: tel.enemyTotal,
+    startLives: tel.startLives,
+    replay,
   }
 }
 
-export function writeIntentShard(dir: string, d: ShardData, manifest: unknown): void {
+export function writeIntentShard(
+  dir: string,
+  d: ShardData,
+  manifest: unknown,
+  actDim: number = INTENT_DIM,
+  corpusFmt: 'full' | 'replay' = 'full',
+  replay: ReplayArtifact | null = null,
+): void {
   const N = d.n
   if (N === 0) return
-  // 行宽 SSOT = 编码器常量（2026-09-14 x2-start it1 全灭回归同类）。
-  const obs = new Uint8Array(N * OBS_CHANNELS * BOARD * BOARD)
-  const scalars = new Float32Array(N * SCALAR_DIM)
-  const inject = new Float32Array(N * 9)
+  // replay 语料不产 obs/scalars（worker 的 `replay_converter.js` 重建）⇒ 连大缓冲都不分配：
+  // 每样本 obs 是 11,492 B，1939 样本/局 ≈ 22 MB，省下来是白得的。
+  const full = corpusFmt === 'full'
+  const obs = full ? new Uint8Array(N * OBS_CHANNELS * BOARD * BOARD) : null
+  const scalars = full ? new Float32Array(N * SCALAR_DIM) : null
+  const injectDim = actDim + 1
+  const inject = new Float32Array(N * injectDim)
   const a = new Uint8Array(N)
   const lp = new Float32Array(N)
   const value = new Float32Array(N)
   const reward = new Float32Array(N)
   const done = new Uint8Array(N)
-  const mask = new Uint8Array(N * INTENT_DIM)
+  const mask = new Uint8Array(N * actDim)
   const dt = new Uint16Array(N)
+  const maskRow = actDim === INTENT_DIM ? INTENT_MASK : OPTION_SLOT_MASK
   for (let i = 0; i < N; i++) {
     const s = d.steps[i]
-    obs.set(s.obs, i * OBS_CHANNELS * BOARD * BOARD)
-    scalars.set(s.scalars, i * SCALAR_DIM)
-    inject.set(s.inject, i * 9)
+    obs?.set(s.obs, i * OBS_CHANNELS * BOARD * BOARD)
+    scalars?.set(s.scalars, i * SCALAR_DIM)
+    inject.set(s.inject, i * injectDim)
     a[i] = s.a
     lp[i] = s.lp
     value[i] = s.value
     reward[i] = s.reward
     done[i] = s.done
-    for (let j = 0; j < INTENT_DIM; j++) mask[i * INTENT_DIM + j] = INTENT_MASK[j]
+    for (let j = 0; j < actDim; j++) mask[i * actDim + j] = maskRow[j]
     dt[i] = s.dt
   }
-  writeNpy(`${dir}/obs.npy`, obs, [N, OBS_CHANNELS, BOARD, BOARD], 'u1')
-  writeNpy(`${dir}/scalars.npy`, scalars, [N, SCALAR_DIM], 'f4')
-  writeNpy(`${dir}/inject.npy`, inject, [N, 9], 'f4')
+  if (obs && scalars) {
+    writeNpy(`${dir}/obs.npy`, obs, [N, OBS_CHANNELS, BOARD, BOARD], 'u1')
+    writeNpy(`${dir}/scalars.npy`, scalars, [N, SCALAR_DIM], 'f4')
+  }
+  writeNpy(`${dir}/inject.npy`, inject, [N, injectDim], 'f4')
   writeNpy(`${dir}/a_intent.npy`, a, [N], 'u1')
   writeNpy(`${dir}/lp_intent.npy`, lp, [N], 'f4')
   writeNpy(`${dir}/value.npy`, value, [N], 'f4')
   writeNpy(`${dir}/reward.npy`, reward, [N], 'f4')
   writeNpy(`${dir}/done.npy`, done, [N], 'u1')
-  writeNpy(`${dir}/mask.npy`, mask, [N, INTENT_DIM], 'u1')
+  writeNpy(`${dir}/mask.npy`, mask, [N, actDim], 'u1')
   writeNpy(`${dir}/dt.npy`, dt, [N], 'u2')
+  if (replay) {
+    writeFileSync(`${dir}/replay.json`, replay.file)
+    writeFileSync(`${dir}/replay_meta.json`, JSON.stringify(replay.meta, null, 2))
+  }
   writeFileSync(`${dir}/manifest.json`, JSON.stringify(manifest, null, 2))
 }
 
@@ -502,6 +664,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let wver = ''
   let nodeLabel = ''
   let packPath = ''
+  // M1d：课程自定义关（classic35，id 2000+）；意图线此前只跑内置关，P′-4a 起必须支持。
+  let stageJson = ''
+  let courseFp = ''
+  let corpusFp = ''
+  let targetMode: OptionTargetMode = 'nearest'
+  /** `full` = 旧路径（obs/scalars 直接落盘）；`replay` = 只落小字段 + replay 两成员。 */
+  let corpusFmt: 'full' | 'replay' = 'full'
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--out') outDir = args[++i]
     else if (args[i] === '--difficulty') difficulty = args[++i]
@@ -513,6 +682,24 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     else if (args[i] === '--wver') wver = args[++i]
     else if (args[i] === '--node-label') nodeLabel = args[++i]
     else if (args[i] === '--pack') packPath = args[++i]
+    else if (args[i] === '--stage-json') stageJson = args[++i]
+    else if (args[i] === '--course-fp') courseFp = args[++i]
+    else if (args[i] === '--corpus-fp') corpusFp = args[++i]
+    else if (args[i] === '--corpus-fmt') {
+      const v = args[++i]
+      if (v !== 'full' && v !== 'replay') {
+        console.error(`[export-intent-rollout] --corpus-fmt 非法（${v}；只认 full|replay）`)
+        process.exit(2)
+      }
+      corpusFmt = v
+    } else if (args[i] === '--target-mode') {
+      const v = args[++i]
+      if (v !== 'nearest' && v !== 'defense') {
+        console.error(`[export-intent-rollout] --target-mode 非法（${v}；只认 nearest|defense）`)
+        process.exit(2)
+      }
+      targetMode = v
+    }
   }
   const stages = parseRange(stagesStr)
   const seeds = parseRange(seedsStr)
@@ -524,23 +711,49 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let totalTicks = 0
   let wins = 0
   let totalKills = 0
-  const intentAcc = Array.from({ length: INTENT_DIM }, () => 0)
+  // 动作维由首个 run 的权重 arch.intentDim 决定（全部 run 共用同一 weights 文件）。
+  let actDim = 0
+  let optionLine = false
+  const intentAcc: number[] = []
   const perGame: string[] = []
+  /** 最近一局的单局 manifest（`--pack` 单局容器用：容器里必须是**逐局**画像，
+   *  不是批次 summary —— 2026-11-29 intent 四列/行为面板全空的根因）。 */
+  let lastManifest: Record<string, unknown> | null = null
   const scoreList: number[] = []
   const dimAcc: Record<string, number[]> = {}
 
   for (const si of stages) {
-    const stage = STAGES[si]
-    if (!stage) {
+    const baseStage = STAGES[si]
+    if (!stageJson && !baseStage) {
       perGame.push(`[SKIP] stage ${si}: not found`)
       continue
     }
     for (const seed of seeds) {
-      const res = runOne(si, stage, seed, difficulty, maxTicks, weightsText, replan)
+      // 守卫①（同 export-rl-rollout）：--stage-json 时先解码自定义关，短路 STAGES 解析。
+      const stage = stageJson ? decodeStageGrid(stageJson, si, seed) : baseStage!
+      const res = runOne(
+        si,
+        stage,
+        seed,
+        difficulty,
+        maxTicks,
+        weightsText,
+        replan,
+        !!stageJson,
+        targetMode,
+        corpusFmt,
+      )
+      if (actDim === 0) {
+        actDim = res.actDim
+        optionLine = res.optionLine
+        for (let j = 0; j < actDim; j++) intentAcc.push(0)
+      } else if (res.actDim !== actDim) {
+        throw new Error(`export-intent-rollout: 动作维混用 ${actDim} vs ${res.actDim}`)
+      }
       outcomes[res.outcome] = (outcomes[res.outcome] ?? 0) + 1
       if (res.win) wins++
       totalKills += res.kills
-      for (let j = 0; j < INTENT_DIM; j++) intentAcc[j] += res.intentCounts[j]
+      for (let j = 0; j < actDim; j++) intentAcc[j] += res.intentCounts[j]
       scoreList.push(res.score)
       for (const [k, v] of Object.entries(res.dims)) {
         if (v.value !== null) (dimAcc[k] ??= []).push(v.value)
@@ -549,7 +762,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       const manifest = {
         schemaMajor: OBS_SCHEMA_MAJOR,
         collector: 'INTENT-RL',
-        policy: 'intent-exec-rl',
+        policy: optionLine ? 'hier-option-rl' : 'intent-exec-rl',
+        vocab: optionLine ? 'option6' : 'intent8',
+        actionDim: actDim,
         rewardScheme: 'intent-window-v1',
         difficulty,
         stage: si,
@@ -558,15 +773,62 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         ticks: res.ticks,
         nSamples: res.shard.n,
         replan,
+        // 语料形态（plan/intent-replay-corpus.plan.md）：只有 replay 才写，full 逐字节不变。
+        // 发布端 `_shard_files_for` / `payload_slim` 都按这个键分派。
+        ...(corpusFmt === 'replay' ? { corpus_fmt: 'replay' } : {}),
+        ...(targetMode === 'defense' ? { targetMode } : {}),
         kills: res.kills,
         intentCounts: res.intentCounts,
         switchCost: SWITCH_COST,
         // v7 诊断（HTML 报告 baseIntegrity 等读取）。
         score: res.score,
         dims: res.dims,
+        // ---- 逐局画像（控制台四列/行为面板的数据源）----
+        // 键名 = `rollout-telemetry` 的 canonical 列名；`compact_per_game` 只留
+        // `_PER_GAME_FIELDS` 里的非空键，所以这里必须把**顶层同名列**一并写出来。
+        // ⚠ 不写 `metrics_version`：intent shard 没有 metrics.npy，加了会被发布端的
+        // 行宽门整轮剔掉（tests/remote/test_intent_core.py 守着）。
+        playerDamageTaken: res.telemetry.playerDamageTaken,
+        playerDeaths: res.telemetry.playerDeaths,
+        powerUpsCollected: res.telemetry.powerUpsCollected,
+        powerUpsSpawned: res.telemetry.powerUpsSpawned,
+        puSpawnBomb: res.telemetry.puSpawnBomb,
+        puSpawnTank: res.telemetry.puSpawnTank,
+        puSpawnFreeze: res.telemetry.puSpawnFreeze,
+        puSpawnShield: res.telemetry.puSpawnShield,
+        puSpawnStar: res.telemetry.puSpawnStar,
+        puGotBomb: res.telemetry.puGotBomb,
+        puGotTank: res.telemetry.puGotTank,
+        puGotFreeze: res.telemetry.puGotFreeze,
+        puGotShield: res.telemetry.puGotShield,
+        starsCollected: res.telemetry.starsCollected,
+        stuckTicks: res.telemetry.stuckTicks,
+        baseWallTotal: res.telemetry.baseWallTotal,
+        baseWallIntact: res.telemetry.baseWallIntact,
+        baseAlive: res.metricValues.baseAlive,
+        enemyTotal: res.enemyTotal,
+        startLives: res.startLives,
+        playerLevel: res.metricValues.playerLevel,
+        cellsVisited: res.metricValues.cellsVisited,
+        firstKillTick: res.metricValues.firstKillTick,
+        clearTick: res.metricValues.clearTick,
+        metricValues: res.metricValues,
+        // M1d / D14：自定义关标记与语料血缘（PPO 远端装载校验用；自定义关会话级）。
+        ...(stageJson ? { customStages: '1' } : {}),
+        ...(courseFp ? { course_fp: courseFp } : {}),
+        ...(corpusFp ? { corpus_fp: corpusFp } : {}),
         ...(wver ? { wver, node: nodeLabel } : {}),
       }
-      if (res.shard.n > 0) writeIntentShard(`${outDir}/${shardName}`, res.shard, manifest)
+      lastManifest = manifest
+      if (res.shard.n > 0)
+        writeIntentShard(
+          `${outDir}/${shardName}`,
+          res.shard,
+          manifest,
+          actDim,
+          corpusFmt,
+          res.replay,
+        )
       totalSamples += res.shard.n
       totalTicks += res.ticks
       perGame.push(
@@ -589,6 +851,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     dimMeans[k] = +(xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(4)
   const summary = {
     collector: 'INTENT-RL',
+    policy: optionLine ? 'hier-option-rl' : 'intent-exec-rl',
+    vocab: optionLine ? 'option6' : 'intent8',
+    actionDim: actDim,
     rewardScheme: 'intent-window-v1',
     difficulty,
     stages,
@@ -601,6 +866,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     totalKills,
     intentCounts: intentAcc,
     replan,
+    ...(targetMode === 'defense' ? { targetMode } : {}),
     switchCost: SWITCH_COST,
     // v7 诊断：scoreList/dimLists 供 run_rl_intent 聚合 score_mean/baseIntegrity 与
     // HTML 巡检「本段各关表现」读取。
@@ -611,12 +877,17 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       Object.entries(dimAcc).map(([k, xs]) => [k, xs.map((x) => +x.toFixed(5))]),
     ),
     ...(wver ? { wver, node: nodeLabel } : {}),
+    // D14：pack 容器里的 manifest = 这份 summary（零落盘 shard 没有盘上 manifest），
+    // 漏了血缘 ⇒ trainer 发布端把整轮 shard 判成异血缘、payload 为空、课程 abort。
+    ...(courseFp ? { course_fp: courseFp } : {}),
+    ...(corpusFp ? { corpus_fp: corpusFp } : {}),
   }
   console.log(perGame.join('\n'))
   console.log(`\n=== INTENT-RL on-policy rollout (intent-window-v1) ===`)
   console.log(`games=${total} winRate=${winRate.toFixed(4)} outcomes=${JSON.stringify(outcomes)}`)
   console.log(`totalSamples=${totalSamples} totalTicks=${totalTicks} totalKills=${totalKills}`)
-  console.log(`intentDist=${INTENT_IDS.map((id, i) => `${id}=${intentAcc[i]}`).join(' ')}`)
+  const actionIds: readonly string[] = optionLine ? OPTION_SLOT_IDS : INTENT_IDS
+  console.log(`intentDist=${actionIds.map((id, i) => `${id}=${intentAcc[i] ?? 0}`).join(' ')}`)
   console.log(`shards under: ${outDir}  (consume with ppo_intent.py)`)
   writeFileSync(`${outDir}/_rl_report.json`, JSON.stringify(summary, null, 2))
 
@@ -633,12 +904,17 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       )
       process.exit(3)
     }
-    const entries = INTENT_SHARD_FILES.map((name) => ({
+    const entries = intentShardFiles(corpusFmt).map((name) => ({
       name,
       data: readFileSync(`${shardDir}/${name}`),
     }))
+    // 容器 manifest = 批次 summary ∪ **单局** manifest（逐局画像优先）：
+    // `combine_reports` 仍能直通（`games`=1 + `outcomes` + `totalSamples` 由 summary 提供，
+    // `tests/remote/test_intent_core.py` 的 D14/聚合契约不变），而
+    // `payload_pack._manifests` → `compact_per_game` 拿到 kills/ticks/telemetry/metricValues。
     const packManifest = {
       ...summary,
+      ...lastManifest,
       stage: stages[0],
       seed: seeds[0],
       mode: 'rollout',

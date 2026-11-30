@@ -82,7 +82,7 @@
     "remote/rollout_tunnel.py": 2,
     "remote/tailscale_boot.py": 6,
     "remote/train_common.py": 15,
-    "remote/train_core.py": 7,
+    "remote/train_core.py": 5,
     "remote/upload_proc.py": 1,
     "remote/upload_worker.py": 2,
     "remote/weights_delta.py": 6,

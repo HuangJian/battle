@@ -286,6 +286,9 @@ GET_ROUTES: tuple[Route, ...] = (
     Route("exact", "/admin/workers/resume", "_get_workers_resume"),
     Route("exact", "/admin/workers/status", "_admin_status"),
     Route("exact", "/admin/mem", "_admin_mem"),
+    # 进程自证身份（2026-11-29，plan/dashboard-orphan-adoption §5.2）：控制台接管旧实例的
+    # 唯一证据面。旧 hub 没有它 ⇒ 404 ⇒ 控制台只给「重启」，绝不猜 pid。
+    Route("exact", "/admin/identity", "_admin_identity"),
     Route("exact", "/admin/queue", "_admin_queue"),
     Route("exact", "/admin/push-workers", "_get_admin_push_workers"),
     Route("exact", "/admin/offline-push-workers", "_admin_offline_push_workers"),
@@ -325,6 +328,8 @@ POST_ROUTES: tuple[Route, ...] = (
     Route("job_suffix", "/fail", "_post_fail"),
     Route("job_suffix", "/result", "_post_result"),
     Route("job_suffix", "/epoch", "_post_bc_epoch"),
+    # 优雅自退（同上 §6.3）：一键重启的「停旧」，比 SIGTERM 少一个锁交接窗口。
+    Route("exact", "/admin/shutdown", "_admin_shutdown"),
     Route("exact", "/admin/unfreeze", "_admin_unfreeze"),
     # #8：清空课程级 BC 续训索引（只删别名；权重/历史不动）。
     Route("exact", "/admin/bc-resume/clear", "_admin_clear_bc_resume"),

@@ -1,0 +1,86 @@
+// 课程 hier-option-3x4 — 在 hier-option-3 基础上把**每轮样本数**抬到 per-tick 量级（2026-11-29）
+// ═══════════════════════════════════════════════════════════════════════════
+// 目的：hier-option-3 的 35 局/轮只有 ~5.5k intent 决策/轮（中位 5,533），PPO 每轮
+//   约 44 个梯度步；per-tick 课程（g11-ringkill）是 24,576（后期 49,152）条/轮。
+//   本课把 `seed_rotate` 从 1 → **4**：35 关 × 4 个全新 seed = **140 局/轮**，
+//   按 hier-option-3 实测 ~158 决策/局 ⇒ **约 22k intent 决策/轮**（±，随局长波动），
+//   与 per-tick 的 24,576 同量级（约 90%），同时把 PPO minibatch 抬到 1024
+//   （22k/1024×4 ≈ 86 个梯度步，与 g11 的 96 步同量级）。
+//
+// 为什么加种子不是"只加游戏"：
+//   · 35 关已经覆盖全部关卡布局；同一关多抽几个 seed 增加的是**同关不同开局**的
+//     状态多样性 ⇒ 降 seed 过拟合、降梯度方差；
+//   · 每轮 (stage,seed) 仍由 (rotateSeed, it) 键控、断点逐字节复现（AGENTS §15.1）；
+//   · 更大的 PPO 批次是 KL 稳定器（AGENTS §15.4），对现在 KL≈0.005 的小步更新更安全。
+//   ⚠ 代价：每轮墙钟约 1.5–2 分钟（rollout ~25s + PPO ~60s + 评估），800 轮约 20–27h；
+//     这不是"免费提速"，是用更少的轮数换每轮更稳的梯度。
+//
+// 起点：**hier-option-3 it391**（而不是 BC init）。理由：391 轮已经把 70 局面板从
+//   21.4% 抬到 35.7%；重训一遍纯属浪费。新腿换 `out`/`traj`/账本（§15.5），
+//   `bc` 同时作为 kickstart ref ⇒ 新策略被 it391 的缰绳拉着，防换批次后回退。
+//   ⚠ 这是"新实验"：不能与 hier-option-3 的账本/轨迹续跑，也不能拿两课数字直接相加。
+//
+// 依赖：`plan/eval-at-intent-course.plan.md` 已落地（205a01b1）——intent/goal 的
+//   `eval_every` 真正生效；本课每 10 轮跑一次干净评估（A 层固定池，35 关 × 10 seeds）。
+//
+// 判读：700 局固定面板（35 关 × seeds 2000000001-20）对 per-tick g11.it580 配对；
+//   预注册 nonInferior = −3pp。hier-option-3 it391 在该面板是 35.1% vs 41.3%
+//   （−6.1pp，LCB95 −11.0pp）⇒ 本课的目标是**先追平**，不是直接冲 85%。
+//   建议决策点：it200 / it400 / it800 各看一次固定面板；若 it400 仍 <−3pp，
+//   停腿转根因（target 规则 / 奖励 / 选层容量），别盲目加轮数。
+{
+  "version": 5,
+  "name": "hier-option-3x4",
+  "mode": "intent",
+  // target 规则显式声明：本课是 intent_defense 的控制臂（缺省 nearest 与旧行为一致）。
+  // 处理臂见 hier-option-def.jsonc；两课只差这一个行为变量。
+  "intent_target": "nearest",
+  "level": "classic35",
+
+  // ★ 本课唯一的结构变量：每关每轮 4 个全新 seed（35×4 = 140 局/轮）。
+  //   想再逼近 24,576 可用 5（175 局 ≈ 27.7k 决策）；4 是 22k，已经"相当"且更省。
+  "seed_rotate": 4,
+
+  // 起点 = hier-option-3 完成 it391 的快照；同时作为 kickstart ref。
+  // （文件在 nn-training/weights 下，按现有课程的本地权重惯例引用。）
+  "bc": "nn-training/weights/hier-option-3/hier-option-3.it391.20261129-051546.json",
+  "kickstart_ref": true,
+  "kickstart_init": 0.1,
+  "kickstart_decay": 0.99,
+  // value 头已经在 it391 训过，不再需要首轮 value-only 预热。
+  "warmup_iters": 0,
+
+  // 预算：800 轮 × ~22k 决策 ≈ 1,760 万意图决策（g11 全期约 2,300 万 per-tick 转移）。
+  // 有限 iters = 有明确的停腿点（吸取 g11 "iters=0 后没人判读"的教训）。
+  "iters": 800,
+  "max_hours": 48.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  // 与 per-tick 的 mb1024 对齐：22k/1024×4 ≈ 86 步，避免 512 时 172 步把整轮拖长。
+  "mb": 1024,
+  "normalize_ret": true,
+  // γ 是 per-tick 折扣；intent 步的 γ_step = γ^Δt（Δt≈30 ⇒ ≈0.86/步）。
+  "gamma": 0.995,
+  "lam": 0.95,
+  "paired_rotate_seed": 20261129,
+
+  // 该 rollout 是 export-intent-rollout.ts；OpeningController 不在该链路。
+  "opening_connect": false,
+
+  // 评估：修复 eval-at plan 后，intent 的干净评估 = eval-course-ckpt 35 关 × eval_seeds
+  //（默认 10 = 350 局/点）；eval_every=10 ⇒ it10/20/30… 各一次。2026-11-29 起 m1-eval.ts
+  // 已删除（其 --workers 8 本机无界并发造成整机 OOM），统一走一局一子进程的池化入口。
+  "eval_stages": "2000-2034",
+  "eval_every": 10,
+
+  // 过程熔断：热启动策略 entropy 约 1.5，熵熔断放低不会误触；连续 8 轮才停。
+  "ent_break": 0.25,
+  "ent_break_consec": 8,
+  "ent_break_max_winrate": 0.0,
+
+  // 新实验新路径（§15.5：不得与 hier-option-3 续跑/混账）。
+  "out": "tmp/hier-option-3x4/weights.json",
+  "traj": "tmp/hier-option-3x4",
+  "backup_dir": "nn-training/weights/hier-option-3x4",
+  "backup_prefix": "hier-option-3x4",
+}

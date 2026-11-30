@@ -85,7 +85,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         "baseline",
         "BaselineHost",
         ("maybe_dispatch", "state", "weights"),
-        {"_thread", "_landed_wver"},
+        {"_thread", "_landed_wver", "_m1_dispatch"},
         {"_maybe_dispatch_baseline_eval": "maybe_dispatch", "baseline_eval_state": "state"},
     ),
     "trainer/loop_export.py": (
@@ -689,8 +689,12 @@ TOP_IMPORTS = {
     ),
     # 2026-11-14：加 `common.log` —— `_evalboard_yield` 的心跳失败留痕（`warn_once`）。
     # 这是 L0 日志出口，同簇的 `loop_baseline` / `loop_iter_dir` 早已登记同一项；不是重依赖。
+    # 2026-11-29（plan/eval-at-intent-course）：加 `worker.modes` —— intent/goal 的 legacy
+    # 评估默认点（`DEFAULT_EVAL_AT_INTENT_SET`）的唯一真源。`worker.modes` 顶层零重依赖
+    # （torch 全在延迟 import 里），`trainer/run_rl.py` / `trainer/loop_export.py` 早已如此引；
+    # 反向写一份数字才是真正的代价（两处漂开 = 默认行为分成两种）。
     "trainer/loop_dispatch.py": frozenset(
-        {"common.log", "remote.payload_pack", "trainer.rollout_phase"}
+        {"common.log", "remote.payload_pack", "trainer.rollout_phase", "worker.modes"}
     ),
 }
 STDLIB_IMPORTS = frozenset({"collections.abc", "dataclasses", "pathlib", "threading", "typing"})

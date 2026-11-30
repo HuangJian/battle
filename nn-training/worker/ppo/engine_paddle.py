@@ -364,7 +364,13 @@ def ppo_update(spec: PaddleUpdateSpec):
     )
     t0 = time.time()
     last_hb = t0
-    start_epoch, steps_done = load_ckpt(model, opt, ckpt_path, ppo_rng)
+    # 逐参数 step：调用方（`train_core`）已自行 restore opt 时带着初值进来；空表 = 从 ckpt 读
+    # 或全 0。引擎只**原地** +1（`backend.run_step` 的 `advance_param_steps`）。
+    param_steps: list[int] = spec.param_steps if spec.param_steps is not None else []
+    start_epoch, steps_done = load_ckpt(
+        model, opt, ckpt_path, ppo_rng, param_steps_out=param_steps
+    )
+    st.param_steps = param_steps or None
     if start_epoch:
         log(
             f"[ppo-paddle] resume PPO from checkpoint: epoch {start_epoch}/{epochs} done "
@@ -422,7 +428,13 @@ def ppo_update(spec: PaddleUpdateSpec):
                     progress.beat(progress_head)
         if ckpt_path:
             save_ckpt(
-                model, opt, ckpt_path, epochs_done=ep + 1, steps_done=steps_done, rng=ppo_rng
+                model,
+                opt,
+                ckpt_path,
+                epochs_done=ep + 1,
+                steps_done=steps_done,
+                rng=ppo_rng,
+                node_steps=param_steps or None,
             )
         if on_epoch_done is not None:
             on_epoch_done(ep + 1, model)

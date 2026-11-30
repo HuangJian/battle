@@ -10,7 +10,7 @@ land_materials    payload + code.zip 取字节并摆好（细节住 `remote/down
 bc_or_none        kind=bc 的独立执行链分叉
 resolve_job_weights  权重五源（W0–W4；必须早于 rollout 与 build_ppo）
 run_iter_phase    kind=iter：TS 运行时 + 节点侧 rollout + 轮级资源收线
-check_mode_and_d14    per-tick 红线 + 语料血缘
+check_mode_and_d14    per-tick/intent 红线 + 语料血缘
 echo_smoke_result --echo：不跑 PPO，原样回显 init 权重
 ```
 
@@ -418,9 +418,11 @@ def check_mode_and_d14(st: JobState) -> None:
     """per-tick 红线 + D14 语料血缘（跨课程语料绝不混训）。"""
     manifest = st.manifest
 
-    # ---- mode 红线（v1：仅 per-tick） ----
-    if manifest["mode"] != "per-tick":
-        raise ProtocolError(f"mode={manifest['mode']!r} != per-tick——远程 v1 红线，拒收")
+    # ---- mode 红线（per-tick / intent；goal 无远端训练核） ----
+    if manifest["mode"] not in ("per-tick", "intent"):
+        raise ProtocolError(
+            f"mode={manifest['mode']!r} 不支持远程——训练核只有 per-tick / intent，拒收"
+        )
 
     # ---- D14 语料血缘：job.course_fp == 每个 shard 的 manifest.course_fp ----
     # （跨课程语料绝不混训——发布端已保证 shard 集按 course_fp 过滤，这里再校验一次）

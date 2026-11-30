@@ -970,6 +970,166 @@ def bc_verify(root: Path, atol: float) -> int:
     return 0 if ok else 1
 
 
+# ---------------------------------------------------------------- intent (semi-MDP)
+
+
+def _intent_chunk(rng: np.random.Generator, n: int = 8) -> dict:
+    from common.schema import BOARD, OBS_CHANNELS, SCALAR_DIM
+
+    return {
+        "obs": rng.integers(0, 256, (n, OBS_CHANNELS, BOARD, BOARD), dtype=np.uint8),
+        "scalars": rng.normal(size=(n, SCALAR_DIM)).astype(np.float32),
+        "inject": rng.normal(size=(n, 9)).astype(np.float32),
+        "mask": np.ones((n, 8), dtype=np.float32),
+        "a_intent": rng.integers(0, 8, size=n).astype(np.int64),
+        "lp_intent": np.zeros((n,), dtype=np.float32),
+        "adv": rng.normal(size=(n,)).astype(np.float32),
+        "ret": rng.normal(size=(n,)).astype(np.float32),
+    }
+
+
+def intent_fixture(root: Path) -> None:
+    """torch: intent 一步基准（权重 / 输入 / 前向 / stats / 更新后权重）。"""
+    import torch
+
+    from worker.models.intent_net import export_intent_weights
+    from worker.ppo import intent as ppo_intent
+    from worker.ppo.common import masked_logsoftmax
+    from worker.ppo.rng import PPORng
+
+    root.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(SEED)
+    model = ppo_intent.build_rl_net(None)
+    export_intent_weights(model, str(root / "weights.json"))
+    chunk = _intent_chunk(rng)
+    model.eval()
+    with torch.no_grad():
+        tens = {k: torch.from_numpy(v) for k, v in chunk.items()}
+        out = model.forward_rl(tens["obs"], tens["scalars"], tens["inject"])
+        lp = masked_logsoftmax(out[0], tens["mask"])
+    chunk["lp_intent"] = lp.gather(1, tens["a_intent"].unsqueeze(1)).squeeze(1).numpy()
+    np.savez(root / "chunk.npz", **chunk)
+    np.savez(
+        root / "forward.npz",
+        intent=out[0].numpy(),
+        enemy=out[1].numpy(),
+        anchor=out[2].numpy(),
+        value=out[3].numpy(),
+    )
+    model.train()
+    opt = torch.optim.Adam(model.parameters(), lr=1e-4)
+    stats = ppo_intent.update(
+        model,
+        opt,
+        [chunk],
+        1,
+        "cpu",
+        rng=PPORng.from_seed(0),
+        ref_model=None,
+        kl_coef=0.0,
+        value_warmup_epochs=0,
+    )
+    (root / "expected.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
+    export_intent_weights(model, str(root / "weights_after.json"))
+    model.eval()
+    with torch.no_grad():
+        after = model.forward_rl(
+            torch.from_numpy(chunk["obs"]),
+            torch.from_numpy(chunk["scalars"]),
+            torch.from_numpy(chunk["inject"]),
+        )
+    np.savez(root / "forward_after.npz", intent=after[0].numpy(), value=after[3].numpy())
+    print(f"intent fixture stats={ {k: round(float(v), 6) for k, v in stats.items()} }")
+
+
+def intent_check(root: Path, atol_forward: float, atol_stats: float, atol_weights: float) -> bool:
+    """paddle: 同权重/同输入复跑一步并对账。"""
+    import paddle
+
+    from worker.models.intent_net_paddle import build_rl_net, load_state_into, save_weights_json
+    from worker.ppo.intent_paddle import IntentUpdateSpec, ppo_update_intent
+    from worker.ppo.rng import PPORng
+
+    chunk = dict(np.load(root / "chunk.npz"))
+    ref = np.load(root / "forward.npz")
+    exp = json.loads((root / "expected.json").read_text(encoding="utf-8"))
+    model = build_rl_net(str(root / "weights.json"))
+    assert load_state_into(model, str(root / "weights.json")) == []
+    model.eval()
+    with paddle.no_grad():
+        out = model.forward_rl(
+            paddle.to_tensor(chunk["obs"]),
+            paddle.to_tensor(chunk["scalars"]),
+            paddle.to_tensor(chunk["inject"]),
+        )
+    d_fwd = max(
+        _rel(out[i].numpy(), ref[k]) for i, k in enumerate(("intent", "enemy", "anchor", "value"))
+    )
+    model.train()
+    opt = paddle.optimizer.Adam(learning_rate=1e-4, parameters=model.parameters())
+    stats = ppo_update_intent(
+        IntentUpdateSpec(
+            model=model,
+            opt=opt,
+            chunks=[chunk],
+            epochs=1,
+            device="cpu",
+            seed=0,
+            rng=PPORng.from_seed(0),
+        )
+    )
+    d_stats = max(
+        abs(float(stats[k]) - float(exp[k])) / (1.0 + abs(float(exp[k])))
+        for k in ("policy", "value", "entropy", "kl", "gnorm", "mean_ret")
+    )
+    after = np.load(root / "forward_after.npz")
+    with paddle.no_grad():
+        out2 = model.forward_rl(
+            paddle.to_tensor(chunk["obs"]),
+            paddle.to_tensor(chunk["scalars"]),
+            paddle.to_tensor(chunk["inject"]),
+        )
+    d_after = max(_rel(out2[0].numpy(), after["intent"]), _rel(out2[3].numpy(), after["value"]))
+    save_weights_json(model, str(root / "paddle_after.json"))
+    np.savez(
+        root / "paddle_forward_after.npz",
+        intent=out2[0].numpy(),
+        value=out2[3].numpy(),
+    )
+    ok = d_fwd <= atol_forward and d_stats <= atol_stats and d_after <= atol_weights
+    print(
+        f"{'PASS' if ok else 'FAIL'} intent_check fwd={d_fwd:.2e} "
+        f"stats={d_stats:.2e} after={d_after:.2e}"
+    )
+    return ok
+
+
+def intent_verify(root: Path, atol: float) -> bool:
+    """torch: 读 Paddle 写出的 intent 权重并前向对账。"""
+    import torch
+
+    from worker.models.intent_net import load_intent_weights
+    from worker.ppo.intent import build_rl_net
+
+    chunk = dict(np.load(root / "chunk.npz"))
+    # 对手是 **Paddle 自己的输出**（不是 torch 侧更新后的权重）：verify 判的是
+    # 「Paddle 写出的权重 JSON 能不能被 torch 还原出同一个函数」。
+    ref = np.load(root / "paddle_forward_after.npz")
+    model = build_rl_net(None)
+    load_intent_weights(model, str(root / "paddle_after.json"))
+    model.eval()
+    with torch.no_grad():
+        out = model.forward_rl(
+            torch.from_numpy(chunk["obs"]),
+            torch.from_numpy(chunk["scalars"]),
+            torch.from_numpy(chunk["inject"]),
+        )
+    d = max(_rel(out[0].numpy(), ref["intent"]), _rel(out[3].numpy(), ref["value"]))
+    ok = d <= atol
+    print(f"{'PASS' if ok else 'FAIL'} intent_verify fwd_rel={d:.2e} | tol {atol:g}")
+    return ok
+
+
 def main() -> int:
     ap = house_parser(description="Paddle ↔ torch PPO/BC parity harness")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -998,6 +1158,16 @@ def main() -> int:
     p6 = sub.add_parser("bc-verify", help="torch: 读 Paddle BC 权重并前向对账")
     p6.add_argument("--dir", default=str(_TMP / "bc-paddle-parity"))
     p6.add_argument("--atol", type=float, default=1e-4)
+    p7 = sub.add_parser("intent-fixture", help="torch: 生成 intent 一步基准")
+    p7.add_argument("--dir", default=str(_TMP / "intent-paddle-parity"))
+    p8 = sub.add_parser("intent-check", help="paddle: 复跑 intent 一步并对账")
+    p8.add_argument("--dir", default=str(_TMP / "intent-paddle-parity"))
+    p8.add_argument("--atol-forward", type=float, default=1e-4)
+    p8.add_argument("--atol-stats", type=float, default=1e-3)
+    p8.add_argument("--atol-weights", type=float, default=1e-3)
+    p9 = sub.add_parser("intent-verify", help="torch: 读 Paddle intent 权重并前向对账")
+    p9.add_argument("--dir", default=str(_TMP / "intent-paddle-parity"))
+    p9.add_argument("--atol", type=float, default=1e-4)
     args = ap.parse_args()
     if args.cmd == "fixture":
         run_fixture(Path(args.out))
@@ -1011,6 +1181,17 @@ def main() -> int:
         return bc_check(Path(args.dir), args.atol_metrics, args.atol_forward)
     if args.cmd == "bc-verify":
         return bc_verify(Path(args.dir), args.atol)
+    if args.cmd == "intent-fixture":
+        intent_fixture(Path(args.dir))
+        return 0
+    if args.cmd == "intent-check":
+        return (
+            0
+            if intent_check(Path(args.dir), args.atol_forward, args.atol_stats, args.atol_weights)
+            else 1
+        )
+    if args.cmd == "intent-verify":
+        return 0 if intent_verify(Path(args.dir), args.atol) else 1
     return (
         1
         if run_check(

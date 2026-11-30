@@ -200,6 +200,27 @@ def test_ppo_update_smoke() -> None:
     assert np.isfinite(agg3["value"]) and agg3["value"] > 0, f"warmup: value 头在学 (value={agg3['value']:.3f})"
 
 
+def test_forward_intent_unwraps_dataparallel() -> None:
+    """cuda-dp 现场：DataParallel 只代理 forward，不代理 forward_rl ⇒ 必须先剥壳。
+
+    2026-11-29 双 T4 远端 PPO 现场：`AttributeError: 'DataParallel' object has no
+    attribute 'forward_rl'`，整批 job 被拒。这里用 CPU 上的 `device_ids=[]` 包装
+    （不实际走 DP 前向），只钉住 `_forward_intent` 的剥壳行为。
+    """
+    torch.manual_seed(3)
+    model = ppo_intent.IntentRLNet(NetSpec(h=64, d=8))
+    wrapped = torch.nn.DataParallel(model, device_ids=[])
+    obs = torch.zeros(2, OBS_CHANNELS, 26, 26, dtype=torch.uint8)
+    sc = torch.zeros(2, SCALAR_DIM)
+    inj = torch.zeros(2, 9)
+    mask = torch.ones(2, 8)
+    with torch.no_grad():
+        lp, aux, val = ppo_intent._forward_intent(wrapped, obs, sc, inj, mask)
+    assert tuple(lp.shape) == (2, 8), f"intent logp shape {tuple(lp.shape)}"
+    assert aux is None, "intent 无辅助项"
+    assert val.shape[0] == 2, f"value shape {tuple(val.shape)}"
+
+
 def main() -> None:
     # 手动运行入口：临时目录放项目内 tmp/（与 pytest basetemp 同区，避免碰系统 %TEMP% 触发沙箱权限）
     _td = tempfile.mkdtemp(dir=str(Path(__file__).resolve().parents[2] / 'tmp' / 'manual-tests'))
@@ -208,6 +229,7 @@ def main() -> None:
     test_variable_dt_differs()
     test_rl_net_roundtrip_value_head(Path(_td))
     test_ppo_update_smoke()
+    test_forward_intent_unwraps_dataparallel()
     print("== PASS ==")
 
 

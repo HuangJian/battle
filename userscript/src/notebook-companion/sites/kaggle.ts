@@ -164,6 +164,19 @@ function qa<T extends Element>(root: ParentNode, sel: string): T[] {
   return [...root.querySelectorAll<T>(sel)]
 }
 
+/** `.cm-content` 的直接行节点：CM6 一行一个 `.cm-line`，widget 里的同名节点不算。 */
+function cmLines(content: HTMLElement): HTMLElement[] {
+  return [...content.children].filter((el) => el.classList.contains('cm-line')) as HTMLElement[]
+}
+
+/** 一行里的文本节点（语法高亮会拆多个 span，textContent 顺序 = 节点顺序）。 */
+function lineTextNodes(doc: Document, line: Element): Text[] {
+  const out: Text[] = []
+  const walker = doc.createTreeWalker(line, 4) // 4 = NodeFilter.SHOW_TEXT
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node as Text)
+  return out
+}
+
 /** 点自定义元素时优先点它 shadow 里的 `<button>`（host 的 click 不一定转发）。 */
 function clickElement(el: Element): void {
   const shadowButton = (
@@ -287,9 +300,19 @@ export class KaggleFrameAdapter implements FrameAdapter {
     return normalizeNewlines(out)
   }
 
+  /**
+   * 源码 = `.cm-line` 逐行还原换行。`textContent` 会把所有行拼成一整串（无 `\n`）：
+   * 偏移就不再是 CM6 文档偏移，plan/minimalEdit/DOM Range 三者一旦读到不同快照，
+   * 最小差异会从 0 开始，`insertText` 就把整段源码插到第一行注释里。
+   */
   sourceText(cell: CellRef): string {
     const el = this.cellEl(cell)
-    return el ? (q<HTMLElement>(el, SEL.cmContent)?.textContent ?? '') : ''
+    const content = el ? q<HTMLElement>(el, SEL.cmContent) : null
+    if (!content) return ''
+    const lines = cmLines(content)
+    return lines.length > 0
+      ? lines.map((l) => l.textContent ?? '').join('\n')
+      : (content.textContent ?? '')
   }
 
   /**
@@ -301,8 +324,25 @@ export class KaggleFrameAdapter implements FrameAdapter {
     const content = el ? q<HTMLElement>(el, SEL.cmContent) : null
     if (!content) return { ok: false, reason: `cell 没有可编辑的编辑器：${cell.id}` }
     const before = this.sourceText(cell)
+    // 与 Colab/AI Studio 的「按源码逐字认 model」同口径：读不到源码就不写。
+    if (!before) return { ok: false, reason: `cell 没有可读的编辑器文本：${cell.id}` }
     const edit = minimalEdit(before, source)
     if (!edit) return { ok: true, detail: 'unchanged' }
+    // ★ 护栏：hub_url 同步只会改值（几十字符）。差异贴着 cell 首尾/跨越整段 =
+    //   两次读到的不是同一份源码（虚拟化重渲染 / 用户同时在编辑）⇒ 拒绝写入，
+    //   下一拍重来。别让 `insertText` 把整段源码插到第一行。
+    if (
+      edit.start === 0 ||
+      edit.end >= before.length ||
+      edit.end - edit.start > 1024 ||
+      edit.text.length > 1024
+    ) {
+      return {
+        ok: false,
+        retry: true,
+        reason: `源码快照不一致（差异 ${edit.start}..${edit.end}/${before.length}，拒绝整段写入）`,
+      }
+    }
     if (!this.applyDomEdit(content, edit.start, edit.end, edit.text)) {
       return { ok: false, retry: true, reason: '编辑器没接受写入（DOM 选区/execCommand 失败）' }
     }
@@ -321,15 +361,30 @@ export class KaggleFrameAdapter implements FrameAdapter {
     }
   }
 
-  /** 把字符区间映射到 content 的文本节点，选中后用 `insertText` 钩子写入。 */
+  /**
+   * 把「按 `.cm-line` 拼出的源码」里的字符区间映射回文本节点：行间那个 `\n` 是源码里的
+   * 合成字符，DOM 里没有对应节点 ⇒ 逐行扣掉，不在跨行时用错误的 node/offset 套 Range。
+   */
   private applyDomEdit(content: HTMLElement, start: number, end: number, text: string): boolean {
+    const lines = cmLines(content)
+    const groups = (lines.length > 0 ? lines : [content]).map((line) =>
+      lineTextNodes(this.doc, line),
+    )
     const locate = (offset: number): { node: Text; offset: number } | null => {
       let seen = 0
-      const walker = this.doc.createTreeWalker(content, 4) // 4 = NodeFilter.SHOW_TEXT
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const len = node.textContent?.length ?? 0
-        if (offset <= seen + len) return { node: node as Text, offset: offset - seen }
-        seen += len
+      for (const nodes of groups) {
+        const lineLen = nodes.reduce((n, node) => n + (node.textContent?.length ?? 0), 0)
+        if (offset <= seen + lineLen) {
+          let inner = offset - seen
+          for (const node of nodes) {
+            const len = node.textContent?.length ?? 0
+            if (inner <= len) return { node, offset: inner }
+            inner -= len
+          }
+          const last = nodes[nodes.length - 1]
+          return last ? { node: last, offset: last.textContent?.length ?? 0 } : null
+        }
+        seen += lineLen + 1 // + 源码里合成的那个 `\n`
       }
       return null
     }

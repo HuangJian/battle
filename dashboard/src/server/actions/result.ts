@@ -52,7 +52,10 @@ export function componentBusy(key: Component, course = ''): boolean {
   return (
     busy.has(busyKey('start', key, course)) ||
     busy.has(busyKey('stop', key, course)) ||
-    busy.has(busyKey('smoke', key, course))
+    busy.has(busyKey('smoke', key, course)) ||
+    // 重启也是「这个组件正在被操作」（2026-11-29）：漏掉它，重启中途的「启动」按钮仍是可点的，
+    // 第二次点击只会撞 409，而页面看起来「没在忙」。
+    busy.has(busyKey('restart', key, course))
   )
 }
 
@@ -61,8 +64,31 @@ export interface ActionResult {
   message: string
   /** 逐项明细（冒烟子项 / 预设启动各步）。 */
   detail?: string[]
+  /** 业务失败类别：`conflict` = 端口上有身份不明的实例（**只能重启**，重试启动无意义）。 */
+  code?: 'conflict'
+  /** 失败后 UI 是否该给「重启」按钮（plan/dashboard-orphan-adoption §6.1）。 */
+  canRestart?: boolean
+  /** 本次启动实为**接管**已有实例（没起第二个进程）。 */
+  adopted?: boolean
+  /** 接管/冲突/重启涉及的进程 PID。 */
+  pid?: number | null
+  /** 重启的步骤轨迹（停旧 → 等端口 → 起新 → 健康检查 → 账本）。 */
+  steps?: string[]
 }
 
-export function done(ok: boolean, message: string, detail?: string[]): ActionResult {
-  return { ok, message, ...(detail && detail.length > 0 ? { detail } : {}) }
+/** `done` 的附加字段（不再往调用点铺一排布尔参数）。 */
+export type ActionExtra = Omit<ActionResult, 'ok' | 'message' | 'detail'>
+
+export function done(
+  ok: boolean,
+  message: string,
+  detail?: string[],
+  extra?: ActionExtra,
+): ActionResult {
+  return {
+    ok,
+    message,
+    ...(detail && detail.length > 0 ? { detail } : {}),
+    ...extra,
+  }
 }

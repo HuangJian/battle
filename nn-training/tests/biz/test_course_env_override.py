@@ -195,6 +195,30 @@ def test_duplicate_positions_are_kept(tmp_path: Path) -> None:
     assert _stage(c, 2000)["name"] == _stage(c, 2001)["name"]
 
 
+def test_intent_target_is_mapped_and_only_defense_changes_corpus_identity(
+    tmp_path: Path,
+) -> None:
+    """intent_target 必须进 flat_overrides（漏映射 = 静默跑 nearest），且只有
+    defense 进 corpus_fp（nearest 存量课程指纹零漂移）。"""
+    nearest = load_course(_course(tmp_path, name="t-nearest", mode="intent"))
+    explicit_nearest = load_course(
+        _course(tmp_path, name="t-nearest2", mode="intent", intent_target="nearest")
+    )
+    defense = load_course(
+        _course(tmp_path, name="t-defense", mode="intent", intent_target="defense")
+    )
+    assert defense.flat_overrides()["intent_target"] == "defense"
+    assert explicit_nearest.flat_overrides()["intent_target"] == "nearest"
+    assert corpus_identity_fp(defense) != corpus_identity_fp(nearest)
+    assert corpus_identity_fp(explicit_nearest) == corpus_identity_fp(nearest)
+
+
+def test_intent_target_defense_rejected_outside_intent_mode(tmp_path: Path) -> None:
+    """per-tick/goal 没有 IB/HOLD target 规则 ⇒ 加载期响亮拒课，不静默忽略。"""
+    with pytest.raises(ValueError, match="intent_target"):
+        load_course(_course(tmp_path, intent_target="defense"))
+
+
 def test_corpus_format_and_loader_are_course_keys(tmp_path: Path) -> None:
     """GPU 真机验证课程必须能在 JSONC 里声明 corpus_fmt/ppo_loader。
 

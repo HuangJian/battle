@@ -85,6 +85,8 @@ import { GoalExecutor } from '../../src/nn/goal-executor'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
+import { HierOptionExecutor, type OptionTelemetry } from '../../src/nn/hier-option-executor'
+import type { OptionTargetMode } from '../../src/ai/intent/options'
 import { GoalSteering, goalMoveBias } from '../../src/nn/goal-mask'
 import {
   DANGER_HP_THRESHOLD,
@@ -600,6 +602,8 @@ function probeFrontBlock(
 }
 
 interface EvalResult {
+  /** option 线诊断（仅 policy=hier-option 且 --option-telemetry；旧策略不产该键）。 */
+  optionTelemetry?: OptionTelemetry
   probe?: {
     ticks: number
     decisions: number
@@ -920,6 +924,10 @@ export function runEvalOne(
   pickupBias = 0,
   pickupRadius = 2,
   enemyClearCells = 4,
+  /** intent target 规则（2026-11-29）：nearest 缺省 = 旧行为；defense 仅 option 线。 */
+  targetMode: OptionTargetMode = 'nearest',
+  /** 返回 option 线每局诊断（仅 hier-option；旧策略/旧调用不产该键）。 */
+  recordOptionTelemetry = false,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -947,6 +955,8 @@ export function runEvalOne(
   // v3.7：policy='intent-exec' → 意图执行器驱动（NN 选意图 + God-AI 白名单子链），
   // 替代 RL 学生模型贪心。intent-weights 经 --intent-weights 单独提供。
   const isIntent = policy === 'intent-exec'
+  // P′-4a（2026-11-29）：policy='hier-option' → 6 槽 option 执行器（argmax 贪心评估）。
+  const isHierOption = policy === 'hier-option'
   // T8.5：policy='goal' → goal-space 执行器驱动（NN 选目标格 + L2 路径跟随 + 契约）。
   const isGoal = policy === 'goal' || policy === 'goal-god'
   // v4.0：policy='god' → 真 God-AI（远程分发口径；此前 'god' 会错误落入 NN+ScriptedInput）。
@@ -964,11 +974,17 @@ export function runEvalOne(
   // 是否采第三头。
   const v6 = model?.usesHoldFire3 === true
   const scripted = new ScriptedInput(v6)
-  let exec: IntentExecutor | GoalExecutor | GodAIInput | null = null
+  let exec: IntentExecutor | HierOptionExecutor | GoalExecutor | GodAIInput | null = null
   if (isIntent) {
     exec = new IntentExecutor(world, {
       weightsText: intentWeightsText,
       rng: new RNG((seed ^ 0x9e3779b9) >>> 0), // §47：执行器内部 God-AI 独立 RNG
+    })
+  } else if (isHierOption) {
+    exec = new HierOptionExecutor(world, {
+      weightsText: intentWeightsText,
+      rng: new RNG((seed ^ 0x9e3779b9) >>> 0), // 与 intent-exec 同源 RNG
+      targetMode,
     })
   } else if (isGoal) {
     exec = new GoalExecutor(world, {
@@ -1715,10 +1731,17 @@ export function runEvalOne(
     // 输入对象（nn 的 ScriptedInput 与 god 的 GodAIInput 都实现了 `isFiring()`）。
     // 刻意不用 `bullet_fired`：那被冷却/弹量上限门掉，是「实弹」不是「开火输出」。
     // nn 策略下 ≡ export-rl-rollout 的 fireHeld（同 held head，见该文件 setAction 注释）。
-    const fireOutThisTick = isFireTick(ai)
+    // ⚠ 只在玩家真被 Simulation 驱动时读：玩家死亡/出生护盾/终局帧 Simulation 不调用输入，这里若
+    // 仍调 `isStopTick/isFireTick`，HierOptionExecutor 会被额外 `decide()` 一次（replan 帧
+    // 会推进槽/命令/槽龄）⇒ 与 m1-eval/训练 rollout 的轨迹分叉（2026-11-29 实测 243/700 局）。
+    const inputLive =
+      world.state === 'playing' &&
+      world.player?.alive === true &&
+      (world.player?.spawnTimer ?? 0) <= 0
+    const fireOutThisTick = inputLive ? isFireTick(ai) : false
     // metrics v10 `stopTicks`（列 54）：口径已抽到 `isStopTick`（v6 走 hold 位、
     // legacy 走 `move === null`）⇒ 这里不再内联一份，避免两处口径分叉。
-    const stopOutThisTick = isStopTick(ai)
+    const stopOutThisTick = inputLive ? isStopTick(ai) : false
     // 录制须在 endFrame 前（endFrame 会清掉本 tick 的决策态）——与 runner 同采样点。
     if (recorder) recorder.recordFrame(ai, null)
     ai.endFrame()
@@ -2137,7 +2160,13 @@ export function runEvalOne(
       )
     }
   }
+  // option 线诊断（仅显式开启；策略/旧调用不产该键 ⇒ 报告形状不变）。
+  const optionTelemetry =
+    isHierOption && recordOptionTelemetry
+      ? (exec as HierOptionExecutor).optionTelemetry()
+      : undefined
   return {
+    ...(optionTelemetry ? { optionTelemetry } : {}),
     outcome,
     lossDetail,
     cleared,
@@ -2293,6 +2322,8 @@ export function main(argv: string[]): void {
   let goalWeightsPath = ''
   let promiseTicks = 0
   let policy = 'nn'
+  let targetMode: OptionTargetMode = 'nearest'
+  let recordOptionTelemetry = false
   let wver = ''
   let nodeLabel = ''
   // --pack <path>（v3.6）：BCV2 容器输出，语义同 export-rl-rollout（无 shards、空 entries）。
@@ -2317,6 +2348,14 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--max-ticks') maxTicks = parseInt(argv[++i], 10)
     else if (argv[i] === '--weights') weightsPath = argv[++i]
     else if (argv[i] === '--policy') policy = argv[++i]
+    else if (argv[i] === '--target-mode') {
+      const v = argv[++i]
+      if (v !== 'nearest' && v !== 'defense') {
+        console.error(`[export-eval-game] --target-mode 非法（${v}；只认 nearest|defense）`)
+        process.exit(2)
+      }
+      targetMode = v
+    } else if (argv[i] === '--option-telemetry') recordOptionTelemetry = true
     else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
     else if (argv[i] === '--promise-ticks') promiseTicks = parseInt(argv[++i], 10)
@@ -2346,6 +2385,23 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--no-joint-argmax') jointArgmax = false
     else if (argv[i] === '--ablate-extra') ablateSpec = argv[++i]
     else if (argv[i] === '--ablate-ch') ablateChSpec = argv[++i]
+  }
+  // P′-0 fail-closed：--policy 只认本工具真正实现的集合；未知名此前会静默落到
+  // ScriptedInput（策略基线错路），现在直接拒绝。
+  const KNOWN_EVAL_POLICIES = [
+    'nn',
+    'nn-goal',
+    'god',
+    'goal',
+    'goal-god',
+    'intent-exec',
+    'hier-option',
+  ] as const
+  if (!(KNOWN_EVAL_POLICIES as readonly string[]).includes(policy)) {
+    console.error(
+      `[export-eval-game] unknown --policy ${policy} (known: ${KNOWN_EVAL_POLICIES.join('|')})`,
+    )
+    process.exit(2)
   }
   if (!Number.isInteger(decisionK) || decisionK < 1) {
     console.error(`[export-eval-game] --decision-k 非法（${decisionK}；必须 ≥1 的整数）`)
@@ -2380,6 +2436,15 @@ export function main(argv: string[]): void {
     console.error('[export-eval-game] --policy goal requires --goal-weights')
     process.exit(2)
   }
+  // option 线权重的 intentDim 必须是 6（HierOptionExecutor 构造期也会拒；这里提前给可读原因）。
+  if (policy === 'hier-option' && !intentWeightsText) {
+    console.error('[export-eval-game] --policy hier-option requires --intent-weights')
+    process.exit(2)
+  }
+  if (targetMode === 'defense' && policy !== 'hier-option') {
+    console.error('[export-eval-game] --target-mode defense 只支持 --policy hier-option')
+    process.exit(2)
+  }
   const res = runEvalOne(
     loadIndex,
     stage,
@@ -2403,6 +2468,9 @@ export function main(argv: string[]): void {
     pickupBias,
     pickupRadius,
     enemyClearCells,
+    targetMode,
+    // option 线默认产诊断（报告多一个键，旧策略没有）；`--option-telemetry` 只是显式开关。
+    recordOptionTelemetry || policy === 'hier-option',
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。
@@ -2415,6 +2483,9 @@ export function main(argv: string[]): void {
     stage: stageIdx,
     seed,
     policy,
+    // 实验臂身份：defense 才写；nearest 旧报告形状不变。
+    ...(targetMode === 'defense' ? { targetMode } : {}),
+    ...(res.optionTelemetry ? { optionTelemetry: res.optionTelemetry } : {}),
     ...(res.probe ? { probe: res.probe } : {}),
     // R11：失败细分 + 基地族顶层直出（此前只存在于 `scorable` 嵌套层）。
     lossDetail: res.lossDetail ?? null,

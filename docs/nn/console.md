@@ -13,6 +13,54 @@
 > 判据与呈现住 `panels/ComponentCards.tsx::codeSnapshotBadge`）。全文与理由见
 > `docs/nn/remote-transport.md §79`（本节不重复）。
 
+## §60 组件接管与一键重启：账本缺失 ≠ 没在运行（plan/dashboard-orphan-adoption，2026-11-29）
+
+**报障**：旧 dashboard 留下的 self-node（8443）与 hub-server（8787）还活着，新控制台的卡片显示
+「未启动」，点「启动」却回「已在运行」——界面永远不绿、UI 也停不掉它，用户被迫去命令行 kill。
+
+**根因三处叠加**：① `componentViews` 的状态只看账本（`e ? … : 'stopped'`），健康探测为真也
+表达不了「有实例在服务但没登记」；② 启动动作的两个「已在运行」早退分支不写账本（selfNode 没调
+`syncSelfNodeLedger`、hub 完全没有接管），于是只有启动编排路径才会对齐；③ 对齐失败（拿不到 pid /
+被别的条目认领）是静默的，卡片上没有任何解释。
+
+**修法**（`status` 枚举不变，只加字段）：
+
+- **状态说真话**（`api/views.ts`）：`alive ? 'running' : e ? 'exited' : 'stopped'`，并新增
+  `managed / pidSource / startedAt / adoptable / detail` 五个字段。只在「running 且账本不认它」时
+  现探一次身份（罕见现场，稳态零额外请求）。
+- **身份自证**（新 `core/identity.ts`）：selfNode `/v1/ping`（补 `startedAt`/`entry`）、hub 新增
+  `GET /admin/identity`（pid/启动时刻/role/token 指纹/configHash，**永不回 token**）、trainer
+  锁 + 心跳**两把证据对上**才认。`reason !== null` = 有 pid 也不能自动接管。
+- **取证不进请求路径**：身份探测住机群级 SWR（`FleetProbes.componentIdentity`，只对「健康为真」
+  的组件探；视图经 `IdentityIO.lookup` 只读上一拍）。第一版是 `componentViews` 里直接 `await`
+  `/v1/ping`，`server-api-course-switch.test.ts` 的 hold+guard 当场红（孤儿实例的 1.2s 超时
+  把整帧压住，「切课秒开」当场退化）。代价：缓存没暖到的那一拍卡片只有「未接管 + 重启」。
+- **trainer 的健康判据与接管判据同源**（`trainerServing()`）：账本 pid 活 ∧ 心跳不陈旧，**或**
+  锁 + 新鲜心跳自证。第一版只改接管不改健康 ⇒ 孤儿 trainer 在卡片上仍是 `stopped`（健康表里
+  直接缺席），点「启动」却回 conflict —— 死局只是换了个位置。只锁无心跳仍然**不**判为在服务
+  （pid 可能已被复用），与 `probeTrainerIdentity` 的 conflict 一致。
+- **启动 = 接管**（`actions/start.ts`）：健康早退分支改走 `stack/hub.ts::adopt{SelfNode,HubServer,Trainer}`
+  写账本并回 `adopted/pid`；身份不可证 ⇒ `ok:false + code:'conflict' + canRestart:true`，
+  账本一个字不动。预设编排遇 conflict **不中断**后续组件，最后汇总「N 个需要重启」。
+- **一键重启**（`actions/restart.ts::restartComponent` + `POST /api/restart`）：身份校验 → 停旧
+  （hub 先试 `POST /admin/shutdown`，超时/无端点才 `killPid`）→ 等端口释放 → 起新 → 账本，
+  每步回 `steps`。**只杀验证过的 pid**（自报的未验证 pid / 端口上的陌生进程一律拒绝并说明）。
+- **UI**（`panels/ComponentCards.tsx`）：未接管卡片给「未接管 / 身份不明」徽章 + 「接管」（= start）
+  /「重启」（确认框展示 PID/启动时刻/影响面，展开显示步骤流）；已接管路径逐字节不变。
+
+**被否决**：① 改 `status` 枚举（前端与历史用例大面积漂移）；② 拿端口占用者的 pid 当身份
+（猜错就杀别人的进程）；③ 把 configHash 不一致当冲突（rl-config 是活文件，改过一次就把最常见的
+现场逼成重启）；④ 给 sampler-agent 加 `POST /v1/stop`（它有 `/v1/restart` 交接语义 + 公网暴露面，
+已校验 pid 的 SIGTERM 足够）；⑤ localWorker / cloudflared 自动接管（没有自报面，只给「未接管」+
+「重启」）。
+
+**验证**：`dashboard/tests/component-adoption.test.ts`（views 六种组合 / 启动-接管与冲突 / 跨组件
+认领 / 孤儿 trainer 的健康与视图 / 真子进程重启 + 并发 409）；`nn-training/tests/hub/test_admin_identity.py`（指纹、鉴权、
+身份源、shutdown 真退）；`test_hub_route_table.py` / `test_hub_admin_split.py` 同步。
+
+**边界**：不做跨机器接管；不做「自动杀未验证进程」；cloudflared 的账本 pid 不回填（孤儿隧道仍按
+「未接管 + 重启」，重建会换域名——这是 `tunnelReuse` 的既有铁律，不为一键重启破例）。
+
 ## §59 首页走势图越界：y 下界按全量算、上界按截取后算（2026-11-21）
 
 **报障**：g9-def 的 eval 胜局耗时曲线冲出图形区，遮住下方指标表。

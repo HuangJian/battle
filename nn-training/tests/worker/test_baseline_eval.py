@@ -60,10 +60,10 @@ def _args(**kw) -> types.SimpleNamespace:
 NODES = {"nodes": [{"id": "n1", "url": "http://n1"}]}
 
 
-def _loop(tmp_path: Path, **kw) -> TrainingLoop:
+def _loop(tmp_path: Path, *, course_root: bool = False, **kw) -> TrainingLoop:
     loop = TrainingLoop(_args(**kw), None, "bun", {})
     loop._traj_root = tmp_path
-    loop._traj_dir = tmp_path / "it1"
+    loop._traj_dir = tmp_path if course_root else tmp_path / "it1"
     return loop
 
 
@@ -246,6 +246,30 @@ def test_baseline_ignores_existing_gate(tmp_path, monkeypatch) -> None:
     assert not gate.is_set(), "既有门不得被基线偷偷放行"
 
 
+def test_intent_baseline_uses_m1_clean_eval(tmp_path) -> None:
+    """intent/goal 的 it0 基线走 m1 固定语料，不走 per-tick 的 dispatch_eval_bg。
+
+    2026-11-29 现场：hier-option 两课 it0 没有基线——`weights()` 只认 per-tick，
+    把 intent 的 bc 权重挡在门外；同时 eval_log 在课程根目录而非 itN 子目录。
+    """
+    bc = tmp_path / "bc.json"
+    bc.write_text("{}", encoding="utf-8")
+    loop = _loop(tmp_path, mode="intent", bc=str(bc), course_root=True)
+    assert loop.baseline.weights({"nodes": []}) == str(bc), "intent 不要求 enabled 节点"
+    calls: list[tuple] = []
+
+    def _fake_m1(bun, rl_path, args, it, jsonl_path, baseline):
+        calls.append((bun, rl_path, args, it, jsonl_path, baseline))
+        return _FakeThread(False)
+
+    loop.baseline.bind_m1_dispatch(_fake_m1)
+    loop._maybe_dispatch_baseline_eval(NODES)
+    assert len(calls) == 1
+    assert calls[0][1] == str(bc), "基线评的是课程 bc 权重"
+    assert calls[0][3] == BASELINE_EVAL_ITER, "it0 基线写 iter=0"
+    assert Path(calls[0][4]) == tmp_path / "training_log.jsonl"
+
+
 def test_start_it_zero_rejected() -> None:
     """--start-it 0 与基线的 dist 键空间（{runId}.0）撞键 → 启动期响亮拒绝；≥1 放行。"""
     import types
@@ -266,8 +290,11 @@ def test_baseline_weights_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert got == str(bc)
 
     # 逐条反证：任一前置条件不满足 → None（不派基线，行为与旧版一致）
-    got = _loop(tmp_path, bc=str(bc), mode="intent").baseline.weights(NODES)
-    assert got is None
+    # intent/goal 走 m1 干净评估，**不再**被 per-tick 门槛挡住（2026-11-29 现场）。
+    got = _loop(tmp_path, bc=str(bc), mode="intent").baseline.weights({"nodes": []})
+    assert got == str(bc)
+    got = _loop(tmp_path, bc=str(bc), mode="goal").baseline.weights({"nodes": []})
+    assert got == str(bc)
     got = _loop(tmp_path, bc=str(bc), course_obj=None).baseline.weights(NODES)
     assert got is None
     got = _loop(tmp_path, bc=str(bc), eval_games_per_stage=0).baseline.weights(NODES)

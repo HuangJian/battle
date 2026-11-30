@@ -56,6 +56,9 @@ class PublishSpec:
     gamma: float = 0.0
     lam: float = 0.0
     kl_coef: float = 0.0
+    #: intent 的 value 预热（前 N 个 PPO epoch 只训 value 头）。0 = 不预热（per-tick 恒 0
+    #: ⇒ 键不进 manifest，旧 job 字节不变）。
+    value_warmup_epochs: int = 0
     kl_cap: float | None = None
     adv_norm: str = "auto"
     normalize_ret: bool = False

@@ -1,0 +1,264 @@
+/**
+ * hier-option-executor.ts — P′-4a 选择层执行器：option 联合槽 → E2′ `nn-option`。
+ *
+ * 与 `IntentExecutor`（8 意图）同生命周期，区别是动作空间 = `src/ai/intent/options.ts`
+ * 的 6 个联合槽（3 option × pathMode，HOLD_break 掩码）：
+ *   - 每 `replanEvery`（默认 30）拍：obs 编码 → 注入（上一槽 one-hot(6) + 槽龄）→
+ *     网络 logits（或外部 `rlPick` 采样）→ argmax/masked 采样 → 生成
+ *     `NNOptionCommand`（target 由 options.ts 规则决定，不是学习头）；
+ *   - 注入 `_optionCmd` + `_candidateOverride = {'nnOption'}` ⇒ God-AI 的
+ *     `thinkImpl → runChain → endFrame` 里由 E2′ candidate 执行（P′-3 已验证与 E1
+ *     逐字节等价）；
+ *   - 窗口内命令冻结（承诺），切换只在 replan 帧发生——semi-MDP 语义与 intent RL 同源。
+ *
+ * 确定性：纯前向 + 纯 World 读 + God-AI 独立 RNG（`opts.rng`，与 world.rng 解耦）；
+ * 零 `Math.random()`、零 world.rng 消费。同 seed 双跑逐字节一致（单测断言）。
+ */
+import { type Direction } from '../constants'
+import type { InputLike } from '../game/Input'
+import type { World } from '../game/World'
+import type { RNG } from '../utils/RNG'
+import { GodAIInput, DEFAULT_GOD_AI_PARAMS, type GodAIParams } from '../ai/GodAIInput'
+import { INTENT_REPLAN_TICKS } from '../ai/intent/tagger'
+import {
+  OPTION_DIM,
+  OPTION_INJECT_DIM,
+  OPTION_SLOT_MASK,
+  buildOptionCommand,
+  optionSlotId,
+  type OptionTargetMode,
+} from '../ai/intent/options'
+import { DURATION_MAX_TICKS } from '../ai/intent/vocab'
+import { ObsEncoder } from './obs-encoder'
+import { buildIntentModelFromText, type IntentModelLike } from './infer'
+
+export interface HierOptionExecutorOptions {
+  /** option 线权重（`arch.intentDim` 必须 = 6；rlPick 模式下可省略）。 */
+  weightsText?: string
+  godParams?: GodAIParams
+  /** 内部 God-AI 决策 RNG（§47：与 world.rng 解耦，重放保真）。 */
+  rng?: RNG
+  replanEvery?: number
+  /**
+   * 训练采样器（rollout collector）：在 replan 帧调用，返回槽 idx（替代 argmax）。
+   * sampler 负责网络前向 + 采样 + logp/value 记录（collector 侧持有模型）。
+   */
+  rlPick?: (obs: Uint8Array, scalars: Float32Array, inject: Float32Array, tick: number) => number
+  /** target 规则（intent_target 实验）：nearest 缺省 = 旧规则；defense 仅换 IB 受威胁目标 / HOLD 锚点。 */
+  targetMode?: OptionTargetMode
+}
+
+/** 每局 option 线诊断（m1-eval `--option-telemetry` 时回传；零 RNG、零 World 写入）。 */
+export interface OptionTelemetry {
+  /** replan 窗口数。 */
+  replans: number
+  /** 其中 `isBaseUnderThreat()` 为真的窗口数。 */
+  threatened: number
+  /** 每个槽被承诺的 replan 窗口数（下标 = 槽）。 */
+  slotWindows: number[]
+  /** 命令带 `targetId` 的窗口数（defense 的 IB 敌目标命中）。 */
+  enemyTargetWindows: number
+  /** 上一次 replan 指定的 targetId 到本窗口已不可用（死亡/消失）的次数。 */
+  targetLost: number
+}
+
+function newOptionTelemetry(): OptionTelemetry {
+  return {
+    replans: 0,
+    threatened: 0,
+    slotWindows: Array<number>(OPTION_DIM).fill(0),
+    enemyTargetWindows: 0,
+    targetLost: 0,
+  }
+}
+
+/** 指定 id 是否仍是场上活敌（defense targetId 的诊断口径）。 */
+function isLiveEnemyId(world: World, id: number): boolean {
+  const tanks = world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]
+    if (t.id === id) return t.alive && !t.isPlayer && t.spawnTimer <= 0
+  }
+  return false
+}
+
+const NN_OPTION_SET: ReadonlySet<string> = new Set(['nnOption'])
+const DEFAULT_REPLAN = INTENT_REPLAN_TICKS // 30
+
+/** 掩码 argmax（HOLD_break 恒 -inf；越界/全掩码返回 -1）。 */
+export function argmaxOptionSlot(logits: Float32Array): number {
+  let best = -1
+  let bestV = -Infinity
+  for (let i = 0; i < OPTION_DIM; i++) {
+    if (OPTION_SLOT_MASK[i] !== 1) continue
+    if (logits[i] > bestV) {
+      bestV = logits[i]
+      best = i
+    }
+  }
+  return best
+}
+
+/**
+ * HierOptionExecutor — InputLike。选择 = option 联合槽，执行 = E2′ `nn-option`。
+ */
+export class HierOptionExecutor implements InputLike {
+  private world: World
+  private model: IntentModelLike | null
+  private encoder = new ObsEncoder()
+  private god: GodAIInput
+  private replanEvery: number
+  private rlPick: HierOptionExecutorOptions['rlPick']
+  private targetMode: OptionTargetMode
+
+  private thought = false
+  private moveDir: Direction | null = null
+  private firing = false
+
+  /** 网络注入态（上一槽 / 槽龄，单源维护）。 */
+  private prevSlot = -1
+  private duration = 0
+  /** 当前承诺槽（-1 = 未承诺）。 */
+  private currentSlot = -1
+
+  /** telemetry：每 replan 的槽 (0..5)。 */
+  readonly slotTrace: number[] = []
+  /** 每局诊断（option 线；`optionTelemetry()` 返回快照）。 */
+  private telemetryState = newOptionTelemetry()
+
+  constructor(world: World, opts: HierOptionExecutorOptions) {
+    this.world = world
+    this.model = opts.rlPick ? null : buildIntentModelFromText(opts.weightsText ?? '')
+    if (this.model && this.model.intentDim !== OPTION_DIM) {
+      throw new Error(
+        `HierOptionExecutor: 权重的 intentDim=${this.model.intentDim}，` +
+          `option 线必须是 ${OPTION_DIM}（用 option_probe --slots 6 --save 产出的 init/RL 权重）`,
+      )
+    }
+    this.rlPick = opts.rlPick
+    this.targetMode = opts.targetMode ?? 'nearest'
+    this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
+    this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
+  }
+
+  getMoveDirection(): Direction | null {
+    if (!this.thought) this.decide()
+    return this.moveDir
+  }
+
+  isFiring(): boolean {
+    if (!this.thought) this.decide()
+    return this.firing
+  }
+
+  /**
+   * 只读输入快照（**不触发 decide**）——replay 录制专用。
+   *
+   * 为什么不能用 `getMoveDirection()`：它在 `thought=false` 的帧上会补一次 `decide()`，
+   * 而 `Simulation` 有些帧根本不读输入 ⇒ 录制会给这些帧凭空造一次决策（多消费一次采样
+   * RNG、多产一个意图样本）。实测同一局：full 98 样本 / 4 杀，误用方法后 100 样本 / 13 杀。
+   */
+  peekInput(): { dir: Direction | null; firing: boolean } {
+    return { dir: this.moveDir, firing: this.firing }
+  }
+
+  wasItemPressed(): false {
+    return false // AI 不使用主动道具
+  }
+
+  endFrame(): void {
+    this.thought = false
+    this.god.endFrame()
+  }
+
+  reset(): void {
+    this.thought = false
+    this.prevSlot = -1
+    this.duration = 0
+    this.currentSlot = -1
+    this.slotTrace.length = 0
+    this.telemetryState = newOptionTelemetry()
+    this.god.reset()
+    this.god._optionCmd = null
+    this.god._candidateOverride = null
+  }
+
+  /** 每 replan 窗口：网络/采样器选槽 → 更新 E2′ 注入命令。 */
+  private decide(): void {
+    this.thought = true
+    const f = this.world.frame
+
+    // God-AI 每 tick 先跑（reflex 保底 + 上一窗口命令的执行）；replan 帧再改命令。
+    this.god.getMoveDirection()
+    this.god.isFiring()
+
+    if (f % this.replanEvery !== 0) {
+      this.moveDir = this.god._moveDir
+      this.firing = this.god._fire
+      return
+    }
+
+    // 诊断：本窗口是否受威胁，以及上一窗口指定的 targetId 是否已消失。
+    // `isBaseUnderThreat()` 在 getMoveDirection 之后走 tick 缓存，纯读、零 RNG。
+    const threatened = this.god.isBaseUnderThreat()
+    const tel = this.telemetryState
+    tel.replans++
+    if (threatened) tel.threatened++
+    if (this.targetMode === 'defense') {
+      const prevId = this.god._optionCmd?.targetId
+      if (prevId != null && !isLiveEnemyId(this.world, prevId)) tel.targetLost++
+    }
+
+    this.encoder.encode(this.world)
+    const inject = new Float32Array(OPTION_INJECT_DIM)
+    if (this.prevSlot >= 0) inject[this.prevSlot] = 1
+    inject[OPTION_DIM] = Math.min(this.duration, DURATION_MAX_TICKS) / DURATION_MAX_TICKS
+
+    let slot: number
+    if (this.rlPick) {
+      slot = this.rlPick(this.encoder.obs, this.encoder.scalars, inject, f)
+    } else {
+      this.model!.intentForward(this.encoder.obs, this.encoder.scalars, inject)
+      slot = argmaxOptionSlot(this.model!.intentLogits)
+    }
+
+    if (slot >= 0) {
+      if (this.prevSlot === slot) this.duration++
+      else {
+        this.prevSlot = slot
+        this.duration = 1
+      }
+      tel.slotWindows[slot]++
+      // RL/argmax 输出即承诺（不做 margin 门控；切换成本由奖励治理）。
+      if (slot !== this.currentSlot) {
+        this.currentSlot = slot
+        this.slotTrace.push(slot)
+        this.applySlot(slot, threatened)
+      }
+      // 命令冻结时 targetId 也冻结；每次 replan 计一个「带显式敌目标」窗口。
+      if (this.god._optionCmd?.targetId != null) tel.enemyTargetWindows++
+    }
+
+    this.moveDir = this.god._moveDir
+    this.firing = this.god._fire
+  }
+
+  /** 槽 → 注入命令 + E2′ 候选 override（命令从下一拍生效，与 E1/E2′ 探针同语义）。 */
+  private applySlot(slot: number, threatened: boolean): void {
+    this.god._optionCmd = buildOptionCommand(slot, this.world, threatened, this.targetMode)
+    this.god._candidateOverride = NN_OPTION_SET
+  }
+
+  /** 诊断快照（副本：调用方修改不污染计数器）。 */
+  optionTelemetry(): OptionTelemetry {
+    return {
+      ...this.telemetryState,
+      slotWindows: [...this.telemetryState.slotWindows],
+    }
+  }
+
+  /** 诊断：当前承诺槽 id（未承诺 = '?'）。 */
+  currentSlotId(): string {
+    return optionSlotId(this.currentSlot)
+  }
+}
