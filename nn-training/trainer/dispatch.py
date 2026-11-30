@@ -71,6 +71,27 @@ mm = _mm
 _record_agent_meta = _record_agent_meta_impl
 
 
+def _raise_on_fatal(stats: dict[str, int], missing: list, iter_id: str) -> None:
+    """本轮有确定性拒收（HTTP 400/401/403）就停腿，**不发布缺件 payload**。
+
+    这是 `queue_worker._settle_fatal_deny`（「不回队」）的另一面：那些局不会自己回来。
+    若继续走发布链，缺件 payload 会被云端按「少样本」静默训练 —— 缺口只在日志里，云端
+    对账看不见（2026-11-30 it209：先静默慢跑 197.9s，再靠人从 130 行 requeue 里读真因）。
+    与「无完整 shard」同级：宁可整轮停下让人修判据，也不发一份样本数不对的包。
+    """
+    n = int(stats.get("fatal", 0) or 0)
+    if n <= 0:
+        return
+    raise SystemExit(
+        f"[dist] it{iter_id}: {n} 局被服务端**确定性拒收**"
+        f"（HTTP {common.distribution.FATAL_TASK_HTTP}；missing={len(missing)}）——"
+        "重发同一份请求不会变，所以不回队、不落本机兜底。"
+        "首条原因见上一条「被确定性拒收」日志行；常见根因：节点代码版本与训练机不一致"
+        "（codeHash）、corpus_fmt 与课程/全局档不一致、payload 参数"
+        "（decisionK / targetMode / stageJson）不合法。修好后重跑本轮。"
+    )
+
+
 class RolloutDispatcher:
     """中央队列调度（原 run_rollout_queue 函数类化）。
 
@@ -400,7 +421,10 @@ class RolloutDispatcher:
         soft_streak_max = int(policy.get("nodeSoftFailStreak", fail_streak_max * 3))
         soft_streaks: dict[str, int] = {}
         results: list[dict] = []
+        # fatal = 确定性拒收（HTTP 400/401/403）的局数：不回队、不落 local 兜底；
+        # 轮末 >0 直接停腿（`_raise_on_fatal`），不发布缺件 payload。
         stats = {"retried": 0, "alloc_timeout_requeued": 0, "late_original_settled": 0}
+        stats["fatal"] = 0
         # 竞速输家/dup settle 是 fan-out 的正常结局，逐条打会刷爆 training-loop.log
         # （实测单轮数百行）。每类只留前 RACE_LOG_SAMPLE 条作证据，其余进 round-done 汇总。
         race_drops = {
@@ -549,6 +573,7 @@ class RolloutDispatcher:
         log(
             f"[dist] round done: ok={len(results)}/{n_total_tasks} missing={len(missing)} "
             f"retried={stats['retried']} byNode={json.dumps(by_node)}"
+            + (f" fatal={stats['fatal']}" if stats.get("fatal") else "")
             + common.distribution.pool_round_suffix()
         )
         # 竞速账 + 重复执行率（口径见 `common.distribution.race_stats`；2026-10-21 收口）
@@ -635,4 +660,8 @@ class RolloutDispatcher:
             combined["weights_dist_done_at"] = time.strftime(
                 "%Y-%m-%d %H:%M:%S", time.localtime(t_dist_done_box[0])
             )
+        # ★ 确定性拒收（HTTP 400/401/403，「不回队」的另一面）：这些局不会自己回来，
+        # 继续发布就是一份缺件 payload（云端按「少样本」静默训练）。判据与文案见
+        # `_raise_on_fatal`。
+        _raise_on_fatal(stats, missing, iter_id)
         return combined

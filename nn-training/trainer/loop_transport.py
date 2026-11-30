@@ -698,7 +698,9 @@ def kickstart_coef(args: Any, it: int) -> float:
 
 #: 远端 HTTP 状态码里**重试不可能自愈**的几类：请求本身有问题 / token 不对 / IP 被闭锁。
 #: 网络抖动、5xx、429 都不在此列（那些该退避重试）。
-FATAL_REMOTE_HTTP = (400, 401, 403)
+#: 值与 `dispatch` 侧「不回队」的判据同源（`common.distribution.FATAL_TASK_HTTP`）——
+#: 一处定义两处用，避免「发布链说重试无意义、队列端却还在 requeue」。
+FATAL_REMOTE_HTTP = common.distribution.FATAL_TASK_HTTP
 
 
 def remote_retryable_exceptions() -> tuple[type[BaseException], ...]:

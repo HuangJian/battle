@@ -44,7 +44,6 @@
       "cf_edge_ip",
       "slim",
       "wire_diet",
-      "corpus_fmt",
       "corpus_fmt_mode",
       "rollout_src",
       "remote_transport",
@@ -105,6 +104,7 @@
     "rl.stream": "单一 PPO 路径下恒置 0（validate_args 强制），填了也不生效。",
     "rl.double_buffer": "单一 PPO 路径下恒置 0，填了也不生效。",
     "rl.precollect_early": "只在 double_buffer 开时被读取；恒 0 ⇒ 不生效。",
-    "rl.gate_halt_mode": "已平台化（2026-10-01 / plan/gate-halt-platform-level）：门禁停机模式升为平台级开关（tmp/gate-halt.json + 控制台顶部开关，缺省 halt、可带 until 到点回落），填了不生效（读点只认平台文件）；残留值由控制台开课时清理。"
+    "rl.gate_halt_mode": "已平台化（2026-10-01 / plan/gate-halt-platform-level）：门禁停机模式升为平台级开关（tmp/gate-halt.json + 控制台顶部开关，缺省 halt、可带 until 到点回落），填了不生效（读点只认平台文件）；残留值由控制台开课时清理。",
+    "rl.corpus_fmt": "零消费者（2026-11-30 核实）：语料形态的真开关是 rl.corpus_fmt_mode（控制台「采样格式」三档 auto/full/replay，每轮边界重读）+ 课程文件的 corpus_fmt 字段；本键在 worker/、trainer/、dashboard/ 里没有任何 rl.get(\"corpus_fmt\") 读点，填了不生效。留在这里只会让人以为它是开关（2026-11-30 现场：排查 it209 时先怀疑了它）。"
   }
 }
