@@ -91,7 +91,7 @@
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
-5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §452–§457）；120 行 / CC>40 仍待定义口径。
+5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §452–§457）；合并 `7b6dd786` 临时带入的 2 个长函数 / 3 个宽签名也已同批清零（§474）；120 行 / CC>40 仍待定义口径。
 6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。
 
@@ -485,6 +485,15 @@ worker job 逐字段相同，生产代码和断言未改。聚焦行为/G21 **67
 只读审查通过。私有 import **196/113→190/111**，两个文件 6→0；monkeypatch **2,126/264** 与私有赋值
 **407/92** 不变。完整 Python 门禁（51s）、根 check（16s）与 build（1s）均通过；全文 →
 `docs/nn/engineering.md` §472。下一刀继续清理剩余私有 import。
+
+**2026-11-30 增量（P0-2/P0-3 合并临时形状债清零）**：合并 `7b6dd786` 临时冻结的
+`queue_worker._execute`（153）/ `engine_paddle.ppo_update`（159）与三处 8 参签名
+（`make_server` / `paddle_state_to_torch` / `build_option_report`）已全部按接缝收掉：
+两个长函数 → 82 / 150，三处签名 → 6 / 6 / 7 参；新增 `ServerWiring` / `AdamHyper` /
+`OptionReportLayout` 三个 frozen + kw_only 对象，生产与测试调用点同步。两张基线表恢复
+为空，形状门禁 **>200 / >7 / >150 = 0 / 0 / 0**；先清空基线复现 5 红后逐项转绿，完整
+Python 门禁 **7217 passed / 5 skipped**，根 check / build 绿。全文 →
+`docs/nn/engineering.md` §474。
 
 **2026-11-30 增量（P0-8 第五十五刀，多课程锁测试退出私有 import）**：
 `trainer.run_rl` 的两把共享锁薄壳公开改名为 `acquire_run_rl_lock` / `cleanup_run_rl_lock`，

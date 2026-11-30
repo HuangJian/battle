@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 import torch
@@ -78,6 +80,18 @@ OPTION6_SLOT_IDS = [
     "HOLD_break",
 ]
 OPTION6_DIM = len(OPTION6_SLOT_IDS)
+
+
+@dataclass(frozen=True, kw_only=True)
+class OptionReportLayout:
+    """报告用的槽位布局（3 槽 / 6 槽）。"""
+
+    ids: Sequence[str] = tuple(OPTION_IDS)
+    slots: int = OPTION_DIM
+
+
+_DEFAULT_LAYOUT = OptionReportLayout()
+
 # INTENT_IDS 顺序 → slot：INTERCEPT 2 / RETURN_DEFENSE 2 / HUNT 0 / HOLD_LANE 4 /
 # CLEAR 1 / PICKUP 0 / CRUISE 0 / ESCAPE 4。
 OPTION6_MAP = np.array([2, 2, 0, 4, 1, 0, 0, 4], dtype=np.int64)
@@ -189,16 +203,15 @@ def build_option_report(
     shards,
     n_train,
     *,
-    ids=OPTION_IDS,
-    slots=OPTION_DIM,
+    layout: OptionReportLayout = _DEFAULT_LAYOUT,
 ) -> dict:
-    cm = np.zeros((slots, slots), dtype=int)
+    cm = np.zeros((layout.slots, layout.slots), dtype=int)
     for t, p in zip(y, pred, strict=True):
         cm[t][p] += 1
-    counts = np.bincount(y, minlength=slots)
+    counts = np.bincount(y, minlength=layout.slots)
     majority = float(counts.max()) / len(y)
     acc = float((pred == y).mean())
-    vocab = "option3" if slots == OPTION_DIM else "option6"
+    vocab = "option3" if layout.slots == OPTION_DIM else "option6"
     report: dict = {
         "vocab": vocab,
         "mapping": {
@@ -207,7 +220,7 @@ def build_option_report(
             "HOLD": ["HOLD_LANE", "ESCAPE"],
         },
         "gate": {"top1Acc": TOP1_GATE, "metric": "option3（6 槽时折叠后）"},
-        "slots": ids,
+        "slots": list(layout.ids),
         "shards": len(shards),
         "trainFrames": n_train,
         "valFrames": len(y),
@@ -230,7 +243,7 @@ def build_option_report(
         if int(m.sum()) == 0:
             continue
         yy, pp = y[m], pred[m]
-        cc = np.bincount(yy, minlength=slots)
+        cc = np.bincount(yy, minlength=layout.slots)
         bmaj = float(cc.max()) / len(yy)
         bacc = float((yy == pp).mean())
         report["buckets"][BUCKET_NAMES[bk]] = {
@@ -238,17 +251,19 @@ def build_option_report(
             "acc": bacc,
             "majorityAcc": bmaj,
             "margin": bacc - bmaj,
-            "majorityClass": ids[int(cc.argmax())],
+            "majorityClass": layout.ids[int(cc.argmax())],
         }
     per_class_recall = {}
-    for c in range(slots):
+    for c in range(layout.slots):
         n_c = int((y == c).sum())
-        per_class_recall[ids[c]] = float((pred[y == c] == c).sum() / n_c) if n_c else None
+        per_class_recall[layout.ids[c]] = float((pred[y == c] == c).sum() / n_c) if n_c else None
     report["perClassRecall"] = per_class_recall
-    report["perClassShare"] = {ids[c]: float(counts[c]) / len(y) for c in range(slots)}
+    report["perClassShare"] = {
+        layout.ids[c]: float(counts[c]) / len(y) for c in range(layout.slots)
+    }
     recalls = [v for v in per_class_recall.values() if v is not None]
     report["balancedAcc"] = float(sum(recalls) / len(recalls)) if recalls else 0.0
-    if slots == OPTION_DIM:
+    if layout.slots == OPTION_DIM:
         report["confusion3x3"] = cm.tolist()
         report["overall"]["pass"] = bool(acc >= TOP1_GATE)
     else:
@@ -336,8 +351,7 @@ def main() -> None:
         args,
         shards,
         n_train=len(y),
-        ids=ids,
-        slots=slots,
+        layout=OptionReportLayout(ids=ids, slots=slots),
     )
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
@@ -349,9 +363,7 @@ def main() -> None:
     )
     if slots != OPTION_DIM:
         log(f"[option-probe] option3(collapsed)={report['option3Acc']:.4f}")
-    log(
-        f"[option-probe] gate {'PASS' if report['gatePass'] else 'FAIL'} -> {args.out}"
-    )
+    log(f"[option-probe] gate {'PASS' if report['gatePass'] else 'FAIL'} -> {args.out}")
     if args.save:
         _save_init(model, args)
 

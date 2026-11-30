@@ -29,6 +29,7 @@ import importlib.util
 import os
 import sys
 import time
+from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, TypedDict
@@ -149,6 +150,18 @@ def build_identity(token: str, config_path: str = "") -> IdentityPayload:
     }
 
 
+@dataclass(frozen=True, kw_only=True)
+class ServerWiring:
+    """`make_server` 的可选接线：三个派发器/身份块只为不同测试面服务。"""
+
+    push: PushDispatcher | None = None
+    offline_push: Any = None
+    identity: IdentityPayload | None = None
+
+
+_NO_WIRING = ServerWiring()
+
+
 def make_server(
     store_or_hub: _JobStore | _HubQueue,
     port: int,
@@ -156,9 +169,7 @@ def make_server(
     host: str = "0.0.0.0",
     *,
     hub: _HubQueue | None = None,
-    push: PushDispatcher | None = None,
-    offline_push: Any = None,
-    identity: IdentityPayload | None = None,
+    wiring: ServerWiring = _NO_WIRING,
 ) -> ThreadingHTTPServer:
     """构造 server（handler 注入调度面 + token）。
 
@@ -167,7 +178,12 @@ def make_server(
 
     host 默认 0.0.0.0（2026-09-16）：Tailscale 直连时云 worker 从 tailnet 入站访问，
     绑 127.0.0.1 会导致对端超时。单测/冒烟需回环时显式传 host="127.0.0.1"。
+
+    `wiring` 收拢 push / 离线 push / identity 三个可选接线（P0-3：签名从 8 参降到 6）。
     """
+    push = wiring.push
+    offline_push = wiring.offline_push
+    identity = wiring.identity
 
     class Server(ThreadingHTTPServer):
         def __init__(self) -> None:
@@ -402,7 +418,9 @@ def _build_hub_queue(args) -> _HubQueue:
                         _log(f"discover 扫描失败: {e}")
 
             #: 发现扫描线程归 hub 域（`hub-discover-scan`）：进程活多久它活多久。
-            common.runtime.Runtime(scope="hub-discover").thread(_scan_loop, name="scan", daemon=True)
+            common.runtime.Runtime(scope="hub-discover").thread(
+                _scan_loop, name="scan", daemon=True
+            )
     else:
         if not args.job_root or not args.jsonl:
             _log(
@@ -582,11 +600,13 @@ def _serve(
         args.port,
         token,
         host=args.host,
-        push=push_disp,
-        offline_push=offline_disp,
-        # `args.push_config` 是 Path（argparse type=Path）⇒ 显式转 str：`build_identity` 只吃路径字符串
-        # （它的唯一动作是 `open(path)`，Path 也开得动，但签名收窄成 str 才对得上调用面）。
-        identity=build_identity(token, str(args.push_config or DEFAULT_PUSH_CONFIG)),
+        wiring=ServerWiring(
+            push=push_disp,
+            offline_push=offline_disp,
+            # `args.push_config` 是 Path（argparse type=Path）⇒ 显式转 str：`build_identity` 只吃路径字符串
+            # （它的唯一动作是 `open(path)`，Path 也开得动，但签名收窄成 str 才对得上调用面）。
+            identity=build_identity(token, str(args.push_config or DEFAULT_PUSH_CONFIG)),
+        ),
     )
     if push_disp is not None:
         push_disp.start()

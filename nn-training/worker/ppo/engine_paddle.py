@@ -21,6 +21,7 @@ CE, value-anchor pull, policy/value new-column rms, Adam + global-norm clip.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -56,9 +57,7 @@ def tensored_batch(item: dict) -> dict:
     只读数组（`np.load(mmap_mode="r")` 的切片视图）先复制成可写；`gather()` 的
     fancy index 结果本就可写，这里零成本。
     """
-    return {
-        k: paddle.to_tensor(v if v.flags.writeable else np.array(v)) for k, v in item.items()
-    }
+    return {k: paddle.to_tensor(v if v.flags.writeable else np.array(v)) for k, v in item.items()}
 
 
 def _ref_logprobs(ref_model: Any, e: dict) -> tuple[paddle.Tensor, ...]:
@@ -290,6 +289,25 @@ def _paddle_backend() -> Backend:
     )
 
 
+def _load_paddle_resume(
+    model: object,
+    opt: object,
+    ckpt_path: str | None,
+    rng: PPORng,
+    param_steps: list[int],
+    log: Callable[[str], None],
+    epochs: int,
+) -> tuple[int, int]:
+    """载入 torch 格式 checkpoint，续跑时留一行；返回 `(epochs_done, steps_done)`。"""
+    start_epoch, steps_done = load_ckpt(model, opt, ckpt_path, rng, param_steps_out=param_steps)
+    if start_epoch:
+        log(
+            f"[ppo-paddle] resume PPO from checkpoint: epoch {start_epoch}/{epochs} done "
+            f"(continuing remaining {epochs - start_epoch}, steps_done={steps_done})"
+        )
+    return start_epoch, steps_done
+
+
 def ppo_update(spec: PaddleUpdateSpec):
     """Paddle PPO update. Same math as `worker.ppo.engine.ppo_update`; see module doc.
 
@@ -367,26 +385,17 @@ def ppo_update(spec: PaddleUpdateSpec):
     # 逐参数 step：调用方（`train_core`）已自行 restore opt 时带着初值进来；空表 = 从 ckpt 读
     # 或全 0。引擎只**原地** +1（`backend.run_step` 的 `advance_param_steps`）。
     param_steps: list[int] = spec.param_steps if spec.param_steps is not None else []
-    start_epoch, steps_done = load_ckpt(
-        model, opt, ckpt_path, ppo_rng, param_steps_out=param_steps
+    start_epoch, steps_done = _load_paddle_resume(
+        model, opt, ckpt_path, ppo_rng, param_steps, log, epochs
     )
     st.param_steps = param_steps or None
-    if start_epoch:
-        log(
-            f"[ppo-paddle] resume PPO from checkpoint: epoch {start_epoch}/{epochs} done "
-            f"(continuing remaining {epochs - start_epoch}, steps_done={steps_done})"
-        )
     for ep in range(start_epoch, epochs):
         perm = ppo_rng.epoch.permutation(n_chunks)
         for j, i in enumerate(perm):
             if lazy:
                 # 只把当前 minibatch 上卡；全量 chunks 不再有 paddle 副本。
                 e = tensored_batch(tensored.get(int(i)))
-                if (
-                    ref_model is not None
-                    and kickstart_kl > 0
-                    and st.ref_cache[int(i)] is None
-                ):
+                if ref_model is not None and kickstart_kl > 0 and st.ref_cache[int(i)] is None:
                     # lazy：chunk 首次使用时现算（ref 冻结 ⇒ 与 eager 预计算逐位相同）。
                     with paddle.no_grad():
                         st.ref_cache[int(i)] = _ref_logprobs(ref_model, e)

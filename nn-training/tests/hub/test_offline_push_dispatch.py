@@ -45,7 +45,7 @@ from hub.offline_push import (
     OfflinePushWorkers,
     SettlePlan,
 )
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import ServerWiring, _HubQueue, _JobStore, make_server
 from remote.offline_push_face import PushFaceState, make_face_server
 from tests.helpers.http_server import serve_fast
 
@@ -254,9 +254,7 @@ class _Worker:
             ],
         }
         (outbox / "metrics").mkdir(exist_ok=True)
-        (outbox / "metrics" / f"it{it:04d}.json").write_text(
-            json.dumps(doc), encoding="utf-8"
-        )
+        (outbox / "metrics" / f"it{it:04d}.json").write_text(json.dumps(doc), encoding="utf-8")
 
     def write_late_round(self) -> None:
         """补上 `late_round` 那一轮的 body（模拟「训练刚写到第二轮」；F1 的积压解除点）。"""
@@ -535,7 +533,9 @@ def test_training_keeps_going_while_the_hub_is_away_then_backfills(tmp_path: Pat
         disp2, workers2 = _dispatcher(hub, tmp_path)
         workers2.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
         disp2.tick(ping=True)
-        assert _wait(lambda: (_offline_root(hub) / "run-1" / "it-003").is_dir()), "断线期间的轮没补传"
+        assert _wait(lambda: (_offline_root(hub) / "run-1" / "it-003").is_dir()), (
+            "断线期间的轮没补传"
+        )
         assert (_offline_root(hub) / "run-1" / "it-002").is_dir()
         disp2.stop()
     finally:
@@ -557,8 +557,9 @@ def test_floor_it_is_one_below_the_pack_start(tmp_path: Path) -> None:
         )
         zf.writestr("plan.json", json.dumps({"start_it": 126, "end_it": 300}))
 
-    worker = _Worker(tmp_path, round_it=126, write_final=False, finish_now=False,
-                     follow_task_identity=True)
+    worker = _Worker(
+        tmp_path, round_it=126, write_final=False, finish_now=False, follow_task_identity=True
+    )
     disp, workers = _dispatcher(hub, tmp_path)
     try:
         workers.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
@@ -662,9 +663,9 @@ def test_a_delivered_round_is_announced_once_on_the_hub_log(tmp_path: Path) -> N
         assert _wait(lambda: (_offline_root(hub) / "run-1" / "it-001").is_dir()), "第一轮没入账"
         # 等那一行出现（有界）：入账落盘与写日志是同一条腿，但进度行可能先于它到 ⇒ 不能拿
         # 「日志条数」当信号（真机 -n 8 下就是那么闪的）。
-        assert _wait(
-            lambda: any(disp_mod.ROUND_BACKFILL_NOTE in m for m in logs), timeout=10.0
-        ), f"入账了却没写那一行：{logs}"
+        assert _wait(lambda: any(disp_mod.ROUND_BACKFILL_NOTE in m for m in logs), timeout=10.0), (
+            f"入账了却没写那一行：{logs}"
+        )
         # 已入账的轮不许每拍重播同一行（那正是「15s 刷屏」要治的东西）
         for _ in range(2):
             disp.tick(ping=False)
@@ -1237,7 +1238,7 @@ def test_admin_offline_push_workers_exposes_state_without_secrets(tmp_path: Path
             "updated_at": 2.0,
         }
     )
-    srv = make_server(hub, 0, TOKEN, host="127.0.0.1", offline_push=disp)
+    srv = make_server(hub, 0, TOKEN, host="127.0.0.1", wiring=ServerWiring(offline_push=disp))
     serve_fast(srv).start()
     try:
         base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -1269,7 +1270,9 @@ def test_admin_offline_push_workers_exposes_state_without_secrets(tmp_path: Path
 # ── P0-7 第十八批：派发器的「读不到」与「我们错了」分开（2026-11-18）────────────
 
 
-def test_a_dispatcher_with_no_root_asks_the_hub_instead_of_guessing(tmp_path: Path, monkeypatch) -> None:
+def test_a_dispatcher_with_no_root_asks_the_hub_instead_of_guessing(
+    tmp_path: Path, monkeypatch
+) -> None:
     """`traj_root()` 说 None ⇒ cwd（契约）；它自己抛 ⇒ 穿出去（不是「推不出来」）。"""
     hub, _ = _mk_hub(tmp_path)
     workers = OfflinePushWorkers(tmp_path / "rl-config.json", log=lambda _m: None)
@@ -1321,4 +1324,7 @@ def test_an_unreadable_store_still_fails_open(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setattr(hub, "course_open", broken)
     assert disp.still_mine(COURSE, {"lease_token": "tok"}) is True
     monkeypatch.setattr(hub, "resume_anchor", broken)
-    assert disp.resume_ok(COURSE, {"pack_path": str(tmp_path / COURSE / f"task-{COURSE}.zip")}) is False
+    assert (
+        disp.resume_ok(COURSE, {"pack_path": str(tmp_path / COURSE / f"task-{COURSE}.zip")})
+        is False
+    )

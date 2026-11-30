@@ -45,7 +45,7 @@ from common.protocol import (
     sampler_nodes,
 )
 from hub.admin import AdminRoutes
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import ServerWiring, _HubQueue, _JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec, PushWorkers
 from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
@@ -1047,7 +1047,7 @@ def test_push_workers_admin_endpoint(tmp_path: Path, worker_factory) -> None:
     hub = _hub(tmp_path, ["x2"])
     ws = push_workers(tmp_path, worker_factory)
     disp = _dispatcher(hub, ws)
-    srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
+    srv = make_server(hub, 0, "sekret", host="127.0.0.1", wiring=ServerWiring(push=disp))
     th = serve_fast(srv)
     th.start()
     try:
@@ -1102,7 +1102,7 @@ def test_admin_push_workers_read_face_never_returns_credentials(
     ws = push_workers(tmp_path, worker_factory)
     ws.add({"id": "g1", "url": "https://w1.example", "authKey": "sekret-key"})
     disp = _dispatcher(hub, ws)
-    srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
+    srv = make_server(hub, 0, "sekret", host="127.0.0.1", wiring=ServerWiring(push=disp))
     th = serve_fast(srv)
     th.start()
     try:
@@ -1233,7 +1233,7 @@ def test_result_ready_endpoint_auth_and_shapes(tmp_path: Path, worker_factory) -
     publish_push(hub, "x2", jid)
     ws = push_workers(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
     disp = _dispatcher(hub, ws)
-    srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
+    srv = make_server(hub, 0, "sekret", host="127.0.0.1", wiring=ServerWiring(push=disp))
     th = serve_fast(srv)
     th.start()
     try:

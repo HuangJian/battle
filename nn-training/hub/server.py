@@ -55,6 +55,7 @@ from common.cli import run_main
 from hub.auth import _AuthGuard as _AuthGuard
 from hub.auth import is_loopback as is_loopback
 from hub.boot import DISCOVER_SCAN_SEC as DISCOVER_SCAN_SEC
+from hub.boot import ServerWiring as ServerWiring
 from hub.boot import as_hub as as_hub
 from hub.boot import main as main
 from hub.boot import make_server as make_server

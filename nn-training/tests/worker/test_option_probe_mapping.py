@@ -19,6 +19,7 @@ from worker.train.option_probe import (
     OPTION_IDS,
     SLOT_TO_OPTION3,
     TOP1_GATE,
+    OptionReportLayout,
     build_option_report,
 )
 
@@ -95,8 +96,7 @@ def test_report_option6_collapses_to_option3() -> None:
         _Args(),
         ["s1"],
         n_train=6,
-        ids=OPTION6_SLOT_IDS,
-        slots=OPTION6_DIM,
+        layout=OptionReportLayout(ids=OPTION6_SLOT_IDS, slots=OPTION6_DIM),
     )
     # option3 折叠：y3=[0,0,0,1,2,2]，pred3=[0,0,0,1,0,2] ⇒ 5/6。
     assert report["option3Acc"] == 5 / 6

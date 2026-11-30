@@ -33,6 +33,33 @@
 
 ---
 
+## §474 P0-2/P0-3 合并临时形状债清零（2026-11-30）
+
+合并 `7b6dd786` 把两边各自合规的函数叠成 2 个 >150 行函数与 3 个 8 参签名，形状门禁的
+`LONG_FUNCS_BASELINE` / `WIDE_FUNCS_BASELINE` 被临时填回 5 格。本刀不抬基线、不放宽
+`>150` / `>7` 判据，按既有接缝把五处各自收一段：
+
+- `trainer/queue_worker._execute` **153 → 82**：远端取活整段（能力握手 → fetch → validate
+  → 落盘/段账）抽成 `_fetch_dist_task(q, nd, task, *, fanout_copy, cancel_target)`；本机
+  分支、异常分类与结算路径逐字未动。
+- `worker/ppo/engine_paddle.ppo_update` **159 → 150**：断点恢复与续跑日志抽成
+  `_load_paddle_resume(...)`（7 参）；`param_steps` 原地推进、`st.param_steps` 赋值与跳过
+  已完成 epoch 的语义不变。
+- `hub/boot.make_server` **8 → 6 参**：`push` / `offline_push` / `identity` 收进 frozen +
+  kw_only 的 `ServerWiring`，默认 `_NO_WIRING`；boot 主装配与两组 hub 派发测试同步。
+- `worker/ppo/ckpt_convert.paddle_state_to_torch` **8 → 6 参**：`betas` / `eps` /
+  `weight_decay` 收进 frozen `AdamHyper`（默认 `_DEFAULT_HYPER`）；`checkpoint_paddle`
+  唯一生产调用点改按名装配。
+- `worker/train/option_probe.build_option_report` **8 → 7 参**：`ids` / `slots` 收进 frozen
+  `OptionReportLayout`（默认 `_DEFAULT_LAYOUT`）；报告仍输出 list，`option3` / `option6`
+  两种布局与主调用点、映射测试同步。
+
+两张基线表恢复为空，形状门禁 **>200 / >7 / >150 = 0 / 0 / 0**。先在未改代码上清空基线
+复现 5 红，再逐项转绿；聚焦用例（paddle update、hub push/offline push、ckpt convert、
+option report）全绿。完整 Python 门禁 **7217 passed / 5 skipped**（16 workers），
+`bun run check`（2959 pass / 19 skip）与 `bun run build` 均通过。下一刀回到 P0-8 的剩余
+私有 import。
+
 ## §473 P0-8 第五十五刀：多课程锁测试退出私有 import（2026-11-30）
 
 `trainer.run_rl` 的共享锁薄壳 `_acquire_run_rl_lock` / `_cleanup_run_rl_lock` 公开改名为
