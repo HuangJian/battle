@@ -50,7 +50,7 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 
 上一刀把 `engine_paddle.ppo_update` 从 159 压到门槛线 150，只剩 0 行余量。本刀把动作空间
 嗅探、demo 准备、ref cache 与 `StepConfig` / `StepState` 的装配抽成
-`_paddle_plan(spec, tensored, n_chunks)`（35 行），`ppo_update` **150 → 117**。eager 与 lazy
+`_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update` **150 → 117**。eager 与 lazy
 共用同一份装配；`require_corpus`、tensored 物化、RNG 与参数步顺序均未动。为守住 G14，
 `ref_cache` 的类型改用 `object` 元组 + 字符串 `cast`，`Any` 注解数保持 5 处不变。
 

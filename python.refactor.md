@@ -497,7 +497,7 @@ check（2959 pass / 19 skip）与 build 绿。私有 import **185/109→181/108*
 
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
-`StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（35 行），`ppo_update`
+`StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`
 **150 → 117**。eager/lazy 共用同一份装配，`require_corpus`、tensored 物化、RNG 与参数步
 顺序未动；`ref_cache` 用 `object` 元组 + 字符串 cast 守住 G14（`Any` 5 处不变）。形状
 门禁 **9 passed**，paddle 参数步/意图回归 **8 passed**，完整 Python 门禁 **7217 passed /
