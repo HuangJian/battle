@@ -43,7 +43,7 @@ HANDOFF_NAMES = {
     "TS_TREE_DIR",
     "_blob_roots",
     "_carry_ts_tree",
-    "_eval_job_builder",
+    "eval_job_builder",
     "_eval_round_done",
     "_log_default",
     "_opt_bytes_from_manifest",
@@ -161,14 +161,8 @@ def _imports(path: Path) -> set[str]:
 def _func_loads(path: Path, name: str) -> set[str]:
     """某个模块级函数内 `Name` 载入到的模块全局名（AST，不看文本）。"""
     tree = _tree(path)
-    fn = next(
-        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name
-    )
-    return {
-        n.id
-        for n in ast.walk(fn)
-        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-    }
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
 
 
 def _quiet(_msg: str) -> None:  # 测试日志静音
@@ -205,9 +199,7 @@ def _args(**over: object) -> SimpleNamespace:
 
 def test_handoff_names_are_defined_only_in_the_new_home() -> None:
     """18 名只在 `plan_handoff` 里实现（`plan_run` / `run_loop` 只做门面转发）。"""
-    assert _defined(HANDOFF_FILE) >= HANDOFF_NAMES, sorted(
-        HANDOFF_NAMES - _defined(HANDOFF_FILE)
-    )
+    assert _defined(HANDOFF_FILE) >= HANDOFF_NAMES, sorted(HANDOFF_NAMES - _defined(HANDOFF_FILE))
     moved_back = HANDOFF_NAMES & _defined(ENGINE_FILE)
     assert moved_back == set(), f"交接面名字又在 plan_run 里实现：{sorted(moved_back)}"
     in_entry = HANDOFF_NAMES & _defined(ENTRY_FILE)
@@ -233,9 +225,7 @@ def test_handoff_never_imports_engine_or_worker() -> None:
     """交接面**零**引用 `remote.plan_run` / `remote.worker` / `remote.run_loop`（含函数内延迟）。"""
     imported = _imports(HANDOFF_FILE)
     back = sorted(
-        m
-        for m in imported
-        if m.startswith(("remote.plan_run", "remote.worker", "remote.run_loop"))
+        m for m in imported if m.startswith(("remote.plan_run", "remote.worker", "remote.run_loop"))
     )
     assert back == [], f"plan_handoff 反向 import 了 {back}（成环）"
 
@@ -284,7 +274,9 @@ def test_verify_plan_file_three_gates(tmp_path: Path) -> None:
     # ③ 计划与 job 不是同一段的交接（这里用旧夹具的那个错值：manifest.it == plan.start_it）
     (job_dir / "plan.json").write_bytes(raw)
     with pytest.raises(ProtocolError) as ei3:
-        handoff_mod.verify_plan_file(job_dir, {"it": 2, "plan_sha256": sha256_bytes(raw)}, log=_quiet)
+        handoff_mod.verify_plan_file(
+            job_dir, {"it": 2, "plan_sha256": sha256_bytes(raw)}, log=_quiet
+        )
     assert "start_it" in str(ei3.value)
 
     # ④ 缺计划文件（手工递送时最容易漏的一样）
@@ -372,4 +364,3 @@ def test_deliver_final_always_precedes_close_delivery() -> None:
         seq += names
     assert seq.count("close_delivery") == 3, f"`plan_run` 的收尾路径数变了（现为 3）：{seq}"
     assert len(seq) == 6, f"final/close 配对数变了：{seq}"
-

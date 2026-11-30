@@ -93,9 +93,7 @@ def test_resolve_skips_a_candidate_that_is_too_small(
     tiny, roomy = local_root(tmp_path) / "tiny", local_root(tmp_path) / "roomy"
     tiny.mkdir()
     roomy.mkdir()
-    monkeypatch.setattr(
-        scratch, "free_bytes", lambda p: 10.0 if Path(p) == tiny else 10.0**9
-    )
+    monkeypatch.setattr(scratch, "free_bytes", lambda p: 10.0 if Path(p) == tiny else 10.0**9)
     got = scratch.resolve_scratch_root(
         tmp_path / "job", need_bytes=1_000_000, candidates=(str(tiny), str(roomy))
     )
@@ -127,9 +125,9 @@ def test_resolve_never_touches_the_job_root(tmp_path: Path) -> None:
 
 
 def test_resolve_falls_back_to_none_when_nothing_qualifies(tmp_path: Path) -> None:
-    assert (
-        scratch.resolve_scratch_root(tmp_path / "job", need_bytes=1, candidates=()) is None
-    ), "没有可用候选 ⇒ None（调用方逐字走今天的行为）"
+    assert scratch.resolve_scratch_root(tmp_path / "job", need_bytes=1, candidates=()) is None, (
+        "没有可用候选 ⇒ None（调用方逐字走今天的行为）"
+    )
 
 
 def test_generic_tests_pin_the_fallback_path(tmp_path: Path) -> None:
@@ -148,9 +146,7 @@ def test_generic_tests_pin_the_fallback_path(tmp_path: Path) -> None:
     assert list(job.iterdir()) == [], "回退档不该在 job 目录里留东西"
 
 
-def test_env_off_forces_the_fallback_hatch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_env_off_forces_the_fallback_hatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """★ A2（§3.1 / DoD 11）：`NN_ROLLOUT_SCRATCH=off` ⇒ **强制回退档**，且**不建 `off` 目录**。
 
     回归（`§1.5` 的既有缺陷）：此前 `off` 被当成路径 ⇒ 在 cwd 下建一个叫 `off` 的目录并当
@@ -406,9 +402,7 @@ def test_drain_uses_replace_and_never_rename(
     assert "replace" in used and "rename" not in used, used
 
 
-def test_drain_refuses_a_mismatched_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_drain_refuses_a_mismatched_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """校验不过 ⇒ 不安装（半截拷贝进了 job 目录就是「目录齐、obs 截断」的静默错一局）。"""
     src = tmp_path / "scratch" / "w0"
     dst = tmp_path / "job" / "w0"
@@ -422,7 +416,11 @@ def test_drain_refuses_a_mismatched_copy(
     with pytest.raises(ProtocolError):
         scratch.drain_tree(src, dst)
     assert not dst.exists(), "校验不过时绝不许安装"
-    leftover = list(scratch.drain_stage_root(dst).glob("*")) if scratch.drain_stage_root(dst).exists() else []
+    leftover = (
+        list(scratch.drain_stage_root(dst).glob("*"))
+        if scratch.drain_stage_root(dst).exists()
+        else []
+    )
     if leftover and sandbox_delete_blocked(tmp_path):
         pytest.skip(_SKIP_BLOCKED)
     assert not leftover, "暂存要清掉（否则下一轮会被当成产出扫到）"
@@ -527,7 +525,10 @@ def test_rollout_reroots_and_keeps_the_produce_in_scratch(
     layout = scratch.layout_for(local, job)
 
     # ① 产出在 scratch（形状与出厂时逐字相同：`scan_shard_dirs` / `collect_reports` / `data_fp` 零改动）
-    assert sorted(p.name for p in scan_shard_dirs(layout.exec_dir)) == ["rl_s0_seed0", "rl_s1_seed1"]
+    assert sorted(p.name for p in scan_shard_dirs(layout.exec_dir)) == [
+        "rl_s0_seed0",
+        "rl_s1_seed1",
+    ]
     assert out["report"]["shards"] == 2
     for i, (st, sd) in enumerate([(0, 0), (1, 1)]):
         assert (layout.exec_dir / f"w{i}" / f"rl_s{st}_seed{sd}" / "manifest.json").exists()
@@ -635,8 +636,19 @@ def test_settlement_is_future_return_and_missing_produce_is_loud(
     empty.write_text("print('nothing')\n", encoding="utf-8")
     spec = stub_spec(tmp_path, [(0, 0)])
     spec["argv"] = [
-        [str(empty), "--out", "w0", "--stages", "0", "--seeds", "0", "--wver", "W" * 64,
-         "--weights", INIT_WEIGHTS_NAME]
+        [
+            str(empty),
+            "--out",
+            "w0",
+            "--stages",
+            "0",
+            "--seeds",
+            "0",
+            "--wver",
+            "W" * 64,
+            "--weights",
+            INIT_WEIGHTS_NAME,
+        ]
     ]
     with pytest.raises(ProtocolError) as ei:
         run_iter_rollout(IterRunSpec(job_dir=job, spec=spec, log=msgs.append))
@@ -762,14 +774,14 @@ def test_eval_builder_moves_ts_weights_and_games_to_scratch(
 ) -> None:
     """P0-5：94 路冷启动读的那棵树、当轮权重、200 个 game 目录全换到本地盘。"""
     from remote.artifacts import ArtifactStore
-    from remote.plan_handoff import _eval_job_builder
+    from remote.plan_handoff import eval_job_builder
 
     local = local_root(tmp_path)
     only_candidate(monkeypatch, local)
     ctx = _eval_ctx(tmp_path)
     msgs: list[str] = []
     ctx.log = msgs.append
-    job = _eval_job_builder(cast(Any, ctx), _eval_plan())(3)
+    job = eval_job_builder(cast(Any, ctx), _eval_plan())(3)
     layout = scratch.layout_for(local, ctx.store.root)
 
     assert Path(job.ts_root) == layout.ts_for(ctx.ts_tree_dir.name)
@@ -801,7 +813,7 @@ def test_eval_builder_falls_back_when_a_step_exceeds_its_ceiling(
     回归形态是**挂起**（pytest 60s 上限把它变成红），不再靠余量。
     """
     from remote import plan_handoff as ph
-    from remote.plan_handoff import _eval_job_builder
+    from remote.plan_handoff import eval_job_builder
 
     local = local_root(tmp_path)
     only_candidate(monkeypatch, local)
@@ -828,13 +840,15 @@ def test_eval_builder_falls_back_when_a_step_exceeds_its_ceiling(
     ctx = _eval_ctx(tmp_path)
     msgs: list[str] = []
     ctx.log = msgs.append
-    build = _eval_job_builder(cast(Any, ctx), _eval_plan())
+    build = eval_job_builder(cast(Any, ctx), _eval_plan())
     try:
         t0 = time.time()
         job = build(3)
         first = time.time() - t0
         assert not finished, "超界的那一笔必须被放弃（等到它返回 = 上界没生效）"
-        assert first < 5.0, f"超界必须在上界内返回（实测 {first:.2f}s）"  # timing-ok: 上界兜底（3 步 × 0.3s = 1.5s，5.0 只挡挂起）
+        assert first < 5.0, (
+            f"超界必须在上界内返回（实测 {first:.2f}s）"
+        )  # timing-ok: 上界兜底（3 步 × 0.3s = 1.5s，5.0 只挡挂起）
         assert Path(job.weights_path) == ctx.store.weights_path(3), "超界 ⇒ 逐字回退档（不换根）"
         assert Path(job.work_dir) == ctx.work_dir / "eval-work"
         assert Path(job.ts_root) == ctx.ts_tree_dir
@@ -853,11 +867,11 @@ def test_eval_builder_falls_back_and_keeps_the_ledger(
 ) -> None:
     """F9：（评估腿的）回退档 = 今天的三个路径一个不换。"""
     from remote.artifacts import ArtifactStore
-    from remote.plan_handoff import _eval_job_builder
+    from remote.plan_handoff import eval_job_builder
 
     monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", ())
     ctx = _eval_ctx(tmp_path)
-    job = _eval_job_builder(cast(Any, ctx), _eval_plan())(3)
+    job = eval_job_builder(cast(Any, ctx), _eval_plan())(3)
     assert Path(job.ts_root) == ctx.ts_tree_dir
     assert Path(job.work_dir) == ctx.work_dir / "eval-work"
     assert Path(job.weights_path) == ctx.store.weights_path(3)
@@ -868,12 +882,12 @@ def test_eval_builder_clears_the_previous_round(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """占用有界：上一轮的 game 目录与权重在下一轮开始时回收（轮与轮串行，不会删到在跑的）。"""
-    from remote.plan_handoff import _eval_job_builder
+    from remote.plan_handoff import eval_job_builder
 
     local = local_root(tmp_path)
     only_candidate(monkeypatch, local)
     ctx = _eval_ctx(tmp_path)
-    build = _eval_job_builder(cast(Any, ctx), _eval_plan())
+    build = eval_job_builder(cast(Any, ctx), _eval_plan())
     build(3)
     layout = scratch.layout_for(local, ctx.store.root)
     stale = layout.eval_dir / "eval-3-s2000-d1"

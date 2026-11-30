@@ -706,13 +706,13 @@ class CloudEvalSpec:
     ## 为什么收参数对象（P0-3）
 
     原来 6 个必填 + 8 个带缺省的 14 个关键字。而生产侧**不是**直接调它：
-    `remote/plan_handoff._eval_job_builder` 造一个 `dict` 当关键字表，`CloudEvalRunner._loop`
+    `remote/plan_handoff.eval_job_builder` 造一个 `dict` 当关键字表，`CloudEvalRunner._loop`
     再 `run_cloud_eval(**params)` 展开。字典键拼错**不会**在构造处报错 —— 它要么变成
     `unexpected keyword argument`（好在响），要么（更坏）键名写对了但值取错：
     `ts_code_sha256` 错 ⇒ 跨轮暖池 key 对不上（每轮重新 spawn 一池，冷启动白付一遍）；
     `game_timeout_sec` 错 ⇒ 「显式给了数」与「没指定」的区别被弄丢，而它决定重试要不要放大；
     `course_fp` 错 ⇒ 逐局行配对不上课程（读数静默错位）。改成 spec 后，那条路是一个**对象**，
-    字段名在 `_eval_job_builder` 里就被检查（mypy + `tests/remote/test_cloud_eval_spec.py`）。
+    字段名在 `eval_job_builder` 里就被检查（mypy + `tests/remote/test_cloud_eval_spec.py`）。
 
     `course` / `log` 仍用 `Any`：前者是 pydantic 课程模型与测试 `SimpleNamespace` 的并（同
     `worker/bc_resume.BcResumeRuntime.course` 的理由，搬进来会让替身对不上），后者与旧形参一致。

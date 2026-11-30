@@ -417,7 +417,6 @@
     "tests/remote/test_push_register.py": 1,
     "tests/remote/test_remote_ppo.py": 2,
     "tests/remote/test_rollout_relay.py": 1,
-    "tests/remote/test_rollout_scratch.py": 4,
     "tests/remote/test_run_loop.py": 1,
     "tests/remote/test_run_loop_outbox.py": 3,
     "tests/remote/test_wire_retry_plan.py": 4,

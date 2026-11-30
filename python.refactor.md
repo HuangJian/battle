@@ -486,6 +486,15 @@ worker job 逐字段相同，生产代码和断言未改。聚焦行为/G21 **67
 **407/92** 不变。完整 Python 门禁（51s）、根 check（16s）与 build（1s）均通过；全文 →
 `docs/nn/engineering.md` §472。下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第五十六刀，云评估任务装配器公开化）**：`remote/plan_handoff`
+的 `_eval_job_builder` 公开改名为 `eval_job_builder`，`plan_run` 门面转发、两个 split
+守卫、`test_rollout_scratch` 的 4 处 import 与说明文字同步，不留私有别名；scratch 落点、
+权重落地、搬迁三段与 `CloudEvalSpec` 字段未动。P0-8 聚焦 **65 passed**、G21 **6 passed**，
+完整 Python 门禁 **7217 passed / 5 skipped**（8 workers；pre-commit 口径 7346 / 5），根
+check（2959 pass / 19 skip）与 build 绿。私有 import **185/109→181/108**，monkeypatch
+**2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §476。下一刀继续
+清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（35 行），`ppo_update`

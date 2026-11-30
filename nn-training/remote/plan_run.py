@@ -101,9 +101,6 @@ from remote.plan_handoff import (
     _carry_ts_tree as _carry_ts_tree,
 )
 from remote.plan_handoff import (
-    _eval_job_builder as _eval_job_builder,
-)
-from remote.plan_handoff import (
     _eval_round_done as _eval_round_done,
 )
 from remote.plan_handoff import (
@@ -126,6 +123,9 @@ from remote.plan_handoff import (
 )
 from remote.plan_handoff import (
     _ts_tree_root as _ts_tree_root,
+)
+from remote.plan_handoff import (
+    eval_job_builder as eval_job_builder,
 )
 from remote.plan_handoff import (
     open_run_context as open_run_context,
@@ -398,7 +398,6 @@ def _apply_greedy_budget(ctx: RunContext, it: int, vol_probe, full_per_stage: in
     return vol_probe, _greedy
 
 
-
 @dataclass(frozen=True, kw_only=True)
 class IterManifestAsk:
     """`_iter_manifest` 的旋钮袋（P0-3：8 参 → 一个对象）。
@@ -415,6 +414,7 @@ class IterManifestAsk:
     vol: dict | None
     greedy: bool
     full_per_stage: int
+
 
 def _iter_manifest(spec: IterManifestAsk) -> dict:
     """合成第 it 轮 manifest（自 `_run_iteration` 原样搬出）：与 hub 发布的 kind=iter 同构。"""
@@ -669,7 +669,18 @@ def _run_iteration(
         prep_b.add_raw(
             f"放大×{ctx.sample_mult:g} ⇒ {len(pairs)} 局；epochs×{ctx.epoch_mult:g} ⇒ {epochs_eff}"
         )
-    m = _iter_manifest(IterManifestAsk(ctx=ctx, it=it, rollout=spec, init_fp=init_fp, epochs_eff=epochs_eff, vol=vol, greedy=_greedy, full_per_stage=_full_per_stage))
+    m = _iter_manifest(
+        IterManifestAsk(
+            ctx=ctx,
+            it=it,
+            rollout=spec,
+            init_fp=init_fp,
+            epochs_eff=epochs_eff,
+            vol=vol,
+            greedy=_greedy,
+            full_per_stage=_full_per_stage,
+        )
+    )
     result = _execute_iter(ctx, m, weights, prep_b, on_ppo_start)
     return _annotate_iter_result(
         ctx,

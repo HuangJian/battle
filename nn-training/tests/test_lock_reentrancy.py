@@ -130,7 +130,7 @@ MIN_LOCK_SITES: Final = 60
 #:     临界区里只读时钟写 `updated_at`，它拿不到这台机器的 `_lock`（构造参数，无回指）；
 #:   * `_clock` ×2（`BulkScheduler` / `PrefetchStore`）—— 构造参数 `clock=time.time`；
 #:   * `log` ×1（`CloudEvalRunner`）—— 生产不传 ⇒ `_log_default` → `log_line` → `print`（无锁）；
-#:   * `_build` ×1（`CloudEvalRunner`）—— `_eval_job_builder(ctx, ep)` 在 runner **之前**构造，
+#:   * `_build` ×1（`CloudEvalRunner`）—— `eval_job_builder(ctx, ep)` 在 runner **之前**构造，
 #:     拿不到 runner 的 `_lock`（回调闭包只捕 `ctx`/`ep`）⇒ 不可能重入同一把；
 #:   * `InstallGate → 回调 InstallTicket` —— `ticket()` 持锁只造票（票只存 `_gate`）；
 #:     `_valid`/`_cancel`/`_install` 由 **copier 线程**在 `with` 之外调（跨线程，非重入）；

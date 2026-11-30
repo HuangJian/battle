@@ -33,6 +33,19 @@
 
 ---
 
+## §476 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
+
+`remote/plan_handoff._eval_job_builder` 公开改名为 `eval_job_builder`；`plan_run` 门面转发、
+两个 split 守卫的名字表、`test_rollout_scratch` 的 4 处私有 import 与说明文字同步，不留
+私有兼容别名。scratch 落点、权重落地、搬迁三段与 `CloudEvalSpec` 字段装配均未动；
+`remote/offline_eval` 与锁重入守卫里的旧名字注释也一并改指公开名。
+
+P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval spec）
+**65 passed**，G21 全文件 **6 passed**；完整 Python 门禁 **7217 passed / 5 skipped**
+（8 workers，pre-commit 口径 7346 passed / 5 skipped），根 `bun run check`（2959 pass /
+19 skip）与 `bun run build` 均通过。私有 import **185/109 → 181/108**；monkeypatch
+**2,126/264** 与私有属性赋值 **407/92** 不变。
+
 ## §475 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
 
 上一刀把 `engine_paddle.ppo_update` 从 159 压到门槛线 150，只剩 0 行余量。本刀把动作空间
