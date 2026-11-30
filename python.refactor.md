@@ -527,6 +527,16 @@ Ruff/mypy 通过；完整 Python 门禁首轮两条满载波动均单跑绿、�
 **172/106→168/105**，monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 →
 `docs/nn/engineering.md` §479。下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第六十刀，任务包文件哈希公开化）**：
+`tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import `_file_sha256`；
+它是任务包/权重文件的稳定读面（整文件 sha256，读不到返回空串），也是 `queue_offline` 与
+`offline` 共用的同一实现。公开为 `file_sha256`：定义与模块索引说明改名，读取语义（1 MiB
+分块、`OSError → ""`）未动；两个生产消费者（4 + 2 处）与测试三处同步，import 排序随之
+调整。聚焦（auto-handoff + hub offline 全族 + G21）**170 passed**，Ruff/mypy 通过，完整
+Python 门禁（61s）绿。私有 import **168/105→165/105**（`test_auto_handoff` 4→1），
+monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §480。
+下一刀继续清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

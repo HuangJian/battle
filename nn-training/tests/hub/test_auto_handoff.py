@@ -1052,12 +1052,12 @@ def test_completed_pack_cannot_be_reclaimed_until_re_export(tmp_path: Path) -> N
     rows = {r["course"]: r for r in hub.offline_tasks()}
     assert rows["c5-gae"]["state"] == "completed" and rows["c5-gae"]["claimable"] is False
     # 重导：新 sha ⇒ 自动解封
-    from hub.task_pack import _file_sha256
+    from hub.task_pack import file_sha256
 
     _pack(tmp_path, "c5-gae", b"PK-new")
     assert (
         hub.completion_blocked(
-            "c5-gae", _file_sha256(tmp_path / "c5-gae" / "task-c5-gae.zip")
+            "c5-gae", file_sha256(tmp_path / "c5-gae" / "task-c5-gae.zip")
         )
         is False
     )
@@ -1226,9 +1226,9 @@ def test_result_end_it_reached_marks_completed_and_is_served(tmp_path: Path) -> 
     rec = _json(raw2)["results"]["c5-gae"]["seg-1"]
     assert rec["end_it_reached"] is True and rec["it_end"] == 110 and rec["state"] == "complete"
     # 生产链：completed ⇒ 不可再领（U6；claim 409 + completed 标记）
-    from hub.task_pack import _file_sha256
+    from hub.task_pack import file_sha256
 
-    sha = _file_sha256(tmp_path / "c5-gae" / "task-c5-gae.zip")
+    sha = file_sha256(tmp_path / "c5-gae" / "task-c5-gae.zip")
     assert hub.completion_blocked("c5-gae", sha) is True
     st3, raw3 = _req(base, f"{OFFLINE_CLAIM_PATH}?proto=2&course=c5-gae&worker=w1", method="POST")
     assert st3 == 409 and _json(raw3)["completed"] is True, raw3[:200]
@@ -1269,9 +1269,9 @@ def _post_segment_end(
 
 
 def _sealed_and_claimable(tmp_path: Path, hub: _HubQueue, course: str) -> tuple[bool, bool]:
-    from hub.task_pack import _file_sha256
+    from hub.task_pack import file_sha256
 
-    sha = _file_sha256(tmp_path / course / f"task-{course}.zip")
+    sha = file_sha256(tmp_path / course / f"task-{course}.zip")
     row = next(r for r in hub.offline_tasks() if r["course"] == course)
     return hub.completion_blocked(course, sha), bool(row["claimable"])
 

@@ -364,7 +364,7 @@
     "tests/hub/test_admin_cancel_job.py": 2,
     "tests/hub/test_admin_mem.py": 2,
     "tests/hub/test_admin_worker_error.py": 3,
-    "tests/hub/test_auto_handoff.py": 4,
+    "tests/hub/test_auto_handoff.py": 1,
     "tests/hub/test_bc_lease_exclusive.py": 2,
     "tests/hub/test_bc_resume_store.py": 1,
     "tests/hub/test_dead_lease_sweep.py": 2,

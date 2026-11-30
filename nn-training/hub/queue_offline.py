@@ -52,8 +52,8 @@ from hub.task_pack import (
     TASK_STATE_COMPLETED,
     TASK_STATE_NOT_OFFLINE,
     TASK_STATE_RANK,
-    _file_sha256,
     course_finished,
+    file_sha256,
     hold_expires_in,
     hold_progress_at,
     hold_progress_stale_sec,
@@ -420,7 +420,7 @@ class QueueOfflineMixin(QueuePeer):
                 pack = {
                     "name": pack_path.name,
                     "bytes": int(pstat.st_size),
-                    "sha256": _file_sha256(pack_path),
+                    "sha256": file_sha256(pack_path),
                     "mtime": float(pstat.st_mtime),
                 }
             except OSError:
@@ -429,7 +429,7 @@ class QueueOfflineMixin(QueuePeer):
                 meta = pack_index_meta(pack_path)
                 stale_reason = task_pack_stale_reason(
                     pack_init_sha=pack_index_part_sha(pack_path, INIT_WEIGHTS_NAME),
-                    active_sha=_file_sha256(pack_path.parent / _JobStore.ACTIVE_WEIGHTS_NAME),
+                    active_sha=file_sha256(pack_path.parent / _JobStore.ACTIVE_WEIGHTS_NAME),
                 )
         bc_owner = bc_job = ""
         bc_held = False
@@ -1205,7 +1205,7 @@ class QueueOfflineMixin(QueuePeer):
             pack = self.task_pack_path(course)
         except ProtocolError:
             return
-        sha = _file_sha256(pack) if pack.is_file() else ""
+        sha = file_sha256(pack) if pack.is_file() else ""
         self._dispatch_update(course, completed_pack_sha=sha)
 
     def completion_blocked(self, course: str, pack_sha: str) -> bool:
@@ -1299,7 +1299,7 @@ class QueueOfflineMixin(QueuePeer):
             try:
                 pack = self.task_pack_path(course)
                 if pack.is_file():
-                    pack_sha = _file_sha256(pack)
+                    pack_sha = file_sha256(pack)
             except ProtocolError:
                 continue
             if self.completion_blocked(course, pack_sha):

@@ -33,6 +33,22 @@
 
 ---
 
+## §480 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
+
+`tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import
+`_file_sha256`。它是任务包/权重文件的稳定读面（整文件 sha256，读不到返回 `""` = 不参与
+判定），也是 `queue_offline` 与 `offline` 两条生产腿共用的同一实现，本刀公开为
+`file_sha256`：
+
+- `hub/task_pack` 的定义与模块索引说明改名；读取语义（1 MiB 分块、`OSError → ""`）未动。
+- `hub/queue_offline`（4 处）与 `hub/offline`（2 处）的 import 与调用同步，import 排序
+  随之调整；新鲜度判定与缺包自愈行为不变。
+- 测试三处构造改指公开名，仍落在同一实现。
+
+聚焦（auto-handoff + hub offline 全族 + G21）**170 passed**，Ruff/mypy 通过；完整 Python
+门禁绿（61s）。私有 import **168/105 → 165/105**（`test_auto_handoff` 4→1，余下一条是
+`_HubQueue` 构造），monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
+
 ## §479 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
 
 `tests/common/test_pid_probe_windows_safe` 把 Windows 安全不变量钉在全部六个入口上，其中四份

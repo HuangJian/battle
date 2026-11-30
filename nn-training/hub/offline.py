@@ -56,10 +56,10 @@ from hub.task_pack import (
     TASK_PACK_MISS_TRIGGER_LIMIT,
     TASK_PACK_STALE_THROTTLE_SEC,
     TASK_PACK_STALE_TRIGGER_LIMIT,
-    _file_sha256,
     _hub_log,
     auto_handoff_decision,
     auto_handoff_failure,
+    file_sha256,
     note_auto_handoff_trigger,
     pack_index_part_sha,
     pack_triggers,
@@ -577,7 +577,7 @@ class OfflineRoutes:
             # ★六轮 F4：带上 worker（`begin_pending_export` 的「换主/超窗 ⇒ 重置触发账本」要用它）。
             self._claim_without_pack(course, pack, worker)
             return False
-        sha = _file_sha256(pack)
+        sha = file_sha256(pack)
         if self.hub.completion_blocked(course, sha):
             # 段末摘要报到跑满 ⇒ 不可再领（二轮 P1-1）；重导包 sha 变 = 自动解封。
             self._json(
@@ -993,7 +993,7 @@ class OfflineRoutes:
         pack_init = pack_index_part_sha(p, INIT_WEIGHTS_NAME)
         # 活动权重就在包的**同一个课程目录**（`<traj>/<课>/weights.json`，回传轮推进它）：
         # 从包路径反推而非查 store —— 未发现的课程名也能判（`task_pack_path` 也是这么算的）。
-        active_sha = _file_sha256(p.parent / _JobStore.ACTIVE_WEIGHTS_NAME)
+        active_sha = file_sha256(p.parent / _JobStore.ACTIVE_WEIGHTS_NAME)
         stale = task_pack_stale_reason(pack_init_sha=pack_init, active_sha=active_sha)
         if not stale:
             reset_task_pack_triggers(course)
