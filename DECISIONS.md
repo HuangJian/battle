@@ -11809,3 +11809,12 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 跑满 800 再评估（平台证据下期望收益低，392 轮不是小算力）；② 因为 700 过关就停（optional stopping，会污染 2100）；③ 用旧 41.3% 当对照；④ 从多个 checkpoint 里挑 700 最高的；⑤ 2100 未过就续跑同一课程「再救 400 轮」——平台说明不是训练不够。
 - **证明/复现**：命令形状 `bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy hier-option --weights <w> --games 2100 --seed0 2000000001 --no-dist [--target-mode defense]`；per-tick 同命令 `--policy nn --weights tmp/p4a-pertick-weights/weights.json`；结果 → `docs/nn/experiments.md §178`。
 - **违反后果**：拿 700 当前 checkpoint 直接宣布合格 ⇒ 2100 LCB 未过时无法回退；混用旧/新工具 ⇒ 把口径差当策略进步；2100 中途反复看/加样本 ⇒ alpha 失控。
+
+## §2026-11-30-p4a-2100-verdict（P′-4a 过：def 47.57% vs per-tick 38.05%，LCB +5.00；def 优于 3x4 +4.10 / LCB +1.52）
+
+- **结果**：2100 局同工具同面板；per-tick 38.05%、3x4 43.48%、def 47.57%。def−per-tick +9.52pp / LCB +5.00 / McNemar p=4.6e-11；3x4−per-tick +5.43 / LCB +1.24 / p=8.8e-5；def−3x4 +4.10 / LCB +1.52 / p=0.0028。
+- **判决**：P′-4a 合格。A 前提已过；top-1 0.8375 ≥0.65、IB/HOLD recall 0.664/0.528 >0；对 per-tick 两臂全 2100 均正收益；def 为主臂，3x4 留控制/消融。
+- **Caveat**：3x4 在 new40（seeds 21-60）的 vs per-tick LCB = −0.64，正收益主要来自 700 子集；def 在 new40 仍 +8.00 / LCB +3.71，优势稳。部署槽位仍偏科（def HUNT_break 59.6%、HOLD 2.0%），按预注册 probe recall 不算坍缩。
+- **下一步**：P′-4b 低层 residual；P′-5 后置；3x4/def 不再续跑 800。
+- **被否决**：① 只看 700 宣布 3x4 和 def 等价（700 def−3x4 LCB −0.14，但 2100/new40 均 >0）；② 因为 3x4 new40 不显著就宣布整条失败（全 2100 预注册 LCB +1.24 >0）；③ 把部署槽位偏科当坍缩（判据是 probe recall，改判据需新预注册）。
+- **证明/复现**：`tmp/p4a-2100/summary.json`、`tmp/p4a-2100/{3x4,def,pertick}/rows.jsonl`；全文 → `docs/nn/experiments.md §178`。

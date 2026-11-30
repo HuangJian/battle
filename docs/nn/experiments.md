@@ -7,6 +7,38 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §178 P′-4a 2100 确认：def 47.57% / 3x4 43.48% / per-tick 38.05%，def 主臂（2026-11-30）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍 / 原版砖环；35 关 × 60 seeds = 2100 局；
+同工具 `eval-course-ckpt --no-dist`，逐 (stage,seed) 配对。700 局只是筛查；本节是正式确认。
+候选 = `hier-option-3x4.it406` / `hier-option-def.it408` / per-tick `tmp/p4a-pertick-weights/weights.json`。
+
+**结果（2100 局）**
+
+| 候选 | 胜率 | 对 per-tick 配对差 | 95% LCB / UCB | McNemar 单侧 p |
+|---|---:|---:|---:|---:|
+| per-tick | 38.05% | — | — | — |
+| 3x4 | 43.48% | +5.43pp | +1.24 / +9.57 | 8.8e-5 |
+| def | **47.57%** | **+9.52pp** | **+5.00 / +14.24** | 4.6e-11 |
+
+- def vs 3x4：**+4.10pp**，LCB **+1.52** / UCB +6.76，McNemar p=0.0028。
+- 700 子集（seeds 1-20）：3x4 +8.86 / LCB +3.43；def +12.57 / LCB +6.29；def−3x4 +3.71 / LCB −0.14（700 分不出）。
+- 新 40 seeds（21-60）：3x4 +3.71 / LCB **−0.64**；def +8.00 / LCB **+3.71**；def−3x4 +4.29 / LCB **+1.21**。
+  ⇒ 3x4 的正收益主要来自 700 子集，新 seeds 不显著；def 在新 seeds 仍稳，def 的优势不是 700 过拟合。
+
+**P′-4a 门**
+- A 正收益（前提）：P′-2a +25.5pp / LCB +20.4，已过。
+- top-1：option3 probe 0.8375 ≥0.65；IB/HOLD recall 0.664 / 0.528 >0，未坍缩（按预注册 probe 判据）。
+- 对 per-tick：3x4 LCB +1.24 >0；def LCB +5.00 >0；两者都过「正收益」；非劣边距 −3pp 更不用说。
+- 结论：**P′-4a 合格；def 为主臂，3x4 留控制/消融**。3x4 在 new40 的 LCB −0.64 是报告 caveat，不改变全 2100 的预注册读数。
+
+**部署槽位（诊断，不是预注册坍缩判据）**
+- 3x4 slotWindows [105508, 138128, 1, 37485, 3284, 0]（HUNT_break 48.6%、HOLD 1.2%）。
+- def [83217, 170239, 452, 26067, 5856, 0]（HUNT_break 59.6%、HOLD 2.0%）；`enemyTargetWindows=20135`、`targetLost=1721`（8.5%）。
+- 贪心仍偏科；按预注册 probe recall 不坍缩。若要把「槽位占比」当门，得新开预注册，不能事后改判据。
+
+**下一步**：P′-4b 低层 residual（b0/b1 headroom 已在 P′-2b 确认）；P′-5 后置。3x4/def 不再续跑 800。
+
 ## §177 intent 的 Paddle 双生落地：IntentNet twin + 单头 PPO + 三步 parity（2026-11-29）
 
 **背景**：此前 intent 线在 Paddle 环境被 `remote/train_core.py` 在 import paddle 前
