@@ -33,6 +33,26 @@
 
 ---
 
+## §477 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
+
+`tests/remote/test_plan_rotation_cloud` 原先从另一个测试模块 import `_args` / `_recipe` /
+`_window_ests`（后两条还是死 import），并从 `remote.plan_run` import `_row_extra`。本刀把
+两个测试文件**共用的输入**与**生产账本行**各自归位：
+
+- 多轮与云机两套用例共用的 args / 配方 / 全关 est 表搬进公开
+  `tests.helpers.plan_rotation_fixtures`（`make_args` / `make_recipe` / `window_ests` +
+  `ALL_STAGES` / `ESTS_ALL` / `EST` / `TARGET`）。定义逐字搬移，多轮用例仍走同一条
+  `build_plan` 路径；云机用例只 import 公开名，跨测试私有 import 归零，两条死 import 不再
+  存在。
+- `remote/plan_run._row_extra` 公开为 `row_extra`——它是产物行附加格的唯一构造者
+  （`rotation` / `volume_stage_stats` / `art_sec` / greedy 采样键）。生产调用、
+  `remote/artifacts` 的两处按键说明与 `test_plan_rotation_cloud` / `test_plan_run_cloud_sampling`
+  两个消费测试同步改指，不留私有兼容别名。
+
+聚焦行为与 G21 **30 passed**；Ruff 与 mypy（6 文件）通过；完整 Python 门禁绿（70s）。
+私有 import **185/109 → 176/107**（两个文件归零 / 一条降到 1），monkeypatch **2,126/264**
+与私有属性赋值 **407/92** 不变。
+
 ## §476 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
 
 `remote/plan_handoff._eval_job_builder` 公开改名为 `eval_job_builder`；`plan_run` 门面转发、

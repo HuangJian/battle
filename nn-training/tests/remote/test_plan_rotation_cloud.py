@@ -25,14 +25,8 @@ if str(ROOT) not in sys.path:
 from common.protocol import ProtocolError
 from remote.artifacts import ledger_row_from_metrics
 from remote.plan_handoff import ROTATION_POLICIES, rotation_policy
-from remote.plan_run import _row_extra, rotation_window_for_round
-from tests.worker.test_plan_rotation_multiround import (
-    ALL_STAGES,
-    ESTS_ALL,
-    _args,
-    _recipe,
-    _window_ests,
-)
+from remote.plan_run import rotation_window_for_round, row_extra
+from tests.helpers.plan_rotation_fixtures import ALL_STAGES, ESTS_ALL, make_args
 from worker.plan import PlanSpec, build_plan
 from worker.volume_waves import volume_block
 
@@ -40,7 +34,7 @@ ROTATION = {"mode": "even", "per_it": 2, "pinned": []}
 
 
 def _plan_with_rotation() -> dict:
-    args = _args()
+    args = make_args()
     window = [2000, 2001]
     block = volume_block(
         args,
@@ -64,7 +58,7 @@ def _plan_with_rotation() -> dict:
 
 
 def _plan_without_rotation() -> dict:
-    args = _args(target_transitions=0)
+    args = make_args(target_transitions=0)
     return build_plan(PlanSpec(args=args, it=0, iters_total=4, rotate_seed=4242, log=lambda _m: None))
 
 
@@ -111,13 +105,13 @@ def test_row_extra_carries_rotation_and_volume_stats() -> None:
     """产物行带 `rotation` / `volume_stage_stats`（`_checkpoint` → `MetricsRowSpec(extra=…)`）。"""
     rot = {"mode": "even", "per_it": 2, "pinned": [], "all": 4, "window": [2000, 2001]}
     vstats = {"rule": "per-stage-v3", "quota": 1, "stages": {"2000": {"collected": 1}}}
-    extra = _row_extra({"rotation": rot, "volume_stage_stats": vstats}, "train")
+    extra = row_extra({"rotation": rot, "volume_stage_stats": vstats}, "train")
     assert extra == {"rotation": rot, "volume_stage_stats": vstats}
     # phase 只在非训练轮带（老口径不变）
-    assert _row_extra({}, "eval") == {"phase": "eval"}
-    assert _row_extra({}, "train") is None
+    assert row_extra({}, "eval") == {"phase": "eval"}
+    assert row_extra({}, "train") is None
     # 空/坏形状 ⇒ 一个键都不多（不编 0）
-    assert _row_extra({"rotation": {}, "volume_stage_stats": None}, "train") is None
+    assert row_extra({"rotation": {}, "volume_stage_stats": None}, "train") is None
 
 
 def test_row_extra_carries_art_sec() -> None:
@@ -125,11 +119,11 @@ def test_row_extra_carries_art_sec() -> None:
 
     判据：只在 `result.wire.art_sec` 是正数时给键（老 worker 没有这个键 ⇒ 老行为逐字不变）。
     """
-    assert _row_extra({"wire": {"art_sec": 43.43}}, "train") == {"art_sec": 43.43}
-    assert _row_extra({"wire": {"art_sec": 0}}, "train") is None  # 0 = 没测到，不编
-    assert _row_extra({"wire": {"art_sec": None}}, "train") is None
-    assert _row_extra({"wire": {}}, "train") is None
-    assert _row_extra({}, "train") is None
+    assert row_extra({"wire": {"art_sec": 43.43}}, "train") == {"art_sec": 43.43}
+    assert row_extra({"wire": {"art_sec": 0}}, "train") is None  # 0 = 没测到，不编
+    assert row_extra({"wire": {"art_sec": None}}, "train") is None
+    assert row_extra({"wire": {}}, "train") is None
+    assert row_extra({}, "train") is None
 
 
 def test_ledger_row_maps_rotation_and_volume_stats() -> None:

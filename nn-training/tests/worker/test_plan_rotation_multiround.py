@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -28,6 +27,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import ProtocolError
+from tests.helpers.plan_rotation_fixtures import (
+    ALL_STAGES,
+    EST,
+    ESTS_ALL,
+    TARGET,
+    make_args,
+    make_recipe,
+    window_ests,
+)
 from worker.plan import (
     PlanSpec,
     build_plan,
@@ -43,50 +51,6 @@ from worker.stage_rotation import window_from_recipe
 from worker.volume_alloc import DEFAULT_EST_HI_FACTOR, alloc_games_by_stage, est_hi
 from worker.volume_waves import volume_block
 
-STAGES_TEXT = "2000-2003"
-ALL_STAGES = [2000, 2001, 2002, 2003]
-TARGET = 48000
-EST = 147
-# 全关 est 表：故意让各关不同（同源用例才有区分度）+ 一关 0（无估计 ⇒ 回退全局 est）。
-ESTS_ALL = {2000: 100, 2001: 150, 2002: 80, 2003: 0}
-
-
-def _args(**over: object) -> SimpleNamespace:
-    """最小 args（与 `tests/worker/test_volume_plan_block.py::_args` 同形）。"""
-    base: dict = {
-        "curriculum_stages": "",
-        "curriculum_start": 4,
-        "curriculum_every": 8,
-        "curriculum_grow": 4,
-        "seeds_per_stage": 2,
-        "rotate_stages": 2,
-        "stages": STAGES_TEXT,
-        "seed_rotate": 150,
-        "seeds": "1-2",
-        "total_stages": 4,
-        "max_ticks": 700,
-        "difficulty": "hard",
-        "goal_rollout": False,
-        "intent_rollout": False,
-        "dodge": "",
-        "course_obj": None,
-        "course_frozen_bytes": None,
-        "mode": "per-tick",
-        "target_transitions": TARGET,
-        "est_samples_per_game": 0,
-    }
-    base.update(over)
-    return SimpleNamespace(**base)
-
-
-def _recipe(mode: str = "even", per_it: int = 2, pinned: list[int] | None = None) -> dict:
-    return {"mode": mode, "per_it": per_it, "pinned": list(pinned or [])}
-
-
-def _window_ests(window: list[int]) -> dict[int, int]:
-    """导出那一轮窗口的 est（与 `loop_export` 同规：从全关表里切）。"""
-    return {s: ESTS_ALL[s] for s in window}
-
 
 def _plan(
     *,
@@ -96,13 +60,13 @@ def _plan(
     rotate_seed: int = 4242,
 ) -> dict:
     """一份真实的轮换计划（走 `build_plan` 的同一条路：窗口 + 分关块 + 自检）。"""
-    args = _args()
-    recipe = recipe or _recipe()
+    args = make_args()
+    recipe = recipe or make_recipe()
     window = window_from_recipe(recipe, it + 1, ALL_STAGES, rotate_seed=rotate_seed)
     block = volume_block(
         args,
         est_samples_per_game=EST,
-        ests_by_stage=_window_ests(window),
+        ests_by_stage=window_ests(window),
         stages_override=window,
     )
     assert block is not None
@@ -139,7 +103,7 @@ def test_each_round_replays_its_own_window() -> None:
         games = alloc_games_by_stage(
             window,
             TARGET,
-            ests_hi={s: est_hi(_window_ests(window)[s] or EST) for s in window},
+            ests_hi={s: est_hi(window_ests(window)[s] or EST) for s in window},
         )
         assert len(pairs) == sum(games.values())
     # 2 轮（4 关 ÷ 每轮 2 关）铺满一遍：并集 == 全集，且两轮不重复
@@ -174,7 +138,7 @@ def test_export_round_block_matches_the_pinned_block() -> None:
 
 def test_pinned_recipe_keeps_pinned_stage_every_round() -> None:
     """pinned 关每轮都在窗口里（其余关轮换）；对集随之每轮含它。"""
-    plan = _plan(recipe=_recipe("pinned", per_it=1, pinned=[2003]))
+    plan = _plan(recipe=make_recipe("pinned", per_it=1, pinned=[2003]))
     for it in planned_iters(plan):
         pairs = pairs_for(plan, it)
         assert 2003 in {s for s, _ in pairs}
@@ -205,8 +169,8 @@ def test_rotation_survives_dump_and_validate() -> None:
 
 def test_plan_without_recipe_is_byte_identical() -> None:
     """未开轮换 ⇒ 计划里**没有** rotation 键、块里没有 est_s_all（老包逐字节不变）。"""
-    args = _args()
-    block = volume_block(args, est_samples_per_game=EST, ests_by_stage=_window_ests(ALL_STAGES))
+    args = make_args()
+    block = volume_block(args, est_samples_per_game=EST, ests_by_stage=window_ests(ALL_STAGES))
     assert block is not None
     plan = build_plan(PlanSpec(args=args, it=0, iters_total=4, rotate_seed=4242, volume=block, log=lambda _m: None))
     assert plan.get("rotation") is None
@@ -221,12 +185,12 @@ def test_rotation_without_volume_block_is_refused() -> None:
     with pytest.raises(ProtocolError, match="volume"):
         build_plan(
             PlanSpec(
-                args=_args(),
+                args=make_args(),
                 it=0,
                 iters_total=4,
                 rotate_seed=4242,
                 volume=None,
-                rotation=_recipe(),
+                rotation=make_recipe(),
                 log=lambda _m: None,
             )
         )
@@ -248,8 +212,8 @@ def test_plan_with_rotation_requires_est_s_all() -> None:
 
 def test_bad_recipe_values_are_loud() -> None:
     """未知 mode / 负 per_it / 非整数 pinned ⇒ `ProtocolError`（不是运行时才炸）。"""
-    args = _args()
-    block = volume_block(args, est_samples_per_game=EST, ests_by_stage=_window_ests(ALL_STAGES))
+    args = make_args()
+    block = volume_block(args, est_samples_per_game=EST, ests_by_stage=window_ests(ALL_STAGES))
     assert block is not None
     block["est_s_all"] = dict(ESTS_ALL)
     for bad in (
@@ -269,10 +233,10 @@ def test_bad_recipe_values_are_loud() -> None:
 def test_check_plan_against_args_catches_stage_set_drift() -> None:
     """发布期自检：args 的关集与计划不一致 ⇒ 拒（逐轮窗口不改变这条守卫）。"""
     plan = _plan()
-    ok = _args()
+    ok = make_args()
     check_plan_against_args(ok, plan)  # 一致 ⇒ 静默通过
     with pytest.raises(ProtocolError, match="自检"):
-        check_plan_against_args(_args(stages="2000-2002"), plan)
+        check_plan_against_args(make_args(stages="2000-2002"), plan)
 
 
 def test_derived_blocks_are_same_source_validated() -> None:

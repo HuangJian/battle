@@ -495,6 +495,17 @@ check（2959 pass / 19 skip）与 build 绿。私有 import **185/109→181/108*
 **2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §476。下一刀继续
 清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第五十七刀，轮换计划夹具与账本行公开化）**：
+`tests/remote/test_plan_rotation_cloud` 曾从另一个测试模块 import `_args` / `_recipe` /
+`_window_ests`（后两条是死 import），并从 `remote.plan_run` import `_row_extra`。两个测试
+共用的 args / 配方 / 全关 est 表搬进公开 `tests.helpers.plan_rotation_fixtures`
+（`make_args` / `make_recipe` / `window_ests` + 常量），定义逐字搬移、多轮用例仍走同一条
+`build_plan`；`_row_extra` 公开为 `row_extra`（产物行附加格的唯一构造者），生产调用、
+`remote/artifacts` 两处说明与两个消费测试同步改指，不留私有别名。聚焦行为/G21 **30 passed**，
+Ruff/mypy 通过；完整 Python 门禁（70s）绿。私有 import **185/109→176/107**（一文件归零、
+另一文件 2→1），monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 →
+`docs/nn/engineering.md` §477。下一刀继续清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`
