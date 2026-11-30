@@ -486,6 +486,15 @@ worker job 逐字段相同，生产代码和断言未改。聚焦行为/G21 **67
 **407/92** 不变。完整 Python 门禁（51s）、根 check（16s）与 build（1s）均通过；全文 →
 `docs/nn/engineering.md` §472。下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
+压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
+`StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（35 行），`ppo_update`
+**150 → 117**。eager/lazy 共用同一份装配，`require_corpus`、tensored 物化、RNG 与参数步
+顺序未动；`ref_cache` 用 `object` 元组 + 字符串 cast 守住 G14（`Any` 5 处不变）。形状
+门禁 **9 passed**，paddle 参数步/意图回归 **8 passed**，完整 Python 门禁 **7217 passed /
+5 skipped**（8 workers；16 workers 下 `test_bootstrap_variant` 一次 30s 墙钟抖动，单跑即绿）、
+根 check（2959 pass / 19 skip）与 build 绿。全文 → `docs/nn/engineering.md` §475。
+
 **2026-11-30 增量（P0-2/P0-3 合并临时形状债清零）**：合并 `7b6dd786` 临时冻结的
 `queue_worker._execute`（153）/ `engine_paddle.ppo_update`（159）与三处 8 参签名
 （`make_server` / `paddle_state_to_torch` / `build_option_report`）已全部按接缝收掉：

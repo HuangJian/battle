@@ -33,6 +33,19 @@
 
 ---
 
+## §475 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
+
+上一刀把 `engine_paddle.ppo_update` 从 159 压到门槛线 150，只剩 0 行余量。本刀把动作空间
+嗅探、demo 准备、ref cache 与 `StepConfig` / `StepState` 的装配抽成
+`_paddle_plan(spec, tensored, n_chunks)`（35 行），`ppo_update` **150 → 117**。eager 与 lazy
+共用同一份装配；`require_corpus`、tensored 物化、RNG 与参数步顺序均未动。为守住 G14，
+`ref_cache` 的类型改用 `object` 元组 + 字符串 `cast`，`Any` 注解数保持 5 处不变。
+
+形状门禁 **9 passed**（>200 / >7 / >150 = 0 / 0 / 0），paddle 参数步与 intent-update 回归
+**8 passed**。完整 Python 门禁 **7217 passed / 5 skipped**（8 workers；16 workers 下
+`test_bootstrap_variant` 曾出现一次 30s 墙钟超时，单跑复绿）；根 `bun run check`
+（2959 pass / 19 skip）与 `bun run build` 均通过。
+
 ## §474 P0-2/P0-3 合并临时形状债清零（2026-11-30）
 
 合并 `7b6dd786` 把两边各自合规的函数叠成 2 个 >150 行函数与 3 个 8 参签名，形状门禁的
