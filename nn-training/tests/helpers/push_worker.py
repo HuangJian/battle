@@ -99,6 +99,10 @@ class FakeWorker:
                         }
                     )
                     return
+                if path.startswith("/payload-sha"):
+                    # 假 worker 不维护 payload 缓存：按未命中处理，保持旧语义（随 body 上传）。
+                    self._json({"cached": False})
+                    return
                 if path.startswith("/code-sha") or path.startswith("/ts-code-sha"):
                     # 缓存命中：让 push_client 不必随 body 传 code/TS 运行时（测试里没有那些字节）。
                     self._json({"cached": True})

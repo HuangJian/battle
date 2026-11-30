@@ -8,6 +8,7 @@ job（manifest + payload.zip + code.zip）POST 到本服务端；本机后台跑
 端点（全部 Bearer token 鉴权）：
   GET  /ping                 存活 + 忙闲 + 排队深度 queued
   GET  /code-sha?sha=X       本机 code 缓存是否已有 sha=X 的代码（HUB 决定是否随 job 上传）
+  GET  /payload-sha?sha=X    本机 payload 语料缓存是否已有 sha=X 的归档（命中则 job 体可省 payload）
   POST /job                  {manifest, payload_b64, code_b64?} → 202 受理（后台 PPO）
                               202 queued（在跑：入队，position 告知排位）
                               202 幂等（同 jid 重发：不重复 spawn）
@@ -62,6 +63,7 @@ from common.protocol import (
     unpack_job_v2,
 )
 from common.text import exc_tail
+from remote import job_fs
 from remote.job_spec import RunJobSpec
 from remote.worker import _wire_flush as worker_wire_flush
 from remote.worker import _wire_start as worker_wire_start
@@ -137,6 +139,10 @@ class WorkerServerState:
 
     def code_cached(self, code_sha256: str) -> bool:
         return (self.work_dir / "code_cache" / code_sha256).exists()
+
+    def payload_cached(self, payload_sha256: str) -> bool:
+        """payload 语料归档是否已在本地（与 `job_fs` 的内容寻址缓存同根）。"""
+        return job_fs.payload_cached(self.work_dir, payload_sha256)
 
     def blob_cached(self, sha: str) -> bool:
         """M2 B3：内容寻址 blob（opt/ref raw）是否已在本地缓存。
@@ -428,13 +434,17 @@ def _execute_job(spec: JobExecSpec) -> None:
 
 
 def _decode_job_body(
-    raw: bytes, state: WorkerServerState
+    raw: bytes, state: WorkerServerState, log: Callable[[str], None]
 ) -> tuple[dict, tuple[dict, int] | None]:
     """解析 `POST /job` 体 → 已校验字段；失败返回 `({}, (错误体, 状态码))`。
 
     自 `make_worker_server` 的 do_POST 原样搬出：v2 解包 / JSON 解码 / manifest
     normalize / payload sha 校验 / code、ts-code、blob 的 428 补传判定。解析异常
     （ValueError / KeyError / ProtocolError）照旧上抛，由调用方的 400 兜底。
+
+    payload 可省略（2026-11-30）：`/payload-sha` 命中时 hub 不再重传整份语料；
+    节点按 `manifest.payload_sha256` 从本地内容寻址缓存取。取不到 ⇒ 428
+    `payload-missing`，hub 下一轮补上（与 code/ts/blob 同一条 428 契约）。
     """
     if raw.startswith(WIRE_JOB_MAGIC):
         # M2 B5：v2 体（payload/code/blob 为裸二进制段）→ 旧 JSON 形状，
@@ -446,9 +456,16 @@ def _decode_job_body(
     else:
         body = json.loads(raw.decode("utf-8"))
     manifest = normalize_manifest(body["manifest"])
-    payload_zip = base64.b64decode(body["payload_b64"])
-    if hashlib.sha256(payload_zip).hexdigest() != manifest["payload_sha256"]:
-        return {}, ({"error": "payload_sha256 不匹配——上传损坏（重传）"}, 400)
+    payload_b64 = body.get("payload_b64") or ""
+    payload_zip = base64.b64decode(payload_b64) if payload_b64 else b""
+    payload_sha = str(manifest["payload_sha256"])
+    if payload_zip:
+        if hashlib.sha256(payload_zip).hexdigest() != payload_sha:
+            return {}, ({"error": "payload_sha256 不匹配——上传损坏（重传）"}, 400)
+    else:
+        payload_zip = job_fs.read_cached_payload(state.work_dir, payload_sha, log=log) or b""
+        if not payload_zip:
+            return {}, ({"error": "payload-missing", "payload_sha256": payload_sha}, 428)
     code_b64 = body.get("code_b64")
     code_zip = base64.b64decode(code_b64) if code_b64 else None
     if code_zip is None and not state.code_cached(manifest["code_sha256"]):
@@ -489,7 +506,7 @@ def _worker_get(
     token: str,
     log: Callable[[str], None],
 ) -> None:
-    """GET 面：ping / code-sha / ts-code-sha / blob-sha / job status|result。"""
+    """GET 面：ping / code-sha / payload-sha / ts-code-sha / blob-sha / job status|result。"""
     path = handler.path.split("?", 1)[0]
     try:
         if not _auth_ok(handler, token):
@@ -513,6 +530,11 @@ def _worker_get(
             qs = parse_qs(urlparse(handler.path).query)
             sha = (qs.get("sha") or [""])[0]
             respond_json(handler, {"sha": sha, "cached": state.code_cached(sha)})
+        elif path == "/payload-sha":
+            # payload 级内容寻址（plan/minimize-payload §4.6/M5）：命中即省整份语料上行。
+            qs = parse_qs(urlparse(handler.path).query)
+            sha = (qs.get("sha") or [""])[0]
+            respond_json(handler, {"sha": sha, "cached": state.payload_cached(sha)})
         elif path == "/ts-code-sha":
             # M3：与 /code-sha 同规 —— hub 侧据此判要不要随 body 传 TS 运行时。
             qs = parse_qs(urlparse(handler.path).query)
@@ -583,7 +605,7 @@ def _worker_post(
             respond_json(handler, {"error": "not found"}, 404)
             return
         raw = handler.rfile.read(int(handler.headers.get("Content-Length", "0")))
-        fields, err = _decode_job_body(raw, state)
+        fields, err = _decode_job_body(raw, state, log)
         if err is not None:
             respond_json(handler, err[0], err[1])
             return

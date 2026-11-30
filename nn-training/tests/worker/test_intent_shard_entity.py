@@ -40,9 +40,9 @@ def _write_shard(tmp_path: Path, *, entity: bool) -> Path:
 
 def test_entity_fields_are_optional(tmp_path: Path) -> None:
     d = load_intent_shard(str(_write_shard(tmp_path, entity=False)))
-    assert "entities" not in d and "entity_mask" not in d
+    assert set(d).isdisjoint({"entities", "entity_mask"})
     ep = load_episode_from_shard(str(tmp_path))
-    assert ep is not None and "entities" not in ep
+    assert ep is not None and set(ep).isdisjoint({"entities"})
 
 
 def test_entity_fields_load_and_episode_carries_them(tmp_path: Path) -> None:

@@ -37,6 +37,7 @@ from common.protocol import (
     pack_job_v2,
     unpack_job_v2,
 )
+from remote import job_fs
 from remote.push_client import JobUpload, submit_job, wait_result
 from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
 from tests.helpers.http_server import serve_fast
@@ -92,6 +93,9 @@ def test_submit_code_cache_hit_skips_code_upload(monkeypatch: pytest.MonkeyPatch
     ctypes: list[str] = []
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": True}).encode()
         seen.append(_decode_job_body(data))
@@ -121,6 +125,9 @@ def test_submit_428_retries_with_code(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = {"n": 0}
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             # 真实 428 路径：探测误报已缓存 → 首次 POST 不带 code → 节点 428
             return 200, json.dumps({"cached": True}).encode()
@@ -159,6 +166,8 @@ def test_submit_ts_code_cache_hit_skips_ts_upload(monkeypatch: pytest.MonkeyPatc
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
         probed.append(path)
+        if path.startswith("/payload-sha"):
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": True}).encode()
         if path.startswith("/ts-code-sha"):
@@ -194,6 +203,9 @@ def test_submit_ts_code_uploaded_on_cache_miss(monkeypatch: pytest.MonkeyPatch) 
     seen: list[dict] = []
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": True}).encode()
         if path.startswith("/ts-code-sha"):
@@ -233,6 +245,9 @@ def test_submit_428_ts_code_missing_retries_with_ts(monkeypatch: pytest.MonkeyPa
     calls = {"n": 0}
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": True}).encode()
         if path.startswith("/ts-code-sha"):
@@ -272,6 +287,9 @@ def test_submit_missing_ts_code_is_loud(monkeypatch: pytest.MonkeyPatch) -> None
     """节点无缓存且调用方没带 ts_code.zip → POST 前就 RetryableError（不占队列）。"""
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": True}).encode()
         return 200, json.dumps({"cached": False}).encode()
@@ -297,6 +315,9 @@ def test_submit_4xx_is_protocol_error(monkeypatch: pytest.MonkeyPatch) -> None:
     posts: list[tuple[str, bool]] = []
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": False}).encode()
         posts.append(((headers or {}).get("Content-Type", ""), data.startswith(WIRE_JOB_MAGIC)))
@@ -324,6 +345,9 @@ def test_submit_v2_falls_back_to_json_on_legacy_node(monkeypatch: pytest.MonkeyP
     posts: list[bytes] = []
 
     def fake_request(url, token, path, *, data=None, method=None, headers=None, timeout=30.0):
+        if path.startswith("/payload-sha"):
+            # 这些用例钉的是 code/ts 的缓存语义；payload 默认按未命中处理（保持旧上传行为）。
+            return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": False}).encode()
         posts.append(data)
@@ -704,6 +728,31 @@ def test_e2e_upload_code_when_cache_miss(tmp_path: Path) -> None:
         assert w.started == ["e2e-code"]
         out = wait_result(w.url, w.token, "e2e-code", timeout_sec=10, poll_sec=0.05, log=lambda m: None)
         assert out["job_id"] == "e2e-code"
+    finally:
+        w.close()
+
+
+def test_e2e_payload_cache_hit_skips_upload(tmp_path: Path) -> None:
+    """真 worker_server × 真 push_client：payload 已在节点缓存 ⇒ 上行只带 manifest。
+
+    这条是「code 更新重部署后，不再重传大语料」的闭环：第一次落地后按 sha 缓存，
+    下一份同 sha 的 job 由 `/payload-sha` 命中，body 的 payload 段为空，服务端从盘上取。
+    """
+    w = _LiveWorker(tmp_path)
+    try:
+        _wait_ready(w.url, w.token)
+        payload, code = b"cached-payload-e2e", b"code-cache-e2e"
+        payload_sha = _sha(payload)
+        assert job_fs.cache_payload(w.state.work_dir, payload_sha, payload) is True
+        man = _mini_manifest("e2e-payload-cache", payload, _sha(code))
+        out = submit_job(
+            w.url,
+            w.token,
+            JobUpload(manifest=man, payload_zip=payload, code_zip=code, log=lambda m: None),
+        )
+        assert out["payload_bytes"] == 0, "缓存命中时 payload 不该再上行"
+        assert w.started == ["e2e-payload-cache"]
+        assert w.items["e2e-payload-cache"]["payload_zip"] == payload
     finally:
         w.close()
 

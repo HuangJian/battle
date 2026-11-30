@@ -637,7 +637,13 @@ ROOT = Path(__file__).resolve().parents[1]
 #: defense 拼）——被测物是 argv 形状，没有运行期出口（flag 漏拼只会让评估跑错臂，
 #: `run_local_eval_game` 照样返回）。
 #: 2026-11-30 合入 origin 37 提交后实测 **1545**（两条线的文本判据合并后净 +3）。
-BASELINE_FORM = 1545
+#: 2026-11-30 抬到 **1547**（+2，实测）：payload 内容寻址缓存（plan/minimize-payload §4.6/M5）
+#:   的两条**操作员现场读数行**：pull 命中 `payload cache hit`（本轮零下载的唯一人读面）与
+#:   缓存损坏回源的「损坏」告警（§1.3-4 要求的「响亮」）。零下载与修复**已另有行为判据**
+#:   （`_boom` 禁止下载仍通过、`dl_sec == 0.0`、坏缓存被新字节覆盖），文本只剩「有没有响」。
+#:   同一刀把 P′-5 entity tokens 提交（c4b189b7）留下的 2 条口径 C 误报（`"x" not in dict`）
+#:   改成 `set(d).isdisjoint({...})`，所以本次净增就是这 2 条（1545 → 1547）。
+BASELINE_FORM = 1547
 BASELINE_SRC = 1278
 
 

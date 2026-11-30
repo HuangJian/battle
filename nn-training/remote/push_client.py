@@ -2,8 +2,9 @@
 
 向 GPU 侧 worker_server（remote/worker_server.py，经 cloudflared 隧道暴露）推送
 PPO job 并轮询结果。失败分类与 pull 链路同规：4xx = 确定性拒绝（ProtocolError），
-网络异常/5xx/428 = 可重试（RetryableError）。code.zip 按 sha 内容寻址按需上传——
-节点缓存已命中就不重复传（2026-09-05，DECISIONS §340 补充 4）。
+网络异常/5xx/428 = 可重试（RetryableError）。code.zip / TS 运行时 / blob / payload 都按
+sha 内容寻址按需上传——节点缓存已命中就不重复传（code: 2026-09-05，DECISIONS §340 补充 4；
+payload: plan/minimize-payload §4.6/M5）。
 """
 
 from __future__ import annotations
@@ -158,6 +159,15 @@ def code_cached_on_node(base_url: str, token: str, code_sha256: str, timeout: fl
     )
 
 
+def payload_cached_on_node(base_url: str, token: str, sha: str, timeout: float = 15.0) -> bool:
+    """节点 payload 语料缓存是否已含 sha（同 code 的失败语义：探针问不到时沿用上次命中）。"""
+    if not sha:
+        return True
+    return _cached_or_last_hit(
+        "payload", base_url, token, sha, f"/payload-sha?sha={sha}", timeout
+    )
+
+
 def blob_cached_on_node(base_url: str, token: str, sha: str, timeout: float = 15.0) -> bool:
     """M2 B3：节点 blob 缓存（opt/ref/init raw）是否已含 sha（失败语义同上）。"""
     if not sha:
@@ -213,6 +223,8 @@ class _UploadPlan:
 
     need_code: bool
     need_ts: bool
+    #: payload 归档是否要随 body 上传（节点 `/payload-sha` 命中 ⇒ False）。
+    need_payload: bool
     blob_src: dict[str, bytes]
     blob_needs: dict[str, bytes]
     ts_sha: str
@@ -230,6 +242,9 @@ def _plan_uploads(
     need_code = not code_cached_on_node(base_url, token, manifest["code_sha256"])
     if need_code and code_zip is None:
         raise RetryableError("节点无 code 缓存且本次未携带 code.zip")
+    payload_sha = str(manifest.get("payload_sha256") or "")
+    # 空 sha（异常/旧 manifest）绝不能省：没有键就没法在节点侧定位缓存。
+    need_payload = not payload_sha or not payload_cached_on_node(base_url, token, payload_sha)
     _ts_sha = str(manifest.get("ts_code_sha256", "") or "")
     need_ts = bool(_ts_sha) and not ts_code_cached_on_node(base_url, token, _ts_sha)
     if need_ts and ts_code_zip is None:
@@ -257,6 +272,7 @@ def _plan_uploads(
     return _UploadPlan(
         need_code=need_code,
         need_ts=need_ts,
+        need_payload=need_payload,
         blob_src=blob_src,
         blob_needs=blob_needs,
         ts_sha=_ts_sha,
@@ -273,13 +289,13 @@ def _body_for(
 ) -> tuple[bytes, str, bool, bool]:
     """这一拍要 POST 的字节与 Content-Type（v2 裸二进制段；JSON 体是永远在场的退路）。"""
     need_code, need_ts = plan.need_code, plan.need_ts
+    need_payload = plan.need_payload
     blob_needs = plan.blob_needs
     code_sent = need_code and code_zip is not None
     # JSON 形状始终构造 —— 既是 v2 的退路，也是 v2 打包的源。
-    body_obj: dict = {
-        "manifest": manifest,
-        "payload_b64": base64.b64encode(payload_zip).decode("ascii"),
-    }
+    body_obj: dict = {"manifest": manifest}
+    if need_payload:
+        body_obj["payload_b64"] = base64.b64encode(payload_zip).decode("ascii")
     if code_sent:
         assert code_zip is not None  # 收窄：code_sent 已保证非 None
         body_obj["code_b64"] = base64.b64encode(code_zip).decode("ascii")
@@ -294,7 +310,7 @@ def _body_for(
     if use_v2:
         body_bytes = pack_job_v2(
             manifest,
-            payload_zip,
+            payload_zip if need_payload else b"",
             code_zip if code_sent else None,
             blob_needs,
             ts_code_zip if ts_sent else None,
@@ -314,6 +330,11 @@ def _handle_428(
     blob_needs = plan.blob_needs
     blob_src = plan.blob_src
     _ts_sha = plan.ts_sha
+    # payload-missing：只翻 payload 这一面，不顺手把 code 也置真（code 可能仍命中）。
+    if b"payload-missing" in resp:
+        plan.need_payload = True
+        forget_cache_hit(base_url, "payload", manifest.get("payload_sha256", ""))
+        return "428 payload-missing"
     need_code = True  # 节点缓存未命中：下次重试带 code
     # 记忆必须翻面：否则下一轮探针"沿用命中"又会跳过补传（见 `_cached_or_last_hit`）。
     forget_cache_hit(base_url, "code", manifest.get("code_sha256", ""))
@@ -387,7 +408,9 @@ def submit_job(base_url: str, token: str, upload: JobUpload) -> dict:
             status, resp = None, repr(e).encode()
         if status in (200, 202):
             log(
-                f"job {manifest['job_id']} 已推送到 {base_url}（code 上传={'是' if plan.need_code else '否，缓存命中'}）"
+                f"job {manifest['job_id']} 已推送到 {base_url}（"
+                f"payload={'是' if plan.need_payload else '否，缓存命中'} "
+                f"code={'是' if plan.need_code else '否，缓存命中'}）"
             )
             # worker 的受理态：`accepted` = 立刻开算；`queued` = 进了它的接单队列
             # （hub 预推，2026-10-24）。旧 worker/旧形体读不到就当空串 = 旧语义。
@@ -397,7 +420,8 @@ def submit_job(base_url: str, token: str, upload: JobUpload) -> dict:
                 ack = {}
             return {
                 "body_bytes": len(body_bytes),
-                "payload_bytes": len(payload_zip),
+                # 缓存命中 = 0；旧读方只看这个数判断本轮上了多少语料。
+                "payload_bytes": len(payload_zip) if plan.need_payload else 0,
                 "code_bytes": len(code_zip) if code_sent and code_zip is not None else 0,
                 # M3：TS 运行时实际上传字节（0 = 缓存命中，本轮没走这条线）。
                 "ts_code_bytes": len(ts_code_zip) if ts_sent and ts_code_zip is not None else 0,
