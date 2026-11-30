@@ -1,21 +1,20 @@
 {
-  "_comment": "Deployment actor budget (plan/new-era-stop.plan.md #11). Gate: a new actor's params must be <= baseline + 1000 and its MAdds <= baseline. B案 changes no dims, so the expected delta is +0.",
-  "generated_by": "bun tools/bench-nn-infer.ts --print-params <weights>",
-  "_baseline_note": "Reference = the only committed live student weights in this checkout. At cutover the gate's baseline MUST be re-pointed at the incumbent policy under the new executor (the 'n' re-measurement, plan §3 部署门).",
+  "_comment": "Deployment actor budget (P′-5 era). Baseline = the current deployed hier-option-def it408 IntentNet. P′-5 target = 0.4–0.8M params; each representation mechanism (entity -> GRU -> local crop) must be justified by a paired baseline.",
+  "generated_by": "bun tools/bench-nn-infer.ts --print-params nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+  "_baseline_note": "P′-4a def main arm (2100: 47.57% vs per-tick 38.05%, LCB +5.00). kind=intent, inCh=17, board=26, scalarDim=46, params=76519. MAdds is not reported by bench for intent; measure the first P′-5 model before enforcing the MAdds leg.",
   "baseline": {
-    "weights": "nn-training/weights/x20-human-bc/weights.json",
-    "kind": "student",
-    "inCh": 16,
+    "weights": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+    "kind": "intent",
+    "inCh": 17,
     "board": 26,
-    "scalarDim": 30,
-    "params": 70087,
-    "params_reconciliation": "70087 = hand-calc 69064 + 1152 (stem in_ch 16->18: +2 coord channels, missed) - 129 (value head: BC file lacks it). Verified by shape summation 2026-09-26.",
-    "madds": 37830000,
-    "madds_source": "computed from weight shapes (stem 7.01M + dw 8.65M + pw 22.15M + fc/heads 0.01M), no model build; consistent with plan ~37M; bench BC_MADDS=30.77e6 is stale old-arch const",
-    "madds_note": "decision rate stays 6Hz (uniform K=10); per-second budget dimension deferred with event-ization"
+    "scalarDim": 46,
+    "params": 76519,
+    "madds": null,
+    "madds_source": "unknown arch — compute from the net before gating"
   },
   "gate": {
-    "params_max": 71087,
-    "madds_max": 37830000
+    "params_max": 800000,
+    "madds_max": null,
+    "madds_note": "P′-5 MAdds cap deferred until the first entity-token model is measured; do not reuse the stale 37,830,000 baseline."
   }
 }

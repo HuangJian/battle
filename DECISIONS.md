@@ -11825,3 +11825,11 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **判决**：三臂门未过 ⇒ 按 plan §9.7 关 residual；不启低层 residual 训练课。现有 per-tick 策略是全局策略，不是 option-conditioned residual；这次零训练门不能当「训练后也不行」的结论。
 - **后续**：若要再试，新实验 = option-conditioned 低层头 + 混合物 logp/μ + 新预注册；先接 `eval-course-ckpt`（2026-11-30 新规），不再用一次性脚本多并发。
 - **证明/复现**：`tmp/p4b-arms/{executor,policy,residual-a50}-700.jsonl`、`{residual,policy}-vs-executor.json`；全文 → `docs/nn/experiments.md §179`。
+
+## §2026-11-30-p5-p2b1-parallel（P′-5 表示层与 P′-2b1 搜索线并行；P′-5 第一机制 entity tokens；先更新 deploy-budget）
+
+- **口径**：P′-4b 三臂门未过（§2026-11-30-p4b-three-arm-gate）⇒ 关 residual；用户裁定 state-gated rescue 不做，P′-5 与 P′-2b1 并行。
+- **决定**：P′-5 第一机制 = entity tokens（≤24 个实体 token + attention）；一次只加一个机制（entity → GRU → local crop）；每个机制同面板 paired baseline；先更新 `deploy-budget.json`（当前 73,668 > 70,087），再开 `hier-option-5`；P′-2b1 只做离线/教师测量，b1 前不做在线逐拍搜索。
+- **门**：P′-5 单机制 paired，对 def 基线非劣/正收益；模型参数/MAdds 不得超新预算；P′-2b1 仍按 H=120/240、2100 LCB>0。
+- **被否决**：① state-gated rescue（用户明确不做）；② 三件套一起上（无法归因）；③ 先开 P′-5 再补 deploy-budget（假红）；④ 在线逐拍搜索（b1 前）。
+- **证明/复现**：plan §9.0/§9.8；deploy-budget 更新；课程 `hier-option-5`。
