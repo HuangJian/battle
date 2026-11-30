@@ -86,6 +86,10 @@ import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { HierOptionExecutor, type OptionTelemetry } from '../../src/nn/hier-option-executor'
+import {
+  HierOptionResidualExecutor,
+  type ResidualMode,
+} from '../../src/nn/hier-option-residual-executor'
 import type { OptionTargetMode } from '../../src/ai/intent/options'
 import { GoalSteering, goalMoveBias } from '../../src/nn/goal-mask'
 import {
@@ -928,6 +932,12 @@ export function runEvalOne(
   targetMode: OptionTargetMode = 'nearest',
   /** 返回 option 线每局诊断（仅 hier-option；旧策略/旧调用不产该键）。 */
   recordOptionTelemetry = false,
+  /** P′-4b 三臂门：低层 per-tick 权重（policy/residual 臂；executor 臂忽略）。 */
+  residualWeightsText = '',
+  /** P′-4b 三臂：executor | policy | residual；缺省 residual。 */
+  residualMode: ResidualMode = 'residual',
+  /** P′-4b residual 臂的 α（0..1）。 */
+  residualAlpha = 0.5,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -957,6 +967,8 @@ export function runEvalOne(
   const isIntent = policy === 'intent-exec'
   // P′-4a（2026-11-29）：policy='hier-option' → 6 槽 option 执行器（argmax 贪心评估）。
   const isHierOption = policy === 'hier-option'
+  // P′-4b（2026-11-30）：option 执行器 + per-tick 策略的三臂门（executor/policy/residual）。
+  const isHierOptionResidual = policy === 'hier-option-residual'
   // T8.5：policy='goal' → goal-space 执行器驱动（NN 选目标格 + L2 路径跟随 + 契约）。
   const isGoal = policy === 'goal' || policy === 'goal-god'
   // v4.0：policy='god' → 真 God-AI（远程分发口径；此前 'god' 会错误落入 NN+ScriptedInput）。
@@ -974,7 +986,13 @@ export function runEvalOne(
   // 是否采第三头。
   const v6 = model?.usesHoldFire3 === true
   const scripted = new ScriptedInput(v6)
-  let exec: IntentExecutor | HierOptionExecutor | GoalExecutor | GodAIInput | null = null
+  let exec:
+    | IntentExecutor
+    | HierOptionExecutor
+    | HierOptionResidualExecutor
+    | GoalExecutor
+    | GodAIInput
+    | null = null
   if (isIntent) {
     exec = new IntentExecutor(world, {
       weightsText: intentWeightsText,
@@ -984,6 +1002,16 @@ export function runEvalOne(
     exec = new HierOptionExecutor(world, {
       weightsText: intentWeightsText,
       rng: new RNG((seed ^ 0x9e3779b9) >>> 0), // 与 intent-exec 同源 RNG
+      targetMode,
+    })
+  } else if (isHierOptionResidual) {
+    exec = new HierOptionResidualExecutor(world, {
+      optionWeightsText: intentWeightsText,
+      lowWeightsText: residualWeightsText,
+      mode: residualMode,
+      alpha: residualAlpha,
+      // 混合同源 RNG（与 option 执行器分开；同 seed 可复现）。
+      rng: new RNG((seed ^ 0x9e3779b9) >>> 0),
       targetMode,
     })
   } else if (isGoal) {
@@ -2162,8 +2190,8 @@ export function runEvalOne(
   }
   // option 线诊断（仅显式开启；策略/旧调用不产该键 ⇒ 报告形状不变）。
   const optionTelemetry =
-    isHierOption && recordOptionTelemetry
-      ? (exec as HierOptionExecutor).optionTelemetry()
+    (isHierOption || isHierOptionResidual) && recordOptionTelemetry
+      ? (exec as HierOptionExecutor | HierOptionResidualExecutor).optionTelemetry()
       : undefined
   return {
     ...(optionTelemetry ? { optionTelemetry } : {}),
@@ -2320,6 +2348,10 @@ export function main(argv: string[]): void {
   let weightsPath = 'tmp/rl-weights/weights.json'
   let intentWeightsPath = ''
   let goalWeightsPath = ''
+  // P′-4b 三臂门：per-tick 低层权重 + 模式/α。
+  let residualWeightsPath = ''
+  let residualMode: ResidualMode = 'residual'
+  let residualAlpha = 0.5
   let promiseTicks = 0
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
@@ -2358,7 +2390,24 @@ export function main(argv: string[]): void {
     } else if (argv[i] === '--option-telemetry') recordOptionTelemetry = true
     else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
-    else if (argv[i] === '--promise-ticks') promiseTicks = parseInt(argv[++i], 10)
+    else if (argv[i] === '--residual-weights') residualWeightsPath = argv[++i]
+    else if (argv[i] === '--residual-mode') {
+      const v = argv[++i]
+      if (v !== 'executor' && v !== 'policy' && v !== 'residual') {
+        console.error(
+          `[export-eval-game] --residual-mode 非法（${v}；只认 executor|policy|residual）`,
+        )
+        process.exit(2)
+      }
+      residualMode = v
+    } else if (argv[i] === '--residual-alpha') {
+      const v = Number(argv[++i])
+      if (!Number.isFinite(v) || v < 0 || v > 1) {
+        console.error('[export-eval-game] --residual-alpha 必须在 [0,1]')
+        process.exit(2)
+      }
+      residualAlpha = v
+    } else if (argv[i] === '--promise-ticks') promiseTicks = parseInt(argv[++i], 10)
     else if (argv[i] === '--wver') wver = argv[++i]
     else if (argv[i] === '--node-label') nodeLabel = argv[++i]
     else if (argv[i] === '--pack') packPath = argv[++i]
@@ -2396,6 +2445,7 @@ export function main(argv: string[]): void {
     'goal-god',
     'intent-exec',
     'hier-option',
+    'hier-option-residual',
   ] as const
   if (!(KNOWN_EVAL_POLICIES as readonly string[]).includes(policy)) {
     console.error(
@@ -2432,17 +2482,22 @@ export function main(argv: string[]): void {
   const weightsText = policy === 'nn' ? readFileSync(weightsPath, 'utf8') : '{}'
   const intentWeightsText = intentWeightsPath ? readFileSync(intentWeightsPath, 'utf8') : ''
   const goalWeightsText = goalWeightsPath ? readFileSync(goalWeightsPath, 'utf8') : ''
+  const residualWeightsText = residualWeightsPath ? readFileSync(residualWeightsPath, 'utf8') : ''
   if (policy === 'goal' && !goalWeightsText) {
     console.error('[export-eval-game] --policy goal requires --goal-weights')
     process.exit(2)
   }
   // option 线权重的 intentDim 必须是 6（HierOptionExecutor 构造期也会拒；这里提前给可读原因）。
-  if (policy === 'hier-option' && !intentWeightsText) {
-    console.error('[export-eval-game] --policy hier-option requires --intent-weights')
+  if ((policy === 'hier-option' || policy === 'hier-option-residual') && !intentWeightsText) {
+    console.error(`[export-eval-game] --policy ${policy} requires --intent-weights`)
     process.exit(2)
   }
-  if (targetMode === 'defense' && policy !== 'hier-option') {
-    console.error('[export-eval-game] --target-mode defense 只支持 --policy hier-option')
+  if (policy === 'hier-option-residual' && !residualWeightsText) {
+    console.error('[export-eval-game] --policy hier-option-residual requires --residual-weights')
+    process.exit(2)
+  }
+  if (targetMode === 'defense' && policy !== 'hier-option' && policy !== 'hier-option-residual') {
+    console.error('[export-eval-game] --target-mode defense 只支持 --policy hier-option[-residual]')
     process.exit(2)
   }
   const res = runEvalOne(
@@ -2470,7 +2525,10 @@ export function main(argv: string[]): void {
     enemyClearCells,
     targetMode,
     // option 线默认产诊断（报告多一个键，旧策略没有）；`--option-telemetry` 只是显式开关。
-    recordOptionTelemetry || policy === 'hier-option',
+    recordOptionTelemetry || policy === 'hier-option' || policy === 'hier-option-residual',
+    residualWeightsText,
+    residualMode,
+    residualAlpha,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。
@@ -2485,6 +2543,7 @@ export function main(argv: string[]): void {
     policy,
     // 实验臂身份：defense 才写；nearest 旧报告形状不变。
     ...(targetMode === 'defense' ? { targetMode } : {}),
+    ...(policy === 'hier-option-residual' ? { residualMode, residualAlpha } : {}),
     ...(res.optionTelemetry ? { optionTelemetry: res.optionTelemetry } : {}),
     ...(res.probe ? { probe: res.probe } : {}),
     // R11：失败细分 + 基地族顶层直出（此前只存在于 `scorable` 嵌套层）。

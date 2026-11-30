@@ -7,6 +7,28 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §179 P′-4b 三臂门（零训练）：residual 41.86% / policy 36.14% / executor 48.71%，未过（2026-11-30）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds 2000000001–2000000020（700 局）；
+逐 (stage,seed) 配对。executor = `hier-option-def.it408`；policy = 现有 per-tick
+`tmp/p4a-pertick-weights/weights.json`；residual = 两者按 α=0.5 动作级混合
+（`HierOptionResidualExecutor`，q_executor = 执行器当拍动作的 one-hot）。
+
+| 臂 | 胜率 | vs executor 配对差 | 95% LCB | McNemar 单侧 p |
+|---|---:|---:|---:|---:|
+| executor | **48.71%** | — | — | — |
+| residual α=0.5 | 41.86% | −6.86pp | −10.86 | 0.9975 |
+| policy | 36.14% | −12.57pp | −19.00 | ~1.0 |
+
+**判决**：三臂门未过（plan §9.7：三臂正收益；否则关 residual）。现有 per-tick 策略是全局策略，
+不是 option-conditioned residual；把它当 π_residual 混合会显著拉低 executor。按 plan 关 residual；
+不据此否定 b0/b1 headroom，但若要再试，必须新建 option-conditioned 低层头 + 混合物 logp/μ 的
+新实验，不能把这次零训练门当训练结论。
+
+**复现**：`tmp/p4b-arms/{executor,policy,residual-a50}-700.jsonl`、`residual-vs-executor.json`、
+`policy-vs-executor.json`；executor 臂与 `hier-option` 逐局一致（341/700），单测
+`tests/nn/hier-option-residual-executor.test.ts` 钉住 executor 同路与同 seed 确定性。
+
 ## §178 P′-4a 2100 确认：def 47.57% / 3x4 43.48% / per-tick 38.05%，def 主臂（2026-11-30）
 
 **口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍 / 原版砖环；35 关 × 60 seeds = 2100 局；

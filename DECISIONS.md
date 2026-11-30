@@ -11818,3 +11818,10 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **下一步**：P′-4b 低层 residual；P′-5 后置；3x4/def 不再续跑 800。
 - **被否决**：① 只看 700 宣布 3x4 和 def 等价（700 def−3x4 LCB −0.14，但 2100/new40 均 >0）；② 因为 3x4 new40 不显著就宣布整条失败（全 2100 预注册 LCB +1.24 >0）；③ 把部署槽位偏科当坍缩（判据是 probe recall，改判据需新预注册）。
 - **证明/复现**：`tmp/p4a-2100/summary.json`、`tmp/p4a-2100/{3x4,def,pertick}/rows.jsonl`；全文 → `docs/nn/experiments.md §178`。
+
+## §2026-11-30-p4b-three-arm-gate（P′-4b 三臂门未过：residual 41.86% / policy 36.14% / executor 48.71%；按 plan 关 residual）
+
+- **结果**：700 局同面板；executor（def it408）48.71%、residual α=0.5 41.86%（−6.86pp / LCB −10.86）、policy（现有 per-tick）36.14%（−12.57pp / LCB −19.00）。
+- **判决**：三臂门未过 ⇒ 按 plan §9.7 关 residual；不启低层 residual 训练课。现有 per-tick 策略是全局策略，不是 option-conditioned residual；这次零训练门不能当「训练后也不行」的结论。
+- **后续**：若要再试，新实验 = option-conditioned 低层头 + 混合物 logp/μ + 新预注册；先接 `eval-course-ckpt`（2026-11-30 新规），不再用一次性脚本多并发。
+- **证明/复现**：`tmp/p4b-arms/{executor,policy,residual-a50}-700.jsonl`、`{residual,policy}-vs-executor.json`；全文 → `docs/nn/experiments.md §179`。
