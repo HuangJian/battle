@@ -33,6 +33,25 @@
 
 ---
 
+## §479 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
+
+`tests/common/test_pid_probe_windows_safe` 把 Windows 安全不变量钉在全部六个入口上，其中四份
+薄壳是从各自模块私有 import 的：`loop_util._pid_alive` / `run_rl._runrl_pid_alive` /
+`instance_lock._pid_alive` / `notebook_runtime._pid_alive`。它们本就是共享调用面（注释里写明
+「保留本名字只为调用点稳定」），本刀按实现所有者公开为 `pid_alive`：
+
+- 四个模块的规范实现 import 统一别名成 `_pid_alive_impl`，薄壳函数体仍是
+  `return _pid_alive_impl(pid)`；`instance_lock.__all__` 补上 `pid_alive`。
+- 模块内调用点（instance_lock 的陈旧锁判活、notebook_runtime 的三处 push 探活）改指公开名；
+  行为与异常分类未动。
+- 测试改 import 公开名，标签、模块 docstring 与锁测试里的历史引用同步；
+  `test_delegation_shells_do_not_reimplement` 仍逐文件确认「委托、无 ctypes」。
+
+聚焦（存活探测 + 多课程锁 + G21）**24 passed**，Ruff/mypy（6 文件）通过。完整 Python 门禁
+首轮在满载下出现两条与本刀无关的波动（`test_wait_starvation` 零日志、`test_hold_e2e` BC
+互斥 404），两条单跑均绿、全量重跑 **70s 绿**。私有 import **172/106 → 168/105**，monkeypatch
+**2,126/264** 与私有属性赋值 **407/92** 不变。
+
 ## §478 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
 
 `tests/remote/test_wire_retry_plan` 的整张决策表只用到 `remote.http` 的四个私有名：

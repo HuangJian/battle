@@ -5,7 +5,7 @@
   * **课程锁**：`course_lock_path` / `course_key_from_path` / `validate_course_name` 定名，
     `acquire_lock` / `cleanup_lock` 是 `common.instance_lock` 的薄壳（`trainer/run_bc` ·
     `trainer/loop_serve` · `trainer/once_shot` · `trainer/batch_store` 共用）；
-  * **存活探测薄壳** `_pid_alive`：委托唯一实现 `common.pid_probe.pid_alive`（Windows 上裸
+  * **存活探测薄壳** `pid_alive`：委托唯一实现 `common.pid_probe.pid_alive`（Windows 上裸
     `os.kill` 会**杀掉**锁持有者，见 `docs/nn/remote-transport.md`）。
 
 ★ 2026-11-14（`python.refactor.md` §P1-11 死代码清理）：本文件曾是「本地 BC 连续训练入口」的
@@ -22,7 +22,7 @@ import os
 import re
 
 from common.instance_lock import acquire_instance_lock, release_instance_lock
-from common.pid_probe import pid_alive
+from common.pid_probe import pid_alive as _pid_alive_impl
 
 # ────────────────────────── per-course 锁路径（plan multi-course-parallel-training §1.2/§3.1） ──
 # 2026-09-12：单实例护栏本身不能删（2026-09-06 双 trainer 并行写同一 traj 的事故），
@@ -71,17 +71,17 @@ def course_key_from_path(course_path: str) -> str:
     return validate_course_name(stem)
 
 
-def _pid_alive(pid: int) -> bool:
+def pid_alive(pid: int) -> bool:
     """跨平台存活探测薄壳：委托唯一实现 `common.pid_probe.pid_alive`。
 
     2026-09-17：本处曾是裸 `os.kill(pid, 0)`，而 Windows 上那不是探测而是
     `TerminateProcess(handle, 0)`——**查询动作会杀死锁持有者**（最坏：正在训练的 trainer）。
     三个坑（Windows TerminateProcess / `pid<=0` 的进程组语义 / 宽捕获）现在只记在
     `common.pid_probe`，并由 `tests/common/test_pid_probe_windows_safe.py` 用注入的假
-    kernel32 直接回归。保留本函数名只为调用点与测试稳定（该守卫按名枚举四份薄壳）；
+    kernel32 直接回归。本名字是公开调用面（守卫按名枚举各模块薄壳）；
     **新增探测请直接用 `common.pid_probe.pid_alive`，不要再复制实现**。
     """
-    return pid_alive(pid)
+    return _pid_alive_impl(pid)
 
 
 def acquire_lock(lock_path: str, *, force: bool = False, tag: str = "lock") -> bool:

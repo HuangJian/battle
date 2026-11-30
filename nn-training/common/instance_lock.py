@@ -56,12 +56,14 @@ import os
 import sys
 import time
 
-from common.pid_probe import pid_alive, proc_cmdline_nt
+from common.pid_probe import pid_alive as _pid_alive_impl
+from common.pid_probe import proc_cmdline_nt
 from common.proc import CaptureSpec, run_capture
 
 __all__ = [
     "acquire_instance_lock",
     "default_instance_lock_path",
+    "pid_alive",
     "proc_cmdline",
     "read_lock",
     "release_instance_lock",
@@ -78,14 +80,14 @@ _CMD_CLIP = 160
 PARTIAL_LOCK_GRACE_SEC = 30.0
 
 
-def _pid_alive(pid: int) -> bool:
+def pid_alive(pid: int) -> bool:
     """跨平台进程存活探测（委托唯一实现 `common.pid_probe.pid_alive`）。
 
-    本文件早期刻意**不**复用 `train/loop_util._pid_alive`（那一处当时是裸 `os.kill`，在
-    Windows 上会杀死被探测进程）——保留本名字只为调用点稳定；实现与语义现在只有一份，
+    本文件早期刻意**不**复用 `train/loop_util` 的薄壳（那一处当时是裸 `os.kill`，在
+    Windows 上会杀死被探测进程）——本名字是公开调用面；实现与语义现在只有一份，
     见 `common.pid_probe` 模块 docstring（Windows `TerminateProcess` / `pid<=0` 进程组 / 宽捕获）。
     """
-    return pid_alive(pid)
+    return _pid_alive_impl(pid)
 
 
 def _win_cmdline_wmic(pid: int) -> str | None:
@@ -276,7 +278,7 @@ def acquire_instance_lock(
                     f"若确认它只是崩溃残留，删除它后重试。"
                 )
                 return False
-        if holder is not None and _pid_alive(holder):
+        if holder is not None and pid_alive(holder):
             cmd = proc_cmdline(holder)
             if cmd is None or not markers or any(m in cmd for m in markers):
                 if cmd is None:

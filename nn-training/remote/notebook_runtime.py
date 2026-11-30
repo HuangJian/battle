@@ -49,7 +49,7 @@ import common.runtime
 from common.env_probe import probe_cloud_env
 from common.errors import NET_ERRORS as _BASE_NET_ERRORS
 from common.logutil import tag_logger
-from common.pid_probe import pid_alive
+from common.pid_probe import pid_alive as _pid_alive_impl
 from common.ports import OpenResponse
 from common.proc import CaptureSpec, run_capture
 from common.scratch import warn_if_tmpfs
@@ -663,7 +663,7 @@ def run_pull_worker(cfg: dict[str, Any], log) -> int:
 # ════════════════════════ Push 模式 runner ════════════════════════
 
 
-def _pid_alive(pid: int | None) -> bool:
+def pid_alive(pid: int | None) -> bool:
     """存活探测（委托唯一实现 `common.pid_probe.pid_alive`）。
 
     2026-09-17 收口：此处原是**函数内的嵌套闭包**，且直接 `os.kill(int(pid), 0)` —— 两个问题：
@@ -671,7 +671,7 @@ def _pid_alive(pid: int | None) -> bool:
     bootstrap 已起的 `serve_pid` 还活着吗（只读查询）⇒ 会**把 worker_server 直接杀掉**；
     ② 嵌套定义使其不可被测试导入，只能靠人读代码发现。现在提到模块层并全程委托唯一实现。
     """
-    return pid_alive(pid)
+    return _pid_alive_impl(pid)
 
 
 def _tunnel_url_of(path: Path) -> str:
@@ -807,11 +807,11 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
 
     try:
         while True:
-            if not _pid_alive(serve_pid):
+            if not pid_alive(serve_pid):
                 _drain()
                 log(f"worker_server 退出 (pid {serve_pid})")
                 return 0
-            if cf_pid and not _pid_alive(int(cf_pid)):
+            if cf_pid and not pid_alive(int(cf_pid)):
                 # 2026-10-26 真机：这里只 ping 127.0.0.1、只看 serve 存活 ⇒ 隧道死了完全看不出来
                 # （hub 侧是 Cloudflare 1033/530，本机日志一路「守候中」）。bootstrap 起的
                 # cloudflared 没了只能重开 cell（重建隧道 + 重注册），故按配置致命收摊。
@@ -852,7 +852,7 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
             time.sleep(5)
     except KeyboardInterrupt:
         log("收到中断")
-        if _pid_alive(serve_pid):
+        if pid_alive(serve_pid):
             try:
                 os.kill(serve_pid, 15)
             except OSError:

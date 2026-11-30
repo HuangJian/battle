@@ -516,6 +516,17 @@ Ruff/mypy 通过；完整 Python 门禁（70s）绿。私有 import **185/109→
 门禁（74s）绿。私有 import **176/107→172/106**，monkeypatch **2,126/264** 与私有赋值
 **407/92** 不变。全文 → `docs/nn/engineering.md` §478。下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第五十九刀，存活探测薄壳公开化）**：
+`test_pid_probe_windows_safe` 把 Windows 安全不变量钉在六个入口上，其中四份薄壳是私有 import
+（`loop_util._pid_alive` / `run_rl._runrl_pid_alive` / `instance_lock._pid_alive` /
+`notebook_runtime._pid_alive`）。它们是注释里写明的共享调用面，按实现所有者公开为 `pid_alive`：
+四个模块的规范实现 import 统一别名成 `_pid_alive_impl`，函数体与异常分类未动；模块内调用点
+（陈旧锁判活、push 三处探活）改指公开名；`instance_lock.__all__` 补上该项。测试改 import
+公开名、标签/docstring 同步，委托源码门禁仍在。聚焦（存活探测 + 多课程锁 + G21）**24 passed**，
+Ruff/mypy 通过；完整 Python 门禁首轮两条满载波动均单跑绿、重跑 70s 绿。私有 import
+**172/106→168/105**，monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 →
+`docs/nn/engineering.md` §479。下一刀继续清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

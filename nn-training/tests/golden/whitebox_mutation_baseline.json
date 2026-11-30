@@ -361,7 +361,6 @@
   },
   "private_import": {
     "tests/common/test_offline_task_queue.py": 1,
-    "tests/common/test_pid_probe_windows_safe.py": 4,
     "tests/hub/test_admin_cancel_job.py": 2,
     "tests/hub/test_admin_mem.py": 2,
     "tests/hub/test_admin_worker_error.py": 3,
