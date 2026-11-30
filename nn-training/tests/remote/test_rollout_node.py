@@ -972,11 +972,11 @@ def test_dead_url_is_not_accepted_even_when_log_has_it(
 def test_cloudflared_retry_is_bounded_and_ladder_returns_to_preferred(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    starts: list[dict] = []
+    starts: list[rn.CloudflaredAsk] = []
     sleeps: list[float] = []
 
-    def _start(*_a: object, **kw: object) -> _Proc:
-        starts.append(dict(kw))
+    def _start(spec: rn.CloudflaredAsk) -> _Proc:
+        starts.append(spec)
         return _Proc(1)
 
     monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_cloudflared=_start))
@@ -995,9 +995,9 @@ def test_cloudflared_retry_is_bounded_and_ladder_returns_to_preferred(
         postures=("inherit", "direct"),
     )
     assert url == "" and cfp is None and len(starts) == 3
-    assert [s["env_posture"] for s in starts] == ["inherit", "direct", "inherit"]
-    assert [s["protocol"] for s in starts] == ["http2", "http2", None]
-    assert [s["debug"] for s in starts] == [False, False, True]
+    assert [s.env_posture for s in starts] == ["inherit", "direct", "inherit"]
+    assert [s.protocol for s in starts] == ["http2", "http2", None]
+    assert [s.debug for s in starts] == [False, False, True]
     assert sleeps == [5.0, 10.0]
 
 

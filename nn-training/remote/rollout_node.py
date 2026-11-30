@@ -308,14 +308,16 @@ def _ensure_cloudflared_url(
         NODE.reset_cf_log(cf_log, i)
         t0 = time.time()
         cfp = NODE.start_cloudflared(
-            cfg,
-            port,
-            cf_log,
-            log,
-            protocol=protocol,
-            edge_ip=edge_ip,
-            debug=debug,
-            env_posture=posture,
+            CloudflaredAsk(
+                cfg=cfg,
+                port=port,
+                cf_log=cf_log,
+                log=log,
+                protocol=protocol,
+                edge_ip=edge_ip,
+                debug=debug,
+                env_posture=posture,
+            )
         )
         if cfp is None:
             log("cloudflared 不可用（二进制缺失/启动失败）—— 不再重试")
