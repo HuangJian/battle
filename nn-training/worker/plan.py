@@ -270,7 +270,7 @@ def plan_pairs_fp(plan: dict) -> str:
     语料与计划不符（那时已经产生了一批不可信 shard）。
 
     ★ 2026-11-22（性能）：重放本身是 O(轮数)，但单轮成本被砍了一半多——① 逐轮日志静音；
-    ② epoch 排列改有界缓存（`biz.course._epoch_perm` / `volume_waves._window_positions`）；
+    ② epoch 排列改有界缓存（`biz.course.epoch_perm` / `volume_waves.window_positions`）；
     ③ `build_plan` 的三遍重放合成一遍（`_replay_segment`）。摘要口径不变。
     """
     return _replay_segment(plan)

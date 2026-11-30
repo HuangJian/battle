@@ -448,7 +448,6 @@
     "tests/worker/test_loop_plan_bc_rows.py": 1,
     "tests/worker/test_model_build_warm_start.py": 2,
     "tests/worker/test_paired_seed_check.py": 1,
-    "tests/worker/test_plan.py": 3,
     "tests/worker/test_ppo_rng_streams.py": 2,
     "tests/worker/test_rl_remote_fixes.py": 1,
     "tests/worker/test_rl_resume.py": 2,

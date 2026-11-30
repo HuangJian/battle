@@ -548,6 +548,16 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 **165/105→161/104**（该 e2e 文件 4→0），monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。
 全文 → `docs/nn/engineering.md` §481。下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第六十二刀，epoch 排列缓存公开化）**：
+`tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `_ROTATE_EPOCH_TAG` /
+`_epoch_perm` / `_window_positions`。它们是「同一 (rotateSeed, epoch) 在两处抽出同一排列」
+的公开对账面，按实现所有者公开为 `ROTATE_EPOCH_TAG` / `epoch_perm` / `window_positions`：
+定义与内部调用点同步改名，缓存与 `default_rng([...]).permutation(n)` 算法逐字未动；
+`worker/plan.py` 的说明与测试 import/docstring 同步，仍用独立现算值对账。聚焦
+（plan/volume 块/biz 课程 + G21）**55 passed**，Ruff/mypy 通过，完整 Python 门禁（60s）绿。
+私有 import **161/104→158/103**（`test_plan` 3→0），monkeypatch **2,126/264** 与私有赋值
+**407/92** 不变。全文 → `docs/nn/engineering.md` §482。下一刀继续清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

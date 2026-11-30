@@ -119,28 +119,28 @@ def test_quiet_replay_returns_same_pairs_and_prints_nothing(capsys) -> None:
 
 
 def test_epoch_perm_caches_are_pure_values() -> None:
-    """★ 2026-11-22：两个有界缓存（`biz.course._epoch_perm` / `volume_waves._window_positions`）
+    """★ 2026-11-22：两个有界缓存（`biz.course.epoch_perm` / `volume_waves.window_positions`）
     必须逐位等于现算值——缓存抄错一格 = 全段语料换一套，而它只在"重放"里出现，训练看不出来。
 
     参照实现就是两处各自的那一行 `default_rng([...]).permutation(n)`（独立重算，不复用缓存）。
     """
     import numpy as np
 
-    from biz.course import _ROTATE_EPOCH_TAG, _epoch_perm
-    from worker.volume_waves import EPOCH_TAG, _window_positions
+    from biz.course import ROTATE_EPOCH_TAG, epoch_perm
+    from worker.volume_waves import EPOCH_TAG, window_positions
 
     for rs, epoch, n in ((1, 0, 5), (7, 3, 35), (20261118, 11, 4)):
         want = tuple(
             int(i)
-            for i in np.random.default_rng([rs, _ROTATE_EPOCH_TAG, epoch]).permutation(n)
+            for i in np.random.default_rng([rs, ROTATE_EPOCH_TAG, epoch]).permutation(n)
         )
-        assert _epoch_perm(rs, epoch, n) == want, (rs, epoch, n)
+        assert epoch_perm(rs, epoch, n) == want, (rs, epoch, n)
         want_w = tuple(
             int(i) for i in np.random.default_rng([rs, EPOCH_TAG, epoch]).permutation(n)
         )
-        assert _window_positions(rs, epoch, n) == want_w, (rs, epoch, n)
+        assert window_positions(rs, epoch, n) == want_w, (rs, epoch, n)
     # 两个标签是同一个常量（同一个 (rotateSeed, epoch) 在两处抽出同一个排列，血缘可对账）
-    assert _ROTATE_EPOCH_TAG == EPOCH_TAG
+    assert ROTATE_EPOCH_TAG == EPOCH_TAG
 
 
 def test_plan_self_check_catches_missing_pair_field() -> None:

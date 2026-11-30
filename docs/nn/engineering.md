@@ -33,6 +33,22 @@
 
 ---
 
+## §482 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
+
+`tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `biz.course._ROTATE_EPOCH_TAG`
+/ `_epoch_perm` 与 `worker.volume_waves._window_positions`。它们是「同一 (rotateSeed, epoch)
+在两处抽出同一排列」的公开对账面，本刀按实现所有者公开为 `ROTATE_EPOCH_TAG` /
+`epoch_perm` / `window_positions`：
+
+- `biz.course` 与 `worker.volume_waves` 的定义与内部调用点同步改名；缓存与
+  `default_rng([...]).permutation(n)` 的算法逐字未动。
+- `worker/plan.py` 的缓存说明改指公开名；测试 import 与 docstring 同步，仍用独立现算值对账。
+- 两个模块没有 `__all__`，公开名即模块属性，不需要额外门面。
+
+聚焦（plan/volume 块/biz 课程 + G21）**55 passed**，Ruff/mypy 通过；完整 Python 门禁绿
+（60s）。私有 import **161/104 → 158/103**（`test_plan` 3→0），monkeypatch **2,126/264**
+与私有属性赋值 **407/92** 不变。
+
 ## §481 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
 
 `e2e/test_push_mode_integration` 的四处私有 import 分两类处理：
