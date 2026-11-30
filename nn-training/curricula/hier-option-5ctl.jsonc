@@ -1,0 +1,73 @@
+// 课程 hier-option-5ctl — P′-5 entity 的**同期对照臂**（2026-11-30）
+// ═══════════════════════════════════════════════════════════════════════════
+// 目的：把「entity tokens 带来的收益」与「def it408 继续多训 800 轮」分开。
+//   · 处理臂 = hier-option-5（def it408 + entity_*，entity_out 零初始化）；
+//   · 对照臂 = 本课：**同一份 def it408 权重、同一套 PPO 预算、同一 (stage,seed) 流**，
+//     但没有 entity 分支。
+//   · 两课 it0 行为逐位相同（entity_out=0）⇒ 起点可比；差异只来自模型机制 + 训练。
+//
+// 为什么不是种子复制臂：
+//   · 复制臂只降方差，不回答「entity 有没有用」；
+//   · 本臂与 5 共享 `paired_rotate_seed=20261130`，eval 可逐 (stage,seed) McNemar，
+//     直接回答「同样的算力，给 entity 还是给更多轮数」。
+//
+// 为什么不是 GRU 臂：
+//   · P′-5 纪律 = 一次只加一个表示机制；entity 未判读前上 GRU 会让归因两可。
+//
+// 语料隔离：
+//   本课 manifest 没有 `entityTokens` ⇒ shard 不产 entities/entity_mask；
+//   `corpus_identity_fp` 不含 `entity_schema` ⇒ 与 hier-option-5 异血缘，D14 拒绝混训。
+//   `paired_rotate_seed` 与 5 相同只共享**种子流**，不共享语料账本。
+//
+// 算力前提：
+//   只有 ≥2 个可并行 worker/GPU 槽时才有「充分利用」意义；单卡上两课会时间切片，
+//   应优先跑 hier-option-5，等 5 停课后再用本课补对照点。
+//
+// ⚠ 新实验：`out`/`traj`/账本与 def、3x4、5 全部分账；不得续跑或相加（AGENTS §15.5）。
+{
+  "version": 5,
+  "name": "hier-option-5ctl",
+  "mode": "intent",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 与 hier-option-5 同采样面：35 关 × 4 个全新 seed = 140 局/轮；同一 rotateSeed
+  // ⇒ 每轮 (stage,seed) 与处理臂逐一对齐（配对评估前提）。
+  "seed_rotate": 4,
+  "paired_rotate_seed": 20261130,
+
+  // 起点 = def it408（无 entity 分支）；同时作为 kickstart ref。
+  // 5 的起点是同一份权重 + entity_*（entity_out=0）⇒ it0 行为逐位相同。
+  "bc": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+  "kickstart_ref": true,
+  "kickstart_init": 0.1,
+  "kickstart_decay": 0.99,
+  // value 头已在 def 408 轮训过，不再首轮 value-only 预热。
+  "warmup_iters": 0,
+
+  // 与 5 完全相同的预算/优化器；唯一变量 = 有没有 entity 分支。
+  "iters": 800,
+  "max_hours": 48.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+  "opening_connect": false,
+
+  // 与 5 同 eval 口径（35 关 × 10 seeds = 350 局/点）；若集群 eval 排队，
+  // 可把本臂 eval_every 调到 20（5 的 it10 点不外推，20/40/... 仍可配对）。
+  "eval_stages": "2000-2034",
+  "eval_every": 10,
+
+  "ent_break": 0.25,
+  "ent_break_consec": 8,
+  "ent_break_max_winrate": 0.0,
+
+  // 新实验新路径（§15.5：不得与 def/3x4/5 续跑或混账）。
+  "out": "tmp/hier-option-5ctl/weights.json",
+  "traj": "tmp/hier-option-5ctl",
+  "backup_dir": "nn-training/weights/hier-option-5ctl",
+  "backup_prefix": "hier-option-5ctl",
+}

@@ -11842,3 +11842,12 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **三端**：torch `IntentNet` / Paddle twin / TS `intentForward` 同签名（`entities`/`entity_mask` 可选）；entity 权重缺输入 ⇒ 响亮拒绝；`option_probe`/非 entity 路径零变化。
 - **被否决**：① 三件套一起上（无法归因）；② entity 字段设为必需（历史 intent shard 全被反向拒收）；③ 把 token 塞进 obs 通道（schema MAJOR bump + conv 19ch 重做，远超单机制）；④ 整组 entity 零初始化（学不动，等于没加）。
 - **证明/复现**：`nn-training/worker/scripts/init_entity_leg.py`（it0 转换）、`tests/nn/entity-encoder.test.ts`、`tests/nn/intent-infer.test.ts`（entity golden）、`nn-training/tests/worker/test_intent_net_paddle.py`（forward+update parity）、`nn-training/tests/worker/test_intent_shard_entity.py`；课程 `nn-training/curricula/hier-option-5.jsonc`。
+
+## §2026-11-30-p5-control-arm（P′-5 并行对照臂：hier-option-5ctl；分离 entity 机制与继续训练）
+
+- **决定**：新增 `hier-option-5ctl` = def it408 + 与 `hier-option-5` **同一 PPO 预算、同一 `paired_rotate_seed=20261130`、同一 140 局/轮**，但**没有 entity 分支**；两课可在一个 serve 进程/采样集群里并行（有 ≥2 个 worker/GPU 槽时）。
+- **理由**：5 的 it0 与 def 逐位相同 ⇒ 直接拿 def 当前水平当对照会把「entity 机制」与「def 继续多训 800 轮」混在一起。同期对照臂同一 (stage,seed) 流 ⇒ eval 可逐局 McNemar；同时把空闲 worker 槽用于训练而非重复评估。
+- **语料隔离**：5ctl 的 manifest 无 `entityTokens`，不产 entities/entity_mask；`corpus_identity_fp` 不含 `entity_schema` ⇒ 与 5 异血缘（D14 拒混）。共享 rotateSeed 只共享种子流，不共享账本。
+- **被否决**：① 种子复制臂（只降方差，不回答机制）；② 同期 GRU 臂（违反一次只加一个机制）；③ 换任务/奖励的并行臂（与 P′-5 归因冲突）。
+- **算力前提**：单卡上两课时间切片，优先 `hier-option-5`；本臂只在多 worker/GPU 槽或 5 停课后补对照点时开。
+- **证明/复现**：`nn-training/curricula/hier-option-5ctl.jsonc`；`course_openable` 通过；corpus_fp 与 5/def 均不同；it0 行为与 5 逐位相同（entity_out=0）。
