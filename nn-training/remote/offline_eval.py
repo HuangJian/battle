@@ -53,7 +53,7 @@ from worker.eval_local import (
     settle_eval_summary,
 )
 from worker.eval_rows import eval_row
-from worker.eval_track import EvalSettleSpec
+from worker.eval_track import EvalSettleSpec, intent_eval_policy
 
 # 单局评估的硬顶：**与 rollout 共用一份口径**（`common/game_watch.py`）。
 # 旧值 900s（= policy.taskTimeoutSec）：一个卡住的评估局会占着一个 slot 15 分钟，而本轮
@@ -92,6 +92,13 @@ class CloudEvalPlan:
     #: 它不是课程属性（课程不知道包里的计划），所以由 `eval_plan_of` 留 0、调用方
     #: `dataclasses.replace` 补上（见 `remote/plan_run._setup_cloud_eval`）。
     rollout_workers: int = 0
+    #: 课程是 intent 档（mode=intent）：逐局执行器不能静态定 —— 由权重
+    #: `arch.intentDim` 现读（`worker.eval_track.intent_eval_policy`，6=option/8=意图）。
+    #: per-tick 课恒 False ⇒ 命令与历史逐字节相同（`--policy nn`）。
+    intent_mode: bool = False
+    #: intent target 规则（课程 `intent_target`）。只有 `defense` 会透传；
+    #: nearest/空 = 旧命令（export 侧缺省 nearest）。
+    target_mode: str = ""
 
     @property
     def enabled(self) -> bool:
@@ -120,6 +127,8 @@ def eval_plan_of(course: Any) -> CloudEvalPlan:
         except Exception:
             stages = ()
     player = getattr(course, "player", None)
+    intent = str(getattr(course, "mode", "") or "") == "intent"
+    target = str(getattr(course, "intent_target", "") or "") if intent else ""
     return CloudEvalPlan(
         stages=stages,
         n_seeds=max(0, int(getattr(course, "eval_games_per_stage", 0) or 0)),
@@ -128,6 +137,8 @@ def eval_plan_of(course: Any) -> CloudEvalPlan:
         max_ticks=int(getattr(course, "max_ticks", 12000) or 12000),
         lives=(getattr(player, "lives", None) if player is not None else None),
         level=(getattr(player, "level", None) if player is not None else None),
+        intent_mode=intent,
+        target_mode=target,
     )
 
 
@@ -429,6 +440,8 @@ class _EvalRound:
 
     it: int
     plan: CloudEvalPlan
+    #: 本轮逐局执行器（per-tick="nn"；intent 由权重 arch.intentDim 现读，见 run_cloud_eval）。
+    policy: str
     eval_jsonl: Path
     work_dir: str | Path
     bun_bin: str
@@ -501,6 +514,8 @@ class _EvalRound:
                             or "",
                             lives_override=self.plan.lives,
                             player_level=self.plan.level,
+                            policy=self.policy,
+                            target_mode=self.plan.target_mode,
                             cwd=str(self.ts),
                             log_fn=log,
                             attempt=attempt,
@@ -877,6 +892,10 @@ def run_cloud_eval(spec: CloudEvalSpec) -> dict:
         if not todo:
             return out
         wpath, ts, bun_bin = prep.wpath, prep.ts, prep.bun_bin
+        # intent 的执行器由**这份权重**决定（不是课程能静态写死的）：云机与 in-loop
+        # （`trainer/eval_m1.intent_eval_policy`）读同一份实现，避免 6 维 option 权重
+        # 被 8 意图执行器评估（槽 id 当意图，语义全错）。
+        policy = intent_eval_policy(str(wpath)) if plan.intent_mode else "nn"
 
         # 调用方（`plan_run._setup_cloud_eval`）通常已经把缺省解析成具体数；直接调本函数时
         # 退回 `default_slots()`——同一口径，不依赖任何「对方在抢」的估算。
@@ -917,6 +936,7 @@ def run_cloud_eval(spec: CloudEvalSpec) -> dict:
         ctx = _EvalRound(
             it=int(it),
             plan=plan,
+            policy=policy,
             eval_jsonl=eval_jsonl,
             work_dir=work_dir,
             bun_bin=bun_bin,

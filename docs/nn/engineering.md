@@ -29,6 +29,63 @@
 
 ---
 
+## §399 intent 的 TPU 步边界与云机评估执行器（2026-11-30）
+
+**A. 每步 XLA 边界**：`worker/ppo/loop.run_ppo`（intent/goal 的 numpy 头共用）此前只在整轮
+update 收尾由 `remote/train_core` 落一次 `xla_mark_step`；per-tick 的 `worker/ppo/engine` 早已
+每步落（2026-09-11 根因：惰性图跨步累积，TPU 单步实测 24→45→52s 递增）。intent 一轮 ~140 局、
+mb=1024 的每步 backward/optimizer 节点全留在同一张图上 ⇒ TPU 长轮越跑越慢、图缓存/HBM 涨。
+修法：`run_ppo` 每个 minibatch 后 `xla_mark_step(device)`（非 XLA no-op；CPU/CUDA 数值逐位
+不变）。否决：只在每 epoch 落（epoch=4 时仍有 4 倍图）；靠 `train_core` 收尾那一次——那正是
+事故形态。
+
+**B. 云机评估 intent 接线**：`remote/offline_eval` 构造 `EvalGameSpec` 时不传 `policy` /
+`target_mode` ⇒ 云机恒按 `--policy nn` 评；intent 权重会在 `src/nn/infer.ts` 的
+`arch.kind !== 'student'` 处失败。且 `eval_plan_of` 只读课程字段，没有 intent 语义。修法：
+`CloudEvalPlan` 增 `intent_mode` / `target_mode`；`run_cloud_eval` 按**本轮权重**的
+`arch.intentDim` 现读执行器（`worker.eval_track.intent_eval_policy`，从 `trainer/eval_m1`
+下沉到 L2——L3 不得反向 import L4），逐局透传 `--policy hier-option|intent-exec` +
+`--target-mode defense` + `--intent-weights`。per-tick 课 `intent_mode=False` ⇒ 命令与历史
+逐字节相同。
+
+**注意**：`hier-option-def` 仍未配 `eval_games_per_stage`（缺省 0 ⇒ 云机评估 disabled）；本次
+只接通「配了就按 intent 评」，没有替课程开评（语料/成本是实验口径，§15.5）。
+
+验证：`tests/worker/test_ppo_xla_step.py` 与 `tests/remote/test_offline_eval_cloud.py` 的三条新
+用例先在未改代码上红（0 次 mark / 缺字段 / `policy=nn`）后绿；`test_ppo_loop_core` /
+`_spec`、`test_ppo_intent`、`test_offline_eval_cloud`、`test_eval_m1_policy`、`test_layering`
+57 例 + `test_cloud_eval_spec` / `test_offline_eval_pool` / `_wiring` / `test_ppo_goal` /
+`test_ppo_update_spec` / `test_single_ppo_path` / 形状 + 源码预算 62 例全绿；
+`nn-python-gate.sh` 112s rc=0。
+
+## §398 意图线 argv 模板必须自带 `--wver`：计划自检不是「重定向语义改了」（2026-11-30）
+
+现场：TPU 云机接管 `hier-option-def`（mode=intent）时「导出任务包」失败。权威落点
+`tmp/hier-option-def/export-status.json` 记 `ProtocolError: 计划自检失败：argv_template[0] 经
+retarget_argv 后不再等于自身`，`export-bundle.log` = it374 同轮重试 5 次后退出（before 08:00 的
+下一轮训练未受影响）。
+
+根因：`worker/cmd.build_rollout_cmd` 的 **intent 分支不拼 `--wver`**（per-tick 拼），而
+`worker/rollout_argv.retarget_argv` 对缺席的四个动态 flag 是**追加** ⇒ 模板不是自己的固定点，
+`worker/plan._check_argv_template` 在发布期拒发。自检本身没错：意图导出器认 `--wver`
+（写进 shard manifest，`common/shard.validate_result` 逐字校验 wver），云机上的意图轮本来就
+靠那次追加才带上它；缺的是命令拼装那一侧。
+
+修法：新增 `worker/cmd._wver_flag` 单点拼 `--wver`，intent 与 per-tick 共用（本地意图腿因此
+开始写 `manifest.wver`，与 `validate_result` 的期望一致；`wver` 为空时导出器不落该键，模板里的
+占位为空串）。顺手把 `build_rollout_cmd` 的 150 行形状守住（抽 helper 正好抵掉新增的两行）。
+否决备选：① 放宽自检（只比模板已有的 flag）——把「模板 = 目标轮 argv」这条发布期不变量换成
+一条更弱的，且掩掉的是真实缺口；② 在 `template_argv` 里补 flag —— 命令拼装就不再只有
+`build_rollout_cmd` 一份。
+
+验证：`tests/worker/test_plan.py::test_intent_argv_template_is_retarget_identity` 先在未改代码上
+红（与现场同一条文案）后绿；`test_plan` / `test_rl_cmd` / `test_rollout_cmd_spec` 37 例、
+`test_local_rollout_pool` / `test_loop_export_split` / `test_bundle` / `test_export_status` 44 例
+全绿。
+
+⚠ 同类形状：`goal` 分支同样缺 `--wver`（goal 导出器也认它）。当前没有 mode=goal 的课程，
+本次未动；将来 goal 课走 `--export-bundle` 时照本条补。
+
 ## §397 intent 线的 replay 语料运输：编码点必须落在**帧内**（2026-11-30）
 
 plan/intent-replay-corpus.plan.md 的 P0–P2 落地：intent 课程可以 `corpus_fmt=replay`，

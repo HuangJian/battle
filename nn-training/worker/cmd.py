@@ -35,6 +35,17 @@ class RolloutCmdSpec:
     code_sha: str = ""
 
 
+def _wver_flag(wver: str) -> list[str]:
+    """`--wver` 的唯一拼法：**每一条** rollout argv 都要有它。
+
+    2026-11-30（TPU 云机接管 `hier-option-def` 时导出任务包失败）：intent 分支原先不拼它，
+    而 `retarget_argv` 对缺席的动态 flag 是**追加** ⇒ 计划模板不是自己的固定点，
+    `worker/plan._check_argv_template` 在发布期拒发；意图导出器本来就认它（manifest.wver
+    被 `common/shard.validate_result` 逐字校验）。与 per-tick 共用这一份拼法。
+    """
+    return ["--wver", str(wver)]
+
+
 def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
     """按 args.goal_rollout / intent_rollout 选 exporter 并拼装 bun 命令。
 
@@ -91,6 +102,7 @@ def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
             str(args.max_ticks),
             "--difficulty",
             args.difficulty,
+            *_wver_flag(wver),
             "--replan",
             str(getattr(args, "replan", 30)),
         ]
@@ -125,8 +137,7 @@ def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
             str(args.max_ticks),
             "--difficulty",
             args.difficulty,
-            "--wver",
-            wver,
+            *_wver_flag(wver),
             "--node-label",
             node_label,
         ]

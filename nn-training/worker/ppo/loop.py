@@ -26,7 +26,7 @@ import torch
 import torch.nn.functional as F
 
 from worker.ppo.common import _ppo_load, _ppo_save, approx_kl_est, log, sync_scalars
-from worker.ppo.np_core import optimizer_step
+from worker.ppo.np_core import optimizer_step, xla_mark_step
 from worker.ppo.rng import PPORng
 from worker.ppo.trainer import tensored_chunks
 
@@ -366,6 +366,10 @@ def run_ppo(spec: PPOSpec) -> dict[str, float | bool]:
         ctx = _StepCtx(warmup=warmup, ref_model=ref_model, kl_coef=kl_coef, device=device)
         for j, i in enumerate(perm):
             stats.append(_step(model, opt, tensored[int(i)], head, terms, ctx))
+            # 每步落一次图执行边界（非 XLA 为 no-op）。intent/goal 的 numpy 头也走这里：
+            # 惰性模式下 backward/optimizer 的在途节点不 drain，跨步累积会让 TPU 单步
+            # 耗时随步数线性增长（与 per-tick `engine.py` 2026-09-11 的根因同一形态）。
+            xla_mark_step(device)
             now = time.time()
             if now - last_hb >= HB_SEC:
                 last_hb = now

@@ -86,6 +86,8 @@ def _course(**over: object) -> SimpleNamespace:
         "stage_ids": [0, 1],
         "player": SimpleNamespace(lives=1, level=None),
         "stage_json": lambda _s: None,
+        "mode": "per-tick",
+        "intent_target": "nearest",
     }
     base.update(over)
     return SimpleNamespace(**base)
@@ -136,6 +138,72 @@ def test_eval_plan_reads_the_course_and_gates_on_eval_every() -> None:
     assert not eval_plan_of(None).enabled
     # `eval_stages` 空 = 与 in-loop 同义：评真实关（课程 stage_ids）
     assert eval_plan_of(_course(eval_stages="")).stages == (0, 1)
+
+
+def test_eval_plan_marks_intent_courses_for_the_intent_executor() -> None:
+    """intent 课要带执行器与 target 规则；per-tick 课逐字节保持旧口径。
+
+    云机评估过去只认 per-tick（`export-eval-game --policy nn`）。intent 权重按 nn
+    建学生模型会在 `src/nn/infer.ts` 的 `arch.kind !== 'student'` 处失败，而且
+    `defense` 目标规则不传就等于评了另一个执行器（2026-11-30 审计）。
+    """
+    intent = eval_plan_of(_course(mode="intent", intent_target="defense"))
+    assert intent.intent_mode is True
+    assert intent.target_mode == "defense"
+    plain = eval_plan_of(_course())
+    assert plain.intent_mode is False
+    assert plain.target_mode == ""
+
+
+def test_run_cloud_eval_passes_intent_policy_and_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """云机逐局 spec 必须带上 intent 执行器与 target 规则（不是只改 plan 字段）。"""
+    specs: list[Any] = []
+
+    def fake_runner(spec, **_kw):
+        specs.append(spec)
+        Path(spec.out_dir).mkdir(parents=True, exist_ok=True)
+        return {
+            "win": True,
+            "cleared": True,
+            "outcome": "win",
+            "kills": 0,
+            "ticks": 10,
+            "elapsedSec": 0.01,
+            "stage": spec.stage,
+            "seed": spec.seed,
+        }
+
+    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
+    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    course = _course(
+        mode="intent",
+        intent_target="defense",
+        eval_stages="2000",
+        eval_games_per_stage=2,
+        eval_every=1,
+    )
+    w = tmp_path / "intent-weights.json"
+    w.write_text(json.dumps({"arch": {"kind": "intent", "intentDim": 6}}), encoding="utf-8")
+    out = run_cloud_eval(
+        CloudEvalSpec(
+            plan=eval_plan_of(course),
+            it=1,
+            weights_path=w,
+            eval_jsonl=tmp_path / "eval_log.jsonl",
+            ts_root=_ts_root(tmp_path),
+            work_dir=tmp_path / "work",
+            course=course,
+            bun="bun",
+            slots=1,
+            log=_quiet,
+        )
+    )
+    assert out["ran"] and out["settled"] == 2
+    assert len(specs) == 2
+    assert {s.policy for s in specs} == {"hier-option"}
+    assert {s.target_mode for s in specs} == {"defense"}
 
 
 def test_eval_pairs_are_the_in_loop_corpus() -> None:
