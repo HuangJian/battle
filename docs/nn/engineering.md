@@ -33,6 +33,21 @@
 
 ---
 
+## §478 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
+
+`tests/remote/test_wire_retry_plan` 的整张决策表只用到 `remote.http` 的四个私有名：
+`_RetryAction` / `_RetryState` / `_Attempt` / `_plan_after`。它们是重试控制流的稳定契约
+（一拍产出「动作 + 新预算 + 续传前缀 + 日志」），本刀按实现所有者公开：
+
+- `RetryAction` / `RetryState` / `Attempt` / `plan_after`；类体、枚举值与函数体逐字未动。
+- `_attempt_once`、`_plan_preempt` / `_plan_reroll` / `_plan_settle` 与 `_get_with_retry`
+  循环的生产调用点同步改名；`_RetryPlan` 与三个分支助手仍是私有实现细节。
+- 测试改 import 公开名，模块 docstring 与断言说明同步，不留私有别名。
+
+聚焦 `test_wire_retry_plan` + `test_wire_reroll` + G21 **52 passed**；Ruff/mypy 通过；
+完整 Python 门禁绿（74s）。私有 import **176/107 → 172/106**，monkeypatch **2,126/264**
+与私有属性赋值 **407/92** 不变。
+
 ## §477 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
 
 `tests/remote/test_plan_rotation_cloud` 原先从另一个测试模块 import `_args` / `_recipe` /

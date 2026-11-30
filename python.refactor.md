@@ -506,6 +506,16 @@ Ruff/mypy 通过；完整 Python 门禁（70s）绿。私有 import **185/109→
 另一文件 2→1），monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 →
 `docs/nn/engineering.md` §477。下一刀继续清理剩余私有 import。
 
+**2026-11-30 增量（P0-8 第五十八刀，wire 重试决策面公开化）**：`tests/remote/test_wire_retry_plan`
+的整张决策表只连 `remote.http` 的四个私有名 `_RetryAction` / `_RetryState` / `_Attempt` /
+`_plan_after`；它们是重试控制流的稳定契约（动作 + 新预算 + 续传前缀 + 日志），按实现所有者
+公开为 `RetryAction` / `RetryState` / `Attempt` / `plan_after`，类体、枚举值与函数体逐字未动。
+`_attempt_once`、三个分支助手与 `_get_with_retry` 循环同步改名，`_RetryPlan` 与分支助手仍是
+私有实现细节；测试改 import 公开名、docstring 与断言说明同步，不留私有别名。聚焦
+（`test_wire_retry_plan` + `test_wire_reroll` + G21）**52 passed**，Ruff/mypy 通过，完整 Python
+门禁（74s）绿。私有 import **176/107→172/106**，monkeypatch **2,126/264** 与私有赋值
+**407/92** 不变。全文 → `docs/nn/engineering.md` §478。下一刀继续清理剩余私有 import。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

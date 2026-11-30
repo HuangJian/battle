@@ -418,7 +418,6 @@
     "tests/remote/test_rollout_relay.py": 1,
     "tests/remote/test_run_loop.py": 1,
     "tests/remote/test_run_loop_outbox.py": 3,
-    "tests/remote/test_wire_retry_plan.py": 4,
     "tests/remote/test_worker_offline_cap.py": 2,
     "tests/test_p0_3_spec_bags.py": 1,
     "tests/test_refactor_split_seams.py": 1,
