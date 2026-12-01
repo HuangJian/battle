@@ -15,11 +15,19 @@ sampler 节点；节点只回 `gate_row.json` 两臂读数，LCB/McNemar 在 tra
 max_ticks 显式透传；配对关系不跨节点。
 
 **门**：`evalSupport` + `optionLowGateSupport` + `stageJsonSupport` + codeHash + bun major.minor；
-每节点按 `eval_slot_cap(concurrency, inflight)` 限流（rollout 绝对优先）。无 capable 节点或
-缺行 ⇒ `[gate-ol] no capable node — local fallback` / 不判决，本机腿用独立 out_dir 兜底。
+参考 codeHash = self 自报（`reference_code_hash`，与 rollout/eval 同口径）；每节点按
+`eval_slot_cap(concurrency, inflight)` 限流（共享队列 + 每节点 free 个消费者，rollout 绝对优先）。
+无 capable 节点或整批超预算/缺行 ⇒ `[gate-ol] no capable node — local fallback` / 不判决，
+本机腿用独立 out_dir 兜底。
 
 **读数**：导出器实跑 stage 2000/seed 2000000001 一对两臂（9.8s，BCV2 解码成功）；
 单测覆盖统计固定向量、无节点、缺行、409 自愈、坏行不判决。集群端到端待节点升级后按 plan 验收。
+
+**评审修正（同日）**：首版 eval-gate 节点 argv 漏拼公共尾（`--wver/--pack/...`），每个任务在
+导出器处 exit 2 ⇒ 集群 gate 永远静默回退本机；已抽 `sampleTailArgs` + `optionLowGateFullArgs`
+并加完整 argv 回归用例。另修：参考 codeHash 改 self 自报、整批预算（哨兵 900s/全量 3600s）、
+400/401/403 立即停派、409 只重发该节点一次、统计按 TS 精度落账。决策 →
+DECISIONS §2026-12-01-p4c-option-low-g3-cluster-eval-review-fix。
 
 **边界**：`worker.option_low_gate` 仍是低层（DAG L1；只 import `common.*` + `worker.eval_yield`），
 不收 `remote.weights_standard`；codehash 同批收 arms/exporter/worker/local gate 四个 TS 文件。

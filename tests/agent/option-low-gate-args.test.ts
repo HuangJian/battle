@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { optionLowGateArgs } from '../../tools/agent/sampler-agent'
+import { optionLowGateArgs, optionLowGateFullArgs } from '../../tools/agent/sampler-agent'
 
 /**
  * P′-4c 集群 G3：节点腿 argv 的纯函数对拍。
@@ -51,5 +51,42 @@ describe('optionLowGateArgs', () => {
     expect(args).toContain('5')
     expect(args).toContain('--player-level')
     expect(args).toContain('2')
+  })
+})
+
+/**
+ * 2026-12-01 评审回归：gate 分支曾漏拼公共尾（`--wver/--pack/...`），
+ * 导致每个节点任务在导出器 `--wver and --option-wver required` 处 exit 2，
+ * 集群 gate 永远静默回退本机。这里钉住**完整** argv，而不是只测专属段。
+ */
+describe('optionLowGateFullArgs', () => {
+  it('专属段 + --out + 公共尾齐全（--pack/--wver 不得缺失）', () => {
+    const args = optionLowGateFullArgs({
+      stage: 2007,
+      seed: 2000000003,
+      maxTicks: 36000,
+      difficulty: 'hard',
+      wver: 'a'.repeat(64),
+      lowWeights: '/w/low.json',
+      optionWeights: '/w/option.json',
+      optionWver: 'b'.repeat(64),
+      nodeLabel: 'bun-123',
+      outDir: '/tmp/game-1',
+      packFile: '/tmp/game-1/_result.pack',
+    })
+    const at = (flag: string): string => {
+      const i = args.indexOf(flag)
+      expect(i).toBeGreaterThanOrEqual(0)
+      return args[i + 1]
+    }
+    expect(at('--pack')).toBe('/tmp/game-1/_result.pack')
+    expect(at('--wver')).toBe('a'.repeat(64))
+    expect(at('--out')).toBe('/tmp/game-1')
+    expect(at('--max-ticks')).toBe('36000')
+    expect(at('--difficulty')).toBe('hard')
+    expect(at('--node-label')).toBe('bun-123')
+    expect(at('--option-wver')).toBe('b'.repeat(64))
+    expect(args).not.toContain('--pack-memory')
+    expect(args).not.toContain('--target-mode')
   })
 })

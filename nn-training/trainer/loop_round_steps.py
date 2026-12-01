@@ -880,11 +880,15 @@ class RoundSteps:
                     local_bun=local_bun,
                     out_dir=cluster_out,
                     timeout_sec=900.0,
+                    budget_sec=3600.0 if kind == "full" else 900.0,
                     log=log,
                 )
             )
         if outcome is None:
-            log(f"[run_rl] option-low G3 it{it}: cluster 未产出完整读数 — 本机兜底")
+            if stage_jsons:
+                log(f"[run_rl] option-low G3 it{it}: cluster 未产出完整读数 — 本机兜底")
+            else:
+                log(f"[run_rl] option-low G3 it{it}: level 缺 35 关 stageJson — 只跑本机")
             outcome = option_low_run(
                 GateRunSpec(
                     it=it,

@@ -1636,7 +1636,7 @@ export function optionLowRolloutArgs(input: {
  *
  * 两臂实现已把 targetMode 硬编码为 defense，故这里**不传** --target-mode；
  * 漏传/多传都会让节点与本机腿跑成不同口径。
- * `--wver` / `--difficulty` / `--max-ticks` 由 `runGame` 统一追加（全入口同规）。
+ * 完整的节点命令 = 本函数 + `--out` + `sampleTailArgs(...)`（见 `optionLowGateFullArgs`）。
  */
 export function optionLowGateArgs(input: {
   stage: number
@@ -1666,6 +1666,74 @@ export function optionLowGateArgs(input: {
   if (input.livesOverride) out.push('--lives-override', input.livesOverride)
   if (input.playerLevel) out.push('--player-level', input.playerLevel)
   return out
+}
+
+/**
+ * 所有「单导出器 + 权重」任务的公共尾（纯函数，单测对拍）。
+ *
+ * `--pack` 是回传契约本身：漏它 ⇒ agent 报 `produced no result pack`、节点白跑。
+ * `--pack-memory` 只在 replay 档的 option-low rollout 用（full/eval/gate 从盘读）。
+ */
+export function sampleTailArgs(input: {
+  maxTicks: number
+  difficulty: string
+  wver: string
+  nodeLabel: string
+  packFile: string
+  packMemory: boolean
+}): string[] {
+  const out = [
+    '--max-ticks',
+    String(input.maxTicks),
+    '--difficulty',
+    input.difficulty,
+    '--wver',
+    input.wver,
+    '--node-label',
+    input.nodeLabel,
+    '--pack',
+    input.packFile,
+  ]
+  if (input.packMemory) out.push('--pack-memory')
+  return out
+}
+
+/**
+ * eval-gate 的**完整**节点 argv（专属段 + `--out` + 公共尾）。
+ *
+ * 这个函数存在的理由（2026-12-01 评审）：只测 `optionLowGateArgs` 时，
+ * 公共尾（`--pack/--wver/--max-ticks/--difficulty/--node-label`）漏在 `else` 分支里
+ * 没被拼上也测不出来 —— 节点会 100% `--wver required` 退出，gate 永远静默回退本机。
+ */
+export function optionLowGateFullArgs(input: {
+  stage: number
+  seed: number
+  maxTicks: number
+  difficulty: string
+  wver: string
+  lowWeights: string
+  optionWeights: string
+  optionWver: string
+  stageJson?: string
+  livesOverride?: string
+  playerLevel?: string
+  nodeLabel: string
+  outDir: string
+  packFile: string
+}): string[] {
+  return [
+    ...optionLowGateArgs(input),
+    '--out',
+    input.outDir,
+    ...sampleTailArgs({
+      maxTicks: input.maxTicks,
+      difficulty: input.difficulty,
+      wver: input.wver,
+      nodeLabel: input.nodeLabel,
+      packFile: input.packFile,
+      packMemory: false,
+    }),
+  ]
 }
 
 async function runGame(
@@ -1806,18 +1874,22 @@ async function runGame(
     if (isEvalGate) {
       args = [
         entryTs,
-        ...optionLowGateArgs({
+        ...optionLowGateFullArgs({
           stage,
           seed,
+          maxTicks,
+          difficulty,
+          wver: ws!.sha,
           lowWeights: wfile,
           optionWeights: optionWs!.file,
           optionWver: optionLayer!.wver,
           stageJson,
           livesOverride,
           playerLevel,
+          nodeLabel,
+          outDir: gameDir,
+          packFile,
         }),
-        '--out',
-        gameDir,
       ]
     } else if (isBcLegacy) {
       // BC 任务参数（export-godai-bc.ts）：单局 stage/seed + 教师口径，无权重。
@@ -1929,21 +2001,16 @@ async function runGame(
         }
       }
       args.push(
-        '--max-ticks',
-        String(maxTicks),
-        '--difficulty',
-        difficulty,
-        '--wver',
-        ws!.sha,
-        '--node-label',
-        nodeLabel,
-        // v3.6：容器在子进程内组装（BCV2，tools/sim/pack-container.ts）——base64+gzip+JSON
-        // 拼装与仿真并行，不再阻塞 agent 主线程（8 workers 串行打包曾是吞吐瓶颈）。
-        '--pack',
-        packFile,
-        // option-low 内存路径只在 replay 档启用（实测 1200 tick、8 并发 ≈ 110MB/进程）；
-        // full 档 obs 每 tick 51KB，仍从盘读，避免 8 槽把节点内存顶穿。
-        ...(isEvalGate || (isOptionLow && corpusFmt !== 'replay') ? [] : ['--pack-memory']),
+        ...sampleTailArgs({
+          maxTicks,
+          difficulty,
+          wver: ws!.sha,
+          nodeLabel,
+          packFile,
+          // option-low 内存路径只在 replay 档启用（实测 1200 tick、8 并发 ≈ 110MB/进程）；
+          // full 档 obs 每 tick 51KB，仍从盘读，避免 8 槽把节点内存顶穿。
+          packMemory: !(isOptionLow && corpusFmt !== 'replay'),
+        }),
       )
     }
     // 服务时长由导出器在子进程内一次写进容器 manifest：agent 侧不再为了改这一个

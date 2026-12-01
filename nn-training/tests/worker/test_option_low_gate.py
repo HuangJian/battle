@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -225,3 +226,78 @@ def test_run_cluster_bad_row_is_not_judged(tmp_path) -> None:
         raise ValueError("manifest wver mismatch")
 
     assert g.run_cluster(spec, _hooks(spec, fake_fetch)) is None
+
+
+def test_capable_nodes_filters_by_self_reported_hash(tmp_path) -> None:
+    """参考 codeHash 必须取 self 自报（与 rollout/eval 同口径），不是本机现算。"""
+    nodes = [
+        {"id": "n1", "url": "http://n1", "authKey": "k"},
+        {"id": "n2", "url": "http://n2", "authKey": "k"},
+    ]
+    spec = replace(_cluster_spec(tmp_path), cfg={"nodes": nodes}, local_bun="1.2.3")
+    seen: dict[str, object] = {}
+
+    def _probe(_nodes, **_kw):
+        return [
+            {
+                "codeHash": "selfhash",
+                "evalSupport": True,
+                "optionLowGateSupport": True,
+                "stageJsonSupport": True,
+                "bunVersion": "1.2.3",
+            },
+            {
+                "codeHash": "stalehash",
+                "evalSupport": True,
+                "optionLowGateSupport": True,
+                "stageJsonSupport": True,
+                "bunVersion": "1.2.3",
+            },
+        ]
+
+    def _resolve(_cfg_nodes, probes):
+        seen["ids"] = [nid for nid, _ping in probes]
+        return "selfhash"
+
+    out = g._capable_nodes(spec, probe=_probe, resolve_hash=_resolve)
+    assert [g.node_id(nd) for nd, _ping in out] == ["n1"]
+    assert seen["ids"] == ["n1", "n2"]
+
+
+def test_run_cluster_fatal_http_does_not_retry(tmp_path) -> None:
+    """400 是协议错：立即停派，不得把同一个错按行重试 3 次（700 行 = 2100 次）。"""
+    spec = _cluster_spec(tmp_path, games=2)
+    calls = {"n": 0}
+
+    def fake_fetch(*_a, **_k):
+        calls["n"] += 1
+        raise g.distribution.DistError(400, "bad request")
+
+    assert g.run_cluster(spec, _hooks(spec, fake_fetch, slots=1)) is None
+    assert calls["n"] == 1
+
+
+def test_run_cluster_budget_exhausted_skips_fetch(tmp_path) -> None:
+    """整批预算为 0 ⇒ 一局都不派、不判决（而不是把训练轮挂死在节点上）。"""
+    spec = replace(_cluster_spec(tmp_path, games=1), budget_sec=0.0)
+    calls = {"n": 0}
+
+    def fake_fetch(*_a, **_k):
+        calls["n"] += 1
+        return _row(spec, 2000, 100, low=True, ex=False)
+
+    assert g.run_cluster(spec, _hooks(spec, fake_fetch)) is None
+    assert calls["n"] == 0
+
+
+def test_run_cluster_rounds_like_ts_summary(tmp_path) -> None:
+    """统计按 TS `summary.json` 精度落账（胜率 4 位 / LCB 2 位），两条腿判决不分叉。"""
+    spec = _cluster_spec(tmp_path, games=3)
+
+    def fake_fetch(_node, sp, *, stage, seed, stage_json):
+        return _row(sp, stage, seed, low=seed != 102, ex=False)
+
+    out = g.run_cluster(spec, _hooks(spec, fake_fetch))
+    assert out is not None
+    assert out.low_win_rate == 0.6667
+    assert out.lcb_pp == 1.33

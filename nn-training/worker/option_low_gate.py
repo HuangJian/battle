@@ -26,15 +26,17 @@ from __future__ import annotations
 
 import json
 import math
+import queue
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from common import distribution, runtime
-from common.codehash import check_code_hash, compute_code_hash
+from common.codehash import check_code_hash
+from common.codehash_ref import reference_code_hash
 from common.hashing import sha256_file
 from common.platform_utils import POPEN_NO_WINDOW
 from common.proc import version_mm
@@ -100,6 +102,8 @@ class ClusterGateSpec:
     out_dir: Path
     timeout_sec: float
     log: Callable[[str], None]
+    #: 整批的总墙钟预算（秒）：超了立刻收口、不判决（对齐本机腿的 subprocess 超时）。
+    budget_sec: float = 3600.0
 
 
 @dataclass(frozen=True)
@@ -306,14 +310,29 @@ def _policy_of(spec: ClusterGateSpec) -> dict:
     return policy if isinstance(policy, dict) else {}
 
 
-def _capable_nodes(spec: ClusterGateSpec) -> list[tuple[dict, dict]]:
-    """ping + 能力位 + codeHash + bun 版本门；返回 (node, ping)。"""
+def _capable_nodes(
+    spec: ClusterGateSpec,
+    *,
+    probe: Callable[..., list[dict | None]] | None = None,
+    resolve_hash: Callable[[list, list], str] | None = None,
+) -> list[tuple[dict, dict]]:
+    """ping + 能力位 + codeHash + bun 版本门；返回 (node, ping)。
+
+    参考 codeHash 必须走 `reference_code_hash`（**self 自报**，DECISIONS
+    §2026-11-15-goalnn-self-codehash-reference）：工作区有未提交改动时，
+    `compute_code_hash()` 算的是「还没人在跑的那份」，会把整个集群判成代码不符
+    （rollout / eval 两条腿同口径，见 `trainer/dispatch.py` / `eval_dispatch.py`）。
+
+    `probe` / `resolve_hash` 是给单测的注入缝（默认 = 生产函数）：本文件的
+    whitebox 基线为 0，行为用例不得 monkeypatch 模块私有名。
+    """
     nodes = sampler_nodes(spec.cfg.get("nodes") if isinstance(spec.cfg, dict) else None)
     if not nodes:
         return []
     timeout = distribution.status_timeout_of(_policy_of(spec))
-    pings = distribution.ping_nodes_parallel(nodes, timeout=timeout)
-    expected = compute_code_hash()
+    pings = (probe or distribution.ping_nodes_parallel)(nodes, timeout=timeout)
+    probes = [(node_id(nd), ping) for nd, ping in zip(nodes, pings, strict=True)]
+    expected = (resolve_hash or reference_code_hash)(nodes, probes)
     out: list[tuple[dict, dict]] = []
     for nd, ping in zip(nodes, pings, strict=True):
         nid = node_id(nd)
@@ -438,49 +457,123 @@ def _write_audit(out_dir: Path, rows: list[dict], summary: dict) -> None:
 
 def _fetch_rows(
     spec: ClusterGateSpec,
-    alive: list[dict],
+    pool: list[tuple[dict, int]],
     tasks: list[tuple[int, int, str]],
-    slots: int,
     fetch_row: Callable[..., dict],
     post_layers: Callable[[list[dict], ClusterGateSpec], list[dict]],
 ) -> tuple[list[dict | None], float]:
-    """Runtime-owned fan-out（有序）+ 每行最多 3 次换节点重试；返回 (rows, elapsed)。"""
-    results: list[dict | None] = [None] * len(tasks)
-    repost_lock = threading.Lock()
+    """按**每节点槽位**派发（共享队列 + 每节点 free 个消费者），每行最多 3 次。
 
-    def _work(i: int) -> tuple[int, dict | None]:
-        stage, seed, stage_json = tasks[i]
-        last: BaseException | None = None
-        for attempt in range(3):
-            node = alive[(i + attempt) % len(alive)]
+    为什么不是「总线程池 + 轮转选节点」（2026-12-01 评审）：总槽数 = Σfree 只限总量，
+    free=1 的节点仍可能一次拿到 slots/节点数 条任务，把 rollout 的算力抢走。
+    共享队列让每台节点的在飞数**严格 ≤ 它的 free**；某节点慢/挂也不会堵住别的节点。
+
+    预算/终止（同一次评审）：整批受 `spec.budget_sec` 约束（超时即收口、不判决）；
+    `FATAL_TASK_HTTP`（400/401/403）是协议错，立即停派（重试只会把同一个错打满 700 次）。
+    """
+    n = len(tasks)
+    results: list[dict | None] = [None] * n
+    attempts = [0] * n
+    pending: queue.Queue[int] = queue.Queue()
+    for i in range(n):
+        pending.put(i)
+    left = [n]
+    left_lock = threading.Lock()
+    abort = threading.Event()
+    repost_lock = threading.Lock()
+    reposted: set[str] = set()
+
+    def _gate_settle(i: int) -> None:
+        with left_lock:
+            left[0] -= 1
+
+    def _settled() -> bool:
+        with left_lock:
+            return left[0] <= 0
+
+    def _repost_once(node: dict) -> None:
+        """409 只重发**该节点**一次：每行都全池重发 = 一次节点重启打出几百次权重 POST。"""
+        nid = node_id(node)
+        with repost_lock:
+            if nid in reposted:
+                return
+            reposted.add(nid)
+        post_layers([node], spec)
+
+    total_slots = max(1, sum(free for _nd, free in pool))
+    with runtime.Runtime(scope="gate-ol-cluster", workers=total_slots) as rt:
+        started = rt.monotonic()
+        deadline = started + spec.budget_sec
+
+        def _gate_try_row(node: dict, i: int) -> bool:
+            """跑一次；True = 已结算（成功/放弃），False = 回队换节点。"""
+            if abort.is_set():
+                _gate_settle(i)
+                return True
+            stage, seed, stage_json = tasks[i]
+            remain = deadline - rt.monotonic()
+            if remain <= 0:
+                if not abort.is_set():
+                    abort.set()
+                    with left_lock:
+                        done = n - left[0]
+                    spec.log(
+                        f"[gate-ol] cluster budget {spec.budget_sec:.0f}s exhausted — "
+                        f"abort（{done}/{n} settled）"
+                    )
+                _gate_settle(i)
+                return True
+            attempt_spec = replace(spec, timeout_sec=max(1.0, min(spec.timeout_sec, remain)))
             try:
-                return i, fetch_row(node, spec, stage=stage, seed=seed, stage_json=stage_json)
+                results[i] = fetch_row(
+                    node, attempt_spec, stage=stage, seed=seed, stage_json=stage_json
+                )
             except distribution.DistError as e:
-                last = e
+                attempts[i] += 1
+                if e.status in distribution.FATAL_TASK_HTTP:
+                    if not abort.is_set():
+                        abort.set()
+                        spec.log(
+                            f"[gate-ol] s{stage}/seed{seed} node={node_id(node)}: "
+                            f"fatal {e.status} {str(e.reason)[:120]} — 停止派发（协议错不重试）"
+                        )
+                    _gate_settle(i)
+                    return True
                 if e.status == 409:
-                    # 节点桶被清/换课：重发两层一次，再试。
-                    with repost_lock:
-                        post_layers(alive, spec)
+                    _repost_once(node)
                 spec.log(
-                    f"[gate-ol] s{stage}/seed{seed} node={node_id(node)} attempt{attempt + 1}: "
-                    f"{e.status} {str(e.reason)[:160]}"
+                    f"[gate-ol] s{stage}/seed{seed} node={node_id(node)} "
+                    f"attempt{attempts[i]}: {e.status} {str(e.reason)[:160]}"
                 )
             except (ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
-                last = e
+                attempts[i] += 1
                 spec.log(
-                    f"[gate-ol] s{stage}/seed{seed} node={node_id(node)} attempt{attempt + 1}: "
-                    f"bad row {e!r}"
+                    f"[gate-ol] s{stage}/seed{seed} node={node_id(node)} "
+                    f"attempt{attempts[i]}: bad row {e!r}"
                 )
-        spec.log(f"[gate-ol] s{stage}/seed{seed}: gave up（{last!r}）")
-        return i, None
+            else:
+                _gate_settle(i)
+                return True
+            if attempts[i] >= 3:
+                spec.log(f"[gate-ol] s{stage}/seed{seed}: gave up after {attempts[i]} attempts")
+                _gate_settle(i)
+                return True
+            pending.put(i)
+            return False
 
-    workers = max(1, min(slots, len(tasks)))
-    with runtime.Runtime(scope="gate-ol-cluster", workers=workers) as rt:
-        started = rt.monotonic()
-        pairs = rt.map(_work, range(len(tasks)))
+        def _consume(node: dict) -> None:
+            while not abort.is_set() and not _settled():
+                try:
+                    i = pending.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if _settled() or abort.is_set():
+                    return
+                _gate_try_row(node, i)
+
+        assignments = [nd for nd, free in pool for _ in range(max(1, free))]
+        rt.map(_consume, assignments, workers=max(1, len(assignments)))
         elapsed = rt.monotonic() - started
-    for i, row in pairs:
-        results[i] = row
     return results, round(elapsed, 1)
 
 
@@ -498,9 +591,13 @@ def _aggregate_rows(
     stats = paired_lcb_pp(diffs)
     only_exec = sum(1 for r in rows if won(r, "exec") and not won(r, "low"))
     only_low = sum(1 for r in rows if won(r, "low") and not won(r, "exec"))
-    low_rate = low_wins / len(rows)
-    exec_rate = exec_wins / len(rows)
-    p = mcnemar_exact(only_exec, only_low)
+    # 与 TS `summary.json` 同精度（本机腿读的是那份的 toFixed 值）：LCB/胜率在
+    # ±0.005pp 附近时，两条腿的 `decide()` 才不会给出相反判决（2026-12-01 评审）。
+    low_rate = round(low_wins / len(rows), 4)
+    exec_rate = round(exec_wins / len(rows), 4)
+    delta_pp = round(stats["meanPp"], 2)
+    lcb_pp = round(stats["lcbPp"], 2)
+    p = round(mcnemar_exact(only_exec, only_low), 6)
     wver = spec.low_wver[:16]
     game_rows = tuple(
         eval_row_of(
@@ -522,11 +619,11 @@ def _aggregate_rows(
         "lowWins": low_wins,
         "execWinRate": exec_rate,
         "lowWinRate": low_rate,
-        "deltaPp": round(stats["meanPp"], 2),
-        "pairedDiffPp": round(stats["meanPp"], 2),
+        "deltaPp": delta_pp,
+        "pairedDiffPp": delta_pp,
         "pairedSePp": round(stats["sePp"], 2),
-        "lcbPp": round(stats["lcbPp"], 2),
-        "mcnemarP": round(p, 6),
+        "lcbPp": lcb_pp,
+        "mcnemarP": p,
         "elapsedSec": elapsed,
         "wver": wver,
         "option_wver": spec.option_wver,
@@ -537,7 +634,7 @@ def _aggregate_rows(
         spec.log(f"[gate-ol] audit write failed: {e!r}")
     spec.log(
         f"[gate-ol] cluster done: low {low_wins}/{len(rows)} exec {exec_wins}/{len(rows)} "
-        f"Δ={stats['meanPp']:+.2f}pp LCB={stats['lcbPp']:+.2f}pp p={p:.4f} ({elapsed}s)"
+        f"Δ={delta_pp:+.2f}pp LCB={lcb_pp:+.2f}pp p={p:.4f} ({elapsed}s)"
     )
     return GateOutcome(
         it=spec.it,
@@ -546,8 +643,8 @@ def _aggregate_rows(
         low_wins=low_wins,
         low_win_rate=low_rate,
         exec_win_rate=exec_rate,
-        delta_pp=stats["meanPp"],
-        lcb_pp=stats["lcbPp"],
+        delta_pp=delta_pp,
+        lcb_pp=lcb_pp,
         mcnemar_p=p,
         sec=elapsed,
         wver=wver,
@@ -586,21 +683,23 @@ def run_cluster(
         spec.log("[gate-ol] no free eval slots （rollout 占满）— local fallback")
         return None
     nodes = [nd for nd, _p, _s in pool]
-    slots = sum(free for _nd, _p, free in pool)
     alive = post_fn(nodes, spec)
     if not alive:
         spec.log("[gate-ol] weights not ready on any node — local fallback")
         return None
+    alive_ids = {node_id(nd) for nd in alive}
+    sched = [(nd, free) for nd, _p, free in pool if node_id(nd) in alive_ids]
+    slots = sum(free for _nd, free in sched)
     spec.log(
         f"[gate-ol] cluster {spec.kind} it{spec.it}: {expected} rows ×2 arms, "
-        f"nodes={len(alive)} slots={min(slots, expected)}"
+        f"nodes={len(sched)} slots={min(slots, expected)} budget={spec.budget_sec:.0f}s"
     )
     tasks = [
         (stage, spec.seed0 + g, spec.stage_jsons[i])
         for i, stage in enumerate(spec.stages)
         for g in range(spec.games_per_stage)
     ]
-    results, elapsed = _fetch_rows(spec, alive, tasks, slots, fetch_fn, post_fn)
+    results, elapsed = _fetch_rows(spec, sched, tasks, fetch_fn, post_fn)
     rows = [r for r in results if r is not None]
     if len(rows) != expected:
         spec.log(f"[gate-ol] cluster missing rows: {len(rows)}/{expected} —— 不判决")

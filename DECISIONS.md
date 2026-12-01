@@ -12138,3 +12138,19 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `test_dist_common_poll.py`（`optionWver` 轮询参数）、`option-low-gate-exporter` /
   `option-low-gate-args`；导出器实跑一局两臂 + BCV2 解码通过。
 
+
+## §2026-12-01-p4c-option-low-g3-cluster-eval-review-fix（G3 集群评估评审修正：argv 公共尾 / self codeHash / 总预算 / 每节点槽位 / 统计舍入）
+
+- **触发**：`e3255b95` 落地后的评审（2026-12-01）：eval-gate 节点腿 argv 漏拼公共尾，每个任务
+  在导出器 `--wver required` 处 exit 2 ⇒ 集群 gate 永远静默回退本机（本机腿掩盖了故障）。
+- **修正**：① `sampler-agent` 把公共尾抽成 `sampleTailArgs`，eval-gate 走完整 argv 纯函数
+  `optionLowGateFullArgs`（回归用例钉 `--pack/--wver/--out`）；② 参考 codeHash 改回
+  `codehash_ref.reference_code_hash`（self 自报，与 rollout/eval 同口径——`compute_code_hash`
+  在脏工作区会把全池判 stale）；③ 集群腿加整批 `budget_sec`（哨兵 900s / 全量 3600s，超时收口
+  不判决），`FATAL_TASK_HTTP`（400/401/403）立即停派、不按行重试；④ 派发改为「共享队列 +
+  每节点 free 个消费者」，在飞数严格 ≤ `eval_slot_cap`，某节点慢/挂不堵别的节点；⑤ 409 只对
+  该节点重发一次（不再每行全池重发 = 权重风暴）；⑥ 集群统计按 TS `summary.json` 精度落账
+  （胜率 4 位 / LCB、Δ 2 位），两条腿的 `decide()` 不分叉。
+- **回归**：`tests/agent/option-low-gate-args.test.ts`（完整 argv）、
+  `nn-training/tests/worker/test_option_low_gate.py`（self-codeHash / fatal-400 / budget=0）；
+  既有统计/聚合用例不变。
