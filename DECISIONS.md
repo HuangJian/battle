@@ -11923,3 +11923,25 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **代价/边界**：旧 replay 语料若含「玩家拒转开火」帧将不再逐 tick 复现（frame schema 未变，但引擎语义变了）⇒ 新旧引擎的 replay 语料/历史评估读数不可混用；per-tick 与 intent/hier-option 的历史胜率需按新纪元重测。
 - **被否决**：① 只改 wrapper（人类仍白耗一发）；② 同时抑制敌方侧射（改难度，属任务侧）；③ 保留旧行为（7.7pp 白白丢掉）。
 - **回滚**：还原 `tryFire` 的 `if (!turnAccepted && tank.isPlayer) return` 与三处金标即可；God-AI freeze 无需回滚。
+
+## §2026-12-01-p4c-option-low-it1-collapse-lr1e5（it1 把低层头练崩 → 新实验 lr 1e-5；G3 重跑）
+
+- **决定**：`hier-option-low` 的 it1 更新判定失败，不再续跑；新开课程 `hier-option-low-lr1e5`
+  （唯一改动 `lr: 1e-4 → 1e-5`，α=0.5 / epochs=4 / mb=1024 / 奖励 / 语料口径全部不变），
+  从 warmstart（`tmp/option-low-warm/weights.json`，low_head 零初始化）重新起跑。旧课停课、
+  it1 权重归档 `nn-training/weights/hier-option-low/hier-option-low.it1.20261201-131056.json`，
+  it1/it2 坏语料已删（可由 warmstart 重采）。
+- **证据（2026-12-01）**：it1 PPO（aistudio-c，330185 samples / 4 epoch）`kl=0.0722`
+  （target_kl=0.02 的 3.6 倍，`early_stopped=true`）；随后 it2 rollout winRate 61.4% → **24.3%**；
+  140 局同 `(stage,seed)` 配对 exec **57.86%** vs low **16.43%**（**−41.43pp**，McNemar p≈0）；
+  shots 73.9 vs 56.2、kills 10.86 vs 16.26。权重核对：`low_head` 范数 0→1.29（absmax 0.042），
+  主干各参数变化 ≤0.6% ⇒ 崩在头，不在主干。
+- **归因**：Adam lr=1e-4 × 323 chunk ⇒ 单参数累计步进 ≈0.03；一个 epoch 内 KL 冲到目标 3.6 倍
+  才 early stop；α=0.5 把一半概率质量交给已偏移的头 ⇒ 行为立刻崩（多开枪、少击杀）。
+- **被否决**：① 继续从 it1/it2 续跑（语料是坏策略采的，会复合污染）；② 只改 epochs=2
+  （用户选定先单变量降 lr）；③ 同时改 α（会把两个变量混在一次实验里）；④ 冻结主干只训头
+  （实测主干只动 ≤0.6%，不是本轮崩因）。
+- **边界/纪律**：这是训练侧修正（不动命数/敌数/关卡/难度）；新课程名 + 新 out/traj（§15.5），
+  旧课账本只增不改；G3 判据不变（700 局配对 vs v6-contract，LCB>0）。全文 →
+  `docs/nn/experiments.md §187`。
+

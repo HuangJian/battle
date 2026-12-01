@@ -7,6 +7,32 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §187 P′-4c G3 it1：低层头一次更新练崩（−41pp）→ 新实验 `hier-option-low-lr1e5`（2026-12-01）
+
+**结论**：`hier-option-low` it1 的 PPO 更新把策略练崩，判失败；换新课程 `hier-option-low-lr1e5`
+（唯一改动 `lr 1e-4 → 1e-5`），从 warmstart 重新起跑。旧课 it1 权重归档留证，坏语料删除。
+
+**证据链**
+
+| 读数 | 值 |
+|---|---|
+| it1 PPO（aistudio-c，330185 samples / 4 epoch） | `kl=0.0722`（target_kl=0.02 ×3.6，`early_stopped=true`）、entropy=0.4266、clip_fraction=0 |
+| it2 rollout（it1 权重，不同 seed） | winRate **24.3%**（it1 语料时 61.4%） |
+| 140 局同 `(stage,seed)` 配对（it1 权重，α=0.5） | exec **57.86%** vs low **16.43%**，**−41.43pp**，McNemar p≈0 |
+| 行为画像 | shots 73.9 vs 56.2（+31%）、kills 10.86 vs 16.26（−33%）、ticks 4207 vs 4084 |
+| 权重变化 | `low_head` 范数 0 → **1.29**（absmax 0.042）；主干参数变化 ≤0.6% |
+
+**归因**：Adam lr=1e-4 × 323 chunk ⇒ 单参数累计步进 ≈0.03；一个 epoch 内 KL 冲到目标 3.6 倍
+才 early stop。α=0.5 让一半概率质量交给已偏移的头，执行器行为被覆盖（多开枪少击杀）。
+主干几乎没动 ⇒ 问题在头与更新幅度，不在 warmstart 特征。
+
+**处置**：新课程 `hier-option-low-lr1e5`（新 out/traj，§15.5）；`epochs=4 / mb=1024 / α=0.5 /
+奖励 / 语料口径`全不变（单变量）；G3 判据不变（700 局配对 vs v6-contract，LCB>0）。
+被否决：续跑坏语料（复合污染）、同时改 α、先冻结主干（主干不是崩因）。决策 →
+DECISIONS §2026-12-01-p4c-option-low-it1-collapse-lr1e5。
+
+---
+
 ## §186 P′-4c G3 开跑现场四修：本机 rollout / 行宽字段名 / reward-only 语料 / traj 对齐（2026-12-01）
 
 **背景**：§185 把链路接通后，`hier-option-low` 实际开课连撞四道墙；全部修完 PPO 才真正开跑

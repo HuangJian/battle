@@ -1,0 +1,90 @@
+// 课程 hier-option-low-lr1e5 — P′-4c option-conditioned 低层 head（G3 重跑，2026-12-01）
+// ═══════════════════════════════════════════════════════════════════════════
+// 与 `hier-option-low` 的**唯一**差异：lr 1e-4 → 1e-5。
+//
+// 为什么重跑（2026-12-01 it1 现场，全文 → docs/nn/experiments.md §186/§187）：
+//   原课 it1 在远端 GPU（aistudio-c）完成一次 PPO（330185 samples / 4 epoch）后，
+//   kl=0.0722（target_kl=0.02 的 3.6 倍，early_stopped=true）；随后 it2 的 rollout
+//   winRate 从 61.4% 掉到 24.3%，140 局同 (stage,seed) 配对 exec 57.86% vs low 16.43%
+//   （−41.43pp，p≈0）⇒ 低层头把执行器行为练崩。权重核对：low_head 范数 0→1.29，
+//   主干各参数变化 ≤0.6% ⇒ 崩在头、不在主干；Adam lr=1e-4 × 323 chunk 的累计步进
+//   ≈0.03 是量级解释。按训练侧单变量修正：**只降 lr**，α=0.5 / epochs=4 / mb=1024 不变。
+//
+// 本课从 warmstart（low_head 零初始化）重新起跑：it0 行为 = 执行器；G3 判据不变：
+// 700 局配对 vs v6-contract 基线 LCB>0（tools/sim/eval-option-low-gate.ts）。
+// 旧课 `hier-option-low` 的 it1 权重保留归档作证据，本课不续用它。
+{
+  "version": 5,
+  "name": "hier-option-low-lr1e5",
+  "mode": "option-low",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 采样面（上层 option 策略冻结；低层 head 从这里开始学）。
+  "seed_rotate": 2,
+
+  // 起点：per-tick StudentNet 的 warmstart（low_head 零初始化 / value 列拷贝）。
+  "bc": "tmp/option-low-warm/weights.json",
+  // 上层 option 策略（冻结）：决定每 tick 的 option 槽与执行器动作。
+  "option_weights": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+
+  // 预算：iters=0 = 无限（靠 max_hours / 控制台停课）。
+  "iters": 0,
+  "max_hours": 48.0,
+  // ★ 唯一改动：1e-4 → 1e-5（it1 崩因是累计步进过大，见文件头）。
+  "lr": 0.00001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+
+  // G3 的干净门是 700 局配对（eval-option-low-gate.ts），不在环路里跑 m1 评估。
+  "eval_every": 0,
+
+  "reward": {
+    "formula": [
+      "wKill*kills",
+      "+ wHit*enemyHits",
+      "+ wPickup*min(powerUpsCollected, pickupCap)",
+      "+ wWin*where(clearTick>=0, 1, 0)",
+      "+ wWallKeep*baseWallIntact",
+      "- wPressInt*min(pressExcessCap, max(0, basePressureSum - pressFree*basePressureSamples))",
+      "- wDmg*playerDamageTaken",
+      "- wDeath*playerDeaths",
+      "- wStuck*min(max(0, stuckTicks - stuckFree), stuckCap)",
+      "+ wExplore*min(exploreCap, cellsVisited)",
+    ],
+    "params": {
+      "wKill": 15.0,
+      "wHit": 2.5,
+      "wPickup": 4.0,
+      "pickupCap": 6.0,
+      "wWin": 80.0,
+      "wWallKeep": 26.0,
+      "wPressInt": 1.2,
+      "pressFree": 0.1,
+      "pressExcessCap": 180.0,
+      "wDmg": 0.12,
+      "wDeath": 24.0,
+      "wStuck": 0.08,
+      "stuckFree": 200.0,
+      "stuckCap": 900.0,
+      "wExplore": 0.05,
+      "exploreCap": 220.0,
+    },
+    "terminal": {
+      "timeout": -60.0,
+      "lives_exhausted": -45.0,
+      "base_destroyed": -35.0,
+      "stage_clear": 0.0,
+    },
+    "scheme": "toy",
+  },
+
+  // 产物路径：必须 = `tmp/<课程名>`（hub 课程发现只看目录名 + 开课标记）。
+  "out": "tmp/hier-option-low-lr1e5/weights.json",
+  "traj": "tmp/hier-option-low-lr1e5",
+  "backup_dir": "nn-training/weights/hier-option-low-lr1e5",
+  "backup_prefix": "hier-option-low-lr1e5",
+}
