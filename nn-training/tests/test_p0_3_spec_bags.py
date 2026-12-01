@@ -167,7 +167,18 @@ CASES = [
     (
         ql._rescan_push_weights,
         ql.RescanPushSpec,
-        ("nid", "n", "why", "iter_id", "wver", "weights_bytes", "task_timeout", "wkind"),
+        (
+            "nid",
+            "n",
+            "why",
+            "iter_id",
+            "wver",
+            "weights_bytes",
+            "task_timeout",
+            "wkind",
+            "option_wver",
+            "option_weights_bytes",
+        ),
     ),
     (
         lv._greedy_plan_games,

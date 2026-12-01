@@ -377,7 +377,7 @@ def test_serve_capable_matches_production_script_and_basename() -> None:
 
 
 def test_serve_mode_table_mirrors_the_ts_dispatcher() -> None:
-    """脚本 → mode token 的表：四个导出器都有 token，且与 `common/manifest` 同源。
+    """脚本 → mode token 的表：五个导出器都有 token，且与 `common/manifest` 同源。
 
     值域必须与 `tools/sim/serve-any.ts::SERVE_MODES` 的键集逐字相同（那是协议面，TS 侧有
     `tests/serve-any.test.ts` 对拍）；这里钉 Python 侧真的拿着同一份表，并真的把它送进 worker
@@ -390,6 +390,7 @@ def test_serve_mode_table_mirrors_the_ts_dispatcher() -> None:
         "tools/sim/export-eval-game.ts": "eval",
         "tools/sim/export-goal-rollout.ts": "goal",
         "tools/sim/export-intent-rollout.ts": "intent",
+        "tools/sim/export-option-low-rollout.ts": "option-low",
     }
     assert serve_mode_for("tools/sim/export-eval-game.ts") == "eval"
     assert serve_mode_for("./tools/sim/export-eval-game.ts") == "eval"  # 前导 ./

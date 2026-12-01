@@ -7,6 +7,117 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §191 P′-4c option-low P6：长驻池 + 内存打包（2026-12-01）
+
+**结论**：option-low 进长驻池（`serve-any` mode token + `PERSIST_MODE_BY_ENTRY` + node bundle
+白名单 + Python `SERVE_MODE_BY_SCRIPT` 镜像）；导出器补 `--serve`（`runServe(main)`），否则池
+worker 跑一局就退。`--pack-memory` 与落盘共用 `optionLowShardFiles` 这一份序列化源，内存路径
+不写 shard 目录。
+
+**实测**（1200 tick、replay、8 并发）：单进程 entries 0.6MB / RSS 105–112MB；8 进程总 RSS
+**863.6MB**、pack 合计 240KB；`serve-any --serve` 单行 `option-low` 实跑 `__SERVE_OK__`。
+据此 agent 只在 `corpusFmt=replay` 时默认传 `--pack-memory`；full 档 obs 每 tick 51KB，
+仍从盘读，避免 8 槽把节点内存顶穿。
+
+**边界**：本地 Python 池准入（`serve_pool.SERVE_CAPABLE_SCRIPTS`）未动，本机腿仍逐局 spawn；
+`persist-pool.ts` / `rollout-runner.ts` 已入 codehash（池分派与引擎选择改变采样路径）。
+
+**门禁**：`bun run check` **3015 pass / 12 skip / 0 fail**、`bun run build` 绿；
+`nn-python-gate`（6 worker）**7462 passed / 13 skipped** 绿。决策 →
+DECISIONS §2026-12-01-p4c-option-low-p6。
+
+---
+
+## §190 P′-4c option-low rollout 上集群：两层权重 + BCV2 `--pack`（2026-12-01）
+
+**结论**：`mode=option-low` 的 rollout 从「整轮本机」改为走 sampler-agent 节点池。节点任务带两层权重
+（低层 `kind=option-low` + 冻结上层 `kind=option`），导出器产 BCV2 `--pack`；没升级的 agent 由
+`optionLowRolloutSupport` 能力位 fail-closed 挡掉，全池缺位才回本机并打
+`[dist] option-low: no capable node — local-only round`（不再静默）。
+
+**两层的就绪语义**：`reuse` = 两层都 reuse；need 拆 `need_low`/`need_opt`；`_push_need` 先 POST 冻结层
+（不挂 `on_alive`）、再 POST 训练头层（挂 `on_alive`）⇒ 不会出现「低层 reuse、option need」的节点
+提前孵化后 409。rescan 同一顺序，两层都成功才补孵。
+
+**错配防线**：`option_wver` 同时进 URL、taskKey 尾缀 `:ow<16>`、单局 manifest；trainer `_execute`
+fetch 后逐字比对 manifest（缺字段即拒收）。`latestWeightsOfKind` 不用于该层。冻结 `option_weights`
+只读，delta 容器直接拒（不就地整份化）。
+
+**本机/节点 flag 同形**：`--target-mode`/`--replan` 对 option-low 也拼（漏拼 = 本机 defense、节点
+nearest 的混语料）；`--pack-memory` 接受但不启用（本阶段从盘读 shard，单局可达百 MB）。
+
+**被否决**：复用 `intent` 桶、`ensure_standard_weights` 就地整份化冻结件、两层各自 `on_alive`、
+顺手做 `--code-sha` 校验。
+
+**门禁**：`bun run check` **3014 pass / 12 skip / 0 fail**；`nn-python-gate`（`NN_GATE_NPROC=6`）
+**7460 passed / 13 skipped** 绿。真机验收（节点升级、70 shard、本机 vs 节点 npy 逐字节）留 P5，
+由用户重启节点后执行。决策 → DECISIONS §2026-12-01-p4c-option-low-cluster-rollout。
+
+---
+
+## §191 P′-4c option-low 熵坍塌：ENT_COEF 0.08 把低层头推向均匀（2026-12-01）
+
+**结论**：两门 lr=1e-5 的课都在 4–8 轮内坍塌，根因不是 lr，而是 option-low 的熵奖励
+`ENT_COEF=0.08`（抄自 intent；per-tick 只有 0.01）。双端改为 **0.0**。
+
+**证据（70 局/轮，winRate SE≈5.5pp）**
+
+| it | A `lr1e5` | B `lr1e5b` | A μ 熵 | B μ 熵 |
+|---|---|---|---|---|
+| 1 | 55.7% | 57.1% | 0.07 | 0.08 |
+| 2 | 54.3% | 64.3% | 0.22 | 0.27 |
+| 3 | 45.7% | 54.3% | 0.49 | 0.59 |
+| 4 | 30.0% | 28.6% | 1.00 | 0.99 |
+| 5 | 24.3% | 30.0% | 1.41 | 1.42 |
+| 6–8 | 12.9 → 4.3 → **1.4%** | — | 1.70 → 1.86 → 1.97 | — |
+
+- B 的 it5「反弹」= +1.4pp ≈ 0.26σ，同轮熵 0.99→1.42、`low_head` 范数继续涨 ⇒ 噪声，不是反转。
+- A it8 标签统计：`low_eq_exec=0.57`、`lp_head_mean=-2.95`（均匀≈-3.18）、61/70 局 base_destroyed
+  —— 已接近「50% 执行器 + 50% 随机」。
+- 权重：`low_head` 范数 0.41→1.50 单调涨；主干只漂 1.1%、`low_value` 几乎不动 ⇒ 崩在头。
+- 两腿用不同 `paired_rotate_seed`（A jitter / B 20261202）却同向坍塌 ⇒ 系统性力。
+
+**机制**：行为分布 μ=(1−α)·onehot(a_exec)+α·π_head，α=0.5。头初始化 = ε 先验（熵≈0.07），
+μ 熵上限≈2.19；熵奖励 `−ent_coef·H(μ)` 的梯度在近确定分布处最大，把 π_head 单调推向均匀。
+实测 μ 熵呈指数逼近上限（每轮保留 ~0.65 的差值），与 winRate 同步下滑。
+
+**为什么 manifest 的 `ent_coef` 没救**：`remote/train_core.py` 的 option-low 分支走
+`torch_option_low_update`，不吃 `manifest["ent_coef"]`；`OptionLowTrainSpec` 用模块常量 0.08。
+课程顶层 `ent_coef` 在 `course_modes` 里本来就是 dead key。
+
+**处置**：torch `option_low.py` + Paddle `option_low_paddle.py` 双生 `ENT_COEF` → **0.0**，
+测试钉 twin（`test_ppo_option_low.py` / `test_option_low_paddle.py`）。探索改由 μ 的 ε 先验提供
+（~0.5% 偏离样本/轮）。两门旧课已停（A at it8 / B at it5，账本保留）；**重开为
+`hier-option-low-ent0`**（`paired_rotate_seed: 20261203`，新 out/traj/backup，其余逐字相同），
+重启 trainer 后于 20:42 起采样。**旧课不得在重启后恢复**（code.zip 已换语义，§15.5）。
+
+**若熵=0 后头停在先验**（winRate 平在执行器基线 ~55%、头范数不动）：下一步是单独实验
+「小熵（0.002）或更大 ε」，而不是回退 0.08。决策 → DECISIONS §2026-12-01-p4c-option-low-entropy-collapse-ent0。
+
+---
+
+## §189 P′-4c option-low 平行第二腿：`hier-option-low-lr1e5b`（填满 GPU 空闲窗口，2026-12-01）
+
+**结论**：新增一门与 `hier-option-low-lr1e5` 配方逐字相同的平行课，唯一差异 = 独立种子流
+（`paired_rotate_seed: 20261202`）与独立产物路径（out/traj/backup）。共享 trainer 单进程按轮
+推进多门课：主课在本机采样时，第二腿的 PPO job 可被另一张 GPU（或同一 worker 的空窗口）认领。
+
+**为什么不是复刻同一流**：两腿同 `paired_rotate_seed` ⇒ 每轮 `(stage, seed)` 完全相同；
+同 warmstart + 同数据 + 同更新种子 ⇒ 两条腿的权重近似同一条，等于白烧 GPU。独立基址保证
+§15.1 的轮换纪律对两腿各自成立（不与更早轮重复）。
+
+**预注册判决**：两腿都按 G3 判据跑 700 局配对（`eval-option-low-gate.ts`，vs v6-contract
+执行器）；<700 局不得用两腿互比下结论（单腿单检查点差异可达 ~18pp）；两腿同配方 = 2 种子，
+判决看「两腿都 LCB>0」，部署候选取 700 局面板上配对差更大者并记账。
+
+**代价**：本机 rollout 是两腿共享的 CPU 瓶颈 —— 并行会让单轮采样变慢，换来 GPU 排队更满。
+若两腿仍填不满 GPU，下一步才是加第三腿或提高 `seed_rotate`（样本量变化 = 新实验）。
+
+**被否决**：平行腿改 lr/α（未预注册的超参 A/B，混淆 G3）、直接开第三腿（先看两腿稳态）。
+决策 → DECISIONS §2026-12-01-p4c-option-low-parallel-arm。
+
+---
+
 ## §188 P′-4c option-low replay 语料：只传 replay 帧 + 标签，payload 19MB → 4–5MB（2026-12-01）
 
 **结论**：option-low 线接入 `corpus_fmt='replay'`。导出器只落 `replay.json`/`replay_meta.json` +

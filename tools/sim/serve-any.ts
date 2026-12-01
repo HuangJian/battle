@@ -27,6 +27,7 @@ import { main as rolloutMain } from './export-rl-rollout'
 import { main as evalMain } from './export-eval-game'
 import { main as goalMain } from './export-goal-rollout'
 import { main as intentMain } from './export-intent-rollout'
+import { main as optionLowMain } from './export-option-low-rollout'
 
 /** mode token → 导出器 main（= `PERSIST_MODE_BY_ENTRY` 的值域）。 */
 export const SERVE_MODES: Readonly<Record<string, (argv: string[]) => void>> = {
@@ -34,6 +35,7 @@ export const SERVE_MODES: Readonly<Record<string, (argv: string[]) => void>> = {
   eval: evalMain,
   goal: goalMain,
   intent: intentMain,
+  'option-low': optionLowMain,
 }
 
 /** 一条任务行 = `[mode, ...导出器 argv]`。未知/缺失 mode ⇒ 抛（响亮，不许静默兜底）。 */

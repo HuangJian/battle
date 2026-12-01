@@ -53,6 +53,9 @@ FIELDS = frozenset(
         "soft_streak_max",
         "rearm_cap",
         "rearm_warned",
+        # P′-4c（2026-12-01）：第二层（冻结 option 策略）随回场节点一起下发。
+        "option_wver",
+        "option_weights_bytes",
     }
 )
 

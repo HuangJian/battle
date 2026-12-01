@@ -74,6 +74,9 @@ class _Harness:
         self.traj.mkdir()
         self.logs: list[str] = []
         self.refreshed: list[dict] = []
+        #: 两桶 POST 的顺序 + 该时刻已发生的 fetch 次数（“两层就绪才孵化”的判据）。
+        self.post_log: list[tuple[str, int]] = []
+        self.fetch_n = [0]
         self.args = types.SimpleNamespace(
             workers=workers,
             max_ticks=10,
@@ -129,6 +132,7 @@ class _Harness:
         monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
 
         def fake_post(nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None):
+            self.post_log.append((kind, self.fetch_n[0]))
             on_alive = hooks.on_alive if hooks is not None else None
             out = []
             for n in nodes:
@@ -156,7 +160,12 @@ class _Harness:
         pool_halt: bool = False,
     ) -> dict:
         common.distribution.weights_push_cache_reset()
-        self.mp.setattr(common.task_client, "fetch_task", fetch)
+
+        def counted(*a, **k):
+            self.fetch_n[0] += 1
+            return fetch(*a, **k)
+
+        self.mp.setattr(common.task_client, "fetch_task", counted)
         pairs = [(2000, i + 1) for i in range(self.games)]
         return disp.RolloutDispatcher(
             DispatchSpec(
@@ -993,29 +1002,102 @@ def test_fatal_auth_status_also_stops_round(tmp_path, monkeypatch, status) -> No
     assert calls["n"] == 2
 
 
-def test_option_low_routes_local_only(tmp_path, monkeypatch) -> None:
-    """P′-4c option-low：节点腿未接两层权重 ⇒ 整轮本机，向 pool 零派发。
-
-    该导出器要「上层冻结 IntentNet + 低层训练头」两份权重，而 `fetch_task` 一轮只能带
-    一层；`export-option-low-rollout.ts` 也不产 `--pack`。所以本 mode 的 rollout 只能走
-    本机腿（`build_rollout_cmd` 已拼 `--option-weights`）。PPO 不在此列：照旧发布到 hub
-    队列由 worker 认领。
-    """
-    h = _Harness(tmp_path, monkeypatch, games=2)
+def _option_low_harness(h: _Harness) -> None:
+    """option-low 轮的最小前置：课程键 option_weights + 第二份权重文件。"""
     h.args.option_low_rollout = True
+    opt = h.work / "option.json"
+    opt.write_text('{"arch":{"kind":"intent"}}', encoding="utf-8")
+    h.args.option_weights = str(opt)
+
+
+def test_option_low_routes_to_capable_nodes(tmp_path, monkeypatch) -> None:
+    """P′-4c option-low：能力位齐全 ⇒ 两桶 POST，且两层都就绪才孵化。
+
+    判据是行为面：①两桶 kind 顺序 = option → option-low；②option 层 POST 那一刻
+    fetch 还是 0（低层 reuse 的节点不得提前孵化）；③真 fetch 了 2 局；④不进本机腿。
+    """
+    h = _Harness(
+        tmp_path,
+        monkeypatch,
+        games=2,
+        nodes=[_node("n1"), _node("n2")],
+        ping_fn=lambda *a, **k: {**GOOD_PING, "optionLowRolloutSupport": True},
+    )
+    _option_low_harness(h)
+    h.mp.setattr(
+        disp,
+        "run_rollout",
+        lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("capable 节点存在时不得整轮回本机")
+        ),
+    )
+
+    specs: list = []
+
+    def fetch(spec, **_kw):
+        specs.append(spec)
+        m = h.manifest()
+        m["wver"] = spec.wver
+        m["option_wver"] = spec.option_wver
+        return m, {}
+
+    h.run(fetch)
+
+    assert [kind for kind, _ in h.post_log] == ["option", "option-low"], h.post_log
+    assert h.post_log[0][1] == 0, "option 层 POST 前不得孵化任何采样线程"
+    # 竞速副本可能多取一次（同 pair 的 dup 会被 dedup 丢弃），判据是任务真的带了两层。
+    assert len(specs) >= 2, specs
+    assert all(s.kind == "option-low" and s.option_wver for s in specs), specs
+
+
+def test_option_low_no_capable_node_falls_back_loudly(tmp_path, monkeypatch) -> None:
+    """全池缺 optionLowRolloutSupport ⇒ 本机兜底，但日志必须响亮（不静默）。"""
+    h = _Harness(tmp_path, monkeypatch, games=2)
+    _option_low_harness(h)
     seen: dict = {}
 
     def fake_local(bun, rl_path, traj_dir, pairs, args):
         seen["pairs"] = list(pairs)
         return {"games": len(pairs)}
 
-    monkeypatch.setattr(disp, "run_rollout", fake_local)
+    h.mp.setattr(disp, "run_rollout", fake_local)
 
     def fetch(*_a, **_kw):
-        raise AssertionError("option-low 轮不得向 pool 派发（节点腿只有一层权重）")
+        raise AssertionError("无 capable 节点时不得向 pool 派发")
 
     report = h.run(fetch)
 
     assert seen["pairs"] == [(2000, 1), (2000, 2)], seen
     assert report == {"games": 2}
+    assert any(m.startswith("[dist] option-low: no capable node") for m in h.logs), h.logs
+
+
+def test_option_low_option_layer_failure_blocks_spawn(tmp_path, monkeypatch) -> None:
+    """option 层 POST 失败 ⇒ 该节点本轮不孵化（低层即使就绪也不够）。"""
+    h = _Harness(
+        tmp_path,
+        monkeypatch,
+        games=1,
+        ping_fn=lambda *a, **k: {**GOOD_PING, "optionLowRolloutSupport": True},
+    )
+    _option_low_harness(h)
+    h.cfg["policy"]["queueWindowSec"] = 0.3
+    # 关 rescan：否则 0.05s 后它会把“未孵化”节点当新节点重新握手（那条腿有自己的两层
+    # POST 语义，本用例只钉 _push_need 的阻断）。
+    h.cfg["policy"]["recoverPingSec"] = 0
+
+    def fake_post(nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None):
+        h.post_log.append((kind, h.fetch_n[0]))
+        return [] if kind == "option" else list(nodes)
+
+    h.mp.setattr(common.weights_client, "post_weights_parallel", fake_post)
+
+    def fetch(*_a, **_kw):
+        raise AssertionError("缺 option 层的节点不得孵化")
+
+    report = h.run(fetch)
+
+    assert [kind for kind, _ in h.post_log] == ["option"], h.post_log
+    assert h.fetch_n[0] == 0, (h.logs, h.post_log)
+    assert report["missing"] == [[2000, 1]]
 

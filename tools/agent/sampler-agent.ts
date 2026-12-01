@@ -1606,6 +1606,31 @@ export function courseFpArgs(courseFp: string, isGoalRollout: boolean): string[]
   return courseFp && !isGoalRollout ? ['--course-fp', courseFp] : []
 }
 
+/** P′-4c 集群 rollout：第二层（冻结 option 策略）的权重桶引用。 */
+export interface OptionLayer {
+  kind: string
+  wver: string
+}
+
+/**
+ * option-low 导出器的专属 argv（纯函数，单测直接对拍）。
+ *
+ * 这些参数必须与本机腿 `nn-training/worker/cmd.py::_option_low_cmd` 同形——
+ * `--target-mode`/`--replan` 漏拼不会报错，只会让节点静默跑 nearest/默认 cadence。
+ */
+export function optionLowRolloutArgs(input: {
+  optionWeights: string
+  optionWver: string
+  replan: number
+  targetMode: string
+}): string[] {
+  const out = ['--option-weights', input.optionWeights]
+  if (input.optionWver) out.push('--option-wver', input.optionWver)
+  if (input.replan > 0) out.push('--replan', String(input.replan))
+  if (input.targetMode === 'defense') out.push('--target-mode', 'defense')
+  return out
+}
+
 async function runGame(
   stage: number,
   seed: number,
@@ -1661,6 +1686,9 @@ async function runGame(
   // intent target 规则（2026-11-29）：只有 defense 追加 `--target-mode defense`；
   // 仅 intent rollout 消费（eval/其他 kind 在 /v1/task 已拒）。空串 = nearest 旧行为。
   targetMode = '',
+  // P′-4c 集群 rollout：kind=option-low 时第二层（冻结 option 策略）的桶引用。
+  // 收成一个对象（不再加两个位置参数）：本函数已有 30+ 位置参数，漏传一格是静默的。
+  optionLayer: OptionLayer | null = null,
 ): Promise<Buffer> {
   if (signal?.aborted) throw new Error('task cancelled')
   // 多桶：按 (course, kind, wver) 精确取——同节点可同时服务多个课程/权重的训练流。
@@ -1681,6 +1709,20 @@ async function runGame(
   // BC（2026-09-13）：mode='bc' → export-godai-bc.ts（God-AI 单局 → BCV2 npy shard）。
   const isEval = mode === 'eval'
   const isIntentRollout = kind === 'intent' && !isEval
+  // P′-4c 集群 rollout：两层权重 + 独立导出器（单层导出器会静默丢 --option-weights）。
+  const isOptionLow = kind === 'option-low' && !isEval
+  if (isOptionLow && !optionLayer?.wver) {
+    throw new Error('option-low task missing optionWver (两层权重缺上层策略 sha)')
+  }
+  const optionWs = isOptionLow
+    ? weightsOf(optionLayer!.kind || 'option', optionLayer!.wver, course)
+    : null
+  if (isOptionLow && !optionWs) {
+    throw new Error(
+      `no weights cached for kind=${optionLayer!.kind || 'option'} ` +
+        `wver=${optionLayer!.wver.slice(0, 12)}…（上层冻结 option 策略）`,
+    )
+  }
   // T7.2：kind='goal' 且 mode='rollout' → export-goal-rollout.ts（goal 承诺步采样）。
   // 心跳承诺期经 URL 参数 heartbeat 透传（缺省 240）；--coarse 由 URL 参数 goalCoarse=1。
   const isGoalRollout = kind === 'goal' && !isEval
@@ -1699,7 +1741,9 @@ async function runGame(
           ? 'tools/sim/export-goal-rollout.ts'
           : isIntentRollout
             ? 'tools/sim/export-intent-rollout.ts'
-            : 'tools/sim/export-rl-rollout.ts'
+            : isOptionLow
+              ? 'tools/sim/export-option-low-rollout.ts'
+              : 'tools/sim/export-rl-rollout.ts'
     const packFile = path.join(gameDir, '_result.pack')
     const scriptName = isEval
       ? 'export-eval-game'
@@ -1709,7 +1753,9 @@ async function runGame(
           ? 'export-goal-rollout'
           : isIntentRollout
             ? 'export-intent-rollout'
-            : 'export-rl-rollout'
+            : isOptionLow
+              ? 'export-option-low-rollout'
+              : 'export-rl-rollout'
     const runner = rolloutRunner()
     const nodeLabel = `${runner.engine}-${process.pid}`
     let args: string[]
@@ -1805,6 +1851,18 @@ async function runGame(
           }
           // goal-nn 卡 A3：dodge 模式覆盖（''=不传，导出器按 stage 解析默认）。
           if (dodge) args.push('--dodge', dodge)
+          // P′-4c：第二层权重 + 与 intent 同规的 target/replan（漏拼会静默跑
+          // nearest / 默认 replan，本机与节点产出不同语料）。
+          if (isOptionLow) {
+            args.push(
+              ...optionLowRolloutArgs({
+                optionWeights: optionWs!.file,
+                optionWver: optionLayer!.wver,
+                replan,
+                targetMode,
+              }),
+            )
+          }
           // D14：语料血缘 course_fp 进 shard manifest（intent exporter 也认该参数；
           // 漏传 ⇒ 发布端 D14 全剔 ⇒ 空 payload abort）。
           args.push(...courseFpArgs(courseFp, isGoalRollout))
@@ -1823,7 +1881,9 @@ async function runGame(
         // 拼装与仿真并行，不再阻塞 agent 主线程（8 workers 串行打包曾是吞吐瓶颈）。
         '--pack',
         packFile,
-        '--pack-memory',
+        // option-low 内存路径只在 replay 档启用（实测 1200 tick、8 并发 ≈ 110MB/进程）；
+        // full 档 obs 每 tick 51KB，仍从盘读，避免 8 槽把节点内存顶穿。
+        ...(isOptionLow && corpusFmt !== 'replay' ? [] : ['--pack-memory']),
       )
     }
     // 服务时长由导出器在子进程内一次写进容器 manifest：agent 侧不再为了改这一个
@@ -2049,6 +2109,9 @@ export function taskKey(
   // intent target 规则：defense 与 nearest 是不同局，仅激活时进 `:tmdefense`
   // （旧键逐字节不变；Python `common.task_key` 同配方）。
   tm = '',
+  // P′-4c 集群 rollout：同一低层头配不同冻结 option 策略是不同局，仅非空时进
+  // `:ow<16>`（键尾最后一段；Python `common.task_key` 同配方）。
+  ow = '',
 ): string {
   let base: string
   if (sjHash && courseFp)
@@ -2056,7 +2119,7 @@ export function taskKey(
   else if (sjHash) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:${sjHash}`
   else if (courseFp) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:c${courseFp.slice(0, 16)}`
   else base = `${iterId}:${mode}:${kind}:${stage}:${seed}`
-  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}`
+  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}${ow ? `:ow${ow.slice(0, 16)}` : ''}`
 }
 
 function beginTask(
@@ -2103,6 +2166,8 @@ function beginTask(
   corpusFmt: 'full' | 'replay' = 'full',
   // intent target 规则（仅 defense 拼 flag；空串 = nearest 旧行为）。
   targetMode = '',
+  // P′-4c 集群 rollout：第二层（冻结 option 策略）的桶；null = 单层任务。
+  optionLayer: OptionLayer | null = null,
 ): void {
   const task = newInflightTask(stage, seed)
   inflight.set(key, task)
@@ -2140,6 +2205,7 @@ function beginTask(
     task.signal,
     task.startedAt,
     targetMode,
+    optionLayer,
   )
     .then((buf) => {
       serveResult(key, buf)
@@ -2471,8 +2537,23 @@ async function handle(req: Request): Promise<Response> {
     // v5 多课程：课程名从任务 URL 来（训练侧按课程下发），权重按 (course, kind) 取桶。
     // 缺省空串 = 旧单课程桶（旧训练侧不传 → 行为与改造前一致）。
     const course = url.searchParams.get('course') ?? ''
+    // P′-4c 集群 rollout：第二层（冻结 option 策略）按 (course, optionKind) 取桶。
+    // fail-closed：kind=option-low 缺 optionWver 直接 400（绝不单层静默跑）。
+    const optionWver = url.searchParams.get('optionWver') ?? ''
+    const optionKind = url.searchParams.get('optionKind') ?? 'option'
+    if (kind === 'option-low' && !optionWver)
+      return jsonResponse({ error: 'option-low requires optionWver' }, 400)
+    if (kind === 'option-low' && !optionKind)
+      return jsonResponse({ error: 'option-low requires optionKind' }, 400)
     const ws = isBcLegacy ? null : weightsOf(kind, wver, course)
     if (!ws && !isBcLegacy) return jsonResponse({ error: 'wver not cached here' }, 409)
+    if (kind === 'option-low' && !weightsOf(optionKind, optionWver, course))
+      return jsonResponse(
+        {
+          error: `option weights not cached here (kind=${optionKind} wver=${optionWver.slice(0, 12)}…)`,
+        },
+        409,
+      )
     // M1d：课程自定义关参数（仅 per-tick rollout 消费；eval/其它 kind 忽略）。
     const stageJson = url.searchParams.get('stageJson') ?? ''
     const livesOverride = url.searchParams.get('livesOverride') ?? ''
@@ -2506,12 +2587,15 @@ async function handle(req: Request): Promise<Response> {
     const targetMode = tmRaw === 'defense' ? 'defense' : ''
     if (
       targetMode &&
-      !((mode !== 'eval' && kind === 'intent') || (mode === 'eval' && policy === 'hier-option'))
+      !(
+        (mode !== 'eval' && (kind === 'intent' || kind === 'option-low')) ||
+        (mode === 'eval' && policy === 'hier-option')
+      )
     )
       return jsonResponse(
         {
           error:
-            'targetMode=defense 只支持 mode=rollout & kind=intent（或 mode=eval & policy=hier-option）',
+            'targetMode=defense 只支持 mode=rollout & kind=intent|option-low（或 mode=eval & policy=hier-option）',
         },
         400,
       )
@@ -2577,6 +2661,7 @@ async function handle(req: Request): Promise<Response> {
       openingConnect ? '1' : '',
       corpusFmt === 'replay' ? 'replay' : '',
       targetMode,
+      optionWver,
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -2634,6 +2719,7 @@ async function handle(req: Request): Promise<Response> {
         labelMode,
         corpusFmt,
         targetMode,
+        optionWver ? { kind: optionKind, wver: optionWver } : null,
       )
       return jsonResponse({ status: 'accepted', token: key }, 202)
     }
@@ -2689,6 +2775,7 @@ async function handle(req: Request): Promise<Response> {
           task.signal,
           task.startedAt,
           targetMode,
+          optionWver ? { kind: optionKind, wver: optionWver } : null,
         )
           .then((buf) => {
             if (hb) clearInterval(hb)
@@ -2933,6 +3020,10 @@ async function handle(req: Request): Promise<Response> {
       // intent target 规则支持位：`/v1/task?targetMode=defense` 拼 `--target-mode defense`。
       // 旧 agent 无此字段 ⇒ trainer fail-closed 不派 defense（否则节点静默跑 nearest）。
       targetModeSupport: true,
+      // P′-4c 集群 rollout 能力位（2026-12-01）：`kind=option-low` 走两层权重 +
+      // export-option-low-rollout.ts + BCV2 --pack。旧 agent 会拿 export-rl-rollout
+      // 跑单层权重（静默采错线）⇒ trainer 缺位一律拒派。
+      optionLowRolloutSupport: true,
       // 评估/部署链推理规则支持位（课程 inference_rules.skip_steel_only_shots）：
       // `/v1/task?skipSteelOnlyShots=1` 时评估局拼 --skip-steel-only-shots。
       // 旧 agent 无此字段 ⇒ 训练侧不派开启批（fail-closed，同 decisionKSupport）。

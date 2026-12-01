@@ -113,6 +113,7 @@ def check_node_capabilities(
     *,
     stage_json: str | None = "",
     target_mode: str = "",
+    option_low_rollout: bool = False,
 ) -> None:
     """节点能力握手（fail-closed）：缺能力位的旧 agent 一律拒派，绝不静默降级。
 
@@ -155,6 +156,14 @@ def check_node_capabilities(
             0,
             f"node {node_id} 缺 greedyRolloutSupport 能力位（旧 agent）——"
             "greedy 局被拒；升级 sampler-agent 后自动加入",
+        )
+    # P′-4c 集群 rollout（2026-12-01）：旧 agent 没有 option-low 分支，会拿
+    # export-rl-rollout 跑（单层权重）⇒ 静默采错线。缺位一律拒派。
+    if option_low_rollout and not ping.get("optionLowRolloutSupport"):
+        raise DistError(
+            0,
+            f"node {node_id} 缺 optionLowRolloutSupport 能力位（旧 agent）——"
+            "option-low 任务被拒；升级 sampler-agent 后自动加入",
         )
 
 
@@ -229,6 +238,10 @@ class FetchTaskSpec:
     #: 只有 defense 进 URL（旧 URL 逐字节不变）；agent 缺能力位时由
     #: `check_node_capabilities` fail-closed 拒派。
     target_mode: str = ""
+    #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
+    #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
+    option_wver: str = ""
+    option_kind: str = "option"
     on_key: Callable[[str], None] | None = None
 
 
@@ -286,6 +299,10 @@ def _task_params(spec: FetchTaskSpec) -> dict:
         params["corpusFmt"] = "replay"
     if str(spec.target_mode or "") == "defense":
         params["targetMode"] = "defense"
+    # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。
+    if spec.option_wver:
+        params["optionWver"] = spec.option_wver
+        params["optionKind"] = spec.option_kind or "option"
     if spec.course_fp:
         params["courseFp"] = spec.course_fp
     # v5 多课程：任务自报课程——agent 按 (course, kind) 取权重桶。缺省走进程级身份
@@ -320,6 +337,7 @@ def _task_params(spec: FetchTaskSpec) -> dict:
                     opening_connect=str(params.get("openingConnect", "")),
                     corpus_fmt=str(params.get("corpusFmt", "")),
                     target_mode=str(params.get("targetMode", "")),
+                    option_weight_sha=str(params.get("optionWver", "")),
                 )
             )
         )

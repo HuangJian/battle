@@ -67,8 +67,10 @@ import {
   mixtureProbs,
   sampleFromProbs,
 } from '../../src/nn/option-low'
-import { writeNpy } from '../../src/nn/npy'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { npyBytes, writeNpy, type NpyDtype } from '../../src/nn/npy'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { buildPack, serviceElapsedSec, type PackEntry } from './pack-container'
+import { runServe } from './serve-loop'
 import { RNG } from '../../src/utils/RNG'
 import {
   METRICS_DIM,
@@ -105,6 +107,19 @@ export const OPTION_LOW_SHARD_FILES = [
   'done.npy',
   'dt.npy',
   'mask.npy',
+] as const
+
+/**
+ * `corpus_fmt=replay` 的结果文件集：去掉三张 obs 张量（worker 从 replay 重建）+ replay 两成员。
+ * 必须与 Python `common/shard.py::option_low_replay_shard_files` 逐项一致——发布端按那份清单
+ * 校验 pack entries，多/少一个都会被整包剔。
+ */
+export const OPTION_LOW_REPLAY_SHARD_FILES = [
+  ...OPTION_LOW_SHARD_FILES.filter(
+    (n) => n !== 'obs.npy' && n !== 'scalars.npy' && n !== 'extra.npy',
+  ),
+  'replay.json',
+  'replay_meta.json',
 ] as const
 
 /** 空占位：replay 档不保留逐 tick 的 obs/scalars/extra（36k tick × 51 KB 会顶到 GB）。 */
@@ -474,15 +489,26 @@ export function runOne(
  * `corpusFmt='replay'`：不落 obs/scalars/extra（worker 的 `replay-to-shard` 从 replay
  * 重建），其余 10 张标签与 full 档逐字节同源；`replay` 产物同时落 replay 两成员。
  */
-export function writeOptionLowShard(
-  dir: string,
+interface ShardFileNpy {
+  name: string
+  view: ArrayBufferView
+  shape: number[]
+  dtype: NpyDtype
+}
+interface ShardFileText {
+  name: string
+  text: string
+}
+type ShardFile = ShardFileNpy | ShardFileText
+
+/** 把一局 shard 序列化成内存文件表；落盘与 `--pack-memory` 共用这一份（字节同源）。 */
+function optionLowShardFiles(
   d: ShardData,
-  manifest: unknown,
-  replay: ReplayArtifact | null = null,
-  corpusFmt: 'full' | 'replay' = 'full',
-): void {
+  replay: ReplayArtifact | null,
+  corpusFmt: 'full' | 'replay',
+): { n: number; files: ShardFile[] } {
   const N = d.n
-  if (N === 0) return
+  if (N === 0) return { n: 0, files: [] }
   if (d.metrics.length !== N + 1) {
     throw new Error(
       `writeOptionLowShard: metrics 行数 ${d.metrics.length} != N+1=${N + 1}（决策行 + 终局行）`,
@@ -529,27 +555,64 @@ export function writeOptionLowShard(
     for (let j = 0; j < METRICS_DIM; j++) metrics[i * METRICS_DIM + j] = row[j]
   }
 
-  mkdirSync(dir, { recursive: true })
+  const files: ShardFile[] = []
   if (obs && scalars && extra) {
-    writeNpy(`${dir}/obs.npy`, obs, [N, OBS_CHANNELS, BOARD, BOARD], 'u1')
-    writeNpy(`${dir}/scalars.npy`, scalars, [N, S], 'f4')
-    writeNpy(`${dir}/extra.npy`, extra, [N, POLICY_EXTRA_DIM], 'f4')
+    files.push(
+      { name: 'obs.npy', view: obs, shape: [N, OBS_CHANNELS, BOARD, BOARD], dtype: 'u1' },
+      { name: 'scalars.npy', view: scalars, shape: [N, S], dtype: 'f4' },
+      { name: 'extra.npy', view: extra, shape: [N, POLICY_EXTRA_DIM], dtype: 'f4' },
+    )
   }
-  writeNpy(`${dir}/option_ctx.npy`, optionCtx, [N, OPTION_LOW_CONTEXT_DIM], 'f4')
-  writeNpy(`${dir}/a_exec.npy`, aExec, [N], 'u1')
-  writeNpy(`${dir}/a_low.npy`, aLow, [N], 'u1')
-  writeNpy(`${dir}/mu_old.npy`, muOld, [N], 'f4')
-  writeNpy(`${dir}/lp_head_old.npy`, lpHead, [N], 'f4')
-  writeNpy(`${dir}/value.npy`, value, [N], 'f4')
-  writeNpy(`${dir}/metrics.npy`, metrics, [N + 1, METRICS_DIM], 'f4')
-  writeNpy(`${dir}/done.npy`, done, [N], 'u1')
-  writeNpy(`${dir}/dt.npy`, dt, [N], 'u2')
-  writeNpy(`${dir}/mask.npy`, mask, [N, OPTION_LOW_ACTION_DIM], 'u1')
+  files.push(
+    { name: 'option_ctx.npy', view: optionCtx, shape: [N, OPTION_LOW_CONTEXT_DIM], dtype: 'f4' },
+    { name: 'a_exec.npy', view: aExec, shape: [N], dtype: 'u1' },
+    { name: 'a_low.npy', view: aLow, shape: [N], dtype: 'u1' },
+    { name: 'mu_old.npy', view: muOld, shape: [N], dtype: 'f4' },
+    { name: 'lp_head_old.npy', view: lpHead, shape: [N], dtype: 'f4' },
+    { name: 'value.npy', view: value, shape: [N], dtype: 'f4' },
+    { name: 'metrics.npy', view: metrics, shape: [N + 1, METRICS_DIM], dtype: 'f4' },
+    { name: 'done.npy', view: done, shape: [N], dtype: 'u1' },
+    { name: 'dt.npy', view: dt, shape: [N], dtype: 'u2' },
+    { name: 'mask.npy', view: mask, shape: [N, OPTION_LOW_ACTION_DIM], dtype: 'u1' },
+  )
   if (replay) {
-    writeFileSync(`${dir}/replay.json`, replay.file)
-    writeFileSync(`${dir}/replay_meta.json`, JSON.stringify(replay.meta, null, 2))
+    files.push({ name: 'replay.json', text: replay.file })
+    files.push({ name: 'replay_meta.json', text: JSON.stringify(replay.meta, null, 2) })
+  }
+  return { n: N, files }
+}
+
+export function writeOptionLowShard(
+  dir: string,
+  d: ShardData,
+  manifest: unknown,
+  replay: ReplayArtifact | null = null,
+  corpusFmt: 'full' | 'replay' = 'full',
+): void {
+  const { n, files } = optionLowShardFiles(d, replay, corpusFmt)
+  if (n === 0) return
+  mkdirSync(dir, { recursive: true })
+  for (const f of files) {
+    if ('text' in f) writeFileSync(`${dir}/${f.name}`, f.text)
+    else writeNpy(`${dir}/${f.name}`, f.view, f.shape, f.dtype)
   }
   writeFileSync(`${dir}/manifest.json`, JSON.stringify(manifest, null, 2))
+}
+
+/**
+ * `--pack-memory` 的 entry 表：不落 shard，直接把同一份序列化结果交给 BCV2。
+ * 与 `writeOptionLowShard` 落盘后再读逐字节相同（同一个 `npyHeader` / JSON 序列化）。
+ */
+export function optionLowShardEntries(
+  d: ShardData,
+  replay: ReplayArtifact | null,
+  corpusFmt: 'full' | 'replay',
+): PackEntry[] {
+  return optionLowShardFiles(d, replay, corpusFmt).files.map((f) =>
+    'text' in f
+      ? { name: f.name, data: Buffer.from(f.text) }
+      : { name: f.name, data: npyBytes(f.view, f.shape, f.dtype) },
+  )
 }
 
 function parseRange(s: string): number[] {
@@ -580,6 +643,12 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let nodeLabel = ''
   let corpusFmt: 'full' | 'replay' = 'full'
   let codeShaArg = ''
+  let optionWver = ''
+  // v3.6 结果容器（sampler-agent 专用）：--pack <path> 在子进程内组装 BCV2。
+  let packPath = ''
+  // P6（2026-12-01）：不落 shard，直接把内存里的序列化结果装进容器。
+  let packMemory = false
+  const t0 = Date.now()
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') outDir = argv[++i]
     else if (argv[i] === '--difficulty') difficulty = argv[++i]
@@ -595,7 +664,13 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     else if (argv[i] === '--wver') wver = argv[++i]
     else if (argv[i] === '--node-label') nodeLabel = argv[++i]
     else if (argv[i] === '--code-sha') codeShaArg = argv[++i]
-    else if (argv[i] === '--corpus-fmt') {
+    else if (argv[i] === '--option-wver') optionWver = argv[++i]
+    else if (argv[i] === '--pack') packPath = argv[++i]
+    else if (argv[i] === '--pack-memory') packMemory = true
+    else if (argv[i] === '--service-started-at-ms') {
+      // serviceElapsedSec 自己从 argv 取接单时刻；这里只吃掉值，避免落到未知 token。
+      i += 1
+    } else if (argv[i] === '--corpus-fmt') {
       const v = argv[++i]
       if (v !== 'full' && v !== 'replay') {
         console.error(`[export-option-low-rollout] --corpus-fmt 非法（${v}；只认 full|replay）`)
@@ -620,6 +695,10 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   }
   const stages = parseRange(stagesStr)
   const seeds = parseRange(seedsStr)
+  // 容器只认单局；提前到跑局之前，`--pack-memory` 才不会在多局时白跑再抛。
+  if (packPath && (stages.length !== 1 || seeds.length !== 1)) {
+    throw new Error('[export-option-low-rollout] --pack requires exactly one stage and one seed')
+  }
   mkdirSync(outDir, { recursive: true })
   const weightsText = readFileSync(weightsPath, 'utf8')
   const optionWeightsText = readFileSync(optionWeightsPath, 'utf8')
@@ -631,6 +710,10 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let totalKills = 0
   const slotAcc = Array.from({ length: OPTION_DIM + 1 }, () => 0)
   const perGame: string[] = []
+  // --pack 的单局来源：只有真正产出的那一局才有（0 样本 = 无 shard，见文件尾）。
+  let lastShardName = ''
+  let lastShardManifest: Record<string, unknown> | null = null
+  let lastShardEntries: PackEntry[] = []
 
   for (const si of stages) {
     const baseStage = STAGES[si]
@@ -706,9 +789,17 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         ...(stageJson ? { customStages: '1' } : {}),
         ...(courseFp ? { course_fp: courseFp } : {}),
         ...(wver ? { wver, node: nodeLabel } : {}),
+        // 两层权重的第二层血缘（P′-4c 集群 rollout）：错配检查靠它，不能省。
+        ...(optionWver ? { option_wver: optionWver } : {}),
       }
       if (res.shard.n > 0) {
-        writeOptionLowShard(`${outDir}/${shardName}`, res.shard, manifest, res.replay, corpusFmt)
+        if (packPath && packMemory) {
+          lastShardEntries = optionLowShardEntries(res.shard, res.replay, corpusFmt)
+        } else {
+          writeOptionLowShard(`${outDir}/${shardName}`, res.shard, manifest, res.replay, corpusFmt)
+        }
+        lastShardName = shardName
+        lastShardManifest = manifest as Record<string, unknown>
       }
       totalSamples += res.shard.n
       totalTicks += res.ticks
@@ -745,6 +836,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     ...(targetMode === 'defense' ? { targetMode } : {}),
     slotTickCounts: slotAcc,
     ...(wver ? { wver, node: nodeLabel } : {}),
+    ...(optionWver ? { option_wver: optionWver } : {}),
     ...(courseFp ? { course_fp: courseFp } : {}),
   }
   console.log(perGame.join('\n'))
@@ -754,6 +846,61 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   console.log(`slotTickCounts=${JSON.stringify(slotAcc)}`)
   console.log(`shards under: ${outDir}  (reward = metrics.npy via Python formula engine)`)
   writeFileSync(`${outDir}/_rl_report.json`, JSON.stringify(summary, null, 2))
+
+  // ---- BCV2 结果容器（v3.6，sampler-agent 专用；本机直跑不带 --pack 时完全无感）----
+  if (packPath) {
+    if (!lastShardManifest || !lastShardName) {
+      // 0 样本（maxTicks/关卡无效）⇒ 不产半包：agent 侧会把它当确定性失败，响亮好过空包。
+      throw new Error(
+        `[export-option-low-rollout] --pack: no shards written for s${stages[0]}/seed${seeds[0]} ` +
+          '(0 samples — check maxTicks/stage validity)',
+      )
+    }
+    const names: readonly string[] =
+      corpusFmt === 'replay' ? OPTION_LOW_REPLAY_SHARD_FILES : OPTION_LOW_SHARD_FILES
+    const entries = packMemory
+      ? lastShardEntries
+      : names.map((name) => {
+          const p = `${outDir}/${lastShardName}/${name}`
+          if (!existsSync(p)) {
+            throw new Error(
+              `[export-option-low-rollout] --pack: missing ${name} under ${outDir}/${lastShardName} ` +
+                `(corpus_fmt=${corpusFmt})`,
+            )
+          }
+          return { name, data: readFileSync(p) }
+        })
+    if (packMemory) {
+      const have = new Set(entries.map((e) => e.name))
+      const missing = names.filter((n) => !have.has(n))
+      const extra = entries.filter((e) => !names.includes(e.name)).map((e) => e.name)
+      if (missing.length || extra.length) {
+        throw new Error(
+          `[export-option-low-rollout] --pack-memory entries mismatch ` +
+            `(missing=${missing.join(',') || '-'} extra=${extra.join(',') || '-'})`,
+        )
+      }
+    }
+    const packManifest = {
+      ...lastShardManifest,
+      mode: 'rollout',
+      elapsedSec: serviceElapsedSec(t0, argv),
+    }
+    const pack = buildPack(packManifest, entries)
+    if (packMemory) {
+      const raw = entries.reduce((sum, e) => sum + e.data.length, 0)
+      const rss = process.memoryUsage().rss / 1048576
+      console.log(
+        `[pack-memory] entries=${entries.length} raw=${(raw / 1048576).toFixed(1)}MB ` +
+          `pack=${(pack.length / 1048576).toFixed(1)}MB rss=${rss.toFixed(1)}MB`,
+      )
+    }
+    writeFileSync(packPath, pack)
+  }
 }
 
-if (import.meta.main) main(process.argv.slice(2))
+if (import.meta.main) {
+  // 长驻池（P6）：池 worker 按每行 mode token 调 main；`--serve` 走统一 serve-loop。
+  if (process.argv.includes('--serve')) runServe(main)
+  else main(process.argv.slice(2))
+}

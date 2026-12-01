@@ -204,6 +204,7 @@ SERVE_MODE_BY_SCRIPT: Mapping[str, str] = {
     EVAL_SCRIPT: "eval",
     GOAL_SCRIPT: "goal",
     INTENT_SCRIPT: "intent",
+    OPTION_LOW_SCRIPT: "option-low",
 }
 
 

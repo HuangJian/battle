@@ -157,6 +157,17 @@ def node_capabilities(node: object) -> list[str]:
     return [cap for cap in NODE_CAPABILITIES if node.get(cap)]
 
 
+def node_id(node: object) -> str:
+    """节点身份串（`id` → `url` → `"?"`）：权重账本与两层 need 表的**唯一口径**。
+
+    以前两侧各写一遍表达式（dispatch / queue_worker）——逐字节重复会进复用账本；
+    这里与 `sampler_nodes` 同住 L0，调用方不必为了一个字符串去 import 传输面。
+    """
+    if not isinstance(node, dict):
+        return "?"
+    return str(node.get("id") or node.get("url") or "?")
+
+
 def sampler_nodes(nodes: object) -> list[dict]:
     """`nodes[]` 里**采样/评估侧能派活**的条目：`enabled` 且没声明任何 push 能力键。
 

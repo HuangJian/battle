@@ -54,6 +54,9 @@ class TaskKeySpec:
     # intent target 规则（2026-11-29）：同一权重/seed 下 defense 与 nearest 是不同局
     # ⇒ 仅 defense 进 `:tmdefense`（旧键逐字节不变）。
     target_mode: str = ""
+    # P′-4c 集群 rollout（2026-12-01）：同一低层头配不同冻结 option 策略是不同局
+    # ⇒ 仅非空时追加键尾 `:ow<16>`（旧键逐字节不变；前 16 位与 SHA 段同规）。
+    option_weight_sha: str = ""
 
 
 def task_key(spec: TaskKeySpec) -> str:
@@ -87,4 +90,5 @@ def task_key(spec: TaskKeySpec) -> str:
         + (":hybridOpen" if spec.opening_connect else "")
         + (":cfr" if spec.corpus_fmt else "")
         + (f":tm{spec.target_mode}" if spec.target_mode else "")
+        + (f":ow{spec.option_weight_sha[:16]}" if spec.option_weight_sha else "")
     )

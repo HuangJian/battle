@@ -11962,6 +11962,41 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `replay-to-shard.ts` 一条链，避免两份重建实现漂移）。
 - **全文** → `docs/nn/experiments.md §188`。
 
+## §2026-12-01-p4c-option-low-parallel-arm（hier-option-low-lr1e5 的平行第二腿：独立种子流填满 GPU 空闲窗口）
+
+- **决定**：新增 `hier-option-low-lr1e5b` —— 配方与主课逐字相同，唯一差异是
+  `paired_rotate_seed: 20261202`（独立种子流）+ 独立 out/traj/backup。共享 trainer 单进程
+  按轮推进多门课：主课在本机采样时，第二腿的 PPO job 可被另一 GPU worker（或同一 worker 的
+  空闲窗口）认领，减少 GPU 空转。
+- **预注册判决**：两腿各跑 700 局配对 vs v6-contract；<700 局不得用两腿互比下结论（单腿单
+  检查点差异可达 ~18pp）；两腿同配方 = 2 种子，判决看「两腿都 LCB>0」，部署候选取 700 局
+  面板上配对差更大者并记账（不做未预注册的第三臂挑选）。
+- **被否决**：① 两腿共用 `paired_rotate_seed`（每轮 (stage,seed) 相同 + 同 warmstart + 同更新
+  种子 ⇒ 权重近似同一条，白烧 GPU）；② 平行腿改 lr/α（把「填满 GPU」变成未预注册的超参
+  A/B，混淆 G3 判决）；③ 直接开第三腿（先看两腿能否稳定把队列填满）。
+- **边界/代价**：训练侧只加一条采样流，任务侧不动；本机 rollout 是两腿共享的 CPU 瓶颈，
+  并行会让单轮采样变慢、换来 GPU 排队更满。语料表示沿用与主课相同的解析链。
+- **全文** → `docs/nn/experiments.md §189`。
+
+## §2026-12-01-p4c-option-low-entropy-collapse-ent0（option-low 的熵奖励 0.08 把低层头推向均匀；ENT_COEF 改 0.0）
+
+- **现象**：`hier-option-low-lr1e5` it1→it8 winRate 55.7%→1.4%；B 腿 57.1%→28.6% 后 it5 只有
+  +1.4pp（≈0.26σ 噪声）的「反弹」，同轮 μ 熵 0.99→1.42、头范数继续涨。it8 的 `low_eq_exec=0.57`
+  （43% tick 偏离执行器）、61/70 局 base_destroyed；两腿独立种子同向 ⇒ 系统性力，不是数据噪声。
+- **根因**：`worker/ppo/option_low{,_paddle}.py` 的 `ENT_COEF=0.08`（抄自 intent；per-tick 是 0.01）。
+  option-low 的行为分布 μ=0.5·onehot(a_exec)+0.5·π_head，熵上限≈2.19；头从 ε 先验（熵≈0.07）
+  起步，0.08 的熵奖励把它**单调**推向均匀（实测指数逼近上限）。远端 job manifest 里的 `ent_coef`
+  在 option-low 分支根本没被读——它是模块常量。
+- **决定**：torch + Paddle 双生 `ENT_COEF` 0.08 → **0.0**（探索由 μ 的 ε 先验提供，~0.5% 偏离
+  样本/轮）。两门旧课按用户口径观察/止损后停课（A it8 1.4%、B it5 30%），重开为
+  `hier-option-low-ent0`（`paired_rotate_seed: 20261203`，新 out/traj/backup）；旧课不得在
+  重启后恢复（code.zip 已换语义，违反 §15.5）。
+- **被否决**：① 改 0.01 对齐 per-tick（仍会在几十轮内推向高熵，只是慢 8×）；② 接线成课程可调
+  （等有干净基线再扩参数面）；③ 冻结主干（坍塌期主干只漂 1.1%，不是崩因）。
+- **边界**：训练侧修正，任务侧不动；熵=0 若让头长期停在先验（winRate 平在执行器基线），
+  下一步是单独的「小熵/更大 ε」实验，不得直接改回 0.08。
+- **全文** → `docs/nn/experiments.md §191`。
+
 ## §2026-12-01-publish-corpus-fmt-from-shards（发布端只认 shard 自述格式；全局档只管采样端）
 
 - **触发**：`hier-option-low-lr1e5.it2` 已按 replay 采好 shard，全局档被切/进程重启使
@@ -12019,4 +12054,50 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **回归**：`test_replay_convert_pool` +1（reward-only 自检放行，原「真缺件仍拒」保留）；
   `export-option-low-rollout-replay.test.ts` +1（reward-only shard 重建与 full 逐字节相同）。
   门禁 `bun run check` **3008 pass / 12 skip / 0 fail**、`nn-python-gate` **7456 passed** 绿。
+
+## §2026-12-01-p4c-option-low-cluster-rollout（两层权重 + BCV2 `--pack` + 能力位）
+
+- **触发**：`hier-option-low-lr1e5` 的 rollout 在 `dispatch.py:235–243` 硬短路为本机（it2 70 局全
+  `local`），同一时间 GPU 集群闲置；plan `plan/option-low-cluster-rollout.plan.md`（v2，含评审修订）。
+- **决定**：① 两层权重各走现有 `POST /v1/weights`：低层训练头 `kind=option-low`、冻结上层
+  `kind=option`（sha = 课程 `option_weights` 文件内容 sha256）；`reuse` 收紧为「两层都 reuse」，
+  need 拆 `need_low`/`need_opt`，`_push_need` **先冻结层（不挂 on_alive）、再训练头层（挂 on_alive）**，
+  两层就绪才孵化；rescan 同序。② `FetchTaskSpec.option_wver/option_kind` + taskKey 尾缀 `:ow<16>`
+  （Python/TS 同配方）；单局 manifest 增 `option_wver`，trainer fetch 后逐字比对（缺字段即拒收）。
+  ③ agent `/v1/ping` 增 `optionLowRolloutSupport`；trainer 在节点准入之后按能力过滤，全池缺位才回本机
+  并打 `[dist] option-low: no capable node — local-only round`。④ 导出器 `--pack` 产 BCV2
+  （full/replay 清单；0 样本响亮失败）；`--target-mode`/`--replan` 对 option-low 同样拼；
+  `--pack-memory` 接受但本阶段不启用。⑤ `option_weights` 是冻结件：只读，delta 容器直接拒，
+  不跑 `ensure_standard_weights`（那会就地改写归档）。
+- **被否决**：① 复用 `intent` 桶装冻结策略（与意图课共用 64 桶历史）；② `latestWeightsOfKind('option')`
+  兜底（两层错配静默换策略）；③ 两层各自 `on_alive`（低层 reuse + option need 的节点提前孵化 → 409 风暴）；
+  ④ 对冻结件做就地整份化；⑤ 顺手补 `--code-sha` 校验（与本链路无关，单开）。
+- **边界**：任务侧（lives/敌数/max_ticks/α/reward）与 PPO/hub/eval 全不动；长驻池/node bundle 留 P6；
+  `option_wver` 只校验 dist 腿（本机腿不带该参数，manifest 无该字段）。
+- **回归**：`test_rollout_dispatch_resilience` 三例（两桶顺序/无 capable 响亮兜底/option 层失败阻断孵化）、
+  `test_task_cancel` 两层向量 + 能力位、`test_task_key_spec` 字段表、`tests/sim/option-low-rollout` pack 两例、
+  `tests/agent/option-low-rollout-args`、taskKey `:ow` 两例；守卫：RescanSpec/RescanPushSpec 字段表、
+  reuse 账本（`node_id` 下沉 `common/scheduling`）、whitebox 基线 27→26。
+  `bun run check` **3014 pass / 12 skip / 0 fail**；`nn-python-gate`（`NN_GATE_NPROC=6`）
+  **7460 passed / 13 skipped** 绿。默认 worker 数下 `test_two_eval_rounds_share_dispatch_round_robin`
+  触发 30s 墙钟预算（30.29s，单跑绿）⇒ 判为并行负载抖动，未改测试。
+
+## §2026-12-01-p4c-option-low-p6（长驻池 + 内存打包）
+
+- **触发**：用户选 A2/B2（P6 先行，不上真机）；plan `plan/option-low-cluster-rollout.plan.md` §P6。
+- **决定**：① option-low 进长驻池：`PERSIST_MODE_BY_ENTRY` / `SERVE_MODES` / `NODE_BUNDLE_ENTRIES`
+  三张 TS 表 + `common/manifest.py::SERVE_MODE_BY_SCRIPT` 同集；导出器补 `--serve`
+  （`runServe(main)`）——否则池 worker 跑一局就退（`tests/export-goal-intent-serve.test.ts`
+  的源码钉子会红）。② `--pack-memory` 与落盘共用 `optionLowShardFiles`（同一 npy/JSON
+  序列化源）；内存路径不写 shard 目录；agent 只在 `corpusFmt=replay` 时默认传（full 档
+  obs 每 tick 51KB，保留磁盘）。③ `persist-pool.ts` / `rollout-runner.ts` 入 codehash。
+- **实测**：1200 tick、replay、8 并发 ⇒ 单进程 entries 0.6MB / RSS 105–112MB，8 并发总 RSS
+  **863.6MB**、pack 合计 240KB；`serve-any --serve` 单行 `option-low` 实跑 `__SERVE_OK__`
+  且无 shard 目录。
+- **被否决**：① full 档也默认内存打包（obs 每 tick 51KB，8 槽顶内存）；② 本地 Python 池同时
+  放开 option-low（`serve_pool.SERVE_CAPABLE_SCRIPTS` 未动，保持逐局 spawn 的既有策略）。
+- **回归**：`tests/sim/option-low-rollout` 内存 vs 磁盘逐字节；`tests/agent/persist-pool` 5 条表；
+  `tests/export-goal-intent-serve` 源码钉子；`test_remote_serve_pool` 表 5 条。
+  `bun run check` **3015 pass / 12 skip / 0 fail**、`bun run build` 绿；`nn-python-gate`
+  （`NN_GATE_NPROC=6`）**7462 passed / 13 skipped** 绿。
 

@@ -13,6 +13,7 @@ from typing import Any
 
 import common.distribution
 import common.runtime
+import common.scheduling
 import common.task_client
 import common.weights_client
 from common.platform_utils import rmtree_best_effort
@@ -87,6 +88,11 @@ class QueueState:
     weights_bytes: bytes
     reuse: list[dict]
     need: list[dict]
+    #: P′-4c 两层权重（2026-12-01）：低层/上层各自未就绪的节点。`reuse` = 两层都 reuse。
+    need_low: list[dict]
+    need_opt: list[dict]
+    option_wver: str
+    option_weights_bytes: bytes
     n_total_tasks: int
     norm_pairs: list[tuple[int, int]]
     remote_dead_sec: float
@@ -359,7 +365,12 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
                 else ""
             )
             common.task_client.check_node_capabilities(
-                q.args, nd_id, nd, stage_json=_sj, target_mode=_tm
+                q.args,
+                nd_id,
+                nd,
+                stage_json=_sj,
+                target_mode=_tm,
+                option_low_rollout=bool(getattr(q.args, "option_low_rollout", False)),
             )
             manifest, files = common.task_client.fetch_task(
                 common.task_client.FetchTaskSpec(
@@ -392,6 +403,8 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
                     # P2：语料格式（仅 per-tick RL rollout；eval/BC 不走这条腿）。
                     corpus_fmt=str(getattr(q.args, "corpus_fmt", "full") or "full"),
                     target_mode=_tm,
+                    option_wver=q.option_wver,
+                    option_kind="option",
                     # 竞速收尾洞修复（2026-09-06）：all_settled 后竞速副本必是
                     # 输家——fetch 内部轮询立即放弃，trainer 不再等慢节点把
                     # 注定丢弃的局跑完（实测拖住发布 4.5 分钟）。
@@ -402,6 +415,14 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
                     abandon_event=q.all_settled if fanout_copy else None,
                 )
             )
+            # P′-4c：两层权重错配在行为上不是崩溃而是“悄悄换策略”。低层 wver 已由
+            # validate_result 校验；第二层在这里显式对账（manifest 缺该字段也拒收）。
+            if q.option_wver and manifest.get("option_wver") != q.option_wver:
+                raise common.distribution.DistError(
+                    0,
+                    f"option_wver mismatch: got {manifest.get('option_wver')!r} "
+                    f"expected {q.option_wver[:12]}…",
+                )
             why = common.distribution.validate_result(
                 manifest, files, q.wver, set(q.norm_pairs), q.seen
             )
@@ -428,18 +449,7 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
             nd is not None
             and isinstance(e, common.distribution.DistError)
             and e.status == 409
-            and common.weights_client.refresh_weights(
-                common.weights_client.RefreshWeightsSpec(
-                    node=nd,
-                    iter_id=q.iter_id,
-                    wver=q.wver,
-                    weights_bytes=q.weights_bytes,
-                    timeout=min(300.0, max(60.0, q.task_timeout)),
-                    kind=q.wkind,
-                    err=err,
-                    log=q.log,
-                )
-            )
+            and _refresh_after_409(q, nd, err)
         ):
             transient_err = True  # 已自愈：同样不计故障、不耗 attempt 配额
         # 404「task lost on node」= 节点重启/清场把它**内存里**的结果/在飞任务
@@ -850,24 +860,86 @@ def _spawn_node_workers(
 
 
 def _push_need(q: QueueState, on_alive: Callable[[dict], None]) -> None:
-    """need 节点并行 POST；每个成功节点立刻 spawn（边分发边开采）。"""
+    """need 节点并行 POST；每个成功节点立刻 spawn（边分发边开采）。
+
+    P′-4c（2026-12-01）：option-low 有两层权重。顺序固定为
+      **先冻结 option 层（不挂 on_alive）→ 再低层训练头（挂 on_alive）**。
+    任何一层缺都不孵化：否则节点拿到任务时缺另一层 → 409 → 自愈掩盖，
+    整轮采样被拖成“看不见的慢”。非 option-low 任务 need_opt 为空，逐字节旧行为。
+    """
+
     try:
         if not q.need:
             return
-        common.weights_client.post_weights_parallel(
-            q.need,
-            q.iter_id,
-            q.wver,
-            q.weights_bytes,
-            timeout=min(300.0, max(60.0, q.task_timeout)),
-            kind=q.wkind,
-            hooks=common.weights_client.PushHooks(log=q.log, on_alive=on_alive),
-        )
+        timeout = min(300.0, max(60.0, q.task_timeout))
+        opt_ok: set[str] = set()
+        if q.need_opt:
+            alive = common.weights_client.post_weights_parallel(
+                q.need_opt,
+                q.iter_id,
+                q.option_wver,
+                q.option_weights_bytes,
+                timeout=timeout,
+                kind="option",
+                hooks=common.weights_client.PushHooks(log=q.log),
+            )
+            opt_ok = {common.scheduling.node_id(nd) for nd in alive}
+            if len(opt_ok) != len(q.need_opt):
+                q.log(
+                    f"[dist] option layer: {len(q.need_opt) - len(opt_ok)}/"
+                    f"{len(q.need_opt)} node(s) not ready — workers not spawned this round"
+                )
+        blocked = {common.scheduling.node_id(nd) for nd in q.need_opt} - opt_ok
+        low_ids = {common.scheduling.node_id(nd) for nd in q.need_low}
+        # 只缺 option 层、低层已缓存的节点：两层就绪，直接孵化（幂等）。
+        for nd in q.need_opt:
+            nid = common.scheduling.node_id(nd)
+            if nid in opt_ok and nid not in low_ids:
+                on_alive(nd)
+        push_low = [nd for nd in q.need_low if common.scheduling.node_id(nd) not in blocked]
+        if push_low:
+            common.weights_client.post_weights_parallel(
+                push_low,
+                q.iter_id,
+                q.wver,
+                q.weights_bytes,
+                timeout=timeout,
+                kind=q.wkind,
+                hooks=common.weights_client.PushHooks(log=q.log, on_alive=on_alive),
+            )
     except Exception as e:
         # Fake/真节点在采集结束时被关掉会 URLError；不拖垮 push 线程。
         q.log(f"[dist] weights-push aborted ({e}) — 未成功 POST 的节点本轮不采样")
     finally:
         q.t_dist_done_box[0] = time.time()
+
+
+def _refresh_after_409(q: QueueState, nd: dict, err: str) -> bool:
+    """409 自愈：option-low 先重发冻结层、再重发训练头层（顺序固定）。
+
+    `refresh_weights` 内部会 `forget_weights_node(nid)` 清**所有** kind：第二次会把第一次
+    的账本也清掉——节点上字节还在，下一次 probe 会命中 cached，只是多一次探测，不是错误。
+    非 option-low 任务 option_wver 为空，逐字节旧行为。
+    """
+    timeout = min(300.0, max(60.0, q.task_timeout))
+
+    def _refresh(wver: str, weights_bytes: bytes, kind: str) -> bool:
+        return common.weights_client.refresh_weights(
+            common.weights_client.RefreshWeightsSpec(
+                node=nd,
+                iter_id=q.iter_id,
+                wver=wver,
+                weights_bytes=weights_bytes,
+                timeout=timeout,
+                kind=kind,
+                err=err,
+                log=q.log,
+            )
+        )
+
+    if q.option_wver and not _refresh(q.option_wver, q.option_weights_bytes, "option"):
+        return False
+    return _refresh(q.wver, q.weights_bytes, q.wkind)
 
 
 def _rescan_thread(
@@ -895,8 +967,10 @@ def _rescan_thread(
                 alive=q.alive,
                 lock=q.lock,
                 weights_bytes=q.weights_bytes,
+                option_weights_bytes=q.option_weights_bytes,
                 iter_id=q.iter_id,
                 wver=q.wver,
+                option_wver=q.option_wver,
                 task_timeout=q.task_timeout,
                 status_timeout=q.status_timeout,
                 all_settled=q.all_settled,

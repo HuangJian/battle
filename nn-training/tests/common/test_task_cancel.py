@@ -90,8 +90,50 @@ def test_task_key_matches_agent_vectors() -> None:
         (bare(opening_connect="1"), ":hybridOpen"),
         (bare(corpus_fmt="replay"), ":cfr"),
         (bare(target_mode="defense"), ":tmdefense"),
+        # P′-4c 集群 rollout：第二层只取 sha 前 16 位（与 course_fp/stageJson 同规）。
+        (bare(option_weight_sha="0123456789abcdefXYZ"), ":ow0123456789abcdef"),
     ):
         assert key == f"it1:rollout:rollout:2000:7{tail}", (key, tail)
+
+
+def test_option_layer_reaches_url_and_task_key() -> None:
+    """P′-4c：第二层权重必须同时进 URL、on_key 与轮询配方（缺一段 = 取消打不中）。"""
+    keys: list[str] = []
+    spec = task.FetchTaskSpec(
+        url="http://node:1",
+        auth_key="k",
+        iter_id="it1",
+        wver="low",
+        stage=2000,
+        seed=7,
+        max_ticks=100,
+        difficulty="hard",
+        timeout=1.0,
+        kind="option-low",
+        target_mode="defense",
+        option_wver="0123456789abcdefXYZ",
+        option_kind="option",
+        on_key=keys.append,
+    )
+    params = task._task_params(spec)
+    assert params["optionWver"] == "0123456789abcdefXYZ"
+    assert params["optionKind"] == "option"
+    # 键尾顺序：targetMode → option 第二层；只取 sha 前 16 位。
+    assert keys == ["it1:rollout:option-low:2000:7:tmdefense:ow0123456789abcdef"]
+    single = task._task_params(
+        task.FetchTaskSpec(
+            url="http://node:1",
+            auth_key="k",
+            iter_id="it1",
+            wver="w",
+            stage=2000,
+            seed=7,
+            max_ticks=100,
+            difficulty="hard",
+            timeout=1.0,
+        )
+    )
+    assert not ({"optionWver", "optionKind"} & set(single))
 
 
 def test_target_mode_reaches_url_and_task_key() -> None:
@@ -129,6 +171,19 @@ def test_target_mode_reaches_url_and_task_key() -> None:
         )
     )
     assert "targetMode" not in nearest
+
+
+def test_option_low_capability_is_fail_closed() -> None:
+    """旧 agent 没有 option-low 分支：缺能力位必须拒派（不能拿 rl 导出器跑单层）。"""
+    args = type("A", (), {"decision_events": False, "decision_k": 10})()
+    with pytest.raises(task.DistError, match="optionLowRolloutSupport"):
+        task.check_node_capabilities(args, "old", {"ping": {}}, option_low_rollout=True)
+    task.check_node_capabilities(
+        args,
+        "new",
+        {"ping": {"optionLowRolloutSupport": True}},
+        option_low_rollout=True,
+    )
 
 
 def test_target_mode_capability_is_fail_closed() -> None:

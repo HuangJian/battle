@@ -40,6 +40,7 @@ EXPECTED_FIELDS = [
     ("opening_connect", ""),
     ("corpus_fmt", ""),
     ("target_mode", ""),
+    ("option_weight_sha", ""),
 ]
 
 
@@ -48,7 +49,7 @@ def _bare() -> TaskKeySpec:
 
 
 def test_spec_is_frozen_and_fully_keyword_only() -> None:
-    """frozen：错就抛，不静默改；kw_only：17 个同型字段不许靠位置传。"""
+    """frozen：错就抛，不静默改；kw_only：18 个同型字段不许靠位置传。"""
     spec = _bare()
     field = sorted(f.name for f in dataclasses.fields(TaskKeySpec))[0]  # 变量而非字面量
     with pytest.raises(dataclasses.FrozenInstanceError):

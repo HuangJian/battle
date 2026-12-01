@@ -8,6 +8,60 @@ import { taskKey } from '../../tools/agent/sampler-agent'
  * 与三处同配方：提交端 taskKey 调用 · 轮询端 taskKey 调用 ·
  * `dist_common.fetch_task(decision_events=…, decision_k=…)` 的透传。
  */
+describe('taskKey option-low 第二层权重后缀（P′-4c 集群 rollout）', () => {
+  it('缺席 = 老键逐字节不变；非空 = 尾缀 :ow<16>', () => {
+    const base = taskKey('it1', 'rollout', 'option-low', 2000, 7)
+    expect(taskKey('it1', 'rollout', 'option-low', 2000, 7, ...Array(12).fill(''))).toBe(base)
+    expect(
+      taskKey(
+        'it1',
+        'rollout',
+        'option-low',
+        2000,
+        7,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '0123456789abcdefXYZ',
+      ),
+    ).toBe(`${base}:ow0123456789abcdef`)
+  })
+
+  it('与 targetMode 并存顺序 tm→ow；接受完整 sha 但只取前 16 位', () => {
+    expect(
+      taskKey(
+        'it1',
+        'rollout',
+        'option-low',
+        2000,
+        7,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'defense',
+        'abcdef0123456789ff',
+      ),
+    ).toBe('it1:rollout:option-low:2000:7:tmdefense:owabcdef0123456789')
+  })
+})
+
 describe('taskKey 决策事件后缀（仅激活时进键）', () => {
   it('缺席 = 历史四形状逐字节不变', () => {
     expect(taskKey('it1', 'rollout', 'rollout', 2000, 7)).toBe('it1:rollout:rollout:2000:7')

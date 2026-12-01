@@ -46,6 +46,7 @@ export const PERSIST_MODE_BY_ENTRY: Readonly<Record<string, string>> = {
   'tools/sim/export-eval-game.ts': 'eval',
   'tools/sim/export-goal-rollout.ts': 'goal',
   'tools/sim/export-intent-rollout.ts': 'intent',
+  'tools/sim/export-option-low-rollout.ts': 'option-low',
 }
 
 /**
