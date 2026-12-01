@@ -31,6 +31,14 @@ seeds 0-3 rotate），309–330k samples；`ppo_option_low` 4 epoch × 323 chunk
 **用户口径（2026-12-01）**：本机无 GPU，agent 不得开本机 worker；PPO 只等远端 GPU/Paddle
 节点认领（本机 worker 只能由人在控制台启动）——已写入 AGENTS §5。
 
+**it2 首跑（2026-12-01 13:23）**：job `f8ee5d81…` 被 **kaggle-c（cuda-dp 双 T4）** 认领，
+`AttributeError: 'DataParallel' object has no attribute 'forward_option_low'`（前向直接打在
+DP 外壳上）⇒ 5 连败 aborted。修法：`forward_mixture` 先用 `unwrap_module` 剥壳再取
+`forward_option_low`（与 `_torch_artifacts` 同一条 2026-11-20 口径），回归用例
+`test_forward_mixture_unwraps_data_parallel`。⚠ 远端 worker 的 Python 代码来自 trainer
+**启动时打包的 code.zip**：修完必须重启 trainer 重新打包，且远端 notebook 需重启才会再拉；
+单卡节点（aistudio-c）不受影响。
+
 **门禁**：`tests/trainer/test_rollout_dispatch_resilience.py` 增 option-low local-only 用例；
 `tests/worker/test_option_low_shard.py` 增 reward-only 装载用例；上述用例与本文件相关用例全绿。
 

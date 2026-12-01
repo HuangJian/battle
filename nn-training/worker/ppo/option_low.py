@@ -37,6 +37,7 @@ import torch.nn.functional as F
 from common.option_low import EXEC_PRIOR_EPS, OPTION_LOW_ACTION_DIM
 from worker.models.option_low_net import OptionLowNet, load_option_low_weights
 from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（stream.py 用）
+from worker.ppo.common import unwrap_module
 from worker.ppo.loop import HeadSpec, LossTerms, PPOSpec, run_ppo
 from worker.ppo.np_core import chunk_episodes as chunk_episodes  # RolloutBackend 契约
 from worker.ppo.option_low_shard import (
@@ -81,7 +82,7 @@ def mixture_logp_torch(
 
 
 def forward_mixture(
-    model: OptionLowNet,
+    model: torch.nn.Module,
     obs: torch.Tensor,
     scalars: torch.Tensor,
     packed: torch.Tensor,
@@ -94,7 +95,13 @@ def forward_mixture(
     ctx = packed[:, :PACK_CTX]
     extra = packed[:, PACK_CTX : PACK_CTX + PACK_EXTRA]
     exec_oh = packed[:, PACK_CTX + PACK_EXTRA :]
-    logits, value = model.forward_option_low(obs, scalars, extra, ctx)
+    # cuda-dp（kaggle-c 双 T4）：`st.model` 是 DataParallel 外壳，自定义前向只住在底层模块
+    # ——直接 `model.forward_option_low` 会 AttributeError（2026-12-01 it2 现场）。
+    # 与 `_torch_artifacts` 同一条剥壳口径（`unwrap_module`；DP 与底层模块共享参数对象）。
+    net = unwrap_module(model)
+    if not isinstance(net, OptionLowNet):
+        raise TypeError(f"forward_mixture: 期望 OptionLowNet，收到 {type(net).__name__}")
+    logits, value = net.forward_option_low(obs, scalars, extra, ctx)
     return mixture_logp_torch(logits, exec_oh, alpha), None, value
 
 

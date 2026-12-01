@@ -212,3 +212,33 @@ def test_course_hier_option_low_is_registered() -> None:
     assert c.intent_target == "defense"
     assert c.reward_spec().identity()  # reward 可编译
     assert EXEC_PRIOR_EPS > 0  # 契约常量被真实消费（防空 import）
+
+
+def test_forward_mixture_unwraps_data_parallel() -> None:
+    """cuda-dp（kaggle-c 双 T4）：前向必须在底层 OptionLowNet 上做。
+
+    2026-12-01 it2 现场：job f8ee5d81… 在 worker=kaggle-c 上
+    `AttributeError: 'DataParallel' object has no attribute 'forward_option_low'`
+    —— 训练核的 `st.model` 可能是 DataParallel 外壳（与 `_torch_artifacts` 同一条剥壳口径）。
+    """
+    from worker.ppo.option_low import forward_mixture
+
+    net = OptionLowNet(SPEC).eval()
+    dp = torch.nn.DataParallel(net)
+    n = 2
+    obs = torch.zeros(n, OBS_CHANNELS, BOARD, BOARD)
+    sc = torch.zeros(n, SCALAR_DIM)
+    extra = torch.zeros(n, POLICY_EXTRA_DIM)
+    ctx = torch.zeros(n, OPTION_LOW_CONTEXT_DIM)
+    a_exec = torch.tensor([2, 5], dtype=torch.int64)
+    oh = torch.zeros(n, OPTION_LOW_ACTION_DIM)
+    oh[torch.arange(n), a_exec] = 1.0
+    packed = torch.cat([ctx, extra, oh], dim=1)
+    mask = torch.ones(n, OPTION_LOW_ACTION_DIM)
+    with torch.no_grad():
+        got_lp, _, got_v = forward_mixture(dp, obs, sc, packed, mask, alpha=0.5)
+        want_lp, _, want_v = forward_mixture(net, obs, sc, packed, mask, alpha=0.5)
+    assert got_lp.shape == (n, OPTION_LOW_ACTION_DIM)
+    assert torch.allclose(got_lp, want_lp)
+    assert torch.allclose(got_v, want_v)
+
