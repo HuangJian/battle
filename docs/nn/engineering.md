@@ -38,6 +38,29 @@
 >
 
 
+## §496 P0-8 第七十二刀：eval 尾巴/补账状态与两个夹具槽公开化（2026-12-01）
+
+私有赋值的两个头部文件（`tests/worker/test_eval_timing.py` 20、`e2e/test_run_rl.py` 6）清理：
+
+- **eval 尾巴/补账状态**：`trainer/loop_eval.py` 的四个槽位 `_eval_backfill` → `eval_backfill`、
+  `_eval_tail` → `eval_tail`、`_eval_tail_start` → `eval_tail_start`、`_eval_join_sec` →
+  `eval_join_sec`。它们本来就是**跨簇读面**（`loop_eval` 里经 `self._host._eval_on_round` 调
+  宿主），测试要预置续跑状态也只能直写它们；改成公开名后，`test_eval_timing` 的 17 处直写全部
+  改指公开名，`test_loop_eval_split` / `test_loop_core_tail_split` 的成员表与 `loop_runner` 注释
+  同步（定义体与行为零改动）。
+- **夹具自己的槽**：`e2e/test_run_rl.py` 的 `FakeServer._slowed_once` / `_fetch_lock` →
+  `slowed_once` / `fetch_lock`（就是夹具的字段，没有外部读者）；`test_eval_timing` 的
+  `_AliveThread._rec` → `rec`。
+- **`_eval_on_round` 不动**：它是个可调用钩子，跨 `trainer` / `worker` 两包共 32 处（含
+  `worker.loop_round` / `loop_guards_gate` 的门控契约），且 `loop_dispatch.eval_on_round` 已是
+  其公开委派目标；改名会同时改一册门控契约，不是「夹具槽」这一刀的题目。
+
+读数：G21 私有赋值 **355/91 → 332/90**（eval_timing 20 → 3：只剩三处 `_eval_on_round` 钩子
+预置；run_rl 6 → 0）；monkeypatch **2,076/266**、私有 import **44/35** 与 G5 **127/45** 不变。
+
+验证：eval 时序/拆分守卫 **44 passed**，`e2e/test_run_rl.py` 见签入记录；ruff / mypy 通过，
+完整 Python 门禁绿。
+
 ## §495 P0-8 第七十一刀：剩余私有 import 的四个两处簇（2026-12-01）
 
 私有 import 降到 50 后已经没有 3 处以上的簇，最大只有 **2 处**；这刀把四个两处簇按实现

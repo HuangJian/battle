@@ -102,18 +102,18 @@ class EvalSupport:
 
     def __init__(self, host: EvalSupportHost) -> None:
         self._host = host
-        self._eval_tail: tuple[threading.Thread, float] | None = None
-        self._eval_tail_start: float | None = None
-        self._eval_join_sec = 0.0
+        self.eval_tail: tuple[threading.Thread, float] | None = None
+        self.eval_tail_start: float | None = None
+        self.eval_join_sec = 0.0
         self._eval_drain_thread: threading.Thread | None = None
         self._eval_rt: common.runtime.Runtime | None = None
-        self._eval_backfill: list[tuple[int, str]] | None = None
+        self.eval_backfill: list[tuple[int, str]] | None = None
         self._eval_open: tuple[threading.Thread, ...] = ()
         self._eval_pending_m: int | None = None
 
     @property
     def join_sec(self) -> float:
-        return float(self._eval_join_sec or 0.0)
+        return float(self.eval_join_sec or 0.0)
 
     # ------------------------------------------------- in-loop eval 墙钟（2026-09-17）
 
@@ -148,13 +148,13 @@ class EvalSupport:
 
     def timing(self) -> EvalTimingView:
         """这一簇的公开读数（监护 / 用例 / 诊断共用；只读，不改变任何等待语义）。"""
-        backfill = None if self._eval_backfill is None else tuple(self._eval_backfill)
+        backfill = None if self.eval_backfill is None else tuple(self.eval_backfill)
         return EvalTimingView(
             round_thread=self._host.eval_thread,
             gate=self._host.eval_gate,
-            tail=self._eval_tail,
-            tail_start=self._eval_tail_start,
-            join_sec=self._eval_join_sec,
+            tail=self.eval_tail,
+            tail_start=self.eval_tail_start,
+            join_sec=self.eval_join_sec,
             backfill=backfill,
             pending_m=self._eval_pending_m,
             open_threads=self.eval_open_threads(),
@@ -190,12 +190,12 @@ class EvalSupport:
         不 sleep**：还在跑的（异常：节点慢/挂了）只打 WARN，由它自己的 `eval_window_sec`
         deadline 结束；`policy.evalJoinSoftSec>0` 时才走旧的「边界处最多补等 N 秒」。
 
-        2026-11-04（任务级仲裁）：`_eval_tail` 的线程还在 = 这一轮还在仲裁器里（可能正等
+        2026-11-04（任务级仲裁）：`eval_tail` 的线程还在 = 这一轮还在仲裁器里（可能正等
         rollout 解冻，也可能在等一个空闲槽）——那是有意的等待而不是异常；真正的异常仍是
         「窗口内跑不完」。
         """
-        pending = self._eval_tail
-        self._eval_tail = None
+        pending = self.eval_tail
+        self.eval_tail = None
         if pending is None:
             return
         thread, t_start = pending
@@ -212,7 +212,7 @@ class EvalSupport:
             _t_join = time.time()
             thread.join(timeout=soft)
             waited = time.time() - _t_join
-            self._eval_join_sec = round(self._eval_join_sec + waited, 1)
+            self.eval_join_sec = round(self.eval_join_sec + waited, 1)
             if not thread.is_alive():
                 log(f"[eval] tail settled at rollout boundary (+{elapsed:.0f}s, waited {waited:.1f}s)")
                 return
@@ -264,13 +264,13 @@ class EvalSupport:
                     eval_join_sec = round(time.time() - _t_join, 1)
                 if eval_thread.is_alive():
                     # 交棒：下一轮 rollout 收官时收拢（dispatch_delayed_eval 入口）
-                    self._eval_tail = (eval_thread, self._eval_tail_start or time.time())
+                    self.eval_tail = (eval_thread, self.eval_tail_start or time.time())
                     log(
                         "[run_rl] eval deferred: tail handed to next rollout boundary "
                         "（不站等；线程自己按 eval_window_sec 收尾并落账）"
                     )
-        self._eval_tail_start = None
-        self._eval_join_sec = eval_join_sec
+        self.eval_tail_start = None
+        self.eval_join_sec = eval_join_sec
         # intent/goal：回读该迭代 eval_summary（评估线程写入；止损判门的数据源）。
         eval_rec = (
             read_eval_summary(self._host.jsonl_path, it) if args.mode in ("intent", "goal") else None
@@ -354,7 +354,7 @@ class EvalSupport:
                 "（wver 与离线复跑不可比，本轮 eval 仅供参考）"
             )
         # 尾巴的窗口起点（收拢时判“是否跑过自己的窗口”）；只作时间基准，不参与等待。
-        self._eval_tail_start = time.time()
+        self.eval_tail_start = time.time()
         # in-loop eval 的本机只做兜底（2026-10-26）：不建 local_gate、不预孵化、不留队尾。
         # `EvalDispatcher` 只在 `nodes_ok` 为空时才启动本机线程；健康集群纯远端。
         thread = dispatch_eval_bg(EvalDispatchSpec(
@@ -447,22 +447,22 @@ class EvalSupport:
         """
         if getattr(self._host.args, "smoke", False) or not gate_idle:
             return
-        if self._eval_backfill is None:
+        if self.eval_backfill is None:
             arch_m, cand = self.uncovered_eval_rounds()
-            self._eval_backfill = [(m, arch_m[m]) for m in cand if m < it - 1]
-            if self._eval_backfill:
+            self.eval_backfill = [(m, arch_m[m]) for m in cand if m < it - 1]
+            if self.eval_backfill:
                 log(
-                    f"[eval] 补账: {len(self._eval_backfill)} 个未覆盖的旧评估轮 "
-                    f"{[m for m, _ in self._eval_backfill]}——每轮补一个（升序）"
+                    f"[eval] 补账: {len(self.eval_backfill)} 个未覆盖的旧评估轮 "
+                    f"{[m for m, _ in self.eval_backfill]}——每轮补一个（升序）"
                 )
             else:
                 log("[eval] 补账: 无旧缺口")
-        if not self._eval_backfill:
+        if not self.eval_backfill:
             return
         from trainer.dispatch_queue import RUN_ID
         from trainer.eval_dispatch import EvalDispatchSpec, dispatch_eval_bg
 
-        m, path = self._eval_backfill.pop(0)
+        m, path = self.eval_backfill.pop(0)
         thread = dispatch_eval_bg(EvalDispatchSpec(
             self._host.bun,
             path,
@@ -476,7 +476,7 @@ class EvalSupport:
             local_fallback_only=True,
         ))
         self._eval_open = (*self._eval_open, thread)
-        log(f"[eval] 补账: it{m} 已排队（剩 {len(self._eval_backfill)} 轮旧缺口）")
+        log(f"[eval] 补账: it{m} 已排队（剩 {len(self.eval_backfill)} 轮旧缺口）")
 
     def drain_pending_eval(self, *, block: bool = True) -> None:
         """收官 drain（用户指令：最终轮立即 eval）：为**所有**未覆盖评估轮按归档权重

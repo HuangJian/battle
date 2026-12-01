@@ -42,12 +42,12 @@ CLUSTER = (
 
 #: 归评估对象的八个槽位；共享 `_eval_thread` / `_eval_gate` 仍住组合根。
 CLUSTER_SLOTS = (
-    "_eval_tail",
-    "_eval_tail_start",
-    "_eval_join_sec",
+    "eval_tail",
+    "eval_tail_start",
+    "eval_join_sec",
     "_eval_drain_thread",
     "_eval_rt",
-    "_eval_backfill",
+    "eval_backfill",
     "_eval_open",
     "_eval_pending_m",
 )
@@ -190,7 +190,7 @@ def test_eval_slots_are_initialized_only_in_the_collaborator() -> None:
     assert set(CLUSTER_SLOTS) <= stores
     assert not (set(CLUSTER_SLOTS) & _declared(STEPS_PY, "TrainingSteps"))
     support = object.__new__(EvalSupport)
-    assert not hasattr(support, "_eval_tail")
+    assert not hasattr(support, "eval_tail")
 
 
 def test_cross_module_hands_are_the_declared_ones() -> None:

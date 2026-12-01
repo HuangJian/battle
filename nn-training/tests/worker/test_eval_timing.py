@@ -99,8 +99,8 @@ def _steps(tmp_path: Path, **over) -> EvalSupport:
     host.land_eval_handles = land_handles
     ts = EvalSupport(host)
     # 补账（F1）默认关：本文件的既有用例只钉单轮派发 / 收尾；补账矩阵自带专属用例
-    # （`test_dispatch_backfills_old_gaps_one_per_round` 显式把 `_eval_backfill` 复位成 None）。
-    ts._eval_backfill = []
+    # （`test_dispatch_backfills_old_gaps_one_per_round` 显式把 `eval_backfill` 复位成 None）。
+    ts.eval_backfill = []
     return ts
 
 
@@ -277,13 +277,13 @@ class _AliveThread(threading.Thread):
     """挂着的 eval 线程替身：只记 join 收到的超时。"""
 
     def __init__(self, rec: list) -> None:
-        self._rec = rec
+        self.rec = rec
 
     def is_alive(self) -> bool:
         return True
 
     def join(self, timeout=None) -> None:
-        self._rec.append(timeout)
+        self.rec.append(timeout)
 
 
 def test_eval_tail_overran() -> None:
@@ -301,7 +301,7 @@ def test_join_eval_does_not_wait_by_default(
     ts = _steps(tmp_path)
     _host(ts).eval_gate = threading.Event()
     _host(ts).eval_thread = _AliveThread(joins)
-    ts._eval_tail_start = 100.0
+    ts.eval_tail_start = 100.0
     ts.join_eval(2)
     view = ts.timing()
     assert joins == []  # 零固定秒数
@@ -319,7 +319,7 @@ def test_join_eval_soft_wait_is_opt_in_escape_hatch(
     _host(ts).last_dist_cfg = {"policy": {"evalJoinSoftSec": 12.5}}
     _host(ts).eval_gate = threading.Event()
     _host(ts).eval_thread = _AliveThread(joins)
-    ts._eval_tail_start = 5.0
+    ts.eval_tail_start = 5.0
     ts.join_eval(2)
     view = ts.timing()
     assert joins == [12.5]
@@ -339,15 +339,15 @@ def test_sweep_eval_tail_at_rollout_boundary(tmp_path: Path) -> None:
     """收拢点（下一轮 rollout 收官）：已收官的尾巴只清账；在跑的零等待，只记日志。"""
     joins: list = []
     ts = _steps(tmp_path)
-    ts._eval_tail = (_FinishedThread(joins), time.time() - 120.0)
-    ts._eval_join_sec = 0.0
+    ts.eval_tail = (_FinishedThread(joins), time.time() - 120.0)
+    ts.eval_join_sec = 0.0
     ts.sweep_eval_tail()
     view = ts.timing()
     assert joins == [] and view.tail is None
 
     # 仍在跑：不 join、不计入 eval_join_sec（缺省 0 ⇒ 不补等）
     ts2 = _steps(tmp_path, _tag="running")
-    ts2._eval_tail = (_AliveThread(joins), time.time() - 30.0)
+    ts2.eval_tail = (_AliveThread(joins), time.time() - 30.0)
     ts2.sweep_eval_tail()
     view2 = ts2.timing()
     assert joins == [] and view2.tail is None
@@ -356,7 +356,7 @@ def test_sweep_eval_tail_at_rollout_boundary(tmp_path: Path) -> None:
     # 应急旋钮 >0：边界处补等，秒数计入 eval_join_sec
     ts3 = _steps(tmp_path, _tag="soft")
     _host(ts3).last_dist_cfg = {"policy": {"evalJoinSoftSec": 5}}
-    ts3._eval_tail = (_AliveThread(joins), time.time())
+    ts3.eval_tail = (_AliveThread(joins), time.time())
     ts3.sweep_eval_tail()
     assert joins == [5]
 
@@ -374,14 +374,14 @@ def test_tail_harvested_when_next_rollout_ends(
 
     monkeypatch.setattr(ed, "dispatch_eval_bg", lambda *a, **k: threading.Thread())
     ts = _steps(tmp_path)
-    ts._eval_tail = (_FinishedThread([]), time.time() - 300.0)
+    ts.eval_tail = (_FinishedThread([]), time.time() - 300.0)
     _archive(ts, 5, "{}")
     ts.dispatch_delayed_eval(6, {})  # 下一轮 rollout 收官
     assert ts.timing().tail is None  # 已收拢
 
     # 非评估轮（m=None）也要收拢：不是等评估轮才清账
     ts2 = _steps(tmp_path, _tag="none")
-    ts2._eval_tail = (_FinishedThread([]), time.time())
+    ts2.eval_tail = (_FinishedThread([]), time.time())
     ts2.dispatch_delayed_eval(7, {})
     assert ts2.timing().tail is None
 
@@ -390,13 +390,13 @@ class _FinishedThread(threading.Thread):
     """已收官的尾巴替身。"""
 
     def __init__(self, rec: list) -> None:
-        self._rec = rec
+        self.rec = rec
 
     def is_alive(self) -> bool:
         return False
 
     def join(self, timeout=None) -> None:
-        self._rec.append(timeout)
+        self.rec.append(timeout)
 
 
 def _summary(eval_log: Path, it: int, dropped: int) -> None:
@@ -427,10 +427,10 @@ def _course(ts: EvalSupport, *, opened: bool = True) -> Path:
 
 class _DummyThread:
     def __init__(self, rec: list) -> None:
-        self._rec = rec
+        self.rec = rec
 
     def join(self, timeout=None) -> None:
-        self._rec.append(timeout)
+        self.rec.append(timeout)
 
     def is_alive(self) -> bool:
         return False
@@ -558,7 +558,7 @@ def test_dispatch_backfills_old_gaps_one_per_round(
 
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path)
-    ts._eval_backfill = None  # 打开补账（夹具默认关）
+    ts.eval_backfill = None  # 打开补账（夹具默认关）
     a50 = _archive(ts, 50, "{}")
     _archive(ts, 55, "{}")
     _archive(ts, 60, "{}")
@@ -600,14 +600,14 @@ def test_backfill_skips_smoke_and_is_a_noop_without_gaps(
 
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     ts = _steps(tmp_path, _tag="smoke", smoke=True)
-    ts._eval_backfill = None
+    ts.eval_backfill = None
     _archive(ts, 50, "{}")
     ts.dispatch_delayed_eval(91, {})
     assert ts.timing().backfill is None, "smoke 不做补账扫描"
     assert 50 not in calls, calls
 
     fresh = _steps(tmp_path, _tag="fresh")
-    fresh._eval_backfill = None
+    fresh.eval_backfill = None
     _archive(fresh, 5, "{}")
     fresh.dispatch_delayed_eval(6, {})  # 唯一的归档轮就是 it-1（正常派发负责）
     assert calls.count(5) == 1, "5 只由正常派发一次"
@@ -640,7 +640,7 @@ def test_backfill_yields_when_arbiter_has_same_course_round(
     arb.register(busy)  # type: ignore[arg-type]
     try:
         ts = _steps(tmp_path, _tag="busy")
-        ts._eval_backfill = None
+        ts.eval_backfill = None
         _archive(ts, 50, "{}")
         _archive(ts, 90, "{}")
         ts.dispatch_delayed_eval(91, {})
@@ -756,7 +756,7 @@ def test_stopped_course_dispatches_no_eval(tmp_path: Path, monkeypatch: pytest.M
     ts = _steps(tmp_path, _tag="stopped")
     marker = _course(ts, opened=False)
     _archive(ts, 5, "{}")
-    ts._eval_backfill = None  # 打开补账：停课时连扫描都不该发生
+    ts.eval_backfill = None  # 打开补账：停课时连扫描都不该发生
     ts.dispatch_delayed_eval(6, {})
     assert calls == [], "停课还在派 eval"
     view = ts.timing()

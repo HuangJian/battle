@@ -299,7 +299,7 @@ class FakeServer(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs) -> None:
         self.events: list[tuple[str, float, tuple]] = []
         self.slow_first: set[tuple[int, int]] = set()
-        self._slowed_once: set[tuple[int, int]] = set()
+        self.slowed_once: set[tuple[int, int]] = set()
         self.eval_delay: float = 0.0
         #: I7 同步物（§46.4）：非 None 时 eval 局的 handler 被按在它上面，直到用例放行
         #: ——「采集回来时 eval 还在飞」由它**结构性**成立，不再与采集墙钟竞速。
@@ -317,7 +317,7 @@ class FakeServer(ThreadingHTTPServer):
         # 慢窗提前放行（§31）：同键并发 fetch 计数——第二个 fetch 到达 = 竞速副本
         # 已派出（被测性质已成立），慢 handler 即可提前放行，不必让整轮陪睡满窗。
         self.fetch_n: dict[tuple[int, int], int] = {}
-        self._fetch_lock = threading.Lock()
+        self.fetch_lock = threading.Lock()
         super().__init__(*args, **kwargs)
 
 
@@ -382,7 +382,7 @@ class FakeAgent(BaseHTTPRequestHandler):
         elif u.path == "/v1/task":
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             key = (int(q["stage"]), int(q["seed"]))
-            with self._srv._fetch_lock:
+            with self._srv.fetch_lock:
                 self._srv.fetch_n[key] = self._srv.fetch_n.get(key, 0) + 1
                 if q.get("mode") == "eval":
                     self._srv.eval_fetches.append(
@@ -394,8 +394,8 @@ class FakeAgent(BaseHTTPRequestHandler):
                 # sleep-ok: 夹具模拟的工作量：竞速副本在慢节点上挂住 dup_hang 秒
                 time.sleep(self._srv.dup_hang)
             self._srv.dispatched.add(key)
-            if key in self._srv.slow_first and key not in self._srv._slowed_once:
-                self._srv._slowed_once.add(key)
+            if key in self._srv.slow_first and key not in self._srv.slowed_once:
+                self._srv.slowed_once.add(key)
                 # 慢主副本窗口（**上限** 3.0s）：必须远大于「空闲槽走到竞速分支」的
                 # 最坏墙钟延迟——派发循环无任务可派时按 all_settled.wait(0.5) 空转
                 # （轮询粒度本身 0.5s），xdist/沙箱负载下首个竞速检查实测可晚至 +1s。
@@ -879,7 +879,7 @@ def test_it_longtail_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         traj = tmp_path / "i6"
         traj.mkdir()
         srv.slow_first = {(0, 111)}
-        srv._slowed_once = set()
+        srv.slowed_once = set()
         t0 = time.time()
         cfg["nodes"].append(
             {
@@ -909,7 +909,7 @@ def test_it_longtail_race(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         assert took6 < 40.0, f"I6 round not stalled on slow copy ({took6:.1f}s)"
     finally:
         srv.slow_first = set()
-        srv._slowed_once = set()
+        srv.slowed_once = set()
         srv.shutdown()
 
 
@@ -1419,7 +1419,7 @@ def test_it_early_race_v314(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         traj.mkdir()
         plan9 = [(0, 111)] + [(s % 4, 9000 + i) for i, s in enumerate(range(1, 8))]
         srv.slow_first = {(0, 111)}
-        srv._slowed_once = set()
+        srv.slowed_once = set()
         t0 = time.time()
         rep9 = run_rollout_queue(
             DispatchSpec(
@@ -1454,7 +1454,7 @@ def test_it_early_race_v314(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         assert took9 < 30.0, f"I9 round terminates ({took9:.2f}s)"
     finally:
         srv.slow_first = set()
-        srv._slowed_once = set()
+        srv.slowed_once = set()
         srv.shutdown()
 
 
