@@ -63,7 +63,7 @@ MOVED_DEFS = (
     "_remote_forward_agg",
     "_rollout_source",
     "_run_segment_iters",
-    "_wire_from_result",
+    "wire_from_result",
     "fatal_remote_http",
     "kickstart_coef",
     "kickstart_warn_kind",

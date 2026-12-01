@@ -38,6 +38,28 @@
 >
 
 
+## §495 P0-8 第七十一刀：剩余私有 import 的四个两处簇（2026-12-01）
+
+私有 import 降到 50 后已经没有 3 处以上的簇，最大只有 **2 处**；这刀把四个两处簇按实现
+所有者公开（共 6 处 / 6 文件）：
+
+- `trainer.loop_transport._wire_from_result` → **`wire_from_result`**：iteration 事件的 wire
+  子字典唯一构造者；`loop_remote_job` / `loop_steps` 的转发名与 `__all__`、拆分守卫表、
+  两个测试的 import/调用与 docstring 同步。
+- 两个 hub 测试模块的跨模块脚手架：`tests.hub.test_worker_prefetch` 的 `_Clock` → `Clock`、
+  `_hub_with_course` → `hub_with_course`，`tests.hub.test_poison_freeze` 的 `_Clock` → `Clock`、
+  `_expire` → `expire`；两个消费方（`test_admin_worker_error` / `test_status_ledger_net`）同步。
+  这两组本来就不是「私有实现」，而是被别的测试模块 import 的公共夹具，只是名字带了下划线。
+- `remote.wire._BULK`（同样 2 处 import）**未动**：它是被 `test_worker_state_contract` 钉住
+  身份的进程单例（`IDENTITY_STATES` 表里就是 `_WIRE` / `_BULK`），公开它得同时改状态契约册与
+  几十处 `W._BULK.xxx` 读面；那是独立决策，不应混进「夹具改名」这一刀。
+
+读数：G21 私有 import **50/38 → 44/35**；monkeypatch **2,076/266**、私有赋值 **355/91**
+与 G5 私有断言 **127/45** 全部不变。
+
+验证：四个受影响模块 + 两个生产拆分守卫 **129 passed**，ruff / mypy 通过，完整 Python 门禁
+见签入记录。
+
 ## §494 P0-8 第七十刀：链路/注册模块级函数收进 `NodePorts`（2026-12-01）
 
 第六十八刀把整张 `NODE` 面压成一次替换后，`test_rollout_node` 里剩下的写面还有一类：**直接打

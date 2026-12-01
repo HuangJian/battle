@@ -110,7 +110,7 @@ class PushTransport:
                 log=log,
             )
             if isinstance(sess.submit_wire, dict) and isinstance(result, dict):
-                # 挂在结果上随返回一路上浮（_wire_from_result 消费）——不改 result 的
+                # 挂在结果上随返回一路上浮（wire_from_result 消费）——不改 result 的
                 # 校验字段，纯 additive。
                 result["wire_hub"] = sess.submit_wire
             return result

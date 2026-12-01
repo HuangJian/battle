@@ -38,7 +38,6 @@ from trainer.loop_transport import (
     _remote_forward_agg,
     _rollout_source,
     _run_segment_iters,
-    _wire_from_result,
     fatal_remote_http,
     kickstart_coef,
     kickstart_warn_kind,
@@ -51,6 +50,7 @@ from trainer.loop_transport import (
     resolve_transport,
     rollout_source,
     run_segment_iters,
+    wire_from_result,
 )
 
 #: 协作对象 + 传输/发布层门面。列全是为了让 ruff 的 F401 认得「这些 import 是
@@ -72,7 +72,6 @@ __all__ = [
     "_remote_forward_agg",
     "_rollout_source",
     "_run_segment_iters",
-    "_wire_from_result",
     "fatal_remote_http",
     "kickstart_coef",
     "kickstart_warn_kind",
@@ -85,6 +84,7 @@ __all__ = [
     "resolve_transport",
     "rollout_source",
     "run_segment_iters",
+    "wire_from_result",
 ]
 
 

@@ -31,11 +31,11 @@ from trainer.loop_transport import (
     _hub_push_opt_in,
     _kickstart_ref_payload,
     _remote_forward_agg,
-    _wire_from_result,
     kickstart_coef,
     kickstart_warn_kind,
     require_remote_transport,
     resolve_route,
+    wire_from_result,
 )
 from worker.loop_round import RemotePpoJob
 
@@ -1012,7 +1012,7 @@ class RemoteJob:
         # M0 统一计量：传输层实测（字节/秒）汇总进 iteration 事件的 wire 子字典。
         # protocol/edge_ip/slim 由 M1/M2 的配置面注入（未配 = None，旧行为）。
         _cf_tunnel = _course_cf_tunnel(args)
-        self._wire = _wire_from_result(
+        self._wire = wire_from_result(
             result,
             # hub 中介推送也是「推」：hub 侧记的是 submit 实测（body_bytes/upload_sec），
             # 与直推同一套读数——两种 push 的可观测性不该一个有一个无。

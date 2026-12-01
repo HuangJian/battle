@@ -80,7 +80,7 @@ def _manifest(jid: str = JID) -> dict:
     }
 
 
-class _Clock:
+class Clock:
     """假时钟（禁止睡真 300s）。"""
 
     def __init__(self, t: float = 1000.0) -> None:
@@ -90,7 +90,7 @@ class _Clock:
         return self.t
 
 
-def _store(tmp_path: Path, clock: _Clock) -> JobStore:
+def _store(tmp_path: Path, clock: Clock) -> JobStore:
     return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
 
 
@@ -100,12 +100,12 @@ def _publish(store: JobStore, jid: str = JID, payload: bytes = b"payload-bytes")
     assert (store.job_root / jid / PAYLOAD_NAME).exists()
 
 
-def _expire(clock: _Clock) -> None:
+def expire(clock: Clock) -> None:
     """把租约推过期（TTL + 1s）。"""
     clock.t += CLAIM_TTL_SEC + 1
 
 
-def _zero_return_cycle(store: JobStore, clock: _Clock, worker: str) -> str | None:
+def _zero_return_cycle(store: JobStore, clock: Clock, worker: str) -> str | None:
     """一次「认领 → 不回传 → 租约过期」；返回 token（None = 已被冻结拒发）。
 
     计数的时点要说清楚：一份过期租约是在**下一次有人碰它**时被回收并计数的
@@ -116,7 +116,7 @@ def _zero_return_cycle(store: JobStore, clock: _Clock, worker: str) -> str | Non
     tok = store.claim(LeaseSpec(JID, worker_id=worker))
     if tok is None:
         return None
-    _expire(clock)
+    expire(clock)
     return tok
 
 
@@ -125,7 +125,7 @@ def _zero_return_cycle(store: JobStore, clock: _Clock, worker: str) -> str | Non
 
 def test_reclaim_expiry_counts_up_to_threshold_then_freezes(tmp_path: Path) -> None:
     """前 N-1 次过期照常回池；第 N 次 ⇒ 冻结（移出可领取池 + 记录次数/最后认领者）。"""
-    clock = _Clock()
+    clock = Clock()
     store = _store(tmp_path, clock)
     _publish(store)
     for n in range(1, FREEZE_AFTER_RECLAIMS + 1):
@@ -149,7 +149,7 @@ def test_reclaim_expiry_counts_up_to_threshold_then_freezes(tmp_path: Path) -> N
 
 def test_voluntary_release_is_not_a_zero_return(tmp_path: Path) -> None:
     """主动 release（worker 说「瞬时失败，我能自愈」）**不**计数——否则诚实重试会被熔断。"""
-    clock = _Clock()
+    clock = Clock()
     store = _store(tmp_path, clock)
     _publish(store)
     for _ in range(FREEZE_AFTER_RECLAIMS + 2):
@@ -163,12 +163,12 @@ def test_voluntary_release_is_not_a_zero_return(tmp_path: Path) -> None:
 
 def test_resolved_job_expiry_is_not_counted(tmp_path: Path) -> None:
     """已结算（结果落盘 / 失败标记在）的 job，租约过期不算零回传。"""
-    clock = _Clock()
+    clock = Clock()
     store = _store(tmp_path, clock)
     _publish(store)
     assert store.claim(LeaseSpec(JID))
     assert store.store_result(JID, {"ok": True}) is True
-    _expire(clock)
+    expire(clock)
     assert store.reclaims(JID) == 0  # 有结果 ⇒ 不是毒包
     assert store.frozen_info(JID) is None
 
@@ -176,7 +176,7 @@ def test_resolved_job_expiry_is_not_counted(tmp_path: Path) -> None:
     _publish(store, jid2)
     assert store.claim(LeaseSpec(jid2))
     assert store.store_job_failure(jid2, {"reason": "bun 未安装", "kind": "ProtocolError"}) is True
-    _expire(clock)
+    expire(clock)
     assert store.reclaims(jid2) == 0  # 有失败标记（已回传）⇒ 不是毒包
 
 
@@ -186,12 +186,12 @@ def test_admin_queue_observation_path_also_counts(tmp_path: Path) -> None:
     历史形态（本次实现时实测）：计数若只贴在 `claim()` 里，控制台的队列轮询先一步把过期
     租约收掉 ⇒ `claim` 再看不到「过期」这件事 ⇒ 计数恒 0 ⇒ 熔断永不触发。
     """
-    clock = _Clock()
+    clock = Clock()
     store = _store(tmp_path, clock)
     _publish(store)
     for n in range(1, FREEZE_AFTER_RECLAIMS + 1):
         assert store.claim(LeaseSpec(JID, worker_id=f"w{n}"))
-        _expire(clock)
+        expire(clock)
         assert store.lease_worker(JID) == ""  # 观测路径：回收过期租约
         assert store.reclaims(JID) == n
     assert store.frozen_info(JID) is not None
@@ -201,7 +201,7 @@ def test_admin_queue_observation_path_also_counts(tmp_path: Path) -> None:
 
 def test_freeze_announcement_fires_once(tmp_path: Path) -> None:
     """告警载荷取一次即清：既不会漏喊，也不会每次轮询重喊。"""
-    clock = _Clock()
+    clock = Clock()
     store = _store(tmp_path, clock)
     _publish(store)
     for n in range(1, FREEZE_AFTER_RECLAIMS + 1):
@@ -215,7 +215,7 @@ def test_freeze_announcement_fires_once(tmp_path: Path) -> None:
 
 def test_republish_does_not_clear_freeze_and_unfreeze_wakes_it(tmp_path: Path) -> None:
     """重发同 job_id **不清**冻结（失败标记才清）；解冻是唯一可逆口。"""
-    clock = _Clock()
+    clock = Clock()
     store = _store(tmp_path, clock)
     _publish(store)
     for n in range(1, FREEZE_AFTER_RECLAIMS + 1):
@@ -252,7 +252,7 @@ def test_republish_does_not_clear_freeze_and_unfreeze_wakes_it(tmp_path: Path) -
 
 
 def _boot(
-    tmp_path: Path, clock: _Clock
+    tmp_path: Path, clock: Clock
 ) -> tuple[str, JobStore, ThreadingHTTPServer, threading.Thread]:
     store = _store(tmp_path, clock)
     srv = make_server(store, 0, TOKEN, host="127.0.0.1")
@@ -287,7 +287,7 @@ def _next(base: str, *, worker: str = "") -> dict:
 
 def test_frozen_job_tells_training_side_immediately(tmp_path: Path, capsys) -> None:
     """熔断后：/status=frozen、/result=410+PoisonFrozen、`wait_job` 当场带原因抛（不等超时）。"""
-    clock = _Clock()
+    clock = Clock()
     base, store, srv, th = _boot(tmp_path, clock)
     try:
         _publish(store)
@@ -295,7 +295,7 @@ def test_frozen_job_tells_training_side_immediately(tmp_path: Path, capsys) -> N
         for n in range(FREEZE_AFTER_RECLAIMS):
             body = _next(base, worker=f"w{n}")
             assert body["job_id"] == JID, body
-            _expire(clock)
+            expire(clock)
         # 第 N 次过期那一刻冻结：已无活可派
         body = _next(base, worker="w-last")
         assert body["job_id"] is None, body
@@ -331,13 +331,13 @@ def test_frozen_job_tells_training_side_immediately(tmp_path: Path, capsys) -> N
 
 def test_admin_unfreeze_endpoint_returns_job_to_pool(tmp_path: Path) -> None:
     """`POST /admin/unfreeze` = 熔断的可逆口；未冻结时 409（“没冻可解”要说出来）。"""
-    clock = _Clock()
+    clock = Clock()
     base, store, srv, th = _boot(tmp_path, clock)
     try:
         _publish(store)
         for n in range(FREEZE_AFTER_RECLAIMS):
             _next(base, worker=f"w{n}")
-            _expire(clock)
+            expire(clock)
         _next(base, worker="w-last")  # 触发冻结
         assert store.frozen_info(JID) is not None
 
@@ -360,14 +360,14 @@ def test_admin_unfreeze_endpoint_returns_job_to_pool(tmp_path: Path) -> None:
 
 def test_hub_logs_every_claim_and_the_freeze(tmp_path: Path, capsys) -> None:
     """§4.3：每次 claim 一行（job/课程/worker/次数）；熔断时一行响亮告警。"""
-    clock = _Clock()
+    clock = Clock()
     base, store, srv, th = _boot(tmp_path, clock)
     try:
         _publish(store)
         capsys.readouterr()  # 清掉启动噪声
         for n in range(FREEZE_AFTER_RECLAIMS):
             _next(base, worker=f"w{n}")
-            _expire(clock)
+            expire(clock)
             out = capsys.readouterr().out
             assert f"claim job={JID}" in out, out
             assert f"worker=w{n}" in out, out

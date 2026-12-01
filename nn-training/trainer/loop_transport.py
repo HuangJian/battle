@@ -569,7 +569,7 @@ def push_job_round(spec: PushJobRoundSpec) -> dict:
         log(f"[run_rl] push: job {jid} 已提交 -> {url}（等待 GPU 完成）")
         result = wait_result(url, key, jid, timeout_sec=timeout_sec, log=log)
         if isinstance(submit_wire, dict) and isinstance(result, dict):
-            # 挂在结果上随返回一路上浮（_wire_from_result 消费）——不改 result 的
+            # 挂在结果上随返回一路上浮（wire_from_result 消费）——不改 result 的
             # 校验字段，纯 additive。
             result["wire_hub"] = submit_wire
         return result
@@ -591,7 +591,7 @@ def _kickstart_ref_payload(args: Any) -> tuple[str, str]:
     return base64.b64encode(raw).decode("ascii"), hashlib.sha256(raw).hexdigest()
 
 
-def _wire_from_result(
+def wire_from_result(
     result: dict,
     *,
     is_push: bool,

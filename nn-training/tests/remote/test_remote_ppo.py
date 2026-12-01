@@ -890,22 +890,22 @@ def test_validate_result_accepts_wire_additive() -> None:
 
 
 def test_wire_from_result_maps_both_halves() -> None:
-    """M0：_wire_from_result 把 worker 半与 hub 半汇总成 iteration 事件的 wire 子字典。"""
-    from trainer.loop_steps import _wire_from_result
+    """M0：wire_from_result 把 worker 半与 hub 半汇总成 iteration 事件的 wire 子字典。"""
+    from trainer.loop_steps import wire_from_result
 
     r = {
         "wire": {"payload_bytes": 100, "blob_miss": 2},
         "wire_hub": {"body_bytes": 250, "upload_sec": 1.5},
     }
-    w = _wire_from_result(r, is_push=True, pack_sec=0.4, cfg={"protocol": "http2"})
+    w = wire_from_result(r, is_push=True, pack_sec=0.4, cfg={"protocol": "http2"})
     assert w["up_bytes"] == 250 and w["up_sec"] == 1.5 and w["pack_sec"] == 0.4
     assert w["blobs_miss"] == 2 and w["protocol"] == "http2"
     assert w["worker"]["payload_bytes"] == 100
     # pull：hub-server 实测 sent/recv 分别映射到 up/down
-    w2 = _wire_from_result({"wire_hub": {"sent_bytes": 7, "recv_bytes": 9}}, is_push=False)
+    w2 = wire_from_result({"wire_hub": {"sent_bytes": 7, "recv_bytes": 9}}, is_push=False)
     assert w2["up_bytes"] == 7 and w2["down_bytes"] == 9 and w2["up_sec"] is None
     # 旧形态（无任何 wire）= 全 None，不炸（additive）
-    w3 = _wire_from_result({}, is_push=False)
+    w3 = wire_from_result({}, is_push=False)
     assert w3["up_bytes"] is None and w3["worker"] is None
     # D10（2026-11-16）：语料格式与 replay pre-pass 账从 worker 半原样透传。
     r2 = {
@@ -920,7 +920,7 @@ def test_wire_from_result_maps_both_halves() -> None:
             "convert_fallback": 1,
         }
     }
-    w4 = _wire_from_result(r2, is_push=False)
+    w4 = wire_from_result(r2, is_push=False)
     assert w4["corpus_fmt"] == "replay"
     assert w4["replay_bytes"] == 4096 and w4["labels_bytes"] == 8192
     assert w4["convert_sec"] == 3.5 and w4["convert_workers"] == 8

@@ -118,10 +118,10 @@ def test_frozen_wins_over_a_ledger_cancel(tmp_path: Path) -> None:
     绳子（解冻端点）藏到「已撤单」后面。
     """
     from hub.server import FREEZE_AFTER_RECLAIMS
-    from tests.hub.test_poison_freeze import _Clock, _expire
+    from tests.hub.test_poison_freeze import Clock, expire
 
     ledger = tmp_path / "training_log.jsonl"
-    clock = _Clock()
+    clock = Clock()
     store = JobStore(tmp_path / "jobs", ledger, now_fn=clock)
     srv = make_server(store, 0, TOKEN, host="127.0.0.1")
     th = serve_fast(srv)
@@ -131,7 +131,7 @@ def test_frozen_wins_over_a_ledger_cancel(tmp_path: Path) -> None:
         # 「认领后零回传」跑满阈值 ⇒ 熔断（策略层的行为在 `test_poison_freeze.py` 里钉）。
         for n in range(1, FREEZE_AFTER_RECLAIMS + 1):
             assert store.claim(LeaseSpec(jid, worker_id=f"w{n}")) is not None
-            _expire(clock)
+            expire(clock)
         assert store.claim(LeaseSpec(jid, worker_id="w-last")) is None, "已冻结：不再下发"
         assert cancel_job(ledger, jid, reason="上一 runId 77a9a90a… 遗留（腿启动清理）")
         st, body = _status(f"http://127.0.0.1:{srv.server_address[1]}", jid)
