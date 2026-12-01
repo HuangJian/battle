@@ -10,8 +10,12 @@ stem/blocks/fc 键逐字节一致），只追加 4 个头：intent(8/6) / enemy(
 
 from __future__ import annotations
 
+import math
+from typing import cast
+
 import paddle
 
+from common.schema import ENTITY_FEAT_DIM, ENTITY_TOKENS
 from worker.models.intent_arch import (
     ANCHOR_HEAD_DIM,
     ENEMY_HEAD_DIM,
@@ -60,9 +64,83 @@ class IntentNetPaddle(StudentNet):
             weight_attr=_kaiming_uniform(head_in),
             bias_attr=_zero_bias(),
         )
+        self.entity = bool(spec.entity)
+        self.entity_hidden = spec.entity_hidden
+        if self.entity:
+            h = spec.entity_hidden
+            self.entity_embed1 = TorchLinear(
+                ENTITY_FEAT_DIM,
+                h,
+                weight_attr=_kaiming_uniform(ENTITY_FEAT_DIM),
+                bias_attr=_zero_bias(),
+            )
+            self.entity_embed2 = TorchLinear(
+                h,
+                h,
+                weight_attr=_kaiming_uniform(h),
+                bias_attr=_zero_bias(),
+            )
+            self.entity_q = TorchLinear(
+                self.head_hidden,
+                h,
+                weight_attr=_kaiming_uniform(self.head_hidden),
+                bias_attr=_zero_bias(),
+            )
+            self.entity_k = TorchLinear(
+                h,
+                h,
+                weight_attr=_kaiming_uniform(h),
+                bias_attr=_zero_bias(),
+            )
+            self.entity_v = TorchLinear(
+                h,
+                h,
+                weight_attr=_kaiming_uniform(h),
+                bias_attr=_zero_bias(),
+            )
+            self.entity_out = TorchLinear(
+                h,
+                self.head_hidden,
+                weight_attr=_kaiming_uniform(h),
+                bias_attr=_zero_bias(),
+            )
+            # 行为门：residual 出投影从 0 起（首步与基线逐位相同），与 torch 侧一致。
+            self.entity_out.weight.set_value(paddle.zeros_like(self.entity_out.weight))
+            self.entity_out.bias.set_value(paddle.zeros_like(self.entity_out.bias))
 
-    def _head_input(self, obs: paddle.Tensor, scalars: paddle.Tensor, inject: paddle.Tensor):
+    def _entity_context(
+        self,
+        h: paddle.Tensor,
+        entities: paddle.Tensor,
+        entity_mask: paddle.Tensor,
+    ) -> paddle.Tensor:
+        e = paddle.nn.functional.relu(self.entity_embed1(entities.astype("float32")))
+        e = paddle.nn.functional.relu(self.entity_embed2(e))
+        q = self.entity_q(h)
+        k = self.entity_k(e)
+        v = self.entity_v(e)
+        scores = paddle.matmul(q.unsqueeze(1), k, transpose_y=True).squeeze(1)
+        scores = scores / math.sqrt(self.entity_hidden)
+        mask = entity_mask.astype("float32") > 0
+        scores = paddle.where(mask, scores, paddle.full_like(scores, -1e9))
+        alpha = paddle.nn.functional.softmax(scores, axis=1)
+        ctx = paddle.matmul(alpha.unsqueeze(1), v).squeeze(1)
+        any_valid = paddle.any(mask, axis=1, keepdim=True).astype("float32")
+        return cast(paddle.Tensor, self.entity_out(ctx) * any_valid)
+
+    def _head_input(
+        self,
+        obs: paddle.Tensor,
+        scalars: paddle.Tensor,
+        inject: paddle.Tensor,
+        entities: paddle.Tensor | None = None,
+        entity_mask: paddle.Tensor | None = None,
+    ):
         h = self.features(obs, scalars)
+        if self.entity:
+            if entities is None or entity_mask is None:
+                raise ValueError("IntentNetPaddle(entity=True) 必须喂 entities/entity_mask")
+            h = h + self._entity_context(h, entities, entity_mask)
         return h, paddle.concat([h, inject.astype("float32")], axis=1)
 
     def forward(
@@ -71,10 +149,12 @@ class IntentNetPaddle(StudentNet):
         scalars: paddle.Tensor,
         inject: paddle.Tensor | None = None,
         value: bool = False,
+        entities: paddle.Tensor | None = None,
+        entity_mask: paddle.Tensor | None = None,
     ) -> tuple[paddle.Tensor, ...]:
         if inject is None:
             inject = paddle.zeros([obs.shape[0], self.inject_dim], dtype="float32")
-        _h, h = self._head_input(obs, scalars, inject)
+        _h, h = self._head_input(obs, scalars, inject, entities, entity_mask)
         out: tuple[paddle.Tensor, ...] = (
             self.intent_head(h),
             self.enemy_head(h),
@@ -85,10 +165,17 @@ class IntentNetPaddle(StudentNet):
         return out
 
     def forward_rl(
-        self, obs: paddle.Tensor, scalars: paddle.Tensor, inject: paddle.Tensor
+        self,
+        obs: paddle.Tensor,
+        scalars: paddle.Tensor,
+        inject: paddle.Tensor,
+        entities: paddle.Tensor | None = None,
+        entity_mask: paddle.Tensor | None = None,
     ) -> tuple[paddle.Tensor, paddle.Tensor, paddle.Tensor, paddle.Tensor]:
         """训练入口：value 与三头并列吃同一份 137 维隐藏。"""
-        out = self.forward(obs, scalars, inject, value=True)
+        out = self.forward(
+            obs, scalars, inject, value=True, entities=entities, entity_mask=entity_mask
+        )
         return out[0], out[1], out[2], out[3]
 
     def arch(self) -> dict[str, object]:
@@ -103,6 +190,14 @@ class IntentNetPaddle(StudentNet):
                 "injectDim": self.inject_dim,
             }
         )
+        if self.entity:
+            d.update(
+                {
+                    "entityTokens": ENTITY_TOKENS,
+                    "entityFeatDim": ENTITY_FEAT_DIM,
+                    "entityHidden": self.entity_hidden,
+                }
+            )
         return d
 
 

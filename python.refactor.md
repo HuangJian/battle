@@ -91,7 +91,7 @@
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
-5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §452–§457）；合并 `7b6dd786` 临时带入的 2 个长函数 / 3 个宽签名也已同批清零（§474）；120 行 / CC>40 仍待定义口径。
+5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §452–§457）；合并 `7b6dd786` 临时带入的 2 个长函数 / 3 个宽签名也已同批清零（§477）；120 行 / CC>40 仍待定义口径。
 6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。
 
@@ -492,7 +492,7 @@ worker job 逐字段相同，生产代码和断言未改。聚焦行为/G21 **67
 权重落地、搬迁三段与 `CloudEvalSpec` 字段未动。P0-8 聚焦 **65 passed**、G21 **6 passed**，
 完整 Python 门禁 **7217 passed / 5 skipped**（8 workers；pre-commit 口径 7346 / 5），根
 check（2959 pass / 19 skip）与 build 绿。私有 import **185/109→181/108**，monkeypatch
-**2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §476。下一刀继续
+**2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §479。下一刀继续
 清理剩余私有 import。
 
 **2026-11-30 增量（P0-8 第五十七刀，轮换计划夹具与账本行公开化）**：
@@ -504,7 +504,7 @@ check（2959 pass / 19 skip）与 build 绿。私有 import **185/109→181/108*
 `remote/artifacts` 两处说明与两个消费测试同步改指，不留私有别名。聚焦行为/G21 **30 passed**，
 Ruff/mypy 通过；完整 Python 门禁（70s）绿。私有 import **185/109→176/107**（一文件归零、
 另一文件 2→1），monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 →
-`docs/nn/engineering.md` §477。下一刀继续清理剩余私有 import。
+`docs/nn/engineering.md` §480。下一刀继续清理剩余私有 import。
 
 **2026-11-30 增量（P0-8 第五十八刀，wire 重试决策面公开化）**：`tests/remote/test_wire_retry_plan`
 的整张决策表只连 `remote.http` 的四个私有名 `_RetryAction` / `_RetryState` / `_Attempt` /
@@ -514,7 +514,7 @@ Ruff/mypy 通过；完整 Python 门禁（70s）绿。私有 import **185/109→
 私有实现细节；测试改 import 公开名、docstring 与断言说明同步，不留私有别名。聚焦
 （`test_wire_retry_plan` + `test_wire_reroll` + G21）**52 passed**，Ruff/mypy 通过，完整 Python
 门禁（74s）绿。私有 import **176/107→172/106**，monkeypatch **2,126/264** 与私有赋值
-**407/92** 不变。全文 → `docs/nn/engineering.md` §478。下一刀继续清理剩余私有 import。
+**407/92** 不变。全文 → `docs/nn/engineering.md` §481。下一刀继续清理剩余私有 import。
 
 **2026-11-30 增量（P0-8 第五十九刀，存活探测薄壳公开化）**：
 `test_pid_probe_windows_safe` 把 Windows 安全不变量钉在六个入口上，其中四份薄壳是私有 import
@@ -525,7 +525,7 @@ Ruff/mypy 通过；完整 Python 门禁（70s）绿。私有 import **185/109→
 公开名、标签/docstring 同步，委托源码门禁仍在。聚焦（存活探测 + 多课程锁 + G21）**24 passed**，
 Ruff/mypy 通过；完整 Python 门禁首轮两条满载波动均单跑绿、重跑 70s 绿。私有 import
 **172/106→168/105**，monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 →
-`docs/nn/engineering.md` §479。下一刀继续清理剩余私有 import。
+`docs/nn/engineering.md` §482。下一刀继续清理剩余私有 import。
 
 **2026-11-30 增量（P0-8 第六十刀，任务包文件哈希公开化）**：
 `tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import `_file_sha256`；
@@ -534,7 +534,7 @@ Ruff/mypy 通过；完整 Python 门禁首轮两条满载波动均单跑绿、�
 分块、`OSError → ""`）未动；两个生产消费者（4 + 2 处）与测试三处同步，import 排序随之
 调整。聚焦（auto-handoff + hub offline 全族 + G21）**170 passed**，Ruff/mypy 通过，完整
 Python 门禁（61s）绿。私有 import **168/105→165/105**（`test_auto_handoff` 4→1），
-monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §480。
+monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/nn/engineering.md` §483。
 下一刀继续清理剩余私有 import。
 
 **2026-11-30 增量（P0-8 第六十一刀，push e2e 的公开入口）**：
@@ -546,7 +546,7 @@ monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。全文 → `docs/n
 转发名 `remote.hub_client._request`（零生产改动）。聚焦（push e2e + 拆分/签名/失败回报 +
 G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私有 import
 **165/105→161/104**（该 e2e 文件 4→0），monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。
-全文 → `docs/nn/engineering.md` §481。下一刀继续清理剩余私有 import。
+全文 → `docs/nn/engineering.md` §484。下一刀继续清理剩余私有 import。
 
 **2026-11-30 增量（P0-8 第六十二刀，epoch 排列缓存公开化）**：
 `tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `_ROTATE_EPOCH_TAG` /
@@ -556,7 +556,7 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 `worker/plan.py` 的说明与测试 import/docstring 同步，仍用独立现算值对账。聚焦
 （plan/volume 块/biz 课程 + G21）**55 passed**，Ruff/mypy 通过，完整 Python 门禁（60s）绿。
 私有 import **161/104→158/103**（`test_plan` 3→0），monkeypatch **2,126/264** 与私有赋值
-**407/92** 不变。全文 → `docs/nn/engineering.md` §482。下一刀继续清理剩余私有 import。
+**407/92** 不变。全文 → `docs/nn/engineering.md` §485。下一刀继续清理剩余私有 import。
 
 **2026-12-01 增量（P0-8 第六十三刀，初始权重解析与上一轮身份查询公开化）**：
 `test_course_cache` 的 `_previous_job_id` / `_resolve_weights` 私有 import 按实现所有者公开为
@@ -565,7 +565,13 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 收窄为 `resolve_init_weights`，避开评估/脚本既有的 `resolve_weights`，不抬高复用账本同名基线。
 聚焦 **75 passed**，G21/G19 **10 passed**，完整 Python 门禁 **7346 passed / 5 skipped**。
 私有 import **158/103→155/102**，monkeypatch **2,126/264** 与私有赋值 **407/92** 不变。
-全文 → `docs/nn/engineering.md` §483。下一刀继续清理剩余私有 import。
+全文 → `docs/nn/engineering.md` §486。下一刀继续清理剩余私有 import。
+
+**2026-12-01 合并后收尾（origin 22 提交）**：新 option-low 族按既有口径就地收敛 ——
+`common/option_low.py` 回归 stdlib-only（numpy 数学下沉 `worker/ppo/option_low_math.py`）、
+`_shard_files_for` 公开化、CLI 搬进 `worker/scripts` 走 `common.cli`、双网重复的
+`_policy_features` 抽成共用 helper、五个新模块补进 `remote_dag.LAYERS`、新测试的
+5 条文本断言改行为判据；不抬任何门禁基线。详见 `docs/nn/engineering.md` §487。
 
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
@@ -574,7 +580,7 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 顺序未动；`ref_cache` 用 `object` 元组 + 字符串 cast 守住 G14（`Any` 5 处不变）。形状
 门禁 **9 passed**，paddle 参数步/意图回归 **8 passed**，完整 Python 门禁 **7217 passed /
 5 skipped**（8 workers；16 workers 下 `test_bootstrap_variant` 一次 30s 墙钟抖动，单跑即绿）、
-根 check（2959 pass / 19 skip）与 build 绿。全文 → `docs/nn/engineering.md` §475。
+根 check（2959 pass / 19 skip）与 build 绿。全文 → `docs/nn/engineering.md` §478。
 
 **2026-11-30 增量（P0-2/P0-3 合并临时形状债清零）**：合并 `7b6dd786` 临时冻结的
 `queue_worker._execute`（153）/ `engine_paddle.ppo_update`（159）与三处 8 参签名
@@ -583,7 +589,7 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 `OptionReportLayout` 三个 frozen + kw_only 对象，生产与测试调用点同步。两张基线表恢复
 为空，形状门禁 **>200 / >7 / >150 = 0 / 0 / 0**；先清空基线复现 5 红后逐项转绿，完整
 Python 门禁 **7217 passed / 5 skipped**，根 check / build 绿。全文 →
-`docs/nn/engineering.md` §474。
+`docs/nn/engineering.md` §477。
 
 **2026-11-30 增量（P0-8 第五十五刀，多课程锁测试退出私有 import）**：
 `trainer.run_rl` 的两把共享锁薄壳公开改名为 `acquire_run_rl_lock` / `cleanup_run_rl_lock`，

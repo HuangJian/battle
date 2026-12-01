@@ -610,6 +610,11 @@ LAYERS: dict[str, int] = {
     "worker.trainer_heartbeat": 0,
     #: 2026-10-11（S3）：模型族共用小面（`param_count`）——只 import torch ⇒ 秩 0。
     "worker.models._common": 0,
+    # 2026-12-01（option-low 双网）：spatial 分支的 pf 拼装只靠注入的 callable
+    # （无 torch/paddle import）⇒ **L0**；numpy 向量数学只靠 common.option_low(L0，
+    # 不在账本内) ⇒ 同为 **L0**（common/ 必须 stdlib-only，见 test_common_layer）。
+    "worker.models.option_low_features": 0,
+    "worker.ppo.option_low_math": 0,
     #: 2026-10-11（S3）：`volume_*` 三兄弟共用的最小数学层（`ceil_div` / `games_total`）——
     #: 只 import stdlib ⇒ 秩 0。**三个调用方因此各升一层**（0→1 / 1→2 / 2→3，见下三节；
     #: 层号是拓扑秩，加一条仓内依赖就必须重排）。
@@ -683,6 +688,8 @@ LAYERS: dict[str, int] = {
     # 2026-11-29：intent semi-MDP shard 的框架无关装载面（字段表 / npy / 变步长 GAE）。
     # 顶层靠 `worker.ppo.np_core`(L1) / `worker.ppo._episode`(L0) ⇒ **L2**。
     "worker.ppo.intent_shard": 2,
+    # 2026-12-01（option-low）：字段表靠 np_core(L1) 的装载骨架 ⇒ **L2**。
+    "worker.ppo.option_low_shard": 2,
     # 2026-11-19（B8 第十三刀）：torch / Paddle 共用的训练步与算子表。顶层只 import
     # `common.contracts` / `common.schema`（= common 面，L0）⇒ **L1**；两个后端的引擎
     # （`engine` L3 / `engine_paddle` L2）都向下指，反向为 0。
@@ -722,6 +729,10 @@ LAYERS: dict[str, int] = {
     # 2026-11-29：IntentNet 的 Paddle twin（复用 student_paddle 主干 + 四个头）。
     # 顶层靠 `worker.models.intent_arch`(L2) / `worker.models.student_paddle`(L2) ⇒ **L3**。
     "worker.models.intent_net_paddle": 3,
+    # 2026-12-01（option-low）：两张低层头都靠 student{, _paddle}(L2) 的主干
+    # 与 arch_meta(L1)/weights_io(L1)/共用 pf 面(L0) ⇒ **L3**。
+    "worker.models.option_low_net": 3,
+    "worker.models.option_low_net_paddle": 3,
     "worker.ppo.engine": 3,
     # 2026-11-19（B8 ④）：goal / intent 共用的更新循环。顶层靠 `worker.ppo.common`(L2) /
     # `worker.ppo.np_core`(L1) / `worker.ppo.rng`(L0) / `worker.ppo.trainer`(L0) ⇒ **L3**；
@@ -738,6 +749,10 @@ LAYERS: dict[str, int] = {
     # v4（plan/policy-spatial-head.plan.md S0-c）：腿 A/B 起点权重转换（一次性 CLI；
     # 函数内 import worker.models.student（L2）⇒ 拓扑秩 = L3）。
     "worker.scripts.init_spatial_leg": 3,
+    # P′-5（2026-11-30）：entity token 起点权重转换（一次性 CLI）。顶层只 import
+    # `common.*`；函数内 import `worker.data.weights_io`(L1) / `worker.models.arch_meta`(L1)
+    # / `worker.models.intent_arch`(L1) / `worker.models.intent_net`(L3) ⇒ **L4**。
+    "worker.scripts.init_entity_leg": 4,
     # v7（plan/r5-next.plan.md §3.4）：obs 通道迁移（stem 三段式；一次性 CLI）。顶层只
     # import `common.*`；函数内 import `worker.data.weights_io`(L1) /
     # `worker.models.arch_meta`(L1) / `worker.models.student`(L2) ⇒ 拓扑秩 **L3**。
@@ -759,6 +774,9 @@ LAYERS: dict[str, int] = {
     # `worker.ppo.intent_shard`(L2) ⇒ **L4**（与 torch intent 同层）。
     "worker.ppo.intent_paddle": 4,
     "worker.scripts.eval_intent_m5": 4,
+    # 2026-12-01：option-low CLI 靠 option_low_net(L3) ⇒ **L4**（从模型文件搬出，
+    # 走 house_parser/run_main；print 是 worker/scripts 豁免的机器读交付物）。
+    "worker.scripts.option_low_cli": 4,
     "worker.scripts.gen_self_inj": 4,
     "worker.scripts.init_scratch_weights": 4,
     "worker.train.goal_bc": 4,

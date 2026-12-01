@@ -195,18 +195,27 @@ def test_duplicate_positions_are_kept(tmp_path: Path) -> None:
     assert _stage(c, 2000)["name"] == _stage(c, 2001)["name"]
 
 
+def _course_intent(tmp_path: Path, **over) -> str:
+    """intent 课：去掉 `BASE` 里的 per-tick `reward` 块（intent 不编译 reward_fn ⇒
+    加载期拒课，见 `biz/course_modes.MODE_FORBIDDEN["intent"]`）。"""
+    doc = {k: v for k, v in BASE.items() if k != "reward"}
+    doc["mode"] = "intent"
+    doc.update(over)
+    p = tmp_path / f"{doc.get('name', 't')}.jsonc"
+    p.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return str(p)
+
+
 def test_intent_target_is_mapped_and_only_defense_changes_corpus_identity(
     tmp_path: Path,
 ) -> None:
     """intent_target 必须进 flat_overrides（漏映射 = 静默跑 nearest），且只有
     defense 进 corpus_fp（nearest 存量课程指纹零漂移）。"""
-    nearest = load_course(_course(tmp_path, name="t-nearest", mode="intent"))
+    nearest = load_course(_course_intent(tmp_path, name="t-nearest"))
     explicit_nearest = load_course(
-        _course(tmp_path, name="t-nearest2", mode="intent", intent_target="nearest")
+        _course_intent(tmp_path, name="t-nearest2", intent_target="nearest")
     )
-    defense = load_course(
-        _course(tmp_path, name="t-defense", mode="intent", intent_target="defense")
-    )
+    defense = load_course(_course_intent(tmp_path, name="t-defense", intent_target="defense"))
     assert defense.flat_overrides()["intent_target"] == "defense"
     assert explicit_nearest.flat_overrides()["intent_target"] == "nearest"
     assert corpus_identity_fp(defense) != corpus_identity_fp(nearest)

@@ -77,7 +77,13 @@ from remote.http import (
     WireGet,
     _get_with_retry,
 )
-from remote.job_fs import JOB_DIR_KEEP, prune_job_dirs, unpack_payload_or_fail
+from remote.job_fs import (
+    JOB_DIR_KEEP,
+    cache_payload,
+    prune_job_dirs,
+    read_cached_payload,
+    unpack_payload_or_fail,
+)
 from remote.wire import _wire_hit
 
 #: 取整份字节的端口（P0-8，2026-11-28）：编排层只碰 `FETCH.get(…)`，
@@ -1034,7 +1040,9 @@ def ensure_payload_raw(spec: PayloadAsk) -> PayloadLanded:
             return _adopted
     # M0 统一计量：payload 大小与拿到它的墙钟（push = 随 POST body 抵达，下载耗时归 hub；
     # pull = 真下载时间）。其余拆分（unpack/opt_restore/grad）各自包在下面。
+    payload_sha = str(manifest["payload_sha256"])
     t_dl = time.time()
+    from_cache = False
     if preloaded is not None and "payload_zip" in preloaded:
         raw = preloaded["payload_zip"]
         # ★ 2026-10-30（用户口径「准备完成行只留必要读数」）：字节数用 KB（十进制）——
@@ -1042,20 +1050,35 @@ def ensure_payload_raw(spec: PayloadAsk) -> PayloadLanded:
         _line = f"push {kb(len(raw))}"
         payload_dl_sec = 0.0
     else:
-        raw = download_payload(base_url, token, jid)
-        payload_dl_sec = round(time.time() - t_dl, 3)
-        _line = f"下载 {kb(len(raw))} / {secs(payload_dl_sec)}s"
+        # payload 级内容寻址（plan/minimize-payload §4.6/M5）：同 sha 的语料已在本地
+        # ⇒ 零下载。code 更新重部署 / job 重派时，这是大语料唯一能省下的那笔网费。
+        cached = read_cached_payload(work_dir, payload_sha, log=log)
+        if cached is not None:
+            raw = cached
+            from_cache = True
+            payload_dl_sec = 0.0
+            _line = f"缓存命中 {kb(len(raw))}"
+            _wire_hit(jid, "payload", "cache")
+        else:
+            raw = download_payload(base_url, token, jid)
+            payload_dl_sec = round(time.time() - t_dl, 3)
+            _line = f"下载 {kb(len(raw))} / {secs(payload_dl_sec)}s"
     # 日志节食（2026-09-24）：给了 bundle 就攒进调用方那一行（短口径，见 common.log_bundle）；
     # 不传时逐字节保持改造前的输出。
     if bundle is not None:
         bundle.add("payload", _line)
+    elif from_cache:
+        log(f"job {jid}: payload cache hit ({len(raw)} bytes) — skip download")
     elif preloaded is not None and "payload_zip" in preloaded:
         log(f"job {jid}: payload from push ({len(raw)} bytes)")
     else:
         log(f"job {jid}: payload downloaded ({len(raw)} bytes in {payload_dl_sec:.1f}s)")
-    if hashlib.sha256(raw).hexdigest() != manifest["payload_sha256"]:
+    if hashlib.sha256(raw).hexdigest() != payload_sha:
         # 传输损坏属瞬时故障：重下即可修复（RetryableError → 释放租约立即重领重下）
         raise RetryableError("payload_sha256 不匹配——传输损坏（重下可修复）")
+    # 只有真下载/push 携带的字节需要回填；缓存命中已经在那份文件里（read 已 touch）。
+    if not from_cache:
+        cache_payload(work_dir, payload_sha, raw, log=log)
 
     job_dir = work_dir / jid
     if job_dir.exists():

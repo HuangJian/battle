@@ -54,7 +54,7 @@ import { isStuckTick, playerCenterCell } from '../../src/game/stuck-detect'
 import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
-import { START_LIVES, ENEMIES_PER_STAGE, CELL, GRID, TANK } from '../../src/constants'
+import { START_LIVES, CELL, GRID, TANK } from '../../src/constants'
 import { type Direction } from '../../src/constants'
 import {
   ObsEncoder,
@@ -235,7 +235,7 @@ import {
   METRICS_DIM,
   METRICS_VERSION,
   buildMetricsRow,
-  countBaseWall,
+  createTelemetry,
   applySuffixPatches,
   enemyKindIndex,
   type Telemetry,
@@ -926,88 +926,7 @@ function runOne(
   const shard = newShard(v6)
   const rng = mulberry32((seed ^ 0x85ebca6b) >>> 0)
 
-  const tel: Telemetry = {
-    enemyTotal: (stage as any)?.enemyCount ?? ENEMIES_PER_STAGE,
-    startLives: world.lives,
-    playerDeaths: 0,
-    playerHits: 0,
-    playerDamageTaken: 0,
-    playerShots: 0,
-    powerUpsSpawned: 0,
-    powerUpsCollected: 0,
-    starsCollected: 0,
-    puSpawnBomb: 0,
-    puSpawnTank: 0,
-    puSpawnFreeze: 0,
-    puSpawnShield: 0,
-    puGotBomb: 0,
-    puGotTank: 0,
-    puGotFreeze: 0,
-    puGotShield: 0,
-    puGotOther: 0,
-    puSpawnStar: 0,
-    baseWallTotal: countBaseWall(world),
-    baseWallIntact: countBaseWall(world),
-    basePressureSum: 0,
-    basePressureSamples: 0,
-    cellsVisited: new Set<number>(),
-    firstKillTick: undefined,
-    clearTick: undefined,
-    enemyHits: 0,
-    killsByKind: [0, 0, 0, 0],
-    hitsByKind: [0, 0, 0, 0],
-    stuckTicks: 0,
-    dangerTicks: 0,
-    threatTicks: 0,
-    dmgFirst600: 0,
-    backHits: 0,
-    sideHits: 0,
-    frontHitsExempt: 0,
-    farHits: 0,
-    geoFallback: 0,
-    onLaneTicks: 0,
-    onLaneExemptTicks: 0,
-    onLaneMoveTicks: 0,
-    onLaneHoldFireTicks: 0,
-    stopTicks: 0,
-    fireHeldTicks: 0,
-    idleTicks: 0,
-    nearEnemy4Ticks: 0,
-    damageWhileLow: 0,
-    damageTicks: [],
-    damageAmounts: [],
-    encl1Ticks: 0,
-    encl2Ticks: 0,
-    encl3pTicks: 0,
-    enclMax: 0,
-    aimHits: 0,
-    aimHitDistSum: 0,
-    aimBricks: 0,
-    aimIgnited: 0,
-    aimMisses: 0,
-    hurtWeight: 0,
-    enclWeightTicks: 0,
-    cornerWeightTicks: 0,
-    // metrics v11（idx74–75；plan/metrics-v11-hotlane.plan.md §2）。
-    nearSqSum: 0,
-    postHitLaneTicks: 0,
-    // v6 B5（idx76–78）。
-    freezeShieldWindowTicks: 0,
-    hitsInFreezeShieldWindow: 0,
-    deathDerivedShieldTicks: 0,
-    // metrics v13（idx79–84）。
-    stuckTicksCum: 0,
-    wallPressTicks: 0,
-    baseIntruderTicks: 0,
-    ringKilledCum: 0,
-    ringIntrudedCum: 0,
-    cooldownRejectTicks: 0,
-    thShotsAtBaseCum: 0,
-    thCostBreach: 0,
-    thCostBreachAimed: 0,
-    thCostDirect: 0,
-    thCostDirectAimed: 0,
-  }
+  const tel: Telemetry = createTelemetry(world, stage)
   const seenPuIds = new Set<number>()
   // metrics v18：当前**在环内**的敌车 id（进/出环维护；击杀归因读它）
   const ringIds = new Set<number>()

@@ -55,7 +55,7 @@ from ctypes import wintypes
 
 sys.path.insert(0, os.environ["NN_ROOT"])
 from common.platform_utils import POPEN_NO_WINDOW
-from common.proc import run_capture
+from common.proc import CaptureSpec, run_capture
 
 
 def visible_console_windows():
@@ -109,11 +109,11 @@ _sampler_thread.start()
 # 矩阵：hub 启动链上真的会被走到的 spawn 入口（三条各自是不同形态：
 # 本仓唯一捕获原语 / 外部 exe / 解释器自身）。
 try:
-    run_capture(["git", "--version"])
+    run_capture(CaptureSpec(cmd=["git", "--version"]))
 except Exception as e:  # git 不在 PATH 也不该让用例红在环境上，但要留证
     errs.append(f"git: {type(e).__name__}: {e}")
 try:
-    run_capture([sys.executable, "-c", "pass"])
+    run_capture(CaptureSpec(cmd=[sys.executable, "-c", "pass"]))
 except Exception as e:
     errs.append(f"python: {type(e).__name__}: {e}")
 try:

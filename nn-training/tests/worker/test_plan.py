@@ -239,6 +239,25 @@ def test_retarget_stage_json_add_replace_remove() -> None:
     assert _val(out3, "--stage-json") == '{"b":1}'
 
 
+def test_intent_argv_template_is_retarget_identity() -> None:
+    """意图线模板必须自带 `--wver`（2026-11-30 全离线导出失败）。
+
+    现场：TPU 云机接管 `hier-option-def`（mode=intent）时 `--export-bundle` 在
+    `_check_argv_template` 拒发——`build_rollout_cmd` 的 intent 分支不拼 `--wver`，
+    而 `retarget_argv` 对缺席的四个动态 flag 是**追加** ⇒ 模板不是它自己的固定点。
+    板子本身没错：意图导出器认 `--wver`（写进 shard manifest，`validate_result`
+    逐字校验），缺的是命令拼装那一侧；云机上的意图轮本来就靠 retarget 的追加才带上它。
+    """
+    args = _args(intent_rollout=True)
+    plan = build_plan(PlanSpec(args=args, it=1, iters_total=3, rotate_seed=5, log=lambda _m: None))
+    row = plan["argv_template"][0]
+    assert row[0] == "tools/sim/export-intent-rollout.ts"
+    # 模板里是占位（hub 侧没有当轮权重指纹）；运行期由 retarget 换成当轮实值。
+    assert _val(row, "--wver") == ""
+    stage, seed = pairs_for(plan, plan["start_it"] + 1)[0]
+    assert retarget_argv(list(row), stage=stage, seed=seed, out="w0", wver="") == row
+
+
 def test_argv_template_covers_every_game_and_fp_matches() -> None:
     """模板逐局一条 + `argv_fp` 与两侧算法一致；`iter_spec` 复用模板（局数/关卡/种子对得上）。"""
     args = _args()

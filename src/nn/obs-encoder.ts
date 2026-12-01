@@ -33,7 +33,7 @@ import {
   Direction,
 } from '../constants'
 import type { World } from '../game/World'
-import type { PowerUpType, Tank } from '../types'
+import type { Bullet, PowerUp, PowerUpType, Tank } from '../types'
 import { RING_CELLS } from '../utils/base-ring'
 import {
   ticksUntilFire,
@@ -115,6 +115,71 @@ export const CH = {
  * 0/255 因此语义不混：0 = 没有目标，255 = 有目标但没有路。
  */
 export const DIST_ENEMY_DREF = 26
+
+// ---- P′-5 entity tokens（≤24；TS/Py 共锚，见 nn-training/common/schema.py）----
+// 每决策拍从 World 抽一组定长 token（base + 敌 + 弹 + 道具），供选择层做
+// cross-attention（query = CNN hidden）。槽位顺序是 shard 语义的一部分，禁止重排。
+export const ENTITY_SCHEMA_MAJOR = 1
+export const ENTITY_TOKENS = 17
+export const ENTITY_FEAT_DIM = 16
+export const ENTITY_TYPE_NAMES = [
+  'enemy',
+  'enemyBullet',
+  'playerBullet',
+  'powerup',
+  'base',
+] as const
+export const ENTITY_FEATURE_NAMES = [
+  'enemy',
+  'enemyBullet',
+  'playerBullet',
+  'powerup',
+  'base',
+  'dx',
+  'dy',
+  'vx',
+  'vy',
+  'dirX',
+  'dirY',
+  'vital',
+  'threat',
+  'align',
+  'tier',
+  'aux',
+] as const
+/** 槽位分段：`base 0` · `enemy 1..4` · `enemyBullet 5..10` · `playerBullet 11..12` · `powerup 13..16`。 */
+export const ENTITY_SLOTS = [
+  { type: 'base', count: 1 },
+  { type: 'enemy', count: 4 },
+  { type: 'enemyBullet', count: 6 },
+  { type: 'playerBullet', count: 2 },
+  { type: 'powerup', count: 4 },
+] as const
+export const ENTITY_FEAT = {
+  enemy: 0,
+  enemyBullet: 1,
+  playerBullet: 2,
+  powerup: 3,
+  base: 4,
+  dx: 5,
+  dy: 6,
+  vx: 7,
+  vy: 8,
+  dirX: 9,
+  dirY: 10,
+  vital: 11,
+  threat: 12,
+  align: 13,
+  tier: 14,
+  aux: 15,
+} as const
+export const ENTITY_SLOT_BASE = 0
+export const ENTITY_SLOT_ENEMY = 1
+export const ENTITY_SLOT_ENEMY_BULLET = 5
+export const ENTITY_SLOT_PLAYER_BULLET = 11
+export const ENTITY_SLOT_POWERUP = 13
+/** 双端指纹（与 common/schema.py::ENTITY_FINGERPRINT 同串，任一端漂移都红）。 */
+export const ENTITY_FINGERPRINT = '3d453cd0'
 
 // ---- PowerUpType declaration order (src/types.ts:20-38) ----
 export const POWERUP_ORDER: PowerUpType[] = [
@@ -253,6 +318,12 @@ const _pickupCenter = new Float64Array(2)
 /** s7 的层级构成复用缓冲（§14.1：去掉了每 tick 的 `[0,0,0,0,0]` 分配）。 */
 const _tierCounts = [0, 0, 0, 0, 0]
 
+// ---- entity token 选取的复用缓冲（§14.1：每决策拍一次，仍不分配）----
+const _entEnemies: Tank[] = []
+const _entEnemyBullets: Bullet[] = []
+const _entPlayerBullets: Bullet[] = []
+const _entPowerUps: PowerUp[] = []
+
 /** ch0–ch5（地形 5 通道 + 基地 1 通道）只由 TileMap 决定 ⇒ 可整块缓存，见 `encode()`。 */
 const TERRAIN_ONLY_CHANNELS = 6
 const TERRAIN_ONLY_BYTES = TERRAIN_ONLY_CHANNELS * BOARD * BOARD
@@ -285,6 +356,29 @@ function clamp01(x: number): number {
   return x < 0 ? 0 : x > 1 ? 1 : x
 }
 
+function clampSigned(x: number): number {
+  return x < -1 ? -1 : x > 1 ? 1 : x
+}
+
+/**
+ * 敌弹到玩家的 TTI（tick）；`-1` = 不在命中线上。
+ *
+ * 命中线口径 = 横向/纵向 12px 带（坦克中心 ±0.75 格）；只在弹头**朝向玩家**时算。
+ * 这是给 token 的粗粒度威胁信号（精细弹道在 conv ch11 / extra TTI 里），
+ * 刻意不做墙体遮挡（那是执行器 L0 的事）。
+ */
+function bulletTtiToPlayer(b: Bullet, px: number, py: number): number {
+  if (!(b.speed > 0)) return -1
+  const bx = b.x + b.w / 2
+  const by = b.y + b.h / 2
+  const LANE = 12
+  if (b.dir === 'left' && px < bx && Math.abs(py - by) <= LANE) return (bx - px) / b.speed
+  if (b.dir === 'right' && px > bx && Math.abs(py - by) <= LANE) return (px - bx) / b.speed
+  if (b.dir === 'up' && py < by && Math.abs(px - bx) <= LANE) return (by - py) / b.speed
+  if (b.dir === 'down' && py > by && Math.abs(px - bx) <= LANE) return (py - by) / b.speed
+  return -1
+}
+
 /**
  * Observation encoder. Reuses its internal obs (Uint8 16*26*26) and scalar
  * (Float32 30) buffers across calls — the caller must COPY out what it needs
@@ -301,6 +395,9 @@ export class ObsEncoder {
   obs: Uint8Array = this._ownObs
   scalars: Float32Array = this._ownScalars
   extra: Float32Array = this._ownExtra
+  /** P′-5：定长 entity token（[ENTITY_TOKENS, ENTITY_FEAT_DIM]）与 padding mask。 */
+  readonly entities = new Float32Array(ENTITY_TOKENS * ENTITY_FEAT_DIM)
+  readonly entityMask = new Uint8Array(ENTITY_TOKENS)
   /** `bind(..., zeroed=true)` 的一次性标记：下一拍 `encode()` 跳过清零。 */
   private _zeroed = false
 
@@ -372,6 +469,7 @@ export class ObsEncoder {
     this.encodeWaveHeat(world)
     this.encodeScalars(world, hasBase)
     computePolicyExtra(world, this.extra)
+    this.encodeEntities(world, hasBase)
   }
 
   // ---- spatial channels ----
@@ -671,6 +769,245 @@ export class ObsEncoder {
       const py = points[i]?.y ?? ENEMY_SPAWNS[i].row * CELL
       this.setCell(CH.waveHeat, Math.floor(px / CELL), Math.floor(py / CELL), counts[i])
     }
+  }
+
+  // ---- P′-5 entity tokens ----
+
+  /**
+   * 定长 token 抽取（17 槽 = base 1 + enemy 4 + enemyBullet 6 + playerBullet 2 +
+   * powerup 4）。选取规则全部确定性：按 (距离/TTI, id) 稳定排序后截断；无玩家
+   * ⇒ 全 mask 0（不产出幽灵相对坐标）。
+   *
+   * 语义（每类 token 的 vital/threat/align/tier/aux 见 `common/schema.py`
+   * `ENTITY_FEATURE_NAMES` 的注释）：
+   *   enemy        vital=hp/maxHp · threat=hitToKill/9 · align=朝向·指向玩家 ·
+   *                tier=aiLevel/4 · aux=bonus
+   *   bullet       vital=speed/8 · threat=TTI/60（无命中线 ⇒ 1）· align=是否在命中线
+   *   powerup      vital=剩余寿命比 · tier=typeIdx/15
+   *   base         vital=baseHp/baseMaxHp · threat=basePressure · tier=环完好比
+   */
+  private encodeEntities(world: World, hasBase: boolean): void {
+    const e = this.entities
+    const mask = this.entityMask
+    e.fill(0)
+    mask.fill(0)
+    const p = world.player
+    if (!p || !p.alive) return
+    const px = p.x + p.w / 2
+    const py = p.y + p.h / 2
+    const xScale = 1 / (BOARD * CELL * 0.5) // 相对位移 ∈ [-1,1]
+    const playerDamage = p.damage ?? 0
+
+    // slot 0: base
+    if (hasBase) {
+      const bx = (BASE_POS.col + 1) * CELL
+      const by = (BASE_POS.row + 1) * CELL
+      let intact = 0
+      for (const cell of RING_CELLS) {
+        const t = world.tileMap.get(cell.col, cell.row)
+        if (t === 'brick' || t === 'steel') intact++
+      }
+      this.writeEntityToken(
+        ENTITY_SLOT_BASE,
+        'base',
+        (bx - px) * xScale,
+        (by - py) * xScale,
+        0,
+        0,
+        0,
+        -1,
+        clamp01(world.baseHp / world.baseMaxHp),
+        sampleBasePressure(world, true),
+        0,
+        intact / RING_CELLS.length,
+        world.tileMap.isBaseDestroyed() ? 0 : 1,
+      )
+    }
+
+    // slots 1..4: enemies（按像素距离升序，平局 id）
+    const enemies = _entEnemies
+    enemies.length = 0
+    for (const t of world.tanks) {
+      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+      enemies.push(t)
+    }
+    if (enemies.length > 1) {
+      enemies.sort((a, b) => {
+        const ax = a.x + a.w / 2 - px
+        const ay = a.y + a.h / 2 - py
+        const bx = b.x + b.w / 2 - px
+        const by = b.y + b.h / 2 - py
+        return ax * ax + ay * ay - (bx * bx + by * by) || a.id - b.id
+      })
+    }
+    const enemyCap = Math.min(enemies.length, 4)
+    for (let i = 0; i < enemyCap; i++) {
+      const t = enemies[i]
+      const ex = t.x + t.w / 2
+      const ey = t.y + t.h / 2
+      const dx = ex - px
+      const dy = ey - py
+      const d = Math.hypot(dx, dy) || 1
+      const facingX = t.dir === 'left' ? -1 : t.dir === 'right' ? 1 : 0
+      const facingY = t.dir === 'up' ? -1 : t.dir === 'down' ? 1 : 0
+      const align = (dx * facingX + dy * facingY) / d
+      const hits = playerDamage > 0 ? Math.min(9, Math.ceil(t.hp / playerDamage)) : 0
+      this.writeEntityToken(
+        ENTITY_SLOT_ENEMY + i,
+        'enemy',
+        dx * xScale,
+        dy * xScale,
+        t.vx / 4,
+        t.vy / 4,
+        facingX,
+        facingY,
+        clamp01(t.hp / Math.max(1, t.maxHp)),
+        hits / 9,
+        clampSigned(align),
+        (TIER_INDEX[t.aiState?.level ?? 'none'] ?? 0) / 4,
+        t.bonus ? 1 : 0,
+      )
+    }
+
+    // slots 5..10 enemy bullets / 11..12 player bullets（TTI → 距离 → id）
+    const eb = _entEnemyBullets
+    const pb = _entPlayerBullets
+    eb.length = 0
+    pb.length = 0
+    for (const b of world.bullets) {
+      if (!b.alive) continue
+      if (b.allegiance === 'enemy') eb.push(b)
+      else if (b.allegiance === 'player') pb.push(b)
+    }
+    if (eb.length > 1) {
+      eb.sort((a, b) => {
+        const ta = bulletTtiToPlayer(a, px, py)
+        const tb = bulletTtiToPlayer(b, px, py)
+        const ra = ta < 0 ? Infinity : ta
+        const rb = tb < 0 ? Infinity : tb
+        if (ra !== rb) return ra - rb
+        const ax = a.x + a.w / 2 - px
+        const ay = a.y + a.h / 2 - py
+        const bx = b.x + b.w / 2 - px
+        const by = b.y + b.h / 2 - py
+        return ax * ax + ay * ay - (bx * bx + by * by) || a.id - b.id
+      })
+    }
+    if (pb.length > 1) {
+      pb.sort((a, b) => {
+        const ax = a.x + a.w / 2 - px
+        const ay = a.y + a.h / 2 - py
+        const bx = b.x + b.w / 2 - px
+        const by = b.y + b.h / 2 - py
+        return ax * ax + ay * ay - (bx * bx + by * by) || a.id - b.id
+      })
+    }
+    const ebCap = Math.min(eb.length, 6)
+    for (let i = 0; i < ebCap; i++) {
+      this.writeBulletToken(ENTITY_SLOT_ENEMY_BULLET + i, 'enemyBullet', eb[i], px, py, xScale)
+    }
+    const pbCap = Math.min(pb.length, 2)
+    for (let i = 0; i < pbCap; i++) {
+      this.writeBulletToken(ENTITY_SLOT_PLAYER_BULLET + i, 'playerBullet', pb[i], px, py, xScale)
+    }
+
+    // slots 13..16 powerups（曼哈顿距离升序；stable sort 保留数组序作平局）
+    const pus = _entPowerUps
+    pus.length = 0
+    for (const pu of world.powerUps) if (pu.alive) pus.push(pu)
+    if (pus.length > 1) {
+      pus.sort((a, b) => {
+        const da = Math.abs(a.x + CELL / 2 - px) + Math.abs(a.y + CELL / 2 - py)
+        const db = Math.abs(b.x + CELL / 2 - px) + Math.abs(b.y + CELL / 2 - py)
+        return da - db
+      })
+    }
+    const puCap = Math.min(pus.length, 4)
+    for (let i = 0; i < puCap; i++) {
+      const pu = pus[i]
+      const cx = pu.x + CELL / 2
+      const cy = pu.y + CELL / 2
+      const remain = POWERUP_TIMEOUT_MS - pu.lifeTimer
+      this.writeEntityToken(
+        ENTITY_SLOT_POWERUP + i,
+        'powerup',
+        (cx - px) * xScale,
+        (cy - py) * xScale,
+        0,
+        0,
+        0,
+        0,
+        clamp01(remain / POWERUP_TIMEOUT_MS),
+        0,
+        0,
+        (POWERUP_ENUM.get(pu.type) ?? 0) / POWERUP_COUNT,
+        1,
+      )
+    }
+  }
+
+  /** 单 token 写入：type one-hot + 相对位置/速度/朝向 + 五类标量语义。 */
+  private writeEntityToken(
+    slot: number,
+    type: (typeof ENTITY_TYPE_NAMES)[number],
+    dx: number,
+    dy: number,
+    vx: number,
+    vy: number,
+    dirX: number,
+    dirY: number,
+    vital: number,
+    threat: number,
+    align: number,
+    tier: number,
+    aux: number,
+  ): void {
+    const b = slot * ENTITY_FEAT_DIM
+    const e = this.entities
+    const ti = ENTITY_TYPE_NAMES.indexOf(type)
+    if (ti >= 0) e[b + ti] = 1
+    e[b + ENTITY_FEAT.dx] = clampSigned(dx)
+    e[b + ENTITY_FEAT.dy] = clampSigned(dy)
+    e[b + ENTITY_FEAT.vx] = clampSigned(vx)
+    e[b + ENTITY_FEAT.vy] = clampSigned(vy)
+    e[b + ENTITY_FEAT.dirX] = dirX
+    e[b + ENTITY_FEAT.dirY] = dirY
+    e[b + ENTITY_FEAT.vital] = vital
+    e[b + ENTITY_FEAT.threat] = threat
+    e[b + ENTITY_FEAT.align] = align
+    e[b + ENTITY_FEAT.tier] = tier
+    e[b + ENTITY_FEAT.aux] = aux
+    this.entityMask[slot] = 1
+  }
+
+  private writeBulletToken(
+    slot: number,
+    type: 'enemyBullet' | 'playerBullet',
+    b: Bullet,
+    px: number,
+    py: number,
+    xScale: number,
+  ): void {
+    const bx = b.x + b.w / 2
+    const by = b.y + b.h / 2
+    const tti = bulletTtiToPlayer(b, px, py)
+    const dirX = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
+    const dirY = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
+    this.writeEntityToken(
+      slot,
+      type,
+      (bx - px) * xScale,
+      (by - py) * xScale,
+      (dirX * b.speed) / 4,
+      (dirY * b.speed) / 4,
+      dirX,
+      dirY,
+      clamp01(b.speed / 8),
+      tti < 0 ? 1 : clamp01(tti / 60),
+      tti < 0 ? 0 : 1,
+      0,
+      0,
+    )
   }
 
   // ---- scalar vector (plan §1.2) ----

@@ -27,9 +27,11 @@ import hashlib
 import json
 import os
 import tarfile
+import tempfile
 from pathlib import Path
 
 from common.fs import extract_tar_bytes
+from common.hashing import sha256_file
 from common.protocol import ProtocolError, unpack_payload
 from common.scratch import DRAIN_STAGE_SUFFIX
 from common.wire_codec import pack_result_v2
@@ -37,12 +39,20 @@ from remote.prefetch import PREFETCH_DIR_NAME
 
 __all__ = [
     "JOB_DIR_KEEP",
+    "PAYLOAD_CACHE_DIR_NAME",
+    "PAYLOAD_CACHE_KEEP",
+    "PAYLOAD_CACHE_MAX_BYTES",
     "REPO_ROOT",
     "RESULT_BACKUP_DIR",
     "_persist_result",
     "backup_failed_result",
+    "cache_payload",
     "pack_opt_tar",
+    "payload_cache_path",
+    "payload_cached",
     "prune_job_dirs",
+    "prune_payload_cache",
+    "read_cached_payload",
     "unpack_opt_tar",
     "unpack_payload_or_fail",
 ]
@@ -56,6 +66,162 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 #:   /tmp/remote-worker（云）与 tmp/remote-worker-serve（本机 self 节点）。
 #: 保留 2 个：上一个 job 的 _result.json 要留给"回传失败后重领同 job"的幂等路径。
 JOB_DIR_KEEP = 2
+
+# ── payload 内容寻址缓存（plan/minimize-payload.plan.md §4.6 / M5）──────────────
+#: 原始 payload 归档（zip/tar.xz）按 `payload_sha256` 存一份；命中即零下载。
+#: 目录必须在 `prune_job_dirs` 的豁免名单里，否则每轮都会被当旧 job 目录删掉。
+PAYLOAD_CACHE_DIR_NAME = "payload_cache"
+#: 保留最近几份 payload。PPO 在线每轮语料不同，命中主要来自重派/重启；2 份覆盖
+#: 「同一 job 在 code 更新重部署后再领一次」与「BC/固定语料重复开课」。
+PAYLOAD_CACHE_KEEP = 2
+#: 字节上限（LRU）。payload 可能远大于 code/opt：单份超上限时仍**保留当前这份**
+#: （删了等于每轮重下），只清更旧的；不能让它把 code_cache 的 256MB 预算挤爆。
+PAYLOAD_CACHE_MAX_BYTES = 4 * 1024 * 1024 * 1024
+
+
+def payload_cache_path(work_dir: Path, sha: str) -> Path:
+    """payload 缓存文件路径（空 sha / 非缓存名字由调用方先挡）。"""
+    return Path(work_dir) / PAYLOAD_CACHE_DIR_NAME / str(sha)
+
+
+def payload_cached(work_dir: Path, sha: str) -> bool:
+    """缓存文件**在不在**（探针用；损坏由 `read_cached_payload` 校验并删除）。"""
+    if not sha:
+        return False
+    try:
+        return payload_cache_path(work_dir, sha).is_file()
+    except OSError:
+        return False
+
+
+def read_cached_payload(work_dir: Path, sha: str, *, log=lambda _m: None) -> bytes | None:
+    """读缓存并**逐字节校验** `sha256`；损坏则删掉并返回 None（调用方回源下载）。"""
+    if not sha:
+        return None
+    p = payload_cache_path(work_dir, sha)
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(raw).hexdigest() != str(sha):
+        log(f"payload cache {str(sha)[:12]}… 内容与 sha 不符（损坏）——删除并回源")
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        return None
+    try:
+        os.utime(p, None)  # LRU：命中即抬 mtime
+    except OSError:
+        pass
+    return raw
+
+
+def cache_payload(
+    work_dir: Path,
+    sha: str,
+    raw: bytes,
+    *,
+    log=lambda _m: None,
+) -> bool:
+    """把**已校验过**的 payload 原始字节写进内容寻址缓存（原子替换 + LRU）。
+
+    写入前再核一次 `sha256(raw)`：调用方传错 sha 时宁可不缓存，也不让坏字节占住
+    `payload_sha256` 这个键（下一次命中会把错误带进训练）。
+    """
+    sha = str(sha or "")
+    if not sha or not raw:
+        return False
+    if hashlib.sha256(raw).hexdigest() != sha:
+        log(f"payload cache 拒绝写入：字节 sha 与键 {sha[:12]}… 不符")
+        return False
+    d = payload_cache_path(work_dir, sha).parent
+    p = payload_cache_path(work_dir, sha)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        if p.is_file():
+            try:
+                if sha256_file(p) == sha:
+                    os.utime(p, None)
+                    prune_payload_cache(work_dir, pin=sha, log=log)
+                    return True
+            except OSError:
+                pass
+            try:
+                p.unlink()
+            except OSError:
+                pass
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{sha[:12]}-", suffix=".tmp", dir=d)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+            os.replace(tmp_name, p)
+        finally:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+    except OSError as e:
+        log(f"payload cache 写失败（{type(e).__name__}: {e}）——下一轮重下")
+        return False
+    prune_payload_cache(work_dir, pin=sha, log=log)
+    return True
+
+
+def prune_payload_cache(
+    work_dir: Path,
+    *,
+    keep: int = PAYLOAD_CACHE_KEEP,
+    max_bytes: int = PAYLOAD_CACHE_MAX_BYTES,
+    pin: str = "",
+    log=lambda _m: None,
+) -> int:
+    """payload 缓存按 mtime **最旧先丢**，同时受份数与字节上限约束。
+
+    `pin`（当前 sha）永不删除：刚写完/刚命中的这一份删掉，下一轮立刻重下。
+    单份超上限时保留 pin 并响亮说明配额没兑现——静默删掉当前语料比超限更贵。
+    """
+    d = Path(work_dir) / PAYLOAD_CACHE_DIR_NAME
+    if not d.is_dir():
+        return 0
+    try:
+        entries: list[tuple[float, int, Path]] = []
+        for p in d.iterdir():
+            if not p.is_file() or p.name.startswith(".") or p.name.endswith(".tmp"):
+                continue
+            try:
+                entries.append((p.stat().st_mtime, int(p.stat().st_size), p))
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    total = sum(e[1] for e in entries)
+    entries.sort(key=lambda t: t[0])
+    keep_n = max(1, int(keep))
+    limit = int(max_bytes)
+    removed = 0
+    for _mtime, nbytes, p in entries:
+        if len(entries) - removed <= keep_n and total <= limit:
+            break
+        if pin and p.name == str(pin):
+            continue
+        try:
+            p.unlink()
+        except OSError:
+            continue
+        removed += 1
+        total -= nbytes
+    if removed:
+        log(
+            f"payload cache prune: 丢 {removed} 份旧语料（保留 {len(entries) - removed} 份，"
+            f"合计 {total / 1048576:.0f}MB / 上限 {limit / 1048576:.0f}MB）"
+        )
+    if total > limit and pin:
+        log(
+            f"payload cache: 当前语料仍 {total / 1048576:.0f}MB 超上限 "
+            f"{limit / 1048576:.0f}MB（当前份不可删；其余旧份已清）"
+        )
+    return removed
 
 
 def _persist_result(work_dir: Path, jid: str, result: dict) -> None:
@@ -154,7 +320,14 @@ def prune_job_dirs(
             # 没给时它落在 work_dir ⇒ 不豁免就会被当旧 job 目录删掉（与 2026-09-17
             # `blob_cache` 漏项同型：现象看起来像“协议没生效”）。
             and d.name
-            not in ("code_cache", "blob_cache", "ts_code_cache", "course_cache", PREFETCH_DIR_NAME)
+            not in (
+                "code_cache",
+                "blob_cache",
+                "ts_code_cache",
+                "course_cache",
+                PAYLOAD_CACHE_DIR_NAME,
+                PREFETCH_DIR_NAME,
+            )
         ]
     except OSError:
         return 0

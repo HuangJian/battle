@@ -1,0 +1,65 @@
+// 课程 hier-option-5 — P′-5 表示层第一机制：entity tokens（2026-11-30）
+// ═══════════════════════════════════════════════════════════════════════════
+// 与控制臂 hier-option-def（it408）**同任务、同采样、同奖励、同 PPO**，唯一行为变量：
+//   student 主干新增 17 个 entity token 的 cross-attention（base 1 + enemy 4 +
+//   enemyBullet 6 + playerBullet 2 + powerup 4，每槽 16 维）。
+//   · 起点权重 hier-option-5.it0 = def it408 全量键 + entity_*（entity_out 零初始化）
+//     ⇒ it0 与 def it408 行为逐位相同，差异只来自训练；
+//   · 一次只加一个表示机制（entity → GRU → local crop），本课不加 GRU/local crop。
+//
+// 起点 = def it408（P′-4a 主臂 2100 局 47.57% vs per-tick 38.05%，LCB +5.00）。
+// 评估同口径：eval-course-ckpt + sampler 集群；700 筛查 → 2100 确认。
+// ⚠ 新实验：与 hier-option-def 分账/分轨迹，不得续跑或相加（AGENTS §15.5）。
+//
+// ── 结课报告（it600，2026-12-01）──────────────────────────────────────────
+// 700 局配对（classic35 / hard / seeds 2000000001-20，`eval-course-ckpt --no-dist`）：
+//   本课 385/700 = 55.00%；def it408 341/700 = 48.71% ⇒ **+6.29pp（McNemar p=0.014）**；
+//   对照 hier-option-5ctl 384/700 = 54.86% ⇒ **+0.14pp（p=1.00，打平）**。
+// 机制判读：entity 分支确实在学（entity_out 范数 0→1.49、q +25%、k +18%），但**没有胜率增益**；
+//   对 def 的 +6pp 是对照也有的训练量/offline 数据收益，不是 entity 的功劳。
+//   行为交换：kills +0.52/局、playerHits +0.134/局（显著）、damage +28.5/局（显著）
+//   ⇒ 更偏多杀/守环，但玩家挨打更多。
+// 训练量：600 iters（215 live×140 + 385 offline×280 ≈ 137.9k 局）；in-loop 60 个评估点
+//   `5−5ctl` 均值 −1.85pp，last10 −0.71pp，it600 双方 193/350 打平。
+// 结论：作为胜率机制**不通过/中性**；2100 未跑（700 的 95% CI 约 ±4.7pp，不能排除 <4.7pp 小收益）。
+//   若保留 entity，只能定位为守环表征候选，另开“玩家安全”假设；详见 docs/nn/experiments.md §181。
+{
+  "version": 5,
+  "name": "hier-option-5",
+  "mode": "intent",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 与控制臂同采样面：35 关 × 4 个全新 seed = 140 局/轮。
+  "seed_rotate": 4,
+
+  // 起点：def it408 + entity_*（entity_out=0 ⇒ it0 行为与 def it408 逐位相同）。
+  "bc": "nn-training/weights/hier-option-5/hier-option-5.it0.json",
+  "kickstart_ref": true,
+  "kickstart_init": 0.1,
+  "kickstart_decay": 0.99,
+  "warmup_iters": 0,
+
+  "iters": 600,
+  "max_hours": 48.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+  "paired_rotate_seed": 20261130,
+  "opening_connect": false,
+
+  "eval_stages": "2000-2034",
+  "eval_every": 10,
+
+  "ent_break": 0.25,
+  "ent_break_consec": 8,
+  "ent_break_max_winrate": 0.0,
+
+  "out": "tmp/hier-option-5/weights.json",
+  "traj": "tmp/hier-option-5",
+  "backup_dir": "nn-training/weights/hier-option-5",
+  "backup_prefix": "hier-option-5",
+}

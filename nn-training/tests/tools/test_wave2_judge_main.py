@@ -134,7 +134,8 @@ def _run(
     assert WJ.main() == expected_code
     captured = capsys.readouterr()
     assert captured.err == ""
-    assert captured.out.replace(str(tmp_path), "<TMP>") == _reports()[variant]
+    # 报告里的路径随平台用 `\` 或 `/`；夹具统一按 POSIX 分隔符写，比较前归一化。
+    assert captured.out.replace(str(tmp_path), "<TMP>").replace("\\", "/") == _reports()[variant]
 
 
 def test_main_healthy_report(

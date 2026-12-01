@@ -16,6 +16,7 @@ import numpy as np
 import numpy.typing as npt
 
 from common.contracts import INTENT_EPISODE_FIELDS, IntentEpisode
+from common.schema import ENTITY_FEAT_DIM, ENTITY_TOKENS
 from worker.ppo._episode import episode_from_shard
 from worker.ppo.np_core import (
     LoadEpisodesSpec,
@@ -37,6 +38,19 @@ INTENT_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
     "done": ("done.npy", np.int64),
     "mask": ("mask.npy", np.int64),
     "dt": ("dt.npy", np.int64),
+    # P′-5 entity 线（文件缺失 = 旧 shard；由 OPTIONAL_INTENT_FIELDS 整键省略）。
+    "entities": ("entities.npy", np.float32),
+    "entity_mask": ("entity_mask.npy", np.uint8),
+}
+
+#: 意图 shard 的可选字段（entity 线才有）。判据 = **文件存在性**，与 v6 的
+#: `a_hold`/`lp_hold` 同纪律：旧 shard 不因新代码被反向拒收。
+OPTIONAL_INTENT_FIELDS: set[str] = {"entities", "entity_mask"}
+
+#: 非批次维形状门（挡住旧 schema / 错布局的 entity 张量静默混装）。
+INTENT_SHARD_SHAPES: dict[str, tuple[int, ...]] = {
+    "entities": (ENTITY_TOKENS, ENTITY_FEAT_DIM),
+    "entity_mask": (ENTITY_TOKENS,),
 }
 
 
@@ -45,7 +59,12 @@ def discover_intent_shards(root: str) -> list[str]:
 
 
 def load_intent_shard(dirpath: str) -> dict[str, np.ndarray]:
-    return load_shard_fields(dirpath, INTENT_SHARD_SPEC)
+    return load_shard_fields(
+        dirpath,
+        INTENT_SHARD_SPEC,
+        INTENT_SHARD_SHAPES,
+        OPTIONAL_INTENT_FIELDS,
+    )
 
 
 def compute_gae_intent(
@@ -72,6 +91,7 @@ def load_episode_from_shard(
         load_intent_shard(dirpath),
         lambda d: compute_gae_intent(d["reward"], d["value"], d["done"], d["dt"], gamma, lam),
         fields=INTENT_EPISODE_FIELDS,
+        optional=tuple(OPTIONAL_INTENT_FIELDS),
     )
     return None if ep is None else cast(IntentEpisode, ep)
 

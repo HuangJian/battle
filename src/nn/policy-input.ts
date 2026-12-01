@@ -59,6 +59,11 @@ export interface NNInputOptions {
   /** Explicit weights file. If omitted, the latest versioned/active weights
    *  under `weightsDir` are auto-discovered (plan: no manual rename). */
   weightsPath?: string
+  /**
+   * 直接给权重 JSON 文本（P′-4b 组合执行器 / eval 用；优先于 `weightsPath`）。
+   * 只在调用方已经持有文本时使用，避免为一次性残留策略落临时文件。
+   */
+  weightsText?: string
   /** Directory to auto-discover weights in (default: <cwd>/nn-training/weights). */
   weightsDir?: string
   /** Decision-tick subsample period K (training default: 10). */
@@ -163,6 +168,8 @@ const NN_DECISION_STATE_FIELDS = [
 ] as const
 
 function loadModel(opts: NNInputOptions): ModelLike {
+  // P′-4b：调用方直接给 JSON 文本（组合执行器），不落临时文件、不读磁盘。
+  if (opts.weightsText) return buildModelFromText(opts.weightsText)
   let path = opts.weightsPath
   if (!path) {
     const dir = opts.weightsDir ?? join(process.cwd(), 'nn-training', 'weights')

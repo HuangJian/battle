@@ -43,7 +43,14 @@ export interface HierOptionExecutorOptions {
    * 训练采样器（rollout collector）：在 replan 帧调用，返回槽 idx（替代 argmax）。
    * sampler 负责网络前向 + 采样 + logp/value 记录（collector 侧持有模型）。
    */
-  rlPick?: (obs: Uint8Array, scalars: Float32Array, inject: Float32Array, tick: number) => number
+  rlPick?: (
+    obs: Uint8Array,
+    scalars: Float32Array,
+    inject: Float32Array,
+    tick: number,
+    entities?: Float32Array,
+    entityMask?: Uint8Array,
+  ) => number
   /** target 规则（intent_target 实验）：nearest 缺省 = 旧规则；defense 仅换 IB 受威胁目标 / HOLD 锚点。 */
   targetMode?: OptionTargetMode
 }
@@ -120,6 +127,8 @@ export class HierOptionExecutor implements InputLike {
   private duration = 0
   /** 当前承诺槽（-1 = 未承诺）。 */
   private currentSlot = -1
+  /** 当前承诺槽生效的 frame（P′-4c：option age 的唯一来源）。 */
+  private slotStartTick = 0
 
   /** telemetry：每 replan 的槽 (0..5)。 */
   readonly slotTrace: number[] = []
@@ -176,6 +185,7 @@ export class HierOptionExecutor implements InputLike {
     this.prevSlot = -1
     this.duration = 0
     this.currentSlot = -1
+    this.slotStartTick = 0
     this.slotTrace.length = 0
     this.telemetryState = newOptionTelemetry()
     this.god.reset()
@@ -216,9 +226,22 @@ export class HierOptionExecutor implements InputLike {
 
     let slot: number
     if (this.rlPick) {
-      slot = this.rlPick(this.encoder.obs, this.encoder.scalars, inject, f)
+      slot = this.rlPick(
+        this.encoder.obs,
+        this.encoder.scalars,
+        inject,
+        f,
+        this.encoder.entities,
+        this.encoder.entityMask,
+      )
     } else {
-      this.model!.intentForward(this.encoder.obs, this.encoder.scalars, inject)
+      this.model!.intentForward(
+        this.encoder.obs,
+        this.encoder.scalars,
+        inject,
+        this.encoder.entities,
+        this.encoder.entityMask,
+      )
       slot = argmaxOptionSlot(this.model!.intentLogits)
     }
 
@@ -232,6 +255,7 @@ export class HierOptionExecutor implements InputLike {
       // RL/argmax 输出即承诺（不做 margin 门控；切换成本由奖励治理）。
       if (slot !== this.currentSlot) {
         this.currentSlot = slot
+        this.slotStartTick = f
         this.slotTrace.push(slot)
         this.applySlot(slot, threatened)
       }
@@ -260,5 +284,22 @@ export class HierOptionExecutor implements InputLike {
   /** 诊断：当前承诺槽 id（未承诺 = '?'）。 */
   currentSlotId(): string {
     return optionSlotId(this.currentSlot)
+  }
+
+  /**
+   * P′-4c：当前承诺槽下标（-1 = 未承诺）。
+   * 只读 getter —— 低层 option-conditioned 头的 context 第一段（option one-hot）。
+   */
+  optionSlotIndex(): number {
+    return this.currentSlot
+  }
+
+  /**
+   * P′-4c：当前承诺已持续的 tick 数（未承诺 = 0；从槽生效那一 frame 起算）。
+   * 与注入面的 `duration`（replan 窗口数）刻意分开：低层 context 的 age 是
+   * tick 口径（`OPTION_LOW_AGE_NORM=120`），窗口数会让 120 归一化恒接近 0。
+   */
+  optionAgeTicks(): number {
+    return this.currentSlot < 0 ? 0 : this.world.frame - this.slotStartTick
   }
 }

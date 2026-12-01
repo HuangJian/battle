@@ -954,3 +954,40 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
     state["fail"] = False
     ql.spawn_node_workers(spec)
     assert spawned == {"a97"} and started == ["started"] and len(threads) == 1
+
+
+def test_fatal_400_is_not_requeued_and_stops_the_round(tmp_path, monkeypatch) -> None:
+    """确定性 4xx（400/401/403）：**不回队、不落本机兜底、轮末响亮停腿**。
+
+    2026-11-30 现场（hier-option-5.it209）：节点侧仍拒 intent+replay ⇒ 每局 400。
+    旧行为 = 回队重试（3 节点 × 3 attempt）+ 最后本机单飞 197.9s；日志刷了 130 行
+    `requeued (attempt 1/3)` 才有人读出真因，期间 26 个在线槽位一个没派到。
+
+    判据是行为面（不是文案）：每局只被取一次（`calls == games`）、整轮直接抛
+    SystemExit（不发布缺件 payload），而 5xx 那族仍照旧回队（见上面 soft_streak 用例）。
+    """
+    h = _Harness(tmp_path, monkeypatch, games=3)
+    calls = {"n": 0}
+
+    def fetch(*_a, **_kw):
+        calls["n"] += 1
+        raise common.distribution.DistError(400, "corpusFmt=replay 只支持 per-tick RL rollout")
+
+    with pytest.raises(SystemExit):
+        h.run(fetch)
+    assert calls["n"] == 3, f"每局只该被取一次（不回队/不重试），实际 {calls['n']} 次"
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_fatal_auth_status_also_stops_round(tmp_path, monkeypatch, status) -> None:
+    """401/403（鉴权 / IP 拦）同族：重发同一份请求不会变，判据与 400 同一条常量。"""
+    h = _Harness(tmp_path, monkeypatch, games=2)
+    calls = {"n": 0}
+
+    def fetch(*_a, **_kw):
+        calls["n"] += 1
+        raise common.distribution.DistError(status, "unauthorized")
+
+    with pytest.raises(SystemExit):
+        h.run(fetch)
+    assert calls["n"] == 2

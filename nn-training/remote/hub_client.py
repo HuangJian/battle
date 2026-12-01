@@ -51,6 +51,7 @@ from common.protocol import (
     shard_corpus_skipped,
     shard_lineage_ok,
 )
+from common.shard import shard_files_for
 
 # delta 落地（重建 + 押回权威字节）已并入**各自的容器模块**（2026-10-14，1000 行 LOC 预算）——
 # 这里**不再留名字门面**（那要求顶层 import 它们，正好把 hub 拖回 numpy/torch；见上面的注释）。
@@ -198,6 +199,30 @@ class ShardScanSpec:
     mem: Mapping[str, dict] | None = None
 
 
+def _shard_files_present(d: Path) -> bool:
+    """shard 目录「文件集齐」的判据 —— 按 manifest 自己声明的形态认清单。
+
+    ★ 2026-11-30（hier-option-5.it209 整轮 SystemExit 的根因）：原实现硬编码
+    `obs.npy or metrics.npy` 存在即算完整。**intent replay** shard 两张都没有
+    （intent 线本就不产 `metrics.npy`，replay 形态又去掉 `obs/scalars`），于是
+        `worker.resume._scan_shards`（只认 manifest + 血缘）= 140/140 齐，
+        `iter_shard_dirs`（发布端）            = 0
+    ⇒ `_gate_round_shards` 抛「无完整 shard」，课程一步级下线，PPO 永远收不到这轮语料。
+    而这两个判据本来就该是同一条：清单的唯一出处 = `common.shard.shard_files_for`。
+
+    manifest 读不出 / 不是对象 ⇒ 不完整（与 `_scan_shards` 同口径：没有 manifest 就不是
+    shard）。**多一层保护**：清单里**每个**必需文件都要在，不是只看标签——
+    半写 shard（缺 `replay.json` 之类）仍会被跳过。
+    """
+    try:
+        mm = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(mm, dict):
+        return False
+    return all((d / name).exists() for name in shard_files_for(mm))
+
+
 def iter_shard_dirs(spec: ShardScanSpec) -> list[Path]:
     """本轮应训 shard 集：it{it} 下全部 rl_s*_seed*/manifest.json 目录（与
     `_serial_ppo` 的 load_episodes 装载口径一致——D1「wver 过滤 + resume 剔除
@@ -247,7 +272,7 @@ def iter_shard_dirs(spec: ShardScanSpec) -> list[Path]:
     # 同轮并发，rglob 会在迭代里抛 FileNotFoundError 把发布打红（2026-09-20 事故：
     # `stream collector failed` 同源；栈顶 pathlib._select_from）。见 biz/resume.py 的说明。
     for d in walk_shard_dirs(it_dir, with_manifest=True):
-        if not ((d / "obs.npy").exists() or (d / "metrics.npy").exists()):
+        if not _shard_files_present(d):
             continue
         if (course_fp or corpus_fp) and not shard_lineage_ok(d, course_fp, corpus_fp, log):
             skipped += 1

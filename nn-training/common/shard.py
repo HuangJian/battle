@@ -1,7 +1,7 @@
 """common/shard.py — shard 清单 + 远端结果容器校验 + 唯一落盘出口（S5 第十一刀，2026-09-27）。
 
 从 `common/distribution.py` 搬出（**逐字节不动**）：per-tick / 意图 / BC 三份 shard 清单、
-`BC_COLLECTOR`、`_shard_files_for` / `validate_result` / `write_shard`。
+`BC_COLLECTOR`、`shard_files_for` / `validate_result` / `write_shard`。
 `common/distribution.py` 留 `X as X` 门面 ⇒ 全仓 `common.distribution.validate_result(...)` 与
 `from common.distribution import write_shard` 一行不改（容器格式契约见 `common.distribution` 头部）。
 
@@ -44,15 +44,17 @@ def replay_shard_files() -> tuple[str, ...]:
     return tuple(f for f in SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
 
 
-def intent_replay_shard_files() -> tuple[str, ...]:
+def intent_replay_shard_files(entity: bool = False) -> tuple[str, ...]:
     """**意图线** + `corpus_fmt=replay` 的结果文件集（plan/intent-replay-corpus.plan.md D3）。
 
-    = `INTENT_SHARD_FILES` 去掉 obs/scalars（worker 的转换器从 replay 重建，intent 本来就
-    没有 `extra.npy`）+ replay 两成员。与 `replay_shard_files()` 的差别只在标签清单：
-    意图线的动作是 `a_intent`/`lp_intent` + `dt`，没有 `a_move`/`a_fire`/`metrics`。
+    = `INTENT_SHARD_FILES`（entity 线追加两成员）去掉 obs/scalars（worker 的转换器从
+    replay 重建，intent 本来就没有 `extra.npy`）+ replay 两成员。与 `replay_shard_files()`
+    的差别只在标签清单：意图线的动作是 `a_intent`/`lp_intent` + `dt`，没有
+    `a_move`/`a_fire`/`metrics`。
     """
     drop = {"obs.npy", "scalars.npy"}
-    return tuple(f for f in INTENT_SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
+    files = INTENT_SHARD_FILES + (INTENT_ENTITY_SHARD_FILES if entity else ())
+    return tuple(f for f in files if f not in drop) + REPLAY_SHARD_EXTRA
 
 
 #: **可选** shard 文件（2026-10-20，B1 v6）：出现了才允许，**不强制要求**。
@@ -88,6 +90,32 @@ INTENT_SHARD_FILES = (
     "dt.npy",
 )
 
+#: P′-5 entity 线在意图 shard 上的**追加**成员（manifest.entityTokens>0 才允许出现）。
+#: 旧 intent shard 没有它们 ⇒ 清单不把它们改成必需，避免反向拒收历史语料。
+INTENT_ENTITY_SHARD_FILES = ("entities.npy", "entity_mask.npy")
+
+# P′-4c option-low **per-tick** shard 清单（export-option-low-rollout.ts 产物）：
+# 24 联合动作 + 16 维 option context + 两层 value；奖励不进 shard —— 与 per-tick 同规，
+# TS 只落 metrics.npy（[N+1,METRICS_DIM]），Python 公式引擎算 Φ 后差分。
+OPTION_LOW_SHARD_FILES = (
+    "obs.npy",
+    "scalars.npy",
+    "extra.npy",
+    "option_ctx.npy",
+    "a_exec.npy",
+    "a_low.npy",
+    "mu_old.npy",
+    "lp_head_old.npy",
+    "value.npy",
+    "metrics.npy",
+    "done.npy",
+    "dt.npy",
+    "mask.npy",
+)
+
+#: option-low 线的 collector 标识（`shard_files_for` 的清单判据）。
+OPTION_LOW_COLLECTOR = "OPTION-LOW-RL"
+
 # BC 语料 shard 清单（export-godai-bc.ts 产物，BC 整合 2026-09-13；与
 # nn-training/data/npyio.py SHARD_FILES + OPTIONAL_FILES 同表——bc.py 装载口径）。
 # manifest.json 不在此表（write_shard 单独落）。
@@ -101,7 +129,7 @@ BC_SHARD_FILES = (
 )
 
 
-#: BC 语料任务的 manifest collector 标识（`_shard_files_for` 的清单判据）。
+#: BC 语料任务的 manifest collector 标识（`shard_files_for` 的清单判据）。
 BC_COLLECTOR = "BC-GOD"
 
 
@@ -152,9 +180,14 @@ RL_F16_FIELDS: tuple[str, ...] = ("lp_move", "lp_fire")
 
 # ---------------- 结果校验（先验后落盘的红线所在） ----------------
 def _is_intent_line(manifest: dict) -> bool:
-    """意图 RL 线的两条判据（`collector` 或 `a_intent.npy` 键）——`_shard_files_for` 与
+    """意图 RL 线的两条判据（`collector` 或 `a_intent.npy` 键）——`shard_files_for` 与
     `remote.replay_corpus.corpus_products` 共用，避免两处各写一份判据后漂开。"""
     return manifest.get("collector") == "INTENT-RL" or "a_intent.npy" in manifest
+
+
+def _is_option_low_line(manifest: dict) -> bool:
+    """P′-4c：option-low per-tick 线（collector 或 `a_low.npy` 键，与 intent 同判据形态）。"""
+    return manifest.get("collector") == OPTION_LOW_COLLECTOR or "a_low.npy" in manifest
 
 
 def _is_replay_fmt(manifest: dict) -> bool:
@@ -162,7 +195,7 @@ def _is_replay_fmt(manifest: dict) -> bool:
     return str(manifest.get("corpus_fmt") or "full") == "replay"
 
 
-def _shard_files_for(manifest: dict) -> tuple:
+def shard_files_for(manifest: dict) -> tuple:
     """BC 语料 shard（collector=BC-GOD）用 BC_SHARD_FILES；意图 RL shard（collector=
     INTENT-RL）用 INTENT_SHARD_FILES；其余 per-tick SHARD_FILES。
 
@@ -172,10 +205,14 @@ def _shard_files_for(manifest: dict) -> tuple:
     """
     if manifest.get("collector") == BC_COLLECTOR:
         return BC_SHARD_FILES
+    entity = int(manifest.get("entityTokens") or 0) > 0
     if _is_intent_line(manifest) and _is_replay_fmt(manifest):
-        return intent_replay_shard_files()
+        return intent_replay_shard_files(entity)
     if _is_intent_line(manifest):
-        return INTENT_SHARD_FILES
+        return INTENT_SHARD_FILES + (INTENT_ENTITY_SHARD_FILES if entity else ())
+    # P′-4c：option-low per-tick 线（无 replay 变体；先于通用 replay 判据）。
+    if _is_option_low_line(manifest):
+        return OPTION_LOW_SHARD_FILES
     # replay 语料（P2）：只少 obs/scalars/extra、多 replay 两成员。旧 manifest 无该键 = full。
     if _is_replay_fmt(manifest):
         return replay_shard_files()
@@ -204,7 +241,7 @@ def validate_result(
         if files:
             return f"bc loss-skip shard must carry no files (got {sorted(files)})"
         return None
-    want = _shard_files_for(manifest)
+    want = shard_files_for(manifest)
     got = set(files.keys())
     if got != set(want):
         # 多出来的只允许是 OPTIONAL_SHARD_FILES（v6 的 a_hold/lp_hold）；
@@ -265,13 +302,13 @@ def write_shard(
     manifest.json 的字节口径见 `manifest_bytes`（二进制写：跨平台同字节）。
     """
     # ★ B1 v6（2026-10-20）：**可选项也要落盘**。
-    # 原先这里只写 `_shard_files_for(manifest)`（必需清单）⇒ 节点上传的
+    # 原先这里只写 `shard_files_for(manifest)`（必需清单）⇒ 节点上传的
     # `a_hold.npy`/`lp_hold.npy` 被**静默丢弃**，落盘的 shard 于是有 9 宽 mask
     # 却没有 hold 两列 ⇒ 云 worker 加载时 `_check_mask_width` 直接炸：
     #   `mask.npy 形状 (620, 9) 与动作空间不符：a_hold.npy 不在 ⇒ 期望 (7,)`
     # （那条校验是在**正确报警**，根因在写盘侧 —— 丢文件比报错更隐蔽：
     #  若没有那条校验，worker 会按 7 宽读 9 宽 mask，静默错位。）
-    names = list(_shard_files_for(manifest))
+    names = list(shard_files_for(manifest))
     names += [n for n in OPTIONAL_SHARD_FILES if n in files]
     if on_receive is not None:
         on_receive(os.path.basename(out_dir), files, manifest)

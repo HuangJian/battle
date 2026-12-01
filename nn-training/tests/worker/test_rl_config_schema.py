@@ -63,6 +63,8 @@ def test_retired_keys_are_flagged_with_a_reason() -> None:
             "gate_halt_mode": "notify",
             # 2026-10-12：est 退场成盘上派生量 ⇒ rl 段填它不生效（只告警不拒）。
             "est_samples_per_game": 147,
+            # 2026-11-30：零消费者的死键（真开关 = `corpus_fmt_mode` + 课程 `corpus_fmt`）。
+            "corpus_fmt": "replay",
         },
     }
     out = " | ".join(S.check_rl_config(cfg))
@@ -79,6 +81,7 @@ def test_retired_keys_are_flagged_with_a_reason() -> None:
         "rl.gate_halt_mode",
         # 2026-10-12：局均 samples 改由盘上历史派生（首轮无历史 = 无估计 ⇒ 不猜）。
         "rl.est_samples_per_game",
+        "rl.corpus_fmt",
     ):
         assert dotted in out, f"{dotted} 未被点出"
     assert out.count("已退役") == len(S.retired_keys())
@@ -177,3 +180,18 @@ def test_run_rl_logs_the_advisory_and_still_starts(tmp_path: Path) -> None:
     assert "rl-config 告警：bogus_top" in out, f"未知顶层段没被点出：{out[-500:]}"
     assert "rl.typo_key" in out, f"未知键没被点出：{out[-500:]}"
     assert "rl.stream（已退役）" in out, f"已退役键没被点出：{out[-500:]}"
+
+
+def test_rl_corpus_fmt_is_retired_with_a_reason() -> None:
+    """`rl.corpus_fmt` 是死键（2026-11-30 核实）：真开关是 `rl.corpus_fmt_mode`。
+
+    现场：排查 `hier-option-5.it209` 卡死时先怀疑了它（值写着 replay），读代码才发现
+    worker/ / trainer/ / dashboard/ 里**没有**任何 `rl.get("corpus_fmt")` 读点——
+    语料形态只由「控制台三档 `corpus_fmt_mode`」+「课程文件 `corpus_fmt` 字段」决定。
+    留在白名单里等于给运维一个假旋钮（能改、看着生效、其实零读点）。
+    """
+    retired = S.retired_keys()
+    assert retired.get("rl.corpus_fmt")
+    assert S.allowed_keys("rl").isdisjoint({"corpus_fmt"})
+    # 写进配置 ⇒ 恰好一条告警（「已退役」比「未知键」更具体，且不会两条都报）
+    assert len(S.check_rl_config({"rl": {"corpus_fmt": "replay"}})) == 1

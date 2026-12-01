@@ -41,6 +41,9 @@ from worker.reports import win_of
 MAX_TASK_ATTEMPTS = 3
 ROLLOUT_LOG_EVERY = 10
 RACE_LOG_SAMPLE = 2
+#: 确定性拒收（`FATAL_TASK_HTTP`）逐条日志的采样上限：系统性错时 140 局会全中，
+#: 逐条打会把 training-loop 刷爆，而它们只有「同一条原因」这一个信息量。
+FATAL_LOG_SAMPLE = 5
 
 
 @dataclass(frozen=True)
@@ -164,6 +167,9 @@ class _Exec:
     busy503: bool
     transient_err: bool
     task_lost: bool
+    #: 确定性 4xx（`common.distribution.FATAL_TASK_HTTP`）：同一份请求重发不会变 ——
+    #: 判据不一致 / 鉴权 / 配置错。**不回队、不耗 attempt 配额**。
+    fatal_err: bool = False
 
 
 def _claim(q: QueueState, nd: dict | None, local_slot: int | None) -> _Claim | None:
@@ -394,6 +400,7 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
     busy503 = False
     transient_err = False
     task_lost = False
+    fatal_err = False
     try:
         if nd is not None and task_tag:
             common.distribution.set_request_tag(task_tag)
@@ -456,12 +463,23 @@ def _execute(q: QueueState, claim: _Claim, nd: dict | None) -> _Exec:
             if nd is not None:
                 common.distribution.forget_weights_node(nd_id, kind=q.wkind)
             transient_err = True
+        # 确定性 4xx（400/401/403）：判据/配置/鉴权错，**重发同一份请求必然同样失败**。
+        # 与上面 503/502/超时/409/404 严格分开——那些是「可恢复」，这些是「不可能恢复」。
+        # 2026-11-30 现场：节点侧仍拒 intent+replay ⇒ 140 局每局遭 3 个节点各拒 1 次
+        # （125 次空转），最后静默降级本机单飞。判据单源 = common.distribution.FATAL_TASK_HTTP。
+        fatal_err = (
+            isinstance(e, common.distribution.DistError)
+            and not transient_err
+            and not task_lost
+            and int(getattr(e, "status", 0) or 0) in common.distribution.FATAL_TASK_HTTP
+        )
     return _Exec(
         summary=summary,
         err=err,
         busy503=busy503,
         transient_err=transient_err,
         task_lost=task_lost,
+        fatal_err=fatal_err,
     )
 
 
@@ -642,6 +660,10 @@ def _settle_failure(q: QueueState, claim: _Claim, res: _Exec, nd: dict | None) -
                 f"[dist] main s{task[0]}/seed{task[1]} failed ({err}) — settled by fanout copy, dropped"
             )
         return True
+    # 确定性 4xx（`FATAL_TASK_HTTP`）：不回队、不耗 attempt 配额、不落 local 兜底。
+    # 判据与收尾见 `_settle_fatal_deny`（那里写了 2026-11-30 it209 的现场）。
+    if res.fatal_err:
+        return _settle_fatal_deny(q, claim, res, nd_id)
     # 瞬时（503 busy / 502 / 10054 / 超时 / 409 已自愈）：不计熔断
     # 连击、不计重试上限（小批量突发提交与满负荷集群防误熔断）。
     hard_broke = False
@@ -717,6 +739,40 @@ def _settle_failure(q: QueueState, claim: _Claim, res: _Exec, nd: dict | None) -
             f"[dist] node {nd_id}: {q.fail_streak_max} consecutive failures — "
             f"circuit-broken for this round"
         )
+    if len(q.seen) + len(q.missing_keys) >= q.n_total_tasks:
+        q.all_settled.set()
+    return False
+
+
+def _settle_fatal_deny(q: QueueState, claim: _Claim, res: _Exec, nd_id: str) -> bool:
+    """确定性 4xx 的收尾（调用方持锁；返回 True = 本 attempt 直接收工）。
+
+    **不回队、不耗 attempt 配额、不落 local 兜底**：重发同一份请求必然同样失败
+    （判据/配置/鉴权不一致）——回队只会把同一个 400 在下一个节点再撞一次，最后退回
+    本机单飞。2026-11-30 it209 现场：140 局 × 3 节点 × 3 attempt 空转，日志刷 130 行
+    `requeued (attempt 1/3)` 之后才有救，期间整轮慢跑 197.9s。
+
+    这一局直接判 missing（本轮不训它），由轮末 `dispatch._settle_round` 统一响亮停下。
+    """
+    task = claim.task
+    if task is None:  # 调用方（`_settle_attempt`）已保证有 task；这里只给 mypy 收窄
+        raise RuntimeError("[dist] fatal settle without a task")
+    if task in q.inflight:
+        q.inflight[task] -= 1
+        if q.inflight[task] <= 0:
+            q.inflight.pop(task, None)
+            q.inflight_ts.pop(task, None)
+            q.inflight_nodes.pop(task, None)
+    drop_attempt(q.inflight_tags, q.inflight_targets, task, claim.task_tag)
+    q.missing_keys.add(task)
+    q.stats["fatal"] = q.stats.get("fatal", 0) + 1
+    if q.stats["fatal"] <= FATAL_LOG_SAMPLE:
+        q.log(
+            f"[dist] s{task[0]}/seed{task[1]} node={nd_id or 'local'} 被确定性拒收：{res.err}"
+            " — 不回队（同一份请求重发不会变）"
+        )
+        if q.stats["fatal"] == FATAL_LOG_SAMPLE:
+            q.log("[dist] 以上为首批样本，后续同类只计数（见 round done 的 fatal=）")
     if len(q.seen) + len(q.missing_keys) >= q.n_total_tasks:
         q.all_settled.set()
     return False

@@ -17,6 +17,13 @@ import numpy as np
 
 from common.schema import (
     BOARD,
+    ENTITY_FEAT_DIM,
+    ENTITY_FEATURE_NAMES,
+    ENTITY_FINGERPRINT,
+    ENTITY_SCHEMA_MAJOR,
+    ENTITY_SLOT_LAYOUT,
+    ENTITY_TOKENS,
+    ENTITY_TYPE_NAMES,
     EXTRA_MIRROR_NEG,
     EXTRA_MIRROR_SWAPS,
     OBS_CHANNELS,
@@ -91,6 +98,40 @@ SCALAR_LAYOUT_NAMES = [
 
 def test_fingerprint_matches_ts_anchor() -> None:
     assert SCHEMA_FINGERPRINT == FINGERPRINT
+
+
+def test_entity_fingerprint_matches_ts_anchor() -> None:
+    """P′-5 entity token 布局与 src/nn/obs-encoder.ts::ENTITY_FINGERPRINT 同锚。"""
+    assert ENTITY_FINGERPRINT == "3d453cd0"
+    assert ENTITY_SCHEMA_MAJOR == 1
+    assert ENTITY_TOKENS == 17
+    assert ENTITY_FEAT_DIM == 16
+    assert tuple(ENTITY_TYPE_NAMES) == (
+        "enemy",
+        "enemyBullet",
+        "playerBullet",
+        "powerup",
+        "base",
+    )
+    assert tuple(ENTITY_FEATURE_NAMES) == (
+        "enemy",
+        "enemyBullet",
+        "playerBullet",
+        "powerup",
+        "base",
+        "dx",
+        "dy",
+        "vx",
+        "vy",
+        "dirX",
+        "dirY",
+        "vital",
+        "threat",
+        "align",
+        "tier",
+        "aux",
+    )
+    assert sum(n for _, n in ENTITY_SLOT_LAYOUT) == ENTITY_TOKENS
 
 
 def test_fingerprint_companion_constants() -> None:

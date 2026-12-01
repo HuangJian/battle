@@ -189,6 +189,9 @@ def waste_block(stats: dict[str, int], local_idle_sec: float) -> dict[str, float
         "alloc_timeout_requeued": stats["alloc_timeout_requeued"],
         "late_original_settled": stats["late_original_settled"],
         "local_idle_thread_sec": round(float(local_idle_sec), 2),
+        # 确定性拒收（HTTP 400/401/403，不回队）：>0 说明这轮的语料被服务端系统性拒绝，
+        # 不是节点故障 —— 与「重试/重复执行」分开记，判决看这一格。
+        "fatal_rejected": int(stats.get("fatal", 0) or 0),
     }
 
 

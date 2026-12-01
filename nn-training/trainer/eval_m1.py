@@ -38,6 +38,7 @@ from common.paths import REPO_ROOT
 # Windows：spawn 子进程（bun 评估）时用 CREATE_NO_WINDOW，避免黑控制台窗口抢焦点。
 from common.platform_utils import POPEN_NO_WINDOW as _POPEN_NO_WINDOW
 from common.runtime import Runtime
+from worker.eval_track import intent_eval_policy as intent_eval_policy
 
 
 def parse_m1_eval_report(text: str) -> dict:
@@ -176,22 +177,6 @@ def parse_eval_course_jsonl(text: str) -> dict:
 CLEAN_EVAL_MAX_RETRY = 3
 
 
-def intent_eval_policy(rl_path: str) -> str:
-    """intent 档的评估执行器：由权重 `arch.intentDim` 决定（单一来源）。
-
-    - 8 = legacy intent 线 → `intent-exec`（IntentExecutor，8 意图）；
-    - 6 = P′-4a option 联合槽 → `hier-option`（HierOptionExecutor，6 槽 + E2′）。
-    读不到/异常 ⇒ 回退 `intent-exec`（历史行为；解析失败不静默换语义，但也不阻断评估）。
-    """
-    try:
-        with open(rl_path, encoding="utf-8") as f:
-            meta = json.load(f)
-        dim = int((meta.get("arch") or {}).get("intentDim", 8))
-    except (OSError, TypeError, ValueError, json.JSONDecodeError):
-        return "intent-exec"
-    return "hier-option" if dim == 6 else "intent-exec"
-
-
 def eval_stage_ids(args) -> list[int]:
     """课程声明的干净评估关集（`--eval-stages`，如 `2000-2034`）。
 
@@ -274,7 +259,8 @@ def _clean_eval_plan(
     eval-course 用 `--games=关数×种子数 --seed0=前缀首值` 覆盖同一批 (stage,seed)。
     无课程 level / course_path ⇒ legacy 面板（内置关 × 种子 1-N，不可与 A 层相减）。
     """
-    seeds = args.eval_seeds
+    # 2026-11-30：与课程字段同名（`--eval-seeds` 已统一成 `eval_games_per_stage` 的别名）。
+    seeds = int(getattr(args, "eval_games_per_stage", 10))
     policy = "goal" if args.goal else intent_eval_policy(rl_path)
     target_mode = str(getattr(args, "intent_target", "nearest") or "nearest")
     stage_ids = eval_stage_ids(args)

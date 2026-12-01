@@ -17,6 +17,13 @@ import {
   SCALAR_DIM,
   SCALAR_X_INDICES,
   SCALAR_NAMES,
+  ENTITY_FINGERPRINT,
+  ENTITY_SCHEMA_MAJOR,
+  ENTITY_TOKENS,
+  ENTITY_FEAT_DIM,
+  ENTITY_TYPE_NAMES,
+  ENTITY_FEATURE_NAMES,
+  ENTITY_SLOTS,
 } from '../../src/nn/obs-encoder'
 import {
   POLICY_EXTRA_DIM,
@@ -139,6 +146,21 @@ const POLICY_EXTRA_LAYOUT_NAMES: (typeof POLICY_EXTRA_NAMES)[number][] = [
   'leadHitLeft',
   'leadHitRight',
 ]
+
+describe('ENTITY_FINGERPRINT (P′-5 entity token 双端锚)', () => {
+  it('TS 指纹 == Python schema.ENTITY_FINGERPRINT（共享字面锚）', () => {
+    expect(ENTITY_FINGERPRINT).toBe('3d453cd0')
+  })
+
+  it('槽位/特征布局同版（17 槽 × 16 维）', () => {
+    expect(ENTITY_SCHEMA_MAJOR).toBe(1)
+    expect(ENTITY_TOKENS).toBe(17)
+    expect(ENTITY_FEAT_DIM).toBe(16)
+    expect(ENTITY_TOKENS).toBe(ENTITY_TYPE_NAMES.length + 12)
+    expect([...ENTITY_FEATURE_NAMES].slice(0, 5)).toEqual([...ENTITY_TYPE_NAMES])
+    expect(ENTITY_SLOTS.reduce((a, s) => a + s.count, 0)).toBe(ENTITY_TOKENS)
+  })
+})
 
 describe('SCHEMA_FINGERPRINT (obs v5 双端锚)', () => {
   it('TS 指纹 == Python schema.SCHEMA_FINGERPRINT（共享字面锚）', () => {

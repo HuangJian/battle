@@ -11784,7 +11784,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **口径**：用户指令「把 Paddle 支持 intent 的工程缺口都做掉」。任务侧 / 奖励 / 课程 / PPO 数学零改动；torch 侧 intent 路径逐字节不变（只把装载面下沉到 `intent_shard`，旧 import 面全部保留）；Paddle 侧新增 intent 能力，不改变 per-tick Paddle 路径。
 - **前置事实**：此前 `IntentNet` 无 Paddle twin，`remote/train_core.py:996` 在 import paddle 前响亮拒收 intent；`worker/ppo/engine_paddle` 只覆盖 per-tick 的 move/fire(/hold) 三头。
 - **决定**：① 新增 `worker/models/intent_arch.py`（intent 维度 SSOT + `read_intent_arch_spec` 显式门：`arch.kind` 必须是 `intent`，`intentDim ∈ {8,6}`，`injectDim = dim+1`）；② 新增 `worker/models/intent_net_paddle.py`（复用 `student_paddle.StudentNet` 主干 + intent/enemy/anchor/value 四头 + `forward_rl`，权重键名/形状与 torch 逐一对应）；③ 新增 `worker/ppo/intent_shard.py`（字段表 / npy 装载 / 变步长 GAE / `load_episodes_intent` 的框架无关实现，torch `intent.py` 改 re-export）；④ 新增 `worker/ppo/intent_paddle.py`（`IntentUpdateSpec` + 用 `Backend` 算子表的单头 PPO：warmup/kickstart/early-stop/ckpt/RNG 与 torch 同序）；⑤ `remote/worker.py::_intent_api_for` 按 backend 装配 torch / paddle API；⑥ `remote/train_core.py` 的 Paddle 路径按 `policy_mode` 选模型模块，`paddle_intent_update` 走注入 API，不再拒收；⑦ `tools/paddle_parity.py` 新增 `intent-fixture/check/verify` 三步。
-- **边界**：Paddle 的 XLA/TPU / DataParallel 仍拒收（`paddle_env.check_device`）；Paddle GPU 真机的 H2D/update 墙钟与显存余量仍未测（沿用原 Paddle 双生的未完成项）。
+- **边界**：Paddle 的 XLA/TPU / DataParallel 仍拒收（`paddle_env.check_device`）；2026-11-30 已在 AI Studio V100-SXM2-32GB 实测 intent PPO：PPO p50 42.5–44.4 s/job、约 550 steps/s、无 OOM（见 `docs/nn/training-stack.md §83`）；显存峰值未打点、16GB 档未实测。
 - **被否决**：① 让 Paddle 直接跑 `worker/ppo/loop.py`——它顶层 `import torch`，Paddle 镜像没有 torch；② 把 intent 动作塞进 per-tick 三头 layout——mask/KL/entropy 语义会静默错位；③ 省掉 `read_intent_arch_spec` 直接 `build_ppo(weights)`——`arch_meta.read_arch_spec` 不读 `kind/intentDim`，会把 intent 权重建成 per-tick 头却照跑；④ 为 Paddle 改 `intent-window-v1` 奖励或任务侧参数。
 - **证明/复现**：三步 parity 本机（paddle 3.3.1）全 PASS：`intent-fixture` → `intent-check`（多次运行 fwd ≤6.8e-6 / stats ≤5.9e-6 / after ≤1.2e-5）→ `intent-verify`（fwd_rel ≤6.3e-7–5.9e-6，tol 1e-4）；`test_intent_arch_paddle.py`（arch 门）、`test_intent_paddle_update.py`（单 epoch + warmup kl=0）、`test_intent_net_paddle.py`（同权重前向对账）；`nn-python-gate` ruff + mypy(1135 文件) + pytest **7171 passed / 13 skipped** 全绿。全文 → `docs/nn/experiments.md §177`。
 - **违反后果**：`arch.kind` 门被绕过 ⇒ Paddle 静默用 per-tick 头训练 intent 权重；`intent_shard` 再抄一份字段表 ⇒ shard 字段改名时两侧静默错读；Paddle intent 更新顺序偏离 torch ⇒ parity 只能靠胜率兜底、脏梯度无法定位。
@@ -11799,3 +11799,75 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 重放 intent **序列** + 重跑执行器 —— 执行器非冻结（§12.1 有缺陷清单），历史语料将不可复现；② 转换器加 `--mode intent` 参数 —— 预建 bundle 多一个参数就多一处 pack/manifest 版本对账，而 shard 自身已带够信息；③ 把导出器的 obs 改成 pre-tick 编码 —— 那是给 PPO 喂错一帧的观测（训练正确性，不是格式问题）；④ 转换器手工复刻 tick 前半段 —— 复刻引擎顺序，改一版就悄悄漂；⑤ `--games N` 抽样对账 —— C1 只验一局不足以担保 140 局。
 - **证明/复现**：本机 1 局（stage 0/seed 0/3000 tick，98 决策点）10 个文件 `cmp` 全 IDENT、`obsHash` 命中、`tickHash` 30/30、终局全对；pack 33,221 → **5,012 B**（6.6×，140 局外推 ≈0.70 MB ≤ 1.2 MB）；转换 **0.037 ms/tick**（140 局 ≈5.2 s ≤ 15 s）。测试：`tests/sim/export-intent-rollout-replay.test.ts`（5 例）、`tests/trainer/test_sampling_fmt_switch.py`（intent 放行 + 切换锚 5 例）、`common/shard.py` 四分支 + `replay_corpus` 产物集。门禁：`bun run check` 2968 pass · `nn-python-gate` **7190 passed / 13 skipped**。全文 → `docs/nn/engineering.md §397` · `docs/nn/training-stack.md §82` · `plan/intent-replay-corpus.plan.md`。
 - **违反后果**：拿 `run_start.args.corpus_fmt` 当「上一轮实际形态」⇒ 旧课程原地切 replay 时锚点静默缺失，切换前后读数会被当成可相减；把编码点放回 tick 之前 ⇒ `obsHash` 全错一帧、PPO 吃错输入而损失照常下降；intent 清单与 per-tick 清单混判（`extra.npy`）⇒ 整轮被 `validate_result` 拒收成「零落盘」；真机前不做 140 局对账就宣布「不重开」⇒ 一局不一致就污染切换点之后的权重。
+
+## §2026-11-30-hier-option-early-stop-2100（两课提前停在 it406/408：停点取 A 层平台，2100 一次确认）
+
+- **口径**：用户裁定「两课已停，执行后继步骤」。`hier-option-3x4` / `hier-option-def` 停在 it406 / it408；任务侧（classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍 / 原版砖环）零改动；700 局只是筛查，不作最终合格声称。
+- **停点理由（不引用 700）**：clean eval 最后 100 轮（it310–400）无上升趋势：3x4 45–53%、均值 48.5%；def 44–55%、均值 50.6%；训练内 rollout 最后 10 轮 33–46% 波动；KL 0.004–0.006、entropy ~1.5。课程配置的 800 轮是数据量预算（800×22k≈17.6M），不是合格线，提前停不改课程 `iters`。
+- **决定**：① 用最新 checkpoint（3x4 it406 `hier-option-3x4.it406.20261130-080127.json`、def it408 `hier-option-def.it408.20261130-080026.json`），不从 700 结果里挑 checkpoint；② 2100 一次性确认：classic35 35 关 × seeds 2000000001-2000000060，同工具 `eval-course-ckpt --no-dist`，候选 = 3x4 / def / per-tick（`tmp/p4a-pertick-weights/weights.json`），逐 (stage,seed) 配对；③ 主读数 = 对 per-tick 的配对胜率差 + 按关 cluster bootstrap 95% LCB；次读数 = def vs 3x4；非劣门 = LCB 下界 > −3pp（prereg `p4.nonInferior`），声称正收益要 LCB>0；top-1/IB-HOLD recall 用已有 probe 存档，坍缩按预注册 probe recall 判；④ 2100 结果写 `docs/nn/experiments.md §178`；未过则按 plan 关选择层或另立设计，不续跑同一课程。
+- **工具口径**：新工具 700 的 per-tick = 36.1%（253/700）；旧 m1-eval 41.3% 是不同面板/工具，不可相减；P′-4a 的所有比较一律用新工具同面板。
+- **被否决**：① 跑满 800 再评估（平台证据下期望收益低，392 轮不是小算力）；② 因为 700 过关就停（optional stopping，会污染 2100）；③ 用旧 41.3% 当对照；④ 从多个 checkpoint 里挑 700 最高的；⑤ 2100 未过就续跑同一课程「再救 400 轮」——平台说明不是训练不够。
+- **证明/复现**：命令形状 `bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy hier-option --weights <w> --games 2100 --seed0 2000000001 --no-dist [--target-mode defense]`；per-tick 同命令 `--policy nn --weights tmp/p4a-pertick-weights/weights.json`；结果 → `docs/nn/experiments.md §178`。
+- **违反后果**：拿 700 当前 checkpoint 直接宣布合格 ⇒ 2100 LCB 未过时无法回退；混用旧/新工具 ⇒ 把口径差当策略进步；2100 中途反复看/加样本 ⇒ alpha 失控。
+
+## §2026-11-30-p4a-2100-verdict（P′-4a 过：def 47.57% vs per-tick 38.05%，LCB +5.00；def 优于 3x4 +4.10 / LCB +1.52）
+
+- **结果**：2100 局同工具同面板；per-tick 38.05%、3x4 43.48%、def 47.57%。def−per-tick +9.52pp / LCB +5.00 / McNemar p=4.6e-11；3x4−per-tick +5.43 / LCB +1.24 / p=8.8e-5；def−3x4 +4.10 / LCB +1.52 / p=0.0028。
+- **判决**：P′-4a 合格。A 前提已过；top-1 0.8375 ≥0.65、IB/HOLD recall 0.664/0.528 >0；对 per-tick 两臂全 2100 均正收益；def 为主臂，3x4 留控制/消融。
+- **Caveat**：3x4 在 new40（seeds 21-60）的 vs per-tick LCB = −0.64，正收益主要来自 700 子集；def 在 new40 仍 +8.00 / LCB +3.71，优势稳。部署槽位仍偏科（def HUNT_break 59.6%、HOLD 2.0%），按预注册 probe recall 不算坍缩。
+- **下一步**：P′-4b 低层 residual；P′-5 后置；3x4/def 不再续跑 800。
+- **被否决**：① 只看 700 宣布 3x4 和 def 等价（700 def−3x4 LCB −0.14，但 2100/new40 均 >0）；② 因为 3x4 new40 不显著就宣布整条失败（全 2100 预注册 LCB +1.24 >0）；③ 把部署槽位偏科当坍缩（判据是 probe recall，改判据需新预注册）。
+- **证明/复现**：`tmp/p4a-2100/summary.json`、`tmp/p4a-2100/{3x4,def,pertick}/rows.jsonl`；全文 → `docs/nn/experiments.md §178`。
+
+## §2026-11-30-p4b-three-arm-gate（P′-4b 三臂门未过：residual 41.86% / policy 36.14% / executor 48.71%；按 plan 关 residual）
+
+- **结果**：700 局同面板；executor（def it408）48.71%、residual α=0.5 41.86%（−6.86pp / LCB −10.86）、policy（现有 per-tick）36.14%（−12.57pp / LCB −19.00）。
+- **判决**：三臂门未过 ⇒ 按 plan §9.7 关 residual；不启低层 residual 训练课。现有 per-tick 策略是全局策略，不是 option-conditioned residual；这次零训练门不能当「训练后也不行」的结论。
+- **后续**：若要再试，新实验 = option-conditioned 低层头 + 混合物 logp/μ + 新预注册；先接 `eval-course-ckpt`（2026-11-30 新规），不再用一次性脚本多并发。
+- **证明/复现**：`tmp/p4b-arms/{executor,policy,residual-a50}-700.jsonl`、`{residual,policy}-vs-executor.json`；全文 → `docs/nn/experiments.md §179`。
+
+## §2026-11-30-p5-p2b1-parallel（P′-5 表示层与 P′-2b1 搜索线并行；P′-5 第一机制 entity tokens；先更新 deploy-budget）
+
+- **口径**：P′-4b 三臂门未过（§2026-11-30-p4b-three-arm-gate）⇒ 关 residual；用户裁定 state-gated rescue 不做，P′-5 与 P′-2b1 并行。
+- **决定**：P′-5 第一机制 = entity tokens（≤24 个实体 token + attention）；一次只加一个机制（entity → GRU → local crop）；每个机制同面板 paired baseline；先更新 `deploy-budget.json`（当前 73,668 > 70,087），再开 `hier-option-5`；P′-2b1 只做离线/教师测量，b1 前不做在线逐拍搜索。
+- **门**：P′-5 单机制 paired，对 def 基线非劣/正收益；模型参数/MAdds 不得超新预算；P′-2b1 仍按 H=120/240、2100 LCB>0。
+- **被否决**：① state-gated rescue（用户明确不做）；② 三件套一起上（无法归因）；③ 先开 P′-5 再补 deploy-budget（假红）；④ 在线逐拍搜索（b1 前）。
+- **证明/复现**：plan §9.0/§9.8；deploy-budget 更新；课程 `hier-option-5`。
+
+## §2026-11-30-p5-entity-tokens-v1（P′-5 第一机制落地：17×16 entity tokens + 单头 cross-attention；零初始化 residual）
+
+- **契约**：17 槽 × 16 维（base 1 / enemy 4 / enemyBullet 6 / playerBullet 2 / powerup 4），双端常量 `src/nn/obs-encoder.ts` ⇄ `nn-training/common/schema.py`，指纹 `3d453cd0`；槽序/特征序都是 shard 语义，禁止重排。
+- **模型**：CNN hidden 作 query 的单头 scaled dot-product attention（H=64），输出经 `entity_out` 残差加回 hidden；`entity_out` **零初始化**（`hier-option-5.it0` 与 def it408 行为逐位相同，机制收益可归因）。参数 106,663（+30,144），deploy-budget candidate 已记。
+- **数据**：intent shard 追加 `entities.npy` / `entity_mask.npy`，**仅** manifest `entityTokens>0` 时进入文件清单（旧 shard 零反向拒收）；replay 语料由 `replay-to-shard.ts` 用同一 `ObsEncoder` 确定性重建；`corpus_identity_fp` 在起点权重带 `entityTokens` 时加 `entity_schema`（与 def 异血缘）。
+- **三端**：torch `IntentNet` / Paddle twin / TS `intentForward` 同签名（`entities`/`entity_mask` 可选）；entity 权重缺输入 ⇒ 响亮拒绝；`option_probe`/非 entity 路径零变化。
+- **被否决**：① 三件套一起上（无法归因）；② entity 字段设为必需（历史 intent shard 全被反向拒收）；③ 把 token 塞进 obs 通道（schema MAJOR bump + conv 19ch 重做，远超单机制）；④ 整组 entity 零初始化（学不动，等于没加）。
+- **证明/复现**：`nn-training/worker/scripts/init_entity_leg.py`（it0 转换）、`tests/nn/entity-encoder.test.ts`、`tests/nn/intent-infer.test.ts`（entity golden）、`nn-training/tests/worker/test_intent_net_paddle.py`（forward+update parity）、`nn-training/tests/worker/test_intent_shard_entity.py`；课程 `nn-training/curricula/hier-option-5.jsonc`。
+
+## §2026-11-30-p5-control-arm（P′-5 并行对照臂：hier-option-5ctl；分离 entity 机制与继续训练）
+
+- **决定**：新增 `hier-option-5ctl` = def it408 + 与 `hier-option-5` **同一 PPO 预算、同一 `paired_rotate_seed=20261130`、同一 140 局/轮**，但**没有 entity 分支**；两课可在一个 serve 进程/采样集群里并行（有 ≥2 个 worker/GPU 槽时）。
+- **理由**：5 的 it0 与 def 逐位相同 ⇒ 直接拿 def 当前水平当对照会把「entity 机制」与「def 继续多训 800 轮」混在一起。同期对照臂同一 (stage,seed) 流 ⇒ eval 可逐局 McNemar；同时把空闲 worker 槽用于训练而非重复评估。
+- **语料隔离**：5ctl 的 manifest 无 `entityTokens`，不产 entities/entity_mask；`corpus_identity_fp` 不含 `entity_schema` ⇒ 与 5 异血缘（D14 拒混）。共享 rotateSeed 只共享种子流，不共享账本。
+- **被否决**：① 种子复制臂（只降方差，不回答机制）；② 同期 GRU 臂（违反一次只加一个机制）；③ 换任务/奖励的并行臂（与 P′-5 归因冲突）。
+- **算力前提**：单卡上两课时间切片，优先 `hier-option-5`；本臂只在多 worker/GPU 槽或 5 停课后补对照点时开。
+- **证明/复现**：`nn-training/curricula/hier-option-5ctl.jsonc`；`course_openable` 通过；corpus_fp 与 5/def 均不同；it0 行为与 5 逐位相同（entity_out=0）。
+
+## §2026-11-30-course-key-ledger（课程键收成一张账本 + 按 mode 的能力矩阵；v6 嵌套文件格式不做）
+
+- **决定**：课程键知识统一下沉到 `nn-training/biz/course_modes.py`：① `COURSE_KEYS`（74 行 = `CourseConfig` 字段 1:1，每行 = argparse dest + 类别 arg/arg_special/block/loader/meta/dead）；`flat_overrides()` 只从这里生成，`course_spec` 不再持有第二份手写映射表。② `MODE_FORBIDDEN` + `MODE_PROFILES` 按 mode 声明禁写集，`CourseConfig._mode_capability` 加载期**拒课**。③ `tools/course_lint.py` 用同一账本体检。
+- **为什么**：三类静默失效各有前科 —— 同效异名（`kickstart_init`→`kickstart_kl`）、近名异义（`seed_rotate` vs `paired_rotate_seed`）、**写了没有读者**（实测顶层 `ent_coef` 有 33 门课在写、零读点；`workers` 194 门）。键 vs 读点的关系此前只活在注释里，所以每加一个字段就可能再犯一次。
+- **禁写集的判据**是「该 mode 的执行链上有没有读点」，不是「这键像谁的」：`opening_connect`/`decision_events`/`decision_k`/`dodge`/`corpus_fmt` 训练 rollout 不读但 **eval 面读**（`worker/eval_exec.py`、`trainer/queue_worker.py`、`trainer/eval_dispatch.py`），故**不在**禁写集 —— 5 门在跑的 intent 课全都显式写了 `opening_connect: false`。
+- **零漂移**：`git archive HEAD` 出改造前副本，同一脚本对 369 门可加载课程 dump `flat_overrides()`，与改造后 **diff 为空**；课程文件字节未改（`course_fp` 不动）。
+- **被否决**：① v6 嵌套 canonical 格式 + v5 adapter（改字节 = 抖 `course_fp` = 换全部历史语料血缘；且「单一 schema」的收益已由账本拿到，代价是同一份 schema 变三种形状）；② 在禁写集里放 eval 面键（会把评估口径一起禁掉）；③ 加载期补 profile 缺省（intent 的 lr/ent_coef/normalize_ret 与 per-tick 不同，补缺省就改 `flat_overrides`，与「存量零漂移」直接冲突）；④ 每 mode 一份 `CourseConfig`。
+- **证明/复现**：`nn-training/biz/course_modes.py`（账本+矩阵）；`tests/biz/test_course_modes.py`（账本⟷模型同集同序、profile⟷禁写集、369 门零误拒）；`tests/biz/test_course_flat_overrides.py`（dest 归属、别名只出 dest 名、显式 0 仍覆盖）；`tools/course_lint.py --dir curricula` → 369 门 / 0 error；plan → `plan/course-config-unification.plan.md`。
+- **下一步**：加课程字段一律「账本加一行」，否则 `test_ledger_matches_model_fields_in_order` 红。
+
+## §2026-11-30-course-mode-defaults-and-eval-name（mode 缺省在加载期补；eval 计数名统一为一个 dest；死键不清算）
+
+- **背景**：§2026-11-30-course-key-ledger 遗留三个待拍板项（用户 2026-11-30 裁定：① A、② 统一、③ B）。
+- **① 死键不清算（A）**：`ent_coef` / `clip_eps` / `vf_coef` / `max_grad_norm` / `workers` / `est_samples_per_game` 继续只告警。补值或删键都要改课程字节 = 抖 `course_fp` = 换掉全部历史语料血缘；对 33 门写了顶层 `ent_coef` 的课，真相写在开课日志里比写在 git diff 里便宜。
+- **② eval 计数名统一**：`args.eval_games_per_stage` 成为唯一名字（= 课程字段同名）。`--eval-seeds` 与 `--eval-games-per-stage` 合并成**同一个 action / 同一个 dest**；rl-config 新键优先、旧键 `eval_seeds` 仅给 intent/goal 回落。**缺省按 mode**（per-tick 2 = A 池；intent/goal 10 = m1 整批）—— 合名字不能合缺省，否则 per-tick 评估成本 ×5。
+- **③ mode 缺省在 `apply_course` 层补（B）**：`MODE_DEFAULTS` 只列与全局缺省**不同**的项（目前仅 intent 的 `lr=1e-4` / `normalize_ret=1`），`applied_defaults()` 在课程覆盖之后补「课程没写」的那些，并打一行 `[course] … 缺省补 [...]`。**不进 `flat_overrides()`**：那一张的语义是「课程显式写了什么」，掺缺省就分不清「课里写的」与「mode 给的」，`course_fp`/热加载/对账全糊。per-tick 是空表 ⇒ 364 门存量 per-tick 课 args 零变化。
+- **顺手修的旧坑**：名字合并后才显形——`RLConfig.eval_games_per_stage` 原本按 `≥1` 校验，而 per-tick 课写 `0`（关评估）是常见写法；已移到 `≥0` 那条校验器（否则启动期拒启）。
+- **被否决**：① 删/补死键值（抖血缘）；② 合名字时把缺省也合了（per-tick 评估成本 ×5）；③ 把 mode 缺省写进 `flat_overrides`（污染“显式”语义）。
+- **证明/复现**：`nn-training/tests/worker/test_course_mode_defaults.py`（缺省表纯度、`apply_course` 接线、per-tick 不变、eval 别名同 dest、缺省按 mode）；`worker/cli.py` 的 `--eval-games-per-stage/--eval-seeds` 一行；`worker/config.py::apply_course`。

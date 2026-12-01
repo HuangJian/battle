@@ -7,6 +7,130 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §181 P′-5 entity vs `5ctl` it600：700 局配对 **385 vs 384（+0.14pp, p=1）**；两臂均比 def +6.3pp（2026-12-01）
+
+**口径**：两课都到 it600 并停课（`offline_result ... complete, end_it_reached`）。前半段 live
+（5：215×140 局；ctl：224×140 局），后半段 `offline_backfeed`（每 iter 280 局）⇒ 有效局数
+**137.9k vs 136.6k（差 0.9%）**，同起点（def it408 + entity_out=0）、同 PPO 预算、同
+`paired_rotate_seed=20261130`。700 局筛查 = classic35 / hard / seeds 2000000001-20，同
+`eval-course-ckpt --no-dist`，逐 (stage,seed) 配对。
+
+**700 局配对结果**
+| 对比 | 胜率 | 配对差 | McNemar |
+|---|---:|---:|---:|
+| w5 | **385/700 = 55.00%** | — | — |
+| w5ctl | **384/700 = 54.86%** | — | — |
+| w5 vs w5ctl | — | **+0.14pp** | p=1.00 |
+| w5 vs def it408（341/700=48.71%） | — | **+6.29pp** | p=0.0142 |
+| w5ctl vs def it408 | — | **+6.14pp** | p=0.0160 |
+
+- **entity 与对照打平**；两臂对 def 的 +6.1~6.3pp 几乎相同 ⇒ 600 轮的增益来自**训练量/offline
+  数据**，不是 entity 机制。700 的 95% CI 约 ±4.7pp，不能排除 <4.7pp 的真实小收益；若要
+  排除 +3pp 需 2100。
+- 机制差异（700 局均值差，w5−ctl）：kills **+0.52/局**（CI −0.01~+1.04）、
+  playerHits **+0.134/局**（CI +0.049~+0.219，显著）、playerDamageTaken **+28.5/局**
+  （CI +8.1~+48.9，显著）、threatTicks +39.9（显著）、ringIntrudedCum −0.13（不显著）。
+  ⇒ entity 更偏「多杀/守环」，但**玩家挨打更多、受威胁时间更长**；胜负互补成平局。
+- 350 局 in-loop it600 同样 193/350 vs 193/350（55.14% vs 55.14%）；ring_intr 4.17 vs 4.39、
+  ring_ttk 133.5 vs 147.3（entity 更好），phits 1.46 vs 1.26（entity 更差）。
+- 60 个 in-loop 评估点：`5−5ctl` 均值 −1.85pp（5 领先 18/60）；live 段 −2.55pp、offline 段
+  −1.67pp、last20 −1.44pp、last10 **−0.71pp** ⇒ 早期对照优势已收窄到噪声内，但未反转。
+
+**entity 分支确实在学**：it0 → it600，`entity_out` 范数 0 → **1.49**；`entity_q` 11.33→14.13
+（+25%）、`entity_k` 11.52→13.55（+18%）、`entity_embed2` +9%。所以“没学到”可以排除。
+
+**算力/运维**：live 段两课并行（20.9 / 22.0 it/h）；offline 段**串行**——ctl 23:33 切
+backfeed 并在 03:04 跑完，5 在 23:33→03:06 有 **3.5h 无 iteration 的等待**，随后 03:06→06:36
+跑完（109.7 it/h）。若要两腿全程并行，需让两边的 offline backfeed 同时就绪。
+
+**判读**：P′-5 entity 在 600 轮/700 局口径下**没有胜率增益**，只是与对照等价；若门要求
+明确正收益，应判 entity 不通过（或只作守环表征候选）。不建议为 entity 单开 2100；若要确认
+“两臂对 def 的 +6pp 训练量增益”，可跑 2100/new40。
+
+## §180 P′-5 entity vs 并行对照 `5ctl` 中途观察（it142，2026-11-30）
+
+**口径**：两课同起点行为（entity_out=0 ⇒ it0 与 def it408 逐位一致）、同 PPO 预算、
+同 `paired_rotate_seed=20261130`、同 140 局/轮；`5` 有 17×16 entity tokens，`5ctl` 无。
+训练分布为 classic35 新 seed；评估为 `a-fixed`（stages 2000-2034 × 10 seeds = 350 局/点）。
+`eval_summary.delta` 的 0.723 是旧 ENT 基线，**不是**本课 it0，不能当“退步”读。
+
+**算力**：两课各 141 iters / 4.95 h = 28.3 it/h（127 s/iter）；单课 def/3x4 历史为
+21.3 / 21.1 it/h（169–171 s/iter）⇒ 每课 +33%，合计 56.6 it/h ≈ 2.67× 单课。
+云 PPO 每课 57–61 s/iter，两课交叠；本机承担 107–132/140 局，云 8–33 局；slots 18–30。
+
+**稳定性**：两端 KL 0.002–0.005、entropy 1.48–1.51、value 0.36–0.47，无 halt/kl break。
+`5` 的 `entity_out` 权重范数 0 → 0.993（embed/q/k/v 范数 +1–5%）⇒ entity 分支在学，不是死支路。
+
+**配对读数**：
+- 训练 rollout it141（140 局同 (stage,seed)）：`5` 60 胜 / `5ctl` 66 胜（42.9% vs 47.1%），
+  McNemar p=0.53；it142 训练胜率 `5` 49.3% vs `5ctl` 42.9% ⇒ 训练分布上无稳定差异。
+- 评估 it140（350 局配对）：`5` 167 胜（47.71%）vs `5ctl` 194 胜（55.43%），
+  only-5=51 / only-ctl=78，McNemar p=0.0217（未校正）；score diff −0.055（95% 正态 CI −0.100~−0.009）。
+- 14 个评估点：`5−5ctl` 均值 **−2.67pp**（sd 4.22；`5` 仅在 3/14 点领先），naive 配对 t
+  p≈0.03、CI −5.1~−0.2pp；点间自相关 + 多重观察，未校正前只能算“倾向”。
+- 同面板参考：def 40 个评估点均值 44.54%（sd 6.34，max 54.57），3x4 均值 42.71%；两臂均高于
+  def 均值，但 `5ctl` 更高；`5` 的 ring_intr 4.554 / ring_kill 0.211 vs `5ctl` 4.371 / 0.226
+  （it140）⇒ 当前对照在守环瓶颈上更好。
+
+**判读**：训练分布打平、评估面板对照领先约 2.7pp，倾向“entity 暂未转化为泛化收益/可能轻微
+过拟合 classic35”；但 142 iters 太早、评估点少且自相关，**不构成关机制判决**。
+下一步：两课继续到预注册 it300；it300 用 `eval-course-ckpt` 700 局筛查（`5` vs `5ctl`
+同池），仍落后则关 entity、下一机制另开新实验，不在本 run 中途改超参。
+
+## §179 P′-4b 三臂门（零训练）：residual 41.86% / policy 36.14% / executor 48.71%，未过（2026-11-30）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍；seeds 2000000001–2000000020（700 局）；
+逐 (stage,seed) 配对。executor = `hier-option-def.it408`；policy = 现有 per-tick
+`tmp/p4a-pertick-weights/weights.json`；residual = 两者按 α=0.5 动作级混合
+（`HierOptionResidualExecutor`，q_executor = 执行器当拍动作的 one-hot）。
+
+| 臂 | 胜率 | vs executor 配对差 | 95% LCB | McNemar 单侧 p |
+|---|---:|---:|---:|---:|
+| executor | **48.71%** | — | — | — |
+| residual α=0.5 | 41.86% | −6.86pp | −10.86 | 0.9975 |
+| policy | 36.14% | −12.57pp | −19.00 | ~1.0 |
+
+**判决**：三臂门未过（plan §9.7：三臂正收益；否则关 residual）。现有 per-tick 策略是全局策略，
+不是 option-conditioned residual；把它当 π_residual 混合会显著拉低 executor。按 plan 关 residual；
+不据此否定 b0/b1 headroom，但若要再试，必须新建 option-conditioned 低层头 + 混合物 logp/μ 的
+新实验，不能把这次零训练门当训练结论。
+
+**复现**：`tmp/p4b-arms/{executor,policy,residual-a50}-700.jsonl`、`residual-vs-executor.json`、
+`policy-vs-executor.json`；executor 臂与 `hier-option` 逐局一致（341/700），单测
+`tests/nn/hier-option-residual-executor.test.ts` 钉住 executor 同路与同 seed 确定性。
+
+## §178 P′-4a 2100 确认：def 47.57% / 3x4 43.48% / per-tick 38.05%，def 主臂（2026-11-30）
+
+**口径**：classic35 / hard / 3 命 / 0★ / 20 敌 / 36000 拍 / 原版砖环；35 关 × 60 seeds = 2100 局；
+同工具 `eval-course-ckpt --no-dist`，逐 (stage,seed) 配对。700 局只是筛查；本节是正式确认。
+候选 = `hier-option-3x4.it406` / `hier-option-def.it408` / per-tick `tmp/p4a-pertick-weights/weights.json`。
+
+**结果（2100 局）**
+
+| 候选 | 胜率 | 对 per-tick 配对差 | 95% LCB / UCB | McNemar 单侧 p |
+|---|---:|---:|---:|---:|
+| per-tick | 38.05% | — | — | — |
+| 3x4 | 43.48% | +5.43pp | +1.24 / +9.57 | 8.8e-5 |
+| def | **47.57%** | **+9.52pp** | **+5.00 / +14.24** | 4.6e-11 |
+
+- def vs 3x4：**+4.10pp**，LCB **+1.52** / UCB +6.76，McNemar p=0.0028。
+- 700 子集（seeds 1-20）：3x4 +8.86 / LCB +3.43；def +12.57 / LCB +6.29；def−3x4 +3.71 / LCB −0.14（700 分不出）。
+- 新 40 seeds（21-60）：3x4 +3.71 / LCB **−0.64**；def +8.00 / LCB **+3.71**；def−3x4 +4.29 / LCB **+1.21**。
+  ⇒ 3x4 的正收益主要来自 700 子集，新 seeds 不显著；def 在新 seeds 仍稳，def 的优势不是 700 过拟合。
+
+**P′-4a 门**
+- A 正收益（前提）：P′-2a +25.5pp / LCB +20.4，已过。
+- top-1：option3 probe 0.8375 ≥0.65；IB/HOLD recall 0.664 / 0.528 >0，未坍缩（按预注册 probe 判据）。
+- 对 per-tick：3x4 LCB +1.24 >0；def LCB +5.00 >0；两者都过「正收益」；非劣边距 −3pp 更不用说。
+- 结论：**P′-4a 合格；def 为主臂，3x4 留控制/消融**。3x4 在 new40 的 LCB −0.64 是报告 caveat，不改变全 2100 的预注册读数。
+
+**部署槽位（诊断，不是预注册坍缩判据）**
+- 3x4 slotWindows [105508, 138128, 1, 37485, 3284, 0]（HUNT_break 48.6%、HOLD 1.2%）。
+- def [83217, 170239, 452, 26067, 5856, 0]（HUNT_break 59.6%、HOLD 2.0%）；`enemyTargetWindows=20135`、`targetLost=1721`（8.5%）。
+- 贪心仍偏科；按预注册 probe recall 不坍缩。若要把「槽位占比」当门，得新开预注册，不能事后改判据。
+
+**下一步**：P′-4b 低层 residual（b0/b1 headroom 已在 P′-2b 确认）；P′-5 后置。3x4/def 不再续跑 800。
+
 ## §177 intent 的 Paddle 双生落地：IntentNet twin + 单头 PPO + 三步 parity（2026-11-29）
 
 **背景**：此前 intent 线在 Paddle 环境被 `remote/train_core.py` 在 import paddle 前
@@ -37,7 +161,8 @@ Paddle 路径与 torch 路径均逐字节不变。
 - 定向测试：arch 门 3 例、单 epoch 更新 2 例、同权重前向 1 例全绿。
 - `nn-python-gate`：ruff + mypy(1135 文件) + pytest **7171 passed / 13 skipped**。
 
-**边界**：XLA/TPU、DataParallel 仍拒收；Paddle GPU 真机墙钟/显存未测。决策 →
+**边界**：XLA/TPU、DataParallel 仍拒收；2026-11-30 已在 AI Studio V100 32GB 实测
+（PPO p50 42.5–44.4 s/job，见 `docs/nn/training-stack.md §83`），显存峰值未打点、16GB 档未测。决策 →
 `DECISIONS.md §2026-11-29-paddle-intent-ppo`。
 
 ## §176 intent 逐局评估行收口：删掉两道白名单，统一走 `eval_row`（2026-11-29）

@@ -46,7 +46,7 @@ def test_parse_m1_eval_report() -> None:
 
 def test_run_clean_eval_rerun() -> None:
     print("[fast] run_clean_eval 重跑决策（error>0 → 整批重跑，最多 3 次）")
-    args = types.SimpleNamespace(eval_seeds=10, difficulty="hard", workers=8, goal=False)
+    args = types.SimpleNamespace(eval_games_per_stage=10, difficulty="hard", workers=8, goal=False)
     calls: list[str] = []
 
     def fake_clean(text: str):
@@ -82,7 +82,7 @@ def test_run_clean_eval_rerun() -> None:
 
 def test_run_clean_eval_goal_cmd() -> None:
     print("[fast] run_clean_eval 命令组装按 mode 分派（统一入口 eval-course-ckpt）")
-    args = types.SimpleNamespace(eval_seeds=10, difficulty="hard", workers=8, goal=False)
+    args = types.SimpleNamespace(eval_games_per_stage=10, difficulty="hard", workers=8, goal=False)
     captured: list[str] = []
 
     def runner(cmd):

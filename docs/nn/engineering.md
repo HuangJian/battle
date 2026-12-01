@@ -31,9 +31,44 @@
 > 按先例**保号**；本地同号的 76 节（§396–§471：P0-1 第六~十四刀、P0-8 第九~五十五刀 等）改号为
 > **§398–§473**，全文与 `DECISIONS.md`、`docs/nn.progress.md`、`plan/`、`python.refactor.md` 里的引用同步跟改。
 
+> **2026-12-01 合并说明**：origin 侧新增的 §474（意图 argv `--wver`）/ §475（TPU 步边界）/
+> §476（P′-5 entity tokens）按先例**保号**；本地同号的 10 节（§474–§483：P0-2/P0-3 形状债、
+> P0-8 第五十六~六十三刀等）改号为 **§477–§486**，全文与 `docs/nn.progress.md`、
+> `python.refactor.md` 里的引用同步跟改。
+>
+
+## §487 合并 origin 后的 Python 重构动作落地（2026-12-01）
+
+origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过的结构门禁相撞；按既有
+重构口径就地收敛，**基线不抬**：
+
+- `common/option_low.py` 回归 **L0 stdlib-only**：numpy 的 prior / softmax / 混合 / mask
+  搬到 `worker/ppo/option_low_math.py`（测试改从实现所有者导入）；常量与标量索引仍在
+  common，层契约由 `tests/common/test_common_layer.py` 守住。
+- `common.shard._shard_files_for` 公开为 `shard_files_for`（分布面门面、生产调用点与测试
+  同步）；G5 删掉 `test_dist_shard_split` 的 6 条存量，option-low 新测试改问公开清单。
+- `worker.models.option_low_net` 的一次性 CLI 搬到 `worker/scripts/option_low_cli.py`，
+  走 `common.cli.house_parser` / `run_main`：裸 parser / 裸 `main()` / 2 处 print / 自数仓根
+  一并归零；TS golden 文档指针同步（新旧 CLI 产物逐字节一致，见下面 ∠）。
+- torch / Paddle 两份逐字节重复的 `_policy_features` 抽到框架中立的
+  `worker/models/option_low_features.py`（callable 注入 + TypeVar 保型）⇒ 复用账本 exact
+  回到底数。
+- 五个新模块补进 `remote_dag.LAYERS`（`option_low_features` 0 · `option_low_math` 0 ·
+  `option_low_shard` 2 · `option_low_net` / `_paddle` 3 · `option_low_cli` 4），层号按
+  拓扑秩实算。
+- 新 option-low 测试的 5 条文本形态断言换成集合/行为判据，文本形态口径回到 1547；
+  mypy 的一处 `np.save(arr: object)` 补显式 `dict[str, np.ndarray]` 注解。
+- 新 TS smoke 用例依赖未入库的训练权重 ⇒ 按 `hier-option-residual-executor` 先例加
+  `describe.skipIf(!existsSync(...))`（本机 6 skip）。
+
+∠ 入库 golden fixture 与 CLI（**改前**的 origin CLI 也一样）有 12 个张量字节不同；
+模型数学未动，属 origin 侧既存偏差，留待拥有训练产物的人重生成。
+
+门禁：完整 Python **7423 passed / 5 skipped**，根 `bun check` **2980 pass / 27 skip / 0 fail**。
+
 ---
 
-## §483 P0-8 第六十三刀：初始权重解析与上一轮身份查询公开化（2026-12-01）
+## §486 P0-8 第六十三刀：初始权重解析与上一轮身份查询公开化（2026-12-01）
 
 `test_course_cache` 与权重解析用例还在从实现模块私有 import `_previous_job_id` /
 `_resolve_weights`。本刀按实现所有者公开为 `previous_job_id` / `resolve_init_weights`：
@@ -52,7 +87,7 @@
 聚焦回归 **75 passed**，G21/G19 **10 passed**，Ruff/mypy 通过；完整 Python 门禁
 **7346 passed / 5 skipped**（60s）。
 
-## §482 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
+## §485 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
 
 `tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `biz.course._ROTATE_EPOCH_TAG`
 / `_epoch_perm` 与 `worker.volume_waves._window_positions`。它们是「同一 (rotateSeed, epoch)
@@ -68,7 +103,7 @@
 （60s）。私有 import **161/104 → 158/103**（`test_plan` 3→0），monkeypatch **2,126/264**
 与私有属性赋值 **407/92** 不变。
 
-## §481 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
+## §484 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
 
 `e2e/test_push_mode_integration` 的四处私有 import 分两类处理：
 
@@ -84,7 +119,7 @@
 完整 Python 门禁绿（69s）。私有 import **165/105 → 161/104**（该 e2e 文件 4→0），
 monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §480 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
+## §483 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
 
 `tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import
 `_file_sha256`。它是任务包/权重文件的稳定读面（整文件 sha256，读不到返回 `""` = 不参与
@@ -100,7 +135,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 门禁绿（61s）。私有 import **168/105 → 165/105**（`test_auto_handoff` 4→1，余下一条是
 `_HubQueue` 构造），monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §479 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
+## §482 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
 
 `tests/common/test_pid_probe_windows_safe` 把 Windows 安全不变量钉在全部六个入口上，其中四份
 薄壳是从各自模块私有 import 的：`loop_util._pid_alive` / `run_rl._runrl_pid_alive` /
@@ -119,7 +154,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 互斥 404），两条单跑均绿、全量重跑 **70s 绿**。私有 import **172/106 → 168/105**，monkeypatch
 **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §478 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
+## §481 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
 
 `tests/remote/test_wire_retry_plan` 的整张决策表只用到 `remote.http` 的四个私有名：
 `_RetryAction` / `_RetryState` / `_Attempt` / `_plan_after`。它们是重试控制流的稳定契约
@@ -134,7 +169,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 完整 Python 门禁绿（74s）。私有 import **176/107 → 172/106**，monkeypatch **2,126/264**
 与私有属性赋值 **407/92** 不变。
 
-## §477 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
+## §480 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
 
 `tests/remote/test_plan_rotation_cloud` 原先从另一个测试模块 import `_args` / `_recipe` /
 `_window_ests`（后两条还是死 import），并从 `remote.plan_run` import `_row_extra`。本刀把
@@ -154,7 +189,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 私有 import **185/109 → 176/107**（两个文件归零 / 一条降到 1），monkeypatch **2,126/264**
 与私有属性赋值 **407/92** 不变。
 
-## §476 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
+## §479 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
 
 `remote/plan_handoff._eval_job_builder` 公开改名为 `eval_job_builder`；`plan_run` 门面转发、
 两个 split 守卫的名字表、`test_rollout_scratch` 的 4 处私有 import 与说明文字同步，不留
@@ -167,7 +202,7 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 19 skip）与 `bun run build` 均通过。私有 import **185/109 → 181/108**；monkeypatch
 **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §475 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
+## §478 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
 
 上一刀把 `engine_paddle.ppo_update` 从 159 压到门槛线 150，只剩 0 行余量。本刀把动作空间
 嗅探、demo 准备、ref cache 与 `StepConfig` / `StepState` 的装配抽成
@@ -180,7 +215,7 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 `test_bootstrap_variant` 曾出现一次 30s 墙钟超时，单跑复绿）；根 `bun run check`
 （2959 pass / 19 skip）与 `bun run build` 均通过。
 
-## §474 P0-2/P0-3 合并临时形状债清零（2026-11-30）
+## §477 P0-2/P0-3 合并临时形状债清零（2026-11-30）
 
 合并 `7b6dd786` 把两边各自合规的函数叠成 2 个 >150 行函数与 3 个 8 参签名，形状门禁的
 `LONG_FUNCS_BASELINE` / `WIDE_FUNCS_BASELINE` 被临时填回 5 格。本刀不抬基线、不放宽
@@ -206,6 +241,85 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 option report）全绿。完整 Python 门禁 **7217 passed / 5 skipped**（16 workers），
 `bun run check`（2959 pass / 19 skip）与 `bun run build` 均通过。下一刀回到 P0-8 的剩余
 私有 import。
+## §476 P′-5 entity tokens v1（17×16 + 单头 cross-attention；零初始化 residual）（2026-11-30）
+
+**契约**：17 槽 × 16 维（base 1 / enemy 4 / enemyBullet 6 / playerBullet 2 / powerup 4），
+常量双端同表（`src/nn/obs-encoder.ts` ⇄ `common/schema.py`），指纹 `3d453cd0`。token 是
+**决策拍**采样（不是逐 tick），选取规则全确定性（距离/TTI → id）。
+
+**模型**：CNN hidden（128）作 query，token embedding（H=64）作 key/value，单头 scaled
+dot-product；`entity_out` 零初始化后残差加回 hidden ⇒ `hier-option-5.it0` 与 def it408
+**逐位相同**（机制收益可归因）。参数 76,519 → **106,663**（+30,144）。
+
+**数据**：intent shard 追加 `entities.npy` / `entity_mask.npy`，仅 manifest
+`entityTokens>0` 时进文件清单；旧 shard 双向零变化。`replay-to-shard.ts` 用同一
+`ObsEncoder` 从 replay 确定性重建；`corpus_identity_fp` 在起点权重带 entity 时加
+`entity_schema`（与 def 异血缘，D14 拒混）。
+
+**三端**：torch / Paddle / TS 的 `forward_rl` / `intentForward` 同签名（可选
+`entities`/`entity_mask`）；entity 权重缺输入 ⇒ 响亮拒绝。训练侧 `loop._step` 只按
+minibatch **是否带键**决定是否传，避免给 goal/per-tick 改签名。
+
+**验证**：TS golden（entity 输入）≤1e-4；Paddle twin forward + PPO 一步 update；shard
+可选装载与形状门；entity encoder 确定性/预算/坐标界；`bun run check` + `bun run build`
+绿。课程 `hier-option-5`（起点 = def it408 + entity_* 零残差）。
+
+## §475 intent 的 TPU 步边界与云机评估执行器（2026-11-30）
+
+**A. 每步 XLA 边界**：`worker/ppo/loop.run_ppo`（intent/goal 的 numpy 头共用）此前只在整轮
+update 收尾由 `remote/train_core` 落一次 `xla_mark_step`；per-tick 的 `worker/ppo/engine` 早已
+每步落（2026-09-11 根因：惰性图跨步累积，TPU 单步实测 24→45→52s 递增）。intent 一轮 ~140 局、
+mb=1024 的每步 backward/optimizer 节点全留在同一张图上 ⇒ TPU 长轮越跑越慢、图缓存/HBM 涨。
+修法：`run_ppo` 每个 minibatch 后 `xla_mark_step(device)`（非 XLA no-op；CPU/CUDA 数值逐位
+不变）。否决：只在每 epoch 落（epoch=4 时仍有 4 倍图）；靠 `train_core` 收尾那一次——那正是
+事故形态。
+
+**B. 云机评估 intent 接线**：`remote/offline_eval` 构造 `EvalGameSpec` 时不传 `policy` /
+`target_mode` ⇒ 云机恒按 `--policy nn` 评；intent 权重会在 `src/nn/infer.ts` 的
+`arch.kind !== 'student'` 处失败。且 `eval_plan_of` 只读课程字段，没有 intent 语义。修法：
+`CloudEvalPlan` 增 `intent_mode` / `target_mode`；`run_cloud_eval` 按**本轮权重**的
+`arch.intentDim` 现读执行器（`worker.eval_track.intent_eval_policy`，从 `trainer/eval_m1`
+下沉到 L2——L3 不得反向 import L4），逐局透传 `--policy hier-option|intent-exec` +
+`--target-mode defense` + `--intent-weights`。per-tick 课 `intent_mode=False` ⇒ 命令与历史
+逐字节相同。
+
+**注意**：`hier-option-def` 仍未配 `eval_games_per_stage`（缺省 0 ⇒ 云机评估 disabled）；本次
+只接通「配了就按 intent 评」，没有替课程开评（语料/成本是实验口径，§15.5）。
+
+验证：`tests/worker/test_ppo_xla_step.py` 与 `tests/remote/test_offline_eval_cloud.py` 的三条新
+用例先在未改代码上红（0 次 mark / 缺字段 / `policy=nn`）后绿；`test_ppo_loop_core` /
+`_spec`、`test_ppo_intent`、`test_offline_eval_cloud`、`test_eval_m1_policy`、`test_layering`
+57 例 + `test_cloud_eval_spec` / `test_offline_eval_pool` / `_wiring` / `test_ppo_goal` /
+`test_ppo_update_spec` / `test_single_ppo_path` / 形状 + 源码预算 62 例全绿；
+`nn-python-gate.sh` 112s rc=0。
+
+## §474 意图线 argv 模板必须自带 `--wver`：计划自检不是「重定向语义改了」（2026-11-30）
+
+现场：TPU 云机接管 `hier-option-def`（mode=intent）时「导出任务包」失败。权威落点
+`tmp/hier-option-def/export-status.json` 记 `ProtocolError: 计划自检失败：argv_template[0] 经
+retarget_argv 后不再等于自身`，`export-bundle.log` = it374 同轮重试 5 次后退出（before 08:00 的
+下一轮训练未受影响）。
+
+根因：`worker/cmd.build_rollout_cmd` 的 **intent 分支不拼 `--wver`**（per-tick 拼），而
+`worker/rollout_argv.retarget_argv` 对缺席的四个动态 flag 是**追加** ⇒ 模板不是自己的固定点，
+`worker/plan._check_argv_template` 在发布期拒发。自检本身没错：意图导出器认 `--wver`
+（写进 shard manifest，`common/shard.validate_result` 逐字校验 wver），云机上的意图轮本来就
+靠那次追加才带上它；缺的是命令拼装那一侧。
+
+修法：新增 `worker/cmd._wver_flag` 单点拼 `--wver`，intent 与 per-tick 共用（本地意图腿因此
+开始写 `manifest.wver`，与 `validate_result` 的期望一致；`wver` 为空时导出器不落该键，模板里的
+占位为空串）。顺手把 `build_rollout_cmd` 的 150 行形状守住（抽 helper 正好抵掉新增的两行）。
+否决备选：① 放宽自检（只比模板已有的 flag）——把「模板 = 目标轮 argv」这条发布期不变量换成
+一条更弱的，且掩掉的是真实缺口；② 在 `template_argv` 里补 flag —— 命令拼装就不再只有
+`build_rollout_cmd` 一份。
+
+验证：`tests/worker/test_plan.py::test_intent_argv_template_is_retarget_identity` 先在未改代码上
+红（与现场同一条文案）后绿；`test_plan` / `test_rl_cmd` / `test_rollout_cmd_spec` 37 例、
+`test_local_rollout_pool` / `test_loop_export_split` / `test_bundle` / `test_export_status` 44 例
+全绿。
+
+⚠ 同类形状：`goal` 分支同样缺 `--wver`（goal 导出器也认它）。当前没有 mode=goal 的课程，
+本次未动；将来 goal 课走 `--export-bundle` 时照本条补。
 
 ## §473 P0-8 第五十五刀：多课程锁测试退出私有 import（2026-11-30）
 

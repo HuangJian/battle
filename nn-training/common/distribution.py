@@ -89,13 +89,16 @@ from common.shard import (
     BC_SHARD_FILES as BC_SHARD_FILES,
 )
 from common.shard import (
+    INTENT_ENTITY_SHARD_FILES as INTENT_ENTITY_SHARD_FILES,
+)
+from common.shard import (
     INTENT_SHARD_FILES as INTENT_SHARD_FILES,
 )
 from common.shard import (
     SHARD_FILES as SHARD_FILES,
 )
 from common.shard import (
-    _shard_files_for as _shard_files_for,
+    shard_files_for as shard_files_for,
 )
 from common.shard import (
     validate_result as validate_result,
@@ -188,6 +191,20 @@ class DistError(RuntimeError):
         self.status = status
         self.reason = reason
         self.transient = bool(transient)
+
+
+#: 重发**同一份请求**必然同样失败的 HTTP 状态码（确定性 / 非瞬时）。
+#:
+#: 400 = 服务端按判据拒绝（节点侧 `corpusFmt` / `decisionK` / `targetMode` / payload 形状
+#: 校验、云端 mode-capability 门）；401/403 = 鉴权失败与 IP 拦截。
+#: 与 503 busy / 502 隧道 / 10054 / 超时 / 409 / 404 的本质区别：**没有任何背压或重排能让它
+#: 变成功** —— 回队只会把同一个 400 在下一个节点再撞一次。
+#:
+#: 现场（2026-11-30 `hier-option-5.it209`）：控制台全局档切 replay、节点侧仍拒 intent
+#: ⇒ 140 局 × 3 节点 × 3 attempt 全空转，最后静默降级成本机单飞 197.9s，日志刷了 130 行
+#: `requeued (attempt 1/3)` 才有人发现。两处消费：`trainer/queue_worker`（不回队）与
+#: `trainer/loop_transport.FATAL_REMOTE_HTTP`（重试无意义）——**同一份常量**，不许各写一份。
+FATAL_TASK_HTTP: tuple[int, ...] = (400, 401, 403)
 
 
 #: 节点交互能抛出的**网络层**异常面（2026-11-15，G4 窄捕；基底见 `common/errors.py`）。

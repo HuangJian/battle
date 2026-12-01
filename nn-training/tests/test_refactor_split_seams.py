@@ -95,12 +95,14 @@ def test_worker_parser_table_is_frozen() -> None:
 
 def test_flag_rows_table_is_frozen() -> None:
     rows = cli._flag_rows("per-tick", {})
-    assert len(rows) == 94
+    assert len(rows) == 93
     # 2026-11-29（.trae/documents/intent-defense-target.plan.md）：新增 `--intent-target`
-    #（nearest/defense；defense 只对 mode=intent 的 6 维 option 线生效）⇒ 93→94，
-    # 指纹有意更新。
-    assert _digest(rows) == "794dbce3a32dc740cf3408def1b5fdcb0d9ee1e7a13af7017f7d8bff4b30581e", (
-        "`_flag_rows` 的 94 行数据表变了；确认是有意改动后更新指纹"
+    #（nearest/defense；defense 只对 mode=intent 的 6 维 option 线生效）⇒ 93→94。
+    # 2026-11-30（plan/course-config-unification §3.6）：`--eval-seeds` 与
+    # `--eval-games-per-stage` 合并成**同一 action**（同一 dest `eval_games_per_stage`）
+    # ⇒ 行数 94→93（少一行、参数不丢）；缺省随 mode 变，指纹有意更新。
+    assert _digest(rows) == "e9a6ed23483aa132b0b5c5c27f17f507c14b8f8ceec526b66afdd097e9fdb075", (
+        "`_flag_rows` 的 93 行数据表变了；确认是有意改动后更新指纹"
     )
 
 

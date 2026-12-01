@@ -35,7 +35,16 @@ import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
 import { BASE_POS, START_LIVES } from '../../src/constants'
-import { OBS_SCHEMA_MAJOR, OBS_CHANNELS, BOARD, SCALAR_DIM } from '../../src/nn/obs-encoder'
+import {
+  OBS_SCHEMA_MAJOR,
+  OBS_CHANNELS,
+  BOARD,
+  SCALAR_DIM,
+  ENTITY_SCHEMA_MAJOR,
+  ENTITY_TOKENS,
+  ENTITY_FEAT_DIM,
+  ENTITY_FINGERPRINT,
+} from '../../src/nn/obs-encoder'
 import { buildIntentModelFromText, type IntentModelLike } from '../../src/nn/infer'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { HierOptionExecutor } from '../../src/nn/hier-option-executor'
@@ -102,6 +111,9 @@ export const INTENT_SHARD_FILES = [
   'dt.npy',
 ] as const
 
+/** P′-5：entity 线**追加**的两个成员（缺席 = 旧 shard 逐字节不变）。 */
+export const INTENT_ENTITY_SHARD_FILES = ['entities.npy', 'entity_mask.npy'] as const
+
 /**
  * replay 语料（`--corpus-fmt replay`）的成员集：去掉 obs/scalars（worker 的
  * `replay_converter.js` 从 replay 重建），换成 replay 两成员。其余 8 个小字段照传——
@@ -111,10 +123,13 @@ export const INTENT_SHARD_FILES = [
  * 顺序 = `writeIntentShard` 的落盘顺序（小字段 → replay），与 per-tick 的
  * `replayShardFileNames` 同约定。
  */
-export function intentShardFiles(corpusFmt: 'full' | 'replay'): readonly string[] {
-  if (corpusFmt === 'full') return INTENT_SHARD_FILES
+export function intentShardFiles(corpusFmt: 'full' | 'replay', entity = false): readonly string[] {
+  const base = entity
+    ? [...INTENT_SHARD_FILES, ...INTENT_ENTITY_SHARD_FILES]
+    : [...INTENT_SHARD_FILES]
+  if (corpusFmt === 'full') return base
   const dropped = new Set(['obs.npy', 'scalars.npy'])
-  return [...INTENT_SHARD_FILES.filter((n) => !dropped.has(n)), 'replay.json', 'replay_meta.json']
+  return [...base.filter((n) => !dropped.has(n)), 'replay.json', 'replay_meta.json']
 }
 
 // ---- 轻量可复现 PRNG（mulberry32）——采样 RNG，独立于 world.rng/godRng ----
@@ -171,6 +186,9 @@ export interface Step {
   obs: Uint8Array
   scalars: Float32Array
   inject: Float32Array
+  /** P′-5：entity 线才有（非 entity 权重保持 undefined ⇒ 旧 shard 逐字节不变）。 */
+  entities?: Float32Array
+  entityMask?: Uint8Array
   a: number
   lp: number
   value: number
@@ -198,6 +216,8 @@ interface RunResult {
   /** 动作维 = 权重的 `arch.intentDim`（8 = legacy intent；6 = P′-4a option 线）。 */
   actDim: number
   optionLine: boolean
+  /** P′-5：权重带 entity token 架构（arch.entityTokens=17）。 */
+  hasEntity: boolean
   /** v7 godai-score 诊断（HTML 报告 score_mean/baseIntegrity/击杀数；reward 另用意图窗口）。 */
   score: number
   dims: Record<string, { value: number | null; raw: number }>
@@ -251,6 +271,7 @@ export function runOne(
   // P′-4a：动作维 = 权重 arch.intentDim 的单一来源（8 = legacy intent；6 = option 联合槽）。
   const actDim = model.intentDim
   const optionLine = actDim === OPTION_DIM
+  const hasEntity = model.hasEntity === true
   if (!optionLine && actDim !== INTENT_DIM) {
     throw new Error(
       `export-intent-rollout: 权重 intentDim=${actDim}（只认 ${INTENT_DIM} intent / ${OPTION_DIM} option）`,
@@ -302,8 +323,10 @@ export function runOne(
     scalars: Float32Array,
     inject: Float32Array,
     tick: number,
+    entities?: Float32Array,
+    entityMask?: Uint8Array,
   ): number => {
-    model.intentForward(obs, scalars, inject)
+    model.intentForward(obs, scalars, inject, entities, entityMask)
     const { idx, logp } = sampleCat(model.intentLogits, mask, rng)
     // replay 的 obsHash 按**决策序**喂入（与 shard 的 obs 行序同源）。
     obsHasher?.update(obs)
@@ -317,6 +340,9 @@ export function runOne(
       obs: obs.slice(),
       scalars: scalars.slice(),
       inject: inject.slice(),
+      ...(hasEntity && entities && entityMask
+        ? { entities: entities.slice(), entityMask: entityMask.slice() }
+        : {}),
       a: idx,
       lp: logp,
       value: model.valueOut[0],
@@ -537,6 +563,14 @@ export function runOne(
           corpus_fmt: 'replay',
           /** intent 专属：converter 据此**不产** `extra.npy`（intent 清单里没有它）。 */
           mode: 'intent',
+          ...(hasEntity
+            ? {
+                entitySchema: ENTITY_SCHEMA_MAJOR,
+                entityTokens: ENTITY_TOKENS,
+                entityFeatDim: ENTITY_FEAT_DIM,
+                entityFingerprint: ENTITY_FINGERPRINT,
+              }
+            : {}),
           stage: replayStage,
           stageName,
           seed,
@@ -573,6 +607,7 @@ export function runOne(
     intentCounts,
     actDim,
     optionLine,
+    hasEntity,
     score: scored.score,
     dims,
     telemetry: tel,
@@ -590,6 +625,7 @@ export function writeIntentShard(
   actDim: number = INTENT_DIM,
   corpusFmt: 'full' | 'replay' = 'full',
   replay: ReplayArtifact | null = null,
+  entity = false,
 ): void {
   const N = d.n
   if (N === 0) return
@@ -607,12 +643,21 @@ export function writeIntentShard(
   const done = new Uint8Array(N)
   const mask = new Uint8Array(N * actDim)
   const dt = new Uint16Array(N)
+  const entities = entity ? new Float32Array(N * ENTITY_TOKENS * ENTITY_FEAT_DIM) : null
+  const entityMask = entity ? new Uint8Array(N * ENTITY_TOKENS) : null
   const maskRow = actDim === INTENT_DIM ? INTENT_MASK : OPTION_SLOT_MASK
   for (let i = 0; i < N; i++) {
     const s = d.steps[i]
     obs?.set(s.obs, i * OBS_CHANNELS * BOARD * BOARD)
     scalars?.set(s.scalars, i * SCALAR_DIM)
     inject.set(s.inject, i * injectDim)
+    if (entity) {
+      if (!s.entities || !s.entityMask) {
+        throw new Error(`writeIntentShard: entity shard 第 ${i} 步缺 entities/entityMask`)
+      }
+      entities!.set(s.entities, i * ENTITY_TOKENS * ENTITY_FEAT_DIM)
+      entityMask!.set(s.entityMask, i * ENTITY_TOKENS)
+    }
     a[i] = s.a
     lp[i] = s.lp
     value[i] = s.value
@@ -633,6 +678,10 @@ export function writeIntentShard(
   writeNpy(`${dir}/done.npy`, done, [N], 'u1')
   writeNpy(`${dir}/mask.npy`, mask, [N, actDim], 'u1')
   writeNpy(`${dir}/dt.npy`, dt, [N], 'u2')
+  if (entities && entityMask) {
+    writeNpy(`${dir}/entities.npy`, entities, [N, ENTITY_TOKENS, ENTITY_FEAT_DIM], 'f4')
+    writeNpy(`${dir}/entity_mask.npy`, entityMask, [N, ENTITY_TOKENS], 'u1')
+  }
   if (replay) {
     writeFileSync(`${dir}/replay.json`, replay.file)
     writeFileSync(`${dir}/replay_meta.json`, JSON.stringify(replay.meta, null, 2))
@@ -714,6 +763,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   // 动作维由首个 run 的权重 arch.intentDim 决定（全部 run 共用同一 weights 文件）。
   let actDim = 0
   let optionLine = false
+  let entityTokensOut = 0
   const intentAcc: number[] = []
   const perGame: string[] = []
   /** 最近一局的单局 manifest（`--pack` 单局容器用：容器里必须是**逐局**画像，
@@ -746,6 +796,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       if (actDim === 0) {
         actDim = res.actDim
         optionLine = res.optionLine
+        entityTokensOut = res.hasEntity ? ENTITY_TOKENS : 0
         for (let j = 0; j < actDim; j++) intentAcc.push(0)
       } else if (res.actDim !== actDim) {
         throw new Error(`export-intent-rollout: 动作维混用 ${actDim} vs ${res.actDim}`)
@@ -761,6 +812,14 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       const shardName = `rl_s${si}_seed${seed}`
       const manifest = {
         schemaMajor: OBS_SCHEMA_MAJOR,
+        ...(res.hasEntity
+          ? {
+              entitySchema: ENTITY_SCHEMA_MAJOR,
+              entityTokens: ENTITY_TOKENS,
+              entityFeatDim: ENTITY_FEAT_DIM,
+              entityFingerprint: ENTITY_FINGERPRINT,
+            }
+          : {}),
         collector: 'INTENT-RL',
         policy: optionLine ? 'hier-option-rl' : 'intent-exec-rl',
         vocab: optionLine ? 'option6' : 'intent8',
@@ -828,6 +887,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
           actDim,
           corpusFmt,
           res.replay,
+          res.hasEntity,
         )
       totalSamples += res.shard.n
       totalTicks += res.ticks
@@ -854,6 +914,14 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     policy: optionLine ? 'hier-option-rl' : 'intent-exec-rl',
     vocab: optionLine ? 'option6' : 'intent8',
     actionDim: actDim,
+    ...(entityTokensOut > 0
+      ? {
+          entitySchema: ENTITY_SCHEMA_MAJOR,
+          entityTokens: entityTokensOut,
+          entityFeatDim: ENTITY_FEAT_DIM,
+          entityFingerprint: ENTITY_FINGERPRINT,
+        }
+      : {}),
     rewardScheme: 'intent-window-v1',
     difficulty,
     stages,
@@ -904,7 +972,8 @@ export function main(argv: string[] = process.argv.slice(2)): void {
       )
       process.exit(3)
     }
-    const entries = intentShardFiles(corpusFmt).map((name) => ({
+    const packEntity = Number(lastManifest?.entityTokens ?? 0) > 0
+    const entries = intentShardFiles(corpusFmt, packEntity).map((name) => ({
       name,
       data: readFileSync(`${shardDir}/${name}`),
     }))

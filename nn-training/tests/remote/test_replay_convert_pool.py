@@ -314,6 +314,12 @@ def _intent_job(tmp_path: Path) -> tuple[Path, dict, list[Path]]:
 def test_corpus_products_follow_the_policy_line() -> None:
     """产物集由 job manifest 的 `mode` 决定（intent 没有 extra.npy）。"""
     assert rc.corpus_products({'mode': 'intent'}) == ('obs.npy', 'scalars.npy')
+    assert rc.corpus_products({'mode': 'intent', 'entityTokens': 17}) == (
+        'obs.npy',
+        'scalars.npy',
+        'entities.npy',
+        'entity_mask.npy',
+    )
     assert rc.corpus_products({'mode': 'per-tick'}) == rc.PRODUCTS_PETICK
     assert rc.corpus_products({}) == rc.PRODUCTS_PETICK, '缺键 = per-tick（与 corpus_fmt 同口径）'
 

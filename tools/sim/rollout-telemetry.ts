@@ -751,6 +751,96 @@ export interface GameEventTally {
 }
 
 /**
+ * 新建 per-decision **全量** `Telemetry`（`buildMetricsRow` 的 Φ 输入）。
+ *
+ * 与 `createGameTelemetry`（逐局可测子集）分开：这里还要危险暴露 / 瞄准几何 /
+ * 基地威胁成本一族。初值口径 = 历史 `export-rl-rollout.runOne` 的内联初始化，
+ * 逐字段一致（`startLives` 取**当前** `world.lives` —— state-init 交棒后可能已非难度初值）。
+ */
+export function createTelemetry(world: World, stage: unknown): Telemetry {
+  const wall = countBaseWall(world)
+  return {
+    enemyTotal: (stage as { enemyCount?: number } | null)?.enemyCount ?? ENEMIES_PER_STAGE,
+    startLives: world.lives,
+    playerDeaths: 0,
+    playerHits: 0,
+    playerDamageTaken: 0,
+    playerShots: 0,
+    powerUpsSpawned: 0,
+    powerUpsCollected: 0,
+    starsCollected: 0,
+    puSpawnBomb: 0,
+    puSpawnTank: 0,
+    puSpawnFreeze: 0,
+    puSpawnShield: 0,
+    puGotBomb: 0,
+    puGotTank: 0,
+    puGotFreeze: 0,
+    puGotShield: 0,
+    puGotOther: 0,
+    puSpawnStar: 0,
+    baseWallTotal: wall,
+    baseWallIntact: wall,
+    basePressureSum: 0,
+    basePressureSamples: 0,
+    cellsVisited: new Set<number>(),
+    firstKillTick: undefined,
+    clearTick: undefined,
+    enemyHits: 0,
+    killsByKind: [0, 0, 0, 0],
+    hitsByKind: [0, 0, 0, 0],
+    stuckTicks: 0,
+    dangerTicks: 0,
+    threatTicks: 0,
+    dmgFirst600: 0,
+    backHits: 0,
+    sideHits: 0,
+    frontHitsExempt: 0,
+    farHits: 0,
+    geoFallback: 0,
+    onLaneTicks: 0,
+    onLaneExemptTicks: 0,
+    onLaneMoveTicks: 0,
+    onLaneHoldFireTicks: 0,
+    stopTicks: 0,
+    fireHeldTicks: 0,
+    idleTicks: 0,
+    nearEnemy4Ticks: 0,
+    damageWhileLow: 0,
+    damageTicks: [],
+    damageAmounts: [],
+    encl1Ticks: 0,
+    encl2Ticks: 0,
+    encl3pTicks: 0,
+    enclMax: 0,
+    aimHits: 0,
+    aimHitDistSum: 0,
+    aimBricks: 0,
+    aimIgnited: 0,
+    aimMisses: 0,
+    hurtWeight: 0,
+    enclWeightTicks: 0,
+    cornerWeightTicks: 0,
+    nearSqSum: 0,
+    postHitLaneTicks: 0,
+    freezeShieldWindowTicks: 0,
+    hitsInFreezeShieldWindow: 0,
+    deathDerivedShieldTicks: 0,
+    stuckTicksCum: 0,
+    wallPressTicks: 0,
+    baseIntruderTicks: 0,
+    ringKilledCum: 0,
+    ringIntrudedCum: 0,
+    cooldownRejectTicks: 0,
+    thShotsAtBaseCum: 0,
+    thCostBreach: 0,
+    thCostBreachAimed: 0,
+    thCostDirect: 0,
+    thCostDirectAimed: 0,
+  }
+}
+
+/**
  * 消费一 tick 的事件（`world.consumeEvents()`）并累加逐局计数。
  *
  * 与 per-tick 导出器的历史口径逐字段一致（击杀/阵亡/开火/扣血/命中/拾取分型）：

@@ -692,3 +692,22 @@ def settle_eval_summary(spec: EvalSettleSpec) -> None:
     gaps = _settle_gaps(spec, counts)
     spec.append_row(_summary_row(spec, counts, gaps))
     _log_settle(spec, counts, gaps)
+
+
+def intent_eval_policy(weights_path: str | Path) -> str:
+    """intent 档的评估执行器：由权重 `arch.intentDim` 决定（单一来源）。
+
+    - 8 = legacy intent 线 → `intent-exec`（IntentExecutor，8 意图）；
+    - 6 = P′-4a option 联合槽 → `hier-option`（HierOptionExecutor，6 槽 + E2′）。
+    读不到/异常 ⇒ 回退 `intent-exec`（历史行为；解析失败不静默换语义，但也不阻断评估）。
+
+    2026-11-30 从 `trainer/eval_m1.py` 原样下沉（L2）：云机评估（`remote/offline_eval`，L3）
+    也必须用同一份判定，而 L3 不能反向 import 编排层（L4）。`trainer/eval_m1` 保留同名门面。
+    """
+    try:
+        with open(weights_path, encoding="utf-8") as f:
+            meta = json.load(f)
+        dim = int((meta.get("arch") or {}).get("intentDim", 8))
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return "intent-exec"
+    return "hier-option" if dim == 6 else "intent-exec"

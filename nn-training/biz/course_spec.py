@@ -23,6 +23,15 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from biz.course_modes import (
+    COURSE_KEYS,
+    DEAD_KEY_MESSAGES,
+    capability_errors,
+)
+
+#: 课程键账本里的死键文案（2026-11-30：键知识统一下沉到 `biz.course_modes`；本文件只留
+#: 这个历史名字 + 下面的 `dead_key_warnings` 读面）。
+DEAD_COURSE_KEYS: dict[str, str] = DEAD_KEY_MESSAGES
 from biz.reward_library import OUTCOMES
 
 
@@ -634,8 +643,7 @@ class InferenceRulesBlock(BaseModel):
         if not both_on:
             return self
         raise ValueError(
-            "inference_rules：suppress_useless_fire 与 suppress_lead_miss_fire "
-            "同机制，不得同时开启"
+            "inference_rules：suppress_useless_fire 与 suppress_lead_miss_fire 同机制，不得同时开启"
         )
 
 
@@ -1017,6 +1025,24 @@ class CourseConfig(BaseModel, CustomStagesMixin):
     autonomous_cloud_overrides: AutonomousCloudOverridesBlock | None = None
 
     @model_validator(mode="after")
+    def _mode_capability(self) -> CourseConfig:
+        """写了的键必须有人读（§2.3）：该 mode 的执行链上没有读点的键 ⇒ **加载期拒课**。
+
+        判据住 `biz/course_modes.MODE_FORBIDDEN`（每条都点名缺哪条链），这里只负责把它
+        搬到 pydantic 的拒绝面上。为什么必须拒而不是告警：`reward` / `demo_*` /
+        `value_anchor` 在 intent 上写了**什么都不发生**，账本与日志却会显示“已配置” ——
+        这是最贵的假实验（同 `ent_break` 漏映射前科）。
+
+        ⚠ 只看 `model_fields_set`（显式写了的）：缺省不判 —— 缺省由 CLI/rl-config 兜。
+        注：`_apply_level` 会往 dict 里注入关卡文件的 `stages`/`difficulty`/`player`，它们
+        于是也落在 `model_fields_set` 里；三类键在所有 mode 都合法，不影响判据。
+        """
+        errs = capability_errors(str(self.mode), sorted(self.model_fields_set), name=str(self.name))
+        if errs:
+            raise ValueError("；".join(errs))
+        return self
+
+    @model_validator(mode="after")
     def _intent_target_requires_intent_mode(self) -> CourseConfig:
         """defense 只服务 6 维 option 线（mode=intent）；其他模式静默忽略 = 最坏的假实验。"""
         if self.intent_target == "defense" and self.mode != "intent":
@@ -1062,6 +1088,7 @@ class CourseConfig(BaseModel, CustomStagesMixin):
                     "请先把 hub 基线写成一份完整策略"
                 )
         return self
+
     seeds: str = "0-3"
     #: 只对 `"level": ...` 课程生效的四类**环境覆盖**（2026-10-28，docs/nn/training-stack.md §49）。
     #: 目的：不必为「换几关 / 改敌数 / 改命 / 改星」各写一份关卡 jsonc。
@@ -1358,89 +1385,13 @@ class CourseConfig(BaseModel, CustomStagesMixin):
         静默存活）。
         """
         explicit = self.model_fields_set
-        mapping = {
-            "mode": "mode",
-            # intent target 规则（2026-11-29）：漏映射 = 课程写了 defense 仍跑 nearest，
-            # 账本上却显示 defense（最坏的一类静默失效）。
-            "intent_target": "intent_target",
-            "difficulty": "difficulty",
-            "max_ticks": "max_ticks",
-            "seed_rotate": "seed_rotate",
-            # 配对 rotateSeed：课程键 → argparse dest（§2；漏映射 = 静默失效，ent_break 前科）
-            "paired_rotate_seed": "rotate_seed",
-            # 动态采集键（缺席 = 老行为：args 走 rl-config/argparse 默认值 0）
-            # ⚠ `est_samples_per_game` **刻意不在表里**（2026-10-12）：它已死键化，不再进 args。
-            # 漏映射即静默失效是历史前科（ent_break / paired_rotate_seed）——这里是**故意**删。
-            "target_transitions": "target_transitions",
-            "max_games_per_stage": "max_games_per_stage",
-            # 逐轮采样子集（2026-10-27，plan/it-stage-ratation）：三个扁平标量键。
-            # 漏映射 = 静默失效（ent_break / paired_rotate_seed 前科）——配了轮换却不生效，
-            # 表现为「每关密度没变」，而账本上看不出任何异常。
-            "rotation_mode": "rotation_mode",
-            "rotation_per_it": "rotation_per_it",
-            "rotation_pinned": "rotation_pinned",
-            "seeds": "seeds",
-            "dodge": "dodge",
-            # 决策事件补充（§6 R2；漏映射 = 静默失效，ent_break/paired_rotate_seed 前科）：
-            # 缺席 = args 走 getattr 缺省 False ⇒ 均匀 K 老行为。
-            "decision_events": "decision_events",
-            # Hybrid opening（漏映射 = 静默失效）：缺席 = getattr 缺省 False。
-            "opening_connect": "opening_connect",
-            # 决策周期 K（plan/k5-rhythm.plan.md；漏映射 = 静默失效，同上）：
-            # 缺席 = args 走 getattr 缺省 10 ⇒ 均匀 K=10 老行为。
-            "decision_k": "decision_k",
-            # ⚠ `inference_rules` 刻意不在表里：它是 eval/deploy-only（block → 扁平
-            # `args.skip_steel_only_shots` 由 `worker.config.apply_course` 单独写），进本表
-            # 会让训练 rollout/CLI 以为存在同名训练开关（这里是有意不映射）。
-            "bc": "bc",
-            "lr": "lr",
-            "epochs": "epochs",
-            "mb": "mb",
-            "normalize_ret": "normalize_ret",
-            "kickstart_ref": "kickstart_ref",
-            # demo 混 batch 三键（缺席 = 老行为：args 走 getattr 缺省，manifest 无键）
-            "demo_bank": "demo_bank",
-            "demo_bc_coef": "demo_bc_coef",
-            "demo_per_mb": "demo_per_mb",
-            # value 门控牵引率（缺席 = 老行为：args 走 getattr 缺省 0.0 = 关；
-            # 漏映射 = 静默失效，ent_break 前科）。
-            "value_anchor": "value_anchor",
-            # 缰绳初值 kk(1)：课程键 → argparse dest（异名；漏映射 = 静默失效，ent_break 前科）
-            "kickstart_init": "kickstart_kl",
-            # 缰绳衰减率（同名 dest）：漏映射 = 静默回落到 CLI 缺省 0.5，课程写 0.92 白发
-            "kickstart_decay": "kickstart_decay",
-            "warmup_iters": "warmup_iters",
-            "gamma": "gamma",
-            "lam": "lam",
-            "iters": "iters",
-            "max_hours": "max_hours",
-            # ★ 2026-10-09（plan/course-workers-removal §3-S1）：`workers` 不在映射表里——
-            #   机器级并发键（课程值曾把 96 核节点钉死在 8）。字段与存量键保留，
-            #   由 `dead_key_warnings()` 在开课时点名。
-            "stream": "stream",
-            "keep_iters": "keep_iters",
-            "out": "out",
-            "traj": "traj",
-            "eval_stages": "eval_stages",
-            "eval_games_per_stage": "eval_games_per_stage",
-            "eval_every": "eval_every",
-            # F4 熔断三阈值（§339 课程可配；缺席=CLI 默认。注意：此前漏映射，
-            # 课程 ent_break 0.25 从未落地、一律跑 0.6——2026-09-07 审计发现，
-            # 见 §363 补记； benign：相对语义下 0.6 版只丢绝对臂，跌幅臂仍在）。
-            "ent_break": "ent_break",
-            "ent_break_consec": "ent_break_consec",
-            "ent_break_max_winrate": "ent_break_max_winrate",
-            # 关闭全部过程熔断（KL/熵/NaN）。漏映射 = 静默失效（ent_break 前科）——
-            # 课程里写了 true 却照常熔断，会被误读成「开关没用」。
-            "breakers_off": "breakers_off",
-            # replay 真机验证的四个执行档（同上：显式才覆盖；漏映射 = 课程写了也不生效）。
-            "corpus_fmt": "corpus_fmt",
-            "ppo_loader": "ppo_loader",
-        }
         out: dict[str, Any] = {}
-        for src_key, dst_key in mapping.items():
-            if src_key in explicit:
-                out[dst_key] = getattr(self, src_key)
+        for src_key, row in COURSE_KEYS.items():
+            # 只走「标量直连 args」的行：块/loader/dead/meta 各有自己的去向（下面几段专门代码）。
+            # 异名（kickstart_init→kickstart_kl / paired_rotate_seed→rotate_seed）由账本表达，
+            # 本函数不再持有第二份映射表——那正是历史漂移源（ent_break / paired_rotate_seed 前科）。
+            if row.kind == "arg" and row.dest is not None and src_key in explicit:
+                out[row.dest] = getattr(self, src_key)
         # stages：str 规格 或 自定义关 list 都折叠成 2000+i 范围串
         if "stages" in explicit:
             out["stages"] = self.stages_range()
@@ -1457,12 +1408,12 @@ class CourseConfig(BaseModel, CustomStagesMixin):
         if "backup_prefix" in explicit and self.backup_prefix:
             out["backup_prefix"] = self.backup_prefix
         if "state_init" in explicit and self.state_init is not None:
-            # 嵌套块 → **dict**（不进上面的 mapping：那一张是标量与异名映射表）。下游
+            # 嵌套块 → **dict**（不走上面的标量循环：账本里它是 `arg_special`）。下游
             # （P3 的 `biz/cmd.build_rollout_cmd`）只要 JSON 可序列化的数据——`echo_config`
             # 也会 json.dumps 它，pydantic 模型对象在那里直接炸。
             out["state_init"] = self.state_init.model_dump()
         if "greedy_quota" in explicit and self.greedy_quota is not None:
-            # 同 state_init：嵌套块必须走这里，不进标量 mapping（漏映射 = 静默失效）。
+            # 同 state_init：嵌套块必须走这里，不走标量循环（漏映射 = 静默失效）。
             out["greedy_quota"] = self.greedy_quota.model_dump()
         if "kickstart_burn" in explicit and self.kickstart_burn is not None:
             # 止损块 → args（dict）：这是 **restart-only 的冻结面**——读面消费 args 的启动快照，
@@ -1483,28 +1434,18 @@ def _default_lives(difficulty: str) -> int:
 
 
 # ---------------------------------------------------------------- 死键（无读者的课程键）
-
-#: 已无读者的课程键 → 告警文案（2026-10-09，plan/course-workers-removal）。
-#:
-#: 为什么不删字段 / 不剃存量键：课程文件字节 = `course_fp`（语料血缘 / 门过滤 / D14 去重键），
-#: 为删一个死键去抖动血缘不划算；字段删掉则 `extra="forbid"`（本文件 `CourseConfig`）会把
-#: 存量 167 门课全部拒启。⇒ 唯一动作 = 开课时打一行可 grep 的告警（只告警不拒）。
-#: 判据 = `model_fields_set`（**显式声明**才算命中）——与 `flat_overrides` 同一套语义。
-DEAD_COURSE_KEYS: dict[str, str] = {
-    "workers": (
-        "[course] 课程里的 workers 已无读者：并发由机器侧决定"
-        "（rl-config rl.workers / courses.<课>.workers / 节点核数）"
-    ),
-    "est_samples_per_game": (
-        "[course] 课程里的 est_samples_per_game 已无读者：局均 samples 由盘上历史派生"
-        "（首轮无历史 = 无估计 ⇒ 按宽度满铺 / 初批每关 1 局），不再需要课程声明"
-    ),
-}
+#
+# 账本已下沉到 `biz/course_modes`（`DEAD_KEY_MESSAGES` / `dead_key_warnings`），本文件只
+# 保留 `DEAD_COURSE_KEYS` 这个历史名字的 re-export：读面（loop_serve / run_rl / 控制台）与
+# `tests/biz/*` 都是按 `biz.course_spec` 这个名字取的。为什么不删字段 / 不剃存量键：课程文件
+# 字节 = `course_fp`（语料血缘 / 门过滤 / D14 去重键），为删一个死键抖血缘不划算；字段删掉
+# 则 `extra="forbid"` 会把存量课全部拒启。⇒ 唯一动作 = 开课时打一行可 grep 的告警。
 
 
 def dead_key_warnings(course: CourseConfig | None) -> list[str]:
     """课程文件里显式声明了死键 ⇒ 返回告警行（没有 / 课程为空 ⇒ 空表）。
 
+    判据 = `model_fields_set`（**显式声明**才算命中）——与 `flat_overrides` 同一套语义。
     ⚠ 只在**开课侧**调用（`loop_serve.open_course` / `run_rl` 课程段）。不要搬进
     `apply_course` / `course_args`：只读视图 `course_openable` 走的是同一条链
     （控制台每拍轮询），放那里会重复刷屏，还会弄脏 `run_rl_cluster --json` 的输出。

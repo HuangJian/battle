@@ -562,6 +562,95 @@ def test_payload_nbytes_equals_the_byte_length_on_the_byte_path(
     assert landed.staged is False and landed.payload_nbytes == len(packed)
 
 
+def test_payload_cache_hit_skips_the_second_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """同 sha 的第二份 job：payload 从本地缓存读，**零 `download_payload`**。
+
+    code 更新重部署 / job 重派时，大语料不该再走一遍网络；缓存键就是 manifest 的
+    `payload_sha256`（身份唯一权威），不是 job id。
+    """
+    packed = _packed(tmp_path, tag="cache")
+    sha = hashlib.sha256(packed).hexdigest()
+    monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
+    first = download_mod._ensure_payload(
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="cache1",
+            manifest={"payload_sha256": sha},
+            work_dir=tmp_path,
+            preloaded=None,
+            log=lambda _m: None,
+        )
+    )
+    assert first.payload_nbytes == len(packed)
+    assert (tmp_path / "payload_cache" / sha).read_bytes() == packed
+
+    def _boom(*_a: object, **_k: object) -> bytes:
+        raise AssertionError("缓存命中后不该再下载 payload")
+
+    monkeypatch.setattr(download_mod, "download_payload", _boom)
+    logs: list[str] = []
+    second = download_mod._ensure_payload(
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="cache2",
+            manifest={"payload_sha256": sha},
+            work_dir=tmp_path,
+            preloaded=None,
+            log=logs.append,
+        )
+    )
+    assert second.payload_nbytes == len(packed) and second.dl_sec == 0.0
+    assert (second.job_dir / "payload.tar.xz").exists()
+    assert any("payload cache hit" in m for m in logs), logs
+
+
+def test_corrupt_payload_cache_falls_back_and_is_repaired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """缓存文件内容与 sha 不符 ⇒ 删掉回源，并用新下载的字节修好缓存（不静默用坏字节）。"""
+    packed = _packed(tmp_path, tag="repair")
+    sha = hashlib.sha256(packed).hexdigest()
+    cache = tmp_path / "payload_cache" / sha
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_bytes(b"not-the-payload")
+    monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
+    logs: list[str] = []
+    landed = download_mod._ensure_payload(
+        PayloadAsk(
+            base_url="http://hub",
+            token="t",
+            jid="repair1",
+            manifest={"payload_sha256": sha},
+            work_dir=tmp_path,
+            preloaded=None,
+            log=logs.append,
+        )
+    )
+    assert landed.payload_nbytes == len(packed)
+    assert cache.read_bytes() == packed
+    assert any("损坏" in m for m in logs), logs
+
+
+def test_prune_job_dirs_spares_payload_cache(tmp_path: Path) -> None:
+    """`payload_cache/` 必须在 prune 豁免名单里——否则每轮被当旧 job 目录删掉，缓存永不命中。
+
+    与 2026-09-17 `blob_cache` 漏项、`course_cache` / `prefetch` 的豁免用例同型。
+    """
+    from remote.job_fs import prune_job_dirs
+
+    work = tmp_path / "work"
+    work.mkdir()
+    for name in ("job-a", "job-b", "job-c", "payload_cache"):
+        (work / name).mkdir()
+    removed = prune_job_dirs(work, keep=1, log=lambda _m: None)
+    assert removed >= 1, "prune 没动手，用例没测到东西"
+    assert (work / "payload_cache").exists(), "payload 语料缓存被当旧 job 目录删了"
+
+
 def test_scan_shard_dirs_matches_the_unpacker(tmp_path: Path) -> None:
     """`_scan_shard_dirs` 与 `common.payload.unpack_payload` 的 shard 判别同口径（等价性对照）。
 

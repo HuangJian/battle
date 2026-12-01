@@ -86,8 +86,17 @@ class IntentUpdateSpec:
     param_steps: list[int] | None = None
 
 
-def _forward(model, obs, sc, inj, mask, bk):
-    out = model(obs, sc, inj, value=True)
+def _forward(model, obs, sc, inj, mask, bk, ent=None):
+    """`ent=(entities, entity_mask)` 或 None（P′-5；7 参上限内打包，不新增宽签名）。"""
+    entities, entity_mask = ent if ent is not None else (None, None)
+    out = model(
+        obs,
+        sc,
+        inj,
+        value=True,
+        entities=entities,
+        entity_mask=entity_mask,
+    )
     i_log, _enemy, _anchor, val = out
     return bk.masked_logsoftmax(i_log, mask), val
 
@@ -95,7 +104,8 @@ def _forward(model, obs, sc, inj, mask, bk):
 def _step(model, opt, e: dict, bk, *, warmup: bool, ref_model, kl_coef: float) -> dict[str, float]:
     obs, sc, inj, mask = e["obs"], e["scalars"], e["inject"], e["mask"]
     a, lp_old, adv, ret = e["a_intent"], e["lp_intent"], e["adv"], e["ret"]
-    lp_new, val = _forward(model, obs, sc, inj, mask, bk)
+    ent = (e.get("entities"), e.get("entity_mask")) if "entities" in e else None
+    lp_new, val = _forward(model, obs, sc, inj, mask, bk, ent=ent)
     lp_new_a = bk.cat_logprob(a, lp_new)
 
     value_loss = bk.mse_loss(val.squeeze(-1), ret)
@@ -111,7 +121,7 @@ def _step(model, opt, e: dict, bk, *, warmup: bool, ref_model, kl_coef: float) -
         loss = policy_loss + VF_COEF * value_loss - ENT_COEF * entropy
         if ref_model is not None and kl_coef > 0.0:
             with bk.no_grad():
-                ref_lp, _ = _forward(ref_model, obs, sc, inj, mask, bk)
+                ref_lp, _ = _forward(ref_model, obs, sc, inj, mask, bk, ent=ent)
             loss = loss + kl_coef * bk.kl_rows(lp_new, ref_lp).mean()
 
     bk.zero_grad(opt)

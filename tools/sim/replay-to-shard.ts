@@ -30,7 +30,14 @@ import { Simulation } from '../../src/game/Simulation'
 import { STAGES } from '../../src/config/stages'
 import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
-import { ObsEncoder, OBS_CHANNELS, BOARD, SCALAR_DIM } from '../../src/nn/obs-encoder'
+import {
+  ObsEncoder,
+  OBS_CHANNELS,
+  BOARD,
+  SCALAR_DIM,
+  ENTITY_TOKENS,
+  ENTITY_FEAT_DIM,
+} from '../../src/nn/obs-encoder'
 import { POLICY_EXTRA_DIM } from '../../src/nn/policy-extra'
 import { writeNpyFile } from '../../src/nn/npy'
 import { cloneWorld, restoreWorld } from '../../src/snapshot/WorldSerializer'
@@ -58,6 +65,11 @@ export interface ReplayMeta {
   decisionTicks: number
   decisionTicksList?: number[]
   nSamples: number
+  /** P′-5：entity 语料（`entityTokens=17`）⇒ 额外产 entities/entity_mask。 */
+  entitySchema?: number
+  entityTokens?: number
+  entityFeatDim?: number
+  entityFingerprint?: string
   obsHash: string | null
   tickHashes?: number
   recordMs?: number
@@ -265,6 +277,21 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
   const obsFlat = new Uint8Array(N * OBS_CHANNELS * BOARD * BOARD)
   const scalarsFlat = new Float32Array(N * SCALAR_DIM)
   const extraFlat = new Float32Array(N * POLICY_EXTRA_DIM)
+  // P′-5：entity 语料从 replay 重建时同样按 ObsEncoder 的确定性 token 重算。
+  const hasEntity = Number(meta.entityTokens ?? 0) > 0
+  if (hasEntity) {
+    if (
+      Number(meta.entityTokens) !== ENTITY_TOKENS ||
+      Number(meta.entityFeatDim) !== ENTITY_FEAT_DIM
+    ) {
+      throw new Error(
+        `[replay-to-shard] entity schema 不符：meta ${String(meta.entityTokens)}x` +
+          `${String(meta.entityFeatDim)}，本编码器 ${ENTITY_TOKENS}x${ENTITY_FEAT_DIM}`,
+      )
+    }
+  }
+  const entityFlat = hasEntity ? new Float32Array(N * ENTITY_TOKENS * ENTITY_FEAT_DIM) : null
+  const entityMaskFlat = hasEntity ? new Uint8Array(N * ENTITY_TOKENS) : null
   const tickHashes: string[] = []
   const obsStride = OBS_CHANNELS * BOARD * BOARD
   /** 决策游标（`ticks` 严格递增，故单调前移即可；旧实现每 tick 查一次 Set）。 */
@@ -297,6 +324,10 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
         true,
       )
       encoder.encode(world)
+      if (entityFlat && entityMaskFlat) {
+        entityFlat.set(encoder.entities, di * ENTITY_TOKENS * ENTITY_FEAT_DIM)
+        entityMaskFlat.set(encoder.entityMask, di * ENTITY_TOKENS)
+      }
       di++
     }
   }
@@ -394,6 +425,9 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
     // intent 语料没有 `extra.npy`（清单里没有它）⇒ 写了会被发布端判成清单外文件。
     if (!isIntent) {
       files.push(['extra.npy', extraFlat, [N, POLICY_EXTRA_DIM], 'f4'])
+    } else if (entityFlat && entityMaskFlat) {
+      files.push(['entities.npy', entityFlat, [N, ENTITY_TOKENS, ENTITY_FEAT_DIM], 'f4'])
+      files.push(['entity_mask.npy', entityMaskFlat, [N, ENTITY_TOKENS], 'u1'])
     }
     for (const [name, view, shape, dtype] of files) {
       writeNpyAtomic(`${outDir}/${name}`, view, shape, dtype)

@@ -59,6 +59,10 @@ def _write_intent_shard(root: Path, n: int = 8) -> Path:
                 "outcome": "timeout",
                 "ticks": n,
                 "course_fp": "f" * 64,
+                # 真实 intent shard 必带 collector（`export-intent-rollout.ts` 落盘）；
+                # 发布端的「文件集齐」判据按 manifest 形态认清单（2026-11-30，intent+replay
+                # 事故），夹具缺了这个键会退化成 per-tick 清单、判不完整。
+                "collector": "INTENT-RL",
             }
         ),
         encoding="utf-8",
