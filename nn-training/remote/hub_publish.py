@@ -430,6 +430,9 @@ def _publish_commit(
                 it=spec.it,
                 metrics_version=spec.metrics_version,
                 formula_hash=spec.formula_hash,
+                # 段账未命中（重启后复用已采好的 shard）时的兜底：必须与 PublishSpec
+                # 同源，否则默认 full 会把 replay shard 判成形态错配拒发（2026-12-01 it2）。
+                corpus_fmt=spec.corpus_fmt,
                 log=log,
             )
     sha = pack_payload_zip(

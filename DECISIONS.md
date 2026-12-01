@@ -11962,3 +11962,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `replay-to-shard.ts` 一条链，避免两份重建实现漂移）。
 - **全文** → `docs/nn/experiments.md §188`。
 
+## §2026-12-01-publish-corpus-fmt-from-shards（发布端只认 shard 自述格式；全局档只管采样端）
+
+- **触发**：`hier-option-low-lr1e5.it2` 已按 replay 采好 shard，全局档被切/进程重启使
+  `args.corpus_fmt=full` ⇒ 旧形态门拒发 + 兜底 `build_slim` 默认 full 报
+  `shard corpus_fmt=replay != 本轮请求 full`，5 连败 ABORT；hub 队列空、paddle worker 空转。
+- **决定**：发布端唯一格式口径 = 本轮 shard 自述的 `corpus_fmt`（盘上 manifest 与零落盘段账
+  `mem` 同源），全程不读 `args.corpus_fmt`。`trainer/loop_transport.py::resolve_shard_corpus_fmt`
+  在 `_remote_course_and_shards` 算出 `self._published_fmt`；段账 `take()` / 兜底 slim / manifest
+  自述 / 转换器四处都读这一个量；`remote/hub_publish.py::_publish_commit` 兜底 `build_slim`
+  补 `corpus_fmt=spec.corpus_fmt`。**混合形态仍响亮拒发**（唯一保留的格式硬门）。全局档只影响
+  `_resolve_corpus_fmt` 的采样端读数，下一轮生效。
+- **被否决**：① 旧口径「盘上形态与请求不符 ⇒ 切全局档重跑或清 shard 重采」（用户否定：全局档
+  只管采样，已采好的 job 必须能正常领取）；② 只修兜底 `build_slim`（形态门仍会拒发，等于没修）；
+  ③ 让 worker 兼容两种格式（把格式歧义推到云端，错误落在「payload 缺件」这种假因上）。
+- **边界**：任务侧（命数/敌数/关卡/难度）零改动；`args.corpus_fmt` 在采样端仍随全局档切换。
+- **回归**：`tests/trainer/test_export_shard_gate.py`（按 shard 自述 / 零落盘同源 / 混合拒发）+
+  `tests/trainer/test_replay_publish_wiring.py`（args 漂移仍按 shard 打包 + 兜底 slim 带格式）；
+  门禁 `bash tools/githook/nn-python-gate.sh` **7453 passed / 13 skipped** 绿。
+

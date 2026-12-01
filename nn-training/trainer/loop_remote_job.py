@@ -36,6 +36,7 @@ from trainer.loop_transport import (
     kickstart_warn_kind,
     require_remote_transport,
     resolve_route,
+    resolve_shard_corpus_fmt,
 )
 from worker.loop_round import RemotePpoJob
 
@@ -666,9 +667,13 @@ class RemoteJob:
             exporting=export_path is not None,
             it=it,
             it_dir=str(it_dir),
-            # 形态一致性门（2026-11-30，it209 事故）：盘上 shard 与要发布的包必须是同一形态。
-            corpus_fmt=str(getattr(args, "corpus_fmt", "full") or "full"),
         )
+        # ★ 2026-12-01：发布格式只认 shard 自述，不认 `args.corpus_fmt`（那是采样端读数）。
+        # 全局档在采样后被切换 / trainer 重启复用旧 shard 时，本轮仍按 shard 原格式打包，
+        # job 才能被 worker 正常领取。零落盘段账与盘上 shard 在此合流为同一份真相。
+        # 用 `local_shards`（实际扫到的）而非 gate 后的 `shard_dirs`：导出腿刻意返回空集，
+        # 但盘上 shard 的格式仍决定那一份包怎么打。
+        self._published_fmt = resolve_shard_corpus_fmt(local_shards, mem)
         # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `_trim_shards_to_quota`
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
         #   PPO 侧 `per_stage_quota` 的截断保留作第二道保险（裁后几乎不会再有触发）。
@@ -784,7 +789,10 @@ class RemoteJob:
         #   命中即不再读盘/重压（打包只剩拼接 + sha256）；缺的（local 兜底腿 / 预采子进程 /
         #   配额裁剪后补漏）由 `_pack_segmented` 现场读盘。轮号或 `wire_diet` 对不上 ⇒ `None`
         #   （宁可慢一轮，也不发一份与 manifest 自述不符的字节）。
-        corpus_fmt = str(getattr(args, "corpus_fmt", "full") or "full")
+        # 发布端格式来源 = `_remote_course_and_shards` 从本轮 shard 自述推断的那一份，
+        # 与 `args.corpus_fmt`（采样端 / 全局档）彻底脱钩——段身份、兜底 slim、manifest
+        # 自述、转换器四处都读这一个局部量（见 PackInputs）。
+        corpus_fmt = str(getattr(self, "_published_fmt", "") or "full")
         _taken = self._host.payload_parts.take(it, wire_diet=wire_diet, corpus_fmt=corpus_fmt)
         if mem and _taken is None:
             # 零落盘轮没有盘上副本可回退（`take` 的降级路只在有磁盘 shard 时成立）。

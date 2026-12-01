@@ -106,6 +106,7 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_ppo_cloud_sec": frozenset(),
     "_ppo_sec": frozenset(),
     # 零落盘（2026-10-28）：发布那一刻的 `name → manifest` 快照，验收相位的活目录对账要读它。
+    "_published_fmt": frozenset({"loop_remote_job.py"}),
     "_published_mem": frozenset({"loop_remote_job.py"}),
     "_total_steps": frozenset(),
     "_wire": frozenset({"loop_remote_job.py"}),
