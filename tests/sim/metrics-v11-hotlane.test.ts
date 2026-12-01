@@ -316,10 +316,13 @@ describe('真实 rollout 金标（采样链，§3.5 新① 改判）', () => {
   // 非零正例 + 至少一个零例」，数值为 2026-10-19 实测（确定性：同 seed 两跑逐值相同）。
   // ⚠ A1 再重标（2026-10-19，plan/nn-capability-upgrade.plan.md §3-A1）：引擎统一开火方向后
   // 敌方行为改变 ⇒ 同一 (stage, seed) 又是另一局，`near`/`lane` 全部重标；判据结构仍不变。
+  // ⚠ P′-4c 再重标（2026-12-01）：玩家「转身被冷却拒绝则不开火」规则（docs/nn/experiments.md
+  // §183）改变了采样链的轨迹 ⇒ 同一 (stage, seed) 又是另一局；判据结构不变（两列各有非零
+  // 正例 + 至少一个零例）。s2 seed11 的 lane 归零 ⇒ 换成 s2 seed5（87/27）。
   const cases = [
-    { stage: 1, seed: 14, near: 50, lane: 333, note: 'near 非零' },
+    { stage: 1, seed: 14, near: 38, lane: 98, note: 'near 非零' },
     { stage: 0, seed: 13, near: 0, lane: 0, note: '两列全零（零例）' },
-    { stage: 2, seed: 11, near: 78, lane: 44, note: '两列非零（`near` 更大 + `lane` 非零）' },
+    { stage: 2, seed: 5, near: 87, lane: 27, note: '两列非零（`near` 更大 + `lane` 非零）' },
   ] as const
   for (const c of cases) {
     it(`stage ${c.stage} seed ${c.seed}：near=${c.near} / lane=${c.lane}（${c.note}）`, () => {
@@ -337,13 +340,13 @@ describe('真实 rollout 金标（采样链，§3.5 新① 改判）', () => {
   }
 
   it('同 seed 连跑两遍逐值相同（金标可复现；同进程第二局不继承第一局的窗）', () => {
-    // 用 stage 2 seed 11（重标后两列都非零的那例）而不是全零例：金标不是 0 == 0。
-    const a = runOneBench(2, STAGES[2] as never, 11, 'hard', MAX_TICKS, studentWeights)
-    const b = runOneBench(2, STAGES[2] as never, 11, 'hard', MAX_TICKS, studentWeights)
+    // 用 stage 2 seed 5（重标后两列都非零的那例）而不是全零例：金标不是 0 == 0。
+    const a = runOneBench(2, STAGES[2] as never, 5, 'hard', MAX_TICKS, studentWeights)
+    const b = runOneBench(2, STAGES[2] as never, 5, 'hard', MAX_TICKS, studentWeights)
     expect(b.nearSqSum).toBe(a.nearSqSum)
     expect(b.postHitLaneTicks).toBe(a.postHitLaneTicks)
-    expect(a.nearSqSum).toBe(78) // 非零正例：金标不是 0 == 0
-    expect(a.postHitLaneTicks).toBe(44)
+    expect(a.nearSqSum).toBe(87) // 非零正例：金标不是 0 == 0
+    expect(a.postHitLaneTicks).toBe(27)
   })
 })
 

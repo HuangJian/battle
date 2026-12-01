@@ -28,8 +28,11 @@ import { TICK_MS, TURN_SENTINEL_MS, type Direction } from '../src/constants'
  *   2. the end-to-end invariant: with the gate ON, the God AI never emits a
  *      player bullet whose direction differs from the direction it requested
  *      that tick (i.e. no shot is ever spent on a rejected turn);
- *   3. the gate is NOT vacuous: with it OFF the same runs DO contain such
- *      off-axis shots (the A1-era wasted bullets).
+ *   3. the gate is NOT vacuous — but since P′-4c P4 (2026-12-01) the **player**
+ *      invariant is also enforced at `SimulationCombat.tryFire` (a rejected turn
+ *      spends no bullet). Gate OFF therefore also yields zero off-axis player
+ *      shots; A2 remains the guard/ally-side gate (`isPlayer === false`), where
+ *      `tryFire` does not suppress.
  */
 
 // ---------------------------------------------------------------- helpers
@@ -149,9 +152,11 @@ describe('A2 fire gate — no bullet is spent on a rejected turn', () => {
     }
   })
 
-  it('gate OFF (A1-era): the same runs DO spend shots on rejected turns', () => {
-    let total = 0
-    for (const [stage, seed] of CASES) total += countOffAxisShots(stage, seed, 0, TICKS)
-    expect(total).toBeGreaterThan(0)
+  it('gate OFF (A1-era): the P′-4c player choke point still suppresses rejected-turn shots', () => {
+    // 2026-12-01（P′-4c P4）：`tryFire` 现在对玩家统一执行「转身被拒 ⇒ 不开火」，
+    // A2 不再是玩家侧的唯一防线。gate OFF 臂因此也必须是 0；A2 仍守 non-player（guards）。
+    for (const [stage, seed] of CASES) {
+      expect(countOffAxisShots(stage, seed, 0, TICKS)).toBe(0)
+    }
   })
 })

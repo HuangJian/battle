@@ -11887,3 +11887,14 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **效率读数（700 局均值）**：shots 60.0 → 56.1（−6.5%）；shots/kill 3.96 → 3.54（−10.6%）；kills/千拍 3.56 → 3.88（+9%）；ticks 4257 → 4088（−4%）。机制解释：被拒转向那拍的一发会消耗开火冷却、身体却没转，推迟下一发有效射击。
 - **被否决**：① 把 G2 的 +7.7pp 当 head 证据；② 把 hold/turn-only 当主因（hold-null 已排除）；③ 直接改 legacy 输入规则（会影响人类/GodAI，属任务侧之外的新实验）。
 - **证明/复现**：`bun tools/sim/eval-option-low-gate.ts --alpha 0 --force-v6 1 --hold-null 1 --stages 2000-2034 --games-per-stage 20`；全文 → `docs/nn/experiments.md §183`。
+
+## §2026-12-01-player-rejected-turn-no-fire（玩家「拒转不开火」落地：legacy 执行器 +6.71pp；敌人不变；旧 replay 语义新纪元）
+
+- **决定**：`SimulationCombat.tryFire` 在 `applyTurnCooldown` 拒绝且 `tank.isPlayer` 时直接返回——玩家请求的转身被 turn cooldown 拒绝的那一拍不再把子弹沿旧朝向打出。敌人（`isPlayer=false`）保持旧行为，避免改变任务侧难度。
+- **证据（700 局，classic35/hard/defense/seeds 2000000001-20）**：旧 legacy `hier-option-def it408` 341（48.71%）→ 新规则 **388（55.43%，+6.71pp）**；与 v6-contract 对照（388）逐项同读数（shots 56.1/dmg 432.3/kills 15.85/ticks 4088）。P4-G1 的 α=0 等价仍成立（两臂同为 388、strict 0）。
+- **机制**：被拒转向那一发会消耗开火冷却、身体却没转，推迟下一发有效射击；shots −6.5%、shots/kill −10.6%、kills/千拍 +9%。详见 `docs/nn/experiments.md §184`。
+- **God-AI freeze**：`bun run freeze:check` → `FROZEN-SIGNATURE OK`（A2 已在 `isFiring()` 层覆盖直接 God-AI；受影响的是绕过 A2 的 wrapper 与人类原始输入）。
+- **重标**：`tests/fire-facing`、`tests/godai-turn-commit-fire`、`tests/sim/metrics-v11-hotlane`（采样链金标 s1s14 38/98、s2s5 87/27）。
+- **代价/边界**：旧 replay 语料若含「玩家拒转开火」帧将不再逐 tick 复现（frame schema 未变，但引擎语义变了）⇒ 新旧引擎的 replay 语料/历史评估读数不可混用；per-tick 与 intent/hier-option 的历史胜率需按新纪元重测。
+- **被否决**：① 只改 wrapper（人类仍白耗一发）；② 同时抑制敌方侧射（改难度，属任务侧）；③ 保留旧行为（7.7pp 白白丢掉）。
+- **回滚**：还原 `tryFire` 的 `if (!turnAccepted && tank.isPlayer) return` 与三处金标即可；God-AI freeze 无需回滚。

@@ -7,6 +7,35 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §184 P′-4c P4 后续：玩家「拒转不开火」落地 —— legacy 执行器 341→388（+6.71pp），God-AI freeze 不变（2026-12-01）
+
+**改动**：`SimulationCombat.tryFire` 在 `applyTurnCooldown` **拒绝**且 `tank.isPlayer` 时直接
+返回（不再把子弹沿旧朝向打出）；敌人保持旧行为（抑制敌方侧射会改任务侧难度，另议）。
+
+**700 局配对**（classic35 / hard / defense / seeds 2000000001-20，同 §183 协议）：
+
+| 臂 | 胜 | Δ vs 旧 | shots/局 | kills/局 | ticks/局 |
+|---|---:|---:|---:|---:|---:|
+| 旧 legacy exec | 341 (48.71%) | — | 60.0 | 15.15 | 4257 |
+| **新 legacy exec** | **388 (55.43%)** | **+6.71pp** | **56.1** | **15.85** | **4088** |
+| v6-contract 对照 | 388 (55.43%) | +6.71pp | 56.1 | 15.85 | 4088 |
+
+- 新 legacy 与 v6-contract 对照**逐项同读数**（shots/damage/kills/ticks 全同）⇒ 旧输入路径与
+  v6 契约收敛；后续无需再区分「legacy vs v6」基线。
+- **God-AI freeze 不变**：`bun run freeze:check` → `FROZEN-SIGNATURE OK`（A2 早已在
+  `GodAIInput.isFiring()` 层覆盖玩家；本次改的是 `tryFire` choke point，对直接 God-AI 行为无差）。
+  受影响的只有绕过 A2 的 wrapper（hier-option/intent 执行器）与人类原始输入。
+- **重标的金标**：`tests/fire-facing`（拒转不再产弹）、`tests/godai-turn-commit-fire`（gate OFF
+  也 0；A2 仍是 guards 的门）、`tests/sim/metrics-v11-hotlane` 采样链金标
+  （s1s14 **38/98**、s0s13 0/0、s2s5 **87/27**；s2s11 的 lane 归零后换例）。
+- **影响/边界**：玩家所有输入（人类 / GodAI / wrapper）统一；敌人不变。旧 replay 语料若含
+  「玩家拒转开火」帧将不再逐 tick 复现（frame schema 不变，但引擎语义变了）⇒ 旧 replay 语料
+  不可与新引擎混用，训练/评估需要新语料或重录。
+- **机制**：被拒转向的那一发消耗开火冷却、身体却没转，推迟下一发有效射击
+  （shots −6.5%、shots/kill −10.6%、kills/千拍 +9%）。
+
+---
+
 ## §183 P′-4c P4-G1：α=0 **零训练等价** 700 局 341 vs 341、strict mismatches 0（2026-12-01）
 
 **口径**：`tools/sim/eval-option-low-gate.ts` 每个 (stage, seed) 跑两臂：`hier-option`

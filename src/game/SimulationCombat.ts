@@ -300,7 +300,12 @@ export class CombatSystem {
     // first and the bullet flies along the old facing — never sideways.
     // Idempotent: `applyTurnCooldown` early-returns when dir === prevMoveDir, so
     // step ⑦'s second call becomes a no-op and movement is unchanged.
-    this.applyTurnCooldown(tank, w)
+    const turnAccepted = this.applyTurnCooldown(tank, w)
+    // P′-4c P4（2026-12-01）：**玩家侧**在转身被冷却拒绝时不再开这一枪。
+    // 旧行为会把子弹打向旧朝向（A1 的 committed facing），白耗开火冷却；700 局
+    // 配对实测 +6.6pp（docs/nn/experiments.md §183）。敌人保持旧行为——抑制敌方
+    // 侧射会改变任务侧难度，属于另一项平衡决定。
+    if (!turnAccepted && tank.isPlayer) return
 
     const v = DIR_VECTORS[tank.dir]
 
