@@ -296,8 +296,8 @@ class VolumePlanner:
     """动态采集（按样本量）编排 mixin：初波/补波/连续配额 → 派发 → 报告合并 → WAL。
 
     状态与逻辑都在对象里；组合根只留一行转发壳，装配在 `TrainingLoop.__init__`。
-    外簇只能经只读视图（`volume_view` / `greedy_view`）或三个命令
-    （`reset_greedy` / `reset_ordinary_seeds` / `merge_greedy`）碰它。
+    外簇只能经只读视图（`volume_view` / `greedy_view`）或四个命令
+    （`reset_greedy` / `reset_ordinary_seeds` / `merge_greedy` / `note_batch_done`）碰它。
     """
 
     def __init__(self, host: VolumeHost) -> None:
@@ -349,6 +349,16 @@ class VolumePlanner:
             report=self._greedy_report,
             waves=int(self._greedy_waves),
         )
+
+    # ------------------------------------------------- 批次预算
+    def note_batch_done(self) -> None:
+        """记「本轮已跑完一批」（波次预算 +1，与连续配额里逐批自增同一个计数）。
+
+        生产连续配额在 `volume_continuous_loop` 内自增；此入口给的是同一条语义的**公开
+        写面**：调用方（波次版的 topup 驱动方、续跑装配、测试替身）不必再去摸
+        `_volume_waves` 这个私有槽位，读数仍走 `volume_view().waves`。
+        """
+        self._volume_waves += 1
 
     # ------------------------------------------------- 零落盘（按轮）
     def round_mem_shards(self, it: int) -> dict[str, dict] | None:

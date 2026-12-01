@@ -66,6 +66,9 @@ VIEWS = ("volume_view", "greedy_view")
 #: 协作对象的写命令（外簇只许经这三个改它的状态）。
 COMMANDS = ("reset_greedy", "reset_ordinary_seeds", "merge_greedy")
 
+#: 批次预算的公开写面（续跑装配 / 波次版驱动方用；sibling 集群不调它）。
+BATCH_COMMANDS = ("note_batch_done",)
+
 #: 槽位（`VolumePlanner.__init__` 是唯一初值点）。
 PLANNER_SLOTS = (
     "_volume_target",
@@ -216,9 +219,8 @@ def _in_function_imports(path: Path) -> set[str]:
 def test_cluster_is_defined_in_the_planner_only() -> None:
     """成员定义在 `VolumePlanner`；组合根只有一行壳，混入类已消失。"""
     in_planner = set(_methods(VOLUME_PY, "VolumePlanner")) - {"__init__"}
-    assert in_planner == {*PLANNER_METHODS, *VIEWS, *COMMANDS}, sorted(
-        in_planner ^ {*PLANNER_METHODS, *VIEWS, *COMMANDS}
-    )
+    expected = {*PLANNER_METHODS, *VIEWS, *COMMANDS, *BATCH_COMMANDS}
+    assert in_planner == expected, sorted(in_planner ^ expected)
     assert "TrainingVolume" not in _classes(VOLUME_PY), "混入类没删干净——两套实现会各自漂"
     core = _methods(CORE_PY, "TrainingLoop")
     for legacy in (*PLANNER_METHODS.values(), *VIEWS, "_greedy_halted"):

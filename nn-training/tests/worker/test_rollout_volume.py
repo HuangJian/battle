@@ -593,66 +593,31 @@ class _StubLoop:
 
     # —— 生产方法（unbound 绑定到桩 self：走的不是复制品）——
     # `cast(Any, self)` 是必要的：mypy 看不到「桩 self 具备真方法要的全部属性」这件事，
-    # 而这些方法确实只碰 args/_traj_dir/_report/_volume_*/_commit_journal（无模型/无 bun）。
+    # 而这些方法确实只碰 args/_volume_*/journal（无模型/无 bun）。
 
 
+    # ---- 宿主面（`VolumeHost` 的公开名：桩照生产的形状提供，存储也用公开名）----
     #: 宿主持有的两个采集结果槽（P0-1 第五刀前置步：写面只剩 `land_collect`）。
-    _report: dict
-    _stream_meta: dict | None
-
-    @property
-    def report(self) -> dict:
-        return self._report
-
-    @property
-    def stream_meta(self) -> dict | None:
-        return self._stream_meta
-
-    # ---- 宿主读面（P0-1 第五刀：协作对象只认这些公开名，桩照生产的形状提供）----
-    @property
-    def rotate_seed(self) -> int:
-        return int(self._rotate_seed)
-
-    @property
-    def traj_dir(self) -> Path:
-        return self._traj_dir
-
-    @property
-    def traj_root(self) -> Path:
-        return self._traj_root
-
-    @property
-    def jsonl_path(self) -> Path:
-        return self._jsonl_path
-
-    @property
-    def course_fp(self) -> str | None:
-        return self._course_fp
-
-    @property
-    def corpus_fp(self) -> str | None:
-        return self._corpus_fp
-
-    @property
-    def state_init(self) -> bool:
-        return bool(self._state_init)
-
-    @property
-    def extra_wver(self) -> str | None:
-        return self._extra_wver
-
-    @property
-    def payload_parts(self) -> Any:
-        return self._payload_parts
+    report: dict
+    stream_meta: dict | None
+    rotate_seed: int
+    traj_dir: Path
+    traj_root: Path
+    jsonl_path: Path
+    course_fp: str | None
+    corpus_fp: str
+    state_init: bool
+    extra_wver: str | None
 
     def commit_journal(self) -> Any:
         return self._commit_journal()
 
     def land_collect(self, report: dict, stream_meta: dict | None = None) -> None:
         """宿主落位：本桩只持有这两个槽，照生产的写法落位。"""
-        self._report = report
+        self.report = report
         if stream_meta is not None:
-            self._stream_meta = stream_meta
+            self.stream_meta = stream_meta
+
     def _volume_active(self) -> bool:
         return TrainingLoop._volume_active(cast(Any, self))
 
@@ -753,7 +718,7 @@ class _StubLoop:
 
     #: 零落盘（2026-10-28）：桩上没有段账 ⇒ `settled_stage_totals` 只读盘上 shard
     #: （本文件测的正是「重启后从盘上回填」那条老路径）。
-    _payload_parts = None
+    payload_parts: Any = None
 
     def _round_mem_shards(self, it: int) -> None:
         return None
@@ -791,22 +756,22 @@ class _StubLoop:
         )
         self.it = it
         self.samples = samples
-        self._rotate_seed = 4242
-        self._traj_root = Path(self.args.traj)
-        self._jsonl_path = self._traj_root / "training_log.jsonl"
+        self.rotate_seed = 4242
+        self.traj_root = Path(self.args.traj)
+        self.jsonl_path = self.traj_root / "training_log.jsonl"
         if int(est) > 0:
             # est 的**唯一**来源（`worker.resume.trailing_samples_per_game` 读 iteration 行）。
-            self._traj_root.mkdir(parents=True, exist_ok=True)
-            self._jsonl_path.write_text(
+            self.traj_root.mkdir(parents=True, exist_ok=True)
+            self.jsonl_path.write_text(
                 json.dumps(
                     {"event": "iteration", "samples": int(est), "outcomes": {"timeout": 1}}
                 )
                 + "\n",
                 encoding="utf-8",
             )
-        self._traj_dir = self._traj_root / f"it{it}"
-        self._traj_dir.mkdir(parents=True, exist_ok=True)
-        self._report = {
+        self.traj_dir = self.traj_root / f"it{it}"
+        self.traj_dir.mkdir(parents=True, exist_ok=True)
+        self.report = {
             "games": 0,
             "winRate": 0.0,
             "outcomes": {},
@@ -815,21 +780,21 @@ class _StubLoop:
             "scoreList": [],
             "dimLists": {},
         }
-        self._stream_meta = None
+        self.stream_meta = None
         # P0-1 第五刀：动态采集簇是协作对象（桩提供它要的宿主面）。
         self.volume = VolumePlanner(cast(Any, self))
         # 两个可替换接缝：桩的假派发 / 无段账 —— 挂到协作对象实例上（生产里就是真方法）。
         self.volume.dispatch_volume_wave = self._dispatch_volume_wave  # type: ignore[method-assign]
         self.volume.round_mem_shards = self._round_mem_shards  # type: ignore[method-assign]
-        self._course_fp: str | None = None
+        self.course_fp: str | None = None
         # D14 语义身份（§2/A）：与 `_course_fp` 成对（生产端在 `_setup` 里一起设）
-        self._corpus_fp: str = ""
+        self.corpus_fp: str = ""
         # 起始分布护栏（P3.5）：同样在 `_setup` 里与上面两个一起设（本桩无课程 ⇒ 恒 False）
-        self._state_init = False
-        self._extra_wver = None
+        self.state_init = False
+        self.extra_wver = None
         # 采集簇的槽位归 `VolumePlanner`（P0-1 第五刀）；本桩只留宿主面。
         # 与生产同路径（loop_steps._commit_journal = <traj_dir>/commit_journal.jsonl）
-        self.journal = CommitJournal(self._traj_dir / "commit_journal.jsonl")
+        self.journal = CommitJournal(self.traj_dir / "commit_journal.jsonl")
         self.dispatched: list[list[tuple[int, int]]] = []
         #: 熔断后**没派出去**的候选局数（新语义：它们从不运行）
         self.undispatched: int = 0
@@ -857,7 +822,7 @@ class _StubLoop:
             if halt_event is not None and halt_event.is_set():
                 break  # ★ 熔断：剩下的候选不派（不是"派了再丢"）
             taken.append((stage, seed))
-            _manifest(self._traj_dir, stage, seed, _WVER, self.samples)
+            _manifest(self.traj_dir, stage, seed, _WVER, self.samples)
             if on_result is not None:
                 on_result({"stage": int(stage), "seed": int(seed), "nSamples": int(self.samples)})
         self.dispatched.append(taken)
@@ -977,7 +942,7 @@ def test_continuous_restart_quota_met_backfills_winrate_from_shards(
     for stage in range(4):
         for seed in range(2):
             outcome = "stage_clear" if seed == 0 else "timeout"
-            _manifest(stub._traj_dir, stage, seed, _WVER, 200, outcome=outcome)
+            _manifest(stub.traj_dir, stage, seed, _WVER, 200, outcome=outcome)
     stub._volume_collect_continuous(76, None)
     view = stub.volume_view()
     assert stub.dispatched == []  # 配额已满 ⇒ 零新采
@@ -1093,7 +1058,7 @@ def test_stage_est_ignores_the_empty_current_round(tmp_path: Path, _patch_wver: 
     stub = _StubLoop(tmp_path, target=200, est=20, samples=10, it=3)
     stub._iteration_pairs(3)  # 生产里由 step_course_iter 调；这里只为把 _volume_est 就位
     for it_no, table in ((1, {0: 900}), (2, {0: 530, 1: 423})):
-        prev = stub._traj_root / f"it{it_no}"
+        prev = stub.traj_root / f"it{it_no}"
         for stage, samples in table.items():
             d = prev / f"rl_s{stage}_seed77"
             d.mkdir(parents=True)
@@ -1115,7 +1080,7 @@ def test_volume_topup_quota_met_in_first_wave(tmp_path: Path, _patch_wver: None)
     """初波就达标：不补波，只记账（est 估准的正常情形）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=967)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1  # wave 测试：初波已跑（生产连续配额不再预置）
+    stub.volume.note_batch_done()  # wave 测试：初波已跑（生产连续配额不再预置）
     _settle_first_wave(stub)
     stub._volume_topup(1, None)
     assert stub.dispatched == []  # 无需补波
@@ -1127,7 +1092,7 @@ def test_volume_topup_iterates_until_wave_cap(tmp_path: Path, _patch_wver: None)
     """每局 samples 偏少（est 声明值偏大）⇒ 逐关补波，至多 3 波后停（不无限补）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1
+    stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub._volume_topup(1, None)
     sizes = [len(w) for w in stub.dispatched]
@@ -1149,7 +1114,7 @@ def test_volume_topup_hard_cap_marks_capped(tmp_path: Path, _patch_wver: None) -
     """局数硬顶：本波截断到剩余额度，触顶后停采并打标（配额未满但停）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500, max_games_per_stage=20)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1
+    stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub._volume_topup(1, None)
     assert [len(w) for w in stub.dispatched] == [4 * 4]  # 20-16 剩余额度（本波想要 8）
@@ -1176,7 +1141,7 @@ def test_volume_topup_partial_ledger_replays_same_continuation(
     _T, _EST, _S = 60000, 967, 500
     full = _StubLoop(tmp_path / "full", target=_T, est=_EST, samples=_S)
     full._iteration_pairs(1)
-    full.volume._volume_waves = 1
+    full.volume.note_batch_done()
     _settle_first_wave(full)
     full._volume_topup(1, None)
     assert len(full.dispatched) == 2
@@ -1232,7 +1197,7 @@ def test_volume_topup_replays_unfinished_wave(tmp_path: Path, _patch_wver: None)
 
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1
+    stub.volume.note_batch_done()
     _settle_first_wave(stub)
     # 造「崩在 w2 中间」的 WAL：w2 有 start、无 finish（对局表 = 每关 8 局）
     games = {0: 8, 1: 8, 2: 8, 3: 8}
@@ -1253,7 +1218,7 @@ def test_volume_topup_does_not_replay_finished_wave(tmp_path: Path, _patch_wver:
 
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1
+    stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub.journal.start(WAVE_PHASE, wave_round_key(1, 2), games={"0": 8})
     stub.journal.finish(WAVE_PHASE, wave_round_key(1, 2))
@@ -1266,9 +1231,9 @@ def test_volume_topup_skips_stream_path(tmp_path: Path, _patch_wver: None) -> No
     """v1 边界：stream 路径保持老语义（只记日志，不补波）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1
+    stub.volume.note_batch_done()
     _settle_first_wave(stub)
-    stub._stream_meta = {"rollout_sec": 1.0}
+    stub.stream_meta = {"rollout_sec": 1.0}
     stub._volume_topup(1, None)
     assert stub.dispatched == []
     assert stub.volume_view().collected is None
@@ -1291,17 +1256,17 @@ def _topup_from_ledger(
     """造一个「初波已结算 + 第二波只落了一半」的循环桩，然后跑补波（崩后续跑）。"""
     stub = _StubLoop(tmp, target=target, est=est, samples=samples)
     stub._iteration_pairs(1)
-    stub.volume._volume_waves = 1
+    stub.volume.note_batch_done()
     _settle_first_wave(stub)
     for stage, seed in half:
-        _manifest(stub._traj_dir, stage, seed, _WVER, stub.samples)
+        _manifest(stub.traj_dir, stage, seed, _WVER, stub.samples)
     stub._volume_topup(1, None)
     return stub
 
 
 def _initial(stub: _StubLoop) -> list[tuple[int, int]]:
     """重算「初波 pairs」（_iteration_pairs 的返回值已被消费，此处按同一键重推）。"""
-    return wave_pairs(stub._rotate_seed, stub.it, {s: stub.volume.volume_view().g0 for s in range(4)}, 0)
+    return wave_pairs(stub.rotate_seed, stub.it, {s: stub.volume.volume_view().g0 for s in range(4)}, 0)
 
 
 def _settle_first_wave(stub: _StubLoop) -> None:
@@ -1309,7 +1274,7 @@ def _settle_first_wave(stub: _StubLoop) -> None:
     pairs = _initial(stub)
     report = stub._dispatch_volume_wave(stub.it, pairs, None)
     stub.dispatched.clear()
-    stub._report = {
+    stub.report = {
         "games": report["games"],
         "winRate": 0.0,
         "outcomes": report["outcomes"],
@@ -1353,7 +1318,7 @@ def test_greedy_collect_reads_current_round_dir(tmp_path: Path) -> None:
             taken.append((stage, seed))
             # 生产布局：本地 shard 在 itN/w<wave>/rl_s*_seed*（export-rl-rollout 的
             # --out 是波目录），不是 itN 的直接子目录。`w0` 是初波。
-            d = stub._traj_dir / f"w{len(stub.dispatched)}" / f"rl_s{stage:02d}_seed{seed}"
+            d = stub.traj_dir / f"w{len(stub.dispatched)}" / f"rl_s{stage:02d}_seed{seed}"
             d.mkdir(parents=True, exist_ok=True)
             (d / "manifest.json").write_text(
                 json.dumps({
@@ -1427,7 +1392,7 @@ def test_greedy_halt_accepts_queue_total_samples(tmp_path: Path) -> None:
             if halt_event is not None and halt_event.is_set():
                 break
             taken.append((stage, seed))
-            d = stub._traj_dir / f"w{len(stub.dispatched)}" / f"rl_s{stage:02d}_seed{seed}"
+            d = stub.traj_dir / f"w{len(stub.dispatched)}" / f"rl_s{stage:02d}_seed{seed}"
             d.mkdir(parents=True, exist_ok=True)
             (d / "manifest.json").write_text(
                 json.dumps({
@@ -1504,7 +1469,7 @@ def _install_greedy_dispatch(
                 break
             outcome, n = outcome_for(wave, len(taken))
             taken.append((stage, seed))
-            d = stub._traj_dir / f"w{wave}" / f"rl_s{stage:02d}_seed{seed}"
+            d = stub.traj_dir / f"w{wave}" / f"rl_s{stage:02d}_seed{seed}"
             d.mkdir(parents=True, exist_ok=True)
             (d / "manifest.json").write_text(
                 json.dumps({
@@ -1632,11 +1597,11 @@ def test_greedy_waves_merge_into_main_report(tmp_path: Path) -> None:
     """2026-11-10 用户裁决：主 rollout 胜率改全量，greedy 败局/超时局必须可见。
 
     回归：此前 greedy 波只进 `_greedy_report`（死数据），`write_rollout_end` /
-    `write_iteration` 读 `self._report` ⇒ 控制台恒显示纯采样的 >98%。
+    `write_iteration` 读 `self.report` ⇒ 控制台恒显示纯采样的 >98%。
     同时钉住「合并前后各存一份 brief」，供控制台下钻采样 vs greedy。
     """
     stub = _greedy_stub(tmp_path, {"win": 0.5, "timeout": 0.5, "oversample_cap": 2.0})
-    stub._report = {
+    stub.report = {
         "games": 10,
         "winRate": 1.0,
         "outcomes": {"stage_clear": 10},
@@ -1654,7 +1619,7 @@ def test_greedy_waves_merge_into_main_report(tmp_path: Path) -> None:
     )
     stub._volume_collect_greedy(1, None)
 
-    rep = stub._report
+    rep = stub.report
     assert rep["outcomes"]["stage_clear"] > 10, "greedy 局数必须并进主 report"
     assert rep["outcomes"]["lives_exhausted"] >= 2
     assert rep["outcomes"]["timeout"] >= 1
@@ -1685,6 +1650,6 @@ def test_greedy_waves_merge_into_main_report(tmp_path: Path) -> None:
 def test_greedy_stream_path_is_loudly_rejected(tmp_path: Path) -> None:
     """stream 路径没有第二遍 greedy 钩子 ⇒ 响亮拒绝，不静默退化。"""
     stub = _greedy_stub(tmp_path, {"win": 0.1})
-    stub._stream_meta = {"handle": object()}
+    stub.stream_meta = {"handle": object()}
     with pytest.raises(RuntimeError, match="stream"):
         stub._volume_collect_greedy(1, None)

@@ -279,7 +279,6 @@
     "e2e/test_push_mode_integration.py": 2,
     "e2e/test_run_rl.py": 6,
     "e2e/test_stream_collect_e2e.py": 1,
-    "e2e/test_volume_e2e.py": 28,
     "tests/biz/test_weight_course_buckets.py": 2,
     "tests/common/test_jsonl_writer.py": 4,
     "tests/common/test_offline_task_queue.py": 4,
@@ -359,7 +358,7 @@
     "tests/worker/test_remote_ppo_phases.py": 5,
     "tests/worker/test_remote_serve_pool.py": 2,
     "tests/worker/test_rollout_end_event.py": 8,
-    "tests/worker/test_rollout_volume.py": 26
+    "tests/worker/test_rollout_volume.py": 2
   },
   "private_import": {
     "e2e/test_offline_push_e2e.py": 1,

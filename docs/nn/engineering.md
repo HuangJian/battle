@@ -38,6 +38,34 @@
 >
 
 
+## §491 P0-8 第六十七刀：体积波次测试的私有槽位改公开宿主面（2026-12-01）
+
+两个「体积 / 补波」夹具（`e2e/test_volume_e2e.py::_Loop`、`tests/worker/test_rollout_volume.py::_StubLoop`）
+各占私有赋值榜首（28 / 26 处）。它们的形状是「私有存储 + 十六个只读 property 桥接到
+`VolumeHost` 的公开名」—— 生产只读那组公开名，私有存储纯属历史包袱：
+
+- 存储改成同名公开属性（`report` / `stream_meta` / `traj_dir` / `traj_root` / `jsonl_path` /
+  `rotate_seed` / `course_fp` / `corpus_fp` / `state_init` / `extra_wver` / `payload_parts` /
+  `model` / `opt` / `device` / `ref_model` / `start_it` / `journal`），十六段桥接 property 整段删除；
+  写面仍然只有 `land_collect`（与 `VolumeHost` 契约一致）。测试里的 `loop._traj_dir` / `stub._report`
+  同步改用公开名。
+- `VolumePlanner` 新增公开命令 `note_batch_done()`（波次预算 +1，与连续配额内逐批自增**同一个
+  计数**）；两个文件里 9 处 `volume._volume_waves = 1` 改调它。被否决的两条：① 加测试专用
+  setter 直接写 `_volume_waves`（等于给白盒开个后门）；② 造 WAL 记录再走
+  `volume_journal_replay`（生产不给初波记账，等于在测试里发明语义）。
+  `tests/trainer/test_loop_volume_split.py` 的成员闭集新增 `BATCH_COMMANDS`；sibling 集群仍只许
+  调原来那三个命令（`test_sibling_clusters_only_touch_views_and_commands` 判据不变）。
+- 顺手删掉 e2e 桩上四个**从未被读**的转发槽（`_collect_child` / `_spawned_early` /
+  `_eval_thread` / `_eval_gate`）—— 它们只描述 `dispatch_rollout_phase` 的旧接线，而这两条用例
+  走的串行路径根本不调它（删后 10 条 e2e 全绿）。
+
+读数：G21 私有赋值 **407/92 → 355/91**（e2e 28 → 0、rollout_volume 26 → 2；剩下两处是
+跨轮账务种子 `_volume_collected` / `_volume_stage_stats`，没为它们假造公开 setter）。
+monkeypatch **2,135/266** 与私有 import **65/46** 不变。
+
+验证：聚焦（补波 68 + e2e 10 + 拆分守卫 11）通过，ruff / mypy 通过，完整 Python 门禁
+**7423 passed / 5 skipped**。
+
 ## §490 P0-8 第六十六刀：四处稳定生产接缝公开化（2026-12-01）
 
 G21 剩下的私有 import 里还有四组「只有一个生产读者 + 几个测试读者」的稳定接缝，按实现
