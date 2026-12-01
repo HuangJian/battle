@@ -195,6 +195,14 @@ def _is_replay_fmt(manifest: dict) -> bool:
     return str(manifest.get("corpus_fmt") or "full") == "replay"
 
 
+def shard_files_for(manifest: dict) -> tuple:
+    """公开查询：这份 manifest 的 shard 必需文件清单（`_shard_files_for` 的门面）。
+
+    测试与外部调用只认这个名字（私有实现保留给本模块内部的三处调用）。
+    """
+    return _shard_files_for(manifest)
+
+
 def _shard_files_for(manifest: dict) -> tuple:
     """BC 语料 shard（collector=BC-GOD）用 BC_SHARD_FILES；意图 RL shard（collector=
     INTENT-RL）用 INTENT_SHARD_FILES；其余 per-tick SHARD_FILES。

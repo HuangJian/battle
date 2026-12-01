@@ -94,8 +94,8 @@ def test_shard_files_for_option_low_collector() -> None:
     files = tuple(shard_mod.OPTION_LOW_SHARD_FILES)
     assert "a_low.npy" in files and "option_ctx.npy" in files
     assert "a_intent.npy" not in files and "a_move.npy" not in files
-    assert shard_mod._shard_files_for({"collector": "OPTION-LOW-RL"}) == files
-    assert shard_mod._shard_files_for({"a_low.npy": 1}) == files
+    assert shard_mod.shard_files_for({"collector": "OPTION-LOW-RL"}) == files
+    assert shard_mod.shard_files_for({"a_low.npy": 1}) == files
 
 
 def test_validate_result_accepts_option_low_file_set() -> None:

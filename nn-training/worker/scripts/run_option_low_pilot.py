@@ -31,13 +31,14 @@ from pathlib import Path
 _SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPT_DIR.parent.parent))
 
+from common.cli import house_parser, run_main
 from common.log import log
 from common.paths import REPO_ROOT
 from common.platform_utils import POPEN_NO_WINDOW
 
 
 def _parse() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="P′-4c option-low P3 pilot（一次性腿）")
+    ap = house_parser("P′-4c option-low P3 pilot（一次性腿）")
     ap.add_argument("--course", default="nn-training/curricula/hier-option-low.jsonc")
     ap.add_argument("--traj", default="", help="shard 目录（缺省取课程 traj）")
     ap.add_argument("--weights", default="", help="option-low 起点（缺省取课程 bc）")
@@ -227,4 +228,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_main(main)

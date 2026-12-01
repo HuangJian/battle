@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import argparse
 import importlib.util as _ilu
 import json
 import os
@@ -26,6 +25,7 @@ import torch.nn as nn
 if _ilu.find_spec("common") is None:
     _sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from common.cli import house_parser, run_main
 from common.log import log
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
@@ -201,7 +201,7 @@ def _golden(path: str, h: int, d: int, seed: int) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
+    ap = house_parser()
     ap.add_argument("--golden", metavar="OUT")
     ap.add_argument("--h", type=int, default=16)
     ap.add_argument("--d", type=int, default=2)
@@ -219,4 +219,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_main(main)
