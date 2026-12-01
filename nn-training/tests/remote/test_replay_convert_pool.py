@@ -368,3 +368,26 @@ def test_worker_format_gate_catches_missing_option_low_metrics(tmp_path: Path) -
     with pytest.raises(ProtocolError) as ei:
         rc.verify_corpus_format([d], {'kind': 'ppo', 'corpus_fmt': 'replay'})
     assert 'metrics.npy' in str(ei.value)
+
+
+def test_wire_diet_reward_is_a_legal_metrics_substitute(tmp_path: Path) -> None:
+    """wire-diet P1 把 metrics.npy 换成 reward.npy+reward_meta.json ⇒ 自检必须放行。
+
+    现场 2026-12-01（job 22d6ed610c8b0a56）：重采后 70/70 shard 仍被自检拒收 ——
+    自检把**合法形态**当成坏包；训练核 `option_low_shard.OPTION_LOW_SHARD_SPEC_REWARD`
+    早就认 reward.npy（与 per-tick 的 `need_any` 同源）。
+    """
+    from common.shard import REWARD_META_NAME, REWARD_NAME, option_low_replay_shard_files
+
+    d = tmp_path / 'rl_s2000_seed1'
+    d.mkdir()
+    (d / 'manifest.json').write_text(
+        json.dumps({'collector': 'OPTION-LOW-RL', 'corpus_fmt': 'replay'}), encoding='utf-8'
+    )
+    for name in option_low_replay_shard_files():
+        if name == 'metrics.npy':
+            continue
+        (d / name).write_bytes(b'')
+    (d / REWARD_NAME).write_bytes(b'')
+    (d / REWARD_META_NAME).write_text('{}', encoding='utf-8')
+    rc.verify_corpus_format([d], {'kind': 'ppo', 'corpus_fmt': 'replay'})

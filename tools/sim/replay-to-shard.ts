@@ -294,12 +294,26 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
     }
   }
   if (isOptionLow) {
-    // 奖励由 Python 公式引擎按 [N+1, METRICS_DIM] 现算；行数错 = 语料语义失败。
-    const mp = `${shardDir}/metrics.npy`
-    if (!existsSync(mp)) throw new Error('[replay-to-shard] missing metrics.npy')
-    const rows = npyRowCount(mp)
-    if (rows !== null && rows !== N + 1) {
-      throw new Error(`[replay-to-shard] metrics.npy rows ${rows} != nSamples+1 ${String(N + 1)}`)
+    // 奖励面有两条**合法**形态（与训练核 option_low_shard / np_core 的 need_any 同源）：
+    //   · wire-diet P1：打包端按同一公式算好 reward.npy（形状 (N,)）+ reward_meta.json；
+    //   · 老形态：metrics.npy（[N+1, METRICS_DIM]），由 Python 公式引擎现算。
+    // 2026-12-01 job 22d6ed610c8b0a56：只认 metrics.npy ⇒ 70/70 shard 转换失败。
+    const rp = `${shardDir}/reward.npy`
+    if (existsSync(rp)) {
+      if (!existsSync(`${shardDir}/reward_meta.json`)) {
+        throw new Error('[replay-to-shard] missing reward_meta.json')
+      }
+      const rows = npyRowCount(rp)
+      if (rows !== null && rows !== N) {
+        throw new Error(`[replay-to-shard] reward.npy rows ${rows} != nSamples ${String(N)}`)
+      }
+    } else {
+      const mp = `${shardDir}/metrics.npy`
+      if (!existsSync(mp)) throw new Error('[replay-to-shard] missing metrics.npy / reward.npy')
+      const rows = npyRowCount(mp)
+      if (rows !== null && rows !== N + 1) {
+        throw new Error(`[replay-to-shard] metrics.npy rows ${rows} != nSamples+1 ${String(N + 1)}`)
+      }
     }
   }
 

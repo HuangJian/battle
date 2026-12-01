@@ -7,9 +7,19 @@
  *   ③ replay_meta / manifest 自洽（corpus_fmt=replay、mode=option-low、k=1、obsHash）。
  */
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { writeNpyFile } from '../../src/nn/npy'
 
 const OPTION_WEIGHTS =
   'nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json'
@@ -150,6 +160,29 @@ describe('export-option-low-rollout: --corpus-fmt=replay', () => {
   it('replay → obs/scalars/extra 与 full 逐字节相同（identity 主判）', () => {
     const out = join(root, 'converted')
     const p = runConvert(replayShard, out)
+    if (p.exitCode !== 0) throw new Error(p.stderr?.toString().slice(-800) ?? 'convert failed')
+    for (const name of ['obs.npy', 'scalars.npy', 'extra.npy']) {
+      expect(existsSync(join(out, name))).toBe(true)
+      expect(sameBytes(join(fullShard, name), join(out, name))).toBe(true)
+    }
+  }, 60_000)
+
+  it('wire-diet 的 reward.npy 替代 metrics.npy 也能重建（P1 合法形态）', () => {
+    // 现场 2026-12-01：payload_slim P1 把 metrics.npy 换成 reward.npy+reward_meta.json，
+    // 转换器只认 metrics.npy ⇒ 70/70 shard 全炸。训练核早就认 reward-only。
+    const rewardOnly = join(root, 'reward-only')
+    mkdirSync(rewardOnly, { recursive: true })
+    const d = join(rewardOnly, SHARD)
+    cpSync(replayShard, d, { recursive: true })
+    rmSync(join(d, 'metrics.npy'))
+    const meta = JSON.parse(readFileSync(join(d, 'replay_meta.json'), 'utf8')) as {
+      nSamples: number
+    }
+    writeNpyFile(join(d, 'reward.npy'), new Float32Array(meta.nSamples), [meta.nSamples], 'f4')
+    writeFileSync(join(d, 'reward_meta.json'), JSON.stringify({ reward_version: 1, it: 2 }))
+
+    const out = join(root, 'converted-reward-only')
+    const p = runConvert(d, out)
     if (p.exitCode !== 0) throw new Error(p.stderr?.toString().slice(-800) ?? 'convert failed')
     for (const name of ['obs.npy', 'scalars.npy', 'extra.npy']) {
       expect(existsSync(join(out, name))).toBe(true)

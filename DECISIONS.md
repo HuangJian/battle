@@ -12001,3 +12001,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   （两端诊断文案必须可核），hub 顶层依赖白名单补 `common.logutil`（L0，秩不变）。
   门禁 `bash tools/githook/nn-python-gate.sh` **7455 passed / 13 skipped** 绿。
 
+## §2026-12-01-wire-diet-reward-is-legal-replay-fmt（reward.npy 是合法奖励面；自检与转换器都得认）
+
+- **触发**：删工作目录重采重训后，job `22d6ed610c8b0a56` 仍被 worker 自检拒收
+  （`70/70 shard 缺 metrics.npy`，首个 `rl_s2000_seed552092602`）。盘上 shard 其实全带
+  `metrics.npy`；payload 里没有，是因为 wire-diet P1（`remote/payload_slim.py:245-248`）
+  **合法地**把它换成 `reward.npy` + `reward_meta.json`。
+- **根因**：训练核早就认这条合法形态（`worker/ppo/np_core.need_any` /
+  `option_low_shard.OPTION_LOW_SHARD_SPEC_REWARD`），只有 2026-12-01 新加的 worker 自检
+  和 `tools/sim/replay-to-shard.ts` 的 option-low 分支硬要 `metrics.npy` ⇒ 自检误杀合法包，
+  即使过了自检转换器也会炸。**重采无用**：坏的是读端判据，不是盘上语料。
+- **决定**：① `verify_corpus_format` 认 `reward.npy` + `reward_meta.json` 为 `metrics.npy`
+  的合法替代（两条奖励面任一齐全即放行，缺两者仍响亮拒）；② 转换器 option-low 分支
+  同口径：有 `reward.npy` 校验 `(N,)` 行 + meta 存在，否则回退 `metrics.npy` `[N+1,METRICS_DIM]`。
+- **被否决**：① 关 wire-diet（+10% payload、要重启教练腿，只是掩盖读端 bug）；
+  ② 重采/删工作目录（读端判据不变，再采多少遍都一样）；③ 自检整条放宽（真缺奖励面的坏包就漏了）。
+- **回归**：`test_replay_convert_pool` +1（reward-only 自检放行，原「真缺件仍拒」保留）；
+  `export-option-low-rollout-replay.test.ts` +1（reward-only shard 重建与 full 逐字节相同）。
+  门禁 `bun run check` **3008 pass / 12 skip / 0 fail**、`nn-python-gate` **7456 passed** 绿。
+

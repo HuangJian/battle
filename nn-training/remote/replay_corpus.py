@@ -582,7 +582,7 @@ def verify_corpus_format(shard_dirs: Sequence[Path | str], manifest: dict) -> No
         #   worker 端像是「没检测」）。这里按**每个 shard 自述的语料线**核必需成员集，
         #   判据与发布端同源（`common.shard.shard_files_for`），worker 端在转换前就拒收。
         #   老包/桩若没有 shard manifest ⇒ 无法判语料线，沿用上面的 `replay.json` 门。
-        from common.shard import shard_files_for
+        from common.shard import METRICS_NAME, REWARD_META_NAME, REWARD_NAME, shard_files_for
 
         incomplete: list[tuple[str, str]] = []
         for d in dirs:
@@ -594,9 +594,20 @@ def verify_corpus_format(shard_dirs: Sequence[Path | str], manifest: dict) -> No
                 continue
             local = {**mm, "corpus_fmt": str(mm.get("corpus_fmt") or declared)}
             for name in shard_files_for(local):
-                if not (d / name).is_file():
-                    incomplete.append((d.name, name))
-                    break
+                if (d / name).is_file():
+                    continue
+                # wire-diet P1 的**合法**形态：metrics.npy → reward.npy + reward_meta.json
+                # （打包端按同一公式算好；训练核 `option_low_shard.SPEC_REWARD` 直读）。
+                # 2026-12-01 job 22d6ed610c8b0a56 现场：自检曾把这份合法包误判成坏包，
+                # 70/70 shard 全被拒，重采也救不了。
+                if (
+                    name == METRICS_NAME
+                    and (d / REWARD_NAME).is_file()
+                    and (d / REWARD_META_NAME).is_file()
+                ):
+                    continue
+                incomplete.append((d.name, name))
+                break
         if incomplete:
             first = incomplete[0]
             raise ProtocolError(
