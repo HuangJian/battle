@@ -32,6 +32,7 @@ from worker.models.arch_meta import NetSpec
 from worker.models.option_low_net import OptionLowNet
 from worker.models.student import PPOStudent
 from worker.ppo.option_low import (
+    ENT_COEF,
     PACK_CTX,
     PACK_EXTRA,
     OptionLowTrainSpec,
@@ -46,6 +47,14 @@ from worker.ppo.option_low import (
 
 SPEC = NetSpec(h=8, d=1, policy_extra=True, action_v6=True)
 N = 8
+
+
+def test_ent_coef_is_zero_after_the_2026_12_01_collapse() -> None:
+    """熵奖励必须关：0.08 会把 π_head 单调推向均匀 ⇒ 半随机低层动作（docs/nn/experiments.md §191）。
+
+    Paddle 双生同值由 `test_option_low_paddle.py` 钉住（twin parity）。
+    """
+    assert ENT_COEF == 0.0
 
 
 def _reward_fn():

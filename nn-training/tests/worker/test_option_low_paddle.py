@@ -20,6 +20,7 @@ from common.schema import POLICY_EXTRA_DIM
 from worker.models.arch_meta import NetSpec
 from worker.models.option_low_net_paddle import OptionLowNetPaddle
 from worker.ppo.option_low_paddle import (
+    ENT_COEF,
     OptionLowUpdateSpec,
     mixture_logp_paddle,
     ppo_update_option_low,
@@ -37,6 +38,11 @@ def _torch_mixture(logits: np.ndarray, exec_oh: np.ndarray, alpha: float) -> np.
     mu = (1.0 - alpha) * exec_oh + alpha * np.exp(log_head)
     with np.errstate(divide="ignore"):
         return cast("np.ndarray", np.log(mu))
+
+
+def test_ent_coef_twin_is_zero() -> None:
+    """与 torch `option_low.py` 同值（2026-12-01 熵坍塌；docs/nn/experiments.md §191）。"""
+    assert ENT_COEF == 0.0
 
 
 def test_mixture_logp_matches_reference() -> None:

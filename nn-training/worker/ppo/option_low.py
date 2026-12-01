@@ -57,7 +57,12 @@ GAMMA = 0.995
 LAM = 0.95
 CLIP_EPS = 0.2
 VF_COEF = 1.0
-ENT_COEF = 0.08
+#: 0.0 = 关（2026-12-01 熵坍塌诊断）：头从 ε 先验起步（μ 熵≈0.07），0.08 的熵奖励会把
+#: π_head 单调推向均匀（μ 熵上限≈2.19）——实测 lr=1e-5 下 8 轮 winRate 55.7%→1.4%，
+#: low_eq_exec 0.57（43% tick 偏离执行器）。per-tick 线只有 0.01；option-low 的探索
+#: 由 μ 的 ε 先验提供（~0.5% 偏离样本/轮）。全文 → docs/nn/experiments.md §191。
+#: ⚠ Paddle 双生 `option_low_paddle.py` 必须同步（twin parity 由测试钉住）。
+ENT_COEF = 0.0
 MAX_GRAD_NORM = 1.0
 TARGET_KL = 0.02
 

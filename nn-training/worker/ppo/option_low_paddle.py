@@ -55,7 +55,10 @@ GAMMA = 0.995
 LAM = 0.95
 CLIP_EPS = 0.2
 VF_COEF = 1.0
-ENT_COEF = 0.08
+#: 0.0 = 关（2026-12-01 熵坍塌诊断；与 torch `option_low.py` 同步，测试钉 twin）。
+#: 0.08 会把 π_head 推向均匀（μ 熵上限≈2.19）⇒ 半随机低层动作；全文 →
+#: docs/nn/experiments.md §191。
+ENT_COEF = 0.0
 LR = 1e-4
 MAX_GRAD_NORM = 1.0
 TARGET_KL = 0.02

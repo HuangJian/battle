@@ -1,0 +1,95 @@
+// 课程 hier-option-low-lr1e5b — P′-4c option-low 的**平行第二腿**（2026-12-01）
+// ═══════════════════════════════════════════════════════════════════════════
+// 目的：GPU 算力利用。共享 trainer 单进程按轮推进多门课 —— 主课在本机采样时，
+// 第二条腿的 PPO job 可以让另一张 GPU（或同一 worker 的空闲窗口）继续训练；
+// 否则 GPU 只在「本机 rollout 完成 → PPO 落地」之间的短窗口忙一次。
+//
+// 与 `hier-option-low-lr1e5` 的**唯一**差异 = 独立种子流 + 独立产物路径：
+//   · `paired_rotate_seed: 20261202`（主课未显式写 = 走 jitter；两课不同流 ⇒
+//     同一 (stage,它) 不会重复采样，§15.1 的轮换纪律对两腿各自成立）；
+//   · out/traj/backup 换成 `...-lr1e5b`（§15.5：新实验必须新路径，绝不与主课共用）。
+// 其余逐字相同：lr=1e-5 / α=0.5（导出器缺省）/ epochs=4 / mb=1024 / γ=0.995 / λ=0.95 /
+// seed_rotate=2（35 关 × 2 = 70 局/轮）/ 奖励公式与终点项 / 冻结的上层 option 策略 /
+// 同一个 per-tick warmstart（`bc`）。
+//
+// 判决纪律（预注册，防「挑一个好看的检查点」）：
+//   · 两腿都按 G3 判据跑 700 局配对（eval-option-low-gate.ts，vs v6-contract 执行器）；
+//   · **不得**在 <700 局时用两腿互比下结论（单腿单检查点差异可达 ~18pp）；
+//   · 两腿是同一配方的两个种子 ⇒ 判决看「两腿都 LCB>0」；部署候选取 700 局面板上
+//     配对差更大者，并在账本记下选择规则与两个读数（不做未预注册的第三臂挑选）。
+{
+  "version": 5,
+  "name": "hier-option-low-lr1e5b",
+  "mode": "option-low",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 采样面：每关每轮抽 2 个全新 seed（与主课同量；种子基址独立防重复采样）。
+  "seed_rotate": 2,
+  "paired_rotate_seed": 20261202,
+
+  // 起点：与主课同一份 per-tick warmstart（low_head 零初始化 / value 列拷贝）。
+  "bc": "tmp/option-low-warm/weights.json",
+  // 上层 option 策略（冻结）：决定每 tick 的 option 槽与执行器动作。
+  "option_weights": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+
+  // 预算：iters=0 = 无限（靠 max_hours / 控制台停课）。
+  "iters": 0,
+  "max_hours": 48.0,
+  // 与主课逐字相同（it1 崩因是 lr=1e-4 累计步进过大，1e-5 是已验证的重跑点）。
+  "lr": 0.00001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+
+  // G3 的干净门是 700 局配对，不在环路里跑 m1 评估。
+  "eval_every": 0,
+
+  "reward": {
+    "formula": [
+      "wKill*kills",
+      "+ wHit*enemyHits",
+      "+ wPickup*min(powerUpsCollected, pickupCap)",
+      "+ wWin*where(clearTick>=0, 1, 0)",
+      "+ wWallKeep*baseWallIntact",
+      "- wPressInt*min(pressExcessCap, max(0, basePressureSum - pressFree*basePressureSamples))",
+      "- wDmg*playerDamageTaken",
+      "- wDeath*playerDeaths",
+      "- wStuck*min(max(0, stuckTicks - stuckFree), stuckCap)",
+      "+ wExplore*min(exploreCap, cellsVisited)",
+    ],
+    "params": {
+      "wKill": 15.0,
+      "wHit": 2.5,
+      "wPickup": 4.0,
+      "pickupCap": 6.0,
+      "wWin": 80.0,
+      "wWallKeep": 26.0,
+      "wPressInt": 1.2,
+      "pressFree": 0.1,
+      "pressExcessCap": 180.0,
+      "wDmg": 0.12,
+      "wDeath": 24.0,
+      "wStuck": 0.08,
+      "stuckFree": 200.0,
+      "stuckCap": 900.0,
+      "wExplore": 0.05,
+      "exploreCap": 220.0,
+    },
+    "terminal": {
+      "timeout": -60.0,
+      "lives_exhausted": -45.0,
+      "base_destroyed": -35.0,
+      "stage_clear": 0.0,
+    },
+    "scheme": "toy",
+  },
+
+  // 产物路径：必须 = `tmp/<课程名>`（hub 课程发现只看目录名 + 开课标记）。
+  "out": "tmp/hier-option-low-lr1e5b/weights.json",
+  "traj": "tmp/hier-option-low-lr1e5b",
+  "backup_dir": "nn-training/weights/hier-option-low-lr1e5b",
+  "backup_prefix": "hier-option-low-lr1e5b",
+}
