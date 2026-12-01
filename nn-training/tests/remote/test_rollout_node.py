@@ -23,6 +23,7 @@ from remote import rollout_node as rn
 from remote import rollout_tunnel as rt
 from remote import tailscale_boot
 from remote.rollout_node import CloudflaredAsk
+from tests.helpers.node_ports import Proc, ready_ports
 
 # ---------------------------------------------------------------- resolve_link
 
@@ -690,18 +691,6 @@ def test_422_and_cf_failure_stops_without_second_tailscale_post(
     entry.write_text("// fake\n", encoding="utf-8")
     posts: list[str] = []
 
-    class _Agent:
-        returncode = None
-
-        def poll(self) -> None:
-            return None
-
-        def terminate(self) -> None:
-            pass
-
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
-
     def _interrupt(*_a: object) -> None:
         raise KeyboardInterrupt
 
@@ -719,17 +708,11 @@ def test_422_and_cf_failure_stops_without_second_tailscale_post(
 
     monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
     monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_TAILSCALE)
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, slot_count=lambda _n: (1, "test")))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        open_tailscale=lambda *_a: ("http://100.64.0.5:8443", True),
+        try_register=_fake_register,
+    ))
     monkeypatch.setattr(rn, "registry_url", lambda *_a: "http://hub:8787")
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ensure_bun=lambda *_a: "/bin/bun"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, net_probe=lambda _log: ("inherit", "direct")))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, open_tailscale=lambda *_a: ("http://100.64.0.5:8443", True)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, cloudflared_url=lambda *_a, **_k: ("", None)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_agent=lambda *_a: _Agent()))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, wait_auth=lambda *_a, **_k: "ak"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ping=lambda *_a, **_k: {"codeHash": "0123456789abcdef"}))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, bun_version=lambda *_a, **_k: "1.4.4"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, try_register=_fake_register))
     monkeypatch.setattr(rn.time, "sleep", _interrupt)
     # 清场（`reclaim_node_id`）与注册地址无关：它会写共享 pidfile，跑完留下的记录会被
     # 下一次运行当成「上一个节点还活着」而白等（同 `test_register_uses_the_port_...`）。
@@ -784,17 +767,12 @@ def test_empty_url_multiple_ticks_never_posts_or_backs_off(
 
     monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
     monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_CLOUDFLARED)
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, slot_count=lambda _n: (1, "test")))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        start_agent=lambda *_a: _Proc(None),
+        try_register=_gate,
+    ))
     monkeypatch.setattr(rn, "registry_url", lambda *_a: "http://hub:8787")
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ensure_bun=lambda *_a: "/bin/bun"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, net_probe=lambda _log: ("inherit", "direct")))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, cloudflared_url=lambda *_a, **_k: ("", None)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_agent=lambda *_a: _Proc(None)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, wait_auth=lambda *_a, **_k: "ak"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ping=lambda *_a, **_k: {"codeHash": "0123456789abcdef"}))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, bun_version=lambda *_a, **_k: "1.4.4"))
     monkeypatch.setattr(rn, "register", _register)
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, try_register=_gate))
     monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
     monkeypatch.setattr(rn.time, "time", _time)
     monkeypatch.setattr(rn.time, "sleep", _sleep)
@@ -869,17 +847,12 @@ def test_dead_tunnel_process_rebuilds_and_reregisters(
 
     monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
     monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_CLOUDFLARED)
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, slot_count=lambda _n: (1, "test")))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        cloudflared_url=_ensure,
+        start_agent=lambda *_a: _Proc(None),
+        try_register=_register,
+    ))
     monkeypatch.setattr(rn, "registry_url", lambda *_a: "http://hub:8787")
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ensure_bun=lambda *_a: "/bin/bun"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, net_probe=lambda _log: ("inherit", "direct")))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, cloudflared_url=_ensure))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_agent=lambda *_a: _Proc(None)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, wait_auth=lambda *_a, **_k: "ak"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ping=lambda *_a, **_k: {"codeHash": "0123456789abcdef"}))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, tunnel_url=lambda _p: ""))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, bun_version=lambda *_a, **_k: "1.4.4"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, try_register=_register))
     monkeypatch.setattr(rn, "unregister", lambda *_a, **_k: {"ok": True, "error": None})
     monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
     monkeypatch.setattr(rn.time, "time", _time)
@@ -921,18 +894,13 @@ def test_cloudflared_dead_process_triggers_restart(
         starts.append(p)
         return p
 
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_cloudflared=_start))
-    monkeypatch.setattr(
-        rn,
-        "NODE",
-        replace(
-            rn.NODE,
-            wait_tunnel_url=lambda *_a, **_k: ("" if len(starts) == 1 else "https://b.trycloudflare.com"),
-        ),
-    )
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, reset_cf_log=lambda *_a: None))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, dead_reason=lambda *_a: "x"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, dump_tail=lambda *_a, **_k: None))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        start_cloudflared=_start,
+        wait_tunnel_url=lambda *_a, **_k: "" if len(starts) == 1 else "https://b.trycloudflare.com",
+        reset_cf_log=lambda *_a: None,
+        dead_reason=lambda *_a: "x",
+        dump_tail=lambda *_a, **_k: None,
+    ))
     monkeypatch.setattr(rn.time, "sleep", lambda *_a: None)
 
     url, cfp = rn._ensure_cloudflared_url(
@@ -955,11 +923,13 @@ def test_dead_url_is_not_accepted_even_when_log_has_it(
         starts.append(p)
         return p
 
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_cloudflared=_start))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, wait_tunnel_url=lambda *_a, **_k: next(urls)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, reset_cf_log=lambda *_a: None))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, dead_reason=lambda *_a: "x"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, dump_tail=lambda *_a, **_k: None))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        start_cloudflared=_start,
+        wait_tunnel_url=lambda *_a, **_k: next(urls),
+        reset_cf_log=lambda *_a: None,
+        dead_reason=lambda *_a: "x",
+        dump_tail=lambda *_a, **_k: None,
+    ))
     monkeypatch.setattr(rn.time, "sleep", lambda *_a: None)
 
     url, cfp = rn._ensure_cloudflared_url(
@@ -979,11 +949,13 @@ def test_cloudflared_retry_is_bounded_and_ladder_returns_to_preferred(
         starts.append(spec)
         return _Proc(1)
 
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_cloudflared=_start))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, wait_tunnel_url=lambda *_a, **_k: ""))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, reset_cf_log=lambda *_a: None))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, dead_reason=lambda *_a: "x"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, dump_tail=lambda *_a, **_k: None))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        start_cloudflared=_start,
+        wait_tunnel_url=lambda *_a, **_k: "",
+        reset_cf_log=lambda *_a: None,
+        dead_reason=lambda *_a: "x",
+        dump_tail=lambda *_a, **_k: None,
+    ))
     monkeypatch.setattr(rn.time, "sleep", lambda s: sleeps.append(s))
 
     url, cfp = rn._ensure_cloudflared_url(
@@ -1353,13 +1325,11 @@ def test_register_uses_the_port_the_relay_actually_used(
     monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
     monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_RELAY)
     monkeypatch.setattr(rn, "RelayChannel", _Relay)
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, slot_count=lambda _n: (1, "test")))
+    monkeypatch.setattr(rn, "NODE", ready_ports(
+        start_agent=lambda *_a: _Proc(None),
+        try_register=_register,
+    ))
     monkeypatch.setattr(rn, "registry_url", lambda *_a: "https://hub.example.com")
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ensure_bun=lambda *_a: "/bin/bun"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, start_agent=lambda *_a: _Proc(None)))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, wait_auth=lambda *_a, **_k: "ak"))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, ping=lambda *_a, **_k: {"codeHash": "0123456789abcdef"}))
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, try_register=_register))
     # 清场（`reclaim_node_id`）与注册地址无关：它会写共享 pidfile，跑完留下的记录会被
     # 下一次运行当成「上一个节点还活着」而白等 8s（本用例曾因此固定耗时 10.5s）。
     monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)

@@ -38,6 +38,30 @@
 >
 
 
+## §492 P0-8 第六十八刀：rollout 节点 run() 用例收成单次公开端口替换（2026-12-01）
+
+`tests/remote/test_rollout_node.py` 是全仓 monkeypatch 最多的单文件（107 处）。拆开看，它的
+`run()` 端到端用例与 cloudflared 阶梯用例都是同一种写法：十来条
+`monkeypatch.setattr(rn, "NODE", replace(rn.NODE, <handler>=fake))` 逐条装同一个端口对象的
+不同字段。`NodePorts` 本身就是那个公开注入面（调用点按名动态读 `NODE`），**不需要**改生产：
+
+- 新增 `tests/helpers/node_ports.py`：`READY` 是「已就绪且不碰真机器」的整张面（槽位 / bun /
+  出网预检 / 隧道 / agent / auth / ping / 注册 / 版本），`ready_ports(**over)` 只在它上面覆盖
+  用例关心的差异项；另提供 `Proc` 进程替身与 `ok_register` 结果面。cloudflared 阶梯与状态读数
+  **不**进 READY —— 关心它们的用例必须显式传入，免得替身悄悄替掉被测行为。
+- 七个用例的 50 条 `NODE` 替换合并成 **7 条** `ready_ports(...)`（每例一次公开端口替换）；
+  重复给同一个 handler 的两例（`emit_output_summary` 的两次 `status`）不合并，保留两段行为。
+  合并后只剩真正差异项（`open_tailscale` / `cloudflared_url` / `try_register` / `start_cloudflared`…）。
+- 顺带删掉用例内联的 `_Agent` 替身（与 `Proc()` 同形），`_Proc(None)` 仍在需要特殊进程形态的
+  用例里显式使用。
+
+读数：G21 monkeypatch **2,135/266 → 2,092/266**（本文件 **107 → 64**）；私有赋值 **355/91**、
+私有 import **65/46** 不变。剩下的 64 处全部打在**公开名**上（`rn.register` / `rn.time` /
+`rn.subprocess.Popen` / `node_report` 的公开函数与常量 / `rollout_tunnel.probe_*`），G19
+（打私有名）在本文件早就是 0。
+
+验证：本文件 **64 passed**，ruff / mypy 通过，完整 Python 门禁（见签入记录）。
+
 ## §491 P0-8 第六十七刀：体积波次测试的私有槽位改公开宿主面（2026-12-01）
 
 两个「体积 / 补波」夹具（`e2e/test_volume_e2e.py::_Loop`、`tests/worker/test_rollout_volume.py::_StubLoop`）
