@@ -54,11 +54,18 @@ def decode_low_action(index: int) -> tuple[int, int, int]:
 
 
 def executor_action_index(
-    move_dir: int | None, firing: bool, fire_before_turn: bool = False
+    move_dir: int | None,
+    firing: bool,
+    fire_before_turn: bool = False,
+    facing: int = 0,
 ) -> int:
-    """`move_dir` 用 0..3（up/down/left/right）；None ⇒ hold=1（保留 move=0 朝向）。"""
+    """`move_dir` 用 0..3（up/down/left/right）；None ⇒ hold=1，move 取 `facing`。
+
+    `facing` 是 executor 原地不动时实际保持的朝向。G1 等价性要求
+    hold=1 + move=facing 回放 = 「不前进、不转向」；写死 0 会凭空转向。
+    """
     hold = 1 if move_dir is None else 0
-    move = 0 if move_dir is None else int(move_dir)
+    move = int(facing) if move_dir is None else int(move_dir)
     fire = 1 if fire_before_turn else (2 if firing else 0)
     return low_action_index(hold, move, fire)
 

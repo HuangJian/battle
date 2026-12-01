@@ -45,6 +45,9 @@ describe('P′-4c option-low contract', () => {
     expect(executorActionIndex('left', false)).toBe(lowActionIndex(0, 2, 0))
     expect(executorActionIndex('up', true)).toBe(lowActionIndex(0, 0, 2))
     expect(executorActionIndex('up', true, true)).toBe(lowActionIndex(0, 0, 1))
+    // G1：null-move 必须带真实朝向（hold=1 + 该朝向 = 不前进不转向）。
+    expect(executorActionIndex(null, false, false, 'down')).toBe(lowActionIndex(1, 1, 0))
+    expect(executorActionIndex(null, true, false, 'left')).toBe(lowActionIndex(1, 2, 2))
   })
 
   it('context(16) = option6 + age1 + exec9', () => {

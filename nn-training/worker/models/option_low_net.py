@@ -28,6 +28,7 @@ if _ilu.find_spec("common") is None:
 
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
+
 from worker.data.weights_io import load_weights_json, save_weights_json, tensor_to_b64
 from worker.models.arch_meta import NetSpec, read_arch_spec
 from worker.models.student import StudentNet

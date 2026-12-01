@@ -61,14 +61,21 @@ export function decodeLowAction(index: number): LowAction {
   return { hold, move, fire }
 }
 
-/** 从 InputLike 语义的 executor 动作编码 24 索引（hold=1 时 move 仍保留朝向）。 */
+/**
+ * 从 InputLike 语义的 executor 动作编码 24 索引（hold=1 时 move 仍保留朝向）。
+ *
+ * `facing`：executor 输出 `moveDir = null`（原地不动）时它实际保持的朝向。
+ * P′-4c 的 G1 等价性要求：hold=1 + move=facing 经 v6 语义回放 = 「不前进、不转向」，
+ * 与 executor 的 null-move 逐字节同路；写死 move=0 会在朝下/朝左时凭空转向。
+ */
 export function executorActionIndex(
   moveDir: Direction | null,
   firing: boolean,
   fireBeforeTurn = false,
+  facing: Direction = 'up',
 ): number {
   const hold = moveDir === null ? 1 : 0
-  const move = moveDir === null ? 0 : encodeMove4(moveDir)
+  const move = encodeMove4(moveDir ?? facing)
   const fire = fireBeforeTurn ? 1 : firing ? 2 : 0
   return lowActionIndex(hold, move, fire)
 }

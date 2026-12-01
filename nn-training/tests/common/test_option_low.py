@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-
 from common.option_low import (
     EXEC_PRIOR_EPS,
     OPTION_LOW_ACTION_DIM,
@@ -46,6 +45,9 @@ def test_executor_action_semantics() -> None:
     assert executor_action_index(2, False) == low_action_index(0, 2, 0)
     assert executor_action_index(0, True) == low_action_index(0, 0, 2)
     assert executor_action_index(0, True, True) == low_action_index(0, 0, 1)
+    # G1：null-move 必须带真实朝向（hold=1 + 该朝向 = 不前进不转向）。
+    assert executor_action_index(None, False, facing=1) == low_action_index(1, 1, 0)
+    assert executor_action_index(None, True, facing=2) == low_action_index(1, 2, 2)
 
 
 def test_context_layout() -> None:

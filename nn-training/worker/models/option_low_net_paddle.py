@@ -13,8 +13,8 @@
 from __future__ import annotations
 
 import paddle
-
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
+
 from worker.models.arch_meta import NetSpec, read_arch_spec
 from worker.models.student_paddle import (
     StudentNet,

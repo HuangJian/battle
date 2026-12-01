@@ -94,6 +94,28 @@ INTENT_SHARD_FILES = (
 #: 旧 intent shard 没有它们 ⇒ 清单不把它们改成必需，避免反向拒收历史语料。
 INTENT_ENTITY_SHARD_FILES = ("entities.npy", "entity_mask.npy")
 
+# P′-4c option-low **per-tick** shard 清单（export-option-low-rollout.ts 产物）：
+# 24 联合动作 + 16 维 option context + 两层 value；奖励不进 shard —— 与 per-tick 同规，
+# TS 只落 metrics.npy（[N+1,METRICS_DIM]），Python 公式引擎算 Φ 后差分。
+OPTION_LOW_SHARD_FILES = (
+    "obs.npy",
+    "scalars.npy",
+    "extra.npy",
+    "option_ctx.npy",
+    "a_exec.npy",
+    "a_low.npy",
+    "mu_old.npy",
+    "lp_head_old.npy",
+    "value.npy",
+    "metrics.npy",
+    "done.npy",
+    "dt.npy",
+    "mask.npy",
+)
+
+#: option-low 线的 collector 标识（`_shard_files_for` 的清单判据）。
+OPTION_LOW_COLLECTOR = "OPTION-LOW-RL"
+
 # BC 语料 shard 清单（export-godai-bc.ts 产物，BC 整合 2026-09-13；与
 # nn-training/data/npyio.py SHARD_FILES + OPTIONAL_FILES 同表——bc.py 装载口径）。
 # manifest.json 不在此表（write_shard 单独落）。
@@ -163,6 +185,11 @@ def _is_intent_line(manifest: dict) -> bool:
     return manifest.get("collector") == "INTENT-RL" or "a_intent.npy" in manifest
 
 
+def _is_option_low_line(manifest: dict) -> bool:
+    """P′-4c：option-low per-tick 线（collector 或 `a_low.npy` 键，与 intent 同判据形态）。"""
+    return manifest.get("collector") == OPTION_LOW_COLLECTOR or "a_low.npy" in manifest
+
+
 def _is_replay_fmt(manifest: dict) -> bool:
     """`corpus_fmt=replay`（缺键 = full，与 `payload_slim`/`replay_corpus` 同口径）。"""
     return str(manifest.get("corpus_fmt") or "full") == "replay"
@@ -183,6 +210,9 @@ def _shard_files_for(manifest: dict) -> tuple:
         return intent_replay_shard_files(entity)
     if _is_intent_line(manifest):
         return INTENT_SHARD_FILES + (INTENT_ENTITY_SHARD_FILES if entity else ())
+    # P′-4c：option-low per-tick 线（无 replay 变体；先于通用 replay 判据）。
+    if _is_option_low_line(manifest):
+        return OPTION_LOW_SHARD_FILES
     # replay 语料（P2）：只少 obs/scalars/extra、多 replay 两成员。旧 manifest 无该键 = full。
     if _is_replay_fmt(manifest):
         return replay_shard_files()
