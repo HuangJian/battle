@@ -34,26 +34,18 @@ class _Stub:
 
     def __init__(self, tmp_path: Path, **args_over: object) -> None:
         self.args = SimpleNamespace(**args_over)
-        self._jsonl_path = tmp_path / "training_log.jsonl"
-        self._jsonl_path.write_text("", encoding="utf-8")
-        self._leg_abort = False
+        self.jsonl_path = tmp_path / "training_log.jsonl"
+        self.jsonl_path.write_text("", encoding="utf-8")
+        self.leg_abort = False
         self.policy = RemoteFailPolicy(self)
 
-    @property
-    def jsonl_path(self) -> Path:
-        return self._jsonl_path
-
-    @property
-    def leg_abort(self) -> bool:
-        return self._leg_abort
-
     def abort_leg(self) -> None:
-        self._leg_abort = True
+        self.leg_abort = True
 
     def events(self) -> list[dict]:
         return [
             json.loads(ln)
-            for ln in self._jsonl_path.read_text(encoding="utf-8").splitlines()
+            for ln in self.jsonl_path.read_text(encoding="utf-8").splitlines()
             if ln.strip()
         ]
 
@@ -203,8 +195,8 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     loop._soft_remediate_count = 0
     loop._train_sec_total = 0.0
     loop._train_samples_total = 0.0
-    loop._jsonl_path = tmp_path / "loop_log.jsonl"
-    loop._leg_abort = True  # 由上面的判决段置位（真 RemoteFailPolicy 经宿主命令写的）
+    loop.jsonl_path = tmp_path / "loop_log.jsonl"
+    loop.leg_abort = True  # 由上面的判决段置位（真 RemoteFailPolicy 经宿主命令写的）
     from worker.loop_guards_trip import GuardTrip
 
     loop.guard_trip = GuardTrip(loop)
@@ -237,7 +229,7 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     assert loop.resume_state().consec_fail == 1  # 失败留痕（iter_error）仍然照写；只是不再重试
     # 对照：腿没被判死时同一条路会返回 ROUND_RETRY（重跑本轮 = 重发同一 job）——
     # 也就是说「不重发」靠的正是上面那个 `_leg_abort` 闸。
-    loop._leg_abort = False
+    loop.leg_abort = False
     try:
         raise TimeoutError("抖一下")
     except TimeoutError as e:

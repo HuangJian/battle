@@ -64,13 +64,13 @@ class _Rig:
     def __init__(self, liveness: str, *, ledger: Path, stub_report: bool = True) -> None:
         self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._leg_abort = False
+        self.step.leg_abort = False
         self.step.remote_fail = RemoteFailPolicy(self.step)
         #: `_jsonl_path` 是这条腿的**声明依赖**（`RemoteDriveHost` 里就声明了它）；看门狗的
         #: 本地账本那一支（2026-10-17）读它。夹具必须给——不给就是夹具不完整（不许静默降级）。
         #: 传 `tmp_path / "training_log.jsonl"`（不创建）就等价于「账本里没有任何行」。
-        self.step._jsonl_path = ledger
-        self.step._traj_root = ledger.parent
+        self.step.jsonl_path = ledger
+        self.step.traj_root = ledger.parent
         self.step.remote_drive = RemoteDrive(self.step)
         self.liveness = liveness
         self.calls: list[str] = []
@@ -242,8 +242,8 @@ def test_bump_remote_fail_aborts_at_three_and_writes_verdict(tmp_path: Path) -> 
     jsonl = tmp_path / "training_log.jsonl"
     obj = TrainingLoop.__new__(TrainingLoop)
     obj.args = types.SimpleNamespace()
-    obj._jsonl_path = jsonl
-    obj._leg_abort = False
+    obj.jsonl_path = jsonl
+    obj.leg_abort = False
     obj.remote_fail = RemoteFailPolicy(obj)
     stopped = obj._bump_remote_fail(7, "第一次丢失")
     assert stopped is False

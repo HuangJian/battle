@@ -62,8 +62,8 @@ NODES = {"nodes": [{"id": "n1", "url": "http://n1"}]}
 
 def _loop(tmp_path: Path, *, course_root: bool = False, **kw) -> TrainingLoop:
     loop = TrainingLoop(_args(**kw), None, "bun", {})
-    loop._traj_root = tmp_path
-    loop._traj_dir = tmp_path if course_root else tmp_path / "it1"
+    loop.traj_root = tmp_path
+    loop.traj_dir = tmp_path if course_root else tmp_path / "it1"
     return loop
 
 

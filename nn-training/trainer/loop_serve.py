@@ -812,7 +812,7 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
         return
     engine = rt.engine
     for attr, value in (
-        ("_leg_abort", False),
+        ("leg_abort", False),
         ("_consec_fail", 0),
         # 收工原因（2026-10-15）：与 `runner.finished` 同一条理由——重开 = 人的续跑意图，
         # 上一次的收工原因不得顶着下一段的 `run_complete.cause`。

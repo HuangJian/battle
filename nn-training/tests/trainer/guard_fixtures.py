@@ -38,13 +38,13 @@ class GuardHost(TrainingGuards):
         )
         for key, value in overrides.items():
             setattr(self.args, key, value)
-        self._jsonl_path = traj / "training_log.jsonl"
-        self._traj_root = traj
+        self.jsonl_path = traj / "training_log.jsonl"
+        self.traj_root = traj
         self.traj_dir = traj
         self.course_fp = None
         self._ledger = None
         self._cloud_halted = False
-        self._leg_abort = False
+        self.leg_abort = False
         self._soft_remediate_count = 0
         self.train_sec_total = 0.0
         self.train_samples_total = 0.0
@@ -59,14 +59,6 @@ class GuardHost(TrainingGuards):
         self.leg = GuardLeg(self)
         self.gate = GuardGate(self)
         self.sweep = GuardSweep(self)
-
-    @property
-    def jsonl_path(self) -> Any:
-        return self._jsonl_path
-
-    @property
-    def traj_root(self) -> Path:
-        return self._traj_root
 
     @property
     def report(self) -> dict:
@@ -106,7 +98,7 @@ class GuardHost(TrainingGuards):
         return self._is_soft_verdict(verdict, readings)
 
     def abort_leg(self) -> None:
-        self._leg_abort = True
+        self.leg_abort = True
 
     def burn_view(self):
         return self.leg.burn_view()

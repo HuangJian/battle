@@ -25,7 +25,7 @@ from tests.trainer.guard_fixtures import GuardHost
 
 def _fake(hub: str = "http://hub", token: str = "tok", jsonl: Path | None = None) -> GuardHost:
     obj = GuardHost((jsonl or Path("tl.jsonl")).parent, remote_hub_url=hub, remote_token=token)
-    obj._jsonl_path = jsonl
+    obj.jsonl_path = jsonl or Path("tl.jsonl")
     return obj
 
 

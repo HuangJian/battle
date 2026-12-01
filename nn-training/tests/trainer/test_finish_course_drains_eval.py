@@ -47,8 +47,8 @@ def _args(**kw) -> types.SimpleNamespace:
 
 def _loop(tmp_path: Path, **kw) -> TrainingLoop:
     loop = TrainingLoop(_args(**kw), None, "bun", {})
-    loop._jsonl_path = tmp_path / "training_log.jsonl"
-    loop._traj_root = tmp_path
+    loop.jsonl_path = tmp_path / "training_log.jsonl"
+    loop.traj_root = tmp_path
     return loop
 
 
@@ -92,7 +92,7 @@ def _prep_run(loop: TrainingLoop, monkeypatch, outcome: RoundOutcome) -> None:
     monkeypatch.setattr(loop.lifecycle, "setup", lambda: None)
     monkeypatch.setattr(loop.lifecycle, "run_one_round", lambda it: outcome)
     loop._start_it = 1
-    loop._course_fp = None  # _setup 被替身跳过，手动补齐读点
+    loop.course_fp = None  # _setup 被替身跳过，手动补齐读点
     loop._corpus_fp = None
     loop._collect_child = None
 

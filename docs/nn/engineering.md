@@ -38,6 +38,31 @@
 >
 
 
+## §499 P0-8 第七十五刀：loop 五槽的公开写面（setter）与测试侧公开名（2026-12-01）
+
+目标是把 `TrainingLoop` 的 `jsonl_path` / `traj_root` / `traj_dir` / `course_fp` / `leg_abort`
+五个公开读面的测试直写清零。第一版直接删 property、存储改同名——撞上三张架构守卫
+（`test_host_reads_are_live_properties_not_copies` / `test_collaborator_host_surface_is_declared`
+/ `test_slot_writer_is_unique`）：读面必须是 **property**（`__init__` 不拷贝，每轮重指）。
+最终形状：
+
+- `loop_core` 保留五个 property 与私有存储，**只加同名 setter**（写面给续跑种子/用例；
+  `traj_dir`/`traj_root`/`jsonl_path` 走 `Path(...)`，`course_fp` 保持 `str | None` 归一）。
+- 测试/e2e 里改成公开**属性访问**（读走 property，写走 setter）；只改 AST 的 `Attribute`
+  节点，不动字符串/注释——契约表里的 `"_course_fp"` / `"leg_abort"` 字面量必须原样（第一版
+  文本级改名把 `WRITE_OWNED_SLOTS` 改错，守卫当场报 `set()`）。
+- 测试替身自己的别名 property（`_Stub` / `_FlakyLoop` / `GuardHost` / 两个 remote 替身，共
+  10 个）删掉改普通公开属性；`GuardHost.jsonl_path` 注解改 `Path`（`SweepHost` 协议要求）。
+- 守卫随之对齐语义：`test_slot_writer_is_unique` 接受「同名 setter + `land_run_paths`」两个
+  写手（新增 `_setters()` 识别 `@x.setter`）；`TrainingGuards.guard_state` 读公开 `leg_abort`；
+  `warn_once_on_legacy_txt` 的宿主读面改 `traj_root`；`_revive_hygiene` 清公开 `leg_abort`
+  （真 loop 走 setter，替身走普通属性）。
+
+读数：G21 私有赋值 **283/86 → 226/80**（guard_fixtures 8→4、remote_failure 13→7、
+loop_round 10→7、baseline_eval 11→9）；G5 私有断言 **127/45 → 126/45**；monkeypatch
+**2,076/266**、私有 import **44/35** 不变。聚焦 **82 passed**，ruff / mypy、完整 Python
+门禁绿（7423 passed / 5 skipped）。
+
 ## §498 P0-8 第七十四刀：`BulkScheduler` 唤醒原语与 `GuardHost` 公开属性存储名（2026-12-01）
 
 - **`BulkScheduler`**：`_released` → **`released`**、`_p1_waiting` → **`p1_waiting`**。前者是调度器的

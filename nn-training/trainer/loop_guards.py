@@ -42,7 +42,7 @@ class TrainingGuards:
         """这一层的公开读数（用例 / 诊断共用；不改变任何判决与停机语义）。"""
         return GuardStateView(
             cloud_halted=bool(getattr(self, "_cloud_halted", False)),
-            leg_abort=bool(getattr(self, "_leg_abort", False)),
+            leg_abort=bool(getattr(self, "leg_abort", False)),
             soft_remediate_count=int(getattr(self, "_soft_remediate_count", 0) or 0),
         )
 
@@ -103,7 +103,7 @@ class TrainingGuards:
         顺带把「本课实际生效了什么」写回执（`tmp/gate-halt.applied.json`，仅变化时写）——
         控制台的「实际生效」栏只能靠它：意图文件回答不了「训练真读到了吗」。
         """
-        warn = gate_halt.warn_once_on_legacy_txt(getattr(self, "_traj_root", None))
+        warn = gate_halt.warn_once_on_legacy_txt(getattr(self, "traj_root", None))
         if warn:
             log(warn)
         r = gate_halt.resolve(getattr(self.args, "gate_halt_mode", None))

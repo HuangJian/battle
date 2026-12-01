@@ -352,8 +352,8 @@ def _args_and_loop(tmp_path: Path, hub_url: str, weights: Path) -> tuple[Trainin
     # `it` 是必填（2026-11-30，plan/intent-replay-corpus §5/P2）：轮边界还要往账本写切换锚，
     # 没有轮号就记不了「哪一轮起换的形态」。
     loop._resolve_corpus_fmt("node", IT)
-    loop._jsonl_path = traj / "training_log.jsonl"
-    loop._traj_dir = traj / f"it{IT}"
+    loop.jsonl_path = traj / "training_log.jsonl"
+    loop.traj_dir = traj / f"it{IT}"
     return loop, traj, Path(args.backup_dir)
 
 

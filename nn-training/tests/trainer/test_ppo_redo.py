@@ -63,10 +63,10 @@ class _Rig:
     def __init__(self, traj_root: Path) -> None:
         self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._leg_abort = False
+        self.step.leg_abort = False
         self.step.remote_fail = RemoteFailPolicy(self.step)
-        self.step._traj_root = traj_root  # 课程级目录：意图文件就住这里（不是 it<N>/）
-        self.step._jsonl_path = traj_root / "training_log.jsonl"
+        self.step.traj_root = traj_root  # 课程级目录：意图文件就住这里（不是 it<N>/）
+        self.step.jsonl_path = traj_root / "training_log.jsonl"
         self.step.remote_drive = RemoteDrive(self.step)
         self.calls: list[str] = []
         self.cancelled: list[str] = []
