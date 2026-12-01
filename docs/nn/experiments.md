@@ -24,6 +24,13 @@
 seeds 0-3 rotate），309–330k samples；`ppo_option_low` 4 epoch × 323 chunk（mb=1024）。
 奖励走 wire-diet `fmt=reward`（hub 按课程公式算、worker 校验血缘后直读）。
 
+**it1 结果（2026-12-01 13:10）**：job `3a8574d2…` 由远端 GPU worker **aistudio-c** 认领，
+104s 完成（330185 steps / 323 chunks，kl=0.0722、entropy=0.4266），权重落到
+`tmp/hier-option-low/weights.json` 并归档 `nn-training/weights/hier-option-low/hier-option-low.it1.20261201-131056.json`。
+训练器告警 `kl=0.072 > 0.04（policy drifting fast; consider lower lr/epochs）`——进入 it2 观察。
+**用户口径（2026-12-01）**：本机无 GPU，agent 不得开本机 worker；PPO 只等远端 GPU/Paddle
+节点认领（本机 worker 只能由人在控制台启动）——已写入 AGENTS §5。
+
 **门禁**：`tests/trainer/test_rollout_dispatch_resilience.py` 增 option-low local-only 用例；
 `tests/worker/test_option_low_shard.py` 增 reward-only 装载用例；上述用例与本文件相关用例全绿。
 
