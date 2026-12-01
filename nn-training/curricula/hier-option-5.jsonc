@@ -10,6 +10,19 @@
 // 起点 = def it408（P′-4a 主臂 2100 局 47.57% vs per-tick 38.05%，LCB +5.00）。
 // 评估同口径：eval-course-ckpt + sampler 集群；700 筛查 → 2100 确认。
 // ⚠ 新实验：与 hier-option-def 分账/分轨迹，不得续跑或相加（AGENTS §15.5）。
+//
+// ── 结课报告（it600，2026-12-01）──────────────────────────────────────────
+// 700 局配对（classic35 / hard / seeds 2000000001-20，`eval-course-ckpt --no-dist`）：
+//   本课 385/700 = 55.00%；def it408 341/700 = 48.71% ⇒ **+6.29pp（McNemar p=0.014）**；
+//   对照 hier-option-5ctl 384/700 = 54.86% ⇒ **+0.14pp（p=1.00，打平）**。
+// 机制判读：entity 分支确实在学（entity_out 范数 0→1.49、q +25%、k +18%），但**没有胜率增益**；
+//   对 def 的 +6pp 是对照也有的训练量/offline 数据收益，不是 entity 的功劳。
+//   行为交换：kills +0.52/局、playerHits +0.134/局（显著）、damage +28.5/局（显著）
+//   ⇒ 更偏多杀/守环，但玩家挨打更多。
+// 训练量：600 iters（215 live×140 + 385 offline×280 ≈ 137.9k 局）；in-loop 60 个评估点
+//   `5−5ctl` 均值 −1.85pp，last10 −0.71pp，it600 双方 193/350 打平。
+// 结论：作为胜率机制**不通过/中性**；2100 未跑（700 的 95% CI 约 ±4.7pp，不能排除 <4.7pp 小收益）。
+//   若保留 entity，只能定位为守环表征候选，另开“玩家安全”假设；详见 docs/nn/experiments.md §181。
 {
   "version": 5,
   "name": "hier-option-5",
@@ -27,7 +40,7 @@
   "kickstart_decay": 0.99,
   "warmup_iters": 0,
 
-  "iters": 800,
+  "iters": 600,
   "max_hours": 48.0,
   "lr": 0.0001,
   "epochs": 4,
