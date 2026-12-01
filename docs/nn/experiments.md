@@ -7,6 +7,46 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §181 P′-5 entity vs `5ctl` it600：700 局配对 **385 vs 384（+0.14pp, p=1）**；两臂均比 def +6.3pp（2026-12-01）
+
+**口径**：两课都到 it600 并停课（`offline_result ... complete, end_it_reached`）。前半段 live
+（5：215×140 局；ctl：224×140 局），后半段 `offline_backfeed`（每 iter 280 局）⇒ 有效局数
+**137.9k vs 136.6k（差 0.9%）**，同起点（def it408 + entity_out=0）、同 PPO 预算、同
+`paired_rotate_seed=20261130`。700 局筛查 = classic35 / hard / seeds 2000000001-20，同
+`eval-course-ckpt --no-dist`，逐 (stage,seed) 配对。
+
+**700 局配对结果**
+| 对比 | 胜率 | 配对差 | McNemar |
+|---|---:|---:|---:|
+| w5 | **385/700 = 55.00%** | — | — |
+| w5ctl | **384/700 = 54.86%** | — | — |
+| w5 vs w5ctl | — | **+0.14pp** | p=1.00 |
+| w5 vs def it408（341/700=48.71%） | — | **+6.29pp** | p=0.0142 |
+| w5ctl vs def it408 | — | **+6.14pp** | p=0.0160 |
+
+- **entity 与对照打平**；两臂对 def 的 +6.1~6.3pp 几乎相同 ⇒ 600 轮的增益来自**训练量/offline
+  数据**，不是 entity 机制。700 的 95% CI 约 ±4.7pp，不能排除 <4.7pp 的真实小收益；若要
+  排除 +3pp 需 2100。
+- 机制差异（700 局均值差，w5−ctl）：kills **+0.52/局**（CI −0.01~+1.04）、
+  playerHits **+0.134/局**（CI +0.049~+0.219，显著）、playerDamageTaken **+28.5/局**
+  （CI +8.1~+48.9，显著）、threatTicks +39.9（显著）、ringIntrudedCum −0.13（不显著）。
+  ⇒ entity 更偏「多杀/守环」，但**玩家挨打更多、受威胁时间更长**；胜负互补成平局。
+- 350 局 in-loop it600 同样 193/350 vs 193/350（55.14% vs 55.14%）；ring_intr 4.17 vs 4.39、
+  ring_ttk 133.5 vs 147.3（entity 更好），phits 1.46 vs 1.26（entity 更差）。
+- 60 个 in-loop 评估点：`5−5ctl` 均值 −1.85pp（5 领先 18/60）；live 段 −2.55pp、offline 段
+  −1.67pp、last20 −1.44pp、last10 **−0.71pp** ⇒ 早期对照优势已收窄到噪声内，但未反转。
+
+**entity 分支确实在学**：it0 → it600，`entity_out` 范数 0 → **1.49**；`entity_q` 11.33→14.13
+（+25%）、`entity_k` 11.52→13.55（+18%）、`entity_embed2` +9%。所以“没学到”可以排除。
+
+**算力/运维**：live 段两课并行（20.9 / 22.0 it/h）；offline 段**串行**——ctl 23:33 切
+backfeed 并在 03:04 跑完，5 在 23:33→03:06 有 **3.5h 无 iteration 的等待**，随后 03:06→06:36
+跑完（109.7 it/h）。若要两腿全程并行，需让两边的 offline backfeed 同时就绪。
+
+**判读**：P′-5 entity 在 600 轮/700 局口径下**没有胜率增益**，只是与对照等价；若门要求
+明确正收益，应判 entity 不通过（或只作守环表征候选）。不建议为 entity 单开 2100；若要确认
+“两臂对 def 的 +6pp 训练量增益”，可跑 2100/new40。
+
 ## §180 P′-5 entity vs 并行对照 `5ctl` 中途观察（it142，2026-11-30）
 
 **口径**：两课同起点行为（entity_out=0 ⇒ it0 与 def it408 逐位一致）、同 PPO 预算、
