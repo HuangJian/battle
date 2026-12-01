@@ -29,7 +29,7 @@ def _write_shard(root: Path, *, extra_width: int = POLICY_EXTRA_DIM) -> Path:
     d = root / "rl_s0_seed0"
     d.mkdir(parents=True)
     n = N
-    arrays = {
+    arrays: dict[str, np.ndarray] = {
         "obs.npy": np.zeros((n, OBS_CHANNELS, BOARD, BOARD), dtype=np.uint8),
         "scalars.npy": np.zeros((n, SCALAR_DIM), dtype=np.float32),
         "extra.npy": np.zeros((n, extra_width), dtype=np.float32),
@@ -101,9 +101,7 @@ def test_shard_files_for_option_low_collector() -> None:
 def test_validate_result_accepts_option_low_file_set() -> None:
     manifest = {"collector": "OPTION-LOW-RL", "wver": "w1", "stage": 0, "seed": 0}
     files = {name: b"x" for name in shard_mod.OPTION_LOW_SHARD_FILES}
-    assert (
-        shard_mod.validate_result(manifest, files, "w1", {(0, 0)}, set()) is None
-    )
+    assert shard_mod.validate_result(manifest, files, "w1", {(0, 0)}, set()) is None
     missing = dict(files)
     missing.pop("a_low.npy")
     err = shard_mod.validate_result(manifest, missing, "w1", {(0, 0)}, set())

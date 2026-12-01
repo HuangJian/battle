@@ -10,18 +10,26 @@
     `metrics.npy`（[N+1,METRICS_DIM]），Φ/奖励由 `biz/reward_library.py` 现算，
     **不在装载器里重写公式**。
 
-这里只碰 numpy 与 `worker/ppo/np_core`，不 import torch/paddle（Paddle 镜像无 torch）。
+本模块同时持有 **episode 装载 / 打包 / 分块**（2026-12-01 从 `ppo/option_low.py` 搬来）：
+torch 后端（`worker/ppo/option_low.py`）与 Paddle 后端（`worker/ppo/option_low_paddle.py`）
+共用这一份，Paddle 镜像没有 torch 也不能反向 import 它。这里只碰 numpy /
+`worker/ppo/np_core` / `biz.reward_library`（奖励定义源），不 import torch/paddle。
 """
 
 from __future__ import annotations
 
+import json
+import os
+from typing import cast
+
 import numpy as np
 import numpy.typing as npt
+
+from biz.reward_library import METRICS_DIM, METRICS_VERSION, RewardFn
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
 from common.shard import METRICS_NAME
-
-from worker.ppo.np_core import discover_shards, load_shard_fields
+from worker.ppo.np_core import compute_gae, discover_shards, load_shard_fields
 
 #: 字段表：{key: (filename, dtype)}（与 TS writer 的 13 个文件一一对应）。
 OPTION_LOW_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
@@ -49,6 +57,13 @@ OPTION_LOW_SHARD_SHAPES: dict[str, tuple[int, ...]] = {
     "mask": (OPTION_LOW_ACTION_DIM,),
 }
 
+#: `inject` 打包布局：`[option_ctx(16) | extra(57) | one-hot(a_exec)(24)]`。
+#: `run_ppo` 只透传一个张量 ⇒ 这是训练侧的唯一约定（torch / paddle 同一条）。
+PACK_CTX = OPTION_LOW_CONTEXT_DIM
+PACK_EXTRA = POLICY_EXTRA_DIM
+PACK_EXEC = OPTION_LOW_ACTION_DIM
+PACK_DIM = PACK_CTX + PACK_EXTRA + PACK_EXEC
+
 
 def discover_option_low_shards(root: str) -> list[str]:
     """扫描 option-low shard 目录（obs + a_low + metrics 三者齐）。"""
@@ -60,9 +75,164 @@ def load_option_low_shard(dirpath: str) -> dict[str, npt.NDArray]:
     return load_shard_fields(dirpath, OPTION_LOW_SHARD_SPEC, OPTION_LOW_SHARD_SHAPES)
 
 
+def pack_inject(option_ctx: np.ndarray, extra: np.ndarray, a_exec: np.ndarray) -> np.ndarray:
+    """[N,16] + [N,57] + [N] → [N,97]（one-hot(a_exec) 在尾段）。"""
+    n = option_ctx.shape[0]
+    if extra.shape[0] != n or a_exec.shape[0] != n:
+        raise ValueError("pack_inject: batch 维不一致")
+    oh = np.zeros((n, OPTION_LOW_ACTION_DIM), dtype=np.float32)
+    oh[np.arange(n), np.asarray(a_exec, dtype=np.int64)] = 1.0
+    return np.concatenate([option_ctx.astype(np.float32), extra.astype(np.float32), oh], axis=1)
+
+
+def _read_manifest(dirpath: str) -> dict:
+    p = os.path.join(dirpath, "manifest.json")
+    if not os.path.exists(p):
+        return {}
+    with open(p, encoding="utf-8") as f:
+        return cast("dict", json.load(f))
+
+
+def load_episode_from_shard(
+    dirpath: str,
+    reward_fn: RewardFn,
+    *,
+    gamma: float = 0.995,
+    lam: float = 0.95,
+    it: int = 1,
+) -> dict | None:
+    """单 shard → episode（字段名固定；`inject` 是本模块的打包槽）。"""
+    d = load_option_low_shard(dirpath)
+    n = int(d["obs"].shape[0])
+    if n == 0:
+        return None
+    manifest = _read_manifest(dirpath)
+    mver = manifest.get("metrics_version")
+    if mver is not None and int(mver) != METRICS_VERSION:
+        raise ValueError(
+            f"{dirpath}: metrics_version={mver} != {METRICS_VERSION}"
+            "——导出器与训练侧不同源（禁止静默错读）"
+        )
+    metrics = np.asarray(d["metrics"], dtype=np.float64)
+    if metrics.shape != (n + 1, METRICS_DIM):
+        raise ValueError(
+            f"{dirpath}: metrics 形状 {metrics.shape} != ({n + 1},{METRICS_DIM})"
+            "（每 tick 一行 + 终局行）"
+        )
+    outcome = str(manifest.get("outcome") or "timeout")
+    reward = reward_fn(metrics, outcome, 0.0, it)
+    adv, ret = compute_gae(reward, d["value"], d["done"], gamma, lam, d["dt"])
+    lp_low = np.log(np.maximum(np.asarray(d["mu_old"], np.float64), 1e-12)).astype(np.float32)
+    return {
+        "obs": d["obs"],
+        "scalars": d["scalars"],
+        "inject": pack_inject(d["option_ctx"], d["extra"], d["a_exec"]),
+        "a_low": d["a_low"],
+        "lp_low": lp_low,
+        "mask": d["mask"],
+        "value": d["value"],
+        "adv": adv.astype(np.float32),
+        "ret": ret.astype(np.float32),
+        "_meta": {
+            "stage": manifest.get("stage"),
+            "seed": manifest.get("seed"),
+            "outcome": outcome,
+            "n": n,
+            "reward_mean": float(np.mean(reward)),
+            "mu_old_mean": float(np.mean(d["mu_old"])),
+            "low_eq_exec": float(np.mean(np.asarray(d["a_low"]) == np.asarray(d["a_exec"]))),
+        },
+    }
+
+
+def load_episodes_option_low(
+    data_root: str,
+    reward_fn: RewardFn,
+    *,
+    gamma: float = 0.995,
+    lam: float = 0.95,
+    normalize_ret: bool = True,
+    normalize_adv: bool = True,
+    it: int = 1,
+) -> tuple[list[dict], dict]:
+    """全盘装载 + 全局归一（adv 必归；ret 按 `normalize_ret`）。返回 (episodes, meta)。"""
+    shards = discover_option_low_shards(data_root)
+    if not shards:
+        raise SystemExit(f"[ppo_option_low] no option-low shards under {data_root}")
+    episodes: list[dict] = []
+    metas: list[dict] = []
+    for sd in shards:
+        ep = load_episode_from_shard(sd, reward_fn, gamma=gamma, lam=lam, it=it)
+        if ep is None:
+            continue
+        metas.append(ep.pop("_meta"))
+        episodes.append(ep)
+    if not episodes:
+        raise SystemExit(f"[ppo_option_low] all shards under {data_root} are empty")
+    if normalize_adv:
+        all_adv = np.concatenate([e["adv"] for e in episodes])
+        mean, std = float(all_adv.mean()), float(all_adv.std()) + 1e-8
+        for e in episodes:
+            e["adv"] = (e["adv"] - mean) / std
+    if normalize_ret:
+        all_ret = np.concatenate([e["ret"] for e in episodes])
+        mean, std = float(all_ret.mean()), float(all_ret.std()) + 1e-8
+        for e in episodes:
+            e["ret"] = (e["ret"] - mean) / std
+    meta = {
+        "games": len(episodes),
+        "samples": int(sum(m["n"] for m in metas)),
+        "reward_mean": float(np.mean([m["reward_mean"] for m in metas])),
+        "mu_old_mean": float(np.mean([m["mu_old_mean"] for m in metas])),
+        "low_eq_exec": float(np.mean([m["low_eq_exec"] for m in metas])),
+        "outcomes": _count([m["outcome"] for m in metas]),
+    }
+    return episodes, meta
+
+
+def _count(xs: list[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for x in xs:
+        out[x] = out.get(x, 0) + 1
+    return out
+
+
+def chunks_from_episodes(
+    episodes: list[dict],
+    mb: int,
+    seed: int = 7,
+    rng: np.random.Generator | None = None,
+) -> list[dict]:
+    """按全局随机置换切成 mb 大小的 minibatch（末块可小）。
+
+    `rng` 给定时优先（远端两核传显式随机流 `PPORng.chunk`，§P1-7）；否则按 `seed`
+    现造 —— 工具/机内 pilot 的调用面保持不变。
+    """
+    if mb <= 0:
+        raise ValueError(f"mb must be > 0: {mb}")
+    keys = tuple(episodes[0].keys())
+    data = {k: np.concatenate([e[k] for e in episodes]) for k in keys}
+    n = int(data["obs"].shape[0])
+    gen = rng if rng is not None else np.random.default_rng(seed)
+    perm = gen.permutation(n)
+    chunks: list[dict] = []
+    for start in range(0, n, mb):
+        idx = perm[start : start + mb]
+        chunks.append({k: data[k][idx] for k in keys})
+    return chunks
+
+
 __all__ = [
     "OPTION_LOW_SHARD_SHAPES",
     "OPTION_LOW_SHARD_SPEC",
+    "PACK_CTX",
+    "PACK_DIM",
+    "PACK_EXEC",
+    "PACK_EXTRA",
+    "chunks_from_episodes",
     "discover_option_low_shards",
+    "load_episode_from_shard",
+    "load_episodes_option_low",
     "load_option_low_shard",
+    "pack_inject",
 ]

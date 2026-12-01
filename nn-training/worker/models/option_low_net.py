@@ -26,9 +26,9 @@ import torch.nn as nn
 if _ilu.find_spec("common") is None:
     _sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from common.log import log
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
-
 from worker.data.weights_io import load_weights_json, save_weights_json, tensor_to_b64
 from worker.models.arch_meta import NetSpec, read_arch_spec
 from worker.models.student import StudentNet
@@ -50,19 +50,6 @@ class OptionLowNet(StudentNet):
         nn.init.kaiming_uniform_(self.low_value_head.weight, nonlinearity="relu")
         nn.init.zeros_(self.low_value_head.bias)
 
-    def _policy_features(
-        self,
-        obs: torch.Tensor,
-        scalars: torch.Tensor,
-        extra: torch.Tensor | None,
-    ) -> torch.Tensor:
-        if self.spatial_tower:
-            buf = self._spatial(obs)
-            h = self.features(obs, scalars, buf)
-            return self.policy_features(obs, scalars, extra, hidden=h, buf=buf)
-        h = self.features(obs, scalars)
-        return self.policy_features(obs, scalars, extra, hidden=h)
-
     def forward_option_low(
         self,
         obs: torch.Tensor,
@@ -74,7 +61,13 @@ class OptionLowNet(StudentNet):
             raise ValueError(
                 f"OptionLowNet: context={(tuple(context.shape))} 末维必须 {self.context_dim}"
             )
-        pf = self._policy_features(obs, scalars, extra)
+        if self.spatial_tower:
+            buf = self._spatial(obs)
+            h = self.features(obs, scalars, buf)
+            pf = self.policy_features(obs, scalars, extra, hidden=h, buf=buf)
+        else:
+            h = self.features(obs, scalars)
+            pf = self.policy_features(obs, scalars, extra, hidden=h)
         z = torch.cat([pf, context.float()], dim=1)
         return self.low_head(z), self.low_value_head(z)
 
@@ -204,7 +197,7 @@ def _golden(path: str, h: int, d: int, seed: int) -> None:
     }
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(out), encoding="utf-8")
-    print(f"wrote {path} ({len(params)} params, {os.path.getsize(path)} bytes)")
+    log(f"wrote {path} ({len(params)} params, {os.path.getsize(path)} bytes)")
 
 
 def main() -> None:
@@ -220,7 +213,7 @@ def main() -> None:
         _golden(args.golden, args.h, args.d, args.seed)
         return
     if args.warmstart_from and args.out:
-        print(json.dumps(warmstart_from_student(args.warmstart_from, args.out), ensure_ascii=False))
+        log(json.dumps(warmstart_from_student(args.warmstart_from, args.out), ensure_ascii=False))
         return
     raise SystemExit("need --golden OUT or --warmstart-from SRC --out DST")
 

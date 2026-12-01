@@ -643,7 +643,12 @@ ROOT = Path(__file__).resolve().parents[1]
 #:   （`_boom` 禁止下载仍通过、`dl_sec == 0.0`、坏缓存被新字节覆盖），文本只剩「有没有响」。
 #:   同一刀把 P′-5 entity tokens 提交（c4b189b7）留下的 2 条口径 C 误报（`"x" not in dict`）
 #:   改成 `set(d).isdisjoint({...})`，所以本次净增就是这 2 条（1545 → 1547）。
-BASELINE_FORM = 1547
+#: 2026-12-01 抬到 **1552**（+5，实测）：P′-4c option-low 接入远端 PPO 的两处
+#:   **产物/命令契约**判据：`test_remote_iter.py` 的 `ROLLOUT_SCRIPTS` 白名单元组多一项
+#:   （远端 `kind=iter` 唯一允许的导出器集合）；`test_rl_cmd.py` 的 option-low rollout
+#:   命令必须拼齐 `--option-weights`/`--target-mode`/`--replan`（缺一层权重 = 静默采错层，
+#:   没有运行期出口——命令拼错只会让 rollout 少一层策略）。两条都是 argv 形状断言。
+BASELINE_FORM = 1552
 BASELINE_SRC = 1278
 
 

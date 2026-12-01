@@ -13,7 +13,9 @@ minibatch → `worker.ppo.loop.run_ppo`。三处不同：
      `[option_ctx(16) | extra(57) | one-hot(a_exec)(24)]` 拼成 97 维 inject，
      前向闭包再拆开。字段名 `inject` 只是运输槽，内容由本模块定义。
 
-不 import paddle；P3 pilot 是 torch-only（Paddle 双生留给远端训练核接线时再做）。
+框架无关的 shard 装载 / `inject` 打包 / 分块住在 `worker/ppo/option_low_shard.py`
+（torch / Paddle 双生共用同一份；Paddle 镜像没有 torch，不能反向 import 本模块）。
+本文件只保留 torch 专属的混合 logp 与前向。
 """
 
 from __future__ import annotations
@@ -26,25 +28,27 @@ if _ilu.find_spec("common") is None:  # 直接跑脚本时补仓库根
 
     _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent.parent))
 
-import json
-import os
+from collections.abc import Callable
+from dataclasses import dataclass
 
-import numpy as np
 import torch
 import torch.nn.functional as F
-from biz.reward_library import METRICS_DIM, METRICS_VERSION, RewardFn
-from common.option_low import (
-    EXEC_PRIOR_EPS,
-    OPTION_LOW_ACTION_DIM,
-    OPTION_LOW_CONTEXT_DIM,
-)
-from common.schema import POLICY_EXTRA_DIM
 
-from worker.models.arch_meta import NetSpec, read_arch_spec
+from common.option_low import EXEC_PRIOR_EPS, OPTION_LOW_ACTION_DIM
 from worker.models.option_low_net import OptionLowNet, load_option_low_weights
+from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（stream.py 用）
 from worker.ppo.loop import HeadSpec, LossTerms, PPOSpec, run_ppo
-from worker.ppo.np_core import compute_gae
-from worker.ppo.option_low_shard import discover_option_low_shards, load_option_low_shard
+from worker.ppo.np_core import chunk_episodes as chunk_episodes  # RolloutBackend 契约
+from worker.ppo.option_low_shard import (
+    PACK_CTX,
+    PACK_EXTRA,
+    chunks_from_episodes,
+    load_episodes_option_low,
+    pack_inject,
+)
+from worker.ppo.option_low_shard import (
+    load_episode_from_shard as _shard_load_episode,
+)
 from worker.ppo.rng import PPORng
 
 # ---- 超参（与 intent 同源；α 由调用方显式给，首版固定 0.5） ----
@@ -55,12 +59,6 @@ VF_COEF = 1.0
 ENT_COEF = 0.08
 MAX_GRAD_NORM = 1.0
 TARGET_KL = 0.02
-
-#: `inject` 打包布局（= run_ppo 运输槽的唯一约定）。
-PACK_CTX = OPTION_LOW_CONTEXT_DIM
-PACK_EXTRA = POLICY_EXTRA_DIM
-PACK_EXEC = OPTION_LOW_ACTION_DIM
-PACK_DIM = PACK_CTX + PACK_EXTRA + PACK_EXEC
 
 
 def mixture_logp_torch(
@@ -100,201 +98,130 @@ def forward_mixture(
     return mixture_logp_torch(logits, exec_oh, alpha), None, value
 
 
-def pack_inject(option_ctx: np.ndarray, extra: np.ndarray, a_exec: np.ndarray) -> np.ndarray:
-    """[N,16] + [N,57] + [N] → [N,97]（one-hot(a_exec) 在尾段）。"""
-    n = option_ctx.shape[0]
-    if extra.shape[0] != n or a_exec.shape[0] != n:
-        raise ValueError("pack_inject: batch 维不一致")
-    oh = np.zeros((n, OPTION_LOW_ACTION_DIM), dtype=np.float32)
-    oh[np.arange(n), np.asarray(a_exec, dtype=np.int64)] = 1.0
-    return np.concatenate(
-        [option_ctx.astype(np.float32), extra.astype(np.float32), oh], axis=1
-    )
-
-
 def build_rl_net(weights_path: str) -> OptionLowNet:
     """按权重 arch 构建并严格装载（kind 门在 `load_option_low_weights`）。"""
-    spec: NetSpec = read_arch_spec(weights_path)
+    from worker.models.arch_meta import read_arch_spec
+
+    spec = read_arch_spec(weights_path)
     model = OptionLowNet(spec)
     load_option_low_weights(model, weights_path)
     return model
 
 
-def _read_manifest(dirpath: str) -> dict:
-    p = os.path.join(dirpath, "manifest.json")
-    if not os.path.exists(p):
-        return {}
-    with open(p, encoding="utf-8") as f:
-        return json.load(f)
+@dataclass(frozen=True, kw_only=True)
+class OptionLowTrainSpec:
+    """一次 torch option-low PPO update 的全部输入（1 个对象；参数面 >7 的收口）。"""
+
+    model: OptionLowNet
+    opt: torch.optim.Optimizer
+    chunks: list[dict]
+    epochs: int
+    alpha: float = 0.5
+    device: torch.device | str = "cpu"
+    seed: int = 7
+    target_kl: float = TARGET_KL
+    ent_coef: float = ENT_COEF
+    vf_coef: float = VF_COEF
+    clip_eps: float = CLIP_EPS
+    max_grad_norm: float = MAX_GRAD_NORM
+    value_warmup_epochs: int = 0
+    ckpt_path: str | None = None
+    on_epoch_done: Callable[[int, object], None] | None = None
+    rng: PPORng | None = None
 
 
-def load_episode_from_shard(
-    dirpath: str,
-    reward_fn: RewardFn,
-    *,
-    gamma: float = GAMMA,
-    lam: float = LAM,
-    it: int = 1,
-) -> dict | None:
-    """单 shard → episode（字段名固定；`inject` 是本模块的打包槽）。"""
-    d = load_option_low_shard(dirpath)
-    n = int(d["obs"].shape[0])
-    if n == 0:
-        return None
-    manifest = _read_manifest(dirpath)
-    mver = manifest.get("metrics_version")
-    if mver is not None and int(mver) != METRICS_VERSION:
-        raise ValueError(
-            f"{dirpath}: metrics_version={mver} != {METRICS_VERSION}"
-            "——导出器与训练侧不同源（禁止静默错读）"
-        )
-    metrics = np.asarray(d["metrics"], dtype=np.float64)
-    if metrics.shape != (n + 1, METRICS_DIM):
-        raise ValueError(
-            f"{dirpath}: metrics 形状 {metrics.shape} != ({n + 1},{METRICS_DIM})"
-            "（每 tick 一行 + 终局行）"
-        )
-    outcome = str(manifest.get("outcome") or "timeout")
-    reward = reward_fn(metrics, outcome, 0.0, it)
-    adv, ret = compute_gae(reward, d["value"], d["done"], gamma, lam, d["dt"])
-    lp_low = np.log(np.maximum(np.asarray(d["mu_old"], np.float64), 1e-12)).astype(np.float32)
-    return {
-        "obs": d["obs"],
-        "scalars": d["scalars"],
-        "inject": pack_inject(d["option_ctx"], d["extra"], d["a_exec"]),
-        "a_low": d["a_low"],
-        "lp_low": lp_low,
-        "mask": d["mask"],
-        "value": d["value"],
-        "adv": adv.astype(np.float32),
-        "ret": ret.astype(np.float32),
-        "_meta": {
-            "stage": manifest.get("stage"),
-            "seed": manifest.get("seed"),
-            "outcome": outcome,
-            "n": n,
-            "reward_mean": float(np.mean(reward)),
-            "mu_old_mean": float(np.mean(d["mu_old"])),
-            "low_eq_exec": float(np.mean(np.asarray(d["a_low"]) == np.asarray(d["a_exec"]))),
-        },
-    }
-
-
-def load_episodes_option_low(
-    data_root: str,
-    reward_fn: RewardFn,
-    *,
-    gamma: float = GAMMA,
-    lam: float = LAM,
-    normalize_ret: bool = True,
-    normalize_adv: bool = True,
-    it: int = 1,
-) -> tuple[list[dict], dict]:
-    """全盘装载 + 全局归一（adv 必归；ret 按 `normalize_ret`）。返回 (episodes, meta)。"""
-    shards = discover_option_low_shards(data_root)
-    if not shards:
-        raise SystemExit(f"[ppo_option_low] no option-low shards under {data_root}")
-    episodes: list[dict] = []
-    metas: list[dict] = []
-    for sd in shards:
-        ep = load_episode_from_shard(sd, reward_fn, gamma=gamma, lam=lam, it=it)
-        if ep is None:
-            continue
-        metas.append(ep.pop("_meta"))
-        episodes.append(ep)
-    if not episodes:
-        raise SystemExit(f"[ppo_option_low] all shards under {data_root} are empty")
-    if normalize_adv:
-        all_adv = np.concatenate([e["adv"] for e in episodes])
-        mean, std = float(all_adv.mean()), float(all_adv.std()) + 1e-8
-        for e in episodes:
-            e["adv"] = (e["adv"] - mean) / std
-    if normalize_ret:
-        all_ret = np.concatenate([e["ret"] for e in episodes])
-        mean, std = float(all_ret.mean()), float(all_ret.std()) + 1e-8
-        for e in episodes:
-            e["ret"] = (e["ret"] - mean) / std
-    meta = {
-        "games": len(episodes),
-        "samples": int(sum(m["n"] for m in metas)),
-        "reward_mean": float(np.mean([m["reward_mean"] for m in metas])),
-        "mu_old_mean": float(np.mean([m["mu_old_mean"] for m in metas])),
-        "low_eq_exec": float(np.mean([m["low_eq_exec"] for m in metas])),
-        "outcomes": _count([m["outcome"] for m in metas]),
-    }
-    return episodes, meta
-
-
-def _count(xs: list[str]) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for x in xs:
-        out[x] = out.get(x, 0) + 1
-    return out
-
-
-def chunks_from_episodes(episodes: list[dict], mb: int, seed: int = 7) -> list[dict]:
-    """按全局随机置换切成 mb 大小的 minibatch（末块可小）。"""
-    if mb <= 0:
-        raise ValueError(f"mb must be > 0: {mb}")
-    keys = tuple(episodes[0].keys())
-    data = {k: np.concatenate([e[k] for e in episodes]) for k in keys}
-    n = int(data["obs"].shape[0])
-    perm = np.random.default_rng(seed).permutation(n)
-    chunks: list[dict] = []
-    for start in range(0, n, mb):
-        idx = perm[start : start + mb]
-        chunks.append({k: data[k][idx] for k in keys})
-    return chunks
-
-
-def update_option_low(
-    model: OptionLowNet,
-    opt: torch.optim.Optimizer,
-    chunks: list[dict],
-    *,
-    alpha: float,
-    epochs: int,
-    device: torch.device | str = "cpu",
-    seed: int = 7,
-    target_kl: float = TARGET_KL,
-    ent_coef: float = ENT_COEF,
-    vf_coef: float = VF_COEF,
-    clip_eps: float = CLIP_EPS,
-    max_grad_norm: float = MAX_GRAD_NORM,
-) -> dict:
+def update_option_low(spec: OptionLowTrainSpec) -> dict:
     """一次 PPO update（复用 `worker.ppo.loop.run_ppo`；前向 = 混合物 log μ）。"""
-    spec = PPOSpec(
-        model=model,
-        opt=opt,
-        chunks=chunks,
-        epochs=epochs,
-        device=device,
+    ppo = PPOSpec(
+        model=spec.model,
+        opt=spec.opt,
+        chunks=spec.chunks,
+        epochs=spec.epochs,
+        device=spec.device,
         head=HeadSpec(tag="ppo_option_low", a_key="a_low", lp_key="lp_low", mask_key="mask"),
         terms=LossTerms(
             forward=lambda m, obs, sc, inj, mask: forward_mixture(
-                m, obs, sc, inj, mask, alpha=alpha
+                m, obs, sc, inj, mask, alpha=spec.alpha
             ),
-            ent_coef=ent_coef,
-            vf_coef=vf_coef,
-            clip_eps=clip_eps,
-            max_grad_norm=max_grad_norm,
+            ent_coef=spec.ent_coef,
+            vf_coef=spec.vf_coef,
+            clip_eps=spec.clip_eps,
+            max_grad_norm=spec.max_grad_norm,
         ),
-        target_kl=target_kl,
-        seed=seed,
-        rng=PPORng.from_seed(seed),
+        target_kl=spec.target_kl,
+        seed=spec.seed,
+        value_warmup_epochs=spec.value_warmup_epochs,
+        ckpt_path=spec.ckpt_path,
+        on_epoch_done=spec.on_epoch_done,
+        rng=spec.rng if spec.rng is not None else PPORng.from_seed(spec.seed),
     )
-    return run_ppo(spec)
+    return run_ppo(ppo)
+
+
+def load_episode_from_shard(dirpath: str, gamma: float = GAMMA, lam: float = LAM) -> dict | None:
+    """`RolloutBackend.load_episode_from_shard(shard, gamma, lam)` 的流式调用面。
+
+    奖励从加载期 holder 取课程 reward_fn（shard 只有 metrics.npy）；没有就响亮失败。
+    """
+    from biz.reward_context import current as reward_ctx
+
+    reward_fn = reward_ctx().reward_fn
+    if reward_fn is None:
+        raise ValueError(
+            "option-low.load_episode_from_shard: 没有 reward_fn（reward_context 未设）——"
+            "shard 只落 metrics.npy，必须在课程上下文里装载"
+        )
+    return _shard_load_episode(dirpath, reward_fn, gamma=gamma, lam=lam)
+
+
+def update(model, opt, chunks, epochs, device, **update_kwargs) -> dict:
+    """backend 端口：5 位置 + option-low 私有旋钮关键字（远端 torch 核走这里）。"""
+    update_kwargs.setdefault("alpha", 0.5)
+    return update_option_low(
+        OptionLowTrainSpec(
+            model=model, opt=opt, chunks=chunks, epochs=epochs, device=device, **update_kwargs
+        )
+    )
+
+
+def load_episodes(
+    data_root: str,
+    gamma: float = GAMMA,
+    lam: float = LAM,
+    **kwargs,
+) -> list[dict]:
+    """`RolloutBackend.load_episodes(data_root, gamma, lam)` 的流式调用面。
+
+    奖励不在 shard 里（只有 metrics.npy）⇒ 从加载期 holder 取课程 reward_fn。
+    `trainer/stream.py` 的本地流式腿在课程上下文里调用，holder 一定有值；没有就
+    响亮失败（不静默用 0 奖励训一条废轨迹）。
+    """
+    from biz.reward_context import current as reward_ctx
+
+    reward_fn = reward_ctx().reward_fn
+    if reward_fn is None:
+        raise ValueError(
+            "option-low.load_episodes: 没有 reward_fn（reward_context 未设）——"
+            "shard 只落 metrics.npy，必须在课程上下文里装载"
+        )
+    episodes, _meta = load_episodes_option_low(data_root, reward_fn, gamma=gamma, lam=lam, **kwargs)
+    return episodes
 
 
 __all__ = [
     "CLIP_EPS",
     "ENT_COEF",
+    "OptionLowTrainSpec",
+    "_ppo_load",
     "build_rl_net",
+    "chunk_episodes",
     "chunks_from_episodes",
     "forward_mixture",
     "load_episode_from_shard",
+    "load_episodes",
     "load_episodes_option_low",
     "mixture_logp_torch",
     "pack_inject",
+    "update",
     "update_option_low",
 ]

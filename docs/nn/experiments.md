@@ -7,6 +7,40 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §185 P′-4c G3 训练链接线：option-low 进远端 Paddle PPO（2026-12-01）
+
+**目标**：把 `mode=option-low` 从「P3 本机一次性 pilot」升级为常驻/远端训练链——控制台开课
+→ `export-option-low-rollout.ts` 产 per-tick shard → hub 发布 PPO job → 远端 worker
+（torch 或 Paddle 双生）更新低层 head → 产物回到 `tmp/hier-option-low-g3/weights.json`。
+
+**核心改动**
+
+| 面 | 落点 |
+|---|---|
+| 数据装载（框架无关） | `worker/ppo/option_low_shard.py`：`pack_inject` / `load_episode_from_shard` / `load_episodes_option_low` / `chunks_from_episodes`（从 torch 模块搬来，torch/paddle 共用） |
+| Paddle 双生 | `worker/ppo/option_low_paddle.py`：混合 log μ（与 torch 同式）+ `ppo_update_option_low`（复用 `engine_paddle` 的 Backend 钩子） |
+| 训练核分派 | `remote/train_common.py`：`OptionLowApi` 注入端口、`load_ppo_data` option-low 分支（奖励从 `reward_context` 取课程公式）、`torch/paddle_option_low_update`；`remote/train_core.py` 两核各一行调用 |
+| 红线 | `common/manifest.py` / `remote/job_shell.py` / `worker/config.py` 放行 option-low；`worker/modes.py` 注册后端与 `option_low_rollout` flag |
+| 发布面 | `ROLLOUT_SCRIPTS` 加导出器；`build_rollout_cmd` 的 option-low 分支（`--option-weights` + `--weights` 两层）；课程键 `option_weights` |
+| 课程 | `hier-option-low.jsonc`：正式预算（iters=0 / 48h / seed_rotate=2 / eval_every=0）、`option_weights` 指向上层 `hier-option-def it408` |
+
+**口径**
+- **奖励**：shard 只落 `metrics.npy`（每 tick 一行 + 终局行），Φ/奖励由课程公式在装载期现算；
+  没有 `reward_fn` 就响亮拒收（不静默用 0 奖励训废轨迹）。
+- **α**：首版固定 0.5（torch/paddle 同一常量；`OptionLowUpdateSpec.alpha` 是第二段实验入口）。
+- **D14**：导出器暂未写 `corpus_fp` ⇒ 装载校验回退 `course_fp` 逐字比对（与 legacy shard 同规）。
+  若后续要语料语义血缘，给导出器补 `--corpus-fp` 即可（不阻塞 G3）。
+- **eval**：课程 `eval_every: 0`；G3 的干净门是 `tools/sim/eval-option-low-gate.ts` 的 700 局配对。
+
+**门禁**：nn-training `tests/worker` **1939 通过 / 3 POSIX skip**；`tests/{remote,biz,common,trainer}`
+**4077 通过 / 1 skip**；`bun run check` 绿；`remote/train_core.py` 回到 <1000 LOC（option-low 段
+抽进 `train_common`）。
+
+**未做（G3 判决本身）**：700 局配对需先有训练后的权重；链路 smoke 只验证「能装、能跑、KL/entropy
+正常」。训练读数与 G3 结论另开条目。
+
+---
+
 ## §184 P′-4c P4 后续：玩家「拒转不开火」落地 —— legacy 执行器 341→388（+6.71pp），God-AI freeze 不变（2026-12-01）
 
 **改动**：`SimulationCombat.tryFire` 在 `applyTurnCooldown` **拒绝**且 `tank.isPlayer` 时直接
@@ -103,7 +137,7 @@ RNG 种子、同 stage 解码。门禁强制 `NN_NATIVE=0`（两臂同后端：w
   ratio/entropy/KL 全部落在 μ 上。奖励与 per-tick 同规（shard 只落 `metrics.npy`，
   课程公式 `RewardFn` 现算 Φ 后差分），本模块不重写奖励。
 - 课程 `curricula/hier-option-low.jsonc`（mode=`option-low`，`enabled=False`）+ 一次性腿
-  `trainer/run_option_low_pilot.py`（采集 → 装载 → GAE → PPO → 报告/权重）。
+  `worker/scripts/run_option_low_pilot.py`（采集 → 装载 → GAE → PPO → 报告/权重）。
   `run_rl.py` 对 mode=option-low **响亮拒启**（远端 PPO/eval 未接线）。
 - 奖励 = **g9-def 核心 10 项子集**（kill/hit/pickup/win/wallKeep/basePressure/damage/death/
   stuck/explore，系数逐字照抄）。P2 采集器没有 aim/威胁几何族，故不引 g9-def 全式；

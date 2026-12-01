@@ -13,8 +13,8 @@
 from __future__ import annotations
 
 import paddle
-from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 
+from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from worker.models.arch_meta import NetSpec, read_arch_spec
 from worker.models.student_paddle import (
     StudentNet,
@@ -46,19 +46,6 @@ class OptionLowNetPaddle(StudentNet):
             bias_attr=_zero_bias(),
         )
 
-    def _policy_features(
-        self,
-        obs: paddle.Tensor,
-        scalars: paddle.Tensor,
-        extra: paddle.Tensor | None,
-    ) -> paddle.Tensor:
-        if self.spatial_tower:
-            buf = self._spatial(obs)
-            h = self.features(obs, scalars, buf)
-            return self.policy_features(obs, scalars, extra, hidden=h, buf=buf)
-        h = self.features(obs, scalars)
-        return self.policy_features(obs, scalars, extra, hidden=h)
-
     def forward_option_low(
         self,
         obs: paddle.Tensor,
@@ -70,7 +57,13 @@ class OptionLowNetPaddle(StudentNet):
             raise ValueError(
                 f"OptionLowNetPaddle: context={tuple(context.shape)} 末维必须 {self.context_dim}"
             )
-        pf = self._policy_features(obs, scalars, extra)
+        if self.spatial_tower:
+            buf = self._spatial(obs)
+            h = self.features(obs, scalars, buf)
+            pf = self.policy_features(obs, scalars, extra, hidden=h, buf=buf)
+        else:
+            h = self.features(obs, scalars)
+            pf = self.policy_features(obs, scalars, extra, hidden=h)
         z = paddle.concat([pf, context.astype("float32")], axis=1)
         return self.low_head(z), self.low_value_head(z)
 

@@ -339,7 +339,7 @@ from remote.result_upload import (
 from remote.result_upload import (
     ResultUploader as ResultUploader,
 )
-from remote.train_common import IntentApi
+from remote.train_common import IntentApi, OptionLowApi
 from remote.train_core import TrainSpec as TrainSpec
 from remote.train_core import (
     run_training_core as run_training_core,
@@ -526,8 +526,7 @@ def _guard_code_and_device(st: JobState) -> None:
 def intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
     """intent 训练核的注入端口（P′-4a）：`train_core`(L4) 不能 import
     `worker.ppo.intent`(L4)——L4→L4 是反向边。本模块(L5)站在它上面，按 mode 装配后
-    **向下注入**；Paddle 镜像没有 torch，故只在 torch + intent 时才 import（paddle 由
-    训练核入口响亮拒收）。
+    **向下注入**；Paddle 镜像没有 torch，故只在对应 backend 时才 import 本框架的模块。
     """
     if str(manifest.get("mode", "per-tick")) != "intent":
         return None
@@ -540,6 +539,21 @@ def intent_api_for(manifest: dict, backend: str) -> IntentApi | None:
     # 模块对象对 Protocol 的结构匹配在**赋值**处 mypy 不认（函数实参处认）；
     # 运行时模块就带 `build_rl_net`，cast 只补类型。
     return cast("IntentApi", api)
+
+
+def option_low_api_for(manifest: dict, backend: str) -> OptionLowApi | None:
+    """option-low 训练核的注入端口（P′-4c，2026-12-01）：与 `intent_api_for` 同形。
+
+    torch 侧是 `worker.ppo.option_low`（P3 pilot 的同一后端），Paddle 侧是
+    `worker.ppo.option_low_paddle`（不 import torch）。
+    """
+    if str(manifest.get("mode", "per-tick")) != "option-low":
+        return None
+    import importlib
+
+    name = "worker.ppo.option_low" if backend == "torch" else "worker.ppo.option_low_paddle"
+    api = importlib.import_module(name)
+    return cast("OptionLowApi", api)
 
 
 def run_job(spec: RunJobSpec) -> dict:
@@ -612,6 +626,7 @@ def run_job(spec: RunJobSpec) -> dict:
     # 本模块（守卫钉住）；它读的模块全局都是**它自己命名空间**的（seam-free，见那边头部）。
     try:
         intent_api = intent_api_for(st.manifest, st.backend)
+        option_low_api = option_low_api_for(st.manifest, st.backend)
         train_spec = TrainSpec(
             jid=st.jid,
             job_dir=st.job_dir,
@@ -632,6 +647,7 @@ def run_job(spec: RunJobSpec) -> dict:
             backend=st.backend,
             preloaded=preloaded,
             intent_api=intent_api,
+            option_low_api=option_low_api,
             # opt-blob-diet：五源解析在壳里做完（必须早于 rollout），训练核只消费结果。
             init_w=st.init_w,
             weights_src=st.weights_src,

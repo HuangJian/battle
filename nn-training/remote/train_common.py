@@ -60,22 +60,43 @@ class IntentApi(Protocol):
     build_rl_net: Callable[[str | None], torch.nn.Module]
 
 
+class OptionLowApi(Protocol):
+    """`worker.ppo.option_low`（torch）/ `option_low_paddle`（Paddle）的注入端口。
+
+    训练核只调用这三件：建网、装载（shard → episodes）、更新。两者由
+    `remote/worker.py` 按 mode + backend 装配后向下注入（本模块 L3 不 import L4）。
+    分块走框架无关的 `worker.ppo.option_low_shard.chunks_from_episodes`（L2）。
+    """
+
+    build_rl_net: Callable[[str | None], object]
+    load_episodes_option_low: Callable[..., tuple[list[dict], dict]]
+    update: Callable[..., dict]
+
+
 def policy_mode(manifest: Mapping[str, object]) -> str:
-    """manifest.mode → 训练核分派键（per-tick / intent；goal 在入口已被拒）。"""
+    """manifest.mode → 训练核分派键（per-tick / intent / option-low；goal 在入口已被拒）。"""
     return str(manifest.get("mode", "per-tick") or "per-tick")
 
 
 def paddle_model_api(st: CoreRun) -> ModuleType:
-    """按 mode 选 Paddle 模型模块（intent twin / per-tick student）。
+    """按 mode 选 Paddle 模型模块（option-low twin / intent twin / per-tick student）。
 
-    intent 的模块经 `spec.intent_api` **注入**（`remote/worker.py` 按 backend 装配），
-    本模块不 import intent_net_paddle —— 否则 `remote.train_common`(L3) 会与
-    `worker.models.intent_net_paddle`(L3) 成同层边。
+    intent / option-low 的模块经 `spec.*_api` **注入**（`remote/worker.py` 按 backend
+    装配），本模块不 import 它们 —— 否则 `remote.train_common`(L3) 会与
+    `worker.models.*_paddle`(L3) 成同层边。
     """
-    if policy_mode(st.spec.manifest) == "intent":
+    mode = policy_mode(st.spec.manifest)
+    if mode == "intent":
         api = st.spec.intent_api
         if api is None:
             raise ProtocolError("intent 训练核缺少注入的 intent_api（远端 worker 未装配）——拒收")
+        return cast(ModuleType, api)
+    if mode == "option-low":
+        api = st.spec.option_low_api
+        if api is None:
+            raise ProtocolError(
+                "option-low 训练核缺少注入的 option_low_api（远端 worker 未装配）——拒收"
+            )
         return cast(ModuleType, api)
     import worker.models.student_paddle as student_paddle
 
@@ -108,25 +129,115 @@ def paddle_intent_update(st: CoreRun, steps_box: dict[str, int], on_epoch_done: 
     )
 
 
+def paddle_option_low_update(st: CoreRun, steps_box: dict[str, int], on_epoch_done: object) -> dict:
+    """option-low 的 Paddle 更新段（与 intent 同一形状；无 ref/kickstart 旋钮）。"""
+    api = st.spec.option_low_api
+    if api is None:
+        raise ProtocolError("option-low 训练核缺少注入的 option_low_api——拒收")
+    reject_unsupported_option_low_knobs(
+        st.spec.manifest,
+        st.demo_bank,
+        st.demo_coef,
+        float(st.spec.manifest.get("value_anchor", 0.0) or 0.0),
+    )
+    load_ppo_data(st, api)
+    manifest = st.spec.manifest
+    return cast(
+        "dict",
+        api.update(
+            st.model,
+            st.opt,
+            st.chunks,
+            st.epochs_eff,
+            str(st.device_t or st.spec.device or "cpu"),
+            rng=st.rng,
+            value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
+            on_epoch_done=on_epoch_done,
+            steps_out=steps_box,
+            param_steps=st.param_steps,
+        ),
+    )
+
+
+def torch_option_low_update(st: CoreRun, on_epoch_done: object) -> dict:
+    """option-low 的 torch 更新段（本机验证腿；远端默认走 Paddle 双生）。"""
+    api = st.spec.option_low_api
+    if api is None:
+        raise ProtocolError("option-low 训练核缺少注入的 option_low_api——拒收")
+    reject_unsupported_option_low_knobs(
+        st.spec.manifest,
+        st.demo_bank,
+        st.demo_coef,
+        float(st.spec.manifest.get("value_anchor", 0.0) or 0.0),
+    )
+    load_ppo_data(st, None)
+    manifest = st.spec.manifest
+    return cast(
+        "dict",
+        api.update(
+            st.model,
+            st.opt,
+            st.chunks,
+            st.epochs_eff,
+            st.device_t,
+            rng=st.rng,
+            value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
+            on_epoch_done=on_epoch_done,
+        ),
+    )
+
+
 def build_policy(
     manifest: Mapping[str, object],
     weights: str | Path | None,
     intent_api: IntentApi | None,
     per_tick_build: Callable[[str | None], torch.nn.Module],
+    option_low_api: OptionLowApi | None = None,
 ) -> torch.nn.Module:
     """按 mode 建 PPO 网络。
 
     per-tick = 注入的 `ppo.engine.build_ppo`（StudentNet 三头）；intent = 注入的
-    `ppo.intent.build_rl_net`（IntentNet + value 头）。两条线都是**参数注入**：本模块在
-    `train_common`(L3)，不能顶层 import `worker.ppo.intent`(L4)，否则训练核的反向边会
-    把分层图打红（tests/test_remote_dag.py）。
+    `ppo.intent.build_rl_net`（IntentNet + value 头）；option-low = 注入的
+    `ppo.option_low.build_rl_net`（OptionLowNet + 低层头）。三条线都是**参数注入**：
+    本模块在 `train_common`(L3)，不能顶层 import `worker.ppo.*`(L4)，否则训练核的
+    反向边会把分层图打红（tests/test_remote_dag.py）。
     """
     path = str(weights) if (weights is not None and Path(weights).exists()) else None
-    if policy_mode(manifest) == "intent":
+    mode = policy_mode(manifest)
+    if mode == "intent":
         if intent_api is None:
             raise ProtocolError("intent 训练核缺少注入的 intent_api（远端 worker 未装配）——拒收")
         return intent_api.build_rl_net(path)
+    if mode == "option-low":
+        if option_low_api is None:
+            raise ProtocolError(
+                "option-low 训练核缺少注入的 option_low_api（远端 worker 未装配）——拒收"
+            )
+        return cast("torch.nn.Module", option_low_api.build_rl_net(path))
     return per_tick_build(path)
+
+
+def build_policy_from_spec(manifest, weights, spec, per_tick_build):
+    """`build_policy` 的 spec 适配（两条 torch 调用点共用；避免长行/漏传新 API）。"""
+    return build_policy(manifest, weights, spec.intent_api, per_tick_build, spec.option_low_api)
+
+
+def reject_unsupported_option_low_knobs(
+    manifest: Mapping[str, object], demo_bank: object, demo_coef: float, value_anchor: float
+) -> None:
+    """option-low 训练核**不消费**的 per-tick 旋钮：响亮拒收，不静默丢。
+
+    与 intent 同形：`OptionLowUpdateSpec` 没有 demo bank / value_anchor 字段，
+    熵系数是模块常量（0.08）。
+    """
+    if demo_bank is not None or float(demo_coef) > 0:
+        raise ProtocolError("option-low 训练核不支持 demo bank（demo_bc_coef/demo_per_mb）——拒收")
+    if float(value_anchor) != 0.0:
+        raise ProtocolError("option-low 训练核不支持 value_anchor（per-tick 门控牵引）——拒收")
+    if manifest.get("ent_coef") is not None:
+        raise ProtocolError(
+            "option-low 训练核的熵系数是模块常量（0.08），不支持 manifest.ent_coef 覆盖——拒收"
+        )
 
 
 def reject_unsupported_intent_knobs(
@@ -171,6 +282,8 @@ class TrainSpec:
     #: intent 训练核的注入端口（`worker.ppo.intent` 模块对象）：远端 worker 按 mode 装配，
     #: 训练核**不** import 它（L4 → L4 会是反向边）。None = 非 intent / 未装配。
     intent_api: IntentApi | None = None
+    #: option-low 训练核的注入端口（`worker.ppo.option_low[_paddle]` 模块对象），同上一行。
+    option_low_api: OptionLowApi | None = None
     init_w: Path | None
     weights_src: str
     weights_wire_bytes: int
@@ -471,12 +584,14 @@ def load_ppo_data(st: CoreRun, engine) -> None:
     """读 shard 并分块（torch/paddle 两条核共用同一组引擎契约）。
 
     intent 走自己的 semi-MDP 装载器（`ppo.intent.load_episodes_intent`：变步长 GAE、
-    adv+ret 双归一、`inject`/`dt` 字段），与 per-tick 的 `load_ppo_episodes` 并列分派。
+    adv+ret 双归一、`inject`/`dt` 字段）；option-low 走 per-tick 的 24 联合动作装载器
+    （奖励由课程公式现算、`inject` 打包）。两者与 per-tick 的 `load_ppo_episodes` 并列分派。
     """
     spec = st.spec
     manifest = spec.manifest
     prep_b = st.prep_b
-    if str(manifest.get("mode", "per-tick") or "per-tick") == "intent":
+    mode = str(manifest.get("mode", "per-tick") or "per-tick")
+    if mode == "intent":
         api = st.spec.intent_api
         if api is None:
             raise ProtocolError("intent 训练核缺少注入的 intent_api（远端 worker 未装配）——拒收")
@@ -495,6 +610,35 @@ def load_ppo_data(st: CoreRun, engine) -> None:
             shuffle=bool(manifest["shuffle"]),
             rng=st.rng.chunk,
         )
+        return
+    if mode == "option-low":
+        api = st.spec.option_low_api
+        if api is None:
+            raise ProtocolError(
+                "option-low 训练核缺少注入的 option_low_api（远端 worker 未装配）——拒收"
+            )
+        from biz.reward_context import current as reward_ctx
+
+        reward_fn = reward_ctx().reward_fn
+        if reward_fn is None:
+            raise ProtocolError(
+                "option-low 训练核没有 reward_fn（课程快照未编译奖励）——拒收："
+                "shard 只落 metrics.npy，奖励必须由课程公式现算"
+            )
+        from worker.ppo.option_low_shard import chunks_from_episodes
+
+        episodes, _meta = api.load_episodes_option_low(
+            st.shards_root,
+            reward_fn,
+            gamma=float(manifest["gamma"]),
+            lam=float(manifest["lam"]),
+            normalize_ret=bool(manifest.get("normalize_ret", False)),
+            it=int(manifest.get("it", 1) or 1),
+        )
+        from worker.ppo.trainer import corpus_samples
+
+        st.total_steps = corpus_samples(episodes)
+        st.chunks = chunks_from_episodes(episodes, int(manifest["mb"]), rng=st.rng.chunk)
         return
     # P3（plan/replay-corpus.plan.md D6）：eager/lazy 的**唯一分派点**是
     # `load_ppo_episodes`（两条训练核共用）——这里不再各写一份是否 lazy 的判断。

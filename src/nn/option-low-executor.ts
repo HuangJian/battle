@@ -109,8 +109,7 @@ export class OptionLowExecutor implements InputLike {
       targetMode: opts.targetMode,
     })
     // α=0 不需要低层模型（G1 路径连构建都省掉）；α>0 必须给权重。
-    this.model =
-      this.alpha === 0 ? null : buildOptionLowModelFromText(opts.lowWeightsText ?? '')
+    this.model = this.alpha === 0 ? null : buildOptionLowModelFromText(opts.lowWeightsText ?? '')
     if (this.model && !this.model.hasOptionLow) {
       throw new Error('OptionLowExecutor: 低层权重不是 arch.kind=option-low')
     }
@@ -152,6 +151,21 @@ export class OptionLowExecutor implements InputLike {
 
   wasItemPressed(): false {
     return false
+  }
+
+  /** 只读输入快照（不触发 decide；诊断/录制用）。 */
+  peekInput(): {
+    dir: Direction | null
+    firing: boolean
+    holding: boolean
+    fireBefore: boolean
+  } {
+    return {
+      dir: this.moveDir,
+      firing: this.firing,
+      holding: this.holding,
+      fireBefore: this.fireBefore,
+    }
   }
 
   endFrame(): void {

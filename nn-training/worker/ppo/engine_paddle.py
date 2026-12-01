@@ -56,9 +56,7 @@ def tensored_batch(item: dict) -> dict:
     只读数组（`np.load(mmap_mode="r")` 的切片视图）先复制成可写；`gather()` 的
     fancy index 结果本就可写，这里零成本。
     """
-    return {
-        k: paddle.to_tensor(v if v.flags.writeable else np.array(v)) for k, v in item.items()
-    }
+    return {k: paddle.to_tensor(v if v.flags.writeable else np.array(v)) for k, v in item.items()}
 
 
 def _ref_logprobs(ref_model: Any, e: dict) -> tuple[paddle.Tensor, ...]:
@@ -262,6 +260,19 @@ def _zero_stats() -> dict[str, float]:
     }
 
 
+def empty_stats() -> dict[str, float | bool]:
+    """空 chunks 的统计键集（intent / option-low 两条 Paddle 头共用同一份）。"""
+    return {
+        "policy": 0.0,
+        "value": 0.0,
+        "entropy": 0.0,
+        "kl": 0.0,
+        "gnorm": 0.0,
+        "mean_ret": 0.0,
+        "early_stopped": False,
+    }
+
+
 def _paddle_backend() -> Backend:
     """Paddle 侧的算子表（与 `engine._torch_backend` 逐字段对应，钩子调用时解引用）。"""
     return Backend(
@@ -367,9 +378,7 @@ def ppo_update(spec: PaddleUpdateSpec):
     # 逐参数 step：调用方（`train_core`）已自行 restore opt 时带着初值进来；空表 = 从 ckpt 读
     # 或全 0。引擎只**原地** +1（`backend.run_step` 的 `advance_param_steps`）。
     param_steps: list[int] = spec.param_steps if spec.param_steps is not None else []
-    start_epoch, steps_done = load_ckpt(
-        model, opt, ckpt_path, ppo_rng, param_steps_out=param_steps
-    )
+    start_epoch, steps_done = load_ckpt(model, opt, ckpt_path, ppo_rng, param_steps_out=param_steps)
     st.param_steps = param_steps or None
     if start_epoch:
         log(
@@ -382,11 +391,7 @@ def ppo_update(spec: PaddleUpdateSpec):
             if lazy:
                 # 只把当前 minibatch 上卡；全量 chunks 不再有 paddle 副本。
                 e = tensored_batch(tensored.get(int(i)))
-                if (
-                    ref_model is not None
-                    and kickstart_kl > 0
-                    and st.ref_cache[int(i)] is None
-                ):
+                if ref_model is not None and kickstart_kl > 0 and st.ref_cache[int(i)] is None:
                     # lazy：chunk 首次使用时现算（ref 冻结 ⇒ 与 eager 预计算逐位相同）。
                     with paddle.no_grad():
                         st.ref_cache[int(i)] = _ref_logprobs(ref_model, e)

@@ -11888,6 +11888,17 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 把 G2 的 +7.7pp 当 head 证据；② 把 hold/turn-only 当主因（hold-null 已排除）；③ 直接改 legacy 输入规则（会影响人类/GodAI，属任务侧之外的新实验）。
 - **证明/复现**：`bun tools/sim/eval-option-low-gate.ts --alpha 0 --force-v6 1 --hold-null 1 --stages 2000-2034 --games-per-stage 20`；全文 → `docs/nn/experiments.md §183`。
 
+## §2026-12-01-p4c-remote-paddle-option-low（option-low 接入远端 Paddle PPO：注入式双生 + 共享装载器；G3 训练链打通）
+
+- **决定**：`mode=option-low` 从「本机一次性 pilot」升级为远端训练核的正式 mode。训练核按 backend 注入 `OptionLowApi`（torch=`worker.ppo.option_low`，Paddle=`worker.ppo.option_low_paddle`），只调用三件：`build_rl_net` / `load_episodes_option_low` / `update`；shard 装载与 `inject` 打包下沉到框架无关的 `worker/ppo/option_low_shard.py`（torch/paddle 共用，Paddle 镜像不 import torch）。
+- **Paddle 数学**：`mixture_logp_paddle` 与 torch/TS 同式（手写稳定 log-softmax）；`ppo_update_option_low` 的 loss/ratio/KL/entropy 与 `run_ppo` 同序；α 首版固定 0.5（`OptionLowUpdateSpec.alpha` 是第二段实验入口）。统计键集与 torch 一致（policy/value/entropy/kl/gnorm/mean_ret/early_stopped）。
+- **奖励口径**：shard 只落 `metrics.npy`（per-tick + 终局行），奖励由课程公式在装载期现算；`reward_context` 无 `reward_fn` 时响亮拒收（不静默用 0 奖励）。
+- **发布面**：`ROLLOUT_SCRIPTS` 放行 `export-option-low-rollout.ts`；`build_rollout_cmd` 的 option-low 分支强制两层权重（`--option-weights` 上层 IntentNet + `--weights` 低层 OptionLowNet），缺一层立即 `ValueError`；课程新增 `option_weights` 键（只被该 mode 读）。
+- **红线/开课**：`common/manifest.py` / `remote/job_shell.py` / `worker/config.py` 放行；`MODE_PROFILES['option-low']` 置 `paddle_supported=True, enabled=True`；课程 `hier-option-low` 正式预算 + `eval_every: 0`（G3 干净门是 700 局配对，不是 m1 stage 语料）。
+- **被否决**：① 把 torch 装载逻辑复制进 Paddle 模块（两份漂移）；② 让 `common/option_low.py` 模块级 import numpy（L0 层契约；改为函数内延迟 import）；③ 用 per-tick 默认 runner 跑 option-low（动作空间 24 联合 ≠ 三头）。
+- **门禁**：nn-training `tests/worker` 1939 通过 / 3 POSIX skip；`tests/{remote,biz,common,trainer}` 4077 通过 / 1 skip；`bun run check` 绿；`remote/train_core.py` 回到 <1000 LOC。
+- **边界**：D14 暂回退 `course_fp`（导出器未写 `corpus_fp`）；G3 的 700 局判决需训练后另测。全文 → `docs/nn/experiments.md §185`。
+
 ## §2026-12-01-player-rejected-turn-no-fire（玩家「拒转不开火」落地：legacy 执行器 +6.71pp；敌人不变；旧 replay 语义新纪元）
 
 - **决定**：`SimulationCombat.tryFire` 在 `applyTurnCooldown` 拒绝且 `tank.isPlayer` 时直接返回——玩家请求的转身被 turn cooldown 拒绝的那一拍不再把子弹沿旧朝向打出。敌人（`isPlayer=false`）保持旧行为，避免改变任务侧难度。

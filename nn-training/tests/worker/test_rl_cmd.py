@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import types
 
+import pytest
+
 from worker.cmd import RolloutCmdSpec, build_rollout_cmd
 
 
@@ -66,6 +68,26 @@ def test_no_overrides_no_flags() -> None:
     assert "--player-level" not in cmd
     assert "--lives_override" not in cmd
     assert "--player_level" not in cmd
+
+
+def test_option_low_uses_low_exporter_with_both_weights() -> None:
+    """P′-4c：option-low 需要两层权重（上层 option 策略 + 低层 head），不得只传一层。"""
+    cmd = _cmd(
+        option_low_rollout=True,
+        option_weights="nn-training/weights/opt.json",
+        intent_target="defense",
+    )
+    assert cmd[1] == "tools/sim/export-option-low-rollout.ts"
+    assert cmd[cmd.index("--weights") + 1] == "tmp/w.json"
+    assert cmd[cmd.index("--option-weights") + 1] == "nn-training/weights/opt.json"
+    assert cmd[cmd.index("--target-mode") + 1] == "defense"
+    assert cmd[cmd.index("--replan") + 1] == "30"
+
+
+def test_option_low_requires_option_weights() -> None:
+    """空 option_weights = 静默采错层 ⇒ 必须响亮失败。"""
+    with pytest.raises(ValueError, match="option_weights"):
+        _cmd(option_low_rollout=True)
 
 
 def test_intent_cmd_supports_custom_stage_json() -> None:

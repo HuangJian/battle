@@ -1160,6 +1160,9 @@ class CourseConfig(BaseModel, CustomStagesMixin):
 
     # ---- 模型/优化 ----
     bc: str = "tmp/student-weights-dagger/weights.json"
+    #: P′-4c option-low：rollout 的上层 option 策略权重（kind=intent / intentDim=6）。
+    #: 只被 mode=option-low 的采集命令读；空 = 命令拼装时响亮报错（不静默采错层）。
+    option_weights: str = ""
     freeze: list[str] = []
     freeze_heads: list[str] = []
     lr: float = 3e-4

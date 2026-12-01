@@ -1,8 +1,8 @@
-"""trainer/run_option_low_pilot.py — P′-4c P3 小批 pilot（一次性腿，2026-12-01）。
+"""worker/scripts/run_option_low_pilot.py — P′-4c P3 小批 pilot（一次性腿，2026-12-01）。
 
 跑法（AGENTS §5：无头 python 一律经统一启动器）：
 
-    bun dashboard/src/launch/cli.ts --script trainer/run_option_low_pilot.py -- \
+    bun dashboard/src/launch/cli.ts --script worker/scripts/run_option_low_pilot.py -- \
         --max-ticks 1200 --stages 0-1 --seeds 0 --mb 256 --epochs 2
 
 流程（全部在本进程内，除 TS 采集器子进程）：
@@ -12,8 +12,8 @@
   4. `OptionLowNet`（kind=option-low）PPO：行为分布 μ，ratio = μ_new(a)/μ_old；
   5. 打印/落盘 pilot 报告（kl / entropy / value / gnorm / 行为读数），保存权重。
 
-这是**一次性腿**，不是常驻训练：`run_rl.py` 对 mode=option-low 仍响亮拒启
-（远端 PPO/eval 未接线，见 plan/option-conditioned-low-head.plan.md §5/§8）。
+这是**一次性腿**，不是常驻训练：G3 起常驻/远端走控制台开课（mode=option-low 已接线）；
+本入口只留作本机 smoke（`worker/scripts/` 按文档豁免 print / 墙钟门禁）。
 """
 
 from __future__ import annotations
@@ -29,9 +29,11 @@ from datetime import datetime
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(_SCRIPT_DIR.parent))
+sys.path.insert(0, str(_SCRIPT_DIR.parent.parent))
 
+from common.log import log
 from common.paths import REPO_ROOT
+from common.platform_utils import POPEN_NO_WINDOW
 
 
 def _parse() -> argparse.Namespace:
@@ -40,7 +42,9 @@ def _parse() -> argparse.Namespace:
     ap.add_argument("--traj", default="", help="shard 目录（缺省取课程 traj）")
     ap.add_argument("--weights", default="", help="option-low 起点（缺省取课程 bc）")
     ap.add_argument("--out", default="", help="更新后权重（缺省取课程 out）")
-    ap.add_argument("--report", default="", help="pilot 报告 JSON（缺省 <out 目录>/pilot-report.json）")
+    ap.add_argument(
+        "--report", default="", help="pilot 报告 JSON（缺省 <out 目录>/pilot-report.json）"
+    )
     ap.add_argument("--collect", type=int, default=1, help="1=先跑 TS 采集器")
     ap.add_argument(
         "--warmstart-from",
@@ -62,10 +66,6 @@ def _parse() -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--device", default="cpu")
     return ap.parse_args()
-
-
-def _log(msg: str) -> None:
-    print(msg, flush=True)
 
 
 def _collect(args: argparse.Namespace, course, traj: Path, weights: Path) -> None:
@@ -95,12 +95,12 @@ def _collect(args: argparse.Namespace, course, traj: Path, weights: Path) -> Non
         "--target-mode",
         str(getattr(course, "intent_target", "nearest") or "nearest"),
     ]
-    _log(f"[pilot] collect: {' '.join(cmd)}")
+    log(f"[pilot] collect: {' '.join(cmd)}")
     t0 = time.time()
-    rc = subprocess.run(cmd, cwd=str(REPO_ROOT)).returncode
+    rc = subprocess.run(cmd, cwd=str(REPO_ROOT), **POPEN_NO_WINDOW).returncode
     if rc != 0:
         raise SystemExit(f"[pilot] 采集器退出码 {rc}")
-    _log(f"[pilot] collect done in {time.time() - t0:.1f}s → {traj}")
+    log(f"[pilot] collect done in {time.time() - t0:.1f}s → {traj}")
 
 
 def main() -> None:
@@ -108,11 +108,13 @@ def main() -> None:
     args = _parse()
 
     import torch
+
     from biz.course_resolve import load_course
     from biz.reward_library import build_reward_fn
     from worker.data.weights_io import save_weights_json
     from worker.models.option_low_net import warmstart_from_student
     from worker.ppo.option_low import (
+        OptionLowTrainSpec,
         build_rl_net,
         chunks_from_episodes,
         load_episodes_option_low,
@@ -126,14 +128,12 @@ def main() -> None:
     weights = Path(args.weights or str(course.bc))
     out = Path(args.out or str(course.out))
     traj = Path(args.traj or str(course.traj))
-    report_path = Path(
-        args.report or str(out.parent / "pilot-report.json")
-    )
+    report_path = Path(args.report or str(out.parent / "pilot-report.json"))
     if not weights.exists():
         src = Path(args.warmstart_from)
         if not src.exists():
             raise SystemExit(f"[pilot] 起点 {weights} 不存在，warmstart 源 {src} 也不存在")
-        _log(f"[pilot] warmstart {src} → {weights}")
+        log(f"[pilot] warmstart {src} → {weights}")
         warmstart_from_student(str(src), str(weights))
 
     if args.collect:
@@ -151,7 +151,7 @@ def main() -> None:
     mb = args.mb or int(course.mb)
     epochs = args.epochs or int(course.epochs)
     lr = args.lr or float(course.lr)
-    _log(
+    log(
         f"[pilot] data: games={data_meta['games']} samples={data_meta['samples']} "
         f"reward_mean={data_meta['reward_mean']:.4f} mu_old_mean={data_meta['mu_old_mean']:.5f} "
         f"low_eq_exec={data_meta['low_eq_exec']:.4f} outcomes={data_meta['outcomes']}"
@@ -162,13 +162,15 @@ def main() -> None:
     opt = torch.optim.Adam(model.parameters(), lr=lr)
     t0 = time.time()
     stats = update_option_low(
-        model,
-        opt,
-        chunks,
-        alpha=args.alpha,
-        epochs=epochs,
-        device=args.device,
-        seed=args.seed,
+        OptionLowTrainSpec(
+            model=model,
+            opt=opt,
+            chunks=chunks,
+            alpha=args.alpha,
+            epochs=epochs,
+            device=args.device,
+            seed=args.seed,
+        )
     )
     elapsed = time.time() - t0
 
@@ -219,9 +221,9 @@ def main() -> None:
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    _log(f"[pilot] ppo: {json.dumps(stats, ensure_ascii=False)}")
-    _log(f"[pilot] weights → {out}")
-    _log(f"[pilot] report  → {report_path}")
+    log(f"[pilot] ppo: {json.dumps(stats, ensure_ascii=False)}")
+    log(f"[pilot] weights → {out}")
+    log(f"[pilot] report  → {report_path}")
 
 
 if __name__ == "__main__":

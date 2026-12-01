@@ -34,6 +34,7 @@ from worker.models.student import PPOStudent
 from worker.ppo.option_low import (
     PACK_CTX,
     PACK_EXTRA,
+    OptionLowTrainSpec,
     build_rl_net,
     chunks_from_episodes,
     load_episode_from_shard,
@@ -134,7 +135,11 @@ def test_pack_inject_layout() -> None:
 
 def test_load_episode_from_shard(tmp_path: Path) -> None:
     d = _write_shard(tmp_path)
-    ep = load_episode_from_shard(str(d), _reward_fn())
+    from biz import reward_context
+
+    # 流式 backend 的调用面 `(shard, gamma, lam)`：奖励从加载期 holder 取。
+    with reward_context.Scoped(reward_fn=_reward_fn()):
+        ep = load_episode_from_shard(str(d), 0.995, 0.95)
     assert ep is not None
     assert ep["inject"].shape == (N, PACK_CTX + PACK_EXTRA + OPTION_LOW_ACTION_DIM)
     assert ep["inject"].dtype == np.float32
@@ -173,7 +178,16 @@ def test_update_option_low_one_epoch(tmp_path: Path) -> None:
     assert int(torch.count_nonzero(model.low_head.weight)) == 0
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     stats = update_option_low(
-        model, opt, chunks, alpha=0.5, epochs=1, device="cpu", seed=7, target_kl=10.0
+        OptionLowTrainSpec(
+            model=model,
+            opt=opt,
+            chunks=chunks,
+            alpha=0.5,
+            epochs=1,
+            device="cpu",
+            seed=7,
+            target_kl=10.0,
+        )
     )
     for k in ("policy", "value", "entropy", "kl", "gnorm", "mean_ret"):
         assert np.isfinite(stats[k]), k

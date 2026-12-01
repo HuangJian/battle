@@ -343,19 +343,14 @@ def validate_args(args) -> None:
     #   ① 采集与 PPO 的 wave 级重叠（stream）不再存在：恒置 0（PPO 窗口由云 worker 承担，
     #      本机没有 PPO 窗口可重叠）；
     #   ② double-buffer 预采同规置 0；
-    #   ③ worker 训练核实现 per-tick 与 intent（2026-11-28 P′-4a：option 选择层是
-    #      intent 步 semi-MDP）；goal 仍无远端实现 ⇒ **入口冻结、响亮拒启**
-    #      （实现保留，不静默报废能力）。盘上实测 0 门课程在用 goal。
+    #   ③ worker 训练核实现 per-tick / intent / option-low（2026-12-01 P′-4c G3：
+    #      option-low 走远端 Paddle PPO；本机 torch pilot 已是同一后端的直调腿）；
+    #      goal 仍无远端实现 ⇒ **入口冻结、响亮拒启**（实现保留，不静默报废能力）。
+    #      盘上实测 0 门课程在用 goal。
     _mode = getattr(args, "mode", "per-tick")
-    if _mode == "option-low":
+    if _mode not in ("per-tick", "intent", "option-low"):
         raise SystemExit(
-            "[run_rl] mode=option-low 尚未接入常驻训练（P3 pilot 走一次性腿："
-            "bun dashboard/src/launch/cli.ts --script trainer/run_option_low_pilot.py；"
-            "见 plan/option-conditioned-low-head.plan.md §5）"
-        )
-    if _mode not in ("per-tick", "intent"):
-        raise SystemExit(
-            f"[run_rl] mode={_mode!r} 无远端 PPO 实现（worker 训练核只有 per-tick / intent）"
+            f"[run_rl] mode={_mode!r} 无远端 PPO 实现（worker 训练核只有 per-tick / intent / option-low）"
             "——本机 PPO 路径已随 §3 单一 PPO 路径退役，goal 入口暂冻结"
             "（实现保留）；见 plan/accident.plan.md §3 的范围发现表"
         )

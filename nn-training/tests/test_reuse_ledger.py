@@ -285,7 +285,13 @@ BASELINE_CLONE = 19
 #: 本地 197（协作对象宿主接缝）+ origin 的 intent 双生 4 格，再叠出 1 格（同一批新增
 #: 接口在组合根/端口/测试三重镜像）。全是协议镜像与门面转发，不是复制实现；exact / clone
 #: 两条仍为 16 / 18。
-BASELINE_SAME_NAME_GE3 = 202
+#: **2026-12-01 再抬 3 格（202 → 205）的账**：P′-4c option-low 接入远端 PPO 新增两个
+#: 后端模块（`worker.ppo.option_low` / `option_low_paddle`），它们必须提供与 intent 同名的
+#: `RolloutBackend` 端口（`update` / `build_ppo` / `build_rl_net` / `load_episodes` /
+#: `load_episode_from_shard`）—— 这是**协议镜像**（`OptionLowApi` 注入装配靠同名），不是第二份
+#: 实现；真重复仍由 exact / clone 两条抓（16 / 19 未动，`_cat_logprob`/`_empty`/`_policy_features`
+#: 三组在这同一次里抽掉）。
+BASELINE_SAME_NAME_GE3 = 205
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

@@ -683,6 +683,9 @@ LAYERS: dict[str, int] = {
     # 2026-11-29：intent semi-MDP shard 的框架无关装载面（字段表 / npy / 变步长 GAE）。
     # 顶层靠 `worker.ppo.np_core`(L1) / `worker.ppo._episode`(L0) ⇒ **L2**。
     "worker.ppo.intent_shard": 2,
+    # 2026-12-01（P′-4c G3）：option-low 的框架无关装载面（字段表 / inject 打包 / 分块）。
+    # 顶层靠 `worker.ppo.np_core`(L1) / `biz.reward_library`(L0) ⇒ **L2**。
+    "worker.ppo.option_low_shard": 2,
     # 2026-11-19（B8 第十三刀）：torch / Paddle 共用的训练步与算子表。顶层只 import
     # `common.contracts` / `common.schema`（= common 面，L0）⇒ **L1**；两个后端的引擎
     # （`engine` L3 / `engine_paddle` L2）都向下指，反向为 0。
@@ -722,6 +725,10 @@ LAYERS: dict[str, int] = {
     # 2026-11-29：IntentNet 的 Paddle twin（复用 student_paddle 主干 + 四个头）。
     # 顶层靠 `worker.models.intent_arch`(L2) / `worker.models.student_paddle`(L2) ⇒ **L3**。
     "worker.models.intent_net_paddle": 3,
+    # 2026-12-01（P′-4c P1）：OptionLowNet 及其 Paddle 双生（StudentNet 主干 + 低层两头）。
+    # 顶层靠 `worker.models.student[_paddle]`(L2) / `worker.models.arch_meta`(L1) ⇒ **L3**。
+    "worker.models.option_low_net": 3,
+    "worker.models.option_low_net_paddle": 3,
     "worker.ppo.engine": 3,
     # 2026-11-19（B8 ④）：goal / intent 共用的更新循环。顶层靠 `worker.ppo.common`(L2) /
     # `worker.ppo.np_core`(L1) / `worker.ppo.rng`(L0) / `worker.ppo.trainer`(L0) ⇒ **L3**；
@@ -762,6 +769,11 @@ LAYERS: dict[str, int] = {
     # 顶层靠 `worker.models.intent_net_paddle`(L3) / `worker.ppo.engine_paddle`(L2) /
     # `worker.ppo.intent_shard`(L2) ⇒ **L4**（与 torch intent 同层）。
     "worker.ppo.intent_paddle": 4,
+    # 2026-12-01（P′-4c G3）：torch / Paddle 两个 option-low PPO 后端。
+    # 顶层靠 `worker.models.option_low_net[_paddle]`(L3) / `worker.ppo.loop`(L3) /
+    # `worker.ppo.option_low_shard`(L2) / `worker.ppo.engine_paddle`(L2) ⇒ **L4**。
+    "worker.ppo.option_low": 4,
+    "worker.ppo.option_low_paddle": 4,
     "worker.scripts.eval_intent_m5": 4,
     "worker.scripts.gen_self_inj": 4,
     "worker.scripts.init_scratch_weights": 4,
@@ -771,6 +783,9 @@ LAYERS: dict[str, int] = {
     # L5（3 个）
     "worker.model_build": 5,
     "worker.ppo.config": 5,
+    # 2026-12-01（P′-4c）：本机一次性 pilot（采集 → 装载 → PPO → 报告）；函数内 import
+    # `worker.ppo.option_low`(L4) ⇒ **L5**。
+    "worker.scripts.run_option_low_pilot": 5,
     "worker.scripts.measure_checkpoint_rss": 5,
 }
 

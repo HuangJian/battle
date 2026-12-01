@@ -74,6 +74,7 @@ def _train_flags(_d: _Default) -> _Rows:
         (("--out-log",), {"default": _d("out_log", ""), "help": "stdout 落盘路径（json out_log；空=仅控制台）。Tee 控制台+文件。"}),
         (("--err-log",), {"default": _d("err_log", ""), "help": "stderr 落盘路径（json err_log；空=仅控制台）。Tee 控制台+文件。"}),
         (("--bc",), {"default": "tmp/student-weights-dagger/weights.json", "help": "BC checkpoint to warm-start from (first init only)"}),
+        (("--option-weights",), {"default": _d("option_weights", ""), "help": "P′-4c option-low rollout 的上层 option 策略权重（kind=intent，intentDim=6）；只有 mode=option-low 读它"}),
         (("--out",), {"default": "tmp/rl-weights/weights.json", "help": "RL weights path (written every iteration; also the resume source)"}),
         (("--traj",), {"default": "tmp/rl-traj", "help": "trajectory root dir"}),
         (("--iters",), {"type": int, "default": 15, "help": "iterations to run; 0 = infinite (stop via --max-hours or Ctrl-C)"}),

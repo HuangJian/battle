@@ -183,6 +183,8 @@ EVAL_SCRIPT = "tools/sim/export-eval-game.ts"
 #: 放行 intent——2026-11-28 P′-4a 的远端 PPO 支持 intent；goal 仍不放行）。
 GOAL_SCRIPT = "tools/sim/export-goal-rollout.ts"
 INTENT_SCRIPT = "tools/sim/export-intent-rollout.ts"
+#: P′-4c（2026-12-01）：option-low 的 per-tick 24 联合动作导出器（远端 PPO 已接线）。
+OPTION_LOW_SCRIPT = "tools/sim/export-option-low-rollout.ts"
 
 #: 长驻池的**同质入口**（2026-09-28）：一个 worker 按每行首个 **mode token** 分派到任一导出器。
 #:
@@ -225,7 +227,7 @@ def serve_mode_for(argv0: str) -> str | None:
 #: argv 来自 hub（可信方），但白名单让「协议字段被误当命令执行」不可能发生。
 #: intent 采集器自 2026-11-28（P′-4a）起放行：远端训练核已能消费 intent 步 shard；
 #: 它仍不在 `serve_pool.SERVE_CAPABLE_SCRIPTS` 里（per-game spawn，不进长驻池）。
-ROLLOUT_SCRIPTS: tuple[str, ...] = (ROLLOUT_SCRIPT, INTENT_SCRIPT)
+ROLLOUT_SCRIPTS: tuple[str, ...] = (ROLLOUT_SCRIPT, INTENT_SCRIPT, OPTION_LOW_SCRIPT)
 #: rollout 规格里 argv 内嵌路径的允许前缀（job 目录内的相对路径，防越界）。
 #: 端口无关：worker 一律以 job 目录为 cwd 执行 argv。
 ITER_OUT_REL = "w"
@@ -385,11 +387,11 @@ class Manifest(BaseModel):
                 raise ProtocolError(
                     f"bc manifest arch 必须是 'bc'|'student'，收到 {self.arch!r}"
                 )
-        elif self.mode not in ("per-tick", "intent"):
-            # M3 mode 互斥红线：iter/ppo/run 只承载 per-tick / intent rollout（goal 导出器的
-            # rollout 语义未在远端训练核里实现）。
+        elif self.mode not in ("per-tick", "intent", "option-low"):
+            # M3 mode 互斥红线：iter/ppo/run 只承载 per-tick / intent / option-low rollout
+            #（goal 导出器的 rollout 语义未在远端训练核里实现）。
             raise ProtocolError(
-                f"mode={self.mode!r} 不支持远程（远端训练核只有 per-tick / intent）"
+                f"mode={self.mode!r} 不支持远程（远端训练核只有 per-tick / intent / option-low）"
             )
         if self.kind == "iter":
             # rollout 规格逐字段校验并归一化（argv 白名单 / 相对路径 / 重复局）
