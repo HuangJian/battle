@@ -27,8 +27,8 @@ def test_policy_mask_is_optional_not_required() -> None:
     name = "policy_mask.npy"
     key = "policy_mask"
     assert name in shard_mod.OPTIONAL_SHARD_FILES
-    assert key in np_core._RL_SHARD_SPEC
-    assert key in np_core._RL_SHARD_OPTIONAL
+    assert key in np_core.RL_SHARD_SPEC
+    assert key in np_core.RL_SHARD_OPTIONAL
 
 
 def test_load_shard_fields_reads_policy_mask(tmp_path: Path) -> None:

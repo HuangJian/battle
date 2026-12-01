@@ -139,7 +139,7 @@ if TYPE_CHECKING:
 class Shard(TypedDict):
     """per-tick RL shard（`worker/ppo/np_core.load_shard`）的**加载后**键集。
 
-    盘上字段表是 `np_core._RL_SHARD_SPEC`（多一列 `metrics`：读到就算成 `reward` 后 pop 掉，
+    盘上字段表是 `np_core.RL_SHARD_SPEC`（多一列 `metrics`：读到就算成 `reward` 后 pop 掉，
     所以不在这里）；`reward` / `stage` 是加载端现算的两列。
 
     ⚠ BC 语料（`worker/data/npyio.py::load_shard`）是**另一套**形状（`a_hold` 在那里必存在、

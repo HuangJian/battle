@@ -172,7 +172,7 @@ RL_REWARD_FILES: tuple[str, ...] = (METRICS_NAME, REWARD_NAME)
 #: 分叉的**唯一**已证根因。代价（实测 xz 后）：payload +474 KB / +10.5%（4.50 → 4.98 MB）。
 #: `lp_*` 可以留：两臂都不过 DROP，f16 是对称的（且 xz 后只多 ~10 KB）。
 #: 加字段/改名时：这里 + `reports/wire-diet-2026-10-14.md` 的误差实测表**必须**同 commit 改
-#: （`tests/remote/test_payload_slim.py` 拿本表与读端的 `_RL_SHARD_SPEC` 对账，另有一条
+#: （`tests/remote/test_payload_slim.py` 拿本表与读端的 `RL_SHARD_SPEC` 对账，另有一条
 #: 断言本集合与 `REPLAY_DROP_FILES` **不相交**）。
 #: ⚠ 原注释指向的 `plan/wire-diet.plan.md` 已不存在（全仓只有 reports/ 那份）；改指真实出处。
 RL_F16_FIELDS: tuple[str, ...] = ("lp_move", "lp_fire")

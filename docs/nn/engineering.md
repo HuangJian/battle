@@ -37,6 +37,29 @@
 > `python.refactor.md` 里的引用同步跟改。
 >
 
+
+## §488 P0-8 第六十四刀：eval 与 shard 契约面公开化（2026-12-01）
+
+G21 剩余私有 import 里的两簇「稳定判据函数 / 字段表」按实现所有者公开，不抬任何基线：
+
+- `worker.eval_replays_once`：`_FILENAME_RE` → `FILENAME_RE`、`_manifest_for` →
+  `manifest_for`、`_sha16` → `wver_sha16`。最后一项刻意收窄为 `wver_`：直接叫 `sha16`
+  会让复用账本的同名散落从 202 涨到 203（`tools/p0_common` / `tools/paired_power`
+  各有一份不同语义的 `sha16`），与前几刀「名字收窄避免第三份同名」同型。
+- `trainer.eval_bc_once`：`_ledger_path` → `ledger_path`、`_job_ids` → `job_ids_for_it`
+  （避开 `main()` 里的同名局部变量）、`_eval_done` → `eval_done`。
+- `worker.ppo.np_core` 的四张 shard 契约表 `_RL_SHARD_SPEC` / `_SHAPES` / `_OPTIONAL`
+  / `_SPEC_REWARD` → `RL_SHARD_*`；消费测试与 `common.contracts` / `common.shard`
+  / `remote.payload_slim` / `worker.ppo.engine` 的说明同步。字段表与形状判据本来就是
+  导出端、装载端和打包端共用的对账面，私有前缀没有带来封装收益。
+
+G21 私有 import **156 → 146 / 103 → 99 文件**（两个 once 模块各 3 条、`test_shard_schema_shape`
+3 条、`test_payload_slim` 1 条）；G5 私有断言 **142 → 136 / 48 → 47 文件**
+（`test_shard_action_space_v6` 7 → 3，留下的 3 条是 `_MASK_DIM_*` 常量契约；
+`test_opening_policy_mask` 2 → 0）。monkeypatch **2,126/264** 与私有赋值 **407/92**、复用账本
+**16/19/202** 均不变。先确认公开名在旧生产上 10 红，再逐项转绿；完整 Python 门禁
+**7423 passed / 5 skipped**（新用例改从实现所有者直取，函数体与判据未动）。
+
 ## §487 合并 origin 后的 Python 重构动作落地（2026-12-01）
 
 origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过的结构门禁相撞；按既有

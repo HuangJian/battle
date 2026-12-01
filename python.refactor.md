@@ -573,6 +573,12 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 `_policy_features` 抽成共用 helper、五个新模块补进 `remote_dag.LAYERS`、新测试的
 5 条文本断言改行为判据；不抬任何门禁基线。详见 `docs/nn/engineering.md` §487。
 
+**2026-12-01 增量（P0-8 第六十四刀，eval 与 shard 契约面公开化）**：`eval_replays_once` /
+`eval_bc_once` 的 6 个判据函数、`np_core` 的 4 张 shard 契约表按实现所有者转正；
+`sha16` 收窄为 `wver_sha16`（避开复用账本第三份同名），`_job_ids` 改 `job_ids_for_it`
+（避开 `main()` 局部变量）。私有 import **156/103→146/99**，私有断言 **142/48→136/47**；
+其它门禁基线不动。全文 → `docs/nn/engineering.md` §488。下一刀继续按存量降序清理。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

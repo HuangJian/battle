@@ -41,7 +41,7 @@ from common.shard import (
     RL_F16_FIELDS,
 )
 
-#: 允许降精度传输的**文件名**（由字段清单派生：读端 `_RL_SHARD_SPEC` 里 key → `<key>.npy`）。
+#: 允许降精度传输的**文件名**（由字段清单派生：读端 `RL_SHARD_SPEC` 里 key → `<key>.npy`）。
 F16_FILES: frozenset[str] = frozenset(f"{k}.npy" for k in RL_F16_FIELDS)
 
 #: `corpus_fmt=replay` 时**不进 payload** 的三张张量（worker 用 replay 重建；

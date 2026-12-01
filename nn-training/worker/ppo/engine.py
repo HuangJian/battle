@@ -84,7 +84,7 @@ from worker.ppo.demo import DemoBank
 #: `tests/worker/test_backend_contract_runtime.py` 的双向对账当场红。
 from worker.ppo.np_core import (
     # 2026-11-16 清账：`compute_gae` / `discover_shards` / `discover_rl_shards` /
-    # `load_episodes_common` / `load_shard` / `load_shard_fields` / `_RL_SHARD_SPEC`
+    # `load_episodes_common` / `load_shard` / `load_shard_fields` / `RL_SHARD_SPEC`
     # 只剩两个 worker 测试在属性上取，已改成从 np_core 直取，影子删掉。
     GAMMA,
     LAM,
