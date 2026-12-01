@@ -38,6 +38,24 @@
 >
 
 
+## §498 P0-8 第七十四刀：`BulkScheduler` 唤醒原语与 `GuardHost` 公开属性存储名（2026-12-01）
+
+- **`BulkScheduler`**：`_released` → **`released`**、`_p1_waiting` → **`p1_waiting`**。前者是调度器的
+  唤醒原语（测试用 `_CountingEvent` 替换它来观测「P1 已排上队」），后者已经是 `stats()` 的公开
+  读数键；字段跟公开名后，`test_bulk_sched` 的 5 处 `s._released = ...` 与 1 处 `s._p1_waiting = 1`
+  改指公开字段；测试自己的 `_CountingEvent._cond` / `_waiting` 一并去下划线。
+- **`GuardHost`**（`tests/trainer/guard_fixtures.py`）：`traj_dir` / `course_fp` / `stop_cause` /
+  `stop_detail` / `train_sec_total` / `train_samples_total` / `tripped` 七项本来就是它自己的
+  只读 property 背后的存储（worker 侧 `GuardGate` / `GuardLeg` / `GuardSweep` 只读
+  `_host.<公开名>`）⇒ 存储改公开名并删掉转发 property，18 → 8。
+- 剩余 6 处是 `TrainingGuards` / `TrainingLoop` 的**基类声明槽**（`jsonl_path` / `traj_root` /
+  `ledger` / `cloud_halted` / `leg_abort` / `soft_remediate_count` 的私有形态），改名要同步整个
+  `TrainingLoop` 状态命名，单列一刀。
+
+读数：G21 私有赋值 **304/88 → 283/86**（bulk_sched 10 → 0、guard_fixtures 18 → 8，加
+`test_guards_sweep_visibility` 里两行跟着改的宿主直写）；
+monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**115 passed**，ruff / mypy 通过。
+
 ## §497 P0-8 第七十三刀：两个 proc 测试的假子进程槽位公开化（2026-12-01）
 
 `tests/remote/test_prefetch_proc.py`（15）与 `tests/remote/test_result_upload_proc.py`（13）
