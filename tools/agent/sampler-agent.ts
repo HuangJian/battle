@@ -1631,6 +1631,43 @@ export function optionLowRolloutArgs(input: {
   return out
 }
 
+/**
+ * option-low G3 节点腿的专属 argv（纯函数，单测直接对拍）。
+ *
+ * 两臂实现已把 targetMode 硬编码为 defense，故这里**不传** --target-mode；
+ * 漏传/多传都会让节点与本机腿跑成不同口径。
+ * `--wver` / `--difficulty` / `--max-ticks` 由 `runGame` 统一追加（全入口同规）。
+ */
+export function optionLowGateArgs(input: {
+  stage: number
+  seed: number
+  lowWeights: string
+  optionWeights: string
+  optionWver: string
+  stageJson?: string
+  livesOverride?: string
+  playerLevel?: string
+}): string[] {
+  const out = [
+    '--stage',
+    String(input.stage),
+    '--seed',
+    String(input.seed),
+    '--low-weights',
+    input.lowWeights,
+    '--option-weights',
+    input.optionWeights,
+    '--option-wver',
+    input.optionWver,
+    '--alpha',
+    '0.5',
+  ]
+  if (input.stageJson) out.push('--stage-json', input.stageJson)
+  if (input.livesOverride) out.push('--lives-override', input.livesOverride)
+  if (input.playerLevel) out.push('--player-level', input.playerLevel)
+  return out
+}
+
 async function runGame(
   stage: number,
   seed: number,
@@ -1708,16 +1745,19 @@ async function runGame(
   // semi-MDP 采样，reward/dt/mask/inject 全变）——意图 RL 分布式 rollout。
   // BC（2026-09-13）：mode='bc' → export-godai-bc.ts（God-AI 单局 → BCV2 npy shard）。
   const isEval = mode === 'eval'
+  // P′-4c 集群 gate（2026-12-01）：同一对两臂、单任务；也必须解析第二层权重。
+  const isEvalGate = mode === 'eval-gate'
   const isIntentRollout = kind === 'intent' && !isEval
   // P′-4c 集群 rollout：两层权重 + 独立导出器（单层导出器会静默丢 --option-weights）。
   const isOptionLow = kind === 'option-low' && !isEval
-  if (isOptionLow && !optionLayer?.wver) {
+  const needsOptionLayer = isOptionLow || isEvalGate
+  if (needsOptionLayer && !optionLayer?.wver) {
     throw new Error('option-low task missing optionWver (两层权重缺上层策略 sha)')
   }
-  const optionWs = isOptionLow
+  const optionWs = needsOptionLayer
     ? weightsOf(optionLayer!.kind || 'option', optionLayer!.wver, course)
     : null
-  if (isOptionLow && !optionWs) {
+  if (needsOptionLayer && !optionWs) {
     throw new Error(
       `no weights cached for kind=${optionLayer!.kind || 'option'} ` +
         `wver=${optionLayer!.wver.slice(0, 12)}…（上层冻结 option 策略）`,
@@ -1733,33 +1773,53 @@ async function runGame(
   await fs.promises.mkdir(gameDir, { recursive: true })
   try {
     // §353：exporter 入口先取出，交给 runner 决定用 bun 直跑 TS 还是 node 跑打包产物。
-    const entryTs = isEval
-      ? 'tools/sim/export-eval-game.ts'
-      : isBcLegacy
-        ? 'tools/sim/export-godai-bc.ts'
-        : isGoalRollout
-          ? 'tools/sim/export-goal-rollout.ts'
-          : isIntentRollout
-            ? 'tools/sim/export-intent-rollout.ts'
-            : isOptionLow
-              ? 'tools/sim/export-option-low-rollout.ts'
-              : 'tools/sim/export-rl-rollout.ts'
+    const entryTs = isEvalGate
+      ? 'tools/sim/export-option-low-gate.ts'
+      : isEval
+        ? 'tools/sim/export-eval-game.ts'
+        : isBcLegacy
+          ? 'tools/sim/export-godai-bc.ts'
+          : isGoalRollout
+            ? 'tools/sim/export-goal-rollout.ts'
+            : isIntentRollout
+              ? 'tools/sim/export-intent-rollout.ts'
+              : isOptionLow
+                ? 'tools/sim/export-option-low-rollout.ts'
+                : 'tools/sim/export-rl-rollout.ts'
     const packFile = path.join(gameDir, '_result.pack')
-    const scriptName = isEval
-      ? 'export-eval-game'
-      : isBcLegacy
-        ? 'export-godai-bc'
-        : isGoalRollout
-          ? 'export-goal-rollout'
-          : isIntentRollout
-            ? 'export-intent-rollout'
-            : isOptionLow
-              ? 'export-option-low-rollout'
-              : 'export-rl-rollout'
+    const scriptName = isEvalGate
+      ? 'export-option-low-gate'
+      : isEval
+        ? 'export-eval-game'
+        : isBcLegacy
+          ? 'export-godai-bc'
+          : isGoalRollout
+            ? 'export-goal-rollout'
+            : isIntentRollout
+              ? 'export-intent-rollout'
+              : isOptionLow
+                ? 'export-option-low-rollout'
+                : 'export-rl-rollout'
     const runner = rolloutRunner()
     const nodeLabel = `${runner.engine}-${process.pid}`
     let args: string[]
-    if (isBcLegacy) {
+    if (isEvalGate) {
+      args = [
+        entryTs,
+        ...optionLowGateArgs({
+          stage,
+          seed,
+          lowWeights: wfile,
+          optionWeights: optionWs!.file,
+          optionWver: optionLayer!.wver,
+          stageJson,
+          livesOverride,
+          playerLevel,
+        }),
+        '--out',
+        gameDir,
+      ]
+    } else if (isBcLegacy) {
       // BC 任务参数（export-godai-bc.ts）：单局 stage/seed + 教师口径，无权重。
       args = [entryTs, '--stage', String(stage), '--seed', String(seed)]
       if (stageJson) args.push('--stage-json', stageJson)
@@ -1883,7 +1943,7 @@ async function runGame(
         packFile,
         // option-low 内存路径只在 replay 档启用（实测 1200 tick、8 并发 ≈ 110MB/进程）；
         // full 档 obs 每 tick 51KB，仍从盘读，避免 8 槽把节点内存顶穿。
-        ...(isOptionLow && corpusFmt !== 'replay' ? [] : ['--pack-memory']),
+        ...(isEvalGate || (isOptionLow && corpusFmt !== 'replay') ? [] : ['--pack-memory']),
       )
     }
     // 服务时长由导出器在子进程内一次写进容器 manifest：agent 侧不再为了改这一个
@@ -2505,6 +2565,7 @@ async function handle(req: Request): Promise<Response> {
     const difficulty = url.searchParams.get('difficulty') ?? 'hard'
     // mode=eval → 干净评估局（贪心、无 shards）；缺省 rollout。旧 trainer 不发此参数。
     const mode = url.searchParams.get('mode') ?? 'rollout'
+    const isEvalGate = mode === 'eval-gate'
     const isBcV6 = mode === 'bc-v6'
     // v6 标签来源：argmax=教师最优动作，sampled=策略采样。只在 v6 校验；legacy
     // bc/rollout 不传 labelMode（空串不漂移历史 taskKey）。
@@ -2541,13 +2602,17 @@ async function handle(req: Request): Promise<Response> {
     // fail-closed：kind=option-low 缺 optionWver 直接 400（绝不单层静默跑）。
     const optionWver = url.searchParams.get('optionWver') ?? ''
     const optionKind = url.searchParams.get('optionKind') ?? 'option'
-    if (kind === 'option-low' && !optionWver)
-      return jsonResponse({ error: 'option-low requires optionWver' }, 400)
+    if (isEvalGate && kind !== 'eval')
+      return jsonResponse({ error: 'eval-gate requires kind=eval' }, 400)
+    if ((kind === 'option-low' || isEvalGate) && !optionWver)
+      return jsonResponse({ error: `${mode} requires optionWver` }, 400)
+    if (isEvalGate && optionKind !== 'option')
+      return jsonResponse({ error: 'eval-gate requires optionKind=option' }, 400)
     if (kind === 'option-low' && !optionKind)
       return jsonResponse({ error: 'option-low requires optionKind' }, 400)
     const ws = isBcLegacy ? null : weightsOf(kind, wver, course)
     if (!ws && !isBcLegacy) return jsonResponse({ error: 'wver not cached here' }, 409)
-    if (kind === 'option-low' && !weightsOf(optionKind, optionWver, course))
+    if ((kind === 'option-low' || isEvalGate) && !weightsOf(optionKind, optionWver, course))
       return jsonResponse(
         {
           error: `option weights not cached here (kind=${optionKind} wver=${optionWver.slice(0, 12)}…)`,
@@ -2613,7 +2678,7 @@ async function handle(req: Request): Promise<Response> {
     const corpusFmt: 'full' | 'replay' = cfRaw === 'replay' ? 'replay' : 'full'
     if (
       corpusFmt === 'replay' &&
-      (mode === 'eval' || mode === 'bc' || mode === 'bc-v6' || kind === 'goal')
+      (mode === 'eval' || isEvalGate || mode === 'bc' || mode === 'bc-v6' || kind === 'goal')
     )
       return jsonResponse(
         { error: 'corpusFmt=replay 只支持 RL rollout（eval/BC/goal 强制 full）' },
@@ -2853,6 +2918,8 @@ async function handle(req: Request): Promise<Response> {
     const cfPoll = url.searchParams.get('corpusFmt') === 'replay' ? 'replay' : ''
     // intent target 规则：与提交端同配方（缺席 = 老键不变）。
     const tmPoll = url.searchParams.get('targetMode') === 'defense' ? 'defense' : ''
+    // P′-4c 集群 gate：第二层权重 sha 同样进键（提交端 :ow 后缀；漏读 = async 必 404）。
+    const owPoll = url.searchParams.get('optionWver') ?? ''
     const key = taskKey(
       iterId,
       mode,
@@ -2871,6 +2938,7 @@ async function handle(req: Request): Promise<Response> {
       ocPoll,
       cfPoll,
       tmPoll,
+      owPoll,
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -3024,6 +3092,9 @@ async function handle(req: Request): Promise<Response> {
       // export-option-low-rollout.ts + BCV2 --pack。旧 agent 会拿 export-rl-rollout
       // 跑单层权重（静默采错线）⇒ trainer 缺位一律拒派。
       optionLowRolloutSupport: true,
+      // P′-4c 集群 G3 门（2026-12-01）：`mode=eval-gate` 走新导出器（两臂/单行）。
+      // 旧 agent 会把它当普通 rollout（静默跑错线）⇒ trainer 缺位一律拒派。
+      optionLowGateSupport: true,
       // 评估/部署链推理规则支持位（课程 inference_rules.skip_steel_only_shots）：
       // `/v1/task?skipSteelOnlyShots=1` 时评估局拼 --skip-steel-only-shots。
       // 旧 agent 无此字段 ⇒ 训练侧不派开启批（fail-closed，同 decisionKSupport）。

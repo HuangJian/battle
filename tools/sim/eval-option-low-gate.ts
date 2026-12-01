@@ -68,6 +68,26 @@ export function mcnemarExact(b: number, c: number): number {
   return Math.min(1, 2 * Math.exp(logSum))
 }
 
+/**
+ * G3 判据的统计面：逐对差（low.win − exec.win ∈ {−1,0,1}）的 95% 下界（pp）。
+ *
+ * `LCB = 配对差均值 − 1.96 × 配对差标准误`（DECISIONS 口径；SE 用样本标准差 ddof=1）。
+ * n=1 时 SE 记 0（下界=均值）；n=0 全 0 —— 调用方只应在 n≥哨兵局数时判决。
+ */
+export function pairedLcbPp(diffs: readonly number[]): {
+  meanPp: number
+  sePp: number
+  lcbPp: number
+} {
+  const n = diffs.length
+  if (n === 0) return { meanPp: 0, sePp: 0, lcbPp: 0 }
+  const mean = diffs.reduce((a, b) => a + b, 0) / n
+  if (n < 2) return { meanPp: mean * 100, sePp: 0, lcbPp: mean * 100 }
+  const varSum = diffs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)
+  const se = Math.sqrt(varSum / n)
+  return { meanPp: mean * 100, sePp: se * 100, lcbPp: (mean - 1.96 * se) * 100 }
+}
+
 async function main(): Promise<void> {
   // 门禁要求两臂同一推理后端：worker 的 native 首用 attestation 可能在**第一条腿中途**
   // 降级（native→wasm），使同一 worker 的 exec/low 跨后端比较（差 ~1 ulp 就足以分叉）。
@@ -79,6 +99,12 @@ async function main(): Promise<void> {
   const alpha = Number(arg('alpha', '0.5'))
   if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
     console.error(`[gate] --alpha 必须在 [0,1]，收到 ${arg('alpha')}`)
+    process.exit(2)
+  }
+  /** `g2` = 历史 G1/G2 门；`g3` = G3 判据（700 局配对，LCB>0）。 */
+  const passMode = arg('pass-mode', 'g2')
+  if (passMode !== 'g2' && passMode !== 'g3') {
+    console.error(`[gate] --pass-mode 非法（${passMode}；只认 g2|g3）`)
     process.exit(2)
   }
   const stageIds = parseRange(arg('stages', '2000-2034'))
@@ -173,11 +199,17 @@ async function main(): Promise<void> {
   const winRateLow = lowWins / ok.length
   const deltaPp = (winRateLow - winRateExec) * 100
   const p = mcnemarExact(onlyExec, onlyLow)
-  const pass = forceV6 || holdNull
-    ? true // 归因臂：只报读数，不判门
-    : alpha === 0
-      ? mismatches.length === 0 && execWins === lowWins
-      : deltaPp >= -3
+  // G3：逐 (stage, seed) 配对差（low.win − exec.win）的 95% 下界。
+  const diffs = ok.map((r) => (r.low.win ? 1 : 0) - (r.exec.win ? 1 : 0))
+  const lcb = pairedLcbPp(diffs)
+  const pass =
+    forceV6 || holdNull
+      ? true // 归因臂：只报读数，不判门
+      : alpha === 0
+        ? mismatches.length === 0 && execWins === lowWins
+        : passMode === 'g3'
+          ? lcb.lcbPp > 0
+          : deltaPp >= -3
   const mean = (xs: number[]): number =>
     xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : 0
   const armMeans = (arm: 'exec' | 'low') => {
@@ -203,6 +235,7 @@ async function main(): Promise<void> {
         ? 'G1-zero-training-equivalence'
         : 'G2-frozen-head-mix-sanity',
     alpha,
+    passMode,
     forceV6,
     holdNull,
     level: levelPath,
@@ -224,6 +257,9 @@ async function main(): Promise<void> {
     onlyExec,
     onlyLow,
     mcnemarP: +p.toFixed(6),
+    pairedDiffPp: +lcb.meanPp.toFixed(2),
+    pairedSePp: +lcb.sePp.toFixed(2),
+    lcbPp: +lcb.lcbPp.toFixed(2),
     strictMismatches: alpha === 0 && !forceV6 ? mismatches.length : null,
     mismatchSample: mismatches.slice(0, 5),
     pass,
@@ -238,6 +274,11 @@ async function main(): Promise<void> {
     `[gate] exec ${execWins}/${ok.length} (${(winRateExec * 100).toFixed(2)}%) · ` +
       `low ${lowWins}/${ok.length} (${(winRateLow * 100).toFixed(2)}%) · ` +
       `Δ ${deltaPp >= 0 ? '+' : ''}${deltaPp.toFixed(2)}pp · McNemar p=${p.toFixed(4)}`,
+  )
+  console.log(
+    `[gate] paired diff=${lcb.meanPp >= 0 ? '+' : ''}${lcb.meanPp.toFixed(2)}pp ` +
+      `SE=${lcb.sePp.toFixed(2)}pp LCB95=${lcb.lcbPp >= 0 ? '+' : ''}${lcb.lcbPp.toFixed(2)}pp ` +
+      `(mode=${passMode})`,
   )
   if (alpha === 0 && !forceV6) {
     console.log(`[gate] strict mismatches=${mismatches.length}（outcome/ticks/kills/enemyHits）`)

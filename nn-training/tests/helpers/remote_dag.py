@@ -525,6 +525,9 @@ LAYERS: dict[str, int] = {
     "worker.data.weights_meta": 0,
     "worker.engine_pool": 0,
     "worker.eval_heartbeat": 0,
+    # option-low G3 闭环（2026-12-01）：读 summary.json / 写 eval_log 行 + 纯判定 + 集群腿；
+    # 依赖 `worker.eval_yield`(L0，槽位公式) ⇒ **L1**。
+    "worker.option_low_gate": 1,
     # 2026-10-22（DECISIONS §2026-10-22-fixed-offpool-eval-seeds）：A 层语料池基址改为
     # **单一来源**（`worker.eval_track.EVAL_SEEDS_BASE`，池外固定池）⇒ 本模块不再自带
     # 860001 那份副本 ⇒ 顶层多一条 `worker.eval_track` 边 ⇒ 秩 **L1**（`worker.eval_track` L0）。

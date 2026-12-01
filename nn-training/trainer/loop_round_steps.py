@@ -21,13 +21,18 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import common.distribution
+from common import jsonc
 from common.log import log
+from common.proc import TOOLCHAIN
 from common.protocol import RUN_SEGMENT_DEFAULT_ITERS
 from remote import weights_standard
 from trainer.loop_hold import course_hold_facts
@@ -67,6 +72,26 @@ from worker.loop_round import (
     resolve_collect,
 )
 from worker.loop_tasks import ROUND_TASKS
+from worker.option_low_gate import (
+    FULL_PER_STAGE,
+    SEED0,
+    SENTINEL_PASS_STREAK,
+    SENTINEL_PER_STAGE,
+    ClusterGateSpec,
+    GateRunSpec,
+)
+from worker.option_low_gate import (
+    decide as option_low_decide,
+)
+from worker.option_low_gate import (
+    run as option_low_run,
+)
+from worker.option_low_gate import (
+    run_cluster as option_low_run_cluster,
+)
+from worker.option_low_gate import (
+    summary_row as option_low_summary_row,
+)
 
 if TYPE_CHECKING:
     from trainer.loop_ledger import IterLedgerView
@@ -144,6 +169,8 @@ class RoundSteps:
     _dispatch_delayed_eval: Any
     _log_report: Any
     iter_ledger: Callable[[], IterLedgerView]
+    #: 停车原因落账（`option_low_gate` 的 pass/collapse 与既有硬边界共用）。
+    record_stop: Callable[[str, str], None]
     #: 远端 PPO 的三相驱动（实现在 `TrainingSteps`）：`None` = 已收口，否则 = 让位/停车。
     _remote_ppo_step: Callable[[RoundContext], StepResult | None]
     #: 接管等待的**去重文案**（★M2；声明在 `loop_core` 的构造器里）。
@@ -654,8 +681,11 @@ class RoundSteps:
         独立的重放价值（它们都无幂等判据，重跑一遍无害且必须）。
         """
         it = ctx.it
-        self._dispatch_delayed_eval(it, ctx.dist_cfg)
-        self._maybe_dispatch_baseline_eval(ctx.dist_cfg)
+        # option-low 的干净评估 = 环外 `eval-option-low-gate.ts`（m1 派发对它无意义）：
+        # 不派发 delayed/baseline eval，只保留报告行/rollout 落账/开窗。
+        if str(getattr(self.args, "mode", "")) != "option-low":
+            self._dispatch_delayed_eval(it, ctx.dist_cfg)
+            self._maybe_dispatch_baseline_eval(ctx.dist_cfg)
         self._log_report(it, ctx.t_rollout)
         # ★ 采集已收官（本步的入口语义）⇒ 立刻落一行 `rollout_end`：
         #   控制台走势图/指标表**当下**就多出 it 这一点的 rollout 读数，不等远端
@@ -713,11 +743,199 @@ class RoundSteps:
     # --------------------------------------------------------- ⑨ 收评估
 
     def step_eval_join(self, ctx: RoundContext) -> StepResult | None:
-        """收本轮干净评估（软等窗口内）并**再试一次**领批（首窗被 yield/部分完成时补领）。"""
+        """收本轮干净评估（软等窗口内）并**再试一次**领批（首窗被 yield/部分完成时补领）。
+
+        option-low 不走 m1 收评估：权重已导出后跑 G3 哨兵/全量（`_option_low_eval_join`），
+        读数写 `eval_log.jsonl`，命中 pass/collapse 时由 `step_gate` 停车。
+        """
         it = ctx.it
-        ctx.eval_rec = self._join_eval(it)
+        if str(getattr(self.args, "mode", "")) == "option-low":
+            if ctx.eval_on_round:
+                self._option_low_eval_join(ctx)
+        else:
+            ctx.eval_rec = self._join_eval(it)
         self._evalboard_idle(it, ctx.dist_cfg)
         return None
+
+    def _gate_level_facts(
+        self, level_path: Path, it: int
+    ) -> tuple[tuple[str, ...], str, int, int | None, int | None]:
+        """level → (stage_jsons, difficulty, max_ticks, lives, player_level)。"""
+        stage_ids = tuple(range(2000, 2035))
+        stage_jsons: tuple[str, ...] = ()
+        try:
+            levels = jsonc.load(str(level_path))
+            if not isinstance(levels, dict):
+                raise ValueError(f"level 不是对象: {type(levels).__name__}")
+            level_doc: dict = dict(levels)
+            raw_stages = level_doc.get("stages")
+            if isinstance(raw_stages, list) and len(raw_stages) >= len(stage_ids):
+                stage_jsons = tuple(
+                    json.dumps(raw_stages[sid - 2000], ensure_ascii=False, sort_keys=True)
+                    for sid in stage_ids
+                )
+            difficulty = str(level_doc.get("difficulty") or "hard")
+            max_ticks = int(level_doc.get("max_ticks") or 36000)
+            player_raw = level_doc.get("player")
+            player: dict = player_raw if isinstance(player_raw, dict) else {}
+            lives = player.get("lives")
+            player_level = player.get("level")
+            lives = lives if isinstance(lives, int) and not isinstance(lives, bool) else None
+            player_level = (
+                player_level
+                if isinstance(player_level, int) and not isinstance(player_level, bool)
+                else None
+            )
+        except (OSError, ValueError, TypeError) as e:
+            log(f"[run_rl] option-low G3 it{it}: level 解析失败 {e!r} —— 只跑本机")
+            return (), "hard", 36000, None, None
+        return stage_jsons, difficulty, max_ticks, lives, player_level
+
+    def _gate_weight_bytes(
+        self, weights: Path, option_weights: str, it: int
+    ) -> tuple[bytes, str, bytes, str] | None:
+        """整份化 + 读字节 + sha（trainer 侧；worker 是 L0，不碰 remote.weights_standard）。"""
+        try:
+            weights_standard.ensure_standard_weights(weights, log=log)
+            low_bytes = weights.read_bytes()
+            low_wver = hashlib.sha256(low_bytes).hexdigest()
+            opt_path = Path(option_weights)
+            if not opt_path.is_file():
+                raise ValueError(f"option weights 不可读: {option_weights}")
+            if weights_standard.is_delta_weights_file(opt_path):
+                raise ValueError(f"option weights 是 delta 容器: {option_weights}")
+            opt_bytes = opt_path.read_bytes()
+            return low_bytes, low_wver, opt_bytes, hashlib.sha256(opt_bytes).hexdigest()
+        except (OSError, ValueError) as e:
+            log(f"[run_rl] option-low G3 it{it}: 权重准备失败 {e!r} —— 跳过本轮评估")
+            return None
+
+    def _option_low_eval_join(self, ctx: RoundContext) -> None:
+        """option-low G3 闭环：哨兵 →（连续 2 点通过）全量 700 局 → pass/collapse 停车。
+
+        评估失败/超时只记一行、不判决（下一评估点重试）；决策逻辑在
+        `trainer/option_low_gate.py`（纯函数，可单测）。
+        """
+        it = ctx.it
+        args = self.args
+        weights = Path(str(getattr(args, "out", "") or ""))
+        option_weights = str(getattr(args, "option_weights", "") or "")
+        if not weights.is_file() or not option_weights:
+            log(
+                f"[run_rl] option-low G3 it{it}: 缺权重（out={weights}, "
+                f"option={option_weights!r}）—— 跳过本轮评估"
+            )
+            return
+        level = str(getattr(args, "level", "") or "classic35")
+        level_path = Path("nn-training") / "levels" / f"{level}.jsonc"
+        if not level_path.is_file():
+            level_path = Path("nn-training/levels/classic35.jsonc")
+        streak = int(getattr(self, "_ol_sentinel_streak", 0) or 0)
+        kind = "full" if streak >= SENTINEL_PASS_STREAK else "sentinel"
+        per_stage = FULL_PER_STAGE if kind == "full" else SENTINEL_PER_STAGE
+        course_fp = str(getattr(self, "_course_fp", "") or "")
+        local_out = Path(self._traj_root) / "gate" / f"it{it}-{kind}"
+        cluster_out = Path(self._traj_root) / "gate" / f"it{it}-{kind}-cluster"
+        stage_ids = tuple(range(2000, 2035))
+        stage_jsons, difficulty, max_ticks, lives, player_level = self._gate_level_facts(
+            level_path, it
+        )
+        prepared = self._gate_weight_bytes(weights, option_weights, it)
+        if prepared is None:
+            return
+        low_bytes, low_wver, opt_bytes, opt_wver = prepared
+
+        try:
+            from trainer.dispatch_queue import RUN_ID
+
+            iter_id = f"{RUN_ID}.{it}"
+        except (ImportError, AttributeError):
+            iter_id = f"gate.{it}"
+        try:
+            local_bun = TOOLCHAIN.bun_version(str(self.bun))
+        except (OSError, ValueError):
+            local_bun = ""
+
+        outcome = None
+        if stage_jsons:
+            outcome = option_low_run_cluster(
+                ClusterGateSpec(
+                    it=it,
+                    kind=kind,
+                    iter_id=iter_id,
+                    course_fp=course_fp,
+                    stages=stage_ids,
+                    stage_jsons=stage_jsons,
+                    seed0=SEED0,
+                    games_per_stage=per_stage,
+                    difficulty=difficulty,
+                    max_ticks=max_ticks,
+                    lives=lives,
+                    player_level=player_level,
+                    low_weights_bytes=low_bytes,
+                    low_wver=low_wver,
+                    option_weights_bytes=opt_bytes,
+                    option_wver=opt_wver,
+                    cfg=ctx.dist_cfg or {},
+                    local_bun=local_bun,
+                    out_dir=cluster_out,
+                    timeout_sec=900.0,
+                    log=log,
+                )
+            )
+        if outcome is None:
+            log(f"[run_rl] option-low G3 it{it}: cluster 未产出完整读数 — 本机兜底")
+            outcome = option_low_run(
+                GateRunSpec(
+                    it=it,
+                    kind=kind,
+                    bun=str(self.bun),
+                    weights=weights,
+                    option_weights=option_weights,
+                    level_path=level_path,
+                    out_dir=local_out,
+                    log=log,
+                    timeout_sec=3600.0 if kind == "full" else 900.0,
+                    course_fp=course_fp,
+                )
+            )
+        if outcome is None:
+            return
+        agg = self.iter_ledger().agg
+        ent = agg.get("entropy") if isinstance(agg, dict) else getattr(agg, "entropy", None)
+        entropy = float(ent) if isinstance(ent, (int, float)) else None
+        try:
+            from worker.eval_rows import append_eval_rows, append_eval_summaries
+
+            eval_log = Path(self._traj_root) / "eval_log.jsonl"
+            if outcome.game_rows:
+                append_eval_rows(eval_log, list(outcome.game_rows))
+            append_eval_summaries(
+                eval_log,
+                [
+                    option_low_summary_row(
+                        outcome,
+                        course_fp=str(getattr(self, "_course_fp", "") or ""),
+                        entropy=entropy,
+                    )
+                ],
+            )
+        except OSError as e:
+            log(
+                f"[run_rl] option-low G3 it{it}: eval_log 落账失败 {e!r}"
+                f"（summary: cluster={cluster_out}, local={local_out}）"
+            )
+        new_streak, new_collapse, stop = option_low_decide(
+            outcome,
+            streak,
+            int(getattr(self, "_ol_collapse_streak", 0) or 0),
+            entropy,
+        )
+        self._ol_sentinel_streak = new_streak
+        self._ol_collapse_streak = new_collapse
+        if stop is not None and getattr(self, "_ol_stop", None) is None:
+            self._ol_stop = stop
+            log(f"[run_rl] option-low G3 it{it}: 停车条件命中 → {stop[0]}: {stop[1]}")
 
     # --------------------------------------------------------- ⑩ 落账
 
@@ -772,6 +990,11 @@ class RoundSteps:
         if self._kickstart_burn(it):
             return finish(ROUND_STOP)
         if self._paired_kill(it):
+            return finish(ROUND_STOP)
+        # option-low G3 闭环（`_option_low_eval_join` 置位）：pass 或 collapse 都停腿。
+        ol_stop = getattr(self, "_ol_stop", None)
+        if ol_stop is not None:
+            self.record_stop(ol_stop[0], ol_stop[1])
             return finish(ROUND_STOP)
         if self._gate(it):
             return finish(ROUND_STOP)

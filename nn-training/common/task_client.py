@@ -419,22 +419,8 @@ def fetch_task(
 POLL_MIN_BUDGET_SEC = 1.0
 
 
-def _poll_result(
-    base_url: str,
-    auth_key: str,
-    params: dict,
-    budget: float,
-    poll_s: float = 3.0,
-    abandon_event: threading.Event | None = None,
-) -> tuple[dict, dict]:
-    """轮询 GET /v1/result 直到取包/失败/超时。budget 秒内传输瞬断一律重试。
-
-    只有网络调用本身受瞬断重试保护；容器解包与非预期状态码是确定性错误，
-    必须立即抛出真实原因——绝不能被重试逻辑吞成误导性的 deadline exceeded。
-    abandon_event（2026-09-06，竞速收尾洞修复）：置位 = 本轮全部任务已结算，
-    本副本必是竞速输家（结果注定被丢弃）→ 立即放弃，trainer 不再等慢节点把
-    注定丢弃的局跑完（实测输家副本曾拖住发布 4.5 分钟）。
-    """
+def poll_query_params(params: dict) -> dict:
+    """轮询键参数（与提交端 taskKey 同配方；纯函数，单测直接对拍）。"""
     qparams = {
         "iterId": params["iterId"],
         "stage": params["stage"],
@@ -465,7 +451,30 @@ def _poll_result(
     # intent target 规则：agent taskKey 含 `:tmdefense` 后缀，轮询端必须同配方。
     if params.get("targetMode"):
         qparams["targetMode"] = params["targetMode"]
-    qs = urllib.parse.urlencode(qparams)
+    # P′-4c 集群 gate/rollout：agent taskKey 含 `:ow<16>` 后缀，轮询端必须同配方
+    # （漏传 = 提交键 ≠ 轮询键，async 路径必 404）。
+    if params.get("optionWver"):
+        qparams["optionWver"] = params["optionWver"]
+    return qparams
+
+
+def _poll_result(
+    base_url: str,
+    auth_key: str,
+    params: dict,
+    budget: float,
+    poll_s: float = 3.0,
+    abandon_event: threading.Event | None = None,
+) -> tuple[dict, dict]:
+    """轮询 GET /v1/result 直到取包/失败/超时。budget 秒内传输瞬断一律重试。
+
+    只有网络调用本身受瞬断重试保护；容器解包与非预期状态码是确定性错误，
+    必须立即抛出真实原因——绝不能被重试逻辑吞成误导性的 deadline exceeded。
+    abandon_event（2026-09-06，竞速收尾洞修复）：置位 = 本轮全部任务已结算，
+    本副本必是竞速输家（结果注定被丢弃）→ 立即放弃，trainer 不再等慢节点把
+    注定丢弃的局跑完（实测输家副本曾拖住发布 4.5 分钟）。
+    """
+    qs = urllib.parse.urlencode(poll_query_params(params))
     deadline = time.monotonic() + max(POLL_MIN_BUDGET_SEC, budget)
     while True:
         if abandon_event is not None and abandon_event.is_set():

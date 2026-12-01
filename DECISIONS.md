@@ -11997,6 +11997,23 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   下一步是单独的「小熵/更大 ε」实验，不得直接改回 0.08。
 - **全文** → `docs/nn/experiments.md §191`。
 
+## §2026-12-01-p4c-option-low-g3-closed-loop（option-low 的 G3 闭环：哨兵/全量评估进轮末 + 达标/坍塌自动停 + dashboard 显示 LCB）
+
+- **决定**：option-low 课程用 `eval_every` 触发轮末 G3 评估（权重 `_export_weights` 后）：
+  哨兵 140 局（4/关 × 35，固定面板 seed0=2000000001）；哨兵连续 2 个评估点 LCB>0 ⇒ 下一点
+  升级全量 700 局（20/关）；全量 LCB>0 ⇒ **自动停课**（`option_low_g3_pass`）；连续 2 个评估点
+  `winRate<0.35` 或 μ 熵>1.0 ⇒ **自动停课**（`option_low_collapse`）。读数写课程
+  `eval_log.jsonl`（`eval_summary` + 低臂逐局 `eval` 行），dashboard 干净评估表新增 **G3 LCB** 列。
+- **实现**：`tools/sim/eval-option-low-gate.ts` 增 `pairedLcbPp` + `--pass-mode g3`；
+  `worker/option_low_gate.py`（纯判定 + 子进程编排）；`trainer/loop_round_steps.py` 在
+  `step_eval_join`/`step_gate` 接线；dashboard `iters.ts`/`metric-columns.ts`/`metric-table-cols.tsx`。
+- **被否决**：① 只在环外手动跑 gate（无自动停，用户踩过坍塌无人管）；② 复用 m1 环内评估
+  （option-low 的 `eval_stages` 被 `course_modes` 明确禁止，且 m1 面板 ≠ G3 面板）；③ 另开一本
+  `gate_log.jsonl`（dashboard 要第二条读路径，读数会分叉）。
+- **边界**：哨兵不是判决（§15.2）；评估在轮边界阻塞（140 局 ~分钟级，700 局 ~十几分钟）；
+  任务侧不动；部署需重启 trainer（新代码进 code.zip）。
+- **全文** → `docs/nn/experiments.md §191`（同一节追加「闭环」小节）。
+
 ## §2026-12-01-publish-corpus-fmt-from-shards（发布端只认 shard 自述格式；全局档只管采样端）
 
 - **触发**：`hier-option-low-lr1e5.it2` 已按 replay 采好 shard，全局档被切/进程重启使
@@ -12100,4 +12117,24 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/export-goal-intent-serve` 源码钉子；`test_remote_serve_pool` 表 5 条。
   `bun run check` **3015 pass / 12 skip / 0 fail**、`bun run build` 绿；`nn-python-gate`
   （`NN_GATE_NPROC=6`）**7462 passed / 13 skipped** 绿。
+
+## §2026-12-01-p4c-option-low-g3-cluster-eval（G3 评估走 sampler 集群）
+
+- **触发**：option-low G3 的 700 局本机 subprocess 太慢、集群节点闲置；plan
+  `plan/option-low-gate-cluster.plan.md` v2。
+- **决定**：① 新 `mode=eval-gate`，`kind=eval`（低层训练头）+ `optionWver/optionKind=option`
+  （冻结上层），一个任务 = 同一 (stage, seed) 的两臂，**配对不跨节点**；② 节点导出器
+  `tools/sim/export-option-low-gate.ts` 回 `gate_row.json` + BCV2 pack；③ 统计/判定在 trainer
+  侧用逐局原始读数独立重算（`paired_lcb_pp` / `mcnemar_exact`），不信任节点 summary；
+  ④ `/v1/result` 与 `_poll_result` 两端都补 `optionWver`（提交键 `:ow` 的协议完备性）；
+  ⑤ 能力位 `optionLowGateSupport`，并复用 codeHash/bun 门与 `eval_slot_cap` 每节点限流；
+  ⑥ 整份化/读权重字节/sha 留在 trainer（`worker.option_low_gate` 仍是低层，DAG L1，
+  只依赖 `worker.eval_yield`/`common.*`，不 import `remote.weights_standard`）；cluster 与本机
+  兜底用不同 out_dir，防读到残留 summary。
+- **被否决**：① 一臂一任务（配对跨节点，统计与失败语义都变复杂）；② 节点自报 summary
+  （无法独立复核）；③ 复用 `validate_eval_result`（硬要求 `mode=eval`，会拒 eval-gate）；
+  ④ 给 eval-gate 拼 `--target-mode`/`--pack-memory`（两臂实现已硬编码 defense，内存参数无意义）。
+- **回归**：`test_option_low_gate.py`（统计固定向量/无节点/缺行/409/坏行）、
+  `test_dist_common_poll.py`（`optionWver` 轮询参数）、`option-low-gate-exporter` /
+  `option-low-gate-args`；导出器实跑一局两臂 + BCV2 解码通过。
 

@@ -71,6 +71,20 @@ def test_poll_result_no_abandon_keeps_polling(monkeypatch) -> None:
     assert "deadline exceeded" in str(ei.value)
 
 
+def test_poll_query_params_include_option_wver() -> None:
+    """P′-4c 集群 gate/rollout：optionWver 必须进轮询键（提交端 taskKey 含 :ow）。"""
+    q = common.task_client.poll_query_params(
+        {"iterId": "r.1", "stage": 2000, "seed": 1, "optionWver": "abcd"}
+    )
+    assert q["optionWver"] == "abcd"
+    assert (
+        common.task_client.poll_query_params(
+            {"iterId": "r.1", "stage": 2000, "seed": 1}
+        ).get("optionWver")
+        is None
+    )
+
+
 def test_poll_result_forwards_v6_label_mode(monkeypatch) -> None:
     """v6 BC 的 labelMode 必须进轮询键：提交端 taskKey 含它，漏传 = async 永远 404。"""
     seen: list[str] = []

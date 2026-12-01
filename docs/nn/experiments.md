@@ -7,6 +7,25 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §192 P′-4c option-low G3 评估上集群（2026-12-01）
+
+**结论**：G3 的每一对 (stage, seed)（exec 臂 + low 臂）作为一个 `mode=eval-gate` 任务分发到
+sampler 节点；节点只回 `gate_row.json` 两臂读数，LCB/McNemar 在 trainer 侧用逐局原始差重算。
+`iterId={RUN_ID}.{it}`、`kind=eval` 低层 + `optionWver` 冻结层、`stageJson`/命数/星级/难度/
+max_ticks 显式透传；配对关系不跨节点。
+
+**门**：`evalSupport` + `optionLowGateSupport` + `stageJsonSupport` + codeHash + bun major.minor；
+每节点按 `eval_slot_cap(concurrency, inflight)` 限流（rollout 绝对优先）。无 capable 节点或
+缺行 ⇒ `[gate-ol] no capable node — local fallback` / 不判决，本机腿用独立 out_dir 兜底。
+
+**读数**：导出器实跑 stage 2000/seed 2000000001 一对两臂（9.8s，BCV2 解码成功）；
+单测覆盖统计固定向量、无节点、缺行、409 自愈、坏行不判决。集群端到端待节点升级后按 plan 验收。
+
+**边界**：`worker.option_low_gate` 仍是低层（DAG L1；只 import `common.*` + `worker.eval_yield`），
+不收 `remote.weights_standard`；codehash 同批收 arms/exporter/worker/local gate 四个 TS 文件。
+
+---
+
 ## §191 P′-4c option-low P6：长驻池 + 内存打包（2026-12-01）
 
 **结论**：option-low 进长驻池（`serve-any` mode token + `PERSIST_MODE_BY_ENTRY` + node bundle
@@ -90,6 +109,14 @@ nearest 的混语料）；`--pack-memory` 接受但不启用（本阶段从盘�
 （~0.5% 偏离样本/轮）。两门旧课已停（A at it8 / B at it5，账本保留）；**重开为
 `hier-option-low-ent0`**（`paired_rotate_seed: 20261203`，新 out/traj/backup，其余逐字相同），
 重启 trainer 后于 20:42 起采样。**旧课不得在重启后恢复**（code.zip 已换语义，§15.5）。
+
+**G3 闭环（同日补）**：`hier-option-low-ent0` 的 `eval_every: 3` 现在会在权重落盘后跑
+哨兵 140 局（固定面板 seed0=2000000001）；哨兵连续 2 点 LCB>0 ⇒ 下一点升级全量 700 局；
+全量 LCB>0 ⇒ 自动停课（pass）；连续 2 点 winRate<0.35 或 μ 熵>1.0 ⇒ 自动停课（collapse）。
+读数写 `tmp/<课>/eval_log.jsonl`（summary + 低臂逐局行），dashboard 干净评估表新增
+**G3 LCB** 列。实现 = TS `pairedLcbPp`/`--pass-mode g3` + `worker/option_low_gate.py` +
+`trainer/loop_round_steps.py` 的 `step_eval_join`/`step_gate` 接线。决策 →
+DECISIONS §2026-12-01-p4c-option-low-g3-closed-loop。哨兵不是判决（§15.2）；部署需重启 trainer。
 
 **若熵=0 后头停在先验**（winRate 平在执行器基线 ~55%、头范数不动）：下一步是单独实验
 「小熵（0.002）或更大 ε」，而不是回退 0.08。决策 → DECISIONS §2026-12-01-p4c-option-low-entropy-collapse-ent0。
