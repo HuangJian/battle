@@ -16,7 +16,7 @@
  *     `tests/agent/admission-queue.test.ts`）。
  */
 
-/** 缺省等待上界：远小于协调器单局请求的超时（`taskFetchTimeoutSec` 50s 级），
+/** 缺省等待上界：远小于协调器单局请求的超时（`policy.taskFetchTimeoutSec`，见 rl-config.json），
  *  又不至于把一次「池刚满」放大成一次失败重投。 */
 export const ADMISSION_WAIT_MS = 12_000
 
