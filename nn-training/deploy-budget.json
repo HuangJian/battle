@@ -27,6 +27,20 @@
       "madds": null,
       "madds_source": "attention/MLP share is small vs conv; measure before gating the MAdds leg",
       "note": "entity_out zero-init: it0 behaviour is byte-identical to hier-option-def it408"
+    },
+    "p4c_option_low": {
+      "weights": "nn-training/weights/hier-option-low/hier-option-low.it0.json",
+      "kind": "option-low",
+      "inCh": 17,
+      "board": 26,
+      "scalarDim": 46,
+      "params": 78532,
+      "contextDim": 16,
+      "actionDim": 24,
+      "delta_vs_baseline": 2013,
+      "madds": null,
+      "madds_source": "low head = 201->24 / 201->1 两个小 Linear；实测前不设 MAdds 门",
+      "note": "warmstart from tmp/p4a-pertick-weights/weights.json (kind=student, 73668 params, pf=185): low_head 零初始化 ⇒ it0 行为 = 执行器；weight 路径待 P3 导出"
     }
   },
   "gate": {

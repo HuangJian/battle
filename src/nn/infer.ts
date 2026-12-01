@@ -16,6 +16,7 @@
  */
 
 import { OBS_CHANNELS, BOARD, SCALAR_DIM, ENTITY_TOKENS, ENTITY_FEAT_DIM } from './obs-encoder'
+import { OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM } from './option-low'
 import { noteFeaturesTs, runStudentFeatures } from './conv/conv'
 import { runStudentConvTs, type ConvTsView } from './conv/conv_ts'
 import {
@@ -82,6 +83,10 @@ interface WeightsJson {
     entityTokens?: number
     entityFeatDim?: number
     entityHidden?: number
+    /** P′-4c：option-conditioned 低层头（kind='option-low' 时开）。 */
+    optionLow?: boolean
+    optionLowContextDim?: number
+    optionLowActionDim?: number
   }
   params: Record<string, Param>
 }
@@ -399,6 +404,17 @@ export class StudentModel implements ModelLike {
   private entityScores: Float32Array = new Float32Array(0)
   private entityProbs: Float32Array = new Float32Array(0)
   private entityCtx: Float32Array = new Float32Array(0)
+  /** P′-4c：option-conditioned 低层头（arch.kind='option-low'）。 */
+  readonly hasOptionLow: boolean
+  readonly optionLowContextDim: number
+  readonly optionLowActionDim: number
+  private lowW: Float32Array | null = null
+  private lowB: Float32Array | null = null
+  private lowValueW: Float32Array | null = null
+  private lowValueB: Float32Array | null = null
+  private lowIn: Float32Array = new Float32Array(0)
+  readonly optionLowLogits: Float32Array = new Float32Array(OPTION_LOW_ACTION_DIM)
+  readonly optionLowValue: Float32Array = new Float32Array(1)
   // Per-tick value head: **吃与策略头同一份 `pf`**（obs-v5，plan §2.6）——宽度随档位：
   // legacy 128（= hidden）/ 腿 A 165（hidden+extra37）/ 腿 B 189（tower+scalars40+extra37）。
   // 旧稿的「value 只吃 hidden 128」已由 DECISIONS §2026-10-12-goalnn-obs-v5-critic-superset 推翻，
@@ -475,6 +491,11 @@ export class StudentModel implements ModelLike {
       entityTokens?: number
       entityFeatDim?: number
       entityHidden?: number
+      /** P′-4c：option-low 架构（kind='option-low' 时开）。 */
+      kind?: string
+      optionLow?: boolean
+      optionLowContextDim?: number
+      optionLowActionDim?: number
     },
     intentHeads?: boolean,
   ) {
@@ -638,6 +659,9 @@ export class StudentModel implements ModelLike {
     // pf width from the move head: legacy 128/165/189, v6 128/165/189 too until
     // B2–B5 append dims. This keeps archived fixtures loadable.
     const pfLen = this.moveW.length / this.moveDim
+    // P′-4c：option-low 档的 value 在 `low_value_head`（per-tick `value_head` 结构性缺席），
+    // 下面的「无 value 头」告警对它不成立。
+    const isOptionLow = arch.kind === 'option-low' || arch.optionLow === true
     this.extraDim = this.spatialTower
       ? pfLen - SPATIAL_TOWER_FC_OUT - this.scalarDim
       : this.policyExtra
@@ -669,11 +693,13 @@ export class StudentModel implements ModelLike {
     } else {
       // 无 value 头 = 纯 BC 权重（非 RL）。**这是唯一允许静默置零的档位**，
       // 且必须在构建期响亮一次（plan §2.6）：运行期不再是静默区。
-      console.warn(
-        '[infer] value_head 缺席 ⇒ valueOut 恒 0（BC 权重档）。' +
-          `arch=${JSON.stringify({ policyExtra: this.policyExtra, spatialTower: this.spatialTower })}` +
-          ` 本档期望宽度 ${pfLen}`,
-      )
+      if (!isOptionLow) {
+        console.warn(
+          '[infer] value_head 缺席 ⇒ valueOut 恒 0（BC 权重档）。' +
+            `arch=${JSON.stringify({ policyExtra: this.policyExtra, spatialTower: this.spatialTower })}` +
+            ` 本档期望宽度 ${pfLen}`,
+        )
+      }
     }
     // M4 intent heads: intent_head./enemy_head./anchor_head. on the 137-dim
     // (hidden 128 + inject 9) entry space. Loaded only when intentHeads=true
@@ -746,6 +772,45 @@ export class StudentModel implements ModelLike {
     // v5：extra 9→37 ⇒ 腿 A 165 / 腿 B 189（宽度一律由 schema 常量派生，不写字面量）。
     const headInLen = pfLen
     this.headIn = new Float32Array(headInLen)
+    // P′-4c：option-low 低层头（arch.kind='option-low'）——吃 [pf | context(16)]，
+    // 输出 24 联合 logits + 1 value。形状/档位不符一律响亮拒绝（P0 指纹已锁常量）。
+    if (isOptionLow) {
+      if (arch.kind !== undefined && arch.kind !== 'option-low') {
+        throw new Error(`StudentModel: arch.kind=${arch.kind} 与 optionLow 标志冲突`)
+      }
+      const ctxDim = arch.optionLowContextDim ?? OPTION_LOW_CONTEXT_DIM
+      const actDim = arch.optionLowActionDim ?? OPTION_LOW_ACTION_DIM
+      if (ctxDim !== OPTION_LOW_CONTEXT_DIM || actDim !== OPTION_LOW_ACTION_DIM) {
+        throw new Error(
+          `StudentModel: option-low 档 contextDim=${ctxDim}/actionDim=${actDim}，` +
+            `本运行时期望 ${OPTION_LOW_CONTEXT_DIM}/${OPTION_LOW_ACTION_DIM}`,
+        )
+      }
+      this.hasOptionLow = true
+      this.optionLowContextDim = ctxDim
+      this.optionLowActionDim = actDim
+      this.lowW = p('low_head.weight')
+      this.lowB = p('low_head.bias')
+      this.lowValueW = p('low_value_head.weight')
+      this.lowValueB = p('low_value_head.bias')
+      const lowIn = pfLen + ctxDim
+      if (
+        this.lowW.length !== actDim * lowIn ||
+        this.lowB.length !== actDim ||
+        this.lowValueW.length !== lowIn ||
+        this.lowValueB.length !== 1
+      ) {
+        throw new Error(
+          `StudentModel: low_head 形状与 pf(${pfLen})+context(${ctxDim}) 不符` +
+            `（low_head.weight=${this.lowW.length}，期望 ${actDim * lowIn}）`,
+        )
+      }
+      this.lowIn = new Float32Array(lowIn)
+    } else {
+      this.hasOptionLow = false
+      this.optionLowContextDim = 0
+      this.optionLowActionDim = 0
+    }
     this.spatialZ = new Float32Array(SPATIAL_TOWER_C * sp)
     this.spatialVec = new Float32Array(SPATIAL_TOWER_FEAT)
     this.spatialOut = new Float32Array(SPATIAL_TOWER_FC_OUT)
@@ -779,10 +844,33 @@ export class StudentModel implements ModelLike {
   }
 
   forward(obs: Uint8Array, scalars: Float32Array, extra?: Float32Array): void {
-    this.features(obs, scalars)
+    const pf = this.policyFeatures(obs, scalars, extra)
+    this.linear(pf, this.moveW, this.moveB, this.moveLogits, this.moveDim, pf.length)
+    this.linear(pf, this.fireW, this.fireB, this.fireLogits, this.fireDim, pf.length)
+    if (this.holdW && this.holdB && this.holdLogits) {
+      this.linear(pf, this.holdW, this.holdB, this.holdLogits, HOLD_DIM, pf.length)
+    }
+    if (this.valuePfW !== null) {
+      // obs-v5：critic 与策略看到**同一份** pf（legacy 档下 pf === hidden，行为不变）。
+      this.linear(pf, this.valuePfW, this.valuePfB, this.valueOut, 1, pf.length)
+    } else {
+      // 无 per-tick value 头（intent/goal 档走 intentForward 的 137 槽；纯 BC 权重档
+      // 在构建期已 warn 过一次）。
+      this.valueOut[0] = 0
+    }
+  }
 
-    // v4：头输入装配（legacy 128 直用 hidden；腿 A hidden+extra=137；腿 B tower+scalars+extra=151）。
-    let pf: Float32Array = this.hidden
+  /**
+   * v4/v5：头输入 `pf` 装配（`forward` / `optionLowForward` 共用；零分配）。
+   * legacy = hidden(128)；腿 A = hidden+extra(165)；腿 B = tower+scalars+extra(189)。
+   * 返回值可能是 `this.hidden` 或 `this.headIn`（复用缓冲，调用者不得持有）。
+   */
+  private policyFeatures(
+    obs: Uint8Array,
+    scalars: Float32Array,
+    extra?: Float32Array,
+  ): Float32Array {
+    this.features(obs, scalars)
     if (this.spatialTower) {
       spatialTowerForward(
         this.bufA,
@@ -801,27 +889,49 @@ export class StudentModel implements ModelLike {
       this.headIn.set(scalars.subarray(0, this.scalarDim), o)
       o += this.scalarDim
       this.headIn.set(extra.subarray(0, this.extraDim), o)
-      pf = this.headIn
-    } else if (this.policyExtra) {
+      return this.headIn
+    }
+    if (this.policyExtra) {
       if (!extra) throw new Error(`StudentModel: policyExtra 模型必须喂 extra(${this.extraDim})`)
       this.headIn.set(this.hidden)
       this.headIn.set(extra.subarray(0, this.extraDim), this.headHidden)
-      pf = this.headIn
+      return this.headIn
     }
+    return this.hidden
+  }
 
-    this.linear(pf, this.moveW, this.moveB, this.moveLogits, this.moveDim, pf.length)
-    this.linear(pf, this.fireW, this.fireB, this.fireLogits, this.fireDim, pf.length)
-    if (this.holdW && this.holdB && this.holdLogits) {
-      this.linear(pf, this.holdW, this.holdB, this.holdLogits, HOLD_DIM, pf.length)
+  /**
+   * P′-4c：option-conditioned 低层头前向。
+   *
+   * context(16) 布局见 `src/nn/option-low.ts`：option one-hot(6) + option age/120(1)
+   * + exec action one-hot(2+4+3)。`low_head` 吃 [pf | context] 出 24 联合 logits
+   * （零 correction ⇒ 训练端 π_head = 执行器先验）；`low_value_head` 同输入出 1。
+   * 与 torch `OptionLowNet.forward_option_low` 数值一致（golden 对拍）。
+   */
+  optionLowForward(
+    obs: Uint8Array,
+    scalars: Float32Array,
+    extra: Float32Array,
+    context: Float32Array,
+  ): void {
+    const w = this.lowW
+    const b = this.lowB
+    const vw = this.lowValueW
+    const vb = this.lowValueB
+    if (!w || !b || !vw || !vb) {
+      throw new Error('StudentModel: optionLowForward 需要 arch.kind=option-low 权重')
     }
-    if (this.valuePfW !== null) {
-      // obs-v5：critic 与策略看到**同一份** pf（legacy 档下 pf === hidden，行为不变）。
-      this.linear(pf, this.valuePfW, this.valuePfB, this.valueOut, 1, pf.length)
-    } else {
-      // 无 per-tick value 头（intent/goal 档走 intentForward 的 137 槽；纯 BC 权重档
-      // 在构建期已 warn 过一次）。
-      this.valueOut[0] = 0
+    if (context.length !== this.optionLowContextDim) {
+      throw new Error(
+        `StudentModel: optionLowForward context.length=${context.length}` +
+          ` != ${this.optionLowContextDim}`,
+      )
     }
+    const pf = this.policyFeatures(obs, scalars, extra)
+    this.lowIn.set(pf)
+    this.lowIn.set(context, pf.length)
+    this.linear(this.lowIn, w, b, this.optionLowLogits, this.optionLowActionDim, this.lowIn.length)
+    this.linear(this.lowIn, vw, vb, this.optionLowValue, 1, this.lowIn.length)
   }
 
   /**
@@ -1109,8 +1219,8 @@ export function buildModelFromJson(json: WeightsJson): ModelLike {
     if (param.shape) shapes[name] = param.shape
   }
   const arch = json.arch ?? {}
-  if (arch.kind === 'student') {
-    return new StudentModel(params, arch as { h?: number; d?: number })
+  if (arch.kind === 'student' || arch.kind === 'option-low') {
+    return new StudentModel(params, arch)
   }
   return new NNModel(params, shapes)
 }
@@ -1149,6 +1259,41 @@ export function buildIntentModelFromJson(json: WeightsJson): IntentModelLike {
 /** 从 JSON 文本解析 intent 模型。 */
 export function buildIntentModelFromText(text: string): IntentModelLike {
   return buildIntentModelFromJson(JSON.parse(text) as WeightsJson)
+}
+
+/** P′-4c：option-conditioned 低层头推理面（`optionLowForward` + 24 logits / 1 value）。 */
+export interface OptionLowModelLike extends ModelLike {
+  optionLowForward(
+    obs: Uint8Array,
+    scalars: Float32Array,
+    extra: Float32Array,
+    context: Float32Array,
+  ): void
+  readonly optionLowLogits: Float32Array // [24]（hold2 × move4 × fire3）
+  readonly optionLowValue: Float32Array // [1]
+  readonly hasOptionLow: boolean
+  readonly optionLowContextDim: number
+  readonly optionLowActionDim: number
+}
+
+/** 解析 option-low 权重 JSON（arch.kind === 'option-low'）→ OptionLowModelLike。 */
+export function buildOptionLowModelFromJson(json: WeightsJson): OptionLowModelLike {
+  const params: Record<string, Float32Array> = {}
+  for (const [name, param] of Object.entries(json.params)) {
+    params[name] = b64ToF32(param.data)
+  }
+  const arch = json.arch ?? {}
+  if (arch.kind !== 'option-low') {
+    throw new Error(
+      `buildOptionLowModelFromJson: arch.kind must be "option-low", got "${arch.kind}"`,
+    )
+  }
+  return new StudentModel(params, arch)
+}
+
+/** 从 JSON 文本解析 option-low 模型。 */
+export function buildOptionLowModelFromText(text: string): OptionLowModelLike {
+  return buildOptionLowModelFromJson(JSON.parse(text) as WeightsJson)
 }
 
 /**
