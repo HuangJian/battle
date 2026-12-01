@@ -45,7 +45,7 @@ from common.protocol import OFFLINE_ARTIFACT_PATH, OFFLINE_RESULT_PATH
 from remote.deliver_proc import DelivererProcess, make_deliverer
 from remote.deliver_spec import OfflineDelivererSpec
 from remote.offline_deliver import OfflineDeliverer
-from tests.remote.test_offline_deliver import RUN, _make_artifacts
+from tests.helpers.offline_fixtures import RUN, make_artifacts
 
 
 class _FakeProc:
@@ -173,7 +173,7 @@ def test_submit_does_not_wait_for_the_network(tmp_path: Path) -> None:
     # delay 0.25 → 0.1（2026-09-29，§43）：判据是「入队不阻塞」（`queued < 0.1`），而假 hub 的
     # 传输耗时只决定后台要排多久 —— 0.1s × 每轮 2 趟 = 0.2s/轮，**如果**入队真被网络拖住，
     # 单轮就超过 0.1s 阀值（守卫不会变瞎），而本用例的墙钟跟着降一半。
-    root = _make_artifacts(tmp_path)
+    root = make_artifacts(tmp_path)
     rec = _Recorder(delay=0.1)
     d = _deliverer(root, rec)
     d.start()
@@ -192,7 +192,7 @@ def test_submit_does_not_wait_for_the_network(tmp_path: Path) -> None:
 
 def test_background_errors_never_reach_the_trainer_and_thread_survives(tmp_path: Path) -> None:
     """后台线程里的传输异常只记一笔：不抛给训练侧，且线程活着继续干活。"""
-    root = _make_artifacts(tmp_path, iters=(1, 2))
+    root = make_artifacts(tmp_path, iters=(1, 2))
     rec = _Recorder(fail_first=1)  # 第一次探活就炸（瞬断）——之后必须恢复
     d = _deliverer(root, rec)
     logs: list[str] = []
@@ -213,7 +213,7 @@ def test_background_errors_never_reach_the_trainer_and_thread_survives(tmp_path:
 
 def test_close_flushes_backlog_and_writes_the_ledger(tmp_path: Path) -> None:
     """`close()` 把积压推完：pending 清零 + `delivered.json` 记满（重启续投靠它）。"""
-    root = _make_artifacts(tmp_path, iters=tuple(range(1, 9)))
+    root = make_artifacts(tmp_path, iters=tuple(range(1, 9)))
     rec = _Recorder()
     d = _deliverer(root, rec)
     d.start()
@@ -227,7 +227,7 @@ def test_close_flushes_backlog_and_writes_the_ledger(tmp_path: Path) -> None:
 
 def test_close_is_bounded_when_the_hub_hangs(tmp_path: Path) -> None:
     """hub 卡住时 `close()` 按预算收线（产物已在本地，不为旧会话挂死进程）。"""
-    root = _make_artifacts(tmp_path, iters=tuple(range(1, 21)))
+    root = make_artifacts(tmp_path, iters=tuple(range(1, 21)))
     rec = _Recorder(delay=0.05)
     d = _deliverer(root, rec)
     d.start()
@@ -239,7 +239,7 @@ def test_close_is_bounded_when_the_hub_hangs(tmp_path: Path) -> None:
 
 def test_submit_final_posts_the_segment_result(tmp_path: Path) -> None:
     """段末摘要也会走后台：`submit_final` → drain → `deliver_result`。"""
-    root = _make_artifacts(tmp_path, iters=(1, 2))
+    root = make_artifacts(tmp_path, iters=(1, 2))
     rec = _Recorder()
     d = _deliverer(root, rec)
     d.start()
@@ -264,7 +264,7 @@ def test_segment_end_kind_defaults_to_empty_and_is_never_a_crash(tmp_path: Path)
 
     为什么定这个形状：hub 的固定键集要能稳定读到一格；空串 = 「非段末或未知」⇒ 旧行为。
     """
-    root = _make_artifacts(tmp_path, iters=(1, 2))
+    root = make_artifacts(tmp_path, iters=(1, 2))
     rec = _Recorder()
     d = _deliverer(root, rec)
     d.start()
@@ -281,7 +281,7 @@ def test_drain_loop_never_spins_without_waiting_or_working(tmp_path: Path) -> No
     认它（于是不进 `wait`），而 work 分支不认它（于是不干活）⇒ 纯转圈烧一个核。
     判据是**不变量探针**（不是 CPU 时间/墙钟阈值——那是 `test_no_sleep_as_sync` 要拦的那类）。
     """
-    root = _make_artifacts(tmp_path)
+    root = make_artifacts(tmp_path)
     rec = _Recorder()
     d = OfflineDeliverer(
         OfflineDelivererSpec(
@@ -311,7 +311,7 @@ def test_drain_loop_never_spins_without_waiting_or_working(tmp_path: Path) -> No
 
 def test_repost_is_retried_after_the_probe_recovers(tmp_path: Path) -> None:
     """修忙等不得把 `_repost` 弄丢：探活先失败、之后恢复 ⇒ 重投仍送达（§2.3 绿回归）。"""
-    root = _make_artifacts(tmp_path, iters=(1,))
+    root = make_artifacts(tmp_path, iters=(1,))
     _seed_ledger(root, artifacts=(1,))  # 这一轮「已投递」⇒ pending 空，只有重投一条路
     rec = _Recorder(fail_first=1)  # 第一次探活炸（瞬断）
     d = _deliverer(root, rec, probe_ttl=0.0)  # TTL=0 ⇒ 每次唤醒都重探（不赌 60s 缓存）
@@ -333,7 +333,7 @@ def test_repost_is_retried_after_the_probe_recovers(tmp_path: Path) -> None:
 
 def test_close_delivers_a_repost_when_the_backlog_is_empty(tmp_path: Path) -> None:
     """段末只有 repost、backlog 为空 ⇒ 旧 `close()` 唤醒条件不含 `_repost`，直接把它丢了。"""
-    root = _make_artifacts(tmp_path, iters=(1,))
+    root = make_artifacts(tmp_path, iters=(1,))
     _seed_ledger(root, artifacts=(1,))
     rec = _Recorder(fail_first=1)  # 让重投先失败一次（负结果被 TTL 缓存）
     d = _deliverer(root, rec)
@@ -352,7 +352,7 @@ def test_close_delivers_a_repost_when_the_backlog_is_empty(tmp_path: Path) -> No
 
 def test_unsent_repost_is_loud_and_persisted(tmp_path: Path) -> None:
     """送不掉的重投：响亮一行 + 落 `owed_reposts`（磁盘状态 = 下次会话能续投）。"""
-    root = _make_artifacts(tmp_path, iters=(1,))
+    root = make_artifacts(tmp_path, iters=(1,))
     _seed_ledger(root, artifacts=(1,))
     logs: list[str] = []
     d = OfflineDeliverer(
@@ -385,7 +385,7 @@ def test_owed_reposts_are_resent_by_the_next_session(tmp_path: Path) -> None:
     为什么必须落盘：那一轮**早已在 `delivered.json` 记账** ⇒ `pending()`（磁盘有−账本无）永远
     不会再含它 ⇒ 丢一次就是 hub 侧该轮 `eval_rows` 永久缺失（`submit_eval_round` 存在的唯一理由）。
     """
-    root = _make_artifacts(tmp_path, iters=(1,))
+    root = make_artifacts(tmp_path, iters=(1,))
     _seed_ledger(root, artifacts=(1,))
     dead = _deliverer(root, _dead_530)  # 上个会话：全程 530（重投送不出去）
     dead.start()
@@ -514,7 +514,7 @@ def test_make_deliverer_defaults_to_process_mode(
         FactorySpec(hub_url="http://127.0.0.1:1",
         hub_token="tok",
         run_id=RUN,
-        artifacts_dir=_make_artifacts(tmp_path / "a"),
+        artifacts_dir=make_artifacts(tmp_path / "a"),
         work_dir=tmp_path / "work",
         log=lambda _m: None),
     )
@@ -526,7 +526,7 @@ def test_make_deliverer_defaults_to_process_mode(
 
 def test_sync_mode_is_still_synchronous(tmp_path: Path) -> None:
     """`background=False`（老行为）仍然是「提交即推」——调用方靠它单步调试/测试。"""
-    root = _make_artifacts(tmp_path, iters=(1,))
+    root = make_artifacts(tmp_path, iters=(1,))
     rec = _Recorder()
     d = OfflineDeliverer(
         OfflineDelivererSpec(
@@ -608,7 +608,7 @@ def test_result_done_prefers_the_ledger_over_a_stale_status_snapshot(
     flake 时量出来的（探针实测：窗口里**两边都还没落** ⇒ 那次重述是设计行为，见该用例与
     `docs/nn/remote-transport.md` §77）。
     """
-    root = _make_artifacts(tmp_path / "art")
+    root = make_artifacts(tmp_path / "art")
     _seed_ledger(root, artifacts=(1,), result_done=True)  # 子进程拿到 200 后当即写的
     d = DelivererProcess(
         DelivererSpec(base_url="http://127.0.0.1:1",

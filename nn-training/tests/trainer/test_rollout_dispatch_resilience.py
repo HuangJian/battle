@@ -45,11 +45,11 @@ GOOD_PING: dict[str, Any] = {
 }
 
 
-def _node(nid: str, c: int = 1) -> dict[str, Any]:
+def node_row(nid: str, c: int = 1) -> dict[str, Any]:
     return {"id": nid, "url": f"http://{nid}.local", "concurrency": c}
 
 
-class _Harness:
+class Harness:
     """rollout 轮的最小脚手架（不碰网络）。"""
 
     def __init__(
@@ -83,7 +83,7 @@ class _Harness:
             course_obj=None,
         )
         self.cfg: dict[str, Any] = {
-            "nodes": nodes if nodes is not None else [_node("a97")],
+            "nodes": nodes if nodes is not None else [node_row("a97")],
             "policy": {
                 "nodeFailStreak": 3,
                 "queueWindowSec": 30,
@@ -216,7 +216,7 @@ def test_on_shard_gets_the_memory_bytes_before_the_disk_write(tmp_path, monkeypa
     ③回调在 `write_shard` **内部**、写盘之前触发（段里的成员集必须就是将要落盘的那份，
     `manifest.json` 由回调按 `common.shard.manifest_bytes` 补——先写盘再打段只会多一次读盘）。
     """
-    h = _Harness(tmp_path, monkeypatch, games=2)
+    h = Harness(tmp_path, monkeypatch, games=2)
     order: list[tuple[str, str]] = []
     got: list[tuple[str, dict, dict]] = []
 
@@ -258,7 +258,7 @@ def test_on_shard_gets_the_memory_bytes_before_the_disk_write(tmp_path, monkeypa
 
 def test_transient_502_does_not_circuit_break_node(tmp_path, monkeypatch) -> None:
     """502 隧道抖动不计节点故障：节点继续供样，全轮 zero missing（旧实现回队即熔断）。"""
-    h = _Harness(tmp_path, monkeypatch, games=4)
+    h = Harness(tmp_path, monkeypatch, games=4)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):
@@ -287,7 +287,7 @@ def test_hard_failure_trips_then_bounded_rearm(tmp_path, monkeypatch) -> None:
     契约：每熔断一次 → 回场一次（3×`nodeFailStreak` 次取活），回场次数达
     `nodeRearmLimit`(=3) 后不再补孵 ⇒ 4 轮 × 3 = 12 次取活，一局也不结算。
     """
-    h = _Harness(tmp_path, monkeypatch, games=4)
+    h = Harness(tmp_path, monkeypatch, games=4)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):
@@ -306,7 +306,7 @@ def test_hard_failure_trips_then_bounded_rearm(tmp_path, monkeypatch) -> None:
 
 def test_wver_409_reposts_and_keeps_node(tmp_path, monkeypatch) -> None:
     """409 wver-not-cached = 可刷新：就地重发权重，同一节点继续跑完（不熔断、不丢局）。"""
-    h = _Harness(tmp_path, monkeypatch, games=1)
+    h = Harness(tmp_path, monkeypatch, games=1)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):
@@ -331,7 +331,7 @@ def test_task_lost_404_requeues_without_tripping_node(tmp_path, monkeypatch) -> 
     旧实现把它当确定性失败记 streak ⇒ 3 条就把**刚重启**的节点熔断整轮（`circuit-broken`），
     第 4 次起连取活都不给 ⇒ 整轮 0 局、missing 全满。
     """
-    h = _Harness(tmp_path, monkeypatch, games=2)
+    h = Harness(tmp_path, monkeypatch, games=2)
     forgotten: list[str] = []
     real_forget = common.distribution.forget_weights_node
 
@@ -383,7 +383,7 @@ def test_soft_streak_still_bounded_when_cluster_is_down(tmp_path, monkeypatch, s
      已在 docs/nn/engineering.md §83 记录，属终止语义变更，未擅自改；本用例只钉「取活有界」＋
      「上界用尽即收工」，不再钉那段空等。）
     """
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=4,
@@ -438,11 +438,11 @@ def test_rescan_discovers_node_online_mid_round(tmp_path, monkeypatch) -> None:
                 return None  # 开局未上线（旧实现：本轮永久出局）
         return dict(GOOD_PING)
 
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=6,
-        nodes=[_node("self"), _node("a97", 4)],
+        nodes=[node_row("self"), node_row("a97", 4)],
         ping_fn=ping,
     )
 
@@ -471,7 +471,7 @@ def test_rescan_discovers_node_online_mid_round(tmp_path, monkeypatch) -> None:
 
 def test_rescan_rearms_tripped_node_within_round(tmp_path, monkeypatch) -> None:
     """A4：被熔断的节点在**轮内**回场（重置失败计数 + 重握手 + 补孵），剩余任务照常结算。"""
-    h = _Harness(tmp_path, monkeypatch, games=6)
+    h = Harness(tmp_path, monkeypatch, games=6)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):
@@ -490,7 +490,7 @@ def test_rescan_rearms_tripped_node_within_round(tmp_path, monkeypatch) -> None:
 
 def test_rescan_rearm_bounded_by_limit(tmp_path, monkeypatch) -> None:
     """回场有上界：`nodeRearmLimit` 次用尽后不再补孵（防「永远失败的节点」无限起线程）。"""
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=6,
@@ -528,7 +528,7 @@ def test_sibling_reuse_filters_tasks_before_any_dispatch(tmp_path, monkeypatch) 
     global_yaml = Path(__file__).resolve().parents[2] / "curricula"
     me = load_course(global_yaml / "y30-pickup.jsonc")
     sib = load_course(global_yaml / "y30-speed.jsonc")
-    h = _Harness(tmp_path, monkeypatch, games=4)
+    h = Harness(tmp_path, monkeypatch, games=4)
     h.args.course_obj = me
     monkeypatch.setenv("NN_REUSE_SIBLINGS", "1")
     sib_root = tmp_path / "sib"
@@ -584,7 +584,7 @@ def test_sibling_reuse_filters_tasks_before_any_dispatch(tmp_path, monkeypatch) 
 
 def test_halt_stops_round_without_waiting_window(tmp_path, monkeypatch) -> None:
     """KL 熔断后不得白等窗口：halt 置位 → worker 退出、回场线程退出、join 不再等满。"""
-    h = _Harness(tmp_path, monkeypatch, games=4, policy={"queueWindowSec": 30})
+    h = Harness(tmp_path, monkeypatch, games=4, policy={"queueWindowSec": 30})
     halt = threading.Event()
 
     def fetch(*_a, **_kw):
@@ -620,7 +620,7 @@ def test_quota_halt_reports_kind_and_splits_missing(tmp_path, monkeypatch) -> No
     pool_halt 的语义（候选池「满额即停」）：没派出去的候选不算缺口 ⇒ `missing` 只含
     派过的局；日志行仍把 `never_dispatched` 单独报出来，两种口径可对账。
     """
-    h = _Harness(tmp_path, monkeypatch, games=4, policy={"queueWindowSec": 30})
+    h = Harness(tmp_path, monkeypatch, games=4, policy={"queueWindowSec": 30})
     halt = threading.Event()
 
     def fetch(*_a, **_kw):
@@ -655,12 +655,12 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
     ② abort 被调用且 tag 是 rollout 作用域；③ 缺局为空。
     """
     node = {
-        **_node("a97", 2),
+        **node_row("a97", 2),
         "c": 2,
         # fake_post 从配置节点拷 ping；不打能力位 ⇒ 训练侧不会登记取消目标。
         "ping": {**GOOD_PING, "cpus": 2, "cancelSupport": True},
     }
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=1,
@@ -728,7 +728,7 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
 
 def test_local_slots_zero_spawns_no_local_threads(tmp_path, monkeypatch) -> None:
     """B3：local_slots=0 不再预孵化 cap_full 条空转本机线程。"""
-    h = _Harness(tmp_path, monkeypatch, games=4, nodes=[_node("a97")], workers=4)
+    h = Harness(tmp_path, monkeypatch, games=4, nodes=[node_row("a97")], workers=4)
     local_calls: list[tuple[int, int]] = []
     spawned: list[int] = []
     real_spawn = ql.LocalLane.spawn
@@ -757,7 +757,7 @@ def test_local_slots_caps_initial_local_threads(tmp_path, monkeypatch) -> None:
     只钉**首次** spawn：收尾竞态里 watcher 可能为空槽补孵 1 条（全集并行实测
     `[2, 1]`），那是保活/收尾，不是「初始预孵化 cap_full」。
     """
-    h = _Harness(tmp_path, monkeypatch, games=4, nodes=[_node("a97")], workers=4, local_slots=2)
+    h = Harness(tmp_path, monkeypatch, games=4, nodes=[node_row("a97")], workers=4, local_slots=2)
     spawned: list[int] = []
     real_spawn = ql.LocalLane.spawn
 
@@ -776,11 +776,11 @@ def test_local_slots_caps_initial_local_threads(tmp_path, monkeypatch) -> None:
 
 def test_local_slots_zero_falls_back_when_remote_dead(tmp_path, monkeypatch) -> None:
     """B3：本机 0 线程时，远端失联仍要按 cap_full 补孵并接盘。"""
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=2,
-        nodes=[_node("a97")],
+        nodes=[node_row("a97")],
         workers=2,
         policy={"remoteDeadSecs": 0.05, "queueWindowSec": 2.0},
     )
@@ -818,7 +818,7 @@ def test_successful_round_does_not_leave_aborted_attempt_tags(tmp_path, monkeypa
     就抛 `aborted: settled complete`，整波白等 rescan（volume e2e 实测 +5s）。
     """
     common.distribution.clear_abort()
-    h = _Harness(tmp_path, monkeypatch, games=2)
+    h = Harness(tmp_path, monkeypatch, games=2)
 
     def fetch(*_a, **_k):
         return h.manifest(), {}
@@ -833,7 +833,7 @@ def test_requeue_line_names_the_node(tmp_path, monkeypatch) -> None:
 
     判据用 token 全等而不是子串（行本身是操作员接口；文本断言预算只许降）。
     """
-    h = _Harness(tmp_path, monkeypatch, games=2, nodes=[_node("a97")], workers=1)
+    h = Harness(tmp_path, monkeypatch, games=2, nodes=[node_row("a97")], workers=1)
     calls: list[int] = []
 
     def fetch(*_a, **_k):
@@ -888,11 +888,11 @@ def test_reference_code_hash_pings_only_self_when_no_probes(monkeypatch) -> None
 def test_dirty_workspace_does_not_exclude_the_cluster(tmp_path, monkeypatch) -> None:
     """hub 有未提交改动 ⇒ 仍以 self 报的 hash 为准，self+远端都不被排除（旧实现全群红）。"""
     cluster = "c" * 64
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=2,
-        nodes=[_node("self"), _node("a97")],
+        nodes=[node_row("self"), node_row("a97")],
         ping_fn=lambda *_a, **_k: dict(GOOD_PING, codeHash=cluster),
     )
     # 工作区现算的是「谁都没在跑」的那份（模拟本地改代码未 commit/push）
@@ -966,7 +966,7 @@ def test_fatal_400_is_not_requeued_and_stops_the_round(tmp_path, monkeypatch) ->
     判据是行为面（不是文案）：每局只被取一次（`calls == games`）、整轮直接抛
     SystemExit（不发布缺件 payload），而 5xx 那族仍照旧回队（见上面 soft_streak 用例）。
     """
-    h = _Harness(tmp_path, monkeypatch, games=3)
+    h = Harness(tmp_path, monkeypatch, games=3)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):
@@ -981,7 +981,7 @@ def test_fatal_400_is_not_requeued_and_stops_the_round(tmp_path, monkeypatch) ->
 @pytest.mark.parametrize("status", [401, 403])
 def test_fatal_auth_status_also_stops_round(tmp_path, monkeypatch, status) -> None:
     """401/403（鉴权 / IP 拦）同族：重发同一份请求不会变，判据与 400 同一条常量。"""
-    h = _Harness(tmp_path, monkeypatch, games=2)
+    h = Harness(tmp_path, monkeypatch, games=2)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):

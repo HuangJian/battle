@@ -38,6 +38,30 @@
 >
 
 
+## §493 P0-8 第六十九刀：离线产物与调度夹具迁到公开 helper（2026-12-01）
+
+G21 私有 import 的两个最大簇一次收完（共 15 处 / 8 个文件）：
+
+- **离线产物夹具**：新增 `tests/helpers/offline_fixtures.py`，把四个测试模块里互相 import 的
+  夹具按「定义逐字搬移、名字公开」迁走：`_make_artifacts` → `make_artifacts`（补传目录）、
+  `_pack` → `pack_bundle`（任务包）、`_artifacts` → `make_local_artifacts`（三件齐全的本机产物）、
+  `_local` → `local_root`（产物根显式钉住）、`_run` → `run_offline_plan`（整段运行）、
+  `_warm_code_cache` → `warm_code_cache`；依赖的 `RUN` / `sha` / `zip_bytes` / `mini_code` /
+  `CODE_A` / `CODE_B` / `TS_A` / `TS_B` / `PACK_INDEX` 一并迁入。消费方（4 个补传文件、
+  `test_offline_boot_push`、`test_run_loop_outbox`）改 import 公开名；三个定义文件删原定义。
+- **调度脚手架**：`tests/trainer/test_rollout_dispatch_resilience.py::_Harness` / `_node` 被
+  3 个测试模块 import。**不**迁 helper —— `_Harness.__init__` 自带 9 处 monkeypatch，搬进新
+  helper 会让一个基准从 0 起涨（G21 新增即红），那是把债从左口袋挪到右口袋。改为**原地公开**：
+  `_Harness` → `Harness`、`_node` → `node_row`（叫 `node` 会与用例里的局部变量撞名），
+  三个消费方同步。
+- 零生产改动：所有定义体、写盘形状与判据未动，唯一差别是名字与所在模块。
+
+读数：G21 私有 import **65/46 → 50/38**；monkeypatch **2,092/266** 与私有赋值 **355/91**
+不变（新增 helper 的 monkeypatch / 私有赋值均为 0）。
+
+验证：离线/运行全族 **229 passed**、调度脚手架四文件 **75 passed**，ruff / mypy 通过，完整
+Python 门禁见签入记录。
+
 ## §492 P0-8 第六十八刀：rollout 节点 run() 用例收成单次公开端口替换（2026-12-01）
 
 `tests/remote/test_rollout_node.py` 是全仓 monkeypatch 最多的单文件（107 处）。拆开看，它的

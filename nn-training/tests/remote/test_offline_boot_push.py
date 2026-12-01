@@ -20,11 +20,7 @@ if str(ROOT) not in sys.path:
 
 import remote.offline_boot as offline_boot
 from remote.offline_boot import CourseRunSpec, RunArgvSpec
-from tests.remote.test_offline_local_first import (
-    _artifacts,
-    _local,
-    _pack,
-)
+from tests.helpers.offline_fixtures import local_root, make_local_artifacts, pack_bundle
 
 
 def _forbid(*_a, **_kw):
@@ -35,7 +31,7 @@ def _push_base(tmp_path: Path, outbox: Path, **extra) -> dict:
     base = {
         "course": "c5-gae",
         "work_dir": str(tmp_path / "w"),
-        "local_root": str(_local(tmp_path)),
+        "local_root": str(local_root(tmp_path)),
         "download_dir": str(tmp_path / "out"),
         "device": "cpu",
         "live_backfeed": True,  # 故意开着：push 分支必须自己盖掉它
@@ -135,7 +131,7 @@ def test_push_course_uses_the_assigned_pack_and_resume_without_any_hub_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """包/锚点都来自任务包；**任一 hub 调用都会让替身抛异常**（不是「没断言到」）。"""
-    pack = _pack(tmp_path / "task-c5-gae.zip")
+    pack = pack_bundle(tmp_path / "task-c5-gae.zip")
     resume = tmp_path / "resume"
     (resume / "it-002").mkdir(parents=True)
     outbox = tmp_path / "ob"
@@ -153,8 +149,8 @@ def test_push_course_with_local_artifacts_does_not_replay_the_pack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """同一段的中途重启：本机产物才是权威，包只作代码/TS 来源（不回放计划/清单）。"""
-    _artifacts(_local(tmp_path))
-    pack = _pack(tmp_path / "task-c5-gae.zip")
+    make_local_artifacts(local_root(tmp_path))
+    pack = pack_bundle(tmp_path / "task-c5-gae.zip")
     argv, logs = _run_push_course(tmp_path, monkeypatch, pack=pack, outbox=tmp_path / "ob")
     assert argv.count("--bundle") == 0, argv
     assert logs
@@ -187,7 +183,7 @@ def test_push_course_skips_the_deliverable_zip(
         return None
 
     monkeypatch.setattr(deliverable, "package_deliverable", _record_zip)
-    pack = _pack(tmp_path / "task-c5-gae.zip")
+    pack = pack_bundle(tmp_path / "task-c5-gae.zip")
     _argv, logs = _run_push_course(tmp_path, monkeypatch, pack=pack, outbox=tmp_path / "ob")
     assert calls == []
     assert logs
@@ -221,7 +217,7 @@ def test_push_course_installs_the_local_sink_instead_of_the_http_pinger(
     from common import progress_hook
 
     outbox = tmp_path / "ob"
-    pack = _pack(tmp_path / "task-c5-gae.zip")
+    pack = pack_bundle(tmp_path / "task-c5-gae.zip")
     seen: dict[str, object] = {}
 
     def in_loop() -> None:

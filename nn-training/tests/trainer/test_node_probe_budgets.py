@@ -37,7 +37,7 @@ import pytest
 import common.distribution
 import remote.node_upgrade
 import trainer.dispatch as disp
-from tests.trainer.test_rollout_dispatch_resilience import GOOD_PING, _Harness, _node
+from tests.trainer.test_rollout_dispatch_resilience import GOOD_PING, Harness, node_row
 
 # ------------------------------------------------------------------ 1) 预算唯一来源
 
@@ -63,7 +63,7 @@ def test_dispatch_probes_with_the_shared_budget(tmp_path, monkeypatch) -> None:
         seen.append(float(timeout))
         return dict(GOOD_PING)
 
-    h = _Harness(tmp_path, monkeypatch, 1, nodes=[_node("a97", 1)], ping_fn=_ping)
+    h = Harness(tmp_path, monkeypatch, 1, nodes=[node_row("a97", 1)], ping_fn=_ping)
     h.run(lambda *a, **k: h.manifest())
     assert seen and set(seen) == {common.distribution.STATUS_TIMEOUT_SEC}, seen
 
@@ -71,19 +71,19 @@ def test_dispatch_probes_with_the_shared_budget(tmp_path, monkeypatch) -> None:
 # ------------------------------------------------------------------ 2) 超时不摘权重账本
 
 
-def _wver_of(h: _Harness) -> str:
+def _wver_of(h: Harness) -> str:
     return common.distribution.weights_fingerprint(str(h.weights))
 
 
 def test_ping_timeout_keeps_the_weights_ledger(tmp_path, monkeypatch) -> None:
     """超时的节点**这轮不派**，但它「已收过这份权重」的事实要留着（否则下轮白传 0.38MB）。"""
-    # 账本由 `_Harness.run()` 清零；本用例要预置一条，故先换成 no-op。
+    # 账本由 `Harness.run()` 清零；本用例要预置一条，故先换成 no-op。
     monkeypatch.setattr(common.distribution, "weights_push_cache_reset", lambda: None)
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         1,
-        nodes=[_node("a97", 1), _node("kaggle", 1)],
+        nodes=[node_row("a97", 1), node_row("kaggle", 1)],
         ping_fn=lambda url, *_a, **_k: (
             None if "kaggle" in str(url) else dict(GOOD_PING)
         ),
@@ -105,11 +105,11 @@ def test_codehash_mismatch_still_forgets_the_weights_ledger(tmp_path, monkeypatc
     # 不锁存升级分支 ⇒ mismatch 只打⛔「excluded (red)」，不发重启请求（不碰网络）
     monkeypatch.setattr(remote.node_upgrade, "current_upgrade_branch", lambda: "")
     stale = {**GOOD_PING, "codeHash": "ffffffff"}
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         1,
-        nodes=[_node("a97", 1), _node("stale", 1)],
+        nodes=[node_row("a97", 1), node_row("stale", 1)],
         ping_fn=lambda url, *_a, **_k: (stale if "stale" in str(url) else dict(GOOD_PING)),
     )
     wver = _wver_of(h)
@@ -147,11 +147,11 @@ def test_dispatch_slots_follow_config(tmp_path, monkeypatch) -> None:
     import threading
 
     ping = {**GOOD_PING, "cpus": 2, "workers": 4}
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         5,
-        nodes=[_node("kaggle", 4)],
+        nodes=[node_row("kaggle", 4)],
         ping_fn=lambda *a, **k: ping,
         policy={"nodeRecoverFirstSec": 0, "recoverPingSec": 0},
     )
@@ -190,7 +190,7 @@ def test_dispatch_defaults_to_ping_workers(tmp_path, monkeypatch) -> None:
     import threading
 
     ping = {**GOOD_PING, "cpus": 2, "workers": 3}
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         4,
