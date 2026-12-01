@@ -973,7 +973,7 @@ def _torch_artifacts(st: CoreRun) -> None:
         opt_sent_raw = opt_delta.pack_opt_delta(
             base_state,
             _to_cpu_state(opt.state_dict()),
-            base_sha=hashlib.sha256(opt_raw).hexdigest(),
+            base_sha=hashlib.sha256(opt_raw).hexdigest(), log=log,
         )
     opt_tar_b64 = encode_opt_tar(opt_sent_raw)
     # ---- R0（M0）：记下「本机跑出的这份产物在哪」→ 身份映射的 **pending** ----
@@ -1353,7 +1353,7 @@ def _paddle_artifacts(st: CoreRun) -> None:
         opt_sent_raw = opt_delta.pack_opt_delta(
             base_state,
             sent_state,
-            base_sha=hashlib.sha256(st.opt_raw).hexdigest(),
+            base_sha=hashlib.sha256(st.opt_raw).hexdigest(), log=spec.log,
         )
     st.wj_raw, st.wj_sent_raw = wj_raw, wj_sent_raw
     st.opt_tar_raw, st.opt_sent_raw = opt_tar_raw, opt_sent_raw

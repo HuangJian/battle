@@ -31,6 +31,14 @@
 被否决：续跑坏语料（复合污染）、同时改 α、先冻结主干（主干不是崩因）。决策 →
 DECISIONS §2026-12-01-p4c-option-low-it1-collapse-lr1e5。
 
+**附加修复（opt delta 的多余整节点）**：旧课 it2 的 job 在 kaggle（torch）上跑到 epoch 1
+（kl 0.0346，同样 target_kl 早停）后，回传 opt delta 被 `state.36.step` 判「基准里没有」拒发。
+根因：it1 的 opt 由 Paddle 侧投影成稀疏节点（36..41 = option-low 不用的 move/fire/hold 头
+没有累加器），it2 的 torch `_ppo_save` 调 `densify_opt_state` 给所有参数补了**恒零**节点。
+修法：`pack_opt_delta` 对「基准里没有的整节点」做 vacuous 投影（step/exp_avg/exp_avg_sq 全零
+⇒ 丢弃并打一行；动量非零 ⇒ 仍拒发），与 2026-11-30 的反向规则（delta 缺节点按基准保留）
+对称；新增 3 条用例（恒零丢弃 / 动量非零拒发 / 半截拒发）。
+
 ---
 
 ## §186 P′-4c G3 开跑现场四修：本机 rollout / 行宽字段名 / reward-only 语料 / traj 对齐（2026-12-01）

@@ -200,6 +200,7 @@ class RoundForms:
             self._state_of(base_raw, what=f"it{base_it} 的整份 opt"),
             self._state_of(new_raw, what=f"it{int(it)} 的整份 opt"),
             base_sha=hashlib.sha256(base_raw).hexdigest(),
+            log=self.log,
         )
         atomic_write_bytes(opt, container)
         self.log(
