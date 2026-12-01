@@ -181,13 +181,13 @@ def _append_attribution(hub: Any, jid: str, event: str, worker: str, reason: str
 
     读侧（dashboard `server/contribution.ts`）按 `job_completed` 的 job_id join
     `job_result_accepted` 取 worker；`job_rejected` 就是「晚到·白算」的唯一数据源。
-    hub 的 `_JobStore.jsonl_path` 就是 `tmp/<课>/training_log.jsonl` ⇒ 事件与
+    hub 的 `JobStore.jsonl_path` 就是 `tmp/<课>/training_log.jsonl` ⇒ 事件与
     训练侧 `job_completed` **同一份账本**，不新建账本（plan W2 / N4）。
     """
     w = str(worker or "").strip()
     if not w:
         # 旧 worker 不带 `X-Worker-Id`：回退到当前租约持有人。⚠ `lease_worker` 住在每课
-        # `_JobStore`（`_HubQueue` 没有）⇒ 必须经 `_store_of` 解析归属课程——直接
+        # `JobStore`（`HubQueue` 没有）⇒ 必须经 `_store_of` 解析归属课程——直接
         # `hub.lease_worker` 会 AttributeError（结果面 500），2026-10-03 全量门禁抓到。
         store_of = getattr(hub, "_store_of", None)
         st = store_of(jid) if callable(store_of) else None
@@ -929,7 +929,7 @@ class PushDispatcher(TickLoopHost):
             # push 登记表里**没有**角色字段（`push_worker_from_node` 只有 id/url/key/
             # concurrency）⇒ 一律把 push worker 当**在线盘**：role=offline 的活、以及
             # **被接管的课**的活，一律不推（★M4b：旧口径「停摆（离线）课」随模式退役）。
-            # 真正的闸在 `hub.claim` → `_JobStore.role_blocked`（本文件的判断只是
+            # 真正的闸在 `hub.claim` → `JobStore.role_blocked`（本文件的判断只是
             # 「不值当推」的过滤，不是判据源）。
             prim, backup = self._course_counts_in(view, course)
             if prim == 0:

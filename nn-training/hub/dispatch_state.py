@@ -1,6 +1,6 @@
 """hub/dispatch_state.py — 离线派发 / 观测旁表（B7-P4）。
 
-从 `_HubQueue` 切出的**有状态协作者**：`_peeked`（多课程预取窗口读数）、`_dispatch`
+从 `HubQueue` 切出的**有状态协作者**：`_peeked`（多课程预取窗口读数）、`_dispatch`
 （课程 → 离线派发记录，落盘）、`_leases`（课程级离线租约，进程内）、`_offline_disks`
 （离线盘登记）、`_worker_prefetch`（worker 预取上报）、`_worker_errors`（云机错误 ring），
 以及它们各自的 5 把旁路锁。

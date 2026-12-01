@@ -1007,7 +1007,7 @@ def _round_spec(
         # 注：半离线（kind=run）腿的 `artifacts_dir` / `run_max_iters` / `run_budget_sec`
         # 随 2026-09-25 的退休一起没了，`round` 签名里也不再有它们（见 `run_job` 注释）。
         # 归属自报（2026-09-25）：本会话属于哪块盘 —— peek 与 claim 两条面都带它，
-        # 否则带标 worker 会在归属闸（`_JobStore._claim_locked`）上自锁。
+        # 否则带标 worker 会在归属闸（`JobStore._claim_locked`）上自锁。
         role=spec.role,
         prefetch_depth=spec.prefetch_depth,
         prefetch_unpack=spec.prefetch_unpack,

@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
 
 import remote.worker as W
 from common.protocol import COURSE_ENABLE_MARKER
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, make_server
 from remote.job_lifecycle import ClaimSpec, PostResultSpec
 from tests.helpers.http_server import serve_fast
 from tests.helpers.push_worker import result_of
@@ -67,7 +67,7 @@ def _publish_course(root: Path, jid: str, course: str) -> Path:
     ledger = root / course / "training_log.jsonl"
     ledger.touch()
     (root / course / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    _JobStore(job_root, ledger).publish(jid, _manifest(jid, course), b"PK\x03\x04fake")
+    JobStore(job_root, ledger).publish(jid, _manifest(jid, course), b"PK\x03\x04fake")
     return ledger
 
 
@@ -93,7 +93,7 @@ def _events(ledger: Path, event: str) -> list[dict]:
 
 @contextmanager
 def _hub(tmp_path: Path):
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     hub.discover()
     srv: ThreadingHTTPServer = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()

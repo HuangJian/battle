@@ -1,7 +1,7 @@
 """hub/server.py — hub-server 的**入口与门面**（S4 第十六刀收口之后的形状）。
 
 本模块现在**只有 20 行代码**：起进程（`python -m hub.server`）与本仓库其余部分取名字的
-入口（`from hub.server import make_server` / `hs._JobStore` / `hs.HubHandler` …）。
+入口（`from hub.server import make_server` / `hs.JobStore` / `hs.HubHandler` …）。
 实现全部在 `hub/` 下，按「谁对什么负责」分档：
 
 ```
@@ -9,8 +9,8 @@ hub/http_face.py   HTTP 面（L5）：来源判定（CF 头 / 回环豁免）+ H
                           （五组路由混入的组装 + 通用助手 _auth_ok/_json/_bytes/_job_or_404…）
 hub/boot.py        引导链（L6）：as_hub / make_server / main（argparse + 锁 + 端口守卫 + 发现线程）
 hub/{admin,schedule,result,blob,offline}.py   五组路由混入（第十一刀）
-hub/{store,store_*}.py                        _JobStore 组合类 + 六个域混入（第十四刀）
-hub/{queue,queue_*}.py                        _HubQueue 组合类 + 七个域混入 + 声明面（第十五刀）
+hub/{store,store_*}.py                        JobStore 组合类 + 六个域混入（第十四刀）
+hub/{queue,queue_*}.py                        HubQueue 组合类 + 七个域混入 + 声明面（第十五刀）
 hub/auth.py                                   _AuthGuard + is_loopback（第十五刀）
 ```
 
@@ -66,8 +66,8 @@ from hub.http_face import SEND_TIMEOUT_SEC as SEND_TIMEOUT_SEC
 from hub.http_face import HubHandler as HubHandler
 from hub.http_face import _is_ip_literal as _is_ip_literal
 from hub.http_face import attributed_source as attributed_source
-from hub.queue import _HubQueue as _HubQueue
-from hub.store import _JobStore as _JobStore
+from hub.queue import HubQueue as HubQueue
+from hub.store import JobStore as JobStore
 from hub.store_leases import (
     FREEZE_AFTER_RECLAIMS as FREEZE_AFTER_RECLAIMS,  # 测试从这里取（名字是契约，位置不是）
 )
@@ -78,7 +78,7 @@ from hub.store_leases import (
 # 任务包新鲜度门 / 缺包自愈门 / 清单读数（2026-09-24~25 的取包链）：实现住 `hub/task_pack.py`
 # （叶子模块，因为路由混入与队列混入两侧都要它）。这里**逐个自别名 re-export** —— 它们是
 # `tests/test_offline_task_{pack,queue}.py` 的读名字面（patch 账本、触发计数、纯判据都要能
-# 单独钉），与 `_JobStore` 那批同一条理由：**名字是契约，位置不是**。
+# 单独钉），与 `JobStore` 那批同一条理由：**名字是契约，位置不是**。
 from hub.task_pack import (
     TASK_PACK_INDEX_NAME as TASK_PACK_INDEX_NAME,
 )
@@ -123,9 +123,9 @@ __all__ = [
     "TASK_PACK_STALE_TRIGGER_LIMIT",
     "ClaimOutcome",
     "HubHandler",
+    "HubQueue",
+    "JobStore",
     "_AuthGuard",
-    "_HubQueue",
-    "_JobStore",
     "_is_ip_literal",
     "as_hub",
     "attributed_source",

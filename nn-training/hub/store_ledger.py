@@ -1,6 +1,6 @@
 """hub/store_ledger.py — 磁盘事实来源：jsonl 账本 + 作业目录 + 发布 / 可领取池。
 
-`_JobStore` 的六个域混入之一（S4 第十四刀）。本簇回答的是「**盘上有什么**」：
+`JobStore` 的六个域混入之一（S4 第十四刀）。本簇回答的是「**盘上有什么**」：
 
 * `_job_dir` —— 唯一的目录解析（别处不再 `job_root / job_id` 拼第二遍）；
 * `_read_ledger` / `_append_ledger` —— jsonl 双态账本（H6 增量读：记住上次 size，只解析
@@ -15,12 +15,12 @@
 
 `store_ledger → {common.protocol}`（向下）。**不 import 任何兄弟混入**——跨域调用
 （本簇的 `_job_dir` 被租约/调度/结果/离线四簇调用）一律经 `self`，这是「一个对象、
-一把锁」能成立的前提（见 `hub_server._JobStore` 头部那段）。
+一把锁」能成立的前提（见 `hub_server.JobStore` 头部那段）。
 
 ## 状态（`_init_ledger`）
 
 `_ledger_cache`（H6 增量读缓存）。`job_root` / `jsonl_path` 是**构造身份**，由组合类的
-`__init__` 直接声明（`_HubQueue` 与测试都直接读它们）。
+`__init__` 直接声明（`HubQueue` 与测试都直接读它们）。
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ class Ledger:
         self._lock = lock
         #: 时钟（`now_fn` 注入点；不读组合类的 `_now`）
         self._clock = clock
-        #: 构造身份（与 `_JobStore` 同源；测试直接读 `_JobStore.job_root`）
+        #: 构造身份（与 `JobStore` 同源；测试直接读 `JobStore.job_root`）
         self.job_root = job_root
         self.jsonl_path = jsonl_path
         #: 调度协作者（B7-P1）：撤单要跳过「有人承诺在跑」的两张表，并顺手撕掉痕迹。

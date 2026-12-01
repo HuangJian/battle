@@ -11871,3 +11871,11 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **顺手修的旧坑**：名字合并后才显形——`RLConfig.eval_games_per_stage` 原本按 `≥1` 校验，而 per-tick 课写 `0`（关评估）是常见写法；已移到 `≥0` 那条校验器（否则启动期拒启）。
 - **被否决**：① 删/补死键值（抖血缘）；② 合名字时把缺省也合了（per-tick 评估成本 ×5）；③ 把 mode 缺省写进 `flat_overrides`（污染“显式”语义）。
 - **证明/复现**：`nn-training/tests/worker/test_course_mode_defaults.py`（缺省表纯度、`apply_course` 接线、per-tick 不变、eval 别名同 dest、缺省按 mode）；`worker/cli.py` 的 `--eval-games-per-stage/--eval-seeds` 一行；`worker/config.py::apply_course`。
+
+## §2026-12-01-hub-state-class-names（hub 两个组合状态类公开命名：`JobStore` / `HubQueue`）
+
+- **背景**：G21 的私有 import 存量里，`hub.server._JobStore` / `hub.server._HubQueue` 两个名字占 71 处 / 50 个测试文件，是两个状态类的**唯一**外部触点；生产侧 `hub/boot.py`、`hub/backfill_offline.py` 与门面本体也在构造/导出它们。带下划线的名字没有封装收益（类本身就是公开构造契约），只是历史的命名遗迹。
+- **决定**：按实现所有者公开为 `hub/store.py::JobStore` / `hub/queue.py::HubQueue`，全仓同批改名（94 个 `.py`），**不留私有兼容别名**；`hub/server.py` 门面自别名 re-export 与 `__all__` 同步，`hs.JobStore` / `hs.HubQueue` 仍是取名字面。
+- **被否决**：① 保留私有名、给 50 个测试逐个换成公开工厂（`make_job_store` / `make_hub_queue`）+ 删类型注解 —— 只治标，门面还会继续导出下划线名，下一个读者仍会照抄；② 加 `JobStore = _JobStore` 公开别名 —— 两个名字指向同一物，等于把「名字是契约」变成「名字有两份」，与 P0-8 前六十四刀「公开化 = 改名」的判据相反。
+- **历史文档不动**：`docs/nn/engineering.md` / `docs/nn/remote-transport.md` 的旧条目与 `plan/` 保留当时的名字（旧坐标读法），新条目用新名字。
+- **证明/复现**：`tests/test_whitebox_mutation_budget.py`（私有 import 146/99 → 75/52 · 私有断言随门面身份断言 136/47 → 127/45，均只降）、`tests/hub/test_hub_entry_split.py`（FACADE 闭集 + 对象恒等）、`tests/hub/test_hub_job_store_split.py` / `test_hub_queue_split.py`（混入契约）；全文 → `docs/nn/engineering.md` §489。

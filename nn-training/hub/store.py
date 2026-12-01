@@ -1,9 +1,9 @@
-"""hub/store.py — `_JobStore` 组合类（S4 第十五刀，从 `hub_server` 搬出）。
+"""hub/store.py — `JobStore` 组合类（S4 第十五刀，从 `hub_server` 搬出）。
 
-第十四刀把 `_JobStore` 的**六个域混入**拆到 `hub/store_*.py`，但组合类本身还留在
+第十四刀把 `JobStore` 的**六个域混入**拆到 `hub/store_*.py`，但组合类本身还留在
 `hub_server.py`；本刀把组合类也搬出来，理由不是「对称好看」，而是**下游需要它的名字**：
 
-* `_HubQueue` 的课程表域（`hub/queue_scope.py::add_course`）要**构造**一个 store；
+* `HubQueue` 的课程表域（`hub/queue_scope.py::add_course`）要**构造**一个 store；
 * `_store_of` 的返回类型要**注解**它；
 * 而 `hub/*` 不得 import `hub_server`（成环）。
 
@@ -11,7 +11,7 @@
 
     hub_server ──▶ hub.queue ──▶ hub.queue_scope ──▶ hub.store ──▶ hub.store_* / hub.auth
 
-`hub_server` 仍 re-export `_JobStore` —— 约 20 个测试、`e2e/`、`hub/smoke_loopback.py`
+`hub_server` 仍 re-export `JobStore` —— 约 20 个测试、`e2e/`、`hub/smoke_loopback.py`
 与 `hub/tunnel_ab_probe.py` 都从 `hub.server` 取这个名字（**名字是契约，位置不是**）。
 """
 
@@ -29,7 +29,7 @@ from hub.store_wire import WireMeterMixin
 
 # ───────────────── 状态类：六个域混入 + 组合（S4 第十四刀）─────────────────
 #
-# `_JobStore` **按域拆成六个混入**，而**不是**拆成各自持锁的协作对象——三条实测判据：
+# `JobStore` **按域拆成六个混入**，而**不是**拆成各自持锁的协作对象——三条实测判据：
 #
 # 1. **一把锁是类的不变式**：30/49 个方法在同一把 `_lock` 下（`_*_locked` 后缀标的就是
 #    临界区内的那半）。协作对象各持一把锁 = **换语义**（并发行为不同），不满足「零行为
@@ -51,7 +51,7 @@ from hub.store_wire import WireMeterMixin
 
 
 
-class _JobStore(
+class JobStore(
     WireMeterMixin,
     ResultsMixin,
     OfflineRoundsMixin,
@@ -124,9 +124,9 @@ class _JobStore(
         )
         # 唯一的两相引用：Ledger 先构造（它没有反向依赖），LeaseBook 建好后再回填。
         self.ledger.leases = self.leases
-        # ---- 进程级状态（多课程单 hub 下 `_HubQueue` **借**的就是这一份）----
+        # ---- 进程级状态（多课程单 hub 下 `HubQueue` **借**的就是这一份）----
         # 它们不属于任何域：job 账本每课程一份，而「停机达令 / worker 登记」是**进程**概念
-        # （借用关系写在 `_HubQueue` docstring ③）。
+        # （借用关系写在 `HubQueue` docstring ③）。
         #: 云端停机标志（§386：停机命令随任务同发；云机先试停机、停不掉照常干活）。
         #: 置位后 /jobs/peek 响应带 halt:true；由 console 经 /admin/workers/{halt,resume}
         #: 控制；hub 重启即复位（volatile）。停机**不拦任务分发**。
@@ -405,6 +405,6 @@ class _JobStore(
         self.leases.mark_completed(job_id)
 
 
-def make_job_store(job_root: str | Path, jsonl_path: str | Path) -> _JobStore:
+def make_job_store(job_root: str | Path, jsonl_path: str | Path) -> JobStore:
     """Public construction boundary for the disk-backed job store."""
-    return _JobStore(job_root, jsonl_path)
+    return JobStore(job_root, jsonl_path)

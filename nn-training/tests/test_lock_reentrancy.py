@@ -26,7 +26,7 @@
   `with <闭包变量>:`（外层函数的局部锁，键归到定义它的那个函数）。参数回调 / 注入的函数
   属性 / 导入的裸名**进不了闭包** ⇒ 它们不参与硬判据，改由下面的**目标面棘轮**兜。
   参数回调与**注入属性**与导入函数的**区别在于能不能看到定义**：看不到就进棘轮。
-* **组合组（2026-10-09）**：`hub/store.py` 的 `_JobStore` 是「六个混入 + 组合类」共一把
+* **组合组（2026-10-09）**：`hub/store.py` 的 `JobStore` 是「六个混入 + 组合类」共一把
   `_lock`（30/49 个方法）。混入里 `self._facts_locked()` 的定义在别的文件，模块内解析必然落空 ——
   判据改成：`self.f()` 本模块解析不到时，再到**组合组**（该类向上组合 + 基类闭包的类名集合）里
   按名字找。锁身份也按组归并（组内同名 `self._lock` = 同一对象），**跨组不归并** —— 名字归并的
@@ -124,8 +124,8 @@ MIN_LOCK_SITES: Final = 60
 #: 涨了就把数字一起改，并当场回答：那个目标会不会回头拿同一把锁？
 #:
 #: 2026-10-09 全仓审计逐个回答完的 15 个（全是**注入的可调用属性**，不是方法，组内也解析不到）：
-#:   * `_now` ×11（hub 各混入 / `_AuthGuard` / `_JobStore` / `OfflinePushAssignments`）——
-#:     `_AuthGuard.__init__` 的 `now_fn or time.time`，`_HubQueue.__init__` 的 `self._solo._now`
+#:   * `_now` ×11（hub 各混入 / `_AuthGuard` / `JobStore` / `OfflinePushAssignments`）——
+#:     `_AuthGuard.__init__` 的 `now_fn or time.time`，`HubQueue.__init__` 的 `self._solo._now`
 #:     （链尽头仍是时钟）；`OfflinePushAssignments(now=time.time)` 同形（2026-10-24，W5）——
 #:     临界区里只读时钟写 `updated_at`，它拿不到这台机器的 `_lock`（构造参数，无回指）；
 #:   * `_clock` ×2（`BulkScheduler` / `PrefetchStore`）—— 构造参数 `clock=time.time`；

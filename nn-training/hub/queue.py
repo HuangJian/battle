@@ -1,19 +1,19 @@
-"""hub/queue.py — `_HubQueue` 组合类：多课程单 hub 的调度面。
+"""hub/queue.py — `HubQueue` 组合类：多课程单 hub 的调度面。
 
-S4 第十五刀把 1033 行 / 76 个方法的 `_HubQueue` 按**域**拆成七个混入；B7 又把课程表 /
+S4 第十五刀把 1033 行 / 76 个方法的 `HubQueue` 按**域**拆成七个混入；B7 又把课程表 /
 归属路由 / 停机达令 / 自动发现（`queue_scope` + `queue_discover`）切成 `QueueScope`
 协作者，并把状态收进三个有状态对象。现在组合类只剩 docstring、三个类常量、
 `__init__`、26 个 scope 转发壳与 21 条状态转发属性：
 
 ```
-class _HubQueue(QueueAuthMixin, QueueClaimsMixin, QueueResumeMixin,
+class HubQueue(QueueAuthMixin, QueueClaimsMixin, QueueResumeMixin,
                 QueueObserveMixin, QueueOfflineMixin, QueueStoreFaceMixin, _AuthGuard)
   queue_auth        鉴权面四覆写 + `halt_workers` 旧名的委派
   queue_claims      派发与认领：轮转挑选 · peek · 熔断告警 · 合法放弃
   queue_resume      续跑锚点 · 离线段补传产物 · 课程路径
   queue_observe     观测面（只读）· job 路径解析 · 哨兵根
   queue_offline     离线任务清单 + 领取租约
-  queue_store_face  job 作用域门面：与 `_JobStore` 同名同签名的那批转发
+  queue_store_face  job 作用域门面：与 `JobStore` 同名同签名的那批转发
   .scope = QueueScope(...)   课程表 · 归属路由 · 停机达令 · worker 登记 · 自动发现
   .course_table / .board     状态：课程表 6 字段 + worker 板 4 字段
   .dispatch                  状态：6 张派发/观测表 + 5 把旁路锁
@@ -40,7 +40,7 @@ class _HubQueue(QueueAuthMixin, QueueClaimsMixin, QueueResumeMixin,
 
 `hub.queue → {hub.queue_* 混入, hub.queue_scope, hub.course_table, hub.worker_board,
 hub.dispatch_state, hub.auth, hub.store}`（严格向下）。`hub/server.py` 是整个 hub 的组装 +
-HTTP 面，从上面拿 `_HubQueue` 并 re-export（`hs._HubQueue` 是约 10 个测试与 e2e 的取名字
+HTTP 面，从上面拿 `HubQueue` 并 re-export（`hs.HubQueue` 是约 10 个测试与 e2e 的取名字
 入口——**名字是契约，位置不是**）。
 """
 
@@ -61,7 +61,7 @@ from hub.queue_offline import QueueOfflineMixin
 from hub.queue_resume import QueueResumeMixin
 from hub.queue_scope import QueueScope
 from hub.queue_store_face import QueueStoreFaceMixin
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.worker_board import WorkerBoard
 
 # `DISCOVER_FRESH_SEC` / `DISCOVER_SCAN_MIN_SEC` 两个类常量随发现簇住 `queue_scope`，
@@ -72,7 +72,7 @@ from hub.worker_board import WorkerBoard
 # ------------------------------------------------------------------ 组合
 
 
-class _HubQueue(
+class HubQueue(
     QueueAuthMixin,
     QueueClaimsMixin,
     QueueResumeMixin,
@@ -83,7 +83,7 @@ class _HubQueue(
 ):
     """多课程单 hub 的调度面（2026-09-18 用户指令：一个进程服务所有并行课程）。
 
-    形状：**一个进程托管 N 份 `_JobStore`**，而磁盘布局逐字节不变（每课程仍是
+    形状：**一个进程托管 N 份 `JobStore`**，而磁盘布局逐字节不变（每课程仍是
     `tmp/<course>/remote-jobs` + `tmp/<course>/training_log.jsonl`）。这是本设计的
     核心取舍：多课程只是「同一个进程里多挂几份账本」，不是换一套磁盘契约 —— 于是
     既有工具、既有 66 个单课程用例、`tmp/<course>` 约定全部照旧。
@@ -97,16 +97,16 @@ class _HubQueue(
          **跨课程轮转**（`protocol.rotation_order`）—— 否则一门积压 20 轮的课会把
          其它课程饿死（5 课程机群退化成单课程机群）。
       ③ **进程级状态**（停机达令 / 鉴权闭锁 / worker 登记）：单课程时**借**那一份
-         `_JobStore` 的，多课程时用自己的。这不是洁癖 —— 既有用例会在 store 上预热
+         `JobStore` 的，多课程时用自己的。这不是洁癖 —— 既有用例会在 store 上预热
          `_auth_blocked_until` / 摆 `_workers` 再发 HTTP 请求，若本类另有
          副本，那些预热就不生效了。
 
-    对外的 job 作用域方法**与 `_JobStore` 同名同签名**（内部先解析归属），所以 handler
+    对外的 job 作用域方法**与 `JobStore` 同名同签名**（内部先解析归属），所以 handler
     侧只需把 `self.hub.` 换成 `self.hub.`，单课程行为逐字节等价。
     """
 
-    #: epoch POST 体上限（与 `_JobStore` 同源，不留第二份魔数）
-    BC_EPOCH_BODY_MAX = _JobStore.BC_EPOCH_BODY_MAX
+    #: epoch POST 体上限（与 `JobStore` 同源，不留第二份魔数）
+    BC_EPOCH_BODY_MAX = JobStore.BC_EPOCH_BODY_MAX
 
     # `__init__` 的形参缺省值要在**类体作用域**里解析，所以要在这里取一次名字
     # （常量本身只有一份，住 `queue_scope`——与 `BC_EPOCH_BODY_MAX` 同一个做法）。
@@ -115,7 +115,7 @@ class _HubQueue(
 
     def __init__(
         self,
-        stores: dict[str, _JobStore],
+        stores: dict[str, JobStore],
         order: list[str] | None = None,
         ignored_modes=None,
         now_fn=None,
@@ -125,7 +125,7 @@ class _HubQueue(
         # B7-P3：课程表 / worker 登记与停机达令切成两个**有状态协作者**。组合类保留同名
         # 属性（见本类末尾），既有 `self._stores[...]` 调用点与测试逐字不变。
         # 名字用 `course_table` 而不是 `courses`：后者是既有的公开读法 `courses()`（方法）。
-        self.course_table: CourseTable[_JobStore] = CourseTable(stores, order)
+        self.course_table: CourseTable[JobStore] = CourseTable(stores, order)
         self.board = WorkerBoard()
         #: 自动发现根（`--traj-root`）；None = 关（`--discover` 未给，零开销零行为变化）
         self._discover_root: Path | None = Path(discover_root) if discover_root else None
@@ -225,10 +225,10 @@ class _HubQueue(
     def course_of(self, job_id: str) -> str | None:
         return self.scope.course_of(job_id)
 
-    def course_store(self, course: str) -> _JobStore | None:
+    def course_store(self, course: str) -> JobStore | None:
         return self.scope.course_store(course)
 
-    def _store_of(self, job_id: str) -> _JobStore | None:
+    def _store_of(self, job_id: str) -> JobStore | None:
         return self.scope._store_of(job_id)
 
     def mode_ignored(self, course: str) -> bool:
@@ -264,11 +264,11 @@ class _HubQueue(
     # 副本**。写口保留是为了 `_adopt_solo` / `drop_course` 的整表替换语义（与旧实现逐字
     # 相同），不是给测试的缝。
     @property
-    def _stores(self) -> dict[str, _JobStore]:
+    def _stores(self) -> dict[str, JobStore]:
         return self.course_table._stores
 
     @_stores.setter
-    def _stores(self, value: dict[str, _JobStore]) -> None:
+    def _stores(self, value: dict[str, JobStore]) -> None:
         self.course_table._stores = value
 
     @property
@@ -280,11 +280,11 @@ class _HubQueue(
         self.course_table._order = value
 
     @property
-    def _solo(self) -> _JobStore | None:
+    def _solo(self) -> JobStore | None:
         return self.course_table._solo
 
     @_solo.setter
-    def _solo(self, value: _JobStore | None) -> None:
+    def _solo(self, value: JobStore | None) -> None:
         self.course_table._solo = value
 
     @property
@@ -434,10 +434,10 @@ class _HubQueue(
 
 
 def make_hub_queue(
-    stores: dict[str, _JobStore],
+    stores: dict[str, JobStore],
     order: list[str] | None = None,
     *,
     discover_root: str | Path | None = None,
-) -> _HubQueue:
+) -> HubQueue:
     """Public construction boundary for a multi-course hub queue."""
-    return _HubQueue(stores, order=order, discover_root=discover_root)
+    return HubQueue(stores, order=order, discover_root=discover_root)

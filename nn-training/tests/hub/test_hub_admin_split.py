@@ -1,6 +1,6 @@
 """S4 第三步契约（2026-09-23）—— `HubHandler` 的 admin 控制面拆成 `hub/admin.py::AdminRoutes`。
 
-`hub/server.py` 3974 行里有三个大状态类（`_JobStore` 1002 / `_HubQueue` 1033 /
+`hub/server.py` 3974 行里有三个大状态类（`JobStore` 1002 / `HubQueue` 1033 /
 `HubHandler` 1343）与零散小函数。第三刀取 `HubHandler`（49 方法 / 1343 行）里**最安全**的一组：
 admin 控制面方法（停机恢复 / 课程热切 / 队列与状态 / push-worker 清单 / net-probe /
 采样节点自动注册 / worker 预取上报的接收面）。

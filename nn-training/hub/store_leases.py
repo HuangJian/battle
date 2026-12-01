@@ -1,6 +1,6 @@
 """hub/store_leases.py — 租约、心跳、毒包熔断与 job 终局。
 
-`_JobStore` 的六个域混入之一（S4 第十四刀），也是最大的一簇。它守着两条互相咬合的规则：
+`JobStore` 的六个域混入之一（S4 第十四刀），也是最大的一簇。它守着两条互相咬合的规则：
 
 1. **租约**（H2）：认领即下发 `lease_token`，心跳/结果回传必须携带——杜绝「任何持 token
    者都能续租/抢租约」的多 worker 竞态。`_collect_expired_locked` 是唯一的回收点：
@@ -34,7 +34,7 @@
 
 ## 两个对外名字（**名字是契约**）
 
-`ClaimOutcome` 与 `FREEZE_AFTER_RECLAIMS` 随本簇搬进本模块：`_HubQueue` 与
+`ClaimOutcome` 与 `FREEZE_AFTER_RECLAIMS` 随本簇搬进本模块：`HubQueue` 与
 `tests/hub/test_poison_freeze.py` 都要它们，而谁都 import 不了 `hub_server`（成环）
 ⇒ 由 `hub_server` 反过来 import 本模块（`FREEZE_AFTER_RECLAIMS as FREEZE_AFTER_RECLAIMS`
 保留 `hub.server.FREEZE_AFTER_RECLAIMS` 这个取名字的入口）。
@@ -91,7 +91,7 @@ ClaimOutcome = namedtuple("ClaimOutcome", "ok token status reason")
 class LeaseSpec:
     """一次认领请求的全部旋钮（P0-3：`claim` / `claim_outcome` / `_claim_locked` 的唯一形状）。
 
-    为什么收成一个对象：这组七个关键字原先在三层（队列门面 / `_JobStore` 转发 / `LeaseBook`
+    为什么收成一个对象：这组七个关键字原先在三层（队列门面 / `JobStore` 转发 / `LeaseBook`
     临界区）各自摊开一遍，而**顺序并不一致** —— `_claim_locked` 把 `mode` 放在 `ttl` 之后，
     `claim` 把它放在第 5 位 ⇒ 「抄错一格」不是笔误而是「领了别的活 / 用了别人的租约」这种
     静默事故。字段顺序沿用 `claim` 的参数顺序（`job_id` 必填，其余带缺省），`mode=None`
@@ -148,7 +148,7 @@ class LeaseBook:
     顺序逐字未动：`_claim_locked` 仍是唯一入口，仍在同一把 `_lock` 下。
 
     本类不自建新锁类型（`_role_lock` / `_progress_lock` 是原簇已有的两把旁路锁）。
-    账本侧的跨簇调用经注入的 `ledger`（组合根传 `_JobStore` 自身），与 P1 的 `sched`
+    账本侧的跨簇调用经注入的 `ledger`（组合根传 `JobStore` 自身），与 P1 的 `sched`
     同一形状。
     """
 
@@ -226,7 +226,7 @@ class LeaseBook:
         self._progress_lock = Lock()
         # ---- 接管闸（2026-10-07，★M1b / Q5）----
         #: 本课程当前的 **hold 镜像**（`{}` = 没人接管）。形状：
-        #: `{"worker_id": w, "last_progress_at": t}`——由 `_HubQueue::_sync_hold` 同步
+        #: `{"worker_id": w, "last_progress_at": t}`——由 `HubQueue::_sync_hold` 同步
         #: （它是唯一知道 hold 住哪一层的层）。活性**自判**（时间戳 vs 窗）：闸不能依赖
         #: 「推的人刚刚才推过」——hub 重启、长时间不派发都会让镜像陈旧，而那正是假活现场。
         self.hold_meta: dict[str, Any] = {}
@@ -383,7 +383,7 @@ class LeaseBook:
 
     # ---- BC **课程级**独占锁（2026-11-12 用户口径：hub/trainer 重启也不丢）----
     def _bc_lock_path(self) -> Path:
-        # 课程目录 = job 根的父级（`_JobStore` 每课程一份）→ 同课所有 job 共用一个锁文件。
+        # 课程目录 = job 根的父级（`JobStore` 每课程一份）→ 同课所有 job 共用一个锁文件。
         return Path(self._job_dir("_probe_")).parent / "bc-exclusive.json"
 
     def bc_exclusive_owner(self) -> tuple[str, str]:

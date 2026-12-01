@@ -21,7 +21,7 @@ worker 侧「我该干哪一份、还拿着没有、算到哪了」的全部端�
 
 ## 为什么 `PEEK_MAX` / `PRIORITY_BODY_MAX` 搬到 `common.protocol`
 
-`PEEK_MAX` 有两个读者（本模块的 `_get_peek` 与 `hub_server._HubQueue.peek_jobs` 的形参默认值），
+`PEEK_MAX` 有两个读者（本模块的 `_get_peek` 与 `hub_server.HubQueue.peek_jobs` 的形参默认值），
 两边都不能 import 对方（`hub_server` import 本模块拿混入，反向 import 就成环）⇒ 它必须住**两边都
 能 import 的协议层**。`PRIORITY_BODY_MAX` 是同一族请求体上限（`FAIL_BODY_MAX` /
 `OFFLINE_*_BODY_MAX` 都住那里），一起搬过去免得协议上限分两处定义。

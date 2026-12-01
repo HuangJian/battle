@@ -1,6 +1,6 @@
 """hub/queue_resume.py — 续跑锚点 · 半离线/全离线补传产物 · 课程路径。
 
-`_HubQueue` 的七个域混入之一（S4 第十五刀）。它回答的是「这门课现在**能接上哪一轮**」：
+`HubQueue` 的七个域混入之一（S4 第十五刀）。它回答的是「这门课现在**能接上哪一轮**」：
 
 * `resume_sources` —— 两个来源、同一台机器：云机**自回传**落下的
   `<job_root>/offline/<run_id>/it-NNN/`，与控制台「导入产物」解出的
@@ -50,7 +50,7 @@ from common.logutil import tag_logger
 from common.protocol import ProtocolError, sanitize_run_id
 from hub import deltas as hub_deltas
 from hub.queue_peer import QueuePeer
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.store_offline import Stager, _round_is_complete
 from hub.task_pack import _hub_log
 
@@ -64,8 +64,8 @@ class QueueResumeMixin(QueuePeer):
     # ---- 由组合类 `__init__` / 兄弟簇提供（混入只见 `self`；声明一律是裸注解）----
     _discover_root: Path | None
     _order: list[str]
-    _solo: _JobStore | None
-    _stores: dict[str, _JobStore]
+    _solo: JobStore | None
+    _stores: dict[str, JobStore]
 
     def traj_root(self) -> Path | None:
         """课程根目录（`<traj>/<课>/{remote-jobs,training_log.jsonl}` 的 `<traj>`）。
@@ -240,7 +240,7 @@ class QueueResumeMixin(QueuePeer):
         out: dict[str, dict] = {}
         for course in self._order:
             runs: dict[str, dict] = {}
-            base = self._stores[course].job_root / _JobStore.OFFLINE_DIR
+            base = self._stores[course].job_root / JobStore.OFFLINE_DIR
             try:
                 run_dirs = sorted(p for p in base.iterdir() if p.is_dir())
             except OSError:
@@ -283,7 +283,7 @@ class QueueResumeMixin(QueuePeer):
         out: dict[str, dict] = {}
         for course in self._order:
             runs: dict[str, dict] = {}
-            base = self._stores[course].job_root / _JobStore.OFFLINE_DIR
+            base = self._stores[course].job_root / JobStore.OFFLINE_DIR
             try:
                 run_dirs = sorted(p for p in base.iterdir() if p.is_dir())
             except OSError:
@@ -291,7 +291,7 @@ class QueueResumeMixin(QueuePeer):
             for run_dir in run_dirs:
                 try:
                     rec = json.loads(
-                        (run_dir / _JobStore.OFFLINE_RESULT_NAME).read_text(encoding="utf-8")
+                        (run_dir / JobStore.OFFLINE_RESULT_NAME).read_text(encoding="utf-8")
                     )
                 except (OSError, ValueError):
                     continue
@@ -335,7 +335,7 @@ class QueueResumeMixin(QueuePeer):
                 return None
             for course in self._order:
                 try:
-                    if (self._stores[course].job_root / _JobStore.OFFLINE_DIR / safe).exists():
+                    if (self._stores[course].job_root / JobStore.OFFLINE_DIR / safe).exists():
                         return course
                 except OSError:
                     continue

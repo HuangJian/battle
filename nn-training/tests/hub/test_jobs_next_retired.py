@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from tests.helpers.http_server import serve_fast
 from tests.helpers.hub_poll import hub_poll
 
@@ -50,7 +50,7 @@ def test_old_poll_endpoint_is_404(tmp_path: Path) -> None:
     import urllib.error
     import urllib.request
 
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, "sekret", host="127.0.0.1")
     th = serve_fast(srv)
     th.start()
@@ -89,7 +89,7 @@ def test_hub_poll_returns_legacy_shape(tmp_path: Path) -> None:
     """助手形状与旧面同形：无活 + 未停机 ⇒ `None`（不是空 dict）。"""
     import threading
 
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, "sekret", host="127.0.0.1")
     th = serve_fast(srv)
     th.start()

@@ -38,6 +38,36 @@
 >
 
 
+## §489 P0-8 第六十五刀：hub 两个组合状态类公开化（2026-12-01）
+
+G21 剩下的私有 import 里，`hub.server._JobStore` / `hub.server._HubQueue` 占了 **71 处 / 50 个
+测试文件**（再加 `hub.store._JobStore` 11 处、`hub.queue._HubQueue` 8 处）—— 换句话说，
+**一半的私有 import 债来自两个名字**。它们不是测试偷看实现：`hub/boot.py`、`hub/backfill_offline.py`
+与 `hub/server.py` 门面本来就在构造 / 导出它们，测试只是跟着用了那个带下划线的名字。
+
+- **改法**：按实现所有者公开 —— `hub/store.py::JobStore`、`hub/queue.py::HubQueue`。全仓
+  **94 个 `.py` 同批改名**（`_JobStore` 332 处 / `_HubQueue` 276 处，含 docstring 与门面注释），
+  **不留私有兼容别名**（与前六十四刀同一条「公开化 = 改名，不是加别名」）。改名脚本先断言
+  两处总计数（排除 `.venv` / `tmp` / `__pycache__`）再写盘，写完复查零残留。
+- **门面**：`hub/server.py` 的自别名 re-export 与 `__all__` 同步成 `JobStore` / `HubQueue`，
+  `hs.JobStore` / `hs.HubQueue` 仍是取名字面；`tests/hub/test_hub_entry_split.py` 的 FACADE
+  闭集与对象恒等断言随名字改，判据一条没放宽。
+- **一处顺手的撞名**：`tests/helpers/push_fixtures.py` 里那个结构性 Protocol 本来就叫
+  `JobStore`（只声明 `publish`）。实现类公开后两者会在同一命名空间里同名不同物 ⇒ Protocol
+  改名 `StoreFace`（3 处引用，零生产改动）。
+- **历史文档不动**：`docs/nn/engineering.md` / `docs/nn/remote-transport.md` 的旧条目
+  与 `plan/` 里的坐标按 DECISIONS 的「旧条目用当时名字」纪律保留，新条目用新名字。
+
+读数：G21 私有 import **146/99 → 75/52**（−71 次 / −47 文件，两个名字的条目全部归零）；
+G5 私有断言 **136/47 → 127/45** —— 门面身份断言 `hs._JobStore is …` 从「读私有属性」变成
+「读公开属性」，是这次改名顺带还掉的债。monkeypatch **2,135/266** 与私有赋值 **407/92**
+（本次实测，旧条目写的 2,126/264 是上一次读数）不变；复用账本、`Any`、宽捕、`print`
+等基线全部不动。两张 G21/G5 基线由各自的扫描器重算后写入（只降，不抬）。
+
+守卫：完整 Python 门禁 **7423 passed / 5 skipped**（首轮 e2e `test_it_stream_local_loser_retire`
+在满载下抖了一次，单跑与次轮全量均绿 —— 该用例的「本地 dup 输家」判据依赖 tail-join 时序，
+与本次改名无关）；ruff / mypy（1181 源文件）通过；根 check（2980 pass / 27 skip）与 build 绿。
+
 ## §488 P0-8 第六十四刀：eval 与 shard 契约面公开化（2026-12-01）
 
 G21 剩余私有 import 里的两簇「稳定判据函数 / 字段表」按实现所有者公开，不抬任何基线：

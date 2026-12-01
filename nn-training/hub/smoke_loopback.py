@@ -46,7 +46,7 @@ from common.logutil import tag_logger
 from common.platform_utils import POPEN_NO_WINDOW, rmtree_best_effort
 from common.protocol import find_payload
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM  # 合成语料形状随 schema
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 from remote.hub_client import (
     ShardScanSpec,
     git_head,
@@ -248,7 +248,7 @@ class _Boot:
     init_w: Path
     init_weights_fp: str
     traj_dir: Path
-    store: _JobStore
+    store: JobStore
     srv: ThreadingHTTPServer
     th: threading.Thread
     hub_url: str
@@ -310,7 +310,7 @@ def _boot(args, log) -> _Boot:
     log(f"synthetic shards: {[d.name for d in shard_dirs]}")
 
     # ---- 3) 起旁路 hub-server（假云；磁盘 IPC + jsonl 账本） ----
-    store = _JobStore(work / "jobs", work / "training_log.jsonl")
+    store = JobStore(work / "jobs", work / "training_log.jsonl")
     srv = make_server(store, 0, args.token, host="127.0.0.1")
     port = srv.server_address[1]
 

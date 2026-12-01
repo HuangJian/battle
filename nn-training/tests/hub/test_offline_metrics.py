@@ -36,11 +36,11 @@ def _isolate_weights_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def _store(tmp_path: Path):
-    from hub.server import _JobStore
+    from hub.server import JobStore
 
     d = tmp_path / COURSE
     (d / "remote-jobs").mkdir(parents=True, exist_ok=True)
-    return _JobStore(d / "remote-jobs", d / "training_log.jsonl")
+    return JobStore(d / "remote-jobs", d / "training_log.jsonl")
 
 
 def _row(it: int, *, wfp: str = "") -> dict:

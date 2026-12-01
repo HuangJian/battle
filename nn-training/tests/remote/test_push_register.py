@@ -370,7 +370,7 @@ def test_registry_registers_against_a_real_hub(tmp_path, monkeypatch) -> None:
     import threading
 
     from common import distribution
-    from hub.server import _JobStore, make_server
+    from hub.server import JobStore, make_server
 
     cfg = tmp_path / "rl-config.json"
     cfg.write_text(json.dumps({"version": 1, "nodes": []}), encoding="utf-8")
@@ -381,7 +381,7 @@ def test_registry_registers_against_a_real_hub(tmp_path, monkeypatch) -> None:
         "node_probe",
         lambda url, key, timeout=3.0, **kw: ({"ok": True, "busy": False}, ""),
     )
-    hub = _JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
+    hub = JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
     srv = make_server(hub, 0, "sekret", host="127.0.0.1")
     serve_fast(srv).start()
     try:

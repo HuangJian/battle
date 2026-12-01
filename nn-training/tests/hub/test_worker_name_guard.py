@@ -27,7 +27,7 @@ if str(ROOT) not in sys.path:
 
 from common.protocol import AUTH_HEADER, WORKER_ID_HEADER
 from hub.http_face import CF_SOURCE_HEADER, HubHandler, HubState
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from tests.helpers.http_server import serve_fast
 
 TOKEN = "sekret"
@@ -48,7 +48,7 @@ def _clean_guard_state():
 
 @contextmanager
 def _hub(tmp_path: Path):
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     hub.discover()
     srv: ThreadingHTTPServer = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()

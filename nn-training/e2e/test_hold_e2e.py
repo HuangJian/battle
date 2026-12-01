@@ -42,7 +42,7 @@ from common.protocol import (
     OFFLINE_PROGRESS_PATH,
     ROLE_HEADER,
 )
-from hub.store import _JobStore
+from hub.store import JobStore
 from tests.helpers.console_stub import NoHandoffConsole
 from tests.subproc_util import spawn_bound_port
 
@@ -124,7 +124,7 @@ def _course_dirs(traj_root: Path, course: str) -> tuple[Path, Path]:
 
 def _seed_jobs(job_root: Path, jsonl: Path, jids: dict[str, dict]) -> None:
     """直写盘上形状（同 `test_auto_handoff_e2e.py::_seed_jobs`：不借训练侧的发布链）。"""
-    st = _JobStore(job_root, jsonl)
+    st = JobStore(job_root, jsonl)
     for jid, extra in jids.items():
         st.publish(jid, {"job_id": jid, "it": 1, "role": "online", **extra}, b"PK\x03\x04fake")
 

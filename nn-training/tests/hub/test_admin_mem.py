@@ -24,13 +24,13 @@ if str(ROOT) not in sys.path:
 
 from hub.admin import rss_bytes
 from hub.http_face import GET_ROUTES, HubHandler, match_route
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import HubQueue
+from hub.store import JobStore
 
 
-def _hub(tmp_path: Path, courses: list[str]) -> tuple[_HubQueue, dict[str, _JobStore]]:
-    stores = {c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl") for c in courses}
-    return _HubQueue(stores, order=list(stores)), stores
+def _hub(tmp_path: Path, courses: list[str]) -> tuple[HubQueue, dict[str, JobStore]]:
+    stores = {c: JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl") for c in courses}
+    return HubQueue(stores, order=list(stores)), stores
 
 
 def test_rss_bytes_is_positive_or_zero_and_never_raises() -> None:

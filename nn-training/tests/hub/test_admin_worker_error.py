@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 
 from common.protocol import WORKER_ERROR_TTL_SEC
 from hub.admin import WORKER_ERROR_BODY_MAX, AdminRoutes
-from hub.queue import _HubQueue
+from hub.queue import HubQueue
 from hub.queue_observe import WORKER_ERROR_RING_MAX
 from tests.hub.test_worker_prefetch import _Clock, _hub_with_course
 
@@ -46,11 +46,11 @@ REPORT = {
 
 
 class _Stub(AdminRoutes):
-    """最小宿主：真的 `_HubQueue` + 假请求（与 `test_worker_prefetch.py::_Stub` 同规）。"""
+    """最小宿主：真的 `HubQueue` + 假请求（与 `test_worker_prefetch.py::_Stub` 同规）。"""
 
     def __init__(
         self,
-        hub: _HubQueue,
+        hub: HubQueue,
         body: bytes = b"",
         content_length: str | None = None,
         path: str = "/admin/worker-error",
@@ -72,13 +72,13 @@ class _Stub(AdminRoutes):
         self.sent.append((obj, status))
 
 
-def _post(hub: _HubQueue, payload: dict, **kw: Any) -> _Stub:
+def _post(hub: HubQueue, payload: dict, **kw: Any) -> _Stub:
     st = _Stub(hub, json.dumps(payload).encode("utf-8"), **kw)
     st._post_worker_error()
     return st
 
 
-def _get(hub: _HubQueue, since: float = 0.0) -> dict:
+def _get(hub: HubQueue, since: float = 0.0) -> dict:
     st = _Stub(hub, path=f"/admin/errors?since={since}")
     st._admin_errors()
     assert st.sent[-1][1] == 200

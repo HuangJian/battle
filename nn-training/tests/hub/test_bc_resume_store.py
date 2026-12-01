@@ -1,6 +1,6 @@
 """BC 接续训练的 hub 存储语义（**免 torch**）—— 2026-09-26 自 `test_bc_epoch_resume.py` 分家。
 
-分家理由：这几条只碰 `_JobStore`（磁盘 resume 单文件 + 指标 jsonl + 租约门，时间用假
+分家理由：这几条只碰 `JobStore`（磁盘 resume 单文件 + 指标 jsonl + 租约门，时间用假
 时钟注入、不碰 HTTP 层），却在原文件里与 `from train.bc import train`（真 torch 训练）
 同住 ⇒ 无 torch 机上**整个文件收集失败**，白丢 6 条纯存储/课程用例。
 
@@ -21,7 +21,7 @@ import json
 import shutil
 from pathlib import Path
 
-from hub.server import _JobStore
+from hub.server import JobStore
 from hub.store_leases import LeaseSpec
 
 
@@ -36,8 +36,8 @@ def _clock(t: float = 1000.0):
 
     return _C()
 
-def _mini_store(tmp_path: Path) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=_clock())
+def _mini_store(tmp_path: Path) -> JobStore:
+    return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=_clock())
 
 def _epoch_body(epoch: int) -> dict:
     return {

@@ -90,12 +90,12 @@ def package_roots() -> dict[str, Path]:
 #:   `hub.task_pack`（任务包判据叶子：`offline` 与 `queue_offline` 的共同依赖）；
 #: * **L2 传输核心**：`http`（所有业务簇的公共底座）· `push_client` · `plan_handoff`（半离线交接面：
 #:   计划校验 / 取包播种 / `RunContext` / 评估装配 —— 第十三刀从 `plan_run` 下沉，`plan_run` 站在
-#:   它上面）· `hub.store`（`_JobStore` 组合类：六个混入的组装，因 `store_offline` 在 L1 ⇒ 它只能是 L2）；
+#:   它上面）· `hub.store`（`JobStore` 组合类：六个混入的组装，因 `store_offline` 在 L1 ⇒ 它只能是 L2）；
 #: * **L3 业务簇**：`bc_job` · `download`（取字节 + **物料落地三兄弟** `_ensure_payload` /
 #:   `_ensure_code` / `ensure_ts_code`，因此也依赖 L1 的 `job_fs`）· `job_lifecycle` · `push_dispatch`
 #:   · `plan_run`（半离线**驱动引擎**：迭代 / 检查点 / 收尾；站 L2 的 `plan_handoff` 上 ⇒ L3）；
 #: * **L3 业务簇**：… · `hub.offline`（离线段面：`store` + `task_pack` ⇒ L3）；
-#: * **L4 状态类/组合层**：`hub.queue`（`_HubQueue` 组合类：八个 L3 混入的组装）· `hub.result`
+#: * **L4 状态类/组合层**：`hub.queue`（`HubQueue` 组合类：八个 L3 混入的组装）· `hub.result`
 #:   （回传路由：要让推与拉共用同一个校验函数，因此要 `push_dispatch` L3）· `train_core`
 #:   （训练核：模型/opt/kickstart/demo/PPO/产物 —— 它靠 L3 的业务簇组装出一个轮次，因此
 #:   **必须在宿主下面**）· `job_round`（每 job 一轮：旁路线程组 + 注入的 `run_job_fn` +
@@ -169,7 +169,7 @@ LAYERS: dict[str, int] = {
     # 鉴权原语（S4 第十五刀）：`is_loopback` + `_AuthGuard`（D9 闭锁）从 `hub_server` 下沉到这里。
     # 只靠标准库 ⇒ L0；`hub.store`（组合类）与 `hub.queue_auth`（鉴权域混入）都站在它上面。
     "hub.auth": 0,
-    # B7-P3：`_HubQueue` 的两张状态表（课程表 / worker 板）——零仓内 import 的纯状态叶子。
+    # B7-P3：`HubQueue` 的两张状态表（课程表 / worker 板）——零仓内 import 的纯状态叶子。
     "hub.course_table": 0,
     "hub.worker_board": 0,
     # B7-P4：离线派发 / 观测旁表（锁由组合根建好后注入）——同样零仓内 import。
@@ -183,7 +183,7 @@ LAYERS: dict[str, int] = {
     # `hub.http_face._relay_route`（它 import 本模块，方向向下）。
     "hub.relay": 0,
     "hub.schedule": 0,
-    # 状态类拆分（S4 第十四刀）：`_JobStore` 的六个域混入。五个只靠协议层；`store_offline`
+    # 状态类拆分（S4 第十四刀）：`JobStore` 的六个域混入。五个只靠协议层；`store_offline`
     # 另需 `remote.artifacts`（L0）⇒ 高一档住 L1。它们彼此**零 import**（跨域调用经 `self`）。
     "hub.store_ledger": 0,
     "hub.store_scheduling": 0,
@@ -361,12 +361,12 @@ LAYERS: dict[str, int] = {
     # 惰性 import**（hub 的启动闭包不得拉 numpy/torch —— `test_hub_import_graph`；由控制台用 venv
     # python 起 hub-server，运行期本来就有）。层号按最深依赖算 = 1 + 1 ⇒ **L2**。
     "hub.deltas": 2,
-    # `_JobStore` 组合类（S4 第十五刀）：第十四刀把六个域混入拆到 `hub/store_*.py`，本刀把组合类
-    # 本身也从 `hub_server` 搬出来 —— 不是对称好看，而是 `_HubQueue` 的课程表域要**构造** store、
+    # `JobStore` 组合类（S4 第十五刀）：第十四刀把六个域混入拆到 `hub/store_*.py`，本刀把组合类
+    # 本身也从 `hub_server` 搬出来 —— 不是对称好看，而是 `HubQueue` 的课程表域要**构造** store、
     # `_store_of` 要**注解**它，而 `hub/*` 不得 import `hub_server`（成环）。
     # 它依赖六个混入（最深 `store_offline` L1）⇒ 拓扑秩 **L2**。
     "hub.store": 2,
-    # `_HubQueue` 的七个域混入（S4 第十五刀）：全部站在 `hub.store`（L2）上 —— 不是「都往
+    # `HubQueue` 的七个域混入（S4 第十五刀）：全部站在 `hub.store`（L2）上 —— 不是「都往
     # 高层次凑」，而是每一簇都要**注解** `_stores` / `_solo` / `_store_of` 的形状，而
     # `from __future__ import annotations` 只推迟求值，mypy 仍要模块级能解析那个名字；
     # 又不能用 `TYPE_CHECKING` 包（`remote_dag._collect` 把 `if` 体当**顶层**边，会造成上向边）。
@@ -380,7 +380,7 @@ LAYERS: dict[str, int] = {
     "hub.queue_resume": 3,
     "hub.queue_scope": 3,
     "hub.queue_store_face": 3,
-    # 离线段面：并入 origin 的新语义后它要 `hub.store`(L2，注解/构造 `_JobStore`) 与
+    # 离线段面：并入 origin 的新语义后它要 `hub.store`(L2，注解/构造 `JobStore`) 与
     # `hub.task_pack`(L1，过期门判据) ⇒ 从 L0 升到 **L3**（仍在 `hub.http_face` L5 之下）。
     "hub.offline": 3,
     # 刀 3：靠 L0 的 `worker.serve_pool`（同包）⇒ **L1**；它是 `remote.worker`(L5) 的
@@ -489,7 +489,7 @@ LAYERS: dict[str, int] = {
     "hub.tunnel_ab_probe": 8,
     "remote.notebook_boot": 8,
     # 一次性修复工具（origin 侧新增）：把**已经落地的回传轮**补做课程侧落位。它 import
-    # `hub.server`（拿 `_JobStore` 起真 store）——与探针同一个位置（L8，站在门面上）。
+    # `hub.server`（拿 `JobStore` 起真 store）——与探针同一个位置（L8，站在门面上）。
     "hub.backfill_offline": 8,
     # ── 2026-09-30（刀 7：入口脚本归位 —— 三个新模块入账）────────────────────────────
     # `remote.remote_worker`（云 worker 入口，刀 7 前住 `nn-training/` 顶层）只 import

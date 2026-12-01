@@ -1,6 +1,6 @@
 """hub/queue_claims.py — 派发与认领：轮转挑选 · peek · 熔断告警 · 合法放弃。
 
-`_HubQueue` 的七个域混入之一（S4 第十五刀），是**两条认领路径**的共同家园：
+`HubQueue` 的七个域混入之一（S4 第十五刀），是**两条认领路径**的共同家园：
 
 * 旧路径 `claim_next` —— 服务端**替 worker 挑**（跨课程轮转 + 超时避让 + 离线课能力闸）；
 * 新路径 `peek_jobs` + `priority_view` + `claim_job`（2026-09-22，
@@ -46,7 +46,7 @@ from common.protocol import (
     rotation_order,
 )
 from hub.queue_peer import QueuePeer
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.store_leases import ClaimOutcome, LeaseSpec
 
 #: 行日志：格式/时间戳只走 `common/logutil`（`[HH:MM:SS] [tag] msg`）。
@@ -73,10 +73,10 @@ class QueueClaimsMixin(QueuePeer):
     _peeked: dict[str, float]
     #: 上次死租约清扫的时刻（秒，plan/dead-lease-sweep；组合类 `__init__` 建，-inf = 首次必扫）。
     _sweep_at: float
-    _stores: dict[str, _JobStore]
+    _stores: dict[str, JobStore]
 
     # 本簇要调、而不在共同声明面 `QueuePeer` 里的那一个（理由见 `queue_peer.py` 头部）
-    _store_of: Callable[[str], _JobStore | None]
+    _store_of: Callable[[str], JobStore | None]
     # 「干完才停」门闩评估（实现住 `queue_scope`；与 `_store_of` 同理，只被本簇调）。
     maybe_halt_when_idle: Callable[[], bool]
     # ★M5：跨课程 drain 腿要读「别课上谁在跑」（同居 queue_offline 簇；与 `_store_of` 同理，
@@ -97,7 +97,7 @@ class QueueClaimsMixin(QueuePeer):
         **过期死掉的**且持有人就是本次请求者时，本次跳过它（`avoid_expired_holder`）——
         但机群只剩一个活跃 worker 时不避让（否则它自己超时过的 job 谁都领不到 = 停摆）。
 
-        **三道闸（2026-09-25 立两道，2026-10-07 加第三道）**，判据都在 `_JobStore.role_blocked`：
+        **三道闸（2026-09-25 立两道，2026-10-07 加第三道）**，判据都在 `JobStore.role_blocked`：
           * 归属闸（job 级）：派发只看 **job 自己的 `role`**，不再看课程当前 mode
             （mode 易变：切一次模式，历史 job 的归属就跳一次 —— 事故本体；★M4b：mode 已删，
             这段留作历史注脚）；
@@ -178,7 +178,7 @@ class QueueClaimsMixin(QueuePeer):
 
         返回 `job_pending` / `job_completed` / `job_cancelled`；`""` = 账本里没有它。
         ★ 2026-10-17（plan/export-must-not-cancel-live-job §5）：`/jobs/{id}/status` 靠它与
-        派发池同源——hub 的 `_JobStore.jsonl_path` 与 trainer 的 `self._jsonl_path` 是**同一份**
+        派发池同源——hub 的 `JobStore.jsonl_path` 与 trainer 的 `self._jsonl_path` 是**同一份**
         文件（trainer 侧 M2 写的 `job_cancelled` 就是这一行），所以不需要任何新通道。
         不归本 hub 管的 jid ⇒ `""`（不知道，不是「已撤」）。
         """
@@ -188,7 +188,7 @@ class QueueClaimsMixin(QueuePeer):
     def role_blocked(self, job_id: str, role: str) -> str:
         """归属/停摆闸的**只读**探针（派发面用）；不归本 hub 管 ⇒ `""`（不锁死别人）。
 
-        签名与 `_JobStore.role_blocked` **逐字一致**（门面契约守卫钉着：同名则同参）——
+        签名与 `JobStore.role_blocked` **逐字一致**（门面契约守卫钉着：同名则同参）——
         所以 M5 的 drain 腿**不**并进这个函数，而是它的兄弟 `_drain_blocked`（跨课程那
         一半；三个拉活面各自 ``st.role_blocked(...) or self._drain_blocked(...)``）。
         """
@@ -242,7 +242,7 @@ class QueueClaimsMixin(QueuePeer):
     def _drain_blocked(self, job_id: str, worker_id: str) -> str:
         """★M5/Q5 的**跨课程** drain 腿：双角色 kind 的作业不发给「正带着某门课 hold」的盘。
 
-        同一门课的那一半已被 `_JobStore.role_blocked` 的③吃掉（hold 主人的 claim 会被
+        同一门课的那一半已被 `JobStore.role_blocked` 的③吃掉（hold 主人的 claim 会被
         `held:<自己>` 挡）——所以这里只需回答跨课程那一种（在 A 课持 hold、去领 B 课的 BC）。
         """
         wid = str(worker_id or "").strip()
@@ -339,7 +339,7 @@ class QueueClaimsMixin(QueuePeer):
         前者是本轮唯一挂点（回收动作仍走 store 的既有入口），不改变「不认领」这条主语义。
 
         与 `claim_next` 同三道闸：`_serves_course`（开课标记）、**归属/停摆**
-        （`role` = 请求方自报的归属，判据与闸同源：`_JobStore.role_blocked`）、
+        （`role` = 请求方自报的归属，判据与闸同源：`JobStore.role_blocked`）、
         冻结/已落盘的排除（在 `claimable_job_ids` 里）。
 
         跨课程公平性：顺序取 `rotation_order(self._order, self._cursor)`，**只读不写**

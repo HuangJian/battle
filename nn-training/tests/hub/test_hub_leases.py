@@ -11,7 +11,7 @@ plan: `plan/multi-course-parallel-training.md`（P3b-W3/W5、§3.9 B3）。
   `claim(mode="backup")` 拒发——派发器的备份腿读两次状态，两次之间主副本可能刚好落盘。
 - halt 不拦分发/不清租约（正交回归）。
 
-时间一律 fake 时钟（`_JobStore(now_fn=...)` 注入点），禁止睡真 300s。
+时间一律 fake 时钟（`JobStore(now_fn=...)` 注入点），禁止睡真 300s。
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import CLAIM_MODE_BACKUP, CLAIM_TTL_SEC, PAYLOAD_NAME, push_worker_id_of
-from hub.server import _JobStore
+from hub.server import JobStore
 from hub.store_leases import ORPHAN_GRACE_SEC, LeaseSpec
 
 
@@ -63,16 +63,16 @@ class _Clock:
         return self.t
 
 
-def _store(tmp_path: Path, clock: _Clock) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
+def _store(tmp_path: Path, clock: _Clock) -> JobStore:
+    return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
 
 
-def _publish(store: _JobStore, jid: str = "j" * 16) -> None:
+def _publish(store: JobStore, jid: str = "j" * 16) -> None:
     store.publish(jid, _mini_manifest(jid), b"payload-bytes")
     assert (store.job_root / jid / PAYLOAD_NAME).exists()
 
 
-def _events(store: _JobStore) -> list[dict]:
+def _events(store: JobStore) -> list[dict]:
     """账本**原始**行。`_read_ledger()` 按设计只认 `job_*` 三种（审计事件不进增量缓存），
     所以看 `lease-orphan-reaped` 必须直读 jsonl。"""
     if not store.jsonl_path.exists():
@@ -84,7 +84,7 @@ def _events(store: _JobStore) -> list[dict]:
     ]
 
 
-def _orphan_events(store: _JobStore) -> list[dict]:
+def _orphan_events(store: JobStore) -> list[dict]:
     return [e for e in _events(store) if e.get("event") == "lease-orphan-reaped"]
 
 

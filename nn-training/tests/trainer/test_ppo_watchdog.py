@@ -292,7 +292,7 @@ def test_republished_job_is_claimable_again(tmp_path: Path) -> None:
     （六轮 F1 的净态对账是既有机制；本用例把它与 M1 的重发语义钉在一起——没有它，
     「账本写出去了、hub 仍然不派」的旧形状会原样回来。）
     """
-    from hub.store import _JobStore
+    from hub.store import JobStore
 
     job_root = tmp_path / "remote-jobs"
     jsonl = tmp_path / "training_log.jsonl"
@@ -307,7 +307,7 @@ def test_republished_job_is_claimable_again(tmp_path: Path) -> None:
         {"event": "job_cancelled", "job_id": JID, "it": 7, "reason": "lost", "ts": 2.0},
     ]
     jsonl.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    store = _JobStore(job_root, jsonl)
+    store = JobStore(job_root, jsonl)
     assert store.claimable_job_ids() == []  # 撤销后：不可领
 
     # 重发（publish_job 的复活行）——同 jid、晚于 job_cancelled 的 job_pending。

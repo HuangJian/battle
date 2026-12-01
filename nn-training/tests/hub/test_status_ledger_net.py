@@ -4,7 +4,7 @@
 正在等的那份 job 在账本里写成 `job_cancelled` ⇒ 派发池（按账本净态算）里它**不可派**，
 而 `/status`（按目录 + hub 内存判）一路答 `state=pending` ⇒ 等待侧永远等下去（3h+）。
 
-一条关键前提（先前被误读为「两份事实源」）：hub 的 `_JobStore.jsonl_path` 与 trainer 的
+一条关键前提（先前被误读为「两份事实源」）：hub 的 `JobStore.jsonl_path` 与 trainer 的
 `self._jsonl_path` 是**同一份文件**（`hub/http_face.py:55` / `hub/queue.py:95`），trainer 侧
 M2 落的那条 `job_cancelled` 就是 hub 池与 `/status` 要读的那一行。本文件钉这条共读：
 
@@ -30,7 +30,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import AUTH_HEADER, normalize_manifest
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.hub_client import cancel_job
 from tests.helpers.http_server import serve_fast
@@ -39,10 +39,10 @@ from tests.helpers.hub_server import mini_manifest
 TOKEN = "sekret"
 
 
-def _boot(tmp_path: Path) -> tuple[str, _JobStore, ThreadingHTTPServer, threading.Thread, Path]:
+def _boot(tmp_path: Path) -> tuple[str, JobStore, ThreadingHTTPServer, threading.Thread, Path]:
     """起 hub-server（随机端口）；返回 (base, store, srv, th, ledger 路径)。"""
     ledger = tmp_path / "training_log.jsonl"
-    store = _JobStore(tmp_path / "jobs", ledger)
+    store = JobStore(tmp_path / "jobs", ledger)
     srv = make_server(store, 0, TOKEN, host="127.0.0.1")
     port = srv.server_address[1]
     th = serve_fast(srv)
@@ -50,7 +50,7 @@ def _boot(tmp_path: Path) -> tuple[str, _JobStore, ThreadingHTTPServer, threadin
     return f"http://127.0.0.1:{port}", store, srv, th, ledger
 
 
-def _publish(store: _JobStore) -> str:
+def _publish(store: JobStore) -> str:
     manifest = normalize_manifest(mini_manifest())
     jid = str(manifest["job_id"])
     store.publish(jid, manifest, b"PK\x03\x04fake")
@@ -122,7 +122,7 @@ def test_frozen_wins_over_a_ledger_cancel(tmp_path: Path) -> None:
 
     ledger = tmp_path / "training_log.jsonl"
     clock = _Clock()
-    store = _JobStore(tmp_path / "jobs", ledger, now_fn=clock)
+    store = JobStore(tmp_path / "jobs", ledger, now_fn=clock)
     srv = make_server(store, 0, TOKEN, host="127.0.0.1")
     th = serve_fast(srv)
     th.start()
@@ -165,7 +165,7 @@ def test_the_two_net_state_folders_agree(tmp_path: Path) -> None:
     from worker.bc_ledger import JOB_CANCELLED_EVENT, JOB_PENDING_EVENT, job_net_event
 
     ledger = tmp_path / "training_log.jsonl"
-    store = _JobStore(tmp_path / "jobs", ledger)
+    store = JobStore(tmp_path / "jobs", ledger)
     jid, other = "j" * 16, "k" * 16
     rows = [
         {"event": JOB_PENDING_EVENT, "job_id": jid, "it": 1, "ts": 1.0},

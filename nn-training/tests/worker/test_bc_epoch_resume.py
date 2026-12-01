@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hub.server import _JobStore
+from hub.server import JobStore
 from worker.train.bc import SMOOTH_WINDOW, select_best_epoch, smoothed_val_loss
 from worker.train.bc import train as bc_train
 

@@ -33,7 +33,7 @@ if str(ROOT) not in sys.path:
 
 from common.ports import PortPair
 from common.protocol import AUTH_HEADER, RetryableError
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 from remote import http as http_mod
 from remote import worker as worker_mod
 from remote.http import WireRequest
@@ -166,7 +166,7 @@ def test_stalled_download_exhausts_into_retryable(monkeypatch) -> None:
 
 def _payload_server(tmp_path: Path, payload: bytes):
     """起一个 hub（随机端口）+ 一份 pad 好的 job，返回 (port, jid)。"""
-    store = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     srv = make_server(store, 0, "sekret", host="127.0.0.1")
     port = srv.server_address[1]
     serve_fast(srv).start()
@@ -257,7 +257,7 @@ def test_hub_small_send_has_no_completion_noise(tmp_path, capfd) -> None:
     """小 body（JSON）不打「发送完成」——高频端点不能刷日志。"""
     import urllib.request
 
-    store = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     srv = make_server(store, 0, "sekret", host="127.0.0.1")
     port = srv.server_address[1]
     serve_fast(srv).start()

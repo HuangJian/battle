@@ -2,7 +2,7 @@
 
 ## 为什么需要它
 
-`_HubQueue` 拆成七个混入之后，每一簇都要调别的簇的方法（`claim_next` → `discover` /
+`HubQueue` 拆成七个混入之后，每一簇都要调别的簇的方法（`claim_next` → `discover` /
 `_serves_course` / `active_worker_count` / `_announce_freeze`；`queue_state` →
 `halt_of` / `active_courses` / `all_halted` / `active_worker_count` …）。跨域调用**一律经
 `self`**（这是「一个对象、一把锁」能成立的前提，也是零 seam 的来源），
@@ -15,7 +15,7 @@
    `warn_unused_ignores`，多余的那条当场红，更不是许可）；
 2. **每个混入各抄一份 `Callable[[...], Ret]`** —— 签名会漂（默认值、关键字-only 表达不了），
    而且同一件事写七遍（正是本仓记过的「同一件事写多遍 = 漂移」）；
-3. **本模块一份 `Protocol`** —— 方法签名从原 `_HubQueue` 逐条生成（对账脚本逐字节比过）；
+3. **本模块一份 `Protocol`** —— 方法签名从原 `HubQueue` 逐条生成（对账脚本逐字节比过）；
    七个混入写 `class XMixin(QueuePeer)`，mypy 拿到的就是**真签名**（含默认值），而运行时
    **零影响**：Protocol 成员只是声明，MRO 解析到的永远是混入里的真实现。
 
@@ -24,17 +24,17 @@
 Protocol 里声明的**属性**会在继承它的具体类上变成 abstract 属性
 （mypy 实测：`Cannot instantiate abstract class ... with abstract attribute "_solo"`），
 而七个混入是要被组合类实例化的。所以状态仍是各混入自己的**裸注解**（
-`_stores: dict[str, _JobStore]` 之类，无值）——组合类 `queue.py` 的 `__init__` 是这些字段
+`_stores: dict[str, JobStore]` 之类，无值）——组合类 `queue.py` 的 `__init__` 是这些字段
 **唯一**的带值声明点。
 
 ## 为什么 `_store_of` **不在**这里
 
-七个声明里只有 `_store_of` 的签名要 `_JobStore` 这个名字。若把它也放进来，本模块就得
+七个声明里只有 `_store_of` 的签名要 `JobStore` 这个名字。若把它也放进来，本模块就得
 import `hub.store`（L2）⇒ 本模块升到 **L3** ⇒ 七个混入各自 ≥**L4** ⇒ `hub.queue`
 **L5** ⇒ `hub_server` **L6** —— 而 `hub/smoke_loopback.py` 是 **L6** 且它 import
 `hub_server`，同层就不再「严格向下」（`tests/test_remote_dag.py` 会当场报）。
 
-所以 `_store_of` 由**调用它的那几簇自己声明**（`Callable[[str], "_JobStore | None"]`，签名与
+所以 `_store_of` 由**调用它的那几簇自己声明**（`Callable[[str], "JobStore | None"]`，签名与
 真实现一致）；它们本来就 import `hub.store`（`_stores` 的注解要它），不额外付代价。
 
 ## 层号
@@ -59,7 +59,7 @@ from hub.store_leases import ClaimOutcome, LeaseSpec
 class QueuePeer(Protocol):
     """七个域混入互为**对端**：这里只声明「别的簇必须提供什么」，不带实现。
 
-    签名逐条来自拆分前的 `_HubQueue`（每个方法原样搬进某一个混入，所以本文件是那些签名的
+    签名逐条来自拆分前的 `HubQueue`（每个方法原样搬进某一个混入，所以本文件是那些签名的
     副本）——守卫 `tests/hub/test_hub_queue_split.py` 把它与**真实现**逐参数对账，防止漂移。
     """
 

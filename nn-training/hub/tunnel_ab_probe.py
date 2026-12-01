@@ -49,7 +49,7 @@ import common.runtime
 from common.cli import house_parser, run_main
 from common.logutil import tag_logger
 from common.platform_utils import POPEN_NO_WINDOW
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 
 #: 探针的行日志：格式与时间戳只走 `common/logutil`（`[HH:MM:SS] [tag] msg`）。
 #: 本文件保留的那一处 `print(json.dumps(...))` 是**机器读的结果面**（一次性 CLI 的交付物），
@@ -105,7 +105,7 @@ def _cloudflared_bin() -> str:
 def _boot_hub(port: int, token: str) -> object:
     """本机真 hub-server（0 = 随机空闲端口）；返回 (srv, port)。"""
     work = Path(tempfile.mkdtemp(prefix="tunnel-ab-"))
-    store = _JobStore(work / "jobs", work / "training_log.jsonl")
+    store = JobStore(work / "jobs", work / "training_log.jsonl")
     srv = make_server(store, port, token, host="127.0.0.1")
     #: 探针里的假 hub 线程（`tunnel-ab-hub-serve`）：探针结束随进程退出。
     common.runtime.Runtime(scope="tunnel-ab-hub").thread(

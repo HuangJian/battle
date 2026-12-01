@@ -35,7 +35,7 @@ from common.protocol import (
     OFFLINE_RESUME_PATH,
     encode_weights_json,
 )
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, make_server
 from tests.helpers.http_server import serve_fast
 
 TOKEN = "sekret"
@@ -55,9 +55,9 @@ def _isolate_weights_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("BCITY_WEIGHTS_ARCHIVE_ROOT", str(tmp_path / "weights-archive"))
 
 
-def _boot(tmp_path: Path) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
-    store = _JobStore(tmp_path / COURSE / "remote-jobs", tmp_path / COURSE / "training_log.jsonl")
-    hub = _HubQueue({COURSE: store}, order=[COURSE])
+def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
+    store = JobStore(tmp_path / COURSE / "remote-jobs", tmp_path / COURSE / "training_log.jsonl")
+    hub = HubQueue({COURSE: store}, order=[COURSE])
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     return f"http://127.0.0.1:{srv.server_address[1]}", hub, srv

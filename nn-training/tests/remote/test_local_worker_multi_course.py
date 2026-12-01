@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 
 from common.protocol import COURSE_ENABLE_MARKER, normalize_manifest
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, make_server
 from remote.job_lifecycle import AcquireSpec
 from remote.worker import acquire_job
 from tests.helpers.http_server import serve_fast
@@ -44,7 +44,7 @@ WORKER_ID = "local-worker"
 
 
 def _manifest(jid: str) -> dict:
-    """一份合法的最小 PPO manifest（形状与 `_HubQueue` 的 schema 校验一致）。"""
+    """一份合法的最小 PPO manifest（形状与 `HubQueue` 的 schema 校验一致）。"""
     return normalize_manifest(
         {
             "proto": 1,
@@ -72,14 +72,14 @@ def _manifest(jid: str) -> dict:
     )
 
 
-def _hub(tmp_path: Path, courses: tuple[str, ...]) -> _HubQueue:
+def _hub(tmp_path: Path, courses: tuple[str, ...]) -> HubQueue:
     """每课程一棵 `remote-jobs/` + 一条 `training_log.jsonl`（磁盘布局与控制台一致）。
 
     `discover_root` = 真实的 `--traj-root` 形态：hub 据此目录结构发现新课（`add_course`），
     所以「先起 hub/worker、后加课」在本夹具里与生产同构。
     """
     stores = {
-        c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
+        c: JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
         for c in courses
     }
     # 开课标记 = 代操作员按一下控制台的「训练」（`<课>/training-enabled.txt`）：发现模式下
@@ -87,18 +87,18 @@ def _hub(tmp_path: Path, courses: tuple[str, ...]) -> _HubQueue:
     # 派给真 GPU worker）。夹具造的是「课已开、正在跑」的盘上形状，故两门课都写。
     for c in courses:
         (tmp_path / c / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    return _HubQueue(
+    return HubQueue(
         stores,
         order=list(courses),
         discover_root=tmp_path,
     )
 
 
-def _publish(hub: _HubQueue, course: str, jid: str) -> None:
+def _publish(hub: HubQueue, course: str, jid: str) -> None:
     hub._stores[course].publish(jid, _manifest(jid), b"PK\x03\x04fake")
 
 
-def _boot(tmp_path: Path, hub: _HubQueue):
+def _boot(tmp_path: Path, hub: HubQueue):
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     port = int(srv.server_address[1])
     th = serve_fast(srv)

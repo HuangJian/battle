@@ -579,6 +579,18 @@ G21）**57 passed**，Ruff/mypy 通过，完整 Python 门禁（69s）绿。私�
 （避开 `main()` 局部变量）。私有 import **156/103→146/99**，私有断言 **142/48→136/47**；
 其它门禁基线不动。全文 → `docs/nn/engineering.md` §488。下一刀继续按存量降序清理。
 
+**2026-12-01 增量（P0-8 第六十五刀，hub 两个组合状态类公开化）**：私有 import 债务里
+`_JobStore` / `_HubQueue` 两个名字独占 71 处 / 50 文件，而它们本来就是 `hub/boot.py` 与门面
+在构造/导出的状态类 ⇒ 按实现所有者公开为 `JobStore`（`hub/store.py`）/ `HubQueue`（`hub/queue.py`），
+**94 个 `.py` 同批改名**（原型 332 + 276 处，含 docstring），不留私有兼容别名；门面自别名
+re-export、`__all__` 与 `hs.*` 身份断言、FACADE 闭集同步，`tests/helpers/push_fixtures.py`
+里同名的结构性 Protocol 改名 `StoreFace` 避免撞名。私有 import **146/99→75/52**、
+私有断言 **136/47→127/45**；monkeypatch **2,135/266**（本次实测）与私有赋值 **407/92** 不变，
+其余基线不动。ruff / mypy 通过，完整 Python 门禁 **7423 passed / 5 skipped**（首轮 e2e
+`test_it_stream_local_loser_retire` 满载抖动一次，单跑与次轮全量绿），根 check（2980 pass /
+27 skip）与 build 绿。全文 → `docs/nn/engineering.md` §489。下一刀继续清理剩余私有 import
+（现 75 / 52）。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

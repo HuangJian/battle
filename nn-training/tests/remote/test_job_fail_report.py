@@ -39,7 +39,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import FAIL_NAME, JobFailedError, normalize_manifest
-from hub.server import _JobStore
+from hub.server import JobStore
 from hub.store_leases import LeaseSpec
 from remote.hub_client import report_job_failure, wait_job
 from remote.hub_http import HubFailSpec, WaitJobSpec
@@ -143,7 +143,7 @@ def test_post_fail_first_write_wins_and_result_wins(tmp_path: Path) -> None:
         th.join()
 
     # 有结果 → 准时失败回报不覆盖成功产物（与 store_result 首写锁定同向）
-    store2 = _JobStore(tmp_path / "jobs2", tmp_path / "log2.jsonl")
+    store2 = JobStore(tmp_path / "jobs2", tmp_path / "log2.jsonl")
     manifest = normalize_manifest(mini_manifest(job_id="k" * 16))
     jid2 = manifest["job_id"]
     store2.publish(jid2, manifest, b"PK\x03\x04fake")
@@ -318,7 +318,7 @@ def test_republish_same_job_clears_failure_marker(tmp_path: Path) -> None:
     jid = str(m["job_id"])
     jd = jroot / jid
     (jd / FAIL_NAME).write_text(json.dumps({"reason": "bun 未安装"}), encoding="utf-8")
-    store = _JobStore(jroot, tmp_path / "log.jsonl")
+    store = JobStore(jroot, tmp_path / "log.jsonl")
     assert store.claimable_job_ids() == []  # 已失败 → 不回池
 
     m2 = publish_job(PublishSpec(**kwargs), log=_QUIET)  # type: ignore[arg-type]

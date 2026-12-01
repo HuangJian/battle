@@ -43,7 +43,7 @@ from common.protocol import (
     WORKER_ID_HEADER,
     JobFailedError,
 )
-from hub.server import FREEZE_AFTER_RECLAIMS, _JobStore, make_server
+from hub.server import FREEZE_AFTER_RECLAIMS, JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.hub_client import wait_job
 from remote.hub_http import WaitJobSpec
@@ -90,11 +90,11 @@ class _Clock:
         return self.t
 
 
-def _store(tmp_path: Path, clock: _Clock) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
+def _store(tmp_path: Path, clock: _Clock) -> JobStore:
+    return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
 
 
-def _publish(store: _JobStore, jid: str = JID, payload: bytes = b"payload-bytes") -> None:
+def _publish(store: JobStore, jid: str = JID, payload: bytes = b"payload-bytes") -> None:
     store.publish(jid, _manifest(jid), payload)
     # `job_root` 是公开属性（`_job_dir` 就是它加 id）；拼路径不必走私有助手。
     assert (store.job_root / jid / PAYLOAD_NAME).exists()
@@ -105,7 +105,7 @@ def _expire(clock: _Clock) -> None:
     clock.t += CLAIM_TTL_SEC + 1
 
 
-def _zero_return_cycle(store: _JobStore, clock: _Clock, worker: str) -> str | None:
+def _zero_return_cycle(store: JobStore, clock: _Clock, worker: str) -> str | None:
     """一次「认领 → 不回传 → 租约过期」；返回 token（None = 已被冻结拒发）。
 
     计数的时点要说清楚：一份过期租约是在**下一次有人碰它**时被回收并计数的
@@ -253,7 +253,7 @@ def test_republish_does_not_clear_freeze_and_unfreeze_wakes_it(tmp_path: Path) -
 
 def _boot(
     tmp_path: Path, clock: _Clock
-) -> tuple[str, _JobStore, ThreadingHTTPServer, threading.Thread]:
+) -> tuple[str, JobStore, ThreadingHTTPServer, threading.Thread]:
     store = _store(tmp_path, clock)
     srv = make_server(store, 0, TOKEN, host="127.0.0.1")
     port = srv.server_address[1]

@@ -1,12 +1,12 @@
-"""拆分的**契约守卫**：`_HubQueue` 的八个域混入永住 `hub/queue_*.py`（S4 第十五刀，2026-09-24）。
+"""拆分的**契约守卫**：`HubQueue` 的八个域混入永住 `hub/queue_*.py`（S4 第十五刀，2026-09-24）。
 
 ## 这一刀切了什么
 
-`hub/server.py` 2072 → 889 行：`_HubQueue`（1033 行 / 76 个成员）按**域**拆成七个混入，
+`hub/server.py` 2072 → 889 行：`HubQueue`（1033 行 / 76 个成员）按**域**拆成七个混入，
 组合类住 `hub/queue.py`，只剩 docstring + 两个类常量 + `__init__`：
 
 ```
-class _HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
+class HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
                 QueueResumeMixin, QueueObserveMixin, QueueOfflineMixin, QueueStoreFaceMixin,
                 _AuthGuard)
   queue_scope       课程表 · 归属路由 · 模式 · 停机达令 · worker 登记 · 自动发现三相
@@ -15,12 +15,12 @@ class _HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
   queue_resume      续跑锚点 · 离线段补传产物 · 课程路径
   queue_observe     观测面（只读）· job 路径解析 · 哨兵根 `_MISSING_ROOT` · 离线盘报名
   queue_offline     离线任务清单（发布端）· 课程级离线租约：认领 / 续租 / 释放
-  queue_store_face  job 作用域门面：与 `_JobStore` 同名同签名的那批转发
+  queue_store_face  job 作用域门面：与 `JobStore` 同名同签名的那批转发
 ```
 
 > ★ 2026-09-25（并入 `origin/goal-nn`）：origin 侧新写的**离线任务清单 + 课程级离线租约**
 > （`GET /offline/tasks`、`POST /offline/lease`、heartbeat / release 三端）在 origin 里住
-> `_HubQueue` 的一个新域 ⇒ 本仓按同一刀法再切出**第八个混入** `queue_offline`
+> `HubQueue` 的一个新域 ⇒ 本仓按同一刀法再切出**第八个混入** `queue_offline`
 > （`QueueOfflineMixin`）。于是域成员从 75 涨到 91、同名门面从 31 涨到 33
 > （`job_role` / `role_blocked` 是 store 上已有的两条，队列侧按同一「认领 → 转发」形状补上）。
 >
@@ -50,9 +50,9 @@ class _HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
 > **123 → 125**；状态表 +2（`_worker_errors` / `_we_lock`）。
 
 同一刀还把**两个组合类搬出自己的家**（这是本刀能成立的**使能缝**，不是顺手清洁）：第十四刀只搬了
-`_JobStore` 的六个混入，组合类还在 `hub_server` 里；而 `queue_scope.add_course` 要**构造** store、
+`JobStore` 的六个混入，组合类还在 `hub_server` 里；而 `queue_scope.add_course` 要**构造** store、
 `_store_of` 要**注解**它，`hub/*` 又不得 import `hub_server`（成环）⇒
-`_AuthGuard`/`is_loopback` → `hub/auth.py`、`_JobStore` → `hub/store.py`。
+`_AuthGuard`/`is_loopback` → `hub/auth.py`、`JobStore` → `hub/store.py`。
 
 ## 为什么是「混入」而不是「协作对象」（与第十四刀同源）
 
@@ -68,9 +68,9 @@ class _HubQueue(QueueScopeMixin, QueueAuthMixin, QueueClaimsMixin,
 
 ## 本文件钉住的东西
 
-1. **定义唯一**：120 个域成员各住一家，`_HubQueue` 不得再定义任何一个（组合类只组合）；
-2. **接线正确**：`_HubQueue.X is Mixin.X`（同一函数对象）+ MRO 逐项 + 类常量经 MRO 可达；
-3. **★ 门面契约**（`queue_store_face` 那一簇的**存在理由**）：与 `_JobStore` 同名的方法
+1. **定义唯一**：120 个域成员各住一家，`HubQueue` 不得再定义任何一个（组合类只组合）；
+2. **接线正确**：`HubQueue.X is Mixin.X`（同一函数对象）+ MRO 逐项 + 类常量经 MRO 可达；
+3. **★ 门面契约**（`queue_store_face` 那一簇的**存在理由**）：与 `JobStore` 同名的方法
    **逐参数对账**——30 个完全一致 + 3 个只多一个前置 `course`（课程寻址），且这份名单是**闭集**；
 4. **状态归属唯一**：22 个字段的**写者集合**逐字段对账（含下标/原地变更三种写法）；
 5. **带值声明只有一处**（组合类 `__init__`）+ `QueuePeer` 是**纯声明**（方法体全是 `...`）且
@@ -103,8 +103,8 @@ import hub.queue_scope as scope_mix
 import hub.queue_store_face as face_mix
 import hub.store as store_mod
 from hub import server as hs
-from hub.queue import _HubQueue, make_hub_queue
-from hub.store import _JobStore, make_job_store
+from hub.queue import HubQueue, make_hub_queue
+from hub.store import JobStore, make_job_store
 from hub.store_leases import LeaseSpec
 from tests.helpers import remote_dag as dag
 
@@ -115,7 +115,7 @@ HUB_SERVER = NN_ROOT / "hub" / "server.py"
 BOOT = HUB_DIR / "boot.py"
 QUEUE_MOD = HUB_DIR / "queue.py"
 
-#: 域 -> （混入类, 该域实现的成员）。八个域的并集**恰好**是拆分前 `_HubQueue` 的 91 个域成员
+#: 域 -> （混入类, 该域实现的成员）。八个域的并集**恰好**是拆分前 `HubQueue` 的 91 个域成员
 #: （第 92 个是组合类的 `__init__`）。
 DOMAINS: dict[str, tuple[type, tuple[str, ...]]] = {
     "queue_auth": (
@@ -355,9 +355,9 @@ OWN_METHODS = (
 #: 组合类里那个「形参缺省值要在类体作用域解析」的别名（`__init__` 因此逐字节不动）。
 OWN_CONSTS = ("BC_EPOCH_BODY_MAX", "DISCOVER_FRESH_SEC", "DISCOVER_SCAN_MIN_SEC")
 
-#: ★ 门面契约：与 `_JobStore` 同名的方法**逐参数完全一致**的那批（`inspect.signature` 对账）。
-#: 前五个是鉴权面（`_JobStore` 经 `_AuthGuard` 继承，`_HubQueue` 覆写后转发）——所以它们也在
-#: 这份名单里：门面不只是 `queue_store_face` 那一簇，而是**整个 `_HubQueue` 的对外承诺**。
+#: ★ 门面契约：与 `JobStore` 同名的方法**逐参数完全一致**的那批（`inspect.signature` 对账）。
+#: 前五个是鉴权面（`JobStore` 经 `_AuthGuard` 继承，`HubQueue` 覆写后转发）——所以它们也在
+#: 这份名单里：门面不只是 `queue_store_face` 那一簇，而是**整个 `HubQueue` 的对外承诺**。
 FACADE_SAME_SIG = (
     "_job_dir",
     "auth_failure",
@@ -365,7 +365,7 @@ FACADE_SAME_SIG = (
     "auth_success",
     "blocked_remaining",
     # 2026-10-11（plan/aborted-course-revival W7）：单 job 定向作废的门面转发
-    # （签名与 `_JobStore.cancel_job` 逐参数一致 ⇒ 进同名闭集）。
+    # （签名与 `JobStore.cancel_job` 逐参数一致 ⇒ 进同名闭集）。
     "cancel_job",
     "claim",
     "consume_freeze_announcement",
@@ -380,7 +380,7 @@ FACADE_SAME_SIG = (
     "job_failure",
     "job_kind",
     "job_role",
-    # 2026-10-17（plan/export-must-not-cancel-live-job §5）：与 `_JobStore.ledger_net_state`
+    # 2026-10-17（plan/export-must-not-cancel-live-job §5）：与 `JobStore.ledger_net_state`
     # 逐参数一致的门面转发（status 与池同源的读面）。
     "ledger_net_state",
     "mark_completed",
@@ -417,11 +417,11 @@ FACADE_RENAMED = {"abandon": "abandon_job"}
 
 #: ★ 同名面里**不是转发门面**的那一条：`note_worker`。队列自己**就是**登记表的拥有者
 #: （`_registry()` 在单课程时取出 store 的 `_workers`、多课程时用自己的）—— 它不把活交给
-#: store，而是直接写生效的那张表。签名与 `_JobStore.note_worker` 相同是因为两边的目标
+#: store，而是直接写生效的那张表。签名与 `JobStore.note_worker` 相同是因为两边的目标
 #: 是**同一份进程级状态**（多课程单 hub 下共享）。这条例外单独写明，不让名单暗示它也是转发。
 FACADE_OWN = ("note_worker",)
 
-#: 两个鉴权字段的声明点不在组合类体里：它们在 `hub/auth.py::_AuthGuard.__init__`（`_HubQueue.__init__`
+#: 两个鉴权字段的声明点不在组合类体里：它们在 `hub/auth.py::_AuthGuard.__init__`（`HubQueue.__init__`
 #: 末尾调它 —— 这是**同一个对象**的两段 `__init__`，不是两个对象）。
 AUTH_GUARD_FIELDS = frozenset({"_auth_blocked_until", "_auth_fail"})
 
@@ -631,7 +631,7 @@ def _writers(path: Path, cls_name: str) -> dict[str, set[str]]:
 
 
 def test_every_domain_method_lives_in_exactly_one_mixin() -> None:
-    """域成员各住一家；`_HubQueue` 不得再定义任何一个（组合类只组合）。"""
+    """域成员各住一家；`HubQueue` 不得再定义任何一个（组合类只组合）。"""
     # 域成员**不重名**（`halt_workers` 是属性对，一个名字两个 FunctionDef）；
     # 2026-10-07（M1a）新增 5 个：note_hold / note_progress / note_pending_export / hold_of /
     # pending_export_of；2026-10-07（M1b）再 +3：progress_offline（进度打点）与两个**无锁内核**
@@ -675,14 +675,14 @@ def test_every_domain_method_lives_in_exactly_one_mixin() -> None:
             seen[m] = domain
     assert len(seen) == 116, len(seen)
 
-    own = _own_defs(QUEUE_MOD, "_HubQueue")
+    own = _own_defs(QUEUE_MOD, "HubQueue")
     assert sorted(own) == sorted(OWN_METHODS), (
         f"组合类又定义了自己的方法：{sorted(set(own) - set(OWN_METHODS))}"
     )
     # 反向：整个类不得再在 hub_server 里出现（定义唯一是双向的），一个成员也不行。
     assert not any(
-        isinstance(n, ast.ClassDef) and n.name == "_HubQueue" for n in _tree(HUB_SERVER).body
-    ), "hub_server 又定义了一份 _HubQueue"
+        isinstance(n, ast.ClassDef) and n.name == "HubQueue" for n in _tree(HUB_SERVER).body
+    ), "hub_server 又定义了一份 HubQueue"
     # 结构判据（2026-11-01）：数「host 里还有没有同名实现」，不是数源码文本。
     # 子串只能证明「某种写法不存在」（`def m(` 跨行、带装饰器、缩进不同都照样是搬漏），
     # 而 AST 直接看定义表——同一条契约，换成抓得住真回归的写法。
@@ -692,7 +692,7 @@ def test_every_domain_method_lives_in_exactly_one_mixin() -> None:
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     leaked = sorted(set(DOMAIN_METHODS) & host_defs)
-    assert leaked == [], f"hub_server 里还有 _HubQueue::{leaked} 的实现（搬漏）"
+    assert leaked == [], f"hub_server 里还有 HubQueue::{leaked} 的实现（搬漏）"
 
 
 def test_the_eight_mixins_do_not_share_any_realized_name() -> None:
@@ -718,9 +718,9 @@ def test_the_composed_class_is_wired_to_the_mixins_by_object_identity() -> None:
     """★ 对象级证明：混入 `is` 同一函数；scope 是**转发壳**（实现住协作者）。"""
     for domain, (cls, methods) in DOMAINS.items():
         for m in methods:
-            assert getattr(_HubQueue, m) is getattr(cls, m), f"{domain}::{m} 没接上 _HubQueue"
+            assert getattr(HubQueue, m) is getattr(cls, m), f"{domain}::{m} 没接上 HubQueue"
     for m in SCOPE_METHODS:
-        assert callable(getattr(_HubQueue, m)), f"QueueScope::{m} 没有转发壳"
+        assert callable(getattr(HubQueue, m)), f"QueueScope::{m} 没有转发壳"
         assert callable(getattr(scope_mix.QueueScope, m)), f"QueueScope 少了 {m}"
 
 
@@ -730,8 +730,8 @@ def test_the_mro_is_exactly_the_declared_order() -> None:
     `QueuePeer` / `Protocol` / `Generic` 出现在 `_AuthGuard` 之后是必然的：八个混入都继承
     那个 Protocol（共同声明面）。
     """
-    assert [c.__name__ for c in _HubQueue.__mro__] == [
-        "_HubQueue",
+    assert [c.__name__ for c in HubQueue.__mro__] == [
+        "HubQueue",
         *[cls.__name__ for cls, _ in DOMAINS.values()],
         "_AuthGuard",
         "QueuePeer",
@@ -740,7 +740,7 @@ def test_the_mro_is_exactly_the_declared_order() -> None:
         "object",
     ]
     # B7-S2：`QueueScope` 不是基类（组合类只持有 `self.scope`），bases 表已隐含这一点。
-    assert _HubQueue.__bases__ == (*MIXIN_CLASSES, hs._AuthGuard)
+    assert HubQueue.__bases__ == (*MIXIN_CLASSES, hs._AuthGuard)
 
 
 def test_queue_auth_inherits_the_guard_so_its_unbound_calls_type_check() -> None:
@@ -754,23 +754,23 @@ def test_queue_auth_inherits_the_guard_so_its_unbound_calls_type_check() -> None
         assert _calls_guard_with_self(getattr(auth_mix.QueueAuthMixin, m), m), (
             f"{m} 不再点名 `_AuthGuard` 的那一份实现（未绑定调用才是契约）"
         )
-    # `_HubQueue.__init__` 仍显式调 `_AuthGuard.__init__`（`_lock` 与 `_now` 的唯一来源）。
-    assert _calls_guard_with_self(_HubQueue.__init__, "__init__"), (
-        "_HubQueue.__init__ 没调 `_AuthGuard.__init__(self, now_fn)`（锁/时钟的唯一来源）"
+    # `HubQueue.__init__` 仍显式调 `_AuthGuard.__init__`（`_lock` 与 `_now` 的唯一来源）。
+    assert _calls_guard_with_self(HubQueue.__init__, "__init__"), (
+        "HubQueue.__init__ 没调 `_AuthGuard.__init__(self, now_fn)`（锁/时钟的唯一来源）"
     )
 
 
 def test_class_constants_are_reachable_through_the_mro() -> None:
     """类常量随簇搬走，但**名字是契约**（`hub.DISCOVER_FRESH_SEC` / `hub.BC_EPOCH_BODY_MAX`）。"""
-    assert _HubQueue.DISCOVER_FRESH_SEC == scope_mix.QueueScope.DISCOVER_FRESH_SEC == 3600.0
-    assert _HubQueue.DISCOVER_SCAN_MIN_SEC == scope_mix.QueueScope.DISCOVER_SCAN_MIN_SEC == 2.0
-    assert _HubQueue.BC_EPOCH_BODY_MAX == _JobStore.BC_EPOCH_BODY_MAX == 4 * 1024 * 1024
-    assert set(OWN_CONSTS) <= _own_consts(QUEUE_MOD, "_HubQueue")
+    assert HubQueue.DISCOVER_FRESH_SEC == scope_mix.QueueScope.DISCOVER_FRESH_SEC == 3600.0
+    assert HubQueue.DISCOVER_SCAN_MIN_SEC == scope_mix.QueueScope.DISCOVER_SCAN_MIN_SEC == 2.0
+    assert HubQueue.BC_EPOCH_BODY_MAX == JobStore.BC_EPOCH_BODY_MAX == 4 * 1024 * 1024
+    assert set(OWN_CONSTS) <= _own_consts(QUEUE_MOD, "HubQueue")
 
 
 # ────────────── ③ ★ 门面契约（`queue_store_face` 那一簇的存在理由） ──────────────
 #
-# `_HubQueue` 的类 docstring 写着「对外的 job 作用域方法与 `_JobStore` **同名同签名**」。
+# `HubQueue` 的类 docstring 写着「对外的 job 作用域方法与 `JobStore` **同名同签名**」。
 # 下面三条把这句话变成**可执行断言**——而不是一句随人漂的承诺。
 #
 # 侦察时逐条量了 33 个同名方法，分三档（名单写死在文件头，**闭集**）：
@@ -834,7 +834,7 @@ def _defined_names(path: Path) -> set[str]:
 
 def test_the_same_name_surface_is_exactly_the_declared_closed_set() -> None:
     """★ 同名面是**闭集**：换出去一条（或新冒出来一条）立刻红。"""
-    common = _callable_names(_JobStore) & _callable_names(_HubQueue)
+    common = _callable_names(JobStore) & _callable_names(HubQueue)
     declared = set(FACADE_SAME_SIG) | set(FACADE_COURSE_EXTRA)
     assert common == declared, (
         f"门面名单漂了：新增 {sorted(common - declared)}，消失 {sorted(declared - common)}"
@@ -848,7 +848,7 @@ def test_the_same_name_surface_is_exactly_the_declared_closed_set() -> None:
     assert len(declared) == 39, len(declared)
     # 改名那一条**不是**同名（store 侧没有 `abandon`）⇒ 它不属于这个闭集，另处单独钉。
     assert set(FACADE_RENAMED) == {"abandon"} and FACADE_RENAMED.keys() & common == set()
-    assert _callable_names(_JobStore) >= {"abandon_job"}
+    assert _callable_names(JobStore) >= {"abandon_job"}
 
 
 def test_the_identical_signature_facade_is_byte_for_byte_same_signature() -> None:
@@ -861,8 +861,8 @@ def test_the_identical_signature_facade_is_byte_for_byte_same_signature() -> Non
     # 2026-10-17：32 → 33（`ledger_net_state`）；2026-11-18（G5）：34 → 35（`auth_state`）。
     assert len(FACADE_SAME_SIG) == 35
     for name in FACADE_SAME_SIG:
-        want = _params(getattr(_JobStore, name))
-        got = _params(getattr(_HubQueue, name))
+        want = _params(getattr(JobStore, name))
+        got = _params(getattr(HubQueue, name))
         assert got == want, f"{name} 的签名不再是逐参数一致：\n  store={want}\n  hub  ={got}"
 
 
@@ -871,8 +871,8 @@ def test_the_course_addressed_three_differ_only_by_the_leading_course_param() ->
     # 2026-10-23（plan/offline-deliver-full-and-gaps §3.4）：3 → 4（`store_offline_metrics`）。
     assert len(FACADE_COURSE_EXTRA) == 4
     for name in FACADE_COURSE_EXTRA:
-        want = _params(getattr(_JobStore, name))
-        got = _params(getattr(_HubQueue, name))
+        want = _params(getattr(JobStore, name))
+        got = _params(getattr(HubQueue, name))
         assert got[0][0] == "self" and got[1][0] == "course", f"{name} 的首个业务参数不是 course"
         assert got[2:] == want[1:], f"{name} 除 course 之外的参数不一致：\n  {want}\n  {got}"
         assert got[1][2] == "<req>", f"{name} 的 course 不该有默认值（跨课程寻址必须显式）"
@@ -982,7 +982,7 @@ def test_the_missing_store_default_is_the_declared_one_per_method(tmp_path: Path
     函数性地量：对**未知 job_id** 调一次，返回值必须等于声明值。这条同时钉住了
     `known` 反向那面：`False` / `None` / `{}` / `[]` / `0` 各自不能换成另一个假值。
     """
-    hub = _HubQueue({"": _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")}, order=[""])
+    hub = HubQueue({"": JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")}, order=[""])
     unknown = "f" * 16
     expected: list[tuple[str, tuple[object, ...], object]] = [
         ("start_job", (unknown,), False),
@@ -1028,7 +1028,7 @@ def test_public_queue_factory_preserves_order_and_store_identity(tmp_path: Path)
         "a": make_job_store(tmp_path / "a" / "jobs", tmp_path / "a" / "log.jsonl"),
     }
     hub = make_hub_queue(stores, order=["a", "b"])
-    assert isinstance(hub, _HubQueue)
+    assert isinstance(hub, HubQueue)
     assert hub.courses() == ["a", "b"]
     assert hub.course_store("a") is stores["a"]
     assert hub.course_store("b") is stores["b"]
@@ -1062,7 +1062,7 @@ def test_the_state_writer_table_matches_reality() -> None:
         scope_writers.pop(attr, None)
     for attr, who in scope_writers.items():
         actual.setdefault(attr, set()).update(who)
-    for attr, who in _writers(QUEUE_MOD, "_HubQueue").items():
+    for attr, who in _writers(QUEUE_MOD, "HubQueue").items():
         actual.setdefault(attr, set()).update(who)
     assert {k: frozenset(v) for k, v in actual.items()} == STATE_WRITERS, {
         k: (sorted(actual.get(k, set())), sorted(STATE_WRITERS.get(k, frozenset())))
@@ -1089,12 +1089,12 @@ def test_only_the_composed_init_declares_state_with_values() -> None:
             {"DISCOVER_FRESH_SEC", "DISCOVER_SCAN_MIN_SEC"} if domain == "queue_scope" else set()
         )
         assert valued == allowed, f"{domain} 冒出了带值声明：{sorted(valued - allowed)}"
-    # 组合类的类体只有那两个常量（`_JobStore.BC_EPOCH_BODY_MAX` 的同源转发 + 形参缺省值）。
-    assert _own_consts(QUEUE_MOD, "_HubQueue") == set(OWN_CONSTS)
+    # 组合类的类体只有那两个常量（`JobStore.BC_EPOCH_BODY_MAX` 的同源转发 + 形参缺省值）。
+    assert _own_consts(QUEUE_MOD, "HubQueue") == set(OWN_CONSTS)
     # ★ 反面对账：`__init__` 里的状态声明**逐条带值**——裸注解（"这就是我的域"）只住八个混入。
     init = next(
         n
-        for n in _cls(_tree(QUEUE_MOD), "_HubQueue").body
+        for n in _cls(_tree(QUEUE_MOD), "HubQueue").body
         if isinstance(n, ast.FunctionDef) and n.name == "__init__"
     )
     bare: set[str] = set()
@@ -1129,8 +1129,8 @@ def test_only_the_composed_init_declares_state_with_values() -> None:
 
 def test_the_state_tables_live_on_their_collaborators(tmp_path: Path) -> None:
     """B7-P3/P4：课程表 / worker 板 / 派发旁表的 21 个字段只在协作者上，组合类只留转发属性。"""
-    store = _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
-    hub = _HubQueue({"c1": store}, order=["c1"])
+    store = JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
+    hub = HubQueue({"c1": store}, order=["c1"])
     table, board, dispatch = hub.course_table, hub.board, hub.dispatch
     assert (
         type(table).__name__ == "CourseTable"
@@ -1380,13 +1380,13 @@ def test_the_sentinel_moved_with_its_only_reader() -> None:
 # ────────────── ⑦ ★ 功能性（跳出结构，真的跑） ──────────────
 
 
-def _make_hub(tmp_path: Path, *, courses: dict[str, _JobStore] | None = None) -> _HubQueue:
+def _make_hub(tmp_path: Path, *, courses: dict[str, JobStore] | None = None) -> HubQueue:
     stores = (
         courses
         if courses is not None
-        else {"": _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")}
+        else {"": JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")}
     )
-    return _HubQueue(stores, order=list(stores))
+    return HubQueue(stores, order=list(stores))
 
 
 def test_cross_domain_chain_works_on_one_object(tmp_path: Path) -> None:
@@ -1399,7 +1399,7 @@ def test_cross_domain_chain_works_on_one_object(tmp_path: Path) -> None:
     root = tmp_path / "traj"
     (root / "c1" / "remote-jobs").mkdir(parents=True)
     (root / "c1" / "training-enabled.txt").write_text("", encoding="utf-8")
-    hub = _HubQueue({}, order=[], discover_root=root)
+    hub = HubQueue({}, order=[], discover_root=root)
     assert hub.courses() == []
     added = hub.discover()
     assert added == ["c1"], added
@@ -1465,12 +1465,12 @@ def test_adopt_solo_carries_process_state_across_the_domains(tmp_path: Path) -> 
     store 字段），一旦课程数变成 2，“不搬”就是「多发现一门课，把停机达令、worker 登记、
     鉴权闭锁全悄悄清了」。这条用例把它变成可执行的。
     """
-    st = _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
+    st = JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
     st.halt_workers = True
     st._workers["w9"] = 123.0
     st._auth_fail["203.0.113.9"] = 4
     st._auth_blocked_until["203.0.113.9"] = 9e9
-    hub = _HubQueue({"": st}, order=[""])
+    hub = HubQueue({"": st}, order=[""])
     assert hub.halt_of("") is True and hub._solo is st  # 单课程：一切借 store
     assert hub._registry() is st._workers
 
@@ -1510,6 +1510,6 @@ def test_the_facade_reaches_a_real_store(tmp_path: Path) -> None:
     assert hub.append_ledger is not None  # 存在（唯一调用方是 `/jobs/{id}/fail`）
     # 而 store 的**私有名**（`_append_ledger` / `claim_outcome` / `abandon_job`）**不经门面**：
     # 那是 store 的内部面，队列层只暴露它自己的那套（守卫第 ③ 节的闭集断言把这条钉住）。
-    assert not hasattr(_HubQueue, "claim_outcome")
-    assert not hasattr(_HubQueue, "_append_ledger")
-    assert not hasattr(_HubQueue, "publish")
+    assert not hasattr(HubQueue, "claim_outcome")
+    assert not hasattr(HubQueue, "_append_ledger")
+    assert not hasattr(HubQueue, "publish")

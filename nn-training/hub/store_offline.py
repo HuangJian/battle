@@ -1,6 +1,6 @@
 """hub/store_offline.py — 离线段的自回传产物（第二份拷贝 + 续跑锚点）。
 
-`_JobStore` 的六个域混入之一（S4 第十四刀）。它独立成簇的理由是**与 job 队列完全隔离**：
+`JobStore` 的六个域混入之一（S4 第十四刀）。它独立成簇的理由是**与 job 队列完全隔离**：
 不写 `job_pending` / `job_completed`（补传没有 job 也没有租约，不存在「谁来领」的问题），
 只落 `offline/<run_id>/it-NNN/` 与**自己那本**账（`metrics.jsonl`，与 job 队列的 jsonl
 **不同文件**——混进同一本账会让「一行一 job」的读方（控制台 / 池重建）出现怪行）。
@@ -385,14 +385,14 @@ class OfflineRoundsMixin:
     """域混入：见模块头部。"""
 
     # ---- 由组合类 / 兄弟簇提供（混入只见 `self`，实现不在本模块）----
-    #: 全 store **唯一**的那把锁（`_AuthGuard.__init__` 里建；见 `hub_server._JobStore` 头部）
+    #: 全 store **唯一**的那把锁（`_AuthGuard.__init__` 里建；见 `hub_server.JobStore` 头部）
     _lock: Lock
     #: 时钟（`now_fn` 注入点，住 `_AuthGuard`）
     _now: Any
     #: 构造身份：组合类 `__init__` 直接声明
     job_root: Path
     jsonl_path: Path
-    #: 本课程的 hold 镜像住租约协作者（`leases.hold_meta`、`_HubQueue._sync_hold` 推）：
+    #: 本课程的 hold 镜像住租约协作者（`leases.hold_meta`、`HubQueue._sync_hold` 推）：
     #: 补传行的 claim 身份兜底来源（plan/offline-leg-ppo-attribution §3-A）——只读，**不写**。
     leases: Any
     #: 兄弟簇 `store_ledger` 的方法（补传产物要与 job 账本**分家**落自己那本，但仍走同一套追加原语）

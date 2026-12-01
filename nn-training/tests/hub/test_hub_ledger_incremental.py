@@ -27,7 +27,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hub import store_ledger as sl
-from hub.store import _JobStore
+from hub.store import JobStore
 
 KEEP = ("job_pending", "job_completed", "job_cancelled")
 
@@ -62,11 +62,11 @@ class _ReadMeter:
         return me
 
 
-def _store(tmp_path: Path) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+def _store(tmp_path: Path) -> JobStore:
+    return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
 
 
-def _rows(st: _JobStore) -> list[dict]:
+def _rows(st: JobStore) -> list[dict]:
     return st._read_ledger()
 
 
@@ -85,7 +85,7 @@ def _expect(path: Path) -> list[dict]:
     return out
 
 
-def _append(st: _JobStore, n: int, *, event: str = "job_pending") -> int:
+def _append(st: JobStore, n: int, *, event: str = "job_pending") -> int:
     """追加 n 行，返回新增的字节数。"""
     before = st.jsonl_path.stat().st_size if st.jsonl_path.exists() else 0
     for i in range(n):

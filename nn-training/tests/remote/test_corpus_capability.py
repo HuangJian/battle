@@ -28,7 +28,7 @@ from common.protocol import (
     PAYLOAD_NAME,
     pick_push_worker,
 )
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote import push_dispatch
 from remote.job_lifecycle import ClaimSpec
@@ -67,8 +67,8 @@ def _manifest(jid: str = JID, *, corpus_fmt: str = "full") -> dict:
     return m
 
 
-def _store(tmp_path: Path, *, corpus_fmt: str = "replay", jid: str = JID) -> _JobStore:
-    st = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+def _store(tmp_path: Path, *, corpus_fmt: str = "replay", jid: str = JID) -> JobStore:
+    st = JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     st.publish(jid, _manifest(jid, corpus_fmt=corpus_fmt), b"PK\x03\x04fake")
     assert (st._job_dir(jid) / PAYLOAD_NAME).exists()
     return st
@@ -161,10 +161,10 @@ def _hub(tmp_path: Path, *, corpus_fmt: str = "replay"):
     job_root.mkdir(parents=True, exist_ok=True)
     (tmp_path / course / "training_log.jsonl").touch()
     (tmp_path / course / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    _JobStore(job_root, tmp_path / course / "training_log.jsonl").publish(
+    JobStore(job_root, tmp_path / course / "training_log.jsonl").publish(
         JID, _manifest(JID, corpus_fmt=corpus_fmt), b"PK\x03\x04fake"
     )
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     hub.discover()
     srv: ThreadingHTTPServer = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()

@@ -1,6 +1,6 @@
 """hub/store_wire.py — M0 统一计量：每 job 的**传输层实测字节**账。
 
-`_JobStore` 的六个域混入之一（S4 第十四刀）。四个方法是一件事的四个面：下发（payload 字节）·
+`JobStore` 的六个域混入之一（S4 第十四刀）。四个方法是一件事的四个面：下发（payload 字节）·
 回传（结果字节）· push 腿的 wire 子字典 · 读数。
 
 volatile，重启即丢，**不参与任何调度决策** ⇒ 与其它簇零互调，是拆分里最干净的一块
@@ -15,7 +15,7 @@ from threading import Lock
 class WireMeterMixin:
     """域混入：见模块头部。"""
 
-    #: 全 store **唯一**的那把锁（`_AuthGuard.__init__` 里建；见 `hub_server._JobStore` 头部）
+    #: 全 store **唯一**的那把锁（`_AuthGuard.__init__` 里建；见 `hub_server.JobStore` 头部）
     _lock: Lock
 
     def _init_wire(self) -> None:

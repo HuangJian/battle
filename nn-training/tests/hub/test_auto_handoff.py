@@ -60,7 +60,7 @@ from hub.queue_offline import (
     open_time_key,
     stall_verdict,
 )
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from hub.store_leases import LeaseSpec
 from hub.task_pack import lease_verdict
 from tests.helpers.http_server import serve_fast
@@ -99,8 +99,8 @@ ROW_KEYS = {
 
 def _boot(
     tmp_path: Path, now_fn: Callable[[], float] | None = None
-) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
-    hub = _HubQueue({}, discover_root=tmp_path, now_fn=now_fn)
+) -> tuple[str, HubQueue, ThreadingHTTPServer]:
+    hub = HubQueue({}, discover_root=tmp_path, now_fn=now_fn)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     return f"http://127.0.0.1:{srv.server_address[1]}", hub, srv
@@ -127,7 +127,7 @@ def _json(raw: bytes) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _course(tmp_path: Path, hub: _HubQueue, course: str, *, marker: bool = True) -> None:
+def _course(tmp_path: Path, hub: HubQueue, course: str, *, marker: bool = True) -> None:
     """造一门被 hub 发现的课（目录 + 账本 + 开课标记）。"""
     (tmp_path / course / "remote-jobs").mkdir(parents=True, exist_ok=True)
     (tmp_path / course / "training_log.jsonl").touch()
@@ -412,7 +412,7 @@ def test_lease_verdict_six_states() -> None:
 
 def test_open_course_without_pack_is_claimable(tmp_path: Path) -> None:
     """P0-1 的回归锚：无包的在训课在清单里可领（缺包不是「不可领」），且行里没有模式键。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     _course(tmp_path, hub, "c5-gae")
     rows = hub.offline_tasks()
     row = next(r for r in rows if r["course"] == "c5-gae")
@@ -446,7 +446,7 @@ def test_stopped_course_is_hidden_from_the_offline_disk(tmp_path: Path) -> None:
 def test_stopped_residue_is_excluded_from_default_list(tmp_path: Path) -> None:
     """★M4b：停课残留（盘上还留着 mode=offline 的旧记录、标记已删）默认清单**不列**——
     「唯一 opt-out = 停课」不被任何旧记录绕过；`?include=all` 里可见（state=not_offline）。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     _course(tmp_path, hub, "residue")
     _course(tmp_path, hub, "live")
     for c in ("residue", "live"):
@@ -469,7 +469,7 @@ def test_stopped_residue_is_excluded_from_default_list(tmp_path: Path) -> None:
 
 def test_course_without_pack_sorts_last_not_first(tmp_path: Path) -> None:
     """T4 + P1-5：同级时无包课排最后（升序里 `0.0` 会把它顶到最前）。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     _course(tmp_path, hub, "with-pack")
     _pack(tmp_path, "with-pack")
     _course(tmp_path, hub, "no-pack")
@@ -480,7 +480,7 @@ def test_course_without_pack_sorts_last_not_first(tmp_path: Path) -> None:
 
 
 def test_sort_key_is_open_time_not_pack_mtime(tmp_path: Path) -> None:
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     for c in ("old-course", "new-course"):
         _course(tmp_path, hub, c)
         _pack(tmp_path, c)
@@ -499,7 +499,7 @@ def test_cold_course_follows_the_open_marker(tmp_path: Path) -> None:
     为什么看盘不看表：课程表是「1 小时新鲜度扫描」的产物，而自主课本机不训练 ⇒ 冷掉或
     hub 重启后它从表里消失；那时只认表就会让「缺包自愈」在最需要它的场景里静默失效。
     """
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     d = tmp_path / "cold"
     (d / "remote-jobs").mkdir(parents=True)
     (d / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
@@ -928,7 +928,7 @@ def test_restart_keeps_the_hold_from_disk(tmp_path: Path) -> None:
         == 200
     )
     # 模拟重启：同一目录、带一个「模式段」（旧启动参数，现在只记 WARN）
-    hub2 = _HubQueue({}, discover_root=tmp_path, order=["c5-gae"], ignored_modes={"c5-gae"})
+    hub2 = HubQueue({}, discover_root=tmp_path, order=["c5-gae"], ignored_modes={"c5-gae"})
     hub2.discover(force=True)
     assert hub2.hold_of("c5-gae")["worker_id"] == "w1"
     assert hub2.mode_ignored("c5-gae") is True, "启动参数的模式段只记 WARN 标记"
@@ -1268,7 +1268,7 @@ def _post_segment_end(
     return st, _json(raw)
 
 
-def _sealed_and_claimable(tmp_path: Path, hub: _HubQueue, course: str) -> tuple[bool, bool]:
+def _sealed_and_claimable(tmp_path: Path, hub: HubQueue, course: str) -> tuple[bool, bool]:
     from hub.task_pack import file_sha256
 
     sha = file_sha256(tmp_path / course / f"task-{course}.zip")
@@ -1436,14 +1436,14 @@ def test_admin_courses_get_reports_hold_state(tmp_path: Path) -> None:
 # ------------------------------------------------------------------ 队列面（撤单 vs claim）
 
 
-def _publish_job(hub: _HubQueue, course: str, jid: str, *, it: int = 3) -> None:
+def _publish_job(hub: HubQueue, course: str, jid: str, *, it: int = 3) -> None:
     """往某课 store 发一份未结算 job（payload 落盘即进可领池）。role 显式给 online。"""
     hub._stores[course].publish(
         jid, {"job_id": jid, "it": it, "role": "online"}, b"PK\x03\x04fake"
     )
 
 
-def _cancelled_ids(hub: _HubQueue, course: str) -> set[str]:
+def _cancelled_ids(hub: HubQueue, course: str) -> set[str]:
     return {
         str(e.get("job_id"))
         for e in hub._stores[course]._read_ledger()
@@ -1637,7 +1637,7 @@ def test_handoff_trigger_budget_resets_on_new_round(tmp_path: Path, monkeypatch)
 
 def test_begin_pending_export_refuses_stopped_and_unknown(tmp_path: Path) -> None:
     """★M4b：软态写入的两条前置闸（开课标记在 ∧ 课程在表里），拒因分开说。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     _course(tmp_path, hub, "c5-gae")
     assert hub.begin_pending_export("ghost", "w1")[0] == "not_open"
     os.remove(tmp_path / "c5-gae" / COURSE_ENABLE_MARKER)
@@ -1702,7 +1702,7 @@ def test_discovered_course_inherits_hold_from_dispatch_record(tmp_path: Path) ->
         "touch_at": time.time(),
     }
     (d / "offline-dispatch.json").write_text(json.dumps(rec), encoding="utf-8")
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     hub.discover(force=True)
     assert "c5-gae" in hub.courses()
     assert hub.hold_of("c5-gae")["worker_id"] == "cloud-1"

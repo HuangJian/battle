@@ -38,7 +38,7 @@ from common.protocol import (
     WORKER_ID_HEADER,
     push_worker_id_of,
 )
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.job_lifecycle import ClaimSpec, PostResultSpec
 from remote.push_dispatch import accept_result
@@ -83,7 +83,7 @@ def _publish_course(root: Path, jid: str = JID, course: str = COURSE) -> Path:
     ledger = root / course / "training_log.jsonl"
     ledger.touch()
     (root / course / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    _JobStore(job_root, ledger).publish(jid, _manifest(jid, course), b"PK\x03\x04fake")
+    JobStore(job_root, ledger).publish(jid, _manifest(jid, course), b"PK\x03\x04fake")
     return ledger
 
 
@@ -97,7 +97,7 @@ def _read_manifest(root: Path, jid: str = JID, course: str = COURSE) -> dict:
 @contextmanager
 def _hub(tmp_path: Path):
     """进程内真 HTTP hub（真路由 + 真鉴权）——与 test_priority_schedule 同规。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     hub.discover()
     srv: ThreadingHTTPServer = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
@@ -215,7 +215,7 @@ def test_missing_worker_identity_falls_back_to_lease_holder(tmp_path: Path) -> N
     """旧 worker（结果 POST 不带身份）⇒ 不得 500；身份回退到当前租约持有人。
 
     2026-10-03 全量门禁回归：`_append_attribution` 曾直接调 `hub.lease_worker`，而
-    `lease_worker` 住在每课 `_JobStore`（`_HubQueue` 没有）⇒ 旧 worker 的结果面 500。
+    `lease_worker` 住在每课 `JobStore`（`HubQueue` 没有）⇒ 旧 worker 的结果面 500。
     """
     ledger = _publish_course(tmp_path)
     manifest = _read_manifest(tmp_path)

@@ -9,7 +9,7 @@
     POST /offline/result            段末摘要（覆盖写：它是「这条腿到哪了」的最新答案）
 
 依赖只到 `common.protocol` ⇒ 秩 **0**。补传的**归属判定**（一 hub 多课程）与落盘/首写锁定
-都在调度面（`_HubQueue.locate_offline_course` / `store_offline_*`），本模块只管 HTTP 形状。
+都在调度面（`HubQueue.locate_offline_course` / `store_offline_*`），本模块只管 HTTP 形状。
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from hub.offline_ingest import (
     trigger_next_segment,
     trigger_pack_export,
 )
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.task_pack import (
     TASK_AUTO_HANDOFF_RETRY_SEC,
     TASK_PACK_MISS_TRIGGER_LIMIT,
@@ -993,7 +993,7 @@ class OfflineRoutes:
         pack_init = pack_index_part_sha(p, INIT_WEIGHTS_NAME)
         # 活动权重就在包的**同一个课程目录**（`<traj>/<课>/weights.json`，回传轮推进它）：
         # 从包路径反推而非查 store —— 未发现的课程名也能判（`task_pack_path` 也是这么算的）。
-        active_sha = file_sha256(p.parent / _JobStore.ACTIVE_WEIGHTS_NAME)
+        active_sha = file_sha256(p.parent / JobStore.ACTIVE_WEIGHTS_NAME)
         stale = task_pack_stale_reason(pack_init_sha=pack_init, active_sha=active_sha)
         if not stale:
             reset_task_pack_triggers(course)

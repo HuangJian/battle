@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 
 from common.protocol import WORKER_PREFETCH_TTL_SEC
 from hub.admin import WORKER_PREFETCH_BODY_MAX, AdminRoutes
-from hub.queue import _HubQueue
+from hub.queue import HubQueue
 from hub.store_leases import LeaseSpec
 
 JID = "j" * 16
@@ -36,7 +36,7 @@ OTHER = "k" * 16
 
 
 class _Clock:
-    """假钟（hub 与 store 同源：`_HubQueue(now_fn=clock)` 会把时钟推给自动发现的 store）。"""
+    """假钟（hub 与 store 同源：`HubQueue(now_fn=clock)` 会把时钟推给自动发现的 store）。"""
 
     def __init__(self, t: float = 1000.0) -> None:
         self.t = float(t)
@@ -45,17 +45,17 @@ class _Clock:
         return self.t
 
 
-def _hub_with_course(tmp_path: Path, clock: _Clock, course: str = "c1") -> _HubQueue:
+def _hub_with_course(tmp_path: Path, clock: _Clock, course: str = "c1") -> HubQueue:
     root = tmp_path / "traj"
     (root / course / "remote-jobs").mkdir(parents=True)
     (root / course / "training-enabled.txt").write_text("", encoding="utf-8")
     (root / course / "training_log.jsonl").touch()
-    hub = _HubQueue({}, order=[], discover_root=root, now_fn=clock)
+    hub = HubQueue({}, order=[], discover_root=root, now_fn=clock)
     assert hub.discover() == [course]
     return hub
 
 
-def _publish(hub: _HubQueue, course: str, jid: str, it: int) -> None:
+def _publish(hub: HubQueue, course: str, jid: str, it: int) -> None:
     hub._stores[course].publish(
         jid, {"payload_sha256": "0" * 64, "runId": "r1", "it": it}, b"PK\x03\x04fake"
     )
@@ -152,9 +152,9 @@ def test_peek_does_not_touch_the_prefetch_table(tmp_path: Path) -> None:
 
 
 class _Stub(AdminRoutes):
-    """最小宿主：真的 `_HubQueue` + 假请求（与 `test_hub_admin_split.py::_Stub` 同规）。"""
+    """最小宿主：真的 `HubQueue` + 假请求（与 `test_hub_admin_split.py::_Stub` 同规）。"""
 
-    def __init__(self, hub: _HubQueue, body: bytes = b"", content_length: str | None = None):
+    def __init__(self, hub: HubQueue, body: bytes = b"", content_length: str | None = None):
         self.hub = hub
         self.path = "/admin/worker-prefetch"
         self.headers = Message()

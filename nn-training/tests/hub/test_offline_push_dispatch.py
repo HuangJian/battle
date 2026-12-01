@@ -45,7 +45,7 @@ from hub.offline_push import (
     OfflinePushWorkers,
     SettlePlan,
 )
-from hub.server import ServerWiring, _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, ServerWiring, make_server
 from remote.offline_push_face import PushFaceState, make_face_server
 from tests.helpers.http_server import serve_fast
 
@@ -56,13 +56,13 @@ COURSE = "c5-gae"
 # ------------------------------------------------------------------ 夹具
 
 
-def _mk_hub(tmp_path: Path, *, pack: bool = True) -> tuple[_HubQueue, Path]:
+def _mk_hub(tmp_path: Path, *, pack: bool = True) -> tuple[HubQueue, Path]:
     """一个「在训 + 有包」的离线课程（发现模式：课程根 = tmp_path）。"""
     course_dir = tmp_path / COURSE
     course_dir.mkdir(parents=True, exist_ok=True)
     (course_dir / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    store = _JobStore(course_dir / "remote-jobs", course_dir / "training_log.jsonl")
-    hub = _HubQueue({COURSE: store}, order=[COURSE], discover_root=tmp_path)
+    store = JobStore(course_dir / "remote-jobs", course_dir / "training_log.jsonl")
+    hub = HubQueue({COURSE: store}, order=[COURSE], discover_root=tmp_path)
     pack_path = course_dir / f"task-{COURSE}.zip"
     if pack:
         # 真包的最小形状：索引（run_id 是 assignment 权威面的起点）+ 计划（end_it）。
@@ -75,7 +75,7 @@ def _mk_hub(tmp_path: Path, *, pack: bool = True) -> tuple[_HubQueue, Path]:
     return hub, pack_path
 
 
-def _offline_root(hub: _HubQueue) -> Path:
+def _offline_root(hub: HubQueue) -> Path:
     """`<job_root>/offline`（`job_root_of` 的注解是 `Path | None`；这里一次性断言掉）。"""
     root = hub.job_root_of(COURSE)
     assert root is not None
@@ -312,7 +312,7 @@ def _wait(pred, *, timeout: float = 30.0, step: float = 0.05) -> bool:
 
 
 def _dispatcher(
-    hub: _HubQueue,
+    hub: HubQueue,
     tmp_path: Path,
     *,
     client_mod: object = None,
@@ -338,7 +338,7 @@ def _dispatcher(
     return disp, workers
 
 
-def _mk_hub_multi(tmp_path: Path, courses: list[str]) -> _HubQueue:
+def _mk_hub_multi(tmp_path: Path, courses: list[str]) -> HubQueue:
     """多门「在训 + 有包」的离线课程（一次只能接一门/一台机器的用例需要第二门）。"""
     stores: dict = {}
     for course in courses:
@@ -351,8 +351,8 @@ def _mk_hub_multi(tmp_path: Path, courses: list[str]) -> _HubQueue:
                 json.dumps({"run_id": f"run-{course}", "it": 0, "commit": "c0ffee"}),
             )
             zf.writestr("plan.json", json.dumps({"start_it": 0, "end_it": 4}))
-        stores[course] = _JobStore(d / "remote-jobs", d / "training_log.jsonl")
-    return _HubQueue(stores, order=list(courses), discover_root=tmp_path)
+        stores[course] = JobStore(d / "remote-jobs", d / "training_log.jsonl")
+    return HubQueue(stores, order=list(courses), discover_root=tmp_path)
 
 
 # ------------------------------------------------------------------ 主路径
@@ -853,7 +853,7 @@ def test_a_missing_round_body_blocks_the_final_until_caught_up(tmp_path: Path) -
         worker.close()
 
 
-def _metrics_lines(hub: _HubQueue) -> list[dict]:
+def _metrics_lines(hub: HubQueue) -> list[dict]:
     mpath = _offline_root(hub) / "run-1" / "metrics.jsonl"
     assert mpath.is_file(), f"没有 {mpath}"
     return [json.loads(line) for line in mpath.read_text(encoding="utf-8").splitlines() if line]

@@ -358,7 +358,7 @@ def may_avoid_stale_holder(requester: str, active_workers: int) -> bool:
         机群里只剩一个工人时，它自己超时过的 job 若也避让，就谁都领不到了（那台
         worker 永远空转，而唯一能干活的就是它）。
 
-    注意分工：**身份是否真是前持有人由 `_JobStore.claim` 判断**（只有它知道租约回收
+    注意分工：**身份是否真是前持有人由 `JobStore.claim` 判断**（只有它知道租约回收
     后的 stale 记录），本函数只管「允不允许避让」。这么拆是因为在队列层先读 stale 记录
     再判身份会踩时序：那一刻过期租约还没被回收，stale 记录还是空的 ⇒ 避让永远不生效
     （2026-09-18 实测：写本函数的第一版就是这个顺序，回归测试当场抓出来）。
@@ -533,7 +533,7 @@ RESULT_BODY_MAX = 64 * 1024 * 1024
 #: 信 Content-Length 之外的暗示）。住协议层：hub 的路由组与调度面都要它。
 PRIORITY_BODY_MAX = 64 * 1024
 #: `GET /jobs/peek?n=K` 一次最多返回的候选数（软持有深度缺省 3 的上界；防一个 worker 把队首
-#: 扫空）。两个读者分住 `hub.schedule`（端点）与 `hub_server`（`_HubQueue.peek_jobs` 形参默认
+#: 扫空）。两个读者分住 `hub.schedule`（端点）与 `hub_server`（`HubQueue.peek_jobs` 形参默认
 #: 值），谁也 import 不了谁 ⇒ 必须住两边都能 import 的协议层。
 PEEK_MAX = 16
 

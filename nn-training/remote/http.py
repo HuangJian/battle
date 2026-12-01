@@ -651,7 +651,7 @@ def _sched_headers(worker_id: str, *, role: str = ROLE_ONLINE) -> dict[str, str]
     头名与取值不变（`X-Battle-Offline: 1`，见 `protocol.ROLE_HEADER` 的理由）。
     ⚠ 调用点必须**都**带它（peek 与 claim 两条 HTTP 面，`acquire_job` 内部两跳都在）：
     只在 peek 上带的话，带标 worker 会在 `claim` 那一步被归属闸
-    （`_JobStore._claim_locked`）当成 online 当场拒掉——**自锁**（peek 绿、claim 红）。
+    （`JobStore._claim_locked`）当成 online 当场拒掉——**自锁**（peek 绿、claim 红）。
     """
     h: dict[str, str] = {}
     if worker_id:

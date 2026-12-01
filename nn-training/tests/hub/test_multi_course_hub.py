@@ -47,7 +47,7 @@ from common.protocol import (
     role_from_header,
     rotation_order,
 )
-from hub.server import _HubQueue, _JobStore, as_hub, make_server
+from hub.server import HubQueue, JobStore, as_hub, make_server
 from tests.helpers.http_server import serve_fast
 from tests.helpers.hub_poll import hub_poll
 from tests.subproc_util import spawn_bound_port
@@ -171,20 +171,20 @@ def _hub(
     tmp_path: Path,
     courses: tuple[str, ...] = ("a", "b"),
     clock: _Clock | None = None,
-) -> _HubQueue:
+) -> HubQueue:
     stores = {
-        c: _JobStore(
+        c: JobStore(
             tmp_path / c / "remote-jobs",
             tmp_path / c / "training_log.jsonl",
             now_fn=clock,
         )
         for c in courses
     }
-    return _HubQueue(stores, order=list(courses), now_fn=clock)
+    return HubQueue(stores, order=list(courses), now_fn=clock)
 
 
 def _publish(
-    hub: _HubQueue,
+    hub: HubQueue,
     course: str,
     jid: str,
     *,
@@ -197,7 +197,7 @@ def _publish(
     st.publish(jid, _manifest(jid, run=run, it=it, kind=kind, role=role), b"PK\x03\x04fake")
 
 
-def _claim(hub: _HubQueue, worker: str, *, role: str = ROLE_ONLINE) -> tuple[str, str, str]:
+def _claim(hub: HubQueue, worker: str, *, role: str = ROLE_ONLINE) -> tuple[str, str, str]:
     """取下一份该派的 job；**没有必须是失败**（否则断言会变成静默跳过）。"""
     picked = hub.claim_next(worker_id=worker, role=role)
     assert picked is not None, f"应当有可派给 {worker} 的 job"
@@ -290,7 +290,7 @@ def test_offline_role_worker_no_longer_claims_online_jobs(tmp_path: Path) -> Non
     assert _claim(hub, "w1", role=ROLE_ONLINE)[:2] == ("c-online", "a" * 16)
 
 
-def _boot(tmp_path: Path, hub: _HubQueue) -> tuple:
+def _boot(tmp_path: Path, hub: HubQueue) -> tuple:
     srv = make_server(hub, 0, "sekret", host="127.0.0.1")
     port = srv.server_address[1]
     th = serve_fast(srv)
@@ -696,7 +696,7 @@ def test_offline_artifact_routes_by_body_course(tmp_path: Path) -> None:
 def test_single_course_wrapper_keeps_legacy_semantics(tmp_path: Path) -> None:
     """`as_hub(store)` 的形状：课程名空串、鉴权/竞速面借 store（旧调用零改动）。"""
     clock = _Clock()
-    store = _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl", now_fn=clock)
+    store = JobStore(tmp_path / "jobs", tmp_path / "log.jsonl", now_fn=clock)
     hub = as_hub(store)
     assert hub.courses() == [""]
     assert as_hub(hub) is hub, "幂等：已经是队列就原样返回"
@@ -718,9 +718,9 @@ def test_single_course_wrapper_keeps_legacy_semantics(tmp_path: Path) -> None:
 # 会乱序、会忘了调，而漏注册的后果是那门课永久饿死且看起来训练正常）。
 
 
-def _discover_hub(tmp_path: Path, clock: _Clock | None = None) -> _HubQueue:
+def _discover_hub(tmp_path: Path, clock: _Clock | None = None) -> HubQueue:
     """共享 hub 的最简形状：起始**零课程**，课程表只靠盘上发现。"""
-    return _HubQueue({}, now_fn=clock, discover_root=tmp_path)
+    return HubQueue({}, now_fn=clock, discover_root=tmp_path)
 
 
 def _enable(root: Path, course: str) -> None:
@@ -754,7 +754,7 @@ def _publish_standalone(
 ) -> None:
     """在**hub 还不知道**这门课时就往盘上发一份 job（真实训练侧的写法，课已开）。"""
     _enable(root, course)
-    st = _JobStore(root / course / "remote-jobs", root / course / "training_log.jsonl")
+    st = JobStore(root / course / "remote-jobs", root / course / "training_log.jsonl")
     st.publish(jid, _manifest(jid, it=it, kind=kind, role=role), b"PK\x03\x04fake")
 
 
@@ -843,7 +843,7 @@ def test_stopped_course_stops_being_dispatched(tmp_path: Path) -> None:
 def test_single_course_hub_is_not_gated_by_enable_marker(tmp_path: Path) -> None:
     """单课程模式（`--job-root` 直给、无 `--discover`）不受开课闸影响——
     那条路径的「开课」就是有人显式起了这个 hub（既有数十个用例的夹具都是这个形状）。"""
-    st = _JobStore(tmp_path / "remote-jobs", tmp_path / "training_log.jsonl")
+    st = JobStore(tmp_path / "remote-jobs", tmp_path / "training_log.jsonl")
     st.publish("j" * 16, _manifest("j" * 16), b"PK\x03\x04fake")
     hub = as_hub(st)
     assert hub.claim_next(worker_id="w1") is not None
@@ -868,9 +868,9 @@ def test_discover_adopts_process_state_from_solo_store(tmp_path: Path) -> None:
     （云端不停机、避让失灵、封禁失效）都只在多课程同时跑时才出现。
     """
     clock = _Clock()
-    hub = _HubQueue(
+    hub = HubQueue(
         {
-            "a": _JobStore(
+            "a": JobStore(
                 tmp_path / "a" / "remote-jobs",
                 tmp_path / "a" / "training_log.jsonl",
                 now_fn=clock,
@@ -1083,7 +1083,7 @@ def test_offline_backfeed_mirrors_advances_active_weights_and_archives(tmp_path:
 
 def test_backup_target_follows_the_course_config(tmp_path: Path) -> None:
     """归档 `(prefix, dir)` 要跟**课程配置**走（而不是硬编码课名）——真课程声明了就用它。"""
-    st = _JobStore(tmp_path / "c4" / "remote-jobs", tmp_path / "c4" / "training_log.jsonl")
+    st = JobStore(tmp_path / "c4" / "remote-jobs", tmp_path / "c4" / "training_log.jsonl")
     # 仓里有真课程配置的课（x20-noexplore 声明 backup_dir/backup_prefix）
     target = st._course_backup_target("x20-noexplore")
     assert target == (
@@ -1167,7 +1167,7 @@ def _spawn_hub(port: int, tmp_path: Path) -> list[str]:
 def test_main_discover_picks_up_course_from_disk(tmp_path: Path) -> None:
     """**真进程**路径：控制台实际启动的 argv（`--traj-root tmp --discover`）能服务新课程。
 
-    上面那组钉的是 `_HubQueue.discover()` 的判定；这条钉的是 main() 的接线（argparse →
+    上面那组钉的是 `HubQueue.discover()` 的判定；这条钉的是 main() 的接线（argparse →
     ΔHubQueue(discover_root=...) → 后台扫描线程）。接线断了的表现极隐蔽：单测全绿、
     进程也“在跑”，但新开的课**永远**领不到活（轮转表里没有它）。
     """
@@ -1273,7 +1273,7 @@ def _seed_stale_bc_job(
         json.dumps({"job_id": jid, "metrics": {"epochs": 7}}), encoding="utf-8"
     )
     # 目录做旧到新鲜窗之外：`discover(force=True)` 明确不会登记它。
-    old = time.time() - 2 * _HubQueue.DISCOVER_FRESH_SEC
+    old = time.time() - 2 * HubQueue.DISCOVER_FRESH_SEC
     for p in (course_dir / "remote-jobs", job_dir, job_dir / "manifest.json"):
         os.utime(p, (old, old))
     return root, jid, job_dir
@@ -1288,7 +1288,7 @@ def test_hub_restart_routes_unregistered_stale_job_by_disk(tmp_path: Path) -> No
     job 目录本身就是归属证据 ⇒ 表里没有时按盘找，找到即按需登记。
     """
     root, jid, job_dir = _seed_stale_bc_job(tmp_path, marked=True)
-    hub = _HubQueue({}, order=[], discover_root=root)
+    hub = HubQueue({}, order=[], discover_root=root)
     assert hub.discover(force=True) == [], "前提：不新鲜 ⇒ 常规发现不登记"
 
     assert hub.course_of(jid) == "g2-classic35"
@@ -1304,7 +1304,7 @@ def test_hub_restart_routes_unregistered_stale_job_by_disk(tmp_path: Path) -> No
 def test_hub_restart_does_not_resurrect_unmarked_course(tmp_path: Path) -> None:
     """未开课的目录不许被一次读请求复活（陈旧实验目录不重新进表、不变成可派发）。"""
     root, jid, _job_dir = _seed_stale_bc_job(tmp_path, marked=False)
-    hub = _HubQueue({}, order=[], discover_root=root)
+    hub = HubQueue({}, order=[], discover_root=root)
     assert hub.course_of(jid) is None
     assert hub._stores.get("g2-classic35") is None
     assert jid not in hub._locate_cache
