@@ -343,10 +343,10 @@ from remote.train_core import (
 )
 from remote.upload_proc import UploadSpec, make_uploader
 from remote.wire import (
-    _BULK as _BULK,
+    _WIRE as _WIRE,
 )
 from remote.wire import (
-    _WIRE as _WIRE,
+    BULK as BULK,
 )
 from remote.wire import (
     WIRE_MAX_JOBS as WIRE_MAX_JOBS,

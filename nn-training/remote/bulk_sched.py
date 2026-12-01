@@ -206,7 +206,7 @@ class BulkScheduler:
         纪律（`p1_waiting` 开工门禁 + `_preempt_at` 当场打断）全靠这个计数。父侧装一个
         「广播给子进程」的回调（`PayloadProcess.note_p1`），子侧用 `foreign_p1()` 接。
 
-        ★ 与 `configure_yield` 同一条纪律：`_BULK` 是**进程单例** ⇒ 装配方必须在 finally
+        ★ 与 `configure_yield` 同一条纪律：`BULK` 是**进程单例** ⇒ 装配方必须在 finally
         还原（不还原就把「往管道写一行的副作用」泄漏给同进程后续使用者/测试）。
         """
         prev = self._on_p1
@@ -430,7 +430,7 @@ class BulkScheduler:
     ) -> tuple[float, float | None]:
         """装配让路策略，**返回旧策略**（供 `worker_loop` 退出时还原）。
 
-        库层缺省 = 老语义（`0.0` / `None`）；新增策略一律由 worker 显式装配。但 `_BULK` 是
+        库层缺省 = 老语义（`0.0` / `None`）；新增策略一律由 worker 显式装配。但 `BULK` 是
         进程单例（`remote/wire.py`）——装配是全局动作 ⇒ 调用方**必须还原**，否则同进程后续
         使用者（测试/多会话）继承新语义（plan/transfer-residual §3.5 ★）。
         """

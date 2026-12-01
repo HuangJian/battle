@@ -358,7 +358,6 @@
     "tests/remote/test_opt_delta_land.py": 1,
     "tests/remote/test_payload_cache_push.py": 1,
     "tests/remote/test_plan_run_cloud_sampling.py": 1,
-    "tests/remote/test_prefetch_proc.py": 2,
     "tests/remote/test_rollout_relay.py": 1,
     "tests/remote/test_run_loop.py": 1,
     "tests/test_p0_3_spec_bags.py": 1,

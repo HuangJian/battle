@@ -38,6 +38,23 @@
 >
 
 
+## §500 P0-8 第七十六刀：`remote.wire._BULK` → `BULK`（2026-12-01）
+
+`_BULK` 是 `wire.py` 顶层构造的 `BulkScheduler()` 进程单例（`worker.py` 显式转发，两份入口
+同一对象）。它被测试大量以 `W._BULK.reset()` / `.stats()` / `.slot()` 访问，且已经是
+「进程级共享状态」的公开语义；去下划线：
+
+- `remote/wire.py` 定义与 `__all__`、`worker.py` 的转发、`http.py` / `job_lifecycle.py` /
+  `payload_worker.py` / `worker_session.py` 的调用点（共 35 处）；
+- 测试侧全部改 `W.BULK` / `wire_mod.BULK` / `worker_mod.BULK`（84 处）；
+- 契约册同步：`test_worker_state_contract` 的 `OWNER_INSTANCES["wire"] = {"BULK", "_RATE"}`、
+  `IDENTITY_STATES = {"worker": {"_WIRE", "BULK"}}`、`test_bulk_is_a_stateful_scheduler_instance_built_in_wire`
+  的顶层绑定名。`_WIRE` 仍是私有 dict（本轮只点名 `_BULK`）。
+
+读数：G21 私有 import **44/35 → 42/34**、G5 私有断言 **126/45 → 119/44**（`_BULK` 的读面
+不再算私有）；monkeypatch **2,076/266**、私有赋值 **226/80** 不变。聚焦 **164 passed**，
+ruff / mypy 通过，完整 Python 门禁绿（7423 passed / 5 skipped）。
+
 ## §499 P0-8 第七十五刀：loop 五槽的公开写面（setter）与测试侧公开名（2026-12-01）
 
 目标是把 `TrainingLoop` 的 `jsonl_path` / `traj_root` / `traj_dir` / `course_fp` / `leg_abort`

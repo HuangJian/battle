@@ -1,13 +1,13 @@
 """拆分的**契约守卫**：wire / 低速重抽 / bulk 节流簇永住 `remote/wire.py`（S4 第四步，2026-09-23）。
 
-`remote/worker.py` 3450 → 3245 行；簇（`WIRE_*` 阈值 + `_WIRE` / `_BEST_RATE` / `_BULK` 状态 +
+`remote/worker.py` 3450 → 3245 行；簇（`WIRE_*` 阈值 + `_WIRE` / `_BEST_RATE` / `BULK` 状态 +
 15 个自由函数）整块搬到 `remote/wire.py`。本文件钉四件事：
 
 1. **定义唯一**——这些名字不许在 `worker.py` 里再实现一遍（否则「搬了一半」）；
 2. **无环**——`wire.py` 不得 import `worker.py`（那会把 `remote/` 内部绕成环）；
 3. **同一对象**——`worker` 的那些名字必须是 `wire` 的转发（不是副本）；
 4. **状态仍是一份账**——`worker._WIRE` 与 `wire._WIRE` 是**同一个 dict**，
-   `worker._BULK` 与 `wire._BULK` 是**同一个调度器**（拆成两份是这类重构最隐蔽的故障）。
+   `worker.BULK` 与 `wire.BULK` 是**同一个调度器**（拆成两份是这类重构最隐蔽的故障）。
 """
 
 from __future__ import annotations
@@ -95,12 +95,12 @@ def test_worker_forwards_every_moved_name() -> None:
 
 
 def test_state_stays_a_single_account_across_both_entry_points() -> None:
-    """状态仍是一份账：`_WIRE` 同一个 dict、`_BULK` 同一个调度器（跨两个入口）。"""
+    """状态仍是一份账：`_WIRE` 同一个 dict、`BULK` 同一个调度器（跨两个入口）。"""
     wire_mod._WIRE.clear()
-    wire_mod._BULK.reset()
+    wire_mod.BULK.reset()
     wire_mod._wire_bucket("j-shared")
     assert worker_mod._WIRE["j-shared"] is wire_mod._WIRE["j-shared"]
-    assert worker_mod._BULK is wire_mod._BULK
+    assert worker_mod.BULK is wire_mod.BULK
     wire_mod._WIRE.clear()
 
 

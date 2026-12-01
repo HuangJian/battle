@@ -2,7 +2,7 @@
 
 从 `remote/worker.py` 整簇搬出来的**无类**关注点：`WIRE_*` 阈值 · 每 job 传输账（`_WIRE`）·
 判据的参照速率（`RateReference`，**近期水平**语义：更好即抬、连续慢按 `WIRE_RATE_DECAY` 衰减，
-见 `RateReference.sample` / `_min_rate`）· bulk 单通道调度器（`_BULK`），以及 `_wire_*` /
+见 `RateReference.sample` / `_min_rate`）· bulk 单通道调度器（`BULK`），以及 `_wire_*` /
 `_note_rate` / `_min_rate` / `_ref_rate` / `_reroll_decision` / `set_bulk_log` / `_bulk_pace`。
 
 ## 为什么**状态随簇搬迁**（而不是留宿主让本模块 import）
@@ -18,9 +18,9 @@
 * `_RATE`（参照速率 + 迟滞计数）是**对象**（P0-5，2026-11-21）：读面 `rate_reference()`，
   清场 `rate_reference().clear_samples()`。它原来是两个 `global` 重绑的模块标量，转发名会停在
   import 那一刻——现在值住对象里，从 `worker` 还是 `wire` 进都是**同一个实例**。
-* `_WIRE` / `_BULK` 是**原地可变**（`.clear()` / `.reset()`）：转发名指向同一个对象，
+* `_WIRE` / `BULK` 是**原地可变**（`.clear()` / `.reset()`）：转发名指向同一个对象，
   从哪个入口进都一样。
-* `_BULK` 同时被 `worker.py` 的传输核心（`_request` / `_get_with_retry` / `post_result`）
+* `BULK` 同时被 `worker.py` 的传输核心（`_request` / `_get_with_retry` / `post_result`）
   使用——同一实例经转发共享，`sched0` 增量（`s1 - s0`）才不会永久失真。
 """
 
@@ -33,6 +33,7 @@ from typing import Any
 from remote.bulk_sched import BulkScheduler
 
 __all__ = [
+    "BULK",
     "WIRE_MAX_JOBS",
     "WIRE_MIN_RATE",
     "WIRE_PREEMPT_MAX",
@@ -45,7 +46,6 @@ __all__ = [
     "WIRE_REROLL_GAIN",
     "WIRE_REROLL_MAX",
     "WIRE_REROLL_PROBES",
-    "_BULK",
     "_WIRE",
     "RateReference",
     "WireSlowError",
@@ -248,12 +248,12 @@ _WIRE: dict[str, dict] = {}
 #:   · 控制面 —— `_request` 按**路径**分流（`control_path`），命中即标记让路；
 #:   · P1 —— `post_result` 与开算前的关键下载（`download_*` 缺省即 P1）；
 #:   · P2 —— 预取下载（`download_payload(bulk_prio=BULK_P2_PREFETCH)`）。
-_BULK = BulkScheduler()
+BULK = BulkScheduler()
 
 
 def set_bulk_log(log: Any) -> None:
     """把 worker 的日志函数交给调度器（排队/让路/抢占要能在现场日志里看见）。"""
-    _BULK.set_log(log)
+    BULK.set_log(log)
 
 
 def _bulk_pace(token: int, prio: str) -> Any:
@@ -263,7 +263,7 @@ def _bulk_pace(token: int, prio: str) -> Any:
     """
 
     def _pace() -> float:
-        return _BULK.pace(token, prio)
+        return BULK.pace(token, prio)
 
     return _pace
 
@@ -380,7 +380,7 @@ def _wire_bucket(jid: str) -> dict:
             "preempts": 0,
             #: 按本 jid 归属的排队秒数（S3d，`_wire_note_wait` 累加）——job 行的 `wait=` 读它。
             "waits": 0.0,
-            "sched0": _BULK.stats(),  # 本 job 起点的调度器快照（flush 时算增量）
+            "sched0": BULK.stats(),  # 本 job 起点的调度器快照（flush 时算增量）
             "t0": time.time(),  # 建账时刻（claim 时会被 `_wire_start` 重写）
             # PPO 收尾读数（steps/chunks/kl + engine 折叠读数）：由 `train_core._ppo_done_log`
             # 在 PPO 完成后写入，`_wire_flush` 拼到总账行尾，避免单列一行 `job … PPO done`（2026-10-28）。
@@ -401,7 +401,7 @@ def _wire_start(jid: str) -> None:
     b["t0"] = time.time()
     # `sched0` 在 claim 这一刻**重取**（W0/S3c）：建账可能早于 claim（同 jid 重领场景下会把
     # 上一轮的排队/让路算进本轮增量）；调度账的增量必须从「这一轮真正开始」起算。
-    b["sched0"] = _BULK.stats()
+    b["sched0"] = BULK.stats()
 
 
 def _wire_add(jid: str, seg: str, nbytes: int, sec: float) -> None:
@@ -575,7 +575,7 @@ def _wire_flush(jid: str, log, *, wall_end: float | None = None) -> None:
     # 调度账（§2.2/P0）：本 job 期间在 bulk 队列上等了多久、让路几次、控制面往返多快。
     # `p0_rt_ms_p95` 是**会话级**读数（分位数不能做增量），其余按 job 起点快照取差。
     s0 = w.get("sched0") or {}
-    s1 = _BULK.stats()
+    s1 = BULK.stats()
     # S3d：`wait=` 改读**按本 jid 归属**的排队和（`_wire_note_wait` 记的）；会话级增量
     # （`s1-s0`）会把别的传输（尤其预取）的排队算进来，故不再进 job 行（`stats()` 保留对账面）。
     wait = float(w.get("waits", 0.0))

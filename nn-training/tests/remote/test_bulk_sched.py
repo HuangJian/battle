@@ -38,11 +38,11 @@ from remote.bulk_sched import (
 
 @pytest.fixture(autouse=True)
 def _clean_bulk():
-    """每个用例一份干净的调度器账（模块级 `_BULK` 跨用例共享）。"""
-    W._BULK.reset()
+    """每个用例一份干净的调度器账（模块级 `BULK` 跨用例共享）。"""
+    W.BULK.reset()
     W._WIRE.clear()
     yield
-    W._BULK.reset()
+    W.BULK.reset()
     W._WIRE.clear()
 
 

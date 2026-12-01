@@ -69,7 +69,7 @@ from remote.control_pool import (
     CONTROL_POOL_ENABLED as CONTROL_POOL_ENABLED,
 )
 from remote.wire import (
-    _BULK,
+    BULK,
     WIRE_PREEMPT_MAX,
     WIRE_PROBE_SEC,
     WIRE_REROLL_GAIN,
@@ -576,11 +576,11 @@ def _request(spec: WireRequest) -> tuple[int, bytes]:
     # ⚠ 这类请求**不进 P0 延迟分位表**（`sample=False`）：那张表是 `yield_worth_it()` 判「让路
     # 买不回来 ⇒ 关掉让路」的输入，前提是「P0 从不排队 ⇒ 尾部只能来自链路本身」；把一次
     # **我们允许它慢**的等待记进去，只会让自停判据更早关掉让路（自伤）。
-    _widened = bool(_is_ctl and _BULK.inflight() > 0)
+    _widened = bool(_is_ctl and BULK.inflight() > 0)
     if _widened:
         sock_timeout = sock_timeout * CONTROL_TIMEOUT_BULK_FACTOR
     # 控制面标记（P0）：命中即让 bulk 在分片间隙让路；控制面自己**不进** bulk 队列。
-    ctl = _BULK.control(label=path, sample=not _widened) if control_path(path) else nullcontext()
+    ctl = BULK.control(label=path, sample=not _widened) if control_path(path) else nullcontext()
     # B2：控制面走连接池（省每请求一次 TLS 握手 / 建连）。**三个条件同时成立**才走池：
     #   ① 池开着；② 这条是控制面（`control_path`）；③ **非回环**（本机 hub 走 net_http.urlopen，
     #   绕代理是它的既有语义，不能改）。bulk（大 body）永远不进池。
@@ -736,7 +736,7 @@ def _attempt_once(spec: WireGet, *, parts_len: int, allow_reroll: bool, t_req: f
     try:
         # label 带优先级（S3a/W0）：现场日志里 `bulk payload/P1` 与 `bulk payload/P2` 一眼可分
         # （否则「排队 3.9s」到底压在关键下载还是无害预取上，结构上判不出来）。
-        with _BULK.slot(bulk_prio, label=f"{spec.wire_seg or spec.path}/{bulk_prio}") as _tok:
+        with BULK.slot(bulk_prio, label=f"{spec.wire_seg or spec.path}/{bulk_prio}") as _tok:
             t_xfer = time.time()  # ★ 排队结束、开传那一刻
             try:
                 status, body = WIRE.request(
@@ -755,7 +755,7 @@ def _attempt_once(spec: WireGet, *, parts_len: int, allow_reroll: bool, t_req: f
                 )
             finally:
                 # S3d：本次排队归到**本 jid** 的账（失败/被挤走的排队也要记——那是真花掉的时间）。
-                _wire_note_wait(spec.wire_jid, spec.wire_seg, _BULK.take_wait(_tok))
+                _wire_note_wait(spec.wire_jid, spec.wire_seg, BULK.take_wait(_tok))
     except (BulkPreemptError, WireSlowError) as e:
         return Attempt(None, b"", 0, t_req, t_xfer, e)
     except Exception as e:  # 网络层抖动（URLError/timeout/reset）

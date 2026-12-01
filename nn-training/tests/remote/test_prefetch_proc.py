@@ -353,12 +353,12 @@ def test_p1_waiting_is_broadcast_to_the_child(tmp_path: Path) -> None:
 def test_bulk_p1_observer_feeds_the_prefetcher(tmp_path: Path) -> None:
     """`BulkScheduler.set_p1_observer` 的接线（`worker_loop` 用它广播给所有子进程）。"""
     from remote.bulk_sched import BULK_P1_CRITICAL
-    from remote.wire import _BULK
+    from remote.wire import BULK
 
     pf, child = _proc(tmp_path)
-    prev = _BULK.set_p1_observer(pf.note_p1)
+    prev = BULK.set_p1_observer(pf.note_p1)
     try:
-        with _BULK.slot(BULK_P1_CRITICAL, label="test"):
+        with BULK.slot(BULK_P1_CRITICAL, label="test"):
             pass
         assert _until(lambda: len([c for c in child.commands if c.get("op") == "p1"]) == 2), (
             f"P1 进出没广播：{child.commands}"
@@ -366,7 +366,7 @@ def test_bulk_p1_observer_feeds_the_prefetcher(tmp_path: Path) -> None:
         p1 = [c for c in child.commands if c.get("op") == "p1"]
         assert [c["waiting"] for c in p1] == [True, False], f"P1 进出没广播：{child.commands}"
     finally:
-        _BULK.set_p1_observer(prev)
+        BULK.set_p1_observer(prev)
         pf.close()
 
 
@@ -377,15 +377,15 @@ def test_degraded_p1_notification_is_a_noop(tmp_path: Path) -> None:
     本来就不该碰「另一个进程的调度器」这个概念。
     """
     from remote.bulk_sched import BULK_P2_PREFETCH
-    from remote.wire import _BULK
+    from remote.wire import BULK
 
     pf, child = _proc(tmp_path, boot=False)  # 起不来 ⇒ 已降级
     assert not pf.fills_out_of_process
     try:
         pf.note_p1(True)
         # 没被挡：真正的 P1（本进程 `slot()`）才挡 P2，桥不参与
-        with _BULK.slot(BULK_P2_PREFETCH, label="degraded") as tok:
-            _BULK.check_preempted(tok)
+        with BULK.slot(BULK_P2_PREFETCH, label="degraded") as tok:
+            BULK.check_preempted(tok)
         pf.note_p1(False)
     finally:
         pf.close()

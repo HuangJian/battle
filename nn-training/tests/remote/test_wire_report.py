@@ -240,7 +240,7 @@ def test_writer_and_reader_agree_on_the_phase_format() -> None:
     import remote.worker as W
 
     W._WIRE.clear()
-    W._BULK.reset()
+    W.BULK.reset()
     jid = "a" * 16
     W._wire_start(jid)
     W._wire_add(jid, "payload", 3 * MB, 300.0)  # T_in
@@ -309,7 +309,7 @@ def test_async_upload_marks_out_as_overlapped_not_on_the_critical_path() -> None
 
     def _one(*, wall_end: bool) -> Any:
         W._WIRE.clear()
-        W._BULK.reset()
+        W.BULK.reset()
         jid = "c" * 16
         W._wire_start(jid)
         W._wire_add(jid, "payload", 3 * MB, 15.0)  # T_in
@@ -419,7 +419,7 @@ def test_p0_p50_is_optional_in_the_writer_format() -> None:
 
     lines: list[str] = []
     W._WIRE.clear()
-    W._BULK.reset()
+    W.BULK.reset()
     W._wire_start("d" * 16)
     W._wire_add("d" * 16, "payload", MB, 1.0)
     W._wire_flush("d" * 16, lines.append)
