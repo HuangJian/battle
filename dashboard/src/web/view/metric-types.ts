@@ -82,6 +82,10 @@ export interface EvalSummary {
   behaviorMetrics?: Record<string, MetricStats> | null
   /** 本轮 vs 开腿首轮的配对比较（同语料逐 seed；基线轮/无数据为 null）。 */
   pairedVsFirst?: PairedCompare | null
+  /** option-low G3 闭环（2026-12-01）：配对差 95% 下界（pp）。非 option-low / 旧账本 = null。 */
+  lcbPp?: number | null
+  /** G3 读数的来源：`sentinel`（140 局哨兵）| `full`（700 局判决）| null（不是 G3 行）。 */
+  gateKind?: string | null
 }
 
 /** M0 传输账：iteration 事件的 `wire` 子字典 —— 远端 PPO 每轮**实测**发出的字节与秒数。

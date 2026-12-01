@@ -1041,6 +1041,9 @@ function ingestEvalSummaryLine(state: EvalSummaryState, line: string): void {
       ringKillRate: typeof r.ring_kill_rate === 'number' ? r.ring_kill_rate : null,
       ringTtkMean: typeof r.ring_ttk_mean === 'number' ? r.ring_ttk_mean : null,
       innerPressFrac: typeof r.inner_press_frac === 'number' ? r.inner_press_frac : null,
+      // option-low G3 闭环（2026-12-01）：只认显式数值；m1 旧账本 = null。
+      lcbPp: typeof r.lcbPp === 'number' ? r.lcbPp : null,
+      gateKind: typeof r.gateKind === 'string' ? r.gateKind : null,
       behaviorMetrics: null,
     })
   } catch {
