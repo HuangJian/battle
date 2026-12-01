@@ -382,3 +382,28 @@ def test_push_node_failure_is_410_and_fails_fast(tmp_path: Path) -> None:
     finally:
         srv.shutdown()
         th.join()
+
+
+def test_post_fail_logs_loudly_on_hub_side(tmp_path: Path, capsys) -> None:
+    """hub 收到确定性失败必须**自己**响亮报错，不是只在账本里留痕。
+
+    现场 2026-12-01：worker 已经回报 replay 转换失败，hub 侧只有 HTTP handler 的
+    log_message（被控制台吞掉）——两端都要看得见同一个失败。直接读 hub 的 stdout，
+    不打私有名桩（打桩会掩盖「日志真的写出去了」这件事）。
+    """
+    base, store, srv, th, jid = _publish_min(tmp_path)
+    try:
+        token = store.claim(LeaseSpec(jid))
+        st, _body = _post_fail(
+            base,
+            jid,
+            {"reason": "replay 转换失败：缺 metrics.npy", "worker": "gpu-1"},
+            lease=token,
+        )
+        assert st == 200
+        out = capsys.readouterr()
+        joined = out.out + out.err
+        assert "JOB FAILED" in joined and "缺 metrics.npy" in joined, joined
+    finally:
+        srv.shutdown()
+        th.join()

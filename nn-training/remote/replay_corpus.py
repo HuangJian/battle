@@ -577,6 +577,33 @@ def verify_corpus_format(shard_dirs: Sequence[Path | str], manifest: dict) -> No
                 f"corpus_fmt=replay 但 {len(missing)}/{len(dirs)} 个 shard 没有 {REPLAY_NAME}"
                 f"（manifest 与 payload 不是同一档；首个：{missing[0].name}）——拒收"
             )
+        # ★ 2026-12-01（job ef3c3de7a77630e9）：只看 `replay.json` 不够 —— option-low 线的
+        #   `metrics.npy` 缺失会一路走到 TS 转换器才报 `missing metrics.npy`（弱诊断，且
+        #   worker 端像是「没检测」）。这里按**每个 shard 自述的语料线**核必需成员集，
+        #   判据与发布端同源（`common.shard.shard_files_for`），worker 端在转换前就拒收。
+        #   老包/桩若没有 shard manifest ⇒ 无法判语料线，沿用上面的 `replay.json` 门。
+        from common.shard import shard_files_for
+
+        incomplete: list[tuple[str, str]] = []
+        for d in dirs:
+            try:
+                mm = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                continue
+            if not isinstance(mm, dict):
+                continue
+            local = {**mm, "corpus_fmt": str(mm.get("corpus_fmt") or declared)}
+            for name in shard_files_for(local):
+                if not (d / name).is_file():
+                    incomplete.append((d.name, name))
+                    break
+        if incomplete:
+            first = incomplete[0]
+            raise ProtocolError(
+                f"worker 端格式自检：corpus_fmt=replay 的 {len(incomplete)}/{len(dirs)} 个 shard "
+                f"缺必需成员（首个 {first[0]} 缺 {first[1]}）——manifest 自述的语料线与 payload "
+                "真身不符，拒收（不是 TS 转换器的问题；重发同一 job 也一样失败）"
+            )
         return
     missing = [d for d in dirs if not (d / OBS_NAME).is_file()]
     if missing:

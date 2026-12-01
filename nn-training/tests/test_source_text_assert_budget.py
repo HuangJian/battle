@@ -648,7 +648,10 @@ ROOT = Path(__file__).resolve().parents[1]
 #:   （远端 `kind=iter` 唯一允许的导出器集合）；`test_rl_cmd.py` 的 option-low rollout
 #:   命令必须拼齐 `--option-weights`/`--target-mode`/`--replan`（缺一层权重 = 静默采错层，
 #:   没有运行期出口——命令拼错只会让 rollout 少一层策略）。两条都是 argv 形状断言。
-BASELINE_FORM = 1552
+#: 2026-12-01 再抬 +2 → **1554**：job 失败回报的**诊断文案**必须在两端可核 —— worker 端
+#:   自检要点名缺的成员（`metrics.npy`），hub 端日志要含 `JOB FAILED` + 原因（否则现场只剩
+#:   一条 TS 转换错误，两个端点都像没看见）。两条都是「原因落在哪一行」的文本判据。
+BASELINE_FORM = 1554
 BASELINE_SRC = 1278
 
 

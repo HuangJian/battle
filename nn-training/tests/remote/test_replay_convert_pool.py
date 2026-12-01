@@ -345,3 +345,26 @@ def test_petick_line_still_demands_extra(tmp_path: Path) -> None:
     man['replay_converter_sha256'] = _sha(conv)
     with pytest.raises(rc.ProtocolError, match='extra'):
         rc.convert_replay_corpus(job, shards, man)
+
+
+def test_worker_format_gate_catches_missing_option_low_metrics(tmp_path: Path) -> None:
+    """worker 端自动检测语料格式：option-low replay 缺 metrics.npy 必须在转换前拒收。
+
+    现场 2026-12-01（job ef3c3de7a77630e9）：shard 带 replay.json 但缺 metrics.npy，
+    旧自检只看 replay.json ⇒ 一路走到 TS 转换器才报 `missing metrics.npy`（弱诊断）。
+    """
+    from common.errors import ProtocolError
+    from common.shard import option_low_replay_shard_files
+
+    d = tmp_path / 'rl_s2000_seed1'
+    d.mkdir()
+    (d / 'manifest.json').write_text(
+        json.dumps({'collector': 'OPTION-LOW-RL', 'corpus_fmt': 'replay'}), encoding='utf-8'
+    )
+    for name in option_low_replay_shard_files():
+        if name == 'metrics.npy':
+            continue
+        (d / name).write_bytes(b'')
+    with pytest.raises(ProtocolError) as ei:
+        rc.verify_corpus_format([d], {'kind': 'ppo', 'corpus_fmt': 'replay'})
+    assert 'metrics.npy' in str(ei.value)

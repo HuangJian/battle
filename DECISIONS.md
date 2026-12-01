@@ -11981,3 +11981,23 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/trainer/test_replay_publish_wiring.py`（args 漂移仍按 shard 打包 + 兜底 slim 带格式）；
   门禁 `bash tools/githook/nn-python-gate.sh` **7453 passed / 13 skipped** 绿。
 
+## §2026-12-01-job-failure-loud-both-ends（job 失败两端都报错；worker 按 shard 自述自动体检语料）
+
+- **触发**：job `ef3c3de7a77630e9` 认领后 replay 转换失败 `[replay-to-shard] missing metrics.npy`。
+  worker 端报了 REJECTED，但 hub 侧只有 handler 的 `log_message`（stderr 被控制台吞掉），
+  现场像静默；而 worker 的 `verify_corpus_format` 只查 `replay.json`/`obs.npy`，漏了
+  option-low 线必需的 `metrics.npy` ⇒ 坏 shard 一路走到 TS 转换器才炸，诊断最弱那层。
+- **决定**：① `remote/replay_corpus.py::verify_corpus_format` 在 replay 分支按**每个 shard 自述**
+  的语料线（`common.shard.shard_files_for`，与发布端同源）核必需成员集，缺件在转换前抛
+  `ProtocolError` 并点名成员；老包/桩无 shard manifest ⇒ 沿用 `replay.json` 门，不误报。
+  ② `hub/result.py::_post_fail` 改走 `common.logutil.tag_logger` 的 `_log`，打
+  `★ JOB FAILED <jid>（worker=…）：<reason>`，与账本 `job_failed` 双留痕。
+- **被否决**：① 只靠 TS 转换器报错（诊断弱，hub 端静默）；② hub 继续用 handler stderr
+  （控制台吞掉）；③ 测试打私有名桩（掩盖日志是否真写出来，且撞 monkeypatch-target 闸）——
+  改成直接读 stdout。
+- **边界**：`kind≠ppo` 不判格式；不改任务侧；发布端格式口径仍是上一条的 shard 自述。
+- **回归**：`test_replay_convert_pool` 新例（option-low replay 缺 metrics.npy 在 worker 端拒收）
+  + `test_job_fail_report` 新例（hub stdout 含 JOB FAILED 与原因）；文本断言基线 1552→1554
+  （两端诊断文案必须可核），hub 顶层依赖白名单补 `common.logutil`（L0，秩不变）。
+  门禁 `bash tools/githook/nn-python-gate.sh` **7455 passed / 13 skipped** 绿。
+
