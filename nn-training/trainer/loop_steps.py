@@ -386,7 +386,7 @@ class IterSupport:
 
         ★ 2026-10-27（plan/it-stage-ratation §3.5，评审 A3）：分母必须与采集侧**同一个窗口**。
         旧写法按 `--stages` 全集算 `target/35`，而窗口采集时云机按 `target/12` 采 ⇒ 打包前
-        裁剪（`loop_remote_job._trim_shards_to_quota`）与 PPO 装载截断（`np_core`）会把窗口的
+        裁剪（`loop_remote_job.trim_shards_to_quota`）与 PPO 装载截断（`np_core`）会把窗口的
         样本裁回 `1/(35/12)`，**约 2/3 白采**（而且日志只会说「丢 N 局未传」）。
 
         与 `_volume_topup` 共用 `target_per_stage`（同一个数，两侧不会漂），

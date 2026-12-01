@@ -1860,10 +1860,10 @@ def main() -> None:
 
 
 def test_scan_shards_mtime_cache(tmp: Path) -> None:
-    """P2-2：_scan_shards 目录签名缓存——新 shard 落盘后签名变化 → 重扫；未变 → 复用。"""
+    """P2-2：scan_traj_shards 目录签名缓存——新 shard 落盘后签名变化 → 重扫；未变 → 复用。"""
     from worker import resume as rl_resume
 
-    print("[fast] _scan_shards mtime cache（热路径零 IO）")
+    print("[fast] scan_traj_shards mtime cache（热路径零 IO）")
     traj = tmp / "cache-traj"
     traj.mkdir(parents=True)
     wver = "abc123"

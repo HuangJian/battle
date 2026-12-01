@@ -30,11 +30,11 @@ if str(ROOT) not in sys.path:
 
 from tests.helpers import backend_contract_scan as scan
 from worker.backend import REQUIRED_UPDATE_KWARGS, RolloutBackend
-from worker.modes import _MODE_BACKEND_NAMES, _MODES, get_backend
+from worker.modes import MODE_BACKENDS, MODE_NAMES, get_backend
 
 
 def _backends() -> list[tuple[str, Any]]:
-    return [(m, get_backend(m)) for m in _MODES]
+    return [(m, get_backend(m)) for m in MODE_NAMES]
 
 
 def _bind_kwargs() -> dict[str, Any]:
@@ -97,7 +97,7 @@ def test_static_member_scan_matches_runtime(mode: str, backend: Any) -> None:
     这是「拆成源码扫描层**没有弱化**结构断言」的机械证明：只要 `isinstance(backend,
     RolloutBackend)`（= 5 个属性齐备）成立与否，静态扫描就必须给出同一答案。
     """
-    s = scan.scan_module(_MODE_BACKEND_NAMES[mode])
+    s = scan.scan_module(MODE_BACKENDS[mode])
     runtime_present = {m for m in scan.REQUIRED_MEMBERS if hasattr(backend, m)}
 
     assert s.present == runtime_present, (
@@ -118,7 +118,7 @@ def test_static_update_signature_matches_runtime(mode: str, backend: Any) -> Non
     两侧用同一个 `stream_bind_kwargs()`（`stream.py` 的调用形状）去 bind：一边可绑、
     另一边不可绑就是分歧——静态层据此才会在无 torch 的机器上给出与这里相同的结论。
     """
-    static_sig = scan.update_signature(scan.scan_module(_MODE_BACKEND_NAMES[mode]))
+    static_sig = scan.update_signature(scan.scan_module(MODE_BACKENDS[mode]))
     assert static_sig is not None, f"backend {mode!r}：静态 update 签名解析失败"
 
     kwargs = _bind_kwargs()

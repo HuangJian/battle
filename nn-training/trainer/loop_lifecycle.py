@@ -52,7 +52,7 @@ def _course_file_fp(args) -> str | None:
 
     ⚠ 措辞纪律（§2/A 误诊源头）：这是**文件字节**，不是「语料血缘」。语料身份是
     `corpus_fp`（`corpus_fp_for_args` / `config.corpus_identity_fp`：env+reward 解析值）。
-    两者分工与优先级见 `biz/resume._scan_shards`（由 `d14_corpus_match` 统一裁决）。
+    两者分工与优先级见 `biz/resume.scan_traj_shards`（由 `d14_corpus_match` 统一裁决）。
 
     torch-free（hub 远程分支也调用——只读文件字节）。与
     remote/hub_client.publish_job 的 course_fp 同算法，两端必须一致。

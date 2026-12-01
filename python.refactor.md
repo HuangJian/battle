@@ -591,6 +591,19 @@ re-export、`__all__` 与 `hs.*` 身份断言、FACADE 闭集同步，`tests/hel
 27 skip）与 build 绿。全文 → `docs/nn/engineering.md` §489。下一刀继续清理剩余私有 import
 （现 75 / 52）。
 
+**2026-12-01 增量（P0-8 第六十六刀，四处稳定生产接缝公开化）**：
+`trainer.loop_remote_job._trim_shards_to_quota` → `trim_shards_to_quota`；
+`worker.modes._MODES` / `_MODE_BACKEND_NAMES` → `MODE_NAMES` / `MODE_BACKENDS`（`worker/cli.py`
+本来就在读）；`worker.resume._scan_shards` → **`scan_traj_shards`**（避开
+`worker.data.npyio.scan_shards` 第三份同名）与 `_dir_signature` → `dir_signature`。
+`_MODES` 是 `SERVE_MODES` / `ROTATION_MODES` 的子串 ⇒ 词边界替换 + 写盘前断总数。
+顺手修了 `worker/backend.py` / `worker/modes.py` 里指向旧包名（`biz.modes`）的腐烂指针。
+私有 import **75/52→65/46**；私有断言 **127/45**、monkeypatch **2,135/266** 与
+私有赋值 **407/92** 不变。聚焦 **75 passed**，ruff / mypy 与完整 Python 门禁
+**7423 passed / 5 skipped** 均绿。全文 → `docs/nn/engineering.md` §490。
+下一刀：剩余私有 import 最大簇已是**跨测试夹具**（`tests.trainer.test_rollout_dispatch_resilience._Harness`
+与 offline 产物的 `_make_artifacts` / `_pack` / `_artifacts`），按 §459–§471 的 helper 口径迁移。
+
 **2026-11-30 增量（P0-2 补刀，ppo_update 压出安全余量）**：上一刀把 `ppo_update` 从 159
 压到门槛线 150，只剩 0 行余量；本刀把动作空间 / demo / ref cache / `StepConfig` +
 `StepState` 的装配抽成 `_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update`

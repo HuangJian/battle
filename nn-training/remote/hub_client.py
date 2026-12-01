@@ -205,12 +205,12 @@ def _shard_files_present(d: Path) -> bool:
     ★ 2026-11-30（hier-option-5.it209 整轮 SystemExit 的根因）：原实现硬编码
     `obs.npy or metrics.npy` 存在即算完整。**intent replay** shard 两张都没有
     （intent 线本就不产 `metrics.npy`，replay 形态又去掉 `obs/scalars`），于是
-        `worker.resume._scan_shards`（只认 manifest + 血缘）= 140/140 齐，
+        `worker.resume.scan_traj_shards`（只认 manifest + 血缘）= 140/140 齐，
         `iter_shard_dirs`（发布端）            = 0
     ⇒ `_gate_round_shards` 抛「无完整 shard」，课程一步级下线，PPO 永远收不到这轮语料。
     而这两个判据本来就该是同一条：清单的唯一出处 = `common.shard.shard_files_for`。
 
-    manifest 读不出 / 不是对象 ⇒ 不完整（与 `_scan_shards` 同口径：没有 manifest 就不是
+    manifest 读不出 / 不是对象 ⇒ 不完整（与 `scan_traj_shards` 同口径：没有 manifest 就不是
     shard）。**多一层保护**：清单里**每个**必需文件都要在，不是只看标签——
     半写 shard（缺 `replay.json` 之类）仍会被跳过。
     """
@@ -232,7 +232,7 @@ def iter_shard_dirs(spec: ShardScanSpec) -> list[Path]:
     shard——判据就是 `protocol.d14_corpus_match`（云端逐 shard 拒收用的同一条规则）。
     为什么必须在这里滤（2026-09-20 事故）：it{it} 目录是**累积**的，课程文件被编辑
     过或换过 runId 时里面会同时躺着旧血缘 shard；而云端整份 job 拒收 ⇒ hub 侧
-    永远等不到结果、训练轮空转、worker 反复领同一份死活。对账（`resume._scan_shards`）
+    永远等不到结果、训练轮空转、worker 反复领同一份死活。对账（`resume.scan_traj_shards`）
     早就在滤血缘，只有发布端漏了——一次漏过滤 = 一份永远完不成的 job。
 
     起始分布（P3.5，`plan/x20-state-init.plan.md`）：`state_init=True` 时只挑带 `initTick`

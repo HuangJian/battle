@@ -98,7 +98,7 @@ def write_iter_actuals(it_dir: Path, mem: Mapping[str, dict]) -> tuple[Path, int
     在线/dist 零落盘腿的 shard 从不落盘（`common.shard.write_shard` 见到段账即只交字节、不写盘），
     而控制台的「耗时/击杀/残血/道具」四列是逐局聚合出来的，依赖单局 manifest —— 它只活在回传进程的
     `ShardSegments._manifests` 内存里，随进程回收。`finalize_round_shards` 恰好在本轮回传账还在时调用
-    （裁剪 `_trim_shards_to_quota` 在随后的 publish 阶段才发生），所以在此把它压成只读画像落盘，
+    （裁剪 `trim_shards_to_quota` 在随后的 publish 阶段才发生），所以在此把它压成只读画像落盘，
     读方（`dashboard/src/server/iters.ts::readPerGameFileEntries`）优先读这个文件，与离线回传腿同口径、
     零改动。
 

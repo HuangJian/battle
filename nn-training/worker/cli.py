@@ -24,8 +24,8 @@ from worker.breaker import (
     KL_BREAK_CONSEC,
 )
 from worker.modes import (
-    _MODES,
     DEFAULT_EVAL_AT_INTENT,
+    MODE_NAMES,
 )
 
 _Rows = tuple[tuple[tuple[str, ...], dict[str, Any]], ...]
@@ -37,7 +37,7 @@ def _entry_flags(mode: str, _d: _Default) -> _Rows:
     """入口 / intent-goal 专属 / 三族熔断阈值（顺序即 --help 顺序）。"""
     return (
         # ===== RL 入口整合（DECISIONS §307）：三模式后端 =====
-        (("--mode",), {"default": mode, "choices": list(_MODES), "help": "后端：per-tick（默认）/ intent（意图步）/ goal（goal 承诺步，" "原 run_rl_intent --goal）"}),
+        (("--mode",), {"default": mode, "choices": list(MODE_NAMES), "help": "后端：per-tick（默认）/ intent（意图步）/ goal（goal 承诺步，" "原 run_rl_intent --goal）"}),
         (("--goal",), {"action": "store_true", "help": "兼容别名：--mode goal（原 run_rl_intent --goal）"}),
         # ---- intent/goal 模式专属（原 run_rl_intent 参数；全模式注册不报错，未用即忽略）----
         (("--replan",), {"type": int, "default": _d("replan", 30), "help": "intent replan cadence（M7① 定稿 30）"}),

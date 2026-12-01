@@ -99,7 +99,7 @@ class ScanCache:
 
     **失效时机只有两条**，都写在这里而不是散在调用点：
 
-    1. **签名变了**：key 里就带着 `_dir_signature()`（每个 shard 目录的 `(相对路径, mtime)`），
+    1. **签名变了**：key 里就带着 `dir_signature()`（每个 shard 目录的 `(相对路径, mtime)`），
        新增 shard / shard 写完 manifest 都改签名 ⇒ 自然落到新 key、重扫一遍。旧条目留着不碍事
        （同一目录的旧签名不会再被问到，除非把 shard 删了把 mtime 改回去——那已经是另一个场景）。
     2. **条目满了**（`>= SCAN_CACHE_MAX`）：**整表清空**，不是 LRU。这是原实现的语义，也是
@@ -147,7 +147,7 @@ def scan_cache() -> ScanCache:
     return _SCAN
 
 
-def _dir_signature(traj_dir: Path) -> tuple:
+def dir_signature(traj_dir: Path) -> tuple:
     """traj_dir 下全部 shard 目录的 (相对路径, mtime)——检测新增/完成的 shard。
 
     走 walk_shard_dirs（并发删除安全，见其 docstring）：旧 rglob 在输家退场与轮询并发时
@@ -176,7 +176,7 @@ def completed_pairs(
     θ_N（PPO 末写好），而预采首波 shard 的 wver = 快照指纹——必须双白名单，否则
     首波被当"未完成"重新派发/清场，预采白做。
 
-    course_fp / corpus_fp（D14）：两把尺子的分工见 `_scan_shards`。两者都 None
+    course_fp / corpus_fp（D14）：两把尺子的分工见 `scan_traj_shards`。两者都 None
     = 不过滤（旧行为逐字节不变）。
 
     完整 shard 判定：write_shard 先写 12 npy 后写 manifest；存在 manifest.json ⇒ 目录完整。
@@ -187,13 +187,13 @@ def completed_pairs(
     """
     return {
         p
-        for p, _m in _scan_shards(
+        for p, _m in scan_traj_shards(
             traj_dir, wver, extra_wver, course_fp, corpus_fp, state_init=state_init
         )
     }
 
 
-def _scan_shards(
+def scan_traj_shards(
     traj_dir: Path,
     wver: str,
     extra_wver: str | None = None,
@@ -223,7 +223,7 @@ def _scan_shards(
     """
     if not traj_dir.exists():
         return []
-    sig = _dir_signature(traj_dir)
+    sig = dir_signature(traj_dir)
     key = (str(traj_dir), wver, extra_wver, course_fp, corpus_fp, state_init, sig)
     cached = _SCAN.lookup(key)
     if cached is not None:
@@ -361,7 +361,7 @@ def settled_stage_totals(
     （manifest 落盘）的 shard。掉局零样本 ⇒ transitions 不涨（天然触发补采，这是特性），
     但它仍占一个派发名额（games 计入硬顶——硬顶管「派了多少局」，不是「落了多少样本」）。
 
-    复用 `_scan_shards` 的目录签名缓存 ⇒ 补波循环内反复调用零额外扫描（只有每个
+    复用 `scan_traj_shards` 的目录签名缓存 ⇒ 补波循环内反复调用零额外扫描（只有每个
     shard 一份小的 manifest.json 读，且仅补波时发生）。
 
     transitions 字段**两种落盘 schema 都要认**（`common.distribution.write_shard` 原样写 agent
@@ -372,7 +372,7 @@ def settled_stage_totals(
     """
     out: dict[int, tuple[int, int]] = {}
     seen: set[str] = set()
-    for (stage, _seed), d in _scan_shards(
+    for (stage, _seed), d in scan_traj_shards(
         traj_dir, wver, extra_wver, course_fp, corpus_fp, state_init=state_init
     ):
         seen.add(d.name)
@@ -386,7 +386,7 @@ def settled_stage_totals(
         games, trans = out.get(stage, (0, 0))
         out[stage] = (games + 1, trans + (int(n) if isinstance(n, int) else 0))
     # ★ 零落盘（2026-10-28）：dispatch 腿回传的 shard 不在盘上 —— `mem`（name → manifest）
-    #   是它们的账。过滤口径与 `_scan_shards` 逐条同源（wver / D14 / state_init），
+    #   是它们的账。过滤口径与 `scan_traj_shards` 逐条同源（wver / D14 / state_init），
     #   同名（盘上已有）以盘上那份为准（避免重复计数）。
     if mem:
         ok_wver = {str(wver)} | ({str(extra_wver)} if extra_wver else set())
@@ -704,7 +704,7 @@ def resumed_manifests(spec: ResumedSpec) -> list[dict]:
         if (course_fp or corpus_fp) and not d14_corpus_match(
             str(course_fp or ""), str(corpus_fp or ""), mm
         ):
-            return  # D14：跨语料绝不并入本轮报告（判据同源，见 _scan_shards）
+            return  # D14：跨语料绝不并入本轮报告（判据同源，见 scan_traj_shards）
         if not shard_state_init_ok(mm, state_init):
             return  # 起始分布血缘（P3.5）：别把标准开局的局并进本轮报告
         key = (int(st), int(sd))

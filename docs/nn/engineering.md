@@ -38,6 +38,31 @@
 >
 
 
+## §490 P0-8 第六十六刀：四处稳定生产接缝公开化（2026-12-01）
+
+G21 剩下的私有 import 里还有四组「只有一个生产读者 + 几个测试读者」的稳定接缝，按实现
+所有者公开，行为与算法零改动：
+
+- `trainer.loop_remote_job._trim_shards_to_quota` → `trim_shards_to_quota`：打包前按
+  `per_stage_quota` 裁剪的唯一入口（3 个测试文件都在调它）。
+- `worker.modes._MODES` → `MODE_NAMES`、`_MODE_BACKEND_NAMES` → `MODE_BACKENDS`：
+  `worker/cli.py` 本来就在读 `_MODES` 填 `--mode` 的 choices，两张表是启动期契约。
+- `worker.resume._scan_shards` → **`scan_traj_shards`**、`_dir_signature` → `dir_signature`：
+  `trainer/stream.py` 是生产读者；名字刻意收窄成 `scan_traj_shards`，避开
+  `worker.data.npyio.scan_shards`（不同语义的数据目录扫描）成为第三份同名。
+- **词边界替换**：`_MODES` 是 `SERVE_MODES` / `ROTATION_MODES` / `GATE_HALT_MODES` 的子串，
+  直接用 `str.replace` 会并出 `SERVE_MODE_NAMES` 这种怪名字 ⇒ 脚本用
+  `(?<!\w)_MODES\b`，并在写盘前断总计数（14 / 13 / 19 / 25 / 7）再写。
+- **顺手修的 docstring 腐烂**：`worker/backend.py` 的 `biz.modes._MODE_BACKENDS` →
+  `worker.modes.MODE_BACKENDS`；`worker/modes.py` 头行 `biz/modes.py` → `worker/modes.py`、
+  `biz/backend.py` → `worker/backend.py`，并把常量表缩进对齐。旧名在新条目里不留兼容别名。
+
+读数：G21 私有 import **75/52 → 65/46**；G5 私有断言 **127/45** 不变；monkeypatch
+**2,135/266** 与私有赋值 **407/92** 不变；其它基线全部不动。
+
+验证：ruff / mypy（1181 源文件）通过，受影响聚焦 **75 passed**，完整 Python 门禁
+**7423 passed / 5 skipped**。
+
 ## §489 P0-8 第六十五刀：hub 两个组合状态类公开化（2026-12-01）
 
 G21 剩下的私有 import 里，`hub.server._JobStore` / `hub.server._HubQueue` 占了 **71 处 / 50 个

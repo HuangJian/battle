@@ -1,7 +1,7 @@
 """greedy 采集语料的分层预筛（plan/greedy-outcome-quota rev4）。
 
 纯函数：不读 World、不派发、不改训练状态。输入 = shard 名 + manifest 映射 + 课程配额，
-输出 = 保留的 greedy 名集合 + 统计。`loop_remote_job` 在 `_trim_shards_to_quota` 之前
+输出 = 保留的 greedy 名集合 + 统计。`loop_remote_job` 在 `trim_shards_to_quota` 之前
 调用，把 greedy 子集标成 **protected**，避免逐关 seed 序前缀把它裁掉。
 
 **为什么按逐关选**：失败集中在 2002；全局配额可以被单一关独占。逐关

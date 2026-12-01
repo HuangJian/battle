@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from trainer.loop_volume import VolumePlanner
 
 
-def _trim_shards_to_quota(
+def trim_shards_to_quota(
     shard_dirs: list[Path],
     quota: int,
     *,
@@ -669,7 +669,7 @@ class RemoteJob:
             # 形态一致性门（2026-11-30，it209 事故）：盘上 shard 与要发布的包必须是同一形态。
             corpus_fmt=str(getattr(args, "corpus_fmt", "full") or "full"),
         )
-        # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `_trim_shards_to_quota`
+        # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `trim_shards_to_quota`
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
         #   PPO 侧 `per_stage_quota` 的截断保留作第二道保险（裁后几乎不会再有触发）。
         #   `exporting` 档（`--export-bundle`，只读快照 + 不训练）不裁：那份包是给人看的全量。
@@ -699,7 +699,7 @@ class RemoteJob:
             self._host.volume.merge_greedy(sel.stats)
             log(f"it{it}: greedy 预筛 stats={sel.stats}")
         if quota > 0 and export_path is None:
-            kept, n_trimmed, n_kept = _trim_shards_to_quota(
+            kept, n_trimmed, n_kept = trim_shards_to_quota(
                 shard_dirs, quota, mem=mem, protected=protected or None
             )
             if n_trimmed:

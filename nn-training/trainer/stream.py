@@ -23,7 +23,7 @@ from common.text import exc_tail
 from trainer.dispatch_queue import local_slots_max_of, run_rollout_queue
 from trainer.dispatch_state import DispatchSpec
 from worker.backend import RolloutBackend
-from worker.resume import _scan_shards, completed_pairs, state_init_enabled
+from worker.resume import completed_pairs, scan_traj_shards, state_init_enabled
 
 if TYPE_CHECKING:  # 只在类型面（运行时延迟 import：worker.ppo 会拉起 torch）
     from worker.ppo.rng import PPORng
@@ -339,7 +339,7 @@ class _StreamRun:
         _pre_seeded = 0
         if c.extra_wver and c.extra_wver != c.wver_start:
             plan_set_ = {(int(a), int(b)) for a, b in c.pairs}
-            for _pair, _dir in _scan_shards(
+            for _pair, _dir in scan_traj_shards(
                 c.traj_dir,
                 c.wver_start,
                 extra_wver=c.extra_wver,

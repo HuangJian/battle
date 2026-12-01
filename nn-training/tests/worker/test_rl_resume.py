@@ -30,10 +30,10 @@ import pytest
 from worker.resume import (
     MANIFEST_NAME,
     ResumedSpec,
-    _dir_signature,
-    _scan_shards,
     completed_pairs,
+    dir_signature,
     resumed_manifests,
+    scan_traj_shards,
     walk_shard_dirs,
 )
 
@@ -149,7 +149,7 @@ def test_resumed_manifests_tolerates_concurrent_retire(
 def test_scan_shards_and_dir_signature_tolerate_concurrent_retire(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """同一竞态的两个同族调用点：`_scan_shards`（completed_pairs）与 `_dir_signature`。"""
+    """同一竞态的两个同族调用点：`scan_traj_shards`（completed_pairs）与 `dir_signature`。"""
     traj = tmp_path / "it9"
     _write_shard(traj, "w0", 0, 111)
     _write_shard(traj, "w1", 1, 222)
@@ -160,7 +160,7 @@ def test_scan_shards_and_dir_signature_tolerate_concurrent_retire(
     assert pairs == {(0, 111), (1, 222)}, f"completed_pairs 应跳过被删目录（got {pairs}）"
     # 签名缓存口径：被删目录不入签名；其余两个都在。
     # 签名用 `str(relative_to)`，Windows 是反斜杠；断言侧归一成 `/`（缓存 key 本机自洽即可）。
-    names = {rel.replace("\\", "/") for rel, _mt in _dir_signature(traj)}
+    names = {rel.replace("\\", "/") for rel, _mt in dir_signature(traj)}
     assert names == {"w0/rl_s0_seed111", "w1/rl_s1_seed222"}, f"签名口径不符（got {names}）"
 
 
@@ -173,7 +173,7 @@ def test_scan_shards_still_filters_wver_and_completeness(tmp_path: Path) -> None
     half.mkdir(parents=True)  # 半个目录：没有 manifest.json
 
     assert completed_pairs(traj, WVER) == {(0, 111)}
-    # walk_shard_dirs 只管「目录名 + manifest 存在」，wver 过滤属于 _scan_shards 层：
+    # walk_shard_dirs 只管「目录名 + manifest 存在」，wver 过滤属于 scan_traj_shards 层：
     # 有 manifest 的两个（含 wver 不符的那个）都在，缺 manifest 的半个目录不在。
     assert {p.name for p in walk_shard_dirs(traj, with_manifest=True)} == {
         "rl_s0_seed111",
@@ -184,4 +184,4 @@ def test_scan_shards_still_filters_wver_and_completeness(tmp_path: Path) -> None
         "rl_s1_seed222",
         "rl_s2_seed333",
     }
-    assert _scan_shards(traj, WVER) == [((0, 111), traj / "w0" / "rl_s0_seed111")]
+    assert scan_traj_shards(traj, WVER) == [((0, 111), traj / "w0" / "rl_s0_seed111")]

@@ -26,9 +26,9 @@ if str(ROOT) not in sys.path:
 
 from worker.resume import (
     ResumedSpec,
-    _scan_shards,
     completed_pairs,
     resumed_manifests,
+    scan_traj_shards,
     settled_stage_totals,
 )
 
@@ -84,7 +84,7 @@ def test_scan_cache_key_includes_corpus_fp(tmp_path: Path) -> None:
     # 先问一个不匹配的语义身份（结果空），再问匹配的（必须能拿到真结果，不能被缓存冒充）
     assert completed_pairs(tmp_path, WVER, course_fp=NEW_BYTES, corpus_fp="e" * 64) == set()
     assert completed_pairs(tmp_path, WVER, course_fp=NEW_BYTES, corpus_fp=CORPUS) == {(3, 30)}
-    assert _scan_shards(tmp_path, WVER, course_fp=NEW_BYTES, corpus_fp=CORPUS) == [
+    assert scan_traj_shards(tmp_path, WVER, course_fp=NEW_BYTES, corpus_fp=CORPUS) == [
         ((3, 30), tmp_path / "rl_s3_seed30")
     ]
 
