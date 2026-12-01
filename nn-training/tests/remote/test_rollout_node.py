@@ -706,13 +706,13 @@ def test_422_and_cf_failure_stops_without_second_tailscale_post(
             "kind": "server",
         }
 
-    monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
-    monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_TAILSCALE)
     monkeypatch.setattr(rn, "NODE", ready_ports(
         open_tailscale=lambda *_a: ("http://100.64.0.5:8443", True),
+        probe_env=lambda: "test",
+        registry_url=lambda *_a: "http://hub:8787",
+        resolve_link=lambda *_a: rn.LINK_TAILSCALE,
         try_register=_fake_register,
     ))
-    monkeypatch.setattr(rn, "registry_url", lambda *_a: "http://hub:8787")
     monkeypatch.setattr(rn.time, "sleep", _interrupt)
     # 清场（`reclaim_node_id`）与注册地址无关：它会写共享 pidfile，跑完留下的记录会被
     # 下一次运行当成「上一个节点还活着」而白等（同 `test_register_uses_the_port_...`）。
@@ -765,14 +765,14 @@ def test_empty_url_multiple_ticks_never_posts_or_backs_off(
         if clock["sleeps"] >= 4:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
-    monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_CLOUDFLARED)
     monkeypatch.setattr(rn, "NODE", ready_ports(
+        probe_env=lambda: "test",
+        register=_register,
+        registry_url=lambda *_a: "http://hub:8787",
+        resolve_link=lambda *_a: rn.LINK_CLOUDFLARED,
         start_agent=lambda *_a: _Proc(None),
         try_register=_gate,
     ))
-    monkeypatch.setattr(rn, "registry_url", lambda *_a: "http://hub:8787")
-    monkeypatch.setattr(rn, "register", _register)
     monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
     monkeypatch.setattr(rn.time, "time", _time)
     monkeypatch.setattr(rn.time, "sleep", _sleep)
@@ -845,15 +845,15 @@ def test_dead_tunnel_process_rebuilds_and_reregisters(
         if clock["sleeps"] >= 2:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
-    monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_CLOUDFLARED)
     monkeypatch.setattr(rn, "NODE", ready_ports(
         cloudflared_url=_ensure,
+        probe_env=lambda: "test",
+        registry_url=lambda *_a: "http://hub:8787",
+        resolve_link=lambda *_a: rn.LINK_CLOUDFLARED,
         start_agent=lambda *_a: _Proc(None),
         try_register=_register,
+        unregister=lambda *_a, **_k: {"ok": True, "error": None},
     ))
-    monkeypatch.setattr(rn, "registry_url", lambda *_a: "http://hub:8787")
-    monkeypatch.setattr(rn, "unregister", lambda *_a, **_k: {"ok": True, "error": None})
     monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
     monkeypatch.setattr(rn.time, "time", _time)
     monkeypatch.setattr(rn.time, "sleep", _sleep)
@@ -1320,16 +1320,15 @@ def test_register_uses_the_port_the_relay_actually_used(
         unregs.append(str(hub_url))
         return {"ok": True, "error": ""}
 
-    monkeypatch.setattr(rn, "unregister", _unregister)
-
-    monkeypatch.setattr(rn, "probe_cloud_env", lambda: "test")
-    monkeypatch.setattr(rn, "resolve_link", lambda *_a: rn.LINK_RELAY)
     monkeypatch.setattr(rn, "RelayChannel", _Relay)
     monkeypatch.setattr(rn, "NODE", ready_ports(
+        probe_env=lambda: "test",
+        registry_url=lambda *_a: "https://hub.example.com",
+        resolve_link=lambda *_a: rn.LINK_RELAY,
         start_agent=lambda *_a: _Proc(None),
         try_register=_register,
+        unregister=_unregister,
     ))
-    monkeypatch.setattr(rn, "registry_url", lambda *_a: "https://hub.example.com")
     # 清场（`reclaim_node_id`）与注册地址无关：它会写共享 pidfile，跑完留下的记录会被
     # 下一次运行当成「上一个节点还活着」而白等 8s（本用例曾因此固定耗时 10.5s）。
     monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)

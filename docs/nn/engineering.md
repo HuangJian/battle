@@ -38,6 +38,31 @@
 >
 
 
+## §494 P0-8 第七十刀：链路/注册模块级函数收进 `NodePorts`（2026-12-01）
+
+第六十八刀把整张 `NODE` 面压成一次替换后，`test_rollout_node` 里剩下的写面还有一类：**直接打
+模块全局的纯函数/注册面**——`rn.probe_cloud_env`（4）、`rn.resolve_link`（4）、
+`rn.registry_url`（4）、`rn.register`（1）、`rn.unregister`（2）。它们本来就是 `run()` 起步阶段
+的每一步（环境判据 → 链路选择 → hub 地址 → 注册/注销），只是没进端口对象：
+
+- `NodePorts` 新增五项：`probe_env` / `resolve_link` / `registry_url` / `register` /
+  `unregister`，缺省实现就是原来那几个同名函数（`NODE = NodePorts(...)` 仍是对它们的唯一点名）；
+  四个调用点改为**调用时**读 `NODE.x`（`_try_register_once` 里的 `register`、`finally` 里的
+  `unregister`、`_run_plan` 的三步）。
+- 测试面：四个 `run()` 用例把这些行为写进已有的 `ready_ports(...)`（`probe_env` / `resolve_link` /
+  `registry_url` / `register` / `unregister` 关键字），15 条 monkeypatch 归零；`ready_ports`
+  的 READY **不**包含它们 —— 链路/地址/注册都是被测行为，必须由用例显式传入。
+- 一个真守卫改口径：`test_run_owns_unregister_on_exit` 的 AST 判据原来看 `Call.func.id`，现在收线
+  经公开端口 ⇒ 同时接受 `Attribute.attr`（判据“finally 调了 unregister + _terminate”不变）。
+- 两个间接调用方同步：`test_refactor_split_seams` 与 `test_remote_specs_batch_e` 改打
+  `rn.NODE`（前者两处合并成一次 `dataclasses.replace`），否则它们会静默打空。
+
+读数：G21 monkeypatch **2,092/266 → 2,076/266**（本文件 **64 → 49**）；私有赋值 **355/91**、
+私有 import **50/38** 不变。
+
+验证：本文件 + notebook 契约 + 批 E spec + 拆分接缝 **106 passed**，ruff / mypy 通过，完整
+Python 门禁见签入记录。
+
 ## §493 P0-8 第六十九刀：离线产物与调度夹具迁到公开 helper（2026-12-01）
 
 G21 私有 import 的两个最大簇一次收完（共 15 处 / 8 个文件）：
