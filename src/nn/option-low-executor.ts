@@ -55,6 +55,11 @@ export interface OptionLowExecutorOptions {
    * P4-G2 的归因臂：把「v6 契约本身」与「低层 head/采样」分开。
    */
   forceV6?: boolean
+  /**
+   * 诊断用（配合 forceV6）：hold=1 时返回 `dir=null` 且 `isHolding=false`
+   * （与 legacy 同观测量），只保留「非空移动拍」的 v6 开火门。
+   */
+  holdNull?: boolean
 }
 
 /** 每局诊断（零 RNG、零 World 写入）。 */
@@ -79,6 +84,7 @@ export class OptionLowExecutor implements InputLike {
   private encoder = new ObsEncoder()
   private alpha: number
   private forceV6: boolean
+  private holdNull: boolean
   private mixRng: RNG
   private mixSeed: number
   private ctx = new Float32Array(OPTION_LOW_CONTEXT_DIM)
@@ -94,6 +100,7 @@ export class OptionLowExecutor implements InputLike {
     this.world = world
     this.alpha = clamp01(opts.alpha ?? 0.5)
     this.forceV6 = opts.forceV6 === true
+    this.holdNull = opts.holdNull === true
     this.option = new HierOptionExecutor(world, {
       weightsText: opts.optionWeightsText,
       godParams: opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS },
@@ -212,6 +219,11 @@ export class OptionLowExecutor implements InputLike {
     const a = decodeLowAction(index)
     if (this.alpha === 0 && !this.forceV6) {
       this.moveDir = a.hold === 1 ? null : decodeMove4(a.move)
+      this.holding = false
+    } else if (this.holdNull && a.hold === 1) {
+      // 诊断：hold 拍与 legacy 同观测量（dir=null / holding=false），
+      // 只留非空移动拍的 v6 开火门。
+      this.moveDir = null
       this.holding = false
     } else {
       this.moveDir = decodeMove4(a.move)

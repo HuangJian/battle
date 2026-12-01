@@ -11879,3 +11879,11 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **机制假设**（未逐 shot 归因）：v6 的 `fire=2` 在「转身被 turn cooldown 拒绝」时跳过本拍开火，legacy 会朝旧朝向打出一发侧射；收益属于动作空间契约层，与 option/conditioning 无关。
 - **被否决**：① 继续用 legacy executor 当 G3 基线（会把 +6.6pp 契约优势记到 head 头上）；② 把 G2 的 +7.7pp 直接当机制证据；③ 在 G2 里同时换契约与 head 两个变量却不加对照臂。
 - **证明/复现**：`bun tools/sim/eval-option-low-gate.ts --alpha 0 --force-v6 1 --stages 2000-2034 --games-per-stage 20`；全文 → `docs/nn/experiments.md §183`；逐 tick 等价 → `tests/nn/option-low-executor.test.ts`。
+
+## §2026-12-01-p4c-v6-fire-gate-mechanism（v6 契约 +6.6pp 的机制定位：拒绝转向时跳过开火；hold/观测 ≈ 0）
+
+- **决定**：确认 P′-4c G2 的契约收益来自 **v6 开火门**（请求转向被 turn cooldown 拒绝时，本拍 `tryFire` 被跳过）；hold 语义 / `lastActionHold` 观测 / 低层 head 均不解释收益。G3 继续用 v6-contract 执行器作基线；legacy 输入（人类/GodAI）是否也改成「拒绝转向不开火」**不在本任务**，另开任务按 MANIFEST §13 三关评估。
+- **证据（classic35/hard/seeds 2000000001-20，700 局）**：legacy exec 341（48.71%）；v6 全契约 387（+6.57pp，p=0.0057）；**v6 hold-null 消融**（hold 拍改回 `dir=null`/`holding=false`，与 legacy 同观测量，只保留移动拍的 v6 开火门）**388（+6.71pp，p=0.0051）** ⇒ hold/观测 ≈ 0、剩余唯一差异 = 开火门。
+- **效率读数（700 局均值）**：shots 60.0 → 56.1（−6.5%）；shots/kill 3.96 → 3.54（−10.6%）；kills/千拍 3.56 → 3.88（+9%）；ticks 4257 → 4088（−4%）。机制解释：被拒转向那拍的一发会消耗开火冷却、身体却没转，推迟下一发有效射击。
+- **被否决**：① 把 G2 的 +7.7pp 当 head 证据；② 把 hold/turn-only 当主因（hold-null 已排除）；③ 直接改 legacy 输入规则（会影响人类/GodAI，属任务侧之外的新实验）。
+- **证明/复现**：`bun tools/sim/eval-option-low-gate.ts --alpha 0 --force-v6 1 --hold-null 1 --stages 2000-2034 --games-per-stage 20`；全文 → `docs/nn/experiments.md §183`。

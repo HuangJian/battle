@@ -28,6 +28,8 @@ export interface GateTask {
   alpha: number
   /** 诊断：低臂用 α=0 + 强制 v6 契约（归因 v6 vs head/采样）。 */
   forceV6: boolean
+  /** 诊断（配合 forceV6）：hold=1 走 legacy 观测量，只留移动拍的 v6 开火门。 */
+  holdNull: boolean
 }
 
 export interface ArmReadout {
@@ -38,7 +40,10 @@ export interface ArmReadout {
   enemyHits: number
   playerHits: number
   playerDamageTaken: number
+  playerShots: number
   score: number
+  /** option 线诊断（每槽承诺的 replan 窗口数；两臂策略层是否分叉）。 */
+  slotWindows: number[]
 }
 
 export interface GateRow {
@@ -91,13 +96,14 @@ function arm(
     2,
     4,
     'defense',
-    false,
+    true,
     '',
     'residual',
     0.5,
     policy === 'option-low' ? lowText : '',
     p.alpha,
     p.forceV6,
+    p.holdNull,
   )
   return {
     outcome: res.outcome,
@@ -107,7 +113,9 @@ function arm(
     enemyHits: res.enemyHits,
     playerHits: res.playerHits,
     playerDamageTaken: res.playerDamageTaken,
+    playerShots: res.playerShots,
     score: res.score,
+    slotWindows: res.optionTelemetry?.slotWindows ?? [],
   }
 }
 

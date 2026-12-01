@@ -85,6 +85,7 @@ async function main(): Promise<void> {
   const gamesPerStage = parseInt(arg('games-per-stage', '20'), 10)
   const seed0 = parseInt(arg('seed0', '2000000001'), 10)
   const forceV6 = arg('force-v6', '0') === '1'
+  const holdNull = arg('hold-null', '0') === '1'
   const workers = parseInt(arg('workers', String(defaultWorkerCount())), 10)
   const outDir = arg('out', `tmp/option-low-gate/a${alpha}`)
 
@@ -123,13 +124,14 @@ async function main(): Promise<void> {
         lowWeightsPath,
         alpha,
         forceV6,
+        holdNull,
       })
     }
   }
 
   console.log(
     `[gate] level=${levelPath} stages=${stageIds.length} games/stage=${gamesPerStage} ` +
-      `alpha=${alpha} forceV6=${forceV6} workers=${workers} maxTicks=${maxTicks}`,
+      `alpha=${alpha} forceV6=${forceV6} holdNull=${holdNull} workers=${workers} maxTicks=${maxTicks}`,
   )
   const pool = new WorkerPool<GateTask, GateRow>(
     new URL('./eval-option-low-gate-worker.ts', import.meta.url).href,
@@ -171,19 +173,38 @@ async function main(): Promise<void> {
   const winRateLow = lowWins / ok.length
   const deltaPp = (winRateLow - winRateExec) * 100
   const p = mcnemarExact(onlyExec, onlyLow)
-  const pass = forceV6
+  const pass = forceV6 || holdNull
     ? true // 归因臂：只报读数，不判门
     : alpha === 0
       ? mismatches.length === 0 && execWins === lowWins
       : deltaPp >= -3
+  const mean = (xs: number[]): number =>
+    xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : 0
+  const armMeans = (arm: 'exec' | 'low') => {
+    const rows2 = ok.map((r) => r[arm])
+    const slots = rows2[0]?.slotWindows.length ?? 0
+    const slotTotals = Array.from({ length: slots }, (_, i) =>
+      rows2.reduce((a, r) => a + (r.slotWindows[i] ?? 0), 0),
+    )
+    return {
+      shots: +mean(rows2.map((r) => r.playerShots)).toFixed(1),
+      damage: +mean(rows2.map((r) => r.playerDamageTaken)).toFixed(1),
+      kills: +mean(rows2.map((r) => r.kills)).toFixed(2),
+      ticks: +mean(rows2.map((r) => r.ticks)).toFixed(0),
+      slotWindows: slotTotals,
+    }
+  }
   const summary = {
     gate: forceV6
-      ? 'DIAG-v6-contract-control'
+      ? holdNull
+        ? 'DIAG-v6-hold-null'
+        : 'DIAG-v6-contract-control'
       : alpha === 0
         ? 'G1-zero-training-equivalence'
         : 'G2-frozen-head-mix-sanity',
     alpha,
     forceV6,
+    holdNull,
     level: levelPath,
     optionWeights: optionWeightsPath,
     lowWeights: lowWeightsPath,
@@ -206,6 +227,7 @@ async function main(): Promise<void> {
     strictMismatches: alpha === 0 && !forceV6 ? mismatches.length : null,
     mismatchSample: mismatches.slice(0, 5),
     pass,
+    means: { exec: armMeans('exec'), low: armMeans('low') },
     elapsedSec: +((Date.now() - started) / 1000).toFixed(1),
   }
   mkdirSync(outDir, { recursive: true })
@@ -220,6 +242,15 @@ async function main(): Promise<void> {
   if (alpha === 0 && !forceV6) {
     console.log(`[gate] strict mismatches=${mismatches.length}（outcome/ticks/kills/enemyHits）`)
   }
+  const m = summary.means
+  console.log(
+    `[gate] means: exec shots=${m.exec.shots} dmg=${m.exec.damage} k=${m.exec.kills} ` +
+      `t=${m.exec.ticks} slots=${JSON.stringify(m.exec.slotWindows)}`,
+  )
+  console.log(
+    `[gate]        low  shots=${m.low.shots} dmg=${m.low.damage} k=${m.low.kills} ` +
+      `t=${m.low.ticks} slots=${JSON.stringify(m.low.slotWindows)}`,
+  )
   console.log(`[gate] ${pass ? 'PASS' : 'FAIL'} · out=${outDir}`)
   if (!pass) process.exit(1)
 }

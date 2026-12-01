@@ -945,6 +945,8 @@ export function runEvalOne(
   optionLowAlpha = 0,
   /** P′-4c 诊断：α=0 也强制 v6 契约（G2 归因臂：契约 vs head/采样）。 */
   optionLowForceV6 = false,
+  /** P′-4c 诊断：hold=1 走 legacy 观测量（dir=null/holding=false），只留移动拍的 v6 开火门。 */
+  optionLowHoldNull = false,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1033,6 +1035,7 @@ export function runEvalOne(
       mixRng: new RNG((seed ^ 0x85ebca6b) >>> 0),
       targetMode,
       forceV6: optionLowForceV6,
+      holdNull: optionLowHoldNull,
     })
   } else if (isGoal) {
     exec = new GoalExecutor(world, {
