@@ -54,7 +54,8 @@ export interface ReplayMeta {
   /**
    * 语料线（缺省 = per-tick）。`intent` ⇒ **不产 `extra.npy`**：intent 的 shard 清单
    * （`INTENT_SHARD_FILES`）里没有它，多写一份会被 `validate_result` 按「清单外文件」拒收
-   * （plan/intent-replay-corpus.plan.md D4）。
+   * （plan/intent-replay-corpus.plan.md D4）。`option-low` ⇒ 标签清单换成 24 联合动作那套
+   * （产物仍是 obs/scalars/extra 三张）。
    */
   mode?: string
   stage: number
@@ -164,6 +165,28 @@ function detectIntentMode(shardDir: string, meta: ReplayMeta): boolean {
 }
 
 /**
+ * option-low 语料的自判（与 `common/shard._is_option_low_line` 同判据）：
+ * `replay_meta.mode === 'option-low'`、shard 目录里的 `a_low.npy`、或 manifest 的
+ * `collector == "OPTION-LOW-RL"` 任一命中。
+ *
+ * option-low 与 per-tick 的重建产物相同（obs/scalars/extra），差别只在**标签清单**：
+ * 动作是 `a_low`/`a_exec`/`mu_old`/`lp_head_old` + `option_ctx`/`metrics`，没有
+ * `a_move`/`a_fire`。判错会按 per-tick 口径报「缺 a_move.npy」。
+ */
+function detectOptionLowMode(shardDir: string, meta: ReplayMeta): boolean {
+  if (meta.mode === 'option-low') return true
+  if (existsSync(`${shardDir}/a_low.npy`)) return true
+  const manifestPath = `${shardDir}/manifest.json`
+  if (!existsSync(manifestPath)) return false
+  try {
+    const m = JSON.parse(readFileSync(manifestPath, 'utf8')) as { collector?: string }
+    return m.collector === 'OPTION-LOW-RL'
+  } catch {
+    return false
+  }
+}
+
+/**
  * 重建一个 shard 的 obs/scalars/extra 并做确定性校验。
  * 任一校验失败抛错（worker 侧据此把 shard 判为确定性失败，**不得**重试掩盖）。
  */
@@ -243,17 +266,40 @@ export function convertReplayShard(opts: ConvertOptions): ConvertResult {
     }
   }
   // ---- 标签行数必须与决策 tick 对齐（缺文件 = 确定性失败） ----
-  // 两条线的标签清单不同：per-tick 是 move/fire，intent 是 a_intent + dt（窗口时长）。
+  // 三条线的标签清单不同：per-tick 是 move/fire，intent 是 a_intent + dt（窗口时长），
+  // option-low 是 24 联合动作 + μ/上下文（`option_ctx` 回放不可恢复，必须当标签带）。
   const isIntent = detectIntentMode(shardDir, meta)
+  const isOptionLow = !isIntent && detectOptionLowMode(shardDir, meta)
   const labelFiles = isIntent
     ? ['a_intent.npy', 'done.npy', 'mask.npy', 'dt.npy']
-    : ['a_move.npy', 'a_fire.npy', 'done.npy', 'mask.npy']
+    : isOptionLow
+      ? [
+          'a_exec.npy',
+          'a_low.npy',
+          'mu_old.npy',
+          'lp_head_old.npy',
+          'option_ctx.npy',
+          'value.npy',
+          'done.npy',
+          'dt.npy',
+          'mask.npy',
+        ]
+      : ['a_move.npy', 'a_fire.npy', 'done.npy', 'mask.npy']
   for (const label of labelFiles) {
     const p = `${shardDir}/${label}`
     if (!existsSync(p)) throw new Error(`[replay-to-shard] missing ${label}`)
     const rows = npyRowCount(p)
     if (rows !== null && rows !== N) {
       throw new Error(`[replay-to-shard] ${label} rows ${rows} != nSamples ${String(N)}`)
+    }
+  }
+  if (isOptionLow) {
+    // 奖励由 Python 公式引擎按 [N+1, METRICS_DIM] 现算；行数错 = 语料语义失败。
+    const mp = `${shardDir}/metrics.npy`
+    if (!existsSync(mp)) throw new Error('[replay-to-shard] missing metrics.npy')
+    const rows = npyRowCount(mp)
+    if (rows !== null && rows !== N + 1) {
+      throw new Error(`[replay-to-shard] metrics.npy rows ${rows} != nSamples+1 ${String(N + 1)}`)
     }
   }
 

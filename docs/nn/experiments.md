@@ -7,6 +7,35 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §188 P′-4c option-low replay 语料：只传 replay 帧 + 标签，payload 19MB → 4–5MB（2026-12-01）
+
+**结论**：option-low 线接入 `corpus_fmt='replay'`。导出器只落 `replay.json`/`replay_meta.json` +
+10 张非 obs 标签；worker 侧复用 `tools/sim/replay-to-shard.ts` 从 replay 重建 obs/scalars/extra。
+同 `(stage, seed)` full vs replay 重建**逐字节相同**（identity 主判），传输体积 19MB → 4–5MB
+（用户实测 87KB/s：下载 ~4 分钟 → ~50–60 秒）。
+
+**契约**
+
+| 面 | 内容 |
+|---|---|
+| 导出器 | `--corpus-fmt replay`（另收 `--code-sha`）；`obsHash`/`tickHash` 校验与 per-tick 同规 |
+| replay_meta | `version=1`、`corpus_fmt='replay'`、`mode='option-low'`、`k=1`（每 tick 决策，不写 decisionTicksList）、`nSamples=ticks`、`obsHash` |
+| 标签 | `option_ctx / a_exec / a_low / mu_old / lp_head_old / value / metrics / done / dt / mask`；`option_ctx` 回放不可恢复，必须当标签 |
+| 清单 | `common.shard.option_low_replay_shard_files()` = 13 项去 obs/scalars/extra + replay 两成员；判据顺序 option-low+replay 先于纯 option-low |
+| 装载 | 转换器自判 `mode='option-low'` / `a_low.npy` / `collector='OPTION-LOW-RL'`；标签行数 + metrics `[N+1]` 校验 |
+| 闸门 | `worker/cmd.py` 与 per-tick/intent 同形：`not node_side` + `args.corpus_fmt=='replay'`；`course_modes` 解除禁令 |
+
+**纪律**：`scalars`/`extra` 保持 f32，**不得**加入 f16 白名单（f16 只用于 lp 类字段；replay/full
+精度不等价是 `shard.py` 的既有教训）。语料表示变化 = 新实验（§15.5）：新 `--out`/`--traj`，
+不得跨改动续跑；旧 full 语料与 replay 语料不得混包（`payload_slim` 按 `corpus_fmt` 拒混）。
+
+**测试**：`tests/sim/export-option-low-rollout-replay.test.ts`（文件集 + 自洽 + 逐字节 parity）、
+`nn-training/tests/worker/test_option_low_shard.py`（清单 + validate_result 接收面）。
+
+**决策** → DECISIONS §2026-12-01-p4c-option-low-replay-corpus。
+
+---
+
 ## §187 P′-4c G3 it1：低层头一次更新练崩（−41pp）→ 新实验 `hier-option-low-lr1e5`（2026-12-01）
 
 **结论**：`hier-option-low` it1 的 PPO 更新把策略练崩，判失败；换新课程 `hier-option-low-lr1e5`

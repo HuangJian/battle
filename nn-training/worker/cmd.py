@@ -86,6 +86,12 @@ def _option_low_cmd(spec: RolloutCmdSpec) -> list[str]:
     if str(getattr(args, "intent_target", "nearest") or "nearest") == "defense":
         cmd += ["--target-mode", "defense"]
     _append_stage_lineage(cmd, args, spec.stage)
+    # P2：option-low 的 replay 语料 —— 只产标签 + replay 两成员，obs/scalars/extra 由
+    # worker 的转换器重建。闸门与 per-tick/intent 同形（`not node_side` + args.corpus_fmt）：
+    # 同机腿语料不上路，replay 零收益而盘上会少 obs；判据的单一出处仍是
+    # `trainer/loop_round_steps._resolve_corpus_fmt`。
+    if not spec.node_side and str(getattr(args, "corpus_fmt", "full") or "full") == "replay":
+        cmd += ["--corpus-fmt", "replay", "--code-sha", spec.code_sha or local_code_sha()]
     return cmd
 
 

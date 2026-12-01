@@ -11945,3 +11945,20 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   旧课账本只增不改；G3 判据不变（700 局配对 vs v6-contract，LCB>0）。全文 →
   `docs/nn/experiments.md §187`。
 
+## §2026-12-01-p4c-option-low-replay-corpus（option-low 接入 replay 语料：传输只带 replay 帧 + 标签，obs/scalars/extra 由 worker 重建）
+
+- **决定**：`export-option-low-rollout.ts` 新增 `--corpus-fmt replay`：只落 10 张非 obs 标签
+  （`option_ctx` 必须当标签带——槽位由上层 IntentNet 决定，回放帧不可恢复）+ `replay.json`/
+  `replay_meta.json`；`replay-to-shard.ts` 增加 option-low 自判（`mode='option-low'` / `a_low.npy` /
+  `collector='OPTION-LOW-RL'`）并重建 obs/scalars/extra；`common.shard` 新增
+  `option_low_replay_shard_files()`；`course_modes` 解除 option-low 的 `corpus_fmt` 禁令。
+- **证据**：同一 (stage,seed) full vs replay 重建的 obs/scalars/extra + 10 张标签逐字节相同
+  （`tests/sim/export-option-low-rollout-replay.test.ts`）；压缩语料 19MB → 4–5MB，87KB/s 下
+  下载 ~4 分钟 → ~50–60 秒（replay 帧 + option_ctx 仅 ~2.6KB/shard）。
+- **纪律**：`scalars`/`extra` 保持 f32，**不得**加入 f16 白名单（replay/full 精度不等价是
+  `shard.py` 的既有教训）；语料表示变化 = 新实验（§15.5），新 `--out`/`--traj`，不得跨改动续跑。
+- **被否决**：① `option_ctx` 从 replay 重建（需重跑上层 IntentNet，跨版本不可复现）；② 保留 obs
+  并靠打包端 DROP（盘上仍占 19MB，本机采集 IO 不降）；③ option-low 单独造转换器（复用
+  `replay-to-shard.ts` 一条链，避免两份重建实现漂移）。
+- **全文** → `docs/nn/experiments.md §188`。
+

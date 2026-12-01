@@ -246,7 +246,6 @@ MODE_FORBIDDEN: dict[str, dict[str, str]] = {
         "decision_events": "option-low 每 tick 决策（无事件决策门）",
         "decision_k": "option-low 每 tick 决策（无 K 窗口）",
         "opening_connect": "option-low exporter 不做开场接管",
-        "corpus_fmt": "option-low 只产 full 语料（无 replay 变体）",
         "ppo_loader": "option-low 固定 eager 装载",
         "gates": "option-low 不跑跨课门",
         "breakers_off": "option-low 不跑常驻熔断器",

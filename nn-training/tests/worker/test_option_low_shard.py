@@ -98,6 +98,41 @@ def test_shard_files_for_option_low_collector() -> None:
     assert shard_mod.shard_files_for({"a_low.npy": 1}) == files
 
 
+def test_shard_files_for_option_low_replay() -> None:
+    """replay 变体：去 obs/scalars/extra + replay 两成员；`option_ctx` 仍是标签。"""
+    replay_files = shard_mod.option_low_replay_shard_files()
+    for name in ("obs.npy", "scalars.npy", "extra.npy"):
+        assert name not in replay_files
+    for name in ("option_ctx.npy", "a_low.npy", "metrics.npy", "replay.json", "replay_meta.json"):
+        assert name in replay_files
+    assert (
+        shard_mod.shard_files_for({"collector": "OPTION-LOW-RL", "corpus_fmt": "replay"})
+        == replay_files
+    )
+    assert shard_mod.shard_files_for({"a_low.npy": 1, "corpus_fmt": "replay"}) == replay_files
+    # full 臂逐字节不变（缺 corpus_fmt 键 = full）。
+    assert (
+        shard_mod.shard_files_for({"collector": "OPTION-LOW-RL", "corpus_fmt": "full"})
+        == shard_mod.OPTION_LOW_SHARD_FILES
+    )
+
+
+def test_validate_result_accepts_option_low_replay_file_set() -> None:
+    manifest = {
+        "collector": "OPTION-LOW-RL",
+        "corpus_fmt": "replay",
+        "wver": "w1",
+        "stage": 0,
+        "seed": 0,
+    }
+    files = {name: b"x" for name in shard_mod.option_low_replay_shard_files()}
+    assert shard_mod.validate_result(manifest, files, "w1", {(0, 0)}, set()) is None
+    missing = dict(files)
+    missing.pop("option_ctx.npy")
+    err = shard_mod.validate_result(manifest, missing, "w1", {(0, 0)}, set())
+    assert err is not None  # 缺清单成员 ⇒ 拒收（具体措辞不钉，避免文本形态断言）
+
+
 def test_validate_result_accepts_option_low_file_set() -> None:
     manifest = {"collector": "OPTION-LOW-RL", "wver": "w1", "stage": 0, "seed": 0}
     files = {name: b"x" for name in shard_mod.OPTION_LOW_SHARD_FILES}

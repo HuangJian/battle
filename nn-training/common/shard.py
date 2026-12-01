@@ -116,6 +116,18 @@ OPTION_LOW_SHARD_FILES = (
 #: option-low 线的 collector 标识（`_shard_files_for` 的清单判据）。
 OPTION_LOW_COLLECTOR = "OPTION-LOW-RL"
 
+
+def option_low_replay_shard_files() -> tuple[str, ...]:
+    """**option-low** + `corpus_fmt=replay` 的结果文件集（2026-12-01）。
+
+    = `OPTION_LOW_SHARD_FILES` 去掉 obs/scalars/extra（worker 的 `replay-to-shard` 从
+    replay 重建）+ replay 两成员。`option_ctx` **留在标签里**：option 槽由上层 IntentNet
+    决定，回放帧里不可恢复（压缩后 ~2.6 KB/shard，不构成传输负担）。
+    """
+    drop = {"obs.npy", "scalars.npy", "extra.npy"}
+    return tuple(f for f in OPTION_LOW_SHARD_FILES if f not in drop) + REPLAY_SHARD_EXTRA
+
+
 # BC 语料 shard 清单（export-godai-bc.ts 产物，BC 整合 2026-09-13；与
 # nn-training/data/npyio.py SHARD_FILES + OPTIONAL_FILES 同表——bc.py 装载口径）。
 # manifest.json 不在此表（write_shard 单独落）。
@@ -208,8 +220,9 @@ def _shard_files_for(manifest: dict) -> tuple:
     INTENT-RL）用 INTENT_SHARD_FILES；其余 per-tick SHARD_FILES。
 
     判据顺序（`plan/intent-replay-corpus.plan.md` D3）：`BC → intent+replay → intent →
-    replay → full`。**intent+replay 必须先于纯 intent** —— full 臂的 manifest 也带
-    `collector=INTENT-RL`，两者只能靠 `corpus_fmt` 区分（同 `_is_intent_line`）。
+    option-low+replay → option-low → replay → full`。**replay 变体必须先于纯 full 臂** ——
+    full 臂的 manifest 也带 `collector=INTENT-RL`/`OPTION-LOW-RL`，两者只能靠
+    `corpus_fmt` 区分（同 `_is_intent_line` / `_is_option_low_line`）。
     """
     if manifest.get("collector") == BC_COLLECTOR:
         return BC_SHARD_FILES
@@ -218,7 +231,9 @@ def _shard_files_for(manifest: dict) -> tuple:
         return intent_replay_shard_files(entity)
     if _is_intent_line(manifest):
         return INTENT_SHARD_FILES + (INTENT_ENTITY_SHARD_FILES if entity else ())
-    # P′-4c：option-low per-tick 线（无 replay 变体；先于通用 replay 判据）。
+    # P′-4c：option-low 线。replay 变体（去 obs/scalars/extra）先于纯 full 臂。
+    if _is_option_low_line(manifest) and _is_replay_fmt(manifest):
+        return option_low_replay_shard_files()
     if _is_option_low_line(manifest):
         return OPTION_LOW_SHARD_FILES
     # replay 语料（P2）：只少 obs/scalars/extra、多 replay 两成员。旧 manifest 无该键 = full。
