@@ -97,9 +97,12 @@
     "scheme": "toy",
   },
 
-  // 产物路径（新实验 ⇒ 新目录，禁与 pilot 续跑或相加）。
-  "out": "tmp/hier-option-low-g3/weights.json",
-  "traj": "tmp/hier-option-low-g3",
+  // 产物路径（2026-12-01 G3 开跑修正）：**必须** = `tmp/<课程名>`。
+  // hub 的课程发现只认 `<traj_root>/<目录名>` + `training-enabled.txt`：traj 指向
+  // `tmp/hier-option-low-g3` 时 trainer 把 job 发布到那里，hub 没有该目录的 store ⇒
+  // 每轮 status 404（job「丢失」）。新实验的隔离靠**新课程名**，不靠换 traj 路径。
+  "out": "tmp/hier-option-low/weights.json",
+  "traj": "tmp/hier-option-low",
   "backup_dir": "nn-training/weights/hier-option-low",
   "backup_prefix": "hier-option-low",
 }

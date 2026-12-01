@@ -7,11 +7,33 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §186 P′-4c G3 开跑现场四修：本机 rollout / 行宽字段名 / reward-only 语料 / traj 对齐（2026-12-01）
+
+**背景**：§185 把链路接通后，`hier-option-low` 实际开课连撞四道墙；全部修完 PPO 才真正开跑
+（本机 torch worker，`ppo_option_low`；Paddle 双生同签待节点上线）。
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 开课体检 `mode: Value error` | `RLConfig._mode_valid` 白名单漏 `option-low` | 白名单放行（`worker/config.py`） |
+| 70 局全部确定性 400 `targetMode=defense 只支持 kind=intent` | sampler-agent 没有 option-low 腿，且 `fetch_task` 一轮只能带**一层**权重 | `dispatch._ping_gate` 对 `option_low_rollout` **整轮纯本机**（`build_rollout_cmd` 已拼 `--option-weights`）；PPO 仍在 hub 队列 |
+| 发布时 70 shard 全被「行宽版本不符（缺字段）」剔除 | 导出器 manifest 写 `metricsVersion`，发布端/装载器都读 `metrics_version` | 改 snake_case（`export-option-low-rollout.ts` 两处） |
+| worker `[ppo_option_low] no option-low shards` | wire-diet 打包把 `metrics.npy` 换成 `reward.npy`；option-low 发现器仍硬要求 metrics | 发现改 `need_any=(metrics,reward)`；装载加无 metrics 字段表 + `reward_meta` 血缘校验（`option_low_shard.py`，`np_core._reward_from_npy` → 公开 `reward_from_npy`） |
+| job 发布成功但 `status 404`（60s 后判丢） | 课程 traj 写成 `tmp/hier-option-low-g3`；hub 只发现 `tmp/<课程名>` + 开课标记 | `traj/out` 对齐 `tmp/hier-option-low`（隔离靠新课程名，不靠换 traj） |
+
+**首轮读数（it1，本机采集 70 局 / 4 分钟）**：winRate 0.614–0.629（classic35/hard/defense，
+seeds 0-3 rotate），309–330k samples；`ppo_option_low` 4 epoch × 323 chunk（mb=1024）。
+奖励走 wire-diet `fmt=reward`（hub 按课程公式算、worker 校验血缘后直读）。
+
+**门禁**：`tests/trainer/test_rollout_dispatch_resilience.py` 增 option-low local-only 用例；
+`tests/worker/test_option_low_shard.py` 增 reward-only 装载用例；上述用例与本文件相关用例全绿。
+
+---
+
 ## §185 P′-4c G3 训练链接线：option-low 进远端 Paddle PPO（2026-12-01）
 
 **目标**：把 `mode=option-low` 从「P3 本机一次性 pilot」升级为常驻/远端训练链——控制台开课
 → `export-option-low-rollout.ts` 产 per-tick shard → hub 发布 PPO job → 远端 worker
-（torch 或 Paddle 双生）更新低层 head → 产物回到 `tmp/hier-option-low-g3/weights.json`。
+（torch 或 Paddle 双生）更新低层 head → 产物回到 `tmp/hier-option-low/weights.json`。
 
 **核心改动**
 

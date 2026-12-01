@@ -991,3 +991,31 @@ def test_fatal_auth_status_also_stops_round(tmp_path, monkeypatch, status) -> No
     with pytest.raises(SystemExit):
         h.run(fetch)
     assert calls["n"] == 2
+
+
+def test_option_low_routes_local_only(tmp_path, monkeypatch) -> None:
+    """P′-4c option-low：节点腿未接两层权重 ⇒ 整轮本机，向 pool 零派发。
+
+    该导出器要「上层冻结 IntentNet + 低层训练头」两份权重，而 `fetch_task` 一轮只能带
+    一层；`export-option-low-rollout.ts` 也不产 `--pack`。所以本 mode 的 rollout 只能走
+    本机腿（`build_rollout_cmd` 已拼 `--option-weights`）。PPO 不在此列：照旧发布到 hub
+    队列由 worker 认领。
+    """
+    h = _Harness(tmp_path, monkeypatch, games=2)
+    h.args.option_low_rollout = True
+    seen: dict = {}
+
+    def fake_local(bun, rl_path, traj_dir, pairs, args):
+        seen["pairs"] = list(pairs)
+        return {"games": len(pairs)}
+
+    monkeypatch.setattr(disp, "run_rollout", fake_local)
+
+    def fetch(*_a, **_kw):
+        raise AssertionError("option-low 轮不得向 pool 派发（节点腿只有一层权重）")
+
+    report = h.run(fetch)
+
+    assert seen["pairs"] == [(2000, 1), (2000, 2)], seen
+    assert report == {"games": 2}
+

@@ -261,8 +261,8 @@ class RLConfig(BaseModel):
     @field_validator("mode")
     @classmethod
     def _mode_valid(cls, v: str) -> str:
-        if v not in ("per-tick", "intent", "goal"):
-            raise ValueError("mode 非法（per-tick/intent/goal）")
+        if v not in ("per-tick", "intent", "goal", "option-low"):
+            raise ValueError("mode 非法（per-tick/intent/goal/option-low）")
         return v
 
     @field_validator("reward")

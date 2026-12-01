@@ -464,7 +464,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     else if (argv[i] === '--target-mode') {
       const v = argv[++i]
       if (v !== 'nearest' && v !== 'defense') {
-        console.error(`[export-option-low-rollout] --target-mode 非法（${v}；只认 nearest|defense）`)
+        console.error(
+          `[export-option-low-rollout] --target-mode 非法（${v}；只认 nearest|defense）`,
+        )
         process.exit(2)
       }
       targetMode = v
@@ -525,7 +527,9 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         optionFingerprint: OPTION_LOW_FINGERPRINT,
         // 奖励：Python 公式引擎按 metrics.npy 算（本文件不算 reward）。
         rewardVia: 'metrics.npy',
-        metricsVersion: METRICS_VERSION,
+        // 发布端行宽门与 Python 装载器都读 snake_case（与 export-rl-rollout 同规）；
+        // camelCase 会让每份 shard 被当「缺字段」剔掉（2026-12-01 G3 首轮现场）。
+        metrics_version: METRICS_VERSION,
         metricsDim: METRICS_DIM,
         metricsCadence: 'tick',
         maskApplied: false,
@@ -579,7 +583,7 @@ export function main(argv: string[] = process.argv.slice(2)): void {
     alpha,
     optionFingerprint: OPTION_LOW_FINGERPRINT,
     rewardVia: 'metrics.npy',
-    metricsVersion: METRICS_VERSION,
+    metrics_version: METRICS_VERSION,
     metricsDim: METRICS_DIM,
     metricsCadence: 'tick',
     difficulty,

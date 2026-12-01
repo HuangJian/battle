@@ -198,7 +198,7 @@
     "tests/trainer/test_precollect_ready.py": 17,
     "tests/trainer/test_replay_publish_wiring.py": 3,
     "tests/trainer/test_reuse_index.py": 6,
-    "tests/trainer/test_rollout_dispatch_resilience.py": 26,
+    "tests/trainer/test_rollout_dispatch_resilience.py": 27,
     "tests/trainer/test_serve_aborted_revival.py": 14,
     "tests/trainer/test_serve_bc.py": 18,
     "tests/trainer/test_serve_course_lock.py": 5,

@@ -28,8 +28,13 @@ import numpy.typing as npt
 from biz.reward_library import METRICS_DIM, METRICS_VERSION, RewardFn
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
-from common.shard import METRICS_NAME
-from worker.ppo.np_core import compute_gae, discover_shards, load_shard_fields
+from common.shard import METRICS_NAME, RL_REWARD_FILES
+from worker.ppo.np_core import (
+    compute_gae,
+    discover_shards,
+    load_shard_fields,
+    reward_from_npy,
+)
 
 #: 字段表：{key: (filename, dtype)}（与 TS writer 的 13 个文件一一对应）。
 OPTION_LOW_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
@@ -46,6 +51,13 @@ OPTION_LOW_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
     "done": ("done.npy", np.int64),
     "dt": ("dt.npy", np.int64),
     "mask": ("mask.npy", np.int64),
+}
+
+#: 只有 `reward.npy`（wire-diet 打包端已算好）时的字段表：与上表同一份**去掉 metrics**。
+#: 判据与 per-tick 同源（`worker/ppo/np_core._RL_SHARD_SPEC_REWARD`）：有 metrics 按公式算，
+#: 只有 reward 则校验 `reward_meta.json` 血缘后直读。
+OPTION_LOW_SHARD_SPEC_REWARD: dict[str, tuple[str, npt.DTypeLike]] = {
+    k: v for k, v in OPTION_LOW_SHARD_SPEC.items() if k != "metrics"
 }
 
 #: 非批次维形状门（挡住旧 schema / 错宽度静默混装）。
@@ -66,8 +78,10 @@ PACK_DIM = PACK_CTX + PACK_EXTRA + PACK_EXEC
 
 
 def discover_option_low_shards(root: str) -> list[str]:
-    """扫描 option-low shard 目录（obs + a_low + metrics 三者齐）。"""
-    return discover_shards(root, ("obs.npy", "a_low.npy", METRICS_NAME))
+    """扫描 option-low shard 目录（obs + a_low + metrics/reward 之一齐）。"""
+    return discover_shards(
+        root, ("obs.npy", "a_low.npy"), need_any=RL_REWARD_FILES
+    )
 
 
 def load_option_low_shard(dirpath: str) -> dict[str, npt.NDArray]:
@@ -102,7 +116,9 @@ def load_episode_from_shard(
     it: int = 1,
 ) -> dict | None:
     """单 shard → episode（字段名固定；`inject` 是本模块的打包槽）。"""
-    d = load_option_low_shard(dirpath)
+    has_metrics = os.path.exists(os.path.join(dirpath, METRICS_NAME))
+    spec = OPTION_LOW_SHARD_SPEC if has_metrics else OPTION_LOW_SHARD_SPEC_REWARD
+    d = load_shard_fields(dirpath, spec, OPTION_LOW_SHARD_SHAPES)
     n = int(d["obs"].shape[0])
     if n == 0:
         return None
@@ -113,14 +129,18 @@ def load_episode_from_shard(
             f"{dirpath}: metrics_version={mver} != {METRICS_VERSION}"
             "——导出器与训练侧不同源（禁止静默错读）"
         )
-    metrics = np.asarray(d["metrics"], dtype=np.float64)
-    if metrics.shape != (n + 1, METRICS_DIM):
-        raise ValueError(
-            f"{dirpath}: metrics 形状 {metrics.shape} != ({n + 1},{METRICS_DIM})"
-            "（每 tick 一行 + 终局行）"
-        )
     outcome = str(manifest.get("outcome") or "timeout")
-    reward = reward_fn(metrics, outcome, 0.0, it)
+    if has_metrics:
+        metrics = np.asarray(d.pop("metrics"), dtype=np.float64)
+        if metrics.shape != (n + 1, METRICS_DIM):
+            raise ValueError(
+                f"{dirpath}: metrics 形状 {metrics.shape} != ({n + 1},{METRICS_DIM})"
+                "（每 tick 一行 + 终局行）"
+            )
+        reward = reward_fn(metrics, outcome, 0.0, it)
+    else:
+        # wire-diet：打包端已按同一公式算好 reward（reward_meta 校验 it / 公式指纹）。
+        reward = reward_from_npy(dirpath, n)
     adv, ret = compute_gae(reward, d["value"], d["done"], gamma, lam, d["dt"])
     lp_low = np.log(np.maximum(np.asarray(d["mu_old"], np.float64), 1e-12)).astype(np.float32)
     return {

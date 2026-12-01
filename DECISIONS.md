@@ -11898,6 +11898,20 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 把 torch 装载逻辑复制进 Paddle 模块（两份漂移）；② 让 `common/option_low.py` 模块级 import numpy（L0 层契约；改为函数内延迟 import）；③ 用 per-tick 默认 runner 跑 option-low（动作空间 24 联合 ≠ 三头）。
 - **门禁**：nn-training `tests/worker` 1939 通过 / 3 POSIX skip；`tests/{remote,biz,common,trainer}` 4077 通过 / 1 skip；`bun run check` 绿；`remote/train_core.py` 回到 <1000 LOC。
 - **边界**：D14 暂回退 `course_fp`（导出器未写 `corpus_fp`）；G3 的 700 局判决需训练后另测。全文 → `docs/nn/experiments.md §185`。
+- **附记（2026-12-01 G3 开跑现场，全文 → `docs/nn/experiments.md §186`）**：
+  1) `RLConfig._mode_valid` 放行 `option-low`（开课体检此前报「mode 非法」）。
+  2) **rollout 整轮纯本机**：sampler-agent 没有 option-low 腿，`fetch_task` 一轮只能带一层权重，
+     且导出器不产 `--pack` ⇒ `trainer/dispatch._ping_gate` 对 `option_low_rollout` 直接走
+     `run_rollout`（`build_rollout_cmd` 已拼两层权重）。PPO 不受影响：仍发布到 hub 队列、
+     由 worker（torch/Paddle 双生）认领。节点腿接线留到需要云端采集时再做。
+  3) 导出器 manifest 的 `metricsVersion` → `metrics_version`（发布端行宽门与 Python 装载器
+     都读 snake_case；否则 70 个 shard 全被当「缺字段」剔除）。
+  4) option-low 装载支持 wire-diet 的 **reward.npy 形态**：发现器 `need_any=(metrics,reward)`，
+     无 metrics 时走 `reward_from_npy`（`reward_meta.json` 的 it / metrics_version /
+     formula_hash 血缘校验后直读）。`np_core._reward_from_npy` 相应公开为 `reward_from_npy`。
+  5) **`traj` 必须 = `tmp/<课程名>`**：hub 只发现 `<traj_root>/<目录名>` + 开课标记；课程写成
+     `tmp/hier-option-low-g3` 时 job 发布到 hub 没有 store 的目录 ⇒ 每轮 status 404（job「丢失」）。
+     新实验的隔离靠**新课程名**，不靠换 traj；`out` 同迁回课程目录（归档才带得上权重）。
 
 ## §2026-12-01-player-rejected-turn-no-fire（玩家「拒转不开火」落地：legacy 执行器 +6.71pp；敌人不变；旧 replay 语义新纪元）
 

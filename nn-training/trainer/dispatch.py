@@ -232,6 +232,16 @@ class RolloutDispatcher:
             )
             return run_rollout(bun, rl_path, traj_dir, pairs, args)
 
+        # ── P′-4c option-low：整轮纯本机（2026-12-01，G3 开跑）─────────────────────────
+        # 节点腿的 `fetch_task` 只能带**一层**权重（`kind=option-low`），而该导出器要
+        # 两层（上层冻结 IntentNet + 低层训练头），且 `export-option-low-rollout.ts` 不产
+        # `--pack`；sampler-agent 也还没有 option-low 分支。只在本机腿（`build_rollout_cmd`
+        # 已拼 `--option-weights`）跑才是两层同源 ⇒ 整轮零派发。PPO 不受影响：仍在 hub 队列，
+        # 由 worker（torch/Paddle 双生）认领。
+        if getattr(args, "option_low_rollout", False):
+            log("[dist] option-low: local-only round — 节点腿未接两层权重，本机直接采")
+            return run_rollout(bun, rl_path, traj_dir, pairs, args)
+
         if not nodes:
             log("[dist] no eligible node — falling back to local-only rollout")
             return run_rollout(bun, rl_path, traj_dir, pairs, args)

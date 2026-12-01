@@ -144,7 +144,7 @@ BC_COLLECTOR = "BC-GOD"
 # `plan/rl-training-config.md` §4.2：per-tick shard 的 reward 原由 TS 落盘改成读取端按公式算
 # （TS 只落 `metrics.npy`，[N+1,76] f8：N 个决策快照 + 1 个终局快照）。**若只有** `reward.npy`
 # （打包端已算好，wire-diet §3 P1）⇒ 读端走无 metrics 的字段表 + 血缘校验，见
-# `worker.ppo.np_core.load_shard` / `_reward_from_npy`。
+# `worker.ppo.np_core.load_shard` / `reward_from_npy`。
 METRICS_NAME = "metrics.npy"
 #: 打包端算好的奖励（f32，形状 (N,)，dtype 与读取端 `astype(f32, copy=False)` 对齐）。
 REWARD_NAME = "reward.npy"
