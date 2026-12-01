@@ -3,7 +3,7 @@
 覆盖 §6.1 的纯逻辑项（**不 import torch**——本文件钉的都是 worker 里免 torch 的那几层）：
 
   1. `pack_opt_tar` 成员恰好 `{"opt.pt"}`（`model.pt` 从此不进 tar）；
-  2. `_resolve_weights` 的源优先级（W0 payload / W1 cache / W2 preloaded / W3 download）
+  2. `resolve_init_weights` 的源优先级（W0 payload / W1 cache / W2 preloaded / W3 download）
      与「W0 优先但照校 sha」；
   3. 四源皆尽 ⇒ 返回 none（**由调用方决定** W4 还是响亮拒绝；用源码锚点钉住 `run_job`
      那两处 `ProtocolError` 带源清单的口径）；
@@ -16,10 +16,10 @@
      臂不许索取 `init`（否则永久 428）。
 
 ★ 2026-09-25（并入 origin 后对齐本地拆分）：这些实现已不在 `remote/worker.py` 一家：
-`pack_opt_tar` / `unpack_opt_tar` 住 `remote/job_fs.py`，`_resolve_weights` /
+`pack_opt_tar` / `unpack_opt_tar` 住 `remote/job_fs.py`，`resolve_init_weights` /
 `_cache_produced_weights` 住 `remote/download.py`，产物段（`_cache_produced_weights` 的
 调用点）与 W4 restore 分流住 `remote/train_core.py`。三条测试约定因此跟搬：
-  · **测试读的实现名**：仍可经 `worker.*` 的显式转发读（那正是门面承诺）；
+  · **测试读的实现名**：直读 `remote.download.resolve_init_weights`（实现所有者；不经 worker 转发）；
   · **patch 面**：`resolve_blob` 调 `download_blob` 是**组内互调** ⇒ 探针必须写在
     `remote.download` 上（patch `remote.worker` 是静默空操作，见 `tests/remote/test_download_split.py`）；
   · **源码锚点**：一条口径跨两个模块的（产物段 + restore 分流）就把两份源码拼起来读。
@@ -65,8 +65,8 @@ def _sha(raw: bytes) -> str:
 
 
 def _resolve(job_dir: Path, fp: str, *, blob_root: Path | None = None, preloaded=None):
-    """`_resolve_weights` 的测试包装（缺省 blob_root = job_dir 的兄弟目录）。"""
-    return worker_mod._resolve_weights(
+    """`resolve_init_weights` 的测试包装（缺省 blob_root = job_dir 的兄弟目录）。"""
+    return download_mod.resolve_init_weights(
         WeightsAsk(job_dir=job_dir,
         init_weights_fp=fp,
         blob_root=blob_root if blob_root is not None else job_dir.parent / "blob_cache",
@@ -129,7 +129,7 @@ def test_unpack_opt_only_tar_roundtrip(tmp_path: Path) -> None:
 # ------------------------------------------------------------------ 2) 源优先级
 
 
-def test_resolve_weights_payload_and_sha_check(tmp_path: Path) -> None:
+def test_resolve_init_weights_payload_and_sha_check(tmp_path: Path) -> None:
     """W0：payload 里那份（随包能离线跑）—— 命中即用，且**照样校 sha**（评审 F4）。"""
     raw = b'{"format":"nn-weights-json","params":{"w":1}}'
     jd = _job(tmp_path, "job")
@@ -139,7 +139,7 @@ def test_resolve_weights_payload_and_sha_check(tmp_path: Path) -> None:
     assert path.read_bytes() == raw
 
 
-def test_resolve_weights_bad_payload_is_invalidated_then_blob(tmp_path: Path) -> None:
+def test_resolve_init_weights_bad_payload_is_invalidated_then_blob(tmp_path: Path) -> None:
     """payload 里那份 sha 不符 ⇒ 作废 + 回源 blob（**绝不**用坏字节，也**绝不**静默）。"""
     good = b'{"format":"nn-weights-json","params":{"good":1}}'
     jd = _job(tmp_path, "job")
@@ -152,7 +152,7 @@ def test_resolve_weights_bad_payload_is_invalidated_then_blob(tmp_path: Path) ->
     assert (jd / "init_weights.json").read_bytes() == good
 
 
-def test_resolve_weights_source_priority(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_init_weights_source_priority(tmp_path: Path, monkeypatch) -> None:
     """W1/W2/W3 各命中一次；W0 与 W1 同时可得时取 W0（§3.2）。"""
     raw = b'{"format":"nn-weights-json","params":{"w":2}}'
     fp = _sha(raw)
@@ -200,7 +200,7 @@ def test_resolve_weights_source_priority(tmp_path: Path, monkeypatch) -> None:
 # ------------------------------------------------------------------ 3) 失败分类
 
 
-def test_resolve_weights_transient_is_retryable(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_init_weights_transient_is_retryable(tmp_path: Path, monkeypatch) -> None:
     """瞬时失败（下回来 sha 不符 / 网络）⇒ `RetryableError`。
 
     报成确定性失败 = `report_job_failure` 停掉一条腿（§3.2 的失败分类红线）。
@@ -211,7 +211,7 @@ def test_resolve_weights_transient_is_retryable(tmp_path: Path, monkeypatch) -> 
         _resolve(_job(tmp_path, "job"), "a" * 64)
 
 
-def test_resolve_weights_legacy_tar_without_init_blob(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_init_weights_legacy_tar_without_init_blob(tmp_path: Path, monkeypatch) -> None:
     """旧形状 tar + 无 `init` blob（旧 hub）⇒ W1–W3 全 miss 但**不报错**，交 W4 兜底。
 
     旧 hub 对 `?name=init` 回 400（未知名）⇒ `resolve_blob` 抛 ProtocolError；
@@ -265,7 +265,7 @@ def test_run_job_refusal_and_order_anchors() -> None:
 # ------------------------------------------------------------------ 4) 哨兵 sha
 
 
-def test_resolve_weights_sentinel_sha_skips_blobs(tmp_path: Path, monkeypatch) -> None:
+def test_resolve_init_weights_sentinel_sha_skips_blobs(tmp_path: Path, monkeypatch) -> None:
     """`init_weights_fp ∈ {"", "bc"}`（BC job / 全新 run 首轮）⇒ **零网络请求**、返回 none。
 
     不这么做的话 BC 会打一个必然 404 的 `?name=init`，被判成「确定性缺失」⇒ 停腿（评审 F2）。

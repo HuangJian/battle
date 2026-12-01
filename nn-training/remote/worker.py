@@ -143,9 +143,6 @@ from remote.download import (
     _progress_logger as _progress_logger,
 )
 from remote.download import (
-    _resolve_weights as _resolve_weights,
-)
-from remote.download import (
     download_blob as download_blob,
 )
 from remote.download import (

@@ -397,7 +397,6 @@
     "tests/hub/test_worker_prefetch.py": 1,
     "tests/remote/test_body_transfer_guard.py": 1,
     "tests/remote/test_corpus_capability.py": 2,
-    "tests/remote/test_course_cache.py": 3,
     "tests/remote/test_deliver_outbox.py": 1,
     "tests/remote/test_greedy_offline_wiring.py": 2,
     "tests/remote/test_hub_push_dispatch.py": 2,

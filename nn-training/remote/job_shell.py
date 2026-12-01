@@ -55,8 +55,8 @@ from remote.download import (
     WeightsAsk,
     _ensure_code,
     _ensure_payload,
-    _resolve_weights,
     ensure_ts_code,
+    resolve_init_weights,
 )
 from remote.job_fs import _persist_result
 from remote.job_spec import BcJobSpec
@@ -75,14 +75,14 @@ class PayloadLanding(Protocol):
 class MaterialPorts:
     ensure_payload: PayloadLanding
     ensure_code: Callable[[CodeAsk], CodeLanded]
-    resolve_weights: Callable[[WeightsAsk], tuple[Path | None, str, int]]
+    resolve_init_weights: Callable[[WeightsAsk], tuple[Path | None, str, int]]
     persist_result: Callable[[Path, str, dict], None]
 
 
 MATERIALS = MaterialPorts(
     _ensure_payload,
     _ensure_code,
-    _resolve_weights,
+    resolve_init_weights,
     _persist_result,
 )
 
@@ -290,7 +290,7 @@ def resolve_job_weights(st: JobState) -> None:
     blob_hits = 0
     blob_miss_bytes = 0
     t_blob = time.time()
-    init_w, weights_src, weights_wire_bytes = MATERIALS.resolve_weights(
+    init_w, weights_src, weights_wire_bytes = MATERIALS.resolve_init_weights(
         WeightsAsk(job_dir=st.job_dir,
         init_weights_fp=str(manifest["init_weights_fp"]),
         # R0（M0）：本机 f32 副本的身份命中面（旧 hub 无 `opt_from` ⇒ 空串 ⇒ 不试）

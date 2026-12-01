@@ -104,8 +104,8 @@ def _forbid_download(monkeypatch: pytest.MonkeyPatch, called: list[str]) -> None
 
 
 def _resolve(job_dir: Path, fp: str, *, blob_root: Path, preloaded=None):
-    """`_resolve_weights` 的测试包装（与 `test_opt_blob_shape._resolve` 同口径）。"""
-    return download_mod._resolve_weights(
+    """`resolve_init_weights` 的测试包装（与 `test_opt_blob_shape._resolve` 同口径）。"""
+    return download_mod.resolve_init_weights(
         WeightsAsk(job_dir=job_dir,
         init_weights_fp=fp,
         blob_root=blob_root,

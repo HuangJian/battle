@@ -721,7 +721,7 @@ def is_content_sha(s: str) -> bool:
     ⇒ `"bc"`）。拿它去查节点缓存 / 发 `GET ?name=init` 必然落空，会被归成「确定性
     缺失」⇒ `ProtocolError` ⇒ 停腿 / 永久 428（plan/opt-blob-diet.plan.md §3.2，评审 F2）。
 
-    单一实现：worker（`_resolve_weights`）、push 腿（`push_client`）、节点服务端
+    单一实现：download（`resolve_init_weights`）、push 腿（`push_client`）、节点服务端
     （`worker_server._submit`）三处共用，避免各写一份形状判据。
     """
     return len(s) == 64 and all(c in "0123456789abcdef" for c in s)

@@ -33,6 +33,25 @@
 
 ---
 
+## §483 P0-8 第六十三刀：初始权重解析与上一轮身份查询公开化（2026-12-01）
+
+`test_course_cache` 与权重解析用例还在从实现模块私有 import `_previous_job_id` /
+`_resolve_weights`。本刀按实现所有者公开为 `previous_job_id` / `resolve_init_weights`：
+
+- `remote.download.resolve_init_weights` 同步改名 `__all__`、`WeightsAsk` 说明与内部锚点；
+  `MaterialPorts.resolve_init_weights` 与作业壳调用点、worker 转发面同步。名字刻意收窄为
+  “init”，避免与 `worker.eval_replays_once` / `worker.scripts.measure_checkpoint_rss` 既有的
+  `resolve_weights` 撞成第三份同名。
+- `remote.hub_client.previous_job_id` 与 `hub_publish` 的调用/说明同步；身份扫描与 `opt_from`
+  判据逐字未动。
+- 测试直连 `remote.download` / `remote.hub_client`，不再经 `remote.worker` 转发；worker 上
+  无人消费的 `resolve_init_weights` 转发删除。G21 基线移除 `test_course_cache` 的 3 条私有
+  import，私有 import **158/103 → 155/102**；monkeypatch **2,126/264** 与私有赋值
+  **407/92** 不变。
+
+聚焦回归 **75 passed**，G21/G19 **10 passed**，Ruff/mypy 通过；完整 Python 门禁
+**7346 passed / 5 skipped**（60s）。
+
 ## §482 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
 
 `tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `biz.course._ROTATE_EPOCH_TAG`

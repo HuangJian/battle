@@ -295,7 +295,7 @@ def _drive_ppo_to_core(
                 code_cache_dir=tmp_path / "cc",
                 blob_root=tmp_path / "blob",
             ),
-            resolve_weights=lambda _spec: (None, "payload", 0),
+            resolve_init_weights=lambda _spec: (None, "payload", 0),
             persist_result=_persist,
         ),
     )

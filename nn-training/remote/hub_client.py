@@ -315,7 +315,7 @@ def iter_shard_dirs(spec: ShardScanSpec) -> list[Path]:
     return dirs
 
 
-def _previous_job_id(job_root: Path, run_id: str, course_fp: str, it: int) -> str:
+def previous_job_id(job_root: Path, run_id: str, course_fp: str, it: int) -> str:
     """同一 run/课程的**上一轮** job_id（R0 的 `opt_from` 来源）；扫不到 ⇒ 空串。
 
     扫 `job_root/*/manifest.json`：job 目录按 job_id 命名、`prune_job_dirs` 默认 keep=2 ⇒

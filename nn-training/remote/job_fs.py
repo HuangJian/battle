@@ -224,7 +224,7 @@ def pack_opt_tar(src_dir: Path) -> bytes:
     `model.pt` 从此不进 tar —— 它与同一个 POST 里的 `result.weights_json` 是**同一份权重**，
     只是传了两遍（实测 268,996 B/轮 = 上行的 35.4%）。权重改走内容寻址的 `init` blob
     （sha = `manifest.init_weights_fp`），模型恢复读 worker 自己解析出来的
-    `job_dir/init_weights.json`（见 `_resolve_weights`）。
+    `job_dir/init_weights.json`（见 `resolve_init_weights`）。
 
     Adam 动量（`opt.pt`）是本 tar 的**唯一**成员：它是跨轮续跑真正需要的、**每轮必变**的
     状态。红线（minimize-payload §1.3-1）：不得量化/降质/裁剪。
