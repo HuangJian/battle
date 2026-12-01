@@ -7,6 +7,50 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §182 P′-4c P3：option-low 常驻训练未接线，**一次性腿 pilot 跑通**（2 局 / 1600 样本；kl≈0 证明 μ_old 同源）（2026-12-01）
+
+**范围**：P′-4c（option-conditioned 低层 head）的 **P3 pilot**。交付的是训练机器，不是机制判决：
+
+- 后端 `worker/ppo/option_low.py`：24 联合动作的 PPO，行为分布
+  `μ=(1−α)·one-hot(a_exec)+α·π_head`；`run_ppo` 的 `LossTerms.forward` 直接返回 log μ，
+  ratio/entropy/KL 全部落在 μ 上。奖励与 per-tick 同规（shard 只落 `metrics.npy`，
+  课程公式 `RewardFn` 现算 Φ 后差分），本模块不重写奖励。
+- 课程 `curricula/hier-option-low.jsonc`（mode=`option-low`，`enabled=False`）+ 一次性腿
+  `trainer/run_option_low_pilot.py`（采集 → 装载 → GAE → PPO → 报告/权重）。
+  `run_rl.py` 对 mode=option-low **响亮拒启**（远端 PPO/eval 未接线）。
+- 奖励 = **g9-def 核心 10 项子集**（kill/hit/pickup/win/wallKeep/basePressure/damage/death/
+  stuck/explore，系数逐字照抄）。P2 采集器没有 aim/威胁几何族，故不引 g9-def 全式；
+  ⚠ 因此本 pilot 的胜率/行为读数**不可**与 per-tick 队列横比，只用于机器验收。
+
+**pilot 读数**（classic35 / hard / defense / 2 关 × 800 tick；mb=256；epochs=2；lr=1e-4；α=0.5）：
+
+| 项 | 值 |
+|---|---:|
+| 样本 / 局数 | 1600 / 2（均 timeout） |
+| 奖励均值 / 样本 | −0.0530 |
+| μ_old 均值 / a_low=a_exec | 0.9865 / **0.9912** |
+| epoch1 KL / epoch2 KL | **0.0000** / 0.0001 |
+| entropy（μ） | 0.0494 |
+| policy / value | +0.0138 / 1.131 |
+| gnorm（裁剪前） | 14.57（`clip_grad_norm_` 上限 1.0） |
+| low_head 范数 | 0 → **0.0720** |
+
+**判读**：
+- **epoch1 KL≈0 是机器验收的核心读数**：行为数据由同一份零 head 权重采样，训练侧用
+  `a_exec + α` 重算的 μ_new 与落盘 μ_old 逐样本同源 ⇒ 混合物 logp/ratio 没有 train/serve
+  漂移（P′-4b 的失败点正是这条对不上）。
+- 2 epoch 后 KL 仍 4.3e-5、head 范数 0.072 ⇒ 策略在动但极小；α=0.5 + 零 correction 的
+  非执行器探索质量只有 ~0.9%，1600 样本远不足以学出行为差异。**本读数不支持任何
+  「机制有效/无效」结论**。
+- gnorm 14.6 ≫ 1.0：value 头（ret 已归一，初损≈1）贡献主导；后续若长期如此，先查
+  value 学习率/裁剪，而不是加机制。
+
+**下一步（P4 门）**：G1 零训练等价（α=0 700 局 vs hier-option）→ G2 混合 sanity
+（冻结 head α=0.5 不低于执行器−3pp）→ 足够样本的 PPO 训练 → G3 700 局配对。远端 Paddle
+双生与 eval_m1 接线在此之前不做。
+
+---
+
 ## §181 P′-5 entity vs `5ctl` it600：700 局配对 **385 vs 384（+0.14pp, p=1）**；两臂均比 def +6.3pp（2026-12-01）
 
 **口径**：两课都到 it600 并停课（`offline_result ... complete, end_it_reached`）。前半段 live

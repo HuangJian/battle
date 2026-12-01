@@ -1,0 +1,92 @@
+// 课程 hier-option-low — P′-4c P3 pilot（2026-12-01）
+// ═══════════════════════════════════════════════════════════════════════════
+// 问题：P′-4b 的「全局 per-tick 策略 vs 执行器」动作级混合失败（三臂门未过）。
+// P′-4c 改为 **option-conditioned 低层 head**：每 tick 看 16 维 context（option one-hot +
+// age/120 + a_exec 因素），输出 24 联合 correction logits；行为分布
+//   μ = (1−α)·one-hot(a_exec) + α·π_head,  π_head = softmax(logits + log prior)
+// 首版 α=0.5 固定。低层 head 零初始化 ⇒ it0 行为 = 执行器（G1）。
+//
+// 本课当前是**一次性腿**（P3 pilot）：入口
+//   bun dashboard/src/launch/cli.ts --script trainer/run_option_low_pilot.py -- ...
+// `run_rl.py` 会响亮拒绝 mode=option-low（常驻训练/远端 PPO/eval 尚未接线，见
+// plan/option-conditioned-low-head.plan.md §5/§8）。pilot 真正读取的键：
+//   bc / lr / epochs / mb / gamma / lam / normalize_ret / traj / out /
+//   backup_dir / backup_prefix / intent_target / reward
+// 其余键（seed_rotate / iters / max_hours / level）是本课作为实验记录的预算面。
+//
+// ── 奖励：g9-def 的**核心项子集**（不是新奖励形状）────────────────────────
+// P′-4c 的 shard 是 per-tick 口径（metrics.npy [N+1,93]，奖励由 Python 公式引擎算）。
+// P2 采集器没有实现 aim/威胁几何族（aimHits/aimBricks/threatTicks/thCost* 等保持 0），
+// 所以这里只保留 g9-def 中**只吃核心计数器**的 10 项（系数逐字照抄 g9-def）：
+//   kill / hit / pickup / win / wallKeep / basePressure / damage / death / stuck / explore。
+// ⚠ pilot 只验收「PPO 机器能跑、KL/entropy/gnorm 正常」，**不得**用本公式的胜率读数
+//   去判断 P′-4c 机制（奖励面比 g9-def 窄，行为读数不可与 per-tick 队列横比）。
+{
+  "version": 5,
+  "name": "hier-option-low",
+  "mode": "option-low",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // pilot 采样面（上层 option 策略冻结；低层 head 从这里开始学）。
+  "seed_rotate": 2,
+
+  // 起点：per-tick StudentNet 的 warmstart（low_head 零初始化 / value 列拷贝）。
+  // 由 run_option_low_pilot.py 在缺失时自动从 tmp/p4a-pertick-weights/weights.json 生成。
+  "bc": "tmp/option-low-warm/weights.json",
+
+  "iters": 1,
+  "max_hours": 1.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+
+  "reward": {
+    "formula": [
+      "wKill*kills",
+      "+ wHit*enemyHits",
+      "+ wPickup*min(powerUpsCollected, pickupCap)",
+      "+ wWin*where(clearTick>=0, 1, 0)",
+      "+ wWallKeep*baseWallIntact",
+      "- wPressInt*min(pressExcessCap, max(0, basePressureSum - pressFree*basePressureSamples))",
+      "- wDmg*playerDamageTaken",
+      "- wDeath*playerDeaths",
+      "- wStuck*min(max(0, stuckTicks - stuckFree), stuckCap)",
+      "+ wExplore*min(exploreCap, cellsVisited)",
+    ],
+    "params": {
+      "wKill": 15.0,
+      "wHit": 2.5,
+      "wPickup": 4.0,
+      "pickupCap": 6.0,
+      "wWin": 80.0,
+      "wWallKeep": 26.0,
+      "wPressInt": 1.2,
+      "pressFree": 0.1,
+      "pressExcessCap": 180.0,
+      "wDmg": 0.12,
+      "wDeath": 24.0,
+      "wStuck": 0.08,
+      "stuckFree": 200.0,
+      "stuckCap": 900.0,
+      "wExplore": 0.05,
+      "exploreCap": 220.0,
+    },
+    "terminal": {
+      "timeout": -60.0,
+      "lives_exhausted": -45.0,
+      "base_destroyed": -35.0,
+      "stage_clear": 0.0,
+    },
+    "scheme": "toy",
+  },
+
+  // 产物路径（新实验 ⇒ 新目录，禁与 per-tick / hier-option 续跑或相加）。
+  "out": "tmp/hier-option-low/pilot-weights.json",
+  "traj": "tmp/hier-option-low",
+  "backup_dir": "nn-training/weights/hier-option-low",
+  "backup_prefix": "hier-option-low",
+}

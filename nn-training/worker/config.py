@@ -347,6 +347,12 @@ def validate_args(args) -> None:
     #      intent 步 semi-MDP）；goal 仍无远端实现 ⇒ **入口冻结、响亮拒启**
     #      （实现保留，不静默报废能力）。盘上实测 0 门课程在用 goal。
     _mode = getattr(args, "mode", "per-tick")
+    if _mode == "option-low":
+        raise SystemExit(
+            "[run_rl] mode=option-low 尚未接入常驻训练（P3 pilot 走一次性腿："
+            "bun dashboard/src/launch/cli.ts --script trainer/run_option_low_pilot.py；"
+            "见 plan/option-conditioned-low-head.plan.md §5）"
+        )
     if _mode not in ("per-tick", "intent"):
         raise SystemExit(
             f"[run_rl] mode={_mode!r} 无远端 PPO 实现（worker 训练核只有 per-tick / intent）"
