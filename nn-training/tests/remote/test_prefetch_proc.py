@@ -51,31 +51,31 @@ JID2 = "b2" * 8
 
 class _Writer:
     def __init__(self, child: _FakePayloadChild) -> None:
-        self._child = child
+        self.child = child
 
     def write(self, s: str) -> int:
-        self._child._inbox.put(s)
+        self.child.inbox.put(s)
         return len(s)
 
     def flush(self) -> None:
         pass
 
     def close(self) -> None:
-        self._child._inbox.put(None)
+        self.child.inbox.put(None)
 
 
 class _Reader:
     """行队列的只读面（`for line in stream`）。空串 = EOF。"""
 
     def __init__(self) -> None:
-        self._q: queue.Queue[str] = queue.Queue()
+        self.q: queue.Queue[str] = queue.Queue()
 
     def put(self, s: str) -> None:
-        self._q.put(s)
+        self.q.put(s)
 
     def __iter__(self):
         while True:
-            line = self._q.get()
+            line = self.q.get()
             if line == "":
                 return
             yield line
@@ -104,23 +104,23 @@ class _FakePayloadChild:
         self.stdin = _Writer(self)
         self.stdout = _Reader()
         self.commands: list[dict[str, Any]] = []
-        self._inbox: queue.Queue[str | None] = queue.Queue()
-        self._take = take or (lambda _jid: None)
-        self._crash_after = crash_after
-        self._silent = set(silent)
-        self._boot = boot
-        self._rc: int | None = None
-        self._thread = threading.Thread(target=self._run, name=f"fake-payload-{pid}", daemon=True)
-        self._thread.start()
+        self.inbox: queue.Queue[str | None] = queue.Queue()
+        self.take = take or (lambda _jid: None)
+        self.crash_after = crash_after
+        self.silent = set(silent)
+        self.boot = boot
+        self.rc: int | None = None
+        self.thread = threading.Thread(target=self._run, name=f"fake-payload-{pid}", daemon=True)
+        self.thread.start()
 
     def _run(self) -> None:
-        if not self._boot:
-            self._rc = 1
+        if not self.boot:
+            self.rc = 1
             self.stdout.put("")
             return
         self.stdout.put("[payload] boot ok 424243\n")
         while True:
-            item = self._inbox.get()
+            item = self.inbox.get()
             if item is None:
                 break
             cmd = json.loads(item)
@@ -128,21 +128,21 @@ class _FakePayloadChild:
             op = str(cmd.get("op") or "")
             rid = cmd.get("id")
             if op == "shutdown":
-                self._rc = 0
+                self.rc = 0
                 self.stdout.put(PREFETCH_LINE_PREFIX + json.dumps({"id": rid, "ok": True}) + "\n")
                 break
-            if op in self._silent:
+            if op in self.silent:
                 continue
             # **带 id 的命令才应答**（`id` = 兑现凭据；无 id 的命令是 fire-and-forget
             # ⇒ 不回）—— 逐字对齐真子进程（`remote/payload_worker.py` 的 `_reply`）。
             if isinstance(rid, int):
                 self.stdout.put(PREFETCH_LINE_PREFIX + json.dumps(self._answer(cmd)) + "\n")
             # 「处理完第 N 条就死」：在**应答之后**退（模拟 OOM / 被杀时手上那条刚完）
-            if self._crash_after is not None and len(self.commands) >= self._crash_after:
-                self._rc = 1
+            if self.crash_after is not None and len(self.commands) >= self.crash_after:
+                self.rc = 1
                 break
-        if self._rc is None:
-            self._rc = 0
+        if self.rc is None:
+            self.rc = 0
         self.stdout.put("")
 
     def _answer(self, cmd: dict[str, Any]) -> dict[str, Any]:
@@ -153,23 +153,23 @@ class _FakePayloadChild:
         if op == "stopfill":
             return {"id": rid, "ok": True, "joined": True}
         if op == "take":
-            return {"id": rid, "ok": True, "rec": self._take(str(cmd.get("jid") or ""))}
+            return {"id": rid, "ok": True, "rec": self.take(str(cmd.get("jid") or ""))}
         return {"id": rid, "ok": True}
 
     # ---- Popen 兼容面 ----
     def poll(self) -> int | None:
-        return self._rc
+        return self.rc
 
     def wait(self, timeout: float | None = None) -> int | None:
-        self._thread.join(timeout=timeout)
-        return self._rc
+        self.thread.join(timeout=timeout)
+        return self.rc
 
     def terminate(self) -> None:
-        self._rc = -15
-        self._inbox.put(None)
+        self.rc = -15
+        self.inbox.put(None)
 
     def kill(self) -> None:
-        self._rc = -9
+        self.rc = -9
 
 
 def _until(pred, timeout: float = 5.0) -> bool:
@@ -235,7 +235,7 @@ def test_take_returns_staged_path_and_decodes_zip_bytes(tmp_path: Path) -> None:
     """两种形状：staged ⇒ 只交路径；字节 ⇒ base64 解回 `payload_zip`（无文件竞态）。"""
     payload = b"PK\x03\x04" + b"\x00" * 32
 
-    def _take(jid: str) -> dict | None:
+    def take(jid: str) -> dict | None:
         if jid == JID1:
             return {
                 "staged_dir": str(tmp_path / "work" / "prefetch" / JID1 / "shards"),
@@ -250,7 +250,7 @@ def test_take_returns_staged_path_and_decodes_zip_bytes(tmp_path: Path) -> None:
             }
         return None
 
-    pf, _child = _proc(tmp_path, take=_take)
+    pf, child = _proc(tmp_path, take=take)
     try:
         got = pf.take(JID1)
         assert got is not None and got["staged_dir"].endswith("shards")
@@ -287,7 +287,7 @@ def test_drop_release_and_prune_are_requests(tmp_path: Path) -> None:
 def test_boot_failure_degrades_to_in_process_store(tmp_path: Path) -> None:
     """子进程起不来 ⇒ sticky 降级到进程内 `PrefetchStore`（预取照常，训练不受影响）。"""
     logs: list[str] = []
-    pf, _child = _proc(tmp_path, logs=logs, boot=False)
+    pf, child = _proc(tmp_path, logs=logs, boot=False)
     try:
         assert not pf.fills_out_of_process
         st = pf.status()
@@ -321,7 +321,7 @@ def test_take_timeout_is_a_miss_not_a_hang(tmp_path: Path, monkeypatch) -> None:
     """子进程不应答 `take` ⇒ 按**未命中**处理（走关键下载），绝不把训练卡在管道上。"""
     monkeypatch.setattr(PP, "PROC_TAKE_TIMEOUT_SEC", 0.2)
     logs: list[str] = []
-    pf, _child = _proc(tmp_path, logs=logs, silent=("take",))
+    pf, child = _proc(tmp_path, logs=logs, silent=("take",))
     try:
         t0 = time.time()
         assert pf.take(JID1) is None
@@ -379,7 +379,7 @@ def test_degraded_p1_notification_is_a_noop(tmp_path: Path) -> None:
     from remote.bulk_sched import BULK_P2_PREFETCH
     from remote.wire import _BULK
 
-    pf, _child = _proc(tmp_path, boot=False)  # 起不来 ⇒ 已降级
+    pf, child = _proc(tmp_path, boot=False)  # 起不来 ⇒ 已降级
     assert not pf.fills_out_of_process
     try:
         pf.note_p1(True)
@@ -422,7 +422,7 @@ def test_orphan_reply_without_id_is_counted_not_logged(tmp_path: Path) -> None:
     无 id 的应答行**不是故障**（没有兑现凭据 ⇒ 没人等）—— 刷屏只会把真故障埋掉。
     """
     logs: list[str] = []
-    pf, _child = _proc(tmp_path, logs=logs)
+    pf, child = _proc(tmp_path, logs=logs)
     try:
         before = len(logs)
         pf._on_reply('{"id": null, "ok": true}')

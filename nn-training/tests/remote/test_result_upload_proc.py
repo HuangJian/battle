@@ -51,34 +51,34 @@ JID2 = "b2" * 8
 
 class _Writer:
     def __init__(self, child: _FakeChild) -> None:
-        self._child = child
+        self.child = child
 
     def write(self, s: str) -> int:
-        self._child._inbox.put(s)
+        self.child.inbox.put(s)
         return len(s)
 
     def flush(self) -> None:
         pass
 
     def close(self) -> None:
-        self._child._inbox.put(None)
+        self.child.inbox.put(None)
 
 
 class _Reader:
     """行队列的只读面（`for line in stream` + `readline`）。空串 = EOF。"""
 
     def __init__(self) -> None:
-        self._q: queue.Queue[str] = queue.Queue()
+        self.q: queue.Queue[str] = queue.Queue()
 
     def put(self, s: str) -> None:
-        self._q.put(s)
+        self.q.put(s)
 
     def readline(self) -> str:
-        return self._q.get()
+        return self.q.get()
 
     def __iter__(self):
         while True:
-            line = self._q.get()
+            line = self.q.get()
             if line == "":
                 return
             yield line
@@ -105,52 +105,52 @@ class _FakeChild:
         self.pid = pid
         self.stdin = _Writer(self)
         self.stdout = _Reader()
-        self._inbox: queue.Queue[str | None] = queue.Queue()
-        self._post = post or (lambda task: {"jid": task["jid"], "status": 200})
-        self._crash_after = crash_after
-        self._boot = boot
-        self._rc: int | None = None
+        self.inbox: queue.Queue[str | None] = queue.Queue()
+        self.post = post or (lambda task: {"jid": task["jid"], "status": 200})
+        self.crash_after = crash_after
+        self.boot = boot
+        self.rc: int | None = None
         if boot:
             self.stdout.put(f"[upload] boot ok {pid}\n")
-        self._thread = threading.Thread(target=self._run, name=f"fake-upload-{pid}", daemon=True)
-        self._thread.start()
+        self.thread = threading.Thread(target=self._run, name=f"fake-upload-{pid}", daemon=True)
+        self.thread.start()
 
     def _run(self) -> None:
-        if not self._boot:
+        if not self.boot:
             # 模拟「模块不在在飞的代码树里」：进程一启动就退（`No module named` 是毫秒级的）
-            self._rc = 1
+            self.rc = 1
             self.stdout.put("")
             return
         seen = 0
         while True:
-            item = self._inbox.get()
+            item = self.inbox.get()
             if item is None:
                 break
-            if self._crash_after is not None and seen >= self._crash_after:
-                self._rc = 1
+            if self.crash_after is not None and seen >= self.crash_after:
+                self.rc = 1
                 break
             seen += 1
-            rec = self._post(json.loads(item))
+            rec = self.post(json.loads(item))
             if rec is not None:
                 self.stdout.put(OUTCOME_PREFIX + json.dumps(rec) + "\n")
-        if self._rc is None:
-            self._rc = 0
+        if self.rc is None:
+            self.rc = 0
         self.stdout.put("")
 
     # ---- Popen 兼容面 ----
     def poll(self) -> int | None:
-        return self._rc
+        return self.rc
 
     def wait(self, timeout: float | None = None) -> int | None:
-        self._thread.join(timeout=timeout)
-        return self._rc
+        self.thread.join(timeout=timeout)
+        return self.rc
 
     def terminate(self) -> None:
-        self._rc = -15
-        self._inbox.put(None)
+        self.rc = -15
+        self.inbox.put(None)
 
     def kill(self) -> None:
-        self._rc = -9
+        self.rc = -9
 
 
 def _task(
@@ -192,13 +192,13 @@ def test_submit_returns_before_the_child_posts() -> None:
     release = threading.Event()
     done: list[str] = []
 
-    def _post(task: dict) -> dict:
+    def post(task: dict) -> dict:
         started.set()
         assert release.wait(5.0), "测试自锁：子进程没被放行"
         done.append(task["jid"])
         return {"jid": task["jid"], "status": 200, "seconds": 0.01, "wire": {"segs": {}}}
 
-    up, logs = _proc(spawn=lambda _argv: _FakeChild(post=_post))
+    up, logs = _proc(spawn=lambda _argv: _FakeChild(post=post))
     try:
         up.submit(_task(JID1))
         assert started.wait(2.0), f"子进程没拿到票（没有 writer 线程？）：{logs}"
@@ -219,7 +219,7 @@ def test_settled_callback_runs_in_the_parent() -> None:
     order: list[str] = []
     parent_pid = os.getpid()
 
-    def _post(task: dict) -> dict:
+    def post(task: dict) -> dict:
         order.append("child-post")
         return {"jid": task["jid"], "status": 200, "seconds": 0.01, "wire": {"segs": {}}}
 
@@ -227,7 +227,7 @@ def test_settled_callback_runs_in_the_parent() -> None:
         same = os.getpid() == parent_pid
         order.append(f"settled:{jid}:{getattr(out, 'status', None)}:{same}")
 
-    up, _logs = _proc(spawn=lambda _argv: _FakeChild(post=_post))
+    up, _logs = _proc(spawn=lambda _argv: _FakeChild(post=post))
     try:
         up.submit(_task(JID1, on_settled=_settled))
         assert up.close(timeout=5.0) is True
@@ -273,11 +273,11 @@ def test_close_waits_for_the_child_to_finish() -> None:
     """收线：`close()` 等子进程把手上那份发完（退出前不丢）。"""
     release = threading.Event()
 
-    def _post(task: dict) -> dict:
+    def post(task: dict) -> dict:
         assert release.wait(5.0), "测试自锁"
         return {"jid": task["jid"], "status": 200, "seconds": 0.01, "wire": {"segs": {}}}
 
-    up, _logs = _proc(spawn=lambda _argv: _FakeChild(post=_post))
+    up, _logs = _proc(spawn=lambda _argv: _FakeChild(post=post))
     up.submit(_task(JID1))
     threading.Timer(0.2, release.set).start()
     assert up.close(timeout=5.0) is True
@@ -309,7 +309,7 @@ def test_wire_account_is_replayed_in_the_parent() -> None:
     """子进程交回的 `(bytes, sec, wait, failed)` ⇒ 父侧的每 job 账（job 行 `out=` 的来源）。"""
     got: list[tuple[str, dict]] = []
 
-    def _post(task: dict) -> dict:
+    def post(task: dict) -> dict:
         return {
             "jid": task["jid"],
             "status": 200,
@@ -322,7 +322,7 @@ def test_wire_account_is_replayed_in_the_parent() -> None:
         }
 
     up, _logs = _proc(
-        spawn=lambda _argv: _FakeChild(post=_post),
+        spawn=lambda _argv: _FakeChild(post=post),
         record_wire=lambda jid, wire: got.append((jid, wire)),
     )
     up.submit(_task(JID1))

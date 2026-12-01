@@ -38,6 +38,16 @@
 >
 
 
+## §497 P0-8 第七十三刀：两个 proc 测试的假子进程槽位公开化（2026-12-01）
+
+`tests/remote/test_prefetch_proc.py`（15）与 `tests/remote/test_result_upload_proc.py`（13）
+是两个纯假子进程夹具（`_FakePayloadChild` + `_Writer` / `_Reader`），不继承生产类、不被
+第三模块 import。它们的槽位全属夹具自有：`_child` / `_q` / `_inbox` / `_take` / `_post` /
+`_crash_after` / `_silent` / `_boot` / `_rc` / `_thread` → 去下划线。零生产改动。
+
+读数：G21 私有赋值 **332/90 → 304/88**（两文件 15/13 → 0）；monkeypatch **2,076/266**、
+私有 import **44/35**、G5 **127/45** 不变。**31 passed**，ruff / mypy 通过。
+
 ## §496 P0-8 第七十二刀：eval 尾巴/补账状态与两个夹具槽公开化（2026-12-01）
 
 私有赋值的两个头部文件（`tests/worker/test_eval_timing.py` 20、`e2e/test_run_rl.py` 6）清理：
