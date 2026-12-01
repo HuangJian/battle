@@ -65,6 +65,7 @@ import {
   headProbs,
   jointMaskFromHeads,
   mixtureProbs,
+  sampleFromProbs,
 } from '../../src/nn/option-low'
 import { writeNpy } from '../../src/nn/npy'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -114,16 +115,9 @@ function mulberry32(seed: number): () => number {
   }
 }
 
-/** μ 上采样（不做 mask；理由见文件头）。 */
+/** μ 上采样（不做 mask；理由见文件头）。采样规则唯一实现 = `sampleFromProbs`。 */
 export function sampleMu(mu: Float32Array, rng: () => number): number {
-  const n = mu.length
-  const u = rng()
-  let c = 0
-  for (let i = 0; i < n; i++) {
-    c += mu[i]
-    if (u <= c) return i
-  }
-  return n - 1
+  return sampleFromProbs(mu, rng())
 }
 
 /** 把 24 联合动作施加到 World 的 InputLike（v6 hold/fire 契约）。 */

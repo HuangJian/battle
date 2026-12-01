@@ -201,6 +201,24 @@ export function jointMaskFromHeads(
   return out
 }
 
+/**
+ * 从 24 维概率上采样（`u ∈ [0,1)`，累加法）。u 越界回落末位。
+ *
+ * 采集器与评估执行器共用这一份：μ 的采样规则只有一个实现（禁两处各写一个
+ * cumsum，否则「同 seed 双跑一致」只对其中一条路成立）。
+ */
+export function sampleFromProbs(probs: Float32Array, u: number): number {
+  if (probs.length !== OPTION_LOW_ACTION_DIM) {
+    throw new RangeError('sampleFromProbs expects 24-dim probs')
+  }
+  let c = 0
+  for (let i = 0; i < OPTION_LOW_ACTION_DIM; i++) {
+    c += probs[i]
+    if (u <= c) return i
+  }
+  return OPTION_LOW_ACTION_DIM - 1
+}
+
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v
 }

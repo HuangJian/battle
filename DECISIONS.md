@@ -11871,3 +11871,11 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **顺手修的旧坑**：名字合并后才显形——`RLConfig.eval_games_per_stage` 原本按 `≥1` 校验，而 per-tick 课写 `0`（关评估）是常见写法；已移到 `≥0` 那条校验器（否则启动期拒启）。
 - **被否决**：① 删/补死键值（抖血缘）；② 合名字时把缺省也合了（per-tick 评估成本 ×5）；③ 把 mode 缺省写进 `flat_overrides`（污染“显式”语义）。
 - **证明/复现**：`nn-training/tests/worker/test_course_mode_defaults.py`（缺省表纯度、`apply_course` 接线、per-tick 不变、eval 别名同 dest、缺省按 mode）；`worker/cli.py` 的 `--eval-games-per-stage/--eval-seeds` 一行；`worker/config.py::apply_course`。
+
+## §2026-12-01-p4c-g2-v6-contract-attribution（P′-4c G2 的 +7.7pp 全部来自 v6 输入契约；G3 基线改为 v6-contract 执行器）
+
+- **决定**：P′-4c G3 的预注册比较对象从 legacy `hier-option` 改为 **v6-contract 执行器**（α=0 + `forceV6`，不构建/不运行低层 head）；G2 仍作「不崩」下界 sanity 门，但其 +pp **不得**记为 option conditioning 的收益。
+- **证据（700 局，classic35/hard/defense/seeds 2000000001-20）**：G1 α=0 **341 vs 341**、strict mismatch 0；G2 α=0.5 冻结 head **341→395（+7.71pp，p=0.0022）**；v6-contract 对照（α=0、仅 v6 契约）**341→387（+6.57pp，p=0.0057）**；G2 低臂 vs 对照逐 (stage,seed) 配对 **154 vs 146（p=0.69）** ⇒ head/采样贡献 ≈ 0。
+- **机制假设**（未逐 shot 归因）：v6 的 `fire=2` 在「转身被 turn cooldown 拒绝」时跳过本拍开火，legacy 会朝旧朝向打出一发侧射；收益属于动作空间契约层，与 option/conditioning 无关。
+- **被否决**：① 继续用 legacy executor 当 G3 基线（会把 +6.6pp 契约优势记到 head 头上）；② 把 G2 的 +7.7pp 直接当机制证据；③ 在 G2 里同时换契约与 head 两个变量却不加对照臂。
+- **证明/复现**：`bun tools/sim/eval-option-low-gate.ts --alpha 0 --force-v6 1 --stages 2000-2034 --games-per-stage 20`；全文 → `docs/nn/experiments.md §183`；逐 tick 等价 → `tests/nn/option-low-executor.test.ts`。

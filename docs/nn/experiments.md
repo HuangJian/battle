@@ -7,6 +7,46 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §183 P′-4c P4-G1：α=0 **零训练等价** 700 局 341 vs 341、strict mismatches 0（2026-12-01）
+
+**口径**：`tools/sim/eval-option-low-gate.ts` 每个 (stage, seed) 跑两臂：`hier-option`
+（冻结 def it408 执行器）vs `option-low`（执行器 + option-conditioned 低层 head + μ 采样）。
+classic35 / hard / defense / seeds 2000000001-20 / 35×20 = 700 局；两臂同 seed、同 God-AI
+RNG 种子、同 stage 解码。门禁强制 `NN_NATIVE=0`（两臂同后端：worker 首用 attestation
+可能在第一条腿中途从 native 降级到 wasm，差 ~1 ulp 就足以分叉）。
+
+| 项 | 值 |
+|---|---:|
+| exec 胜 / low 胜 | **341 / 341**（48.71% / 48.71%） |
+| 只 exec / 只 low | 0 / 0 |
+| strict mismatch（outcome/ticks/kills/enemyHits） | **0** |
+| McNemar p | 1.00 |
+| 墙钟 | 189s（8 workers，wasm） |
+
+- 341/700 同时命中 def it408 的历史锚点（P′-4a 2100 局队列里的同池读数）⇒ 评估协议与关卡
+  解码没有漂移。
+- **逐 tick 严格版**：`tests/nn/option-low-executor.test.ts` 在 stage 0 上 lockstep 跑 300 tick，
+  每 tick `worldTickHash`（含 world.rng/地形/全部实体）完全相同；α=1 时采样路径确实偏离。
+- 实现要点：α=0 走 **legacy** 输入契约（`usesHoldFire3()=false`，hold=1 ⇒ `dir=null`）。
+  v6 路径在「转身被冷却拒绝」时会跳过本拍开火，与执行器 legacy 语义不同 ⇒ 若 α=0 也走 v6，
+  700 局里能测出 264 处 strict mismatch（首次复现即本门的价值）。
+
+**G2（冻结 head α=0.5，700 局）：341 → 395（48.71% → 56.43%，+7.71pp，McNemar p=0.0022）PASS（下界门）。**
+
+**归因（关键）**：+7.7pp **不是低层 head 的功劳**——
+
+- **v6-contract 对照臂**（`--force-v6 1`：α=0、**不构建/不运行低层模型**，只把执行器动作经
+  v6 hold/fire3 契约施加）：700 局 **341 → 387（+6.57pp，p=0.0057）**。
+- G2 低臂 vs 该对照臂逐 (stage,seed) 配对：**154 vs 146（p=0.69，无差异）** ⇒ head/采样贡献 ≈ 0。
+- 差异来源是 **v6 输入契约**：`fire=2` 在「转向被 turn cooldown 拒绝」时跳过本拍开火
+  （legacy 会朝旧朝向打出一发侧射）。这是 24 动作空间的契约效应，与 option conditioning 无关。
+- **G3 必须换基线**：预注册的比较对象改为 **v6-contract 执行器**（α=0 + forceV6），否则
+  训练收益会把 +6.6pp 的契约优势记到 head 头上（AGENTS §15.5：新基线 = 新实验/新预注册）。
+- 同 seed 双跑、两臂同后端（`NN_NATIVE=0`）已由 G1/对照臂的确定性读数覆盖；G2 的
+  onlyExec=123 / onlyLow=177 是**系统性**差异，不是采样噪声。
+
+---
+
 ## §182 P′-4c P3：option-low 常驻训练未接线，**一次性腿 pilot 跑通**（2 局 / 1600 样本；kl≈0 证明 μ_old 同源）（2026-12-01）
 
 **范围**：P′-4c（option-conditioned 低层 head）的 **P3 pilot**。交付的是训练机器，不是机制判决：
