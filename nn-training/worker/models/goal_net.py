@@ -94,7 +94,8 @@ class GoalNet(StudentNet):
         inject=None 时置 0（维 5–8 恒 0 由写入方保证）。"""
         sp, h = self.spatial(obs, scalars)
         if inject is None:
-            inject = torch.zeros(h.shape[0], self.inject_dim)
+            # dtype/device 跟随隐藏层：DP 下 h 在 cuda:1 副本上，裸 zeros 落 CPU 会报设备不一致。
+            inject = torch.zeros(h.shape[0], self.inject_dim, dtype=h.dtype, device=h.device)
         hi = torch.cat([h, inject.float()], dim=1)  # (B,137)
         goal = self.goal_conv(sp).flatten(1)  # (B,676)
         engage = self.engage_head(hi)

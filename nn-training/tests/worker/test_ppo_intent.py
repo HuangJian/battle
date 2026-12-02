@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -200,25 +201,46 @@ def test_ppo_update_smoke() -> None:
     assert np.isfinite(agg3["value"]) and agg3["value"] > 0, f"warmup: value 头在学 (value={agg3['value']:.3f})"
 
 
-def test_forward_intent_unwraps_dataparallel() -> None:
-    """cuda-dp 现场：DataParallel 只代理 forward，不代理 forward_rl ⇒ 必须先剥壳。
+class _CountingDP(torch.nn.DataParallel):
+    """CPU 上的 DP（`device_ids=[]`）：只断言前向**确实经过 `DP.forward`**。
 
-    2026-11-29 双 T4 远端 PPO 现场：`AttributeError: 'DataParallel' object has no
-    attribute 'forward_rl'`，整批 job 被拒。这里用 CPU 上的 `device_ids=[]` 包装
-    （不实际走 DP 前向），只钉住 `_forward_intent` 的剥壳行为。
+    真并行要 ≥2 张 CUDA 卡；这里钉的是「有没有走 DP」——2026-12-02 kaggle 双 T4 丢的正是这个。
+    """
+
+    def __init__(self, module: torch.nn.Module) -> None:
+        super().__init__(module, device_ids=[])
+        self.fwd_calls = 0
+
+    def forward(self, *inputs: Any, **kwargs: Any) -> Any:
+        self.fwd_calls += 1
+        return super().forward(*inputs, **kwargs)
+
+
+def test_forward_intent_routes_through_data_parallel() -> None:
+    """cuda-dp：包装形态必须走 `DP.forward`（`with_value=True` 拿到第四项 value）。
+
+    两条现场都踩过：
+      · 2026-11-29 双 T4：不剥壳 ⇒ `AttributeError: ... forward_rl`，整批 job 被拒；
+      · 2026-12-02 kaggle 双 T4：只剥壳 ⇒ 前向绕过 DP，卡 1 util 恒 0%。
+
+    `entities`/`entity_mask` 必须是位置参数（DP 的 kwargs 不 scatter）；
+    `with_value` 是标量开关，走关键字。
     """
     torch.manual_seed(3)
     model = ppo_intent.IntentRLNet(NetSpec(h=64, d=8))
-    wrapped = torch.nn.DataParallel(model, device_ids=[])
+    wrapped = _CountingDP(model)
     obs = torch.zeros(2, OBS_CHANNELS, 26, 26, dtype=torch.uint8)
     sc = torch.zeros(2, SCALAR_DIM)
     inj = torch.zeros(2, 9)
     mask = torch.ones(2, 8)
     with torch.no_grad():
         lp, aux, val = ppo_intent._forward_intent(wrapped, obs, sc, inj, mask)
+        lp_ref, _, val_ref = ppo_intent._forward_intent(model, obs, sc, inj, mask)
+    assert wrapped.fwd_calls == 1, "包装形态必须经 DP.forward"
     assert tuple(lp.shape) == (2, 8), f"intent logp shape {tuple(lp.shape)}"
     assert aux is None, "intent 无辅助项"
     assert val.shape[0] == 2, f"value shape {tuple(val.shape)}"
+    assert torch.allclose(lp, lp_ref) and torch.allclose(val, val_ref), "DP 代理与直调同值"
 
 
 def main() -> None:
@@ -229,7 +251,7 @@ def main() -> None:
     test_variable_dt_differs()
     test_rl_net_roundtrip_value_head(Path(_td))
     test_ppo_update_smoke()
-    test_forward_intent_unwraps_dataparallel()
+    test_forward_intent_routes_through_data_parallel()
     print("== PASS ==")
 
 

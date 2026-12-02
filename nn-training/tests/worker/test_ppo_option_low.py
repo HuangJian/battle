@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -223,17 +224,33 @@ def test_course_hier_option_low_is_registered() -> None:
     assert EXEC_PRIOR_EPS > 0  # 契约常量被真实消费（防空 import）
 
 
-def test_forward_mixture_unwraps_data_parallel() -> None:
-    """cuda-dp（kaggle-c 双 T4）：前向必须在底层 OptionLowNet 上做。
+class _CountingDP(torch.nn.DataParallel):
+    """CPU 上的 DP（`device_ids=[]`）：只用来断言前向**确实经过 `DP.forward`**。
 
-    2026-12-01 it2 现场：job f8ee5d81… 在 worker=kaggle-c 上
-    `AttributeError: 'DataParallel' object has no attribute 'forward_option_low'`
-    —— 训练核的 `st.model` 可能是 DataParallel 外壳（与 `_torch_artifacts` 同一条剥壳口径）。
+    真并行要 ≥2 张 CUDA 卡才验得了；这里钉的是「有没有走 DP」——那正是 2026-12-02
+    kaggle 双 T4 事故里丢掉的东西（只剥壳 ⇒ 卡 1 util 恒 0%）。
+    """
+
+    def __init__(self, module: torch.nn.Module) -> None:
+        super().__init__(module, device_ids=[])
+        self.fwd_calls = 0
+
+    def forward(self, *inputs: Any, **kwargs: Any) -> Any:
+        self.fwd_calls += 1
+        return super().forward(*inputs, **kwargs)
+
+
+def test_forward_mixture_routes_through_data_parallel() -> None:
+    """cuda-dp：包装形态必须走 `DP.forward`，不能剥壳直调自定义方法。
+
+    两条现场都踩过：
+      · 2026-12-01 it2：不剥壳 ⇒ `AttributeError: ... forward_option_low`；
+      · 2026-12-02 kaggle 双 T4：只剥壳 ⇒ 前向绕过 DP 的 scatter/gather，卡 1 util 恒 0%。
     """
     from worker.ppo.option_low import forward_mixture
 
     net = OptionLowNet(SPEC).eval()
-    dp = torch.nn.DataParallel(net)
+    dp = _CountingDP(net)
     n = 2
     obs = torch.zeros(n, OBS_CHANNELS, BOARD, BOARD)
     sc = torch.zeros(n, SCALAR_DIM)
@@ -247,6 +264,7 @@ def test_forward_mixture_unwraps_data_parallel() -> None:
     with torch.no_grad():
         got_lp, _, got_v = forward_mixture(dp, obs, sc, packed, mask, alpha=0.5)
         want_lp, _, want_v = forward_mixture(net, obs, sc, packed, mask, alpha=0.5)
+    assert dp.fwd_calls == 1, "包装形态必须经 DP.forward（剥壳直调 = 只用 device_ids[0]）"
     assert got_lp.shape == (n, OPTION_LOW_ACTION_DIM)
     assert torch.allclose(got_lp, want_lp)
     assert torch.allclose(got_v, want_v)

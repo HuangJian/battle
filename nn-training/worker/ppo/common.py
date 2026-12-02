@@ -317,6 +317,18 @@ def unwrap_module(module: torch.nn.Module) -> torch.nn.Module:
     return module
 
 
+def is_parallel_wrapped(module: torch.nn.Module) -> bool:
+    """是否被 `DataParallel` / `DistributedDataParallel` 包着。
+
+    **与 `unwrap_module` 是两件事，别混**：剥壳是为了落产物（键名不带 `module.`）和
+    调自定义方法（DP 不代理 `forward_option_low` / `forward_rl`）；但剥壳之后前向就
+    绕过了 DP 的 scatter/gather ⇒ 再多的卡也只有 `device_ids[0]` 在算
+    （2026-12-02 kaggle 双 T4 现场：卡 1 util 恒 0%）。所以训练前向分两支：
+    包装形态走 `module(...)`（DP 代理 `forward`），非包装形态才调自定义方法。
+    """
+    return isinstance(module, (torch.nn.DataParallel, torch.nn.parallel.DistributedDataParallel))
+
+
 class HostModule(torch.nn.Module):
     """`Module` 的**只读主机视图**：`state_dict()` 是已批量物化到 CPU 的副本，其余原样转发。
 

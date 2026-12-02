@@ -37,7 +37,7 @@ import torch.nn.functional as F
 from common.option_low import EXEC_PRIOR_EPS, OPTION_LOW_ACTION_DIM
 from worker.models.option_low_net import OptionLowNet, load_option_low_weights
 from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（stream.py 用）
-from worker.ppo.common import unwrap_module
+from worker.ppo.common import is_parallel_wrapped, unwrap_module
 from worker.ppo.loop import HeadSpec, LossTerms, PPOSpec, run_ppo
 from worker.ppo.np_core import chunk_episodes as chunk_episodes  # RolloutBackend 契约
 from worker.ppo.option_low_shard import (
@@ -100,13 +100,19 @@ def forward_mixture(
     ctx = packed[:, :PACK_CTX]
     extra = packed[:, PACK_CTX : PACK_CTX + PACK_EXTRA]
     exec_oh = packed[:, PACK_CTX + PACK_EXTRA :]
-    # cuda-dp（kaggle-c 双 T4）：`st.model` 是 DataParallel 外壳，自定义前向只住在底层模块
-    # ——直接 `model.forward_option_low` 会 AttributeError（2026-12-01 it2 现场）。
-    # 与 `_torch_artifacts` 同一条剥壳口径（`unwrap_module`；DP 与底层模块共享参数对象）。
+    # cuda-dp（kaggle 双 T4）：两条路都试过，结论是**必须分支**——
+    #   · 直接 `model.forward_option_low` ⇒ AttributeError（DP 不代理自定义方法，2026-12-01 it2）；
+    #   · 先 `unwrap_module` 再调 ⇒ 前向绕过 DP 的 scatter/gather，只有 device_ids[0] 在算
+    #     （卡 1 util 恒 0%，2026-12-02 现场）。
+    # 所以包装形态走 `model(...)`（`OptionLowNet.forward` 就是 `forward_option_low` 的传真机），
+    # 非包装形态才调自定义方法。
     net = unwrap_module(model)
     if not isinstance(net, OptionLowNet):
         raise TypeError(f"forward_mixture: 期望 OptionLowNet，收到 {type(net).__name__}")
-    logits, value = net.forward_option_low(obs, scalars, extra, ctx)
+    if is_parallel_wrapped(model):
+        logits, value = model(obs, scalars, extra, ctx)
+    else:
+        logits, value = net.forward_option_low(obs, scalars, extra, ctx)
     return mixture_logp_torch(logits, exec_oh, alpha), None, value
 
 

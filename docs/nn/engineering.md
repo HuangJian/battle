@@ -33,6 +33,47 @@
 
 ---
 
+## §477 PPO 自定义前向的 DataParallel 桥（option-low / intent / goal）（2026-12-02）
+
+**现场**：kaggle 双 T4（`device=cuda-dp`）上 `nvidia-smi` 一张卡 100%、另一张 0%，训练仍能跑完
+（`ep 1/4 chunk 144/280`），所以不是崩溃，是**静默单卡**。
+
+**根因**：`unwrap_module(model).forward_option_low(...)`（本 commit 前）与
+`unwrap_module(model).forward_rl(...)`（2026-11-29 双 T4 的修法）都会**绕过 `DP.forward`**：
+`DataParallel` 只代理 `forward`，自定义方法名它不认识；剥壳能消 `AttributeError`，但
+`scatter/gather` 也随之消失 ⇒ 全部输入留在 `device_ids[0]`，其余卡只占显存不计算。
+2026-12-01 it2 的修法（剥壳）只是把崩溃换成了静默单卡——**DP 与底层模块共享参数对象**
+只对权重键名成立，对并行性不成立。
+
+**实现**：三条腿各给 `forward` 一个「传真」入口，训练前向按形态分支：
+
+| 模型 | DP 入口 | 非 DP 入口 |
+|---|---|---|
+| `OptionLowNet` | 新增 `forward(obs, scalars, extra, context)` → `forward_option_low` | `forward_option_low` |
+| `IntentNet` | `forward(..., with_value=True)` 返回四元组（新增关键字；`entities`/`entity_mask` 留位置参数） | `forward_rl` |
+| `GoalNet` | `forward(obs, scalars, inject)`（`with_value=True` 时本就返回三元组） | `forward_rl` |
+
+分支判据 = `common.is_parallel_wrapped(model)`（新 helper，与 `unwrap_module` 成对：
+一个判「要不要走 DP」，一个负责落产物/取底层）。`forward_mixture` / `_forward_intent` /
+`policy_logprobs` 是三个唯一改点。
+
+**顺带修掉的 DP 隐藏地雷**：`IntentNet.forward` / `GoalNet.forward` 的 `inject=None` 分支
+用裸 `torch.zeros(n, d)`，DP 下 `h` 在 `cuda:1` 副本上 ⇒ 设备不一致当场崩。改成
+`dtype=h.dtype, device=h.device`。
+
+**DP 的 kwargs 纪律**（写进 docstring）：`with_value` 是标量开关可以走关键字；任何**按 batch
+切**的张量（`entities`/`entity_mask`）必须是位置参数——DP 的 kwargs 不 scatter。
+
+**边界**：DP 改变梯度归约顺序 ⇒ 与单卡 run 不可逐位比（`train_core.py:644` 的既有纪律）；
+在跑的 `lr3e5` / `wall10` 权重**不可续跑**，要用 DP 请新开实验臂。生效需重启 trainer
+（`code.zip` 重打）+ 重开 kaggle cell（拉新代码）。
+
+**回归**：三处 `_CountingDP`（CPU `device_ids=[]`）用例断言 `DP.forward` 被调用一次，且
+输出与直调 `forward_rl`/`forward_option_low` 同值 —— CPU 上验不了真并行，但能钉住
+「有没有走 DP」这件事本身，这正是本次丢的东西。
+
+---
+
 ## §476 P′-5 entity tokens v1（17×16 + 单头 cross-attention；零初始化 residual）（2026-11-30）
 
 **契约**：17 槽 × 16 维（base 1 / enemy 4 / enemyBullet 6 / playerBullet 2 / powerup 4），

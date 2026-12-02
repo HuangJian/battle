@@ -19,6 +19,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -163,6 +164,40 @@ def test_policy_logprobs_dims() -> None:
     assert bool((lp_m[:, :1] > -1e6).all()), "有效动作 logp 正常量级"
 
 
+class _CountingDP(torch.nn.DataParallel):
+    """CPU 上的 DP（`device_ids=[]`）：只断言前向**确实经过 `DP.forward`**。"""
+
+    def __init__(self, module: torch.nn.Module) -> None:
+        super().__init__(module, device_ids=[])
+        self.fwd_calls = 0
+
+    def forward(self, *inputs: Any, **kwargs: Any) -> Any:
+        self.fwd_calls += 1
+        return super().forward(*inputs, **kwargs)
+
+
+def test_policy_logprobs_routes_through_data_parallel() -> None:
+    """cuda-dp：包装形态必须走 `DP.forward`，不能剥壳直调 `forward_rl`。
+
+    2026-12-02 kaggle 双 T4 现场：`unwrap_module(model).forward_rl(...)` 让前向绕过 DP 的
+    scatter/gather，只有 `device_ids[0]` 在算，卡 1 util 恒 0%。`GoalNet.forward` 在
+    `with_value=True` 的模型上与 `forward_rl` 同值，是 DP 的合法代理入口。
+    """
+    torch.manual_seed(5)
+    model = ppo_goal.GoalRLNet(NetSpec(h=32, d=2))
+    wrapped = _CountingDP(model)
+    obs = torch.randint(0, 256, (4, OBS_CHANNELS, 26, 26), dtype=torch.uint8)
+    sc = torch.randn(4, SCALAR_DIM)
+    inj = torch.rand(4, 9)
+    mask = torch.ones(4, ppo_goal.FINE_DIM)
+    with torch.no_grad():
+        lp, eng, val = ppo_goal.policy_logprobs(wrapped, obs, sc, inj, mask)
+        lp_ref, eng_ref, val_ref = ppo_goal.policy_logprobs(model, obs, sc, inj, mask)
+    assert wrapped.fwd_calls == 1, "包装形态必须经 DP.forward"
+    assert torch.allclose(lp, lp_ref)
+    assert torch.allclose(eng, eng_ref) and torch.allclose(val, val_ref)
+
+
 def test_ppo_update_smoke() -> None:
     for coarse in (False, True):
         chunks = _fake_chunks(coarse)
@@ -215,6 +250,7 @@ def main() -> None:
     test_goal_net_roundtrip(Path(_td))
     test_coarse_logsumexp()
     test_policy_logprobs_dims()
+    test_policy_logprobs_routes_through_data_parallel()
     test_ppo_update_smoke()
     print("== PASS ==")
 

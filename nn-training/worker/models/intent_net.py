@@ -144,6 +144,30 @@ class IntentNet(StudentNet):
             )
         return h + self._entity_context(h, entities, entity_mask)
 
+    def _heads(
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        inject: torch.Tensor | None,
+        entities: torch.Tensor | None,
+        entity_mask: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, ...]:
+        """三头 + value 的唯一算式（forward / forward_rl 共用，防两条路漂开）。
+
+        `inject=None` 时补 0 张量——**dtype/device 跟随隐藏层**：DP 下 h 在 cuda:1 副本上，
+        裸 `torch.zeros(n, d)` 会落在 CPU 并当场报设备不一致。
+        """
+        h = self._trunk_hidden(obs, scalars, entities, entity_mask)
+        if inject is None:
+            inject = torch.zeros(h.shape[0], self.inject_dim, dtype=h.dtype, device=h.device)
+        h = torch.cat([h, inject.float()], dim=1)  # (B,137)
+        v = (
+            self.value_head(h)
+            if self.value_head is not None
+            else torch.zeros(h.shape[0], 1, dtype=h.dtype, device=h.device)
+        )
+        return self.intent_head(h), self.enemy_head(h), self.anchor_head(h), v
+
     def forward(
         self,
         obs: torch.Tensor,
@@ -151,14 +175,18 @@ class IntentNet(StudentNet):
         inject: torch.Tensor | None = None,
         entities: torch.Tensor | None = None,
         entity_mask: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        *,
+        with_value: bool = False,
+    ) -> tuple[torch.Tensor, ...]:
         """obs:(B,14,26,26)u1 scalars:(B,19)f4 inject:(B,9)f4
-        → (intent_logits, enemy_logits, anchor_logits). inject=None 时置 0。"""
-        h = self._trunk_hidden(obs, scalars, entities, entity_mask)
-        if inject is None:
-            inject = torch.zeros(h.shape[0], self.inject_dim)
-        h = torch.cat([h, inject.float()], dim=1)  # (B,137)
-        return self.intent_head(h), self.enemy_head(h), self.anchor_head(h)
+        → (intent_logits, enemy_logits, anchor_logits). inject=None 时置 0。
+
+        `with_value=True` 追加第四项 value：PPO 走 `DataParallel` 时只能经 `forward`
+        （DP 不代理 `forward_rl`），而 DP 的 kwargs 不 scatter ⇒ 布尔开关用关键字传，
+        `entities`/`entity_mask` 这两个按 batch 切的张量必须留在**位置参数**上。
+        """
+        out = self._heads(obs, scalars, inject, entities, entity_mask)
+        return out if with_value else out[:3]
 
     def forward_rl(
         self,
@@ -171,10 +199,8 @@ class IntentNet(StudentNet):
         """M8（P1-5②）：value 头与三头并列消费同一 137 隐藏（128+9 注入）——
         value 必须看到承诺状态（同 obs 不同意图龄的 value 估计才不偏）。inject 必传。
         → (intent, enemy, anchor, value)。仅 when with_value（ppo_intent 用）。"""
-        h = self._trunk_hidden(obs, scalars, entities, entity_mask)
-        h = torch.cat([h, inject.float()], dim=1)  # (B,137)
-        v = self.value_head(h) if self.value_head is not None else torch.zeros(h.shape[0], 1)
-        return self.intent_head(h), self.enemy_head(h), self.anchor_head(h), v
+        i, e, a, v = self._heads(obs, scalars, inject, entities, entity_mask)
+        return i, e, a, v
 
     def arch(self) -> dict:
         d = super().arch()
