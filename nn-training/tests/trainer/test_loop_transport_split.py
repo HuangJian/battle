@@ -54,16 +54,16 @@ NN_ROOT = Path(__file__).resolve().parents[2]
 MOVED_DEFS = (
     "BundleExportedError",
     "SmokeVoidRoundError",
-    "_course_cf_tunnel",
-    "_gate_round_shards",
-    "_gpu_push_nodes",
-    "_hub_push_opt_in",
+    "course_cf_tunnel",
+    "gate_round_shards",
+    "gpu_push_nodes",
+    "hub_push_opt_in",
     "_kickstart_ref_payload",
     "push_job_round",
     "push_over_nodes",
-    "_remote_forward_agg",
-    "_rollout_source",
-    "_run_segment_iters",
+    "remote_forward_agg",
+    "rollout_source",
+    "run_segment_iters",
     "wire_from_result",
     "fatal_remote_http",
     "kickstart_coef",
@@ -325,7 +325,7 @@ def test_node_volume_conflict_is_empty_unless_both_hold(monkeypatch: pytest.Monk
 def test_node_volume_conflict_reads_the_same_config_source_as_the_trainer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`courses.<课>.rollout_src=node`（配置来源）也命中——与 `_rollout_source` 同一次解析。"""
+    """`courses.<课>.rollout_src=node`（配置来源）也命中——与 `rollout_source` 同一次解析。"""
     monkeypatch.setattr(
         transport.common.distribution,
         "load_dist_config",
@@ -333,7 +333,7 @@ def test_node_volume_conflict_reads_the_same_config_source_as_the_trainer(
     )
     msg = transport.node_volume_conflict(_args(target_transitions=24576))
     assert msg, "配置来源的 node 没被读到（那会在真实课程上静默放过）"
-    # 显式传已解析值时不再读盘（`step_course_iter` 每轮已算过 `_rollout_source`）
+    # 显式传已解析值时不再读盘（`step_course_iter` 每轮已算过 `rollout_source`）
     assert transport.node_volume_conflict(
         _args(target_transitions=24576), source="local"
     ) == ""

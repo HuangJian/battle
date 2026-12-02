@@ -26,14 +26,14 @@ from remote import weights_standard
 from trainer.loop_transport import (
     BundleExportedError,
     SmokeVoidRoundError,
-    _course_cf_tunnel,
-    _gate_round_shards,
-    _gpu_push_nodes,
-    _hub_push_opt_in,
     _kickstart_ref_payload,
-    _remote_forward_agg,
+    course_cf_tunnel,
+    gate_round_shards,
+    gpu_push_nodes,
+    hub_push_opt_in,
     kickstart_coef,
     kickstart_warn_kind,
+    remote_forward_agg,
     require_remote_transport,
     resolve_route,
     resolve_shard_corpus_fmt,
@@ -601,7 +601,7 @@ class RemoteJob:
         # hub 派发器的登记项 ⇒ auto 下两者会同时成立；hub 赢时直推清单必须清空，否则同一
         # jid 被推两份，而 `sess.transport` 只看节点（2026-10-26 it72 白等 600s，见该函数）。
         gpu_nodes, hub_push = resolve_route(
-            transport, hub_url, token, _gpu_push_nodes(token), _hub_push_opt_in()
+            transport, hub_url, token, gpu_push_nodes(token), hub_push_opt_in()
         )
         require_remote_transport(hub_url, token, gpu_nodes)
         log(
@@ -650,7 +650,7 @@ class RemoteJob:
 
         corpus_fp = corpus_identity_fp(course)
         # 本轮应训 shard 集（与 _serial_ppo load_episodes 装载口径一致）；
-        # 三条分支的判定抽在 `_gate_round_shards`（纯函数，回归见 test_remote_ppo_gate_fields）。
+        # 三条分支的判定抽在 `gate_round_shards`（纯函数，回归见 test_remote_ppo_gate_fields）。
         # D14 血缘过滤（2026-09-20 事故）：`it{it}` 是累积目录，课程文件被编辑过/换过
         # runId 时里面会躺着旧血缘 shard；云端 worker 逐 shard 拒收 ⇒ 整份 job 退回，
         # hub 侧永远等不到结果（训练轮空转 + worker 反复领同一份死活）。过滤判据
@@ -693,7 +693,7 @@ class RemoteJob:
                 mem=mem,
             )
         )
-        shard_dirs = _gate_round_shards(
+        shard_dirs = gate_round_shards(
             local_shards=local_shards,
             rollout_spec=rollout_spec,
             exporting=export_path is not None,
@@ -1034,7 +1034,7 @@ class RemoteJob:
     def _land_settle_fields(self, sess: RemotePpoJob, result: dict) -> None:
         """结算字段（下游 breaker / stop-loss / events 账本原样消费，D4）+ 传输读数。"""
         args = self._host.args
-        agg = _remote_forward_agg(result.get("agg", {}))
+        agg = remote_forward_agg(result.get("agg", {}))
         # 往返墙钟（含打包/上传/排队/下载）：分母是**发布时刻**，跨步也认同一份
         ppo_sec = round(time.time() - sess.t_ppo, 1)
         # 结算账本只经宿主唯一写面落位（P0-1 第六刀：与 `IterLedger.log_report` 同一条入口）。
@@ -1051,7 +1051,7 @@ class RemoteJob:
         )
         # M0 统一计量：传输层实测（字节/秒）汇总进 iteration 事件的 wire 子字典。
         # protocol/edge_ip/slim 由 M1/M2 的配置面注入（未配 = None，旧行为）。
-        _cf_tunnel = _course_cf_tunnel(args)
+        _cf_tunnel = course_cf_tunnel(args)
         self._wire = wire_from_result(
             result,
             # hub 中介推送也是「推」：hub 侧记的是 submit 实测（body_bytes/upload_sec），
@@ -1068,7 +1068,7 @@ class RemoteJob:
                 # wire-diet 开关（归因用）：与 slim 同规进 iteration 事件的 wire 子字典。
                 "wire_diet": bool(int(getattr(args, "wire_diet", 1) or 0)),
                 # M3：记**实测**在哪采集（node = 本轮整轮上云；local = 本机），不是
-                # args 字面量（auto 会被 _rollout_source 解析成 local/node——原样记
+                # args 字面量（auto 会被 rollout_source 解析成 local/node——原样记
                 # auto 等于没记）。离线课（`run`）不再产生 iteration 事件（本机不发活），
                 # 所以这里只可能是这两档。
                 "rollout_src": ("node" if sess.rollout_spec else "local"),

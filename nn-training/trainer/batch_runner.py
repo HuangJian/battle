@@ -69,7 +69,7 @@ NO_CONSUMER_GRACE_SEC = 180.0
 NODE_RECOVERY_TRIES = 3
 
 
-def _heartbeat(**patch: object) -> None:
+def heartbeat(**patch: object) -> None:
     """R4-G1：写 EvalBoard 心跳（心跳绝不打断单元，但失败**不复述成静默**）。
 
     `write_state` 自己会把落盘失败喊出来（`worker/eval_heartbeat.py`），这里兜的是它**之前**
@@ -268,7 +268,7 @@ class BatchEvalRunner:
             return {"settled": total, "total": total, "dropped": 0}
         t_start, trace = time.time(), common.distribution.trace_enabled()
         # R4-G1 心跳：单元开始（console 只读，显示当前批/单元/rung）。
-        _heartbeat(
+        heartbeat(
             window_open=(
                 self.window_event.is_set() if self.window_event is not None else True
             ),
@@ -468,7 +468,7 @@ class BatchEvalRunner:
         except Exception as e:
             log(f"[batcheval] WARN mark_unit_done failed: {e}")
         # R4-G1 心跳：单元结束（清 rung；window_open 留给 loop_core 的开关窗写点）。
-        _heartbeat(
+        heartbeat(
             batch_id=str(self.batch.get("batch_id")), rung=None, remaining_units=0
         )
         return {"settled": len(seen), "total": len(todo), "dropped": dropped}

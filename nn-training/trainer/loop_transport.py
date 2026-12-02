@@ -59,8 +59,8 @@ class SmokeVoidRoundError(Exception):
 
 # ---- rl-config 课级覆盖的**单一读法**（P0-7 批次，2026-11-18）--------------------------
 #
-# 这三族函数（`_course_cf_tunnel` / `_rollout_source` / `_run_segment_iters` /
-# `_warn_explicit_source_blocks_restore` / `_hub_push_opt_in`）曾经各自用
+# 这三族函数（`course_cf_tunnel` / `rollout_source` / `run_segment_iters` /
+# `_warn_explicit_source_blocks_restore` / `hub_push_opt_in`）曾经各自用
 # `try: … except Exception: <用缺省>` 罩住一块配置读取。宽捕获在这里罩住的**并不是**配置读
 # 失败：`common.distribution.load_dist_config` 的契约就是永不抛（文件缺失 / 坏 JSON / BOM
 # 都返回 None 并在内部喊一行）。所以真正被吞掉的是**本模块自己的 bug**（配置块从对象变成
@@ -109,7 +109,7 @@ def _course_value(stem: str, key: str) -> object:
     return course.get(key) or _config_block(cfg, "rl").get(key) or None
 
 
-def _course_cf_tunnel(args: Any) -> tuple[str | None, str | None]:
+def course_cf_tunnel(args: Any) -> tuple[str | None, str | None]:
     """本轮**真正生效**的隧道协议/边缘 IP → 写进 iteration 事件的 wire.protocol/edge_ip。
 
     为什么训练侧要读它：M1 的开关住在 rl-config（`rl.cf_*` + `courses.<stem>.cf_*` 覆盖），
@@ -117,7 +117,7 @@ def _course_cf_tunnel(args: Any) -> tuple[str | None, str | None]:
     按选项分组统计（plan §1.4 的硬要求）。
 
     优先级：CLI 参数 > `courses.<stem>.cf_*` > `rl.cf_*` > None（不记）。
-    与 `_rollout_source` 同口径读 rl-config：选项住 rl-config，**永不进 curricula**
+    与 `rollout_source` 同口径读 rl-config：选项住 rl-config，**永不进 curricula**
     （D14 血缘）；读不到一律返回 None（旧行为，不炸训练）。
     """
     proto = str(getattr(args, "remote_cf_protocol", "") or "") or None
@@ -143,7 +143,7 @@ ROLLOUT_SRCS_RETIRED: tuple[str, ...] = ("run",)
 
 
 def _note_retired_source(stem: str, val: str) -> None:
-    """旧 `run` 配置的容忍读告警（按课去重：`_rollout_source` 每轮都被问一次）。"""
+    """旧 `run` 配置的容忍读告警（按课去重：`rollout_source` 每轮都被问一次）。"""
     if not RETIRED_SOURCE.mark((stem or "?", val)):
         return
     from common.log import log
@@ -159,11 +159,11 @@ def _note_retired_source(stem: str, val: str) -> None:
 RETIRED_SOURCE = WarnOnce()
 
 
-def _rollout_source(args: Any) -> str:
+def rollout_source(args: Any) -> str:
     """本轮 rollout 在哪跑：`local`（历史行为）| `node`（M3 整轮上云）。
 
     优先级：CLI `--rollout-src`（非 auto）> `courses.<stem>.rollout_src` > `rl.rollout_src`
-    > local。与 `_course_cf_tunnel` 同口径读 rl-config：选项住
+    > local。与 `course_cf_tunnel` 同口径读 rl-config：选项住
     rl-config，**永不进 curricula**（D14 血缘），读不到一律 local（旧行为，不炸训练）。
 
     ★ `run`（2026-09-19 离线训练模式）**已退役**（★M2）：读到就映射成 `local` + 一行 WARN
@@ -198,7 +198,6 @@ def _rollout_source(args: Any) -> str:
     return val
 
 
-rollout_source = _rollout_source
 
 
 def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
@@ -213,7 +212,7 @@ def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
     （`worker/plan.iter_spec` + `trainer/loop_export._volume_plan_block`）已经支持 volume，
     将来若把它接进 `build_iter_spec`，本函数返回 `""` 即自动解除。
 
-    `source` 可传入已解析值（`step_course_iter` 每轮已算过 `_rollout_source`，别再读一次盘）。
+    `source` 可传入已解析值（`step_course_iter` 每轮已算过 `rollout_source`，别再读一次盘）。
     """
     if int(getattr(args, "target_transitions", 0) or 0) <= 0:
         return ""
@@ -228,7 +227,7 @@ def node_volume_conflict(args: Any, *, source: str | None = None) -> str:
 
 
 #: 「离线自动复原」在显式 `--rollout-src` 下**不成立**——已喊过的（课, 实测值）去重：
-#: `_rollout_source` 每轮都会被问一次，不去重就是每轮刷一行。
+#: `rollout_source` 每轮都会被问一次，不去重就是每轮刷一行。
 RESTORE_UNSUPPORTED = WarnOnce()
 
 
@@ -252,10 +251,10 @@ def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
     )
 
 
-def _run_segment_iters(args: Any) -> int:
+def run_segment_iters(args: Any) -> int:
     """导出包的段长声明（0 = 关；<0 = 到课程末尾，课程无限时 = 一段（缺省 `RUN_SEGMENT_DEFAULT_ITERS`，**无上界**））。
 
-    优先级与 `_rollout_source` 同口径：CLI `--run-iters` > `courses.<stem>.run_iters` >
+    优先级与 `rollout_source` 同口径：CLI `--run-iters` > `courses.<stem>.run_iters` >
     `rl.run_iters` > 0。**缺省 0 = 关**（历史行为逐字节不变；要导包才显式开）。
     选项住 rl-config，永不进 curricula（D14 血缘）。
 
@@ -292,10 +291,9 @@ def _run_segment_iters(args: Any) -> int:
         return 0
 
 
-run_segment_iters = _run_segment_iters
 
 
-def _gpu_push_nodes(remote_token: str) -> list[dict]:
+def gpu_push_nodes(remote_token: str) -> list[dict]:
     """GPU push 节点清单（HUB 推模式，DECISIONS §340 补充 4）：
     环境变量 REMOTE_PUSH_NODE（冒烟预演注入本机伪节点，优先）→
     rl-config `nodes[].gpu_push=true`（真 GPU 机器，URL 指向其 worker_server 隧道）。
@@ -324,7 +322,7 @@ def _gpu_push_nodes(remote_token: str) -> list[dict]:
 REMOTE_TRANSPORTS: tuple[str, ...] = ("auto", "pull", "push", "hubpush")
 
 
-def _hub_push_opt_in() -> bool:
+def hub_push_opt_in() -> bool:
     """是否**允许** hub 中介推送（rl-config `rl.hub_push`；**缺省 = 允许**）。
 
     auto 下它是唯一切到 `hubpush` 的开关（CLI `--remote-transport hubpush` 则无条件切）：
@@ -640,7 +638,7 @@ def wire_from_result(
     }
 
 
-def _remote_forward_agg(agg: dict) -> dict:
+def remote_forward_agg(agg: dict) -> dict:
     """云 worker result agg → 训练侧结算 agg（与 PPO 引擎 update 的 agg 同口径）。
 
     2026-09-08 vk1 事故回归：R5§363 之后云端 agg 已携带 `kickstart`（缰绳遥测），
@@ -777,7 +775,7 @@ def resolve_shard_corpus_fmt(
     return next(iter(fmts), "full")
 
 
-def _gate_round_shards(
+def gate_round_shards(
     *,
     local_shards: list,
     rollout_spec: Any,

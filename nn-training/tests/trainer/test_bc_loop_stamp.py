@@ -8,7 +8,7 @@
 
 import re
 
-from trainer.bc_loop import _strip_stamp
+from trainer.bc_loop import strip_stamp
 
 EPOCH = (
     "[11:30:53] [epoch   7/60] train_loss=0.1 val_loss=0.2 "
@@ -17,7 +17,7 @@ EPOCH = (
 
 
 def test_strip_stamp_makes_epoch_line_parseable() -> None:
-    bare = _strip_stamp(EPOCH)
+    bare = strip_stamp(EPOCH)
     assert bare.startswith("[epoch")
     # 与 bc_loop 的生产正则同形（v6 行带 value；该正则是行首锚定 + re.match）。
     m = re.match(
@@ -29,4 +29,4 @@ def test_strip_stamp_makes_epoch_line_parseable() -> None:
 
 
 def test_strip_stamp_leaves_plain_lines_alone() -> None:
-    assert _strip_stamp("[train] samples total=1") == "[train] samples total=1"
+    assert strip_stamp("[train] samples total=1") == "[train] samples total=1"

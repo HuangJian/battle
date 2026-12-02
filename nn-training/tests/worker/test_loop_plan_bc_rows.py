@@ -27,7 +27,7 @@ if str(ROOT) not in sys.path:
 
 import worker.bc_config as bc_config
 from trainer.loop_plan import WAIT_IDLE, WAIT_INFLIGHT, WAIT_READY, bc_inflight
-from trainer.run_rl_cluster import _fmt_table, build_rows
+from trainer.run_rl_cluster import build_rows, fmt_table
 from worker.bc_ledger import ROUND_DONE_EVENT
 from worker.loop_scheduler import CourseQueue, Supervisor
 from worker.loop_tasks import Task, TaskResult
@@ -206,7 +206,7 @@ def test_two_rows_coexist_in_one_table(tmp_path: Path, curricula: Path) -> None:
     assert by["bc-x"]["waiting"]["kind"] == WAIT_INFLIGHT
     assert by["c4-dodge"]["kind"] == "rl" and by["c4-dodge"]["it"] == 8
 
-    table = _fmt_table(rows)
+    table = fmt_table(rows)
     assert "kind" in table.splitlines()[0]  # 人读表也区分种类
     assert "bc 课程（轮指针 it2）" in table
     # BC 行不得摆一排 RL 的零（那读起来像真的，其实没有这一回事）

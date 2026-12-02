@@ -136,7 +136,7 @@ class LoopRunner:
         调用（`planner`），`finish_reason` 必须与它同源——文案里的数就是判据用的数。
 
         收官后改大 iters 不会自己复活：队列 `DONE` 后没有 planner，重开走
-        `loop_serve._revive_hygiene`（清 `finished`）+ 停→开 重新入队。
+        `loop_serve.revive_hygiene`（清 `finished`）+ 停→开 重新入队。
         """
         if self.iters > 0:
             return int(self.iters)

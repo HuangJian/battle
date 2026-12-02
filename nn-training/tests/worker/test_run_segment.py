@@ -31,8 +31,8 @@ from tests.helpers.run_fixtures import publish_run, run_args
 from trainer.loop_steps import (
     ROLLOUT_SRCS,
     ROLLOUT_SRCS_RETIRED,
-    _rollout_source,
-    _run_segment_iters,
+    rollout_source,
+    run_segment_iters,
 )
 from worker.cli import build_argparser
 from worker.iter_job import build_iter_spec
@@ -43,7 +43,7 @@ from worker.plan import PlanSpec, build_plan, planned_iters
 
 def test_segment_iters_defaults_to_off() -> None:
     """缺省 0 = 关（历史行为逐字节不变）；无课程也无配置 → 0。"""
-    assert _run_segment_iters(run_args()) == 0
+    assert run_segment_iters(run_args()) == 0
 
 
 def test_segment_iters_cli_wins_over_config() -> None:
@@ -53,7 +53,7 @@ def test_segment_iters_cli_wins_over_config() -> None:
             "courses": {"x1": {"run_iters": 9}},
             "rl": {"run_iters": 5},
         }
-        assert _run_segment_iters(run_args(run_iters=2, course_path="curricula/x1.jsonc")) == 2
+        assert run_segment_iters(run_args(run_iters=2, course_path="curricula/x1.jsonc")) == 2
 
 
 def test_segment_iters_reads_course_then_rl() -> None:
@@ -66,13 +66,13 @@ def test_segment_iters_reads_course_then_rl() -> None:
             "courses": {stem: {"run_iters": 6}},
             "rl": {"run_iters": 3},
         }
-        assert _run_segment_iters(run_args(course_path="curricula/x1.jsonc")) == 6
+        assert run_segment_iters(run_args(course_path="curricula/x1.jsonc")) == 6
         dc.load_dist_config.return_value = {"courses": {}, "rl": {"run_iters": 3}}
-        assert _run_segment_iters(run_args(course_path="curricula/x1.jsonc")) == 3
+        assert run_segment_iters(run_args(course_path="curricula/x1.jsonc")) == 3
         dc.load_dist_config.return_value = (
             None  # 读不到的**真实形态**（load_dist_config 自己捕 I/O）
         )
-        assert _run_segment_iters(run_args(course_path="curricula/x1.jsonc")) == 0
+        assert run_segment_iters(run_args(course_path="curricula/x1.jsonc")) == 0
 
 
 def test_console_written_course_keys_drive_the_per_round_read() -> None:
@@ -98,8 +98,8 @@ def test_console_written_course_keys_drive_the_per_round_read() -> None:
         with patch("trainer.loop_transport.common.distribution") as dc:
             dc.load_dist_config.return_value = cfg
             args = run_args(rollout_src="auto", course_path="curricula/x1.jsonc")
-            assert _rollout_source(args) == want_src
-            assert _run_segment_iters(args) == want_seg
+            assert rollout_source(args) == want_src
+            assert run_segment_iters(args) == want_seg
 
 
 def test_rollout_src_run_is_retired_but_tolerated() -> None:
@@ -110,16 +110,16 @@ def test_rollout_src_run_is_retired_but_tolerated() -> None:
     """
     assert "run" not in ROLLOUT_SRCS
     assert ROLLOUT_SRCS_RETIRED == ("run",)
-    assert _rollout_source(run_args(rollout_src="run")) == "local"
-    assert _rollout_source(run_args(rollout_src="node")) == "node"
+    assert rollout_source(run_args(rollout_src="run")) == "local"
+    assert rollout_source(run_args(rollout_src="node")) == "node"
     # 显式 CLI 给了垃圾值 ⇒ 响亮拒跑（不许静默退化）
     with pytest.raises(SystemExit, match="未知 --rollout-src"):
-        _rollout_source(run_args(rollout_src="cloud"))
+        rollout_source(run_args(rollout_src="cloud"))
     # 配置里给了垃圾值 ⇒ 容忍成 local（旧行为逐字节不变：配置写错不该炸训练）
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = {"courses": {"x1": {"rollout_src": "cloud"}}}
         assert (
-            _rollout_source(run_args(rollout_src="auto", course_path="curricula/x1.jsonc"))
+            rollout_source(run_args(rollout_src="auto", course_path="curricula/x1.jsonc"))
             == "local"
         )
 
@@ -127,7 +127,7 @@ def test_rollout_src_run_is_retired_but_tolerated() -> None:
 def test_cli_accepts_rollout_src_run() -> None:
     """命令行仍须收 `run`（容忍读的最外一层）：控制台旧版本/历史命令行写了它，拒启 = brick 课程。
 
-    收下来之后由 `_rollout_source` 映射成 local + 一行 WARN（见上一条）。
+    收下来之后由 `rollout_source` 映射成 local + 一行 WARN（见上一条）。
     """
     ns = build_argparser("rl", {}).parse_args(["--rollout-src", "run"])
     assert ns.rollout_src == "run"
@@ -140,10 +140,10 @@ def test_cli_default_rollout_src_never_shadows_the_course_level_key() -> None:
 
     现场（plan/online-offline-role-routing §2.5）：argparse 的默认值曾是
     `_d("rollout_src", "auto")`——它把 rl-config 顶层的 `rl.rollout_src` 读成**默认值**，
-    于是 `_rollout_source` 第一行「非 auto 就早返回」直接命中 ⇒ 课程级配置被整个忽略
+    于是 `rollout_source` 第一行「非 auto 就早返回」直接命中 ⇒ 课程级配置被整个忽略
     （控制台写着 run、实际跑 local，而两者的日志形状一样）。
 
-    裁决后：默认恒为 `auto`（裁决回到课程级）；顶层 `rl.rollout_src` **仍在** `_rollout_source`
+    裁决后：默认恒为 `auto`（裁决回到课程级）；顶层 `rl.rollout_src` **仍在** `rollout_source`
     的兜底链里（课程级为空 ⇒ 照旧生效）⇒ 顶层配置的语义一字未变。
     """
     ns = build_argparser("rl", {"rollout_src": "node"}).parse_args([])
@@ -152,18 +152,18 @@ def test_cli_default_rollout_src_never_shadows_the_course_level_key() -> None:
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = {"courses": {"x1": {"rollout_src": "node"}}}
         assert (
-            _rollout_source(run_args(rollout_src=ns.rollout_src, course_path="curricula/x1.jsonc"))
+            rollout_source(run_args(rollout_src=ns.rollout_src, course_path="curricula/x1.jsonc"))
             == "node"
         )
     # 课程级为空 ⇒ 顶层照旧生效（这条保证上面那次改动不是「把顶层配置关掉了」）
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = {"rl": {"rollout_src": "node"}}
         assert (
-            _rollout_source(run_args(rollout_src=ns.rollout_src, course_path="curricula/x1.jsonc"))
+            rollout_source(run_args(rollout_src=ns.rollout_src, course_path="curricula/x1.jsonc"))
             == "node"
         )
     # 显式 CLI 仍然最高优先
-    assert _rollout_source(run_args(rollout_src="node", course_path="curricula/x1.jsonc")) == "node"
+    assert rollout_source(run_args(rollout_src="node", course_path="curricula/x1.jsonc")) == "node"
 
 
 def test_segment_plan_range_matches_declared_length() -> None:

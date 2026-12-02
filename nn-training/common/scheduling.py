@@ -11,7 +11,7 @@
   + `STRAGGLER_SEC` / `JOB_CANCEL_POLL_SEC` 两个阈值、`CLAIM_MODE_*`（策略侧的词，wire 只承载）；
 * **hub 中介推送**：`DISPATCH_HUB_PUSH` 标记 + `PUSH_*` 节奏/冷却/告警阈值 + `push_worker_id_of`；
 * **节点能力**：`CAP_*` / `NODE_CAPABILITIES` / `NODE_KINDS` + `node_capabilities` /
-  `sampler_nodes` / `push_worker_from_node`（判据与训练侧 `trainer/loop_steps._gpu_push_nodes`
+  `sampler_nodes` / `push_worker_from_node`（判据与训练侧 `trainer/loop_steps.gpu_push_nodes`
   **同一把尺子**，两边不一致的症状是 job 永远躺在队首）+ `pick_push_worker` / `push_job_wants_hub_push`。
 
 依赖面：**只有 stdlib**（`collections.abc` 的三个泛型）。不 import `common.protocol` —— 依赖方向是
@@ -189,7 +189,7 @@ def sampler_nodes(nodes: object) -> list[dict]:
 def push_worker_from_node(node: object, capability: str = CAP_GPU_PUSH) -> dict | None:
     """rl-config `nodes[]` 条目 → push worker；不是该能力的 push 节点 → None。
 
-    判据与训练侧 `trainer/loop_steps._gpu_push_nodes` **同一把尺子**（能力键且
+    判据与训练侧 `trainer/loop_steps.gpu_push_nodes` **同一把尺子**（能力键且
     `enabled` 缺省视为 true、url 非空）：两边若判据不同，就会出现「训练侧认为该推这台、
     hub 却认为一台都没有」——症状是 job 永远躺在队首（最难查的一种）。
 

@@ -552,7 +552,7 @@ def verify_corpus_format(shard_dirs: Sequence[Path | str], manifest: dict) -> No
     别的 kind 的 payload 不承诺语料格式（bc 自采集、iter 由节点自跑）。
 
     **零 shard 也是 ppo 的不合法形状**（2026-11-20 追查）：发布端
-    `trainer/loop_transport._gate_round_shards` 对本机轮硬门「无完整 shard 不许发布」，
+    `trainer/loop_transport.gate_round_shards` 对本机轮硬门「无完整 shard 不许发布」，
     而 node 轮（`rollout_spec` 非空）发的是 `kind=iter`、shard 集**必须为空** ⇒ 生产上
     不存在「合法零 shard 的 ppo job」（`--echo` 冒烟也不靠它：`hub/smoke_loopback` 造的是
     真 shard）。到这儿还是空 = 坏包，而训练核见到它只会 `discover_rl_shards` 返回空。

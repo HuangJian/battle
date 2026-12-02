@@ -476,11 +476,11 @@ def test_retired_run_source_is_tolerated_not_bricked(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(common_log, "log", lines.append)
 
     # CLI 与 rl-config 两条入口都要容忍（一条拒启就够 brick 一门课）
-    assert lt._rollout_source(SimpleNamespace(rollout_src="run", course_path="")) == "local"
+    assert lt.rollout_source(SimpleNamespace(rollout_src="run", course_path="")) == "local"
     assert any("已退役" in ln for ln in lines), lines
     n = len(lines)
-    assert lt._rollout_source(SimpleNamespace(rollout_src="run", course_path="")) == "local"
-    assert len(lines) == n, "同一（课, 值）只喊一次：`_rollout_source` 每轮都被问"
+    assert lt.rollout_source(SimpleNamespace(rollout_src="run", course_path="")) == "local"
+    assert len(lines) == n, "同一（课, 值）只喊一次：`rollout_source` 每轮都被问"
 
     monkeypatch.setattr(
         lt.common.distribution,
@@ -488,7 +488,7 @@ def test_retired_run_source_is_tolerated_not_bricked(monkeypatch: pytest.MonkeyP
         lambda: {"courses": {"c5-gae": {"rollout_src": "run"}}},
     )
     assert (
-        lt._rollout_source(SimpleNamespace(rollout_src="auto", course_path="curricula/c5-gae.jsonc"))
+        lt.rollout_source(SimpleNamespace(rollout_src="auto", course_path="curricula/c5-gae.jsonc"))
         == "local"
     )
     assert any("c5-gae" in ln and "已退役" in ln for ln in lines), lines
@@ -503,7 +503,7 @@ def test_explicit_rollout_src_declares_restore_unsupported(
     后自动续跑」**不支持**——必须明说（隐式依赖不得静默失败；否则课程永远等下去）。
 
     ★M2：这条契约现在只剩 `node`（`run` 已退役、走 `_note_retired_source` 那一条路）。
-    同一（课, 实测值）去重——`_rollout_source` 每轮都会被问一次。
+    同一（课, 实测值）去重——`rollout_source` 每轮都会被问一次。
     """
     from common import log as common_log
     from trainer import loop_transport as lt
@@ -513,14 +513,14 @@ def test_explicit_rollout_src_declares_restore_unsupported(
     monkeypatch.setattr(common_log, "log", lines.append)
 
     args = SimpleNamespace(rollout_src="node", run_iters=0, course_path="curricula/c5-gae.jsonc")
-    assert lt._rollout_source(args) == "node"
+    assert lt.rollout_source(args) == "node"
     assert any("不支持" in ln for ln in lines), lines
     n = len(lines)
-    assert lt._rollout_source(args) == "node"  # 去重：不再刷第二行
+    assert lt.rollout_source(args) == "node"  # 去重：不再刷第二行
     assert len(lines) == n
     # `local` 与这条契约无关：不喊
     assert (
-        lt._rollout_source(SimpleNamespace(rollout_src="local", run_iters=0, course_path=""))
+        lt.rollout_source(SimpleNamespace(rollout_src="local", run_iters=0, course_path=""))
         == "local"
     )
     assert len(lines) == n

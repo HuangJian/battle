@@ -148,7 +148,7 @@ def build_rows(courses: list[str], traj_root: str, sup: Supervisor) -> list[dict
     return rows
 
 
-def _fmt_table(rows: list[dict]) -> str:
+def fmt_table(rows: list[dict]) -> str:
     """人读表：课程 / 种类 / 轮次 / 状态 / 当前任务 / 待办 / 在飞 / 在等什么 / 关键事实。"""
     out: list[str] = []
     hdr = (
@@ -370,7 +370,7 @@ def _plan_view(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps({"courses": rows, "pools": sup.snapshot()["pools"]}, ensure_ascii=False))
     else:
-        print(_fmt_table(rows))
+        print(fmt_table(rows))
         pools = sup.snapshot()["pools"]
         print(
             "\n本机资源池（任一时刻可持有票数）："

@@ -78,7 +78,7 @@ def _read_summary(eval_jsonl: Path, key16: str, it: int) -> dict | None:
     return found
 
 
-def _write_summary_for_wver(eval_jsonl: Path, key16: str, it: int, t0: float) -> int:
+def write_summary_for_wver(eval_jsonl: Path, key16: str, it: int, t0: float) -> int:
     """从账本中同 wver 的全部 event=eval 行聚合，为 it 写一份 eval_summary。
 
     用于「同权重已在别轮评完」：`EvalDispatcher` 在那种情况会早退**不写 summary**
@@ -359,7 +359,7 @@ def main() -> int:
     if summary is None:
         # 派发器早退（同 wver 语料已评完）时不会写 summary，也可能一局都没落盘
         # （节点全不可达 + 本机份额 0）——前者按同 wver 回填读数，后者回填 0 行。
-        n = _write_summary_for_wver(eval_jsonl, key16, args.iter, time.time())
+        n = write_summary_for_wver(eval_jsonl, key16, args.iter, time.time())
         log(f"[evalA] 本次无 summary — 按同 wver 回填（n={n}）")
         summary = _read_summary(eval_jsonl, key16, args.iter)
     # 逐局产物（local-eval/_eval_report.json 等）随收工清掉：账本行已带全部字段，

@@ -232,15 +232,15 @@ def test_settle_summary_ignores_bc_evalboard_rows(tmp_path: Path) -> None:
 
 
 def test_eval_a_once_reused_summary_has_no_dual_track_fields(tmp_path: Path) -> None:
-    """手动 evalA 的「同权重已在别轮评完」补 summary（`_write_summary_for_wver`）同口径：
+    """手动 evalA 的「同权重已在别轮评完」补 summary（`write_summary_for_wver`）同口径：
     行里只有 `winRate`/`clearRate`，没有锚点/轮转轨的残影。"""
-    from trainer.eval_a_once import _write_summary_for_wver
+    from trainer.eval_a_once import write_summary_for_wver
 
     elog = tmp_path / "eval_log.jsonl"
     _write_eval_rows(
         elog, [_eval_row(2, 0, EVAL_SEEDS[0], 1), _eval_row(2, 0, EVAL_SEEDS[1], 0)]
     )
-    assert _write_summary_for_wver(elog, WVER, 2, 0.0) == 2
+    assert write_summary_for_wver(elog, WVER, 2, 0.0) == 2
     summ = next(
         json.loads(ln)
         for ln in elog.read_text(encoding="utf-8").splitlines()

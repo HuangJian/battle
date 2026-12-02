@@ -207,7 +207,7 @@ def _shard_files_present(d: Path) -> bool:
     （intent 线本就不产 `metrics.npy`，replay 形态又去掉 `obs/scalars`），于是
         `worker.resume.scan_traj_shards`（只认 manifest + 血缘）= 140/140 齐，
         `iter_shard_dirs`（发布端）            = 0
-    ⇒ `_gate_round_shards` 抛「无完整 shard」，课程一步级下线，PPO 永远收不到这轮语料。
+    ⇒ `gate_round_shards` 抛「无完整 shard」，课程一步级下线，PPO 永远收不到这轮语料。
     而这两个判据本来就该是同一条：清单的唯一出处 = `common.shard.shard_files_for`。
 
     manifest 读不出 / 不是对象 ⇒ 不完整（与 `scan_traj_shards` 同口径：没有 manifest 就不是

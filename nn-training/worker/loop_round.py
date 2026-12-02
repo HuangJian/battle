@@ -156,11 +156,11 @@ def resolve_collect_mode(
 
     ★M2：`COLLECT_HELD` 的输入是 **`held`**（调用方用 `trainer/loop_hold.course_held(args)`
     算好：hub 直问 ∨ 控制文件缓存），不再是 `source` / `seg`。旧配置里的
-    `rollout_src=run` / `run_iters` 由 `_rollout_source` **容忍读**（映射成本机 + 一行 WARN）
+    `rollout_src=run` / `run_iters` 由 `rollout_source` **容忍读**（映射成本机 + 一行 WARN）
     —— 它们是历史残留，不代表「现在有人在跑」（那正是 §5 表里第 5 条要拆的耦合）。
 
-    `source` 取 `trainer/loop_steps.py::_rollout_source` 的返回值（auto 已解析过）；`seg` 取
-    `_run_segment_iters`（`>0` = N 轮，`<0` = 到课程末尾）——退役后 `seg` 只剩一个用途：
+    `source` 取 `trainer/loop_steps.py::rollout_source` 的返回值（auto 已解析过）；`seg` 取
+    `run_segment_iters`（`>0` = N 轮，`<0` = 到课程末尾）——退役后 `seg` 只剩一个用途：
     `--export-bundle` 的「跑到哪停」。
 
     2026-10-23：本函数变薄包装（保留旧签名给既有读者/用例），裁决与降级原因见

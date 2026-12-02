@@ -81,7 +81,7 @@ def _course_file_fp(args) -> str | None:
         return None
 
 
-def _kickstart_startup_check(args: Any, start_it: int) -> float:
+def kickstart_startup_check(args: Any, start_it: int) -> float:
     """BC 缰绳重启自检（纯逻辑，可单测；IO 仅读存在性 + 写一行日志）。
 
     ① bc 文件启动期即查（换机器漏同步权重 ≠ 静默裸奔；失败指到 in-use 备份）；
@@ -122,7 +122,7 @@ def _kickstart_startup_check(args: Any, start_it: int) -> float:
     return kk0
 
 
-def _paired_seed_startup_check(args: Any, rotate_seed: int, rs_source: str) -> None:
+def paired_seed_startup_check(args: Any, rotate_seed: int, rs_source: str) -> None:
     """§2.5 配对 rotateSeed 启动自检（plan/accident.plan.md §2）。
 
     两件事，分工明确：
@@ -674,7 +674,7 @@ class LoopLifecycle:
         write_run_start(self._host.jsonl_path, args, rotate_seed)
         # §2.5 配对核对：本课声明 vs 实际生效（不等 ⇒ 拒启）+ 同 V 课程表与各臂账本读数（响亮）。
         # 位置：写 run_start **之后**（核对要读到本臂刚落的这一条）。
-        _paired_seed_startup_check(args, rotate_seed, rs_source)
+        paired_seed_startup_check(args, rotate_seed, rs_source)
 
         log(
             f"[run_rl] mode={args.mode} "
@@ -754,7 +754,7 @@ class LoopLifecycle:
                     f"[run_rl] resume: inherited entropy peak={self._host.guard_trip.ent_peak:.3f} (F4 ENT baseline)"
                 )
         self._host.land_start_it(start_it)
-        _kickstart_startup_check(args, start_it)
+        kickstart_startup_check(args, start_it)
         # 吞吐 T3：eval 稀疏化周期（默认 1 = 每轮，字节一致；>1 = 每 N 轮一次）。
         # 2026-09-03 修正：`or 1` 曾把显式 eval_every=0 吞成 1（想关闭 eval 却变成
         # 每轮都跑——课程 _s5t 测试期实测）。现在 0 表示关闭；默认（cli/rl-config

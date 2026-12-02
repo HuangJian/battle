@@ -1,7 +1,7 @@
 """test_batch_runner_split — B 层执行面出包的契约守卫（S27/B3，plan §5.5.4 第三步）。
 
 2026-09-25：`trainer/batch_eval.py` 拆分的第三步 —— `BatchEvalRunner` / `dispatch_batch_bg`
-（连同它独占的五个常量与 `_heartbeat`）**纯搬**到 `trainer/batch_runner.py`。
+（连同它独占的五个常量与 `heartbeat`）**纯搬**到 `trainer/batch_runner.py`。
 
 本文件钉两类东西，两者都不是「搬得对」（逐字节对账在 `tmp/verify_b3.py`），而是
 **搬完之后仍然成立、且只有搬完才需要守**的契约：
@@ -53,7 +53,7 @@ EVAL_SRC = EVAL_PATH.read_text(encoding="utf-8")
 
 #: 搬进执行器模块的成员：2 个公开名 + 1 个私有名 + 5 个执行器独占常量。
 MOVED_PUBLIC = ("BatchDispatchSpec", "BatchEvalRunner", "dispatch_batch_bg")
-MOVED_PRIVATE = ("_heartbeat",)
+MOVED_PRIVATE = ("heartbeat",)
 #: 2026-11-20：五个执行侧常量跟着「谁读它」分两家 —— 开单元/收尾那三个留在执行器，
 #: 通道机器独占的两个（背压上限 / 收尾僵死宽限）随机器搬去 `trainer/batch_lanes.py`。
 RUNNER_CONSTS = (
@@ -383,14 +383,14 @@ def test_heartbeat_writes_state_and_swallows_failure(monkeypatch) -> None:
 
     seen: list[dict] = []
     monkeypatch.setattr(hb, "write_state", lambda **kw: seen.append(kw))
-    br._heartbeat(batch_id="b1", rung=None, remaining_units=0)
+    br.heartbeat(batch_id="b1", rung=None, remaining_units=0)
     assert seen == [{"batch_id": "b1", "rung": None, "remaining_units": 0}]
 
     def boom(**kw):
         raise RuntimeError("board down")
 
     monkeypatch.setattr(hb, "write_state", boom)
-    br._heartbeat(batch_id="b1")  # 不抛（心跳绝不打断单元）
+    br.heartbeat(batch_id="b1")  # 不抛（心跳绝不打断单元）
 
 
 def test_dispatch_batch_bg_starts_a_daemon_thread_from_the_new_home(monkeypatch) -> None:

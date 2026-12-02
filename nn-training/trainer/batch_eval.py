@@ -8,11 +8,11 @@
 |---|---|---|
 | 规划 / 判据 / 门（`plan_units` · `plan_verdict_units` · `units_for_batch` · `node_gate_reason` · `is_transient_error` · `kind_for_policy` + 桶常量） | `biz/batch_plan.py` | 2026-09-25 S25/B1（纯搬） |
 | 台账 + 请求面（`BatchStore` 八个具名转移 · 锁 · 原子发布 · `data_root` / `utc_now_iso`） | `trainer/batch_store.py` | 2026-09-25 S26/B2（状态收进唯一所有者） |
-| 执行面（`BatchEvalRunner` · `dispatch_batch_bg` + 它们独占的常量与 `_heartbeat`） | `trainer/batch_runner.py` | 2026-09-25 S27/B3（纯搬） |
+| 执行面（`BatchEvalRunner` · `dispatch_batch_bg` + 它们独占的常量与 `heartbeat`） | `trainer/batch_runner.py` | 2026-09-25 S27/B3（纯搬） |
 | 接线 `maybe_dispatch_batch` + 常量 `ONESHOT_EVAL_KIND` | **本模块** | —— |
 
 **刻意不经门面转发的**（转发了只会制造「名字还在、没人读」的静默空操作，S16/S19 记过两次）：
-执行器独占的五个常量 + `_heartbeat` · store 的内部文件名常量 · 三个台账私有 seam
+执行器独占的五个常量 + `heartbeat` · store 的内部文件名常量 · 三个台账私有 seam
 （`_persist_of` / `_requeue` / `_reopen_for_resume` —— 调用点已改到 store 的具名转移上）。
 它们在门面上是**响亮**的 AttributeError，而不是一个静默生效的 patch 锚点。
 

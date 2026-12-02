@@ -2,7 +2,7 @@
 
 现场：`hier-option-5.it209` 的 140 个 intent+replay shard 都在盘上，
 `worker.resume.scan_traj_shards` 报 140/140 齐，发布端 `iter_shard_dirs` 报 **0** ⇒
-`_gate_round_shards` 抛「无完整 shard」⇒ 课程一步级 SystemExit、PPO 永远拿不到语料。
+`gate_round_shards` 抛「无完整 shard」⇒ 课程一步级 SystemExit、PPO 永远拿不到语料。
 
 根因是老判据硬编码 `obs.npy or metrics.npy`：intent 线本就不产 `metrics.npy`，
 replay 形态又去掉 `obs/scalars/extra` ⇒ 一个 intent+replay shard 两张都没有。

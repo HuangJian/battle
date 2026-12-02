@@ -127,7 +127,7 @@ def test_write_summary_for_wver_backfills_reused_readout(tmp_path: Path) -> None
     ]
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 
-    n = eval_a_once._write_summary_for_wver(p, "a" * 16, 177, time.time())
+    n = eval_a_once.write_summary_for_wver(p, "a" * 16, 177, time.time())
     assert n == 3
 
     got = eval_a_once._read_summary(p, "a" * 16, 177)
@@ -143,7 +143,7 @@ def test_write_summary_for_wver_no_rows_returns_zero(tmp_path: Path) -> None:
     """账本里根本没有该 wver 的局 → 0（调用方据此响亮失败，不写空 summary）。"""
     p = tmp_path / "eval_log.jsonl"
     p.write_text(json.dumps(_row(wver="d" * 16)) + "\n", encoding="utf-8")
-    written = eval_a_once._write_summary_for_wver(p, "a" * 16, 177, time.time())
+    written = eval_a_once.write_summary_for_wver(p, "a" * 16, 177, time.time())
     assert written == 0
     summary = eval_a_once._read_summary(p, "a" * 16, 177)
     assert summary is None

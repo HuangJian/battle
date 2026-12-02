@@ -5,7 +5,7 @@
 
 本文件覆盖三层，全部不依赖 torch / 不 spawn bun：
   ① 纯函数（`push_worker_from_node` / `pick_push_worker`）——登记的判据必须与训练侧
-     `_gpu_push_nodes` 同一把尺子，挑选的四道闸（在线/不忙/在飞<并发/不在避让名单）；
+     `gpu_push_nodes` 同一把尺子，挑选的四道闸（在线/不忙/在飞<并发/不在避让名单）；
   ② `PushWorkers` 登记表——rl-config 热重载（mtime）+ 周期探活（失败即「未知 ⇒ 当它在忙」）；
   ③ `PushDispatcher` 全链路——真 store + 真 hub HTTP 端点 + **假 GPU worker server**
      （实现 `/ping` `/job` `/job/{id}/result` 三件套，不跑任何真实运算）。
@@ -77,7 +77,7 @@ def _hub(tmp_path: Path, courses: list[str]) -> HubQueue:
 
 
 def test_push_worker_from_node_mirrors_trainer_side_filter() -> None:
-    """判据与训练侧 `_gpu_push_nodes` 同尺子：gpu_push + enabled（缺省 true）+ 非空 url。"""
+    """判据与训练侧 `gpu_push_nodes` 同尺子：gpu_push + enabled（缺省 true）+ 非空 url。"""
     assert push_worker_from_node({"id": "g1", "url": "https://x/", "gpu_push": True}) == {
         "id": "g1",
         "url": "https://x",

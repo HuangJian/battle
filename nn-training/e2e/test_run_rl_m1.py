@@ -254,13 +254,13 @@ def test_kickstart_coef_ignores_restart() -> None:
 
 
 def test_kickstart_startup_check() -> None:
-    print("[fast] _kickstart_startup_check：换机器缺 bc 响亮拦截＋kk 落日志")
+    print("[fast] kickstart_startup_check：换机器缺 bc 响亮拦截＋kk 落日志")
     import tempfile
 
-    from trainer.loop_lifecycle import _kickstart_startup_check
+    from trainer.loop_lifecycle import kickstart_startup_check
 
     off = types.SimpleNamespace(kickstart_ref=False)
-    assert _kickstart_startup_check(off, 31) == 0.0, "未启用 → 0.0 零副作用"
+    assert kickstart_startup_check(off, 31) == 0.0, "未启用 → 0.0 零副作用"
     with tempfile.TemporaryDirectory() as td:
         bc = str(Path(td) / "w.json")
         Path(bc).write_text("{}", encoding="utf-8")
@@ -274,7 +274,7 @@ def test_kickstart_startup_check() -> None:
             bc=bc,
         )
         # 同 test_kickstart_coef_ignores_restart：it31 已在 NEGLIGIBLE_COEF 之下 ⇒ 精确 0.0。
-        assert _kickstart_startup_check(args, 31) == 0.0, "resume it31 → kk == 0.0（不回满额）"
+        assert kickstart_startup_check(args, 31) == 0.0, "resume it31 → kk == 0.0（不回满额）"
         missing = types.SimpleNamespace(
             epochs=4,
             warmup_iters=0,
@@ -285,7 +285,7 @@ def test_kickstart_startup_check() -> None:
             bc=str(Path(td) / "nope.json"),
         )
         try:
-            _kickstart_startup_check(missing, 31)
+            kickstart_startup_check(missing, 31)
             raise AssertionError("缺 bc 应拦截")
         except SystemExit as e:
             assert "in-use" in str(e), "拦截信息指到 in-use 备份"

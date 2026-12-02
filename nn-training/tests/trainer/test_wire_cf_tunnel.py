@@ -27,7 +27,7 @@ NN_ROOT = Path(__file__).resolve().parents[2]
 if str(NN_ROOT) not in sys.path:
     sys.path.insert(0, str(NN_ROOT))
 
-from trainer.loop_steps import _course_cf_tunnel
+from trainer.loop_steps import course_cf_tunnel
 from worker.cli import build_argparser
 
 COURSE = "nn-training/curricula/s-dodge.jsonc"
@@ -83,7 +83,7 @@ def test_illegal_value_rejected_loudly() -> None:
 def test_cli_value_wins_without_touching_config() -> None:
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = _cfg({"cf_protocol": "auto"}, {"s-dodge": {"cf_protocol": "quic"}})
-        got = _course_cf_tunnel(_args(COURSE, remote_cf_protocol="http2", remote_cf_edge_ip="6"))
+        got = course_cf_tunnel(_args(COURSE, remote_cf_protocol="http2", remote_cf_edge_ip="6"))
     assert got == ("http2", "6")
     assert not dc.load_dist_config.called, "CLI 已给值就不该再读盘（省 IO，避免误报）"
 
@@ -93,7 +93,7 @@ def test_course_override_beats_rl_block() -> None:
     courses = {"s-dodge": {"cf_protocol": "quic", "cf_edge_ip": "6"}}
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = _cfg({"cf_protocol": "http2", "cf_edge_ip": "4"}, courses)
-        assert _course_cf_tunnel(_args(COURSE)) == ("quic", "6")
+        assert course_cf_tunnel(_args(COURSE)) == ("quic", "6")
 
 
 def test_rl_block_used_when_course_has_no_override() -> None:
@@ -101,7 +101,7 @@ def test_rl_block_used_when_course_has_no_override() -> None:
         dc.load_dist_config.return_value = _cfg(
             {"cf_protocol": "http2", "cf_edge_ip": "4"}, {"s-dodge": {}}
         )
-        assert _course_cf_tunnel(_args(COURSE)) == ("http2", "4")
+        assert course_cf_tunnel(_args(COURSE)) == ("http2", "4")
 
 
 def test_other_course_is_not_leaked() -> None:
@@ -109,7 +109,7 @@ def test_other_course_is_not_leaked() -> None:
     courses = {"other": {"cf_protocol": "quic"}}
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = _cfg({"cf_protocol": "http2"}, courses)
-        assert _course_cf_tunnel(_args(COURSE)) == ("http2", None)
+        assert course_cf_tunnel(_args(COURSE)) == ("http2", None)
 
 
 # ────────────────────────── ③ 降级：绝不炸训练 ──────────────────────────
@@ -119,7 +119,7 @@ def test_no_args_attributes_at_all_is_safe() -> None:
     """旧 args（没这两个属性）→ (None, None)，不 AttributeError。"""
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = _cfg({"cf_protocol": "http2"})
-        assert _course_cf_tunnel(_args("")) == (None, None)
+        assert course_cf_tunnel(_args("")) == (None, None)
 
 
 def test_config_read_failure_is_silent() -> None:
@@ -130,7 +130,7 @@ def test_config_read_failure_is_silent() -> None:
     """
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = None
-        assert _course_cf_tunnel(_args(COURSE, remote_cf_protocol="http2")) == ("http2", None)
+        assert course_cf_tunnel(_args(COURSE, remote_cf_protocol="http2")) == ("http2", None)
 
 
 def test_a_programmer_error_in_the_config_read_is_not_swallowed() -> None:
@@ -142,12 +142,12 @@ def test_a_programmer_error_in_the_config_read_is_not_swallowed() -> None:
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.side_effect = AttributeError("cfg shape changed")
         with pytest.raises(AttributeError):
-            _course_cf_tunnel(_args(COURSE, remote_cf_protocol="http2"))
+            course_cf_tunnel(_args(COURSE, remote_cf_protocol="http2"))
 
 
 def test_no_course_path_skips_config_entirely() -> None:
     with patch("trainer.loop_transport.common.distribution") as dc:
-        assert _course_cf_tunnel(_args("")) == (None, None)
+        assert course_cf_tunnel(_args("")) == (None, None)
         assert not dc.load_dist_config.called
 
 
@@ -157,7 +157,7 @@ def test_wire_from_result_records_resolved_values() -> None:
 
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = _cfg({"cf_protocol": "http2", "cf_edge_ip": "4"})
-        proto, edge = _course_cf_tunnel(_args(COURSE))
+        proto, edge = course_cf_tunnel(_args(COURSE))
     w = wire_from_result({}, is_push=True, cfg={"protocol": proto, "edge_ip": edge, "slim": True})
     assert w["protocol"] == "http2"
     assert w["edge_ip"] == "4"

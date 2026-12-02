@@ -103,7 +103,7 @@ NOT_FORWARDED = (
     "RECOVER_PING_SEC",
     "NO_CONSUMER_GRACE_SEC",
     "NODE_RECOVERY_TRIES",
-    "_heartbeat",
+    "heartbeat",
     # store 的内部文件名常量（消费者用 store 的路径口径，不自己拼）
     "BATCHES_FILE",
     "BATCHES_TMP_FILE",

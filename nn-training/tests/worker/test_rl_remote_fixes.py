@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
 
 from typing import Any, cast
 
-from trainer.loop_steps import IterSupport, _remote_forward_agg, kickstart_warn_kind
+from trainer.loop_steps import IterSupport, kickstart_warn_kind, remote_forward_agg
 from worker.config import CourseConfig, PpoScheduleEntry, RewardBlock
 
 # 与 p4-onset 课程同形的分段表 + 已知可编译的奖励公式（build_reward_fn 白名单内）。
@@ -83,7 +83,7 @@ def test_remote_forward_agg_carries_kickstart() -> None:
         "mean_ret": 0.0016,
         "kickstart": 0.6343,
     }
-    out = _remote_forward_agg(agg)
+    out = remote_forward_agg(agg)
     assert out["kickstart"] == pytest.approx(0.6343)
     assert out["kl"] == pytest.approx(0.00496)
     assert out["value"] == pytest.approx(0.4604)
@@ -92,7 +92,7 @@ def test_remote_forward_agg_carries_kickstart() -> None:
 def test_remote_forward_agg_old_worker_defaults() -> None:
     """旧 worker（agg 无 kickstart 键）→ 0.0 兜底，不破迭代行结构、不抛。"""
     agg = {"policy": 0.1, "value": 0.2, "entropy": 0.3, "kl": 0.4, "mean_ret": 0.5}
-    out = _remote_forward_agg(agg)
+    out = remote_forward_agg(agg)
     assert out["kickstart"] == 0.0
     assert out["kl"] == 0.4
 
@@ -110,9 +110,9 @@ def test_remote_forward_agg_carries_value_new_rms() -> None:
         "kickstart": 0.0,
         "value_new_rms": 0.3015,
     }
-    out = _remote_forward_agg(agg)
+    out = remote_forward_agg(agg)
     assert out["value_new_rms"] == pytest.approx(0.3015)
-    assert _remote_forward_agg({"kl": 0.4})["value_new_rms"] == 0.0
+    assert remote_forward_agg({"kl": 0.4})["value_new_rms"] == 0.0
 
 
 def test_remote_forward_agg_carries_policy_new_rms() -> None:
@@ -130,9 +130,9 @@ def test_remote_forward_agg_carries_policy_new_rms() -> None:
         "value_new_rms": 0.3015,
         "policy_new_rms": 0.2714,
     }
-    out = _remote_forward_agg(agg)
+    out = remote_forward_agg(agg)
     assert out["policy_new_rms"] == pytest.approx(0.2714)
-    assert _remote_forward_agg({"kl": 0.4})["policy_new_rms"] == 0.0
+    assert remote_forward_agg({"kl": 0.4})["policy_new_rms"] == 0.0
 
 
 def test_kickstart_warn_kind() -> None:

@@ -2,7 +2,7 @@
 
 从 `trainer/bc_loop.py` 拆出（2026-11-26，单文件 LOC < 1000）：bc_loop 保留课程编排与
 云端往返，本模块只拥有「本机训练进程」这一段。`bc_loop` 仍以同名门面导出
-`train_local_bc` / `_strip_stamp`，调用点与 monkeypatch 面不变。
+`train_local_bc` / `strip_stamp`，调用点与 monkeypatch 面不变。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ NN_ROOT = REPO_ROOT / "nn-training"
 _STAMP_PREFIX = re.compile(r"^\[\d{2}:\d{2}:\d{2}\] ")
 
 
-def _strip_stamp(line: str) -> str:
+def strip_stamp(line: str) -> str:
     """剥掉行首的 `[HH:MM:SS] `（无戳行原样返回）。"""
     return _STAMP_PREFIX.sub("", line)
 _EPOCH_LINE_RE = re.compile(
@@ -247,7 +247,7 @@ def _local_run_process(plan: _LocalBcPlan, cmd: list[str], log) -> None:
         out_lines.append(line)
         # 训练器自带时间戳（2026-11-12）——中继与解析都走剥戳后的正文：`log()` 会再
         # 加一道自己的时间戳，账本正则要的是 `[epoch` 在行首。
-        _local_handle_line(plan, _strip_stamp(line), evaluated, log)
+        _local_handle_line(plan, strip_stamp(line), evaluated, log)
     rc = proc.wait()
     if rc != 0:
         # 失败把尾段响亮带出（全量输出已随流中继进日志，这里只补尾部定位）

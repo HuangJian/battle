@@ -10,7 +10,7 @@
 形状（为什么这样切）：
   * **注册表**（`PushWorkers`）：读 rl-config `nodes[]` 里 `gpu_push` 的条目——控制台的
     「worker 登记入口」回写的正是它们——并周期 `GET /ping` 探活；热重载按 mtime，控制台
-    写完配置不必重启 hub（这个入口的全部意义就在这）。判据与训练侧 `_gpu_push_nodes`
+    写完配置不必重启 hub（这个入口的全部意义就在这）。判据与训练侧 `gpu_push_nodes`
     **同一把尺子**（`gpu_push` + `enabled`），否则会出现「训练侧认为该推这台、hub 认为
     一台都没有」——症状是 job 永远躺在队首。
   * **派发器**（`PushDispatcher`）：每拍只做「挑活 + 挑 worker」，**每课程至多一份在途**

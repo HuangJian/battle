@@ -1,4 +1,4 @@
-"""tests/trainer/test_export_shard_gate.py —— 远程发布前的「本轮该训 shard 集」判定（`_gate_round_shards`）。
+"""tests/trainer/test_export_shard_gate.py —— 远程发布前的「本轮该训 shard 集」判定（`gate_round_shards`）。
 
 为什么单独钉这个纯函数：三条分支各自对应一类真事故，而**导出的那条**是 2026-09-17
 实测踩出来的——拿一个刚跑过一轮的真课导任务包，`rollout_spec` 非空 + traj 目录有历史
@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from trainer.loop_steps import _gate_round_shards
+from trainer.loop_steps import gate_round_shards
 
 
 def _gate(**kw: Any) -> list:
@@ -28,7 +28,7 @@ def _gate(**kw: Any) -> list:
         "it_dir": "/traj/it7",
     }
     base.update(kw)
-    return _gate_round_shards(**base)
+    return gate_round_shards(**base)
 
 
 def test_local_round_returns_the_shards() -> None:

@@ -38,8 +38,8 @@ ROOT_SHELLS = {
 CLUSTER_MODULE_NAMES = (
     "WAIT_RETRY_SEC",
     "_course_file_fp",
-    "_kickstart_startup_check",
-    "_paired_seed_startup_check",
+    "kickstart_startup_check",
+    "paired_seed_startup_check",
     "KICKSTART_DEFAULT_WARN",
     "_kickstart_baseline_row",
     "should_park_on_done",

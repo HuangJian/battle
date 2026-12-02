@@ -58,7 +58,7 @@ from remote.hub_client import (
 )
 from remote.hub_publish import PublishSpec, publish_job
 from trainer.bc_local import BcLocalSpec as BcLocalSpec
-from trainer.bc_local import _strip_stamp as _strip_stamp
+from trainer.bc_local import strip_stamp as strip_stamp
 from trainer.bc_local import train_local_bc as train_local_bc
 from trainer.bc_round_job import (
     find_round_job as _find_round_job,
@@ -538,7 +538,7 @@ def resolve_bc_runtime(
 
     `cfg` 注入是为了让 supervisor 复用同一份 dist 配置（缺省自己读 rl-config.json）；
     `push_url` 只认 **env `REMOTE_PUSH_NODE`**（2026-09-19 起不再读课程 `push_node_url`：
-    课程与 worker 节点正交，见 `loop_steps._gpu_push_nodes` 同一条口径）。
+    课程与 worker 节点正交，见 `loop_steps.gpu_push_nodes` 同一条口径）。
     """
     course_path = resolve_bc_course(args.course)
     course_key = course_path.name[: -len(BC_SUFFIX)]

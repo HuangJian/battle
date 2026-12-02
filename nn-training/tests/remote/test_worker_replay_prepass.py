@@ -317,7 +317,7 @@ def test_non_ppo_kinds_are_not_format_checked(tmp_path: Path) -> None:
 def test_ppo_job_with_zero_shards_is_rejected(tmp_path: Path) -> None:
     """kind=ppo 却一个 shard 都没有 ⇒ 解包处就拒收（训练核只会读到 0 局）。
 
-    依据（2026-11-20 追查）：发布端 `trainer/loop_transport._gate_round_shards` 对**本机轮**
+    依据（2026-11-20 追查）：发布端 `trainer/loop_transport.gate_round_shards` 对**本机轮**
     硬门「无完整 shard 不许发布」，而 node 轮（`rollout_spec` 非空）发的是 `kind=iter`、
     shard 集**必须为空**——两条合起来 ⇒ 生产上不存在「合法零 shard 的 ppo job」。
     `--echo` 冒烟也不靠零 shard（`hub/smoke_loopback` 造的是真 shard）。

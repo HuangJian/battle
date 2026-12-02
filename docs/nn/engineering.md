@@ -44,6 +44,32 @@
 >
 
 
+## §508 P0-8 第七十八刀：trainer 侧剩余私有 import 公开化（2026-12-02）
+
+**动机**：G21 私有 import 存量清完 trainer 侧最大的一簇，保持「连续公开化、基线只减不增」。
+本轮 **42/34 → 28/22**（-14 处 / -12 文件），不涉及任何行为变更。
+
+**公开化名单**（全部先有测试在用的稳定接缝）：
+
+- `trainer/loop_transport.py`：`course_cf_tunnel` / `gate_round_shards` / `gpu_push_nodes` /
+  `hub_push_opt_in` / `remote_forward_agg` 去下划线；`rollout_source` / `run_segment_iters`
+  两处「私有名 def + 公开别名」改为公开名正典（别名行删除）。
+- `trainer/batch_runner.py::heartbeat`（原 `_heartbeat`，EvalBoard 心跳）；
+- `trainer/loop_serve.py::revive_hygiene`；
+- `trainer/loop_lifecycle.py::paired_seed_startup_check` / `kickstart_startup_check`；
+- `trainer/bc_local.py::strip_stamp`（`bc_loop` 的 `X as X` 转发名跟改）；
+- `trainer/eval_a_once.py::write_summary_for_wver`；`trainer/run_rl_cluster.py::fmt_table`。
+
+**连带记账**：`trainer/loop_steps.py` 门面 `__all__` 去重（两别名升正典后出现重复条目）；
+`MOVED_DEFS` / `NOT_FORWARDED` / `MOVED_PRIVATE` 等守卫表同步跟改；G5 私有断言基线
+119 → 113（`_heartbeat` / `_write_summary_for_wver` 等直接属性读转为公开名）。
+`worker/train/bc.py`、`remote/plan_run.py` 等处的同名私有函数**不在本轮范围**（各有独立归属）。
+
+**门禁**：ruff + ty + pytest 全量绿（7528 passed / 13 skipped）。下一刀：worker 侧剩余簇
+（`bc.masked_*` / `model_build.scale_*` / `ppo.common.ppo_save/load` / `np_core` / `engine.torch_backend` /
+`bc_eval.run_bc_eval_one` / `dataset.AugWrapper`）。
+
+
 ## §507 ty 迁移债清理：596 → 11（2026-12-02）
 
 用户要求「处理迁移债」。按规则聚类分批修，不一次性重构；`# ty: ignore` 只保留在

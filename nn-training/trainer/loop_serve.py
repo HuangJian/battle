@@ -786,7 +786,7 @@ def _revive_skipped(
     return opened
 
 
-def _revive_hygiene(rt: CourseRuntime | None) -> None:
+def revive_hygiene(rt: CourseRuntime | None) -> None:
     """复活前清掉**这条腿的判决态**（2026-10-11 事故；评审 F1 的必修项）。
 
     为什么必须有：`_leg_abort` 与 `RemoteFailPolicy` 的连败计数是**引擎级终态**
@@ -851,7 +851,7 @@ def revive_aborted(
     C-0 前科（DECISIONS §2026-09-25-clutch-null-kill）：重走 `_open_courses` 会建一个
     `runner=None` 的新 runtime，而池里还是旧引擎 ⇒ `ensure_ready` 对不上 ⇒ 每轮断言失败进
     无限 RETRY。故这里只重置队列（`_enqueue`），runtime/引擎原样复用——**复用前先过
-    `_revive_hygiene`**（评审 F1：不清判决态 = 复活后立再死/假收官）。
+    `revive_hygiene`**（评审 F1：不清判决态 = 复活后立再死/假收官）。
 
     ★ 2026-11-18（g6-speed-a1 it30 事故）：**`done_hooked` 也要摘名**。停腿那一刻
     `_settle_rounds` 已经把课记进 `done_hooked`（「本状态已处理过」，ABORTED 分支），而复活
@@ -860,7 +860,7 @@ def revive_aborted(
     末点权重（a1 的 it30）永远没有干净评估，只能手点 evalA 补。`reopened_parked` 那条通道
     一直有这行 discard（评审 F3/W4），本通道原先漏了。
     """
-    _revive_hygiene(runtimes.get(course))  # ★ W3：先清判决态再重新入队
+    revive_hygiene(runtimes.get(course))  # ★ W3：先清判决态再重新入队
     try:
         old_rounds = int(sup.courses[course].rounds_done) if course in sup.courses else 0
         _enqueue(sup, runtimes, course, step_mode=step_mode)
@@ -914,7 +914,7 @@ def _discover_tick(spec: DiscoverTickSpec) -> None:
         traj_root,
     ):
         try:
-            _revive_hygiene(runtimes.get(_c))  # ★ W3：先清判决态（评审 F1）
+            revive_hygiene(runtimes.get(_c))  # ★ W3：先清判决态（评审 F1）
             _old_rounds = sup.courses[_c].rounds_done if _c in sup.courses else 0
             _enqueue(sup, runtimes, _c, step_mode=step_mode)
             # 新队列的 rounds_done 从 0 起：把收官前的计数带过去（状态面不断档）。

@@ -91,7 +91,7 @@ class _FlakyLoop:
 
     @property
     def leg_aborted(self) -> bool:
-        """死腿判决的公开读数：`_leg_abort` 私有（`_revive_hygiene` 按槽位清它），读数走这里。"""
+        """死腿判决的公开读数：`_leg_abort` 私有（`revive_hygiene` 按槽位清它），读数走这里。"""
         return self.leg_abort
 
     def _setup(self) -> None:
@@ -338,7 +338,7 @@ def test_revived_course_still_gets_finish_course_at_the_end(
     只能手点 evalA 补（a1 的 it10/it20 是自动跑出来的，唯独末点丢了）。
 
     根因：停腿时 `_settle_rounds` 把课记进 `done_hooked`（「本状态已处理过」），复活只清了
-    引擎判决态（`_revive_hygiene`），**没从 `done_hooked` 摘名** ⇒ 复活后真跑满时被当成
+    引擎判决态（`revive_hygiene`），**没从 `done_hooked` 摘名** ⇒ 复活后真跑满时被当成
     「已处理过」跳过 ⇒ 收官 drain（末点 eval）与 `run_complete` 一起静默丢失。
     「收官后被重开」那条通道一直有 `done_hooked.discard`（W4），本通道漏了这一行。
 
@@ -469,7 +469,7 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
     # 这里**只能**裸读三个槽位（G5 第十五批认定，不是欠账）：
     #  ① 本模块有 autouse fixture 把 `loop_core.TrainingLoop` 整体换成 `_FlakyLoop` ⇒ 真实例
     #     在这个文件里拿不到；失败策略则用真 `RemoteFailPolicy` 接到最小宿主上；
-    #  ② `_revive_hygiene` 是纯函数，它清的**就是这三个名字**（`hasattr` + `setattr` 的键）
+    #  ② `revive_hygiene` 是纯函数，它清的**就是这三个名字**（`hasattr` + `setattr` 的键）
     #     —— 名字本身即契约，换读数反而把「到底清了哪几个键」藏起来。
     from trainer.loop_remote_fail import RemoteFailPolicy
 
@@ -498,7 +498,7 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
     )
     rt: Any = SimpleNamespace(course="bad", engine=engine, runner=runner)
 
-    loop_serve._revive_hygiene(rt)
+    loop_serve.revive_hygiene(rt)
 
     assert engine.leg_abort is False
     assert engine.policy.state().consecutive_failures == 0
@@ -508,11 +508,11 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
     assert runner.finished is False  # ★ 2026-10-15：重开 = 人的续跑意图，收工态必须清
     assert runner.finish_reason == ""
     # 空件（引擎还没建 / 无 runner / rt 缺失）不得炸。
-    loop_serve._revive_hygiene(None)
+    loop_serve.revive_hygiene(None)
     empty_rt: Any = SimpleNamespace(course="c", engine=None, runner=None)
-    loop_serve._revive_hygiene(empty_rt)
+    loop_serve.revive_hygiene(empty_rt)
     cold_rt: Any = SimpleNamespace(course="c", engine=object(), runner=None)
-    loop_serve._revive_hygiene(cold_rt)
+    loop_serve.revive_hygiene(cold_rt)
 
 
 def test_revive_hygiene_makes_the_reopened_course_actually_work_again(
@@ -542,7 +542,7 @@ def test_revive_hygiene_makes_the_reopened_course_actually_work_again(
 
     assert runner.planner("c", 10, queue) == []  # 收工态：一条待办都不派（假收官的入口）
 
-    loop_serve._revive_hygiene(rt)
+    loop_serve.revive_hygiene(rt)
 
     tasks = runner.planner("c", 10, queue)
     assert len(tasks) == len(round_tasks("c", 10)) > 0, "重开后的课必须真的还能干活"

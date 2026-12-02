@@ -203,7 +203,7 @@ def _course_remote_flags(_d: _Default) -> _Rows:
         # run  = **已退役**（★M2，plan/worker-type-dispatch-model §3-M2）= 曾经的「离线课」声明。
         #         「这门课由云机接手」现在是 hub 的 hold（进度活性的事实），不再是配置；
         #         取值仍被 argparse 收下（容忍读：控制台/历史命令行写了它不许拒启），由
-        #         `_rollout_source` 映射回 local + 一行 WARN（不 brick 课程）。
+        #         `rollout_source` 映射回 local + 一行 WARN（不 brick 课程）。
         #         这条腿曾经是「发一份 kind=run 队列项、本机等 8h」——那条已退役
         #         （plan/online-offline-role-routing §7）；形状（manifest.kind=run）
         #         保留给 `--export-bundle` 的任务包。

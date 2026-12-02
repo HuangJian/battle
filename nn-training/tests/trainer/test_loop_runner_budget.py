@@ -7,7 +7,7 @@
 2. serve 级 `--iters` 显式值时仍冻结（用户显式压过课程）；
 3. 课程 `iters=0` 仍是不限；
 4. `finish_reason` 与判据同源（文案里的数 = 判满用的数）；
-5. 停→开 的清态由 `loop_serve._revive_hygiene` 负责（`finished` 不清则 planner 永远空表）。
+5. 停→开 的清态由 `loop_serve.revive_hygiene` 负责（`finished` 不清则 planner 永远空表）。
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _runner(loop: _Loop, *, iters: int = 0) -> LoopRunner:
 def test_budget_live_reads_args_after_hot_edit() -> None:
     """★ z11-ent 形状：it500 收官 → 课程改 800 → 不重建 runner，it501 必须继续。
 
-    停→开 的清态（`finished=False`）是生产 `_revive_hygiene` 的职责；不在此清，
+    停→开 的清态（`finished=False`）是生产 `revive_hygiene` 的职责；不在此清，
     就会被 `planner` 第一行的收工短路挡掉（修复后仍是「红」的假象）。
     """
     loop = _Loop(next_it=501, iters=500)
@@ -51,7 +51,7 @@ def test_budget_live_reads_args_after_hot_edit() -> None:
     assert runner.finished is True
     assert runner.finish_reason == "iters=500 跑满"
 
-    # 生产同款：停→开 先清收工态（loop_serve._revive_hygiene）
+    # 生产同款：停→开 先清收工态（loop_serve.revive_hygiene）
     runner.finished = False
     runner.finish_reason = ""
     loop.args.iters = 800
@@ -92,8 +92,8 @@ def test_finish_reason_uses_live_budget() -> None:
 
 
 def test_reopen_clears_finished_so_live_budget_takes_effect() -> None:
-    """停→开 的清态是生产契约：`_revive_hygiene` 清 `finished`，活读预算才轮得到。"""
-    from trainer.loop_serve import _revive_hygiene
+    """停→开 的清态是生产契约：`revive_hygiene` 清 `finished`，活读预算才轮得到。"""
+    from trainer.loop_serve import revive_hygiene
 
     loop = _Loop(next_it=501, iters=500)
     runner = _runner(loop)
@@ -101,7 +101,7 @@ def test_reopen_clears_finished_so_live_budget_takes_effect() -> None:
     assert runner.finished is True
 
     rt = types.SimpleNamespace(course="c", engine=None, runner=runner)
-    _revive_hygiene(rt)  # ty: ignore[invalid-argument-type]
+    revive_hygiene(rt)  # ty: ignore[invalid-argument-type]
     loop.args.iters = 800
 
     assert runner.finished is False

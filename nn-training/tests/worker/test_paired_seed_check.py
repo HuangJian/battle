@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_lifecycle import _paired_seed_startup_check
+from trainer.loop_lifecycle import paired_seed_startup_check
 from worker.config import CourseConfig
 from worker.paired import (
     PAIRED_KEY,
@@ -195,7 +195,7 @@ def _args(course: CourseConfig | None, traj: Path):
 
 def test_startup_check_refuses_when_effective_differs(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as e:
-        _paired_seed_startup_check(_args(_course(**{PAIRED_KEY: V}), tmp_path), V + 1, "explicit")
+        paired_seed_startup_check(_args(_course(**{PAIRED_KEY: V}), tmp_path), V + 1, "explicit")
     msg = str(e.value)
     assert "配对前提已被破坏" in msg
     assert str(V) in msg and str(V + 1) in msg
@@ -210,13 +210,13 @@ def test_startup_check_prints_peer_table(tmp_path: Path, capsys) -> None:
     _write_ledger(traj, "pair-b", [V])
     args = _args(_course(**{PAIRED_KEY: V}), traj)
     # 课程目录走默认（nn-training/curricula）；这条腿在真目录里没有对端 ⇒ 告警行
-    _paired_seed_startup_check(args, V, "explicit")
+    paired_seed_startup_check(args, V, "explicit")
     out = capsys.readouterr().out
     assert "paired seed" in out and f"V={V}" in out
 
 
 def test_startup_check_single_leg_is_quiet(tmp_path: Path, capsys) -> None:
-    _paired_seed_startup_check(_args(_course(), tmp_path), 4242, "jitter")
+    paired_seed_startup_check(_args(_course(), tmp_path), 4242, "jitter")
     out = capsys.readouterr().out
     assert "单腿" in out
     assert "WARNING" not in out
