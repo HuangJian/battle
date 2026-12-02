@@ -22,6 +22,7 @@ import io
 import json
 import os
 import sys
+import threading
 import urllib.error
 import zipfile
 from pathlib import Path
@@ -1382,3 +1383,25 @@ def test_rmtree_confirmed_retries_then_fails_loud(
     monkeypatch.setattr(offline_boot.shutil, "rmtree", lambda *_a, **_k: None)
     with pytest.raises(OSError, match="删不掉"):
         offline_boot._rmtree_confirmed(stuck)
+
+
+def test_rename_with_retry_survives_a_transient_open_handle(tmp_path: Path) -> None:
+    """2026-12-02 Windows flake 回归：改名撞到「刚解出的树还被扫描器持句柄」。
+
+    形态：`_rmtree_confirmed(code_root)` 已把目标删干净，但 `cand` 树里还有文件被打开
+    （AV / 索引 / 上一手 import）⇒ `MoveFileEx` 直接 WinError 5。删除侧的重试管不到
+    这一半。POSIX 上 rename 不受子文件句柄影响，本用例退化成正常路径（仍须绿）。
+    """
+    src = tmp_path / "code.cand"
+    (src / "remote").mkdir(parents=True)
+    (src / "remote" / "_marker.py").write_text("VALUE = 'A'\n", encoding="utf-8")
+    dst = tmp_path / "code"
+    holder = (src / "remote" / "_marker.py").open("rb")
+    threading.Timer(0.12, holder.close).start()
+    try:
+        offline_boot._rename_with_retry(src, dst)
+    finally:
+        if not holder.closed:
+            holder.close()
+    assert (dst / "remote" / "_marker.py").read_text(encoding="utf-8") == "VALUE = 'A'\n"
+    assert not src.exists()

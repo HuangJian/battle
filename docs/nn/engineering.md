@@ -33,6 +33,31 @@
 
 ---
 
+## §479 Windows 目录改名撞瞬时句柄：`_probe_candidate` 的 rename 重试（2026-12-02）
+
+**现场**：全量 xdist 第 5 轮复现 `tests/remote/test_offline_local_first.py::test_ensure_code_skips_a_mixed_blood_candidate_and_uses_the_next_one`：
+`remote/offline_boot.py::_probe_candidate` 的 `cand.rename(code_root)` 抛
+`PermissionError: [WinError 5] Access is denied`（源 `code.cand` → 目标 `code`）。
+
+**根因**：Windows 对**目录**改名要求整棵树无打开句柄。`_rmtree_confirmed`（2026-11-21 的修法）
+只保证**目标**删干净；这次是**源**树被占：`zipfile.extractall(cand)` 刚写完，AV / 索引服务
+还握着某个文件的句柄 ⇒ `MoveFileEx` 直接 WinError 5。POSIX 上目录改名不受子文件句柄影响
+（同一份代码在 Linux 上永远绿）。
+
+**修法**：`_rename_with_retry(src, dst)`（10×50ms 有界，仍失败就抛）。改源片段
+`remote/_offline_boot/05_code.pyfrag` 后 `python tools/build_offline_boot.py` 重建发行物
+（**不手改生成物**）。
+
+**回归**：`test_rename_with_retry_survives_a_transient_open_handle` —— 真实文件句柄 +
+`threading.Timer(0.12, close)`，Windows 上前 2–3 次 rename 失败后成功；POSIX 上退化成正常路径。
+
+**未定位**：`e2e/test_multi_course_single_hub_e2e.py::test_held_course_is_not_dispatched_and_resumes_on_release`
+在 2026-12-02 的 commit hook 里红过一次，单跑绿 + 5 轮全量绿 + 32 次 4 并发单测绿，**无 traceback**。
+不给判据放水（不调超时），只在三条读一次就断言的路径上补诊断：`ticks` 超时带 `hub.output()`、
+`worker.started` 与交还后的 `pending_n` 失败带完整队列行。下一次红可直接定位。
+
+---
+
 ## §478 G3 option-low 集群腿：缺行补缺 / 503 退避 / 每轮收割 / nodes 读数（2026-12-02）
 
 **现场**：lr3e5 / wall10 两课的 eval 落后训练 1–2 轮。读数：lr3e5 it6 集群 122/140、
