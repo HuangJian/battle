@@ -12338,3 +12338,24 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **回归**：`test_option_low_gate.py`（补缺只补缺 / 补不齐仍 None / 503 六次仍成功 /
   summary 带 nodes）+ `test_option_low_eval_async.py::test_harvest_runs_on_non_eval_round`
   + `tests/sim/eval-option-low-gate.test.ts::--only 补缺参数`。
+
+## §2026-12-02-option-low-gate-book-on-land（G3 门禁读数在后台线程当拍落账，数据面不进轮次）
+
+- **触发**：it15 两腿的 140 局读数（13:33:59 / 13:36:5x 在集群跑完）**从未落账**。G3 提交与
+  收割都挂在 `step_eval_join`（本轮 PPO 完成 → 下轮 rollout 之间），而 it16 的 PPO 自 13:22 起
+  `job_pending`（hub 在线 worker = 0，kaggle worker 认领后 notebook 死亡）⇒ 轮次再没走到第 ⑨ 步；
+  16:31 重启后纯内存的 `_ol_gate_job` 蒸发，`eval_log.jsonl` 只到 it12。
+- **被否决**：① 把 `_ol_gate_harvest()` 挪到 `step_ppo` 进等待前 —— 否，那只是把「等 worker」换成
+  「等另一步被调度」，**eval 与其它 it 的 ppo 仍互相阻塞**（按此改过一版，被否两次）；② 保持同步、
+  只在 `step_eval_join` 收割 —— 否，轮次一旦停在第 ⑧ 步，读数就没有任何写盘时机；③ 本机 fallback
+  兜底 —— 否，本机也在跑 rollout，两份负载叠同一 CPU（同 §option-low-gate-async 第 ③ 条）。
+- **决定**：数据面拆出去 —— `_ol_gate_book()`（`trainer/loop_round_steps.py:1041`）由后台线程拿到
+  outcome **当拍**调用，`booked` 幂等；`_ol_gate_harvest` 只补「线程写失败」的那次（`:1103`）并做
+  控制面 `option_low_decide`；`step_ppo`（`:761`）留反向注释、**永不**作收割跳板。
+  **调度铁律**：rollout 永远优先于 eval（`KIND_FAMILY`），而 eval 与其它 it 的 ppo **互不阻塞**。
+- **违反后果**：任何「把收割挪进某一步」的修法都会在 PPO 卡死时再次丢读数；数据面（`eval_log`
+  纯追加、与轮次无关）与控制面（decide / 连击 / 停车，只在主线程）必须分开判。
+- **回归**：`test_option_low_eval_async.py`（`test_gate_books_without_any_round_step` 跑完当拍落账、
+  不等任何轮步骤 / `test_book_failure_falls_back_to_harvest` 落账失败主线程兜底 /
+  `test_harvest_writes_summary_and_updates_streak` 重复收割不重写）。
+
