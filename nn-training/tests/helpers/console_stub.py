@@ -63,7 +63,7 @@ class NoHandoffConsole:
                 self.end_headers()
                 self.wfile.write(out)
 
-            def log_message(self, *args: object) -> None:  # 静音：测试不想被 access log 刷屏
+            def log_message(self, *args: object, **kwargs: object) -> None:  # 静音：测试不想被 access log 刷屏
                 return None
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)

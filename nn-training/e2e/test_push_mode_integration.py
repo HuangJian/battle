@@ -52,6 +52,7 @@ def _sha(data: bytes) -> str:
 
 def _decode_job_body(data: bytes) -> dict:
     """测试侧解码器：M2 B5 后 /job 体默认是 v2（BRJ2 魔数），旧 JSON 体也要能解。"""
+    assert data is not None
     if data.startswith(WIRE_JOB_MAGIC):
         return unpack_job_v2(data)
     loaded = json.loads(data.decode())
@@ -99,6 +100,7 @@ def test_submit_code_cache_hit_skips_code_upload(monkeypatch: pytest.MonkeyPatch
             return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": True}).encode()
+        assert data is not None
         seen.append(_decode_job_body(data))
         ctypes.append((headers or {}).get("Content-Type", ""))
         return 202, b'{"status":"accepted"}'
@@ -132,6 +134,7 @@ def test_submit_428_retries_with_code(monkeypatch: pytest.MonkeyPatch) -> None:
         if path.startswith("/code-sha"):
             # 真实 428 路径：探测误报已缓存 → 首次 POST 不带 code → 节点 428
             return 200, json.dumps({"cached": True}).encode()
+        assert data is not None
         bodies.append(_decode_job_body(data))
         calls["n"] += 1
         if calls["n"] == 1:
@@ -173,6 +176,7 @@ def test_submit_ts_code_cache_hit_skips_ts_upload(monkeypatch: pytest.MonkeyPatc
             return 200, json.dumps({"cached": True}).encode()
         if path.startswith("/ts-code-sha"):
             return 200, json.dumps({"cached": True}).encode()
+        assert data is not None
         seen.append(_decode_job_body(data))
         return 202, b'{"status":"accepted"}'
 
@@ -211,6 +215,7 @@ def test_submit_ts_code_uploaded_on_cache_miss(monkeypatch: pytest.MonkeyPatch) 
             return 200, json.dumps({"cached": True}).encode()
         if path.startswith("/ts-code-sha"):
             return 200, json.dumps({"cached": False}).encode()
+        assert data is not None
         seen.append(_decode_job_body(data))
         return 202, b'{"status":"accepted"}'
 
@@ -254,6 +259,7 @@ def test_submit_428_ts_code_missing_retries_with_ts(monkeypatch: pytest.MonkeyPa
         if path.startswith("/ts-code-sha"):
             # 探针误报已缓存 → 首次 POST 不带 ts → 节点 428
             return 200, json.dumps({"cached": True}).encode()
+        assert data is not None
         bodies.append(_decode_job_body(data))
         calls["n"] += 1
         if calls["n"] == 1:
@@ -321,6 +327,7 @@ def test_submit_4xx_is_protocol_error(monkeypatch: pytest.MonkeyPatch) -> None:
             return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": False}).encode()
+        assert data is not None
         posts.append(((headers or {}).get("Content-Type", ""), data.startswith(WIRE_JOB_MAGIC)))
         return 400, b'{"error":"bad manifest"}'
 
@@ -351,7 +358,9 @@ def test_submit_v2_falls_back_to_json_on_legacy_node(monkeypatch: pytest.MonkeyP
             return 200, json.dumps({"cached": False}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": False}).encode()
+        assert data is not None
         posts.append(data)
+        assert data is not None
         if data.startswith(WIRE_JOB_MAGIC):
             return 400, b'{"error":"Expecting value: line 1 column 1 (char 0)"}'
         return 202, b'{"status":"accepted"}'

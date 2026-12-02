@@ -25,7 +25,7 @@ import struct
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -167,7 +167,7 @@ class DeadPort:
 
 
 @contextlib.contextmanager
-def dead_port(host: str = "127.0.0.1") -> Iterator[int]:
+def dead_port(host: str = "127.0.0.1") -> Generator[int]:
     """`with dead_port() as port:` —— 「这个端口没有服务」，且失败是 ms 级（见 `DeadPort`）。"""
     dp = DeadPort(host)
     try:

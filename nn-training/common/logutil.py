@@ -24,7 +24,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 __all__ = ["Clock", "course_tag", "kb", "log_line", "secs", "stamp", "tag_logger", "tagged"]
 
@@ -39,9 +39,9 @@ class Clock(Protocol):
 STAMP_FMT = "%H:%M:%S"
 
 
-def stamp(clock: Clock = time) -> str:
+def stamp(clock: object = time) -> str:
     """`[HH:MM:SS]`（含方括号，与 `common/log.py` 的历史输出逐字节一致）。"""
-    return f"[{clock.strftime(STAMP_FMT)}]"
+    return f"[{cast(Clock, clock).strftime(STAMP_FMT)}]"
 
 
 def secs(v: float) -> str:
@@ -67,7 +67,7 @@ def kb(n: int) -> str:
     return f"{round(n / 1000)} KB"
 
 
-def log_line(tag: str, msg: str, *, clock: Clock = time, stream: Any = None) -> None:
+def log_line(tag: str, msg: str, *, clock: object = time, stream: Any = None) -> None:
     """`[HH:MM:SS] [tag] msg` 一行到 stdout（强制 flush：长训要能实时看到）。
 
     flush 不能省：`subprocess` 管道/重定向下 stdout 是块缓冲的，不 flush 的话
@@ -119,8 +119,11 @@ def tagged(log: Callable[[str], None], tag: str) -> Callable[[str], None]:
     return _emit
 
 
-def tag_logger(tag: str, clock: Callable[[], Clock]) -> Callable[[str], None]:
+def tag_logger(tag: str, clock: Callable[[], object]) -> Callable[[str], None]:
     """固定 tag 的日志出口工厂（`remote/*` 的 `_log_default` 共 4 份）。
+
+    `clock` 的返回类型写 `object`：ty 不把模块 `time` 认成 `Clock` Protocol，但运行期只需要
+    `strftime`；取值函数的语义见下一段。
 
     ⚠ `clock` 是**取值函数**（调用点写 `lambda: time`），不是时钟对象：每次调用都重读
     **该模块自己的** `time` 引用，`monkeypatch.setattr(mod, "time", 假钟)` 才拦得到。

@@ -52,6 +52,12 @@ def _epoch_body(epoch: int) -> dict:
         },
     }
 
+def _row(value: dict | None) -> dict:
+    """Narrow an optional resume row for tests that index it."""
+    assert value is not None
+    return value
+
+
 def test_store_bc_epoch_roundtrip_and_overwrite(tmp_path: Path) -> None:
     store = _mini_store(tmp_path)
     jid = "j" * 16
@@ -61,7 +67,7 @@ def test_store_bc_epoch_roundtrip_and_overwrite(tmp_path: Path) -> None:
     assert first is not None and first["epoch"] == 1
     # 覆盖语义：最新 epoch 胜（磁盘有界：恒 1 份 resume）
     assert store.store_bc_epoch(jid, _epoch_body(7)) is True
-    assert store.get_bc_resume(jid)["epoch"] == 7  # type: ignore[index]
+    assert _row(store.get_bc_resume(jid))["epoch"] == 7  # type: ignore[index]
     # 指标行追加（不覆盖）
     rows = store.get_bc_metrics(jid)
     assert [r["epoch"] for r in rows] == [1, 7]
@@ -89,8 +95,8 @@ def test_every_epoch_gets_an_immutable_snapshot(tmp_path: Path) -> None:
 
     snaps = sorted(p.name for p in (tmp_path / "jobs" / jid / "epoch-weights").glob("*.json"))
     assert snaps == ["ep1.json", "ep5.json", "ep7.json"]
-    assert store.get_bc_epoch_weights(jid, 5)["epoch"] == 5  # type: ignore[index]
-    assert store.get_bc_resume(jid)["epoch"] == 7  # type: ignore[index]
+    assert _row(store.get_bc_epoch_weights(jid, 5))["epoch"] == 5  # type: ignore[index]
+    assert _row(store.get_bc_resume(jid))["epoch"] == 7  # type: ignore[index]
 
 
 def test_epoch_snapshot_same_epoch_replay_is_one_file(tmp_path: Path) -> None:
@@ -121,7 +127,7 @@ def test_store_bc_epoch_same_epoch_replay_appends_once(tmp_path: Path) -> None:
     assert store.store_bc_epoch(jid, _epoch_body(2)) is True  # 重发是合法请求
     rows = store.get_bc_metrics(jid)
     assert [r["epoch"] for r in rows] == [2]
-    assert store.get_bc_resume(jid)["epoch"] == 2  # type: ignore[index]
+    assert _row(store.get_bc_resume(jid))["epoch"] == 2  # type: ignore[index]
 
 
 def test_store_bc_epoch_late_replay_does_not_rewind_resume(tmp_path: Path) -> None:
@@ -136,7 +142,7 @@ def test_store_bc_epoch_late_replay_does_not_rewind_resume(tmp_path: Path) -> No
     assert store.store_bc_epoch(jid, _epoch_body(4)) is True
     assert store.store_bc_epoch(jid, _epoch_body(6)) is True
     assert store.store_bc_epoch(jid, _epoch_body(5)) is True  # 隧道恢复后补发的 ep5
-    assert store.get_bc_resume(jid)["epoch"] == 6  # type: ignore[index]
+    assert _row(store.get_bc_resume(jid))["epoch"] == 6  # type: ignore[index]
     assert [r["epoch"] for r in store.get_bc_metrics(jid)] == [4, 6, 5]
 
 
@@ -201,7 +207,7 @@ def test_store_bc_epoch_writes_course_index_and_late_replay_does_not_rewind(
     assert json.loads(index.read_text(encoding="utf-8"))["epoch"] == 6
     assert store.store_bc_epoch(jid, _epoch_body(5)) is True  # 迟到补发
     assert json.loads(index.read_text(encoding="utf-8"))["epoch"] == 6
-    assert store.get_bc_resume(jid)["epoch"] == 6  # type: ignore[index]
+    assert _row(store.get_bc_resume(jid))["epoch"] == 6  # type: ignore[index]
 
 
 def test_new_jid_reads_course_index_when_per_job_resume_missing(tmp_path: Path) -> None:
@@ -238,7 +244,7 @@ def test_clear_course_index_removes_only_that_course_alias(tmp_path: Path) -> No
     assert store.clear_bc_course_index("bc-x") == 1
     assert not idx.exists()
     assert other.exists() and per_job.exists()
-    assert store.get_bc_resume(jid)["epoch"] == 3  # type: ignore[index]
+    assert _row(store.get_bc_resume(jid))["epoch"] == 3  # type: ignore[index]
     assert store.clear_bc_course_index("bc-x") == 0  # 幂等
 
 

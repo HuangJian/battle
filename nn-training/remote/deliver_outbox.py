@@ -34,7 +34,7 @@ import os
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -191,7 +191,7 @@ class OutboxGates:
             return self._entries[str(Path(root).resolve())]
 
     @contextmanager
-    def gate(self, root: str | Path) -> Iterator[None]:
+    def gate(self, root: str | Path) -> Generator[None]:
         """一句 `with gates.gate(root):`：进程内互斥 + 跨进程文件锁都在里面。"""
         gate = self._gate(root)
         with gate.lock:
@@ -206,7 +206,7 @@ _GATES = OutboxGates()
 
 
 @contextmanager
-def _outbox_gate(root: str | Path) -> Iterator[None]:
+def _outbox_gate(root: str | Path) -> Generator[None]:
     """outbox 账本/body 的写闸（进程内可重入 + 跨进程 `flock`；实现在 `OutboxGates`）。
 
     所以「换入 body + 写账本」与「读账本 + 删 body + 写账本」必须进同一把闸。

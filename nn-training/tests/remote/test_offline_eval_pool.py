@@ -279,17 +279,14 @@ def test_cloud_eval_reuses_the_keeper_pool_for_the_same_ts_sha(
         # 只为让第二点有 todo，TS sha 仍然是同一个（keeper key 不变）。
         w2 = tmp_path / "weights2.json"
         w2.write_bytes(b'{"w":2}')
-        second = run_cloud_eval(
-            CloudEvalSpec(
-                **{
-                    **kw,
-                    "it": 2,
-                    "weights_path": w2,
-                    # 独立账本：否则同 (stage,seed) 的已评行会让第二点提前返回（连池都不建）。
-                    "eval_jsonl": tmp_path / "eval_log2.jsonl",
-                }
-            )
-        )
+        second_kw: dict[str, Any] = {
+            **kw,
+            "it": 2,
+            "weights_path": w2,
+            # 独立账本：否则同 (stage,seed) 的已评行会让第二点提前返回（连池都不建）。
+            "eval_jsonl": tmp_path / "eval_log2.jsonl",
+        }
+        second = run_cloud_eval(CloudEvalSpec(**second_kw))
         assert built == [1], "第二个同 sha eval 不该再 make_pool"
         assert second["servePool"]["spawned"] == 0
         assert second["servePool"]["served"] == 1

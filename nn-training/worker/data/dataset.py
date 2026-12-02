@@ -135,14 +135,14 @@ class NNDataset(Dataset):
     def __len__(self) -> int:
         return int(self.obs.shape[0])
 
-    def __getitem__(self, idx: int):
-        obs = _writable(self.obs[idx])
-        sc = _writable(self.scalars[idx])
-        ex = _writable(self.extra[idx])
-        mv = int(self.actions[idx, 0])
-        fr = int(self.actions[idx, 1])
-        mask = _writable(self.masks[idx])
-        ret = _writable(self.returns[idx])
+    def __getitem__(self, index: int):
+        obs = _writable(self.obs[index])
+        sc = _writable(self.scalars[index])
+        ex = _writable(self.extra[index])
+        mv = int(self.actions[index, 0])
+        fr = int(self.actions[index, 1])
+        mask = _writable(self.masks[index])
+        ret = _writable(self.returns[index])
         if self.augment and self.rng.random() < self.mirror_p:
             # extra 与 obs/scalars 同一抽签、同一次镜像（自洽不可分家）。
             obs, sc, mv, ex = mirror_x(obs, sc, mv, ex, action_v6=self.action_v6)
@@ -156,7 +156,7 @@ class NNDataset(Dataset):
                 ex,
                 mv,
                 fr,
-                int(self.hold[idx]),
+                int(self.hold[index]),
                 mask[:4],
                 mask[4:7],
                 mask[7:9],
@@ -306,5 +306,5 @@ class _AugWrapper(Dataset):
     def __len__(self):
         return len(self.indices)
 
-    def __getitem__(self, i):
-        return self.inner[self.indices[i]]
+    def __getitem__(self, index: int):
+        return self.inner[self.indices[index]]

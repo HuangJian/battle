@@ -36,6 +36,7 @@ from worker.volume_quota import target_per_stage
 @dataclass
 class StageRow:
     stage: int
+    quota: int = 0
     games: int = 0
     seeds: set[Any] = field(default_factory=set)
     before: int = 0
@@ -46,7 +47,7 @@ class StageRow:
 
     @property
     def short(self) -> int:
-        return int(max(0, self.quota - self.after))  # type: ignore[attr-defined]
+        return int(max(0, self.quota - self.after))
 
     @property
     def valid(self) -> bool:
@@ -81,7 +82,7 @@ def coverage_rows(
 
     rows = {s: StageRow(stage=s) for s in stages}
     for row in rows.values():
-        row.quota = quota  # type: ignore[attr-defined]
+        row.quota = quota
     problems: list[str] = []
     seen: set[tuple[int, Any]] = set()
     for d, m in manifests:

@@ -80,7 +80,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, *args: object) -> None:  # 别把用例输出刷满
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 别把用例输出刷满
         pass
 
     def _json(self, obj: dict, code: int = 200) -> None:

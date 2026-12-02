@@ -720,7 +720,7 @@ def make_worker_server(spec: WorkerServerSpec) -> ThreadingHTTPServer:
         # `self._json(obj, status)` 调用点零改动。
         _json = respond_json
 
-        def log_message(self, fmt: str, *args) -> None:  # 静默默认访问日志
+        def log_message(self, *args: object, **kwargs: object) -> None:  # 静默默认访问日志
             pass
 
         def do_GET(self) -> None:

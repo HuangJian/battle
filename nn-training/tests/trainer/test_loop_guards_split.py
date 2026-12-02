@@ -7,6 +7,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -170,7 +171,7 @@ def test_patch_anchor_really_intercepts_the_cloud_halt(
 ) -> None:
     sent: list[tuple[str, str, bool]] = []
 
-    def fake(url: str, token: str, halt: bool, **kw: object) -> bool:
+    def fake(url: str, token: str, halt: bool, **kw: Any) -> bool:
         sent.append((url, token, halt))
         return True
 

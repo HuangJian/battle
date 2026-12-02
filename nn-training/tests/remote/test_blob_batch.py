@@ -306,7 +306,7 @@ def test_hub_frames_the_batch_and_the_worker_parses_it_back(tmp_path: Path) -> N
     h = _FakeHandler(root, "/jobs/j1/blob?name=opt,ref")
     BlobRoutes._serve_blob_batch(h, "j1", [BLOB_OPT, BLOB_REF])
     assert h.codes == [200]
-    assert dl.parse_blob_batch(h.payloads[0]) == {BLOB_OPT: OPT_RAW, BLOB_REF: REF_RAW}  # type: ignore[arg-type]
+    assert dl.parse_blob_batch(h.payloads[0]) == {BLOB_OPT: OPT_RAW, BLOB_REF: REF_RAW}  # ty: ignore[invalid-argument-type]
 
 
 def test_hub_404s_the_whole_batch_when_one_piece_is_missing(tmp_path: Path) -> None:

@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -180,7 +181,7 @@ def _weights_fp(root: Path, it: int) -> str:
     return hashlib.sha256((root / f"it-{it:03d}" / "weights.json").read_bytes()).hexdigest()
 
 
-def _deliverer(base: str, root: Path, *, token: str = "sekret", **kw: object) -> OfflineDeliverer:
+def _deliverer(base: str, root: Path, *, token: str = "sekret", **kw: Any) -> OfflineDeliverer:
     #: `backup_grace=0`（本文件默认）：这里验的是**抽屉机制**（幂等/重写/两账本/读数），
     #: 不是「什么时候该备份」——触发时机由 `e2e/test_deliver_backup_contract_e2e.py` 钉
     #: （宽限期内一个字节都不许写网络盘）。

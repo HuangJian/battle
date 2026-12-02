@@ -155,7 +155,7 @@ class UploaderProcess:
         self._writer = self._rt.thread(self._write_loop, name="in", daemon=True)
         if not self._await_boot():
             return
-        self._log(f"回传腿已独立（子进程 pid={self._proc.pid if self._proc else '?'}）")
+        self._log(f"回传腿已独立（子进程 pid={self._proc.pid if self._proc is not None else '?'}）")
 
     def _spawn(self) -> str:
         """拉起子进程。返回 `""` = `Popen` 成功（**握手另判**），否则是降级理由。"""

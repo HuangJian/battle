@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -44,7 +44,7 @@ from tests.helpers.http_server import serve_fast
 MISSING = dataclasses.MISSING
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):
         if f.default is not MISSING:
@@ -171,7 +171,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # http.server 的命名约定
         self._record()
 
-    def log_message(self, *_a: object) -> None:  # 静音（本文件只起一两个）
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 静音（本文件只起一两个）
         pass
 
 

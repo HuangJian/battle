@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -29,7 +30,7 @@ from worker.scripts.measure_checkpoint_rss import (
 )
 
 
-def _row(**kw: object) -> StackRow:
+def _row(**kw: Any) -> StackRow:
     base: dict[str, object] = {
         "course": "c4-dodge",
         "mode": "per-tick",

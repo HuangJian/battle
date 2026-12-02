@@ -68,7 +68,7 @@ def test_spec_is_frozen_and_keyword_only() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(spec, field, 8)
     with pytest.raises(TypeError):
-        NetSpec(*[8])  # 位置位不再存在
+        NetSpec(*[8])  # 位置位不再存在  # ty: ignore[too-many-positional-arguments]
 
 
 def test_entries_take_one_spec_only() -> None:

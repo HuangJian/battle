@@ -130,7 +130,7 @@ def allocate_stage_games(
 class ContinuousPlan(GamesByStageMixin):
     """一小批连续采集计划。空 `games_by_stage` = 本轮不再派。"""
 
-    games_by_stage: dict[int, int] = field(default_factory=dict)
+    games_by_stage: dict[int, int] = field(default_factory=dict)  # ty: ignore[incompatible-attribute-override]
     stopped: dict[int, str] = field(default_factory=dict)
     shortfall: dict[int, int] = field(default_factory=dict)
     projected_shortfall: dict[int, int] = field(default_factory=dict)

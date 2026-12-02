@@ -20,6 +20,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -186,7 +187,7 @@ def test_course_block_validates_dirty_values() -> None:
 
     from biz.course_spec import KICKSTART_BURN_MODES, KickstartBurnBlock, PairedKillBlock
 
-    def _bad(**kw: object) -> None:
+    def _bad(**kw: Any) -> None:
         with pytest.raises(ValidationError):
             CourseConfig.model_validate({"name": "t5-kk", "mode": "per-tick", "kickstart_burn": kw})
 

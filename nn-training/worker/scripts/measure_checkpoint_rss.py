@@ -40,7 +40,7 @@ import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 # 入口脚本自举（脚本模式下 sys.path[0] 是脚本目录，仓内模块要放回 nn-training 根）。
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -168,12 +168,12 @@ def _rss_mb_windows() -> float | None:
     # （.github/workflows/nn-training.yml 的 `uv run mypy .` 跑在 Linux），而本函数只在
     # Windows 被调用（平台分派见上面 `rss_mb()`）。同款惯例见下方 os.sysconf 那行。
     try:
-        psapi = ctypes.WinDLL("psapi", use_last_error=True)  # type: ignore[attr-defined]
+        psapi = cast(Any, ctypes).WinDLL("psapi", use_last_error=True)
         psapi.GetProcessMemoryInfo.argtypes = [
             wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD
         ]
         psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        k32 = cast(Any, ctypes).WinDLL("kernel32", use_last_error=True)
         k32.GetCurrentProcess.restype = wintypes.HANDLE
         pmc = ProcessMemoryCounters()
         pmc.cb = ctypes.sizeof(pmc)

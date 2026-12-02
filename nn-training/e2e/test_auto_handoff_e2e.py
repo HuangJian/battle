@@ -218,7 +218,7 @@ class _FakeConsole:
                 self.end_headers()
                 self.wfile.write(out)
 
-            def log_message(self, *args: object) -> None:  # 静音（测试不想被 access log 刷屏）
+            def log_message(self, *args: object, **kwargs: object) -> None:  # 静音（测试不想被 access log 刷屏）
                 return None
 
         self.calls = calls

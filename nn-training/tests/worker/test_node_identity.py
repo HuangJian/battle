@@ -78,7 +78,7 @@ def test_ping_none_or_bad_shape_never_raises_and_never_pins() -> None:
     rkey = ni.round_key("rollout", "it1")
     bads: tuple[object, ...] = (None, "nope", 3, [], {})
     for bad in bads:
-        assert ni.note_ping(rkey, "n", bad) is None  # type: ignore[arg-type]
+        assert ni.note_ping(rkey, "n", bad) is None  # ty: ignore[invalid-argument-type]
     assert ni.note_ping(rkey, "n", _ping(boot="aaaa")) is None  # 坏输入没留钉子
 
 

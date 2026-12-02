@@ -23,6 +23,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -75,7 +76,7 @@ def test_failed_upload_backs_the_wire_body_up(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(job_round, "start_cancel_watcher", lambda *a, **kw: None)
     msgs: list[str] = []
 
-    def boom(*a: object, **kw: object) -> int:
+    def boom(*a: object, **kw: Any) -> int:
         raise RetryableError("result POST 重试 5 次仍失败: HTTP 503")
 
     uploader = ResultUploader(upload=boom, mode="sync", log=msgs.append)

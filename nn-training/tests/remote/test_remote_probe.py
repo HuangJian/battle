@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -56,7 +57,7 @@ class _FakeHTTP:
 def http(monkeypatch: pytest.MonkeyPatch) -> _FakeHTTP:
     fake = _FakeHTTP()
 
-    def fake_request(base: str, token: str, path: str, timeout: float = 30.0, **kw: object):
+    def fake_request(base: str, token: str, path: str, timeout: float = 30.0, **kw: Any):
         fake.seen.append((path, f"{timeout:g}"))
         if not fake.box:
             raise AssertionError(f"假件被问了第 {len(fake.seen)} 次：预置响应已用尽")
@@ -95,7 +96,7 @@ def test_5xx_is_transient(code: int, http: _FakeHTTP) -> None:
 
 
 def test_network_error_is_transient(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(*a: object, **kw: object):
+    def boom(*a: object, **kw: Any):
         raise OSError("tunnel i/o timeout")
 
     monkeypatch.setattr(hub_http, "WIRE", PortPair(boom))

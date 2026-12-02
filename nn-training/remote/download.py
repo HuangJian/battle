@@ -1109,7 +1109,7 @@ def ensure_payload_raw(spec: PayloadAsk) -> PayloadLanded:
 class _CodeBundle(Protocol):
     """`LogBundle` 的结构面（只用到 `add`）：不 import 具体类，`download` 的依赖白名单不动。"""
 
-    def add(self, key: str, line: str) -> None: ...
+    def add(self, key: str, value: object, *, final_only: bool = False) -> None: ...
 
 
 @dataclass(frozen=True)

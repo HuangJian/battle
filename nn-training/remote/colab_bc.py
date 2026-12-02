@@ -51,7 +51,7 @@ def count_shards(d: Path) -> int:
 
 def mount_drive(drive_dir: Path) -> None:
     try:
-        from google.colab import drive  # type: ignore
+        from google.colab import drive
 
         drive.mount("/content/drive")
     except Exception as e:

@@ -11,7 +11,6 @@ stem/blocks/fc 键逐字节一致），只追加 4 个头：intent(8/6) / enemy(
 from __future__ import annotations
 
 import math
-from typing import cast
 
 import paddle
 
@@ -126,7 +125,7 @@ class IntentNetPaddle(StudentNet):
         alpha = paddle.nn.functional.softmax(scores, axis=1)
         ctx = paddle.matmul(alpha.unsqueeze(1), v).squeeze(1)
         any_valid = paddle.any(mask, axis=1, keepdim=True).astype("float32")
-        return cast(paddle.Tensor, self.entity_out(ctx) * any_valid)
+        return self.entity_out(ctx) * any_valid
 
     def _head_input(
         self,
@@ -143,7 +142,7 @@ class IntentNetPaddle(StudentNet):
             h = h + self._entity_context(h, entities, entity_mask)
         return h, paddle.concat([h, inject.astype("float32")], axis=1)
 
-    def forward(
+    def forward(  # ty: ignore[incompatible-method-override]
         self,
         obs: paddle.Tensor,
         scalars: paddle.Tensor,
@@ -151,7 +150,10 @@ class IntentNetPaddle(StudentNet):
         value: bool = False,
         entities: paddle.Tensor | None = None,
         entity_mask: paddle.Tensor | None = None,
+        *,
+        extra: paddle.Tensor | None = None,
     ) -> tuple[paddle.Tensor, ...]:
+        inject = inject if inject is not None else extra
         if inject is None:
             inject = paddle.zeros([obs.shape[0], self.inject_dim], dtype="float32")
         _h, h = self._head_input(obs, scalars, inject, entities, entity_mask)

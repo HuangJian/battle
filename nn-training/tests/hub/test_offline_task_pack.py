@@ -446,7 +446,7 @@ def test_trigger_marks_busy_as_success(tmp_path) -> None:
     import urllib.error
 
     def fail(req, timeout=0.0):
-        raise urllib.error.HTTPError(req.full_url, 409, "busy", {}, None)  # type: ignore[arg-type]
+        raise urllib.error.HTTPError(req.full_url, 409, "busy", {}, None)  # ty: ignore[invalid-argument-type]
 
     ok, why = task_pack_mod.trigger_task_bundle_export(
         "c5-gae", log=lambda _m: None, net=_Net(fail)

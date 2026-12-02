@@ -32,7 +32,7 @@ C9 = load_probe("c9_critic_calibration")
 AUC = load_probe("p0_auc_probe")
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     """`(字段名, 缺省值)`；无缺省记 `MISSING`（与 `dataclasses.fields` 同口径）。"""
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):

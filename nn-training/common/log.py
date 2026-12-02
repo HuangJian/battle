@@ -20,7 +20,7 @@ Tee:     多流转发（控制台 + 文件）——run_rl._Tee 的通用化（P2
 from __future__ import annotations
 
 import contextvars
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -52,7 +52,7 @@ class LogRouter:
         return prev
 
     @contextmanager
-    def prefix_scope(self, prefix: str) -> Iterator[None]:
+    def prefix_scope(self, prefix: str) -> Generator[None]:
         """该作用域内所有 `log()` 行带 `[课]` 前缀并镜像到该课日志（异常也还原）。"""
         prev = self.set_prefix(prefix)
         try:

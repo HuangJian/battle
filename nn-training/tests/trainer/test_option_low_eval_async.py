@@ -56,10 +56,10 @@ class _Fake(steps.RoundSteps):
     def iter_ledger(self):
         return SimpleNamespace(agg={"entropy": 0.031})
 
-    def _gate_level_facts(self, _path: Path, _it: int):
+    def _gate_level_facts(self, level_path: Path, it: int):
         return (('{"name":"s"}',) * 35, "hard", 36000, 3, 0)
 
-    def _gate_weight_bytes(self, _weights: Path, _option: str, _it: int):
+    def _gate_weight_bytes(self, weights: Path, option_weights: str, it: int):
         return (b"{}", "a" * 64, b"{}", "b" * 64)
 
     def _evalboard_idle(self, *_a, **_k) -> None:

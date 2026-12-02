@@ -25,10 +25,12 @@ from typing import Any
 
 import pytest
 
+import common.codehash
 import common.codehash_ref
 import common.distribution
 import common.shard
 import common.task_client
+import common.weights_client
 import trainer.dispatch as disp
 import trainer.queue_local as ql
 from biz.reward_library import METRICS_VERSION

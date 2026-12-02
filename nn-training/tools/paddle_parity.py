@@ -831,7 +831,7 @@ def _bc_forward_torch(model, root: Path, out_name: str) -> dict[str, np.ndarray]
         "hold": out[2].numpy(),
         "value": out[3].numpy(),
     }
-    np.savez(root / out_name, **arr)
+    np.savez(root / out_name, **cast(Any, arr))
     return arr
 
 

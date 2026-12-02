@@ -16,11 +16,11 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from remote.deliver_outbox import OutboxSpec
+from remote.deliver_outbox import OutboxParts, OutboxSpec
 from remote.deliver_proc import FactorySpec
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -180,7 +180,7 @@ def test_outbox_leg_reaches_the_body_through_the_parts_module(tmp_path: Path) ->
         OutboxSpec(outbox_dir=tmp_path / "outbox",
         artifacts_dir=root,
         run_id=RUN,
-        parts=_Noop(),
+        parts=cast(OutboxParts, _Noop()),
         log=quiet),
     )
     assert leg.sync() == 0

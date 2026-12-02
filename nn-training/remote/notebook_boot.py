@@ -149,7 +149,7 @@ def _push(cfg: dict, log, secret, keepalive_stop, ip: str, tok: str) -> int:
     upg: dict = {"body": None}
 
     class _H(BaseHTTPRequestHandler):
-        def log_message(self, *a):
+        def log_message(self, *args: object, **kwargs: object) -> None:
             pass
 
         def _j(self, o, s=200):

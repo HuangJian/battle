@@ -107,7 +107,7 @@ def test_window_is_sorted_and_subset() -> None:
     """窗口恒为 `all_stages` 的子集且排序（乱序会改声明集指纹）。"""
     stages = [7, 3, 11, 5]
     for mode, kw in (("even", {"per_it": 2}), ("pinned", {"per_it": 1, "pinned": [11, 3]})):
-        w = window_for(mode=mode, it=3, all_stages=stages, rotate_seed=1, **kw)
+        w = window_for(mode=mode, it=3, all_stages=stages, rotate_seed=1, **kw)  # ty: ignore[invalid-argument-type]
         assert w == sorted(w)
         assert set(w) <= set(stages)
 

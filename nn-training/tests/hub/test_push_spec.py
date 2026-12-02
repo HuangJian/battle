@@ -29,7 +29,7 @@ import inspect
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MISSING = dataclasses.MISSING
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     """`(字段名, 缺省值)`；无缺省记 `MISSING`（与 `dataclasses.fields` 同口径）。"""
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):
@@ -174,7 +174,7 @@ _MINIMAL: dict[type, Callable[[], object]] = {
     "cls",
     [OfflinePushSpec, PushDispatchSpec, JobUpload, RegistrySpec, SettlePlan, JobLeg],
 )
-def test_specs_are_frozen(cls: type) -> None:
+def test_specs_are_frozen(cls: Any) -> None:
     field = dataclasses.fields(cls)[0].name  # 变量而非字面量（ruff B010）
     spec = _MINIMAL[cls]()
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -184,7 +184,7 @@ def test_specs_are_frozen(cls: type) -> None:
 @pytest.mark.parametrize(
     "cls", [OfflinePushSpec, PushDispatchSpec, JobUpload, RegistrySpec, SettlePlan]
 )
-def test_specs_are_keyword_only(cls: type) -> None:
+def test_specs_are_keyword_only(cls: Any) -> None:
     rows = dataclasses.fields(cls)
     assert all(f.kw_only for f in rows), [f.name for f in rows if not f.kw_only]
 

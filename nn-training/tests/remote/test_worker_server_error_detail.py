@@ -71,7 +71,7 @@ def test_410_body_carries_fail_detail(tmp_path: Path) -> None:
         st2, body2 = http_json(base, "tok", "/job/j1/result")
         assert (st2, body2["fail_detail"]) == (410, _DETAIL)
     finally:
-        srv.shutdown()  # type: ignore[attr-defined]
+        srv.shutdown()  # ty: ignore[missing-attribute]
         th.join()
 
 
@@ -84,7 +84,7 @@ def test_legacy_set_error_has_the_key_but_empty(tmp_path: Path) -> None:
         assert st == 410, body
         assert body["fail_detail"] == ""
     finally:
-        srv.shutdown()  # type: ignore[attr-defined]
+        srv.shutdown()  # ty: ignore[missing-attribute]
         th.join()
 
 
@@ -138,7 +138,7 @@ def test_execute_job_failure_really_fills_detail(tmp_path: Path, monkeypatch) ->
         assert lines[0] == "Traceback (most recent call last):"
         assert lines[-1] == "RuntimeError: boom-现场"
     finally:
-        srv.shutdown()  # type: ignore[attr-defined]
+        srv.shutdown()  # ty: ignore[missing-attribute]
         th.join()
 
 

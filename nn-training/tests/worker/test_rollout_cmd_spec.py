@@ -27,7 +27,7 @@ from worker.cmd import RolloutCmdSpec, build_rollout_cmd
 MISSING = dataclasses.MISSING
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):
         if f.default is not MISSING:
@@ -102,7 +102,7 @@ def test_entry_takes_exactly_one_spec() -> None:
 
 def test_old_positional_form_is_rejected() -> None:
     # 走 Callable 视图：旧面在类型层就不存在，运行时必须响亮地 TypeError。
-    call: Callable[..., object] = build_rollout_cmd
+    call = cast(Callable[..., object], build_rollout_cmd)
     with pytest.raises(TypeError):
         call("bun", _args(), weights="w.json")
 

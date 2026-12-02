@@ -116,7 +116,7 @@ def _runner(root: Path, *, outcome: str, n: int):
             "shard_dirs": dirs,
         }
 
-    run.seen = seen  # type: ignore[attr-defined]
+    run.seen = seen  # ty: ignore[missing-attribute]
     return run
 
 

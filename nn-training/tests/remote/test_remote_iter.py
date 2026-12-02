@@ -1251,7 +1251,7 @@ def test_run_one_game_self_kills_when_the_attempt_was_abandoned(
 
         real: Any = subprocess.Popen
 
-        def __init__(self, argv: object, **kw: object) -> None:
+        def __init__(self, argv: object, **kw: Any) -> None:
             self.proc = self.real(argv, **kw)
             abandoned.set()
 
@@ -1289,7 +1289,7 @@ def test_run_one_game_refuses_to_start_when_already_abandoned(tmp_path: Path, mo
     abandoned = threading.Event()
     abandoned.set()
 
-    def no_popen(*a: object, **kw: object) -> object:
+    def no_popen(*a: object, **kw: Any) -> object:
         raise AssertionError("被放弃的尝试不许再起进程")
 
     monkeypatch.setattr(iter_rollout.subprocess, "Popen", no_popen)
@@ -1506,7 +1506,7 @@ class _FlakyPopen:
     made = 0
     instances: list[_FlakyPopen] = []
 
-    def __new__(cls, argv: object, **kw: object) -> Any:
+    def __new__(cls, argv: object, **kw: Any) -> Any:
         joined = " ".join(str(a) for a in (argv if isinstance(argv, (list, tuple)) else [argv]))
         if not cls.match or cls.match not in joined:
             return cls.real(argv, **kw)

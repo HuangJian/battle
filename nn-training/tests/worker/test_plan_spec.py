@@ -47,7 +47,7 @@ EXPECTED_FIELDS = [
 
 
 def _args(**over: object) -> SimpleNamespace:
-    base = dict(
+    base: dict[str, object] = dict(
         curriculum_stages="0-5",
         curriculum_start=1,
         curriculum_every=3,

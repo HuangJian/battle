@@ -9,25 +9,13 @@ from pathlib import Path
 from typing import Protocol
 
 from common.protocol import normalize_manifest
-from hub.queue import make_hub_queue
+from hub.queue import HubQueue, make_hub_queue
 from hub.store import make_job_store
 from remote.push_dispatch import PushDispatcher, PushWorkers
 from tests.helpers.push_worker import PAYLOAD
 
 
-class StoreFace(Protocol):
-    def publish(self, job_id: str, manifest: dict, payload: bytes) -> None: ...
-
-
-class PushHub(Protocol):
-    def course_store(self, course: str) -> StoreFace | None: ...
-
-    def get_result(self, job_id: str) -> dict | None: ...
-
-    def job_failure(self, job_id: str) -> dict | None: ...
-
-
-def make_push_hub(tmp_path: Path, courses: list[str]) -> PushHub:
+def make_push_hub(tmp_path: Path, courses: list[str]) -> HubQueue:
     """Build an isolated multi-course hub with the standard per-course disk layout."""
     stores = {
         course: make_job_store(
@@ -74,7 +62,7 @@ def push_manifest(jid: str, it: int = 1, *, dispatch: str = "push") -> dict:
 
 
 def publish_push(
-    hub: PushHub, course: str, jid: str, it: int = 1, *, dispatch: str = "push"
+    hub: HubQueue, course: str, jid: str, it: int = 1, *, dispatch: str = "push"
 ) -> dict:
     """Publish through the real store with the payload hash the fake worker verifies."""
     m = push_manifest(jid, it, dispatch=dispatch)

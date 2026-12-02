@@ -77,7 +77,7 @@ def test_respond_json_over_a_real_socket() -> None:
         def do_GET(self) -> None:
             respond_json(self, {"msg": "中文", "n": 1}, 201)
 
-        def log_message(self, *args: object) -> None:
+        def log_message(self, *args: object, **kwargs: object) -> None:
             return
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _H)

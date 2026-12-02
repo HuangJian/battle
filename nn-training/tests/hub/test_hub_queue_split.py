@@ -782,7 +782,7 @@ def test_class_constants_are_reachable_through_the_mro() -> None:
 
 def _params(fn: object) -> list[tuple[str, str, str]]:
     """签名的可比形状：`(参数名, 参数种类, 默认值)` 三元组列表。"""
-    sig = inspect.signature(fn)  # type: ignore[arg-type]
+    sig = inspect.signature(fn)  # ty: ignore[invalid-argument-type]
     return [
         (
             p.name,
@@ -804,7 +804,7 @@ def _calls_guard_with_self(fn: object, name: str) -> bool:
     `self` 改名、参数换行、加注解都照样绿；反过来 `guard = _AuthGuard; guard.m(self)`
     这种等价写法会误红。AST 直接钉住「未绑定调用」这个契约本身。
     """
-    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))  # type: ignore[arg-type]
+    tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))  # ty: ignore[invalid-argument-type]
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue

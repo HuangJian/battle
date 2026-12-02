@@ -168,7 +168,7 @@ class IntentNet(StudentNet):
         )
         return self.intent_head(h), self.enemy_head(h), self.anchor_head(h), v
 
-    def forward(
+    def forward(  # ty: ignore[incompatible-method-override]
         self,
         obs: torch.Tensor,
         scalars: torch.Tensor,
@@ -177,6 +177,7 @@ class IntentNet(StudentNet):
         entity_mask: torch.Tensor | None = None,
         *,
         with_value: bool = False,
+        extra: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, ...]:
         """obs:(B,14,26,26)u1 scalars:(B,19)f4 inject:(B,9)f4
         → (intent_logits, enemy_logits, anchor_logits). inject=None 时置 0。
@@ -185,6 +186,7 @@ class IntentNet(StudentNet):
         （DP 不代理 `forward_rl`），而 DP 的 kwargs 不 scatter ⇒ 布尔开关用关键字传，
         `entities`/`entity_mask` 这两个按 batch 切的张量必须留在**位置参数**上。
         """
+        inject = inject if inject is not None else extra
         out = self._heads(obs, scalars, inject, entities, entity_mask)
         return out if with_value else out[:3]
 

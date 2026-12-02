@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_export import BundleExporter
+from trainer.loop_export import BundleExporter, BundleHost
 from worker.stage_rotation import window_from_args
 from worker.volume_waves import parse_stages_arg
 
@@ -56,12 +56,15 @@ class _Export(BundleExporter):
     def __init__(self, traj_root: Path, **over: object) -> None:
         args = _args(**over)
         super().__init__(
-            SimpleNamespace(
-                args=args,
-                rotate_seed=int(args.rotate_seed),
-                traj_root=traj_root,
-                jsonl_path=None,
-                bun="bun",
+            cast(
+                BundleHost,
+                SimpleNamespace(
+                    args=args,
+                    rotate_seed=int(args.rotate_seed),
+                    traj_root=traj_root,
+                    jsonl_path=None,
+                    bun="bun",
+                ),
             )
         )
 

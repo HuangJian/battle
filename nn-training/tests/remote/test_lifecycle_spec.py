@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -58,7 +59,7 @@ def test_spec_is_frozen_and_keyword_only(tmp_path: Path) -> None:
     field = FIELDS[2]
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(spec, field, "other")
-    maker: Callable[..., LifecycleSpec] = LifecycleSpec
+    maker = cast(Callable[..., LifecycleSpec], LifecycleSpec)
     with pytest.raises(TypeError):
         maker("", "", "w", tmp_path)
 
@@ -66,7 +67,7 @@ def test_spec_is_frozen_and_keyword_only(tmp_path: Path) -> None:
 def test_entry_takes_one_spec_only(tmp_path: Path) -> None:
     spec = LifecycleSpec(base_url="", token="", worker_id="w", work_dir=tmp_path)
     assert isinstance(Lifecycle(spec), Lifecycle)
-    ctor: Callable[..., object] = Lifecycle
+    ctor = cast(Callable[..., object], Lifecycle)
     with pytest.raises(TypeError):
         ctor("", "", "w", work_dir=tmp_path)
     with pytest.raises(TypeError):

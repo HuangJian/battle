@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
 
 from remote import replay_corpus as rc
 from worker import serve_pool
+from worker.serve_pool import PoolBuildSpec
 
 CONV = """\
 import sys, json
@@ -156,12 +157,12 @@ def test_pool_passed_fixed_mode_and_bundle_entry() -> None:
     """池入口 = 预建 bundle 自己（payload 里没有 TS 树），mode 由池钉成 conv。"""
     seen: dict[str, object] = {}
 
-    def fake_make_pool(spec):
+    def fake_make_pool(spec: PoolBuildSpec) -> None:
         seen.update(dataclasses.asdict(spec))
         return None
 
     orig = serve_pool.make_pool
-    serve_pool.make_pool = fake_make_pool
+    vars(serve_pool)["make_pool"] = fake_make_pool
     try:
         out = serve_pool.pool_for_bundle(
             'bun-stub', Path('/x/replay_converter.js'), 3, lambda _m: None

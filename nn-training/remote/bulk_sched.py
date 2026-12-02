@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -258,7 +258,7 @@ class BulkScheduler:
             return self._holder_prio
 
     @contextmanager
-    def slot(self, prio: str, *, label: str = "") -> Iterator[int]:
+    def slot(self, prio: str, *, label: str = "") -> Generator[int]:
         """占住唯一的 bulk 槽位（拿不到就在此等；P1 可以把 P2 挤出去）。
 
         本次传输的让路账记在 `_yield_cur`（S2 累计上限的输入）；**不再有让路日志出口**——
@@ -358,7 +358,7 @@ class BulkScheduler:
     # ------------------------------------------------------------------ 控制面
 
     @contextmanager
-    def control(self, *, label: str = "", sample: bool = True) -> Iterator[None]:
+    def control(self, *, label: str = "", sample: bool = True) -> Generator[None]:
         """标记一段**控制面**请求（不进 bulk 队列，只用来让 bulk 让路）。
 
         独立连接由 `urllib` 天然保证（每次请求新开 connection）；本上下文只做两件事：

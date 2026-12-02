@@ -19,6 +19,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -46,7 +47,7 @@ from worker.loop_scheduler import CourseQueue, Supervisor
 from worker.loop_tasks import Task, TaskResult
 
 
-def _state(**kw: object) -> tuple[str, str]:
+def _state(**kw: Any) -> tuple[str, str]:
     """默认值填好，只有被测的那一项需要显式给。"""
     base: dict[str, object] = {
         "inflight": [],
@@ -57,7 +58,7 @@ def _state(**kw: object) -> tuple[str, str]:
         "blocked": "",
     }
     base.update(kw)
-    return waiting_state(WaitingSpec(**base))  # type: ignore[arg-type]
+    return waiting_state(WaitingSpec(**base))  # ty: ignore[invalid-argument-type]
 
 
 # ────────────────────────────── 在飞（进程外等待） ──────────────────────────────
@@ -221,12 +222,12 @@ def test_plan_course_budget_gate_matches_loop_runner(tmp_path: Path) -> None:
     _, tasks, _ = plan_course("c4-budget", traj, iters=40)
     assert tasks == []
     runner = LoopRunner(loop=_LedgerLoop(41), course="c4-budget", iters=40)
-    assert runner.planner("c4-budget", 1, None) == []  # type: ignore[arg-type]
+    assert runner.planner("c4-budget", 1, None) == []  # ty: ignore[invalid-argument-type]
     # 预算还没跑满（iters=41）⇒ 两边都还有待办
     _, tasks_next, _ = plan_course("c4-budget", traj, iters=41)
     assert tasks_next
     assert LoopRunner(loop=_LedgerLoop(41), course="c4-budget", iters=41).planner(
-        "c4-budget", 1, None  # type: ignore[arg-type]
+        "c4-budget", 1, None  # ty: ignore[invalid-argument-type]
     )
 
 

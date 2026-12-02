@@ -269,8 +269,8 @@ def test_wave_pairs_stage_sorted_and_deterministic() -> None:
 # ─────────────────── ② 补波计划 ───────────────────
 
 
-def _plan(**kw: object) -> TopUpPlan:
-    base: dict[str, object] = dict(
+def _plan(**kw: Any) -> TopUpPlan:
+    base: dict[str, Any] = dict(
         stages=[0, 1, 2, 3],
         collected={0: 0, 1: 0, 2: 0, 3: 0},
         target_transitions=600000,

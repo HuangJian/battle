@@ -58,7 +58,7 @@ class _Hub:
         class _H(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def log_message(self, *_a):  # 静音
+            def log_message(self, *args: object, **kwargs: object) -> None:  # 静音
                 return
 
             def _reply(self, code: int, body: dict | None = None) -> None:

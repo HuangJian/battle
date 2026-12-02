@@ -850,10 +850,10 @@ class VolumePlanner:
         def _quota_watch(summary: object) -> None:
             if not isinstance(summary, dict):
                 return
-            try:
-                key = int(summary.get("stage"))  # type: ignore[arg-type]
-            except (TypeError, ValueError):
+            stage = summary.get("stage")
+            if not isinstance(stage, (int, str)):
                 return
+            key = int(stage)
             if key not in stage_set:
                 return
             n = summary.get("nSamples")

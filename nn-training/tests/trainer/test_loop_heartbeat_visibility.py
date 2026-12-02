@@ -18,14 +18,14 @@ import sys
 import threading
 import types
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from common.log import LogRouter
 from trainer import batch_runner
 from trainer.batch_runner import _heartbeat
-from trainer.loop_dispatch import Dispatcher
+from trainer.loop_dispatch import Dispatcher, DispatchHost
 
 
 def _recorder(calls: list[dict[str, Any]]) -> types.ModuleType:
@@ -44,7 +44,12 @@ def _recorder(calls: list[dict[str, Any]]) -> types.ModuleType:
 
 def _yield_probe() -> Dispatcher:
     """最小宿主：`evalboard_yield` 只碰 `eb_window` / `eb_thread`（`eb_thread` 可写）。"""
-    return Dispatcher(types.SimpleNamespace(eb_window=threading.Event(), eb_thread=None))
+    return Dispatcher(
+        cast(
+            DispatchHost,
+            types.SimpleNamespace(eb_window=threading.Event(), eb_thread=None),
+        )
+    )
 
 
 def test_evalboard_yield_writes_closed_window(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,15 +78,18 @@ def test_evalboard_idle_reports_heartbeat_failure_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: Any
 ) -> None:
     """开窗一侧同理；且**认领单元**这一步照常走（心跳失败不许拖住派发）。"""
-    from trainer.loop_lifecycle import LoopLifecycle
+    from trainer.loop_lifecycle import LifecycleHost, LoopLifecycle
 
     probe = LoopLifecycle(
-        types.SimpleNamespace(
-            eb_window=threading.Event(),
-            eb_thread=None,
-            bun=None,
-            args=types.SimpleNamespace(out=tmp_path),
-            traj_dir=tmp_path,
+        cast(
+            LifecycleHost,
+            types.SimpleNamespace(
+                eb_window=threading.Event(),
+                eb_thread=None,
+                bun=None,
+                args=types.SimpleNamespace(out=tmp_path),
+                traj_dir=tmp_path,
+            ),
         )
     )
     claimed: list[int] = []

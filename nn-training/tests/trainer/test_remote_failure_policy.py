@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, SupportsIndex
 
 import pytest
 
@@ -48,6 +49,15 @@ class _Stub:
             for ln in self.jsonl_path.read_text(encoding="utf-8").splitlines()
             if ln.strip()
         ]
+
+
+def _recording_sleep(calls: list[float]):
+    """把 `time.sleep` 换成记录器；参数保持 typeshed 的 `SupportsIndex | float`。"""
+
+    def _sleep(seconds: SupportsIndex | float) -> None:
+        calls.append(float(seconds))
+
+    return _sleep
 
 
 def test_retryable_failures_abort_after_three(tmp_path: Path) -> None:
@@ -207,13 +217,13 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     publish_calls: list[str] = []
     loop._ledger_apply = lambda _ev: None
     orig_sleep, orig_publish = hc.time.sleep, hp.publish_job
-    hc.time.sleep = lambda s: sleep_calls.append(float(s))
+    hc.time.sleep = _recording_sleep(sleep_calls)
 
-    def _spy_publish(jid: str, *a: object, **kw: object) -> object:
+    def _spy_publish(jid: str, *a: object, **kw: Any) -> object:
         publish_calls.append(str(jid))
         raise AssertionError("已判死腿之后又发布了 job —— 这正是 §4 要挡的重发")
 
-    hp.publish_job = _spy_publish  # type: ignore[assignment]
+    hp.publish_job = _spy_publish  # ty: ignore[invalid-assignment]
     try:
         # `round_failure` 的「判死腿上抛」是**裸 raise**（重抛当前异常）⇒ 必须在 `except` 块里
         # 调用（生产侧的调用点都在 `except ... as e:` 里；直接调会得到「No active exception」）。
@@ -241,7 +251,7 @@ def test_wait_job_poll_backoff_on_network_errors() -> None:
     sleeps: list[float] = []
     calls = {"n": 0}
 
-    def fake_request(base: str, token: str, path: str, timeout: float = 30.0, **kw: object):
+    def fake_request(base: str, token: str, path: str, timeout: float = 30.0, **kw: Any):
         calls["n"] += 1
         if calls["n"] <= 3:
             raise OSError("tunnel i/o timeout")
@@ -252,7 +262,7 @@ def test_wait_job_poll_backoff_on_network_errors() -> None:
     orig_wire, orig_sleep = hub_http.WIRE, hub_http.time.sleep
     hub_http.WIRE = PortPair(fake_request)
     try:
-        hub_http.time.sleep = lambda s: sleeps.append(float(s))
+        hub_http.time.sleep = _recording_sleep(sleeps)
         out = wait_job(
             WaitJobSpec(
                 base_url="http://x",
@@ -275,7 +285,7 @@ def test_wait_job_404_does_not_backoff() -> None:
     seq = [404, 404, 200]
     it = iter(seq)
 
-    def fake_request(base: str, token: str, path: str, timeout: float = 30.0, **kw: object):
+    def fake_request(base: str, token: str, path: str, timeout: float = 30.0, **kw: Any):
         code = next(it)
         return code, b"{}" if code == 404 else b'{"ok": 1}'
 
@@ -284,7 +294,7 @@ def test_wait_job_404_does_not_backoff() -> None:
     orig_wire, orig_sleep = hub_http.WIRE, hub_http.time.sleep
     hub_http.WIRE = PortPair(fake_request)
     try:
-        hub_http.time.sleep = lambda s: sleeps.append(float(s))
+        hub_http.time.sleep = _recording_sleep(sleeps)
         wait_job(
             WaitJobSpec(
                 base_url="http://x",

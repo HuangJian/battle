@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -17,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import remote.cloud_pool as cloud_pool
+from remote.plan_handoff import RunContext
 
 
 class FakePool:
@@ -137,5 +139,7 @@ def test_close_cloud_pools_skips_eval_runner_in_flight(monkeypatch: pytest.Monke
         def pending_it(self):
             return None
 
-    run_loop._close_cloud_pools(type("Ctx", (), {"eval_runner": Runner()})(), lambda _m: None)
+    run_loop._close_cloud_pools(
+        cast(RunContext, type("Ctx", (), {"eval_runner": Runner()})()), lambda _m: None
+    )
     assert calls == ["rollout"], "eval 在飞 ⇒ 只收 rollout"

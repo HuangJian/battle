@@ -84,14 +84,17 @@ class GoalNet(StudentNet):
         h = nn.functional.relu(self.fc(torch.cat([pooled, scalars], dim=1)))
         return sp, h
 
-    def forward(
+    def forward(  # ty: ignore[incompatible-method-override]
         self,
         obs: torch.Tensor,
         scalars: torch.Tensor,
         inject: torch.Tensor | None = None,
+        *,
+        extra: torch.Tensor | None = None,
     ):
         """→ (goal_logits (B,676), engage_logits (B,2))；with_value 时第三返回 value (B,1)。
         inject=None 时置 0（维 5–8 恒 0 由写入方保证）。"""
+        inject = inject if inject is not None else extra
         sp, h = self.spatial(obs, scalars)
         if inject is None:
             # dtype/device 跟随隐藏层：DP 下 h 在 cuda:1 副本上，裸 zeros 落 CPU 会报设备不一致。

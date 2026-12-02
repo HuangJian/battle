@@ -32,7 +32,7 @@ class _HubStub:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, *args: object, **kwargs: object) -> None:
                 pass
 
             def do_POST(self) -> None:

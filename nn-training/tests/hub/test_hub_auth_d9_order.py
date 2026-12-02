@@ -327,7 +327,7 @@ def test_access_log_survives_missing_headers(capsys: Any, tmp_path: Path) -> Non
     """早期错误路径（请求行都解析失败）时 `self.headers is None`：日志不得再抛一次异常。"""
     store = boot_hub(tmp_path)[1]
     h = _stub_handler(store, "sekret", "127.0.0.1", "Bearer sekret")
-    h.headers = None  # type: ignore[assignment]
+    h.headers = None  # ty: ignore[invalid-assignment]
     HubHandler.log_message(cast(HubHandler, h), '"GET /bad HTTP/1.1" 400 -')
     assert "[hub-server 127.0.0.1]" in capsys.readouterr().out
 

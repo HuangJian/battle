@@ -22,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -31,7 +31,7 @@ from remote.bundle import BundleSpec, ExportStatusSpec, export_bundle, write_exp
 MISSING = dataclasses.MISSING
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):
         if f.default is not MISSING:
@@ -80,7 +80,7 @@ def test_field_tables_match_the_old_signatures() -> None:
 
 
 @pytest.mark.parametrize("cls", [BundleSpec, ExportStatusSpec])
-def test_specs_are_frozen_and_keyword_only(cls: type) -> None:
+def test_specs_are_frozen_and_keyword_only(cls: Any) -> None:
     rows = dataclasses.fields(cls)
     assert all(f.kw_only for f in rows), [f.name for f in rows if not f.kw_only]
     params = "__dataclass_params__"  # 变量化的名字：直接 getattr(x, "常量") 会撞 B009

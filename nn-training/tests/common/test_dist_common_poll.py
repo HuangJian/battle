@@ -146,7 +146,7 @@ def test_fetch_task_marks_5xx_and_429_transient_but_not_4xx(monkeypatch) -> None
 
     def http(code: int):
         def boom(url, auth_key, timeout=30.0, **kw):
-            raise urllib.error.HTTPError(url, code, "err", None, None)  # type: ignore[arg-type]
+            raise urllib.error.HTTPError(url, code, "err", None, None)  # ty: ignore[invalid-argument-type]
 
         return boom
 

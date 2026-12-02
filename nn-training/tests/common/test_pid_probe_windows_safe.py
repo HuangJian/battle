@@ -31,7 +31,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -119,7 +119,7 @@ def _probes() -> list[tuple[str, Callable[[int], bool]]]:
 
 
 @contextmanager
-def _windows_env(fake: _FakeK32, kills: list[tuple[int, int]]) -> Iterator[None]:
+def _windows_env(fake: _FakeK32, kills: list[tuple[int, int]]) -> Generator[None]:
     """把当前进程伪装成 Windows（仅在 with 体内生效；退出前必定还原）。"""
     had_windll = hasattr(ctypes, "windll")
     prev_windll = getattr(ctypes, "windll", None)
@@ -141,7 +141,7 @@ def _windows_env(fake: _FakeK32, kills: list[tuple[int, int]]) -> Iterator[None]
     # 2026-11-14 起只列 `attr-defined`：`warn_unused_ignores=true` 之后，多列的那一个
     # （在 Linux 上永远不触发的 `assignment`）会被 mypy 判成「无用 ignore」而红。类型检查
     # 在 Linux 上跑，Windows 上跑的是 pytest ⇒ 留 Linux 的真相。
-    ctypes.windll = SimpleNamespace(kernel32=fake)  # type: ignore[attr-defined]
+    ctypes.windll = SimpleNamespace(kernel32=fake)  # ty: ignore[missing-attribute]
     try:
         yield
     finally:
@@ -152,7 +152,7 @@ def _windows_env(fake: _FakeK32, kills: list[tuple[int, int]]) -> Iterator[None]
             ctypes.windll = prev_windll  # type: ignore[attr-defined]
         else:
             try:
-                del ctypes.windll  # type: ignore[attr-defined]
+                del ctypes.windll  # ty: ignore[missing-attribute]
             except AttributeError:
                 pass
 

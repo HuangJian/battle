@@ -128,7 +128,7 @@ class _Handler:
         )
 
     def get(self) -> dict[str, Any]:
-        blob_mod.BlobRoutes._get_payload(self)  # type: ignore[arg-type]
+        blob_mod.BlobRoutes._get_payload(self)  # ty: ignore[invalid-argument-type]
         return self.calls[-1]
 
 

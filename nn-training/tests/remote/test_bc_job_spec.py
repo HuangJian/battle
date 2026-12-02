@@ -25,7 +25,7 @@ import dataclasses
 import inspect
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -36,7 +36,7 @@ from remote.job_spec import BcJobSpec
 MISSING = dataclasses.MISSING
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     """`(字段名, 缺省值)`；无缺省记 `MISSING`（与 `dataclasses.fields` 同口径）。"""
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):
@@ -119,14 +119,14 @@ _MINIMAL: dict[type, Callable[[], object]] = {
 
 
 @pytest.mark.parametrize("cls", [BcJobSpec, CB.TrainRun])
-def test_specs_are_frozen(cls: type) -> None:
+def test_specs_are_frozen(cls: Any) -> None:
     field = dataclasses.fields(cls)[0].name  # 变量而非字面量（ruff B010）
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(_MINIMAL[cls](), field, None)
 
 
 @pytest.mark.parametrize("cls", [BcJobSpec, CB.TrainRun])
-def test_specs_are_keyword_only(cls: type) -> None:
+def test_specs_are_keyword_only(cls: Any) -> None:
     rows = dataclasses.fields(cls)
     assert all(f.kw_only for f in rows), [f.name for f in rows if not f.kw_only]
 

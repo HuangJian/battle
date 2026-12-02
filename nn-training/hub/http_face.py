@@ -75,7 +75,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from common.http_respond import respond_json
 from common.logutil import log_line, tag_logger
@@ -421,7 +421,7 @@ class HubHandler(
     #: relay 的请求一条都不再到达 origin（节点侧表现为两条路由全 timeout）。1.0 的「每条响应
     #: 后必关」正是这条失同步的天然兜底。relay 的复用收益在**客户端 ↔ Cloudflare edge** 那一段，
     #: origin 说不说 1.1 与它无关 ⇒ 拿稳定性换这点本地回环开销不值。
-    hub: HubQueue = None  # type: ignore[assignment]  # 由 factory 注入
+    hub: HubQueue = cast(HubQueue, None)  # 由 factory 注入
     #: hub 中介 push 派发器（`--push` 时注入；None = 未启用，端点 409）。
     push: PushDispatcher | None = None
     #: 离线 push 派发器（`--offline-push` 时注入；None = 未启用，端点 409）。这里是 `Any`：
@@ -481,13 +481,14 @@ class HubHandler(
     #: 入口，粘了就解析不出请求/状态）。一次 `write` 一行，句柄只在这里持有。
     _log_lock = threading.Lock()
 
-    def log_message(self, fmt: str, *args: object) -> None:  # 只打非常规事件
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 只打非常规事件
         # 静默高频只读访问（/ping 健康检查、/jobs/peek 拉活、result/payload 轮询含 404）
         # ——这些在多 worker 下每秒可打多行，把 hub-server.out 刷爆。POST result、
         # ERROR、/admin、/code 仍保留。
         # 例外：**401/403 永不静默**（2026-09-16 x3-step 事故）——鉴权失败与封禁
         # 恰恰最爱发生在这些高频路径上，静默等于抹掉唯一的破案线索。
-        line = fmt % args
+        fmt = str(args[0]) if args else ""
+        line = fmt % args[1:] if len(args) > 1 else fmt
         if (
             (
                 '"GET /ping ' in line

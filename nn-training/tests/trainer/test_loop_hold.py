@@ -141,7 +141,7 @@ def test_file_held_absent_file_is_not_held(_control_file: Path) -> None:
 # ─────────────────────────── 并集语义（`hub_live ∨ file_live`） ───────────────────────────
 
 
-def _args(**kw: object) -> SimpleNamespace:
+def _args(**kw: Any) -> SimpleNamespace:
     base: dict[str, object] = {
         "course": "c5",
         "remote_hub_url": "",

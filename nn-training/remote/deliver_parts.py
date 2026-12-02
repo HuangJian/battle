@@ -495,6 +495,9 @@ class DeliverMetricsMixin:
     _metrics_stat: tuple
     metrics_parts: bool
     _metrics_unsupported: bool
+    pending: Callable[[], list[int]]
+    _row_for: Callable[..., dict | None]
+    _post: Callable[..., tuple[int, bytes]]
 
     def _metrics_gap(self) -> list:
         """还没把统计送上 hub 的轮（升序）——**不分档**：统计不能等权重。

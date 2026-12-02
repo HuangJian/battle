@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_eval import EvalSupport
+from trainer.loop_eval import EvalSupport, EvalSupportHost
 from worker.archive import find_archive_weights
 from worker.eval_local import (
     EVAL_JOIN_SOFT_SEC_DEFAULT,
@@ -97,7 +97,7 @@ def _steps(tmp_path: Path, **over) -> EvalSupport:
         host.eval_gate = gate
 
     host.land_eval_handles = land_handles
-    ts = EvalSupport(host)
+    ts = EvalSupport(cast(EvalSupportHost, host))
     # 补账（F1）默认关：本文件的既有用例只钉单轮派发 / 收尾；补账矩阵自带专属用例
     # （`test_dispatch_backfills_old_gaps_one_per_round` 显式把 `eval_backfill` 复位成 None）。
     ts.eval_backfill = []
@@ -637,7 +637,7 @@ def test_backfill_yields_when_arbiter_has_same_course_round(
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     arb = eval_arbiter()
     busy = _RoundStub()
-    arb.register(busy)  # type: ignore[arg-type]
+    arb.register(busy)  # ty: ignore[invalid-argument-type]
     try:
         ts = _steps(tmp_path, _tag="busy")
         ts.eval_backfill = None
@@ -649,7 +649,7 @@ def test_backfill_yields_when_arbiter_has_same_course_round(
         assert view.pending_m == 90, "最新权重轮没有顺延"
         assert view.backfill is None, "闸忙时连扫描都不做（下一轮再看）"
     finally:
-        arb.unregister(busy)  # type: ignore[arg-type]
+        arb.unregister(busy)  # ty: ignore[invalid-argument-type]
 
 
 # ── 每课单轮上限 + latest-wins 顺延（§113，2026-11-04 z7 两课 15 轮堆积）─────────
@@ -722,7 +722,7 @@ def test_dispatch_defers_when_same_course_round_is_registered(
     monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
     arb = eval_arbiter()
     busy = _RoundStub()
-    arb.register(busy)  # type: ignore[arg-type]
+    arb.register(busy)  # ty: ignore[invalid-argument-type]
     try:
         ts = _steps(tmp_path, _tag="registered")
         _host(ts)._eval_on_round = lambda m: True
@@ -731,7 +731,7 @@ def test_dispatch_defers_when_same_course_round_is_registered(
         ts.dispatch_delayed_eval(6, {})
         assert calls == [] and ts.timing().pending_m == 5
     finally:
-        arb.unregister(busy)  # type: ignore[arg-type]
+        arb.unregister(busy)  # ty: ignore[invalid-argument-type]
 
     ts.dispatch_delayed_eval(7, {})  # 当前(6) 比顺延位(5) 新 ⇒ 派 6
     assert calls == [6], calls

@@ -120,7 +120,7 @@ def _age(path: Path, secs: float = 7200.0) -> None:
 
 def _http_error(req: Any, code: int) -> urllib.error.HTTPError:
     """打桩 `urlopen` 用的 HTTPError（`fp` 传 `None` 是第三方签名允许的边界）。"""
-    return urllib.error.HTTPError(req.full_url, code, "nope", {}, None)  # type: ignore[arg-type]
+    return urllib.error.HTTPError(req.full_url, code, "nope", {}, None)  # ty: ignore[invalid-argument-type]
 
 
 def _offline_hub(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:

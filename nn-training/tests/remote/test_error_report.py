@@ -88,7 +88,7 @@ class _Handler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except ValueError:
             body = {}
-        srv.calls.append(  # type: ignore[attr-defined]
+        srv.calls.append(  # ty: ignore[missing-attribute]
             {
                 "path": self.path,
                 "auth": self.headers.get(AUTH_HEADER),
@@ -96,16 +96,16 @@ class _Handler(BaseHTTPRequestHandler):
                 "at": time.time(),
             }
         )
-        if srv.delay:  # type: ignore[attr-defined]
-            time.sleep(srv.delay)  # type: ignore[attr-defined]  # sleep-ok: 夹具模拟（慢 hub 的一次往返）
+        if srv.delay:  # ty: ignore[missing-attribute]
+            time.sleep(srv.delay)  # ty: ignore[missing-attribute]  # sleep-ok: 夹具模拟（慢 hub 的一次往返）
         payload = b'{"ok":true}'
-        self.send_response(srv.status)  # type: ignore[attr-defined]
+        self.send_response(srv.status)  # ty: ignore[missing-attribute]
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
-    def log_message(self, *_a: object) -> None:  # 静音（本文件一口气起好几个）
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 静音（本文件一口气起好几个）
         pass
 
 
@@ -115,9 +115,9 @@ class _FakeHub:
     def __init__(self, *, status: int = 200, delay: float = 0.0) -> None:
         self.calls: list[dict] = []
         self._srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self._srv.status = status  # type: ignore[attr-defined]
-        self._srv.delay = delay  # type: ignore[attr-defined]
-        self._srv.calls = self.calls  # type: ignore[attr-defined]
+        self._srv.status = status  # ty: ignore[missing-attribute]
+        self._srv.delay = delay  # ty: ignore[missing-attribute]
+        self._srv.calls = self.calls  # ty: ignore[missing-attribute]
         self._th = serve_fast(self._srv)
 
     def __enter__(self) -> _FakeHub:

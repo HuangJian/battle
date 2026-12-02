@@ -368,7 +368,8 @@ def _course_once_cfg(spec: dict) -> tuple[dict, list[dict]]:
     # 与 A/B/C 层同一来源）；调用方显式给了 --dist-local 时才在**内存里**覆盖
     # （绝不回写配置文件）。
     if spec.get("localSlots") is not None:
-        cfg["policy"] = {**(cfg.get("policy") or {}), "evalLocalSlots": int(spec["localSlots"])}
+        policy = cfg.get("policy")
+        cfg["policy"] = {**(policy if isinstance(policy, dict) else {}), "evalLocalSlots": int(spec["localSlots"])}
     nodes = [n for n in (cfg.get("nodes") or []) if n.get("enabled", True)]
     return cfg, nodes
 

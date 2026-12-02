@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -182,9 +182,9 @@ def test_publish_choke_point_refuses_a_run_queue_job_loudly() -> None:
     已经没有消费者（`worker.py` 拒收 kind=run）⇒ 本机会静默白等一整段。症状（队列不降、
     没人报错）恰恰是最难查的那类。
     """
-    from trainer.loop_remote_job import RemoteJob
+    from trainer.loop_remote_job import RemoteJob, RemoteJobHost
 
-    job = RemoteJob(SimpleNamespace(args=SimpleNamespace()))
+    job = RemoteJob(cast(RemoteJobHost, SimpleNamespace(args=SimpleNamespace())))
     with pytest.raises(SystemExit) as ei:
         job._remote_ppo_publish(1, None, plan_bytes=b"{}", export_path=None)
     msg = str(ei.value)

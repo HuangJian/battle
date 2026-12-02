@@ -13,7 +13,7 @@ from typing import Protocol
 from common.protocol import AUTH_HEADER
 from hub.auth import AuthState
 from hub.server import make_server
-from hub.store import make_job_store
+from hub.store import JobStore, make_job_store
 from hub.store_leases import LeaseSpec
 from tests.helpers.http_server import serve_fast
 
@@ -76,7 +76,7 @@ def mini_manifest(**over: object) -> dict[str, object]:
 
 def boot_hub(
     tmp_path: Path, token: str = "sekret"
-) -> tuple[str, HubStore, ThreadingHTTPServer, threading.Thread]:
+) -> tuple[str, JobStore, ThreadingHTTPServer, threading.Thread]:
     """Start an isolated loopback hub and return its URL, store, server and thread."""
     store = make_job_store(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     srv = make_server(store, 0, token, host="127.0.0.1")

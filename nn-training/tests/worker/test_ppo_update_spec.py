@@ -16,6 +16,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -61,7 +62,7 @@ SPEC_CLASSES: list[type[BaseUpdateSpec]] = [
 ]
 
 
-def _names(cls: type) -> list[str]:
+def _names(cls: Any) -> list[str]:
     return [f.name for f in dataclasses.fields(cls)]
 
 

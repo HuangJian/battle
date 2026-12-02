@@ -16,6 +16,7 @@ import ast
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 NN_ROOT = Path(__file__).resolve().parents[2]
 EVAL_PY = NN_ROOT / "trainer" / "loop_eval.py"
@@ -269,8 +270,8 @@ class _AliveThread:
 
 def test_stream_report_thread_hands_off_across_the_module_boundary() -> None:
     """★ 账本写宿主共享句柄，评估读同一宿主并把未完成尾巴交棒给下一轮。"""
-    from trainer.loop_eval import EvalSupport
-    from trainer.loop_ledger import IterLedger
+    from trainer.loop_eval import EvalSupport, EvalSupportHost
+    from trainer.loop_ledger import IterLedger, IterLedgerHost
 
     thread = _AliveThread()
     report = {
@@ -302,9 +303,9 @@ def test_stream_report_thread_hands_off_across_the_module_boundary() -> None:
 
     host.land_eval_handles = land_handles
     host._eval_on_round = lambda it: False
-    support = EvalSupport(host)
+    support = EvalSupport(cast(EvalSupportHost, host))
 
-    IterLedger(host).log_report(5, time.time())
+    IterLedger(cast(IterLedgerHost, host)).log_report(5, time.time())
     assert support.timing().round_thread is thread, "stream 报告的线程句柄没进在飞轮"
     support.join_eval(5)
 

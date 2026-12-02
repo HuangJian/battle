@@ -90,7 +90,7 @@ class _Host(HubHandler):
         self.path = path
         self.connection = _Conn()
         self.sink = _Sink(keep=keep)
-        self.wfile = self.sink  # type: ignore[assignment]
+        self.wfile = self.sink  # ty: ignore[invalid-assignment]
         self.headers = Message()
         self.headers_list = []
         self.status = None
@@ -101,11 +101,11 @@ class _Host(HubHandler):
         """空实现：一切已在 `__new__` 里装好；父类那份会**开始处理请求**，必须绕开。"""
 
     # ---- `BaseHTTPRequestHandler` 那三个发头方法（重写；够断言即可）----
-    def send_response(self, status: int) -> None:  # type: ignore[override]
-        self.status = status
+    def send_response(self, code: int, message: str | None = None) -> None:
+        self.status = code
 
-    def send_header(self, k: str, v: str) -> None:
-        self.headers_list.append((k, v))
+    def send_header(self, keyword: str, value: str) -> None:
+        self.headers_list.append((keyword, value))
 
     def end_headers(self) -> None:
         pass
@@ -253,7 +253,7 @@ def test_blob_batch_serves_all_parts_streamed(tmp_path: Path) -> None:
     (jd / "blob.init").write_bytes(init)
     (jd / "blob.opt").write_bytes(opt)
     h = _Host()
-    h.hub = _Hub(jd)  # type: ignore[assignment]
+    h.hub = _Hub(jd)  # ty: ignore[invalid-assignment]
     h._serve_blob_batch("j" * 16, ["init", "opt"])
     got = bytes(h.sink.buf)
     assert _frames(got) == [("init", init), ("opt", opt)]
@@ -267,7 +267,7 @@ def test_blob_batch_missing_one_blob_fails_the_whole_request(tmp_path: Path) -> 
     jd.mkdir()
     (jd / "blob.init").write_bytes(b"init-bytes")
     h = _Host()
-    h.hub = _Hub(jd)  # type: ignore[assignment]
+    h.hub = _Hub(jd)  # ty: ignore[invalid-assignment]
     h._serve_blob_batch("j" * 16, ["init", "opt"])  # blob.opt 不在盘上
     assert h.jsons and h.jsons[-1]["status"] == 404, h.jsons
     assert bytes(h.sink.buf) == b"", "缺件时不发任何字节"
@@ -278,7 +278,7 @@ def test_blob_batch_unknown_name_is_400(tmp_path: Path) -> None:
     jd = tmp_path / "jd"
     jd.mkdir()
     h = _Host()
-    h.hub = _Hub(jd)  # type: ignore[assignment]
+    h.hub = _Hub(jd)  # ty: ignore[invalid-assignment]
     h._serve_blob_batch("j" * 16, ["nope"])  # 未知名 ⇒ 协议层先拒（与"在册但没落盘"的 404 分开）
     assert h.jsons and h.jsons[-1]["status"] == 400
     assert bytes(h.sink.buf) == b""

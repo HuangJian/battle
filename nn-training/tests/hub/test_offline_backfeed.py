@@ -26,6 +26,7 @@ import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -115,6 +116,13 @@ def _weights_json(params: dict[str, list[float]]) -> bytes:
     return json.dumps({"format": "nn-weights-json", "params": out}).encode("utf-8")
 
 
+def _resume_anchor(hub: Any, course: str) -> dict:
+    """Narrow the optional anchor for tests that index it."""
+    row = hub.resume_anchor(course)
+    assert row is not None
+    return row
+
+
 def test_backfeed_lands_delta_containers_into_full_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -187,7 +195,7 @@ def test_backfeed_lands_delta_containers_into_full_files(
         assert (it9 / "weights.delta").read_bytes() == orphan
         assert not (it9 / "weights.json").is_file()
         # ③ 还是容器的轮次不能当锚点（云机没有链可解）
-        assert hub.resume_anchor(COURSE)["it"] == 2  # type: ignore[index]
+        assert _resume_anchor(hub, COURSE)["it"] == 2  # type: ignore[index]
     finally:
         srv.shutdown()
 
@@ -271,7 +279,7 @@ def test_repeat_after_a_failed_landing_heals_the_round(tmp_path: Path) -> None:
         full = (it2 / "weights.json").read_bytes()
         assert json.loads(full.decode("utf-8"))["params"]["stem.weight"]["shape"] == [3]
         assert (it2 / "weights.delta").read_bytes() == container
-        assert hub.resume_anchor(COURSE)["it"] == 2  # type: ignore[index]
+        assert _resume_anchor(hub, COURSE)["it"] == 2  # type: ignore[index]
     finally:
         srv.shutdown()
 
@@ -347,7 +355,7 @@ def test_legacy_container_round_repeat_is_duplicate_not_conflict(tmp_path: Path)
         assert st == 200 and res.get("status") == "duplicate", (st, res)
         assert not (legacy / "weights.json").read_bytes().startswith(b"BWD1"), "自愈：就地补落整份"
         assert (legacy / "weights.delta").read_bytes() == container, "原件旁存（两版都留）"
-        assert hub.resume_anchor(COURSE)["it"] == 2  # type: ignore[index]
+        assert _resume_anchor(hub, COURSE)["it"] == 2  # type: ignore[index]
     finally:
         srv.shutdown()
 

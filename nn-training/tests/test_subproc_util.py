@@ -28,7 +28,7 @@ import os
 import socket
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
@@ -92,7 +92,7 @@ def _spawn(make_argv, **kw):
 
 
 @contextmanager
-def _held_port() -> Iterator[int]:
+def _held_port() -> Generator[int]:
     """占住一个端口（有活监听者）——复刻竞争里的「先绑者」。"""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:

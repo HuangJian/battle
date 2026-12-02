@@ -12394,3 +12394,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **回归**：`tests/test_ty_baseline.py`（3 例）· `test_python_version_matrix.py::test_ty_target_is_supported`
   · `test_ci_workflow_paths.py::test_ty_step_is_a_hard_gate` · `test_githook_scripts.py`
   （skip 名单 / fail-fast 静态腿改 ty）· 完整 pygate **7532 passed / 5 skipped**（ruff + ty 绿）。
+
+## §2026-12-02-ty-migration-debt（596 → 11，剩余全是负向/平台专项）
+
+- **触发**：用户「处理迁移债」。ty 第一遍冻结的 596 条不是一张永久豁免证，逐批修。
+- **决定**：① 按规则聚类修（子模块 import、基类签名、`contextmanager` Generator、异构
+  `**kwargs` 袋、Optional 张量/池、frozen dataclass 只读字段、mixin 借来的方法）；②
+  生产面的 Optional 用 `cast` / 先判空，**不**用运行时 `assert`（`test_module_asserts` 拦）；
+  ③ 测试替身与「故意非法参数」负向用例的剩余诊断保留在基线，逐行 `ty: ignore[rule]` 只在
+  确有需要时使用；原有 mypy `# type: ignore[...]` 按对应 ty 规则码迁移（68 行）。
+- **结果**：ty 基线 **596 → 11**；生产包 / `tools/` 为 0；`suppression_baseline` 按实际收紧
+  （type: ignore 141 → 51）；`any_baseline` 未抬。完整 pygate **7532 passed / 5 skipped**，
+  根 `bun check` **3002 pass / 37 skip / 0 fail**。
+- **被否决**：① 一次性全转 `ty: ignore`（把迁移债变成永久抑制）；② 为消诊断在生产热路径加
+  运行时 `assert`（既改行为又撞 G 断言预算）；③ 把 `Any` 基线抬高来换类型通过（G14 只许降）。
+- **第二轮（测试替身）**：`SimpleNamespace` 宿主改在**调用点** cast 成对应 `*Host`（替身只声称
+  会用到的那几个成员）；`vars(mod)[name] = …` 替换模块全局，避开 ruff B010 把
+  `setattr(mod, “name”, …)` 自动改回属性赋值；override 参数名与基类对齐。
+- **剩余 11 条不再“修”**：8 条 `unknown-argument` 是故意传错 kwarg 的拒参用例，3 条
+  `invalid-assignment` 是 POSIX 上模拟 Windows 的专项回归；消掉它们等于删掉被守护的行为。

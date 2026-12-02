@@ -666,14 +666,22 @@ class _Train:
                 dev_batch = [_shard_batch(b, self.mesh) for b in dev_batch]
             if self.action_v6:
                 obs, sc, ex, mv, fr, hd, mm, mf, mh, ret = dev_batch
+                mv = cast(torch.Tensor, mv)
+                mm = cast(torch.Tensor, mm)
+                hd = cast(torch.Tensor, hd)
+                mh = cast(torch.Tensor, mh)
             else:
                 hd = mh = None
                 obs, sc, ex, mv, fr, mm, mf, ret = dev_batch
+                mv = cast(torch.Tensor, mv)
+                mm = cast(torch.Tensor, mm)
             self.opt.zero_grad()
             out = self.model(obs, sc, ex)
             if self.action_v6:
                 # v6 三头：move4 + fire3 + hold2（掩码各段见 dataset.NNDataset）
                 lm, lf, lh, vpred = out
+                hd = cast(torch.Tensor, hd)
+                mh = cast(torch.Tensor, mh)
                 if self.policy_coef == 0.0:
                     loss = torch.zeros((), device=self.dev)
                 else:
@@ -767,8 +775,12 @@ class _Train:
                     lm, lf, vpred = out_v
                 else:
                     lm, lf = out_v
+                mv = cast(torch.Tensor, mv)
+                mm = cast(torch.Tensor, mm)
                 loss = _masked_ce(lm, mv, mm) + _masked_ce(lf, fr, mf)
                 if self.action_v6:
+                    hd = cast(torch.Tensor, hd)
+                    mh = cast(torch.Tensor, mh)
                     # val_loss 本体**不**施加 class weight（与 `_majority_baseline` 同尺度）；
                     # 加权口径另存 `val_loss_weighted`（B2），避免两条曲线被混读成一个数。
                     loss = loss + _masked_ce(lh, hd, mh)
@@ -795,7 +807,9 @@ class _Train:
                 v["ma"] += _masked_acc(lm, mv, mm) * obs.shape[0]
                 v["fa"] += _masked_acc(lf, fr, mf) * obs.shape[0]
                 if self.action_v6:
-                    v["ha"] = v.get("ha", 0.0) + _masked_acc(lh, hd, mh) * obs.shape[0]
+                    v["ha"] = v.get("ha", 0.0) + _masked_acc(
+                        lh, cast(torch.Tensor, hd), cast(torch.Tensor, mh)
+                    ) * obs.shape[0]
         val_loss = v["loss"] / max(1, v["n"])
         ma, fa = v["ma"] / max(1, v["n"]), v["fa"] / max(1, v["n"])  # P2-3：--val-split 0 时 v["n"]==0
         vl = v["vloss"] / max(1, v["vn"]) if v["vn"] > 0 else float("nan")
