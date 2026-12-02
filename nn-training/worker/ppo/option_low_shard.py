@@ -26,6 +26,7 @@ import numpy as np
 import numpy.typing as npt
 
 from biz.reward_library import METRICS_DIM, METRICS_VERSION, RewardFn
+from common.log import log
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
 from common.shard import METRICS_NAME, RL_REWARD_FILES
@@ -223,10 +224,21 @@ def chunks_from_episodes(
     seed: int = 7,
     rng: np.random.Generator | None = None,
 ) -> list[dict]:
-    """按全局随机置换切成 mb 大小的 minibatch（末块可小）。
+    """按全局随机置换切成 mb 大小的 minibatch —— **每个 chunk 恰为 `mb`**（丢尾对齐）。
 
     `rng` 给定时优先（远端两核传显式随机流 `PPORng.chunk`，§P1-7）；否则按 `seed`
     现造 —— 工具/机内 pilot 的调用面保持不变。
+
+    mb 对齐（2026-12-02，追平 per-tick `np_core.chunk_episodes` 的 2026-09-23 改造）：
+    旧行为「末块可小」在 TPU/XLA 上是**每轮一次新图编译** —— 图签名 `B{n % mb}` 每期
+    都不同 ⇒ 编译缓存永远打不中（真机读数 B=1024 → 0.179s/步，B=709 → 12.5s/步，
+    `docs/nn/tpu-perf.md §10`）。丢弃置换序列**尾部** `n % mb` 步即可让签名恒为
+    `B{mb}`：丢的是均匀随机子集，无偏；`n % mb == 0` 时逐字节不变（抽样顺序未动）。
+
+    ⚠ 这是**语义变更**，不是纯性能补丁：参与每步梯度的样本集合变了（少 ≤ `mb-1` 步）
+    ⇒ 与 2026-12-02 及以前的 GPU 腿**不可逐位比**；跨这条线只能当新实验臂。
+    `n < mb`（只在小样本冒烟/单测里出现）时不裁剪 —— 丢空会静默不训练，比多编一张
+    小图糟（同 per-tick 的 WARN 分支）。
     """
     if mb <= 0:
         raise ValueError(f"mb must be > 0: {mb}")
@@ -235,11 +247,13 @@ def chunks_from_episodes(
     n = int(data["obs"].shape[0])
     gen = rng if rng is not None else np.random.default_rng(seed)
     perm = gen.permutation(n)
-    chunks: list[dict] = []
-    for start in range(0, n, mb):
-        idx = perm[start : start + mb]
-        chunks.append({k: data[k][idx] for k in keys})
-    return chunks
+    n_used = (n // mb) * mb
+    if n_used == 0:
+        log(f"[chunk-ol] WARN 池子 {n} 步 < mb={mb} ⇒ 不裁剪（单独一块 ragged）")
+        n_used = n
+    elif n_used != n:
+        log(f"[chunk-ol] 丢尾 {n - n_used} 步（n={n} mb={mb}）⇒ 每块恰为 {mb}，形状恒定")
+    return [{k: data[k][perm[s : s + mb]] for k in keys} for s in range(0, n_used, mb)]
 
 
 __all__ = [

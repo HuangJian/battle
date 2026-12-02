@@ -817,7 +817,13 @@ def test_local_slots_zero_falls_back_when_remote_dead(tmp_path, monkeypatch) -> 
 
     assert report["missing"] == [], report.get("missing")
     assert spawned == [0, 2], f"失联补孵不是 0 -> 2: {spawned}"
-    assert sorted(local_calls) == [(2000, 1), (2000, 2)], local_calls
+    # 覆盖（两局都落到本机）是契约；**重复派发不是**。同一局被本机跑第二遍是已知且被
+    # 度量的行为（`race_metrics` 的 `dupRate` 分子 = 真跑过的副本）：0.05s 的失联判定下
+    # watcher 补孵槽位与「结算 → 回队」之间没有同步，满载（xdist -n 12）时同一 task 会被
+    # 两个槽取到。旧断言按**多重集**比 ⇒ 全量门禁偶发红（2026-12-02 实测
+    # `[.., (2000, 2), (2000, 2)]`；单跑 5/5 绿）。只留上界，挡住病态重跑。
+    assert {t for t in local_calls} == {(2000, 1), (2000, 2)}, local_calls
+    assert len(local_calls) <= 2 * h.games, f"重复派发应有上界: {local_calls}"
     assert report["dist"]["nodes"] == {"local": 2}, report["dist"]
 
 

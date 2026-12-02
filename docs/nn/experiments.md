@@ -7,6 +7,56 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §196 option-low 的两处「跑不起来」新修：集群腿不许占本机 + 分块丢尾对齐 mb（2026-12-02）
+
+**背景**：用户问「两门新课（`hier-option-low-lr1e4` / `-eph8`）能否在 TPU 自主云机上**完整**
+跑训练」。核查结论是「训练能跑（九道闸门都有据），但『训练 + 判决』跑不全」，四个缺口。本条记
+前两个的修法与判据（另两个 = TPU 档采样策略写不进 option-low 课程、option-low × TPU 零真机
+读数，仍未解，见文末）。
+
+### 缺口 ①：G3 判决在云机上是**本机兜底**，不是集群
+
+**病灶**：`worker/option_low_gate.py::run_cluster` 零 capable 节点 ⇒ `return None` ⇒ trainer
+走 `local_fn` 在本机跑满面板。`defer_when_no_slots` 只管「有节点但槽被 rollout 占满」，管不到
+这一条。而云机上「零 capable」是**结构性**的：agent 缺 `optionLowGateSupport`（2026-12-01 才
+加）/ codeHash / bun 版本任一不符 ⇒ 每个评估点都必然回落本机 140 局，与 rollout 抢同一个 CPU。
+
+**修法**：判据换成「有没有集群可等」= `cfg.nodes` 登记表（`sampler_nodes`）。字段
+`defer_when_no_slots` → **`defer_when_cluster_unavailable`**，覆盖三种「跑不了」：① 全节点零
+空闲槽；② 登记了节点却零 capable；③ 两层权重一个都没铺上。有集群 ⇒ `GateDeferredError`
+（本轮不评估，下一评估点重试）；`cfg.nodes` 为空 = 单机腿 ⇒ 仍 `return None` 本机兜底。
+**为什么不能用「本机空不空」做判据**：trainer 侧没有本机 rollout 的租约，那是竞态。
+
+**代价（必须承认）**：云机上 G3 可能长期只剩**训练侧窗口**产出（哨兵永不升级）。这不是本修法
+引入的，而是 2026-12-02「训练侧位移当前置」的直接后果 —— §195 已经量过：140 局哨兵对 <10pp
+的效应零功效，它本来就只配当护栏。
+
+### 缺口 ②：变长 B ⇒ 每轮一张新 XLA 图
+
+**病灶**：`worker/ppo/option_low_shard.py::chunks_from_episodes` 旧文档「末块可小」。per-tick
+2026-09-23 已有硬保证（丢尾 `n % mb`，`docs/nn/tpu-perf.md §10`），option-low 这条 2026-12-01
+新开的路没跟上。
+
+**修法**：只取置换后前 `(n // mb) * mb` 步；`n < mb` 不裁（WARN 一块）；`n % mb == 0` 逐字节
+不变。被否的备选：末块补齐 + 权重掩码（改归约树 ⇒ ulp 不一致）、只调 `target_transitions`
+（option-low 池子逐局拼，`n % mb` 不可控）、末块 pad（重复样本进梯度）。
+
+**代价**：**batch 组成变了**（少 ≤ `mb-1` 步）⇒ 与 2026-12-02 及以前的 GPU 腿**不可逐位比**，
+跨这条线只能当新实验臂。两条新腿共用同一份代码 ⇒ 它们之间仍可配对比较；warmstart 权重
+（`hier-option-def.it408`）不受影响。
+
+**验收**：`test_option_low_gate.py` 新增 3 条（含「单机腿仍兜底」的反向用例，防矫枉过正）+
+`test_ppo_option_low.py::test_chunks_are_all_exactly_mb`；`test_option_low_eval_async.py` 7 条
+仍绿。决策 → DECISIONS §2026-12-02-option-low-gate-no-local-steal /
+§2026-12-02-option-low-chunk-mb-align。
+
+**仍未解（这两门课照开，但别指望云机给判决）**：③ `autonomous_cloud_overrides` 对 option-low
+不支持（`biz/course_modes.py:204`），TPU 档的 target/窗口计划写不进课程；④ option-low × TPU
+零真机读数（0 用例 / 0 文档），第一条腿是裸奔，建议先跑 1 轮 smoke 只验证「能起、能存、能
+续」，不解读任何读数。
+
+---
+
 ## §195 P′-4c option-low 两腿结课：lr3e5 / wall10（2026-12-02，人工停课）
 
 **结论（两腿同一张判决面，均未通过且均无预注册判决）**：`hier-option-low-lr3e5` 与
@@ -143,6 +193,9 @@ max_ticks 显式透传；配对关系不跨节点。
 `eval_slot_cap(concurrency, inflight)` 限流（共享队列 + 每节点 free 个消费者，rollout 绝对优先）。
 无 capable 节点或整批超预算/缺行 ⇒ `[gate-ol] no capable node — local fallback` / 不判决，
 本机腿用独立 out_dir 兜底。
+> **2026-12-02 起本段半失效**：只有 `cfg.nodes` **为空**（单机腿）才回落本机；登记了节点却零
+> capable / 权重没铺上 ⇒ `GateDeferredError` 等下一轮（不再拿 trainer 宿主的核跑满面板）。
+> 见 §196 缺口 ①。
 
 **读数**：导出器实跑 stage 2000/seed 2000000001 一对两臂（9.8s，BCV2 解码成功）；
 单测覆盖统计固定向量、无节点、缺行、409 自愈、坏行不判决。集群端到端待节点升级后按 plan 验收。

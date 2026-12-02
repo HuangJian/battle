@@ -12320,6 +12320,8 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   rollout，两份负载会叠在同一 CPU 上。
 - **无槽语义**：`ClusterGateSpec.defer_when_no_slots=True` 时全节点占满 ⇒ 抛
   `GateDeferredError`，本轮不评估、等下一评估点（默认 False 保持旧 `return None` 语义）。
+  _（2026-12-02 字段更名为 `defer_when_cluster_unavailable` 并扩到「零 capable / 权重没铺上」，
+  见 §2026-12-02-option-low-gate-no-local-steal）_
 - **边界**：pass/collapse 判定最多延后一轮；门禁 job 是 daemon 线程，trainer 退出不等它。
 - **回归**：`tests/trainer/test_option_low_eval_async.py`（提交不阻塞 / 无槽不 fallback /
   收割落账恰好一行 / 上一轮在跑不重复提交）+ `test_option_low_gate.py` 两条 defer 判据。
@@ -12413,3 +12415,49 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `setattr(mod, “name”, …)` 自动改回属性赋值；override 参数名与基类对齐。
 - **剩余 11 条不再“修”**：8 条 `unknown-argument` 是故意传错 kwarg 的拒参用例，3 条
   `invalid-assignment` 是 POSIX 上模拟 Windows 的专项回归；消掉它们等于删掉被守护的行为。
+
+## §2026-12-02-option-low-gate-no-local-steal（有集群但跑不了 ⇒ defer，不许拿 trainer 宿主的核顶 140 局）
+
+- **触发**：`run_cluster` 零 capable 节点直接 `return None` ⇒ trainer 走 `local_fn` 在本机跑
+  140 局，而 `defer_when_no_slots` 只管「有节点但槽被 rollout 占满」（`worker/option_low_gate.py`
+  原 `:863-865` / `:877-882`）。两腿实测每个评估点本机 140 局（缺 18 行那次 587s），与 rollout
+  抢同一个 CPU 池。**在自主云机上「零 capable」是结构性的**：agent 缺 `optionLowGateSupport`
+  位（2026-12-01 才加）/ codeHash / bun 版本任一不符 ⇒ 每次评估都必然回落本机，等于把 G3 的
+  成本永久转嫁给 rollout。
+- **被否决**：① 一律 defer（含 `cfg.nodes` 为空的单机腿）—— 否，单机腿没有集群可等，那会让
+  所有本机 run 的 G3 永不出读数；② 「本机空闲才兜底」—— 否，trainer 侧没有可靠的「本机此刻
+  在不在跑 rollout」判据（rollout 在 worker 子进程/线程里，无租约），按它判就是竞态；③ 干脆
+  删掉哨兵 —— 否，§195 已把它降级为**护栏**（判崩不判赢），删了连护栏都没了。
+- **决定**：判据 = `cfg.nodes` 登记表（`sampler_nodes`）区分「有集群可等」与「单机腿」。
+  `ClusterGateSpec.defer_when_no_slots` 更名 **`defer_when_cluster_unavailable`**，扩到三种
+  「跑不了」：① 全节点零空闲槽；② 登记了节点却零 capable；③ 两层权重一个都没铺上。①②③ 在
+  有集群时抛 `GateDeferredError`（本轮不评估、下一评估点重试），`cfg.nodes` 为空时仍
+  `return None` 让调用方本机兜底。生产恒 True（`trainer/loop_round_steps.py:997`）。
+- **违反后果**：任何「有集群但跑不了 ⇒ 回落本机」的路径都是把 gate 成本转嫁给 rollout
+  （rollout 绝对优先是硬规则）；反过来「无集群也 defer」等于关掉单机腿的 G3。
+- **前提（必须知道）**：云机上 G3 可能长期只由**训练侧窗口**产出（哨兵永不升级）—— 这是
+  2026-12-02 用户拍板「训练侧位移当前置」的直接后果，不是本条的副作用；日志会写明
+  `N 个节点登记在 cfg 但零 capable`。
+- **回归**：`test_option_low_gate.py::test_run_cluster_no_capable_node_does_not_steal_local_cpu`
+  与 `::test_run_cluster_no_capable_node_still_falls_back_on_single_machine`（一对，防矫枉过正）、
+  `::test_run_cluster_unposted_weights_defer_on_cluster`、原 `::test_run_cluster_no_free_slot_*` 两条；
+  `test_option_low_eval_async.py` 的「无槽不 fallback」不变。
+
+## §2026-12-02-option-low-chunk-mb-align（option-low 分块丢尾对齐 mb，TPU 只编一张图）
+
+- **触发**：`worker/ppo/option_low_shard.py::chunks_from_episodes` 旧文档「末块可小」⇒ 变长 B ⇒
+  **每轮一张新 XLA 图**。per-tick 在 2026-09-23 就有硬保证（`np_core.chunk_episodes` 丢尾
+  `n % mb`），2026-12-01 新开的 option-low 这条路没跟上。真机读数（`docs/nn/tpu-perf.md §10`）：
+  B=1024 → 0.179s/步，B=709 → 12.5s/步，83.8s 里 50s 买编译。
+- **被否决**：① 末块「补齐 + 权重掩码」（Plan A）—— 否，改归约树 ⇒ 与满块 ulp 不一致，XLA 里
+  还多一个 mask 分支；② 只把 `target_transitions` 取成 mb 倍数 —— 否，那是配置侧软保证：
+  option-low 的池子是**逐局拼**出来的（每局 ticks 不等），`n % mb == 0` 不可控；③ 末块 pad 到
+  mb（有放回抽样）—— 否，重复样本进梯度；丢尾是重排序列的尾部，均匀随机子集、无偏。
+- **决定**：只取置换后的前 `(n // mb) * mb` 步；`n < mb` 不裁（WARN 一块 ragged，丢空 = 静默
+  不训练）；`n % mb == 0` 时逐字节不变。Paddle 双生共用这一份函数（`option_low_paddle.py:46`
+  直接 import），不需要改两处、也不改 parity 口径。
+- **违反后果**：这是**语义变更**，不是纯性能补丁 —— 参与每步梯度的样本集合变了（少 ≤ `mb-1`
+  步）⇒ 与 2026-12-02 及以前的 GPU 腿**不可逐位比**，跨这条线只能当新实验臂。两条腿只要共用
+  同一份代码，臂间配对与腿间比较仍然成立。
+- **回归**：`test_ppo_option_low.py::test_chunks_are_all_exactly_mb`（n=8/mb=3 ⇒ 2×3、丢 2；
+  池子 < mb 不裁）。

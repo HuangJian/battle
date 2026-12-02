@@ -162,6 +162,25 @@ def test_load_episode_from_shard(tmp_path: Path) -> None:
     assert reward.sum() == pytest.approx(15.0 - 0.01 * N - 60.0, rel=1e-5)
 
 
+def test_chunks_are_all_exactly_mb(tmp_path: Path) -> None:
+    """每块恰为 `mb`（丢尾对齐）—— TPU/XLA 的图签名恒为 `B{mb}`，只编一次。
+
+    旧行为「末块可小」让每轮多一张新图（B=709 → 12.5s/步 vs B=1024 → 0.179s/步，
+    `docs/nn/tpu-perf.md §10`）。n=8、mb=3 ⇒ 丢尾 2 步、2 块各 3 行。
+    """
+    _write_shard(tmp_path)
+    episodes, meta = load_episodes_option_low(str(tmp_path / "rl_s0_seed0"), _reward_fn())
+    assert meta["samples"] == N == 8
+    chunks = chunks_from_episodes(episodes, mb=3, seed=1)
+    assert len(chunks) == 2
+    assert {int(c["obs"].shape[0]) for c in chunks} == {3}, "不许出现 ragged 末块"
+    rows = np.concatenate([c["a_low"] for c in chunks])
+    assert len(rows) == 6, "丢的是尾部 8 % 3 = 2 步"
+    # 池子不足一块时不裁剪（丢空 = 静默不训练，比多编一张小图糟）。
+    tiny = chunks_from_episodes(episodes, mb=99, seed=1)
+    assert len(tiny) == 1 and int(tiny[0]["obs"].shape[0]) == N
+
+
 def test_load_episodes_and_chunks(tmp_path: Path) -> None:
     _write_shard(tmp_path)
     episodes, meta = load_episodes_option_low(str(tmp_path), _reward_fn())

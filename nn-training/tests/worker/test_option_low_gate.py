@@ -315,8 +315,47 @@ def test_run_cluster_no_free_slot_returns_none_by_default(tmp_path) -> None:
 
 def test_run_cluster_no_free_slot_defers_when_asked(tmp_path) -> None:
     """异步门禁：全节点占满 ⇒ `GateDeferredError`（不 fallback，等下一轮）。"""
-    spec = replace(_cluster_spec(tmp_path), defer_when_no_slots=True)
+    spec = replace(_cluster_spec(tmp_path), defer_when_cluster_unavailable=True)
     hooks = _hooks(spec, lambda *_a, **_k: {}, slots=0)
+    with pytest.raises(g.GateDeferredError):
+        g.run_cluster(spec, hooks)
+
+
+def test_run_cluster_no_capable_node_does_not_steal_local_cpu(tmp_path) -> None:
+    """登记了节点却零 capable ⇒ defer，**不许**本机兜底（2026-12-02 两腿：每点 140 局抢 92 核）。
+
+    判据必须是 `cfg.nodes` 非空：那是「有集群可等」的唯一证据，capable 为空正是要区分的
+    两种情形之一（配置不符 vs 单机腿）。
+    """
+    spec = replace(
+        _cluster_spec(tmp_path),
+        cfg={"nodes": [{"id": "n1", "url": "http://n1", "key": "k"}]},
+        defer_when_cluster_unavailable=True,
+    )
+    hooks = _hooks(spec, lambda *_a, **_k: {}, capable=lambda _s: [])
+    with pytest.raises(g.GateDeferredError):
+        g.run_cluster(spec, hooks)
+
+
+def test_run_cluster_no_capable_node_still_falls_back_on_single_machine(tmp_path) -> None:
+    """单机腿（cfg 无节点）：零 capable 是本机唯一出路 ⇒ 仍返回 None 让调用方本机跑。
+
+    这条与上一条是一对：只把「有集群可等」的情形改成 defer，不能顺手把单机腿也 defer 掉
+    （那会让所有本机 run 的 G3 永不出读数）。
+    """
+    spec = replace(_cluster_spec(tmp_path), defer_when_cluster_unavailable=True)  # cfg.nodes = []
+    hooks = _hooks(spec, lambda *_a, **_k: {}, capable=lambda _s: [])
+    assert g.run_cluster(spec, hooks) is None
+
+
+def test_run_cluster_unposted_weights_defer_on_cluster(tmp_path) -> None:
+    """两层权重一个都没铺上 + 有集群可等 ⇒ defer（不是「集群没空」，也不是本机的活）。"""
+    spec = replace(
+        _cluster_spec(tmp_path),
+        cfg={"nodes": [{"id": "n1", "url": "http://n1", "key": "k"}]},
+        defer_when_cluster_unavailable=True,
+    )
+    hooks = _hooks(spec, lambda *_a, **_k: {}, post=lambda _n, _s: [])
     with pytest.raises(g.GateDeferredError):
         g.run_cluster(spec, hooks)
 

@@ -993,8 +993,8 @@ class RoundSteps:
                                 out_dir=cluster_out,
                                 timeout_sec=900.0,
                                 budget_sec=budget_sec,
-                                # 与 rollout 并行时「全节点被占满」= 现在别跑，不是集群坏了。
-                                defer_when_no_slots=True,
+                                # 集群跑不了（槽满/零 capable/权重未铺）= 等下一轮，绝不拿本机顶。
+                                defer_when_cluster_unavailable=True,
                                 # 集群缺行 ⇒ 本机只补缺（不整批重跑）。
                                 fill_missing=_fill_missing,
                                 log=log,

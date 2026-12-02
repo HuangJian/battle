@@ -11,8 +11,13 @@
 评估有两条腿（2026-12-01 起）：
 1. **集群腿**（`run_cluster`）：每对 (stage, seed) 作为一个 `mode=eval-gate` 任务发到
    sampler 节点（两臂在节点内同 seed 跑完）；统计在**本模块**用逐局原始读数独立重算。
-2. **本机腿**（`run`）：无 capable 节点/集群缺行时的兜底，仍走
+2. **本机腿**（`run`）：**单机**腿的唯一出路（`cfg.nodes` 为空），以及集群腿缺行时的
+   **补缺**（`run_local_rows`，只跑缺的那几对）；仍走
    `tools/sim/eval-option-low-gate.ts --pass-mode g3`。
+
+「集群这次跑不了」（槽满 / 零 capable / 权重没铺上）**不是**本机腿的活：`cfg.nodes` 登记了
+节点就 `GateDeferred` 等下一轮，否则拿 trainer 宿主的核跑满 140 局会直接和 rollout 抢 CPU
+（2026-12-02；`defer_when_cluster_unavailable`）。
 
 为什么住在 `worker/`（不是 `trainer/`）：`trainer/` 只许编排模块（`tests/test_layering.py`），
 本模块是训练栈的评估/落账面，纯逻辑 + 子进程/HTTP 调用，住 worker 层。本模块是 **L0**：
@@ -124,9 +129,17 @@ class ClusterGateSpec:
     log: Callable[[str], None]
     #: 整批的总墙钟预算（秒）：超了立刻收口、不判决（对齐本机腿的 subprocess 超时）。
     budget_sec: float = 3600.0
-    #: 无 free 槽时：True = 抛 `GateDeferred`（异步门禁、等下一轮），False = 返回 None（旧语义：
-    #: 调用方 fallback 本机）。默认 False 保旧行为，仅异步路径打开。
-    defer_when_no_slots: bool = False
+    #: 集群腿「这次跑不了」时：True = 抛 `GateDeferred`（异步门禁、等下一轮），False =
+    #: 返回 None（旧语义：调用方 fallback 本机）。默认 False 保旧行为，仅异步路径打开。
+    #:
+    #: 「跑不了」有三种，只有前两种该 defer：
+    #:   ① 全节点零空闲槽（被 rollout 占满）—— 现在不该跑；
+    #:   ② `cfg.nodes` **登记了**节点却零 capable（能力位/代码哈希/bun 版本不符）或两层
+    #:      权重一个都没铺上 —— 配置/上游问题，等下一轮；
+    #:   ③ `cfg.nodes` 为空 = 单机腿，没有集群可等 ⇒ **零 capable 时恒回落本机**（唯一出路）。
+    #: ② 在旧语义下会拿 trainer 宿主的核去顶 140 局，与 rollout 抢同一个 CPU 池
+    #: （2026-12-02 两腿每个评估点本机 140 局），故必须与 ③ 分开。
+    defer_when_cluster_unavailable: bool = False
     #: 集群缺行时的**补缺**（不是全量重跑）：入参 = 缺失的 (stage, seed)，出参 = 同 schema 的
     #: gate 行（`stageId` / `seed` / `exec` / `low`）。生产 = 本机 `run_local_rows`（`--only`）；
     #: None 或补不齐 ⇒ `run_cluster` 仍返回 None（不判决），旧语义保留给单测与旧调用方。
@@ -850,7 +863,12 @@ def _aggregate_rows(
 
 
 def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) -> GateOutcome | None:
-    """集群腿：capable 节点 + 两层权重 + 逐对两臂；任何缺行 ⇒ None（不判决）。"""
+    """集群腿：capable 节点 + 两层权重 + 逐对两臂；任何缺行 ⇒ None（不判决）。
+
+    三条「集群这次跑不了」的出口按 `defer_when_cluster_unavailable` 分流：登记了节点
+    ⇒ `GateDeferredError`（不判决、不占本机，下一评估点重试）；单机腿（`cfg.nodes` 空）
+    ⇒ 返回 None，由调用方本机兜底 —— 那是无集群时唯一的评估出路。
+    """
     expected = len(spec.stages) * spec.games_per_stage
     if len(spec.stage_jsons) != len(spec.stages) or expected <= 0:
         spec.log("[gate-ol] cluster: invalid stage/spec shape —— local fallback")
@@ -859,8 +877,18 @@ def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) ->
     post_fn = (hooks.post_layers if hooks else None) or _post_layers
     fetch_fn = (hooks.fetch_row if hooks else None) or _fetch_row
     slot_fn = (hooks.slot_cap if hooks else None) or eval_slot_cap
+    # 「有没有集群可等」的唯一判据 = cfg 里登记的节点表（不是 capable —— capable 为空
+    # 恰恰是本节要区分的两种情形之一）。
+    registered = sampler_nodes(spec.cfg.get("nodes") if isinstance(spec.cfg, dict) else None)
+    can_wait = bool(registered) and spec.defer_when_cluster_unavailable
     capable = capable_fn(spec)
     if not capable:
+        if can_wait:
+            spec.log(
+                f"[gate-ol] {len(registered)} 个节点登记在 cfg 但零 capable"
+                "（能力位/代码哈希/bun 版本）—— 本轮不评估（不拿本机 CPU 顶），等下一轮"
+            )
+            raise GateDeferredError("no capable node")
         spec.log("[gate-ol] no capable node — local fallback")
         return None
     # 每节点单独限流：被 rollout 占满的节点即使总槽 >0 也不能塞 gate 任务。
@@ -875,7 +903,7 @@ def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) ->
         else:
             spec.log(f"[gate-ol] node {node_id(nd)}: 0 free eval slot — 跳过")
     if not pool:
-        if spec.defer_when_no_slots:
+        if spec.defer_when_cluster_unavailable:
             spec.log("[gate-ol] no free eval slots （rollout 占满）— 本轮不评估（等下一轮）")
             raise GateDeferredError("no free eval slots")
         spec.log("[gate-ol] no free eval slots （rollout 占满）— local fallback")
@@ -883,6 +911,9 @@ def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) ->
     nodes = [nd for nd, _p, _s in pool]
     alive = post_fn(nodes, spec)
     if not alive:
+        if can_wait:
+            spec.log("[gate-ol] weights not ready on any node —— 本轮不评估（不拿本机 CPU 顶）")
+            raise GateDeferredError("weights not ready")
         spec.log("[gate-ol] weights not ready on any node — local fallback")
         return None
     alive_ids = {node_id(nd) for nd in alive}

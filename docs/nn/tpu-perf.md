@@ -56,6 +56,19 @@ B=709 :   4 步 / 墙钟 50s（12.5s/步）    ← 83.8s 里 50s 买的是编译
 
 **尚未真机验证**：需要点「训练」重打包（`diag 累计汇总` 应只剩 `B=1024`）。
 
+### 覆盖范围补齐（2026-12-02）：option-low 的 `chunks_from_episodes` 也吃这条保证
+
+per-tick 修完时 option-low（P′-4c）还没有自己的分块器；2026-12-01 它新开
+`worker/ppo/option_low_shard.py::chunks_from_episodes`，文档写的是「末块可小」⇒ 变长 B ⇒
+**每轮一张新图**，上面这笔钱按月照付。2026-12-02 追平同一条规则（取置换后前 `(n//mb)*mb`
+步，`n < mb` 不裁、`n % mb == 0` 逐字节不变），日志 `[chunk-ol] 丢尾 M 步`。
+
+**与 per-tick 唯一的差别**：option-low 的池子是**逐局拼**出来的（每局 ticks 不等），没有
+`target_transitions` 这种配置侧倍数旋钮可调 ⇒ 丢尾是**唯一**手段。代价是 batch 组成变了
+（少 ≤ `mb-1` 步）⇒ 与 2026-12-02 及以前的 GPU 腿不可逐位比，跨线只当新实验臂。
+决策 → DECISIONS §2026-12-02-option-low-chunk-mb-align；回归
+`tests/worker/test_ppo_option_low.py::test_chunks_are_all_exactly_mb`。
+
 ---
 ## §8 TPU ragged tail 收尾：`target_transitions` 取成 mb 的倍数（2026-09-22）
 
