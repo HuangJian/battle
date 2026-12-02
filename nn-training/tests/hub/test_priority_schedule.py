@@ -59,7 +59,7 @@ from common.protocol import (
     RetryableError,
     job_priority,
 )
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote.job_lifecycle import (
     AcquireSpec,
@@ -111,11 +111,11 @@ def _mini_manifest(jid: str = JID, course: str = "c5-gae") -> dict:
     }
 
 
-def _store(tmp_path: Path, clock: _Clock) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
+def _store(tmp_path: Path, clock: _Clock) -> JobStore:
+    return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
 
 
-def _publish(store: _JobStore, jid: str = JID) -> None:
+def _publish(store: JobStore, jid: str = JID) -> None:
     """在**给定 store** 上发布一份 pending job（store 层用例要让账本与租约同源：
     `claimable_job_ids` 读账本，写到另一份 store 上会得到空池——本文件初版就这么错过）。"""
     store.publish(jid, _mini_manifest(jid), b"PK\x03\x04fake")
@@ -128,7 +128,7 @@ def _publish_online_course(root: Path, course: str = "c5-gae", jid: str = JID) -
     job_root.mkdir(parents=True, exist_ok=True)
     (root / course / "training_log.jsonl").touch()
     (root / course / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    _JobStore(job_root, root / course / "training_log.jsonl").publish(
+    JobStore(job_root, root / course / "training_log.jsonl").publish(
         jid, _mini_manifest(jid, course), b"PK\x03\x04fake"
     )
 
@@ -140,7 +140,7 @@ def _hub(tmp_path: Path):
     先 `discover()`：`peek_jobs` 自己会扫，而 `priority`/`claim`/`set_mode` 都靠
     `_store_of(job_id)` **已发现**的课程表定位（否则全是 unknown job ⇒ 409/none）。
     """
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     hub.discover()
     srv: ThreadingHTTPServer = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
@@ -370,7 +370,7 @@ def test_peek_carries_halt_and_role_gate(tmp_path: Path) -> None:
     _publish_online_course(tmp_path)  # JID：在线盘的活（_mini_manifest 无 kind ⇒ ppo）
     OFF = "k" * 16
     job_root = tmp_path / "c5-gae" / "remote-jobs"
-    _JobStore(job_root, tmp_path / "c5-gae" / "training_log.jsonl").publish(
+    JobStore(job_root, tmp_path / "c5-gae" / "training_log.jsonl").publish(
         OFF,
         {**_mini_manifest(OFF), "kind": "run", "role": "offline"},  # 整段 job = 离线盘的活
         b"PK\x03\x04fake",

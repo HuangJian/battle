@@ -238,7 +238,7 @@ def test_rss_probe_survives_a_foreign_module_rewriting_kernel32(
     import worker.forensics as forensics
 
     # mypy 按 Linux 平台检查（typeshed 里 `ctypes.windll` 只在 Windows 存在）⇒ 经 `__dict__` 取，
-    # 不为这个测试加 `# type: ignore`（抑制符预算只许降不许升）。
+    # 不为这个测试加 `type: ignore`（抑制符预算只许降不许升）。
     k32 = ctypes.__dict__["windll"].kernel32
     # 与 paddle 同款：把返回值声明成 64 位句柄（`HANDLE` == `c_void_p`），不再按 c_int 截断。
     monkeypatch.setattr(k32.GetCurrentProcess, "restype", wintypes.HANDLE)

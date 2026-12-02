@@ -64,7 +64,7 @@ def test_export_roundtrip_and_kind_gate(tmp_path: Path) -> None:
     assert meta["arch"]["kind"] == "option-low"
     assert meta["arch"]["contextDim"] == OPTION_LOW_CONTEXT_DIM
     assert meta["arch"]["actionDim"] == OPTION_LOW_ACTION_DIM
-    assert "low_head.weight" in params and "low_value_head.weight" in params
+    assert {"low_head.weight", "low_value_head.weight"} <= set(params)
 
     rebuilt = OptionLowNet(SPEC).eval()
     load_option_low_weights(rebuilt, w)
@@ -92,7 +92,7 @@ def test_warmstart_copies_value_and_zeroes_low(tmp_path: Path) -> None:
     dst_path = str(tmp_path / "option-low-warm.json")
     info = warmstart_from_student(src_path, dst_path)
     assert info["arch"]["kind"] == "option-low"
-    assert "low_head.weight" in info["new_keys"]
+    assert not set(info["new_keys"]).isdisjoint({"low_head.weight"})
 
     net = OptionLowNet(SPEC)
     load_option_low_weights(net, dst_path)

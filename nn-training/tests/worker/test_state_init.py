@@ -31,7 +31,7 @@ import trainer.dispatch as disp
 # 派发脚手架复用：起始分布的闸门住在 `dispatch.run()` 入口（2026-09-25 接线事故修复点），
 # 而「ping 门 / 权重下发 / worker 替身」那套确定性脚手架在 rollout 派发用例里——
 # 兄弟模块走 `tests.` 包路径 import（`tests/` 有 `__init__.py`，nn-training 在 sys.path 上）。
-from tests.trainer.test_rollout_dispatch_resilience import _Harness, _node
+from tests.trainer.test_rollout_dispatch_resilience import Harness, node_row
 from worker.config import (
     CourseConfig,
     StateInitBlock,
@@ -490,7 +490,7 @@ def test_state_init_with_remote_nodes_still_runs_local_only(tmp_path, monkeypatc
     "放行 local 节点"也不对（fetch 协议没有快照项，放行≠给快照）。改路由不改放行名单：
     向 pool 零派发——`fetch_task` 替身断言，只要有人取活就炸。
     """
-    h = _Harness(tmp_path, monkeypatch, games=2)  # 缺省 nodes=[a97] 且 ping 绿
+    h = Harness(tmp_path, monkeypatch, games=2)  # 缺省 nodes=[a97] 且 ping 绿
     h.args.state_init = {"bank": str(tmp_path / "bank" / "manifest.json")}
     seen: dict = {}
 
@@ -515,11 +515,11 @@ def test_state_init_without_remote_nodes_runs_local_only(tmp_path, monkeypatch) 
 
     「零派发」由 `fetch_task` 替身断言：只要有人取活就炸。
     """
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         games=3,
-        nodes=[_node("a97")],
+        nodes=[node_row("a97")],
         ping_fn=lambda *_a, **_k: None,  # 本轮远端节点全部不可用
     )
     h.args.state_init = {"bank": str(tmp_path / "bank" / "manifest.json")}
@@ -543,7 +543,7 @@ def test_state_init_without_remote_nodes_runs_local_only(tmp_path, monkeypatch) 
 
 def test_state_init_off_keeps_dispatching_to_the_pool(tmp_path, monkeypatch) -> None:
     """缺席（老课程）⇒ 逐字节旧行为：照旧向节点派发，`fetch_task` 拿到每一局。"""
-    h = _Harness(tmp_path, monkeypatch, games=2)
+    h = Harness(tmp_path, monkeypatch, games=2)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):

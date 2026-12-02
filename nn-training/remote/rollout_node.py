@@ -539,7 +539,7 @@ def _try_register_once(spec: RegisterAsk) -> dict:
         }
     payload = build_register_payload(node_id, url, auth, workers, label)
     opener = spec.urlopen or urllib.request.urlopen
-    return register(opener, hub_url, hub_token, payload, log)
+    return NODE.register(opener, hub_url, hub_token, payload, log)
 
 
 @dataclass(frozen=True)
@@ -560,6 +560,12 @@ class NodePorts:
       都会让 `patch rn.NODE` 静默打空 —— 那一坑在 §389 有专门守卫。
     """
 
+    #: 云主机环境判据（`common.env_probe`）：决定链路默认表。
+    probe_env: Callable[[], str]
+    #: 链路选择（环境 + CFG + 有无 TS key → tailscale / cloudflared / relay）。
+    resolve_link: Callable[[str, str, bool], str]
+    #: hub 地址解析（hub_ip + port + CFG URL → URL；与 `resolve_hub_url` 同源）。
+    registry_url: Callable[[str, int, str], str]
     #: 并发槽位（显式值 / 物理核 ×2）：`(slots, note)`。
     slot_count: Callable[[int], tuple[int, str]]
     #: bun 供给（`remote/node_toolchain.ensure_bun` 的持久缓存版）。
@@ -584,12 +590,18 @@ class NodePorts:
     status: Callable[..., dict | None]
     #: 注册一次（`RegisterAsk` → `register()` 的结果面）。
     try_register: Callable[[RegisterAsk], dict]
+    #: 注册 / 注销的 HTTP 面（`remote.push_register` 的同名实现）。
+    register: Callable[..., dict]
+    unregister: Callable[..., dict]
     #: 横幅里的 bun 版本读数。
     bun_version: Callable[..., str]
 
 
 #: 缺省端口：每个字段就是本模块里已有的那个实现（这一行是它们唯一的点名处）。
 NODE = NodePorts(
+    probe_env=probe_cloud_env,
+    resolve_link=resolve_link,
+    registry_url=registry_url,
     slot_count=_slot_count,
     ensure_bun=_ensure_bun,
     net_probe=_net_probe,
@@ -606,6 +618,8 @@ NODE = NodePorts(
     ping=_ping,
     status=_status,
     try_register=_try_register_once,
+    register=register,
+    unregister=unregister,
     bun_version=_proc_bun_version,
 )
 
@@ -1078,7 +1092,9 @@ def _supervise(
     finally:
         agent, cfp = session.agent, tunnel.cfp
         if session.hub_configured and session.reg_state["url"]:
-            out = unregister(urllib.request.urlopen, hub_url, session.hub_token, session.node_id, log)
+            out = NODE.unregister(
+                urllib.request.urlopen, hub_url, session.hub_token, session.node_id, log
+            )
             log(f"unregister id={session.node_id}: {'ok' if out['ok'] else out['error']}")
         if tunnel.relay is not None:
             tunnel.relay.stop()
@@ -1117,9 +1133,9 @@ def _run_plan(
     hub_port = int(cfg.get("hub_port") or 0)
     cfg_hub_url = str(cfg.get("hub_url") or "").strip()
 
-    env = probe_cloud_env()
+    env = NODE.probe_env()
     has_ts = bool(ts_authkey)
-    link = resolve_link(env, str(cfg.get("link") or "auto"), has_ts)
+    link = NODE.resolve_link(env, str(cfg.get("link") or "auto"), has_ts)
     port = int(cfg.get("agent_port") or 8443)
     workers, slot_note = NODE.slot_count(int(cfg.get("workers") or 0))
     # 磁盘阈值（P3）：校验在**起 agent 之前**（响了就停，不静默夹取）。
@@ -1128,7 +1144,7 @@ def _run_plan(
         log(f"FATAL: {_disk_why}")
         return None
     node_id = str(cfg.get("node_id") or "").strip() or f"rollout-{env}"
-    hub_url = registry_url(hub_ip, hub_port, cfg_hub_url) if (hub_ip or cfg_hub_url) else ""
+    hub_url = NODE.registry_url(hub_ip, hub_port, cfg_hub_url) if (hub_ip or cfg_hub_url) else ""
     hub_configured = bool(hub_url and hub_token)
     log(
         f"环境={env} 通道={link} workers={workers}（{slot_note}）"

@@ -212,7 +212,7 @@ def test_register_ask_keeps_four_address_slots_apart(monkeypatch: pytest.MonkeyP
         return {"ok": True}
 
     monkeypatch.setattr(rn, "build_register_payload", _payload)
-    monkeypatch.setattr(rn, "register", _register)
+    monkeypatch.setattr(rn, "NODE", dataclasses.replace(rn.NODE, register=_register))
     spec = rn.RegisterAsk(
         url="https://tunnel.example",
         auth="NODE_KEY",
@@ -231,7 +231,11 @@ def test_register_ask_keeps_four_address_slots_apart(monkeypatch: pytest.MonkeyP
 
 
 def test_empty_url_short_circuits_before_any_hub_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rn, "register", lambda *_a, **_k: pytest.fail("空 URL 不得发包"))
+    monkeypatch.setattr(
+        rn,
+        "NODE",
+        dataclasses.replace(rn.NODE, register=lambda *_a, **_k: pytest.fail("空 URL 不得发包")),
+    )
     out = rn._try_register_once(
         rn.RegisterAsk(
             url="",

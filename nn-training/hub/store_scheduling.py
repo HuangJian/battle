@@ -14,7 +14,7 @@
 
 ## 锁与时钟（§224 L1–L5）
 
-`_lock` 由 `hub/auth.py::_AuthGuard` 建，组合类 `_JobStore` 注入**同一把**；本协作者
+`_lock` 由 `hub/auth.py::_AuthGuard` 建，组合类 `JobStore` 注入**同一把**；本协作者
 **不自建锁**。时钟同样注入（`clock`，单课程期 = store 的 `now_fn`）——协作者不读
 组合类的 `_now`，否则 claimed 时间戳会混入真实墙钟。`job_dir` / `lease_workers` /
 `last_heartbeat` 也是注入的依赖（前两者住账本簇与租约簇）：同一次加锁下读到的就是同一份
@@ -22,7 +22,7 @@
 
 ## 依赖方向
 
-本模块只 import `common.protocol`（L0）。跨簇调用由组合类 `_JobStore` 的同名转发壳承接；
+本模块只 import `common.protocol`（L0）。跨簇调用由组合类 `JobStore` 的同名转发壳承接；
 协作者之间互相看不到（`store_leases` 经注入的 `sched` 访问本类）。
 """
 

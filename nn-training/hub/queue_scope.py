@@ -1,11 +1,11 @@
 """hub/queue_scope.py — 课程表 · 归属路由 · 停机达令 · worker 登记。
 
-`_HubQueue` 的七个域混入之一（S4 第十五刀）。本簇是**状态的主人**：`_stores` / `_order` /
+`HubQueue` 的七个域混入之一（S4 第十五刀）。本簇是**状态的主人**：`_stores` / `_order` /
 `_mode_ignored` / `_solo` / `_locate_cache` / `_halts` / `_workers` 都写在它身上，而组合类的
 `__init__` 是这些字段**唯一**的带值声明点（见 `hub/queue.py` 头部那段「为什么 `__init__`
 不再拆钩子」）。
 
-形状（`_HubQueue` 类 docstring 重组）：**一个进程托管 N 份 `_JobStore`**，磁盘布局逐字节
+形状（`HubQueue` 类 docstring 重组）：**一个进程托管 N 份 `JobStore`**，磁盘布局逐字节
 不变（每课程仍是 `tmp/<course>/remote-jobs` + `tmp/<course>/training_log.jsonl`）。
 
 本簇回答三件事：
@@ -14,7 +14,7 @@
   真有它」（`<job_root>/<job_id>/` 的存在就是归属证据，且只要一次 fs 调用——账本行里
   没有课程字段，磁盘契约不变）；命中即入 `_locate_cache`。
 * **队形**：每课程一条 FIFO，由 `queue_claims` 跨课程轮转派发。
-* **进程级状态**（停机达令 / worker 登记 / 鉴权计数）：单课程时**借**那一份 `_JobStore`
+* **进程级状态**（停机达令 / worker 登记 / 鉴权计数）：单课程时**借**那一份 `JobStore`
   的，多课程时用自己的 —— 既有用例会在 store 上预热 `_auth_blocked_until` / 摆 `_workers`
   再发 HTTP 请求，若本类另有副本，那些预热就不生效了（见 `_adopt_solo` / `_registry`）。
 * **自动发现三相**（B7-S1 从 `queue_discover` 并入）：`discover` 扫盘登记新鲜课程、
@@ -31,7 +31,7 @@
 
 ## 对外名字（名字是契约）
 
-`hub.server` re-export 整个 `_HubQueue`，所以 `hs._HubQueue` 仍可解析。
+`hub.server` re-export 整个 `HubQueue`，所以 `hs.HubQueue` 仍可解析。
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ from common.protocol import (
     ProtocolError,
     parse_course_arg,
 )
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.task_pack import course_finished as _course_finished
 from hub.task_pack import hold_progress_at
 
@@ -62,7 +62,7 @@ _ENABLE_MARKER = "training-enabled.txt"
 
 
 class _ScopeHost(Protocol):
-    """`QueueScope` 需要的**组合类表面**（B7-S2）：状态与 `hold_of` 都在 `_HubQueue` 上。
+    """`QueueScope` 需要的**组合类表面**（B7-S2）：状态与 `hold_of` 都在 `HubQueue` 上。
 
     写成 Protocol 而不是 `Any`：`QueueScope` 搬走后仍要读 `_stores` / `_workers` /
     `_auth_fail`，这些都是组合类的公开内部面；Protocol 让 mypy 继续查，同时不产生
@@ -84,8 +84,8 @@ class _ScopeHost(Protocol):
     _no_marker_warned: set[str]
     _order: list[str]
     _peeked: dict[str, float]
-    _solo: _JobStore | None
-    _stores: dict[str, _JobStore]
+    _solo: JobStore | None
+    _stores: dict[str, JobStore]
     _workers: dict[str, float]
 
     def hold_of(self, course: str) -> dict: ...
@@ -95,7 +95,7 @@ class QueueScope:
     """课程表 · 归属路由 · 停机达令 · 自动发现（B7-S2 从混入切成协作者）。
 
     26 个方法体逐字保留；状态读写改为 `self.hub._X`（组合类的同名属性），锁与时钟由
-    组合根注入。`_HubQueue` 保留 26 个同名转发壳，跨域调用点与 HTTP 面不变。
+    组合根注入。`HubQueue` 保留 26 个同名转发壳，跨域调用点与 HTTP 面不变。
     """
 
     #: 自动发现时判定「课程目录是不是活的」的新鲜窗口（秒）。
@@ -201,7 +201,7 @@ class QueueScope:
 
     # ---- 课程表自动发现（`--discover`） ----
     def add_course(self, name: str) -> bool:
-        """登记一门课程（现建 `_JobStore`）；已登记/空名/未开发现 → False（幂等）。
+        """登记一门课程（现建 `JobStore`）；已登记/空名/未开发现 → False（幂等）。
 
         派生目录与 `--course` 启动参数**逐字节相同**（`<root>/<name>/remote-jobs` +
         `<root>/<name>/training_log.jsonl`）⇒ 自动发现的课与显式声明的课在观测面、诊断
@@ -211,7 +211,7 @@ class QueueScope:
         if not c or c in self.hub._stores or self.hub._discover_root is None:
             return False
         self._adopt_solo()
-        self.hub._stores[c] = _JobStore(
+        self.hub._stores[c] = JobStore(
             self.hub._discover_root / c / "remote-jobs",
             self.hub._discover_root / c / "training_log.jsonl",
             now_fn=self._clock,  # 时钟同源：租约时间戳与判定不能一边真墙钟一边假钟
@@ -354,7 +354,7 @@ class QueueScope:
         self.hub._locate_cache[jid] = holders[0]
         return holders[0]
 
-    def course_store(self, course: str) -> _JobStore | None:
+    def course_store(self, course: str) -> JobStore | None:
         """这门课的 store（未知课程 ⇒ None）。**只读查询**：不改课程表、不建 store。
 
         为什么需要公开入口：`_stores` 只是课程 → store 的登记表，而「这门课的队列此刻
@@ -363,7 +363,7 @@ class QueueScope:
         """
         return self.hub._stores.get(str(course or ""))
 
-    def _store_of(self, job_id: str) -> _JobStore | None:
+    def _store_of(self, job_id: str) -> JobStore | None:
         course = self.course_of(job_id)
         return None if course is None else self.hub._stores.get(course)
 

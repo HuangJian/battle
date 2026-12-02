@@ -12,7 +12,7 @@
    坏样本就能把 p95 拉到 30s ⇒ 必须有 `min_samples`，且「还没测到」（分位为 0）一律不算证据；
 3. **降级是「可观测地关」**：打一行带原因的日志 + 装配点真的把让路降到 never 语义
    （`after=∞, total<=0`），静默关闭会被后人读成 bug；
-4. **装配是全局动作**（`_BULK` 是进程单例）⇒ 退出必须还原，否则同进程后续使用者继承。
+4. **装配是全局动作**（`BULK` 是进程单例）⇒ 退出必须还原，否则同进程后续使用者继承。
 """
 
 from __future__ import annotations
@@ -76,10 +76,10 @@ def _seed_p0_ms(request: pytest.FixtureRequest, ms_list: list[float]) -> None:
     只把时钟换成假的——否则「p95=30s」要真等 30s。
     """
     now = {"t": 10_000.0}
-    prev = W._BULK.configure_clock(lambda: now["t"])
-    request.addfinalizer(lambda: W._BULK.configure_clock(prev))
+    prev = W.BULK.configure_clock(lambda: now["t"])
+    request.addfinalizer(lambda: W.BULK.configure_clock(prev))
     for ms in ms_list:
-        with W._BULK.control(label="probe"):
+        with W.BULK.control(label="probe"):
             now["t"] += ms / 1000.0
 
 
@@ -103,7 +103,7 @@ def _run_two_rounds(
 
     calls: list[dict] = []
     prevs: list[tuple[float, float | None]] = []
-    _orig = W._BULK.configure_yield
+    _orig = W.BULK.configure_yield
 
     def _spy(**kw):
         calls.append(dict(kw))
@@ -111,7 +111,7 @@ def _run_two_rounds(
         prevs.append(prev)
         return prev
 
-    monkeypatch.setattr(W._BULK, "configure_yield", _spy)
+    monkeypatch.setattr(W.BULK, "configure_yield", _spy)
     monkeypatch.setattr(W, "run_one_round", _fake_round)
     monkeypatch.setattr(W, "acquire_job", _acquire)
     monkeypatch.setattr(W, "release_cloud_machine", lambda *_a, **_k: None)
@@ -128,7 +128,7 @@ def test_slow_control_plane_lowers_yield_to_never_and_says_why(
     monkeypatch, request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     """★ 功能性：p95 远超阈值 ⇒ 就地降到 never 语义 + 一行原因 + 退出还原。"""
-    W._BULK.reset()
+    W.BULK.reset()
     _seed_p0_ms(request, [1_100.0] * 19 + [30_300.0])  # n=20 ⇒ p95=30300ms
     logs, calls, prevs = _run_two_rounds(monkeypatch, tmp_path)
 
@@ -139,7 +139,7 @@ def test_slow_control_plane_lowers_yield_to_never_and_says_why(
     assert "让路自适应关闭" in joined, f"必须可观测地关（静默不让路会被读成 bug）：{logs}"
     assert "--bulk-yield always" in joined, "关掉时要给出回退旋钮"
 
-    # 装配是全局动作（`_BULK` 进程单例）⇒ 退出必须还原成**进来之前**的策略
+    # 装配是全局动作（`BULK` 进程单例）⇒ 退出必须还原成**进来之前**的策略
     assert calls[-1] == {"after_sec": prevs[0][0], "total_budget_sec": prevs[0][1]}, (
         f"退出没还原让路策略（同进程后续使用者会继承 never）：{calls[-1]}"
     )
@@ -149,7 +149,7 @@ def test_a_fast_control_plane_never_triggers_the_downgrade(
     monkeypatch, request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     """控制面健康（p95 在阈值内）⇒ 一次都不降（降级是**一次性**的，误触发就没法回）。"""
-    W._BULK.reset()
+    W.BULK.reset()
     _seed_p0_ms(request, [80.0] * 20)
     logs, calls, _prevs = _run_two_rounds(monkeypatch, tmp_path)
     assert not any(c.get("after_sec") == float("inf") for c in calls), f"健康会话被误关：{calls}"
@@ -160,7 +160,7 @@ def test_bulk_yield_never_skips_the_adaptive_check_entirely(
     monkeypatch, request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     """`--bulk-yield never` 起步就不需要自适应（再关一次是无信息增量的日志噪声）。"""
-    W._BULK.reset()
+    W.BULK.reset()
     _seed_p0_ms(request, [1_100.0] * 19 + [30_300.0])
     logs, calls, _prevs = _run_two_rounds(monkeypatch, tmp_path, bulk_yield="never")
     # 起步装配本身就是 `after=inf`（`_bulk_yield_params("never")`），区分「装配」与「自适应降级」
@@ -175,7 +175,7 @@ def test_the_check_reads_the_quantiles_stats_exposes(monkeypatch, tmp_path: Path
     用「把 `stats()` 打空」而不是去源码里找字符串：装配点读不到 `p0_rt_ms_p95` 就必然
     `KeyError` 冒到 `worker_loop` 外面——这是**行为**判据，不是措辞判据。
     """
-    monkeypatch.setattr(W._BULK, "stats", lambda: {})
+    monkeypatch.setattr(W.BULK, "stats", lambda: {})
     with pytest.raises(KeyError) as ei:
         _run_two_rounds(monkeypatch, tmp_path)
     # 契约是「**这三个键**必须真读到」（键名一改就静默失准）——**先炸哪一个**是取值顺序，

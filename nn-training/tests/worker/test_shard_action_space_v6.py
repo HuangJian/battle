@@ -1,6 +1,6 @@
 """B1 v6 的 shard 契约（2026-10-20）：`a_hold.npy` 存在性 ⇒ 9 宽掩码 + 三头。
 
-**为什么单独成家**：`mask` 此前**完全没有形状校验** —— `_RL_SHARD_SHAPES` 只盯
+**为什么单独成家**：`mask` 此前**完全没有形状校验** —— `RL_SHARD_SHAPES` 只盯
 `obs`/`scalars`/`extra`。7 宽 mask 配 v6 模型会一路静默读到训练完才表现异常：
 第 4–6 列被当成 fire、hold 两列根本不存在，`masked_logsoftmax` 照算、loss 照降，
 但学的是错的东西。这类失败没有任何一处会报错。
@@ -89,9 +89,9 @@ def test_optional_fields_loaded_when_present(tmp_path: Path) -> None:
 def test_spec_declares_hold_columns_as_optional() -> None:
     """⑥ 两个新列必须登记在 spec 且标记 optional（漏标记 ⇒ legacy shard 直接 KeyError）。"""
     # 用 `.get(...)` 逐键比形状（`==` 判据，不是 `in` 文本断言）。
-    assert np_core._RL_SHARD_SPEC.get("a_hold") == ("a_hold.npy", np.int64)
-    assert np_core._RL_SHARD_SPEC.get("lp_hold") == ("lp_hold.npy", np.float32)
+    assert np_core.RL_SHARD_SPEC.get("a_hold") == ("a_hold.npy", np.int64)
+    assert np_core.RL_SHARD_SPEC.get("lp_hold") == ("lp_hold.npy", np.float32)
     # policy_mask 同为可选（hybrid opening 才有；缺席 = 老 shard 逐字节不变）。
-    assert frozenset({"a_hold", "lp_hold", "policy_mask"}) == np_core._RL_SHARD_OPTIONAL
+    assert frozenset({"a_hold", "lp_hold", "policy_mask"}) == np_core.RL_SHARD_OPTIONAL
     # 派生表（只有 reward.npy 的 shard）必须自动带上，不抄第二份名单
-    assert np_core._RL_SHARD_SPEC_REWARD.get("a_hold") == ("a_hold.npy", np.int64)
+    assert np_core.RL_SHARD_SPEC_REWARD.get("a_hold") == ("a_hold.npy", np.int64)

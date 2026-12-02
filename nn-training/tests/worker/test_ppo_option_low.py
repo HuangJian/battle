@@ -24,9 +24,6 @@ from common.option_low import (
     EXEC_PRIOR_EPS,
     OPTION_LOW_ACTION_DIM,
     OPTION_LOW_CONTEXT_DIM,
-    exec_prior,
-    head_probs,
-    mixture_probs,
 )
 from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
 from worker.models.arch_meta import NetSpec
@@ -45,6 +42,7 @@ from worker.ppo.option_low import (
     pack_inject,
     update_option_low,
 )
+from worker.ppo.option_low_math import exec_prior, head_probs, mixture_probs
 
 SPEC = NetSpec(h=8, d=1, policy_extra=True, action_v6=True)
 N = 8

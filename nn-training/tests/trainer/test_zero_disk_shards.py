@@ -8,7 +8,7 @@
 1. `write_shard(materialize=False)` 一个字节都不写（连目录都不建）；
 2. `iter_shard_dirs(mem=…)` 把内存 shard 列进本轮集（并跑同一套 mver 过滤）；
 3. `data_fp(…, mem=…)` 与「盘上真目录」算出的指纹**逐字相同**；
-4. `_trim_shards_to_quota(…, mem=…)` 能按内存 manifest 裁；
+4. `trim_shards_to_quota(…, mem=…)` 能按内存 manifest 裁；
 5. `settled_stage_totals(…, mem=…)` 把补波的账算上（否则白烧到波次上限）；
 6. `metrics_stats(extra_metrics=…)` 把内存 `metrics.npy` 算进逐维统计；
 7. `finalize_round_shards` 只写 `stage_est.json`，est 读取端立刻可用。
@@ -34,7 +34,7 @@ from remote.payload_pack import (
     compress_segment,
     shard_segment,
 )
-from trainer.loop_remote_job import _trim_shards_to_quota
+from trainer.loop_remote_job import trim_shards_to_quota
 from trainer.zero_disk import PER_GAME_NAME, finalize_round_shards, write_iter_actuals
 from worker.metrics_stats import metrics_stats
 from worker.resume import (
@@ -147,7 +147,7 @@ def test_trim_uses_memory_manifests(tmp_path: Path) -> None:
     mem = _mem()
     dirs = [tmp_path / "it5" / "dist" / MEM_SHARD_NODE / n for n in mem]
 
-    kept, trimmed, kept_samples = _trim_shards_to_quota(dirs, 100, mem=mem)
+    kept, trimmed, kept_samples = trim_shards_to_quota(dirs, 100, mem=mem)
 
     # stage3：seed11(100) 留、seed12(200) 裁（acc 已 ≥ 配额）；stage4：999 单独一关照留。
     assert [p.name for p in kept] == ["rl_s3_seed11", "rl_s4_seed13"]
@@ -161,7 +161,7 @@ def test_settled_totals_counts_memory_shards(tmp_path: Path) -> None:
     totals = settled_stage_totals(tmp_path, "w1", mem=_mem())
     assert totals == {3: (2, 300), 4: (1, 999)}
 
-    # 异血缘（wver 不同）⇒ 一份都不算（与 `_scan_shards` 同一条过滤）。
+    # 异血缘（wver 不同）⇒ 一份都不算（与 `scan_traj_shards` 同一条过滤）。
     assert settled_stage_totals(tmp_path, "other", mem=_mem()) == {}
 
 

@@ -1,6 +1,6 @@
 """hub/store_results.py — 回传落位：worker 结果 / 失败标记 / BC 每 epoch 快照。
 
-`_JobStore` 的六个域混入之一（S4 第十四刀）。共同点：**写进 job 目录、服务回传与训练侧
+`JobStore` 的六个域混入之一（S4 第十四刀）。共同点：**写进 job 目录、服务回传与训练侧
 读回**，且都不动租约。
 
 * `store_result` —— PPO 结果落盘（读取端在 `store_ledger.get_result`）；
@@ -130,7 +130,7 @@ class ResultsMixin:
     """域混入：见模块头部。"""
 
     # ---- 由组合类 / 兄弟簇提供（混入只见 `self`，实现不在本模块）----
-    #: 全 store **唯一**的那把锁（`_AuthGuard.__init__` 里建；见 `hub_server._JobStore` 头部）
+    #: 全 store **唯一**的那把锁（`_AuthGuard.__init__` 里建；见 `hub_server.JobStore` 头部）
     _lock: Lock
     #: 时钟（`now_fn` 注入点，住 `_AuthGuard`）
     _now: Any

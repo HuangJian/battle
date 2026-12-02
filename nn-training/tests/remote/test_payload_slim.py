@@ -9,7 +9,7 @@
   ③ **reward 等价**：打包端算出的 reward == 节点按 `metrics.npy` 算出的 reward（逐元素相同）
      —— 这是 P1「无损」的全部含义；
   ④ **回退**：无 `reward_spec` ⇒ 照旧带 `metrics.npy`（旧行为），P2 的 f16 仍生效；
-  ⑤ **判据同源**：`RL_F16_FIELDS` 与装载规格 `_RL_SHARD_SPEC` 一致（加字段只改一边 ⇒ 这里红）。
+  ⑤ **判据同源**：`RL_F16_FIELDS` 与装载规格 `RL_SHARD_SPEC` 一致（加字段只改一边 ⇒ 这里红）。
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from common.schema import BOARD, OBS_CHANNELS, POLICY_EXTRA_DIM, SCALAR_DIM
 from common.shard import REWARD_META_NAME, REWARD_NAME, RL_F16_FIELDS
 from remote.payload_slim import F16_FILES, build_slim
 from worker.config import load_course
-from worker.ppo.np_core import _RL_SHARD_SPEC, load_shard
+from worker.ppo.np_core import RL_SHARD_SPEC, load_shard
 
 COURSE = "s4b"
 IT = 7
@@ -228,8 +228,8 @@ def test_full_request_keeps_replay_json_audit_artifact(tmp_path: Path) -> None:
 def test_only_adds_what_the_reader_contract_names(tmp_path: Path) -> None:
     """⑤ 加字段/改名只改一边 ⇒ 这里红：`RL_F16_FIELDS` 必须是装载规格里的 **f32** 字段。"""
     for key in RL_F16_FIELDS:
-        assert key in _RL_SHARD_SPEC, f"{key} 不在 _RL_SHARD_SPEC：{sorted(_RL_SHARD_SPEC)}"
-        fname, dtype = _RL_SHARD_SPEC[key]
+        assert key in RL_SHARD_SPEC, f"{key} 不在 RL_SHARD_SPEC：{sorted(RL_SHARD_SPEC)}"
+        fname, dtype = RL_SHARD_SPEC[key]
         assert fname == f"{key}.npy", f"{key} 的文件名约定变了：{fname}"
         assert np.dtype(dtype) == np.float32, f"{key} 不是 f32（f16 变换的前提没了）"
         assert fname in F16_FILES

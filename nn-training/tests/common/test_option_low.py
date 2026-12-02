@@ -10,12 +10,14 @@ from common.option_low import (
     OPTION_LOW_CONTEXT_DIM,
     OPTION_LOW_FINGERPRINT,
     decode_low_action,
+    executor_action_index,
+    low_action_index,
+)
+from worker.ppo.option_low_math import (
     encode_option_low_context,
     exec_prior,
-    executor_action_index,
     head_probs,
     joint_mask_from_heads,
-    low_action_index,
     mixture_logp,
     mixture_probs,
     mixture_ratio,

@@ -1,7 +1,7 @@
 """`remote.offline_eval.CloudEvalSpec` 的形状护栏（`python.refactor.md` §P0-3）。
 
 `run_cloud_eval` 原来是 6 个必填 + 8 个带缺省的 14 个关键字。生产侧并不直接调它：
-`plan_handoff._eval_job_builder` 造一张**关键字表**（`dict`），`CloudEvalRunner._loop` 再
+`plan_handoff.eval_job_builder` 造一张**关键字表**（`dict`），`CloudEvalRunner._loop` 再
 `run_cloud_eval(**params)` 展开。那条路上键名错只在后台线程执行时才可能炸，而**取错值**
 更糟、且完全静默：
 
@@ -9,7 +9,7 @@
   * `game_timeout_sec` 错 ⇒ 丢掉「显式给了数」与「没指定（0 = 走兜底 + 重试放大）」的区别；
   * `course_fp` 错 ⇒ 逐局行与课程配不上对（读数静默错位）。
 
-收成 spec 后，那条路是一个对象：字段名在 `_eval_job_builder` 里就被 mypy 与本文件检查。
+收成 spec 后，那条路是一个对象：字段名在 `eval_job_builder` 里就被 mypy 与本文件检查。
 """
 
 from __future__ import annotations
@@ -127,16 +127,20 @@ def test_runner_loop_hands_a_spec_not_a_keyword_table() -> None:
     calls = [
         n
         for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "run_cloud_eval"
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "run_cloud_eval"
     ]
-    assert len(calls) == 1, f"`run_cloud_eval(...)` 调用点 {len(calls)} 处（应恰好 1 处：runner 的循环）"
+    assert len(calls) == 1, (
+        f"`run_cloud_eval(...)` 调用点 {len(calls)} 处（应恰好 1 处：runner 的循环）"
+    )
     call = calls[0]
     assert not call.keywords, f"restate：调用点仍在传关键字 {[k.arg for k in call.keywords]}"
     assert len(call.args) == 1 and isinstance(call.args[0], ast.Name), ast.dump(call)
 
 
 def test_production_builder_names_every_field_it_passes() -> None:
-    """生产装配点（`plan_handoff._eval_job_builder`）用 `CloudEvalSpec(...)` 按名构造。
+    """生产装配点（`plan_handoff.eval_job_builder`）用 `CloudEvalSpec(...)` 按名构造。
 
     允许它落缺省的两个字段：`bun`（空 ⇒ 解析成 TS 运行时自带的 bun）与 `rollout_winrate`
     （本轮不预置胜率）。其余必须逐个按名交齐。

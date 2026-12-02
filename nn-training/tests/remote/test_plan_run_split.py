@@ -95,7 +95,7 @@ HANDOFF_NAMES = {
     "TS_TREE_DIR",
     "_blob_roots",
     "_carry_ts_tree",
-    "_eval_job_builder",
+    "eval_job_builder",
     "_eval_round_done",
     "_log_default",
     "_opt_bytes_from_manifest",
@@ -158,7 +158,9 @@ def test_engine_names_live_in_plan_run_and_not_redefined_in_run_loop() -> None:
     """引擎的名字只在 `plan_run.py` 里实现（`run_loop` 只剩入口自己的 + 门面转发）。"""
     assert _defined(ENGINE_FILE) >= ENGINE_NAMES, sorted(ENGINE_NAMES - _defined(ENGINE_FILE))
     leftovers = (ENGINE_NAMES | HANDOFF_NAMES) & _defined(ENTRY_FILE)
-    assert leftovers == set(), f"run_loop.py 里仍在实现引擎/交接面的名字（应只做转发）：{sorted(leftovers)}"
+    assert leftovers == set(), (
+        f"run_loop.py 里仍在实现引擎/交接面的名字（应只做转发）：{sorted(leftovers)}"
+    )
     # 反向：入口自己的名字不该跑到引擎里去
     bleed = ENTRY_NAMES & _defined(ENGINE_FILE)
     assert bleed == set(), f"入口的名字出现在引擎里（划分错了）：{sorted(bleed)}"
@@ -168,7 +170,9 @@ def test_handoff_names_live_in_plan_handoff_only() -> None:
     """第十三刀：交接面名字只在 `plan_handoff.py` 里实现；`plan_run` 不得重新实现。"""
     assert _defined(HANDOFF_FILE) >= HANDOFF_NAMES, sorted(HANDOFF_NAMES - _defined(HANDOFF_FILE))
     moved_back = HANDOFF_NAMES & _defined(ENGINE_FILE)
-    assert moved_back == set(), f"交接面名字又在 plan_run 里实现（应只做门面转发）：{sorted(moved_back)}"
+    assert moved_back == set(), (
+        f"交接面名字又在 plan_run 里实现（应只做门面转发）：{sorted(moved_back)}"
+    )
 
 
 def test_entry_keeps_the_entry_only_names() -> None:
@@ -204,12 +208,11 @@ def test_engine_has_no_worker_fallback_any_more() -> None:
     loads = {
         n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
     }
-    assert "_real_run_job" not in loads, "引擎代码里又引用了 `_real_run_job`（= 反向 import worker）"
+    assert "_real_run_job" not in loads, (
+        "引擎代码里又引用了 `_real_run_job`（= 反向 import worker）"
+    )
     imported = {
-        a.name
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ImportFrom)
-        for a in n.names
+        a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names
     } | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert "_real_run_job" not in imported
     # ② `run_job = ctx.run_job_fn`——**没有** `or …` 回落（执行腿是 `_execute_iter`）
@@ -233,33 +236,27 @@ def test_engine_has_no_worker_fallback_any_more() -> None:
 def test_worker_refuses_the_retired_kind_run_leg() -> None:
     """kind=run 那条腿已退役（2026-09-25，plan/online-offline-role-routing §7）：worker 拒收它。
 
-    **为什么这条取代了「worker 尾巴延迟 import 引擎」那条老守卫**：退役之前 worker 的
-except 尾巴要 `verify_plan_file` / `run_plan_job` 并 `run_job_fn=run_job` 注入自己；
-    退役之后这两条**都不该再存在**——引擎的**唯一**驱动者是入口（`remote/run_loop.py`，
-    见 `test_entry_injects_the_real_worker_and_keeps_it_deferred`）。
+        **为什么这条取代了「worker 尾巴延迟 import 引擎」那条老守卫**：退役之前 worker 的
+    except 尾巴要 `verify_plan_file` / `run_plan_job` 并 `run_job_fn=run_job` 注入自己；
+        退役之后这两条**都不该再存在**——引擎的**唯一**驱动者是入口（`remote/run_loop.py`，
+        见 `test_entry_injects_the_real_worker_and_keeps_it_deferred`）。
 
-    判据三层：
-      ① 拒收是**响亮**的（带退役说明的 `ProtocolError`，不是静默当 kind=iter 跑）；
-      ② worker 不再 import 引擎（`remote.plan_run`）——那一刀之后它连延迟 import 都不需要；
-      ③ 它更不 import 入口（`remote.run_loop`）——这条是**环**的底线，与引擎侧那条守卫
-         （`test_plan_run_never_imports_worker_or_run_loop`）配对。
+        判据三层：
+          ① 拒收是**响亮**的（带退役说明的 `ProtocolError`，不是静默当 kind=iter 跑）；
+          ② worker 不再 import 引擎（`remote.plan_run`）——那一刀之后它连延迟 import 都不需要；
+          ③ 它更不 import 入口（`remote.run_loop`）——这条是**环**的底线，与引擎侧那条守卫
+             （`test_plan_run_never_imports_worker_or_run_loop`）配对。
     """
     assert "kind=run（半离线整段）这条腿已于 2026-09-25 退役" in SHELL_FILE.read_text(
         encoding="utf-8"
     ), "worker 作业壳没有对 kind=run 的退役拒收（或消息被静默换掉了）"
     tree = _tree(WORKER_FILE)
     # ② 拒收之后 engine 的名字在 worker 里**一个都不该剩**（引用也算：引用 = 那条尾巴还在）
-    refs = {
-        n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
-    }
+    refs = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
     assert not (refs & {"run_plan_job", "_real_run_job"}), (
         f"worker 里又出现了引擎驱动名：{sorted(refs & {'run_plan_job', '_real_run_job'})}"
     )
-    modules = {
-        n.module
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ImportFrom) and n.module
-    }
+    modules = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
     back = sorted(m for m in modules if m.startswith(("remote.plan_run", "remote.run_loop")))
     assert back == [], f"worker 又 import 了引擎/入口：{back}（退役那条尾巴的残留）"
 
@@ -327,7 +324,9 @@ def test_facade_covers_every_engine_name_the_entry_reads() -> None:
     这条会红——而不是等到运行时 NameError。
     """
     entry_needs = {
-        n.id for n in ast.walk(_tree(ENTRY_FILE)) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+        n.id
+        for n in ast.walk(_tree(ENTRY_FILE))
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
     }
     engine_attrs = set(dir(plan_run_mod))
     missing = sorted(n for n in (entry_needs & engine_attrs) if not hasattr(run_loop_mod, n))
@@ -342,7 +341,9 @@ def _run_iteration_calls(name: str) -> bool:
     拆成函数是为了不住断言里挂 `.py` 派生的名字（文本断言预算口径 B 的计数面）。
     """
     run_iter = next(
-        n for n in _tree(ENGINE_FILE).body if isinstance(n, ast.FunctionDef) and n.name == "_execute_iter"
+        n
+        for n in _tree(ENGINE_FILE).body
+        if isinstance(n, ast.FunctionDef) and n.name == "_execute_iter"
     )
     called = {
         n.func.id
@@ -377,7 +378,9 @@ def test_iter_spec_seam_is_the_engine_module() -> None:
          功能性的全链用例就是它（`test_run_standalone_loads_course_snapshot_into_iter_spec`）。
     """
     run_iter = next(
-        n for n in _tree(ENGINE_FILE).body if isinstance(n, ast.FunctionDef) and n.name == "_run_iteration"
+        n
+        for n in _tree(ENGINE_FILE).body
+        if isinstance(n, ast.FunctionDef) and n.name == "_run_iteration"
     )
     called = {
         n.func.id
@@ -390,13 +393,12 @@ def test_iter_spec_seam_is_the_engine_module() -> None:
     )
     test_src = (ROOT / "tests" / "remote" / "test_run_loop.py").read_text(encoding="utf-8")
     assert 'setattr(plan_run_mod, "iter_spec"' in test_src, "seam 没跟着迁到 remote.plan_run"
-    assert 'setattr(run_loop_mod, "iter_spec"' not in test_src, "还有测试在打入口模块的 iter_spec（空操作）"
+    assert 'setattr(run_loop_mod, "iter_spec"' not in test_src, (
+        "还有测试在打入口模块的 iter_spec（空操作）"
+    )
     # 且引擎里确实有这个模块级名字（叫得响的依赖，不是局部变量瓶）
     imported = {
-        a.name
-        for n in _tree(ENGINE_FILE).body
-        if isinstance(n, ast.ImportFrom)
-        for a in n.names
+        a.name for n in _tree(ENGINE_FILE).body if isinstance(n, ast.ImportFrom) for a in n.names
     }
     assert "iter_spec" in imported, "引擎不再从 `biz.plan` 取 iter_spec（seam 需重判）"
 

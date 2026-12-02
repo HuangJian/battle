@@ -5,11 +5,11 @@
 `TerminateProcess(handle, 0)`：查询会**直接把锁持有者杀掉**（最坏情况：打死正在训练的
 trainer），而且 `except Exception → False` 还会把「我把它杀了」记成「它本来就是死的」，
 于是陈旧锁被「清理」、双开护栏静默失效。同口径的正确写法 = `GetExitCodeProcess ==
-STILL_ACTIVE`（`run_rl._runrl_pid_alive` / `common.instance_lock._pid_alive` 一直如此）。
+STILL_ACTIVE`（`run_rl.pid_alive` / `common.instance_lock.pid_alive` 一直如此）。
 
 **2026-09-17 收口后**：实现只有一份（`nn-training/common/pid_probe.py`），四份薄壳全部委托它——
 `train.loop_util` / `run_rl` / `common.instance_lock` / `remote.notebook_runtime`（后者原是
-函数内的嵌套闭包，不可测，已提到模块层）；`tools/tmp-clean.py` 是唯一有意保留的副本
+函数内的嵌套闭包，不可测，已提到模块层）；四个模块各自以公开 `pid_alive` 暴露调用面；`tools/tmp-clean.py` 是唯一有意保留的副本
 （仓根开发工具不能依赖 nn-training 的包布局），由源码门禁守契约。
 
 本文件把不变量钉在**全部六处入口**上：
@@ -102,18 +102,18 @@ def _probes() -> list[tuple[str, Callable[[int], bool]]]:
     `common.pid_probe.pid_alive`；额外把「唯一实现」本身与唯一的保留副本（`tools/tmp-clean.py`）
     一起纳入同一组断言——它们才是真正跑那段逻辑的地方。
     """
-    from common.instance_lock import _pid_alive as instance_probe
+    from common.instance_lock import pid_alive as instance_probe
     from common.pid_probe import pid_alive as canonical_probe
-    from remote.notebook_runtime import _pid_alive as notebook_probe
-    from trainer.run_rl import _runrl_pid_alive as runrl_probe
-    from worker.train.loop_util import _pid_alive as loop_probe
+    from remote.notebook_runtime import pid_alive as notebook_probe
+    from trainer.run_rl import pid_alive as runrl_probe
+    from worker.train.loop_util import pid_alive as loop_probe
 
     return [
         ("common.pid_probe.pid_alive（唯一实现）", canonical_probe),
-        ("worker.train.loop_util._pid_alive", loop_probe),
-        ("trainer.run_rl._runrl_pid_alive", runrl_probe),
-        ("common.instance_lock._pid_alive", instance_probe),
-        ("remote.notebook_runtime._pid_alive", notebook_probe),
+        ("worker.train.loop_util.pid_alive", loop_probe),
+        ("trainer.run_rl.pid_alive", runrl_probe),
+        ("common.instance_lock.pid_alive", instance_probe),
+        ("remote.notebook_runtime.pid_alive", notebook_probe),
         ("tools/tmp-clean.py::_pid_alive（保留副本）", _load_tmp_clean_probe()),
     ]
 

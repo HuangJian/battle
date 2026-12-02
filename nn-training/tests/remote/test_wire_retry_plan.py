@@ -1,4 +1,4 @@
-"""`_plan_after` 的决策表（无网络、无时钟、无 sleep）。
+"""`plan_after` 的决策表（无网络、无时钟、无 sleep）。
 
 重试控制流收进 `_RetryPlan` 之后，每种尝试结果都只产出「动作 + 新预算 + 续传前缀 + 日志」。
 本文件逐行钉住那张表；`test_wire_reroll.py` 继续负责真行为面（差分/挤走/续传跑通）。
@@ -15,7 +15,7 @@ import remote.http as http
 import remote.wire as wire
 from common.ports import PortPair
 from remote.bulk_sched import BULK_P1_CRITICAL, BULK_P2_PREFETCH, BulkPreemptError
-from remote.http import WireGet, _Attempt, _plan_after, _RetryAction, _RetryState
+from remote.http import Attempt, RetryAction, RetryState, WireGet, plan_after
 from remote.wire import WireSlowError
 
 #: 记账函数 → 记录器上的**公开**字段名（断言不读私有键，G5 口径）。
@@ -64,26 +64,26 @@ def spec(**kw: Any) -> WireGet:
     return WireGet(**base)
 
 
-def attempt(**kw: Any) -> _Attempt:
+def attempt(**kw: Any) -> Attempt:
     base: dict[str, Any] = dict(status=None, body=b"", got=0, t_req=100.0, t_xfer=101.0)
     base.update(kw)
-    return _Attempt(**base)
+    return Attempt(**base)
 
 
-def state(**kw: Any) -> _RetryState:
+def state(**kw: Any) -> RetryState:
     base: dict[str, Any] = dict(attempt=1)
     base.update(kw)
-    return _RetryState(**base)
+    return RetryState(**base)
 
 
 def plan(sp, st, att, parts=b""):
-    return _plan_after(sp, st, att, bytearray(parts))
+    return plan_after(sp, st, att, bytearray(parts))
 
 
 def test_preempt_p2_reschedules_without_burning_attempt(seen):
     e = BulkPreemptError("挤走", bytes_read=64)
     out = plan(spec(bulk_prio=BULK_P2_PREFETCH), state(), attempt(exc=e))
-    assert out.action is _RetryAction.RESCHEDULE
+    assert out.action is RetryAction.RESCHEDULE
     assert (out.state.attempt, out.state.preempts) == (1, 1)
     assert out.error is None
     assert seen.preempt == [("", 64)]
@@ -93,7 +93,7 @@ def test_preempt_p2_reschedules_without_burning_attempt(seen):
 def test_preempt_p2_budget_exhausted_raises_the_original(seen):
     e = BulkPreemptError("挤走", bytes_read=64)
     out = plan(spec(bulk_prio=BULK_P2_PREFETCH), state(preempts=6), attempt(exc=e))
-    assert out.action is _RetryAction.RAISE
+    assert out.action is RetryAction.RAISE
     assert out.error is e
     assert out.state.preempts == 7
     assert out.log_lines[0].startswith("bulk ")
@@ -104,12 +104,12 @@ def test_preempt_p1_burns_attempt_and_stops_at_last(seen):
     sp = spec(attempts=3, bulk_prio=BULK_P1_CRITICAL)
     mid = plan(sp, state(attempt=1), attempt(exc=e))
     assert (mid.action, mid.state.attempt, mid.state.preempts) == (
-        _RetryAction.RESCHEDULE,
+        RetryAction.RESCHEDULE,
         2,
         1,
     )
     last = plan(sp, state(attempt=3, preempts=2), attempt(exc=e))
-    assert last.action is _RetryAction.RAISE
+    assert last.action is RetryAction.RAISE
     assert last.error is e
     assert last.log_lines[0].endswith("—— 重试次数用完，放弃这份提前量")
 
@@ -119,7 +119,7 @@ def test_reroll_appends_partial_and_counts(seen):
     out = plan(
         spec(reroll=True), state(attempt=2, rerolls=1, reroll_ok=True), attempt(exc=e), b"xy"
     )
-    assert out.action is _RetryAction.REROLL
+    assert out.action is RetryAction.REROLL
     assert out.parts == b"xyabc"
     assert (out.state.attempt, out.state.rerolls) == (3, 2)
     assert out.state.prev_rate == 5000.0
@@ -134,7 +134,7 @@ def test_reroll_without_gain_disables_further_rerolls(seen):
         state(attempt=1, rerolls=1, reroll_ok=True, prev_rate=10_000.0),
         attempt(exc=e),
     )
-    assert out.action is _RetryAction.REROLL
+    assert out.action is RetryAction.REROLL
     assert out.state.reroll_ok is False
     assert len(out.log_lines) == 2
     assert out.log_lines[1].startswith("wire: 重抽无收益")
@@ -142,7 +142,7 @@ def test_reroll_without_gain_disables_further_rerolls(seen):
 
 def test_206_appends_tail_and_delivers_without_log(seen):
     out = plan(spec(), state(), attempt(status=206, body=b"def"), b"abc")
-    assert out.action is _RetryAction.DELIVER
+    assert out.action is RetryAction.DELIVER
     assert out.payload == b"abcdef"
     assert out.log_lines == ()
     assert seen.add == [("", "", 3, 4.0)]
@@ -150,7 +150,7 @@ def test_206_appends_tail_and_delivers_without_log(seen):
 
 def test_200_ignoring_range_resets_prefix_and_still_records_success(seen):
     out = plan(spec(), state(), attempt(status=200, body=b"full"), b"abc")
-    assert out.action is _RetryAction.DELIVER
+    assert out.action is RetryAction.DELIVER
     assert out.payload == b"full"
     assert out.log_lines[0].endswith("——已收 3 bytes 作废，本次从头传")
     assert seen.resend == [("", 3)]
@@ -159,7 +159,7 @@ def test_200_ignoring_range_resets_prefix_and_still_records_success(seen):
 
 def test_4xx_raises_without_failed_ledger(seen):
     out = plan(spec(), state(), attempt(status=404, body=b"nope"))
-    assert out.action is _RetryAction.RAISE
+    assert out.action is RetryAction.RAISE
     assert type(out.error).__name__ == "ProtocolError"
     assert str(out.error).endswith("HTTP 404")
     assert seen.failed == []
@@ -168,13 +168,13 @@ def test_4xx_raises_without_failed_ledger(seen):
 def test_transient_failure_backs_off_then_raises(seen):
     sp = spec(attempts=2)
     first = plan(sp, state(attempt=1), attempt(status=500, body=b"boom"))
-    assert first.action is _RetryAction.BACKOFF
+    assert first.action is RetryAction.BACKOFF
     assert first.sleep_sec == 2
     assert (first.state.attempt, first.state.last) == (2, "HTTP 500")
     assert first.log_lines[0].endswith("2s 后第 2/2 次重试")
 
     last = plan(sp, state(attempt=2), attempt(status=500, body=b"boom"))
-    assert last.action is _RetryAction.RAISE
+    assert last.action is RetryAction.RAISE
     assert type(last.error).__name__ == "RetryableError"
     assert str(last.error).endswith("重试 2 次仍失败: HTTP 500")
 
@@ -187,7 +187,7 @@ def test_network_exception_records_got_bytes(seen):
     out = plan(
         spec(attempts=2), state(attempt=1), attempt(got=123, body=repr(err).encode(), exc=err)
     )
-    assert out.action is _RetryAction.BACKOFF
+    assert out.action is RetryAction.BACKOFF
     assert seen.failed == [("", 123, 4.0)]
     assert out.state.last == repr(repr(err))
 
@@ -198,7 +198,7 @@ def test_truncated_body_keeps_partial_for_range_resume(seen):
     out = plan(
         spec(attempts=2), state(attempt=1), attempt(got=4, body=b"repr", exc=e), b"head"
     )
-    assert out.action is _RetryAction.BACKOFF
+    assert out.action is RetryAction.BACKOFF
     assert out.parts == b"headtail"
     assert out.log_lines[0].endswith("2s 后第 2/2 次重试")
     assert seen.failed == [("", 4, 4.0)]
@@ -210,15 +210,15 @@ def test_truncated_body_after_ignored_range_restarts_from_zero(seen):
     out = plan(
         spec(attempts=2), state(attempt=1), attempt(got=5, body=b"repr", exc=e), b"old"
     )
-    assert out.action is _RetryAction.BACKOFF
+    assert out.action is RetryAction.BACKOFF
     assert out.parts == b"fresh"
     assert seen.resend == [("", 3)]
 
 
 def test_planner_never_logs_or_sleeps(seen, monkeypatch):
     def forbid(_sec):
-        raise AssertionError("_plan_after 不许睡眠")
+        raise AssertionError("plan_after 不许睡眠")
 
     monkeypatch.setattr(http.time, "sleep", forbid)
     out = plan(spec(), state(), attempt(status=200, body=b"ok"))
-    assert out.action is _RetryAction.DELIVER
+    assert out.action is RetryAction.DELIVER

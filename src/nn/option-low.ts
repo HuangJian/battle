@@ -139,11 +139,7 @@ export function headProbs(logits: Float32Array, prior: Float32Array): Float32Arr
 }
 
 /** μ = (1−α)·one-hot(exec) + α·π_head；返回 24 维概率。 */
-export function mixtureProbs(
-  execAction: number,
-  head: Float32Array,
-  alpha: number,
-): Float32Array {
+export function mixtureProbs(execAction: number, head: Float32Array, alpha: number): Float32Array {
   assertAction(execAction)
   if (!(alpha >= 0 && alpha <= 1)) throw new RangeError(`alpha must be in [0,1]: ${alpha}`)
   const a = alpha

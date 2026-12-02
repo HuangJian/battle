@@ -37,7 +37,7 @@ from common.protocol import (
 from hub import offline as offline_mod
 from hub import server as hub_server
 from hub import task_pack as task_pack_mod
-from hub.server import _HubQueue, _JobStore, as_hub, make_server
+from hub.server import HubQueue, JobStore, as_hub, make_server
 from tests.helpers.http_server import serve_fast
 
 TOKEN = "sekret"
@@ -56,9 +56,9 @@ class _Net:
 # ------------------------------------------------------------------ 夹具
 
 
-def _boot(tmp_path: Path) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
+def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
     """发现模式的真 HTTP hub（课程表靠盘上发现，与共享 hub 同形）。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     return f"http://127.0.0.1:{srv.server_address[1]}", hub, srv
@@ -209,7 +209,7 @@ def test_task_pack_path_derives_from_single_course_job_root(tmp_path: Path) -> N
     # 只造账本的目录在 2026-09-20 之后不算在训（不写它，`hub.discover()` 什么也扫不到）。
     (tmp_path / "c5-gae" / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
     hub = as_hub(
-        _JobStore(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "training_log.jsonl")
+        JobStore(tmp_path / "c5-gae" / "remote-jobs", tmp_path / "c5-gae" / "training_log.jsonl")
     )
     assert hub.task_pack_path("c5-gae") == tmp_path / "c5-gae" / "task-c5-gae.zip"
     with pytest.raises(ProtocolError):
@@ -232,7 +232,7 @@ def test_admin_offline_lists_rounds_landed_by_backfeed(tmp_path: Path) -> None:
 
     # 补传产物目录（`<job_root>/offline/<run_id>/it-NNN/`），形状由 store 决定
     store = hub._stores["c5-gae"]
-    run = store.job_root / _JobStore.OFFLINE_DIR / "seg-20260919"
+    run = store.job_root / JobStore.OFFLINE_DIR / "seg-20260919"
     for it in (3, 4, 5):
         d = run / f"it-{it:03d}"
         d.mkdir(parents=True, exist_ok=True)
@@ -486,7 +486,7 @@ def test_role_header_name_is_shared_with_workers() -> None:
 # 也不误杀。★M4b：旧的「表里明确 online ⇒ 不导」一条随模式删除。
 
 
-def _training_course(tmp_path: Path, hub: _HubQueue, course: str = "c5-gae") -> None:
+def _training_course(tmp_path: Path, hub: HubQueue, course: str = "c5-gae") -> None:
     """造一门在训课：目录 + 开课标记 + 账本（★M4b：不再需要翻任何模式）。"""
     (tmp_path / course / "remote-jobs").mkdir(parents=True)
     (tmp_path / course / "training_log.jsonl").touch()
@@ -622,7 +622,7 @@ def test_discover_counts_a_fresh_task_pack_as_liveness_evidence(tmp_path) -> Non
     离线课本机不训练 ⇒ `remote-jobs`/`training_log` 一小时后全部变旧；只认那两样会让这门课
     从表里消失（控制台切离线的 mode POST 400、404 正文的 `known_courses` 也没有它）。
     """
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     ent = tmp_path / "c5-gae"
     ent.mkdir()
     (ent / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")

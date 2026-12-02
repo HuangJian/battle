@@ -59,8 +59,8 @@ import hub.boot as boot_mod
 import hub.http_face as face_mod
 import hub.task_pack as pack_mod
 from hub import server as hs
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import HubQueue
+from hub.store import JobStore
 from tests.helpers import remote_dag as dag
 from tests.helpers import source_scan
 from tests.helpers.http_server import serve_fast
@@ -115,8 +115,8 @@ FACADE = (
     "TASK_PACK_STALE_THROTTLE_SEC",
     "TASK_PACK_STALE_TRIGGER_LIMIT",
     "_AuthGuard",
-    "_HubQueue",
-    "_JobStore",
+    "HubQueue",
+    "JobStore",
     "_is_ip_literal",
     "is_loopback",
     "as_hub",
@@ -220,8 +220,8 @@ def test_the_facade_names_are_the_very_same_objects() -> None:
     """★ `hs.X is 新家.X`：读得到才算「名字是契约」（同名副本会让 `hs.X = …` 静默失效）。"""
     for name, home in MOVED.items():
         assert getattr(hs, name) is getattr(HOMES[home], name), name
-    assert hs._JobStore is _JobStore
-    assert hs._HubQueue is _HubQueue
+    assert hs.JobStore is JobStore
+    assert hs.HubQueue is HubQueue
     assert hs.HubHandler is face_mod.HubHandler
 
 
@@ -350,7 +350,7 @@ def test_the_facade_can_still_serve_a_real_ping(tmp_path: Path) -> None:
     而 `HubHandler` 的**方法**散在五个混入里、**助手**住在 http_face —— 少了任何一环都只有真跑
     才会发现（`/ping` 会 500 而不是 200）。
     """
-    hub = _HubQueue({"": _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")}, order=[""])
+    hub = HubQueue({"": JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")}, order=[""])
     srv = hs.make_server(hub, 0, "tok", host="127.0.0.1")
     th = serve_fast(srv)
     th.start()
@@ -382,10 +382,10 @@ def test_the_facade_can_still_serve_a_real_ping(tmp_path: Path) -> None:
 
 def test_as_hub_still_wraps_a_single_store() -> None:
     """门面上的 `as_hub` 仍是幂等的单课程包装（十多个既有夹具依赖它）。"""
-    hub = _HubQueue({}, order=[])
+    hub = HubQueue({}, order=[])
     assert hs.as_hub(hub) is hub
-    wrapped = hs.as_hub(_JobStore(Path("/tmp") / "s16-unused", Path("/tmp") / "s16-unused.jsonl"))
-    assert isinstance(wrapped, _HubQueue) and wrapped.courses() == [""]
+    wrapped = hs.as_hub(JobStore(Path("/tmp") / "s16-unused", Path("/tmp") / "s16-unused.jsonl"))
+    assert isinstance(wrapped, HubQueue) and wrapped.courses() == [""]
 
 
 def test_the_entry_module_still_looks_like_an_entry() -> None:

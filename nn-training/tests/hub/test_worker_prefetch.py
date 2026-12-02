@@ -28,15 +28,15 @@ if str(ROOT) not in sys.path:
 
 from common.protocol import WORKER_PREFETCH_TTL_SEC
 from hub.admin import WORKER_PREFETCH_BODY_MAX, AdminRoutes
-from hub.queue import _HubQueue
+from hub.queue import HubQueue
 from hub.store_leases import LeaseSpec
 
 JID = "j" * 16
 OTHER = "k" * 16
 
 
-class _Clock:
-    """假钟（hub 与 store 同源：`_HubQueue(now_fn=clock)` 会把时钟推给自动发现的 store）。"""
+class Clock:
+    """假钟（hub 与 store 同源：`HubQueue(now_fn=clock)` 会把时钟推给自动发现的 store）。"""
 
     def __init__(self, t: float = 1000.0) -> None:
         self.t = float(t)
@@ -45,17 +45,17 @@ class _Clock:
         return self.t
 
 
-def _hub_with_course(tmp_path: Path, clock: _Clock, course: str = "c1") -> _HubQueue:
+def hub_with_course(tmp_path: Path, clock: Clock, course: str = "c1") -> HubQueue:
     root = tmp_path / "traj"
     (root / course / "remote-jobs").mkdir(parents=True)
     (root / course / "training-enabled.txt").write_text("", encoding="utf-8")
     (root / course / "training_log.jsonl").touch()
-    hub = _HubQueue({}, order=[], discover_root=root, now_fn=clock)
+    hub = HubQueue({}, order=[], discover_root=root, now_fn=clock)
     assert hub.discover() == [course]
     return hub
 
 
-def _publish(hub: _HubQueue, course: str, jid: str, it: int) -> None:
+def _publish(hub: HubQueue, course: str, jid: str, it: int) -> None:
     hub._stores[course].publish(
         jid, {"payload_sha256": "0" * 64, "runId": "r1", "it": it}, b"PK\x03\x04fake"
     )
@@ -66,8 +66,8 @@ def _publish(hub: _HubQueue, course: str, jid: str, it: int) -> None:
 
 def test_readout_resolves_course_and_it_from_the_hub_manifest(tmp_path: Path) -> None:
     """worker 只报 jid；`course` 与 `it` 由 hub 解析（权威 manifest 只有 hub 有）。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=7)
     _publish(hub, "c1", OTHER, it=8)
 
@@ -83,8 +83,8 @@ def test_readout_resolves_course_and_it_from_the_hub_manifest(tmp_path: Path) ->
 
 def test_ttl_drops_dead_workers(tmp_path: Path) -> None:
     """worker 死后不留下幽灵「已下载」：超窗整体剔除（与 `_offline_disks` 同规）。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=7)
     hub.note_worker_prefetch("kaggle-c", [JID], [])
 
@@ -96,8 +96,8 @@ def test_ttl_drops_dead_workers(tmp_path: Path) -> None:
 
 def test_reports_need_identity_and_empty_reports_clear_the_row(tmp_path: Path) -> None:
     """无身份 ⇒ 不记（编占位名只会让面板多一坨假机器）；全空报告 ⇒ 读面不出现（但能清空旧行）。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=7)
 
     hub.note_worker_prefetch("", [JID], [])
@@ -115,8 +115,8 @@ def test_reports_need_identity_and_empty_reports_clear_the_row(tmp_path: Path) -
 
 def test_unknown_jid_is_kept_without_inventing_an_iteration(tmp_path: Path) -> None:
     """解析不出（未知 / 归属歧义）⇒ 保留条目、`course=""`、`it=None`——不编 0、不编 1。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     hub.note_worker_prefetch("colab-t", ["deadbeefdeadbeef"], [])
 
     row = hub.worker_prefetch_readout()["colab-t"]
@@ -125,8 +125,8 @@ def test_unknown_jid_is_kept_without_inventing_an_iteration(tmp_path: Path) -> N
 
 def test_inflight_rows_carry_course_and_it(tmp_path: Path) -> None:
     """inflight 行补 `course` / `it`：首页那一行要用它；`computing_ago` 仍是「开算没有」的判据。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=121)
     assert hub.claim(LeaseSpec(JID, worker_id="kaggle-c"))
 
@@ -140,8 +140,8 @@ def test_inflight_rows_carry_course_and_it(tmp_path: Path) -> None:
 
 def test_peek_does_not_touch_the_prefetch_table(tmp_path: Path) -> None:
     """★ 契约回归：`peek` 仍无副作用——走它一趟不许在这张表上留任何痕迹。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=7)
 
     assert [p["job_id"] for p in hub.peek_jobs(worker_id="w1")] == [JID]
@@ -152,9 +152,9 @@ def test_peek_does_not_touch_the_prefetch_table(tmp_path: Path) -> None:
 
 
 class _Stub(AdminRoutes):
-    """最小宿主：真的 `_HubQueue` + 假请求（与 `test_hub_admin_split.py::_Stub` 同规）。"""
+    """最小宿主：真的 `HubQueue` + 假请求（与 `test_hub_admin_split.py::_Stub` 同规）。"""
 
-    def __init__(self, hub: _HubQueue, body: bytes = b"", content_length: str | None = None):
+    def __init__(self, hub: HubQueue, body: bytes = b"", content_length: str | None = None):
         self.hub = hub
         self.path = "/admin/worker-prefetch"
         self.headers = Message()
@@ -174,7 +174,7 @@ class _Stub(AdminRoutes):
 
 def test_endpoint_requires_worker_identity(tmp_path: Path) -> None:
     """缺 `worker` ⇒ 400（无处归属就别记），且**不落**任何行。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     st = _Stub(hub, json.dumps({"held": [JID], "dl": []}).encode("utf-8"))
     st._post_worker_prefetch()
     assert st.sent[-1][1] == 400 and "worker" in st.sent[-1][0]["error"]
@@ -183,8 +183,8 @@ def test_endpoint_requires_worker_identity(tmp_path: Path) -> None:
 
 def test_endpoint_accepts_a_report_and_lands_it_in_the_readout(tmp_path: Path) -> None:
     """正常上报 ⇒ 200，并且**真的落进** `/admin/queue` 的读面（端到端接线）。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=7)
     st = _Stub(
         hub,
@@ -197,7 +197,7 @@ def test_endpoint_accepts_a_report_and_lands_it_in_the_readout(tmp_path: Path) -
 
 def test_endpoint_rejects_oversized_body(tmp_path: Path) -> None:
     """体越界 ⇒ 413（不把任意大的体读进内存）。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     st = _Stub(hub, content_length=str(WORKER_PREFETCH_BODY_MAX + 1))
     st._post_worker_prefetch()
     assert st.sent[-1][1] == 413 and "越界" in st.sent[-1][0]["error"]
@@ -205,7 +205,7 @@ def test_endpoint_rejects_oversized_body(tmp_path: Path) -> None:
 
 def test_endpoint_rejects_bad_json_and_non_object_bodies(tmp_path: Path) -> None:
     """坏 JSON / 非对象体 ⇒ 400（响亮，不静默当成空报告）。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     st = _Stub(hub, b"{not json")
     st._post_worker_prefetch()
     assert st.sent[-1][1] == 400 and "bad json" in st.sent[-1][0]["error"]
@@ -217,8 +217,8 @@ def test_endpoint_rejects_bad_json_and_non_object_bodies(tmp_path: Path) -> None
 
 def test_report_is_observation_only(tmp_path: Path) -> None:
     """★ 上报**不进任何派发判据**：报完之后可领取池 / 游标 / 租约一字不变。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _publish(hub, "c1", JID, it=7)
     before: dict[str, Any] = {
         "claimable": hub.claimable_job_ids("c1"),

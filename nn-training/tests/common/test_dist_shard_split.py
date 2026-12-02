@@ -2,7 +2,7 @@
 
 `common/distribution.py` **1503 → 1373 行**；搬走**七段跨度共 7 名（逐字节不动）**：
 `SHARD_FILES` · `INTENT_SHARD_FILES` · `BC_SHARD_FILES` · `BC_COLLECTOR` ·
-`_shard_files_for` · `validate_result` · `write_shard`。
+`shard_files_for` · `validate_result` · `write_shard`。
 
 本文件钉五件事：
 
@@ -40,7 +40,7 @@ MOVED_NAMES = {
     "INTENT_SHARD_FILES",
     "BC_SHARD_FILES",
     "BC_COLLECTOR",
-    "_shard_files_for",
+    "shard_files_for",
     "validate_result",
     "write_shard",
 }
@@ -150,11 +150,11 @@ def test_shard_lists_are_the_petick_intent_bc_contract() -> None:
 
 def test_shard_files_for_picks_by_collector_and_intent_marker() -> None:
     """三态选择：BC collector → BC 表；INTENT-RL / 带 a_intent.npy → 意图表；其余 per-tick。"""
-    assert shard_mod._shard_files_for({"collector": "BC-GOD"}) == shard_mod.BC_SHARD_FILES
-    assert shard_mod._shard_files_for({"collector": "INTENT-RL"}) == shard_mod.INTENT_SHARD_FILES
-    assert shard_mod._shard_files_for({"a_intent.npy": 1}) == shard_mod.INTENT_SHARD_FILES
-    assert shard_mod._shard_files_for({}) == shard_mod.SHARD_FILES
-    assert shard_mod._shard_files_for({"collector": "other"}) == shard_mod.SHARD_FILES
+    assert shard_mod.shard_files_for({"collector": "BC-GOD"}) == shard_mod.BC_SHARD_FILES
+    assert shard_mod.shard_files_for({"collector": "INTENT-RL"}) == shard_mod.INTENT_SHARD_FILES
+    assert shard_mod.shard_files_for({"a_intent.npy": 1}) == shard_mod.INTENT_SHARD_FILES
+    assert shard_mod.shard_files_for({}) == shard_mod.SHARD_FILES
+    assert shard_mod.shard_files_for({"collector": "other"}) == shard_mod.SHARD_FILES
 
 
 def test_validate_result_requires_entity_members_when_declared() -> None:
@@ -172,7 +172,7 @@ def test_validate_result_accepts_replay_corpus_fileset() -> None:
     """P2（plan/replay-corpus.plan.md）：replay 结果容器 = 标签 + replay 两成员，无 obs 三张。"""
     man = {"wver": "w1", "stage": 3, "seed": 7, "corpus_fmt": "replay"}
     files = {name: b"\x00\x01" for name in shard_mod.replay_shard_files()}
-    assert shard_mod._shard_files_for(man) == shard_mod.replay_shard_files()
+    assert shard_mod.shard_files_for(man) == shard_mod.replay_shard_files()
     assert shard_mod.validate_result(man, files, "w1", {(3, 7)}, set()) is None
     # 混进 full 的 obs/scalars/extra ⇒ 清单外成员，响亮拒收。
     mixed = dict(files)
@@ -304,7 +304,7 @@ def test_v6_optional_files_are_accepted_not_rejected() -> None:
 def test_write_shard_persists_optional_files(tmp_path) -> None:
     """B1 v6（2026-10-20）：`write_shard` 必须把可选项**落盘**。
 
-    事故：`write_shard` 只遍历 `_shard_files_for(manifest)`（必需清单）⇒ 节点上传的
+    事故：`write_shard` 只遍历 `shard_files_for(manifest)`（必需清单）⇒ 节点上传的
     `a_hold.npy`/`lp_hold.npy` 被**静默丢弃**。落盘的 shard 因此有 **9 宽 mask 却没有
     a_hold** ⇒ 云 worker 加载时 `_check_mask_width` 炸：
       `mask.npy 形状 (620, 9) 与动作空间不符：a_hold.npy 不在 ⇒ 期望 (7,)`
@@ -337,7 +337,7 @@ def test_write_shard_persists_optional_files(tmp_path) -> None:
 def test_intent_replay_member_set() -> None:
     """意图线 + replay（plan/intent-replay-corpus.plan.md D3）：清单少 obs/scalars、多 replay 两成员。
 
-    只断**公开清单**；分支选择（`_shard_files_for` 的判据顺序）由下面那条用例从
+    只断**公开清单**；分支选择（`shard_files_for` 的判据顺序）由下面那条用例从
     `validate_result` 的行为面钉住 —— 预算要求「断言可观察行为而不是私有量」。
     """
     want = tuple(f for f in INTENT if f not in ("obs.npy", "scalars.npy"))

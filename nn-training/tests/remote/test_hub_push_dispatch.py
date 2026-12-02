@@ -45,7 +45,7 @@ from common.protocol import (
     sampler_nodes,
 )
 from hub.admin import AdminRoutes
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, ServerWiring, make_server
 from hub.store_leases import LeaseSpec
 from remote.push_dispatch import PushDispatcher, PushDispatchSpec, PushWorkers
 from remote.worker_server import WorkerServerSpec, WorkerServerState, make_worker_server
@@ -65,12 +65,12 @@ from tests.helpers.push_worker import PAYLOAD, result_of
 # ------------------------------------------------------------------ 夹具与工具
 
 
-def _hub(tmp_path: Path, courses: list[str]) -> _HubQueue:
+def _hub(tmp_path: Path, courses: list[str]) -> HubQueue:
     stores = {
-        c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
+        c: JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
         for c in courses
     }
-    return _HubQueue(stores, order=courses)
+    return HubQueue(stores, order=courses)
 
 
 # ------------------------------------------------------------------ ① 纯函数
@@ -295,7 +295,7 @@ def test_push_workers_hot_reload_and_probe(tmp_path: Path, worker_factory) -> No
 
 
 def _dispatcher(
-    hub: _HubQueue,
+    hub: HubQueue,
     ws: PushWorkers,
     *,
     poll_sec: float = 0.02,
@@ -877,7 +877,7 @@ def _queue_worker(tmp_path: Path, started: list[str]):
     return srv, state, th
 
 
-def _two_course_hub(tmp_path: Path) -> tuple[_HubQueue, dict[str, dict]]:
+def _two_course_hub(tmp_path: Path) -> tuple[HubQueue, dict[str, dict]]:
     hub = _hub(tmp_path, ["a", "b"])
     return hub, {"a": publish_push(hub, "a", "a" * 16), "b": publish_push(hub, "b", "b" * 16)}
 
@@ -1002,8 +1002,8 @@ def test_trainer_publish_with_dispatch_flag_flows_through_hub_push(
     wfile.write_text('{"format":"nn-weights-json","params":{}}', encoding="utf-8")
     jsonl = tmp_path / "training_log.jsonl"
     jsonl.write_text("", encoding="utf-8")
-    store = _JobStore(tmp_path / "jobs", jsonl)
-    hub = _HubQueue({"x2": store}, order=["x2"])
+    store = JobStore(tmp_path / "jobs", jsonl)
+    hub = HubQueue({"x2": store}, order=["x2"])
     m = publish_job(
         PublishSpec(
             job_root=tmp_path / "jobs",
@@ -1047,7 +1047,7 @@ def test_push_workers_admin_endpoint(tmp_path: Path, worker_factory) -> None:
     hub = _hub(tmp_path, ["x2"])
     ws = push_workers(tmp_path, worker_factory)
     disp = _dispatcher(hub, ws)
-    srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
+    srv = make_server(hub, 0, "sekret", host="127.0.0.1", wiring=ServerWiring(push=disp))
     th = serve_fast(srv)
     th.start()
     try:
@@ -1102,7 +1102,7 @@ def test_admin_push_workers_read_face_never_returns_credentials(
     ws = push_workers(tmp_path, worker_factory)
     ws.add({"id": "g1", "url": "https://w1.example", "authKey": "sekret-key"})
     disp = _dispatcher(hub, ws)
-    srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
+    srv = make_server(hub, 0, "sekret", host="127.0.0.1", wiring=ServerWiring(push=disp))
     th = serve_fast(srv)
     th.start()
     try:
@@ -1233,7 +1233,7 @@ def test_result_ready_endpoint_auth_and_shapes(tmp_path: Path, worker_factory) -
     publish_push(hub, "x2", jid)
     ws = push_workers(tmp_path, worker_factory, (worker_factory(), {"id": "g1"}))
     disp = _dispatcher(hub, ws)
-    srv = make_server(hub, 0, "sekret", host="127.0.0.1", push=disp)
+    srv = make_server(hub, 0, "sekret", host="127.0.0.1", wiring=ServerWiring(push=disp))
     th = serve_fast(srv)
     th.start()
     try:

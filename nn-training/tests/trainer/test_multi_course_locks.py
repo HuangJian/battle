@@ -113,7 +113,7 @@ def _dead_pid() -> int:
 def test_runrl_stale_lock_taken_over(tmp_path: Path) -> None:
     """锁持有人已死 → 自动接管（stale 清理后重持，不拒启）。
 
-    回归：`run_rl._runrl_pid_alive` 曾把 Windows 的 ctypes.windll 分支写成无条件
+    回归：`run_rl.pid_alive` 曾把 Windows 的 ctypes.windll 分支写成无条件
     路径——Linux 上凡遇**已存在**的锁文件（无论持有者死活）一律 AttributeError，
     陈旧锁永不清理、同课双开变成崩溃而非响亮拒启（2026-09-13 s1/s-dodge 双课
     验收实测：P1 验收遗留的 stale 锁让第二次启动当场崩）。"""

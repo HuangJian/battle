@@ -127,9 +127,9 @@ def test_http_face_dispatches_the_nodes_endpoints(
     上面那批 stub 用例钉的是方法本身；**「请求能不能走到这个方法」只有真服务器能钉** ——
     `do_GET`/`do_POST` 的分派表少一行，stub 全绿而云机永远 404。
     """
-    from hub.server import _JobStore, make_server
+    from hub.server import JobStore, make_server
 
-    hub = _JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
+    hub = JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
     srv = make_server(hub, 0, "sekret", host="127.0.0.1")
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     serve_fast(srv).start()

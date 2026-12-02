@@ -1,19 +1,19 @@
-"""拆分的**契约守卫**：`_JobStore` 的六个域混入永住 `hub/store_*.py`（S4 第十四刀，2026-09-24）。
+"""拆分的**契约守卫**：`JobStore` 的六个域混入永住 `hub/store_*.py`（S4 第十四刀，2026-09-24）。
 
-> **S4 第十五刀补记**：第十四刀只搬了**六个混入**，组合类 `_JobStore` 还留在 `hub_server.py`；
-> 第十五刀（`_HubQueue` 拆分）把组合类与鉴权原语一起下沉到 `hub/store.py` / `hub/auth.py`。
+> **S4 第十五刀补记**：第十四刀只搬了**六个混入**，组合类 `JobStore` 还留在 `hub_server.py`；
+> 第十五刀（`HubQueue` 拆分）把组合类与鉴权原语一起下沉到 `hub/store.py` / `hub/auth.py`。
 > 本文件读**源码文本**的那几条因此改读新家（`STORE_MOD` / `AUTH_MOD`）——
-> 「名字是契约，位置不是」对**对象**成立（`hs._JobStore` 仍解析），对**源码文本**不成立。
+> 「名字是契约，位置不是」对**对象**成立（`hs.JobStore` 仍解析），对**源码文本**不成立。
 
 ## 这一刀切了什么
 
-`hub/server.py` 3017 → 2072 行：`_JobStore`（1002 行 / 49 方法）按**域**拆成六个混入
+`hub/server.py` 3017 → 2072 行：`JobStore`（1002 行 / 49 方法）按**域**拆成六个混入
 （2026-09-25 并入 `origin/goal-nn` 后 `store_offline` 多了两条课程侧落位方法 ⇒ 域方法 49 个、
 含组合类的两个共 51 个），
 组合类只留 `__init__` / `note_worker` 与**进程级状态**：
 
 ```
-class _JobStore(LedgerMixin, WireMeterMixin, SchedulingMixin, LeaseMixin,
+class JobStore(LedgerMixin, WireMeterMixin, SchedulingMixin, LeaseMixin,
                 ResultsMixin, OfflineRoundsMixin, _AuthGuard)
   store_ledger     磁盘事实来源：job 目录 · jsonl 账本（H6 增量读）· 可领取池 · 发布 · 读回
   store_wire       M0 统一计量：每 job 的传输层实测字节（与其它簇零互调）
@@ -39,8 +39,8 @@ class _JobStore(LedgerMixin, WireMeterMixin, SchedulingMixin, LeaseMixin,
 
 ## 本文件钉住的东西
 
-1. **定义唯一**：每个方法只在一个混入里实现，`_JobStore` 不得再定义；六个混入两两不重名；
-2. **接线正确**：`_JobStore.X is Mixin.X`（同一函数对象）+ MRO 精确 + 类常量经 MRO 可达；
+1. **定义唯一**：每个方法只在一个混入里实现，`JobStore` 不得再定义；六个混入两两不重名；
+2. **接线正确**：`JobStore.X is Mixin.X`（同一函数对象）+ MRO 精确 + 类常量经 MRO 可达；
 3. **注入点不变**：`_leases` / `_claimed` / `_wire` … 仍在**同一个对象**上（直读测试的前提）；
 4. **状态归属唯一**：每个 `self.X = …` 只有一个主人；无钩子的混入零赋值；`__init__` 显式调用
    每个钩子**恰好一次**；混入里的裸注解不许带值（带了就是第二份实现）；
@@ -74,8 +74,8 @@ NN_ROOT = ROOT
 HUB_DIR = NN_ROOT / "hub"
 HUB_SERVER = NN_ROOT / "hub" / "server.py"
 #: 组合类与鉴权原语的**新家**（S4 第十五刀从 `hub_server.py` 搬出）。本文件原先一律读
-#: `HUB_SERVER` 取 `_JobStore` / `_AuthGuard` 的类体；搬走之后读源码的那几条要改路
-#: ——「名字是契约，位置不是」对**对象**成立（`hs._JobStore` 仍可解析），对**源码文本**不成立。
+#: `HUB_SERVER` 取 `JobStore` / `_AuthGuard` 的类体；搬走之后读源码的那几条要改路
+#: ——「名字是契约，位置不是」对**对象**成立（`hs.JobStore` 仍可解析），对**源码文本**不成立。
 STORE_MOD = HUB_DIR / "store.py"
 AUTH_MOD = HUB_DIR / "auth.py"
 
@@ -223,7 +223,7 @@ LEASE_STATE = (
 LEASE_INJECTED = ("_lock", "_clock", "_job_dir", "sched", "ledger")
 
 #: 组合类自己留的（进程级 + 构造）：`halt_workers` / `_workers` 是**进程**概念，
-#: 多课程单 hub 下 `_HubQueue` 借的就是这一份（见其 docstring ③）。
+#: 多课程单 hub 下 `HubQueue` 借的就是这一份（见其 docstring ③）。
 #: B7-P1/P2/P4b 起还多 9 + 39 + 16 个转发方法（状态只在协作者上，组合类不存副本）。
 OWN_METHODS = ("__init__", "note_worker", *SCHED_METHODS, *LEDGER_METHODS, *LEASE_METHODS)
 PROCESS_STATE = ("halt_workers", "_workers")
@@ -351,13 +351,13 @@ def _self_assignments(path: Path, cls_name: str) -> set[str]:
 
 
 def test_every_method_lives_in_exactly_one_mixin() -> None:
-    """每个方法只在一个混入里**实现**；`_JobStore` 不得再定义任何一个（组合类只组合）。"""
-    own = _own_defs(STORE_MOD, "_JobStore")
+    """每个方法只在一个混入里**实现**；`JobStore` 不得再定义任何一个（组合类只组合）。"""
+    own = _own_defs(STORE_MOD, "JobStore")
     assert sorted(own & set(MIXIN_METHODS)) == [], (
-        f"这些方法又回到 _JobStore 了：{sorted(own & set(MIXIN_METHODS))}"
+        f"这些方法又回到 JobStore 了：{sorted(own & set(MIXIN_METHODS))}"
     )
     for name in OWN_METHODS:
-        assert name in own, f"_JobStore 少了 {name}"
+        assert name in own, f"JobStore 少了 {name}"
 
     seen: dict[str, str] = {}
     for domain, (cls, methods, _) in DOMAINS.items():
@@ -372,7 +372,7 @@ def test_every_method_lives_in_exactly_one_mixin() -> None:
     # B7-P1/P2/P4b：调度 9 + 租约 37 + 账本 15 个方法搬进协作者 ⇒ 77 → 16（混入只剩三个域）。
     assert len(MIXIN_METHODS) == 16, len(MIXIN_METHODS)
     assert len(seen) == 16, len(seen)
-    # 49 = 拆分前 `_JobStore` 的 49 个方法；2026-09-25 并入 origin 的课程侧落位后又多了 2 条
+    # 49 = 拆分前 `JobStore` 的 49 个方法；2026-09-25 并入 origin 的课程侧落位后又多了 2 条
     # （`_course_backup_target` / `_land_offline_round_extras`）；2026-10-01 §52 加 2 条
     # （`_lease_state` 判据 + `_lease_held` 布尔视图）；2026-10-03 T0 加 1 条
     # （`cancel_unsettled_jobs` 撤单）；2026-10-05 六轮 F1 加 1 条（`ledger_net_state` 净态折叠）；
@@ -383,7 +383,7 @@ def test_every_method_lives_in_exactly_one_mixin() -> None:
     # 2026-10-11 W7（plan/aborted-course-revival）加 2 条（`cancel_job` / `_cancel_job_locked`）
     # ⇒ 64 + 2；2026-11-07（plan/dead-lease-sweep）加 1 条（`reap_dead_leases`）⇒ 65 + 2。
     # B7-P1/P2/P4b：16 个域方法 + 组合类自己的 66 个（构造 / note_worker / 9+39+16 个转发）。
-    assert len(MIXIN_METHODS) + len(OWN_METHODS) == 16 + 67, "_JobStore 的方法总数变了"
+    assert len(MIXIN_METHODS) + len(OWN_METHODS) == 16 + 67, "JobStore 的方法总数变了"
 
 
 def test_the_mixins_do_not_share_any_defined_name() -> None:
@@ -407,11 +407,11 @@ def test_the_mixins_do_not_share_any_defined_name() -> None:
 
 
 def test_the_mixins_are_wired_into_the_store() -> None:
-    """★ 对象级证明：`_JobStore.X is Mixin.X`（不是同名副本，也不是漏接了一个）。"""
-    combo = hs._JobStore
+    """★ 对象级证明：`JobStore.X is Mixin.X`（不是同名副本，也不是漏接了一个）。"""
+    combo = hs.JobStore
     for domain, (cls, methods, _) in DOMAINS.items():
         for m in methods:
-            assert getattr(combo, m) is getattr(cls, m), f"{domain}::{m} 没接上 _JobStore"
+            assert getattr(combo, m) is getattr(cls, m), f"{domain}::{m} 没接上 JobStore"
     # B7-P2：租约面的 39 个口在组合类上是**转发壳**；5 个内部接缝只住 `LeaseBook`。
     for m in LEASE_METHODS:
         assert callable(getattr(combo, m)), f"LeaseBook::{m} 没有转发壳"
@@ -425,8 +425,8 @@ def test_the_mixins_are_wired_into_the_store() -> None:
 
 def test_the_mro_is_exactly_the_six_mixins_plus_auth_guard() -> None:
     """MRO 逐项对账——多一个少一个都要红（否则「组合」只是口头上的）。"""
-    assert [c.__name__ for c in hs._JobStore.__mro__] == [
-        "_JobStore",
+    assert [c.__name__ for c in hs.JobStore.__mro__] == [
+        "JobStore",
         "WireMeterMixin",
         "ResultsMixin",
         "OfflineRoundsMixin",
@@ -434,31 +434,31 @@ def test_the_mro_is_exactly_the_six_mixins_plus_auth_guard() -> None:
         "object",
     ]
     want_bases = (*[cls for cls, _, _ in DOMAINS.values()], hs._AuthGuard)
-    assert hs._JobStore.__bases__ == want_bases
+    assert hs.JobStore.__bases__ == want_bases
 
 
 def test_the_moved_class_constants_stay_reachable_through_the_mro() -> None:
-    """`_HubQueue` 与测试按 `_JobStore.X` 取这几个常量（它们随簇搬走，但**名字是契约**）。"""
-    assert hs._JobStore.OFFLINE_DIR == offline_mod.OfflineRoundsMixin.OFFLINE_DIR == "offline"
-    assert hs._JobStore.RESUME_PARTS == ("weights.json", "opt.tar", "row.json")
-    assert hs._JobStore.BC_EPOCH_BODY_MAX == 4 * 1024 * 1024
-    assert hs._JobStore.BC_RESUME_NAME == "bc-resume.json"
+    """`HubQueue` 与测试按 `JobStore.X` 取这几个常量（它们随簇搬走，但**名字是契约**）。"""
+    assert hs.JobStore.OFFLINE_DIR == offline_mod.OfflineRoundsMixin.OFFLINE_DIR == "offline"
+    assert hs.JobStore.RESUME_PARTS == ("weights.json", "opt.tar", "row.json")
+    assert hs.JobStore.BC_EPOCH_BODY_MAX == 4 * 1024 * 1024
+    assert hs.JobStore.BC_RESUME_NAME == "bc-resume.json"
     # 熔断阈值与 ClaimOutcome 也随租约簇搬走，但 `hub.server` 仍是取名字的入口
     assert hs.FREEZE_AFTER_RECLAIMS == leases_mod.FREEZE_AFTER_RECLAIMS == 3
     assert hs.ClaimOutcome is leases_mod.ClaimOutcome
-    assert hs._JobStore.BC_EPOCH_BODY_MAX == hs._HubQueue.BC_EPOCH_BODY_MAX
+    assert hs.JobStore.BC_EPOCH_BODY_MAX == hs.HubQueue.BC_EPOCH_BODY_MAX
 
 
 # ───────────────────── ③ 注入点不变（同一个对象） ─────────────────────
 
 
 def test_the_private_state_still_lives_on_one_object(tmp_path: Path) -> None:
-    """★ 直读测试的前提：剩余域状态全在 `_JobStore` 实例上，调度状态只在 `store.sched`。
+    """★ 直读测试的前提：剩余域状态全在 `JobStore` 实例上，调度状态只在 `store.sched`。
 
     B7-P1 之后跨簇读写走 `store.sched.*`（同一把锁下的同一份事实）；组合类**不留副本**
     ——「两处同名属性」正是这次要消掉的耦合。
     """
-    store = hs._JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
+    store = hs.JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
     for domain, (_, _, state) in DOMAINS.items():
         for name in state:
             assert hasattr(store, name), f"{domain} 的 {name} 不在实例上"
@@ -566,7 +566,7 @@ def test_the_init_calls_every_hook_exactly_once() -> None:
     src = STORE_MOD.read_text(encoding="utf-8")
     init = next(
         n
-        for n in _cls(_tree(STORE_MOD), "_JobStore").body
+        for n in _cls(_tree(STORE_MOD), "JobStore").body
         if isinstance(n, ast.FunctionDef) and n.name == "__init__"
     )
     calls: list[str] = []
@@ -588,9 +588,9 @@ def test_the_init_calls_every_hook_exactly_once() -> None:
         cls, _, _ = DOMAINS[domain]
         call = f"{cls.__name__}._init_{domain.removeprefix('store_')}(self)"
         assert src.count(call) == 1, f"{call} 在 hub/store.py 里出现 {src.count(call)} 次"
-    # `_lock` 只有一个来源（`_AuthGuard.__init__`）——旧 `_JobStore.__init__` 自建的那把
+    # `_lock` 只有一个来源（`_AuthGuard.__init__`）——旧 `JobStore.__init__` 自建的那把
     # 会被它覆盖掉（一个被丢弃的锁对象），第十四刀顺手删了；这条钉住不再长回来。
-    assert "_lock" not in _init_state(STORE_MOD, "_JobStore", "__init__"), (
+    assert "_lock" not in _init_state(STORE_MOD, "JobStore", "__init__"), (
         "组合类又在自建锁——`_lock` 由 `_AuthGuard.__init__` 提供"
     )
     assert "_lock" in _init_state(AUTH_MOD, "_AuthGuard", "__init__"), "`_AuthGuard` 不再建锁"
@@ -674,7 +674,7 @@ def test_process_state_names_are_declared_only_by_the_composed_class() -> None:
         assigned = _self_assignments(HUB_DIR / f"{domain}.py", cls.__name__)
         for name in PROCESS_STATE:
             assert name not in assigned, f"{domain} 动了进程级状态 {name}"
-    combo = _self_assignments(STORE_MOD, "_JobStore")
+    combo = _self_assignments(STORE_MOD, "JobStore")
     for name in PROCESS_STATE:
         assert name in combo, f"组合类没声明进程级状态 {name}"
 
@@ -693,15 +693,15 @@ def test_the_mixins_only_import_downward() -> None:
 def test_the_composed_class_moved_below_the_mixins() -> None:
     """★ 第十五刀的使能缝：组合类的家必须在六个混入**上面**、在宿主**下面**。
 
-    这是「下游要构造/注解 `_JobStore`，而 `hub/*` 不得 import `hub_server`」那条约束的
-    机械化形式——若哪天有人把 `_JobStore` 搬回 `hub_server`，层号算术当场对不上。
+    这是「下游要构造/注解 `JobStore`，而 `hub/*` 不得 import `hub_server`」那条约束的
+    机械化形式——若哪天有人把 `JobStore` 搬回 `hub_server`，层号算术当场对不上。
     """
     for domain in DOMAINS:
         assert dag.LAYERS[f"hub.{domain}"] < dag.LAYERS["hub.store"], domain
     assert dag.LAYERS["hub.auth"] < dag.LAYERS["hub.store"]
     assert dag.LAYERS["hub.store"] < dag.LAYERS[hs.__name__]
     # 组合类的类体只剩 docstring + 两条协作者类型注解 + 构造 / note_worker / 转发壳。
-    body = _cls(_tree(STORE_MOD), "_JobStore").body
+    body = _cls(_tree(STORE_MOD), "JobStore").body
     members = [n for n in body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
     anns = [n for n in members if isinstance(n, ast.AnnAssign)]
     assert [n.target.id for n in anns if isinstance(n.target, ast.Name)] == [
@@ -791,7 +791,7 @@ def test_cross_domain_call_chain_works_on_one_object(tmp_path: Path) -> None:
     `self._job_priority_locked` 读调度簇的 `_claimed` / `self._job_dir` 读账本簇）→
     `record_payload_sent`（计量簇），三簇的状态都写在同一个实例上。
     """
-    store = hs._JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
+    store = hs.JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
     jid = "j" * 16
     store.publish(jid, {"payload_sha256": "0" * 64}, b"payload-bytes")
     rows = [e for e in store._read_ledger() if e.get("job_id") == jid]
@@ -822,7 +822,7 @@ def test_one_lock_governs_even_the_most_independent_domain(tmp_path: Path) -> No
     这是「一把锁是不变式」那条判据的功能性对账——若哪天有人给某个簇配了自己的锁，这条会挂：
     它证明 `_lock` 是**同一个对象**，而不只是「同名属性」。
     """
-    store = hs._JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
+    store = hs.JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
     done = threading.Event()
 
     def _reader() -> None:

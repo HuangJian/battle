@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 from common import node_speed
-from tests.trainer.test_rollout_dispatch_resilience import GOOD_PING, _Harness, _node
+from tests.trainer.test_rollout_dispatch_resilience import GOOD_PING, Harness, node_row
 
 
 def test_window_truncates_and_ignores_bad_values() -> None:
@@ -86,11 +86,11 @@ def test_wall_note_shapes() -> None:
 
 def test_dispatch_logs_order_line(tmp_path, monkeypatch) -> None:
     """派发侧真的走这张表（观测行可 grep；槽位不变）。"""
-    h = _Harness(
+    h = Harness(
         tmp_path,
         monkeypatch,
         2,
-        nodes=[_node("a", 1), _node("b", 1)],
+        nodes=[node_row("a", 1), node_row("b", 1)],
         ping_fn=lambda *a, **k: dict(GOOD_PING),
         policy={"nodeRecoverFirstSec": 0, "recoverPingSec": 0},
     )

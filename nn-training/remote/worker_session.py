@@ -20,7 +20,7 @@ from remote.lifecycle import Lifecycle
 from remote.payload_proc import PayloadProcess
 from remote.prefetch import PrefetchStore
 from remote.result_upload import UploaderLike
-from remote.wire import _BULK, set_bulk_log
+from remote.wire import BULK, set_bulk_log
 
 
 def epoch_mult_of(value: object) -> float:
@@ -61,14 +61,14 @@ def _setup_bulk_yield(
     """装配 bulk 让路策略 + P1 协同广播；返回 (旧策略, 旧观察者, 预取暂存区表) 供 finally 还原。"""
     set_bulk_log(log)  # 调度器的排队/让路/抢占日志与 worker 同一条流
     # bulk 让路策略（W1）：装配 + 启动行（可见即判据）。`configure_yield` 返回旧策略，
-    # **退出时必须还原**：`_BULK` 是进程单例，不还原会把 auto 泄漏给同进程后续使用者
+    # **退出时必须还原**：`BULK` 是进程单例，不还原会把 auto 泄漏给同进程后续使用者
     # （测试套件里多处在同一进程调 `worker_loop`，plan/transfer-residual §3.5 ★）。
     _yield_after, _yield_total = _bulk_yield_params(bulk_yield)
-    _prev_yield = _BULK.configure_yield(after_sec=_yield_after, total_budget_sec=_yield_total)
+    _prev_yield = BULK.configure_yield(after_sec=_yield_after, total_budget_sec=_yield_total)
     # 下行腿分进程后的 P1 协同（2026-10-20）：预取的 P2 在**子进程**里，而本进程的关键下载/回传
-    # （P1）要能挡住它。`_BULK` 的 P1 进出等待在这里广播给每个预取子进程（`foreign_p1` 同口径：
+    # （P1）要能挡住它。`BULK` 的 P1 进出等待在这里广播给每个预取子进程（`foreign_p1` 同口径：
     # 不开新工 + 当场打断在飞的那份）。**多个 hub ⇒ 多个子进程 ⇒ 全广播**（每一条 P2 都该让）。
-    # 与 `configure_yield` 同一条纪律：`_BULK` 是进程单例 ⇒ 退出时必须还原。
+    # 与 `configure_yield` 同一条纪律：`BULK` 是进程单例 ⇒ 退出时必须还原。
     pf_stores: dict[int, PrefetchStore | PayloadProcess] = {}
 
     def _p1_broadcast(waiting: bool) -> None:
@@ -77,7 +77,7 @@ def _setup_bulk_yield(
             if note is not None:
                 note(waiting)
 
-    _prev_p1_observer = _BULK.set_p1_observer(_p1_broadcast)
+    _prev_p1_observer = BULK.set_p1_observer(_p1_broadcast)
     _after_s = "∞" if _yield_after == float("inf") else f"{_yield_after:.1f}"
     _total_s = "∞" if _yield_total is None else f"{_yield_total:.0f}"
     log(f"bulk 让路策略：mode={bulk_yield} after={_after_s}s total<={_total_s}s")
@@ -118,7 +118,7 @@ def yield_self_check(yield_live: bool, log) -> bool:
     """A2：每轮收尾复查控制面分位；不值得让路就一次性关掉（会话内不回升）。"""
     if not yield_live:
         return False
-    _sd = _BULK.stats()
+    _sd = BULK.stats()
     # ★ 直接**下标**取（不是 `.get(..., 0.0)`）：键名被改时这里当场 KeyError，
     #   而不是静默拿到 0.0 ⇒「分位为 0 = 没数据」⇒ 自适应永不触发、无人察觉。
     #   （两个键都恒在，见 `BulkScheduler.stats()`；对应用例
@@ -127,7 +127,7 @@ def yield_self_check(yield_live: bool, log) -> bool:
     _p95 = float(_sd["p0_rt_ms_p95"])
     if yield_worth_it(p50_ms=_p50, p95_ms=_p95, n=int(_sd["p0_count"])):
         return True
-    _BULK.configure_yield(after_sec=float("inf"), total_budget_sec=0)
+    BULK.configure_yield(after_sec=float("inf"), total_budget_sec=0)
     log(
         f"让路自适应关闭：p0_p95={_p95 / 1000:.1f}s ≫ p50={_p50 / 1000:.1f}s"
         f"（n={int(_sd['p0_count'])}，控制面尾部不是被 bulk 挤的）"
@@ -149,8 +149,8 @@ def close_worker(
     # 让路策略还原（W1/§3.5 ★）：库层缺省必须回到老语义，否则同进程后续使用者
     # （测试 / 多会话）继承 auto——`test_control_plane_bypass.py` 那类「要求无条件让路」
     # 的既有用例会确定性变红。
-    _BULK.configure_yield(after_sec=prev_yield[0], total_budget_sec=prev_yield[1])
-    _BULK.set_p1_observer(prev_p1_observer)
+    BULK.configure_yield(after_sec=prev_yield[0], total_budget_sec=prev_yield[1])
+    BULK.set_p1_observer(prev_p1_observer)
     # 下行腿收尾（2026-10-20）：进程模式要收掉填充线程与子进程（否则一个会话漏一个
     # `python -m remote.payload_worker`）。它**不丢任何东西**——暂存区是软持有（无租约），
     # 没被 claim 的候选本来就要蒸发。

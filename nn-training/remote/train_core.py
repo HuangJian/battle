@@ -437,7 +437,7 @@ def _torch_model(st: CoreRun) -> None:
     # ---- 模型构建：opt_init（_ppo_save tar）优先，否则 init 权重 + 新 opt ----
     # hub 侧免 torch（D2）：模型权重/opt 由 tar 或 weights_json 提供，worker 负责
     # 重建——tar 内 model.pt = 上一轮 PPO 终态（含 Adam 动量，D5）。
-    # ★ opt-blob-diet（2026-09-24）：`init_w` 由**作业壳**的 `_resolve_weights` 解析（五源，§3.2），
+    # ★ opt-blob-diet（2026-09-24）：`init_w` 由**作业壳**的 `resolve_init_weights` 解析（五源，§3.2），
     #   此处不再自行推导路径。**arch 必须从真实权重读**——缺文件会静默退回 per-tick 默认
     #   64/8/128，那是「建了错的模型却照跑」（§3.3-2）。
     # 标注为 torch.nn.Module（而非推断出的 PPOStudent）：多卡分支要把 model 换成

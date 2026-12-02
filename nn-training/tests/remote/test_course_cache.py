@@ -337,22 +337,22 @@ def test_publish_opt_from_is_per_course_and_per_run(tmp_path: Path) -> None:
 
 def test_previous_job_id_declines_without_identity(tmp_path: Path) -> None:
     """缺 `course_fp` / `it ≤ 0` ⇒ 空串（宁可不命中，不可猜一个起点）。"""
-    from remote.hub_client import _previous_job_id
+    from remote.hub_client import previous_job_id
 
-    assert _previous_job_id(tmp_path, "r1", "", 2) == ""
-    assert _previous_job_id(tmp_path, "r1", "f" * 64, 0) == ""
+    assert previous_job_id(tmp_path, "r1", "", 2) == ""
+    assert previous_job_id(tmp_path, "r1", "f" * 64, 0) == ""
 
 
-def test_resolve_weights_prefers_identity_hit(tmp_path: Path) -> None:
+def test_resolve_init_weights_prefers_identity_hit(tmp_path: Path) -> None:
     """解析端：身份命中 ⇒ 写 `job_dir/init_weights.json`、零字节、`src=course_cache`。"""
-    from remote.download import _resolve_weights
+    from remote.download import resolve_init_weights
 
     blob_root, cache_root = _tree(tmp_path)
     _record(blob_root, cache_root, weights=b"w" * 8, opt=b"o" * 8)
     cc.confirm(cache_root, COURSE_FP, JOB_ID)
     job_dir = tmp_path / "job"
     job_dir.mkdir()
-    path, src, nbytes = _resolve_weights(
+    path, src, nbytes = resolve_init_weights(
         WeightsAsk(
             job_dir=job_dir,
             init_weights_fp="0" * 64,
@@ -372,15 +372,15 @@ def test_resolve_weights_prefers_identity_hit(tmp_path: Path) -> None:
     assert path is not None and path.read_bytes() == b"w" * 8
 
 
-def test_resolve_weights_falls_back_when_identity_misses(tmp_path: Path) -> None:
+def test_resolve_init_weights_falls_back_when_identity_misses(tmp_path: Path) -> None:
     """身份不成立（这里没有 latest）⇒ 逐字节旧行为（不碰 payload 那份）。"""
-    from remote.download import _resolve_weights
+    from remote.download import resolve_init_weights
 
     blob_root, _cache_root = _tree(tmp_path)
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     (job_dir / "init_weights.json").write_bytes(b"payload-bytes")
-    path, src, nbytes = _resolve_weights(
+    path, src, nbytes = resolve_init_weights(
         WeightsAsk(
             job_dir=job_dir,
             init_weights_fp="",  # 非内容 sha ⇒ 走 payload 分支（旧口径）

@@ -1,11 +1,11 @@
-"""hub/queue_store_face.py — job 作用域**门面**：18 个与 `_JobStore` 同名同签名的方法。
+"""hub/queue_store_face.py — job 作用域**门面**：18 个与 `JobStore` 同名同签名的方法。
 
-`_HubQueue` 的七个域混入之一（S4 第十五刀），也是唯一**没有状态、没有兄弟引用**的一簇：
+`HubQueue` 的七个域混入之一（S4 第十五刀），也是唯一**没有状态、没有兄弟引用**的一簇：
 它只做「先解析归属，再转发」。
 
 ## 为什么这层存在（不是重复代码）
 
-`_HubQueue` 的类 docstring 写着「对外的 job 作用域方法与 `_JobStore` **同名同签名**（内部先
+`HubQueue` 的类 docstring 写着「对外的 job 作用域方法与 `JobStore` **同名同签名**（内部先
 解析归属），所以 handler 侧只需把 `self.hub.` 换成 `self.hub.`，单课程行为逐字节等价」。
 这是**有意的门面**：路由混入（`hub/schedule.py` / `hub/result.py` / `hub/blob.py` /
 `hub/offline.py` / `hub/admin.py`）与 `remote/push_dispatch.py` 都只认 `self.hub.X`，
@@ -16,7 +16,7 @@
 侦察（第十五刀）逐条量过 28 个同名方法，结论是**不能收**：
 
 * **缺归属时的默认值逐方法不同**（`False` / `None` / `{}` / `[]` / `0` / 不返回）；
-* 名字表 + `getattr(st, "start_job")` 会把 `_JobStore` 是否真有这个方法从 **mypy 的检查范围**
+* 名字表 + `getattr(st, "start_job")` 会把 `JobStore` 是否真有这个方法从 **mypy 的检查范围**
   里拿掉——本仓 mypy 是绿的门禁项，拿它换 12 行样板不划算；
 * 守卫 `tests/hub/test_hub_queue_split.py` 反而能做一件更强的事：把 docstring 承诺的
   「**同名同签名**」变成**可执行断言**（逐参数名 + 默认值 + 注解对账）。写得越显式，这条
@@ -28,13 +28,13 @@
 
 `result_token_ok` 的注释「找不到归属 = 这个 job 不归本 hub 管 ⇒ **拒收**」是刻意保留的：
 放行会写出一个无归属的 result。`claim` 保持**多行显式转发**（6 个形参全用关键字传，与
-`_JobStore.claim` 的参数名一一对应）。
+`JobStore.claim` 的参数名一一对应）。
 
 ## 依赖方向
 
 `queue_store_face → {hub.store, hub.queue_peer}`（向下）—— 它**不** import 任何
 兄弟混入：所有转发都是 `self._store_of(...)`（那个方法住 `queue_scope`，经 `self` 解析）。
-`_store_of` 的声明在本簇自己那段（它要 `_JobStore`，而共同声明面 `QueuePeer` **不能**引用它
+`_store_of` 的声明在本簇自己那段（它要 `JobStore`，而共同声明面 `QueuePeer` **不能**引用它
 —— 理由见 `queue_peer.py` 头部）；`claim` 的 `CLAIM_TTL_SEC` 缺省值随它一起在
 `queue_claims`，不在本簇。
 """
@@ -44,7 +44,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from hub.queue_peer import QueuePeer
-from hub.store import _JobStore
+from hub.store import JobStore
 
 
 class QueueStoreFaceMixin(QueuePeer):
@@ -53,7 +53,7 @@ class QueueStoreFaceMixin(QueuePeer):
     # ---- 由组合类 `__init__` / 兄弟簇提供（混入只见 `self`；声明一律是裸注解）----
 
     # 本簇要调、而不在共同声明面 `QueuePeer` 里的那一个（理由见 `queue_peer.py` 头部）
-    _store_of: Callable[[str], _JobStore | None]
+    _store_of: Callable[[str], JobStore | None]
 
     def start_job(self, job_id: str, worker_id: str = "") -> bool:
         st = self._store_of(job_id)

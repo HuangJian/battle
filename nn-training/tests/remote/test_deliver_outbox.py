@@ -43,7 +43,7 @@ from remote.deliver_outbox import (
 )
 from remote.deliver_spec import OfflineDelivererSpec
 from remote.offline_deliver import OfflineDeliverer
-from tests.remote.test_offline_deliver import RUN, _make_artifacts
+from tests.helpers.offline_fixtures import RUN, make_artifacts
 
 #: 两边共用的时钟（`ts` 是体里唯一随时间变的字段；不给同一个值就没法比字节）。
 NOW = 1_234_567.5
@@ -100,7 +100,7 @@ def _http_leg(root: Path, rec: _Recorder, **kw: object) -> OfflineDeliverer:
 
 
 def _add_matching_row(root: Path, it: int) -> None:
-    """追加一条**指纹对得上本轮权重**的账本行（`row_for` 的判据；`_make_artifacts` 的行没有 fp）。
+    """追加一条**指纹对得上本轮权重**的账本行（`row_for` 的判据；`make_artifacts` 的行没有 fp）。
 
     为什么要它：统计体的内容就是这个 row，而 `row_for` 宁可返回 None 也不发一条指错轮次的行
     ——不补这一行就测不到「outbox 带统计」这件事本身。
@@ -121,7 +121,7 @@ def _add_eval(root: Path, it: int) -> None:
 
 def test_round_body_is_byte_identical_with_the_http_leg(tmp_path: Path) -> None:
     """`rounds/it0001.json` == `POST /offline/artifact` 的体（**逐字节**，不是逐字段）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
 
@@ -139,7 +139,7 @@ def test_round_body_is_byte_identical_with_the_http_leg(tmp_path: Path) -> None:
 
 def test_result_body_is_byte_identical_with_the_http_leg(tmp_path: Path) -> None:
     """`final.json` == `POST /offline/result` 的体（含 `delivered` 这个会变的计数）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
     ob.submit_final(
@@ -162,7 +162,7 @@ def test_result_body_is_byte_identical_with_the_http_leg(tmp_path: Path) -> None
 
 def test_state_records_rev_sha_and_the_metrics_file(tmp_path: Path) -> None:
     """落盘后 `state.json` 能自证（rev/sha/bytes），且统计体已经可以单独取走。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     _add_matching_row(root, 1)
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
@@ -184,7 +184,7 @@ def test_state_records_rev_sha_and_the_metrics_file(tmp_path: Path) -> None:
 
 def test_ack_with_the_seen_rev_removes_body_and_metrics(tmp_path: Path) -> None:
     """hub 看到的就是当前版本 ⇒ 删体 + 删统计，条目留 `acked_rev`（判据在 hub 侧）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1, 2))
+    root = make_artifacts(tmp_path / "art", iters=(1, 2))
     _add_matching_row(root, 1)
     _add_matching_row(root, 2)
     out = tmp_path / "outbox"
@@ -205,7 +205,7 @@ def test_a_late_eval_row_bumps_rev_and_a_stale_ack_must_not_delete_it(tmp_path: 
 
     旧实现（无条件删 `it <= upto_it`）会把刚建好的那一格吃掉 —— 读数永久丢。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
@@ -232,7 +232,7 @@ def test_a_late_eval_row_bumps_rev_and_a_stale_ack_must_not_delete_it(tmp_path: 
 
 def test_ack_of_an_unseen_round_keeps_the_body(tmp_path: Path) -> None:
     """`revs` 里根本没有这一轮（hub 拉漏了）⇒ 也不许删（删了就等于替 hub 假装收到）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
@@ -243,7 +243,7 @@ def test_ack_of_an_unseen_round_keeps_the_body(tmp_path: Path) -> None:
 
 def test_final_is_deleted_only_when_result_is_acknowledged(tmp_path: Path) -> None:
     """`result=true` 才删 `final.json`（段末摘要是「这条腿到哪了」的唯一答案）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
@@ -267,7 +267,7 @@ def test_result_ack_without_a_final_is_a_terminal_marker_that_survives_a_restart
     永远不接下一单）。所以记号必须落在**盘上**，且经得起另一个写者的整份覆盖：
     `_save_state` 的合并（`_merge_disk_acks`）要保住它，新实例也要从盘上读出来。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root)
     assert ob.sync() == 1
@@ -291,7 +291,7 @@ def test_a_stale_save_cannot_resurrect_what_the_face_process_acked(tmp_path: Pat
     `_save_state()`（任何一个 submit 都会走到）随后整份覆盖 —— 不合并就会把 `file`/`final_ready`
     写回去，hub 再拉永远 404，pump 永不收尾。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     _add_matching_row(root, 1)
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root)
@@ -327,7 +327,7 @@ def test_a_stale_save_cannot_resurrect_what_the_face_process_acked(tmp_path: Pat
 
 def test_oversize_round_is_recorded_without_a_body_but_keeps_metrics(tmp_path: Path) -> None:
     """超 `OFFLINE_ARTIFACT_BODY_MAX` 的轮：不落 body、**照样记统计**（y31-null 的教训）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     _add_matching_row(root, 1)
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root, cap_bytes=64)
@@ -342,7 +342,7 @@ def test_oversize_round_is_recorded_without_a_body_but_keeps_metrics(tmp_path: P
 
 def test_start_checkpoint_without_a_ledger_row_is_never_materialized(tmp_path: Path) -> None:
     """起点（有权重、无账本行）不是训练轮 ⇒ 不进 outbox（2026-10-11 事故的形状）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     start = root / "it-002"
     start.mkdir()
     (start / "weights.json").write_bytes(b'{"anchor":true}')
@@ -355,7 +355,7 @@ def test_start_checkpoint_without_a_ledger_row_is_never_materialized(tmp_path: P
 
 def test_floor_it_skips_rounds_the_hub_already_has_and_it_sticks(tmp_path: Path) -> None:
     """`floor_it` = hub 的 cursor（派发时给）：≤ 它的轮不再重发，且**重启后仍然是它**。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1, 2))
+    root = make_artifacts(tmp_path / "art", iters=(1, 2))
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root, floor_it=1)
     assert ob.pending() == [2]
@@ -370,7 +370,7 @@ def test_floor_it_skips_rounds_the_hub_already_has_and_it_sticks(tmp_path: Path)
 
 def test_reload_picks_up_the_child_writes(tmp_path: Path) -> None:
     """父侧镜像靠 `reload()` 追上子进程（否则 `status()` 永远读**构造那一刻**的快照）。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     reader = _outbox(tmp_path, root)  # 先建镜像（此时 state.json 还不存在）
     assert reader.pending() == [1]
 
@@ -388,7 +388,7 @@ def test_reload_picks_up_the_child_writes(tmp_path: Path) -> None:
 
 def test_background_mode_writes_the_same_files_without_blocking(tmp_path: Path) -> None:
     """线程模式（进程内降级的那个形态）必须**真的产出** body —— 否则就是「降级成功、outbox 空」。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     ob = _outbox(tmp_path, root, background=True)
     ob.start()
@@ -418,7 +418,7 @@ def test_close_reports_unsent_work_loudly(
 
     正常收线会先 flush 一拍（那时就没有欠账了）——这里把物化打桩成失败，模拟「盘/IO 不听话」。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     logs: list[str] = []
     ob = LocalOutboxDeliverer(
         OutboxSpec(outbox_dir=tmp_path / "outbox",

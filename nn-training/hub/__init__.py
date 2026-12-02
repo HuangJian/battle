@@ -7,8 +7,8 @@ hub/server.py            入口与门面（L7）：`python -m hub.server` + 逐�
 hub/http_face.py         HTTP 面（L5）：来源判定 + HubHandler（五组路由混入的组装 + 通用助手）
 hub/boot.py              引导链（L6）：as_hub / make_server / main（argparse + 单实例锁 + 端口守卫）
 hub/{admin,schedule,result,blob,offline}.py   五组路由混入
-hub/{store,store_*}.py   _JobStore 组合类 + 六个域混入
-hub/{queue,queue_*}.py   _HubQueue 组合类 + 七个域混入 + 声明面（QueuePeer）
+hub/{store,store_*}.py   JobStore 组合类 + 六个域混入
+hub/{queue,queue_*}.py   HubQueue 组合类 + 七个域混入 + 声明面（QueuePeer）
 hub/auth.py              _AuthGuard + is_loopback
 hub/task_pack.py         任务包新鲜度门 / 缺包自愈门（纯判据叶子）
 hub/{smoke_loopback,tunnel_ab_probe,backfill_offline}.py  站在门面上的运维/验收工具
@@ -20,7 +20,7 @@ hub/{smoke_loopback,tunnel_ab_probe,backfill_offline}.py  站在门面上的运�
 ## 三个「站在门面上的工具」为什么住在本包（而不是 `remote/`）
 
 它们都是「起一个**真** hub 服务」的运维工具：`smoke_loopback`（回环冒烟）· `tunnel_ab_probe`
-（隧道 A/B 探针）· `backfill_offline`（补做已落地回传轮）。三者都 `from hub.server import _JobStore,
+（隧道 A/B 探针）· `backfill_offline`（补做已落地回传轮）。三者都 `from hub.server import JobStore,
 make_server`，若留在 `remote/` 就成了一条 `remote → hub` 的**向上边**（远程层不该依赖服务端）。
 账本 `tests/helpers/remote_dag.py` 把它们登记在 L8（比 L7 的入口再高一格），方向因此严格向下。
 

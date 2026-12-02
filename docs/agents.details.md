@@ -47,7 +47,7 @@ This is why the file was slimmed to **≤ ~9.0k chars** (2026-09-23: 35.4k → 9
     that kind of commit, so a suite-only gate would be blind precisely where it matters.
   - **Attribution follows the hook's usual rule**: the check measures the *working tree*; if it fails and
     `AGENTS.md` is in the staged list the commit is blocked, if it fails only in someone else's unstaged
-    edits it warns and lets the commit through (same semantics as the mypy/typecheck blocks).
+    edits it warns and lets the commit through (same semantics as the ty/typecheck blocks).
   - **Never raise `HARD_LIMIT`** to fit a new rule in — the cut is decided by the harness, not by us;
     relocate text instead (`tests/agents-budget.test.ts` pins the metric, the wiring and the behavior).
 - **Where text goes**: instruction → `AGENTS.md`; why / incident history / recipes / enumerations →
@@ -260,7 +260,7 @@ tools/
                            #   decision-probe, ab-*, base-loss-* (§119/§120); archive/ = quarantined one-offs
   eval/  perf/  level/  replay/  optimize/
   githook/                 # git hooks + quality gates: pre-commit, nn-python-gate.sh
-                           #   (ruff+mypy+pytest, §16 note on the sandbox delete guard),
+                           #   (ruff+ty+pytest, §16 note on the sandbox delete guard),
                            #   run-logged.sh (16.7 capture-once logs), nn-clean-tmp.py
 ```
 

@@ -40,6 +40,7 @@ from common.adam_sq import sanitize_adam_sq_np
 from common.errors import ProtocolError
 from common.torch_pickle import dump_torch_pickle, load_torch_pickle
 from worker.ppo.ckpt_convert import (
+    AdamHyper,
     ParamRef,
     drop_vacuous_nodes,
     paddle_state_to_torch,
@@ -130,8 +131,7 @@ def torch_opt_state(
         named,
         steps=int(steps_done),
         lr=float(opt.get_lr()),
-        betas=_betas_of(opt),
-        eps=float(opt._epsilon),
+        hyper=AdamHyper(betas=_betas_of(opt), eps=float(opt._epsilon)),
         node_steps=node_steps,
     )
     if not state["state"] and int(steps_done) > 0:

@@ -159,7 +159,7 @@ class _VolServer(ThreadingHTTPServer):
         #: 首次派发即挂起的对（in-flight race 的必要条件：pending 清空后仍有在飞局）。
         self.slow_once: set[tuple[int, int]] = set()
         self.slow_sec: float = 0.0
-        self._slow_done: set[tuple[int, int]] = set()
+        self.slow_done: set[tuple[int, int]] = set()
         self.dispatched: list[tuple[int, int]] = []  # 真派发顺序（含重复副本）
         self.fetch_n: dict[tuple[int, int], int] = {}
         self.lock = threading.Lock()
@@ -259,9 +259,9 @@ class _VolAgent(BaseHTTPRequestHandler):
             copy_idx = self._srv.note(pair)
             # 首份慢局：制造 in-flight 尾局，pending 清空后空槽 race
             with self._srv.lock:
-                slow_hit = pair in self._srv.slow_once and pair not in self._srv._slow_done
+                slow_hit = pair in self._srv.slow_once and pair not in self._srv.slow_done
                 if slow_hit:
-                    self._srv._slow_done.add(pair)
+                    self._srv.slow_done.add(pair)
             if slow_hit and self._srv.slow_sec > 0:
                 # sleep-ok: 夹具模拟的工作量：慢节点一口 slow_sec 秒
                 time.sleep(self._srv.slow_sec)
@@ -291,79 +291,31 @@ class _Loop:
     """真 TrainingLoop 方法 + 最小 self（采集侧零桩：真调度器、真账本、真补波）。"""
 
 
+    # ---- 宿主面（`VolumeHost` 的公开名：桩照生产的形状提供，存储也用公开名）----
     #: 宿主持有的两个采集结果槽（P0-1 第五刀前置步：写面只剩 `land_collect`）。
-    _report: dict
-    _stream_meta: dict | None
+    report: dict
+    stream_meta: dict | None
+    rotate_seed: int
+    traj_dir: Path
+    traj_root: Path
+    jsonl_path: Path
+    course_fp: str | None
+    corpus_fp: str
+    state_init: bool
+    extra_wver: str | None
+    payload_parts: Any
+    model: Any
+    opt: Any
+    device: Any
+    ref_model: Any
+    start_it: int
+    journal: Any
 
     def land_collect(self, report: dict, stream_meta: dict | None = None) -> None:
         """宿主落位：本桩只持有这两个槽，照生产的写法落位。"""
-        self._report = report
+        self.report = report
         if stream_meta is not None:
-            self._stream_meta = stream_meta
-    # ---- 宿主读面（P0-1 第五刀：协作对象只认公开名）----
-    @property
-    def report(self) -> dict:
-        return self._report
-
-    @property
-    def stream_meta(self) -> dict | None:
-        return self._stream_meta
-
-    @property
-    def rotate_seed(self) -> int:
-        return int(self._rotate_seed)
-
-    @property
-    def traj_dir(self) -> Path:
-        return self._traj_dir
-
-    @property
-    def traj_root(self) -> Path:
-        return self._traj_root
-
-    @property
-    def jsonl_path(self) -> Path:
-        return self._jsonl_path
-
-    @property
-    def course_fp(self) -> str | None:
-        return self._course_fp
-
-    @property
-    def corpus_fp(self) -> str:
-        return self._corpus_fp
-
-    @property
-    def state_init(self) -> bool:
-        return bool(self._state_init)
-
-    @property
-    def extra_wver(self) -> str | None:
-        return self._extra_wver
-
-    @property
-    def payload_parts(self) -> Any:
-        return self._payload_parts
-
-    @property
-    def model(self) -> Any:
-        return self._model
-
-    @property
-    def opt(self) -> Any:
-        return self._opt
-
-    @property
-    def device(self) -> Any:
-        return self._device
-
-    @property
-    def ref_model(self) -> Any:
-        return self._ref_model
-
-    @property
-    def start_it(self) -> int:
-        return int(self._start_it)
+            self.stream_meta = stream_meta
 
     def commit_journal(self) -> Any:
         return self._commit_journal()
@@ -410,7 +362,7 @@ class _Loop:
     def _volume_collect_continuous(self, it: int, dist_cfg: dict | None) -> None:
         TrainingLoop._volume_collect_continuous(cast(Any, self), it, dist_cfg)
 
-    #: 零落盘（2026-10-28）：真 `_dispatch_volume_wave` 的段账在本桩上（`_payload_parts`），
+    #: 零落盘（2026-10-28）：真 `_dispatch_volume_wave` 的段账在本桩上（`payload_parts`），
     #: 补波账要读它（回传 shard 不在盘上）。
     def _round_mem_shards(self, it: int) -> dict[str, dict] | None:
         return TrainingLoop._round_mem_shards(cast(Any, self), it)
@@ -466,20 +418,20 @@ class _Loop:
         )
         self.it = it
         self.bun = _BUN or "bun-stub"
-        self._rotate_seed = rotate_seed
-        self._traj_root = traj
-        self._jsonl_path = traj / "training_log.jsonl"
+        self.rotate_seed = rotate_seed
+        self.traj_root = traj
+        self.jsonl_path = traj / "training_log.jsonl"
         # est 的唯一来源（2026-10-12）：`worker.resume.trailing_samples_per_game` 读 jsonl 的
         # iteration 行（samples/games）。这里直接造一行，使 trailing == 用例要的 est。
         traj.mkdir(parents=True, exist_ok=True)
-        self._jsonl_path.write_text(
+        self.jsonl_path.write_text(
             json.dumps({"event": "iteration", "samples": int(est), "outcomes": {"timeout": 1}})
             + "\n",
             encoding="utf-8",
         )
-        self._traj_dir = traj / f"it{it}"
-        self._traj_dir.mkdir(parents=True, exist_ok=True)
-        self._report = {
+        self.traj_dir = traj / f"it{it}"
+        self.traj_dir.mkdir(parents=True, exist_ok=True)
+        self.report = {
             "games": 0,
             "winRate": 0.0,
             "outcomes": {},
@@ -488,28 +440,24 @@ class _Loop:
             "scoreList": [],
             "dimLists": {},
         }
-        self._stream_meta = None
-        self._course_fp: str | None = None
+        self.stream_meta = None
+        self.course_fp: str | None = None
         # D14 语义身份（§2/A）：与 `_course_fp` 成对（生产端在 `_setup` 里一起设）
-        self._corpus_fp: str = ""
+        self.corpus_fp: str = ""
         # 起始分布护栏（P3.5）：同一处建立（本桩无课程 ⇒ 恒 False）
-        self._state_init = False
-        self._extra_wver: str | None = None
+        self.state_init = False
+        self.extra_wver: str | None = None
         # 真补波循环需要的、串行 dist 路径用不到但 dispatch_rollout_phase 会转发的东西
-        self._model = None
-        self._opt = None
-        self._device = None
-        self._ref_model = None
+        self.model = None
+        self.opt = None
+        self.device = None
+        self.ref_model = None
         self.ppo_backend = None
         self.update_kwargs = None
-        self._start_it = 0
-        self._journal: Any = None
-        self._collect_child = None
-        self._spawned_early = False
-        self._eval_thread = None
-        self._eval_gate = None
+        self.start_it = 0
+        self.journal: Any = None
         # 零落盘（plan/payload-zero-disk）：真 `_dispatch_volume_wave` 会 begin/填这份段账。
-        self._payload_parts = ShardSegments()
+        self.payload_parts = ShardSegments()
         # 每波真派发的 pairs（真调用边界，供重启一致性断言）
         self.waves: list[list[tuple[int, int]]] = []
         self.wave0: list[tuple[int, int]] = []
@@ -519,12 +467,12 @@ class _Loop:
         self.volume.dispatch_volume_wave = self._record_and_dispatch  # type: ignore[method-assign]
 
     def _commit_journal(self) -> Any:
-        if self._journal is None:
+        if self.journal is None:
             from worker.commit_journal import CommitJournal
 
             # 与生产同路径（loop_steps._commit_journal = <traj_dir>/commit_journal.jsonl）
-            self._journal = CommitJournal(self._traj_dir / "commit_journal.jsonl")
-        return self._journal
+            self.journal = CommitJournal(self.traj_dir / "commit_journal.jsonl")
+        return self.journal
 
     def _volume_journal_replay(self, it: int) -> Any:
         return TrainingLoop._volume_journal_replay(cast(Any, self), it)
@@ -536,13 +484,13 @@ class _Loop:
     def run_iteration(self, cfg: dict) -> None:
         pairs = self._iteration_pairs(self.it)
         self.wave0 = list(pairs)
-        self.volume._volume_waves = 1
-        self._report = self._dispatch_volume_wave(self.it, pairs, cfg)
+        self.volume.note_batch_done()
+        self.report = self._dispatch_volume_wave(self.it, pairs, cfg)
         self._volume_topup(self.it, cfg)
 
     @property
     def journal_path(self) -> Path:
-        return self._traj_dir / "commit_journal.jsonl"
+        return self.traj_dir / "commit_journal.jsonl"
 
     def crash_mid_wave(self, wave_idx: int) -> None:
         """模拟「采集到第 wave_idx 波中间就进程消失」：
@@ -550,7 +498,7 @@ class _Loop:
         ① 该波已落盘的 shard 全删（未结算）；② WAL 里该波的 finish 抹掉（只剩 start）
         ——真崩溃留下的就是这两样。"""
         for stage, seed in self.waves[wave_idx]:
-            d = self._traj_dir / f"rl_s{stage}_seed{seed}"
+            d = self.traj_dir / f"rl_s{stage}_seed{seed}"
             if d.exists():
                 shutil.rmtree(d)
         key = f'"round": "{self.it}:w{wave_idx}", "ts"'
@@ -673,7 +621,7 @@ def test_quota_converges_within_one_wave(tmp: Path, monkeypatch: pytest.MonkeyPa
         loop.run_iteration(cfg)
 
         # 每个关的达标线 = ceil(200/2) = 100
-        settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+        settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         assert set(settled) == {0, 1}
         for stage in (0, 1):
             games, transitions = settled[stage]
@@ -689,8 +637,8 @@ def test_quota_converges_within_one_wave(tmp: Path, monkeypatch: pytest.MonkeyPa
         # WAL：每波补波决策都闭环（无 pending）
         assert loop._commit_journal().pending() == []
         # 报告覆盖全部补波（不是只有初波）
-        assert loop._report["games"] == sum(g for g, _t in settled.values())
-        assert loop._report["totalSamples"] == loop.volume.volume_view().collected
+        assert loop.report["games"] == sum(g for g, _t in settled.values())
+        assert loop.report["totalSamples"] == loop.volume.volume_view().collected
     finally:
         srv.shutdown()
 
@@ -750,11 +698,11 @@ def test_cross_restart_same_pairs_no_reroll(tmp: Path, monkeypatch: pytest.Monke
         # ④ 零落盘：崩溃前那几波的字节只在内存里 ⇒ 重启后不可恢复。重放波进账，
         #    缺口由补波填（受 wave_cap 约束）⇒ 本轮语料少于首跑，`missing` 响亮。
         settled = _settled(
-            resumed._traj_dir, Path(resumed.args.out), resumed._payload_parts.manifests()
+            resumed.traj_dir, Path(resumed.args.out), resumed.payload_parts.manifests()
         )
         assert settled, "重放的那一波必须落在内存账上（否则补波会重复派同一批局）"
         before = _settled(
-            first._traj_dir, Path(first.args.out), first._payload_parts.manifests()
+            first.traj_dir, Path(first.args.out), first.payload_parts.manifests()
         )
         # 崩溃前已回传的波随进程消失（零落盘）⇒ 重启后的语料**严格少于**崩溃前那份。
         assert sum(t for _g, t in settled.values()) < sum(t for _g, t in before.values()), (
@@ -778,7 +726,7 @@ def test_dropped_games_trigger_topup(tmp: Path, monkeypatch: pytest.MonkeyPatch)
         srv.zero_first = {0: 2}
         loop.run_iteration(cfg)
 
-        settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+        settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         assert settled[0][1] >= 100, f"掉局关未补到达标线: {settled[0]}"
         assert settled[0][0] == 8 + 2, f"掉局应占局数并额外补 2 局: {settled[0]}"
         assert loop.volume.volume_view().waves == 2, "应只补一波"
@@ -818,7 +766,7 @@ def test_short_stage_does_not_starve_long_stage(
         assert len(games0) > 10, "短局关应当被补波"
         assert loop.volume.volume_view().waves == 3, "补到 max_waves 上限即停"
 
-        settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+        settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         assert settled[1][1] >= 100  # 长局关达标
         assert settled[0][1] < 100  # 短局关仍未达标 ⇒ 停因是波次上限
         assert loop.volume.volume_view().capped is False  # 不是硬顶（是波次上限）
@@ -868,7 +816,7 @@ def test_racing_duplicates_do_not_distort_the_ledger(
 
         # 竞速真的发生了（否则本用例什么也没验到）
         assert srv.dup_copies() > 0, "in-flight race 未触发——需要 slow_once 尾局被空槽复制"
-        settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+        settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         unique = {(s, sd) for s, sd in srv.dispatched}
         # 不重复计数：每关落盘局数 == 该关去重派发对局数（副本没被多算一局）
         for stage in (0, 1):
@@ -908,7 +856,7 @@ def test_racing_double_settle_never_inflates_and_quota_stays_sound(
         # 比较的是两个时刻，先等异步退休落定再比）。
         deadline = time.time() + 5.0
         while True:
-            settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+            settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
             unique = set(srv.dispatched)
             if all(
                 settled.get(st, (0, 0))[0] <= len([p for p in unique if p[0] == st])
@@ -961,24 +909,24 @@ def test_dup_settle_shard_loss_is_compensated(tmp: Path, monkeypatch: pytest.Mon
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
         pairs = loop._iteration_pairs(1)
-        loop._report = loop._dispatch_volume_wave(1, pairs, cfg)
+        loop.report = loop._dispatch_volume_wave(1, pairs, cfg)
         unique = set(srv.dispatched)
         assert len(unique) == 16, f"初波应为 8 局/关: {sorted(unique)}"
         # est 估准 ⇒ 8 局/关 = 112t 本来一次到位
-        assert _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests()) == {0: (8, 112), 1: (8, 112)}
+        assert _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests()) == {0: (8, 112), 1: (8, 112)}
 
         # 每关丢 2 局。零落盘（2026-10-28）：dup-settle 在盘时代的动作是 rmtree 那份共享目录；
         # 现在字节只在内存段账里 ⇒ 等价动作 = 从段账摘掉那两名（显式模拟「本波少了这 2 局」）。
         for stage in (0, 1):
             for s, seed in [p for p in sorted(unique) if p[0] == stage][:2]:
                 name = f"rl_s{s}_seed{seed}"
-                assert loop._payload_parts._parts.pop(name, None) is not None, name
-                loop._payload_parts._manifests.pop(name, None)
-        after_loss = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+                assert loop.payload_parts._parts.pop(name, None) is not None, name
+                loop.payload_parts._manifests.pop(name, None)
+        after_loss = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         assert after_loss == {0: (6, 84), 1: (6, 84)}, after_loss
 
         loop._volume_topup(1, cfg)
-        settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+        settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         # 缺口 16t/关 ⇒ 补 ceil(16/14)=2 局/关 ⇒ 6+2=8 局；丢掉的局一局不欠
         assert settled == {0: (8, 112), 1: (8, 112)}, settled
         assert loop.volume.volume_view().waves == 2
@@ -1014,7 +962,7 @@ def test_racing_with_tight_budget_stops_loud_not_silent(
         srv.dup_hang = 0.35  # 副本后到、静默丢弃 ⇒ 账本与派发对一一对应
         loop.run_iteration(cfg)
 
-        settled = _settled(loop._traj_dir, Path(loop.args.out), loop._payload_parts.manifests())
+        settled = _settled(loop.traj_dir, Path(loop.args.out), loop.payload_parts.manifests())
         assert loop.volume.volume_view().waves == 3, "补到波次上限即停，不无限补"
         # 不重复计数（竞速副本不得被当成额外一局）
         for stage, (games, transitions) in settled.items():

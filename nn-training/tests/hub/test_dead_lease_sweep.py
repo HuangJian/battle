@@ -4,7 +4,7 @@
 三份残留让这份 job 的优先级永远停在最低档；过期租约又只在「有人 claim 它」时才回收 ⇒
 9h19m 零认领。本文件钉住清扫，不重证事故时间线。
 
-时间一律假时钟（`_JobStore(now_fn=...)` + `_HubQueue(now_fn=...)`），禁睡真秒。
+时间一律假时钟（`JobStore(now_fn=...)` + `HubQueue(now_fn=...)`），禁睡真秒。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import CLAIM_TTL_SEC, PRIORITY_HIGHEST, PRIORITY_LOW
-from hub.server import _HubQueue, _JobStore
+from hub.server import HubQueue, JobStore
 from hub.store_leases import BC_PROGRESS_STALE_SEC, LEASE_ORPHAN, LeaseSpec
 
 COURSE = "c5-gae"
@@ -59,14 +59,14 @@ def _manifest(jid: str, *, kind: str = "ppo") -> dict:
     }
 
 
-def _hub(tmp_path: Path, clock: _Clock, *, kind: str = "ppo") -> _HubQueue:
-    store = _JobStore(
+def _hub(tmp_path: Path, clock: _Clock, *, kind: str = "ppo") -> HubQueue:
+    store = JobStore(
         tmp_path / COURSE / "remote-jobs",
         tmp_path / COURSE / "training_log.jsonl",
         now_fn=clock,
     )
     store.publish(JID, _manifest(JID, kind=kind), b"payload-bytes")
-    return _HubQueue({COURSE: store}, order=[COURSE], now_fn=clock)
+    return HubQueue({COURSE: store}, order=[COURSE], now_fn=clock)
 
 
 # ────────────────────────── 主用例：复现 z11-bc ──────────────────────────

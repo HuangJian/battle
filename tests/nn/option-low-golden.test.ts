@@ -11,7 +11,7 @@ import { OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM } from '../../src/nn/opti
 /**
  * P′-4c P1：option-low 低层头的 TS/Py 前向一致性（golden 对拍）。
  *
- * golden 由 `nn-training/worker/models/option_low_net.py --golden` 生成
+ * golden 由 `nn-training/worker/scripts/option_low_cli.py --golden` 生成
  * （h=16/d=2、policyExtra+v6、固定 seed；`low_head` 在 golden 里被确定性
  * 随机化——行为门的零初始化若原样导出，24 个 logits 恒 0，等于整条
  * [pf | context] 路径无断言）。
@@ -53,9 +53,7 @@ function maxAbsDiff(a: number[], b: Float32Array): number {
 }
 
 describe('OptionLowNet TS/Py forward consistency (P′-4c P1)', () => {
-  const model = buildOptionLowModelFromText(
-    JSON.stringify({ arch: ARCH, params: GOLDEN.params }),
-  )
+  const model = buildOptionLowModelFromText(JSON.stringify({ arch: ARCH, params: GOLDEN.params }))
   const obs = new Uint8Array(GOLDEN.obs)
   const scalars = new Float32Array(GOLDEN.scalars)
   const extra = new Float32Array(GOLDEN.extra)

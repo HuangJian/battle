@@ -10,7 +10,7 @@ bun 被拒的 `kind=run` job，在课程切成在线之后被另一块盘领走�
   ① **映射**（纯函数）：`KIND_ROLES` 覆盖 `MANIFEST_KINDS` 全集、`role_of` 的三段兜底、
      角色头解析（缺头 = online，旧 worker 行为逐字不变）。
   ② **发布**：`publish_job` 把归属**落成字段**（与 `kind` 同一份快照），显式覆盖是逃生口。
-  ③ **认领**：闸住在 `_JobStore._claim_locked`（租约写入的唯一临界区）⇒ 三条认领面天然
+  ③ **认领**：闸住在 `JobStore._claim_locked`（租约写入的唯一临界区）⇒ 三条认领面天然
      同源；另有一条**枚举式**源码断言把「第 5 条绕过闸的路径」钉死。
   ④ **推腿**：push 登记表里没有角色字段 ⇒ push worker 一律当在线盘，`role=offline` 的活
      一律不推（`push_dispatch._dispatch`）。
@@ -196,12 +196,12 @@ def test_publish_role_override_is_honored(tmp_path: Path) -> None:
 
 
 def test_role_gate_lives_in_the_lease_critical_section() -> None:
-    """闸必须住在 `_JobStore._claim_locked`（租约写入的唯一临界区）。
+    """闸必须住在 `JobStore._claim_locked`（租约写入的唯一临界区）。
 
     push 腿（`push_dispatch` → `Hub.claim`）**不经过** `claim_job`——闸若写在各个调用点，
     必然漏掉 push 这一条（这就是本设计把闸下沉的理由）。
     """
-    # ★ 位置（2026-09-25 并入 `origin/goal-nn`）：`_JobStore` 随 S4 第十四/十五刀拆进
+    # ★ 位置（2026-09-25 并入 `origin/goal-nn`）：`JobStore` 随 S4 第十四/十五刀拆进
     # `hub/store*.py` —— `_claim_locked` 与 `role_blocked` 现在住 `store_leases.py`。
     # 断言本身钉的是**形状**（闸在临界区里、两道闸共用一份判据），不是文件名。
     src = (ROOT / "hub" / "store_leases.py").read_text(encoding="utf-8")
@@ -279,14 +279,14 @@ def test_job_role_cache_is_invalidated_by_republish(tmp_path: Path) -> None:
     assert store.job_role(JID) == ROLE_ONLINE, "缓存吐了谎"
 
 
-#: 生产代码里所有「进 `_JobStore` 领活」的调用点（枚举式：出现第 5 条路径就红）。
+#: 生产代码里所有「进 `JobStore` 领活」的调用点（枚举式：出现第 5 条路径就红）。
 _PAID_CALL = re.compile(
     r"\b[a-zA-Z_][\w.]*\.(?P<callee>claim|claim_outcome|claim_job|claim_next)\("
 )
-#: ⚠ 文件名列的是**当前布局**（S4 第十五刀把 `_HubQueue` 拆进 `hub/queue_*.py`）：
+#: ⚠ 文件名列的是**当前布局**（S4 第十五刀把 `HubQueue` 拆进 `hub/queue_*.py`）：
 #: 名字是契约，位置不是 —— 搬家时改这张表，别改判据。
 _EXPECTED_CALL_SITES: dict[tuple[str, str], int] = {
-    # B7-P2：`_JobStore` 的两个**转发壳**（实现与状态住 `LeaseBook`）。它们不是第 5 条
+    # B7-P2：`JobStore` 的两个**转发壳**（实现与状态住 `LeaseBook`）。它们不是第 5 条
     # 认领路径——把 role 原样透传给协作者，所以同样受下面「每一跳都带 role=」的判据约束。
     ("hub/store.py", "claim"): 1,
     ("hub/store.py", "claim_outcome"): 1,

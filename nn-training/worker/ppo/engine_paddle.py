@@ -21,6 +21,7 @@ CE, value-anchor pull, policy/value new-column rms, Adam + global-norm clip.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any, cast
 
 import numpy as np
@@ -301,6 +302,67 @@ def _paddle_backend() -> Backend:
     )
 
 
+def _load_paddle_resume(
+    model: object,
+    opt: object,
+    ckpt_path: str | None,
+    rng: PPORng,
+    param_steps: list[int],
+    log: Callable[[str], None],
+    epochs: int,
+) -> tuple[int, int]:
+    """载入 torch 格式 checkpoint，续跑时留一行；返回 `(epochs_done, steps_done)`。"""
+    start_epoch, steps_done = load_ckpt(model, opt, ckpt_path, rng, param_steps_out=param_steps)
+    if start_epoch:
+        log(
+            f"[ppo-paddle] resume PPO from checkpoint: epoch {start_epoch}/{epochs} done "
+            f"(continuing remaining {epochs - start_epoch}, steps_done={steps_done})"
+        )
+    return start_epoch, steps_done
+
+
+def _paddle_plan(
+    spec: PaddleUpdateSpec, tensored: Any, n_chunks: int
+) -> tuple[StepConfig, StepState]:
+    """动作空间 / demo / ref 缓存 / 步级配置一次装配（eager 与 lazy 共用）。"""
+    lazy = spec.lazy
+    first = tensored.get(0) if lazy else (tensored[0] if tensored else None)
+    space = ActionSpace.from_batch(first) if first is not None else ActionSpace.LEGACY
+    layout = head_layout(space)
+    demo_t, demo_n, demo_on = _prepare_demo(
+        spec.demo_bank, spec.demo_bc_coef, spec.demo_per_mb, mask_dim=layout.mask_dim
+    )
+    # lazy：不预计算（那要遍历全量 chunks，破坏延迟物化），chunk 首次取用时现算。
+    ref_cache: list[tuple[object, ...] | None] = (
+        [None] * n_chunks
+        if lazy
+        else cast(
+            "list[tuple[object, ...] | None]",
+            _build_ref_cache(tensored, spec.ref_model, spec.kickstart_kl),
+        )
+    )
+    cfg = StepConfig(
+        clip=CLIP_EPS,
+        ent_coef=ENT_COEF if spec.ent_coef is None else float(spec.ent_coef),
+        vf_coef=VF_COEF,
+        kl_coef=spec.kl_coef,
+        kickstart_kl=spec.kickstart_kl,
+        value_anchor=spec.value_anchor,
+        demo_bc_coef=spec.demo_bc_coef,
+        demo_per_mb=spec.demo_per_mb,
+        max_grad_norm=MAX_GRAD_NORM,
+    )
+    st = StepState(
+        layout=layout,
+        tensored=tensored,
+        ref_cache=ref_cache,
+        demo_on=demo_on,
+        demo_n=demo_n,
+        demo_t=demo_t,
+    )
+    return cfg, st
+
+
 def ppo_update(spec: PaddleUpdateSpec):
     """Paddle PPO update. Same math as `worker.ppo.engine.ppo_update`; see module doc.
 
@@ -319,9 +381,7 @@ def ppo_update(spec: PaddleUpdateSpec):
     chunks = cast("list[dict]", spec.chunks)
     opt, epochs = spec.opt, spec.epochs
     device, ckpt_path, on_epoch_done = spec.device, spec.ckpt_path, spec.on_epoch_done
-    kl_coef, ref_model, kickstart_kl = spec.kl_coef, spec.ref_model, spec.kickstart_kl
-    ent_coef, value_anchor = spec.ent_coef, spec.value_anchor
-    demo_bank, demo_bc_coef, demo_per_mb = spec.demo_bank, spec.demo_bc_coef, spec.demo_per_mb
+    ref_model, kickstart_kl = spec.ref_model, spec.kickstart_kl
     progress, progress_head = spec.progress, spec.progress_head
     steps_out, rng, lazy, log = spec.steps_out, spec.rng, spec.lazy, spec.log
     model.train()
@@ -330,8 +390,6 @@ def ppo_update(spec: PaddleUpdateSpec):
         # 再落一次（幂等；`remote/train_core` 的 Paddle 核开跑前也 set_device）。这道落地
         # 不能省 —— 省了它就是一个**静默失效的承诺**（评审 2026-10-27 抓到的那一类）。
         paddle.set_device(str(device))
-    clip = CLIP_EPS
-    ent_c = ENT_COEF if ent_coef is None else float(ent_coef)
     stats: list[dict[str, float]] = []
     ppo_rng = rng if rng is not None else PPORng.from_seed(0)
     # 与 torch 侧同规：eager 全量上卡前查显存（探测不到就放行，绝不误拦 CPU 训练）。
@@ -341,50 +399,18 @@ def ppo_update(spec: PaddleUpdateSpec):
     tensored: Any = chunks if lazy else tensored_chunks(chunks)
     n_chunks = chunk_count(chunks)
     total_steps = n_chunks * epochs
-    # 动作空间只在数据边界嗅一次；ref 与每个 minibatch 都读这份契约。
-    _first = tensored.get(0) if lazy else (tensored[0] if tensored else None)
-    space = ActionSpace.from_batch(_first) if _first is not None else ActionSpace.LEGACY
-    layout = head_layout(space)
-    demo_t, demo_n, demo_on = _prepare_demo(
-        demo_bank, demo_bc_coef, demo_per_mb, mask_dim=layout.mask_dim
-    )
-    # lazy：不预计算（那要遍历全量 chunks，破坏延迟物化），chunk 首次取用时现算。
-    ref_cache: list[tuple[Any, ...] | None] = (
-        [None] * n_chunks if lazy else _build_ref_cache(tensored, ref_model, kickstart_kl)
-    )
     # 步级系数 / 跨步状态 / 算子表各构建一次（热路径不再分配）。
     bk = _paddle_backend()
-    cfg = StepConfig(
-        clip=clip,
-        ent_coef=ent_c,
-        vf_coef=VF_COEF,
-        kl_coef=kl_coef,
-        kickstart_kl=kickstart_kl,
-        value_anchor=value_anchor,
-        demo_bc_coef=demo_bc_coef,
-        demo_per_mb=demo_per_mb,
-        max_grad_norm=MAX_GRAD_NORM,
-    )
-    st = StepState(
-        layout=layout,
-        tensored=tensored,
-        ref_cache=ref_cache,
-        demo_on=demo_on,
-        demo_n=demo_n,
-        demo_t=demo_t,
-    )
+    cfg, st = _paddle_plan(spec, tensored, n_chunks)
     t0 = time.time()
     last_hb = t0
     # 逐参数 step：调用方（`train_core`）已自行 restore opt 时带着初值进来；空表 = 从 ckpt 读
     # 或全 0。引擎只**原地** +1（`backend.run_step` 的 `advance_param_steps`）。
     param_steps: list[int] = spec.param_steps if spec.param_steps is not None else []
-    start_epoch, steps_done = load_ckpt(model, opt, ckpt_path, ppo_rng, param_steps_out=param_steps)
+    start_epoch, steps_done = _load_paddle_resume(
+        model, opt, ckpt_path, ppo_rng, param_steps, log, epochs
+    )
     st.param_steps = param_steps or None
-    if start_epoch:
-        log(
-            f"[ppo-paddle] resume PPO from checkpoint: epoch {start_epoch}/{epochs} done "
-            f"(continuing remaining {epochs - start_epoch}, steps_done={steps_done})"
-        )
     for ep in range(start_epoch, epochs):
         perm = ppo_rng.epoch.permutation(n_chunks)
         for j, i in enumerate(perm):

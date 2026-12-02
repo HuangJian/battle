@@ -7,13 +7,13 @@
 * **计划校验** —— `verify_plan_file`（sha / 形状 / pairs_fp 三道门；worker 在 kind=run 的尾巴上调用）。
 * **取包播种** —— `open_run_context` + 9 个助手（demo/ref blob / opt 字节 / TS 运行时树 / 起始 checkpoint）。
 * **上下文** —— `RunContext`（交接面与引擎之间的**唯一接口**；含 `deliver_*` 三薄委托）。
-* **评估装配** —— `setup_cloud_eval` / `_eval_job_builder` / `_eval_round_done`：后台评估腿的**起始
+* **评估装配** —— `setup_cloud_eval` / `eval_job_builder` / `_eval_round_done`：后台评估腿的**起始
   半边**；驱动/收线半边（`maybe_cloud_eval` / `close_eval`）留守引擎——两半只通过 `ctx.eval_*` 槽位耦合。
 
 ## 槽位契约（`ctx.eval_*`：谁写谁读）
 
 本模块**写**：`eval_on_cloud` / `eval_plan` / `eval_slots` / `eval_runner`（`setup_cloud_eval` 一处
-写入；失败路径只写 `eval_on_cloud=False`），并在 `_eval_job_builder` 里**读** `eval_game_timeout_sec`。
+写入；失败路径只写 `eval_on_cloud=False`），并在 `eval_job_builder` 里**读** `eval_game_timeout_sec`。
 引擎（`maybe_cloud_eval` / `runner_timeout` / `close_eval`）**读**前四个槽并驱动收线。
 改任一槽的名字/含义 = 同时改两模块（守卫 `tests/remote/test_plan_handoff_split.py` 钉住写入面）。
 
@@ -166,7 +166,9 @@ def _assert_plan_manifest_aligned(plan: dict, manifest: dict) -> None:
     )
 
 
-def verify_plan_file(job_dir: str | Path, manifest: dict, *, log: Callable[[str], None] = _log_default) -> tuple[dict, str]:
+def verify_plan_file(
+    job_dir: str | Path, manifest: dict, *, log: Callable[[str], None] = _log_default
+) -> tuple[dict, str]:
     """payload 里的 `plan.json` → 校验 sha + 形状 + **全段对集指纹**。
 
     三道门，任何一道不过都**在跑第一局之前**响：
@@ -496,41 +498,44 @@ def _resolve_deliverer(
         if deliverer is not None
         else (
             make_deliverer(
-                FactorySpec(hub_url=hub_url,
-                hub_token=hub_token,
-                run_id=store.run_id,
-                artifacts_dir=store.root,
-                course=hub_course,
-                # 可读名（`kaggle-o`）= dashboard 节点贡献统计里 PPO 组的列名
-                # （plan/offline-leg-ppo-attribution）。**为什么在这里算**：`worker_tag` 住
-                # `remote/job_lifecycle`(L3)，而 `deliver_proc`(L2) / `offline_deliver`(L1) 都在
-                # 它下面（本仓层号是 `tests/test_remote_dag.py` 逐条对账的）—— 那两个自己去算
-                # 就是向上依赖。本函数(L5) 是唯一装配点，两条入口（`run_loop` / `plan_run`）都过它。
-                # `offline=True` ⇒ `<env>-o`（本机 = `local`）：自主腿走的**就是**离线链路。
-                # 代价：这个参数表达式**先于** `make_deliverer` 返回 None 的判定求值（没有
-                # hub 时白探一次）。值得：它只是两个 `importlib` 判据（`common/env_probe`，
-                # 无 I/O、同参同值，`plan_handoff` 面向的是一次段启动而非热路径）。
-                worker_name=worker_tag(offline=True, hub_url=hub_url),
-                # 控制/状态文件的落点（只有子进程模式用）：`work_dir` **跨会话复用**，
-                # 所以文件名必须带会话身份（见 `DelivererProcess._new_state_path`）。
-                work_dir=work_dir,
-                # 本课租约 token（★M1b/P1-1「送信端」）：补传体据此推进 hub 侧活动起点。
-                hub_lease=hub_lease,
-                # 网络侧**备份抽屉**（拍板-3）：产物没能回传成功的轮次写这里。
-                # 落点 = 上面 `resolve_backup_root` 的产物（生产路径 = `<网络产物根>/backup`）。
-                backup_root=backup,
-                # ★ P0-1：outbox 分支在工厂里先于 hub_url/token 早退（见 `make_deliverer`）。
-                outbox_dir=outbox_dir or None,
-                floor_it=int(floor_it or 0),
-                # ★ 2026-10-24（评审 P1-4）：`anchors` 档的兜底步长必须是**本课程的**
-                #   `eval_every`，不能吃工厂缺省 5——`eval_every=1` 的课会因此只发 1/5 的轮。
-                eval_every=int(getattr(course, "eval_every", 5) or 5),
-                log=log),
+                FactorySpec(
+                    hub_url=hub_url,
+                    hub_token=hub_token,
+                    run_id=store.run_id,
+                    artifacts_dir=store.root,
+                    course=hub_course,
+                    # 可读名（`kaggle-o`）= dashboard 节点贡献统计里 PPO 组的列名
+                    # （plan/offline-leg-ppo-attribution）。**为什么在这里算**：`worker_tag` 住
+                    # `remote/job_lifecycle`(L3)，而 `deliver_proc`(L2) / `offline_deliver`(L1) 都在
+                    # 它下面（本仓层号是 `tests/test_remote_dag.py` 逐条对账的）—— 那两个自己去算
+                    # 就是向上依赖。本函数(L5) 是唯一装配点，两条入口（`run_loop` / `plan_run`）都过它。
+                    # `offline=True` ⇒ `<env>-o`（本机 = `local`）：自主腿走的**就是**离线链路。
+                    # 代价：这个参数表达式**先于** `make_deliverer` 返回 None 的判定求值（没有
+                    # hub 时白探一次）。值得：它只是两个 `importlib` 判据（`common/env_probe`，
+                    # 无 I/O、同参同值，`plan_handoff` 面向的是一次段启动而非热路径）。
+                    worker_name=worker_tag(offline=True, hub_url=hub_url),
+                    # 控制/状态文件的落点（只有子进程模式用）：`work_dir` **跨会话复用**，
+                    # 所以文件名必须带会话身份（见 `DelivererProcess._new_state_path`）。
+                    work_dir=work_dir,
+                    # 本课租约 token（★M1b/P1-1「送信端」）：补传体据此推进 hub 侧活动起点。
+                    hub_lease=hub_lease,
+                    # 网络侧**备份抽屉**（拍板-3）：产物没能回传成功的轮次写这里。
+                    # 落点 = 上面 `resolve_backup_root` 的产物（生产路径 = `<网络产物根>/backup`）。
+                    backup_root=backup,
+                    # ★ P0-1：outbox 分支在工厂里先于 hub_url/token 早退（见 `make_deliverer`）。
+                    outbox_dir=outbox_dir or None,
+                    floor_it=int(floor_it or 0),
+                    # ★ 2026-10-24（评审 P1-4）：`anchors` 档的兜底步长必须是**本课程的**
+                    #   `eval_every`，不能吃工厂缺省 5——`eval_every=1` 的课会因此只发 1/5 的轮。
+                    eval_every=int(getattr(course, "eval_every", 5) or 5),
+                    log=log,
+                ),
             )
             if (deliver or str(outbox_dir or "").strip())
             else None
         )
     )
+
 
 def open_run_context(setup: RunSetup) -> RunContext:
     """建（或接上）产物目录 + 写出本段的起点 checkpoint，返回运行上下文。
@@ -1027,7 +1032,9 @@ def _blob_roots_of(work_dir: str | Path) -> list[Path]:
     return land_provider.blob_roots_of(work_dir)
 
 
-def _carry_ts_tree(ctx: RunContext, *, ts_code_cache_dir: Path | None, ts_tree: Path | None) -> None:
+def _carry_ts_tree(
+    ctx: RunContext, *, ts_code_cache_dir: Path | None, ts_tree: Path | None
+) -> None:
     """把 TS 运行时树拷进产物目录（一次，~几 MB）——产物因此**自洽可续**。
 
     为什么值得拷贝：续跑的唯一凭据就是这个目录；没有 TS 树，换台机器/新会话拿着 zip
@@ -1096,7 +1103,7 @@ def setup_cloud_eval(ctx: RunContext) -> None:
         + "）——与 in-loop 同一份语料/行 schema；结果落产物目录的 eval_log.jsonl"
     )
     ctx.eval_runner = CloudEvalRunner(
-        _eval_job_builder(ctx, ep), log=ctx.log, on_round_done=_eval_round_done(ctx)
+        eval_job_builder(ctx, ep), log=ctx.log, on_round_done=_eval_round_done(ctx)
     )
 
 
@@ -1260,7 +1267,7 @@ def _eval_relocate_weights(
     return None
 
 
-def _eval_job_builder(ctx: RunContext, ep: Any) -> Callable[[int], CloudEvalSpec]:
+def eval_job_builder(ctx: RunContext, ep: Any) -> Callable[[int], CloudEvalSpec]:
     """`it` → `run_cloud_eval` 的入参对象（**提交时才求值**：权重路径按当轮算）。
 
     权重用 `it-NNN/weights.json` 而不是任何「活指针」：那是这一轮不可变且已在盘上的

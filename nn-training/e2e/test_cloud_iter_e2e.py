@@ -72,7 +72,7 @@ from common.protocol import (
     unpack_payload,
     validate_result,
 )
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 from remote.worker import d14_corpus_match  # 该模块顶层零 torch（延迟导入）
 from tests.helpers.http_server import serve_fast
 from tests.helpers.hub_poll import hub_poll
@@ -325,7 +325,7 @@ class _FakeCloudNode(threading.Thread):
 def _args_and_loop(tmp_path: Path, hub_url: str, weights: Path) -> tuple[TrainingLoop, Path, Path]:
     """真 CLI 解析 + 真 apply_course（课程是单一事实来源），只把落盘位置改到 tmp。"""
     traj = tmp_path / "traj"
-    traj.mkdir(parents=True, exist_ok=True)  # hub 的 _JobStore 可能已建（job_root 在 traj 下）
+    traj.mkdir(parents=True, exist_ok=True)  # hub 的 JobStore 可能已建（job_root 在 traj 下）
     # tiny-a = 自带说明书「多课程并行流程验证夹具」的微型课程（stage 1000，per-tick）：
     # 集成测试正是它的用途，不借能力训练腿的配置（§15.2 哨兵口径）。
     args = build_argparser("per-tick", {}).parse_args(["--course", "tiny-a"])
@@ -352,16 +352,16 @@ def _args_and_loop(tmp_path: Path, hub_url: str, weights: Path) -> tuple[Trainin
     # `it` 是必填（2026-11-30，plan/intent-replay-corpus §5/P2）：轮边界还要往账本写切换锚，
     # 没有轮号就记不了「哪一轮起换的形态」。
     loop._resolve_corpus_fmt("node", IT)
-    loop._jsonl_path = traj / "training_log.jsonl"
-    loop._traj_dir = traj / f"it{IT}"
+    loop.jsonl_path = traj / "training_log.jsonl"
+    loop.traj_dir = traj / f"it{IT}"
     return loop, traj, Path(args.backup_dir)
 
 
 class _Hub:
-    """真 hub-server（临时端口）+ 真 _JobStore（磁盘账本 = traj 的 training_log.jsonl）。"""
+    """真 hub-server（临时端口）+ 真 JobStore（磁盘账本 = traj 的 training_log.jsonl）。"""
 
     def __init__(self, job_root: Path, jsonl: Path) -> None:
-        store = _JobStore(job_root, jsonl)
+        store = JobStore(job_root, jsonl)
         self.srv = make_server(store, 0, TOKEN, host="127.0.0.1")
         self.port = self.srv.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"

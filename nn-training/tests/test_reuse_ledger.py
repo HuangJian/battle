@@ -167,7 +167,7 @@ _EXPECTED_EXEMPT_STEMS = frozenset(
 #:   `_claim_locked` / `abandon_job` / `job_kind` / `job_role` / `role_blocked`（定义住
 #:   `store_leases.py`，组合类各留一条同签名转发，调用点分别在 `worker/eval_arbiter` /
 #:   `remote/job_lifecycle` / `queue_claims`）。这与本行注释点名的「门面转发」是同一类
-#:   合法形态：真重复仍由 exact / clone 两条抓——它们一个没动。`_JobStore` 上不再有实现。
+#:   合法形态：真重复仍由 exact / clone 两条抓——它们一个没动。`JobStore` 上不再有实现。
 #: 2026-11-19 再抬一格（118 → 119）：B7-P4 的 `_dispatch` 状态转发属性与
 #:   `remote/push_dispatch.py` / `hub/offline_push.py` 里的同名方法撞了名字（第三个模块）。
 #:   它只是一条 getter/setter，不是第三份实现；exact / clone 两条仍未动。
@@ -178,7 +178,7 @@ _EXPECTED_EXEMPT_STEMS = frozenset(
 #: 2026-11-19 再抬一格（124 → 139）：B7-S2 把 `queue_scope` 的 26 个方法改成组合类上的
 #:   转发壳（`halt_of` / `add_course` / `course_of` / `drop_course` / `discover` / `set_halt`
 #:   …），其中 15 个名字因此跨过「≥3 模块」线。与 P2/P4b 的门面转发同型：exact / clone
-#:   两条仍未动，`_HubQueue` 上没有任何实现体。
+#:   两条仍未动，`HubQueue` 上没有任何实现体。
 #: 2026-11-19 合入上游 goal-nn（74 提交）时实测 16（+1：上游新增的一处逐字节重复）。
 #: 债已登记：下一刀按 [['remote/hub_client.py', 'worker/bc_ledger.py']] 那类抽共用模块后调回。
 #: **2026-11-20 抬 clone 1 格（16 → 17）的账**（exact 仍 16）：

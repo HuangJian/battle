@@ -1,12 +1,12 @@
 """hub/worker_board.py — 进程级 worker 登记 + 停机达令（B7-P3）。
 
-从 `_HubQueue` 切出的**有状态协作者**：`_workers`（worker_id → 最近轮询时刻）、
+从 `HubQueue` 切出的**有状态协作者**：`_workers`（worker_id → 最近轮询时刻）、
 `_halt_default`（无课程参数时的达令）、`_halts`（按课程的例外）、`_halt_when_idle`
 （「本轮干完再停」门闩）。
 
 ## 为什么鉴权计数不在这里
 
-`_AuthGuard`（`hub/auth.py`）同时被 `_JobStore` 与 `_HubQueue` 继承，`_auth_fail` /
+`_AuthGuard`（`hub/auth.py`）同时被 `JobStore` 与 `HubQueue` 继承，`_auth_fail` /
 `_auth_blocked_until` 是**它**的状态；本片不动鉴权语义（只切队列自己的两张表）。
 组合类仍保留同名属性转发，`_adopt_solo` 的借表语义不变。
 

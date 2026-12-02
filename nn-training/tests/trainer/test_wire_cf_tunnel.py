@@ -1,6 +1,6 @@
 """test_wire_cf_tunnel.py — M1 隧道选项必须**真正写进** iteration 事件的 wire。
 
-背景（2026-09-17 查出的真缺口）：`_wire_from_result` 原本读
+背景（2026-09-17 查出的真缺口）：`wire_from_result` 原本读
 `getattr(args, "remote_cf_protocol", None)`，但 CLI 从未声明这两个参数
 （`cf_protocol` 在整个 python 侧只出现在那两行读取处）⇒ **`wire.protocol` /
 `wire.edge_ip` 恒为 None**。后果是 `plan/remote-wire-remediation.plan.md` §1.4 的硬要求
@@ -153,12 +153,12 @@ def test_no_course_path_skips_config_entirely() -> None:
 
 def test_wire_from_result_records_resolved_values() -> None:
     """端到端锁：解析出的值进了 wire 子字典（不再恒 None）。"""
-    from trainer.loop_steps import _wire_from_result
+    from trainer.loop_steps import wire_from_result
 
     with patch("trainer.loop_transport.common.distribution") as dc:
         dc.load_dist_config.return_value = _cfg({"cf_protocol": "http2", "cf_edge_ip": "4"})
         proto, edge = _course_cf_tunnel(_args(COURSE))
-    w = _wire_from_result({}, is_push=True, cfg={"protocol": proto, "edge_ip": edge, "slim": True})
+    w = wire_from_result({}, is_push=True, cfg={"protocol": proto, "edge_ip": edge, "slim": True})
     assert w["protocol"] == "http2"
     assert w["edge_ip"] == "4"
     assert w["slim"] is True

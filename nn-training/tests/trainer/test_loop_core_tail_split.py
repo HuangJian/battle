@@ -423,12 +423,12 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "drain_pending_eval",
         ),
         {
-            "_eval_tail",
-            "_eval_tail_start",
-            "_eval_join_sec",
+            "eval_tail",
+            "eval_tail_start",
+            "eval_join_sec",
             "_eval_drain_thread",
             "_eval_rt",
-            "_eval_backfill",
+            "eval_backfill",
             "_eval_open",
             "_eval_pending_m",
         },
@@ -796,6 +796,16 @@ def _top_imports(path: Path) -> set[str]:
     return out
 
 
+def _setters(path: Path, cls_name: str) -> set[str]:
+    """类里带 `@<name>.setter` 的属性名（公开写面）。"""
+    out: set[str] = set()
+    for node in _methods(path, cls_name).values():
+        for dec in node.decorator_list:
+            if isinstance(dec, ast.Attribute) and dec.attr == "setter" and isinstance(dec.value, ast.Name):
+                out.add(dec.value.id)
+    return out
+
+
 def _self_assigns(path: Path, cls_name: str) -> dict[str, set[str]]:
     """方法 → 它**赋值**的 `self.<attr>` 集合（只看赋值目标，不看读取）。"""
     out: dict[str, set[str]] = {}
@@ -1098,8 +1108,13 @@ def test_slot_writer_is_unique() -> None:
     """
     all_assigns = _self_assigns(CORE_PY, "TrainingLoop")
     assigns = {m: names for m, names in all_assigns.items() if not m.startswith("_init_")}
+    setters = _setters(CORE_PY, "TrainingLoop")
     for slot in WRITE_OWNED_SLOTS:
-        assert {m for m, names in assigns.items() if slot in names} == {"land_run_paths"}, slot
+        writers = {m for m, names in assigns.items() if slot in names}
+        # 公开写面 = 同名 property 的 setter（只给续跑种子/用例）；它与 `land_run_paths` 是仅有的写手。
+        public = slot.lstrip("_")
+        allowed = {"land_run_paths"} | ({public} if public in setters else set())
+        assert writers == allowed, slot
         assert not any(slot in names for names in _self_assigns(LIFE_PY, "LoopLifecycle").values())
 
 

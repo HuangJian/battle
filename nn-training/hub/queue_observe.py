@@ -1,6 +1,6 @@
 """hub/queue_observe.py — 观测面与 job 作用域的只读摘要。
 
-`_HubQueue` 的七个域混入之一（S4 第十五刀）。这一簇的成员有一条共同点：**只读、不参与任何
+`HubQueue` 的七个域混入之一（S4 第十五刀）。这一簇的成员有一条共同点：**只读、不参与任何
 调度决策**（唯一的例外是 `_job_dir`，它是路径解析而不是决策）。
 
 * `queue_state` —— `/admin/queue`：每课程的深度/在飞/最近心跳/退避记录 + 竞速的两个判据数。
@@ -42,7 +42,7 @@ from common.protocol import (
     WORKER_PREFETCH_TTL_SEC,
 )
 from hub.queue_peer import QueuePeer
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.task_pack import OFFLINE_DISK_WINDOW_SEC, OFFLINE_LEG_HINT
 from remote.code_snapshot import read_cluster_snapshot
 
@@ -99,10 +99,10 @@ class QueueObserveMixin(QueuePeer):
     #: 云机错误上报的 **ring** + 它自己的锁（组合类 `__init__` 建；见 `note_worker_error`）。
     _worker_errors: Any
     _we_lock: Any
-    _stores: dict[str, _JobStore]
+    _stores: dict[str, JobStore]
 
     # 本簇要调、而不在共同声明面 `QueuePeer` 里的那一个（理由见 `queue_peer.py` 头部）
-    _store_of: Callable[[str], _JobStore | None]
+    _store_of: Callable[[str], JobStore | None]
 
     # ---- 观测面 ----
     def mem_readout(self) -> dict:
@@ -235,7 +235,7 @@ class QueueObserveMixin(QueuePeer):
             "worker_prefetch": self.worker_prefetch_readout(),
         }
 
-    # ---- job 作用域委派（与 `_JobStore` 同名同签名） ----
+    # ---- job 作用域委派（与 `JobStore` 同名同签名） ----
     def _job_dir(self, job_id: str) -> Path:
         """归属课程 job 目录；找不到 → 哨兵路径（`manifest.json` 必不存在 ⇒ 调用方 404）。"""
         st = self._store_of(job_id)

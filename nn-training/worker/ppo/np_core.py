@@ -2,7 +2,7 @@
 
 ppo/common.py 混装两类东西：
   * numpy/stdlib：GAE、shard 发现/装载、episode 装载骨架（load_episodes_common）、
-    **per-tick RL shard 装载（_RL_SHARD_SPEC / load_shard / load_episodes，2026-09-26
+    **per-tick RL shard 装载（RL_SHARD_SPEC / load_shard / load_episodes，2026-09-26
     自 ppo/engine.py 搬来）**、minibatch 切分、per-stage 配额截断、XLA 文本指标解析、
     TPU 指纹判据、numpy RNG 状态打包；
   * torch 张量：masked_logsoftmax / approx_kl_est / sync_scalars / 设备助手 / ckpt。
@@ -49,7 +49,7 @@ from common.schema import (
 # wire-diet §3：奖励面的文件名 / 版本 / f16 字段表住 `common/`（写端 `remote.payload_slim`
 # 也要逐字一致，而 hub 侧不得 import `worker.*`）——这里只 import，**不再**另定一份。
 # `RL_F16_FIELDS`（f16 字段表）本端不用：它是**写端**的策略，只在
-# `tests/remote/test_payload_slim.py` 里与 `_RL_SHARD_SPEC` 对账。
+# `tests/remote/test_payload_slim.py` 里与 `RL_SHARD_SPEC` 对账。
 from common.shard import (
     METRICS_NAME,
     REWARD_META_NAME,
@@ -841,26 +841,25 @@ LAM = 0.95
 # plan/rl-training-config.md §4.2：per-tick shard 的 reward 由 TS 落盘改为 Python 公式引擎
 # 计算（TS 只落 `metrics.npy`，[N+1,76] f8：N 个决策快照 + 1 个终局快照），加载器读 holder
 # （biz.reward_context）的 RewardFn 按配置公式算 reward。**若只有** `reward.npy`（打包端已算，
-# `plan/wire-diet.plan.md` §3 P1）⇒ 走 `_RL_SHARD_SPEC_REWARD`（本表去掉 metrics），
-# 判据见 `load_shard` / `reward_from_npy`。
-#
+# `plan/wire-diet.plan.md` §3 P1）⇒ 走 `RL_SHARD_SPEC_REWARD`（本表去掉 metrics），
+# 判据见 `load_shard` / `reward_from_npy`。#
 # wire-diet 的名字常量（METRICS_NAME / REWARD_NAME / REWARD_META_NAME / REWARD_VERSION /
 # RL_REWARD_FILES / RL_F16_FIELDS）住 `common.shard`——本文件只 import 使用（理由见那里的注释）。
 
 #: RL shard 的**schema 形状判据**（obs-v5 A9）：只列与 schema 同源的张量。
 #: 首维 = N（随 shard 变）⇒ 只比非批次维。旧 MAJOR 的产物在这里被响亮拒收，
 #: 而不是等到 forward 报一个看不懂的维度错（或更糟：静默错位）。
-_RL_SHARD_SHAPES: dict[str, tuple[int, ...]] = {
+RL_SHARD_SHAPES: dict[str, tuple[int, ...]] = {
     "obs": (OBS_CHANNELS, BOARD, BOARD),
     "scalars": (SCALAR_DIM,),
     "extra": (POLICY_EXTRA_DIM,),
 }
 
-_RL_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
+RL_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
     "obs": ("obs.npy", np.uint8),
     "scalars": ("scalars.npy", np.float32),
     # v4（plan/policy-spatial-head.plan.md S0-b）：POLICY_EXTRA f4；
-    # obs-v5：9 → 37（形状判据 `_RL_SHARD_SHAPES` 盯着）。
+    # obs-v5：9 → 37（形状判据 `RL_SHARD_SHAPES` 盯着）。
     "extra": ("extra.npy", np.float32),
     "a_move": ("a_move.npy", np.int64),
     "a_fire": ("a_fire.npy", np.int64),
@@ -881,17 +880,17 @@ _RL_SHARD_SPEC: dict[str, tuple[str, npt.DTypeLike]] = {
 }
 
 #: v6 专有字段（legacy shard 没有这些文件）。见 `load_shard_fields(optional=...)`。
-_RL_SHARD_OPTIONAL: frozenset[str] = frozenset({"a_hold", "lp_hold", "policy_mask"})
+RL_SHARD_OPTIONAL: frozenset[str] = frozenset({"a_hold", "lp_hold", "policy_mask"})
 
 #: 掩码宽度 → 是否为 v6（唯一判据来源；两侧常量在 TS `action-space-v6.ts` 与
 #: `common/schema.py`，这里只做"读到的东西自洽吗"的校验）。
 _MASK_DIM_LEGACY = MOVE_DIM + FIRE_DIM  # 7
 _MASK_DIM_V6 = HOLD_DIM + MOVE4_DIM + FIRE3_DIM  # 9
 
-#: 只有 `reward.npy`（打包端算好）的 shard 用的字段表 —— 由 `_RL_SHARD_SPEC` **派生**，
+#: 只有 `reward.npy`（打包端算好）的 shard 用的字段表 —— 由 `RL_SHARD_SPEC` **派生**，
 #: 不抄第二份字段名单（wire-diet §3 P1）。
-_RL_SHARD_SPEC_REWARD: dict[str, tuple[str, npt.DTypeLike]] = {
-    k: v for k, v in _RL_SHARD_SPEC.items() if k != "metrics"
+RL_SHARD_SPEC_REWARD: dict[str, tuple[str, npt.DTypeLike]] = {
+    k: v for k, v in RL_SHARD_SPEC.items() if k != "metrics"
 }
 
 #: 字段表里有、但读时被算成 `reward` 后 pop 掉的一列（所以不在 `Shard` 契约里）。
@@ -900,21 +899,21 @@ DROPPED_SHARD_KEYS: frozenset[str] = frozenset({"metrics"})
 COMPUTED_SHARD_KEYS: frozenset[str] = frozenset({"reward", "stage"})
 
 # 与数据面契约的自洽哨兵（同 `common/contracts.py` 里 HeadLayout↔schema 那一条）：字段表
-# （`_RL_SHARD_SPEC`，loader 用）与契约（`common.contracts.Shard`/`ShardV6`，mypy 用）是两处
+# （`RL_SHARD_SPEC`，loader 用）与契约（`common.contracts.Shard`/`ShardV6`，mypy 用）是两处
 # 声明。只改一边时 **import 当场炸**，而不是等训练时报 ValueError 或静默少读一列。
 # 换算：`metrics` 读时被算成 `reward` 后 pop 掉；`reward` / `stage` 是加载端现算的两列。
 _V6_ONLY_KEYS = frozenset(ShardV6.__annotations__) - frozenset(Shard.__annotations__)
 #: 可选但**不是** v6 专有的列：legacy/v6 都可能没有（hybrid opening 的 policy_mask）。
 _OPTIONAL_NOT_V6 = frozenset({"policy_mask"})
-if (_V6_ONLY_KEYS | _OPTIONAL_NOT_V6) != _RL_SHARD_OPTIONAL or frozenset(
+if (_V6_ONLY_KEYS | _OPTIONAL_NOT_V6) != RL_SHARD_OPTIONAL or frozenset(
     Shard.__annotations__
 ) != (
-    frozenset(_RL_SHARD_SPEC) - frozenset(DROPPED_SHARD_KEYS) - _V6_ONLY_KEYS
+    frozenset(RL_SHARD_SPEC) - frozenset(DROPPED_SHARD_KEYS) - _V6_ONLY_KEYS
     | frozenset(COMPUTED_SHARD_KEYS)
 ):
     raise AssertionError(
         "字段表与 common.contracts 不同源："
-        f"spec={sorted(_RL_SHARD_SPEC)}、optional={sorted(_RL_SHARD_OPTIONAL)}、"
+        f"spec={sorted(RL_SHARD_SPEC)}、optional={sorted(RL_SHARD_OPTIONAL)}、"
         f"Shard={sorted(Shard.__annotations__)}、v6 多出={sorted(_V6_ONLY_KEYS)}"
     )
 
@@ -943,13 +942,13 @@ def load_shard(dirpath: str, *, mmap: bool = False) -> Shard | ShardV6:
         with open(mp, encoding="utf-8") as f:
             manifest = json.load(f)
     has_metrics = os.path.exists(os.path.join(dirpath, METRICS_NAME))
-    spec = _RL_SHARD_SPEC if has_metrics else _RL_SHARD_SPEC_REWARD
+    spec = RL_SHARD_SPEC if has_metrics else RL_SHARD_SPEC_REWARD
     d = load_shard_fields(
-        dirpath, spec, _RL_SHARD_SHAPES, optional=set(_RL_SHARD_OPTIONAL), mmap=mmap
+        dirpath, spec, RL_SHARD_SHAPES, optional=set(RL_SHARD_OPTIONAL), mmap=mmap
     )
     n_obs = int(d["obs"].shape[0])
     # ★ B1 v6 掩码宽度校验（2026-10-20）：`mask` 此前**完全没有形状校验**
-    # （`_RL_SHARD_SHAPES` 只盯 obs/scalars/extra）⇒ 7 宽 mask 配 v6 模型会一路
+    # （`RL_SHARD_SHAPES` 只盯 obs/scalars/extra）⇒ 7 宽 mask 配 v6 模型会一路
     # 静默读到训练完才表现异常（第 4–6 列被当 fire、第 7–8 列不存在）。
     # 判据：`a_hold.npy` 存在 ⇔ 9 宽；不存在 ⇔ 7 宽。两侧不一致 = 导出端/加载端
     # 版本不同源（或有人只改了一半），必须响亮。
@@ -980,7 +979,7 @@ def load_shard(dirpath: str, *, mmap: bool = False) -> Shard | ShardV6:
 
 
 def _as_shard(d: dict[str, np.ndarray], *, is_v6: bool) -> Shard | ShardV6:
-    """裸 dict（字段表 `_RL_SHARD_SPEC` 派生）→ 具名契约（`common.contracts.Shard`）。
+    """裸 dict（字段表 `RL_SHARD_SPEC` 派生）→ 具名契约（`common.contracts.Shard`）。
 
     键名逐个写出来是**有意的**：这就是契约的检查点 —— 字段表的键与契约的键
     对不上时（拼错 / 只改一边）mypy 当场报错，而不是等到训练时 ValueError 或静默错位。
@@ -1024,12 +1023,12 @@ def _as_shard(d: dict[str, np.ndarray], *, is_v6: bool) -> Shard | ShardV6:
 def _check_mask_width(mask: np.ndarray, is_v6: bool, dirpath: str) -> None:
     """掩码宽度必须与动作空间自洽（B1 v6，2026-10-20）。
 
-    ★ 为什么必须有这一条：`mask` 此前**完全没有形状校验**（`_RL_SHARD_SHAPES` 只盯
+    ★ 为什么必须有这一条：`mask` 此前**完全没有形状校验**（`RL_SHARD_SHAPES` 只盯
     `obs`/`scalars`/`extra`）。7 宽 mask 配 v6 模型会一路静默读到训练完才表现异常
     —— 第 4–6 列被当 fire、hold 两列根本不存在，`masked_logsoftmax` 照算，
     loss 照降（只是学的是错的东西）。
 
-    判据 = `a_hold.npy` 存在性（导出端的**事实**，见 `_RL_SHARD_OPTIONAL`）。
+    判据 = `a_hold.npy` 存在性（导出端的**事实**，见 `RL_SHARD_OPTIONAL`）。
     """
     want = _MASK_DIM_V6 if is_v6 else _MASK_DIM_LEGACY
     got = tuple(mask.shape[1:])
@@ -1165,7 +1164,7 @@ def load_episode_from_shard(
     是同一份事实。
     """
     d = load_shard(dirpath)
-    # B1 v6：多两个字段（存在性判据，见 `_RL_SHARD_OPTIONAL`）。legacy 分支的
+    # B1 v6：多两个字段（存在性判据，见 `RL_SHARD_OPTIONAL`）。legacy 分支的
     # `fields` 元组逐字不变 ⇒ 历史 shard 的 episode 字典键集也逐字不变。
     fields = EPISODE_FIELDS_V6 if ActionSpace.from_batch(d).is_v6 else EPISODE_FIELDS
     ep = episode_from_shard(

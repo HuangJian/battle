@@ -222,7 +222,7 @@ def test_iter_shard_dirs_drops_foreign_lineage(tmp_path: Path) -> None:
     事故形状：c6-chip it16 打出的 payload 里混了 21 份课程文件编辑前的旧血缘 shard，
     云端 worker 逐 shard 拒收 ⇒ 整份 job 退回（`D14 course_fp 不匹配`），hub 侧永远
     等不到结果、worker 反复领同一份死活。成因是发布端（本函数）没按血缘过滤，而
-    对账端（resume._scan_shards）与云端都在过滤——同一个目录两种口径。
+    对账端（resume.scan_traj_shards）与云端都在过滤——同一个目录两种口径。
     """
     from remote.hub_client import ShardScanSpec, iter_shard_dirs
 

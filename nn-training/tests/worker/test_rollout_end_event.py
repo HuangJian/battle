@@ -166,12 +166,12 @@ def _rollout_host(tmp_path: Path, parts: object) -> TrainingLoop:
     loop = TrainingLoop(
         _args(traj=str(tmp_path), out=str(tmp_path / "weights.json")), None, "bun", {}
     )
-    loop._jsonl_path = tmp_path / "training_log.jsonl"
-    loop._traj_dir = _iter_dir(tmp_path)
-    loop._traj_dir.mkdir()
+    loop.jsonl_path = tmp_path / "training_log.jsonl"
+    loop.traj_dir = _iter_dir(tmp_path)
+    loop.traj_dir.mkdir()
     loop._report = dict(REPORT)
     loop.land_iter_ledger({"_rollout_sec": 31.5})
-    loop._ledger = LedgerView(path=loop._jsonl_path)
+    loop._ledger = LedgerView(path=loop.jsonl_path)
     loop._payload_parts = cast(ShardSegments, parts)
     return loop
 
@@ -189,13 +189,13 @@ def test_record_rollout_writes_per_game_before_the_ledger_line(tmp_path: Path) -
 
     loop._record_rollout(6)
 
-    pg = json.loads((loop._traj_dir / "per-game.json").read_text(encoding="utf-8"))
+    pg = json.loads((loop.traj_dir / "per-game.json").read_text(encoding="utf-8"))
     assert [(r["stage"], r["seed"]) for r in pg] == [(3, 11)]
     assert pg[0]["kills"] == 6 and pg[0]["ticks"] == 2000
     assert pg[0]["playerDamageTaken"] == 300 and pg[0]["enemyTotal"] == 20
     assert pg[0]["metricValues"] == {"dangerTicks": 3, "wallPressTicks": 7}
     # 账本行照旧只一行（画像不是第二份账）。
-    lines = [x for x in loop._jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    lines = [x for x in loop.jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     assert [json.loads(x)["event"] for x in lines] == ["rollout_end"]
 
 
@@ -214,18 +214,18 @@ def test_record_rollout_is_idempotent(tmp_path: Path) -> None:
     loop = TrainingLoop(
         _args(traj=str(tmp_path), out=str(tmp_path / "weights.json")), None, "bun", {}
     )
-    loop._jsonl_path = tmp_path / "training_log.jsonl"
+    loop.jsonl_path = tmp_path / "training_log.jsonl"
     loop._report = dict(REPORT)
     loop.land_iter_ledger({"_rollout_sec": 31.5})
-    loop._ledger = LedgerView(path=loop._jsonl_path)
+    loop._ledger = LedgerView(path=loop.jsonl_path)
     loop._record_rollout(6)
     loop._record_rollout(6)  # 让步后重入
-    lines = [x for x in loop._jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    lines = [x for x in loop.jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     assert len(lines) == 1
     assert json.loads(lines[0])["iter"] == 6
     # 换一轮照旧要写
     loop._record_rollout(7)
-    lines = [x for x in loop._jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    lines = [x for x in loop.jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]
     assert [json.loads(x)["iter"] for x in lines] == [6, 7]
 
 

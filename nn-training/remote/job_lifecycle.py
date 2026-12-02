@@ -29,7 +29,7 @@
 |---|---|---|
 | 宿主（**仍在 `worker.py`**）：`worker_loop` → `acquire_job` / `job_ready` / `abandon_job` / `release_job` / `heartbeat` / `job_started` / `start_cancel_watcher` / `report_job_failure` / `_failure_detail` / `worker_tag`；`run_job` → `job_body_error`；`_prefetch_fill` → `peek_jobs` | `remote.worker` | **`worker`（不动）** |
 | **簇内互调**：`acquire_job` → `peek_jobs` / `request_priority` / `claim_job` / `_priority_rank`；`start_cancel_watcher` → `job_status`；`report_job_failure` → `worker_tag` | **本模块** | **`job_lifecycle`** |
-| 本簇**直调** `_request` / `_wire_add` / `_BULK` / `_bulk_pace`（`post_result` / `peek_jobs` / `heartbeat` …） | **本模块** | **`job_lifecycle`** |
+| 本簇**直调** `_request` / `_wire_add` / `BULK` / `_bulk_pace`（`post_result` / `peek_jobs` / `heartbeat` …） | **本模块** | **`job_lifecycle`** |
 
 第三行是本刀最险的一处：`worker.py` 在本刀之后**已无 `_request` 调用点**——`patch
 remote.worker._request` 从此不再影响任何东西（`tests/remote/test_job_lifecycle_split.py` 把这条
@@ -76,7 +76,7 @@ from remote.http import (
     _warn_non_200,
 )
 from remote.wire import (
-    _BULK,
+    BULK,
     _bulk_pace,
     _wire_add,
     _wire_note_failed,
@@ -730,7 +730,7 @@ def post_result(spec: PostResultSpec) -> int:
         try:
             # P1 关键回传：占唯一 bulk 通道且**不被抢断**（POST 大 body 没有安全 Range）。
             # 占槽范围 = 单次尝试；退避睡眠在槽外（绝不抱着通道睡 16s）。
-            with _BULK.slot(BULK_P1_CRITICAL, label="result") as _tok:
+            with BULK.slot(BULK_P1_CRITICAL, label="result") as _tok:
                 t_xfer = time.time()  # ★ 排队结束、开传那一刻
                 try:
                     status, body = WIRE.request(
@@ -756,7 +756,7 @@ def post_result(spec: PostResultSpec) -> int:
                     )
                 finally:
                     # S3d：回传段的排队也归本 jid 的账（不接就把 §51 那半「排队 17.6s」丢掉）。
-                    _wire_note_wait(jid, "result", _BULK.take_wait(_tok))
+                    _wire_note_wait(jid, "result", BULK.take_wait(_tok))
         except NET_ERRORS as e:
             status, body = None, repr(e).encode()
         if status in (200, 201):

@@ -504,7 +504,7 @@ def _burn_guard(
     obj.args.course_obj = CourseConfig.model_validate(raw)
     obj.args.course = "t-own"
     obj.args.kickstart_burn = burn
-    obj._traj_root = tmp_path / "own"
+    obj.traj_root = tmp_path / "own"
     return obj
 
 

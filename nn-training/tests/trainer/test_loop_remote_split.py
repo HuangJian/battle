@@ -493,22 +493,14 @@ def test_no_reverse_edges() -> None:
 
 class _FailHost:
     def __init__(self, *, leg_abort: bool = False, remote_fail: int = 0) -> None:
-        self._jsonl_path = Path("unused.jsonl")
-        self._leg_abort = leg_abort
+        self.jsonl_path = Path("unused.jsonl")
+        self.leg_abort = leg_abort
         self.policy = RemoteFailPolicy(self)
         for _ in range(remote_fail):
             self.policy.bump_remote_fail(0, "seed")
 
-    @property
-    def jsonl_path(self) -> Path:
-        return self._jsonl_path
-
-    @property
-    def leg_abort(self) -> bool:
-        return self._leg_abort
-
     def abort_leg(self) -> None:
-        self._leg_abort = True
+        self.leg_abort = True
 
 
 def test_fail_abort_writes_the_verdict_through_this_modules_seam(
@@ -566,8 +558,8 @@ def test_cross_cluster_handoff_resolves_to_one_object(monkeypatch: pytest.Monkey
     monkeypatch.setattr(fail_mod, "log", lambda m: None)
     monkeypatch.setattr(fail_mod, "fatal_remote_http", lambda e: None)
     loop = TrainingLoop.__new__(TrainingLoop)
-    loop._jsonl_path = Path("unused.jsonl")
-    loop._leg_abort = False
+    loop.jsonl_path = Path("unused.jsonl")
+    loop.leg_abort = False
     loop.remote_fail = RemoteFailPolicy(loop)
 
     rc = loop._handle_remote_failure(5, TimeoutError("flaky"))

@@ -34,147 +34,36 @@ import remote.offline_deliverable as deliverable_mod
 from remote import offline_boot
 from remote import tailscale_boot as ts
 from remote.offline_boot import CourseRunSpec, RunArgvSpec
+from tests.helpers.offline_fixtures import (
+    CODE_A,
+    CODE_B,
+    TS_A,
+    TS_B,
+    local_root,
+    make_local_artifacts,
+    mini_code,
+    pack_bundle,
+    sha,
+)
 
 
 def _quiet(_msg: str) -> None:
     pass
 
 
-def _sha(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
 
 
-def _zip_bytes(name: str, text: str) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        z.writestr(name, text)
-    return buf.getvalue()
 
 
-def _mini_code(value: str, *, shard_has_metrics: bool = True) -> bytes:
-    """一个**能过导入哨兵**的最小代码树（三个哨兵模块都在、且互相自洽）。
-
-    为什么不能再用「单个 `remote/_marker.py`」当候选（B3 之后）：候选要先过导入哨兵，缺
-    `common.shard` 会被判「代码树内部不自洽」而换下一个 —— 那正是要钉的行为，不是要绕开的。
-    `shard_has_metrics=False` = **混血树**（np_core 已经 import 那个名字 / shard 还没定义它）。
-    """
-    files = {
-        "common/shard.py": 'METRICS_NAME = "m"\n' if shard_has_metrics else "OTHER = 1\n",
-        "worker/ppo/np_core.py": "from common.shard import METRICS_NAME\n",
-        "remote/run_loop.py": "MARKER = 'run_loop'\n",
-        "remote/_marker.py": f"VALUE = {value!r}\n",
-    }
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as z:
-        for name, text in files.items():
-            z.writestr(name, text)
-    return buf.getvalue()
 
 
-CODE_A = _mini_code("A")
-CODE_B = _mini_code("B")
-TS_A = _zip_bytes("tools/sim/export-eval-game.ts", "// A\n")
-TS_B = _zip_bytes("tools/sim/export-eval-game.ts", "// B\n")
-
-PACK_INDEX = {
-    "magic": "battle2-task-bundle",
-    "proto": 1,
-    "run_id": "run-pack",
-    "it": 1,
-    "end_it": 9,
-    "created_at": "2026-09-24 10:00:00",
-    "commit": "c" * 40,
-    "plan_sha256": "p" * 64,
-}
 
 
-def _pack(
-    path: Path,
-    *,
-    code: bytes | None = CODE_A,
-    ts: bytes | None = TS_A,
-    index: dict | None = None,
-    plan: dict | None = None,
-    manifest: dict | None = None,
-) -> Path:
-    """一个够用的任务包（索引 + code.zip [+ ts_code.zip] [+ plan.json] [+ manifest.json]）。
-
-    `plan` 只在「包是不是本机进度的加长段」那组用例里给（`pack_extends_local` 读它）：
-    缺 `plan.json` 的包 ⇒ 判定为「不收包」= 本机优先，这是**刻意保留的保守默认**。
-    `manifest` 只在「这批产物是哪门课的」那组用例里给（`course_fp` 是课程身份）。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w") as z:
-        z.writestr(offline_boot.BUNDLE_INDEX, json.dumps({**PACK_INDEX, **(index or {})}))
-        if code is not None:  # `code=None` = 包缺代码（老包 / 只带计划的那类）
-            z.writestr(offline_boot.CODE_NAME, code)
-        if ts is not None:
-            z.writestr(offline_boot.TS_CODE_NAME, ts)
-        if plan is not None:
-            z.writestr(offline_boot.PLAN_NAME, json.dumps(plan))
-        if manifest is not None:
-            z.writestr(offline_boot.MANIFEST_NAME, json.dumps(manifest))
-    return path
 
 
-def _artifacts(
-    dest: Path,
-    *,
-    last_it: int = 3,
-    start_it: int = 1,
-    end_it: int = 9,
-    code: bytes = CODE_A,
-    ts: bytes = TS_A,
-    run_id: str = "run-local",
-    plan_sha256: str = "l" * 64,
-    course_fp: str = "",
-    course_name: str = "",
-    with_plan: bool = True,
-    with_manifest: bool = True,
-) -> Path:
-    """一个**三件齐全**的产物目录（缺件用 `with_*` 造半截目录）。
-
-    `course_fp` = manifest 的课程指纹（老产物根判「这批产物是哪门课的」就靠它）；
-    `course_name` = 写 `.course-name` 标记（2026-11-22 之后开段才有的正身）。
-    """
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / offline_boot.STATE_NAME).write_text(
-        json.dumps(
-            {"run_id": run_id, "plan_sha256": plan_sha256, "state": "running", "last_it": last_it}
-        ),
-        encoding="utf-8",
-    )
-    if with_plan:
-        (dest / offline_boot.PLAN_NAME).write_text(
-            json.dumps({"start_it": start_it, "end_it": end_it}), encoding="utf-8"
-        )
-    if with_manifest:
-        (dest / offline_boot.MANIFEST_NAME).write_text(
-            json.dumps(
-                {
-                    "code_sha256": _sha(code),
-                    "ts_code_sha256": _sha(ts),
-                    **({"course_fp": course_fp} if course_fp else {}),
-                }
-            ),
-            encoding="utf-8",
-        )
-    if course_name:
-        (dest / offline_boot.LOCAL_COURSE_NAME).write_text(course_name + "\n", encoding="utf-8")
-    (dest / offline_boot.CODE_NAME).write_bytes(code)
-    (dest / offline_boot.TS_CODE_NAME).write_bytes(ts)
-    with zipfile.ZipFile(io.BytesIO(ts)) as z:
-        z.extractall(dest / offline_boot.TS_TREE_NAME)
-    return dest
 
 
-def _local(tmp_path: Path) -> Path:
-    """本段**产物根**（★ 2026-10-14）：产物已默认落**节点本地盘**，所以用例一律把它**显式**钉在这里。
 
-    为什么不省这一步：缺省值是真 `/tmp/battle2-offline/<课>` —— 那是跨用例共享的位置，
-    前一个用例的产物会让后一个用例的 `local_artifacts()` 意外命中（分支听天由命）。
-    """
-    return tmp_path / "local"
 
 
 def _round(dest: Path, it: int) -> Path:
@@ -210,20 +99,20 @@ def test_module_constants_track_the_artifact_store() -> None:
 
 
 def test_local_artifacts_requires_all_three(tmp_path: Path) -> None:
-    dest = _artifacts(tmp_path / "run")
+    dest = make_local_artifacts(tmp_path / "run")
     got = offline_boot.local_artifacts(dest)
     assert got is not None
     assert (got["last_it"], got["start_it"], got["end_it"]) == (3, 1, 9)
-    assert got["code_sha256"] == _sha(CODE_A) and got["ts_code_sha256"] == _sha(TS_A)
+    assert got["code_sha256"] == sha(CODE_A) and got["ts_code_sha256"] == sha(TS_A)
 
     # 缺计划 / 缺清单 / 缺状态：都不算「有产物」（半截目录另走响亮拒，见下）
-    assert offline_boot.local_artifacts(_artifacts(tmp_path / "a", with_plan=False)) is None
-    assert offline_boot.local_artifacts(_artifacts(tmp_path / "b", with_manifest=False)) is None
+    assert offline_boot.local_artifacts(make_local_artifacts(tmp_path / "a", with_plan=False)) is None
+    assert offline_boot.local_artifacts(make_local_artifacts(tmp_path / "b", with_manifest=False)) is None
     assert offline_boot.local_artifacts(tmp_path / "nope") is None
 
 
 def test_local_artifacts_rejects_a_garbage_state(tmp_path: Path) -> None:
-    dest = _artifacts(tmp_path / "run")
+    dest = make_local_artifacts(tmp_path / "run")
     (dest / offline_boot.STATE_NAME).write_text("not json", encoding="utf-8")
     assert offline_boot.local_artifacts(dest) is None
 
@@ -261,9 +150,9 @@ def test_pack_extends_local_needs_same_start_and_a_longer_end() -> None:
 
 def test_read_pack_plan_reads_the_plan_and_never_raises(tmp_path: Path) -> None:
     """包内的 `plan.json` 是权威起点/终点（与 `run_loop` 将要用的是同一份字节）；读不到 ⇒ `{}`。"""
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", plan={"start_it": 100, "end_it": 500})
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", plan={"start_it": 100, "end_it": 500})
     assert offline_boot.read_pack_plan(pack) == {"start_it": 100, "end_it": 500}
-    assert offline_boot.read_pack_plan(_pack(tmp_path / "e" / "task-c5-gae.zip")) == {}
+    assert offline_boot.read_pack_plan(pack_bundle(tmp_path / "e" / "task-c5-gae.zip")) == {}
     not_zip = tmp_path / "f.zip"
     not_zip.write_bytes(b"not a zip")
     assert offline_boot.read_pack_plan(not_zip) == {}
@@ -325,17 +214,17 @@ def test_ensure_code_takes_the_pack_and_writes_the_segment_contract(tmp_path: Pa
     不回写 `manifest.json` 的 `code_sha256` ⇒ 下游 `download._ensure_code` 按旧 sha 键缓存：
     cache miss 报「传输损坏」（指向错误原因），cache hit **静默跑旧代码**（评审 P0-1）。
     """
-    dest = _artifacts(tmp_path / "run", code=CODE_A)
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=CODE_B)
+    dest = make_local_artifacts(tmp_path / "run", code=CODE_A)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=CODE_B)
     logs: list[str] = []
     try:
         got = offline_boot.ensure_code(pack, logs.append, _code_dir(tmp_path), dest=dest)
         assert (Path(got) / "remote" / "_marker.py").read_text(encoding="utf-8") == "VALUE = 'B'\n"
         assert (dest / offline_boot.CODE_NAME).read_bytes() == CODE_B, "选中谁就要写回产物目录"
         man = json.loads((dest / offline_boot.MANIFEST_NAME).read_text(encoding="utf-8"))
-        assert man["code_sha256"] == _sha(CODE_B), "段契约必须跟着代码走"
+        assert man["code_sha256"] == sha(CODE_B), "段契约必须跟着代码走"
         # 只留 DoD#3 那条读数行（旧 sha12 → 新 sha12 的对照：操作员一眼看出「换了哪份」）
-        assert any("段契约已改写" in m and _sha(CODE_A)[:12] in m for m in logs), logs
+        assert any("段契约已改写" in m and sha(CODE_A)[:12] in m for m in logs), logs
     finally:
         sys.path[:] = [p for p in sys.path if p != _code_dir(tmp_path)]
 
@@ -344,9 +233,9 @@ def test_ensure_code_refuses_a_pack_that_contradicts_the_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """包里的字节与索引背书不符（包坏了）⇒ **硬拒且不解包**（绝不静默降级到旧代码）。"""
-    dest = _artifacts(tmp_path / "run", code=CODE_A)
-    pack = _pack(
-        tmp_path / "d" / "task-c5-gae.zip", code=CODE_B, index={"code_sha256": _sha(CODE_A)}
+    dest = make_local_artifacts(tmp_path / "run", code=CODE_A)
+    pack = pack_bundle(
+        tmp_path / "d" / "task-c5-gae.zip", code=CODE_B, index={"code_sha256": sha(CODE_A)}
     )
     calls: list[str] = []
 
@@ -368,7 +257,7 @@ def test_ensure_code_refuses_a_pack_that_contradicts_the_index(
 
 def test_ensure_code_uses_the_local_copy_only_as_a_last_resort(tmp_path: Path) -> None:
     """没有任何权威源（无包 + 无 hub）⇒ 本机兜底，而且**响亮**（工具态本该以包为准）。"""
-    dest = _artifacts(tmp_path / "run", code=CODE_A)
+    dest = make_local_artifacts(tmp_path / "run", code=CODE_A)
     logs: list[str] = []
     try:
         got = offline_boot.ensure_code(None, logs.append, _code_dir(tmp_path), dest=dest)
@@ -390,8 +279,8 @@ def test_ensure_code_skips_a_mixed_blood_candidate_and_uses_the_next_one(tmp_pat
     这就是 2026-10-14 现场那个 `METRICS_NAME` 的形状 —— 判据必须出现在**候选循环里**，
     而不是等云机跑到 `train_core` 里 `import worker.ppo.engine` 才炸（那时 rollout 全白跑）。
     """
-    dest = _artifacts(tmp_path / "run", code=CODE_A)  # 本机那份是自洽的
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=_mini_code("C", shard_has_metrics=False))
+    dest = make_local_artifacts(tmp_path / "run", code=CODE_A)  # 本机那份是自洽的
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=mini_code("C", shard_has_metrics=False))
     logs: list[str] = []
     try:
         got = offline_boot.ensure_code(pack, logs.append, _code_dir(tmp_path), dest=dest)
@@ -399,7 +288,7 @@ def test_ensure_code_skips_a_mixed_blood_candidate_and_uses_the_next_one(tmp_pat
         joined = "\n".join(logs)
         assert "过不了导入哨兵" in joined and "METRICS_NAME" in joined, logs
         man = json.loads((dest / offline_boot.MANIFEST_NAME).read_text(encoding="utf-8"))
-        assert man["code_sha256"] == _sha(CODE_A), "本机 sha 本来就对 ⇒ 事务不该多写一行"
+        assert man["code_sha256"] == sha(CODE_A), "本机 sha 本来就对 ⇒ 事务不该多写一行"
     finally:
         sys.path[:] = [p for p in sys.path if p != _code_dir(tmp_path)]
 
@@ -412,7 +301,7 @@ def test_ensure_code_lets_an_env_missing_candidate_through(tmp_path: Path) -> No
         z.writestr("worker/ppo/np_core.py", "import bcity_no_such_third_party\n")
         z.writestr("remote/run_loop.py", "MARKER = 1\n")
         z.writestr("remote/_marker.py", "VALUE = 'E'\n")
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=buf.getvalue())
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=buf.getvalue())
     logs: list[str] = []
     code_dir = _code_dir(tmp_path)
     try:
@@ -427,8 +316,8 @@ def test_hub_code_is_fetched_only_when_the_pack_has_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """★ 惰性：包里有代码 ⇒ 一个字节都不去 hub 取（旧实现是**急切**构造，每会话白拉 1.19MB）。"""
-    dest = _artifacts(tmp_path / "run", code=CODE_A)
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=CODE_B)
+    dest = make_local_artifacts(tmp_path / "run", code=CODE_A)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=CODE_B)
     fetched: list[str] = []
 
     def fake_fetch(spec: ts.FetchSpec) -> bytes:
@@ -453,8 +342,8 @@ def test_hub_code_becomes_the_authority_when_the_pack_has_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """包缺件（老包）⇒ 用 hub 那份，**并把它写成这一段的权威**（产物目录 + manifest）。"""
-    dest = _artifacts(tmp_path / "run", code=CODE_B)
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=None)
+    dest = make_local_artifacts(tmp_path / "run", code=CODE_B)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=None)
     fetcher = SimpleNamespace(FetchSpec=ts.FetchSpec, fetch_guarded=lambda _spec: CODE_A)
     monkeypatch.setattr(
         offline_boot,
@@ -470,7 +359,7 @@ def test_hub_code_becomes_the_authority_when_the_pack_has_none(
         assert (Path(got) / "remote" / "_marker.py").read_text(encoding="utf-8") == "VALUE = 'A'\n"
         assert (dest / offline_boot.CODE_NAME).read_bytes() == CODE_A
         man = json.loads((dest / offline_boot.MANIFEST_NAME).read_text(encoding="utf-8"))
-        assert man["code_sha256"] == _sha(CODE_A) != _sha(CODE_B)
+        assert man["code_sha256"] == sha(CODE_A) != sha(CODE_B)
     finally:
         sys.path[:] = [p for p in sys.path if p != code_dir]
 
@@ -479,19 +368,19 @@ def test_hub_code_becomes_the_authority_when_the_pack_has_none(
 
 
 def test_ensure_ts_tree_uses_the_artifacts_tree_without_unpacking(tmp_path: Path) -> None:
-    dest = _artifacts(tmp_path / "run")
+    dest = make_local_artifacts(tmp_path / "run")
     (dest / offline_boot.TS_CODE_NAME).unlink()  # 只有树、没有 zip：照样直接用它
     offline_boot.ensure_ts_tree(None, _quiet, dest=dest)
     assert not (dest / offline_boot.TS_CODE_NAME).exists(), "已有的树不该被重解覆盖"
 
 
 def test_ensure_ts_tree_fills_from_the_pack_when_the_tree_is_gone(tmp_path: Path) -> None:
-    dest = _artifacts(tmp_path / "run")
+    dest = make_local_artifacts(tmp_path / "run")
     import shutil
 
     shutil.rmtree(dest / offline_boot.TS_TREE_NAME)
     (dest / offline_boot.TS_CODE_NAME).unlink()
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", ts=TS_A)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", ts=TS_A)
     offline_boot.ensure_ts_tree(pack, _quiet, dest=dest)
     assert (dest / offline_boot.TS_CODE_NAME).read_bytes() == TS_A
     assert (dest / offline_boot.TS_TREE_NAME / "tools" / "sim" / "export-eval-game.ts").is_file()
@@ -505,8 +394,8 @@ def test_ensure_ts_tree_fills_a_dest_that_does_not_exist_yet(tmp_path: Path) -> 
     整个 cell 死在补 TS 运行时那一步（写 zip 时父目录还没有）。判据：不抛、目录被建出来、
     树也铺好（否则 `run_standalone` 的 `ensure_ts_cache_layout` 找不到运行时）。
     """
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", ts=TS_A)
-    dest = _local(tmp_path)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", ts=TS_A)
+    dest = local_root(tmp_path)
     assert not dest.exists(), "本用例的前提：全新一跑（产物目录还没有）"
     offline_boot.ensure_ts_tree(pack, _quiet, dest=dest)
     assert (dest / offline_boot.TS_CODE_NAME).read_bytes() == TS_A
@@ -519,25 +408,25 @@ def test_ensure_ts_tree_takes_the_pack_ts_and_rewrites_the_segment_sha(tmp_path:
     不回写 ⇒ 下游 `download.ensure_ts_code` 按旧 sha 键缓存/对账：报「传输损坏」，或旧 cache
     命中**静默跑旧 TS**（rollout 与权重血统不符，读数看起来完全正常，只有 sha 能揭穿）。
     """
-    dest = _artifacts(tmp_path / "run", ts=TS_A)
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", ts=TS_B)
+    dest = make_local_artifacts(tmp_path / "run", ts=TS_A)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", ts=TS_B)
     logs: list[str] = []
     offline_boot.ensure_ts_tree(pack, logs.append, dest=dest)
     assert (dest / offline_boot.TS_CODE_NAME).read_bytes() == TS_B
     assert (dest / offline_boot.TS_TREE_NAME / "tools" / "sim" / "export-eval-game.ts").is_file()
     man = json.loads((dest / offline_boot.MANIFEST_NAME).read_text(encoding="utf-8"))
-    assert man["ts_code_sha256"] == _sha(TS_B)
+    assert man["ts_code_sha256"] == sha(TS_B)
     assert any("段契约已改写" in m and "ts_code_sha256" in m for m in logs), logs
     # ↑ 格式与 code 腿同一条：DoD#3 的对照行必须**点名是哪个键**换的（ts 与 code 分开）
 
 
 def test_ensure_ts_tree_reuses_when_the_pack_matches_the_local_bytes(tmp_path: Path) -> None:
     """同字节 ⇒ 复用现有树（重铺会把盘上的树整个抹掉重来；幂等才是对的行为）。"""
-    dest = _artifacts(tmp_path / "run", ts=TS_A)
+    dest = make_local_artifacts(tmp_path / "run", ts=TS_A)
     marker = dest / offline_boot.TS_TREE_NAME / "sentinel.txt"
     marker.write_text("keep\n", encoding="utf-8")
     offline_boot.ensure_ts_tree(
-        _pack(tmp_path / "d" / "task-c5-gae.zip", ts=TS_A), _quiet, dest=dest
+        pack_bundle(tmp_path / "d" / "task-c5-gae.zip", ts=TS_A), _quiet, dest=dest
     )
     assert marker.read_text(encoding="utf-8") == "keep\n", "同字节 ⇒ 不该重解"
 
@@ -584,8 +473,8 @@ def _run_course(
     base = {
         "course": "c5-gae",
         "work_dir": str(tmp_path / "w"),
-        # 产物根显式钉住（缺省是真 `/tmp` ⇒ 跨用例互相看得见对方的产物；见 `_local`）
-        "local_root": str(_local(tmp_path)),
+        # 产物根显式钉住（缺省是真 `/tmp` ⇒ 跨用例互相看得见对方的产物；见 `local_root`）
+        "local_root": str(local_root(tmp_path)),
         "device": "cpu",
         "live_backfeed": False,
         **(cfg or {}),
@@ -603,9 +492,9 @@ def _run_course(
 def test_run_one_course_local_first_never_imports_the_pack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dest = _artifacts(_local(tmp_path))
+    dest = make_local_artifacts(local_root(tmp_path))
     assert dest.is_dir()
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=CODE_A, index={"it": 1, "end_it": 9})
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=CODE_A, index={"it": 1, "end_it": 9})
     argv, calls = _run_course(tmp_path, monkeypatch, pack=pack)
     assert "--bundle" not in argv, argv
     assert argv[:2] == ["--artifacts", str(dest)]
@@ -616,9 +505,9 @@ def test_run_one_course_local_first_runs_without_any_pack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """G1 的硬判据：取不到包（optional ⇒ None）也照样起跑。"""
-    _artifacts(_local(tmp_path))
+    make_local_artifacts(local_root(tmp_path))
     argv, calls = _run_course(tmp_path, monkeypatch, pack=None)
-    assert argv[:2] == ["--artifacts", str(_local(tmp_path))]
+    assert argv[:2] == ["--artifacts", str(local_root(tmp_path))]
     assert "--bundle" not in argv
 
 
@@ -626,8 +515,8 @@ def test_run_one_course_force_pack_takes_the_legacy_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CFG.force_pack=true` = 显式老行为：包覆盖本机计划/清单（走 `--bundle`）。"""
-    _artifacts(_local(tmp_path))
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=CODE_A)
+    make_local_artifacts(local_root(tmp_path))
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=CODE_A)
     argv, calls = _run_course(tmp_path, monkeypatch, cfg={"force_pack": True}, pack=pack)
     assert argv[:2] == ["--bundle", str(pack)]
     assert ("obtain_pack", False) in calls, "老行为下取包仍是硬前置（取不到就该响亮报错）"
@@ -637,8 +526,8 @@ def test_run_one_course_explicit_task_zip_also_forces_the_pack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CFG.task_zip` 与 `force_pack` 同义（用户显式指了一个包 ⇒ 就是它）。"""
-    _artifacts(_local(tmp_path))
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", code=CODE_A)
+    make_local_artifacts(local_root(tmp_path))
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=CODE_A)
     argv, _calls = _run_course(
         tmp_path, monkeypatch, cfg={"task_zip": str(pack)}, pack=pack
     )
@@ -651,8 +540,8 @@ def test_run_one_course_adopts_a_pack_that_extends_the_local_segment(
     """★ 2026-10-14 现场（plan/offline-segment-restart §5-DoD）：本机段跑满 it100，
     人在控制台把 iters 改大并重导 ⇒ 包是 it100→it500 ⇒ **收包**（走 `--bundle`），
     不再拿旧段计划跑成 `noop`。"""
-    dest = _artifacts(_local(tmp_path), last_it=100, start_it=0, end_it=100)
-    pack = _pack(
+    dest = make_local_artifacts(local_root(tmp_path), last_it=100, start_it=0, end_it=100)
+    pack = pack_bundle(
         tmp_path / "d" / "task-c5-gae.zip",
         index={"it": 101, "end_it": 500},
         plan={"start_it": 100, "end_it": 500},
@@ -667,26 +556,26 @@ def test_run_one_course_keeps_local_first_for_a_pack_that_does_not_extend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """起点更早的包（旧包 / 会让本机轮次重跑）⇒ 一个字都不换段：判定表只松这两条。"""
-    _artifacts(_local(tmp_path), last_it=100, start_it=0, end_it=100)
-    pack = _pack(
+    make_local_artifacts(local_root(tmp_path), last_it=100, start_it=0, end_it=100)
+    pack = pack_bundle(
         tmp_path / "d" / "task-c5-gae.zip",
         index={"it": 1, "end_it": 100},
         plan={"start_it": 0, "end_it": 100},
     )
     argv, _calls = _run_course(tmp_path, monkeypatch, pack=pack)
     assert "--bundle" not in argv, argv
-    assert argv[:2] == ["--artifacts", str(_local(tmp_path))]
+    assert argv[:2] == ["--artifacts", str(local_root(tmp_path))]
 
 
 def test_run_one_course_keeps_local_first_when_the_pack_has_no_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """包读不出计划 ⇒ 保守不收（`read_pack_plan` 的空 dict 走的就是这一支）。"""
-    _artifacts(_local(tmp_path), last_it=100, start_it=0, end_it=100)
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", index={"it": 101, "end_it": 500})
+    make_local_artifacts(local_root(tmp_path), last_it=100, start_it=0, end_it=100)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", index={"it": 101, "end_it": 500})
     argv, _calls = _run_course(tmp_path, monkeypatch, pack=pack)
     assert "--bundle" not in argv, argv
-    assert argv[:2] == ["--artifacts", str(_local(tmp_path))]
+    assert argv[:2] == ["--artifacts", str(local_root(tmp_path))]
 
 
 # ─────────── 产物根的课程身份（★ 2026-11-22：停课的那门被重新派活后续训） ───────────
@@ -695,7 +584,7 @@ def test_run_one_course_keeps_local_first_when_the_pack_has_no_plan(
 def test_local_belongs_to_course_prefers_the_marker(tmp_path: Path) -> None:
     """标记（`.course-name`）是正身：课程文件被编辑也不改判，`course_fp` 对不上也不改判。"""
     local = offline_boot.local_artifacts(
-        _artifacts(tmp_path / "run", course_fp="a" * 64, course_name="g9-def")
+        make_local_artifacts(tmp_path / "run", course_fp="a" * 64, course_name="g9-def")
     )
     assert local is not None
     assert offline_boot.local_belongs_to_course(local, "g9-def", None) == (
@@ -703,24 +592,24 @@ def test_local_belongs_to_course_prefers_the_marker(tmp_path: Path) -> None:
         "产物根标记 course=g9-def",
     )
     assert offline_boot.local_belongs_to_course(local, "g10-press", None)[0] is False
-    pack = _pack(tmp_path / "p" / "task-g9-def.zip", manifest={"course_fp": "b" * 64})
+    pack = pack_bundle(tmp_path / "p" / "task-g9-def.zip", manifest={"course_fp": "b" * 64})
     assert offline_boot.local_belongs_to_course(local, "g9-def", pack)[0] is True
 
 
 def test_local_belongs_to_course_falls_back_to_the_pack_fingerprint(tmp_path: Path) -> None:
     """老产物根没有标记 ⇒ 拿包的 `course_fp` 对 manifest 的 `course_fp`；判不出就 `None`。"""
-    local = offline_boot.local_artifacts(_artifacts(tmp_path / "run", course_fp="a" * 64))
+    local = offline_boot.local_artifacts(make_local_artifacts(tmp_path / "run", course_fp="a" * 64))
     assert local is not None
-    same = _pack(tmp_path / "p" / "task-c5-gae.zip", manifest={"course_fp": "a" * 64})
-    other = _pack(tmp_path / "q" / "task-g9-def.zip", manifest={"course_fp": "b" * 64})
+    same = pack_bundle(tmp_path / "p" / "task-c5-gae.zip", manifest={"course_fp": "a" * 64})
+    other = pack_bundle(tmp_path / "q" / "task-g9-def.zip", manifest={"course_fp": "b" * 64})
     assert offline_boot.local_belongs_to_course(local, "c5-gae", same)[0] is True
     belongs, _why = offline_boot.local_belongs_to_course(local, "g9-def", other)
     assert belongs is False
     # 包缺 manifest / 本机缺指纹 / 根本没包 ⇒ 判不出 = 老行为（不用猜值去拦人）
     assert offline_boot.local_belongs_to_course(local, "g9-def", None)[0] is None
-    bare = _pack(tmp_path / "r" / "task-x.zip")
+    bare = pack_bundle(tmp_path / "r" / "task-x.zip")
     assert offline_boot.local_belongs_to_course(local, "g9-def", bare)[0] is None
-    no_fp = offline_boot.local_artifacts(_artifacts(tmp_path / "run2"))
+    no_fp = offline_boot.local_artifacts(make_local_artifacts(tmp_path / "run2"))
     assert no_fp is not None
     assert offline_boot.local_belongs_to_course(no_fp, "g9-def", same)[0] is None
 
@@ -733,15 +622,15 @@ def test_run_one_course_does_not_resume_another_courses_segment(
     产物根里那批 g10-press 的 plan/manifest **不得**当续跑点（否则 `--hub-course g9-def`
     只是把别人的轮次报给 g9-def）⇒ 走包，本课产物改落 `<本地根>/<课>`，老产物一个字不动。
     """
-    old = _artifacts(_local(tmp_path), course_fp="a" * 64)
-    pack = _pack(
+    old = make_local_artifacts(local_root(tmp_path), course_fp="a" * 64)
+    pack = pack_bundle(
         tmp_path / "d" / "task-c5-gae.zip",
         index={"it": 101, "end_it": 500},
         plan={"start_it": 100, "end_it": 500},
         manifest={"course_fp": "b" * 64},
     )
     argv, calls = _run_course(tmp_path, monkeypatch, pack=pack)
-    scoped = _local(tmp_path) / "c5-gae"
+    scoped = local_root(tmp_path) / "c5-gae"
     assert argv[:2] == ["--bundle", str(pack)], argv
     assert argv[2:4] == ["--artifacts", str(scoped)], argv
     assert ("obtain_pack", True) in calls, "本机有产物 ⇒ 取包仍是不等待的那种（判据的输入）"
@@ -755,8 +644,8 @@ def test_run_one_course_keeps_local_first_for_its_own_course(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """同一门课（`course_fp` 相同）⇒ 照旧本机优先：课程身份这一问不许把正常续跑拦掉。"""
-    dest = _artifacts(_local(tmp_path), course_fp="a" * 64)
-    pack = _pack(tmp_path / "d" / "task-c5-gae.zip", manifest={"course_fp": "a" * 64})
+    dest = make_local_artifacts(local_root(tmp_path), course_fp="a" * 64)
+    pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", manifest={"course_fp": "a" * 64})
     argv, _calls = _run_course(tmp_path, monkeypatch, pack=pack)
     # 第一个参数是 `--artifacts` ⇒ 包没参与（本机优先）；`--artifacts` 指向本机那个根。
     assert argv[:2] == ["--artifacts", str(dest)], argv
@@ -769,10 +658,10 @@ def test_run_one_course_refuses_a_foreign_root_without_a_pack(
 
     不静默续训（本次 bug），也不静默清空（那是别人的进度）：两条都比停手糟。
     """
-    _artifacts(_local(tmp_path), course_fp="a" * 64, course_name="g10-press")
+    make_local_artifacts(local_root(tmp_path), course_fp="a" * 64, course_name="g10-press")
     with pytest.raises(SystemExit):
         _run_course(tmp_path, monkeypatch, pack=None)
-    assert (_local(tmp_path) / offline_boot.STATE_NAME).is_file(), "老产物必须原封不动"
+    assert (local_root(tmp_path) / offline_boot.STATE_NAME).is_file(), "老产物必须原封不动"
 
 
 def test_claim_local_course_writes_once_and_never_overwrites(tmp_path: Path) -> None:
@@ -781,11 +670,11 @@ def test_claim_local_course_writes_once_and_never_overwrites(tmp_path: Path) -> 
     offline_boot.claim_local_course(empty, "c5-gae", _quiet)
     assert not (empty / offline_boot.LOCAL_COURSE_NAME).exists(), "空目录不是产物根，不许认领"
 
-    dest = _artifacts(tmp_path / "run")
+    dest = make_local_artifacts(tmp_path / "run")
     offline_boot.claim_local_course(dest, "c5-gae", _quiet)
     assert offline_boot.read_local_course_name(dest) == "c5-gae"
 
-    other = _artifacts(tmp_path / "run2", course_name="g10-press")
+    other = make_local_artifacts(tmp_path / "run2", course_name="g10-press")
     offline_boot.claim_local_course(other, "c5-gae", _quiet)
     assert offline_boot.read_local_course_name(other) == "g10-press"
 
@@ -794,10 +683,10 @@ def test_run_one_course_refuses_a_half_broken_dest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """有 `state.json` 而缺计划/清单：让包补齐会重置本机进度 ⇒ 响亮拒（列出两条出路）。"""
-    dest = _artifacts(_local(tmp_path), with_plan=False)
+    dest = make_local_artifacts(local_root(tmp_path), with_plan=False)
     (dest / offline_boot.PLAN_NAME).unlink(missing_ok=True)
     with pytest.raises(SystemExit) as ei:
-        _run_course(tmp_path, monkeypatch, pack=_pack(tmp_path / "d" / "t.zip"))
+        _run_course(tmp_path, monkeypatch, pack=pack_bundle(tmp_path / "d" / "t.zip"))
     msg = str(ei.value.code)
     assert "不完整" in msg and "清空" in msg, msg
 
@@ -806,7 +695,7 @@ def test_run_one_course_pure_offline_does_not_name_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`live_backfeed=False`（或够不着 hub）时 `tok_file` 曾经从未赋值 ⇒ NameError。"""
-    _artifacts(_local(tmp_path))
+    make_local_artifacts(local_root(tmp_path))
     argv, _calls = _run_course(tmp_path, monkeypatch, cfg={"live_backfeed": False})
     assert "--no-deliver" in argv
 
@@ -935,8 +824,8 @@ def test_run_one_course_falls_back_and_says_so_when_the_disk_is_too_small(
 
 def test_run_one_course_writes_the_artifacts_to_the_local_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """★ 拍板-1 的**生效点**（评审 P0-1）：`--artifacts` 指本地产物根，网络侧一个字节都不写。"""
-    local = _local(tmp_path)
-    _artifacts(local)
+    local = local_root(tmp_path)
+    make_local_artifacts(local)
     argv, calls = _run_course(tmp_path, monkeypatch, pack=None)
     assert argv[:2] == ["--artifacts", str(local)]
     # 备份抽屉的落点要递给 run_loop（C1 的消费方）；`index()` 找不到就 ValueError —— 不必再断言在场
@@ -951,9 +840,9 @@ def test_backup_restores_an_empty_local_root_then_runs_local_first(
     """★ DoD-9：本地空 + 备份齐 ⇒ 反向恢复到本地根，**并且恢复之后就走本机优先**。
 
     没有这条，`--artifacts` 搬本地盘就等于把「cell 死后续跑」静默删掉（评审 P1-3 的配套）。"""
-    local = _local(tmp_path)
+    local = local_root(tmp_path)
     backup = tmp_path / "w" / "run" / "backup"
-    _artifacts(backup, last_it=3)  # 备份抽屉：三件齐全
+    make_local_artifacts(backup, last_it=3)  # 备份抽屉：三件齐全
     _round(backup, 3)  # + 那一轮的权重（`backup_ready` 的实质判据）
     assert offline_boot.local_artifacts(local) is None, "前提：本地空"
     argv, calls = _run_course(tmp_path, monkeypatch, pack=None)
@@ -968,10 +857,10 @@ def test_backup_restores_an_empty_local_root_then_runs_local_first(
 
 def test_backup_never_overwrites_a_local_segment(tmp_path: Path) -> None:
     """★ DoD-9 的另一半：本地**不是空**时一个字都不动（本地更新是常态，备份只是恢复窗口）。"""
-    local = _local(tmp_path)
-    _artifacts(local, last_it=5)
+    local = local_root(tmp_path)
+    make_local_artifacts(local, last_it=5)
     backup = tmp_path / "w" / "run" / "backup"
-    _artifacts(backup, last_it=9)
+    make_local_artifacts(backup, last_it=9)
     _round(backup, 9)
     logs: list[str] = []
     got = offline_boot.restore_from_backup(local, backup, logs.append)
@@ -983,9 +872,9 @@ def test_backup_never_overwrites_a_local_segment(tmp_path: Path) -> None:
 
 def test_backup_incomplete_is_not_a_restore_source(tmp_path: Path) -> None:
     """备份只有三件 JSON、没有那一轮的权重 ⇒ **不算齐**（恢复过来也跑不了）。"""
-    local = _local(tmp_path)
+    local = local_root(tmp_path)
     backup = tmp_path / "w" / "run" / "backup"
-    _artifacts(backup, last_it=3)
+    make_local_artifacts(backup, last_it=3)
     assert offline_boot.restore_from_backup(local, backup, _quiet) is None, "缺权重 ⇒ 不算齐"
     assert not (local / offline_boot.STATE_NAME).exists(), "不齐 ⇒ 不搬"
 
@@ -994,7 +883,7 @@ def test_install_backup_is_self_consistent(tmp_path: Path) -> None:
     """字节面：`install_backup` 把三件 + 轮次 + 全量包搬过去，**暂存目录不留**。"""
     backup = tmp_path / "b"
     dest = tmp_path / "d"
-    _artifacts(backup, last_it=4)
+    make_local_artifacts(backup, last_it=4)
     _round(backup, 4)
     (backup / offline_boot.ALL_ZIP).write_bytes(b"full")
     assert deliverable_mod.install_backup(backup, dest, _quiet) is True
@@ -1025,8 +914,8 @@ def test_segment_end_skips_the_delivery_zip_when_backfeed_was_clean(
     """★ 拍板-1/3（B4）：补传全成功（无备份抽屉）+ 人没显式点 `download_dir` ⇒
 
     **不**把一个大 zip 拷到慢挂点上（那正是本计划要移除的那类等待），只说清产物在本地根。"""
-    local = _local(tmp_path)
-    _artifacts(local)
+    local = local_root(tmp_path)
+    make_local_artifacts(local)
     (local / "artifacts.zip").write_bytes(b"full")
     out = tmp_path / "out"
     _stub_download_dir(monkeypatch, out)
@@ -1040,8 +929,8 @@ def test_segment_end_writes_the_delivery_zip_when_the_drawer_has_rounds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """有轮次没能回传（网络侧抽屉在）⇒ 收尾仍打一份**能导入控制台**的交付档。"""
-    local = _local(tmp_path)
-    _artifacts(local)
+    local = local_root(tmp_path)
+    make_local_artifacts(local)
     (local / "artifacts.zip").write_bytes(b"full")
     drawer = tmp_path / "w" / "run" / "backup"
     drawer.mkdir(parents=True, exist_ok=True)
@@ -1057,8 +946,8 @@ def test_segment_end_without_hub_always_writes_the_delivery_zip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """★ DoD-12：**没有 hub**（`--no-deliver`）= 纯手工递送 —— 交付档是唯一动线，无条件落。"""
-    local = _local(tmp_path)
-    _artifacts(local)
+    local = local_root(tmp_path)
+    make_local_artifacts(local)
     (local / "artifacts.zip").write_bytes(b"full")
     out = tmp_path / "out"
     _stub_download_dir(monkeypatch, out)
@@ -1072,8 +961,8 @@ def test_segment_end_explicit_download_dir_wins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """人显式给了 `CFG.download_dir` ⇒ 那块钱由人主动付（照样打档，即便补传全成功）。"""
-    local = _local(tmp_path)
-    _artifacts(local)
+    local = local_root(tmp_path)
+    make_local_artifacts(local)
     (local / "artifacts.zip").write_bytes(b"full")
     out = tmp_path / "out"
     logs: list[str] = []
@@ -1119,7 +1008,7 @@ def test_obtain_pack_optional_still_uses_the_hub_when_it_has_one(
 
     def fetch(hub, token, course, dest_dir, log, timeout=0.0, *, lease: str = ""):
         n["calls"] += 1
-        return _pack(Path(dest_dir) / f"task-{course}.zip")
+        return pack_bundle(Path(dest_dir) / f"task-{course}.zip")
 
     monkeypatch.setattr(offline_boot, "fetch_task_pack", fetch)
     got = offline_boot.obtain_pack(
@@ -1319,7 +1208,7 @@ def test_run_one_course_code_changed_says_restart_session(
     """
     from common.errors import CodeChangedError
 
-    _artifacts(_local(tmp_path))
+    make_local_artifacts(local_root(tmp_path))
     monkeypatch.setattr(offline_boot, "obtain_pack", lambda *a, **kw: None)
     monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg2, creds: [])
     monkeypatch.setattr(offline_boot, "ensure_code", lambda *a, **kw: None)
@@ -1335,7 +1224,7 @@ def test_run_one_course_code_changed_says_restart_session(
                 {
                     "course": "c5-gae",
                     "work_dir": str(tmp_path / "w"),
-                    "local_root": str(_local(tmp_path)),
+                    "local_root": str(local_root(tmp_path)),
                     "device": "cpu",
                     "live_backfeed": False,
                 },

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { beforeAll, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,6 +27,9 @@ import { unpackContainer } from '../../tools/sim/pack-container'
 
 const OPTION_WEIGHTS =
   'nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json'
+// 生产权重是训练产物（未入库）：没有它就整组跳过，与 hier-option-residual-executor 同规。
+const HAS_OPTION_WEIGHTS = existsSync(OPTION_WEIGHTS)
+const OPTION_TEXT = HAS_OPTION_WEIGHTS ? readFileSync(OPTION_WEIGHTS, 'utf8') : ''
 const LOW_GOLDEN = JSON.parse(
   readFileSync(join(import.meta.dir, '..', 'fixtures', 'option-low-golden.json'), 'utf8'),
 ) as { h: number; d: number; params: Record<string, unknown> }
@@ -44,7 +47,7 @@ function run(alpha: number) {
     0,
     'classic',
     MAX_TICKS,
-    readFileSync(OPTION_WEIGHTS, 'utf8'),
+    OPTION_TEXT,
     LOW_WEIGHTS,
     30,
     alpha,
@@ -53,8 +56,11 @@ function run(alpha: number) {
   )
 }
 
-describe('P′-4c option-low per-tick rollout (P2 smoke)', () => {
-  const res = run(0.5)
+describe.skipIf(!HAS_OPTION_WEIGHTS)('P′-4c option-low per-tick rollout (P2 smoke)', () => {
+  let res: ReturnType<typeof run>
+  beforeAll(() => {
+    res = run(0.5)
+  })
 
   it('每 tick 一行；终局 done=1；metrics = N+1 行', () => {
     expect(res.shard.n).toBeGreaterThan(0)

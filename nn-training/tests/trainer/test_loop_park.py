@@ -46,8 +46,8 @@ def _args(**kw) -> types.SimpleNamespace:
 
 def _loop(tmp_path: Path, **kw) -> TrainingLoop:
     loop = TrainingLoop(_args(**kw), None, "bun", {})
-    loop._jsonl_path = tmp_path / "training_log.jsonl"
-    loop._traj_root = tmp_path
+    loop.jsonl_path = tmp_path / "training_log.jsonl"
+    loop.traj_root = tmp_path
     return loop
 
 
@@ -146,7 +146,7 @@ def test_budget_hard_cut_records_the_max_hours_cause(
 
     loop = _loop(tmp_path, max_hours=12.0)
     started = _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(_time.time() - 13 * 3600))
-    loop._jsonl_path.write_text(
+    loop.jsonl_path.write_text(
         json.dumps({"event": "run_start", "time": started}) + "\n", encoding="utf-8"
     )
     cut = loop._budget_hard_cut(239)

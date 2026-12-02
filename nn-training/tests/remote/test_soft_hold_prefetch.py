@@ -754,7 +754,7 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(
     """
     payload = _payload(4096)
     store = PrefetchStore(tmp_path)
-    W._BULK.reset()
+    W.BULK.reset()
     # patch 面（S4 第十刀拆分）：`_prefetch_fill` 与它的依赖（`peek_jobs` /
     # `PREFETCH_ROUND_SEC`）的 global 解析都在 `remote.job_round`；HTTP 核心在 `remote.http`。
     monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([_summary(payload, JID)], False))
@@ -763,16 +763,16 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(
     # 是 `from remote.http import _request`（自己持一份引用）⇒ 上报腿仍会真发 HTTP（1.4s）。
     monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
     # 控制面窗口在本用例里一直开着 ⇒ 把让路预算压小，否则每次 `pace` 要停满 5s。
-    prev_yield = W._BULK.configure_yield_pacing(budget_sec=0.01, step_sec=0.005)
+    prev_yield = W.BULK.configure_yield_pacing(budget_sec=0.01, step_sec=0.005)
     request.addfinalizer(
-        lambda: W._BULK.configure_yield_pacing(
+        lambda: W.BULK.configure_yield_pacing(
             budget_sec=prev_yield[0], step_sec=prev_yield[1]
         )
     )
 
     def _fake_request(spec, **_kw):
         """真 `_request` 的替身：只换 HTTP；控制面标记 + `_read_body(pace=…)` 全是真的。"""
-        with W._BULK.control(label="/jobs/x/status"):  # ★ 取消环那个小包的等价物
+        with W.BULK.control(label="/jobs/x/status"):  # ★ 取消环那个小包的等价物
             chunks = [payload[i : i + 512] for i in range(0, len(payload), 512)]
             return 200, W._read_body(
                 _FakeResp(chunks, len(payload)),
@@ -809,7 +809,7 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(
     assert store.has(JID), f"预取没传完（控制面把 P2 挤走了？）：{logs}"
     assert store.take(JID) is not None, "入库的那份取不回来（sha 对不上？）"
     assert store.stats()["hits"] == 1
-    st = W._BULK.stats()
+    st = W.BULK.stats()
     assert st["preempted"] == 0, f"控制面仍在抢占 P2：{st}"
     assert st["inflight_bulk"] == 0
     assert not any("preempt=" in ln for ln in logs), f"wire 行里出现了抢占作废：{logs}"
@@ -819,14 +819,14 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(
 
 
 def test_worker_loop_restores_the_library_yield_defaults(tmp_path: Path, monkeypatch) -> None:
-    """W1/§3.5 ★：`worker_loop` 退出必须还原让路策略（`_BULK` 是进程单例）。
+    """W1/§3.5 ★：`worker_loop` 退出必须还原让路策略（`BULK` 是进程单例）。
 
     不还原的后果是**跨用例泄漏**：同进程后续用例（`test_control_plane_bypass.py` 等）
     继承 `auto`，它依赖的「无条件让路」断言会确定性变红。
     """
     monkeypatch.setattr(W, "acquire_job", lambda *a, **k: None)
     monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
-    before = W._BULK.configure_yield(after_sec=0.5, total_budget_sec=1.0)
+    before = W.BULK.configure_yield(after_sec=0.5, total_budget_sec=1.0)
     try:
         n = W.worker_loop(
             WorkerLoopSpec(
@@ -841,10 +841,10 @@ def test_worker_loop_restores_the_library_yield_defaults(tmp_path: Path, monkeyp
         )
         assert n == 0
         # `configure_yield` 返回**旧值** ⇒ 拿它当读数：loop 后应当仍是进 loop 前的策略。
-        current = W._BULK.configure_yield(after_sec=0.5, total_budget_sec=1.0)
+        current = W.BULK.configure_yield(after_sec=0.5, total_budget_sec=1.0)
         assert current == (0.5, 1.0), f"worker_loop 没有还原进 loop 前的策略：{current}"
     finally:
-        W._BULK.configure_yield(after_sec=before[0], total_budget_sec=before[1])
+        W.BULK.configure_yield(after_sec=before[0], total_budget_sec=before[1])
 
 
 # 已退役（2026-10-06，用户指令「删除云机 worker 刷屏 log」）：原

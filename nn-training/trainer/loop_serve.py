@@ -812,7 +812,7 @@ def _revive_hygiene(rt: CourseRuntime | None) -> None:
         return
     engine = rt.engine
     for attr, value in (
-        ("_leg_abort", False),
+        ("leg_abort", False),
         ("_consec_fail", 0),
         # 收工原因（2026-10-15）：与 `runner.finished` 同一条理由——重开 = 人的续跑意图，
         # 上一次的收工原因不得顶着下一段的 `run_complete.cause`。
@@ -971,8 +971,13 @@ def _discover_tick(spec: DiscoverTickSpec) -> None:
         _enqueue_opened(sup, runtimes, report, _newly, step_mode=step_mode, traj_root=traj_root)
 
 
-def _publish_heartbeat(heartbeat, report: ServeReport, sup) -> None:
-    """心跳快照（自 `serve` 原样搬出）：这一拍的步数 + 每课状态（主线程只读）。"""
+def publish_heartbeat(heartbeat, report: ServeReport, sup) -> None:
+    """心跳快照（公开端口）：这一拍的步数 + 每课状态（主线程只读）。
+
+    形状是对控制台的**契约**（`dashboard/src/core/trainer-heartbeat.ts::RawHeartbeat`）：
+    `steps` / `waiting` / `courses{state,rounds_done,next_it}`；改字段 = 两边同一次改，
+    守卫在 `tests/trainer/test_serve_wiring.py::test_publish_heartbeat_shape_is_the_console_contract`。
+    """
     heartbeat.publish(
         steps=report.steps,
         waiting=sum(
@@ -1270,7 +1275,7 @@ def serve(spec: ServeSpec) -> ServeReport:
                 )
             # 心跳快照：这一拍的步数 + 每课状态。在**主线程**里取（只读 sup.courses），写线程
             # 只做落盘 —— 就不会有「写线程遍历主线程正在改的 dict」那种竞态。
-            _publish_heartbeat(heartbeat, report, sup)
+            publish_heartbeat(heartbeat, report, sup)
             if max_seconds and (now() - t0) >= max_seconds:
                 report.stop_reason = "max_seconds"
                 break

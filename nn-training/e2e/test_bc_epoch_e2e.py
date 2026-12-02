@@ -1,6 +1,6 @@
 """BC 每 epoch 回传 + 中断接续 —— 真 hub HTTP 全链路集成测试（2026-09-13 补跑 26f9171）。
 
-补 26f9171 评审要求的集成测试：单测（test_bc_epoch_resume.py）只覆盖 _JobStore /
+补 26f9171 评审要求的集成测试：单测（test_bc_epoch_resume.py）只覆盖 JobStore /
 bc.on_epoch / eval 块解析；本文件把**真 HTTP hub** 拉进环——
 发布 → 领取（租约）→ 每 epoch 回传 → 中断（worker 死亡）→ 重领 → hub resume 接续
 → 假训练续完 → result 回传 → 零重训终态；以及 bc_loop.wait_bc_round 的指标入账 +
@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
 import common.codehash
 import common.distribution
 from common.protocol import AUTH_HEADER, decode_weights_json, encode_weights_json
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 from hub.store_leases import LeaseSpec
 from remote import worker as worker_mod
 from remote.job_lifecycle import PostResultSpec
@@ -81,16 +81,16 @@ def _quiet(msg: str) -> None:  # pragma: no cover — 测试静音
 # ------------------------------------------------------------------ harness
 
 
-def _boot_hub(tmp_path: Path) -> tuple[str, _JobStore, Any]:
+def _boot_hub(tmp_path: Path) -> tuple[str, JobStore, Any]:
     """真 hub-server（随机端口）。返回 (base_url, store, srv)。"""
-    store = _JobStore(tmp_path / "jobs", tmp_path / "hub-ledger.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "hub-ledger.jsonl")
     srv = make_server(store, 0, TOKEN, host="127.0.0.1")
     th = serve_fast(srv)
     th.start()
     return f"http://127.0.0.1:{srv.server_address[1]}", store, srv
 
 
-def _publish_bc_job(tmp_path: Path, store: _JobStore, *, epochs: int, jid: str) -> Path:
+def _publish_bc_job(tmp_path: Path, store: JobStore, *, epochs: int, jid: str) -> Path:
     """模拟 publish_job 的写盘行为（test_remote_ppo 同款磁盘 IPC）：manifest +
     payload 存根 + job_pending 账本事件 → peek/claim 可领取。"""
     jd = store.job_root / jid

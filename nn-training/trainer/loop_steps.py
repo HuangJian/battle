@@ -35,22 +35,22 @@ from trainer.loop_transport import (
     _gpu_push_nodes,
     _hub_push_opt_in,
     _kickstart_ref_payload,
-    _push_job_round,
-    _push_over_nodes,
     _remote_forward_agg,
     _rollout_source,
     _run_segment_iters,
-    _wire_from_result,
     fatal_remote_http,
     kickstart_coef,
     kickstart_warn_kind,
     node_volume_conflict,
+    push_job_round,
+    push_over_nodes,
     remote_retryable_exceptions,
     require_remote_transport,
     resolve_hub_push,
     resolve_transport,
     rollout_source,
     run_segment_iters,
+    wire_from_result,
 )
 
 #: 协作对象 + 传输/发布层门面。列全是为了让 ruff 的 F401 认得「这些 import 是
@@ -69,22 +69,22 @@ __all__ = [
     "_gpu_push_nodes",
     "_hub_push_opt_in",
     "_kickstart_ref_payload",
-    "_push_job_round",
-    "_push_over_nodes",
     "_remote_forward_agg",
     "_rollout_source",
     "_run_segment_iters",
-    "_wire_from_result",
     "fatal_remote_http",
     "kickstart_coef",
     "kickstart_warn_kind",
     "node_volume_conflict",
+    "push_job_round",
+    "push_over_nodes",
     "remote_retryable_exceptions",
     "require_remote_transport",
     "resolve_hub_push",
     "resolve_transport",
     "rollout_source",
     "run_segment_iters",
+    "wire_from_result",
 ]
 
 
@@ -386,7 +386,7 @@ class IterSupport:
 
         ★ 2026-10-27（plan/it-stage-ratation §3.5，评审 A3）：分母必须与采集侧**同一个窗口**。
         旧写法按 `--stages` 全集算 `target/35`，而窗口采集时云机按 `target/12` 采 ⇒ 打包前
-        裁剪（`loop_remote_job._trim_shards_to_quota`）与 PPO 装载截断（`np_core`）会把窗口的
+        裁剪（`loop_remote_job.trim_shards_to_quota`）与 PPO 装载截断（`np_core`）会把窗口的
         样本裁回 `1/(35/12)`，**约 2/3 白采**（而且日志只会说「丢 N 局未传」）。
 
         与 `_volume_topup` 共用 `target_per_stage`（同一个数，两侧不会漂），

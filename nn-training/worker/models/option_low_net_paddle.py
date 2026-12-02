@@ -16,6 +16,7 @@ import paddle
 
 from common.option_low import OPTION_LOW_ACTION_DIM, OPTION_LOW_CONTEXT_DIM
 from worker.models.arch_meta import NetSpec, read_arch_spec
+from worker.models.option_low_features import policy_features_from
 from worker.models.student_paddle import (
     StudentNet,
     TorchLinear,
@@ -57,13 +58,15 @@ class OptionLowNetPaddle(StudentNet):
             raise ValueError(
                 f"OptionLowNetPaddle: context={tuple(context.shape)} 末维必须 {self.context_dim}"
             )
-        if self.spatial_tower:
-            buf = self._spatial(obs)
-            h = self.features(obs, scalars, buf)
-            pf = self.policy_features(obs, scalars, extra, hidden=h, buf=buf)
-        else:
-            h = self.features(obs, scalars)
-            pf = self.policy_features(obs, scalars, extra, hidden=h)
+        pf = policy_features_from(
+            spatial_tower=self.spatial_tower,
+            spatial=self._spatial,
+            features=self.features,
+            policy_features=self.policy_features,
+            obs=obs,
+            scalars=scalars,
+            extra=extra,
+        )
         z = paddle.concat([pf, context.astype("float32")], axis=1)
         return self.low_head(z), self.low_value_head(z)
 

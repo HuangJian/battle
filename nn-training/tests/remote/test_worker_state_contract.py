@@ -3,8 +3,8 @@
 `remote/worker.py` 有 ~3300 行 / 60+ 个顶层函数，是 S4 剩下的两个神模块之一。它要拆的
 **不是**类，而是一整片顶层函数——而顶层函数与「模块级可变状态」是同生共死的：
 
-> 把函数搬到别的模块，它们读的就是**那个模块的**全局；于是 `worker._WIRE` / `worker._BULK`
-> 变成两份互不相干的账 —— 测试里那些 `W._WIRE.clear()` / `W._BULK.reset()` 照旧绿，
+> 把函数搬到别的模块，它们读的就是**那个模块的**全局；于是 `worker._WIRE` / `worker.BULK`
+> 变成两份互不相干的账 —— 测试里那些 `W._WIRE.clear()` / `W.BULK.reset()` 照旧绿，
 > 但**行为已经错了**（本仓 S4 前两步的教训：搬代码 = 换命名空间，模块全局是唯一会
 > 静默坏掉的东西）。
 
@@ -16,14 +16,14 @@
 | `_CODE` | `CodeSession()` 实例（会话代码指纹，2026-11-21 对象化） | `worker` | `_guard_code_and_device`（`pin` / `clear_sha`） | 间接（`test_remote_hotswap` 测异常语义） |
 | `_RATE` | `RateReference()` 实例（参照 + 迟滞计数，2026-11-21 对象化） | `wire` | `rate_reference().sample` / `clear_samples` | **是**（`test_wire_reroll` / `test_rate_reference`） |
 | `_WIRE` | `dict[str, dict]`（每 job 传输账） | `wire` | `_wire_bucket` / `_wire_flush` | **是**（多文件直接 `.clear()` 并断言封顶） |
-| `_BULK` | `BulkScheduler()` **实例** | `wire` | `set_bulk_log` / `pace` / `slot` / `control` / `reset` | **是**（直接 `.reset()` / `.inflight()`） |
+| `BULK` | `BulkScheduler()` **实例** | `wire` | `set_bulk_log` / `pace` / `slot` / `control` / `reset` | **是**（直接 `.reset()` / `.inflight()`） |
 | `_OPENERS` | `ProxyOpeners()` 实例（懒建 opener，`reset()` 重建） | `http` | `openers()` 的 `get` / `reset` | 是（`test_http_state`） |
 | `_WARNS` | `WarnThrottle()` 实例（告警节流 60s） | `http` | `warn_throttle().allow` / `forget_all` | 是（`test_http_state`） |
 
 `worker` 只做 `from remote.{wire,http} import … as …` 的**显式转发**。于是：
 
 * 转发名与宿主是**同一个对象**（本文件 `test_worker_reexports_are_the_same_objects` 钉住）；
-* `_WIRE` / `_BULK` 是**原地可变** ⇒ `.clear()` / `.reset()` 从哪个入口进都一样；
+* `_WIRE` / `BULK` 是**原地可变** ⇒ `.clear()` / `.reset()` 从哪个入口进都一样；
 * 判据参照（`wire._RATE`）与 `http` 的两份状态（`_OPENERS` / `_WARNS`）都是 P0-5 收成的**对象**，
   公开读面 `rate_reference()` / `openers()` / `warn_throttle()` 是**唯一**入口：没有 `global`，
   也就没有「停在旧值的快照名」；
@@ -72,7 +72,7 @@ OWNER_GLOBAL_REBOUND: dict[str, set[str]] = {
 #: 顶层构造的**有状态对象**实例（传输调度器 + http 的两份进程级状态）。
 OWNER_INSTANCES = {
     "worker": {"_CODE"},
-    "wire": {"_BULK", "_RATE"},
+    "wire": {"BULK", "_RATE"},
     "http": {"_OPENERS", "_WARNS"},
 }
 #: 只经**访问器**暴露的内部实例：它们不进 `worker` 的命名空间（注入点是 `openers()` /
@@ -86,7 +86,7 @@ _ALL_WATCHED = (
 )
 #: 转发名必须是**同一对象**的（原地可变）状态。别的状态走访问器（见 `test_http_split` /
 #: `test_wire_split`），不靠转发名。
-IDENTITY_STATES = {"worker": {"_WIRE", "_BULK"}}
+IDENTITY_STATES = {"worker": {"_WIRE", "BULK"}}
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +95,7 @@ def _restore_worker_state():
     code = W._CODE
     W._CODE = W.CodeSession()
     wire = dict(wire_mod._WIRE)
-    wire_mod._BULK.reset()
+    wire_mod.BULK.reset()
     wire_mod.rate_reference().clear_samples()
     http_mod.warn_throttle().forget_all()
     yield
@@ -103,7 +103,7 @@ def _restore_worker_state():
     wire_mod._WIRE.clear()
     wire_mod._WIRE.update(wire)
     http_mod.warn_throttle().forget_all()
-    wire_mod._BULK.reset()
+    wire_mod.BULK.reset()
 
 
 def _tree(path: Path) -> ast.Module:
@@ -172,11 +172,11 @@ def test_global_rebound_singletons_are_exactly_the_pinned_set_per_owner() -> Non
 
 
 def test_bulk_is_a_stateful_scheduler_instance_built_in_wire() -> None:
-    """`_BULK` 是 `wire.py` 顶层构造的实例（不是按需 new）——共享性就是它的语义。"""
-    value = _top_level_bindings(WIRE)["_BULK"]
+    """`BULK` 是 `wire.py` 顶层构造的实例（不是按需 new）——共享性就是它的语义。"""
+    value = _top_level_bindings(WIRE)["BULK"]
     assert isinstance(value, ast.Call)
     assert ast.unparse(value.func) == "BulkScheduler"
-    assert isinstance(wire_mod._BULK, BulkScheduler)
+    assert isinstance(wire_mod.BULK, BulkScheduler)
 
 
 def test_pinned_state_names_are_all_really_loaded_by_their_host_code() -> None:
@@ -191,7 +191,7 @@ def test_pinned_state_names_are_all_really_loaded_by_their_host_code() -> None:
 def test_worker_reexports_are_the_same_objects() -> None:
     """**原地可变**的转发必须是同一对象（不是各建一份）——「两份账」故障的正面判据。
 
-    只对 `_WIRE` / `_BULK` 成立（`id()` 恒等）。别的状态都已收成对象（`_RATE` / `_OPENERS` /
+    只对 `_WIRE` / `BULK` 成立（`id()` 恒等）。别的状态都已收成对象（`_RATE` / `_OPENERS` /
     `_WARNS`），走 `rate_reference()` / `openers()` / `warn_throttle()` 访问器，不再有
     「转发名停在 import 那一刻」这个中间层（见 `tests/remote/test_wire_split.py`）。
     """
@@ -253,15 +253,15 @@ def test_wire_buckets_land_in_the_module_dict_and_are_capped() -> None:
 
 
 def test_wire_bucket_snapshots_the_module_scheduler() -> None:
-    """新建的传输账里 `sched0` 取自**模块那份** `_BULK`——两者必须是同一个调度器。
+    """新建的传输账里 `sched0` 取自**模块那份** `BULK`——两者必须是同一个调度器。
 
     这条是「拆成子模块后各拿一个 `BulkScheduler()`」的探测器：那样 `sched0`
     会取自另一个实例，`_wire_flush` 里的增量（`s1 - s0`）就永久失真。
     """
-    wire_mod._BULK.reset()
+    wire_mod.BULK.reset()
     wire_mod._WIRE.clear()
-    assert wire_mod._wire_bucket("job-sched")["sched0"] == wire_mod._BULK.stats()
-    assert wire_mod._BULK is W._BULK
+    assert wire_mod._wire_bucket("job-sched")["sched0"] == wire_mod.BULK.stats()
+    assert wire_mod.BULK is W.BULK
 
 
 def test_wire_flush_line_is_identical_across_two_identical_runs() -> None:
@@ -269,7 +269,7 @@ def test_wire_flush_line_is_identical_across_two_identical_runs() -> None:
 
     def once() -> str:
         wire_mod._WIRE.clear()
-        wire_mod._BULK.reset()
+        wire_mod.BULK.reset()
         wire_mod._wire_start("j1")
         wire_mod._wire_add("j1", "payload", 2 * 1024 * 1024, 4.0)
         wire_mod._wire_add("j1", "result", 512 * 1024, 1.0)
@@ -338,8 +338,8 @@ def test_state_shapes_are_pinned() -> None:
     assert isinstance(http_mod.warn_throttle(), http_mod.WarnThrottle)
     assert isinstance(wire_mod.best_rate(), float) and wire_mod.best_rate() >= 0.0
     assert W._CODE.active is None or isinstance(W._CODE.active, str)
-    assert isinstance(wire_mod._BULK, BulkScheduler)
-    assert wire_mod._BULK.inflight() == 0
+    assert isinstance(wire_mod.BULK, BulkScheduler)
+    assert wire_mod.BULK.inflight() == 0
     opener = http_mod.openers().get()
     assert hasattr(opener, "open")
 

@@ -32,7 +32,7 @@ from common.protocol import (
     AUTH_HEADER,
     COURSE_ENABLE_MARKER,
 )
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from hub.store_leases import LeaseSpec
 from tests.helpers.http_server import serve_fast
 
@@ -40,8 +40,8 @@ TOKEN = "sekret"
 COURSE = "c-cancel"
 
 
-def _boot(tmp_path: Path) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
-    hub = _HubQueue({}, discover_root=tmp_path)
+def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
+    hub = HubQueue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     return f"http://127.0.0.1:{srv.server_address[1]}", hub, srv
@@ -66,19 +66,19 @@ def _json(raw: bytes) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _course(tmp_path: Path, hub: _HubQueue) -> None:
+def _course(tmp_path: Path, hub: HubQueue) -> None:
     (tmp_path / COURSE / "remote-jobs").mkdir(parents=True, exist_ok=True)
     (tmp_path / COURSE / "training_log.jsonl").touch()
     (tmp_path / COURSE / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
     hub.discover(force=True)
 
 
-def _publish(hub: _HubQueue, jid: str) -> None:
+def _publish(hub: HubQueue, jid: str) -> None:
     """往课 store 发一份未结算 job（payload 落盘即进可领池）。"""
     hub._stores[COURSE].publish(jid, {"job_id": jid, "it": 3, "role": "online"}, b"PK\x03\x04fake")
 
 
-def _cancelled_ids(hub: _HubQueue) -> list[str]:
+def _cancelled_ids(hub: HubQueue) -> list[str]:
     return [
         str(e.get("job_id"))
         for e in hub._stores[COURSE]._read_ledger()
@@ -174,9 +174,9 @@ def test_cancel_job_endpoint_refuses_job_with_result(tmp_path: Path) -> None:
 
 def test_store_cancel_job_predicate_matches_the_batch_version(tmp_path: Path) -> None:
     """判据同源（评审 F4）：单 job 版只在「可领取池 ∧ 不在飞」时撤——与全池版同一对原语。"""
-    from hub.store import _JobStore
+    from hub.store import JobStore
 
-    store = _JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
     store.publish("only-1", {"job_id": "only-1", "it": 3, "role": "online"}, b"PK\x03\x04fake")
     assert store.cancel_job("only-1", reason="unit")["cancelled"] is True
     # 全池版此时无可撤（同一个池判据）——两条腿不分叉。

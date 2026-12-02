@@ -7,7 +7,7 @@
 * `hub/offline.py`（路由混入，L0 附近）：`GET /offline/task-pack` 的**过期门**（§8.3）与
   **缺包自愈门**（§3.4）；
 * `hub/queue_offline.py`（离线任务清单 + 租约混入）：`GET /offline/tasks` 的清单读数
-  （`task_state` / `TASK_STATE_RANK` / `_file_sha256`）。
+  （`task_state` / `TASK_STATE_RANK` / `file_sha256`）。
 
 在 origin 里它们住 `hub_server.py` 的**模块级**（那时 hub 是一个文件、一个层）。S4 把 hub 拆成
 `hub/*` 之后，把这批助手挂在 `hub/http_face.py`（L5）上会让上面两个低层读者**向上** import ——
@@ -437,7 +437,7 @@ def _hub_log(msg: str) -> None:
     _log(msg)
 
 
-def _file_sha256(path: Path) -> str:
+def file_sha256(path: Path) -> str:
     """整个文件（可读时）的 sha256；读不到（不存在/权限）→ `""` = 不参与判定。"""
     h = hashlib.sha256()
     try:

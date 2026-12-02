@@ -40,7 +40,7 @@ from common.protocol import (
 from common.protocol import (
     job_id as make_job_id,
 )
-from hub.server import _HubQueue, _JobStore
+from hub.server import HubQueue, JobStore
 from remote.hub_client import HubClientError
 from remote.job_lifecycle import ClaimSpec
 
@@ -244,15 +244,15 @@ def test_publish_twice_in_same_store_is_still_idempotent(tmp_path: Path) -> None
 # ------------------------------------------------------------------ ② 归属唯一化
 
 
-def _hub(tmp_path: Path, courses: tuple[str, ...] = ("a", "b")) -> _HubQueue:
+def _hub(tmp_path: Path, courses: tuple[str, ...] = ("a", "b")) -> HubQueue:
     stores = {
-        c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
+        c: JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
         for c in courses
     }
-    return _HubQueue(stores, order=list(courses))
+    return HubQueue(stores, order=list(courses))
 
 
-def _publish_store(hub: _HubQueue, course: str, jid: str, *, course_fp: str = "8" * 64) -> None:
+def _publish_store(hub: HubQueue, course: str, jid: str, *, course_fp: str = "8" * 64) -> None:
     hub._stores[course].publish(jid, _manifest(course_fp=course_fp), b"PK\x03\x04fake")
 
 

@@ -274,7 +274,8 @@ def test_run_owns_unregister_on_exit() -> None:
         "run 没把监护/收线交给带 try/finally 的 `_supervise` —— 会话收线（unregister + 清子进程）会漏"
     )
     calls = [c for t in finals for stmt in t.finalbody for c in ast.walk(stmt) if isinstance(c, ast.Call)]
-    names = {getattr(c.func, "id", "") for c in calls}
+    # 收线经公开端口（`NODE.unregister(...)`）⇒ 名字取 `Name.id` 或 `Attribute.attr`。
+    names = {getattr(c.func, "id", "") or getattr(c.func, "attr", "") for c in calls}
     assert names >= {"unregister", "_terminate"}, f"finally 里少了收线步骤：{sorted(names)}"
     terminated = {getattr(c.args[0], "id", "") for c in calls if getattr(c.func, "id", "") == "_terminate" and c.args}
     assert terminated == {"agent", "cfp"}, f"收线要清 agent + cloudflared，实际清了 {sorted(terminated)}"

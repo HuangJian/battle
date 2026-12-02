@@ -1,10 +1,10 @@
 """hub/queue_auth.py — 鉴权面与 `halt_workers` 旧名的委派。
 
-`_HubQueue` 的七个域混入之一（S4 第十五刀）。它是**覆写簇**：四个方法覆写 `_AuthGuard`
+`HubQueue` 的七个域混入之一（S4 第十五刀）。它是**覆写簇**：四个方法覆写 `_AuthGuard`
 的同名实现，就为了加一层「单课程借 store」的岔路。
 
 为什么这四个必须委派而不能用自己那份：鉴权面是**进程级一份**，而单课程 hub 的计数/封禁
-历史就住在那一份 `_JobStore` 里——既有用例会在 store 上预热 5 次失败再断言下一个请求拿到
+历史就住在那一份 `JobStore` 里——既有用例会在 store 上预热 5 次失败再断言下一个请求拿到
 403，也会在 HTTP 请求后断言 `store._auth_fail` 被更新。各存一份副本会让这两类断言全部反，
 且是对生产行为的真实偏离（两个计数器算 5 次阈值）。
 
@@ -21,14 +21,14 @@ from __future__ import annotations
 
 from hub.auth import AuthState, _AuthGuard
 from hub.queue_peer import QueuePeer
-from hub.store import _JobStore
+from hub.store import JobStore
 
 
 class QueueAuthMixin(_AuthGuard, QueuePeer):
     """域混入：见模块头部。"""
 
     # ---- 由组合类 `__init__` / 兄弟簇提供（混入只见 `self`；声明一律是裸注解）----
-    _solo: _JobStore | None
+    _solo: JobStore | None
 
     # ---- 进程级状态（单课程借 store，多课程用自己那份） ----
     #: 进程级读写（`all_halted()` 的旧名）：既有测试/调用方直接读写它。
@@ -42,7 +42,7 @@ class QueueAuthMixin(_AuthGuard, QueuePeer):
 
     # ---- 鉴权面：同样「单课程借 store」。
     # 为什么这四个必须委派而不能用自己那份：鉴权面是**进程级一份**，而单课程 hub 的
-    # 计数/封禁历史就住在那一份 `_JobStore` 里——既有用例会在 store 上预热 5 次失败
+    # 计数/封禁历史就住在那一份 `JobStore` 里——既有用例会在 store 上预热 5 次失败
     # 再断言下一个请求拿到 403，也会在 HTTP 请求后断言 `store._auth_fail` 被更新。
     # 各存一份副本会让这两类断言全部反，且是对生产行为的真实偏离（两个计数器）。
     def auth_failure(self, ip: str) -> int:

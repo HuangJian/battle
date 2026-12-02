@@ -185,8 +185,8 @@ def _bare_loop(tmp_path: Path) -> TrainingLoop:
     loop._soft_remediate_count = 0
     loop._train_sec_total = 0.0
     loop._train_samples_total = 0.0
-    loop._jsonl_path = tmp_path / "training_log.jsonl"
-    loop._leg_abort = False
+    loop.jsonl_path = tmp_path / "training_log.jsonl"
+    loop.leg_abort = False
     from worker.loop_guards_trip import GuardTrip
 
     loop.guard_trip = GuardTrip(loop)
@@ -301,7 +301,7 @@ def test_composition_raises_on_a_dead_leg_instead_of_retrying(
 
     monkeypatch.setattr(lrs.time, "sleep", lambda _s: None)
     loop = _bare_loop(tmp_path)
-    loop._leg_abort = True
+    loop.leg_abort = True
     _install_fake_steps(loop, [], raise_at="ppo")
     with pytest.raises(RuntimeError):
         loop.run_one_round(1)

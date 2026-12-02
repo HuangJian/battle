@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import types
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -204,8 +205,15 @@ def test_run_plan_returns_none_on_disk_failure(monkeypatch) -> None:
     """磁盘门必须在起 agent 之前把整段拒掉；`run` 统一把它映射成退出码 2。"""
     import remote.rollout_node as rn
 
-    monkeypatch.setattr(rn, "probe_cloud_env", lambda: "local")
-    monkeypatch.setattr(rn, "resolve_link", lambda env, want, has_ts: "direct")
+    monkeypatch.setattr(
+        rn,
+        "NODE",
+        replace(
+            rn.NODE,
+            probe_env=lambda: "local",
+            resolve_link=lambda env, want, has_ts: "direct",
+        ),
+    )
     monkeypatch.setattr(rn.node_report, "startup_disk", lambda cfg: ((10, 20), "disk below floor"))
     plan = rn._run_plan(_cfg(), lambda line: None, Path("/code"), "ts", "10.0.0.1", "tok")
     assert plan is None

@@ -63,7 +63,7 @@ from common.protocol import (
     OFFLINE_RESULT_PATH,
     OFFLINE_TASKS_PATH,
 )
-from hub.store import _JobStore
+from hub.store import JobStore
 from tests.helpers.console_stub import NoHandoffConsole
 from tests.subproc_util import spawn_bound_port
 
@@ -170,7 +170,7 @@ def _seed_jobs(job_root: Path, jsonl: Path, jids: list[str]) -> None:
     两个并存的 pending**（实测账本：`job_pending j1` → `job_cancelled j1` → `job_pending j2`）。
     本层要的是 hub 侧看到的**盘面形状**，直写才是同一件事的最小构造（`tests/hub` 同款）。
     """
-    st = _JobStore(job_root, jsonl)
+    st = JobStore(job_root, jsonl)
     for jid in jids:
         st.publish(jid, {"job_id": jid, "it": 1, "role": "online"}, b"PK\x03\x04fake")
 

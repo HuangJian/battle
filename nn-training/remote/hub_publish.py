@@ -7,7 +7,7 @@
 校验落位之间没有共享的可变状态。
 
 **为什么是 L2 而不是 L1**：它要 `remote.hub_client` 的 `cancel_stale_jobs` 与
-`_previous_job_id`（job 身份守卫要读上一轮的 job），所以拓扑秩 = 1 + 1 = **2**。
+`previous_job_id`（job 身份守卫要读上一轮的 job），所以拓扑秩 = 1 + 1 = **2**。
 方向是单向的：`hub_client` **不** import 本模块（否则就是环），因此这里**不留门面** ——
 调用点（`trainer/loop_remote_job.py`、`trainer/bc_loop.py`、`hub/smoke_loopback.py`）
 直接 `from remote.hub_publish import PublishSpec, publish_job`。
@@ -56,7 +56,7 @@ from common.protocol import (
 from common.protocol import (
     job_id as make_job_id,
 )
-from remote.hub_client import _previous_job_id, cancel_stale_jobs
+from remote.hub_client import cancel_stale_jobs, previous_job_id
 from remote.hub_http import HubClientError
 from remote.payload_pack import PackSpec
 from remote.payload_pack import pack_payload_zip as pack_payload_zip
@@ -285,7 +285,7 @@ def _stage_payload_extras(
         m["ts_code_sha256"] = str(spec.ts_code_sha256)
         m["rollout"] = rollout_spec
         # ★ opt-blob-diet（2026-09-24，§3.4）：kind=iter 不再把 payload 撑成「带权重」。
-        # 节点侧 rollout 要的那份权重改由 `init` blob 提供（worker 的 `_resolve_weights`
+        # 节点侧 rollout 要的那份权重改由 `init` blob 提供（作业壳的 `resolve_init_weights`
         # 会在 **rollout 之前**把它落到 `job_dir/init_weights.json`）。
         # 代价 = 发布端多一条守卫：没有权重就根本不该发这份活（否则云上必炸在半路）。
         if not (spec.init_weights_path and Path(spec.init_weights_path).exists()):
@@ -352,7 +352,7 @@ def _stage_keys(
     # 为什么由**这里**写而不是让 worker 自己推「it−1 邻接」：身份映射的键就是 job_id，
     # 让读取端再推一遍 = 第二份真相。扫不到（首轮 / 上一轮已 prune / 换机重开）⇒ **不添键**
     # （旧端忽略未知键，但没有键才是“回退内容寻址”的准确表述）。
-    _prev = _previous_job_id(job_root_p, spec.run_id, spec.course_fp, spec.it)
+    _prev = previous_job_id(job_root_p, spec.run_id, spec.course_fp, spec.it)
     if _prev:
         m["opt_from"] = _prev
     # ---- R3（M4）：opt 回传的**形态位**（2026-10-14，plan/wire-diet.plan.md §3 R3 / §12）----

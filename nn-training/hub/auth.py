@@ -2,7 +2,7 @@
 
 ## 为什么单独成模块
 
-`_HubQueue` 的七个域混入里有一个是**鉴权面**（`hub/queue_auth.py`）：它要做
+`HubQueue` 的七个域混入里有一个是**鉴权面**（`hub/queue_auth.py`）：它要做
 「单课程借 store、多课程用自己那份」的委派，而两条路都要 `_AuthGuard`。但 `hub/*`
 **不得** import `hub_server`（否则与「`hub_server` import 混入」成环，而本仓的环只有
 「下沉共同依赖」与「参数注入」两种处理方式，`DEFERRED_CYCLES` 至今是空的）。
@@ -52,10 +52,10 @@ def is_loopback(ip: str) -> bool:
 
 
 class _AuthGuard:
-    """D9 鉴权闭锁（提取自 `_JobStore`，2026-09-18）。
+    """D9 鉴权闭锁（提取自 `JobStore`，2026-09-18）。
 
     为什么要独立成类：多课程单 hub 之后**鉴权面是进程级的一份**（一个 IP 的失败计数
-    不该按课程各算一套，否则“同一来源 5 次无效鉴权”会把封禁阈值变成 5×N）。`_JobStore`
+    不该按课程各算一套，否则“同一来源 5 次无效鉴权”会把封禁阈值变成 5×N）。`JobStore`
     仍继承它（旧调用/旧测试的 `store.is_blocked(...)` 逐字不变）。"""
 
     def __init__(self, now_fn=None) -> None:

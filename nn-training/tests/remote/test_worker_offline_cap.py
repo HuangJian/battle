@@ -40,7 +40,7 @@ from common.protocol import (
     ROLE_ONLINE,
     WORKER_ID_HEADER,
 )
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from remote.job_lifecycle import ClaimSpec
 from remote.worker import WorkerLoopSpec
 from tests.helpers.http_server import serve_fast
@@ -82,7 +82,7 @@ def test_peek_sends_no_role_header_by_default(monkeypatch: pytest.MonkeyPatch) -
 def test_claim_sends_role_header_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """★ **claim 也必须带头**（F6 的老毛病 + 自锁陷阱）。
 
-    归属闸下沉到 `_JobStore._claim_locked` 之后，claim 不带头 = 带标 worker 被当在线盘，
+    归属闸下沉到 `JobStore._claim_locked` 之后，claim 不带头 = 带标 worker 被当在线盘，
     自己 peek 到的活当场被拒（peek 绿、claim 红——最难看的一种）。
     """
     seen: list[dict] = []
@@ -238,8 +238,8 @@ def test_notebook_pull_worker_adds_offline_flag(
 # ---------------------------------------------------------------- ② 端到端
 
 
-def _boot(tmp_path: Path) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
-    hub = _HubQueue({}, discover_root=tmp_path)
+def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
+    hub = HubQueue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     return f"http://127.0.0.1:{srv.server_address[1]}", hub, srv
@@ -296,7 +296,7 @@ def _publish_offline_course(root: Path, course: str, jid: str) -> None:
     参与归属）：归属是 job 自己的属性（发布时定死）——这正是本文件要钉住的那条
     （旧口径靠 mode，切一次就漂）。
     """
-    from hub.server import _JobStore
+    from hub.server import JobStore
 
     job_root = root / course / "remote-jobs"
     job_root.mkdir(parents=True, exist_ok=True)
@@ -304,7 +304,7 @@ def _publish_offline_course(root: Path, course: str, jid: str) -> None:
     jsonl.touch()
     # 开课标记 = hub/训练侧的「在训」闸（2026-09-20）；不写它，hub 不登记这门课。
     (root / course / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    store = _JobStore(job_root, jsonl)
+    store = JobStore(job_root, jsonl)
     store.publish(
         jid,
         {

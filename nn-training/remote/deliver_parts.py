@@ -444,7 +444,7 @@ def build_artifact_body(spec: ArtifactBody) -> dict:
         # （同名 it 的历史行一律不取——见 `_row_for`）；找不到就只发权重（不含 row）。
         "row": row,
         # 云机 A 层评估的就地读数（`eval_on_cloud`）：与权重同一趟回去，hub 侧并进课程账本
-        # （`_HubQueue.merge_eval_rows`）——否则控制台要等整段结束才知道读数，而「一条跑偏的腿」
+        # （`HubQueue.merge_eval_rows`）——否则控制台要等整段结束才知道读数，而「一条跑偏的腿」
         # 正是这条腿要尽早看见的东西。空列表 = 本轮没评（或已降到「只发权重」）。
         "eval_rows": eval_rows,
         # 血缘（hub 侧据此把这条腿接回某个 run；全是 manifest 里的原值）

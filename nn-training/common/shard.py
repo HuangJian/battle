@@ -1,7 +1,7 @@
 """common/shard.py — shard 清单 + 远端结果容器校验 + 唯一落盘出口（S5 第十一刀，2026-09-27）。
 
 从 `common/distribution.py` 搬出（**逐字节不动**）：per-tick / 意图 / BC 三份 shard 清单、
-`BC_COLLECTOR`、`_shard_files_for` / `validate_result` / `write_shard`。
+`BC_COLLECTOR`、`shard_files_for` / `validate_result` / `write_shard`。
 `common/distribution.py` 留 `X as X` 门面 ⇒ 全仓 `common.distribution.validate_result(...)` 与
 `from common.distribution import write_shard` 一行不改（容器格式契约见 `common.distribution` 头部）。
 
@@ -113,7 +113,7 @@ OPTION_LOW_SHARD_FILES = (
     "mask.npy",
 )
 
-#: option-low 线的 collector 标识（`_shard_files_for` 的清单判据）。
+#: option-low 线的 collector 标识（`shard_files_for` 的清单判据）。
 OPTION_LOW_COLLECTOR = "OPTION-LOW-RL"
 
 
@@ -141,7 +141,7 @@ BC_SHARD_FILES = (
 )
 
 
-#: BC 语料任务的 manifest collector 标识（`_shard_files_for` 的清单判据）。
+#: BC 语料任务的 manifest collector 标识（`shard_files_for` 的清单判据）。
 BC_COLLECTOR = "BC-GOD"
 
 
@@ -184,7 +184,7 @@ RL_REWARD_FILES: tuple[str, ...] = (METRICS_NAME, REWARD_NAME)
 #: 分叉的**唯一**已证根因。代价（实测 xz 后）：payload +474 KB / +10.5%（4.50 → 4.98 MB）。
 #: `lp_*` 可以留：两臂都不过 DROP，f16 是对称的（且 xz 后只多 ~10 KB）。
 #: 加字段/改名时：这里 + `reports/wire-diet-2026-10-14.md` 的误差实测表**必须**同 commit 改
-#: （`tests/remote/test_payload_slim.py` 拿本表与读端的 `_RL_SHARD_SPEC` 对账，另有一条
+#: （`tests/remote/test_payload_slim.py` 拿本表与读端的 `RL_SHARD_SPEC` 对账，另有一条
 #: 断言本集合与 `REPLAY_DROP_FILES` **不相交**）。
 #: ⚠ 原注释指向的 `plan/wire-diet.plan.md` 已不存在（全仓只有 reports/ 那份）；改指真实出处。
 RL_F16_FIELDS: tuple[str, ...] = ("lp_move", "lp_fire")
@@ -192,7 +192,7 @@ RL_F16_FIELDS: tuple[str, ...] = ("lp_move", "lp_fire")
 
 # ---------------- 结果校验（先验后落盘的红线所在） ----------------
 def _is_intent_line(manifest: dict) -> bool:
-    """意图 RL 线的两条判据（`collector` 或 `a_intent.npy` 键）——`_shard_files_for` 与
+    """意图 RL 线的两条判据（`collector` 或 `a_intent.npy` 键）——`shard_files_for` 与
     `remote.replay_corpus.corpus_products` 共用，避免两处各写一份判据后漂开。"""
     return manifest.get("collector") == "INTENT-RL" or "a_intent.npy" in manifest
 
@@ -208,14 +208,6 @@ def _is_replay_fmt(manifest: dict) -> bool:
 
 
 def shard_files_for(manifest: dict) -> tuple:
-    """公开查询：这份 manifest 的 shard 必需文件清单（`_shard_files_for` 的门面）。
-
-    测试与外部调用只认这个名字（私有实现保留给本模块内部的三处调用）。
-    """
-    return _shard_files_for(manifest)
-
-
-def _shard_files_for(manifest: dict) -> tuple:
     """BC 语料 shard（collector=BC-GOD）用 BC_SHARD_FILES；意图 RL shard（collector=
     INTENT-RL）用 INTENT_SHARD_FILES；其余 per-tick SHARD_FILES。
 
@@ -264,7 +256,7 @@ def validate_result(
         if files:
             return f"bc loss-skip shard must carry no files (got {sorted(files)})"
         return None
-    want = _shard_files_for(manifest)
+    want = shard_files_for(manifest)
     got = set(files.keys())
     if got != set(want):
         # 多出来的只允许是 OPTIONAL_SHARD_FILES（v6 的 a_hold/lp_hold）；
@@ -325,13 +317,13 @@ def write_shard(
     manifest.json 的字节口径见 `manifest_bytes`（二进制写：跨平台同字节）。
     """
     # ★ B1 v6（2026-10-20）：**可选项也要落盘**。
-    # 原先这里只写 `_shard_files_for(manifest)`（必需清单）⇒ 节点上传的
+    # 原先这里只写 `shard_files_for(manifest)`（必需清单）⇒ 节点上传的
     # `a_hold.npy`/`lp_hold.npy` 被**静默丢弃**，落盘的 shard 于是有 9 宽 mask
     # 却没有 hold 两列 ⇒ 云 worker 加载时 `_check_mask_width` 直接炸：
     #   `mask.npy 形状 (620, 9) 与动作空间不符：a_hold.npy 不在 ⇒ 期望 (7,)`
     # （那条校验是在**正确报警**，根因在写盘侧 —— 丢文件比报错更隐蔽：
     #  若没有那条校验，worker 会按 7 宽读 9 宽 mask，静默错位。）
-    names = list(_shard_files_for(manifest))
+    names = list(shard_files_for(manifest))
     names += [n for n in OPTIONAL_SHARD_FILES if n in files]
     if on_receive is not None:
         on_receive(os.path.basename(out_dir), files, manifest)

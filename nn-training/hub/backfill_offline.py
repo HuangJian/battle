@@ -37,10 +37,10 @@ from pathlib import Path
 import remote.delta_files as delta_files
 from common.cli import house_parser, run_main
 from common.logutil import tag_logger
-from hub.server import _JobStore
+from hub.server import JobStore
 
 # `_weights_archive_root` 随归档那段一起搬进了离线段混入（S4：`hub_server` 收口成门面后
-# 自己不再有实现）——它读的仍是同一个 env，而 `_JobStore` 从门面取（名字是契约）。
+# 自己不再有实现）——它读的仍是同一个 env，而 `JobStore` 从门面取（名字是契约）。
 from hub.store_offline import _round_is_complete, _weights_archive_root
 
 #: 行日志：格式/时间戳只走 `common/logutil`（`[HH:MM:SS] [tag] msg`）。
@@ -52,8 +52,8 @@ def backfill_course(traj_root: Path, course: str, *, log=print) -> dict:
     traj = Path(traj_root) / course
     if not (traj / "remote-jobs").is_dir():
         raise SystemExit(f"课程目录不存在或没有 remote-jobs: {traj}")
-    store = _JobStore(traj / "remote-jobs", traj / "training_log.jsonl")
-    base = traj / "remote-jobs" / _JobStore.OFFLINE_DIR
+    store = JobStore(traj / "remote-jobs", traj / "training_log.jsonl")
+    base = traj / "remote-jobs" / JobStore.OFFLINE_DIR
     runs = sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
     # 全部轮次先收集再**按 it 升序**处理：活动权重那条路（"没有更新的轮次才推进"）在
     # 账本还没有 iteration 行的老段上，靠的正是"最后处理的是最大 it"。
@@ -97,7 +97,7 @@ def backfill_course(traj_root: Path, course: str, *, log=print) -> dict:
             counts["skipped"] += 1
             continue
         counts["rounds"] += 1
-        if (traj / _JobStore.DELIVER_DIR / run_id / f"it-{it:03d}" / "weights.json").is_file():
+        if (traj / JobStore.DELIVER_DIR / run_id / f"it-{it:03d}" / "weights.json").is_file():
             counts["mirrored"] += 1
         if _archived_names(it) != before:
             counts["archived"] += 1
@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         courses = sorted(
             p.name
             for p in root.iterdir()
-            if p.is_dir() and (p / "remote-jobs" / _JobStore.OFFLINE_DIR).is_dir()
+            if p.is_dir() and (p / "remote-jobs" / JobStore.OFFLINE_DIR).is_dir()
         )
     if not courses:
         _log(f"{root} 下没有带 remote-jobs/offline 的课程")

@@ -34,7 +34,7 @@ from hub.queue_offline import (
     hold_record_merge,
     pending_export_record_merge,
 )
-from hub.server import _HubQueue
+from hub.server import HubQueue
 from hub.store_leases import LeaseSpec
 from hub.task_pack import (
     HOLD_RESTORE_GRACE_SEC,
@@ -50,7 +50,7 @@ COURSE = "c5-gae"
 STALE_ENV = "BCITY_HOLD_PROGRESS_STALE_SEC"
 
 
-def _course(tmp_path: Path, hub: _HubQueue, course: str = COURSE) -> None:
+def _course(tmp_path: Path, hub: HubQueue, course: str = COURSE) -> None:
     """造一门被 hub 发现的课（目录 + 账本 + 开课标记）——与 `test_auto_handoff` 同款。"""
     (tmp_path / course / "remote-jobs").mkdir(parents=True, exist_ok=True)
     (tmp_path / course / "training_log.jsonl").touch()
@@ -58,9 +58,9 @@ def _course(tmp_path: Path, hub: _HubQueue, course: str = COURSE) -> None:
     hub.discover(force=True)
 
 
-def _hub(tmp_path: Path, clock: list[float]) -> _HubQueue:
+def _hub(tmp_path: Path, clock: list[float]) -> HubQueue:
     """一个可注入时钟的 hub（阈值/节流的用例全靠它把时间推着走）。"""
-    return _HubQueue({}, discover_root=tmp_path, now_fn=lambda: clock[0])
+    return HubQueue({}, discover_root=tmp_path, now_fn=lambda: clock[0])
 
 
 def _disk(tmp_path: Path, course: str = COURSE) -> dict:
@@ -343,12 +343,12 @@ def test_store_gate_windows_match_task_pack_constants(
     """`store_leases` 里那份窗常量是**抄本**（它不许 import 调度上层）⇒ 这份对账必须有。"""
     import hub.store_leases as sl
     from common.hold_window import HOLD_PROGRESS_STALE_SEC as TP_STALE
-    from hub.server import _JobStore
+    from hub.server import JobStore
 
     assert sl.HOLD_STALE_SEC == TP_STALE == 900.0
     assert sl.HOLD_STALE_ENV == STALE_ENV
     # 缺省与 env 两条路都对得上（同一把尺子：窗在两边都必须能调）
-    store = _JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "log.jsonl")
     monkeypatch.delenv(STALE_ENV, raising=False)
     default_sec = store._hold_stale_sec()
     assert default_sec == 900.0

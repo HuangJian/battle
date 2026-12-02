@@ -38,10 +38,10 @@ if str(ROOT) not in sys.path:
 
 from tests.helpers import backend_contract_scan as scan
 from worker.backend import REQUIRED_UPDATE_KWARGS
-from worker.modes import _MODE_BACKEND_NAMES, _MODES
+from worker.modes import MODE_BACKENDS, MODE_NAMES
 
 #: 模式 → 静态契约结论（模块级：parametrize 在收集期就要值）。
-_SCANS: dict[str, scan.ModuleScan] = {m: scan.scan_module(_MODE_BACKEND_NAMES[m]) for m in _MODES}
+_SCANS: dict[str, scan.ModuleScan] = {m: scan.scan_module(MODE_BACKENDS[m]) for m in MODE_NAMES}
 
 
 def test_the_scanner_actually_catches_the_p0_1_shape(tmp_path: Path) -> None:
@@ -112,12 +112,12 @@ def test_the_scanner_actually_catches_the_p0_1_shape(tmp_path: Path) -> None:
 
 def test_all_modes_have_a_registered_backend() -> None:
     """模式注册表与后端注册表必须逐项对应——新增模式忘记注册后端即失败。"""
-    assert set(_MODES) == set(_MODE_BACKEND_NAMES), (
-        f"--mode 取值 {sorted(_MODES)} 与后端注册表 {sorted(_MODE_BACKEND_NAMES)} 不一致"
+    assert set(MODE_NAMES) == set(MODE_BACKENDS), (
+        f"--mode 取值 {sorted(MODE_NAMES)} 与后端注册表 {sorted(MODE_BACKENDS)} 不一致"
     )
 
 
-@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("mode", MODE_NAMES)
 def test_backend_exposes_the_five_contract_members(mode: str) -> None:
     """结构契约：后端模块须具备流式迭代调用的 5 个成员（= `isinstance` 的静态同义）。"""
     s = _SCANS[mode]
@@ -132,7 +132,7 @@ def test_backend_exposes_the_five_contract_members(mode: str) -> None:
     )
 
 
-@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("mode", MODE_NAMES)
 def test_update_accepts_stream_injected_kwargs(mode: str) -> None:
     """签名契约（P0-1 捕获器）：update 必须接受 stream.py 无条件注入的所有关键字。
 
@@ -165,7 +165,7 @@ def test_update_accepts_stream_injected_kwargs(mode: str) -> None:
 STREAM_EPISODE_LOAD_ARGS = ("path", 0.995, 0.95)
 
 
-@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("mode", MODE_NAMES)
 @pytest.mark.parametrize("member", ("load_episode_from_shard", "load_episodes"))
 def test_episode_loaders_accept_stream_call_shape(mode: str, member: str) -> None:
     """装载面签名契约：三个后端都能接住 stream.py 的**实际**调用（带 gamma/lam）。
@@ -188,7 +188,7 @@ def test_episode_loaders_accept_stream_call_shape(mode: str, member: str) -> Non
         ) from None
 
 
-@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("mode", MODE_NAMES)
 def test_update_is_exposed(mode: str) -> None:
     """stream.py:286 调用的是 `update`，不是 `ppo_update*`——别名必须存在且是普通函数。
 

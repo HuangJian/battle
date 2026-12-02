@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from trainer.loop_remote_job import _trim_shards_to_quota
+from trainer.loop_remote_job import trim_shards_to_quota
 from trainer.loop_round_steps import RoundSteps
 from trainer.loop_volume import VolumePlanner
 from worker.events import RolloutEndSpec, write_iteration, write_rollout_end
@@ -107,7 +107,7 @@ def test_publish_chain_prefilter_protected_trim_and_mem(tmp_path: Path) -> None:
     assert stats["prefilter"]["kept"] == len(sel.keep)
 
     # quota 故意小于每关 protected 总量 ⇒ 只有 protected 硬保留能拦住 seed 序前缀反杀。
-    kept, trimmed, _samples = _trim_shards_to_quota(
+    kept, trimmed, _samples = trim_shards_to_quota(
         after_prefilter, 300, mem=mem, protected=set(sel.keep) or None
     )
     assert set(sel.keep) <= {p.name for p in kept}, "protected 不许被裁"

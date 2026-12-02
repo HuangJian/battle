@@ -9,8 +9,8 @@
   ③ **读数纪律**：TTL 剔除 · 条数上限 · `severity` 只认两档 · `reason`/`detail` 长度封顶；
   ④ **端点形状**：缺 `worker` 或 `reason` ⇒ 400、体越界 ⇒ 413、正常 ⇒ 200 且**真的落进读面**。
 
-夹具与 `tests/hub/test_worker_prefetch.py` **同源**（那条腿就是本条腿的形状来源：`_Clock` 假钟 +
-`_hub_with_course` 自动发现 + `_Stub` 最小宿主）——直接复用那三个，不再抄第二份。
+夹具与 `tests/hub/test_worker_prefetch.py` **同源**（那条腿就是本条腿的形状来源：`Clock` 假钟 +
+`hub_with_course` 自动发现 + `_Stub` 最小宿主）——直接复用那三个，不再抄第二份。
 """
 
 from __future__ import annotations
@@ -28,9 +28,9 @@ if str(ROOT) not in sys.path:
 
 from common.protocol import WORKER_ERROR_TTL_SEC
 from hub.admin import WORKER_ERROR_BODY_MAX, AdminRoutes
-from hub.queue import _HubQueue
+from hub.queue import HubQueue
 from hub.queue_observe import WORKER_ERROR_RING_MAX
-from tests.hub.test_worker_prefetch import _Clock, _hub_with_course
+from tests.hub.test_worker_prefetch import Clock, hub_with_course
 
 REPORT = {
     "worker": "kaggle-c:1",
@@ -46,11 +46,11 @@ REPORT = {
 
 
 class _Stub(AdminRoutes):
-    """最小宿主：真的 `_HubQueue` + 假请求（与 `test_worker_prefetch.py::_Stub` 同规）。"""
+    """最小宿主：真的 `HubQueue` + 假请求（与 `test_worker_prefetch.py::_Stub` 同规）。"""
 
     def __init__(
         self,
-        hub: _HubQueue,
+        hub: HubQueue,
         body: bytes = b"",
         content_length: str | None = None,
         path: str = "/admin/worker-error",
@@ -72,13 +72,13 @@ class _Stub(AdminRoutes):
         self.sent.append((obj, status))
 
 
-def _post(hub: _HubQueue, payload: dict, **kw: Any) -> _Stub:
+def _post(hub: HubQueue, payload: dict, **kw: Any) -> _Stub:
     st = _Stub(hub, json.dumps(payload).encode("utf-8"), **kw)
     st._post_worker_error()
     return st
 
 
-def _get(hub: _HubQueue, since: float = 0.0) -> dict:
+def _get(hub: HubQueue, since: float = 0.0) -> dict:
     st = _Stub(hub, path=f"/admin/errors?since={since}")
     st._admin_errors()
     assert st.sent[-1][1] == 200
@@ -91,7 +91,7 @@ def _get(hub: _HubQueue, since: float = 0.0) -> dict:
 
 def test_endpoint_requires_worker_and_reason(tmp_path: Path) -> None:
     """缺 `worker` 或缺 `reason` ⇒ 400，且**不落**任何行（无归属/无原因的行没法渲染）。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     st = _post(hub, {**REPORT, "worker": ""})
     assert st.sent[-1][1] == 400
     # 400 的正文必须点名**缺哪个字段**（排障者不必去读源码）——用前缀而不是子串：
@@ -105,7 +105,7 @@ def test_endpoint_requires_worker_and_reason(tmp_path: Path) -> None:
 
 def test_endpoint_rejects_oversized_body_and_bad_json(tmp_path: Path) -> None:
     """体越界 ⇒ 413（不读进内存）；坏 JSON / 非对象 ⇒ 400（响亮，不当空报告）。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     st = _Stub(hub, content_length=str(WORKER_ERROR_BODY_MAX + 1))
     st._post_worker_error()
     assert st.sent[-1][1] == 413
@@ -124,8 +124,8 @@ def test_endpoint_rejects_oversized_body_and_bad_json(tmp_path: Path) -> None:
 
 def test_endpoint_accepts_a_report_and_lands_it_in_the_readout(tmp_path: Path) -> None:
     """正常上报 ⇒ 200，并且**真的落进**读面（端到端接线），字段逐项归一。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     st = _post(hub, {**REPORT, "ignored": 1})
     assert st.sent == [({"ok": True, "worker": "kaggle-c:1"}, 200)]
 
@@ -146,20 +146,20 @@ def test_endpoint_accepts_a_report_and_lands_it_in_the_readout(tmp_path: Path) -
 
 def test_severity_only_two_levels_and_lengths_capped(tmp_path: Path) -> None:
     """`severity` 只认 `err`/`warn`（其余归 warn）；`reason`/`detail` 长度封顶（不把体撑爆）。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     _post(hub, {**REPORT, "severity": "critical", "reason": "x" * 5000, "detail": "y" * 9000})
     rec = hub.worker_errors(0.0)["errors"][0]
     assert rec["severity"] == "warn"
     assert len(rec["reason"]) == 2000 and len(rec["detail"]) == 4000
 
-    hub2 = _hub_with_course(tmp_path / "b", _Clock())
+    hub2 = hub_with_course(tmp_path / "b", Clock())
     _post(hub2, {**REPORT, "severity": "err"})
     assert hub2.worker_errors(0.0)["errors"][0]["severity"] == "err"
 
 
 def test_mixin_guard_needs_identity_even_when_called_directly(tmp_path: Path) -> None:
     """直调 `note_worker_error` 也要过同一个门（HTTP 层不是唯一入口）。"""
-    hub = _hub_with_course(tmp_path, _Clock())
+    hub = hub_with_course(tmp_path, Clock())
     assert hub.note_worker_error({"worker": "", "reason": "boom"}) == {}
     assert hub.note_worker_error({"worker": "w1", "reason": "  "}) == {}
     assert hub.worker_errors(0.0)["errors"] == []
@@ -173,8 +173,8 @@ def test_since_cursor_is_incremental_and_hub_clocked(tmp_path: Path) -> None:
 
     游标口径是 hub 的到达时钟（`at`），所以「上报方钟快/钟慢」都不影响增量性。
     """
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     _post(hub, {**REPORT, "ts": 1e12})  # 事件钟离谱地"未来"——不得污染游标
     first = _get(hub, 0.0)
     assert len(first["errors"]) == 1
@@ -195,8 +195,8 @@ def test_since_cursor_is_incremental_and_hub_clocked(tmp_path: Path) -> None:
 
 def test_readout_is_bounded_by_ttl_and_ring(tmp_path: Path) -> None:
     """TTL 剔除（超窗不再服务）+ 条数上限（失败风暴不吃光内存）。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     for i in range(3):
         clock.t += 1.0
         hub.note_worker_error({**REPORT, "reason": f"boom-{i}"})
@@ -210,7 +210,7 @@ def test_readout_is_bounded_by_ttl_and_ring(tmp_path: Path) -> None:
     assert hub.worker_errors(0.0)["errors"] == [], "超窗必须剔除"
 
     # 条数上限：塞满上限 + 5，读面只留最后 WORKER_ERROR_RING_MAX 条（最老的 5 条被挤掉）
-    hub2 = _hub_with_course(tmp_path / "ring", _Clock())
+    hub2 = hub_with_course(tmp_path / "ring", Clock())
     for i in range(WORKER_ERROR_RING_MAX + 5):
         hub2.note_worker_error({**REPORT, "reason": f"r{i}"})
     rows = hub2.worker_errors(0.0)["errors"]
@@ -220,8 +220,8 @@ def test_readout_is_bounded_by_ttl_and_ring(tmp_path: Path) -> None:
 
 def test_report_does_not_touch_dispatch_state(tmp_path: Path) -> None:
     """★ 契约回归：上报**不进任何派发判据**——可领取池 / 游标 / 在飞一字不变。"""
-    clock = _Clock()
-    hub = _hub_with_course(tmp_path, clock)
+    clock = Clock()
+    hub = hub_with_course(tmp_path, clock)
     hub._stores["c1"].publish(
         "j" * 16, {"payload_sha256": "0" * 64, "runId": "r1", "it": 7}, b"PK\x03\x04fake"
     )

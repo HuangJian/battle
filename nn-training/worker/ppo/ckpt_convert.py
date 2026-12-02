@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -58,6 +59,7 @@ import numpy as np
 from common.errors import ProtocolError
 
 __all__ = [
+    "AdamHyper",
     "drop_vacuous_nodes",
     "paddle_state_to_torch",
     "pow_from_step",
@@ -70,6 +72,18 @@ ParamRef = tuple[str, str, tuple[int, ...]]
 
 DEFAULT_BETAS = (0.9, 0.999)
 DEFAULT_EPS = 1e-8
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdamHyper:
+    """torch Adam 的三项超参（Paddle 侧只有 betas/eps 可直接读）。"""
+
+    betas: tuple[float, float] = DEFAULT_BETAS
+    eps: float = DEFAULT_EPS
+    weight_decay: float = 0.0
+
+
+_DEFAULT_HYPER = AdamHyper()
 
 
 def pow_from_step(beta: float, steps: int) -> np.float32:
@@ -287,9 +301,7 @@ def paddle_state_to_torch(
     *,
     steps: int,
     lr: float,
-    betas: tuple[float, float] = DEFAULT_BETAS,
-    eps: float = DEFAULT_EPS,
-    weight_decay: float = 0.0,
+    hyper: AdamHyper = _DEFAULT_HYPER,
     node_steps: Sequence[int] | None = None,
 ) -> dict[str, Any]:
     """Paddle 扁平 state_dict → torch Adam state_dict（可直接喂 `torch.optim.Adam`）。
@@ -331,9 +343,9 @@ def paddle_state_to_torch(
         "param_groups": [
             {
                 "lr": float(lr),
-                "betas": (float(betas[0]), float(betas[1])),
-                "eps": float(eps),
-                "weight_decay": float(weight_decay),
+                "betas": (float(hyper.betas[0]), float(hyper.betas[1])),
+                "eps": float(hyper.eps),
+                "weight_decay": float(hyper.weight_decay),
                 "amsgrad": False,
                 "maximize": False,
                 "foreach": None,

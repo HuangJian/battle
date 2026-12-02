@@ -2,8 +2,8 @@
 
 判据同源：「**把一份 job 送到节点**」（提交 → 首发择机 → 取回择机）。三种上云形态
 （本机轮 / `kind=iter` 整轮 / `kind=run` 整段）都要走它；本簇**不碰**任何 PPO / 落位 /
-事件语义，只依赖 `remote.push_client` 的两个入口与 `trainer.loop_transport._push_over_nodes`
-（failover 判决单源——与 `_push_job_round` 同一份）。
+事件语义，只依赖 `remote.push_client` 的两个入口与 `trainer.loop_transport.push_over_nodes`
+（failover 判决单源——与 `push_job_round` 同一份）。
 
 会话 `RemotePpoJob` 由发布相位持有、只活一轮；传输对象**无自有状态**，每次调用显式收下它，
 不缓存 payload / weight 字节，也不缓存会话。宿主只提供代码包、出包器与 smoke 开关的活读数。
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 from common.log import log
 from common.protocol import ProtocolError, find_payload
 from remote.push_client import JobUpload, submit_job, wait_result
-from trainer.loop_transport import _push_over_nodes
+from trainer.loop_transport import push_over_nodes
 from worker.loop_round import RemotePpoJob
 
 if TYPE_CHECKING:
@@ -83,18 +83,18 @@ class PushTransport:
     def submit_first(self, sess: RemotePpoJob) -> None:
         """按序找第一个收下这份 job 的节点；全失败时把**确定性原因**原样上抛。
 
-        failover 判决在 `_push_over_nodes`（与 `_push_job_round` / `fetch` 同一份）。
+        failover 判决在 `push_over_nodes`（与 `push_job_round` / `fetch` 同一份）。
         """
 
         def step(i: int, _node: dict) -> None:
             self.submit_node(sess, i)
 
-        _push_over_nodes(sess.nodes, 0, step, log)
+        push_over_nodes(sess.nodes, 0, step, log)
 
     def fetch(self, sess: RemotePpoJob) -> dict:
         """等已提交的节点回结果；该节点失败就换下一个（**重提交**），全失败照旧上抛。
 
-        与组合入口 `_push_job_round` 同序（逐节点「提交 → 等」，任一环节失败即换人），
+        与组合入口 `push_job_round` 同序（逐节点「提交 → 等」，任一环节失败即换人），
         差别只在「第一个节点的提交已经发生在发布相位」⇒ 本函数从 `sess.node_i` 起走，
         且换到新节点时要先补提交（新节点从没见过这份 job）。
         """
@@ -110,9 +110,9 @@ class PushTransport:
                 log=log,
             )
             if isinstance(sess.submit_wire, dict) and isinstance(result, dict):
-                # 挂在结果上随返回一路上浮（_wire_from_result 消费）——不改 result 的
+                # 挂在结果上随返回一路上浮（wire_from_result 消费）——不改 result 的
                 # 校验字段，纯 additive。
                 result["wire_hub"] = sess.submit_wire
             return result
 
-        return cast(dict, _push_over_nodes(sess.nodes, sess.node_i, step, log))
+        return cast(dict, push_over_nodes(sess.nodes, sess.node_i, step, log))

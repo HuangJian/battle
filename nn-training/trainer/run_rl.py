@@ -15,7 +15,7 @@
 
 ## 为什么锁助手还住这里
 
-`acquire_run_rl_lock` / `cleanup_run_rl_lock` / `_runrl_pid_alive` 是**共享原语**而非本入口的
+`acquire_run_rl_lock` / `cleanup_run_rl_lock` / `pid_alive` 是**共享原语**而非本入口的
 私货：serve 的集群锁（`trainer/loop_serve.py::acquire_cluster_lock`）、`run_bc.py` 的单实例锁、
 以及一串护栏用例都 import 这三个名字（评审 P1-F4）。S3 拆入口时它们**原地不动**。
 """
@@ -97,10 +97,10 @@ def _log_rl_args(src: dict, merged: dict) -> None:
     )
 
 
-def _runrl_pid_alive(pid: int) -> bool:
+def pid_alive(pid: int) -> bool:
     """跨平台的进程存活探测（委托唯一实现 `common.pid_probe.pid_alive`）。
 
-    保留本名字只为调用点稳定。历史教训（都写进 `common.pid_probe` 模块 docstring）：① Windows 侧
+    本名字是公开调用面（既有调用点与守卫按名枚举）。历史教训（都写进 `common.pid_probe` 模块 docstring）：① Windows 侧
     `os.kill(pid, 0)` 是 `TerminateProcess`，会把锁持有人直接杀掉；② 2026-09-13 曾把 Windows
     分支写成无条件路径，Linux 上遇到**已存在**的锁文件就 AttributeError——陈旧锁永不清理、
     同课双开从「响亮拒启」退化成崩溃（P1 验收被 stale 锁连续打崩两门课）；③ `pid <= 0` 命中的

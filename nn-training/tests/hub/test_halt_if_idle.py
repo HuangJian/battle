@@ -12,16 +12,16 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import HubQueue
+from hub.store import JobStore
 
 
-def _hub(tmp_path: Path, courses: tuple[str, ...] = ("a", "b")) -> _HubQueue:
+def _hub(tmp_path: Path, courses: tuple[str, ...] = ("a", "b")) -> HubQueue:
     stores = {
-        c: _JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
+        c: JobStore(tmp_path / c / "remote-jobs", tmp_path / c / "training_log.jsonl")
         for c in courses
     }
-    return _HubQueue(stores, order=list(courses))
+    return HubQueue(stores, order=list(courses))
 
 
 def _ledger(tmp_path: Path, course: str, events: list[dict]) -> None:

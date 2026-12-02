@@ -117,9 +117,9 @@ from hub.auth import is_loopback
 from hub.blob import BlobRoutes, parse_range
 from hub.offline import OfflineRoutes
 
-# 类属性 `hub: _HubQueue` 要能模块级解析（`from __future__ import annotations` 只推迟求值，
+# 类属性 `hub: HubQueue` 要能模块级解析（`from __future__ import annotations` 只推迟求值，
 # mypy 仍要那个名字在）⇒ 组合类随本模块一起 import。`hub.queue` 是 L4，本模块据它算 L5。
-from hub.queue import _HubQueue
+from hub.queue import HubQueue
 from hub.relay import CHANNEL_STALE_SEC, PING_SERVE_MAX_SEC, PING_TTL_SEC, RelayTimeoutError
 from hub.relay import POLL_WAIT_DEFAULT as RELAY_POLL_WAIT
 from hub.relay import POLL_WAIT_MAX as RELAY_POLL_WAIT_MAX
@@ -410,7 +410,7 @@ class HubHandler(
     """单例 handler：类属性持共享调度面（ThreadingHTTPServer 每请求新建实例）。
 
     注：类属性名从 `store` 改为 `hub`（2026-09-18 多课程）——它现在是**多课程调度面**
-    `_HubQueue` 而不再是单一 job store；单课程时它是包着一份 `_JobStore` 的队列，行为
+    `HubQueue` 而不再是单一 job store；单课程时它是包着一份 `JobStore` 的队列，行为
     与改造前逐字节等价（见 `make_server`）。
     """
 
@@ -421,7 +421,7 @@ class HubHandler(
     #: relay 的请求一条都不再到达 origin（节点侧表现为两条路由全 timeout）。1.0 的「每条响应
     #: 后必关」正是这条失同步的天然兜底。relay 的复用收益在**客户端 ↔ Cloudflare edge** 那一段，
     #: origin 说不说 1.1 与它无关 ⇒ 拿稳定性换这点本地回环开销不值。
-    hub: _HubQueue = None  # type: ignore[assignment]  # 由 factory 注入
+    hub: HubQueue = None  # type: ignore[assignment]  # 由 factory 注入
     #: hub 中介 push 派发器（`--push` 时注入；None = 未启用，端点 409）。
     push: PushDispatcher | None = None
     #: 离线 push 派发器（`--offline-push` 时注入；None = 未启用，端点 409）。这里是 `Any`：

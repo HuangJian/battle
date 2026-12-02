@@ -42,10 +42,10 @@ sys.path.insert(0, str(REPO / "nn-training"))
 import common.runtime
 from common.cli import house_parser, run_main
 
-_FILENAME_RE = re.compile(r"-s(\d+)-[a-z]+-l\d+-t\d+-seed(\d+)\.replay$")
+FILENAME_RE = re.compile(r"-s(\d+)-[a-z]+-l\d+-t\d+-seed(\d+)\.replay$")
 
 
-def _sha16(path: Path) -> str | None:
+def wver_sha16(path: Path) -> str | None:
     """文件字节 sha256 前 16 位（= 账本 wver 口径，common.distribution.weights_fingerprint 同式）。"""
     h = hashlib.sha256()
     try:
@@ -87,19 +87,19 @@ def resolve_weights(
         if f in seen or not f.is_file():
             continue
         seen.add(f)
-        if _sha16(f) == wver:
+        if wver_sha16(f) == wver:
             return f
     if leg.is_dir():
         for f in sorted(leg.glob("*.json")):
             if f in seen:
                 continue
             seen.add(f)
-            if _sha16(f) == wver:
+            if wver_sha16(f) == wver:
                 return f
     return None
 
 
-def _manifest_for(
+def manifest_for(
     games: list[dict[str, int]],
     out_dir: Path,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
@@ -109,7 +109,7 @@ def _manifest_for(
     映射时减回 0-based 账本口径。"""
     by_key: dict[tuple[int, int], str] = {}
     for p in sorted(out_dir.glob("*.replay")):
-        m = _FILENAME_RE.search(p.name)
+        m = FILENAME_RE.search(p.name)
         if m:
             by_key[(int(m.group(1)) - 1, int(m.group(2)))] = p.name
     files: list[dict[str, object]] = []
@@ -485,7 +485,7 @@ def export_replays(args: argparse.Namespace, manifest_path: Path) -> int:
     )
     mismatch = _run_games(plan, games, log)
 
-    files, errors = _manifest_for(games, out_dir)
+    files, errors = manifest_for(games, out_dir)
     shutil.rmtree(tmp_reports, ignore_errors=True)
 
     payload = {

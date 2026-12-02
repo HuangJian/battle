@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
@@ -30,7 +30,9 @@ const LOW_WEIGHTS = JSON.stringify({
   arch: { kind: 'option-low', h: LOW_GOLDEN.h, d: LOW_GOLDEN.d, policyExtra: true },
   params: LOW_GOLDEN.params,
 })
-const OPTION_TEXT = readFileSync(OPTION_WEIGHTS, 'utf8')
+// 生产权重是训练产物（未入库）：没有它就整组跳过，与 option-low-rollout.test.ts 同规。
+const HAS_OPTION_WEIGHTS = existsSync(OPTION_WEIGHTS)
+const OPTION_TEXT = HAS_OPTION_WEIGHTS ? readFileSync(OPTION_WEIGHTS, 'utf8') : ''
 
 function makeWorld(seed: number): World {
   const w = new World()
@@ -87,7 +89,7 @@ function runPair(alpha: number, ticks = 300) {
   return { mismatches, compared, tickA: wa.frame, tickB: wb.frame, telB: eb.optionLowTelemetry() }
 }
 
-describe('P′-4c G1 option-low executor equivalence', () => {
+describe.skipIf(!HAS_OPTION_WEIGHTS)('P′-4c G1 option-low executor equivalence', () => {
   it('α=0：与 hier-option 逐 tick worldTickHash 相同（零训练等价）', () => {
     const r = runPair(0, 300)
     expect(r.compared).toBeGreaterThan(60)

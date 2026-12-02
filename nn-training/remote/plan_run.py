@@ -101,9 +101,6 @@ from remote.plan_handoff import (
     _carry_ts_tree as _carry_ts_tree,
 )
 from remote.plan_handoff import (
-    _eval_job_builder as _eval_job_builder,
-)
-from remote.plan_handoff import (
     _eval_round_done as _eval_round_done,
 )
 from remote.plan_handoff import (
@@ -126,6 +123,9 @@ from remote.plan_handoff import (
 )
 from remote.plan_handoff import (
     _ts_tree_root as _ts_tree_root,
+)
+from remote.plan_handoff import (
+    eval_job_builder as eval_job_builder,
 )
 from remote.plan_handoff import (
     open_run_context as open_run_context,
@@ -398,7 +398,6 @@ def _apply_greedy_budget(ctx: RunContext, it: int, vol_probe, full_per_stage: in
     return vol_probe, _greedy
 
 
-
 @dataclass(frozen=True, kw_only=True)
 class IterManifestAsk:
     """`_iter_manifest` 的旋钮袋（P0-3：8 参 → 一个对象）。
@@ -415,6 +414,7 @@ class IterManifestAsk:
     vol: dict | None
     greedy: bool
     full_per_stage: int
+
 
 def _iter_manifest(spec: IterManifestAsk) -> dict:
     """合成第 it 轮 manifest（自 `_run_iteration` 原样搬出）：与 hub 发布的 kind=iter 同构。"""
@@ -599,7 +599,7 @@ def _annotate_iter_result(
 ) -> dict:
     """结果面留痕：采样档 / 本轮窗口 / 下一轮 opt 链（返回同一个 result）。"""
     if profile is not None:
-        # 账本行留痕（`_row_extra` → `LEDGER_FIELDS`）：GPU/TPU 两档的分布不同，
+        # 账本行留痕（`row_extra` → `LEDGER_FIELDS`）：GPU/TPU 两档的分布不同，
         # 但语料身份相同 ⇒ 每轮必须说清这一轮用的是哪一档。
         result["sampling_profile"] = profile
     # ★ 2026-10-28（云机轮换）：本轮窗口读数随结果带回落账（`_checkpoint` 写进行）。
@@ -674,7 +674,18 @@ def _run_iteration(
         prep_b.add_raw(
             f"放大×{ctx.sample_mult:g} ⇒ {len(pairs)} 局；epochs×{ctx.epoch_mult:g} ⇒ {epochs_eff}"
         )
-    m = _iter_manifest(IterManifestAsk(ctx=ctx, it=it, rollout=spec, init_fp=init_fp, epochs_eff=epochs_eff, vol=vol, greedy=_greedy, full_per_stage=_full_per_stage))
+    m = _iter_manifest(
+        IterManifestAsk(
+            ctx=ctx,
+            it=it,
+            rollout=spec,
+            init_fp=init_fp,
+            epochs_eff=epochs_eff,
+            vol=vol,
+            greedy=_greedy,
+            full_per_stage=_full_per_stage,
+        )
+    )
     result = _execute_iter(ctx, m, weights, prep_b, on_ppo_start)
     return _annotate_iter_result(
         ctx,
@@ -778,7 +789,7 @@ def rotation_window_for_round(plan: dict, it: int, policy: str) -> tuple[list[in
     return None, ""
 
 
-def _row_extra(result: dict, phase: str) -> dict | None:
+def row_extra(result: dict, phase: str) -> dict | None:
     """账本行的附加格（additive）：`phase` + 云机轮换/分关读数（plan/it-stage-ratation §9.5）。
 
     为什么在**行**上：控制台读的是账本（`remote/artifacts.ledger_row_from_metrics`），
@@ -838,7 +849,7 @@ def _checkpoint(
             rollout_sec=float(wire.get("rollout_sec", 0.0) or 0.0),
             steps=int(agg.get("steps", 0) or 0),
             chunks=int(agg.get("chunks", 0) or 0),
-            extra=_row_extra(result, phase),
+            extra=row_extra(result, phase),
         )
     )
     # 字节先取到外面（`_weight_bytes` / `_opt_bytes_from_result` 对坏载荷抛 `ValueError`——那是

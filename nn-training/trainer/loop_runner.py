@@ -85,7 +85,7 @@ ROUND_KIND = "round"
 #: 行为与改造前逐字节一致（见模块 docstring）——所以这张表可以只先装能吃的两处。
 #:
 #: ★ `eval_join` **故意不在表里**：本机 eval 局的墙钟是「藏在下一轮 rollout 里」的
-#: （`_eval_tail` 交棒、`_dispatch_delayed_eval` 入口收拢，2026-09-17 用户口径）。
+#: （`eval_tail` 交棒、`_dispatch_delayed_eval` 入口收拢，2026-09-17 用户口径）。
 #: 给它加让位 = 把那条尾巴重新串回轮边界上，正好抵消掉当初压掉的软等窗口。
 WAIT_HOOKS: dict[str, str] = {
     # 预采子进程：shard 还没到半波 ⇒ 让位，别让整条腿等着（步骤内部循环会等 1 小时）。

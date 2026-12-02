@@ -38,11 +38,11 @@ from remote.bulk_sched import (
 
 @pytest.fixture(autouse=True)
 def _clean_bulk():
-    """每个用例一份干净的调度器账（模块级 `_BULK` 跨用例共享）。"""
-    W._BULK.reset()
+    """每个用例一份干净的调度器账（模块级 `BULK` 跨用例共享）。"""
+    W.BULK.reset()
     W._WIRE.clear()
     yield
-    W._BULK.reset()
+    W.BULK.reset()
     W._WIRE.clear()
 
 
@@ -66,24 +66,24 @@ class _CountingEvent(threading.Event):
 
     def __init__(self) -> None:
         super().__init__()
-        self._cond = threading.Condition()
-        self._waiting = 0
+        self.cond = threading.Condition()
+        self.waiting = 0
 
     def wait(self, timeout: float | None = None) -> bool:
-        with self._cond:
-            self._waiting += 1
-            self._cond.notify_all()
+        with self.cond:
+            self.waiting += 1
+            self.cond.notify_all()
         try:
             return super().wait(timeout)
         finally:
-            with self._cond:
-                self._waiting -= 1
-                self._cond.notify_all()
+            with self.cond:
+                self.waiting -= 1
+                self.cond.notify_all()
 
     def wait_until(self, waiting: int, timeout: float) -> bool:
         """等到「同时在等的线程数 ≥ `waiting`」；`timeout` 只是挂起兜底（不是同步手段）。"""
-        with self._cond:
-            return self._cond.wait_for(lambda: self._waiting >= waiting, timeout)
+        with self.cond:
+            return self.cond.wait_for(lambda: self.waiting >= waiting, timeout)
 
 
 def test_single_channel_under_concurrency():
@@ -103,7 +103,7 @@ def test_single_channel_under_concurrency():
     done = threading.Event()
     left = n
     waiting = _CountingEvent()
-    s._released = waiting  # 只换等待原语（仍是 Event），语义不变
+    s.released = waiting  # 只换等待原语（仍是 Event），语义不变
 
     def worker(i: int) -> None:
         nonlocal inside, peak, left
@@ -143,7 +143,7 @@ def test_p1_waits_for_p1_then_runs():
 
     entered = threading.Event()
     waiting = _CountingEvent()
-    s._released = waiting  # 只换等待原语（仍是 Event）
+    s.released = waiting  # 只换等待原语（仍是 Event）
 
     def first() -> None:
         with s.slot(BULK_P1_CRITICAL, label="first"):
@@ -219,7 +219,7 @@ def test_p2_preempted_by_p1():
     """P2 预取持有中来了 P1 ⇒ P2 在分片间隙（`pace`）看到并被中断。"""
     s = _sched()
     waiting = _CountingEvent()
-    s._released = waiting  # 同上：用来观测「P1 已经排上队」
+    s.released = waiting  # 同上：用来观测「P1 已经排上队」
     got: list[BaseException] = []
     holding = threading.Event()
     go = threading.Event()
@@ -310,7 +310,7 @@ def test_p1_waiting_blocks_p2():
     s = _sched()
     order: list[str] = []
     waiting = _CountingEvent()
-    s._released = waiting  # 只换等待原语（仍是 Event）：用来观测「谁已经排上队」
+    s.released = waiting  # 只换等待原语（仍是 Event）：用来观测「谁已经排上队」
     holder_in = threading.Event()
     holder_go = threading.Event()
     p1_go = threading.Event()
@@ -367,7 +367,7 @@ def test_control_waiting_blocks_p2():
     s = _sched()
     entered = threading.Event()
     waiting = _CountingEvent()
-    s._released = waiting
+    s.released = waiting
 
     def p2() -> None:
         with s.slot(BULK_P2_PREFETCH, label="prefetch"):
@@ -391,7 +391,7 @@ def test_p1_is_not_gated_by_p1_waiting():
     P1 被 `p1_waiting` 挡住 = 两个 P1 互相堵死（现场表现为「结果回传与关键下载互等」）。
     """
     s = _sched()
-    s._p1_waiting = 1  # 白盒：等价于「另一个 P1 正排着队」，不必真起线程赌时序
+    s.p1_waiting = 1  # 白盒：等价于「另一个 P1 正排着队」，不必真起线程赌时序
     got: list[int] = []
 
     def run() -> None:

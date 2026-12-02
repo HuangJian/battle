@@ -9,7 +9,7 @@
 `TypeError` 爆炸，表现为"每轮卡 30 秒、5 连败退出"，极易被误读为节点故障。
 
 本模块把契约固化为 `typing.Protocol`，并在 `tests/worker/test_backend_contract.py` 中对
-`biz.modes._MODE_BACKENDS` 的每个成员做**启动期断言**——签名不匹配在测试期即暴露，
+`worker.modes.MODE_BACKENDS` 的每个成员做**启动期断言**——签名不匹配在测试期即暴露，
 而非训练中途。
 
 注意：`@runtime_checkable` 的 `isinstance()` **只检查属性存在，不检查签名**。

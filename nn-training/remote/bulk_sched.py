@@ -135,8 +135,8 @@ class BulkScheduler:
         )
         # 槽位状态
         self._lock = threading.Lock()
-        self._released = threading.Event()
-        self._released.set()
+        self.released = threading.Event()
+        self.released.set()
         self._inflight = 0
         self._holder_prio: str | None = None
         self._seq = 0  # 持有者轮次（token）
@@ -152,7 +152,7 @@ class BulkScheduler:
         self._control_waiting = 0
         #: 正在等槽位的 P1 数（含排在另一个 P1 后面）：P2 的开工否决位。
         #: 抢到槽位的那一瞬就 −1（持有期间恒 0）。
-        self._p1_waiting = 0
+        self.p1_waiting = 0
         # 统计
         self._queue_wait_total = 0.0
         self._queue_wait_max = 0.0
@@ -170,7 +170,7 @@ class BulkScheduler:
         #: 单通道 ⇒ 同时在册的只有当前 token；前进式修剪兜底（见 `slot`）。
         self._waits: dict[int, float] = {}
         #: P1「进出等待」的观察者（2026-10-20，下行腿分进程）：本进程的 P1 与**另一个进程**
-        #: 的 P2 不在同一个调度器里，而 P2 的两条纪律（开工门禁 + 抢占）全靠 `_p1_waiting` —
+        #: 的 P2 不在同一个调度器里，而 P2 的两条纪律（开工门禁 + 抢占）全靠 `p1_waiting` —
         #: 父侧由 `worker_loop` 装一个「广播给预取子进程」的回调（见 `set_p1_observer`）。
         #: 缺省 None = 逐字旧行为（库层零副作用）。
         self._on_p1: Any = None
@@ -203,10 +203,10 @@ class BulkScheduler:
 
         为什么存在（2026-10-20，`plan/ppo-worker-transfer-isolation` 的下行半场）：预取的 P2
         下载搬进子进程后，父进程的关键下载/回传（P1）与它不在同一个调度器里 —— 而 P2 的两条
-        纪律（`_p1_waiting` 开工门禁 + `_preempt_at` 当场打断）全靠这个计数。父侧装一个
+        纪律（`p1_waiting` 开工门禁 + `_preempt_at` 当场打断）全靠这个计数。父侧装一个
         「广播给子进程」的回调（`PayloadProcess.note_p1`），子侧用 `foreign_p1()` 接。
 
-        ★ 与 `configure_yield` 同一条纪律：`_BULK` 是**进程单例** ⇒ 装配方必须在 finally
+        ★ 与 `configure_yield` 同一条纪律：`BULK` 是**进程单例** ⇒ 装配方必须在 finally
         还原（不还原就把「往管道写一行的副作用」泄漏给同进程后续使用者/测试）。
         """
         prev = self._on_p1
@@ -233,7 +233,7 @@ class BulkScheduler:
         """**另一个进程**报告 P1 进出等待 —— 按本进程 P1 的**同一个口径**处理。
 
         两条都与 `slot()` 里的 P1 分支逐条对齐：
-          · `waiting=True` ⇒ `_p1_waiting += 1`（P2 **不许新开工**）且若此刻 P2 正在传，
+          · `waiting=True` ⇒ `p1_waiting += 1`（P2 **不许新开工**）且若此刻 P2 正在传，
             推一个抢占点（`_preempt_at = _holding`）⇒ 它在下一个分片间隙丢半截退出
             （幂等重下）。
           · `waiting=False` ⇒ 计数回落（`max(0, …)`：配对丢失时只会少挡一次，永不为负）。
@@ -242,11 +242,11 @@ class BulkScheduler:
         """
         with self._lock:
             if waiting:
-                self._p1_waiting += 1
+                self.p1_waiting += 1
                 if self._inflight and self._holder_prio == BULK_P2_PREFETCH:
                     self._preempt_at = self._holding
             else:
-                self._p1_waiting = max(0, self._p1_waiting - 1)
+                self.p1_waiting = max(0, self.p1_waiting - 1)
 
     def inflight(self) -> int:
         """当前在途 bulk 数（**不变量：任意时刻 ≤ 1**）。"""
@@ -271,7 +271,7 @@ class BulkScheduler:
         waited = False
         if prio == BULK_P1_CRITICAL:
             with self._lock:
-                self._p1_waiting += 1
+                self.p1_waiting += 1
             self._notify_p1(True)
         try:
             with self._lock:
@@ -284,7 +284,7 @@ class BulkScheduler:
                     # P2 的开工门禁：此刻有 P1 在等 / 有控制面在途 ⇒ 不许新开工
                     # （docstring 一直这么承诺，但这两个计数此前只写不读 —— 2026-09-25 补上）。
                     blocked = prio == BULK_P2_PREFETCH and (
-                        self._p1_waiting > 0 or self._control_waiting > 0
+                        self.p1_waiting > 0 or self._control_waiting > 0
                     )
                     if not self._inflight and not blocked:
                         self._seq += 1
@@ -292,7 +292,7 @@ class BulkScheduler:
                         self._holder_prio = prio
                         self._holding = self._seq
                         token = self._seq
-                        self._released.clear()
+                        self.released.clear()
                         # 本次传输的让路账从零开始（S2 的累计上限按它算）
                         self._yield_cur = {"token": token, "count": 0, "sec": 0.0}
                         break
@@ -301,11 +301,11 @@ class BulkScheduler:
                     observer = self._on_wait
                     if observer is not None:
                         observer()
-                self._released.wait(self._wait_step)
+                self.released.wait(self._wait_step)
         finally:
             if prio == BULK_P1_CRITICAL:
                 with self._lock:
-                    self._p1_waiting -= 1
+                    self.p1_waiting -= 1
                 self._notify_p1(False)
         if waited:
             dt = self._clock() - t0
@@ -328,7 +328,7 @@ class BulkScheduler:
                 self._inflight = 0
                 self._holder_prio = None
                 self._holding = 0
-                self._released.set()
+                self.released.set()
                 self._yield_cur = None  # 本 slot 的账随传输结束作废（下一个 slot 重建）
 
     def pace(self, token: int, prio: str = BULK_P1_CRITICAL) -> float:
@@ -352,7 +352,7 @@ class BulkScheduler:
         if preempted:
             with self._lock:
                 self._preempted_count += 1
-                self._released.set()  # 让等待者立刻看到我们（马上）要退
+                self.released.set()  # 让等待者立刻看到我们（马上）要退
             raise BulkPreemptError("定期预取被高优 bulk 挤走：丢半截，稍后重下（payload 幂等）")
 
     # ------------------------------------------------------------------ 控制面
@@ -430,7 +430,7 @@ class BulkScheduler:
     ) -> tuple[float, float | None]:
         """装配让路策略，**返回旧策略**（供 `worker_loop` 退出时还原）。
 
-        库层缺省 = 老语义（`0.0` / `None`）；新增策略一律由 worker 显式装配。但 `_BULK` 是
+        库层缺省 = 老语义（`0.0` / `None`）；新增策略一律由 worker 显式装配。但 `BULK` 是
         进程单例（`remote/wire.py`）——装配是全局动作 ⇒ 调用方**必须还原**，否则同进程后续
         使用者（测试/多会话）继承新语义（plan/transfer-residual §3.5 ★）。
         """
@@ -513,7 +513,7 @@ class BulkScheduler:
             return {
                 "inflight_bulk": self._inflight,
                 # P2 门禁的两个读数（§3.2）：`p1_waiting` 长跑不归零 = 泄漏 ⇒ P2 永久空转。
-                "p1_waiting": self._p1_waiting,
+                "p1_waiting": self.p1_waiting,
                 "control_waiting": self._control_waiting,
                 "queue_waits": self._queue_waits,
                 "queue_wait_sec": round(self._queue_wait_total, 3),

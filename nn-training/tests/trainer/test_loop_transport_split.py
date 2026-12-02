@@ -20,7 +20,7 @@
 1. 那些名字在目标模块里**定义**，且**不再**在 `loop_steps` 里定义（门面只能是门面，
    不许哪天有人「就地补一个」）；
 2. 门面 re-export 的是**同一个对象**（`is`，不是同名副本）；
-3. **DI seam 随实现走**：`_push_job_round` 读 `trainer.loop_transport.submit_job`，
+3. **DI seam 随实现走**：`push_job_round` 读 `trainer.loop_transport.submit_job`，
    `RemoteDrive` 依赖的宿主壳最终读 `trainer.loop_remote_push.submit_job`——
    同名 seam 在多个模块并存是**几个各自真实的注入点**，不是重复定义。
    这一条是功能性的（真调一次），因为「patch 目标写错」正是这类拆分最容易犯、
@@ -58,12 +58,12 @@ MOVED_DEFS = (
     "_gpu_push_nodes",
     "_hub_push_opt_in",
     "_kickstart_ref_payload",
-    "_push_job_round",
-    "_push_over_nodes",
+    "push_job_round",
+    "push_over_nodes",
     "_remote_forward_agg",
     "_rollout_source",
     "_run_segment_iters",
-    "_wire_from_result",
+    "wire_from_result",
     "fatal_remote_http",
     "kickstart_coef",
     "kickstart_warn_kind",
@@ -156,7 +156,7 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 ) -> None:
     """DI seam 随实现迁移（功能性断言，离线：submits/waits 全 fake）。
 
-    把 `loop_steps` 的 seam 换成「一读就炸」，`_push_job_round` 仍应**正常跑完**——
+    把 `loop_steps` 的 seam 换成「一读就炸」，`push_job_round` 仍应**正常跑完**——
     证明它读的是 `loop_transport` 的全局。若哪天有人把 seam 挪错命名空间（或把实现搬回
     `loop_steps`），本用例会立刻点名，而不是让 e2e 的 patch 静默失效。
     """
@@ -181,7 +181,7 @@ def test_moved_push_path_reads_the_loop_transport_seams(
     monkeypatch.setattr(transport, "submit_job", fake_submit)
     monkeypatch.setattr(transport, "wait_result", fake_wait)
 
-    out = transport._push_job_round(
+    out = transport.push_job_round(
         PushJobRoundSpec(
             nodes=[{"url": "http://a.example", "authKey": "k"}],
             manifest={"job_id": "j"},

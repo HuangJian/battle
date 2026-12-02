@@ -53,7 +53,7 @@ _kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
 #: `CFUNCTYPE` 不通用，而 `EnumWindows` 按 stdcall 回调），但 typeshed 的 `ctypes` 只在
 #: win32 分支定义这个名字 —— 门禁在 POSIX 上跑 mypy，裸引用会报 `attr-defined`（2026-10-17
 #: 修）。按 `sys.platform` 取：mypy 会把另一平台的分支判为不可达（`--platform` 语义），
-#: 两边都零错误，也不需要往真代码上贴 `# type: ignore`。
+#: 两边都零错误，也不需要往真代码上贴 `type: ignore`。
 if sys.platform == "win32":
     _WNDENUMPROC = ctypes.WINFUNCTYPE
 else:  # 本工具只在 Windows 有意义；POSIX 上仅需可被 mypy / 导入 分析

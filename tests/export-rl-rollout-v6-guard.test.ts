@@ -7,7 +7,7 @@ import { assertRolloutWeightsSchema, MASK_DIM, MASK_V6_DIM } from '../tools/sim/
  * ★ B1 v6 导出端的契约自检（2026-10-20）。
  *
  * 背景：v6 shard 与 legacy **不是同一个 schema**（掩码 9 vs 7、多 `a_hold`/`lp_hold` 两个 npy），
- * 而 `np_core._RL_SHARD_SPEC` 的 mask 原先**没有形状校验**（`_RL_SHARD_SHAPES` 只盯
+ * 而 `np_core.RL_SHARD_SPEC` 的 mask 原先**没有形状校验**（`RL_SHARD_SHAPES` 只盯
  * obs/scalars/extra）⇒ 7 宽 mask 配 v6 模型会一路静默读到训练完才表现异常。
  * 现在的分工：**导出端声明（本函数）+ 加载端校验（mask 宽度按 a_hold 存在性）**。
  *

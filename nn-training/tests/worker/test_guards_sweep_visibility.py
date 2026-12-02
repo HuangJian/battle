@@ -22,8 +22,8 @@ from worker import loop_guards_sweep
 
 def _probe(tmp_path: Path) -> GuardHost:
     host = GuardHost(tmp_path, keep_iters=1)
-    host._traj_dir = tmp_path / "run"
-    host._traj_dir.mkdir()
+    host.traj_dir = tmp_path / "run"
+    host.traj_dir.mkdir()
     return host
 
 

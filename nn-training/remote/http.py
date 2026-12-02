@@ -69,7 +69,7 @@ from remote.control_pool import (
     CONTROL_POOL_ENABLED as CONTROL_POOL_ENABLED,
 )
 from remote.wire import (
-    _BULK,
+    BULK,
     WIRE_PREEMPT_MAX,
     WIRE_PROBE_SEC,
     WIRE_REROLL_GAIN,
@@ -588,11 +588,11 @@ def _request(spec: WireRequest) -> tuple[int, bytes]:
     # ⚠ 这类请求**不进 P0 延迟分位表**（`sample=False`）：那张表是 `yield_worth_it()` 判「让路
     # 买不回来 ⇒ 关掉让路」的输入，前提是「P0 从不排队 ⇒ 尾部只能来自链路本身」；把一次
     # **我们允许它慢**的等待记进去，只会让自停判据更早关掉让路（自伤）。
-    _widened = bool(_is_ctl and _BULK.inflight() > 0)
+    _widened = bool(_is_ctl and BULK.inflight() > 0)
     if _widened:
         sock_timeout = sock_timeout * CONTROL_TIMEOUT_BULK_FACTOR
     # 控制面标记（P0）：命中即让 bulk 在分片间隙让路；控制面自己**不进** bulk 队列。
-    ctl = _BULK.control(label=path, sample=not _widened) if control_path(path) else nullcontext()
+    ctl = BULK.control(label=path, sample=not _widened) if control_path(path) else nullcontext()
     # B2：控制面走连接池（省每请求一次 TLS 握手 / 建连）。**三个条件同时成立**才走池：
     #   ① 池开着；② 这条是控制面（`control_path`）；③ **非回环**（本机 hub 走 net_http.urlopen，
     #   绕代理是它的既有语义，不能改）。bulk（大 body）永远不进池。
@@ -663,7 +663,7 @@ def _sched_headers(worker_id: str, *, role: str = ROLE_ONLINE) -> dict[str, str]
     头名与取值不变（`X-Battle-Offline: 1`，见 `protocol.ROLE_HEADER` 的理由）。
     ⚠ 调用点必须**都**带它（peek 与 claim 两条 HTTP 面，`acquire_job` 内部两跳都在）：
     只在 peek 上带的话，带标 worker 会在 `claim` 那一步被归属闸
-    （`_JobStore._claim_locked`）当成 online 当场拒掉——**自锁**（peek 绿、claim 红）。
+    （`JobStore._claim_locked`）当成 online 当场拒掉——**自锁**（peek 绿、claim 红）。
     """
     h: dict[str, str] = {}
     if worker_id:
@@ -692,8 +692,8 @@ class WireGet:
     bulk_prio: str = BULK_P1_CRITICAL
 
 
-class _RetryAction(str, Enum):
-    """一拍之后的**唯一**动作集（`_plan_after` 的产出，循环只解释它）。"""
+class RetryAction(str, Enum):
+    """一拍之后的**唯一**动作集（`plan_after` 的产出，循环只解释它）。"""
 
     DELIVER = "deliver"
     REROLL = "reroll"
@@ -703,7 +703,7 @@ class _RetryAction(str, Enum):
 
 
 @dataclass(frozen=True)
-class _RetryState:
+class RetryState:
     """跨拍累积的预算与最近一次失败（取代原先六个裸局部）。"""
 
     attempt: int
@@ -717,8 +717,8 @@ class _RetryState:
 
 
 @dataclass(frozen=True)
-class _Attempt:
-    """一次尝试的全部观测：**异常也收进来**，分诊留给 `_plan_after`。"""
+class Attempt:
+    """一次尝试的全部观测：**异常也收进来**，分诊留给 `plan_after`。"""
 
     status: int | None
     body: bytes
@@ -732,8 +732,8 @@ class _Attempt:
 class _RetryPlan:
     """「下一次干什么」的唯一表达：动作 + 新预算 + 已结算的续传前缀 + 该拍的日志。"""
 
-    action: _RetryAction
-    state: _RetryState
+    action: RetryAction
+    state: RetryState
     parts: bytes = b""
     sleep_sec: float = 0.0
     log_lines: tuple[str, ...] = ()
@@ -741,14 +741,14 @@ class _RetryPlan:
     error: BaseException | None = None
 
 
-def _attempt_once(spec: WireGet, *, parts_len: int, allow_reroll: bool, t_req: float) -> _Attempt:
-    """一拍：占 bulk 槽位 + 发一次请求；异常原样收进 `_Attempt`（不分诊、不抛）。"""
+def _attempt_once(spec: WireGet, *, parts_len: int, allow_reroll: bool, t_req: float) -> Attempt:
+    """一拍：占 bulk 槽位 + 发一次请求；异常原样收进 `Attempt`（不分诊、不抛）。"""
     bulk_prio = spec.bulk_prio
     t_xfer = t_req
     try:
         # label 带优先级（S3a/W0）：现场日志里 `bulk payload/P1` 与 `bulk payload/P2` 一眼可分
         # （否则「排队 3.9s」到底压在关键下载还是无害预取上，结构上判不出来）。
-        with _BULK.slot(bulk_prio, label=f"{spec.wire_seg or spec.path}/{bulk_prio}") as _tok:
+        with BULK.slot(bulk_prio, label=f"{spec.wire_seg or spec.path}/{bulk_prio}") as _tok:
             t_xfer = time.time()  # ★ 排队结束、开传那一刻
             try:
                 status, body = WIRE.request(
@@ -767,16 +767,16 @@ def _attempt_once(spec: WireGet, *, parts_len: int, allow_reroll: bool, t_req: f
                 )
             finally:
                 # S3d：本次排队归到**本 jid** 的账（失败/被挤走的排队也要记——那是真花掉的时间）。
-                _wire_note_wait(spec.wire_jid, spec.wire_seg, _BULK.take_wait(_tok))
+                _wire_note_wait(spec.wire_jid, spec.wire_seg, BULK.take_wait(_tok))
     except (BulkPreemptError, WireSlowError) as e:
-        return _Attempt(None, b"", 0, t_req, t_xfer, e)
+        return Attempt(None, b"", 0, t_req, t_xfer, e)
     except Exception as e:  # 网络层抖动（URLError/timeout/reset）
         # M3/R6：`_read_body` 抛的超时带已收字节（`.got`）——失败账要能读出它。
-        return _Attempt(None, repr(e).encode(), int(getattr(e, "got", 0) or 0), t_req, t_xfer, e)
-    return _Attempt(status, body, 0, t_req, t_xfer)
+        return Attempt(None, repr(e).encode(), int(getattr(e, "got", 0) or 0), t_req, t_xfer, e)
+    return Attempt(status, body, 0, t_req, t_xfer)
 
 
-def _plan_after(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytearray) -> _RetryPlan:
+def plan_after(spec: WireGet, state: RetryState, att: Attempt, parts: bytearray) -> _RetryPlan:
     """把一拍的观测翻成 `_RetryPlan`：**唯一**做决策与分支记账的地方。
 
     顺序是契约（差分逐条钉住）：preempt → failed → 日志；reroll → 续传 → 两笔账 → 日志；
@@ -793,8 +793,8 @@ def _plan_after(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytearr
 
 def _plan_preempt(
     spec: WireGet,
-    state: _RetryState,
-    att: _Attempt,
+    state: RetryState,
+    att: Attempt,
     parts: bytearray,
     e: BulkPreemptError,
 ) -> _RetryPlan:
@@ -811,7 +811,7 @@ def _plan_preempt(
         # `BulkPreemptError`（不是 `RetryableError`）——`_prefetch_fill` 只吞前者。
         if preempts <= WIRE_PREEMPT_MAX:
             return _RetryPlan(
-                _RetryAction.RESCHEDULE,
+                RetryAction.RESCHEDULE,
                 new,
                 bytes(parts),
                 log_lines=(
@@ -819,7 +819,7 @@ def _plan_preempt(
                 ),
             )
         return _RetryPlan(
-            _RetryAction.RAISE,
+            RetryAction.RAISE,
             new,
             bytes(parts),
             log_lines=(f"{label} —— 抢占重排上限（{WIRE_PREEMPT_MAX}）用完，放弃这份提前量",),
@@ -828,13 +828,13 @@ def _plan_preempt(
     # P1 不会被抢占（不变量：POST 大 body 没有安全 Range）——保留原语义。
     if state.attempt < spec.attempts:
         return _RetryPlan(
-            _RetryAction.RESCHEDULE,
+            RetryAction.RESCHEDULE,
             replace(state, attempt=state.attempt + 1, preempts=preempts),
             bytes(parts),
             log_lines=(f"{label} —— 立即重排（{state.attempt}/{spec.attempts}）",),
         )
     return _RetryPlan(
-        _RetryAction.RAISE,
+        RetryAction.RAISE,
         new,
         bytes(parts),
         log_lines=(f"{label} —— 重试次数用完，放弃这份提前量",),
@@ -844,8 +844,8 @@ def _plan_preempt(
 
 def _plan_reroll(
     spec: WireGet,
-    state: _RetryState,
-    att: _Attempt,
+    state: RetryState,
+    att: Attempt,
     parts: bytearray,
     e: WireSlowError,
 ) -> _RetryPlan:
@@ -880,7 +880,7 @@ def _plan_reroll(
         )
     # 重抽仍消耗 attempts（与 for 版逐字等价：continue 会推进）。
     return _RetryPlan(
-        _RetryAction.REROLL,
+        RetryAction.REROLL,
         replace(
             state,
             attempt=state.attempt + 1,
@@ -893,7 +893,7 @@ def _plan_reroll(
     )
 
 
-def _plan_settle(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytearray) -> _RetryPlan:
+def _plan_settle(spec: WireGet, state: RetryState, att: Attempt, parts: bytearray) -> _RetryPlan:
     """非异常结果：交付（含 Range 合并）或按 4xx / 瞬时失败给出下一步。"""
     path = spec.path
     wire_jid = spec.wire_jid
@@ -942,12 +942,12 @@ def _plan_settle(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytear
         if elapsed > 0:
             _note_rate(len(body) / elapsed, len(body))
         return _RetryPlan(
-            _RetryAction.DELIVER, state, bytes(parts), payload=bytes(parts), log_lines=lines
+            RetryAction.DELIVER, state, bytes(parts), payload=bytes(parts), log_lines=lines
         )
     if status is not None and 400 <= status < 500:
         # 4xx 是**确定性的答案**（鉴权/归属/队列拒绝），不是传输失败 —— 不进 failed 账。
         return _RetryPlan(
-            _RetryAction.RAISE,
+            RetryAction.RAISE,
             state,
             bytes(parts),
             error=ProtocolError(f"{path} failed: HTTP {status}"),
@@ -961,7 +961,7 @@ def _plan_settle(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytear
     if state.attempt < spec.attempts:
         backoff = min(2**state.attempt, 8)
         return _RetryPlan(
-            _RetryAction.BACKOFF,
+            RetryAction.BACKOFF,
             replace(state, attempt=state.attempt + 1, last=last),
             bytes(parts),
             sleep_sec=backoff,
@@ -973,7 +973,7 @@ def _plan_settle(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytear
             ),
         )
     return _RetryPlan(
-        _RetryAction.RAISE,
+        RetryAction.RAISE,
         replace(state, last=last),
         bytes(parts),
         error=RetryableError(f"{path} 重试 {spec.attempts} 次仍失败: {last}"),
@@ -1017,7 +1017,7 @@ def _get_with_retry(spec: WireGet) -> bytes:
             "blob/载荷必须已在节点本地（自主段没有下载通道），检查任务包/锚点是否带全"
             "（opt/ref/demo 的种子链）或在线腿的 --hub-url/hub_ip"
         )
-    state = _RetryState(attempt=1, reroll_ok=spec.reroll)
+    state = RetryState(attempt=1, reroll_ok=spec.reroll)
     #: **跨尝试累积**的字节（2026-10-12，Range 断点续传）：`WireSlowError.partial` 并进来，
     #: 下次请求带 `Range: bytes=<offset>-` 接着传 —— 断连不再把已收的那截扔掉。
     parts = bytearray()
@@ -1029,16 +1029,16 @@ def _get_with_retry(spec: WireGet) -> bytes:
         )
         t_req = time.time()  # 本次尝试的**墙钟**（含排队）：只喂 `_note_rate`（保守侧）
         att = _attempt_once(spec, parts_len=len(parts), allow_reroll=allow_reroll, t_req=t_req)
-        plan = _plan_after(spec, state, att, parts)
+        plan = plan_after(spec, state, att, parts)
         for line in plan.log_lines:
             spec.log(line)
         state = plan.state
         parts = bytearray(plan.parts)
-        if plan.action is _RetryAction.DELIVER:
+        if plan.action is RetryAction.DELIVER:
             if plan.payload is None:  # 契约：DELIVER 必带 payload
                 raise RuntimeError("_RetryPlan: DELIVER 缺 payload（不应到这里）")
             return plan.payload
-        if plan.action is _RetryAction.RAISE:
+        if plan.action is RetryAction.RAISE:
             if plan.error is None:  # 契约：RAISE 必带 error
                 raise RuntimeError("_RetryPlan: RAISE 缺 error（不应到这里）")
             raise plan.error

@@ -536,15 +536,25 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     # 全部是 property（不是 `__init__` 里的副本）——`_traj_dir` / `node_rollout` 每轮会变，
     # 拷一份就会读到上一轮的值。
 
+    # 写面只服务续跑种子/用例（读面仍是 property；`__init__` 不拷贝——
+    # `test_host_reads_are_live_properties_not_copies` 钉的就是这条）。
     @property
     def traj_dir(self) -> Path:
         """本轮目录（`traj_root/it{it}`；`_setup` 每轮重指）。"""
         return self._traj_dir
 
+    @traj_dir.setter
+    def traj_dir(self, value: Path) -> None:
+        self._traj_dir = Path(value)
+
     @property
     def course_fp(self) -> str | None:
         """D14 文件血缘（课程文件 sha256；`None` = 无课程）。"""
         return None if self._course_fp is None else str(self._course_fp)
+
+    @course_fp.setter
+    def course_fp(self, value: str | None) -> None:
+        self._course_fp = None if value is None else str(value)
 
     @property
     def corpus_fp(self) -> str | None:
@@ -566,10 +576,18 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         """轨迹根（`tmp/<课>/`；`it*` 轮目录都在下面）。"""
         return Path(self._traj_root)
 
+    @traj_root.setter
+    def traj_root(self, value: Path) -> None:
+        self._traj_root = Path(value)
+
     @property
     def jsonl_path(self) -> Path:
         """本轮账本落点（`training_log.jsonl`）。"""
         return Path(self._jsonl_path)
+
+    @jsonl_path.setter
+    def jsonl_path(self, value: Path) -> None:
+        self._jsonl_path = Path(value)
 
     @property
     def code_zip_path(self) -> Path:
@@ -583,6 +601,10 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     @property
     def leg_abort(self) -> bool:
         return self._leg_abort
+
+    @leg_abort.setter
+    def leg_abort(self, value: bool) -> None:
+        self._leg_abort = bool(value)
 
     def abort_leg(self) -> None:
         self._leg_abort = True

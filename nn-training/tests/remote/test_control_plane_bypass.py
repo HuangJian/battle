@@ -120,22 +120,22 @@ class _Handler(BaseHTTPRequestHandler):
 @pytest.fixture()
 def hub(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
     # 只改让路步长，预算不变；退出按公开接缝返回的旧值精确还原。
-    prev = W._BULK.configure_yield_pacing(step_sec=0.1)
+    prev = W.BULK.configure_yield_pacing(step_sec=0.1)
     request.addfinalizer(
-        lambda: W._BULK.configure_yield_pacing(budget_sec=prev[0], step_sec=prev[1])
+        lambda: W.BULK.configure_yield_pacing(budget_sec=prev[0], step_sec=prev[1])
     )
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     srv.daemon_threads = True
     t = serve_fast(srv)
     t.start()
-    W._BULK.reset()
+    W.BULK.reset()
     W._WIRE.clear()
     try:
         yield f"http://127.0.0.1:{srv.server_address[1]}"
     finally:
         srv.shutdown()
         srv.server_close()
-        W._BULK.reset()
+        W.BULK.reset()
         W._WIRE.clear()
 
 
@@ -172,10 +172,10 @@ def test_control_round_trip_stays_fast_while_bulk_in_flight(hub: str):
 
     # 控制面线程：先开窗口并**等 bulk 真的让路**（事件），再在 bulk 在途期间反复问询。
     def control() -> None:
-        with W._BULK.control(label="/jobs/status"):
+        with W.BULK.control(label="/jobs/status"):
             control_window.set()
             # 窗口**不按时长**关闭：等 `yield_count` 涨了（bulk 在分片间隙真的暂停了）才关。
-            yielded.append(_wait_until(lambda: W._BULK.stats()["yield_count"] >= 1))
+            yielded.append(_wait_until(lambda: W.BULK.stats()["yield_count"] >= 1))
             # 窗口内先量一发：这时 bulk 一定在途（它正卡在让路里）⇒ `inflight_seen`
             # 里出现 1 是构造性的，不靠传输窗口的长短。
             t0 = time.time()
@@ -185,7 +185,7 @@ def test_control_round_trip_stays_fast_while_bulk_in_flight(hub: str):
                 errs.append(e)
                 return
             lat.append(time.time() - t0)
-            inflight_seen.append(W._BULK.inflight())
+            inflight_seen.append(W.BULK.inflight())
         while not bulk_done.is_set():
             t0 = time.time()
             try:
@@ -194,7 +194,7 @@ def test_control_round_trip_stays_fast_while_bulk_in_flight(hub: str):
                 errs.append(e)
                 return
             lat.append(time.time() - t0)
-            inflight_seen.append(W._BULK.inflight())
+            inflight_seen.append(W.BULK.inflight())
             # sleep-ok: 轮询步长（探针节流：每 10ms 问一次，是采样节奏不是同步）
             time.sleep(0.01)
 
@@ -213,7 +213,7 @@ def test_control_round_trip_stays_fast_while_bulk_in_flight(hub: str):
     # timing-ok: 上界兜底（单样本只挡挂起/整体拖死，一次离群不算旁路失效）
     assert max(lat) < 5.0, f"控制面往返出现 {max(lat) * 1000:.0f}ms 的离群（疑似挂起）"
     assert 1 in inflight_seen, "控制面从未与 bulk 并行——量到的只是「排队后的空链路」"
-    assert W._BULK.stats()["yield_count"] >= 1, "bulk 没有为控制面让路"
+    assert W.BULK.stats()["yield_count"] >= 1, "bulk 没有为控制面让路"
 
 
 def test_control_plane_stays_fast_under_conditional_yield(hub: str):
@@ -221,7 +221,7 @@ def test_control_plane_stays_fast_under_conditional_yield(hub: str):
 
     与上一条的分工：上一条钉**库层缺省**（无条件让路）的旧语义，本一条钉**worker 缺省**
     （auto）——控制请求 age < T 时不让路，而旁路靠独立连接**不靠让路**。
-    用完**必须还原**：`_BULK` 是进程单例（plan/transfer-residual §3.5 ★）。
+    用完**必须还原**：`BULK` 是进程单例（plan/transfer-residual §3.5 ★）。
     """
     lat: list[float] = []
     errs: list[BaseException] = []
@@ -233,7 +233,7 @@ def test_control_plane_stays_fast_under_conditional_yield(hub: str):
     #: 判据**不放宽**（`MIN_SAMPLES` 仍是 3）：样本没够之前 bulk 继续下一份 —— 「bulk 在途」
     #: 的语义不变，只是把窗口长度从「猜一个体量」换成「等被观测的那件事成立」。
     enough = threading.Event()
-    prev = W._BULK.configure_yield(after_sec=0.2, total_budget_sec=5.0)
+    prev = W.BULK.configure_yield(after_sec=0.2, total_budget_sec=5.0)
     try:
 
         def bulk() -> None:
@@ -254,7 +254,7 @@ def test_control_plane_stays_fast_under_conditional_yield(hub: str):
         tb.start()
 
         def control() -> None:
-            with W._BULK.control(label="/jobs/status"):
+            with W.BULK.control(label="/jobs/status"):
                 control_window.set()
                 while not bulk_done.is_set():
                     t0 = time.time()
@@ -274,7 +274,7 @@ def test_control_plane_stays_fast_under_conditional_yield(hub: str):
         tb.join(15)
         tc.join(15)
     finally:
-        W._BULK.configure_yield(after_sec=prev[0], total_budget_sec=prev[1])
+        W.BULK.configure_yield(after_sec=prev[0], total_budget_sec=prev[1])
     assert not errs, f"传输出错：{errs!r}"
     assert bulk_done.is_set(), "bulk 下载没在条件让路窗口内结束"
     assert len(lat) >= MIN_SAMPLES, f"控制面问询次数太少，测不出结论：{len(lat)}"
@@ -301,7 +301,7 @@ def test_result_upload_holds_single_channel(hub: str):
     def prefetch() -> None:
         # 等结果上传真的开传（`inflight_bulk==1`）再申请通道：这样「排队」是确定的。
         t0 = time.time()
-        while W._BULK.inflight() == 0 and time.time() - t0 < 5:
+        while W.BULK.inflight() == 0 and time.time() - t0 < 5:
             # sleep-ok: 轮询步长（等的是 `inflight_bulk == 1` 这个状态，5s 只当挂起兜底）
             time.sleep(0.005)
         p2_waiting.set()
@@ -333,6 +333,6 @@ def test_result_upload_holds_single_channel(hub: str):
     assert med < 1.0, f"结果上传时控制面中位往返 {med * 1000:.0f}ms > 1s（被拖慢？）"
     # timing-ok: 上界兜底（单样本只挡挂起；一次离群不算旁路失效）
     assert max(lat) < 5.0, f"控制面往返出现 {max(lat) * 1000:.0f}ms 的离群（疑似挂起）"
-    st = W._BULK.stats()
+    st = W.BULK.stats()
     assert st["queue_waits"] >= 1, "P2 没有排队（结果上传期间通道被两条 bulk 共用？）"
     assert st["inflight_bulk"] == 0

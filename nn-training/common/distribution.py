@@ -98,7 +98,7 @@ from common.shard import (
     SHARD_FILES as SHARD_FILES,
 )
 from common.shard import (
-    _shard_files_for as _shard_files_for,
+    shard_files_for as shard_files_for,
 )
 from common.shard import (
     validate_result as validate_result,

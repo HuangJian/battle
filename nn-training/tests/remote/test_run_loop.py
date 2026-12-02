@@ -53,6 +53,7 @@ from remote.run_loop import (
     run_standalone,
     verify_plan_file,
 )
+from tests.helpers.offline_fixtures import run_offline_plan, warm_code_cache
 from tests.helpers.run_fixtures import (
     ANCHOR_IN,
     ANCHOR_OUT,
@@ -64,46 +65,6 @@ from tests.helpers.run_fixtures import (
     run_manifest,
 )
 from worker.plan import PlanSpec, build_plan, dump_plan, pairs_for, planned_iters
-
-
-def _run(
-    tmp_path: Path,
-    *,
-    iters: int = 4,
-    start_it: int = 1,
-    max_iters: int = 0,
-    budget_sec: float = 0.0,
-):
-    plan, m, job_dir, first = prepare_run(tmp_path, iters=iters, start_it=start_it)
-    fake = FakeRunJob(tmp_path)
-    result = run_plan_job(
-                 RunSetup(
-                     manifest=m,
-                     job_dir=job_dir,
-                     work_dir=tmp_path / "work",
-                     plan=plan,
-                     plan_sha256=m["plan_sha256"],
-                     artifacts_dir=tmp_path / "art",
-                     run_job_fn=fake,
-                     max_iters=max_iters,
-                     budget_sec=budget_sec,
-                     log=quiet,
-                 ),
-                     first,
-             )
-    return plan, m, fake, result, tmp_path / "art"
-
-
-def _warm_code_cache(tmp_path: Path) -> Path:
-    """预热内容寻址代码缓存（`code_cache/<manifest.code_sha256>/`）。
-
-    standalone 入口要求「代码可用」——要么产物里有 code.zip（全离线任务包），要么缓存已命中
-    （同一台机器上先跑过一段）。这些用例只关心段/续跑语义，给它暖缓存即可（manifest 的
-    code_sha256 是 `"z"*64`）。
-    """
-    root = tmp_path / "code_cache"
-    (root / ("z" * 64)).mkdir(parents=True, exist_ok=True)
-    return root
 
 
 def _ledger(art: Path) -> list[dict]:
@@ -172,7 +133,7 @@ def test_run_standalone_loads_course_snapshot_into_iter_spec(
         RunSetup(
             artifacts_dir=art,
             max_iters=0,
-            code_cache_dir=_warm_code_cache(tmp_path),
+            code_cache_dir=warm_code_cache(tmp_path),
             run_job_fn=FakeRunJob(tmp_path),
             log=quiet,
         )
@@ -188,7 +149,7 @@ def test_run_standalone_loads_course_snapshot_into_iter_spec(
 
 def test_chain_runs_whole_plan_and_writes_artifacts(tmp_path: Path) -> None:
     """计划区间全跑完：逐轮同构 job（指纹链 + 逐局 argv）、逐轮产物、合并结果过协议校验。"""
-    plan, m, fake, result, art = _run(tmp_path)
+    plan, m, fake, result, art = run_offline_plan(tmp_path)
     want = planned_iters(plan)
     # 锚点轮（= `manifest.it` = `want[0]`）的结果由 `first_result` 给定，不经替身；
     # 替身跑的是它**之后**的每一轮。
@@ -256,7 +217,7 @@ def test_chain_runs_whole_plan_and_writes_artifacts(tmp_path: Path) -> None:
 
 def test_iter_shaped_job_passes_protocol_validation(tmp_path: Path) -> None:
     """合成给节点的 job 自己能过 `normalize_manifest`（argv 白名单/相对路径/逐局 stage+seed）。"""
-    _plan, _m, fake, _r, _art = _run(tmp_path, iters=3)
+    _plan, _m, fake, _r, _art = run_offline_plan(tmp_path, iters=3)
     for c in fake.calls:
         mm = normalize_manifest(c["manifest"])  # validate_rollout_spec 在这里面
         assert mm["rollout"]["bun"] and mm["rollout"]["argv"]
@@ -358,7 +319,7 @@ def test_sample_scale_legacy_volume_block_keeps_its_shape() -> None:
 
 def test_run_standalone_applies_both_multipliers(tmp_path: Path) -> None:
     """端到端（注入 run_job）：下一轮的采样局数与 PPO epochs 都按倍数生效。"""
-    plan, _m, _fake, _result, art = _run(tmp_path, iters=3, budget_sec=1e-9)
+    plan, _m, _fake, _result, art = run_offline_plan(tmp_path, iters=3, budget_sec=1e-9)
     base_pairs = len(pairs_for(plan, planned_iters(plan)[1]))
     fake = FakeRunJob(tmp_path)
     run_standalone(
@@ -367,7 +328,7 @@ def test_run_standalone_applies_both_multipliers(tmp_path: Path) -> None:
             max_iters=0,
             sample_mult=2.0,
             epoch_mult=1.5,
-            code_cache_dir=_warm_code_cache(tmp_path),
+            code_cache_dir=warm_code_cache(tmp_path),
             run_job_fn=fake,
             log=quiet,
         )
@@ -383,7 +344,7 @@ def test_run_standalone_applies_both_multipliers(tmp_path: Path) -> None:
 
 def test_budget_stops_before_starting_next_iteration(tmp_path: Path) -> None:
     """预算到点：在下一轮**开始之前**干净停机（产物自洽），再跑一次接着跑完。"""
-    plan, m, fake, result, art = _run(tmp_path, budget_sec=1e-9)
+    plan, m, fake, result, art = run_offline_plan(tmp_path, budget_sec=1e-9)
     assert fake.calls == []
     st = json.loads((art / ArtifactStore.STATE_NAME).read_text(encoding="utf-8"))
     # 预算到点：只落了锚点轮（= 本 job 自己那一轮，结果由 first_result 给定）
@@ -396,7 +357,7 @@ def test_budget_stops_before_starting_next_iteration(tmp_path: Path) -> None:
                    artifacts_dir=art,
                    run_job_fn=fake2,
                    device="cpu",
-                   code_cache_dir=_warm_code_cache(tmp_path),
+                   code_cache_dir=warm_code_cache(tmp_path),
                    log=quiet,
                )
            )
@@ -408,7 +369,7 @@ def test_budget_stops_before_starting_next_iteration(tmp_path: Path) -> None:
 
 def test_max_iters_caps_single_invocation(tmp_path: Path) -> None:
     """`--run-max-iters`：本次只跑 N 轮（计划仍写到末尾，下次接着跑）。"""
-    plan, m, fake, result, art = _run(tmp_path, max_iters=2)
+    plan, m, fake, result, art = run_offline_plan(tmp_path, max_iters=2)
     want = planned_iters(plan)
     # 上限 = 「计划区间 ∩ CLI 上限」，再滤掉产物里已有的轮次。锚点轮（`manifest.it` = `want[0]`）
     # 已经在产物里 ⇒ 本次实跑的是它之后、落在上限内的那一批。
@@ -422,7 +383,7 @@ def test_max_iters_caps_single_invocation(tmp_path: Path) -> None:
 
 def test_standalone_resume_continues_without_duplicate_rows(tmp_path: Path) -> None:
     """**续跑（无 hub）**：从产物接上，不重跑也不重复记账（这条就是 start() 判据的回归）。"""
-    plan, _m, _fake, _result, art = _run(tmp_path, max_iters=2)
+    plan, _m, _fake, _result, art = run_offline_plan(tmp_path, max_iters=2)
     before = _ledger(art)
     fake2 = FakeRunJob(tmp_path)
     res = run_standalone(
@@ -430,7 +391,7 @@ def test_standalone_resume_continues_without_duplicate_rows(tmp_path: Path) -> N
                   artifacts_dir=art,
                   run_job_fn=fake2,
                   device="cpu",
-                  code_cache_dir=_warm_code_cache(tmp_path),
+                  code_cache_dir=warm_code_cache(tmp_path),
                   log=quiet,
               )
           )
@@ -451,7 +412,7 @@ def test_main_accepts_artifacts_only_and_leaves_the_local_plan_alone(
     离线 notebook 的本机优先路径就是这条 argv（不传 `--bundle`）——它以前不存在
     （`--bundle` 是必经之路），所以这条断言是「本机优先」的地基（plan §4.1 第 3 条）。
     """
-    _plan, _m, _fake, _result, art = _run(tmp_path)  # 一份完整产物
+    _plan, _m, _fake, _result, art = run_offline_plan(tmp_path)  # 一份完整产物
     plan_before = (art / ArtifactStore.PLAN_NAME).read_bytes()
     man_before = (art / ArtifactStore.MANIFEST_NAME).read_bytes()
     captured: list[RunSetup] = []
@@ -476,7 +437,7 @@ def test_main_reads_the_lease_file_and_hands_it_to_the_runner(
     这一条把 CLI 面与「补传能不能推进活动起点」连起来（另一个例在 `test_offline_deliver`）。
     文件读不到 / 不给这个 flag ⇒ 空串（不抛）——凭据缺失只意味着「不推进」，不该拦住训练。
     """
-    _plan, _m, _fake, _result, art = _run(tmp_path)  # 一份完整产物
+    _plan, _m, _fake, _result, art = run_offline_plan(tmp_path)  # 一份完整产物
     captured: list[RunSetup] = []
 
     def spy(setup: RunSetup) -> dict[str, Any]:
@@ -502,13 +463,13 @@ def test_drive_says_the_local_segment_is_done_not_just_noop(tmp_path: Path) -> N
     两种「空 todo」原来共用一句「无事可做」：重跑 cell 的人看不出下一步是「清目录/等新包」
     还是「真的什么都不用做」（plan/offline-rerun-local-first §4.2）。
     """
-    _plan, _m, _fake, _result, art = _run(tmp_path)  # 整段已跑完
+    _plan, _m, _fake, _result, art = run_offline_plan(tmp_path)  # 整段已跑完
     logs: list[str] = []
     run_standalone(
         RunSetup(
             artifacts_dir=art,
             max_iters=0,
-            code_cache_dir=_warm_code_cache(tmp_path),
+            code_cache_dir=warm_code_cache(tmp_path),
             run_job_fn=FakeRunJob(tmp_path),
             log=logs.append,
         )
@@ -521,7 +482,7 @@ def test_drive_says_the_local_segment_is_done_not_just_noop(tmp_path: Path) -> N
 
 def test_reclaim_skips_iterations_already_in_artifacts(tmp_path: Path) -> None:
     """同 job 重领（产物跑到一半被回收）：从产物接上，锚点轮不重复记账。"""
-    plan, m, _fake, _r, art = _run(tmp_path, max_iters=2)
+    plan, m, _fake, _r, art = run_offline_plan(tmp_path, max_iters=2)
     done = planned_iters(plan)[:2]
     job_dir = tmp_path / "job"
     first = iter_shaped_result(
@@ -577,7 +538,7 @@ def test_iteration_failure_finalizes_artifacts_and_stays_resumable(tmp_path: Pat
                   artifacts_dir=art,
                   run_job_fn=good,
                   device="cpu",
-                  code_cache_dir=_warm_code_cache(tmp_path),
+                  code_cache_dir=warm_code_cache(tmp_path),
                   log=quiet,
               )
           )
@@ -727,7 +688,7 @@ def test_segment_reports_round_boundaries_to_the_progress_hook(
     mod = ModuleType(progress_hook.HOOK_NAME)
     mod.__dict__["note_progress"] = note_progress
     monkeypatch.setitem(sys.modules, progress_hook.HOOK_NAME, mod)
-    plan, _m, _fake, _result, _art = _run(tmp_path, iters=3)
+    plan, _m, _fake, _result, _art = run_offline_plan(tmp_path, iters=3)
     kinds = [k for k, _kw in seen]
     # 锚点轮（`manifest.it` = `rounds[0]`）由 first_result 给定、不经进程内轮循环
     # ⇒ 打点只覆盖它**之后**的轮次

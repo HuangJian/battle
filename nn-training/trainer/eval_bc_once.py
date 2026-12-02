@@ -36,7 +36,7 @@ from worker.bc_config import BC_SUFFIX, load_bc_course, resolve_bc_course
 from worker.bc_ledger import JOB_PENDING_EVENT, read_events
 
 
-def _ledger_path(course_path: Path, course) -> Path:
+def ledger_path(course_path: Path, course) -> Path:
     """课程账本路径（相对路径一律按仓库根解析；dashboard 传的是课程 key）。
 
     2026-11-13 事故：`resolve_traj` 返回的是课程目录（`tmp/<course>`），不是账本文件；
@@ -48,7 +48,7 @@ def _ledger_path(course_path: Path, course) -> Path:
     return p if p.is_absolute() else REPO_ROOT / p
 
 
-def _job_ids(events: list[dict], it: int, explicit: str = "") -> list[str]:
+def job_ids_for_it(events: list[dict], it: int, explicit: str = "") -> list[str]:
     """该 it 的候选 job id（新→旧，去重）。显式 --job-id 优先，不查账本。"""
     if explicit:
         return [explicit]
@@ -62,7 +62,7 @@ def _job_ids(events: list[dict], it: int, explicit: str = "") -> list[str]:
     return out
 
 
-def _eval_done(events: list[dict], it: int, epoch: int) -> bool:
+def eval_done(events: list[dict], it: int, epoch: int) -> bool:
     """账本里是否已有该 (it, epoch) 的 bc_eval（幂等/成功后确认的唯一判据）。"""
     return any(
         e.get("event") == "bc_eval" and e.get("it") == it and e.get("epoch") == epoch
@@ -90,13 +90,13 @@ def main() -> int:
 
     course_path = resolve_bc_course(args.course)
     course = load_bc_course(str(course_path))
-    ledger = _ledger_path(course_path, course)
+    ledger = ledger_path(course_path, course)
     if not ledger.exists():
         log(f"[evalBc] 课程账本不存在：{ledger}")
         return 2
 
     events = read_events(ledger)
-    if _eval_done(events, it, epoch):
+    if eval_done(events, it, epoch):
         log(f"[evalBc] it{it} ep{epoch} 已有 bc_eval——幂等跳过")
         return 0
 
@@ -107,7 +107,7 @@ def main() -> int:
         log("[evalBc] eval.games_per_stage 必须 > 0")
         return 2
 
-    job_ids = _job_ids(events, it, args.job_id.strip())
+    job_ids = job_ids_for_it(events, it, args.job_id.strip())
     if not job_ids:
         log(f"[evalBc] 账本里没有 it{it} 的 job_pending——该轮没有 hub 快照，无法按 epoch 补评")
         return 2
@@ -133,7 +133,7 @@ def main() -> int:
         run_epoch_eval(
             EpochEvalSpec(hub_url, token, jid, ledger, it, epoch, course, cfg), log=log
         )
-        if _eval_done(read_events(ledger), it, epoch):
+        if eval_done(read_events(ledger), it, epoch):
             log(f"[evalBc] it{it} ep{epoch}: eval 完成并已入账")
             return 0
 

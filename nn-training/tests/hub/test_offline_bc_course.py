@@ -32,7 +32,7 @@ from common.protocol import (
     COURSE_ENABLE_MARKER,
     OFFLINE_CLAIM_PATH,
 )
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from hub.task_pack import TASK_STATE_CLAIMED, TASK_STATE_COMPLETED
 from tests.helpers.http_server import serve_fast
 
@@ -50,7 +50,7 @@ def _mk_course(root: Path, course: str) -> Path:
 
 def _boot_bc(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, course: str = "bc-demo"
-) -> tuple[_HubQueue, Path]:
+) -> tuple[HubQueue, Path]:
     """造一门 BC 课：课程目录在 `<root>/<课>`，课程文件在 `CURRICULA_DIR/<课>.bc.jsonc`。"""
     curricula = tmp_path / "curricula"
     curricula.mkdir()
@@ -61,7 +61,7 @@ def _boot_bc(
     root = tmp_path / "tmp"
     root.mkdir()
     d = _mk_course(root, course)
-    hub = _HubQueue({}, discover_root=root)
+    hub = HubQueue({}, discover_root=root)
     hub.discover(force=True)
     return hub, d
 
@@ -123,7 +123,7 @@ def test_bc_exclusive_owner_is_visible_and_blocks_claimable(
 ) -> None:
     hub, d = _boot_bc(tmp_path, monkeypatch)
     now = time.time()
-    # 课程级锁住 `_JobStore.job_root`（= `<course>/remote-jobs`），与 `_bc_lock_path` 同源。
+    # 课程级锁住 `JobStore.job_root`（= `<course>/remote-jobs`），与 `_bc_lock_path` 同源。
     (d / "remote-jobs" / "bc-exclusive.json").write_text(
         json.dumps(
             {
@@ -163,7 +163,7 @@ def test_bc_course_is_detected_when_curricula_is_not_next_to_the_traj_root(
     root = tmp_path / "tmp"
     root.mkdir()
     _mk_course(root, "bc-demo")
-    hub = _HubQueue({}, discover_root=root)
+    hub = HubQueue({}, discover_root=root)
     hub.discover(force=True)
     row = hub.offline_tasks()[0]
     assert row["kind"] == "bc"
@@ -220,7 +220,7 @@ def test_legacy_pending_export_on_a_bc_course_does_not_raise_a_stall_alert(
     root = tmp_path / "tmp"
     root.mkdir()
     _mk_course(root, "bc-demo")
-    hub = _HubQueue({}, discover_root=root, now_fn=lambda: clock["t"])
+    hub = HubQueue({}, discover_root=root, now_fn=lambda: clock["t"])
     hub.discover(force=True)
     hub.note_pending_export("bc-demo", by="w9")
     clock["t"] += queue_offline.auto_handoff_pending_sec() + 60.0

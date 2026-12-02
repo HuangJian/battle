@@ -1,4 +1,4 @@
-"""biz/modes.py — RL 入口模式注册表 + 启动参数合并。
+"""worker/modes.py — RL 入口模式注册表 + 启动参数合并。
 
 DECISIONS §307 三模式基础设施（RL 入口整合 2026-09-01）：
   per-tick   逐 tick move/fire PPO（ppo.py）
@@ -6,12 +6,12 @@ DECISIONS §307 三模式基础设施（RL 入口整合 2026-09-01）：
   goal       goal 承诺步 PPO（ppo_goal.py，676/169 路目标格，心跳承诺期）
 
 常量
-  _MODES             合法 --mode 值的元组
-  _MODE_BACKEND_NAMES 模式 → PPO 后端模块名 的注册表（契约见 **biz/backend.py** 的
-                     RolloutBackend Protocol：load_episode_from_shard /
-                     chunk_episodes / update / load_episodes / _ppo_load 五者，
-                     且 update 必须接受 stream.py 注入的 ckpt_path / on_epoch_done；
-                     由 tests/worker/test_backend_contract.py 逐后端断言，勿退化回注释契约）
+  MODE_NAMES          合法 --mode 值的元组
+  MODE_BACKENDS       模式 → PPO 后端模块名 的注册表（契约见 **worker/backend.py** 的
+                      RolloutBackend Protocol：load_episode_from_shard /
+                      chunk_episodes / update / load_episodes / _ppo_load 五者，
+                      且 update 必须接受 stream.py 注入的 ckpt_path / on_epoch_done；
+                      由 tests/worker/test_backend_contract.py 逐后端断言，勿退化回注释契约）
   _MODE_BACKUP_PREFIX 模式 → 归档文件前缀（backup_weights 按前缀分桶 prune）
 
 函数
@@ -35,9 +35,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-_MODES: tuple[str, ...] = ("per-tick", "intent", "goal", "option-low")
-_MODE_BACKEND_NAMES: dict[str, str] = {
-    "per-tick": "worker.ppo.engine",
+MODE_NAMES: tuple[str, ...] = ("per-tick", "intent", "goal", "option-low")
+MODE_BACKENDS: dict[str, str] = {    "per-tick": "worker.ppo.engine",
     "intent": "worker.ppo.intent",
     "goal": "worker.ppo.goal",
     "option-low": "worker.ppo.option_low",
@@ -59,7 +58,7 @@ DEFAULT_EVAL_AT_INTENT_SET: frozenset[int] = frozenset(
 
 def get_backend(mode: str):
     """模式 → PPO 后端模块（延迟导入；importlib 缓存，重复调用零开销）。"""
-    return importlib.import_module(_MODE_BACKEND_NAMES[mode])
+    return importlib.import_module(MODE_BACKENDS[mode])
 
 
 def resolve_mode(argv: list[str]) -> str:

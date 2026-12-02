@@ -3,7 +3,7 @@
 原来它是模块级 `_SCAN_CACHE: dict[tuple, ...]` + 调用点里手写的「满了先 clear」。收成对象后
 两条**失效时机**必须钉住，否则它退化成一个永不失效的字典：
 
-1. **签名变 ⇒ 新 key**：`completed_pairs` 把 `_dir_signature()` 放进 key（新 shard / shard 写完
+1. **签名变 ⇒ 新 key**：`completed_pairs` 把 `dir_signature()` 放进 key（新 shard / shard 写完
    manifest 都会改签名）⇒ 命中只发生在「磁盘这 2 秒没变」时。这条由 `completed_pairs` 的行为
    用例（`tests/worker/test_rl_resume.py` 与 e2e）覆盖，这里只钉缓存本身。
 2. **条目满 ⇒ 整表清空**（不是 LRU）：这是原实现语义，给「条目上限」一个可断言的结果。

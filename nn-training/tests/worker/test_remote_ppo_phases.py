@@ -61,10 +61,10 @@ class _Rig:
         assert not _NO_LEDGER.exists(), f"哨兵文件必须不存在：{_NO_LEDGER}"
         self.step = TrainingLoop.__new__(TrainingLoop)
         self.step.args = types.SimpleNamespace()
-        self.step._leg_abort = False
+        self.step.leg_abort = False
         self.step.remote_fail = RemoteFailPolicy(self.step)
-        self.step._jsonl_path = _NO_LEDGER
-        self.step._traj_root = _NO_LEDGER.parent
+        self.step.jsonl_path = _NO_LEDGER
+        self.step.traj_root = _NO_LEDGER.parent
         self.step.remote_drive = RemoteDrive(self.step)
         self.calls: list[str] = []
         self.published: list[RemotePpoJob] = []
@@ -198,8 +198,8 @@ def test_real_policy_is_wired_into_the_phase_driver(
 
     st = TrainingLoop.__new__(TrainingLoop)
     st.args = types.SimpleNamespace()
-    st._jsonl_path = tmp_path / "training_log.jsonl"
-    st._leg_abort = False
+    st.jsonl_path = tmp_path / "training_log.jsonl"
+    st.leg_abort = False
     st.remote_fail = RemoteFailPolicy(st)
     st.remote_drive = RemoteDrive(st)
     st._bump_remote_fail(2, "seed one")

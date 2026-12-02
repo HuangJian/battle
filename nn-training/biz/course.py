@@ -50,11 +50,11 @@ def curriculum_active_count(order_len: int, it: int, start: int, every: int, gro
 
 #: `--rotate-stages` 的 epoch 排列流标签（与 `worker/volume_waves.EPOCH_TAG` 同值：同一个
 #: `(rotateSeed, epoch_idx)` 在两处抽出同一个排列）。
-_ROTATE_EPOCH_TAG = 0xA11CE
+ROTATE_EPOCH_TAG = 0xA11CE
 
 
 @lru_cache(maxsize=8)
-def _epoch_perm(rotate_seed: int, epoch_idx: int, n: int) -> tuple[int, ...]:
+def epoch_perm(rotate_seed: int, epoch_idx: int, n: int) -> tuple[int, ...]:
     """`(rotateSeed, epoch_idx, n)` → 该 epoch 的关卡排列（纯函数；有界缓存）。
 
     为什么要缓存：`build_pairs` 每轮都要这个排列，而它只随 epoch 变（一轮一个 `epoch_idx`
@@ -64,7 +64,7 @@ def _epoch_perm(rotate_seed: int, epoch_idx: int, n: int) -> tuple[int, ...]:
     """
     import numpy as np
 
-    rng = np.random.default_rng([int(rotate_seed), _ROTATE_EPOCH_TAG, int(epoch_idx)])
+    rng = np.random.default_rng([int(rotate_seed), ROTATE_EPOCH_TAG, int(epoch_idx)])
     return tuple(int(i) for i in rng.permutation(int(n)))
 
 
@@ -136,7 +136,7 @@ def build_pairs(args: Any, it: int, rotate_seed: int, *, quiet: bool = False) ->
     per_epoch = -(-args.total_stages // k)
     pos = (it - 1) % per_epoch
     epoch_idx = (it - 1) // per_epoch
-    perm = _epoch_perm(int(rotate_seed), int(epoch_idx), int(args.total_stages))
+    perm = epoch_perm(int(rotate_seed), int(epoch_idx), int(args.total_stages))
     if pos == 0 and not quiet:
         log_line(
             "run_rl",

@@ -22,7 +22,7 @@ if str(ROOT) not in sys.path:
 from biz.course_spec import CourseConfig
 from common.protocol import ProtocolError
 from remote.artifacts import ledger_row_from_metrics
-from remote.plan_run import _row_extra, _sampling_profile
+from remote.plan_run import _sampling_profile, row_extra
 
 BASE: dict = {
     "name": "cloud-probe",
@@ -85,9 +85,9 @@ def test_sampling_profile_moves_into_the_ledger() -> None:
         "target_transitions": 107520,
         "rotation": {"mode": "even", "per_it": 2, "pinned": []},
     }
-    extra = _row_extra({"sampling_profile": profile}, "train")
+    extra = row_extra({"sampling_profile": profile}, "train")
     assert extra == {"sampling_profile": profile}
-    assert _row_extra({"sampling_profile": {}}, "train") is None  # 空形状不写键
+    assert row_extra({"sampling_profile": {}}, "train") is None  # 空形状不写键
 
     ev = ledger_row_from_metrics(
         {"it": 7, "report": {"winRate": 0.5}, "agg": {}, "sampling_profile": profile},

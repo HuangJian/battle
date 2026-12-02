@@ -46,7 +46,7 @@ from common.protocol import (
     PLAN_NAME,
 )
 from hub import server as hub_server
-from hub.server import _HubQueue, make_server
+from hub.server import HubQueue, make_server
 from hub.task_pack import pack_triggers
 from remote import offline_boot
 from remote.offline_boot import BatchRunSpec, CourseRunSpec, PingerSpec, RunArgvSpec
@@ -58,9 +58,9 @@ INIT = b'{"format":"nn-weights-json","params":{"w":1}}'
 # ------------------------------------------------------------------ 夹具
 
 
-def _boot(tmp_path: Path) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
+def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
     """发现模式的真 HTTP hub（课程表靠盘上发现，与共享 hub 同形）。"""
-    hub = _HubQueue({}, discover_root=tmp_path)
+    hub = HubQueue({}, discover_root=tmp_path)
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     return f"http://127.0.0.1:{srv.server_address[1]}", hub, srv
@@ -123,7 +123,7 @@ def _http_error(req: Any, code: int) -> urllib.error.HTTPError:
     return urllib.error.HTTPError(req.full_url, code, "nope", {}, None)  # type: ignore[arg-type]
 
 
-def _offline_hub(tmp_path: Path) -> tuple[str, _HubQueue, ThreadingHTTPServer]:
+def _offline_hub(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
     """起 hub + 一门在训的课（大部分清单用例的公共前戏）。
 
     ★M4b：不再「切离线」——课程无模式；在训 = 开课标记在（唯一 opt-out = 停课）。
@@ -275,7 +275,7 @@ def test_tasks_requires_auth(tmp_path: Path) -> None:
 
 def test_tasks_without_a_traj_root_is_an_empty_list(tmp_path: Path) -> None:
     """hub 不知道课程根（`--discover` 未开）⇒ 空清单，不是 500。"""
-    hub = _HubQueue({})
+    hub = HubQueue({})
     srv = make_server(hub, 0, TOKEN, host="127.0.0.1")
     serve_fast(srv).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -439,8 +439,8 @@ def test_admin_offline_exposes_leases(tmp_path: Path) -> None:
 
 def test_leases_live_on_the_hub_instance(tmp_path: Path) -> None:
     """租约住实例（生产一进程一 hub 等价；单测里各 hub 自己干净，不必共用账本）。"""
-    one = _HubQueue({}, discover_root=tmp_path)
-    two = _HubQueue({}, discover_root=tmp_path)
+    one = HubQueue({}, discover_root=tmp_path)
+    two = HubQueue({}, discover_root=tmp_path)
     one.claim_offline("c5-gae", "w1")
     assert two.offline_lease("c5-gae") is None
 

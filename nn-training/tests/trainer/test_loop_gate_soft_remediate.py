@@ -32,7 +32,7 @@ from tests.trainer.guard_fixtures import GuardHost
 
 def _fake(hub: str = "http://hub", token: str = "tok", jsonl: Path | None = None) -> GuardHost:
     obj = GuardHost((jsonl or Path("tl.jsonl")).parent, remote_hub_url=hub, remote_token=token)
-    obj._jsonl_path = jsonl
+    obj.jsonl_path = jsonl or Path("tl.jsonl")
     return obj
 
 
@@ -160,7 +160,7 @@ def test_platform_file_beats_startup_arg_and_hot_switches(
     """
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
     fake.args.gate_halt_mode = "halt"
-    fake._traj_root = tmp_path
+    fake.traj_root = tmp_path
     (tmp_path / "gate-halt-mode.txt").write_text("notify\n", encoding="utf-8")
     _intent_file().write_text(json.dumps({"mode": "notify", "until": None}), encoding="utf-8")
     mode = fake._gate_halt_mode()
@@ -195,7 +195,7 @@ def test_legacy_txt_is_ignored_and_receipt_records_the_truth(
     """旧 txt 不生效但**要告警**；同时回执要把「实际生效」写出去（控制台第二栏的数据源）。"""
     monkeypatch.setenv("RL_COURSE_NAME", "c5-tick")  # 回执按课程分键（进程级课程身份）
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
-    fake._traj_root = tmp_path
+    fake.traj_root = tmp_path
     (tmp_path / "gate-halt-mode.txt").write_text("notify\n", encoding="utf-8")
     _intent_file().write_text(json.dumps({"mode": "notify", "until": None}), encoding="utf-8")
     mode = fake._gate_halt_mode()

@@ -53,14 +53,10 @@ _CACHE_VERSION = 2
 #: ① **只减不增**（新文件出现 = 直接红）；② **降了就往下改**（`test_long_funcs_baseline_is_current`
 #: 要求逐文件相等，防「表比现实松」）；③ 真要先加一格，写清日期 + 理由 + 守卫用例。
 #: 注：`remote/offline_boot.py` 是生成物（12 段 `.pyfrag` 拼回，工程 §118）——它那 5 个要改分片。
-#: 2026-11-30 **清零**（P0-2 第五十五刀拆掉 `tools/wave2_judge.py::main`）。
-LONG_FUNCS_BASELINE: dict[str, int] = {
-    # 2026-11-30 合并 origin：两边各自都 ≤150 行，合并后 `_execute`（153）与
-    # `ppo_update`（159）各涨过预警圈。origins 的 dist 取活段 / ckpt 段待 P0-2
-    # 下一刀抽 helper；本表先如实冻结，守卫即本测试。
-    "trainer/queue_worker.py": 1,
-    "worker/ppo/engine_paddle.py": 1,
-}
+#: 2026-11-30 **清零**（P0-2 第五十五刀拆掉 `tools/wave2_judge.py::main`；
+#: 合并时临时冻结的 `queue_worker._execute` / `engine_paddle.ppo_update` 已在
+#: P0-2/P0-3 合并补刀拆掉，两张表重新归零）。
+LONG_FUNCS_BASELINE: dict[str, int] = {}
 
 #: 存量：包含 >7 个**显式**参数函数的文件 → 个数（绑定方法的 self/cls 不计）。
 #: 2026-11-29 门禁从 >8 收到 >7，并修正旧口径把 self/cls 也算进去的问题；当时实测
@@ -79,13 +75,9 @@ LONG_FUNCS_BASELINE: dict[str, int] = {
 #: 2026-11-29 **清零**（P0-3 批次 G 收掉最后 8 个：offline_boot 6 + offline_push 2）。
 #: 空表不删：将来真有一时拆不动的存量，加条目同样要写日期 + 理由 + 守卫用例
 #:（同 `LONG_FUNCS_HARD_BASELINE` 的口径）。
-WIDE_FUNCS_BASELINE: dict[str, int] = {
-    # 2026-11-30 合并 origin：origin 分支的 `PARAM_LIMIT` 仍是 8，合并后按本地 7 收口；
-    # 这三处 8 参签名先冻结，待 P0-3 各自收 spec。守卫 = `test_no_new_wide_functions`。
-    "hub/boot.py": 1,
-    "worker/ppo/ckpt_convert.py": 1,
-    "worker/train/option_probe.py": 1,
-}
+#: 2026-11-30：合并临时冻结的三处 8 参签名（`make_server` / `paddle_state_to_torch` /
+#: `build_option_report`）已在 P0-2/P0-3 合并补刀各自收进依赖/超参/布局对象。
+WIDE_FUNCS_BASELINE: dict[str, int] = {}
 
 #: `common/` 里**允许**在运行期被改写的模块级容器（P0-5 的存量，拆完即删）。
 #: 2026-11-13：`log` / `fs` / `weights_ledger` 已改成显式对象（`LogRouter` / `JsonlLedger` /

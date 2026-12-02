@@ -155,7 +155,7 @@ def test_np_core_is_the_only_home_for_gae_and_shard_loading() -> None:
     import worker.ppo.np_core as np_core
 
     RETIRED_FROM_ENGINE = (
-        "_RL_SHARD_SPEC",
+        "RL_SHARD_SPEC",
         "compute_gae",
         "discover_rl_shards",
         "discover_shards",

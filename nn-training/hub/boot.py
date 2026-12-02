@@ -29,6 +29,7 @@ import importlib.util
 import os
 import sys
 import time
+from dataclasses import dataclass
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, TypedDict
@@ -60,8 +61,8 @@ from hub.offline_push import (
     OfflinePushSpec,
     OfflinePushWorkers,
 )
-from hub.queue import _HubQueue
-from hub.store import _JobStore
+from hub.queue import HubQueue
+from hub.store import JobStore
 from hub.worker_pulse import WORKER_PULSE_SILENCE_SEC, WORKER_PULSE_SWEEP_SEC, error_body
 from remote.code_snapshot import ensure_cluster_snapshot, read_cluster_snapshot
 from remote.push_dispatch import (
@@ -73,26 +74,26 @@ from remote.push_dispatch import (
 
 # ------------------------------------------------- 多课程调度面（常量）
 #
-# 调度面本体（`_HubQueue` 组合类 + 七个域混入）在 S4 第十五刀搬到了 `hub/queue.py`
+# 调度面本体（`HubQueue` 组合类 + 七个域混入）在 S4 第十五刀搬到了 `hub/queue.py`
 # 与 `hub/queue_*.py`；`_MISSING_ROOT` 随 `_job_dir` 进了 `queue_observe`。
-# 本模块只留**启动参数**用的常量。`_HubQueue` 走自别名 re-export
-# （`hs._HubQueue` 是约 10 个测试与 e2e 的取名字入口——名字是契约，位置不是）。
+# 本模块只留**启动参数**用的常量。`HubQueue` 走自别名 re-export
+# （`hs.HubQueue` 是约 10 个测试与 e2e 的取名字入口——名字是契约，位置不是）。
 
 #: 自动发现（`--discover`）的扫描节拍（秒）。派发热路径也会顺带扫（有最小间隔闸），
 #: 这里只是「没人轮询时」的兜底：后台线程按这个节拍把新课程登记进来。
 DISCOVER_SCAN_SEC = 5.0
 
 
-def as_hub(store_or_hub: _JobStore | _HubQueue) -> _HubQueue:
-    """把单个 `_JobStore` 包成单课程队列（幂等）。
+def as_hub(store_or_hub: JobStore | HubQueue) -> HubQueue:
+    """把单个 `JobStore` 包成单课程队列（幂等）。
 
     为什么保留这层：`make_server(store, ...)` 是既有测试与 e2e 夹具的**唯一**入口
-    （十多个文件直接构造 `_JobStore` 再起 server）。不包装就要改十几个测试，而「多课程」
-    本身不需要他们改一行 —— 单课程队列就是 `_HubQueue` 的退化情形，行为逐字节等价。
+    （十多个文件直接构造 `JobStore` 再起 server）。不包装就要改十几个测试，而「多课程」
+    本身不需要他们改一行 —— 单课程队列就是 `HubQueue` 的退化情形，行为逐字节等价。
     """
-    if isinstance(store_or_hub, _HubQueue):
+    if isinstance(store_or_hub, HubQueue):
         return store_or_hub
-    return _HubQueue({"": store_or_hub}, order=[""])
+    return HubQueue({"": store_or_hub}, order=[""])
 
 
 #: 本进程的启动时刻（epoch ms）。进程级常量：`/admin/identity` 自报它让控制台能说
@@ -150,25 +151,40 @@ def build_identity(token: str, config_path: str = "") -> IdentityPayload:
     }
 
 
+@dataclass(frozen=True, kw_only=True)
+class ServerWiring:
+    """`make_server` 的可选接线：三个派发器/身份块只为不同测试面服务。"""
+
+    push: PushDispatcher | None = None
+    offline_push: Any = None
+    identity: IdentityPayload | None = None
+
+
+_NO_WIRING = ServerWiring()
+
+
 def make_server(
-    store_or_hub: _JobStore | _HubQueue,
+    store_or_hub: JobStore | HubQueue,
     port: int,
     token: str,
     host: str = "0.0.0.0",
     *,
-    hub: _HubQueue | None = None,
-    push: PushDispatcher | None = None,
-    offline_push: Any = None,
-    identity: IdentityPayload | None = None,
+    hub: HubQueue | None = None,
+    wiring: ServerWiring = _NO_WIRING,
 ) -> ThreadingHTTPServer:
     """构造 server（handler 注入调度面 + token）。
 
-    `store_or_hub` 兼容两种：单一 `_JobStore`（自动包成单课程队列，旧调用零改动）或
-    已装配好的 `_HubQueue`（多课程；也可用 `hub=` 显式传）。
+    `store_or_hub` 兼容两种：单一 `JobStore`（自动包成单课程队列，旧调用零改动）或
+    已装配好的 `HubQueue`（多课程；也可用 `hub=` 显式传）。
 
     host 默认 0.0.0.0（2026-09-16）：Tailscale 直连时云 worker 从 tailnet 入站访问，
     绑 127.0.0.1 会导致对端超时。单测/冒烟需回环时显式传 host="127.0.0.1"。
+
+    `wiring` 收拢 push / 离线 push / identity 三个可选接线（P0-3：签名从 8 参降到 6）。
     """
+    push = wiring.push
+    offline_push = wiring.offline_push
+    identity = wiring.identity
 
     class Server(ThreadingHTTPServer):
         def __init__(self) -> None:
@@ -327,7 +343,7 @@ def _hub_parser():
     return ap
 
 
-def _build_hub_queue(args) -> _HubQueue:
+def _build_hub_queue(args) -> HubQueue:
     """课程表构建（自 `main` 原样搬出）：多课程/发现模式 或 单课程 store。"""
     # ---- 课程表：--course 优先；两者都给 = 响亮拒启（不知道听谁的比听错好）----
     if (args.course or args.discover) and (args.job_root or args.jsonl):
@@ -336,7 +352,7 @@ def _build_hub_queue(args) -> _HubQueue:
             "（前者=多课程，后者=单课程）",
         )
         sys.exit(1)
-    hub: _HubQueue
+    hub: HubQueue
     traj_root = Path(args.traj_root).resolve()
     if args.course or args.discover:
         specs: dict[str, bool] = {}  # 课程名 → 启动参数里是否带过模式段（P1-3 的兼容标记）
@@ -357,13 +373,13 @@ def _build_hub_queue(args) -> _HubQueue:
             specs.setdefault(name, bool(mode))
         root = traj_root
         stores = {
-            name: _JobStore(
+            name: JobStore(
                 root / name / "remote-jobs",
                 root / name / "training_log.jsonl",
             )
             for name in specs
         }
-        hub = _HubQueue(
+        hub = HubQueue(
             stores,
             order=list(specs),
             ignored_modes=[c for c, ignored in specs.items() if ignored],
@@ -403,14 +419,16 @@ def _build_hub_queue(args) -> _HubQueue:
                         _log(f"discover 扫描失败: {e}")
 
             #: 发现扫描线程归 hub 域（`hub-discover-scan`）：进程活多久它活多久。
-            common.runtime.Runtime(scope="hub-discover").thread(_scan_loop, name="scan", daemon=True)
+            common.runtime.Runtime(scope="hub-discover").thread(
+                _scan_loop, name="scan", daemon=True
+            )
     else:
         if not args.job_root or not args.jsonl:
             _log(
                 "ERROR: 需要 --course/--discover（多课程）或 --job-root + --jsonl（单课程）",
             )
             sys.exit(1)
-        single = _JobStore(args.job_root, args.jsonl)
+        single = JobStore(args.job_root, args.jsonl)
         hub = as_hub(single)
     return hub
 
@@ -468,7 +486,7 @@ def _ensure_code_snapshot() -> None:
         )
 
 
-def _refresh_unresulted_code(hub: _HubQueue) -> None:
+def _refresh_unresulted_code(hub: HubQueue) -> None:
     """hub 重启后把「已发布、未回传结果」的 PPO job 换成当前快照的代码（best-effort）。
 
     快照刚在 `_ensure_code_snapshot` 里重建/复用；本步只刷新 job 目录里的
@@ -490,7 +508,7 @@ def _refresh_unresulted_code(hub: _HubQueue) -> None:
         _log(f"WARN: 未回传 job 代码刷新失败（{e}）——不阻塞启动")
 
 
-def _build_push_dispatcher(args, hub: _HubQueue, token: str) -> PushDispatcher | None:
+def _build_push_dispatcher(args, hub: HubQueue, token: str) -> PushDispatcher | None:
     """push 派发（可选，2026-09-18）：登记表来自 rl-config 的 gpu_push 节点。"""
     if not args.push:
         return None
@@ -520,7 +538,7 @@ def _build_push_dispatcher(args, hub: _HubQueue, token: str) -> PushDispatcher |
 
 
 def _build_offline_push_dispatcher(
-    args, hub: _HubQueue, token: str
+    args, hub: HubQueue, token: str
 ) -> OfflinePushDispatcher | None:
     """离线 push 派发（2026-10-24，plan/push-mode-notebooks §6.6 / W5）：与 GPU 共用登记表。
 
@@ -557,7 +575,7 @@ def _build_offline_push_dispatcher(
     return offline_disp
 
 
-def _mount_worker_pulse(args, hub: _HubQueue) -> None:
+def _mount_worker_pulse(args, hub: HubQueue) -> None:
     """worker 静默哨兵（2026-10-31，`hub/worker_pulse.py`）：只在**进程入口**起线程。
 
     不在 `make_server` 里起：e2e/用例起 hub 时会拿到默认阈值但不起后台线程 —— 观测面
@@ -594,7 +612,7 @@ def _mount_worker_pulse(args, hub: _HubQueue) -> None:
 
 def _serve(
     args,
-    hub: _HubQueue,
+    hub: HubQueue,
     token: str,
     push_disp: PushDispatcher | None,
     offline_disp: OfflinePushDispatcher | None,
@@ -605,11 +623,13 @@ def _serve(
         args.port,
         token,
         host=args.host,
-        push=push_disp,
-        offline_push=offline_disp,
-        # `args.push_config` 是 Path（argparse type=Path）⇒ 显式转 str：`build_identity` 只吃路径字符串
-        # （它的唯一动作是 `open(path)`，Path 也开得动，但签名收窄成 str 才对得上调用面）。
-        identity=build_identity(token, str(args.push_config or DEFAULT_PUSH_CONFIG)),
+        wiring=ServerWiring(
+            push=push_disp,
+            offline_push=offline_disp,
+            # `args.push_config` 是 Path（argparse type=Path）⇒ 显式转 str：`build_identity` 只吃路径字符串
+            # （它的唯一动作是 `open(path)`，Path 也开得动，但签名收窄成 str 才对得上调用面）。
+            identity=build_identity(token, str(args.push_config or DEFAULT_PUSH_CONFIG)),
+        ),
     )
     if push_disp is not None:
         push_disp.start()

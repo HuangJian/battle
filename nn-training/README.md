@@ -9,7 +9,7 @@
 
 ```
 nn-training/
-├── pyproject.toml           # 包元数据 + uv 变体/索引配置 + ruff/mypy/pytest 配置
+├── pyproject.toml           # 包元数据 + uv 变体/索引配置 + ruff/ty/pytest 配置
 ├── uv.lock                  # universal lockfile（6 个 torch 变体一次锁全）
 ├── .python-version          # uv 默认解释器档（3.10；tools/bootstrap.py 可用 --python 覆盖）
 ├── Makefile                 # 跨平台 task runner 的 make 封装（Git Bash 用户）
@@ -178,7 +178,7 @@ python tools/bootstrap.py --check      # 只读模式：打印本机探测结果
 make setup                             # 等价于 python tools/bootstrap.py
 python tools/task.py setup --variant cu128   # 显式指定变体（跳过自动探测）
 
-# ── ruff + mypy + fast-test ──
+# ── ruff + ty + fast-test ──
 make check               # 或:  python tools/task.py check
 make lint                # 或:  python tools/task.py lint
 make typecheck           # 或:  python tools/task.py typecheck
@@ -246,7 +246,7 @@ python tools/bootstrap.py    # 探测 → 装 → 自检，全自动
 2. **不新增运行时行为**：commit 不改变集成层回归（`e2e/test_run_rl.py`）的输出
    （ALL PASS 集合）。
 3. **不删测试**：搬迁后的原函数体必须同步从 test_run_rl.py 中删除以避免重复定义。
-4. **不引入新依赖**：Python 侧仅用 torch / numpy + stdlib；工具链（ruff/mypy/pytest）是 dev-only。
+4. **不引入新依赖**：Python 侧仅用 torch / numpy + stdlib；工具链（ruff/ty/pytest）是 dev-only。
 5. **不扩大 scope**：Mermaid 图入口（`trainer/run_rl.py` 的 CLI 解析块）暂不拆——改动影响三模式调度。
 
 ---
@@ -305,7 +305,7 @@ worker/scripts/* → worker/models/*, worker/ppo/*
 ## 状态
 
 - [x] P0 可复现基座（pyproject.toml / Makefile / tools/task.py）
-- [x] P1 type hints（课程侧 `biz/course.py` 与 `worker/resume.py`）+ ruff/mypy 配置
+- [x] P1 type hints（课程侧 `biz/course.py` 与 `worker/resume.py`）+ ruff/ty 配置
 - [x] P2 测试架构（新增 tests/ + 瘦身 test_run_rl.py + 20 项 pytest 通过）
 - [x] P2.5 包化重组（models/ + data/ + train/ + ppo/ + rl/ + scripts/）· 2026-09-30 六包重组（common/biz/worker/remote/hub/trainer：`worker/` = 本地训练全栈、`biz/` = 游戏业务）
 - [ ] P3 配置治理（config schema 校验）
@@ -324,7 +324,7 @@ TS 门禁（typecheck / bun test / bun fmt / oxlint / freeze gate）外，额外
 
 ```sh
 python -m ruff check .              # lint
-python -m mypy . --config-file pyproject.toml   # typecheck
+python -m ty check .                # typecheck（pyproject 的 [tool.ty]）
 python -m pytest tests/ e2e/        # 全量：单测层 + 集成层
 ```
 
@@ -335,7 +335,7 @@ SKIP_NN_TRAINING_GATE=1 git commit ...   # 仅跳过 Python 门禁
 git commit --no-verify ...               # 跳过全部门禁
 ```
 
-> 门禁产物（pytest basetemp / ruff / mypy 缓存）全部落在仓库根 `tmp/`
+> 门禁产物（pytest basetemp / ruff 缓存）全部落在仓库根 `tmp/`
 > （已 gitignore；2026-09-08 双 tmp 统一，不再用 `nn-training/tmp`），提交时不产生额外噪音。
 
 ### 日常开发入口
@@ -348,7 +348,7 @@ bash tools/githook/nn-python-gate.sh        # 默认 xdist -n min(核数,12) + C
 make -C nn-training python-gate             # Makefile 入口（= make check）
 ```
 
-并行架构：ruff + mypy（热缓存 ~4s）+ pytest xdist（目标 `tests/ e2e/`）三路并行；
+并行架构：ruff + ty（~1.5s）+ pytest xdist（目标 `tests/ e2e/`）三路并行；
 pytest 步的墙钟由最慢的单个用例与 xdist 分发决定（实测本机 16 核 ~23s）。
 **两个旋钮必须一起调**（2026-09-17 实测）：只加 worker 会更慢、只封线程没收益——
 旧默认 `-n 4` × torch 默认内线程（= 物理核）是 4×16 超订，全量 36.3s；封顶 + 按核数
@@ -357,7 +357,7 @@ pytest 步的墙钟由最慢的单个用例与 xdist 分发决定（实测本机
 跳过单项：
 
 ```sh
-NN_GATE_SKIP=ruff,mypy bash tools/githook/nn-python-gate.sh
+NN_GATE_SKIP=ruff,ty bash tools/githook/nn-python-gate.sh
 NN_GATE_SKIP_E2E=1 bash tools/githook/nn-python-gate.sh   # 只退集成层（保单测层）
 ```
 

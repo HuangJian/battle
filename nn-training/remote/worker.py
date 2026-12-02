@@ -143,9 +143,6 @@ from remote.download import (
     _progress_logger as _progress_logger,
 )
 from remote.download import (
-    _resolve_weights as _resolve_weights,
-)
-from remote.download import (
     download_blob as download_blob,
 )
 from remote.download import (
@@ -346,10 +343,10 @@ from remote.train_core import (
 )
 from remote.upload_proc import UploadSpec, make_uploader
 from remote.wire import (
-    _BULK as _BULK,
+    _WIRE as _WIRE,
 )
 from remote.wire import (
-    _WIRE as _WIRE,
+    BULK as BULK,
 )
 from remote.wire import (
     WIRE_MAX_JOBS as WIRE_MAX_JOBS,
@@ -1026,7 +1023,7 @@ def _round_spec(
         # 注：半离线（kind=run）腿的 `artifacts_dir` / `run_max_iters` / `run_budget_sec`
         # 随 2026-09-25 的退休一起没了，`round` 签名里也不再有它们（见 `run_job` 注释）。
         # 归属自报（2026-09-25）：本会话属于哪块盘 —— peek 与 claim 两条面都带它，
-        # 否则带标 worker 会在归属闸（`_JobStore._claim_locked`）上自锁。
+        # 否则带标 worker 会在归属闸（`JobStore._claim_locked`）上自锁。
         role=spec.role,
         prefetch_depth=spec.prefetch_depth,
         prefetch_unpack=spec.prefetch_unpack,

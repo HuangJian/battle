@@ -43,7 +43,7 @@ from remote.deliver_outbox import FINAL_NAME, read_state, round_path
 from remote.deliver_proc import DelivererProcess
 from remote.offline_deliver import SEG_END_KIND_ENV, OfflineDeliverer
 from tests.helpers.http_server import serve_fast
-from tests.remote.test_offline_deliver import RUN, _make_artifacts
+from tests.helpers.offline_fixtures import RUN, make_artifacts
 
 TOKEN = "sekret-proc"
 
@@ -163,7 +163,7 @@ class _State:
     """一个段的工作面：产物目录 + work/ + 交付器（进程模式）。"""
 
     def __init__(self, tmp_path: Path, hub: _HubStub, **kw: object) -> None:
-        self.root = _make_artifacts(tmp_path / "art", iters=(1, 2, 3))
+        self.root = make_artifacts(tmp_path / "art", iters=(1, 2, 3))
         self.work = tmp_path / "work"
         self.logs: list[str] = []
         # 收线要等子进程从 `time.sleep(tick_sec)` 醒来；生产缺省 0.5s 在这里只是壁钟。
@@ -412,7 +412,7 @@ def test_restart_does_not_replay_consumed_commands(tmp_path: Path, hub: _HubStub
         assert _wait_until(lambda: d.status()["restarts"] == 1, timeout=20.0), st.logs
         assert any("按需重启" in m for m in st.logs), f"重启必须响亮：{st.logs}"
         # 重启之后摆上第 4 轮：新积压必须被推上去（respawn 之后这条腿照常干活）
-        _make_artifacts(st.root, iters=(1, 2, 3, 4))
+        make_artifacts(st.root, iters=(1, 2, 3, 4))
         assert _wait_until(lambda: len(hub.artifact_bodies()) == 4, timeout=25.0), (
             f"重启后新积压没推上去：{st.logs}"
         )
@@ -472,7 +472,7 @@ def test_process_parent_sweeps_the_backup_drawer(tmp_path: Path) -> None:
     为什么在父侧：子进程可能是**老快照**（导出那一刻的 `code.zip`），新键它不认 ⇒ 静默不备；
     而 `pending()` 的判据（磁盘有 − 账本无）两处逐字相同，父侧自己扫与子进程新旧无关。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1, 2))
+    root = make_artifacts(tmp_path / "art", iters=(1, 2))
     drawer = tmp_path / "net" / "backup"
     d = DelivererProcess(
         DelivererSpec(base_url="http://127.0.0.1:9/",
@@ -550,7 +550,7 @@ def test_outbox_mode_child_writes_the_files_and_needs_no_hub(tmp_path: Path) -> 
     没有 hub、没有 token：只靠 `run_id` 就该把 body 写出来。这条用例同时钉住
     `make_deliverer` 的「outbox 分支先于 hub_url/token 早退」那个判定的下游形态。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1, 2))
+    root = make_artifacts(tmp_path / "art", iters=(1, 2))
     out = tmp_path / "outbox"
     logs: list[str] = []
     d = DelivererProcess(
@@ -609,7 +609,7 @@ def test_outbox_boot_failure_degrades_to_in_process_and_still_writes(tmp_path: P
 
     不测这一条就会看到「降级成功、outbox 空」：训练照跑、hub 永远拉不到东西，而日志一片绿。
     """
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     logs: list[str] = []
     d = DelivererProcess(
@@ -676,7 +676,7 @@ def test_spawn_failure_is_systemic_only(tmp_path: Path, monkeypatch: pytest.Monk
             DelivererSpec(base_url="http://127.0.0.1:9/",
             token=TOKEN,
             run_id=RUN,
-            artifacts_dir=_make_artifacts(tmp_path / "art"),
+            artifacts_dir=make_artifacts(tmp_path / "art"),
             work_dir=tmp_path / "work",
             log=lambda _m: None),
         )

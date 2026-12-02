@@ -10,7 +10,7 @@
 #   make clean          Remove temporary artifacts (preserves weights/)
 #   make format         Auto-format with ruff
 #   make lint           Lint-only with ruff
-#   make typecheck      Type-check with mypy
+#   make typecheck      Type-check with ty
 #   make weights-prune  Show what would be pruned (dry-run)
 #   make weights-prune-apply  Actually prune weights/ keeping latest K per family
 #   make weights-update-md    Regenerate weights/WEIGHTS.md inventory
@@ -60,7 +60,7 @@ setup:
 # check 直接委派给门禁脚本——单一实现，杜绝“日常命令”与“提交门禁”漂移。
 check: python-gate
 
-# 并行门禁（v3.15 2026-09-03；v3.17 2026-09-17 并行策略重调）：ruff + mypy +
+# 并行门禁（v3.15 2026-09-03；v3.17 2026-09-17 并行策略重调）：ruff + ty +
 # pytest xdist 同时跑。与 pre-commit hook 共用同一入口（tools/githook/nn-python-gate.sh），
 # 目标 = tests/（单测层）+ e2e/（集成层）；该脚本自己定 worker 数 = pytest_workers()
 # （1.5 × 物理核，封顶逻辑核）、
@@ -119,7 +119,7 @@ lint:
 	$(PREFIX) $(PYTHON) -m ruff check .
 
 typecheck:
-	$(PREFIX) $(PYTHON) -m mypy . --config-file pyproject.toml
+	$(PREFIX) $(PYTHON) -m ty check .
 
 clean:
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

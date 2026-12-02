@@ -168,7 +168,7 @@ export const MASK_DIM = MOVE_DIM + FIRE_DIM // 7 (v2: item head removed)
  * B1 v6 的掩码宽度（move4 + fire3 + hold2 = 9）—— **值来自 `action-space-v6.ts`**，
  * 这里只做转发式导出（单一来源，不抄第二份 9）。
  *
- * ★ 为什么不直接把 `MASK_DIM` 改成 9：归档的 5/2 shard 与消费方（`np_core._RL_SHARD_SPEC`、
+ * ★ 为什么不直接把 `MASK_DIM` 改成 9：归档的 5/2 shard 与消费方（`np_core.RL_SHARD_SPEC`、
  * `dataset.py`）按 7 读，全局改常量会让**所有历史语料静默错位**（mask 列被按 9 切，
  * 第 7–8 列读到下一拍的数据）。⇒ **宽度随权重走**，判据 = `ModelLike.usesHoldFire3`
  * （权重里有 `hold_head.*`），与 TS 推理 / `build_ppo` 同一契约。
@@ -742,7 +742,7 @@ function resolveDodge(dodgeArg: string, stageIdx: number): 'off' | 'l0' | 'god' 
  * B1 v6 的 shard 契约自检（2026-10-20）。
  *
  * 为什么要有它：v6 的 shard 与 legacy **不是同一个 schema**（掩码 7 vs 9、多两个字段），
- * 而 `np_core._RL_SHARD_SPEC` 的 mask **没有形状校验**（`_RL_SHARD_SHAPES` 只盯
+ * 而 `np_core.RL_SHARD_SPEC` 的 mask **没有形状校验**（`RL_SHARD_SHAPES` 只盯
  * obs/scalars/extra）⇒ 一个 7 宽 mask 配一个 v6 模型，会一路静默读到训练完才表现异常。
  * 所以：**导出端声明、加载端校验**，两侧都留判据。
  *

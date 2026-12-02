@@ -56,7 +56,6 @@ BASELINE: dict[str, int] = {
     "worker/models/intent_net.py": 2,
     # 2026-12-01：P′-4c 的两个「直接跑脚本」入口（与 intent_net / ppo.intent 同款探针：
     # 在 import common 之前插仓库根，供 `python worker/...` 直接运行）——不是第二份仓根定义。
-    "worker/models/option_low_net.py": 1,
     "worker/ppo/option_low.py": 1,
     "worker/models/rl_model.py": 1,
     "worker/models/student.py": 1,

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from common.paths import REPO_ROOT
 from worker import trainer_heartbeat as hb
 
 
@@ -102,6 +103,19 @@ def test_start_writes_first_beat_and_stops(tmp_path: Path, monkeypatch) -> None:
     finally:
         pub.shutdown()
     assert pub.running is False
+
+
+def test_default_path_is_the_console_reader_default(monkeypatch) -> None:
+    """启动/健康契约的共享点：控制台默认读 `REPO_ROOT/tmp/trainer-heartbeat.json`
+    （`dashboard/src/core/paths.ts::LOG_DIR` + `trainerHeartbeatPath`），写侧缺省必须逐字相同。"""
+    monkeypatch.delenv("NN_TRAINER_HEARTBEAT", raising=False)
+    assert hb.heartbeat_path() == str(REPO_ROOT / "tmp" / "trainer-heartbeat.json")
+
+
+def test_write_interval_keeps_a_wide_margin_below_the_console_stale_window() -> None:
+    """控制台判死窗口 300s（`dashboard/src/core/trainer-heartbeat.ts::HEARTBEAT_STALE_SEC`）：
+    写入周期必须给足重试余量——窗口内至少能容纳 10 拍，否则一次慢 IO 就误判卡死。"""
+    assert 300 / hb.HEARTBEAT_SEC >= 10
 
 
 def test_read_heartbeat_tolerates_garbage(tmp_path: Path) -> None:

@@ -154,9 +154,9 @@ class _Engine:
 
     def p1(self, cmd: dict[str, Any]) -> dict[str, Any]:
         """父进程的 P1（关键下载/回传）进出等待 ⇒ 按本进程 P1 的口径挡住/打断 P2。"""
-        from remote.wire import _BULK  # 调度器单例住 `wire`（本进程与父进程各一份）
+        from remote.wire import BULK  # 调度器单例住 `wire`（本进程与父进程各一份）
 
-        _BULK.foreign_p1(bool(cmd.get("waiting")))
+        BULK.foreign_p1(bool(cmd.get("waiting")))
         return {"ok": True}
 
     def shutdown(self, _cmd: dict[str, Any]) -> dict[str, Any]:

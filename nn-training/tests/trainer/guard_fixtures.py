@@ -14,8 +14,8 @@ from worker.loop_guards_trip import GuardTrip
 class GuardHost(TrainingGuards):
     _jsonl_path: Path | None
     _traj_root: Path
-    _traj_dir: Path
-    _course_fp: str | None
+    traj_dir: Path
+    course_fp: str | None
 
     def __init__(self, traj: Path, **overrides: Any) -> None:
         self.args = SimpleNamespace(
@@ -38,19 +38,19 @@ class GuardHost(TrainingGuards):
         )
         for key, value in overrides.items():
             setattr(self.args, key, value)
-        self._jsonl_path = traj / "training_log.jsonl"
-        self._traj_root = traj
-        self._traj_dir = traj
-        self._course_fp = None
+        self.jsonl_path = traj / "training_log.jsonl"
+        self.traj_root = traj
+        self.traj_dir = traj
+        self.course_fp = None
         self._ledger = None
         self._cloud_halted = False
-        self._leg_abort = False
+        self.leg_abort = False
         self._soft_remediate_count = 0
-        self._train_sec_total = 0.0
-        self._train_samples_total = 0.0
-        self._stop_cause = ""
-        self._stop_detail = ""
-        self._tripped: str | None = None
+        self.train_sec_total = 0.0
+        self.train_samples_total = 0.0
+        self.stop_cause = ""
+        self.stop_detail = ""
+        self.tripped: str | None = None
         self.events: list[dict] = []
         self.halt_calls: list[str] = []
         self.gate_mode = "halt"
@@ -61,44 +61,8 @@ class GuardHost(TrainingGuards):
         self.sweep = GuardSweep(self)
 
     @property
-    def jsonl_path(self) -> Any:
-        return self._jsonl_path
-
-    @property
-    def traj_root(self) -> Path:
-        return self._traj_root
-
-    @property
-    def traj_dir(self) -> Path:
-        return self._traj_dir
-
-    @property
-    def course_fp(self) -> str | None:
-        return self._course_fp
-
-    @property
     def report(self) -> dict:
         return {"winRate": 0.5}
-
-    @property
-    def tripped(self) -> str | None:
-        return self._tripped
-
-    @property
-    def stop_cause(self) -> str:
-        return self._stop_cause
-
-    @property
-    def stop_detail(self) -> str:
-        return self._stop_detail
-
-    @property
-    def train_sec_total(self) -> float:
-        return self._train_sec_total
-
-    @property
-    def train_samples_total(self) -> float:
-        return self._train_samples_total
 
     @property
     def soft_remediate_count(self) -> int:
@@ -112,11 +76,11 @@ class GuardHost(TrainingGuards):
             self.events.append(event)
 
     def record_trip(self, reason: str) -> None:
-        self._tripped = reason
+        self.tripped = reason
 
     def record_stop(self, cause: str, detail: str) -> None:
-        self._stop_cause = cause
-        self._stop_detail = detail
+        self.stop_cause = cause
+        self.stop_detail = detail
 
     def bump_soft_remediate(self) -> int:
         self._soft_remediate_count += 1
@@ -134,7 +98,7 @@ class GuardHost(TrainingGuards):
         return self._is_soft_verdict(verdict, readings)
 
     def abort_leg(self) -> None:
-        self._leg_abort = True
+        self.leg_abort = True
 
     def burn_view(self):
         return self.leg.burn_view()

@@ -1992,11 +1992,11 @@ class _IterStub:
         self.bun = "bun"
         from trainer.loop_remote_drive import RemoteDrive
 
-        self._traj_root = tmp_path
+        self.traj_root = tmp_path
         self.remote_drive = RemoteDrive(self)
-        self._jsonl_path = tmp_path / "training_log.jsonl"
-        self._jsonl_path.write_text("", encoding="utf-8")
-        self._leg_abort = False
+        self.jsonl_path = tmp_path / "training_log.jsonl"
+        self.jsonl_path.write_text("", encoding="utf-8")
+        self.leg_abort = False
         self.remote_fail = RemoteFailPolicy(self)
         self._node_rollout = True
         self._report: dict = {}
@@ -2005,20 +2005,8 @@ class _IterStub:
         self.calls = 0
         self.exc = exc
 
-    @property
-    def traj_root(self) -> Path:
-        return Path(self._traj_root)
-
-    @property
-    def jsonl_path(self) -> Path:
-        return Path(self._jsonl_path)
-
-    @property
-    def leg_abort(self) -> bool:
-        return self._leg_abort
-
     def abort_leg(self) -> None:
-        self._leg_abort = True
+        self.leg_abort = True
 
     def _remote_ppo_publish(self, *args: Any, **kwargs: Any) -> RemotePpoJob:
         raise AssertionError("整轮上云不走三相发布")
@@ -2072,7 +2060,7 @@ class _IterStub:
     def events(self) -> list[dict]:
         return [
             json.loads(ln)
-            for ln in self._jsonl_path.read_text(encoding="utf-8").splitlines()
+            for ln in self.jsonl_path.read_text(encoding="utf-8").splitlines()
             if ln.strip()
         ]
 

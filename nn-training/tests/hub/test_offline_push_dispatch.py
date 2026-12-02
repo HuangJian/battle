@@ -45,7 +45,7 @@ from hub.offline_push import (
     OfflinePushWorkers,
     SettlePlan,
 )
-from hub.server import _HubQueue, _JobStore, make_server
+from hub.server import HubQueue, JobStore, ServerWiring, make_server
 from remote.offline_push_face import PushFaceState, make_face_server
 from tests.helpers.http_server import serve_fast
 
@@ -56,13 +56,13 @@ COURSE = "c5-gae"
 # ------------------------------------------------------------------ 夹具
 
 
-def _mk_hub(tmp_path: Path, *, pack: bool = True) -> tuple[_HubQueue, Path]:
+def _mk_hub(tmp_path: Path, *, pack: bool = True) -> tuple[HubQueue, Path]:
     """一个「在训 + 有包」的离线课程（发现模式：课程根 = tmp_path）。"""
     course_dir = tmp_path / COURSE
     course_dir.mkdir(parents=True, exist_ok=True)
     (course_dir / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    store = _JobStore(course_dir / "remote-jobs", course_dir / "training_log.jsonl")
-    hub = _HubQueue({COURSE: store}, order=[COURSE], discover_root=tmp_path)
+    store = JobStore(course_dir / "remote-jobs", course_dir / "training_log.jsonl")
+    hub = HubQueue({COURSE: store}, order=[COURSE], discover_root=tmp_path)
     pack_path = course_dir / f"task-{COURSE}.zip"
     if pack:
         # 真包的最小形状：索引（run_id 是 assignment 权威面的起点）+ 计划（end_it）。
@@ -75,7 +75,7 @@ def _mk_hub(tmp_path: Path, *, pack: bool = True) -> tuple[_HubQueue, Path]:
     return hub, pack_path
 
 
-def _offline_root(hub: _HubQueue) -> Path:
+def _offline_root(hub: HubQueue) -> Path:
     """`<job_root>/offline`（`job_root_of` 的注解是 `Path | None`；这里一次性断言掉）。"""
     root = hub.job_root_of(COURSE)
     assert root is not None
@@ -254,9 +254,7 @@ class _Worker:
             ],
         }
         (outbox / "metrics").mkdir(exist_ok=True)
-        (outbox / "metrics" / f"it{it:04d}.json").write_text(
-            json.dumps(doc), encoding="utf-8"
-        )
+        (outbox / "metrics" / f"it{it:04d}.json").write_text(json.dumps(doc), encoding="utf-8")
 
     def write_late_round(self) -> None:
         """补上 `late_round` 那一轮的 body（模拟「训练刚写到第二轮」；F1 的积压解除点）。"""
@@ -314,7 +312,7 @@ def _wait(pred, *, timeout: float = 30.0, step: float = 0.05) -> bool:
 
 
 def _dispatcher(
-    hub: _HubQueue,
+    hub: HubQueue,
     tmp_path: Path,
     *,
     client_mod: object = None,
@@ -340,7 +338,7 @@ def _dispatcher(
     return disp, workers
 
 
-def _mk_hub_multi(tmp_path: Path, courses: list[str]) -> _HubQueue:
+def _mk_hub_multi(tmp_path: Path, courses: list[str]) -> HubQueue:
     """多门「在训 + 有包」的离线课程（一次只能接一门/一台机器的用例需要第二门）。"""
     stores: dict = {}
     for course in courses:
@@ -353,8 +351,8 @@ def _mk_hub_multi(tmp_path: Path, courses: list[str]) -> _HubQueue:
                 json.dumps({"run_id": f"run-{course}", "it": 0, "commit": "c0ffee"}),
             )
             zf.writestr("plan.json", json.dumps({"start_it": 0, "end_it": 4}))
-        stores[course] = _JobStore(d / "remote-jobs", d / "training_log.jsonl")
-    return _HubQueue(stores, order=list(courses), discover_root=tmp_path)
+        stores[course] = JobStore(d / "remote-jobs", d / "training_log.jsonl")
+    return HubQueue(stores, order=list(courses), discover_root=tmp_path)
 
 
 # ------------------------------------------------------------------ 主路径
@@ -535,7 +533,9 @@ def test_training_keeps_going_while_the_hub_is_away_then_backfills(tmp_path: Pat
         disp2, workers2 = _dispatcher(hub, tmp_path)
         workers2.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
         disp2.tick(ping=True)
-        assert _wait(lambda: (_offline_root(hub) / "run-1" / "it-003").is_dir()), "断线期间的轮没补传"
+        assert _wait(lambda: (_offline_root(hub) / "run-1" / "it-003").is_dir()), (
+            "断线期间的轮没补传"
+        )
         assert (_offline_root(hub) / "run-1" / "it-002").is_dir()
         disp2.stop()
     finally:
@@ -557,8 +557,9 @@ def test_floor_it_is_one_below_the_pack_start(tmp_path: Path) -> None:
         )
         zf.writestr("plan.json", json.dumps({"start_it": 126, "end_it": 300}))
 
-    worker = _Worker(tmp_path, round_it=126, write_final=False, finish_now=False,
-                     follow_task_identity=True)
+    worker = _Worker(
+        tmp_path, round_it=126, write_final=False, finish_now=False, follow_task_identity=True
+    )
     disp, workers = _dispatcher(hub, tmp_path)
     try:
         workers.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
@@ -662,9 +663,9 @@ def test_a_delivered_round_is_announced_once_on_the_hub_log(tmp_path: Path) -> N
         assert _wait(lambda: (_offline_root(hub) / "run-1" / "it-001").is_dir()), "第一轮没入账"
         # 等那一行出现（有界）：入账落盘与写日志是同一条腿，但进度行可能先于它到 ⇒ 不能拿
         # 「日志条数」当信号（真机 -n 8 下就是那么闪的）。
-        assert _wait(
-            lambda: any(disp_mod.ROUND_BACKFILL_NOTE in m for m in logs), timeout=10.0
-        ), f"入账了却没写那一行：{logs}"
+        assert _wait(lambda: any(disp_mod.ROUND_BACKFILL_NOTE in m for m in logs), timeout=10.0), (
+            f"入账了却没写那一行：{logs}"
+        )
         # 已入账的轮不许每拍重播同一行（那正是「15s 刷屏」要治的东西）
         for _ in range(2):
             disp.tick(ping=False)
@@ -852,7 +853,7 @@ def test_a_missing_round_body_blocks_the_final_until_caught_up(tmp_path: Path) -
         worker.close()
 
 
-def _metrics_lines(hub: _HubQueue) -> list[dict]:
+def _metrics_lines(hub: HubQueue) -> list[dict]:
     mpath = _offline_root(hub) / "run-1" / "metrics.jsonl"
     assert mpath.is_file(), f"没有 {mpath}"
     return [json.loads(line) for line in mpath.read_text(encoding="utf-8").splitlines() if line]
@@ -1237,7 +1238,7 @@ def test_admin_offline_push_workers_exposes_state_without_secrets(tmp_path: Path
             "updated_at": 2.0,
         }
     )
-    srv = make_server(hub, 0, TOKEN, host="127.0.0.1", offline_push=disp)
+    srv = make_server(hub, 0, TOKEN, host="127.0.0.1", wiring=ServerWiring(offline_push=disp))
     serve_fast(srv).start()
     try:
         base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -1269,7 +1270,9 @@ def test_admin_offline_push_workers_exposes_state_without_secrets(tmp_path: Path
 # ── P0-7 第十八批：派发器的「读不到」与「我们错了」分开（2026-11-18）────────────
 
 
-def test_a_dispatcher_with_no_root_asks_the_hub_instead_of_guessing(tmp_path: Path, monkeypatch) -> None:
+def test_a_dispatcher_with_no_root_asks_the_hub_instead_of_guessing(
+    tmp_path: Path, monkeypatch
+) -> None:
     """`traj_root()` 说 None ⇒ cwd（契约）；它自己抛 ⇒ 穿出去（不是「推不出来」）。"""
     hub, _ = _mk_hub(tmp_path)
     workers = OfflinePushWorkers(tmp_path / "rl-config.json", log=lambda _m: None)
@@ -1321,4 +1324,7 @@ def test_an_unreadable_store_still_fails_open(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setattr(hub, "course_open", broken)
     assert disp.still_mine(COURSE, {"lease_token": "tok"}) is True
     monkeypatch.setattr(hub, "resume_anchor", broken)
-    assert disp.resume_ok(COURSE, {"pack_path": str(tmp_path / COURSE / f"task-{COURSE}.zip")}) is False
+    assert (
+        disp.resume_ok(COURSE, {"pack_path": str(tmp_path / COURSE / f"task-{COURSE}.zip")})
+        is False
+    )

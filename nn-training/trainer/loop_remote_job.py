@@ -32,12 +32,12 @@ from trainer.loop_transport import (
     _hub_push_opt_in,
     _kickstart_ref_payload,
     _remote_forward_agg,
-    _wire_from_result,
     kickstart_coef,
     kickstart_warn_kind,
     require_remote_transport,
     resolve_route,
     resolve_shard_corpus_fmt,
+    wire_from_result,
 )
 from worker.loop_round import RemotePpoJob
 
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from trainer.loop_volume import VolumePlanner
 
 
-def _trim_shards_to_quota(
+def trim_shards_to_quota(
     shard_dirs: list[Path],
     quota: int,
     *,
@@ -706,7 +706,7 @@ class RemoteJob:
         # 用 `local_shards`（实际扫到的）而非 gate 后的 `shard_dirs`：导出腿刻意返回空集，
         # 但盘上 shard 的格式仍决定那一份包怎么打。
         self._published_fmt = resolve_shard_corpus_fmt(local_shards, mem)
-        # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `_trim_shards_to_quota`
+        # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `trim_shards_to_quota`
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
         #   PPO 侧 `per_stage_quota` 的截断保留作第二道保险（裁后几乎不会再有触发）。
         #   `exporting` 档（`--export-bundle`，只读快照 + 不训练）不裁：那份包是给人看的全量。
@@ -736,7 +736,7 @@ class RemoteJob:
             self._host.volume.merge_greedy(sel.stats)
             log(f"it{it}: greedy 预筛 stats={sel.stats}")
         if quota > 0 and export_path is None:
-            kept, n_trimmed, n_kept = _trim_shards_to_quota(
+            kept, n_trimmed, n_kept = trim_shards_to_quota(
                 shard_dirs, quota, mem=mem, protected=protected or None
             )
             if n_trimmed:
@@ -1052,7 +1052,7 @@ class RemoteJob:
         # M0 统一计量：传输层实测（字节/秒）汇总进 iteration 事件的 wire 子字典。
         # protocol/edge_ip/slim 由 M1/M2 的配置面注入（未配 = None，旧行为）。
         _cf_tunnel = _course_cf_tunnel(args)
-        self._wire = _wire_from_result(
+        self._wire = wire_from_result(
             result,
             # hub 中介推送也是「推」：hub 侧记的是 submit 实测（body_bytes/upload_sec），
             # 与直推同一套读数——两种 push 的可观测性不该一个有一个无。

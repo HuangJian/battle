@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 
 from worker.eval_replays_once import (
-    _FILENAME_RE,
-    _manifest_for,
-    _sha16,
+    FILENAME_RE,
     main,
+    manifest_for,
     resolve_weights,
     write_fail_manifest,
+    wver_sha16,
 )
 
 
@@ -77,7 +77,7 @@ def test_manifest_for_maps_canonical_filenames(tmp_path: Path) -> None:
         {"stage": 2003, "seed": 222},
         {"stage": 9, "seed": 333},
     ]
-    files, errors = _manifest_for(games, out)
+    files, errors = manifest_for(games, out)
     keys = {(f["stage"], f["seed"]) for f in files}
     assert keys == {(7, 111), (2003, 222)}
     assert errors == [{"stage": 9, "seed": 333, "error": "未产出 .replay"}]
@@ -85,17 +85,17 @@ def test_manifest_for_maps_canonical_filenames(tmp_path: Path) -> None:
 
 def test_filename_regex_handles_custom_and_real_stages() -> None:
     """真实关（2 位）与自定义关（4 位）stage 段都可解析。"""
-    m = _FILENAME_RE.search("hard-s01-timeout-l1-t40-seed860001.replay")
+    m = FILENAME_RE.search("hard-s01-timeout-l1-t40-seed860001.replay")
     assert m and (int(m.group(1)), int(m.group(2))) == (1, 860001)
-    m2 = _FILENAME_RE.search("hard-s2004-died-l1-t40-seed104008.replay")
+    m2 = FILENAME_RE.search("hard-s2004-died-l1-t40-seed104008.replay")
     assert m2 and (int(m2.group(1)), int(m2.group(2))) == (2004, 104008)
 
 
-def test_sha16_matches_fingerprint_prefix(tmp_path: Path) -> None:
+def test_wver_sha16_matches_fingerprint_prefix(tmp_path: Path) -> None:
     p = tmp_path / "w.json"
     wver = _write_weights(p, b"payload")
-    assert _sha16(p) == wver == hashlib.sha256(b"payload").hexdigest()[:16]
-    assert _sha16(tmp_path / "missing.json") is None
+    assert wver_sha16(p) == wver == hashlib.sha256(b"payload").hexdigest()[:16]
+    assert wver_sha16(tmp_path / "missing.json") is None
 
 
 def test_manifest_json_roundtrip(tmp_path: Path) -> None:

@@ -15,12 +15,12 @@ from remote.push_dispatch import PushDispatcher, PushWorkers
 from tests.helpers.push_worker import PAYLOAD
 
 
-class JobStore(Protocol):
+class StoreFace(Protocol):
     def publish(self, job_id: str, manifest: dict, payload: bytes) -> None: ...
 
 
 class PushHub(Protocol):
-    def course_store(self, course: str) -> JobStore | None: ...
+    def course_store(self, course: str) -> StoreFace | None: ...
 
     def get_result(self, job_id: str) -> dict | None: ...
 

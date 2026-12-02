@@ -103,7 +103,6 @@ __all__ = [
     "_ensure_code",
     "_ensure_payload",
     "_progress_logger",
-    "_resolve_weights",
     "anchor_shas",
     "download_blob",
     "download_blobs",
@@ -115,6 +114,7 @@ __all__ = [
     "prune_caches",
     "resolve_blob",
     "resolve_blobs_batch",
+    "resolve_init_weights",
 ]
 
 
@@ -690,7 +690,7 @@ def _is_landed_twin(path: Path, fp: str) -> bool:
 
 @dataclass(frozen=True, kw_only=True)
 class WeightsAsk:
-    """`_resolve_weights` 的旋钮袋（P0-3：11 参 → 一个对象）。"""
+    """`resolve_init_weights` 的旋钮袋（P0-3：11 参 → 一个对象）。"""
 
     job_dir: Path
     init_weights_fp: str
@@ -706,7 +706,7 @@ class WeightsAsk:
     log: Callable[[str], None]
 
 
-def _resolve_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
+def resolve_init_weights(spec: WeightsAsk) -> tuple[Path | None, str, int]:
     """解析本轮的初始权重 → `(path | None, src, wire_bytes)`。
 
     `src ∈ payload|cache|preloaded|download|none`（`legacy_tar` 由调用方在 restore 段判定）；
@@ -907,7 +907,7 @@ def _adopt_staged(
         #   写入（`_persist_result` 落 `<job_dir>/_result.json`）抬到"刚刚"
         #   ⇒ **当前这份正在处理的 job 目录反而是最旧的，被自己当场删掉**。
         #   后果是静默的：本函数照常返回 `landed`、`shard_dirs` 静默变成 `[]`，直到
-        #   `_resolve_weights` 写 `job_dir/init_weights.json` 才响亮抛 `FileNotFoundError`
+        #   `resolve_init_weights` 写 `job_dir/init_weights.json` 才响亮抛 `FileNotFoundError`
         #   （Errno 2）⇒ 被 `job_round` 当瞬态 ⇒ job 回池重领 ⇒ 每 ~4 分钟复现一次。
         #   抬到 now 之后，"最近用过"才在 mtime 上成立：keep=2 保留的正是**当前这份 + 上一个**
         #   （后者是"回传失败后重领同 job"幂等路径要的 `_result.json`）。

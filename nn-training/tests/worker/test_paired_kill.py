@@ -113,7 +113,7 @@ def _guards(tmp: Path, *, declared: int | None = V, **kw) -> GuardHost:
         raw["paired_rotate_seed"] = declared
     course = CourseConfig.model_validate(raw)
     host = GuardHost(tmp, course_obj=course, course="t-own", **kw)
-    host._traj_root = tmp / "own"
+    host.traj_root = tmp / "own"
     return host
 
 

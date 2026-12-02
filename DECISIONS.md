@@ -11872,6 +11872,13 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 删/补死键值（抖血缘）；② 合名字时把缺省也合了（per-tick 评估成本 ×5）；③ 把 mode 缺省写进 `flat_overrides`（污染“显式”语义）。
 - **证明/复现**：`nn-training/tests/worker/test_course_mode_defaults.py`（缺省表纯度、`apply_course` 接线、per-tick 不变、eval 别名同 dest、缺省按 mode）；`worker/cli.py` 的 `--eval-games-per-stage/--eval-seeds` 一行；`worker/config.py::apply_course`。
 
+## §2026-12-01-hub-state-class-names（hub 两个组合状态类公开命名：`JobStore` / `HubQueue`）
+
+- **背景**：G21 的私有 import 存量里，`hub.server._JobStore` / `hub.server._HubQueue` 两个名字占 71 处 / 50 个测试文件，是两个状态类的**唯一**外部触点；生产侧 `hub/boot.py`、`hub/backfill_offline.py` 与门面本体也在构造/导出它们。带下划线的名字没有封装收益（类本身就是公开构造契约），只是历史的命名遗迹。
+- **决定**：按实现所有者公开为 `hub/store.py::JobStore` / `hub/queue.py::HubQueue`，全仓同批改名（94 个 `.py`），**不留私有兼容别名**；`hub/server.py` 门面自别名 re-export 与 `__all__` 同步，`hs.JobStore` / `hs.HubQueue` 仍是取名字面。
+- **被否决**：① 保留私有名、给 50 个测试逐个换成公开工厂（`make_job_store` / `make_hub_queue`）+ 删类型注解 —— 只治标，门面还会继续导出下划线名，下一个读者仍会照抄；② 加 `JobStore = _JobStore` 公开别名 —— 两个名字指向同一物，等于把「名字是契约」变成「名字有两份」，与 P0-8 前六十四刀「公开化 = 改名」的判据相反。
+- **历史文档不动**：`docs/nn/engineering.md` / `docs/nn/remote-transport.md` 的旧条目与 `plan/` 保留当时的名字（旧坐标读法），新条目用新名字。
+- **证明/复现**：`tests/test_whitebox_mutation_budget.py`（私有 import 146/99 → 75/52 · 私有断言随门面身份断言 136/47 → 127/45，均只降）、`tests/hub/test_hub_entry_split.py`（FACADE 闭集 + 对象恒等）、`tests/hub/test_hub_job_store_split.py` / `test_hub_queue_split.py`（混入契约）；全文 → `docs/nn/engineering.md` §492。
 ## §2026-12-01-p4c-g2-v6-contract-attribution（P′-4c G2 的 +7.7pp 全部来自 v6 输入契约；G3 基线改为 v6-contract 执行器）
 
 - **决定**：P′-4c G3 的预注册比较对象从 legacy `hier-option` 改为 **v6-contract 执行器**（α=0 + `forceV6`，不构建/不运行低层 head）；G2 仍作「不崩」下界 sanity 门，但其 +pp **不得**记为 option conditioning 的收益。
@@ -12359,3 +12366,31 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   不等任何轮步骤 / `test_book_failure_falls_back_to_harvest` 落账失败主线程兜底 /
   `test_harvest_writes_summary_and_updates_streak` 重复收割不重写）。
 
+## §2026-12-02-ty-replaces-mypy（类型检查器换 ty 1.0，存量走迁移基线）
+
+- **触发**：用户要求引入 [astral-sh/ty](https://github.com/astral-sh/ty) 替代 mypy。ty 1.0 于
+  2026-12-01 发布（Rust，冷启动实测 1.4s / 1194 文件，旧 mypy 热缓存 ~4s），官方支持
+  `--baseline` 与 `ty: ignore` 抑制语法；门禁只需要一个可判定的退出码。
+- **决定**：① dev 依赖 `mypy>=1.11` → `ty>=1.0.0`，删 `[tool.mypy]`（含 overrides），新增
+  `[tool.ty]`：`environment.python-version = 3.12` / `python-platform = linux`、
+  `src.exclude = [.venv, weights, tmp, ipynb, __pycache__]`（mypy 不解析 notebook，ty 会解析 cell，
+  Colab/Kaggle 魔法导入不属本仓契约）、`analysis.allowed-unresolved-imports` 承接旧
+  `ignore_missing_imports` 的 torch/numpy/torch_xla/sympy/paddle 清单；
+  `replace-imports-with-any = [torch_xla.**, sympy.**, paddle.**]` 让可选加速器始终按 Any
+  分析（同一份基线在「装了 paddle 的开发机」与「没装 paddle 的 CI」上诊断一致）。
+  ② 门禁/CI/pre-commit/Makefile/task.py 统一跑 `python -m ty check . --output-format concise`
+  （pre-commit 按 `path:line:col: error[rule]` 做 staged 归因）；`NN_GATE_SKIP=ruff,ty`。
+  ③ ty 第一遍比 mypy 严格得多（无注解函数体、`**dict` 展开、多继承覆写、只认 `ty:` 前缀的
+  `type: ignore` 规则码）⇒ 迁移时已存在的 **596** 条诊断冻结在
+  `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住「结构可读 + `ty check` 绿
+  + `--update-baseline` 后条目数只减不增」，新代码零新增。
+- **被否决**：① mypy + ty 双跑（用户明确要求替代；双份配置/双份抑制会长期漂移）；② 一次性
+  修完 595 条（换检查器不是重构；混在一次提交里无法区分「ty 误报」与「真缺陷」）；③ 把 595 条
+  全转成 `# ty: ignore`（inline 抑制爆炸，G6 预算与评审面被稀释）；④ 只检查生产面、把 tests
+  排除（旧 mypy 覆盖 tests/e2e，降覆盖不是换工具）。
+- **边界**：`# type: ignore[code]` 的 mypy 规则码对 ty **不生效**（ty 只认裸 `type: ignore` 或
+  `ty:` 前缀），这些行上的诊断仍在基线里；后续小刀清理时优先把它们换成 `ty: ignore[rule]`。
+  ty baseline 按**列位置**匹配，大改文件后需 `--update-baseline` 并在提交信息里说明增减。
+- **回归**：`tests/test_ty_baseline.py`（3 例）· `test_python_version_matrix.py::test_ty_target_is_supported`
+  · `test_ci_workflow_paths.py::test_ty_step_is_a_hard_gate` · `test_githook_scripts.py`
+  （skip 名单 / fail-fast 静态腿改 ty）· 完整 pygate **7532 passed / 5 skipped**（ruff + ty 绿）。

@@ -82,7 +82,7 @@ ALLOWED_IMPORTS = {
     "common.ports",
     "remote.http",
     "remote.job_fs",
-    # 2026-10-15（离线 delta 事故）：`_resolve_weights` 返回前把 delta 容器落地成整份
+    # 2026-10-15（离线 delta 事故）：`resolve_init_weights` 返回前把 delta 容器落地成整份
     # （`remote.weights_standard`，L1：只靠 `common.*` + `remote.weights_delta`）。
     # 方向仍是向下（download 是 L3）——允许清单放行的是**层**，不是「随便多一个依赖」。
     "remote.weights_standard",
@@ -506,7 +506,7 @@ def test_staged_adopt_refreshes_mtime_so_prune_cannot_evict_the_current_job_dir(
     `remote/prefetch.py` 的 `tmp.rename(d / "shards")`），而紧跟的 `prune_job_dirs(keep=2)`
     按 mtime 丢最旧 —— 工作区里别的 job 目录的 mtime 都被收尾写入（`_persist_result` 落
     `<job_dir>/_result.json`）抬到了"刚刚"，于是**当前正在处理的这一份反而是最旧的**，
-    被自己当场删掉。之后 `_resolve_weights` 写 `job_dir/init_weights.json` 时父目录已不存在
+    被自己当场删掉。之后 `resolve_init_weights` 写 `job_dir/init_weights.json` 时父目录已不存在
     ⇒ `FileNotFoundError`（`Errno 2`，路径正是文件本身）。
 
     这条路径的**静默性**是它最贵的地方：`_adopt_staged` 照样返回 `landed`，

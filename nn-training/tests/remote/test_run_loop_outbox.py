@@ -35,12 +35,13 @@ from remote.deliver_outbox import LocalOutboxDeliverer, read_state, round_path
 from remote.deliver_proc import make_deliverer
 from remote.plan_handoff import RunSetup
 from remote.run_loop import run_standalone
-from tests.helpers.run_fixtures import FakeRunJob, quiet
-from tests.remote.test_offline_deliver import RUN, _make_artifacts
-from tests.remote.test_run_loop import (
-    _run,
-    _warm_code_cache,
+from tests.helpers.offline_fixtures import (
+    RUN,
+    make_artifacts,
+    run_offline_plan,
+    warm_code_cache,
 )
+from tests.helpers.run_fixtures import FakeRunJob, quiet
 from worker.plan import planned_iters
 
 
@@ -48,7 +49,7 @@ def test_run_standalone_with_outbox_writes_rounds_and_constructs_no_http_leg(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """正反两面：① body 真的落盘；② 全程**没构造过** `OfflineDeliverer`（只有「没 POST」不够）。"""
-    plan, _m, _fake, _result, art = _run(tmp_path, max_iters=2)  # 只跑两轮，留出可续跑的尾巴
+    plan, _m, _fake, _result, art = run_offline_plan(tmp_path, max_iters=2)  # 只跑两轮，留出可续跑的尾巴
     out = tmp_path / "outbox"
     monkeypatch.setenv("NN_DELIVER_MODE", "thread")  # 进程内模式（真实装配链，不起子进程）
 
@@ -62,7 +63,7 @@ def test_run_standalone_with_outbox_writes_rounds_and_constructs_no_http_leg(
                   artifacts_dir=art,
                   run_job_fn=FakeRunJob(tmp_path),
                   device="cpu",
-                  code_cache_dir=_warm_code_cache(tmp_path),
+                  code_cache_dir=warm_code_cache(tmp_path),
                   outbox_dir=out,
                   deliver=False,
                   log=quiet,
@@ -86,7 +87,7 @@ def test_main_passes_the_outbox_and_never_backfills_the_pack_hub_url(
 ) -> None:
     """`--outbox` ⇒ 不回填包里的 `hub_url`；不给 `--outbox` ⇒ 照旧回填（对照组）。"""
     # `run_standalone` 会被打桩，但 `main` 自己仍要读产物目录（`load_planned_manifest`）⇒ 给一份真的。
-    dest = _run(tmp_path)[4]
+    dest = run_offline_plan(tmp_path)[4]
     out = tmp_path / "outbox"
     monkeypatch.setattr(
         bundle_mod,
@@ -123,7 +124,7 @@ def test_main_passes_the_outbox_and_never_backfills_the_pack_hub_url(
 
 def test_make_deliverer_builds_an_outbox_leg_without_any_hub_credentials(tmp_path: Path) -> None:
     """P0-1 的工厂面：有 `outbox_dir` 就要有腿（哪怕 hub_url/token 全空）；没它才返回 None。"""
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     out = tmp_path / "outbox"
     leg = make_deliverer(
         FactorySpec(hub_url="",
@@ -174,7 +175,7 @@ def test_outbox_leg_reaches_the_body_through_the_parts_module(tmp_path: Path) ->
         def build_metrics_body(self, *_a: Any, **_kw: Any) -> tuple[dict, int]:
             raise AssertionError("不该被调用")
 
-    root = _make_artifacts(tmp_path / "art", iters=(1,))
+    root = make_artifacts(tmp_path / "art", iters=(1,))
     leg = LocalOutboxDeliverer(
         OutboxSpec(outbox_dir=tmp_path / "outbox",
         artifacts_dir=root,

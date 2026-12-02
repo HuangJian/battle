@@ -799,18 +799,18 @@ def _hold_slot_for(seconds: float) -> threading.Thread:
     """占住唯一 bulk 通道，等公开等待观察面报信后再模拟 `seconds` 秒传输。"""
     holding = threading.Event()
     waiting = threading.Event()
-    prev = worker_mod._BULK.set_wait_observer(waiting.set)
+    prev = worker_mod.BULK.set_wait_observer(waiting.set)
 
     def holder() -> None:
         try:
-            with worker_mod._BULK.slot(BULK_P1_CRITICAL, label="holder"):
+            with worker_mod.BULK.slot(BULK_P1_CRITICAL, label="holder"):
                 holding.set()
                 if not waiting.wait(10.0):
                     return
                 # sleep-ok: 夹具模拟的工作量：从「排上队」起算的占位时长（不是同步手段）
                 time.sleep(seconds)
         finally:
-            worker_mod._BULK.set_wait_observer(prev)
+            worker_mod.BULK.set_wait_observer(prev)
 
     th = threading.Thread(target=holder, daemon=True)
     th.start()
@@ -853,7 +853,7 @@ def test_segment_seconds_exclude_the_queue_wait(monkeypatch) -> None:
     worker_mod._wire_flush("jq", lines.append)
     # timing-ok: 夹具模拟（段秒数是极小块的真传输，≈0；上界只挡「把排队算进去」）
     assert _segment_seconds(lines[-1], "payload") < 0.2, f"段秒数把排队算进去了：{lines[-1]}"
-    assert worker_mod._BULK.stats()["queue_waits"] >= 1, "调度器没记到这次排队"
+    assert worker_mod.BULK.stats()["queue_waits"] >= 1, "调度器没记到这次排队"
 
 
 def test_queue_log_label_carries_the_priority(monkeypatch) -> None:
@@ -862,13 +862,13 @@ def test_queue_log_label_carries_the_priority(monkeypatch) -> None:
     修前是 `bulk payload: 排队 …`，关键下载与预取撞同一个名字（§1.6-①）。
     """
     worker_mod._WIRE.clear()
-    worker_mod._BULK.reset()
+    worker_mod.BULK.reset()
     th = _hold_slot_for(1.05)  # >1.0s 才触发 `slot()` 的「排队」日志（既有阈值）
     monkeypatch.setattr(
         http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 16), add=http_mod.WIRE.add)
     )
     logs: list[str] = []
-    prev_log = worker_mod._BULK._log
+    prev_log = worker_mod.BULK._log
     worker_mod.set_bulk_log(logs.append)
     try:
         worker_mod._get_with_retry(
@@ -893,19 +893,19 @@ def test_queue_log_label_carries_the_priority(monkeypatch) -> None:
 def test_queue_wait_is_attributed_by_jid(monkeypatch) -> None:
     """S3d/G5：排队按 jid 归属——预取（合成 id）的排队只进预取的账，job 的 `wait=` 不带它。"""
     worker_mod._WIRE.clear()
-    worker_mod._BULK.reset()
+    worker_mod.BULK.reset()
     th = _hold_slot_for(0.2)
     # 确定性复现 2026-10-04 门禁 flake：模拟「主线程在到达 slot() 前被调度延迟」——
     # 修复前持有者按墙钟早就放手，调用方 waited=False、wait=0.0（必红）；事件驱动后
     # 持有者等排队观测再计时，延迟多久都归账（必绿）。这不是睡眠同步，是回归探针。
-    real_slot = worker_mod._BULK.slot
+    real_slot = worker_mod.BULK.slot
 
     def _slow_slot(*a, **kw):
         # sleep-ok: 夹具模拟的工作量：调用方被调度延迟后才进 slot()（回归探针）
         time.sleep(0.4)
         return real_slot(*a, **kw)
 
-    monkeypatch.setattr(worker_mod._BULK, "slot", _slow_slot)
+    monkeypatch.setattr(worker_mod.BULK, "slot", _slow_slot)
     monkeypatch.setattr(
         http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 16), add=http_mod.WIRE.add)
     )

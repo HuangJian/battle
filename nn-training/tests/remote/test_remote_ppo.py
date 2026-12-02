@@ -73,7 +73,7 @@ from common.protocol import (
 from common.protocol import (
     job_id as make_job_id,
 )
-from hub.server import _JobStore, make_server
+from hub.server import JobStore, make_server
 from tests.helpers.hub_poll import hub_poll
 from tests.helpers.hub_server import mini_manifest
 from tests.helpers.ppo_fixtures import write_shard
@@ -656,7 +656,7 @@ def test_course_path_mounted_on_args() -> None:
 
 def _boot_server(tmp_path: Path, token: str = "sekret") -> tuple:
     """起一个 hub-server（随机端口），返回 (base_url, store, server, thread)。"""
-    store = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     srv = make_server(store, 0, token, host="127.0.0.1")
     port = srv.server_address[1]
     th = serve_fast(srv)
@@ -890,22 +890,22 @@ def test_validate_result_accepts_wire_additive() -> None:
 
 
 def test_wire_from_result_maps_both_halves() -> None:
-    """M0：_wire_from_result 把 worker 半与 hub 半汇总成 iteration 事件的 wire 子字典。"""
-    from trainer.loop_steps import _wire_from_result
+    """M0：wire_from_result 把 worker 半与 hub 半汇总成 iteration 事件的 wire 子字典。"""
+    from trainer.loop_steps import wire_from_result
 
     r = {
         "wire": {"payload_bytes": 100, "blob_miss": 2},
         "wire_hub": {"body_bytes": 250, "upload_sec": 1.5},
     }
-    w = _wire_from_result(r, is_push=True, pack_sec=0.4, cfg={"protocol": "http2"})
+    w = wire_from_result(r, is_push=True, pack_sec=0.4, cfg={"protocol": "http2"})
     assert w["up_bytes"] == 250 and w["up_sec"] == 1.5 and w["pack_sec"] == 0.4
     assert w["blobs_miss"] == 2 and w["protocol"] == "http2"
     assert w["worker"]["payload_bytes"] == 100
     # pull：hub-server 实测 sent/recv 分别映射到 up/down
-    w2 = _wire_from_result({"wire_hub": {"sent_bytes": 7, "recv_bytes": 9}}, is_push=False)
+    w2 = wire_from_result({"wire_hub": {"sent_bytes": 7, "recv_bytes": 9}}, is_push=False)
     assert w2["up_bytes"] == 7 and w2["down_bytes"] == 9 and w2["up_sec"] is None
     # 旧形态（无任何 wire）= 全 None，不炸（additive）
-    w3 = _wire_from_result({}, is_push=False)
+    w3 = wire_from_result({}, is_push=False)
     assert w3["up_bytes"] is None and w3["worker"] is None
     # D10（2026-11-16）：语料格式与 replay pre-pass 账从 worker 半原样透传。
     r2 = {
@@ -920,7 +920,7 @@ def test_wire_from_result_maps_both_halves() -> None:
             "convert_fallback": 1,
         }
     }
-    w4 = _wire_from_result(r2, is_push=False)
+    w4 = wire_from_result(r2, is_push=False)
     assert w4["corpus_fmt"] == "replay"
     assert w4["replay_bytes"] == 4096 and w4["labels_bytes"] == 8192
     assert w4["convert_sec"] == 3.5 and w4["convert_workers"] == 8
@@ -1495,12 +1495,12 @@ def test_hub_server_result_excludes_from_pool(tmp_path: Path) -> None:
 
 def test_claimable_pool_rebuilt_from_ledger(tmp_path: Path) -> None:
     """D8：可领取池 = jsonl（job_pending）+ 租约重算——进程重启纯重读即可重建。"""
-    store1 = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+    store1 = JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     manifest = normalize_manifest(mini_manifest())
     jid = manifest["job_id"]
     store1.publish(jid, manifest, b"PK\x03\x04fake")
     # 模拟 hub kill -9：新 store（同磁盘）纯重读
-    store2 = _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
+    store2 = JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl")
     assert store2.claimable_job_ids() == [jid]
     # job_completed 账本事件 → 不再可领取（幂等：重复 mark 不双写）
     store2.mark_completed(jid)
@@ -1627,7 +1627,7 @@ def test_post_result_4xx_rejected_no_retry(monkeypatch, _no_sleep) -> None:
 def test_store_release_returns_to_pool(tmp_path: Path) -> None:
     """P3b 独占加超时（supersede §343）：claim 后活租约内不在池中；
     release 立即回池；过期回池（CLAIM_TTL_SEC）。"""
-    store = _JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
     store.publish("jid-r", {"job_id": "jid-r"}, b"payload")
     token = store.claim(LeaseSpec("jid-r"))
     assert token is not None
@@ -1707,7 +1707,7 @@ def test_manifest_kickstart_defaults_and_reject() -> None:
 
 def test_hub_pool_excludes_cancelled_job(tmp_path: Path) -> None:
     """§381：job_cancelled 账本事件 → 该 job 退出可领取池（悬空清理后不再派发给 worker）。"""
-    store = _JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
+    store = JobStore(tmp_path / "jobs", tmp_path / "ledger.jsonl")
     manifest = normalize_manifest(mini_manifest())
     jid = manifest["job_id"]
     store.publish(jid, manifest, b"PK\x03\x04fake")

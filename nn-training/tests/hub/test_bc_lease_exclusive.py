@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 
 from common.protocol import COURSE_ENABLE_MARKER
-from hub.server import _HubQueue
-from hub.store import _JobStore
+from hub.server import HubQueue
+from hub.store import JobStore
 from hub.store_leases import LeaseSpec
 
 JID = "d" * 16
@@ -61,8 +61,8 @@ def _manifest(jid: str = JID, **over: object) -> dict:
     return m
 
 
-def _store(tmp_path: Path, clock: _Clock) -> _JobStore:
-    return _JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
+def _store(tmp_path: Path, clock: _Clock) -> JobStore:
+    return JobStore(tmp_path / "jobs", tmp_path / "training_log.jsonl", now_fn=clock)
 
 
 def test_bc_claim_is_exclusive_past_the_plain_claim_ttl(tmp_path: Path) -> None:
@@ -177,13 +177,13 @@ def test_epoch_rebuilds_lock_when_file_missing(tmp_path: Path) -> None:
     assert st2.claim(LeaseSpec(JID, worker_id="cloud-2"))
 
 
-def _hub(tmp_path: Path, clock: _Clock) -> _HubQueue:
+def _hub(tmp_path: Path, clock: _Clock) -> HubQueue:
     """两门课的最小 hub（真实目录 + 开课标记），用于 peek/解除独占的端到端断言。"""
     for name in ("g1e-4s2e", "g1g-4s2e"):
         (tmp_path / name / "remote-jobs").mkdir(parents=True, exist_ok=True)
         (tmp_path / name / "training_log.jsonl").touch()
         (tmp_path / name / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
-    hub = _HubQueue({}, discover_root=tmp_path, now_fn=clock)
+    hub = HubQueue({}, discover_root=tmp_path, now_fn=clock)
     hub.discover(force=True)
     return hub
 

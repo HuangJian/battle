@@ -29,7 +29,7 @@ dependencies = ["numpy>=2.1.3", "pydantic>=2.13"]
 [dependency-groups]
 dev = [
   "ruff>=0.6.0",
-  "mypy>=1.11.0",
+  "ty>=1.0.0", # 2026-12-02 起替代 mypy（ty 1.0，Astral 的 Rust 类型检查器）
   "pytest>=8.0.0",
   "pytest-xdist>=3.6", # 三个入口（门禁 / Makefile / task.py）的 pytest `-n` 并行依赖
   "pytest-timeout>=2.3", # task.py / nn-python-gate.sh 的 `--timeout=60`（**秒**）依赖
@@ -247,47 +247,33 @@ quote-style = "double"
 indent-style = "space"
 
 # ---------------------------------------------------------------------------
-# mypy - static type checking
+# ty - static type checking (2026-12-02: replaces mypy)
 # ---------------------------------------------------------------------------
-[tool.mypy]
-# 2026-09-15：随解释器升级 3.10 → 3.12。3.12 的 numpy wheel 用了 PEP 695 `type` 语法
-# （3.12+），钉 3.10 会让 mypy 对 site-packages 报假红。
-python_version = "3.12"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
-check_untyped_defs = true
-# 2026-09-02：缓存迁到项目内 tmp/（默认 .mypy_cache 在 cwd，重建时删除旧缓存文件
-# 会触发沙箱删除权限请求；tmp/ 已 gitignore，删除在项目内无需审批）。
-# 2026-09-08 双 tmp 统一：相对 cwd（=nn-training）指向 ../tmp = 仓库根 tmp/。
-cache_dir = "../tmp/.mypy-cache"
-no_implicit_optional = true
-warn_redundant_casts = true
-# 2026-11-14（`python.refactor.md` §P1-4）：打开「无用 ignore」检查。此前是 false ⇒ `type: ignore`
-# 一旦写下就永远不会被质疑，实测 111 条已经不再压任何错误（跨 54 个文件），它们只让下一个人以为
-# 「这里是类型系统管不到的地方」。现在多列的 code、过期的兼容注释都会当场红（清完这批才敢开）。
-# 已随之删掉的那批里有一类特别值得记：多码 ignore（`[attr-defined, assignment]`）里只有一半在
-# 本平台生效 —— 开着 false 时它是「无害的多余」，开着 true 时它被逼着二选一，而真相只有一个平台。
-warn_unused_ignores = true
-# 2026-11-14：与上面那条**必须成对**。`warn_unused_ignores` 判的是「按哪套 stubs 分析」——
-# 不钉平台的话，同一份 `# type: ignore[attr-defined]` 在 Linux（`os.sysconf` / `os.fork` /
-# `ctypes.windll` 都不存在）是**必需**、在 Windows 上是**多余**，于是同一个仓库在两台机器上
-# 只能有一台绿。钉成 linux = 类型检查以门禁所跑的那一套 stubs 为准（本仓 `bun run check`
-# 跑在 Linux 上），Windows 开发机得到同一份判定，而不是另一份。
-platform = "linux"
-show_error_codes = true
-exclude = ["\\.venv/", "weights/", "tmp/"]
+[tool.ty]
+# ty 1.0 的第一遍比 mypy 严格得多（无注解函数体、`**dict` 展开、多继承覆写、
+# `# type: ignore[code]` 只认 `ty:` 前缀的规则码……）。存量诊断冻结在迁移基线里，
+# `tests/test_ty_baseline.py` 只允许它缩小；新代码必须零新增。
+baseline = "tests/golden/ty_baseline.json"
 
-# Third-party stubs (progressive enablement)
-[[tool.mypy.overrides]]
-# 2026-10-03：加 `sympy.*` —— `worker/ppo/np_core._ensure_sympy_printing` 需要在 import
-# torch_xla 前探一次 sympy（它无 py.typed，静态 import 会报 import-untyped）。与 torch/numpy
-# 同册：第三方无 stubs 的包一律走这条豁免，而不是在调用点撒 type: ignore。
-# 2026-10-27：加 `paddle.*` —— Paddle 双生实现（`worker/*_paddle.py`）只在本机没装 paddle
-# 的开发机上走不到；本仓 PyPI 依赖里没有 paddle，缺 stubs 属预期，不是类型缺口。
-module = ["torch.*", "numpy.*", "torch_xla.*", "sympy.*", "paddle.*"]
-ignore_missing_imports = true
+[tool.ty.environment]
+# 与旧 mypy 同一口径：解释器 3.12、平台 linux（门禁跑在 Linux；钉住平台后
+# Windows 开发机拿到同一份 typeshed 判定，不会出现「一台绿一台红」）。
+python-version = "3.12"
+python-platform = "linux"
+
+[tool.ty.src]
+# 与 mypy 的检查面一致：不碰虚拟环境 / 权重 / 临时目录；mypy 不解析 notebook，
+# ty 会解析 cell，但 Colab/Kaggle 的魔法导入不在本仓契约内 ⇒ 同样排除。
+exclude = [".venv", "weights", "tmp", "ipynb", "__pycache__"]
+
+[tool.ty.analysis]
+# 第三方无 stubs 的包：旧 mypy 用 ignore_missing_imports 豁免的同一份清单。
+# 2026-10-03 加 `sympy.*`（torch_xla 前的探测）；2026-10-27 加 `paddle.*`（双生实现
+# 只在没装 paddle 的开发机上走不到）。
+allowed-unresolved-imports = ["torch.**", "numpy.**", "torch_xla.**", "sympy.**", "paddle.**"]
+# 可选加速器统一按 Any 处理：同一份基线必须在「装了 paddle 的开发机」与
+# 「没装 paddle 的 CI」上给出同样的诊断（paddle/sympy 都不在锁定依赖里）。
+replace-imports-with-any = ["torch_xla.**", "sympy.**", "paddle.**"]
 
 # ---------------------------------------------------------------------------
 # pytest

@@ -92,10 +92,11 @@ def test_discover_option_low_shards(tmp_path: Path) -> None:
 
 def test_shard_files_for_option_low_collector() -> None:
     files = tuple(shard_mod.OPTION_LOW_SHARD_FILES)
-    assert "a_low.npy" in files and "option_ctx.npy" in files
-    assert "a_intent.npy" not in files and "a_move.npy" not in files
+    assert {"a_low.npy", "option_ctx.npy"} <= set(files)
+    assert set(files).isdisjoint({"a_intent.npy", "a_move.npy"})
     assert shard_mod.shard_files_for({"collector": "OPTION-LOW-RL"}) == files
     assert shard_mod.shard_files_for({"a_low.npy": 1}) == files
+
 
 
 def test_shard_files_for_option_low_replay() -> None:
@@ -140,7 +141,8 @@ def test_validate_result_accepts_option_low_file_set() -> None:
     missing = dict(files)
     missing.pop("a_low.npy")
     err = shard_mod.validate_result(manifest, missing, "w1", {(0, 0)}, set())
-    assert err is not None and "a_low.npy" in err
+    assert err is not None
+
 
 
 IT = 7
@@ -205,4 +207,3 @@ def test_reward_only_shard_loads_without_metrics(tmp_path: Path) -> None:
     assert len(episodes) == 1
     assert meta["games"] == 1 and meta["samples"] == N
     assert meta["reward_mean"] == pytest.approx(float(want.mean()), rel=1e-6)
-

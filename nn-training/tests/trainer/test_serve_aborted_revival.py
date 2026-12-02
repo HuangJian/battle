@@ -84,7 +84,7 @@ class _FlakyLoop:
         self.setups = 0
         self.finishes: list[int] = []
         self.rounds: list[int] = []
-        self._leg_abort = False
+        self.leg_abort = False
         self.remote_failures = 0
         self._consec_fail = 0
         _FlakyLoop.instances.append(self)
@@ -92,7 +92,7 @@ class _FlakyLoop:
     @property
     def leg_aborted(self) -> bool:
         """死腿判决的公开读数：`_leg_abort` 私有（`_revive_hygiene` 按槽位清它），读数走这里。"""
-        return self._leg_abort
+        return self.leg_abort
 
     def _setup(self) -> None:
         self.setups += 1
@@ -112,11 +112,11 @@ class _FlakyLoop:
         if _FlakyLoop.fails_left > 0:
             # 原始 5 连败（调度器级停腿的成因）：每次失败都把死腿判决留在引擎上。
             _FlakyLoop.fails_left -= 1
-            self._leg_abort = True
+            self.leg_abort = True
             self.remote_failures = 3
             self._consec_fail += 1
             raise RuntimeError("boom: 远端不可用（调度器级 5 连败形状）")
-        if self._leg_abort:
+        if self.leg_abort:
             # 5 连败已判死腿，而判决**没被清**（未过复活卫生）——与真实 step_ppo 同形：
             # 复活后的每一轮都立刻失败（立再死）。
             self._consec_fail += 1
@@ -475,7 +475,7 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
 
     class _ReviveEngine:
         def __init__(self) -> None:
-            self._leg_abort = True
+            self.leg_abort = True
             self._consec_fail = 5
             self.policy = RemoteFailPolicy(self)
             self.policy.bump_remote_fail(0, "seed one")
@@ -485,12 +485,8 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
         def jsonl_path(self) -> Path:
             return Path("unused.jsonl")
 
-        @property
-        def leg_abort(self) -> bool:
-            return self._leg_abort
-
         def abort_leg(self) -> None:
-            self._leg_abort = True
+            self.leg_abort = True
 
         def reset_remote_fail(self) -> None:
             self.policy.reset()
@@ -504,7 +500,7 @@ def test_revive_hygiene_clears_leg_state_and_only_this_course_context() -> None:
 
     loop_serve._revive_hygiene(rt)
 
-    assert engine._leg_abort is False
+    assert engine.leg_abort is False
     assert engine.policy.state().consecutive_failures == 0
     assert engine.policy.state().leg_aborted is False
     assert engine._consec_fail == 0

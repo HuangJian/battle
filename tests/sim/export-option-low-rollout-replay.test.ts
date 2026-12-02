@@ -23,6 +23,8 @@ import { writeNpyFile } from '../../src/nn/npy'
 
 const OPTION_WEIGHTS =
   'nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json'
+// 生产权重是训练产物（未入库）：没有它就整组跳过，与 option-low-rollout.test.ts 同规。
+const HAS_OPTION_WEIGHTS = existsSync(OPTION_WEIGHTS)
 const MAX_TICKS = '120'
 const SHARD = 'rl_s0_seed0'
 /** replay 档仍必须落的 10 张标签（`option_ctx` 回放不可恢复，必须当标签带）。 */
@@ -88,6 +90,7 @@ function sameBytes(a: string, b: string): boolean {
 }
 
 beforeAll(() => {
+  if (!HAS_OPTION_WEIGHTS) return
   root = mkdtempSync(join(tmpdir(), 'option-low-replay-'))
   // 低层权重夹具现造（golden 固定参数，小且确定；策略质量不在本测试范围）。
   const golden = JSON.parse(
@@ -111,7 +114,7 @@ afterAll(() => {
   if (root) rmSync(root, { recursive: true, force: true })
 })
 
-describe('export-option-low-rollout: --corpus-fmt=replay', () => {
+describe.skipIf(!HAS_OPTION_WEIGHTS)('export-option-low-rollout: --corpus-fmt=replay', () => {
   it('replay 不产 obs/scalars/extra，只产 replay + 10 张标签', () => {
     const full = new Set(readdirSync(fullShard))
     const replay = new Set(readdirSync(replayShard))

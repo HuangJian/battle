@@ -31,8 +31,611 @@
 > 按先例**保号**；本地同号的 76 节（§396–§471：P0-1 第六~十四刀、P0-8 第九~五十五刀 等）改号为
 > **§398–§473**，全文与 `DECISIONS.md`、`docs/nn.progress.md`、`plan/`、`python.refactor.md` 里的引用同步跟改。
 
+> **2026-12-01 合并说明**：origin 侧新增的 §474（意图 argv `--wver`）/ §475（TPU 步边界）/
+> §476（P′-5 entity tokens）按先例**保号**；本地同号的 10 节（§474–§483：P0-2/P0-3 形状债、
+> P0-8 第五十六~六十三刀等）改号为 **§477–§486**，全文与 `docs/nn.progress.md`、
+> `python.refactor.md` 里的引用同步跟改。
+>
+> **2026-12-02 合并说明**：origin 侧新增的 §477（PPO 自定义前向的 DataParallel 桥）/ §478（G3
+> option-low 集群腿）/ §479（Windows 目录改名重试）按先例**保号**；本地同号的 25 节
+>（§477–§501：P0-8 第五十六~七十七刀、两次合并记录与心跳契约审计）整体改号为
+> **§480–§504** —— 上一段 2026-12-01 说明里的 §477–§486 现为 **§480–§489**。全文与
+> `DECISIONS.md`、`docs/nn.progress.md`、`python.refactor.md` 里的引用同步跟改。
+>
+
+
+## §506 类型检查器 mypy → ty 1.0（2026-12-02）
+
+用户要求用 [astral-sh/ty](https://github.com/astral-sh/ty) 替代 mypy。ty 1.0（2026-12-01）
+是 Rust 实现，本仓 1194 个源文件冷跑 **1.4s**（旧 mypy 热缓存 ~4s），自带 `--baseline`
+迁移基线与 `ty: ignore[rule]` 抑制语法。落地：
+
+- `pyproject.toml`：dev 依赖 `mypy` → `ty>=1.0.0`；`[tool.mypy]` 与 overrides 换成
+  `[tool.ty]` —— `environment.python-version = 3.12` / `python-platform = linux`（与旧
+  mypy 同一口径，Windows 开发机拿到同一份 typeshed 判定）、`src.exclude` 排除
+  `.venv/weights/tmp/ipynb/__pycache__`、`analysis.allowed-unresolved-imports` 承接旧
+  `ignore_missing_imports` 的 torch / numpy / torch_xla / sympy / paddle 清单；
+  `replace-imports-with-any` 让可选加速器（torch_xla / sympy / paddle）始终按 Any 分析，
+  同一份基线在装了 paddle 的开发机与没装的 CI 上诊断一致。
+- 门禁链：`nn-python-gate.sh` 的静态腿 ruff → **ty** → pytest（`python -m ty check .
+  --output-format concise`，fail-fast/跳过旋钮同步成 `NN_GATE_SKIP=ruff,ty`）；
+  `pre-commit` 的归因解析器改成 `path:line:col: error[rule]`；CI、Makefile、`tools/task.py`
+  同一条命令。
+- **迁移基线**：ty 第一遍比 mypy 严（无注解函数体、`**dict` 展开、多继承覆写、只认
+  `ty:` 前缀的 `type: ignore` 规则码）⇒ 596 条存量冻结在
+  `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住结构、`ty check` 绿、
+  `--update-baseline` 后条目数只减不增。新代码必须零新增。
+- 语义差：`# type: ignore[arg-type]` 这类 **mypy 规则码对 ty 不生效**（ty 只认裸
+  `type: ignore` 或 `ty:` 前缀），这些行上的诊断仍在基线里；后续清理优先换成具体 ty 规则码。
+  baseline 按列位置匹配，大改文件后要 `--update-baseline` 并在提交信息里说明增减。
+- 读数：完整 Python 门禁 **7532 passed / 5 skipped**（ruff + ty 绿；旧基线 7529，新增 3 例
+  基线守卫），根 `bun check` 与 build 见签入记录。
+
+## §505 2026-12-02 合并 origin/`goal-nn`（§477–§479）后的重构落地（2026-12-02）
+
+origin 的 34 个提交带进 G3 option-low 集群腿（PPO DataParallel 桥、replay 语料、两层权重
+握手）与 Windows 目录改名重试；与本地 P0-8 收敛相撞 17 个文件，按「远端功能语义 + 本地
+结构/公开名」逐文件合并，**基线不抬**：
+
+- `trainer/queue_worker`：远端的两层权重字段（`need_low` / `need_opt` / `option_wver` /
+  `option_weights_bytes`）、`_push_need` 与 `_refresh_after_409` 保留；能力握手与 manifest
+  对账移进本地 `_fetch_dist_task`（`option_low_rollout=` 入参 + `option_wver` 对账）。
+- `common/shard`：保留远端 `option_low_replay_shard_files()` 与 replay 臂，公开实现仍只有
+  `shard_files_for`（远端 `_shard_files_for` 私有包装已删）。
+- `worker/modes`：远端 `option-low` 档并入公开 `MODE_NAMES` / `MODE_BACKENDS`（远端
+  `_MODES` / `_MODE_BACKEND_NAMES` 私有别名不进）；`test_no_torch_on_import` 同步。
+- `hub/boot`：远端 `_refresh_unresulted_code` 保留，注解按本地公开名校准为 `HubQueue`。
+- `worker/models/option_low_net*`：本地 `policy_features_from` 共享 helper 保留，远端
+  DataParallel `forward` 桥保留；远端放回模型文件的 CLI 整块不进（仍在
+  `worker/scripts/option_low_cli.py`）。
+- `worker/ppo/option_low_shard` / `np_core` / `loop_remote_job`：远端 episode / pack / GAE /
+  reward-only 装载与 `_published_fmt` / `epoch_mult` / `resolve_shard_corpus_fmt` 保留，
+  import 用本地公开名（`RL_SHARD_SPEC_REWARD` / `reward_from_npy` / `wire_from_result`）。
+- 远端新代码里的旧私有名按本地口径收敛：`RetryAction`（`test_wire_retry_plan`）、
+  `Harness` / `node_row`（`test_rollout_dispatch_resilience`）；`test_ppo_option_low` 的
+  prior / softmax / 混合改从 `worker.ppo.option_low_math` 导入（`common.option_low` 保持
+  stdlib-only）。
+- 远端新 TS smoke 依赖未入库训练权重 ⇒ 按先例加 `describe.skipIf(!existsSync(...))`
+  （`tests/nn/option-low-executor.test.ts`、`tests/sim/export-option-low-rollout-replay.test.ts`；
+  加上既有 `option-low-rollout.test.ts`，本机共 10 skip）。
+- 基线只减不增：G21 `test_remote_failure_policy` 13→7、`test_serve_aborted_revival` 8→4
+  （`test_replay_publish_wiring` 11 与实测同值）；仓根锚 `worker/models/option_low_net.py`
+  清零条目（CLI 搬走后不再读 `REPO_ROOT`）。
+
+门禁：完整 Python **7529 passed / 5 skipped**（ruff + mypy 绿）；根 `bun check`
+**3002 pass / 37 skip / 0 fail**；dashboard typecheck（471 文件）+ **2257 pass**；
+`bun run build` 与 dashboard 三份 server bundle 均过。
+
+## §504 训练控制台 ↔ nn-training 启动/健康契约审计（2026-12-01）
+
+审计了控制台启动 serve 的整条链与健康判据，逐面结论：
+
+| 面 | 写侧 | 读侧 | 既有守卫 | 结论 |
+|---|---|---|---|---|
+| serve 启动 argv | `run_rl_cluster.py` argparse | `stack/specs.ts::trainerServeSpec` | dashboard 侧形状测试 + python serve 测试 | 完整；无未知旗标 |
+| 心跳文件 | `worker/trainer_heartbeat.py` | `core/trainer-heartbeat.ts` | 两侧各自单测 | **三处未钉**（见下） |
+| hub 健康 | `hub/http_face.py` `GET /ping` | `specs.ts` `httpOk` | hub 测试 | 端口存在 |
+| self-node | `tools/agent/sampler-agent.ts` `/v1/ping` | `specs.ts` | sampler 测试 | 端口存在 |
+| cloudflared | 外部 metrics `/ready` | `specs.ts` | dashboard 测试 | 端口存在 |
+
+发现并补齐的三处（都是「注释里写了、代码里没钉」）：
+
+1. **快照形状只有一个私有写手**：`trainer/loop_serve.py::_publish_heartbeat` → 公开端口
+   **`publish_heartbeat`**（控制台 `RawHeartbeat` 的唯一数据源），新增逐键守卫
+   `test_publish_heartbeat_shape_is_the_console_contract`：顶层 `steps`/`waiting`/`courses`，
+   每课 `state`/`rounds_done`/`next_it`，`waiting` 数 `WAIT*` 课。
+2. **默认心跳路径两侧各写一份**：python 缺省与 dashboard `LOG_DIR` 都是
+   `REPO_ROOT/tmp/trainer-heartbeat.json`，但无测试钉住。新增
+   `tests/worker/test_trainer_heartbeat.py::test_default_path_is_the_console_reader_default`
+   与 `dashboard/tests/trainer-heartbeat.test.ts` 的同名断言——任何一边改路径会先红。
+3. **写周期 vs 判死窗口只活在注释**：新增
+   `test_write_interval_keeps_a_wide_margin_below_the_console_stale_window`
+   （300s 窗口内至少 10 拍 ⇒ `HEARTBEAT_SEC ≤ 30s`）。
+
+未发现缺失的运行时端口：控制台启动 serve 不带 `NN_TRAINER_HEARTBEAT`，两侧缺省一致；hub /
+self-node / cloudflared 的健康端点均在。唯一保留风险：TS `specs.ts` 的 argv 与 python
+argparse 仍靠人工同步（无跨语言测试），运行时由启动失败哨兵暴露——已记录，不本次修。
+
+读数：G21/G5 全部不变（本轮是审计 + 守卫，不消债）；Python 门禁 **7426 passed / 5 skipped**
+（+3 新用例），dashboard typecheck + 全量测试见签入记录。
+
+## §503 P0-8 第七十六刀：`remote.wire._BULK` → `BULK`（2026-12-01）
+
+`_BULK` 是 `wire.py` 顶层构造的 `BulkScheduler()` 进程单例（`worker.py` 显式转发，两份入口
+同一对象）。它被测试大量以 `W._BULK.reset()` / `.stats()` / `.slot()` 访问，且已经是
+「进程级共享状态」的公开语义；去下划线：
+
+- `remote/wire.py` 定义与 `__all__`、`worker.py` 的转发、`http.py` / `job_lifecycle.py` /
+  `payload_worker.py` / `worker_session.py` 的调用点（共 35 处）；
+- 测试侧全部改 `W.BULK` / `wire_mod.BULK` / `worker_mod.BULK`（84 处）；
+- 契约册同步：`test_worker_state_contract` 的 `OWNER_INSTANCES["wire"] = {"BULK", "_RATE"}`、
+  `IDENTITY_STATES = {"worker": {"_WIRE", "BULK"}}`、`test_bulk_is_a_stateful_scheduler_instance_built_in_wire`
+  的顶层绑定名。`_WIRE` 仍是私有 dict（本轮只点名 `_BULK`）。
+
+读数：G21 私有 import **44/35 → 42/34**、G5 私有断言 **126/45 → 119/44**（`_BULK` 的读面
+不再算私有）；monkeypatch **2,076/266**、私有赋值 **226/80** 不变。聚焦 **164 passed**，
+ruff / mypy 通过，完整 Python 门禁绿（7423 passed / 5 skipped）。
+
+## §502 P0-8 第七十五刀：loop 五槽的公开写面（setter）与测试侧公开名（2026-12-01）
+
+目标是把 `TrainingLoop` 的 `jsonl_path` / `traj_root` / `traj_dir` / `course_fp` / `leg_abort`
+五个公开读面的测试直写清零。第一版直接删 property、存储改同名——撞上三张架构守卫
+（`test_host_reads_are_live_properties_not_copies` / `test_collaborator_host_surface_is_declared`
+/ `test_slot_writer_is_unique`）：读面必须是 **property**（`__init__` 不拷贝，每轮重指）。
+最终形状：
+
+- `loop_core` 保留五个 property 与私有存储，**只加同名 setter**（写面给续跑种子/用例；
+  `traj_dir`/`traj_root`/`jsonl_path` 走 `Path(...)`，`course_fp` 保持 `str | None` 归一）。
+- 测试/e2e 里改成公开**属性访问**（读走 property，写走 setter）；只改 AST 的 `Attribute`
+  节点，不动字符串/注释——契约表里的 `"_course_fp"` / `"leg_abort"` 字面量必须原样（第一版
+  文本级改名把 `WRITE_OWNED_SLOTS` 改错，守卫当场报 `set()`）。
+- 测试替身自己的别名 property（`_Stub` / `_FlakyLoop` / `GuardHost` / 两个 remote 替身，共
+  10 个）删掉改普通公开属性；`GuardHost.jsonl_path` 注解改 `Path`（`SweepHost` 协议要求）。
+- 守卫随之对齐语义：`test_slot_writer_is_unique` 接受「同名 setter + `land_run_paths`」两个
+  写手（新增 `_setters()` 识别 `@x.setter`）；`TrainingGuards.guard_state` 读公开 `leg_abort`；
+  `warn_once_on_legacy_txt` 的宿主读面改 `traj_root`；`_revive_hygiene` 清公开 `leg_abort`
+  （真 loop 走 setter，替身走普通属性）。
+
+读数：G21 私有赋值 **283/86 → 226/80**（guard_fixtures 8→4、remote_failure 13→7、
+loop_round 10→7、baseline_eval 11→9）；G5 私有断言 **127/45 → 126/45**；monkeypatch
+**2,076/266**、私有 import **44/35** 不变。聚焦 **82 passed**，ruff / mypy、完整 Python
+门禁绿（7423 passed / 5 skipped）。
+
+## §501 P0-8 第七十四刀：`BulkScheduler` 唤醒原语与 `GuardHost` 公开属性存储名（2026-12-01）
+
+- **`BulkScheduler`**：`_released` → **`released`**、`_p1_waiting` → **`p1_waiting`**。前者是调度器的
+  唤醒原语（测试用 `_CountingEvent` 替换它来观测「P1 已排上队」），后者已经是 `stats()` 的公开
+  读数键；字段跟公开名后，`test_bulk_sched` 的 5 处 `s._released = ...` 与 1 处 `s._p1_waiting = 1`
+  改指公开字段；测试自己的 `_CountingEvent._cond` / `_waiting` 一并去下划线。
+- **`GuardHost`**（`tests/trainer/guard_fixtures.py`）：`traj_dir` / `course_fp` / `stop_cause` /
+  `stop_detail` / `train_sec_total` / `train_samples_total` / `tripped` 七项本来就是它自己的
+  只读 property 背后的存储（worker 侧 `GuardGate` / `GuardLeg` / `GuardSweep` 只读
+  `_host.<公开名>`）⇒ 存储改公开名并删掉转发 property，18 → 8。
+- 剩余 6 处是 `TrainingGuards` / `TrainingLoop` 的**基类声明槽**（`jsonl_path` / `traj_root` /
+  `ledger` / `cloud_halted` / `leg_abort` / `soft_remediate_count` 的私有形态），改名要同步整个
+  `TrainingLoop` 状态命名，单列一刀。
+
+读数：G21 私有赋值 **304/88 → 283/86**（bulk_sched 10 → 0、guard_fixtures 18 → 8，加
+`test_guards_sweep_visibility` 里两行跟着改的宿主直写）；
+monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**115 passed**，ruff / mypy 通过。
+
+## §500 P0-8 第七十三刀：两个 proc 测试的假子进程槽位公开化（2026-12-01）
+
+`tests/remote/test_prefetch_proc.py`（15）与 `tests/remote/test_result_upload_proc.py`（13）
+是两个纯假子进程夹具（`_FakePayloadChild` + `_Writer` / `_Reader`），不继承生产类、不被
+第三模块 import。它们的槽位全属夹具自有：`_child` / `_q` / `_inbox` / `_take` / `_post` /
+`_crash_after` / `_silent` / `_boot` / `_rc` / `_thread` → 去下划线。零生产改动。
+
+读数：G21 私有赋值 **332/90 → 304/88**（两文件 15/13 → 0）；monkeypatch **2,076/266**、
+私有 import **44/35**、G5 **127/45** 不变。**31 passed**，ruff / mypy 通过。
+
+## §499 P0-8 第七十二刀：eval 尾巴/补账状态与两个夹具槽公开化（2026-12-01）
+
+私有赋值的两个头部文件（`tests/worker/test_eval_timing.py` 20、`e2e/test_run_rl.py` 6）清理：
+
+- **eval 尾巴/补账状态**：`trainer/loop_eval.py` 的四个槽位 `_eval_backfill` → `eval_backfill`、
+  `_eval_tail` → `eval_tail`、`_eval_tail_start` → `eval_tail_start`、`_eval_join_sec` →
+  `eval_join_sec`。它们本来就是**跨簇读面**（`loop_eval` 里经 `self._host._eval_on_round` 调
+  宿主），测试要预置续跑状态也只能直写它们；改成公开名后，`test_eval_timing` 的 17 处直写全部
+  改指公开名，`test_loop_eval_split` / `test_loop_core_tail_split` 的成员表与 `loop_runner` 注释
+  同步（定义体与行为零改动）。
+- **夹具自己的槽**：`e2e/test_run_rl.py` 的 `FakeServer._slowed_once` / `_fetch_lock` →
+  `slowed_once` / `fetch_lock`（就是夹具的字段，没有外部读者）；`test_eval_timing` 的
+  `_AliveThread._rec` → `rec`。
+- **`_eval_on_round` 不动**：它是个可调用钩子，跨 `trainer` / `worker` 两包共 32 处（含
+  `worker.loop_round` / `loop_guards_gate` 的门控契约），且 `loop_dispatch.eval_on_round` 已是
+  其公开委派目标；改名会同时改一册门控契约，不是「夹具槽」这一刀的题目。
+
+读数：G21 私有赋值 **355/91 → 332/90**（eval_timing 20 → 3：只剩三处 `_eval_on_round` 钩子
+预置；run_rl 6 → 0）；monkeypatch **2,076/266**、私有 import **44/35** 与 G5 **127/45** 不变。
+
+验证：eval 时序/拆分守卫 **44 passed**，`e2e/test_run_rl.py` 见签入记录；ruff / mypy 通过，
+完整 Python 门禁绿。
+
+## §498 P0-8 第七十一刀：剩余私有 import 的四个两处簇（2026-12-01）
+
+私有 import 降到 50 后已经没有 3 处以上的簇，最大只有 **2 处**；这刀把四个两处簇按实现
+所有者公开（共 6 处 / 6 文件）：
+
+- `trainer.loop_transport._wire_from_result` → **`wire_from_result`**：iteration 事件的 wire
+  子字典唯一构造者；`loop_remote_job` / `loop_steps` 的转发名与 `__all__`、拆分守卫表、
+  两个测试的 import/调用与 docstring 同步。
+- 两个 hub 测试模块的跨模块脚手架：`tests.hub.test_worker_prefetch` 的 `_Clock` → `Clock`、
+  `_hub_with_course` → `hub_with_course`，`tests.hub.test_poison_freeze` 的 `_Clock` → `Clock`、
+  `_expire` → `expire`；两个消费方（`test_admin_worker_error` / `test_status_ledger_net`）同步。
+  这两组本来就不是「私有实现」，而是被别的测试模块 import 的公共夹具，只是名字带了下划线。
+- `remote.wire._BULK`（同样 2 处 import）**未动**：它是被 `test_worker_state_contract` 钉住
+  身份的进程单例（`IDENTITY_STATES` 表里就是 `_WIRE` / `_BULK`），公开它得同时改状态契约册与
+  几十处 `W._BULK.xxx` 读面；那是独立决策，不应混进「夹具改名」这一刀。
+
+读数：G21 私有 import **50/38 → 44/35**；monkeypatch **2,076/266**、私有赋值 **355/91**
+与 G5 私有断言 **127/45** 全部不变。
+
+验证：四个受影响模块 + 两个生产拆分守卫 **129 passed**，ruff / mypy 通过，完整 Python 门禁
+见签入记录。
+
+## §497 P0-8 第七十刀：链路/注册模块级函数收进 `NodePorts`（2026-12-01）
+
+第六十八刀把整张 `NODE` 面压成一次替换后，`test_rollout_node` 里剩下的写面还有一类：**直接打
+模块全局的纯函数/注册面**——`rn.probe_cloud_env`（4）、`rn.resolve_link`（4）、
+`rn.registry_url`（4）、`rn.register`（1）、`rn.unregister`（2）。它们本来就是 `run()` 起步阶段
+的每一步（环境判据 → 链路选择 → hub 地址 → 注册/注销），只是没进端口对象：
+
+- `NodePorts` 新增五项：`probe_env` / `resolve_link` / `registry_url` / `register` /
+  `unregister`，缺省实现就是原来那几个同名函数（`NODE = NodePorts(...)` 仍是对它们的唯一点名）；
+  四个调用点改为**调用时**读 `NODE.x`（`_try_register_once` 里的 `register`、`finally` 里的
+  `unregister`、`_run_plan` 的三步）。
+- 测试面：四个 `run()` 用例把这些行为写进已有的 `ready_ports(...)`（`probe_env` / `resolve_link` /
+  `registry_url` / `register` / `unregister` 关键字），15 条 monkeypatch 归零；`ready_ports`
+  的 READY **不**包含它们 —— 链路/地址/注册都是被测行为，必须由用例显式传入。
+- 一个真守卫改口径：`test_run_owns_unregister_on_exit` 的 AST 判据原来看 `Call.func.id`，现在收线
+  经公开端口 ⇒ 同时接受 `Attribute.attr`（判据“finally 调了 unregister + _terminate”不变）。
+- 两个间接调用方同步：`test_refactor_split_seams` 与 `test_remote_specs_batch_e` 改打
+  `rn.NODE`（前者两处合并成一次 `dataclasses.replace`），否则它们会静默打空。
+
+读数：G21 monkeypatch **2,092/266 → 2,076/266**（本文件 **64 → 49**）；私有赋值 **355/91**、
+私有 import **50/38** 不变。
+
+验证：本文件 + notebook 契约 + 批 E spec + 拆分接缝 **106 passed**，ruff / mypy 通过，完整
+Python 门禁见签入记录。
+
+## §496 P0-8 第六十九刀：离线产物与调度夹具迁到公开 helper（2026-12-01）
+
+G21 私有 import 的两个最大簇一次收完（共 15 处 / 8 个文件）：
+
+- **离线产物夹具**：新增 `tests/helpers/offline_fixtures.py`，把四个测试模块里互相 import 的
+  夹具按「定义逐字搬移、名字公开」迁走：`_make_artifacts` → `make_artifacts`（补传目录）、
+  `_pack` → `pack_bundle`（任务包）、`_artifacts` → `make_local_artifacts`（三件齐全的本机产物）、
+  `_local` → `local_root`（产物根显式钉住）、`_run` → `run_offline_plan`（整段运行）、
+  `_warm_code_cache` → `warm_code_cache`；依赖的 `RUN` / `sha` / `zip_bytes` / `mini_code` /
+  `CODE_A` / `CODE_B` / `TS_A` / `TS_B` / `PACK_INDEX` 一并迁入。消费方（4 个补传文件、
+  `test_offline_boot_push`、`test_run_loop_outbox`）改 import 公开名；三个定义文件删原定义。
+- **调度脚手架**：`tests/trainer/test_rollout_dispatch_resilience.py::_Harness` / `_node` 被
+  3 个测试模块 import。**不**迁 helper —— `_Harness.__init__` 自带 9 处 monkeypatch，搬进新
+  helper 会让一个基准从 0 起涨（G21 新增即红），那是把债从左口袋挪到右口袋。改为**原地公开**：
+  `_Harness` → `Harness`、`_node` → `node_row`（叫 `node` 会与用例里的局部变量撞名），
+  三个消费方同步。
+- 零生产改动：所有定义体、写盘形状与判据未动，唯一差别是名字与所在模块。
+
+读数：G21 私有 import **65/46 → 50/38**；monkeypatch **2,092/266** 与私有赋值 **355/91**
+不变（新增 helper 的 monkeypatch / 私有赋值均为 0）。
+
+验证：离线/运行全族 **229 passed**、调度脚手架四文件 **75 passed**，ruff / mypy 通过，完整
+Python 门禁见签入记录。
+
+## §495 P0-8 第六十八刀：rollout 节点 run() 用例收成单次公开端口替换（2026-12-01）
+
+`tests/remote/test_rollout_node.py` 是全仓 monkeypatch 最多的单文件（107 处）。拆开看，它的
+`run()` 端到端用例与 cloudflared 阶梯用例都是同一种写法：十来条
+`monkeypatch.setattr(rn, "NODE", replace(rn.NODE, <handler>=fake))` 逐条装同一个端口对象的
+不同字段。`NodePorts` 本身就是那个公开注入面（调用点按名动态读 `NODE`），**不需要**改生产：
+
+- 新增 `tests/helpers/node_ports.py`：`READY` 是「已就绪且不碰真机器」的整张面（槽位 / bun /
+  出网预检 / 隧道 / agent / auth / ping / 注册 / 版本），`ready_ports(**over)` 只在它上面覆盖
+  用例关心的差异项；另提供 `Proc` 进程替身与 `ok_register` 结果面。cloudflared 阶梯与状态读数
+  **不**进 READY —— 关心它们的用例必须显式传入，免得替身悄悄替掉被测行为。
+- 七个用例的 50 条 `NODE` 替换合并成 **7 条** `ready_ports(...)`（每例一次公开端口替换）；
+  重复给同一个 handler 的两例（`emit_output_summary` 的两次 `status`）不合并，保留两段行为。
+  合并后只剩真正差异项（`open_tailscale` / `cloudflared_url` / `try_register` / `start_cloudflared`…）。
+- 顺带删掉用例内联的 `_Agent` 替身（与 `Proc()` 同形），`_Proc(None)` 仍在需要特殊进程形态的
+  用例里显式使用。
+
+读数：G21 monkeypatch **2,135/266 → 2,092/266**（本文件 **107 → 64**）；私有赋值 **355/91**、
+私有 import **65/46** 不变。剩下的 64 处全部打在**公开名**上（`rn.register` / `rn.time` /
+`rn.subprocess.Popen` / `node_report` 的公开函数与常量 / `rollout_tunnel.probe_*`），G19
+（打私有名）在本文件早就是 0。
+
+验证：本文件 **64 passed**，ruff / mypy 通过，完整 Python 门禁（见签入记录）。
+
+## §494 P0-8 第六十七刀：体积波次测试的私有槽位改公开宿主面（2026-12-01）
+
+两个「体积 / 补波」夹具（`e2e/test_volume_e2e.py::_Loop`、`tests/worker/test_rollout_volume.py::_StubLoop`）
+各占私有赋值榜首（28 / 26 处）。它们的形状是「私有存储 + 十六个只读 property 桥接到
+`VolumeHost` 的公开名」—— 生产只读那组公开名，私有存储纯属历史包袱：
+
+- 存储改成同名公开属性（`report` / `stream_meta` / `traj_dir` / `traj_root` / `jsonl_path` /
+  `rotate_seed` / `course_fp` / `corpus_fp` / `state_init` / `extra_wver` / `payload_parts` /
+  `model` / `opt` / `device` / `ref_model` / `start_it` / `journal`），十六段桥接 property 整段删除；
+  写面仍然只有 `land_collect`（与 `VolumeHost` 契约一致）。测试里的 `loop._traj_dir` / `stub._report`
+  同步改用公开名。
+- `VolumePlanner` 新增公开命令 `note_batch_done()`（波次预算 +1，与连续配额内逐批自增**同一个
+  计数**）；两个文件里 9 处 `volume._volume_waves = 1` 改调它。被否决的两条：① 加测试专用
+  setter 直接写 `_volume_waves`（等于给白盒开个后门）；② 造 WAL 记录再走
+  `volume_journal_replay`（生产不给初波记账，等于在测试里发明语义）。
+  `tests/trainer/test_loop_volume_split.py` 的成员闭集新增 `BATCH_COMMANDS`；sibling 集群仍只许
+  调原来那三个命令（`test_sibling_clusters_only_touch_views_and_commands` 判据不变）。
+- 顺手删掉 e2e 桩上四个**从未被读**的转发槽（`_collect_child` / `_spawned_early` /
+  `_eval_thread` / `_eval_gate`）—— 它们只描述 `dispatch_rollout_phase` 的旧接线，而这两条用例
+  走的串行路径根本不调它（删后 10 条 e2e 全绿）。
+
+读数：G21 私有赋值 **407/92 → 355/91**（e2e 28 → 0、rollout_volume 26 → 2；剩下两处是
+跨轮账务种子 `_volume_collected` / `_volume_stage_stats`，没为它们假造公开 setter）。
+monkeypatch **2,135/266** 与私有 import **65/46** 不变。
+
+验证：聚焦（补波 68 + e2e 10 + 拆分守卫 11）通过，ruff / mypy 通过，完整 Python 门禁
+**7423 passed / 5 skipped**。
+
+## §493 P0-8 第六十六刀：四处稳定生产接缝公开化（2026-12-01）
+
+G21 剩下的私有 import 里还有四组「只有一个生产读者 + 几个测试读者」的稳定接缝，按实现
+所有者公开，行为与算法零改动：
+
+- `trainer.loop_remote_job._trim_shards_to_quota` → `trim_shards_to_quota`：打包前按
+  `per_stage_quota` 裁剪的唯一入口（3 个测试文件都在调它）。
+- `worker.modes._MODES` → `MODE_NAMES`、`_MODE_BACKEND_NAMES` → `MODE_BACKENDS`：
+  `worker/cli.py` 本来就在读 `_MODES` 填 `--mode` 的 choices，两张表是启动期契约。
+- `worker.resume._scan_shards` → **`scan_traj_shards`**、`_dir_signature` → `dir_signature`：
+  `trainer/stream.py` 是生产读者；名字刻意收窄成 `scan_traj_shards`，避开
+  `worker.data.npyio.scan_shards`（不同语义的数据目录扫描）成为第三份同名。
+- **词边界替换**：`_MODES` 是 `SERVE_MODES` / `ROTATION_MODES` / `GATE_HALT_MODES` 的子串，
+  直接用 `str.replace` 会并出 `SERVE_MODE_NAMES` 这种怪名字 ⇒ 脚本用
+  `(?<!\w)_MODES\b`，并在写盘前断总计数（14 / 13 / 19 / 25 / 7）再写。
+- **顺手修的 docstring 腐烂**：`worker/backend.py` 的 `biz.modes._MODE_BACKENDS` →
+  `worker.modes.MODE_BACKENDS`；`worker/modes.py` 头行 `biz/modes.py` → `worker/modes.py`、
+  `biz/backend.py` → `worker/backend.py`，并把常量表缩进对齐。旧名在新条目里不留兼容别名。
+
+读数：G21 私有 import **75/52 → 65/46**；G5 私有断言 **127/45** 不变；monkeypatch
+**2,135/266** 与私有赋值 **407/92** 不变；其它基线全部不动。
+
+验证：ruff / mypy（1181 源文件）通过，受影响聚焦 **75 passed**，完整 Python 门禁
+**7423 passed / 5 skipped**。
+
+## §492 P0-8 第六十五刀：hub 两个组合状态类公开化（2026-12-01）
+
+G21 剩下的私有 import 里，`hub.server._JobStore` / `hub.server._HubQueue` 占了 **71 处 / 50 个
+测试文件**（再加 `hub.store._JobStore` 11 处、`hub.queue._HubQueue` 8 处）—— 换句话说，
+**一半的私有 import 债来自两个名字**。它们不是测试偷看实现：`hub/boot.py`、`hub/backfill_offline.py`
+与 `hub/server.py` 门面本来就在构造 / 导出它们，测试只是跟着用了那个带下划线的名字。
+
+- **改法**：按实现所有者公开 —— `hub/store.py::JobStore`、`hub/queue.py::HubQueue`。全仓
+  **94 个 `.py` 同批改名**（`_JobStore` 332 处 / `_HubQueue` 276 处，含 docstring 与门面注释），
+  **不留私有兼容别名**（与前六十四刀同一条「公开化 = 改名，不是加别名」）。改名脚本先断言
+  两处总计数（排除 `.venv` / `tmp` / `__pycache__`）再写盘，写完复查零残留。
+- **门面**：`hub/server.py` 的自别名 re-export 与 `__all__` 同步成 `JobStore` / `HubQueue`，
+  `hs.JobStore` / `hs.HubQueue` 仍是取名字面；`tests/hub/test_hub_entry_split.py` 的 FACADE
+  闭集与对象恒等断言随名字改，判据一条没放宽。
+- **一处顺手的撞名**：`tests/helpers/push_fixtures.py` 里那个结构性 Protocol 本来就叫
+  `JobStore`（只声明 `publish`）。实现类公开后两者会在同一命名空间里同名不同物 ⇒ Protocol
+  改名 `StoreFace`（3 处引用，零生产改动）。
+- **历史文档不动**：`docs/nn/engineering.md` / `docs/nn/remote-transport.md` 的旧条目
+  与 `plan/` 里的坐标按 DECISIONS 的「旧条目用当时名字」纪律保留，新条目用新名字。
+
+读数：G21 私有 import **146/99 → 75/52**（−71 次 / −47 文件，两个名字的条目全部归零）；
+G5 私有断言 **136/47 → 127/45** —— 门面身份断言 `hs._JobStore is …` 从「读私有属性」变成
+「读公开属性」，是这次改名顺带还掉的债。monkeypatch **2,135/266** 与私有赋值 **407/92**
+（本次实测，旧条目写的 2,126/264 是上一次读数）不变；复用账本、`Any`、宽捕、`print`
+等基线全部不动。两张 G21/G5 基线由各自的扫描器重算后写入（只降，不抬）。
+
+守卫：完整 Python 门禁 **7423 passed / 5 skipped**（首轮 e2e `test_it_stream_local_loser_retire`
+在满载下抖了一次，单跑与次轮全量均绿 —— 该用例的「本地 dup 输家」判据依赖 tail-join 时序，
+与本次改名无关）；ruff / mypy（1181 源文件）通过；根 check（2980 pass / 27 skip）与 build 绿。
+
+## §491 P0-8 第六十四刀：eval 与 shard 契约面公开化（2026-12-01）
+
+G21 剩余私有 import 里的两簇「稳定判据函数 / 字段表」按实现所有者公开，不抬任何基线：
+
+- `worker.eval_replays_once`：`_FILENAME_RE` → `FILENAME_RE`、`_manifest_for` →
+  `manifest_for`、`_sha16` → `wver_sha16`。最后一项刻意收窄为 `wver_`：直接叫 `sha16`
+  会让复用账本的同名散落从 202 涨到 203（`tools/p0_common` / `tools/paired_power`
+  各有一份不同语义的 `sha16`），与前几刀「名字收窄避免第三份同名」同型。
+- `trainer.eval_bc_once`：`_ledger_path` → `ledger_path`、`_job_ids` → `job_ids_for_it`
+  （避开 `main()` 里的同名局部变量）、`_eval_done` → `eval_done`。
+- `worker.ppo.np_core` 的四张 shard 契约表 `_RL_SHARD_SPEC` / `_SHAPES` / `_OPTIONAL`
+  / `_SPEC_REWARD` → `RL_SHARD_*`；消费测试与 `common.contracts` / `common.shard`
+  / `remote.payload_slim` / `worker.ppo.engine` 的说明同步。字段表与形状判据本来就是
+  导出端、装载端和打包端共用的对账面，私有前缀没有带来封装收益。
+
+G21 私有 import **156 → 146 / 103 → 99 文件**（两个 once 模块各 3 条、`test_shard_schema_shape`
+3 条、`test_payload_slim` 1 条）；G5 私有断言 **142 → 136 / 48 → 47 文件**
+（`test_shard_action_space_v6` 7 → 3，留下的 3 条是 `_MASK_DIM_*` 常量契约；
+`test_opening_policy_mask` 2 → 0）。monkeypatch **2,126/264** 与私有赋值 **407/92**、复用账本
+**16/19/202** 均不变。先确认公开名在旧生产上 10 红，再逐项转绿；完整 Python 门禁
+**7423 passed / 5 skipped**（新用例改从实现所有者直取，函数体与判据未动）。
+
+## §490 合并 origin 后的 Python 重构动作落地（2026-12-01）
+
+origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过的结构门禁相撞；按既有
+重构口径就地收敛，**基线不抬**：
+
+- `common/option_low.py` 回归 **L0 stdlib-only**：numpy 的 prior / softmax / 混合 / mask
+  搬到 `worker/ppo/option_low_math.py`（测试改从实现所有者导入）；常量与标量索引仍在
+  common，层契约由 `tests/common/test_common_layer.py` 守住。
+- `common.shard._shard_files_for` 公开为 `shard_files_for`（分布面门面、生产调用点与测试
+  同步）；G5 删掉 `test_dist_shard_split` 的 6 条存量，option-low 新测试改问公开清单。
+- `worker.models.option_low_net` 的一次性 CLI 搬到 `worker/scripts/option_low_cli.py`，
+  走 `common.cli.house_parser` / `run_main`：裸 parser / 裸 `main()` / 2 处 print / 自数仓根
+  一并归零；TS golden 文档指针同步（新旧 CLI 产物逐字节一致，见下面 ∠）。
+- torch / Paddle 两份逐字节重复的 `_policy_features` 抽到框架中立的
+  `worker/models/option_low_features.py`（callable 注入 + TypeVar 保型）⇒ 复用账本 exact
+  回到底数。
+- 五个新模块补进 `remote_dag.LAYERS`（`option_low_features` 0 · `option_low_math` 0 ·
+  `option_low_shard` 2 · `option_low_net` / `_paddle` 3 · `option_low_cli` 4），层号按
+  拓扑秩实算。
+- 新 option-low 测试的 5 条文本形态断言换成集合/行为判据，文本形态口径回到 1547；
+  mypy 的一处 `np.save(arr: object)` 补显式 `dict[str, np.ndarray]` 注解。
+- 新 TS smoke 用例依赖未入库的训练权重 ⇒ 按 `hier-option-residual-executor` 先例加
+  `describe.skipIf(!existsSync(...))`（本机 6 skip）。
+
+∠ 入库 golden fixture 与 CLI（**改前**的 origin CLI 也一样）有 12 个张量字节不同；
+模型数学未动，属 origin 侧既存偏差，留待拥有训练产物的人重生成。
+
+门禁：完整 Python **7423 passed / 5 skipped**，根 `bun check` **2980 pass / 27 skip / 0 fail**。
+
 ---
 
+## §489 P0-8 第六十三刀：初始权重解析与上一轮身份查询公开化（2026-12-01）
+
+`test_course_cache` 与权重解析用例还在从实现模块私有 import `_previous_job_id` /
+`_resolve_weights`。本刀按实现所有者公开为 `previous_job_id` / `resolve_init_weights`：
+
+- `remote.download.resolve_init_weights` 同步改名 `__all__`、`WeightsAsk` 说明与内部锚点；
+  `MaterialPorts.resolve_init_weights` 与作业壳调用点、worker 转发面同步。名字刻意收窄为
+  “init”，避免与 `worker.eval_replays_once` / `worker.scripts.measure_checkpoint_rss` 既有的
+  `resolve_weights` 撞成第三份同名。
+- `remote.hub_client.previous_job_id` 与 `hub_publish` 的调用/说明同步；身份扫描与 `opt_from`
+  判据逐字未动。
+- 测试直连 `remote.download` / `remote.hub_client`，不再经 `remote.worker` 转发；worker 上
+  无人消费的 `resolve_init_weights` 转发删除。G21 基线移除 `test_course_cache` 的 3 条私有
+  import，私有 import **158/103 → 155/102**；monkeypatch **2,126/264** 与私有赋值
+  **407/92** 不变。
+
+聚焦回归 **75 passed**，G21/G19 **10 passed**，Ruff/mypy 通过；完整 Python 门禁
+**7346 passed / 5 skipped**（60s）。
+
+## §488 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
+
+`tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `biz.course._ROTATE_EPOCH_TAG`
+/ `_epoch_perm` 与 `worker.volume_waves._window_positions`。它们是「同一 (rotateSeed, epoch)
+在两处抽出同一排列」的公开对账面，本刀按实现所有者公开为 `ROTATE_EPOCH_TAG` /
+`epoch_perm` / `window_positions`：
+
+- `biz.course` 与 `worker.volume_waves` 的定义与内部调用点同步改名；缓存与
+  `default_rng([...]).permutation(n)` 的算法逐字未动。
+- `worker/plan.py` 的缓存说明改指公开名；测试 import 与 docstring 同步，仍用独立现算值对账。
+- 两个模块没有 `__all__`，公开名即模块属性，不需要额外门面。
+
+聚焦（plan/volume 块/biz 课程 + G21）**55 passed**，Ruff/mypy 通过；完整 Python 门禁绿
+（60s）。私有 import **161/104 → 158/103**（`test_plan` 3→0），monkeypatch **2,126/264**
+与私有属性赋值 **407/92** 不变。
+
+## §487 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
+
+`e2e/test_push_mode_integration` 的四处私有 import 分两类处理：
+
+- `_push_job_round` / `_push_over_nodes` 是 `loop_transport` 的 failover 组合入口（DI seam
+  随实现住那里），公开为 `push_job_round` / `push_over_nodes`。`loop_steps` 门面的 import 与
+  `__all__`、`loop_remote_push` 的两处调用与说明、拆分守卫的 MOVED_DEFS、`test_push_round_spec`
+  的签名/拒参用例与 `test_job_fail_report` 的调用同步；failover 判决与 seam 位置未动。
+- 原始线协议请求改走既有公开端口 `remote.hub_http.WIRE.request`（`WIRE` 一直由 `_request`
+  装配，本刀零生产改动）；`_LiveWorker` 的 `_wait_ready` 与 428 服务端守卫用例不再 import
+  转发名 `remote.hub_client._request`。
+
+聚焦（push e2e + 拆分/签名/失败回报 + G21）**57 passed**，Ruff/mypy（7 文件）通过；
+完整 Python 门禁绿（69s）。私有 import **165/105 → 161/104**（该 e2e 文件 4→0），
+monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
+
+## §486 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
+
+`tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import
+`_file_sha256`。它是任务包/权重文件的稳定读面（整文件 sha256，读不到返回 `""` = 不参与
+判定），也是 `queue_offline` 与 `offline` 两条生产腿共用的同一实现，本刀公开为
+`file_sha256`：
+
+- `hub/task_pack` 的定义与模块索引说明改名；读取语义（1 MiB 分块、`OSError → ""`）未动。
+- `hub/queue_offline`（4 处）与 `hub/offline`（2 处）的 import 与调用同步，import 排序
+  随之调整；新鲜度判定与缺包自愈行为不变。
+- 测试三处构造改指公开名，仍落在同一实现。
+
+聚焦（auto-handoff + hub offline 全族 + G21）**170 passed**，Ruff/mypy 通过；完整 Python
+门禁绿（61s）。私有 import **168/105 → 165/105**（`test_auto_handoff` 4→1，余下一条是
+`_HubQueue` 构造），monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
+
+## §485 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
+
+`tests/common/test_pid_probe_windows_safe` 把 Windows 安全不变量钉在全部六个入口上，其中四份
+薄壳是从各自模块私有 import 的：`loop_util._pid_alive` / `run_rl._runrl_pid_alive` /
+`instance_lock._pid_alive` / `notebook_runtime._pid_alive`。它们本就是共享调用面（注释里写明
+「保留本名字只为调用点稳定」），本刀按实现所有者公开为 `pid_alive`：
+
+- 四个模块的规范实现 import 统一别名成 `_pid_alive_impl`，薄壳函数体仍是
+  `return _pid_alive_impl(pid)`；`instance_lock.__all__` 补上 `pid_alive`。
+- 模块内调用点（instance_lock 的陈旧锁判活、notebook_runtime 的三处 push 探活）改指公开名；
+  行为与异常分类未动。
+- 测试改 import 公开名，标签、模块 docstring 与锁测试里的历史引用同步；
+  `test_delegation_shells_do_not_reimplement` 仍逐文件确认「委托、无 ctypes」。
+
+聚焦（存活探测 + 多课程锁 + G21）**24 passed**，Ruff/mypy（6 文件）通过。完整 Python 门禁
+首轮在满载下出现两条与本刀无关的波动（`test_wait_starvation` 零日志、`test_hold_e2e` BC
+互斥 404），两条单跑均绿、全量重跑 **70s 绿**。私有 import **172/106 → 168/105**，monkeypatch
+**2,126/264** 与私有属性赋值 **407/92** 不变。
+
+## §484 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
+
+`tests/remote/test_wire_retry_plan` 的整张决策表只用到 `remote.http` 的四个私有名：
+`_RetryAction` / `_RetryState` / `_Attempt` / `_plan_after`。它们是重试控制流的稳定契约
+（一拍产出「动作 + 新预算 + 续传前缀 + 日志」），本刀按实现所有者公开：
+
+- `RetryAction` / `RetryState` / `Attempt` / `plan_after`；类体、枚举值与函数体逐字未动。
+- `_attempt_once`、`_plan_preempt` / `_plan_reroll` / `_plan_settle` 与 `_get_with_retry`
+  循环的生产调用点同步改名；`_RetryPlan` 与三个分支助手仍是私有实现细节。
+- 测试改 import 公开名，模块 docstring 与断言说明同步，不留私有别名。
+
+聚焦 `test_wire_retry_plan` + `test_wire_reroll` + G21 **52 passed**；Ruff/mypy 通过；
+完整 Python 门禁绿（74s）。私有 import **176/107 → 172/106**，monkeypatch **2,126/264**
+与私有属性赋值 **407/92** 不变。
+
+## §483 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
+
+`tests/remote/test_plan_rotation_cloud` 原先从另一个测试模块 import `_args` / `_recipe` /
+`_window_ests`（后两条还是死 import），并从 `remote.plan_run` import `_row_extra`。本刀把
+两个测试文件**共用的输入**与**生产账本行**各自归位：
+
+- 多轮与云机两套用例共用的 args / 配方 / 全关 est 表搬进公开
+  `tests.helpers.plan_rotation_fixtures`（`make_args` / `make_recipe` / `window_ests` +
+  `ALL_STAGES` / `ESTS_ALL` / `EST` / `TARGET`）。定义逐字搬移，多轮用例仍走同一条
+  `build_plan` 路径；云机用例只 import 公开名，跨测试私有 import 归零，两条死 import 不再
+  存在。
+- `remote/plan_run._row_extra` 公开为 `row_extra`——它是产物行附加格的唯一构造者
+  （`rotation` / `volume_stage_stats` / `art_sec` / greedy 采样键）。生产调用、
+  `remote/artifacts` 的两处按键说明与 `test_plan_rotation_cloud` / `test_plan_run_cloud_sampling`
+  两个消费测试同步改指，不留私有兼容别名。
+
+聚焦行为与 G21 **30 passed**；Ruff 与 mypy（6 文件）通过；完整 Python 门禁绿（70s）。
+私有 import **185/109 → 176/107**（两个文件归零 / 一条降到 1），monkeypatch **2,126/264**
+与私有属性赋值 **407/92** 不变。
+
+## §482 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
+
+`remote/plan_handoff._eval_job_builder` 公开改名为 `eval_job_builder`；`plan_run` 门面转发、
+两个 split 守卫的名字表、`test_rollout_scratch` 的 4 处私有 import 与说明文字同步，不留
+私有兼容别名。scratch 落点、权重落地、搬迁三段与 `CloudEvalSpec` 字段装配均未动；
+`remote/offline_eval` 与锁重入守卫里的旧名字注释也一并改指公开名。
+
+P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval spec）
+**65 passed**，G21 全文件 **6 passed**；完整 Python 门禁 **7217 passed / 5 skipped**
+（8 workers，pre-commit 口径 7346 passed / 5 skipped），根 `bun run check`（2959 pass /
+19 skip）与 `bun run build` 均通过。私有 import **185/109 → 181/108**；monkeypatch
+**2,126/264** 与私有属性赋值 **407/92** 不变。
+
+## §481 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
+
+上一刀把 `engine_paddle.ppo_update` 从 159 压到门槛线 150，只剩 0 行余量。本刀把动作空间
+嗅探、demo 准备、ref cache 与 `StepConfig` / `StepState` 的装配抽成
+`_paddle_plan(spec, tensored, n_chunks)`（40 行），`ppo_update` **150 → 117**。eager 与 lazy
+共用同一份装配；`require_corpus`、tensored 物化、RNG 与参数步顺序均未动。为守住 G14，
+`ref_cache` 的类型改用 `object` 元组 + 字符串 `cast`，`Any` 注解数保持 5 处不变。
+
+形状门禁 **9 passed**（>200 / >7 / >150 = 0 / 0 / 0），paddle 参数步与 intent-update 回归
+**8 passed**。完整 Python 门禁 **7217 passed / 5 skipped**（8 workers；16 workers 下
+`test_bootstrap_variant` 曾出现一次 30s 墙钟超时，单跑复绿）；根 `bun run check`
+（2959 pass / 19 skip）与 `bun run build` 均通过。
+
+## §480 P0-2/P0-3 合并临时形状债清零（2026-11-30）
+
+合并 `7b6dd786` 把两边各自合规的函数叠成 2 个 >150 行函数与 3 个 8 参签名，形状门禁的
+`LONG_FUNCS_BASELINE` / `WIDE_FUNCS_BASELINE` 被临时填回 5 格。本刀不抬基线、不放宽
+`>150` / `>7` 判据，按既有接缝把五处各自收一段：
+
+- `trainer/queue_worker._execute` **153 → 82**：远端取活整段（能力握手 → fetch → validate
+  → 落盘/段账）抽成 `_fetch_dist_task(q, nd, task, *, fanout_copy, cancel_target)`；本机
+  分支、异常分类与结算路径逐字未动。
+- `worker/ppo/engine_paddle.ppo_update` **159 → 150**：断点恢复与续跑日志抽成
+  `_load_paddle_resume(...)`（7 参）；`param_steps` 原地推进、`st.param_steps` 赋值与跳过
+  已完成 epoch 的语义不变。
+- `hub/boot.make_server` **8 → 6 参**：`push` / `offline_push` / `identity` 收进 frozen +
+  kw_only 的 `ServerWiring`，默认 `_NO_WIRING`；boot 主装配与两组 hub 派发测试同步。
+- `worker/ppo/ckpt_convert.paddle_state_to_torch` **8 → 6 参**：`betas` / `eps` /
+  `weight_decay` 收进 frozen `AdamHyper`（默认 `_DEFAULT_HYPER`）；`checkpoint_paddle`
+  唯一生产调用点改按名装配。
+- `worker/train/option_probe.build_option_report` **8 → 7 参**：`ids` / `slots` 收进 frozen
+  `OptionReportLayout`（默认 `_DEFAULT_LAYOUT`）；报告仍输出 list，`option3` / `option6`
+  两种布局与主调用点、映射测试同步。
+
+两张基线表恢复为空，形状门禁 **>200 / >7 / >150 = 0 / 0 / 0**。先在未改代码上清空基线
+复现 5 红，再逐项转绿；聚焦用例（paddle update、hub push/offline push、ckpt convert、
+option report）全绿。完整 Python 门禁 **7217 passed / 5 skipped**（16 workers），
+`bun run check`（2959 pass / 19 skip）与 `bun run build` 均通过。下一刀回到 P0-8 的剩余
+私有 import。
 ## §479 Windows 目录改名撞瞬时句柄：`_probe_candidate` 的 rename 重试（2026-12-02）
 
 **现场**：全量 xdist 第 5 轮复现 `tests/remote/test_offline_local_first.py::test_ensure_code_skips_a_mixed_blood_candidate_and_uses_the_next_one`：

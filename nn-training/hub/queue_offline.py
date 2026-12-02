@@ -1,4 +1,4 @@
-"""hub/queue_offline.py — 自主任务清单 + 领取租约（`_HubQueue` 的第八个域混入）。
+"""hub/queue_offline.py — 自主任务清单 + 领取租约（`HubQueue` 的第八个域混入）。
 
 ## 这个域治什么
 
@@ -46,14 +46,14 @@ from common.protocol import (
     ProtocolError,
 )
 from hub.queue_peer import QueuePeer
-from hub.store import _JobStore
+from hub.store import JobStore
 from hub.store_offline import CURRICULA_DIR
 from hub.task_pack import (
     TASK_STATE_COMPLETED,
     TASK_STATE_NOT_OFFLINE,
     TASK_STATE_RANK,
-    _file_sha256,
     course_finished,
+    file_sha256,
     hold_expires_in,
     hold_progress_at,
     hold_progress_stale_sec,
@@ -322,7 +322,7 @@ class QueueOfflineMixin(QueuePeer):
     # ---- 由组合类 `__init__` / 兄弟簇提供（混入只见 `self`，声明一律是裸注解）----
     _discover_root: Any
     _order: list[str]
-    _stores: dict[str, _JobStore]
+    _stores: dict[str, JobStore]
     _now: Any
     #: **离线租约**（课程 → `{token, worker_id, at, expires_at}`）：进程内、惰性过期
     #: （组合类 `__init__` 里那份声明是带值的那一半）。
@@ -420,7 +420,7 @@ class QueueOfflineMixin(QueuePeer):
                 pack = {
                     "name": pack_path.name,
                     "bytes": int(pstat.st_size),
-                    "sha256": _file_sha256(pack_path),
+                    "sha256": file_sha256(pack_path),
                     "mtime": float(pstat.st_mtime),
                 }
             except OSError:
@@ -429,7 +429,7 @@ class QueueOfflineMixin(QueuePeer):
                 meta = pack_index_meta(pack_path)
                 stale_reason = task_pack_stale_reason(
                     pack_init_sha=pack_index_part_sha(pack_path, INIT_WEIGHTS_NAME),
-                    active_sha=_file_sha256(pack_path.parent / _JobStore.ACTIVE_WEIGHTS_NAME),
+                    active_sha=file_sha256(pack_path.parent / JobStore.ACTIVE_WEIGHTS_NAME),
                 )
         bc_owner = bc_job = ""
         bc_held = False
@@ -1205,7 +1205,7 @@ class QueueOfflineMixin(QueuePeer):
             pack = self.task_pack_path(course)
         except ProtocolError:
             return
-        sha = _file_sha256(pack) if pack.is_file() else ""
+        sha = file_sha256(pack) if pack.is_file() else ""
         self._dispatch_update(course, completed_pack_sha=sha)
 
     def completion_blocked(self, course: str, pack_sha: str) -> bool:
@@ -1299,7 +1299,7 @@ class QueueOfflineMixin(QueuePeer):
             try:
                 pack = self.task_pack_path(course)
                 if pack.is_file():
-                    pack_sha = _file_sha256(pack)
+                    pack_sha = file_sha256(pack)
             except ProtocolError:
                 continue
             if self.completion_blocked(course, pack_sha):
@@ -1350,6 +1350,6 @@ class QueueOfflineMixin(QueuePeer):
 
 
 # ── 生成器备注（tmp/gen_queue_offline.py；生成后的人工部分已并入正文）─────
-# 这十个方法是 origin `hub/server.py::_HubQueue` 的**逐字**搬移（顺序按调度面原序：
+# 这十个方法是 origin `hub/server.py::HubQueue` 的**逐字**搬移（顺序按调度面原序：
 # 清单 → 租约读 → 租约写）。跨域调用的形参面由 `QueuePeer` 声明，本模块只声明自己
 # 拥有的那几项状态（`_leases` / `_lease_lock`）。

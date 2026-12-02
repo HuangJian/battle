@@ -1,7 +1,7 @@
 """test_hub_discover_eviction.py — 课程表**可淘汰**（2026-10-17，plan/hub-server-memory-slim L3）。
 
 **治什么**：`discover` 此前只增不减（`if ent.name in self._stores: continue`）⇒ 一门课的目录
-被删 / tmp 被清之后，它的 `_JobStore` 与那份 `_ledger_cache`（整份账本解析出来的 Python 对象）
+被删 / tmp 被清之后，它的 `JobStore` 与那份 `_ledger_cache`（整份账本解析出来的 Python 对象）
 **永久驻留**。hub 那次 6.2GB 里就有这一类：tmp 被清掉了，内存里的账本一份没少。
 
 本文件钉四条：
@@ -24,17 +24,17 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import COURSE_ENABLE_MARKER, PAYLOAD_NAME
-from hub.queue import _HubQueue
+from hub.queue import HubQueue
 from hub.store_leases import LeaseSpec
 
 
-def _hub(root: Path, courses: list[str]) -> _HubQueue:
+def _hub(root: Path, courses: list[str]) -> HubQueue:
     for c in courses:
         d = root / c
         (d / "remote-jobs").mkdir(parents=True, exist_ok=True)
         (d / COURSE_ENABLE_MARKER).write_text("", encoding="utf-8")
         (d / "training_log.jsonl").write_text("", encoding="utf-8")
-    return _HubQueue({}, order=[], discover_root=str(root))
+    return HubQueue({}, order=[], discover_root=str(root))
 
 
 def test_a_course_whose_dir_is_gone_is_dropped(tmp_path: Path) -> None:
