@@ -12252,7 +12252,8 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   会漏 code/blob；② 不校验 200/206 直接并 `partial`——服务端忽略 Range 时会把「从 0 起的新前缀」
   拼到旧前缀后，产出静默损坏的整份；③ 把超时挪进重抽路径（既有边界：重抽=幂等 GET 换连接，
   超时=退避）。
-- **边界**：code/ts_code/blob 端点仍未实现 Range（`_serve_path` 回 200 ⇒ 客户端按整份重来，
-  日志明说）；本次真正受益的是 payload 端点。内存上界 = 一份 payload（与已有重抽续传同）。
+- **边界**：同日把 `hub/http_face.py::_serve_path` 也接上 `parse_range` ⇒ code/ts_code/blob
+  与 payload 同规（206 + `Content-Range`，不可满足回落 200）；至此 worker 的大文件 GET
+  都能续传。内存上界 = 一份 payload（与已有重抽续传同）。
 - **回归**：`tests/remote/test_wire_retry_plan.py`（206 续传 / 200 作废重起 / 无 partial 不续）、
   `tests/remote/test_body_transfer_guard.py`（截断重试带 `range_start=已收` 且 206 拼回整份）。
