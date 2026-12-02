@@ -33,7 +33,7 @@ import trainer.loop_plan as loop_plan
 import trainer.loop_serve as loop_serve
 import worker.train_ledger as train_ledger
 from common.protocol import COURSE_ENABLE_MARKER
-from trainer.loop_serve import CourseRuntime, ServeSpec, serve
+from trainer.loop_serve import CourseRuntime, ServeReport, ServeSpec, serve
 from worker.loop_round import STEP_METHOD
 from worker.loop_tasks import ROUND_TASKS
 
@@ -204,6 +204,36 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 # --------------------------------------------------------------- 接线
+
+
+def test_publish_heartbeat_shape_is_the_console_contract() -> None:
+    """心跳快照是控制台唯一吃的形状（`dashboard/src/core/trainer-heartbeat.ts::RawHeartbeat`）：
+    顶层 `steps`/`waiting`/`courses`，每课 `state`/`rounds_done`/`next_it`；`waiting` 数 `WAIT*` 开头的课。
+    加字段要同时改控制台读面——这里逐键钉死，防“单边演进而控制台静默读空”。"""
+
+    class _HB:
+        def __init__(self) -> None:
+            self.kw: dict[str, Any] = {}
+
+        def publish(self, **kw: Any) -> None:
+            self.kw = kw
+
+    sup = SimpleNamespace(
+        courses={
+            "c1": SimpleNamespace(state="WAIT_EXTERNAL", rounds_done=3, next_it=4),
+            "c2": SimpleNamespace(state="RUNNING", rounds_done=0, next_it=1),
+        }
+    )
+    hb = _HB()
+    loop_serve.publish_heartbeat(hb, ServeReport(steps=12), sup)
+    assert set(hb.kw) == {"steps", "waiting", "courses"}
+    assert hb.kw["steps"] == 12 and hb.kw["waiting"] == 1
+    assert hb.kw["courses"] == {
+        "c1": {"state": "WAIT_EXTERNAL", "rounds_done": 3, "next_it": 4},
+        "c2": {"state": "RUNNING", "rounds_done": 0, "next_it": 1},
+    }
+    for entry in hb.kw["courses"].values():
+        assert set(entry) == {"state", "rounds_done", "next_it"}
 
 
 def test_two_courses_alternate_and_both_finish(env: SimpleNamespace) -> None:

@@ -19,6 +19,7 @@ import {
   readHeartbeat,
   resolveTrainerHeartbeat,
 } from '../src/core/trainer-heartbeat'
+import { REPO_ROOT, trainerHeartbeatPath } from '../src/core/paths'
 
 const NOW = 1_800_000_000_000 // ms
 const nowSec = Math.floor(NOW / 1000)
@@ -99,6 +100,18 @@ describe('心跳读面（core/trainer-heartbeat）', () => {
 
     expect(resolveTrainerHeartbeat({ path: withFile(hb({ pid: 1 })), now: NOW, entry })).toBeNull()
     expect(resolveTrainerHeartbeat({ path: withFile(null), now: NOW, entry })).toBeNull()
+  })
+
+  it('默认路径与写侧缺省逐字相同（REPO_ROOT/tmp/trainer-heartbeat.json）', () => {
+    // 跨进程契约：写侧 `worker/trainer_heartbeat.py::heartbeat_path()` 缺省同一条路径，
+    // 那条半由 tests/worker/test_trainer_heartbeat.py 钉住；两边都改才会同时红。
+    const prev = process.env.BCITY_TRAINER_HEARTBEAT
+    delete process.env.BCITY_TRAINER_HEARTBEAT
+    try {
+      expect(trainerHeartbeatPath()).toBe(join(REPO_ROOT, 'tmp', 'trainer-heartbeat.json'))
+    } finally {
+      if (prev !== undefined) process.env.BCITY_TRAINER_HEARTBEAT = prev
+    }
   })
 })
 

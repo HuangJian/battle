@@ -38,6 +38,39 @@
 >
 
 
+## §501 训练控制台 ↔ nn-training 启动/健康契约审计（2026-12-01）
+
+审计了控制台启动 serve 的整条链与健康判据，逐面结论：
+
+| 面 | 写侧 | 读侧 | 既有守卫 | 结论 |
+|---|---|---|---|---|
+| serve 启动 argv | `run_rl_cluster.py` argparse | `stack/specs.ts::trainerServeSpec` | dashboard 侧形状测试 + python serve 测试 | 完整；无未知旗标 |
+| 心跳文件 | `worker/trainer_heartbeat.py` | `core/trainer-heartbeat.ts` | 两侧各自单测 | **三处未钉**（见下） |
+| hub 健康 | `hub/http_face.py` `GET /ping` | `specs.ts` `httpOk` | hub 测试 | 端口存在 |
+| self-node | `tools/agent/sampler-agent.ts` `/v1/ping` | `specs.ts` | sampler 测试 | 端口存在 |
+| cloudflared | 外部 metrics `/ready` | `specs.ts` | dashboard 测试 | 端口存在 |
+
+发现并补齐的三处（都是「注释里写了、代码里没钉」）：
+
+1. **快照形状只有一个私有写手**：`trainer/loop_serve.py::_publish_heartbeat` → 公开端口
+   **`publish_heartbeat`**（控制台 `RawHeartbeat` 的唯一数据源），新增逐键守卫
+   `test_publish_heartbeat_shape_is_the_console_contract`：顶层 `steps`/`waiting`/`courses`，
+   每课 `state`/`rounds_done`/`next_it`，`waiting` 数 `WAIT*` 课。
+2. **默认心跳路径两侧各写一份**：python 缺省与 dashboard `LOG_DIR` 都是
+   `REPO_ROOT/tmp/trainer-heartbeat.json`，但无测试钉住。新增
+   `tests/worker/test_trainer_heartbeat.py::test_default_path_is_the_console_reader_default`
+   与 `dashboard/tests/trainer-heartbeat.test.ts` 的同名断言——任何一边改路径会先红。
+3. **写周期 vs 判死窗口只活在注释**：新增
+   `test_write_interval_keeps_a_wide_margin_below_the_console_stale_window`
+   （300s 窗口内至少 10 拍 ⇒ `HEARTBEAT_SEC ≤ 30s`）。
+
+未发现缺失的运行时端口：控制台启动 serve 不带 `NN_TRAINER_HEARTBEAT`，两侧缺省一致；hub /
+self-node / cloudflared 的健康端点均在。唯一保留风险：TS `specs.ts` 的 argv 与 python
+argparse 仍靠人工同步（无跨语言测试），运行时由启动失败哨兵暴露——已记录，不本次修。
+
+读数：G21/G5 全部不变（本轮是审计 + 守卫，不消债）；Python 门禁 **7426 passed / 5 skipped**
+（+3 新用例），dashboard typecheck + 全量测试见签入记录。
+
 ## §500 P0-8 第七十六刀：`remote.wire._BULK` → `BULK`（2026-12-01）
 
 `_BULK` 是 `wire.py` 顶层构造的 `BulkScheduler()` 进程单例（`worker.py` 显式转发，两份入口
