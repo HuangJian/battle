@@ -24,6 +24,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -41,6 +42,7 @@ class _Fake(steps.RoundSteps):
             out=str(tmp_path / "weights.json"),
             option_weights=str(tmp_path / "opt.json"),
             level="classic35",
+            mode="option-low",
         )
         (tmp_path / "weights.json").write_bytes(b"{}")
         (tmp_path / "opt.json").write_bytes(b"{}")
@@ -56,6 +58,9 @@ class _Fake(steps.RoundSteps):
 
     def _gate_weight_bytes(self, _weights: Path, _option: str, _it: int):
         return (b"{}", "a" * 64, b"{}", "b" * 64)
+
+    def _evalboard_idle(self, *_a, **_k) -> None:
+        return None
 
 
 def _ctx(it: int = 3):
@@ -162,3 +167,18 @@ def test_second_submit_is_skipped_while_previous_running(tmp_path: Path) -> None
     assert calls == [3], "上一轮门禁在跑时本轮不许重复提交"
     release.set()
     _wait_idle(fake)
+
+
+def test_harvest_runs_on_non_eval_round(tmp_path: Path) -> None:
+    """收割不许绑在评估点上（2026-12-02：gate 跑完要等 1–2 轮才落账，白滞 20 分钟）。"""
+    fake = _Fake(tmp_path)
+    fake.ol_gate_cluster = lambda _spec: _outcome(3)
+    fake._option_low_eval_join(_ctx(3))
+    _wait_idle(fake)
+    # it4 不是评估点：旧实现整段跳过，读数留在后台 job 里等 it6。
+    fake.step_eval_join(cast(Any, SimpleNamespace(it=4, eval_on_round=False, dist_cfg={})))
+    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    assert log_path.is_file(), "非评估点也必须收割已完成的 gate"
+    rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
+    assert rows[-1]["event"] == "eval_summary" and rows[-1]["iter"] == 3
+    assert not fake.ol_gate_busy(), "收割后必须释放 job（否则下一评估点永远 busy）"

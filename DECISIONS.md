@@ -12316,3 +12316,25 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **边界**：pass/collapse 判定最多延后一轮；门禁 job 是 daemon 线程，trainer 退出不等它。
 - **回归**：`tests/trainer/test_option_low_eval_async.py`（提交不阻塞 / 无槽不 fallback /
   收割落账恰好一行 / 上一轮在跑不重复提交）+ `test_option_low_gate.py` 两条 defer 判据。
+
+## §2026-12-02-option-low-gate-fill（G3 集群腿缺行只补缺，503 退避不计 attempts）
+
+- **触发**：lr3e5 / wall10 的 eval 落后 1–2 轮。集群缺行（122/140、118/140、132/140）⇒
+  `run_cluster` 返回 None ⇒ 本机**重跑 140 行**（587.5s / 621.1s），一个评估点 17 分钟；
+  wall10 it6 集群 12:07:48 跑完、12:27:56 才落账，白滞 20 分钟；账本 `nodes` 恒 `{}`，
+  看起来像「没派集群」（实际 7/7 节点都派了）。
+- **决定**：① `ClusterGateSpec.fill_missing`：缺行只补缺失 `(stage, seed)`
+  （`run_local_rows` → `eval-option-low-gate.ts --only`），集群行不重跑，来源记 `local`；
+  ② `DistError.transient`（503 busy / 5xx）**不消耗** 3 次上限，按节点指数退避
+  （0.5→8s），只受 `budget_sec` 兜底；③ `step_eval_join` 每轮无条件
+  `_ol_gate_harvest()`（修正上条的「每轮开头收割」——旧实现实际只在 `ctx.eval_on_round` 时进）；
+  ④ `GateOutcome.nodes` 记逐局来源，`summary_row` 不再硬编码 `{}`。
+- **被否决**：① 缺行就整批重跑（简单，但把 8–22 行的缺口放大成 140 行，5–10 分钟/次）；
+  ② 调大 attempts 到 10 次但仍是秒级（rollout 占节点 10 分钟量级，打几次都是同样的 503，
+  只是把「早失败」换成「晚失败」）；③ `nodes` 用 `sec==0` 反推来源（本机腿才恒 0，
+  集群腿也可能 0.x 秒失败，反推不可靠）。
+- **边界**：补缺仍走本机单进程（8–22 行 ≈ 35–90s）；集群与补缺行都按 `(stage, seed)`
+  配对，统计口径不变。`--only` 批次不判门（TS 侧 `exit 0`），避免补缺 summary 被误读成判决。
+- **回归**：`test_option_low_gate.py`（补缺只补缺 / 补不齐仍 None / 503 六次仍成功 /
+  summary 带 nodes）+ `test_option_low_eval_async.py::test_harvest_runs_on_non_eval_round`
+  + `tests/sim/eval-option-low-gate.test.ts::--only 补缺参数`。

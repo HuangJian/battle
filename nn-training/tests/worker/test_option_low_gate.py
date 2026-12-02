@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -318,3 +319,61 @@ def test_run_cluster_no_free_slot_defers_when_asked(tmp_path) -> None:
     hooks = _hooks(spec, lambda *_a, **_k: {}, slots=0)
     with pytest.raises(g.GateDeferredError):
         g.run_cluster(spec, hooks)
+
+
+def test_run_cluster_fills_only_missing_rows(tmp_path) -> None:
+    """集群缺行 ⇒ 本机**只补缺**（2026-12-02：全量重跑 140 行让评估点 17 分钟）。"""
+    base = _cluster_spec(tmp_path, games=2)
+    asked: list[tuple[int, int]] = []
+
+    def fake_fetch(_node, sp, *, stage, seed, stage_json):
+        if seed % 2:
+            raise ValueError("bad row")
+        return _row(sp, stage, seed, low=True, ex=False)
+
+    def fill(missing):
+        asked.extend(missing)
+        return [_row(base, stage, seed, low=False, ex=True) for stage, seed in missing]
+
+    spec = replace(base, fill_missing=fill)
+    out = g.run_cluster(spec, _hooks(spec, fake_fetch))
+    assert out is not None and out.games == 2
+    assert asked == [(2000, 101)], "只许补缺，不许要全量面板"
+    assert out.nodes == {"local": 1, "n1": 1}
+    summary = json.loads((spec.out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["nodes"] == {"local": 1, "n1": 1}, "summary.json 的 nodes 必须与账本同源"
+
+
+def test_run_cluster_fill_incomplete_still_returns_none(tmp_path) -> None:
+    """补缺也补不齐 ⇒ 仍不判决（下一评估点重试），不许拿缺行面板算 LCB。"""
+    base = _cluster_spec(tmp_path, games=2)
+
+    def fake_fetch(*_a, **_k):
+        raise ValueError("bad row")
+
+    spec = replace(base, fill_missing=lambda _missing: [])
+    assert g.run_cluster(spec, _hooks(spec, fake_fetch)) is None
+
+
+def test_run_cluster_busy_does_not_burn_attempts(tmp_path) -> None:
+    """503 busy 是背压不是失败：退避重排、不计 3 次上限（旧实现 3 次就永久丢行）。"""
+    spec = replace(_cluster_spec(tmp_path, games=2), busy_backoff_sec=0.0)
+    hits: dict[tuple[int, int], int] = {}
+
+    def fake_fetch(_node, sp, *, stage, seed, stage_json):
+        k = (stage, seed)
+        hits[k] = hits.get(k, 0) + 1
+        if hits[k] <= 5:
+            raise g.distribution.DistError(503, "busy", transient=True)
+        return _row(sp, stage, seed, low=True, ex=False)
+
+    out = g.run_cluster(spec, _hooks(spec, fake_fetch))
+    assert out is not None and out.games == 2, "busy 超过 3 次仍应继续重试到成功"
+    assert all(v == 6 for v in hits.values())
+
+
+def test_summary_row_carries_real_node_sources(tmp_path) -> None:
+    """账本的 nodes 必须是真实来源（节点 id / local），不是空对象。"""
+    out = replace(_out(), nodes={"n1": 100, "local": 40})
+    row = g.summary_row(out, course_fp="fp", entropy=0.2)
+    assert row["nodes"] == {"n1": 100, "local": 40}

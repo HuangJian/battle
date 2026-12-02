@@ -31,7 +31,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from common import distribution, runtime
@@ -59,6 +59,17 @@ COLLAPSE_STREAK = 2
 SEED0 = 2000000001
 STAGES = "2000-2034"
 ALPHA = 0.5
+#: 503 busy（`DistError.transient`）的背压退避：base × 2^(n-1)，上限 cap 秒。
+#: 旧实现把 503 当普通失败，3 次就丢行（2026-12-02 实测：lr3e5 820 次 busy、缺 18/22 行，
+#: 整批作废后本机重跑 140 行，一个评估点 17 分钟）。rollout 一轮占节点 10 分钟量级，
+#: 3 次秒级重试注定打不进去 ⇒ busy 不计 attempts，只受 `budget_sec` 约束。
+BUSY_BACKOFF_BASE_SEC = 0.5
+BUSY_BACKOFF_CAP_SEC = 8.0
+
+
+def _busy_backoff_sec(base: float, busy: int) -> float:
+    """503 背压退避：`base × 2^(busy-1)`，上限 `BUSY_BACKOFF_CAP_SEC`。"""
+    return min(base * (2.0 ** min(busy - 1, 5)), BUSY_BACKOFF_CAP_SEC)
 
 
 @dataclass(frozen=True)
@@ -116,6 +127,12 @@ class ClusterGateSpec:
     #: 无 free 槽时：True = 抛 `GateDeferred`（异步门禁、等下一轮），False = 返回 None（旧语义：
     #: 调用方 fallback 本机）。默认 False 保旧行为，仅异步路径打开。
     defer_when_no_slots: bool = False
+    #: 集群缺行时的**补缺**（不是全量重跑）：入参 = 缺失的 (stage, seed)，出参 = 同 schema 的
+    #: gate 行（`stageId` / `seed` / `exec` / `low`）。生产 = 本机 `run_local_rows`（`--only`）；
+    #: None 或补不齐 ⇒ `run_cluster` 仍返回 None（不判决），旧语义保留给单测与旧调用方。
+    fill_missing: Callable[[tuple[tuple[int, int], ...]], Sequence[dict]] | None = None
+    #: 503 背压退避的基数（秒）；测试置 0 免等待。上限恒为 `BUSY_BACKOFF_CAP_SEC`。
+    busy_backoff_sec: float = BUSY_BACKOFF_BASE_SEC
 
 
 @dataclass(frozen=True)
@@ -145,6 +162,9 @@ class GateOutcome:
     wver: str
     #: 低臂逐局行（写 eval_log 用；让 dashboard 的「干净评估」按同一 schema 聚合）。
     game_rows: tuple[dict, ...] = ()
+    #: 逐局来源（节点 id 或 `local`）→ 局数。写进 `eval_summary.nodes`，让账本能回答
+    #: 「这轮到底派没派出去」，不必靠 `sec`/目录名反推（旧实现硬编码 `{}`）。
+    nodes: dict[str, int] = field(default_factory=dict)
 
 
 def paired_lcb_pp(diffs: Sequence[float]) -> dict[str, float]:
@@ -238,18 +258,26 @@ def _game_rows(rows_path: Path, it: int, wver: str, course_fp: str) -> tuple[dic
     return tuple(out)
 
 
-def run(spec: GateRunSpec) -> GateOutcome | None:
-    """跑一次 `eval-option-low-gate.ts --pass-mode g3`；失败返回 None（不判决）。"""
-    per_stage = FULL_PER_STAGE if spec.kind == "full" else SENTINEL_PER_STAGE
+def _gate_cmd(
+    *,
+    bun: str,
+    weights: Path | str,
+    option_weights: str,
+    level_path: Path | str,
+    out_dir: Path | str,
+    per_stage: int,
+    only: Sequence[str] = (),
+) -> list[str]:
+    """本机 gate 子进程命令（全量与补缺同一条，唯一差异 = `--only`）。"""
     cmd = [
-        spec.bun,
+        bun,
         "tools/sim/eval-option-low-gate.ts",
         "--low-weights",
-        str(spec.weights),
+        str(weights),
         "--option-weights",
-        spec.option_weights,
+        option_weights,
         "--level",
-        str(spec.level_path),
+        str(level_path),
         "--stages",
         STAGES,
         "--games-per-stage",
@@ -261,8 +289,82 @@ def run(spec: GateRunSpec) -> GateOutcome | None:
         "--pass-mode",
         "g3",
         "--out",
-        str(spec.out_dir),
+        str(out_dir),
     ]
+    if only:
+        cmd += ["--only", ",".join(only)]
+    return cmd
+
+
+def run_local_rows(
+    spec: GateRunSpec,
+    tasks: Sequence[tuple[int, int]],
+) -> tuple[dict, ...]:
+    """本机补缺：只跑 `spec` 面板里指定的 (stage, seed)（`--only`），返回同 schema 的 gate 行。
+
+    由 `ClusterGateSpec.fill_missing` 调用。旧语义「缺一行 ⇒ 本机重跑 140 行」在
+    2026-12-02 实测把 17 分钟的评估点拖成常态（缺 18 行 → 本机 587s）。失败/不全
+    一律返回空，由调用方按「不判决」处理（下一评估点重试）。
+    """
+    if not tasks:
+        return ()
+    per_stage = FULL_PER_STAGE if spec.kind == "full" else SENTINEL_PER_STAGE
+    only = tuple(f"{int(stage)}:{int(seed)}" for stage, seed in tasks)
+    cmd = _gate_cmd(
+        bun=spec.bun,
+        weights=spec.weights,
+        option_weights=spec.option_weights,
+        level_path=spec.level_path,
+        out_dir=spec.out_dir,
+        per_stage=per_stage,
+        only=only,
+    )
+    log = spec.log
+    log(f"[gate-ol] local fill: {len(only)} 行 → {spec.out_dir.name}")
+    try:
+        p = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=spec.timeout_sec,
+            **POPEN_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"[gate-ol] local fill 运行失败：{e!r} —— 不判决")
+        return ()
+    rows_path = spec.out_dir / "rows.jsonl"
+    if not rows_path.is_file():
+        log(f"[gate-ol] local fill 无 rows.jsonl（exit={p.returncode}）—— 不判决")
+        return ()
+    wanted = {(int(stage), int(seed)) for stage, seed in tasks}
+    out: list[dict] = []
+    try:
+        for line in rows_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            r = json.loads(line)
+            if (int(r.get("stageId", -1)), int(r.get("seed", -1))) in wanted:
+                out.append(r)
+    except (TypeError, ValueError, json.JSONDecodeError) as e:
+        log(f"[gate-ol] local fill rows 不可读：{e!r} —— 不判决")
+        return ()
+    log(f"[gate-ol] local fill 落 {len(out)}/{len(only)} 行")
+    return tuple(out)
+
+
+def run(spec: GateRunSpec) -> GateOutcome | None:
+    """跑一次全量 `eval-option-low-gate.ts --pass-mode g3`；失败返回 None（不判决）。"""
+    per_stage = FULL_PER_STAGE if spec.kind == "full" else SENTINEL_PER_STAGE
+    cmd = _gate_cmd(
+        bun=spec.bun,
+        weights=spec.weights,
+        option_weights=spec.option_weights,
+        level_path=spec.level_path,
+        out_dir=spec.out_dir,
+        per_stage=per_stage,
+    )
     spec.log(
         f"[run_rl] option-low G3 {spec.kind} it{spec.it}: "
         f"{per_stage}/stage × 35 = {per_stage * 35} 局（固定面板 seed0={SEED0}）..."
@@ -311,6 +413,7 @@ def run(spec: GateRunSpec) -> GateOutcome | None:
             sec=0.0,
             wver=wver,
             game_rows=_game_rows(spec.out_dir / "rows.jsonl", spec.it, wver, spec.course_fp),
+            nodes={"local": int(s.get("games", 0) or 0)},
         )
     except (TypeError, ValueError, OSError, json.JSONDecodeError) as e:
         spec.log(f"[run_rl] option-low G3 it{spec.it}: summary 不可读/字段非法 {e!r}")
@@ -364,9 +467,7 @@ def _capable_nodes(
         if spec.local_bun:
             got = str(ping.get("bunVersion", "?"))
             if version_mm(got) != version_mm(spec.local_bun):
-                spec.log(
-                    f"[gate-ol] node {nid}: bun {got} != local {spec.local_bun} — 跳过"
-                )
+                spec.log(f"[gate-ol] node {nid}: bun {got} != local {spec.local_bun} — 跳过")
                 continue
         out.append((nd, ping))
     return out
@@ -467,14 +568,30 @@ def _write_audit(out_dir: Path, rows: list[dict], summary: dict) -> None:
     )
 
 
+def _repost_weights_once(
+    node: dict,
+    spec: ClusterGateSpec,
+    post_layers: Callable[[list[dict], ClusterGateSpec], list[dict]],
+    reposted: set[str],
+    lock: threading.Lock,
+) -> None:
+    """409 只重发**该节点**一次：每行都全池重发 = 一次节点重启打出几百次权重 POST。"""
+    nid = node_id(node)
+    with lock:
+        if nid in reposted:
+            return
+        reposted.add(nid)
+    post_layers([node], spec)
+
+
 def _fetch_rows(
     spec: ClusterGateSpec,
     pool: list[tuple[dict, int]],
     tasks: list[tuple[int, int, str]],
     fetch_row: Callable[..., dict],
     post_layers: Callable[[list[dict], ClusterGateSpec], list[dict]],
-) -> tuple[list[dict | None], float]:
-    """按**每节点槽位**派发（共享队列 + 每节点 free 个消费者），每行最多 3 次。
+) -> tuple[list[dict | None], float, dict[int, str]]:
+    """按**每节点槽位**派发（共享队列 + 每节点 free 个消费者），每行最多 3 次**非瞬时**失败。
 
     为什么不是「总线程池 + 轮转选节点」（2026-12-01 评审）：总槽数 = Σfree 只限总量，
     free=1 的节点仍可能一次拿到 slots/节点数 条任务，把 rollout 的算力抢走。
@@ -482,10 +599,17 @@ def _fetch_rows(
 
     预算/终止（同一次评审）：整批受 `spec.budget_sec` 约束（超时即收口、不判决）；
     `FATAL_TASK_HTTP`（400/401/403）是协议错，立即停派（重试只会把同一个错打满 700 次）。
+
+    瞬时失败（`DistError.transient`：503 busy / 5xx / 超时）**不**消耗 attempts，按节点
+    指数退避后回队，只受 `budget_sec` 兜底（2026-12-02：rollout 占节点是 10 分钟量级，
+    3 次秒级重试会把 18/22 行打成永久缺失 ⇒ 整批作废 + 本机全量重跑）。
+
+    返回 `(逐行结果, 墙钟, 行号→节点 id)`；node_of 供 `_aggregate_rows` 写 `nodes` 读数。
     """
     n = len(tasks)
     results: list[dict | None] = [None] * n
     attempts = [0] * n
+    node_of: dict[int, str] = {}
     pending: queue.Queue[int] = queue.Queue()
     for i in range(n):
         pending.put(i)
@@ -503,25 +627,20 @@ def _fetch_rows(
         with left_lock:
             return left[0] <= 0
 
-    def _repost_once(node: dict) -> None:
-        """409 只重发**该节点**一次：每行都全池重发 = 一次节点重启打出几百次权重 POST。"""
-        nid = node_id(node)
-        with repost_lock:
-            if nid in reposted:
-                return
-            reposted.add(nid)
-        post_layers([node], spec)
-
     total_slots = max(1, sum(free for _nd, free in pool))
     with runtime.Runtime(scope="gate-ol-cluster", workers=total_slots) as rt:
         started = rt.monotonic()
         deadline = started + spec.budget_sec
 
-        def _gate_try_row(node: dict, i: int) -> bool:
-            """跑一次；True = 已结算（成功/放弃），False = 回队换节点。"""
+        def _gate_try_row(node: dict, i: int, busy: int) -> int:
+            """跑一次；返回新的连续 busy 计数（0 = 结果已结算或非瞬时失败）。
+
+            True/False 的旧语义（是否结算）由「是否调用 `_gate_settle`」承担；调用方
+            只关心 busy streak，用来算下一次退避。
+            """
             if abort.is_set():
                 _gate_settle(i)
-                return True
+                return 0
             stage, seed, stage_json = tasks[i]
             remain = deadline - rt.monotonic()
             if remain <= 0:
@@ -534,14 +653,13 @@ def _fetch_rows(
                         f"abort（{done}/{n} settled）"
                     )
                 _gate_settle(i)
-                return True
+                return 0
             attempt_spec = replace(spec, timeout_sec=max(1.0, min(spec.timeout_sec, remain)))
             try:
                 results[i] = fetch_row(
                     node, attempt_spec, stage=stage, seed=seed, stage_json=stage_json
                 )
             except distribution.DistError as e:
-                attempts[i] += 1
                 if e.status in distribution.FATAL_TASK_HTTP:
                     if not abort.is_set():
                         abort.set()
@@ -550,9 +668,25 @@ def _fetch_rows(
                             f"fatal {e.status} {str(e.reason)[:120]} — 停止派发（协议错不重试）"
                         )
                     _gate_settle(i)
-                    return True
+                    return 0
                 if e.status == 409:
-                    _repost_once(node)
+                    _repost_weights_once(node, spec, post_layers, reposted, repost_lock)
+                # 瞬时（503 busy / 5xx / 超时）= 背压：不计 attempts，退避后回队。
+                # 判据用 DistError.transient（common/task_client 已在 503/5xx 置位），
+                # 不在调用方做状态码字符串匹配。
+                if e.transient or e.status == 503:
+                    busy += 1
+                    delay = _busy_backoff_sec(spec.busy_backoff_sec, busy)
+                    spec.log(
+                        f"[gate-ol] s{stage}/seed{seed} node={node_id(node)} busy×{busy}: "
+                        f"{e.status} {str(e.reason)[:80]} — backoff {delay:.1f}s"
+                    )
+                    if abort.wait(delay):
+                        _gate_settle(i)
+                        return 0
+                    pending.put(i)
+                    return busy
+                attempts[i] += 1
                 spec.log(
                     f"[gate-ol] s{stage}/seed{seed} node={node_id(node)} "
                     f"attempt{attempts[i]}: {e.status} {str(e.reason)[:160]}"
@@ -564,16 +698,18 @@ def _fetch_rows(
                     f"attempt{attempts[i]}: bad row {e!r}"
                 )
             else:
+                node_of[i] = node_id(node)
                 _gate_settle(i)
-                return True
+                return 0
             if attempts[i] >= 3:
                 spec.log(f"[gate-ol] s{stage}/seed{seed}: gave up after {attempts[i]} attempts")
                 _gate_settle(i)
-                return True
+                return 0
             pending.put(i)
-            return False
+            return 0
 
         def _consume(node: dict) -> None:
+            busy = 0
             while not abort.is_set() and not _settled():
                 try:
                     i = pending.get(timeout=0.2)
@@ -581,18 +717,60 @@ def _fetch_rows(
                     continue
                 if _settled() or abort.is_set():
                     return
-                _gate_try_row(node, i)
+                busy = _gate_try_row(node, i, busy)
 
         assignments = [nd for nd, free in pool for _ in range(max(1, free))]
         rt.map(_consume, assignments, workers=max(1, len(assignments)))
         elapsed = rt.monotonic() - started
-    return results, round(elapsed, 1)
+    return results, round(elapsed, 1), node_of
+
+
+def _merge_rows(
+    rows: list[dict],
+    sources: list[str],
+    filled: Sequence[dict],
+    expected: set[tuple[int, int]],
+) -> tuple[list[dict], list[str]]:
+    """集群行 + 本机补缺行 → 按 (stageId, seed) 去重、只留面板内的行。
+
+    集群行优先（先入 seen）；补缺行必须两臂齐全（`exec`/`low` 都是对象），否则丢弃
+    —— 半行会让 `_aggregate_rows` 的配对统计失真。
+    """
+    out_rows: list[dict] = []
+    out_src: list[str] = []
+    seen: set[tuple[int, int]] = set()
+    for i, r in enumerate(rows):
+        key = (int(r["stageId"]), int(r["seed"]))
+        if key in seen or key not in expected:
+            continue
+        seen.add(key)
+        out_rows.append(r)
+        out_src.append(sources[i] if i < len(sources) else "")
+    for r in filled:
+        try:
+            key = (int(r.get("stageId", -1)), int(r.get("seed", -1)))
+        except (TypeError, ValueError):
+            continue
+        if key in seen or key not in expected:
+            continue
+        if not isinstance(r.get("exec"), dict) or not isinstance(r.get("low"), dict):
+            continue
+        seen.add(key)
+        out_rows.append(r)
+        out_src.append("local")
+    return out_rows, out_src
 
 
 def _aggregate_rows(
-    spec: ClusterGateSpec, rows: list[dict], elapsed: float
+    spec: ClusterGateSpec,
+    rows: list[dict],
+    elapsed: float,
+    sources: Sequence[str] = (),
 ) -> GateOutcome:
-    """逐局原始读数 → GateOutcome + 审计文件（不信任节点自报 summary）。"""
+    """逐局原始读数 → GateOutcome + 审计文件（不信任节点自报 summary）。
+
+    `sources` 与 `rows` 等长（节点 id 或 `local`）；空则 `nodes` 记 `{}`（兼容旧调用）。
+    """
 
     def won(row: dict, arm: str) -> bool:
         return bool((row.get(arm) or {}).get("win"))
@@ -611,6 +789,11 @@ def _aggregate_rows(
     lcb_pp = round(stats["lcbPp"], 2)
     p = round(mcnemar_exact(only_exec, only_low), 6)
     wver = spec.low_wver[:16]
+    node_counts: dict[str, int] = {}
+    for src in sources:
+        if src:
+            node_counts[src] = node_counts.get(src, 0) + 1
+    nodes = dict(sorted(node_counts.items()))
     game_rows = tuple(
         eval_row_of(
             r.get("low") or {},
@@ -639,6 +822,7 @@ def _aggregate_rows(
         "elapsedSec": elapsed,
         "wver": wver,
         "option_wver": spec.option_wver,
+        "nodes": nodes,
     }
     try:
         _write_audit(spec.out_dir, rows, summary)
@@ -661,12 +845,11 @@ def _aggregate_rows(
         sec=elapsed,
         wver=wver,
         game_rows=game_rows,
+        nodes=nodes,
     )
 
 
-def run_cluster(
-    spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None
-) -> GateOutcome | None:
+def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) -> GateOutcome | None:
     """集群腿：capable 节点 + 两层权重 + 逐对两臂；任何缺行 ⇒ None（不判决）。"""
     expected = len(spec.stages) * spec.games_per_stage
     if len(spec.stage_jsons) != len(spec.stages) or expected <= 0:
@@ -714,12 +897,28 @@ def run_cluster(
         for i, stage in enumerate(spec.stages)
         for g in range(spec.games_per_stage)
     ]
-    results, elapsed = _fetch_rows(spec, sched, tasks, fetch_fn, post_fn)
+    results, elapsed, node_of = _fetch_rows(spec, sched, tasks, fetch_fn, post_fn)
     rows = [r for r in results if r is not None]
+    sources = [node_of.get(i, "") for i, r in enumerate(results) if r is not None]
+    missing = [(tasks[i][0], tasks[i][1]) for i, r in enumerate(results) if r is None]
+    if missing and spec.fill_missing is not None:
+        spec.log(
+            f"[gate-ol] cluster missing rows: {len(rows)}/{expected} "
+            f"— 本机补 {len(missing)} 行（不整批重跑）"
+        )
+        try:
+            filled = spec.fill_missing(tuple(missing))
+        except (OSError, ValueError, RuntimeError) as e:
+            filled = ()
+            spec.log(f"[gate-ol] local fill 失败：{e!r} —— 不判决")
+        expected_keys = {
+            (stage, spec.seed0 + g) for stage in spec.stages for g in range(spec.games_per_stage)
+        }
+        rows, sources = _merge_rows(rows, sources, filled, expected_keys)
     if len(rows) != expected:
         spec.log(f"[gate-ol] cluster missing rows: {len(rows)}/{expected} —— 不判决")
         return None
-    return _aggregate_rows(spec, rows, elapsed)
+    return _aggregate_rows(spec, rows, elapsed, sources)
 
 
 def decide(
@@ -777,7 +976,7 @@ def summary_row(outcome: GateOutcome, *, course_fp: str, entropy: float | None) 
         "frozenSec": 0.0,
         "missing": [],
         "rolloutWinRate": None,
-        "nodes": {},
+        "nodes": dict(outcome.nodes),
         "course_fp": course_fp,
         # ---- G3 附加面（dashboard 的干净评估表直读）----
         "gate": "G3-option-low",

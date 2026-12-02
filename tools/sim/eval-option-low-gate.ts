@@ -15,6 +15,7 @@
  *   bun tools/sim/eval-option-low-gate.ts --alpha 0   --out tmp/option-low-g1
  *   bun tools/sim/eval-option-low-gate.ts --alpha 0.5 --out tmp/option-low-g2
  *   # 小批：--games-per-stage 2 --stages 2000-2004 --workers 4
+ *   # 补缺（集群缺行）：--only 2008:2000000002,2010:2000000002
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -31,6 +32,16 @@ const DEFAULT_LOW_WEIGHTS = 'tmp/option-low-warm/weights.json'
 function arg(name: string, fallback = ''): string {
   const i = process.argv.indexOf(`--${name}`)
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback
+}
+
+/** `--only stage:seed,...` → 过滤键集合（空集 = 跑整块面板）。 */
+export function parseOnly(s: string): Set<string> {
+  return new Set(
+    s
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean),
+  )
 }
 
 function parseRange(s: string): number[] {
@@ -114,6 +125,9 @@ async function main(): Promise<void> {
   const holdNull = arg('hold-null', '0') === '1'
   const workers = parseInt(arg('workers', String(defaultWorkerCount())), 10)
   const outDir = arg('out', `tmp/option-low-gate/a${alpha}`)
+  // 补缺批次：只跑指定 `stage:seed`（集群缺行时由 worker/option_low_gate 调）。
+  // 空集 = 整块面板；非空时 summary 的 `games` < stages×gamesPerStage 是正常的。
+  const only = parseOnly(arg('only', ''))
 
   const level = parseCourseJsonc(readFileSync(levelPath, 'utf8')) as LevelJson
   const stages = courseStagesOf(level as unknown as Parameters<typeof courseStagesOf>[0])
@@ -136,12 +150,14 @@ async function main(): Promise<void> {
       process.exit(2)
     }
     for (let g = 0; g < gamesPerStage; g++) {
+      const seed = seed0 + g
+      if (only.size > 0 && !only.has(`${sid}:${seed}`)) continue
       tasks.push({
         id: id++,
         stageLocal: local,
         stage: s as unknown as StageJson,
         stageName: s.name ?? String(sid),
-        seed: seed0 + g,
+        seed,
         difficulty,
         maxTicks,
         lives,
@@ -154,10 +170,15 @@ async function main(): Promise<void> {
       })
     }
   }
+  if (tasks.length === 0) {
+    console.error(`[gate] --only 未命中任何 (stage,seed)（${[...only].join(',')}）`)
+    process.exit(2)
+  }
 
   console.log(
     `[gate] level=${levelPath} stages=${stageIds.length} games/stage=${gamesPerStage} ` +
-      `alpha=${alpha} forceV6=${forceV6} holdNull=${holdNull} workers=${workers} maxTicks=${maxTicks}`,
+      `alpha=${alpha} forceV6=${forceV6} holdNull=${holdNull} workers=${workers} maxTicks=${maxTicks}` +
+      (only.size > 0 ? ` only=${tasks.length}` : ''),
   )
   const pool = new WorkerPool<GateTask, GateRow>(
     new URL('./eval-option-low-gate-worker.ts', import.meta.url).href,
@@ -244,6 +265,7 @@ async function main(): Promise<void> {
     stages: stageIds,
     gamesPerStage,
     seed0,
+    only: only.size > 0 ? [...only].sort() : null,
     difficulty,
     maxTicks,
     games: ok.length,
@@ -292,8 +314,11 @@ async function main(): Promise<void> {
     `[gate]        low  shots=${m.low.shots} dmg=${m.low.damage} k=${m.low.kills} ` +
       `t=${m.low.ticks} slots=${JSON.stringify(m.low.slotWindows)}`,
   )
-  console.log(`[gate] ${pass ? 'PASS' : 'FAIL'} · out=${outDir}`)
-  if (!pass) process.exit(1)
+  console.log(
+    `[gate] ${pass ? 'PASS' : 'FAIL'} · out=${outDir}` +
+      (only.size > 0 ? '（--only 补缺批次，不判门）' : ''),
+  )
+  if (!pass && only.size === 0) process.exit(1)
 }
 
 if (import.meta.main) {

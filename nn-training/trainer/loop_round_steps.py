@@ -26,7 +26,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,6 +94,9 @@ from worker.option_low_gate import (
     run_cluster as option_low_run_cluster,
 )
 from worker.option_low_gate import (
+    run_local_rows as option_low_run_local_rows,
+)
+from worker.option_low_gate import (
     summary_row as option_low_summary_row,
 )
 
@@ -130,6 +133,24 @@ class _OlGateJob:
     outcome: GateOutcome | None = None
     deferred: bool = False
     error: str = ""
+
+
+def _ol_iter_id(it: int) -> str:
+    """门禁任务的 iterId：优先取控制台 RUN_ID（与派发队列同源），缺失时用 `gate.<it>`。"""
+    try:
+        from trainer.dispatch_queue import RUN_ID
+
+        return f"{RUN_ID}.{it}"
+    except (ImportError, AttributeError):
+        return f"gate.{it}"
+
+
+def _ol_local_bun(bun: str | Path) -> str:
+    """本机 bun 版本（节点能力门用）；拿不到就空串（不因此跳过集群腿）。"""
+    try:
+        return TOOLCHAIN.bun_version(str(bun))
+    except (OSError, ValueError):
+        return ""
 
 
 class RoundSteps:
@@ -783,6 +804,10 @@ class RoundSteps:
         """
         it = ctx.it
         if str(getattr(self.args, "mode", "")) == "option-low":
+            # 收割与评估点解耦（2026-12-02）：gate 可能在两个评估点之间就完成，读数不该
+            # 再等 1–2 轮（现场 wall10 it6：12:07:48 集群跑完、12:27:56 才落账，白滞 20min）。
+            # `_ol_gate_harvest` 在 job 未完成时立即返回，每轮调用的成本 ≈ 0。
+            self._ol_gate_harvest()
             if ctx.eval_on_round:
                 self._option_low_eval_join(ctx)
         else:
@@ -846,14 +871,10 @@ class RoundSteps:
     def _option_low_eval_join(self, ctx: RoundContext) -> None:
         """option-low G3 闭环：哨兵 →（连续 2 点通过）全量 700 局 → pass/collapse 停车。
 
-        **异步（2026-12-02）**：本方法只**提交**后台任务就返回，不阻塞下一轮 rollout。
-        旧实现同步跑完 300s，卡在「本轮 PPO 完成」与「下一轮 rollout 开始」之间
-        （现场：11:06:59–11:11:58 lr3e5 gate、11:12:02–11:17:16 wall10 gate，it4 到
-        11:17:17 才开轮），而 A 层 eval 的「rollout 绝对优先」机制只包住采集段，管不到这里。
-        收割在 `_ol_gate_harvest`（`step_eval_join` 每轮开头试一次），判定最多延后一轮。
-
-        评估失败/超时只记一行、不判决（下一评估点重试）；决策逻辑在
-        `trainer/option_low_gate.py`（纯函数，可单测）。
+        **异步（2026-12-02）**：只提交后台任务就返回，不阻塞下一轮 rollout；收割在
+        `_ol_gate_harvest`（`step_eval_join` **每轮**调，不绑评估点）。集群缺行由
+        `fill_missing` 只补缺（不整批重跑）；失败/超时只记一行、不判决（下一评估点重试）。
+        决策逻辑在 `trainer/option_low_gate.py`（纯函数，可单测）。
         """
         self._ol_gate_harvest()
         if self.ol_gate_busy():
@@ -888,16 +909,8 @@ class RoundSteps:
             return
         low_bytes, low_wver, opt_bytes, opt_wver = prepared
 
-        try:
-            from trainer.dispatch_queue import RUN_ID
-
-            iter_id = f"{RUN_ID}.{it}"
-        except (ImportError, AttributeError):
-            iter_id = f"gate.{it}"
-        try:
-            local_bun = TOOLCHAIN.bun_version(str(self.bun))
-        except (OSError, ValueError):
-            local_bun = ""
+        iter_id = _ol_iter_id(it)
+        local_bun = _ol_local_bun(self.bun)
 
         # 权重快照：后台线程读的必须是**本轮**的字节。`args.out` 会被下一轮落盘覆写，
         # 直接传路径会让 it3 的门禁读到 it4 的权重（同步时代不会，异步会）。
@@ -920,6 +933,25 @@ class RoundSteps:
         # 两个注入点（组合根可替换；测试直接赋公开属性，不 monkeypatch 模块名）。
         cluster_fn = self.ol_gate_cluster or option_low_run_cluster
         local_fn = self.ol_gate_local or option_low_run
+        # 兜底与补缺共用一份本机 spec；补缺只把 out_dir 换成 `-fill` 目录
+        # （独立于全量兜底的 `itN-<kind>`，两者语义不同，不能互相覆盖）。
+        local_spec = GateRunSpec(
+            it=it,
+            kind=kind,
+            bun=str(self.bun),
+            weights=snapshot,
+            option_weights=option_weights,
+            level_path=level_path,
+            out_dir=local_out,
+            log=log,
+            timeout_sec=budget_sec,
+            course_fp=course_fp,
+        )
+        fill_out = local_out.with_name(f"{local_out.name}-fill")
+
+        def _fill_missing(missing: tuple[tuple[int, int], ...]) -> tuple[dict, ...]:
+            """只跑集群缺的 (stage, seed)：全量重跑 140 行是 2026-12-02 滞后的主因。"""
+            return option_low_run_local_rows(replace(local_spec, out_dir=fill_out), missing)
 
         def _run() -> None:
             try:
@@ -951,6 +983,8 @@ class RoundSteps:
                                 budget_sec=budget_sec,
                                 # 与 rollout 并行时「全节点被占满」= 现在别跑，不是集群坏了。
                                 defer_when_no_slots=True,
+                                # 集群缺行 ⇒ 本机只补缺（不整批重跑）。
+                                fill_missing=_fill_missing,
                                 log=log,
                             )
                         )
@@ -962,20 +996,7 @@ class RoundSteps:
                         log(f"[run_rl] option-low G3 it{it}: cluster 未产出完整读数 — 本机兜底")
                     else:
                         log(f"[run_rl] option-low G3 it{it}: level 缺 35 关 stageJson — 只跑本机")
-                    got = local_fn(
-                        GateRunSpec(
-                            it=it,
-                            kind=kind,
-                            bun=str(self.bun),
-                            weights=snapshot,
-                            option_weights=option_weights,
-                            level_path=level_path,
-                            out_dir=local_out,
-                            log=log,
-                            timeout_sec=budget_sec,
-                            course_fp=course_fp,
-                        )
-                    )
+                    got = local_fn(local_spec)
                 job.outcome = got
             except (OSError, ValueError, RuntimeError) as e:
                 # 线程边界：异常不许逃出去（否则 thread 静默死、收割永远等不到）。
@@ -992,7 +1013,7 @@ class RoundSteps:
             f"[run_rl] option-low G3 it{it}: 已提交（{kind}，budget={budget_sec:.0f}s，后台）"
             " — rollout 不等门禁"
         )
-        return
+
     def ol_gate_busy(self) -> bool:
         """G3 门禁是否有后台 job 在跑（公开查询：日志与测试都读它，不读 `_ol_gate_job`）。"""
         job = getattr(self, "_ol_gate_job", None)
@@ -1035,11 +1056,7 @@ class RoundSteps:
                 append_eval_rows(eval_log, list(outcome.game_rows))
             append_eval_summaries(
                 eval_log,
-                [
-                    option_low_summary_row(
-                        outcome, course_fp=job.course_fp, entropy=job.entropy
-                    )
-                ],
+                [option_low_summary_row(outcome, course_fp=job.course_fp, entropy=job.entropy)],
             )
         except OSError as e:
             log(

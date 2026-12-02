@@ -33,6 +33,34 @@
 
 ---
 
+## §478 G3 option-low 集群腿：缺行补缺 / 503 退避 / 每轮收割 / nodes 读数（2026-12-02）
+
+**现场**：lr3e5 / wall10 两课的 eval 落后训练 1–2 轮。读数：lr3e5 it6 集群 122/140、
+it9 118/140；wall10 it9 132/140。每次缺行都整批作废，回本机**重跑 140 行**（587.5s /
+621.1s），一个评估点 17 分钟；wall10 it6 集群 12:07:48 跑完、12:27:56 才落账（白滞 20 分钟）。
+账本 `eval_summary.nodes` 恒 `{}`，看起来像「根本没派到集群」——实际 7/7 节点都派了。
+
+**四条根因与修法**（均在 `worker/option_low_gate.py` + `trainer/loop_round_steps.py`）：
+
+1. **缺 1 行 ⇒ 整批 140 行作废**：`run_cluster` 旧实现 `len(rows) != expected → None`。
+   现按 `ClusterGateSpec.fill_missing` 只补缺失的 `(stage, seed)`（本机
+   `run_local_rows` → `eval-option-low-gate.ts --only stage:seed,...`），补缺行来源记
+   `local`。集群行优先、按 `(stageId, seed)` 去重。
+2. **503 busy 当普通失败、3 次就丢行**：日志里 lr3e5 820 次 / wall10 462 次
+   `503 {"error":"busy"}`。现用 `DistError.transient`（`common/task_client` 已在 503/5xx
+   置位）判定：**不消耗 attempts**，按节点指数退避（0.5→8s，`BUSY_BACKOFF_*`），只受
+   `budget_sec` 兜底。rollout 一轮占节点 10 分钟量级，秒级 3 次重试注定打不进去。
+3. **收割绑在评估点**：`step_eval_join` 旧实现只在 `ctx.eval_on_round` 时调
+   `_option_low_eval_join`（内含 harvest）⇒ 读数最多等 2 轮。现每轮无条件
+   `_ol_gate_harvest()`（未完成立即返回，成本≈0）。
+4. **`nodes` 硬编码 `{}`**：`summary_row` 不再空，`GateOutcome.nodes` 由
+   `_fetch_rows` 的「行→节点」映射 + 补缺行 `local` 聚合；`summary.json` 与账本同源。
+
+**代价/边界**：补缺仍走本机单进程，但 8–22 行 ≈ 35–90s（原 10 分钟）；集群行不重跑，
+统计口径不变（仍按 `(stage, seed)` 配对，缺行补齐后才算 LCB）。
+
+---
+
 ## §477 PPO 自定义前向的 DataParallel 桥（option-low / intent / goal）（2026-12-02）
 
 **现场**：kaggle 双 T4（`device=cuda-dp`）上 `nvidia-smi` 一张卡 100%、另一张 0%，训练仍能跑完

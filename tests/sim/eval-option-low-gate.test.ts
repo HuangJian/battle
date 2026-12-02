@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { mcnemarExact, pairedLcbPp } from '../../tools/sim/eval-option-low-gate'
+import { mcnemarExact, pairedLcbPp, parseOnly } from '../../tools/sim/eval-option-low-gate'
 
 describe('P′-4c gate statistics: McNemar exact', () => {
   it('无不一致对 ⇒ p=1', () => {
@@ -49,5 +49,16 @@ describe('P′-4c G3 statistics: paired LCB', () => {
     const r = pairedLcbPp([1, 1, 1, -1, 0])
     expect(r.meanPp).toBeCloseTo(40, 10)
     expect(r.lcbPp).toBeLessThan(0)
+  })
+})
+
+describe('--only 补缺参数（集群缺行时只跑指定 stage:seed）', () => {
+  it('空串 ⇒ 空集（整块面板）', () => {
+    expect(parseOnly('').size).toBe(0)
+  })
+
+  it('逗号分隔、去空白、忽略空项', () => {
+    const s = parseOnly(' 2008:2000000002 , 2010:2000000002,')
+    expect([...s]).toEqual(['2008:2000000002', '2010:2000000002'])
   })
 })
