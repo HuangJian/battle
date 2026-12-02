@@ -109,8 +109,14 @@ function main(): void {
   if (!optionWeightsPath) fail('--option-weights required')
   if (!wver || !optionWver) fail('--wver and --option-wver required')
   if (!outDir) fail('--out required')
+  // α 是真实旋钮（2026-12-02 α 扫描）：只校验定义域，不再钉死 0.5。
+  // 「节点会不会把 0.5 硬编码进 argv」由 trainer 侧的能力位 `optionLowAlphaSupport`
+  // 兜底（worker/option_low_gate.py::_capable_nodes fail-closed 拒派），不在这一层拦：
+  // 这一层拦不住的事（旧 agent 根本不传 `--alpha`）照样发生，只会把新 agent 挡在门外。
   const alpha = Number(arg('alpha', '0.5'))
-  if (alpha !== 0.5) fail(`G3 cluster gate only supports --alpha 0.5 (got ${arg('alpha')})`)
+  if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
+    fail(`--alpha 必须在 [0,1]，收到 ${arg('alpha')}`)
+  }
 
   const levelPath = arg('level')
   const level = levelPath ? (parseCourseJsonc(readFileSync(levelPath, 'utf8')) as LevelJson) : null

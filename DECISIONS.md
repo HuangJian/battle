@@ -12493,3 +12493,15 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/agent/decision-events-taskkey.test.ts`（`:oa` 后缀、缺省键不变）、
   `tests/common/test_task_cancel.py::test_option_alpha_only_sent_when_explicit`（键逐字节对拍）、
   `tests/worker/test_option_low_gate.py`（能力位拒派 + `row_task_spec` 只在偏离缺省时下发）。
+- **补丁（2026-12-02 夜，实跑撞墙后加）**：α 链路贯通后第一发真实 gate 任务仍然失败，
+  但**不是**在这条决定覆盖的任何一层 —— 节点侧子进程自己有一道独立的闸：
+  `tools/sim/export-option-low-gate.ts` 里 `if (alpha !== 0.5) fail("only supports --alpha 0.5")`
+  （`e3255b95` 建集群 gate 时留的「今天只定义了 0.5」，无其它理由）。它和 `optionLowAlphaSupport`
+  方向相反：后者是「旧 agent 不认 α ⇒ 拒派」，前者是「新请求带了 α ⇒ 你也不许跑」。
+  ⇒ 改成定义域校验（`0 ≤ α ≤ 1`，与本机 `eval-option-low-gate.ts` 同口径），α 的合法域
+  由 `src/nn/option-low-executor.ts::clamp01` 与 trainer 侧能力位两道守，不在节点 argv 上钉死。
+  **教训**：给一条链路加参数时，必须沿 argv 追到**子进程的消费点**（本机 gate 与节点 exporter
+  是两个不同的脚本，本机那份早就支持 α，所以我只查到本机就以为通了）。
+  **代价**：该文件在 `tools/agent/codehash-files.txt` 里 ⇒ codeHash 变 ⇒ 需再一轮 push + 节点重启
+  （含 self，否则 `reference_code_hash` 指向旧值、全部节点判「代码不符」）。
+  同日 3 个 α=0.5 基线格（0.5 不触发该闸）已在旧代码上跑完，不受这次部署影响。
