@@ -107,7 +107,10 @@ def test_summary_settled_into_eval_log(tmp_path: Path) -> None:
     assert s["games"] == 2 and s["wins"] == 1 and s["winRate"] == 0.5
     assert s["outcomes"] == {"stage_clear": 1, "max_ticks": 1}
     assert s["dropped"] == 0 and s["close_reason"] == "settled"
-    assert s["course_fp"] == ""
+    # D5(a)：summary 必须带课程血缘（实现走 `course_fp_for_args`），空串是旧口径。
+    from worker.cmd import course_fp_for_args
+
+    assert s["course_fp"] == course_fp_for_args(args)
     assert s["panel"] == "a-fixed"
     assert s["baseline"] == 0.4
     assert s["delta"] == 0.1

@@ -420,6 +420,79 @@ def test_the_filler_unpacks_only_the_first_n_candidates(tmp_path: Path, monkeypa
     assert store.stats()["staged"] == 1
 
 
+def _fill_until(
+    store: PrefetchStore, want: set[str], *, depth: int = 1, logs: list[str] | None = None
+) -> None:
+    """跑预取填充器直到 `want` 全部入库（10s 只当挂起兜底），然后停。"""
+    stop = threading.Event()
+    log = logs.append if logs is not None else (lambda _m: None)
+    t = threading.Thread(
+        target=JR._prefetch_fill,
+        args=(
+            JR.PrefetchFillSpec(
+                base_url="http://hub", token="tok", store=store, stop=stop, depth=depth, log=log
+            ),
+        ),
+        daemon=True,
+    )
+    t.start()
+    deadline = time.time() + 10
+    try:
+        while not want <= store.held() and time.time() < deadline:
+            # sleep-ok: 轮询步长（等的是「这几份都入库了」这个状态，10s 只当挂起兜底）
+            time.sleep(0.01)
+    finally:
+        stop.set()
+        t.join(10)
+    assert want <= store.held(), f"填充器没下完 {sorted(want)}：{logs}"
+
+
+def test_filler_reads_and_fills_the_payload_cache(tmp_path: Path, monkeypatch) -> None:
+    """★ 2026-12-02（云机现场）：预取腿既不读也不写 payload 缓存 ⇒ 重启后同一份语料重传。
+
+    现场：job b0040… 因代码已变更 exit 86，监督器拉起新进程后同一 job 再领一次，
+    `[payload] job prefetch: wire payload=18.11MB/3.0s` —— 那份语料 19s 前刚下过。根因不在
+    claim 侧（`_ensure_payload` 的缓存读写是对的），而在**预取腿**：常态下字节由它取，而它命中
+    staged 快路径时 claim 侧直接返回、根本不碰缓存 ⇒ 「预取拿到的语料」永远进不了缓存，
+    重启后没有任何东西可命中。
+
+    本用例钉两半（真 store + 真 tar.xz，只把 peek/下载换成桩）：
+      ① 下完的字节必须进 `payload_cache/<sha>`（否则重启后没得命中）；
+      ② 同 sha 的下一份候选（换 jid = 重启后重领）**零 `download_payload`**，且这份零字节入库
+         **不计**进自停判据的下载分母（`prefetched` 只数真走过网的）。
+    """
+    payload = _packed_payload(tmp_path / "p1", tag="cache")
+    sha = hashlib.sha256(payload).hexdigest()
+    ja, jb = "a" * 16, "b" * 16
+    peeked = [ja]
+    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.05)
+    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
+    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([_summary(payload, peeked[0])], False))
+    calls: list[str] = []
+    state = {"boom": False}
+
+    def _dl(_base, _token, jid, **_k):
+        if state["boom"]:
+            raise AssertionError("缓存命中后预取不该再下载 payload")
+        calls.append(jid)
+        return payload
+
+    monkeypatch.setattr(JR, "download_payload", _dl)
+    store = PrefetchStore(tmp_path / "w")
+    _fill_until(store, {ja})
+    assert calls == [ja], f"第一份没走网络：{calls}"
+    cache = tmp_path / "w" / "payload_cache" / sha
+    assert cache.read_bytes() == payload, "预取下到的字节没进 payload 缓存（重启后同一份语料要重下）"
+
+    peeked[0] = jb  # 重启后重领同一份语料（同 sha，换 job id）
+    state["boom"] = True
+    _fill_until(store, {jb})
+    assert store.held() == {ja, jb}
+    assert store.stats()["prefetched"] == 1, (
+        f"零字节入库被当成一次下载（自停判据的白传分母会失真）：{store.stats()}"
+    )
+
+
 def test_prune_job_dirs_keeps_the_prefetch_dir(tmp_path: Path) -> None:
     """`prefetch/` 必须在 prune 豁免名单里——否则每轮被当旧 job 删掉，预取永远不命中。"""
     store = PrefetchStore(tmp_path)
@@ -443,7 +516,15 @@ class _FakeStore(PrefetchStore):
         #: 填充器**要求**解包的那几份（只记意图：真解包由真 store 的用例钉）
         self.unpack_seen: dict[str, bool] = {}
 
-    def store(self, jid: str, payload: bytes, summary: dict, *, unpack: bool = False) -> bool:
+    def store(
+        self,
+        jid: str,
+        payload: bytes,
+        summary: dict,
+        *,
+        unpack: bool = False,
+        fetched: bool = True,
+    ) -> bool:
         # 填充器用例不关心磁盘，只关心「谁被下载、以什么优先级、要不要解包、结果有没有被吞」
         self.unpack_seen[jid] = unpack
         self._items[jid] = {"sha": "x", "bytes": len(payload), "at": 0.0, "summary": summary}
@@ -451,9 +532,11 @@ class _FakeStore(PrefetchStore):
 
 
 def _peek_of(*jids: str) -> tuple[list[dict], bool]:
+    """候选摘要：**每份语料字节不同**（同 sha 的候选现在会走 payload 缓存命中，
+    那时 `download_payload` 不被调用 —— 本文件的填充器用例都是按「真下」计的）。"""
     out = []
     for jid in jids:
-        p = _payload(64)
+        p = _payload(64, jid[:1].encode())
         out.append(_summary(p, jid))
     return out, False
 
@@ -475,8 +558,7 @@ def test_filler_uses_p2_and_only_download_payload(tmp_path: Path, monkeypatch) -
 
     def _dl(base_url, token, jid, *, bulk_prio=BULK_P1_CRITICAL, wire_jid="", log=None, **kw):
         calls.append((jid, bulk_prio, wire_jid))
-        p = _payload(64)
-        return p
+        return _payload(64, jid[:1].encode())
 
     monkeypatch.setattr(JR, "download_payload", _dl)
     stop = threading.Event()

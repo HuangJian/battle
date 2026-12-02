@@ -104,6 +104,15 @@ export type SlimMode = 'on' | 'off'
  *  逐字同源，写盘落在 `rl.corpus_fmt_mode`，两侧同一域（无需换算）。 */
 export type SamplingFmtMode = 'auto' | 'full' | 'replay'
 
+/** 控制台「epoch 倍数」全局档的合法值（`rl.epoch_mult_mode`），`auto` = 不写键。
+ *
+ *  与 python `worker.config_file.EPOCH_MULT_CHOICES` 逐字同源：加档必须同时改两处
+ *  （dashboard 用 `<select>` 的挡位，python 用它收脏值）。注意 `1` **不等于** auto：
+ *  auto 听 notebook 的 `CFG.epoch_mult`，`1` 是「压成 1 遍」。 */
+export const EPOCH_MULT_CHOICES: readonly number[] = [
+  0.5, 0.8, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10,
+]
+
 /** rollout 执行位置（M3，`plan/remote-wire-remediation.plan.md` §5）。
  *
  *  `local` = 本机采样（历史行为，整轮口径逐字节不变）；
@@ -148,6 +157,9 @@ export interface RlConfig {
     slim?: 0 | 1
     /** 全局采样格式（缺省 = auto，即听课程自己声明）。见 `SamplingFmtMode`。 */
     corpus_fmt_mode?: SamplingFmtMode
+    /** 全局 epoch 倍数（缺省 = auto，即听 notebook 的 `CFG.epoch_mult`）。数字域，
+     *  白名单见 `EPOCH_MULT_CHOICES`；训练侧每轮发布 PPO job 时重读。 */
+    epoch_mult_mode?: number
     /** rollout 执行位置（M3；缺省 = local，即本机采样）。字符串域，见 `RolloutSrcMode`
      *  （`Retired` 值只作存量容忍读）。 */
     rollout_src?: RolloutSrcMode | RolloutSrcRetired

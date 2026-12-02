@@ -629,6 +629,7 @@ export function App({ initial }: AppProps) {
                 probesPending={stateView?.probesPending === true}
                 stateTick={stateView?.time}
                 samplingFmt={stateView?.modes?.samplingFmt}
+                epochMult={stateView?.modes?.epochMult ?? null}
               />
             </PanelErrorBoundary>
             {/* 课程矩阵（**两区通用**，取代原「并行课程总览」+「训练调度器」两张表）：

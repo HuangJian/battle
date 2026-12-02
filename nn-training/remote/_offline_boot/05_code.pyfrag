@@ -138,6 +138,25 @@ def _rmtree_confirmed(path: Path) -> None:
     raise OSError(f"[offline] 目录删不掉（被占用？）：{path}")
 
 
+def _rename_with_retry(src: Path, dst: Path) -> None:
+    """`src.rename(dst)` 撞 Windows 瞬时文件锁时短重试（AV / 索引扫刚解出的树）。
+
+    2026-12-02 全量门禁复现：`_rmtree_confirmed(code_root)` 已把**目标**删干净，但
+    `extractall` 刚写完的 `cand` 树里还有文件被扫描器持句柄 ⇒ `MoveFileEx` 直接
+    `PermissionError: [WinError 5]`。删除侧的重试（`_rmtree_confirmed`）管不到这一半：
+    Windows 对目录改名要求**整棵树**无打开句柄（POSIX 不受影响，本函数退化成一次 rename）。
+    重试仍失败就抛 —— 换候选的前提是树完整搬过去，搬不了不能装作换过。
+    """
+    for i in range(10):
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.05)
+
+
 def _probe_candidate(code_root: Path, data: bytes) -> tuple[bool, str, str]:
     """把候选解到 `code_root`（**先解到旁路 `.cand` 再换名**：半截树不冒充代码树）并过哨兵。
 
@@ -154,9 +173,8 @@ def _probe_candidate(code_root: Path, data: bytes) -> tuple[bool, str, str]:
     except (OSError, zipfile.BadZipFile) as e:
         shutil.rmtree(cand, ignore_errors=True)
         return False, "code", f"解不开（{type(e).__name__}: {e}）"
-    cand.rename(code_root)
+    _rename_with_retry(cand, code_root)
     return _run_import_sentinel(code_root)
-
 
 def _pack_code_sha(idx: dict) -> str:
     """包索引为 `code.zip` 背书的 sha：`code_sha256` → 退化 `parts["code.zip"].sha256` → `""`。"""

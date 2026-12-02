@@ -140,6 +140,54 @@ def test_apply_refuses_structure_mismatch_and_body_damage() -> None:
         od.apply_opt_delta(base, forged)
 
 
+def test_pack_drops_vacuous_extra_nodes_absent_from_base() -> None:
+    """整节点多项（base 没有、new 有且恒零）⇒ 丢弃；base 的节点原样保留。
+
+    2026-12-01 option-low it2 现场：it1 的 opt 由 Paddle 侧投影成稀疏节点（36..41 死头缺失），
+    it2 的 torch `_ppo_save` 调 `densify_opt_state` 给**所有**参数补零节点 ⇒ pack 报
+    「基准里没有 state.36.step」连败。恒零节点 = 该参数从没拿到过梯度 ⇒ 丢弃等价于零动量。
+    """
+    base = _state(1)
+    base["param_groups"][0]["params"].append(3)
+    new = _state(2)
+    new["state"]["3"] = {
+        "step": torch.tensor(0.0),
+        "exp_avg": torch.zeros(8),
+        "exp_avg_sq": torch.zeros(8),
+    }
+    new["param_groups"][0]["params"].append(3)
+    got = od.apply_opt_delta(base, _pack(base, new), expect_base_sha=BASE_SHA)
+    assert 3 not in {int(k) for k in got["state"]}, "恒零的多余节点应被丢弃"
+    for pid in ("0", "1", "2"):
+        assert pid in got["state"]
+
+
+def test_pack_refuses_dirty_extra_nodes() -> None:
+    """多项节点但动量非零 ⇒ 真结构分歧，拒发（与 `drop_vacuous_nodes` 同红线）。"""
+    base = _state(1)
+    base["param_groups"][0]["params"].append(3)
+    new = _state(2)
+    new["state"]["3"] = {
+        "step": torch.tensor(1.0),
+        "exp_avg": torch.ones(8) * 1e-3,
+        "exp_avg_sq": torch.ones(8) * 1e-4,
+    }
+    new["param_groups"][0]["params"].append(3)
+    with pytest.raises(ProtocolError, match="动量非零"):
+        _pack(base, new)
+
+
+def test_pack_refuses_partial_extra_node() -> None:
+    """多项只多半个节点 ⇒ 坏件，拒收（不放宽到「半截」）。"""
+    base = _state(1)
+    base["param_groups"][0]["params"].append(3)
+    new = _state(2)
+    new["state"]["3"] = {"step": torch.tensor(0.0)}
+    new["param_groups"][0]["params"].append(3)
+    with pytest.raises(ProtocolError, match="半截"):
+        _pack(base, new)
+
+
 def test_opt_fmt_of_is_the_single_read_point() -> None:
     """形态位读法（发布端写、两侧读的**唯一**口径）：只有恰好等于 `OPT_DELTA_FMT` 才算命中。
 

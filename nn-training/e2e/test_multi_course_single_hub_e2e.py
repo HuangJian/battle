@@ -530,7 +530,8 @@ def test_held_course_is_not_dispatched_and_resumes_on_release(tmp_path: Path) ->
         # （--push-poll-sec 0.05 ⇒ 1.5s≈30 拍），满载时会睡多/睡少（2026-09-24）。
         t0 = hub.push_state()["ticks"]
         assert _wait_until(lambda: hub.push_state()["ticks"] >= t0 + 10, timeout=30.0), (
-            "派发器 30s 内没转过 10 拍（线程死了？）——负向断言失去前提"
+            "派发器 30s 内没转过 10 拍（线程死了？）——负向断言失去前提；"
+            f"ticks={hub.push_state().get('ticks')} t0={t0}；输出：{hub.output()[-400:]}"
         )
         q = hub.queue()
         assert q["courses"][c_off]["pending_n"] == 1, "离线课的 job 不该消失"
@@ -568,9 +569,13 @@ def test_held_course_is_not_dispatched_and_resumes_on_release(tmp_path: Path) ->
             )
         )
         assert r_off["job_id"] == jid_off
-        assert sorted(worker.started) == sorted([m_live["job_id"], jid_off])
+        assert sorted(worker.started) == sorted([m_live["job_id"], jid_off]), (
+            f"worker.started={worker.started}；输出：{hub.output()[-400:]}"
+        )
         q = hub.queue()
-        assert q["courses"][c_off]["pending_n"] == 0 and q["courses"][c_off]["next_job"] is None
+        assert q["courses"][c_off]["pending_n"] == 0 and q["courses"][c_off]["next_job"] is None, (
+            f"交还后队列没清干净：{q['courses'][c_off]}"
+        )
     finally:
         hub.close()
         worker.close()

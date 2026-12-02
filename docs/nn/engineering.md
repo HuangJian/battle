@@ -36,9 +36,50 @@
 > P0-8 第五十六~六十三刀等）改号为 **§477–§486**，全文与 `docs/nn.progress.md`、
 > `python.refactor.md` 里的引用同步跟改。
 >
+> **2026-12-02 合并说明**：origin 侧新增的 §477（PPO 自定义前向的 DataParallel 桥）/ §478（G3
+> option-low 集群腿）/ §479（Windows 目录改名重试）按先例**保号**；本地同号的 25 节
+>（§477–§501：P0-8 第五十六~七十七刀、两次合并记录与心跳契约审计）整体改号为
+> **§480–§504** —— 上一段 2026-12-01 说明里的 §477–§486 现为 **§480–§489**。全文与
+> `DECISIONS.md`、`docs/nn.progress.md`、`python.refactor.md` 里的引用同步跟改。
+>
 
 
-## §501 训练控制台 ↔ nn-training 启动/健康契约审计（2026-12-01）
+## §505 2026-12-02 合并 origin/`goal-nn`（§477–§479）后的重构落地（2026-12-02）
+
+origin 的 34 个提交带进 G3 option-low 集群腿（PPO DataParallel 桥、replay 语料、两层权重
+握手）与 Windows 目录改名重试；与本地 P0-8 收敛相撞 17 个文件，按「远端功能语义 + 本地
+结构/公开名」逐文件合并，**基线不抬**：
+
+- `trainer/queue_worker`：远端的两层权重字段（`need_low` / `need_opt` / `option_wver` /
+  `option_weights_bytes`）、`_push_need` 与 `_refresh_after_409` 保留；能力握手与 manifest
+  对账移进本地 `_fetch_dist_task`（`option_low_rollout=` 入参 + `option_wver` 对账）。
+- `common/shard`：保留远端 `option_low_replay_shard_files()` 与 replay 臂，公开实现仍只有
+  `shard_files_for`（远端 `_shard_files_for` 私有包装已删）。
+- `worker/modes`：远端 `option-low` 档并入公开 `MODE_NAMES` / `MODE_BACKENDS`（远端
+  `_MODES` / `_MODE_BACKEND_NAMES` 私有别名不进）；`test_no_torch_on_import` 同步。
+- `hub/boot`：远端 `_refresh_unresulted_code` 保留，注解按本地公开名校准为 `HubQueue`。
+- `worker/models/option_low_net*`：本地 `policy_features_from` 共享 helper 保留，远端
+  DataParallel `forward` 桥保留；远端放回模型文件的 CLI 整块不进（仍在
+  `worker/scripts/option_low_cli.py`）。
+- `worker/ppo/option_low_shard` / `np_core` / `loop_remote_job`：远端 episode / pack / GAE /
+  reward-only 装载与 `_published_fmt` / `epoch_mult` / `resolve_shard_corpus_fmt` 保留，
+  import 用本地公开名（`RL_SHARD_SPEC_REWARD` / `reward_from_npy` / `wire_from_result`）。
+- 远端新代码里的旧私有名按本地口径收敛：`RetryAction`（`test_wire_retry_plan`）、
+  `Harness` / `node_row`（`test_rollout_dispatch_resilience`）；`test_ppo_option_low` 的
+  prior / softmax / 混合改从 `worker.ppo.option_low_math` 导入（`common.option_low` 保持
+  stdlib-only）。
+- 远端新 TS smoke 依赖未入库训练权重 ⇒ 按先例加 `describe.skipIf(!existsSync(...))`
+  （`tests/nn/option-low-executor.test.ts`、`tests/sim/export-option-low-rollout-replay.test.ts`；
+  加上既有 `option-low-rollout.test.ts`，本机共 10 skip）。
+- 基线只减不增：G21 `test_remote_failure_policy` 13→7、`test_serve_aborted_revival` 8→4
+  （`test_replay_publish_wiring` 11 与实测同值）；仓根锚 `worker/models/option_low_net.py`
+  清零条目（CLI 搬走后不再读 `REPO_ROOT`）。
+
+门禁：完整 Python **7529 passed / 5 skipped**（ruff + mypy 绿）；根 `bun check`
+**3002 pass / 37 skip / 0 fail**；dashboard typecheck（471 文件）+ **2257 pass**；
+`bun run build` 与 dashboard 三份 server bundle 均过。
+
+## §504 训练控制台 ↔ nn-training 启动/健康契约审计（2026-12-01）
 
 审计了控制台启动 serve 的整条链与健康判据，逐面结论：
 
@@ -71,7 +112,7 @@ argparse 仍靠人工同步（无跨语言测试），运行时由启动失败�
 读数：G21/G5 全部不变（本轮是审计 + 守卫，不消债）；Python 门禁 **7426 passed / 5 skipped**
 （+3 新用例），dashboard typecheck + 全量测试见签入记录。
 
-## §500 P0-8 第七十六刀：`remote.wire._BULK` → `BULK`（2026-12-01）
+## §503 P0-8 第七十六刀：`remote.wire._BULK` → `BULK`（2026-12-01）
 
 `_BULK` 是 `wire.py` 顶层构造的 `BulkScheduler()` 进程单例（`worker.py` 显式转发，两份入口
 同一对象）。它被测试大量以 `W._BULK.reset()` / `.stats()` / `.slot()` 访问，且已经是
@@ -88,7 +129,7 @@ argparse 仍靠人工同步（无跨语言测试），运行时由启动失败�
 不再算私有）；monkeypatch **2,076/266**、私有赋值 **226/80** 不变。聚焦 **164 passed**，
 ruff / mypy 通过，完整 Python 门禁绿（7423 passed / 5 skipped）。
 
-## §499 P0-8 第七十五刀：loop 五槽的公开写面（setter）与测试侧公开名（2026-12-01）
+## §502 P0-8 第七十五刀：loop 五槽的公开写面（setter）与测试侧公开名（2026-12-01）
 
 目标是把 `TrainingLoop` 的 `jsonl_path` / `traj_root` / `traj_dir` / `course_fp` / `leg_abort`
 五个公开读面的测试直写清零。第一版直接删 property、存储改同名——撞上三张架构守卫
@@ -113,7 +154,7 @@ loop_round 10→7、baseline_eval 11→9）；G5 私有断言 **127/45 → 126/4
 **2,076/266**、私有 import **44/35** 不变。聚焦 **82 passed**，ruff / mypy、完整 Python
 门禁绿（7423 passed / 5 skipped）。
 
-## §498 P0-8 第七十四刀：`BulkScheduler` 唤醒原语与 `GuardHost` 公开属性存储名（2026-12-01）
+## §501 P0-8 第七十四刀：`BulkScheduler` 唤醒原语与 `GuardHost` 公开属性存储名（2026-12-01）
 
 - **`BulkScheduler`**：`_released` → **`released`**、`_p1_waiting` → **`p1_waiting`**。前者是调度器的
   唤醒原语（测试用 `_CountingEvent` 替换它来观测「P1 已排上队」），后者已经是 `stats()` 的公开
@@ -131,7 +172,7 @@ loop_round 10→7、baseline_eval 11→9）；G5 私有断言 **127/45 → 126/4
 `test_guards_sweep_visibility` 里两行跟着改的宿主直写）；
 monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**115 passed**，ruff / mypy 通过。
 
-## §497 P0-8 第七十三刀：两个 proc 测试的假子进程槽位公开化（2026-12-01）
+## §500 P0-8 第七十三刀：两个 proc 测试的假子进程槽位公开化（2026-12-01）
 
 `tests/remote/test_prefetch_proc.py`（15）与 `tests/remote/test_result_upload_proc.py`（13）
 是两个纯假子进程夹具（`_FakePayloadChild` + `_Writer` / `_Reader`），不继承生产类、不被
@@ -141,7 +182,7 @@ monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**1
 读数：G21 私有赋值 **332/90 → 304/88**（两文件 15/13 → 0）；monkeypatch **2,076/266**、
 私有 import **44/35**、G5 **127/45** 不变。**31 passed**，ruff / mypy 通过。
 
-## §496 P0-8 第七十二刀：eval 尾巴/补账状态与两个夹具槽公开化（2026-12-01）
+## §499 P0-8 第七十二刀：eval 尾巴/补账状态与两个夹具槽公开化（2026-12-01）
 
 私有赋值的两个头部文件（`tests/worker/test_eval_timing.py` 20、`e2e/test_run_rl.py` 6）清理：
 
@@ -164,7 +205,7 @@ monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**1
 验证：eval 时序/拆分守卫 **44 passed**，`e2e/test_run_rl.py` 见签入记录；ruff / mypy 通过，
 完整 Python 门禁绿。
 
-## §495 P0-8 第七十一刀：剩余私有 import 的四个两处簇（2026-12-01）
+## §498 P0-8 第七十一刀：剩余私有 import 的四个两处簇（2026-12-01）
 
 私有 import 降到 50 后已经没有 3 处以上的簇，最大只有 **2 处**；这刀把四个两处簇按实现
 所有者公开（共 6 处 / 6 文件）：
@@ -186,7 +227,7 @@ monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**1
 验证：四个受影响模块 + 两个生产拆分守卫 **129 passed**，ruff / mypy 通过，完整 Python 门禁
 见签入记录。
 
-## §494 P0-8 第七十刀：链路/注册模块级函数收进 `NodePorts`（2026-12-01）
+## §497 P0-8 第七十刀：链路/注册模块级函数收进 `NodePorts`（2026-12-01）
 
 第六十八刀把整张 `NODE` 面压成一次替换后，`test_rollout_node` 里剩下的写面还有一类：**直接打
 模块全局的纯函数/注册面**——`rn.probe_cloud_env`（4）、`rn.resolve_link`（4）、
@@ -211,7 +252,7 @@ monkeypatch **2,076/266**、私有 import **44/35**、G5 **127/45** 不变。**1
 验证：本文件 + notebook 契约 + 批 E spec + 拆分接缝 **106 passed**，ruff / mypy 通过，完整
 Python 门禁见签入记录。
 
-## §493 P0-8 第六十九刀：离线产物与调度夹具迁到公开 helper（2026-12-01）
+## §496 P0-8 第六十九刀：离线产物与调度夹具迁到公开 helper（2026-12-01）
 
 G21 私有 import 的两个最大簇一次收完（共 15 处 / 8 个文件）：
 
@@ -235,7 +276,7 @@ G21 私有 import 的两个最大簇一次收完（共 15 处 / 8 个文件）�
 验证：离线/运行全族 **229 passed**、调度脚手架四文件 **75 passed**，ruff / mypy 通过，完整
 Python 门禁见签入记录。
 
-## §492 P0-8 第六十八刀：rollout 节点 run() 用例收成单次公开端口替换（2026-12-01）
+## §495 P0-8 第六十八刀：rollout 节点 run() 用例收成单次公开端口替换（2026-12-01）
 
 `tests/remote/test_rollout_node.py` 是全仓 monkeypatch 最多的单文件（107 处）。拆开看，它的
 `run()` 端到端用例与 cloudflared 阶梯用例都是同一种写法：十来条
@@ -259,7 +300,7 @@ Python 门禁见签入记录。
 
 验证：本文件 **64 passed**，ruff / mypy 通过，完整 Python 门禁（见签入记录）。
 
-## §491 P0-8 第六十七刀：体积波次测试的私有槽位改公开宿主面（2026-12-01）
+## §494 P0-8 第六十七刀：体积波次测试的私有槽位改公开宿主面（2026-12-01）
 
 两个「体积 / 补波」夹具（`e2e/test_volume_e2e.py::_Loop`、`tests/worker/test_rollout_volume.py::_StubLoop`）
 各占私有赋值榜首（28 / 26 处）。它们的形状是「私有存储 + 十六个只读 property 桥接到
@@ -287,7 +328,7 @@ monkeypatch **2,135/266** 与私有 import **65/46** 不变。
 验证：聚焦（补波 68 + e2e 10 + 拆分守卫 11）通过，ruff / mypy 通过，完整 Python 门禁
 **7423 passed / 5 skipped**。
 
-## §490 P0-8 第六十六刀：四处稳定生产接缝公开化（2026-12-01）
+## §493 P0-8 第六十六刀：四处稳定生产接缝公开化（2026-12-01）
 
 G21 剩下的私有 import 里还有四组「只有一个生产读者 + 几个测试读者」的稳定接缝，按实现
 所有者公开，行为与算法零改动：
@@ -312,7 +353,7 @@ G21 剩下的私有 import 里还有四组「只有一个生产读者 + 几个�
 验证：ruff / mypy（1181 源文件）通过，受影响聚焦 **75 passed**，完整 Python 门禁
 **7423 passed / 5 skipped**。
 
-## §489 P0-8 第六十五刀：hub 两个组合状态类公开化（2026-12-01）
+## §492 P0-8 第六十五刀：hub 两个组合状态类公开化（2026-12-01）
 
 G21 剩下的私有 import 里，`hub.server._JobStore` / `hub.server._HubQueue` 占了 **71 处 / 50 个
 测试文件**（再加 `hub.store._JobStore` 11 处、`hub.queue._HubQueue` 8 处）—— 换句话说，
@@ -342,7 +383,7 @@ G5 私有断言 **136/47 → 127/45** —— 门面身份断言 `hs._JobStore is
 在满载下抖了一次，单跑与次轮全量均绿 —— 该用例的「本地 dup 输家」判据依赖 tail-join 时序，
 与本次改名无关）；ruff / mypy（1181 源文件）通过；根 check（2980 pass / 27 skip）与 build 绿。
 
-## §488 P0-8 第六十四刀：eval 与 shard 契约面公开化（2026-12-01）
+## §491 P0-8 第六十四刀：eval 与 shard 契约面公开化（2026-12-01）
 
 G21 剩余私有 import 里的两簇「稳定判据函数 / 字段表」按实现所有者公开，不抬任何基线：
 
@@ -364,7 +405,7 @@ G21 私有 import **156 → 146 / 103 → 99 文件**（两个 once 模块各 3 
 **16/19/202** 均不变。先确认公开名在旧生产上 10 红，再逐项转绿；完整 Python 门禁
 **7423 passed / 5 skipped**（新用例改从实现所有者直取，函数体与判据未动）。
 
-## §487 合并 origin 后的 Python 重构动作落地（2026-12-01）
+## §490 合并 origin 后的 Python 重构动作落地（2026-12-01）
 
 origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过的结构门禁相撞；按既有
 重构口径就地收敛，**基线不抬**：
@@ -395,7 +436,7 @@ origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过
 
 ---
 
-## §486 P0-8 第六十三刀：初始权重解析与上一轮身份查询公开化（2026-12-01）
+## §489 P0-8 第六十三刀：初始权重解析与上一轮身份查询公开化（2026-12-01）
 
 `test_course_cache` 与权重解析用例还在从实现模块私有 import `_previous_job_id` /
 `_resolve_weights`。本刀按实现所有者公开为 `previous_job_id` / `resolve_init_weights`：
@@ -414,7 +455,7 @@ origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过
 聚焦回归 **75 passed**，G21/G19 **10 passed**，Ruff/mypy 通过；完整 Python 门禁
 **7346 passed / 5 skipped**（60s）。
 
-## §485 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
+## §488 P0-8 第六十二刀：epoch 排列缓存公开化（2026-11-30）
 
 `tests/worker/test_plan` 的缓存等价用例从两个实现模块私有 import `biz.course._ROTATE_EPOCH_TAG`
 / `_epoch_perm` 与 `worker.volume_waves._window_positions`。它们是「同一 (rotateSeed, epoch)
@@ -430,7 +471,7 @@ origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过
 （60s）。私有 import **161/104 → 158/103**（`test_plan` 3→0），monkeypatch **2,126/264**
 与私有属性赋值 **407/92** 不变。
 
-## §484 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
+## §487 P0-8 第六十一刀：push e2e 的公开入口（2026-11-30）
 
 `e2e/test_push_mode_integration` 的四处私有 import 分两类处理：
 
@@ -446,7 +487,7 @@ origin 的 22 个提交带进 option-low 族（P′-4c/5），与本地收紧过
 完整 Python 门禁绿（69s）。私有 import **165/105 → 161/104**（该 e2e 文件 4→0），
 monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §483 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
+## §486 P0-8 第六十刀：任务包文件哈希公开化（2026-11-30）
 
 `tests/hub/test_auto_handoff` 的三处新鲜度构造从 `hub.task_pack` 私有 import
 `_file_sha256`。它是任务包/权重文件的稳定读面（整文件 sha256，读不到返回 `""` = 不参与
@@ -462,7 +503,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 门禁绿（61s）。私有 import **168/105 → 165/105**（`test_auto_handoff` 4→1，余下一条是
 `_HubQueue` 构造），monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §482 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
+## §485 P0-8 第五十九刀：存活探测薄壳公开化（2026-11-30）
 
 `tests/common/test_pid_probe_windows_safe` 把 Windows 安全不变量钉在全部六个入口上，其中四份
 薄壳是从各自模块私有 import 的：`loop_util._pid_alive` / `run_rl._runrl_pid_alive` /
@@ -481,7 +522,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 互斥 404），两条单跑均绿、全量重跑 **70s 绿**。私有 import **172/106 → 168/105**，monkeypatch
 **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §481 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
+## §484 P0-8 第五十八刀：wire 重试决策面公开化（2026-11-30）
 
 `tests/remote/test_wire_retry_plan` 的整张决策表只用到 `remote.http` 的四个私有名：
 `_RetryAction` / `_RetryState` / `_Attempt` / `_plan_after`。它们是重试控制流的稳定契约
@@ -496,7 +537,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 完整 Python 门禁绿（74s）。私有 import **176/107 → 172/106**，monkeypatch **2,126/264**
 与私有属性赋值 **407/92** 不变。
 
-## §480 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
+## §483 P0-8 第五十七刀：轮换计划夹具与账本行公开化（2026-11-30）
 
 `tests/remote/test_plan_rotation_cloud` 原先从另一个测试模块 import `_args` / `_recipe` /
 `_window_ests`（后两条还是死 import），并从 `remote.plan_run` import `_row_extra`。本刀把
@@ -516,7 +557,7 @@ monkeypatch **2,126/264** 与私有属性赋值 **407/92** 不变。
 私有 import **185/109 → 176/107**（两个文件归零 / 一条降到 1），monkeypatch **2,126/264**
 与私有属性赋值 **407/92** 不变。
 
-## §479 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
+## §482 P0-8 第五十六刀：云评估任务装配器公开化（2026-11-30）
 
 `remote/plan_handoff._eval_job_builder` 公开改名为 `eval_job_builder`；`plan_run` 门面转发、
 两个 split 守卫的名字表、`test_rollout_scratch` 的 4 处私有 import 与说明文字同步，不留
@@ -529,7 +570,7 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 19 skip）与 `bun run build` 均通过。私有 import **185/109 → 181/108**；monkeypatch
 **2,126/264** 与私有属性赋值 **407/92** 不变。
 
-## §478 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
+## §481 P0-2 补刀：ppo_update 装配段抽成 _paddle_plan（2026-11-30）
 
 上一刀把 `engine_paddle.ppo_update` 从 159 压到门槛线 150，只剩 0 行余量。本刀把动作空间
 嗅探、demo 准备、ref cache 与 `StepConfig` / `StepState` 的装配抽成
@@ -542,7 +583,7 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 `test_bootstrap_variant` 曾出现一次 30s 墙钟超时，单跑复绿）；根 `bun run check`
 （2959 pass / 19 skip）与 `bun run build` 均通过。
 
-## §477 P0-2/P0-3 合并临时形状债清零（2026-11-30）
+## §480 P0-2/P0-3 合并临时形状债清零（2026-11-30）
 
 合并 `7b6dd786` 把两边各自合规的函数叠成 2 个 >150 行函数与 3 个 8 参签名，形状门禁的
 `LONG_FUNCS_BASELINE` / `WIDE_FUNCS_BASELINE` 被临时填回 5 格。本刀不抬基线、不放宽
@@ -568,6 +609,100 @@ P0-8 聚焦用例（rollout scratch + plan-run / plan-handoff split + cloud eval
 option report）全绿。完整 Python 门禁 **7217 passed / 5 skipped**（16 workers），
 `bun run check`（2959 pass / 19 skip）与 `bun run build` 均通过。下一刀回到 P0-8 的剩余
 私有 import。
+## §479 Windows 目录改名撞瞬时句柄：`_probe_candidate` 的 rename 重试（2026-12-02）
+
+**现场**：全量 xdist 第 5 轮复现 `tests/remote/test_offline_local_first.py::test_ensure_code_skips_a_mixed_blood_candidate_and_uses_the_next_one`：
+`remote/offline_boot.py::_probe_candidate` 的 `cand.rename(code_root)` 抛
+`PermissionError: [WinError 5] Access is denied`（源 `code.cand` → 目标 `code`）。
+
+**根因**：Windows 对**目录**改名要求整棵树无打开句柄。`_rmtree_confirmed`（2026-11-21 的修法）
+只保证**目标**删干净；这次是**源**树被占：`zipfile.extractall(cand)` 刚写完，AV / 索引服务
+还握着某个文件的句柄 ⇒ `MoveFileEx` 直接 WinError 5。POSIX 上目录改名不受子文件句柄影响
+（同一份代码在 Linux 上永远绿）。
+
+**修法**：`_rename_with_retry(src, dst)`（10×50ms 有界，仍失败就抛）。改源片段
+`remote/_offline_boot/05_code.pyfrag` 后 `python tools/build_offline_boot.py` 重建发行物
+（**不手改生成物**）。
+
+**回归**：`test_rename_with_retry_survives_a_transient_open_handle` —— 真实文件句柄 +
+`threading.Timer(0.12, close)`，Windows 上前 2–3 次 rename 失败后成功；POSIX 上退化成正常路径。
+
+**未定位**：`e2e/test_multi_course_single_hub_e2e.py::test_held_course_is_not_dispatched_and_resumes_on_release`
+在 2026-12-02 的 commit hook 里红过一次，单跑绿 + 5 轮全量绿 + 32 次 4 并发单测绿，**无 traceback**。
+不给判据放水（不调超时），只在三条读一次就断言的路径上补诊断：`ticks` 超时带 `hub.output()`、
+`worker.started` 与交还后的 `pending_n` 失败带完整队列行。下一次红可直接定位。
+
+---
+
+## §478 G3 option-low 集群腿：缺行补缺 / 503 退避 / 每轮收割 / nodes 读数（2026-12-02）
+
+**现场**：lr3e5 / wall10 两课的 eval 落后训练 1–2 轮。读数：lr3e5 it6 集群 122/140、
+it9 118/140；wall10 it9 132/140。每次缺行都整批作废，回本机**重跑 140 行**（587.5s /
+621.1s），一个评估点 17 分钟；wall10 it6 集群 12:07:48 跑完、12:27:56 才落账（白滞 20 分钟）。
+账本 `eval_summary.nodes` 恒 `{}`，看起来像「根本没派到集群」——实际 7/7 节点都派了。
+
+**四条根因与修法**（均在 `worker/option_low_gate.py` + `trainer/loop_round_steps.py`）：
+
+1. **缺 1 行 ⇒ 整批 140 行作废**：`run_cluster` 旧实现 `len(rows) != expected → None`。
+   现按 `ClusterGateSpec.fill_missing` 只补缺失的 `(stage, seed)`（本机
+   `run_local_rows` → `eval-option-low-gate.ts --only stage:seed,...`），补缺行来源记
+   `local`。集群行优先、按 `(stageId, seed)` 去重。
+2. **503 busy 当普通失败、3 次就丢行**：日志里 lr3e5 820 次 / wall10 462 次
+   `503 {"error":"busy"}`。现用 `DistError.transient`（`common/task_client` 已在 503/5xx
+   置位）判定：**不消耗 attempts**，按节点指数退避（0.5→8s，`BUSY_BACKOFF_*`），只受
+   `budget_sec` 兜底。rollout 一轮占节点 10 分钟量级，秒级 3 次重试注定打不进去。
+3. **收割绑在评估点**：`step_eval_join` 旧实现只在 `ctx.eval_on_round` 时调
+   `_option_low_eval_join`（内含 harvest）⇒ 读数最多等 2 轮。现每轮无条件
+   `_ol_gate_harvest()`（未完成立即返回，成本≈0）。
+4. **`nodes` 硬编码 `{}`**：`summary_row` 不再空，`GateOutcome.nodes` 由
+   `_fetch_rows` 的「行→节点」映射 + 补缺行 `local` 聚合；`summary.json` 与账本同源。
+
+**代价/边界**：补缺仍走本机单进程，但 8–22 行 ≈ 35–90s（原 10 分钟）；集群行不重跑，
+统计口径不变（仍按 `(stage, seed)` 配对，缺行补齐后才算 LCB）。
+
+---
+
+## §477 PPO 自定义前向的 DataParallel 桥（option-low / intent / goal）（2026-12-02）
+
+**现场**：kaggle 双 T4（`device=cuda-dp`）上 `nvidia-smi` 一张卡 100%、另一张 0%，训练仍能跑完
+（`ep 1/4 chunk 144/280`），所以不是崩溃，是**静默单卡**。
+
+**根因**：`unwrap_module(model).forward_option_low(...)`（本 commit 前）与
+`unwrap_module(model).forward_rl(...)`（2026-11-29 双 T4 的修法）都会**绕过 `DP.forward`**：
+`DataParallel` 只代理 `forward`，自定义方法名它不认识；剥壳能消 `AttributeError`，但
+`scatter/gather` 也随之消失 ⇒ 全部输入留在 `device_ids[0]`，其余卡只占显存不计算。
+2026-12-01 it2 的修法（剥壳）只是把崩溃换成了静默单卡——**DP 与底层模块共享参数对象**
+只对权重键名成立，对并行性不成立。
+
+**实现**：三条腿各给 `forward` 一个「传真」入口，训练前向按形态分支：
+
+| 模型 | DP 入口 | 非 DP 入口 |
+|---|---|---|
+| `OptionLowNet` | 新增 `forward(obs, scalars, extra, context)` → `forward_option_low` | `forward_option_low` |
+| `IntentNet` | `forward(..., with_value=True)` 返回四元组（新增关键字；`entities`/`entity_mask` 留位置参数） | `forward_rl` |
+| `GoalNet` | `forward(obs, scalars, inject)`（`with_value=True` 时本就返回三元组） | `forward_rl` |
+
+分支判据 = `common.is_parallel_wrapped(model)`（新 helper，与 `unwrap_module` 成对：
+一个判「要不要走 DP」，一个负责落产物/取底层）。`forward_mixture` / `_forward_intent` /
+`policy_logprobs` 是三个唯一改点。
+
+**顺带修掉的 DP 隐藏地雷**：`IntentNet.forward` / `GoalNet.forward` 的 `inject=None` 分支
+用裸 `torch.zeros(n, d)`，DP 下 `h` 在 `cuda:1` 副本上 ⇒ 设备不一致当场崩。改成
+`dtype=h.dtype, device=h.device`。
+
+**DP 的 kwargs 纪律**（写进 docstring）：`with_value` 是标量开关可以走关键字；任何**按 batch
+切**的张量（`entities`/`entity_mask`）必须是位置参数——DP 的 kwargs 不 scatter。
+
+**边界**：DP 改变梯度归约顺序 ⇒ 与单卡 run 不可逐位比（`train_core.py:644` 的既有纪律）；
+在跑的 `lr3e5` / `wall10` 权重**不可续跑**，要用 DP 请新开实验臂。生效需重启 trainer
+（`code.zip` 重打）+ 重开 kaggle cell（拉新代码）。
+
+**回归**：三处 `_CountingDP`（CPU `device_ids=[]`）用例断言 `DP.forward` 被调用一次，且
+输出与直调 `forward_rl`/`forward_option_low` 同值 —— CPU 上验不了真并行，但能钉住
+「有没有走 DP」这件事本身，这正是本次丢的东西。
+
+---
+
 ## §476 P′-5 entity tokens v1（17×16 + 单头 cross-attention；零初始化 residual）（2026-11-30）
 
 **契约**：17 槽 × 16 维（base 1 / enemy 4 / enemyBullet 6 / playerBullet 2 / powerup 4），

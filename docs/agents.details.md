@@ -86,6 +86,24 @@ teacher's only job is getting the NN started (BC distillation corpus + scaffoldi
 - First written into memory 2026-09-11/12 (user-level + project MEMORY.md); promoted to AGENTS §0.2
   and this detail 2026-09-12 after two sessions misused teacher win rate as a ceiling.
 
+### 0.3 New-network-architecture interface baseline — three interfaces, all required
+**Rule (AGENTS §0.3):** extending a new NN architecture (new model / head / corpus line) must ship
+all three interfaces in the same change; missing one means not delivered. Contract first, then
+implementation, then byte-identical parity — the three are the entry ticket, not follow-up work.
+
+- ① **Dual GPU**: a multi-GPU data-parallel path plus a single-GPU fallback. A new head that only
+  runs on one card is untestable on the 2×GPU nodes and silently pins training to half the hardware.
+- ② **Paddle + CUDA (torch) twin backends**: two backend implementations plus twin/parity tests;
+  "torch-only for now" repeats the option-line debt that excluded AI Studio TPU nodes for months
+  (P′-4a boundary, 2026-11-28).
+- ③ **replay-format corpus** (`corpus_fmt='replay'`): the exporter writes replay frames + non-obs
+  labels; the worker rebuilds `obs/scalars/extra` via `tools/sim/replay-to-shard.ts`. Measured:
+  a 20 MB compressed payload drops to 4–5 MB (87 KB/s downlink: ~4 min → ~50–60 s) — without it
+  every new line pays the full obs tensors on each round trip.
+- Parity is part of the interface: full vs replay rebuild must be byte-identical for the same
+  `(stage, seed)`, and both backends must agree within the documented twin tolerance. Passing only
+  on the torch/full single leg is "not delivered", not "phase 2".
+
 ---
 
 ## §1 What to read before writing code

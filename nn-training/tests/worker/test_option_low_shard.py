@@ -98,13 +98,112 @@ def test_shard_files_for_option_low_collector() -> None:
     assert shard_mod.shard_files_for({"a_low.npy": 1}) == files
 
 
+
+def test_shard_files_for_option_low_replay() -> None:
+    """replay 变体：去 obs/scalars/extra + replay 两成员；`option_ctx` 仍是标签。"""
+    replay_files = shard_mod.option_low_replay_shard_files()
+    for name in ("obs.npy", "scalars.npy", "extra.npy"):
+        assert name not in replay_files
+    for name in ("option_ctx.npy", "a_low.npy", "metrics.npy", "replay.json", "replay_meta.json"):
+        assert name in replay_files
+    assert (
+        shard_mod.shard_files_for({"collector": "OPTION-LOW-RL", "corpus_fmt": "replay"})
+        == replay_files
+    )
+    assert shard_mod.shard_files_for({"a_low.npy": 1, "corpus_fmt": "replay"}) == replay_files
+    # full 臂逐字节不变（缺 corpus_fmt 键 = full）。
+    assert (
+        shard_mod.shard_files_for({"collector": "OPTION-LOW-RL", "corpus_fmt": "full"})
+        == shard_mod.OPTION_LOW_SHARD_FILES
+    )
+
+
+def test_validate_result_accepts_option_low_replay_file_set() -> None:
+    manifest = {
+        "collector": "OPTION-LOW-RL",
+        "corpus_fmt": "replay",
+        "wver": "w1",
+        "stage": 0,
+        "seed": 0,
+    }
+    files = {name: b"x" for name in shard_mod.option_low_replay_shard_files()}
+    assert shard_mod.validate_result(manifest, files, "w1", {(0, 0)}, set()) is None
+    missing = dict(files)
+    missing.pop("option_ctx.npy")
+    err = shard_mod.validate_result(manifest, missing, "w1", {(0, 0)}, set())
+    assert err is not None  # 缺清单成员 ⇒ 拒收（具体措辞不钉，避免文本形态断言）
+
+
 def test_validate_result_accepts_option_low_file_set() -> None:
     manifest = {"collector": "OPTION-LOW-RL", "wver": "w1", "stage": 0, "seed": 0}
     files = {name: b"x" for name in shard_mod.OPTION_LOW_SHARD_FILES}
-    assert (
-        shard_mod.validate_result(manifest, files, "w1", {(0, 0)}, set()) is None
-    )
+    assert shard_mod.validate_result(manifest, files, "w1", {(0, 0)}, set()) is None
     missing = dict(files)
     missing.pop("a_low.npy")
     err = shard_mod.validate_result(manifest, missing, "w1", {(0, 0)}, set())
     assert err is not None
+
+
+
+IT = 7
+FH = "f" * 16
+
+
+def _as_reward_only(d: Path) -> np.ndarray:
+    """把一份 full shard 改造成 wire-diet 形态：删 metrics、写 reward.npy + 血缘 meta。"""
+    from common.shard import REWARD_META_NAME, REWARD_NAME
+
+    (d / "metrics.npy").unlink()
+    # 均值 ≠ 0：直读分支必须返回这批值；若误走公式（零系数）均值会是 0。
+    reward = np.linspace(-0.5, 1.0, N, dtype=np.float32)
+    np.save(d / REWARD_NAME, reward)
+    (d / REWARD_META_NAME).write_text(
+        json.dumps(
+            {
+                "reward_version": 1,
+                "it": IT,
+                "metrics_version": 18,
+                "formula_hash": FH,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return reward
+
+
+def _zero_formula_fn():
+    """系数全 0 的公式臂：reward.npy 分支不该调它（均值会从 0.25 变 0）。"""
+    from biz.reward_library import RewardSpec, build_reward_fn
+
+    return build_reward_fn(
+        RewardSpec(formula="wKill*kills", params={"wKill": 0.0}, terminal={}, scheme="toy")
+    )
+
+
+def test_reward_only_shard_loads_without_metrics(tmp_path: Path) -> None:
+    """wire-diet 的 reward.npy 形态：发现要认它，装载直读（不调公式），GAE 用同一份奖励。
+
+    2026-12-01 G3 首轮现场：hub 打包把 metrics.npy 换成 reward.npy 后，发现器仍要求
+    metrics ⇒ 70 个 shard 一个都扫不到（`no option-low shards`），整轮 PPO 白跑。
+    """
+    from biz.reward_context import Scoped
+    from worker.ppo.option_low_shard import load_episodes_option_low
+
+    d = _write_shard(tmp_path)
+    want = _as_reward_only(d)
+    assert discover_option_low_shards(str(tmp_path)) == [str(d)]
+
+    with Scoped(
+        reward_fn=_zero_formula_fn(),
+        gamma=0.995,
+        lam=0.95,
+        it=IT,
+        metrics_version=18,
+        identity={"course": "hier-option-low", "formula_hash": FH},
+    ):
+        episodes, meta = load_episodes_option_low(
+            str(tmp_path), _zero_formula_fn(), gamma=0.995, lam=0.95, it=IT
+        )
+    assert len(episodes) == 1
+    assert meta["games"] == 1 and meta["samples"] == N
+    assert meta["reward_mean"] == pytest.approx(float(want.mean()), rel=1e-6)

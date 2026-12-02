@@ -67,6 +67,7 @@ export type EvalRowColKey =
   | 'b10'
   | 'pairedP'
   | 'delta'
+  | 'lcb'
   | 'avgWinTicks'
   | 'kills'
   | 'dmgPerKill'
@@ -214,6 +215,14 @@ export const METRIC_COLS: Readonly<Record<MetricColKey, MetricCol>> = {
   b10: { key: 'b10', label: 'b10', title: PAIRED_COL_TITLES.b10, num: true },
   pairedP: { key: 'pairedP', label: 'p', title: PAIRED_COL_TITLES.p, num: true },
   delta: { key: 'delta', label: 'delta', title: PAIRED_COL_TITLES.delta, num: true },
+  lcb: {
+    key: 'lcb',
+    label: 'G3 LCB',
+    title:
+      'option-low G3：低层臂 vs v6-contract 执行器的逐 (stage,seed) 配对差 95% 下界（pp）。' +
+      '大于 0 = 达标；sentinel=140 局哨兵，full=700 局判决。非 option-low 课为空。',
+    num: true,
+  },
 
   // ── eval 专属 ──
   evalSec: {
@@ -265,6 +274,7 @@ export const EVAL_ROW_KEYS: readonly EvalRowColKey[] = [
   'b10',
   'pairedP',
   'delta',
+  'lcb',
   'avgWinTicks',
   'kills',
   'dmgPerKill',

@@ -741,32 +741,40 @@ def fatal_remote_http(e: BaseException) -> int:
     return code if code in FATAL_REMOTE_HTTP else 0
 
 
-def _corpus_fmt_mismatch(shard_dirs: list, corpus_fmt: str, it: int, it_dir: str) -> str:
-    """盘上 shard 的语料形态与本轮要发布的形态不一致时的**说人话**报错（否则返回空串）。
+def resolve_shard_corpus_fmt(
+    shard_dirs: list, mem: dict[str, dict] | None = None
+) -> str:
+    """发布端**唯一**语料格式口径 = 本轮 shard 自述的格式（不读 `args.corpus_fmt`）。
 
-    2026-11-30（`hier-option-5.it209`）：控制台全局档在 rollout 进行中把采样格式从
-    `full` 切成 `replay`，140 局全按 replay 落盘；随后重启，训练侧形态判定回到 `full`
-    ⇒ 若直接把 replay shard 打成 full 包，云端缺 `obs/scalars` 会在 grad 第一秒炸，
-    而错误只会报在「payload 缺件」这种假因上。反过来（盘 replay、请求 full）也是同一条。
+    用户口径（2026-12-01）：全局「采样格式」只管采样端；发布 job 时语料是哪个格式
+    就打包哪个格式。于是全局档在采样后被改动、或 trainer 重启后复用已采好的 shard，
+    都照原格式打包，worker 能正常领取（旧口径拿当前 `args.corpus_fmt` 去卡盘上格式，
+    replay shard 被判成 full ⇒ 拒发 ⇒ 队列空 ⇒ worker 空转）。
 
-    判据 = shard 自己 manifest 里的 `corpus_fmt`（缺键 = full，与 `common.shard` 同口径）。
-    读不到 manifest 的条目跳过：`local_shards` 在本函数的既有用例里可以是任意占位值，
-    真正的发布链上它们刚过 `iter_shard_dirs` 的「文件集齐」门，manifest 必在。
+    判据 = shard manifest 的 `corpus_fmt`（缺键 = full，与 `common.shard` 同口径）；
+    零落盘的内存账 `mem[name]` 与盘上 manifest 同源。读不到 manifest 的条目跳过
+    （发布链上它们刚过 `iter_shard_dirs` 的「文件集齐」门，manifest 必在）。
+    唯一的硬门：**混合形态**不许进同一份 job —— 两种成员集的包不通用，云端会缺
+    obs/scalars 或读不出 replay 成员。空集返回 full（后续「无完整 shard」门会拦）。
     """
+    fmts: set[str] = set()
     for d in shard_dirs:
         try:
             mm = json.loads((Path(d) / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
             continue
-        got = str(mm.get("corpus_fmt") or "full")
-        if got != corpus_fmt:
-            return (
-                f"[run_rl] remote it{it}: 盘上 shard 的语料形态是 {got}，本轮要发布 {corpus_fmt}"
-                f"（首例 {d}；目录 {it_dir}）。两种形态的包不通用——按 {corpus_fmt} 打包会在云端"
-                f"缺 obs/scalars 或读不出 replay 成员。修复：把控制台「采样格式」切到 {got}"
-                f" 后重跑本轮，或清掉这批 shard 让它按 {corpus_fmt} 重采。"
-            )
-    return ""
+        if isinstance(mm, dict):
+            fmts.add(str(mm.get("corpus_fmt") or "full"))
+    for mm in (mem or {}).values():
+        if isinstance(mm, dict):
+            fmts.add(str(mm.get("corpus_fmt") or "full"))
+    if len(fmts) > 1:
+        raise SystemExit(
+            f"[run_rl] 本轮 shard 混了 {sorted(fmts)} 两种语料形态——一份 job 不能同时"
+            "含 full 与 replay 成员集（云端会缺 obs/scalars 或读不出 replay 成员）；"
+            "清掉异形态的 shard 后重发"
+        )
+    return next(iter(fmts), "full")
 
 
 def _gate_round_shards(
@@ -776,7 +784,6 @@ def _gate_round_shards(
     exporting: bool,
     it: int,
     it_dir: str,
-    corpus_fmt: str = "",
 ) -> list:
     """走到远程 PPO 发布前时，**本轮该训的 shard 集**该是什么（纯函数；不合规则 raise）。
 
@@ -807,8 +814,6 @@ def _gate_round_shards(
         raise SystemExit(
             f"[run_rl] remote it{it}: 无完整 shard（traj {it_dir} 空）——无法发布 job"
         )
-    if corpus_fmt:
-        bad = _corpus_fmt_mismatch(local_shards, corpus_fmt, it, it_dir)
-        if bad:
-            raise SystemExit(bad)
+    # 语料形态门不在这里：发布格式由 `resolve_shard_corpus_fmt` 从 shard 自述得出，
+    # 与本轮「请求什么格式」无关（全局档只管采样端）。混合形态在那一个函数里拒。
     return local_shards

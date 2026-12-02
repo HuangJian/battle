@@ -169,11 +169,23 @@ from biz.course_spec import (
 from worker.config_file import (
     CORPUS_FMT_MODES as CORPUS_FMT_MODES,
 )
+
+# 2026-12-02 控制台全局 epoch 倍数（`rl.epoch_mult_mode`）：与采样格式同一张白名单、
+# 同一条轮边界热读 —— 文件面实现，门面只转发（全仓仍从 `worker.config` 拿名字）。
+from worker.config_file import (
+    EPOCH_MULT_CHOICES as EPOCH_MULT_CHOICES,
+)
 from worker.config_file import (
     RL_CONFIG_ENV as RL_CONFIG_ENV,
 )
 from worker.config_file import (
+    epoch_mult_from_rl as epoch_mult_from_rl,
+)
+from worker.config_file import (
     global_corpus_fmt as global_corpus_fmt,
+)
+from worker.config_file import (
+    global_epoch_mult as global_epoch_mult,
 )
 from worker.config_file import (
     read_rl_config_file as read_rl_config_file,
@@ -261,8 +273,8 @@ class RLConfig(BaseModel):
     @field_validator("mode")
     @classmethod
     def _mode_valid(cls, v: str) -> str:
-        if v not in ("per-tick", "intent", "goal"):
-            raise ValueError("mode 非法（per-tick/intent/goal）")
+        if v not in ("per-tick", "intent", "goal", "option-low"):
+            raise ValueError("mode 非法（per-tick/intent/goal/option-low）")
         return v
 
     @field_validator("reward")
@@ -343,13 +355,14 @@ def validate_args(args) -> None:
     #   ① 采集与 PPO 的 wave 级重叠（stream）不再存在：恒置 0（PPO 窗口由云 worker 承担，
     #      本机没有 PPO 窗口可重叠）；
     #   ② double-buffer 预采同规置 0；
-    #   ③ worker 训练核实现 per-tick 与 intent（2026-11-28 P′-4a：option 选择层是
-    #      intent 步 semi-MDP）；goal 仍无远端实现 ⇒ **入口冻结、响亮拒启**
-    #      （实现保留，不静默报废能力）。盘上实测 0 门课程在用 goal。
+    #   ③ worker 训练核实现 per-tick / intent / option-low（2026-12-01 P′-4c G3：
+    #      option-low 走远端 Paddle PPO；本机 torch pilot 已是同一后端的直调腿）；
+    #      goal 仍无远端实现 ⇒ **入口冻结、响亮拒启**（实现保留，不静默报废能力）。
+    #      盘上实测 0 门课程在用 goal。
     _mode = getattr(args, "mode", "per-tick")
-    if _mode not in ("per-tick", "intent"):
+    if _mode not in ("per-tick", "intent", "option-low"):
         raise SystemExit(
-            f"[run_rl] mode={_mode!r} 无远端 PPO 实现（worker 训练核只有 per-tick / intent）"
+            f"[run_rl] mode={_mode!r} 无远端 PPO 实现（worker 训练核只有 per-tick / intent / option-low）"
             "——本机 PPO 路径已随 §3 单一 PPO 路径退役，goal 入口暂冻结"
             "（实现保留）；见 plan/accident.plan.md §3 的范围发现表"
         )

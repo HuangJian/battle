@@ -46,6 +46,135 @@ def _wver_flag(wver: str) -> list[str]:
     return ["--wver", str(wver)]
 
 
+def _option_low_cmd(spec: RolloutCmdSpec) -> list[str]:
+    """P′-4c option-low 的 rollout 命令（per-tick 24 联合动作导出器）。
+
+    两层权重都要：`--option-weights` = 冻结的上层 option 策略（IntentNet）；
+    `--weights` = 低层 OptionLowNet（训练对象）。α 走导出器缺省 0.5（课程不写）。
+    缺 `option_weights` 立即失败——只传一层会静默采错层。
+    """
+    args = spec.args
+    _ow = str(getattr(args, "option_weights", "") or "")
+    if not _ow:
+        raise ValueError(
+            "option-low rollout 缺少 --option-weights（上层 option 策略权重）——"
+            "课程必须写 option_weights，否则会静默采错层"
+        )
+    cmd = [
+        spec.bun,
+        "tools/sim/export-option-low-rollout.ts",
+        "--option-weights",
+        _ow,
+        "--weights",
+        spec.weights,
+        "--out",
+        spec.out_dir,
+        "--stages",
+        str(spec.stage),
+        "--seeds",
+        str(spec.seed),
+        "--max-ticks",
+        str(args.max_ticks),
+        "--difficulty",
+        args.difficulty,
+        *_wver_flag(spec.wver),
+        "--node-label",
+        spec.node_label,
+        "--replan",
+        str(getattr(args, "replan", 30)),
+    ]
+    if str(getattr(args, "intent_target", "nearest") or "nearest") == "defense":
+        cmd += ["--target-mode", "defense"]
+    _append_stage_lineage(cmd, args, spec.stage)
+    # P2：option-low 的 replay 语料 —— 只产标签 + replay 两成员，obs/scalars/extra 由
+    # worker 的转换器重建。闸门与 per-tick/intent 同形（`not node_side` + args.corpus_fmt）：
+    # 同机腿语料不上路，replay 零收益而盘上会少 obs；判据的单一出处仍是
+    # `trainer/loop_round_steps._resolve_corpus_fmt`。
+    if not spec.node_side and str(getattr(args, "corpus_fmt", "full") or "full") == "replay":
+        cmd += ["--corpus-fmt", "replay", "--code-sha", spec.code_sha or local_code_sha()]
+    return cmd
+
+
+def _per_tick_cmd(spec: RolloutCmdSpec) -> list[str]:
+    """per-tick rollout 命令（`export-rl-rollout.ts`：replay / 起始分布 / 覆盖旗标）。"""
+    bun, args = spec.bun, spec.args
+    weights, out_dir = spec.weights, spec.out_dir
+    stage, seed = spec.stage, spec.seed
+    wver, node_label = spec.wver, spec.node_label
+    node_side, code_sha = spec.node_side, spec.code_sha
+    cmd = [
+        bun,
+        "tools/sim/export-rl-rollout.ts",
+        "--weights",
+        weights,
+        "--out",
+        out_dir,
+        "--stages",
+        str(stage),
+        "--seeds",
+        str(seed),
+        "--max-ticks",
+        str(args.max_ticks),
+        "--difficulty",
+        args.difficulty,
+        *_wver_flag(wver),
+        "--node-label",
+        node_label,
+    ]
+    # greedy 采集（plan/greedy-outcome-quota rev4）：只有 greedy 阶段临时置位；
+    # 普通 rollout 不置位 ⇒ 命令逐字节不变。TS 侧据此写 manifest labelMode。
+    if bool(getattr(args, "rollout_argmax", False)):
+        cmd.append("--teacher-argmax")
+    # P2（plan/replay-corpus.plan.md）：replay 语料只产 replay+标签（不产 obs 三张）。
+    # 只在显式 replay 时追加 ⇒ full 命令逐字节不变。
+    # ★ A2（2026-11-17）：`node_side=True`（kind=iter 整轮上云 / --export-bundle 离线包）
+    # **一律 full** —— 那种情况下 rollout 与 PPO 在同一台机器上，语料不上路：replay 零收益，
+    # 而盘上从此没有 obs（节点侧任何同机读 shard 的腿都会断）。判据的单一出处是
+    # `trainer/loop_round_steps._resolve_corpus_fmt`（它改的是 args），这里只是**同一规则的
+    # 第二道闸**：本函数的 args 可能来自节点自己的 CLI 缺省（那缺省 2026-11-17 起已是 replay）。
+    want_replay = not node_side and str(getattr(args, "corpus_fmt", "full") or "full") == "replay"
+    if want_replay:
+        cmd += ["--corpus-fmt", "replay"]
+        # 2026-11-17（docs/nn/remote-transport.md §154）：把本机现算的 codeHash 透传给导出器，
+        # 它就不必自己遍历 180 个文件（实测 13.5 ms/进程，成本全在 syscall 上）。**只在本机腿**
+        # 透传：远端跑的树是 job 里解出来的 ts_code.zip，拿 hub 的 hash 当它的身份就是撒谎。
+        # 与 `--corpus-fmt replay` 同一条分支是巧合也是纪律——replay_meta.codeSha 只有 replay
+        # 语料才有，而 replay 恒为本机腿（`node_side` 一律 full，见上）。
+        cmd += ["--code-sha", code_sha or local_code_sha()]
+    # goal-nn 卡 A2/A3：玩具奖励臂 / dodge 模式覆盖（''=不传，导出器按 stage 解析默认）。
+    # A2 已废（plan/rl-training-config.md §4：奖励由课程配置公式驱动，TS 不再算
+    # reward）——不再追加 --reward；--dodge 保留透传。
+    if getattr(args, "dodge", ""):
+        cmd += ["--dodge", args.dodge]
+    # R2 事件 rung（plan/new-era-stop.plan.md §6）：课程 decision_events=True ⇒
+    # rollout 走事件门（均匀 K ∪ threat-ONSET + Δt≥3）；缺席/False = 老行为（导出器缺省）。
+    # 与 --dodge 同形：显式开关才透传，无静默。
+    if bool(getattr(args, "decision_events", False)):
+        cmd += ["--decision-events"]
+    # 决策周期 K（plan/k5-rhythm.plan.md）：课程 decision_k ≠10 才透传
+    # （缺席/10 = 导出器缺省 K=10，命令逐字节不变）。
+    _dk = int(getattr(args, "decision_k", 10))
+    if _dk != 10:
+        cmd += ["--decision-k", str(_dk)]
+    # M1d：课程自定义关 stageJson + D14 语料血缘（per-tick / intent 共用一份）。
+    _append_stage_lineage(cmd, args, stage)
+    # 起始分布（plan/x20-state-init.plan.md P1/P3）：人类中段快照注入，一局一个快照。
+    # 派生（哪一局哪个切点）住 `biz/state_init`：纯函数、key 含 (rotate_seed, it, stage, seed)
+    # ⇒ 断点续跑不会换起始状态，每轮换（§15.1）。课程没开 state_init ⇒ None（零回归）。
+    from worker.state_init import argv_init_for
+
+    init = argv_init_for(args, stage=int(stage), seed=int(seed), node_side=node_side)
+    if init is not None:
+        cmd += ["--init-snapshot", init.path]
+    from worker.config import args_rollout_overrides
+
+    for k, v in args_rollout_overrides(args).items():
+        # 键是下划线（lives_override），导出器只认连字符（--lives-override，
+        # 未知 flag 静默忽略）——c6-gae 本地 3命1星事故根因，见 tests/worker/test_rl_cmd.py。
+        cmd += [f"--{k.replace('_', '-')}", v]
+    return cmd
+
+
 def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
     """按 args.goal_rollout / intent_rollout 选 exporter 并拼装 bun 命令。
 
@@ -63,7 +192,7 @@ def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
     bun, args = spec.bun, spec.args
     weights, out_dir = spec.weights, spec.out_dir
     stage, seed = spec.stage, spec.seed
-    wver, node_label = spec.wver, spec.node_label
+    wver = spec.wver
     node_side, code_sha = spec.node_side, spec.code_sha
     if getattr(args, "goal_rollout", False):
         cmd = [
@@ -121,79 +250,10 @@ def build_rollout_cmd(spec: RolloutCmdSpec) -> list[str]:
         # 恒为本机腿（node_side 一律 full），拿 hub 的 hash 当远端身份就是撒谎。
         if not node_side and str(getattr(args, "corpus_fmt", "full") or "full") == "replay":
             cmd += ["--corpus-fmt", "replay", "--code-sha", code_sha or local_code_sha()]
+    elif getattr(args, "option_low_rollout", False):
+        cmd = _option_low_cmd(spec)
     else:
-        cmd = [
-            bun,
-            "tools/sim/export-rl-rollout.ts",
-            "--weights",
-            weights,
-            "--out",
-            out_dir,
-            "--stages",
-            str(stage),
-            "--seeds",
-            str(seed),
-            "--max-ticks",
-            str(args.max_ticks),
-            "--difficulty",
-            args.difficulty,
-            *_wver_flag(wver),
-            "--node-label",
-            node_label,
-        ]
-        # greedy 采集（plan/greedy-outcome-quota rev4）：只有 greedy 阶段临时置位；
-        # 普通 rollout 不置位 ⇒ 命令逐字节不变。TS 侧据此写 manifest labelMode。
-        if bool(getattr(args, "rollout_argmax", False)):
-            cmd.append("--teacher-argmax")
-        # P2（plan/replay-corpus.plan.md）：replay 语料只产 replay+标签（不产 obs 三张）。
-        # 只在显式 replay 时追加 ⇒ full 命令逐字节不变。
-        # ★ A2（2026-11-17）：`node_side=True`（kind=iter 整轮上云 / --export-bundle 离线包）
-        # **一律 full** —— 那种情况下 rollout 与 PPO 在同一台机器上，语料不上路：replay 零收益，
-        # 而盘上从此没有 obs（节点侧任何同机读 shard 的腿都会断）。判据的单一出处是
-        # `trainer/loop_round_steps._resolve_corpus_fmt`（它改的是 args），这里只是**同一规则的
-        # 第二道闸**：本函数的 args 可能来自节点自己的 CLI 缺省（那缺省 2026-11-17 起已是 replay）。
-        want_replay = (
-            not node_side and str(getattr(args, "corpus_fmt", "full") or "full") == "replay"
-        )
-        if want_replay:
-            cmd += ["--corpus-fmt", "replay"]
-            # 2026-11-17（docs/nn/remote-transport.md §154）：把本机现算的 codeHash 透传给导出器，
-            # 它就不必自己遍历 180 个文件（实测 13.5 ms/进程，成本全在 syscall 上）。**只在本机腿**
-            # 透传：远端跑的树是 job 里解出来的 ts_code.zip，拿 hub 的 hash 当它的身份就是撒谎。
-            # 与 `--corpus-fmt replay` 同一条分支是巧合也是纪律——replay_meta.codeSha 只有 replay
-            # 语料才有，而 replay 恒为本机腿（`node_side` 一律 full，见上）。
-            cmd += ["--code-sha", code_sha or local_code_sha()]
-        # goal-nn 卡 A2/A3：玩具奖励臂 / dodge 模式覆盖（''=不传，导出器按 stage 解析默认）。
-        # A2 已废（plan/rl-training-config.md §4：奖励由课程配置公式驱动，TS 不再算
-        # reward）——不再追加 --reward；--dodge 保留透传。
-        if getattr(args, "dodge", ""):
-            cmd += ["--dodge", args.dodge]
-        # R2 事件 rung（plan/new-era-stop.plan.md §6）：课程 decision_events=True ⇒
-        # rollout 走事件门（均匀 K ∪ threat-ONSET + Δt≥3）；缺席/False = 老行为（导出器缺省）。
-        # 与 --dodge 同形：显式开关才透传，无静默。
-        if bool(getattr(args, "decision_events", False)):
-            cmd += ["--decision-events"]
-        # 决策周期 K（plan/k5-rhythm.plan.md）：课程 decision_k ≠10 才透传
-        # （缺席/10 = 导出器缺省 K=10，命令逐字节不变）。
-        _dk = int(getattr(args, "decision_k", 10))
-        if _dk != 10:
-            cmd += ["--decision-k", str(_dk)]
-        # M1d：课程自定义关 stageJson + D14 语料血缘（per-tick / intent 共用一份）。
-        _append_stage_lineage(cmd, args, stage)
-        # 起始分布（plan/x20-state-init.plan.md P1/P3）：人类中段快照注入，一局一个快照。
-        # 派生（哪一局哪个切点）住 `biz/state_init`：纯函数、key 含 (rotate_seed, it, stage, seed)
-        # ⇒ 断点续跑不会换起始状态，每轮换（§15.1）。课程没开 state_init ⇒ None（零回归）。
-        from worker.state_init import argv_init_for
-
-        init = argv_init_for(args, stage=int(stage), seed=int(seed), node_side=node_side)
-        if init is not None:
-            cmd += ["--init-snapshot", init.path]
-        from worker.config import args_rollout_overrides
-
-        for k, v in args_rollout_overrides(args).items():
-            # 键是下划线（lives_override），导出器只认连字符（--lives-override，
-            # 未知 flag 静默忽略）——c6-gae 本地 3命1星事故根因，见 tests/worker/test_rl_cmd.py。
-            cmd += [f"--{k.replace('_', '-')}", v]
+        cmd = _per_tick_cmd(spec)
     return cmd
 
 

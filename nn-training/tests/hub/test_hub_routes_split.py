@@ -161,7 +161,9 @@ ALLOWED_IMPORTS = {
         "hub.task_pack",
         "hub.offline_ingest",
     },
-    "hub.result": {"common.protocol", "remote.push_dispatch"},
+    # 2026-12-01：失败回报必须在 hub 自己的日志流响亮报错（不只是 handler stderr），
+    # 用 `common.logutil.tag_logger`（stdlib-only L0）—— 层号不变，只扩顶层依赖白名单。
+    "hub.result": {"common.logutil", "common.protocol", "remote.push_dispatch"},
     "hub.schedule": {"common.logutil", "common.protocol"},
 }
 

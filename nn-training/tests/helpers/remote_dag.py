@@ -179,6 +179,9 @@ LAYERS: dict[str, int] = {
     # 的后台线程——两条边都严格向上，秩不变。
     "hub.worker_pulse": 0,
     "hub.blob": 0,
+    # 启动刷新未回传 job 的代码（2026-12-02）：只靠 stdlib + `common.protocol`（FAIL_NAME）
+    # ⇒ L0；读者是 `hub.boot`(L6)。
+    "hub.job_code_refresh": 0,
     # 反向会合面的**引擎**（2026-11-18）：纯 stdlib、零 hub/remote import ⇒ 叶子。HTTP 形状在
     # `hub.http_face._relay_route`（它 import 本模块，方向向下）。
     "hub.relay": 0,
@@ -525,6 +528,9 @@ LAYERS: dict[str, int] = {
     "worker.data.weights_meta": 0,
     "worker.engine_pool": 0,
     "worker.eval_heartbeat": 0,
+    # option-low G3 闭环（2026-12-01）：读 summary.json / 写 eval_log 行 + 纯判定 + 集群腿；
+    # 依赖 `worker.eval_yield`(L0，槽位公式) ⇒ **L1**。
+    "worker.option_low_gate": 1,
     # 2026-10-22（DECISIONS §2026-10-22-fixed-offpool-eval-seeds）：A 层语料池基址改为
     # **单一来源**（`worker.eval_track.EVAL_SEEDS_BASE`，池外固定池）⇒ 本模块不再自带
     # 860001 那份副本 ⇒ 顶层多一条 `worker.eval_track` 边 ⇒ 秩 **L1**（`worker.eval_track` L0）。
@@ -688,7 +694,8 @@ LAYERS: dict[str, int] = {
     # 2026-11-29：intent semi-MDP shard 的框架无关装载面（字段表 / npy / 变步长 GAE）。
     # 顶层靠 `worker.ppo.np_core`(L1) / `worker.ppo._episode`(L0) ⇒ **L2**。
     "worker.ppo.intent_shard": 2,
-    # 2026-12-01（option-low）：字段表靠 np_core(L1) 的装载骨架 ⇒ **L2**。
+    # 2026-12-01（P′-4c G3）：option-low 的框架无关装载面（字段表 / inject 打包 / 分块）。
+    # 顶层靠 `worker.ppo.np_core`(L1) / `biz.reward_library`(L0) ⇒ **L2**。
     "worker.ppo.option_low_shard": 2,
     # 2026-11-19（B8 第十三刀）：torch / Paddle 共用的训练步与算子表。顶层只 import
     # `common.contracts` / `common.schema`（= common 面，L0）⇒ **L1**；两个后端的引擎
@@ -729,8 +736,8 @@ LAYERS: dict[str, int] = {
     # 2026-11-29：IntentNet 的 Paddle twin（复用 student_paddle 主干 + 四个头）。
     # 顶层靠 `worker.models.intent_arch`(L2) / `worker.models.student_paddle`(L2) ⇒ **L3**。
     "worker.models.intent_net_paddle": 3,
-    # 2026-12-01（option-low）：两张低层头都靠 student{, _paddle}(L2) 的主干
-    # 与 arch_meta(L1)/weights_io(L1)/共用 pf 面(L0) ⇒ **L3**。
+    # 2026-12-01（P′-4c P1）：OptionLowNet 及其 Paddle 双生（StudentNet 主干 + 低层两头）。
+    # 顶层靠 `worker.models.student[_paddle]`(L2) / `worker.models.arch_meta`(L1) ⇒ **L3**。
     "worker.models.option_low_net": 3,
     "worker.models.option_low_net_paddle": 3,
     "worker.ppo.engine": 3,
@@ -773,6 +780,11 @@ LAYERS: dict[str, int] = {
     # 顶层靠 `worker.models.intent_net_paddle`(L3) / `worker.ppo.engine_paddle`(L2) /
     # `worker.ppo.intent_shard`(L2) ⇒ **L4**（与 torch intent 同层）。
     "worker.ppo.intent_paddle": 4,
+    # 2026-12-01（P′-4c G3）：torch / Paddle 两个 option-low PPO 后端。
+    # 顶层靠 `worker.models.option_low_net[_paddle]`(L3) / `worker.ppo.loop`(L3) /
+    # `worker.ppo.option_low_shard`(L2) / `worker.ppo.engine_paddle`(L2) ⇒ **L4**。
+    "worker.ppo.option_low": 4,
+    "worker.ppo.option_low_paddle": 4,
     "worker.scripts.eval_intent_m5": 4,
     # 2026-12-01：option-low CLI 靠 option_low_net(L3) ⇒ **L4**（从模型文件搬出，
     # 走 house_parser/run_main；print 是 worker/scripts 豁免的机器读交付物）。
@@ -785,6 +797,9 @@ LAYERS: dict[str, int] = {
     # L5（3 个）
     "worker.model_build": 5,
     "worker.ppo.config": 5,
+    # 2026-12-01（P′-4c）：本机一次性 pilot（采集 → 装载 → PPO → 报告）；函数内 import
+    # `worker.ppo.option_low`(L4) ⇒ **L5**。
+    "worker.scripts.run_option_low_pilot": 5,
     "worker.scripts.measure_checkpoint_rss": 5,
 }
 

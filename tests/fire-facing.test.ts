@@ -68,8 +68,8 @@ function setup(turnCooldownMs = 200): { world: World; sim: Simulation; input: Le
   return { world, sim, input }
 }
 
-describe('A1 base mechanic: shot direction == committed facing (legacy path)', () => {
-  it('turn rejected by cooldown ⇒ the shot flies along the OLD (committed) facing', () => {
+describe('A1 + P′-4c: shot direction == committed facing (legacy path)', () => {
+  it('turn rejected by cooldown ⇒ no shot is spent (P′-4c player rule)', () => {
     const { world, sim, input } = setup(200)
     const p = world.player!
     p.dir = 'up'
@@ -83,11 +83,10 @@ describe('A1 base mechanic: shot direction == committed facing (legacy path)', (
     expect(p.dir as string).toBe('up')
     expect(p.moving).toBe(false)
 
+    // P′-4c（2026-12-01）：玩家侧不再把这一发打到旧朝向（白耗开火冷却）。
+    // 旧断言（bullet 存在且 dir='up'）已由 700 局配对证据推翻（docs/nn/experiments.md §183）。
     const shot = world.bullets.find((b) => b.ownerId === p.id)
-    expect(shot).toBeDefined()
-    // The invariant: the bullet leaves along the committed facing, NOT 'right'.
-    expect(shot!.dir as string).toBe('up')
-    expect(shot!.dir as string).toBe(p.dir as string)
+    expect(shot).toBeUndefined()
   })
 
   it('turn accepted ⇒ the shot flies along the NEW facing', () => {

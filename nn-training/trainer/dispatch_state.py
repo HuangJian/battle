@@ -95,8 +95,16 @@ class DispatchState:
     # ---- ② 权重下发产物 ----
     wkind: str = "rollout"
     weights_bytes: bytes = b""
+    #: P′-4c 集群 rollout（2026-12-01）：第二层（冻结 option 策略）的 sha / 字节。
+    #: 空 = 单层任务；`reuse` 只在**两层都 reuse** 时才进（见 `_prepare_weights`）。
+    option_wver: str = ""
+    option_weights_bytes: bytes = b""
     reuse: list[dict] = field(default_factory=list)
+    #: 两层 need 的并集（push 线程存在性判断）。
     need: list[dict] = field(default_factory=list)
+    #: 低层训练头未就绪 / option 层未就绪（两层分别 POST，顺序见 `_push_need`）。
+    need_low: list[dict] = field(default_factory=list)
+    need_opt: list[dict] = field(default_factory=list)
     last_settle_at: list[float | None] = field(default_factory=lambda: [None])
     t_dist_start_box: list[float | None] = field(default_factory=lambda: [None])
     t_dist_done_box: list[float | None] = field(default_factory=lambda: [None])

@@ -2698,6 +2698,16 @@ a.tc-btn {
   padding: 1px 6px;
   font-size: var(--fs-sm);
 }
+/* 块头**右端**的全局 epoch 倍数（2026-12-02 用户：「epoch 倍数」放区域右边）。
+   与「节点统计」深链同一套口径：`margin-left:auto` 顶到最右，左侧的标题/窗口/合计
+   仍靠左；标签与 select 包在同一枚 inline-flex 里，悬停时整组一起出提示。 */
+.tc-nodes__grouphd .tc-nodes__epoch {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
 /* push 节点行（`gpu_push` / `offline_push`，2026-11-02 两块分家）：住在 PPO 块里，身份先于读数。
    徽章 = 走了哪条派发腿（两条腿挑机器的能力键不同，必须能分开看）；行内不出「局」那一列。 */
 .tc-badge--push-gpu {

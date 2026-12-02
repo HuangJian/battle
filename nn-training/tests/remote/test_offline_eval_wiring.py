@@ -165,6 +165,18 @@ def test_cloud_eval_is_wired_as_a_background_runner(
         close_eval(ctx)
 
 
+def test_option_low_does_not_misreport_missing_eval_corpus(tmp_path: Path) -> None:
+    """option-low 的评估走 G3 门禁：A 层语料字段课程根本不读（validator 拒收）⇒ 不该报「没配语料」。"""
+    course = _course(mode="option-low", eval_stages="", eval_games_per_stage=0)
+    ctx, logs = _run_ctx(tmp_path, eval_on_cloud=True, course=course)
+    setup_cloud_eval(ctx)
+    assert ctx.eval_on_cloud is False
+    assert ctx.eval_runner is None
+    assert (
+        logs.count("云机 A 层评估对 option-low 不适用（干净评估走 G3 门禁）——本段不跑 A 层") == 1
+    ), logs
+
+
 def test_cloud_eval_weights_are_landed_before_the_exporter_parses_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

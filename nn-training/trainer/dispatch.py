@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -9,12 +10,14 @@ import secrets
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
 import common.codehash
 import common.codehash_ref as codehash_ref
 import common.distribution
 import common.protocol
 import common.runtime
+import common.scheduling
 import remote.node_upgrade
 from common import node_speed
 from common.log import log
@@ -58,8 +61,6 @@ RUN_ID = os.environ.get("NN_VERIFY_RUN_ID") or secrets.token_hex(8)
 # 每迭代新建实例，计数器必须挂模块级才跨轮累积；连续 ≥3 轮 dedup 且非 self ⇒ WARN。
 # 非 dedup 结局（节点 rejoin / restart-requested / dirty-tree / restart-failed）清零。
 DEDUP_STREAK: dict[str, int] = {}
-
-
 
 
 # 版本探测 / major.minor 比对 / 节点采样账本 —— 唯一实现见 `common.proc` 与
@@ -232,6 +233,24 @@ class RolloutDispatcher:
             )
             return run_rollout(bun, rl_path, traj_dir, pairs, args)
 
+        # ── P′-4c option-low：节点能力过滤（2026-12-01，集群 rollout）───────────────
+        # 旧 agent 没有两层权重入口，也没有 `--pack`：任务会落到 export-rl-rollout
+        # 跑单层权重（静默采错线）。缺 `optionLowRolloutSupport` 的节点一律不派；
+        # 全池缺失才回本机，且日志必须响亮（否则现场会误判“已经上集群”）。
+        if getattr(args, "option_low_rollout", False):
+            capable = [
+                nd for nd in nodes if (nd.get("ping") or {}).get("optionLowRolloutSupport")
+            ]
+            if not capable:
+                log("[dist] option-low: no capable node — local-only round")
+                return run_rollout(bun, rl_path, traj_dir, pairs, args)
+            if len(capable) != len(nodes):
+                log(
+                    f"[dist] option-low: {len(nodes) - len(capable)} node(s) lack "
+                    f"optionLowRolloutSupport — excluded this round"
+                )
+            nodes = capable
+
         if not nodes:
             log("[dist] no eligible node — falling back to local-only rollout")
             return run_rollout(bun, rl_path, traj_dir, pairs, args)
@@ -257,8 +276,13 @@ class RolloutDispatcher:
         #    rollout 耗时 = 权重就绪开始分发 → 样本齐可交 PPO。
         #    同 wver 进程缓存 reuse 跳过 POST；need 节点 POST 成功瞬间孵化采样线程。
         #    pure_collect_sec = last_settle − t_dist_start（含与采集重叠的分发墙钟）。
+        option_low = bool(getattr(args, "option_low_rollout", False))
         if getattr(args, "goal_rollout", False):
             wkind = "goal"
+        elif option_low:
+            # task kind 同时是权重桶名：低层训练头走 `option-low`，上层冻结策略走
+            # `option`（见下面的第二层准备）。
+            wkind = "option-low"
         elif getattr(args, "intent_rollout", False):
             wkind = "intent"
         else:
@@ -273,6 +297,50 @@ class RolloutDispatcher:
         # 快节点先拿首波（**不减槽**，开关 `policy.nodeOrderBySpeed`）；need 节点的线程在权重
         # POST 完成回调里孵化（并行）⇒ 这层排序对它是尽力而为。
         reuse, need = node_speed.order_round(nodes, reuse, need, st.meta_path, st.policy, log)
+        # P′-4c（2026-12-01）：第二层 = 冻结 option 策略。两层各自按 kind 分桶；
+        # `reuse` 收紧成「两层都 reuse」——任何一层缺都会在 `_push_need` 的
+        # on_alive 之前 409（旧写法会把节点白孵）。
+        need_low, need_opt = need, []
+        option_wver, option_weights_bytes = "", b""
+        if option_low:
+            opt_path = str(getattr(args, "option_weights", "") or "").strip()
+            if not opt_path:
+                raise ValueError(
+                    "option-low rollout 缺少 option_weights（上层冻结 option 策略）——"
+                    "课程必须写该键，否则会静默采错层"
+                )
+            p = Path(opt_path)
+            if not p.is_file():
+                raise ValueError(
+                    f"option-low 的 option_weights 不可读：{opt_path}（相对仓库根）——"
+                    "课程指向了不存在的冻结策略"
+                )
+            # 冻结件只读：delta 容器不允许就地整份化（那会改写历史归档，见
+            # remote/weights_standard.ensure_standard_weights 的语义）。
+            if weights_standard.is_delta_weights_file(p):
+                raise ValueError(
+                    f"option-low 的 option_weights 是 delta 容器（{opt_path}）——"
+                    "冻结件不得就地整份化；先转成整份 nn-weights-json 再开课"
+                )
+            option_weights_bytes = p.read_bytes()
+            option_wver = hashlib.sha256(option_weights_bytes).hexdigest()
+            opt_reuse, opt_need = common.distribution.partition_weights_nodes(
+                nodes, option_wver, kind="option"
+            )
+            opt_reuse, opt_need = node_speed.order_round(
+                nodes, opt_reuse, opt_need, st.meta_path, st.policy, log
+            )
+            need_low, need_opt = need, opt_need
+            need_ids = {common.scheduling.node_id(nd) for nd in need_low} | {
+                common.scheduling.node_id(nd) for nd in need_opt
+            }
+            need = [nd for nd in nodes if common.scheduling.node_id(nd) in need_ids]
+            # 保留低层 reuse 的 node_speed 排序（opt_need 节点不在低层 reuse 里，天然已排除）。
+            reuse = [nd for nd in reuse if common.scheduling.node_id(nd) not in need_ids]
+            log(
+                f"[dist] option-low weights: low={wver[:12]}… option={option_wver[:12]}… "
+                f"reuse={len(reuse)} need_low={len(need_low)} need_opt={len(need_opt)}"
+            )
         if reuse:
             log(
                 f"[dist] weights[{wkind}] reuse wver={wver[:12]}… skip POST for "
@@ -287,8 +355,12 @@ class RolloutDispatcher:
         t_dist_done_box: list[float | None] = [None]
         st.wkind = wkind
         st.weights_bytes = weights_bytes
+        st.option_wver = option_wver
+        st.option_weights_bytes = option_weights_bytes
         st.reuse = reuse
         st.need = need
+        st.need_low = need_low
+        st.need_opt = need_opt
         st.last_settle_at = last_settle_at
         st.t_dist_start_box = t_dist_start_box
         st.t_dist_done_box = t_dist_done_box
@@ -497,6 +569,8 @@ class RolloutDispatcher:
             local_bun=local_bun, iter_no=iter_no, meta_path=meta_path,
             code_hash=code_hash, wkind=wkind,
             weights_bytes=weights_bytes, reuse=reuse, need=need,
+            need_low=st.need_low, need_opt=st.need_opt,
+            option_wver=st.option_wver, option_weights_bytes=st.option_weights_bytes,
             n_total_tasks=n_total_tasks, norm_pairs=norm_pairs,
             remote_dead_sec=remote_dead_sec,
             task_fetch_timeout=task_fetch_timeout,

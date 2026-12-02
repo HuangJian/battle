@@ -114,7 +114,7 @@ from hub.admin import AdminRoutes
 # `_AuthGuard`（进程级闭锁）不在这里 —— 它被 `hub.store` / `hub.queue_auth` 继承，
 # 本模块只经 `self.hub.auth_failure/her` 用它（调度面的方法），不直接碰状态。
 from hub.auth import is_loopback
-from hub.blob import BlobRoutes
+from hub.blob import BlobRoutes, parse_range
 from hub.offline import OfflineRoutes
 
 # 类属性 `hub: HubQueue` 要能模块级解析（`from __future__ import annotations` 只推迟求值，
@@ -952,7 +952,24 @@ class HubHandler(
             self._json({"error": missing}, 404)
             return
         # 流式（2026-10-17 L1）：旧实现 `read_bytes()` 整份入内存（code/ts_code/blob 都走这里）。
-        self._bytes_file(p)
+        # Range（2026-12-02）：code / ts_code / blob 与 payload 同规——客户端截断重试会带
+        # `Range: bytes=N-`，回 206 只传尾巴；不可满足/无 Range ⇒ 整份 200（RFC 允许）。
+        size = p.stat().st_size
+        span = parse_range(self.headers.get("Range"), size)
+        if span is None:
+            self._bytes_file(p)
+            return
+        start, end = span
+        self._bytes_file(
+            p,
+            status=206,
+            start=start,
+            end=end,
+            extra_headers={
+                "Content-Range": f"bytes {start}-{end}/{size}",
+                "Accept-Ranges": "bytes",
+            },
+        )
 
     def _read_raw_body(self) -> bytes | None:
         """按 `Content-Length` 读满请求体；读不到 → 400 并返回 None。

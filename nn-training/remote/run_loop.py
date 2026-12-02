@@ -194,6 +194,13 @@ def run_standalone(setup: RunSetup) -> dict:
             "rollout 需要它；请把上一段的 ts_code/ 一起带过来"
         )
     _require_offline_runtime(ctx, work_dir=wd)
+    # option-low：冻结上层策略随包走，但计划里的 `--option-weights` 是导出机的相对路径。
+    # 导入时已铺一份；`--artifacts` 续跑（没有 --bundle 那一拍）也在这里幂等地补铺。
+    from remote.bundle import stage_option_weights
+
+    staged_option = stage_option_weights(root)
+    if staged_option:
+        log(f"[run] option 权重已铺到 job 根：{staged_option}（rollout 的 --option-weights）")
     # hub 给的续跑锚点（若任务包比 hub 上的最新进度旧）：**在起点读取之前**采纳，
     # 于是下面 start_from 自然从锚点那一轮之后接上。
     apply_resume_overlay(ctx, setup.resume_dir)

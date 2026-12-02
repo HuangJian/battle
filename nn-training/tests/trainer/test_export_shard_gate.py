@@ -77,38 +77,53 @@ def test_export_still_pins_the_publish_guards_for_real_rounds() -> None:
         _gate(exporting=False, local_shards=[])
 
 
-# ──────────────── 回归：盘上形态 vs 要发布的形态（2026-11-30 it209） ────────────────
+# ─────────── 回归：发布端认 shard 自述格式（2026-12-01 it2 现场） ───────────
+#
+# 用户口径：全局「采样格式」只管采样端；发布 job 时语料是哪个格式就打包哪个格式。
+# 于是「控制台切换/进程重启后复用已采样好的 shard」必须照原格式发布，而不是拿当前
+# `args.corpus_fmt` 去卡它（旧口径会把 replay shard 判成 full 拒绝发布 → 队列空 → worker 空转）。
 
 
-def _mk_shard(tmp_path, corpus_fmt: str):
-    d = tmp_path / "it7" / "rl_s2000_seed1"
+def _mk_shard(tmp_path, corpus_fmt: str | None, name: str = "rl_s2000_seed1"):
+    d = tmp_path / "it7" / name
     d.mkdir(parents=True)
-    (d / "manifest.json").write_text(
-        json.dumps({"stage": 2000, "seed": 1, "corpus_fmt": corpus_fmt}), encoding="utf-8"
-    )
+    body: dict = {"stage": 2000, "seed": 1}
+    if corpus_fmt is not None:
+        body["corpus_fmt"] = corpus_fmt
+    (d / "manifest.json").write_text(json.dumps(body), encoding="utf-8")
     return d
 
 
-def test_replay_shards_with_full_request_is_refused(tmp_path) -> None:
-    """盘上 replay、请求 full：不许静默发一份云端会缺 obs 的包（现场：it209 全 local 采完）。
+def test_publish_fmt_comes_from_shards_not_from_args(tmp_path) -> None:
+    """盘上 replay ⇒ 发布格式 = replay；没有任何「当前请求格式」参与裁决。"""
+    from trainer.loop_transport import resolve_shard_corpus_fmt
 
-    两个方向都走行为面（拒 / 放），不碰诊断文案——文本断言预算只许降。
-    """
     d = _mk_shard(tmp_path, "replay")
-    with pytest.raises(SystemExit):
-        _gate(local_shards=[d], corpus_fmt="full")
-    assert _gate(local_shards=[d], corpus_fmt="replay") == [d]
-
-
-def test_matching_corpus_fmt_passes(tmp_path) -> None:
-    d = _mk_shard(tmp_path, "replay")
-    assert _gate(local_shards=[d], corpus_fmt="replay") == [d]
+    assert resolve_shard_corpus_fmt([d]) == "replay"
+    assert _gate(local_shards=[d]) == [d]  # 不再因「请求 full」拒收
 
 
 def test_missing_manifest_key_counts_as_full(tmp_path) -> None:
     """缺 `corpus_fmt` 键 = full（与 `common.shard._is_replay_fmt` 同口径）。"""
-    d = _mk_shard(tmp_path, "full")
-    body = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
-    body.pop("corpus_fmt")
-    (d / "manifest.json").write_text(json.dumps(body), encoding="utf-8")
-    assert _gate(local_shards=[d], corpus_fmt="full") == [d]
+    from trainer.loop_transport import resolve_shard_corpus_fmt
+
+    d = _mk_shard(tmp_path, None)
+    assert resolve_shard_corpus_fmt([d]) == "full"
+
+
+def test_zero_disk_mem_is_the_same_source(tmp_path) -> None:
+    """零落盘的段账 manifest 与盘上 manifest 是同一份真相。"""
+    from trainer.loop_transport import resolve_shard_corpus_fmt
+
+    mem = {"rl_s2000_seed1": {"corpus_fmt": "replay"}}
+    assert resolve_shard_corpus_fmt([], mem) == "replay"
+
+
+def test_mixed_formats_are_refused(tmp_path) -> None:
+    """一份 job 里混两种成员集 ⇒ 响亮拒发（唯一保留的格式硬门）。"""
+    from trainer.loop_transport import resolve_shard_corpus_fmt
+
+    d1 = _mk_shard(tmp_path, "replay", "rl_s2000_seed1")
+    d2 = _mk_shard(tmp_path, "full", "rl_s2001_seed2")
+    with pytest.raises(SystemExit):
+        resolve_shard_corpus_fmt([d1, d2])

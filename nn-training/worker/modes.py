@@ -35,16 +35,17 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-MODE_NAMES: tuple[str, ...] = ("per-tick", "intent", "goal")
-MODE_BACKENDS: dict[str, str] = {
-    "per-tick": "worker.ppo.engine",
+MODE_NAMES: tuple[str, ...] = ("per-tick", "intent", "goal", "option-low")
+MODE_BACKENDS: dict[str, str] = {    "per-tick": "worker.ppo.engine",
     "intent": "worker.ppo.intent",
     "goal": "worker.ppo.goal",
+    "option-low": "worker.ppo.option_low",
 }
 _MODE_BACKUP_PREFIX: dict[str, str] = {
     "per-tick": "rl-weights",
     "intent": "intent-rl-weights",
     "goal": "goal-rl-weights",
+    "option-low": "option-low-rl-weights",
 }
 DEFAULT_EVAL_AT_INTENT = "5,10,15"
 #: 同一个默认值的**集合形态**（intent/goal 的 legacy 绝对评估点）。住这里而不是在 `trainer/` 里
@@ -79,6 +80,8 @@ def apply_mode_flags(args: argparse.Namespace) -> argparse.Namespace:
         args.mode = "goal"
     args.intent_rollout = args.mode == "intent"
     args.goal_rollout = args.mode == "goal"
+    # P′-4c（2026-12-01）：option-low 的 rollout 是 per-tick 的 24 联合动作导出器。
+    args.option_low_rollout = args.mode == "option-low"
     args.goal = args.mode == "goal"
     return args
 

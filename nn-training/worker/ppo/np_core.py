@@ -842,8 +842,7 @@ LAM = 0.95
 # 计算（TS 只落 `metrics.npy`，[N+1,76] f8：N 个决策快照 + 1 个终局快照），加载器读 holder
 # （biz.reward_context）的 RewardFn 按配置公式算 reward。**若只有** `reward.npy`（打包端已算，
 # `plan/wire-diet.plan.md` §3 P1）⇒ 走 `RL_SHARD_SPEC_REWARD`（本表去掉 metrics），
-# 判据见 `load_shard` / `_reward_from_npy`。
-#
+# 判据见 `load_shard` / `reward_from_npy`。#
 # wire-diet 的名字常量（METRICS_NAME / REWARD_NAME / REWARD_META_NAME / REWARD_VERSION /
 # RL_REWARD_FILES / RL_F16_FIELDS）住 `common.shard`——本文件只 import 使用（理由见那里的注释）。
 
@@ -970,7 +969,7 @@ def load_shard(dirpath: str, *, mmap: bool = False) -> Shard | ShardV6:
             )
         d["reward"] = _reward_from_metrics(metrics, manifest, dirpath)
     else:
-        d["reward"] = _reward_from_npy(dirpath, n_obs)
+        d["reward"] = reward_from_npy(dirpath, n_obs)
     # stage：供 load_episodes_common 的**逐关**配额（target_transitions 路线）分组。
     # 它不进 episode 字段集（load_episodes_common 显式排除 "stage"），也不是 GAE 输入；
     # 0 维数组 ⇒ trim_shard_arrays 不会截它。manifest 缺该键时取 -1（所有 shard 归一组，
@@ -1082,7 +1081,7 @@ def _reward_from_metrics(metrics: np.ndarray, manifest: dict, dirpath: str) -> n
     return np.asarray(r, dtype=np.float32)
 
 
-def _reward_from_npy(dirpath: str, n_obs: int) -> np.ndarray:
+def reward_from_npy(dirpath: str, n_obs: int) -> np.ndarray:
     """直读打包端算好的 `reward.npy` + **校验** `reward_meta.json`（wire-diet §3 P1）。
 
     四条判据（任一不符 ⇒ `ProtocolError`：内容决定性，同一份字节重领永不治愈）：

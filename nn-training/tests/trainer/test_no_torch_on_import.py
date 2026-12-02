@@ -71,7 +71,7 @@ def test_modes_import_does_not_load_torch() -> None:
         import sys
         from worker.modes import MODE_BACKENDS
         print("torch=" + str("torch" in sys.modules))
-        assert set(MODE_BACKENDS) == {"per-tick", "intent", "goal"}
+        assert set(MODE_BACKENDS) == {"per-tick", "intent", "goal", "option-low"}
         specs = [n for n in MODE_BACKENDS.values() if importlib.util.find_spec(n) is None]
         print("unresolved=" + str(specs))
         print("torch-after-spec=", "torch" in sys.modules, sep="")

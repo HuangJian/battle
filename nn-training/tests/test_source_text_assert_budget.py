@@ -643,7 +643,27 @@ ROOT = Path(__file__).resolve().parents[1]
 #:   （`_boom` 禁止下载仍通过、`dl_sec == 0.0`、坏缓存被新字节覆盖），文本只剩「有没有响」。
 #:   同一刀把 P′-5 entity tokens 提交（c4b189b7）留下的 2 条口径 C 误报（`"x" not in dict`）
 #:   改成 `set(d).isdisjoint({...})`，所以本次净增就是这 2 条（1545 → 1547）。
-BASELINE_FORM = 1547
+#: 2026-12-01 抬到 **1552**（+5，实测）：P′-4c option-low 接入远端 PPO 的两处
+#:   **产物/命令契约**判据：`test_remote_iter.py` 的 `ROLLOUT_SCRIPTS` 白名单元组多一项
+#:   （远端 `kind=iter` 唯一允许的导出器集合）；`test_rl_cmd.py` 的 option-low rollout
+#:   命令必须拼齐 `--option-weights`/`--target-mode`/`--replan`（缺一层权重 = 静默采错层，
+#:   没有运行期出口——命令拼错只会让 rollout 少一层策略）。两条都是 argv 形状断言。
+#: 2026-12-01 再抬 +2 → **1554**：job 失败回报的**诊断文案**必须在两端可核 —— worker 端
+#:   自检要点名缺的成员（`metrics.npy`），hub 端日志要含 `JOB FAILED` + 原因（否则现场只剩
+#:   一条 TS 转换错误，两个端点都像没看见）。两条都是「原因落在哪一行」的文本判据。
+#: 2026-12-02 抬到 **1563**（+9，实测）：worker 的「训练放大」prep 行是用户点名的输出契约
+#:   （全局档 / notebook 档 / 谁起效 / 实际遍数），`tests/remote/test_epoch_mult.py` 8 条只能读
+#:   `.text()`（日志文案就是被测物：缺省、压过、一致、离线已并入、epochs=0 静默各有断言）；
+#: 另 1 条在 `test_remote_ppo.py`（auto 时 manifest 不带 `epoch_mult` 键）——判据是键集合，
+#:   按口径 A 的已知限边计入。口径 B 未变（1186）。
+#: 2026-12-02 再 +1 → **1564**：`test_offline_eval_wiring` 钉住 option-low 的 A 层评估
+#:   日志必须说「不适用（走 G3 门禁）」而不是「没配语料」——同一行为（都关 A 层）只能靠
+#:   文案区分，这条判据就是缺陷本身。
+#: 2026-12-02 再 +1 → **1565**（补登记，HEAD 232ef2a2 漏抬）：`test_job_code_refresh` 钉住
+#:   「快照缺失 ⇒ 那门课的 job 不被刷新」时必须**响亮**报出来（`"不可用" in line for line
+#:   in logs`）。行为面已由「code.zip 字节未变 / sha 未回写」钉死，文本只剩「有没有响」——
+#:   与 JOB FAILED 那条同类：缺的是一次可见的告警，不是可观察的副作用。
+BASELINE_FORM = 1565
 BASELINE_SRC = 1278
 
 

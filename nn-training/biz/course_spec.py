@@ -931,7 +931,7 @@ class CourseConfig(BaseModel, CustomStagesMixin):
 
     version: int = 5
     name: str = "unnamed"
-    mode: Literal["per-tick", "intent", "goal"] = "per-tick"
+    mode: Literal["per-tick", "intent", "goal", "option-low"] = "per-tick"
     #: intent 执行器 target 规则（2026-11-29 intent_defense 实验）：
     #: nearest（缺省）= 旧规则；defense = IB 受威胁打离基地最近敌 / HOLD 锚点靠向该敌。
     #: 仅 mode=intent 可用；进 corpus_fp **仅 defense**（nearest 存量指纹零漂移）。
@@ -1044,11 +1044,11 @@ class CourseConfig(BaseModel, CustomStagesMixin):
 
     @model_validator(mode="after")
     def _intent_target_requires_intent_mode(self) -> CourseConfig:
-        """defense 只服务 6 维 option 线（mode=intent）；其他模式静默忽略 = 最坏的假实验。"""
-        if self.intent_target == "defense" and self.mode != "intent":
+        """defense 只服务 6 维 option 线（intent / option-low）；其他模式静默忽略 = 最坏的假实验。"""
+        if self.intent_target == "defense" and self.mode not in ("intent", "option-low"):
             raise ValueError(
-                f"intent_target='defense' 只在 mode='intent' 下生效（当前 mode={self.mode!r}）"
-                "——per-tick/goal 没有 option IB/HOLD target 规则"
+                f"intent_target='defense' 只在 mode in ('intent','option-low') 下生效"
+                f"（当前 mode={self.mode!r}）——per-tick/goal 没有 option IB/HOLD target 规则"
             )
         return self
 
@@ -1160,6 +1160,9 @@ class CourseConfig(BaseModel, CustomStagesMixin):
 
     # ---- 模型/优化 ----
     bc: str = "tmp/student-weights-dagger/weights.json"
+    #: P′-4c option-low：rollout 的上层 option 策略权重（kind=intent / intentDim=6）。
+    #: 只被 mode=option-low 的采集命令读；空 = 命令拼装时响亮报错（不静默采错层）。
+    option_weights: str = ""
     freeze: list[str] = []
     freeze_heads: list[str] = []
     lr: float = 3e-4

@@ -98,14 +98,15 @@ describe('同质入口（mode token 取代「腿」）', () => {
     expect(PERSIST_SERVE_ENTRY).toBe('tools/sim/serve-any.ts')
   })
 
-  it('mode 表的值域 = 四个导出器，且 persistModeFor 对表外条目给 null（BC 走一次性）', () => {
+  it('mode 表的值域 = 五个导出器，且 persistModeFor 对表外条目给 null（BC 走一次性）', () => {
     expect(Object.keys(PERSIST_MODE_BY_ENTRY).sort()).toEqual([
       'tools/sim/export-eval-game.ts',
       'tools/sim/export-goal-rollout.ts',
       'tools/sim/export-intent-rollout.ts',
+      'tools/sim/export-option-low-rollout.ts',
       'tools/sim/export-rl-rollout.ts',
     ])
-    expect(new Set(Object.values(PERSIST_MODE_BY_ENTRY)).size).toBe(4)
+    expect(new Set(Object.values(PERSIST_MODE_BY_ENTRY)).size).toBe(5)
     expect(persistModeFor('tools/sim/export-eval-game.ts')).toBe('eval')
     expect(persistModeFor('tools/sim/export-godai-bc.ts')).toBeNull()
   })

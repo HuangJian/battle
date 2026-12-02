@@ -670,6 +670,9 @@ class RescanPushSpec:
     weights_bytes: bytes
     task_timeout: float
     wkind: str
+    #: P′-4c（2026-12-01）：第二层（冻结 option 策略）；空 = 单层任务。
+    option_wver: str = ""
+    option_weights_bytes: bytes = b""
 
 
 def _rescan_push_weights(spec: RescanPushSpec) -> str | None:
@@ -685,11 +688,33 @@ def _rescan_push_weights(spec: RescanPushSpec) -> str | None:
         spec.task_timeout,
         spec.wkind,
     )
-    if why == "new" and common.distribution.weights_already_pushed(wver, nid, kind=wkind):
+    option_wver, option_weights_bytes = spec.option_wver, spec.option_weights_bytes
+    # 两层都已在账本里才算 kept——只命中一层时仍要走 cached 探针补另一层。
+    if (
+        why == "new"
+        and common.distribution.weights_already_pushed(wver, nid, kind=wkind)
+        and (
+            not option_wver
+            or common.distribution.weights_already_pushed(option_wver, nid, kind="option")
+        )
+    ):
         return "kept(cache)"
     if why == "rearm":
         common.distribution.forget_weights_node(nid)
     try:
+        # 先冻结层、再训练头层（与 `queue_worker._push_need` 同序）；两层都成功才补孵。
+        if option_wver:
+            common.weights_client.post_weights(
+                common.weights_client.PostWeightsSpec(
+                    url=n["url"],
+                    auth_key=n.get("authKey", ""),
+                    iter_id=iter_id,
+                    sha=option_wver,
+                    weights_bytes=option_weights_bytes,
+                    timeout=min(300.0, max(60.0, task_timeout)),
+                    kind="option",
+                )
+            )
         return common.weights_client.post_weights(
             common.weights_client.PostWeightsSpec(
                 url=n["url"],
@@ -751,6 +776,9 @@ class RescanSpec:
     #: 每节点每轮的补孵上界（防「永远失败的节点」无限起线程）。
     rearm_cap: int = 3
     rearm_warned: set[str] | None = None
+    #: P′-4c（2026-12-01）：第二层（冻结 option 策略）；空 = 单层任务。
+    option_wver: str = ""
+    option_weights_bytes: bytes = b""
 
 
 def _rescan_candidates(
@@ -963,6 +991,8 @@ def rescan_nodes(spec: RescanSpec) -> None:
                     weights_bytes=weights_bytes,
                     task_timeout=task_timeout,
                     wkind=wkind,
+                    option_wver=spec.option_wver,
+                    option_weights_bytes=spec.option_weights_bytes,
                 )
             )
             if mode is None:

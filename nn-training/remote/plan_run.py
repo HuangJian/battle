@@ -456,6 +456,11 @@ def _iter_manifest(spec: IterManifestAsk) -> dict:
         have = int(m.get("per_stage_quota", 0) or 0)
         drift = have if (have and have != want) else 0
         m["per_stage_quota"] = want
+    # ★ 2026-12-02：离线腿的 notebook 放大（`CFG.epoch_mult`）在本函数上面**已并入 `epochs`**
+    #   （PPO 核只认本 job 的 `--epoch-mult` 旋钮）⇒ 记下来源，worker 的 prep 行才能说清
+    #   「notebook 2x 去哪了」（它看到的本 job 旋钮是 1x）。auto 时不添键（旧字节不变）。
+    if ctx.epoch_mult != 1.0:
+        m["epoch_mult_applied"] = float(ctx.epoch_mult)
     if drift:
         _drift_note = f"manifest {drift}/关 → 按计划 {want}/关"
         if _drift_note != ctx.quota_drift_reported:

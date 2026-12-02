@@ -101,6 +101,7 @@
     "worker/sibling_reuse.py": 2,
     "worker/train/bc.py": 6,
     "worker/train/bc_paddle.py": 2,
+    "worker/scripts/run_option_low_pilot.py": 4,
     "worker/train/goal_bc.py": 5,
     "common/http_pool.py": 4,
     "common/node_report.py": 3,

@@ -25,7 +25,7 @@ from worker.models.intent_net_paddle import (
     save_weights_json,
 )
 from worker.ppo.backend import advance_param_steps
-from worker.ppo.engine_paddle import _paddle_backend, tensored_chunks
+from worker.ppo.engine_paddle import _paddle_backend, empty_stats, tensored_chunks
 from worker.ppo.intent_shard import (
     discover_intent_shards,
     load_episode_from_shard,
@@ -142,18 +142,6 @@ def _step(model, opt, e: dict, bk, *, warmup: bool, ref_model, kl_coef: float) -
     return {k: float(m[k]) for k in ("policy", "value", "entropy", "kl", "mean_ret", "gnorm")}
 
 
-def _empty() -> dict[str, float | bool]:
-    return {
-        "policy": 0.0,
-        "value": 0.0,
-        "entropy": 0.0,
-        "kl": 0.0,
-        "gnorm": 0.0,
-        "mean_ret": 0.0,
-        "early_stopped": False,
-    }
-
-
 def ppo_update_intent(spec: IntentUpdateSpec) -> dict[str, float | bool]:
     """跑 epochs 遍 Paddle intent PPO；返回与 torch 侧同形状的聚合字典。"""
     from worker.ppo.checkpoint_paddle import load_ckpt, save_ckpt
@@ -161,7 +149,7 @@ def ppo_update_intent(spec: IntentUpdateSpec) -> dict[str, float | bool]:
     model = spec.model
     chunks = spec.chunks
     if not chunks:
-        return _empty()
+        return empty_stats()
     model.train()
     bk = _paddle_backend()
     device = spec.device
@@ -223,7 +211,7 @@ def ppo_update_intent(spec: IntentUpdateSpec) -> dict[str, float | bool]:
     if spec.steps_out is not None:
         spec.steps_out["steps_done"] = int(steps_done)
     if not stats:
-        out = _empty()
+        out = empty_stats()
     else:
         out = {k: sum(s[k] for s in stats) / len(stats) for k in stats[0]}
         out["early_stopped"] = early_stopped

@@ -113,6 +113,7 @@ def check_node_capabilities(
     *,
     stage_json: str | None = "",
     target_mode: str = "",
+    option_low_rollout: bool = False,
 ) -> None:
     """节点能力握手（fail-closed）：缺能力位的旧 agent 一律拒派，绝不静默降级。
 
@@ -155,6 +156,14 @@ def check_node_capabilities(
             0,
             f"node {node_id} 缺 greedyRolloutSupport 能力位（旧 agent）——"
             "greedy 局被拒；升级 sampler-agent 后自动加入",
+        )
+    # P′-4c 集群 rollout（2026-12-01）：旧 agent 没有 option-low 分支，会拿
+    # export-rl-rollout 跑（单层权重）⇒ 静默采错线。缺位一律拒派。
+    if option_low_rollout and not ping.get("optionLowRolloutSupport"):
+        raise DistError(
+            0,
+            f"node {node_id} 缺 optionLowRolloutSupport 能力位（旧 agent）——"
+            "option-low 任务被拒；升级 sampler-agent 后自动加入",
         )
 
 
@@ -229,6 +238,10 @@ class FetchTaskSpec:
     #: 只有 defense 进 URL（旧 URL 逐字节不变）；agent 缺能力位时由
     #: `check_node_capabilities` fail-closed 拒派。
     target_mode: str = ""
+    #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
+    #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
+    option_wver: str = ""
+    option_kind: str = "option"
     on_key: Callable[[str], None] | None = None
 
 
@@ -286,6 +299,10 @@ def _task_params(spec: FetchTaskSpec) -> dict:
         params["corpusFmt"] = "replay"
     if str(spec.target_mode or "") == "defense":
         params["targetMode"] = "defense"
+    # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。
+    if spec.option_wver:
+        params["optionWver"] = spec.option_wver
+        params["optionKind"] = spec.option_kind or "option"
     if spec.course_fp:
         params["courseFp"] = spec.course_fp
     # v5 多课程：任务自报课程——agent 按 (course, kind) 取权重桶。缺省走进程级身份
@@ -320,6 +337,7 @@ def _task_params(spec: FetchTaskSpec) -> dict:
                     opening_connect=str(params.get("openingConnect", "")),
                     corpus_fmt=str(params.get("corpusFmt", "")),
                     target_mode=str(params.get("targetMode", "")),
+                    option_weight_sha=str(params.get("optionWver", "")),
                 )
             )
         )
@@ -401,22 +419,8 @@ def fetch_task(
 POLL_MIN_BUDGET_SEC = 1.0
 
 
-def _poll_result(
-    base_url: str,
-    auth_key: str,
-    params: dict,
-    budget: float,
-    poll_s: float = 3.0,
-    abandon_event: threading.Event | None = None,
-) -> tuple[dict, dict]:
-    """轮询 GET /v1/result 直到取包/失败/超时。budget 秒内传输瞬断一律重试。
-
-    只有网络调用本身受瞬断重试保护；容器解包与非预期状态码是确定性错误，
-    必须立即抛出真实原因——绝不能被重试逻辑吞成误导性的 deadline exceeded。
-    abandon_event（2026-09-06，竞速收尾洞修复）：置位 = 本轮全部任务已结算，
-    本副本必是竞速输家（结果注定被丢弃）→ 立即放弃，trainer 不再等慢节点把
-    注定丢弃的局跑完（实测输家副本曾拖住发布 4.5 分钟）。
-    """
+def poll_query_params(params: dict) -> dict:
+    """轮询键参数（与提交端 taskKey 同配方；纯函数，单测直接对拍）。"""
     qparams = {
         "iterId": params["iterId"],
         "stage": params["stage"],
@@ -447,7 +451,30 @@ def _poll_result(
     # intent target 规则：agent taskKey 含 `:tmdefense` 后缀，轮询端必须同配方。
     if params.get("targetMode"):
         qparams["targetMode"] = params["targetMode"]
-    qs = urllib.parse.urlencode(qparams)
+    # P′-4c 集群 gate/rollout：agent taskKey 含 `:ow<16>` 后缀，轮询端必须同配方
+    # （漏传 = 提交键 ≠ 轮询键，async 路径必 404）。
+    if params.get("optionWver"):
+        qparams["optionWver"] = params["optionWver"]
+    return qparams
+
+
+def _poll_result(
+    base_url: str,
+    auth_key: str,
+    params: dict,
+    budget: float,
+    poll_s: float = 3.0,
+    abandon_event: threading.Event | None = None,
+) -> tuple[dict, dict]:
+    """轮询 GET /v1/result 直到取包/失败/超时。budget 秒内传输瞬断一律重试。
+
+    只有网络调用本身受瞬断重试保护；容器解包与非预期状态码是确定性错误，
+    必须立即抛出真实原因——绝不能被重试逻辑吞成误导性的 deadline exceeded。
+    abandon_event（2026-09-06，竞速收尾洞修复）：置位 = 本轮全部任务已结算，
+    本副本必是竞速输家（结果注定被丢弃）→ 立即放弃，trainer 不再等慢节点把
+    注定丢弃的局跑完（实测输家副本曾拖住发布 4.5 分钟）。
+    """
+    qs = urllib.parse.urlencode(poll_query_params(params))
     deadline = time.monotonic() + max(POLL_MIN_BUDGET_SEC, budget)
     while True:
         if abandon_event is not None and abandon_event.is_set():

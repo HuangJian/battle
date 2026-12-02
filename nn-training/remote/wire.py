@@ -344,10 +344,20 @@ class WireSlowError(Exception):
     `partial`（2026-10-12，Range 断点续传）：这次尝试**实际读到的字节**。重抽时调用方把它并进
     累积缓冲、下一次请求带 `Range: bytes=<已收>-` 续传 ⇒ 断连不再从头来过（`bytes_read` 因此
     是**累计**口径 = 前缀 + `len(partial)`，`offset=0` 时与旧语义逐字相同）。
+
+    `status`（2026-12-02）：本次响应状态。`206` ⇒ `partial` 是前缀的尾巴；`200` ⇒ 服务端
+    忽略了 Range，`partial` 是从 0 起的整份前缀（调用方作废旧前缀）；`None` = 旧调用方，
+    按 206 语义处理。
     """
 
     def __init__(
-        self, bytes_read: int, rate: float, remain_sec: float, *, partial: bytes = b""
+        self,
+        bytes_read: int,
+        rate: float,
+        remain_sec: float,
+        *,
+        partial: bytes = b"",
+        status: int | None = None,
     ) -> None:
         super().__init__(
             f"慢连接：实测 {rate / 1024:.0f} KB/s（已收 {bytes_read} bytes，"
@@ -357,6 +367,7 @@ class WireSlowError(Exception):
         self.rate = rate
         self.remain_sec = remain_sec
         self.partial = partial
+        self.status = status
 
 
 def _wire_bucket(jid: str) -> dict:

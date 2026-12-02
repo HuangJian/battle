@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { STAGES } from '../../src/config/stages'
@@ -10,10 +10,12 @@ import {
   decodeLowAction,
 } from '../../src/nn/option-low'
 import {
+  main,
   runOne,
   writeOptionLowShard,
   OPTION_LOW_SHARD_FILES,
 } from '../../tools/sim/export-option-low-rollout'
+import { unpackContainer } from '../../tools/sim/pack-container'
 
 /**
  * P′-4c P2：per-tick option-low 采集器单局 smoke。
@@ -111,6 +113,133 @@ describe.skipIf(!HAS_OPTION_WEIGHTS)('P′-4c option-low per-tick rollout (P2 sm
       expect(a.shard.steps[i].aLow).toBe(b.shard.steps[i].aLow)
       expect(a.shard.steps[i].muOld).toBe(b.shard.steps[i].muOld)
       expect(a.shard.steps[i].lpHead).toBe(b.shard.steps[i].lpHead)
+    }
+  })
+
+  it('--pack：entries == 盘上 shard；manifest 带 mode/两层血缘（集群结果容器契约）', () => {
+    const root = mkdtempSync(join(tmpdir(), 'option-low-pack-'))
+    try {
+      const low = join(root, 'low.json')
+      writeFileSync(low, LOW_WEIGHTS)
+      const out = join(root, 'out')
+      const pack = join(root, '_result.pack')
+      main([
+        '--stages',
+        '0',
+        '--seeds',
+        '0',
+        '--max-ticks',
+        '20',
+        '--difficulty',
+        'classic',
+        '--weights',
+        low,
+        '--option-weights',
+        OPTION_WEIGHTS,
+        '--out',
+        out,
+        '--pack',
+        pack,
+        '--wver',
+        'low-sha',
+        '--option-wver',
+        'opt-sha',
+        '--course-fp',
+        'course-fp-1',
+      ])
+      const { manifest, entries } = unpackContainer(readFileSync(pack))
+      expect([...entries.keys()].sort()).toEqual([...OPTION_LOW_SHARD_FILES].sort())
+      for (const name of OPTION_LOW_SHARD_FILES) {
+        const direct = readFileSync(join(out, 'rl_s0_seed0', name))
+        expect(entries.get(name)!.equals(direct)).toBe(true)
+      }
+      expect(manifest.mode).toBe('rollout')
+      expect(manifest.wver).toBe('low-sha')
+      // 第二层血缘：两层错配的唯一盘上取证。
+      expect(manifest.option_wver).toBe('opt-sha')
+      expect(manifest.collector).toBe('OPTION-LOW-RL')
+      expect(manifest.course_fp).toBe('course-fp-1')
+      expect(typeof manifest.elapsedSec).toBe('number')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('--pack-memory：不落 shard，容器 entries 与盘上逐字节同源', () => {
+    const root = mkdtempSync(join(tmpdir(), 'option-low-pack-mem-'))
+    try {
+      const low = join(root, 'low.json')
+      writeFileSync(low, LOW_WEIGHTS)
+      const base = [
+        '--stages',
+        '0',
+        '--seeds',
+        '0',
+        '--max-ticks',
+        '20',
+        '--difficulty',
+        'classic',
+        '--weights',
+        low,
+        '--option-weights',
+        OPTION_WEIGHTS,
+        '--wver',
+        'low-sha',
+        '--option-wver',
+        'opt-sha',
+      ]
+      const diskOut = join(root, 'disk')
+      const memOut = join(root, 'mem')
+      const diskPack = join(root, 'disk.pack')
+      const memPack = join(root, 'mem.pack')
+      main([...base, '--out', diskOut, '--pack', diskPack])
+      main([...base, '--out', memOut, '--pack', memPack, '--pack-memory'])
+      // 内存路径不应落任何 shard 目录（否则「省一次落盘」只是口号）。
+      expect(existsSync(join(memOut, 'rl_s0_seed0'))).toBe(false)
+      const a = unpackContainer(readFileSync(diskPack))
+      const b = unpackContainer(readFileSync(memPack))
+      expect([...b.entries.keys()].sort()).toEqual([...a.entries.keys()].sort())
+      for (const [name, bytes] of a.entries) {
+        expect(b.entries.get(name)!.equals(bytes)).toBe(true)
+      }
+      const strip = (m: Record<string, unknown>): Record<string, unknown> => {
+        const { elapsedSec: _drop, ...rest } = m
+        return rest
+      }
+      expect(strip(b.manifest)).toEqual(strip(a.manifest))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('--pack：0 样本局响亮失败，不产空包', () => {
+    const root = mkdtempSync(join(tmpdir(), 'option-low-pack-empty-'))
+    try {
+      const low = join(root, 'low.json')
+      writeFileSync(low, LOW_WEIGHTS)
+      expect(() =>
+        main([
+          '--stages',
+          '0',
+          '--seeds',
+          '0',
+          '--max-ticks',
+          '0',
+          '--difficulty',
+          'classic',
+          '--weights',
+          low,
+          '--option-weights',
+          OPTION_WEIGHTS,
+          '--out',
+          join(root, 'out'),
+          '--pack',
+          join(root, '_result.pack'),
+        ]),
+      ).toThrow(/no shards written/)
+      expect(existsSync(join(root, '_result.pack'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 

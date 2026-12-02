@@ -53,7 +53,7 @@ from worker.ppo.cli import run as run_cli
 # `backend._ppo_load`）—— 更新循环搬去 `worker/ppo/loop.py` 后本模块不再直接用它，
 # 但这个名字必须留在模块命名空间里。
 from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
-from worker.ppo.common import log, masked_logsoftmax, unwrap_module
+from worker.ppo.common import is_parallel_wrapped, log, masked_logsoftmax, unwrap_module
 from worker.ppo.intent_shard import (
     INTENT_SHARD_SPEC,
     compute_gae_intent,
@@ -182,16 +182,23 @@ def _forward_intent(model, obs, sc, inj, mask, entities=None, entity_mask=None):
     """意图头前向：三头 logits → 掩码 log-softmax（无辅助项 ⇒ 第二项恒 `None`）。
 
     `model` 在 `cuda-dp` 下是 `DataParallel` 包装器；DP 只代理 `forward`，不代理
-    `forward_rl` 这类自定义方法 ⇒ 必须先剥壳（`unwrap_module`），否则 PPO 更新
-    在 `AttributeError: 'DataParallel' object has no attribute 'forward_rl'` 处崩溃
-    （2026-11-29 双 T4 现场）。DP 与底层模块共享参数，剥壳不影响梯度/数值。
+    `forward_rl` 这类自定义方法。这里**不能**只剥壳：剥壳能消掉
+    `AttributeError: 'DataParallel' object has no attribute 'forward_rl'`（2026-11-29 双 T4），
+    但前向会绕过 DP 的 scatter/gather ⇒ 只有 `device_ids[0]` 在算，其余卡 util 恒 0%
+    （2026-12-02 kaggle 双 T4 现场）。所以包装形态走 `model(...)`，
+    `IntentNet.forward(..., with_value=True)` 就是 `forward_rl` 的 DP 代理入口。
 
     P′-5：entity 权重必须喂 `entities`/`entity_mask`（`loop._step` 依据
     `LossTerms.needs_entities` 从 minibatch 里取）；非 entity 权重传 None。
+    这两个按 batch 切的张量必须是**位置参数**（DP 的 kwargs 不 scatter）；
+    `with_value` 是标量开关，走关键字才安全。
     """
-    i_log, _en, _an, val = cast(IntentRLNet, unwrap_module(model)).forward_rl(
-        obs, sc, inj, entities=entities, entity_mask=entity_mask
-    )
+    if is_parallel_wrapped(model):
+        i_log, _en, _an, val = model(obs, sc, inj, entities, entity_mask, with_value=True)
+    else:
+        i_log, _en, _an, val = cast(IntentRLNet, unwrap_module(model)).forward_rl(
+            obs, sc, inj, entities=entities, entity_mask=entity_mask
+        )
     return masked_logsoftmax(i_log, mask), None, val
 
 

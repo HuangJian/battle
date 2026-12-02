@@ -181,6 +181,9 @@ def _stage_manifest(spec: PublishSpec, facts: PublishFacts) -> tuple[dict[str, o
         "corpus_fp": spec.corpus_fp,
         "mode": spec.mode,
         "epochs": spec.epochs,
+        # 控制台「epoch 倍数」全局档：auto（None）省略 ⇒ 旧 manifest 逐字节不变；
+        # 非 auto 随 job 下发，worker 用它压过 notebook 起的 `--epoch-mult`。
+        **({"epoch_mult": float(spec.epoch_mult)} if spec.epoch_mult is not None else {}),
         "mb": spec.mb,
         "lr": spec.lr,
         "kl_coef": spec.kl_coef,
@@ -430,6 +433,9 @@ def _publish_commit(
                 it=spec.it,
                 metrics_version=spec.metrics_version,
                 formula_hash=spec.formula_hash,
+                # 段账未命中（重启后复用已采好的 shard）时的兜底：必须与 PublishSpec
+                # 同源，否则默认 full 会把 replay shard 判成形态错配拒发（2026-12-01 it2）。
+                corpus_fmt=spec.corpus_fmt,
                 log=log,
             )
     sha = pack_payload_zip(

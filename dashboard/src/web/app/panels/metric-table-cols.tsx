@@ -554,6 +554,24 @@ export function buildMetricCols(
     winRateCol('winRate'),
     winRateCol('evalRate'),
     ...pairedCols(baselineIter),
+    {
+      ...colDef('lcb'),
+      sortValue: (r) => (r.kind === 'eval' ? (r.eval.lcbPp ?? null) : null),
+      cell: (r) =>
+        r.kind === 'eval' && r.eval.lcbPp != null ? (
+          <Badge
+            tone={r.eval.lcbPp > 0 ? 'g' : 'r'}
+            title={
+              `option-low G3 ${r.eval.gateKind ?? ''}：低层臂 vs v6-contract 的配对差 ` +
+              `95% 下界 ${r.eval.lcbPp.toFixed(2)}pp（大于 0 = 达标）`
+            }
+          >
+            {(r.eval.lcbPp > 0 ? '+' : '') + r.eval.lcbPp.toFixed(1)}pp
+          </Badge>
+        ) : (
+          <span className="tc-muted">-</span>
+        ),
+    },
     ...skillCols(),
     ...samplingCols(),
     ...klEntropyCols(),

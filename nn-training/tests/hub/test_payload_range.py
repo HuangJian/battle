@@ -16,7 +16,7 @@ from __future__ import annotations
 import sys
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from common.protocol import PAYLOAD_NAME
 from hub import blob as blob_mod
+from hub import http_face as http_face_mod
 from hub.blob import parse_range
 
 # ─────────────────────────── ① 纯函数：parse_range ───────────────────────────
@@ -137,6 +138,32 @@ def _payload(tmp_path: Path, n: int = 10_240) -> tuple[Path, bytes]:
     body = bytes(range(256)) * (n // 256)
     (d / PAYLOAD_NAME).write_bytes(body)
     return d, body
+
+
+def test_serve_path_supports_range_for_code_and_blobs(tmp_path: Path) -> None:
+    """code / ts_code / blob 与 payload 同规：`Range: bytes=N-` ⇒ 206 + 尾巴（2026-12-02）。"""
+    p = tmp_path / "code.zip"
+    body = bytes(range(256)) * 8
+    p.write_bytes(body)
+    h = _Handler(tmp_path, "bytes=100-")
+    http_face_mod.HubHandler._serve_path(cast(Any, h), p, missing="no code zip")
+    last = h.calls[-1]
+    assert last["status"] == 206, last
+    assert last["data"] == body[100:], "体必须是尾巴"
+    assert last["extra"]["Content-Range"] == f"bytes 100-{len(body) - 1}/{len(body)}"
+    assert last["extra"]["Accept-Ranges"] == "bytes"
+
+
+def test_serve_path_without_range_stays_whole_file(tmp_path: Path) -> None:
+    """无 Range ⇒ 逐字旧行为（200 整份，不带 Content-Range）。"""
+    p = tmp_path / "code.zip"
+    body = b"code-bytes" * 100
+    p.write_bytes(body)
+    h = _Handler(tmp_path)
+    http_face_mod.HubHandler._serve_path(cast(Any, h), p, missing="no code zip")
+    last = h.calls[-1]
+    assert last["status"] == 200 and last["data"] == body
+    assert last["extra"] == {}
 
 
 def test_no_range_serves_the_whole_file(tmp_path: Path) -> None:

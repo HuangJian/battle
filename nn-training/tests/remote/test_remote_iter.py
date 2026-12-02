@@ -178,6 +178,7 @@ def test_spec_argv_whitelist_rejects_arbitrary_executable() -> None:
     assert ROLLOUT_SCRIPTS == (
         "tools/sim/export-rl-rollout.ts",
         "tools/sim/export-intent-rollout.ts",
+        "tools/sim/export-option-low-rollout.ts",
     )
 
 

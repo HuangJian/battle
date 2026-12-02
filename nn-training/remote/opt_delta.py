@@ -68,7 +68,7 @@ import tarfile
 from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from common.adam_sq import ADAM_SQ_FLOOR_K, sanitize_adam_sq_np
 from common.errors import ProtocolError
@@ -146,6 +146,21 @@ def _family(x: Any) -> str:
     if hasattr(x, "detach") and hasattr(x, "dtype") and hasattr(x, "dim"):
         return "torch"
     return ""
+
+
+class _ZeroProbe(Protocol):
+    """只用于 `_is_zero_leaf` 的鸭子类型视图（numpy / torch 都有 `.any()`）。"""
+
+    def any(self) -> object: ...
+
+
+def _is_zero_leaf(leaf: object) -> bool:
+    """叶子是否恒零（张量用 `.any()`；非张量按数值 0）。用于判定「多项节点是否可安全丢弃」。"""
+    if _family(leaf):
+        return not bool(cast("_ZeroProbe", leaf).any())
+    if isinstance(leaf, (int, float)) and not isinstance(leaf, bool):
+        return float(leaf) == 0.0
+    return False
 
 
 def _opt_items(obj: Any, prefix: str = "") -> list[tuple[str, Any]]:
@@ -229,35 +244,48 @@ def sanitize_adam_sq(state: Any) -> int:
     return raised
 
 
-def _assert_missing_are_whole_nodes(missing: Sequence[str]) -> None:
-    """缺项只允许是**整节点**（某参数的三项全缺）；半截缺 = 坏件，拒收。
+def _assert_missing_are_whole_nodes(missing: Sequence[str], *, what: str = "缺") -> None:
+    """缺项/多项只允许是**整节点**（某参数的三项全缺/全多）；半截 = 坏件，拒收。
 
     为什么（2026-11-30，hier-option it194/195 连败 5 次 ABORT）：Paddle 的累加器**永不
     认领死参数**（`set_state_dict` 挂起的表要等 `_add_accumulator`，没进过反向图的参数
     永远等不到）⇒ 它回写的 delta 天然缺那 8 个参数的节点（从 `state.36.step` 起）。
     按 base 原样保留是**正确语义**（本段没碰过它）；「整份拒收」把两门课打死。
 
-    但放宽不能放到「半截缺」：那正是截断/坏件的形态，静默保留基准会把坏件当成功。
+    ★ 2026-12-01 反向同型（option-low it2，`state.36.step` 基准里没有）：`densify_opt_state`
+    会给**所有**参数补零节点（含 option-low 不用的 move/fire/hold 头），于是 new 比 base
+    多出整节点。基准端没有该节点 = 那个参数在基准时没建过 Adam 状态 = 零动量 ⇒ 丢弃与
+    「保留零状态」等价（`pack_opt_delta` 丢弃，`what="多出"`）。
+
+    但放宽不能放到「半截」：那正是截断/坏件的形态，静默保留基准会把坏件当成功。
     """
     by_node: dict[str, set[str]] = {}
     for path in missing:
         parts = path.split(".")
         if len(parts) < 3 or parts[0] != "state":
-            raise ProtocolError(f"delta 缺 {path}（不是 opt state 的节点项）——拒收")
+            raise ProtocolError(f"delta {what} {path}（不是 opt state 的节点项）——拒收")
         by_node.setdefault(parts[1], set()).add(parts[2])
     bad = {k: sorted(v) for k, v in by_node.items() if v != {"step", "exp_avg", "exp_avg_sq"}}
     if bad:
-        raise ProtocolError(f"delta 缺半截节点 {sorted(bad)[:3]}（只缺一部分字段）——坏件，拒收")
+        raise ProtocolError(f"delta {what}半截节点 {sorted(bad)[:3]}（只缺一部分字段）——坏件，拒收")
 
 
-def pack_opt_delta(base: dict, new: dict, *, base_sha: str) -> bytes:
+def pack_opt_delta(
+    base: dict,
+    new: dict,
+    *,
+    base_sha: str,
+    log: Callable[[str], None] | None = None,
+) -> bytes:
     """worker 侧：`new` 相对 `base` 的 delta 容器（两者都是 `opt.state_dict()` 那一族形状）。
 
     `base_sha` = **本机实际载入的那份 base opt tar 的 sha256**（不是「hub 那份」的抽象说法）：
     exact 档下它会与 manifest 的 `opt_sha` 相等，hub 侧即可逐字节对账；identity 档下它只是
     「我拿哪份当基准」的记录（hub 无法核对，靠 `manifest.opt_from` 的身份闸，见 plan §12）。
 
-    路径缺口一律 `ProtocolError`：结构性不一致时**拒绝**，而不是猜一个基准。
+    整节点缺项（base 有、new 没有）由读侧按基准保留；**整节点多项**（new 有、base 没有，
+    `densify_opt_state` 补零节点的形态）在本函数丢弃（等价零动量，见 `_assert_missing_are_whole_nodes`）。
+    半截节点/非 state 路径一律 `ProtocolError`：结构性不一致时**拒绝**，而不是猜一个基准。
 
     ★ 叶子可以是 **torch 张量**（torch worker 的 `opt.state_dict()`）或 **numpy 数组**
     （Paddle worker：`worker.ppo.ckpt_convert.paddle_state_to_torch` 译出来的那份，基准则是
@@ -267,9 +295,11 @@ def pack_opt_delta(base: dict, new: dict, *, base_sha: str) -> bytes:
     known: dict[str, Any] = dict(_opt_items(base))
     items: list[dict] = []
     blobs: list[bytes] = []
+    extras: dict[str, object] = {}  # path -> leaf（基准里没有的整节点项）
     for path, leaf in _opt_items(new):
         if path not in known:
-            raise ProtocolError(f"delta：基准里没有 {path}（结构不一致——拒发而不是猜）")
+            extras[path] = leaf  # 整节点多项：base 端该参数没建过 state（零动量）
+            continue
         b = known[path]
         fam = _family(leaf)
         if fam != _family(b):
@@ -327,6 +357,20 @@ def pack_opt_delta(base: dict, new: dict, *, base_sha: str) -> bytes:
                  "nbytes": len(raw)}
             )
         blobs.append(raw)
+    if extras:
+        _assert_missing_are_whole_nodes(list(extras), what="多出")
+        dirty = sorted(p for p, v in extras.items() if not _is_zero_leaf(v))
+        if dirty:
+            # 基准没有该参数节点、这一轮却真有动量 ⇒ 真结构分歧（与 `drop_vacuous_nodes` 同红线）。
+            raise ProtocolError(
+                f"delta：基准里没有 {dirty[:3]} 的节点，而这一轮的动量非零"
+                "—— 结构不一致，拒发而不是猜一个基准"
+            )
+        if log is not None:
+            log(
+                f"opt delta：{len(extras)} 项基准里没有（整节点、恒零，已丢弃——"
+                f"{len({p.split('.')[1] for p in extras})} 个参数在基准端未建 Adam 状态 = 零动量）"
+            )
     hdr = json.dumps(
         {"ofmt": OPT_DELTA_FMT, "base_sha": str(base_sha or ""), "items": items},
         ensure_ascii=False,

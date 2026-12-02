@@ -1,0 +1,143 @@
+// 课程 hier-option-low-ent0 — P′-4c option-low 熵坍塌后的重开（2026-12-01）
+// ═══════════════════════════════════════════════════════════════════════════
+// 前置：`hier-option-low-lr1e5` / `...-lr1e5b` 两腿都在 4–8 轮内 winRate 坍塌
+// （55.7%→1.4% / 57.1%→28.6%），μ 熵 0.07→1.97（上限≈2.19），`low_eq_exec` 掉到 0.57。
+// 根因 = option-low 的 `ENT_COEF=0.08` 把 π_head 单调推向均匀（全文 → docs/nn/experiments.md §191）。
+// 修复 = torch + Paddle 双生 `ENT_COEF` 改 **0.0**（探索由 μ 的 ε 先验提供）。
+//
+// 本课 = 该修复后的第一次干净重跑。与 `hier-option-low-lr1e5` 的差异：
+//   · `paired_rotate_seed: 20261203`（新种子流；两门旧课已占用各自流，不复用坏语料）；
+//   · 新 out/traj/backup（§15.5：新实验必须新路径）。
+// 其余逐字相同：lr=1e-5 / α=0.5 / epochs=4 / mb=1024 / γ=0.995 / λ=0.95 /
+// seed_rotate=2（35 关 × 2 = 70 局/轮）/ 奖励公式与终点项 / 冻结上层 option 策略 / 同一 warmstart。
+//
+// 观察窗（前 3–4 轮，不判决）：
+//   · μ 熵应**基本不涨**（起手≈0.07）；若继续单调爬向 1.0+ ⇒ 另有推力，停腿查更新；
+//   · `low_head` 范数应缓慢增长、`low_eq_exec` 不应掉到 0.8 以下；
+//   · winRate 先看是否站稳执行器基线（~55%），再谈提升。
+// 正式判据不变：700 局配对 vs v6-contract，LCB>0（eval-option-low-gate.ts）。
+{
+  "version": 5,
+  "name": "hier-option-low-ent0",
+  "mode": "option-low",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 采样面：每关每轮 2 局；新种子基址（20261203 未被其他课程占用）。
+  "seed_rotate": 2,
+  "paired_rotate_seed": 20261203,
+
+  // 起点：与旧课同一份 per-tick warmstart（low_head 零初始化 / value 列拷贝）。
+  "bc": "tmp/option-low-warm/weights.json",
+  // 上层 option 策略（冻结）：决定每 tick 的 option 槽与执行器动作。
+  "option_weights": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+
+  // 预算：iters=0 = 无限（靠 max_hours / 控制台停课）。
+  "iters": 0,
+  "max_hours": 48.0,
+  // 与旧课逐字相同（坍塌不是 lr 造成的，见 docs §191）。
+  "lr": 0.00001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+
+  // G3 闭环（2026-12-01）：每 3 轮在权重落盘后跑哨兵 140 局（4/关 × 35）；
+  // 哨兵连续 2 点 LCB>0 ⇒ 下一点升级全量 700 局；全量 LCB>0 ⇒ 自动停课（pass）；
+  // 连续 2 点 winRate<0.35 或 μ 熵>1.0 ⇒ 自动停课（collapse）。
+  // 读数写 tmp/hier-option-low-ent0/eval_log.jsonl（dashboard 干净评估表直读）。
+  "eval_every": 3,
+
+  "reward": {
+    "formula": [
+      "wKill*kills",
+      "+ wHit*enemyHits",
+      "+ wPickup*min(powerUpsCollected, pickupCap)",
+      "+ wWin*where(clearTick>=0, 1, 0)",
+      "+ wWallKeep*baseWallIntact",
+      "- wPressInt*min(pressExcessCap, max(0, basePressureSum - pressFree*basePressureSamples))",
+      "- wDmg*playerDamageTaken",
+      "- wDeath*playerDeaths",
+      "- wStuck*min(max(0, stuckTicks - stuckFree), stuckCap)",
+      "+ wExplore*min(exploreCap, cellsVisited)",
+    ],
+    "params": {
+      "wKill": 15.0,
+      "wHit": 2.5,
+      "wPickup": 4.0,
+      "pickupCap": 6.0,
+      "wWin": 80.0,
+      "wWallKeep": 26.0,
+      "wPressInt": 1.2,
+      "pressFree": 0.1,
+      "pressExcessCap": 180.0,
+      "wDmg": 0.12,
+      "wDeath": 24.0,
+      "wStuck": 0.08,
+      "stuckFree": 200.0,
+      "stuckCap": 900.0,
+      "wExplore": 0.05,
+      "exploreCap": 220.0,
+    },
+    "terminal": {
+      "timeout": -60.0,
+      "lives_exhausted": -45.0,
+      "base_destroyed": -35.0,
+      "stage_clear": 0.0,
+    },
+    "scheme": "toy",
+  },
+
+  // 产物路径：必须 = `tmp/<课程名>`（hub 课程发现只看目录名 + 开课标记）。
+  "out": "tmp/hier-option-low-ent0/weights.json",
+  "traj": "tmp/hier-option-low-ent0",
+  "backup_dir": "nn-training/weights/hier-option-low-ent0",
+  "backup_prefix": "hier-option-low-ent0",
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 结课报告（2026-12-02 09:50，用户停课；**中止，非判死**）
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// ① 结论
+//    21 轮（it1..it21；it22 的 70 局已采、PPO 未跑）后停课。**没有任何 700 局预注册判决**
+//    ——G3 哨兵从未连续 2 点 LCB>0，所以本课既没被判 pass 也没被判死。停课理由是
+//    「当前配方无信息增益」，不是「机制不成立」。
+//
+// ② 读数（出处 tmp/hier-option-low-ent0/）
+//    · rollout 70 局/轮：winRate 0.486→0.514，斜率 +0.20pp/it（SE 0.21）；基毁率
+//      0.329→0.414，斜率 +0.02pp/it（SE 0.18）⇒ 21 轮无可测提升。
+//    · G3 哨兵（140 局配对 vs v6-contract，execWinRate 恒 0.5786）：7 点 deltaPp =
+//      −0.71 / −0.71 / −7.86 / −6.43 / −2.86 / −10.00 / −7.14；LCB −11.3…−20.9 全负；
+//      McNemar p = 1.000 / 1.000 / 0.185 / 0.328 / 0.704 / 0.098 / 0.260。从未触发升级。
+//    · PPO：每轮 KL 1e-6…1e-5（target 0.02），熵 0.0436→0.0280（−36%），policy loss ~1e-4。
+//    · 权重：low_head 范数 0→0.882（bias 0.025）；low_value_head 相对漂移 13.4%；
+//      主干均值 2.29%。头在动，不是没更新。
+//    · 语料效率：计划 21×70=1470 局，dupExecuted 835 ⇒ **36% 算力做竞赛副本后被丢**；
+//      alloc_timeout 41 次；节点承担 41.4% 的局（self 862 / 节点 608）。
+//
+// ③ 根因（可证伪的那一条）
+//    更新量太小：KL 2e-6 级 = target 的万分之一。21 轮累计位移只够把熵磨到 0.028、
+//    把 low_head 推到 0.88，不足以改变策略强度。形状与「学到一个略有害的确定偏移」一致
+//    （哨兵均值 −5.1pp），但 McNemar 未达显著（最小 p=0.098）。
+//
+// ④ 账本更正（2026-12-02 复核，**推翻 12-01 23:16 的「节点局全败」判断**）
+//    `dist-agent-meta.jsonl` 1594 行的 win **全部为 0**，其中 self 的 939 行同样为 0 ⇒ 那不是
+//    节点腿语义错误，是账本 bug：`worker/reports.py::win_of` 读
+//    `summary["outcomes"]["stage_clear"]`，而远端单局 manifest 只有单值 `outcome`/`win`
+//    （`trainer/queue_worker.py:436` 直接 `summary = manifest`），本课 local_slots=0 ⇒ 全走
+//    agent ⇒ 恒 0。训练语料与 winRate 不受影响（后者来自 iteration.outcomes 聚合），
+//    受影响的是 dashboard 贡献表的胜负列与按 win 切分的节点统计。
+//
+// ⑤ 边界
+//    · 只判线上 rollout 面（seed 20261203）与 G3 哨兵（140 局池外面板），没有全量 700 局。
+//    · 不得与 ent0b / lr3e5 / wall10 互比：四条腿四个种子流。
+//    · 权重停在 it21（`nn-training/weights/hier-option-low-ent0/hier-option-low-ent0.it21.*`）。
+//    · ⚠ 本报告改了课程文件字节 ⇒ course_fp（文件 sha256）**已变**（原 24efb128…）。
+//      本课已停、**不再 resume**；要续跑同形实验请新建课程名。
+//
+// ⑥ 后继
+//    1. 更新量：`hier-option-low-lr3e5`（lr 1e-5→3e-5，其余逐字同本课）。
+//    2. 目标函数：`hier-option-low-wall10`（wWallKeep 26→10，lr 保持 1e-5）。
+//    3. 账本 bug 单独立项修 `win_of`（兼容单局 `outcome`/`win` + 回归用例），不塞进训练腿。

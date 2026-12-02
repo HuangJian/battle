@@ -41,6 +41,7 @@ from remote.bundle import (
     import_bundle,
     read_bundle_index,
     replace_when_released,
+    stage_option_weights,
 )
 from remote.download import BlobAsk
 from remote.job_spec import RunJobSpec
@@ -54,6 +55,7 @@ from remote.run_loop import run_standalone
 from worker.plan import PlanSpec, build_plan, dump_plan, planned_iters
 
 INIT_W = b'{"format":"nn-weights-json","params":{"w":0}}'
+OPT_W = b'{"format":"intent-weights-json","params":{"w":1}}'
 CODE_ZIP = b"PK\x03\x04" + b"py-code" * 50
 
 
@@ -183,7 +185,9 @@ def test_replace_wait_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         replace_when_released(tmp, out, timeout=0.0)
 
 
-def _export(tmp_path: Path, *, it: int = 3, n: int = 3) -> tuple[Path, dict, dict]:
+def _export(
+    tmp_path: Path, *, it: int = 3, n: int = 3, option_weights: bytes | None = None
+) -> tuple[Path, dict, dict]:
     """造一个任务包（含 opt/code/ts 三件可选与必需件），返回 (zip, index, plan)。"""
     plan = build_plan(
         PlanSpec(
@@ -198,6 +202,8 @@ def _export(tmp_path: Path, *, it: int = 3, n: int = 3) -> tuple[Path, dict, dic
     with zipfile.ZipFile(src / "ts_code.zip", "w") as z:
         z.writestr("tools/sim/export-rl-rollout.ts", "// ts\n")
     (src / "opt.tar").write_bytes(b"opt-" + b"x" * 32)
+    if option_weights is not None:
+        (src / "option_weights.json").write_bytes(option_weights)
     out = tmp_path / "tools.task.zip"
     index = export_bundle(
         BundleSpec(
@@ -206,6 +212,7 @@ def _export(tmp_path: Path, *, it: int = 3, n: int = 3) -> tuple[Path, dict, dic
             plan_bytes=dump_plan(plan),
             init_weights_path=src / "init_weights.json",
             code_zip_path=src / "code.zip",
+            option_weights_path=(src / "option_weights.json") if option_weights is not None else None,
             ts_code_zip_path=src / "ts_code.zip",
             opt_tar_path=src / "opt.tar",
             hub_url="https://hub.example",
@@ -213,6 +220,58 @@ def _export(tmp_path: Path, *, it: int = 3, n: int = 3) -> tuple[Path, dict, dic
         )
     )
     return out, index, plan
+
+
+def test_option_low_bundle_carries_the_frozen_option_weights(tmp_path: Path) -> None:
+    """option-low 的冻结上层策略随包走：云机没有仓，`nn-training/weights/**` 不在 code/ts 树里。"""
+    zip_path, index, _plan = _export(tmp_path, option_weights=OPT_W)
+    assert index["parts"]["option_weights.json"]["bytes"] == len(OPT_W)
+    dest = tmp_path / "art-opt"
+    import_bundle(zip_path, dest)
+    assert (dest / "option_weights.json").read_bytes() == OPT_W
+
+
+def test_stage_option_weights_puts_them_where_the_plan_reads_them(tmp_path: Path) -> None:
+    """计划里 `--option-weights` 是导出机的相对路径 ⇒ 导入时铺回 job 根（幂等）。"""
+    root = tmp_path / "art"
+    root.mkdir()
+    (root / "option_weights.json").write_bytes(OPT_W)
+    (root / "plan.json").write_text(
+        json.dumps(
+            {
+                "argv_template": [
+                    [
+                        "tools/sim/export-option-low-rollout.ts",
+                        "--option-weights",
+                        "nn-training/weights/hier-option-def/opt.json",
+                        "--out",
+                        "w0",
+                    ]
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    target = root / "nn-training" / "weights" / "hier-option-def" / "opt.json"
+    assert stage_option_weights(root) == str(target)
+    assert target.read_bytes() == OPT_W
+    mtime = target.stat().st_mtime_ns
+    assert stage_option_weights(root) == str(target)  # 同字节不重写
+    assert target.stat().st_mtime_ns == mtime
+
+
+def test_stage_option_weights_refuses_escape_paths(tmp_path: Path) -> None:
+    """包是不可信输入：绝对路径 / `..` 一律不铺（不许写出 job 根）。"""
+    root = tmp_path / "art"
+    root.mkdir()
+    (root / "option_weights.json").write_bytes(OPT_W)
+    (root / "plan.json").write_text(
+        json.dumps({"argv_template": [["x.ts", "--option-weights", "../outside.json"]]}),
+        encoding="utf-8",
+    )
+    assert stage_option_weights(root) == ""
+    assert not (tmp_path / "outside.json").exists()
+    assert (root / "option_weights.json").read_bytes() == OPT_W
 
 
 # ────────────────────────── 导出 / 导入 ──────────────────────────

@@ -1,0 +1,197 @@
+#!/usr/bin/env bun
+/**
+ * export-option-low-gate.ts — G3 单行节点导出器：跑同一 (stage, seed) 的两臂，
+ * 写 `gate_row.json`，可选组 BCV2 结果容器。
+ *
+ * 设计（plan/option-low-gate-cluster.plan.md v2）：
+ *   · 一任务 = 一对两臂，配对关系不跨节点；
+ *   · 统计/判定在 trainer 侧用原始逐局读数重算，本导出器只回两臂；
+ *   · 两臂同 wasm 后端、同 seed、同 targetMode=defense（与共享 arm 实现一致）。
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { StageJson } from '../../src/nn/config-stage'
+import { courseStagesOf, parseCourseJsonc } from './eval-course-ckpt'
+import { buildPack, serviceElapsedSec } from './pack-container'
+import { runGateRow, type GateRow } from './option-low-gate-arms'
+
+interface LevelJson {
+  stages?: StageJson[]
+  difficulty?: string
+  max_ticks?: number
+  player?: { lives?: number; level?: number }
+}
+
+const VALUE_FLAGS = new Set([
+  'stage',
+  'seed',
+  'low-weights',
+  'option-weights',
+  'alpha',
+  'stage-json',
+  'level',
+  'difficulty',
+  'max-ticks',
+  'lives-override',
+  'player-level',
+  'wver',
+  'option-wver',
+  'node-label',
+  'out',
+  'pack',
+  'service-started-at-ms',
+])
+
+function fail(msg: string): never {
+  console.error(`[gate-ol exporter] ${msg}`)
+  process.exit(2)
+}
+
+function arg(name: string, fallback = ''): string {
+  const i = process.argv.indexOf(`--${name}`)
+  return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback
+}
+
+function validateArgv(argv: readonly string[]): void {
+  for (let i = 2; i < argv.length; i++) {
+    const a = argv[i]
+    if (!a.startsWith('--')) fail(`unexpected positional argument: ${a}`)
+    const name = a.slice(2)
+    if (!VALUE_FLAGS.has(name)) fail(`unknown flag: ${a}`)
+    if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) fail(`${a} requires a value`)
+    i++
+  }
+}
+
+/** 纯函数：结果 manifest（单测直接对拍；Python 侧按这些字段校验）。 */
+export function buildGateManifest(input: {
+  stage: number
+  seed: number
+  wver: string
+  optionWver: string
+  difficulty: string
+  maxTicks: number
+  alpha: number
+  stageName: string
+  nodeLabel: string
+  elapsedSec: number
+}): Record<string, unknown> {
+  return {
+    mode: 'eval-gate',
+    gate: 'G3-option-low',
+    stage: input.stage,
+    seed: input.seed,
+    stage_name: input.stageName,
+    wver: input.wver,
+    option_wver: input.optionWver,
+    difficulty: input.difficulty,
+    max_ticks: input.maxTicks,
+    alpha: input.alpha,
+    corpus_fmt: 'full',
+    collector: 'option-low-gate',
+    node_label: input.nodeLabel,
+    elapsed_sec: input.elapsedSec,
+  }
+}
+
+function main(): void {
+  validateArgv(process.argv)
+  const stage = parseInt(arg('stage'), 10)
+  const seed = parseInt(arg('seed'), 10)
+  if (!Number.isInteger(stage) || stage < 2000) fail(`--stage invalid: ${arg('stage')}`)
+  if (!Number.isInteger(seed)) fail(`--seed invalid: ${arg('seed')}`)
+  const lowWeightsPath = arg('low-weights')
+  const optionWeightsPath = arg('option-weights')
+  const wver = arg('wver')
+  const optionWver = arg('option-wver')
+  const outDir = arg('out')
+  if (!lowWeightsPath) fail('--low-weights required')
+  if (!optionWeightsPath) fail('--option-weights required')
+  if (!wver || !optionWver) fail('--wver and --option-wver required')
+  if (!outDir) fail('--out required')
+  const alpha = Number(arg('alpha', '0.5'))
+  if (alpha !== 0.5) fail(`G3 cluster gate only supports --alpha 0.5 (got ${arg('alpha')})`)
+
+  const levelPath = arg('level')
+  const level = levelPath ? (parseCourseJsonc(readFileSync(levelPath, 'utf8')) as LevelJson) : null
+  const stageJsonRaw = arg('stage-json')
+  let stageObj: StageJson | null = null
+  if (stageJsonRaw) {
+    try {
+      stageObj = JSON.parse(stageJsonRaw) as StageJson
+    } catch {
+      fail('--stage-json is not valid JSON')
+    }
+  } else if (level) {
+    const stages = courseStagesOf(level as unknown as Parameters<typeof courseStagesOf>[0])
+    stageObj = (stages?.[stage - 2000] ?? null) as StageJson | null
+    if (!stageObj) fail(`stage ${stage} not found in ${levelPath}`)
+  } else {
+    fail('--stage-json or --level required')
+  }
+
+  const difficulty = arg('difficulty', level?.difficulty ?? 'hard')
+  const maxTicks = parseInt(arg('max-ticks', String(level?.max_ticks ?? 36000)), 10)
+  const livesRaw = arg('lives-override')
+  const levelRaw = arg('player-level')
+  const lives = livesRaw ? parseInt(livesRaw, 10) : (level?.player?.lives ?? null)
+  const playerLevel = levelRaw ? parseInt(levelRaw, 10) : (level?.player?.level ?? null)
+  if (livesRaw && !Number.isInteger(lives)) fail(`--lives-override invalid: ${livesRaw}`)
+  if (levelRaw && !Number.isInteger(playerLevel)) fail(`--player-level invalid: ${levelRaw}`)
+
+  const stageName = stageObj.name ?? String(stage)
+  const nodeLabel = arg('node-label')
+  const t0 = Date.now()
+  const row: GateRow = runGateRow({
+    id: 0,
+    stageLocal: stage - 2000,
+    stage: stageObj as StageJson,
+    stageName,
+    seed,
+    difficulty,
+    maxTicks,
+    lives,
+    level: playerLevel,
+    optionWeightsPath,
+    lowWeightsPath,
+    alpha,
+    forceV6: false,
+    holdNull: false,
+  })
+
+  mkdirSync(outDir, { recursive: true })
+  const rowJson = JSON.stringify(row)
+  writeFileSync(join(outDir, 'gate_row.json'), rowJson)
+  const manifest = buildGateManifest({
+    stage,
+    seed,
+    wver,
+    optionWver,
+    difficulty,
+    maxTicks,
+    alpha,
+    stageName,
+    nodeLabel,
+    elapsedSec: serviceElapsedSec(t0, process.argv),
+  })
+  const packPath = arg('pack')
+  if (packPath) {
+    writeFileSync(
+      packPath,
+      buildPack(manifest, [{ name: 'gate_row.json', data: Buffer.from(rowJson, 'utf8') }]),
+    )
+  }
+  console.log(
+    `[gate-ol exporter] s${stage} seed${seed} exec=${row.exec.outcome} low=${row.low.outcome} ` +
+      `pack=${packPath || '-'}`,
+  )
+}
+
+if (import.meta.main) {
+  try {
+    main()
+  } catch (e) {
+    console.error(e)
+    process.exit(1)
+  }
+}

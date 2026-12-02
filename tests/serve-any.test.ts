@@ -147,6 +147,7 @@ describe('serve-any mode 表与 agent 侧同集', () => {
     expect(persistModeFor('tools/sim/export-eval-game.ts')).toBe('eval')
     expect(persistModeFor('tools/sim/export-goal-rollout.ts')).toBe('goal')
     expect(persistModeFor('tools/sim/export-intent-rollout.ts')).toBe('intent')
+    expect(persistModeFor('tools/sim/export-option-low-rollout.ts')).toBe('option-low')
     // BC 是教师口径的独立出口（不进池）：null，而不是一个 token
     expect(persistModeFor('tools/sim/export-godai-bc.ts')).toBeNull()
     expect(persistModeFor('tools/sim/nope.ts')).toBeNull()

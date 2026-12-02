@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 
 from common.log import log
+from common.paths import REPO_ROOT
 from common.protocol import coef_active
 from remote import weights_standard
 from trainer.loop_transport import (
@@ -35,6 +36,7 @@ from trainer.loop_transport import (
     kickstart_warn_kind,
     require_remote_transport,
     resolve_route,
+    resolve_shard_corpus_fmt,
     wire_from_result,
 )
 from worker.loop_round import RemotePpoJob
@@ -214,6 +216,8 @@ class RemoteJob:
         self._demo_raw: bytes | None = None
         self._bundle_index: dict | None = None
         self._wire: dict | None = None
+        #: 已报过的控制台全局 epoch 倍数（同一值只打一行；None = 当前 auto）。
+        self._epoch_mult_global_note: float | None = None
 
     @property
     def code_zip_path(self) -> Path:
@@ -408,8 +412,20 @@ class RemoteJob:
         """拼 `PublishSpec` 并交给 `publish_job`（纯数据组装，不含策略分支）。"""
         from biz.reward_library import METRICS_VERSION
         from remote.hub_publish import PublishSpec, publish_job
+        from worker.config_file import global_epoch_mult
 
         args = self._host.args
+        # ★ 2026-12-02（控制台首页「PPO worker」块头的 epoch 倍数 select）：轮边界重读一次，
+        #   非 auto 随 job 下发、worker 端用它压过 notebook 起的 `--epoch-mult`（改 notebook 要
+        #   重启 cell，这条不用）。auto（None）⇒ manifest 不添键，旧 job_id/旧字节不变；导出
+        #   任务包（export_path）不带：那条腿的倍数仍由包/notebook 声明。
+        em_global = global_epoch_mult() if export_path is None else None
+        if em_global is not None and em_global != self._epoch_mult_global_note:
+            self._epoch_mult_global_note = em_global
+            log(
+                f"[publish] 训练放大：控制台全局 epoch 倍数 = {em_global:g}x"
+                "（随 job 下发，压过 notebook 的 CFG.epoch_mult）"
+            )
         return publish_job(
             PublishSpec(
                 job_root=setup.job_root,
@@ -437,6 +453,8 @@ class RemoteJob:
                 lam=float(getattr(args, "lam", 0.95)),
                 mode=args.mode,
                 epochs=int(args.epochs),
+                # 全局档（见上面 `em_global`）：非 auto 才进 manifest；auto ⇒ 省略键。
+                epoch_mult=em_global,
                 mb=int(args.mb),
                 lr=float(args.lr),
                 kl_coef=float(getattr(args, "_kl_coef", 0.0) or 0.0),
@@ -535,6 +553,20 @@ class RemoteJob:
         from remote.bundle import BundleSpec, export_bundle
 
         assert plan_bytes is not None  # 调用方保证（kind=run）
+        # option-low 的冻结上层策略：仓内路径 → 绝对路径（云机没有仓，必须随包走）。
+        opt_file: Path | None = None
+        opt_arg = str(getattr(args, "option_weights", "") or "").strip()
+        if opt_arg:
+            cand = Path(opt_arg)
+            if not cand.is_file():
+                cand = REPO_ROOT / opt_arg
+            if cand.is_file():
+                opt_file = cand
+        if str(getattr(args, "mode", "") or "") == "option-low" and opt_file is None:
+            raise SystemExit(
+                "[run_rl] option-low 导出缺 option 权重："
+                f"{opt_arg or '（课程未写 option_weights）'}——云机每局 rollout 都要它"
+            )
         index = export_bundle(
             BundleSpec(
                 out_zip=export_path,
@@ -542,6 +574,7 @@ class RemoteJob:
                 plan_bytes=plan_bytes,
                 init_weights_path=args.out,
                 code_zip_path=cast(Path, self._code_zip_path),
+                option_weights_path=opt_file,
                 job_dir=Path(job_root) / jid,
                 hub_url=hub_url,
                 note=f"run_rl --export-bundle（it{manifest['it']} 之后整段；" f"course={getattr(args, 'course_name', '') or '-'}）",
@@ -666,9 +699,13 @@ class RemoteJob:
             exporting=export_path is not None,
             it=it,
             it_dir=str(it_dir),
-            # 形态一致性门（2026-11-30，it209 事故）：盘上 shard 与要发布的包必须是同一形态。
-            corpus_fmt=str(getattr(args, "corpus_fmt", "full") or "full"),
         )
+        # ★ 2026-12-01：发布格式只认 shard 自述，不认 `args.corpus_fmt`（那是采样端读数）。
+        # 全局档在采样后被切换 / trainer 重启复用旧 shard 时，本轮仍按 shard 原格式打包，
+        # job 才能被 worker 正常领取。零落盘段账与盘上 shard 在此合流为同一份真相。
+        # 用 `local_shards`（实际扫到的）而非 gate 后的 `shard_dirs`：导出腿刻意返回空集，
+        # 但盘上 shard 的格式仍决定那一份包怎么打。
+        self._published_fmt = resolve_shard_corpus_fmt(local_shards, mem)
         # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `trim_shards_to_quota`
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
         #   PPO 侧 `per_stage_quota` 的截断保留作第二道保险（裁后几乎不会再有触发）。
@@ -784,7 +821,10 @@ class RemoteJob:
         #   命中即不再读盘/重压（打包只剩拼接 + sha256）；缺的（local 兜底腿 / 预采子进程 /
         #   配额裁剪后补漏）由 `_pack_segmented` 现场读盘。轮号或 `wire_diet` 对不上 ⇒ `None`
         #   （宁可慢一轮，也不发一份与 manifest 自述不符的字节）。
-        corpus_fmt = str(getattr(args, "corpus_fmt", "full") or "full")
+        # 发布端格式来源 = `_remote_course_and_shards` 从本轮 shard 自述推断的那一份，
+        # 与 `args.corpus_fmt`（采样端 / 全局档）彻底脱钩——段身份、兜底 slim、manifest
+        # 自述、转换器四处都读这一个局部量（见 PackInputs）。
+        corpus_fmt = str(getattr(self, "_published_fmt", "") or "full")
         _taken = self._host.payload_parts.take(it, wire_diet=wire_diet, corpus_fmt=corpus_fmt)
         if mem and _taken is None:
             # 零落盘轮没有盘上副本可回退（`take` 的降级路只在有磁盘 shard 时成立）。

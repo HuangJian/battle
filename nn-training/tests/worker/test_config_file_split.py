@@ -6,7 +6,7 @@
 本文件钉四件事：
 
 1. **定义唯一**——三名不许在 `config.py` 里再实现一遍；
-2. **依赖面闭集**——只准 stdlib（`json`/`pathlib`/`typing`）+ `common.distribution`；**不** import `rl.*`；
+2. **依赖面闭集**——只准 stdlib（`json`/`math`/`pathlib`/`typing`）+ `common.distribution`；**不** import `rl.*`；
 3. **转发同一对象**——门面每个名与新家是 `is`；
 4. **契约语义没变**（功能性）：路径唯一来源 = `common.distribution.rl_config_path()`（env
    `BCITY_RL_CONFIG` 可重定向）· 读不到 / 顶层不是 dict / 坏 JSON ⇒ 空 dict（等价「没配旋钮」）。
@@ -32,9 +32,24 @@ NEW_FILE = ROOT / "worker" / "config_file.py"
 MOVED_NAMES = {"RL_CONFIG_ENV", "read_rl_config_file", "rl_config_path"}
 #: 后来**原生**长在 config_file.py 的名字（不是搬迁，但同样只许在这家实现）：
 #: 控制台「采样格式」全局开关（2026-11-20）。
-NATIVE_NAMES = {"CORPUS_FMT_MODES", "global_corpus_fmt"}
+NATIVE_NAMES = {
+    "CORPUS_FMT_MODES",
+    "global_corpus_fmt",
+    # 2026-12-02 控制台全局 epoch 倍数（`rl.epoch_mult_mode`）：与采样格式同一张白名单、
+    # 同一条轮边界热读，原生长在文件面。
+    "EPOCH_MULT_CHOICES",
+    "epoch_mult_from_rl",
+    "global_epoch_mult",
+}
 
-ALLOWED_IMPORTS = {"__future__", "json", "pathlib", "typing", "common.distribution"}
+ALLOWED_IMPORTS = {
+    "__future__",
+    "json",
+    "math",  # 倍率取整（ceil）只在文件面做，不 import 训练栈
+    "pathlib",
+    "typing",
+    "common.distribution",
+}
 
 
 def _tree(path: Path) -> ast.Module:

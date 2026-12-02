@@ -261,6 +261,19 @@ def _zero_stats() -> dict[str, float]:
     }
 
 
+def empty_stats() -> dict[str, float | bool]:
+    """空 chunks 的统计键集（intent / option-low 两条 Paddle 头共用同一份）。"""
+    return {
+        "policy": 0.0,
+        "value": 0.0,
+        "entropy": 0.0,
+        "kl": 0.0,
+        "gnorm": 0.0,
+        "mean_ret": 0.0,
+        "early_stopped": False,
+    }
+
+
 def _paddle_backend() -> Backend:
     """Paddle 侧的算子表（与 `engine._torch_backend` 逐字段对应，钩子调用时解引用）。"""
     return Backend(

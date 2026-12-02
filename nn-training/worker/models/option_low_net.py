@@ -62,6 +62,30 @@ class OptionLowNet(StudentNet):
         z = torch.cat([pf, context.float()], dim=1)
         return self.low_head(z), self.low_value_head(z)
 
+    def forward(
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        extra: torch.Tensor | None = None,
+        context: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """`forward_option_low` 的**位置参数别名**，唯一目的是让 `DataParallel` 能代理它。
+
+        DP 只把 `forward` 分发到各卡；自定义方法名它不认识（直接调 = `AttributeError`），
+        而先 `unwrap_module` 再调又让前向绕过 DP（只有 `device_ids[0]` 在算，2026-12-02
+        kaggle 双 T4 现场：卡 1 util 恒 0%）。所以训练前向在包装形态下走
+        `model(obs, scalars, extra, context)`，非包装形态仍走 `forward_option_low`。
+
+        **不加关键字参数**：DP 的 kwargs 不 scatter，而 `alpha` 本来也不属于网络
+        （它只在 `forward_mixture` 里参与混合物 log-prob）。
+
+        `extra`/`context` 带默认值只为兼容 `StudentNet.forward` 的签名（mypy override 检查：
+        子类只能加可选参数）；`context` 缺席时直接报错，不猜。
+        """
+        if context is None:
+            raise ValueError("OptionLowNet.forward: context 必传（DP 代理入口）")
+        return self.forward_option_low(obs, scalars, extra, context)
+
     def arch(self) -> dict:
         d = super().arch()
         d["kind"] = "option-low"

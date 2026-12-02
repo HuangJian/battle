@@ -418,10 +418,10 @@ def check_mode_and_d14(st: JobState) -> None:
     """per-tick 红线 + D14 语料血缘（跨课程语料绝不混训）。"""
     manifest = st.manifest
 
-    # ---- mode 红线（per-tick / intent；goal 无远端训练核） ----
-    if manifest["mode"] not in ("per-tick", "intent"):
+    # ---- mode 红线（per-tick / intent / option-low；goal 无远端训练核） ----
+    if manifest["mode"] not in ("per-tick", "intent", "option-low"):
         raise ProtocolError(
-            f"mode={manifest['mode']!r} 不支持远程——训练核只有 per-tick / intent，拒收"
+            f"mode={manifest['mode']!r} 不支持远程——训练核只有 per-tick / intent / option-low，拒收"
         )
 
     # ---- D14 语料血缘：job.course_fp == 每个 shard 的 manifest.course_fp ----

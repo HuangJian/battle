@@ -21,10 +21,12 @@
 from __future__ import annotations
 
 import json
+import time
 from email.message import Message
 from io import BufferedIOBase
 from typing import Any
 
+from common.logutil import tag_logger
 from common.protocol import (
     FAIL_BODY_MAX,
     RESULT_BODY_MAX,
@@ -33,6 +35,11 @@ from common.protocol import (
     unpack_result_v2,
 )
 from remote.push_dispatch import accept_result
+
+#: 失败回报必须在 **hub 自己的日志流**里响亮喊出来（2026-12-01 用户口径：worker 和 hub
+#: 两端都要报错，不要静默失败）。`BaseHTTPRequestHandler.log_message` 只走 handler 的
+#: stderr，控制台吞掉它就只剩账本里一行 `job_failed`——现场看着像 hub 不知道 job 失败。
+_log = tag_logger("hub-server", lambda: time)
 
 
 class ResultRoutes:
@@ -199,7 +206,7 @@ class ResultRoutes:
                     "ts": rec["ts"],
                 },
             )
-            self.log_message("JOB FAILED %s: %s", jid, rec["reason"])
+            _log(f"★ JOB FAILED {jid}（worker={rec['worker'] or '?'}）：{rec['reason']}")
         self._json(
             {"job_id": jid, "status": "failed-recorded" if recorded else "already-recorded"}
         )

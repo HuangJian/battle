@@ -14,6 +14,12 @@
 - 关卡难度**唯一口径 = 人类熟练玩家体验**；NN 胜率低 ⇒ **训练侧问题，不降难度**；「超越教师」是起点不是终点，教师胜率**不是天花板**。
 - **任务侧不可动**（命数/敌数/关卡形态/终局标准）· **训练侧可动**（奖励塑形/GAE λ/value 头/算法）。
 
+### 0.3 新网络架构接口基线
+
+扩展新架构（新模型/新头/新语料线）**必须同时做齐** ① **GPU 双卡** · ② **Paddle + CUDA 双框架** ·
+③ **replay 语料**（`corpus_fmt='replay'`，worker 端重建 obs/scalars/extra）。
+先契约后实现再逐字节 parity；只在 torch/full 单腿跑通 = 未交付。
+
 ## 1. Read These Before Writing Any Code
 
 `MANIFEST.md`（§13「三关」终审）→ `DECISIONS.md`（只扩展不违背）→ 活跃 plan（`plan/mvp.md` §10 的 MVP DoD 对每个改动都成立；
@@ -37,8 +43,8 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 - **分层**：`src/game/` 仿真（`World` 唯一写者）· `src/ai/` · `src/presentation/` 只读渲染/UI · `src/config/` 数据行 ·
   `src/{snapshot,replay,audio,utils,assets,perf}/` 支撑 · `tests/` 镜像关注点（目录树 → details §3）。
 - **canvas 只画战场**（416×416，DPR 走 offscreen）；HUD/菜单/浮层是 HTML/CSS，不得搬回 canvas。**坦克精灵朝上**（渲染按方向旋转）；`genId()` 是实体 ID 唯一来源。
-- **`dashboard/` = 训练控制台**（独立 bun 项目，:8900）：只 import 各目录 `index.ts` 桶；仓库内**唯一**允许跨项目 import 的边界
-  （只读消费 `src/` 契约与 `tools/agent/codehash-files`），反向禁止；自带 `node_modules` + 入库 `bun.lock`（门禁见 §9）。
+- **`dashboard/` = 训练控制台**（独立 bun 项目，:8900）：只 import 目录桶；唯一跨项目 import 边界（只读 `src/` 契约与
+  `tools/agent/codehash-files`），反向禁止；自带 `node_modules` + 入库 `bun.lock`（门禁 → details §3/§9）。
 
 ## 4. Development Workflow — Executing a Plan Autonomously
 
@@ -52,16 +58,16 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 ### Hard rules (NEVER)
 
-- **Never `git stash`** —— 任何子命令/flag（两次毁过对象库）；A/B 用 `git worktree add --detach <dir> HEAD`。
-- **永不 `git push`**（推是人的事）· git 路径不含 `..` · 不给 git 命令接 `2>/dev/null` · 不用 `||` 串两个 git 写 · 改名/删除用 `mv`/`rm`（**非** `git mv`/`git rm`）。
+- **Never `git stash`** —— 任何子命令/flag；A/B 用 `git worktree add --detach <dir> HEAD`。
+- **永不 `git push`** · git 路径不含 `..` · 不给 git 命令接 `2>/dev/null` · 不用 `||` 串两个 git 写 · 改名/删除用 `mv`/`rm`（**非** `git mv`/`git rm`）。
 - **Never start the dev server / 开浏览器**验证改动（验证 = 门禁；UI 例外 → details §5.5）。
 - **训练操作唯一入口 = 控制台**（`bun run dashboard` :8900）或同源 API；绕过 = 漏课程开关 / 暂停解禁 / hub 三件套。
-- **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」；本机算在控制台起本机 worker，零 worker 就等，**永不**就地降级。
-- **NN 训练禁裸 `python`**：无头 → `bun dashboard/src/launch/cli.ts --script <x>.py`（常驻=serve；per-course run_rl/run_bc 被闸拒，一次性腿例外）；其余 → 控制台。
-- **NN 训练变更/评估/教训 → `docs/nn/*.md` 顶部**（`## §<该文件当前最大号+1>`；索引 `docs/nn.progress.md`）；改架构前先读该档。
+- **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」；**本机无 GPU ⇒ agent 不得开本机 worker**（零 worker 就等，本机 worker 只能由人启动，细则 → details §5.14），**永不**就地降级。
+- **NN 训练禁裸 `python`**：无头 → `bun dashboard/src/launch/cli.ts --script <x>.py`；其余 → 控制台（分流细则 → details §5.6）。
+- **NN 训练变更/评估/教训 → `docs/nn/*.md` 顶部**（编号/索引细则 → details §5.9）；改架构前先读该档。
 - **提交走临时消息文件** `git commit -F tmp/<ascii-file>`，完成后 `git log -1 --pretty=fuller` 核对（`-m` 会静默失败）。
 - **未跟踪的 `*.md` 不得 `git add`**（也禁 `git add -A` / `git add .`）；只提交已跟踪的与人点名的那份。
-- **长任务不 sleep 等待**：后台跑 + 干别的活；必须等时用有界 marker-grep 循环（命中即退）。
+- **长任务不 sleep 等待**：后台跑 + 干别的活；必须等时用有界 marker-grep 循环。
 
 ### Language & tooling
 
@@ -71,16 +77,14 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 ### Commands (canonical)
 
 ```
-bun run check   # green 的定义（只判根项目；组成见 §9 / details §5.2）
+bun run check   # green 的定义（只判根项目；→ details §5.2/§9）
 bun run build   # oxlint && bun check --no-script && vite build
-bun run test    # 按本地 git 改动跑，只打印失败  |  typecheck / lint / format / dev(:8956) / setup(装 hook)
-bun run freeze:check  # God-AI det 签名 vs golden（~4s）红 ⇒ 新纪元三件套（§6.3b）；freeze:l2 可达性审计
+bun run test    # 只跑改动相关，只打失败  |  typecheck / lint / format / dev(:8956) / setup
+bun run freeze:check  # det 签名 vs golden；红 ⇒ 新纪元三件套（§6.3b）
 cd dashboard && bun install && bun run typecheck && bun run test   |   bun run dashboard（:8900）
 ```
 
-- `bun run test` 何时跑/跳、`HEAVY_TESTS` 名单的判据与复测法 → details §5.3。
-- `bun test` 必带 `--parallel=<物理核数> --timeout=50000`；过滤/排除见 details §5.4。
-- **仿真配对评估**：`eval-course-ckpt` + 进程池 + sampler 集群（details §5.15）。
+- `bun test` 必带 `--parallel=<物理核数> --timeout=50000`；跳跑/HEAVY/过滤/配对评估 → details §5.3–5.4、§5.15。
 
 ### Style & placement
 
@@ -146,7 +150,7 @@ SVG 手写于 `src/assets/sprites/`（96×96 viewBox，坦克朝上），注册�
 ## 15. Closed-loop corpus discipline (RL / CMA-ES / sweep)
 
 任何「评估 → 更新 → 再评估」的环都在自优化评估集：不轮换语料，分数涨而能力不涨（案例 → details §15）
-**15.1** 每轮换语料：第 *it* 轮 `(stage, seed)` 不得与更早轮重复（抽 key 带 `runSeed, it`，resume-safe）；重磨固定集 = 记忆化，指标作废 ·
+**15.1** 每轮换语料：第 *it* 轮 `(stage, seed)` 不得与更早轮重复（resume-safe 细则 → details §15）；重磨固定集 = 记忆化，指标作废 ·
 **15.2** 微语料是哨兵不是判决 · **15.3** 部署模式单独评估（采样 ≠ greedy；不同权重 60/60 相同对局 = 坍缩指纹）·
 **15.4** 每次 update 必读 kl / entropy / value / gnorm（大批次是 KL 稳定器）· **15.5** 改语料/课程/奖励语义 = 新实验：新 `--out`/`--traj` + 一条 DECISIONS，**不得跨改动续跑** ·
 **15.6** RL 默认 stream 模式，`--stream 0` 写理由且保持 stream 路径有人跑。

@@ -70,7 +70,7 @@ from remote.train_common import (
     TrainSpec,
     _core_result,
     blob_wanted,
-    build_policy,
+    build_policy_from_spec,
     check_demo_bank,
     course_prep,
     decode_demo_bank,
@@ -78,10 +78,12 @@ from remote.train_common import (
     load_ppo_data,
     paddle_intent_update,
     paddle_model_api,
+    paddle_option_low_update,
     policy_mode,
     ppo_done_log,
     ppo_shards_root,
     reject_unsupported_intent_knobs,
+    torch_option_low_update,
 )
 from worker.ppo.demo import DemoBank
 from worker.ppo.rng import PPORng
@@ -441,12 +443,8 @@ def _torch_model(st: CoreRun) -> None:
     # 标注为 torch.nn.Module（而非推断出的 PPOStudent）：多卡分支要把 model 换成
     # DataParallel，且下游 save_weights_json / load_state_into 收的就是 Module。
     t_build = time.time()
-    model: torch.nn.Module = build_policy(manifest, init_w, spec.intent_api, ppo_engine.build_ppo)
-    prep_b.add(
-        "建模型",
-        f"{secs(time.time() - t_build)}s"
-        f"（build_{'intent' if policy_mode(manifest) == 'intent' else 'ppo'}）",
-    )
+    model: torch.nn.Module = build_policy_from_spec(manifest, init_w, spec, ppo_engine.build_ppo)
+    prep_b.add("建模型", f"{secs(time.time() - t_build)}s（build_{policy_mode(manifest)}）")
     # 设备解析（2026-09-10 TPU 接力）：--device tpu/xla 走 torch_xla 的 xla_device()，
     # 而不是 torch.device("xla")——后者在部分 torch_xla 版本上拿不到带序号的设备句柄。
     # torch_xla 只在真的选了 TPU 时才 import（未装 torch_xla 的机器行为不变）。
@@ -707,7 +705,7 @@ def _torch_ref(st: CoreRun) -> None:
         # 重演（而它只会被写成一行云机日志，训练侧看到的是超时）。
         try:
             t_ref = time.time()
-            ref_model = build_policy(manifest, ref_path, spec.intent_api, ppo_engine.build_ppo)
+            ref_model = build_policy_from_spec(manifest, ref_path, spec, ppo_engine.build_ppo)
             load_state_into(ref_model, str(ref_path))
             for p in ref_model.parameters():
                 p.requires_grad = False
@@ -742,7 +740,6 @@ def _torch_ppo(st: CoreRun) -> None:
             manifest, demo_bank, demo_coef, float(manifest.get("value_anchor", 0.0) or 0.0)
         )
 
-    st.shards_root = ppo_shards_root(spec.job_dir, iter_info)
     # ---- PPO：load → chunk → update（同一 backend 调用链，D4） ----
     # ★ §4.2（2026-09-21）：grad 段（含读 shard / 分块）的崩溃归确定性失败。
     # 为什么连读 shard 一起包：那同样是「这份字节决定的」失败（缺字段/形状不符），
@@ -812,6 +809,8 @@ def _torch_ppo(st: CoreRun) -> None:
                 kl_coef=float(kick_kl),
                 value_warmup_epochs=int(manifest.get("value_warmup_epochs", 0) or 0),
             )
+        elif mode == "option-low":
+            agg = torch_option_low_update(st, _cancel_at_epoch_boundary)
         else:
             agg = ppo_engine.ppo_update(
                 TorchUpdateSpec(
@@ -974,7 +973,7 @@ def _torch_artifacts(st: CoreRun) -> None:
         opt_sent_raw = opt_delta.pack_opt_delta(
             base_state,
             _to_cpu_state(opt.state_dict()),
-            base_sha=hashlib.sha256(opt_raw).hexdigest(),
+            base_sha=hashlib.sha256(opt_raw).hexdigest(), log=log,
         )
     opt_tar_b64 = encode_opt_tar(opt_sent_raw)
     # ---- R0（M0）：记下「本机跑出的这份产物在哪」→ 身份映射的 **pending** ----
@@ -1203,8 +1202,7 @@ def _paddle_ppo(st: CoreRun) -> None:
     import worker.ppo.engine_paddle as engine_paddle
     import worker.ppo.np_core as ppo_np
 
-    shards_root = ppo_shards_root(spec.job_dir, iter_info)
-    st.shards_root = shards_root
+    st.shards_root = ppo_shards_root(spec.job_dir, iter_info)
     if spec.on_ppo_start is not None:
         try:
             spec.on_ppo_start()
@@ -1241,6 +1239,8 @@ def _paddle_ppo(st: CoreRun) -> None:
                 steps_box,
                 _cancel_at_epoch_boundary if spec.should_cancel is not None else None,
             )
+        elif mode == "option-low":
+            agg = paddle_option_low_update(st, steps_box, _cancel_at_epoch_boundary)
         else:
             load_ppo_data(st, ppo_np)
             agg = engine_paddle.ppo_update(
@@ -1353,7 +1353,7 @@ def _paddle_artifacts(st: CoreRun) -> None:
         opt_sent_raw = opt_delta.pack_opt_delta(
             base_state,
             sent_state,
-            base_sha=hashlib.sha256(st.opt_raw).hexdigest(),
+            base_sha=hashlib.sha256(st.opt_raw).hexdigest(), log=spec.log,
         )
     st.wj_raw, st.wj_sent_raw = wj_raw, wj_sent_raw
     st.opt_tar_raw, st.opt_sent_raw = opt_tar_raw, opt_sent_raw

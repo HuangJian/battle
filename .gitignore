@@ -4,6 +4,7 @@ tools/perf/results/
 
 .workbuddy/
 .vscode/
+.trae/
 
 *.local
 .DS_Store

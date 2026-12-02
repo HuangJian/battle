@@ -46,9 +46,9 @@ __all__ = [
     "profile_for",
 ]
 
-#: 三种 mode。与 `CourseConfig.mode` 的 `Literal` **同集**（`test_course_modes` 双向钉住：
+#: 四种 mode。与 `CourseConfig.mode` 的 `Literal` **同集**（`test_course_modes` 双向钉住：
 #: 加 mode 忘了加 profile / 加 profile 忘了加 Literal 都会红）。
-MODES: frozenset[str] = frozenset({"per-tick", "intent", "goal"})
+MODES: frozenset[str] = frozenset({"per-tick", "intent", "goal", "option-low"})
 
 #: 键的类别。`arg` 标量直接写 args · `arg_special` 写 args 但要折叠/加 guard（见
 #: `CourseConfig.flat_overrides` 的专门代码段）· `block` 嵌套块由读方从课程对象取 ·
@@ -112,6 +112,9 @@ COURSE_KEYS: dict[str, CourseKey] = {
     "greedy_quota": CourseKey("greedy_quota", "arg_special", "嵌套块 → dict"),
     "reward": CourseKey(None, "block", "奖励块由 run_rl/奖励编译读课程对象（不是 args 标量）"),
     "bc": CourseKey("bc", "arg"),
+    "option_weights": CourseKey(
+        "option_weights", "arg", "P′-4c option-low 的上层 option 策略权重（只被该 mode 的 rollout 命令读）"
+    ),
     "freeze": CourseKey("freeze", "arg_special", "list → list（pydantic 容器不可直接进 args）"),
     "freeze_heads": CourseKey("freeze_heads", "arg_special", "list → list"),
     "lr": CourseKey("lr", "arg"),
@@ -218,6 +221,40 @@ MODE_FORBIDDEN: dict[str, dict[str, str]] = {
     #: goal 整体不可开课（`run_rl` 入口冻结：无远端 PPO 实现）⇒ 没有「写了不生效」的问题，
     #: 只有 `ModeProfile.enabled=False`；详见 `MODE_PROFILES["goal"]`。
     "goal": {},
+    #: P′-4c：option-low 的本机 smoke 腿（`worker/scripts/run_option_low_pilot.py`），
+    #: 常驻训练/远端 PPO/eval 都还没接线 ⇒ 下列键在本 mode 的执行链上**没有读点**。
+    "option-low": {
+        "target_transitions": "pilot 按 seed_rotate/CLI 固定局数采集（无 volume 窗口）",
+        "max_games_per_stage": "pilot 没有按 stage 的配额/硬顶链",
+        "rotation_mode": "pilot 无逐轮窗口（那套在 per-tick 的 volume 配额里）",
+        "rotation_per_it": "同上（窗口只服务 per-tick 动态采集）",
+        "rotation_pinned": "同上（窗口只服务 per-tick 动态采集）",
+        "autonomous_cloud_overrides": "pilot 不派云端采样档",
+        "state_init": "option-low exporter 不接受 --init-snapshot",
+        "demo_bank": "option-low PPO 没有 demo 混 batch",
+        "demo_bc_coef": "同 demo_bank",
+        "demo_per_mb": "同 demo_bank",
+        "value_anchor": "option-low PPO 没有 value 门控牵引",
+        "ppo_schedule": "远端 option-low PPO 只读课程顶层 lr/epochs/mb（无逐段 schedule）",
+        "kickstart_ref": "option-low PPO 不建 ref 模型（无 kickstarting KL）",
+        "kickstart_init": "同 kickstart_ref",
+        "kickstart_decay": "同 kickstart_ref",
+        "kickstart_burn": "同 kickstart_ref",
+        "freeze": "option-low 无逐层冻结链",
+        "freeze_heads": "同 freeze",
+        "dodge": "低层由 option-low head 代替 L0 闪避（无 dodge 分支）",
+        "decision_events": "option-low 每 tick 决策（无事件决策门）",
+        "decision_k": "option-low 每 tick 决策（无 K 窗口）",
+        "opening_connect": "option-low exporter 不做开场接管",
+        "ppo_loader": "option-low 固定 eager 装载",
+        "gates": "option-low 不跑跨课门",
+        "breakers_off": "option-low 不跑常驻熔断器",
+        "ent_break": "option-low 不跑常驻熔断器",
+        "ent_break_consec": "同 ent_break",
+        "ent_break_max_winrate": "同 ent_break",
+        "eval_stages": "option-low 的干净评估走 eval-option-low-gate.ts（不是 m1 的 stage 语料）",
+        "eval_games_per_stage": "同 eval_stages（G3 用 700 局配对）",
+    },
 }
 
 
@@ -281,6 +318,20 @@ MODE_PROFILES: dict[str, ModeProfile] = {
         enabled=False,
         note="承诺步；`run_rl` 入口冻结（无远端 PPO 实现）——盘上 0 门课程在用",
     ),
+    "option-low": ModeProfile(
+        name="option-low",
+        action_space="joint24",
+        reward_kinds=frozenset({"formula"}),
+        sampling_kinds=frozenset({"fixed"}),
+        forbidden=frozenset(MODE_FORBIDDEN["option-low"]),
+        eval_reader="m1",
+        paddle_supported=True,
+        enabled=True,
+        note=(
+            "P′-4c 每 tick 24 联合动作（hold2×move4×fire3）+ 显式混合物 μ；"
+            "远端 Paddle PPO 已接线（2026-12-01 G3）；干净评估走 eval-option-low-gate"
+        ),
+    ),
 }
 
 
@@ -296,6 +347,7 @@ MODE_DEFAULTS: dict[str, dict[str, object]] = {
     "per-tick": {},
     "intent": {"lr": 1e-4, "normalize_ret": 1},
     "goal": {},
+    "option-low": {"lr": 1e-4, "normalize_ret": 1},
 }
 
 
