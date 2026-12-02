@@ -215,6 +215,9 @@ export interface ModeView {
   /** 全局采样格式的当前值（2026-11-20，`'auto'|'full'|'replay'`；缺省 auto）——
    *  可选（additive）：旧视图/夹具不带此键时 UI 回退缺省。 */
   samplingFmt?: string
+  /** 全局 epoch 倍数的当前值（2026-12-02，白名单挡位；`null`/缺省 = auto）——
+   *  可选（additive）：旧视图/夹具不带此键时 UI 回退 auto。 */
+  epochMult?: number | null
 }
 
 export interface MetricsView {

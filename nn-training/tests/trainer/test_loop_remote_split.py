@@ -99,6 +99,9 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_code_zip_path": frozenset({"loop_remote_job.py"}),
     "_collect_child": frozenset(),
     "_demo_raw": frozenset({"loop_remote_job.py"}),
+    # 2026-12-02（控制台全局 epoch 倍数）：每轮发布重读全局档后打一行（同值去重）——
+    # 纯日志簿记，只归 job 相位。
+    "_epoch_mult_global_note": frozenset({"loop_remote_job.py"}),
     "_kl_cum": frozenset(),
     "_host": frozenset(
         {"loop_remote_fail.py", "loop_remote_push.py", "loop_remote_job.py", "loop_remote_drive.py"}
@@ -188,6 +191,9 @@ DELAYED_IMPORTS: dict[str, frozenset[str]] = {
             "remote.push_client",
             "trainer.collect_only",
             "worker.config",
+            # 2026-12-02（控制台全局 epoch 倍数）：发布相位重读 `rl.epoch_mult_mode` 再交给
+            # `PublishSpec`——与 `worker.config`（notebook 旋钮）同层、同一条相位自带 import。
+            "worker.config_file",
             "trainer.dispatch_queue",
             "worker.resume",
             # greedy 结果配额（plan/greedy-outcome-quota rev4）：预筛模块延迟 import，

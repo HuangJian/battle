@@ -8,6 +8,39 @@
 
 ---
 
+## §85 控制台全局 `epoch_mult`（override notebook 的 `CFG.epoch_mult`；2026-12-02）
+
+**背景**：`CFG.epoch_mult`（PPO 每轮更新遍数 ×N）用来按 worker 机器配置对齐 rollout / PPO 耗时；
+改它要编辑 notebook + 重启 cell，多课并行时无法按当前机群临时换挡。参考「采样格式
+auto|full|replay」，首页「PPO worker」块头加 `epoch 倍数` select（auto / 0.5x…10x）。
+
+**落地**
+- 写盘：`rl.epoch_mult_mode`（数字；auto = **删键**）。训练侧每轮发布 PPO job 时重读
+  `worker.config_file.global_epoch_mult()`，非 auto 时把值写进 manifest 的 `epoch_mult`。
+- 生效：`remote/train_common.course_prep` 经 `job_epoch_mult(manifest, --epoch-mult)` 让 manifest 值
+  **压过** notebook 起的 `--epoch-mult`（替换，不是相乘）；`epochs_eff = ceil(manifest.epochs × N)`、
+  最少 1，与离线盘同一个 `effective_epochs`。auto ⇒ 键缺席，旧 manifest / 旧 job_id 逐字节不变。
+- 只在**在线 PPO job**（kind=ppo/iter）生效；导出任务包（kind=run）不带该键，那条腿的倍数仍由
+  包/notebook 声明（`remote/plan_run` 把 notebook 的 `CFG.epoch_mult` 并入 `epochs` 并落
+  `manifest.epoch_mult_applied` 供日志追溯）。
+- **worker 日志**（`course_prep` 的 prep 行，`base > 0` 即 PPO 轮**每轮都打**）同时报出两个来源与赢家：
+  `全局 0.5x 压过 notebook 2x` / `全局 2x 与 notebook 2x 一致` / `全局 auto；notebook 2x 生效`，
+  后接 `PPO epochs ×N ⇒ 遍数（manifest 基础遍数）`。`auto + 1x` 也打（否则「全局配置没送到 worker」
+  与「这行没印」无法区分）。离线腿的 notebook 放大已并入 `epochs`（`manifest.epoch_mult_applied`）⇒
+  日志写 `全局 auto；notebook 2x 已并入 manifest`，不谎报 1x。
+
+**为什么不能更简单**：只在 trainer 侧把 `epochs` 乘好不行 —— worker 的 `--epoch-mult` 会二次放大
+（全局 0.5× + notebook 2× 变成 1×）；改 worker serve argv 又要重启 cell，正是本开关要避开的事。
+
+**坑**：`1x` ≠ auto（auto 听 notebook；1x 是压成 1 遍）；白名单两侧同源（TS `EPOCH_MULT_CHOICES` /
+py `EPOCH_MULT_CHOICES`），脏值 = auto 不猜；manifest 里的坏值由 worker 响亮拒收。
+
+**回归**：`tests/remote/test_epoch_mult.py`（白名单 / auto / 替换语义 / 坏值）、
+`test_remote_ppo.py::test_publish_job_epoch_mult_only_when_global_override_is_set`、
+dashboard `server-api-route` + `worker-contribution`；决策链 `DECISIONS §2026-12-02-console-global-epoch-mult`。
+
+---
+
 ## §84 课程键收成一张账本 + 按 mode 的能力矩阵（2026-11-30，DECISIONS §2026-11-30-course-key-ledger）
 
 **背景**：`CourseConfig` 74 个字段，「这门课写了这个键，谁来读」只散在注释里 ⇒ 三类静默失效反复复发：

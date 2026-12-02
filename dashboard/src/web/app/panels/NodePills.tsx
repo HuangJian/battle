@@ -30,6 +30,7 @@
  */
 
 import { useEffect, useState } from 'preact/hooks'
+import { EPOCH_MULT_CHOICES } from '../../../core/types'
 import {
   BRIEF_ALL,
   compactSummary,
@@ -82,6 +83,9 @@ export interface NodePillsProps {
   /** 全局采样格式的当前值（`stateView.modes.samplingFmt`；缺省 = auto）。
    *  三档 toggle 渲染在采样块头「节点统计 ›」左边（2026-11-20 用户口径）。 */
   samplingFmt?: string
+  /** 全局 epoch 倍数的当前值（`stateView.modes.epochMult`；`null`/缺省 = auto）。
+   *  select 渲染在 **PPO 块头**（2026-12-02 用户口径），下一轮 PPO 生效。 */
+  epochMult?: number | null
 }
 
 /** 全局采样格式三档（2026-11-20 用户：首页「采样格式：auto | full | replay」，缺省 auto）。
@@ -99,6 +103,16 @@ const SAMPLING_FMT_TITLE =
   '采样格式（全局，下一轮生效）：auto = 各课按自己的 corpus_fmt；' +
   'full = 传完整语料（省 PPO worker 重建时间，网络要好）；' +
   'replay = 只传回放（省网络体积，网络差时用）'
+
+/** 全局 epoch 倍数（2026-12-02 用户：首页「PPO worker」块头的 select，缺省 auto）。
+ *
+ *  `auto` = 各课 notebook 的 `CFG.epoch_mult`；其它 = 全局覆盖（训练侧随每轮 PPO job 下发，
+ *  worker 用它压过 notebook 起服务时的 `--epoch-mult`）。挡位与
+ *  `core/types.ts::EPOCH_MULT_CHOICES` / python `EPOCH_MULT_CHOICES` 同源。
+ *  注意 `1x` **不是** auto：auto 听 notebook，`1x` 是把 notebook 的值压成 1 遍。 */
+const EPOCH_MULT_TITLE =
+  'epoch 倍数（全局，下一轮 PPO 生效）：auto = 各课 notebook 的 CFG.epoch_mult；' +
+  '其它 = 覆盖 notebook（每轮更新遍数 ×N；不改采样量/评估语料，也不用重启 notebook cell）'
 
 /** 只读视图的节点行提示。 */
 const RO_TITLE = '只读模式：节点编辑/冒烟仅限本机 localhost'
@@ -510,6 +524,7 @@ export function NodePills({
   probesPending,
   stateTick,
   samplingFmt,
+  epochMult,
 }: NodePillsProps) {
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -520,6 +535,9 @@ export function NodePills({
   /** 采样格式当前值：脏值/未提供一律按 auto（与 `resolveSamplingFmt` 同口径）。 */
   const fmt: SamplingFmtUI =
     samplingFmt === 'full' || samplingFmt === 'replay' ? samplingFmt : 'auto'
+  /** epoch 倍数：脏值/未提供一律按 auto（与 `resolveEpochMult` 同口径）。 */
+  const em =
+    typeof epochMult === 'number' && EPOCH_MULT_CHOICES.includes(epochMult) ? epochMult : null
 
   // ★ 2026-11-02：先按**能力键**分家（`nodeRole`）——push 节点与采样节点同住 rl-config `nodes[]`，
   //   但单位（job / 局）与派发腿都不同，采样块的「贡献 vs 并发」判据对它们无意义。
@@ -687,6 +705,32 @@ export function NodePills({
                 合计读数加载失败
               </span>
             ) : null}
+            {/* 全局 epoch 倍数（2026-12-02 用户）：住块头**右端**，与「节点统计」深链同一套
+                `margin-left:auto` 口径。auto 听 notebook；非 auto 随每轮 job 下发压过
+                notebook 的 `--epoch-mult`（改 notebook 要重启 cell，这个不用）。
+                只读视图不物理禁用（与采样格式同口径：只读是动作边界，服务端 403 兜底）。 */}
+            <span
+              className="tc-nodes__epoch"
+              title={readOnly ? `${EPOCH_MULT_TITLE}\n${RO_TITLE}` : EPOCH_MULT_TITLE}
+            >
+              <span className="tc-muted tc-small">epoch 倍数</span>
+              <select
+                className="tc-sel"
+                aria-label="epoch 倍数（全局）"
+                title={readOnly ? `${EPOCH_MULT_TITLE}\n${RO_TITLE}` : EPOCH_MULT_TITLE}
+                value={em == null ? 'auto' : String(em)}
+                onChange={(e) =>
+                  onAction('setEpochMult', { value: (e.target as HTMLSelectElement).value })
+                }
+              >
+                <option value="auto">auto</option>
+                {EPOCH_MULT_CHOICES.map((n) => (
+                  <option key={n} value={String(n)}>
+                    {n}x
+                  </option>
+                ))}
+              </select>
+            </span>
           </div>
           {/* 登记行：谁在 push 池里、走哪条派发腿、启停（2026-11-02 起住这里，不再混进采样块）。 */}
           {pushNodes.map((n) => (

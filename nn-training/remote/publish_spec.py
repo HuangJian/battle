@@ -43,6 +43,10 @@ class PublishSpec:
     course_fp: str
     mode: str
     epochs: int
+    #: 控制台「epoch 倍数」全局档（`rl.epoch_mult_mode`；None = auto）。非 None 时写进
+    #: manifest 的 `epoch_mult`，worker 用它**压过**起服务时的 `--epoch-mult`（notebook 的
+    #: `CFG.epoch_mult`）——auto 省略该键 ⇒ 旧 manifest / 旧 job_id 逐字节不变。
+    epoch_mult: float | None = None
     mb: int
     lr: float
     code_zip_path: str | Path | None = None

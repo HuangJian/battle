@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,57 @@ def rl_config_path() -> Path:
 #: 控制台「采样格式」全局开关的合法值（rl-config 的 `rl.corpus_fmt_mode`）。
 #: 与 python `corpus_fmt` 同字面量域（`full` / `replay`），多一档 `auto` = 听课程自己声明。
 CORPUS_FMT_MODES = ("auto", "full", "replay")
+
+#: 控制台「epoch 倍数」全局开关的合法值（rl-config 的 `rl.epoch_mult_mode`）。
+#: 与 TS `EPOCH_MULT_CHOICES`（`dashboard/src/core/types.ts`）逐字同源：加档必须同时改两处。
+EPOCH_MULT_CHOICES: tuple[float, ...] = (
+    0.5,
+    0.8,
+    1.0,
+    1.5,
+    2.0,
+    2.5,
+    3.0,
+    4.0,
+    5.0,
+    6.0,
+    7.0,
+    8.0,
+    9.0,
+    10.0,
+)
+
+
+def epoch_mult_from_rl(rl: object) -> float | None:
+    """`rl.epoch_mult_mode` → 全局倍数；`None` = auto（听 notebook / 本机 CFG）。
+
+    收 rl 块而不是读文件：文件面归 `global_epoch_mult()`，判据本身可纯单测。
+    白名单外的值（手改的 1.7 / 字符串脏值）⇒ `None`：这个键只由控制台的 select 写，
+    猜一个不在挡位上的值会让人对着面板找不出「为什么没生效」。
+    """
+    raw = rl.get("epoch_mult_mode") if isinstance(rl, dict) else None
+    try:
+        val = float(str(raw))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    for choice in EPOCH_MULT_CHOICES:
+        if abs(val - choice) < 1e-9:
+            return choice
+    return None
+
+
+def global_epoch_mult() -> float | None:
+    """控制台的**全局 epoch 倍数**（`rl.epoch_mult_mode`）；`None` = auto。
+
+    语义与 `global_corpus_fmt()` 同形：轮边界重读一次小文件 ⇒ 训练途中改档、下一轮生效，
+    不用重启训练栈/notebook cell。`auto` = 照 notebook 自己的 `CFG.epoch_mult`；非 auto 时
+    训练侧把它写进每轮 PPO job 的 manifest（`epoch_mult`），worker 用它**压过**起服务时
+    的 `--epoch-mult`。
+    """
+    rl = read_rl_config_file().get("rl")
+    return epoch_mult_from_rl(rl)
 
 
 def global_corpus_fmt() -> str:

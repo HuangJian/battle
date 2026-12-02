@@ -737,6 +737,78 @@ describe('WorkerContribution SSR（plan W3a/W3b）', () => {
     expect(html).toContain('只读模式：节点编辑/冒烟仅限本机 localhost')
   })
 
+  // ★ 2026-12-02 用户：PPO worker 区域加「epoch 倍数」select，默认 auto、挡位 0.5x… 10x。
+  //   auto = 各课 notebook 的 CFG.epoch_mult；其它 = 全局覆盖（不用重启 notebook cell）。
+  it('epoch 倍数 select：PPO 块头内、缺省 auto、挡位齐全、显示服务端当前值', () => {
+    const push: NodeView = {
+      id: 'gpu1',
+      url: 'http://gpu1',
+      gpuPush: true,
+      enabled: true,
+      concurrency: 2,
+      online: true,
+      slow: false,
+      codeHash: null,
+      cpus: 8,
+      disk: null,
+      busy: false,
+      lastContrib: 0,
+    }
+    const render = (epochMult?: number) =>
+      renderToString(
+        h(NodePills, {
+          nodes: [push],
+          epochMult: epochMult ?? null,
+          onAction: () => {},
+          onMore: () => {},
+        }),
+      )
+    const html = render()
+    const ppoStart = html.indexOf('tc-nodes__group--ppo')
+    const headStart = html.indexOf('tc-nodes__grouphd', ppoStart)
+    const head = html.slice(headStart, html.indexOf('</div>', headStart))
+    expect(head).toContain('epoch 倍数')
+    // ★ 2026-12-02 用户：放区域**右边**——住块头右端的 `.tc-nodes__epoch`
+    //   （`margin-left:auto` 顶到最右，与「节点统计」深链同一套口径），
+    //   在时间跨度选择/合计读数之后，而不是紧贴标题。
+    expect(head).toContain('tc-nodes__epoch')
+    expect(head.indexOf('aria-label="epoch 倍数（全局）"')).toBeGreaterThan(
+      head.indexOf('aria-label="PPO 块时间跨度"'),
+    )
+    const rollHead = html.slice(html.indexOf('tc-nodes__group--rollout'), ppoStart)
+    expect(rollHead).not.toContain('epoch 倍数')
+    const seg = (src: string): string => {
+      const start = src.indexOf('aria-label="epoch 倍数（全局）"')
+      return src.slice(start, src.indexOf('</select>', start))
+    }
+    expect(seg(html).length).toBeGreaterThan(0)
+    // 挡位：auto + 0.5x … 10x（含 1x —— 1x 不等于 auto：它把 notebook 的值压成 1 遍）
+    expect(seg(html)).toMatch(/<option selected value="auto">auto<\/option>/)
+    for (const n of [
+      '0.5',
+      '0.8',
+      '1',
+      '1.5',
+      '2',
+      '2.5',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+      '10',
+    ]) {
+      expect(seg(html)).toContain(`<option value="${n}">${n}x</option>`)
+    }
+    // 缺省 auto 选中（epoch 这一枚 select 里只有一个挡位被选中）
+    expect(seg(html).split(' selected').length - 1).toBe(1)
+    // 显示服务端当前值
+    expect(seg(render(2))).toMatch(/<option selected value="2">2x<\/option>/)
+    // 右对齐的样式契约在 theme.css（SSR 不计算 CSS，这里只钉 class 在块头里的人）
+  })
+
   it('没有 PPO 读数 ⇒ 不画 PPO 块（空壳标题会被读成「有东西没加载出来」）', () => {
     const html = renderToString(
       h(NodePills, { nodes: [], brief: null, onAction: () => {}, onMore: () => {} }),

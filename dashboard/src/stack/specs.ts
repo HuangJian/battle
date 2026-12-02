@@ -24,7 +24,7 @@ import { sharedHubUrl, sharedHubPort, sharedTunnelMetricsPort } from '../core/sl
 import { portOwnedBy } from '../core/proc'
 import { resolveVenvPython } from '../core/venv'
 import { heartbeatAlive } from '../core/trainer-heartbeat'
-import { COMPONENT_KILL_TREE } from '../core/types'
+import { COMPONENT_KILL_TREE, EPOCH_MULT_CHOICES } from '../core/types'
 import type {
   CfEdgeIp,
   CfProtocol,
@@ -258,6 +258,21 @@ export function isSamplingFmt(v: unknown): v is SamplingFmtMode {
 export function resolveSamplingFmt(cfg: RlConfig): SamplingFmtMode {
   const raw = cfg.rl.corpus_fmt_mode
   return isSamplingFmt(raw) ? raw : 'auto'
+}
+
+/** 校验全局 epoch 倍数（HTTP body 是 `unknown`）：只认与 select 同源的挡位。 */
+export function isEpochMultChoice(v: unknown): v is number {
+  return typeof v === 'number' && EPOCH_MULT_CHOICES.includes(v)
+}
+
+/** 全局 epoch 倍数解析：`rl.epoch_mult_mode` > 缺省 `null`（auto）。
+ *
+ *  缺省为什么是 auto：python 侧 `global_epoch_mult()` 读不到/脏值也回 `None`，而 auto =
+ *  「照 notebook 的 `CFG.epoch_mult` 工作」（存量配置的今天行为）——面板必须同口径，
+ *  否则会在没改过配置时谎报「全局已放大 2x」。 */
+export function resolveEpochMult(cfg: RlConfig): number | null {
+  const raw = cfg.rl.epoch_mult_mode
+  return isEpochMultChoice(raw) ? raw : null
 }
 
 /** rollout 执行位置（M3）解析：per-course > rl.* > 缺省 `'local'`。

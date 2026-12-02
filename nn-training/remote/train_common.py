@@ -326,6 +326,25 @@ def ppo_done_log(
     return ppo_sec
 
 
+def job_epoch_mult(manifest: Mapping[str, object], knob: float) -> float:
+    """本轮 PPO 遍数的倍数：manifest 的 `epoch_mult`（控制台全局档）> 本机 `--epoch-mult`。
+
+    为什么 manifest 优先：全局档的语义是「**覆盖** notebook 的 `CFG.epoch_mult`」——notebook
+    的值落在起服务时的 `--epoch-mult` 上（改它要重启 cell），只有随 job 走的键才能逐轮压过它。
+    缺键 = 旧行为逐字不变；坏值**响亮拒收**（静默当 1.0 会让操作员以为放大了、实际没放大）。
+    """
+    raw = manifest.get("epoch_mult")
+    if raw is None or raw == "":
+        return knob
+    try:
+        val = float(str(raw))
+    except (TypeError, ValueError) as e:
+        raise ProtocolError(f"manifest.epoch_mult 必须是数字（收到 {raw!r}）") from e
+    if not math.isfinite(val) or val <= 0:
+        raise ProtocolError(f"manifest.epoch_mult 必须是有限正数（收到 {raw!r}）")
+    return val
+
+
 def effective_epochs(manifest_epochs: int, epoch_mult: float) -> int:
     """本轮真正要跑的 PPO 遍数（纯函数）：`ceil(课程 epochs × N)`、最少 1；1.0 = 原样。
 
@@ -463,13 +482,33 @@ def course_prep(manifest: dict, job_dir: Path, epoch_mult: float, prep_b: Any) -
         )
     prep_b.add("课程", f"{secs(time.time() - t0)}s（load_course+reward）")
     # ★ 2026-10-26（用户口径）：训练侧放大只改 PPO **更新遍数**；manifest 本身**不重写**
-    #   （hub 对账/产物指纹都绑在它上面），缺省 1.0 时不打任何新日志。
-    epochs = effective_epochs(int(manifest.get("epochs") or 0), epoch_mult)
-    if epoch_mult != 1.0:
-        prep_b.add(
-            "训练放大",
-            f"PPO epochs ×{epoch_mult:g} ⇒ {epochs}（manifest {int(manifest.get('epochs') or 0)}）",
-        )
+    #   （hub 对账/产物指纹都绑在它上面）。
+    # ★ 2026-12-02（用户口径）：worker 日志必须同时说清**全局配置**（manifest 的 `epoch_mult`，
+    #   控制台写的）与 **notebook 配置**（`--epoch-mult`，起服务时定的），以及谁起效——否则
+    #   「我明明在面板选了 2x」在云机日志里只能靠猜。**每轮都打**（base > 0 即 PPO 轮）：
+    #   只有缺省时也打，「配置没送到 worker」与「没打这行」才能区分开。
+    base = int(manifest.get("epochs") or 0)
+    em = job_epoch_mult(manifest, epoch_mult)
+    epochs = effective_epochs(base, em)
+    if base > 0:
+        has_global = manifest.get("epoch_mult") not in (None, "")
+        if has_global and em != epoch_mult:
+            why = f"全局 {em:g}x 压过 notebook {epoch_mult:g}x"
+        elif has_global:
+            why = f"全局 {em:g}x 与 notebook {epoch_mult:g}x 一致"
+        else:
+            # 离线腿（`remote/plan_run`）的 notebook 放大已并入 `epochs`，这里只是追来源。
+            applied = manifest.get("epoch_mult_applied")
+            try:
+                applied_x = f"{float(str(applied)):g}x" if applied not in (None, "") else ""
+            except (TypeError, ValueError):
+                applied_x = ""
+            why = (
+                f"全局 auto；notebook {applied_x} 已并入 manifest"
+                if applied_x
+                else f"全局 auto；notebook {epoch_mult:g}x 生效"
+            )
+        prep_b.add("训练放大", f"PPO epochs ×{em:g} ⇒ {epochs}（manifest {base}；{why}）")
     return course, epochs
 
 

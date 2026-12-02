@@ -651,7 +651,12 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 2026-12-01 再抬 +2 → **1554**：job 失败回报的**诊断文案**必须在两端可核 —— worker 端
 #:   自检要点名缺的成员（`metrics.npy`），hub 端日志要含 `JOB FAILED` + 原因（否则现场只剩
 #:   一条 TS 转换错误，两个端点都像没看见）。两条都是「原因落在哪一行」的文本判据。
-BASELINE_FORM = 1554
+#: 2026-12-02 抬到 **1563**（+9，实测）：worker 的「训练放大」prep 行是用户点名的输出契约
+#:   （全局档 / notebook 档 / 谁起效 / 实际遍数），`tests/remote/test_epoch_mult.py` 8 条只能读
+#:   `.text()`（日志文案就是被测物：缺省、压过、一致、离线已并入、epochs=0 静默各有断言）；
+#:   另 1 条在 `test_remote_ppo.py`（auto 时 manifest 不带 `epoch_mult` 键）——判据是键集合，
+#:   按口径 A 的已知限边计入。口径 B 未变（1186）。
+BASELINE_FORM = 1563
 BASELINE_SRC = 1278
 
 

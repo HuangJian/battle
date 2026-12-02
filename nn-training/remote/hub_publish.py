@@ -181,6 +181,9 @@ def _stage_manifest(spec: PublishSpec, facts: PublishFacts) -> tuple[dict[str, o
         "corpus_fp": spec.corpus_fp,
         "mode": spec.mode,
         "epochs": spec.epochs,
+        # 控制台「epoch 倍数」全局档：auto（None）省略 ⇒ 旧 manifest 逐字节不变；
+        # 非 auto 随 job 下发，worker 用它压过 notebook 起的 `--epoch-mult`。
+        **({"epoch_mult": float(spec.epoch_mult)} if spec.epoch_mult is not None else {}),
         "mb": spec.mb,
         "lr": spec.lr,
         "kl_coef": spec.kl_coef,

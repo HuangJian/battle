@@ -215,6 +215,8 @@ class RemoteJob:
         self._demo_raw: bytes | None = None
         self._bundle_index: dict | None = None
         self._wire: dict | None = None
+        #: 已报过的控制台全局 epoch 倍数（同一值只打一行；None = 当前 auto）。
+        self._epoch_mult_global_note: float | None = None
 
     @property
     def code_zip_path(self) -> Path:
@@ -409,8 +411,20 @@ class RemoteJob:
         """拼 `PublishSpec` 并交给 `publish_job`（纯数据组装，不含策略分支）。"""
         from biz.reward_library import METRICS_VERSION
         from remote.hub_publish import PublishSpec, publish_job
+        from worker.config_file import global_epoch_mult
 
         args = self._host.args
+        # ★ 2026-12-02（控制台首页「PPO worker」块头的 epoch 倍数 select）：轮边界重读一次，
+        #   非 auto 随 job 下发、worker 端用它压过 notebook 起的 `--epoch-mult`（改 notebook 要
+        #   重启 cell，这条不用）。auto（None）⇒ manifest 不添键，旧 job_id/旧字节不变；导出
+        #   任务包（export_path）不带：那条腿的倍数仍由包/notebook 声明。
+        em_global = global_epoch_mult() if export_path is None else None
+        if em_global is not None and em_global != self._epoch_mult_global_note:
+            self._epoch_mult_global_note = em_global
+            log(
+                f"[publish] 训练放大：控制台全局 epoch 倍数 = {em_global:g}x"
+                "（随 job 下发，压过 notebook 的 CFG.epoch_mult）"
+            )
         return publish_job(
             PublishSpec(
                 job_root=setup.job_root,
@@ -438,6 +452,8 @@ class RemoteJob:
                 lam=float(getattr(args, "lam", 0.95)),
                 mode=args.mode,
                 epochs=int(args.epochs),
+                # 全局档（见上面 `em_global`）：非 auto 才进 manifest；auto ⇒ 省略键。
+                epoch_mult=em_global,
                 mb=int(args.mb),
                 lr=float(args.lr),
                 kl_coef=float(getattr(args, "_kl_coef", 0.0) or 0.0),

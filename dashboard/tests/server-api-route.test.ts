@@ -122,6 +122,25 @@ describe('console/api.routeAction', () => {
     if (orig !== undefined) await postJson('setSamplingFmt', { value: String(orig) })
   })
 
+  it('epoch 倍数：白名单外的值 → 400（auto 与面板挡位之外不猜）', async () => {
+    for (const bad of ['2x', '0', '-1', '1.1', 'bogus', '', 'nan']) {
+      const r = (await postJson('setEpochMult', { value: bad })) as { __status: number }
+      expect(`${bad}:${r.__status}`).toBe(`${bad}:400`)
+    }
+  })
+
+  it('epoch 倍数回写 rl-config.json 的 rl.epoch_mult_mode（写后还原；auto = 删键）', async () => {
+    const orig = loadConfig().rl.epoch_mult_mode
+    const r = await postJson('setEpochMult', { value: '2.5' })
+    expect(r.ok).toBe(true)
+    expect(loadConfig().rl.epoch_mult_mode).toBe(2.5)
+    // auto 不写 "auto"：两侧都当缺省读，盘上少一个键 = 存量配置逐字节不变。
+    const r2 = await postJson('setEpochMult', { value: 'auto' })
+    expect(r2.ok).toBe(true)
+    expect(loadConfig().rl.epoch_mult_mode).toBeUndefined()
+    if (orig !== undefined) await postJson('setEpochMult', { value: String(orig) })
+  })
+
   it('非法模式值 → 动作失败', async () => {
     const r = await postJson('setMode', { key: 'rl.stream', value: 'yes' })
     expect(r.ok).toBe(false)

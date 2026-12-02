@@ -166,7 +166,16 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_remote_ppo_fetch",
             "_remote_ppo_land",
         ),
-        {"_code_zip_path", "_code_sha256", "_published_mem", "_demo_raw", "_bundle_index", "_wire"},
+        {
+            "_code_zip_path",
+            "_code_sha256",
+            "_published_mem",
+            "_demo_raw",
+            "_bundle_index",
+            "_wire",
+            # 2026-12-02 全局 epoch 倍数的发布日志去重位（只有 job 相位写）。
+            "_epoch_mult_global_note",
+        },
         {
             "_remote_ppo": "_remote_ppo",
             "_remote_ppo_publish": "_remote_ppo_publish",

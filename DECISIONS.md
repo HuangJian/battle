@@ -12154,3 +12154,26 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **回归**：`tests/agent/option-low-gate-args.test.ts`（完整 argv）、
   `nn-training/tests/worker/test_option_low_gate.py`（self-codeHash / fatal-400 / budget=0）；
   既有统计/聚合用例不变。
+
+## §2026-12-02-console-global-epoch-mult（控制台全局 epoch 倍数：override notebook 的 `CFG.epoch_mult`）
+
+- **触发**：`CFG.epoch_mult`（PPO 每轮更新遍数 ×N）是调「rollout 与 PPO 耗时对齐」的旋钮，但改它要
+  编辑 notebook + 重启 cell；多门课并行时想按当前 worker 配置临时换挡很别扭。
+- **决定**：① 首页「PPO worker」块头加 select：`auto` / 0.5x … 10x，写 `rl.epoch_mult_mode`
+  （数字；`auto` = **删键**，存量配置逐字节不变）；② 训练侧每轮发布 PPO job 时重读
+  （`worker.config_file.global_epoch_mult`，与 `global_corpus_fmt` 同一条轮边界热读），非 auto 时把值写进
+  manifest 的 `epoch_mult`（auto ⇒ 键缺席，旧 manifest / 旧 job_id 逐字节不变）；
+  ③ worker 的 `train_common.course_prep` 用 `job_epoch_mult(manifest, --epoch-mult)` **让 manifest 值压过
+  notebook 的 `--epoch-mult`**（替换，不是相乘）；`epochs_eff = ceil(manifest.epochs × N)`、最少 1 遍，
+  与离线盘同一个 `effective_epochs`；④ 只作用于在线 PPO job（kind=ppo/iter）；导出任务包（kind=run）
+  不带该键——那条腿的倍数仍由包/notebook 声明。
+- **被否决**：① 只改 trainer 侧 `epochs`（worker 的 `--epoch-mult` 会二次放大，全局 0.5× + notebook 2×
+  变成 1×）；② 改 worker 的 serve argv（要重启 cell = 用户点名要避开的事）；③ 让 trainer 直接乘好 epochs
+  再让 worker 归 1（多一个「已乘过」布尔契约，且账本里 `epochs` 与真实遍数分叉）。
+- **边界**：值域白名单两侧同源（TS `EPOCH_MULT_CHOICES` / py `EPOCH_MULT_CHOICES`），脏值 = auto 不猜；
+  `1x` **不等于** auto（auto 听 notebook，1x 是压成 1 遍）；不改采样量 / 评估语料 / 关卡 / 命数；
+  manifest 里的 `epoch_mult` 坏值由 worker 响亮拒收（静默当 1.0 = 操作员以为放大了、实际没放大）。
+- **回归**：`tests/remote/test_epoch_mult.py`（白名单 / auto / manifest 压过 knob / 坏值拒收）、
+  `tests/remote/test_remote_ppo.py::test_publish_job_epoch_mult_only_when_global_override_is_set`
+  （auto 不添键、非 auto 随 job 下发）、dashboard `server-api-route`（白名单 400 / 写盘 / auto 删键）与
+  `worker-contribution`（PPO 块头 select、缺省 auto、挡位齐全）。

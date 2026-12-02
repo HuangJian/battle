@@ -1149,6 +1149,50 @@ def test_publish_job_slim_off_restores_legacy_inline(tmp_path: Path) -> None:
     assert "manifest.json" not in names  # B1 独立于 slim（payload 占位manifest一律不打）
 
 
+def test_publish_job_epoch_mult_only_when_global_override_is_set(tmp_path: Path) -> None:
+    """控制台全局 epoch 倍数（2026-12-02）：auto 不添键，非 auto 随 job 下发。
+
+    auto ⇒ manifest 逐字节旧形状（旧 job_id 不变）；非 auto ⇒ worker 的 `job_epoch_mult`
+    用它**压过** notebook 起的 `--epoch-mult`（改 notebook 要重启 cell，这条路不用）。
+    """
+    shard_dir = tmp_path / "rl_s1_seed10"
+    write_shard(shard_dir, 1, 10)
+    init_w = tmp_path / "init_weights.json"
+    init_w.write_bytes(b'{"meta": 1}')
+
+    def _publish(run_id: str, **over) -> dict:
+        return publish_job(
+            PublishSpec(
+                job_root=tmp_path / f"jobs-{run_id}",
+                jsonl_path=tmp_path / f"{run_id}.jsonl",
+                run_id=run_id,
+                it=2,
+                traj_dir=str(tmp_path / "traj"),
+                shard_dirs=[shard_dir],
+                commit="c" * 40,
+                code_sha256="z" * 64,
+                course="{}",
+                course_fp="f" * 64,
+                reward_formula="score",
+                formula_hash="h" * 40,
+                metrics_version=1,
+                gamma=0.995,
+                lam=0.95,
+                mode="per-tick",
+                epochs=4,
+                mb=8,
+                lr=3e-4,
+                init_weights_path=str(init_w),
+                register=False,
+                **over,
+            ),
+            log=lambda _m: None,
+        )
+
+    assert "epoch_mult" not in _publish("r-auto")
+    assert _publish("r-global", epoch_mult=2.5)["epoch_mult"] == 2.5
+
+
 def test_hub_blob_endpoint(tmp_path: Path) -> None:
     """M2 B3：GET /jobs/{id}/blob?name=opt|ref|init —— 命中回 raw，未知名 400，缺失 404。"""
     base, store, srv, th = _boot_server(tmp_path)

@@ -169,11 +169,23 @@ from biz.course_spec import (
 from worker.config_file import (
     CORPUS_FMT_MODES as CORPUS_FMT_MODES,
 )
+
+# 2026-12-02 控制台全局 epoch 倍数（`rl.epoch_mult_mode`）：与采样格式同一张白名单、
+# 同一条轮边界热读 —— 文件面实现，门面只转发（全仓仍从 `worker.config` 拿名字）。
+from worker.config_file import (
+    EPOCH_MULT_CHOICES as EPOCH_MULT_CHOICES,
+)
 from worker.config_file import (
     RL_CONFIG_ENV as RL_CONFIG_ENV,
 )
 from worker.config_file import (
+    epoch_mult_from_rl as epoch_mult_from_rl,
+)
+from worker.config_file import (
     global_corpus_fmt as global_corpus_fmt,
+)
+from worker.config_file import (
+    global_epoch_mult as global_epoch_mult,
 )
 from worker.config_file import (
     read_rl_config_file as read_rl_config_file,

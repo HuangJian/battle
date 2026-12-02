@@ -31,7 +31,7 @@ import { tailscaleIp } from '../../core/net'
 import { sharedHubUrl } from '../../core/slots'
 import { remoteExecutionFace } from '../../stack/push-config'
 import { rlConfigSmoke } from '../../stack/smoke'
-import { isSamplingFmt, slimToCfg } from '../../stack/specs'
+import { isEpochMultChoice, isSamplingFmt, slimToCfg } from '../../stack/specs'
 import { saveConsoleState } from './console-state'
 import { ActionError, ActionResult, done, guard, release } from './result'
 import { startComponent, StartCtx } from './start'
@@ -196,5 +196,43 @@ export async function setSamplingFmt(value: string): Promise<ActionResult> {
     )
   } finally {
     release('sampling-fmt')
+  }
+}
+
+/** 全局 epoch 倍数（2026-12-02 用户：首页「PPO worker」块头的 select）。
+ *
+ *  `auto` = 各课 notebook 自己的 `CFG.epoch_mult`（**删键**而不是写 `"auto"`：盘上少一个键
+ *  ⇒ 存量配置逐字节不变）；其它 = 全局覆盖 notebook（训练侧把值随每轮 PPO job 下发，worker
+ *  用它压过起服务时的 `--epoch-mult`）。
+ *
+ *  与 `setMode` 的区别：训练侧每轮发布 PPO job 时重读一次（`worker.config_file.global_epoch_mult`）
+ *  ⇒ **不用重启训练栈，更不用重启 notebook cell**——这正是本开关要避开的事。 */
+export async function setEpochMult(value: string): Promise<ActionResult> {
+  guard('epoch-mult')
+  try {
+    const cfg = loadConfig()
+    cfg.rl = cfg.rl || ({} as (typeof cfg)['rl'])
+    if (value === 'auto') {
+      delete cfg.rl.epoch_mult_mode
+    } else {
+      const n = Number(value)
+      if (!isEpochMultChoice(n)) {
+        throw new ActionError(`epoch 倍数只接受 auto 或白名单挡位，收到: ${value}`)
+      }
+      cfg.rl.epoch_mult_mode = n
+    }
+    saveConfig(cfg)
+    const smoke = rlConfigSmoke(cfg)
+    const effect =
+      value === 'auto'
+        ? '按各课 notebook 的 CFG.epoch_mult'
+        : `覆盖 notebook，每轮更新遍数 ×${value}`
+    return done(
+      smoke.passed,
+      `epoch 倍数 = ${value === 'auto' ? 'auto' : `${value}x`}（${effect}；已回写 rl-config.json，下一轮 PPO 生效）`,
+      smoke.passed ? undefined : [smoke.detail ?? ''],
+    )
+  } finally {
+    release('epoch-mult')
   }
 }

@@ -9,6 +9,7 @@ import { evalboardEnabled } from '../../core/feature-flags'
 import { loadConsoleState } from '../actions'
 import {
   resolveCfTunnel,
+  resolveEpochMult,
   resolveRolloutSrc,
   resolveSamplingFmt,
   resolveSlim,
@@ -334,6 +335,9 @@ export async function buildStateView(
       rolloutSrc: resolveRolloutSrc(cfg, course),
       // 2026-11-20：全局采样格式（rl.corpus_fmt_mode > 缺省 auto）——首页「采样格式」toggle 的当前值。
       samplingFmt: resolveSamplingFmt(cfg),
+      // 2026-12-02：全局 epoch 倍数（rl.epoch_mult_mode > 缺省 auto）——首页「PPO worker」
+      // 块头 select 的当前值；null = auto（听 notebook 的 CFG.epoch_mult）。
+      epochMult: resolveEpochMult(cfg),
     },
     // ★M4：`courseRolloutSrc`（逐课 rollout 源快照）已删——它存在的唯一理由是「意图 /
     //  hub 模式 / rl-config 三个源可能没对齐」的漂移徽标，而今天「这门课归谁」只有一个
