@@ -1,0 +1,164 @@
+"""option-low G3 门禁异步化（2026-12-02）。
+
+**事故**：门禁原来在 `step_eval_join` 里同步跑完（cluster 300s），而它排在「本轮 PPO 完成」
+与「下一轮 rollout 开始」之间 ⇒ 下一轮 rollout 被硬推后 300s（现场：11:06:59–11:11:58
+lr3e5 gate、11:12:02–11:17:16 wall10 gate，it4 到 11:17:17 才开轮）。A 层 eval 的
+「rollout 绝对优先」机制只包住采集段，管不到这里。
+
+这里钉四件事：
+  1. `_option_low_eval_join` **立刻返回**，慢门禁留在后台（用「后台已开跑、且尚未结束」
+     证明没有同步等，不拿耗时当判据）；
+  2. 无 free 槽 ⇒ `GateDeferredError` ⇒ **不 fallback 本机**（等下一轮）；
+  3. 收割时落 `eval_log.jsonl` 并更新 streak；
+  4. 上一轮 job 还在跑 ⇒ 本轮不重复提交。
+
+注入方式：`ol_gate_cluster` / `ol_gate_local` 是 RoundSteps 的公开缝（生产 = 模块函数），
+测试直接赋实例属性，不 monkeypatch 模块名。
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import trainer.loop_round_steps as steps
+from worker.option_low_gate import GateDeferredError, GateOutcome
+
+
+class _Fake(steps.RoundSteps):
+    """只带门禁会读到的字段的最小宿主（继承 RoundSteps 让类型与真实接收者一致）。"""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.args = SimpleNamespace(
+            out=str(tmp_path / "weights.json"),
+            option_weights=str(tmp_path / "opt.json"),
+            level="classic35",
+        )
+        (tmp_path / "weights.json").write_bytes(b"{}")
+        (tmp_path / "opt.json").write_bytes(b"{}")
+        self.bun = "bun"
+        self._traj_root = str(tmp_path / "traj")
+        self._course_fp = "f" * 64
+
+    def iter_ledger(self):
+        return SimpleNamespace(agg={"entropy": 0.031})
+
+    def _gate_level_facts(self, _path: Path, _it: int):
+        return (('{"name":"s"}',) * 35, "hard", 36000, 3, 0)
+
+    def _gate_weight_bytes(self, _weights: Path, _option: str, _it: int):
+        return (b"{}", "a" * 64, b"{}", "b" * 64)
+
+
+def _ctx(it: int = 3):
+    return SimpleNamespace(it=it, dist_cfg={})
+
+
+def _outcome(it: int = 3, *, lcb_pp: float = -9.27) -> GateOutcome:
+    return GateOutcome(
+        it=it,
+        kind="sentinel",
+        games=140,
+        low_wins=83,
+        low_win_rate=83 / 140,
+        exec_win_rate=81 / 140,
+        delta_pp=1.43,
+        lcb_pp=lcb_pp,
+        mcnemar_p=0.89,
+        sec=12.0,
+        wver="c" * 64,
+        game_rows=(),
+    )
+
+
+def _wait_idle(fake: _Fake) -> None:
+    deadline = time.monotonic() + 5.0
+    while fake.ol_gate_busy() and time.monotonic() < deadline:
+        time.sleep(0.01)  # sleep-ok: 轮询步长（等的是 ol_gate_busy 谓词，兜底只挡挂起）
+
+
+def test_submit_returns_before_gate_finishes(tmp_path: Path) -> None:
+    fake = _Fake(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(_spec) -> GateOutcome:
+        started.set()
+        release.wait(5.0)
+        return _outcome()
+
+    fake.ol_gate_cluster = slow
+    fake._option_low_eval_join(_ctx())
+    # 返回时后台已开跑、且还没结束 ⇒ 提交没有同步等门禁（不依赖机器速度）。
+    assert started.is_set() or started.wait(1.0), "后台线程没起来"
+    assert fake.ol_gate_busy(), "提交返回时门禁应当仍在后台跑"
+    assert not release.is_set()
+    release.set()
+    _wait_idle(fake)
+    fake._ol_gate_harvest()
+    assert not fake.ol_gate_busy()
+
+
+def test_no_free_slots_defers_without_local_fallback(tmp_path: Path) -> None:
+    fake = _Fake(tmp_path)
+    local_calls: list[object] = []
+
+    def defer(_spec) -> GateOutcome:
+        raise GateDeferredError("no free eval slots")
+
+    def local(spec):
+        local_calls.append(spec)
+        return _outcome()
+
+    fake.ol_gate_cluster = defer
+    fake.ol_gate_local = local
+    fake._option_low_eval_join(_ctx())
+    _wait_idle(fake)
+    fake._ol_gate_harvest()
+    assert local_calls == [], "无槽时必须等下一轮，不许 fallback 本机（会与 rollout 抢 CPU）"
+    assert not fake.ol_gate_busy()
+    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    assert not log_path.exists(), "defer 轮不许落账（没有读数可判）"
+
+
+def test_harvest_writes_summary_and_updates_streak(tmp_path: Path) -> None:
+    fake = _Fake(tmp_path)
+    fake.ol_gate_cluster = lambda _spec: _outcome()
+    fake._option_low_eval_join(_ctx())
+    _wait_idle(fake)
+    fake._ol_gate_harvest()
+
+    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
+    assert rows and rows[-1]["event"] == "eval_summary"
+    assert rows[-1]["gate"] == "G3-option-low"
+    assert rows[-1]["iter"] == 3
+    assert rows[-1]["entropy"] == 0.031, "entropy 必须用提交时抓的值（收割时账已翻页）"
+    # 一行 summary / 一局一行：重复收割不许重复落账。
+    assert sum(1 for r in rows if r["event"] == "eval_summary") == 1
+
+
+def test_second_submit_is_skipped_while_previous_running(tmp_path: Path) -> None:
+    fake = _Fake(tmp_path)
+    release = threading.Event()
+    calls: list[int] = []
+
+    def slow(spec) -> GateOutcome:
+        calls.append(spec.it)
+        release.wait(5.0)
+        return _outcome(spec.it)
+
+    fake.ol_gate_cluster = slow
+    fake._option_low_eval_join(_ctx(3))
+    fake._option_low_eval_join(_ctx(4))
+    assert calls == [3], "上一轮门禁在跑时本轮不许重复提交"
+    release.set()
+    _wait_idle(fake)

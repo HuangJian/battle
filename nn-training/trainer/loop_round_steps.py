@@ -26,10 +26,12 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import common.distribution
+import common.runtime
 from common import jsonc
 from common.log import log
 from common.proc import TOOLCHAIN
@@ -78,6 +80,8 @@ from worker.option_low_gate import (
     SENTINEL_PASS_STREAK,
     SENTINEL_PER_STAGE,
     ClusterGateSpec,
+    GateDeferredError,
+    GateOutcome,
     GateRunSpec,
 )
 from worker.option_low_gate import (
@@ -104,6 +108,28 @@ HELD_LEG_HINT = "battle.offline.ipynb（/offline/tasks 清单 → /offline/task-
 #: 「本课被接管」的**人读原因**（★M2）——日志、`ROUND_HELD_EXIT` 的 detail 与控制台
 #: 「在等什么」共用同一句（plan §3-M2 定稿文案；三处各写一份必然漂移）。
 HELD_WAIT_HINT = "云机接管中：自主 worker 正在跑这段（15 分钟无回传自动恢复协作派发）"
+
+
+@dataclass
+class _OlGateJob:
+    """一次**在后台跑**的 option-low G3 门禁（2026-12-02 异步化）。
+
+    为什么需要这个对象：门禁 300s 若留在轮内同步跑，就卡在「本轮 PPO 完成」与「下一轮
+    rollout 开始」之间，rollout 硬被推后。后台线程只写 `outcome/deferred/error`，落账与
+    `decide` 仍由主线程在收割时做（状态机不进线程）。
+    """
+
+    it: int
+    kind: str
+    local_out: Path
+    cluster_out: Path
+    course_fp: str
+    #: 提交那一刻的本轮读数（收割时 `iter_ledger()` 可能已经翻页，不能再读）。
+    entropy: float | None = None
+    thread: threading.Thread | None = None
+    outcome: GateOutcome | None = None
+    deferred: bool = False
+    error: str = ""
 
 
 class RoundSteps:
@@ -133,6 +159,13 @@ class RoundSteps:
     # `_total` 是**展示用字符串**（`"0"` / `"∞"` / str(iters)），不是数字——见 loop_core 的赋值。
     _total: Any
     _traj_root: Any
+    #: G3 后台门禁（2026-12-02 异步）：每次最多一个 job，收割后清空。懒初始化。
+    _ol_gate_job: _OlGateJob | None
+    #: 门禁线程域（`Runtime.thread` 起的那条属于它；收割时 `close(wait=False)`）。
+    _ol_gate_rt: common.runtime.Runtime | None
+    #: G3 两条腿的注入点（组合根可替换；生产 = `worker.option_low_gate` 的模块函数）。
+    ol_gate_cluster: Callable[[ClusterGateSpec], GateOutcome | None] | None = None
+    ol_gate_local: Callable[[GateRunSpec], GateOutcome | None] | None = None
     _traj_dir: Any
     _jsonl_path: Any
     #: 为什么**不**在这里声明宿主的 `jsonl_path` / `course_fp` / `corpus_fp`（切换锚要用）：
@@ -813,9 +846,19 @@ class RoundSteps:
     def _option_low_eval_join(self, ctx: RoundContext) -> None:
         """option-low G3 闭环：哨兵 →（连续 2 点通过）全量 700 局 → pass/collapse 停车。
 
+        **异步（2026-12-02）**：本方法只**提交**后台任务就返回，不阻塞下一轮 rollout。
+        旧实现同步跑完 300s，卡在「本轮 PPO 完成」与「下一轮 rollout 开始」之间
+        （现场：11:06:59–11:11:58 lr3e5 gate、11:12:02–11:17:16 wall10 gate，it4 到
+        11:17:17 才开轮），而 A 层 eval 的「rollout 绝对优先」机制只包住采集段，管不到这里。
+        收割在 `_ol_gate_harvest`（`step_eval_join` 每轮开头试一次），判定最多延后一轮。
+
         评估失败/超时只记一行、不判决（下一评估点重试）；决策逻辑在
         `trainer/option_low_gate.py`（纯函数，可单测）。
         """
+        self._ol_gate_harvest()
+        if self.ol_gate_busy():
+            log(f"[run_rl] option-low G3 it{ctx.it}: 上一轮门禁仍在跑 — 本轮不重复提交")
+            return
         it = ctx.it
         args = self.args
         weights = Path(str(getattr(args, "out", "") or ""))
@@ -856,58 +899,134 @@ class RoundSteps:
         except (OSError, ValueError):
             local_bun = ""
 
-        outcome = None
-        if stage_jsons:
-            outcome = option_low_run_cluster(
-                ClusterGateSpec(
-                    it=it,
-                    kind=kind,
-                    iter_id=iter_id,
-                    course_fp=course_fp,
-                    stages=stage_ids,
-                    stage_jsons=stage_jsons,
-                    seed0=SEED0,
-                    games_per_stage=per_stage,
-                    difficulty=difficulty,
-                    max_ticks=max_ticks,
-                    lives=lives,
-                    player_level=player_level,
-                    low_weights_bytes=low_bytes,
-                    low_wver=low_wver,
-                    option_weights_bytes=opt_bytes,
-                    option_wver=opt_wver,
-                    cfg=ctx.dist_cfg or {},
-                    local_bun=local_bun,
-                    out_dir=cluster_out,
-                    timeout_sec=900.0,
-                    budget_sec=3600.0 if kind == "full" else 900.0,
-                    log=log,
-                )
+        # 权重快照：后台线程读的必须是**本轮**的字节。`args.out` 会被下一轮落盘覆写，
+        # 直接传路径会让 it3 的门禁读到 it4 的权重（同步时代不会，异步会）。
+        snapshot = local_out / "weights.snapshot.json"
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        snapshot.write_bytes(low_bytes)
+
+        _agg = self.iter_ledger().agg
+        _ent = _agg.get("entropy") if isinstance(_agg, dict) else getattr(_agg, "entropy", None)
+        budget_sec = 3600.0 if kind == "full" else 900.0
+        job = _OlGateJob(
+            it=it,
+            kind=kind,
+            local_out=local_out,
+            cluster_out=cluster_out,
+            course_fp=course_fp,
+            entropy=float(_ent) if isinstance(_ent, (int, float)) else None,
+        )
+
+        # 两个注入点（组合根可替换；测试直接赋公开属性，不 monkeypatch 模块名）。
+        cluster_fn = self.ol_gate_cluster or option_low_run_cluster
+        local_fn = self.ol_gate_local or option_low_run
+
+        def _run() -> None:
+            try:
+                got: GateOutcome | None = None
+                if stage_jsons:
+                    try:
+                        got = cluster_fn(
+                            ClusterGateSpec(
+                                it=it,
+                                kind=kind,
+                                iter_id=iter_id,
+                                course_fp=course_fp,
+                                stages=stage_ids,
+                                stage_jsons=stage_jsons,
+                                seed0=SEED0,
+                                games_per_stage=per_stage,
+                                difficulty=difficulty,
+                                max_ticks=max_ticks,
+                                lives=lives,
+                                player_level=player_level,
+                                low_weights_bytes=low_bytes,
+                                low_wver=low_wver,
+                                option_weights_bytes=opt_bytes,
+                                option_wver=opt_wver,
+                                cfg=ctx.dist_cfg or {},
+                                local_bun=local_bun,
+                                out_dir=cluster_out,
+                                timeout_sec=900.0,
+                                budget_sec=budget_sec,
+                                # 与 rollout 并行时「全节点被占满」= 现在别跑，不是集群坏了。
+                                defer_when_no_slots=True,
+                                log=log,
+                            )
+                        )
+                    except GateDeferredError:
+                        job.deferred = True
+                        return
+                if got is None:
+                    if stage_jsons:
+                        log(f"[run_rl] option-low G3 it{it}: cluster 未产出完整读数 — 本机兜底")
+                    else:
+                        log(f"[run_rl] option-low G3 it{it}: level 缺 35 关 stageJson — 只跑本机")
+                    got = local_fn(
+                        GateRunSpec(
+                            it=it,
+                            kind=kind,
+                            bun=str(self.bun),
+                            weights=snapshot,
+                            option_weights=option_weights,
+                            level_path=level_path,
+                            out_dir=local_out,
+                            log=log,
+                            timeout_sec=budget_sec,
+                            course_fp=course_fp,
+                        )
+                    )
+                job.outcome = got
+            except (OSError, ValueError, RuntimeError) as e:
+                # 线程边界：异常不许逃出去（否则 thread 静默死、收割永远等不到）。
+                # 只捕这三族：本腿的失败面就是「文件/子进程（OSError）、参数与装载
+                # （ValueError）、集群协议（DistError/GateDeferredError ⊂ RuntimeError）」。
+                job.error = f"{type(e).__name__}: {e}"
+                log(f"[run_rl] option-low G3 it{it}: 后台门禁异常 {e!r}")
+
+        rt = common.runtime.Runtime(scope=f"ol-gate-it{it}")
+        job.thread = rt.thread(_run, name="gate", daemon=True)
+        self._ol_gate_rt = rt
+        self._ol_gate_job = job
+        log(
+            f"[run_rl] option-low G3 it{it}: 已提交（{kind}，budget={budget_sec:.0f}s，后台）"
+            " — rollout 不等门禁"
+        )
+        return
+    def ol_gate_busy(self) -> bool:
+        """G3 门禁是否有后台 job 在跑（公开查询：日志与测试都读它，不读 `_ol_gate_job`）。"""
+        job = getattr(self, "_ol_gate_job", None)
+        if job is None:
+            return False
+        return job.thread is None or job.thread.is_alive()
+
+    def _ol_gate_harvest(self) -> None:
+        """收割后台门禁（**非阻塞**）：没跑完就留着，下一轮再看。
+
+        落账与 `decide` 都在主线程做——后台线程只负责跑集群/本机腿，不碰状态机。
+        """
+        job = getattr(self, "_ol_gate_job", None)
+        if job is None:
+            return
+        if job.thread is not None and job.thread.is_alive():
+            return
+        self._ol_gate_job = None
+        rt = getattr(self, "_ol_gate_rt", None)
+        if rt is not None:
+            rt.close(wait=False)
+            self._ol_gate_rt = None
+        if job.deferred:
+            log(
+                f"[run_rl] option-low G3 it{job.it}: 集群无 free 槽 — 本轮不评估"
+                "（等下一评估点；不 fallback 本机，避免与 rollout 抢 CPU）"
             )
-        if outcome is None:
-            if stage_jsons:
-                log(f"[run_rl] option-low G3 it{it}: cluster 未产出完整读数 — 本机兜底")
-            else:
-                log(f"[run_rl] option-low G3 it{it}: level 缺 35 关 stageJson — 只跑本机")
-            outcome = option_low_run(
-                GateRunSpec(
-                    it=it,
-                    kind=kind,
-                    bun=str(self.bun),
-                    weights=weights,
-                    option_weights=option_weights,
-                    level_path=level_path,
-                    out_dir=local_out,
-                    log=log,
-                    timeout_sec=3600.0 if kind == "full" else 900.0,
-                    course_fp=course_fp,
-                )
-            )
+            return
+        if job.error:
+            log(f"[run_rl] option-low G3 it{job.it}: 后台门禁失败（{job.error}）— 不判决")
+            return
+        outcome = job.outcome
         if outcome is None:
             return
-        agg = self.iter_ledger().agg
-        ent = agg.get("entropy") if isinstance(agg, dict) else getattr(agg, "entropy", None)
-        entropy = float(ent) if isinstance(ent, (int, float)) else None
         try:
             from worker.eval_rows import append_eval_rows, append_eval_summaries
 
@@ -918,28 +1037,26 @@ class RoundSteps:
                 eval_log,
                 [
                     option_low_summary_row(
-                        outcome,
-                        course_fp=str(getattr(self, "_course_fp", "") or ""),
-                        entropy=entropy,
+                        outcome, course_fp=job.course_fp, entropy=job.entropy
                     )
                 ],
             )
         except OSError as e:
             log(
-                f"[run_rl] option-low G3 it{it}: eval_log 落账失败 {e!r}"
-                f"（summary: cluster={cluster_out}, local={local_out}）"
+                f"[run_rl] option-low G3 it{job.it}: eval_log 落账失败 {e!r}"
+                f"（summary: cluster={job.cluster_out}, local={job.local_out}）"
             )
         new_streak, new_collapse, stop = option_low_decide(
             outcome,
-            streak,
+            int(getattr(self, "_ol_sentinel_streak", 0) or 0),
             int(getattr(self, "_ol_collapse_streak", 0) or 0),
-            entropy,
+            job.entropy,
         )
         self._ol_sentinel_streak = new_streak
         self._ol_collapse_streak = new_collapse
         if stop is not None and getattr(self, "_ol_stop", None) is None:
             self._ol_stop = stop
-            log(f"[run_rl] option-low G3 it{it}: 停车条件命中 → {stop[0]}: {stop[1]}")
+            log(f"[run_rl] option-low G3 it{job.it}: 停车条件命中 → {stop[0]}: {stop[1]}")
 
     # --------------------------------------------------------- ⑩ 落账
 

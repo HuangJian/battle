@@ -77,6 +77,15 @@ class GateRunSpec:
     course_fp: str = ""
 
 
+class GateDeferredError(RuntimeError):
+    """集群没有 free eval 槽（被 rollout 占满）：**不要 fallback**，本轮不评估、等下一轮。
+
+    异步门禁（2026-12-02）专用。门禁与 rollout 并行时，节点槽按「rollout 绝对优先」分配；
+    全员占满说明的不是「集群坏了」，而是「现在不该跑」。旧语义（fallback 本机）会在本机
+    也正在跑 rollout 的时候，把两份负载叠在同一个 CPU 上。
+    """
+
+
 @dataclass(frozen=True)
 class ClusterGateSpec:
     """集群腿的输入：权重字节/sha 已由 trainer 侧准备（本模块保持 L0，不碰 remote）。"""
@@ -104,6 +113,9 @@ class ClusterGateSpec:
     log: Callable[[str], None]
     #: 整批的总墙钟预算（秒）：超了立刻收口、不判决（对齐本机腿的 subprocess 超时）。
     budget_sec: float = 3600.0
+    #: 无 free 槽时：True = 抛 `GateDeferred`（异步门禁、等下一轮），False = 返回 None（旧语义：
+    #: 调用方 fallback 本机）。默认 False 保旧行为，仅异步路径打开。
+    defer_when_no_slots: bool = False
 
 
 @dataclass(frozen=True)
@@ -680,6 +692,9 @@ def run_cluster(
         else:
             spec.log(f"[gate-ol] node {node_id(nd)}: 0 free eval slot — 跳过")
     if not pool:
+        if spec.defer_when_no_slots:
+            spec.log("[gate-ol] no free eval slots （rollout 占满）— 本轮不评估（等下一轮）")
+            raise GateDeferredError("no free eval slots")
         spec.log("[gate-ol] no free eval slots （rollout 占满）— local fallback")
         return None
     nodes = [nd for nd, _p, _s in pool]

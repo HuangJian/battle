@@ -11,6 +11,8 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -301,3 +303,18 @@ def test_run_cluster_rounds_like_ts_summary(tmp_path) -> None:
     assert out is not None
     assert out.low_win_rate == 0.6667
     assert out.lcb_pp == 1.33
+
+
+def test_run_cluster_no_free_slot_returns_none_by_default(tmp_path) -> None:
+    """旧语义（默认）：全节点被 rollout 占满 ⇒ None，调用方 fallback 本机。"""
+    spec = _cluster_spec(tmp_path)
+    hooks = _hooks(spec, lambda *_a, **_k: {}, slots=0)
+    assert g.run_cluster(spec, hooks) is None
+
+
+def test_run_cluster_no_free_slot_defers_when_asked(tmp_path) -> None:
+    """异步门禁：全节点占满 ⇒ `GateDeferredError`（不 fallback，等下一轮）。"""
+    spec = replace(_cluster_spec(tmp_path), defer_when_no_slots=True)
+    hooks = _hooks(spec, lambda *_a, **_k: {}, slots=0)
+    with pytest.raises(g.GateDeferredError):
+        g.run_cluster(spec, hooks)
