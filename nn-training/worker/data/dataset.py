@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from worker.data.npyio import ArrayField
 
 # mirrorX 的**纯 numpy**实现已抽到 data/mirror.py（2026-09-26：让只测镜像自洽的用例
-# 不必把 torch 拖进测试路径——本模块因 NNDataset/_AugWrapper 继承 Dataset 必须顶层
+# 不必把 torch 拖进测试路径——本模块因 NNDataset/AugWrapper 继承 Dataset 必须顶层
 # import torch）。本模块只取自己画数据时要用的 `mirror_x`。
 # 2026-11-16：删掉那层再导出 —— `_MOVE_FLIP` / `BULLET_MIRROR_LUT` / `ENEMY_MIRROR_LUT` /
 # `_flip_direction` 全仓零读者（连一个 `from data.dataset import …` 都没有），却让镜像表
@@ -245,7 +245,7 @@ def make_loaders(spec: LoaderSpec):
             n_val,
             torch.randperm(int(shard_ids.max()) + 1, generator=gen).tolist(),
         )
-        train_ds = _AugWrapper(data, tr_idx.tolist(), mirror_p, seed, action_v6)
+        train_ds = AugWrapper(data, tr_idx.tolist(), mirror_p, seed, action_v6)
         val_ds = torch.utils.data.Subset(full, val_idx.tolist())
         # sizes 用**实际**切分大小（shard 级切分后 val 是整 shard，可能略超 n_val）
         sizes = {"train": len(train_ds), "val": len(val_ds), "total": n}
@@ -258,7 +258,7 @@ def make_loaders(spec: LoaderSpec):
             raise ValueError(f"语料样本数 {n} < 2——无法切分 train/val（{data_dir}）")
         n_val = max(0, min(n - 1, n_val))
         train_sub, val_ds = random_split(full, [n - n_val, n_val], generator=gen)
-        train_ds = _AugWrapper(data, list(train_sub.indices), mirror_p, seed, action_v6)
+        train_ds = AugWrapper(data, list(train_sub.indices), mirror_p, seed, action_v6)
         sizes = {"train": n - n_val, "val": n_val, "total": n}
     return (
         DataLoader(
@@ -283,7 +283,7 @@ def make_loaders(spec: LoaderSpec):
     )
 
 
-class _AugWrapper(Dataset):
+class AugWrapper(Dataset):
     """Thin wrapper exposing NNDataset.__getitem__ with augmentation on a split."""
 
     def __init__(

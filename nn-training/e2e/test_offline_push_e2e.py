@@ -6,7 +6,7 @@
 接管 → 逐轮拉取 → 入账 → 归档 → 段末收摊 → 释放）、`OfflinePushWorkers`（能力键 + `enabled` 判据 +
 热重载）、HTTP 全线、云机那份 `PushFaceState` + `make_face_server`（云机真正暴露的端点）。
 **假**：只假**训练本身**（rollout/PPO 不可能在 CI 里跑）—— 用
-`tests/hub/test_offline_push_dispatch._Worker`：它按协议把 outbox 写好（`rounds/*.json` + `state` +
+`tests/hub/test_offline_push_dispatch.Worker`：它按协议把 outbox 写好（`rounds/*.json` + `state` +
 `result`），字节形状与真机同形。
 
 ## 为什么必须有这条 e2e（2026-10-25 一天里踩的两次都在这条链上）
@@ -19,7 +19,7 @@
 
 ## 形态
 
-`_Worker`（假云机，真 face server）+ `--push-config` 指向**只含一台 **enabled** 节点**的临时表
+`Worker`（假云机，真 face server）+ `--push-config` 指向**只含一台 **enabled** 节点**的临时表
 ⇒ 不碰仓库里的 `rl-config.json`（e2e 绝不能改真配置）。
 """
 
@@ -44,7 +44,7 @@ if str(ROOT) not in sys.path:
 
 from common import net_http
 from common.protocol import COURSE_ENABLE_MARKER
-from tests.hub.test_offline_push_dispatch import TOKEN, _Worker
+from tests.hub.test_offline_push_dispatch import TOKEN, Worker
 from tests.subproc_util import spawn_bound_port
 
 HUB_TOKEN = "e2e-push-token"
@@ -237,7 +237,7 @@ def test_push_mode_whole_workflow(tmp_path: Path) -> None:
     traj = tmp_path / "traj"
     _course(traj)
     # `follow_task_identity=True`：假训练的产物按**收到的那一单**盖章（课名/run_id 以 hub 派单为准）。
-    worker = _Worker(tmp_path, follow_task_identity=True)  # 假云机：真 face server + 按协议写 outbox
+    worker = Worker(tmp_path, follow_task_identity=True)  # 假云机：真 face server + 按协议写 outbox
     push_cfg = tmp_path / "push-config.json"
     _push_config(push_cfg, _node(worker.url, enabled=True))
 

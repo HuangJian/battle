@@ -247,7 +247,7 @@ def _scaled_volume(volume: Mapping[str, Any], mult: float) -> dict:
     }
 
 
-def _greedy_budget(course: Any, volume: Mapping[str, Any]) -> tuple[Any, int, dict] | None:
+def greedy_budget(course: Any, volume: Mapping[str, Any]) -> tuple[Any, int, dict] | None:
     """课程 `greedy_quota` → `(GreedyQuotaPlan, 整轮 target, 原始块)`；未激活 ⇒ `None`。
 
     `target_transitions` 必须是**本轮放大后**的值（`_scaled_volume` 之后）：用减量后的分母会
@@ -270,7 +270,7 @@ def _greedy_budget(course: Any, volume: Mapping[str, Any]) -> tuple[Any, int, di
     return plan, target, block
 
 
-def _volume_with_target(volume: Mapping[str, Any], target: int) -> dict:
+def volume_with_target(volume: Mapping[str, Any], target: int) -> dict:
     """同源重解 volume 块到**指定 target**（B 口径的减量，与 `_scaled_volume` 同一族纯函数）。
 
     与 `_scaled_volume(vol, r)` 的差别：这里把 `target_transitions` / `per_stage_quota` 写成
@@ -327,7 +327,7 @@ def _round_volume(ctx: RunContext, it: int):
     #   重解（`worker/plan.volume_for_round`）——否则第 2 轮起还在采第 1 轮的关集。
     #   笔记本开关（`ctx.rotation`，三态）在这里落地：
     #     auto = 跟随计划；on = 计划没带轮换就拒跑（不猜）；off = 把窗口降级成全关（记账）。
-    profile = _sampling_profile(ctx)
+    profile = sampling_profile(ctx)
     _plan_in = ctx.plan
     if profile is not None:
         try:
@@ -386,11 +386,11 @@ def _apply_greedy_budget(ctx: RunContext, it: int, vol_probe, full_per_stage: in
             "需要 greedy 的腿请用 `--artifacts <目录>`（目录里有 course.jsonc）"
         )
     if isinstance(vol_probe, dict):
-        _greedy = _greedy_budget(ctx.course, vol_probe)
+        _greedy = greedy_budget(ctx.course, vol_probe)
         if _greedy is not None:
             _gplan, _total_t, _block = _greedy
             _ordinary_t = max(1, _total_t - int(_gplan.total_target))
-            vol_probe = _volume_with_target(vol_probe, _ordinary_t)
+            vol_probe = volume_with_target(vol_probe, _ordinary_t)
             ctx.log(
                 f"it{it} greedy 预算：普通 {_ordinary_t} + greedy {int(_gplan.total_target)}"
                 f" = {_total_t} transitions（B 口径：整轮总量不变，逐关上限仍 {full_per_stage}）"
@@ -730,7 +730,7 @@ def _weight_bytes(result: dict) -> bytes:
     return bytes(decode_weights_json(str(result.get("weights_json") or "")))
 
 
-def _sampling_profile(ctx: RunContext) -> cloud_sampling.CloudProfile | None:
+def sampling_profile(ctx: RunContext) -> cloud_sampling.CloudProfile | None:
     """本段生效的云端采样覆盖（device → 档；一次性解析并缓存）。
 
     块生效时把 `sample_mult` / `epoch_mult` 归 1（用户 2026-11-15 更正 ②：覆盖块与
@@ -1111,7 +1111,7 @@ def _drive(ctx: RunContext, *, session: list[dict], start_from: int) -> dict:
         )
         ctx.close_delivery()
         close_eval(ctx)
-        return _combined(ctx, last_it=start_from, session=session, state="noop")
+        return combined(ctx, last_it=start_from, session=session, state="noop")
     # rollout 并行度与段边界同**一行**（2026-10-29 日志瘦身）：它是每段一次的本机规模派生值，
     # 计划里钉着的是**导出机**的值——两者不同时说出来，「明明改大了并发却不见快」没法归因。
     # 口径（`cpu_worker_slots`：≤4 核全给，否则 max(cores−2, cores×0.8)）留在那个函数里，
@@ -1208,7 +1208,7 @@ def _drive(ctx: RunContext, *, session: list[dict], start_from: int) -> dict:
         seg_end_kind=_seg_end_kind(ctx.plan, state=stopped, it_end=prev),
     )
     ctx.close_delivery()
-    return _combined(ctx, last_it=prev, session=session, state=stopped)
+    return combined(ctx, last_it=prev, session=session, state=stopped)
 
 
 def _run_with_retries(
@@ -1229,7 +1229,7 @@ def _run_with_retries(
     raise last
 
 
-def _combined(ctx: RunContext, *, last_it: int, session: list[dict], state: str) -> dict:
+def combined(ctx: RunContext, *, last_it: int, session: list[dict], state: str) -> dict:
     """合并结果：末轮形状（直接走 hub 既有落位链）+ `iters` 明细 + `artifacts` 元信息。
 
     为什么保持「末轮形状」而不是发明新结构：hub 侧 `verify_and_land` 逐字段对的是**本

@@ -41,7 +41,7 @@ from xml.etree import ElementTree
 import pytest
 
 import common.platform_utils
-from tests.test_githook_scripts import _bash_path, _bash_usable
+from tests.helpers.bash_paths import bash_path, bash_usable
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NN_ROOT = REPO_ROOT / "nn-training"
@@ -81,7 +81,7 @@ def test_fail():
     assert 1 + 1 == 3, "intentional failure"
 '''
 
-_no_bash = pytest.mark.skipif(not _bash_usable(), reason="bash 不可用/不可启动")
+_no_bash = pytest.mark.skipif(not bash_usable(), reason="bash 不可用/不可启动")
 _no_fork = pytest.mark.skipif(
     not hasattr(os, "fork"), reason="Windows 没有 os.fork（该分支走 xdist）"
 )
@@ -317,7 +317,7 @@ def test_forkdist_runs_everything_and_reports_honestly(tmp_path: Path) -> None:
     proc = subprocess.run(
         [
             "bash",
-            _bash_path(WRAPPER),
+            bash_path(WRAPPER),
             "-m",
             "pytest",
             # scratch 在 tmp/pytest-tmp 下（不在 nn-training 里）⇒ pytest 的 rootdir
@@ -375,7 +375,7 @@ def test_forkdist_reports_a_worker_that_dies_instead_of_dropping_the_item(tmp_pa
     proc = subprocess.run(
         [
             "bash",
-            _bash_path(WRAPPER),
+            bash_path(WRAPPER),
             "-m",
             "pytest",
             # scratch 在 tmp/pytest-tmp 下（不在 nn-training 里）⇒ pytest 的 rootdir
@@ -444,7 +444,7 @@ def test_timeout_reports_its_real_cause(tmp_path: Path) -> None:
     proc = subprocess.run(
         [
             "bash",
-            _bash_path(WRAPPER),
+            bash_path(WRAPPER),
             "-m",
             "pytest",
             # scratch 在 tmp/pytest-tmp 下（不在 nn-training 里）⇒ pytest 的 rootdir

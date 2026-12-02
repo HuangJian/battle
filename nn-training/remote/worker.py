@@ -3,7 +3,7 @@
 循环语义（D1/D8/D12）：轮询 hub-server → 下载 payload → 解包 → 校验
 （payload_sha256 / commit / mode）→ 复用 ppo backend 链路
 （load_episodes → chunk_episodes → ppo_update）→ 同 commit 调
-`save_weights_json` 产出 weights_json（D12/G1 产出方锁死）→ `_ppo_save`
+`save_weights_json` 产出 weights_json（D12/G1 产出方锁死）→ `ppo_save`
 打 tar（model/opt/RNG，D5）→ POST 结果。断线重连 / 幂等重拉由本模块自理。
 
 所有 torch 依赖**延迟到 run_job 内**导入——本模块顶层零 torch（hub 侧
@@ -64,12 +64,6 @@ from remote import job_shell as job_shell
 from remote.bc_job import (
     PPO_BACKENDS as PPO_BACKENDS,
 )
-
-# BC 作业（S4 第六步之二 → `remote/bc_job.py`）：**显式转发**（e2e / tests 直接 import
-# 这些名字，见该模块头部；本组无 monkeypatch 接缝）。
-from remote.bc_job import (
-    _bc_device as _bc_device,
-)
 from remote.bc_job import (
     _bc_fetch_resume as _bc_fetch_resume,
 )
@@ -87,6 +81,12 @@ from remote.bc_job import (
 )
 from remote.bc_job import (
     _run_bc_job as _run_bc_job,
+)
+
+# BC 作业（S4 第六步之二 → `remote/bc_job.py`）：**显式转发**（e2e / tests 直接 import
+# 这些名字，见该模块头部；本组无 monkeypatch 接缝）。
+from remote.bc_job import (
+    bc_device as bc_device,
 )
 from remote.bc_job import normalize_job_device
 from remote.bc_job import (

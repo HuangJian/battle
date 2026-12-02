@@ -1057,14 +1057,14 @@ def verify_and_land(ask: LandSpec) -> str:
     # （worker 用自己那份 f32 副本当基准 —— hub 无权对账，只记一行判别；plan §12）。
     # 缺 base / 缺 torch / 结构不符 ⇒ `apply_opt_delta` 抛出去（**绝不**把 delta 当权重落盘）。
     # `land_opt_delta` 自己按**容器魔数**分派（形态位只决定走不走这条路）：旧 worker / 冒烟回显
-    # 送来的整份 tar 在这里按旧形态解包（响亮一行），真容器坏掉仍拒收；`extract` 注入 `_extract_tar`
+    # 送来的整份 tar 在这里按旧形态解包（响亮一行），真容器坏掉仍拒收；`extract` 注入 `extract_tar`
     # 是为了不让 L0 的容器模块 import 本模块的邻居。
     if opt_delta.opt_fmt_of(manifest) == opt_delta.OPT_DELTA_FMT:
         opt_tar = opt_delta.land_opt_delta(
-            opt_tar, traj_dir=traj_dir, it=it, ckpt_dir=ckpt_dir, extract=_extract_tar, log=log
+            opt_tar, traj_dir=traj_dir, it=it, ckpt_dir=ckpt_dir, extract=extract_tar, log=log
         )
     else:
-        _extract_tar(opt_tar, ckpt_dir)
+        extract_tar(opt_tar, ckpt_dir)
     # M2：把**原始回传字节**落盘（sibling `.tar`）——下一轮 publish 的 opt_sha 必须
     # 由原样字节算出，才能等于云 worker blob_cache 的键（重打 tar 会 sha 漂移 ⇒ 每轮
     # 未命中 ⇒ 1.19MB 白传回来）。写失败不阻断落位（只是退回重打路径）。
@@ -1148,6 +1148,6 @@ def verify_and_land_bc(ask: BcLandSpec) -> str:
     return wver
 
 
-def _extract_tar(tar_bytes: bytes, dest: Path) -> None:
+def extract_tar(tar_bytes: bytes, dest: Path) -> None:
     """opt tar 字节 → `dest`（唯一实现见 `common.fs.extract_tar_bytes`）。"""
     extract_tar_bytes(tar_bytes, dest)

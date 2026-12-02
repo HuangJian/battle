@@ -33,7 +33,7 @@ if str(ROOT) not in sys.path:
 
 from common.errors import ProtocolError
 from remote import opt_delta as od
-from remote.hub_client import _extract_tar
+from remote.hub_client import extract_tar
 from remote.opt_delta import land_opt_delta as _land_opt_delta
 
 
@@ -84,7 +84,7 @@ def test_land_rebuilds_new_state_and_returns_authority_tar(tmp_path: Path) -> No
     out = traj / "it1" / "ppo_ckpt_remote"
     out.mkdir(parents=True, exist_ok=True)
     tar = _land_opt_delta(
-        blob, traj_dir=traj, it=1, ckpt_dir=out, extract=_extract_tar, log=_quiet
+        blob, traj_dir=traj, it=1, ckpt_dir=out, extract=extract_tar, log=_quiet
     )
     got = torch.load(out / "opt.pt", map_location="cpu")
     want_leaves, got_leaves = _leaf_map(new), _leaf_map(got)
@@ -117,7 +117,7 @@ def test_land_refuses_without_base(tmp_path: Path) -> None:
     blob = od.pack_opt_delta(base, new, base_sha="a" * 64)
     with pytest.raises(ProtocolError):
         _land_opt_delta(
-            blob, traj_dir=traj, it=1, ckpt_dir=traj / "it1", extract=_extract_tar, log=_quiet
+            blob, traj_dir=traj, it=1, ckpt_dir=traj / "it1", extract=extract_tar, log=_quiet
         )
 
 
@@ -129,13 +129,13 @@ def test_land_propagates_broken_container(tmp_path: Path) -> None:
     blob = od.pack_opt_delta(base, new, base_sha="a" * 64)
     with pytest.raises(ProtocolError):
         _land_opt_delta(
-            b"XXXX" + blob[4:], traj_dir=traj, it=1, ckpt_dir=traj / "it1", extract=_extract_tar, log=_quiet
+            b"XXXX" + blob[4:], traj_dir=traj, it=1, ckpt_dir=traj / "it1", extract=extract_tar, log=_quiet
         )
     thin = _state(9, n=1)
     _write_base(traj, 2, thin)  # 换一份「少一组参数」的 base ⇒ 结构闸拦下
     with pytest.raises(ProtocolError):
         _land_opt_delta(
-            blob, traj_dir=traj, it=3, ckpt_dir=traj / "it3", extract=_extract_tar, log=_quiet
+            blob, traj_dir=traj, it=3, ckpt_dir=traj / "it3", extract=extract_tar, log=_quiet
         )
 
 

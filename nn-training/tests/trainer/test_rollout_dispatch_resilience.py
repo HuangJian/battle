@@ -222,7 +222,7 @@ class Harness:
 def test_on_shard_gets_the_memory_bytes_before_the_disk_write(tmp_path, monkeypatch) -> None:
     """零落盘注入点（plan/payload-zero-disk §3.1）：**收到就交出去，再落盘**。
 
-    三件事一起钉：①名字是 `rl_s{stage}_seed{seed}`（= 落盘目录名 = `_pack_segmented` 的键——
+    三件事一起钉：①名字是 `rl_s{stage}_seed{seed}`（= 落盘目录名 = `pack_segmented` 的键——
     对不上就只是安静地退回读盘，白干一场）；②拿到的是 `fetch_task` 回传的**内存字节**；
     ③回调在 `write_shard` **内部**、写盘之前触发（段里的成员集必须就是将要落盘的那份，
     `manifest.json` 由回调按 `common.shard.manifest_bytes` 补——先写盘再打段只会多一次读盘）。

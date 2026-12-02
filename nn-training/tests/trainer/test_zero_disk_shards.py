@@ -30,8 +30,8 @@ from common.shard import SHARD_FILES, write_shard
 from remote.hub_client import ShardScanSpec, iter_shard_dirs
 from remote.payload_pack import (
     SegmentedPackSpec,
-    _pack_segmented,
     compress_segment,
+    pack_segmented,
     shard_segment,
 )
 from trainer.loop_remote_job import trim_shards_to_quota
@@ -250,7 +250,7 @@ def test_pack_segmented_never_reads_the_placeholder_dir(tmp_path: Path) -> None:
     pre = {name: compress_segment(seg)}
     zip_path = tmp_path / "payload.tar.xz"
 
-    _pack_segmented(SegmentedPackSpec(
+    pack_segmented(SegmentedPackSpec(
         shard_dirs=[tmp_path / "it5" / "dist" / MEM_SHARD_NODE / name],
         zip_path=zip_path,
         extra_files=[],

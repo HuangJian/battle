@@ -2,11 +2,11 @@
 
 ## 为什么单独一个模块
 
-`data/dataset.py` 必须在模块顶层 `import torch`（`NNDataset` / `_AugWrapper` 要在类定义期
+`data/dataset.py` 必须在模块顶层 `import torch`（`NNDataset` / `AugWrapper` 要在类定义期
 继承 `Dataset`），于是「切分本身对不对」的用例——val 取整 shard 不泄漏、单 shard 语料必须
 回退样本级、shard_id 与样本一一对应——全都被 DataLoader 连坐进 torch 测试路径。切分只依赖
 numpy，P2-6d 的三条性质都能在纯 numpy 下钉住；`make_loaders` 只在最后一步把下标交给
-`_AugWrapper` / `Subset` / `DataLoader`。
+`AugWrapper` / `Subset` / `DataLoader`。
 
 ## 顺序来源不变（逐字节等价的硬条件）
 

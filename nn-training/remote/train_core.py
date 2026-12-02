@@ -5,7 +5,7 @@
 
     课程上下文 / reward_fn → torch + 种子 → 模型构建（`opt_init` 优先）→ opt 内容寻址解析 →
     （cuda-dp 包装）→ BC kickstart ref（那把尺子）→ demo 混 batch（演示银行）→
-    PPO（load → chunk → update）→ 产物（weights_json + `_ppo_save` tar）
+    PPO（load → chunk → update）→ 产物（weights_json + `ppo_save` tar）
     → 合成 `result`（含 M0 传输账）
 
 留下的「作业壳」（`remote/worker.py`）只管网络与上报：取 payload/code → 三道校验 → kind 分叉 →
@@ -434,7 +434,7 @@ def _torch_model(st: CoreRun) -> None:
     # 不再截到 32 bit）。上面那行全局播种留给本进程里其他历史抽样，训练序列不再读它。
     st.rng = PPORng.from_seed(int(seed_hex, 16))
 
-    # ---- 模型构建：opt_init（_ppo_save tar）优先，否则 init 权重 + 新 opt ----
+    # ---- 模型构建：opt_init（ppo_save tar）优先，否则 init 权重 + 新 opt ----
     # hub 侧免 torch（D2）：模型权重/opt 由 tar 或 weights_json 提供，worker 负责
     # 重建——tar 内 model.pt = 上一轮 PPO 终态（含 Adam 动量，D5）。
     # ★ opt-blob-diet（2026-09-24）：`init_w` 由**作业壳**的 `resolve_init_weights` 解析（五源，§3.2），
@@ -853,7 +853,7 @@ def _torch_ppo(st: CoreRun) -> None:
         raise job_body_error("grad（PPO 更新）", e) from e
     # P0.5：T_ppo 进传输账（与 T_in/T_out 同一条 `wire` 行 ⇒ 占比可复算，不用人肉拼日志）。
     ppo_sec = ppo_done_log(jid, time.time() - t_ppo, train_b, chunks, total_steps, agg)
-    # ---- P1-4（2026-10-21）：产物段自己的账（save_weights_json / _ppo_save / pack_*）----    # 这一段在关键路径上、**不属于 `ppo=`**（`t_ppo` 在 `ppo_update` 之后就已结束），
+    # ---- P1-4（2026-10-21）：产物段自己的账（save_weights_json / ppo_save / pack_*）----    # 这一段在关键路径上、**不属于 `ppo=`**（`t_ppo` 在 `ppo_update` 之后就已结束），
     # 但日志的 `other=` 格又被当成「准备段 CPU」解释了 ⇒ 归因不闭合。读数只在
     # `PPO_CUDA_DIAG=1` 时打一行（稳态不增行，日志节食的约束不变）。
     st.agg, st.ppo_sec = agg, ppo_sec
@@ -887,14 +887,14 @@ def _torch_artifacts(st: CoreRun) -> None:
     #   直接拿它写产物会让 state_dict 的键全带 `module.` 前缀 ⇒ 权重 delta 与 init 权重
     #   零交集（2026-11-20 kaggle-c 双 T4 现场：「新权重缺 44 个参数」整 job 被拒）。
     #   剥壳只改键名：DP 与底层模块共享参数对象。
-    from worker.ppo.common import HostModule, _ppo_save, unwrap_module
+    from worker.ppo.common import HostModule, ppo_save, unwrap_module
     from worker.ppo.np_core import xla_mark_step
 
     raw_model = unwrap_module(model)
 
     _t_art = time.time()
 
-    # ---- 产物：weights_json（save_weights_json，D12/G1）+ _ppo_save tar（D5） ----
+    # ---- 产物：weights_json（save_weights_json，D12/G1）+ ppo_save tar（D5） ----
     # XLA：先落图执行边界再物化回主机。否则 state_dict() / save_weights_json 读到的是
     # 尚未执行的惰性图（权重是最新一轮 `mark_step` 时的快照，不是本轮终态）。
     import torch
@@ -903,7 +903,7 @@ def _torch_artifacts(st: CoreRun) -> None:
     # ⚠ 用 raw_model 而非 model：DP 包装的 state_dict 键带 "module." 前缀（已实证），写出去会让
     #   ckpt 与单卡路径互不兼容（课程 resume 会炸）。raw_model 与 DP 共享参数对象，视图对两者等价。
     # ★ 2026-10-29：原来是 `raw_model.to("cpu")` —— torch_xla 上那是**逐张量**设备同步
-    #   （42 参数 + `_ppo_save` 的 126 个 Adam 状态 = 168 次 × ~0.25s ≈ 42s，字节只有 1MB）。
+    #   （42 参数 + `ppo_save` 的 126 个 Adam 状态 = 168 次 × ~0.25s ≈ 42s，字节只有 1MB）。
     #   这里取**主机视图**（一次批量 D2H，模块本身不动）：给 Parameter 赋 CPU 张量会被
     #   autograd 拒（`set_data ... incompatible tensor type`，2026-10-29 真机）。
     host = HostModule(raw_model)
@@ -948,7 +948,7 @@ def _torch_artifacts(st: CoreRun) -> None:
         #   地址是「整份」还是「delta」，本机都不会重传自己已经持有的字节。
         _cache_blob(blob_root, hashlib.sha256(wj_sent_raw).hexdigest(), wj_sent_raw, log)
     ckpt_dir = job_dir / "ppo_final"
-    _ppo_save(str(ckpt_dir), host, opt, epochs_eff, st.rng)
+    ppo_save(str(ckpt_dir), host, opt, epochs_eff, st.rng)
     # 本机那份 f32 全量（身份映射与 blob_cache 都吃它）；R3 下它**不再是**回传字节本身
     opt_tar_raw = pack_opt_tar(ckpt_dir)
     # M2 B3：把刚产出的 raw opt tar 写进 blob_cache（键 = sha256）——下一轮 hub 的

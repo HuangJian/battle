@@ -4,7 +4,7 @@
   * PPO：worker run_job 对 --device cuda-dp 包 DataParallel（既有实现，T4x2 实测 1.92×）；
   * BC：bc.py 本无 DP——本次补齐 `_resolve_bc_device`（cuda-dp → 2+ 卡真 DP；
     单卡/无卡响亮退化）+ `_bc_raw`（DP state_dict 的 "module." 前缀绝不进 weights.json）；
-  * worker `_bc_device` 改为透传（不再代砍单卡）。
+  * worker `bc_device` 改为透传（不再代砍单卡）。
 
 2026-09-26（item 6f）：**判据**（哪些读数解析成 cuda-dp/cuda/cpu、退化打不打行、透传与
 拒绝）已抽到顶层零 torch 的 `train/device.py` + `remote/bc_job.py`，判据用例在
@@ -63,5 +63,5 @@ def test_bc_raw_preserves_parameter_identity() -> None:
     assert raw is model
 
 
-# worker._bc_device 的透传与 tpu/xla 拒绝已移到 tests/worker/test_bc_device.py（免 torch）：
-# 那条路径（remote/bc_job._bc_device）本就不 import torch。
+# worker.bc_device 的透传与 tpu/xla 拒绝已移到 tests/worker/test_bc_device.py（免 torch）：
+# 那条路径（remote/bc_job.bc_device）本就不 import torch。

@@ -304,7 +304,7 @@ def _bc_raw(model: torch.nn.Module) -> torch.nn.Module:
     return model.module if isinstance(model, torch.nn.DataParallel) else model
 
 
-def _masked_ce(
+def masked_ce(
     logits: torch.Tensor,
     target: torch.Tensor,
     mask: torch.Tensor,
@@ -336,7 +336,7 @@ def _masked_ce(
     return per.sum() / keep.sum().clamp(min=1)
 
 
-def _masked_acc(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
+def masked_acc(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> float:
     """合法类掩码 accuracy（P1-8 修复）：与 TS 推理同语义（非法类不参与 argmax）；
     单合法类样本跳过。旧实现同样是恒等式（mask 无效、指标名误导）。"""
     m = mask > 0
@@ -347,7 +347,7 @@ def _masked_acc(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) 
     pred = z.argmax(dim=-1)
     if not is_xla(logits.device):
         return (pred[keep] == target[keep]).float().mean().item()
-    # XLA 静态形状（理由同 `_masked_ce`）。
+    # XLA 静态形状（理由同 `masked_ce`）。
     hit = ((pred == target) & keep).float().sum()
     return float((hit / keep.sum().clamp(min=1)).item())
 
@@ -481,7 +481,7 @@ TRAIN_HEAD_PREFIXES: dict[str, tuple[str, ...]] = {
 }
 
 
-def _freeze_except(model: torch.nn.Module, keep: tuple[str, ...] | None) -> int:
+def freeze_except(model: torch.nn.Module, keep: tuple[str, ...] | None) -> int:
     """只让 `keep` 前缀的参数保留梯度；`None` = 全训（不动）。
 
     冻结必须发生在建 optimizer 之前——否则 AdamW 的 weight_decay 仍会改被冻参数
@@ -499,9 +499,9 @@ def _freeze_except(model: torch.nn.Module, keep: tuple[str, ...] | None) -> int:
     return n
 
 
-def _freeze_non_value(model: torch.nn.Module) -> None:
-    """C9 value-only 的旧入口：等价 `_freeze_except(model, ("value_head.",))`。"""
-    _freeze_except(model, TRAIN_HEAD_PREFIXES["value"])
+def freeze_non_value(model: torch.nn.Module) -> None:
+    """C9 value-only 的旧入口：等价 `freeze_except(model, ("value_head.",))`。"""
+    freeze_except(model, TRAIN_HEAD_PREFIXES["value"])
 
 
 def _resolve_class_weights(
@@ -686,9 +686,9 @@ class _Train:
                     loss = torch.zeros((), device=self.dev)
                 else:
                     policy_loss = (
-                        _masked_ce(lm, mv, mm)
-                        + _masked_ce(lf, fr, mf, class_weight=self.fire_class_weight)
-                        + _masked_ce(lh, hd, mh, class_weight=self.hold_class_weight)
+                        masked_ce(lm, mv, mm)
+                        + masked_ce(lf, fr, mf, class_weight=self.fire_class_weight)
+                        + masked_ce(lh, hd, mh, class_weight=self.hold_class_weight)
                     )
                     loss = policy_loss if self.policy_coef == 1.0 else self.policy_coef * policy_loss
                 valid = ~torch.isnan(ret)
@@ -706,7 +706,7 @@ class _Train:
                 if self.policy_coef == 0.0:
                     loss = torch.zeros((), device=self.dev)
                 else:
-                    policy_loss = _masked_ce(lm, mv, mm) + _masked_ce(
+                    policy_loss = masked_ce(lm, mv, mm) + masked_ce(
                         lf, fr, mf, class_weight=self.fire_class_weight
                     )
                     loss = policy_loss if self.policy_coef == 1.0 else self.policy_coef * policy_loss
@@ -722,7 +722,7 @@ class _Train:
                     )
             else:
                 lm, lf = out
-                policy_loss = _masked_ce(lm, mv, mm) + _masked_ce(
+                policy_loss = masked_ce(lm, mv, mm) + masked_ce(
                     lf, fr, mf, class_weight=self.fire_class_weight
                 )
                 loss = policy_loss if self.policy_coef == 1.0 else self.policy_coef * policy_loss
@@ -777,20 +777,20 @@ class _Train:
                     lm, lf = out_v
                 mv = cast(torch.Tensor, mv)
                 mm = cast(torch.Tensor, mm)
-                loss = _masked_ce(lm, mv, mm) + _masked_ce(lf, fr, mf)
+                loss = masked_ce(lm, mv, mm) + masked_ce(lf, fr, mf)
                 if self.action_v6:
                     hd = cast(torch.Tensor, hd)
                     mh = cast(torch.Tensor, mh)
                     # val_loss 本体**不**施加 class weight（与 `_majority_baseline` 同尺度）；
                     # 加权口径另存 `val_loss_weighted`（B2），避免两条曲线被混读成一个数。
-                    loss = loss + _masked_ce(lh, hd, mh)
+                    loss = loss + masked_ce(lh, hd, mh)
                     if self.weight_exp > 0 and (
                         self.fire_class_weight is not None or self.hold_class_weight is not None
                     ):
                         wloss = (
-                            _masked_ce(lm, mv, mm)
-                            + _masked_ce(lf, fr, mf, class_weight=self.fire_class_weight)
-                            + _masked_ce(lh, hd, mh, class_weight=self.hold_class_weight)
+                            masked_ce(lm, mv, mm)
+                            + masked_ce(lf, fr, mf, class_weight=self.fire_class_weight)
+                            + masked_ce(lh, hd, mh, class_weight=self.hold_class_weight)
                         )
                         v["wloss"] += wloss.item() * obs.shape[0]
                         v["wn"] += obs.shape[0]
@@ -804,10 +804,10 @@ class _Train:
                         v["vn"] += int(valid.sum())
                 v["loss"] += loss.item() * obs.shape[0]
                 v["n"] += obs.shape[0]
-                v["ma"] += _masked_acc(lm, mv, mm) * obs.shape[0]
-                v["fa"] += _masked_acc(lf, fr, mf) * obs.shape[0]
+                v["ma"] += masked_acc(lm, mv, mm) * obs.shape[0]
+                v["fa"] += masked_acc(lf, fr, mf) * obs.shape[0]
                 if self.action_v6:
-                    v["ha"] = v.get("ha", 0.0) + _masked_acc(
+                    v["ha"] = v.get("ha", 0.0) + masked_acc(
                         lh, cast(torch.Tensor, hd), cast(torch.Tensor, mh)
                     ) * obs.shape[0]
         val_loss = v["loss"] / max(1, v["n"])
@@ -1101,7 +1101,7 @@ def _bc_model(args, dev, mesh, use_dp, action_v6):
     if train_heads == "policy" and policy_coef == 0.0:
         raise ValueError("train_heads=policy 需要 policy_coef>0（否则策略头零梯度）")
     if train_heads != "all":
-        _freeze_except(raw_model, TRAIN_HEAD_PREFIXES[train_heads])
+        freeze_except(raw_model, TRAIN_HEAD_PREFIXES[train_heads])
     if use_dp:
         # DP 包装：前向/反向跨卡分发（batch 均分），参数共享原地更新——raw_model
         # 的 state_dict 始终是训练终态；落盘/恢复/参数计数一律走 raw（防 "module." 前缀）。

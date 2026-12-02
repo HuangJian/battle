@@ -113,11 +113,11 @@ def test_chunk_episodes_does_not_touch_global_rng() -> None:
 
 
 def test_ckpt_restores_streams() -> None:
-    """`_ppo_save`/`_ppo_load` 存的是每条流的 `bit_generator.state`（§P1-7）。"""
+    """`ppo_save`/`ppo_load` 存的是每条流的 `bit_generator.state`（§P1-7）。"""
     import torch
     import torch.nn as nn
 
-    from worker.ppo.common import _ppo_load, _ppo_save
+    from worker.ppo.common import ppo_load, ppo_save
 
     model = nn.Linear(3, 2)
     opt = torch.optim.Adam(model.parameters(), lr=0.1)
@@ -126,7 +126,7 @@ def test_ckpt_restores_streams() -> None:
         rng.epoch.permutation(8)
     td = tempfile.mkdtemp(dir=str(Path(__file__).resolve().parents[2] / "tmp"))
     try:
-        _ppo_save(td, model, opt, 2, rng)
+        ppo_save(td, model, opt, 2, rng)
         st = json.loads(Path(os.path.join(td, "state.json")).read_text(encoding="utf-8"))
         assert set(st) == {"epochs_done", "rng_streams"}, f"state.json 字段（got {sorted(st)}）"
         assert set(st["rng_streams"]) == set(STREAMS), "三条流都要落盘"
@@ -135,7 +135,7 @@ def test_ckpt_restores_streams() -> None:
         m2 = nn.Linear(3, 2)
         o2 = torch.optim.Adam(m2.parameters(), lr=0.1)
         rng2 = PPORng.from_seed(21)
-        assert _ppo_load(td, m2, o2, rng2) == 2, "epochs_done 照旧返回"
+        assert ppo_load(td, m2, o2, rng2) == 2, "epochs_done 照旧返回"
         assert rng2.epoch.permutation(8).tolist() == want, "续跑从 ckpt 那一点接着抽"
 
         # 旧 ckpt（全局 MT19937 时代）：没有 rng_streams ⇒ 不抛、模型照常加载、
@@ -145,7 +145,7 @@ def test_ckpt_restores_streams() -> None:
         Path(os.path.join(td, "state.json")).write_text(json.dumps(st), encoding="utf-8")
         rng3 = PPORng.from_seed(21)
         expected = PPORng.from_seed(21).epoch.permutation(4).tolist()
-        assert _ppo_load(td, m2, o2, rng3) == 2
+        assert ppo_load(td, m2, o2, rng3) == 2
         assert rng3.epoch.permutation(4).tolist() == expected, "旧 ckpt 不改动流（不半份续跑）"
         assert PPORng.from_seed(0).restore(None) is False
         assert PPORng.from_seed(0).restore({"chunk": {}, "epoch": {}, "demo": {}}) is False

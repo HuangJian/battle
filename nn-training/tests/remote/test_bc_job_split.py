@@ -1,7 +1,7 @@
 """拆分的**契约守卫**：BC 作业永住 `remote/bc_job.py`（S4 第六步之二，2026-09-23）。
 
 `remote/worker.py` 2915 → 2563 行；搬走的簇（363 行）：`_bc_fetch_resume` · `_bc_local_resume_dir` ·
-`_bc_store_local_resume` · `_bc_load_local_resume` · `_bc_post_epoch` · `_bc_device` ·
+`_bc_store_local_resume` · `_bc_load_local_resume` · `_bc_post_epoch` · `bc_device` ·
 `normalize_ppo_device` · `resolve_bc_seed` · `_run_bc_job`。
 
 本文件钉六件事：
@@ -36,7 +36,7 @@ BC_FILE = ROOT / "remote" / "bc_job.py"
 WORKER_FILE = ROOT / "remote" / "worker.py"
 
 MOVED_NAMES = {
-    "_bc_device",
+    "bc_device",
     "_bc_fetch_resume",
     "_bc_load_local_resume",
     "_bc_local_resume_dir",

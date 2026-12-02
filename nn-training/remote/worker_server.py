@@ -433,7 +433,7 @@ def _execute_job(spec: JobExecSpec) -> None:
         state.kick()  # 失败不堵队：队首立即顶上（流水线无间隙）
 
 
-def _decode_job_body(
+def decode_job_body(
     raw: bytes, state: WorkerServerState, log: Callable[[str], None]
 ) -> tuple[dict, tuple[dict, int] | None]:
     """解析 `POST /job` 体 → 已校验字段；失败返回 `({}, (错误体, 状态码))`。
@@ -605,7 +605,7 @@ def _worker_post(
             respond_json(handler, {"error": "not found"}, 404)
             return
         raw = handler.rfile.read(int(handler.headers.get("Content-Length", "0")))
-        fields, err = _decode_job_body(raw, state, log)
+        fields, err = decode_job_body(raw, state, log)
         if err is not None:
             respond_json(handler, err[0], err[1])
             return

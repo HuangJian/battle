@@ -21,7 +21,7 @@ from common.protocol import ProtocolError
 from remote.artifacts import LEDGER_FIELDS, ledger_row_from_metrics
 from remote.offline_greedy import greedy_stage as _offline_greedy_stage
 from remote.offline_greedy import merge as _merge_greedy_stage
-from remote.plan_run import _greedy_budget, _volume_with_target
+from remote.plan_run import greedy_budget, volume_with_target
 
 
 def _row(stage: int = 0, seed: int = 1, out: str = "w0") -> list[str]:
@@ -90,7 +90,7 @@ def _volume(target: int = 1200) -> dict:
 
 def test_volume_with_target_keeps_block_self_consistent() -> None:
     vol = _volume(1200)
-    out = _volume_with_target(vol, 1056)
+    out = volume_with_target(vol, 1056)
     assert out["target_transitions"] == 1056
     assert out["per_stage_quota"] == 528  # ceil(1056/2)，同一族纯函数
     assert set(out["games_per_stage_by_stage"]) == {0, 1}
@@ -102,7 +102,7 @@ def test_volume_with_target_keeps_block_self_consistent() -> None:
 
 def test_greedy_budget_uses_full_target_and_dumps_block() -> None:
     course = SimpleNamespace(greedy_quota={"win": 0.09, "loss": 0.02, "timeout": 0.01})
-    got = _greedy_budget(course, _volume(1200))
+    got = greedy_budget(course, _volume(1200))
     assert got is not None
     plan, target, block = got
     assert target == 1200
@@ -111,10 +111,10 @@ def test_greedy_budget_uses_full_target_and_dumps_block() -> None:
 
 
 def test_greedy_budget_absent_course_or_zero_ratios() -> None:
-    assert _greedy_budget(SimpleNamespace(greedy_quota=None), _volume()) is None
-    assert _greedy_budget(None, _volume()) is None
+    assert greedy_budget(SimpleNamespace(greedy_quota=None), _volume()) is None
+    assert greedy_budget(None, _volume()) is None
     zero = SimpleNamespace(greedy_quota={"win": 0.0, "loss": 0.0, "timeout": 0.0})
-    assert _greedy_budget(zero, _volume()) is None
+    assert greedy_budget(zero, _volume()) is None
 
 
 # --------------------------------------------------------------- 轮内接线

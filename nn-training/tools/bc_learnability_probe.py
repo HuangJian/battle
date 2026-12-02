@@ -38,14 +38,14 @@ sys.path.insert(0, str(NN_ROOT))
 
 from common.cli import house_parser, run_main
 from common.schema import FIRE_DIM, MOVE_DIM
-from worker.data.dataset import NNDataset, _AugWrapper
+from worker.data.dataset import AugWrapper, NNDataset
 from worker.data.npyio import load_dataset, scan_shards
 from worker.data.shard_split import plan_shard_split
 from worker.data.weights_io import save_weights_json
 from worker.models.arch_meta import NetSpec
 from worker.models.core import NNPolicy
 from worker.models.student import StudentNet
-from worker.train.bc import _masked_ce
+from worker.train.bc import masked_ce
 
 if TYPE_CHECKING:
     from worker.data.npyio import ArrayField
@@ -85,7 +85,7 @@ def _confusion(
 ) -> torch.Tensor:
     """合法类掩码混淆矩阵。
 
-    keep_all=False：与 `_masked_acc` 同 keep 语义（单合法类样本跳过）。
+    keep_all=False：与 `masked_acc` 同 keep 语义（单合法类样本跳过）。
     keep_all=True：**全部样本**都进矩阵（仍用 mask 做 argmax）——fire 头的可学习
     子集在冷却期只剩 release 一类，若只看 masked keep，hold 只占 1.84%，recall
     会被这个筛选口径误导（见 plan §3-S4 的 fire 口径说明）。
@@ -185,7 +185,7 @@ def main() -> None:
         raise SystemExit(f"split 为空（train={len(tr_idx)} val={len(va_idx)}）")
 
     full = NNDataset(data, augment=False)
-    train_ds = _AugWrapper(data, tr_idx, args.mirror_p, args.seed)
+    train_ds = AugWrapper(data, tr_idx, args.mirror_p, args.seed)
     val_ds = Subset(full, va_idx)
     train_dl = DataLoader(
         train_ds,
@@ -230,7 +230,7 @@ def main() -> None:
                 lm, lf = model(obs, sc)
             else:
                 raise TypeError(f"unsupported model: {type(model).__name__}")
-            loss = _masked_ce(lm, mv, mm) + _masked_ce(lf, fr, mf)
+            loss = masked_ce(lm, mv, mm) + masked_ce(lf, fr, mf)
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

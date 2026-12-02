@@ -50,13 +50,13 @@ def test_backend_module_is_framework_free() -> None:
     assert not offenders, f"worker/ppo/backend.py 里出现了后端 import：{offenders}"
 
 
-@pytest.mark.parametrize("builder", ["_torch_backend", "_paddle_backend"])
+@pytest.mark.parametrize("builder", ["torch_backend", "_paddle_backend"])
 def test_every_hook_is_wired(builder: str) -> None:
     """两个引擎都必须把算子表的每个字段填成可调用对象（`None`/漏填 = 静默失效）。"""
-    mod = engine if builder == "_torch_backend" else engine_paddle
+    mod = engine if builder == "torch_backend" else engine_paddle
     bk = (
         getattr(mod, builder)(torch.device("cpu"))
-        if builder == "_torch_backend"
+        if builder == "torch_backend"
         else getattr(mod, builder)()
     )
     missing = [

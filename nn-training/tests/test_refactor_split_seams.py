@@ -37,7 +37,7 @@ from remote.deliver_spec import OfflineDelivererSpec
 from remote.offline_deliver import OfflineDeliverer
 from worker import cli
 from worker.ppo import backend
-from worker.ppo.engine import _torch_backend
+from worker.ppo.engine import torch_backend
 
 NN_ROOT = Path(__file__).resolve().parents[1]
 
@@ -381,7 +381,7 @@ def _step_case(v6: bool, *, pm: bool, ref: bool, demo: bool):
     )
     row = backend.run_step(
         backend.StepSpec(
-            bk=_torch_backend(torch.device("cpu")),
+            bk=torch_backend(torch.device("cpu")),
             model=model,
             opt=opt,
             st=st,

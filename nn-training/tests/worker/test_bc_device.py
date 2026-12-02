@@ -14,7 +14,7 @@
   2. 判据看的是**卡数**而不是 `is_available` 标志（`available=True, count=0` 也要落 cpu）；
   3. 非 `cuda-dp` 路径**不得调用探针**（`torch.cuda.is_available()` 不是零成本，
      纯 CPU 机上更不该被顺带调用）；
-  4. `remote/bc_job._bc_device` 的透传（含 tpu/xla——2026-11-13 BC 有了 XLA 训练路径；
+  4. `remote/bc_job.bc_device` 的透传（含 tpu/xla——2026-11-13 BC 有了 XLA 训练路径；
      那半边本就零 torch）。
 
 **不在这里**：`torch.device` 的构造（含 `cuda-dp` → `torch.device("cuda")` 这条映射）
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from remote.bc_job import _bc_device
+from remote.bc_job import bc_device
 from worker.train.device import DP_DEVICE_ALIASES, resolve_bc_device
 
 
@@ -86,7 +86,7 @@ def test_passthrough_never_probes(arg: str, expect: str) -> None:
 )
 def test_worker_bc_device_passthrough(arg: str, expect: str) -> None:
     """worker 不再代砍单卡：`cuda-dp` 透传，语义由 train/bc.py 定。"""
-    assert _bc_device(arg) == expect
+    assert bc_device(arg) == expect
 
 
 @pytest.mark.parametrize("arg,expect", [("tpu", "tpu"), ("xla", "xla"), ("TPU", "tpu")])
@@ -96,4 +96,4 @@ def test_worker_bc_device_passes_tpu_through(arg: str, expect: str) -> None:
     （此前这里钉的是 `ProtocolError` 拒绝；拒绝的理由是 train/bc.py 没有 xla 路径，
     现在那条路径已接上 `worker/ppo/np_core` 的 XLA 助手。）
     """
-    assert _bc_device(arg) == expect
+    assert bc_device(arg) == expect

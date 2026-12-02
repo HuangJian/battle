@@ -14,7 +14,7 @@ net-probe（隧道 A/B 的确定性载荷）· 采样节点自动注册（`/admi
 
 ## 为什么 net-probe 的两个支撑名字**随本组一起搬**
 
-`NET_PROBE_MAX` 与 `_deterministic_fill` 原先定义在 `hub_server.py` 顶层，且**只被本组使用**
+`NET_PROBE_MAX` 与 `deterministic_fill` 原先定义在 `hub_server.py` 顶层，且**只被本组使用**
 （全仓无其它读者，已 grep 证实）。若把它们留在 `hub_server` 而由本模块 import，就会与
 「`hub_server` import `admin` 拿混入」构成**双向环** ⇒ 必须随迁。搬来后**无需门面**
 re-export（没有别的读者）。
@@ -131,7 +131,7 @@ def rss_bytes() -> int:
 #: `Random.getrandbits(8)`，实测 **0.53s/进程**；而 `hub.admin` 被
 #: `hub_server → hub.boot → http_face → admin` 这条链拖进**每个 import hub 的进程**
 #: （真 hub 进程、每个 rollout worker、以及 12 个 pytest worker）⇒ 白付 0.53s×N。
-#: 构造只服务 `/admin/net-probe`（`_deterministic_fill`），延迟不改任何语义；
+#: 构造只服务 `/admin/net-probe`（`deterministic_fill`），延迟不改任何语义；
 #: 内容逐字节不变（同一种子、同一生成式、同一长度）。
 class ProbeBlock:
     """惰性构造的 64KiB 确定性填充块（P0-5，2026-11-21）。
@@ -166,7 +166,7 @@ def _probe_block() -> bytes:
     return _BLOCK.bytes()
 
 
-def _deterministic_fill(n: int) -> bytes:
+def deterministic_fill(n: int) -> bytes:
     """生成 n 字节确定性填充（重复 64KiB 固定块，省 CPU）。"""
     block = _probe_block()
     q, rem = divmod(n, len(block))
@@ -837,7 +837,7 @@ class AdminRoutes:
         if n < 0 or n > NET_PROBE_MAX:
             self._json({"error": f"bytes 越界（0..{NET_PROBE_MAX}），收到 {n}"}, 400)
             return
-        self._bytes(_deterministic_fill(n))
+        self._bytes(deterministic_fill(n))
 
     def _admin_net_probe_upload(self) -> None:
         """POST /admin/net-probe —— 读掉请求体并回 {"bytes": n}（上行方向的腿）。

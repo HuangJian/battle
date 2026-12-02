@@ -53,13 +53,13 @@ from remote.plan_run import (
     RunContext as RunContext,
 )
 from remote.plan_run import (
-    _combined as _combined,
-)
-from remote.plan_run import (
     _drive as _drive,
 )
 from remote.plan_run import (
     _log_default as _log_default,
+)
+from remote.plan_run import (
+    combined as combined,
 )
 from remote.plan_run import (
     open_run_context as open_run_context,

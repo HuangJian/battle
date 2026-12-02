@@ -2,7 +2,7 @@
 
 用户口径（2026-10-27）：**hub 机统一收发 torch 格式**（model.pt / opt.pt），Paddle worker
 自己转；两类 worker 混跑同一门课，所以两边写出的 checkpoint 必须能互相接手。本文件是
-`worker/ppo/common.py` 里 `_ppo_save/_ppo_load` 的 Paddle 双生：
+`worker/ppo/common.py` 里 `ppo_save/ppo_load` 的 Paddle 双生：
 
 * 文件布局逐项相同：`model.pt` = `model.state_dict()`（torch 名/序），`opt.pt` =
   torch Adam `state_dict()`，`state.json` = `{epochs_done, rng}`；
@@ -11,7 +11,7 @@
   规则（`sanitize_adam_sq_np`）；
 * `state.json` 多写一个 `steps_done`：Paddle 的 Adam 只有 beta 幂没有 `step`，续跑转回
   torch 格式时需要整数步数（反解 pow 在大 t 上会失真，见 `ckpt_convert` 模块头）。
-  torch 的 `_ppo_load` 只读 `epochs_done`/`rng`，多这个键不改变任何 torch 行为。
+  torch 的 `ppo_load` 只读 `epochs_done`/`rng`，多这个键不改变任何 torch 行为。
 * 逐参数 `step`（2026-11-29）：torch 的 `step` 是 per-parameter 的，回写时按调用方给的
   `node_steps` 写（引擎用 `backend.advance_param_steps` 记账）；不给则全表 = `steps_done`。
 
@@ -158,7 +158,7 @@ def save_ckpt(
     rng: PPORng,
     node_steps: Sequence[int] | None = None,
 ) -> None:
-    """epoch 粒度 checkpoint（与 `worker.ppo.common._ppo_save` 同布局，Paddle 侧实现）。
+    """epoch 粒度 checkpoint（与 `worker.ppo.common.ppo_save` 同布局，Paddle 侧实现）。
 
     `node_steps` = 逐参数步数（引擎记账）；不给则回落到「全表 = `steps_done`」的旧行为。
     """
@@ -313,7 +313,7 @@ def load_ckpt(
 ) -> tuple[int, int]:
     """载入 torch 格式 checkpoint，返回 `(epochs_done, steps_done)`；目录不全 ⇒ `(0, 0)`。
 
-    语义与 `worker.ppo.common._ppo_load` 一致：三件套缺一就算「没有 checkpoint」；
+    语义与 `worker.ppo.common.ppo_load` 一致：三件套缺一就算「没有 checkpoint」；
     model/opt/RNG 三者任一读不动都**响亮**失败（不做半份续跑）；旧 ckpt 缺 `rng_streams`
     时只记一行 WARN（模型/优化器照常用，顺序从种子重建）。
 

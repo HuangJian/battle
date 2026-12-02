@@ -3,7 +3,7 @@
 从 `remote/worker.py` 整簇搬出来的「云端 BC job 怎么跑」：`_run_bc_job`（D14 语料血缘校验 →
 resume 接续 → `train/bc.py::train` → 每 epoch 回传 → 结果自查/落盘）+ 它的一圈助手：
 `_bc_fetch_resume` / `_bc_local_resume_dir` / `_bc_store_local_resume` / `_bc_load_local_resume`
-（hub 优先、本地兜底的断点续训）+ `_bc_post_epoch` + `_bc_device`（设备透传与响亮拒绝）+
+（hub 优先、本地兜底的断点续训）+ `_bc_post_epoch` + `bc_device`（设备透传与响亮拒绝）+
 `normalize_ppo_device`（`auto` 兜底归一化，PPO 分支也用）+ `resolve_bc_seed`（课程种子优先）。
 
 ## 依赖方向
@@ -71,13 +71,13 @@ __all__ = [
     "PPO_BACKENDS",
     "_bc_backlog_add",
     "_bc_backlog_replay",
-    "_bc_device",
     "_bc_fetch_resume",
     "_bc_load_local_resume",
     "_bc_local_resume_dir",
     "_bc_post_epoch",
     "_bc_store_local_resume",
     "_run_bc_job",
+    "bc_device",
     "normalize_ppo_device",
     "paddle_cuda_available",
     "resolve_bc_seed",
@@ -253,7 +253,7 @@ def _bc_backlog_replay(
     return 0
 
 
-def _bc_device(dev_str: str) -> str:
+def bc_device(dev_str: str) -> str:
     """BC 任务的设备透传（2026-09-13 多卡：train/bc.py 自带 cuda-dp 语义与
     单卡/无卡响亮退化——worker 不再代为砍成单卡）。
 
@@ -583,7 +583,7 @@ def _bc_dispatch(spec: BcJobSpec, t0: float) -> _BcPlan:
     log = spec.log or _log
     # 训练种子（2026-09-14 修正）：课程/调用方指定优先 —— 见 resolve_bc_seed。
     seed_int, seed_src = resolve_bc_seed(manifest)
-    dev = _bc_device(spec.device)
+    dev = bc_device(spec.device)
     if spec.backend == "paddle":
         # Paddle 没有 XLA/DataParallel/MPS 路径：在开跑前响亮拒绝 torch 专属实验臂。
         from remote.paddle_env import check_device

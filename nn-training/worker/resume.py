@@ -258,7 +258,7 @@ def scan_traj_shards(
 
 
 #: 零落盘回传 shard 的占位「节点」目录名（**永不创建**）：只承载 `.name`，让发布端
-#: （`iter_shard_dirs` / `_pack_segmented` / `data_fp`）用与磁盘腿**同一个名字键**取内存账。
+#: （`iter_shard_dirs` / `pack_segmented` / `data_fp`）用与磁盘腿**同一个名字键**取内存账。
 MEM_SHARD_NODE = "@mem"
 
 
@@ -292,7 +292,7 @@ def merge_memory_shards(ask: ShardMergeSpec) -> tuple[int, int, int, str, str]:
     """把内存账 `mem`（`name → manifest`）并入发布端的 `cands`（`name → [path]`）。
 
     零落盘（2026-10-28）：dispatch 腿回传的 shard **不在盘上** —— 占位路径只提供 `.name`
-    （`_pack_segmented` 按名从 `presegmented` 取段、`data_fp` / 配额裁剪按 `mem[name]` 取
+    （`pack_segmented` 按名从 `presegmented` 取段、`data_fp` / 配额裁剪按 `mem[name]` 取
     元数据），目录本身不存在也不该存在。过滤口径与 `iter_shard_dirs` 的磁盘腿逐条同源
     （D14 / state_init / metrics 版本），同名以盘上为准。
 

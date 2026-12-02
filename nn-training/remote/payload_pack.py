@@ -139,7 +139,7 @@ class ShardSegments:
     plan/payload-zero-disk §3 的落地：dispatch 腿（sampler 节点 HTTP 回传）的 shard 字节本来
     就在内存里（`fetch_task` 的 `files`），旧流程落盘、打包时再读回来重压一遍。这里在**收到
     那一刻**就打段 + 压好（`add` 跑在 dispatch 线程里，天然与后续取活并行），打包时
-    `_pack_segmented` 只做「拼接 + sha256」。
+    `pack_segmented` 只做「拼接 + sha256」。
 
     四条不变量（`tests/remote/test_payload_parts.py` 钉着）：
 
@@ -155,7 +155,7 @@ class ShardSegments:
        可变状态）；lzma 压缩在锁外（那是最贵的一段，别把 dispatch 线程串起来）。
 
     缺的 shard（local 兜底腿 / 预采子进程 / 配额裁剪后补漏）**不需要**在这里处理：
-    `_pack_segmented` 按名取不到段就现场读盘，同一个 `shard_segment` 函数体。
+    `pack_segmented` 按名取不到段就现场读盘，同一个 `shard_segment` 函数体。
     """
 
     def __init__(self) -> None:
@@ -209,7 +209,7 @@ class ShardSegments:
     def add(self, name: str, files: Mapping[str, bytes], manifest: Mapping) -> None:
         """收到一个 shard：当场打段 + 压好存住（`RolloutDispatcher.on_shard` 的实现）。
 
-        `name` 是 `rl_s{stage}_seed{seed}`（= 落盘目录名 = `_pack_segmented` 的键），三处
+        `name` 是 `rl_s{stage}_seed{seed}`（= 落盘目录名 = `pack_segmented` 的键），三处
         必须逐字相同，否则 `presegmented` 静默查不到（不报错，只是白干一场）。
         """
         members = {str(k): bytes(v) for k, v in files.items()}
@@ -291,7 +291,7 @@ class ShardSegments:
 
 @dataclass(frozen=True, kw_only=True)
 class SegmentedPackSpec:
-    """`_pack_segmented` 的旋钮袋（P0-3：8 参 → 一个对象）。
+    """`pack_segmented` 的旋钮袋（P0-3：8 参 → 一个对象）。
 
     失效面：`extra_files` 与 `perturb` 相邻（根级额外员 vs 自检扰动字节）——互换后自检
     扰动被当文件读；`chunks` 与 `presegmented` 互换让分块数变成映射（`min()` 当场炸）。
@@ -306,7 +306,7 @@ class SegmentedPackSpec:
     chunks: int
     presegmented: Mapping[str, bytes] | None
 
-def _pack_segmented(spec: SegmentedPackSpec) -> str:
+def pack_segmented(spec: SegmentedPackSpec) -> str:
     """分块并行打包：每 shard 一段 tar → 各自 lzma → 按名排序拼接 + 根级段 + `TAR_END`。
 
     **为什么这段在 remote/ 而不是 common/payload.py**：`common.payload` 的 import 面是
@@ -426,11 +426,11 @@ def pack_payload_zip(spec: PackSpec) -> str:
     for attempt in range(1, PAYLOAD_SELFCHECK_ATTEMPTS + 1):
         perturb = None if attempt == 1 else f"repack-{attempt}".encode("ascii")
         if chunks > 1:
-            # ★ 2026-10-27：分块并行（默认 8 块）—— 见 `_pack_segmented` 的 docstring。
+            # ★ 2026-10-27：分块并行（默认 8 块）—— 见 `pack_segmented` 的 docstring。
             #   `chunks == 1` 是**逐字节旧行为的总开关**：分块与 `presegmented` 一起跳过
             #   （plan/payload-zero-disk §4 判据 6：改回 1 就回到单流 tarfile）。
             #   **自检照走**（外层 for attempt 循环把它俩同等对待，否则分块路径没有护栏）。
-            sha = _pack_segmented(SegmentedPackSpec(
+            sha = pack_segmented(SegmentedPackSpec(
                 shard_dirs=shard_dirs,
                 zip_path=Path(zip_path),
                 extra_files=list(extra_files),

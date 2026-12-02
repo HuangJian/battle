@@ -73,7 +73,7 @@ ENGINE_NAMES = {
     "ITER_RETRIES",
     "_checkpoint",
     "close_eval",
-    "_combined",
+    "combined",
     "_drive",
     "_encode_opt",
     "maybe_cloud_eval",

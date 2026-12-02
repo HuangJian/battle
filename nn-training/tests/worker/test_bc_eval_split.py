@@ -59,7 +59,7 @@ def test_entry_is_orchestration_only() -> None:
     assert {"_push_eval_weights", "_eval_slots", "_eval_source", "_build_eval_sources"} <= calls
     # 单局与聚合的所有权在 `_eval_source`：入口再碰它们 = 拆分回潮。
     assert not (
-        {"_run_bc_eval_one", "aggregate_eval_rows", "build_eval_panel", "record_agent_meta"} & calls
+        {"run_bc_eval_one", "aggregate_eval_rows", "build_eval_panel", "record_agent_meta"} & calls
     )
 
 
@@ -69,7 +69,7 @@ def test_source_unit_owns_games_threads_and_aggregation() -> None:
     assert params == ["run", "src", "slots"]
     calls = _calls(_fn("_eval_source"))
     assert {
-        "_run_bc_eval_one",
+        "run_bc_eval_one",
         "aggregate_eval_rows",
         "build_eval_panel",
         "record_agent_meta",

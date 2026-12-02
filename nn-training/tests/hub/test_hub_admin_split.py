@@ -8,7 +8,7 @@ admin 控制面方法（停机恢复 / 课程热切 / 队列与状态 / push-wor
 通用助手；**测试接缝为零**（全仓对 `hub.server` 的 patch 只有 `SEND_TIMEOUT_SEC`）。
 
 方向：`class HubHandler(AdminRoutes, BaseHTTPRequestHandler)` —— 组合类依赖混入（派发表调用它）。
-`NET_PROBE_MAX` / `_deterministic_fill` 只被本组使用，**随迁**以免与「hub_server import admin
+`NET_PROBE_MAX` / `deterministic_fill` 只被本组使用，**随迁**以免与「hub_server import admin
 拿混入」成环；搬后无其它读者，故**不留门面**。
 
 本文件钉住四条（含一条**功能性**断言：net-probe 的边界与确定性不变量——那是隧道 A/B 台架
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import hub.admin as admin_mod
-from hub.admin import NET_PROBE_MAX, AdminRoutes, _deterministic_fill
+from hub.admin import NET_PROBE_MAX, AdminRoutes, deterministic_fill
 
 NN_ROOT = Path(__file__).resolve().parents[2]
 
@@ -133,7 +133,7 @@ def test_net_probe_support_names_moved_with_the_group() -> None:
     assert NET_PROBE_MAX == 16 * 1024 * 1024
     for rel in ("hub/server.py", "hub/http_face.py"):
         src = (NN_ROOT / rel).read_text(encoding="utf-8")
-        for name in ("NET_PROBE_MAX", "_deterministic_fill", "_PROBE_BLOCK", "random."):
+        for name in ("NET_PROBE_MAX", "deterministic_fill", "_PROBE_BLOCK", "random."):
             assert name not in src, f"{name} 仍留在 {rel}（应随 admin 组迁走）"
 
 
@@ -189,12 +189,12 @@ class _Stub(AdminRoutes):
 
 def test_deterministic_fill_is_seeded_and_block_repeated() -> None:
     """「绝不用随机」是物理前提：同一 N 每次逐字节相同，隧道 A/B 的差异才只可能来自协议。"""
-    assert _deterministic_fill(100) == _deterministic_fill(100)
-    assert len(_deterministic_fill(0)) == 0
-    assert len(_deterministic_fill(NET_PROBE_MAX)) == NET_PROBE_MAX
+    assert deterministic_fill(100) == deterministic_fill(100)
+    assert len(deterministic_fill(0)) == 0
+    assert len(deterministic_fill(NET_PROBE_MAX)) == NET_PROBE_MAX
     # 64KiB 固定块重复
-    assert _deterministic_fill(70000)[:65536] == _deterministic_fill(65536)
-    assert _deterministic_fill(70000)[65536:] == _deterministic_fill(65536)[:4464]
+    assert deterministic_fill(70000)[:65536] == deterministic_fill(65536)
+    assert deterministic_fill(70000)[65536:] == deterministic_fill(65536)[:4464]
 
 
 def test_net_probe_downlink_bounds_and_payload() -> None:
@@ -258,6 +258,6 @@ def test_probe_block_is_built_once_and_stays_byte_identical() -> None:
     # 内容由固定种子决定（独立重算：不读生产实现里的常量）
     expected = bytes(_random.Random(0x5EED).getrandbits(8) for _ in range(8))
     assert first[:8] == expected
-    fill = admin_mod._deterministic_fill(65536 + 10)
+    fill = admin_mod.deterministic_fill(65536 + 10)
     assert fill[:65536] == first, "填充必须是那份块的重复（切片是新对象，只能比值）"
     assert len(fill) == 65536 + 10

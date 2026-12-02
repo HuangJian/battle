@@ -33,8 +33,8 @@ if str(ROOT) not in sys.path:
 # `tests/worker/test_ppo_common.py`（ppo/common.py 才是它的家）。
 from worker.ppo.np_core import (
     CompileCacheState,
-    _parse_xla_duration,
     compile_cache_state,
+    parse_xla_duration,
     xla_delta_str,
     xla_enable_compile_cache,
     xla_metrics_delta,
@@ -77,15 +77,15 @@ Counter: MarkStep
 
 class TestDurationParsing:
     def test_mixed_units_are_summed(self) -> None:
-        assert abs(_parse_xla_duration("07s703ms868.692us") - 7.703868692) < 1e-9
+        assert abs(parse_xla_duration("07s703ms868.692us") - 7.703868692) < 1e-9
 
     def test_sub_second_units(self) -> None:
-        assert abs(_parse_xla_duration("132ms617.599us") - 0.132617599) < 1e-9
-        assert abs(_parse_xla_duration("637.640us") - 0.000637640) < 1e-9
-        assert abs(_parse_xla_duration("001.490us") - 0.000001490) < 1e-9
+        assert abs(parse_xla_duration("132ms617.599us") - 0.132617599) < 1e-9
+        assert abs(parse_xla_duration("637.640us") - 0.000637640) < 1e-9
+        assert abs(parse_xla_duration("001.490us") - 0.000001490) < 1e-9
 
     def test_empty_is_zero_not_raise(self) -> None:
-        assert _parse_xla_duration("") == 0.0
+        assert parse_xla_duration("") == 0.0
 
 
 class TestSnapshot:
@@ -307,13 +307,13 @@ class TestEngineWiring:
         table = [
             kw
             for fn in ast.walk(tree)
-            if isinstance(fn, ast.FunctionDef) and fn.name == "_torch_backend"
+            if isinstance(fn, ast.FunctionDef) and fn.name == "torch_backend"
             for call in ast.walk(fn)
             if isinstance(call, ast.Call)
             for kw in call.keywords
             if kw.arg == "demo_index"
         ]
-        assert len(table) == 1, "`_torch_backend` 里应恰好有一处 `demo_index=` 接线"
+        assert len(table) == 1, "`torch_backend` 里应恰好有一处 `demo_index=` 接线"
         lam = table[0].value
         assert isinstance(lam, ast.Lambda), f"demo_index 接线应为 lambda，实得 {type(lam).__name__}"
         body = lam.body

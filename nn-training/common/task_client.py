@@ -250,7 +250,7 @@ class FetchTaskSpec:
     on_key: Callable[[str], None] | None = None
 
 
-def _task_params(spec: FetchTaskSpec) -> dict:
+def task_params(spec: FetchTaskSpec) -> dict:
     """spec → agent 的查询参数（只拼串，不发请求）。"""
     params = {
         "iterId": spec.iter_id,
@@ -381,7 +381,7 @@ def fetch_task(
     """
     request = request or distribution.node_request
     url, auth_key = spec.url, spec.auth_key
-    params = _task_params(spec)
+    params = task_params(spec)
     qs = urllib.parse.urlencode(params)
     base = url.rstrip("/")
     started = time.monotonic()

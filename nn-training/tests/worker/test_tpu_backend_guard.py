@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
 from worker.ppo.np_core import (
     TPU_ATTR_KEYS,
     SpeedProbeCache,
-    _ensure_sympy_printing,
+    ensure_sympy_printing,
     speed_probe_cache,
     tpu_backend_missing_reason,
     xla_device_speed_probe,
@@ -184,7 +184,7 @@ class TestSympyPrintingGuard:
             if had:
                 del sympy.printing
             assert not hasattr(sympy, "printing")
-            _ensure_sympy_printing()
+            ensure_sympy_printing()
             assert hasattr(sympy, "printing"), "缺失的 sympy.printing 必须被补绑（真机报错的正是它）"
         finally:
             # 还原：sympy 是进程级单例，用例不得给其它测试留下被改过的包对象
@@ -199,10 +199,10 @@ class TestSympyPrintingGuard:
 
         assert hasattr(sympy, "printing")
         first = sympy.printing
-        _ensure_sympy_printing()
+        ensure_sympy_printing()
         assert sympy.printing is first
 
     def test_is_silent_when_sympy_is_absent(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """sympy 不存在（精简镜像）⇒ `import sympy` 抛，守卫静默放过，**不抛**。"""
         monkeypatch.setitem(sys.modules, "sympy", None)  # None ⇒ import sympy 抛 ImportError
-        _ensure_sympy_printing()  # 走到这里没抛即通过
+        ensure_sympy_printing()  # 走到这里没抛即通过

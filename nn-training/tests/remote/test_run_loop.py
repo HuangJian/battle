@@ -47,7 +47,7 @@ from remote import plan_run as plan_run_mod
 from remote.artifacts import ArtifactStore, sha256_bytes, sha256_file
 from remote.plan_handoff import RunSetup
 from remote.run_loop import (
-    _combined,
+    combined,
     open_run_context,
     run_plan_job,
     run_standalone,
@@ -248,7 +248,7 @@ def test_combined_rejects_result_without_any_report(tmp_path: Path) -> None:
               )
           )
     with pytest.raises(ProtocolError) as ei:
-        _combined(ctx, last_it=1, session=[], state="noop")
+        combined(ctx, last_it=1, session=[], state="noop")
     assert "iters 为空" in str(ei.value)
 
 

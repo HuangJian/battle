@@ -275,7 +275,7 @@ def empty_stats() -> dict[str, float | bool]:
 
 
 def _paddle_backend() -> Backend:
-    """Paddle 侧的算子表（与 `engine._torch_backend` 逐字段对应，钩子调用时解引用）。"""
+    """Paddle 侧的算子表（与 `engine.torch_backend` 逐字段对应，钩子调用时解引用）。"""
     return Backend(
         exp=lambda x: paddle.exp(x),
         clip=lambda x, lo, hi: paddle.clip(x, lo, hi),

@@ -92,7 +92,7 @@ def test_ppo_save_load(tmp_path: Path) -> None:
     # §P1-7：随机流状态随 ckpt 落盘（旧全局 MT19937 那份已退役）。
     rng = PPORng.from_seed(11)
     _ = rng.epoch.permutation(8)  # 走一段，别停在原点
-    ppo_common._ppo_save(td, model, opt, 3, rng)
+    ppo_common.ppo_save(td, model, opt, 3, rng)
     # 文件齐备
     for f in ("model.pt", "opt.pt", "state.json"):
         assert os.path.exists(os.path.join(td, f)), f"checkpoint 文件 {f} 存在"
@@ -101,8 +101,8 @@ def test_ppo_save_load(tmp_path: Path) -> None:
     o2 = torch.optim.Adam(m2.parameters(), lr=0.1)
     want_next = rng.epoch.permutation(8).tolist()
     rng2 = PPORng.from_seed(11)
-    done = ppo_common._ppo_load(td, m2, o2, rng2)
-    assert done == 3, f"_ppo_load 返回 epochs_done=3 (got {done})"
+    done = ppo_common.ppo_load(td, m2, o2, rng2)
+    assert done == 3, f"ppo_load 返回 epochs_done=3 (got {done})"
     assert np.array_equal(m2.weight.detach().numpy(), model.weight.detach().numpy()), (
         "checkpoint 加载后权重一致"
     )
@@ -112,7 +112,7 @@ def test_ppo_save_load(tmp_path: Path) -> None:
     assert rng2.epoch.permutation(8).tolist() == want_next, (
         "续跑的 epoch 顺序从 ckpt 里那一点接着抽（不是从种子重来）"
     )
-    restored = ppo_common._ppo_load(None, m3, o3, PPORng.from_seed(0))
+    restored = ppo_common.ppo_load(None, m3, o3, PPORng.from_seed(0))
     assert restored == 0, "ckpt_path=None → 0"
 
 

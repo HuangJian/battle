@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 
-from worker.model_build import _scale_policy_and_value, _scale_trunk
+from worker.model_build import scale_policy_and_value, scale_trunk
 
 
 class _Param:
@@ -48,7 +48,7 @@ def _snapshot(model: _Model) -> dict[str, tuple[float, bool]]:
 
 def test_trunk_scale_matches_the_reference_loop() -> None:
     got, want = _Model(_NAMES), _Model(_NAMES)
-    _scale_trunk(got, 2.5, nullcontext)
+    scale_trunk(got, 2.5, nullcontext)
     for name, p in want.named_parameters():
         if name.startswith(("stem.", "blocks.", "fc.")):
             p.mul_(2.5)
@@ -57,7 +57,7 @@ def test_trunk_scale_matches_the_reference_loop() -> None:
 
 def test_policy_scale_and_value_zero_match_the_reference_loop() -> None:
     got, want = _Model(_NAMES), _Model(_NAMES)
-    _scale_policy_and_value(got, 3.0, False, nullcontext)
+    scale_policy_and_value(got, 3.0, False, nullcontext)
     for name, p in want.named_parameters():
         if name.startswith(("move_head.", "fire_head.", "hold_head.")):
             p.mul_(3.0)
@@ -68,7 +68,7 @@ def test_policy_scale_and_value_zero_match_the_reference_loop() -> None:
 
 def test_pretrained_value_head_is_not_zeroed() -> None:
     got = _Model(_NAMES)
-    _scale_policy_and_value(got, 3.0, True, nullcontext)
+    scale_policy_and_value(got, 3.0, True, nullcontext)
     assert got.params["value_head.weight"].zeroed is False
     assert got.params["value_head.weight"].scale == 1.0
     assert got.params["move_head.weight"].scale == 3.0

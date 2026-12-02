@@ -365,12 +365,12 @@ def run_fixture(out: Path) -> None:
         if case.get("ckpt"):
             import shutil
 
-            from worker.ppo.common import _ppo_save
+            from worker.ppo.common import ppo_save
             from worker.ppo.rng import PPORng
 
             ckpt = cdir / "ckpt_torch"
             # 两侧都从种子 0 的三条流起步（下面的续跑各自 restore 同一份 state.json）。
-            _ppo_save(str(ckpt), model, opt, epochs_done=1, rng=PPORng.from_seed(0))
+            ppo_save(str(ckpt), model, opt, epochs_done=1, rng=PPORng.from_seed(0))
             # 续跑**用副本**：torch 引擎在 epoch 尾会写回 ckpt_path，直接拿 ckpt_torch 续跑
             # 会把「epoch 1 快照」覆盖成 epoch 2 的（check 侧就再也读不到起点）。
             ckpt_run = cdir / "ckpt_torch_run"

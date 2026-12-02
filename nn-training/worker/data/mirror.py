@@ -1,7 +1,7 @@
 """data/mirror.py — mirrorX 的**纯 numpy** 实现（不 import torch）。
 
 历史：这段逻辑原本住在 `data/dataset.py`，而 dataset.py 必须在模块顶层
-`import torch` / `from torch.utils.data import Dataset`（`NNDataset`/`_AugWrapper`
+`import torch` / `from torch.utils.data import Dataset`（`NNDataset`/`AugWrapper`
 要在类定义期继承 `Dataset`）。于是「只想验证镜像自洽」的用例（`test_dataset_mirror`、
 `e2e/test_run_rl.py` 的 mirror 用例）被迫把整个 torch 拖进测试路径。
 

@@ -23,7 +23,7 @@ from worker.data.npyio import load_dataset
 from worker.data.weights_io import save_weights_json
 from worker.models.arch_meta import NetSpec
 from worker.models.student import PPOStudent
-from worker.train.bc import _freeze_non_value, train
+from worker.train.bc import freeze_non_value, train
 
 N = 48
 CH, BOARD = 17, 26
@@ -117,7 +117,7 @@ def test_value_only_preserves_every_non_value_parameter(corpus: Path, tmp_path: 
 
 def test_freeze_non_value_keeps_only_value_head_trainable() -> None:
     model = PPOStudent(NetSpec(action_v6=True))
-    _freeze_non_value(model)
+    freeze_non_value(model)
     for name, p in model.named_parameters():
         assert p.requires_grad is name.startswith("value_head."), name
 

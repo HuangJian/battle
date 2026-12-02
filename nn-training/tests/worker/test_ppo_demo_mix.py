@@ -5,7 +5,7 @@
      逐位相同、demo_bc 恒 0（数学逐字节不变）；
   2. 开启时 demo_bc 非零有限（BC 项确实进了 loss）；
   3. 同种子两次运行聚合 + 权重逐位相同（np RNG 抽样确定性，ckpt 可复现）；
-  4. 全单合法类 mask 的 bank ⇒ demo_bc 恒 0（_masked_ce 跳过语义，不炸）；
+  4. 全单合法类 mask 的 bank ⇒ demo_bc 恒 0（masked_ce 跳过语义，不炸）；
   5. fire 标签不参与 demo BC：翻转它不得改变任何参数（fire CE 被静默加回会红）。
 """
 
@@ -57,7 +57,7 @@ def _bank(n: int = 64, seed: int = 1, single_mask: bool = False) -> dict:
     masks = np.ones((n, 7), dtype=np.uint8)
     if single_mask:
         masks[:] = 0
-        masks[:, 0] = 1  # 每行仅 1 个合法类 ⇒ _masked_ce 全跳过
+        masks[:, 0] = 1  # 每行仅 1 个合法类 ⇒ masked_ce 全跳过
     return {
         "obs": rng.integers(0, 256, (n, OBS_CHANNELS, 26, 26), dtype=np.uint8),
         "scalars": rng.standard_normal((n, SCALAR_DIM)).astype(np.float32),
@@ -177,7 +177,7 @@ def test_demo_determinism() -> None:
 
 
 def test_demo_single_valid_mask_skips() -> None:
-    """全单合法类 mask ⇒ demo_bc 恒 0、不炸（_masked_ce 跳过语义）。"""
+    """全单合法类 mask ⇒ demo_bc 恒 0、不炸（masked_ce 跳过语义）。"""
     agg, _ = _run(demo_bank=_bank(single_mask=True), demo_bc_coef=0.02, demo_per_mb=8)
     assert agg["demo_bc"] == 0.0
 

@@ -12,7 +12,7 @@ minibatch 步曾是**同一顺序写两遍**：
 
 * **顺序**住在这里（`run_step`，唯一实现）；
 * **差异**住在一个 `Backend` 函数表里，两个框架的实现各自留在自己的模块里
-  （`engine._torch_backend` / `engine_paddle._paddle_backend`）——本模块既不 import torch
+  （`engine.torch_backend` / `engine_paddle._paddle_backend`）——本模块既不 import torch
   也不 import paddle，`--help` / 纯 numpy 路径不会拖后端。
 
 为什么不把 `Backend` 做成类：这些钩子没有状态（设备句柄在构建时的闭包里），类只会多一层

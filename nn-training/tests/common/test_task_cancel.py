@@ -134,14 +134,14 @@ def test_option_layer_reaches_url_and_task_key() -> None:
         option_kind="option",
         on_key=keys.append,
     )
-    params = task._task_params(spec)
+    params = task.task_params(spec)
     assert params["optionWver"] == "0123456789abcdefXYZ"
     assert params["optionKind"] == "option"
     # α 缺省（None）⇒ 不下发 `optionAlpha`：旧 URL 逐字节不变。
     assert "optionAlpha" not in params
     # 键尾顺序：targetMode → option 第二层；只取 sha 前 16 位。
     assert keys == ["it1:rollout:option-low:2000:7:tmdefense:ow0123456789abcdef"]
-    single = task._task_params(
+    single = task.task_params(
         task.FetchTaskSpec(
             url="http://node:1",
             auth_key="k",
@@ -174,10 +174,10 @@ def test_target_mode_reaches_url_and_task_key() -> None:
         target_mode="defense",
         on_key=keys.append,
     )
-    params = task._task_params(spec)
+    params = task.task_params(spec)
     assert params["targetMode"] == "defense"
     assert keys == ["it1:rollout:intent:2000:7:tmdefense"]
-    nearest = task._task_params(
+    nearest = task.task_params(
         task.FetchTaskSpec(
             url="http://node:1",
             auth_key="k",
@@ -272,11 +272,11 @@ def test_option_alpha_only_sent_when_explicit() -> None:
             on_key=keys.append,
         )
 
-    plain = task._task_params(_spec(None))
+    plain = task.task_params(_spec(None))
     assert "optionAlpha" not in plain
-    assert task._task_params(_spec(0.25))["optionAlpha"] == "0.25"
+    assert task.task_params(_spec(0.25))["optionAlpha"] == "0.25"
     # 1.0 走 `:g` 格式 ⇒ "1"，与 TS 侧 String(1) 同形（键要逐字节一致）。
-    assert task._task_params(_spec(1.0))["optionAlpha"] == "1"
+    assert task.task_params(_spec(1.0))["optionAlpha"] == "1"
     # 键尾：α 段排在 ow 之后；缺省那次不带 `:oa`（旧键逐字节不变）。
     assert keys == [
         "it1:eval-gate:eval:2000:7:ow0123456789abcdef",

@@ -442,7 +442,7 @@ def _policy_of(spec: ClusterGateSpec) -> dict:
     return policy if isinstance(policy, dict) else {}
 
 
-def _capable_nodes(
+def capable_nodes(
     spec: ClusterGateSpec,
     *,
     probe: Callable[..., list[dict | None]] | None = None,
@@ -893,7 +893,7 @@ def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) ->
     if len(spec.stage_jsons) != len(spec.stages) or expected <= 0:
         spec.log("[gate-ol] cluster: invalid stage/spec shape —— local fallback")
         return None
-    capable_fn = (hooks.capable_nodes if hooks else None) or _capable_nodes
+    capable_fn = (hooks.capable_nodes if hooks else None) or capable_nodes
     post_fn = (hooks.post_layers if hooks else None) or _post_layers
     fetch_fn = (hooks.fetch_row if hooks else None) or _fetch_row
     slot_fn = (hooks.slot_cap if hooks else None) or eval_slot_cap

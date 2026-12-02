@@ -132,7 +132,7 @@ def _sample_real_obs(n: int = 16) -> torch.Tensor:
     return torch.cat(chunks, dim=0)
 
 
-def _scale_trunk(model, alpha: float, no_grad) -> None:
+def scale_trunk(model, alpha: float, no_grad) -> None:
     """trunk 参数统一放大 alpha（ConvMixer 激活校准）。"""
     TRUNK = ("stem.", "blocks.", "fc.")
     with no_grad():
@@ -141,7 +141,7 @@ def _scale_trunk(model, alpha: float, no_grad) -> None:
                 p_.mul_(alpha)
 
 
-def _scale_policy_and_value(model, beta: float, keep_value: bool, no_grad) -> None:
+def scale_policy_and_value(model, beta: float, keep_value: bool, no_grad) -> None:
     """三个策略头统一缩放 beta；value 头未预训练则清零。"""
     with no_grad():
         for n, p_ in model.named_parameters():
@@ -172,9 +172,9 @@ def _warm_start_normalize(model, keep_value: bool = False) -> None:
         return max(float(h.abs().max()) for h in policy) + 1e-6
 
     alpha = 15.0 / _feat_max()
-    _scale_trunk(model, alpha, torch.no_grad)
+    scale_trunk(model, alpha, torch.no_grad)
     beta = 3.0 / _logit_max()  # 保 argmax 的软先验：logit 范围 ~3（熵≈1.2）
-    _scale_policy_and_value(model, beta, keep_value, torch.no_grad)
+    scale_policy_and_value(model, beta, keep_value, torch.no_grad)
     print(
         f"[run_rl] BC warm-start normalize: trunk x{alpha:.4g}, "
         f"policy heads x{beta:.4g} (logit range -> 3.0 soft prior), "

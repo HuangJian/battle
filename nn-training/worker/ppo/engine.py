@@ -65,8 +65,9 @@ from worker.models.student import PPOStudent
 # 共享 PPO 基础设施（ppo_common.py；行为与旧内联实现逐字节一致，见其模块 doc）。
 from worker.ppo.backend import Backend, StepConfig, StepSpec, StepState, run_step
 from worker.ppo.common import (
-    _ppo_load,
-    _ppo_save,
+    _ppo_load as _ppo_load,  # RolloutBackend 契约成员（stream.py 按此名取）
+)
+from worker.ppo.common import (
     approx_kl_est,
     cat_entropy,
     cat_entropy_per,
@@ -74,6 +75,8 @@ from worker.ppo.common import (
     demo_index,
     log,
     masked_logsoftmax,
+    ppo_load,
+    ppo_save,
     sync_scalars,
 )
 from worker.ppo.demo import DemoBank
@@ -162,12 +165,12 @@ def build_ppo(weights_path: str | None) -> PPOStudent:
 
 
 # ---------------- PPO update ----------------
-# checkpoint 原语（_ppo_save/_ppo_load）与 chunk_episodes 由 ppo_common 提供（re-export
+# checkpoint 原语（ppo_save/ppo_load）与 chunk_episodes 由 ppo_common 提供（re-export
 # 见顶部 import），行为逐字节一致；随机流状态自 2026-11-17 起由 `PPORng` 存（§P1-7）。
 
 
 def _demo_masked_ce(logits: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """合法类掩码 CE，与 train.bc._masked_ce 同数学（非法类 -1e9 进分母剔除；
+    """合法类掩码 CE，与 train.bc.masked_ce 同数学（非法类 -1e9 进分母剔除；
     合法类 <2 的样本跳过；全跳过时返回零梯度标量）。PPO 内联一份，避免 engine
     反向依赖 train.bc 的 CLI 模块（数值口径以本函数 + 单测为准）。
 
@@ -282,7 +285,7 @@ def profile_steps(device: Any) -> int:
     return max(1, min(50, n))
 
 
-def _torch_backend(device) -> Backend:
+def torch_backend(device) -> Backend:
     """torch 侧的算子表（每个钩子与 `engine_paddle` 的同名实现逐式对应）。
 
     为什么是 lambda 而不是直接塞函数对象：`tests/worker/test_ppo_scalar_sync.py` 会把
@@ -661,7 +664,7 @@ def _prepare(ctx: PPOContext) -> tuple[Backend, StepConfig, StepState]:
                 f"{ctx.n_chunks} 个 chunk + demo 张量已落设备"
                 f"（循环前一次 mark；否则每个 chunk 首次使用各付一次全图编译）",
             )
-    ctx.start_epoch = _ppo_load(ctx.ckpt_path, model, opt, ctx.rng)
+    ctx.start_epoch = ppo_load(ctx.ckpt_path, model, opt, ctx.rng)
     if ctx.start_epoch:
         log(
             f"[ppo] resume PPO from checkpoint: epoch {ctx.start_epoch}/{ctx.epochs} done "
@@ -688,7 +691,7 @@ def _prepare(ctx: PPOContext) -> tuple[Backend, StepConfig, StepState]:
         demo_t=ctx.demo.t,
         demo_idx_buf=ctx.demo.idx_dev,
     )
-    return _torch_backend(ctx.device), cfg, st
+    return torch_backend(ctx.device), cfg, st
 
 
 def _train_step(
@@ -876,7 +879,7 @@ def _finish_epoch(ctx: PPOContext, ep: int, n_ep_start: int) -> None:
     )
     diag_epoch_series = ctx.diag.epoch_series
     if ckpt_path:
-        _ppo_save(ckpt_path, model, opt, ep + 1, ctx.rng)
+        ppo_save(ckpt_path, model, opt, ep + 1, ctx.rng)
     if on_epoch_done is not None:
         on_epoch_done(ep + 1, model)
     ep_stats = stats[n_ep_start:]

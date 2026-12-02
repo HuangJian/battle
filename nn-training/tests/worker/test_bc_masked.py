@@ -1,6 +1,6 @@
 """BC 掩码损失回归（plan/python-refactor.md P1-8）。
 
-旧实现 `_masked_ce`/`_masked_acc` 是恒等式：`(per*m)/m.clamp(min=1)` 在 m≥1 时
+旧实现 `masked_ce`/`masked_acc` 是恒等式：`(per*m)/m.clamp(min=1)` 在 m≥1 时
 = per——mask 100% 无效，非法类 logits 照样进 softmax 分母（训练目标与 TS 推理
 argmax(z+mask) 不一致），"masked accuracy" 实为普通 accuracy（指标名误导）。
 
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from worker.train.bc import _masked_acc, _masked_ce
+from worker.train.bc import masked_acc, masked_ce
 
 
 def test_masked_ce_ignores_illegal_class() -> None:
@@ -32,7 +32,7 @@ def test_masked_ce_ignores_illegal_class() -> None:
     mask = torch.tensor([[1, 0, 0, 1, 1]])
     # 修复前：CE over 全部 5 类（up/down 拉低 softmax → loss 大）
     # 修复后：分母只含合法 3 类 → loss = -log(exp(10)/Σ合法) ≈ 0（none 是最高合法）
-    loss = _masked_ce(logits, target, mask)
+    loss = masked_ce(logits, target, mask)
     assert loss.item() < 1e-3, f"非法类不应参与分母，loss 应≈0，实际 {loss.item()}"
 
 
@@ -41,7 +41,7 @@ def test_masked_ce_skips_single_valid_class() -> None:
     logits = torch.tensor([[5.0, 100.0]])  # hold 非法
     target = torch.tensor([0])  # release
     mask = torch.tensor([[1, 0]])  # 只剩 release → 单合法类
-    loss = _masked_ce(logits, target, mask)
+    loss = masked_ce(logits, target, mask)
     assert loss.item() == 0.0, "单合法类应跳过（loss 0）"
 
 
@@ -50,7 +50,7 @@ def test_masked_ce_normal_ce_when_all_valid() -> None:
     logits = torch.tensor([[1.0, 2.0, 3.0, 0.0, 0.0]])
     target = torch.tensor([2])
     mask = torch.ones(1, 5, dtype=torch.int64)
-    loss = _masked_ce(logits, target, mask)
+    loss = masked_ce(logits, target, mask)
     ref = torch.nn.functional.cross_entropy(logits, target)
     assert abs(loss.item() - ref.item()) < 1e-6
 
@@ -60,5 +60,5 @@ def test_masked_acc_uses_masked_argmax() -> None:
     logits = torch.tensor([[0.0, 100.0, 0.0, 0.0, 0.0]])  # up 极高但非法
     target = torch.tensor([0])
     mask = torch.tensor([[1, 0, 0, 1, 1]])  # 禁 up
-    acc = _masked_acc(logits, target, mask)
+    acc = masked_acc(logits, target, mask)
     assert acc == 1.0, f"非法类 up 不应参与 argmax，应预测 none → acc=1，实际 {acc}"

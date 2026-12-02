@@ -22,7 +22,7 @@ from common.ports import PortPair
 from common.protocol import normalize_manifest, unpack_job_v2
 from remote import job_fs
 from remote.push_client import JobUpload, submit_job
-from remote.worker_server import WorkerServerState, _decode_job_body
+from remote.worker_server import WorkerServerState, decode_job_body
 from tests.helpers.push_fixtures import push_manifest
 
 
@@ -119,7 +119,7 @@ def test_server_reads_payload_from_cache_when_body_omits_it(tmp_path: Path) -> N
     man = _manifest("c" * 16, payload)
     state = WorkerServerState(tmp_path / "work")
     assert job_fs.cache_payload(state.work_dir, _sha(payload), payload) is True
-    fields, err = _decode_job_body(_json_body(man, payload=None), state, lambda _m: None)
+    fields, err = decode_job_body(_json_body(man, payload=None), state, lambda _m: None)
     assert err is None
     assert fields["payload_zip"] == payload
 
@@ -128,7 +128,7 @@ def test_server_428_when_payload_is_neither_sent_nor_cached(tmp_path: Path) -> N
     payload = b"missing-corpus"
     man = _manifest("d" * 16, payload)
     state = WorkerServerState(tmp_path / "work")
-    fields, err = _decode_job_body(_json_body(man, payload=None), state, lambda _m: None)
+    fields, err = decode_job_body(_json_body(man, payload=None), state, lambda _m: None)
     assert fields == {}
     assert err is not None and err[1] == 428
     assert err[0]["error"] == "payload-missing"
@@ -143,7 +143,7 @@ def test_server_428_when_the_cached_payload_is_corrupt(tmp_path: Path) -> None:
     cache = job_fs.payload_cache_path(state.work_dir, sha)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(b"not-the-payload")
-    fields, err = _decode_job_body(_json_body(man, payload=None), state, lambda _m: None)
+    fields, err = decode_job_body(_json_body(man, payload=None), state, lambda _m: None)
     assert fields == {}
     assert err is not None and err[1] == 428
     assert err[0]["error"] == "payload-missing"

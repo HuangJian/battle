@@ -144,7 +144,7 @@ def test_pack_drops_vacuous_extra_nodes_absent_from_base() -> None:
     """整节点多项（base 没有、new 有且恒零）⇒ 丢弃；base 的节点原样保留。
 
     2026-12-01 option-low it2 现场：it1 的 opt 由 Paddle 侧投影成稀疏节点（36..41 死头缺失），
-    it2 的 torch `_ppo_save` 调 `densify_opt_state` 给**所有**参数补零节点 ⇒ pack 报
+    it2 的 torch `ppo_save` 调 `densify_opt_state` 给**所有**参数补零节点 ⇒ pack 报
     「基准里没有 state.36.step」连败。恒零节点 = 该参数从没拿到过梯度 ⇒ 丢弃等价于零动量。
     """
     base = _state(1)

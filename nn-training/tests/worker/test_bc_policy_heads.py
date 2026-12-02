@@ -17,7 +17,7 @@ torch = pytest.importorskip("torch")
 from worker.data.weights_io import save_weights_json
 from worker.models.arch_meta import NetSpec
 from worker.models.student import PPOStudent
-from worker.train.bc import TRAIN_HEAD_PREFIXES, _freeze_except, train
+from worker.train.bc import TRAIN_HEAD_PREFIXES, freeze_except, train
 
 N = 48
 CH, BOARD = 17, 26
@@ -131,7 +131,7 @@ def test_train_heads_policy_conflicts_with_zero_policy_coef(
 
 def test_freeze_except_keeps_only_policy_heads() -> None:
     model = PPOStudent(NetSpec(action_v6=True))
-    _freeze_except(model, TRAIN_HEAD_PREFIXES["policy"])
+    freeze_except(model, TRAIN_HEAD_PREFIXES["policy"])
     heads = TRAIN_HEAD_PREFIXES["policy"]
     for name, p in model.named_parameters():
         assert p.requires_grad is name.startswith(heads), name

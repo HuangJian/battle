@@ -14,7 +14,7 @@ checkpoint(RNG) / shard 发现与加载 / episode 骨架 样板。本模块把�
   * load_episodes_common（2026-09-26 已搬到 ppo/np_core，此处再导出）同时覆盖
     ppo.load_episodes（只归一 adv）与 ppo_intent.load_episodes_intent（adv+ret 双归一）；
     日志前缀/措辞按原样参数化。
-  * _ppo_save / _ppo_load 原样搬移——
+  * ppo_save / ppo_load 原样搬移——
     ppo_intent 原内联的 checkpoint 段改为调用本实现（逐字节相同）。
 
 2026-09-26（续扫「免 torch 半边」）：**XLA 设备 / 诊断助手**（xla_device / optimizer_step /
@@ -339,7 +339,7 @@ class HostModule(torch.nn.Module):
     而那是**逐张量**设备同步：本模型 42 个参数 = 42 次 × ~0.25s）。
 
     下游真正需要的只有 `state_dict()` / `arch()` / `parameters()` 三样（`save_weights_json` 与
-    `_ppo_save` 的入参面）⇒ 给一个视图就够，**源模块一个字节都不动**（也就没有那条会炸的赋值）。
+    `ppo_save` 的入参面）⇒ 给一个视图就够，**源模块一个字节都不动**（也就没有那条会炸的赋值）。
     继承 `Module` 只为让「写权重的入参是 Module」这条既有契约继续成立（零 `cast`/`Any`）。
     """
 
@@ -357,7 +357,7 @@ class HostModule(torch.nn.Module):
         _log_if_slow("权重取回", t0, len(sd))
 
     def state_dict(self, *args, **kwargs):
-        """已物化的 CPU 副本（`*args/**kwargs` 只为签名兼容：`_ppo_save` 会无参调用）。"""
+        """已物化的 CPU 副本（`*args/**kwargs` 只为签名兼容：`ppo_save` 会无参调用）。"""
         return self._sd
 
     def arch(self):
@@ -445,7 +445,7 @@ def densify_opt_state(opt) -> int:
     return created
 
 
-def _ppo_save(ckpt_path: str, model, opt, epochs_done: int, rng: PPORng) -> None:
+def ppo_save(ckpt_path: str, model, opt, epochs_done: int, rng: PPORng) -> None:
     """epoch 粒度 checkpoint：model+optimizer 状态 + 已完成 epoch 数 + 三条随机流的状态。
 
     恢复粒度 = 一个 epoch（从最近 checkpoint 续，重跑该 epoch 的梯度步，秒级）。
@@ -468,7 +468,7 @@ def _ppo_save(ckpt_path: str, model, opt, epochs_done: int, rng: PPORng) -> None
         json.dump({"epochs_done": epochs_done, "rng_streams": rng.state()}, f)
 
 
-def _ppo_load(ckpt_path: str | None, model, opt, rng: PPORng) -> int:
+def ppo_load(ckpt_path: str | None, model, opt, rng: PPORng) -> int:
     """返回已完成 epoch 数（0=无 checkpoint / 无法加载）。加载 model/opt + 恢复三条随机流。"""
     if not ckpt_path:
         return 0
@@ -489,3 +489,10 @@ def _ppo_load(ckpt_path: str | None, model, opt, rng: PPORng) -> int:
             "随机流从种子重建：本段顺序与崩溃前不同，权重/动量照常接着用"
         )
     return int(st.get("epochs_done", 0))
+
+
+# ---- RolloutBackend 契约镜像 ----
+# `worker/backend.py::RolloutBackend` 的成员名是 `_ppo_save` / `_ppo_load`（`trainer/stream.py`
+# 按这个名取）。公开名是正典，私有名只是留在命名空间里的同一对象——名字是契约，位置不是。
+_ppo_save = ppo_save
+_ppo_load = ppo_load

@@ -301,6 +301,10 @@ class _Worker:
         self.server.server_close()
 
 
+#: 公开别名：e2e 跨测试模块复用同一个夹具（G21 只数私有名 import）。
+Worker = _Worker
+
+
 def _wait(pred, *, timeout: float = 30.0, step: float = 0.05) -> bool:
     """轮询一个谓词（「主路径」用例等的是**派发器自己的进度**，不是等对方先跑）。"""
     deadline = time.time() + timeout

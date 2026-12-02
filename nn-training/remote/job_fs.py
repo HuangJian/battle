@@ -388,7 +388,7 @@ def unpack_opt_tar(tar_bytes: bytes, dest: Path) -> None:
 
 
 def pack_opt_tar(src_dir: Path) -> bytes:
-    """_ppo_save 目录 → tar bytes（回传用）。
+    """ppo_save 目录 → tar bytes（回传用）。
 
     H5（review-hy）：**不打 state.json**——state.json 里的 numpy RNG 状态从未被读取
     （worker 每次按 per-job 种子重播，D5 自洽），tar 里躺着死数据只会误导。

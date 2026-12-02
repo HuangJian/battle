@@ -48,11 +48,11 @@ from worker.models.intent_net import IntentNet, export_intent_weights, load_inte
 # 共享 PPO 基础设施（ppo_common.py；行为与旧内联实现逐字节一致，见其模块 doc）。
 from worker.ppo.cli import CliSpec
 from worker.ppo.cli import run as run_cli
+from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
 
 # `_ppo_load` 是 `worker/backend.py::RolloutBackend` 的成员（`trainer/stream.py` 调
 # `backend._ppo_load`）—— 更新循环搬去 `worker/ppo/loop.py` 后本模块不再直接用它，
 # 但这个名字必须留在模块命名空间里。
-from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
 from worker.ppo.common import is_parallel_wrapped, log, masked_logsoftmax, unwrap_module
 from worker.ppo.intent_shard import (
     INTENT_SHARD_SPEC,
@@ -242,7 +242,7 @@ def update(model, opt, chunks, epochs, device, **update_kwargs):
 
 # ---- stream backend 接口别名（trainer/stream.py 的 backend.update / load_episodes）----
 # 意图 RL 与 per-tick RL 共用同一套流式基础设施；checkpoint 原语由 ppo_common
-# 提供（顶部 import _ppo_save/_ppo_load）。ppo 不依赖本模块，无环。
+# 提供（顶部 import ppo_save/ppo_load）。ppo 不依赖本模块，无环。
 load_episodes = load_episodes_intent
 
 

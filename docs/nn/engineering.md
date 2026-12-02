@@ -44,6 +44,68 @@
 >
 
 
+## §510 P0-8 第八十刀：remote 侧清零 + 跨测试夹具公开化（2026-12-02）
+
+**动机**：清完 remote 侧剩余簇并把两个跨测试模块夹具改成公开面，G21 私有 import
+**15/12 → 1/1**（-14 处 / -11 文件）。唯一剩量是 `tests/remote/test_rollout_relay.py`
+的 `_forward`，按 RelayPorts 文档**刻意暂缓**（请求/线程入口不适合塞进数据端口），
+扫描下限仍要求该文件 >0。
+
+**公开化名单**：
+
+- `remote/plan_run.py`：`greedy_budget` / `volume_with_target` / `sampling_profile` /
+  `combined`（后者由 `remote/run_loop.py` 以冗余别名转发，同步跟改）；
+- `remote/payload_pack.py::pack_segmented`；`remote/bc_job.py::bc_device`
+  （`remote/worker.py` 转发名跟改）；`remote/worker_server.py::decode_job_body`；
+- `hub/admin.py::deterministic_fill`（`hub/server.py` 文本守卫里的名字表同步）；
+- `remote/hub_client.py::extract_tar`。
+
+**复用既有公开端口（不改名）**：`tests/remote/test_loopback_http_no_proxy.py` 的三个
+出口改用 `HUB_WIRE.request` / `HTTP_WIRE.request` / `push_dispatch.http_request`——
+与 `hub_client._request` / `worker._request` 是同一函数对象，少两处改名与一轮
+monkeypatch 目标漂移。
+
+**跨测试夹具公开化**：bash 路径/可用性 helper 迁到 `tests/helpers/bash_paths.py`
+（`msys_path` / `bash_usable` / `bash_is_wsl` / `bash_path` / `BASH_USABLE` /
+`BASH_IS_WSL`），`tests/test_githook_scripts.py` 与 `tests/tools/test_forkdist.py`
+统一从公开 helper 取；offline-push 的 `_Worker` 加公开别名 `Worker` 供
+`e2e/test_offline_push_e2e.py` 复用。
+
+**门禁**：ruff + ty + pytest 全量绿（7531 passed / 13 skipped）。下一刀：P0-8 的
+monkeypatch（2,076/266）与私有赋值（226/80）冻结存量——量大，按「一次一簇、基线只减」
+继续；私有 import 面已清零。
+
+
+## §509 P0-8 第七十九刀：worker 侧剩余私有 import 公开化（2026-12-02）
+
+**动机**：接第七十八刀，清 worker 侧全部剩余簇；仍守「基线只减不增」。
+本轮 **28/22 → 15/12**（-13 处 / -10 文件）。
+
+**公开化名单**：
+
+- `worker/train/bc.py`：`masked_ce` / `masked_acc` / `freeze_except` / `freeze_non_value`；
+- `worker/model_build.py`：`scale_trunk` / `scale_policy_and_value`；
+- `worker/ppo/common.py`：`ppo_save` / `ppo_load` 升正典；`_ppo_save` / `_ppo_load`
+  **保留为 RolloutBackend 成员镜像**（`worker/backend.py::RolloutBackend` 的成员名是契约，
+  `trainer/stream.py` 按 `_ppo_load` 取；`goal/intent/option_low` 继续以冗余别名转发，
+  静态契约扫描 `import:` 形态不受影响）；
+- `worker/ppo/np_core.py`：`ensure_sympy_printing` / `parse_xla_duration`；
+- `worker/ppo/engine.py`：`torch_backend`（另留 `_ppo_load` 成员镜像 import）；
+- `worker/bc_eval.py`：`run_bc_eval_one`；`worker/data/dataset.py`：`AugWrapper`。
+
+**同名不同物（刻意不动）**：`bc_paddle.py` 自带的 `_masked_ce` / `_masked_acc`、RolloutBackend
+成员 `_ppo_load`、`tests/remote/test_notebook_runtime.py` 的本地 `_torch_backend` 夹具。
+
+**顺带修复并行提交 6f054223（节点 α 参数化）**：其新增的 4 条私有断言
+（`task._task_params` ×2、`g._capable_nodes` ×2）按同一纪律公开化为 `task_params` /
+`capable_nodes`；其 `TaskKeySpec.option_alpha` 字段未同步 `tests/common/test_task_key_spec.py`
+的 `EXPECTED_FIELDS`，补一行（否则全量门禁红）。
+
+**门禁**：ruff + ty + pytest 全量绿（7531 passed / 13 skipped）。下一刀：remote 侧剩余簇
+（`plan_run` 三件、`payload_pack`、`bc_job`、`worker_server`、`hub/admin`）与跨测试夹具
+（`_Worker`、`_bash_path/_bash_usable`）。
+
+
 ## §508 P0-8 第七十八刀：trainer 侧剩余私有 import 公开化（2026-12-02）
 
 **动机**：G21 私有 import 存量清完 trainer 侧最大的一簇，保持「连续公开化、基线只减不增」。

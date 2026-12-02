@@ -56,11 +56,11 @@ from worker.models.goal_net import GoalNet, export_goal_weights, load_goal_weigh
 from worker.ppo._episode import episode_from_shard
 from worker.ppo.cli import CliSpec
 from worker.ppo.cli import run as run_cli
+from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
 
 # `_ppo_load` 是 `worker/backend.py::RolloutBackend` 的成员（`trainer/stream.py` 调
 # `backend._ppo_load`）—— 更新循环搬去 `worker/ppo/loop.py` 后本模块不再直接用它，
 # 但这个名字必须留在模块命名空间里。
-from worker.ppo.common import _ppo_load as _ppo_load  # RolloutBackend 契约（见上）
 from worker.ppo.common import is_parallel_wrapped, log, masked_logsoftmax, unwrap_module
 from worker.ppo.loop import HeadSpec, HeadUpdateSpec, LossTerms, run_ppo
 from worker.ppo.np_core import (

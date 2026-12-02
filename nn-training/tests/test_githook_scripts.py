@@ -66,6 +66,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers.bash_paths import (
+    BASH_IS_WSL,
+    BASH_USABLE,
+    bash_is_wsl,
+    bash_path,
+    bash_usable,
+    msys_path,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NN_ROOT = REPO_ROOT / "nn-training"
 WRAPPER = REPO_ROOT / "tools" / "githook" / "nn-py-safe.sh"
@@ -78,83 +87,9 @@ _TIMEOUT_VALUE = re.compile(r"(?:--timeout|NN_PYTEST_TIMEOUT_S[:=])\D*(\d+)")
 _MAX_TIMEOUT_S = 600
 
 
-def _msys(p: Path) -> str:
-    """MSYS bash 里的路径形态：`D:/github/battle2` → `/d/github/battle2`。
-
-    门禁/包装器都跑在 MSYS bash 下，脚本里 `pwd`/`dirname` 给出的就是这种形式；而
-    `str(Path(...))` 在 Windows 上是反斜杠 + 盘符（`D:\\github\\...`）⇒ 直接拿它去
-    bash 的输出里比对**永远找不到**（2026-09-20）。原生 Linux 上没有盘符，原样返回。
-    """
-    s = p.as_posix()
-    m = re.match(r"^([A-Za-z]):/(.*)$", s)
-    return f"/{m.group(1).lower()}/{m.group(2)}" if m else s
-
-
-def _bash_usable() -> bool:
-    """bash 在 PATH 上**且真能启动**（见模块 docstring 第 4 条）。
-
-    探测用 `bash -c "exit 0"`：不碰文件系统、不依赖 cwd、毫秒级返回。
-    启动被宿主的执行策略拒绝时抛 `OSError`（E_ACCESSDENIED 等），归为「不可用」。
-    """
-    if shutil.which("bash") is None:
-        return False
-    try:
-        probe = subprocess.run(["bash", "-c", "exit 0"], capture_output=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return probe.returncode == 0
-
-
-def _bash_is_wsl() -> bool:
-    """当前 bash 是不是 WSL（`uname -s` = Linux 且能调 wslpath）。
-
-    WSL bash 与 MSYS git-bash 不同：不认 `D:\\...` 盘符路径（反斜杠被吞，子进程
-    直接 ENOENT），也吃不下 `/d/...`；只认 `/mnt/d/...`。Windows 原生 python 的
-    `Path(...)` 给的是 `D:\\...`，喂给 WSL bash 前必须经 wslpath -u 转 POSIX。
-    """
-    try:
-        probe = subprocess.run(
-            ["bash", "-c", "test -x /usr/bin/wslpath && uname -s"], capture_output=True, timeout=15
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return probe.returncode == 0 and b"Linux" in probe.stdout
-
-
-def _bash_path(p: Path) -> str:
-    """把（可能 Windows 盘符形式的）路径转成当前 bash 可读形态。
-
-    WSL 优先 `wslpath -u`（→ `/mnt/d/...`）；失败或非 WSL 时，盘符路径一律归一成
-    MSYS `/d/...`（WSL 再套 `/mnt`）。**绝不**把 `D:\\...` 直接喂给 bash——反斜杠
-    会被当转义吞掉（门禁 xdist 下 `_BASH_IS_WSL` 探测偶发假阴性时实测
-    `bash: D:githubbattle2... No such file`，rc=127，2026-09-20）。
-    """
-    msys_form = _msys(p)
-    if _BASH_IS_WSL:
-        try:
-            r = subprocess.run(
-                ["bash", "-lc", f"wslpath -u '{p}'"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            out = r.stdout.strip()
-            if r.returncode == 0 and out and ":" not in out.split("/", 1)[0]:
-                return out
-        except (OSError, subprocess.SubprocessError):
-            pass
-        # wslpath 不可用/失败：盘符 → `/mnt/d/...`（WSL 只认这一种）。
-        if re.match(r"^/[a-z]/", msys_form):
-            return "/mnt" + msys_form
-    return msys_form
-
-
-#: 模块级求值一次：探测本身要起子进程，不必每条用例重跑。
-_BASH_USABLE = _bash_usable()
-_BASH_IS_WSL = _BASH_USABLE and _bash_is_wsl()
 
 no_bash = pytest.mark.skipif(
-    not _BASH_USABLE, reason="bash 不可用/不可启动（宿主拦截或不在 PATH，无法验证 shell 脚本）"
+    not BASH_USABLE, reason="bash 不可用/不可启动（宿主拦截或不在 PATH，无法验证 shell 脚本）"
 )
 
 
@@ -162,7 +97,7 @@ no_bash = pytest.mark.skipif(
 def test_py_safe_wrapper_launches_pytest() -> None:
     """`nn-py-safe.sh -m pytest` 必须真能把 pytest 起起来（Linux/MSYS/WSL 都要成立）。"""
     proc = subprocess.run(
-        ["bash", _bash_path(WRAPPER), "-m", "pytest", "--version"],
+        ["bash", bash_path(WRAPPER), "-m", "pytest", "--version"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -317,7 +252,7 @@ def test_gate_keeps_native_paths_when_wslpath_maps_elsewhere(tmp_path: Path) -> 
     # newline="\n" 必须写死：Windows 上 write_text 默认把 \n 译成 \r\n，shebang 变成
     # `#!/bin/sh\r` ⇒ WSL/bash 报「cannot execute: required file not found」（2026-09-20）。
     argv_log = tmp_path / "argv.log"
-    argv_log_posix = _bash_path(argv_log)
+    argv_log_posix = bash_path(argv_log)
     fake_py = skel / "nn-training" / ".venv" / "bin" / "python"
     fake_py.parent.mkdir(parents=True)
     fake_py.write_text(
@@ -345,19 +280,19 @@ def test_gate_keeps_native_paths_when_wslpath_maps_elsewhere(tmp_path: Path) -> 
     wrapper = tmp_path / "run-gate.sh"
     wrapper.write_text(
         "#!/bin/sh\n"
-        f"export PATH='{_bash_path(stub_bin)}':\"$PATH\"\n"
+        f"export PATH='{bash_path(stub_bin)}':\"$PATH\"\n"
         f"export ARGV_LOG='{argv_log_posix}'\n"
         "export NN_GATE_SKIP=ruff,ty\n"
         "export PYTHONUTF8=1\n"
-        f"cd '{_bash_path(skel)}'\n"
-        f"exec bash '{_bash_path(hook_dir / GATE.name)}'\n",
+        f"cd '{bash_path(skel)}'\n"
+        f"exec bash '{bash_path(hook_dir / GATE.name)}'\n",
         encoding="utf-8",
         newline="\n",
     )
     wrapper.chmod(0o755)
 
     proc = subprocess.run(
-        ["bash", _bash_path(wrapper)],
+        ["bash", bash_path(wrapper)],
         cwd=skel,
         capture_output=True,
         text=True,
@@ -376,11 +311,11 @@ def test_gate_keeps_native_paths_when_wslpath_maps_elsewhere(tmp_path: Path) -> 
         f"「python 是不是 Windows 二进制」判定（2026-09-20 事故回归）\n{detach}"
     )
     # WSL 下 `pwd` 是 /mnt/d/...；MSYS 下是 /d/...。`/d/...` 是 `/mnt/d/...` 的子串，
-    # 故 _msys() 形态在两种 bash 下都能命中（见 _msys docstring）。
-    assert _msys(hook_dir / "detach-run.py") in detach, (
-        f"detach 脚本路径应是骨架内的 POSIX 绝对路径\n{_msys(hook_dir / 'detach-run.py')}\n{detach}"
+    # 故 msys_path() 形态在两种 bash 下都能命中（见 _msys docstring）。
+    assert msys_path(hook_dir / "detach-run.py") in detach, (
+        f"detach 脚本路径应是骨架内的 POSIX 绝对路径\n{msys_path(hook_dir / 'detach-run.py')}\n{detach}"
     )
-    assert _msys(fake_py) in detach, f"detach 内层 argv[0] 应是原生 python 的 POSIX 路径\n{detach}"
+    assert msys_path(fake_py) in detach, f"detach 内层 argv[0] 应是原生 python 的 POSIX 路径\n{detach}"
 
 
 def test_gate_worker_count_scales_with_cores() -> None:
@@ -502,18 +437,18 @@ def test_gate_dispatcher_branch_is_pinned_by_python_flavor(
     wrapper = tmp_path / "run-gate.sh"
     wrapper.write_text(
         "#!/bin/sh\n"
-        f"export ARGV_LOG='{_bash_path(argv_log)}'\n"
+        f"export ARGV_LOG='{bash_path(argv_log)}'\n"
         "export NN_GATE_SKIP=ruff,ty\n"
         "export PYTHONUTF8=1\n"
-        f"cd '{_bash_path(skel)}'\n"
-        f"exec bash '{_bash_path(hook_dir / GATE.name)}'\n",
+        f"cd '{bash_path(skel)}'\n"
+        f"exec bash '{bash_path(hook_dir / GATE.name)}'\n",
         encoding="utf-8",
         newline="\n",
     )
     wrapper.chmod(0o755)
 
     proc = subprocess.run(
-        ["bash", _bash_path(wrapper)],
+        ["bash", bash_path(wrapper)],
         cwd=skel,
         capture_output=True,
         text=True,
@@ -583,7 +518,7 @@ def test_gate_fails_fast_when_a_static_tool_is_red(tmp_path: Path, red: str) -> 
     argv_log = tmp_path / "argv.log"
     pid_log = tmp_path / "pytest.pid"
     done_log = tmp_path / "pytest.done"
-    real_py = _bash_path(Path(sys.executable))
+    real_py = bash_path(Path(sys.executable))
     fake_py = skel / "nn-training" / ".venv" / "bin" / "python"
     fake_py.parent.mkdir(parents=True)
     # 假 python 三分支：① 记账；② 被 detach-run 调用 ⇒ **exec 真解释器**跑 detach-run.py
@@ -610,16 +545,16 @@ def test_gate_fails_fast_when_a_static_tool_is_red(tmp_path: Path, red: str) -> 
     wrapper = tmp_path / "run-gate.sh"
     wrapper.write_text(
         "#!/bin/sh\n"
-        f"export ARGV_LOG='{_bash_path(argv_log)}'\n"
-        f"export PID_LOG='{_bash_path(pid_log)}'\n"
-        f"export DONE_LOG='{_bash_path(done_log)}'\n"
+        f"export ARGV_LOG='{bash_path(argv_log)}'\n"
+        f"export PID_LOG='{bash_path(pid_log)}'\n"
+        f"export DONE_LOG='{bash_path(done_log)}'\n"
         "export PYTHONUTF8=1\n"
         # 清空继承旋钮（用例必须让指定的静态腿真跑）：pre-commit 钩子会给门禁灌
         # NN_GATE_SKIP=ruff（它自己先跑 staged ruff）——不清零时 ruff 腿被跳过，
         # 「ruff 红 ⇒ 停其余腿」这条断言就永远不成立（2026-10-05 首次提交现场）。
         "export NN_GATE_SKIP=''\n"
-        f"cd '{_bash_path(skel)}'\n"
-        f"exec bash '{_bash_path(hook_dir / GATE.name)}'\n",
+        f"cd '{bash_path(skel)}'\n"
+        f"exec bash '{bash_path(hook_dir / GATE.name)}'\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -627,7 +562,7 @@ def test_gate_fails_fast_when_a_static_tool_is_red(tmp_path: Path, red: str) -> 
 
     t0 = time.monotonic()
     proc = subprocess.run(
-        ["bash", _bash_path(wrapper)],
+        ["bash", bash_path(wrapper)],
         cwd=skel,
         capture_output=True,
         text=True,

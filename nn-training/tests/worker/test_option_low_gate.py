@@ -262,7 +262,7 @@ def test_capable_nodes_filters_by_self_reported_hash(tmp_path) -> None:
         seen["ids"] = [nid for nid, _ping in probes]
         return "selfhash"
 
-    out = g._capable_nodes(spec, probe=_probe, resolve_hash=_resolve)
+    out = g.capable_nodes(spec, probe=_probe, resolve_hash=_resolve)
     assert [g.node_id(nd) for nd, _ping in out] == ["n1"]
     assert seen["ids"] == ["n1", "n2"]
 
@@ -439,9 +439,9 @@ def test_capable_nodes_rejects_old_agent_when_alpha_off_default(tmp_path) -> Non
             }
         ]
 
-    assert g._capable_nodes(spec, probe=_probe, resolve_hash=lambda *_: "h") == []
+    assert g.capable_nodes(spec, probe=_probe, resolve_hash=lambda *_: "h") == []
     supports = replace(spec, alpha=0.5)
-    assert len(g._capable_nodes(supports, probe=_probe, resolve_hash=lambda *_: "h")) == 1
+    assert len(g.capable_nodes(supports, probe=_probe, resolve_hash=lambda *_: "h")) == 1
 
 
 def test_row_task_spec_sends_option_alpha_only_off_default(tmp_path) -> None:

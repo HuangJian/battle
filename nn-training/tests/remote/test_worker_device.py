@@ -68,7 +68,7 @@ def test_run_job_normalizes_device_once_before_kind_fork() -> None:
     两次真实事故的回归形态（`run_job` 太大、无法单测驱动，只能源码守）：
       ① 只把 PPO 的分派条件换成 `dev_str`，else 仍写 `torch.device(device)`
          ⇒ `auto` 照样喂进 torch（日志「兜底为 cuda」打了、job 仍炸 auto）；
-      ② 归一化只写在 PPO 分支里 ⇒ BC 分叉（`device=device` → `_bc_device`）仍透传 `auto`。
+      ② 归一化只写在 PPO 分支里 ⇒ BC 分叉（`device=device` → `bc_device`）仍透传 `auto`。
     所以：一次、且在分叉前。
 
     ★ 2026-11-13：归一化的**唯一实现**下沉到 `remote.bc_job.normalize_job_device`

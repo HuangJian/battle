@@ -52,7 +52,7 @@ from trainer import loop_serve as ls
 from trainer import loop_volume as lv
 from trainer import queue_local as ql
 from worker.bc_corpus import CorpusPolicySpec, apply_corpus_policy
-from worker.bc_eval import BcEvalOneSpec, _run_bc_eval_one
+from worker.bc_eval import BcEvalOneSpec, run_bc_eval_one
 from worker.ppo.backend import StepSpec, run_step
 from worker.ppo.lazy_corpus import LazyCorpusSpec, load_lazy_corpus
 from worker.serve_pool import PoolBuildSpec, make_pool
@@ -122,7 +122,7 @@ CASES = [
         ),
     ),
     (
-        _run_bc_eval_one,
+        run_bc_eval_one,
         BcEvalOneSpec,
         ("node", "stage", "seed", "iter_id", "wver", "src", "level_name", "log"),
     ),
@@ -335,7 +335,7 @@ CASES = [
         ),
     ),
     (
-        pp._pack_segmented,
+        pp.pack_segmented,
         pp.SegmentedPackSpec,
         (
             "shard_dirs",

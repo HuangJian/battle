@@ -203,7 +203,7 @@ def tpu_backend_missing_reason(fp: dict) -> str:
 # 为什么搬：这一簇本就是「判据 + 诊断」（读设备属性 / 打一行自检日志），却与 torch 张量
 # 助手同住 ppo/common.py ⇒ 想测它们的用例只能连坐 torch（tests/worker/test_tpu_backend_guard.py）。
 
-def _ensure_sympy_printing() -> None:
+def ensure_sympy_printing() -> None:
     """`import torch_xla` 之前的**环境守卫**：把 `sympy.printing` 子模块绑定补上（**绝不抛**）。
 
     为什么（2026-10-03 Colab TPU 真机事故）：`import torch_xla` 抛
@@ -240,7 +240,7 @@ def xla_device():
     2026-09-10 实测：Kaggle TPU 镜像的 torch_xla 会给 `xm.xla_device()` 发
     DeprecationWarning（"Use torch_xla.device instead"）。两条都保留是为了跨版本可用。
     """
-    _ensure_sympy_printing()  # ★ 必须在 import torch_xla 之前（见 _ensure_sympy_printing）
+    ensure_sympy_printing()  # ★ 必须在 import torch_xla 之前（见 ensure_sympy_printing）
     import torch_xla
     import torch_xla.core.xla_model as xm
 
@@ -452,7 +452,7 @@ XLA_TIME_METRICS = (
 
 XLA_COUNTERS = ("UncachedCompile", "CachedCompile", "ExecuteComputation", "MarkStep")
 
-def _parse_xla_duration(text: str) -> float:
+def parse_xla_duration(text: str) -> float:
     """XLA 的 `07s703ms868.692us` 形态 → 秒（`TotalSamples: 42`/`1%=` 里的数字不会被误读）。"""
     return sum(float(v) * _UNIT_SEC[u] for v, u in _DUR_RE.findall(text))
 
@@ -477,7 +477,7 @@ def xla_metrics_snapshot() -> dict[str, float]:
             rf"^Metric: {name}\b[\s\S]*?^\s*Accumulator: ([^\n]*)", report, re.M
         )
         if m is not None:
-            out[f"t.{name}"] = _parse_xla_duration(m.group(1))
+            out[f"t.{name}"] = parse_xla_duration(m.group(1))
     for name in XLA_COUNTERS:
         m = re.search(rf"^Counter: {name}\b[\s\S]*?^\s*Value: ([\d.]+)", report, re.M)
         if m is not None:
@@ -545,7 +545,7 @@ def xla_enable_compile_cache(path: object, *, enabled: bool | None = None) -> st
     # ★ 2026-10-03：训练路径上 torch_xla 的**第一次** import 往往就是这里（train_core 先开
     #   编译缓存、再取设备）——早于 xla_device 踩同一个 sympy.printing 缺绑定 ⇒ 先补再 import，
     #   否则本函数会把真因吞成「无 torch_xla」（错误文案见下）。
-    _ensure_sympy_printing()
+    ensure_sympy_printing()
     try:
         import torch_xla.runtime as xr
     except Exception as err:  # 未装 torch_xla（CPU/CUDA 机器）/ 导入失败：与接线前一致，绝不抛

@@ -25,7 +25,7 @@ from typing import Protocol
 import torch
 import torch.nn.functional as F
 
-from worker.ppo.common import _ppo_load, _ppo_save, approx_kl_est, log, sync_scalars
+from worker.ppo.common import approx_kl_est, log, ppo_load, ppo_save, sync_scalars
 from worker.ppo.np_core import optimizer_step, xla_mark_step
 from worker.ppo.rng import PPORng
 from worker.ppo.trainer import tensored_chunks
@@ -352,7 +352,7 @@ def run_ppo(spec: PPOSpec) -> dict[str, float | bool]:
     last_hb = t0
     start_epoch = 0
     if ckpt_path:
-        start_epoch = _ppo_load(ckpt_path, model, opt, ppo_rng)
+        start_epoch = ppo_load(ckpt_path, model, opt, ppo_rng)
         if start_epoch:
             log(f"[{head.tag}] resume PPO from checkpoint: epoch {start_epoch}/{epochs} done")
 
@@ -384,7 +384,7 @@ def run_ppo(spec: PPOSpec) -> dict[str, float | bool]:
                     f"value={sum(s['value'] for s in recent) / n_r:.4f}"
                 )
         if ckpt_path:
-            _ppo_save(ckpt_path, model, opt, ep + 1, ppo_rng)
+            ppo_save(ckpt_path, model, opt, ep + 1, ppo_rng)
         if on_epoch_done is not None:
             on_epoch_done(ep + 1, model)
         ep_kl = _log_epoch(stats[n_ep_start:], head, ep, epochs, warmup, t0)
