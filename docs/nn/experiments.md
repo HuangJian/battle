@@ -7,6 +7,55 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §194 P′-4c option-low 守墙权重消融 wall10（2026-12-02）
+
+**要验证的机制**：`wWallKeep` 是否在拖慢清场。
+
+**诊断**（280 局，`tmp/hier-option-low-ent0{,b}/it2*/per-game.json`）：公式里最大的防守型奖励是
+`wWallKeep*baseWallIntact` = 26×8 = **满额 208**，是 `wWin`(80) 的 2.6 倍，仅次于 `wKill`(300)；
+实测 ticks p50=4018 / p90=5752，kills mean=16.2，胜局 ticks p50=4596、毁局 p50=2886，
+pickup mean=3.5（cap 6）。假设：208 分守墙压过 80 分通关 ⇒ 「墙别破」排在「清场快」前面。
+
+**课程**：`hier-option-low-wall10`，唯一变量 `wWallKeep: 26 → 10`（满额 208 → 80，与 wWin 等权）；
+lr 保持 1e-5（刻意不与 lr3e5 的 3e-5 叠加，两条腿各自单变量、互相正交）；新种子流
+`20261206` + 新 out/traj/backup（§15.5）。formula 串逐字不变——只动参数，不动 reward_fn 结构。
+`course_fp` 实测 `aec181ce…` ≠ ent0 `24efb128…`，语料血缘隔离。
+
+**预注册**：判决面不变（G3 700 局配对 vs v6-contract，LCB>0）；次读数为探索性——ticks p50 /
+kills mean / pickup mean / base_destroyed 率，与 ent0 前 21 轮同口径并列，**不作判决**，
+且 pickup 不得当主门（只是「状态→动作」链路自检）。
+
+**人工停止**（G3 闭环管不到）：基毁率连续 2 点 > 0.50（ent0 基线 0.33–0.34）或 winRate 连续
+2 点 < 0.40 ⇒ 判定「守墙是胜率必要条件」，停腿并回填 ent0 结论，不再重开同类消融。
+
+**验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
+wWallKeep=10 / lr=1e-5 / seed=20261206 / reward 368 项 / terminal 4 项。
+
+---
+
+## §193 P′-4c option-low lr 中间档 3e-5（2026-12-02）
+
+**结论**：ent0 / ent0b 各 21 / 20 轮后，rollout winRate 斜率 +0.20 / +0.09 pp/it（SE 0.21 /
+0.23），基毁率同样平（0.33 / 0.34）⇒ 20 轮无可测提升；G3 哨兵 7 / 6 点 `deltaPp` 全负
+（ent0 均值 −5.1，ent0b +4.29→−11.43），LCB 从未 >0，**未触发升级 700 局，故无预注册判决**。
+
+**根因定位**：头在动（`low_head` 0→0.88/0.81、`low_value_head` 13%、主干 2.3%）但每轮
+**KL ≈ 2e-6**（target 0.02，差四个数量级），熵 0.044→0.028 —— 更新量太小，只是把策略磨得
+更确定。历史两端：lr=1e-4 在 it1 打崩（§187），lr=1e-5 二十轮无位移 ⇒ 取中间档 3e-5。
+
+**课程**：`hier-option-low-lr3e5`，与 ent0 唯一差异 = `lr: 3e-5` + 新种子流
+`paired_rotate_seed: 20261205` + 新 out/traj/backup（§15.5）。α/epochs/mb/γ/λ/ENT_COEF=0/
+seed_rotate=2/奖励/冻结上层/warmstart 逐字不动；任务侧不动。
+
+**观察窗（前 3–4 轮，不判决）**：每轮 KL 应进 0.005–0.02，>0.05 立即停腿（1e-4 崩点 0.07）；
+μ 熵不再单调下探；`low_head` 范数增长明显快于 ent0 的 0.04/轮但不单轮翻倍；winRate 先站稳
+执行器基线 ~55%。判决仍是 700 局配对 vs v6-contract，LCB>0；三腿不同种子流，不得互比。
+
+**验收**：`load_course` 解析 lr=3e-5 / seed=20261205 / reward 368 项 / terminal 4 项；
+`test_course_modes` + `test_course_openable` 19 pass（含「不误伤存量」对全部课程的 capability 判据）。
+
+---
+
 ## §192 P′-4c option-low G3 评估上集群（2026-12-01）
 
 **结论**：G3 的每一对 (stage, seed)（exec 臂 + low 臂）作为一个 `mode=eval-gate` 任务分发到

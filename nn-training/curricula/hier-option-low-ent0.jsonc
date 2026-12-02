@@ -95,3 +95,49 @@
   "backup_dir": "nn-training/weights/hier-option-low-ent0",
   "backup_prefix": "hier-option-low-ent0",
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 结课报告（2026-12-02 09:50，用户停课；**中止，非判死**）
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// ① 结论
+//    21 轮（it1..it21；it22 的 70 局已采、PPO 未跑）后停课。**没有任何 700 局预注册判决**
+//    ——G3 哨兵从未连续 2 点 LCB>0，所以本课既没被判 pass 也没被判死。停课理由是
+//    「当前配方无信息增益」，不是「机制不成立」。
+//
+// ② 读数（出处 tmp/hier-option-low-ent0/）
+//    · rollout 70 局/轮：winRate 0.486→0.514，斜率 +0.20pp/it（SE 0.21）；基毁率
+//      0.329→0.414，斜率 +0.02pp/it（SE 0.18）⇒ 21 轮无可测提升。
+//    · G3 哨兵（140 局配对 vs v6-contract，execWinRate 恒 0.5786）：7 点 deltaPp =
+//      −0.71 / −0.71 / −7.86 / −6.43 / −2.86 / −10.00 / −7.14；LCB −11.3…−20.9 全负；
+//      McNemar p = 1.000 / 1.000 / 0.185 / 0.328 / 0.704 / 0.098 / 0.260。从未触发升级。
+//    · PPO：每轮 KL 1e-6…1e-5（target 0.02），熵 0.0436→0.0280（−36%），policy loss ~1e-4。
+//    · 权重：low_head 范数 0→0.882（bias 0.025）；low_value_head 相对漂移 13.4%；
+//      主干均值 2.29%。头在动，不是没更新。
+//    · 语料效率：计划 21×70=1470 局，dupExecuted 835 ⇒ **36% 算力做竞赛副本后被丢**；
+//      alloc_timeout 41 次；节点承担 41.4% 的局（self 862 / 节点 608）。
+//
+// ③ 根因（可证伪的那一条）
+//    更新量太小：KL 2e-6 级 = target 的万分之一。21 轮累计位移只够把熵磨到 0.028、
+//    把 low_head 推到 0.88，不足以改变策略强度。形状与「学到一个略有害的确定偏移」一致
+//    （哨兵均值 −5.1pp），但 McNemar 未达显著（最小 p=0.098）。
+//
+// ④ 账本更正（2026-12-02 复核，**推翻 12-01 23:16 的「节点局全败」判断**）
+//    `dist-agent-meta.jsonl` 1594 行的 win **全部为 0**，其中 self 的 939 行同样为 0 ⇒ 那不是
+//    节点腿语义错误，是账本 bug：`worker/reports.py::win_of` 读
+//    `summary["outcomes"]["stage_clear"]`，而远端单局 manifest 只有单值 `outcome`/`win`
+//    （`trainer/queue_worker.py:436` 直接 `summary = manifest`），本课 local_slots=0 ⇒ 全走
+//    agent ⇒ 恒 0。训练语料与 winRate 不受影响（后者来自 iteration.outcomes 聚合），
+//    受影响的是 dashboard 贡献表的胜负列与按 win 切分的节点统计。
+//
+// ⑤ 边界
+//    · 只判线上 rollout 面（seed 20261203）与 G3 哨兵（140 局池外面板），没有全量 700 局。
+//    · 不得与 ent0b / lr3e5 / wall10 互比：四条腿四个种子流。
+//    · 权重停在 it21（`nn-training/weights/hier-option-low-ent0/hier-option-low-ent0.it21.*`）。
+//    · ⚠ 本报告改了课程文件字节 ⇒ course_fp（文件 sha256）**已变**（原 24efb128…）。
+//      本课已停、**不再 resume**；要续跑同形实验请新建课程名。
+//
+// ⑥ 后继
+//    1. 更新量：`hier-option-low-lr3e5`（lr 1e-5→3e-5，其余逐字同本课）。
+//    2. 目标函数：`hier-option-low-wall10`（wWallKeep 26→10，lr 保持 1e-5）。
+//    3. 账本 bug 单独立项修 `win_of`（兼容单局 `outcome`/`win` + 回归用例），不塞进训练腿。

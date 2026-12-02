@@ -12155,6 +12155,66 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `nn-training/tests/worker/test_option_low_gate.py`（self-codeHash / fatal-400 / budget=0）；
   既有统计/聚合用例不变。
 
+## §2026-12-02-p4c-option-low-lr3e5（option-low lr 中间档新腿）
+
+- **触发**：ent0 / ent0b 跑满 21 / 20 轮，rollout winRate 斜率 +0.20 / +0.09 pp/it（SE 0.21 /
+  0.23），G3 哨兵全负且从未触发 700 局升级；参数侧 `low_head` 0→0.88、主干 2.3% 说明头在动，
+  但每轮 KL ≈ 2e-6（target 0.02）⇒ 更新量太小，继续跑下去只是把熵磨到 0。
+- **决定**：新课程 `hier-option-low-lr3e5`，与 ent0 唯一差异 = `lr: 3e-5` + 新种子流
+  `paired_rotate_seed: 20261205`（20261202/03/04 已占用）+ 新 out/traj/backup（§15.5）；
+  α/epochs=4/mb=1024/γ/λ/ENT_COEF=0/seed_rotate=2/奖励/冻结上层/warmstart 逐字不动。
+  单变量对比：1e-5 是停滞端、1e-4 是 it1 崩坏端（§187），3e-5 取几何中点。
+- **被否决**：① 就地改 ent0 / ent0b 的 lr（违反 §15.5，且会把两条已完成腿的语料血缘搅混）；
+  ② 同时抬 epochs 或 mb（两变量，KL 上去了也分不清是谁的功劳）；③ 复用一个已占用的
+  seed 流（§15.1 闭环语料纪律）。
+- **观察窗**：KL 进 0.005–0.02；>0.05 立即停腿。判决仍为 700 局配对 vs v6-contract（LCB>0），
+  三腿不同种子流不得互比。
+- **验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
+  lr=3e-5 / seed=20261205 / reward 368 项 / terminal 4 项。
+
+## §2026-12-02-p4c-option-low-wall10（守墙权重消融：wWallKeep 26→10）
+
+- **触发**：option-low 的奖励公式里 `wWallKeep*baseWallIntact` 满额 208（26×8），是 `wWin`(80)
+  的 2.6 倍；实测 280 局 ticks p50=4018、kills mean=16.2、胜局 ticks p50=4596。怀疑守墙奖励把
+  「墙别破」排在「清场快」前面，压制击杀与耗时。
+- **决定**：新课程 `hier-option-low-wall10`，**唯一变量** `wWallKeep: 26 → 10`（满额 80，与 wWin
+  等权）。formula 串逐字不动（只动参数，reward_fn 结构不变）；lr 保持 1e-5，**刻意不与
+  lr3e5 的 3e-5 叠加**，两条并行腿各自单变量、互相正交；新种子流 `20261206` + 新路径（§15.5）。
+  `course_fp` 实测 `aec181ce…` ≠ ent0 `24efb128…`。
+- **被否决**：① 加 `wPace`/`wSpeed` 磨耗时——280 局里毁局 ticks p50=2886 比胜局 4596 更短，
+  配速项会给「快速送死」更高分（kills 10 仍能拿满），送死套利；wSpeed 是终端脉冲，§144/g6
+  已证稀疏终局下不可学。② 同时抬 wPickup（双变量）。③ 把 pickup 写成主门（违反「拾取只是
+  最低阶链路自检」）。
+- **预注册**：主判仍是 G3 700 局配对 LCB>0；次读数（ticks/kills/pickup/基毁率）只作探索性
+  并列，不作判决。人工停止：基毁率连续 2 点 >0.50 或 winRate 连续 2 点 <0.40 ⇒ 守墙必要，
+  停腿回填结论。
+- **验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
+  wWallKeep=10 / lr=1e-5 / seed=20261206 / reward 368 项 / terminal 4 项。
+
+## §2026-12-02-ppo-dp-forward-bridge（DataParallel 下自定义前向走 forward 桥）
+
+- **触发**：kaggle 双 T4 上 `nvidia-smi` 一张卡 100%、另一张 0%。2026-12-01 修 it2 的
+  `AttributeError: 'DataParallel' object has no attribute 'forward_option_low'` 时改成
+  `unwrap_module(model).forward_option_low(...)`，剥壳消了崩溃，但前向同时绕过 `DP.forward`
+  的 scatter/gather ⇒ 只有 `device_ids[0]` 在算。`intent.py` / `goal.py` 自 2026-11-29 起
+  是同一状态。
+- **决定**：三条腿各加 `forward` 传真入口，训练前向按 `is_parallel_wrapped(model)` 分支——
+  包装形态走 `model(...)`（DP 代理 `forward`），非包装形态才调 `forward_rl` /
+  `forward_option_low`。具体：`OptionLowNet.forward` 新增；`IntentNet.forward` 增
+  `with_value: bool = False` 关键字返回四元组；`GoalNet.forward` 本就等价（with_value 时三元）。
+  `entities`/`entity_mask` 必须是位置参数（DP 的 kwargs 不 scatter），`with_value` 走关键字。
+  顺带修 `inject=None` 时 `torch.zeros` 缺 `dtype/device`（DP 下 `h` 在 `cuda:1` 会崩）。
+- **被否决**：① 只剥壳（= 静默单卡，本次事故本身）；② 手写 `chunk`/`split` 跨卡再拼
+  （等于第二套 DP，梯度语义与 `parallel_apply` 不可对账）；③ 换 DDP（进程级改造，超出范围，
+  且单机双卡 DP 足够）；④ 给 `forward` 加 `alpha` 等关键字（DP kwargs 不 scatter，且 alpha
+  不属于网络）。
+- **边界**：DP 改梯度归约顺序 ⇒ 与单卡不可逐位比，与在跑的 `lr3e5` / `wall10` 权重不可续跑；
+  生效需重启 trainer（重打 `code.zip`）+ 重开 kaggle cell。
+- **回归**：`test_forward_mixture_routes_through_data_parallel` /
+  `test_forward_intent_routes_through_data_parallel` /
+  `test_policy_logprobs_routes_through_data_parallel`（CPU `device_ids=[]` 的计数子类，
+  断言 `DP.forward` 被调一次且与直调同值）。
+
 ## §2026-12-02-console-global-epoch-mult（控制台全局 epoch 倍数：override notebook 的 `CFG.epoch_mult`）
 
 - **触发**：`CFG.epoch_mult`（PPO 每轮更新遍数 ×N）是调「rollout 与 PPO 耗时对齐」的旋钮，但改它要
