@@ -12355,11 +12355,13 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `[tool.ty]`：`environment.python-version = 3.12` / `python-platform = linux`、
   `src.exclude = [.venv, weights, tmp, ipynb, __pycache__]`（mypy 不解析 notebook，ty 会解析 cell，
   Colab/Kaggle 魔法导入不属本仓契约）、`analysis.allowed-unresolved-imports` 承接旧
-  `ignore_missing_imports` 的 torch/numpy/torch_xla/sympy/paddle 清单。
+  `ignore_missing_imports` 的 torch/numpy/torch_xla/sympy/paddle 清单；
+  `replace-imports-with-any = [torch_xla.**, sympy.**, paddle.**]` 让可选加速器始终按 Any
+  分析（同一份基线在「装了 paddle 的开发机」与「没装 paddle 的 CI」上诊断一致）。
   ② 门禁/CI/pre-commit/Makefile/task.py 统一跑 `python -m ty check . --output-format concise`
   （pre-commit 按 `path:line:col: error[rule]` 做 staged 归因）；`NN_GATE_SKIP=ruff,ty`。
   ③ ty 第一遍比 mypy 严格得多（无注解函数体、`**dict` 展开、多继承覆写、只认 `ty:` 前缀的
-  `type: ignore` 规则码）⇒ 迁移时已存在的 **595** 条诊断冻结在
+  `type: ignore` 规则码）⇒ 迁移时已存在的 **596** 条诊断冻结在
   `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住「结构可读 + `ty check` 绿
   + `--update-baseline` 后条目数只减不增」，新代码零新增。
 - **被否决**：① mypy + ty 双跑（用户明确要求替代；双份配置/双份抑制会长期漂移）；② 一次性

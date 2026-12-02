@@ -271,6 +271,9 @@ exclude = [".venv", "weights", "tmp", "ipynb", "__pycache__"]
 # 2026-10-03 加 `sympy.*`（torch_xla 前的探测）；2026-10-27 加 `paddle.*`（双生实现
 # 只在没装 paddle 的开发机上走不到）。
 allowed-unresolved-imports = ["torch.**", "numpy.**", "torch_xla.**", "sympy.**", "paddle.**"]
+# 可选加速器统一按 Any 处理：同一份基线必须在「装了 paddle 的开发机」与
+# 「没装 paddle 的 CI」上给出同样的诊断（paddle/sympy 都不在锁定依赖里）。
+replace-imports-with-any = ["torch_xla.**", "sympy.**", "paddle.**"]
 
 # ---------------------------------------------------------------------------
 # pytest

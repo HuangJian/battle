@@ -54,13 +54,15 @@
   `[tool.ty]` —— `environment.python-version = 3.12` / `python-platform = linux`（与旧
   mypy 同一口径，Windows 开发机拿到同一份 typeshed 判定）、`src.exclude` 排除
   `.venv/weights/tmp/ipynb/__pycache__`、`analysis.allowed-unresolved-imports` 承接旧
-  `ignore_missing_imports` 的 torch / numpy / torch_xla / sympy / paddle 清单。
+  `ignore_missing_imports` 的 torch / numpy / torch_xla / sympy / paddle 清单；
+  `replace-imports-with-any` 让可选加速器（torch_xla / sympy / paddle）始终按 Any 分析，
+  同一份基线在装了 paddle 的开发机与没装的 CI 上诊断一致。
 - 门禁链：`nn-python-gate.sh` 的静态腿 ruff → **ty** → pytest（`python -m ty check .
   --output-format concise`，fail-fast/跳过旋钮同步成 `NN_GATE_SKIP=ruff,ty`）；
   `pre-commit` 的归因解析器改成 `path:line:col: error[rule]`；CI、Makefile、`tools/task.py`
   同一条命令。
 - **迁移基线**：ty 第一遍比 mypy 严（无注解函数体、`**dict` 展开、多继承覆写、只认
-  `ty:` 前缀的 `type: ignore` 规则码）⇒ 595 条存量冻结在
+  `ty:` 前缀的 `type: ignore` 规则码）⇒ 596 条存量冻结在
   `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住结构、`ty check` 绿、
   `--update-baseline` 后条目数只减不增。新代码必须零新增。
 - 语义差：`# type: ignore[arg-type]` 这类 **mypy 规则码对 ty 不生效**（ty 只认裸
