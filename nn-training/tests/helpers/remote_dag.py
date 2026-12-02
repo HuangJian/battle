@@ -179,6 +179,9 @@ LAYERS: dict[str, int] = {
     # 的后台线程——两条边都严格向上，秩不变。
     "hub.worker_pulse": 0,
     "hub.blob": 0,
+    # 启动刷新未回传 job 的代码（2026-12-02）：只靠 stdlib + `common.protocol`（FAIL_NAME）
+    # ⇒ L0；读者是 `hub.boot`(L6)。
+    "hub.job_code_refresh": 0,
     # 反向会合面的**引擎**（2026-11-18）：纯 stdlib、零 hub/remote import ⇒ 叶子。HTTP 形状在
     # `hub.http_face._relay_route`（它 import 本模块，方向向下）。
     "hub.relay": 0,

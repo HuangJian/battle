@@ -12255,5 +12255,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **边界**：同日把 `hub/http_face.py::_serve_path` 也接上 `parse_range` ⇒ code/ts_code/blob
   与 payload 同规（206 + `Content-Range`，不可满足回落 200）；至此 worker 的大文件 GET
   都能续传。内存上界 = 一份 payload（与已有重抽续传同）。
+
+## §2026-12-02-hub-restart-refresh-job-code（hub 重启把未回传 PPO job 的代码换成新快照）
+
+- **触发**：hub 重启会重打 `tmp/.code-snapshot/code.zip`，但已在 `<job_root>/<jid>/` 里冻结的
+  `code.zip`/`ts_code.zip` 与 manifest 的 `code_sha256`/`ts_code_sha256` 还是旧包 —— worker
+  领到就继续跑旧代码（用户口径：重启后未回传结果的 ppo job 要用最新打包代码）。
+- **决定**：`main()` 在 `_build_hub_queue` 之后、开始服务之前调
+  `refresh_unresulted_job_code`：逐课扫 `remote-jobs/*`，只对「无 `result/result.json`、
+  无 `fail.json`、kind ∈ {ppo,iter}、manifest 有 `code_sha256`」的 job 原子替换 code/ts 两件
+  并回写两个 sha；快照缺失整段跳过。job_id 不变（code sha 不在幂等键）。
+- **被否决**：① 改 job_id 强制重领（换身份 = 旧结果/账本对不上）；② 在 `/jobs/{id}/code`
+  动态代理到快照（manifest 里的 sha 是发布时冻结的，动态换字节只会让 worker 判损坏）；
+  ③ 连已回传/失败 job 一起改（读数与字节脱节 / 救不活失败单）。
+- **边界**：已在跑的租约不会被打断（它已解压完旧代码）；重启后新领的 job 才会拿到新包。
+  写入顺序 zip→manifest，中途崩溃留「新 zip + 旧 sha」（worker 判损坏重下，下次启动补刷）。
+- **回归**：`tests/hub/test_job_code_refresh.py`（只刷 pending、done/fail/bc 不动、幂等、
+  快照缺失不改）· `tests/test_remote_dag.py`（新模块 L0）。
 - **回归**：`tests/remote/test_wire_retry_plan.py`（206 续传 / 200 作废重起 / 无 partial 不续）、
   `tests/remote/test_body_transfer_guard.py`（截断重试带 `range_start=已收` 且 206 拼回整份）。

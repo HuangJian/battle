@@ -53,6 +53,7 @@ from common.protocol import (
     parse_course_arg,
 )
 from hub.http_face import HubHandler
+from hub.job_code_refresh import refresh_unresulted_job_code
 from hub.offline_push import (
     OFFLINE_PUSH_POLL_SEC,
     OfflinePushDispatcher,
@@ -62,7 +63,7 @@ from hub.offline_push import (
 from hub.queue import _HubQueue
 from hub.store import _JobStore
 from hub.worker_pulse import WORKER_PULSE_SILENCE_SEC, WORKER_PULSE_SWEEP_SEC, error_body
-from remote.code_snapshot import ensure_cluster_snapshot
+from remote.code_snapshot import ensure_cluster_snapshot, read_cluster_snapshot
 from remote.push_dispatch import (
     DEFAULT_PUSH_CONFIG,
     PushDispatcher,
@@ -467,6 +468,28 @@ def _ensure_code_snapshot() -> None:
         )
 
 
+def _refresh_unresulted_code(hub: _HubQueue) -> None:
+    """hub 重启后把「已发布、未回传结果」的 PPO job 换成当前快照的代码（best-effort）。
+
+    快照刚在 `_ensure_code_snapshot` 里重建/复用；本步只刷新 job 目录里的
+    `code.zip` / `ts_code.zip` 与 manifest 的两个 sha。不阻塞启动，单 job 失败只 WARN。
+    详见 `hub/job_code_refresh.py`。
+    """
+    try:
+        snap = read_cluster_snapshot()
+    except OSError as e:
+        _log(f"WARN: 读取代码快照失败（{e}）——跳过未回传 job 的代码刷新")
+        return
+    if snap is None:
+        _log("WARN: 没有可用的集群代码快照——跳过未回传 job 的代码刷新")
+        return
+    roots = {c: r for c in hub.courses() if (r := hub.job_root_of(c)) is not None}
+    try:
+        refresh_unresulted_job_code(roots, snap, log=_log)
+    except OSError as e:  # 刷新是旁路：失败只 WARN，不挡服务
+        _log(f"WARN: 未回传 job 代码刷新失败（{e}）——不阻塞启动")
+
+
 def _build_push_dispatcher(args, hub: _HubQueue, token: str) -> PushDispatcher | None:
     """push 派发（可选，2026-09-18）：登记表来自 rl-config 的 gpu_push 节点。"""
     if not args.push:
@@ -616,6 +639,7 @@ def main() -> None:
     _landing_deps_warn()
     _ensure_code_snapshot()
     hub = _build_hub_queue(args)
+    _refresh_unresulted_code(hub)
     push_disp = _build_push_dispatcher(args, hub, token)
     offline_disp = _build_offline_push_dispatcher(args, hub, token)
     _mount_worker_pulse(args, hub)
