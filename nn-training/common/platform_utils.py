@@ -615,7 +615,7 @@ def kill_process_tree(proc: Any) -> None:
     而那里必须有上限（见它）。
     """
     # `os.killpg`/`signal.SIGKILL` 在 win32 的 typeshed stubs 里不存在 ⇒ 取属性（运行时判定），
-    # 不用 `# type: ignore` 消音：那样在真 POSIX 上写错名字也不会有人发现。
+    # 不用 `type: ignore` 消音：那样在真 POSIX 上写错名字也不会有人发现。
     killpg = getattr(os, "killpg", None)
     sigkill = getattr(signal, "SIGKILL", None)
     # `proc.pid is not None` 是必需的（旧调用点/取不到 pid）：`os.killpg(None, …)` 抛的是

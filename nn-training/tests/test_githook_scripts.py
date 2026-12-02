@@ -347,7 +347,7 @@ def test_gate_keeps_native_paths_when_wslpath_maps_elsewhere(tmp_path: Path) -> 
         "#!/bin/sh\n"
         f"export PATH='{_bash_path(stub_bin)}':\"$PATH\"\n"
         f"export ARGV_LOG='{argv_log_posix}'\n"
-        "export NN_GATE_SKIP=ruff,mypy\n"
+        "export NN_GATE_SKIP=ruff,ty\n"
         "export PYTHONUTF8=1\n"
         f"cd '{_bash_path(skel)}'\n"
         f"exec bash '{_bash_path(hook_dir / GATE.name)}'\n",
@@ -503,7 +503,7 @@ def test_gate_dispatcher_branch_is_pinned_by_python_flavor(
     wrapper.write_text(
         "#!/bin/sh\n"
         f"export ARGV_LOG='{_bash_path(argv_log)}'\n"
-        "export NN_GATE_SKIP=ruff,mypy\n"
+        "export NN_GATE_SKIP=ruff,ty\n"
         "export PYTHONUTF8=1\n"
         f"cd '{_bash_path(skel)}'\n"
         f"exec bash '{_bash_path(hook_dir / GATE.name)}'\n",
@@ -560,7 +560,7 @@ def _pid_alive(pid: int) -> bool:
     reason="假 python 是 POSIX sh 脚本；Windows 的 taskkill 连树无法用它复现，"
     "改由 test_gate_stops_other_legs_for_windows_python_with_taskkill 静态钉住",
 )
-@pytest.mark.parametrize("red", ["ruff", "mypy"])
+@pytest.mark.parametrize("red", ["ruff", "ty"])
 def test_gate_fails_fast_when_a_static_tool_is_red(tmp_path: Path, red: str) -> None:
     """任一腿先红 ⇒ 停掉其余腿、不等 pytest 跑完（模块 docstring 第 8 条）。
 

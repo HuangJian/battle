@@ -68,14 +68,12 @@ jobs:
       - name: ruff lint
         run: uv run ruff check . --config pyproject.toml
 
-      # 2026-09-15：原为 `continue-on-error: true` + 一句注释里的错误数快照。
-      # 那个数字是 733b66f（首次加 CI）时的快照，此后 mypy 目标升到 3.12（正是那次
-      # 消灭了大批 site-packages 假红）+ 几处放宽，真实错误数一路降到 1；最后一条
-      # （biz/reward_library.py 的 no-any-return）也已修掉 ⇒ 现在要求**零错误**。
-      # 零容忍比「计数基线」更强（换一个错误也算红），也不再要一份会腐烂的数字。
-      # **不要再加 continue-on-error** —— 那等于把会腐烂的基线又请回来。
-      - name: mypy typecheck
-        run: uv run mypy . --config-file pyproject.toml
+      # 2026-12-02：mypy → ty 1.0。换检查器时 ty 比旧门禁严格得多（无注解函数体、
+      # `**dict` 展开、多继承覆写……），迁移存量冻结在 tests/golden/ty_baseline.json，
+      # 由 tests/test_ty_baseline.py 保证只减不增；新代码零新增。
+      # **不要再加 continue-on-error** —— 那等于把门禁重新软化。
+      - name: ty typecheck
+        run: uv run ty check . --output-format concise
 
       # 层 = 路径：tests/ 单测层、e2e/ 集成层（本机 python-gate 同一划分）。
       # 旧版末步是 `uv run python test_run_rl.py` —— cwd 是 nn-training，而该文件在

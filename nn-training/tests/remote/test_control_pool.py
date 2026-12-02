@@ -188,7 +188,7 @@ def _opener_proxies(monkeypatch) -> dict[str, str]:
     monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
     http_mod.openers().reset()  # 迟建 opener 住对象里，重建走 `reset()`（不改模块变量）
     # `handlers` 是 OpenerDirector 的**运行时**属性（typeshed 里没声明）⇒ getattr 取，
-    # 不用 `# type: ignore` 消音（编译器是评审，AGENTS §5）。
+    # 不用 `type: ignore` 消音（编译器是评审，AGENTS §5）。
     for h in getattr(http_mod._get_opener(), "handlers", ()):
         if isinstance(h, urllib.request.ProxyHandler):
             return dict(getattr(h, "proxies", {}) or {})

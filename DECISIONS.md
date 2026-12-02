@@ -12345,3 +12345,30 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **回归**：`test_option_low_gate.py`（补缺只补缺 / 补不齐仍 None / 503 六次仍成功 /
   summary 带 nodes）+ `test_option_low_eval_async.py::test_harvest_runs_on_non_eval_round`
   + `tests/sim/eval-option-low-gate.test.ts::--only 补缺参数`。
+
+## §2026-12-02-ty-replaces-mypy（类型检查器换 ty 1.0，存量走迁移基线）
+
+- **触发**：用户要求引入 [astral-sh/ty](https://github.com/astral-sh/ty) 替代 mypy。ty 1.0 于
+  2026-12-01 发布（Rust，冷启动实测 1.4s / 1194 文件，旧 mypy 热缓存 ~4s），官方支持
+  `--baseline` 与 `ty: ignore` 抑制语法；门禁只需要一个可判定的退出码。
+- **决定**：① dev 依赖 `mypy>=1.11` → `ty>=1.0.0`，删 `[tool.mypy]`（含 overrides），新增
+  `[tool.ty]`：`environment.python-version = 3.12` / `python-platform = linux`、
+  `src.exclude = [.venv, weights, tmp, ipynb, __pycache__]`（mypy 不解析 notebook，ty 会解析 cell，
+  Colab/Kaggle 魔法导入不属本仓契约）、`analysis.allowed-unresolved-imports` 承接旧
+  `ignore_missing_imports` 的 torch/numpy/torch_xla/sympy/paddle 清单。
+  ② 门禁/CI/pre-commit/Makefile/task.py 统一跑 `python -m ty check . --output-format concise`
+  （pre-commit 按 `path:line:col: error[rule]` 做 staged 归因）；`NN_GATE_SKIP=ruff,ty`。
+  ③ ty 第一遍比 mypy 严格得多（无注解函数体、`**dict` 展开、多继承覆写、只认 `ty:` 前缀的
+  `type: ignore` 规则码）⇒ 迁移时已存在的 **595** 条诊断冻结在
+  `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住「结构可读 + `ty check` 绿
+  + `--update-baseline` 后条目数只减不增」，新代码零新增。
+- **被否决**：① mypy + ty 双跑（用户明确要求替代；双份配置/双份抑制会长期漂移）；② 一次性
+  修完 595 条（换检查器不是重构；混在一次提交里无法区分「ty 误报」与「真缺陷」）；③ 把 595 条
+  全转成 `# ty: ignore`（inline 抑制爆炸，G6 预算与评审面被稀释）；④ 只检查生产面、把 tests
+  排除（旧 mypy 覆盖 tests/e2e，降覆盖不是换工具）。
+- **边界**：`# type: ignore[code]` 的 mypy 规则码对 ty **不生效**（ty 只认裸 `type: ignore` 或
+  `ty:` 前缀），这些行上的诊断仍在基线里；后续小刀清理时优先把它们换成 `ty: ignore[rule]`。
+  ty baseline 按**列位置**匹配，大改文件后需 `--update-baseline` 并在提交信息里说明增减。
+- **回归**：`tests/test_ty_baseline.py`（3 例）· `test_python_version_matrix.py::test_ty_target_is_supported`
+  · `test_ci_workflow_paths.py::test_ty_step_is_a_hard_gate` · `test_githook_scripts.py`
+  （skip 名单 / fail-fast 静态腿改 ty）· 完整 pygate **7532 passed / 5 skipped**（ruff + ty 绿）。

@@ -67,7 +67,7 @@ def main() -> int:
         if sys.platform != "win32":
             # POSIX：exec 目标本体，让调用方的 $! **就是**工具进程（2026-10-05）。
             #
-            # 为什么（门禁 fail-fast）：nn-python-gate.sh 在 ruff/mypy 先红时要停掉
+            # 为什么（门禁 fail-fast）：nn-python-gate.sh 在 ruff/ty 先红时要停掉
             # 其余腿——旧的「Popen+wait」壳让调用方的 $! 是**本脚本**，kill 掉只杀壳、
             # 内层 pytest 变孤儿继续烧 CPU。exec 后 pid 不变、退出码照传（wait $! 的
             # 语义与旧壳的 `return proc.wait()` 完全一致），stdio 照旧落日志。

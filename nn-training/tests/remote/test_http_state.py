@@ -48,7 +48,7 @@ def test_opener_reset_rebuilds_and_repicks_env(monkeypatch) -> None:
     rebuilt = openers.get()
     assert rebuilt is not direct, "reset() 之后必须重建"
     # `handlers` 是 OpenerDirector 的**运行时**属性（typeshed 没声明）⇒ getattr 取，
-    # 不用 `# type: ignore` 消音（编译器是评审）。
+    # 不用 `type: ignore` 消音（编译器是评审）。
     handlers = getattr(rebuilt, "handlers", ())
     proxy = next(h for h in handlers if isinstance(h, urllib.request.ProxyHandler))
     assert dict(getattr(proxy, "proxies", {})).get("http") == "http://proxy.invalid:1"

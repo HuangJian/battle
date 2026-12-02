@@ -1,9 +1,10 @@
 """G6：`# noqa: F401` / `# type: ignore` 的存量只减不增（`python.refactor.md` §8）。
 
 两类抑制符都是**关掉编译器/检查器**的语法，数量只会随「先写快一点」增长。`# type: ignore`
-的「有没有用」现在由 mypy 自己判（`warn_unused_ignores=true`，见 `DECISIONS.md`
-§2026-11-14-warn-unused-ignores-and-pinned-platform：打开当天清掉 111 条无用 ignore，
-存量 271/98 → 163/68）；`# noqa: F401` 则被拿来给 re-export 壳模块续命。
+的「有没有用」现在由 ty 的未使用抑制规则判（2026-12-02 从 mypy 换到 ty；历史上
+mypy `warn_unused_ignores=true` 当天清掉 111 条无用 ignore，存量 271/98 → 163/68，
+见 `DECISIONS.md` §2026-11-14-warn-unused-ignores-and-pinned-platform）；`# noqa: F401`
+则被拿来给 re-export 壳模块续命。
 没有门禁时，两种抑制都会继续堆积。这里按**文件计数**冻结在
 `tests/golden/suppression_baseline.json`：只拦增长，另加一条「基线只许调小」防止额度回流。
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# nn-python-gate.sh — nn-training Python 质量门禁（并行：ruff + mypy + pytest xdist）
+# nn-python-gate.sh — nn-training Python 质量门禁（并行：ruff + ty + pytest xdist）
 #
 # 日常开发（仓库根或任意目录均可，脚本自定位）：
 #   bash tools/githook/nn-python-gate.sh
@@ -12,9 +12,9 @@
 # 不再只看 wslpath 存不存在，见下方「双向路径」一节；
 # v3.19 2026-09-29 起 pytest 在 **Linux** 上走 forkdist（收集一次 + fork），Windows/macOS 仍走
 # xdist，见下方「pytest 分发器」一节；
-# v3.20 2026-10-05 起 **fail-fast**：按 ruff → mypy → pytest 收账，任一先红立即停掉
+# v3.20 2026-10-05 起 **fail-fast**：按 ruff → ty → pytest 收账，任一先红立即停掉
 # 其余还在跑的腿（不再陪跑完 pytest 才报错），见下方「fail-fast」一节）：
-#   ruff(~1s) / mypy(~4s 热缓存) / pytest xdist 全量 三路并行。
+#   ruff(~1s) / ty(~1.5s 冷启动) / pytest xdist 全量 三路并行。
 #   全量 = tests/（单测层）+ e2e/（集成层）。**两层同一次 xdist 调用**：实测（16 核）
 #   tests/ 22s → tests/+e2e/ 27s，只 +5s（另外单跑一次要重复付 torch import 与
 #   worker 启动成本）。2026-09-20 复测（修掉一批「测试空等生产超时」后）：
@@ -87,9 +87,9 @@
 # 现场：ruff 约 1s 就红（一次 import 排序），门禁却把 23s 的 pytest 陪跑完才报错——
 # 提交循环里最贵的不是「失败」，是「失败之后还得等」。语义 = `tools/task.py check` 的
 # run_parallel 同款（那份注释自 2026-09-15 就写着「与 nn-python-gate.sh 并行语义同构」，
-# 而门禁一直只并行、没 fail-fast；本版补齐）：按启动顺序（ruff → mypy → pytest）收账，
+# 而门禁一直只并行、没 fail-fast；本版补齐）：按启动顺序（ruff → ty → pytest）收账，
 # 某腿非零 ⇒ 立即 stop_tool 掉还没收账的腿再 wait 回收。**启动仍三路并行**，happy path
-# 墙钟不变（备选「pytest 等 ruff/mypy 过了再启动」要多付 ~4s，被否决）。
+# 墙钟不变（备选「pytest 等 ruff/ty 过了再启动」要多付 ~1.5s，被否决）。
 # 杀法按「选中的 python 是不是 Windows 二进制」判（与全脚本同源）：
 #   · Windows python：`taskkill //F //T //PID` 连子树——hook 模式内层 pytest 是
 #     detach-run 的子进程（xdist worker 也是），只杀壳会把整棵树留成孤儿；
@@ -98,14 +98,14 @@
 #     worker 另有 PDEATHSIG 兜底（tools/forkdist.py::_die_with_parent，master 死即死）。
 #
 # 跳过单个工具（逗号分隔）：
-#   NN_GATE_SKIP=ruff,mypy bash tools/githook/nn-python-gate.sh
+#   NN_GATE_SKIP=ruff,ty bash tools/githook/nn-python-gate.sh
 # 只退 e2e 集成层（保留单测层）——负载型 flake 时的定向出口：
 #   NN_GATE_SKIP_E2E=1 bash tools/githook/nn-python-gate.sh
 #
 # 沙箱注意：脚本内部**不**把子进程输出重定向到 /dev/null——MSYS 伪设备与
 # Windows 子进程继承存在兼容问题（实测间歇性失败）。输出直通。
 #
-# Hook 模式（stdout 非 tty，2026-09-15）：后台 ruff/mypy/pytest 经 detach-run.py
+# Hook 模式（stdout 非 tty，2026-09-15）：后台 ruff/ty/pytest 经 detach-run.py
 # 启动——stdio 进独立日志 + DETACHED_PROCESS（无控制台）。POSIX 上 detach-run 直接
 # exec 目标本体（2026-10-05）⇒ 收账/停腿拿到的 pid 就是工具本身；Windows 侧由
 # taskkill /T 连树。否则 Windows git 会
@@ -116,8 +116,9 @@
 # 沙箱删除守卫（2026-09-10 实测，一次会话踩满两次）：
 #   本环境注入了 WorkBuddy safe-delete shim（改道回收站 + 每轮批量删除配额）。
 #   它会从两个方向打穿门禁，且**与被测代码无关**：
-#     1. mypy 自清理缓存（tmp/.mypy-cache/missing_stubs）被 SHFileOperationW 0x2
-#        拦截 → safe-delete FAIL_CLOSED 抛 SystemExit → mypy INTERNAL ERROR；
+#     1. 工具自清理缓存被 SHFileOperationW 0x2 拦截（旧 mypy 的
+#        tmp/.mypy-cache/missing_stubs 踩过）→ safe-delete FAIL_CLOSED 抛
+#        SystemExit → 工具 INTERNAL ERROR；
 #     2. 同一 turn 内累积删除数越过阈值（实测 count 56 > threshold 50,
 #        scope=turn）→ 之后所有删除被拒 → 依赖真实删除的用例（如
 #        tests/worker/test_workdir_sweep.py）批量转红。
@@ -133,7 +134,7 @@ set -u
 # 中文 Windows 上 subprocess 文本管道默认按 GBK 解码 → e2e / pytest-xdist 捕获测试
 # stdout 时遇 UTF-8 中文字节即 UnicodeDecodeError 崩进程（2026-09-16 实测：
 # e2e/test_worker_queue.py 在 gw1 崩）。PYTHONUTF8=1 让本进程及其子进程（含 xdist
-# worker、ruff/mypy）的文本 I/O 走 UTF-8，根因修复，e2e 不再因编码炸，无需
+# worker、ruff/ty）的文本 I/O 走 UTF-8，根因修复，e2e 不再因编码炸，无需
 # NN_GATE_SKIP_E2E 退避。Linux/macOS 本就是 UTF-8 locale，该变量无副作用。
 export PYTHONUTF8=1
 
@@ -294,9 +295,9 @@ has_skip() {
 
 cd "$NN_ROOT"
 if [ "$FORKDIST" = "1" ]; then
-  echo "▶ nn-training python gate（ruff + mypy + pytest forkdist --forkdist $NPROC，CPU 内线程 $GATE_THREADS，parallel）"
+  echo "▶ nn-training python gate（ruff + ty + pytest forkdist --forkdist $NPROC，CPU 内线程 $GATE_THREADS，parallel）"
 else
-  echo "▶ nn-training python gate（ruff + mypy + pytest xdist -n $NPROC，CPU 内线程 $GATE_THREADS，parallel）"
+  echo "▶ nn-training python gate（ruff + ty + pytest xdist -n $NPROC，CPU 内线程 $GATE_THREADS，parallel）"
 fi
 # 门禁前清理过期测试临时目录（python -S 绕过沙箱删除保护，仅限 tmp/pytest-tmp
 # 下 KEEP_DAYS 天前的子目录；NN_TMP_KEEP_DAYS 可调，默认 7）。失败静默（清理
@@ -322,11 +323,11 @@ fi
 # ---- run_tool <name> <exe> <args...>：三路工具的唯一启动点 ----
 # LIVE（stdout 是 tty）直通终端实时输出；hook/管道模式经 detach-run.py 脱管落日志
 # （理由见文件头「Hook 模式」）。新增工具只需 `run_tool <name> <cmd...>` 一行——
-# 旧版把这段 LIVE/detach 二选一复制了三遍（ruff/mypy/pytest），加一个工具就要
+# 旧版把这段 LIVE/detach 二选一复制了三遍（ruff/ty/pytest），加一个工具就要
 # 再复制一遍，容易漏掉 detach 分支而让 Windows commit 卡死。
 # exe 参数语义（2026-09-18 WSL 双向路径）：bash 直连执行用 POSIX（`"$NN_PY"`），
 # detach 内层 CreateProcess 的 argv[0] 用 Win32（`"$NN_PY_WIN"`）——WSL 下二者必须分开。
-JOBS=""  # 每项 "name:pid"；顺序 = 启动顺序（ruff → mypy → pytest），fail-fast 也按此序收账
+JOBS=""  # 每项 "name:pid"；顺序 = 启动顺序（ruff → ty → pytest），fail-fast 也按此序收账
 run_tool() {
   __name=$1
   shift
@@ -368,10 +369,11 @@ if has_skip ruff; then
 else
   run_tool ruff "$NN_PY" -m ruff check .
 fi
-if has_skip mypy; then
-  echo " ▸ mypy skipped（NN_GATE_SKIP=$SKIP_LIST）"
+if has_skip ty; then
+  echo " ▸ ty skipped（NN_GATE_SKIP=$SKIP_LIST）"
 else
-  run_tool mypy "$NN_PY" -m mypy . --config-file pyproject.toml
+  # concise：pre-commit 用 `path:line:col: error[rule]` 做按文件归因（与旧 mypy 行同形）。
+  run_tool ty "$NN_PY" -m ty check . --output-format concise
 fi
 if has_skip pytest; then
   echo " ▸ pytest skipped（NN_GATE_SKIP=$SKIP_LIST）"

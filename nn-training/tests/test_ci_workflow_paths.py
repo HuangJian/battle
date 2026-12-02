@@ -83,17 +83,17 @@ def test_workflow_has_no_stale_itest_skip_claim() -> None:
     assert "require bun + weights fixture" not in text
 
 
-def test_mypy_step_is_a_hard_gate() -> None:
-    """mypy 必须是**零容忍硬门禁**（2026-09-15 清零后才成立，由本断言钉住）。
+def test_ty_step_is_a_hard_gate() -> None:
+    """ty 必须是**硬门禁**（2026-12-02 换掉 mypy 后由本断言钉住）。
 
     历史形态：`continue-on-error: true` + 注释里钉了一个错误数快照（733b66f
     首次加 CI 时写的）。那个数字一路腐烂到与事实无关 —— 而**没有任何东西在检查
-    它**，涨到 500 也照样绿。现在树是 0 错误（`Success: no issues found in 196
-    source files`），零容忍比「计数基线」更强（换一个错误也算红），也省掉一份会
-    腐烂的数字。故：既不许 continue-on-error，也必须有真跑 mypy 的那行。
+    它**，涨到 500 也照样绿。换 ty 时保留同样的硬门禁：既不许 continue-on-error，
+    也必须有真跑 `ty check` 的那行；迁移存量由 `tests/golden/ty_baseline.json`
+    冻结并且只许缩小（见 `tests/test_ty_baseline.py`）。
     """
     code = _code_lines(WORKFLOW.read_text(encoding="utf-8"))
-    assert "uv run mypy ." in code, "CI 必须真跑 mypy（硬门禁）"
+    assert "uv run ty check ." in code, "CI 必须真跑 ty（硬门禁）"
     assert "continue-on-error" not in code, (
         "CI 不得用 continue-on-error 软化门禁 —— 那等于把会腐烂的基线数字请回来"
     )

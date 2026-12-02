@@ -1,7 +1,7 @@
-"""版本矩阵门禁：`.python-version` / `requires-python` / mypy / ruff / CI 必须自洽。
+"""版本矩阵门禁：`.python-version` / `requires-python` / ty / ruff / CI 必须自洽。
 
 **为什么要有它**（`python.refactor.md` §P1-2 的实测）：四者曾经各说各话 ——
-`.python-version`=3.12、`requires-python`=>=3.10,<3.14、mypy=3.12、实际 venv=3.10.21，
+`.python-version`=3.12、`requires-python`=>=3.10,<3.14、ty=3.12、实际 venv=3.10.21，
 而 CI 只在 3.12 上跑 ⇒「支持 3.10」从来没被验证过。`common/fs.extract_tar_bytes`
 专门写了 `<3.12` 分支，但 CI 永远走不到那一支。
 
@@ -50,13 +50,13 @@ def _pinned() -> tuple[int, int]:
     return _version(_text(".python-version"))
 
 
-def _mypy_target() -> tuple[int, int]:
+def _ty_target() -> tuple[int, int]:
     m = re.search(
-        r'^\[tool\.mypy\][^[]*?python_version\s*=\s*"(\d+\.\d+)"',
+        r'^\[tool\.ty\.environment\][^[]*?python-version\s*=\s*"(\d+\.\d+)"',
         _text("pyproject.toml"),
         re.MULTILINE,
     )
-    assert m, "pyproject.toml 的 [tool.mypy] 缺少 python_version"
+    assert m, "pyproject.toml 的 [tool.ty.environment] 缺少 python-version"
     return _version(m.group(1))
 
 
@@ -87,10 +87,10 @@ def test_pinned_version_is_supported() -> None:
     )
 
 
-def test_mypy_target_is_supported() -> None:
+def test_ty_target_is_supported() -> None:
     bounds = _requires_python()
-    assert _in_range(_mypy_target(), bounds), (
-        f"mypy python_version={_mypy_target()} 不在 requires-python {bounds} 内"
+    assert _in_range(_ty_target(), bounds), (
+        f"ty python-version={_ty_target()} 不在 requires-python {bounds} 内"
     )
 
 

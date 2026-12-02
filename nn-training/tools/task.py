@@ -14,7 +14,7 @@ Targets:
     clean       - remove temporary artifacts (preserves weights/)
     format      - auto-format with ruff
     lint        - lint-only with ruff
-    typecheck   - type-check with mypy
+    typecheck   - type-check with ty
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 # 2026-09-30（刀 7）：本脚本从 nn-training/ 顶层搬进 tools/ —— 脚本目录不再是 nn-training，
-# 而它顶层 `import common.*`（tasks 要 `rmtree_best_effort`）且 `task check` 要 `-m mypy`
+# 而它顶层 `import common.*`（tasks 要 `rmtree_best_effort`）且 `task check` 要 `-m ty`
 # /`-m pytest` 以 nn-training 为根 ⇒ 先把 nn-training 根放回 sys.path。
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -89,7 +89,7 @@ def run_parallel(cmds: list[list[str]], *, env: dict[str, str] | None = None) ->
     """并行执行多个独立命令，**fail-fast**：任一非零即终止其余在跑者并返回该退出码。
 
     输出继承父级（实时可见，与 tools/githook/nn-python-gate.sh 的并行语义一致）；
-    仅适合互相独立的步骤（如 check 的 ruff / mypy / pytest）。
+    仅适合互相独立的步骤（如 check 的 ruff / ty / pytest）。
     """
     jobs: list[tuple[list[str], subprocess.Popen[bytes]]] = []
     for c in cmds:
@@ -173,7 +173,7 @@ def target_check() -> int:
     return run_parallel(
         [
             [PYTHON, "-m", "ruff", "check", "."],
-            [PYTHON, "-m", "mypy", ".", "--config-file", str(HERE / "pyproject.toml")],
+            [PYTHON, "-m", "ty", "check", "."],
             [PYTHON, "-m", "pytest", "tests/", "e2e/", *pytest_dispatch(), "-q", "--timeout=60"],
         ],
         env=clean_env(),
@@ -255,7 +255,7 @@ def target_lint() -> int:
 
 
 def target_typecheck() -> int:
-    return run([PYTHON, "-m", "mypy", ".", "--config-file", str(HERE / "pyproject.toml")])
+    return run([PYTHON, "-m", "ty", "check", "."])
 
 
 def target_weights_prune(dry_run: bool = True) -> int:

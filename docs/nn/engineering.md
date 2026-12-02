@@ -44,6 +44,31 @@
 >
 
 
+## §506 类型检查器 mypy → ty 1.0（2026-12-02）
+
+用户要求用 [astral-sh/ty](https://github.com/astral-sh/ty) 替代 mypy。ty 1.0（2026-12-01）
+是 Rust 实现，本仓 1194 个源文件冷跑 **1.4s**（旧 mypy 热缓存 ~4s），自带 `--baseline`
+迁移基线与 `ty: ignore[rule]` 抑制语法。落地：
+
+- `pyproject.toml`：dev 依赖 `mypy` → `ty>=1.0.0`；`[tool.mypy]` 与 overrides 换成
+  `[tool.ty]` —— `environment.python-version = 3.12` / `python-platform = linux`（与旧
+  mypy 同一口径，Windows 开发机拿到同一份 typeshed 判定）、`src.exclude` 排除
+  `.venv/weights/tmp/ipynb/__pycache__`、`analysis.allowed-unresolved-imports` 承接旧
+  `ignore_missing_imports` 的 torch / numpy / torch_xla / sympy / paddle 清单。
+- 门禁链：`nn-python-gate.sh` 的静态腿 ruff → **ty** → pytest（`python -m ty check .
+  --output-format concise`，fail-fast/跳过旋钮同步成 `NN_GATE_SKIP=ruff,ty`）；
+  `pre-commit` 的归因解析器改成 `path:line:col: error[rule]`；CI、Makefile、`tools/task.py`
+  同一条命令。
+- **迁移基线**：ty 第一遍比 mypy 严（无注解函数体、`**dict` 展开、多继承覆写、只认
+  `ty:` 前缀的 `type: ignore` 规则码）⇒ 595 条存量冻结在
+  `tests/golden/ty_baseline.json`；`tests/test_ty_baseline.py` 钉住结构、`ty check` 绿、
+  `--update-baseline` 后条目数只减不增。新代码必须零新增。
+- 语义差：`# type: ignore[arg-type]` 这类 **mypy 规则码对 ty 不生效**（ty 只认裸
+  `type: ignore` 或 `ty:` 前缀），这些行上的诊断仍在基线里；后续清理优先换成具体 ty 规则码。
+  baseline 按列位置匹配，大改文件后要 `--update-baseline` 并在提交信息里说明增减。
+- 读数：完整 Python 门禁 **7532 passed / 5 skipped**（ruff + ty 绿；旧基线 7529，新增 3 例
+  基线守卫），根 `bun check` 与 build 见签入记录。
+
 ## §505 2026-12-02 合并 origin/`goal-nn`（§477–§479）后的重构落地（2026-12-02）
 
 origin 的 34 个提交带进 G3 option-low 集群腿（PPO DataParallel 桥、replay 语料、两层权重
