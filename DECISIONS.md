@@ -12468,3 +12468,28 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **备选与否决**：① 标题 + favicon 双上状态 —— 否，用户明确状态不要进标题；② emoji 直接塞 SVG data URL —— 否，Firefox 不把 SVG 当 favicon；③ canvas 画 PNG data URL、只追加/移除自己那条 `<link>` —— 采用，撤状态即还原站点原图标；④ 连标题钉名一起砍掉 —— 否，用户点名保留。
 - **决定**：图标 🔥 在跑 / ⛔ 已停 / ⏰ 有定时，优先级 停 > 跑 > 定时（只有一个图标位）；`ui/tab-title.ts` 的状态部分删除，名字钉扎独立成 `ui/title-name.ts`（`stripStatusPrefix` 兼容旧版残留前缀）；Kaggle 的 `createTabTitleSync` / `parseKaggleNotebookName` / `preferredNotebookTitle` 原样保留；适配器告警口径更名 `markState`。
 - **违反后果**：再把状态图标写回 `document.title` 等于和站点抢标题（Kaggle 必输）；标题里只允许出现 notebook 名。
+
+## §2026-12-02-option-low-gate-alpha-param（节点 α 参数化 + `optionLowAlphaSupport` fail-closed）
+
+- **触发**：α 扫描（零训练判决面：固定 checkpoint、只变混合系数 α）要跑在 sampler 集群上，而
+  节点 argv 里 `--alpha` 是**硬编码 '0.5'**（`tools/agent/sampler-agent.ts::optionLowGateArgs`），
+  Python 侧 `common/task_client.py::_task_params` 也没有可传的字段 ⇒ 集群只能跑一档。
+- **备选与否决**：① 只跑 α=0.5、把「不同头」当 α 轴的替代 —— 否，哨兵已有同口径读数
+  （ent0.it21 −7.14 / lr3e5.it15 −9.29 / wall10.it15 −1.43，140 局），不产生新信息；
+  ② 在节点上用环境变量塞 α —— 否，agent 是长驻进程、无 per-task env 通道；
+  ③ 改 `low_head` 权重去等价 α —— 否，μ = (1−α)·onehot(a_exec) + α·π_head 里的 (1−α) 原子项
+  不可被 logits 重标定复现；④ 新增 `?optionAlpha=<α>` 查询参数 + 能力位 —— 采用。
+- **决定**：`FetchTaskSpec.option_alpha: float | None = None`（None = 不下发，旧 URL 逐字节不变）；
+  节点 `optionLowGateArgs(alpha?)` 缺省 0.5；任务键尾加 `:oa<α>`（TS `taskKey` 与 Python
+  `common.task_key` 同步，**不加就会让节点 resultCache 把 α=0.25 的行当成 α=1.0 返回**）；
+  能力位 `optionLowAlphaSupport` 只由新 agent 自报 ⇒ α≠0.5 时 `worker/option_low_gate.py::_
+  capable_nodes` **fail-closed 拒派**，绝不混批。
+- **违反后果**：旧 agent 收到 α≠0.5 会静默按 0.5 跑，产出的「α=1.0 读数」与 α=0.5 逐位相同 ——
+  整条扫描结论作废且看不出来。所以缺能力位必须拒派，不能「尽力而为」。
+- **前提**：节点必须重启到新 agent 代码才会上报该能力位（`/v1/restart` 走 `git fetch origin`，
+  云机不可达 ⇒ 按各自既有流程更新）。实测：α=0.5 时 8 节点 capable，α=0.25 时 0 节点、
+  逐节点打印「缺 optionLowAlphaSupport」。
+- **回归**：`tests/agent/option-low-gate-args.test.ts`（α 进 argv，缺省仍 0.5）、
+  `tests/agent/decision-events-taskkey.test.ts`（`:oa` 后缀、缺省键不变）、
+  `tests/common/test_task_cancel.py::test_option_alpha_only_sent_when_explicit`（键逐字节对拍）、
+  `tests/worker/test_option_low_gate.py`（能力位拒派 + `row_task_spec` 只在偏离缺省时下发）。

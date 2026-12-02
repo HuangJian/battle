@@ -416,3 +416,42 @@ def test_summary_row_carries_real_node_sources(tmp_path) -> None:
     out = replace(_out(), nodes={"n1": 100, "local": 40})
     row = g.summary_row(out, course_fp="fp", entropy=0.2)
     assert row["nodes"] == {"n1": 100, "local": 40}
+
+
+def test_capable_nodes_rejects_old_agent_when_alpha_off_default(tmp_path) -> None:
+    """α≠0.5 时旧 agent 必须被拒：它把 0.5 硬编码进 argv，会静默产出别的一档的读数。"""
+    nodes = [{"id": "n1", "url": "http://n1", "authKey": "k"}]
+    spec = replace(
+        _cluster_spec(tmp_path),
+        cfg={"nodes": nodes},
+        local_bun="",
+        alpha=0.25,
+    )
+
+    def _probe(_nodes, **_kw):
+        return [
+            {
+                "codeHash": "h",
+                "evalSupport": True,
+                "optionLowGateSupport": True,
+                "stageJsonSupport": True,
+                "bunVersion": "1.2.3",
+            }
+        ]
+
+    assert g._capable_nodes(spec, probe=_probe, resolve_hash=lambda *_: "h") == []
+    supports = replace(spec, alpha=0.5)
+    assert len(g._capable_nodes(supports, probe=_probe, resolve_hash=lambda *_: "h")) == 1
+
+
+def test_row_task_spec_sends_option_alpha_only_off_default(tmp_path) -> None:
+    """α 偏离历史口径才进查询参数（0.5 = 缺省 ⇒ 旧 URL 逐字节不变）。"""
+    base = _cluster_spec(tmp_path)
+    node = {"url": "http://n1", "authKey": "k"}
+    default = g.row_task_spec(node, base, stage=2000, seed=1, stage_json='{"name":"s"}')
+    assert default.option_alpha is None
+    off = g.row_task_spec(
+        node, replace(base, alpha=0.25), stage=2000, seed=1, stage_json='{"name":"s"}'
+    )
+    assert off.option_alpha == 0.25
+    assert off.option_wver == base.option_wver

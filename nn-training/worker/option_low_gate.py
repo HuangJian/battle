@@ -127,6 +127,10 @@ class ClusterGateSpec:
     out_dir: Path
     timeout_sec: float
     log: Callable[[str], None]
+    #: 混合系数 α（2026-12-02，零训练 α 扫描用）。缺省 = 历史口径 0.5（URL 逐字节不变）。
+    #: α≠0.5 时要求节点持有 `optionLowAlphaSupport` 能力位：旧 agent 把 0.5 硬编码进
+    #: argv，会静默产出别的一档的读数 —— trainer 侧 fail-closed 拒派，绝不混批。
+    alpha: float = ALPHA
     #: 整批的总墙钟预算（秒）：超了立刻收口、不判决（对齐本机腿的 subprocess 超时）。
     budget_sec: float = 3600.0
     #: 集群腿「这次跑不了」时：True = 抛 `GateDeferred`（异步门禁、等下一轮），False =
@@ -473,6 +477,13 @@ def _capable_nodes(
         if not ping.get("stageJsonSupport"):
             spec.log(f"[gate-ol] node {nid}: 缺 stageJsonSupport — 跳过")
             continue
+        # α≠0.5 必须节点支持 `?optionAlpha=`（旧 agent 把 0.5 硬编码进 argv）。
+        if abs(spec.alpha - ALPHA) > 1e-9 and not ping.get("optionLowAlphaSupport"):
+            spec.log(
+                f"[gate-ol] node {nid}: 缺 optionLowAlphaSupport（请求 α={spec.alpha:g}）"
+                " — 跳过（旧 agent 会静默按 0.5 跑）"
+            )
+            continue
         why = check_code_hash(ping, expected)
         if why:
             spec.log(f"[gate-ol] node {nid}: {why} — 跳过")
@@ -523,30 +534,39 @@ def _auth_key(node: dict) -> str:
     return str(node.get("key") if node.get("key") is not None else node.get("authKey", ""))
 
 
+def row_task_spec(
+    node: dict, spec: ClusterGateSpec, *, stage: int, seed: int, stage_json: str
+) -> FetchTaskSpec:
+    """一行 gate 任务的 `FetchTaskSpec`（纯函数：单测直接对拍，不必打 HTTP）。"""
+    return FetchTaskSpec(
+        url=str(node.get("url") or ""),
+        auth_key=_auth_key(node),
+        iter_id=spec.iter_id,
+        wver=spec.low_wver,
+        stage=stage,
+        seed=seed,
+        max_ticks=spec.max_ticks,
+        difficulty=spec.difficulty,
+        timeout=spec.timeout_sec,
+        mode="eval-gate",
+        kind="eval",
+        stage_json=stage_json,
+        lives_override=spec.lives,
+        player_level=spec.player_level,
+        course_fp=spec.course_fp,
+        option_wver=spec.option_wver,
+        option_kind="option",
+        # α 偏离历史口径才下发（0.5 = 缺省 ⇒ 旧 URL 逐字节不变）。
+        option_alpha=spec.alpha if abs(spec.alpha - ALPHA) > 1e-9 else None,
+    )
+
+
 def _fetch_row(
     node: dict, spec: ClusterGateSpec, *, stage: int, seed: int, stage_json: str
 ) -> dict:
     """取一行；校验 manifest 与两臂形状，任何不符都抛 ValueError（调用方记缺失）。"""
     manifest, files = fetch_task(
-        FetchTaskSpec(
-            url=str(node.get("url") or ""),
-            auth_key=_auth_key(node),
-            iter_id=spec.iter_id,
-            wver=spec.low_wver,
-            stage=stage,
-            seed=seed,
-            max_ticks=spec.max_ticks,
-            difficulty=spec.difficulty,
-            timeout=spec.timeout_sec,
-            mode="eval-gate",
-            kind="eval",
-            stage_json=stage_json,
-            lives_override=spec.lives,
-            player_level=spec.player_level,
-            course_fp=spec.course_fp,
-            option_wver=spec.option_wver,
-            option_kind="option",
-        )
+        row_task_spec(node, spec, stage=stage, seed=seed, stage_json=stage_json)
     )
     if manifest.get("mode") != "eval-gate":
         raise ValueError(f"manifest mode={manifest.get('mode')!r}")
@@ -920,7 +940,7 @@ def run_cluster(spec: ClusterGateSpec, hooks: ClusterGateHooks | None = None) ->
     sched = [(nd, free) for nd, _p, free in pool if node_id(nd) in alive_ids]
     slots = sum(free for _nd, free in sched)
     spec.log(
-        f"[gate-ol] cluster {spec.kind} it{spec.it}: {expected} rows ×2 arms, "
+        f"[gate-ol] cluster {spec.kind} it{spec.it} α={spec.alpha:g}: {expected} rows ×2 arms, "
         f"nodes={len(sched)} slots={min(slots, expected)} budget={spec.budget_sec:.0f}s"
     )
     tasks = [

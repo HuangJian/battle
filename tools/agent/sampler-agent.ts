@@ -1644,6 +1644,16 @@ export function optionLowGateArgs(input: {
   lowWeights: string
   optionWeights: string
   optionWver: string
+  /**
+   * 混合系数 α（2026-12-02）：缺省 0.5 = 历史口径。
+   *
+   * 加它的理由：α 扫描（零训练判决面）要在集群上跑多个 α，而旧 argv 把它写死成
+   * `'0.5'` ⇒ 节点只能跑一档。新增参数是**纯增量**：不传 = 逐字节旧命令。
+   * 旧 agent 不认识 `optionAlpha` 查询参数会发生什么见能力位
+   * `optionLowAlphaSupport`——trainer 侧对 α≠0.5 一律 fail-closed 拒派，
+   * 因为旧 agent 会静默按 0.5 跑，混批比不派更坏。
+   */
+  alpha?: number
   stageJson?: string
   livesOverride?: string
   playerLevel?: string
@@ -1660,7 +1670,7 @@ export function optionLowGateArgs(input: {
     '--option-wver',
     input.optionWver,
     '--alpha',
-    '0.5',
+    String(input.alpha ?? 0.5),
   ]
   if (input.stageJson) out.push('--stage-json', input.stageJson)
   if (input.livesOverride) out.push('--lives-override', input.livesOverride)
@@ -1714,6 +1724,7 @@ export function optionLowGateFullArgs(input: {
   lowWeights: string
   optionWeights: string
   optionWver: string
+  alpha?: number
   stageJson?: string
   livesOverride?: string
   playerLevel?: string
@@ -1794,6 +1805,9 @@ async function runGame(
   // P′-4c 集群 rollout：kind=option-low 时第二层（冻结 option 策略）的桶引用。
   // 收成一个对象（不再加两个位置参数）：本函数已有 30+ 位置参数，漏传一格是静默的。
   optionLayer: OptionLayer | null = null,
+  // P′-4c α 扫描（2026-12-02）：eval-gate 的混合系数（缺省 0.5 = 历史口径）。
+  // 只被 `mode=eval-gate` 消费；其它 mode 传了也不进 argv（各自导出器没有这个旋钮）。
+  optionAlpha = 0.5,
 ): Promise<Buffer> {
   if (signal?.aborted) throw new Error('task cancelled')
   // 多桶：按 (course, kind, wver) 精确取——同节点可同时服务多个课程/权重的训练流。
@@ -1883,6 +1897,7 @@ async function runGame(
           lowWeights: wfile,
           optionWeights: optionWs!.file,
           optionWver: optionLayer!.wver,
+          alpha: optionAlpha,
           stageJson,
           livesOverride,
           playerLevel,
@@ -2239,6 +2254,10 @@ export function taskKey(
   // P′-4c 集群 rollout：同一低层头配不同冻结 option 策略是不同局，仅非空时进
   // `:ow<16>`（键尾最后一段；Python `common.task_key` 同配方）。
   ow = '',
+  // P′-4c α 扫描（2026-12-02）：同一 (stage, seed) 在不同 α 下是**不同的局**
+  // （μ 不同 ⇒ 行为不同）⇒ 仅非默认（非空）时进 `:oa<α>`。不加这段的后果：
+  // 节点 resultCache 会把 α=0.25 的行当成 α=1.0 的行返回，扫描结论整体失真。
+  oa = '',
 ): string {
   let base: string
   if (sjHash && courseFp)
@@ -2246,7 +2265,7 @@ export function taskKey(
   else if (sjHash) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:${sjHash}`
   else if (courseFp) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:c${courseFp.slice(0, 16)}`
   else base = `${iterId}:${mode}:${kind}:${stage}:${seed}`
-  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}${ow ? `:ow${ow.slice(0, 16)}` : ''}`
+  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}${ow ? `:ow${ow.slice(0, 16)}` : ''}${oa ? `:oa${oa}` : ''}`
 }
 
 function beginTask(
@@ -2295,6 +2314,8 @@ function beginTask(
   targetMode = '',
   // P′-4c 集群 rollout：第二层（冻结 option 策略）的桶；null = 单层任务。
   optionLayer: OptionLayer | null = null,
+  // P′-4c α 扫描（2026-12-02）：透传给 runGame 的 eval-gate 混合系数（缺省 0.5）。
+  optionAlpha = 0.5,
 ): void {
   const task = newInflightTask(stage, seed)
   inflight.set(key, task)
@@ -2333,6 +2354,7 @@ function beginTask(
     task.startedAt,
     targetMode,
     optionLayer,
+    optionAlpha,
   )
     .then((buf) => {
       serveResult(key, buf)
@@ -2669,6 +2691,12 @@ async function handle(req: Request): Promise<Response> {
     // fail-closed：kind=option-low 缺 optionWver 直接 400（绝不单层静默跑）。
     const optionWver = url.searchParams.get('optionWver') ?? ''
     const optionKind = url.searchParams.get('optionKind') ?? 'option'
+    // P′-4c α 扫描（2026-12-02）：`?optionAlpha=0.25` ⇒ 节点 argv `--alpha 0.25`。
+    // 缺省 0.5 = 历史口径；非法值 400（不静默夹紧——夹紧会把扫描点错位成别的一档）。
+    const optionAlphaRaw = url.searchParams.get('optionAlpha')
+    const optionAlpha = optionAlphaRaw === null ? 0.5 : Number(optionAlphaRaw)
+    if (isEvalGate && !(Number.isFinite(optionAlpha) && optionAlpha >= 0 && optionAlpha <= 1))
+      return jsonResponse({ error: `optionAlpha invalid: ${optionAlphaRaw}` }, 400)
     if (isEvalGate && kind !== 'eval')
       return jsonResponse({ error: 'eval-gate requires kind=eval' }, 400)
     if ((kind === 'option-low' || isEvalGate) && !optionWver)
@@ -2794,6 +2822,7 @@ async function handle(req: Request): Promise<Response> {
       corpusFmt === 'replay' ? 'replay' : '',
       targetMode,
       optionWver,
+      optionAlphaRaw ?? '',
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -2852,6 +2881,7 @@ async function handle(req: Request): Promise<Response> {
         corpusFmt,
         targetMode,
         optionWver ? { kind: optionKind, wver: optionWver } : null,
+        optionAlpha,
       )
       return jsonResponse({ status: 'accepted', token: key }, 202)
     }
@@ -2908,6 +2938,7 @@ async function handle(req: Request): Promise<Response> {
           task.startedAt,
           targetMode,
           optionWver ? { kind: optionKind, wver: optionWver } : null,
+          optionAlpha,
         )
           .then((buf) => {
             if (hb) clearInterval(hb)
@@ -2987,6 +3018,9 @@ async function handle(req: Request): Promise<Response> {
     const tmPoll = url.searchParams.get('targetMode') === 'defense' ? 'defense' : ''
     // P′-4c 集群 gate：第二层权重 sha 同样进键（提交端 :ow 后缀；漏读 = async 必 404）。
     const owPoll = url.searchParams.get('optionWver') ?? ''
+    // α 扫描键后缀（与提交端同配方）：漏读的后果是 α=0.25 的异步轮询去取 α=1.0 的键
+    // ⇒ 必 404（然后重试成缺失行），不会静默串味，但仍然白跑。
+    const oaPoll = url.searchParams.get('optionAlpha') ?? ''
     const key = taskKey(
       iterId,
       mode,
@@ -3006,6 +3040,7 @@ async function handle(req: Request): Promise<Response> {
       cfPoll,
       tmPoll,
       owPoll,
+      oaPoll,
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -3162,6 +3197,10 @@ async function handle(req: Request): Promise<Response> {
       // P′-4c 集群 G3 门（2026-12-01）：`mode=eval-gate` 走新导出器（两臂/单行）。
       // 旧 agent 会把它当普通 rollout（静默跑错线）⇒ trainer 缺位一律拒派。
       optionLowGateSupport: true,
+      // P′-4c α 扫描能力位（2026-12-02）：`?optionAlpha=<α>` 拼 `--alpha <α>`。
+      // 旧 agent 把 α 硬编码 0.5 ⇒ trainer 对 α≠0.5 一律拒派（fail-closed：
+      // 静默按 0.5 跑出来的「α=1.0 读数」会污染整条扫描结论）。
+      optionLowAlphaSupport: true,
       // 评估/部署链推理规则支持位（课程 inference_rules.skip_steel_only_shots）：
       // `/v1/task?skipSteelOnlyShots=1` 时评估局拼 --skip-steel-only-shots。
       // 旧 agent 无此字段 ⇒ 训练侧不派开启批（fail-closed，同 decisionKSupport）。

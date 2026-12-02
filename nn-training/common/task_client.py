@@ -242,6 +242,11 @@ class FetchTaskSpec:
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
     option_kind: str = "option"
+    #: P′-4c α 扫描（2026-12-02）：eval-gate 的混合系数。None = 不发该参数（节点按
+    #: 历史口径 0.5 跑，URL 逐字节不变）；非 None 才拼 `optionAlpha=<α>`。
+    #: 节点必须持有 `optionLowAlphaSupport` 能力位，否则 trainer fail-closed 拒派
+    #: （旧 agent 会把 0.5 硬编码进 argv ⇒ 静默产出别的一档的读数）。
+    option_alpha: float | None = None
     on_key: Callable[[str], None] | None = None
 
 
@@ -303,6 +308,9 @@ def _task_params(spec: FetchTaskSpec) -> dict:
     if spec.option_wver:
         params["optionWver"] = spec.option_wver
         params["optionKind"] = spec.option_kind or "option"
+    # P′-4c α 扫描：只在显式给出时拼（None = 旧 URL 逐字节不变）。
+    if spec.option_alpha is not None:
+        params["optionAlpha"] = f"{float(spec.option_alpha):g}"
     if spec.course_fp:
         params["courseFp"] = spec.course_fp
     # v5 多课程：任务自报课程——agent 按 (course, kind) 取权重桶。缺省走进程级身份
@@ -338,6 +346,7 @@ def _task_params(spec: FetchTaskSpec) -> dict:
                     corpus_fmt=str(params.get("corpusFmt", "")),
                     target_mode=str(params.get("targetMode", "")),
                     option_weight_sha=str(params.get("optionWver", "")),
+                    option_alpha=str(params.get("optionAlpha", "")),
                 )
             )
         )
@@ -379,9 +388,7 @@ def fetch_task(
     try:
         use_async = spec.abandon_event is not None or os.environ.get("DIST_TASK_ASYNC") == "1"
         hdrs = {"x-async": "1"} if use_async else None
-        status, body = request(
-            f"{base}/v1/task?{qs}", auth_key, spec.timeout, headers=hdrs
-        )
+        status, body = request(f"{base}/v1/task?{qs}", auth_key, spec.timeout, headers=hdrs)
         if status == 202:
             return _poll_result(
                 base,
@@ -455,6 +462,9 @@ def poll_query_params(params: dict) -> dict:
     # （漏传 = 提交键 ≠ 轮询键，async 路径必 404）。
     if params.get("optionWver"):
         qparams["optionWver"] = params["optionWver"]
+    # α 扫描：agent taskKey 含 `:oa<α>` 后缀，轮询端必须同配方（漏传 = async 必 404）。
+    if params.get("optionAlpha"):
+        qparams["optionAlpha"] = params["optionAlpha"]
     return qparams
 
 

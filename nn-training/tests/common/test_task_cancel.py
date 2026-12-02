@@ -12,63 +12,82 @@ import common.task_client as task
 
 def test_task_key_matches_agent_vectors() -> None:
     """固定向量与 tools/agent/tests 的 taskKey 用例逐字节一致。"""
-    assert dist.task_key(
-        dist.TaskKeySpec(iter_id="it1", mode="rollout", kind="rollout", stage=2000, seed=7)
-    ) == "it1:rollout:rollout:2000:7"
-    assert dist.task_key(
-        dist.TaskKeySpec(
-            iter_id="it1",
-            mode="rollout",
-            kind="rollout",
-            stage=2000,
-            seed=7,
-            stage_json_hash="abcdef1234567890",
+    assert (
+        dist.task_key(
+            dist.TaskKeySpec(iter_id="it1", mode="rollout", kind="rollout", stage=2000, seed=7)
         )
-    ) == "it1:rollout:rollout:2000:7:abcdef1234567890"
-    assert dist.task_key(
-        dist.TaskKeySpec(
-            iter_id="it1",
-            mode="rollout",
-            kind="rollout",
-            stage=2000,
-            seed=7,
-            course_fp="c0ffee1234567890",
+        == "it1:rollout:rollout:2000:7"
+    )
+    assert (
+        dist.task_key(
+            dist.TaskKeySpec(
+                iter_id="it1",
+                mode="rollout",
+                kind="rollout",
+                stage=2000,
+                seed=7,
+                stage_json_hash="abcdef1234567890",
+            )
         )
-    ) == "it1:rollout:rollout:2000:7:cc0ffee1234567890"
-    assert dist.task_key(
-        dist.TaskKeySpec(
-            iter_id="it1",
-            mode="rollout",
-            kind="rollout",
-            stage=2000,
-            seed=7,
-            stage_json_hash="abcdef1234567890",
-            course_fp="c0ffee1234567890",
+        == "it1:rollout:rollout:2000:7:abcdef1234567890"
+    )
+    assert (
+        dist.task_key(
+            dist.TaskKeySpec(
+                iter_id="it1",
+                mode="rollout",
+                kind="rollout",
+                stage=2000,
+                seed=7,
+                course_fp="c0ffee1234567890",
+            )
         )
-    ) == "it1:rollout:rollout:2000:7:abcdef1234567890:c0ffee1234567890"
-    assert dist.task_key(
-        dist.TaskKeySpec(
-            iter_id="it1",
-            mode="bc-v6",
-            kind="rollout",
-            stage=2000,
-            seed=7,
-            decision_events="de1",
-            decision_k="5",
-            label_mode="argmax",
+        == "it1:rollout:rollout:2000:7:cc0ffee1234567890"
+    )
+    assert (
+        dist.task_key(
+            dist.TaskKeySpec(
+                iter_id="it1",
+                mode="rollout",
+                kind="rollout",
+                stage=2000,
+                seed=7,
+                stage_json_hash="abcdef1234567890",
+                course_fp="c0ffee1234567890",
+            )
         )
-    ) == "it1:bc-v6:rollout:2000:7:de1:k5:lmargmax"
+        == "it1:rollout:rollout:2000:7:abcdef1234567890:c0ffee1234567890"
+    )
+    assert (
+        dist.task_key(
+            dist.TaskKeySpec(
+                iter_id="it1",
+                mode="bc-v6",
+                kind="rollout",
+                stage=2000,
+                seed=7,
+                decision_events="de1",
+                decision_k="5",
+                label_mode="argmax",
+            )
+        )
+        == "it1:bc-v6:rollout:2000:7:de1:k5:lmargmax"
+    )
     # course_fp 只取前 16 位，且 course-only 形状多一个 `c` 前缀。
-    assert dist.task_key(
-        dist.TaskKeySpec(
-            iter_id="it1",
-            mode="rollout",
-            kind="rollout",
-            stage=2000,
-            seed=7,
-            course_fp="0123456789abcdefXYZ",
+    assert (
+        dist.task_key(
+            dist.TaskKeySpec(
+                iter_id="it1",
+                mode="rollout",
+                kind="rollout",
+                stage=2000,
+                seed=7,
+                course_fp="0123456789abcdefXYZ",
+            )
         )
-    ) == "it1:rollout:rollout:2000:7:c0123456789abcdef"
+        == "it1:rollout:rollout:2000:7:c0123456789abcdef"
+    )
+
     # 9 个推理/语料开关：逐个**单独**激活都要出现在键尾（同型位置位的失误面）。
     def bare(**over: str) -> str:
         return dist.task_key(
@@ -118,6 +137,8 @@ def test_option_layer_reaches_url_and_task_key() -> None:
     params = task._task_params(spec)
     assert params["optionWver"] == "0123456789abcdefXYZ"
     assert params["optionKind"] == "option"
+    # α 缺省（None）⇒ 不下发 `optionAlpha`：旧 URL 逐字节不变。
+    assert "optionAlpha" not in params
     # 键尾顺序：targetMode → option 第二层；只取 sha 前 16 位。
     assert keys == ["it1:rollout:option-low:2000:7:tmdefense:ow0123456789abcdef"]
     single = task._task_params(
@@ -222,3 +243,43 @@ def test_cancel_task_is_quiet_on_error(monkeypatch) -> None:
 
     monkeypatch.setattr(dist, "node_request", lambda *_a, **_kw: (404, b""))
     assert task.cancel_task("http://node:1", "secret", "key") is False
+
+
+def test_option_alpha_only_sent_when_explicit() -> None:
+    """α 扫描（2026-12-02）：None = 不下发（旧 URL 不变）；显式值才拼，且进键尾。
+
+    这条钉两件事：① 缺省不下发 ⇒ 历史 URL/键逐字节不变；② 显式下发时
+    `_poll_result` 的 qparams 也得带上（漏传 = 提交键 ≠ 轮询键，async 必 404）。
+    """
+    keys: list[str] = []
+
+    def _spec(alpha: float | None) -> task.FetchTaskSpec:
+        return task.FetchTaskSpec(
+            url="http://node:1",
+            auth_key="k",
+            iter_id="it1",
+            wver="w",
+            stage=2000,
+            seed=7,
+            max_ticks=100,
+            difficulty="hard",
+            timeout=1.0,
+            mode="eval-gate",
+            kind="eval",
+            option_wver="0123456789abcdefXYZ",
+            option_kind="option",
+            option_alpha=alpha,
+            on_key=keys.append,
+        )
+
+    plain = task._task_params(_spec(None))
+    assert "optionAlpha" not in plain
+    assert task._task_params(_spec(0.25))["optionAlpha"] == "0.25"
+    # 1.0 走 `:g` 格式 ⇒ "1"，与 TS 侧 String(1) 同形（键要逐字节一致）。
+    assert task._task_params(_spec(1.0))["optionAlpha"] == "1"
+    # 键尾：α 段排在 ow 之后；缺省那次不带 `:oa`（旧键逐字节不变）。
+    assert keys == [
+        "it1:eval-gate:eval:2000:7:ow0123456789abcdef",
+        "it1:eval-gate:eval:2000:7:ow0123456789abcdef:oa0.25",
+        "it1:eval-gate:eval:2000:7:ow0123456789abcdef:oa1",
+    ]

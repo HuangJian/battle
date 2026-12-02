@@ -34,6 +34,45 @@ describe('optionLowGateArgs', () => {
     expect(args).not.toContain('--pack-memory')
   })
 
+  it('α 扫描：显式 alpha 进 argv（缺省仍是 0.5，旧命令逐字节不变）', () => {
+    const at = (args: string[]): string => args[args.indexOf('--alpha') + 1]
+    expect(
+      at(
+        optionLowGateArgs({
+          stage: 2000,
+          seed: 1,
+          lowWeights: 'low',
+          optionWeights: 'opt',
+          optionWver: 'ow',
+          alpha: 0.25,
+        }),
+      ),
+    ).toBe('0.25')
+    expect(
+      at(
+        optionLowGateArgs({
+          stage: 2000,
+          seed: 1,
+          lowWeights: 'low',
+          optionWeights: 'opt',
+          optionWver: 'ow',
+          alpha: 1,
+        }),
+      ),
+    ).toBe('1')
+    expect(
+      at(
+        optionLowGateArgs({
+          stage: 2000,
+          seed: 1,
+          lowWeights: 'low',
+          optionWeights: 'opt',
+          optionWver: 'ow',
+        }),
+      ),
+    ).toBe('0.5')
+  })
+
   it('课程自定义关：stageJson + 命数/星级覆盖只在实际有值时拼', () => {
     const args = optionLowGateArgs({
       stage: 2000,

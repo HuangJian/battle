@@ -231,3 +231,28 @@ describe('taskKey intent target 后缀（2026-11-29）', () => {
     ).toBe(`${base}:tmdefense`)
   })
 })
+
+/**
+ * α 扫描键后缀（2026-12-02）：同一 (stage, seed) 在不同 α 下 μ 不同 ⇒ 不同的局。
+ * 不加这段的后果是节点 resultCache 把 α=0.25 的行当成 α=1.0 的行返回。
+ */
+describe('taskKey α 扫描后缀（仅非默认时进键）', () => {
+  const pad = (n: number): string[] => Array(n).fill('')
+  it('缺席 = 老键逐字节不变；非空 = 尾缀 :oa<α>（排在 ow 之后）', () => {
+    const base = taskKey('it1', 'eval-gate', 'eval', 2000, 7)
+    expect(taskKey('it1', 'eval-gate', 'eval', 2000, 7, ...pad(13))).toBe(base)
+    expect(
+      taskKey(
+        'it1',
+        'eval-gate',
+        'eval',
+        2000,
+        7,
+        ...pad(11),
+        'defense',
+        'abcdef0123456789',
+        '0.25',
+      ),
+    ).toBe('it1:eval-gate:eval:2000:7:tmdefense:owabcdef0123456789:oa0.25')
+  })
+})
