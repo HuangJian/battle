@@ -42,12 +42,13 @@ import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
+from typing import Any, cast
 
 #: `CREATE_NO_WINDOW`（与 `common.platform_utils.POPEN_NO_WINDOW` 同值）。
 CREATE_NO_WINDOW = 0x08000000
 
-_user32 = ctypes.windll.user32  # type: ignore[attr-defined]
-_kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+_user32 = cast(Any, ctypes).windll.user32
+_kernel32 = cast(Any, ctypes).windll.kernel32
 
 #: `EnumWindows` 回调的工厂函数。Windows 上必须是 **WINFUNCTYPE**（stdcall；x86 上与
 #: `CFUNCTYPE` 不通用，而 `EnumWindows` 按 stdcall 回调），但 typeshed 的 `ctypes` 只在

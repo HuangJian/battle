@@ -293,7 +293,7 @@ def test_assembly_is_a_single_line_and_not_on_the_mro() -> None:
 def test_composition_is_exact() -> None:
     """组装逐字：基类两件套 + `__mro__[1]` + 本簇**不在**组合类直接基类里。"""
     from trainer.loop_core import TrainingLoop
-    from trainer.loop_export import BundleExporter
+    from trainer.loop_export import BundleExporter, BundleHost
     from trainer.loop_steps import TrainingSteps
 
     assert tuple(c.__name__ for c in TrainingSteps.__bases__) == STEPS_BASES
@@ -457,7 +457,7 @@ def _stub(**kw: Any) -> Any:
     """最小宿主 + 协作对象（P0-1 第三刀）：`BundleExporter` 只读 `BundleHost` 那几个面。"""
     import types
 
-    from trainer.loop_export import BundleExporter
+    from trainer.loop_export import BundleExporter, BundleHost
 
     base: dict[str, Any] = dict(
         mode="per-tick",
@@ -476,7 +476,7 @@ def _stub(**kw: Any) -> Any:
         jsonl_path=None,
         remote_ppo=lambda *a, **k: {},
     )
-    return BundleExporter(host)
+    return BundleExporter(cast(BundleHost, host))
 
 
 def test_volume_plan_block_gates_run_from_the_new_home() -> None:

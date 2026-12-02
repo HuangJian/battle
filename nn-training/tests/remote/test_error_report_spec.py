@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -25,7 +25,7 @@ from remote import error_report as er
 MISSING = dataclasses.MISSING
 
 
-def _table(cls: type) -> list[tuple[str, object]]:
+def _table(cls: Any) -> list[tuple[str, object]]:
     out: list[tuple[str, object]] = []
     for f in dataclasses.fields(cls):
         if f.default is not MISSING:

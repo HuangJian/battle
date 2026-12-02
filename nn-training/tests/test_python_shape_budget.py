@@ -342,7 +342,7 @@ def test_shape_metric_semantics() -> None:
         "        return 1\n"
         "    return 2\n"
     )
-    fn: ast.FunctionDef = ast.parse(src).body[0]  # type: ignore[assignment]
+    fn: ast.FunctionDef = ast.parse(src).body[0]  # ty: ignore[invalid-assignment]
     assert len(fn.args.posonlyargs) + len(fn.args.args) + len(fn.args.kwonlyargs) == 10
     assert (fn.end_lineno or fn.lineno) - fn.lineno + 1 == 4
 

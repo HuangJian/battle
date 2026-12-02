@@ -427,7 +427,7 @@ def _drip_http_server(count: int, gap: float):
                 # sleep-ok: 夹具模拟的「慢链路」本身：滴流的间隔就是被测语义
                 time.sleep(gap)
 
-        def log_message(self, *_a) -> None:
+        def log_message(self, *args: object, **kwargs: object) -> None:
             pass
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Drip)

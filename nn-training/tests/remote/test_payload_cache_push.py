@@ -57,6 +57,7 @@ def payload_probe(monkeypatch: pytest.MonkeyPatch):
             return 200, json.dumps({"cached": hits["payload"]}).encode()
         if path.startswith("/code-sha"):
             return 200, json.dumps({"cached": hits["code"]}).encode()
+        assert data is not None
         bodies.append(unpack_job_v2(data))
         posts["n"] += 1
         return 202, b'{"status":"accepted"}'
@@ -93,6 +94,7 @@ def test_payload_missing_428_retries_with_payload(payload_probe, monkeypatch) ->
         if path == "/job":
             attempts["n"] += 1
             if attempts["n"] == 1:
+                assert data is not None
                 first.append(unpack_job_v2(data))
                 return 428, b'{"error":"payload-missing"}'
         return real_request(

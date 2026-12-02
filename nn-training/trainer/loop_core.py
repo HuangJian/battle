@@ -444,7 +444,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def record_trip(self, reason: str) -> None:
         self._tripped = reason
 
-    def record_stop(self, cause: str, detail: str) -> None:
+    def record_stop(self, cause: str, detail: str) -> None:  # ty: ignore[incompatible-mutable-override]
         self._stop_cause = cause
         self._stop_detail = detail
 
@@ -847,7 +847,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         self._node_rollout_sec = node_rollout_sec
         self.land_iter_ledger({"_rollout_sec": node_rollout_sec})
 
-    def _remote_ppo_step(self, ctx: RoundContext) -> StepResult | None:
+    def _remote_ppo_step(self, ctx: RoundContext) -> StepResult | None:  # ty: ignore[incompatible-mutable-override]
         return self.remote_drive.remote_ppo_step(ctx)
 
     def _remote_iter(self, it: int, pairs: list[tuple[int, int]]) -> str | None:
@@ -868,13 +868,13 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _record_iteration(self, it: int) -> None:
         self.ledger.record_iteration(it)
 
-    def _prepare_iter_dir(self, it: int) -> None:
+    def _prepare_iter_dir(self, it: int) -> None:  # ty: ignore[incompatible-mutable-override]
         self.iter_ws.prepare(it)
 
-    def _check_quota_incident(self, it: int) -> None:
+    def _check_quota_incident(self, it: int) -> None:  # ty: ignore[incompatible-mutable-override]
         self.iter_ws.check_quota(it)
 
-    def _maybe_dispatch_baseline_eval(self, dist_cfg: dict | None) -> None:
+    def _maybe_dispatch_baseline_eval(self, dist_cfg: dict | None) -> None:  # ty: ignore[incompatible-mutable-override]
         self.baseline.maybe_dispatch(dist_cfg)
 
     def baseline_eval_state(self) -> BaselineEvalView:
@@ -915,7 +915,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         self._collect_child = outcome.collect_child
         self._spawned_early = outcome.spawned_early
 
-    def _eval_on_round(self, it: int) -> bool:
+    def _eval_on_round(self, it: int) -> bool:  # ty: ignore[incompatible-mutable-override]
         return self.dispatch.eval_on_round(it)
 
     def _eval_policy_cfg(self) -> dict:

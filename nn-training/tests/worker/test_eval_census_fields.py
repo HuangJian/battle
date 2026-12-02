@@ -61,4 +61,4 @@ def test_no_telemetry_fallback() -> None:
 
 def test_none_and_non_dict_manifest_are_safe() -> None:
     assert all(v is None for v in eval_census_fields(None).values())
-    assert all(v is None for v in eval_census_fields("not-a-dict").values())  # type: ignore[arg-type]
+    assert all(v is None for v in eval_census_fields("not-a-dict").values())  # ty: ignore[invalid-argument-type]

@@ -29,7 +29,7 @@ class _H(http.server.BaseHTTPRequestHandler):
         type(self).conns += 1
         super().setup()
 
-    def log_message(self, *_a) -> None:  # 测试静音
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 测试静音
         return
 
     def do_GET(self) -> None:

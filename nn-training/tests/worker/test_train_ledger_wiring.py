@@ -16,6 +16,7 @@ import json
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -30,7 +31,7 @@ from worker.gate_check import sum_train_samples, sum_train_sec
 TS = "2026-09-18 12:00:00"
 
 
-def _args(traj: Path, **kw: object) -> types.SimpleNamespace:
+def _args(traj: Path, **kw: Any) -> types.SimpleNamespace:
     base: dict[str, object] = {
         "mode": "per-tick",
         "traj": str(traj),

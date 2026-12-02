@@ -45,7 +45,7 @@ TEACHER = {
 }
 
 
-def _gates(**kw: object) -> GatesSpec:
+def _gates(**kw: Any) -> GatesSpec:
     d: dict = {
         "teacher": dict(TEACHER),
         "rules": [{"id": "G1", "kind": "wins_mastery", "rel_teacher": 0.6, "verdict": "ADVANCE"}],

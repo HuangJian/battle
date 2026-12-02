@@ -35,7 +35,7 @@ def _make_shards(root: Path, n: int = 4) -> list[Path]:
 
 def _members(p: Path) -> dict[str, bytes]:
     with tarfile.open(p, "r:xz") as tf:
-        return {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # type: ignore[union-attr]
+        return {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # ty: ignore[missing-union-attribute]
 
 
 def test_chunks_path_equals_legacy(tmp_path: Path) -> None:

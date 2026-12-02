@@ -42,7 +42,7 @@ import os
 import random
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -199,7 +199,7 @@ class BatchStore:
     # ───────────────────────────── 事务与锁 ─────────────────────────────
 
     @contextmanager
-    def _tx(self, op: str) -> Iterator[bool]:
+    def _tx(self, op: str) -> Generator[bool]:
         """一次事务的锁域：yield True = 已持锁；False = 2s 内未取得（调用方本轮跳过）。
 
         跨进程 `claim.lock` + 进程内 `RLock`；**同线程同 root 可重入**（`_claim_held`）——

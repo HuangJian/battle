@@ -38,7 +38,7 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -378,7 +378,7 @@ def set_proxy_env(cfg: dict | None = None) -> None:
 
 
 @contextlib.contextmanager
-def platform_net_env() -> Iterator[None]:
+def platform_net_env() -> Generator[None]:
     """临时还原「引导前」的代理环境——只给仍要访问**公网**的进程内调用用。
 
     为什么：userspace 引导后 HTTP_PROXY/ALL_PROXY 指向的本地代理只转发 Tailscale

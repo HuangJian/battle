@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 
@@ -334,7 +336,7 @@ def load_lazy_corpus(spec: LazyCorpusSpec) -> LazyCorpus:
         for kk in keys:
             if kk == "obs":
                 continue
-            parts.setdefault(kk, []).append(d[kk])
+            parts.setdefault(kk, []).append(cast(np.ndarray, cast(Mapping[str, object], d)[kk]))
         advs.append(adv.astype(np.float32))
         rets.append(ret.astype(np.float32))
 

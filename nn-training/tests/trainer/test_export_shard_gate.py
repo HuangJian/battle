@@ -12,13 +12,14 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
 from trainer.loop_steps import _gate_round_shards
 
 
-def _gate(**kw: object) -> list:
+def _gate(**kw: Any) -> list:
     base: dict = {
         "local_shards": [],
         "rollout_spec": False,

@@ -27,6 +27,7 @@ import ast
 from email.message import Message
 from io import BytesIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -151,7 +152,7 @@ class _Recorder(HubHandler):
     def __init__(self, path: str) -> None:
         """空实现：一切已在 `__new__` 里装好；父类那份会**开始处理请求**，必须绕开。"""
 
-    def _note(self, name: str, *args: object, **kwargs: object) -> None:
+    def _note(self, name: str, *args: object, **kwargs: Any) -> None:
         self.calls.append((name, args, kwargs))
 
     def _json(self, obj: object, status: int = 200) -> None:

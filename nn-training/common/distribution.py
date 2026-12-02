@@ -52,7 +52,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Any, Protocol, cast
 
 from common import http_pool, net_http, runtime
 from common.distribution_limits import STATUS_TIMEOUT_SEC as STATUS_TIMEOUT_SEC
@@ -130,6 +130,10 @@ from common.weights_ledger import (
 #: 机器本地启动配置的环境变量名（`rl-config.json` **永不入库**：`nn-training/.gitignore`
 #: 里 ignore 了它——它承载机器侧事实，控制台会直接改写它）。
 RL_CONFIG_ENV = "BCITY_RL_CONFIG"
+
+
+class _Closable(Protocol):
+    def close(self) -> None: ...
 
 
 def rl_config_path() -> str:
@@ -439,7 +443,7 @@ def abort_active_requests(tag: str = "") -> int:
         def _closer() -> None:
             for r in targets:
                 try:
-                    r.close()  # type: ignore[attr-defined]
+                    cast(_Closable, r).close()
                 except Exception:
                     # 契约静默（G9 冻结，非旧债）：守护线程里尽力关响应对象，没人在等它关完；
                     # 目标类型不保证有 close（上面已显式 isinstance 筛过）。

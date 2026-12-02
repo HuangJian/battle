@@ -77,7 +77,7 @@ def test_run_push_without_cloudflared_returns_minus2(
         cfg={"work_dir": str(tmp_path), "push_port": 0, "push_token": "t"},
         log=lambda _m: None,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=lambda _m: None),
-        registry=_FakeReg(),  # type: ignore[arg-type]
+        registry=_FakeReg(),  # ty: ignore[invalid-argument-type]
     ))
     assert rc == -2
 
@@ -107,7 +107,7 @@ def test_run_push_registers_the_tunnel_then_unregisters_on_shutdown(
         log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
-        registry=reg,  # type: ignore[arg-type]
+        registry=reg,  # ty: ignore[invalid-argument-type]
         tick_sec=0,
     ))
     assert rc == 0
@@ -153,7 +153,7 @@ def test_status_line_only_speaks_when_the_state_changes(
         log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
-        registry=_FakeReg(),  # type: ignore[arg-type]
+        registry=_FakeReg(),  # ty: ignore[invalid-argument-type]
         tick_sec=0,
         sleep=_fast_sleep,
     ))
@@ -186,7 +186,7 @@ def test_run_push_says_so_when_the_hub_has_no_dispatcher(
         log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
-        registry=_FakeReg(),  # type: ignore[arg-type]
+        registry=_FakeReg(),  # ty: ignore[invalid-argument-type]
         tick_sec=0,
     ))
     assert rc == 0
@@ -211,7 +211,7 @@ def test_run_push_stays_quiet_when_the_dispatcher_is_mounted(
         log=logs.append,
         keepalive_stop=stop,
         face_state=PushFaceState(work_dir=tmp_path / "face", log=logs.append),
-        registry=_FakeReg(),  # type: ignore[arg-type]
+        registry=_FakeReg(),  # ty: ignore[invalid-argument-type]
         tick_sec=0,
     ))
     assert NO_DISPATCH_NOTE not in logs

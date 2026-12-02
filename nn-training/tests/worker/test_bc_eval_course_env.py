@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -40,7 +41,7 @@ def _course(tmp_path: Path, **over: object) -> Path:
 def _mock_engine(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     calls: list[dict] = []
 
-    def fake_fetch(spec, *args, **kw: object):
+    def fake_fetch(spec, *args, **kw: Any):
         calls.append(dict(spec.__dict__))
         return (
             {
@@ -190,7 +191,7 @@ def test_dispatch_records_failed_games_in_agent_meta(
 
     c = load_bc_course("g0-4s2e")
 
-    def fail_fetch(spec, *args, **kw: object):
+    def fail_fetch(spec, *args, **kw: Any):
         raise DistError(0, "boom")
 
     monkeypatch.setattr(be, "fetch_task", fail_fetch)

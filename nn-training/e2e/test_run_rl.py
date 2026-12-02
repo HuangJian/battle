@@ -34,6 +34,7 @@ import time
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import cast
 from urllib.parse import parse_qs, urlparse
 
 import numpy as np
@@ -68,6 +69,8 @@ from trainer.eval_dispatch import EvalDispatchSpec
 # B7：run_rl 模块级不再 re-export `run_rollout_stream`
 from trainer.stream import StreamRunSpec
 from trainer.stream import run_rollout_stream as _run_rollout_stream
+from worker.backend import RolloutBackend
+from worker.eval_local import EvalGameSpec
 from worker.resume import (
     ResumedSpec,
     completed_pairs,
@@ -328,9 +331,9 @@ class FakeAgent(BaseHTTPRequestHandler):
     @property
     def _srv(self) -> FakeServer:
         """类型收窄：self.server 是 BaseServer，但运行时必为 FakeServer（mypy 收窄）。"""
-        return self.server  # type: ignore[return-value]  # FakeServer 在 FakeAgent 之前定义
+        return self.server  # ty: ignore[invalid-explicit-return]  # FakeServer 在 FakeAgent 之前定义
 
-    def log_message(self, *_a) -> None:
+    def log_message(self, *args: object, **kwargs: object) -> None:
         return
 
     def _json(self, obj: dict) -> None:
@@ -700,7 +703,7 @@ def test_it_stream_local_loser_retire(tmp_path: Path, monkeypatch: pytest.Monkey
                     opt=None,
                     device="cpu",
                     on_collect_done=_on_collect_done,
-                    backend=stub3b,
+                    backend=cast(RolloutBackend, stub3b),
                 )
             )
         except BaseException as e:  # 回归证据：任何异常（含 BaseException）都要留成断言失败
@@ -755,7 +758,7 @@ def test_it_stream_smoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
                 opt=None,
                 device="cpu",
                 on_collect_done=on_collect_done,
-                backend=stub3,
+                backend=cast(RolloutBackend, stub3),
             )
         )
         sm = rep3.pop("_stream")
@@ -804,7 +807,7 @@ def test_it_stream_halt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
                 opt=None,
                 device="cpu",
                 on_collect_done=None,
-                backend=stub4,
+                backend=cast(RolloutBackend, stub4),
             )
         )
         sm4 = rep4.pop("_stream")
@@ -975,7 +978,7 @@ def test_it_eval_post_ppo_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     派发，读不可变归档。本用例把活指针与归档写成不同字节：若实现回退到读活
     指针，行 wver 即与归档指纹分叉，测试变红。
     """
-    from trainer.loop_eval import EvalSupport
+    from trainer.loop_eval import EvalSupport, EvalSupportHost
 
     srv, WEIGHTS, cfg, args, bun = _itest_env(monkeypatch, tmp_path)
     try:
@@ -1019,7 +1022,7 @@ def test_it_eval_post_ppo_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             host.eval_gate = gate
 
         host.land_eval_handles = land_handles
-        ts = EvalSupport(host)
+        ts = EvalSupport(cast(EvalSupportHost, host))
         ts.dispatch_delayed_eval(6, cfg)
         eval_thread = host.eval_thread
         assert eval_thread is not None, "I10 delayed eval dispatched for round 6"
@@ -1340,7 +1343,7 @@ def test_it_precollect_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
                 model=None,
                 opt=None,
                 device="cpu",
-                backend=stub8,
+                backend=cast(RolloutBackend, stub8),
                 extra_wver="e" * 64,
             )
         )
@@ -1584,7 +1587,7 @@ def test_eval_local_gate(tmp: Path) -> None:
     cfg = {"nodes": [], "policy": {"evalLocalSlots": 2}}
     calls: list[tuple[int, int]] = []
 
-    def fake_runner(spec, *_a: object, **_kw: object):
+    def fake_runner(spec: EvalGameSpec) -> dict:
         # 生产签名是「一个 `EvalGameSpec`」⇒ 替身只认那一个对象；新增字段不会炸替身。
         calls.append((spec.stage, spec.seed))
         assert Path(spec.weights_snapshot).read_text(encoding="utf-8") == '{"arch":{}}'
@@ -1604,7 +1607,7 @@ def test_eval_local_gate(tmp: Path) -> None:
 
     orig = ed.run_local_eval_game
     # 测试替身：只认生产那一个 `EvalGameSpec` 对象。
-    ed.run_local_eval_game = fake_runner
+    vars(ed)["run_local_eval_game"] = fake_runner
     try:
         # 预留判定纯函数（判据住 worker/eval_yield；线程级消费在 eval_arbiter）：
         # gate/宽限期放行、余量边界、零预留回退旧路径
@@ -1688,7 +1691,7 @@ def test_eval_local_gate(tmp: Path) -> None:
         # 每局都失败），故不可能有局落账。
         assert bool(summ_b) and summ_b[-1]["games"] == 0 and summ_b[-1]["dropped"] == 6, "closed-gate round settles nothing, all dropped"
     finally:
-        ed.run_local_eval_game = orig
+        vars(ed)["run_local_eval_game"] = orig
 
 
 def test_eval_fallback_only_healthy_remote(

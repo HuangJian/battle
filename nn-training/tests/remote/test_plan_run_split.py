@@ -280,7 +280,7 @@ def test_entry_injects_the_real_worker_and_keeps_it_deferred() -> None:
         return {"ok": 1}
 
     orig = worker_mod.run_job
-    worker_mod.run_job = fake  # _real_run_job 每次现取 worker 的模块全局
+    vars(worker_mod)["run_job"] = fake  # _real_run_job 每次现取 worker 的模块全局
     try:
         out = run_loop_mod._real_run_job(
             RunJobSpec(base_url="u", token="t", job={"job_id": "j"}, work_dir=Path("tmp"))

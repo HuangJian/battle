@@ -53,7 +53,7 @@ def _manifest(tag: int) -> dict:
 
 def _members(payload: Path) -> dict[str, bytes]:
     with tarfile.open(payload, "r:xz") as tf:
-        return {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # type: ignore[union-attr]
+        return {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # ty: ignore[missing-union-attribute]
 
 
 def _expect(name: str, files: dict[str, bytes], manifest: dict) -> dict[str, bytes]:
@@ -85,7 +85,7 @@ def test_memory_segment_equals_disk_segment(tmp_path: Path) -> None:
 
 def _members_of_segment(seg_compressed: bytes) -> dict[str, bytes]:
     with tarfile.open(fileobj=io.BytesIO(lzma.decompress(seg_compressed)), mode="r:") as tf:
-        return {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # type: ignore[union-attr]
+        return {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # ty: ignore[missing-union-attribute]
 
 
 def test_presegmented_wins_over_disk(tmp_path: Path) -> None:

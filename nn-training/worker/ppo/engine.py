@@ -43,6 +43,7 @@ if _ilu.find_spec("common") is None:
 
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -630,8 +631,16 @@ def _prepare(ctx: PPOContext) -> tuple[Backend, StepConfig, StepState]:
     ctx.n_chunks = chunk_count(ctx.chunks)
     ctx.total_steps = ctx.n_chunks * ctx.epochs
     # 动作空间只在数据边界嗅一次；下面的 ref 与每个 minibatch 都读这份契约。
-    _first = ctx.tensored.get(0) if ctx.lazy else (ctx.tensored[0] if ctx.tensored else None)
-    ctx.space = ActionSpace.from_batch(_first) if _first is not None else ActionSpace.LEGACY
+    _first = (
+        cast(Mapping[int, object], ctx.tensored).get(0)
+        if ctx.lazy
+        else (ctx.tensored[0] if ctx.tensored else None)
+    )
+    ctx.space = (
+        ActionSpace.from_batch(cast(Mapping[str, object], _first))
+        if _first is not None
+        else ActionSpace.LEGACY
+    )
     ctx.layout = head_layout(ctx.space)
     ctx.diag = _setup_diag(device)
     ctx.demo = _setup_demo(ctx)

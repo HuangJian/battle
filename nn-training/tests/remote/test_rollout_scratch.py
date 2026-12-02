@@ -470,7 +470,7 @@ def test_drain_fatal_errno_becomes_protocol_error(
     dst = tmp_path / "job" / "w0"
     _game_tree(src)
 
-    def boom(*a: object, **kw: object) -> None:
+    def boom(*a: object, **kw: Any) -> None:
         raise OSError(code, os.strerror(code))
 
     monkeypatch.setattr(scratch.shutil, "copytree", boom)
@@ -486,7 +486,7 @@ def test_drain_transient_errno_propagates_as_oserror(
     dst = tmp_path / "job" / "w0"
     _game_tree(src)
 
-    def boom(*a: object, **kw: object) -> None:
+    def boom(*a: object, **kw: Any) -> None:
         raise OSError(errno.EIO, os.strerror(errno.EIO))
 
     monkeypatch.setattr(scratch.shutil, "copytree", boom)

@@ -73,7 +73,7 @@ class PayloadLanding(Protocol):
 
 @dataclass(frozen=True)
 class MaterialPorts:
-    ensure_payload: PayloadLanding
+    ensure_payload: Callable[[PayloadAsk], PayloadLanded]
     ensure_code: Callable[[CodeAsk], CodeLanded]
     resolve_init_weights: Callable[[WeightsAsk], tuple[Path | None, str, int]]
     persist_result: Callable[[Path, str, dict], None]

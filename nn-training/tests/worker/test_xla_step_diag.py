@@ -94,7 +94,7 @@ class TestSnapshot:
         import types
 
         fake = types.ModuleType("torch_xla.debug.metrics")
-        fake.metrics_report = lambda: REPORT  # type: ignore[attr-defined]
+        fake.metrics_report = lambda: REPORT  # ty: ignore[missing-attribute]
         pkg = types.ModuleType("torch_xla")
         dbg = types.ModuleType("torch_xla.debug")
         saved = {
@@ -186,7 +186,7 @@ class TestPersistentCompileCache:
         calls: list[str] = []
         state = compile_cache_state()
         fake_rt = types.ModuleType("torch_xla.runtime")
-        fake_rt.initialize_cache = lambda p: calls.append(str(p))  # type: ignore[attr-defined]
+        fake_rt.initialize_cache = lambda p: calls.append(str(p))  # ty: ignore[missing-attribute]
         saved = {k: sys.modules.get(k) for k in ("torch_xla", "torch_xla.runtime")}
         sys.modules["torch_xla"] = types.ModuleType("torch_xla")
         sys.modules["torch_xla.runtime"] = fake_rt

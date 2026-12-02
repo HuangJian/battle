@@ -41,7 +41,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *args: object) -> None:  # 测试里不刷日志
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 测试里不刷日志
         return None
 
 

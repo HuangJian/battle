@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -293,7 +294,7 @@ def test_republish_same_job_clears_failure_marker(tmp_path: Path) -> None:
     jroot = tmp_path / "jobs"
     shard = tmp_path / "shard"
     write_shard(shard, 0, 1)
-    kwargs = dict(
+    kwargs: dict[str, Any] = dict(
         job_root=jroot,
         jsonl_path=tmp_path / "log.jsonl",
         run_id="r",

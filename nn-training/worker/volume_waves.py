@@ -224,7 +224,7 @@ class TopUpPlan(GamesByStageMixin):
     #: 本次要跑的波序号（0-based；初波 = 0，由调用方在首派后传 1 进来补波）。
     wave_idx: int
     #: stage → 本次要派的局数（只含仍需补波的关）。
-    games_by_stage: dict[int, int] = field(default_factory=dict)
+    games_by_stage: dict[int, int] = field(default_factory=dict)  # ty: ignore[incompatible-attribute-override]
     #: stage → 停因（quota_met / game_cap / wave_cap）。
     stopped: dict[int, str] = field(default_factory=dict)
     #: stage → 未达标的 transitions 缺口（0 = 已达标）。

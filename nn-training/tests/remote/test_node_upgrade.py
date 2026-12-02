@@ -45,7 +45,7 @@ class MockAgent:
         mock = self
 
         class H(BaseHTTPRequestHandler):
-            def log_message(self, *a):  # 静音
+            def log_message(self, *args: object, **kwargs: object) -> None:  # 静音
                 pass
 
             def do_GET(self):

@@ -20,6 +20,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -70,7 +71,7 @@ class _Recorder:
         return hits[-1]
 
 
-def _outbox(tmp_path: Path, root: Path, **kw: object) -> LocalOutboxDeliverer:
+def _outbox(tmp_path: Path, root: Path, **kw: Any) -> LocalOutboxDeliverer:
     """构造被测对象（缺省：同步模式、固定时钟、日志静音）。"""
     return LocalOutboxDeliverer(
         OutboxSpec(outbox_dir=tmp_path / "outbox",
@@ -83,7 +84,7 @@ def _outbox(tmp_path: Path, root: Path, **kw: object) -> LocalOutboxDeliverer:
     )
 
 
-def _http_leg(root: Path, rec: _Recorder, **kw: object) -> OfflineDeliverer:
+def _http_leg(root: Path, rec: _Recorder, **kw: Any) -> OfflineDeliverer:
     """同一份产物目录的 HTTP 腿（同一个时钟；`opener` 打桩 ⇒ 不碰网络）。"""
     return OfflineDeliverer(
         OfflineDelivererSpec(

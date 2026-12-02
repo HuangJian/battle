@@ -40,6 +40,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -162,11 +163,11 @@ def test_moved_push_path_reads_the_loop_transport_seams(
     """
     submitted: list[str] = []
 
-    def fake_submit(url: str, key: str, upload: object, **kw: object) -> dict:
+    def fake_submit(url: str, key: str, upload: object, **kw: Any) -> dict:
         submitted.append(url)
         return {"ok": True}
 
-    def fake_wait(url: str, key: str, jid: str, **kw: object) -> dict:
+    def fake_wait(url: str, key: str, jid: str, **kw: Any) -> dict:
         return {"job_id": jid, "from": url}
 
     def boom(*_a: object, **_k: object) -> None:
@@ -299,7 +300,7 @@ def test_remote_leg_methods_read_their_own_module_seams() -> None:
 # 已经支持。将来把 volume 接进 live spec，本函数返回 "" 即自动解除。
 
 
-def _args(**kw: object) -> SimpleNamespace:
+def _args(**kw: Any) -> SimpleNamespace:
     base: dict[str, object] = {
         "rollout_src": "auto",
         "course_path": "curricula/c5-gae.jsonc",

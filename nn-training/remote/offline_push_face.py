@@ -621,7 +621,7 @@ class _Handler(BaseHTTPRequestHandler):
     token: str
     log: Callable[[str], None]
 
-    def log_message(self, fmt: str, *args) -> None:  # 静默默认访问日志
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 静默默认访问日志
         pass
 
     _json = respond_json

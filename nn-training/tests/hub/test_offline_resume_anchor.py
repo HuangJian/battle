@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -122,6 +123,13 @@ def _round(dir_: Path, it: int, *, parts: tuple[str, ...] = ("weights.json", "op
 # ─────────────────────────── 选轮（纯逻辑） ───────────────────────────
 
 
+def _resume_anchor(hub: Any, course: str) -> dict:
+    """Narrow the optional anchor for tests that index it."""
+    row = hub.resume_anchor(course)
+    assert row is not None
+    return row
+
+
 def test_resume_anchor_picks_the_newest_fully_complete_round(tmp_path: Path) -> None:
     base, hub, srv = _boot(tmp_path)
     try:
@@ -144,7 +152,7 @@ def test_resume_anchor_sees_manual_imports_and_prefers_the_newest_source(tmp_pat
     base, hub, srv = _boot(tmp_path)
     try:
         _round(tmp_path / COURSE / "remote-jobs" / "offline" / "run-a", 2)
-        assert hub.resume_anchor(COURSE)["it"] == 2  # type: ignore[index]
+        assert _resume_anchor(hub, COURSE)["it"] == 2  # type: ignore[index]
         _round(tmp_path / COURSE / "deliver" / "deliver-c5-gae", 5)
         got = hub.resume_anchor(COURSE)
         assert got is not None and got["it"] == 5 and got["source"] == "import"

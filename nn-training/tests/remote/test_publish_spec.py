@@ -42,13 +42,13 @@ def test_publish_twice_with_same_spec_is_idempotent(tmp_path: Path) -> None:
 def test_spec_is_frozen(tmp_path: Path) -> None:
     spec = make_spec(tmp_path)
     with pytest.raises(FrozenInstanceError):
-        spec.it = 2  # type: ignore[misc]
+        spec.it = 2  # ty: ignore[invalid-assignment]
 
 
 def test_field_kwargs_are_rejected() -> None:
     """唯一入口是对象：旧的 `publish_job(it=1, ...)` 形态必须响亮失败。"""
     with pytest.raises(TypeError):
-        publish_job(it=1)  # type: ignore[call-arg]
+        publish_job(it=1)  # ty: ignore[missing-argument, unknown-argument]
 
 
 def test_publish_leg_has_no_facade_in_hub_client() -> None:

@@ -141,5 +141,5 @@ def test_concatenated_segments_decompress_complete(tmp_path: Path) -> None:
     out.write_bytes(blob)
 
     with tarfile.open(out, "r:xz") as tf:
-        got = {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # type: ignore[union-attr]
+        got = {m.name: tf.extractfile(m).read() for m in tf if m.isfile()}  # ty: ignore[missing-union-attribute]
     assert got == expect

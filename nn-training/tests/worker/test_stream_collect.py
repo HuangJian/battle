@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -51,7 +52,7 @@ _stage_of = stage_of
 _seed_of = seed_of
 
 
-def _collector(spec: dict | None = None, **kw: object) -> StreamCollector:
+def _collector(spec: dict | None = None, **kw: Any) -> StreamCollector:
     col = StreamCollector.from_spec(spec or _spec(), **kw)  # type: ignore[arg-type]
     assert col is not None
     return col

@@ -219,7 +219,7 @@ def test_validate_result_rejections_are_the_contract_branches() -> None:
         "value.npy: empty payload"
     )
     non_dict = ["not-a-manifest"]
-    assert why(non_dict, {}, "w1", {(3, 7)}, set()) == "manifest is not an object"  # type: ignore[arg-type]
+    assert why(non_dict, {}, "w1", {(3, 7)}, set()) == "manifest is not an object"  # ty: ignore[invalid-argument-type]
 
 
 def test_validate_result_bc_loss_skip_needs_an_empty_container() -> None:

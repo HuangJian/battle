@@ -391,7 +391,7 @@ class _Hub(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"{}")
 
-    def log_message(self, *args: object) -> None:  # 静音
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 静音
         return
 
 

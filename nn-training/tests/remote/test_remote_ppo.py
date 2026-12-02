@@ -28,6 +28,7 @@ import tarfile
 import threading
 import time
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -1785,7 +1786,7 @@ def test_remote_ppo_land_reject_cancels_poisoned_job(tmp_path: Path) -> None:
     import types
 
     from remote.hub_client import TripleCheckError
-    from trainer.loop_remote_job import RemoteJob
+    from trainer.loop_remote_job import RemoteJob, RemoteJobHost
     from worker.loop_round import RemotePpoJob
 
     out = tmp_path / "weights.json"
@@ -1796,9 +1797,12 @@ def test_remote_ppo_land_reject_cancels_poisoned_job(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     host = RemoteJob(
-        types.SimpleNamespace(
-            args=types.SimpleNamespace(out=str(out), traj=str(tmp_path)),
-            jsonl_path=jl,
+        cast(
+            RemoteJobHost,
+            types.SimpleNamespace(
+                args=types.SimpleNamespace(out=str(out), traj=str(tmp_path)),
+                jsonl_path=jl,
+            ),
         )
     )
     sess = RemotePpoJob(

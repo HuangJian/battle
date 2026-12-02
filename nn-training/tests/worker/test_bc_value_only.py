@@ -56,7 +56,7 @@ def corpus(tmp_path: Path) -> Path:
 
 
 def _args(corpus: Path, init: Path, out: Path, **over: object) -> SimpleNamespace:
-    base = dict(
+    base: dict[str, object] = dict(
         data_dir=str(corpus),
         arch="student",
         out=str(out),

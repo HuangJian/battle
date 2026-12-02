@@ -27,6 +27,7 @@ import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -76,7 +77,7 @@ class _HubStub:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *a: object) -> None:  # 静音（门禁不稀罕 access log）
+            def log_message(self, *args: object, **kwargs: object) -> None:  # 静音（门禁不稀罕 access log）
                 pass
 
             def _serve(self, body: bytes | None) -> None:
@@ -162,7 +163,7 @@ def _no_real_hub_token(monkeypatch: pytest.MonkeyPatch) -> None:
 class _State:
     """一个段的工作面：产物目录 + work/ + 交付器（进程模式）。"""
 
-    def __init__(self, tmp_path: Path, hub: _HubStub, **kw: object) -> None:
+    def __init__(self, tmp_path: Path, hub: _HubStub, **kw: Any) -> None:
         self.root = make_artifacts(tmp_path / "art", iters=(1, 2, 3))
         self.work = tmp_path / "work"
         self.logs: list[str] = []

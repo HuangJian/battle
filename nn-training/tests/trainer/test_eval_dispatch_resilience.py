@@ -25,8 +25,10 @@ from typing import Any
 
 import pytest
 
+import common.codehash
 import common.distribution
 import common.task_client
+import common.weights_client
 import trainer.eval_dispatch as ed
 import worker.eval_exec as ee
 import worker.eval_yield as eval_yield
@@ -1528,7 +1530,7 @@ def test_local_failure_is_redispatched_to_a_live_node(tmp_path, monkeypatch) -> 
     assert s["games"] == 4
     assert "改派给在线节点" in joined, joined
     rd = [ln for ln in h.logs if "改派给在线节点" in ln]
-    pairs = [re.search(r"s(\d+)/seed(\d+)", ln).groups() for ln in rd]  # type: ignore[union-attr]
+    pairs = [re.search(r"s(\d+)/seed(\d+)", ln).groups() for ln in rd]  # ty: ignore[missing-union-attribute]
     assert len(pairs) == len(set(pairs)), f"同一局不得被改派两次：{rd}"
     meta_path = h.work / "dist-agent-meta.jsonl"
     assert not meta_path.exists() or meta_path.read_text(encoding="utf-8").count('"ok": false') == 0
@@ -1566,7 +1568,7 @@ def test_redispatched_game_is_never_dispatched_twice(tmp_path, monkeypatch) -> N
 
     rows = h.run_local(fake, fetch, gate=gate)
     rd = [ln for ln in h.logs if "改派给在线节点" in ln]
-    pairs = [re.search(r"s(\d+)/seed(\d+)", ln).groups() for ln in rd]  # type: ignore[union-attr]
+    pairs = [re.search(r"s(\d+)/seed(\d+)", ln).groups() for ln in rd]  # ty: ignore[missing-union-attribute]
     # 每局**至多**改派一次（哪几局先被本机撞上取决于调度；没有任何一局能出现两次）
     assert len(pairs) == len(set(pairs)), f"同一局不得被改派两次：{rd}"
     assert 0 < len(pairs) <= 4
@@ -2126,12 +2128,12 @@ def test_unregister_does_not_rewind_round_robin_cursor() -> None:
 
     arb = EvalArbiter()
     a, stale, b = _Rnd("A"), _Rnd("stale"), _Rnd("B")
-    arb.register(a)  # type: ignore[arg-type]
-    arb.register(stale)  # type: ignore[arg-type]
+    arb.register(a)  # ty: ignore[invalid-argument-type]
+    arb.register(stale)  # ty: ignore[invalid-argument-type]
     granted = arb._unique_grant(arb._rounds, "n1", 1.0)
     assert granted is a
-    arb.unregister(stale)  # type: ignore[arg-type]
-    arb.register(b)  # type: ignore[arg-type]
+    arb.unregister(stale)  # ty: ignore[invalid-argument-type]
+    arb.register(b)  # ty: ignore[invalid-argument-type]
     granted = arb._unique_grant(arb._rounds, "n1", 2.0)
     assert granted is b, "游标被 unregister 归一化，A 又拿了一局"
     assert a.claims == 1 and b.claims == 1

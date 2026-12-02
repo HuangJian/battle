@@ -203,7 +203,7 @@ class _FakeEvalNodeHandler(BaseHTTPRequestHandler):
 
     hits = {"weights": 0, "tasks": 0}
 
-    def log_message(self, fmt: str, *args: object) -> None:  # pragma: no cover
+    def log_message(self, *args: object, **kwargs: object) -> None:  # pragma: no cover
         pass
 
     def _send_json(self, obj: dict[str, Any], status: int = 200) -> None:

@@ -163,7 +163,9 @@ def test_scan_sees_the_known_surface() -> None:
         f"type: ignore 计数 {sum(actual[TYPE_IGNORE].values())} 低于基线九成"
         " —— 扫描面可能坏了"
     )
-    assert len(baseline[TYPE_IGNORE]) >= 60
+    # ty 迁移把大部分 `type: ignore` 换成了 `ty: ignore`；文件数地板随之下调，
+    # 只保留「扫描面还能看到几十个文件」的量级自检。
+    assert len(baseline[TYPE_IGNORE]) >= 10
     assert not any(
         part in SKIP_DIRS
         for rel in (*baseline[NOQA_F401], *baseline[TYPE_IGNORE])

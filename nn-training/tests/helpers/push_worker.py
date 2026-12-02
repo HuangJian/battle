@@ -77,7 +77,7 @@ class FakeWorker:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args) -> None:  # 静默
+            def log_message(self, *args: object, **kwargs: object) -> None:  # 静默
                 pass
 
             # 假 worker 必须是真 worker **逐字节**的镜像 ⇒ 用同一个实现

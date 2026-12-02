@@ -21,11 +21,12 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import remote.hub_client as hub_client
 import remote.hub_publish as hub_publish
 from remote import weights_standard
-from trainer.loop_remote_job import PackInputs, RemoteJob
+from trainer.loop_remote_job import PackInputs, RemoteJob, RemoteJobHost
 
 
 class _Course:
@@ -72,7 +73,7 @@ class _Publisher(RemoteJob):
             jsonl_path=tmp / "log.jsonl",
             open_evalboard=lambda it: None,
         )
-        super().__init__(host)
+        super().__init__(cast(RemoteJobHost, host))
         self._code_sha256 = "0" * 64
         host._remote_guard_plan = self._remote_guard_plan
         host.commit_journal = self._commit_journal
@@ -133,7 +134,7 @@ class _PackRig(RemoteJob):
                 ensure_replay_converter=lambda *a, **k: (str(conv), "sha")
             ),
         )
-        super().__init__(host)
+        super().__init__(cast(RemoteJobHost, host))
         self.take_calls = takes
 
 

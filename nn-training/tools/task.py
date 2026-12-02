@@ -94,7 +94,7 @@ def run_parallel(cmds: list[list[str]], *, env: dict[str, str] | None = None) ->
     jobs: list[tuple[list[str], subprocess.Popen[bytes]]] = []
     for c in cmds:
         print(f"[task] (parallel) {' '.join(c)}", flush=True)
-        jobs.append((c, subprocess.Popen(c, env=env, **POPEN_NO_WINDOW)))
+        jobs.append((c, subprocess.Popen[bytes](c, env=env, text=False, **POPEN_NO_WINDOW)))
     done = [False] * len(jobs)
     while not all(done):
         for i, (_, p) in enumerate(jobs):

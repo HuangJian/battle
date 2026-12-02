@@ -125,8 +125,8 @@ class _Child:
         # 句柄由 `_tee` 线程持有，在其 finally 里关闭（跨线程存活）
         log_f = open(log_path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
         try:
-            proc = subprocess.Popen(
-                argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+            proc = subprocess.Popen[bytes](
+                argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=False,
                 cwd=str(log_path.parent), **POPEN_NO_WINDOW,
             )
         except Exception:

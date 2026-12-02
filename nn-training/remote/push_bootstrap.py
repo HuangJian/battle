@@ -96,7 +96,7 @@ class _BootHandler(BaseHTTPRequestHandler):
     code_dir: Path = Path("/tmp/worker-code")
     on_upgrade: Callable[[bytes], None] | None = None
 
-    def log_message(self, *args: object) -> None:
+    def log_message(self, *args: object, **kwargs: object) -> None:
         pass
 
     def _json(self, obj: dict, status: int = 200) -> None:

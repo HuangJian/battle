@@ -50,7 +50,7 @@ import sys
 import traceback
 import warnings
 from collections import deque
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from _pytest._io import TerminalWriter
@@ -557,12 +557,7 @@ def _adopt_worker_identity(config: pytest.Config) -> None:
     的收尾（如写 `lastfailed` 缓存）——12 个进程抢写同一个文件显然不该发生。
     xdist 的 `worker_id` 类夹具也因此拿到 `forkdist-N` 而不是 `master`。
     """
-    config.workerinput = {  # type: ignore[attr-defined]
-        "workerid": f"forkdist-{os.getpid()}",
-        "testrunuid": os.environ.get("PYTEST_XDIST_TESTRUNUID", ""),
-        "workercount": 0,
-        "mainargv": [],
-    }
+    cast(Any, config).workerinput = {"workerid": f"forkdist-{os.getpid()}", "testrunuid": os.environ.get("PYTEST_XDIST_TESTRUNUID", ""), "workercount": 0, "mainargv": []}
 
 
 def _mute_terminal(config: pytest.Config) -> None:

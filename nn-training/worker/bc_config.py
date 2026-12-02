@@ -555,6 +555,12 @@ def bc_corpus_identity_fp(course: BcCourseConfig) -> str:
     from common.schema import OBS_SCHEMA_MAJOR, SCHEMA_FINGERPRINT
 
     stages = list(course.stages) if isinstance(course.stages, list) else course.stages
+    corpus_payload: dict[str, object] = {
+        "games_per_stage": course.corpus.games_per_stage,
+        "wins_only": course.corpus.wins_only,
+        "near_miss_times": course.corpus.near_miss_times,
+        "seed_rotate": course.corpus.seed_rotate,
+    }
     payload: dict[str, Any] = {
         "kind": "bc",
         # 编码布局：schema bump / 指纹变化 ⇒ 「一个样本是什么」已变，身份必须跟着变
@@ -564,21 +570,16 @@ def bc_corpus_identity_fp(course: BcCourseConfig) -> str:
         "difficulty": course.difficulty,
         "max_ticks": course.max_ticks,
         "player": course.player.model_dump(),
-        "corpus": {
-            "games_per_stage": course.corpus.games_per_stage,
-            "wins_only": course.corpus.wins_only,
-            "near_miss_times": course.corpus.near_miss_times,
-            "seed_rotate": course.corpus.seed_rotate,
-        },
+        "corpus": corpus_payload,
     }
     if course.corpus.source != "collect":
-        payload["corpus"]["source"] = course.corpus.source
+        corpus_payload["source"] = course.corpus.source
     if course.corpus.outcome_policy != "all":
-        payload["corpus"]["outcome_policy"] = course.corpus.outcome_policy
+        corpus_payload["outcome_policy"] = course.corpus.outcome_policy
         if course.corpus.target is not None:
-            payload["corpus"]["target"] = course.corpus.target.model_dump()
+            corpus_payload["target"] = course.corpus.target.model_dump()
         if course.corpus.scope != "stage":
-            payload["corpus"]["scope"] = course.corpus.scope
+            corpus_payload["scope"] = course.corpus.scope
     if course.resolved_action_v6:
         # 仅 v6 进身份：legacy 课程 fp 逐字节不变。换动作空间/标签来源 = 新语料；
         # 否则 agent 缓存键（bc-it{it}-{corpus_fp[:12]}）会静默回放旧 shard。

@@ -47,7 +47,7 @@ def test_budget_live_reads_args_after_hot_edit() -> None:
     loop = _Loop(next_it=501, iters=500)
     runner = _runner(loop)
 
-    assert runner.planner("c", 1, None) == []  # type: ignore[arg-type]
+    assert runner.planner("c", 1, None) == []  # ty: ignore[invalid-argument-type]
     assert runner.finished is True
     assert runner.finish_reason == "iters=500 跑满"
 
@@ -56,7 +56,7 @@ def test_budget_live_reads_args_after_hot_edit() -> None:
     runner.finish_reason = ""
     loop.args.iters = 800
 
-    tasks = runner.planner("c", 501, None)  # type: ignore[arg-type]
+    tasks = runner.planner("c", 501, None)  # ty: ignore[invalid-argument-type]
     assert [t.it for t in tasks] == [501]
     assert runner.finished is False
 
@@ -66,7 +66,7 @@ def test_explicit_iters_still_frozen() -> None:
     loop = _Loop(next_it=501, iters=800)
     runner = _runner(loop, iters=500)
 
-    assert runner.planner("c", 501, None) == []  # type: ignore[arg-type]
+    assert runner.planner("c", 501, None) == []  # ty: ignore[invalid-argument-type]
     assert runner.finished is True
     assert runner.finish_reason == "iters=500 跑满"
 
@@ -76,7 +76,7 @@ def test_budget_live_zero_means_unlimited() -> None:
     loop = _Loop(next_it=5000, iters=0)
     runner = _runner(loop)
 
-    tasks = runner.planner("c", 5000, None)  # type: ignore[arg-type]
+    tasks = runner.planner("c", 5000, None)  # ty: ignore[invalid-argument-type]
     assert [t.it for t in tasks] == [5000]
     assert runner.finished is False
 
@@ -86,7 +86,7 @@ def test_finish_reason_uses_live_budget() -> None:
     loop = _Loop(next_it=801, iters=800)
     runner = _runner(loop)
 
-    assert runner.planner("c", 801, None) == []  # type: ignore[arg-type]
+    assert runner.planner("c", 801, None) == []  # ty: ignore[invalid-argument-type]
     assert runner.finished is True
     assert runner.finish_reason == "iters=800 跑满"
 
@@ -97,11 +97,11 @@ def test_reopen_clears_finished_so_live_budget_takes_effect() -> None:
 
     loop = _Loop(next_it=501, iters=500)
     runner = _runner(loop)
-    assert runner.planner("c", 1, None) == []  # type: ignore[arg-type]
+    assert runner.planner("c", 1, None) == []  # ty: ignore[invalid-argument-type]
     assert runner.finished is True
 
     rt = types.SimpleNamespace(course="c", engine=None, runner=runner)
-    _revive_hygiene(rt)  # type: ignore[arg-type]
+    _revive_hygiene(rt)  # ty: ignore[invalid-argument-type]
     loop.args.iters = 800
 
     assert runner.finished is False

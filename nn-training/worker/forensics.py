@@ -35,6 +35,9 @@ from common.log import log
 _MB = 1024.0 * 1024.0
 
 
+_WINDLL = "windll"
+
+
 def _note(errors: dict[str, str] | None, key: str, exc: BaseException) -> None:
     """把一次探针失败记进快照的 `probe_errors`（`errors=None` ⇒ 调用方不要证据，照旧静默）。
 
@@ -66,12 +69,12 @@ def _rss_mb_windows(errors: dict[str, str] | None = None) -> tuple[float, float]
 
         pmc = PMC()
         pmc.cb = ctypes.sizeof(PMC)
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]  # 仅 Windows 调用
-        psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+        kernel32 = getattr(ctypes, _WINDLL).kernel32  # 仅 Windows 调用
+        psapi = getattr(ctypes, _WINDLL).psapi
         # ★ 签名必须显式声明，伪句柄还必须包成 `c_void_p`（2026-11-20 全量门禁偶发红）。
         #   现场：`probe_errors={'rss': 'ArgumentError: argument 1: OverflowError: int too long
         #   to convert'}`，且同一进程里**保质**（三条快照用例同一个 pid 连红）。根因不在本文件：
-        #   `ctypes.windll` 是**每进程一份**的 `LibraryLoader`，**paddle**
+        #   `getattr(ctypes, _WINDLL)` 是**每进程一份**的 `LibraryLoader`，**paddle**
         #   （`paddle/base/core.py`）把共享的 `kernel32.GetCurrentProcess.restype` 改成了
         #   `c_void_p` ⇒ 之后谁调 `GetCurrentProcess()` 拿到的都是 `0xFFFFFFFFFFFFFFFF`（而不再是
         #   未声明 restype 时按 `c_int` 截断的 -1）；而未声明 `argtypes` 的

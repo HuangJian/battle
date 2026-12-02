@@ -39,6 +39,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,7 +103,7 @@ def _cloudflared_bin() -> str:
     )
 
 
-def _boot_hub(port: int, token: str) -> object:
+def _boot_hub(port: int, token: str) -> ThreadingHTTPServer:
     """本机真 hub-server（0 = 随机空闲端口）；返回 (srv, port)。"""
     work = Path(tempfile.mkdtemp(prefix="tunnel-ab-"))
     store = JobStore(work / "jobs", work / "training_log.jsonl")
@@ -266,7 +267,7 @@ def main() -> int:
     payload = bytes((i * 131 + 7) & 0xFF for i in range(args.bytes))
     hub_port = 0
     srv = _boot_hub(hub_port, args.token)
-    hub_port = srv.server_address[1]  # type: ignore[attr-defined]
+    hub_port = srv.server_address[1]
     loopback = f"http://127.0.0.1:{hub_port}"
     _log(f"hub-server 就绪 {loopback}（token 长度 {len(args.token)}）")
 
@@ -298,8 +299,8 @@ def main() -> int:
                 # 腿间隔：让 CF 边缘把上一条连接清掉，避免腿间互相干扰
                 time.sleep(3)
     finally:
-        srv.shutdown()  # type: ignore[attr-defined]
-        srv.server_close()  # type: ignore[attr-defined]
+        srv.shutdown()
+        srv.server_close()
 
     _log("===== A/B 结果（每方向：p50 / p90 / max 秒，p50 吞吐 Mbps）=====")
     for name, r in results["legs"].items():

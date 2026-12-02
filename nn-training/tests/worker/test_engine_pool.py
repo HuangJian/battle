@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
@@ -28,7 +29,7 @@ class FakeEngine:
         self.released += 1
 
 
-def _pool(**kw: object) -> tuple[EnginePool, list[str], list[str]]:
+def _pool(**kw: Any) -> tuple[EnginePool, list[str], list[str]]:
     built: list[str] = []
     lines: list[str] = []
 

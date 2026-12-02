@@ -25,7 +25,7 @@ import json
 import os
 import sys
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Protocol, cast
 
 import numpy as np
 import torch
@@ -306,7 +306,7 @@ def main() -> None:
     totals = _Totals()
     with torch.no_grad():
         for si in val_shards:
-            _score_shard(model, shards[si], totals)
+            _score_shard(cast(_IntentModel, model), shards[si], totals)
 
     report = _build_m5_report(args.weights, shards, val_shards, args.seed, totals)
     _write_report(args.out, report)

@@ -223,9 +223,9 @@ class _VolAgent(BaseHTTPRequestHandler):
 
     @property
     def _srv(self) -> _VolServer:
-        return self.server  # type: ignore[return-value]
+        return self.server  # ty: ignore[invalid-explicit-return]
 
-    def log_message(self, *_a: Any) -> None:
+    def log_message(self, *args: object, **kwargs: object) -> None:
         return
 
     def _json(self, obj: dict) -> None:

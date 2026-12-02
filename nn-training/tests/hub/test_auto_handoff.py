@@ -35,6 +35,7 @@ import zipfile
 from collections.abc import Callable
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -60,6 +61,7 @@ from hub.queue_offline import (
     open_time_key,
     stall_verdict,
 )
+from hub.seams import NetPort
 from hub.server import HubQueue, make_server
 from hub.store_leases import LeaseSpec
 from hub.task_pack import lease_verdict
@@ -710,7 +712,7 @@ def test_console_status_running_stale_or_expired_is_unknown(monkeypatch) -> None
                 return _Resp(status, exporting)
 
         monkeypatch.setattr(task_pack_mod, "console_export_status", _REAL_CONSOLE_EXPORT_STATUS)
-        return _REAL_CONSOLE_EXPORT_STATUS("c1", net=_Net())
+        return _REAL_CONSOLE_EXPORT_STATUS("c1", net=cast(NetPort, _Net()))
 
     # ★ 2026-10-22：返回值多了 `present` / `exporting` 两个事实字段（`exporting` 三态，
     #   旧控制台不给 ⇒ `None`，**不许当 False**）。

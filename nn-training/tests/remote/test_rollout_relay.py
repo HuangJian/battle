@@ -39,7 +39,7 @@ class _Quiet(BaseHTTPRequestHandler):
     #: 真 hub 是 HTTP/1.1（`hub/http_face.HubHandler`）——假 hub 不跟着升，复用用例就测不到东西。
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args: object) -> None:  # 静默：测试输出只留断言
+    def log_message(self, *args: object, **kwargs: object) -> None:  # 静默：测试输出只留断言
         return
 
     def _json(self, obj: dict, status: int = 200) -> None:
@@ -397,7 +397,7 @@ def test_err_text_distinguishes_timeout_from_dns_and_refused() -> None:
     assert rr._err_text(urllib.error.URLError(ConnectionRefusedError(61, "refused"))).startswith(
         "refused"
     )
-    assert rr._err_text(urllib.error.HTTPError("u", 404, "nf", {}, None)) == "HTTP 404"  # type: ignore[arg-type]
+    assert rr._err_text(urllib.error.HTTPError("u", 404, "nf", {}, None)) == "HTTP 404"  # ty: ignore[invalid-argument-type]
 
 
 def test_probe_hub_reports_routes_against_live_hub() -> None:
@@ -472,7 +472,7 @@ def test_gateway_codes_are_not_treated_as_reachable(monkeypatch: pytest.MonkeyPa
 
     class _Gateway:
         def __enter__(self) -> object:
-            raise urllib.error.HTTPError("u", code["v"], "gw", {}, None)  # type: ignore[arg-type]
+            raise urllib.error.HTTPError("u", code["v"], "gw", {}, None)  # ty: ignore[invalid-argument-type]
 
         def __exit__(self, *_a: object) -> None:
             return None
@@ -799,7 +799,7 @@ def test_probe_re_sweeps_when_the_configured_port_is_already_an_alt_port(
     seen: dict[str, tuple[int, ...]] = {}
 
     def fake_sweep(host: str, ports: object, token: str, node_id: str, t: float) -> dict[int, str]:
-        seen["ports"] = tuple(ports)  # type: ignore[arg-type]
+        seen["ports"] = tuple(ports)  # ty: ignore[invalid-argument-type]
         return dict(swept)
 
     monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, port_sweep=fake_sweep))
@@ -951,7 +951,7 @@ def test_reply_delivery_retries_gateway_errors(monkeypatch: pytest.MonkeyPatch) 
     def _flaky(rid: str, resp: dict) -> None:
         calls.append(rid)
         if len(calls) < 3:
-            raise urllib.error.HTTPError("u", 502, "bad gateway", {}, None)  # type: ignore[arg-type]
+            raise urllib.error.HTTPError("u", 502, "bad gateway", {}, None)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(rr, "REPLY_RETRY_SEC", 0.0)
     monkeypatch.setattr(link, "_post_reply", _flaky)
@@ -972,7 +972,7 @@ def test_reply_delivery_does_not_retry_permanent_4xx(monkeypatch: pytest.MonkeyP
 
     def _denied(rid: str, resp: dict) -> None:
         calls.append(rid)
-        raise urllib.error.HTTPError("u", 401, "unauthorized", {}, None)  # type: ignore[arg-type]
+        raise urllib.error.HTTPError("u", 401, "unauthorized", {}, None)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(rr, "REPLY_RETRY_SEC", 0.0)
     monkeypatch.setattr(link, "_post_reply", _denied)

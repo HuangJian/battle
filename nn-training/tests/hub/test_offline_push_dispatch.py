@@ -449,7 +449,7 @@ def test_takeover_happens_only_after_the_cloud_machine_accepts(
     seen: list[tuple[bool, bool]] = []
     real_claim = hub.claim_offline
 
-    def _spy(course: str, wid: str, **kw: object) -> tuple[dict, str]:
+    def _spy(course: str, wid: str, **kw: Any) -> tuple[dict, str]:
         # 记「此刻云机受理了没有」+「此刻 hold 是不是空的」（这次调用才会写它）。
         seen.append((worker.task is not None, bool(hub.hold_of(course))))
         return real_claim(course, wid, **kw)  # type: ignore[arg-type]
@@ -746,8 +746,8 @@ class _GatedClient:
         self.uploaded = threading.Event()
         self.release = threading.Event()
 
-    def post_task(self, *a: object, **kw: object):
-        out = self.real.post_task(*a, **kw)  # type: ignore[attr-defined]
+    def post_task(self, *a: object, **kw: Any):
+        out = self.real.post_task(*a, **kw)  # ty: ignore[missing-attribute]
         self.uploaded.set()
         assert self.release.wait(30.0), "用例没放行"
         return out
@@ -1094,7 +1094,7 @@ class _OldWorker:
 
     def __init__(self) -> None:
         class H(BaseHTTPRequestHandler):
-            def log_message(self, *a) -> None:
+            def log_message(self, *args: object, **kwargs: object) -> None:
                 pass
 
             def do_GET(self) -> None:

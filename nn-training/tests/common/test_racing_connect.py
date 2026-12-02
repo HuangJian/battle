@@ -55,7 +55,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, *_a) -> None:
+    def log_message(self, *args: object, **kwargs: object) -> None:
         pass
 
 

@@ -30,6 +30,7 @@ re-export（没有别的读者）。
 
 from __future__ import annotations
 
+import builtins
 import json
 import os
 import random
@@ -147,7 +148,7 @@ class ProbeBlock:
     def __init__(self) -> None:
         self._block: bytes | None = None
 
-    def bytes(self) -> bytes:
+    def bytes(self) -> builtins.bytes:
         """取（首次调用时构造的）64KiB 块。"""
         block = self._block
         if block is None:

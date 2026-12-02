@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from remote.deliver_parts import eval_rows_for
 from remote.deliver_wire import (
@@ -27,7 +28,7 @@ from remote.deliver_wire import (
 from worker.eval_rows import merge_eval_rows, read_eval_agg_rows
 
 
-def _row(stage: int = 2000, seed: int = 1, **kw: object) -> dict:
+def _row(stage: int = 2000, seed: int = 1, **kw: Any) -> dict:
     base: dict = {
         "event": "eval",
         "iter": 5,

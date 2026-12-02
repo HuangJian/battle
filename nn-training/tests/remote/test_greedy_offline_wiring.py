@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -233,7 +234,7 @@ def test_merge_greedy_stage_matches_trainer_keys() -> None:
     _merge_greedy_stage(iter_info, out, log=lambda _m: None)
     stats = iter_info["greedy_quota_stats"]
     assert isinstance(stats, dict) and stats["rule"] == 2
-    vss = iter_info["volume_stage_stats"]
+    vss: Any = iter_info["volume_stage_stats"]
     assert isinstance(vss, dict)
     assert vss["greedy"]["games"] == 2
     assert vss["rule"] == 1  # 普通口径不被覆盖

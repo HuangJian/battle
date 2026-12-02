@@ -18,6 +18,7 @@ import itertools
 import json
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest.mock import patch

@@ -1198,27 +1198,28 @@ def _setup_pool(r: _IterRun) -> None:
         pool = EXEC.make_pool(bun, tsd, templates, pool_width, log)
         rctx.pool = pool
     if _pool_fresh and pool is not None:
-        ready_n = pool.start()
+        fresh_pool = cast(serve_pool.ServePool, pool)
+        ready_n = fresh_pool.start()
         if ready_n:
             # 读数语义（P0-1）：`ready_n` = **真打过 `__SERVE_READY__` 且没死**的个数（旧形态只数
             # 「进程没退出」，于是 94/94 那种假满）。`unready` = 这次还在冷启动、被**留下**的个数
             # （不杀：杀掉 = 这批冷启动白付 + 补位再付一次；就绪后自动可发放）。
             rb.note(
-                f"长驻 worker 池：{ready_n}/{pool.max_workers} 真就绪（池宽 = 轮级槽位/批宽）"
-                + (f"（另 {pool.unready} 个仍在冷启动，就绪即入池）" if pool.unready else "")
+                f"长驻 worker 池：{ready_n}/{fresh_pool.max_workers} 真就绪（池宽 = 轮级槽位/批宽）"
+                + (f"（另 {fresh_pool.unready} 个仍在冷启动，就绪即入池）" if fresh_pool.unready else "")
                 + f"（{templates[0][0]}）——逐局进程启动/权重解析只付一次，"
                 "单局失败自动回退一次性 spawn"
             )
-        elif pool.unready:
+        elif fresh_pool.unready:
             # 零真就绪但有一批在冷启动 ⇒ **不退池**（P0-1 不杀）：那批就绪后随轮入池；现在关池
             # 等于把它们全扔掉、余下局每局重付一次冷启动（旧形态的放大器之一）。
             rb.note(
-                f"长驻 worker 池：0/{pool.max_workers} 真就绪（{pool.unready} 个仍在冷启动，就绪即入池）"
+                f"长驻 worker 池：0/{fresh_pool.max_workers} 真就绪（{fresh_pool.unready} 个仍在冷启动，就绪即入池）"
                 "——本波先走一次性 spawn（就绪一个省一次冷启动）"
             )
         else:
             rb.note("长驻 worker 池起不来 ⇒ 本轮全部走一次性 spawn")
-            pool.close()
+            fresh_pool.close()
             pool = None
             rctx.pool = None  # 别把「已关掉的池」留给下一批复用（同一轮内的下一个批会直接用它）
     # 逐局的耗时/尝试次数按**下标**记（流式档的下标是现场长出来的，不能用定长列表）。

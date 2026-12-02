@@ -11,6 +11,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -41,7 +42,7 @@ TEACHER = {
 }
 
 
-def _spec(rules: list[dict], **kw: object) -> GatesSpec:
+def _spec(rules: list[dict], **kw: Any) -> GatesSpec:
     d: dict = {"teacher": dict(TEACHER), "rules": rules}
     d.update(kw)
     return GatesSpec.model_validate(d)
@@ -77,7 +78,7 @@ def _row(
     return r
 
 
-def _rows(n: int, **kw: object) -> list[dict]:
+def _rows(n: int, **kw: Any) -> list[dict]:
     return [_row(i + 1, **kw) for i in range(n)]  # type: ignore[arg-type]
 
 

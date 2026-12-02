@@ -725,7 +725,7 @@ def test_checkpoint_write_failure_is_loud_and_stops_the_segment(tmp_path: Path) 
     )
     with pytest.raises(ProtocolError) as ei:
         plan_run_mod._checkpoint(
-            ctx,  # type: ignore[arg-type]  # 只用到 store/log/deliver_round（真 RunContext 要 torch）
+            ctx,  # ty: ignore[invalid-argument-type]  # 只用到 store/log/deliver_round（真 RunContext 要 torch）
             3,
             iter_shaped_result(m, weights=b"w" * 8, opt=b"o" * 4, win=0.5),
             wall_sec=1.0,

@@ -72,7 +72,7 @@ from hub.worker_board import WorkerBoard
 # ------------------------------------------------------------------ 组合
 
 
-class HubQueue(
+class HubQueue(  # ty: ignore[incompatible-attribute-override, incompatible-mutable-override]
     QueueAuthMixin,
     QueueClaimsMixin,
     QueueResumeMixin,
@@ -228,7 +228,7 @@ class HubQueue(
     def course_store(self, course: str) -> JobStore | None:
         return self.scope.course_store(course)
 
-    def _store_of(self, job_id: str) -> JobStore | None:
+    def _store_of(self, job_id: str) -> JobStore | None:  # ty: ignore[incompatible-mutable-override]
         return self.scope._store_of(job_id)
 
     def mode_ignored(self, course: str) -> bool:

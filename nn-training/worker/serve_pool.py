@@ -55,7 +55,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from common import protocol as _protocol
 from common import runtime
@@ -729,14 +729,17 @@ class ServePool:
                 break
         elapsed = time.time() - t0
         lines = w.drain()
-        if got and not w.dead and w.result and w.result[0]:
+        # The read thread mutates `result`; reset the narrowing ty inferred from the
+        # earlier `w.result = None` so both branches see the live value.
+        result = cast("tuple[bool, str] | None", w.result)
+        if got and not w.dead and result and result[0]:
             w.busy = False
             self.served += 1
             return TaskOutcome(True, elapsed, lines, "")
         # 验尸**必须在 `_drop` 之前**：`_drop` 会 kill（kill 之后 poll() 只剩我们自己的退出码，
         # 真正的凶手指纹就没了）。
-        if got and w.result and not w.result[0]:
-            reason, why = "err", w.result[1]
+        if got and result and not result[0]:
+            reason, why = "err", result[1]
         else:
             reason = "dead" if w.dead else "timeout"
             why = self._postmortem(w, lines)
