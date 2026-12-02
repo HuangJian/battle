@@ -12461,3 +12461,10 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   同一份代码，臂间配对与腿间比较仍然成立。
 - **回归**：`test_ppo_option_low.py::test_chunks_are_all_exactly_mb`（n=8/mb=3 ⇒ 2×3、丢 2；
   池子 < mb 不裁）。
+
+## §2026-12-02-userscript-favicon-status（状态提醒走 favicon；标题只钉 notebook 名）
+
+- **背景**：原方案把 `⛔/▶️/⏰` 前缀写进 `document.title`；Kaggle 把标题写死成「Kaggle Notebook Editor」，每拍纠回既和页面打架，又把 notebook 名挤掉。用户要求状态提醒改走 favicon，同时保留 Kaggle 的「标题钉成本 notebook 名」（多开分不出哪个是哪个）。
+- **备选与否决**：① 标题 + favicon 双上状态 —— 否，用户明确状态不要进标题；② emoji 直接塞 SVG data URL —— 否，Firefox 不把 SVG 当 favicon；③ canvas 画 PNG data URL、只追加/移除自己那条 `<link>` —— 采用，撤状态即还原站点原图标；④ 连标题钉名一起砍掉 —— 否，用户点名保留。
+- **决定**：图标 🔥 在跑 / ⛔ 已停 / ⏰ 有定时，优先级 停 > 跑 > 定时（只有一个图标位）；`ui/tab-title.ts` 的状态部分删除，名字钉扎独立成 `ui/title-name.ts`（`stripStatusPrefix` 兼容旧版残留前缀）；Kaggle 的 `createTabTitleSync` / `parseKaggleNotebookName` / `preferredNotebookTitle` 原样保留；适配器告警口径更名 `markState`。
+- **违反后果**：再把状态图标写回 `document.title` 等于和站点抢标题（Kaggle 必输）；标题里只允许出现 notebook 名。

@@ -38,10 +38,7 @@ import {
   type Panel,
   type PanelHistoryRow,
 } from '../ui/panel'
-import {
-  createTabTitleReporter,
-  createTabTitleSync as createGenericTabTitleSync,
-} from '../ui/tab-title'
+import { createFaviconReporter } from '../ui/favicon'
 import {
   createFrameBridge,
   createHostBridge,
@@ -188,7 +185,7 @@ function makeLog(scope: Record<string, unknown>): (msg: string) => void {
   return (msg) => info?.(`[bnc] ${msg}`)
 }
 
-/** 有没有 code cell 在执行（含排队）——标签页标题的 ▶️ 用同一个判据。 */
+/** 有没有 code cell 在执行（含排队）——favicon 的 🔥 与帧上报共用同一判据。 */
 function cellsExecuting(adapter: FrameAdapter): boolean {
   for (const cell of adapter.cells()) {
     if (cell.kind === 'code' && adapter.cellExecuting(cell)) return true
@@ -265,7 +262,7 @@ function startFrame(
     log(`配置已复制到剪贴板（自动保存按页存 ${autoSaveKeyFor(page)}；其余在 bnc:config）`)
   }
 
-  /** attach 后强制补报一次执行态：host 会先撤掉 ▶️，不能等 5 拍心跳。 */
+  /** attach 后强制补报一次执行态：host 会先撤掉 🔥，不能等 5 拍心跳。 */
   let forceCellReport = false
   const bridge = createFrameBridge(frameBridgeWindow(win), {
     handle: (name, args) =>
@@ -334,7 +331,7 @@ function startFrame(
           }
         }, 1000)
 
-  // 有 code cell 在执行 ⇒ 外层标签页标题加 ▶️（帧自己的标题不进标签栏，只有 host 能改）。
+  // 有 code cell 在执行 ⇒ 外层标签页 favicon 换 🔥（帧自己的图标不进标签栏，只有 host 能改）。
   // 只在变化时发，另每 5 拍补一条心跳：host 的桥短暂出错时会清掉状态，不能等到 cell 停掉才恢复。
   let lastCellsBusy: boolean | null = null
   let cellTicks = 0
@@ -407,24 +404,22 @@ function startHost(
   const session = parseKaggleSession(href)
   const sessionAdapter = new KaggleSessionAdapter(doc, href)
   const notebookKey = parseKaggleNotebookKey(href)
-  /** 标题告警用状态（`Starting` 不算中止；也许落成「限额 / 断开」的站点判据更准，见适配器）。 */
-  const sessionTitleState = (): 'running' | 'idle' | 'stopped' | 'unknown' =>
-    sessionAdapter.titleState?.() ?? sessionAdapter.sessionState()
+  /** 状态告警读数（`Starting` 不算中止；也许落成「限额 / 断开」的站点判据更准，见适配器）。 */
+  const sessionMarkState = (): 'running' | 'idle' | 'stopped' | 'unknown' =>
+    sessionAdapter.markState?.() ?? sessionAdapter.sessionState()
 
-  // Kaggle 把标签页标题写死成「Kaggle Notebook Editor」：多开 notebook 分不出哪个是哪个。
-  // 每秒把 document.title 钉成本 notebook 的名字；URL 用当前的（SPA 换页跟着走）。
-  // 状态前缀（⛔ 会话已停 / ▶️ cell 在跑 / ⏰ 有定时任务）由 reporter 管：人在后台标签也能看见异常。
-  const tabTitle = createTabTitleReporter(
-    createTabTitleSync(doc, () => {
-      try {
-        return doc.location.href || href
-      } catch {
-        return href
-      }
-    }),
-  )
-  tabTitle.refresh()
-  tabTitle.observeSession(sessionTitleState())
+  // 状态图标走 favicon（🔥 在跑 / ⛔ 已停 / ⏰ 有定时）：人在后台标签也能看见异常。
+  const favicon = createFaviconReporter(doc)
+  favicon.refresh()
+  favicon.observeSession(sessionMarkState())
+  // 标题只钉 notebook 名（状态不进标题）：Kaggle 写死通用文案，多开分不出哪个是哪个。
+  const titleName = createTabTitleSync(doc, () => {
+    try {
+      return doc.location.href || href
+    } catch {
+      return href
+    }
+  })
 
   /** frame 回报的会话键（含页面标签）：多开页签时必须用**这一页**的，不能拿外层 URL 猜。 */
   let frameSession = ''
@@ -483,9 +478,9 @@ function startHost(
       }
     },
     onNote: (m) => {
-      // frame 每秒报「有没有 code cell 在执行」：只上标题，不写 op（心跳会刷屏）。
+      // frame 每秒报「有没有 code cell 在执行」：只动 favicon，不写 op（心跳会刷屏）。
       if (m.name === 'status:cells') {
-        tabTitle.setRunning(m.value === '1')
+        favicon.setRunning(m.value === '1')
         return
       }
       if (m.name === 'offline:detected') {
@@ -526,8 +521,8 @@ function startHost(
     },
     onError: (reason) => {
       ready = false
-      // 桥断了就收不到 cell 心跳：先撤掉 ▶️，重新 attach 后帧会补报（含 5s 心跳）。
-      tabTitle.setRunning(false)
+      // 桥断了就收不到 cell 心跳：先撤掉 🔥，重新 attach 后帧会补报（含 5s 心跳）。
+      favicon.setRunning(false)
       log(`bridge: ${reason}`)
       op('bridge:error', reason)
     },
@@ -572,8 +567,8 @@ function startHost(
       }
     }
     const r = await sessionAdapter.stopSession()
-    // 适配器只在自己看到 Stopped 时才 ok ⇒ 这一下是明确的中止，标题立刻上 ⛔。
-    if (r.ok) tabTitle.markStopped()
+    // 适配器只在自己看到 Stopped 时才 ok ⇒ 这一下是明确的中止，favicon 立刻上 ⛔。
+    if (r.ok) favicon.markStopped()
     return r
   }
 
@@ -603,7 +598,7 @@ function startHost(
     return taskBelongsTo(task, { notebookKey, session: frameSession })
   }
 
-  /** 本页有启用的定时任务 ⇒ 标题挂 ⏰（停用 / 跑完立刻撤）。 */
+  /** 本页有启用的定时任务 ⇒ favicon 挂 ⏰（停用 / 跑完立刻撤）。 */
   function hasScheduledTasks(): boolean {
     return (sched?.tasks() ?? []).some((t) => t.enabled && belongsHere(t))
   }
@@ -784,13 +779,13 @@ function startHost(
       panel?.setSchedule(rows)
       // 增删/执行后状态栏跟着任务表改口：删空后不再留着「已添加定时：HH:MM」
       panel?.setStatus(scheduleStatusText(rows.length), 'ok')
-      tabTitle.setScheduled(hasScheduledTasks())
+      favicon.setScheduled(hasScheduledTasks())
       syncMarks()
     },
   })
   panel.setSchedule(sched.rows())
   sched.start()
-  tabTitle.setScheduled(hasScheduledTasks())
+  favicon.setScheduled(hasScheduledTasks())
   // 下行命令（`stopOthers`）：别的页开始离线训练时，dashboard 会让我们停会话。
   // 与 op 日志同一条通道（GET /api/notebookCmds → stopNow → ack 落 op）；伴生脚本关掉就不取。
   const stopCmd = config.enabled
@@ -842,20 +837,22 @@ function startHost(
   const idleTimer = idleStop ? setInterval(() => void idleStop.poll(), IDLE_POLL_MS) : null
 
   // 倒计时只上 cell 徽标：每秒把「运行 cell」的剩余时间刷进帧内（不占面板）；
-  // 同一拍把标签页标题钉住（Kaggle 会把它覆写回固定文案），并每 5s 读一次会话状态
+  // 同一拍把标题纠回 notebook 名、刷 favicon 的定时/执行态，并每 5s 读一次会话状态
   // （限额关机 / 平台闲时关机不会经过我们的停会话路径，只能看页面自己的状态）。
   let sessionPollTick = 0
   const markTimer = setInterval(() => {
+    titleName() // Kaggle 每秒把标题覆写回通用文案，这一拍纠回 notebook 名
     syncMarks()
-    tabTitle.setScheduled(hasScheduledTasks())
-    tabTitle.refresh()
+    favicon.setScheduled(hasScheduledTasks())
+    favicon.refresh()
     sessionPollTick += 1
-    if (sessionPollTick % 5 === 0) tabTitle.observeSession(sessionTitleState())
+    if (sessionPollTick % 5 === 0) favicon.observeSession(sessionMarkState())
   }, 1000)
   const onVisibility = (): void => {
     void sched?.tick()
+    titleName()
     // 切回这一页时立刻对一次状态，不等下一个 5s 拍。
-    tabTitle.observeSession(sessionTitleState())
+    favicon.observeSession(sessionMarkState())
   }
   doc.addEventListener('visibilitychange', onVisibility)
 
@@ -890,10 +887,10 @@ function startHost(
     if (frame !== current) {
       current = frame
       ready = false
-      tabTitle.setRunning(false) // 新帧要重新回报执行态（旧帧的 ▶️ 不能留着）
+      favicon.setRunning(false) // 新帧要重新回报执行态（旧帧的 🔥 不能留着）
       frame.addEventListener('load', () => {
         ready = false
-        tabTitle.setRunning(false)
+        favicon.setRunning(false)
         log('iframe load → 重新 attach')
         if (frame.contentWindow) bridge.attach(origin, frame.contentWindow)
       })
@@ -909,6 +906,7 @@ function startHost(
     if (idleTimer !== null) clearInterval(idleTimer)
     autoContinue.dispose()
     quotaBanner.destroy()
+    favicon.destroy()
     stopCmd?.stop()
     sched?.stop()
     doc.removeEventListener('visibilitychange', onVisibility)
@@ -946,22 +944,13 @@ function startSingle(
       : site === 'modelscope'
         ? new ModelscopeSessionAdapter(doc)
         : new ColabSessionAdapter(doc, href)
-  /** 标题告警用状态（适配器可覆写；缺省同 `sessionState`）。 */
-  const sessionTitleState = (): 'running' | 'idle' | 'stopped' | 'unknown' =>
-    sessionAdapter.titleState?.() ?? sessionAdapter.sessionState()
-  // 标签页标题：名字跟随页面自己（Colab/AI Studio/魔搭不会像 Kaggle 那样把它覆写成通用文案），
-  // 状态图标（⛔ 会话已停 / ▶️ cell 在跑 / ⏰ 有定时任务）与 host 同口径。
-  const tabTitle = createTabTitleReporter(
-    createGenericTabTitleSync(doc, () => {
-      try {
-        return doc.location.href || href
-      } catch {
-        return href
-      }
-    }),
-  )
-  tabTitle.refresh()
-  tabTitle.observeSession(sessionTitleState())
+  /** 状态告警读数（适配器可覆写；缺省同 `sessionState`）。 */
+  const sessionMarkState = (): 'running' | 'idle' | 'stopped' | 'unknown' =>
+    sessionAdapter.markState?.() ?? sessionAdapter.sessionState()
+  // favicon 状态图标（🔥 在跑 / ⛔ 已停 / ⏰ 有定时）与 host 同口径；标题不碰。
+  const favicon = createFaviconReporter(doc)
+  favicon.refresh()
+  favicon.observeSession(sessionMarkState())
   /** 魔搭的 notebook 名不在 URL 里，只能从工作台标签读；warm 起来之前是空串（见下面的补读）。 */
   let notebookKey =
     site === 'aistudio'
@@ -1071,7 +1060,7 @@ function startSingle(
       ? { ok: true, ...(typeof r.value === 'string' ? { detail: r.value } : {}) }
       : { ok: false, reason: r.reason ?? '失败', ...(r.retry ? { retry: true } : {}) }
 
-  /** 停会话的唯一出口：成功 ⇒ 标题上 ⛔（三条路径共用：hub 叫停 / 空闲停 / 定时停）。 */
+  /** 停会话的唯一出口：成功 ⇒ favicon 上 ⛔（三条路径共用：hub 叫停 / 空闲停 / 定时停）。 */
   const stopNow = async (): Promise<{
     ok: boolean
     reason?: string
@@ -1079,7 +1068,7 @@ function startSingle(
     retry?: boolean
   }> => {
     const r = toCmd(await send('stopSession'))
-    if (r.ok) tabTitle.markStopped()
+    if (r.ok) favicon.markStopped()
     return r
   }
 
@@ -1107,7 +1096,7 @@ function startSingle(
     return taskBelongsTo(task, { notebookKey, session: loop.session })
   }
 
-  /** 本页有启用的定时任务 ⇒ 标题挂 ⏰（停用 / 跑完立刻撤）。 */
+  /** 本页有启用的定时任务 ⇒ favicon 挂 ⏰（停用 / 跑完立刻撤）。 */
   function hasScheduledTasks(): boolean {
     return (sched?.tasks() ?? []).some((t) => t.enabled && belongsHere(t))
   }
@@ -1402,27 +1391,27 @@ function startSingle(
       const rows = sched?.rows() ?? []
       panel?.setSchedule(rows)
       panel?.setStatus(scheduleStatusText(rows.length), 'ok')
-      tabTitle.setScheduled(hasScheduledTasks())
+      favicon.setScheduled(hasScheduledTasks())
       syncMarks()
     },
   })
   panel.setSchedule(sched.rows())
   sched.start()
-  tabTitle.setScheduled(hasScheduledTasks())
-  // 同一 1s 拍：定时徽标 + 标签页标题（cell 执行态直接读本页 DOM），会话状态每 5s 对一次。
+  favicon.setScheduled(hasScheduledTasks())
+  // 同一 1s 拍：定时徽标 + favicon（cell 执行态直接读本页 DOM），会话状态每 5s 对一次。
   let sessionPollTick = 0
   const markTimer = setInterval(() => {
     syncMarks()
-    tabTitle.setRunning(cellsExecuting(adapter))
-    tabTitle.setScheduled(hasScheduledTasks())
-    tabTitle.refresh()
+    favicon.setRunning(cellsExecuting(adapter))
+    favicon.setScheduled(hasScheduledTasks())
+    favicon.refresh()
     sessionPollTick += 1
-    if (sessionPollTick % 5 === 0) tabTitle.observeSession(sessionTitleState())
+    if (sessionPollTick % 5 === 0) favicon.observeSession(sessionMarkState())
   }, 1000)
   const onVisibility = (): void => {
     void sched?.tick()
-    tabTitle.setRunning(cellsExecuting(adapter))
-    tabTitle.observeSession(sessionTitleState())
+    favicon.setRunning(cellsExecuting(adapter))
+    favicon.observeSession(sessionMarkState())
   }
   doc.addEventListener('visibilitychange', onVisibility)
 
@@ -1449,6 +1438,7 @@ function startSingle(
     if (idleTimer !== null) clearInterval(idleTimer)
     if (offlineTimer !== null) clearInterval(offlineTimer)
     if (identityTimer !== null) clearInterval(identityTimer)
+    favicon.destroy()
     stopCmd?.stop()
     hubSync?.cancel()
     doc.removeEventListener('visibilitychange', onVisibility)

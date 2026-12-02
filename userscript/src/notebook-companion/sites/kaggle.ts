@@ -6,11 +6,7 @@
  */
 import { normalizeNewlines } from '../../utils'
 import { deepQuery, deepQueryAll, MIME, SEL } from '../selectors'
-import {
-  createTabTitleSync as createBaseTabTitleSync,
-  stripTabMarks,
-  type TabTitleSync,
-} from '../ui/tab-title'
+import { createTitleNameSync, stripStatusPrefix } from '../ui/title-name'
 import { minimalEdit } from './hub-url'
 import type { CellRef, CmdResult, FrameAdapter, SessionAdapter, SiteId } from './types'
 
@@ -1094,11 +1090,11 @@ export function preferredNotebookTitle(currentTitle: string, href: string): stri
  * 为什么需要：Kaggle 把编辑页标题写死成「Kaggle Notebook Editor」，多开几个 notebook
  * 页签时标签栏上分不出哪个是哪个。名字按当前 URL 记忆——页面自己给过名字就一直用它，
  * 免得每拍在「页面给的名字 / slug」之间来回跳；SPA 换到别的 notebook（URL 变）才重新解析。
- * 非 notebook 页（解析不出名字）⇒ 不动标题。状态图标（⛔/▶️/⏰）由通用层加，解析名字前先剥掉。
+ * 非 notebook 页（解析不出名字）⇒ 不动标题。状态图标（🔥 / ⛔ / ⏰）走 favicon，不进标题。
  */
-export function createTabTitleSync(doc: { title: string }, getHref: () => string): TabTitleSync {
-  return createBaseTabTitleSync(doc, getHref, {
-    resolve: (title, href) => preferredNotebookTitle(stripTabMarks(title), href),
+export function createTabTitleSync(doc: { title: string }, getHref: () => string): () => string {
+  return createTitleNameSync(doc, getHref, {
+    resolve: (title, href) => preferredNotebookTitle(stripStatusPrefix(title), href),
   })
 }
 
@@ -1131,8 +1127,8 @@ export class KaggleSessionAdapter implements SessionAdapter {
     return 'unknown'
   }
 
-  /** 标题告警：`Starting` 是正在起会话，不是中止（标题不能一直挂着 ⛔）。 */
-  titleState(): 'running' | 'idle' | 'stopped' | 'unknown' {
+  /** 状态告警口径：`Starting` 是正在起会话，不是中止（favicon 不能一直挂着 ⛔）。 */
+  markState(): 'running' | 'idle' | 'stopped' | 'unknown' {
     const text = this.statusText()
     if (/\bStopped\b/i.test(text)) return 'stopped'
     if (/\bStarting\b/i.test(text)) return 'running'
