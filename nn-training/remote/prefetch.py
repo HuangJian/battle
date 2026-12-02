@@ -12,9 +12,12 @@
 1. **软持有 = 无租约**：候选来自 `GET /jobs/peek`（无副作用、不动游标），下载走**低优 P2 通道**
    （可被高优/控制面当场打断）。所以 worker 死亡 = 本地暂存蒸发，hub 侧零残留——这是选软持有
    而非「预认领」的主要原因（预认领会在 hub 上留下要过期的租约与毒包计账）。
-2. **暂存 + 让路**：payload 的**唯一**副本就在暂存区（`prefetch/<jid>/`）——内容寻址那一层
+2. **暂存 + 让路**：payload 的**唯一副本**就是暂存区那份（`prefetch/<jid>/`）——内容寻址那一层
    （`blob_cache`）只服务 `opt/init/ref/demo` 四类 blob，**payload 不进**（`payload_sha256` 从不被查，
-   写进去也没人读：2026-10-12 删掉那笔纯写税，plan/prefetch-stage-unpack §3）。总量有硬预算，
+   写进去也没人读：2026-10-12 删掉那笔纯写税，plan/prefetch-stage-unpack §3）。
+   ⚠ 别和 `payload_cache/`（`job_fs` 的语料内容寻址缓存）搞混：那份**有读点**（`_ensure_payload`
+   与预取填充器），因此预取腿下完也会回填它、命中时零下载（2026-12-02，来源见 `job_round._prefetch_fill`
+   里那段注释）；两本账分住两个目录名，本类不写 `payload_cache/`（写它的是填充器）。总量有硬预算，
    超限按 `updated_at` 丢最旧。预取目录必须进 `prune_job_dirs` 豁免名单（否则每轮被当旧 job
    删掉——`blob_cache` 已经栽过一次）。
 3. **不撤销 minimize-payload 的瘦身**：预取**只走 `download_payload` 这一条路**（§4.1 的
@@ -185,11 +188,23 @@ class PrefetchStore:
 
     # ---------------------------------------------------------------- 写
 
-    def store(self, jid: str, payload: bytes, summary: dict, *, unpack: bool = False) -> bool:
+    def store(
+        self,
+        jid: str,
+        payload: bytes,
+        summary: dict,
+        *,
+        unpack: bool = False,
+        fetched: bool = True,
+    ) -> bool:
         """存一份候选 payload（**sha 不符就地拒绝**）；超预算先丢最旧。返回是否入库。
 
         `summary` = peek 摘要（只需 `payload_sha256`；缺它就无从就地校验，仍然存下、
         由 claim 时那份权威 manifest 再校一次）。
+
+        `fetched=False` = 字节来自本机 payload 内容寻址缓存（`job_fs.read_cached_payload`）
+        ⇒ **零网络**，因此不进自停判据的「下载/白传」两本账（`prefetched` /
+        `downloaded_bytes` / `taken_bytes` 回答的是「预取花了多少网费」，读盘不花）。
 
         `unpack=True`（plan/prefetch-stage-unpack §2.3）= 顺手解包成 `shards/` 并**删掉**
         `payload.zip`（解包这半场从关键路径搬到预取线程）。**缺省 False = 旧行为逐字**
@@ -223,6 +238,7 @@ class PrefetchStore:
                     "staged": staged,
                     "staged_bytes": staged_bytes,
                     "unpack_sec": unpack_sec,
+                    "fetched": bool(fetched),
                 },
                 ensure_ascii=False,
             ),
@@ -237,12 +253,15 @@ class PrefetchStore:
                 "staged": staged,
                 "staged_bytes": staged_bytes,
                 "unpack_sec": unpack_sec,
+                "fetched": bool(fetched),
             }
             # 入库即「下好了」：从观测面的"正在下载"里摘掉（调用方的 `end` 也幂等）。
             self._active.pop(jid, None)
-        # 自停读数：**只有成功入库才计白传分母**（sha 不符那条不算——它没进暂存区）。
-        self.prefetched += 1
-        self.downloaded_bytes += len(payload)
+        # 自停读数：**只有成功入库且真走过网才计白传分母**（sha 不符那条不算——它没进暂存区；
+        # 缓存命中那条不算——它没花网费，计进去会按「白传」把健康的零字节预取判停）。
+        if fetched:
+            self.prefetched += 1
+            self.downloaded_bytes += len(payload)
         self.prune()
         return True
 
@@ -364,7 +383,8 @@ class PrefetchStore:
                 self._log_line(f"prefetch {jid[:8]}: 暂存副本 sha 不符——丢弃走关键下载")
                 return None
             self.hits += 1
-            self.taken_bytes += int(it.get("bytes") or 0)
+            if it.get("fetched", True):  # 零字节入库的那份不进网费账（见 `store`）
+                self.taken_bytes += int(it.get("bytes") or 0)
             return {
                 "staged_dir": str(staged),
                 "payload_nbytes": int(it.get("bytes") or 0),
@@ -390,7 +410,8 @@ class PrefetchStore:
             return None
         self._drop_dir(jid)
         self.hits += 1
-        self.taken_bytes += len(payload)
+        if it.get("fetched", True):  # 零字节入库的那份不进网费账（见 `store`）
+            self.taken_bytes += len(payload)
         return {"payload_zip": payload, "blob_sha": sha, "summary": it.get("summary") or {}}
 
     def drop(self, jid: str) -> None:

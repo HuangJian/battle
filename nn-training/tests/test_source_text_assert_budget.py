@@ -659,7 +659,11 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 2026-12-02 再 +1 → **1564**：`test_offline_eval_wiring` 钉住 option-low 的 A 层评估
 #:   日志必须说「不适用（走 G3 门禁）」而不是「没配语料」——同一行为（都关 A 层）只能靠
 #:   文案区分，这条判据就是缺陷本身。
-BASELINE_FORM = 1564
+#: 2026-12-02 再 +1 → **1565**（补登记，HEAD 232ef2a2 漏抬）：`test_job_code_refresh` 钉住
+#:   「快照缺失 ⇒ 那门课的 job 不被刷新」时必须**响亮**报出来（`"不可用" in line for line
+#:   in logs`）。行为面已由「code.zip 字节未变 / sha 未回写」钉死，文本只剩「有没有响」——
+#:   与 JOB FAILED 那条同类：缺的是一次可见的告警，不是可观察的副作用。
+BASELINE_FORM = 1565
 BASELINE_SRC = 1278
 
 

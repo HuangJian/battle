@@ -63,7 +63,7 @@ from common.text import exc_tail
 from remote.bulk_sched import BULK_P2_PREFETCH, BulkPreemptError
 from remote.download import download_payload
 from remote.error_report import ErrorReportSpec, report_error
-from remote.job_fs import backup_failed_result
+from remote.job_fs import backup_failed_result, cache_payload, read_cached_payload
 from remote.job_lifecycle import (
     CancelWatchSpec,
     FailReportSpec,
@@ -182,6 +182,55 @@ class PrefetchFillSpec:
     log: Any = None
 
 
+def _payload_via_cache(
+    work_dir: Path | None,
+    sha: str,
+    base_url: str,
+    token: str,
+    jid: str,
+    log: Callable[[str], None],
+) -> tuple[bytes, bool]:
+    """预取一份 payload：先读内容寻址缓存，未命中才下载并回填；返回 `(payload, fetched)`。
+
+    `fetched=False` = 字节来自本机缓存（零网络，不进 `PrefetchStore` 的网费账）。
+
+    为什么预取腿必须读也写（plan/minimize-payload §4.6/M5）：常态下 payload 字节由本腿取，
+    而 claim 的 staged 快路径（`_ensure_payload` 见 `staged_dir` 直接返回）永不碰这份缓存
+    ⇒ 只靠关键下载写它，缓存对「预取拿到的那份语料」永远是空的，代码更新重启后重领同一
+    job 就再付一整份（2026-12-02 云机现场 18.11MB）。
+
+    单独成函数：`_prefetch_fill` 已顶到 150 行形状预算，而「字节从哪来」与「下完怎么暂存/
+    解包」本就是两件事。
+    """
+    cached = (
+        read_cached_payload(work_dir, sha, log=log) if (work_dir is not None and sha) else None
+    )
+    if cached is not None:
+        _wire_hit(PREFETCH_WIRE_ID, "payload", "cache")
+        log(f"prefetch {jid[:8]}: payload 缓存命中（{len(cached) / 1048576:.1f}MB）——零下载")
+        return cached, False
+    payload = download_payload(
+        base_url,
+        token,
+        jid,
+        bulk_prio=BULK_P2_PREFETCH,
+        wire_jid=PREFETCH_WIRE_ID,  # 账记在合成 id 上，不污染在跑 job 的账
+        # prefetch 是后台预热：逐进度/重抽日志全进总账（wire flush 的 `reroll=`
+        # `failed=` `phases`——用户 2026-10-28 报障：prefetch 阶段哗哗刷十几行）。
+        # 这里吞掉 `下载中`/`re-roll` 噪声，只放行异常（BulkPreempt/协议错误由
+        # 外层 catch 单独打，不经此包装器）。正式 job 走别的 log 路径，不受影响。
+        log=lambda m, _j=jid: (
+            None
+            if any(_k in m for _k in ("下载中", "re-roll"))
+            else log(f"prefetch {_j[:8]}: {m}")
+        ),
+    )
+    # 回填缓存：下一轮（或重启后的同一个 job）命中即零下载。
+    if work_dir is not None:
+        cache_payload(work_dir, sha, payload, log=log)
+    return payload, True
+
+
 def _prefetch_fill(spec: PrefetchFillSpec) -> None:
     """后台填充软持有队列（P2）：`peek`（控制面，无副作用）→ **P2** 下载 → 暂存。
 
@@ -208,6 +257,13 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
     )
     skip = spec.skip or set()
     log = spec.log or (lambda _m: None)
+    #: payload 内容寻址缓存的根：暂存区就住在 `work_dir/prefetch`（`PrefetchStore.root`），
+    #: 父目录即 `job_fs.cache_payload` / `read_cached_payload` 的 `work_dir` 口径。
+    #: 生产两种形状都有 `root`（进程内 store；降级后的 `PayloadProcess` 逐字转发给本机那份）；
+    #: 第三方/测试桩可能没有 ⇒ 拿不到就**跳过缓存**（退回 2026-12-02 之前的行为），不拿它是
+    #: 必需项——填充器的本职是取字节，缓存是优化，不能因为一个属性缺席就让整条腿崩。
+    root = getattr(store, "root", None)
+    work_dir = Path(root).parent if root is not None else None
     #: 上一拍**成功**上报的规范化快照（`None` = 还没报过 ⇒ 首轮无条件报一次）。
     #: 为什么首轮必报：hub 的表是进程内存（重启即清），worker 不重报就会让面板永久少一行
     #: ——「形状未变不发」的前提是「对面已经有一份」。失败不落账 ⇒ 下一拍自然再试一次。
@@ -262,25 +318,13 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
             if stop.is_set():
                 break
             jid = str(cand["job_id"])
+            sha = str(cand.get("payload_sha256") or "")
             # 观测面（plan/dashboard-ppo-live-rows）：这一份开始下了——只影响上报快照，
             # 不参与去重/命中（`held()` 仍只看已入库的那份）。
             store.begin(jid, cand)
             try:
-                payload = download_payload(
-                    base_url,
-                    token,
-                    jid,
-                    bulk_prio=BULK_P2_PREFETCH,
-                    wire_jid=PREFETCH_WIRE_ID,  # 账记在合成 id 上，不污染在跑 job 的账
-                    # prefetch 是后台预热：逐进度/重抽日志全进总账（wire flush 的 `reroll=`
-                    # `failed=` `phases`——用户 2026-10-28 报障：prefetch 阶段哗哗刷十几行）。
-                    # 这里吞掉 `下载中`/`re-roll` 噪声，只放行异常（BulkPreempt/协议错误由
-                    # 外层 catch 单独打，不经此包装器）。正式 job 走别的 log 路径，不受影响。
-                    log=lambda m, _j=jid: (
-                        None
-                        if any(_k in m for _k in ("下载中", "re-roll"))
-                        else log(f"prefetch {_j[:8]}: {m}")
-                    ),
+                payload, fetched = _payload_via_cache(
+                    work_dir, sha, base_url, token, jid, log
                 )
             except BulkPreemptError as e:
                 log(f"prefetch {jid[:8]}: {e}")
@@ -299,7 +343,7 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
             # 日志带**档位 + 命中索引**（plan §2.4 的档位读数，评审 P2-1）：§7-2 的「−2s」要归因到
             # 「命中的就是被解的那几份」，没有索引这一列，收益与白解包分不开。
             want_unpack = i < int(unpack_n)
-            store.store(jid, payload, cand, unpack=want_unpack)
+            store.store(jid, payload, cand, unpack=want_unpack, fetched=fetched)
         # 预取状态上报（plan/dashboard-ppo-live-rows）：规范化形状没变就不发 HTTP
         # （常态 0 命中/0 下载 ⇒ 一个进程生命周期只发首轮那一笔）。
         snap = store.snapshot()

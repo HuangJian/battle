@@ -12274,3 +12274,45 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   快照缺失不改）· `tests/test_remote_dag.py`（新模块 L0）。
 - **回归**：`tests/remote/test_wire_retry_plan.py`（206 续传 / 200 作废重起 / 无 partial 不续）、
   `tests/remote/test_body_transfer_guard.py`（截断重试带 `range_start=已收` 且 206 拼回整份）。
+
+## §2026-12-02-prefetch-payload-cache（预取腿也读/写 payload 内容寻址缓存）
+
+- **触发**：用户报「payload 缓存似乎没起效？job 更新的代码重启内核后还是会再下载一次 payload」
+  （云机日志：claim 行写着 `downloading payload`，19s 后 `[payload] job prefetch: wire
+  payload=18.11MB/3.0s`）。claim 行是无条件文案、那行 wire 账属于预取腿，但顺着查出了**覆盖面**
+  上的真缺陷：常态下 payload 字节由预取腿取，而 claim 命中 `staged_dir` 时 `_ensure_payload` 直接
+  返回、不碰 `payload_cache` ⇒ 预取拿到的语料**永远进不了缓存**（重启/重派/重领同一份时没有东西
+  可命中），反过来缓存里已有的语料也拦不住预取再下一次。
+- **决定**：`job_round._prefetch_fill` 下载前先 `read_cached_payload`（命中 ⇒ 零网络 +
+  `_wire_hit("prefetch", "payload", "cache")`），下载成功后 `cache_payload` 回填。
+  `PrefetchStore.store(..., fetched=False)` 只把「字节来自本机缓存」的这份**排除在网费账外**
+  （`prefetched` / `downloaded_bytes` / `taken_bytes`）——自停判据回答的是「预取花了多少带宽」，
+  读盘不花；若不排除，零字节预取会被当成「白传」把健康会话判停。
+- **被否决**：① 只回填不读——重启后同一个 job 仍白付一整份；② 只在 claim 侧补写——staged 快路径
+  上根本没有字节（解包后 zip 已删），写不进；③ 把缓存读写搬进 `PrefetchStore`——读必须发生在
+  下载**之前**（属于填充器的控制流），而且暂存器的根不是「缓存根」的语义。
+- **边界**：`fetched=False` 只跳过网费账，暂存/解包/命中交付逐字不变；缓存仍在 `work_dir/payload_cache`
+  （`prune_job_dirs` 豁免、LRU 保留 2 份 / 4GB）。
+- **回归**：`tests/remote/test_soft_hold_prefetch.py::test_filler_reads_and_fills_the_payload_cache`
+  （下完必进缓存；同 sha 换 jid 的下一份零 `download_payload` 且不计入 `prefetched`）。
+
+## §2026-12-02-option-low-gate-async（G3 门禁挪到后台，不再阻塞 rollout）
+
+- **触发**：G3 门禁排在 `step_eval_join`（本轮 PPO 完成 → 下一轮 rollout 开始之间），而
+  `run_cluster` 是阻塞调用 ⇒ 每 3 轮把下一轮 rollout 硬推后 300s。现场：11:06:59–11:11:58
+  lr3e5 gate、11:12:02–11:17:16 wall10 gate，it4 到 11:17:17 才开轮；PPO worker 同期空转
+  644s。A 层 eval 的「rollout 绝对优先」（`eval_gate.begin_rollout`）只包住采集段，管不到
+  这道门。
+- **决定**：`_option_low_eval_join` 只提交后台任务立即返回；`_ol_gate_harvest` 在每轮
+  `step_eval_join` 开头非阻塞收割，`step_gate` 只认已收割的 `_ol_stop`。权重快照写进
+  `gate/itN-kind/weights.snapshot.json`（后台线程必须读本轮字节，`args.out` 会被下一轮覆写），
+  `entropy` 在提交时抓进 job（收割时账已翻页）。线程走 `common.runtime.Runtime.thread`，
+  只捕 `(OSError, ValueError, RuntimeError)`。
+- **被否决**：① 保持同步、只调大 `eval_every`（治标，少堵几次而已）；② 门禁挪进 rollout 采集段
+  抢节点（rollout 是 CPU 密集，抢槽等于换一种堵）；③ 异步后仍在本机 fallback——本机也在跑
+  rollout，两份负载会叠在同一 CPU 上。
+- **无槽语义**：`ClusterGateSpec.defer_when_no_slots=True` 时全节点占满 ⇒ 抛
+  `GateDeferredError`，本轮不评估、等下一评估点（默认 False 保持旧 `return None` 语义）。
+- **边界**：pass/collapse 判定最多延后一轮；门禁 job 是 daemon 线程，trainer 退出不等它。
+- **回归**：`tests/trainer/test_option_low_eval_async.py`（提交不阻塞 / 无槽不 fallback /
+  收割落账恰好一行 / 上一轮在跑不重复提交）+ `test_option_low_gate.py` 两条 defer 判据。

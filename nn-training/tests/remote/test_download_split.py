@@ -212,7 +212,8 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
     * `land_materials`（`remote/job_shell.py`，2026-11-18 从 `run_job` 搬出）只读
       公开物料端口 `MATERIALS`——`download_payload` / `download_code` 的调用点已随第十二刀
       进了 `remote.download` ⇒ 对它们 patch `remote.worker` / `remote.job_shell` 都**静默失效**；
-    * `_prefetch_fill`（第十刀搬到 `remote/job_round.py`）仍读 `download_payload` ⇒
+    * 预取链路（第十刀搬到 `remote/job_round.py`：`_prefetch_fill` →
+      `_payload_via_cache`）仍读 `download_payload` ⇒
       `tests/remote/test_soft_hold_prefetch.py` 要 patch `remote.job_round`。
 
     若哪天某一处改成 `download.download_payload(...)`（属性访问），对应的 patch 会静默失效——
@@ -231,9 +232,16 @@ def test_host_callers_still_resolve_their_own_host_namespace() -> None:
             f"land_materials 又直接读 {name} 了——物料落地应当只在 remote.download 里发生"
         )
 
-    fill = _bare_loads(ROUND_FILE, {"_prefetch_fill"})
-    assert set(fill) == {"_prefetch_fill"}, f"job_round.py 里没有 `_prefetch_fill`：{set(fill)}"
-    assert "download_payload" in fill["_prefetch_fill"]
+    # 2026-12-02：下载调用从 `_prefetch_fill` 搬进 `_payload_via_cache`（前者撞 150 行
+    # 形状预算，且「字节从哪来」与「下完怎么暂存/解包」是两件事）。判据不变 —— 名字仍必须
+    # 解析在 `remote.job_round` 命名空间里，`test_soft_hold_prefetch` 的 patch 目标才成立。
+    fill = _bare_loads(ROUND_FILE, {"_prefetch_fill", "_payload_via_cache"})
+    assert set(fill) == {"_prefetch_fill", "_payload_via_cache"}, (
+        f"job_round.py 的预取链路变了：{set(fill)}"
+    )
+    assert "download_payload" in fill["_payload_via_cache"], (
+        "预取下载必须走本模块的 `download_payload`（属性式访问会让 patch 静默失效）"
+    )
 
     # 且两处都**没有**属性式访问（否则就是换了命名空间）
     for path in (SHELL_FILE, ROUND_FILE):
