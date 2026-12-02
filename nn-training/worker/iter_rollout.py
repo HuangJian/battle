@@ -197,7 +197,7 @@ def bun_version(bun: str) -> str:
 
 
 #: argv 里必须“按 job 目录解析”的路径 flag（见 `_exec_argv`）。
-_JOB_REL_FLAGS: tuple[str, ...] = ("--out", "--weights")
+_JOB_REL_FLAGS: tuple[str, ...] = ("--out", "--weights", "--option-weights")
 
 
 def _exec_argv(argv: list[str], exec_dir: Path) -> list[str]:

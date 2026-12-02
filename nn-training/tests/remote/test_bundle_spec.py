@@ -43,13 +43,15 @@ def _table(cls: type) -> list[tuple[str, object]]:
     return out
 
 
-#: 旧 `export_bundle` 的 10 个形参（第 1 个是位置）。
+#: 旧 `export_bundle` 的形参（第 1 个是位置）；`option_weights_path` 是 P′-4c option-low
+#: 随包携带冻结上层策略时新增的可选件（2026-12-02）。
 BUNDLE_FIELDS: list[tuple[str, object]] = [
     ("out_zip", MISSING),
     ("manifest", MISSING),
     ("plan_bytes", MISSING),
     ("init_weights_path", MISSING),
     ("code_zip_path", MISSING),
+    ("option_weights_path", None),
     ("job_dir", None),
     ("ts_code_zip_path", None),
     ("opt_tar_path", None),

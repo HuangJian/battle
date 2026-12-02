@@ -86,7 +86,10 @@ FATAL_DRAIN_ERRNOS = frozenset(
 )
 #: 必须镜像进 exec 根的**输入** flag（job 相对）。输出（`--out`）不镜像 —— 那是本轮要产的东西，
 #: 把上一轮的半截产出镜像进 scratch 恰恰是 R1 要防的形状。
-INPUT_FLAGS: tuple[str, ...] = ("--weights",)
+#: argv 里按 job 相对路径读取的输入（换根档要把它们镜像到本地执行根）。
+#: `--option-weights`（option-low 的冻结上层策略）与 `--weights` 同规：云机没有仓，
+#: 它由任务包铺到 job 根（`remote.bundle.stage_option_weights`）。
+INPUT_FLAGS: tuple[str, ...] = ("--weights", "--option-weights")
 
 
 @dataclass(frozen=True)

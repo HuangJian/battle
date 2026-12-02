@@ -143,6 +143,9 @@ TOP_IMPORTS: dict[str, frozenset[str]] = {
         {
             "common.protocol",
             "common.log",
+            # 2026-12-02：option-low 导出要按仓根解析 `--option-weights` 的仓库相对路径；
+            # 用 `common.paths.REPO_ROOT`（唯一一份定义），不再自己数 `parents[2]`。
+            "common.paths",
             "worker.loop_round",
             "trainer.loop_transport",
             "remote",

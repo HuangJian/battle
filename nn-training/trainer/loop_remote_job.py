@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, cast
 
 from common.log import log
+from common.paths import REPO_ROOT
 from common.protocol import coef_active
 from remote import weights_standard
 from trainer.loop_transport import (
@@ -552,6 +553,20 @@ class RemoteJob:
         from remote.bundle import BundleSpec, export_bundle
 
         assert plan_bytes is not None  # 调用方保证（kind=run）
+        # option-low 的冻结上层策略：仓内路径 → 绝对路径（云机没有仓，必须随包走）。
+        opt_file: Path | None = None
+        opt_arg = str(getattr(args, "option_weights", "") or "").strip()
+        if opt_arg:
+            cand = Path(opt_arg)
+            if not cand.is_file():
+                cand = REPO_ROOT / opt_arg
+            if cand.is_file():
+                opt_file = cand
+        if str(getattr(args, "mode", "") or "") == "option-low" and opt_file is None:
+            raise SystemExit(
+                "[run_rl] option-low 导出缺 option 权重："
+                f"{opt_arg or '（课程未写 option_weights）'}——云机每局 rollout 都要它"
+            )
         index = export_bundle(
             BundleSpec(
                 out_zip=export_path,
@@ -559,6 +574,7 @@ class RemoteJob:
                 plan_bytes=plan_bytes,
                 init_weights_path=args.out,
                 code_zip_path=cast(Path, self._code_zip_path),
+                option_weights_path=opt_file,
                 job_dir=Path(job_root) / jid,
                 hub_url=hub_url,
                 note=f"run_rl --export-bundle（it{manifest['it']} 之后整段；" f"course={getattr(args, 'course_name', '') or '-'}）",

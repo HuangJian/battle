@@ -1068,10 +1068,16 @@ def setup_cloud_eval(ctx: RunContext) -> None:
         ctx.eval_on_cloud = False
         return
     if not ep.enabled:
-        ctx.log(
-            "云机 A 层评估开着，但课程没配语料（eval_stages 空或 eval_games_per_stage=0）"
-            "——本段不会真评"
-        )
+        if str(getattr(ctx.course, "mode", "") or "") == "option-low":
+            # option-low 的干净评估走 G3 门禁（`tools/sim/eval-option-low-gate.ts`），课程根本
+            # 不读 m1 的 stage 语料（`CourseConfig` 会让 `eval_stages` / `eval_games_per_stage`
+            # 直接拒收）⇒ 这里不是「没配」，是**不适用**。报「没配语料」只会让人去改一个不存在的旋钮。
+            ctx.log("云机 A 层评估对 option-low 不适用（干净评估走 G3 门禁）——本段不跑 A 层")
+        else:
+            ctx.log(
+                "云机 A 层评估开着，但课程没配语料（eval_stages 空或 eval_games_per_stage=0）"
+                "——本段不会真评"
+            )
         ctx.eval_on_cloud = False
         return
     ctx.eval_plan = ep

@@ -344,6 +344,41 @@ def test_install_tree_is_atomic_and_reused(tmp_path: Path) -> None:
     assert (dst / "sub" / "a.txt").read_text(encoding="utf-8") == "one", "已装好就不重装"
 
 
+def test_mirror_inputs_carries_option_weights(tmp_path: Path) -> None:
+    """option-low 的冻结上层策略与 `--weights` 同规：镜像进本地执行根（云机没有仓）。"""
+    job = tmp_path / "job"
+    exec_dir = tmp_path / "exec"
+    (job / "nn-training/weights/opt.json").parent.mkdir(parents=True)
+    (job / "init_weights.json").write_bytes(b"w")
+    (job / "nn-training/weights/opt.json").write_bytes(b"o")
+    argv = [
+        "tools/sim/export-option-low-rollout.ts",
+        "--weights",
+        "init_weights.json",
+        "--option-weights",
+        "nn-training/weights/opt.json",
+        "--out",
+        "w0",
+    ]
+    assert scratch.mirror_inputs(job, exec_dir, [argv]) is True
+    assert (exec_dir / "init_weights.json").read_bytes() == b"w"
+    assert (exec_dir / "nn-training/weights/opt.json").read_bytes() == b"o"
+
+
+def test_exec_argv_rebases_option_weights(tmp_path: Path) -> None:
+    """bun 的 cwd 是 TS 树：`--option-weights` 也必须绝化到执行根（job 相对）。"""
+    argv = [
+        "tools/sim/export-option-low-rollout.ts",
+        "--option-weights",
+        "nn-training/weights/opt.json",
+        "--out",
+        "w0",
+    ]
+    out = iter_rollout._exec_argv(argv, tmp_path)
+    assert out[2] == str((tmp_path / "nn-training/weights/opt.json").resolve())
+    assert "--option-weights" in out
+
+
 def test_install_file_is_atomic(tmp_path: Path) -> None:
     src = tmp_path / "w.json"
     src.write_text('{"w": 1}', encoding="utf-8")

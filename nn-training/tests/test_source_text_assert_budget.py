@@ -654,9 +654,12 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 2026-12-02 抬到 **1563**（+9，实测）：worker 的「训练放大」prep 行是用户点名的输出契约
 #:   （全局档 / notebook 档 / 谁起效 / 实际遍数），`tests/remote/test_epoch_mult.py` 8 条只能读
 #:   `.text()`（日志文案就是被测物：缺省、压过、一致、离线已并入、epochs=0 静默各有断言）；
-#:   另 1 条在 `test_remote_ppo.py`（auto 时 manifest 不带 `epoch_mult` 键）——判据是键集合，
+#: 另 1 条在 `test_remote_ppo.py`（auto 时 manifest 不带 `epoch_mult` 键）——判据是键集合，
 #:   按口径 A 的已知限边计入。口径 B 未变（1186）。
-BASELINE_FORM = 1563
+#: 2026-12-02 再 +1 → **1564**：`test_offline_eval_wiring` 钉住 option-low 的 A 层评估
+#:   日志必须说「不适用（走 G3 门禁）」而不是「没配语料」——同一行为（都关 A 层）只能靠
+#:   文案区分，这条判据就是缺陷本身。
+BASELINE_FORM = 1564
 BASELINE_SRC = 1278
 
 

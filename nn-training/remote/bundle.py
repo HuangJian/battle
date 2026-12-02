@@ -83,10 +83,13 @@ CODE_NAME = "code.zip"
 TS_TREE_NAME = "ts_code"
 COURSE_NAME = "course.jsonc"
 README_NAME = "README.md"
+#: option-low 的冻结上层 option 策略（rollout 的 `--option-weights`）。云机没有仓、
+#: `nn-training/weights/**` 又不在 code/ts 两棵树里 ⇒ 必须随包走，导入时铺回计划里那条相对路径。
+OPTION_WEIGHTS_NAME = "option_weights.json"
 
 #: 包内「数据件」（其余是索引/说明）：逐件都要 sha 对账。
 DATA_PARTS = (PLAN_NAME, "manifest.json", "init_weights.json", COURSE_NAME, CODE_NAME)
-OPTIONAL_PARTS = ("opt.tar", "ts_code.zip", "demo.npz", "ref_weights.json")
+OPTIONAL_PARTS = ("opt.tar", "ts_code.zip", "demo.npz", "ref_weights.json", OPTION_WEIGHTS_NAME)
 
 
 # 文件/字节 sha256 —— 唯一实现见 `common.hashing`（本处 re-export：同包调用点与测试不变）。
@@ -150,6 +153,8 @@ class BundleSpec:
     plan_bytes: bytes
     init_weights_path: str | Path
     code_zip_path: str | Path
+    #: option-low 的冻结上层 option 策略；可选件，但 option-low 腿**必须**给（云机每局都要读它）。
+    option_weights_path: str | Path | None = None
     #: hub 上那份 job 目录：非空时从中取 `code.zip` / `ts_code.zip` / opt blob（显式路径优先）。
     job_dir: str | Path | None = None
     ts_code_zip_path: str | Path | None = None
@@ -170,7 +175,7 @@ def export_bundle(spec: BundleSpec) -> dict:
     """
     out_zip, manifest = spec.out_zip, spec.manifest
     plan_bytes, init_weights_path = spec.plan_bytes, spec.init_weights_path
-    code_zip_path = spec.code_zip_path
+    code_zip_path, option_weights_path = spec.code_zip_path, spec.option_weights_path
     job_dir, ts_code_zip_path = spec.job_dir, spec.ts_code_zip_path
     opt_tar_path, hub_url = spec.opt_tar_path, spec.hub_url
     note = spec.note
@@ -199,6 +204,14 @@ def export_bundle(spec: BundleSpec) -> dict:
     init_p = Path(init_weights_path)
     if not init_p.exists():
         raise ProtocolError(f"缺起点权重: {init_p}")
+    # option-low：冻结上层策略是每局 rollout 的输入。不带 = 云机每局 ENOENT（2026-12-02 现场），
+    # 所以导出口就响亮拒发，而不是打一个注定跑不起来的包。
+    optw_raw = b""
+    if option_weights_path:
+        optw_p = Path(option_weights_path)
+        if not optw_p.is_file():
+            raise ProtocolError(f"缺 option 权重（option-low 的 --option-weights）: {optw_p}")
+        optw_raw = optw_p.read_bytes()
     opt_raw = b""
     if opt_tar_path and Path(opt_tar_path).exists():
         opt_raw = Path(opt_tar_path).read_bytes()
@@ -246,6 +259,8 @@ def export_bundle(spec: BundleSpec) -> dict:
         parts["demo.npz"] = demo_raw
     if ref_raw:
         parts["ref_weights.json"] = ref_raw
+    if optw_raw:
+        parts[OPTION_WEIGHTS_NAME] = optw_raw
 
     index = {
         "magic": BUNDLE_MAGIC,
@@ -528,6 +543,43 @@ def safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> list[str]:
     return names
 
 
+def stage_option_weights(root: str | Path) -> str:
+    """把包根的 `option_weights.json` 铺回计划里 `--option-weights` 那条相对路径。
+
+    为什么需要它：计划模板里的 `--option-weights` 是**导出机**的相对路径，而云机的 bun cwd 是
+    TS 运行时树（`nn-training/weights/**` 不在任何一棵代码树里）—— 不铺回去就是每局 ENOENT。
+    铺到 job 根之后，`scratch.mirror_inputs` 会把它镜像进本地盘执行根，`_exec_argv` 再把
+    `--option-weights` 绝化到那里。幂等：同字节不重写。
+
+    返回落点（`""` = 包里没有这份可选件，或计划里根本没有这条旗标）。路径越界（绝对 / `..`）
+    一律不铺（包是不可信输入）。
+    """
+    root_p = Path(root)
+    staged = root_p / OPTION_WEIGHTS_NAME
+    if not staged.is_file():
+        return ""
+    try:
+        plan = json.loads((root_p / PLAN_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    rel = ""
+    for argv in plan.get("argv_template") or []:
+        try:
+            rel = str(argv[argv.index("--option-weights") + 1])
+            break
+        except (ValueError, IndexError):
+            continue
+    rel_p = Path(rel)
+    if not rel or rel_p.is_absolute() or ".." in rel_p.parts:
+        return ""
+    dst = root_p / rel_p
+    raw = staged.read_bytes()
+    if not dst.is_file() or dst.read_bytes() != raw:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(raw)
+    return str(dst)
+
+
 def read_bundle_index(zip_path: str | Path) -> dict:
     """读包索引（不落盘）——导入前先看清楚这是哪个 run 的哪一段。"""
     p = Path(zip_path)
@@ -597,6 +649,8 @@ def import_bundle(zip_path: str | Path, dest: str | Path) -> dict:
             ) from e
     with open(root / BUNDLE_INDEX, "w", encoding="utf-8") as fh:
         json.dump(idx, fh, ensure_ascii=False, indent=1)
+    # 导入即把 option 权重铺回计划要读的位置（缺件 = 非 option-low 包，无动作）。
+    staged_option = stage_option_weights(root)
     return {
         "artifacts_dir": str(root),
         "run_id": idx.get("run_id", ""),
@@ -609,6 +663,7 @@ def import_bundle(zip_path: str | Path, dest: str | Path) -> dict:
         "code_zip": str(root / CODE_NAME),
         "ts_code_zip": str(ts_zip) if ts_zip.exists() else "",
         "ts_code_tree": str(tree) if tree.is_dir() else "",
+        "option_weights": staged_option,
         "hub_url": str(idx.get("hub_url", "") or ""),
         "parts": sorted(set(names)),
     }
