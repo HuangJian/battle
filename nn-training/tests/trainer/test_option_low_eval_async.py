@@ -5,12 +5,15 @@
 lr3e5 gate、11:12:02–11:17:16 wall10 gate，it4 到 11:17:17 才开轮）。A 层 eval 的
 「rollout 绝对优先」机制只包住采集段，管不到这里。
 
-这里钉四件事：
+这里钉五件事（第 5 条 = 2026-12-02 it15 事故）：
   1. `_option_low_eval_join` **立刻返回**，慢门禁留在后台（用「后台已开跑、且尚未结束」
      证明没有同步等，不拿耗时当判据）；
   2. 无 free 槽 ⇒ `GateDeferredError` ⇒ **不 fallback 本机**（等下一轮）；
   3. 收割时落 `eval_log.jsonl` 并更新 streak；
-  4. 上一轮 job 还在跑 ⇒ 本轮不重复提交。
+  4. 上一轮 job 还在跑 ⇒ 本轮不重复提交；
+  5. **数据面与轮次无关**：门禁跑完当拍由后台线程自己写 `eval_log`，不等 `eval_join`。
+     `ppo` 排在 `eval_join` 之前，云机零 worker 时本轮永远走不到第 ⑨ 步（现场 it16 自
+     13:22 pending 到 16:31，it15 两腿的读数在内存里饿了 3h，重启即蒸发）。
 
 注入方式：`ol_gate_cluster` / `ol_gate_local` 是 RoundSteps 的公开缝（生产 = 模块函数），
 测试直接赋实例属性，不 monkeypatch 模块名。
@@ -182,3 +185,49 @@ def test_harvest_runs_on_non_eval_round(tmp_path: Path) -> None:
     rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
     assert rows[-1]["event"] == "eval_summary" and rows[-1]["iter"] == 3
     assert not fake.ol_gate_busy(), "收割后必须释放 job（否则下一评估点永远 busy）"
+
+
+def test_gate_books_without_any_round_step(tmp_path: Path) -> None:
+    """eval 与「其它 it 的 ppo」互不阻塞：门禁跑完当拍就落账，不等任何步骤。
+
+    2026-12-02 it15 事故：`ppo` 在 `ROUND_TASKS` 里排在 `eval_join` 之前，云机零 worker 时
+    本轮永远走不到第 ⑨ 步 —— 两腿 13:33/13:36 就跑完的读数一直躺在 `job.outcome` 里，
+    16:31 重启即蒸发，`eval_log.jsonl` 里永远没有 it15。数据面必须由后台线程自己写。
+    """
+    fake = _Fake(tmp_path)
+    fake.ol_gate_cluster = lambda _spec: _outcome(15)
+    fake._option_low_eval_join(_ctx(15))
+    _wait_idle(fake)
+
+    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    assert log_path.is_file(), "门禁跑完必须自己落账（不许等轮次走到 eval_join）"
+    rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
+    assert rows[-1]["event"] == "eval_summary" and rows[-1]["iter"] == 15
+    assert not fake.ol_gate_busy()
+
+    # 轮次再来收割（控制面）也不许重复落账——数据面幂等。
+    fake._ol_gate_harvest()
+    rows2 = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
+    assert len(rows2) == len(rows), "重复收割不许重复写 eval_log"
+
+
+def test_book_failure_falls_back_to_harvest(tmp_path: Path) -> None:
+    """线程落账失败（盘满/权限）⇒ 主线程收割兜底补写，读数不许丢。
+
+    用「`eval_log.jsonl` 被一个同名目录占住」制造写入失败（`IsADirectoryError ⊂ OSError`），
+    不引入任何白盒注入。
+    """
+    fake = _Fake(tmp_path)
+    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    log_path.mkdir(parents=True)  # 目录占位 ⇒ 追加写必失败
+    fake.ol_gate_cluster = lambda _spec: _outcome(3)
+    fake._option_low_eval_join(_ctx(3))
+    _wait_idle(fake)
+
+    assert log_path.is_dir(), "前提：线程那次写必须失败（否则测不到兜底）"
+
+    log_path.rmdir()
+    fake.step_eval_join(cast(Any, SimpleNamespace(it=4, eval_on_round=False, dist_cfg={})))
+    assert log_path.is_file(), "线程写失败时主线程必须兜底补账"
+    rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
+    assert rows[-1]["event"] == "eval_summary" and rows[-1]["iter"] == 3

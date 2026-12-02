@@ -118,8 +118,12 @@ class _OlGateJob:
     """一次**在后台跑**的 option-low G3 门禁（2026-12-02 异步化）。
 
     为什么需要这个对象：门禁 300s 若留在轮内同步跑，就卡在「本轮 PPO 完成」与「下一轮
-    rollout 开始」之间，rollout 硬被推后。后台线程只写 `outcome/deferred/error`，落账与
-    `decide` 仍由主线程在收割时做（状态机不进线程）。
+    rollout 开始」之间，rollout 硬被推后。
+
+    分工（2026-12-02 二次修正，it15 事故）：
+    - **数据面**（`eval_log.jsonl` 的逐局 `eval` 行 + `eval_summary` 行）= 纯追加、与轮次
+      状态机无关 ⇒ 后台线程拿到 `outcome` 的当拍就写（`job.booked`）。写失败由主线程兜底。
+    - **控制面**（`decide` / 哨兵连击 / 停车）仍只在主线程做，状态机不进线程。
     """
 
     it: int
@@ -133,6 +137,9 @@ class _OlGateJob:
     outcome: GateOutcome | None = None
     deferred: bool = False
     error: str = ""
+    #: 数据面已落盘（后台线程自己写，或主线程兜底补写成功）。
+    booked: bool = False
+    book_error: str = ""
 
 
 def _ol_iter_id(it: int) -> str:
@@ -763,6 +770,10 @@ class RoundSteps:
         立刻停腿，不再空转重试。
         """
         it = ctx.it
+        # ★ 这里**故意不收割** G3 门禁（2026-12-02 it15 事故后的口径）：eval 与「其它 it 的
+        #   ppo」互不阻塞——门禁的数据面（`eval_log`）由后台线程跑完当拍自己落账，不需要
+        #   本步作跳板。把收割塞进 ppo 只是把「等 worker」换成「等另一步被调度」，还是耦合。
+        #   唯一例外是 rollout 让位：采集永远优先于评估（`KIND_FAMILY`）。
         if self._stream_meta is not None:
             # stream（采集与 PPO 波次重叠）随单一 PPO 路径退役（§3）：本机没有 PPO 窗口，
             # 也就没有「集群在 PPO 窗口闲置」这回事。留着响亮失败，绝不静默走错路。
@@ -804,9 +815,10 @@ class RoundSteps:
         """
         it = ctx.it
         if str(getattr(self.args, "mode", "")) == "option-low":
-            # 收割与评估点解耦（2026-12-02）：gate 可能在两个评估点之间就完成，读数不该
-            # 再等 1–2 轮（现场 wall10 it6：12:07:48 集群跑完、12:27:56 才落账，白滞 20min）。
-            # `_ol_gate_harvest` 在 job 未完成时立即返回，每轮调用的成本 ≈ 0。
+            # 收割 = **控制面**（`decide` / 连击 / 停车）。数据面（`eval_log` 行）已由后台
+            # 线程在跑完当拍落盘（`_ol_gate_book`），不依赖本步——所以 PPO 卡住、甚至本轮
+            # 永远走不到这里，读数也不会丢。2026-12-02 it15 事故的教训：别把「写盘」和
+            # 「轮次走到第几步」绑在一起。
             self._ol_gate_harvest()
             if ctx.eval_on_round:
                 self._option_low_eval_join(ctx)
@@ -998,6 +1010,11 @@ class RoundSteps:
                         log(f"[run_rl] option-low G3 it{it}: level 缺 35 关 stageJson — 只跑本机")
                     got = local_fn(local_spec)
                 job.outcome = got
+                # ★ 数据面当场落账（2026-12-02 it15 事故）：eval_log 是纯追加，跟「本轮到
+                #   第几步」没有关系。留在主线程收 = 让「PPO 等不到 worker」变成「读数
+                #   永久丢失」（现场 it15 两腿 13:33/13:36 跑完，it16 的 ppo 自 13:22 起
+                #   零 worker，轮次再没走到第 ⑨ 步，重启后内存里的读数蒸发）。
+                self._ol_gate_book(job)
             except (OSError, ValueError, RuntimeError) as e:
                 # 线程边界：异常不许逃出去（否则 thread 静默死、收割永远等不到）。
                 # 只捕这三族：本腿的失败面就是「文件/子进程（OSError）、参数与装载
@@ -1021,10 +1038,44 @@ class RoundSteps:
             return False
         return job.thread is None or job.thread.is_alive()
 
+    def _ol_gate_book(self, job: _OlGateJob) -> bool:
+        """数据面落账：把一次门禁读数追加进 `eval_log.jsonl`（幂等 = `job.booked`）。
+
+        **与轮次/PPO 无关**：谁先跑完谁写。后台线程拿到 `outcome` 的当拍就调它；主线程
+        只在「线程写失败」时兜底补一次。`decide`/停车不在这里——那是控制面，仍归主线程。
+
+        为什么不做成「主线程收割时统一写」：`ppo` 在 `ROUND_TASKS` 里排在 `eval_join` 之前，
+        云机零 worker 时本轮永远走不到收割 ⇒ 门禁读数只能躺在内存里等重启蒸发
+        （2026-12-02 it15：13:33/13:36 跑完，到 16:31 重启都没落账）。
+        """
+        if job.booked or job.outcome is None:
+            return job.booked
+        outcome = job.outcome
+        try:
+            from worker.eval_rows import append_eval_rows, append_eval_summaries
+
+            eval_log = Path(self._traj_root) / "eval_log.jsonl"
+            if outcome.game_rows:
+                append_eval_rows(eval_log, list(outcome.game_rows))
+            append_eval_summaries(
+                eval_log,
+                [option_low_summary_row(outcome, course_fp=job.course_fp, entropy=job.entropy)],
+            )
+        except OSError as e:
+            job.book_error = f"{type(e).__name__}: {e}"
+            log(
+                f"[run_rl] option-low G3 it{job.it}: eval_log 落账失败 {e!r}"
+                f"（summary: cluster={job.cluster_out}, local={job.local_out}）"
+            )
+            return False
+        job.booked = True
+        return True
+
     def _ol_gate_harvest(self) -> None:
         """收割后台门禁（**非阻塞**）：没跑完就留着，下一轮再看。
 
-        落账与 `decide` 都在主线程做——后台线程只负责跑集群/本机腿，不碰状态机。
+        数据面通常已由后台线程落过账（`_ol_gate_book`）；这里只补「线程写失败」的那次，
+        然后做控制面判定（`decide` / 连击 / 停车）。状态机不进线程。
         """
         job = getattr(self, "_ol_gate_job", None)
         if job is None:
@@ -1048,21 +1099,8 @@ class RoundSteps:
         outcome = job.outcome
         if outcome is None:
             return
-        try:
-            from worker.eval_rows import append_eval_rows, append_eval_summaries
-
-            eval_log = Path(self._traj_root) / "eval_log.jsonl"
-            if outcome.game_rows:
-                append_eval_rows(eval_log, list(outcome.game_rows))
-            append_eval_summaries(
-                eval_log,
-                [option_low_summary_row(outcome, course_fp=job.course_fp, entropy=job.entropy)],
-            )
-        except OSError as e:
-            log(
-                f"[run_rl] option-low G3 it{job.it}: eval_log 落账失败 {e!r}"
-                f"（summary: cluster={job.cluster_out}, local={job.local_out}）"
-            )
+        # 兜底：线程落账失败（或未来的旧 job 形态）才真写；正常路径这里是 no-op。
+        self._ol_gate_book(job)
         new_streak, new_collapse, stop = option_low_decide(
             outcome,
             int(getattr(self, "_ol_sentinel_streak", 0) or 0),
