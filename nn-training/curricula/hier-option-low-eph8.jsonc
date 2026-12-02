@@ -1,0 +1,122 @@
+// 课程 hier-option-low-eph8 — P′-4c option-low 的「同批多训」腿（2026-12-02）
+// ═══════════════════════════════════════════════════════════════════════════
+// 状态：**已设计，未开课**（开课由人手工在控制台点，agent 不起训练腿）。
+//
+// 要验的假设：**同一批数据走得不够**（与 lr1e4 正交的另一半假设）。
+//   ent0 / ent0b 在 lr 1e-5 下 20–21 轮 KL 只有 3.3e-6 / 5.2e-6，每轮只过 4 遍 70 局
+//   的 rollout（epochs=4）。KL 小有两种解释：① 每步走得太小（→ lr1e4 腿）；
+//   ② 同样数据只走了 4 步就收工（→ 本腿）。后者把遍数翻倍，不动步长。
+//   读数对照：ent0 / ent0b（同 lr 1e-5、同 warmstart、不同种子流；KL 中位 3.3e-6 / 5.2e-6）。
+//
+// 与 `hier-option-low-lr3e5` / ent0 的**唯一**差异（单变量）：
+//   · `epochs: 4 → 8`；
+//   · `paired_rotate_seed: 20261208`（20261202–07 已被占用；§15.1 不复用已跑语料）；
+//   · 独立 out/traj/backup（§15.5：新实验必须新路径）。
+// 不动：`lr: 1e-5`（与 ent0 逐字相同）/ mb=1024 / γ=0.995 / λ=0.95 / ENT_COEF=0.0
+// （代码常量，option-low 目前无课程入口）/ α=0.5（代码常量）/ seed_rotate=2（70 局/轮）/
+// 奖励公式与终点项 / 冻结上层 option 策略 / 同一份 warmstart。任务侧一律不动。
+//
+// 成本（实测外推）：PPO 段 414s → ≈828s，轮成本 12.6 → ≈19.6 min；15 轮 ≈4.9h。
+// ⚠ `epochs_eff = ceil(epochs × epoch_mult)`（`remote/plan_run.py:657`）⇒ **控制台
+//   `epoch_mult` 必须是 auto**，否则本腿唯一的变量会被再乘一次，单变量作废。
+//
+// 已知风险（写进预注册，不是事后找补）：epochs 翻倍会让同一批 rollout 被反复利用，
+//   value 头有对这批样本过拟合的倾向 —— 表现为「本轮 KL 上去了，下一轮 eval 反而掉」。
+//   本腿的 KL 上限条款比 lr1e4 更严：任意轮 KL > 0.10 即停（不是 0.15）。
+//
+// 判决口径（2026-12-02 新立，两腿共用；口径 → experiments §195 读数纪律 ②）：
+//   · **140 局哨兵降为纯护栏**：SE 5.3–5.7pp ⇒ 要 LCB>0 需 Δ≥+10.4pp，历史峰值 +2.86pp
+//     ⇒ 对 <10pp 的效应零功效，**不再当「升级 700 局」的前置**。
+//   · 前置换成**训练侧位移**（人判，每 3 轮读 `training_log.jsonl`）：KL 中位进
+//     0.005–0.02、μ 熵 ≥0.025、且 winRate 斜率 >+0.5σ 或 ticks 累计 ≤−400 拍 —— 三条
+//     过了才花 700 局。700 局判决仍用 LCB>0（预注册判决面不变，只换门卫）。
+//
+// 预注册停腿（任一触发即停）：
+//   · it1 KL > 0.05；**任意轮 KL > 0.10**（比 lr1e4 的 0.15 严，见「已知风险」）；
+//   · μ 熵 > 0.5；winRate 连续 2 点 < 0.35；base_destroyed 连续 2 点 > 0.50；
+//   · **hub 在线可认领 PPO 的 GPU worker = 0 持续 > 30 min**（2026-12-02 空转 3h48m 的教训）；
+//   · 15 轮窗口到期。
+//
+// 起跑条件：能认领 PPO 的 GPU worker ≥ 2；`epoch_mult = auto`；`eval_slot_cap` 不设 floor；
+//   与 lr1e4 开课错开一轮。
+//
+// 与另一腿的关系：lr1e4 动「每步多远」，本腿动「同样数据走几步」⇒ 二分「步长 vs 样本
+// 利用」。**两腿不得互比**（不同种子流）。只本腿成 ⇒ lr 不是唯一杠杆；两腿都成 ⇒ 下一轮
+// 才允许叠加（开局就叠 = 两个变量同时动，作废）；都不成 ⇒ 病灶不在更新量，转结构
+// （α / 零初始化输出层 / logit 残差），那才需要动代码 + Paddle 双生 + parity 对账。
+{
+  "version": 5,
+  "name": "hier-option-low-eph8",
+  "mode": "option-low",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  // 采样面：每关每轮 2 局（与 ent0 逐字相同，不动）；新种子基址未被占用。
+  "seed_rotate": 2,
+  "paired_rotate_seed": 20261208,
+
+  // 起点：与 ent0 / ent0b / lr3e5 / wall10 同一份 per-tick warmstart。
+  "bc": "tmp/option-low-warm/weights.json",
+  // 上层 option 策略（冻结）：决定每 tick 的 option 槽与执行器动作。
+  "option_weights": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+
+  // 预算：iters=0 = 无限，实际由 15 轮预注册窗口 + max_hours 双封顶。
+  "iters": 0,
+  "max_hours": 12.0,
+  "lr": 0.00001,
+  // ★ 本腿唯一训练侧变量：每轮过 8 遍（原 4 遍）。
+  "epochs": 8,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+
+  // 评估：每 3 轮跑哨兵 140 局；护栏语义见文件头（只判崩，不判好）。
+  "eval_every": 3,
+
+  "reward": {
+    "formula": [
+      "wKill*kills",
+      "+ wHit*enemyHits",
+      "+ wPickup*min(powerUpsCollected, pickupCap)",
+      "+ wWin*where(clearTick>=0, 1, 0)",
+      "+ wWallKeep*baseWallIntact",
+      "- wPressInt*min(pressExcessCap, max(0, basePressureSum - pressFree*basePressureSamples))",
+      "- wDmg*playerDamageTaken",
+      "- wDeath*playerDeaths",
+      "- wStuck*min(max(0, stuckTicks - stuckFree), stuckCap)",
+      "+ wExplore*min(exploreCap, cellsVisited)",
+    ],
+    "params": {
+      "wKill": 15.0,
+      "wHit": 2.5,
+      "wPickup": 4.0,
+      "pickupCap": 6.0,
+      "wWin": 80.0,
+      "wWallKeep": 26.0,
+      "wPressInt": 1.2,
+      "pressFree": 0.1,
+      "pressExcessCap": 180.0,
+      "wDmg": 0.12,
+      "wDeath": 24.0,
+      "wStuck": 0.08,
+      "stuckFree": 200.0,
+      "stuckCap": 900.0,
+      "wExplore": 0.05,
+      "exploreCap": 220.0,
+    },
+    "terminal": {
+      "timeout": -60.0,
+      "lives_exhausted": -45.0,
+      "base_destroyed": -35.0,
+      "stage_clear": 0.0,
+    },
+    "scheme": "toy",
+  },
+
+  // 产物路径：必须 = `tmp/<课程名>`（hub 课程发现只看目录名 + 开课标记）。
+  "out": "tmp/hier-option-low-eph8/weights.json",
+  "traj": "tmp/hier-option-low-eph8",
+  "backup_dir": "nn-training/weights/hier-option-low-eph8",
+  "backup_prefix": "hier-option-low-eph8",
+}
