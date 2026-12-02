@@ -44,7 +44,7 @@
     "tests/remote/test_bc_epoch_backfill.py": 4,
     "tests/remote/test_bc_http_errors.py": 2,
     "tests/remote/test_blob_batch.py": 9,
-    "tests/remote/test_body_transfer_guard.py": 18,
+    "tests/remote/test_body_transfer_guard.py": 20,
     "tests/remote/test_boot_wire_guard.py": 10,
     "tests/remote/test_bootstrap_proxy.py": 12,
     "tests/remote/test_bulk_sched.py": 3,

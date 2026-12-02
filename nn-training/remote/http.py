@@ -223,18 +223,21 @@ class BodyTimeoutError(TimeoutError):
     `got` / `partial` / `total` 是给上游用的：失败尝试的账（wire 行的 `failed=`）要能读出
     「这一截收了多少」，而不是只拿到一个 `repr(e)`。
 
-    ⚠ 没有 Range 续传（`docs/nn/remote-transport.md:1970` 仍是「先量后裁，未立项」）
-    ⇒ 这截字节**仍然作废**，日志与文案不许写「续传起点」。
+    `partial`（2026-12-02，Range 断点续传）：本次尝试**实际读到的字节**。上游据此续传——
+    `status == 206`（服务端接受了 Range）时并进累积前缀，`status == 200`（忽略了 Range）
+    时这一截是从 0 起的整份前缀，旧前缀作废。`status is None` = 旧调用方（测试/未知）⇒
+    按 206 语义处理。
 
     挂在 `TimeoutError` 之下（而不是新造一族异常）：调用方与既有用例一律按
     `TimeoutError` 捕（那是一条已经存在 5 年的契约面）。
     """
 
-    def __init__(self, msg: str, partial: bytes, total: int) -> None:
+    def __init__(self, msg: str, partial: bytes, total: int, *, status: int | None = None) -> None:
         super().__init__(msg)
         self.partial = partial
         self.got = len(partial)
         self.total = total
+        self.status = status
 
 
 def _recv_some(resp: Any, limit: int) -> bytes:
@@ -286,6 +289,9 @@ def _read_body(
     ② 完整性判据只比本段声明的 `Content-Length`（累计口径会把续传误判成截断）；
     ③ 速率与「预计剩余」用**本段**（前缀不是这一次传的，算进去会虚高）。
 
+    `status`（2026-12-02，Range 断点续传）：从 `resp.status` 读出，写进抛出的异常；
+    上层据此判断 `partial` 是「前缀的尾巴」（206）还是「从头来的整份前缀」（200）。
+
     停滞异常必须**有正文**：上游 `_get_with_retry` 只把 `repr(e)` 写进日志，裸
     `TimeoutError()` 打出来是 `TimeoutError()`——等于没写（2026-09-20 事故现场）。
 
@@ -296,6 +302,7 @@ def _read_body(
          ——慢链路上样本要等一整块（≈300 s），`read1` 之后首块又太小 ⇒ 判一次
          `should=False` 就永久关掉自己（现场那条 343.5 s 的行就是这个形状）。
     """
+    status = getattr(resp, "status", None)
     seg_len = 0
     try:
         seg_len = int(resp.headers.get("Content-Length") or 0)
@@ -326,6 +333,7 @@ def _read_body(
                 + "）——隧道或代理侧的问题，重试",
                 bytes(buf),
                 total,
+                status=status,
             ) from e
         if not block:
             if seg_len and len(buf) < seg_len:
@@ -339,6 +347,7 @@ def _read_body(
                     "——隧道或代理侧的问题，重试",
                     bytes(buf),
                     total,
+                    status=status,
                 )
             return bytes(buf)
         buf += block
@@ -363,7 +372,9 @@ def _read_body(
                     slow_streak += 1
                     if slow_streak >= WIRE_REROLL_PROBES:
                         # 累计口径（`offset + len(buf)`）+ 本段字节（`partial`）：调用方据此续传与记账。
-                        raise WireSlowError(offset + len(buf), rate, remain, partial=bytes(buf))
+                        raise WireSlowError(
+                            offset + len(buf), rate, remain, partial=bytes(buf), status=status
+                        )
                 else:
                     slow_streak = 0
         if total_timeout is not None and now - t0 > total_timeout:
@@ -373,6 +384,7 @@ def _read_body(
                 + "）——链路太慢，重试",
                 bytes(buf),
                 total,
+                status=status,
             )
         if progress is not None and now - last >= BODY_PROGRESS_MIN_SEC:
             last = now
@@ -841,7 +853,12 @@ def _plan_reroll(
     rerolls = state.rerolls + 1
     # 续传（2026-10-12）：这一截**不作废**——并进累积缓冲，下次带 `Range` 接着传。
     # 所以 `wasted` 记 0（真作废只可能来自「服务端忽略 Range」，由 `_wire_note_resend` 记）。
-    parts += e.partial
+    # 2026-12-02：服务端回 200（忽略了 Range）时这一截是从 0 起的整份前缀，不能拼在旧前缀后。
+    if e.status in (None, 206) or not parts:
+        parts += e.partial
+    else:
+        _wire_note_resend(spec.wire_jid, len(parts))
+        parts = bytearray(e.partial)
     _wire_note_reroll(spec.wire_jid, 0)
     # R6：重抽也是「未成功的一次」——花掉的**时间**归 failed=；字节用**本段**（`partial`）
     # 而非累计 `bytes_read`（带 Range 时累计口径会把前几次尝试的字节重复计入）。
@@ -884,6 +901,24 @@ def _plan_settle(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytear
     status = att.status
     body = att.body
     lines: tuple[str, ...] = ()
+    resumed = 0
+    exc = att.exc
+    # 2026-12-02（Range 续传补齐）：截断 / 空闲超时 / 总超时也保留已收字节。`exc.partial`
+    # 是**本次尝试**从 `len(parts)` 起收到的字节 ⇒ 直接并进累积缓冲，下一拍带
+    # `Range: bytes=<len(parts)>-` 接着传。
+    # `status == 200` = 服务端忽略了 Range：这一截是从 0 起的整份前缀，旧前缀作废
+    #（与完整 200 的处理同规，如实记 `_wire_note_resend`）。
+    if isinstance(exc, BodyTimeoutError) and exc.partial:
+        if exc.status in (None, 206) or not parts:
+            parts += exc.partial
+            resumed = len(exc.partial)
+        else:
+            _wire_note_resend(wire_jid, len(parts))
+            parts = bytearray(exc.partial)
+            lines = (
+                f"wire: {wire_seg or path} 服务端不支持 Range（回 200）"
+                f"——已收 {len(exc.partial)} bytes 从 0 重起",
+            )
     if status == 206:
         # 续传的尾巴（服务端接受了 `Range`）⇒ 拼上去就是整份。
         parts += body
@@ -931,8 +966,10 @@ def _plan_settle(spec: WireGet, state: _RetryState, att: _Attempt, parts: bytear
             bytes(parts),
             sleep_sec=backoff,
             log_lines=(
-                f"{path}: 瞬时失败({last}) — {backoff}s 后第 "
-                f"{state.attempt + 1}/{spec.attempts} 次重试",
+                *lines,
+                f"{path}: 瞬时失败({last})"
+                + (f"（带 Range 续传，起点 {len(parts)} bytes）" if resumed else "")
+                + f" — {backoff}s 后第 {state.attempt + 1}/{spec.attempts} 次重试",
             ),
         )
     return _RetryPlan(

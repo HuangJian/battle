@@ -12237,3 +12237,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `tests/remote/test_remote_ppo.py::test_publish_job_epoch_mult_only_when_global_override_is_set`
   （auto 不添键、非 auto 随 job 下发）、dashboard `server-api-route`（白名单 400 / 写盘 / auto 删键）与
   `worker-contribution`（PPO 块头 select、缺省 auto、挡位齐全）。
+
+## §2026-12-02-body-timeout-range-resume（body 截断/超时也走 Range 续传）
+
+- **触发**：云机 `[payload] prefetch … BodyTimeoutError('body 提前结束… 已收 17301504 / 共 18231464')
+  — 2s 后第 2/3 次重试`。hub 的 `/jobs/{id}/payload` 早已支持 `Range: bytes=N-`（2026-10-12），
+  但 worker 只在**低速重抽**（`WireSlowError`）时保留半截；截断/空闲超时/总超时走
+  `BodyTimeoutError`，`_plan_settle` 不并 `partial` ⇒ 每次重试从 0 重传 17MB。
+- **决定**：`BodyTimeoutError` / `WireSlowError` 带 `status`（`_read_body` 从 `resp.status` 传入）；
+  `_plan_settle` 在瞬时失败时把 `exc.partial` 并进累积前缀（206 或前缀为空），服务端回 200
+  （忽略 Range）时旧前缀作废、按本次半截从 0 重起并记 `_wire_note_resend`；日志写
+  「带 Range 续传，起点 N bytes」。`_plan_reroll` 同规。
+- **被否决**：① 只给 payload 特判——`_get_with_retry` 是所有 GET 的唯一实现，按 endpoint 分叉
+  会漏 code/blob；② 不校验 200/206 直接并 `partial`——服务端忽略 Range 时会把「从 0 起的新前缀」
+  拼到旧前缀后，产出静默损坏的整份；③ 把超时挪进重抽路径（既有边界：重抽=幂等 GET 换连接，
+  超时=退避）。
+- **边界**：code/ts_code/blob 端点仍未实现 Range（`_serve_path` 回 200 ⇒ 客户端按整份重来，
+  日志明说）；本次真正受益的是 payload 端点。内存上界 = 一份 payload（与已有重抽续传同）。
+- **回归**：`tests/remote/test_wire_retry_plan.py`（206 续传 / 200 作废重起 / 无 partial 不续）、
+  `tests/remote/test_body_transfer_guard.py`（截断重试带 `range_start=已收` 且 206 拼回整份）。

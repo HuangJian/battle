@@ -149,6 +149,24 @@ def test_stalled_download_is_loud_and_retried(monkeypatch) -> None:
     assert retry and "2s 后第 2/3 次重试" in retry[0]
 
 
+def test_truncated_body_retries_with_range_and_joins_tail(monkeypatch) -> None:
+    """截断重试带 `Range: bytes=N-`，206 的尾巴拼回整份（2026-12-02）。"""
+    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
+    logs: list[str] = []
+    ranges: list[int] = []
+
+    def fake_request(spec, **_kw):
+        ranges.append(spec.range_start)
+        if len(ranges) == 1:
+            raise http_mod.BodyTimeoutError("body 提前结束", b"abc", 6, status=206)
+        return 206, b"def"
+
+    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake_request))
+    out = worker_mod.download_payload("http://hub", "t", "jid1", log=logs.append)
+    assert out == b"abcdef"
+    assert ranges == [0, 3]
+
+
 def test_stalled_download_exhausts_into_retryable(monkeypatch) -> None:
     """停滞耗尽重试 → RetryableError（释放租约、重新领取；语义与旧行为一致）。"""
     monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)

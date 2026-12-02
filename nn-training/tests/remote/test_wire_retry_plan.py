@@ -192,6 +192,29 @@ def test_network_exception_records_got_bytes(seen):
     assert out.state.last == repr(repr(err))
 
 
+def test_truncated_body_keeps_partial_for_range_resume(seen):
+    """截断/超时也续传（2026-12-02）：这一截并进前缀，下一拍带 Range 接着传。"""
+    e = http.BodyTimeoutError("body 提前结束", b"tail", 9, status=206)
+    out = plan(
+        spec(attempts=2), state(attempt=1), attempt(got=4, body=b"repr", exc=e), b"head"
+    )
+    assert out.action is _RetryAction.BACKOFF
+    assert out.parts == b"headtail"
+    assert out.log_lines[0].endswith("2s 后第 2/2 次重试")
+    assert seen.failed == [("", 4, 4.0)]
+
+
+def test_truncated_body_after_ignored_range_restarts_from_zero(seen):
+    """服务端回 200（忽略 Range）时半截是从 0 起的整份前缀：旧前缀作废并记账。"""
+    e = http.BodyTimeoutError("body 提前结束", b"fresh", 9, status=200)
+    out = plan(
+        spec(attempts=2), state(attempt=1), attempt(got=5, body=b"repr", exc=e), b"old"
+    )
+    assert out.action is _RetryAction.BACKOFF
+    assert out.parts == b"fresh"
+    assert seen.resend == [("", 3)]
+
+
 def test_planner_never_logs_or_sleeps(seen, monkeypatch):
     def forbid(_sec):
         raise AssertionError("_plan_after 不许睡眠")
