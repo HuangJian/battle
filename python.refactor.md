@@ -88,7 +88,7 @@
 
 **仍开放的真欠账（按重要性 × 复杂度）**：
 
-1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import 迁移**：G19 只冻结「打私有名」（现 **5 / 1**，仅剩延期 relay）；G21 已冻结全量真实写入（**2,076/266 · 226/80 · 42/34**），新增即红、存量只减不增（G5 **119/44**）。剩余工作是按公开端口/构造注入逐文件降压，不再是「无闸债务」。
+1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import 迁移**：G19 只冻结「打私有名」（现 **5 / 1**，仅剩延期 relay）；G21 已冻结全量真实写入（**2,085/266 · 230/81 · 1/1**，2026-12-02 实测），新增即红、存量只减不增（G5 **113/44**）。私有 import 面已在 trainer / worker / remote 三批清零（42/34 → 1/1，唯一剩量是文档批准暂缓的 relay `_forward`）；剩余工作集中在 monkeypatch / 私有赋值两类，按公开端口/构造注入逐文件降压，不再是「无闸债务」。
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
@@ -2345,7 +2345,7 @@ def build_argparser() -> argparse.ArgumentParser:
 | G18 | 就地 `Thread(...)` 的存量只减不增（所有者 = `Runtime.thread()`） | `tests/test_thread_ownership_budget.py`（**零容忍**：生产面就地 `Thread(...)` 一处都不许 + 扫描自检「>200 文件 + 所有者本人那处数得出」 + `rt.thread(` ≥40 的两向护栏；豁免 `common/runtime.py` / `remote/*_boot.py` / `remote/push_bootstrap.py`） |
 | G16 | 线程池只能由 `common.runtime.Runtime` 建（带 `scope=`） | `tests/test_executor_ownership.py`（AST；**零容忍无基线** —— 2026-11-17 把 10 处就地建池全收进 `Runtime`） |
 | G19 | 测试面「`monkeypatch` 打私有名」只减不增 | `tests/test_monkeypatch_targets_budget.py`（AST；基线 `tests/golden/monkeypatch_private_baseline.json`，**现 5 处 / 1 文件**冻结；dunder 与非字面量目标不算；2026-11-19 新增，对应 §P0-8 第四项） |
-| G21 | 测试/e2e 全量白盒写入只减不增 | `tests/test_whitebox_mutation_budget.py`（AST；基线 `tests/golden/whitebox_mutation_baseline.json`，**2,126/264 · 407/92 · 155/102**；monkeypatch 四种变更 / 私有属性赋值 / 私有 import；2026-11-30 新增） |
+| G21 | 测试/e2e 全量白盒写入只减不增 | `tests/test_whitebox_mutation_budget.py`（AST；基线 `tests/golden/whitebox_mutation_baseline.json`，**2,085/266 · 230/81 · 1/1**；monkeypatch 四种变更 / 私有属性赋值 / 私有 import；2026-11-30 新增。私有 import 面 2026-12-02 清零至唯一暂缓项 `test_rollout_relay._forward`，见 §510） |
 
 **注意**：这些门禁全部是"冻结存量 + 禁止新增"，**不要求一次性清零**——这是本仓门禁文化
 （`EXEMPT_FILES` + 防漂移检查）的自然延伸，也不会让提交被卡死。

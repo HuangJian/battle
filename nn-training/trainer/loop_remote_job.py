@@ -819,7 +819,7 @@ class RemoteJob:
         wire_diet = bool(int(getattr(args, "wire_diet", 1) or 0))
         # ★ 零落盘（plan/payload-zero-disk §3.2）：本轮 dispatch 腿**收到就压好**的 shard 段。
         #   命中即不再读盘/重压（打包只剩拼接 + sha256）；缺的（local 兜底腿 / 预采子进程 /
-        #   配额裁剪后补漏）由 `_pack_segmented` 现场读盘。轮号或 `wire_diet` 对不上 ⇒ `None`
+        #   配额裁剪后补漏）由 `pack_segmented` 现场读盘。轮号或 `wire_diet` 对不上 ⇒ `None`
         #   （宁可慢一轮，也不发一份与 manifest 自述不符的字节）。
         # 发布端格式来源 = `_remote_course_and_shards` 从本轮 shard 自述推断的那一份，
         # 与 `args.corpus_fmt`（采样端 / 全局档）彻底脱钩——段身份、兜底 slim、manifest
