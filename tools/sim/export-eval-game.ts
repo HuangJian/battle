@@ -1259,7 +1259,11 @@ export function runEvalOne(
   // 条件接管（归因臂）：strict 已连通的关保持 bare，避免给本来正常的关白加开局。
   // 2026-12-03：option 线也支持（原实现只 `policy === 'nn'`，而 option 线的动作来自
   // `exec` 而非 `scripted`，接管等于没接）。判据仍是「P1↔P2 不连通才接管」。
-  let openingWanted = openingConnect && (policy === 'nn' || policy === 'hier-option')
+  // 2026-12-03 追加 `god`：**教师对照臂** —— 给 God-AI 也套同一个按需接管（A10），
+  // 用来分开「opening 是通用补丁」还是「专治 NN 卡住」。God 的输入对象同样实现了
+  // `getMoveDirection/isFiring`，`OpeningOverride` 无需区分实现者。
+  let openingWanted =
+    openingConnect && (policy === 'nn' || policy === 'hier-option' || policy === 'god')
   // 默认条件接管（用户 2026-11-15 拍板）：strict 已连通的关不抢方向盘，让 NN 自己学。
   // --opening-all / OPENING_ALL=1 只作 A/B 的全局臂。
   if (openingWanted && !openingAll) {
