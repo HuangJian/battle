@@ -12505,3 +12505,19 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   **代价**：该文件在 `tools/agent/codehash-files.txt` 里 ⇒ codeHash 变 ⇒ 需再一轮 push + 节点重启
   （含 self，否则 `reference_code_hash` 指向旧值、全部节点判「代码不符」）。
   同日 3 个 α=0.5 基线格（0.5 不触发该闸）已在旧代码上跑完，不受这次部署影响。
+
+## §2026-12-03-option-commit-ticks-dead（option 承诺时长不是旋钮：commit 桶撤销）
+
+- **触发**：plan `nn-hierarchical-options` §4.10 拍板 commit=120/240/360，但
+  `src/nn/hier-option-executor.ts:150` 恒 30 且 eval 入口从不传 `replanEvery`
+  ⇒ 承诺粒度一次没测过。b1 又量到 option 臂 H=120 > H=30，先接通再测。
+- **实测**（700 局配对 × 5 档，`hier-option-def.it408` 固定）：最大 |Δ| = 3.14pp
+  （120 拍，p=0.222），五档 p 全 > 0.22，LCB 全负；曲线不单调 ⇒ 噪声。
+  分歧 b/c 对称（`only_base ≈ only_arm`），与 option-low α 网格同指纹。
+- **决定**：① plan §4.10 的 commit 120/240/360 桶**撤销，不实现**；
+  ② 旋钮留代码（缺省 30 逐字节不变）但不进课程面；
+  ③ 不开「长承诺」课程臂（预注册门未过，开了就是白烧 GPU）。
+- **推理**：混合比例（α）与时间粒度（承诺）两个正交旋钮都测空 ⇒ 剩余杠杆不在
+  「怎么混合/诚实多久」，在**选择层**（55.4% vs intent-oracle 64.3%）与
+  **执行器兑现**（64.3% vs God 80.4%）。后续试验不得再拿这两个旋钮重开。
+- **产物**：`reports/option-commit-ticks-20261203.md`；`docs/nn/experiments.md §197`。
