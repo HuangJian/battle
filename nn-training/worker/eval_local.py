@@ -378,6 +378,8 @@ class EvalGameSpec:
     force_slot_when: str = ""
     #: option 条件强制意图诊断臂（2026-12-03）：`<when>:<INTENT>`；空 = 不干预。
     force_intent_when: str = ""
+    #: 击杀轨迹诊断（每 500 拍记 killCount）。
+    kill_trace: bool = False
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -445,6 +447,8 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--force-slot-when", spec.force_slot_when]
     if spec.force_intent_when:
         cmd += ["--force-intent-when", spec.force_intent_when]
+    if spec.kill_trace:
+        cmd += ["--kill-trace"]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:

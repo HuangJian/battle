@@ -613,6 +613,8 @@ interface EvalResult {
   optionTelemetry?: OptionTelemetry
   /** E1 诊断（仅 policy=intent-oracle）：分支不一致率 + 是否 no-filter 臂。 */
   oracleGap?: { ticks: number; branchMismatch: number; noFilter: boolean }
+  /** 击杀轨迹（仅 `--kill-trace`）：每 500 拍的 killCount 快照。 */
+  killTrace?: number[]
   probe?: {
     ticks: number
     decisions: number
@@ -1010,6 +1012,11 @@ export function runEvalOne(
   forceSpec: { slot: number; when: ForceWhen } | null = null,
   /** 条件强制意图白名单（仅 hier-option 线）：满足 when 时换成该意图的 God 白名单。 */
   forceIntentSpec: { intent: IntentId; when: ForceWhen } | null = null,
+  /**
+   * 击杀轨迹（诊断，2026-12-03）：true ⇒ 每 500 拍记一次 `world.killCount`。
+   * 用于分「匀速慢」与「后半崩」（`reports/failure-attrib-20261203.md` 的后续）。
+   */
+  killTraceOn = process.env.KILL_TRACE === '1',
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1453,7 +1460,10 @@ export function runEvalOne(
   let ablateScratch: Float32Array | null = null
   let ablateObsScratch: Uint8Array | null = null
 
+  const killTraceArr: number[] | null = killTraceOn ? [] : null
   while (t < maxTicks) {
+    // 击杀轨迹（诊断）：每 500 拍一次快照；只读 world.killCount，零 RNG。
+    if (killTraceArr && t % 500 === 0) killTraceArr.push(world.killCount)
     // metrics v13（切片 5）：成本流按**决策步**采样（与 rollout `buildMetricsRow` 同刻；
     // 逐拍累加会差 K 倍）。四轴只依赖世界状态，不读策略 ⇒ 各 policy 同口径。
     if (t % decisionK === 0) {
@@ -2310,6 +2320,7 @@ export function runEvalOne(
   return {
     ...(optionTelemetry ? { optionTelemetry } : {}),
     ...(oracleGap ? { oracleGap } : {}),
+    ...(killTraceArr ? { killTrace: killTraceArr } : {}),
     outcome,
     lossDetail,
     cleared,
@@ -2488,6 +2499,8 @@ export function main(argv: string[]): void {
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
+  /** 击杀轨迹诊断（每 500 拍）。 */
+  let killTraceOn = false
   let wver = ''
   let nodeLabel = ''
   // --pack <path>（v3.6）：BCV2 容器输出，语义同 export-rl-rollout（无 shards、空 entries）。
@@ -2526,6 +2539,8 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--oracle-fixed-intent') oracleFixedIntent = argv[++i]
     // option 纯委托（仅 hier-option 线）：targetKind 恒 none，与 E1 白名单子链同语义。
     else if (argv[i] === '--option-delegate') optionDelegate = true
+    // 击杀轨迹诊断（每 500 拍记 killCount；只读 world.killCount，零 RNG）。
+    else if (argv[i] === '--kill-trace') killTraceOn = true
     // option 条件强制槽（仅 hier-option 线）：--force-slot-when <when>:<slot>
     else if (argv[i] === '--force-slot-when') {
       const raw = String(argv[++i] ?? '')
@@ -2748,6 +2763,7 @@ export function main(argv: string[]): void {
     forceIntentWhen !== null
       ? { intent: forceIntentName as IntentId, when: forceIntentWhen }
       : null,
+    killTraceOn,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。
@@ -2768,6 +2784,7 @@ export function main(argv: string[]): void {
     ...(policy === 'option-low' ? { optionLowAlpha } : {}),
     ...(res.optionTelemetry ? { optionTelemetry: res.optionTelemetry } : {}),
     ...(res.oracleGap ? { oracleGap: res.oracleGap } : {}),
+    ...(res.killTrace ? { killTrace: res.killTrace } : {}),
     ...(res.probe ? { probe: res.probe } : {}),
     // R11：失败细分 + 基地族顶层直出（此前只存在于 `scorable` 嵌套层）。
     lossDetail: res.lossDetail ?? null,

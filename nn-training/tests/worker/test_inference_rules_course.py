@@ -163,6 +163,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "force_slot_when": "",
         # option 条件强制意图诊断臂：空 = 不干预。
         "force_intent_when": "",
+        # 击杀轨迹诊断：缺省关。
+        "kill_trace": False,
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))

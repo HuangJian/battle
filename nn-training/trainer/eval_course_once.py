@@ -275,6 +275,7 @@ def _to_tool_row(row: dict, meta: dict, n_stages: int, seed0: int, games: int) -
         **({"replanTicks": row["replanTicks"]} if row.get("replanTicks") else {}),
         # E1 诊断（2026-12-03）：只有 intent-oracle 行才有（旧行逐字节不变）。
         **({"oracleGap": row["oracleGap"]} if row.get("oracleGap") else {}),
+        **({"killTrace": row["killTrace"]} if row.get("killTrace") else {}),
     }
 
 
@@ -414,6 +415,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.force_slot_when = str(spec.get("forceSlotWhen") or "")
     # option 条件强制意图诊断臂（2026-12-03）：`<when>:<INTENT>`；空 = 不干预。
     args.force_intent_when = str(spec.get("forceIntentWhen") or "")
+    # 击杀轨迹诊断（2026-12-03）：每 500 拍快照 killCount。
+    args.kill_trace = bool(spec.get("killTrace"))
     return args
 
 

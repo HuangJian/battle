@@ -263,6 +263,8 @@ class FetchTaskSpec:
     force_slot_when: str = ""
     #: option 条件强制意图诊断臂（2026-12-03，hier-option 线）：`<when>:<INTENT>`。
     force_intent_when: str = ""
+    #: 击杀轨迹诊断（2026-12-03）：每 500 拍记 killCount。
+    kill_trace: bool = False
     #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
@@ -343,6 +345,8 @@ def task_params(spec: FetchTaskSpec) -> dict:
         params["forceSlotWhen"] = spec.force_slot_when
     if spec.force_intent_when:
         params["forceIntentWhen"] = spec.force_intent_when
+    if spec.kill_trace:
+        params["killTrace"] = "1"
     # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。
     if spec.option_wver:
         params["optionWver"] = spec.option_wver

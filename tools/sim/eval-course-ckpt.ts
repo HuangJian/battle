@@ -263,6 +263,8 @@ export interface CourseOnceSpec {
   forceSlotWhen?: string
   /** option 条件强制意图诊断臂（仅 policy=hier-option）：`<when>:<INTENT>`。 */
   forceIntentWhen?: string
+  /** 击杀轨迹诊断：每 500 拍记 killCount。 */
+  killTrace?: boolean
 }
 
 export function buildSpec(o: {
@@ -288,6 +290,7 @@ export function buildSpec(o: {
   optionDelegate?: boolean
   forceSlotWhen?: string
   forceIntentWhen?: string
+  killTrace?: boolean
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -317,6 +320,7 @@ export function buildSpec(o: {
   if (o.optionDelegate) spec.optionDelegate = true
   if (o.forceSlotWhen) spec.forceSlotWhen = o.forceSlotWhen
   if (o.forceIntentWhen) spec.forceIntentWhen = o.forceIntentWhen
+  if (o.killTrace) spec.killTrace = true
   return spec
 }
 
@@ -995,6 +999,7 @@ async function main(): Promise<void> {
     optionDelegate: flag('option-delegate') || undefined,
     forceSlotWhen: arg('force-slot-when') || undefined,
     forceIntentWhen: arg('force-intent-when') || undefined,
+    killTrace: flag('kill-trace') || undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

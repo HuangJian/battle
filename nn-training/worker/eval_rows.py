@@ -468,6 +468,9 @@ def eval_arm_fields(manifest: dict | None) -> dict:
     # 只在 intent-oracle 报告里存在 ⇒ 旧行逐字节不变。
     if manifest.get("oracleGap"):
         out["oracleGap"] = manifest["oracleGap"]
+    # 击杀轨迹（2026-12-03）：只在 --kill-trace 时存在于报告 ⇒ 旧行不受影响。
+    if manifest.get("killTrace"):
+        out["killTrace"] = manifest["killTrace"]
     return out
 
 

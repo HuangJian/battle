@@ -165,6 +165,7 @@ def eval_rule_kwargs(args: object) -> dict:
         "option_delegate": bool(getattr(args, "option_delegate", False)),
         "force_slot_when": str(getattr(args, "force_slot_when", "") or ""),
         "force_intent_when": str(getattr(args, "force_intent_when", "") or ""),
+        "kill_trace": bool(getattr(args, "kill_trace", False)),
     }
 
 
