@@ -25,6 +25,7 @@ import json
 import sys
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -483,8 +484,13 @@ def test_claim_unknown_job_409(tmp_path: Path) -> None:
 # ═══════════════════════════ worker 侧：403 丢弃 / 取活三件套 ═══════════════════════════
 
 
+def _life(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `LifecyclePorts` 字段（未传的保持当前值）。"""
+    monkeypatch.setattr(JL, "LIFE", replace(JL.LIFE, **over))
+
+
 def _patch_request(monkeypatch: pytest.MonkeyPatch, status: int, body: bytes = b"{}") -> None:
-    monkeypatch.setattr(JL, "WIRE", PortPair(lambda *a, **k: (status, body)), raising=True)
+    _life(monkeypatch, wire=PortPair(lambda *a, **k: (status, body)))
 
 
 def test_post_result_403_backup_is_discard_not_failure(
@@ -521,29 +527,19 @@ def test_job_cancelled_is_not_a_failure_class() -> None:
 
 def test_acquire_job_prefers_highest_and_skips_none(monkeypatch: pytest.MonkeyPatch) -> None:
     """取活三件套：`none`（已 landed）必弃、demoted 换下家、选到最高档的就 claim。"""
-    monkeypatch.setattr(
-        JL,
-        "peek_jobs",
-        lambda *a, **k: (
+    _life(monkeypatch, peek_jobs=lambda *a, **k: (
             [
                 {"job_id": "done1", "course": "cA"},
                 {"job_id": "busy1", "course": "cA"},
                 {"job_id": "free1", "course": "cB"},
             ],
             False,
-        ),
-        raising=True,
-    )
-    monkeypatch.setattr(
-        JL,
-        "request_priority",
-        lambda *a, **k: {
+        ))
+    _life(monkeypatch, request_priority=lambda *a, **k: {
             "epoch": 7,
             "priorities": {"done1": PRIORITY_NONE, "busy1": PRIORITY_MEDIUM, "free1": PRIORITY_HIGHEST},
             "reasons": {},
-        },
-        raising=True,
-    )
+        })
     claimed: list[tuple[str, object]] = []
 
     def _claim(spec, **k):
@@ -552,7 +548,7 @@ def test_acquire_job_prefers_highest_and_skips_none(monkeypatch: pytest.MonkeyPa
             return {"job_id": spec.jid, "manifest": {"job_id": spec.jid}, "status": "ok", "lease_token": "t"}
         return None
 
-    monkeypatch.setattr(JL, "claim_job", _claim, raising=True)
+    _life(monkeypatch, claim_job=_claim)
     logs: list[str] = []
     got = W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="A", log=logs.append))
     assert got is not None and got["job_id"] == "free1"
@@ -562,36 +558,26 @@ def test_acquire_job_prefers_highest_and_skips_none(monkeypatch: pytest.MonkeyPa
 
 def test_acquire_job_demoted_moves_to_next_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
     """claim 回 demoted ⇒ 试下一份（§2.3 ④：还有别的活就换）。"""
-    monkeypatch.setattr(
-        JL,
-        "peek_jobs",
-        lambda *a, **k: ([{"job_id": "a1", "course": "cA"}, {"job_id": "b1", "course": "cB"}], False),
-        raising=True,
-    )
-    monkeypatch.setattr(
-        JL,
-        "request_priority",
-        lambda *a, **k: {"epoch": 1, "priorities": {}, "reasons": {}},
-        raising=True,
-    )
+    _life(monkeypatch, peek_jobs=lambda *a, **k: ([{"job_id": "a1", "course": "cA"}, {"job_id": "b1", "course": "cB"}], False))
+    _life(monkeypatch, request_priority=lambda *a, **k: {"epoch": 1, "priorities": {}, "reasons": {}})
 
     def _claim(spec, **k):
         if spec.jid == "a1":
             return {"job_id": spec.jid, "status": "demoted", "priority": PRIORITY_LOW}
         return {"job_id": spec.jid, "manifest": {"job_id": spec.jid}, "status": "ok", "lease_token": "t"}
 
-    monkeypatch.setattr(JL, "claim_job", _claim, raising=True)
+    _life(monkeypatch, claim_job=_claim)
     got = W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="A", log=lambda m: None))
     assert got is not None and got["job_id"] == "b1"
 
 
 def test_acquire_job_halt_and_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     """停机达令上浮；hub 不可达（peek 返回 None）⇒ None（外层按「无 job」退避重试）。"""
-    monkeypatch.setattr(JL, "peek_jobs", lambda *a, **k: ([], True), raising=True)
+    _life(monkeypatch, peek_jobs=lambda *a, **k: ([], True))
     assert W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="A", log=lambda m: None)) == {"halt": True}
-    monkeypatch.setattr(JL, "peek_jobs", lambda *a, **k: None, raising=True)
+    _life(monkeypatch, peek_jobs=lambda *a, **k: None)
     assert W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="A", log=lambda m: None)) is None
-    monkeypatch.setattr(JL, "peek_jobs", lambda *a, **k: ([], False), raising=True)
+    _life(monkeypatch, peek_jobs=lambda *a, **k: ([], False))
     assert W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="A", log=lambda m: None)) is None
 
 
@@ -599,26 +585,14 @@ def test_acquire_job_falls_back_to_highest_when_priority_unreachable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """priority 问询失败不空转：按「无人在做」选（唯一性由 hub 的 claim 闸兜底）。"""
-    monkeypatch.setattr(
-        JL, "peek_jobs", lambda *a, **k: ([{"job_id": "solo", "course": "cA"}], False), raising=True
-    )
-    monkeypatch.setattr(
-        JL,
-        "request_priority",
-        lambda *a, **k: {"epoch": None, "priorities": {}, "reasons": {}},
-        raising=True,
-    )
-    monkeypatch.setattr(
-        JL,
-        "claim_job",
-        lambda spec, **k: {
+    _life(monkeypatch, peek_jobs=lambda *a, **k: ([{"job_id": "solo", "course": "cA"}], False))
+    _life(monkeypatch, request_priority=lambda *a, **k: {"epoch": None, "priorities": {}, "reasons": {}})
+    _life(monkeypatch, claim_job=lambda spec, **k: {
             "job_id": spec.jid,
             "manifest": {"job_id": spec.jid},
             "status": "ok",
             "lease_token": "t",
-        },
-        raising=True,
-    )
+        })
     got = W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="A", log=lambda m: None))
     assert got is not None and got["job_id"] == "solo"
 
@@ -664,7 +638,7 @@ def test_worker_loop_cancel_abandons_and_never_reports_failure(
 def test_cancel_watcher_sets_event_only_on_landed(monkeypatch: pytest.MonkeyPatch) -> None:
     """取消环：只有**正面证据**（`landed=True`）才置位；问不到（None）不算赢。"""
     states: list[dict | None] = [None, {"landed": False}, {"landed": True}]
-    monkeypatch.setattr(JL, "job_status", lambda *a, **k: states.pop(0), raising=True)
+    _life(monkeypatch, job_status=lambda *a, **k: states.pop(0))
     stop = threading.Event()
     fired = threading.Event()
     th = W.start_cancel_watcher(
@@ -690,7 +664,7 @@ def test_cancel_watcher_sets_event_only_on_landed(monkeypatch: pytest.MonkeyPatc
         polled.set()  # 探针已问过一次（**事件**）
         return {"landed": False}
 
-    monkeypatch.setattr(JL, "job_status", _status, raising=True)
+    _life(monkeypatch, job_status=_status)
     saw_poll: list[bool] = []
 
     def _stop_soon() -> None:
@@ -857,25 +831,15 @@ def test_acquire_job_claims_with_the_mode_the_candidate_carries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """候选带 `mode="backup"` ⇒ 认领就发 backup（模式由 hub 定：只有它知道有没有活租约）。"""
-    monkeypatch.setattr(
-        JL,
-        "peek_jobs",
-        lambda *a, **k: ([{"job_id": "x1", "course": "cA", "mode": CLAIM_MODE_BACKUP}], False),
-        raising=True,
-    )
-    monkeypatch.setattr(
-        JL,
-        "request_priority",
-        lambda *a, **k: {"epoch": 3, "priorities": {"x1": PRIORITY_MEDIUM}, "reasons": {}},
-        raising=True,
-    )
+    _life(monkeypatch, peek_jobs=lambda *a, **k: ([{"job_id": "x1", "course": "cA", "mode": CLAIM_MODE_BACKUP}], False))
+    _life(monkeypatch, request_priority=lambda *a, **k: {"epoch": 3, "priorities": {"x1": PRIORITY_MEDIUM}, "reasons": {}})
     seen: list[str] = []
 
     def _claim(spec, **k):
         seen.append(spec.mode)
         return {"job_id": spec.jid, "manifest": {"job_id": spec.jid}, "status": "backup", "lease_token": ""}
 
-    monkeypatch.setattr(JL, "claim_job", _claim, raising=True)
+    _life(monkeypatch, claim_job=_claim)
     got = W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="B"))
     assert seen == [CLAIM_MODE_BACKUP], "空闲 worker 领在飞的活 = 备份副本，不是独占"
     assert got is not None and got["status"] == "backup" and got["lease_token"] == ""
@@ -885,25 +849,15 @@ def test_acquire_job_unknown_mode_falls_back_to_exclusive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """候选里的 mode 是未知值 ⇒ 保守回独占（不静默背下别人给的档）。"""
-    monkeypatch.setattr(
-        JL,
-        "peek_jobs",
-        lambda *a, **k: ([{"job_id": "x1", "course": "cA", "mode": "sideways"}], False),
-        raising=True,
-    )
-    monkeypatch.setattr(
-        JL,
-        "request_priority",
-        lambda *a, **k: {"epoch": 1, "priorities": {"x1": PRIORITY_HIGHEST}, "reasons": {}},
-        raising=True,
-    )
+    _life(monkeypatch, peek_jobs=lambda *a, **k: ([{"job_id": "x1", "course": "cA", "mode": "sideways"}], False))
+    _life(monkeypatch, request_priority=lambda *a, **k: {"epoch": 1, "priorities": {"x1": PRIORITY_HIGHEST}, "reasons": {}})
     seen: list[str] = []
 
     def _claim(spec, **k):
         seen.append(spec.mode)
         return {"job_id": spec.jid, "manifest": {"job_id": spec.jid}, "status": "ok", "lease_token": "t"}
 
-    monkeypatch.setattr(JL, "claim_job", _claim, raising=True)
+    _life(monkeypatch, claim_job=_claim)
     assert W.acquire_job(AcquireSpec("http://hub", "tok", worker_id="B")) is not None
     assert seen == [CLAIM_MODE_EXCLUSIVE]
 

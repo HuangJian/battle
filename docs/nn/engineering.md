@@ -44,6 +44,19 @@
 >
 
 
+## §522 P0-8 第九十二刀：生命周期簇测试收出 `LifecyclePorts`（2026-12-03）
+
+`tests/hub/test_priority_schedule.py` **36 → 16**（先收 `JL` 这一组）。`remote/job_lifecycle.py`
+新增 `LifecyclePorts` / `LIFE`（末置 dataclass，缺省 `None` ⇒ 调用点 `(LIFE.x or x)`）：
+
+- `peek_jobs` / `request_priority` / `claim_job` / `job_status` 四个簇内互调步骤收成字段；
+  `wire` 字段缺省回退模块级 `WIRE`（对象本身已是端口），15 个 `WIRE.request/add` 调用点改成
+  `(LIFE.wire or WIRE)`。
+- 测试 helper `_life(monkeypatch, **over: object)`（`replace(JL.LIFE, **over)`）：21 处
+  `patch JL.<名>` / `patch JL.WIRE` 一次装配，`_patch_request` 也走它。
+- 剩 16 = `W.acquire_job/run_job/post_result`（6）与 `JR.*`（9）+ helper；下一刀按模块分组。
+- 全仓 G21 1,657 → 1,637（266 文件），私有赋值 / 私有 import 不动。
+
 ## §521 P0-8 第九十一刀：单轮 rollout 测试收出 `IterPorts`（2026-12-03）
 
 `tests/remote/test_remote_iter.py` **31 → 23**（本文件最大的一组先收）。`worker/iter_rollout.py`
