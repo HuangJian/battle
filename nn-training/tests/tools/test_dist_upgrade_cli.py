@@ -25,6 +25,15 @@ import common.distribution
 import remote.node_upgrade
 from tools import dist_upgrade_cli
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零七刀）。
+
+    本文件的 patch 面全是公开注入点（升级护栏 / 节点探活 / 代码哈希）。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 NODE = {"id": "mac", "url": "http://192.168.0.88:8443", "authKey": "k", "pingHash": "a" * 64}
 SPEC = {"expected_hash": "b" * 64, "branch": "goal-nn", "nodes": [NODE]}
 
@@ -51,7 +60,7 @@ def test_current_node_short_circuits(monkeypatch: pytest.MonkeyPatch) -> None:
         called.append((a, k))
         return True, "x"
 
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade_guarded", fake)
+    _set(monkeypatch, remote.node_upgrade, request_upgrade_guarded=fake)
     out = dist_upgrade_cli.run_spec({**SPEC, "nodes": [{**NODE, "pingHash": "b" * 64}], "dirty": []})
     assert out["results"] == [{"id": "mac", "ok": False, "reason": "current"}]
     assert called == []  # hash 相同 ⇒ 一个 POST 都不该发
@@ -68,7 +77,7 @@ def test_stale_node_maps_to_shared_guard(monkeypatch: pytest.MonkeyPatch) -> Non
         )
         return True, "restart-requested"
 
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade_guarded", fake)
+    _set(monkeypatch, remote.node_upgrade, request_upgrade_guarded=fake)
     out = dist_upgrade_cli.run_spec({**SPEC, "dirty": ["src/x.ts"], "cooldown_sec": 30})
     assert out["results"] == [{"id": "mac", "ok": True, "reason": "restart-requested"}]
     assert out["dirty"] == [], "git 脏树守卫退役后报告恒为空表"
@@ -80,8 +89,10 @@ def test_stale_node_maps_to_shared_guard(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_dirty_none_no_longer_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     """git 脏树守卫退役：`dirty=null` 不再起 git 进程，报告字段恒为空表。"""
-    monkeypatch.setattr(
-        remote.node_upgrade, "request_upgrade_guarded", lambda *a, **k: (True, "restart-requested")
+    _set(
+        monkeypatch,
+        remote.node_upgrade,
+        request_upgrade_guarded=lambda *a, **k: (True, "restart-requested"),
     )
     out = dist_upgrade_cli.run_spec({**SPEC, "dirty": None})
     assert out["dirty"] == [], "dirty=null 不再探测 git，报告恒为空表"
@@ -96,7 +107,7 @@ def test_self_node_skips_dirty_probe(monkeypatch: pytest.MonkeyPatch) -> None:
         seen["branch"] = spec.branch
         return True, "restart-requested"
 
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade_guarded", fake)
+    _set(monkeypatch, remote.node_upgrade, request_upgrade_guarded=fake)
     out = dist_upgrade_cli.run_spec(
         {
             "expected_hash": "b" * 64,
@@ -117,7 +128,7 @@ def test_dry_run_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
         called.append(1)
         return True, "x"
 
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade_guarded", fake)
+    _set(monkeypatch, remote.node_upgrade, request_upgrade_guarded=fake)
     out = dist_upgrade_cli.run_spec({**SPEC, "dry_run": True, "dirty": ["src/z.ts"]})
     assert called == []
     assert out["results"][0]["reason"] == "planned"
@@ -135,7 +146,7 @@ def test_run_spec_dispatches_in_parallel(monkeypatch: pytest.MonkeyPatch) -> Non
         arrived.append(nid)
         return True, "restart-requested"
 
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade_guarded", fake)
+    _set(monkeypatch, remote.node_upgrade, request_upgrade_guarded=fake)
     nodes = [
         {"id": f"n{i}", "url": f"http://10.0.0.{i + 1}:8443", "authKey": "k", "pingHash": ""}
         for i in range(3)
@@ -233,9 +244,9 @@ def test_scan_pings_itself_and_only_stale_is_upgraded(
             return {"codeHash": "a" * 64, "agentVersion": "abc"}
         return {"codeHash": "b" * 64, "agentVersion": "def"}
 
-    monkeypatch.setattr(remote.node_upgrade, "node_ping", fake_ping)
+    _set(monkeypatch, remote.node_upgrade, node_ping=fake_ping)
     posted: list[str] = []
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade", _recorder(posted))
+    _set(monkeypatch, remote.node_upgrade, request_upgrade=_recorder(posted))
     out = dist_upgrade_cli.run_scan(
         {"cfg_path": cfg_path, "branch": "goal-nn", "dirty": [], "expected_hash": "b" * 64}
     )
@@ -251,10 +262,10 @@ def test_scan_pings_itself_and_only_stale_is_upgraded(
 def test_scan_expected_hash_defaults_to_local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = _write_cfg(tmp_path, {"nodes": [CFG["nodes"][0]]})
     remote.node_upgrade.reset_restart_state()
-    monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "a" * 64)
-    monkeypatch.setattr(remote.node_upgrade, "node_ping", _ping_a)
+    _set(monkeypatch, common.codehash, compute_code_hash=lambda: "a" * 64)
+    _set(monkeypatch, remote.node_upgrade, node_ping=_ping_a)
     posted: list[str] = []
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade", _recorder(posted))
+    _set(monkeypatch, remote.node_upgrade, request_upgrade=_recorder(posted))
     out = dist_upgrade_cli.run_scan({"cfg_path": cfg_path, "branch": "goal-nn"})
     assert out["results"][0]["reason"] == "current" and posted == []
 
@@ -263,9 +274,9 @@ def test_scan_seen_memo_suppresses_restart(tmp_path: Path, monkeypatch: pytest.M
     """跨调用 memo（seen）预置回 `_RESTARTS.seen` ⇒ dedup 分支与常驻循环逐字一致。"""
     cfg_path = _write_cfg(tmp_path, {"nodes": [CFG["nodes"][0]]})
     remote.node_upgrade.reset_restart_state()
-    monkeypatch.setattr(remote.node_upgrade, "node_ping", _ping_a)
+    _set(monkeypatch, remote.node_upgrade, node_ping=_ping_a)
     posted: list[str] = []
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade", _recorder(posted))
+    _set(monkeypatch, remote.node_upgrade, request_upgrade=_recorder(posted))
     # 第一次：真发（并返回 pingHash 供调用方持久化）。
     first = dist_upgrade_cli.run_scan(
         {"cfg_path": cfg_path, "branch": "goal-nn", "dirty": [], "expected_hash": "b" * 64}
@@ -286,14 +297,14 @@ def test_scan_seen_memo_suppresses_restart(tmp_path: Path, monkeypatch: pytest.M
 def test_scan_dry_run_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = _write_cfg(tmp_path, CFG)
     remote.node_upgrade.reset_restart_state()
-    monkeypatch.setattr(common.distribution, "node_ping", _ping_a)
+    _set(monkeypatch, common.distribution, node_ping=_ping_a)
     called: list[str] = []
 
     def _fake_scan(cfg: dict, *a: object, **k: object) -> list:
         called.append("x")
         return []
 
-    monkeypatch.setattr(remote.node_upgrade, "upgrade_stale_nodes", _fake_scan)
+    _set(monkeypatch, remote.node_upgrade, upgrade_stale_nodes=_fake_scan)
     out = dist_upgrade_cli.run_scan({"cfg_path": cfg_path, "dry_run": True, "expected_hash": "b" * 64})
     assert called == []  # dry 连扫描升级路径都不进
     assert {r["id"]: r["reason"] for r in out["results"]} == {"stale": "stale", "current": "stale"}
@@ -338,9 +349,9 @@ def test_scan_seen_atsec_expires_dedup_cooldown(
     该节点再也收不到升级指令（跨调用持续压制）。
     """
     cfg_path = _write_cfg(tmp_path, {"nodes": [CFG["nodes"][0]]})
-    monkeypatch.setattr(remote.node_upgrade, "node_ping", _ping_a)
+    _set(monkeypatch, remote.node_upgrade, node_ping=_ping_a)
     posted: list[str] = []
-    monkeypatch.setattr(remote.node_upgrade, "request_upgrade", _recorder(posted))
+    _set(monkeypatch, remote.node_upgrade, request_upgrade=_recorder(posted))
 
     # 一小时前下发过（memo 里带着当时的时刻）⇒ 冷却窗（缺省 600s）已过 ⇒ 再发一次
     remote.node_upgrade.reset_restart_state()

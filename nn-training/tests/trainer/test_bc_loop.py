@@ -41,6 +41,15 @@ from worker.bc_ledger import (
 from worker.loop_round import ROUND_NEXT, ROUND_SMOKE_STOP, ROUND_WAIT
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零八刀）。
+
+    本文件的 patch 面全是公开注入点（BC 腿各步 / hub 线 / 假提交）。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class FakeHub:
     """假 hub：`/result` 前 `ready_after-1` 次 404（排队中），之后给结果。"""
 
@@ -100,7 +109,7 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> FakeHub:
     h = FakeHub()
     # ★ 注入点 = HTTP 面的所有者（`bc_ingest` 也向它取 `_request`）；
     # `hub_client._request` 是转发名，照它打补丁是**空操作**。
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(h.request))
+    _set(monkeypatch, hub_http, WIRE=PortPair(h.request))
     return h
 
 
@@ -160,20 +169,20 @@ def rec(monkeypatch: pytest.MonkeyPatch) -> Recorder:
 
     import remote.push_client as push_client
 
-    monkeypatch.setattr(bc_loop, "collect_corpus", collect_corpus)
-    monkeypatch.setattr(bc_loop, "publish_bc_job", publish_bc_job)
-    monkeypatch.setattr(bc_round_job, "verify_and_land_bc", verify_and_land_bc)
-    monkeypatch.setattr(bc_loop, "archive_round", archive_round)
-    monkeypatch.setattr(bc_loop, "train_local_bc", train_local_bc)
-    monkeypatch.setattr(bc_loop, "mark_job_completed", lambda p, jid: r.marked.append(str(jid)))
-    monkeypatch.setattr(push_client, "submit_job", FakeSubmit.submit_job)
+    _set(monkeypatch, bc_loop, collect_corpus=collect_corpus)
+    _set(monkeypatch, bc_loop, publish_bc_job=publish_bc_job)
+    _set(monkeypatch, bc_round_job, verify_and_land_bc=verify_and_land_bc)
+    _set(monkeypatch, bc_loop, archive_round=archive_round)
+    _set(monkeypatch, bc_loop, train_local_bc=train_local_bc)
+    _set(monkeypatch, bc_loop, mark_job_completed=lambda p, jid: r.marked.append(str(jid)))
+    _set(monkeypatch, push_client, submit_job=FakeSubmit.submit_job)
 
     # 收官路径的 hub 停机令：真实调用会打网络
     def fake_halt(base: str, token: str, halt: bool, **kw: Any) -> bool:
         r.halts.append((base, token, bool(halt)))
         return True
 
-    monkeypatch.setattr(hub_client, "set_cloud_halt", fake_halt)
+    _set(monkeypatch, hub_client, set_cloud_halt=fake_halt)
     return r
 
 
@@ -242,14 +251,16 @@ def test_publish_records_code_snapshot_freshness(
         (job_dir / "manifest.json").write_text("{}", encoding="utf-8")
         return {"job_id": "jid-stale", "code_sha256": "a" * 64}
 
-    monkeypatch.setattr(bc_loop, "iter_bc_shard_dirs", lambda *a, **k: [shard])
-    monkeypatch.setattr(bc_loop, "git_head", lambda: "deadbeef")
-    monkeypatch.setattr(
-        bc_loop, "published_code_zip", lambda *a, **k: (tmp_path / "code.zip", "a" * 64, True)
+    _set(monkeypatch, bc_loop, iter_bc_shard_dirs=lambda *a, **k: [shard])
+    _set(monkeypatch, bc_loop, git_head=lambda: "deadbeef")
+    _set(
+        monkeypatch,
+        bc_loop,
+        published_code_zip=lambda *a, **k: (tmp_path / "code.zip", "a" * 64, True),
     )
-    monkeypatch.setattr(bc_loop, "workspace_code_sha", lambda *a, **k: "b" * 64)
-    monkeypatch.setattr(bc_loop, "resolve_bc_init_weights", lambda _c: None)
-    monkeypatch.setattr(bc_loop, "publish_job", fake_publish)
+    _set(monkeypatch, bc_loop, workspace_code_sha=lambda *a, **k: "b" * 64)
+    _set(monkeypatch, bc_loop, resolve_bc_init_weights=lambda _c: None)
+    _set(monkeypatch, bc_loop, publish_job=fake_publish)
 
     manifest = bc_loop.publish_bc_job(
         bc_loop.PublishBcSpec(
@@ -303,7 +314,7 @@ def test_publish_bc_job_fixed_uses_rl_shard_pattern(
         captured["spec"] = spec
         return []
 
-    monkeypatch.setattr(bc_loop, "iter_bc_shard_dirs", fake_iter)
+    _set(monkeypatch, bc_loop, iter_bc_shard_dirs=fake_iter)
     with pytest.raises(SystemExit, match="无完整 BC shard"):
         bc_loop.publish_bc_job(
             bc_loop.PublishBcSpec(
@@ -430,7 +441,7 @@ def test_land_rejection_is_loud_and_terminal(
     def reject(*_a: Any, **_k: Any) -> None:
         raise RuntimeError("BC 校验失败: data_fp 不匹配（云=10275b6e… 本地=e3b0c442…）")
 
-    monkeypatch.setattr(bc_round_job, "verify_and_land_bc", reject)
+    _set(monkeypatch, bc_round_job, verify_and_land_bc=reject)
     with pytest.raises(SystemExit):
         loop._land(1, "jid-reject", {"job_id": "jid-reject"}, {"metrics": {}})
 

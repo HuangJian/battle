@@ -34,6 +34,15 @@ from remote.cloud_pool import CLOUD_EVAL_POOL
 from remote.offline_eval import CLOUD_NODE, CloudEvalSpec, eval_plan_of, run_cloud_eval
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零六刀）。
+
+    本文件的 patch 面全是公开注入点（池工厂 / bun / 本机执行器 / 捕获函数）。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _course(eval_stages: str = "0", n_seeds: int = 2) -> SimpleNamespace:
     return SimpleNamespace(
         eval_stages=eval_stages,
@@ -121,8 +130,8 @@ def test_cloud_eval_builds_one_pool_and_hands_it_to_every_game(
         built.append((spec.bun, str(spec.ts_dir), spec.workers, spec.for_script))
         return pool
 
-    monkeypatch.setattr(offline_eval.serve_pool, "make_pool", fake_make)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _set(monkeypatch, offline_eval.serve_pool, make_pool=fake_make)
+    _set(monkeypatch, offline_eval, find_bun=lambda *_a, **_k: "bun")
     seen: list[object] = []
 
     def fake_runner(spec, *_a, **_kw):
@@ -131,7 +140,7 @@ def test_cloud_eval_builds_one_pool_and_hands_it_to_every_game(
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.01,
                 "stage": spec.stage, "seed": spec.seed}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, offline_eval, run_local_eval_game=fake_runner)
     course = _course(n_seeds=2)
     ts = _ts_root(tmp_path)
     msgs, log = _logs()
@@ -170,13 +179,13 @@ def test_cloud_eval_closes_the_pool_even_when_a_game_explodes(
     """执行面出意外（执行器抛）也不得漏掉关池——否则段末留下常驻进程。"""
     pool = FakePool(spawned=2)
 
-    monkeypatch.setattr(offline_eval.serve_pool, "make_pool", lambda *_a, **_k: pool)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _set(monkeypatch, offline_eval.serve_pool, make_pool=lambda *_a, **_k: pool)
+    _set(monkeypatch, offline_eval, find_bun=lambda *_a, **_k: "bun")
 
     def boom(*_a, **_k):
         raise RuntimeError("kaboom")
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", boom)
+    _set(monkeypatch, offline_eval, run_local_eval_game=boom)
     course = _course(n_seeds=1)
     out = run_cloud_eval(
         CloudEvalSpec(
@@ -202,8 +211,8 @@ def test_cloud_eval_skips_pooling_when_the_pool_cannot_start(
     """池起不来（服务不可用/协议漂移）⇒ 不传池、整轮照跑（只慢不错）。"""
     pool = FakePool(spawned=0)
 
-    monkeypatch.setattr(offline_eval.serve_pool, "make_pool", lambda *_a, **_k: pool)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _set(monkeypatch, offline_eval.serve_pool, make_pool=lambda *_a, **_k: pool)
+    _set(monkeypatch, offline_eval, find_bun=lambda *_a, **_k: "bun")
     seen: list[object] = []
 
     def fake_runner(spec, *_a, **_kw):
@@ -211,7 +220,7 @@ def test_cloud_eval_skips_pooling_when_the_pool_cannot_start(
         Path(spec.out_dir).mkdir(parents=True, exist_ok=True)
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.0}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, offline_eval, run_local_eval_game=fake_runner)
     course = _course(n_seeds=1)
     msgs, log = _logs()
     out = run_cloud_eval(
@@ -245,8 +254,8 @@ def test_cloud_eval_reuses_the_keeper_pool_for_the_same_ts_sha(
         built.append(1)
         return pool
 
-    monkeypatch.setattr(offline_eval.serve_pool, "make_pool", fake_make)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _set(monkeypatch, offline_eval.serve_pool, make_pool=fake_make)
+    _set(monkeypatch, offline_eval, find_bun=lambda *_a, **_k: "bun")
 
     def fake_runner(spec, *_a, **_kw):
         p = spec.pool
@@ -255,7 +264,7 @@ def test_cloud_eval_reuses_the_keeper_pool_for_the_same_ts_sha(
         Path(spec.out_dir).mkdir(parents=True, exist_ok=True)
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.0}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, offline_eval, run_local_eval_game=fake_runner)
     sha = "a" * 64
     course = _course(n_seeds=1)
     kw: dict[str, Any] = dict(
@@ -300,7 +309,7 @@ def test_cloud_eval_env_switch_disables_pooling(
 ) -> None:
     """`NN_SERVE_POOL=0` ⇒ 连 `make_pool` 都不建（本批之前的逐局 spawn 行为）。"""
     monkeypatch.setenv(serve_pool.ENV_SWITCH, "0")
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _set(monkeypatch, offline_eval, find_bun=lambda *_a, **_k: "bun")
     seen: list[object] = []
 
     def fake_runner(spec, *_a, **_kw):
@@ -308,7 +317,7 @@ def test_cloud_eval_env_switch_disables_pooling(
         Path(spec.out_dir).mkdir(parents=True, exist_ok=True)
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.0}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, offline_eval, run_local_eval_game=fake_runner)
     course = _course(n_seeds=1)
     out = run_cloud_eval(
         CloudEvalSpec(
@@ -359,7 +368,7 @@ def test_run_local_eval_game_prefers_the_pool(tmp_path: Path, monkeypatch) -> No
     def explode(*_a, **_k):  # 一次性路径被调用 = 失败
         raise AssertionError("池可用时不该走 run_eval_runner_capture")
 
-    monkeypatch.setattr(eval_local, "run_eval_runner_capture", explode)
+    _set(monkeypatch, eval_local, run_eval_runner_capture=explode)
     man = eval_local.run_local_eval_game(
         eval_local.EvalGameSpec(
             bun=sys.executable,
@@ -399,7 +408,7 @@ def test_run_local_eval_game_falls_back_when_the_pool_declines(
         used.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
 
-    monkeypatch.setattr(eval_local, "run_eval_runner_capture", fake_capture)
+    _set(monkeypatch, eval_local, run_eval_runner_capture=fake_capture)
     man = eval_local.run_local_eval_game(
         eval_local.EvalGameSpec(
             bun=sys.executable,
@@ -433,7 +442,7 @@ def test_run_local_eval_game_without_pool_never_touches_it(
         called.append(1)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(eval_local, "run_eval_runner_capture", fake_capture)
+    _set(monkeypatch, eval_local, run_eval_runner_capture=fake_capture)
     man = eval_local.run_local_eval_game(
         eval_local.EvalGameSpec(
             bun=sys.executable,

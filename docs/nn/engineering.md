@@ -44,6 +44,15 @@
 >
 
 
+## §536–§539 P0-8 第一百零六~零九刀：四个同型文件收口成 `_set`（2026-12-04）
+
+同一批机械收尾（**生产端全部零改动**，每文件一个 `_set(monkeypatch, target, **over)`
+helper）：`tests/remote/test_offline_eval_pool.py`（池工厂 / bun / 本机执行器 / 捕获
+函数，17 → 1）、`tests/tools/test_dist_upgrade_cli.py`（升级护栏 / 探活 / 代码哈希，
+17 → 1）、`tests/trainer/test_bc_loop.py`（BC 腿各步 / hub 线 / 假提交，17 → 1）、
+`tests/trainer/test_precollect_ready.py`（配置读 / 指纹 / 完成集 / 假时钟，17 → 1）。
+全仓 G21 **1,443 → 1,379**。聚焦 75 passed，Ruff 通过。
+
 ## §534/§535 P0-8 第一百零四/零五刀：`test_dist_weights` 与 `test_serve_skipped_retry` 收口成 `_set`（2026-12-04）
 
 同型收尾：`tests/common/test_dist_weights.py` 的 13 处只有 `node_request` /
