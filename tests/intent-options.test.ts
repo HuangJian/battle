@@ -89,18 +89,22 @@ describe('P′-4a option slot vocab', () => {
 })
 
 describe('P′-4a option command rules', () => {
-  it('HUNT：敌 > 道具 > 纯委托；break 只对敌目标', () => {
+  it('HUNT：**纯委托**（targetKind=none，target 交候选链）；break 槽退化为 direct', () => {
+    // 2026-12-03 变更（§199）：HUNT 不再注入 target。注入会把执行切到 `NNOption` 的
+    // 「目标执行」分支（自己 navigateTowards + 开火），绕过 God 的 7 候选链 ——
+    // 700 局配对实测 54.29% → 76.43%（+22.14pp，LCB +18.18）。原用例钉的是旧行为。
     const hunt = buildOptionCommandFromContext(0, ENEMY)
     expect(hunt).toMatchObject({
       option: 'HUNT',
-      targetKind: 'enemy',
+      targetKind: 'none',
       pathMode: 'direct',
       param: 0,
     })
+    // 槽 1（HUNT_break）在纯委托下与槽 0 等价：break 需要目标，而 target 不再注入。
     const huntBreak = buildOptionCommandFromContext(1, ENEMY)
-    expect(huntBreak).toMatchObject({ targetKind: 'enemy', pathMode: 'break' })
+    expect(huntBreak).toMatchObject({ targetKind: 'none', pathMode: 'direct' })
     const pickup = buildOptionCommandFromContext(1, { ...NO_TARGET, hasPowerUp: true })
-    expect(pickup).toMatchObject({ targetKind: 'powerup', pathMode: 'direct', target: null })
+    expect(pickup).toMatchObject({ targetKind: 'none', pathMode: 'direct', target: null })
     const none = buildOptionCommandFromContext(1, NO_TARGET)
     expect(none).toMatchObject({ option: 'HUNT', targetKind: 'none', pathMode: 'direct' })
   })
@@ -137,7 +141,7 @@ describe('P′-4a option command rules', () => {
 
   it('越界槽回退 HUNT_direct（mask 已保证不发生，行为必须有定义）', () => {
     const cmd = buildOptionCommandFromContext(99, ENEMY)
-    expect(cmd).toMatchObject({ option: 'HUNT', targetKind: 'enemy', pathMode: 'direct', param: 0 })
+    expect(cmd).toMatchObject({ option: 'HUNT', targetKind: 'none', pathMode: 'direct', param: 0 })
   })
 })
 

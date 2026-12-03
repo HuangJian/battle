@@ -232,8 +232,16 @@ export function buildOptionCommandFromContext(
   let target: NNOptionTarget | null = null
   let targetId: number | null = null
   if (def.option === 'HUNT') {
-    if (ctx.hasEnemy) targetKind = 'enemy'
-    else if (ctx.hasPowerUp) targetKind = 'powerup'
+    // ── HUNT 是**纯委托**：不填 targetKind，target 交给 God 候选链自己解析 ──────
+    // 2026-12-03（§199）：这里原来在有敌时填 `targetKind='enemy'`、有道具填 `'powerup'`，
+    // 而 `NNOption` 对非 none 的 targetKind 走「目标执行」分支（自己 navigateTowards +
+    // 自己开火），**绕过 God 的 7 候选链**（清场/切角/追击/废射门判断全丢）。
+    // 700 局配对实测：54.29% → 76.43%（只把 targetKind 强制 none，+22.14pp，
+    // LCB +18.18，p<10⁻⁴），且与 E1 74.00 / 固定 HUNT 75.14 / God 79.00 两两不显著。
+    // HUNT 白名单本来就含 hunt/engage/aggro/firingLane/unifiedCandidates/pickup/dodge，
+    // 「追谁 / 捡哪个道具」由候选链按局面仲裁，不需要注入。
+    // 副作用（已接受）：HUNT_break 因 targetKind=none 退化为 direct，槽 1 成等价槽；
+    // break 语义要恢复必须重新设计「有目标的 carve」，不在这里补。
   } else if (def.option === 'INTERCEPT_BASE') {
     if (ctx.threatened && ctx.hasEnemy) {
       targetKind = 'enemy'

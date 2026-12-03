@@ -41,6 +41,29 @@ base_pressure 36.6% / ring 31.0% / combat 30.9%。
 **产物**：`reports/option-exec-path-20261203.md`、`tmp/e1-gap/{delegate,fixed-HUNT}/rows.jsonl`、
 一致率诊断 `tmp/agreement/agg.json`（工具 `tools/sim/option-agreement.ts`）。
 
+### §199 追记：只改 HUNT（落地第一刀）= **72.43%**，吃掉 22.14 里的 18.14
+
+`buildOptionCommandFromContext` 的 HUNT 分支删掉（enemy + powerup 都不注入，纯委托），
+其余不动；700 局同面板：
+
+| 配置 | 胜/700 | 率 | 对策略 |
+|---|---:|---:|---:|
+| 原样（HUNT 填 enemy） | 380 | 54.29% | — |
+| **只改 HUNT（纯委托）** | **507** | **72.43%** | **+18.14pp（LCB +14.11，p<10⁻⁴）** |
+| 全部委托（`--option-delegate`） | 535 | 76.43% | +22.14pp |
+| God | 553 | 79.00% | +24.71pp |
+
+`只改 HUNT − 全部委托` = **−4.00pp（SE 2.04 / LCB −7.35 / p=0.0584）** ⇒ 边缘显著，
+缺口落在 **IB/HOLD 的 `targetKind`（anchor/enemy）注入**上：这两类窗口只占 7.7%，
+但全在「基地受压」的关键局面。
+
+**已知副作用（已接受）**：HUNT_break（槽 1）因 targetKind=none 退化为 direct，
+与槽 0 等价 ⇒ 6 槽实际只剩 5 个有效槽。break 语义要恢复必须重新设计「有目标的 carve」。
+
+**未做（需拍板）**：IB/HOLD 是否也纯委托。去掉它们的 `targetKind` 等于废掉
+`intent_target=defense` 变体（`targetId` 逐 tick 追踪威胁敌是它唯一的行为差异），
+不是一行能顺手带的改动。
+
 ---
 
 ## §198 E1 天花板同口径重测：选择层 **19.7pp** / 执行器兑现 **5.0pp**（2026-12-03）

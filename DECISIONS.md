@@ -12561,3 +12561,18 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   ④ §P′-3 的 byte-identical 只覆盖「同一 option 命令的委托等价」，不覆盖「targetKind
      切换实现」——以后任何「等价」声明都必须写明覆盖的输入域。
 - **产物**：`reports/option-exec-path-20261203.md`、`docs/nn/experiments.md §199`。
+
+## §2026-12-03-hunt-pure-delegate（HUNT 不注入 target：+18.14pp，落地第一刀）
+
+- **决定**：`buildOptionCommandFromContext` 的 HUNT 分支删掉——不再填
+  `targetKind='enemy'/'powerup'`，HUNT 成为**纯委托**（target 由 God 候选链自己解析）。
+- **依据**：§2026-12-03-option-target-kind-bypass 的 A/B（全委托 +22.14pp）。
+  本刀只改 HUNT（占 89% 窗口），700 局实测 **54.29% → 72.43%（+18.14pp，LCB +14.11）**，
+  吃掉 22.14 里的 18.14；与全委托差 −4.00pp（p=0.0584，边缘）。
+- **副作用（明确接受）**：HUNT_break（槽 1）因 targetKind=none 与槽 0 等价 ⇒ 6 槽实际
+  5 个有效槽；break 语义要恢复需重新设计「有目标的 carve」，不在此补。
+- **不做（需单独拍板）**：IB/HOLD 的 `targetKind`（anchor/enemy）是否也纯委托。
+  那等于废掉 `intent_target=defense` 变体（`targetId` 是它唯一的行为差异）。
+- **口径断裂**：这是执行器语义变更 ⇒ 2026-12-03 之前的 hier-option 线读数
+  （48.71/54.29/55.43 系列）与之后**不可相减**，只能当新实验臂。
+- **回归**：`tests/intent-options.test.ts` 的 HUNT 用例改钉纯委托（原用例钉的是旧行为）。
