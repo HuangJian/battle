@@ -23,7 +23,7 @@ def _ensure_bc_code(hub: str, token: str, log: Callable[[str], None]) -> None:
     if BOOT.bc_code_ready():
         return
     log("BC：本机还没有包内代码 ⇒ 从 hub /code 取一份（与 RL 任务包同一权威源）")
-    ensure_code(None, log, hub=hub, token=token)
+    (BOOT.ensure_code or ensure_code)(None, log, hub=hub, token=token)
 
 
 def _run_bc_once(
@@ -121,7 +121,7 @@ def run_bc_course(
       · 连续 `idle_wait_sec` 没有可领的 job ⇒ 返回 0（在线 trainer 还没发布下一份）；
       · job 失败（rc<0）⇒ 返回 1（与 RL 的 `rc≠0 立即停` 同一条纪律）。
     """
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         log(f"BC 课程 {course}：没有 hub/token ⇒ 本拍不跑（这门课由在线 trainer 发布 job）")
@@ -153,7 +153,9 @@ def run_bc_course(
             return 0
         # 静默取清单：BC 课可能在等下一份 job，每 5s 打一遍「清单 N 条」会把日志刷爆。
         # 取不到时由下面这一行说明（错误本身仍可见）。
-        tasks = fetch_task_list(hubs[0], token, lambda _m: None, worker=worker)
+        tasks = (BOOT.fetch_task_list or fetch_task_list)(
+            hubs[0], token, lambda _m: None, worker=worker
+        )
         if tasks is None:
             log(f"BC 课程 {course}：清单取不到 ⇒ 本拍收工（下一拍再来）")
             return 0
@@ -229,7 +231,7 @@ def try_take_bc_job(
     """
     if holding:
         return ""
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         return ""

@@ -182,7 +182,9 @@ def test_credentials_are_read_before_any_network_change() -> None:
     assert "creds: dict" in rl, "BatchRlAsk 必须带 creds 字段（别让每条腿自己去读）"
     rl_fn = src[src.index("def _run_batch_rl(") :]
     rl_fn = rl_fn[: rl_fn.index("\ndef ")]
-    assert rl_fn.index("spec.creds") < rl_fn.index("run_one_course("), (
+    # 2026-12-03（P0-8）：逐课腿是端口对象 `(BOOT.run_one_course or run_one_course)(…)`，
+    # 判据按被调名认（同上一条 `BOOT.run_batch(`）。
+    assert rl_fn.index("spec.creds") < rl_fn.index("BOOT.run_one_course"), (
         "_run_batch_rl 必须从 spec 拿已读好的凭据，再调 run_one_course"
     )
     assert "creds: dict" in src[src.index("def _run_auto(") :][:400], "_run_auto 同上"
@@ -195,7 +197,7 @@ def test_credentials_are_read_before_any_network_change() -> None:
     # 时序判据跟着搬：`obtain_pack` 仍只出现在一个收 `creds` 的地方。
     per_pack = src[src.index("def _choose_pack(") :]
     per_pack = per_pack[: per_pack.index("\ndef ")]
-    assert "pack = obtain_pack(" in per_pack
+    assert "pack = (BOOT.obtain_pack or obtain_pack)(" in per_pack
     sig = src[src.index("def obtain_pack(") : src.index("def obtain_pack(") + 200]
     assert "creds: dict" in sig, "obtain_pack 必须收下已读好的凭据，而不是自己去读"
 

@@ -482,6 +482,38 @@ class BootPorts(NamedTuple):
     #: `_build_opener`：带 tailnet 代理判据的 urllib opener。
     build_opener: Callable[[], urllib.request.OpenerDirector]
 
+    # ── 2026-12-03（P0-8 第八十二刀）：队列/取包/跑课的可注入步骤 ─────────────
+    #: `hub_candidates`：按 `HUB_URL` + Secrets 候选排 hub 顺序。
+    hub_candidates: Callable[..., list[str]] | None = None
+    #: `fetch_task_list`：`GET /offline/tasks` → 清单；`None` = hub 不支持/不可达。
+    fetch_task_list: Callable[..., list[dict] | None] | None = None
+    #: `claim_course`：领一门课的租约 → `(token, reason)`。
+    claim_course: Callable[..., tuple[str, str]] | None = None
+    #: `run_one_course`：跑一局（`_run_batch` 的每门课）。
+    run_one_course: Callable[..., int] | None = None
+    #: `resolve_courses`：点名/队列两种问法 → picks / blocked / 原始行。
+    resolve_courses: Callable[..., tuple[list[dict], list[dict], list[dict]]] | None = None
+    #: `heartbeat_loop`：续租守护线程的 stop event。
+    heartbeat_loop: Callable[..., threading.Event] | None = None
+    #: `release_course`：交还租约。
+    release_course: Callable[..., None] | None = None
+    #: `probe_hub`：`/ping` 探活。
+    probe_hub: Callable[..., bool] | None = None
+    #: `obtain_pack`：取任务包（可能 `None` = 可选腿没拿到）。
+    obtain_pack: Callable[..., Path | None] | None = None
+    #: `ensure_code`：把包里的 `code.zip` 落成 `dest` 的权威码树。
+    ensure_code: Callable[..., None] | None = None
+    #: `ensure_ts_tree`：把包里的 `ts/` 落成 `dest` 的 TypeScript 树。
+    ensure_ts_tree: Callable[..., None] | None = None
+    #: `fetch_resume`：从 hub 拉锚点轮次铺进 `dest_dir`。
+    fetch_resume: Callable[..., Path | None] | None = None
+    #: `install_progress_pinger`：装进度打点钩子 → 收尾结算函数。
+    install_progress_pinger: Callable[..., Callable[[], str]] | None = None
+    #: `local_artifacts`：本机已有产物的清单（`None` = 没有）。
+    local_artifacts: Callable[..., dict | None] | None = None
+    #: `is_kaggle`：当前会话是否跑在 Kaggle（tailscale 与代理改写的判据）。
+    is_kaggle: Callable[[], bool] | None = None
+
 
 def _build_opener() -> urllib.request.OpenerDirector:
     """显式 ProxyHandler —— Colab 的 `urlopen()` 不读 HTTP_PROXY 环境变量（2026-09-16 实测）。
@@ -654,7 +686,7 @@ def restore_from_backup(dest: str | Path, backup_root: str | Path, log: Callable
     （计划 §3.4 的抽屉只装这些）⇒ 恢复后的会话仍要靠任务包或 hub `/code` 拿工具态
     （那是 `ensure_code` 的既有顺序，不是新的失败面）。
     """
-    local = local_artifacts(dest)
+    local = (BOOT.local_artifacts or local_artifacts)(dest)
     if local is not None:
         log(f"本地产物齐全（it{local['last_it']}）—— 不看网络盘备份（恢复只在本地空时发生）")
         return local
@@ -667,7 +699,7 @@ def restore_from_backup(dest: str | Path, backup_root: str | Path, log: Callable
     if not deliverable.install_backup(backup_root, Path(dest), log):
         log(f"WARN 从备份恢复到本地根失败（{backup_root} → {dest}）—— 按老规矩重来（不拿半截当产物）")
         return None
-    after = local_artifacts(dest)
+    after = (BOOT.local_artifacts or local_artifacts)(dest)
     if after is None:
         log(f"WARN 恢复后本地产物仍不齐（{dest}）—— 按老规矩重来")
         return None
@@ -691,7 +723,7 @@ def claim_local_course(dest: str | Path, course: str, log: Callable[[str], None]
     只在这确实是产物根（三件齐）且**还没有标记**时写：已有标记属于别的课 ⇒ 一个字都不动
     —— 那是「别的课在这儿跑过」的证据，覆盖它等于把事故现场洗掉。
     """
-    if not course or local_artifacts(dest) is None:
+    if not course or (BOOT.local_artifacts or local_artifacts)(dest) is None:
         return
     root = Path(dest)
     have = read_local_course_name(root)
@@ -899,7 +931,7 @@ def hub_candidates(cfg: dict, creds: dict) -> list[str]:
         u = _hub_url(raw)
         if u and u not in out:
             out.append(u)
-    ip = "" if is_kaggle() else str(creds.get("HUB_IP") or "").strip()
+    ip = "" if (BOOT.is_kaggle or is_kaggle)() else str(creds.get("HUB_IP") or "").strip()
     if ip:
         try:
             resolved = BOOT.load_tailscale_boot().resolve_hub_url("", ip, int(cfg.get("hub_port") or 0))
@@ -1200,7 +1232,7 @@ def _try_hubs(
     for hub in hubs:
         if hub in broken:
             continue
-        if not probe_hub(hub, tok, log):
+        if not (BOOT.probe_hub or probe_hub)(hub, tok, log):
             broken.append(hub)
             continue
         log(f"hub 在线: {hub}")
@@ -1260,7 +1292,7 @@ def obtain_pack(
     tries_raw = cfg.get("hub_tries")
     max_hub_tries = DEFAULT_HUB_TRIES if tries_raw is None else max(0, int(tries_raw))
     deadline = time.time() + max(0.0, wait_s)
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     hubs_tried_ts = False
     prompted = False
     hub_broken: list[str] = []
@@ -1295,7 +1327,7 @@ def obtain_pack(
                 if ip:
                     # 之前的失败是「还没入 tailnet」，不是「地址不对」——清掉黑名单重试全部候选。
                     hub_broken.clear()
-                    hubs = hub_candidates(cfg, creds)
+                    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
                     continue
             if max_hub_tries and hub_tries >= max_hub_tries:
                 hub_parked = True
@@ -1346,7 +1378,7 @@ def ensure_tailscale(cfg: dict, creds: dict, log: Callable[[str], None]) -> str:
     命名空间，**正是**上面那个事故的现场；换不来隧道，只换来一个改坏了的代理环境。
     所以这一层（而不是调用点）做短路：任何将来新增的调用点都不会绕过它。
     """
-    if is_kaggle():
+    if (BOOT.is_kaggle or is_kaggle)():
         log("Kaggle 环境 ⇒ 跳过 tailscale（起不来隧道，且 userspace 引导会改坏平台代理）")
         return ""
     key = str(creds.get("TS_AUTHKEY") or "").strip()
@@ -1952,7 +1984,7 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
     `产物根` 可能与 `ctx.dest` 不同：产物根里是**别的课**的进度时（课程身份判据见
     `local_belongs_to_course`），本课产物改落 `<dest>/<课>`，老产物一个字不动。
     """
-    local = local_artifacts(ctx.dest)
+    local = (BOOT.local_artifacts or local_artifacts)(ctx.dest)
     explicit_zip = str(ctx.ccfg.get("task_zip") or "").strip()
     force_pack = bool(ctx.ccfg.get("force_pack", False)) or bool(explicit_zip)
     if (ctx.dest / STATE_NAME).is_file() and local is None:
@@ -1990,7 +2022,7 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
             f"本机已有产物 it{local['last_it']}（计划 it{local['start_it']} → it{local['end_it']}，"
             f"run={local['run_id'] or '-'}）——取包只为判一件事：它是不是本机进度的加长段"
         )
-        pack = obtain_pack(
+        pack = (BOOT.obtain_pack or obtain_pack)(
             ctx.ccfg, ctx.creds, ctx.log, ctx.work, stop=ctx.keepalive_stop, optional=True, lease=ctx.lease
         )
         if pack is None:
@@ -1998,7 +2030,9 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
     else:
         if local is None:
             ctx.log(f"本机没有可续跑的产物（{ctx.dest}）——按老规矩取包起跑")
-        pack = obtain_pack(ctx.ccfg, ctx.creds, ctx.log, ctx.work, stop=ctx.keepalive_stop, lease=ctx.lease)
+        pack = (BOOT.obtain_pack or obtain_pack)(
+            ctx.ccfg, ctx.creds, ctx.log, ctx.work, stop=ctx.keepalive_stop, lease=ctx.lease
+        )
 
     # ── 产物根的课程身份（★ 2026-11-22 现场：g10-press 停课后被 g9-def 续训）────────────
     # 「本机优先」的隐含前提是**同一门课**：产物根是机器级的，而 hub 每次重启都可能派另一门课
@@ -2024,7 +2058,7 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
             ctx.log(f"⇒ 本课产物改落课程子目录：{dest}（老产物一个字不动）")
             # 该课自己的网络盘抽屉照旧是恢复源：本地空 ⇒ 把没回传的轮次接回来
             restore_from_backup(dest, Path(ctx.net) / ctx.deliverable.BACKUP_DIR_NAME, ctx.log)
-            local = local_artifacts(dest)
+            local = (BOOT.local_artifacts or local_artifacts)(dest)
             has_local = local is not None and not force_pack
             if local is not None:
                 ctx.log(
@@ -2082,8 +2116,8 @@ def _probe_hub(ccfg: dict, creds: dict, token: str, log: Callable[[str], None], 
     # 「hub 入站隧道不稳定」那一侧多一次失败（而且它一旦偶然通了，就会把这条腿悄悄改回
     # HTTP 补传 —— P0-1 的同一种病）。
     if not push_mode:
-        for cand in hub_candidates(ccfg, creds):
-            if probe_hub(cand, token, log):
+        for cand in (BOOT.hub_candidates or hub_candidates)(ccfg, creds):
+            if (BOOT.probe_hub or probe_hub)(cand, token, log):
                 hub = cand
                 break
     else:
@@ -2200,8 +2234,8 @@ def _resolve_course_targets(
     token = str(creds.get("HUB_TOKEN") or "")
     hub = _probe_hub(ccfg, creds, token, log, spec.push_mode)
 
-    ensure_code(prep.pack, log, dest=prep.dest, hub=hub, token=token)
-    ensure_ts_tree(prep.pack, log, dest=prep.dest)
+    (BOOT.ensure_code or ensure_code)(prep.pack, log, dest=prep.dest, hub=hub, token=token)
+    (BOOT.ensure_ts_tree or ensure_ts_tree)(prep.pack, log, dest=prep.dest)
     from remote.notebook_runtime import resolve_device  # code.zip 已在 sys.path 上
 
     run_loop_main = spec.run_loop_main
@@ -2232,7 +2266,9 @@ def _resolve_course_targets(
     elif hub:
         # 续跑锚点：hub 手里可能有更新的（自回传 / 人工导入的）完整轮次。先取它，
         # 再交给 run_loop——于是「重领任务」= 从最新进度接着跑，而不是从头重跑。
-        resume_dir = fetch_resume(hub, token, spec.course, prep.work / "resume", log)
+        resume_dir = (BOOT.fetch_resume or fetch_resume)(
+            hub, token, spec.course, prep.work / "resume", log
+        )
     # ★ `tok_file` 必须先置空：`live_backfeed=False`（或 hub 不可达）时下面不会赋值，
     #   而它又被传进 `build_run_argv`——原来那条路会 `NameError`（纯离线盘一直没跑到）。
     tok_file = ""
@@ -2302,7 +2338,7 @@ def _attach_course_progress(
             Path(spec.push_outbox) / OFFLINE_PUSH_PROGRESS_NAME, log
         )
     if targets.hub and spec.lease:
-        return install_progress_pinger(
+        return (BOOT.install_progress_pinger or install_progress_pinger)(
             PingerSpec(
                 targets.hub,
                 targets.token,
@@ -2785,7 +2821,9 @@ def _reclaim_lease(
     写下的 `<work>/.worker-id`（同一次会话内不变）。
     """
     try:
-        lease, why = claim_course(hub, token, course, worker_id_of(work, log), log)
+        lease, why = (BOOT.claim_course or claim_course)(
+            hub, token, course, worker_id_of(work, log), log
+        )
     except Exception as e:
         log(f"[打点] 重新领租约异常（忽略）：{type(e).__name__}: {e}")
         return ""
@@ -3304,7 +3342,7 @@ def resolve_courses(spec: CoursesAsk) -> tuple[list[dict], list[dict], list[dict
         return [{"course": c, "pack_sha256": "", "kind": "rl"} for c in explicit], [], []
     if probe is not None and probe.get("unsupported"):
         raise SystemExit(_no_courses_msg("hub 没有 /offline/tasks（本会话已探过）"))
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     if not hubs:
         raise SystemExit(
             _no_courses_msg("没有可用的 hub 地址（HUB_URL / CFG.hub_url / HUB_IP 都没配）")
@@ -3313,7 +3351,7 @@ def resolve_courses(spec: CoursesAsk) -> tuple[list[dict], list[dict], list[dict
     # 时的字面量，可能早已随隧道换域名死掉；一个候选不通不代表另一个不通。
     tasks: list[dict] | None = None
     for hub in hubs:
-        tasks = fetch_task_list(
+        tasks = (BOOT.fetch_task_list or fetch_task_list)(
             hub, str(creds.get("HUB_TOKEN") or ""), log, worker=worker, probe=probe
         )
         if tasks is not None:
@@ -3479,7 +3517,7 @@ def _explicit_leases(cfg: dict, creds: dict, log: Callable[[str], None]) -> dict
     409 分流与自动腿**同一条**（`_run_batch` 的 blockers）——“这课能不能在离线盘跑”由 hub
     说了算（AGENTS §5：训练操作唯一入口 = 控制台）。
     """
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     if not hubs:
         log("没有可用的 hub 地址 ⇒ 点名腿不领租约（纯离线：取包/回传照旧）")
         return {}
@@ -3502,11 +3540,11 @@ def _explicit_kinds(
     课程当 RL 去 `claim_course`，被 hub 的 `bc_course` 拒掉。查不到清单 ⇒ 空表（全部按
     RL 处理，与旧行为一致：老 hub 没有 kind 字段，BC 课程本来就不该由点名腿跑）。
     """
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         return {}
-    tasks = fetch_task_list(
+    tasks = (BOOT.fetch_task_list or fetch_task_list)(
         hubs[0], token, log, worker=worker_id_of(_queue_work_dir(cfg), log)
     )
     if tasks is None:
@@ -3615,7 +3653,9 @@ def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
     lease = ""
     beat: threading.Event | None = None
     if ctx:
-        lease, why = claim_course(ctx["hub"], ctx["token"], course, ctx["worker"], log)
+        lease, why = (BOOT.claim_course or claim_course)(
+            ctx["hub"], ctx["token"], course, ctx["worker"], log
+        )
         if why in (
             "busy",
             "pending_export",
@@ -3636,10 +3676,12 @@ def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
             log(f"课程 {course} 本会话放弃（hub 触发导包到上界）——等下一门/等处理")
             return _BatchLeg(gave_up=True)
         if lease:
-            beat = heartbeat_loop(ctx["hub"], ctx["token"], course, lease, log)
+            beat = (BOOT.heartbeat_loop or heartbeat_loop)(
+                ctx["hub"], ctx["token"], course, lease, log
+            )
     progress: dict = {}
     try:
-        rc = run_one_course(
+        rc = (BOOT.run_one_course or run_one_course)(
             CourseRunSpec(
                 cfg,
                 creds,
@@ -3669,7 +3711,9 @@ def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
         if beat is not None:
             beat.set()
         if lease:
-            release_course(ctx["hub"], ctx["token"], course, lease, log)
+            (BOOT.release_course or release_course)(
+                ctx["hub"], ctx["token"], course, lease, log
+            )
     outcome = str(progress.get("outcome") or "")
     if outcome:
         log(f"课程 {course} 的租约结局：{outcome}（段已跑完并打包）")
@@ -3793,7 +3837,7 @@ def _run_task_round(
     worker: str,
 ) -> tuple[int, dict]:
     """本拍有活：建租约上下文 → `_run_batch`。返回 `(rc, leases)`（`leases` 里带着中间态）。"""
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     leases = {
         "hub": hubs[0] if hubs else "",
         "token": str(creds.get("HUB_TOKEN") or ""),
@@ -4077,7 +4121,7 @@ def _run_auto(
         # 它持久化在 `<work>/.worker-id`，重复调用只读文件（不打日志）。
         worker = worker_id_of(_queue_work_dir(cfg), log)
         holds.clear()
-        tasks, blocked_rows, manifest = resolve_courses(CoursesAsk(
+        tasks, blocked_rows, manifest = (BOOT.resolve_courses or resolve_courses)(CoursesAsk(
             cfg=cfg,
             creds=creds,
             log=log,
@@ -4206,7 +4250,7 @@ def _ensure_bc_code(hub: str, token: str, log: Callable[[str], None]) -> None:
     if BOOT.bc_code_ready():
         return
     log("BC：本机还没有包内代码 ⇒ 从 hub /code 取一份（与 RL 任务包同一权威源）")
-    ensure_code(None, log, hub=hub, token=token)
+    (BOOT.ensure_code or ensure_code)(None, log, hub=hub, token=token)
 
 
 def _run_bc_once(
@@ -4304,7 +4348,7 @@ def run_bc_course(
       · 连续 `idle_wait_sec` 没有可领的 job ⇒ 返回 0（在线 trainer 还没发布下一份）；
       · job 失败（rc<0）⇒ 返回 1（与 RL 的 `rc≠0 立即停` 同一条纪律）。
     """
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         log(f"BC 课程 {course}：没有 hub/token ⇒ 本拍不跑（这门课由在线 trainer 发布 job）")
@@ -4336,7 +4380,9 @@ def run_bc_course(
             return 0
         # 静默取清单：BC 课可能在等下一份 job，每 5s 打一遍「清单 N 条」会把日志刷爆。
         # 取不到时由下面这一行说明（错误本身仍可见）。
-        tasks = fetch_task_list(hubs[0], token, lambda _m: None, worker=worker)
+        tasks = (BOOT.fetch_task_list or fetch_task_list)(
+            hubs[0], token, lambda _m: None, worker=worker
+        )
         if tasks is None:
             log(f"BC 课程 {course}：清单取不到 ⇒ 本拍收工（下一拍再来）")
             return 0
@@ -4412,7 +4458,7 @@ def try_take_bc_job(
     """
     if holding:
         return ""
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         return ""

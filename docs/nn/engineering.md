@@ -44,6 +44,47 @@
 >
 
 
+## §513 P0-8 第八十三刀：离线队列测试收成 `BootPorts` 端口（2026-12-03）
+
+`tests/common/test_offline_task_queue.py` 的 **91** 处 monkeypatch 是 G21 单文件存量第一。这次把用例
+真正在换的 15 个步骤收进既有的 `offline_boot.BootPorts`（`NamedTuple`，standalone 运输单元不能换
+`dataclass`，理由见 §331）：
+
+- 新增字段：`hub_candidates` / `fetch_task_list` / `claim_course` / `run_one_course` /
+  `resolve_courses` / `heartbeat_loop` / `release_course` / `probe_hub` / `obtain_pack` /
+  `ensure_code` / `ensure_ts_tree` / `fetch_resume` / `install_progress_pinger` /
+  `local_artifacts` / `is_kaggle`，全部 `| None = None`。
+- 缺省 `None` 不是「真实现抄进字段」，而是调用点 `(BOOT.x or x)(…)` **调用时读模块全局**：其余
+  测试文件里既有的 `patch offline_boot.x` 一条都不失效（这是本刀的红线；抄值 = 静默空操作）。
+- 7 个分片共 **34** 个调用点（含 2 处 `is_kaggle`）改走端口；`remote/offline_boot.py` 由
+  `tools/build_offline_boot.py` 重建（生成守卫绿）。
+
+测试侧只装配一次：`_ports_fetch` / `_ports_run` / `_ports_local`（≤7 参）+ 四个单字段
+`_boot_run_batch` / `_boot_post_json` / `_boot_load_deliverable` / `_boot_explicit_leases`
+（既有 9 个必填字段不能传 `None`，故单列）。monkeypatch **91 → 14**（7 个 helper + 5 处
+`urllib.request.urlopen` + 1 处 seam）；全仓 **1,957 → 1,880**，文件数 266、私有赋值 230/81、
+私有 import 1/1 不动。`test_offline_notebook.py` 的两条时序判据改按端口名认
+（`BOOT.run_one_course`、`pack = (BOOT.obtain_pack or obtain_pack)(`），语义不变。
+
+
+## §512 P0-8 第八十二刀：soft-hold 预取测试收成 `RoundPorts`/`WorkerPorts`（2026-12-03）
+
+`tests/remote/test_soft_hold_prefetch.py` 的 **66** 处 monkeypatch，目标是 `remote.job_round` 的五条缝
+（peek / download / report / ready / cancel）与 `remote.worker` 的四条缝（acquire / run / post /
+release）。
+
+- `job_round.py` 新增 `RoundPorts`（peek / download / report / ready / cancel_watch / round_sec）
+  与无参 `ROUND`；预取填充、下载计划、就绪与取消环的调用点全部改读端口。
+- `worker.py` 新增 `WorkerPorts`（acquire / run / post / release）与 `WORK`；`worker_loop` 的
+  claim、round spec 的 `run_job_fn`、结果回传、停机交还都改读端口。
+- 字段缺省 `None` ⇒ 调用点解析模块全局（`(ROUND.peek or peek_jobs)`、`WORK.run or run_job`）：
+  另有 **8 个**测试文件 patch `JR.*`、**11 个** patch `W.*`，抄值会让它们全部静默失效。因此
+  `test_job_round_split::test_run_job_is_read_as_a_value_at_the_call_site` 的 AST 判据从
+  「裸 `Name`」放宽为「`BoolOp` 的最后一支是 `run_job`」，语义（缺省读 worker 全局）不变。
+- 用例只装配一次：`_round(monkeypatch, …)` / `_work(monkeypatch, …)`（各 7/5 参）；
+  monkeypatch **66 → 11**；全仓 **2,012 → 1,957**，G17 / G14 / 同名不动。
+
+
 ## §511 P0-8 第八十一刀：notebook 进程/时钟/委托收成端口（2026-12-03）
 
 **动机**：G21 的 monkeypatch 存量里，`tests/remote/test_notebook_runtime.py` 是全仓单文件

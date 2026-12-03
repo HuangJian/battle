@@ -77,7 +77,9 @@ def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
     lease = ""
     beat: threading.Event | None = None
     if ctx:
-        lease, why = claim_course(ctx["hub"], ctx["token"], course, ctx["worker"], log)
+        lease, why = (BOOT.claim_course or claim_course)(
+            ctx["hub"], ctx["token"], course, ctx["worker"], log
+        )
         if why in (
             "busy",
             "pending_export",
@@ -98,10 +100,12 @@ def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
             log(f"课程 {course} 本会话放弃（hub 触发导包到上界）——等下一门/等处理")
             return _BatchLeg(gave_up=True)
         if lease:
-            beat = heartbeat_loop(ctx["hub"], ctx["token"], course, lease, log)
+            beat = (BOOT.heartbeat_loop or heartbeat_loop)(
+                ctx["hub"], ctx["token"], course, lease, log
+            )
     progress: dict = {}
     try:
-        rc = run_one_course(
+        rc = (BOOT.run_one_course or run_one_course)(
             CourseRunSpec(
                 cfg,
                 creds,
@@ -131,7 +135,9 @@ def _run_batch_rl(spec: BatchRlAsk) -> _BatchLeg:
         if beat is not None:
             beat.set()
         if lease:
-            release_course(ctx["hub"], ctx["token"], course, lease, log)
+            (BOOT.release_course or release_course)(
+                ctx["hub"], ctx["token"], course, lease, log
+            )
     outcome = str(progress.get("outcome") or "")
     if outcome:
         log(f"课程 {course} 的租约结局：{outcome}（段已跑完并打包）")
@@ -255,7 +261,7 @@ def _run_task_round(
     worker: str,
 ) -> tuple[int, dict]:
     """本拍有活：建租约上下文 → `_run_batch`。返回 `(rc, leases)`（`leases` 里带着中间态）。"""
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     leases = {
         "hub": hubs[0] if hubs else "",
         "token": str(creds.get("HUB_TOKEN") or ""),
@@ -539,7 +545,7 @@ def _run_auto(
         # 它持久化在 `<work>/.worker-id`，重复调用只读文件（不打日志）。
         worker = worker_id_of(_queue_work_dir(cfg), log)
         holds.clear()
-        tasks, blocked_rows, manifest = resolve_courses(CoursesAsk(
+        tasks, blocked_rows, manifest = (BOOT.resolve_courses or resolve_courses)(CoursesAsk(
             cfg=cfg,
             creds=creds,
             log=log,

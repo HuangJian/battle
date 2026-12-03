@@ -382,22 +382,23 @@ def test_round_module_has_no_mutable_global_state() -> None:
 
 
 def test_run_job_is_read_as_a_value_at_the_call_site() -> None:
-    """★ 档位一（宿主命名空间）：`run_job_fn=run_job` 必须在**调用点**读 `worker` 的模块全局**值**。
+    """★ 档位一（宿主命名空间）：`run_job_fn` 必须在**调用点**读 `worker` 的模块全局**值**。
 
-    判据是 AST 的 `Name`（引用），不是 `Call`——`run_job` 在本模块里从头到尾只是被**当值传出去**。
-    正因为读的是 `worker` 的全局，`monkeypatch.setattr(remote.worker, "run_job", …)` 才照旧生效
-    （功能性证明就是那 10 处既有 patch：`test_async_result_upload.py` / `test_priority_schedule.py` /
-    `test_remote_hotswap.py` / `test_soft_hold_prefetch.py` —— 它们全都还在 patch `W`）。
+    判据是 AST：缺省端口字段是 `None` ⇒ 表达式回退到裸名字 `run_job`（引用，不是 `Call`）。
+    正因为回退读的是 `worker` 的全局，`monkeypatch.setattr(remote.worker, "run_job", …)`
+    才照旧生效（功能性证明就是那 10 处既有 patch：`test_async_result_upload.py` /
+    `test_priority_schedule.py` / `test_remote_hotswap.py` / `test_soft_hold_prefetch.py`）。
+    显式端口（`W.WorkerPorts(run=…)`）则是同名缝的另一种装配，不经过模块全局。
     """
     builders = _round_spec_calls()
     assert len(builders) == 1, f"`_round_spec` 里应只有一处 `JobRoundSpec(...)`，实得 {len(builders)}"
     kw = {k.arg: k.value for k in builders[0].keywords}
-    assert (
-        "run_job_fn" in kw
-        and isinstance(kw["run_job_fn"], ast.Name)
-        and kw["run_job_fn"].id == "run_job"
-    ), (
-        "`run_job_fn` 必须是**裸名字** `run_job`（读 worker 的模块全局）——"
+    value = kw.get("run_job_fn")
+    # `WORK.run or run_job`：BoolOp 的最后一支才是回退；写成 `worker.run_job` /
+    # 包一层 lambda 都会让那 10 处 patch 变成空操作。
+    fallback = value.values[-1] if isinstance(value, ast.BoolOp) else value
+    assert isinstance(fallback, ast.Name) and fallback.id == "run_job", (
+        "`run_job_fn` 的缺省回退必须是**裸名字** `run_job`（读 worker 的模块全局）——"
         "写成 `worker.run_job` / 包一层 lambda 都会让那 10 处 patch 变成空操作"
     )
 
