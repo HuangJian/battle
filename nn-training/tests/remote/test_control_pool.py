@@ -42,6 +42,15 @@ from remote.http import WireRequest
 from remote.job_lifecycle import CONTROL_TIMEOUT_SEC
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十三刀）。
+
+    本文件的 patch 面是连接池缝 / opener 工厂 / WIRE / 代理判据，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Resp:
     """够用的响应替身（`status` + `read()`）。"""
 
@@ -99,8 +108,8 @@ def _install_fake_conns(monkeypatch, *, fail_on: tuple[bool, ...] = ()):
         def getresponse(self) -> _Resp:
             return _Resp(200, b'{"ok":1}')
 
-    monkeypatch.setattr(cp.http.client, "HTTPConnection", _FakeConn)
-    monkeypatch.setattr(cp.http.client, "HTTPSConnection", _FakeConn)
+    _set(monkeypatch, cp.http.client, HTTPConnection=_FakeConn)
+    _set(monkeypatch, cp.http.client, HTTPSConnection=_FakeConn)
     return made, reqs
 
 
@@ -185,7 +194,7 @@ def _opener_proxies(monkeypatch) -> dict[str, str]:
     env 名**，所以机器全局代理必须排除在外，否则它测的是这台机器的配置。（残留差异已知：
     平台全局代理只有 urllib 侧认，池侧只认 env——池的契约就是 env 名表。）
     """
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    _set(monkeypatch, urllib.request, getproxies=lambda: {})
     http_mod.openers().reset()  # 迟建 opener 住对象里，重建走 `reset()`（不改模块变量）
     # `handlers` 是 OpenerDirector 的**运行时**属性（typeshed 里没声明）⇒ getattr 取，
     # 不用 `type: ignore` 消音（编译器是评审，AGENTS §5）。
@@ -231,7 +240,7 @@ def test_non_loopback_control_call_goes_through_the_pool(monkeypatch) -> None:
         seen.append(url)
         return 200, b"{}"
 
-    monkeypatch.setattr(http_mod.control_pool, "request", _pool)
+    _set(monkeypatch, http_mod.control_pool, request=_pool)
     st, body = http_mod._request(
         WireRequest("http://hub.invalid:500", "tok", "/jobs/peek?n=1", timeout=5.0)
     )
@@ -247,7 +256,7 @@ def test_loopback_control_call_does_not_go_through_the_pool(monkeypatch) -> None
         seen.append(url)
         raise AssertionError("回环不该走连接池")
 
-    monkeypatch.setattr(http_mod.control_pool, "request", _boom)
+    _set(monkeypatch, http_mod.control_pool, request=_boom)
 
     class _FakeSock:
         status = 200
@@ -261,7 +270,7 @@ def test_loopback_control_call_does_not_go_through_the_pool(monkeypatch) -> None
         def __exit__(self, *_a):
             return False
 
-    monkeypatch.setattr(http_mod.net_http, "urlopen", lambda *_a, **_k: _FakeSock())
+    _set(monkeypatch, http_mod.net_http, urlopen=lambda *_a, **_k: _FakeSock())
     st, body = http_mod._request(
         WireRequest("http://127.0.0.1:500", "tok", "/jobs/peek?n=1", timeout=5.0)
     )
@@ -277,7 +286,7 @@ def test_bulk_never_goes_through_the_pool(monkeypatch) -> None:
         seen.append(url)
         raise AssertionError("bulk 不该走连接池")
 
-    monkeypatch.setattr(http_mod.control_pool, "request", _boom)
+    _set(monkeypatch, http_mod.control_pool, request=_boom)
 
     class _FakeSock:
         status = 200
@@ -295,7 +304,7 @@ def test_bulk_never_goes_through_the_pool(monkeypatch) -> None:
         def open(self, *_a, **_k):
             return _FakeSock()
 
-    monkeypatch.setattr(http_mod, "openers", lambda: SimpleNamespace(get=lambda: _FakeOpener()))
+    _set(monkeypatch, http_mod, openers=lambda: SimpleNamespace(get=lambda: _FakeOpener()))
     st, body = http_mod._request(
         WireRequest("http://hub.invalid:500", "tok", "/jobs/j1/payload", timeout=5.0)
     )
@@ -316,7 +325,7 @@ def test_control_call_is_retried_once_and_bulk_is_not(monkeypatch) -> None:
             raise OSError("第一次坏")
         return 200, b"{}"
 
-    monkeypatch.setattr(http_mod.control_pool, "request", _flaky)
+    _set(monkeypatch, http_mod.control_pool, request=_flaky)
     st, body = http_mod._request(
         WireRequest("http://hub.invalid:500", "tok", "/jobs/peek?n=1", timeout=5.0)
     )
@@ -330,7 +339,7 @@ def test_control_call_is_retried_once_and_bulk_is_not(monkeypatch) -> None:
             opens.append(1)
             raise OSError("链路坏了")
 
-    monkeypatch.setattr(http_mod, "openers", lambda: SimpleNamespace(get=lambda: _DeadOpener()))
+    _set(monkeypatch, http_mod, openers=lambda: SimpleNamespace(get=lambda: _DeadOpener()))
     try:
         http_mod._request(
             WireRequest("http://hub.invalid:500", "tok", "/jobs/j1/payload", timeout=5.0)
@@ -360,7 +369,7 @@ def test_the_calls_without_a_timeout_parameter_use_the_same_budget(monkeypatch) 
         seen.append(float(spec.timeout))
         return (200, b"{}")
 
-    monkeypatch.setattr(jl, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, jl, WIRE=PortPair(_fake_request))
     jl.heartbeat("http://hub.invalid:500", "tok", "j1")
     jl.release_job("http://hub.invalid:500", "tok", "j1")
     jl.report_job_failure(
@@ -383,7 +392,7 @@ def test_a_failed_priority_ask_retried_and_says_how_many_times(monkeypatch) -> N
         attempts.append(1)
         raise OSError("超时")
 
-    monkeypatch.setattr(jl, "WIRE", PortPair(_dead))
+    _set(monkeypatch, jl, WIRE=PortPair(_dead))
     logs: list[str] = []
     out = jl.request_priority(
         jl.PriorityAsk(base_url="http://hub.invalid:500", token="tok", log=logs.append)
@@ -434,8 +443,8 @@ def _install_close_tracking_conns(monkeypatch) -> tuple[list[tuple[str, int | No
         def close(self) -> None:
             closed.append(self)
 
-    monkeypatch.setattr(cp.http.client, "HTTPConnection", _Closable)
-    monkeypatch.setattr(cp.http.client, "HTTPSConnection", _Closable)
+    _set(monkeypatch, cp.http.client, HTTPConnection=_Closable)
+    _set(monkeypatch, cp.http.client, HTTPSConnection=_Closable)
     return made, closed
 
 
@@ -498,7 +507,7 @@ def test_close_closes_every_connection_and_tolerates_the_rest(monkeypatch) -> No
         def getresponse(self) -> _Resp:
             return _Resp(200, b"{}")
 
-    monkeypatch.setattr(cp.http.client, "HTTPConnection", _NoClose)
+    _set(monkeypatch, cp.http.client, HTTPConnection=_NoClose)
     plain = cp.ControlPool()
     plain.request("http://c.invalid:500/x", method="GET", headers={}, timeout=1.0)
     plain.drop(("http", "c.invalid", 500))

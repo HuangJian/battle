@@ -46,6 +46,15 @@ from trainer.loop_serve import CourseRuntime, ServeSpec, serve
 from worker.bc_ledger import ROUND_DONE_EVENT, read_events
 from worker.loop_tasks import ROUND_TASKS
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十一刀）。
+
+    本文件的 patch 面全是公开注入点（BC 腿各步 / hub / 锁 / 控制目录）。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 #: BC 课的附加参数（serve 级 argv）：强制 pull + 本机 hub（否则会真去打 rl-config 里的地址）
 BC_ARGV = [
     "--remote",
@@ -181,7 +190,7 @@ def bc_course(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     cur = tmp_path / "curricula"
     cur.mkdir(parents=True, exist_ok=True)
     (cur / f"{name}.bc.jsonc").write_text(json.dumps(d), encoding="utf-8")
-    monkeypatch.setattr(bc_config, "CURRICULA_DIR", cur)
+    _set(monkeypatch, bc_config, CURRICULA_DIR=cur)
     return name
 
 
@@ -200,13 +209,9 @@ def world(bc_course: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Si
     n = {"jid": 0}
 
     # ---- RL 侧：假引擎 + 假 args（`open_course` 的 RL 分支不进真解析链）----
-    monkeypatch.setattr(loop_core, "TrainingLoop", FakeRLLoop)
-    monkeypatch.setattr(
-        loop_plan, "load_ledger", lambda *a, **k: SimpleNamespace(next_it=1, rows=[])
-    )
-    monkeypatch.setattr(
-        train_ledger, "load_ledger", lambda *a, **k: SimpleNamespace(next_it=1, rows=[])
-    )
+    _set(monkeypatch, loop_core, TrainingLoop=FakeRLLoop)
+    _set(monkeypatch, loop_plan, load_ledger=lambda *a, **k: SimpleNamespace(next_it=1, rows=[]))
+    _set(monkeypatch, train_ledger, load_ledger=lambda *a, **k: SimpleNamespace(next_it=1, rows=[]))
 
     # ---- BC 侧：真引擎，全部重活换假件 ----
     def collect_corpus(spec: Any):
@@ -238,20 +243,20 @@ def world(bc_course: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Si
             adopted.append(str(got[0]))
         return got
 
-    monkeypatch.setattr(bc_loop, "collect_corpus", collect_corpus)
-    monkeypatch.setattr(bc_loop, "publish_bc_job", publish_bc_job)
-    monkeypatch.setattr(bc_round_job, "verify_and_land_bc", verify_and_land_bc)
-    monkeypatch.setattr(bc_loop, "archive_round", archive_round)
-    monkeypatch.setattr(bc_loop, "find_round_job", find_round_job)
+    _set(monkeypatch, bc_loop, collect_corpus=collect_corpus)
+    _set(monkeypatch, bc_loop, publish_bc_job=publish_bc_job)
+    _set(monkeypatch, bc_round_job, verify_and_land_bc=verify_and_land_bc)
+    _set(monkeypatch, bc_loop, archive_round=archive_round)
+    _set(monkeypatch, bc_loop, find_round_job=find_round_job)
     # 注入点 = HTTP 面的所有者；`set_cloud_halt` 仍走 `hub_client` 的转发名（调用方延迟 import 它）。
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(hub.request))
-    monkeypatch.setattr(hub_client, "set_cloud_halt", lambda *a, **kw: True)
+    _set(monkeypatch, hub_http, WIRE=PortPair(hub.request))
+    _set(monkeypatch, hub_client, set_cloud_halt=lambda *a, **kw: True)
 
     def fake_clear_halt(url: str, token: str, **kw: Any) -> bool:
         clear_halt.append(url)
         return True
 
-    monkeypatch.setattr(hub_client, "clear_halt_on_startup", fake_clear_halt)
+    _set(monkeypatch, hub_client, clear_halt_on_startup=fake_clear_halt)
 
     # 单实例锁：真实现会在 nn-training/ 下落锁文件（测试不得写仓内文件）。
     # `_open_bc_course` 的薄壳动态读 run_rl 已导入的公开实例锁函数；`serve` 的
@@ -261,9 +266,9 @@ def world(bc_course: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Si
             locks.append(str(path))
         return True
 
-    monkeypatch.setattr(run_rl, "acquire_instance_lock", fake_acquire)
-    monkeypatch.setattr(run_rl, "release_instance_lock", lambda path: None)
-    monkeypatch.setattr(loop_serve, "acquire_lock", fake_acquire)
+    _set(monkeypatch, run_rl, acquire_instance_lock=fake_acquire)
+    _set(monkeypatch, run_rl, release_instance_lock=lambda path: None)
+    _set(monkeypatch, loop_serve, acquire_lock=fake_acquire)
 
     # ---- open_course：BC 课走**真**分支，RL 课给假 args ----
     real_open = loop_serve.open_course
@@ -276,7 +281,7 @@ def world(bc_course: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Si
         args = SimpleNamespace(mode="per-tick", traj=str(tmp_path / course), iters=2, out_log="")
         return CourseRuntime(course=course, args=args)
 
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     return SimpleNamespace(
         bc=bc_course,
         tmp=tmp_path,
@@ -411,7 +416,7 @@ def test_bc_round_is_not_republished_when_the_engine_is_evicted(
     本用例验的是**重建后的语义**（认领而非重发），与「何时驱逐」正交 ⇒ 这里显式关掉钉住，
     让驱逐重新成为确定事件；真机上的驱逐发生在**轮间**（那时 `mid_round=False`）。
     """
-    monkeypatch.setattr(loop_serve, "pinned_mid_round", lambda _sup: lambda _course: False)
+    _set(monkeypatch, loop_serve, pinned_mid_round=lambda _sup: lambda _course: False)
     clock = FakeClock()
     rep = serve(
         ServeSpec(
@@ -513,10 +518,10 @@ def test_open_bc_course_with_empty_serve_argv_resolves_hub_transport(
     上面 `world` 夹具的 open_course 垫片平时注入的 BC_ARGV 反而盖住了这个形状。）"""
     import common.distribution as dc
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         dc,
-        "load_dist_config",
-        lambda: {"rl": {"remote_hub_url": "http://hub", "remote_token": "tok"}},
+        load_dist_config=lambda: {"rl": {"remote_hub_url": "http://hub", "remote_token": "tok"}},
     )
     rt = loop_serve._open_bc_course(world.bc, argv=None, traj_root=str(world.tmp))
     assert rt.bc.transport == "hub"

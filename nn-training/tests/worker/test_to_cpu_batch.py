@@ -25,6 +25,15 @@ import torch
 import worker.ppo.common as common
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十刀）。
+
+    本文件对 `common.D2H` 的链式 replace 与日志/时钟都是公开注入点。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 @pytest.fixture()
 def fake_xla(monkeypatch):
     """把**全部**张量当成 XLA 张量，`cat` 路径记一次「批量取回」并回 CPU 副本。"""
@@ -34,9 +43,9 @@ def fake_xla(monkeypatch):
         calls.append(len(tensors))
         return [t.detach().clone() for t in tensors]
 
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, is_xla=lambda _dev: True))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cat=_fetch))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cpu=lambda ts: pytest.fail("主路没坏，不该落到内部 API")))
+    _set(monkeypatch, common, D2H=replace(common.D2H, is_xla=lambda _dev: True))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cat=_fetch))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cpu=lambda ts: pytest.fail("主路没坏，不该落到内部 API")))
     return calls
 
 
@@ -74,9 +83,9 @@ def test_to_cpu_batch_falls_back_to_internal_api(monkeypatch) -> None:
         used.append(len(tensors))
         return [t.detach().clone() for t in tensors]
 
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, is_xla=lambda _dev: True))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cat=boom))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cpu=_alt))
+    _set(monkeypatch, common, D2H=replace(common.D2H, is_xla=lambda _dev: True))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cat=boom))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cpu=_alt))
     out = common.to_cpu_batch([torch.full((2,), 1.5), torch.full((2,), 2.5)])
     assert used == [2], "主路失败应当轮到内部 API（一次）"
     assert [float(t.sum()) for t in out] == [3.0, 5.0]
@@ -92,10 +101,10 @@ def test_to_cpu_batch_last_resort_is_loud(monkeypatch) -> None:
 
         return _f
 
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, is_xla=lambda _dev: True))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cat=boom("cat")))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cpu=boom("xlac")))
-    monkeypatch.setattr(common, "log", warns.append)
+    _set(monkeypatch, common, D2H=replace(common.D2H, is_xla=lambda _dev: True))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cat=boom("cat")))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cpu=boom("xlac")))
+    _set(monkeypatch, common, log=warns.append)
     out = common.to_cpu_batch([torch.full((2,), 1.5), torch.full((2,), 2.5)])
     assert [float(t.sum()) for t in out] == [3.0, 5.0]
     # 行为判据：两条批量路各一行 + 回退一行（**内容**不钉措辞，只钉「不许静默」）
@@ -107,10 +116,10 @@ def test_to_cpu_batch_slow_fetch_is_reported(monkeypatch) -> None:
     warns: list[str] = []
     clock = iter([0.0, 99.0])  # 一次调用：起点 0，结束 99
 
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, is_xla=lambda _dev: True))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cat=lambda ts: [t.clone() for t in ts]))
-    monkeypatch.setattr(common, "log", warns.append)
-    monkeypatch.setattr(common.time, "monotonic", lambda: next(clock))
+    _set(monkeypatch, common, D2H=replace(common.D2H, is_xla=lambda _dev: True))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cat=lambda ts: [t.clone() for t in ts]))
+    _set(monkeypatch, common, log=warns.append)
+    _set(monkeypatch, common.time, monotonic=lambda: next(clock))
     common.to_cpu_batch([torch.zeros(2), torch.ones(2)])
     assert len(warns) == 1, f"慢取回必须留一行读数：{warns}"
 
@@ -128,8 +137,8 @@ def test_to_cpu_state_one_fetch_keeps_container_types(fake_xla) -> None:
 
 
 def test_to_cpu_state_returns_object_when_no_tensor(monkeypatch) -> None:
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, is_xla=lambda _dev: True))
-    monkeypatch.setattr(common, "D2H", replace(common.D2H, fetch_cat=lambda ts: pytest.fail("不该被调用")))
+    _set(monkeypatch, common, D2H=replace(common.D2H, is_xla=lambda _dev: True))
+    _set(monkeypatch, common, D2H=replace(common.D2H, fetch_cat=lambda ts: pytest.fail("不该被调用")))
     obj = {"a": 1, "b": [2, 3]}
     same = common._to_cpu_state(obj)
     assert same == obj
@@ -184,8 +193,8 @@ def test_log_if_slow_only_when_over_threshold(monkeypatch) -> None:
     """产物段的**分段读数**：慢过 5s 才打一行，且带张量数（`art` 只有一个总数时靠它分家）。"""
     clock = {"t": 100.0}
     logs: list[str] = []
-    monkeypatch.setattr(common.time, "monotonic", lambda: clock["t"])
-    monkeypatch.setattr(common, "log", logs.append)
+    _set(monkeypatch, common.time, monotonic=lambda: clock["t"])
+    _set(monkeypatch, common, log=logs.append)
     fast = common._log_if_slow("快", 100.0, 42)
     assert fast < 5.0
     assert logs == [], "没超阈值不许打"

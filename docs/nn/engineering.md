@@ -44,6 +44,15 @@
 >
 
 
+## §540–§543 P0-8 第一百十~一百十三刀：又是四个同型文件收口成 `_set`（2026-12-04）
+
+同型收尾第二批（**生产端全部零改动**）：`tests/trainer/test_serve_bc.py`（BC 腿各步 /
+hub / 锁 / 控制目录，18 → 1）、`tests/worker/test_to_cpu_batch.py`（`common.D2H` 链式
+replace / 日志 / 时钟，18 → 1）、`tests/remote/test_ppo_backend_switch.py`（后端表 /
+下载 / worker 注入点 / argv / `sys.modules["paddle"]`，16 → 2，两个 helper 本体）、
+`tests/remote/test_control_pool.py`（连接池缝 / opener 工厂 / WIRE / 代理判据，
+15 → 1）。全仓 G21 **1,379 → 1,317**。聚焦 60 passed，Ruff 通过。
+
 ## §536–§539 P0-8 第一百零六~零九刀：四个同型文件收口成 `_set`（2026-12-04）
 
 同一批机械收尾（**生产端全部零改动**，每文件一个 `_set(monkeypatch, target, **over)`

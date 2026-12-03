@@ -33,6 +33,20 @@ from remote import download as DL
 from remote import job_shell as SHELL
 from remote import worker
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十二刀）。
+
+    本文件的 patch 面是后端表 / 下载 / worker 注入点与 argv。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
+def _paddle_module(monkeypatch, mod) -> None:
+    """换 `sys.modules["paddle"]`（缺省 None = 没装）。"""
+    monkeypatch.setitem(sys.modules, "paddle", mod)
+
 JID = "j" * 16
 
 
@@ -41,22 +55,24 @@ JID = "j" * 16
 
 def test_auto_prefers_torch_when_both_frameworks_exist(monkeypatch: pytest.MonkeyPatch) -> None:
     """混合机的行为必须逐字节不变：两个框架都在 ⇒ torch（今天的生产路径）。"""
-    monkeypatch.setattr(bc, "BACKENDS", replace(bc.BACKENDS, module_available=lambda _name: True))
+    _set(monkeypatch, bc, BACKENDS=replace(bc.BACKENDS, module_available=lambda _name: True))
     assert bc.resolve_ppo_backend("auto") == "torch"
 
 
 def test_auto_falls_back_to_paddle_on_a_paddle_only_machine(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        bc, "BACKENDS", replace(bc.BACKENDS, module_available=lambda name: name == "paddle")
+    _set(
+        monkeypatch,
+        bc,
+        BACKENDS=replace(bc.BACKENDS, module_available=lambda name: name == "paddle"),
     )
     assert bc.resolve_ppo_backend("auto") == "paddle"
 
 
 def test_auto_with_no_framework_stays_torch(monkeypatch: pytest.MonkeyPatch) -> None:
     """两个都没有 ⇒ torch：让 `import torch` 在训练核里响亮失败，不在这里猜替代品。"""
-    monkeypatch.setattr(bc, "BACKENDS", replace(bc.BACKENDS, module_available=lambda _name: False))
+    _set(monkeypatch, bc, BACKENDS=replace(bc.BACKENDS, module_available=lambda _name: False))
     assert bc.resolve_ppo_backend("auto") == "torch"
 
 
@@ -66,10 +82,10 @@ def test_explicit_backend_is_not_second_guessed(monkeypatch: pytest.MonkeyPatch)
     def _unexpected_probe(_name: str) -> bool:
         raise AssertionError("explicit backend must not probe framework availability")
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         bc,
-        "BACKENDS",
-        replace(bc.BACKENDS, module_available=_unexpected_probe),
+        BACKENDS=replace(bc.BACKENDS, module_available=_unexpected_probe),
     )
     assert bc.resolve_ppo_backend("paddle") == "paddle"
     assert bc.resolve_ppo_backend(" TORCH ") == "torch"
@@ -89,17 +105,17 @@ def test_paddle_cuda_available_asks_paddle(monkeypatch: pytest.MonkeyPatch) -> N
             device=SimpleNamespace(cuda=SimpleNamespace(device_count=lambda: count)),
         )
 
-    monkeypatch.setitem(sys.modules, "paddle", _fake(True, 2))
+    _paddle_module(monkeypatch, _fake(True, 2))
     assert bc.paddle_cuda_available() is True
-    monkeypatch.setitem(sys.modules, "paddle", _fake(True, 0))
+    _paddle_module(monkeypatch, _fake(True, 0))
     assert bc.paddle_cuda_available() is False
-    monkeypatch.setitem(sys.modules, "paddle", _fake(False, 8))
+    _paddle_module(monkeypatch, _fake(False, 8))
     assert bc.paddle_cuda_available() is False
 
 
 def test_paddle_cuda_available_is_false_without_paddle(monkeypatch: pytest.MonkeyPatch) -> None:
     """`sys.modules["paddle"] = None` 让 `import paddle` 抛 ImportError（等价于没装）。"""
-    monkeypatch.setitem(sys.modules, "paddle", None)
+    _paddle_module(monkeypatch, None)
     assert bc.paddle_cuda_available() is False
 
 
@@ -176,7 +192,7 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         seen.append(jid)
         raise _DownloadedError(f"不该下载：{jid}")
 
-    monkeypatch.setattr(DL, "download_payload", _spy)
+    _set(monkeypatch, DL, download_payload=_spy)
     return seen
 
 
@@ -277,10 +293,10 @@ def _drive_ppo_to_core(
         persisted.append((work_dir, jid, result))
 
     # patch 面（AGENTS §P0-8）：打公开端口，不打 job_shell 的私有落地函数。
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         SHELL,
-        "MATERIALS",
-        replace(
+        MATERIALS=replace(
             SHELL.MATERIALS,
             ensure_payload=lambda *_a, **_k: DL.PayloadLanded(
                 payload_nbytes=0,
@@ -300,16 +316,16 @@ def _drive_ppo_to_core(
         ),
     )
     code = worker.CodeSession()
-    monkeypatch.setattr(worker, "code_session", lambda: code)
-    monkeypatch.setattr(worker, "paddle_cuda_available", probe)
-    monkeypatch.setattr(worker, "validate_result", lambda *_a, **_k: None)
+    _set(monkeypatch, worker, code_session=lambda: code)
+    _set(monkeypatch, worker, paddle_cuda_available=probe)
+    _set(monkeypatch, worker, validate_result=lambda *_a, **_k: None)
     seen: dict = {}
 
     def _core(_base: object, _token: object, spec: object, **_kw: object) -> tuple[dict, None]:
         seen.update(device=spec.device, backend=spec.backend)  # ty: ignore[missing-attribute]
         return {"job_id": JID}, None
 
-    monkeypatch.setattr(worker, "run_training_core", _core)
+    _set(monkeypatch, worker, run_training_core=_core)
     worker.run_job(
         worker.RunJobSpec(
             base_url="http://hub",
@@ -393,14 +409,14 @@ def test_cli_backend_flag_reaches_the_worker_loop(
         seen.update(vars(spec))
         raise SystemExit(0)
 
-    monkeypatch.setattr(worker, "worker_loop", _fake_loop, raising=True)
+    _set(monkeypatch, worker, worker_loop=_fake_loop)
     monkeypatch.setenv("REMOTE_WORKER_CHILD", "1")
     tok = tmp_path / "t"
     tok.write_text("T" * 32, encoding="utf-8")
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         worker.sys,
-        "argv",
-        [
+        argv=[
             "remote.remote_worker",
             "--poll",
             "http://x",
