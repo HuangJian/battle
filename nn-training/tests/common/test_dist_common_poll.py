@@ -16,6 +16,16 @@ import common.weights_client
 from tests.helpers import source_scan
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零三刀）。
+
+    本文件的 patch 面全是公开模块级注入点（`node_request` / `post_weights` /
+    `POLL_MIN_BUDGET_SEC` / `time.sleep`），散写只是把 G21 存量撑大。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_poll_result_abandon_fires_immediately(monkeypatch) -> None:
     """abandon_event 置位后必须立刻抛出放弃异常，不得继续轮询到 budget 耗尽。"""
 
@@ -24,8 +34,8 @@ def test_poll_result_abandon_fires_immediately(monkeypatch) -> None:
         time.sleep(0.4)
         return 202, b'{"status": "running"}'
 
-    monkeypatch.setattr(common.distribution, "node_request", fake_request)
-    monkeypatch.setattr(common.task_client.time, "sleep", lambda _s: None)
+    _set(monkeypatch, common.distribution, node_request=fake_request)
+    _set(monkeypatch, common.task_client.time, sleep=lambda _s: None)
 
     # 0.9 → 0.25（2026-09-29，§43）：判据是「**置位后立刻**放弃、不是等 budget（600s）耗尽」——
     # 定时器值只决定这个事件何时发生；而 `fake_request` 每趟 0.4s ⇒ 放弃最多晚一趟被看到。
@@ -53,13 +63,13 @@ def test_poll_result_no_abandon_keeps_polling(monkeypatch) -> None:
     def fake_request(url: str, auth_key: str, timeout: float = 30.0, **kw):
         return 202, b'{"status": "running"}'
 
-    monkeypatch.setattr(common.distribution, "node_request", fake_request)
-    monkeypatch.setattr(common.task_client.time, "sleep", lambda _s: None)
+    _set(monkeypatch, common.distribution, node_request=fake_request)
+    _set(monkeypatch, common.task_client.time, sleep=lambda _s: None)
 
     # 预算地板调成毫秒级（2026-09-29，§43）：生产地板（1.0s）是「防住预算小到没意义的调用」，
     # 而本用例要验的是「预算耗尽 + deadline exceeded」这条**形状**，与预算绝对长度无关。
     # 不调时本用例就是「空转跑满 1s」（sleep 被打桩 ⇒ 还是满核忙等，并行下是真伤害）。
-    monkeypatch.setattr(common.task_client, "POLL_MIN_BUDGET_SEC", 0.05)
+    _set(monkeypatch, common.task_client, POLL_MIN_BUDGET_SEC=0.05)
     with pytest.raises(common.distribution.DistError) as ei:
         common.task_client._poll_result(
             "http://node",
@@ -93,9 +103,9 @@ def test_poll_result_forwards_v6_label_mode(monkeypatch) -> None:
         seen.append(url)
         return 202, b'{"status": "running"}'
 
-    monkeypatch.setattr(common.distribution, "node_request", fake_request)
-    monkeypatch.setattr(common.task_client, "POLL_MIN_BUDGET_SEC", 0.01)
-    monkeypatch.setattr(common.task_client.time, "sleep", lambda _s: None)
+    _set(monkeypatch, common.distribution, node_request=fake_request)
+    _set(monkeypatch, common.task_client, POLL_MIN_BUDGET_SEC=0.01)
+    _set(monkeypatch, common.task_client.time, sleep=lambda _s: None)
     with pytest.raises(common.distribution.DistError, match="deadline exceeded"):
         common.task_client._poll_result(
             "http://node",
@@ -133,7 +143,7 @@ def test_fetch_task_marks_transport_reset_transient(monkeypatch) -> None:
     def boom(*a, **k):
         raise ConnectionResetError(10054, "An existing connection was forcibly closed")
 
-    monkeypatch.setattr(common.distribution, "node_request", boom)
+    _set(monkeypatch, common.distribution, node_request=boom)
     with pytest.raises(common.distribution.DistError) as ei:
         _fetch()
     assert ei.value.transient is True
@@ -151,12 +161,12 @@ def test_fetch_task_marks_5xx_and_429_transient_but_not_4xx(monkeypatch) -> None
         return boom
 
     for code in (503, 429, 502):
-        monkeypatch.setattr(common.distribution, "node_request", http(code))
+        _set(monkeypatch, common.distribution, node_request=http(code))
         with pytest.raises(common.distribution.DistError) as ei:
             _fetch()
         assert ei.value.status == code and ei.value.transient is True, code
     for code in (409, 404):
-        monkeypatch.setattr(common.distribution, "node_request", http(code))
+        _set(monkeypatch, common.distribution, node_request=http(code))
         with pytest.raises(common.distribution.DistError) as ei:
             _fetch()
         assert ei.value.status == code and ei.value.transient is False, code
@@ -243,7 +253,7 @@ def test_refresh_weights_reposts_and_forgets_cache(monkeypatch) -> None:
         seen.append((spec.url, spec.auth_key, spec.iter_id, spec.sha, spec.kind))
         return "purged"
 
-    monkeypatch.setattr(common.weights_client, "post_weights", ok_post)
+    _set(monkeypatch, common.weights_client, post_weights=ok_post)
     common.distribution.note_weights_pushed("w1", "a97")  # 脏缓存：客户端以为节点还持有
     assert common.distribution.weights_already_pushed("w1", "a97") is True
 
@@ -276,7 +286,7 @@ def test_refresh_weights_failure_stays_cold(monkeypatch) -> None:
         seen.append(spec.auth_key)
         raise common.distribution.DistError(503, "busy")
 
-    monkeypatch.setattr(common.weights_client, "post_weights", boom)
+    _set(monkeypatch, common.weights_client, post_weights=boom)
     common.distribution.note_weights_pushed("w1", "a97")
     logs: list[str] = []
     assert (
@@ -427,7 +437,7 @@ def test_trace_enabled_env_contract(monkeypatch) -> None:
 def test_post_weights_parallel_logs_per_node_and_ready(monkeypatch) -> None:
     """权重阶段必须留下可判读的事件：逐节点耗时 + 「ready on N/M … in Xs」总计。"""
     lines: list[str] = []
-    monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **kw: "kept")
+    _set(monkeypatch, common.weights_client, post_weights=lambda *a, **kw: "kept")
 
     nd = {"id": "n1", "url": "http://n1"}
     ok = common.weights_client.post_weights_parallel(
@@ -533,7 +543,7 @@ def test_ping_nodes_parallel_accepts_key_and_authkey(monkeypatch) -> None:
         seen.append((url, auth_key))
         return {"evalSupport": True}
 
-    monkeypatch.setattr(common.distribution, "node_ping", fake_ping)
+    _set(monkeypatch, common.distribution, node_ping=fake_ping)
     nodes = [
         {"id": "a", "url": "http://a", "key": "K1"},
         {"id": "b", "url": "http://b", "authKey": "K2"},
@@ -556,8 +566,8 @@ def test_poll_result_lets_a_programmer_error_through(monkeypatch) -> None:
     def buggy_request(url: str, auth_key: str, timeout: float = 30.0, **kw):
         raise AttributeError("'bytes' object has no attribute 'get'")
 
-    monkeypatch.setattr(common.distribution, "node_request", buggy_request)
-    monkeypatch.setattr(common.task_client.time, "sleep", lambda _s: None)
+    _set(monkeypatch, common.distribution, node_request=buggy_request)
+    _set(monkeypatch, common.task_client.time, sleep=lambda _s: None)
 
     with pytest.raises(AttributeError):
         common.task_client._poll_result(

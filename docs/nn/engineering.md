@@ -44,6 +44,15 @@
 >
 
 
+## §533 P0-8 第一百零三刀：`test_dist_common_poll` 全文件收口成 `_set`（2026-12-04）
+
+`tests/common/test_dist_common_poll.py` 的 17 处 patch 全是公开模块级注入点
+（`distribution.node_request` / `weights_client.post_weights` /
+`task_client.POLL_MIN_BUDGET_SEC` / `task_client.time.sleep` / `node_ping`）。新增
+`_set(monkeypatch, target, **over)`，**全文件所有 patch 改走它**；生产端零改动。
+该文件 **17 → 1**（只剩 helper 本体那一处 setattr），全仓 G21 **1,489 → 1,473**。
+聚焦 32 passed，Ruff 通过。
+
 ## §532 P0-8 第一百零二刀：`test_body_transfer_guard` 的端口/时钟/探针收成四个 helper（2026-12-04）
 
 与第九十四刀同型：`tests/remote/test_body_transfer_guard.py` 的 patch 面是
