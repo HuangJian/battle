@@ -75,7 +75,7 @@ def find_uploaded_pack(cfg: dict, log: Callable[[str], None]) -> Path | None:
             return p
         log(f"CFG.task_zip 指向的包不存在，改去落点里找：{p}")
     cands: list[Path] = []
-    for pat in UPLOAD_GLOBS:
+    for pat in (BOOT.upload_globs or UPLOAD_GLOBS):
         base = Path(pat).expanduser()
         try:
             if base.is_file():
@@ -145,7 +145,7 @@ def restore_from_backup(dest: str | Path, backup_root: str | Path, log: Callable
     （计划 §3.4 的抽屉只装这些）⇒ 恢复后的会话仍要靠任务包或 hub `/code` 拿工具态
     （那是 `ensure_code` 的既有顺序，不是新的失败面）。
     """
-    local = local_artifacts(dest)
+    local = (BOOT.local_artifacts or local_artifacts)(dest)
     if local is not None:
         log(f"本地产物齐全（it{local['last_it']}）—— 不看网络盘备份（恢复只在本地空时发生）")
         return local
@@ -158,7 +158,7 @@ def restore_from_backup(dest: str | Path, backup_root: str | Path, log: Callable
     if not deliverable.install_backup(backup_root, Path(dest), log):
         log(f"WARN 从备份恢复到本地根失败（{backup_root} → {dest}）—— 按老规矩重来（不拿半截当产物）")
         return None
-    after = local_artifacts(dest)
+    after = (BOOT.local_artifacts or local_artifacts)(dest)
     if after is None:
         log(f"WARN 恢复后本地产物仍不齐（{dest}）—— 按老规矩重来")
         return None
@@ -182,7 +182,7 @@ def claim_local_course(dest: str | Path, course: str, log: Callable[[str], None]
     只在这确实是产物根（三件齐）且**还没有标记**时写：已有标记属于别的课 ⇒ 一个字都不动
     —— 那是「别的课在这儿跑过」的证据，覆盖它等于把事故现场洗掉。
     """
-    if not course or local_artifacts(dest) is None:
+    if not course or (BOOT.local_artifacts or local_artifacts)(dest) is None:
         return
     root = Path(dest)
     have = read_local_course_name(root)
@@ -390,7 +390,7 @@ def hub_candidates(cfg: dict, creds: dict) -> list[str]:
         u = _hub_url(raw)
         if u and u not in out:
             out.append(u)
-    ip = "" if is_kaggle() else str(creds.get("HUB_IP") or "").strip()
+    ip = "" if (BOOT.is_kaggle or is_kaggle)() else str(creds.get("HUB_IP") or "").strip()
     if ip:
         try:
             resolved = BOOT.load_tailscale_boot().resolve_hub_url("", ip, int(cfg.get("hub_port") or 0))

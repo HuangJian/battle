@@ -17,8 +17,9 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from common.logutil import tag_logger
 from common.proc import POPEN_NO_WINDOW, CaptureSpec, run_capture
@@ -37,6 +38,40 @@ CF_DOWNLOAD_URL = (
 #: 假钟才拦得到）。名字刻意**不叫** `_log_default`：那个名字已在几个模块里各写一份，
 #: 同名铺开会被复用账本记上一笔。
 _log_tunnel = tag_logger("push-tunnel", lambda: time)
+
+
+class ProcHandle(Protocol):
+    """`subprocess.Popen` 的最小面（本模块只读 returncode / poll / kill）。
+
+    为什么用 Protocol 而不是 `Any`：`TunnelPorts.popen` 的类型必须是「可以换成替身」的，
+    而 `Any` 会把 G14 的额度再吃掉一格（见 `tests/golden/any_baseline.json`）。
+    """
+
+    pid: int
+    returncode: int | None
+
+    def poll(self) -> int | None: ...
+
+    def kill(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class TunnelPorts:
+    """起隧道要碰的三件环境事实：两枚时钟 + 起子进程（缺省 = stdlib）。
+
+    P0-8（2026-12-03）：等待循环原先只能靠 `monkeypatch.setattr(pt, "time", fake)` +
+    `setattr(subprocess, "Popen", fake)` 驱动 —— 两个模块级缝，每个推模式用例各来一遍，
+    而且 `subprocess` 是**同一个模块对象**，改一处等于改全仓（假进程会漏进别的模块）。
+    收成显式参数以后，调用方把自己的时钟/起进程能力传进来，缺省实现逐字不变。
+    """
+
+    now: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+    popen: Callable[..., object] = subprocess.Popen
+
+
+#: 生产缺省端口（真时钟 + 真 `subprocess.Popen`）。
+TUNNEL: TunnelPorts = TunnelPorts()
 
 
 def tunnel_url_of(path: str | Path) -> str:
@@ -84,7 +119,8 @@ def start_quick_tunnel(
     *,
     wait_sec: float = 60.0,
     log: Callable[[str], None] = _log_tunnel,
-) -> tuple[Any | None, str]:
+    rt: TunnelPorts = TUNNEL,
+) -> tuple[ProcHandle | None, str]:
     """起 `cloudflared tunnel --url http://localhost:<port>` → `(proc, url)`。
 
     返回的 proc 由调用方负责收线（`stop_proc`）。URL 在 `wait_sec` 内没出现 ⇒
@@ -94,30 +130,33 @@ def start_quick_tunnel(
     cf_path = Path(cf_log)
     cf_path.parent.mkdir(parents=True, exist_ok=True)
     with open(cf_path, "w", encoding="utf-8") as log_f:
-        proc = subprocess.Popen(
-            [
-                cf_bin,
-                "tunnel",
-                "--url",
-                # 127.0.0.1 字面量：`localhost` 会被 cloudflared（Go）解析成 `::1` 后只拨 IPv6
-                # 回环，而本机服务绑 IPv4 ⇒ origin 恒 connection refused ⇒ CF 回 502。
-                f"http://127.0.0.1:{port}",
-                "--logfile",
-                str(cf_path),
-            ],
-            stdout=log_f,
-            stderr=subprocess.STDOUT,
-            **POPEN_NO_WINDOW,
+        proc = cast(
+            ProcHandle,
+            rt.popen(
+                [
+                    cf_bin,
+                    "tunnel",
+                    "--url",
+                    # 127.0.0.1 字面量：`localhost` 会被 cloudflared（Go）解析成 `::1` 后只拨 IPv6
+                    # 回环，而本机服务绑 IPv4 ⇒ origin 恒 connection refused ⇒ CF 回 502。
+                    f"http://127.0.0.1:{port}",
+                    "--logfile",
+                    str(cf_path),
+                ],
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                **POPEN_NO_WINDOW,
+            ),
         )
-    deadline = time.time() + float(wait_sec)
-    while time.time() < deadline:
+    deadline = rt.now() + float(wait_sec)
+    while rt.now() < deadline:
         url = tunnel_url_of(cf_path)
         if url:
             return proc, url
         if proc.poll() is not None:
             log(f"cloudflared 提前退出 (code {proc.returncode})")
             return proc, ""
-        time.sleep(2)
+        rt.sleep(2)
     return proc, ""
 
 

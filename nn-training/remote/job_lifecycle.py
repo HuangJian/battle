@@ -87,7 +87,7 @@ from remote.wire import (
 _log = tag_logger("worker", lambda: time)
 
 #: 出站线路端口（P0-8，2026-11-28）：`request` = 一次 HTTP 往返，`add` = 一段传输账。
-#: 缺省就是本模块原先直调的两个原语；**调用点只碰这个对象**（`WIRE.request(…)`），
+#: 缺省就是本模块原先直调的两个原语；**调用点只碰这个对象**（`(LIFE.wire or WIRE).request(…)`），
 #: 测试也打它（公开名）而不是 `_request` / `_wire_add` 这类实现私有名。
 #: 为什么不是自带实现的单例：`http`(L2) + `wire`(L1) 一 import 就会把本文件抬到它们下面
 #: 去不到的位置 —— 组装壳留在 L0，秩由宿主自己决定（见 `common/ports.py` 模块头）。
@@ -142,7 +142,7 @@ def peek_jobs(
       ② 无副作用：hub 侧不动轮转游标（R2-C2），所以「先看一眼」不会移走别人的轮次；
       ③ 停机达令同行（承接退役的旧轮询面）。
     """
-    status, body = WIRE.request(
+    status, body = (LIFE.wire or WIRE).request(
         WireRequest(
             base_url,
             token,
@@ -201,7 +201,7 @@ def report_prefetch(
         ensure_ascii=False,
     ).encode("utf-8")
     try:
-        status, _body = WIRE.request(
+        status, _body = (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -264,7 +264,7 @@ def request_priority(spec: PriorityAsk) -> dict:
         ensure_ascii=False,
     ).encode("utf-8")
     try:
-        status, body = WIRE.request(
+        status, body = (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -340,7 +340,7 @@ def claim_job(spec: ClaimSpec) -> dict | None:
     if capabilities is not None:
         req_body["capabilities"] = list(capabilities)
     payload = json.dumps(req_body, ensure_ascii=False).encode("utf-8")
-    status, body = WIRE.request(
+    status, body = (LIFE.wire or WIRE).request(
         WireRequest(
             base_url,
             token,
@@ -372,7 +372,7 @@ def job_started(
     尽力而为：不可达不致命（最坏后果是这份 job 的掉队阈值晚一点起算）。
     """
     try:
-        WIRE.request(
+        (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -394,7 +394,7 @@ def job_ready(
 ) -> None:
     """`POST /jobs/{id}/ready`：算完待回传（P0 小包，只降别人的优先级、**永不**取消）。"""
     try:
-        WIRE.request(
+        (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -425,7 +425,7 @@ def abandon_job(
     可见性，那份 job 的优先级会永远上不到 highest（死 worker 的承诺挂着）。幂等。
     """
     try:
-        WIRE.request(
+        (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -447,7 +447,7 @@ def job_status(
 ) -> dict | None:
     """`GET /jobs/{id}/status` → 摘要 dict；不可达/未知名 → None（调用方不据此取消）。"""
     try:
-        status, body = WIRE.request(
+        status, body = (LIFE.wire or WIRE).request(
             WireRequest(base_url, token, f"/jobs/{jid}/status", timeout=timeout)
         )
     except NET_ERRORS:
@@ -497,7 +497,7 @@ def start_cancel_watcher(spec: CancelWatchSpec) -> threading.Thread:
 
     def _loop() -> None:
         while not stop.wait(interval):
-            st = job_status(base_url, token, jid, timeout=timeout)
+            st = (LIFE.job_status or job_status)(base_url, token, jid, timeout=timeout)
             if st is None:
                 continue  # 问不到 ≠ 赢了：只看正面证据（宁多算一轮，不错杀）
             if st.get("landed") is True:
@@ -565,7 +565,7 @@ def acquire_job(spec: AcquireSpec) -> dict | None:
     on_drop, capabilities, log = spec.on_drop, spec.capabilities, spec.log
     if capabilities is None:
         capabilities = [CAP_REPLAY_CORPUS]
-    peeked = peek_jobs(
+    peeked = (LIFE.peek_jobs or peek_jobs)(
         base_url,
         token,
         worker_id=worker_id,
@@ -582,7 +582,7 @@ def acquire_job(spec: AcquireSpec) -> dict | None:
         cands = [c for c in cands if accept(c)]
     if not cands:
         return {"halt": True} if halt else None
-    pr = request_priority(
+    pr = (LIFE.request_priority or request_priority)(
         PriorityAsk(
             base_url=base_url,
             token=token,
@@ -620,7 +620,7 @@ def acquire_job(spec: AcquireSpec) -> dict | None:
         mode = str(cand.get("mode") or CLAIM_MODE_EXCLUSIVE)
         if mode not in CLAIM_MODES:
             mode = CLAIM_MODE_EXCLUSIVE  # 旧/未知值：保守回到独占（不静默背下别人给的档）
-        got = claim_job(
+        got = (LIFE.claim_job or claim_job)(
             ClaimSpec(
                 base_url,
                 token,
@@ -668,7 +668,7 @@ def record_upload_wire(jid: str, wire: dict) -> None:
                 nbytes, sec = int(pair[0]), float(pair[1])
             except (TypeError, ValueError, IndexError):
                 continue
-            WIRE.add(jid, str(seg), nbytes, sec)
+            (LIFE.wire or WIRE).add(jid, str(seg), nbytes, sec)
     try:
         wait = float(wire.get("waits") or 0.0)
     except (TypeError, ValueError):
@@ -733,7 +733,7 @@ def post_result(spec: PostResultSpec) -> int:
             with BULK.slot(BULK_P1_CRITICAL, label="result") as _tok:
                 t_xfer = time.time()  # ★ 排队结束、开传那一刻
                 try:
-                    status, body = WIRE.request(
+                    status, body = (LIFE.wire or WIRE).request(
                         WireRequest(
                             base_url,
                             token,
@@ -763,12 +763,12 @@ def post_result(spec: PostResultSpec) -> int:
             # `result POST ok: … bytes in …s (attempt k) [JSON 体为 …]` 行已退役（2026-10-06，
             # 用户指令「删除云机 worker 刷屏 log」）：同一笔账已在每 job 的 wire 行里
             # （`result=…MB/…s(…KB/s)`），而 v2-vs-JSON 体积早已一次性验证完毕。
-            WIRE.add(jid, "result", len(req_body), time.time() - t_xfer)
+            (LIFE.wire or WIRE).add(jid, "result", len(req_body), time.time() - t_xfer)
             return status
         if status == 409:
             # 竞速广播下这是**输家的正常结局**：同 job 已被别人先回传，本份结果丢弃。
             # 绝不重试、绝不当失败上报（否则一个赢家会让 N-1 个 worker 白报错）。
-            WIRE.add(jid, "result", len(req_body), time.time() - t_xfer)  # 字节确实出去了
+            (LIFE.wire or WIRE).add(jid, "result", len(req_body), time.time() - t_xfer)  # 字节确实出去了
             log("result POST 409（hub 已有同 job 结果：竞速输家/重复回传）——按成功丢弃")
             return 409
         if status == 403 and mode == CLAIM_MODE_BACKUP:
@@ -806,7 +806,7 @@ def release_job(
     """瞬时失败后主动还租约（POST /jobs/{id}/release）：job 立即回池可重领，
     不再干等 30min 租约过期。尽力而为：release 本身不可达时由租约过期兜底。"""
     try:
-        WIRE.request(
+        (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -925,7 +925,7 @@ def report_job_failure(spec: FailReportSpec) -> bool:
         ensure_ascii=False,
     ).encode("utf-8")
     try:
-        status, resp = WIRE.request(
+        status, resp = (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -957,7 +957,7 @@ def heartbeat(base_url: str, token: str, jid: str, lease_token: str = "") -> Non
     而租约 300s ⇒ 连续 4 次全败才会掉租约。
     """
     try:
-        WIRE.request(
+        (LIFE.wire or WIRE).request(
             WireRequest(
                 base_url,
                 token,
@@ -971,3 +971,24 @@ def heartbeat(base_url: str, token: str, jid: str, lease_token: str = "") -> Non
         # 心跳失败不致命（下一次再续），但连续失败 = 租约在走向过期：那是「活干完了 hub 却
         # 把活派给别人」的前兆，必须看得见。周期 60s，一条/分钟，不构成刷屏。
         _log(f"job {jid}: 续租心跳失败（{e!r}）—— 租约仍在倒计时，下一个心跳再试")
+
+
+@dataclass(frozen=True)
+class LifecyclePorts:
+    """job 生命周期簇的入站/出站缝（P0-8 第九十二刀，2026-12-03）。
+
+    `acquire_job` 的取活三件套（peek → priority → claim）与取消监视线里的
+    `job_status` 原先只能靠 `patch remote.job_lifecycle.<名>` 造数 —— 那样等于把
+    簇内互调的调用图冻结成 API。端口缺省 `None` ⇒ 调用点 `(LIFE.x or x)`；`wire`
+    缺省 `None` 时同样回退模块级 `WIRE`（对象本身已是端口）。
+    """
+
+    wire: WirePort | None = None
+    peek_jobs: Callable[..., tuple[list[dict], bool] | None] | None = None
+    request_priority: Callable[..., dict] | None = None
+    claim_job: Callable[..., dict | None] | None = None
+    job_status: Callable[..., dict | None] | None = None
+
+
+#: 缺省端口：全部回退模块全局。
+LIFE = LifecyclePorts()

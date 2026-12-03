@@ -42,6 +42,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from common import runtime
@@ -175,7 +176,7 @@ def available_memory_bytes() -> int | None:
     （诚实未知，不做「总量当可用」的猜测）。零新依赖：不引 psutil。
     """
     if sys.platform.startswith("linux"):
-        for line in (read_text("/proc/meminfo") or "").splitlines():
+        for line in ((CORES.read_text or read_text)("/proc/meminfo") or "").splitlines():
             if line.startswith("MemAvailable:"):
                 try:
                     return int(line.split()[1]) * 1024
@@ -287,7 +288,7 @@ def cgroup_cpu_quota() -> int | None:
     v2：`/sys/fs/cgroup/cpu.max`（`"9600000 100000"`；`"max 100000"` = 不限）；
     v1：`cpu.cfs_quota_us`（`-1` = 不限）÷ `cpu.cfs_period_us`。
     """
-    raw = read_text(_CGROUP_V2_CPU_MAX)
+    raw = (CORES.read_text or read_text)(_CGROUP_V2_CPU_MAX)
     if raw:
         parts = raw.split()
         if len(parts) >= 2 and parts[0] != "max":
@@ -299,8 +300,10 @@ def cgroup_cpu_quota() -> int | None:
                 if quota > 0 and period > 0:
                     return max(1, -(-quota // period))  # 向上取整
     try:
-        quota = int(read_text(_CGROUP_V1_QUOTA) or "0")
-        period = int(read_text(_CGROUP_V1_PERIOD) or str(_CGROUP_V1_PERIOD_DEFAULT))
+        quota = int((CORES.read_text or read_text)(_CGROUP_V1_QUOTA) or "0")
+        period = int(
+            (CORES.read_text or read_text)(_CGROUP_V1_PERIOD) or str(_CGROUP_V1_PERIOD_DEFAULT)
+        )
     except ValueError:
         return None
     if quota > 0 and period > 0:
@@ -330,10 +333,17 @@ def effective_cores() -> int:
     `os.cpu_count()` 在容器里报宿主机的核数 —— 它是**最不可信**的一个，只能当最后的兜底
     （Windows、裸机、无 cgroup 的容器）。
     """
-    candidates = [c for c in (cgroup_cpu_quota(), affinity_cores()) if c]
+    candidates = [
+        c
+        for c in (
+            (CORES.cgroup_quota or cgroup_cpu_quota)(),
+            (CORES.affinity or affinity_cores)(),
+        )
+        if c
+    ]
     if candidates:
         return max(1, min(candidates))
-    return max(1, int(os.cpu_count() or 1))
+    return max(1, int((CORES.cpu_count or os.cpu_count)() or 1))
 
 
 #: Linux `/proc/cpuinfo` 的位置（物理核解析用；读不到 ⇒ 回落）。
@@ -437,7 +447,7 @@ def host_physical_cores() -> int | None:
         return _win_physical_cores()
     if sys.platform == "darwin":
         return _macos_physical_cores()
-    return parse_cpuinfo_physical_cores(read_text(_PROC_CPUINFO) or "")
+    return parse_cpuinfo_physical_cores((CORES.read_text or read_text)(_PROC_CPUINFO) or "")
 
 
 def physical_cores() -> int:
@@ -459,10 +469,18 @@ def physical_cores() -> int:
     affinity 的 cpu id 与 `/sys/devices/system/cpu/cpuN/topology/{core_id,physical_package_id}`
     求交）。门禁场景收益极小，本版不做（写在这里免得下一个人误以为它是精确值）。
     """
-    candidates = [c for c in (host_physical_cores(), cgroup_cpu_quota(), affinity_cores()) if c]
+    candidates = [
+        c
+        for c in (
+            (CORES.host_physical or host_physical_cores)(),
+            (CORES.cgroup_quota or cgroup_cpu_quota)(),
+            (CORES.affinity or affinity_cores)(),
+        )
+        if c
+    ]
     if candidates:
         return max(1, min(candidates))
-    return max(1, int(os.cpu_count() or 1))
+    return max(1, int((CORES.cpu_count or os.cpu_count)() or 1))
 
 
 def pytest_workers() -> int:
@@ -483,8 +501,8 @@ def pytest_workers() -> int:
     上界取 `effective_cores()` 而不是固定 12：无超线程的机器（physical == logical）自然停在
     物理核数，容器配额/亲和掩码是硬事实（`os.cpu_count()` 在容器里报宿主机核数）。
     """
-    phys = physical_cores()
-    return max(1, min(effective_cores(), phys + phys // 2))
+    phys = (CORES.physical_cores or physical_cores)()
+    return max(1, min((CORES.effective_cores or effective_cores)(), phys + phys // 2))
 
 
 def cpu_worker_slots(cores: int | None = None) -> int:
@@ -515,7 +533,7 @@ def cpu_worker_slots(cores: int | None = None) -> int:
     8 核 ⇒ 6（0.8 那一支生效）；5 核 ⇒ 4；**Colab TPU（配额 4 核）⇒ 4（全给，不再是 3）**。
     显式传 ``--eval-slots`` / ``--rollout-workers`` 仍然完全照用户给的数走（本函数只管缺省）。
     """
-    n = max(1, int(cores if cores is not None else effective_cores()))
+    n = max(1, int(cores if cores is not None else (CORES.effective_cores or effective_cores)()))
     if n <= CPU_ALL_SLOTS_CORES:
         return n
     return max(1, min(n, max(n - CPU_RESERVE, int(n * 0.8))))
@@ -530,11 +548,11 @@ def cores_note() -> str:
     workers=3 是假的。三源一起打出来，这类误读当场消失（Kaggle 的 96 同口径：宿主 224 /
     配额 96——2026-09-25 的 2.3× 超订事故正是把宿主数当配额）。
     """
-    cc = int(os.cpu_count() or 0)
-    aff = affinity_cores()
-    quota = cgroup_cpu_quota()
+    cc = int((CORES.cpu_count or os.cpu_count)() or 0)
+    aff = (CORES.affinity or affinity_cores)()
+    quota = (CORES.cgroup_quota or cgroup_cpu_quota)()
     src = f"cpu_count {cc or '?'} / 亲和 {aff if aff else 'n/a'} / cgroup 配额 {quota or '不限'}"
-    return f"{src} ⇒ 可用 {effective_cores()}"
+    return f"{src} ⇒ 可用 {(CORES.effective_cores or effective_cores)()}"
 
 
 def popen_kwargs(**extra: Any) -> dict[str, Any]:
@@ -710,3 +728,24 @@ def call_bounded(fn: Callable[[], Any], timeout: float, *, name: str = "") -> tu
     if err is not None:
         raise err
     return True, box.get("value")
+
+@dataclass(frozen=True)
+class CoresPorts:
+    """核数探测里「读环境」的步骤（P0-8 第九十刀，2026-12-03）。
+
+    这些函数本来是模块里的纯读面（`/proc`、cgroup、亲和掩码、`os.cpu_count()`），
+    但用例只能靠 `patch pu.<名>` 才能造读数 —— 等于把探测链的内部调用关系冻结成
+    API。端口收成字段后，缺省 `None` ⇒ 调用点 `(CORES.x or x)` 回退模块全局。
+    """
+
+    read_text: Callable[[str], str | None] | None = None
+    cgroup_quota: Callable[[], int | None] | None = None
+    affinity: Callable[[], int | None] | None = None
+    host_physical: Callable[[], int | None] | None = None
+    cpu_count: Callable[[], int | None] | None = None
+    effective_cores: Callable[[], int] | None = None
+    physical_cores: Callable[[], int] | None = None
+
+
+#: 缺省端口：全部回退模块全局。
+CORES = CoresPorts()

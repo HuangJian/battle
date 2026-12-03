@@ -171,12 +171,15 @@ def test_run_notebook_provisions_before_any_worker() -> None:
     """边界 2a：`run_notebook` 里供给必须排在 pull/push runner 之前（spawn 都在它们里面）。"""
     pos = _first_calls(
         notebook_runtime.run_notebook,
-        {"ensure_replay_bun", "run_pull_worker", "run_push_worker"},
+        {"ensure_replay_bun", "pull", "push"},
     )
-    assert set(pos) == {"ensure_replay_bun", "run_pull_worker", "run_push_worker"}, (
+    assert set(pos) == {"ensure_replay_bun", "pull", "push"}, (
         f"run_notebook 少了某个关键调用（{sorted(pos)}）—— 供给或 runner 被删/改名了？"
     )
-    assert pos["ensure_replay_bun"] < min(pos["run_pull_worker"], pos["run_push_worker"]), (
+    # 端口缺省必须**就是**真 runner：名字还在、接线被换成空实现也会满足上面的形状判据。
+    assert notebook_runtime.LOOP.pull is notebook_runtime.run_pull_worker
+    assert notebook_runtime.LOOP.push is notebook_runtime.run_push_worker
+    assert pos["ensure_replay_bun"] < min(pos["pull"], pos["push"]), (
         "run_notebook 的 bun 供给排在 runner 之后 —— PATH 改晚了，worker 子进程继承不到"
     )
 

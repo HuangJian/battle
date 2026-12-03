@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -26,13 +27,22 @@ if str(ROOT) not in sys.path:
 import common.platform_utils as pu
 
 
+def _cores(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `CoresPorts` 字段（未传的保持当前值）。
+
+    2026-12-03（P0-8 第九十刀）：本文件原先逐条 patch 模块读面 / `os.cpu_count`，
+    现在都走一次装配。
+    """
+    monkeypatch.setattr(pu, "CORES", replace(pu.CORES, **over))
+
+
 def _fake_fs(files: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
     """把 `read_text` 换成内存字典（不碰真文件系统；缺失路径读不到 = None）。"""
 
     def read(path: str) -> str | None:
         return files.get(path)
 
-    monkeypatch.setattr(pu, "read_text", read)
+    _cores(monkeypatch, read_text=read)
 
 
 def test_cgroup_v2_quota_converts_to_cores(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,20 +90,20 @@ def test_effective_cores_takes_the_smallest_signal_then_falls_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """配额与亲和掩码**取小**；两者都读不到才回落 `os.cpu_count()`（Windows/裸机）。"""
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: 96)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: 224)  # 宿主机报 224、配额只给 96
+    _cores(monkeypatch, cgroup_quota=lambda: 96)
+    _cores(monkeypatch, affinity=lambda: 224)  # 宿主机报 224、配额只给 96
     assert pu.effective_cores() == 96
 
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: None)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: 8)
+    _cores(monkeypatch, cgroup_quota=lambda: None)
+    _cores(monkeypatch, affinity=lambda: 8)
     assert pu.effective_cores() == 8
 
-    monkeypatch.setattr(pu, "affinity_cores", lambda: None)
-    monkeypatch.setattr(pu.os, "cpu_count", lambda: 224)
+    _cores(monkeypatch, affinity=lambda: None)
+    _cores(monkeypatch, cpu_count=lambda: 224)
     assert pu.effective_cores() == 224, "两条事实都没有时才信 os.cpu_count()"
 
     # 坏读数（0）不得把核数算成 0（除零/零并发会当场卡死）
-    monkeypatch.setattr(pu.os, "cpu_count", lambda: None)
+    _cores(monkeypatch, cpu_count=lambda: None)
     assert pu.effective_cores() == 1
 
 
@@ -107,11 +117,11 @@ def test_affinity_cores_is_none_when_the_platform_lacks_it(
 
 def test_cpu_worker_slots_uses_the_effective_cores(monkeypatch: pytest.MonkeyPatch) -> None:
     """缺省走 `effective_cores()`：96 核配额 ⇒ 94（**不是**按宿主机的 224 算成 222）。"""
-    monkeypatch.setattr(pu, "effective_cores", lambda: 96)
+    _cores(monkeypatch, effective_cores=lambda: 96)
     assert pu.cpu_worker_slots() == 94
 
     # 显式给数仍然完全按它走（本函数只管缺省）
-    monkeypatch.setattr(pu, "effective_cores", lambda: 96)
+    _cores(monkeypatch, effective_cores=lambda: 96)
     assert pu.cpu_worker_slots(40) == 38
 
 
@@ -131,15 +141,15 @@ def test_cpu_worker_slots_gives_all_cores_on_small_machines() -> None:
 def test_cores_note_reports_all_three_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     """Colab 误读现场（2026-10-03）的回归锚：「可用核 4」必须连同三源出处一起报出来
     （宿主/亲和 24、cgroup 配额 4）——不然「4」会被读成「这台机器只有 4 核」。"""
-    monkeypatch.setattr(pu.os, "cpu_count", lambda: 24)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: 24)
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: 4)
+    _cores(monkeypatch, cpu_count=lambda: 24)
+    _cores(monkeypatch, affinity=lambda: 24)
+    _cores(monkeypatch, cgroup_quota=lambda: 4)
     note = pu.cores_note()
     assert "cpu_count 24" in note and "亲和 24" in note and "cgroup 配额 4" in note
     assert note.endswith("⇒ 可用 4"), note
     # 读不到的两源如实报占位（不猜、也不当作 1）
-    monkeypatch.setattr(pu, "affinity_cores", lambda: None)
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: None)
+    _cores(monkeypatch, affinity=lambda: None)
+    _cores(monkeypatch, cgroup_quota=lambda: None)
     note2 = pu.cores_note()
     assert "亲和 n/a" in note2 and "cgroup 配额 不限" in note2
     assert note2.endswith("⇒ 可用 24"), note2
@@ -185,14 +195,14 @@ def test_physical_cores_takes_the_smallest_of_physical_quota_affinity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """三来源取**小值**：容器里配额/掩码是硬约束，物理核探测也要被它们夹住。"""
-    monkeypatch.setattr(pu, "host_physical_cores", lambda: 8)
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: 4)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: 12)
+    _cores(monkeypatch, host_physical=lambda: 8)
+    _cores(monkeypatch, cgroup_quota=lambda: 4)
+    _cores(monkeypatch, affinity=lambda: 12)
     assert pu.physical_cores() == 4
 
     # 裸机（无 cgroup / 无亲和掩码）⇒ 就是物理核数（本机 8，**不是**逻辑核 16）
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: None)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: None)
+    _cores(monkeypatch, cgroup_quota=lambda: None)
+    _cores(monkeypatch, affinity=lambda: None)
     assert pu.physical_cores() == 8
 
 
@@ -200,19 +210,19 @@ def test_physical_cores_falls_back_to_logical_when_detection_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """物理探测失败 ∧ 无 cgroup ∧ 无亲和掩码 ⇒ 回落 `os.cpu_count()`（最后一档兜底）。"""
-    monkeypatch.setattr(pu, "host_physical_cores", lambda: None)
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: None)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: None)
-    monkeypatch.setattr(pu.os, "cpu_count", lambda: 16)
+    _cores(monkeypatch, host_physical=lambda: None)
+    _cores(monkeypatch, cgroup_quota=lambda: None)
+    _cores(monkeypatch, affinity=lambda: None)
+    _cores(monkeypatch, cpu_count=lambda: 16)
     assert pu.physical_cores() == 16
 
 
 def test_physical_cores_never_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     """坏读数不得算出 0（零并发会当场卡死）。"""
-    monkeypatch.setattr(pu, "host_physical_cores", lambda: 0)
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: None)
-    monkeypatch.setattr(pu, "affinity_cores", lambda: None)
-    monkeypatch.setattr(pu.os, "cpu_count", lambda: None)
+    _cores(monkeypatch, host_physical=lambda: 0)
+    _cores(monkeypatch, cgroup_quota=lambda: None)
+    _cores(monkeypatch, affinity=lambda: None)
+    _cores(monkeypatch, cpu_count=lambda: None)
     assert pu.physical_cores() == 1
 
 
@@ -223,30 +233,30 @@ def test_pytest_workers_is_one_and_a_half_physical_cores(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """默认 = 1.5 × 物理核（本套件 wait-bound，实测 8 核机器上 12 比 8 快 13%~26%）。"""
-    monkeypatch.setattr(pu, "physical_cores", lambda: 8)
-    monkeypatch.setattr(pu, "effective_cores", lambda: 16)
+    _cores(monkeypatch, physical_cores=lambda: 8)
+    _cores(monkeypatch, effective_cores=lambda: 16)
     assert pu.pytest_workers() == 12
-    monkeypatch.setattr(pu, "physical_cores", lambda: 4)
+    _cores(monkeypatch, physical_cores=lambda: 4)
     assert pu.pytest_workers() == 6
 
 
 def test_pytest_workers_never_exceeds_logical_cores(monkeypatch: pytest.MonkeyPatch) -> None:
     """无超线程（physical == logical）⇒ 停在物理核数，不制造超订；容器配额同样算硬上界。"""
-    monkeypatch.setattr(pu, "physical_cores", lambda: 8)
-    monkeypatch.setattr(pu, "effective_cores", lambda: 8)
+    _cores(monkeypatch, physical_cores=lambda: 8)
+    _cores(monkeypatch, effective_cores=lambda: 8)
     assert pu.pytest_workers() == 8
-    monkeypatch.setattr(pu, "effective_cores", lambda: 6)  # cgroup 配额 / 亲和掩码夹取
+    _cores(monkeypatch, effective_cores=lambda: 6)  # cgroup 配额 / 亲和掩码夹取
     assert pu.pytest_workers() == 6
     # 2 核机器：1.5×2 = 3，但 logical 只有 2 ⇒ 2（不能靠 "半个核" 凭空变出并行度）。
-    monkeypatch.setattr(pu, "physical_cores", lambda: 2)
-    monkeypatch.setattr(pu, "effective_cores", lambda: 2)
+    _cores(monkeypatch, physical_cores=lambda: 2)
+    _cores(monkeypatch, effective_cores=lambda: 2)
     assert pu.pytest_workers() == 2
 
 
 def test_pytest_workers_never_zero(monkeypatch: pytest.MonkeyPatch) -> None:
     """坏读数不得算出 0（零 worker 会让门禁当场卡死）；单核机器至少 1。"""
-    monkeypatch.setattr(pu, "physical_cores", lambda: 0)
-    monkeypatch.setattr(pu, "effective_cores", lambda: 0)
+    _cores(monkeypatch, physical_cores=lambda: 0)
+    _cores(monkeypatch, effective_cores=lambda: 0)
     assert pu.pytest_workers() == 1
 
 

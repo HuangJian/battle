@@ -44,6 +44,241 @@
 >
 
 
+## §522 P0-8 第九十二刀：生命周期簇测试收出 `LifecyclePorts`（2026-12-03）
+
+`tests/hub/test_priority_schedule.py` **36 → 16**（先收 `JL` 这一组）。`remote/job_lifecycle.py`
+新增 `LifecyclePorts` / `LIFE`（末置 dataclass，缺省 `None` ⇒ 调用点 `(LIFE.x or x)`）：
+
+- `peek_jobs` / `request_priority` / `claim_job` / `job_status` 四个簇内互调步骤收成字段；
+  `wire` 字段缺省回退模块级 `WIRE`（对象本身已是端口），15 个 `WIRE.request/add` 调用点改成
+  `(LIFE.wire or WIRE)`。
+- 测试 helper `_life(monkeypatch, **over: object)`（`replace(JL.LIFE, **over)`）：21 处
+  `patch JL.<名>` / `patch JL.WIRE` 一次装配，`_patch_request` 也走它。
+- 剩 16 = `W.acquire_job/run_job/post_result`（6）与 `JR.*`（9）+ helper；下一刀按模块分组。
+- 全仓 G21 1,657 → 1,637（266 文件），私有赋值 / 私有 import 不动。
+
+## §521 P0-8 第九十一刀：单轮 rollout 测试收出 `IterPorts`（2026-12-03）
+
+`tests/remote/test_remote_iter.py` **31 → 23**（本文件最大的一组先收）。`worker/iter_rollout.py`
+新增 `IterPorts` / `ITER`（末置 dataclass，缺省 `None` ⇒ 调用点 `(ITER.x or x)`）：
+
+- 字段：`cpu_slots`（2 处：`workers_cap()` 与轮级槽位基数）、`kill_tree`（杀进程组）、
+  `popen`（起单局子进程 —— 原先用例 patch `iter_rollout.subprocess.Popen`，等于改全局
+  `subprocess`）、`verify_shards`（轮末校验）、`kill_reap_sec`（数据字段，新增 `_reap_sec()`
+  薄壳覆盖三处读法）。
+- 测试 helper `_iter(monkeypatch, **over: object)`（`replace(iter_rollout.ITER, **over)`）：
+  9 处 patch 一次装配。
+- 剩 23 = `game_watch` 的时限/次数常量（下一刀）+ `loop` / 字符串 patch 等。
+- 全仓 G21 1,665 → 1,657（266 文件），私有赋值 / 私有 import 不动。
+
+## §520 P0-8 第九十刀：核数探测测试收成 `CoresPorts`（2026-12-03）
+
+`tests/common/test_platform_utils_cores.py` **40 → 3**。`common/platform_utils.py` 新增
+`CoresPorts` / `CORES`（末置 dataclass，缺省 `None` ⇒ 调用点 `(CORES.x or x)`）：
+
+- 读面：`read_text`（`/proc` 三处 + cpuinfo）、`cgroup_quota`、`affinity`、`host_physical`、
+  `cpu_count`；组合口径：`effective_cores`、`physical_cores`（`pytest_workers` 的上界与
+  `cores_note()` 里的读数也走端口）。
+- 测试 helper `_cores(monkeypatch, **over: object)`（`replace(pu.CORES, **over)`）：38 处
+  `patch pu.<名>` / `patch pu.os.cpu_count` 一次装配；`_fake_fs` 的 `read_text` 也走它。
+- 剩 3 = helper 自身 + `patch pu.sys.platform`（1 处，宿主平台判定，属跨模块解释器事实）+
+  `urlopen` 之外无其它；先例同 `RelayPorts`，不为 1 处打桩塞 `sys.platform` 端口。
+- 全仓 G21 1,702 → 1,665（266 文件），私有赋值 / 私有 import 不动。
+
+## §519 P0-8 第八十九刀：节点工具链测试收成 `ToolPorts`（2026-12-03）
+
+`tests/remote/test_node_toolchain.py` **43 → 2**。`remote/node_toolchain.py` 新增
+`ToolPorts` / `TOOLS`（末置 dataclass，缺省 `None` ⇒ 调用点 `(TOOLS.x or x)` 读模块全局）：
+
+- 命令/测速/重试：`sh`（`ShResult` Protocol 只要 `returncode`）、`speed_probe`、
+  `download_backoff`、`download_retry`、`install_bun_mirror`、`store_bin`；
+- 平台探测：`bun_target`、`latest_bun_version`、`machine`、`which`、`isfile`、`access`、
+  `chmod`、`zip_open`（`AbstractContextManager[ZipHandle]`，`ZipHandle` 只声明 `extractall`，
+  为此 `ty` 才不用 `Any`）。`ensure_cloudflared` 的 `download_retry` 也走端口。
+- 测试 helper `_tools(monkeypatch, **over: object)`（`replace(nt.TOOLS, **over)`），42 处
+  `patch nt.<名>` / stdlib 模块属性一次装配；剩 2 = helper 自身 + `urllib.request.urlopen`
+  （跨模块 HTTP，按 `http_pool` 先例暂不收）。
+- 副作用：`test_rollout_node_notebook.py::_call_named` 改为认端口回退形
+  `(TOOLS.download_retry or download_retry)(…)`（与 `NODE.unregister` 的守卫同款）。
+- 全仓 G21 1,743 → 1,702（266 文件），私有赋值 / 私有 import 不动。
+
+## §518 P0-8 第八十八刀：会合通道测试收成 `RelayPorts`（2026-12-03）
+
+`tests/remote/test_rollout_relay.py` **38 → 8**。`RelayPorts` 原有五个预检步骤之外，这次把
+「回执 / 注册表 / 时钟 / 三个预算常量」也收成字段（全部 `| None = None`，缺省回退模块全局）：
+
+- `bypass_proxy`（2 处调用点）、`http_request`（长轮询的那次 `http_pool.request`，类型直接写
+  `Callable[[http_pool.RequestSpec], tuple[int, bytes]]` —— 不加 `Any`）、`monotonic`（新增
+  `_monotonic()` 薄壳，9 处 `time.monotonic()` 改走它）、`live_links` / `stop_stale_links`
+  （`stop_stale_links` 体内也读端口，注入读面后真函数同样生效）、`probe_hub`、
+  `reply_retry_sec` / `tcp_probe_sec` / `probe_timeout_sec`。
+- 测试新增 `_ports(monkeypatch, **over: object)`（`dataclasses.replace(rr.PORTS, **over)`）：
+  逐条 `replace(rr.PORTS, …)` / 改模块常量 / `patch rr.http_pool.request` / `patch net_http.bypass_proxy`
+  一律变成一次装配。
+- 刻意**不**收：`_route_open`、`RelayLink._post_reply`、`RelayLink._worker` / `start` /
+  `wait_local_port`（类内执行体或返回 urllib 响应，收进端口会把 `self` / 不透明对象塞进数据面）。
+- `remote/rollout_relay.py` 的墙钟读数 15 → 7（G17 基线同步）；全仓 G21 1,773 → 1,743。
+
+## §517 P0-8 第八十七刀：BC 课程腿测试收成 `BootPorts`（2026-12-03）
+
+`tests/remote/test_offline_bc_course.py` 的 **32** 处 monkeypatch 里，`hub_candidates` /
+`fetch_task_list` / `resolve_courses` / `claim_course` / `ensure_code` 已在端口里；这次补齐 BC 腿
+特有的四个步骤：
+
+- 新增字段：`worker_id_of`（4 个调用点：07 / 09 / 10 / 11 分片）、`code_dir`（数据字段，
+  `str(BOOT.code_dir or CODE_DIR)`）、`run_bc_course`（10_batch 的 BC 分派）、`worker_loop`
+  （11_bc 里 `from remote.worker import ...` 后的单发腿）。
+- `worker_loop` 是**本地 import** 的引用，调用点改 `(BOOT.worker_loop or worker_loop)(…)`：其它
+  测试文件里 patch `remote.worker.worker_loop` 仍然生效（缺省回退）。
+- 测试侧沿用文件已有的 `_boot(monkeypatch, **fields)`（`Any`，`_replace(**fields)`）：单测
+  **32 → 9**（helper 1 + `jl` / `nr` / `bc_job` 跨模块 8），全仓 **1,796 → 1,773**；
+  G14 / G17 / 同名 / 私有 import 不动。
+
+
+## §516 P0-8 第八十六刀：本机优先测试收成 `BootPorts`（2026-12-03）
+
+`tests/remote/test_offline_local_first.py` 的 **34** 处 monkeypatch 里，取包 / 落码 / 删树全落在
+`offline_boot`（上一刀已把取包腿收进 `BootPorts`），只有 `shutil.rmtree` 还在打**全局** `shutil`。
+
+- `BootPorts` 增 `rmtree: Callable[..., None] | None`；`05_code` 的 4 处 `shutil.rmtree(` 改走
+  `(BOOT.rmtree or shutil.rmtree)(…)`，分片重建。
+- 用例按组装配：`_boot`（取包 6 字段）/ `_boot_code`（落码 3 字段）/ `_boot_sibling`
+  （`load_tailscale_boot` 必填）/ `_boot_upload`（`prompt_upload`）/ `_boot_rmtree`；字段组互不重叠
+  ⇒ 同一用例可各调一次。
+- monkeypatch **34 → 14**（5 helper + `deliverable_mod.free_bytes`×4 / `disk_usage` /
+  `zipfile.ZipFile` / `download_dir` / `courses_of` 转发名 / 1 处重复 rmtree 夹在两次调用之间）；
+  全仓 **1,816 → 1,796**，G14 / G17 / 同名 / 私有 import 不动。
+- 坑：`**ports: object` 的万能 helper 过不了 `ty`（`NamedTuple._replace` 逐字段核对）；必须写成
+  分组具名参数。另有「同一字段先后换两次、中间夹着调用」的用例（flaky rmtree）——迁移只合并
+  最后一处，前一处保留。
+
+
+## §515 P0-8 第八十五刀：离线引导测试收成 `BootPorts`（2026-12-03）
+
+`tests/remote/test_offline_boot.py` 的 **37** 处 monkeypatch 里，`UPLOAD_GLOBS`（9）是等用户上传时
+扫描的落点、`fetch_task_pack`（4）与 `prompt_upload`（1）是取包 / 上传框，其余是上一刀已入端口的
+`hub_candidates` / `probe_hub` / `is_kaggle`。
+
+- `BootPorts` 再增三字段：`upload_globs: tuple[str, ...] | None`、`fetch_task_pack`、
+  `prompt_upload`（后两个 `Callable[..., Path | None] | None`）；调用点 `(BOOT.x or x)` 覆盖
+  `03_pack` 的上传落点扫描与 `04_fetch` 的取包 / 上传框。
+- `upload_globs` 是数据字段（不是函数）：`(BOOT.upload_globs or UPLOAD_GLOBS)` 让用例只换扫描表。
+- 测试侧 `_boot`（6 字段，`None` = 回退模块全局）+ `_boot_sibling`（`load_tailscale_boot` 是必填
+  字段，不能传 `None`，单列）；monkeypatch **37 → 7**（2 helper + `sys.meta_path` /
+  `bundle.normalize_manifest` / 2 处 `urllib.request.urlopen` 等本文件外目标），全仓
+  **1,846 → 1,816**，其他基线不动。
+- 坑：同一用例两次 `_boot` 会把第一次的 `None` 字段盖回真实现（`obtain_pack` 的 hub + 上传用例
+  因此先红）—— helper 文档已写明「每用例只装配一次」，多组差异项合并进一次调用。
+- 剩下的 `urllib.request.urlopen` 两处仍打在全局模块上（跨文件耦合）；下一刀可把它们收进
+  `_fetch_guarded` 的 opener 端口。
+
+
+## §514 P0-8 第八十四刀：rollout 节点测试收成 `NodePorts`（2026-12-03）
+
+`tests/remote/test_rollout_node.py` 的 **49** 处 monkeypatch 里，大半在改*全局* `time` /
+`subprocess` 模块（`rn.time.sleep` 改的其实是 stdlib 的 `time`）和 `platform_utils` 的核数读数——
+跨文件互相影响。把「与这台机器打交道」的剩余步骤并入既有的 `NodePorts`（§389 批四的延续）：
+
+- 新增字段：`now` / `sleep` / `popen` / `reclaim_node_id` / `ensure_cloudflared` /
+  `tailscale_ensure` / `relay_channel` / `effective_cores` / `physical_cores`；全部 `| None = None`
+  （`popen` / `tailscale_ensure` / `relay_channel` 用 `RegisterFn` 别名，不新增 `Any` 记号）。
+- 调用点：模块内 `_now()` / `_sleep()` 两个 accessor（**18** 处 `time.time()`、3 处
+  `time.sleep`），以及 `(NODE.x or x)(…)` 共 9 类；缺省 `None` ⇒ 调用时读模块全局，其余测试文件里
+  patch `rn.time` / `rn.subprocess` / `platform_utils` 的既有注入全部继续生效。
+- 测试侧 `_node` / `_ready_node`（`**ports: object` → `replace(rn.NODE, …)` / `ready_ports`）；
+  monkeypatch **49 → 15**（2 个 helper + 6 处 tunnel 探活 + 7 处 `node_report` 自身用例），全仓
+  **1,880 → 1,846**；G17 墙钟 `remote/rollout_node.py` **18 → 1**（只留 `_now()` 里那一次
+  `time.time()`），私有赋值 1、同名 / 私有 import 不动。
+
+
+## §513 P0-8 第八十三刀：离线队列测试收成 `BootPorts` 端口（2026-12-03）
+
+`tests/common/test_offline_task_queue.py` 的 **91** 处 monkeypatch 是 G21 单文件存量第一。这次把用例
+真正在换的 15 个步骤收进既有的 `offline_boot.BootPorts`（`NamedTuple`，standalone 运输单元不能换
+`dataclass`，理由见 §331）：
+
+- 新增字段：`hub_candidates` / `fetch_task_list` / `claim_course` / `run_one_course` /
+  `resolve_courses` / `heartbeat_loop` / `release_course` / `probe_hub` / `obtain_pack` /
+  `ensure_code` / `ensure_ts_tree` / `fetch_resume` / `install_progress_pinger` /
+  `local_artifacts` / `is_kaggle`，全部 `| None = None`。
+- 缺省 `None` 不是「真实现抄进字段」，而是调用点 `(BOOT.x or x)(…)` **调用时读模块全局**：其余
+  测试文件里既有的 `patch offline_boot.x` 一条都不失效（这是本刀的红线；抄值 = 静默空操作）。
+- 7 个分片共 **34** 个调用点（含 2 处 `is_kaggle`）改走端口；`remote/offline_boot.py` 由
+  `tools/build_offline_boot.py` 重建（生成守卫绿）。
+
+测试侧只装配一次：`_ports_fetch` / `_ports_run` / `_ports_local`（≤7 参）+ 四个单字段
+`_boot_run_batch` / `_boot_post_json` / `_boot_load_deliverable` / `_boot_explicit_leases`
+（既有 9 个必填字段不能传 `None`，故单列）。monkeypatch **91 → 14**（7 个 helper + 5 处
+`urllib.request.urlopen` + 1 处 seam）；全仓 **1,957 → 1,880**，文件数 266、私有赋值 230/81、
+私有 import 1/1 不动。`test_offline_notebook.py` 的两条时序判据改按端口名认
+（`BOOT.run_one_course`、`pack = (BOOT.obtain_pack or obtain_pack)(`），语义不变。
+
+
+## §512 P0-8 第八十二刀：soft-hold 预取测试收成 `RoundPorts`/`WorkerPorts`（2026-12-03）
+
+`tests/remote/test_soft_hold_prefetch.py` 的 **66** 处 monkeypatch，目标是 `remote.job_round` 的五条缝
+（peek / download / report / ready / cancel）与 `remote.worker` 的四条缝（acquire / run / post /
+release）。
+
+- `job_round.py` 新增 `RoundPorts`（peek / download / report / ready / cancel_watch / round_sec）
+  与无参 `ROUND`；预取填充、下载计划、就绪与取消环的调用点全部改读端口。
+- `worker.py` 新增 `WorkerPorts`（acquire / run / post / release）与 `WORK`；`worker_loop` 的
+  claim、round spec 的 `run_job_fn`、结果回传、停机交还都改读端口。
+- 字段缺省 `None` ⇒ 调用点解析模块全局（`(ROUND.peek or peek_jobs)`、`WORK.run or run_job`）：
+  另有 **8 个**测试文件 patch `JR.*`、**11 个** patch `W.*`，抄值会让它们全部静默失效。因此
+  `test_job_round_split::test_run_job_is_read_as_a_value_at_the_call_site` 的 AST 判据从
+  「裸 `Name`」放宽为「`BoolOp` 的最后一支是 `run_job`」，语义（缺省读 worker 全局）不变。
+- 用例只装配一次：`_round(monkeypatch, …)` / `_work(monkeypatch, …)`（各 7/5 参）；
+  monkeypatch **66 → 11**；全仓 **2,012 → 1,957**，G17 / G14 / 同名不动。
+
+
+## §511 P0-8 第八十一刀：notebook 进程/时钟/委托收成端口（2026-12-03）
+
+**动机**：G21 的 monkeypatch 存量里，`tests/remote/test_notebook_runtime.py` 是全仓单文件
+头部（**99 处**，第二名 91）。它们不是在「问这台机器长什么样」（那半边已在 §389 批四
+收进 `RuntimeProbes`），而是在改**本机怎么起进程 / 怎么等时间 / 循环把活交给谁**：
+
+| 原先每个用例各打一遍的缝 | 现在的端口字段 |
+|---|---|
+| `nbr.time` / `pt.time`（假钟） | `PROC.now` / `PROC.sleep`（`push_tunnel` 侧是 `TUNNEL`） |
+| `nbr.subprocess.Popen` | `PROC.popen`（`TUNNEL.popen`） |
+| `"urllib.request.urlopen"`（本机 `/ping`） | `PROC.urlopen` |
+| `"remote.worker.supervise_worker"` | `PROC.supervise` |
+| `nbr.pid_alive` / `nbr.os.kill` | `PROC.alive` / `PROC.kill` |
+| `nbr.resolve_device` / `nbr.run_pull_worker` / `nbr.run_push_worker` | `LOOP.resolve` / `LOOP.pull` / `LOOP.push` |
+
+**落点**：`remote/notebook_runtime.py` 新增 `NotebookPorts`（7 字段）与 `LoopPorts`（3 字段），
+生产缺省行 `PROC = NotebookPorts()` / `LOOP = LoopPorts()` 必须**无参**；`remote/push_tunnel.py`
+新增 `TunnelPorts`（`now` / `sleep` / `popen`，3 字段）。`start_quick_tunnel` 的等待循环从
+`time.time/sleep` 改读 `rt.*`，`run_push_worker` 把 `PROC` 的三项按同一份传进去（只有一个
+时钟装配点，测试不再分头打两个模块）。句柄形状复用 `push_tunnel.ProcHandle`（`pid` /
+`returncode` / `poll` / `kill`），不建第二份 Protocol。
+
+**顺手挤出的隐性耦合（这才是这刀的主要理由）**：
+
+1. `subprocess` 是**同一个模块对象** —— `setattr(nbr.subprocess, "Popen", fake)` 同时改掉了
+   `push_tunnel` 里的 Popen。搬家后这条耦合没了，必须显式注入 `TUNNEL`/`PROC` 的 `popen`
+   （测试里由同一份 `_proc(...)` 装配）。
+2. `setattr("urllib.request.urlopen", …)` 顺带把**注册 HTTP** 也拦住 —— 12 个 push 用例
+   其实依赖「注册不出网」这件事，却从没写出来。收口后它们全部显式 `_patch_hub_open(...)`
+   打 `PROBES.hub_open`（hub 腿与本机回环腿是两条失败语义，见 `_local_urlopen` docstring）。
+   收口时这 12 个用例真的去连了 `127.0.0.1:1`（每次 15s）——耦合当场显形。
+
+**读数**：G21 本文件 **99 → 26**（全仓 monkeypatch **2,085 → 2,012**；私有赋值 230、私有
+import 1 不动）；G17 墙钟 `notebook_runtime` **14 → 0**、`push_tunnel` **2 → 0**（两行基线删除；
+全仓实测 510/103）；G14 `push_tunnel` **2 → 1**（`ProcHandle` 取代了 `tuple[Any | None, str]`，
+`stop_proc` 那处保留）；同名散落保持 **205**（`read` / `__enter__` / `__exit__` 共用
+`common.ports.OpenResponse`，没有新增第三个模块的声明）。
+
+**守卫**：`tests/remote/test_wire_seam.py::test_notebook_process_and_loop_seams_go_through_the_ports`
+（裸调计数：`supervise_worker` 只许 1 次懒加载，其余全为 0；`PROC`/`LOOP` 必须无参装配）；
+`tests/remote/test_tailscale_boot_bun.py` 的「供给先于 runner」守卫改读 `pull`/`push`，并新增
+「端口缺省必须就是真 runner」的同一性断言。用例侧唯一装配点是 `_proc(...)` / `_loop(...)`
+（各一条 `monkeypatch.setattr`），测试文件里不再出现上述私有目标。
+
+**门禁**：ruff + ty + pytest 全量绿（7544 passed / 5 skipped，7549 collected，59s）。
+
+
 ## §510 P0-8 第八十刀：remote 侧清零 + 跨测试夹具公开化（2026-12-02）
 
 **动机**：清完 remote 侧剩余簇并把两个跨测试模块夹具改成公开面，G21 私有 import

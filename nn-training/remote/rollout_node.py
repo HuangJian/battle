@@ -166,6 +166,15 @@ def _terminate(p: Any) -> None:
             pass
 
 
+def _now() -> float:
+    """当前时间：端口可换（用例不再改全局 `time` 模块）。"""
+    return NODE.now() if NODE.now is not None else time.time()
+
+
+def _sleep(sec: float) -> None:
+    (NODE.sleep or time.sleep)(sec)
+
+
 def _slot_count(explicit: int) -> tuple[int, str]:
     """并发槽位：显式值 > `min(有效核, 物理核) × 2`（2026-11-14 P3）。
 
@@ -184,7 +193,9 @@ def _slot_count(explicit: int) -> tuple[int, str]:
     try:
         from common.platform_utils import effective_cores, physical_cores
 
-        cores = min(effective_cores(), physical_cores())
+        eff = NODE.effective_cores() if NODE.effective_cores is not None else effective_cores()
+        phys = NODE.physical_cores() if NODE.physical_cores is not None else physical_cores()
+        cores = min(eff, phys)
         note = f"platform_utils 物理核={cores}"
     except Exception as e:  # 拉不起 platform_utils 时的兜底：同样用满
         note = f"内联回退({type(e).__name__}) cores={cores}"
@@ -246,7 +257,7 @@ def _start_cloudflared(spec: CloudflaredAsk) -> Any:
     log = spec.log
     protocol, edge_ip = spec.protocol, spec.edge_ip
     debug, env_posture = spec.debug, spec.env_posture
-    cf = ensure_cloudflared(cfg, log)
+    cf = (NODE.ensure_cloudflared or ensure_cloudflared)(cfg, log)
     if not cf:
         return None
     # ★ origin 用 127.0.0.1 字面量，不用 `localhost`：cloudflared 是 Go 二进制，`localhost`
@@ -263,7 +274,7 @@ def _start_cloudflared(spec: CloudflaredAsk) -> Any:
     cmd += ["--logfile", str(cf_log)]
     env = _direct_env() if env_posture == "direct" else None
     try:
-        return subprocess.Popen(
+        return (NODE.popen or subprocess.Popen)(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.STDOUT,
@@ -306,7 +317,7 @@ def _ensure_cloudflared_url(
     for i in range(1, total + 1):
         posture, protocol, edge_ip, debug = ladder[min(i - 1, len(ladder) - 1)]
         NODE.reset_cf_log(cf_log, i)
-        t0 = time.time()
+        t0 = _now()
         cfp = NODE.start_cloudflared(
             CloudflaredAsk(
                 cfg=cfg,
@@ -328,7 +339,7 @@ def _ensure_cloudflared_url(
             flag = protocol or "auto"
             log(f"cloudflared 第 {i}/{total} 次就绪（{posture} + {flag}）")
             return url, cfp
-        elapsed = time.time() - t0
+        elapsed = _now() - t0
         rc = cfp.poll()
         if rc is None:
             log(f"cloudflared 第 {i}/{total} 次未就绪（进程仍在连接，{elapsed:.0f}s）")
@@ -340,7 +351,7 @@ def _ensure_cloudflared_url(
         NODE.dump_tail(cf_log, log, 6)
         _terminate(cfp)
         if i < total:
-            time.sleep(CLOUDFLARED_RETRY_SEC * i)
+            _sleep(CLOUDFLARED_RETRY_SEC * i)
     return "", None
 
 
@@ -379,7 +390,7 @@ def _open_tailscale(
         "ts_prefix": str(cfg.get("ts_prefix") or ""),
     }
     try:
-        info = tailscale_boot.ensure(ts_cfg, log)
+        info = (NODE.tailscale_ensure or tailscale_boot.ensure)(ts_cfg, log)
         url = f"http://{info['ip']}:{port}"
         mode = str(info.get("mode") or "")
         log(f"tailscale 就绪: url={url} mode={mode}")
@@ -430,14 +441,14 @@ def _start_agent(
     # `Popen` 在启动时继承/复制句柄，父进程随后关掉自己那一份：长跑的 agent 不该
     # 让 supervisor 每起一次就泄漏一个 fd。
     with open(agent_log, "a", encoding="utf-8", errors="replace") as fh:
-        return subprocess.Popen(
+        return (NODE.popen or subprocess.Popen)(
             cmd, cwd=str(code_dir), stdout=fh, stderr=subprocess.STDOUT, env=env
         )
 
 
 def _wait_auth(agent: Any, auth_path: Path, timeout: float = 90.0) -> str:
-    t = time.time()
-    while time.time() - t < timeout:
+    t = _now()
+    while _now() - t < timeout:
         try:
             v = auth_path.read_text(encoding="utf-8").strip()
         except OSError:
@@ -446,7 +457,7 @@ def _wait_auth(agent: Any, auth_path: Path, timeout: float = 90.0) -> str:
             return v
         if agent.poll() is not None:
             return ""
-        time.sleep(2)
+        _sleep(2)
     return ""
 
 
@@ -595,6 +606,22 @@ class NodePorts:
     unregister: Callable[..., dict]
     #: 横幅里的 bun 版本读数。
     bun_version: Callable[..., str]
+    #: 时钟 / 睡眠（缺省 stdlib；用例不再改全局 `time` 模块）。
+    now: Callable[[], float] | None = None
+    sleep: Callable[[float], None] | None = None
+    #: 起子进程（cloudflared / agent）；缺省 `subprocess.Popen` 且句柄不透明。
+    popen: RegisterFn | None = None
+    #: 交还节点身份（`common.node_report.reclaim_node_id`）。
+    reclaim_node_id: Callable[..., object] | None = None
+    #: cloudflared 二进制供给（`node_toolchain.ensure_cloudflared`）。
+    ensure_cloudflared: Callable[..., str] | None = None
+    #: tailscale 引导（`tailscale_boot.ensure`）。
+    tailscale_ensure: RegisterFn | None = None
+    #: relay 通道构造器（`rollout_relay.RelayChannel`）。
+    relay_channel: RegisterFn | None = None
+    #: 本机核数（`platform_utils`）：缺省按调用时导入。
+    effective_cores: Callable[[], int] | None = None
+    physical_cores: Callable[[], int] | None = None
 
 
 #: 缺省端口：每个字段就是本模块里已有的那个实现（这一行是它们唯一的点名处）。
@@ -838,11 +865,11 @@ class _Session:
                 self.hub_configured = False
                 self.log("HUB_TOKEN 被拒（auth）——注册放弃：token 不对，重试无意义（检查 secret 后重跑）")
             elif out["kind"] == "nourl":
-                self.next_tunnel_try = time.time() + TUNNEL_RETRY_SEC
+                self.next_tunnel_try = _now() + TUNNEL_RETRY_SEC
                 self.log("首拍未注册：隧道 URL 未取到 —— 等待补拿（不进入注册退避）")
             else:
                 self.backoff = RETRY_FIRST_SEC
-                self.next_retry = time.time() + self.backoff
+                self.next_retry = _now() + self.backoff
                 self.log(f"首拍注册失败（{out['kind']}）——{int(self.backoff)}s 后重试")
 
     def restart_agent(self) -> None:
@@ -1015,7 +1042,7 @@ def _open_channel(
     if not tunnel.url and not forced_cf and tunnel.link != LINK_RELAY:
         tunnel.open_relay("隧道不可用（本机建不出 quick tunnel）")
         hub_url = _follow_relay_port()
-    return hub_url, (time.time() + TUNNEL_RETRY_SEC if not tunnel.url else 0.0)
+    return hub_url, (_now() + TUNNEL_RETRY_SEC if not tunnel.url else 0.0)
 
 
 def _supervise(
@@ -1035,14 +1062,14 @@ def _supervise(
     tunnel = session.tunnel
     port, auth = session.port, session.auth
     agent_log = session.agent_log
-    deadline = time.time() + max(0.0, float(cfg.get("max_session_hours") or 0)) * 3600
+    deadline = _now() + max(0.0, float(cfg.get("max_session_hours") or 0)) * 3600
     restart_limit = int(cfg.get("restart_limit") or 5)
     restarts, tick, miss = 0, 0, 0
     # 「近 30 分钟产出」摘要：按**墙钟**而不是 tick 计数（sleep 漂移不会把 10 分钟变成 11 分钟）
-    next_output_at = time.time() + OUTPUT_STATUS_EVERY_SEC
+    next_output_at = _now() + OUTPUT_STATUS_EVERY_SEC
     try:
         while True:
-            if time.time() > deadline:
+            if _now() > deadline:
                 log("会话上限到点 —— 收线")
                 break
             dead, why = False, ""
@@ -1051,9 +1078,9 @@ def _supervise(
             else:
                 tick += 1
                 if tick % 6 == 0:
-                    _t_probe = time.time()
+                    _t_probe = _now()
                     _probe = NODE.ping(port, auth)
-                    _probe_ms = max(1, int((time.time() - _t_probe) * 1000))
+                    _probe_ms = max(1, int((_now() - _t_probe) * 1000))
                     if _probe is None:
                         miss += 1
                         if miss >= 3:
@@ -1076,17 +1103,17 @@ def _supervise(
                     log(f"agent 判定死亡（{why}）—— 第 {restarts} 次重启")
                 session.restart_agent()
                 miss = 0
-            now = time.time()
+            now = _now()
             session.check_tunnel(now)
             session.maybe_register(now)
             # 产出摘要（每 10 分钟一行）：先于 sleep 判定，保证第一行不会因重启/重注册被推迟。
             # 取不到就如实说不可知（不等于「没产出」）——观测面坏不得让监护循环抛异常。
-            if time.time() >= next_output_at:
+            if _now() >= next_output_at:
                 emit_output_summary(port, session.auth, log)
                 if session.tunnel.relay is not None:
                     log(session.tunnel.relay.stats_line())
-                next_output_at = time.time() + OUTPUT_STATUS_EVERY_SEC
-            time.sleep(10)
+                next_output_at = _now() + OUTPUT_STATUS_EVERY_SEC
+            _sleep(10)
     except KeyboardInterrupt:
         log("收到中断")
     finally:
@@ -1162,7 +1189,7 @@ def _run_plan(
     # 用户口径（同日）：**cell 重跑必须先把上一次的进程杀干净再起**，所以这里不是告警而是清场
     # （先 SIGINT 让旧进程走 finally 收掉自己的 bun agent/cloudflared，超时才 SIGKILL）。
     # 实现在 `common/node_report`；pid 复用靠「pid|启动戳」核验，对不上不动手。
-    node_report.reclaim_node_id(node_id, log)
+    (NODE.reclaim_node_id or node_report.reclaim_node_id)(node_id, log)
 
     # ── 2. bun（公网安装在 ensure 之前）───────────────────────────────────
     bun = NODE.ensure_bun(code_dir, cfg, log)
@@ -1211,11 +1238,11 @@ def _open_agent(plan: _RunPlan, cfg: dict, log: Callable[[str], None]) -> _Agent
     auth_path = entry.parent / "agent.auth"
     agent = NODE.start_agent(plan.bun, entry, plan.code_dir, plan.port, plan.workers, cfg, agent_log)
     auth = NODE.wait_auth(agent, auth_path)
-    _t_ping0 = time.time()
+    _t_ping0 = _now()
     ping = NODE.ping(plan.port, auth)
     # 超额认购自检的基准（P3）：worker 刚预热完、还没有任务时的 ping 延迟。
     # agent 未就绪（ping=None）时基准记 0：拿一次超时的 5s 当基准会把告警永久压死。
-    ping_base_ms = max(1, int((time.time() - _t_ping0) * 1000)) if ping is not None else 0
+    ping_base_ms = max(1, int((_now() - _t_ping0) * 1000)) if ping is not None else 0
     if ping is None:
         log("agent 30–60s 未就绪 —— 下面是 agent 日志尾部（真因通常在这）：")
         NODE.dump_tail(agent_log, log)
@@ -1262,7 +1289,7 @@ def _build_session(
         backoff=0.0,
         next_retry=0.0,
         next_tunnel_try=next_tunnel_try,
-        next_tunnel_probe=time.time() + TUNNEL_PROBE_SEC,
+        next_tunnel_probe=_now() + TUNNEL_PROBE_SEC,
     )
     return session
 
@@ -1290,7 +1317,7 @@ def run(cfg: dict, log: Callable[[str], None], secret: Callable[[str, Any], Any]
     # `workers` = agent 的 worker 数（下限 6）：6 条道会把 16 worker 的节点腰斩成 6 并发
     # （2026-11-19 hub 日志实测，见 `POLL_WORKERS` 注释）。
     relay = (
-        RelayChannel(
+        (NODE.relay_channel or RelayChannel)(
             hub_url=plan.hub_url,
             token=plan.hub_token,
             node_id=plan.node_id,

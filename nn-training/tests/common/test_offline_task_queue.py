@@ -27,6 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,97 @@ TOKEN = "sekret"
 INIT = b'{"format":"nn-weights-json","params":{"w":1}}'
 
 # ------------------------------------------------------------------ 夹具
+
+
+def _ports_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    hub_candidates: Callable[..., list[str]] | None = None,
+    fetch_task_list: Callable[..., list[dict] | None] | None = None,
+    resolve_courses: Callable[..., tuple[list[dict], list[dict], list[dict]]] | None = None,
+    probe_hub: Callable[..., bool] | None = None,
+    obtain_pack: Callable[..., Path | None] | None = None,
+    fetch_resume: Callable[..., Path | None] | None = None,
+) -> None:
+    """只覆盖要替换的那几条「问 hub / 取包」缝（其余仍是调用时解析的模块实现）。
+
+    2026-12-03（P0-8 第八十二刀）：本文件原先每个用例各打 1~5 处
+    `offline_boot.hub_candidates` / `fetch_task_list` / `resolve_courses` / `probe_hub` /
+    `obtain_pack` / `fetch_resume`；现在它们是 `offline_boot.BOOT` 的字段，用例只装配一次。
+    传 `None` 的字段 = 调用时回退到模块全局（不是「改成 None」）。
+    """
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(
+            hub_candidates=hub_candidates,
+            fetch_task_list=fetch_task_list,
+            resolve_courses=resolve_courses,
+            probe_hub=probe_hub,
+            obtain_pack=obtain_pack,
+            fetch_resume=fetch_resume,
+        ),
+    )
+
+
+def _ports_run(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    run_one_course: Callable[..., int] | None = None,
+    claim_course: Callable[..., tuple[str, str]] | None = None,
+    heartbeat_loop: Callable[..., threading.Event] | None = None,
+    release_course: Callable[..., None] | None = None,
+    ensure_code: Callable[..., None] | None = None,
+    ensure_ts_tree: Callable[..., None] | None = None,
+) -> None:
+    """只覆盖要替换的那几条「领租约 / 跑课 / 落码」缝（`None` = 回退模块全局）。"""
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(
+            run_one_course=run_one_course,
+            claim_course=claim_course,
+            heartbeat_loop=heartbeat_loop,
+            release_course=release_course,
+            ensure_code=ensure_code,
+            ensure_ts_tree=ensure_ts_tree,
+        ),
+    )
+
+
+def _ports_local(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    local_artifacts: Callable[..., dict | None] | None = None,
+    install_progress_pinger: Callable[..., Callable[[], str]] | None = None,
+    is_kaggle: Callable[[], bool] | None = None,
+) -> None:
+    """只覆盖要替换的那几条「本机产物 / 打点 / 平台判据」缝（`None` = 回退模块全局）。"""
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(
+            local_artifacts=local_artifacts,
+            install_progress_pinger=install_progress_pinger,
+            is_kaggle=is_kaggle,
+        ),
+    )
+
+
+def _boot_run_batch(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., int]) -> None:
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(run_batch=fn))
+
+
+def _boot_post_json(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., tuple[int, dict]]) -> None:
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(post_json=fn))
+
+
+def _boot_load_deliverable(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], Any]) -> None:
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(load_deliverable=fn))
+
+
+def _boot_explicit_leases(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., dict]) -> None:
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(explicit_leases=fn))
 
 
 def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
@@ -503,8 +595,7 @@ def test_resolve_courses_filters_claimable_and_served(monkeypatch: pytest.Monkey
         {"course": "c", "claimable": False, "pack": {"sha256": "cc" * 32}},
         {"course": "d", "claimable": True, "pack": None},  # 缺 pack 字段也照领（容忍形状不全）
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     lines: list[str] = []
     got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append, served={"b": "bb" * 32}))
     assert [t["course"] for t in got] == ["a", "d"]
@@ -527,8 +618,7 @@ def test_resolve_courses_waits_out_a_transient_hub_blackout(
         kw["probe"]["error"] = "unreachable"
         return None
 
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", dns_fail)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=dns_fail)
     probe: dict = {}
     got, blocked, manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(
         cfg={}, creds={}, log=lambda _m: None, probe=probe
@@ -552,8 +642,7 @@ def test_resolve_courses_falls_back_to_the_next_hub_candidate(
         kw["probe"]["error"] = ""
         return [{"course": "a", "claimable": True, "pack": {"sha256": "aa" * 32}}]
 
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://dead", "http://live"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", fetch)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://dead", "http://live"], fetch_task_list=fetch)
     probe: dict = {}
     got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None, probe=probe))
     assert [t["course"] for t in got] == ["a"]
@@ -585,7 +674,7 @@ def test_fetch_task_list_separates_network_blips_from_an_old_hub(
 
 def test_hub_candidates_try_the_secret_url_first(monkeypatch: pytest.MonkeyPatch) -> None:
     """Secrets 里的 `HUB_URL` 排第一：`CFG.hub_url` 是存 notebook 时的字面量，排队越久越可能死。"""
-    monkeypatch.setattr(offline_boot, "is_kaggle", lambda: True)
+    _ports_local(monkeypatch, is_kaggle=lambda: True)
     got = offline_boot.hub_candidates(
         {"hub_url": "https://cell.example/"}, {"HUB_URL": "https://secret.example"}
     )
@@ -603,8 +692,7 @@ def test_resolve_courses_probes_an_old_hub_only_once(monkeypatch: pytest.MonkeyP
         calls.append(1)
         return None
 
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", old_hub)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=old_hub)
     probe: dict = {}
     for _ in range(2):
         with pytest.raises(SystemExit):
@@ -619,8 +707,7 @@ def test_resolve_courses_skips_given_up_courses(monkeypatch: pytest.MonkeyPatch)
         {"course": "a", "claimable": True, "pack": {"sha256": "aa" * 32}},
         {"course": "b", "claimable": True, "pack": {"sha256": "bb" * 32}},
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None, skip={"a"}))
     assert [t["course"] for t in got] == ["b"]
 
@@ -654,8 +741,7 @@ def test_resolve_courses_renews_my_own_stale_lease(
             "pack": {"sha256": "bb" * 32},
         },
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     # 老调用形态（不传 worker）⇒ 谁也不认：空队列 + blocked 带回（两行都算「别人持有」）
     lines: list[str] = []
     got0, blocked0, _m0 = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
@@ -704,8 +790,7 @@ def test_resolve_courses_logs_why_a_row_is_blocked(monkeypatch: pytest.MonkeyPat
             "stale_reason": "",
         },
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     lines: list[str] = []
     got, blocked, manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert (got, blocked) == ([], [])
@@ -729,8 +814,7 @@ def test_resolve_courses_takes_the_claimable_batch_pending_export_last(
         {"course": "ready-a", "claimable": True, "pack": {"sha256": "aa" * 32}},
         {"course": "stopped", "claimable": False, "state": "not_offline", "pack": None},
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     lines: list[str] = []
     got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert [t["course"] for t in got] == ["ready-b", "ready-a", "exporting"]
@@ -752,8 +836,7 @@ def test_resolve_courses_picks_all_claimable_without_mode_keys(
         {"course": "b-late", "claimable": True, "state": "no_pack", "pack": None},
         {"course": "stopped", "claimable": False, "state": "not_offline", "pack": None},
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["a-tie", "b-late"]
     assert all("seize" not in t and "authority" not in t for t in tasks), "夹具不得带退役键"
@@ -775,8 +858,7 @@ def test_resolve_courses_reports_my_own_holds_for_the_bc_gate(
         {"course": "mine", "claimable": False, "holder": {"worker_id": "w-me"}, "pack": None},
         {"course": "other", "claimable": True, "pack": {"sha256": "oo" * 32}},
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     holds: dict = {}
     got, _blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(
         cfg={}, creds={}, log=lambda _m: None, worker="w-me", holds=holds
@@ -803,8 +885,7 @@ def test_run_batch_does_not_run_while_the_handoff_is_pending(
         ran.append("x")
         return 0
 
-    monkeypatch.setattr(offline_boot, "claim_course", lambda *a, **k: ("", "pending_export"))
-    monkeypatch.setattr(offline_boot, "run_one_course", fake_run)
+    _ports_run(monkeypatch, run_one_course=fake_run, claim_course=lambda *a, **k: ("", "pending_export"))
     leases = {"hub": "http://hub", "token": "tok", "worker": "w1", "served": {}}
     rc = offline_boot._run_batch(BatchRunSpec(
         {}, {}, lambda _m: None, None, ["c5-gae"], multi=False, leases=leases, shas={}
@@ -832,9 +913,8 @@ def test_run_auto_waits_for_the_export_without_burning_idle_budget(
         spec.leases["gave_up"] = []
         return 0
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=fake_batch))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _boot_run_batch(monkeypatch, fake_batch)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], resolve_courses=fake_resolve)
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "queue_mode": "once", "queue_poll_sec": 0},
@@ -893,9 +973,8 @@ def test_run_auto_claims_runs_and_releases(monkeypatch: pytest.MonkeyPatch, tmp_
         )
         return 0
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=fake_batch))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _boot_run_batch(monkeypatch, fake_batch)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], resolve_courses=fake_resolve)
     # drain 但 idle_wait=0 ⇒ 第一轮跑完立刻到「已等满」⇒ 收工（不会真 sleep）。
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "idle_wait_sec": 0},
@@ -944,9 +1023,8 @@ def test_run_auto_keeps_the_per_course_layout_when_the_next_round_has_one_course
             spec.leases["served"][str(c)] = str((spec.shas or {}).get(c) or "x")
         return 1  # 段内失败（真实 rc 不为 0）
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=fake_batch))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _boot_run_batch(monkeypatch, fake_batch)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], resolve_courses=fake_resolve)
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "idle_wait_sec": 0},
         {"HUB_TOKEN": "tok"},
@@ -971,7 +1049,7 @@ def test_run_auto_keeps_polling_through_a_hub_blackout(
         spec.probe["unreachable"] = False
         return [], [], []
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
+    _ports_fetch(monkeypatch, resolve_courses=fake_resolve)
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -997,7 +1075,7 @@ def test_run_auto_bounds_the_wait_when_the_hub_never_comes_back(
         spec.probe["unreachable"] = True
         return [], [], []
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
+    _ports_fetch(monkeypatch, resolve_courses=fake_resolve)
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "queue_poll_sec": 0, "hub_wait_sec": 0},
@@ -1012,7 +1090,7 @@ def test_run_auto_once_mode_returns_on_an_empty_queue(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """`queue_mode="once"`：队列空 = 正常收工（rc=0），不驻守。"""
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], []))
+    _ports_fetch(monkeypatch, resolve_courses=lambda spec: ([], [], []))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "queue_mode": "once"}, {}, lines.append, None
@@ -1024,7 +1102,7 @@ def test_run_auto_drain_gives_up_after_idle_wait(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """缺省 drain：空队列驻守，等满 `idle_wait_sec` 才收工（空队列**不是**错误）。"""
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], []))
+    _ports_fetch(monkeypatch, resolve_courses=lambda spec: ([], [], []))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "idle_wait_sec": 0}, {}, lines.append, None
@@ -1036,7 +1114,7 @@ def test_run_auto_stops_on_the_keepalive_signal(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """停机信号（notebook 保活）⇒ 收工，不再空驻守。"""
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], []))
+    _ports_fetch(monkeypatch, resolve_courses=lambda spec: ([], [], []))
     stop = threading.Event()
     stop.set()
     lines: list[str] = []
@@ -1098,8 +1176,8 @@ def test_run_auto_all_terminal_uses_the_short_window(
     def _no_batch(*_a: Any, **_k: Any) -> int:
         raise AssertionError("全终态 ⇒ 本拍不该跑任何课")
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=_no_batch))
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], manifest))
+    _boot_run_batch(monkeypatch, _no_batch)
+    _ports_fetch(monkeypatch, resolve_courses=lambda spec: ([], [], manifest))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1144,9 +1222,8 @@ def test_run_auto_stops_when_a_served_pack_comes_back_ready(
         spec.leases["ran"] = 1
         return 0
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=fake_batch))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _boot_run_batch(monkeypatch, fake_batch)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], resolve_courses=fake_resolve)
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1172,7 +1249,7 @@ def test_run_auto_does_not_take_the_terminal_window_on_a_mixed_manifest(
         {"course": "done", "state": "completed", "claimable": False, "pack": {"sha256": "a" * 64}},
         {"course": "await-pack", "state": "no_pack", "claimable": False, "pack": None},
     ]
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], manifest))
+    _ports_fetch(monkeypatch, resolve_courses=lambda spec: ([], [], manifest))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1198,7 +1275,7 @@ def test_run_auto_terminal_window_is_independent_of_idle_wait(
     证明三点：① 进的是终态分支（不是 idle 分支）；② 窗口没到点；③ 最终由会话预算退出。
     """
     manifest = [{"course": "done", "state": "completed", "claimable": False, "pack": {"sha256": "a" * 64}}]
-    monkeypatch.setattr(offline_boot, "resolve_courses", lambda spec: ([], [], manifest))
+    _ports_fetch(monkeypatch, resolve_courses=lambda spec: ([], [], manifest))
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {
@@ -1226,7 +1303,7 @@ def test_heartbeat_loop_beats_then_stops(monkeypatch: pytest.MonkeyPatch) -> Non
         hits.append(url)
         return (200, {})
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( post_json=fake_post))
+    _boot_post_json(monkeypatch, fake_post)
     done = offline_boot.heartbeat_loop(
         "http://hub", "tok", "c5-gae", "lease1", lambda _m: None, interval=0.01
     )
@@ -1292,14 +1369,11 @@ def test_claim_timeout_outlives_the_hub_console_leg() -> None:
 
 def test_claim_course_reports_a_foreign_holder(monkeypatch: pytest.MonkeyPatch) -> None:
     """409「被持有」⇒ `("", "held")`（照旧跑）+ 一行「已被谁持有、多久后过期」。"""
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
-            post_json=lambda url, token, log, *, timeout=0.0: (
-                409,
-                {"holder": {"worker_id": "w9", "expires_in": 120.0}, "held": True},
-            ),
+    _boot_post_json(
+        monkeypatch,
+        lambda url, token, log, *, timeout=0.0: (
+            409,
+            {"holder": {"worker_id": "w9", "expires_in": 120.0}, "held": True},
         ),
     )
     lines: list[str] = []
@@ -1325,12 +1399,8 @@ def test_claim_course_maps_auto_handoff_states(monkeypatch: pytest.MonkeyPatch) 
         ({"holder": {"worker_id": "w9"}}, "held"),
     ]
     for doc, want in cases:
-        monkeypatch.setattr(
-            offline_boot,
-            "BOOT",
-            offline_boot.BOOT._replace(
-                post_json=lambda url, token, log, *, timeout=0.0, _doc=doc: (409, _doc),
-            ),
+        _boot_post_json(
+            monkeypatch, lambda url, token, log, *, timeout=0.0, _doc=doc: (409, _doc)
         )
         got = offline_boot.claim_course("http://hub", "tok", "c5-gae", "w1", lambda _m: None)
         assert got == ("", want), (doc, got)
@@ -1348,7 +1418,7 @@ def test_heartbeat_loop_stops_on_revoked(monkeypatch: pytest.MonkeyPatch) -> Non
         hits.append(url)
         return (409, {"revoked": True})
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( post_json=fake_post))
+    _boot_post_json(monkeypatch, fake_post)
     lines: list[str] = []
     done = offline_boot.heartbeat_loop(
         "http://hub", "tok", "c5-gae", "lease1", lines.append, interval=0.01
@@ -1377,8 +1447,7 @@ def test_resolve_ignores_retired_mode_keys(monkeypatch: pytest.MonkeyPatch) -> N
             "pack": {"sha256": "aa" * 32},
         },
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["legacy"], got
     assert blocked == [], blocked
@@ -1401,8 +1470,7 @@ def test_resolve_picks_stale_holder_row(monkeypatch: pytest.MonkeyPatch) -> None
             },
         },
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lambda _m: None))
     assert [t["course"] for t in got] == ["dead-held"], got
     assert got[0]["pack_sha256"] == "cc" * 32
@@ -1842,8 +1910,7 @@ def test_resolve_courses_puts_a_pending_export_row_last(monkeypatch: pytest.Monk
         {"course": "ready", "claimable": True, "pending_export": {}},
         {"course": "also-ready", "claimable": True},
     ]
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "fetch_task_list", lambda *a, **k: tasks)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], fetch_task_list=lambda *a, **k: tasks)
     lines: list[str] = []
     got, blocked, _manifest = offline_boot.resolve_courses(offline_boot.CoursesAsk(cfg={}, creds={}, log=lines.append))
     assert [t["course"] for t in got] == ["ready", "also-ready", "exporting"]
@@ -1862,18 +1929,15 @@ def test_run_batch_reports_the_revoked_outcome_and_retires_the_course(
     beats: list[threading.Event] = []
     released: list[str] = []
 
-    monkeypatch.setattr(offline_boot, "claim_course", lambda *a, **k: ("lease1", ""))
 
     def fake_beat(hub: str, token: str, course: str, lease: str, log: Any, **kw: Any) -> Any:
         beats.append(threading.Event())
         return beats[-1]
 
-    monkeypatch.setattr(offline_boot, "heartbeat_loop", fake_beat)
 
     def fake_release(hub: str, token: str, course: str, lease: str, log: Any, **kw: Any) -> None:
         released.append("rel")
 
-    monkeypatch.setattr(offline_boot, "release_course", fake_release)
 
     def fake_run(spec) -> int:
         assert spec.lease == "lease1"
@@ -1881,7 +1945,7 @@ def test_run_batch_reports_the_revoked_outcome_and_retires_the_course(
         spec.progress["outcome"] = "revoked"
         return 0
 
-    monkeypatch.setattr(offline_boot, "run_one_course", fake_run)
+    _ports_run(monkeypatch, run_one_course=fake_run, claim_course=lambda *a, **k: ("lease1", ""), heartbeat_loop=fake_beat, release_course=fake_release)
     leases: dict = {"hub": "http://hub", "token": "tok", "worker": "w1", "served": {}}
     lines: list[str] = []
     rc = offline_boot._run_batch(BatchRunSpec(
@@ -1915,9 +1979,8 @@ def test_run_auto_does_not_reclaim_a_revoked_course(
         spec.leases["ran"] = 1
         return 0
 
-    monkeypatch.setattr(offline_boot, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=fake_batch))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _boot_run_batch(monkeypatch, fake_batch)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], resolve_courses=fake_resolve)
     lines: list[str] = []
     rc = offline_boot._run_auto(
         {"work_dir": str(tmp_path), "idle_wait_sec": 0},
@@ -1948,16 +2011,13 @@ def test_explicit_course_queue_claims_before_fetching_the_pack(
         events.append("claim")
         return "lease9", ""
 
-    monkeypatch.setattr(offline_boot, "claim_course", fake_claim)
 
     def fake_run(spec) -> int:
         events.append("run")
         got_lease.append(spec.lease)
         return 0
 
-    monkeypatch.setattr(offline_boot, "run_one_course", fake_run)
-    monkeypatch.setattr(offline_boot, "heartbeat_loop", lambda *a, **k: threading.Event())
-    monkeypatch.setattr(offline_boot, "release_course", lambda *a, **k: None)
+    _ports_run(monkeypatch, run_one_course=fake_run, claim_course=fake_claim, heartbeat_loop=lambda *a, **k: threading.Event(), release_course=lambda *a, **k: None)
     leases = {"hub": "http://hub", "token": "tok", "worker": "w-exp", "served": {}}
     rc = offline_boot._run_batch(BatchRunSpec(
         {}, {}, lambda _m: None, None, ["c5-gae"], multi=False, leases=leases, shas={}
@@ -1972,16 +2032,16 @@ def test_run_hands_the_lease_context_to_the_batch_for_explicit_courses(
     """★M3：点名腿的接线（`run()` → `_run_batch(BatchRunSpec(leases=…))`）——旧行为是 `leases=None`。"""
     seen: dict = {}
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( load_deliverable=lambda: _StubDeliverable()))
-    monkeypatch.setattr(
-        offline_boot, "BOOT", offline_boot.BOOT._replace( explicit_leases=lambda cfg, creds, log: {"hub": "h", "worker": "w"})
+    _boot_load_deliverable(monkeypatch, lambda: _StubDeliverable())
+    _boot_explicit_leases(
+        monkeypatch, lambda cfg, creds, log: {"hub": "h", "worker": "w"}
     )
 
     def spy(spec) -> int:
         seen.update(courses=list(spec.courses), leases=spec.leases, multi=spec.multi)
         return 0
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( run_batch=spy))
+    _boot_run_batch(monkeypatch, spy)
     rc = offline_boot.run(
         {"course": ["c5-gae"], "work_dir": str(tmp_path)},
         lambda _m: None,
@@ -2070,15 +2130,10 @@ def test_run_one_course_wires_the_progress_pinger_around_the_loop(
         order.append("run")
         return 0
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( load_deliverable=lambda: _StubDeliverable()))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda hub, token, log: True)
-    monkeypatch.setattr(offline_boot, "obtain_pack", lambda *a, **k: None)
-    monkeypatch.setattr(offline_boot, "ensure_code", lambda *a, **k: None)
-    monkeypatch.setattr(offline_boot, "ensure_ts_tree", lambda *a, **k: None)
-    monkeypatch.setattr(offline_boot, "fetch_resume", lambda *a, **k: None)
-    monkeypatch.setattr(offline_boot, "install_progress_pinger", spy_install)
-    monkeypatch.setattr(offline_boot, "local_artifacts", lambda dest: None)
+    _boot_load_deliverable(monkeypatch, lambda: _StubDeliverable())
+    _ports_run(monkeypatch, ensure_code=lambda *a, **k: None, ensure_ts_tree=lambda *a, **k: None)
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"], probe_hub=lambda hub, token, log: True, obtain_pack=lambda *a, **k: None, fetch_resume=lambda *a, **k: None)
+    _ports_local(monkeypatch, local_artifacts=lambda dest: None, install_progress_pinger=spy_install)
     progress: dict = {}
     rc = offline_boot.run_one_course(CourseRunSpec(
         {"course": "c5-gae", "device": "cpu", "work_dir": str(tmp_path)},
@@ -2101,17 +2156,14 @@ def test_run_one_course_does_not_arm_the_pinger_without_a_lease(
     """没领到租约（老 hub / 纯离线）⇒ 不装打点层：没有 hold 就没有「进度」这回事（Q1）。"""
     armed: list[int] = []
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( load_deliverable=lambda: _StubDeliverable()))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: [])
-    monkeypatch.setattr(offline_boot, "obtain_pack", lambda *a, **k: None)
-    monkeypatch.setattr(offline_boot, "ensure_code", lambda *a, **k: None)
-    monkeypatch.setattr(offline_boot, "ensure_ts_tree", lambda *a, **k: None)
+    _boot_load_deliverable(monkeypatch, lambda: _StubDeliverable())
+    _ports_fetch(monkeypatch, hub_candidates=lambda cfg, creds: [], obtain_pack=lambda *a, **k: None)
+    _ports_run(monkeypatch, ensure_code=lambda *a, **k: None, ensure_ts_tree=lambda *a, **k: None)
     def fake_install(*a: Any, **k: Any) -> Any:
         armed.append(1)
         return lambda: ""
 
-    monkeypatch.setattr(offline_boot, "install_progress_pinger", fake_install)
-    monkeypatch.setattr(offline_boot, "local_artifacts", lambda dest: None)
+    _ports_local(monkeypatch, local_artifacts=lambda dest: None, install_progress_pinger=fake_install)
     progress: dict = {}
     rc = offline_boot.run_one_course(CourseRunSpec(
         {"course": "c5-gae", "device": "cpu", "work_dir": str(tmp_path)},

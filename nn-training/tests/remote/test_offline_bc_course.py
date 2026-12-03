@@ -23,8 +23,8 @@ from remote.offline_boot import BatchRunSpec
 
 
 def _ready(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(ob, "worker_id_of", lambda work, log: "w1")
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"])
+    _boot(monkeypatch, worker_id_of=lambda work, log: "w1")
 
 
 def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
@@ -58,10 +58,10 @@ def test_run_auto_puts_bc_and_rl_in_the_same_batch_with_kinds(
         seen["kinds"] = spec.kinds
         raise SystemExit("batch-ran")
 
-    monkeypatch.setattr(ob, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(ob, "worker_id_of", lambda work, log: "w1")
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: ["http://hub"])
-    monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(run_batch=fake_batch))
+    _boot(monkeypatch, resolve_courses=fake_resolve)
+    _boot(monkeypatch, worker_id_of=lambda work, log: "w1")
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"])
+    _boot(monkeypatch, run_batch=fake_batch)
     with pytest.raises(SystemExit, match="batch-ran"):
         ob._run_auto({}, {"HUB_TOKEN": "t"}, lambda _m: None, None)
     assert seen["courses"] == ["rl1", "bc1"]
@@ -80,8 +80,8 @@ def test_run_batch_routes_a_bc_course_to_the_bc_drain(
     def no_lease(*a: Any, **kw: Any) -> Any:
         raise AssertionError("BC 课程不该 claim_course")
 
-    monkeypatch.setattr(ob, "run_bc_course", fake_bc)
-    monkeypatch.setattr(ob, "claim_course", no_lease)
+    _boot(monkeypatch, run_bc_course=fake_bc)
+    _boot(monkeypatch, claim_course=no_lease)
     rc = ob._run_batch(BatchRunSpec(
         {}, {}, lambda _m: None, None, ["bc1"], multi=False, kinds={"bc1": "bc"}
     ))
@@ -96,13 +96,13 @@ def test_run_bc_course_bootstraps_code_before_the_first_job(
     _ready(monkeypatch)
     _boot(monkeypatch, bc_code_ready=lambda: False)
     rows = [_row(), _row(state="completed")]
-    monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [rows.pop(0)])
+    _boot(monkeypatch, fetch_task_list=lambda *a, **kw: [rows.pop(0)])
     seen: dict[str, Any] = {}
 
     def fake_ensure(pack: Any, log: Any, **kw: Any) -> None:
         seen.update(pack=pack, **kw)
 
-    monkeypatch.setattr(ob, "ensure_code", fake_ensure)
+    _boot(monkeypatch, ensure_code=fake_ensure)
     _boot(monkeypatch, run_bc_once=lambda *a, **kw: 1)
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 0
     assert seen["pack"] is None
@@ -113,9 +113,7 @@ def test_run_bc_course_stops_on_a_completed_course_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ready(monkeypatch)
-    monkeypatch.setattr(
-        ob, "fetch_task_list", lambda *a, **kw: [_row(state="completed")]
-    )
+    _boot(monkeypatch, fetch_task_list=lambda *a, **kw: [_row(state="completed")])
     touched: list[int] = []
 
     def boom(*a: Any, **kw: Any) -> int:
@@ -132,7 +130,7 @@ def test_run_bc_course_drains_until_the_course_is_completed(
 ) -> None:
     _ready(monkeypatch)
     rows = [_row(), _row(state="completed")]
-    monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [rows.pop(0)])
+    _boot(monkeypatch, fetch_task_list=lambda *a, **kw: [rows.pop(0)])
     seen: list[str] = []
 
     def run_once(cfg: dict, hub: str, token: str, log: Any, *, course: str) -> int:
@@ -148,9 +146,7 @@ def test_run_bc_course_leaves_a_course_owned_by_another_worker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ready(monkeypatch)
-    monkeypatch.setattr(
-        ob, "fetch_task_list", lambda *a, **kw: [_row(bc_owner="w2", bc_job="j1")]
-    )
+    _boot(monkeypatch, fetch_task_list=lambda *a, **kw: [_row(bc_owner="w2", bc_job="j1")])
     _boot(
         monkeypatch,
         run_bc_once=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该领")),
@@ -162,7 +158,7 @@ def test_run_bc_course_rejects_a_rl_row_with_the_same_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ready(monkeypatch)
-    monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [_row(kind="rl")])
+    _boot(monkeypatch, fetch_task_list=lambda *a, **kw: [_row(kind="rl")])
     _boot(
         monkeypatch,
         run_bc_once=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该领")),
@@ -173,9 +169,9 @@ def test_run_bc_course_rejects_a_rl_row_with_the_same_name(
 def test_run_bc_course_without_hub_or_token_is_a_quiet_no_op(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: [])
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: [])
     assert ob.run_bc_course({}, {}, lambda _m: None, None, course="bc1") == 0
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"])
     assert ob.run_bc_course({}, {}, lambda _m: None, None, course="bc1") == 0
 
 
@@ -183,7 +179,7 @@ def test_run_bc_course_propagates_a_job_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _ready(monkeypatch)
-    monkeypatch.setattr(ob, "fetch_task_list", lambda *a, **kw: [_row()])
+    _boot(monkeypatch, fetch_task_list=lambda *a, **kw: [_row()])
     _boot(monkeypatch, run_bc_once=lambda *a, **kw: -1)
     assert ob.run_bc_course({}, {"HUB_TOKEN": "t"}, lambda _m: None, None, course="bc1") == 1
 
@@ -197,8 +193,8 @@ def test_run_bc_once_passes_the_course_to_worker_loop(
         seen.update(vars(spec))
         return 1
 
-    monkeypatch.setattr(worker_mod, "worker_loop", fake_loop)
-    monkeypatch.setattr(ob, "CODE_DIR", str(tmp_path))
+    _boot(monkeypatch, worker_loop=fake_loop)
+    _boot(monkeypatch, code_dir=str(tmp_path))
     # 显式 cpu：本用例只钉形参透传，别让设备探测（子进程）拖慢它。
     assert ob._run_bc_once(
         {"device": "cpu"}, "http://hub", "t", lambda _m: None, course="bc1"
@@ -224,8 +220,8 @@ def test_run_bc_once_resolves_auto_device_before_the_worker(
         seen.update(vars(spec))
         return 1
 
-    monkeypatch.setattr(worker_mod, "worker_loop", fake_loop)
-    monkeypatch.setattr(ob, "CODE_DIR", str(tmp_path))
+    _boot(monkeypatch, worker_loop=fake_loop)
+    _boot(monkeypatch, code_dir=str(tmp_path))
     from remote import bc_job as bc_job
     from remote import notebook_runtime as nr
 
@@ -253,8 +249,8 @@ def test_run_bc_once_keeps_an_explicit_tpu_device(
         seen.update(vars(spec))
         return 1
 
-    monkeypatch.setattr(worker_mod, "worker_loop", fake_loop)
-    monkeypatch.setattr(ob, "CODE_DIR", str(tmp_path))
+    _boot(monkeypatch, worker_loop=fake_loop)
+    _boot(monkeypatch, code_dir=str(tmp_path))
     from remote import notebook_runtime as nr
 
     def _boom(_cfg: dict, _log: Any) -> str:

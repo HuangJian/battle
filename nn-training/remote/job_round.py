@@ -128,6 +128,28 @@ PREFETCH_ROUND_SEC = 5.0
 PREFETCH_REPORT_BACKOFF_ROUNDS = 12
 
 
+@dataclass(frozen=True)
+class RoundPorts:
+    """轮级循环对「控制面 / 下载 / 上报 / 就绪 / 取消环」的五条缝（P0-8，2026-12-03）。
+
+    字段缺省是 `None` 而不是把函数对象抄进来：`peek_jobs` 这些名字是本模块的**调用时
+    解析**注入面（`test_job_round_split` 与另外 7 个测试文件直接 patch 它们），抄值会让
+    既有 patch 静默失效。`None` ⇒ 调用点读模块全局；用例注入则构造显式对象。
+    """
+
+    peek: Callable[..., tuple[list[dict], bool]] | None = None
+    download: Callable[..., bytes] | None = None
+    report: Callable[..., bool] | None = None
+    ready: Callable[..., None] | None = None
+    cancel_watch: Callable[..., object] | None = None
+    #: 预取轮询间隔；`None` ⇒ 模块常量 `PREFETCH_ROUND_SEC`。
+    round_sec: float | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+ROUND: RoundPorts = RoundPorts()
+
+
 def _course_of(job: dict) -> str:
     """作业归属的**课程名**（只给观测腿上屏用；取不到 ⇒ `''`，不编）。
 
@@ -209,7 +231,7 @@ def _payload_via_cache(
         _wire_hit(PREFETCH_WIRE_ID, "payload", "cache")
         log(f"prefetch {jid[:8]}: payload 缓存命中（{len(cached) / 1048576:.1f}MB）——零下载")
         return cached, False
-    payload = download_payload(
+    payload = (ROUND.download or download_payload)(
         base_url,
         token,
         jid,
@@ -270,6 +292,7 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
     reported: dict | None = None
     #: 上报失败后的静默倒计时（见 `PREFETCH_REPORT_BACKOFF_ROUNDS`）。
     report_backoff = 0
+    round_sec = ROUND.round_sec if ROUND.round_sec is not None else PREFETCH_ROUND_SEC
     while not stop.is_set():
         # ── 会话级自停（plan/aistudio-transfer-hardening §3.1）─────────────────
         # 判据是纯函数（`prefetch_worth_it`），这里只负责「问一次 + 停 + 说清为什么」。
@@ -289,7 +312,7 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
             )
             return
         try:
-            peeked = peek_jobs(
+            peeked = (ROUND.peek or peek_jobs)(
                 base_url,
                 token,
                 worker_id=worker_id,
@@ -298,8 +321,8 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
                 log=None,  # 预取的 peek 不进 poll 告警节流表（同一 url 会互相压报）
             )
         except Exception as e:
-            log(f"prefetch: peek 失败（{type(e).__name__}）——{PREFETCH_ROUND_SEC:.0f}s 后再试")
-            stop.wait(PREFETCH_ROUND_SEC)
+            log(f"prefetch: peek 失败（{type(e).__name__}）——{round_sec:.0f}s 后再试")
+            stop.wait(round_sec)
             continue
         # ★BC 独占（2026-11-12 用户口径）：预取**一律不碰 BC 课程**。hub 侧（课程锁）
         # 已经把「别人正在训练的那门 BC」从 peek 候选中滤掉；这一层再按 kind 兜底，
@@ -350,12 +373,14 @@ def _prefetch_fill(spec: PrefetchFillSpec) -> None:
         if snap != reported:
             if report_backoff > 0:
                 report_backoff -= 1
-            elif report_prefetch(base_url, token, snap, worker_id=worker_id, log=log):
+            elif (ROUND.report or report_prefetch)(
+                base_url, token, snap, worker_id=worker_id, log=log
+            ):
                 reported = snap
             else:
                 report_backoff = PREFETCH_REPORT_BACKOFF_ROUNDS
         _flush_prefetch_round(store, log)
-        stop.wait(PREFETCH_ROUND_SEC)
+        stop.wait(round_sec)
     _flush_prefetch_round(store, log)  # 收尾：最后一次没有等满一轮的也上账
 
 
@@ -721,7 +746,7 @@ class _Round:
         # 代价是每 1.5s 一个 P0 小包。取消点在 epoch 边界（<20s），实测值进 cancel_latency_s。
         self.cancel = threading.Event()
         self.watch_stop = threading.Event()
-        start_cancel_watcher(
+        (ROUND.cancel_watch or start_cancel_watcher)(
             CancelWatchSpec(
                 base_url=self.base_url,
                 token=self.token,
@@ -774,7 +799,12 @@ class _Round:
         # W2：`computing_at` 必须在 ready 之前落地（线程 + 超时回退，见 `_StartBeacon`）。
         # 失败时**先 ready**（重复抑制优先），再同步补发一次；仍失败也不阻塞这条腿。
         _start_ok = True if self.beacon is None else self.beacon.settle()
-        job_ready(self.base_url, self.token, self.jid, worker_id="" if self.claim_mode == CLAIM_MODE_BACKUP else self.worker_id)
+        (ROUND.ready or job_ready)(
+            self.base_url,
+            self.token,
+            self.jid,
+            worker_id="" if self.claim_mode == CLAIM_MODE_BACKUP else self.worker_id,
+        )
         if self.beacon is not None:
             if not _start_ok:
                 self.log(

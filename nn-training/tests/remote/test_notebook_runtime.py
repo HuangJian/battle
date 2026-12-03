@@ -31,6 +31,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -118,6 +119,67 @@ def _set_probes(monkeypatch, *, backend=None, cuda=None, paddle=None, hub_open=N
             hub_open=hub_open or base.hub_open,
         ),
     )
+
+
+def _proc(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    clock: _FakeClock | None = None,
+    popen: Callable[..., object] | None = None,
+    urlopen: Callable[..., object] | None = None,
+    supervise: Callable[[list[str]], int] | None = None,
+    alive: Callable[[int], bool] | None = None,
+    kill: Callable[[int, int], None] | None = None,
+) -> None:
+    """只覆盖要替换的那几个进程缝（其余仍是 `NotebookPorts` 的真实现）。
+
+    逐字段构造而不是 `dataclasses.replace(**over)`：后者在类型检查下是「`**dict` 撞
+    逐字段签名」，要么加 `Any`（G14），要么加 `type: ignore`（G6）—— 同 `_set_probes`。
+    `clock` 一个旋钮同时换 `now` / `sleep`（假钟的两种用法总是一起出现）。
+    """
+    base = nbr.PROC
+    monkeypatch.setattr(
+        nbr,
+        "PROC",
+        nbr.NotebookPorts(
+            now=clock.time if clock is not None else base.now,
+            sleep=clock.sleep if clock is not None else base.sleep,
+            popen=popen or base.popen,
+            urlopen=urlopen or base.urlopen,
+            supervise=supervise or base.supervise,
+            alive=alive or base.alive,
+            kill=kill or base.kill,
+        ),
+    )
+
+
+def _loop(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    resolve: Callable[..., str] | None = None,
+    pull: Callable[..., int] | None = None,
+) -> None:
+    """替换 `run_notebook` 的三段委托（缺省全是真的）。"""
+    base = nbr.LOOP
+    monkeypatch.setattr(
+        nbr,
+        "LOOP",
+        nbr.LoopPorts(
+            resolve=resolve or base.resolve,
+            pull=pull or base.pull,
+            push=base.push,
+        ),
+    )
+
+
+def _record_argv(seen: dict[str, Any]) -> Callable[[list[str]], int]:
+    """「第一次拿到的 argv 记下来」的监督器替身（`seen.setdefault(...) or 0` 的类型干净版）。"""
+
+    def fake_supervise(argv: list[str]) -> int:
+        seen.setdefault("argv", argv)
+        return 0
+
+    return fake_supervise
 
 
 def _fake_probe(n: int, names: list[str] | None = None) -> dict:
@@ -532,7 +594,7 @@ def test_pull_ping_401_returns_minus2_without_restart(
         calls.append(argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     rc = nbr.run_pull_worker(_base_cfg(tmp_path), lambda m: None)
     assert rc == -2
     assert calls == []  # token 致命错误不进 worker
@@ -548,7 +610,7 @@ def test_pull_happy_path_argv_snapshot(
         seen["argv"] = argv
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     rc = nbr.run_pull_worker(_base_cfg(tmp_path), lambda m: None)
     assert rc == 0
     argv = seen["argv"]
@@ -569,13 +631,13 @@ def test_pull_keyboard_interrupt_is_clean(
     def fake_supervise(argv: list[str]) -> int:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     assert nbr.run_pull_worker(_base_cfg(tmp_path), lambda m: None) == 0
 
 
 def test_pull_rc_passthrough(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_hub_open(monkeypatch, 200)
-    monkeypatch.setattr("remote.worker.supervise_worker", lambda argv: 5)
+    _proc(monkeypatch, supervise=lambda argv: 5)
     assert nbr.run_pull_worker(_base_cfg(tmp_path), lambda m: None) == 5
 
 
@@ -588,7 +650,7 @@ def test_pull_max_idle_floor_with_long_session(
         seen.setdefault("argv", argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     # 9h 会话：(9-1)h = 28800 > floor 90 → 取 28800
     nbr.run_pull_worker(_base_cfg(tmp_path, max_session_hours=9), lambda m: None)
     argv = seen["argv"]
@@ -614,7 +676,7 @@ def test_two_workers_get_one_gpu_each_and_share_the_cache(
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     cache_root = tmp_path / "persist-cache"
     rc = nbr.run_pull_worker(
         _base_cfg(
@@ -656,7 +718,7 @@ def test_two_workers_share_one_gpu_when_only_one_is_visible(
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     cache_root = tmp_path / "persist-cache"
     rc = nbr.run_pull_worker(
         _base_cfg(
@@ -692,7 +754,7 @@ def test_unknown_gpu_count_keeps_legacy_per_card_argv(
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     nbr.run_pull_worker(
         _base_cfg(tmp_path, device_resolved="cuda-dp", workers=2), lambda m: None
     )
@@ -715,7 +777,7 @@ def test_threads_cfg_overrides_the_broken_platform_default(
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     nbr.run_pull_worker(_base_cfg(tmp_path, threads=2), lambda m: None)
     assert seen[0][seen[0].index("--threads") + 1] == "2"
 
@@ -742,7 +804,7 @@ def test_workers_on_non_cuda_falls_back_to_one(
         seen.append(argv)
         return 0
 
-    monkeypatch.setattr("remote.worker.supervise_worker", fake_supervise)
+    _proc(monkeypatch, supervise=fake_supervise)
     nbr.run_pull_worker(_base_cfg(tmp_path, workers=2), lambda m: None)
     assert len(seen) == 1
     assert seen[0][seen[0].index("--device") + 1] == "cpu"
@@ -757,9 +819,7 @@ def test_pull_argv_has_no_cache_dir_by_default(
     """★ 缺省 = **逐字旧行为**：`--cache-dir` 不出现（老 worker 收到陌生参数会直接拒启）。"""
     _patch_hub_open(monkeypatch, 200)
     seen: dict[str, Any] = {}
-    monkeypatch.setattr(
-        "remote.worker.supervise_worker", lambda argv: seen.setdefault("argv", argv) or 0
-    )
+    _proc(monkeypatch, supervise=_record_argv(seen))
     nbr.run_pull_worker(_base_cfg(tmp_path), lambda m: None)
     argv = seen["argv"]
     assert argv.count("--cache-dir") == 0, f"缺省不该带 --cache-dir：{argv}"
@@ -771,9 +831,7 @@ def test_pull_argv_carries_the_cache_dir_when_configured(
     """给了 `cfg["cache_dir"]` ⇒ 子进程 argv 带上它（热替换重拉才不会丢掉持久缓存根）。"""
     _patch_hub_open(monkeypatch, 200)
     seen: dict[str, Any] = {}
-    monkeypatch.setattr(
-        "remote.worker.supervise_worker", lambda argv: seen.setdefault("argv", argv) or 0
-    )
+    _proc(monkeypatch, supervise=_record_argv(seen))
     cache_root = tmp_path / "persist-cache"
     nbr.run_pull_worker(_base_cfg(tmp_path, cache_dir=str(cache_root)), lambda m: None)
     argv = seen["argv"]
@@ -831,7 +889,6 @@ def test_push_serve_not_ready_returns_minus1_and_kills(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = _FakeClock(step=10.0)
-    monkeypatch.setattr(nbr, "time", clock)  # 只重绑本模块引用，不污染全局 time
     created: list[_FakeProc] = []
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -839,11 +896,8 @@ def test_push_serve_not_ready_returns_minus1_and_kills(
         created.append(proc)
         return proc
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr(
-        "urllib.request.urlopen",
-        lambda req, timeout=0: (_ for _ in ()).throw(RuntimeError("refused")),
-    )
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: (_ for _ in ()).throw(RuntimeError("refused")))
+    _patch_hub_open(monkeypatch, 200)
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), lambda m: None
     )
@@ -855,10 +909,8 @@ def test_push_tunnel_url_detected_and_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = _FakeClock(step=5.0)  # 步长必须 < 隧道 60s 窗口——60 会让循环体零执行
-    monkeypatch.setattr(nbr, "time", clock)
     # 隧道的等待循环已下沉到 `remote/push_tunnel`（与离线 push 共用）：假钟要绑**它**的
     # `time` 引用，否则等待循环走真墙钟（2026-10-23 W4 拆模块后的必改点）。
-    monkeypatch.setattr(pt, "time", clock)
     serve = _FakeProc(poll_seq=[None, None, 0])
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -869,8 +921,8 @@ def test_push_tunnel_url_detected_and_reported(
             )
         return serve if "--port" in cmd else _FakeProc(poll_seq=[None])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     logs: list[str] = []
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), logs.append
@@ -883,15 +935,13 @@ def test_push_serve_exits_with_rc_passthrough(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = _FakeClock(step=5.0)
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)  # 隧道等待循环住 `push_tunnel`（同上）
     serve = _FakeProc(poll_seq=[None, 3])
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
         return serve if "--port" in cmd else _FakeProc(poll_seq=[None])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), lambda m: None
     )
@@ -910,8 +960,6 @@ def test_push_tunnel_dies_mid_wait_restarts_the_runner(
     ⇒ 必须按「cloudflared 已退出」收摊返回 -1，让 `run_notebook` 整体重启换新隧道并重注册。
     """
     clock = _FakeClock(step=5.0)
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)  # 隧道等待循环住 `push_tunnel`
 
     class _TunnelDies:
         pid = 4343
@@ -941,8 +989,8 @@ def test_push_tunnel_dies_mid_wait_restarts_the_runner(
             return tunnel
         return serve
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     logs: list[str] = []
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), logs.append
@@ -961,10 +1009,9 @@ def test_push_already_serving_tunnel_dead_is_fatal_not_silent(
     这条不能返回 -1：接管态的 pid 是塞进 CFG 的旧值，restart 只会拿同一批死 pid 再失败一遍。
     """
     clock = _FakeClock(step=20.0)
-    monkeypatch.setattr(nbr, "time", clock)
     serve_pid = 424242
-    monkeypatch.setattr(nbr, "pid_alive", lambda pid: int(pid) == serve_pid)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, urlopen=lambda req, timeout=0: _FakeResp(200), alive=lambda pid: int(pid) == serve_pid)
+    _patch_hub_open(monkeypatch, 200)
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
     (work / "serve.log").write_text("[00:00:00] [worker-serve] boot done\n", encoding="utf-8")
@@ -986,8 +1033,6 @@ def test_push_wait_loop_logs_status_and_serve_tail(
     """隧道就绪后守候循环必须持续打日志（/ping 状态 + serve.log 转发）——
     修「push 建隧道后 notebook 一直静默」。"""
     clock = _FakeClock(step=20.0)  # >15s status 周期，一进循环就 ping
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)  # 隧道等待循环住 `push_tunnel`（同上）
     serve = _FakeProc(poll_seq=[None, None, 0])  # 两拍守候后退出
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -1002,8 +1047,8 @@ def test_push_wait_loop_logs_status_and_serve_tail(
             )
         return serve if "--port" in cmd else _FakeProc(poll_seq=[None])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     logs: list[str] = []
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), logs.append
@@ -1022,8 +1067,6 @@ def test_push_heartbeat_muted_while_job_logs_are_streaming(
     现场：`busy=True` 那行每 15s 刷一次，把 `[serve]` 的真过程日志挤没了。
     """
     clock = _FakeClock(step=5.0)
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)
     serve = _FakeProc(poll_seq=[None, None, None, 0])
     serve_log = tmp_path / "work" / "serve.log"
 
@@ -1046,8 +1089,8 @@ def test_push_heartbeat_muted_while_job_logs_are_streaming(
             f.write("[00:00:05] [worker-serve] it1 rollout 12/35\n")
         return _BusyResp()
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=fake_urlopen)
+    _patch_hub_open(monkeypatch, 200)
     logs: list[str] = []
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), logs.append
@@ -1069,8 +1112,6 @@ def test_push_idle_heartbeat_is_throttled_to_three_minutes(
     旧行为是每 15s 一条 `守候中… busy=False queued=0 done=0` —— 三个字段都不变，纯噪音。
     """
     clock = _FakeClock(step=5.0)  # 每拍约 15s 假时间
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)
     serve = _FakeProc(poll_seq=[None, None, None, None, None, 0])  # 5 拍守候后退出 ⇒ 约 75s
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -1080,9 +1121,9 @@ def test_push_idle_heartbeat_is_throttled_to_three_minutes(
             )
         return serve if "--port" in cmd else _FakeProc(poll_seq=[None])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
     # 空等：busy=false，且 serve.log 不再增长（没有过程日志可转）
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     logs: list[str] = []
     rc = nbr.run_push_worker(
         _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared"), logs.append
@@ -1099,14 +1140,12 @@ def test_push_already_serving_skips_reinstall_and_logs(
     """push-first 升级后（already_serving）：不重复起 cloudflared/worker_server，
     只守候 + 转发 serve.log + /ping 心跳。"""
     clock = _FakeClock(step=20.0)
-    monkeypatch.setattr(nbr, "time", clock)
     pops: list[list[str]] = []
 
     def _fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
         pops.append(list(cmd))
         return _FakeProc(poll_seq=[None])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", _fake_popen)
     kills: list[int] = []
 
     def fake_kill(pid: int, sig: int) -> None:
@@ -1114,8 +1153,8 @@ def test_push_already_serving_skips_reinstall_and_logs(
         if len(kills) >= 2:
             raise OSError("dead")  # 第二次探测判死 → 干净退出
 
-    monkeypatch.setattr(nbr.os, "kill", fake_kill)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=_fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200), kill=fake_kill)
+    _patch_hub_open(monkeypatch, 200)
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
     (work / "serve.log").write_text("[00:00:00] [worker-serve] boot done\n", encoding="utf-8")
@@ -1140,8 +1179,7 @@ def test_notebook_rc_passthrough_and_keepalive_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stop = threading.Event()
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cpu")
-    monkeypatch.setattr(nbr, "run_pull_worker", lambda cfg, log: 7)
+    _loop(monkeypatch, resolve=lambda cfg, log: "cpu", pull=lambda cfg, log: 7)
     # max_worker_restarts=0：单次失败即停（不真睡退避）
     rc = nbr.run_notebook(_base_cfg(tmp_path, keepalive_stop=stop, max_worker_restarts=0))
     assert rc == 7
@@ -1152,16 +1190,15 @@ def test_notebook_crash_backoff_retries_to_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = _FakeClock(step=1.0)
-    monkeypatch.setattr(nbr, "time", clock)
     stop = threading.Event()
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cpu")
     calls: list[int] = []
 
     def fake_runner(cfg: dict[str, Any], log: Any) -> int:
         calls.append(1)
         return 5
 
-    monkeypatch.setattr(nbr, "run_pull_worker", fake_runner)
+    _loop(monkeypatch, resolve=lambda cfg, log: "cpu", pull=fake_runner)
+    _proc(monkeypatch, clock=clock)
     rc = nbr.run_notebook(_base_cfg(tmp_path, keepalive_stop=stop, max_worker_restarts=3))
     assert rc == 5
     assert len(calls) == 4  # 首发 + 3 次重启
@@ -1172,14 +1209,13 @@ def test_notebook_minus2_stops_immediately(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clock = _FakeClock(step=1.0)
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cpu")
     calls: list[int] = []
     def fake_runner(cfg: dict[str, Any], log: Any) -> int:
         calls.append(1)
         return -2
 
-    monkeypatch.setattr(nbr, "run_pull_worker", fake_runner)
+    _loop(monkeypatch, resolve=lambda cfg, log: "cpu", pull=fake_runner)
+    _proc(monkeypatch, clock=clock)
     rc = nbr.run_notebook(_base_cfg(tmp_path))
     assert rc == -2
     assert len(calls) == 1  # 配置致命：单次即停
@@ -1189,7 +1225,7 @@ def test_notebook_minus2_stops_immediately(
 def test_notebook_unknown_mode_single_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cpu")
+    _loop(monkeypatch, resolve=lambda cfg, log: "cpu")
     assert nbr.run_notebook(_base_cfg(tmp_path, mode="sideways")) == -2
 
 
@@ -1197,12 +1233,11 @@ def test_notebook_keyboard_interrupt_still_stops_keepalive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stop = threading.Event()
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cpu")
 
     def fake_runner(cfg: dict[str, Any], log: Any) -> int:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(nbr, "run_pull_worker", fake_runner)
+    _loop(monkeypatch, resolve=lambda cfg, log: "cpu", pull=fake_runner)
     with pytest.raises(KeyboardInterrupt):
         nbr.run_notebook(_base_cfg(tmp_path, keepalive_stop=stop))
     assert stop.is_set()  # 中断穿透，但 finally 清理保活
@@ -1211,13 +1246,12 @@ def test_notebook_keyboard_interrupt_still_stops_keepalive(
 def test_notebook_zero_rc_no_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cpu")
     calls: list[int] = []
     def fake_runner(cfg: dict[str, Any], log: Any) -> int:
         calls.append(1)
         return 0
 
-    monkeypatch.setattr(nbr, "run_pull_worker", fake_runner)
+    _loop(monkeypatch, resolve=lambda cfg, log: "cpu", pull=fake_runner)
     assert nbr.run_notebook(_base_cfg(tmp_path)) == 0
     assert len(calls) == 1  # 干净退出不重启
 
@@ -1238,8 +1272,7 @@ def test_notebook_reuses_preset_device_resolved(
         calls.append(1)
         return "cuda"
 
-    monkeypatch.setattr(nbr, "resolve_device", spy)
-    monkeypatch.setattr(nbr, "run_pull_worker", lambda cfg, log: 0)
+    _loop(monkeypatch, resolve=spy, pull=lambda cfg, log: 0)
     cfg = _base_cfg(tmp_path)  # 已含 device_resolved="cpu"
     assert nbr.run_notebook(cfg) == 0
     assert calls == []  # 预置 ⇒ 完全不重解析
@@ -1250,8 +1283,7 @@ def test_notebook_resolves_when_device_resolved_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """未预置时仍要解析（pull 路径 / 老 cell 不能因此失去设备探测）。"""
-    monkeypatch.setattr(nbr, "resolve_device", lambda cfg, log: "cuda")
-    monkeypatch.setattr(nbr, "run_pull_worker", lambda cfg, log: 0)
+    _loop(monkeypatch, resolve=lambda cfg, log: "cuda", pull=lambda cfg, log: 0)
     cfg = _base_cfg(tmp_path)
     cfg.pop("device_resolved")
     assert nbr.run_notebook(cfg) == 0
@@ -1289,8 +1321,6 @@ def test_push_worker_passes_result_ready_hub_url(
     正是 2026-10-26 用户说的那段落灰时间。
     """
     clock = _FakeClock(step=5.0)  # 步长必须 < 隧道 60s 窗口（同既有用例）
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)
     seen: list[list[str]] = []
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -1302,8 +1332,8 @@ def test_push_worker_passes_result_ready_hub_url(
             return _FakeProc(poll_seq=[None])
         return _FakeProc(poll_seq=[0])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     cfg = _base_cfg(
         tmp_path,
         cloudflared_path="/usr/bin/cloudflared",
@@ -1320,8 +1350,6 @@ def test_push_worker_without_hub_address_keeps_polling(
 ) -> None:
     """没有 hub 地址（手动起服务/旧部署）⇒ 不传 `--hub-url`，行为与旧版逐字节一致。"""
     clock = _FakeClock(step=5.0)
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)
     seen: list[list[str]] = []
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -1333,8 +1361,8 @@ def test_push_worker_without_hub_address_keeps_polling(
             return _FakeProc(poll_seq=[None])
         return _FakeProc(poll_seq=[0])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     cfg = _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared")
     cfg.pop("hub_url")
     assert nbr.run_push_worker(cfg, lambda m: None) == 0
@@ -1354,8 +1382,6 @@ def test_push_worker_passes_epoch_mult(
     缺省 1.0 时 argv 里不出现——旧 cfg/旧部署逐字不变（非目标守卫）。
     """
     clock = _FakeClock(step=5.0)
-    monkeypatch.setattr(nbr, "time", clock)
-    monkeypatch.setattr(pt, "time", clock)
     seen: list[list[str]] = []
 
     def fake_popen(cmd: list[str], **kw: Any) -> _FakeProc:
@@ -1367,8 +1393,8 @@ def test_push_worker_passes_epoch_mult(
             return _FakeProc(poll_seq=[None])
         return _FakeProc(poll_seq=[0])
 
-    monkeypatch.setattr(nbr.subprocess, "Popen", fake_popen)
-    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _FakeResp(200))
+    _proc(monkeypatch, clock=clock, popen=fake_popen, urlopen=lambda req, timeout=0: _FakeResp(200))
+    _patch_hub_open(monkeypatch, 200)
     cfg = _base_cfg(tmp_path, cloudflared_path="/usr/bin/cloudflared", epoch_mult=mult)
     assert nbr.run_push_worker(cfg, lambda m: None) == 0
     serve = next(c for c in seen if "--port" in c)

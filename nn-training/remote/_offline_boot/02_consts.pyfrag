@@ -262,6 +262,54 @@ class BootPorts(NamedTuple):
     #: `_build_opener`：带 tailnet 代理判据的 urllib opener。
     build_opener: Callable[[], urllib.request.OpenerDirector]
 
+    # ── 2026-12-03（P0-8 第八十二刀）：队列/取包/跑课的可注入步骤 ─────────────
+    #: `hub_candidates`：按 `HUB_URL` + Secrets 候选排 hub 顺序。
+    hub_candidates: Callable[..., list[str]] | None = None
+    #: `fetch_task_list`：`GET /offline/tasks` → 清单；`None` = hub 不支持/不可达。
+    fetch_task_list: Callable[..., list[dict] | None] | None = None
+    #: `claim_course`：领一门课的租约 → `(token, reason)`。
+    claim_course: Callable[..., tuple[str, str]] | None = None
+    #: `run_one_course`：跑一局（`_run_batch` 的每门课）。
+    run_one_course: Callable[..., int] | None = None
+    #: `resolve_courses`：点名/队列两种问法 → picks / blocked / 原始行。
+    resolve_courses: Callable[..., tuple[list[dict], list[dict], list[dict]]] | None = None
+    #: `heartbeat_loop`：续租守护线程的 stop event。
+    heartbeat_loop: Callable[..., threading.Event] | None = None
+    #: `release_course`：交还租约。
+    release_course: Callable[..., None] | None = None
+    #: `probe_hub`：`/ping` 探活。
+    probe_hub: Callable[..., bool] | None = None
+    #: `obtain_pack`：取任务包（可能 `None` = 可选腿没拿到）。
+    obtain_pack: Callable[..., Path | None] | None = None
+    #: `ensure_code`：把包里的 `code.zip` 落成 `dest` 的权威码树。
+    ensure_code: Callable[..., None] | None = None
+    #: `ensure_ts_tree`：把包里的 `ts/` 落成 `dest` 的 TypeScript 树。
+    ensure_ts_tree: Callable[..., None] | None = None
+    #: `fetch_resume`：从 hub 拉锚点轮次铺进 `dest_dir`。
+    fetch_resume: Callable[..., Path | None] | None = None
+    #: `install_progress_pinger`：装进度打点钩子 → 收尾结算函数。
+    install_progress_pinger: Callable[..., Callable[[], str]] | None = None
+    #: `local_artifacts`：本机已有产物的清单（`None` = 没有）。
+    local_artifacts: Callable[..., dict | None] | None = None
+    #: `is_kaggle`：当前会话是否跑在 Kaggle（tailscale 与代理改写的判据）。
+    is_kaggle: Callable[[], bool] | None = None
+    #: 等用户上传时扫描的落点（缺省 `UPLOAD_GLOBS`）。
+    upload_globs: tuple[str, ...] | None = None
+    #: `fetch_task_pack`：从 hub 取整段任务包（`None` = 这一次没取到）。
+    fetch_task_pack: Callable[..., Path | None] | None = None
+    #: `prompt_upload`：Colab 上传框（`None` = 用户没传）。
+    prompt_upload: Callable[..., Path | None] | None = None
+    #: `rmtree`：删码树 / 清暂存（缺省 `shutil.rmtree`）。
+    rmtree: Callable[..., None] | None = None
+    #: `worker_id_of`：从工作目录算这台盘的 worker id。
+    worker_id_of: Callable[..., str] | None = None
+    #: 代码落点（缺省 `CODE_DIR`；`None` 之外的空串也按缺省走）。
+    code_dir: str | None = None
+    #: `run_bc_course`：一门 BC 课从领作业到收工。
+    run_bc_course: Callable[..., int] | None = None
+    #: `worker_loop`：包内 `remote.worker.worker_loop`（BC 单发腿复用同一循环）。
+    worker_loop: Callable[..., int] | None = None
+
 
 def _build_opener() -> urllib.request.OpenerDirector:
     """显式 ProxyHandler —— Colab 的 `urlopen()` 不读 HTTP_PROXY 环境变量（2026-09-16 实测）。

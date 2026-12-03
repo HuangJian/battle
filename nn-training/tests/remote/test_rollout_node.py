@@ -25,6 +25,17 @@ from remote import tailscale_boot
 from remote.rollout_node import CloudflaredAsk
 from tests.helpers.node_ports import Proc, ready_ports
 
+
+def _node(monkeypatch: pytest.MonkeyPatch, **ports: object) -> None:
+    """只换自己关心的 `NodePorts` 字段（其余保持 `rn.NODE` 的真实现）。"""
+    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, **ports))
+
+
+def _ready_node(monkeypatch: pytest.MonkeyPatch, **ports: object) -> None:
+    """`run()` 端到端面：以 `ready_ports` 的「已就绪」整张面为底，再换差异项。"""
+    monkeypatch.setattr(rn, "NODE", ready_ports(**ports))
+
+
 # ---------------------------------------------------------------- resolve_link
 
 
@@ -350,7 +361,7 @@ def test_emit_output_summary_prints_output_and_disk_lines(monkeypatch: pytest.Mo
         calls.append(1)
         return status
 
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, status=_st))
+    _node(monkeypatch, status=_st)
     seen: list[str] = []
     rn.emit_output_summary(8443, "tok", seen.append)
     assert len(calls) == 1, "磁盘行与产出行必须共用同一次 /v1/status（零额外请求）"
@@ -359,7 +370,7 @@ def test_emit_output_summary_prints_output_and_disk_lines(monkeypatch: pytest.Mo
         seen[1] == "磁盘 free=2706MB（warn<4096 / 熔断<2048） · 档位=warn · 拒收=否 · 距熔断 658MB"
     )
     # agent 不可达 ⇒ 两行都如实说不可知（不是零行、不是抛）
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, status=lambda port, auth: None))
+    _node(monkeypatch, status=lambda port, auth: None)
     seen.clear()
     rn.emit_output_summary(8443, "tok", seen.append)
     assert seen == ["近30min产出 不可知（agent 未应答）", "磁盘 free=不可知（agent 未应答）"]
@@ -377,14 +388,11 @@ def test_slot_count_auto_is_twice_physical_cores(monkeypatch: pytest.MonkeyPatch
     否则「笔记本按 4 开池、agent 自报 2 核」的超额认购会重演（2026-11-11 kaggle：
     父进程 HTTP 被饿到 30~60s）。回退口径：显式 `CFG.workers = 物理核数`。
     """
-    from common import platform_utils
-
-    monkeypatch.setattr(platform_utils, "effective_cores", lambda: 8)
-    monkeypatch.setattr(platform_utils, "physical_cores", lambda: 4)
+    _node(monkeypatch, effective_cores=lambda: 8, physical_cores=lambda: 4)
     assert rn._slot_count(0)[0] == 8  # 4 核 ×2
     assert rn._slot_count(3)[0] == 3  # 显式值完全照填
     # 容器配额比物理核更小（cgroup 限流）⇒ 取小，再 ×2
-    monkeypatch.setattr(platform_utils, "effective_cores", lambda: 2)
+    _node(monkeypatch, effective_cores=lambda: 2, physical_cores=lambda: 4)
     assert rn._slot_count(0)[0] == 4
 
 
@@ -422,7 +430,7 @@ def test_start_agent_passes_disk_thresholds(
         seen.append(cmd)
         return _P()
 
-    monkeypatch.setattr(rn.subprocess, "Popen", _fake_popen)
+    _node(monkeypatch, popen=_fake_popen)
     rn._start_agent(
         "bun",
         tmp_path / "a.ts",
@@ -450,7 +458,7 @@ def test_start_agent_work_dir_env_decoupled(tmp_path: Path, monkeypatch: pytest.
         seen.append(kw["env"])
         return _P()
 
-    monkeypatch.setattr(rn.subprocess, "Popen", _fake_popen)
+    _node(monkeypatch, popen=_fake_popen)
     monkeypatch.delenv("SAMPLER_WORK_DIR", raising=False)
     for cfg, want in (
         ({"work_dir": "/dev/shm/battle-agent"}, "/dev/shm/battle-agent"),
@@ -706,17 +714,16 @@ def test_422_and_cf_failure_stops_without_second_tailscale_post(
             "kind": "server",
         }
 
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         open_tailscale=lambda *_a: ("http://100.64.0.5:8443", True),
         probe_env=lambda: "test",
         registry_url=lambda *_a: "http://hub:8787",
         resolve_link=lambda *_a: rn.LINK_TAILSCALE,
         try_register=_fake_register,
-    ))
-    monkeypatch.setattr(rn.time, "sleep", _interrupt)
+    )
     # 清场（`reclaim_node_id`）与注册地址无关：它会写共享 pidfile，跑完留下的记录会被
     # 下一次运行当成「上一个节点还活着」而白等（同 `test_register_uses_the_port_...`）。
-    monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
+    _node(monkeypatch, sleep=_interrupt, reclaim_node_id=lambda *_a: 0)
 
     rn.run(
         {
@@ -765,17 +772,15 @@ def test_empty_url_multiple_ticks_never_posts_or_backs_off(
         if clock["sleeps"] >= 4:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         probe_env=lambda: "test",
         register=_register,
         registry_url=lambda *_a: "http://hub:8787",
         resolve_link=lambda *_a: rn.LINK_CLOUDFLARED,
         start_agent=lambda *_a: _Proc(None),
         try_register=_gate,
-    ))
-    monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
-    monkeypatch.setattr(rn.time, "time", _time)
-    monkeypatch.setattr(rn.time, "sleep", _sleep)
+    )
+    _node(monkeypatch, now=_time, sleep=_sleep, reclaim_node_id=lambda *_a: 0)
 
     rn.run(
         {
@@ -845,7 +850,7 @@ def test_dead_tunnel_process_rebuilds_and_reregisters(
         if clock["sleeps"] >= 2:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         cloudflared_url=_ensure,
         probe_env=lambda: "test",
         registry_url=lambda *_a: "http://hub:8787",
@@ -853,10 +858,8 @@ def test_dead_tunnel_process_rebuilds_and_reregisters(
         start_agent=lambda *_a: _Proc(None),
         try_register=_register,
         unregister=lambda *_a, **_k: {"ok": True, "error": None},
-    ))
-    monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
-    monkeypatch.setattr(rn.time, "time", _time)
-    monkeypatch.setattr(rn.time, "sleep", _sleep)
+    )
+    _node(monkeypatch, now=_time, sleep=_sleep, reclaim_node_id=lambda *_a: 0)
 
     rn.run(
         {
@@ -894,14 +897,14 @@ def test_cloudflared_dead_process_triggers_restart(
         starts.append(p)
         return p
 
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         start_cloudflared=_start,
         wait_tunnel_url=lambda *_a, **_k: "" if len(starts) == 1 else "https://b.trycloudflare.com",
         reset_cf_log=lambda *_a: None,
         dead_reason=lambda *_a: "x",
         dump_tail=lambda *_a, **_k: None,
-    ))
-    monkeypatch.setattr(rn.time, "sleep", lambda *_a: None)
+    )
+    _node(monkeypatch, sleep=lambda *_a: None)
 
     url, cfp = rn._ensure_cloudflared_url(
         {}, 8443, tmp_path / "cf.log", lambda _m: None, attempts=3
@@ -923,14 +926,14 @@ def test_dead_url_is_not_accepted_even_when_log_has_it(
         starts.append(p)
         return p
 
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         start_cloudflared=_start,
         wait_tunnel_url=lambda *_a, **_k: next(urls),
         reset_cf_log=lambda *_a: None,
         dead_reason=lambda *_a: "x",
         dump_tail=lambda *_a, **_k: None,
-    ))
-    monkeypatch.setattr(rn.time, "sleep", lambda *_a: None)
+    )
+    _node(monkeypatch, sleep=lambda *_a: None)
 
     url, cfp = rn._ensure_cloudflared_url(
         {}, 8443, tmp_path / "cf.log", lambda _m: None, attempts=2
@@ -949,14 +952,14 @@ def test_cloudflared_retry_is_bounded_and_ladder_returns_to_preferred(
         starts.append(spec)
         return _Proc(1)
 
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         start_cloudflared=_start,
         wait_tunnel_url=lambda *_a, **_k: "",
         reset_cf_log=lambda *_a: None,
         dead_reason=lambda *_a: "x",
         dump_tail=lambda *_a, **_k: None,
-    ))
-    monkeypatch.setattr(rn.time, "sleep", lambda s: sleeps.append(s))
+    )
+    _node(monkeypatch, sleep=lambda s: sleeps.append(s))
 
     url, cfp = rn._ensure_cloudflared_url(
         {},
@@ -1029,8 +1032,7 @@ def test_cf_cmd_carries_compat_flags(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         captured["env"] = kw.get("env")
         return object()
 
-    monkeypatch.setattr(rn, "ensure_cloudflared", lambda *_a, **_k: "/bin/cloudflared")
-    monkeypatch.setattr(rn.subprocess, "Popen", _popen)
+    _node(monkeypatch, popen=_popen, ensure_cloudflared=lambda *_a, **_k: "/bin/cloudflared")
     proc = rn._start_cloudflared(CloudflaredAsk(cfg={}, port=8443, cf_log=tmp_path / "cf.log", log=lambda _m: None))
     assert proc is not None
     assert captured["cmd"] == [
@@ -1062,8 +1064,7 @@ def test_cf_cmd_direct_posture_uses_child_env(
         return object()
 
     monkeypatch.setenv("HTTP_PROXY", "http://platform:3128")
-    monkeypatch.setattr(rn, "ensure_cloudflared", lambda *_a, **_k: "/bin/cloudflared")
-    monkeypatch.setattr(rn.subprocess, "Popen", _popen)
+    _node(monkeypatch, popen=_popen, ensure_cloudflared=lambda *_a, **_k: "/bin/cloudflared")
     rn._start_cloudflared(CloudflaredAsk(cfg={}, port=8443, cf_log=tmp_path / "cf.log", log=lambda _m: None, env_posture="direct"))
     env = captured["env"]
     assert env is not None
@@ -1075,10 +1076,9 @@ def test_cf_cmd_direct_posture_uses_child_env(
 def test_open_tailscale_returns_url_and_never_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        rn.tailscale_boot,
-        "ensure",
-        lambda _cfg, _log: {"ip": "100.64.0.5", "mode": "userspace"},
+    _node(
+        monkeypatch,
+        tailscale_ensure=lambda _cfg, _log: {"ip": "100.64.0.5", "mode": "userspace"},
     )
     opened = rn._open_tailscale({}, "ak", 8443, lambda _m: None)
     assert opened == ("http://100.64.0.5:8443", True)
@@ -1086,7 +1086,7 @@ def test_open_tailscale_returns_url_and_never_raises(
     def _boom(_cfg, _log):
         raise RuntimeError("no tailnet")
 
-    monkeypatch.setattr(rn.tailscale_boot, "ensure", _boom)
+    _node(monkeypatch, tailscale_ensure=_boom)
     opened = rn._open_tailscale({}, "ak", 8443, lambda _m: None)
     assert opened == ("", False)
 
@@ -1103,7 +1103,7 @@ def test_start_agent_marks_the_process_as_supervised(
         seen["kw"] = kw
         return object()
 
-    monkeypatch.setattr(rn.subprocess, "Popen", _popen)
+    _node(monkeypatch, popen=_popen)
     out = rn._start_agent(
         "/bin/bun",
         tmp_path / "sampler-agent.ts",
@@ -1320,24 +1320,23 @@ def test_register_uses_the_port_the_relay_actually_used(
         unregs.append(str(hub_url))
         return {"ok": True, "error": ""}
 
-    monkeypatch.setattr(rn, "RelayChannel", _Relay)
-    monkeypatch.setattr(rn, "NODE", ready_ports(
+    _ready_node(monkeypatch,
         probe_env=lambda: "test",
         registry_url=lambda *_a: "https://hub.example.com",
         resolve_link=lambda *_a: rn.LINK_RELAY,
         start_agent=lambda *_a: _Proc(None),
         try_register=_register,
         unregister=_unregister,
-    ))
+    )
     # 清场（`reclaim_node_id`）与注册地址无关：它会写共享 pidfile，跑完留下的记录会被
     # 下一次运行当成「上一个节点还活着」而白等 8s（本用例曾因此固定耗时 10.5s）。
-    monkeypatch.setattr(rn.node_report, "reclaim_node_id", lambda *_a: 0)
     # 假时钟：`max_session_hours` 缺省 0 ⇒ deadline=当前；`time.time()` 的粒度（Windows 15.6ms）
     # 会让「第一拍就超时」偶尔判假。让 sleep 把时钟推过去，第二拍必 break（零真实等待）。
     clock = {"now": 1_000.0}
-    monkeypatch.setattr(rn.time, "time", lambda: clock["now"])
-    monkeypatch.setattr(
-        rn.time, "sleep", lambda sec: clock.__setitem__("now", clock["now"] + sec + 1.0)
+    _node(monkeypatch, now=lambda: clock["now"], reclaim_node_id=lambda *_a: 0, relay_channel=_Relay)
+    _node(
+        monkeypatch,
+        sleep=lambda sec: clock.__setitem__("now", clock["now"] + sec + 1.0),
     )
 
     rn.run(

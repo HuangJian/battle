@@ -13,6 +13,7 @@ import platform
 import shutil
 import urllib.request
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -20,6 +21,15 @@ from typing import Any
 import pytest
 
 from remote import node_toolchain as nt
+
+
+def _tools(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `ToolPorts` 字段（未传的保持当前值）。
+
+    2026-12-03（P0-8 第八十九刀）：本文件原先逐条 patch 模块名 / stdlib 模块属性，
+    现在都走一次装配。
+    """
+    monkeypatch.setattr(nt, "TOOLS", replace(nt.TOOLS, **over))
 
 
 class _Listing:
@@ -66,20 +76,12 @@ def test_github_candidates_read_env_fallback(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_speed_probe_returns_bytes_per_second(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        nt,
-        "sh",
-        lambda *a, **k: SimpleNamespace(returncode=0, stdout="262144 0.500", stderr=""),
-    )
+    _tools(monkeypatch, sh=lambda *a, **k: SimpleNamespace(returncode=0, stdout="262144 0.500", stderr=""))
     assert nt.speed_probe("https://example.com/a.zip") == pytest.approx(524288.0)
 
 
 def test_speed_probe_failure_is_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        nt,
-        "sh",
-        lambda *a, **k: SimpleNamespace(returncode=6, stdout="", stderr=""),
-    )
+    _tools(monkeypatch, sh=lambda *a, **k: SimpleNamespace(returncode=6, stdout="", stderr=""))
     assert nt.speed_probe("https://example.com/a.zip") == 0.0
 
 
@@ -89,7 +91,7 @@ def test_rank_fastest_orders_by_measured_speed(monkeypatch: pytest.MonkeyPatch) 
         "https://fast.example/a": 9_000_000.0,
         "https://dead.example/a": 0.0,
     }
-    monkeypatch.setattr(nt, "speed_probe", lambda url, **_kw: speeds[url])
+    _tools(monkeypatch, speed_probe=lambda url, **_kw: speeds[url])
     got = nt.rank_fastest([(u, u) for u in speeds], "测试", lambda _m: None)
     assert got == ["https://fast.example/a", "https://slow.example/a", "https://dead.example/a"]
 
@@ -114,9 +116,9 @@ def test_bun_installer_gets_github_base(monkeypatch: pytest.MonkeyPatch) -> None
         calls.append({"cmd": list(cmd), "env": env})
         return SimpleNamespace(returncode=1, stdout="", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
-    monkeypatch.setattr(nt, "install_bun_mirror", lambda cfg, log: "")
-    monkeypatch.setattr(nt, "DOWNLOAD_BACKOFF", ())
+    _tools(monkeypatch, sh=_fake_sh)
+    _tools(monkeypatch, install_bun_mirror=lambda cfg, log: "")
+    _tools(monkeypatch, download_backoff=())
     bun = nt.ensure_bun(
         Path("/tmp"),
         {"github_base": "https://gh-proxy.com/https://github.com"},
@@ -136,9 +138,9 @@ def test_bun_installer_auto_tries_mirrors_without_config(monkeypatch: pytest.Mon
         calls.append({"cmd": list(cmd), "env": env})
         return SimpleNamespace(returncode=1, stdout="", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
-    monkeypatch.setattr(nt, "install_bun_mirror", lambda cfg, log: "")
-    monkeypatch.setattr(nt, "DOWNLOAD_BACKOFF", ())
+    _tools(monkeypatch, sh=_fake_sh)
+    _tools(monkeypatch, install_bun_mirror=lambda cfg, log: "")
+    _tools(monkeypatch, download_backoff=())
     assert nt.ensure_bun(Path("/tmp"), {}, lambda _m: None) == ""
     installers = [c for c in calls if c["cmd"][-1].startswith("curl -fsSL https://bun.sh/install")]
     got = [c["env"]["GITHUB"] if c["env"] else None for c in installers]
@@ -166,9 +168,9 @@ def test_cloudflared_install_uses_fastest_probe_then_falls_back(
             returncode=0 if "ghproxy.net" in url else 6, stdout="", stderr=""
         )
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
-    monkeypatch.setattr(nt, "find_cloudflared", lambda _cfg, _log: "")
-    monkeypatch.setattr(os, "chmod", lambda *a, **k: None)
+    _tools(monkeypatch, sh=_fake_sh)
+    _tools(monkeypatch, find_cloudflared=lambda _cfg, _log: "")
+    _tools(monkeypatch, chmod=lambda *a, **k: None)
     out = nt.ensure_cloudflared({}, lambda _m: None)
     assert out == "/usr/local/bin/cloudflared"
     direct = (
@@ -198,10 +200,10 @@ def test_cloudflared_download_retries_after_whole_round_fails(
             return SimpleNamespace(returncode=6, stdout="", stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
-    monkeypatch.setattr(nt, "find_cloudflared", lambda _cfg, _log: "")
-    monkeypatch.setattr(os, "chmod", lambda *a, **k: None)
-    monkeypatch.setattr(nt, "DOWNLOAD_BACKOFF", ())
+    _tools(monkeypatch, sh=_fake_sh)
+    _tools(monkeypatch, find_cloudflared=lambda _cfg, _log: "")
+    _tools(monkeypatch, chmod=lambda *a, **k: None)
+    _tools(monkeypatch, download_backoff=())
     out = nt.ensure_cloudflared({}, lambda _m: None)
     assert out == "/usr/local/bin/cloudflared"
     assert len(downloads) == 5
@@ -218,9 +220,9 @@ def test_cloudflared_discovery_ignores_login_shell_banner(
         calls.append(list(cmd))
         return SimpleNamespace(returncode=0, stdout="╰────────┴────────╯\n", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
-    monkeypatch.setattr(shutil, "which", lambda _name: "")
-    monkeypatch.setattr(os.path, "isfile", lambda _p: False)
+    _tools(monkeypatch, sh=_fake_sh)
+    _tools(monkeypatch, which=lambda _name: "")
+    _tools(monkeypatch, isfile=lambda _p: False)
     assert nt.find_cloudflared({}, lambda _m: None) == ""
     assert calls == []
 
@@ -231,9 +233,9 @@ def test_cloudflared_discovery_prefers_explicit_executable(
     """`CFG.cloudflared_path` 指到可执行文件时优先用它；不可执行则不采用。"""
     cf = tmp_path / "cloudflared"
     cf.write_bytes(b"")
-    monkeypatch.setattr(os.path, "isfile", lambda p: str(p) == str(cf))
-    monkeypatch.setattr(os, "access", lambda p, _mode: str(p) == str(cf))
-    monkeypatch.setattr(shutil, "which", lambda _name: "C:/other/cloudflared")
+    _tools(monkeypatch, isfile=lambda p: str(p) == str(cf))
+    _tools(monkeypatch, access=lambda p, _mode: str(p) == str(cf))
+    _tools(monkeypatch, which=lambda _name: "C:/other/cloudflared")
     assert nt.find_cloudflared({"cloudflared_path": str(cf)}, lambda _m: None) == str(cf)
 
 
@@ -306,9 +308,7 @@ def test_cached_bin_reuses_valid_executable(tmp_path: Path, monkeypatch: pytest.
     cache = tmp_path / "cache"
     cache.mkdir()
     bun = _fake_exe(cache / "bun")
-    monkeypatch.setattr(
-        nt, "sh", lambda *a, **k: SimpleNamespace(returncode=0, stdout="1.4.4", stderr="")
-    )
+    _tools(monkeypatch, sh=lambda *a, **k: SimpleNamespace(returncode=0, stdout="1.4.4", stderr=""))
     assert nt.cached_bin(cache, "bun", lambda _m: None) == str(bun)
 
 
@@ -317,9 +317,7 @@ def test_cached_bin_rejects_bad_version(tmp_path: Path, monkeypatch: pytest.Monk
     cache = tmp_path / "cache"
     cache.mkdir()
     _fake_exe(cache / "bun")
-    monkeypatch.setattr(
-        nt, "sh", lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="")
-    )
+    _tools(monkeypatch, sh=lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr=""))
     logs: list[str] = []
     assert nt.cached_bin(cache, "bun", logs.append) == ""
     assert any("校验失败" in m for m in logs)
@@ -329,14 +327,14 @@ def test_cached_bin_skips_non_executable(tmp_path: Path, monkeypatch: pytest.Mon
     cache = tmp_path / "cache"
     cache.mkdir()
     (cache / "bun").write_bytes(b"x")
-    monkeypatch.setattr(os, "access", lambda *a: False)
+    _tools(monkeypatch, access=lambda *a: False)
     calls: list[Any] = []
 
     def _rec(cmd, **_kw):
         calls.append(cmd)
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _rec)
+    _tools(monkeypatch, sh=_rec)
     assert nt.cached_bin(cache, "bun", lambda _m: None) == ""
     assert calls == [], "不可执行就不该跑 --version"
 
@@ -345,7 +343,7 @@ def test_cached_bin_none_cache_is_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     def _boom(*_a, **_k):
         pytest.fail("无缓存时不该跑子进程")
 
-    monkeypatch.setattr(nt, "sh", _boom)
+    _tools(monkeypatch, sh=_boom)
     assert nt.cached_bin(None, "bun", lambda _m: None) == ""
 
 
@@ -391,7 +389,7 @@ def test_ensure_bun_reuses_cache_and_skips_download(
         calls.append(list(cmd))
         return SimpleNamespace(returncode=0, stdout="1.4.4", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
+    _tools(monkeypatch, sh=_fake_sh)
     # `ensure_bun` 命中缓存会把 cache 目录前插进 PATH（生产语义）；测试也必须
     # 让 monkeypatch 负责还原，否则后续用例的 `shutil.which("bun")` 会拿到 fake bun。
     monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
@@ -406,11 +404,9 @@ def test_ensure_bun_stores_into_cache_after_install(
     """官方安装全挂 ⇒ 镜像装成功 ⇒ 二进制落进持久缓存（下次对话免重下）。"""
     cache = tmp_path / "cache"
     fake = _fake_exe(tmp_path / "fake-bun")
-    monkeypatch.setattr(
-        nt, "sh", lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="")
-    )
-    monkeypatch.setattr(nt, "install_bun_mirror", lambda cfg, log: str(fake))
-    monkeypatch.setattr(nt, "DOWNLOAD_BACKOFF", ())
+    _tools(monkeypatch, sh=lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr=""))
+    _tools(monkeypatch, install_bun_mirror=lambda cfg, log: str(fake))
+    _tools(monkeypatch, download_backoff=())
     # 同 `test_ensure_bun_reuses_cache_and_skips_download`：`ensure_bun` 会改 PATH。
     monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
     got = nt.ensure_bun(tmp_path, {"bin_cache_dir": str(cache)}, lambda _m: None)
@@ -423,10 +419,8 @@ def test_find_cloudflared_reuses_cache(tmp_path: Path, monkeypatch: pytest.Monke
     cache = tmp_path / "cache"
     cache.mkdir()
     cf = _fake_exe(cache / "cloudflared")
-    monkeypatch.setattr(
-        nt, "sh", lambda *a, **k: SimpleNamespace(returncode=0, stdout="2025.1.0", stderr="")
-    )
-    monkeypatch.setattr(shutil, "which", lambda _n: "")
+    _tools(monkeypatch, sh=lambda *a, **k: SimpleNamespace(returncode=0, stdout="2025.1.0", stderr=""))
+    _tools(monkeypatch, which=lambda _n: "")
     assert nt.find_cloudflared({"bin_cache_dir": str(cache)}, lambda _m: None) == str(cf)
 
 
@@ -435,16 +429,16 @@ def test_start_cloudflared_caches_after_download(
 ) -> None:
     cache = tmp_path / "cache"
     stored: list[tuple[Any, str, Any]] = []
-    monkeypatch.setattr(nt, "find_cloudflared", lambda _cfg, _log: "")
-    monkeypatch.setattr(nt, "store_bin", lambda c, name, src, log: stored.append((c, name, src)))
+    _tools(monkeypatch, find_cloudflared=lambda _cfg, _log: "")
+    _tools(monkeypatch, store_bin=lambda c, name, src, log: stored.append((c, name, src)))
 
     def _fake_sh(cmd, **_kw):
         if "--range" in cmd:
             return SimpleNamespace(returncode=6, stdout="", stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(nt, "sh", _fake_sh)
-    monkeypatch.setattr(os, "chmod", lambda *a, **k: None)
+    _tools(monkeypatch, sh=_fake_sh)
+    _tools(monkeypatch, chmod=lambda *a, **k: None)
     out = nt.ensure_cloudflared({"bin_cache_dir": str(cache)}, lambda _m: None)
     assert out == "/usr/local/bin/cloudflared"
     assert stored and stored[0][0] == cache and stored[0][1] == "cloudflared"
@@ -459,16 +453,16 @@ def test_bun_mirror_install_swallows_transport_and_bad_zip_only(
     为什么值得分开：这个函数的返回值是「镜像装没装上」，调用方据此回落直连。把我们的 bug
     记成「镜像不可用」= 一个永久静默失效的优化路径（现场只会看到「镜像总是不行」）。
     """
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    monkeypatch.setattr(nt, "bun_target", lambda *_a: "bun-linux-x64")
+    _tools(monkeypatch, machine=lambda: "x86_64")
+    _tools(monkeypatch, bun_target=lambda *_a: "bun-linux-x64")
     logs: list[str] = []
 
     def fake_download(_urls, dest, _log, **_kw):
         Path(dest).write_bytes(b"not a zip")
         return True
 
-    monkeypatch.setattr(nt, "download_retry", fake_download)
-    monkeypatch.setattr(nt, "latest_bun_version", lambda _txt: "1.2.3")
+    _tools(monkeypatch, download_retry=fake_download)
+    _tools(monkeypatch, latest_bun_version=lambda _txt: "1.2.3")
     monkeypatch.setattr(
         urllib.request,
         "urlopen",
@@ -482,6 +476,6 @@ def test_bun_mirror_install_swallows_transport_and_bad_zip_only(
         def __init__(self, *_a, **_k):
             raise AttributeError("zipfile API changed shape")
 
-    monkeypatch.setattr(zipfile, "ZipFile", _BadZip)
+    _tools(monkeypatch, zip_open=_BadZip)
     with pytest.raises(AttributeError):
         nt.install_bun_mirror({}, logs.append)

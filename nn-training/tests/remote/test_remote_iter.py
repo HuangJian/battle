@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -75,6 +76,11 @@ from worker.iter_run import IterRunSpec
 from worker.loop_round import RemotePpoJob
 
 # ------------------------------------------------------------------ fixtures
+
+
+def _iter(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `IterPorts` 字段（未传的保持当前值）。"""
+    monkeypatch.setattr(iter_rollout, "ITER", replace(iter_rollout.ITER, **over))
 
 
 def _mini_manifest(**over) -> dict:
@@ -995,7 +1001,7 @@ def test_auto_workers_use_the_local_core_budget(tmp_path, monkeypatch) -> None:
     `tests/remote/test_offline_eval_wiring.py` 钉（同一个 `cpu_worker_slots`）。
     """
     stub_exec(monkeypatch, bun=sys.executable, ver="9.9.9-stub")
-    monkeypatch.setattr(iter_rollout, "cpu_worker_slots", lambda cores=None: 3)
+    _iter(monkeypatch, cpu_slots=lambda cores=None: 3)
     monkeypatch.delenv(iter_rollout.ENV_WORKERS_CAP, raising=False)
     # ① 发布侧（hub 必经）：白名单 argv 的 spec，0 必须原样保留（不得被归一化成 1）。
     # ② 节点侧：用桩 argv 真跑（argv 白名单只在发布侧校验，节点执行器不重验）。
@@ -1046,7 +1052,7 @@ def test_auto_workers_use_the_local_core_budget(tmp_path, monkeypatch) -> None:
 def test_workers_cap_falls_back_to_cores_on_garbage_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """env 写坏（非整数）⇒ 回落核数口径（不抛、不静默禁用夹取）。"""
     monkeypatch.setenv(iter_rollout.ENV_WORKERS_CAP, "lots")
-    monkeypatch.setattr(iter_rollout, "cpu_worker_slots", lambda cores=None: 6)
+    _iter(monkeypatch, cpu_slots=lambda cores=None: 6)
     assert iter_rollout.workers_cap() == 6
     monkeypatch.setenv(iter_rollout.ENV_WORKERS_CAP, "0")
     assert iter_rollout.workers_cap() == 0
@@ -1243,7 +1249,7 @@ def test_run_one_game_self_kills_when_the_attempt_was_abandoned(
         killed.append(p)
         real_kill(p)
 
-    monkeypatch.setattr(iter_rollout, "kill_process_tree", _kill)
+    _iter(monkeypatch, kill_tree=_kill)
     abandoned = threading.Event()
 
     class _AbandonOnReturnPopen:
@@ -1258,7 +1264,7 @@ def test_run_one_game_self_kills_when_the_attempt_was_abandoned(
         def __getattr__(self, name: str) -> object:
             return getattr(self.proc, name)
 
-    monkeypatch.setattr(iter_rollout.subprocess, "Popen", _AbandonOnReturnPopen)
+    _iter(monkeypatch, popen=_AbandonOnReturnPopen)
     argv = one_game_spec(script)["argv"][0]
     with pytest.raises(UnreapableChildError) as ei:
         iter_rollout._run_one_game(
@@ -1292,7 +1298,7 @@ def test_run_one_game_refuses_to_start_when_already_abandoned(tmp_path: Path, mo
     def no_popen(*a: object, **kw: Any) -> object:
         raise AssertionError("被放弃的尝试不许再起进程")
 
-    monkeypatch.setattr(iter_rollout.subprocess, "Popen", no_popen)
+    _iter(monkeypatch, popen=no_popen)
     argv = one_game_spec(script)["argv"][0]
     with pytest.raises(UnreapableChildError) as ei:
         iter_rollout._run_one_game(
@@ -1544,9 +1550,9 @@ def test_kill_and_reap_bounds_the_wait_and_books_the_leftover(monkeypatch) -> No
     旧代码是 `p.kill(); p.wait()`：日志里那一局照旧写着「硬顶 5s」（elapsed 在 kill **之前**
     算），现场却是整轮 890s 一行不动。
     """
-    monkeypatch.setattr(iter_rollout, "KILL_REAP_SEC", 0.05)
+    _iter(monkeypatch, kill_reap_sec=0.05)
     killed: list[object] = []
-    monkeypatch.setattr(iter_rollout, "kill_process_tree", lambda p: killed.append(p))
+    _iter(monkeypatch, kill_tree=lambda p: killed.append(p))
     msgs: list[str] = []
     p = _UnreapablePopen(["stub"])
     _UnreapablePopen.instances.clear()
@@ -1577,7 +1583,7 @@ def _flaky_popen(
     _FlakyPopen.fail_first = fail_first
     _FlakyPopen.made = 0
     _FlakyPopen.instances = []
-    monkeypatch.setattr(iter_rollout.subprocess, "Popen", _FlakyPopen)
+    _iter(monkeypatch, popen=_FlakyPopen)
     return _FlakyPopen
 
 
@@ -1853,7 +1859,7 @@ def test_a_round_end_scan_that_never_returns_stalls_the_round_loudly(
     _fast_watchdog(monkeypatch)
     monkeypatch.setattr(game_watch, "SCAN_CEILING_SEC", 0.2)
     stub = _UncancellableScan(iter_rollout.verify_shards)
-    monkeypatch.setattr(iter_rollout, "verify_shards", stub)
+    _iter(monkeypatch, verify_shards=stub)
     script = tmp_path / "ok.py"
     script.write_text(_STUB_SLOW.replace("@SECS@", "0"), encoding="utf-8")
     msgs: list[str] = []

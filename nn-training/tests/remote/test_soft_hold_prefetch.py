@@ -28,6 +28,7 @@ import json
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,53 @@ from remote.prefetch import (
 from remote.worker import WorkerLoopSpec
 
 JID = "j" * 16
+
+
+def _round(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    peek: Callable[..., tuple[list[dict], bool]] | None = None,
+    download: Callable[..., bytes] | None = None,
+    report: Callable[..., bool] | None = None,
+    ready: Callable[..., None] | None = None,
+    cancel: Callable[..., object] | None = None,
+    round_sec: float | None = None,
+) -> None:
+    """只覆盖要替换的那几条轮级缝（其余仍是调用时解析的模块实现）。
+
+    2026-12-03（P0-8）：本文件原先每个用例各打 3~6 处 `JR.peek_jobs` /
+    `JR.download_payload` / `JR.report_prefetch` / `JR.job_ready` /
+    `JR.start_cancel_watcher` / `JR.PREFETCH_ROUND_SEC`；现在它们是 `JR.ROUND` 的字段，
+    用例只装配一次。
+    """
+    monkeypatch.setattr(
+        JR,
+        "ROUND",
+        JR.RoundPorts(
+            peek=peek,
+            download=download,
+            report=report,
+            ready=ready,
+            cancel_watch=cancel,
+            round_sec=round_sec,
+        ),
+    )
+
+
+def _work(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    acquire: Callable[..., dict | None] | None = None,
+    run: Callable[..., dict] | None = None,
+    post: Callable[..., int] | None = None,
+    release: Callable[..., None] | None = None,
+) -> None:
+    """只覆盖要替换的那几条 worker 缝（其余仍是调用时解析的模块实现）。"""
+    monkeypatch.setattr(
+        W,
+        "WORK",
+        W.WorkerPorts(acquire=acquire, run=run, post=post, release=release),
+    )
 
 
 def _payload(n: int = 1024, seed: bytes = b"a") -> bytes:
@@ -381,10 +429,7 @@ def test_the_filler_unpacks_only_the_first_n_candidates(tmp_path: Path, monkeypa
     payloads = {ja: _packed_payload(tmp_path / "pa", tag="a"),
                 jb: _packed_payload(tmp_path / "pb", tag="b"),
                 jc: _packed_payload(tmp_path / "pc", tag="c")}
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.01)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([_summary(payloads[j], j) for j in (ja, jb, jc)], False))
-    monkeypatch.setattr(JR, "download_payload", lambda _b, _t, jid, **k: payloads[jid])
+    _round(monkeypatch, peek=lambda *a, **k: ([_summary(payloads[j], j) for j in (ja, jb, jc)], False), download=lambda _b, _t, jid, **k: payloads[jid], report=lambda *a, **k: False, round_sec=0.01)
     store = PrefetchStore(tmp_path / "w")
     stop = threading.Event()
     t = threading.Thread(
@@ -465,9 +510,6 @@ def test_filler_reads_and_fills_the_payload_cache(tmp_path: Path, monkeypatch) -
     sha = hashlib.sha256(payload).hexdigest()
     ja, jb = "a" * 16, "b" * 16
     peeked = [ja]
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.05)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([_summary(payload, peeked[0])], False))
     calls: list[str] = []
     state = {"boom": False}
 
@@ -477,7 +519,7 @@ def test_filler_reads_and_fills_the_payload_cache(tmp_path: Path, monkeypatch) -
         calls.append(jid)
         return payload
 
-    monkeypatch.setattr(JR, "download_payload", _dl)
+    _round(monkeypatch, peek=lambda *a, **k: ([_summary(payload, peeked[0])], False), download=_dl, report=lambda *a, **k: False, round_sec=0.05)
     store = PrefetchStore(tmp_path / "w")
     _fill_until(store, {ja})
     assert calls == [ja], f"第一份没走网络：{calls}"
@@ -551,16 +593,13 @@ def test_filler_uses_p2_and_only_download_payload(tmp_path: Path, monkeypatch) -
         seen.append("peek")
         return _peek_of("a" * 16, "b" * 16)
 
-    monkeypatch.setattr(JR, "peek_jobs", _peek)
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.05)
     # 第三條 HTTP 缝（预取状态上报）：不打桩就首轮白等 ~1.4s（见 tests/helpers/hub_seams.py）。
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
 
     def _dl(base_url, token, jid, *, bulk_prio=BULK_P1_CRITICAL, wire_jid="", log=None, **kw):
         calls.append((jid, bulk_prio, wire_jid))
         return _payload(64, jid[:1].encode())
 
-    monkeypatch.setattr(JR, "download_payload", _dl)
+    _round(monkeypatch, peek=_peek, download=_dl, report=lambda *a, **k: False, round_sec=0.05)
     stop = threading.Event()
 
     def _run() -> None:
@@ -595,7 +634,6 @@ def test_filler_swallows_preemption_and_errors(tmp_path: Path, monkeypatch) -> N
     store = _FakeStore(tmp_path)
     boom = {"n": 0}
 
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: _peek_of("a" * 16))
 
     def _dl(*a, **k):
         boom["n"] += 1
@@ -607,9 +645,7 @@ def test_filler_swallows_preemption_and_errors(tmp_path: Path, monkeypatch) -> N
             raise W.ProtocolError("404 之类的确定性拒绝")
         return _payload(64)
 
-    monkeypatch.setattr(JR, "download_payload", _dl)
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.05)  # 别真等 5s 一轮
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)  # 第三条 HTTP 缝
+    _round(monkeypatch, peek=lambda *a, **k: _peek_of("a" * 16), download=_dl, report=lambda *a, **k: False, round_sec=0.05)
     logs: list[str] = []
     stop = threading.Event()
 
@@ -681,20 +717,14 @@ def test_worker_loop_uses_prefetched_payload_without_downloading(tmp_path: Path,
             store.store(j2, payloads[j2], _summary(payloads[j2], j2))
         return {"job_id": jid}
 
-    monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "run_job", _run_job)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: 200)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False))
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
     # 阶段通知 `job_ready`（`POST /jobs/{id}/ready`）**也要打桩**：不打就会对着
     # `base_url="http://hub"` 发真 HTTP，靠 `except Exception: pass` 吞掉连接失败。
     # 那条路径本机实测每次 1.4s（不可达地址 + 重试），两个 job = 2.9s 纯空等
     # （本用例总耗时几乎全是它）——§14 的「测试空等生产超时」同型。
     # 2026-10-10：第三条同型的缝 = 预取状态上报（`report_prefetch`，每个填充线程**首轮
     # 无条件发一笔**）——同上打桩（见 tests/helpers/hub_seams.py 的模块头）。
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
+    _work(monkeypatch, acquire=_acquire, run=_run_job, post=lambda *a, **k: 200, release=lambda *a, **k: None)
+    _round(monkeypatch, peek=lambda *a, **k: ([], False), report=lambda *a, **k: False, ready=lambda *a, **k: None, cancel=lambda *a, **k: None)
 
     store = PrefetchStore(tmp_path)
     real_init = PrefetchStore.__init__
@@ -757,11 +787,9 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(
     W.BULK.reset()
     # patch 面（S4 第十刀拆分）：`_prefetch_fill` 与它的依赖（`peek_jobs` /
     # `PREFETCH_ROUND_SEC`）的 global 解析都在 `remote.job_round`；HTTP 核心在 `remote.http`。
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([_summary(payload, JID)], False))
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.05)
     # 第三条 HTTP 缝：本用例只把 `remote.http._request` 换成假响应，而 `job_lifecycle`
     # 是 `from remote.http import _request`（自己持一份引用）⇒ 上报腿仍会真发 HTTP（1.4s）。
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
+    _round(monkeypatch, peek=lambda *a, **k: ([_summary(payload, JID)], False), report=lambda *a, **k: False, round_sec=0.05)
     # 控制面窗口在本用例里一直开着 ⇒ 把让路预算压小，否则每次 `pace` 要停满 5s。
     prev_yield = W.BULK.configure_yield_pacing(budget_sec=0.01, step_sec=0.005)
     request.addfinalizer(
@@ -824,8 +852,7 @@ def test_worker_loop_restores_the_library_yield_defaults(tmp_path: Path, monkeyp
     不还原的后果是**跨用例泄漏**：同进程后续用例（`test_control_plane_bypass.py` 等）
     继承 `auto`，它依赖的「无条件让路」断言会确定性变红。
     """
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: None)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
+    _work(monkeypatch, acquire=lambda *a, **k: None, release=lambda *a, **k: None)
     before = W.BULK.configure_yield(after_sec=0.5, total_budget_sec=1.0)
     try:
         n = W.worker_loop(
@@ -885,14 +912,8 @@ def test_prefetch_hit_is_visible_in_the_wire_line(tmp_path: Path, monkeypatch) -
             store.store(j2, payloads[j2], _summary(payloads[j2], j2))
         return {"job_id": spec.job["job_id"]}
 
-    monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "run_job", _run_job)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: 200)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False))
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)  # 第三条 HTTP 缝
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
+    _work(monkeypatch, acquire=_acquire, run=_run_job, post=lambda *a, **k: 200, release=lambda *a, **k: None)
+    _round(monkeypatch, peek=lambda *a, **k: ([], False), report=lambda *a, **k: False, ready=lambda *a, **k: None, cancel=lambda *a, **k: None)
     store = PrefetchStore(tmp_path)
     real_init = PrefetchStore.__init__
 
@@ -956,14 +977,11 @@ def test_filler_reports_the_shape_once_and_never_leaves_a_failed_download_hangin
         sent.append(dict(snap))
         return True
 
-    monkeypatch.setattr(JR, "report_prefetch", _report)
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.02)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: _peek_of("a" * 16, "b" * 16))
 
     def _dl(*a, **k):
         raise BulkPreemptError("被高优传输挤走")  # 每个候选都失败
 
-    monkeypatch.setattr(JR, "download_payload", _dl)
+    _round(monkeypatch, peek=lambda *a, **k: _peek_of("a" * 16, "b" * 16), download=_dl, report=_report, round_sec=0.02)
     stop = threading.Event()
     t = threading.Thread(
         target=JR._prefetch_fill,
@@ -1002,10 +1020,7 @@ def test_filler_reports_the_held_set_and_stops_on_unchanged_shape(
         sent.append(dict(snap))
         return True
 
-    monkeypatch.setattr(JR, "report_prefetch", _report)
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.02)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: _peek_of("a" * 16))
-    monkeypatch.setattr(JR, "download_payload", lambda *a, **k: _payload(64))
+    _round(monkeypatch, peek=lambda *a, **k: _peek_of("a" * 16), download=lambda *a, **k: _payload(64), report=_report, round_sec=0.02)
     stop = threading.Event()
     t = threading.Thread(
         target=JR._prefetch_fill,
@@ -1044,15 +1059,12 @@ def test_filler_backs_off_after_a_failed_report(tmp_path: Path, monkeypatch) -> 
         peeks["n"] += 1
         return _peek_of("a" * 16)
 
-    monkeypatch.setattr(JR, "peek_jobs", _peek)
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.01)
-    monkeypatch.setattr(JR, "download_payload", lambda *a, **k: _payload(64))
 
     def _report(base_url, token, snap, **kw):
         calls["n"] += 1
         return False  # 连不通
 
-    monkeypatch.setattr(JR, "report_prefetch", _report)
+    _round(monkeypatch, peek=_peek, download=lambda *a, **k: _payload(64), report=_report, round_sec=0.01)
     stop = threading.Event()
     t = threading.Thread(
         target=JR._prefetch_fill,
@@ -1149,14 +1161,8 @@ def test_worker_loop_hands_over_a_stage_and_cleans_it_at_job_end(
             store.store(j2, packed, _summary(packed, j2), unpack=True)
         return {"job_id": spec.job["job_id"]}
 
-    monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "run_job", _run_job)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: 200)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False))
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
+    _work(monkeypatch, acquire=_acquire, run=_run_job, post=lambda *a, **k: 200, release=lambda *a, **k: None)
+    _round(monkeypatch, peek=lambda *a, **k: ([], False), report=lambda *a, **k: False, ready=lambda *a, **k: None, cancel=lambda *a, **k: None)
     store = PrefetchStore(tmp_path)
     real_init = PrefetchStore.__init__
 

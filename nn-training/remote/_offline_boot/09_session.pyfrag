@@ -139,7 +139,7 @@ def resolve_courses(spec: CoursesAsk) -> tuple[list[dict], list[dict], list[dict
         return [{"course": c, "pack_sha256": "", "kind": "rl"} for c in explicit], [], []
     if probe is not None and probe.get("unsupported"):
         raise SystemExit(_no_courses_msg("hub 没有 /offline/tasks（本会话已探过）"))
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     if not hubs:
         raise SystemExit(
             _no_courses_msg("没有可用的 hub 地址（HUB_URL / CFG.hub_url / HUB_IP 都没配）")
@@ -148,7 +148,7 @@ def resolve_courses(spec: CoursesAsk) -> tuple[list[dict], list[dict], list[dict
     # 时的字面量，可能早已随隧道换域名死掉；一个候选不通不代表另一个不通。
     tasks: list[dict] | None = None
     for hub in hubs:
-        tasks = fetch_task_list(
+        tasks = (BOOT.fetch_task_list or fetch_task_list)(
             hub, str(creds.get("HUB_TOKEN") or ""), log, worker=worker, probe=probe
         )
         if tasks is not None:
@@ -314,7 +314,7 @@ def _explicit_leases(cfg: dict, creds: dict, log: Callable[[str], None]) -> dict
     409 分流与自动腿**同一条**（`_run_batch` 的 blockers）——“这课能不能在离线盘跑”由 hub
     说了算（AGENTS §5：训练操作唯一入口 = 控制台）。
     """
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     if not hubs:
         log("没有可用的 hub 地址 ⇒ 点名腿不领租约（纯离线：取包/回传照旧）")
         return {}
@@ -323,7 +323,7 @@ def _explicit_leases(cfg: dict, creds: dict, log: Callable[[str], None]) -> dict
         "token": str(creds.get("HUB_TOKEN") or ""),
         # 本机 worker 身份（持久化在 `<work>/.worker-id`）：hub 判 `mine` 直接续上，
         # 不会把自己上一段留下的租约当成别人的。
-        "worker": worker_id_of(_queue_work_dir(cfg), log),
+        "worker": (BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log),
         "served": {},
     }
 
@@ -337,12 +337,12 @@ def _explicit_kinds(
     课程当 RL 去 `claim_course`，被 hub 的 `bc_course` 拒掉。查不到清单 ⇒ 空表（全部按
     RL 处理，与旧行为一致：老 hub 没有 kind 字段，BC 课程本来就不该由点名腿跑）。
     """
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         return {}
-    tasks = fetch_task_list(
-        hubs[0], token, log, worker=worker_id_of(_queue_work_dir(cfg), log)
+    tasks = (BOOT.fetch_task_list or fetch_task_list)(
+        hubs[0], token, log, worker=(BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log)
     )
     if tasks is None:
         return {}

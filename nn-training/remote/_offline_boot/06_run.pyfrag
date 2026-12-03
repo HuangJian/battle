@@ -162,7 +162,7 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
     `产物根` 可能与 `ctx.dest` 不同：产物根里是**别的课**的进度时（课程身份判据见
     `local_belongs_to_course`），本课产物改落 `<dest>/<课>`，老产物一个字不动。
     """
-    local = local_artifacts(ctx.dest)
+    local = (BOOT.local_artifacts or local_artifacts)(ctx.dest)
     explicit_zip = str(ctx.ccfg.get("task_zip") or "").strip()
     force_pack = bool(ctx.ccfg.get("force_pack", False)) or bool(explicit_zip)
     if (ctx.dest / STATE_NAME).is_file() and local is None:
@@ -200,7 +200,7 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
             f"本机已有产物 it{local['last_it']}（计划 it{local['start_it']} → it{local['end_it']}，"
             f"run={local['run_id'] or '-'}）——取包只为判一件事：它是不是本机进度的加长段"
         )
-        pack = obtain_pack(
+        pack = (BOOT.obtain_pack or obtain_pack)(
             ctx.ccfg, ctx.creds, ctx.log, ctx.work, stop=ctx.keepalive_stop, optional=True, lease=ctx.lease
         )
         if pack is None:
@@ -208,7 +208,9 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
     else:
         if local is None:
             ctx.log(f"本机没有可续跑的产物（{ctx.dest}）——按老规矩取包起跑")
-        pack = obtain_pack(ctx.ccfg, ctx.creds, ctx.log, ctx.work, stop=ctx.keepalive_stop, lease=ctx.lease)
+        pack = (BOOT.obtain_pack or obtain_pack)(
+            ctx.ccfg, ctx.creds, ctx.log, ctx.work, stop=ctx.keepalive_stop, lease=ctx.lease
+        )
 
     # ── 产物根的课程身份（★ 2026-11-22 现场：g10-press 停课后被 g9-def 续训）────────────
     # 「本机优先」的隐含前提是**同一门课**：产物根是机器级的，而 hub 每次重启都可能派另一门课
@@ -234,7 +236,7 @@ def _choose_pack(ctx: types.SimpleNamespace) -> tuple[Path | None, bool, bool, d
             ctx.log(f"⇒ 本课产物改落课程子目录：{dest}（老产物一个字不动）")
             # 该课自己的网络盘抽屉照旧是恢复源：本地空 ⇒ 把没回传的轮次接回来
             restore_from_backup(dest, Path(ctx.net) / ctx.deliverable.BACKUP_DIR_NAME, ctx.log)
-            local = local_artifacts(dest)
+            local = (BOOT.local_artifacts or local_artifacts)(dest)
             has_local = local is not None and not force_pack
             if local is not None:
                 ctx.log(
@@ -292,8 +294,8 @@ def _probe_hub(ccfg: dict, creds: dict, token: str, log: Callable[[str], None], 
     # 「hub 入站隧道不稳定」那一侧多一次失败（而且它一旦偶然通了，就会把这条腿悄悄改回
     # HTTP 补传 —— P0-1 的同一种病）。
     if not push_mode:
-        for cand in hub_candidates(ccfg, creds):
-            if probe_hub(cand, token, log):
+        for cand in (BOOT.hub_candidates or hub_candidates)(ccfg, creds):
+            if (BOOT.probe_hub or probe_hub)(cand, token, log):
                 hub = cand
                 break
     else:
@@ -410,8 +412,8 @@ def _resolve_course_targets(
     token = str(creds.get("HUB_TOKEN") or "")
     hub = _probe_hub(ccfg, creds, token, log, spec.push_mode)
 
-    ensure_code(prep.pack, log, dest=prep.dest, hub=hub, token=token)
-    ensure_ts_tree(prep.pack, log, dest=prep.dest)
+    (BOOT.ensure_code or ensure_code)(prep.pack, log, dest=prep.dest, hub=hub, token=token)
+    (BOOT.ensure_ts_tree or ensure_ts_tree)(prep.pack, log, dest=prep.dest)
     from remote.notebook_runtime import resolve_device  # code.zip 已在 sys.path 上
 
     run_loop_main = spec.run_loop_main
@@ -442,7 +444,9 @@ def _resolve_course_targets(
     elif hub:
         # 续跑锚点：hub 手里可能有更新的（自回传 / 人工导入的）完整轮次。先取它，
         # 再交给 run_loop——于是「重领任务」= 从最新进度接着跑，而不是从头重跑。
-        resume_dir = fetch_resume(hub, token, spec.course, prep.work / "resume", log)
+        resume_dir = (BOOT.fetch_resume or fetch_resume)(
+            hub, token, spec.course, prep.work / "resume", log
+        )
     # ★ `tok_file` 必须先置空：`live_backfeed=False`（或 hub 不可达）时下面不会赋值，
     #   而它又被传进 `build_run_argv`——原来那条路会 `NameError`（纯离线盘一直没跑到）。
     tok_file = ""
@@ -512,7 +516,7 @@ def _attach_course_progress(
             Path(spec.push_outbox) / OFFLINE_PUSH_PROGRESS_NAME, log
         )
     if targets.hub and spec.lease:
-        return install_progress_pinger(
+        return (BOOT.install_progress_pinger or install_progress_pinger)(
             PingerSpec(
                 targets.hub,
                 targets.token,

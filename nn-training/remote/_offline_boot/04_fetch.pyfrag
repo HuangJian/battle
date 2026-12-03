@@ -267,14 +267,16 @@ def _try_hubs(
     for hub in hubs:
         if hub in broken:
             continue
-        if not probe_hub(hub, tok, log):
+        if not (BOOT.probe_hub or probe_hub)(hub, tok, log):
             broken.append(hub)
             continue
         log(f"hub 在线: {hub}")
         if not course:
             log("没填 CFG.course —— 没法按课程取包（去控制台看课程名，或在 CFG 里填）")
             return None
-        return fetch_task_pack(hub, tok, course, work_dir, log, lease=lease)
+        return (BOOT.fetch_task_pack or fetch_task_pack)(
+            hub, tok, course, work_dir, log, lease=lease
+        )
     return None
 
 
@@ -327,7 +329,7 @@ def obtain_pack(
     tries_raw = cfg.get("hub_tries")
     max_hub_tries = DEFAULT_HUB_TRIES if tries_raw is None else max(0, int(tries_raw))
     deadline = time.time() + max(0.0, wait_s)
-    hubs = hub_candidates(cfg, creds)
+    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
     hubs_tried_ts = False
     prompted = False
     hub_broken: list[str] = []
@@ -362,7 +364,7 @@ def obtain_pack(
                 if ip:
                     # 之前的失败是「还没入 tailnet」，不是「地址不对」——清掉黑名单重试全部候选。
                     hub_broken.clear()
-                    hubs = hub_candidates(cfg, creds)
+                    hubs = (BOOT.hub_candidates or hub_candidates)(cfg, creds)
                     continue
             if max_hub_tries and hub_tries >= max_hub_tries:
                 hub_parked = True
@@ -384,7 +386,7 @@ def obtain_pack(
             and wait_s > 0
         ):
             prompted = True
-            got = prompt_upload(log)
+            got = (BOOT.prompt_upload or prompt_upload)(log)
             if got is not None:
                 return got
         if time.time() >= deadline:
@@ -413,7 +415,7 @@ def ensure_tailscale(cfg: dict, creds: dict, log: Callable[[str], None]) -> str:
     命名空间，**正是**上面那个事故的现场；换不来隧道，只换来一个改坏了的代理环境。
     所以这一层（而不是调用点）做短路：任何将来新增的调用点都不会绕过它。
     """
-    if is_kaggle():
+    if (BOOT.is_kaggle or is_kaggle)():
         log("Kaggle 环境 ⇒ 跳过 tailscale（起不来隧道，且 userspace 引导会改坏平台代理）")
         return ""
     key = str(creds.get("TS_AUTHKEY") or "").strip()

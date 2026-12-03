@@ -809,7 +809,7 @@ def _poll_halt(job: object, hi: int, halt_seen: dict[int, bool], log) -> None:
         # 停不掉（Kaggle 无 API）→ **照常执行下面的任务**（云机活着就不闲置，能继续训练）。
         halt_seen[hi] = True
         log("云端停机达令已送达：先尝试停机宿主实例（停不掉则照常执行任务）")
-        release_cloud_machine(log)
+        (WORK.release or release_cloud_machine)(log)
     elif not got_halt and halt_seen.get(hi):
         halt_seen[hi] = False  # 停机条件消失（hub resume）→ 复位
 
@@ -942,7 +942,7 @@ def _upload_result(
     注入仍然有效；不这么写，本地 worker 会在结果回传最后一米炸
     `TypeError: post_result() got an unexpected keyword argument 'lease_token'`。
     """
-    return post_result(
+    return (WORK.post or post_result)(
         post_result_spec(
             base_url,
             token,
@@ -953,6 +953,25 @@ def _upload_result(
             worker_id=worker_id,
         )
     )
+
+
+@dataclass(frozen=True)
+class WorkerPorts:
+    """worker 循环与 job 生命周期 / 回传 / 停机之间的四条缝（P0-8，2026-12-03）。
+
+    字段缺省是 `None` 而不是把函数对象抄进来：`patch remote.worker.post_result` 的 9 处
+    （以及 `acquire_job` / `run_job` / `release_cloud_machine` 的既有注入面）全都靠
+    **调用时解析模块全局**。`None` ⇒ 调用点读模块全局；用例注入则构造显式对象。
+    """
+
+    acquire: Callable[..., dict | None] | None = None
+    run: Callable[..., dict] | None = None
+    post: Callable[..., int] | None = None
+    release: Callable[..., None] | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+WORK: WorkerPorts = WorkerPorts()
 
 
 def _open_loop(spec: WorkerLoopSpec) -> _LoopServices:
@@ -1030,7 +1049,7 @@ def _round_spec(
         uploader=services.uploader,
         # ★ 注入点：宿主在**调用点**读 `run_job` 这个值 ⇒ patch `remote.worker.run_job`
         #   仍生效（引用即接缝）；漏传 = 调用当场 TypeError，无兜底。
-        run_job_fn=run_job,
+        run_job_fn=WORK.run or run_job,
         log=spec.log,
     )
 
@@ -1088,7 +1107,7 @@ def worker_loop(spec: WorkerLoopSpec) -> int:
                 # 取活三件套（2026-09-22）：peek（候选，**不认领**）→ priority（job 边界
                 # 问询）→ claim（独占）。旧轮询面已退役（R1-9：不兼容旧 worker 是用户
                 # 授权的**一次性**切换）——旧 worker 会拿到 404 而不是静默错跑。
-                job = acquire_job(
+                job = (WORK.acquire or acquire_job)(
                     AcquireSpec(
                         base_url,
                         spec.token,
