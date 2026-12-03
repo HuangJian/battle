@@ -269,6 +269,8 @@ export interface CourseOnceSpec {
   openingAll?: boolean
   /** opening 方案 C：只接管移动，开火由基座策略决定。 */
   openingMoveOnly?: boolean
+  /** opening 方案 A：只在玩家连续 N 拍零位移时接管（0 = 关）。 */
+  openingStuck?: number
 }
 
 export function buildSpec(o: {
@@ -297,6 +299,7 @@ export function buildSpec(o: {
   killTrace?: boolean
   openingAll?: boolean
   openingMoveOnly?: boolean
+  openingStuck?: number
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -329,6 +332,7 @@ export function buildSpec(o: {
   if (o.killTrace) spec.killTrace = true
   if (o.openingAll) spec.openingAll = true
   if (o.openingMoveOnly) spec.openingMoveOnly = true
+  if (o.openingStuck !== undefined && o.openingStuck > 0) spec.openingStuck = o.openingStuck
   return spec
 }
 
@@ -1010,6 +1014,7 @@ async function main(): Promise<void> {
     killTrace: flag('kill-trace') || undefined,
     openingAll: flag('opening-all') || undefined,
     openingMoveOnly: flag('opening-move-only') || undefined,
+    openingStuck: arg('opening-stuck') ? parseInt(arg('opening-stuck')!, 10) : undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

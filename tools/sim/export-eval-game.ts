@@ -326,6 +326,11 @@ let openingAll = process.env.OPENING_ALL === '1'
 let openingNoExit = process.env.OPENING_NO_EXIT === '1'
 /** 方案 C（2026-12-03）：opening 只接管移动，开火由基座策略决定。 */
 let openingMoveOnly = process.env.OPENING_MOVE_ONLY === '1'
+/**
+ * 方案 A（2026-12-03）：**按需接管** —— 只有玩家连续 N 拍零位移时才借 controller 的动作。
+ * 0 = 关闭（缺省，行为与旧实现一致）。动机见 §208：opening 的代价是「纯占用开局」。
+ */
+let openingStuckTicks = 0
 interface OpeningReport {
   activeTicks: number
   bricksBroken: number
@@ -1226,10 +1231,18 @@ export function runEvalOne(
   let openingCtrl: OpeningController | null = null
   let openingDone = false
   const baseAi = (exec ?? scripted) as InputLike
+  // 方案 A 的「卡住」判据：玩家连续零位移拍数（上一拍结束时的值，wrapper 在 tick 前读）。
+  // 名字避开已有的 `stuckStreak`（那个按「格」变化判，语义不同）。
+  let openingStuckStreak = 0
   const ai = new OpeningOverride(
     baseAi,
     scripted,
-    () => openingCtrl !== null && !openingDone,
+    () => {
+      if (openingCtrl === null || openingDone) return false
+      // 0 = 不启用按需（全时段接管，旧行为）。
+      if (openingStuckTicks > 0 && openingStuckStreak < openingStuckTicks) return false
+      return true
+    },
     openingMoveOnly,
   )
   const sim = new Simulation(world, ai as any)
@@ -1870,6 +1883,13 @@ export function runEvalOne(
     }
 
     sim.tick()
+    // 方案 A：维护「连续零位移」拍数（与 idleTicks 同判据：活着且 !moving）。
+    {
+      const pl = world.player
+      if (pl && pl.alive && (pl.spawnTimer ?? 0) <= 0)
+        openingStuckStreak = pl.moving ? 0 : openingStuckStreak + 1
+      else openingStuckStreak = 0
+    }
     if (openingNullTick && openingReport) {
       openingReport.nullTicks++
       const afterDir = world.player?.dir ?? null
@@ -2540,6 +2560,7 @@ export function main(argv: string[]): void {
   openingConnect = false
   openingAll = process.env.OPENING_ALL === '1'
   openingMoveOnly = process.env.OPENING_MOVE_ONLY === '1'
+  openingStuckTicks = Number(process.env.OPENING_STUCK_TICKS ?? 0) || 0
   openingNoExit = process.env.OPENING_NO_EXIT === '1'
   let outDir = 'tmp/eval-out'
   let difficulty = 'hard'
@@ -2693,8 +2714,10 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--opening-connect') openingConnect = true
     else if (argv[i] === '--opening-all') openingAll = true
     else if (argv[i] === '--opening-move-only') openingMoveOnly = true
+    else if (argv[i] === '--opening-stuck') openingStuckTicks = parseInt(argv[++i], 10)
     else if (argv[i] === '--opening-all') openingAll = true
     else if (argv[i] === '--opening-move-only') openingMoveOnly = true
+    else if (argv[i] === '--opening-stuck') openingStuckTicks = parseInt(argv[++i], 10)
     else if (argv[i] === '--opening-no-exit') openingNoExit = true
     else if (argv[i] === '--skip-steel-only-shots') skipSteelOnlyShots = true
     else if (argv[i] === '--break-bricks-on-path') breakBricksOnPath = true

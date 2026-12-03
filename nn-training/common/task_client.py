@@ -269,6 +269,8 @@ class FetchTaskSpec:
     opening_all: bool = False
     #: opening 方案 C（只接管移动）。
     opening_move_only: bool = False
+    #: opening 方案 A：只在连续 N 拍零位移时接管（0 = 关）。
+    opening_stuck: int = 0
     #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
@@ -335,6 +337,8 @@ def task_params(spec: FetchTaskSpec) -> dict:
         params["openingAll"] = "1"
     if spec.opening_move_only:
         params["openingMoveOnly"] = "1"
+    if spec.opening_stuck > 0:
+        params["openingStuck"] = str(spec.opening_stuck)
     if str(spec.corpus_fmt or "full") == "replay":
         params["corpusFmt"] = "replay"
     if str(spec.target_mode or "") == "defense":

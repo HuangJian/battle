@@ -169,6 +169,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "opening_all": False,
         # opening 方案 C：缺省关。
         "opening_move_only": False,
+        # opening 方案 A：缺省关（0）。
+        "opening_stuck": 0,
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))

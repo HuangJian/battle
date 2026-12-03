@@ -384,6 +384,8 @@ class EvalGameSpec:
     opening_all: bool = False
     #: opening 方案 C（只接管移动）。
     opening_move_only: bool = False
+    #: opening 方案 A：只在连续 N 拍零位移时接管（0 = 关）。
+    opening_stuck: int = 0
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -475,6 +477,8 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--opening-all"]
     if spec.opening_move_only:
         cmd += ["--opening-move-only"]
+    if spec.opening_stuck > 0:
+        cmd += ["--opening-stuck", str(spec.opening_stuck)]
     if spec.replay_dir:
         cmd += ["--replay", spec.replay_dir]
     return cmd

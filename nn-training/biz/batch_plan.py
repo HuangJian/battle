@@ -168,6 +168,7 @@ def eval_rule_kwargs(args: object) -> dict:
         "kill_trace": bool(getattr(args, "kill_trace", False)),
         "opening_all": bool(getattr(args, "opening_all", False)),
         "opening_move_only": bool(getattr(args, "opening_move_only", False)),
+        "opening_stuck": int(getattr(args, "opening_stuck", 0) or 0),
     }
 
 

@@ -422,6 +422,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.opening_all = bool(spec.get("openingAll"))
     # opening 方案 C（2026-12-03）：只接管移动。
     args.opening_move_only = bool(spec.get("openingMoveOnly"))
+    # opening 方案 A（2026-12-03）：只在连续 N 拍零位移时接管。
+    args.opening_stuck = int(spec.get("openingStuck") or 0)
     return args
 
 
