@@ -44,6 +44,16 @@
 >
 
 
+## §544–§547 P0-8 第一百零十四~一百十七刀：再四个同型文件收口成 `_set`（2026-12-04）
+
+同型收尾第三批（**生产端全部零改动**）：`tests/remote/test_rollout_scratch.py`
+（scratch 盘操作 / 常量 / game_watch，16 → 1）、`tests/common/test_offline_task_queue.py`
+（`BootPorts` 六处 `_replace` + NET/urlopen，14 → 2，`_boot_ports` 与 `_set` 两个
+helper 本体；注意该文件已有同名 `_boot(tmp_path)` 夹具工厂，helper 改名避让）、
+`tests/remote/test_async_result_upload.py`（W/JR 注入点，14 → 1）、
+`tests/remote/test_code_snapshot.py`（快照探针/常量，14 → 1）。全仓 G21
+**1,317 → 1,264**。聚焦 162 passed，Ruff 通过。
+
 ## §540–§543 P0-8 第一百十~一百十三刀：又是四个同型文件收口成 `_set`（2026-12-04）
 
 同型收尾第二批（**生产端全部零改动**）：`tests/trainer/test_serve_bc.py`（BC 腿各步 /

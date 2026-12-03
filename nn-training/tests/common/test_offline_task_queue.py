@@ -53,6 +53,20 @@ from remote import offline_boot
 from remote.offline_boot import BatchRunSpec, CourseRunSpec, PingerSpec, RunArgvSpec
 from tests.helpers.http_server import serve_fast
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十五刀）。
+
+    本文件的 patch 面是 BootPorts 端口对象 / NET / urlopen，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
+def _boot_ports(monkeypatch, **over) -> None:
+    """只换传入的 `BootPorts` 字段（未传的保持当前值；不碰同名 `_boot` 夹具工厂）。"""
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(**over))
+
 TOKEN = "sekret"
 INIT = b'{"format":"nn-weights-json","params":{"w":1}}'
 
@@ -76,17 +90,14 @@ def _ports_fetch(
     `obtain_pack` / `fetch_resume`；现在它们是 `offline_boot.BOOT` 的字段，用例只装配一次。
     传 `None` 的字段 = 调用时回退到模块全局（不是「改成 None」）。
     """
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
-            hub_candidates=hub_candidates,
-            fetch_task_list=fetch_task_list,
-            resolve_courses=resolve_courses,
-            probe_hub=probe_hub,
-            obtain_pack=obtain_pack,
-            fetch_resume=fetch_resume,
-        ),
+    _boot_ports(
+        monkeypatch,
+        hub_candidates=hub_candidates,
+        fetch_task_list=fetch_task_list,
+        resolve_courses=resolve_courses,
+        probe_hub=probe_hub,
+        obtain_pack=obtain_pack,
+        fetch_resume=fetch_resume,
     )
 
 
@@ -101,17 +112,14 @@ def _ports_run(
     ensure_ts_tree: Callable[..., None] | None = None,
 ) -> None:
     """只覆盖要替换的那几条「领租约 / 跑课 / 落码」缝（`None` = 回退模块全局）。"""
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
-            run_one_course=run_one_course,
-            claim_course=claim_course,
-            heartbeat_loop=heartbeat_loop,
-            release_course=release_course,
-            ensure_code=ensure_code,
-            ensure_ts_tree=ensure_ts_tree,
-        ),
+    _boot_ports(
+        monkeypatch,
+        run_one_course=run_one_course,
+        claim_course=claim_course,
+        heartbeat_loop=heartbeat_loop,
+        release_course=release_course,
+        ensure_code=ensure_code,
+        ensure_ts_tree=ensure_ts_tree,
     )
 
 
@@ -123,31 +131,28 @@ def _ports_local(
     is_kaggle: Callable[[], bool] | None = None,
 ) -> None:
     """只覆盖要替换的那几条「本机产物 / 打点 / 平台判据」缝（`None` = 回退模块全局）。"""
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
-            local_artifacts=local_artifacts,
-            install_progress_pinger=install_progress_pinger,
-            is_kaggle=is_kaggle,
-        ),
+    _boot_ports(
+        monkeypatch,
+        local_artifacts=local_artifacts,
+        install_progress_pinger=install_progress_pinger,
+        is_kaggle=is_kaggle,
     )
 
 
 def _boot_run_batch(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., int]) -> None:
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(run_batch=fn))
+    _boot_ports(monkeypatch, run_batch=fn)
 
 
 def _boot_post_json(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., tuple[int, dict]]) -> None:
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(post_json=fn))
+    _boot_ports(monkeypatch, post_json=fn)
 
 
 def _boot_load_deliverable(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], Any]) -> None:
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(load_deliverable=fn))
+    _boot_ports(monkeypatch, load_deliverable=fn)
 
 
 def _boot_explicit_leases(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., dict]) -> None:
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(explicit_leases=fn))
+    _boot_ports(monkeypatch, explicit_leases=fn)
 
 
 def _boot(tmp_path: Path) -> tuple[str, HubQueue, ThreadingHTTPServer]:
@@ -260,7 +265,7 @@ def console_down(monkeypatch: pytest.MonkeyPatch) -> _RefusingConsole:
     from hub import seams
 
     stub = _RefusingConsole()
-    monkeypatch.setattr(seams, "NET", stub)
+    _set(monkeypatch, seams, NET=stub)
     return stub
 
 
@@ -451,9 +456,7 @@ def test_claim_needs_a_worker_and_an_existing_pack(
     """
     from hub import offline as offline_mod
 
-    monkeypatch.setattr(
-        offline_mod, "trigger_auto_handoff", lambda course, log=None: (True, "ok")
-    )
+    _set(monkeypatch, offline_mod, trigger_auto_handoff=lambda course, log=None: (True, "ok"))
     base, hub, _srv = _offline_hub(tmp_path)
     st, doc = _claim(base, worker="")
     assert st == 400 and "worker" in doc["error"]
@@ -563,7 +566,7 @@ def _no_net(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(req: Any, timeout: float | None = None) -> Any:
         raise AssertionError("这条路不该碰网络")
 
-    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    _set(monkeypatch, urllib.request, urlopen=boom)
 
 
 def test_fetch_task_list_returns_none_on_an_old_hub(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -572,7 +575,7 @@ def test_fetch_task_list_returns_none_on_an_old_hub(monkeypatch: pytest.MonkeyPa
     def not_found(req: Any, timeout: float | None = None) -> Any:
         raise _http_error(req, 404)
 
-    monkeypatch.setattr(urllib.request, "urlopen", not_found)
+    _set(monkeypatch, urllib.request, urlopen=not_found)
     lines: list[str] = []
     assert offline_boot.fetch_task_list("http://hub", "tok", lines.append) is None
     assert any("老 hub" in ln for ln in lines), lines
@@ -658,7 +661,7 @@ def test_fetch_task_list_separates_network_blips_from_an_old_hub(
     def dns_fail(req: Any, timeout: float | None = None) -> Any:
         raise urllib.error.URLError(OSError(-2, "Name or service not known"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", dns_fail)
+    _set(monkeypatch, urllib.request, urlopen=dns_fail)
     probe: dict = {}
     assert offline_boot.fetch_task_list("http://hub", "tok", lambda _m: None, probe=probe) is None
     assert probe["error"] == "unreachable"
@@ -666,7 +669,7 @@ def test_fetch_task_list_separates_network_blips_from_an_old_hub(
     def not_found(req: Any, timeout: float | None = None) -> Any:
         raise _http_error(req, 404)
 
-    monkeypatch.setattr(urllib.request, "urlopen", not_found)
+    _set(monkeypatch, urllib.request, urlopen=not_found)
     probe = {}
     assert offline_boot.fetch_task_list("http://hub", "tok", lambda _m: None, probe=probe) is None
     assert probe["error"] == "unsupported"
@@ -1330,7 +1333,7 @@ def test_claim_and_release_never_raise_on_a_dead_hub(monkeypatch: pytest.MonkeyP
     def dead(req: Any, timeout: float | None = None) -> Any:
         raise OSError("connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", dead)
+    _set(monkeypatch, urllib.request, urlopen=dead)
     lines: list[str] = []
     assert offline_boot.claim_course("http://hub", "tok", "c5-gae", "w1", lines.append) == (
         "",

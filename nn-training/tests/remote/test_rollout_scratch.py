@@ -58,6 +58,15 @@ from tests.helpers.rollout_scratch_fixtures import (
 from worker.iter_rollout import run_iter_rollout, scan_shard_dirs
 from worker.iter_run import IterRunSpec
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十四刀）。
+
+    本文件的 patch 面是 scratch 的盘操作 / 常量与 game_watch / iter_rollout 读数。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 #: 沙箱 safe-delete 配额耗尽时，把「删除没落地」判成**环境**而非回归（仓内既有约定，
 #: 见 `platform_utils.sandbox_delete_blocked`）。`and` 短路保证探针只在已失败的路径上跑。
 _SKIP_BLOCKED = "沙箱 safe-delete 配额耗尽拦截删除（环境，非回归）——换 turn 重跑即绿"
@@ -93,7 +102,7 @@ def test_resolve_skips_a_candidate_that_is_too_small(
     tiny, roomy = local_root(tmp_path) / "tiny", local_root(tmp_path) / "roomy"
     tiny.mkdir()
     roomy.mkdir()
-    monkeypatch.setattr(scratch, "free_bytes", lambda p: 10.0 if Path(p) == tiny else 10.0**9)
+    _set(monkeypatch, scratch, free_bytes=lambda p: 10.0 if Path(p) == tiny else 10.0**9)
     got = scratch.resolve_scratch_root(
         tmp_path / "job", need_bytes=1_000_000, candidates=(str(tiny), str(roomy))
     )
@@ -182,7 +191,7 @@ def test_round_capacity_budget_covers_the_topup_batches(
         seen["need"] = float(need_bytes)
         return None  # 回退档（本用例只关心“要了多少容量”）
 
-    monkeypatch.setattr(scratch, "open_scratch", fake_open)
+    _set(monkeypatch, scratch, open_scratch=fake_open)
     # 每个阶段一个干净的 job 目录：回退档的产出就住在那儿，复用会撞上上一次的 shard 集。
     (tmp_path / "b").mkdir(exist_ok=True)
     (tmp_path / "c").mkdir(exist_ok=True)
@@ -221,8 +230,8 @@ def test_round_capacity_budget_uses_the_round_slot_not_the_first_batch(
         seen["need"] = float(need_bytes)
         return None  # 回退档（本例只关心“要了多少容量”）
 
-    monkeypatch.setattr(scratch, "open_scratch", fake_open)
-    monkeypatch.setattr(iter_rollout, "workers_cap", lambda: 0)
+    _set(monkeypatch, scratch, open_scratch=fake_open)
+    _set(monkeypatch, iter_rollout, workers_cap=lambda: 0)
 
     # ① 冷启动（est=0、无历史）⇒ 有界盘预算 = 首批 + 常规补差批数（3）
     cold = tmp_path / "cold"
@@ -431,8 +440,8 @@ def test_drain_uses_replace_and_never_rename(
         used.append("rename")
         return real_rename(a, b)
 
-    monkeypatch.setattr(scratch.os, "replace", _replace)
-    monkeypatch.setattr(scratch.os, "rename", _rename)
+    _set(monkeypatch, scratch.os, replace=_replace)
+    _set(monkeypatch, scratch.os, rename=_rename)
     assert scratch.drain_tree(src, dst) is True
     assert "replace" in used and "rename" not in used, used
 
@@ -447,7 +456,7 @@ def test_drain_refuses_a_mismatched_copy(tmp_path: Path, monkeypatch: pytest.Mon
     def stat(p: Path) -> tuple[int, int]:
         return (0, 0) if Path(p).parent.name.endswith(scratch.DRAIN_STAGE_SUFFIX) else real_stat(p)
 
-    monkeypatch.setattr(scratch, "dir_stat", stat)
+    _set(monkeypatch, scratch, dir_stat=stat)
     with pytest.raises(ProtocolError):
         scratch.drain_tree(src, dst)
     assert not dst.exists(), "校验不过时绝不许安装"
@@ -473,7 +482,7 @@ def test_drain_fatal_errno_becomes_protocol_error(
     def boom(*a: object, **kw: Any) -> None:
         raise OSError(code, os.strerror(code))
 
-    monkeypatch.setattr(scratch.shutil, "copytree", boom)
+    _set(monkeypatch, scratch.shutil, copytree=boom)
     with pytest.raises(ProtocolError):
         scratch.drain_tree(src, dst)
 
@@ -489,7 +498,7 @@ def test_drain_transient_errno_propagates_as_oserror(
     def boom(*a: object, **kw: Any) -> None:
         raise OSError(errno.EIO, os.strerror(errno.EIO))
 
-    monkeypatch.setattr(scratch.shutil, "copytree", boom)
+    _set(monkeypatch, scratch.shutil, copytree=boom)
     with pytest.raises(OSError) as ei:
         scratch.drain_tree(src, dst)
     assert not isinstance(ei.value, ProtocolError)
@@ -588,7 +597,7 @@ def test_rollout_falls_back_byte_for_byte_when_no_candidate(
 ) -> None:
     """F9：候选链全不过 ⇒ **逐字**走今天的行为（不换根、产出住真 job 目录）。"""
     watchdog(monkeypatch)
-    monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", ())
+    _set(monkeypatch, scratch, SCRATCH_CANDIDATES=())
     job = job_dir(tmp_path)
     msgs: list[str] = []
     out = run_iter_rollout(
@@ -617,7 +626,7 @@ def test_rollout_reports_the_landing_point_and_keeps_the_scratch_path(
     """
     watchdog(monkeypatch)
     local = local_root(tmp_path)
-    monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", (str(local),))
+    _set(monkeypatch, scratch, SCRATCH_CANDIDATES=(str(local),))
     job = job_dir(tmp_path)
     msgs: list[str] = []
     out = run_iter_rollout(
@@ -736,7 +745,7 @@ def test_clean_attempt_survives_rglob_race(tmp_path: Path, monkeypatch: pytest.M
             raise FileNotFoundError(2, "No such file or directory", str(self / "r" / "w196"))
         return real_rglob(self, pattern)
 
-    monkeypatch.setattr(Path, "rglob", racing_rglob)
+    _set(monkeypatch, Path, rglob=racing_rglob)
     iter_rollout._clean_attempt(job, argv)  # 不得抛
 
     # out 目录那一支仍然清掉了（rglob 挂了不代表整次清理失效）
@@ -852,7 +861,7 @@ def test_eval_builder_falls_back_when_a_step_exceeds_its_ceiling(
 
     local = local_root(tmp_path)
     only_candidate(monkeypatch, local)
-    monkeypatch.setattr(game_watch, "DRAIN_CEILING_SEC", 0.3)
+    _set(monkeypatch, game_watch, DRAIN_CEILING_SEC=0.3)
 
     release = threading.Event()
     finished: list[str] = []
@@ -863,7 +872,7 @@ def test_eval_builder_falls_back_when_a_step_exceeds_its_ceiling(
         finished.append("install")
         return True
 
-    monkeypatch.setattr(scratch, "install_file", stuck_install)
+    _set(monkeypatch, scratch, install_file=stuck_install)
     bounded: list[str] = []
     real_bounded = ph.call_bounded
 
@@ -871,7 +880,7 @@ def test_eval_builder_falls_back_when_a_step_exceeds_its_ceiling(
         bounded.append(name)
         return real_bounded(fn, timeout, name=name)
 
-    monkeypatch.setattr(ph, "call_bounded", counted)
+    _set(monkeypatch, ph, call_bounded=counted)
     ctx = _eval_ctx(tmp_path)
     msgs: list[str] = []
     ctx.log = msgs.append
@@ -904,7 +913,7 @@ def test_eval_builder_falls_back_and_keeps_the_ledger(
     from remote.artifacts import ArtifactStore
     from remote.plan_handoff import eval_job_builder
 
-    monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", ())
+    _set(monkeypatch, scratch, SCRATCH_CANDIDATES=())
     ctx = _eval_ctx(tmp_path)
     job = eval_job_builder(cast(Any, ctx), _eval_plan())(3)
     assert Path(job.ts_root) == ctx.ts_tree_dir

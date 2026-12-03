@@ -19,6 +19,15 @@ import pytest
 
 from remote import code_snapshot as cs
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十七刀）。
+
+    本文件的 patch 面是快照模块的盘/进程探针与常量，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 #: 会话级命令行指纹缓存（key = pid）。
 _cmdline = cache(cs.proc_cmdline)
 
@@ -33,7 +42,7 @@ def _memo_cmdline(monkeypatch: pytest.MonkeyPatch) -> None:
     「指纹不符 ⇒ 判复用」「读不到 ⇒ fail-closed」两条语义仍由显式打桩的用例钉住
     （`test_pid_reuse_fingerprint_mismatch_repacks` / `test_unreadable_cmdline_is_fail_closed`）。
     """
-    monkeypatch.setattr(cs, "proc_cmdline", _cmdline)
+    _set(monkeypatch, cs, proc_cmdline=_cmdline)
 
 
 def _fake_repo(tmp_path: Path) -> Path:
@@ -70,7 +79,7 @@ def _kill_anchor(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     meta["anchor"]["pid"] = 4_000_000
     meta["anchor"]["cmdline_sha12"] = "deadbeefcafe"
     _rewrite_meta(root, meta)
-    monkeypatch.setattr(cs, "pid_alive", lambda _pid: False)
+    _set(monkeypatch, cs, pid_alive=lambda _pid: False)
 
 
 def _log_fields(line: str) -> dict[str, str]:
@@ -96,7 +105,7 @@ def _counting_pack(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         calls.append(1)
         return real(root, path, log=log)
 
-    monkeypatch.setattr(cs, "pack_code_zip", _spy)
+    _set(monkeypatch, cs, pack_code_zip=_spy)
     return calls
 
 
@@ -112,7 +121,7 @@ def test_ensure_packs_once_then_reuses(tmp_path: Path, monkeypatch: pytest.Monke
     """
     root = _fake_repo(tmp_path)
     calls = _counting_pack(monkeypatch)
-    monkeypatch.setattr(cs, "proc_cmdline", lambda _pid: "python -m pytest fixture")
+    _set(monkeypatch, cs, proc_cmdline=lambda _pid: "python -m pytest fixture")
     lines: list[str] = []
     a = cs.ensure_cluster_snapshot(anchor_kind="hub", log=lines.append, repo_root=root)
     assert a.reused is False and len(calls) == 1
@@ -213,7 +222,7 @@ def test_pid_reuse_fingerprint_mismatch_repacks(
     calls = _counting_pack(monkeypatch)
     a = cs.ensure_cluster_snapshot(anchor_kind="hub", repo_root=root)
     assert a.anchor_pid == os.getpid()
-    monkeypatch.setattr(cs, "proc_cmdline", lambda _pid: "some other program --x")
+    _set(monkeypatch, cs, proc_cmdline=lambda _pid: "some other program --x")
     # 读面是廉价口径（只看 pid）——它不分支于指纹，所以这里仍是 True；
     # 严格口径（= ensure 的分岔口）必须说「不是同一个进程」。
     loose = cs.read_cluster_snapshot(root)
@@ -230,7 +239,7 @@ def test_unreadable_cmdline_is_fail_closed(
     """命令行读不到（无 /proc、wmic 被移除…）⇒ 不可核验 ⇒ 重打（fail-closed）。"""
     root = _fake_repo(tmp_path)
     a = cs.ensure_cluster_snapshot(anchor_kind="hub", repo_root=root)
-    monkeypatch.setattr(cs, "proc_cmdline", lambda _pid: None)
+    _set(monkeypatch, cs, proc_cmdline=lambda _pid: None)
     strict = cs.read_cluster_snapshot(root, strict_anchor=True)
     assert strict is not None and strict.anchor_alive is False
     b = cs.ensure_cluster_snapshot(anchor_kind="trainer", repo_root=root)
@@ -243,7 +252,7 @@ def test_stale_lock_is_taken_over(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     d = cs.snapshot_dir(root)
     d.mkdir(parents=True)
     (d / cs.LOCK_NAME).write_text("4000000|python|1", encoding="utf-8")
-    monkeypatch.setattr(cs, "pid_alive", lambda _pid: False)
+    _set(monkeypatch, cs, pid_alive=lambda _pid: False)
     snap = cs.ensure_cluster_snapshot(anchor_kind="hub", repo_root=root)
     assert snap.reused is False and snap.zip_path.is_file()
     assert not (d / cs.LOCK_NAME).exists()  # 用完就删
@@ -259,8 +268,8 @@ def test_live_packer_does_not_hang_startup(tmp_path: Path, monkeypatch: pytest.M
     d = cs.snapshot_dir(root)
     d.mkdir(parents=True)
     (d / cs.LOCK_NAME).write_text(f"{os.getpid()}|python|1", encoding="utf-8")
-    monkeypatch.setattr(cs, "LOCK_WAIT_SEC", 0.05)
-    monkeypatch.setattr(cs, "LOCK_POLL_SEC", 0.01)
+    _set(monkeypatch, cs, LOCK_WAIT_SEC=0.05)
+    _set(monkeypatch, cs, LOCK_POLL_SEC=0.01)
     snap = cs.ensure_cluster_snapshot(anchor_kind="hub", repo_root=root)
     assert snap.reused is False and len(calls) == 1
     assert cs.read_cluster_snapshot(root) is not None
@@ -385,7 +394,7 @@ def test_ts_part_is_best_effort_and_does_not_block_code_snapshot(
     def boom(repo_root: object, zip_path: object, *, log: object = None) -> str:
         raise RuntimeError("no bun / no src")
 
-    monkeypatch.setattr(cs, "pack_ts_code_zip", boom)
+    _set(monkeypatch, cs, pack_ts_code_zip=boom)
     snap = cs.ensure_cluster_snapshot(anchor_kind="hub", log=lines.append, repo_root=root)
     assert snap.zip_path.is_file() and snap.sha256  # 关键件在
     assert snap.ts_zip_path is None and snap.ts_sha256 == "" and snap.ts_bytes == 0
@@ -484,7 +493,7 @@ def test_escape_hatch_disables_every_consumer(
     assert snap.zip_path.is_file() and cs.read_cluster_snapshot(root) is not None
 
     monkeypatch.setenv(cs.DISABLE_ENV, "1")
-    monkeypatch.setattr(cs, "load_dist_config", lambda *_a, **_k: None)
+    _set(monkeypatch, cs, load_dist_config=lambda *_a, **_k: None)
     assert cs.cluster_snapshot_disabled() is True
     assert cs.read_cluster_snapshot(root) is None  # 盘上那份还在，但没人能读到
 
@@ -509,11 +518,11 @@ def test_escape_hatch_reads_rl_config_key(monkeypatch: pytest.MonkeyPatch) -> No
     ——路径解析是 `common.distribution` 自己的契约（另有它的用例），本用例只钉开关的**判据**。
     """
     monkeypatch.delenv(cs.DISABLE_ENV, raising=False)
-    monkeypatch.setattr(cs, "load_dist_config", lambda *_a, **_k: {"rl": {cs._DISABLE_KEY: True}})
+    _set(monkeypatch, cs, load_dist_config=lambda *_a, **_k: {"rl": {cs._DISABLE_KEY: True}})
     assert cs.cluster_snapshot_disabled() is True
-    monkeypatch.setattr(cs, "load_dist_config", lambda *_a, **_k: {"rl": {}})
+    _set(monkeypatch, cs, load_dist_config=lambda *_a, **_k: {"rl": {}})
     assert cs.cluster_snapshot_disabled() is False
-    monkeypatch.setattr(cs, "load_dist_config", lambda *_a, **_k: None)
+    _set(monkeypatch, cs, load_dist_config=lambda *_a, **_k: None)
     assert cs.cluster_snapshot_disabled() is False  # 读不到配置 ⇒ 当作没开（走快照）
     monkeypatch.setenv(cs.DISABLE_ENV, "0")
     assert cs.cluster_snapshot_disabled() is False

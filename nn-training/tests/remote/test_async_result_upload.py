@@ -37,6 +37,15 @@ from common.protocol import RetryableError
 from remote.result_upload import ResultUploader, UploadTask
 from remote.worker import WorkerLoopSpec
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十六刀）。
+
+    本文件对 W / JR 的 patch 全是宿主注入点（WorkerPorts / RoundPorts 覆盖前传）。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 JID1 = "a1" * 8
 JID2 = "b2" * 8
 JID3 = "c3" * 8
@@ -209,10 +218,10 @@ def test_submit_after_close_still_sends() -> None:
 def _patch_hub(monkeypatch, jobs: list[dict]) -> None:
     """把 worker_loop 的 hub 面全换成假的（只剩我们要测的那条路径是真的）。"""
     seq = list(jobs)
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: seq.pop(0) if seq else None, raising=True)
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None, raising=True)
+    _set(monkeypatch, W, acquire_job=lambda *a, **k: seq.pop(0) if seq else None)
+    _set(monkeypatch, JR, job_ready=lambda *a, **k: None)
+    _set(monkeypatch, JR, start_cancel_watcher=lambda *a, **k: None)
+    _set(monkeypatch, W, release_cloud_machine=lambda *a, **k: None)
 
 
 def _job(jid: str) -> dict:
@@ -263,8 +272,8 @@ def test_worker_loop_starts_the_next_job_before_the_upload_ends(
             time.sleep(0.15)
             return {"job_id": jid}
 
-        monkeypatch.setattr(W, "post_result", _upload, raising=True)
-        monkeypatch.setattr(W, "run_job", _run_job, raising=True)
+        _set(monkeypatch, W, post_result=_upload)
+        _set(monkeypatch, W, run_job=_run_job)
         _patch_hub(monkeypatch, [_job(JID1), _job(JID2)])
 
         def _releaser() -> None:
@@ -325,10 +334,8 @@ def test_worker_loop_marks_out_as_overlapped_in_the_phases_line(
         W._wire_add(spec.jid, "result", 1024 * 1024, 25.0)
         return 200
 
-    monkeypatch.setattr(W, "post_result", _upload, raising=True)
-    monkeypatch.setattr(
-        W, "run_job", lambda spec: {"job_id": spec.job["job_id"]}, raising=True
-    )
+    _set(monkeypatch, W, post_result=_upload)
+    _set(monkeypatch, W, run_job=lambda spec: {"job_id": spec.job["job_id"]})
     _patch_hub(monkeypatch, [_job(JID1)])
 
     W._WIRE.clear()
@@ -363,9 +370,7 @@ def test_once_waits_for_the_result_and_nonzero_exit_on_failure(
     async 下「成败」在提交那一刻还不知道 —— 必须先 drain 再判，否则失败会被
     静默当成成功（退出码 0），而 smoke 只判 returncode。
     """
-    monkeypatch.setattr(
-        W, "run_job", lambda spec: {"job_id": spec.job["job_id"]}, raising=True
-    )
+    _set(monkeypatch, W, run_job=lambda spec: {"job_id": spec.job["job_id"]})
 
     posted: list[str] = []
 
@@ -373,7 +378,7 @@ def test_once_waits_for_the_result_and_nonzero_exit_on_failure(
         posted.append(spec.jid)
         return 200
 
-    monkeypatch.setattr(W, "post_result", _ok, raising=True)
+    _set(monkeypatch, W, post_result=_ok)
     _patch_hub(monkeypatch, [_job(JID1)])
     ok_logs: list[str] = []
     n = W.worker_loop(
@@ -393,7 +398,7 @@ def test_once_waits_for_the_result_and_nonzero_exit_on_failure(
     def _boom(spec):
         raise RetryableError("result POST 重试 5 次仍失败: HTTP None")
 
-    monkeypatch.setattr(W, "post_result", _boom, raising=True)
+    _set(monkeypatch, W, post_result=_boom)
     _patch_hub(monkeypatch, [_job(JID1)])  # 第二跑要自己的那一份（上面 seq 已耗尽）
     bad_logs: list[str] = []
     n2 = W.worker_loop(
@@ -426,15 +431,15 @@ def test_cancelled_job_never_uploads_and_still_gets_its_wire_line(
     def _cancel(*a, **k):
         raise JobCancelledError("landed")
 
-    monkeypatch.setattr(W, "run_job", _cancel, raising=True)
-    monkeypatch.setattr(JR, "abandon_job", lambda *a, **k: None, raising=True)
+    _set(monkeypatch, W, run_job=_cancel)
+    _set(monkeypatch, JR, abandon_job=lambda *a, **k: None)
     posted: list[str] = []
 
     def _post(spec):
         posted.append(spec.jid)
         return 200
 
-    monkeypatch.setattr(W, "post_result", _post, raising=True)
+    _set(monkeypatch, W, post_result=_post)
     logs: list[str] = []
     W.worker_loop(
         WorkerLoopSpec(
