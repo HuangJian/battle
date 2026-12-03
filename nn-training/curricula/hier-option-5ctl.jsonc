@@ -69,6 +69,7 @@
   // 与 5 同 eval 口径（35 关 × 10 seeds = 350 局/点）；若集群 eval 排队，
   // 可把本臂 eval_every 调到 20（5 的 it10 点不外推，20/40/... 仍可配对）。
   "eval_stages": "2000-2034",
+  "eval_games_per_stage": 10,
   "eval_every": 10,
 
   "ent_break": 0.25,

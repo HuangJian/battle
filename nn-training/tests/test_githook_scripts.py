@@ -283,6 +283,7 @@ def test_gate_keeps_native_paths_when_wslpath_maps_elsewhere(tmp_path: Path) -> 
         f"export PATH='{bash_path(stub_bin)}':\"$PATH\"\n"
         f"export ARGV_LOG='{argv_log_posix}'\n"
         "export NN_GATE_SKIP=ruff,ty\n"
+        "export SKIP_COURSE_LINT=1\n"
         "export PYTHONUTF8=1\n"
         f"cd '{bash_path(skel)}'\n"
         f"exec bash '{bash_path(hook_dir / GATE.name)}'\n",
@@ -439,6 +440,7 @@ def test_gate_dispatcher_branch_is_pinned_by_python_flavor(
         "#!/bin/sh\n"
         f"export ARGV_LOG='{bash_path(argv_log)}'\n"
         "export NN_GATE_SKIP=ruff,ty\n"
+        "export SKIP_COURSE_LINT=1\n"
         "export PYTHONUTF8=1\n"
         f"cd '{bash_path(skel)}'\n"
         f"exec bash '{bash_path(hook_dir / GATE.name)}'\n",
@@ -553,6 +555,8 @@ def test_gate_fails_fast_when_a_static_tool_is_red(tmp_path: Path, red: str) -> 
         # NN_GATE_SKIP=ruff（它自己先跑 staged ruff）——不清零时 ruff 腿被跳过，
         # 「ruff 红 ⇒ 停其余腿」这条断言就永远不成立（2026-10-05 首次提交现场）。
         "export NN_GATE_SKIP=''\n"
+        # 本用例要真跑 ruff/ty/pytest 三腿测 fail-fast；骨架里没有课程工具树。
+        "export SKIP_COURSE_LINT=1\n"
         f"cd '{bash_path(skel)}'\n"
         f"exec bash '{bash_path(hook_dir / GATE.name)}'\n",
         encoding="utf-8",

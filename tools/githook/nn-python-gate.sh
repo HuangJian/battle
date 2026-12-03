@@ -101,6 +101,8 @@
 #   NN_GATE_SKIP=ruff,ty bash tools/githook/nn-python-gate.sh
 # 只退 e2e 集成层（保留单测层）——负载型 flake 时的定向出口：
 #   NN_GATE_SKIP_E2E=1 bash tools/githook/nn-python-gate.sh
+# 只退课程配置配对（与 pre-commit 的逃生口同名）：
+#   SKIP_COURSE_LINT=1 bash tools/githook/nn-python-gate.sh
 #
 # 沙箱注意：脚本内部**不**把子进程输出重定向到 /dev/null——MSYS 伪设备与
 # Windows 子进程继承存在兼容问题（实测间歇性失败）。输出直通。
@@ -294,6 +296,17 @@ has_skip() {
 }
 
 cd "$NN_ROOT"
+# ---- course lint：课程配置配对（P-A.3，2026-12-03）----
+# 规则只在课程文件上生效；`bun run pygate` / pre-commit 共用同一实现
+# （course-lint-gate.sh 的全量模式）。约 0.3s，失败即红（不陪跑后续腿）。
+if [ -n "${SKIP_COURSE_LINT:-}" ] || has_skip course_lint; then
+  echo " ▸ course lint skipped (SKIP_COURSE_LINT / NN_GATE_SKIP)"
+else
+  sh "$REPO_ROOT/tools/githook/course-lint-gate.sh" - || {
+    echo "✗ course lint 红——有 eval_stages 就必须写 eval_games_per_stage（显式 0 = 关闭）" >&2
+    exit 1
+  }
+fi
 if [ "$FORKDIST" = "1" ]; then
   echo "▶ nn-training python gate（ruff + ty + pytest forkdist --forkdist $NPROC，CPU 内线程 $GATE_THREADS，parallel）"
 else

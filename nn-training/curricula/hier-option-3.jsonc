@@ -74,6 +74,7 @@
   // 局/点；2026-11-29 起统一入口，m1-eval.ts 已删除）；eval_stages/eval_every 保留给
   // 控制台读数（700 点估计走 --eval-seeds 20 的手工腿）。
   "eval_stages": "2000-2034",
+  "eval_games_per_stage": 10,
   "eval_every": 10,
 
   // 过程熔断：热启动权重天生低熵，放宽熵熔断并加连续代阈值（与 g11 同口径）。

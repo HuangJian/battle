@@ -17,6 +17,10 @@
 #                   ty 报错按文件归因：staged 归因 → 拦；全部未暂存 → 放行；
 #                   pytest 红 → 拦 + 归因指引（因果由提交 agent 判定：自己的修，
 #                   他人的汇报后定向跳过重试 NN_GATE_SKIP=pytest）
+#   course lint     仅 staged 含 nn-training/curricula/*.jsonc 时运行：有 eval_stages
+#                   必须写 eval_games_per_stage（显式 0 = 关闭）。纯课程提交会整跳上面的
+#                   python 门禁（它按 staged *.py 触发），所以单跑这一块（~0.3s）。
+#                   错误落在 staged 课程文件才拦；他人的课程改动只告警。
 #   typecheck       **仅当 staged 含根项目 TS/JS（排除 dashboard/ 与 userscript/）时**全量运行
 #                   （`bun check --no-script`，输出与 tsc 同格式）；
 #                   纯 md / nn-training / 仅 dashboard 提交不触发（2026-09-15）。
@@ -58,7 +62,7 @@
 #                   且断非空防假通过）。**注意收益**：豁免当初按「各省 ~100s」立项，
 #                   实测只省 ~3.7s（旧数字错 ~27×）——见下方 freeze 块。
 #
-#   逃生口：NN_GATE_SKIP=<tools>（python 单工具，已有）、NN_GATE_SKIP_E2E=1
+#   逃生口：NN_GATE_SKIP=<tools>（python 单工具，已有）、SKIP_COURSE_LINT=1、NN_GATE_SKIP_E2E=1
 #   （只退 python 门禁里的 e2e 集成层，单测层照跑——e2e 有竞速/负载敏感用例，
 #   见 docs/nn/engineering.md §7）、SKIP_BUN_TEST=1、SKIP_DASHBOARD_GATE=1、
 #   SKIP_USERSCRIPT_GATE=1、--no-verify（全跳，最后手段）。
@@ -275,13 +279,14 @@ TSC_LOG="$PCTMP/tsc.log"
 GATE_LOG="$PCTMP/nn.log"
 DASH_TSC_LOG="$PCTMP/dash.log"
 US_TSC_LOG="$PCTMP/userscript.log"
+COURSE_LOG="$PCTMP/course-lint.log"
 # EXIT 清理 = **截断不删除**（2026-09-15，进程树免疫的兜底铁律）：`rm -f` 是删除
 # syscall，会被沙箱识别（配额 FAIL_CLOSED / 弹人工删除审批）——v1 实测门禁全绿提交
 # 却被静默丢弃（2026-09-14：`✓ All pre-commit checks passed` 紧跟
 # `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] count=182 threshold=50`）。
 # `: > file` 是写入不是删除，任何删除拦截都对其失效；残留 0 字节文件在 gitignored
 # tmp/ 下由 periodic 清理兜底。清理自己的临时文件失败/被拦，没有任何理由决定提交成败。
-trap 'for __f in "$STAGED_LIST" "$DIRTY_LIST" "$TSC_LOG" "$GATE_LOG" "$DASH_TSC_LOG" "$US_TSC_LOG"; do [ -e "$__f" ] && : > "$__f"; done' EXIT
+trap 'for __f in "$STAGED_LIST" "$DIRTY_LIST" "$TSC_LOG" "$GATE_LOG" "$DASH_TSC_LOG" "$US_TSC_LOG" "$COURSE_LOG"; do [ -e "$__f" ] && : > "$__f"; done' EXIT
 # `--diff-filter=ACMR`（2026-09-21 修）：**删除的路径不能进归因清单** —— 各 linter 都是
 # 「按路径打开文件」，路径不存在就是硬错（实测：删掉 `nn-training/tests/test_remote_degrade.py`
 # 后被 ruff 判 `E902 The system cannot find the file specified` ⇒ 整次提交被拦，而代码本身全绿）。
@@ -418,6 +423,25 @@ if [ -n "$NN_STAGED" ]; then
         exit 1
       fi
     fi
+  fi
+fi
+
+# ---------- course lint（课程配置配对：eval_stages ↔ eval_games_per_stage） ----
+# 规则只在课程文件上生效，而上面的 python 门禁按 staged `*.py` 触发 ⇒ 只改课程
+# 的提交会整跳。这里单跑（~0.3s；判据实现 = course-lint-gate.sh，与 pygate 同源）。
+# 归因语义同上：错误落在 staged 课程文件才拦，他人未暂存的课程只告警。
+CURRICULA_STAGED=$(grep '^nn-training/curricula/.*\.jsonc$' "$STAGED_LIST" || true)
+if [ -z "$CURRICULA_STAGED" ]; then
+  echo " ▸ course lint skipped（staged 无 nn-training/curricula/*.jsonc）"
+elif [ -n "$SKIP_COURSE_LINT" ]; then
+  echo "▸ skip course lint (SKIP_COURSE_LINT set——请确保失败已归因并汇报)"
+else
+  COURSE_RC=0
+  sh "$TOP/tools/githook/course-lint-gate.sh" "$STAGED_LIST" > "$COURSE_LOG" 2>&1 < /dev/null || COURSE_RC=$?
+  cat "$COURSE_LOG"
+  if [ "$COURSE_RC" -ne 0 ]; then
+    echo "✗ course lint 拦住本次提交：给课程补 eval_games_per_stage（要关闭评估请显式写 0）"
+    exit 1
   fi
 fi
 

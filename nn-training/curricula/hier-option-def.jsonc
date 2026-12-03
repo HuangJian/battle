@@ -37,6 +37,7 @@
   "opening_connect": false,
 
   "eval_stages": "2000-2034",
+  "eval_games_per_stage": 10,
   "eval_every": 10,
 
   "ent_break": 0.25,

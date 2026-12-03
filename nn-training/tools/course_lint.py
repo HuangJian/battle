@@ -60,6 +60,14 @@ def lint_course(raw: dict) -> tuple[list[str], list[str]]:
     if unknown:
         errors.append(f"未知键 {unknown}（不在 biz/course_modes.COURSE_KEYS 账本里）")
     errors.extend(capability_errors(mode, raw, name=str(raw.get("name") or "<unnamed>")))
+    # 有 eval_stages 却不写 eval_games_per_stage（P-A.3，2026-12-03）：`CourseConfig` 缺省 0
+    # ⇒ 云机 A 层静默 disabled（2026-12-01 事故丢 4 个评估点；本机合名后 350→70）。
+    # 显式写 0 是合法的「关闭」，不算漏；364/369 门课已显式写 ⇒ 惯例明确。
+    if str(raw.get("eval_stages") or "") and "eval_games_per_stage" not in raw:
+        errors.append(
+            "有 eval_stages 但没写 eval_games_per_stage（缺省 0 ⇒ 云机 A 层静默关闭；"
+            "要关闭请显式写 0）"
+        )
     for key in sorted(set(raw) & set(DEAD_KEY_MESSAGES)):
         warnings.append(DEAD_KEY_MESSAGES[key])
     return errors, warnings
