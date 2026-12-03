@@ -233,6 +233,24 @@ def _facts(held: bool = False, *, lapsed: bool = False):
     return lambda _args, **_kw: HoldFacts(held=held, lapsed=lapsed)
 
 
+def _lrs(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    log=lambda _m: None,
+    held: bool = False,
+    lapsed: bool = False,
+) -> None:
+    """`loop_round_steps` 用例的三件套：日志 / 配置读 / hold 事实（P0-8 第九十八刀）。
+
+    本文件对该模块的 patch 全是这三件（公开名），逐个写只是把 G21 存量撑大。
+    """
+    import trainer.loop_round_steps as lrs
+
+    monkeypatch.setattr(lrs, "log", log)
+    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
+    monkeypatch.setattr(lrs, "course_hold_facts", _facts(held=held, lapsed=lapsed))
+
+
 def _bare_steps(*, held: bool = True) -> Any:
     """不跑 `__init__` 的 `RoundSteps`：只喂 `step_course_iter` 真正会碰到的那几样。
 
@@ -276,12 +294,8 @@ def test_held_course_stops_the_round_cleanly_with_a_pointing_line(
     段长三种值都在内（★M2 后它与「归谁」无关）：回落 `COLLECT_LOCAL` 的代价是本机偷偷自己
     采样、与云机取包链**双跑**（plan §7.2-1 那个坑）。
     """
-    import trainer.loop_round_steps as lrs
-
     lines: list[str] = []
-    monkeypatch.setattr(lrs, "log", lines.append)
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts(held=True))
+    _lrs(monkeypatch, log=lines.append, held=True)
     exported: list[tuple] = []
     steps = _bare_steps()
     steps.args.run_iters = run_iters
@@ -300,10 +314,7 @@ def test_held_course_stops_the_round_cleanly_with_a_pointing_line(
 
 def test_not_held_keeps_the_local_leg_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
     """负对照：`held=False` ⇒ 一切旧行为（`local` + 轮子继续走）；卷轴不因「问了一次 hub」而变。"""
-    import trainer.loop_round_steps as lrs
-
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts())
+    _lrs(monkeypatch)
     steps = _bare_steps()
     ctx = RoundContext(it=4, pairs=[])
     assert steps.step_course_iter(ctx) is None
@@ -319,11 +330,7 @@ def test_export_bundle_still_wins_over_the_held_early_exit(
     顺序是被钉住的：导出腿是**唯一**合法的 kind=run 形状，若被接管早退挡在前面，
     控制台「切离线」的自动导出会静默什么都不做（而那次导包正是云机 claim 的前提）。
     """
-    import trainer.loop_round_steps as lrs
-
-    monkeypatch.setattr(lrs, "log", lambda _m: None)
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts(held=True))
+    _lrs(monkeypatch, held=True)
     exported: list[tuple] = []
     steps = _bare_steps()
     steps.args.export_bundle = "tools.task.zip"
@@ -369,7 +376,6 @@ def test_infinite_course_exports_an_open_ended_segment(
     并**反向**钉住「无剩余轮次」那道闸不因 J1 松掉。
     """
     import trainer.loop_export as lx
-    import trainer.loop_round_steps as lrs
     from trainer.loop_export import BundleExporter
     from trainer.loop_lifecycle import export_refusal
 
@@ -411,8 +417,7 @@ def test_infinite_course_exports_an_open_ended_segment(
     assert any("开区间段" in ln for ln in lines), lines
     # ③ 第三个闸（`step_course_iter` 里的 `ctx.seg == 0`）只对**没声明段长**的拒：
     #   无限课也得说清一段多长（它管的是 `--run-iters`，不是课程 iters ⇒ J1 后依然有效）。
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts())
+    _lrs(monkeypatch)
     steps = _bare_steps()
     steps.args.export_bundle = "tools.task.zip"
     steps.args.run_iters = 0  # 没声明段长
@@ -622,12 +627,8 @@ def test_lapsed_node_course_falls_back_to_local_but_keeps_local_ppo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """★ P0-1 的钉子：降级轮 `collect_mode==local` ∧ `_node_rollout is False` ∧ 一行 WARN。"""
-    import trainer.loop_round_steps as lrs
-
     lines: list[str] = []
-    monkeypatch.setattr(lrs, "log", lines.append)
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts(lapsed=True))
+    _lrs(monkeypatch, log=lines.append, lapsed=True)
     steps = _bare_steps()
     steps.args.rollout_src = "node"
     ctx = RoundContext(it=1, pairs=[])
@@ -664,11 +665,7 @@ def test_node_volume_conflict_falls_back_without_any_hold_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """结构性不可用（D 格）：与 hold 无关 ⇒ 交还/强制解除/重启后仍自愈。"""
-    import trainer.loop_round_steps as lrs
-
-    monkeypatch.setattr(lrs, "log", lambda _m: None)
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts())  # 没有任何 hold 记录
+    _lrs(monkeypatch)  # 没有任何 hold 记录
     steps = _bare_steps()
     steps.args.rollout_src = "node"
     steps.args.target_transitions = 24576

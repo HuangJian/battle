@@ -44,6 +44,15 @@
 >
 
 
+## §528 P0-8 第九十八刀：`test_offline_leg_retired` 的 `loop_round_steps` 三件套收 `_lrs`（2026-12-04）
+
+`tests/trainer/test_offline_leg_retired.py` 对 `trainer.loop_round_steps` 的 patch 全是
+同一组三件（公开名）：`log`、`common.distribution.load_dist_config`、`course_hold_facts`。
+新增 `_lrs(monkeypatch, *, log=…, held=…, lapsed=…)` 一次装配，六处用例（含参数化）与
+`test_export_refusal…` 内的两处收口；**生产端零改动**。该文件 **29 → 16**（3 个 helper
+本体 + 13 处 `lx` / `lt` / `worker.plan` / `drive` / `W.download_payload` 留原样），全仓
+G21 **1,555 → 1,542**。聚焦 43 passed，Ruff 通过。
+
 ## §527 P0-8 第九十七刀：`test_bootstrap_main` 收口成 `_patch` 批量装配（2026-12-04）
 
 `tests/tools/test_bootstrap_main.py` 的 23 处 patch 全是 `bootstrap` 模块级公开注入点
