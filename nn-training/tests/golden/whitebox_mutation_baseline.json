@@ -133,7 +133,7 @@
     "tests/remote/test_result_ready.py": 3,
     "tests/remote/test_rollout_node.py": 15,
     "tests/remote/test_rollout_node_notebook.py": 1,
-    "tests/remote/test_rollout_relay.py": 38,
+    "tests/remote/test_rollout_relay.py": 8,
     "tests/remote/test_rollout_scratch.py": 16,
     "tests/remote/test_rollout_tunnel.py": 1,
     "tests/remote/test_round_ctx.py": 7,

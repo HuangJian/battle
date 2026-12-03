@@ -105,7 +105,7 @@
     "common/node_report.py": 3,
     "hub/admin.py": 2,
     "remote/replay_corpus.py": 5,
-    "remote/rollout_relay.py": 15,
+    "remote/rollout_relay.py": 7,
     "worker/ppo/lazy_corpus.py": 4,
     "remote/hub_publish.py": 1
   }

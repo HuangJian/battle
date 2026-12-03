@@ -35,6 +35,16 @@ from tests.helpers.http_server import serve_fast
 from tests.subproc_util import DeadPort, dead_port, free_port
 
 
+def _ports(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `RelayPorts` 字段（未传的保持当前值）。
+
+    2026-12-03（P0-8 第八十八刀）：本文件原先逐条 `replace(rr.PORTS, …)` / 改模块常量 /
+    `patch rr.http_pool.request`，现在都走一次装配。多个字段的差异项可以分次调用
+    （`replace` 从当前 `rr.PORTS` 起算）。
+    """
+    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, **over))
+
+
 class _Quiet(BaseHTTPRequestHandler):
     #: 真 hub 是 HTTP/1.1（`hub/http_face.HubHandler`）——假 hub 不跟着升，复用用例就测不到东西。
     protocol_version = "HTTP/1.1"
@@ -214,8 +224,8 @@ def test_send_budget_is_one_timeout_across_routes(monkeypatch: pytest.MonkeyPatc
         clock["t"] += float(spec.timeout)
         raise urllib.error.URLError(TimeoutError("sim"))
 
-    monkeypatch.setattr(rr.time, "monotonic", lambda: clock["t"])
-    monkeypatch.setattr(rr.http_pool, "request", fake_request)
+    _ports(monkeypatch, monotonic=lambda: clock["t"])
+    _ports(monkeypatch, http_request=fake_request)
     t0 = clock["t"]
     with pytest.raises(RelayUnreachable):
         link._send("GET", "http://hub/relay/n1/_poll?wait=20", {}, None, 35.0)
@@ -435,13 +445,14 @@ def test_probe_hub_sweeps_every_resolved_ip_when_https_fails(
     # 这条要的是**TCP 层**连不上（下面钉的是 `_tcp_verdict` 的结论）⇒ 不能用 `dead_port()`：
     # 它接受连接，TCP 是「通」的。闭端口在 Windows 上是 timeout 而非 refused，所以把探测预算
     # 压到 0.3s —— 判词只看「连不上」，与预算大小无关，用例不该为此付 2s 墙钟。
-    monkeypatch.setattr(rr, "TCP_PROBE_SEC", 0.3)
+    _ports(monkeypatch, tcp_probe_sec=0.3)
     port = free_port()
-    monkeypatch.setattr(net_http, "bypass_proxy", lambda _u: False)
-    monkeypatch.setattr(
-        rr, "PORTS", replace(rr.PORTS, probe_one_route=lambda route, url, token, timeout: ("fail", f"{route}=stub"))
+    _ports(monkeypatch, bypass_proxy=lambda _u: False)
+    _ports(
+        monkeypatch,
+        probe_one_route=lambda route, url, token, timeout: ("fail", f"{route}=stub"),
     )
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, resolve_ips=lambda _h, _p: ["127.0.0.1", "::1"]))
+    _ports(monkeypatch, resolve_ips=lambda _h, _p: ["127.0.0.1", "::1"])
     ok, _line, facts = probe_hub(f"http://127.0.0.1:{port}", "t", "n1", timeout=1.0)
     assert ok is False
     # 两个地址各探一次、各给一个**具体**结论（Windows 沙箱里连闭合的回环口是 timeout 而不是
@@ -512,8 +523,8 @@ def test_poll_falls_back_to_direct_when_proxy_route_hangs(
     )
     try:
         # 回环默认 `bypass_proxy` ⇒ 只有一条路由；这里人为放开，才验得到「代理吊死 → 直连」
-        monkeypatch.setattr(net_http, "bypass_proxy", lambda _u: False)
-        monkeypatch.setattr(rr.http_pool, "request", _hang)
+        _ports(monkeypatch, bypass_proxy=lambda _u: False)
+        _ports(monkeypatch, http_request=_hang)
         assert link.route_order() == ["inherit", "direct"]
         answer = link._poll()
         assert answer is not None and answer.get("local_port")
@@ -547,8 +558,8 @@ def test_channel_open_failure_names_preflight_and_host(monkeypatch: pytest.Monke
     """放弃时人读面必须可用：预检行 + 未就绪行（带 host）、并且不再误导去看 cloudflared。"""
     # 失败路径现在要多花一次逐 IP 的 TCP 扫描（`TCP_PROBE_SEC`）——用例里把两段预算都压小，
     # 免得这条「只是要看日志措辞」的用例去吃掉 5s 的耗时阈值。
-    monkeypatch.setattr(rr, "PROBE_TIMEOUT_SEC", 0.6)
-    monkeypatch.setattr(rr, "TCP_PROBE_SEC", 0.6)
+    _ports(monkeypatch, probe_timeout_sec=0.6)
+    _ports(monkeypatch, tcp_probe_sec=0.6)
     agent_log: dict = {}
     agent_srv, agent_port = _fake_agent(agent_log)
     dead = DeadPort()
@@ -599,7 +610,7 @@ def test_start_stops_leftover_links_from_previous_cell(monkeypatch: pytest.Monke
     stale, fresh = _Stale(), _Stale()
     fresh.alive_now = False
     # 替换的是**公开读面** `live_links()`（不是模块私有变量）：登记表本身就是可注入的对象。
-    monkeypatch.setattr(rr, "live_links", lambda: rr.LiveLinks([stale, fresh]))
+    _ports(monkeypatch, live_links=lambda: rr.LiveLinks([stale, fresh]))
     logs: list[str] = []
     assert rr.stop_stale_links(logs.append) == 1, "只收还活着的那条"
     assert stopped and stale.alive_now is False
@@ -614,7 +625,7 @@ def test_new_link_sweeps_before_polling(monkeypatch: pytest.MonkeyPatch) -> None
         swept.append(1)
         return 0
 
-    monkeypatch.setattr(rr, "stop_stale_links", _count_sweep)
+    _ports(monkeypatch, stop_stale_links=_count_sweep)
     monkeypatch.setattr(rr.RelayLink, "_worker", lambda self: None)  # 线程空转即退，不碰网络
     link = RelayLink(
         hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9, log=lambda _m: None
@@ -646,9 +657,10 @@ def _stub_layers(
     两条对照都**必须显式给**（没有默认值）：它们的结论正是判词要分开的东西，
     默认成「通」会让用例在假设里偷偷少探一家。
     """
-    monkeypatch.setattr(net_http, "bypass_proxy", lambda _u: False)
-    monkeypatch.setattr(
-        rr, "PORTS", replace(rr.PORTS, probe_one_route=lambda route, url, token, timeout: ("fail", f"{route}=stub"))
+    _ports(monkeypatch, bypass_proxy=lambda _u: False)
+    _ports(
+        monkeypatch,
+        probe_one_route=lambda route, url, token, timeout: ("fail", f"{route}=stub"),
     )
     ips = {
         rr.CTRL_HOST: ["104.16.230.132"],
@@ -670,9 +682,9 @@ def _stub_layers(
             spec = tls
         return {ip: spec for ip in ips_}
 
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, resolve_ips=_ips))
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, tcp_sweep=lambda ips_, port, t: {ip: "ok" for ip in ips_}))
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, tls_sweep=_sweep))
+    _ports(monkeypatch, resolve_ips=_ips)
+    _ports(monkeypatch, tcp_sweep=lambda ips_, port, t: {ip: "ok" for ip in ips_})
+    _ports(monkeypatch, tls_sweep=_sweep)
 
 
 def test_hint_names_cf_block_when_cf_stalls_but_non_cf_handshakes(
@@ -773,7 +785,7 @@ def test_probe_falls_back_to_a_working_alternate_port(monkeypatch: pytest.Monkey
         net=("ok:TLSv1.3", "TLSv1.3（60ms）"),
     )
     swept = {2083: "http-401", 2096: "fail", 2053: "fail", 2087: "fail", 8443: "fail"}
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, port_sweep=lambda host, ports, token, node_id, t: dict(swept)))
+    _ports(monkeypatch, port_sweep=lambda host, ports, token, node_id, t: dict(swept))
     _ok, _line, facts = probe_hub("https://hub.example.com", "t", "n1", timeout=0.2)
     assert facts["hint"] == "port-blocked", facts
     assert facts["alt_port"] == 2083, facts
@@ -802,7 +814,7 @@ def test_probe_re_sweeps_when_the_configured_port_is_already_an_alt_port(
         seen["ports"] = tuple(ports)  # ty: ignore[invalid-argument-type]
         return dict(swept)
 
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, port_sweep=fake_sweep))
+    _ports(monkeypatch, port_sweep=fake_sweep)
     _ok, _line, facts = probe_hub("https://hub.example.com:2083", "t", "n1", timeout=0.2)
     assert facts["hint"] == "port-blocked", facts
     assert facts["alt_port"] == 2053, facts
@@ -828,7 +840,7 @@ def test_probe_skips_the_port_sweep_when_the_hub_side_is_down(
     def _boom(*_args: object, **_kwargs: object) -> dict[int, str]:
         raise AssertionError("app-stall 不该触发端口扫描")
 
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, port_sweep=_boom))
+    _ports(monkeypatch, port_sweep=_boom)
     _ok, _line, facts = probe_hub("https://hub.example.com", "t", "n1", timeout=0.2)
     assert facts["hint"] == "app-stall", facts
     assert {"alt_port", "alt_ports"}.isdisjoint(facts), facts
@@ -850,14 +862,14 @@ def test_channel_switches_hub_url_to_the_alternate_port(monkeypatch: pytest.Monk
     走的是同一条 `except URLError` 分支，但墙钟是 µs 级。断言只多一条「桩真的被调到」：
     将来通道不再发轮询时，这条用例不会靠「什么也没发生」而假绿。
     """
-    monkeypatch.setattr(rr, "probe_hub", lambda *_a, **_k: (False, "预检行", {"alt_port": 2083}))
+    _ports(monkeypatch, probe_hub=lambda *_a, **_k: (False, "预检行", {"alt_port": 2083}))
     calls = {"n": 0}
 
     def _refuse(*_a, **_k):
         calls["n"] += 1
         raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
 
-    monkeypatch.setattr(rr.http_pool, "request", _refuse)
+    _ports(monkeypatch, http_request=_refuse)
     logs: list[str] = []
     ch = RelayChannel(
         hub_url="https://127.0.0.1",
@@ -953,7 +965,7 @@ def test_reply_delivery_retries_gateway_errors(monkeypatch: pytest.MonkeyPatch) 
         if len(calls) < 3:
             raise urllib.error.HTTPError("u", 502, "bad gateway", {}, None)  # ty: ignore[invalid-argument-type]
 
-    monkeypatch.setattr(rr, "REPLY_RETRY_SEC", 0.0)
+    _ports(monkeypatch, reply_retry_sec=0.0)
     monkeypatch.setattr(link, "_post_reply", _flaky)
     link._deliver("r1", {"status": 200, "headers": {}, "body_b64": ""})
     assert len(calls) == 3, calls
@@ -974,7 +986,7 @@ def test_reply_delivery_does_not_retry_permanent_4xx(monkeypatch: pytest.MonkeyP
         calls.append(rid)
         raise urllib.error.HTTPError("u", 401, "unauthorized", {}, None)  # ty: ignore[invalid-argument-type]
 
-    monkeypatch.setattr(rr, "REPLY_RETRY_SEC", 0.0)
+    _ports(monkeypatch, reply_retry_sec=0.0)
     monkeypatch.setattr(link, "_post_reply", _denied)
     link._deliver("r1", {"status": 200, "headers": {}, "body_b64": ""})
     assert len(calls) == 1, calls
@@ -997,7 +1009,7 @@ def test_reply_delivery_gives_up_after_budget_and_logs_once(
         calls.append(rid)
         raise urllib.error.URLError(TimeoutError("timed out"))
 
-    monkeypatch.setattr(rr, "REPLY_RETRY_SEC", 0.0)
+    _ports(monkeypatch, reply_retry_sec=0.0)
     monkeypatch.setattr(link, "_post_reply", _down)
     link._deliver("r1", {"status": 200, "headers": {}, "body_b64": ""})
     assert len(calls) == rr.REPLY_TRIES, calls
@@ -1040,8 +1052,8 @@ def test_gateway_route_does_not_stop_the_other_route(monkeypatch: pytest.MonkeyP
         hub_url=hub_url, token="t", node_id="n1", agent_port=agent_port, log=logs.append, workers=1
     )
     try:
-        monkeypatch.setattr(net_http, "bypass_proxy", lambda _u: False)
-        monkeypatch.setattr(rr.http_pool, "request", _gateway_on_proxy)
+        _ports(monkeypatch, bypass_proxy=lambda _u: False)
+        _ports(monkeypatch, http_request=_gateway_on_proxy)
         assert link.route_order() == ["inherit", "direct"]
         answer = link._poll()
         assert answer is not None and answer.get("local_port")
@@ -1069,7 +1081,7 @@ def test_gateway_failure_names_its_author(monkeypatch: pytest.MonkeyPatch) -> No
         hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
         log=lambda _m: None, workers=1,
     )
-    monkeypatch.setattr(rr.http_pool, "request", _always_gateway)
+    _ports(monkeypatch, http_request=_always_gateway)
     with pytest.raises(rr.RelayUnreachable) as exc:
         link._poll()
     text = str(exc.value)
@@ -1087,8 +1099,9 @@ def test_channel_hub_url_follows_the_port_switch(monkeypatch: pytest.MonkeyPatch
     2026-11-19 DSW：443 的 TLS 被中间层掐，通道自己改走 `:2096` 后长轮询在跑，而注册仍打
     `CFG.hub_url` 的 `:443` ⇒ 恒 `handshake operation timed out`，连续多轮「★ 未注册」。
     """
-    monkeypatch.setattr(
-        rr, "probe_hub", lambda *_a, **_k: (True, "预检行", {"alt_port": 2096, "routes": {}})
+    _ports(
+        monkeypatch,
+        probe_hub=lambda *_a, **_k: (True, "预检行", {"alt_port": 2096, "routes": {}}),
     )
     monkeypatch.setattr(rr.RelayLink, "start", lambda self: None)
     monkeypatch.setattr(rr.RelayLink, "wait_local_port", lambda self, timeout=40.0: 8787)
@@ -1145,9 +1158,9 @@ def test_start_registers_and_stop_discards(monkeypatch: pytest.MonkeyPatch) -> N
         def _worker(self) -> None:
             return None
 
-    monkeypatch.setattr(rr, "stop_stale_links", lambda *_a, **_k: 0)
+    _ports(monkeypatch, stop_stale_links=lambda *_a, **_k: 0)
     reg = rr.LiveLinks()
-    monkeypatch.setattr(rr, "live_links", lambda: reg)
+    _ports(monkeypatch, live_links=lambda: reg)
     link = _QuietLink(
         hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9, log=lambda _m: None
     )

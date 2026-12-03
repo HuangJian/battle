@@ -317,18 +317,18 @@ def _probe_one_route(route: str, url: str, token: str, timeout: float) -> tuple[
     """
     req = urllib.request.Request(url, method="GET")
     req.add_header("Authorization", f"Bearer {token}")
-    t0 = time.monotonic()
+    t0 = _monotonic()
     try:
         with _route_open(route, req, timeout) as r:
             r.read(4096)
     except urllib.error.HTTPError as e:  # 401/404 是**应答**：路由通了；502/530 不是
-        ms = (time.monotonic() - t0) * 1000
+        ms = (_monotonic() - t0) * 1000
         if e.code in GATEWAY_CODES:
             return f"gateway-{e.code}", f"{route}=网关 {e.code}（{ms:.0f}ms）{_gw_detail(e)}"
         return f"http-{e.code}", f"{route}=HTTP {e.code}（{ms:.0f}ms）"
     except _TRANSPORT_ERRORS as e:
         return "fail", f"{route}={_err_text(e)}"
-    return "ok", f"{route}=ok（{(time.monotonic() - t0) * 1000:.0f}ms）"
+    return "ok", f"{route}=ok（{(_monotonic() - t0) * 1000:.0f}ms）"
 
 
 def _tcp_verdict(ip: str, port: int, timeout: float) -> str:
@@ -385,12 +385,12 @@ def _tls_verdict(ip: str, port: int, sni: str, timeout: float) -> tuple[str, str
     这一层只花一条握手的钱，就把 ①②③ 分开。`verdict ∈ {"ok:<TLS版本>", "timeout", "err:<原因>"}`。
     """
     ctx = ssl.create_default_context()
-    t0 = time.monotonic()
+    t0 = _monotonic()
     try:
         with socket.create_connection((ip, port), timeout=timeout) as raw:
             raw.settimeout(timeout)
             with ctx.wrap_socket(raw, server_hostname=sni) as tls:
-                ms = (time.monotonic() - t0) * 1000
+                ms = (_monotonic() - t0) * 1000
                 ver = tls.version() or "?"
                 return f"ok:{ver}", f"{ver}（{ms:.0f}ms）"
     except TimeoutError:
@@ -522,7 +522,7 @@ def probe_hub(
     url = f"{str(hub_url).rstrip('/')}/relay/{node_id}/_poll?wait=0"
     # 回环 / `NO_PROXY` 点名的目标只走直连：否则本机那台 LAN 代理会把一条「本来必然通」的
     # 回环请求也吊到 timeout，日志里就多出一条吓人的 `inherit=timeout`（实测 6s/次）。
-    routes = ["direct"] if net_http.bypass_proxy(hub_url) else ["inherit", "direct"]
+    routes = ["direct"] if (PORTS.bypass_proxy or net_http.bypass_proxy)(hub_url) else ["inherit", "direct"]
     got = _probe_routes(routes, url, token, timeout)
     ok_route, fails = _route_findings(routes, got, facts)
     line = f"relay 预检 {host}:{port} → DNS={dns} ｜ " + " ｜ ".join(ok_route + fails)
@@ -625,7 +625,7 @@ def _unreachable_tail(ctx: _ProbeCtx) -> str:
         line += f"（{','.join(gw)}：中间层回话快但到不了 hub —— 代理/CF 边缘那一跳断了，不算通）"
     # HTTPS 全不通时补一层**逐 IP 的裸 TCP**：把「IP 黑洞 / TLS 被掐 / 没有 v6 路由」
     # 分开 —— 三者都只表现为 timeout，却对应完全不同的修法（2026-11-18 DSW 现场）。
-    tcp = PORTS.tcp_sweep(ctx.ips, ctx.port, TCP_PROBE_SEC)
+    tcp = PORTS.tcp_sweep(ctx.ips, ctx.port, PORTS.tcp_probe_sec or TCP_PROBE_SEC)
     ctx.facts["tcp"] = tcp
     if tcp:
         line += " ｜ TCP=" + ",".join(
@@ -718,7 +718,8 @@ def _alt_port_advice(ctx: _ProbeCtx, kind: str) -> _PortAdvice:
     if not (ctx.scheme == "https" and kind in _SWEEP_HINTS and cands):
         return _PortAdvice("", kind, "")
     swept = PORTS.port_sweep(
-        ctx.host, cands, ctx.token, ctx.node_id, min(ctx.timeout, PROBE_TIMEOUT_SEC)
+        ctx.host, cands, ctx.token, ctx.node_id,
+        min(ctx.timeout, PORTS.probe_timeout_sec or PROBE_TIMEOUT_SEC),
     )
     ctx.facts["alt_ports"] = {str(p): v for p, v in swept.items()}
     alt = next(
@@ -790,6 +791,22 @@ class RelayPorts:
     port_sweep: Callable[[str, tuple[int, ...], str, str, float], dict[int, str]]
     #: 单条路由的一次 HTTPS 预检 → `(verdict, 人读片段)`。
     probe_one_route: Callable[[str, str, str, float], tuple[str, str]]
+    # ── 2026-12-03（P0-8 第八十八刀）：回执 / 注册表 / 时钟 / 预检常量的缝 ───────
+    #: 该 URL 是否绕过代理（`common.net_http.bypass_proxy`）。
+    bypass_proxy: Callable[[str], bool] | None = None
+    #: 长连接池的一次请求（`common.http_pool.request`；响应对象不透明）。
+    http_request: Callable[[http_pool.RequestSpec], tuple[int, bytes]] | None = None
+    #: 单调时钟（回执超时 / 预检计时）。
+    monotonic: Callable[[], float] | None = None
+    #: 注册表读面 / 清场（`live_links` / `stop_stale_links`）。
+    live_links: Callable[[], LiveLinks] | None = None
+    stop_stale_links: Callable[..., int] | None = None
+    #: `probe_hub`：预检入口（`RelayLink` 起线程前用）。
+    probe_hub: Callable[..., tuple[bool, str, RelayFacts]] | None = None
+    #: 三个常量也可以从端口换（用例不再改模块常量）。
+    reply_retry_sec: float | None = None
+    tcp_probe_sec: float | None = None
+    probe_timeout_sec: float | None = None
 
 
 #: 缺省端口：五个实现此刻都已定义；这一行是它们唯一的点名处（套用 `NODE` / `BOOT` 同款形状）。
@@ -800,6 +817,11 @@ PORTS = RelayPorts(
     port_sweep=_port_sweep,
     probe_one_route=_probe_one_route,
 )
+
+
+def _monotonic() -> float:
+    """单调时钟：端口可换（用例不再改全局 `time` 模块）。"""
+    return PORTS.monotonic() if PORTS.monotonic is not None else time.monotonic()
 
 
 def _pick_route(facts: RelayFacts) -> str:
@@ -924,14 +946,14 @@ class RelayLink:
         # 同一进程里上一次 cell 留下的轮询线程先收掉（跨进程那半在 `common.node_report`）：
         # 两条链同时轮询同一个 node ⇒ hub 的任务随机分给两边、回执各走各的 rid，表面「成功」，
         # 实际一半结果来自旧代码 —— 这正是 2026-11-18 DSW「旧日志格式又出现了」的根源。
-        stop_stale_links(self.log)
+        (PORTS.stop_stale_links or stop_stale_links)(self.log)
         for i in range(self._workers):
             t = threading.Thread(target=self._worker, name=f"relay-{i}", daemon=True)
             t.start()
             self._threads.append(t)
         # 走 `live_links()` 这个**公开读面**而不是直接摸 `_LIVE`：用例要隔离时替换的是公开入口
         # （`tests/test_monkeypatch_targets_budget.py` 的口径：别打私有名）。
-        live_links().add(self)
+        (PORTS.live_links or live_links)().add(self)
 
     def stop(self, timeout: float = 5.0) -> None:
         """叫停全部轮询线程；`timeout` 是**整体**上限，不是每条线程一份。
@@ -944,7 +966,7 @@ class RelayLink:
         for t in self._threads:
             t.join(timeout=max(0.0, deadline - time.time()))
         self._threads.clear()
-        live_links().discard(self)
+        (PORTS.live_links or live_links)().discard(self)
 
     def alive(self) -> bool:
         """至少一个轮询线程还活着（全停 = 通道已死，supervisor 据此重建）。"""
@@ -1020,7 +1042,7 @@ class RelayLink:
         `HTTPS_PROXY` 预置好，而 cloudflared 这种 Go 二进制不走代理 ⇒ 「隧道能建、
         python 请求全吊死」是完全可能的组合（2026-11-18 DSW 的头号嫌疑）。
         """
-        if net_http.bypass_proxy(self.hub_url):
+        if (PORTS.bypass_proxy or net_http.bypass_proxy)(self.hub_url):
             return ["direct"]
         rest = ["inherit", "direct"]
         if self._route in rest:
@@ -1046,10 +1068,10 @@ class RelayLink:
         健康的兜底仍能跑完整的 `poll_wait`。
         """
         fails: list[str] = []
-        deadline = time.monotonic() + max(1.0, float(timeout))
+        deadline = _monotonic() + max(1.0, float(timeout))
         order = self.route_order()
         for idx, route in enumerate(order):
-            remain = deadline - time.monotonic()
+            remain = deadline - _monotonic()
             after = len(order) - idx - 1
             slice_sec = remain - ROUTE_MIN_SLICE_SEC * after if after else remain
             if after and slice_sec < ROUTE_MIN_SLICE_SEC:
@@ -1059,7 +1081,7 @@ class RelayLink:
                 fails.append(f"{route}=跳过（预算已用尽）")
                 continue
             try:
-                status, raw = http_pool.request(http_pool.RequestSpec(
+                status, raw = (PORTS.http_request or http_pool.request)(http_pool.RequestSpec(
                     url=url,
                     method=method,
                     headers=headers,
@@ -1108,7 +1130,7 @@ class RelayLink:
 
     def _serve_lane(self) -> None:
         while not self._stop.is_set():
-            started = time.monotonic()
+            started = _monotonic()
             try:
                 answer = self._poll()
             except Exception as e:
@@ -1118,7 +1140,7 @@ class RelayLink:
                 self._bump("errors")
                 if self._stop.is_set():
                     return
-                self._log_failure(e, time.monotonic() - started)
+                self._log_failure(e, _monotonic() - started)
                 self._stop.wait(BACKOFF_SEC)
                 continue
             self._bump("polls")
@@ -1152,7 +1174,7 @@ class RelayLink:
                     break
             except _TRANSPORT_ERRORS as e:
                 last = e
-            if attempt < REPLY_TRIES and self._stop.wait(REPLY_RETRY_SEC * attempt):
+            if attempt < REPLY_TRIES and self._stop.wait((PORTS.reply_retry_sec or REPLY_RETRY_SEC) * attempt):
                 break
         self._bump("errors")
         self.log(
@@ -1267,7 +1289,7 @@ def stop_stale_links(log: Callable[[str], None], timeout: float = 1.0) -> int:
     只设停止位、不硬等：`timeout` 是每条链接 join 的上限 —— 线程正卡在 20s 长轮询里时，
     它会等这一拍回来才退，硬等下去只会把新通道的启动一起拖住。
     """
-    stale = [lk for lk in live_links().snapshot() if lk.alive()]
+    stale = [lk for lk in (PORTS.live_links or live_links)().snapshot() if lk.alive()]
     for lk in stale:
         lk.stop(timeout=timeout)
     if stale:
@@ -1328,7 +1350,7 @@ class RelayChannel:
             log=self.log,
             workers=self._workers,
         )
-        ok, line, facts = probe_hub(
+        ok, line, facts = (PORTS.probe_hub or probe_hub)(
             link.hub_url, link.token, link.node_id, timeout=PROBE_TIMEOUT_SEC
         )
         self.log(line)

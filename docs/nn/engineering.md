@@ -44,6 +44,23 @@
 >
 
 
+## §518 P0-8 第八十八刀：会合通道测试收成 `RelayPorts`（2026-12-03）
+
+`tests/remote/test_rollout_relay.py` **38 → 8**。`RelayPorts` 原有五个预检步骤之外，这次把
+「回执 / 注册表 / 时钟 / 三个预算常量」也收成字段（全部 `| None = None`，缺省回退模块全局）：
+
+- `bypass_proxy`（2 处调用点）、`http_request`（长轮询的那次 `http_pool.request`，类型直接写
+  `Callable[[http_pool.RequestSpec], tuple[int, bytes]]` —— 不加 `Any`）、`monotonic`（新增
+  `_monotonic()` 薄壳，9 处 `time.monotonic()` 改走它）、`live_links` / `stop_stale_links`
+  （`stop_stale_links` 体内也读端口，注入读面后真函数同样生效）、`probe_hub`、
+  `reply_retry_sec` / `tcp_probe_sec` / `probe_timeout_sec`。
+- 测试新增 `_ports(monkeypatch, **over: object)`（`dataclasses.replace(rr.PORTS, **over)`）：
+  逐条 `replace(rr.PORTS, …)` / 改模块常量 / `patch rr.http_pool.request` / `patch net_http.bypass_proxy`
+  一律变成一次装配。
+- 刻意**不**收：`_route_open`、`RelayLink._post_reply`、`RelayLink._worker` / `start` /
+  `wait_local_port`（类内执行体或返回 urllib 响应，收进端口会把 `self` / 不透明对象塞进数据面）。
+- `remote/rollout_relay.py` 的墙钟读数 15 → 7（G17 基线同步）；全仓 G21 1,773 → 1,743。
+
 ## §517 P0-8 第八十七刀：BC 课程腿测试收成 `BootPorts`（2026-12-03）
 
 `tests/remote/test_offline_bc_course.py` 的 **32** 处 monkeypatch 里，`hub_candidates` /
