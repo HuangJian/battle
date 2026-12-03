@@ -90,7 +90,7 @@
     "tests/remote/test_lifecycle.py": 10,
     "tests/remote/test_lifecycle_spec.py": 2,
     "tests/remote/test_loopback_http_no_proxy.py": 1,
-    "tests/remote/test_node_toolchain.py": 43,
+    "tests/remote/test_node_toolchain.py": 2,
     "tests/remote/test_node_upgrade.py": 2,
     "tests/remote/test_notebook_runtime.py": 26,
     "tests/remote/test_offline_bc_course.py": 9,

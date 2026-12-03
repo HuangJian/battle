@@ -237,8 +237,17 @@ def _url_literal(prefix: str) -> Callable[[ast.AST], bool]:
 
 
 def _call_named(name: str) -> Callable[[ast.AST], bool]:
+    """按名字认调用：裸名、`TOOLS.<名>` 属性、以及端口回退形 `(TOOLS.<名> or <名>)(…)`。"""
+
+    def _is_port(func: ast.expr) -> bool:
+        if getattr(func, "id", "") == name or getattr(func, "attr", "") == name:
+            return True
+        if isinstance(func, ast.BoolOp):
+            return any(_is_port(v) for v in func.values)
+        return False
+
     def _m(node: ast.AST) -> bool:
-        return isinstance(node, ast.Call) and getattr(node.func, "id", "") == name
+        return isinstance(node, ast.Call) and _is_port(node.func)
 
     return _m
 

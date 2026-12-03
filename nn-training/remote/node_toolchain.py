@@ -29,8 +29,10 @@ import urllib.request
 import zipfile
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Protocol
 
 from common import runtime
 from common.proc import CaptureSpec, run_capture
@@ -122,7 +124,7 @@ def speed_probe(url: str, cap_bytes: int = 262_144, timeout: int = 6) -> float:
     HEAD 只能测延迟，不代表带宽 —— 这里用 Range 取前 256KB，按 `size/time` 排。
     Range 不被支持时会退化成小文件下载，仍以实际字节/耗时计。
     """
-    r = sh(
+    r = (TOOLS.sh or sh)(
         [
             "curl",
             "-fsSL",
@@ -163,7 +165,9 @@ def rank_fastest(
     if len(items) == 1:
         return [items[0][0]]
     with runtime.Runtime(scope="speed-probe") as rt:
-        speeds = rt.map(lambda it: speed_probe(it[1]), items, workers=len(items))
+        speeds = rt.map(
+            lambda it: (TOOLS.speed_probe or speed_probe)(it[1]), items, workers=len(items)
+        )
     order = sorted(range(len(items)), key=lambda i: (-speeds[i], i))
     log(
         f"{label} 测速: "
@@ -178,7 +182,8 @@ DOWNLOAD_BACKOFF: tuple[float, ...] = (2.0, 5.0)
 
 
 def _retry_delay(rnd: int) -> float:
-    return DOWNLOAD_BACKOFF[min(rnd, len(DOWNLOAD_BACKOFF) - 1)] if DOWNLOAD_BACKOFF else 0.0
+    backoff = TOOLS.download_backoff if TOOLS.download_backoff is not None else DOWNLOAD_BACKOFF
+    return backoff[min(rnd, len(backoff) - 1)] if backoff else 0.0
 
 
 def download_retry(
@@ -194,7 +199,7 @@ def download_retry(
     total = DOWNLOAD_ROUNDS if rounds is None else max(1, rounds)
     for rnd in range(total):
         for url in urls:
-            r = sh(
+            r = (TOOLS.sh or sh)(
                 [
                     "curl",
                     "-fsSL",
@@ -271,22 +276,26 @@ def install_bun_mirror(cfg: dict, log: Callable[[str], None]) -> str:
         cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
     except OSError:
         cpuinfo = ""
-    target = bun_target(platform.machine(), cpuinfo)
+    target = (TOOLS.bun_target or bun_target)((TOOLS.machine or platform.machine)(), cpuinfo)
     if not target:
-        log(f"bun 镜像：不认识的架构 {platform.machine()} —— 跳过")
+        log(f"bun 镜像：不认识的架构 {(TOOLS.machine or platform.machine)()} —— 跳过")
         return ""
     try:
         with urllib.request.urlopen(f"{base}/", timeout=60) as r:
-            ver = latest_bun_version(r.read().decode("utf-8", "replace"))
+            ver = (TOOLS.latest_bun_version or latest_bun_version)(
+                r.read().decode("utf-8", "replace")
+            )
         if not ver:
             raise ValueError("目录里没有 bun-v<版本>/")
         url = f"{base}/bun-v{ver}/{target}.zip"
         log(f"bun 镜像下载: {url}")
         with tempfile.TemporaryDirectory() as td:
             zp = Path(td) / "bun.zip"
-            if not download_retry([url], zp, log, label="bun 镜像", rounds=2, max_time=600):
+            if not (TOOLS.download_retry or download_retry)(
+                [url], zp, log, label="bun 镜像", rounds=2, max_time=600
+            ):
                 raise RuntimeError("镜像二进制下载失败")
-            with zipfile.ZipFile(zp) as z:
+            with (TOOLS.zip_open or zipfile.ZipFile)(zp) as z:
                 z.extractall(td)
             src = Path(td) / target / "bun"
             if not src.is_file():
@@ -327,9 +336,9 @@ def cached_bin(cache: Path | None, name: str, log: Callable[[str], None]) -> str
     if cache is None:
         return ""
     cand = cache / name
-    if not (cand.is_file() and os.access(cand, os.X_OK)):
+    if not (cand.is_file() and (TOOLS.access or os.access)(cand, os.X_OK)):
         return ""
-    if sh([str(cand), "--version"], timeout=60).returncode != 0:
+    if (TOOLS.sh or sh)([str(cand), "--version"], timeout=60).returncode != 0:
         log(f"缓存 {name} 校验失败（坏档或架构不符）—— 忽略，重新下载")
         return ""
     log(f"复用持久缓存 {name}: {cand}（跳过下载）")
@@ -345,7 +354,7 @@ def store_bin(cache: Path | None, name: str, src: str | Path, log: Callable[[str
     if cache is None:
         return
     try:
-        real = Path(shutil.which(str(src)) or str(src))
+        real = Path((TOOLS.which or shutil.which)(str(src)) or str(src))
         if not real.is_file():
             return
         dest = cache / name
@@ -374,7 +383,7 @@ def ensure_bun(code_dir: Path, cfg: dict, log: Callable[[str], None]) -> str:
         if cached:
             return cached
         for cand in ("bun", "/root/.bun/bin/bun", str(Path.home() / ".bun" / "bin" / "bun")):
-            if sh([cand, "--version"], timeout=120).returncode == 0:
+            if (TOOLS.sh or sh)([cand, "--version"], timeout=120).returncode == 0:
                 return cand
         return ""
 
@@ -385,7 +394,7 @@ def ensure_bun(code_dir: Path, cfg: dict, log: Callable[[str], None]) -> str:
             cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="ignore")
         except OSError:
             cpuinfo = ""
-        target = bun_target(platform.machine(), cpuinfo)
+        target = (TOOLS.bun_target or bun_target)((TOOLS.machine or platform.machine)(), cpuinfo)
         with public_net():
             bases = rank_fastest(
                 [(b, bun_asset_url(b, target)) for b in _bun_install_bases(cfg)],
@@ -400,7 +409,7 @@ def ensure_bun(code_dir: Path, cfg: dict, log: Callable[[str], None]) -> str:
                     env = os.environ.copy()
                     env["GITHUB"] = base
                 with public_net():
-                    sh(
+                    (TOOLS.sh or sh)(
                         ["bash", "-lc", "curl -fsSL https://bun.sh/install | bash"],
                         timeout=600,
                         env=env,
@@ -418,15 +427,17 @@ def ensure_bun(code_dir: Path, cfg: dict, log: Callable[[str], None]) -> str:
     if not bun:
         log("bun 官方安装失败 —— 回落 npmmirror 二进制镜像")
         with public_net():
-            bun = install_bun_mirror(cfg, log)
+            bun = (TOOLS.install_bun_mirror or install_bun_mirror)(cfg, log)
     if not bun:
         return ""
-    store_bin(cache, "bun", bun, log)
+    (TOOLS.store_bin or store_bin)(cache, "bun", bun, log)
     bin_dir = str(Path(bun).parent)
     if bin_dir and bin_dir != "." and bin_dir not in os.environ.get("PATH", ""):
         os.environ["PATH"] = bin_dir + os.pathsep + os.environ.get("PATH", "")
     if cfg.get("bun_install_deps"):
-        r = sh([bun, "install", "--frozen-lockfile"], cwd=str(code_dir), timeout=900)
+        r = (TOOLS.sh or sh)(
+            [bun, "install", "--frozen-lockfile"], cwd=str(code_dir), timeout=900
+        )
         log(f"bun install rc={r.returncode}（agent 零第三方依赖，失败不致命）")
     return bun
 
@@ -442,7 +453,7 @@ def find_cloudflared(cfg: dict, log: Callable[[str], None]) -> str:
     cached = cached_bin(bin_cache_dir(cfg), "cloudflared", log)
     if cached:
         cands.append(cached)
-    found = shutil.which("cloudflared")
+    found = (TOOLS.which or shutil.which)("cloudflared")
     if found:
         cands.append(found)
     cands += [
@@ -451,7 +462,9 @@ def find_cloudflared(cfg: dict, log: Callable[[str], None]) -> str:
         str(Path.home() / "bin" / "cloudflared"),
     ]
     for cand in dict.fromkeys(cands):
-        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+        if (TOOLS.isfile or os.path.isfile)(cand) and (TOOLS.access or os.access)(
+            cand, os.X_OK
+        ):
             return cand
     if explicit:
         log(f"cloudflared_path 不是可执行文件: {explicit}")
@@ -470,14 +483,14 @@ def ensure_cloudflared(cfg: dict, log: Callable[[str], None]) -> str:
     测速、按实测快慢依次试，全挂退避重试。返回可执行路径；装不上 ⇒ `""`（不抛）。
     进程的启动与监护理所当然不在这里 —— 这里只回答「这台机器上有没有 cloudflared」。
     """
-    cf = find_cloudflared(cfg, log)
+    cf = (TOOLS.find_cloudflared or find_cloudflared)(cfg, log)
     if cf:
         return cf
     dest = "/usr/local/bin/cloudflared"
     log("安装 cloudflared…（公网下载，代理已还原）")
     with public_net():
         # 自动换路（不填开关）：候选并行测速后按实测快慢依次下载；全挂退避重试
-        got = download_retry(
+        got = (TOOLS.download_retry or download_retry)(
             rank_fastest(
                 [(u, u) for u in github_candidates(cfg, CLOUDFLARED_ASSET_URL)],
                 "cloudflared",
@@ -495,6 +508,50 @@ def ensure_cloudflared(cfg: dict, log: Callable[[str], None]) -> str:
         return ""
     if got != CLOUDFLARED_ASSET_URL:
         log(f"cloudflared 已从镜像下载: {got}")
-    os.chmod(dest, 0o755)
-    store_bin(bin_cache_dir(cfg), "cloudflared", dest, log)
+    (TOOLS.chmod or os.chmod)(dest, 0o755)
+    (TOOLS.store_bin or store_bin)(bin_cache_dir(cfg), "cloudflared", dest, log)
     return dest
+
+
+class ShResult(Protocol):
+    """`sh` 的返回面：用例只关心 `returncode`（其余走 `getattr` 兜底）。"""
+
+    returncode: int
+
+
+class ZipHandle(Protocol):
+    """zip 包的读面：安装器只用 `extractall`。"""
+
+    def extractall(self, path: str | Path) -> None: ...
+
+
+@dataclass(frozen=True)
+class ToolPorts:
+    """节点装工具链时会碰到外界的步骤（P0-8 第八十九刀，2026-12-03）。
+
+    这里全是**真环境**：跑命令、测速、读架构、下载重试、zip 解包、`which` 探测、
+    权限位与安装回退。用例原先逐条 patch 模块名（`nt.sh` / `nt.speed_probe` /
+    `shutil.which` / `os.chmod` …），等于把安装器的内部结构冻结成 API。端口只把它们
+    收成字段，缺省 `None` ⇒ 调用点 `(TOOLS.x or x)` 回退模块全局（其他文件的既有
+    patch 不失效）。
+    """
+
+    sh: Callable[..., ShResult] | None = None
+    speed_probe: Callable[..., float] | None = None
+    download_backoff: tuple[float, ...] | None = None
+    bun_target: Callable[[str, str], str] | None = None
+    latest_bun_version: Callable[[str], str] | None = None
+    machine: Callable[[], str] | None = None
+    download_retry: Callable[..., str] | None = None
+    install_bun_mirror: Callable[[dict, Callable[[str], None]], str] | None = None
+    store_bin: Callable[..., None] | None = None
+    find_cloudflared: Callable[[dict, Callable[[str], None]], str] | None = None
+    which: Callable[[str], str | None] | None = None
+    isfile: Callable[[str | Path], bool] | None = None
+    access: Callable[[str | Path, int], bool] | None = None
+    chmod: Callable[..., None] | None = None
+    zip_open: Callable[[str | Path], AbstractContextManager[ZipHandle]] | None = None
+
+
+#: 缺省端口：全部回退模块全局（`NODE` / `BOOT` / `PORTS` 同款形状）。
+TOOLS = ToolPorts()

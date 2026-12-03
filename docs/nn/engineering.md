@@ -44,6 +44,23 @@
 >
 
 
+## §519 P0-8 第八十九刀：节点工具链测试收成 `ToolPorts`（2026-12-03）
+
+`tests/remote/test_node_toolchain.py` **43 → 2**。`remote/node_toolchain.py` 新增
+`ToolPorts` / `TOOLS`（末置 dataclass，缺省 `None` ⇒ 调用点 `(TOOLS.x or x)` 读模块全局）：
+
+- 命令/测速/重试：`sh`（`ShResult` Protocol 只要 `returncode`）、`speed_probe`、
+  `download_backoff`、`download_retry`、`install_bun_mirror`、`store_bin`；
+- 平台探测：`bun_target`、`latest_bun_version`、`machine`、`which`、`isfile`、`access`、
+  `chmod`、`zip_open`（`AbstractContextManager[ZipHandle]`，`ZipHandle` 只声明 `extractall`，
+  为此 `ty` 才不用 `Any`）。`ensure_cloudflared` 的 `download_retry` 也走端口。
+- 测试 helper `_tools(monkeypatch, **over: object)`（`replace(nt.TOOLS, **over)`），42 处
+  `patch nt.<名>` / stdlib 模块属性一次装配；剩 2 = helper 自身 + `urllib.request.urlopen`
+  （跨模块 HTTP，按 `http_pool` 先例暂不收）。
+- 副作用：`test_rollout_node_notebook.py::_call_named` 改为认端口回退形
+  `(TOOLS.download_retry or download_retry)(…)`（与 `NODE.unregister` 的守卫同款）。
+- 全仓 G21 1,743 → 1,702（266 文件），私有赋值 / 私有 import 不动。
+
 ## §518 P0-8 第八十八刀：会合通道测试收成 `RelayPorts`（2026-12-03）
 
 `tests/remote/test_rollout_relay.py` **38 → 8**。`RelayPorts` 原有五个预检步骤之外，这次把
