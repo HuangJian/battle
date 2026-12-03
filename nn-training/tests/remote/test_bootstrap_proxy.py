@@ -27,6 +27,16 @@ import remote.notebook_boot as nb
 import remote.notebook_runtime as runtime
 import remote.tailscale_boot as ts
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百三十三刀）。
+
+    本文件的 patch 面是 notebook 引导 / tailscale 常量与子进程，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 TAILNET_HTTP = f"http://{ts.PROXY}"
 TAILNET_SOCKS = f"socks5://{ts.PROXY}"
 
@@ -124,10 +134,10 @@ class _FakeProc:
 
 def test_start_daemon_engine_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`ts_engine=userspace` 跳过 kernel 尝试；默认顺序仍是 kernel 优先。"""
-    monkeypatch.setattr(ts, "SOCK", str(tmp_path / "tailscaled.sock"))
-    monkeypatch.setattr(ts, "STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr(ts, "DAEMON_LOG", str(tmp_path / "tailscaled.log"))
-    monkeypatch.setattr(ts, "state", lambda: "Running")
+    _set(monkeypatch, ts, SOCK=str(tmp_path / "tailscaled.sock"))
+    _set(monkeypatch, ts, STATE_DIR=str(tmp_path / "state"))
+    _set(monkeypatch, ts, DAEMON_LOG=str(tmp_path / "tailscaled.log"))
+    _set(monkeypatch, ts, state=lambda: "Running")
     seen: list[tuple[list[str], dict]] = []
 
     def _popen(argv, **kwargs):
@@ -135,7 +145,7 @@ def test_start_daemon_engine_order(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         Path(ts.SOCK).write_text("", encoding="utf-8")  # _alive 要求 socket 在
         return _FakeProc()
 
-    monkeypatch.setattr(ts.subprocess, "Popen", _popen)
+    _set(monkeypatch, ts.subprocess, Popen=_popen)
 
     assert ts.start_daemon(lambda _m: None, "userspace") == "userspace"
     suffix = [f"--socket={ts.SOCK}", f"--statedir={ts.STATE_DIR}"]
@@ -193,10 +203,10 @@ def _pull_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         captured["configs"].append(cfg)
         return 0
 
-    monkeypatch.setattr(nb, "CODE_DIR", str(tmp_path / "worker-code"))
-    monkeypatch.setattr(nb.sys, "path", list(nb.sys.path))
-    monkeypatch.setattr(nb.tailscale_boot, "fetch_guarded", _fetch)
-    monkeypatch.setattr(runtime, "run_notebook", _run)
+    _set(monkeypatch, nb, CODE_DIR=str(tmp_path / "worker-code"))
+    _set(monkeypatch, nb.sys, path=list(nb.sys.path))
+    _set(monkeypatch, nb.tailscale_boot, fetch_guarded=_fetch)
+    _set(monkeypatch, runtime, run_notebook=_run)
     return captured
 
 
@@ -230,7 +240,7 @@ def test_run_reads_credentials_before_installing_tailnet_proxy(
         log("Tailscale IP = 100.64.0.5 (mode=userspace)")
         return {"ip": "100.64.0.5", "mode": "userspace", "sock": ts.SOCK, "proxy": ts.PROXY}
 
-    monkeypatch.setattr(nb.tailscale_boot, "ensure", _fake_ensure)
+    _set(monkeypatch, nb.tailscale_boot, ensure=_fake_ensure)
 
     assert nb.run(_rl_cfg(), lambda _m: None, _fake_secret, None) == 0
     assert calls == ["TS_AUTHKEY", "HUB_TOKEN", "PUSH_TOKEN", "HUB_IP"]
@@ -252,10 +262,10 @@ def test_run_falls_back_to_cfg_hub_url_when_hub_ip_unset(
     monkeypatch: pytest.MonkeyPatch, _pull_capture: dict
 ) -> None:
     """`HUB_IP` 未设（老会话没建这个 Secret）时仍按 CFG 手填的 `hub_url` 连——不破旧用法。"""
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         nb.tailscale_boot,
-        "ensure",
-        lambda cfg, log: {
+        ensure=lambda cfg, log: {
             "ip": "100.64.0.5",
             "mode": "userspace",
             "sock": ts.SOCK,
@@ -285,10 +295,10 @@ def test_run_fails_loudly_when_hub_token_missing(monkeypatch: pytest.MonkeyPatch
     def _fake_secret(key: str, cfg_val: str = "") -> str:
         return "ak" if key == "TS_AUTHKEY" else ""
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         nb.tailscale_boot,
-        "ensure",
-        lambda cfg, log: {
+        ensure=lambda cfg, log: {
             "ip": "100.64.0.5",
             "mode": "userspace",
             "sock": ts.SOCK,

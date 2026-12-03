@@ -44,6 +44,15 @@
 >
 
 
+## §560–§563 P0-8 第一百三十~一百三十三刀：收尾四文件收口成 `_set`（2026-12-04）
+
+同型收尾第七批（**生产端全部零改动**）：`tests/trainer/test_loop_park.py`
+（lifecycle 各步 / TrainingLoop 方法 / `time.sleep`，13 → 1）、`tests/trainer/test_serve_wiring.py`
+（假引擎 / 账本 / 控制面 / 快照，13 → 1）、`tests/worker/test_bc_course.py`
+（BC 派发 / schema / hub 线，13 → 1）、`tests/remote/test_bootstrap_proxy.py`
+（notebook 引导 / tailscale 常量与子进程，12 → 1）。全仓 G21 **1,111 → 1,064**。
+聚焦 98 passed，Ruff 通过。
+
 ## §556–§559 P0-8 第一百二十六~一百二十九刀：又四文件收口成 `_set`（2026-12-04）
 
 同型收尾第六批（**生产端全部零改动**）：`tests/remote/test_download_split.py`

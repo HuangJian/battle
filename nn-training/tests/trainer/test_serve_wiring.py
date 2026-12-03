@@ -38,6 +38,15 @@ from worker.loop_round import STEP_METHOD
 from worker.loop_tasks import ROUND_TASKS
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百三十一刀）。
+
+    本文件的 patch 面是假引擎 / 账本 / 控制面 / 快照，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _enable_course(root: Path, name: str) -> None:
     """代操作员按下「开课」：写账本 + **开课标记**（= `training-enabled.txt`）。
 
@@ -177,12 +186,10 @@ def _isolate_loop_control(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """假课程 + 假账本 + 假引擎：serve 的真接线、零真运算。"""
-    monkeypatch.setattr(loop_core, "TrainingLoop", FakeLoop)
+    _set(monkeypatch, loop_core, TrainingLoop=FakeLoop)
     ledger: dict[str, Any] = {"next_it": 1, "rows": []}
-    monkeypatch.setattr(loop_plan, "load_ledger", lambda *a, **k: FakeLedger(**ledger))
-    monkeypatch.setattr(
-        train_ledger, "load_ledger", lambda *a, **k: FakeLedger(next_it=ledger["next_it"])
-    )
+    _set(monkeypatch, loop_plan, load_ledger=lambda *a, **k: FakeLedger(**ledger))
+    _set(monkeypatch, train_ledger, load_ledger=lambda *a, **k: FakeLedger(next_it=ledger["next_it"]))
     opened: list[str] = []
 
     def fake_open_course(course: str, **kw: Any) -> CourseRuntime:
@@ -198,7 +205,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         )
         return CourseRuntime(course=course, args=args)
 
-    monkeypatch.setattr(loop_serve, "open_course", fake_open_course)
+    _set(monkeypatch, loop_serve, open_course=fake_open_course)
     Path(tmp_path).mkdir(parents=True, exist_ok=True)
     return SimpleNamespace(tmp=tmp_path, ledger=ledger, opened=opened)
 
@@ -294,7 +301,7 @@ def test_held_course_reaching_done_is_not_settled(
         )
         return CourseRuntime(course=course, args=args)
 
-    monkeypatch.setattr(loop_serve, "open_course", fake_open_course)
+    _set(monkeypatch, loop_serve, open_course=fake_open_course)
     rep = serve(ServeSpec(courses=["a"], prepare=False, bun="bun", iters=2, step_mode=False))
     assert rep.courses["a"]["state"] == "done"
     loop = FakeLoop.instances[0]
@@ -399,7 +406,7 @@ def test_broken_course_is_isolated(env: SimpleNamespace, monkeypatch: pytest.Mon
             raise SystemExit("[serve] 课程 bad 不存在")
         return good(course, **kw)
 
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     rep = serve(ServeSpec(courses=["bad", "a"], prepare=False, bun="bun", iters=1, step_mode=False))
 
     assert list(rep.skipped) == ["bad"] and "不存在" in rep.skipped["bad"]
@@ -425,7 +432,7 @@ def test_step_level_system_exit_takes_down_only_that_course(
             raise SystemExit("[run_rl] --run-iters<0 需要课程声明 iters——没有终点就不叫整段")
         return loop_core.RoundOutcome(loop_core.ROUND_NEXT, int(it))
 
-    monkeypatch.setattr(FakeLoop, "run_one_round", boom)
+    _set(monkeypatch, FakeLoop, run_one_round=boom)
     rep = serve(ServeSpec(courses=["bad", "a"], prepare=False, bun="bun", iters=1, step_mode=False))
 
     assert rep.stop_reason == "all_settled"
@@ -605,7 +612,7 @@ def test_a_course_whose_ledger_blows_up_does_not_take_down_the_process(
             raise OSError("账本读不了")
         return real_facts(traj, *a, **kw)
 
-    monkeypatch.setattr(loop_serve, "course_facts", course_facts)
+    _set(monkeypatch, loop_serve, course_facts=course_facts)
     rep = serve(ServeSpec(courses=["bad", "a"], prepare=False, bun="bun", iters=1, step_mode=False))
 
     assert rep.stop_reason == "all_settled"
@@ -625,7 +632,7 @@ def test_discover_mode_does_not_retry_a_broken_course(
         attempts.append(course)
         raise SystemExit(f"[serve] 课程 {course} 开不起来")
 
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     clock = FakeClock()
     rep = serve(
         ServeSpec(
@@ -657,7 +664,7 @@ def test_discover_mode_does_not_reopen_a_step_exit_course(
             raise SystemExit("[run_rl] 课程 {self.course} 一步级炸")
         return loop_core.RoundOutcome(loop_core.ROUND_NEXT, int(it))
 
-    monkeypatch.setattr(FakeLoop, "run_one_round", boom)
+    _set(monkeypatch, FakeLoop, run_one_round=boom)
     for name in ("bad", "a"):
         _enable_course(env.tmp, name)
     clock = FakeClock()
@@ -789,7 +796,9 @@ def _no_cluster_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     本文件的被测物是 argparse → `serve()` 的转发形状与单实例锁，快照语义另有
     `tests/remote/test_code_snapshot.py` 逐条钉（含 ensure 的复用与 heal）。
     """
-    monkeypatch.setattr("remote.code_snapshot.ensure_cluster_snapshot", lambda **_kw: None)
+    import remote.code_snapshot
+
+    _set(monkeypatch, remote.code_snapshot, ensure_cluster_snapshot=lambda **_kw: None)
 
 
 # --------------------------------------------------------------- CLI 接线
@@ -817,7 +826,7 @@ def test_cli_serve_without_courses_means_discovery(
         seen.update(dataclasses.asdict(spec))
         return loop_serve.ServeReport(stop_reason="stub")
 
-    monkeypatch.setattr(loop_serve, "serve", fake_serve)
+    _set(monkeypatch, loop_serve, serve=fake_serve)
     lock = ["--cluster-lock", str(tmp_path / ".run_cluster.lock")]
 
     assert run_rl_cluster.main(["--serve", *lock]) == 0
@@ -854,7 +863,7 @@ def test_cli_serve_takes_a_process_level_single_instance_lock(
     def fake_serve(spec: Any) -> Any:
         return loop_serve.ServeReport(stop_reason="stub")
 
-    monkeypatch.setattr(loop_serve, "serve", fake_serve)
+    _set(monkeypatch, loop_serve, serve=fake_serve)
 
     with pytest.raises(SystemExit, match="已有单进程服务器在跑"):
         run_rl_cluster.main(["--serve", "--cluster-lock", str(lock)])

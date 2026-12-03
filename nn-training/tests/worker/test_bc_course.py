@@ -20,6 +20,15 @@ from worker.bc_config import (
 from worker.bc_dispatch import landed_pairs
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百三十二刀）。
+
+    本文件的 patch 面是 BC 派发 / 配置 schema / hub 线，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_load_bc_c4_course_with_level_injection() -> None:
     """真实 BC 课程（bc-c4）：arena4 关卡注入 stages/difficulty/max_ticks/player。"""
     c = load_bc_course("bc-c4")
@@ -101,9 +110,9 @@ def test_bc_corpus_identity_fp_covers_obs_schema(monkeypatch: pytest.MonkeyPatch
     assert bc_corpus_identity_fp(load_bc_course("bc-c4-v3")) != fp
 
     # ③ schema 的两个分量各自都在 payload 里（改任一个，身份必须变）。
-    monkeypatch.setattr(common.schema, "OBS_SCHEMA_MAJOR", common.schema.OBS_SCHEMA_MAJOR + 1)
+    _set(monkeypatch, common.schema, OBS_SCHEMA_MAJOR=common.schema.OBS_SCHEMA_MAJOR + 1)
     assert bc_corpus_identity_fp(c) != fp
-    monkeypatch.setattr(common.schema, "SCHEMA_FINGERPRINT", "deadbeef")
+    _set(monkeypatch, common.schema, SCHEMA_FINGERPRINT="deadbeef")
     assert bc_corpus_identity_fp(c) != fp
 
 
@@ -235,7 +244,7 @@ def test_bc_dispatch_trips_broken_node_and_requeues(tmp_path: Path, monkeypatch)
             )
         return _loss_skipped_manifest(int(kw["stage"]), int(kw["seed"])), {}
 
-    monkeypatch.setattr(D, "fetch_task", fake_fetch)
+    _set(monkeypatch, D, fetch_task=fake_fetch)
     msgs: list[str] = []
     tasks = [(2000, s) for s in range(1, 13)]
     nodes = [
@@ -293,7 +302,7 @@ def test_bc_dispatch_failfast_disabled_keeps_old_behavior(tmp_path: Path, monkey
         seen.append(url)
         raise D.common.distribution.DistError(0, "boom")
 
-    monkeypatch.setattr(D, "fetch_task", fake_fetch)
+    _set(monkeypatch, D, fetch_task=fake_fetch)
     stats = D.dispatch_bc_corpus(
         D.BcDispatchSpec(
             tasks=[(2000, 1)],
@@ -326,7 +335,7 @@ def test_bc_dispatch_busy_is_not_a_node_fault(tmp_path: Path, monkeypatch) -> No
             raise D.common.distribution.DistError(0, "busy")
         return _loss_skipped_manifest(int(kw["stage"]), int(kw["seed"])), {}
 
-    monkeypatch.setattr(D, "fetch_task", fake_fetch)
+    _set(monkeypatch, D, fetch_task=fake_fetch)
     stats = D.dispatch_bc_corpus(
         D.BcDispatchSpec(
             tasks=[(2000, 1), (2000, 2), (2000, 3)],
@@ -366,7 +375,7 @@ def test_bc_dispatch_busy_backpressure_then_success(tmp_path: Path, monkeypatch)
             raise D.common.distribution.DistError(0, "busy")
         return _loss_skipped_manifest(int(kw["stage"]), int(kw["seed"])), {}
 
-    monkeypatch.setattr(D, "fetch_task", fake_fetch)
+    _set(monkeypatch, D, fetch_task=fake_fetch)
     msgs: list[str] = []
     stats = D.dispatch_bc_corpus(
         D.BcDispatchSpec(
@@ -442,8 +451,8 @@ def test_wait_bc_round_zero_wait_sec_means_unlimited(tmp_path: Path, monkeypatch
         return 404, b"{}"
 
     # 注入点 = HTTP 面的所有者（`bc_ingest` 向它取 `_request`）。
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(fake_request))
-    monkeypatch.setattr(bc_loop.time, "sleep", lambda _s: None)  # 免真等 poll_sec
+    _set(monkeypatch, hub_http, WIRE=PortPair(fake_request))
+    _set(monkeypatch, bc_loop.time, sleep=lambda _s: None)  # 免真等 poll_sec
 
     out = bc_loop.wait_bc_round(
         bc_loop.WaitBcSpec(
@@ -487,7 +496,7 @@ def test_finish_all_rounds_issues_cloud_halt(tmp_path: Path, monkeypatch) -> Non
         seen.update(base=base_url, token=token, halt=halt, course=course, if_idle=if_idle)
         return True
 
-    monkeypatch.setattr(hub_client, "set_cloud_halt", fake_halt)
+    _set(monkeypatch, hub_client, set_cloud_halt=fake_halt)
     msgs: list[str] = []
     bc_loop.finish_all_rounds(
         tmp_path / "training_log.jsonl",
@@ -942,11 +951,9 @@ def test_bc_capable_nodes_v6_requires_bc_v6_support(monkeypatch) -> None:
     from worker import bc_dispatch as D
 
     cfg = {"nodes": [{"id": "legacy", "url": "http://legacy", "enabled": True}]}
-    monkeypatch.setattr(D, "node_ping", lambda *_a, **_kw: {"bcSupport": True})
+    _set(monkeypatch, D, node_ping=lambda *_a, **_kw: {"bcSupport": True})
     assert D.bc_capable_nodes(cfg, action_v6=True) == []
-    monkeypatch.setattr(
-        D, "node_ping", lambda *_a, **_kw: {"bcSupport": True, "bcV6Support": True}
-    )
+    _set(monkeypatch, D, node_ping=lambda *_a, **_kw: {"bcSupport": True, "bcV6Support": True})
     assert [n["id"] for n in D.bc_capable_nodes(cfg, action_v6=True)] == ["legacy"]
 
 
@@ -993,8 +1000,8 @@ def test_bc_dispatch_v6_uploads_label_weights_and_filters_wins(
         files = {name: b"x" for name in (*shard_mod.SHARD_FILES, *shard_mod.OPTIONAL_SHARD_FILES)}
         return manifest, files
 
-    monkeypatch.setattr(D, "post_weights_parallel", fake_post)
-    monkeypatch.setattr(D, "fetch_task", fake_fetch)
+    _set(monkeypatch, D, post_weights_parallel=fake_post)
+    _set(monkeypatch, D, fetch_task=fake_fetch)
     stats = D.dispatch_bc_corpus(
         D.BcDispatchSpec(
             tasks=[(2000, 1), (2000, 2)],
