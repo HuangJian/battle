@@ -25,6 +25,7 @@ import sys
 import threading
 import urllib.error
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +35,71 @@ import remote.offline_deliverable as deliverable_mod
 from remote import offline_boot
 from remote import tailscale_boot as ts
 from remote.offline_boot import CourseRunSpec, RunArgvSpec
+
+
+def _boot(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    hub_candidates: Callable[..., list[str]] | None = None,
+    probe_hub: Callable[..., bool] | None = None,
+    obtain_pack: Callable[..., Path | None] | None = None,
+    fetch_resume: Callable[..., Path | None] | None = None,
+    fetch_task_pack: Callable[..., Path | None] | None = None,
+    upload_globs: tuple[str, ...] | None = None,
+) -> None:
+    """取包 / 问 hub 那组 `BootPorts` 字段（`None` = 调用时回退模块全局）。
+
+    2026-12-03（P0-8 第八十六刀）：本文件原先逐条 patch `offline_boot.<步骤>`；现在按组
+    一次装配。与 `_boot_code` / `_boot_sibling` 的字段**互不重叠**，所以同一用例可以各调一次。
+    """
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(
+            hub_candidates=hub_candidates,
+            probe_hub=probe_hub,
+            obtain_pack=obtain_pack,
+            fetch_resume=fetch_resume,
+            fetch_task_pack=fetch_task_pack,
+            upload_globs=upload_globs,
+        ),
+    )
+
+
+def _boot_code(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    ensure_code: Callable[..., None] | None = None,
+    ensure_ts_tree: Callable[..., None] | None = None,
+    run_one_course: Callable[..., int] | None = None,
+) -> None:
+    """落码 / 跑课那组 `BootPorts` 字段（`None` = 回退模块全局）。"""
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(
+            ensure_code=ensure_code,
+            ensure_ts_tree=ensure_ts_tree,
+            run_one_course=run_one_course,
+        ),
+    )
+
+
+def _boot_sibling(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], object]) -> None:
+    """`load_tailscale_boot` 是必填字段（不能传 `None`），单独一个装配点。"""
+    monkeypatch.setattr(
+        offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=fn)
+    )
+
+
+def _boot_upload(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., Path | None]) -> None:
+    """`prompt_upload`：`optional` 模式不该弹上传框的用例用它钉住。"""
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(prompt_upload=fn))
+
+
+def _boot_rmtree(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., None]) -> None:
+    """`rmtree`：原先打的是全局 `shutil`（跨文件耦合），现在走端口。"""
+    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(rmtree=fn))
 from tests.helpers.offline_fixtures import (
     CODE_A,
     CODE_B,
@@ -325,11 +391,7 @@ def test_hub_code_is_fetched_only_when_the_pack_has_none(
         return CODE_A
 
     fetcher = SimpleNamespace(FetchSpec=ts.FetchSpec, fetch_guarded=fake_fetch)
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(load_tailscale_boot=lambda: fetcher),
-    )
+    _boot_sibling(monkeypatch, lambda: fetcher)
     code_dir = _code_dir(tmp_path)
     try:
         offline_boot.ensure_code(pack, _quiet, code_dir, dest=dest, hub="http://hub", token="t")
@@ -345,11 +407,7 @@ def test_hub_code_becomes_the_authority_when_the_pack_has_none(
     dest = make_local_artifacts(tmp_path / "run", code=CODE_B)
     pack = pack_bundle(tmp_path / "d" / "task-c5-gae.zip", code=None)
     fetcher = SimpleNamespace(FetchSpec=ts.FetchSpec, fetch_guarded=lambda _spec: CODE_A)
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(load_tailscale_boot=lambda: fetcher),
-    )
+    _boot_sibling(monkeypatch, lambda: fetcher)
     logs: list[str] = []
     code_dir = _code_dir(tmp_path)
     try:
@@ -459,12 +517,14 @@ def _run_course(
     def fake_ts(p, log, **kw):
         calls.append(("ensure_ts_tree", True))
 
-    monkeypatch.setattr(offline_boot, "obtain_pack", fake_obtain)
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg2, creds: ([hub] if hub else []))
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **kw: True)
-    monkeypatch.setattr(offline_boot, "fetch_resume", lambda *a, **kw: None)  # 别真发 HTTP
-    monkeypatch.setattr(offline_boot, "ensure_code", fake_code)
-    monkeypatch.setattr(offline_boot, "ensure_ts_tree", fake_ts)
+    _boot(
+        monkeypatch,
+        hub_candidates=lambda cfg2, creds: ([hub] if hub else []),
+        probe_hub=lambda *a, **kw: True,
+        obtain_pack=fake_obtain,
+        fetch_resume=lambda *a, **kw: None,  # 别真发 HTTP
+    )
+    _boot_code(monkeypatch, ensure_code=fake_code, ensure_ts_tree=fake_ts)
     seen: list[str] = []
 
     def fake_run_loop(argv: list[str]) -> int:
@@ -983,11 +1043,8 @@ def test_obtain_pack_optional_returns_none_instead_of_waiting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """本机优先：只试一次、不等、不弹上传框、**不 SystemExit**。"""
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "none"),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: [])
-    monkeypatch.setattr(
-        offline_boot, "prompt_upload", lambda log: pytest.fail("optional 模式不该弹上传框")
-    )
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: [], upload_globs=(str(tmp_path / "none"),))
+    _boot_upload(monkeypatch, lambda log: pytest.fail("optional 模式不该弹上传框"))
     logs: list[str] = []
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "wait_pack_sec": 1800}, {}, logs.append, tmp_path / "w", optional=True
@@ -1001,16 +1058,13 @@ def test_obtain_pack_optional_still_uses_the_hub_when_it_has_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """能拿到就拿（包是代码/TS 的备源），但只问一次。"""
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "none"),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub.invalid"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **k: True)
     n = {"calls": 0}
 
     def fetch(hub, token, course, dest_dir, log, timeout=0.0, *, lease: str = ""):
         n["calls"] += 1
         return pack_bundle(Path(dest_dir) / f"task-{course}.zip")
 
-    monkeypatch.setattr(offline_boot, "fetch_task_pack", fetch)
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub.invalid"], probe_hub=lambda *a, **k: True, fetch_task_pack=fetch, upload_globs=(str(tmp_path / "none"),))
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "wait_pack_sec": 1800}, {}, _quiet, tmp_path / "w", optional=True
     )
@@ -1048,7 +1102,7 @@ def _run_many(
         return nxt
 
     monkeypatch.setattr(offline_boot, "courses_of", lambda cfg: list(courses))
-    monkeypatch.setattr(offline_boot, "run_one_course", fake_one)
+    _boot_code(monkeypatch, run_one_course=fake_one)
     bag = lines if lines is not None else []
     rc = offline_boot.run({"course": list(courses)}, bag.append, lambda _k, _d=None: "", None)
     return rc, seen, bag
@@ -1160,7 +1214,7 @@ def test_fetch_task_pack_logs_the_hub_diagnostics_on_404(
             "give_up": False,
         }
     ).encode("utf-8")
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=lambda: _RaisingFetcher(_http_error(404, body))))
+    _boot_sibling(monkeypatch, lambda: _RaisingFetcher(_http_error(404, body)))
     lines: list[str] = []
     got = offline_boot.fetch_task_pack("http://hub", "tok", "c5-gae", tmp_path, lines.append)
     assert got is None
@@ -1178,7 +1232,7 @@ def test_fetch_task_pack_flags_a_course_the_hub_does_not_know(
     body = json.dumps(
         {"error": "没有任务包", "course": "c5-gae", "known_courses": ["other"], "triggered": False}
     ).encode("utf-8")
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=lambda: _RaisingFetcher(_http_error(404, body))))
+    _boot_sibling(monkeypatch, lambda: _RaisingFetcher(_http_error(404, body)))
     lines: list[str] = []
     offline_boot.fetch_task_pack("http://hub", "tok", "c5-gae", tmp_path, lines.append)
     joined = "\n".join(lines)
@@ -1190,7 +1244,7 @@ def test_fetch_task_pack_prints_the_409_body(
 ) -> None:
     """409（过期）的正文就是下一步——只打一个数字等于把原因留在云机上。"""
     body = json.dumps({"error": "任务包已过期（起点权重 sha 不符）", "stale": True}).encode("utf-8")
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=lambda: _RaisingFetcher(_http_error(409, body))))
+    _boot_sibling(monkeypatch, lambda: _RaisingFetcher(_http_error(409, body)))
     lines: list[str] = []
     offline_boot.fetch_task_pack("http://hub", "tok", "c5-gae", tmp_path, lines.append)
     joined = "\n".join(lines)
@@ -1209,10 +1263,8 @@ def test_run_one_course_code_changed_says_restart_session(
     from common.errors import CodeChangedError
 
     make_local_artifacts(local_root(tmp_path))
-    monkeypatch.setattr(offline_boot, "obtain_pack", lambda *a, **kw: None)
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg2, creds: [])
-    monkeypatch.setattr(offline_boot, "ensure_code", lambda *a, **kw: None)
-    monkeypatch.setattr(offline_boot, "ensure_ts_tree", lambda *a, **kw: None)
+    _boot(monkeypatch, hub_candidates=lambda cfg2, creds: [], obtain_pack=lambda *a, **kw: None)
+    _boot_code(monkeypatch, ensure_code=lambda *a, **kw: None, ensure_ts_tree=lambda *a, **kw: None)
 
     def boom(argv: list[str]) -> int:
         raise CodeChangedError("a" * 64, "b" * 64)
@@ -1263,13 +1315,13 @@ def test_rmtree_confirmed_retries_then_fails_loud(
     target = tmp_path / "code"
     target.mkdir()
     (target / "stale.py").write_text("stale", encoding="utf-8")
-    monkeypatch.setattr(offline_boot.shutil, "rmtree", flaky)
+    _boot_rmtree(monkeypatch, flaky)
     offline_boot._rmtree_confirmed(target)
     assert calls["n"] == 3 and not target.exists()
 
     stuck = tmp_path / "stuck"
     stuck.mkdir()
-    monkeypatch.setattr(offline_boot.shutil, "rmtree", lambda *_a, **_k: None)
+    _boot_rmtree(monkeypatch, lambda *_a, **_k: None)
     with pytest.raises(OSError, match="删不掉"):
         offline_boot._rmtree_confirmed(stuck)
 

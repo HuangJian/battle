@@ -103,7 +103,7 @@
     "tests/remote/test_offline_eval_cloud.py": 21,
     "tests/remote/test_offline_eval_pool.py": 17,
     "tests/remote/test_offline_eval_wiring.py": 12,
-    "tests/remote/test_offline_local_first.py": 34,
+    "tests/remote/test_offline_local_first.py": 14,
     "tests/remote/test_offline_notebook.py": 1,
     "tests/remote/test_offline_push_face.py": 1,
     "tests/remote/test_offline_push_supervisor.py": 14,

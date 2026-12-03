@@ -299,6 +299,8 @@ class BootPorts(NamedTuple):
     fetch_task_pack: Callable[..., Path | None] | None = None
     #: `prompt_upload`：Colab 上传框（`None` = 用户没传）。
     prompt_upload: Callable[..., Path | None] | None = None
+    #: `rmtree`：删码树 / 清暂存（缺省 `shutil.rmtree`）。
+    rmtree: Callable[..., None] | None = None
 
 
 def _build_opener() -> urllib.request.OpenerDirector:

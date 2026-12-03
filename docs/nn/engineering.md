@@ -44,6 +44,24 @@
 >
 
 
+## §516 P0-8 第八十六刀：本机优先测试收成 `BootPorts`（2026-12-03）
+
+`tests/remote/test_offline_local_first.py` 的 **34** 处 monkeypatch 里，取包 / 落码 / 删树全落在
+`offline_boot`（上一刀已把取包腿收进 `BootPorts`），只有 `shutil.rmtree` 还在打**全局** `shutil`。
+
+- `BootPorts` 增 `rmtree: Callable[..., None] | None`；`05_code` 的 4 处 `shutil.rmtree(` 改走
+  `(BOOT.rmtree or shutil.rmtree)(…)`，分片重建。
+- 用例按组装配：`_boot`（取包 6 字段）/ `_boot_code`（落码 3 字段）/ `_boot_sibling`
+  （`load_tailscale_boot` 必填）/ `_boot_upload`（`prompt_upload`）/ `_boot_rmtree`；字段组互不重叠
+  ⇒ 同一用例可各调一次。
+- monkeypatch **34 → 14**（5 helper + `deliverable_mod.free_bytes`×4 / `disk_usage` /
+  `zipfile.ZipFile` / `download_dir` / `courses_of` 转发名 / 1 处重复 rmtree 夹在两次调用之间）；
+  全仓 **1,816 → 1,796**，G14 / G17 / 同名 / 私有 import 不动。
+- 坑：`**ports: object` 的万能 helper 过不了 `ty`（`NamedTuple._replace` 逐字段核对）；必须写成
+  分组具名参数。另有「同一字段先后换两次、中间夹着调用」的用例（flaky rmtree）——迁移只合并
+  最后一处，前一处保留。
+
+
 ## §515 P0-8 第八十五刀：离线引导测试收成 `BootPorts`（2026-12-03）
 
 `tests/remote/test_offline_boot.py` 的 **37** 处 monkeypatch 里，`UPLOAD_GLOBS`（9）是等用户上传时

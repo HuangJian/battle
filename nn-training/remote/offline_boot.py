@@ -519,6 +519,8 @@ class BootPorts(NamedTuple):
     fetch_task_pack: Callable[..., Path | None] | None = None
     #: `prompt_upload`：Colab 上传框（`None` = 用户没传）。
     prompt_upload: Callable[..., Path | None] | None = None
+    #: `rmtree`：删码树 / 清暂存（缺省 `shutil.rmtree`）。
+    rmtree: Callable[..., None] | None = None
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -1543,7 +1545,7 @@ def _rmtree_confirmed(path: Path) -> None:
     响亮报错，别把「删不掉」伪装成「换候选」。
     """
     for _ in range(5):
-        shutil.rmtree(path, ignore_errors=True)
+        (BOOT.rmtree or shutil.rmtree)(path, ignore_errors=True)
         if not path.exists():
             return
         time.sleep(0.02)
@@ -1583,7 +1585,7 @@ def _probe_candidate(code_root: Path, data: bytes) -> tuple[bool, str, str]:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             z.extractall(cand)
     except (OSError, zipfile.BadZipFile) as e:
-        shutil.rmtree(cand, ignore_errors=True)
+        (BOOT.rmtree or shutil.rmtree)(cand, ignore_errors=True)
         return False, "code", f"解不开（{type(e).__name__}: {e}）"
     _rename_with_retry(cand, code_root)
     return _run_import_sentinel(code_root)
@@ -1733,7 +1735,7 @@ def ensure_code(
         log(f"WARN: 候选 {src} 过不了导入哨兵（代码树内部不自洽）——换下一个：{detail}")
         tried.append(f"{src}: {detail}")
     if not picked:
-        shutil.rmtree(code_root, ignore_errors=True)
+        (BOOT.rmtree or shutil.rmtree)(code_root, ignore_errors=True)
         raise SystemExit(
             "[offline] 没有可用的 code.zip：任务包 / hub 共享代码 / 本机产物三处都没有"
             f"（产物目录 {root if root is not None else '(未给)'}）——去控制台导一次包并填 CFG.task_zip"
@@ -1787,7 +1789,7 @@ def ensure_ts_tree(pack: Path | None, log: Callable[[str], None], *, dest: str |
         root.mkdir(parents=True, exist_ok=True)
         live.write_bytes(raw)
         tree = root / TS_TREE_NAME
-        shutil.rmtree(tree, ignore_errors=True)
+        (BOOT.rmtree or shutil.rmtree)(tree, ignore_errors=True)
         tree.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
             z.extractall(tree)
