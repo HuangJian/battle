@@ -259,6 +259,8 @@ class FetchTaskSpec:
     oracle_fixed_intent: str = ""
     #: option 纯委托诊断臂（2026-12-03，hier-option 线）：targetKind 恒 none。
     option_delegate: bool = False
+    #: option 条件强制槽诊断臂（2026-12-03，hier-option 线）：`<when>:<slot>`。
+    force_slot_when: str = ""
     #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
@@ -335,6 +337,8 @@ def task_params(spec: FetchTaskSpec) -> dict:
         params["oracleFixedIntent"] = spec.oracle_fixed_intent
     if spec.option_delegate:
         params["optionDelegate"] = "1"
+    if spec.force_slot_when:
+        params["forceSlotWhen"] = spec.force_slot_when
     # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。
     if spec.option_wver:
         params["optionWver"] = spec.option_wver

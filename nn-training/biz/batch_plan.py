@@ -163,6 +163,7 @@ def eval_rule_kwargs(args: object) -> dict:
         "oracle_no_filter": bool(getattr(args, "oracle_no_filter", False)),
         "oracle_fixed_intent": str(getattr(args, "oracle_fixed_intent", "") or ""),
         "option_delegate": bool(getattr(args, "option_delegate", False)),
+        "force_slot_when": str(getattr(args, "force_slot_when", "") or ""),
     }
 
 

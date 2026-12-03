@@ -31,6 +31,7 @@ import {
 import { DURATION_MAX_TICKS } from '../ai/intent/vocab'
 import { ObsEncoder } from './obs-encoder'
 import { buildIntentModelFromText, type IntentModelLike } from './infer'
+import { countBaseIntruders } from './danger-metrics'
 
 export interface HierOptionExecutorOptions {
   /** option 线权重（`arch.intentDim` 必须 = 6；rlPick 模式下可省略）。 */
@@ -69,6 +70,24 @@ export interface HierOptionExecutorOptions {
    * 也就无法与 tagger 的逐窗口意图做一致率对齐。开的时候会记 (tick, slot, threatened)。
    */
   recordDecisionTrace?: boolean
+  /**
+   * 诊断臂（2026-12-03）：**按局面条件**强制槽（返回 undefined = 不干预）。
+   *
+   * 用途：败局归因显示 86% 输在基地被拆（`reports/failure-attrib-20261203.md`），
+   * 要测「基地受压 / 敌人进环时改守」能救回多少。与「全程固定槽」不同：只在
+   * 条件成立的那部分窗口覆盖 NN 输出，其余窗口保持原策略 ⇒ 测的是**选择的价值**，
+   * 不是「换一个全程策略」。
+   */
+  forceSlot?: (ctx: ForceSlotContext) => number | undefined
+}
+
+/** `forceSlot` 的局面入参（只读 World + 本窗口诊断量）。 */
+export interface ForceSlotContext {
+  tick: number
+  /** 本窗口 `isBaseUnderThreat()`（与 option telemetry 同源）。 */
+  threatened: boolean
+  /** 当前基地环内活敌数（`countBaseIntruders`）。 */
+  ringIntruders: number
 }
 
 /** 一条 replan 决策记录（仅 `recordDecisionTrace` 开启时产生）。 */
@@ -144,6 +163,7 @@ export class HierOptionExecutor implements InputLike {
   private rlPick: HierOptionExecutorOptions['rlPick']
   private targetMode: OptionTargetMode
   private optionDelegate: boolean
+  private forceSlot: HierOptionExecutorOptions['forceSlot']
 
   private thought = false
   private moveDir: Direction | null = null
@@ -176,6 +196,7 @@ export class HierOptionExecutor implements InputLike {
     this.rlPick = opts.rlPick
     this.targetMode = opts.targetMode ?? 'nearest'
     this.optionDelegate = opts.optionDelegate === true
+    this.forceSlot = opts.forceSlot
     this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
     this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
     if (opts.recordDecisionTrace) this.decisionTraceArr = []
@@ -275,6 +296,17 @@ export class HierOptionExecutor implements InputLike {
         this.encoder.entityMask,
       )
       slot = argmaxOptionSlot(this.model!.intentLogits)
+    }
+
+    // 诊断臂：按局面条件覆盖网络输出（在注入态更新之前，避免污染 prevSlot/duration
+    // 的训练语义；这里只影响本窗口的 applySlot，不改网络输入侧）。
+    if (this.forceSlot) {
+      const forced = this.forceSlot({
+        tick: f,
+        threatened,
+        ringIntruders: countBaseIntruders(this.world),
+      })
+      if (forced !== undefined && forced >= 0) slot = forced
     }
 
     if (slot >= 0) {

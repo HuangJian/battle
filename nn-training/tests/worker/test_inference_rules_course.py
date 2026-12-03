@@ -159,6 +159,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "oracle_fixed_intent": "",
         # option 纯委托诊断臂：缺省关。
         "option_delegate": False,
+        # option 条件强制槽诊断臂：空 = 不干预。
+        "force_slot_when": "",
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))

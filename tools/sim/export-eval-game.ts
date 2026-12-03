@@ -891,6 +891,29 @@ function replayStatusOf(outcome: SimOutcome, lossDetail?: string): ReplayType {
   return 'timeout'
 }
 
+/** 条件强制的触发条件（诊断臂，2026-12-03）。 */
+export type ForceWhen = 'threatened' | 'ring' | 'ring-or-threatened'
+
+/**
+ * 构造 `forceSlot` 回调：只在该窗口满足条件时覆盖槽，其余返回 undefined（不干预）。
+ *
+ * 三层口径（`reports/failure-attrib-20261203.md` 的靶子）：
+ *   · threatened           —— 基地受压（`isBaseUnderThreat`，与 telemetry 同源）
+ *   · ring                 —— 敌人已进基地环（`countBaseIntruders > 0`）
+ *   · ring-or-threatened   —— 两者任一（更宽的守家窗口）
+ */
+export function makeForceSlot(
+  slot: number,
+  when: ForceWhen,
+): (ctx: { tick: number; threatened: boolean; ringIntruders: number }) => number | undefined {
+  return (ctx) => {
+    const ring = ctx.ringIntruders > 0
+    const fire =
+      when === 'threatened' ? ctx.threatened : when === 'ring' ? ring : ring || ctx.threatened
+    return fire ? slot : undefined
+  }
+}
+
 export function runEvalOne(
   stageIdx: number,
   stage: any,
@@ -967,6 +990,11 @@ export function runEvalOne(
   oracleFixedIntent = '',
   /** option 纯委托诊断臂（仅 hier-option 线）：true ⇒ targetKind 恒 none。 */
   optionDelegate = false,
+  /**
+   * option 条件强制槽诊断臂（仅 hier-option 线）：满足 `when` 时把槽覆盖成 `slot`。
+   * 用于测「基地受压 / 敌人进环时改守」的价值（`reports/failure-attrib-20261203.md`）。
+   */
+  forceSpec: { slot: number; when: ForceWhen } | null = null,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1044,6 +1072,7 @@ export function runEvalOne(
       targetMode,
       replanEvery,
       optionDelegate,
+      forceSlot: forceSpec ? makeForceSlot(forceSpec.slot, forceSpec.when) : undefined,
     })
   } else if (isHierOptionResidual) {
     exec = new HierOptionResidualExecutor(world, {
@@ -2432,6 +2461,9 @@ export function main(argv: string[]): void {
   let oracleFixedIntent = ''
   /** option 纯委托诊断臂（hier-option 线）。 */
   let optionDelegate = false
+  /** option 条件强制槽（hier-option 线）：when + slot。 */
+  let forceWhen: ForceWhen | null = null
+  let forceSlotIndex = -1
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
@@ -2473,7 +2505,21 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--oracle-fixed-intent') oracleFixedIntent = argv[++i]
     // option 纯委托（仅 hier-option 线）：targetKind 恒 none，与 E1 白名单子链同语义。
     else if (argv[i] === '--option-delegate') optionDelegate = true
-    else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
+    // option 条件强制槽（仅 hier-option 线）：--force-slot-when <when>:<slot>
+    else if (argv[i] === '--force-slot-when') {
+      const raw = String(argv[++i] ?? '')
+      const [when, slotRaw] = raw.split(':')
+      const slotN = parseInt(slotRaw ?? '', 10)
+      const okWhen = when === 'threatened' || when === 'ring' || when === 'ring-or-threatened'
+      if (!okWhen || !Number.isInteger(slotN) || slotN < 0 || slotN > 5) {
+        console.error(
+          `[export-eval-game] --force-slot-when 非法（${raw}；格式 <threatened|ring|ring-or-threatened>:<0..5>）`,
+        )
+        process.exit(2)
+      }
+      forceWhen = when as ForceWhen
+      forceSlotIndex = slotN
+    } else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
     else if (argv[i] === '--residual-weights') residualWeightsPath = argv[++i]
     else if (argv[i] === '--residual-mode') {
@@ -2665,6 +2711,7 @@ export function main(argv: string[]): void {
     oracleNoFilter,
     oracleFixedIntent,
     optionDelegate,
+    forceWhen !== null ? { slot: forceSlotIndex, when: forceWhen } : null,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。

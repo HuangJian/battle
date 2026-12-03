@@ -410,6 +410,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.oracle_fixed_intent = str(spec.get("oracleFixedIntent") or "")
     # option 纯委托诊断臂（2026-12-03）：hier-option 线专用。
     args.option_delegate = bool(spec.get("optionDelegate"))
+    # option 条件强制槽诊断臂（2026-12-03）：`<when>:<slot>`；空 = 不干预。
+    args.force_slot_when = str(spec.get("forceSlotWhen") or "")
     return args
 
 

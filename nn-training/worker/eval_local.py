@@ -374,6 +374,8 @@ class EvalGameSpec:
     oracle_fixed_intent: str = ""
     #: option 纯委托诊断臂（2026-12-03，hier-option 线）：targetKind 恒 none。
     option_delegate: bool = False
+    #: option 条件强制槽诊断臂（2026-12-03）：`<when>:<slot>`；空 = 不干预。
+    force_slot_when: str = ""
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -437,6 +439,8 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--oracle-fixed-intent", spec.oracle_fixed_intent]
     if spec.option_delegate:
         cmd += ["--option-delegate"]
+    if spec.force_slot_when:
+        cmd += ["--force-slot-when", spec.force_slot_when]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:
