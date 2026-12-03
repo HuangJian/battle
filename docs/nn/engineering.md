@@ -44,6 +44,24 @@
 >
 
 
+## §514 P0-8 第八十四刀：rollout 节点测试收成 `NodePorts`（2026-12-03）
+
+`tests/remote/test_rollout_node.py` 的 **49** 处 monkeypatch 里，大半在改*全局* `time` /
+`subprocess` 模块（`rn.time.sleep` 改的其实是 stdlib 的 `time`）和 `platform_utils` 的核数读数——
+跨文件互相影响。把「与这台机器打交道」的剩余步骤并入既有的 `NodePorts`（§389 批四的延续）：
+
+- 新增字段：`now` / `sleep` / `popen` / `reclaim_node_id` / `ensure_cloudflared` /
+  `tailscale_ensure` / `relay_channel` / `effective_cores` / `physical_cores`；全部 `| None = None`
+  （`popen` / `tailscale_ensure` / `relay_channel` 用 `RegisterFn` 别名，不新增 `Any` 记号）。
+- 调用点：模块内 `_now()` / `_sleep()` 两个 accessor（**18** 处 `time.time()`、3 处
+  `time.sleep`），以及 `(NODE.x or x)(…)` 共 9 类；缺省 `None` ⇒ 调用时读模块全局，其余测试文件里
+  patch `rn.time` / `rn.subprocess` / `platform_utils` 的既有注入全部继续生效。
+- 测试侧 `_node` / `_ready_node`（`**ports: object` → `replace(rn.NODE, …)` / `ready_ports`）；
+  monkeypatch **49 → 15**（2 个 helper + 6 处 tunnel 探活 + 7 处 `node_report` 自身用例），全仓
+  **1,880 → 1,846**；G17 墙钟 `remote/rollout_node.py` **18 → 1**（只留 `_now()` 里那一次
+  `time.time()`），私有赋值 1、同名 / 私有 import 不动。
+
+
 ## §513 P0-8 第八十三刀：离线队列测试收成 `BootPorts` 端口（2026-12-03）
 
 `tests/common/test_offline_task_queue.py` 的 **91** 处 monkeypatch 是 G21 单文件存量第一。这次把用例

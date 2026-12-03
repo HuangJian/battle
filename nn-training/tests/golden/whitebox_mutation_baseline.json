@@ -131,7 +131,7 @@
     "tests/remote/test_replay_runtime_pick.py": 4,
     "tests/remote/test_result_backup.py": 4,
     "tests/remote/test_result_ready.py": 3,
-    "tests/remote/test_rollout_node.py": 49,
+    "tests/remote/test_rollout_node.py": 15,
     "tests/remote/test_rollout_node_notebook.py": 1,
     "tests/remote/test_rollout_relay.py": 38,
     "tests/remote/test_rollout_scratch.py": 16,
