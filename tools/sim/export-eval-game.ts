@@ -200,6 +200,13 @@ class OpeningOverride implements InputLike {
     private readonly base: InputLike,
     private readonly scripted: ScriptedInput,
     private readonly active: () => boolean,
+    /**
+     * 方案 C（2026-12-03）：只接管**移动**，开火仍由基座策略决定。
+     *
+     * 动机（§208）：opening 转负不是「拆错墙」，是「149–782 拍完全不控玩家」的纯成本。
+     * 只接管移动 ⇒ 拆墙期间仍在打敌人，代价应显著下降。
+     */
+    private readonly moveOnly = false,
   ) {}
 
   getMoveDirection(): Direction | null {
@@ -209,6 +216,7 @@ class OpeningOverride implements InputLike {
 
   isFiring(): boolean {
     const b = this.base.isFiring()
+    if (this.moveOnly) return b
     return this.active() ? this.scripted.isFiring() : b
   }
 
@@ -219,6 +227,7 @@ class OpeningOverride implements InputLike {
 
   isFireBeforeTurn(): boolean {
     const b = this.base.isFireBeforeTurn?.() ?? false
+    if (this.moveOnly) return b
     return this.active() ? this.scripted.isFireBeforeTurn() : b
   }
 
@@ -315,6 +324,8 @@ let openingConnect = false
 let openingAll = process.env.OPENING_ALL === '1'
 /** 关闭出袋（A/B 归因臂）：仍开挖通道，但 handoff 前不把坦克推到通道中点。 */
 let openingNoExit = process.env.OPENING_NO_EXIT === '1'
+/** 方案 C（2026-12-03）：opening 只接管移动，开火由基座策略决定。 */
+let openingMoveOnly = process.env.OPENING_MOVE_ONLY === '1'
 interface OpeningReport {
   activeTicks: number
   bricksBroken: number
@@ -1215,7 +1226,12 @@ export function runEvalOne(
   let openingCtrl: OpeningController | null = null
   let openingDone = false
   const baseAi = (exec ?? scripted) as InputLike
-  const ai = new OpeningOverride(baseAi, scripted, () => openingCtrl !== null && !openingDone)
+  const ai = new OpeningOverride(
+    baseAi,
+    scripted,
+    () => openingCtrl !== null && !openingDone,
+    openingMoveOnly,
+  )
   const sim = new Simulation(world, ai as any)
   // 调用方已对 arena 传 loadIndex=0（killScore 缩放不进 arena，见 main 解析处）
   world.loadStageData(stage, stageIdx)
@@ -2523,6 +2539,7 @@ export function main(argv: string[]): void {
   breakBricksOnPath = false
   openingConnect = false
   openingAll = process.env.OPENING_ALL === '1'
+  openingMoveOnly = process.env.OPENING_MOVE_ONLY === '1'
   openingNoExit = process.env.OPENING_NO_EXIT === '1'
   let outDir = 'tmp/eval-out'
   let difficulty = 'hard'
@@ -2675,7 +2692,9 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--hold-fallback') holdFallback = true
     else if (argv[i] === '--opening-connect') openingConnect = true
     else if (argv[i] === '--opening-all') openingAll = true
+    else if (argv[i] === '--opening-move-only') openingMoveOnly = true
     else if (argv[i] === '--opening-all') openingAll = true
+    else if (argv[i] === '--opening-move-only') openingMoveOnly = true
     else if (argv[i] === '--opening-no-exit') openingNoExit = true
     else if (argv[i] === '--skip-steel-only-shots') skipSteelOnlyShots = true
     else if (argv[i] === '--break-bricks-on-path') breakBricksOnPath = true

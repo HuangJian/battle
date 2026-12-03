@@ -267,6 +267,8 @@ class FetchTaskSpec:
     kill_trace: bool = False
     #: opening 全局臂（2026-12-03）：已连通的关也接管。
     opening_all: bool = False
+    #: opening 方案 C（只接管移动）。
+    opening_move_only: bool = False
     #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
@@ -331,6 +333,8 @@ def task_params(spec: FetchTaskSpec) -> dict:
         params["openingConnect"] = "1"
     if spec.opening_all:
         params["openingAll"] = "1"
+    if spec.opening_move_only:
+        params["openingMoveOnly"] = "1"
     if str(spec.corpus_fmt or "full") == "replay":
         params["corpusFmt"] = "replay"
     if str(spec.target_mode or "") == "defense":

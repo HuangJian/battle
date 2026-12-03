@@ -420,6 +420,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.kill_trace = bool(spec.get("killTrace"))
     # opening 全局臂（2026-12-03）：已连通的关也接管（缺省条件接管）。
     args.opening_all = bool(spec.get("openingAll"))
+    # opening 方案 C（2026-12-03）：只接管移动。
+    args.opening_move_only = bool(spec.get("openingMoveOnly"))
     return args
 
 

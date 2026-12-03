@@ -382,6 +382,8 @@ class EvalGameSpec:
     kill_trace: bool = False
     #: opening 全局臂（已连通的关也接管）。
     opening_all: bool = False
+    #: opening 方案 C（只接管移动）。
+    opening_move_only: bool = False
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -471,6 +473,8 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--opening-connect"]
     if spec.opening_all:
         cmd += ["--opening-all"]
+    if spec.opening_move_only:
+        cmd += ["--opening-move-only"]
     if spec.replay_dir:
         cmd += ["--replay", spec.replay_dir]
     return cmd

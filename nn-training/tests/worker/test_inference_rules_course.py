@@ -167,6 +167,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "kill_trace": False,
         # opening 全局臂：缺省关。
         "opening_all": False,
+        # opening 方案 C：缺省关。
+        "opening_move_only": False,
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))

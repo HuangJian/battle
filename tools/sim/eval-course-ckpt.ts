@@ -267,6 +267,8 @@ export interface CourseOnceSpec {
   killTrace?: boolean
   /** opening 全局臂：已连通的关也接管（缺省条件接管）。 */
   openingAll?: boolean
+  /** opening 方案 C：只接管移动，开火由基座策略决定。 */
+  openingMoveOnly?: boolean
 }
 
 export function buildSpec(o: {
@@ -294,6 +296,7 @@ export function buildSpec(o: {
   forceIntentWhen?: string
   killTrace?: boolean
   openingAll?: boolean
+  openingMoveOnly?: boolean
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -325,6 +328,7 @@ export function buildSpec(o: {
   if (o.forceIntentWhen) spec.forceIntentWhen = o.forceIntentWhen
   if (o.killTrace) spec.killTrace = true
   if (o.openingAll) spec.openingAll = true
+  if (o.openingMoveOnly) spec.openingMoveOnly = true
   return spec
 }
 
@@ -1005,6 +1009,7 @@ async function main(): Promise<void> {
     forceIntentWhen: arg('force-intent-when') || undefined,
     killTrace: flag('kill-trace') || undefined,
     openingAll: flag('opening-all') || undefined,
+    openingMoveOnly: flag('opening-move-only') || undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,
