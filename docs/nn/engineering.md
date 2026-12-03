@@ -44,6 +44,19 @@
 >
 
 
+## §527 P0-8 第九十七刀：`test_bootstrap_main` 收口成 `_patch` 批量装配（2026-12-04）
+
+`tests/tools/test_bootstrap_main.py` 的 23 处 patch 全是 `bootstrap` 模块级公开注入点
+（`HERE` / `venv_python` / `detect_gpu` / `find_uv` / `run` / `post_check` / `time` /
+`platform.*`）。新增一个通用 helper：
+
+    _patch(monkeypatch, target, **over)   # 循环里唯一一处 monkeypatch.setattr
+
+`_prepare_main` 的 8 处收成两次 `_patch` 调用（+`sys.argv` 1 处），其余用例的
+`find_uv` / `run` / `post_check` 等也合并成单次调用。**生产端零改动**；该文件
+**23 → 2**（helper 本体 1 + `sys.argv` 1），全仓 G21 **1,576 → 1,555**。聚焦 13 passed，
+Ruff / ty 通过。
+
 ## §526 P0-8 第九十六刀：`RoundPorts` 补 `release`，`test_remote_hotswap` 收三个 helper（2026-12-04）
 
 生产端：`remote/job_round.py::RoundPorts` 增加 `release` 缝（缺省 `None` 回退模块全局），

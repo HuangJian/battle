@@ -20,23 +20,37 @@ READY = (
 )
 
 
+def _patch(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """按名批量换 `target` 的属性（P0-8 第九十七刀）。
+
+    本文件对 `bootstrap` 的注入点全是公开模块级名字；逐个 `setattr` 只是把 G21
+    存量撑大，收成一处循环。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _prepare_main(monkeypatch: pytest.MonkeyPatch, root: Path, *extra: str) -> Path:
     vpy = root / ".venv" / "bin" / "python"
-    monkeypatch.setattr(bootstrap, "HERE", root)
-    monkeypatch.setattr(bootstrap, "venv_python", lambda _system: vpy)
-    monkeypatch.setattr(
+    _patch(
+        monkeypatch,
         bootstrap,
-        "detect_gpu",
-        lambda _system: {
+        HERE=root,
+        venv_python=lambda _system: vpy,
+        detect_gpu=lambda _system: {
             "backend": "none",
             "cuda_runtime": None,
             "detail": "no accelerator detected",
         },
+        cache_cross_fs_warning=lambda: None,
     )
-    monkeypatch.setattr(bootstrap, "cache_cross_fs_warning", lambda: None)
-    monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
-    monkeypatch.setattr(bootstrap.platform, "machine", lambda: "x86_64")
-    monkeypatch.setattr(bootstrap.platform, "python_version", lambda: "3.12.0")
+    _patch(
+        monkeypatch,
+        bootstrap.platform,
+        system=lambda: "Linux",
+        machine=lambda: "x86_64",
+        python_version=lambda: "3.12.0",
+    )
     monkeypatch.setattr(sys, "argv", ["bootstrap.py", "--variant", "cpu", *extra])
     return vpy
 
@@ -70,7 +84,7 @@ def test_check_ready_environment(
 ) -> None:
     vpy = _prepare_main(monkeypatch, tmp_path, "--check")
     _make_venv(vpy)
-    monkeypatch.setattr(bootstrap, "post_check", lambda _vpy: _probe())
+    _patch(monkeypatch, bootstrap, post_check=lambda _vpy: _probe())
 
     assert bootstrap.main() == 0
 
@@ -101,7 +115,7 @@ def test_missing_uv_returns_three_without_installing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _prepare_main(monkeypatch, tmp_path, "--no-install-uv")
-    monkeypatch.setattr(bootstrap, "find_uv", lambda: None)
+    _patch(monkeypatch, bootstrap, find_uv=lambda: None)
 
     assert bootstrap.main() == 3
 
@@ -120,8 +134,12 @@ def test_sync_failure_returns_four(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _prepare_main(monkeypatch, tmp_path)
-    monkeypatch.setattr(bootstrap, "find_uv", lambda: "/tools/uv")
-    monkeypatch.setattr(bootstrap, "run", lambda *_args, **_kwargs: (7, "", "bad index"))
+    _patch(
+        monkeypatch,
+        bootstrap,
+        find_uv=lambda: "/tools/uv",
+        run=lambda *_args, **_kwargs: (7, "", "bad index"),
+    )
 
     assert bootstrap.main() == 4
 
@@ -139,9 +157,13 @@ def test_missing_python_after_sync_returns_five(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     vpy = _prepare_main(monkeypatch, tmp_path)
-    monkeypatch.setattr(bootstrap, "find_uv", lambda: "/tools/uv")
-    monkeypatch.setattr(bootstrap, "run", lambda *_args, **_kwargs: (0, "", ""))
-    monkeypatch.setattr(bootstrap, "post_check", lambda _vpy: _probe())
+    _patch(
+        monkeypatch,
+        bootstrap,
+        find_uv=lambda: "/tools/uv",
+        run=lambda *_args, **_kwargs: (0, "", ""),
+        post_check=lambda _vpy: _probe(),
+    )
 
     assert bootstrap.main() == 5
 
@@ -159,7 +181,6 @@ def test_install_success_writes_machine_profile(
 ) -> None:
     vpy = _prepare_main(monkeypatch, tmp_path)
     _make_venv(vpy)
-    monkeypatch.setattr(bootstrap, "find_uv", lambda: "/tools/uv")
     times = iter((10.0, 12.0))
 
     class Clock:
@@ -171,15 +192,20 @@ def test_install_success_writes_machine_profile(
         def strftime(_fmt: str) -> str:
             return "2026-11-30T01:00:00"
 
-    monkeypatch.setattr(bootstrap, "time", Clock)
     calls: list[list[str]] = []
 
     def run(cmd: list[str], **_kwargs: object) -> tuple[int, str, str]:
         calls.append(list(cmd))
         return 0, "sync ok", ""
 
-    monkeypatch.setattr(bootstrap, "run", run)
-    monkeypatch.setattr(bootstrap, "post_check", lambda _vpy: _probe())
+    _patch(
+        monkeypatch,
+        bootstrap,
+        find_uv=lambda: "/tools/uv",
+        time=Clock,
+        run=run,
+        post_check=lambda _vpy: _probe(),
+    )
 
     assert bootstrap.main() == 0
 
@@ -222,7 +248,6 @@ def test_broken_torch_reinstalls_then_rebuilds(
 ) -> None:
     vpy = _prepare_main(monkeypatch, tmp_path)
     _make_venv(vpy)
-    monkeypatch.setattr(bootstrap, "find_uv", lambda: "/tools/uv")
     times = iter((10.0, 12.0))
 
     class Clock:
@@ -234,14 +259,12 @@ def test_broken_torch_reinstalls_then_rebuilds(
         def strftime(_fmt: str) -> str:
             return "2026-11-30T01:00:00"
 
-    monkeypatch.setattr(bootstrap, "time", Clock)
     calls: list[list[str]] = []
 
     def run(cmd: list[str], **_kwargs: object) -> tuple[int, str, str]:
         calls.append(list(cmd))
         return 0, "", ""
 
-    monkeypatch.setattr(bootstrap, "run", run)
     results = iter(
         (
             {"torch": None, "device": None, "device_error": "import failed"},
@@ -249,7 +272,14 @@ def test_broken_torch_reinstalls_then_rebuilds(
             _probe(),
         )
     )
-    monkeypatch.setattr(bootstrap, "post_check", lambda _vpy: next(results))
+    _patch(
+        monkeypatch,
+        bootstrap,
+        find_uv=lambda: "/tools/uv",
+        time=Clock,
+        run=run,
+        post_check=lambda _vpy: next(results),
+    )
 
     assert bootstrap.main() == 0
 

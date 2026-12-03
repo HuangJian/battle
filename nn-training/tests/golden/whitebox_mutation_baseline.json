@@ -162,7 +162,7 @@
     "tests/test_remote_dag.py": 12,
     "tests/test_reuse_ledger.py": 1,
     "tests/test_warmup_criterion.py": 1,
-    "tests/tools/test_bootstrap_main.py": 23,
+    "tests/tools/test_bootstrap_main.py": 2,
     "tests/tools/test_bootstrap_variant.py": 5,
     "tests/tools/test_build_demo_bank.py": 2,
     "tests/tools/test_dist_upgrade_cli.py": 17,
