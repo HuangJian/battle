@@ -44,6 +44,15 @@
 >
 
 
+## §552–§555 P0-8 第一百二十二~一百二十五刀：再四文件收口成 `_set`（2026-12-04）
+
+同型收尾第五批（**生产端全部零改动**）：`tests/trainer/test_serve_aborted_revival.py`
+（引擎 / 账本 / 控制面，14 → 1）、`tests/hub/test_offline_push_dispatch.py`
+（dispatcher 触发 / hub 读数，13 → 1）、`tests/remote/test_offline_push_supervisor.py`
+（push 监督器工具链 / 隧道 / 跑课步骤，14 → 1）、`tests/remote/test_offline_local_first.py`
+（该文件的五个 `_boot*` 端口装配 helper 内部也改走 `_set`，14 → 1）。全仓 G21
+**1,210 → 1,159**。聚焦 122 passed，Ruff 通过。
+
 ## §548–§551 P0-8 第一百零十八~一百二十一刀：四文件收口成 `_set`（2026-12-04）
 
 同型收尾第四批（**生产端全部零改动**）：`tests/remote/test_rollout_node.py`

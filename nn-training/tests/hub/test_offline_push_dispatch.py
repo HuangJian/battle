@@ -49,6 +49,16 @@ from hub.server import HubQueue, JobStore, ServerWiring, make_server
 from remote.offline_push_face import PushFaceState, make_face_server
 from tests.helpers.http_server import serve_fast
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十三刀）。
+
+    本文件的 patch 面是 dispatcher 触发 / hub 读数，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 TOKEN = "t0k3n"
 COURSE = "c5-gae"
 
@@ -458,7 +468,7 @@ def test_takeover_happens_only_after_the_cloud_machine_accepts(
         seen.append((worker.task is not None, bool(hub.hold_of(course))))
         return real_claim(course, wid, **kw)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(hub, "claim_offline", _spy)
+    _set(monkeypatch, hub, claim_offline=_spy)
     try:
         workers.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
         disp.tick(ping=True)
@@ -605,7 +615,7 @@ def test_a_stale_pack_is_dispatched_anyway_when_a_resume_anchor_exists(
                 r["stale_reason"] = "包起点 sha12=8029f566c65c… ≠ 课程当前权重 sha12=33ea5cd0…"
         return rows
 
-    monkeypatch.setattr(hub, "offline_tasks", _stale_tasks)
+    _set(monkeypatch, hub, offline_tasks=_stale_tasks)
 
     worker = _Worker(tmp_path, write_final=False, finish_now=False, follow_task_identity=True)
     logs: list[str] = []
@@ -796,7 +806,7 @@ def test_a_pack_that_goes_stale_before_takeover_is_re_exported(
         exports.append(course)
         return {"state": "triggered", "note": "stub"}
 
-    monkeypatch.setattr(disp_mod, "trigger_pack_export", _fake_export)
+    _set(monkeypatch, disp_mod, trigger_pack_export=_fake_export)
     disp, workers = _dispatcher(hub, tmp_path, client_mod=gated)
     try:
         workers.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
@@ -875,7 +885,7 @@ def test_round_metrics_are_pulled_alongside_the_body(
         calls.append(course)
         return orig(course, body)
 
-    monkeypatch.setattr(hub, "store_offline_metrics", spy)
+    _set(monkeypatch, hub, store_offline_metrics=spy)
     worker = _Worker(tmp_path, metrics=True)
     disp, workers = _dispatcher(hub, tmp_path)
     try:
@@ -942,7 +952,7 @@ def test_task_zip_carries_resume_json_and_a_deterministic_id(
         "metrics": {"it": 2},
         "_dir": str(adir),
     }
-    monkeypatch.setattr(hub, "resume_anchor", lambda _course: dict(anchor))
+    _set(monkeypatch, hub, resume_anchor=lambda _course: dict(anchor))
     disp, _workers = _dispatcher(hub, tmp_path)
     zpath = Path()
     zpath2 = Path()
@@ -1146,7 +1156,7 @@ def test_missing_pack_asks_the_console_to_export_instead_of_skipping(
         calls.append(course)
         return {"decision": "trigger", "state": "triggered", "ok": True, "note": "ok"}
 
-    monkeypatch.setattr(disp_mod, "trigger_pack_export", fake_trigger)
+    _set(monkeypatch, disp_mod, trigger_pack_export=fake_trigger)
     try:
         workers.add({"id": "w1", "url": worker.url, "authKey": TOKEN})
         disp.tick(ping=True)
@@ -1281,7 +1291,7 @@ def test_a_dispatcher_with_no_root_asks_the_hub_instead_of_guessing(
     hub, _ = _mk_hub(tmp_path)
     workers = OfflinePushWorkers(tmp_path / "rl-config.json", log=lambda _m: None)
 
-    monkeypatch.setattr(hub, "traj_root", lambda: None)
+    _set(monkeypatch, hub, traj_root=lambda: None)
     disp = OfflinePushDispatcher(
         OfflinePushSpec(hub=hub, workers=workers, token=TOKEN, port=0, log=lambda _m: None)
     )
@@ -1290,7 +1300,7 @@ def test_a_dispatcher_with_no_root_asks_the_hub_instead_of_guessing(
     def boom():
         raise AttributeError("discover root descriptor changed")
 
-    monkeypatch.setattr(hub, "traj_root", boom)
+    _set(monkeypatch, hub, traj_root=boom)
     with pytest.raises(AttributeError):
         OfflinePushDispatcher(
             OfflinePushSpec(hub=hub, workers=workers, token=TOKEN, port=0, log=lambda _m: None)
@@ -1305,14 +1315,14 @@ def test_still_mine_treats_no_hold_as_mine_and_lets_our_bug_through(
     disp, _workers = _dispatcher(hub, tmp_path)
     rec = {"lease_token": "tok"}
 
-    monkeypatch.setattr(hub, "course_open", lambda _c: True)
-    monkeypatch.setattr(hub, "hold_of", lambda _c: None)
+    _set(monkeypatch, hub, course_open=lambda _c: True)
+    _set(monkeypatch, hub, hold_of=lambda _c: None)
     assert disp.still_mine(COURSE, rec) is True
 
     def boom(_c):
         raise AttributeError("hold record shape changed")
 
-    monkeypatch.setattr(hub, "hold_of", boom)
+    _set(monkeypatch, hub, hold_of=boom)
     with pytest.raises(AttributeError):
         disp.still_mine(COURSE, rec)
 
@@ -1325,9 +1335,9 @@ def test_an_unreadable_store_still_fails_open(tmp_path: Path, monkeypatch) -> No
     def broken(_c):
         raise OSError("course tree is gone")
 
-    monkeypatch.setattr(hub, "course_open", broken)
+    _set(monkeypatch, hub, course_open=broken)
     assert disp.still_mine(COURSE, {"lease_token": "tok"}) is True
-    monkeypatch.setattr(hub, "resume_anchor", broken)
+    _set(monkeypatch, hub, resume_anchor=broken)
     assert (
         disp.resume_ok(COURSE, {"pack_path": str(tmp_path / COURSE / f"task-{COURSE}.zip")})
         is False

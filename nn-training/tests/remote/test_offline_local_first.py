@@ -37,6 +37,15 @@ from remote import tailscale_boot as ts
 from remote.offline_boot import CourseRunSpec, RunArgvSpec
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十五刀）。
+
+    本文件的 patch 面是 BootPorts 端口对象 / deliverable 盘读数 / 代码目录。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _boot(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -52,10 +61,10 @@ def _boot(
     2026-12-03（P0-8 第八十六刀）：本文件原先逐条 patch `offline_boot.<步骤>`；现在按组
     一次装配。与 `_boot_code` / `_boot_sibling` 的字段**互不重叠**，所以同一用例可以各调一次。
     """
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
+        BOOT=offline_boot.BOOT._replace(
             hub_candidates=hub_candidates,
             probe_hub=probe_hub,
             obtain_pack=obtain_pack,
@@ -74,10 +83,10 @@ def _boot_code(
     run_one_course: Callable[..., int] | None = None,
 ) -> None:
     """落码 / 跑课那组 `BootPorts` 字段（`None` = 回退模块全局）。"""
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
+        BOOT=offline_boot.BOOT._replace(
             ensure_code=ensure_code,
             ensure_ts_tree=ensure_ts_tree,
             run_one_course=run_one_course,
@@ -87,19 +96,17 @@ def _boot_code(
 
 def _boot_sibling(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], object]) -> None:
     """`load_tailscale_boot` 是必填字段（不能传 `None`），单独一个装配点。"""
-    monkeypatch.setattr(
-        offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=fn)
-    )
+    _set(monkeypatch, offline_boot, BOOT=offline_boot.BOOT._replace(load_tailscale_boot=fn))
 
 
 def _boot_upload(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., Path | None]) -> None:
     """`prompt_upload`：`optional` 模式不该弹上传框的用例用它钉住。"""
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(prompt_upload=fn))
+    _set(monkeypatch, offline_boot, BOOT=offline_boot.BOOT._replace(prompt_upload=fn))
 
 
 def _boot_rmtree(monkeypatch: pytest.MonkeyPatch, fn: Callable[..., None]) -> None:
     """`rmtree`：原先打的是全局 `shutil`（跨文件耦合），现在走端口。"""
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(rmtree=fn))
+    _set(monkeypatch, offline_boot, BOOT=offline_boot.BOOT._replace(rmtree=fn))
 from tests.helpers.offline_fixtures import (
     CODE_A,
     CODE_B,
@@ -311,7 +318,7 @@ def test_ensure_code_refuses_a_pack_that_contradicts_the_index(
             return super().extractall(*a, **k)
 
     code_dir = _code_dir(tmp_path)
-    monkeypatch.setattr(zipfile, "ZipFile", _SpyZip)
+    _set(monkeypatch, zipfile, ZipFile=_SpyZip)
     with pytest.raises(SystemExit) as ei:
         offline_boot.ensure_code(pack, _quiet, code_dir, dest=dest)
     msg = str(ei.value.code)
@@ -806,22 +813,20 @@ def test_usable_local_root_gets_no_reason_and_is_created(tmp_path: Path) -> None
 
 
 def test_free_bytes_reads_capacity_and_swallows_os_errors(monkeypatch) -> None:
-    monkeypatch.setattr(
-        deliverable_mod.shutil, "disk_usage", lambda _path: SimpleNamespace(free=123)
-    )
+    _set(monkeypatch, deliverable_mod.shutil, disk_usage=lambda _path: SimpleNamespace(free=123))
     assert deliverable_mod.free_bytes(Path("/disk")) == 123.0
 
     def unreadable(_path: Path) -> None:
         raise OSError("gone")
 
-    monkeypatch.setattr(deliverable_mod.shutil, "disk_usage", unreadable)
+    _set(monkeypatch, deliverable_mod.shutil, disk_usage=unreadable)
     assert deliverable_mod.free_bytes(Path("/disk")) is None
 
 
 def test_unreadable_capacity_falls_back_to_the_net_side(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _path: None)
+    _set(monkeypatch, deliverable_mod, free_bytes=lambda _path: None)
     cfg = {"course": "c5-gae", "work_dir": str(tmp_path / "w"), "local_root": str(tmp_path / "local")}
     got, why = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=100)
     assert got == offline_boot.net_artifacts_dir(cfg, "c5-gae", multi=False)
@@ -848,7 +853,7 @@ def test_local_disk_too_small_for_the_segment_falls_back_to_the_net_side(
     各有自己的容量闸），所以这一判据必须在**开段前**做——`free_bytes` 是它的注入缝（真盘读数
     在这里不可能凑出「刚好装不下」）。
     """
-    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _p: 100_000_000.0)  # 100MB
+    _set(monkeypatch, deliverable_mod, free_bytes=lambda _p: 100_000_000.0)  # 100MB
     cfg = {"course": "c5-gae", "work_dir": str(tmp_path / "w"), "local_root": str(tmp_path / "local")}
     got, why = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=100)
     assert got == offline_boot.net_artifacts_dir(cfg, "c5-gae", multi=False)
@@ -862,7 +867,7 @@ def test_a_longer_segment_needs_more_room(tmp_path: Path, monkeypatch: pytest.Mo
     长段被推去网络盘、短段留在本地盘——「段长进了判据」的可观测面。"""
     local = tmp_path / "local"
     cfg = {"course": "c5-gae", "work_dir": str(tmp_path / "w"), "local_root": str(local)}
-    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _p: 5_000_000_000.0)  # 5GB
+    _set(monkeypatch, deliverable_mod, free_bytes=lambda _p: 5_000_000_000.0)  # 5GB
     got, why = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=100)
     assert (got, why) == (local, "")
     got_long, why_long = offline_boot.resolve_local_root(cfg, "c5-gae", multi=False, rounds=5000)
@@ -873,7 +878,7 @@ def test_run_one_course_falls_back_and_says_so_when_the_disk_is_too_small(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """端到端：容量不够 ⇒ `--artifacts` 指网络侧产物根 + 一行 WARN（拍板-2 的响亮口径）。"""
-    monkeypatch.setattr(deliverable_mod, "free_bytes", lambda _p: 100_000_000.0)
+    _set(monkeypatch, deliverable_mod, free_bytes=lambda _p: 100_000_000.0)
     logs: list[str] = []
     argv, _calls = _run_course(tmp_path, monkeypatch, pack=None, log_sink=logs)
     assert argv[:2] == ["--artifacts", str(tmp_path / "w" / "run")]
@@ -965,7 +970,7 @@ def test_install_backup_is_self_consistent(tmp_path: Path) -> None:
 
 def _stub_download_dir(monkeypatch: pytest.MonkeyPatch, out: Path) -> None:
     """把交付物的下载落点换成 tmp（缺省是 cwd / Kaggle 的 `/kaggle/working`）。"""
-    monkeypatch.setattr(offline_boot._load_deliverable(), "download_dir", lambda _cfg: out)
+    _set(monkeypatch, offline_boot._load_deliverable(), download_dir=lambda _cfg: out)
 
 
 def test_segment_end_skips_the_delivery_zip_when_backfeed_was_clean(
@@ -1101,7 +1106,7 @@ def _run_many(
         assert isinstance(nxt, int), nxt  # 结局只有两类：异常对象 / rc
         return nxt
 
-    monkeypatch.setattr(offline_boot, "courses_of", lambda cfg: list(courses))
+    _set(monkeypatch, offline_boot, courses_of=lambda cfg: list(courses))
     _boot_code(monkeypatch, run_one_course=fake_one)
     bag = lines if lines is not None else []
     rc = offline_boot.run({"course": list(courses)}, bag.append, lambda _k, _d=None: "", None)

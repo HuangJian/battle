@@ -38,6 +38,15 @@ from common.protocol import COURSE_ENABLE_MARKER
 from trainer.loop_serve import CourseRuntime, ServeSpec, serve
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十二刀）。
+
+    本文件的 patch 面是控制面公开位（引擎 / 账本 / 课程目录 / 开课函数）。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Ledger:
     """账本视图最小替身（`next_it` + `rows`）。"""
 
@@ -132,9 +141,9 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """控制面/引擎/账本全部替身；控制文件重定向进 tmp（不碰操作员的活状态）。"""
     monkeypatch.setenv("NN_LOOP_CONTROL", str(tmp_path / "loop-control.json"))
     monkeypatch.setenv("NN_LOOP_CONTROL_APPLIED", str(tmp_path / "loop-control.applied.json"))
-    monkeypatch.setattr(loop_core, "TrainingLoop", _FlakyLoop)
-    monkeypatch.setattr(loop_plan, "load_ledger", lambda *a, **k: _Ledger())
-    monkeypatch.setattr(train_ledger, "load_ledger", lambda *a, **k: _Ledger())
+    _set(monkeypatch, loop_core, TrainingLoop=_FlakyLoop)
+    _set(monkeypatch, loop_plan, load_ledger=lambda *a, **k: _Ledger())
+    _set(monkeypatch, train_ledger, load_ledger=lambda *a, **k: _Ledger())
     _FlakyLoop.instances.clear()
     _FlakyLoop.fails_left = 0
     _FlakyLoop.succeed_cap = 3
@@ -187,7 +196,7 @@ def _serve_until_interrupt(
     courses: list[str],
     hook: Any,
 ) -> Any:
-    monkeypatch.setattr(loop_serve, "enabled_courses", lambda root: list(courses))
+    _set(monkeypatch, loop_serve, enabled_courses=lambda root: list(courses))
     clock = _Clock()
     clock.on_sleep = hook
     return serve(
@@ -207,7 +216,7 @@ def _curricula(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     curricula = tmp_path / "curricula"
     curricula.mkdir()
     (curricula / "bad.jsonc").write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     return curricula
 
 
@@ -241,7 +250,7 @@ def test_aborted_course_gets_no_course_finish_but_records_skip(
     """W1/W2：停腿**不写收官副作用**（不调 `finish_course`），但要记跳过判据（kind=step）。"""
     _curricula(tmp_path, monkeypatch)
     open_course, _calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "bad")
     _FlakyLoop.fails_left = 5
 
@@ -271,7 +280,7 @@ def test_aborted_course_revives_on_marker_bump(
     """
     _curricula(tmp_path, monkeypatch)
     open_course, _calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     marker = _enable(tmp_path, "bad")
     _FlakyLoop.fails_left = 5
 
@@ -303,7 +312,7 @@ def test_aborted_course_revives_via_skipped_channel(
     复用原 runtime/引擎续跑（不重走 `open_course`、不重建引擎——C-0 前科）。"""
     curricula = _curricula(tmp_path, monkeypatch)
     open_course, calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "bad")
     _FlakyLoop.fails_left = 5
 
@@ -346,7 +355,7 @@ def test_revived_course_still_gets_finish_course_at_the_end(
     """
     curricula = _curricula(tmp_path, monkeypatch)
     open_course, _calls = _fake_open(tmp_path, iters=2)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "bad")
     _FlakyLoop.fails_left = 5
     _FlakyLoop.succeed_cap = 5  # 两轮跑不满 5 次成功：让课真的走到预算尽头（队列 DONE）
@@ -379,7 +388,7 @@ def test_stop_start_revives_once_not_twice(tmp_path: Path, monkeypatch: pytest.M
     """
     _curricula(tmp_path, monkeypatch)
     open_course, _calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     marker = _enable(tmp_path, "bad")
     _FlakyLoop.fails_left = 5
 
@@ -390,7 +399,7 @@ def test_stop_start_revives_once_not_twice(tmp_path: Path, monkeypatch: pytest.M
         revive_calls.append(str(args[3]))
         return orig_revive(*args, **kw)
 
-    monkeypatch.setattr(loop_serve, "revive_aborted", spy)
+    _set(monkeypatch, loop_serve, revive_aborted=spy)
 
     def bump() -> None:
         st = marker.stat()
@@ -416,7 +425,7 @@ def test_aborted_course_not_revived_when_fingerprint_unchanged(
     """I-2 回归防线：盘上事实没变 ⇒ 不复活（停腿 `state` 保持 aborted、零轮推进）。"""
     _curricula(tmp_path, monkeypatch)
     open_course, _calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "bad")
     _FlakyLoop.fails_left = 5
 
@@ -436,7 +445,7 @@ def test_step_fingerprint_tracks_ledger_mtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """W5：`SKIP_KIND_STEP` 的判据含**账本 mtime**——「人作废/重发 job」改的就是它。"""
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", tmp_path / "curricula")
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=tmp_path / "curricula")
     (tmp_path / "curricula").mkdir()
     traj = tmp_path / "c-step"
     traj.mkdir()
@@ -527,7 +536,7 @@ def test_revive_hygiene_makes_the_reopened_course_actually_work_again(
     from worker.loop_scheduler import CourseQueue
     from worker.loop_tasks import RoundFacts, round_tasks
 
-    monkeypatch.setattr(train_ledger, "load_ledger", lambda *_a, **_k: _Ledger(next_it=10))
+    _set(monkeypatch, train_ledger, load_ledger=lambda *_a, **_k: _Ledger(next_it=10))
     runner = LoopRunner(
         loop=SimpleNamespace(args=SimpleNamespace(traj=str(tmp_path))),
         course="c",

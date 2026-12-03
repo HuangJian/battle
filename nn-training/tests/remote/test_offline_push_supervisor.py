@@ -25,6 +25,15 @@ from remote.offline_push_face import PushFaceState
 from remote.push_register import NO_DISPATCH_NOTE
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十四刀）。
+
+    本文件的 patch 面是 push 监督器的工具链 / 隧道 / 跑课步骤，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _FakeReg:
     def __init__(self) -> None:
         self.node_id = "offline-test"
@@ -72,7 +81,7 @@ def test_redacted_cfg_strips_credentials_but_keeps_execution_keys() -> None:
 def test_run_push_without_cloudflared_returns_minus2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sup, "find_cloudflared", lambda *a, **kw: "")
+    _set(monkeypatch, sup, find_cloudflared=lambda *a, **kw: "")
     rc = sup.run_push(sup.PushRunSpec(
         cfg={"work_dir": str(tmp_path), "push_port": 0, "push_token": "t"},
         log=lambda _m: None,
@@ -85,12 +94,12 @@ def test_run_push_without_cloudflared_returns_minus2(
 def test_run_push_registers_the_tunnel_then_unregisters_on_shutdown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sup, "find_cloudflared", lambda *a, **kw: "/bin/true")
+    _set(monkeypatch, sup, find_cloudflared=lambda *a, **kw: "/bin/true")
     proc = _Proc()
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         sup,
-        "start_quick_tunnel",
-        lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com"),
+        start_quick_tunnel=lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com"),
     )
     reg = _FakeReg()
     stop = threading.Event()
@@ -125,12 +134,14 @@ def test_status_line_only_speaks_when_the_state_changes(
     状态行只在 (phase/course/busy/rc) 变化时才打，另有 `STATUS_HEARTBEAT_SEC` 兜底；
     进度行在内容没变时也不重复打（真机：同一批 `2/2` 连打两拍）。
     """
-    monkeypatch.setattr(sup, "find_cloudflared", lambda *a, **kw: "/bin/true")
+    _set(monkeypatch, sup, find_cloudflared=lambda *a, **kw: "/bin/true")
     proc = _Proc()
-    monkeypatch.setattr(
-        sup, "start_quick_tunnel", lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com")
+    _set(
+        monkeypatch,
+        sup,
+        start_quick_tunnel=lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com"),
     )
-    monkeypatch.setattr(sup, "probe_offline_dispatch", lambda *_a, **_kw: True)
+    _set(monkeypatch, sup, probe_offline_dispatch=lambda *_a, **_kw: True)
     logs: list[str] = []
     stop = threading.Event()
     # 让循环真跑几拍：原先靠 `threading.Timer(2.4, stop.set)` 等真墙钟（sleep 1s 一拍 ⇒
@@ -172,12 +183,14 @@ def test_run_push_says_so_when_the_hub_has_no_dispatcher(
     然后一个单都不派；云机那边只剩「守候中…」。所以注册成功之后必须再问一句派发器在不在，
     并把「确定没挂」翻成一行可操作的话（该怎么重启、为什么重启控制台）。
     """
-    monkeypatch.setattr(sup, "find_cloudflared", lambda *a, **kw: "/bin/true")
+    _set(monkeypatch, sup, find_cloudflared=lambda *a, **kw: "/bin/true")
     proc = _Proc()
-    monkeypatch.setattr(
-        sup, "start_quick_tunnel", lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com")
+    _set(
+        monkeypatch,
+        sup,
+        start_quick_tunnel=lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com"),
     )
-    monkeypatch.setattr(sup, "probe_offline_dispatch", lambda *_a, **_kw: False)
+    _set(monkeypatch, sup, probe_offline_dispatch=lambda *_a, **_kw: False)
     logs: list[str] = []
     stop = threading.Event()
     stop.set()
@@ -197,12 +210,14 @@ def test_run_push_stays_quiet_when_the_dispatcher_is_mounted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """挂载正常时**不**报那句警告（确定否定才说话，否则刷屏）。"""
-    monkeypatch.setattr(sup, "find_cloudflared", lambda *a, **kw: "/bin/true")
+    _set(monkeypatch, sup, find_cloudflared=lambda *a, **kw: "/bin/true")
     proc = _Proc()
-    monkeypatch.setattr(
-        sup, "start_quick_tunnel", lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com")
+    _set(
+        monkeypatch,
+        sup,
+        start_quick_tunnel=lambda *_a, **_kw: (proc, "https://abc-def.trycloudflare.com"),
     )
-    monkeypatch.setattr(sup, "probe_offline_dispatch", lambda *_a, **_kw: True)
+    _set(monkeypatch, sup, probe_offline_dispatch=lambda *_a, **_kw: True)
     logs: list[str] = []
     stop = threading.Event()
     stop.set()
@@ -364,7 +379,7 @@ def test_task_entry_wires_push_mode_without_any_hub_credentials(
         )
         return 0
 
-    monkeypatch.setattr(boot, "run_one_course", fake_run)
+    _set(monkeypatch, boot, run_one_course=fake_run)
     t = _task_dir(tmp_path)
     outbox = t / "outbox"
     rc = task_mod.main(
@@ -402,7 +417,7 @@ def test_task_entry_passes_resume_it_as_the_floor(
         captured.update({"push_floor_it": spec.push_floor_it})
         return 0
 
-    monkeypatch.setattr(boot, "run_one_course", fake_run)
+    _set(monkeypatch, boot, run_one_course=fake_run)
     t = _task_dir(tmp_path)
     task = json.loads((t / "task.json").read_text(encoding="utf-8"))
     task["resume_it"] = 3
