@@ -44,6 +44,21 @@
 >
 
 
+## §525 P0-8 第九十五刀：`test_push_mode_integration` 的出站端口/退避收成三个 helper（2026-12-04）
+
+`e2e/test_push_mode_integration.py` 的 23 处 patch 里 17 处是同一形状：换
+`remote.push_client.WIRE` / `remote.hub_http.WIRE` 或把 `time.sleep` 置空。收成三个
+helper（`_push_wire` / `_hub_wire` / `_no_sleep`，参数按门禁口径显式标注
+`pytest.MonkeyPatch`，helper 本体计入 G21）：
+
+- 生产端零改动（`WIRE` 早就是公开端口对象）；
+- 该文件 **23 → 9**（3 个 helper 本体 + 6 处 `loop_transport` / `loop_remote_push`
+  的 `submit_job`/`wait_result` 与 `time.time` 留原样），全仓 G21 **1,604 → 1,590**；
+- 私有赋值 / 私有 import 不动。聚焦 66 passed，Ruff 绿。
+
+另：第九十四刀的五个 helper 补上 `pytest.MonkeyPatch` 显式注解（门禁对带类型的
+fixture 参数与别名一体计数，注解是让「装配点」在扫描里可见，不是绕过）。
+
 ## §524 P0-8 第九十四刀：`test_wire_reroll` 的出口/时钟/探针常量收成五个 helper（2026-12-04）
 
 `tests/remote/test_wire_reroll.py` 的 26 处 patch 全是「换一个出站端口 / 控一个时钟 /

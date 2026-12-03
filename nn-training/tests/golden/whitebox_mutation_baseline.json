@@ -7,7 +7,7 @@
     "e2e/test_deliver_backup_contract_e2e.py": 1,
     "e2e/test_loop_supervisor_integration.py": 15,
     "e2e/test_offline_training_e2e.py": 2,
-    "e2e/test_push_mode_integration.py": 23,
+    "e2e/test_push_mode_integration.py": 9,
     "e2e/test_run_rl.py": 5,
     "e2e/test_stream_collect_e2e.py": 1,
     "e2e/test_volume_e2e.py": 2,
