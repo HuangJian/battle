@@ -44,6 +44,20 @@
 >
 
 
+## §529 P0-8 第九十九刀：`test_remote_iter` 常量面收 `_set` 批量装配（2026-12-04）
+
+`tests/remote/test_remote_iter.py` 的 patch 面以 `common.game_watch` 的轮询常量与
+`common.platform_utils` 的核数读数为主（14 处），全是单一来源的公开模块属性。新增
+通用 helper：
+
+    _set(monkeypatch, target, **over)   # 循环里唯一一处 monkeypatch.setattr
+
+`_fast_watchdog`、`workers_cap` 配额对、以及 12 处 `game_watch.*` 调用点全部改走它；
+**生产端零改动**。该文件 **23 → 9**（helper 本体 1 + 8 处 `ITER` 端口替换 / 字符串
+target / `sys.modules` / 日志留原样），全仓 G21 **1,542 → 1,528**。聚焦 110 passed，
+Ruff 通过。（首版 helper 漏传 `monkeypatch` 实参，聚焦测试当场 3 红 —— 先测后文档的
+纪律救回。）
+
 ## §528 P0-8 第九十八刀：`test_offline_leg_retired` 的 `loop_round_steps` 三件套收 `_lrs`（2026-12-04）
 
 `tests/trainer/test_offline_leg_retired.py` 对 `trainer.loop_round_steps` 的 patch 全是

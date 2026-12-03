@@ -83,6 +83,17 @@ def _iter(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     monkeypatch.setattr(iter_rollout, "ITER", replace(iter_rollout.ITER, **over))
 
 
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第九十九刀）。
+
+    本文件的常量面（`game_watch` 的轮询参数、`platform_utils` 的核数读数）都是
+    **单一来源的公开模块属性**，调用点读模块属性 —— 逐个 setattr 只是把 G21
+    存量撑大，收成一处循环。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _mini_manifest(**over) -> dict:
     """最小合法 **iter** manifest（必填齐全；over 覆盖任意字段）。"""
     m = {
@@ -1068,8 +1079,8 @@ def test_workers_cap_reads_the_container_quota_not_the_host(
     94 —— 2.3× 超订就地消失，而不是等它把单局墙钟推过 5s 硬顶。
     """
     monkeypatch.delenv(iter_rollout.ENV_WORKERS_CAP, raising=False)
-    monkeypatch.setattr(pu, "cgroup_cpu_quota", lambda: 96)  # 容器配额（物理数目）
-    monkeypatch.setattr(pu, "affinity_cores", lambda: 224)  # 宿主机读数 / cpuset 放宽
+    # 容器配额（物理数目） vs 宿主机读数 / cpuset 放宽：effective_cores 取小。
+    _set(monkeypatch, pu, cgroup_cpu_quota=lambda: 96, affinity_cores=lambda: 224)
     assert pu.effective_cores() == 96
     assert iter_rollout.workers_cap() == 94
 
@@ -1115,14 +1126,14 @@ def _fast_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
     patch 的是 `common.game_watch` 的常量（**单一来源**）：调用点读的都是模块属性，
     所以改这一份就处处生效（import 成局部名会抄出第二份绑定，patch 不到）。
     """
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
     stub_exec(monkeypatch, bun=sys.executable, ver="")
 
 
 def test_hung_game_is_retried_then_fails_loud(tmp_path: Path, monkeypatch) -> None:
     """卡死的局：原地重跑完所有尝试，报错里**点名是哪一局**（不是只有计数）。"""
     _fast_watchdog(monkeypatch)
-    monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 2)
+    _set(monkeypatch, game_watch, GAME_MAX_ATTEMPTS=2)
     script = tmp_path / "hang.py"
     script.write_text(STUB_HANG, encoding="utf-8")
     msgs: list[str] = []
@@ -1195,7 +1206,7 @@ def test_clean_overrun_is_machine_stall_not_in_place_retry(tmp_path: Path, monke
         real_clean(jd, argv)
 
     stub_exec(monkeypatch, clean_attempt=clean)
-    monkeypatch.setattr(game_watch, "CLEAN_CEILING_SEC", 0.1)
+    _set(monkeypatch, game_watch, CLEAN_CEILING_SEC=0.1)
     games: list[list[str]] = []
     real_one = iter_rollout._run_one_game
 
@@ -1337,8 +1348,7 @@ def test_clean_attempt_removes_half_outputs_but_never_escapes_job_dir(tmp_path: 
 def test_plan_without_timeout_uses_node_fallback_cap(tmp_path: Path, monkeypatch) -> None:
     """plan 给 0 ⇒ **节点兜底硬顶**（旧口径「0 = 不限」= 卡住的局永远等下去）。"""
     _fast_watchdog(monkeypatch)
-    monkeypatch.setattr(game_watch, "DEFAULT_GAME_TIMEOUT_SEC", 0.2)
-    monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 1)
+    _set(monkeypatch, game_watch, DEFAULT_GAME_TIMEOUT_SEC=0.2, GAME_MAX_ATTEMPTS=1)
     script = tmp_path / "hang.py"
     script.write_text(STUB_HANG, encoding="utf-8")
     msgs: list[str] = []
@@ -1362,7 +1372,7 @@ def test_retry_gets_relaxed_cap_only_when_plan_did_not_set_one(tmp_path: Path, m
     _fast_watchdog(monkeypatch)
     # 基准硬顶 0.1 → 0.05（2026-09-29，§43）：判据是「**倍率**」（非显式 ⇒ ×RETRY_TIMEOUT_FACTOR，
     # 显式 ⇒ 一字不改），而硬顶值就是本用例的固有开销（两个 hang 子进程各要真跑满它）。
-    monkeypatch.setattr(game_watch, "DEFAULT_GAME_TIMEOUT_SEC", 0.05)
+    _set(monkeypatch, game_watch, DEFAULT_GAME_TIMEOUT_SEC=0.05)
     script = tmp_path / "hang.py"
     script.write_text(STUB_HANG, encoding="utf-8")
     job_dir = tmp_path / "job"
@@ -1417,7 +1427,7 @@ def test_round_logs_game_time_distribution(tmp_path: Path, monkeypatch) -> None:
 def test_slow_game_warn_names_the_game(tmp_path: Path, monkeypatch) -> None:
     """慢局（>软告警阈值、未到硬顶）⇒ 当场点名，且不影响整轮成功。"""
     _fast_watchdog(monkeypatch)
-    monkeypatch.setattr(game_watch, "SLOW_GAME_WARN_SEC", 0.1)
+    _set(monkeypatch, game_watch, SLOW_GAME_WARN_SEC=0.1)
     # 硬顶给得宽：这局只是慢（0.4s），不是卡死 —— 它必须跑完并成功
     script = tmp_path / "slow-ok.py"
     script.write_text(_STUB_SLOW.replace("@SECS@", "0.4"), encoding="utf-8")
@@ -1612,7 +1622,7 @@ def test_a_child_that_cannot_be_reaped_is_retried_in_round_never_failing(
     """
     _fast_watchdog(monkeypatch)
     # 留 2 次好让「万一走了单局重跑」在日志里看得出来（默认 3 次会把重跑藏进正常重试里）
-    monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 2)
+    _set(monkeypatch, game_watch, GAME_MAX_ATTEMPTS=2)
 
     # ⚠ 硬顶值 = 本用例的固有开销：**第一次（替身）必须把硬顶跑满**才能走到「杀不掉」
     # 那条路。判据分档：**只裁替身那一次**（`_FlakyPopen.made < fail_first` = 替身还没
@@ -1625,7 +1635,7 @@ def test_a_child_that_cannot_be_reaped_is_retried_in_round_never_failing(
             return float(base)
         return 20.0
 
-    monkeypatch.setattr(game_watch, "attempt_timeout_sec", _cap_substitute_attempt_only)
+    _set(monkeypatch, game_watch, attempt_timeout_sec=_cap_substitute_attempt_only)
     script = tmp_path / "ok.py"
     script.write_text(_STUB_SLOW.replace("@SECS@", "0"), encoding="utf-8")
     _flaky_popen(monkeypatch, script, fail_first=1)
@@ -1708,7 +1718,7 @@ def test_a_round_that_stalls_names_the_games_still_in_flight(tmp_path: Path, mon
     「谁卡住了」的就是这条。
     """
     _fast_watchdog(monkeypatch)
-    monkeypatch.setattr(game_watch, "STALL_WARN_SEC", 0.2)
+    _set(monkeypatch, game_watch, STALL_WARN_SEC=0.2)
     script = tmp_path / "slow-ok.py"
     script.write_text(_STUB_SLOW.replace("@SECS@", "0.6"), encoding="utf-8")
     msgs: list[str] = []
@@ -1728,7 +1738,7 @@ def test_a_round_that_stalls_names_the_games_still_in_flight(tmp_path: Path, mon
     # 跑得动的轮子不该有这条。注意别拿「亚秒级」当判据：xdist -n 12 满载时一个 python 桩的
     # 启动就是 ~0.5s（实测 ≤5s 警告线都被别人的用例踩到过）——这里把线放到 30s，钉的是
     # 「正常轮不报警」，不是「机器必须够快」（那正是本仓禁止的拿时长当同步）。
-    monkeypatch.setattr(game_watch, "STALL_WARN_SEC", 30.0)
+    _set(monkeypatch, game_watch, STALL_WARN_SEC=30.0)
     fast = tmp_path / "fast-ok.py"
     fast.write_text(_STUB_SLOW.replace("@SECS@", "0"), encoding="utf-8")
     msgs2: list[str] = []
@@ -1801,7 +1811,7 @@ def test_a_game_stuck_in_uncancellable_io_cannot_hold_the_round_hostage(
     def _ceiling(base: float, explicit: bool = False, reap_sec: float | None = None) -> float:
         return 0.3 if stub.calls == 0 else 60.0
 
-    monkeypatch.setattr(game_watch, "game_ceiling_sec", _ceiling)
+    _set(monkeypatch, game_watch, game_ceiling_sec=_ceiling)
     msgs: list[str] = []
     job_dir = tmp_path / "job"
     job_dir.mkdir()
@@ -1857,7 +1867,7 @@ def test_a_round_end_scan_that_never_returns_stalls_the_round_loudly(
     而**不是**把它读成「这一轮的确定性失败」（那是把机器的病记在内容头上）。
     """
     _fast_watchdog(monkeypatch)
-    monkeypatch.setattr(game_watch, "SCAN_CEILING_SEC", 0.2)
+    _set(monkeypatch, game_watch, SCAN_CEILING_SEC=0.2)
     stub = _UncancellableScan(iter_rollout.verify_shards)
     _iter(monkeypatch, verify_shards=stub)
     script = tmp_path / "ok.py"
