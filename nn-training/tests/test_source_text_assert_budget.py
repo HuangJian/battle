@@ -633,8 +633,8 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 2026-11-28 再抬口径 A 到 **1542**（+1，实测）：P0-1 第十三刀把四叶 Guard 混入迁成协作对象，
 #: 结构守卫新增「共享根只保留五个 sink」的成员闭集断言；运行期行为由真实 GuardHost 用例覆盖。
 #: 2026-11-29 再抬到 **1545**（+4，实测）：`intent_target=defense` 的本机 eval 命令判据
-#: （`--policy hier-option` / `--intent-weights` 指向同一快照 / nearest 不拼 `--target-mode` /
-#: defense 拼）——被测物是 argv 形状，没有运行期出口（flag 漏拼只会让评估跑错臂，
+#: （`--policy hier-option` / `--intent-weights` 指向同一快照 / nearest 与 defense 都显式拼
+#: `--target-mode`，2026-12-03 起 fail-closed）——被测物是 argv 形状，没有运行期出口（flag 漏拼只会让评估跑错臂，
 #: `run_local_eval_game` 照样返回）。
 #: 2026-11-30 合入 origin 37 提交后实测 **1545**（两条线的文本判据合并后净 +3）。
 #: 2026-11-30 抬到 **1547**（+2，实测）：payload 内容寻址缓存（plan/minimize-payload §4.6/M5）
@@ -663,7 +663,11 @@ ROOT = Path(__file__).resolve().parents[1]
 #:   「快照缺失 ⇒ 那门课的 job 不被刷新」时必须**响亮**报出来（`"不可用" in line for line
 #:   in logs`）。行为面已由「code.zip 字节未变 / sha 未回写」钉死，文本只剩「有没有响」——
 #:   与 JOB FAILED 那条同类：缺的是一次可见的告警，不是可观察的副作用。
-BASELINE_FORM = 1565
+#: 2026-12-03 再 +2 → **1567**：P-A eval 口径落地新增 `test_eval_spec.py` 的三条**键缺席**
+#:   判据（legacy manifest 不得伪造 `specFingerprint` / `targetMode`；非 option 线不得拼
+#:   `--target-mode`）。行为面已由 argv/行字典本身覆盖，这三条文本断言是同一行为的镜像
+#:   （口径 A 也会扫新增测试文件），按惯例抬格登记。
+BASELINE_FORM = 1567
 BASELINE_SRC = 1278
 
 

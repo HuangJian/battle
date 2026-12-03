@@ -637,6 +637,8 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let replan = DEFAULT_REPLAN
   let alpha = 0.5
   let targetMode: OptionTargetMode = 'nearest'
+  /** `--target-mode` 是否显式给过（本导出器恒为 option 线 ⇒ 必填）。 */
+  let targetModeGiven = false
   let stageJson = ''
   let courseFp = ''
   let wver = ''
@@ -686,7 +688,16 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         process.exit(2)
       }
       targetMode = v
+      targetModeGiven = true
     }
+  }
+  // fail-closed（2026-12-03）：本导出器恒为 option 线 ⇒ target 规则必须显式。
+  // 漏拼不会报错，只会让节点静默跑 nearest（与本机腿混语料）。
+  if (!targetModeGiven) {
+    console.error(
+      '[export-option-low-rollout] 必须显式给 --target-mode <nearest|defense>（不许静默 nearest）',
+    )
+    process.exit(2)
   }
   replayCodeShaOverride = codeShaArg
   if (!optionWeightsPath) {

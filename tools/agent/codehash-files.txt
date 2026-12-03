@@ -56,6 +56,9 @@ tools/agent/rollout-runner.ts
 tools/sim/export-rl-rollout.ts
 tools/sim/export-intent-rollout.ts
 tools/sim/export-goal-rollout.ts
+# P-A 评估口径（2026-12-03）：目标规则/生效规格指纹的共享契约（export-eval-game 导入它）。
+# 漏登记 ⇒ 节点拿旧指纹规则算 specFingerprint（跨口径行混账）。
+tools/sim/eval-spec.ts
 tools/sim/export-eval-game.ts
 tools/sim/export-godai-bc.ts
 # P′-4c option-low 采样器（2026-12-01 集群 rollout）：两层权重 + BCV2 --pack。

@@ -29,15 +29,14 @@ describe('optionLowRolloutArgs（与 worker/cmd.py::_option_low_cmd 同形）', 
     ])
   })
 
-  it('nearest + replan=0：不拼空 flag（导出器缺省就是 nearest/30）', () => {
+  it('nearest + replan=0：仍显式拼 --target-mode nearest（导出器 fail-closed）', () => {
     const args = optionLowRolloutArgs({
       optionWeights: '/weights/option.json',
       optionWver: '',
       replan: 0,
       targetMode: 'nearest',
     })
-    expect(args).toEqual(['--option-weights', '/weights/option.json'])
+    expect(args).toEqual(['--option-weights', '/weights/option.json', '--target-mode', 'nearest'])
     expect(args).not.toContain('--pack-memory')
-    expect(args).not.toContain('--target-mode')
   })
 })

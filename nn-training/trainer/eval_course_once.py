@@ -270,6 +270,8 @@ def _to_tool_row(row: dict, meta: dict, n_stages: int, seed0: int, games: int) -
         "node": row.get("node"),
         # 实验臂身份（2026-11-29 intent_target）：只有 defense / option 线才有；旧行无键。
         **({"targetMode": row["targetMode"]} if row.get("targetMode") else {}),
+        # 生效规格指纹（P-A，2026-12-03）：导出器一处计算，这里只透传。
+        **({"specFingerprint": row["specFingerprint"]} if row.get("specFingerprint") else {}),
         **({"optionTelemetry": row["optionTelemetry"]} if row.get("optionTelemetry") else {}),
         # option 承诺时长（2026-12-03）：只有非默认值才有该键（旧行逐字节不变）。
         **({"replanTicks": row["replanTicks"]} if row.get("replanTicks") else {}),
@@ -465,6 +467,15 @@ def _course_once_units(units: list[dict], plan: _ExecPlan) -> None:
         )
 
 
+def _mixed_spec_fingerprints(rows: list[dict]) -> list[str]:
+    """一批行里出现的生效规格指纹（去重排序）。
+
+    长度 > 1 = 跨口径混合（例如 defense 与 nearest 两条腿进了同一份账），聚合器必须拒收；
+    缺键的行是旧报告（legacy），不参与判定。
+    """
+    return sorted({str(r["specFingerprint"]) for r in rows if r.get("specFingerprint")})
+
+
 def _course_once_rows(
     spec: dict, eval_log: Path, meta: dict, n_stages: int, seed0: int, games: int
 ) -> tuple[list[dict], Path] | None:
@@ -477,6 +488,15 @@ def _course_once_rows(
         if line.strip()
     ]
     rows = [_to_tool_row(r, meta, n_stages, seed0, games) for r in raw]
+    # 跨口径拒收（P-A）：同一批 `--out` 里出现 >1 个生效规格指纹 ⇒ 不得合并成一份账。
+    # 典型场景：同一批混了 defense/nearest 两条腿，或某个单元吃了旧 spec。
+    fps = _mixed_spec_fingerprints(rows)
+    if len(fps) > 1:
+        _log(
+            f"[course-once] MIXED evalSpec {fps} — 拒写 {spec['out']}"
+            "（跨口径行不得同账合并；分两次跑或把口径对齐）"
+        )
+        return None
     rows.sort(key=lambda r: r["id"])
     out_path = Path(spec["out"]).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -536,6 +556,8 @@ def main() -> int:
         f"suppress_useless_fire={knobs.suppress_useless_fire} "
         f"suppress_lead_miss_fire={knobs.suppress_lead_miss_fire}"
         + (f" targetMode={spec['targetMode']}" if spec.get("targetMode") else "")
+        + (f" evalTargetMode={spec['evalTargetMode']}" if spec.get("evalTargetMode") else "")
+        + (f" evalSpec={spec['evalSpec']}" if spec.get("evalSpec") else "")
     )
 
     eval_log = run_dir / "eval_log.jsonl"

@@ -29,6 +29,9 @@ function runOnce(replanTicks: number, ticks: number): Record<string, unknown> {
       'hier-option',
       '--intent-weights',
       WEIGHTS,
+      // 2026-12-03 fail-closed：option 线必须显式声明 target 规则（本门只测承诺时长，固定 nearest）。
+      '--target-mode',
+      'nearest',
       '--weights',
       WEIGHTS,
       '--stage',
@@ -78,7 +81,7 @@ describe('option 承诺时长透传', () => {
     expect(slow.replanTicks).toBe(120)
   })
 
-  it.skipIf(!HAS_WEIGHTS)('缺省不写 replanTicks（旧报告形状逐字节不变）', () => {
+  it.skipIf(!HAS_WEIGHTS)('缺省不写 replanTicks（承诺时长不进报告）', () => {
     const rep = runOnce(0, 120)
     expect('replanTicks' in rep).toBe(false)
   })

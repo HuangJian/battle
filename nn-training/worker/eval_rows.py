@@ -474,6 +474,10 @@ def eval_arm_fields(manifest: dict | None) -> dict:
     # opening 接管诊断（2026-12-03）：只在真的接管时存在于报告 ⇒ 旧行不变。
     if manifest.get("opening"):
         out["opening"] = manifest["opening"]
+    # 生效规格指纹（P-A，2026-12-03）：决定行为的旋钮的规范化字符串（TS 一处计算，这里只透传）。
+    # 缺键 = 旧报告/旧行（legacy），不参与跨口径拒收。
+    if manifest.get("specFingerprint"):
+        out["specFingerprint"] = manifest["specFingerprint"]
     return out
 
 
@@ -562,6 +566,19 @@ def eval_row(
         # 缺键（旧 agent/旧报告）= None，ingest 侧进覆盖率豁免清单。
         "playerHits": manifest.get("playerHits"),
         "policy": manifest.get("policy", "nn"),
+        # 实验臂身份（2026-12-03 起 option 线恒写，含 nearest）：行必须自证 target 规则是
+        # “选择”而不是缺省。旧行/非 option 线缺键 = legacy（与 v8–v14 同约）。
+        **(
+            {"targetMode": manifest["targetMode"]}
+            if manifest.get("targetMode")
+            else {}
+        ),
+        # 生效规格指纹（P-A）：由导出器一处计算，Python 只透传（不重算，避免两份算法漂移）。
+        **(
+            {"specFingerprint": manifest["specFingerprint"]}
+            if manifest.get("specFingerprint")
+            else {}
+        ),
         "enemyTotal": manifest.get("enemyTotal"),
         "playerDeaths": manifest.get("playerDeaths"),
         "playerShots": manifest.get("playerShots"),

@@ -127,11 +127,24 @@ def eval_plan_of(course: Any) -> CloudEvalPlan:
         except Exception:
             stages = ()
     player = getattr(course, "player", None)
-    intent = str(getattr(course, "mode", "") or "") == "intent"
+    mode = str(getattr(course, "mode", "") or "")
+    intent = mode == "intent"
     target = str(getattr(course, "intent_target", "") or "") if intent else ""
+    n_seeds = max(0, int(getattr(course, "eval_games_per_stage", 0) or 0))
+    # 课程**没写**这个键时按 mode 的单一事实源补（P-A.3，2026-12-03）。
+    # 云机只读课程对象、没有 `apply_course`，不补就会拿 `CourseConfig` 的 0 ⇒ 静默 disabled。
+    # 只认 pydantic 的 `model_fields_set`：看不清「没写」与「显式 0」的输入不猜（显式 0 仍关）。
+    fields_set = getattr(course, "model_fields_set", None)
+    if n_seeds == 0 and fields_set is not None and "eval_games_per_stage" not in fields_set:
+        from biz.course_modes import MODE_DEFAULTS
+
+        raw_default = MODE_DEFAULTS.get(mode, {}).get("eval_games_per_stage", 0)
+        # MODE_DEFAULTS 的值标注为 object；ty 不接受 int(object)。只收 int/str 两种
+        # 账本里实际会写的形式，其余按 0（= 该 mode 没有 eval 点）处理。
+        n_seeds = max(0, int(raw_default)) if isinstance(raw_default, (int, str)) else 0
     return CloudEvalPlan(
         stages=stages,
-        n_seeds=max(0, int(getattr(course, "eval_games_per_stage", 0) or 0)),
+        n_seeds=n_seeds,
         eval_every=max(1, int(getattr(course, "eval_every", 1) or 1)),
         difficulty=str(getattr(course, "difficulty", "hard") or "hard"),
         max_ticks=int(getattr(course, "max_ticks", 12000) or 12000),

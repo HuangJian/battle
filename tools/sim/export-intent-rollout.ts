@@ -718,6 +718,8 @@ export function main(argv: string[] = process.argv.slice(2)): void {
   let courseFp = ''
   let corpusFp = ''
   let targetMode: OptionTargetMode = 'nearest'
+  /** `--target-mode` 是否显式给过（6 维 option 线 fail-closed）。 */
+  let targetModeGiven = false
   /** `full` = 旧路径（obs/scalars 直接落盘）；`replay` = 只落小字段 + replay 两成员。 */
   let corpusFmt: 'full' | 'replay' = 'full'
   for (let i = 0; i < args.length; i++) {
@@ -748,12 +750,22 @@ export function main(argv: string[] = process.argv.slice(2)): void {
         process.exit(2)
       }
       targetMode = v
+      targetModeGiven = true
     }
   }
   const stages = parseRange(stagesStr)
   const seeds = parseRange(seedsStr)
   mkdirSync(outDir, { recursive: true })
   const weightsText = readFileSync(weightsPath, 'utf8')
+  // fail-closed（2026-12-03）：6 槽 option 线的 target 规则必须显式。缺省 nearest 曾让
+  // defense 训练的权重在节点静默按 nearest 采样（本机 defense / 节点 nearest = 混语料）。
+  // 8 维 legacy intent 不消费该规则，保持可选（旧命令逐字节不变）。
+  if (buildIntentModelFromText(weightsText).intentDim === OPTION_DIM && !targetModeGiven) {
+    console.error(
+      '[export-intent-rollout] 6 维 option 权重必须显式给 --target-mode <nearest|defense>',
+    )
+    process.exit(2)
+  }
 
   const outcomes: Record<string, number> = {}
   let totalSamples = 0

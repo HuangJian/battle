@@ -343,10 +343,14 @@ MODE_PROFILES: dict[str, ModeProfile] = {
 #: 「跑起来了但不是那个实验」的最便宜形态。
 #: ⚠ `ent_coef` **不在这张表里**：intent 的熵系数是模块常量 0.08，而顶层 `ent_coef`
 #: 键本身无读点（见 `DEAD_KEY_MESSAGES`）——补一个缺省只会把一个死 dest 复活。
+#: `eval_games_per_stage=10`（intent/goal，2026-12-03 P-A.3）：课程不写时，云机 A 层
+#: 读到的是 `CourseConfig` 的 0 ⇒ 静默 disabled（2026-12-01 事故丢 4 个评估点）；本机
+#: 合名后是 parser 的 2 ⇒ 350 局/点变 70。10 = 350 局/点，是这 5 门课的注释、
+#: `--eval-seeds` 历史缺省与 `RLConfig` 缺省三者一致的数。**显式写 0 仍然关**。
 MODE_DEFAULTS: dict[str, dict[str, object]] = {
     "per-tick": {},
-    "intent": {"lr": 1e-4, "normalize_ret": 1},
-    "goal": {},
+    "intent": {"lr": 1e-4, "normalize_ret": 1, "eval_games_per_stage": 10},
+    "goal": {"eval_games_per_stage": 10},
     "option-low": {"lr": 1e-4, "normalize_ret": 1},
 }
 

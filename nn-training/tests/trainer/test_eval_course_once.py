@@ -210,6 +210,38 @@ def test_oneshot_runner_uses_dedicated_weight_kind() -> None:
         assert "kind=ONESHOT_EVAL_KIND" in src, f"{entry} 未把专用 kind 交给 BatchEvalRunner"
         assert inspect.cleandoc(src).count("BatchEvalRunner(") == 1
 
+def test_to_tool_row_carries_spec_fingerprint() -> None:
+    """逐局行必须自证评估口径；缺键（旧 bundle）不伪造。"""
+    meta = {("abc", 2000, 7): {"label": "w", "weightIdx": 0, "stageName": "s"}}
+    row = {
+        "stage": 2000,
+        "seed": 7,
+        "ckpt_sha16": "abc",
+        "specFingerprint": "policy=hier-option;tm=defense",
+        "targetMode": "defense",
+    }
+    out = eco._to_tool_row(row, meta, 1, 7, 1)
+    legacy = eco._to_tool_row({"stage": 2000, "seed": 7, "ckpt_sha16": "abc"}, meta, 1, 7, 1)
+    assert out["specFingerprint"] == "policy=hier-option;tm=defense"
+    assert out["targetMode"] == "defense"
+    assert legacy.get("specFingerprint") is None
+
+
+def test_mixed_spec_fingerprints() -> None:
+    """同批 >1 指纹 = 跨口径 ⇒ 拒收判据的核心（legacy 缺键不参与）。"""
+    a = {"specFingerprint": "policy=hier-option;tm=defense"}
+    b = {"specFingerprint": "policy=hier-option;tm=nearest"}
+    same = eco._mixed_spec_fingerprints([a, a])
+    mixed = eco._mixed_spec_fingerprints([a, b])
+    legacy_mixed = eco._mixed_spec_fingerprints([{}, a])
+    assert same == ["policy=hier-option;tm=defense"]
+    assert mixed == [
+        "policy=hier-option;tm=defense",
+        "policy=hier-option;tm=nearest",
+    ]
+    assert legacy_mixed == ["policy=hier-option;tm=defense"]
+
+
 def test_build_course_units_one_continuous_unit_per_weight(tmp_path) -> None:
     """用户 2026-09-19 第 2 条：**每个权重一个单元**、跨该权重全部关卡（不再 u0/u1/u2）。
 

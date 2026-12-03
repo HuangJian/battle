@@ -82,6 +82,13 @@ def test_option_low_uses_low_exporter_with_both_weights() -> None:
     assert cmd[cmd.index("--option-weights") + 1] == "nn-training/weights/opt.json"
     assert cmd[cmd.index("--target-mode") + 1] == "defense"
     assert cmd[cmd.index("--replan") + 1] == "30"
+    # 2026-12-03 fail-closed：缺省 nearest 也必须显式拼（节点不许落进缺省）。
+    nearest = _cmd(
+        option_low_rollout=True,
+        option_weights="nn-training/weights/opt.json",
+        intent_target="nearest",
+    )
+    assert nearest[nearest.index("--target-mode") + 1] == "nearest"
 
 
 def test_option_low_requires_option_weights() -> None:
@@ -108,10 +115,10 @@ def test_intent_cmd_supports_custom_stage_json() -> None:
     assert cmd[cmd.index("--replan") + 1] == "30"
 
 
-def test_intent_target_defense_appends_flag_only_when_active() -> None:
-    """defense 只追加 `--target-mode defense`；nearest（缺省）命令逐字节不变。"""
+def test_intent_target_always_appends_explicit_flag() -> None:
+    """2026-12-03 fail-closed：6 维 option 导出器要求显式值，nearest 也拼。"""
     plain = _cmd(intent_rollout=True, replan=30)
-    assert plain.count("--target-mode") == 0
+    assert plain[plain.index("--target-mode") + 1] == "nearest"
     defense = _cmd(intent_rollout=True, replan=30, intent_target="defense")
     assert defense[defense.index("--target-mode") + 1] == "defense"
     assert defense.count("--target-mode") == 1

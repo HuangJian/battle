@@ -140,6 +140,23 @@ def test_eval_plan_reads_the_course_and_gates_on_eval_every() -> None:
     assert eval_plan_of(_course(eval_stages="")).stages == (0, 1)
 
 
+def test_eval_plan_applies_mode_default_when_games_key_is_silent() -> None:
+    """P-A.3：课程没写 eval_games_per_stage 时按 mode 单一事实源补（intent=10）。
+
+    云机只读课程对象（没有 `apply_course`），不补就会拿 `CourseConfig` 的 0 ⇒ 静默 disabled。
+    显式写 0 仍然关——「没写」与「写了 0」必须可区分。
+    """
+    from biz.course_spec import CourseConfig
+
+    silent = CourseConfig(mode="intent", eval_stages="0-1")
+    assert "eval_games_per_stage" not in silent.model_fields_set
+    plan = eval_plan_of(silent)
+    assert plan.n_seeds == 10 and plan.enabled
+
+    off = CourseConfig(mode="intent", eval_stages="0-1", eval_games_per_stage=0)
+    assert not eval_plan_of(off).enabled
+
+
 def test_eval_plan_marks_intent_courses_for_the_intent_executor() -> None:
     """intent 课要带执行器与 target 规则；per-tick 课逐字节保持旧口径。
 

@@ -1627,7 +1627,8 @@ export function optionLowRolloutArgs(input: {
   const out = ['--option-weights', input.optionWeights]
   if (input.optionWver) out.push('--option-wver', input.optionWver)
   if (input.replan > 0) out.push('--replan', String(input.replan))
-  if (input.targetMode === 'defense') out.push('--target-mode', 'defense')
+  // 2026-12-03 fail-closed：导出器要求显式值，nearest 也拼（节点不许落进缺省）。
+  out.push('--target-mode', input.targetMode || 'nearest')
   return out
 }
 
@@ -1939,9 +1940,9 @@ async function runGame(
           // P′-4a option 线：一次性评估把权重按 kind='eval' 上传，直接复用本任务
           // 已缓存的 wfile（latestWeightsOfKind('intent') 在这条通道上可能是旧权重）。
           if (policy === 'hier-option') args.push('--intent-weights', wfile)
-          // intent target 规则：只对 hier-option 有定义；nearest 不拼 flag。
-          if (policy === 'hier-option' && targetMode === 'defense')
-            args.push('--target-mode', 'defense')
+          // intent target 规则（2026-12-03 fail-closed）：hier-option 必须显式拼，
+          // 缺省也拼 nearest —— agent 在这里把「没给」变成明确选择（否则节点静默跑缺省）。
+          if (policy === 'hier-option') args.push('--target-mode', targetMode || 'nearest')
           // T8.5：goal 策略权重经 kind='goal' 桶缓存。
           const gw = latestWeightsOfKind('goal')
           if (policy === 'goal' && gw) args.push('--goal-weights', gw.file)
@@ -1994,8 +1995,8 @@ async function runGame(
           args.push(...courseFpArgs(courseFp, false))
         } else {
           if (isIntentRollout && replan > 0) args.push('--replan', String(replan))
-          // defense 只改 target 规则；nearest 不拼 flag（旧命令逐字节不变）。
-          if (isIntentRollout && targetMode === 'defense') args.push('--target-mode', 'defense')
+          // 2026-12-03 fail-closed：导出器要求显式值，nearest 也拼（旧缺省路径曾静默混语料）。
+          if (isIntentRollout) args.push('--target-mode', targetMode || 'nearest')
           if (isGoalRollout) {
             args.push('--heartbeat', String(heartbeat))
             if (goalCoarse) args.push('--coarse')

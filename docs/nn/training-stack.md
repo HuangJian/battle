@@ -55,9 +55,12 @@ dashboard `server-api-route` + `worker-contribution`；决策链 `DECISIONS §20
   `profile_for` / `capability_errors`。
 - `course_spec.flat_overrides()` 只遍历账本（`kind == "arg"` 的行），手写映射表删除；
   新增 `_mode_capability` model validator：该 mode 执行链上无读点的键 = **加载期拒课**（不是告警）。
-- `tools/course_lint.py`：同一账本体检（未知键 / mode 禁写键 = error，死键 = warning，存量 v5 = info）。
-- `MODE_DEFAULTS` 在 `worker.config.apply_course` 层补（intent：`lr=1e-4` / `normalize_ret=1`，
-  课程写了就以课程为准），**刻意不进 `flat_overrides()`**——那张的语义是「课程显式写了什么」。
+- `tools/course_lint.py`：同一账本体检（未知键 / mode 禁写键 = error，死键 = warning，存量 v5 = info）；
+  **已接入门禁**：`pre-commit` 在 staged 课程文件上、`bun run pygate` 以全量模式调用
+  `tools/githook/course-lint-gate.sh`（`eval_stages` 非空必须写 `eval_games_per_stage`，显式 0 = 关闭）。
+- `MODE_DEFAULTS` 在 `worker.config.apply_course` 层补（intent：`lr=1e-4` / `normalize_ret=1`；
+  intent/goal：`eval_games_per_stage=10`，云机 `eval_plan_of` 共用同一表；课程写了就以课程为准），
+  **刻意不进 `flat_overrides()`**——那张的语义是「课程显式写了什么」。
 - eval 计数名统一：`--eval-seeds` 与 `--eval-games-per-stage` 合并为同一 action / 同一 dest
   `eval_games_per_stage`（= 课程字段同名）；缺省**按 mode**（per-tick 2 = A 池 / intent·goal 10 =
   m1 整批），rl-config 旧键 `eval_seeds` 只给 intent/goal 回落。

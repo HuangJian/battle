@@ -35,6 +35,7 @@ import { dirname, resolve } from 'path'
 import { spawnSync } from 'node:child_process'
 import { splitRoundRobin, defaultWorkerCount } from '../lib/worker-pool'
 import { flag } from '../lib/cli'
+import { consumesTargetMode, courseIntentTarget, evalSpecFingerprint } from './eval-spec'
 import { computeCodeHash } from '../agent/codehash-files'
 import { requestNodeUpgrades, resolveUpgradeBranch, upgradeLogLines } from '../lib/node-upgrade'
 import { configLocalSlots, pickDistLocal, type LocalSlotsFromConfig } from '../lib/dist-node-gate'
@@ -74,6 +75,8 @@ export const NO_WEIGHT_POLICIES: ReadonlySet<string> = new Set(['god'])
 
 interface CourseJson {
   stages?: Array<Record<string, unknown> & { name?: string }>
+  /** 训练侧 target 规则（`nearest`/`defense`）：显式键才作为 eval 的推导来源。 */
+  intent_target?: string
   /** 关卡引用（`nn-training/levels/<name>.jsonc`）：stages/difficulty/player 由关卡文件注入。 */
   level?: string
   difficulty?: string
@@ -251,6 +254,10 @@ export interface CourseOnceSpec {
   openingConnect?: boolean
   /** intent 执行器 target 规则（2026-11-29）：仅 policy=hier-option；缺席/nearest = 旧行为。 */
   targetMode?: 'nearest' | 'defense'
+  /** 解析后的 target 真值（含从课程推导）：只作日志/账本，不进 URL/argv。 */
+  evalTargetMode?: 'nearest' | 'defense'
+  /** 生效规格指纹（P-A，2026-12-03）：决定行为的旋钮的规范化字符串。 */
+  evalSpec?: string
   /** option 承诺时长（2026-12-03，仅 option 线）：省略 = 执行器默认 30。 */
   replanTicks?: number
   /** E1 诊断臂（仅 policy=intent-oracle）：true ⇒ 不提交白名单（exec 跑全链）。 */
@@ -294,6 +301,7 @@ export function buildSpec(o: {
   decisionK?: number
   openingConnect?: boolean
   targetMode?: 'nearest' | 'defense'
+  evalTargetMode?: 'nearest' | 'defense'
   replanTicks?: number
   oracleNoFilter?: boolean
   oracleFixedIntent?: string
@@ -325,8 +333,33 @@ export function buildSpec(o: {
   // 决策周期 K：仅非默认值写进 spec（缺席/10 = 老行为，spec 逐字节不变）。
   if (o.decisionK !== undefined && o.decisionK !== 10) spec.decisionK = o.decisionK
   if (o.openingConnect) spec.openingConnect = true
-  // target 规则：只有 defense 写进 spec（nearest 是缺省旧行为，spec 逐字节不变）。
+  // target 规则：只有 defense 写进 spec（nearest 是缺省旧行为，**线上** spec 逐字节不变）。
   if (o.targetMode === 'defense') spec.targetMode = 'defense'
+  // 生效规格（2026-12-03）：`targetMode` 是线上旋钮；`evalTargetMode` 是解析后的真值
+  // （显式 flag 或从课程 `intent_target` 推导），只进日志/账本，避免给缺省路径
+  // 平白加 `:tmnearest` 任务键。
+  const evalTargetMode: 'nearest' | 'defense' =
+    o.evalTargetMode ?? (o.targetMode === 'defense' ? 'defense' : 'nearest')
+  if (consumesTargetMode(o.policy)) spec.evalTargetMode = evalTargetMode
+  spec.evalSpec = evalSpecFingerprint({
+    policy: o.policy,
+    targetMode: evalTargetMode,
+    replanTicks: o.replanTicks,
+    decisionEvents: o.decisionEvents,
+    decisionK: o.decisionK,
+    openingConnect: o.openingConnect,
+    openingAll: o.openingAll,
+    openingMoveOnly: o.openingMoveOnly,
+    openingStuck: o.openingStuck,
+    pressureGate: o.pressureGate,
+    pressureWarmup: o.pressureWarmup,
+    optionDelegate: o.optionDelegate,
+    forceSlotWhen: o.forceSlotWhen,
+    forceIntentWhen: o.forceIntentWhen,
+    oracleNoFilter: o.oracleNoFilter,
+    oracleFixedIntent: o.oracleFixedIntent,
+    killTrace: o.killTrace,
+  })
   // option 承诺时长：只有非默认值写进 spec（省略 = 执行器默认 30，spec 逐字节不变）。
   if (o.replanTicks !== undefined && o.replanTicks > 0) spec.replanTicks = o.replanTicks
   // E1 诊断臂：只有 true 写进 spec（缺省默认臂，spec 逐字节不变）。
@@ -825,15 +858,19 @@ async function main(): Promise<void> {
     console.error(`[eval-course-ckpt] unknown --policy '${policy}' (${EVAL_POLICIES.join('|')})`)
     process.exit(2)
   }
-  // intent target 规则：只服务 hier-option；nearest 是缺省（不写 spec、命令不变）。
-  const targetModeRaw = arg('target-mode') ?? 'nearest'
-  if (targetModeRaw !== 'nearest' && targetModeRaw !== 'defense') {
+  // intent target 规则：显式 flag 优先；缺省从课程 `intent_target` 推导；两者都没有 ⇒ exit 2。
+  // 2026-12-03 事故：`?? 'nearest'` 让 defense 训练的权重按 nearest 评（54.29 vs 75.43）；
+  // 课程 JSONC 的 `intent_target` 只进训练侧，eval 侧必须自己把它接上，否则“写规则”是散文。
+  const targetModeRaw = arg('target-mode')
+  if (targetModeRaw !== undefined && targetModeRaw !== 'nearest' && targetModeRaw !== 'defense') {
     console.error(`[eval-course-ckpt] --target-mode 非法（${targetModeRaw}；只认 nearest|defense）`)
     process.exit(2)
   }
-  const targetMode = targetModeRaw as 'nearest' | 'defense'
-  if (targetMode === 'defense' && policy !== 'hier-option') {
-    console.error('[eval-course-ckpt] --target-mode defense 只支持 --policy hier-option')
+  const targetModeGiven = targetModeRaw !== undefined
+  if (targetModeRaw === 'defense' && !consumesTargetMode(policy)) {
+    console.error(
+      '[eval-course-ckpt] --target-mode defense 只支持 option 线（hier-option[-residual]|option-low）',
+    )
     process.exit(2)
   }
   // option 承诺时长（2026-12-03）：只服务 option 线；缺省 = 执行器默认 30（命令不变）。
@@ -931,6 +968,20 @@ async function main(): Promise<void> {
   if (!Array.isArray(stages) || stages.length === 0) {
     console.error(`[eval-course-ckpt] course has no custom stages: ${courseArg}`)
     process.exit(2)
+  }
+  // target 真值解析（fail-closed）：option 线只接受「显式 flag」或「课程显式键」。
+  // 课程没写 `intent_target` 时**不许**落回 nearest —— 那正是本刀要防的静默错配。
+  let targetMode: 'nearest' | 'defense' = targetModeRaw === 'defense' ? 'defense' : 'nearest'
+  if (!targetModeGiven && consumesTargetMode(policy)) {
+    const fromCourse = courseIntentTarget(course as unknown as Record<string, unknown>)
+    if (!fromCourse) {
+      console.error(
+        `[eval-course-ckpt] --policy ${policy} 必须显式给 --target-mode <nearest|defense>` +
+          `，或让课程声明 intent_target（${courseArg} 两者都没有）`,
+      )
+      process.exit(2)
+    }
+    targetMode = fromCourse
   }
 
   // dist 开关：默认「有 nodes 的 rl-config.json 即分布式」（与训练栈同源）；--no-dist 关。
@@ -1045,6 +1096,7 @@ async function main(): Promise<void> {
     // Hybrid opening：显式开关才开（bare 默认；hybrid 是部署口径）。
     openingConnect: flag('opening-connect') || undefined,
     targetMode,
+    evalTargetMode: targetMode,
     replanTicks: replanTicks > 0 ? replanTicks : undefined,
     oracleNoFilter: flag('oracle-no-filter') || undefined,
     oracleFixedIntent: arg('oracle-fixed-intent') || undefined,
@@ -1073,7 +1125,8 @@ async function main(): Promise<void> {
       ` distLocal=${distLocal}` +
       // 决策周期 K：仅非默认值时打印（缺席/10 = 老日志逐字不变；可审计「这批是几拍评估」）。
       (decisionK !== undefined && decisionK !== 10 ? ` decisionK=${decisionK}` : '') +
-      (targetMode === 'defense' ? ' targetMode=defense' : '') +
+      (consumesTargetMode(policy) ? ` evalTargetMode=${targetMode}` : '') +
+      ` evalSpec=${spec.evalSpec}` +
       ` iterId=${iterId} runDir=${runDir}\n`,
   )
 

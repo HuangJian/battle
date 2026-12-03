@@ -116,8 +116,15 @@ describe('spec 构造（透传给 Python 引擎的参数）', () => {
       out: 'tmp/def.jsonl',
       noNodes: false,
     }
-    expect(buildSpec({ ...base, targetMode: 'defense' }).targetMode).toBe('defense')
-    expect('targetMode' in buildSpec({ ...base, targetMode: 'nearest' })).toBe(false)
+    const defense = buildSpec({ ...base, targetMode: 'defense' })
+    expect(defense.targetMode).toBe('defense')
+    // 生效规格（P-A）：解析后的真值与指纹恒在；线上 spec 仍只写 defense。
+    expect(defense.evalTargetMode).toBe('defense')
+    expect(defense.evalSpec).toBe('policy=hier-option;tm=defense')
+    const nearest = buildSpec({ ...base, targetMode: 'nearest' })
+    expect(nearest.evalTargetMode).toBe('nearest')
+    expect(nearest.evalSpec).toBe('policy=hier-option;tm=nearest')
+    expect('targetMode' in nearest).toBe(false)
   })
 
   it('sumOptionTelemetry：逐局求和，缺诊断的局跳过', () => {

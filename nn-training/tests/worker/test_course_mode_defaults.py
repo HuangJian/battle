@@ -24,6 +24,7 @@ def _args(**kw: Any) -> Namespace:
         "mode": "intent",
         "lr": 3e-4,
         "normalize_ret": 0,
+        "eval_games_per_stage": 2,
         "kickstart_ref": False,
         "workers": 8,
     }
@@ -40,13 +41,22 @@ def test_per_tick_has_no_mode_defaults() -> None:
     assert applied_defaults("per-tick", frozenset()) == {}
 
 
-def test_intent_defaults_are_lr_and_normalize_ret() -> None:
-    assert applied_defaults("intent", frozenset()) == {"lr": 1e-4, "normalize_ret": 1}
+def test_intent_defaults_are_lr_normalize_ret_and_eval_games() -> None:
+    assert applied_defaults("intent", frozenset()) == {
+        "lr": 1e-4,
+        "normalize_ret": 1,
+        "eval_games_per_stage": 10,
+    }
+
+
+def test_goal_defaults_include_eval_games() -> None:
+    """goal 与 intent 同口径（350 局/点）；per-tick 不补（保持空表）。"""
+    assert applied_defaults("goal", frozenset()) == {"eval_games_per_stage": 10}
 
 
 def test_explicit_course_keys_win_over_mode_defaults() -> None:
     got = applied_defaults("intent", frozenset({"lr"}))
-    assert got == {"normalize_ret": 1}
+    assert got == {"normalize_ret": 1, "eval_games_per_stage": 10}
 
 
 def test_unknown_mode_has_no_defaults() -> None:
@@ -64,6 +74,17 @@ def test_apply_course_fills_intent_defaults_when_course_is_silent() -> None:
     apply_course(args, CourseConfig(mode="intent", seed_rotate=1))
     assert args.lr == 1e-4
     assert args.normalize_ret == 1
+    # P-A.3：课程没写局数时按 intent 补 10（350 局/点），不再落到 per-tick 的 2。
+    assert args.eval_games_per_stage == 10
+
+
+def test_apply_course_keeps_explicit_zero_eval_games() -> None:
+    """显式写 0 = 合法关闭（缺省补丁不得覆盖）。"""
+    from worker.config import apply_course
+
+    args = _args(mode="intent")
+    apply_course(args, CourseConfig(mode="intent", seed_rotate=1, eval_games_per_stage=0))
+    assert args.eval_games_per_stage == 0
 
 
 def test_apply_course_keeps_course_values() -> None:
@@ -81,6 +102,7 @@ def test_apply_course_does_not_touch_per_tick_args() -> None:
     args = _args(mode="per-tick")
     apply_course(args, CourseConfig(mode="per-tick", seed_rotate=1))
     assert args.lr == 3e-4 and args.normalize_ret == 0
+    assert args.eval_games_per_stage == 2
 
 
 # ---------------------------------------------------------------- eval 计数名

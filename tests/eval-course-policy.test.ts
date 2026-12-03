@@ -64,6 +64,21 @@ describe('eval-course-ckpt P′-0 fail-closed', () => {
     expect(new TextDecoder().decode(r.stderr)).toContain('--weights')
   })
 
+  it('hier-option 缺 --target-mode 且课程无 intent_target ⇒ exit 2', () => {
+    const r = runCli(
+      '--policy',
+      'hier-option',
+      '--course',
+      'nn-training/curricula/hier-option-3.jsonc',
+      '--weights',
+      'tmp/definitely-missing-weights.json',
+      '--games',
+      '1',
+    )
+    expect(r.exitCode).toBe(2)
+    expect(new TextDecoder().decode(r.stderr)).toContain('--target-mode')
+  })
+
   it('defense 只对 hier-option 开放', () => {
     const r = runCli(
       '--policy',

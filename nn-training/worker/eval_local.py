@@ -439,8 +439,11 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--intent-weights", spec.weights_snapshot]
     if spec.policy in ("goal", "goal-god"):
         cmd += ["--goal-weights", spec.weights_snapshot]
-    # intent target 规则：仅 defense 透传（nearest 命令逐字节不变）。
-    if spec.target_mode == "defense":
+    # intent target 规则（2026-12-03 fail-closed）：option 线必须显式传，nearest 也传——
+    # 导出器不许静默落回缺省（缺省曾把 defense 权重评成 54.29%）。
+    if spec.policy in ("hier-option", "hier-option-residual", "option-low"):
+        cmd += ["--target-mode", spec.target_mode or "nearest"]
+    elif spec.target_mode == "defense":
         cmd += ["--target-mode", "defense"]
     # option 承诺时长：仅非默认值透传（0 = 执行器默认 30，命令逐字节不变）。
     # ⚠ 必须在长驻池判断**之前**拼进 cmd：池按 argv 建任务参数，漏拼 = 静默跑 30。

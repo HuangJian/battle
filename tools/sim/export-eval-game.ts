@@ -54,6 +54,7 @@ import {
   BOARD,
 } from '../../src/nn/obs-encoder'
 import { buildModelFromText } from '../../src/nn/infer'
+import { consumesTargetMode, evalSpecFingerprint } from './eval-spec'
 import {
   brickAheadWithin,
   brickBlocksAdvance,
@@ -2869,6 +2870,8 @@ export function main(argv: string[]): void {
   let pressureWarmup = 0
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
+  /** `--target-mode` 是否显式给过（2026-12-03 fail-closed：option 线不许静默缺省）。 */
+  let targetModeGiven = false
   let recordOptionTelemetry = false
   /** 击杀轨迹诊断（每 500 拍）。 */
   let killTraceOn = false
@@ -2903,6 +2906,7 @@ export function main(argv: string[]): void {
         process.exit(2)
       }
       targetMode = v
+      targetModeGiven = true
     } else if (argv[i] === '--option-telemetry') recordOptionTelemetry = true
     // E1 诊断臂（仅 intent-oracle）：不提交白名单。
     else if (argv[i] === '--oracle-no-filter') oracleNoFilter = true
@@ -3123,6 +3127,41 @@ export function main(argv: string[]): void {
     )
     process.exit(2)
   }
+  // fail-closed（2026-12-03）：option 线必须显式声明 target 规则。缺省 nearest 曾让
+  // defense 训练的权重沿整条链静默按 nearest 评（54.29% vs 75.43%，
+  // `reports/target-mode-accounting-20261203.md`）——训练口径不会自动进 eval。
+  if (consumesTargetMode(policy) && !targetModeGiven) {
+    console.error(
+      `[export-eval-game] --policy ${policy} 必须显式给 --target-mode <nearest|defense>` +
+        '（不许静默落回 nearest）',
+    )
+    process.exit(2)
+  }
+  // 生效规格指纹（P-A）：决定行为的所有旋钮进指纹；权重身份走 weightsSha，不进指纹
+  // （`--weights a --weights b` 是合法多臂，掺 sha 会把正常多臂误判成跨口径）。
+  const specFingerprint = evalSpecFingerprint({
+    policy,
+    targetMode,
+    replanTicks,
+    decisionEvents,
+    decisionK,
+    openingConnect,
+    openingAll,
+    openingMoveOnly,
+    openingStuck: openingStuckTicks,
+    // 压力门只服务 `race-gated` 强制意图臂；未挂该臂时不进指纹（缺省 0.3 不是本局口径）。
+    pressureGate: forceIntentWhen === 'race-gated' ? pressureGate : undefined,
+    pressureWarmup: forceIntentWhen === 'race-gated' ? pressureWarmup : undefined,
+    optionDelegate,
+    forceSlotWhen: forceWhen !== null ? `${forceWhen}:${forceSlotIndex}` : undefined,
+    forceIntentWhen:
+      forceIntentWhen !== null
+        ? `${forceIntentWhen}@${forceIntentLead}:${forceIntentName}`
+        : undefined,
+    oracleNoFilter,
+    oracleFixedIntent,
+    killTrace: killTraceOn,
+  })
   const res = runEvalOne(
     loadIndex,
     stage,
@@ -3189,8 +3228,11 @@ export function main(argv: string[]): void {
     stage: stageIdx,
     seed,
     policy,
-    // 实验臂身份：defense 才写；nearest 旧报告形状不变。
-    ...(targetMode === 'defense' ? { targetMode } : {}),
+    // 实验臂身份：option 线恒写（含 nearest）——行必须自证「target 规则是选择而不是缺省」；
+    // 非 option 线不写（该旋钮无语义，旧报告形状不变）。
+    ...(consumesTargetMode(policy) ? { targetMode } : {}),
+    // 生效规格指纹（P-A）：聚合器按它拒收跨口径合并。
+    specFingerprint,
     // 承诺时长：只非默认值写（旧报告形状不变；读数须能反查是几拍承诺）。
     ...(replanTicks > 0 ? { replanTicks } : {}),
     ...(policy === 'hier-option-residual' ? { residualMode, residualAlpha } : {}),

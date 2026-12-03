@@ -410,7 +410,7 @@ def test_node_capability_gate() -> None:
 
 
 def test_local_eval_hier_option_defense_cmd(monkeypatch, tmp_path: Path) -> None:
-    """本机评估腿：hier-option 必须带 --intent-weights；defense 才拼 --target-mode。"""
+    """本机评估腿：hier-option 必须带 --intent-weights；target-mode 恒显式（fail-closed）。"""
     import worker.eval_local as eval_local_mod
 
     seen: list[list[str]] = []
@@ -446,7 +446,7 @@ def test_local_eval_hier_option_defense_cmd(monkeypatch, tmp_path: Path) -> None
     nearest = run("nearest", "")
     assert nearest[nearest.index("--policy") + 1] == "hier-option"
     assert nearest[nearest.index("--intent-weights") + 1] == "tmp/option.json"
-    assert "--target-mode" not in nearest
+    assert nearest[nearest.index("--target-mode") + 1] == "nearest"
 
     defense = run("defense", "defense")
     assert defense[defense.index("--target-mode") + 1] == "defense"
