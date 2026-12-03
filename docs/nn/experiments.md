@@ -7,6 +7,43 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §204 池 A 归因：4pp 缺口全在迷宫关，修法是去掉 IB/HOLD 的 target（2026-12-03）
+
+**池 A** = 128 个「God 赢我们输」的局。死因：基地被拆 **105（82.0%）** / 命耗光 23；
+其中开局崩（≤3 杀）只有 13 局，115 局都打得动（kills 中位 12）⇒ 打到一半被拆家。
+
+**排除一个诱因**：我们 idle 占比 27.0% vs God 14.7%，但 `delegate` 的 idle **29.1%** 仍能拿
+76.43% ⇒ **idle 高不是差距原因**（God 停走拍 694 > 我们 230，主动停火瞄准更多，口径不可直比）。
+
+**真根因 = 迷宫关**
+
+| 臂 | 6 个迷宫/砖墙关 | 其余 29 关 |
+|---|---:|---:|
+| 原始（54.29%） | 33.3% | 58.6% |
+| hunt-fix（72.43%） | **45.0%** | 78.1% |
+| **delegate（76.43%）** | **63.3%** | 79.1% |
+| God（79.00%） | **62.5%** | 82.4% |
+
+配对 hunt-fix vs delegate：只 delegate 赢 116 / 只 hunt-fix 赢 88（净 +28），
+「只 delegate 赢」全在 2003/2023/2007/2027/2010/2018（窄通道砖墙关）；
+「只 hunt-fix 赢」在 2014/2019/2013（开阔关）。
+
+**机制**：`hunt-fix` 只改 HUNT，**IB/HOLD 仍填 `targetKind`（anchor/enemy）** ⇒ `NNOption`
+在迷宫地形里自己 A* 到锚点、**把玩家卡在砖墙后面**（白名单的 `navigate`/`carvePath` 不参与）。
+`delegate` 三类全 `none` ⇒ 执行交回候选链（含 `carvePath`/`baseConnectClear`），迷宫关 45→63.3%。
+
+**90% 的新起点**：`delegate` vs God 配对 = 都赢 442 / 只 God 111 / 只 delegate 93 / 都输 **54**，
+净差 18 局（2.57pp，p=0.234 不显著）。90% 需 630，delegate 535 ⇒ 差 95，
+可救池 111+54=165 ⇒ 需救 58%（修前需救 96%，现实得多）。
+
+**建议**：把 `--option-delegate` 变默认（IB/HOLD 也不填 `targetKind`），代价是废掉
+`intent_target=defense` 变体（`targetId`），收益 +4pp、迷宫关 +18.3pp。
+
+**产物**：`reports/pool-a-attrib-20261203.md`、`tmp/pool-a-attrib.py`、
+`tmp/e1-gap/{hunt-fix,delegate,god}-kt/rows.jsonl`。
+
+---
+
 ## §203 效率与曲线：我们已是 God 的镜像，90% 必须越出它的执行体系（2026-12-03）
 
 **口径**：`hunt-fix`（72.43%）与 `god`（79.00%）各 700 局同面板，带 `--kill-trace`
