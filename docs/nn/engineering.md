@@ -44,6 +44,20 @@
 >
 
 
+## §520 P0-8 第九十刀：核数探测测试收成 `CoresPorts`（2026-12-03）
+
+`tests/common/test_platform_utils_cores.py` **40 → 3**。`common/platform_utils.py` 新增
+`CoresPorts` / `CORES`（末置 dataclass，缺省 `None` ⇒ 调用点 `(CORES.x or x)`）：
+
+- 读面：`read_text`（`/proc` 三处 + cpuinfo）、`cgroup_quota`、`affinity`、`host_physical`、
+  `cpu_count`；组合口径：`effective_cores`、`physical_cores`（`pytest_workers` 的上界与
+  `cores_note()` 里的读数也走端口）。
+- 测试 helper `_cores(monkeypatch, **over: object)`（`replace(pu.CORES, **over)`）：38 处
+  `patch pu.<名>` / `patch pu.os.cpu_count` 一次装配；`_fake_fs` 的 `read_text` 也走它。
+- 剩 3 = helper 自身 + `patch pu.sys.platform`（1 处，宿主平台判定，属跨模块解释器事实）+
+  `urlopen` 之外无其它；先例同 `RelayPorts`，不为 1 处打桩塞 `sys.platform` 端口。
+- 全仓 G21 1,702 → 1,665（266 文件），私有赋值 / 私有 import 不动。
+
 ## §519 P0-8 第八十九刀：节点工具链测试收成 `ToolPorts`（2026-12-03）
 
 `tests/remote/test_node_toolchain.py` **43 → 2**。`remote/node_toolchain.py` 新增
