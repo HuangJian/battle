@@ -114,6 +114,7 @@ def check_node_capabilities(
     stage_json: str | None = "",
     target_mode: str = "",
     option_low_rollout: bool = False,
+    replan_ticks: int = 0,
 ) -> None:
     """节点能力握手（fail-closed）：缺能力位的旧 agent 一律拒派，绝不静默降级。
 
@@ -150,6 +151,14 @@ def check_node_capabilities(
             0,
             f"node {node_id} 缺 targetModeSupport 能力位（旧 agent）——"
             "intent target=defense 任务被拒；不降级（否则节点静默跑 nearest）",
+        )
+    # option 承诺时长（2026-12-03）：旧 agent 的 eval 分支不认 replanTicks，
+    # 会静默跑默认 30 ⇒ 整批「120 拍承诺」的读数其实是 30 拍的，且看不出来。
+    if int(replan_ticks or 0) > 0 and not ping.get("evalReplanSupport"):
+        raise DistError(
+            0,
+            f"node {node_id} 缺 evalReplanSupport 能力位（旧 agent）——"
+            f"replanTicks={int(replan_ticks)} 评估任务被拒；不降级（否则节点静默跑 30）",
         )
     if bool(getattr(args, "rollout_argmax", False)) and not ping.get("greedyRolloutSupport"):
         raise DistError(
@@ -238,6 +247,11 @@ class FetchTaskSpec:
     #: 只有 defense 进 URL（旧 URL 逐字节不变）；agent 缺能力位时由
     #: `check_node_capabilities` fail-closed 拒派。
     target_mode: str = ""
+    #: option 承诺时长（2026-12-03，仅 mode=eval 的 option 线）：0 = 执行器默认 30。
+    #: 只有非 0 进 URL（`replanTicks=<n>`；旧 URL 逐字节不变）；agent 缺
+    #: `evalReplanSupport` 能力位时 fail-closed 拒派（旧 agent 会静默跑 30）。
+    #: 与 rollout 的 `replan` 分开：那个只进 export-intent-rollout，eval 侧不消费。
+    replan_ticks: int = 0
     #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
@@ -304,6 +318,9 @@ def task_params(spec: FetchTaskSpec) -> dict:
         params["corpusFmt"] = "replay"
     if str(spec.target_mode or "") == "defense":
         params["targetMode"] = "defense"
+    # option 承诺时长（2026-12-03）：仅非 0 透传（缺席 = 执行器默认 30，URL 逐字节不变）。
+    if int(spec.replan_ticks) > 0:
+        params["replanTicks"] = str(int(spec.replan_ticks))
     # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。
     if spec.option_wver:
         params["optionWver"] = spec.option_wver
@@ -347,6 +364,7 @@ def task_params(spec: FetchTaskSpec) -> dict:
                     target_mode=str(params.get("targetMode", "")),
                     option_weight_sha=str(params.get("optionWver", "")),
                     option_alpha=str(params.get("optionAlpha", "")),
+                    replan_ticks=str(params.get("replanTicks", "")),
                 )
             )
         )

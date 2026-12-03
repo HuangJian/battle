@@ -271,6 +271,8 @@ def _to_tool_row(row: dict, meta: dict, n_stages: int, seed0: int, games: int) -
         # 实验臂身份（2026-11-29 intent_target）：只有 defense / option 线才有；旧行无键。
         **({"targetMode": row["targetMode"]} if row.get("targetMode") else {}),
         **({"optionTelemetry": row["optionTelemetry"]} if row.get("optionTelemetry") else {}),
+        # option 承诺时长（2026-12-03）：只有非默认值才有该键（旧行逐字节不变）。
+        **({"replanTicks": row["replanTicks"]} if row.get("replanTicks") else {}),
     }
 
 
@@ -398,6 +400,9 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.opening_connect = bool(spec.get("openingConnect"))
     # intent target 规则（2026-11-29）：空 = nearest；defense 只对 policy=hier-option。
     args.target_mode = str(spec.get("targetMode") or "")
+    # option 承诺时长（2026-12-03）：0/缺席 = 执行器默认 30；非 0 由 eval_rule_kwargs
+    # 透传到本机 `--replan-ticks` 与远端 `?replan=`（节点拼同一旗标）。
+    args.replan_ticks = int(spec.get("replanTicks") or 0)
     return args
 
 

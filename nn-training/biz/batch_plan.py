@@ -155,6 +155,10 @@ def eval_rule_kwargs(args: object) -> dict:
         "opening_connect": bool(getattr(args, "opening_connect", False)),
         # intent target 规则（2026-11-29）：空 = nearest；defense 只对 hier-option 有意义。
         "target_mode": str(getattr(args, "target_mode", "") or ""),
+        # option 承诺时长（2026-12-03）：0 = 执行器默认 30。plan §4.10 的 commit
+        # 120/240/360 一直没实现（`hier-option-executor.ts:150` 恒 30），本旋钮是
+        # 第一次能把它当变量测。只有 option 线消费，其余策略忽略。
+        "replan_ticks": int(getattr(args, "replan_ticks", 0) or 0),
     }
 
 

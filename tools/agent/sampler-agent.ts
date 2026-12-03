@@ -1962,6 +1962,10 @@ async function runGame(
         if (suppressLeadMissFire) args.push('--suppress-lead-miss-fire')
         // Hybrid opening：评估局套 opening controller（默认条件接管）。
         if (openingConnect) args.push('--opening-connect')
+        // option 承诺时长（2026-12-03）：只对 option 线有语义；`replan > 0` 才拼，
+        // 缺省 = 执行器默认 30（旧命令逐字节不变）。漏拼 = 静默跑 30 ⇒ 整批
+        // 「120 拍承诺」的读数作废，所以 trainer 侧有 evalReplanSupport 能力门。
+        if (replan > 0 && policy === 'hier-option') args.push('--replan-ticks', String(replan))
       } else {
         args.push('--stages', String(stage), '--seeds', String(seed))
         // greedy 分层采集（plan/greedy-outcome-quota rev5）：**所有节点**都要能按 argmax
@@ -2258,6 +2262,10 @@ export function taskKey(
   // （μ 不同 ⇒ 行为不同）⇒ 仅非默认（非空）时进 `:oa<α>`。不加这段的后果：
   // 节点 resultCache 会把 α=0.25 的行当成 α=1.0 的行返回，扫描结论整体失真。
   oa = '',
+  // option 承诺时长（2026-12-03）：同一 (stage, seed) 在 30/120/240 拍承诺下是**不同的局**
+  // ⇒ 仅非空时进 `:rp<n>`（键尾最后一段；Python `common.task_key` 同配方）。
+  // 不加这段的后果：节点 resultCache 会把 120 拍承诺的行当成 30 拍的行返回。
+  rp = '',
 ): string {
   let base: string
   if (sjHash && courseFp)
@@ -2265,7 +2273,7 @@ export function taskKey(
   else if (sjHash) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:${sjHash}`
   else if (courseFp) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:c${courseFp.slice(0, 16)}`
   else base = `${iterId}:${mode}:${kind}:${stage}:${seed}`
-  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}${ow ? `:ow${ow.slice(0, 16)}` : ''}${oa ? `:oa${oa}` : ''}`
+  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}${ow ? `:ow${ow.slice(0, 16)}` : ''}${oa ? `:oa${oa}` : ''}${rp ? `:rp${rp}` : ''}`
 }
 
 function beginTask(
@@ -2678,6 +2686,12 @@ async function handle(req: Request): Promise<Response> {
     const policy = url.searchParams.get('policy') ?? 'nn'
     // M8：意图 rollout 的 replan cadence（export-intent-rollout --replan；缺省 0=不传）。
     const replan = parseInt(url.searchParams.get('replan') ?? '0', 10)
+    // option 承诺时长（2026-12-03）：eval 侧专用（`--replan-ticks`，只对 hier-option）。
+    // 与 rollout 的 `replan` 分开解析：两者进不同导出器，混成一个键会让 taskKey
+    // 把「eval 120 拍」与「rollout 120 拍」当同一局缓存。
+    const replanTicks = parseInt(url.searchParams.get('replanTicks') ?? '0', 10)
+    if (replanTicks < 0 || replanTicks > 3600)
+      return jsonResponse({ error: `replanTicks invalid: ${replanTicks}` }, 400)
     // BC 语料任务（2026-09-13 legacy / 2026-11-05 v6）：
     // - mode=bc：God-AI 教师自对弈，无权重语义；
     // - mode=bc-v6：策略权重（wver=label_policy sha）+ labelMode 决定 argmax/sampled。
@@ -2823,6 +2837,7 @@ async function handle(req: Request): Promise<Response> {
       targetMode,
       optionWver,
       optionAlphaRaw ?? '',
+      replanTicks > 0 ? String(replanTicks) : '',
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -2858,7 +2873,9 @@ async function handle(req: Request): Promise<Response> {
         mode,
         kind,
         policy,
-        replan,
+        // 承诺 cadence：eval 用 replanTicks（--replan-ticks），rollout 用 replan
+        // （--replan）。mode 互斥 ⇒ 合并成一个槽不产生歧义。
+        mode === 'eval' ? replanTicks || replan : replan,
         parseInt(url.searchParams.get('heartbeat') ?? '240', 10),
         url.searchParams.get('goalCoarse') === '1',
         url.searchParams.get('dodge') ?? '',
@@ -2913,7 +2930,8 @@ async function handle(req: Request): Promise<Response> {
           mode,
           kind,
           policy,
-          replan,
+          // 承诺 cadence：eval 用 replanTicks（--replan-ticks），rollout 用 replan。
+          mode === 'eval' ? replanTicks || replan : replan,
           parseInt(url.searchParams.get('heartbeat') ?? '240', 10),
           url.searchParams.get('goalCoarse') === '1',
           url.searchParams.get('dodge') ?? '',
@@ -3021,6 +3039,8 @@ async function handle(req: Request): Promise<Response> {
     // α 扫描键后缀（与提交端同配方）：漏读的后果是 α=0.25 的异步轮询去取 α=1.0 的键
     // ⇒ 必 404（然后重试成缺失行），不会静默串味，但仍然白跑。
     const oaPoll = url.searchParams.get('optionAlpha') ?? ''
+    // option 承诺时长键后缀（与提交端同配方）；漏读 = 异步轮询取错键 ⇒ 必 404。
+    const rpPoll = url.searchParams.get('replanTicks') ?? ''
     const key = taskKey(
       iterId,
       mode,
@@ -3041,6 +3061,7 @@ async function handle(req: Request): Promise<Response> {
       tmPoll,
       owPoll,
       oaPoll,
+      rpPoll,
     )
     const cached = resultCache.get(key)
     if (cached) {
@@ -3216,6 +3237,10 @@ async function handle(req: Request): Promise<Response> {
       suppressLeadMissFireSupport: true,
       // Hybrid opening：`/v1/task?openingConnect=1` 时 eval/rollout 拼 --opening-connect。
       openingConnectSupport: true,
+      // option 承诺时长支持位（2026-12-03）：`/v1/task?replanTicks=<n>` 时 eval 局拼
+      // `--replan-ticks <n>`（只对 hier-option）。旧 agent 会静默跑默认 30 ⇒
+      // trainer 对 replanTicks>0 一律拒派（fail-closed，同 decisionKSupport）。
+      evalReplanSupport: true,
       // replay 语料支持位（plan/replay-corpus.plan.md P2）：`?corpusFmt=replay` 时
       // export-rl-rollout 逐局录 replay、不产 obs/scalars/extra。旧 agent 无此字段 ⇒
       // 训练侧只在有此能力位的节点上派 replay 任务（fail-closed，同 decisionKSupport）。

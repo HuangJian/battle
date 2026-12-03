@@ -365,17 +365,19 @@ class EvalGameSpec:
     opening_connect: bool = False
     #: intent target 规则（2026-11-29）：空 = nearest；`defense` 透传为 `--target-mode`。
     target_mode: str = ""
+    #: option 承诺时长（2026-12-03）：0 = 执行器默认 30；>0 透传为 `--replan-ticks`。
+    #: 只对 option 线（hier-option / -residual / option-low）有语义。
+    replan_ticks: int = 0
 
 
-def run_local_eval_game(spec: EvalGameSpec) -> dict:
-    """本机直跑一局贪心评估（与节点 agent 同一 runner / 同一报告 schema）。
+def eval_argv(spec: EvalGameSpec) -> list[str]:
+    """一局 eval 的完整 argv（**纯函数**：只读 spec，不碰盘/不起进程）。
 
-    权重必须传**派发时刻的冻结快照**而非 rl_path——主循环 PPO 写回会原地覆盖
-    rl_path，本地局读错版本就是对账灾难。失败抛异常交 worker 回队/放弃；
-    成功返回补齐 wver/mode 回显的 manifest（mode 戳在 agent 路径由 agent 盖，
-    本地路径由这里盖——validate_eval_result 的对账项）。
+    抽出来的理由：argv 是「本机腿与节点腿是否同口径」的唯一事实源，此前只能靠
+    monkeypatch 子进程捕获来断言（`tests/test_whitebox_mutation_budget.py` 对
+    monkeypatch 只减不增）。纯函数让单测直接对拍，同时保证 `run_local_eval_game`
+    与长驻池送的是同一份 argv（池按 `cmd[1:]` 建任务）。
     """
-    spec.out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         spec.bun,
         # 单一来源（`common/protocol.EVAL_SCRIPT`）：池按脚本名建，两侧写两份就等着谁先漂
@@ -418,6 +420,10 @@ def run_local_eval_game(spec: EvalGameSpec) -> dict:
     # intent target 规则：仅 defense 透传（nearest 命令逐字节不变）。
     if spec.target_mode == "defense":
         cmd += ["--target-mode", "defense"]
+    # option 承诺时长：仅非默认值透传（0 = 执行器默认 30，命令逐字节不变）。
+    # ⚠ 必须在长驻池判断**之前**拼进 cmd：池按 argv 建任务参数，漏拼 = 静默跑 30。
+    if int(spec.replan_ticks) > 0:
+        cmd += ["--replan-ticks", str(int(spec.replan_ticks))]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:
@@ -438,6 +444,19 @@ def run_local_eval_game(spec: EvalGameSpec) -> dict:
         cmd += ["--opening-connect"]
     if spec.replay_dir:
         cmd += ["--replay", spec.replay_dir]
+    return cmd
+
+
+def run_local_eval_game(spec: EvalGameSpec) -> dict:
+    """本机直跑一局贪心评估（与节点 agent 同一 runner / 同一报告 schema）。
+
+    权重必须传**派发时刻的冻结快照**而非 rl_path——主循环 PPO 写回会原地覆盖
+    rl_path，本地局读错版本就是对账灾难。失败抛异常交 worker 回队/放弃；
+    成功返回补齐 wver/mode 回显的 manifest（mode 戳在 agent 路径由 agent 盖，
+    本地路径由这里盖——validate_eval_result 的对账项）。
+    """
+    spec.out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = eval_argv(spec)
     t0 = time.time()
     lab = game_watch.game_label(spec.stage, spec.seed)
     # 长驻池优先（§22.7）：与一次性同行径的 argv、同样的硬顶与告警口径；池没能服务（超时/

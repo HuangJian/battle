@@ -22,7 +22,7 @@ from common.task_key import TaskKeySpec, task_key
 
 #: `(字段名, 缺省值)` —— 与收进 spec 之前的 16 个参数逐一对齐（前 5 个无缺省），
 #: 2026-11-29 新增 `target_mode`（intent_defense 实验）、2026-12-02 新增 `option_alpha`
-#: （节点 α 参数化）后 = 19。
+#: （节点 α 参数化）、2026-12-03 新增 `replan_ticks`（option 承诺时长）后 = 20。
 EXPECTED_FIELDS = [
     ("iter_id", dataclasses.MISSING),
     ("mode", dataclasses.MISSING),
@@ -43,6 +43,7 @@ EXPECTED_FIELDS = [
     ("target_mode", ""),
     ("option_weight_sha", ""),
     ("option_alpha", ""),
+    ("replan_ticks", ""),
 ]
 
 
@@ -51,7 +52,7 @@ def _bare() -> TaskKeySpec:
 
 
 def test_spec_is_frozen_and_fully_keyword_only() -> None:
-    """frozen：错就抛，不静默改；kw_only：19 个同型字段不许靠位置传。"""
+    """frozen：错就抛，不静默改；kw_only：20 个同型字段不许靠位置传。"""
     spec = _bare()
     field = sorted(f.name for f in dataclasses.fields(TaskKeySpec))[0]  # 变量而非字面量
     with pytest.raises(dataclasses.FrozenInstanceError):

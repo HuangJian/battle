@@ -151,6 +151,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "opening_connect": False,
         # intent target 规则：空 = nearest（defense 才透传 --target-mode）。
         "target_mode": "",
+        # option 承诺时长：0 = 执行器默认 30（非 0 才透传 --replan-ticks）。
+        "replan_ticks": 0,
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))

@@ -248,6 +248,8 @@ export interface CourseOnceSpec {
   openingConnect?: boolean
   /** intent 执行器 target 规则（2026-11-29）：仅 policy=hier-option；缺席/nearest = 旧行为。 */
   targetMode?: 'nearest' | 'defense'
+  /** option 承诺时长（2026-12-03，仅 option 线）：省略 = 执行器默认 30。 */
+  replanTicks?: number
 }
 
 export function buildSpec(o: {
@@ -267,6 +269,7 @@ export function buildSpec(o: {
   decisionK?: number
   openingConnect?: boolean
   targetMode?: 'nearest' | 'defense'
+  replanTicks?: number
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -288,6 +291,8 @@ export function buildSpec(o: {
   if (o.openingConnect) spec.openingConnect = true
   // target 规则：只有 defense 写进 spec（nearest 是缺省旧行为，spec 逐字节不变）。
   if (o.targetMode === 'defense') spec.targetMode = 'defense'
+  // option 承诺时长：只有非默认值写进 spec（省略 = 执行器默认 30，spec 逐字节不变）。
+  if (o.replanTicks !== undefined && o.replanTicks > 0) spec.replanTicks = o.replanTicks
   return spec
 }
 
@@ -781,6 +786,20 @@ async function main(): Promise<void> {
     console.error('[eval-course-ckpt] --target-mode defense 只支持 --policy hier-option')
     process.exit(2)
   }
+  // option 承诺时长（2026-12-03）：只服务 option 线；缺省 = 执行器默认 30（命令不变）。
+  const replanTicksRaw = arg('replan-ticks')
+  const replanTicks = replanTicksRaw === undefined ? 0 : parseInt(replanTicksRaw, 10)
+  if (
+    replanTicksRaw !== undefined &&
+    (!Number.isFinite(replanTicks) || replanTicks < 1 || replanTicks > 3600)
+  ) {
+    console.error('[eval-course-ckpt] --replan-ticks 必须是 1..3600 的整数')
+    process.exit(2)
+  }
+  if (replanTicks > 0 && policy !== 'hier-option') {
+    console.error('[eval-course-ckpt] --replan-ticks 只支持 --policy hier-option')
+    process.exit(2)
+  }
   // goal 层测试：nn-goal 的外部目标源（god|heuristic）+ 软偏置强度，透传 env/payload。
   if (policy === 'nn-goal') {
     const src = arg('goal-source') ?? 'god'
@@ -946,6 +965,7 @@ async function main(): Promise<void> {
     // Hybrid opening：显式开关才开（bare 默认；hybrid 是部署口径）。
     openingConnect: flag('opening-connect') || undefined,
     targetMode,
+    replanTicks: replanTicks > 0 ? replanTicks : undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

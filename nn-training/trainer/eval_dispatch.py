@@ -114,7 +114,7 @@ class EvalDispatchSpec:
     local_fallback_only: bool = False
 
 
-def _capability_skip(
+def capability_skip(
     args: argparse.Namespace | SimpleNamespace, ping: dict, nid: str, need_sj: bool
 ) -> str | None:
     """能力位门：返回该节点的跳过文案（`None` = 合格）。
@@ -172,6 +172,14 @@ def _capability_skip(
             "suppressLeadMissFireSupport",
             "suppressLeadMissFireSupport 能力位",
             "预测门",
+        ),
+        (
+            # option 承诺时长（2026-12-03）：旧 agent 的 eval 分支不拼 --replan-ticks，
+            # 会静默跑默认 30 ⇒ 整批读数其实全是 30 拍的。
+            int(getattr(args, "replan_ticks", 0) or 0) > 0,
+            "evalReplanSupport",
+            "evalReplanSupport 能力位",
+            "option 承诺时长",
         ),
     )
     for enabled, key, need, label in gates:
@@ -688,7 +696,7 @@ class EvalDispatcher:
                     f" — 本轮不参与"
                 )
                 continue
-            skip = _capability_skip(args, ping, nid, need_sj)
+            skip = capability_skip(args, ping, nid, need_sj)
             if skip:
                 _log(skip)
                 continue

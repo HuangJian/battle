@@ -947,6 +947,12 @@ export function runEvalOne(
   optionLowForceV6 = false,
   /** P′-4c 诊断：hold=1 走 legacy 观测量（dir=null/holding=false），只留移动拍的 v6 开火门。 */
   optionLowHoldNull = false,
+  /**
+   * option 承诺时长（拍）：`HierOptionExecutor.replanEvery` 的覆盖。0/缺省 = 策略默认 30。
+   * plan §4.10 拍板 commit=120/240/360，但实现一直恒为 30（`hier-option-executor.ts:150`）
+   * ⇒ 承诺粒度从未被测过。只影响 option 线（hier-option / -residual / option-low）。
+   */
+  replanTicks = 0,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1005,6 +1011,8 @@ export function runEvalOne(
     | GoalExecutor
     | GodAIInput
     | null = null
+  // 承诺粒度覆盖：0/缺省 ⇒ undefined ⇒ 执行器默认（30），旧调用逐字节不变。
+  const replanEvery = replanTicks > 0 ? replanTicks : undefined
   if (isIntent) {
     exec = new IntentExecutor(world, {
       weightsText: intentWeightsText,
@@ -1015,6 +1023,7 @@ export function runEvalOne(
       weightsText: intentWeightsText,
       rng: new RNG((seed ^ 0x9e3779b9) >>> 0), // 与 intent-exec 同源 RNG
       targetMode,
+      replanEvery,
     })
   } else if (isHierOptionResidual) {
     exec = new HierOptionResidualExecutor(world, {
@@ -1025,6 +1034,7 @@ export function runEvalOne(
       // 混合同源 RNG（与 option 执行器分开；同 seed 可复现）。
       rng: new RNG((seed ^ 0x9e3779b9) >>> 0),
       targetMode,
+      replanEvery,
     })
   } else if (isOptionLow) {
     exec = new OptionLowExecutor(world, {
@@ -1036,6 +1046,7 @@ export function runEvalOne(
       targetMode,
       forceV6: optionLowForceV6,
       holdNull: optionLowHoldNull,
+      replanEvery,
     })
   } else if (isGoal) {
     exec = new GoalExecutor(world, {
@@ -2381,6 +2392,8 @@ export function main(argv: string[]): void {
   let optionLowWeightsPath = ''
   let optionLowAlpha = 0.5
   let promiseTicks = 0
+  /** option 承诺时长覆盖（0 = 执行器默认 30）。 */
+  let replanTicks = 0
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
@@ -2444,7 +2457,15 @@ export function main(argv: string[]): void {
       }
       optionLowAlpha = v
     } else if (argv[i] === '--promise-ticks') promiseTicks = parseInt(argv[++i], 10)
-    else if (argv[i] === '--wver') wver = argv[++i]
+    // option 承诺时长（拍）：只影响 option 线；缺省 0 = 执行器默认 30（旧报告逐字节不变）。
+    else if (argv[i] === '--replan-ticks') {
+      const v = parseInt(argv[++i], 10)
+      if (!Number.isFinite(v) || v < 1 || v > 3600) {
+        console.error('[export-eval-game] --replan-ticks 必须是 1..3600 的整数')
+        process.exit(2)
+      }
+      replanTicks = v
+    } else if (argv[i] === '--wver') wver = argv[++i]
     else if (argv[i] === '--node-label') nodeLabel = argv[++i]
     else if (argv[i] === '--pack') packPath = argv[++i]
     // M1d：课程自定义关 stageJson + lives/level 覆盖（与 export-rl-rollout 同规）
@@ -2588,6 +2609,11 @@ export function main(argv: string[]): void {
     residualAlpha,
     optionLowWeightsText,
     optionLowAlpha,
+    // G2 归因臂的两个诊断开关只在程序内调用（无 argv）；CLI 恒为默认 False。
+    false,
+    false,
+    // 承诺时长：0 = 执行器默认（30）⇒ 旧命令的报告逐字节不变。
+    replanTicks,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。
@@ -2602,6 +2628,8 @@ export function main(argv: string[]): void {
     policy,
     // 实验臂身份：defense 才写；nearest 旧报告形状不变。
     ...(targetMode === 'defense' ? { targetMode } : {}),
+    // 承诺时长：只非默认值写（旧报告形状不变；读数须能反查是几拍承诺）。
+    ...(replanTicks > 0 ? { replanTicks } : {}),
     ...(policy === 'hier-option-residual' ? { residualMode, residualAlpha } : {}),
     ...(policy === 'option-low' ? { optionLowAlpha } : {}),
     ...(res.optionTelemetry ? { optionTelemetry: res.optionTelemetry } : {}),

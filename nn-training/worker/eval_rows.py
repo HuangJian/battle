@@ -457,6 +457,11 @@ def eval_arm_fields(manifest: dict | None) -> dict:
         return out
     if manifest.get("targetMode"):
         out["targetMode"] = manifest["targetMode"]
+    # option 承诺时长（2026-12-03）：只在非默认值时存在于报告 ⇒ 旧行逐字节不变。
+    # 必须有它：跨档读数（30/120/240）混在一册时，否则无法反查这一行是几拍承诺。
+    rp = manifest.get("replanTicks")
+    if rp:
+        out["replanTicks"] = rp
     if manifest.get("optionTelemetry"):
         out["optionTelemetry"] = manifest["optionTelemetry"]
     return out

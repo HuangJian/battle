@@ -60,6 +60,9 @@ class TaskKeySpec:
     #: P′-4c α 扫描（2026-12-02）：同一 (stage, seed) 在不同 α 下 μ 不同 ⇒ 不同的局。
     #: 仅非空时追加键尾 `:oa<α>`（缺省空 = 旧键逐字节不变）。
     option_alpha: str = ""
+    #: option 承诺时长（2026-12-03）：同一 (stage, seed) 在 30/120/240 拍承诺下是不同局
+    #: ⇒ 仅非空时追加键尾 `:rp<n>`（缺省空 = 旧键逐字节不变）。
+    replan_ticks: str = ""
 
 
 def task_key(spec: TaskKeySpec) -> str:
@@ -95,4 +98,5 @@ def task_key(spec: TaskKeySpec) -> str:
         + (f":tm{spec.target_mode}" if spec.target_mode else "")
         + (f":ow{spec.option_weight_sha[:16]}" if spec.option_weight_sha else "")
         + (f":oa{spec.option_alpha}" if spec.option_alpha else "")
+        + (f":rp{spec.replan_ticks}" if spec.replan_ticks else "")
     )
