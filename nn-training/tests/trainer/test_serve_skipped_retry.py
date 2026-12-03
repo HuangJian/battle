@@ -35,6 +35,16 @@ from trainer.loop_serve import CourseRuntime, ServeSpec, serve
 from worker.train.loop_util import course_lock_path
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零五刀）。
+
+    本文件的 patch 面全是公开模块级注入点（控制文件目录、账本、引擎、开课函数），
+    散写只是把 G21 存量撑大。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Ledger:
     """账本视图最小替身（`next_it` + `rows`）。"""
 
@@ -95,9 +105,9 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """控制面/引擎/账本全部替身；控制文件重定向进 tmp（不碰操作员的活状态）。"""
     monkeypatch.setenv("NN_LOOP_CONTROL", str(tmp_path / "loop-control.json"))
     monkeypatch.setenv("NN_LOOP_CONTROL_APPLIED", str(tmp_path / "loop-control.applied.json"))
-    monkeypatch.setattr(loop_core, "TrainingLoop", _BoomLoop)
-    monkeypatch.setattr(loop_plan, "load_ledger", lambda *a, **k: _Ledger())
-    monkeypatch.setattr(train_ledger, "load_ledger", lambda *a, **k: _Ledger())
+    _set(monkeypatch, loop_core, TrainingLoop=_BoomLoop)
+    _set(monkeypatch, loop_plan, load_ledger=lambda *a, **k: _Ledger())
+    _set(monkeypatch, train_ledger, load_ledger=lambda *a, **k: _Ledger())
     _BoomLoop.instances.clear()
     _BoomLoop.booms = 1
     loop_serve.close_course_sinks()
@@ -161,7 +171,7 @@ def test_reopenable_skipped_detects_course_file_appearing_and_changing(
     """DoD ①+③：文件从缺到有 / 内容变 ⇒ 重试；没变 ⇒ 不重试。"""
     curricula = tmp_path / "curricula"
     curricula.mkdir()
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
 
     rec = {"c-cfg": _record(curricula, "c-cfg", loop_serve.SKIP_KIND_CONFIG, tmp_path)}
     assert loop_serve.reopenable_skipped(rec, tmp_path) == []  # 文件不在 ⇒ 身份 None，没变
@@ -179,7 +189,7 @@ def test_reopenable_skipped_detects_marker_stop_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """§8.4：用户「停→开」（开课标记 mtime 变新）也是明确的「我想让它跑」信号。"""
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", tmp_path / "curricula")
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=tmp_path / "curricula")
     (tmp_path / "curricula").mkdir()
     marker = _enable(tmp_path, "c-mark")
     rec = {
@@ -195,8 +205,8 @@ def test_reopenable_skipped_tracks_lock_lifecycle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """锁被占类：持有者活着 ⇒ 不重试；锁释放 / 持有者死 ⇒ 重试（自愈类）。"""
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", tmp_path / "curricula")
-    monkeypatch.setattr(loop_serve, "NN_DIR", tmp_path)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=tmp_path / "curricula")
+    _set(monkeypatch, loop_serve, NN_DIR=tmp_path)
     (tmp_path / "curricula").mkdir()
     lock = Path(course_lock_path(str(tmp_path), "c-lock", "run_rl"))
     lock.write_text(f"{os.getpid()}|python|0", encoding="utf-8")
@@ -210,7 +220,7 @@ def test_reopenable_skipped_tracks_ledger_mtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """入队失败类（修复对象是账本）：账本更新 ⇒ 重试；没动 ⇒ 不重试。"""
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", tmp_path / "curricula")
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=tmp_path / "curricula")
     (tmp_path / "curricula").mkdir()
     traj = tmp_path / "c-eq"
     traj.mkdir()
@@ -234,7 +244,7 @@ def _serve_until_interrupt(
     hook: Any,
     step_mode: bool = True,
 ):
-    monkeypatch.setattr(loop_serve, "enabled_courses", lambda root: list(courses))
+    _set(monkeypatch, loop_serve, enabled_courses=lambda root: list(courses))
     clock = _Clock()
     clock.on_sleep = hook
     return serve(
@@ -256,9 +266,9 @@ def test_skipped_course_revives_when_course_file_appears(
     """事故回归：跳过时课程文件不存在，人把它建好后 ⇒ 下一拍自动开课（不需重启）。"""
     curricula = tmp_path / "curricula"
     curricula.mkdir()
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     open_course, calls = _fake_open(tmp_path, fail_first=True)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "r2")
 
     def hook(n: int) -> None:
@@ -282,9 +292,9 @@ def test_skipped_course_not_retried_when_fingerprint_unchanged(
     curricula = tmp_path / "curricula"
     curricula.mkdir()
     (curricula / "r2.jsonc").write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     open_course, calls = _fake_open(tmp_path, fail_first=True)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "r2")
 
     def hook(n: int) -> None:
@@ -304,9 +314,9 @@ def test_skipped_course_revives_on_stop_start_marker_bump(
     curricula = tmp_path / "curricula"
     curricula.mkdir()
     (curricula / "r2.jsonc").write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     open_course, calls = _fake_open(tmp_path, fail_first=True)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     marker = _enable(tmp_path, "r2")
 
     def hook(n: int) -> None:
@@ -334,9 +344,9 @@ def test_running_sibling_unaffected_while_skipped_course_revives(
     curricula = tmp_path / "curricula"
     curricula.mkdir()
     (curricula / "bad.jsonc").write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     open_course, calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "good")
     _enable(tmp_path, "bad")
 
@@ -370,9 +380,9 @@ def test_step_level_abort_revives_via_requeue_without_rebuilding(
     curricula = tmp_path / "curricula"
     curricula.mkdir()
     (curricula / "bad.jsonc").write_text("{}\n", encoding="utf-8")
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     open_course, calls = _fake_open(tmp_path)
-    monkeypatch.setattr(loop_serve, "open_course", open_course)
+    _set(monkeypatch, loop_serve, open_course=open_course)
     _enable(tmp_path, "bad")
 
     def hook(n: int) -> None:

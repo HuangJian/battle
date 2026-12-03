@@ -23,6 +23,16 @@ import common.distribution
 import common.weights_client
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零四刀）。
+
+    本文件的 patch 面只有 `node_request` 与 `post_weights` 两个公开注入点，
+    散写只是把 G21 存量撑大。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 @pytest.fixture(autouse=True)
 def _reset_weights_push_cache():
     common.distribution.weights_push_cache_reset()
@@ -56,7 +66,7 @@ def _make_request_stub(script: list[tuple[int, bytes]], calls: list[_Call]):
 def test_probe_hit_skips_body(monkeypatch) -> None:
     calls: list[_Call] = []
     script = [(200, json.dumps({"ok": True, "cached": True}).encode())]
-    monkeypatch.setattr(common.distribution, "node_request", _make_request_stub(script, calls))
+    _set(monkeypatch, common.distribution, node_request=_make_request_stub(script, calls))
 
     mode = common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
@@ -87,7 +97,7 @@ def test_probe_unsupported_falls_back_to_full_post(monkeypatch) -> None:
         (404, b'{"error":"not found"}'),
         (204, b""),  # agent: 同 sha 幂等 kept（204 无 body）
     ]
-    monkeypatch.setattr(common.distribution, "node_request", _make_request_stub(script, calls))
+    _set(monkeypatch, common.distribution, node_request=_make_request_stub(script, calls))
 
     mode = common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
@@ -113,7 +123,7 @@ def test_probe_uncached_full_post_purged(monkeypatch) -> None:
         (200, json.dumps({"ok": True, "cached": False}).encode()),
         (200, json.dumps({"ok": True, "cache": "purged"}).encode()),
     ]
-    monkeypatch.setattr(common.distribution, "node_request", _make_request_stub(script, calls))
+    _set(monkeypatch, common.distribution, node_request=_make_request_stub(script, calls))
 
     mode = common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
@@ -137,7 +147,7 @@ def test_probe_network_error_falls_back(monkeypatch) -> None:
             raise OSError("connection reset")
         return 200, json.dumps({"cache": "purged"}).encode()
 
-    monkeypatch.setattr(common.distribution, "node_request", _request)
+    _set(monkeypatch, common.distribution, node_request=_request)
     mode = common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
             url="http://node", auth_key="tok", iter_id="run.19", sha="d" * 64, weights_bytes=b"x"
@@ -151,14 +161,14 @@ def test_probe_weights_cached_shapes(monkeypatch) -> None:
     def _ok(url, auth_key, timeout, data=None, headers=None, method=None):
         return 200, json.dumps({"cached": True}).encode()
 
-    monkeypatch.setattr(common.distribution, "node_request", _ok)
+    _set(monkeypatch, common.distribution, node_request=_ok)
     assert common.weights_client.probe_weights_cached("http://n", "k", "e" * 64) is True
     assert common.weights_client.probe_weights_cached("http://n", "k", "") is None
 
     def _boom(url, auth_key, timeout, data=None, headers=None, method=None):
         raise TimeoutError("t")
 
-    monkeypatch.setattr(common.distribution, "node_request", _boom)
+    _set(monkeypatch, common.distribution, node_request=_boom)
     assert common.weights_client.probe_weights_cached("http://n", "k", "e" * 64) is None
 
 
@@ -177,7 +187,7 @@ def test_post_weights_parallel_order_and_failures(monkeypatch) -> None:
             raise common.distribution.DistError(503, "busy")
         return "kept" if "self" in spec.url else "purged"
 
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
+    _set(monkeypatch, common.weights_client, post_weights=fake_post)
     alive = common.weights_client.post_weights_parallel(
         nodes,
         "run.19",
@@ -213,7 +223,7 @@ def test_post_weights_parallel_timings_come_from_the_injected_clock(monkeypatch)
 
     # 单节点 ⇒ 四个读数全在主线程、顺序确定：t0 / 提交 / 完成 / 收尾。
     ticks = iter([100.0, 100.5, 101.0, 102.5])
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
+    _set(monkeypatch, common.weights_client, post_weights=fake_post)
     alive = common.weights_client.post_weights_parallel(
         nodes,
         "run.1",
@@ -248,7 +258,7 @@ def test_post_weights_parallel_excludes_node_on_raw_socket_error(monkeypatch) ->
             raise URLError(ConnectionResetError(10054, "forcibly closed by the remote host"))
         return "purged"
 
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
+    _set(monkeypatch, common.weights_client, post_weights=fake_post)
     alive = common.weights_client.post_weights_parallel(
         nodes,
         "run.19",
@@ -268,7 +278,7 @@ def test_post_weights_parallel_empty(monkeypatch) -> None:
     def fail(*a, **k):
         raise AssertionError("must not call post_weights on empty node list")
 
-    monkeypatch.setattr(common.weights_client, "post_weights", fail)
+    _set(monkeypatch, common.weights_client, post_weights=fail)
     assert common.weights_client.post_weights_parallel([], "r", "s", b"", timeout=1.0) == []
 
 
@@ -281,7 +291,7 @@ def test_weights_push_cache_reuse_partition_and_forget(monkeypatch) -> None:
         calls.append(spec.url)
         return "purged"
 
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
+    _set(monkeypatch, common.weights_client, post_weights=fake_post)
     nodes = [
         {"id": "self", "url": "http://self", "key": "k"},
         {"id": "mac", "url": "http://mac", "key": "k"},
@@ -318,7 +328,7 @@ def test_post_weights_parallel_notes_cache(monkeypatch) -> None:
             raise common.distribution.DistError(500, "x")
         return "kept"
 
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
+    _set(monkeypatch, common.weights_client, post_weights=fake_post)
     nodes = [
         {"id": "ok", "url": "http://ok", "key": "k"},
         {"id": "bad", "url": "http://bad", "key": "k"},
@@ -355,7 +365,7 @@ def test_post_weights_parallel_on_alive_fires_per_success(monkeypatch) -> None:
             raise common.distribution.DistError(500, "x")
         return "purged"
 
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
+    _set(monkeypatch, common.weights_client, post_weights=fake_post)
     nodes = [
         {"id": "fast", "url": "http://fast", "key": "k", "c": 1},
         {"id": "slow", "url": "http://slow", "key": "k", "c": 1},

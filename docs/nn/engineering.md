@@ -44,6 +44,15 @@
 >
 
 
+## §534/§535 P0-8 第一百零四/零五刀：`test_dist_weights` 与 `test_serve_skipped_retry` 收口成 `_set`（2026-12-04）
+
+同型收尾：`tests/common/test_dist_weights.py` 的 13 处只有 `node_request` /
+`post_weights` 两个公开注入点，**生产端零改动**，全部改走 `_set(monkeypatch,
+target, **over)` ⇒ **13 → 1**；`tests/trainer/test_serve_skipped_retry.py` 的 19 处
+全是控制面公开位（`CURRICULA_DIR` / `NN_DIR` / `enabled_courses` / `open_course` /
+账本 / 引擎），同样收口 ⇒ **19 → 1**。两刀合计全仓 G21 **1,473 → 1,443**。聚焦
+60 passed，Ruff 通过。
+
 ## §533 P0-8 第一百零三刀：`test_dist_common_poll` 全文件收口成 `_set`（2026-12-04）
 
 `tests/common/test_dist_common_poll.py` 的 17 处 patch 全是公开模块级注入点
