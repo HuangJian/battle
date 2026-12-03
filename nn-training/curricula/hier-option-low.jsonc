@@ -1,5 +1,13 @@
 // 课程 hier-option-low — P′-4c option-conditioned 低层 head（G3，2026-12-01）
 // ═══════════════════════════════════════════════════════════════════════════
+// 状态：**已结课**（2026-12-01 13:42 停；只产出 **it1 一个检查点**，判据从未成立）——
+//   一次更新就把低层头练崩：KL **0.0722**（target 0.02 的 3.6×，early_stopped）、μ 熵
+//   0.4266、it2 rollout winRate 61.4%→**24.3%**、140 局手工配对 **−41.43pp**（p≈0）；
+//   随后 it2 的 PPO job 三连失败（末次 `delta：基准里没有 state.36.step`）⇒ ABORT。
+//   ⚠ 该「崩」事后被证是 **ENT_COEF=0.08** 的账、不是 lr：`hier-option-low-lr1e4` 在
+//   ENT_COEF=0 语义下用同一 lr 跑 8 轮，KL 只有本次的 **1/22**、配对 −2.14pp、无崩点。
+//   下文按「保留设计意图留痕」**不改**，与结课报告冲突时以结课报告为准。
+//
 // 问题：P′-4b 的「全局 per-tick 策略 vs 执行器」动作级混合失败（三臂门未过）。
 // P′-4c 改为 **option-conditioned 低层 head**：每 tick 看 16 维 context（option one-hot +
 // age/120 + a_exec 因素），输出 24 联合 correction logits；行为分布
@@ -106,3 +114,86 @@
   "backup_dir": "nn-training/weights/hier-option-low",
   "backup_prefix": "hier-option-low",
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 结课报告（2026-12-01 13:42；it1 一次更新即崩，**判据未成立 / 无预注册判决**）
+// ═══════════════════════════════════════════════════════════════════════════
+// ① 训练账：开课 12:36:50 → it1 rollout 12:39:21 → it1 PPO 落盘 13:10:56 →
+//    it2 rollout 13:13:20（用 it1 权重）→ 13:42:40 最后一次 ABORT 收尾。
+//    全程 **66 分钟**，1 个 `iteration` 事件、2 次 `rollout_end`、4 次 `run_start`
+//    （初始 1 次 + 3 次重启：12:36:50 / 13:06:09 / 13:29:46 / 13:33:35）。
+//    PPO 137.9s / rollout 148.9s。
+//    **没有第二轮 PPO**：it2 的 job 连撞三次确定性失败（每次重试 5 遍）——
+//      · `[ppo_option_low] no option-low shards under D:\...`（本机 rollout 目录没被节点看到）；
+//      · `grad（PPO 更新）崩溃 AttributeError: 'DataParallel' object has no attribute ...`；
+//      · `delta：基准里没有 state.36.step（结构不一致——拒发而不是猜）`。
+//    ⇒ `gate_verdict = ABORT` 共 15 条（3 因 × 5 试），本课死在**基础设施**而非训练判据。
+//
+// ② 判据逐条
+//    · G3 判据 = 700 局配对 vs v6-contract，LCB>0。本课 `eval_every: 0` ⇒ **从未跑哨兵、
+//      更没跑 700 局** ⇒ **无预注册判决**。
+//    · 唯一一次量化是**手工** 140 局同 `(stage,seed)` 配对（it1 权重，α=0.5）：
+//      exec **57.86%** vs low **16.43%**，Δ **−41.43pp**，McNemar p≈0。
+//      这是「崩了」，不是「没测到」——两者别混。
+//
+// ③ 训练侧读数（70 局/轮）
+//    · it1：winRate **0.6143**、base_destroyed 20/70、ticks/game 4717、μ 熵 **0.4266**、
+//      KL **7.222e-02**（`kl_cum` 同值 ⇒ 单轮就到位）、policy loss 1.42e-02、value 0.765。
+//    · it2 rollout（it1 权重、不同 seed）：winRate **0.2429**。
+//    · 行为画像（§187）：shots 73.9 vs 56.2（**+31%**）、kills 10.86 vs 16.26（**−33%**）、
+//      ticks 4207 vs 4084 ⇒ 「多开枪、少击杀」。
+//    · 权重：`low_head` 范数 **0 → 1.29**（absmax 0.042）；主干参数变化 **≤0.6%**
+//      ⇒ 崩在头，不在 warmstart 特征。
+//
+// ④ 机制结论（**本课当年的归因已被推翻，别照抄**）
+//    §187 归因「Adam lr=1e-4 × 323 chunk ⇒ 单参数累计步进 ≈0.03」——当时**没有 ENT_COEF
+//    对照**，是单点推断。12-01 23:22 `ENT_COEF` 0.08→0.0（§191）之后：
+//    `hier-option-low-lr1e4`（同 lr 1e-4、同 warmstart、同 α=0.5、新种子流）跑 8 轮，
+//    KL 中位 **7.2e-4**、峰值 3.3e-3（= 本课 0.0722 的 **1/22**），it8 哨兵配对 −2.14pp
+//    （≠ −41.43pp），无任何 collapse 点。**同一个 lr、同一份起点，KL 差 22 倍** ⇒ 变量是
+//    熵奖励，不是步长。本课 it1 的 μ 熵 0.4266（干净语义起手 0.044）正是熵奖励把 π_head
+//    推向均匀的现场签名。
+//    ⇒ 正确表述：**「ENT_COEF=0.08 + lr 1e-4 一次更新练崩」**；单独引用 −41.43pp 当
+//      「lr=1e-4 危险」的证据是**跨语义断代误读**（§195 机制结论 A）。
+//
+// ⑤ 程序问题（五条，均已修；本课是 option-low 链路的**首次现场**，五条都是它撞出来的）
+//    1. 发布时 70 shard 全被「行宽版本不符（缺字段）」剔除 —— 导出器写 `metricsVersion`，
+//       发布端/装载器读 `metrics_version`。修：导出器两处改 snake_case。
+//    2. worker `[ppo_option_low] no option-low shards` —— wire-diet 打包把 `metrics.npy`
+//       换成 `reward.npy`，发现器仍硬要求 metrics。修：`need_any=(metrics,reward)` +
+//       无 metrics 字段表 + `reward_meta` 血缘校验（`option_low_shard.py`）。
+//    3. job 发布成功但 `status 404`（60s 后判丢）—— legacy traj 写成 `tmp/hier-option-low-g3`，
+//       hub 只发现 `tmp/<课程名>`。修：`traj/out` 对齐 `tmp/hier-option-low`
+//       （隔离靠新课程名，不靠换 traj 路径 —— 已写进本文件 `out`/`traj` 注释）。
+//    4. `AttributeError: 'DataParallel' object has no attribute 'forward_option_low'`
+//       （it2 被 kaggle-c 双 T4 认领）—— 前向直接打在 DP 外壳上。修：`forward_mixture`
+//       先 `unwrap_module` 剥壳再取（回归用例 `test_forward_mixture_unwraps_data_parallel`）。
+//       ⚠ 远端 Python 来自 trainer **启动时打包的 code.zip** ⇒ 修完必须重启 trainer。
+//    5. `delta：基准里没有 state.36.step（结构不一致——拒发而不是猜）` —— Paddle 侧 opt 被
+//       投影成稀疏节点（36..41 = move/fire/hold 头无累加器），torch `_ppo_save` 的
+//       `densify_opt_state` 又补恒零整节点。修：`pack_opt_delta` 对「基准里没有的整节点」
+//       做 vacuous 投影（step/exp_avg/exp_avg_sq 全零即丢弃并打一行；动量非零仍拒发），
+//       3 条用例（§187 附加修复）。第 5 条是**本课终止的直接原因**。
+//
+// ⑥ 边界
+//    · **1 个检查点、1 次手工 140 局配对**（非预注册面板、非集群、无 `eval_log.jsonl`、
+//      无 `gate/` 目录）。不得当「700 局判决」引用。
+//    · 权重归档 `nn-training/weights/hier-option-low/hier-option-low.it1.20261201-131056.json`
+//      （唯一的 it1）；坏语料按 §15.5 已删。
+//    · 不得与 lr1e5 / ent0 / ent0b / lr3e5 / wall10 / eph8 / lr1e4 横比：虽只差 lr，
+//      但**语义断代**（ENT_COEF 0.08 → 0.0）与种子流全不同。
+//    · it1 的 KL 7.2e-2 与 `kl_cum` 同值 ⇒ 单轮即到位，不存在「再跑几轮看看」的余地。
+//    · ⚠ 写回本报告改了文件字节 ⇒ `course_fp` 由 **76387f99…** 变为新值（原值与
+//      `training_log.jsonl` 里 `corpus_fmt_switch.course_fp` 逐字一致，可交叉核对）。
+//      本课已停、**不再 resume**；要续跑同形实验请新建课程名。
+//
+// ⑦ 后继（均已落地，按时间序）
+//    1. `hier-option-low-lr1e5`（lr 1e-4→1e-5 单变量重跑）⇒ 同样 8 轮内坍塌，
+//       证明 lr 不是病因（其结课报告 ④）。
+//    2. `ENT_COEF` 0.08→0.0 双生同改（torch + Paddle，测试钉 twin）⇒ `ent0` / `ent0b`。
+//    3. 引用纪律：凡再说「lr=1e-4 会崩」，必须同时写「ENT_COEF=0.08 时代」；干净语义下
+//       的实测见 `hier-option-low-lr1e4` 结课报告（不崩、也不学）。
+//
+// 产物：`tmp/hier-option-low/training_log.jsonl`（69 事件）· `tmp/hier-option-low/weights.json`
+//   （it1）· `nn-training/weights/hier-option-low/hier-option-low.it1.20261201-131056.json` ·
+//   140 局配对读数与行为画像见 `docs/nn/experiments.md §187` · 无 `eval_log.jsonl` / 无 `gate/`。
