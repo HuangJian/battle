@@ -2715,9 +2715,6 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--opening-all') openingAll = true
     else if (argv[i] === '--opening-move-only') openingMoveOnly = true
     else if (argv[i] === '--opening-stuck') openingStuckTicks = parseInt(argv[++i], 10)
-    else if (argv[i] === '--opening-all') openingAll = true
-    else if (argv[i] === '--opening-move-only') openingMoveOnly = true
-    else if (argv[i] === '--opening-stuck') openingStuckTicks = parseInt(argv[++i], 10)
     else if (argv[i] === '--opening-no-exit') openingNoExit = true
     else if (argv[i] === '--skip-steel-only-shots') skipSteelOnlyShots = true
     else if (argv[i] === '--break-bricks-on-path') breakBricksOnPath = true
