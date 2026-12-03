@@ -412,6 +412,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.option_delegate = bool(spec.get("optionDelegate"))
     # option 条件强制槽诊断臂（2026-12-03）：`<when>:<slot>`；空 = 不干预。
     args.force_slot_when = str(spec.get("forceSlotWhen") or "")
+    # option 条件强制意图诊断臂（2026-12-03）：`<when>:<INTENT>`；空 = 不干预。
+    args.force_intent_when = str(spec.get("forceIntentWhen") or "")
     return args
 
 

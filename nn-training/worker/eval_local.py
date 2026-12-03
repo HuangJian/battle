@@ -376,6 +376,8 @@ class EvalGameSpec:
     option_delegate: bool = False
     #: option 条件强制槽诊断臂（2026-12-03）：`<when>:<slot>`；空 = 不干预。
     force_slot_when: str = ""
+    #: option 条件强制意图诊断臂（2026-12-03）：`<when>:<INTENT>`；空 = 不干预。
+    force_intent_when: str = ""
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -441,6 +443,8 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--option-delegate"]
     if spec.force_slot_when:
         cmd += ["--force-slot-when", spec.force_slot_when]
+    if spec.force_intent_when:
+        cmd += ["--force-intent-when", spec.force_intent_when]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:

@@ -261,6 +261,8 @@ export interface CourseOnceSpec {
   optionDelegate?: boolean
   /** option 条件强制槽诊断臂（仅 policy=hier-option）：`<when>:<slot>`。 */
   forceSlotWhen?: string
+  /** option 条件强制意图诊断臂（仅 policy=hier-option）：`<when>:<INTENT>`。 */
+  forceIntentWhen?: string
 }
 
 export function buildSpec(o: {
@@ -285,6 +287,7 @@ export function buildSpec(o: {
   oracleFixedIntent?: string
   optionDelegate?: boolean
   forceSlotWhen?: string
+  forceIntentWhen?: string
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -313,6 +316,7 @@ export function buildSpec(o: {
   if (o.oracleFixedIntent) spec.oracleFixedIntent = o.oracleFixedIntent
   if (o.optionDelegate) spec.optionDelegate = true
   if (o.forceSlotWhen) spec.forceSlotWhen = o.forceSlotWhen
+  if (o.forceIntentWhen) spec.forceIntentWhen = o.forceIntentWhen
   return spec
 }
 
@@ -990,6 +994,7 @@ async function main(): Promise<void> {
     oracleFixedIntent: arg('oracle-fixed-intent') || undefined,
     optionDelegate: flag('option-delegate') || undefined,
     forceSlotWhen: arg('force-slot-when') || undefined,
+    forceIntentWhen: arg('force-intent-when') || undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

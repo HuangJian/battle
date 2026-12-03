@@ -28,7 +28,8 @@ import {
   optionSlotId,
   type OptionTargetMode,
 } from '../ai/intent/options'
-import { DURATION_MAX_TICKS } from '../ai/intent/vocab'
+import { DURATION_MAX_TICKS, type IntentId } from '../ai/intent/vocab'
+import { candidateOverrideForIntent } from '../ai/intent/vocab'
 import { ObsEncoder } from './obs-encoder'
 import { buildIntentModelFromText, type IntentModelLike } from './infer'
 import { countBaseIntruders } from './danger-metrics'
@@ -79,6 +80,15 @@ export interface HierOptionExecutorOptions {
    * 不是「换一个全程策略」。
    */
   forceSlot?: (ctx: ForceSlotContext) => number | undefined
+  /**
+   * 诊断臂（2026-12-03）：按局面条件**强制意图白名单**（返回 undefined = 不干预）。
+   *
+   * 与 `forceSlot` 的区别：`forceSlot` 换槽但仍走 `nnOption` 实现（§199 的劣化路径）；
+   * 本开关直接换成 `candidateOverrideForIntent(intent)` 的 God 候选白名单（E1 路径，
+   * 已证 75%），并在强制期间清空 `_optionCmd`。用途：把「回防 / 拦截」这个**动作语义**
+   * 与「IB/HOLD 槽的实现」分开测 —— §201 的四层全负是动作+实现双重坏，本开关拆开它们。
+   */
+  forceIntent?: (ctx: ForceSlotContext) => IntentId | undefined
 }
 
 /** `forceSlot` 的局面入参（只读 World + 本窗口诊断量）。 */
@@ -164,6 +174,9 @@ export class HierOptionExecutor implements InputLike {
   private targetMode: OptionTargetMode
   private optionDelegate: boolean
   private forceSlot: HierOptionExecutorOptions['forceSlot']
+  private forceIntent: HierOptionExecutorOptions['forceIntent']
+  /** 上一窗口是否处于「强制意图」态（用于恢复时重建 optionCmd）。 */
+  private forceIntentActive = false
 
   private thought = false
   private moveDir: Direction | null = null
@@ -197,6 +210,7 @@ export class HierOptionExecutor implements InputLike {
     this.targetMode = opts.targetMode ?? 'nearest'
     this.optionDelegate = opts.optionDelegate === true
     this.forceSlot = opts.forceSlot
+    this.forceIntent = opts.forceIntent
     this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
     this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
     if (opts.recordDecisionTrace) this.decisionTraceArr = []
@@ -307,6 +321,35 @@ export class HierOptionExecutor implements InputLike {
         ringIntruders: countBaseIntruders(this.world),
       })
       if (forced !== undefined && forced >= 0) slot = forced
+    }
+
+    // 诊断臂：强制意图白名单（清掉 optionCmd ⇒ NNOption 不在 subset 里，走 God 默认链）。
+    if (this.forceIntent) {
+      const ringIntruders = countBaseIntruders(this.world)
+      const fi = this.forceIntent({ tick: f, threatened, ringIntruders })
+      if (fi) {
+        this.god._optionCmd = null
+        this.god._candidateOverride = candidateOverrideForIntent(fi) ?? NN_OPTION_SET
+        this.forceIntentActive = true
+        // 槽侧记账照常（诊断：这一刻策略本来想选哪个），但不 applySlot。
+        if (slot >= 0) {
+          if (this.prevSlot === slot) this.duration++
+          else {
+            this.prevSlot = slot
+            this.duration = 1
+          }
+          tel.slotWindows[slot]++
+          if (this.decisionTraceArr) this.decisionTraceArr.push({ tick: f, slot, threatened })
+        }
+        this.moveDir = this.god._moveDir
+        this.firing = this.god._fire
+        return
+      }
+      if (this.forceIntentActive) {
+        // 退出强制：下一窗口必须重建 optionCmd（否则残留白名单）。
+        this.forceIntentActive = false
+        this.currentSlot = -1
+      }
     }
 
     if (slot >= 0) {

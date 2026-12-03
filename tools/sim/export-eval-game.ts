@@ -86,7 +86,7 @@ import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
-import type { IntentId } from '../../src/ai/intent/vocab'
+import { INTENT_IDS, type IntentId } from '../../src/ai/intent/vocab'
 import { HierOptionExecutor, type OptionTelemetry } from '../../src/nn/hier-option-executor'
 import {
   HierOptionResidualExecutor,
@@ -914,6 +914,19 @@ export function makeForceSlot(
   }
 }
 
+/** 构造 `forceIntent` 回调（条件成立 ⇒ 换成该意图的 God 候选白名单，E1 路径）。 */
+export function makeForceIntent(
+  intent: IntentId,
+  when: ForceWhen,
+): (ctx: { tick: number; threatened: boolean; ringIntruders: number }) => IntentId | undefined {
+  return (ctx) => {
+    const ring = ctx.ringIntruders > 0
+    const fire =
+      when === 'threatened' ? ctx.threatened : when === 'ring' ? ring : ring || ctx.threatened
+    return fire ? intent : undefined
+  }
+}
+
 export function runEvalOne(
   stageIdx: number,
   stage: any,
@@ -995,6 +1008,8 @@ export function runEvalOne(
    * 用于测「基地受压 / 敌人进环时改守」的价值（`reports/failure-attrib-20261203.md`）。
    */
   forceSpec: { slot: number; when: ForceWhen } | null = null,
+  /** 条件强制意图白名单（仅 hier-option 线）：满足 when 时换成该意图的 God 白名单。 */
+  forceIntentSpec: { intent: IntentId; when: ForceWhen } | null = null,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1073,6 +1088,9 @@ export function runEvalOne(
       replanEvery,
       optionDelegate,
       forceSlot: forceSpec ? makeForceSlot(forceSpec.slot, forceSpec.when) : undefined,
+      forceIntent: forceIntentSpec
+        ? makeForceIntent(forceIntentSpec.intent, forceIntentSpec.when)
+        : undefined,
     })
   } else if (isHierOptionResidual) {
     exec = new HierOptionResidualExecutor(world, {
@@ -2464,6 +2482,9 @@ export function main(argv: string[]): void {
   /** option 条件强制槽（hier-option 线）：when + slot。 */
   let forceWhen: ForceWhen | null = null
   let forceSlotIndex = -1
+  /** option 条件强制意图（hier-option 线）。 */
+  let forceIntentWhen: ForceWhen | null = null
+  let forceIntentName = ''
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
@@ -2519,6 +2540,18 @@ export function main(argv: string[]): void {
       }
       forceWhen = when as ForceWhen
       forceSlotIndex = slotN
+    }
+    // option 条件强制意图（仅 hier-option 线）：--force-intent-when <when>:<INTENT>
+    else if (argv[i] === '--force-intent-when') {
+      const raw = String(argv[++i] ?? '')
+      const [when, intentName] = raw.split(':')
+      const okWhen = when === 'threatened' || when === 'ring' || when === 'ring-or-threatened'
+      if (!okWhen || !INTENT_IDS.includes(intentName as (typeof INTENT_IDS)[number])) {
+        console.error(`[export-eval-game] --force-intent-when 非法（${raw}；格式 <when>:<INTENT>）`)
+        process.exit(2)
+      }
+      forceIntentWhen = when as ForceWhen
+      forceIntentName = intentName
     } else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
     else if (argv[i] === '--residual-weights') residualWeightsPath = argv[++i]
@@ -2712,6 +2745,9 @@ export function main(argv: string[]): void {
     oracleFixedIntent,
     optionDelegate,
     forceWhen !== null ? { slot: forceSlotIndex, when: forceWhen } : null,
+    forceIntentWhen !== null
+      ? { intent: forceIntentName as IntentId, when: forceIntentWhen }
+      : null,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。

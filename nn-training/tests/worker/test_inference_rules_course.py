@@ -161,6 +161,8 @@ def test_apply_course_sets_eval_flag() -> None:
         "option_delegate": False,
         # option 条件强制槽诊断臂：空 = 不干预。
         "force_slot_when": "",
+        # option 条件强制意图诊断臂：空 = 不干预。
+        "force_intent_when": "",
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))
