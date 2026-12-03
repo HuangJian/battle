@@ -33,3 +33,22 @@ export function genId(): number {
 export function reserveNextId(maxId: number): void {
   if (Number.isFinite(maxId) && maxId >= nextId) nextId = Math.floor(maxId) + 1
 }
+
+/**
+ * Diagnostic-only: run `fn`, then restore the allocator to its entry value.
+ *
+ * Why: ids are intentionally process-global and monotonic, so two otherwise
+ * identical counterfactual branches get different id sequences when run in
+ * sequence (and behaviour that tie-breaks on id diverges). Offline branch
+ * comparisons wrap each branch in this to give every branch the SAME id
+ * sequence. Safe only when the entities allocated inside `fn` are discarded
+ * (diagnostic clones) and no live World keeps a reference to them.
+ */
+export function withFrozenIdCounterForDiagnostics<T>(fn: () => T): T {
+  const prev = nextId
+  try {
+    return fn()
+  } finally {
+    nextId = prev
+  }
+}
