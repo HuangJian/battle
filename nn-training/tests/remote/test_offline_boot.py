@@ -20,6 +20,7 @@ import json
 import sys
 import threading
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,44 @@ import pytest
 from remote import bundle as bundle_mod
 from remote import offline_boot
 from remote.offline_boot import RunArgvSpec
+
+
+def _boot(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    hub_candidates: Callable[..., list[str]] | None = None,
+    probe_hub: Callable[..., bool] | None = None,
+    fetch_task_pack: Callable[..., Path | None] | None = None,
+    prompt_upload: Callable[..., Path | None] | None = None,
+    upload_globs: tuple[str, ...] | None = None,
+    is_kaggle: Callable[[], bool] | None = None,
+) -> None:
+    """只换要替换的 `BootPorts` 字段（`None` = 调用时回退模块全局）。
+
+    2026-12-03（P0-8 第八十五刀）：本文件原先逐条 patch `offline_boot.UPLOAD_GLOBS` /
+    `hub_candidates` / `probe_hub` / `fetch_task_pack` / `prompt_upload` / `is_kaggle`；
+    现在它们都是 `BOOT` 的字段，用例只装配一次；同一用例不要再调第二次（`None` 会显式
+    覆盖先前装配）。
+    """
+    monkeypatch.setattr(
+        offline_boot,
+        "BOOT",
+        offline_boot.BOOT._replace(
+            hub_candidates=hub_candidates,
+            probe_hub=probe_hub,
+            fetch_task_pack=fetch_task_pack,
+            prompt_upload=prompt_upload,
+            upload_globs=upload_globs,
+            is_kaggle=is_kaggle,
+        ),
+    )
+
+
+def _boot_sibling(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], object]) -> None:
+    """`load_tailscale_boot` 是必填字段（不能传 `None`），单独一个装配点。"""
+    monkeypatch.setattr(
+        offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=fn)
+    )
 
 
 def test_blocked_poll_shortens_to_the_nearest_lease_expiry() -> None:
@@ -289,13 +328,13 @@ def test_find_uploaded_pack_prefers_the_newest_task_pack(
 
     os.utime(old, (time.time() - 600, time.time() - 600))
     new = fake_pack(up, course="c6-ppo", index={"run_id": "new"})
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(up),))
+    _boot(monkeypatch, upload_globs=(str(up),))
     got = offline_boot.find_uploaded_pack({}, quiet)
     assert got is not None and got.resolve() == new.resolve(), "该挑最新的那个包（人刚传上来的）"
 
 
 def test_find_uploaded_pack_honours_explicit_task_zip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "nothing"),))
+    _boot(monkeypatch, upload_globs=(str(tmp_path / "nothing"),))
     p = fake_pack(tmp_path / "d", course="c5-gae")
     assert offline_boot.find_uploaded_pack({"task_zip": str(p)}, quiet) == p
     # 指向不存在的路径 → 退回扫落点（而不是直接报错，用户可能只是路径打错了）
@@ -310,7 +349,7 @@ def test_obtain_pack_uses_explicit_zip_without_touching_the_hub(
     def boom(*a, **k):
         raise AssertionError("显式给了 task_zip 就不该去碰 hub")
 
-    monkeypatch.setattr(offline_boot, "probe_hub", boom)
+    _boot(monkeypatch, probe_hub=boom)
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "task_zip": str(p)}, {}, quiet, tmp_path / "w"
     )
@@ -323,9 +362,6 @@ def test_obtain_pack_falls_back_to_upload_when_the_hub_has_no_pack(
     """hub 在线但还没导出 ⇒ 同一轮里继续看落点；人一传上来就开跑（不再等 hub）。"""
     up = tmp_path / "up"
     up.mkdir()
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(up),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub.invalid"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **k: True)
     calls = {"n": 0}
 
     def fetch(hub, token, course, dest_dir, log, timeout=0.0, *, lease: str = ""):
@@ -335,7 +371,7 @@ def test_obtain_pack_falls_back_to_upload_when_the_hub_has_no_pack(
         log("hub 上还没有包")
         return None
 
-    monkeypatch.setattr(offline_boot, "fetch_task_pack", fetch)
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub.invalid"], probe_hub=lambda *a, **k: True, fetch_task_pack=fetch, upload_globs=(str(up),))
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "wait_pack_sec": 5, "poll_sec": 0.05, "prompt_upload": False},
         {"HUB_TOKEN": "t"},
@@ -349,12 +385,13 @@ def test_obtain_pack_from_hub_writes_into_the_work_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work = tmp_path / "w"
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "none"),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub.invalid"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **k: True)
     real = fake_pack(tmp_path / "src", course="c5-gae")
-    monkeypatch.setattr(
-        offline_boot, "fetch_task_pack", lambda hub, tok, course, dest, log, timeout=0.0, **kw: _copy(real, dest)
+    _boot(
+        monkeypatch,
+        hub_candidates=lambda cfg, creds: ["http://hub.invalid"],
+        probe_hub=lambda *a, **k: True,
+        upload_globs=(str(tmp_path / "none"),),
+        fetch_task_pack=lambda hub, tok, course, dest, log, timeout=0.0, **kw: _copy(real, dest),
     )
     got = offline_boot.obtain_pack({"course": "c5-gae", "wait_pack_sec": 1}, {}, quiet, work)
     assert got is not None and got.parent == work and offline_boot.is_task_pack(got)
@@ -370,8 +407,7 @@ def _copy(src: Path, dest_dir: Path) -> Path:
 def test_obtain_pack_without_hub_or_upload_exits_with_both_next_steps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "none"),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: [])
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: [], upload_globs=(str(tmp_path / "none"),))
     with pytest.raises(SystemExit) as ei:
         offline_boot.obtain_pack(
             {"course": "c5-gae", "wait_pack_sec": 0, "prompt_upload": False}, {}, quiet, tmp_path / "w"
@@ -381,8 +417,7 @@ def test_obtain_pack_without_hub_or_upload_exits_with_both_next_steps(
 
 
 def test_obtain_pack_aborts_on_halt_signal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "none"),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: [])
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: [], upload_globs=(str(tmp_path / "none"),))
     stop = threading.Event()
     stop.set()
     with pytest.raises(SystemExit, match="停机信号"):
@@ -605,9 +640,6 @@ def test_hub_fetch_gives_up_after_the_cap_and_switches_to_upload(
     up = tmp_path / "up"
     up.mkdir()
     logs: list[str] = []
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(up),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub.invalid"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **k: True)
     calls = {"n": 0}
 
     def fetch(hub, token, course, dest_dir, log, timeout=0.0, *, lease: str = ""):
@@ -616,7 +648,7 @@ def test_hub_fetch_gives_up_after_the_cap_and_switches_to_upload(
             fake_pack(up, course=course)  # 第 10 轮之后用户把包传上来了
         return None
 
-    monkeypatch.setattr(offline_boot, "fetch_task_pack", fetch)
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub.invalid"], probe_hub=lambda *a, **k: True, fetch_task_pack=fetch, upload_globs=(str(up),))
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "wait_pack_sec": 30, "poll_sec": 0.05, "prompt_upload": False},
         {"HUB_TOKEN": "t"},
@@ -642,9 +674,6 @@ def test_upload_prompt_comes_only_after_the_hub_tries_are_exhausted(
     """
     up = tmp_path / "up"
     up.mkdir()
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(up),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub.invalid"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **k: True)
     events: list[str] = []
 
     def fetch(hub, token, course, dest_dir, log, timeout=0.0, *, lease: str = ""):
@@ -655,8 +684,7 @@ def test_upload_prompt_comes_only_after_the_hub_tries_are_exhausted(
         events.append("prompt")
         return fake_pack(up, course="c5-gae")  # 用户传上来了 ⇒ 循环退出
 
-    monkeypatch.setattr(offline_boot, "fetch_task_pack", fetch)
-    monkeypatch.setattr(offline_boot, "prompt_upload", prompt)
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub.invalid"], probe_hub=lambda *a, **k: True, fetch_task_pack=fetch, prompt_upload=prompt, upload_globs=(str(up),))
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "wait_pack_sec": 30, "poll_sec": 0.05, "hub_tries": 3},
         {"HUB_TOKEN": "t"},
@@ -678,9 +706,6 @@ def test_hub_tries_zero_means_no_cap(tmp_path: Path, monkeypatch: pytest.MonkeyP
     同形：**包在第 `beyond` 轮才出现**（hub 稍后导出），循环由这个**状态**退出；参数里
     `wait_pack_sec=30` 只是挂起兜底，不参与判定 —— 负载再高，只要包出现就返回。
     """
-    monkeypatch.setattr(offline_boot, "UPLOAD_GLOBS", (str(tmp_path / "none"),))
-    monkeypatch.setattr(offline_boot, "hub_candidates", lambda cfg, creds: ["http://hub.invalid"])
-    monkeypatch.setattr(offline_boot, "probe_hub", lambda *a, **k: True)
     calls = {"n": 0}
     beyond = offline_boot.DEFAULT_HUB_TRIES + 2  # 越缺省上限：够拿到它就证「0 = 不限」
 
@@ -690,7 +715,7 @@ def test_hub_tries_zero_means_no_cap(tmp_path: Path, monkeypatch: pytest.MonkeyP
             return fake_pack(dest_dir, course=course)  # 第 beyond 轮 hub 才导出
         return None
 
-    monkeypatch.setattr(offline_boot, "fetch_task_pack", fetch)
+    _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub.invalid"], probe_hub=lambda *a, **k: True, fetch_task_pack=fetch, upload_globs=(str(tmp_path / "none"),))
     got = offline_boot.obtain_pack(
         {"course": "c5-gae", "wait_pack_sec": 30, "poll_sec": 0.05, "prompt_upload": False,
          "hub_tries": 0},
@@ -735,14 +760,9 @@ def test_kaggle_skips_tailscale_entirely(monkeypatch: pytest.MonkeyPatch) -> Non
     之后平台 Secrets（公网 HTTPS）够不着 ⇒ 凭据读成空串。
     """
     monkeypatch.setenv("KAGGLE_KERNEL_RUN_TYPE", "Batch")
-    monkeypatch.setattr(
-        offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
-            load_tailscale_boot=lambda: (_ for _ in ()).throw(
-                AssertionError("Kaggle 上不该去加载/启动 tailscale")
-            ),
-        ),
+    _boot_sibling(
+        monkeypatch,
+        lambda: (_ for _ in ()).throw(AssertionError("Kaggle 上不该去加载/启动 tailscale")),
     )
     logs: list[str] = []
     assert offline_boot.ensure_tailscale({"ts_ephemeral": True}, {"TS_AUTHKEY": "k"}, logs.append) == ""
@@ -1111,7 +1131,7 @@ def test_hub_candidates_tolerates_a_missing_sibling_only(
     只能是我们的 bug；把它读成「没有 tailnet 候选」＝ 云机改用公网 URL 并**白起隧道**，而日志
     看不出来少了什么。
     """
-    monkeypatch.setattr(offline_boot, "is_kaggle", lambda: False)
+    _boot(monkeypatch, is_kaggle=lambda: False)
     cfg = {"hub_url": "http://hub.tailnet.ts.net:8787", "hub_port": 8787}
     creds = {"HUB_IP": "100.64.0.5"}
 
@@ -1119,7 +1139,7 @@ def test_hub_candidates_tolerates_a_missing_sibling_only(
         def resolve_hub_url(self, *_a: object) -> str:
             raise ImportError("tailscale_boot.py was not pulled")
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( load_tailscale_boot=lambda: _MissingSibling()))
+    _boot_sibling(monkeypatch, lambda: _MissingSibling())
     only_public = offline_boot.hub_candidates(cfg, creds)
     assert only_public == ["http://hub.tailnet.ts.net:8787"], only_public
 
@@ -1127,6 +1147,6 @@ def test_hub_candidates_tolerates_a_missing_sibling_only(
         def resolve_hub_url(self, *_a: object) -> str:
             raise AttributeError("resolve_hub_url lost .split")
 
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace( load_tailscale_boot=lambda: _BuggySibling()))
+    _boot_sibling(monkeypatch, lambda: _BuggySibling())
     with pytest.raises(AttributeError):
         offline_boot.hub_candidates(cfg, creds)

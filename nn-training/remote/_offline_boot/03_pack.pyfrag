@@ -75,7 +75,7 @@ def find_uploaded_pack(cfg: dict, log: Callable[[str], None]) -> Path | None:
             return p
         log(f"CFG.task_zip 指向的包不存在，改去落点里找：{p}")
     cands: list[Path] = []
-    for pat in UPLOAD_GLOBS:
+    for pat in (BOOT.upload_globs or UPLOAD_GLOBS):
         base = Path(pat).expanduser()
         try:
             if base.is_file():

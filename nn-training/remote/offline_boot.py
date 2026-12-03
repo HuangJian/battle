@@ -513,6 +513,12 @@ class BootPorts(NamedTuple):
     local_artifacts: Callable[..., dict | None] | None = None
     #: `is_kaggle`：当前会话是否跑在 Kaggle（tailscale 与代理改写的判据）。
     is_kaggle: Callable[[], bool] | None = None
+    #: 等用户上传时扫描的落点（缺省 `UPLOAD_GLOBS`）。
+    upload_globs: tuple[str, ...] | None = None
+    #: `fetch_task_pack`：从 hub 取整段任务包（`None` = 这一次没取到）。
+    fetch_task_pack: Callable[..., Path | None] | None = None
+    #: `prompt_upload`：Colab 上传框（`None` = 用户没传）。
+    prompt_upload: Callable[..., Path | None] | None = None
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -616,7 +622,7 @@ def find_uploaded_pack(cfg: dict, log: Callable[[str], None]) -> Path | None:
             return p
         log(f"CFG.task_zip 指向的包不存在，改去落点里找：{p}")
     cands: list[Path] = []
-    for pat in UPLOAD_GLOBS:
+    for pat in (BOOT.upload_globs or UPLOAD_GLOBS):
         base = Path(pat).expanduser()
         try:
             if base.is_file():
@@ -1239,7 +1245,9 @@ def _try_hubs(
         if not course:
             log("没填 CFG.course —— 没法按课程取包（去控制台看课程名，或在 CFG 里填）")
             return None
-        return fetch_task_pack(hub, tok, course, work_dir, log, lease=lease)
+        return (BOOT.fetch_task_pack or fetch_task_pack)(
+            hub, tok, course, work_dir, log, lease=lease
+        )
     return None
 
 
@@ -1349,7 +1357,7 @@ def obtain_pack(
             and wait_s > 0
         ):
             prompted = True
-            got = prompt_upload(log)
+            got = (BOOT.prompt_upload or prompt_upload)(log)
             if got is not None:
                 return got
         if time.time() >= deadline:

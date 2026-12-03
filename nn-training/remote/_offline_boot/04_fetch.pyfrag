@@ -274,7 +274,9 @@ def _try_hubs(
         if not course:
             log("没填 CFG.course —— 没法按课程取包（去控制台看课程名，或在 CFG 里填）")
             return None
-        return fetch_task_pack(hub, tok, course, work_dir, log, lease=lease)
+        return (BOOT.fetch_task_pack or fetch_task_pack)(
+            hub, tok, course, work_dir, log, lease=lease
+        )
     return None
 
 
@@ -384,7 +386,7 @@ def obtain_pack(
             and wait_s > 0
         ):
             prompted = True
-            got = prompt_upload(log)
+            got = (BOOT.prompt_upload or prompt_upload)(log)
             if got is not None:
                 return got
         if time.time() >= deadline:

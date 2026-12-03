@@ -293,6 +293,12 @@ class BootPorts(NamedTuple):
     local_artifacts: Callable[..., dict | None] | None = None
     #: `is_kaggle`：当前会话是否跑在 Kaggle（tailscale 与代理改写的判据）。
     is_kaggle: Callable[[], bool] | None = None
+    #: 等用户上传时扫描的落点（缺省 `UPLOAD_GLOBS`）。
+    upload_globs: tuple[str, ...] | None = None
+    #: `fetch_task_pack`：从 hub 取整段任务包（`None` = 这一次没取到）。
+    fetch_task_pack: Callable[..., Path | None] | None = None
+    #: `prompt_upload`：Colab 上传框（`None` = 用户没传）。
+    prompt_upload: Callable[..., Path | None] | None = None
 
 
 def _build_opener() -> urllib.request.OpenerDirector:

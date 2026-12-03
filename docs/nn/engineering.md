@@ -44,6 +44,26 @@
 >
 
 
+## §515 P0-8 第八十五刀：离线引导测试收成 `BootPorts`（2026-12-03）
+
+`tests/remote/test_offline_boot.py` 的 **37** 处 monkeypatch 里，`UPLOAD_GLOBS`（9）是等用户上传时
+扫描的落点、`fetch_task_pack`（4）与 `prompt_upload`（1）是取包 / 上传框，其余是上一刀已入端口的
+`hub_candidates` / `probe_hub` / `is_kaggle`。
+
+- `BootPorts` 再增三字段：`upload_globs: tuple[str, ...] | None`、`fetch_task_pack`、
+  `prompt_upload`（后两个 `Callable[..., Path | None] | None`）；调用点 `(BOOT.x or x)` 覆盖
+  `03_pack` 的上传落点扫描与 `04_fetch` 的取包 / 上传框。
+- `upload_globs` 是数据字段（不是函数）：`(BOOT.upload_globs or UPLOAD_GLOBS)` 让用例只换扫描表。
+- 测试侧 `_boot`（6 字段，`None` = 回退模块全局）+ `_boot_sibling`（`load_tailscale_boot` 是必填
+  字段，不能传 `None`，单列）；monkeypatch **37 → 7**（2 helper + `sys.meta_path` /
+  `bundle.normalize_manifest` / 2 处 `urllib.request.urlopen` 等本文件外目标），全仓
+  **1,846 → 1,816**，其他基线不动。
+- 坑：同一用例两次 `_boot` 会把第一次的 `None` 字段盖回真实现（`obtain_pack` 的 hub + 上传用例
+  因此先红）—— helper 文档已写明「每用例只装配一次」，多组差异项合并进一次调用。
+- 剩下的 `urllib.request.urlopen` 两处仍打在全局模块上（跨文件耦合）；下一刀可把它们收进
+  `_fetch_guarded` 的 opener 端口。
+
+
 ## §514 P0-8 第八十四刀：rollout 节点测试收成 `NodePorts`（2026-12-03）
 
 `tests/remote/test_rollout_node.py` 的 **49** 处 monkeypatch 里，大半在改*全局* `time` /
