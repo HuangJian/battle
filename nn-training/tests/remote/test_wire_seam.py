@@ -229,6 +229,46 @@ def test_notebook_runtime_calls_its_probes_through_the_port() -> None:
     assert value.args == [] and value.keywords == [], ast.unparse(value)
 
 
+#: 进程 / 时钟缝：只许作为 `NotebookPorts` 的字段默认值（或 `_supervise_worker` 的一次懒加载）出现。
+PROC_SEAMS = ("time.time", "time.sleep", "subprocess.Popen", "os.kill", "supervise_worker")
+#: 顶层循环的三段委托：只许作为 `LoopPorts` 的字段默认值。
+LOOP_SEAMS = ("resolve_device", "run_pull_worker", "run_push_worker")
+
+
+def test_notebook_process_and_loop_seams_go_through_the_ports() -> None:
+    """2026-12-03（P0-8）：进程/时钟/委托不再允许裸调。
+
+    这三类原先都是模块级属性（`nbr.time` / `nbr.subprocess.Popen` / `nbr.os.kill` /
+    `remote.worker.supervise_worker` / `resolve_device`），用例为每个推模式场景各改一遍。
+    收成 `PROC` / `LOOP` 两个装配点后，调用点必须是 `PROC.*` / `LOOP.*`；唯一例外是
+    `_supervise_worker` 里对 `remote.worker` 的那一次懒加载（cell 只在真起 worker 时 import）。
+    """
+    tree = _tree(PROBES_HOST)
+    counts = {
+        name: sum(
+            1
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and ast.unparse(n.func) == name
+        )
+        for name in (*PROC_SEAMS, *LOOP_SEAMS)
+    }
+    assert counts == {
+        "time.time": 0,
+        "time.sleep": 0,
+        "subprocess.Popen": 0,
+        "os.kill": 0,
+        "supervise_worker": 1,
+        "resolve_device": 0,
+        "run_pull_worker": 0,
+        "run_push_worker": 0,
+    }, counts
+    for name, cls in (("PROC", "NotebookPorts"), ("LOOP", "LoopPorts")):
+        value = _module_assign(tree, name)
+        assert isinstance(value, ast.Call), f"缺 `{name} = {cls}()` 组装行"
+        assert ast.unparse(value.func) == cls, ast.unparse(value)
+        assert value.args == [] and value.keywords == [], ast.unparse(value)
+
+
 # ───────────────────────── 4. 替身真的被读到 ─────────────────────────
 
 

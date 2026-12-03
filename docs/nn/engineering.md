@@ -44,6 +44,53 @@
 >
 
 
+## §511 P0-8 第八十一刀：notebook 进程/时钟/委托收成端口（2026-12-03）
+
+**动机**：G21 的 monkeypatch 存量里，`tests/remote/test_notebook_runtime.py` 是全仓单文件
+头部（**99 处**，第二名 91）。它们不是在「问这台机器长什么样」（那半边已在 §389 批四
+收进 `RuntimeProbes`），而是在改**本机怎么起进程 / 怎么等时间 / 循环把活交给谁**：
+
+| 原先每个用例各打一遍的缝 | 现在的端口字段 |
+|---|---|
+| `nbr.time` / `pt.time`（假钟） | `PROC.now` / `PROC.sleep`（`push_tunnel` 侧是 `TUNNEL`） |
+| `nbr.subprocess.Popen` | `PROC.popen`（`TUNNEL.popen`） |
+| `"urllib.request.urlopen"`（本机 `/ping`） | `PROC.urlopen` |
+| `"remote.worker.supervise_worker"` | `PROC.supervise` |
+| `nbr.pid_alive` / `nbr.os.kill` | `PROC.alive` / `PROC.kill` |
+| `nbr.resolve_device` / `nbr.run_pull_worker` / `nbr.run_push_worker` | `LOOP.resolve` / `LOOP.pull` / `LOOP.push` |
+
+**落点**：`remote/notebook_runtime.py` 新增 `NotebookPorts`（7 字段）与 `LoopPorts`（3 字段），
+生产缺省行 `PROC = NotebookPorts()` / `LOOP = LoopPorts()` 必须**无参**；`remote/push_tunnel.py`
+新增 `TunnelPorts`（`now` / `sleep` / `popen`，3 字段）。`start_quick_tunnel` 的等待循环从
+`time.time/sleep` 改读 `rt.*`，`run_push_worker` 把 `PROC` 的三项按同一份传进去（只有一个
+时钟装配点，测试不再分头打两个模块）。句柄形状复用 `push_tunnel.ProcHandle`（`pid` /
+`returncode` / `poll` / `kill`），不建第二份 Protocol。
+
+**顺手挤出的隐性耦合（这才是这刀的主要理由）**：
+
+1. `subprocess` 是**同一个模块对象** —— `setattr(nbr.subprocess, "Popen", fake)` 同时改掉了
+   `push_tunnel` 里的 Popen。搬家后这条耦合没了，必须显式注入 `TUNNEL`/`PROC` 的 `popen`
+   （测试里由同一份 `_proc(...)` 装配）。
+2. `setattr("urllib.request.urlopen", …)` 顺带把**注册 HTTP** 也拦住 —— 12 个 push 用例
+   其实依赖「注册不出网」这件事，却从没写出来。收口后它们全部显式 `_patch_hub_open(...)`
+   打 `PROBES.hub_open`（hub 腿与本机回环腿是两条失败语义，见 `_local_urlopen` docstring）。
+   收口时这 12 个用例真的去连了 `127.0.0.1:1`（每次 15s）——耦合当场显形。
+
+**读数**：G21 本文件 **99 → 26**（全仓 monkeypatch **2,085 → 2,012**；私有赋值 230、私有
+import 1 不动）；G17 墙钟 `notebook_runtime` **14 → 0**、`push_tunnel` **2 → 0**（两行基线删除；
+全仓实测 510/103）；G14 `push_tunnel` **2 → 1**（`ProcHandle` 取代了 `tuple[Any | None, str]`，
+`stop_proc` 那处保留）；同名散落保持 **205**（`read` / `__enter__` / `__exit__` 共用
+`common.ports.OpenResponse`，没有新增第三个模块的声明）。
+
+**守卫**：`tests/remote/test_wire_seam.py::test_notebook_process_and_loop_seams_go_through_the_ports`
+（裸调计数：`supervise_worker` 只许 1 次懒加载，其余全为 0；`PROC`/`LOOP` 必须无参装配）；
+`tests/remote/test_tailscale_boot_bun.py` 的「供给先于 runner」守卫改读 `pull`/`push`，并新增
+「端口缺省必须就是真 runner」的同一性断言。用例侧唯一装配点是 `_proc(...)` / `_loop(...)`
+（各一条 `monkeypatch.setattr`），测试文件里不再出现上述私有目标。
+
+**门禁**：ruff + ty + pytest 全量绿（7544 passed / 5 skipped，7549 collected，59s）。
+
+
 ## §510 P0-8 第八十刀：remote 侧清零 + 跨测试夹具公开化（2026-12-02）
 
 **动机**：清完 remote 侧剩余簇并把两个跨测试模块夹具改成公开面，G21 私有 import

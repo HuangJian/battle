@@ -43,7 +43,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import common.runtime
 from common.env_probe import probe_cloud_env
@@ -53,7 +53,13 @@ from common.pid_probe import pid_alive as _pid_alive_impl
 from common.ports import OpenResponse
 from common.proc import CaptureSpec, run_capture
 from common.scratch import warn_if_tmpfs
-from remote.push_tunnel import find_cloudflared, start_quick_tunnel, tunnel_url_of
+from remote.push_tunnel import (
+    ProcHandle,
+    TunnelPorts,
+    find_cloudflared,
+    start_quick_tunnel,
+    tunnel_url_of,
+)
 
 # cell 端 /code 引导（fetch+unpack+sys.path）已完成；本模块只管运行时。
 
@@ -126,6 +132,74 @@ def _hub_open(req: Any, timeout: float = 15) -> Any:
             req, timeout=timeout
         )
     return urllib.request.urlopen(req, timeout=timeout)
+
+
+class _HttpResponse(OpenResponse, Protocol):
+    """本机 `127.0.0.1` 端点（worker_server `/ping`）的回执面：共用口径 + 状态码。
+
+    `read` / `__exit__` 直接继承 `common.ports.OpenResponse`（同一个「urlopen 返回值」
+    口径，不再在本模块声明第二份）；只多一个 `status`（push 腿判 200）与返回自身的
+    `__enter__`（否则 `with … as r` 的 `r.status` 在类型层看不到）。
+    """
+
+    status: int
+
+    def __enter__(self) -> _HttpResponse: ...
+
+
+def _local_urlopen(req: object, timeout: float = 5) -> object:
+    """本机回环端点的缺省出口（stdlib `urlopen`）。
+
+    与 `_hub_open` 刻意分开：hub 面要读代理环境（Colab userspace 的 tailnet 代理），
+    而本机 `/ping` 绝不能走代理 —— 两条腿的失败形态完全不同（代理配错 ⇔ 服务没起）。
+    """
+    import urllib.request
+
+    return urllib.request.urlopen(cast(urllib.request.Request, req), timeout=timeout)
+
+
+def _supervise_worker(argv: list[str]) -> int:
+    """worker 监督器的缺省实现（`remote.worker` 懒加载：cell 只在真起 worker 时 import）。"""
+    from remote.worker import supervise_worker
+
+    return supervise_worker(argv)
+
+
+def pid_alive(pid: int | None) -> bool:
+    """存活探测（委托唯一实现 `common.pid_probe.pid_alive`）。
+
+    2026-09-17 收口：此处原是**函数内的嵌套闭包**，且直接 `os.kill(int(pid), 0)` —— 两个问题：
+    ① 在 Windows 上 `os.kill(pid, 0)` 是 `TerminateProcess(handle, 0)`，而本函数用来判断
+    bootstrap 已起的 `serve_pid` 还活着吗（只读查询）⇒ 会**把 worker_server 直接杀掉**；
+    ② 嵌套定义使其不可被测试导入，只能靠人读代码发现。现在提到模块层并全程委托唯一实现。
+    """
+    return _pid_alive_impl(pid)
+
+
+@dataclass(frozen=True)
+class NotebookPorts:
+    """`run_notebook` / 两个 runner 与「进程世界」的缝（P0-8，2026-12-03）。
+
+    字段 = 一个能力：现在几点 / 等多久 / 起子进程 / 打本机端点 / 起 worker 监督器 /
+    判活 / 发信号。它们原先都是模块级属性（`nbr.time` / `nbr.subprocess.Popen` /
+    `nbr.os.kill` / `remote.worker.supervise_worker`），用例为每个推模式场景各改一遍 ——
+    等于把「本机怎么起进程」写进了几十个用例。
+
+    缺省全是真实现；测试只覆盖自己要的那一个（`tests/remote/test_notebook_runtime.py`
+    的 `_proc(...)` 是唯一装配点）。
+    """
+
+    now: Callable[[], float] = time.time
+    sleep: Callable[[float], None] = time.sleep
+    popen: Callable[..., object] = subprocess.Popen
+    urlopen: Callable[..., object] = _local_urlopen
+    supervise: Callable[[list[str]], int] = _supervise_worker
+    alive: Callable[[int], bool] = pid_alive
+    kill: Callable[[int, int], None] = os.kill
+
+
+#: 生产缺省端口。调用点只碰这个对象（`PROC.sleep(5)`），测试也打它（公开名）。
+PROC: NotebookPorts = NotebookPorts()
 
 
 # ════════════════════════ 设备探测：backend → CUDA → TPU → CPU ════════════════════════
@@ -571,9 +645,6 @@ def run_pull_worker(cfg: dict[str, Any], log) -> int:
         log(f"FATAL: hub 不可达（{type(e).__name__}: {e}）——检查隧道 URL 是否过期")
         return -2
 
-    # cell 已把 code 解包目录插进 sys.path[0]——worker 监督器直接从那里起
-    from remote.worker import supervise_worker
-
     # token 走 --token-file（H10：不进进程列表）；热替换 = 子进程退 86 → 监督器
     # 用同参重拉（fresh 进程加载新代码），kernel 与 cell 的输出流不断。
     max_idle = max(int(cfg["idle_floor_sec"]), (int(cfg["max_session_hours"]) - 1) * 3600)
@@ -634,7 +705,7 @@ def run_pull_worker(cfg: dict[str, Any], log) -> int:
     )
     if n_workers == 1:
         try:
-            return supervise_worker(specs[0][1])
+            return PROC.supervise(specs[0][1])
         except KeyboardInterrupt:
             log("收到中断——worker 已终止")
             return 0
@@ -643,7 +714,7 @@ def run_pull_worker(cfg: dict[str, Any], log) -> int:
 
     def _run(name: str, argv: list[str]) -> None:
         try:
-            rcs[name] = supervise_worker(argv)
+            rcs[name] = PROC.supervise(argv)
         except KeyboardInterrupt:
             rcs[name] = 0
 
@@ -661,17 +732,6 @@ def run_pull_worker(cfg: dict[str, Any], log) -> int:
 
 
 # ════════════════════════ Push 模式 runner ════════════════════════
-
-
-def pid_alive(pid: int | None) -> bool:
-    """存活探测（委托唯一实现 `common.pid_probe.pid_alive`）。
-
-    2026-09-17 收口：此处原是**函数内的嵌套闭包**，且直接 `os.kill(int(pid), 0)` —— 两个问题：
-    ① 在 Windows 上 `os.kill(pid, 0)` 是 `TerminateProcess(handle, 0)`，而本函数用来判断
-    bootstrap 已起的 `serve_pid` 还活着吗（只读查询）⇒ 会**把 worker_server 直接杀掉**；
-    ② 嵌套定义使其不可被测试导入，只能靠人读代码发现。现在提到模块层并全程委托唯一实现。
-    """
-    return _pid_alive_impl(pid)
 
 
 def _tunnel_url_of(path: Path) -> str:
@@ -762,8 +822,8 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
     #: 同主分支：忙且过程日志还在流 ⇒ 不刷「守候中…」（见那里的注释）。
     last_serve_line_at = 0.0
     last_beat_at = 0.0
-    deadline = time.time() + int(cfg["max_session_hours"]) * 3600
-    t0 = time.time()
+    deadline = PROC.now() + int(cfg["max_session_hours"]) * 3600
+    t0 = PROC.now()
 
     def _drain() -> int:
         nonlocal serve_tail_off, last_serve_line_at
@@ -788,18 +848,18 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
                 log(f"[serve] {line.rstrip()}")
                 n += 1
         if n:
-            last_serve_line_at = time.time()
+            last_serve_line_at = PROC.now()
         return n
 
     def _ping() -> dict | None:
-        try:
-            from urllib.request import Request, urlopen
+        from urllib.request import Request
 
+        try:
             req = Request(
                 f"http://127.0.0.1:{cfg['push_port']}/ping",
                 headers={"Authorization": f"Bearer {cfg['push_token']}"},
             )
-            with urlopen(req, timeout=4) as r:
+            with cast(_HttpResponse, PROC.urlopen(req, timeout=4)) as r:
                 obj = json.loads(r.read().decode("utf-8", "replace"))
             return obj if isinstance(obj, dict) else None
         except PROBE_ERRORS:
@@ -807,11 +867,11 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
 
     try:
         while True:
-            if not pid_alive(serve_pid):
+            if not PROC.alive(serve_pid):
                 _drain()
                 log(f"worker_server 退出 (pid {serve_pid})")
                 return 0
-            if cf_pid and not pid_alive(int(cf_pid)):
+            if cf_pid and not PROC.alive(int(cf_pid)):
                 # 2026-10-26 真机：这里只 ping 127.0.0.1、只看 serve 存活 ⇒ 隧道死了完全看不出来
                 # （hub 侧是 Cloudflare 1033/530，本机日志一路「守候中」）。bootstrap 起的
                 # cloudflared 没了只能重开 cell（重建隧道 + 重注册），故按配置致命收摊。
@@ -822,7 +882,7 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
                 )
                 return -2
             _drain()
-            now = time.time()
+            now = PROC.now()
             if now - last_status_at >= 15:
                 cf_url = _refresh_registration(reg, cf_log, cf_url, push_tok, log)
                 st = _ping()
@@ -846,20 +906,20 @@ def _wait_existing_serving(cfg, log, reg, already: dict) -> int:
                 else:
                     log("worker /ping 暂不可达（瞬断/重启中）——继续守候")
                 last_status_at = now
-            if time.time() > deadline:
+            if PROC.now() > deadline:
                 log(f"会话到顶 ({cfg['max_session_hours']}h)——干净收摊")
                 return 0
-            time.sleep(5)
+            PROC.sleep(5)
     except KeyboardInterrupt:
         log("收到中断")
-        if pid_alive(serve_pid):
+        if PROC.alive(serve_pid):
             try:
-                os.kill(serve_pid, 15)
+                PROC.kill(serve_pid, 15)
             except OSError:
                 pass
         if cf_pid:
             try:
-                os.kill(int(cf_pid), 15)
+                PROC.kill(int(cf_pid), 15)
             except OSError:
                 pass
         return 0
@@ -878,8 +938,8 @@ def _wait_started_serving(cfg, log, reg, serve_proc, cf_proc, cf_url: str) -> in
     # 历史：隧道 URL 打完后只剩 sleep(30)——notebook cell 上看起来「挂死」。
     # 现在：① 转发 serve.log 新行（job 受理/执行/完成都在里面，worker_server 已带时间戳）
     #       ② 周期 /ping 状态（busy/queued/done）③ 空闲心跳，与 pull 的轮询日志同节奏。
-    deadline = time.time() + int(cfg["max_session_hours"]) * 3600
-    t_wait0 = time.time()
+    deadline = PROC.now() + int(cfg["max_session_hours"]) * 3600
+    t_wait0 = PROC.now()
     serve_tail_off = 0
     last_status_at = 0.0
     last_done = -1
@@ -917,18 +977,18 @@ def _wait_started_serving(cfg, log, reg, serve_proc, cf_proc, cf_url: str) -> in
                 log(f"[serve] {line}")
                 n += 1
         if n:
-            last_serve_line_at = time.time()
+            last_serve_line_at = PROC.now()
         return n
 
     def _ping_status() -> dict | None:
-        from urllib.request import Request, urlopen
+        from urllib.request import Request
 
         try:
             req = Request(
                 f"http://127.0.0.1:{cfg['push_port']}/ping",
                 headers={"Authorization": f"Bearer {cfg['push_token']}"},
             )
-            with urlopen(req, timeout=4) as r:
+            with cast(_HttpResponse, PROC.urlopen(req, timeout=4)) as r:
                 body = r.read()
             import json as _json
 
@@ -955,7 +1015,7 @@ def _wait_started_serving(cfg, log, reg, serve_proc, cf_proc, cf_url: str) -> in
                 )
                 return -1
             _drain_serve_log()
-            now = time.time()
+            now = PROC.now()
             if now - last_status_at >= 15:
                 cf_url = _refresh_registration(reg, cf_log, cf_url or "", push_tok, log)
                 st = _ping_status()
@@ -982,10 +1042,10 @@ def _wait_started_serving(cfg, log, reg, serve_proc, cf_proc, cf_url: str) -> in
                 else:
                     log("worker /ping 暂不可达（瞬断/重启中）——继续守候")
                 last_status_at = now
-            if time.time() > deadline:
+            if PROC.now() > deadline:
                 log(f"会话到顶 ({cfg['max_session_hours']}h)——干净收摊")
                 return 0
-            time.sleep(5)
+            PROC.sleep(5)
     except KeyboardInterrupt:
         log("收到中断")
         return 0
@@ -1072,15 +1132,18 @@ def run_push_worker(cfg: dict[str, Any], log) -> int:
             serve_argv += ["--epoch-mult", f"{epoch_mult:g}"]
         if hub_base:
             serve_argv += ["--hub-url", hub_base]
-        serve_proc = subprocess.Popen(
-            serve_argv,
-            stdout=log_f,
-            stderr=subprocess.STDOUT,
-            env=serve_env,
+        serve_proc = cast(
+            ProcHandle,
+            PROC.popen(
+                serve_argv,
+                stdout=log_f,
+                stderr=subprocess.STDOUT,
+                env=serve_env,
+            ),
         )
     log(f"worker_server 启动 (PID {serve_proc.pid})，等就绪…")
 
-    from urllib.request import Request, urlopen
+    from urllib.request import Request
 
     def _ping_ok() -> bool:
         try:
@@ -1088,14 +1151,14 @@ def run_push_worker(cfg: dict[str, Any], log) -> int:
                 f"http://127.0.0.1:{cfg['push_port']}/ping",
                 headers={"Authorization": f"Bearer {cfg['push_token']}"},
             )
-            with urlopen(req, timeout=5) as r:
+            with cast(_HttpResponse, PROC.urlopen(req, timeout=5)) as r:
                 return bool(r.status == 200)
         except NET_ERRORS:
             return False
 
-    t0 = time.time()
-    while time.time() - t0 < 30 and not _ping_ok():
-        time.sleep(1)
+    t0 = PROC.now()
+    while PROC.now() - t0 < 30 and not _ping_ok():
+        PROC.sleep(1)
     if not _ping_ok():
         log(f"worker_server 30s 未就绪——查 {serve_log}")
         serve_proc.kill()
@@ -1104,7 +1167,12 @@ def run_push_worker(cfg: dict[str, Any], log) -> int:
 
     # ── cloudflared 隧道 ──
     cf_proc, cf_url = start_quick_tunnel(
-        cf_bin, int(cfg["push_port"]), cf_log, wait_sec=60, log=log
+        cf_bin,
+        int(cfg["push_port"]),
+        cf_log,
+        wait_sec=60,
+        log=log,
+        rt=TunnelPorts(now=PROC.now, sleep=PROC.sleep, popen=PROC.popen),
     )
     if cf_url:
         log(f"★ 隧道 URL: {cf_url}")
@@ -1163,6 +1231,23 @@ def ensure_replay_bun(cfg: dict[str, Any], log) -> str:
     return bun
 
 
+@dataclass(frozen=True)
+class LoopPorts:
+    """`run_notebook` 的三段委托：设备解析 / pull runner / push runner（P0-8，2026-12-03）。
+
+    这三段是顶层循环唯一的外部依赖，原先的用例用 `setattr(nbr, "resolve_device", …)`
+    逐个替换模块名 —— 被换掉的是「这一步交给谁」，不是任何私有实现。
+    """
+
+    resolve: Callable[..., str] = resolve_device
+    pull: Callable[..., int] = run_pull_worker
+    push: Callable[..., int] = run_push_worker
+
+
+#: 生产缺省委托（三段都是真实现；测试用 `LOOP` 的公开名注入替身）。
+LOOP: LoopPorts = LoopPorts()
+
+
 def run_notebook(cfg: dict[str, Any]) -> int:
     """cell 委托入口：bun 供给 → 设备解析 → runner（pull/push）→ 崩溃退避重启 → 保活停机。
 
@@ -1182,8 +1267,8 @@ def run_notebook(cfg: dict[str, Any]) -> int:
     # 复用同时保证：① 设备探测只跑一次、日志只出一份；② resolve_device 在 TPU 分支打的
     # PJRT_DEVICE 环境位发生在 spawn **之前**，能被 worker 子进程继承。
     if not cfg.get("device_resolved"):
-        cfg["device_resolved"] = resolve_device(cfg, log)
-    t_session = time.time()
+        cfg["device_resolved"] = LOOP.resolve(cfg, log)
+    t_session = PROC.now()
     rc = 0
     print("\n" + "=" * 62)
     _em = _epoch_mult_of(cfg)
@@ -1198,9 +1283,9 @@ def run_notebook(cfg: dict[str, Any]) -> int:
         attempt = 0
         while True:
             if cfg["mode"] == "pull":
-                rc = run_pull_worker(cfg, log)
+                rc = LOOP.pull(cfg, log)
             elif cfg["mode"] == "push":
-                rc = run_push_worker(cfg, log)
+                rc = LOOP.push(cfg, log)
             else:
                 log(f"未知 mode={cfg['mode']!r}（可选 'pull' / 'push'）")
                 rc = -2
@@ -1214,12 +1299,12 @@ def run_notebook(cfg: dict[str, Any]) -> int:
             log(
                 f"worker 异常退出 (rc={rc})——{backoff}s 后第 {attempt}/{cfg['max_worker_restarts']} 次自动重启"
             )
-            time.sleep(backoff)
+            PROC.sleep(backoff)
         return rc
     finally:
         if keep_stop is not None:
             keep_stop.set()
-        elapsed = (time.time() - t_session) / 60
+        elapsed = (PROC.now() - t_session) / 60
         log(f"会话结束: rc={rc}, 时长 {elapsed:.1f} min")
 
 
