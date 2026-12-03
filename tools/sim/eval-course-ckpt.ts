@@ -265,6 +265,8 @@ export interface CourseOnceSpec {
   forceIntentWhen?: string
   /** 击杀轨迹诊断：每 500 拍记 killCount。 */
   killTrace?: boolean
+  /** opening 全局臂：已连通的关也接管（缺省条件接管）。 */
+  openingAll?: boolean
 }
 
 export function buildSpec(o: {
@@ -291,6 +293,7 @@ export function buildSpec(o: {
   forceSlotWhen?: string
   forceIntentWhen?: string
   killTrace?: boolean
+  openingAll?: boolean
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -321,6 +324,7 @@ export function buildSpec(o: {
   if (o.forceSlotWhen) spec.forceSlotWhen = o.forceSlotWhen
   if (o.forceIntentWhen) spec.forceIntentWhen = o.forceIntentWhen
   if (o.killTrace) spec.killTrace = true
+  if (o.openingAll) spec.openingAll = true
   return spec
 }
 
@@ -1000,6 +1004,7 @@ async function main(): Promise<void> {
     forceSlotWhen: arg('force-slot-when') || undefined,
     forceIntentWhen: arg('force-intent-when') || undefined,
     killTrace: flag('kill-trace') || undefined,
+    openingAll: flag('opening-all') || undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

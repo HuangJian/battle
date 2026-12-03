@@ -380,6 +380,8 @@ class EvalGameSpec:
     force_intent_when: str = ""
     #: 击杀轨迹诊断（每 500 拍记 killCount）。
     kill_trace: bool = False
+    #: opening 全局臂（已连通的关也接管）。
+    opening_all: bool = False
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -467,6 +469,8 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--suppress-lead-miss-fire"]
     if spec.opening_connect:
         cmd += ["--opening-connect"]
+    if spec.opening_all:
+        cmd += ["--opening-all"]
     if spec.replay_dir:
         cmd += ["--replay", spec.replay_dir]
     return cmd

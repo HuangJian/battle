@@ -166,6 +166,7 @@ def eval_rule_kwargs(args: object) -> dict:
         "force_slot_when": str(getattr(args, "force_slot_when", "") or ""),
         "force_intent_when": str(getattr(args, "force_intent_when", "") or ""),
         "kill_trace": bool(getattr(args, "kill_trace", False)),
+        "opening_all": bool(getattr(args, "opening_all", False)),
     }
 
 

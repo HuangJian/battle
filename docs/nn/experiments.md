@@ -7,6 +7,38 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §207 opening 接到 option 线：2033 从 1/20 到 4/20，但全局零和（2026-12-03）
+
+**此前完全无效**：① `openingWanted = openingConnect && policy === 'nn'` 把 option 线排除；
+② 接管走 `scripted.setAction(...)`，而 `ai = exec ?? scripted` —— exec 存在时 scripted 的动作
+**从未被消费**，opening 的动作被静默丢弃。
+
+**修法**：放开 `policy === 'hier-option'`；新增 `OpeningOverride` 包装（生效期返回 scripted 动作、
+但基座策略照常推进，否则 replan 相位/telemetry 会断）；补 `--opening-all` argv 与
+`openingReport` 过桥。
+
+**700 局（defense 口径）**
+
+| 臂 | 率 | 接管局 | Δ | p |
+|---|---:|---:|---:|---:|
+| 基线 | 75.43% | 0 | — | — |
+| opening 条件接管 | **75.43%** | 260 | **+0.00**（b/c 39/39） | 1.000 |
+| opening 全局 | 75.14% | 700 | −0.29 | 0.945 |
+
+**2033 Battlement 单关：1/20 → 4/20（+15pp）**，且输的局也变像样（原本 0 杀/2000 拍被拆，
+现在 11–16 杀/5000+ 拍）；controller 开局拆 34 块砖打通通道（`bricksBroken=34`，
+`activeTicks≈681`）。但有反例（seed 9/14 更差）。
+
+**结论**：opening 是**关级工具不是全局旋钮**。当前判据（P1↔P2 不连通）筛出 260 局，
+正负相抵（39 赢 39 输）⇒ 对开阔关是「白让 681 拍主动权」的代价。
+下一步三选：① 按关统计 Δ 做关卡级开关（20 seeds/关，易过拟合，需 ≥15 局一致）；
+② 改判据（基地到边缘通道数 / 开局可达面积）；③ 接受零和不动 —— 2033 全救也只值
+**+0.43pp**（75.43→75.86），优先级不高。
+
+**产物**：`reports/opening-on-option-line-20261203.md`、`tmp/e1-gap/{op-cond,op-all}/rows.jsonl`。
+
+---
+
 ## §206 败局归因（defense 口径，75.43%）：89% 基地被拆，2033 开局就崩（2026-12-03）
 
 **数据**：`tmp/e1-gap/def-policy-kt/rows.jsonl`（700 局，`--target-mode defense`，带 `killTrace`）。

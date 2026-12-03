@@ -186,6 +186,56 @@ const TELEMETRY_SAMPLE_TICKS = 6
 // （obs-v5 P3：观测侧与 telemetry 必须同一份公式）。
 
 /** 受控输入：与 export-rl-rollout.ScriptedInput 同实现（B案：0 = STOP，1..4 = 方向）。 */
+/**
+ * opening 接管包装（2026-12-03）：controller 生效期间用它的动作，但**基座策略照常
+ * `getMoveDirection`/`isFiring`** —— 否则 option 线的 replan 相位与 telemetry 会断，
+ * 开局段之后的轨迹与「不接管」不可比。
+ *
+ * 为什么需要它：原实现的接管是 `scripted.setAction(...)`，而 `ai = exec ?? scripted`
+ * —— 只要 exec 存在（hier-option / intent 等），scripted 的动作就**从未被消费**
+ * ⇒ opening 对 option 线完全无效（`openingWanted` 里还有一道 `policy === 'nn'`）。
+ */
+class OpeningOverride implements InputLike {
+  constructor(
+    private readonly base: InputLike,
+    private readonly scripted: ScriptedInput,
+    private readonly active: () => boolean,
+  ) {}
+
+  getMoveDirection(): Direction | null {
+    const b = this.base.getMoveDirection()
+    return this.active() ? this.scripted.getMoveDirection() : b
+  }
+
+  isFiring(): boolean {
+    const b = this.base.isFiring()
+    return this.active() ? this.scripted.isFiring() : b
+  }
+
+  isHolding(): boolean {
+    const b = this.base.isHolding?.() ?? false
+    return this.active() ? this.scripted.isHolding() : b
+  }
+
+  isFireBeforeTurn(): boolean {
+    const b = this.base.isFireBeforeTurn?.() ?? false
+    return this.active() ? this.scripted.isFireBeforeTurn() : b
+  }
+
+  wasItemPressed(kind: 'guard' | 'frenzy' | 'rewind'): boolean {
+    return this.base.wasItemPressed?.(kind) ?? false
+  }
+
+  endFrame(): void {
+    this.base.endFrame?.()
+    this.scripted.endFrame?.()
+  }
+
+  reset(): void {
+    this.base.reset?.()
+  }
+}
+
 class ScriptedInput {
   moveDir: Direction | null = null
   firing = false
@@ -615,6 +665,8 @@ interface EvalResult {
   oracleGap?: { ticks: number; branchMismatch: number; noFilter: boolean }
   /** 击杀轨迹（仅 `--kill-trace`）：每 500 拍的 killCount 快照。 */
   killTrace?: number[]
+  /** opening 接管诊断（仅 `--opening-connect` 且真的接管时）。 */
+  opening?: Record<string, unknown>
   probe?: {
     ticks: number
     decisions: number
@@ -1159,7 +1211,11 @@ export function runEvalOne(
     const rawBias = Number(process.env.GOAL_BIAS)
     if (Number.isFinite(rawBias) && rawBias > 0) goalBias = rawBias
   }
-  const ai = (exec ?? scripted) as InputLike
+  // opening 接管态提前声明：ai 需要按运行期状态决定用谁的动作（wrapper 闭包读它们）。
+  let openingCtrl: OpeningController | null = null
+  let openingDone = false
+  const baseAi = (exec ?? scripted) as InputLike
+  const ai = new OpeningOverride(baseAi, scripted, () => openingCtrl !== null && !openingDone)
   const sim = new Simulation(world, ai as any)
   // 调用方已对 arena 传 loadIndex=0（killScore 缩放不进 arena，见 main 解析处）
   world.loadStageData(stage, stageIdx)
@@ -1172,7 +1228,9 @@ export function runEvalOne(
   // 只在 policy=nn 且显式开开关时接管；bare 路径连对象都不构造。
   // 部署口径 = 全局出袋（用户 2026-11-14 裁定）；训练 rollout 用同一个 controller。
   // 条件接管（归因臂）：strict 已连通的关保持 bare，避免给本来正常的关白加开局。
-  let openingWanted = openingConnect && policy === 'nn'
+  // 2026-12-03：option 线也支持（原实现只 `policy === 'nn'`，而 option 线的动作来自
+  // `exec` 而非 `scripted`，接管等于没接）。判据仍是「P1↔P2 不连通才接管」。
+  let openingWanted = openingConnect && (policy === 'nn' || policy === 'hier-option')
   // 默认条件接管（用户 2026-11-15 拍板）：strict 已连通的关不抢方向盘，让 NN 自己学。
   // --opening-all / OPENING_ALL=1 只作 A/B 的全局臂。
   if (openingWanted && !openingAll) {
@@ -1184,7 +1242,7 @@ export function runEvalOne(
   // 体检按控制器的同口径剔除敌人流弹（planned=false）：它只 trace 不 abort，不算教练违规。
   // onTrace 始终挂上（只在砖消失时触发，开销可忽略）；OPENING_TRACE=1 才额外打印。
   const enemyCentralKeys = new Set<string>()
-  const openingCtrl = openingWanted
+  openingCtrl = openingWanted
     ? new OpeningController({
         exitPocket: !openingNoExit,
         onTrace: (e: OpeningTraceEvent) => {
@@ -1197,7 +1255,6 @@ export function runEvalOne(
         },
       })
     : null
-  let openingDone = false
   openingReport = null
   let openingRingSolid0: boolean[] = []
   let openingCentralKeys0 = new Set<string>()
@@ -2321,6 +2378,7 @@ export function runEvalOne(
     ...(optionTelemetry ? { optionTelemetry } : {}),
     ...(oracleGap ? { oracleGap } : {}),
     ...(killTraceArr ? { killTrace: killTraceArr } : {}),
+    ...(openingReport ? { opening: openingReport as unknown as Record<string, unknown> } : {}),
     outcome,
     lossDetail,
     cleared,
@@ -2617,6 +2675,7 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--hold-fallback') holdFallback = true
     else if (argv[i] === '--opening-connect') openingConnect = true
     else if (argv[i] === '--opening-all') openingAll = true
+    else if (argv[i] === '--opening-all') openingAll = true
     else if (argv[i] === '--opening-no-exit') openingNoExit = true
     else if (argv[i] === '--skip-steel-only-shots') skipSteelOnlyShots = true
     else if (argv[i] === '--break-bricks-on-path') breakBricksOnPath = true
@@ -2785,6 +2844,7 @@ export function main(argv: string[]): void {
     ...(res.optionTelemetry ? { optionTelemetry: res.optionTelemetry } : {}),
     ...(res.oracleGap ? { oracleGap: res.oracleGap } : {}),
     ...(res.killTrace ? { killTrace: res.killTrace } : {}),
+    ...(res.opening ? { opening: res.opening } : {}),
     ...(res.probe ? { probe: res.probe } : {}),
     // R11：失败细分 + 基地族顶层直出（此前只存在于 `scorable` 嵌套层）。
     lossDetail: res.lossDetail ?? null,

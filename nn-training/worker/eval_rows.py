@@ -471,6 +471,9 @@ def eval_arm_fields(manifest: dict | None) -> dict:
     # 击杀轨迹（2026-12-03）：只在 --kill-trace 时存在于报告 ⇒ 旧行不受影响。
     if manifest.get("killTrace"):
         out["killTrace"] = manifest["killTrace"]
+    # opening 接管诊断（2026-12-03）：只在真的接管时存在于报告 ⇒ 旧行不变。
+    if manifest.get("opening"):
+        out["opening"] = manifest["opening"]
     return out
 
 
