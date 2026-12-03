@@ -159,6 +159,8 @@ def eval_rule_kwargs(args: object) -> dict:
         # 120/240/360 一直没实现（`hier-option-executor.ts:150` 恒 30），本旋钮是
         # 第一次能把它当变量测。只有 option 线消费，其余策略忽略。
         "replan_ticks": int(getattr(args, "replan_ticks", 0) or 0),
+        # E1 诊断臂（2026-12-03）：intent-oracle 不提交白名单（exec 跑全链 = God 副本）。
+        "oracle_no_filter": bool(getattr(args, "oracle_no_filter", False)),
     }
 
 

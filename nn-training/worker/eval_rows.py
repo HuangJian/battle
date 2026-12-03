@@ -464,6 +464,10 @@ def eval_arm_fields(manifest: dict | None) -> dict:
         out["replanTicks"] = rp
     if manifest.get("optionTelemetry"):
         out["optionTelemetry"] = manifest["optionTelemetry"]
+    # E1 诊断臂（2026-12-03）：oracle/exec 分支不一致率 + 是否 no-filter 臂。
+    # 只在 intent-oracle 报告里存在 ⇒ 旧行逐字节不变。
+    if manifest.get("oracleGap"):
+        out["oracleGap"] = manifest["oracleGap"]
     return out
 
 

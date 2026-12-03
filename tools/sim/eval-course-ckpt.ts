@@ -64,6 +64,9 @@ export const EVAL_POLICIES = [
   'goal-god',
   'intent-exec',
   'hier-option',
+  // E1 天花板探针（2026-12-03 接回统一入口；原先只能走已删的 m1-eval）：
+  // oracle 选意图 + 白名单委派，`--oracle-no-filter` 是同路径的「不委派」诊断臂。
+  'intent-oracle',
 ] as const
 export type EvalPolicy = (typeof EVAL_POLICIES)[number]
 /** 无需权重文件的 policy（God 规则教师 / goal+God 导航的基线臂）。 */
@@ -250,6 +253,8 @@ export interface CourseOnceSpec {
   targetMode?: 'nearest' | 'defense'
   /** option 承诺时长（2026-12-03，仅 option 线）：省略 = 执行器默认 30。 */
   replanTicks?: number
+  /** E1 诊断臂（仅 policy=intent-oracle）：true ⇒ 不提交白名单（exec 跑全链）。 */
+  oracleNoFilter?: boolean
 }
 
 export function buildSpec(o: {
@@ -270,6 +275,7 @@ export function buildSpec(o: {
   openingConnect?: boolean
   targetMode?: 'nearest' | 'defense'
   replanTicks?: number
+  oracleNoFilter?: boolean
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -293,6 +299,8 @@ export function buildSpec(o: {
   if (o.targetMode === 'defense') spec.targetMode = 'defense'
   // option 承诺时长：只有非默认值写进 spec（省略 = 执行器默认 30，spec 逐字节不变）。
   if (o.replanTicks !== undefined && o.replanTicks > 0) spec.replanTicks = o.replanTicks
+  // E1 诊断臂：只有 true 写进 spec（缺省默认臂，spec 逐字节不变）。
+  if (o.oracleNoFilter) spec.oracleNoFilter = true
   return spec
 }
 
@@ -966,6 +974,7 @@ async function main(): Promise<void> {
     openingConnect: flag('opening-connect') || undefined,
     targetMode,
     replanTicks: replanTicks > 0 ? replanTicks : undefined,
+    oracleNoFilter: flag('oracle-no-filter') || undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

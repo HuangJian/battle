@@ -85,6 +85,7 @@ import { GoalExecutor } from '../../src/nn/goal-executor'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
+import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
 import { HierOptionExecutor, type OptionTelemetry } from '../../src/nn/hier-option-executor'
 import {
   HierOptionResidualExecutor,
@@ -609,6 +610,8 @@ function probeFrontBlock(
 interface EvalResult {
   /** option 线诊断（仅 policy=hier-option 且 --option-telemetry；旧策略不产该键）。 */
   optionTelemetry?: OptionTelemetry
+  /** E1 诊断（仅 policy=intent-oracle）：分支不一致率 + 是否 no-filter 臂。 */
+  oracleGap?: { ticks: number; branchMismatch: number; noFilter: boolean }
   probe?: {
     ticks: number
     decisions: number
@@ -953,6 +956,12 @@ export function runEvalOne(
    * ⇒ 承诺粒度从未被测过。只影响 option 线（hier-option / -residual / option-low）。
    */
   replanTicks = 0,
+  /**
+   * E1 诊断臂（2026-12-03，仅 policy='intent-oracle'）：true ⇒ 算 oracle 意图但
+   * **不提交白名单**，exec 跑全链。与默认臂只差 `applyIntent` 一行 ⇒ 差值就是
+   * 「候选集粒度」的全部损失。缺省 false = 历史 E1 语义（旧调用逐字节不变）。
+   */
+  oracleNoFilter = false,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -986,6 +995,10 @@ export function runEvalOne(
   const isHierOptionResidual = policy === 'hier-option-residual'
   // P′-4c（2026-12-01）：option 执行器 + option-conditioned 低层 head（显式混合物 μ）。
   const isOptionLow = policy === 'option-low'
+  // E1 天花板探针（2026-12-03）：oracle 意图 + 白名单委派；`--oracle-no-filter` 是
+  // 「不提交白名单」的诊断臂（exec 跑全链 = God 副本），用来把 E1 的 16pp 拆成
+  // 「候选集粒度损失」与「其余」。
+  const isIntentOracle = policy === 'intent-oracle'
   // T8.5：policy='goal' → goal-space 执行器驱动（NN 选目标格 + L2 路径跟随 + 契约）。
   const isGoal = policy === 'goal' || policy === 'goal-god'
   // v4.0：policy='god' → 真 God-AI（远程分发口径；此前 'god' 会错误落入 NN+ScriptedInput）。
@@ -1010,6 +1023,7 @@ export function runEvalOne(
     | OptionLowExecutor
     | GoalExecutor
     | GodAIInput
+    | IntentOracleProbe
     | null = null
   // 承诺粒度覆盖：0/缺省 ⇒ undefined ⇒ 执行器默认（30），旧调用逐字节不变。
   const replanEvery = replanTicks > 0 ? replanTicks : undefined
@@ -1058,6 +1072,13 @@ export function runEvalOne(
     })
   } else if (isGod) {
     exec = new GodAIInput(world, { ...DEFAULT_GOD_AI_PARAMS }, new RNG((seed ^ 0x9e3779b9) >>> 0))
+  } else if (isIntentOracle) {
+    exec = new IntentOracleProbe(world, {
+      // 与 intent-exec 同源 RNG 派生（同 seed 可复现；两臂 CRN 的对账基础）。
+      seed: (seed ^ 0x9e3779b9) >>> 0,
+      replanEvery,
+      noFilter: oracleNoFilter,
+    })
   }
   // goal 层测试：nn-goal 的转向器（外部目标源 = GOAL_SOURCE env，缺省 'god'）。
   // GOAL_BIAS > 0 ⇒ 1b-posthoc 软偏置（logits += β·align），否则 1a 硬掩码。
@@ -2229,8 +2250,12 @@ export function runEvalOne(
           exec as HierOptionExecutor | HierOptionResidualExecutor | OptionLowExecutor
         ).optionTelemetry()
       : undefined
+  // E1 诊断（仅 intent-oracle）：oracle/exec 分支不一致率 + 本臂是否下白名单。
+  // 无 override 的臂（noFilter）恒 0 —— 它自己就是基线。
+  const oracleGap = isIntentOracle ? (exec as IntentOracleProbe).gapTelemetry() : undefined
   return {
     ...(optionTelemetry ? { optionTelemetry } : {}),
+    ...(oracleGap ? { oracleGap } : {}),
     outcome,
     lossDetail,
     cleared,
@@ -2394,6 +2419,8 @@ export function main(argv: string[]): void {
   let promiseTicks = 0
   /** option 承诺时长覆盖（0 = 执行器默认 30）。 */
   let replanTicks = 0
+  /** E1 诊断臂：intent-oracle 不提交白名单。 */
+  let oracleNoFilter = false
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
@@ -2429,6 +2456,8 @@ export function main(argv: string[]): void {
       }
       targetMode = v
     } else if (argv[i] === '--option-telemetry') recordOptionTelemetry = true
+    // E1 诊断臂（仅 intent-oracle）：不提交白名单。
+    else if (argv[i] === '--oracle-no-filter') oracleNoFilter = true
     else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
     else if (argv[i] === '--residual-weights') residualWeightsPath = argv[++i]
@@ -2504,6 +2533,9 @@ export function main(argv: string[]): void {
     'hier-option',
     'hier-option-residual',
     'option-low',
+    // E1 天花板探针（2026-12-03 接回统一入口）：oracle 选意图 + 白名单委派执行，
+    // 无 NN 权重。此前只能走已删除的 m1-eval ⇒ §P′-1 之后无法复测。
+    'intent-oracle',
   ] as const
   if (!(KNOWN_EVAL_POLICIES as readonly string[]).includes(policy)) {
     console.error(
@@ -2614,6 +2646,8 @@ export function main(argv: string[]): void {
     false,
     // 承诺时长：0 = 执行器默认（30）⇒ 旧命令的报告逐字节不变。
     replanTicks,
+    // E1 诊断臂：缺省 false = 历史语义（旧命令逐字节不变）。
+    oracleNoFilter,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。
@@ -2633,6 +2667,7 @@ export function main(argv: string[]): void {
     ...(policy === 'hier-option-residual' ? { residualMode, residualAlpha } : {}),
     ...(policy === 'option-low' ? { optionLowAlpha } : {}),
     ...(res.optionTelemetry ? { optionTelemetry: res.optionTelemetry } : {}),
+    ...(res.oracleGap ? { oracleGap: res.oracleGap } : {}),
     ...(res.probe ? { probe: res.probe } : {}),
     // R11：失败细分 + 基地族顶层直出（此前只存在于 `scorable` 嵌套层）。
     lossDetail: res.lossDetail ?? null,

@@ -368,6 +368,8 @@ class EvalGameSpec:
     #: option 承诺时长（2026-12-03）：0 = 执行器默认 30；>0 透传为 `--replan-ticks`。
     #: 只对 option 线（hier-option / -residual / option-low）有语义。
     replan_ticks: int = 0
+    #: E1 诊断臂（2026-12-03，仅 policy=intent-oracle）：不提交白名单。
+    oracle_no_filter: bool = False
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -424,6 +426,9 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
     # ⚠ 必须在长驻池判断**之前**拼进 cmd：池按 argv 建任务参数，漏拼 = 静默跑 30。
     if int(spec.replan_ticks) > 0:
         cmd += ["--replan-ticks", str(int(spec.replan_ticks))]
+    # E1 诊断臂：仅激活时透传（缺省 = 历史语义，命令逐字节不变）。
+    if spec.oracle_no_filter:
+        cmd += ["--oracle-no-filter"]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:

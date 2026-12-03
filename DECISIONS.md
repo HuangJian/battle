@@ -12521,3 +12521,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   「怎么混合/诚实多久」，在**选择层**（55.4% vs intent-oracle 64.3%）与
   **执行器兑现**（64.3% vs God 80.4%）。后续试验不得再拿这两个旋钮重开。
 - **产物**：`reports/option-commit-ticks-20261203.md`；`docs/nn/experiments.md §197`。
+
+## §2026-12-03-e1-oracle-regauge（E1 重测推翻 16.8pp：执行器到顶，19.7pp 全在选择层）
+
+- **触发**：plan §2.3 的 A/B/E1 产自 §165，而 §184 的执行器修复把策略 48.71→54.29；
+  且 `intent-oracle` 自删 `m1-eval` 后不可跑 ⇒ 旧差值是两个执行器版本的横截面。
+- **做法**：把 `intent-oracle` 接回统一入口（`export-eval-game --policy intent-oracle`，
+  无 NN 权重），并加**同路径诊断臂** `--oracle-no-filter`（算 oracle 意图但不提交白名单）。
+- **读数**（700 局同面板）：策略 54.29 / E1 **74.00** / noFilter 71.86 / God **79.00**；
+  E1−策略 **+19.71pp**（LCB +15.75）；God−E1 **+5.00pp**（LCB +1.52）；
+  E1−noFilter +2.14pp（p=0.306）。
+- **决定**：
+  ① plan §2.3 里「A 25.5pp / E1 差 God 16.8pp」**作废**，一律不得再引用；
+  ② **执行器兑现 ≤3pp 有效**（5pp 里 ~2.14 是双 God 实例 RNG 底噪）⇒ E2′ 委派链判为到顶，
+     不再投入「执行器兑现」方向；
+  ③ **白名单不是损失**（点估计 +2.14pp）⇒ 不为「候选被裁」扩 option 集（3→5 类不做）；
+  ④ 下一步唯一方向 = **选择层（19.7pp）**，先做 regret 分解再决定训练手段。
+- **方法论**：`_lastBranch` 粒度不足以数「首选被排除」（实测 mismatch=0）；同路径 A/B 臂
+  一次分开「白名单损失」与「探针噪声」⇒ 以后优先造对照臂，不造新指标。
+- **产物**：`reports/e1-oracle-regauge-20261203.md`、`docs/nn/experiments.md §198`。

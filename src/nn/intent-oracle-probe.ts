@@ -29,6 +29,16 @@ export interface IntentOracleProbeOptions {
   /** 基础 seed（§47 派生两个独立 RNG：oracle/exec 互不污染）。缺省用当前帧时间派生。 */
   seed?: number
   replanEvery?: number
+  /**
+   * 诊断臂（2026-12-03）：true ⇒ **仍算 oracle 意图但不提交白名单**（exec 跑全链）。
+   *
+   * 用途：把 E1 的 16pp（oracle 64.3 vs God 80.4）拆成「白名单损失」与「其余」。
+   * 这条臂在同一条代码路径上只差 `applyIntent` 是否设 `_candidateOverride`：
+   *   · 若 ≈ God ⇒ 16pp 全在候选集粒度（方向 = 扩 option 集 / 改映射）；
+   *   · 若 ≈ oracle ⇒ 白名单无罪，差异来自别处（意图源 vs 自身仲裁的语义）。
+   * 语义零风险：exec 无 override 时 God 逐字节走默认链（`think.ts` 的 subset===null 分支）。
+   */
+  noFilter?: boolean
 }
 
 /**
@@ -45,6 +55,11 @@ export class IntentOracleProbe implements InputLike {
   private moveDir: Direction | null = null
   private firing = false
   private currentIntentId = -1
+  /** 诊断臂：不提交白名单（exec 跑全链）。 */
+  private noFilter: boolean
+  /** 每 tick 观察：oracle 与 exec 的 `_lastBranch` 不一致次数（含两实例 RNG 抖动）。 */
+  private branchMismatch = 0
+  private branchTicks = 0
 
   /** telemetry：每 replan 记录的 oracle 意图 id。 */
   readonly intentTrace: number[] = []
@@ -57,6 +72,17 @@ export class IntentOracleProbe implements InputLike {
     this.oracle = new GodAIInput(world, { ...params }, new RNG(base))
     this.exec = new GodAIInput(world, { ...params }, new RNG((base ^ 0x9e3779b9) >>> 0))
     this.replanEvery = opts.replanEvery ?? INTENT_REPLAN_TICKS
+    this.noFilter = opts.noFilter === true
+  }
+
+  /**
+   * 诊断读数（2026-12-03）：oracle 与 exec 的分支不一致率。
+   *
+   * 两个 God 实例 RNG 独立 ⇒ 即使无 override 也会有抖动，所以这个数只当**上界**读；
+   * 真正的因果检验是 `noFilter` 臂 vs 本臂的胜率差。
+   */
+  gapTelemetry(): { ticks: number; branchMismatch: number; noFilter: boolean } {
+    return { ticks: this.branchTicks, branchMismatch: this.branchMismatch, noFilter: this.noFilter }
   }
 
   getMoveDirection(): Direction | null {
@@ -83,6 +109,8 @@ export class IntentOracleProbe implements InputLike {
     this.thought = false
     this.currentIntentId = -1
     this.intentTrace.length = 0
+    this.branchMismatch = 0
+    this.branchTicks = 0
     this.oracle.reset()
     this.exec.reset()
     this.exec._candidateOverride = null
@@ -101,6 +129,12 @@ export class IntentOracleProbe implements InputLike {
     this.exec.getMoveDirection()
     this.exec.isFiring()
 
+    // 诊断：两实例本 tick 的分支标签是否一致（exec 有 override 时才有意义）。
+    if (!this.noFilter) {
+      this.branchTicks++
+      if (this.oracle._lastBranch !== this.exec._lastBranch) this.branchMismatch++
+    }
+
     if (f % this.replanEvery === 0) {
       const intent = currentIntent(this.oracle)
       if (intent) {
@@ -116,8 +150,13 @@ export class IntentOracleProbe implements InputLike {
 
   /** 意图 → God-AI 候选白名单（三层契约，与 M6 执行器同仲裁）→ override。
    *  白名单细分支标签经 LABEL_TO_CANDIDATE 翻译为候选 ActionId（M7① 修复）；
-   *  展开逻辑的单一实现 = `vocab.candidateOverrideForIntent`（P′-2a-B 搜索同源）。 */
+   *  展开逻辑的单一实现 = `vocab.candidateOverrideForIntent`（P′-2a-B 搜索同源）。
+   *  `noFilter` 诊断臂：照常记录意图，但**不**提交 override（exec 走全链 = God 副本）。 */
   private applyIntent(intent: IntentId): void {
+    if (this.noFilter) {
+      this.exec._candidateOverride = null
+      return
+    }
     this.exec._candidateOverride = candidateOverrideForIntent(intent)
   }
 }

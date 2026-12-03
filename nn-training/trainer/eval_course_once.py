@@ -273,6 +273,8 @@ def _to_tool_row(row: dict, meta: dict, n_stages: int, seed0: int, games: int) -
         **({"optionTelemetry": row["optionTelemetry"]} if row.get("optionTelemetry") else {}),
         # option 承诺时长（2026-12-03）：只有非默认值才有该键（旧行逐字节不变）。
         **({"replanTicks": row["replanTicks"]} if row.get("replanTicks") else {}),
+        # E1 诊断（2026-12-03）：只有 intent-oracle 行才有（旧行逐字节不变）。
+        **({"oracleGap": row["oracleGap"]} if row.get("oracleGap") else {}),
     }
 
 
@@ -403,6 +405,8 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     # option 承诺时长（2026-12-03）：0/缺席 = 执行器默认 30；非 0 由 eval_rule_kwargs
     # 透传到本机 `--replan-ticks` 与远端 `?replan=`（节点拼同一旗标）。
     args.replan_ticks = int(spec.get("replanTicks") or 0)
+    # E1 诊断臂（2026-12-03）：仅 intent-oracle 有意义，缺省 False。
+    args.oracle_no_filter = bool(spec.get("oracleNoFilter"))
     return args
 
 
