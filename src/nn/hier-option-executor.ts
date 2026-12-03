@@ -22,6 +22,7 @@ import type { RNG } from '../utils/RNG'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS, type GodAIParams } from '../ai/GodAIInput'
 import { INTENT_REPLAN_TICKS } from '../ai/intent/tagger'
 import {
+  BREAK_SLOT,
   OPTION_DIM,
   OPTION_INJECT_DIM,
   OPTION_SLOT_MASK,
@@ -589,7 +590,8 @@ export class HierOptionExecutor implements InputLike {
   private applySlot(slot: number, threatened: boolean): void {
     const cmd = buildOptionCommand(slot, this.world, threatened, this.resolveTargetMode(threatened))
     // 诊断臂：强制纯委托（与 E1 白名单子链同语义）。
-    if (this.optionDelegate) cmd.targetKind = 'none'
+    // P-E：BREAK 槽例外——它有显式敌目标，强制 none 会再次退化成 direct。
+    if (this.optionDelegate && slot !== BREAK_SLOT) cmd.targetKind = 'none'
     this.god._optionCmd = cmd
     this.god._candidateOverride = NN_OPTION_SET
   }

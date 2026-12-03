@@ -63,18 +63,21 @@ export interface OptionSlot {
 /** 联合槽表（顺序 = 训练/推理/日志的动作 id，禁止重排）。 */
 export const OPTION_SLOTS: readonly OptionSlot[] = [
   { id: 'HUNT_direct', option: 'HUNT', pathMode: 'direct' },
-  { id: 'HUNT_break', option: 'HUNT', pathMode: 'break' },
+  // P-E（2026-12-03）：旧的 HUNT_break 与 HUNT_direct 逐字节等价，原地改成真 BREAK。
+  { id: 'BREAK', option: 'INTERCEPT_BASE', pathMode: 'break' },
   { id: 'INTERCEPT_BASE_direct', option: 'INTERCEPT_BASE', pathMode: 'direct' },
   { id: 'INTERCEPT_BASE_break', option: 'INTERCEPT_BASE', pathMode: 'break' },
   { id: 'HOLD_direct', option: 'HOLD', pathMode: 'direct' },
   { id: 'HOLD_break', option: 'HOLD', pathMode: 'break' },
 ]
 
-export const OPTION_DIM = OPTION_SLOTS.length // 6
+export const OPTION_DIM = OPTION_SLOTS.length // 6（契约不变，槽 1 改语义）
 /** 注入维 = 上一槽 one-hot(6) + 槽龄(1)。 */
 export const OPTION_INJECT_DIM = OPTION_DIM + 1 // 7
 export const OPTION_SLOT_IDS = OPTION_SLOTS.map((s) => s.id)
-/** 采样/训练掩码（1 = 合法；HOLD_break 整槽禁用）。 */
+/** P-E 真 BREAK 槽（原 HUNT_break 等价槽原地复用；INTENT_TO_OPTION_SLOT.CLEAR 已指向 1）。 */
+export const BREAK_SLOT = 1
+/** 采样/训练掩码（1 = 合法；HOLD_break 整槽禁用，合法槽仍是 5 个）。 */
 export const OPTION_SLOT_MASK: readonly number[] = [1, 1, 1, 1, 1, 0]
 
 export function isOptionSlotValid(slot: number): boolean {
@@ -110,7 +113,8 @@ export function intentToOptionSlot(intent: IntentId): number {
 
 /**
  * potential shaping 的槽级权重（镜像 intent-rl-reward 的 INTENT_SHAPING_MULT：
- * 防守类放大，反制 HUNT 单点坍缩）。槽 1（HUNT_break，源自 CLEAR）与 HUNT 同为 1.0。
+ * 防守类放大，反制 HUNT 单点坍缩）。槽 1 已改为 BREAK（源自 CLEAR），权重仍保持 1.0
+ * ——P-E 只改动作语义，不动奖励塑形。
  */
 export const OPTION_SLOT_SHAPING_MULT: readonly number[] = [1.0, 1.0, 1.2, 1.2, 1.6, 1.0]
 
@@ -244,7 +248,14 @@ export function buildOptionCommandFromContext(
   let targetKind: NNOptionCommand['targetKind'] = 'none'
   let target: NNOptionTarget | null = null
   let targetId: number | null = null
-  if (def.option === 'HUNT') {
+  if (slot === BREAK_SLOT) {
+    // P-E 真 BREAK：有敌就打「离基地最近的活敌」并沿砖价路径开过去。
+    // 不依赖 threatened（早期封锁时基地还没被弹幕威胁）；L0 仍禁止 anchor/powerup 拆墙。
+    if (ctx.hasEnemy) {
+      targetKind = 'enemy'
+      if (ctx.threatEnemyId != null) targetId = ctx.threatEnemyId
+    }
+  } else if (def.option === 'HUNT') {
     // ── HUNT 是**纯委托**：不填 targetKind，target 交给 God 候选链自己解析 ──────
     // 2026-12-03（§199）：这里原来在有敌时填 `targetKind='enemy'`、有道具填 `'powerup'`，
     // 而 `NNOption` 对非 none 的 targetKind 走「目标执行」分支（自己 navigateTowards +
@@ -253,8 +264,7 @@ export function buildOptionCommandFromContext(
     // LCB +18.18，p<10⁻⁴），且与 E1 74.00 / 固定 HUNT 75.14 / God 79.00 两两不显著。
     // HUNT 白名单本来就含 hunt/engage/aggro/firingLane/unifiedCandidates/pickup/dodge，
     // 「追谁 / 捡哪个道具」由候选链按局面仲裁，不需要注入。
-    // 副作用（已接受）：HUNT_break 因 targetKind=none 退化为 direct，槽 1 成等价槽；
-    // break 语义要恢复必须重新设计「有目标的 carve」，不在这里补。
+    // 旧 HUNT_break 等价槽已在 P-E 原地改为上面的真 BREAK；HUNT 仍保持纯委托。
   } else if (def.option === 'INTERCEPT_BASE') {
     if (ctx.threatened && ctx.hasEnemy) {
       targetKind = 'enemy'
@@ -288,7 +298,8 @@ export function buildOptionCommand(
   threatened: boolean,
   targetMode: OptionTargetMode = 'nearest',
 ): NNOptionCommand {
-  const threat = targetMode === 'defense' ? baseThreatInfo(world) : null
+  // BREAK 无论 targetMode 都要「离基地最近的活敌」作目标；defense 仍复用同一规则。
+  const threat = targetMode === 'defense' || slot === BREAK_SLOT ? baseThreatInfo(world) : null
   return buildOptionCommandFromContext(
     slot,
     {

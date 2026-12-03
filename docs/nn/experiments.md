@@ -7,6 +7,40 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §215 P-E 真 BREAK 槽：零训练双门「分歧过、价值负」，停线且 90%→85%（2026-12-03）
+
+**动机**：P′-2a2（`pathMode=break` 唯一 LCB>0，+5.2pp / LCB +3.14，仅 9% 窗口选中）、
+§204（delegate 让 6 迷宫关 45→63.3%）、§206（2033 开局被封）三条独立证据都不靠首分歧归因。
+HUNT 纯委托后 `pathMode` 恒 direct，break 不可执行——把「与 HUNT_direct 逐字节等价的 HUNT_break」
+原地改成真 `BREAK(INTERCEPT_BASE, break, 显式敌目标)`，形状不变（`OPTION_DIM=6`，掩码 `[1,1,1,1,1,0]`），
+God 默认参数不动（`tmp/pe-prereg.v1.json` + `v2-amendment.json`）。
+
+**实现**：`src/ai/intent/options.ts`（槽 1 id=BREAK、有敌即显式敌目标、L0 禁 anchor 拆墙）、
+`src/nn/hier-option-executor.ts`（`optionDelegate` 对槽 1 例外，避免又被降回 direct）、
+`nn-training/worker/train/option_probe.py`（槽 id）、`nn-training/curricula/hier-option-break.jsonc`
+（独立 out/traj/backup，未启动）。
+
+**审计**（冻结 `def it408 + defense`、700 局 / 117,117 窗口、`--horizon 120 --replan-ticks 30`、
+`tmp/pe-audit/report.json`）：
+
+| 门 | 读数 | 判定 |
+|---|---|---|
+| G1 命令分歧 | BREAK 最小成对分歧 **71.1%**（对 HUNT 100%），前 30 拍行为 53.3% | **过**（≥10%） |
+| G2 条件价值 | BREAK 选中 78,262 窗口，`CV = −0.427 [−0.473, −0.381]` | **失败**（CI 远低于 0） |
+
+- 补充（`tmp/pe-audit-detail.txt`）：BREAK 选中窗口的逐窗口 argmax 是 HUNT 占 **79%**、
+  BREAK 自己仅 **16.5%**；BREAK 均分 1.721 略高于 HUNT 1.448，但 HUNT 在多数窗口小幅领先，
+  BREAK 的少数大胜抵不过。n 充足，不是功效问题。
+- 冻结权重在新语义下 700 局胜率 **72.0%**（旧 75.43%）；权重未按新语义训练，
+  只作「不是白捡收益」的旁证，不做公平 head-to-head。
+- **判决**：按预注册 G1/G2 任一失败 ⇒ **不开训、P-E 停线、90% 正式降级为 85%**。
+  不换 seed 重跑同一门、不在 BREAK 上磨第二个旋钮、不起 `hier-option-break` 课程。
+  首分歧归因（P-D.1/2/3）仍按用户裁定退场，本报告未使用其任何证据。
+- 校验：`bun run check` 3051 pass / 12 skip / 0 fail；相关 Python 测试 8 pass；course_lint 0 error。
+  全量 Python 门禁首轮 ty 报 `remote/offline_eval.py:141 int(object)`（P-A 遗留，已最小收窄修复）；
+  复轮 3 failed 均为工作树 P-A 预算基线未抬 / 一条 flaky，非 P-E 引入，未改别人的测试。
+  报告：`reports/pe-carve-20261203.md`。
+
 ## §214 守家两轴结账：**瞬时路由全阴、预测式窗口全阴**；唯一的正面发现是「压力分层」交互（两池合并 DiD +7.81，z 3.03），但它在线门控后只剩 +4.70、净效应仍 ≈0（2026-12-03）
 
 **动机**：§201（槽实现四层全负，−11.86~−33.71pp）、§202（白名单守家 +0.00~+2.14pp 全不显著）

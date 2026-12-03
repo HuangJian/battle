@@ -69,11 +69,12 @@ INTENT_IDS = [
 ]
 OPTION3_MAP = np.array([1, 1, 0, 2, 0, 0, 0, 2], dtype=np.int64)
 
-# 6 槽 = option3 × pathMode（direct/break）。CLEAR 是唯一 break 标签源；HOLD_break
-# 恒非法（L0：不为拆墙走向基地锚点，预注册 mask 第 5 槽 = 0）。
+# 6 槽 = option3 × pathMode（direct/break）。P-E（2026-12-03）：槽 1 原地从等价的
+# HUNT_break 改为真 BREAK（CLEAR 标签源，INTERCEPT_BASE+break，显式敌目标）；
+# HOLD_break 仍恒非法（L0：不为拆墙走向基地锚点，mask 第 5 槽 = 0）。
 OPTION6_SLOT_IDS = [
     "HUNT_direct",
-    "HUNT_break",
+    "BREAK",
     "INTERCEPT_BASE_direct",
     "INTERCEPT_BASE_break",
     "HOLD_direct",

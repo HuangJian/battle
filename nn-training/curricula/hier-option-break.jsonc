@@ -1,0 +1,52 @@
+// 课程 hier-option-break — P-E：真 BREAK 槽（2026-12-03）
+// ═══════════════════════════════════════════════════════════════════════════
+// 动作空间形状不变（intentDim=6，掩码 [1,1,1,1,1,0]），但槽 1 语义从「与 HUNT_direct
+// 逐字节等价的 HUNT_break」改为**真 BREAK**：INTERCEPT_BASE + pathMode=break +
+// 显式敌目标（离基地最近的活敌），有敌即可触发，不依赖 threatened。
+// L0 仍禁拆基地保护环；God 默认参数不动。
+//
+// ⚠ 预注册 `tmp/pe-prereg.v1.json` + `v2-amendment.json`：开课前必须先过两道零训练门
+//   ① BREAK 与当前策略所选槽的命令分歧率 ≥10%；② 反事实价值 CI>0（H=120）。
+//   两门未过不许起腿。报告 `reports/pe-carve-20261203.md`。
+// ⚠ 这是新实验：out/traj/backup 全部独立，不得续跑 hier-option-def / 3x4 的账本。
+//   起点权重 it408 的槽 1 logits 是按旧语义学的，作为 kickstart ref 仅作缰绳，
+//   新语义由 rollout + PPO 重新学；不得把旧槽 1 分布当 BREAK 基线。
+{
+  "version": 5,
+  "name": "hier-option-break",
+  "mode": "intent",
+  "intent_target": "defense",
+  "level": "classic35",
+
+  "seed_rotate": 4,
+
+  "bc": "nn-training/weights/hier-option-def/hier-option-def.it408.20261130-080026.json",
+  "kickstart_ref": true,
+  "kickstart_init": 0.1,
+  "kickstart_decay": 0.99,
+  "warmup_iters": 0,
+
+  "iters": 800,
+  "max_hours": 48.0,
+  "lr": 0.0001,
+  "epochs": 4,
+  "mb": 1024,
+  "normalize_ret": true,
+  "gamma": 0.995,
+  "lam": 0.95,
+  "paired_rotate_seed": 20261203,
+  "opening_connect": false,
+
+  "eval_stages": "2000-2034",
+  "eval_games_per_stage": 10,
+  "eval_every": 10,
+
+  "ent_break": 0.25,
+  "ent_break_consec": 8,
+  "ent_break_max_winrate": 0.0,
+
+  "out": "tmp/hier-option-break/weights.json",
+  "traj": "tmp/hier-option-break",
+  "backup_dir": "nn-training/weights/hier-option-break",
+  "backup_prefix": "hier-option-break",
+}

@@ -57,9 +57,9 @@ def test_labels_cover_all_intents() -> None:
 
 
 def test_option6_map_is_option3_plus_pathmode() -> None:
-    """6 槽 = option3 折叠一致的联合槽；CLEAR 是唯一 break 源，HOLD_break 恒掩码。"""
+    """6 槽 = option3 折叠一致；槽 1 是 P-E 真 BREAK（CLEAR 标签源）；HOLD_break 恒掩码。"""
     assert OPTION6_MAP.shape == (len(INTENT_IDS),)
-    assert OPTION6_SLOT_IDS[0] == "HUNT_direct" and OPTION6_SLOT_IDS[1] == "HUNT_break"
+    assert OPTION6_SLOT_IDS[0] == "HUNT_direct" and OPTION6_SLOT_IDS[1] == "BREAK"
     # option3 折叠与 3 槽表逐项一致。
     assert (SLOT_TO_OPTION3[OPTION6_MAP] == OPTION3_MAP).all()
     # break 只来自 CLEAR（idx 4）；HOLD_break 无标签。

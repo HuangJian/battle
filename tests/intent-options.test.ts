@@ -54,24 +54,26 @@ const DEFENSE_THREAT: OptionCommandContext = {
 }
 
 describe('P′-4a option slot vocab', () => {
-  it('6 槽与注入维/掩码（HOLD_break 整槽禁用）', () => {
+  it('6 槽与注入维/掩码（P-E：槽 1 改为 BREAK；HOLD_break 整槽禁用）', () => {
     expect(OPTION_DIM).toBe(6)
     expect(OPTION_INJECT_DIM).toBe(7)
     expect(OPTION_SLOTS.map((s) => s.id)).toEqual([
       'HUNT_direct',
-      'HUNT_break',
+      'BREAK',
       'INTERCEPT_BASE_direct',
       'INTERCEPT_BASE_break',
       'HOLD_direct',
       'HOLD_break',
     ])
+    expect(OPTION_SLOT_IDS[1]).toBe('BREAK')
     expect(OPTION_SLOT_IDS[5]).toBe('HOLD_break')
     expect(OPTION_SLOT_MASK).toEqual([1, 1, 1, 1, 1, 0])
+    expect(isOptionSlotValid(1)).toBe(true)
     expect(isOptionSlotValid(5)).toBe(false)
     expect(isOptionSlotValid(4)).toBe(true)
     expect(isOptionSlotValid(-1)).toBe(false)
     expect(isOptionSlotValid(6)).toBe(false)
-    expect(optionSlotId(1)).toBe('HUNT_break')
+    expect(optionSlotId(1)).toBe('BREAK')
     expect(optionSlotId(99)).toBe('?')
   })
 
@@ -89,7 +91,7 @@ describe('P′-4a option slot vocab', () => {
 })
 
 describe('P′-4a option command rules', () => {
-  it('HUNT：**纯委托**（targetKind=none，target 交候选链）；break 槽退化为 direct', () => {
+  it('HUNT：**纯委托**（targetKind=none，target 交候选链），不受 P-E BREAK 改动影响', () => {
     // 2026-12-03 变更（§199）：HUNT 不再注入 target。注入会把执行切到 `NNOption` 的
     // 「目标执行」分支（自己 navigateTowards + 开火），绕过 God 的 7 候选链 ——
     // 700 局配对实测 54.29% → 76.43%（+22.14pp，LCB +18.18）。原用例钉的是旧行为。
@@ -100,13 +102,27 @@ describe('P′-4a option command rules', () => {
       pathMode: 'direct',
       param: 0,
     })
-    // 槽 1（HUNT_break）在纯委托下与槽 0 等价：break 需要目标，而 target 不再注入。
-    const huntBreak = buildOptionCommandFromContext(1, ENEMY)
-    expect(huntBreak).toMatchObject({ targetKind: 'none', pathMode: 'direct' })
+    expect(buildOptionCommandFromContext(0, NO_TARGET)).toMatchObject({
+      option: 'HUNT',
+      targetKind: 'none',
+      pathMode: 'direct',
+    })
+  })
+
+  it('P-E BREAK：有敌即显式敌目标 + break；无敌回落 direct；L0 不拆 anchor', () => {
+    const brk = buildOptionCommandFromContext(1, ENEMY)
+    expect(brk).toMatchObject({ option: 'INTERCEPT', targetKind: 'enemy', pathMode: 'break' })
+    const defense = buildOptionCommandFromContext(1, DEFENSE_THREAT)
+    expect(defense).toMatchObject({
+      option: 'INTERCEPT',
+      targetKind: 'enemy',
+      targetId: 42,
+      pathMode: 'break',
+    })
     const pickup = buildOptionCommandFromContext(1, { ...NO_TARGET, hasPowerUp: true })
     expect(pickup).toMatchObject({ targetKind: 'none', pathMode: 'direct', target: null })
     const none = buildOptionCommandFromContext(1, NO_TARGET)
-    expect(none).toMatchObject({ option: 'HUNT', targetKind: 'none', pathMode: 'direct' })
+    expect(none).toMatchObject({ option: 'INTERCEPT', targetKind: 'none', pathMode: 'direct' })
   })
 
   it('INTERCEPT_BASE：威胁→最近敌（break 槽可拆）；否则基地锚点 direct', () => {
