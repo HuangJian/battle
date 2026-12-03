@@ -130,7 +130,7 @@ PREFETCH_REPORT_BACKOFF_ROUNDS = 12
 
 @dataclass(frozen=True)
 class RoundPorts:
-    """轮级循环对「控制面 / 下载 / 上报 / 就绪 / 取消环」的五条缝（P0-8，2026-12-03）。
+    """轮级循环对「控制面 / 下载 / 上报 / 就绪 / 取消环 / 心跳与终局处置」的九条缝（P0-8，2026-12-03 / 12-04）。
 
     字段缺省是 `None` 而不是把函数对象抄进来：`peek_jobs` 这些名字是本模块的**调用时
     解析**注入面（`test_job_round_split` 与另外 7 个测试文件直接 patch 它们），抄值会让
@@ -142,6 +142,13 @@ class RoundPorts:
     report: Callable[..., bool] | None = None
     ready: Callable[..., None] | None = None
     cancel_watch: Callable[..., object] | None = None
+    #: 心跳线程、`/start` 打点、取消处置的 abandon 与确定性拒绝的失败上报（P0-8 第九十三刀）：
+    #: 这四条原先只能 `patch remote.job_round.<名>` 造数 —— 那等于把「一轮里谁负责哪条控制面」
+    #: 冻结成 API。缺省语义同上。
+    heartbeat: Callable[..., bool] | None = None
+    started: Callable[..., None] | None = None
+    abandon: Callable[..., None] | None = None
+    fail_report: Callable[..., None] | None = None
     #: 预取轮询间隔；`None` ⇒ 模块常量 `PREFETCH_ROUND_SEC`。
     round_sec: float | None = None
 
@@ -735,7 +742,7 @@ class _Round:
 
             def _hb_loop() -> None:
                 while not self.hb_stop.wait(HEARTBEAT_SEC):
-                    heartbeat(self.base_url, self.token, self.jid, self.lease_token)
+                    (ROUND.heartbeat or heartbeat)(self.base_url, self.token, self.jid, self.lease_token)
 
             self.hb_thread = rt.thread(_hb_loop, name="hb", daemon=True)
         self.job_ok = False
@@ -761,7 +768,7 @@ class _Round:
             None
             if self.claim_mode == CLAIM_MODE_BACKUP
             else _StartBeacon(
-                lambda: job_started(
+                lambda: (ROUND.started or job_started)(
                     self.base_url, self.token, self.jid, worker_id=self.worker_id, timeout=START_TIMEOUT_SEC
                 )
             )
@@ -811,7 +818,7 @@ class _Round:
                     f"job {self.jid}: /start 线程 {self.beacon.ms:.0f}ms 未落地 ⇒ ready 后同步补发"
                     "（ppo_start_failed=1，不阻塞 PPO）"
                 )
-                job_started(
+                (ROUND.started or job_started)(
                     self.base_url, self.token, self.jid, worker_id=self.worker_id, timeout=START_TIMEOUT_SEC
                 )
             elif self.beacon.ms >= START_SLOW_MS:
@@ -897,7 +904,9 @@ class _Round:
             f"job {self.jid} CANCELLED: {e} — 停算丢弃（零回传/零 fail），"
             f"cancel_latency_s={time.time() - self.t_ppo0:.1f}"
         )
-        abandon_job(self.base_url, self.token, self.jid, worker_id=self.worker_id, reason="landed")
+        (ROUND.abandon or abandon_job)(
+            self.base_url, self.token, self.jid, worker_id=self.worker_id, reason="landed"
+        )
 
     def _release_unreapable(self, e: UnreapableChildError) -> None:
         """机器级停滞：还租约立即重领重投；**不报 job 失败**（不能记在内容头上）。"""
@@ -963,7 +972,7 @@ class _Round:
         self.log(f"job {self.jid} REJECTED: {e} — skip (not retried)")
         # 只在这一分支报（CodeChangedError 靠重启回池、RetryableError 靠 release 回池，
         # 报了等于把可恢复的 job 钉死）；hub 侧把它落成终局后重发同 job 会清标记。
-        report_job_failure(
+        (ROUND.fail_report or report_job_failure)(
             FailReportSpec(
                 self.base_url,
                 self.token,
@@ -985,7 +994,7 @@ class _Round:
             raise
         _reason = str(e) or type(e).__name__
         self.log(f"job {self.jid} FAILED: SystemExit: {_reason} — 报失败后继续轮询（worker 不退）")
-        report_job_failure(
+        (ROUND.fail_report or report_job_failure)(
             FailReportSpec(
                 self.base_url,
                 self.token,

@@ -489,6 +489,16 @@ def _life(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     monkeypatch.setattr(JL, "LIFE", replace(JL.LIFE, **over))
 
 
+def _work(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `WorkerPorts` 字段（未传的保持**模块当前值**，可多次调用叠加）。"""
+    monkeypatch.setattr(W, "WORK", replace(W.WORK, **over))
+
+
+def _round(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
+    """只换传入的 `RoundPorts` 字段（未传的保持**模块当前值**，可多次调用叠加）。"""
+    monkeypatch.setattr(JR, "ROUND", replace(JR.ROUND, **over))
+
+
 def _patch_request(monkeypatch: pytest.MonkeyPatch, status: int, body: bytes = b"{}") -> None:
     _life(monkeypatch, wire=PortPair(lambda *a, **k: (status, body)))
 
@@ -606,23 +616,25 @@ def test_worker_loop_cancel_abandons_and_never_reports_failure(
         {"job_id": JID, "manifest": {"job_id": JID}, "status": "backup", "lease_token": ""},
         None,
     ]
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: jobs.pop(0), raising=True)
+    _work(monkeypatch, acquire=lambda *a, **k: jobs.pop(0))
     hub_seams.stub_round_http(monkeypatch)  # 假 hub：别真发 peek / ready（每次 ~1.4s 代理空等）
 
     def _cancel(*a, **k):
         raise JobCancelledError("landed")
 
-    monkeypatch.setattr(W, "run_job", _cancel, raising=True)
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None, raising=True)
     abandoned: list[str] = []
-    monkeypatch.setattr(
-        JR, "abandon_job", lambda *a, **k: abandoned.append(str(a[2])), raising=True
-    )
     posted: list[str] = []
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: posted.append(str(a[2])), raising=True)
     reported: list[str] = []
-    monkeypatch.setattr(
-        JR, "report_job_failure", lambda *a, **k: reported.append(str(a[2])), raising=True
+    _work(
+        monkeypatch,
+        run=_cancel,
+        post=lambda *a, **k: posted.append(str(a[2])),
+    )
+    _round(
+        monkeypatch,
+        cancel_watch=lambda *a, **k: None,
+        abandon=lambda *a, **k: abandoned.append(str(a[2])),
+        fail_report=lambda *a, **k: reported.append(str(a[2])),
     )
     logs: list[str] = []
     W.worker_loop(
@@ -877,26 +889,26 @@ def test_backup_round_does_not_touch_computing_at(
         {"job_id": JID, "manifest": {"job_id": JID}, "status": "backup", "lease_token": ""},
         {"job_id": JID, "manifest": {"job_id": JID}, "status": "ok", "lease_token": "tok"},
     ]
-    monkeypatch.setattr(
-        W, "acquire_job", lambda *a, **k: jobs.pop(0) if jobs else None, raising=True
-    )
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False), raising=True)
-    # 假 hub 的第三条 HTTP 缝（预取状态上报）：不打桩 = 每轮白等 ~1.4s（hub_seams 头部）。
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False, raising=True)
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(JR, "heartbeat", lambda *a, **k: True, raising=True)
+    _work(monkeypatch, acquire=lambda *a, **k: jobs.pop(0) if jobs else None)
     started: list[str] = []
-    monkeypatch.setattr(JR, "job_started", lambda *a, **k: started.append(str(k)), raising=True)
     ready: list[str] = []
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: ready.append(str(k.get("worker_id"))), raising=True)
     runs: list[RunJobSpec] = []
 
     def _run_job(spec):
         runs.append(spec)
         return {"job_id": JID, "weights_json": "", "opt_tar_b64": ""}
 
-    monkeypatch.setattr(W, "run_job", _run_job, raising=True)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: 200, raising=True)
+    _work(monkeypatch, run=_run_job, post=lambda *a, **k: 200)
+    _round(
+        monkeypatch,
+        peek=lambda *a, **k: ([], False),
+        # 假 hub 的第三条 HTTP 缝（预取状态上报）：不打桩 = 每轮白等 ~1.4s（hub_seams 头部）。
+        report=lambda *a, **k: False,
+        cancel_watch=lambda *a, **k: None,
+        heartbeat=lambda *a, **k: True,
+        started=lambda *a, **k: started.append(str(k)),
+        ready=lambda *a, **k: ready.append(str(k.get("worker_id"))),
+    )
     for _ in range(2):
         W.worker_loop(
             WorkerLoopSpec(

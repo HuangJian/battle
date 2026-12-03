@@ -47,7 +47,7 @@
     "tests/hub/test_offline_bc_course.py": 3,
     "tests/hub/test_offline_push_dispatch.py": 13,
     "tests/hub/test_offline_task_pack.py": 6,
-    "tests/hub/test_priority_schedule.py": 16,
+    "tests/hub/test_priority_schedule.py": 3,
     "tests/hub/test_relay_ping_cache.py": 6,
     "tests/hub/test_worker_attribution.py": 2,
     "tests/remote/test_async_result_upload.py": 14,

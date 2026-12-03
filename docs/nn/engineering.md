@@ -44,6 +44,26 @@
 >
 
 
+## §523 P0-8 第九十三刀：worker_loop 两条用例的 `W.*`/`JR.*` patch 收进 `WorkerPorts`/`RoundPorts`（2026-12-04）
+
+承 §522「下一刀按模块分组」：`tests/hub/test_priority_schedule.py` 剩下的 16 处全是
+`W.acquire_job/run_job/post_result` 与 `JR.{peek_jobs, report_prefetch, start_cancel_watcher,
+heartbeat, job_started, job_ready, abandon_job, report_job_failure}`。生产端两处收口：
+
+- `remote/job_round.py::RoundPorts` 补四条缝：`heartbeat` / `started` / `abandon` /
+  `fail_report`（缺省仍 `None` ⇒ `(ROUND.x or x)` 调用时解析，既有 `patch JR.<名>` 全部
+  继续有效）；心跳线程、`_StartBeacon` 与 ready 后的同步补发、`_drop_cancelled` 的
+  `abandon_job`、`_report_rejected` / `_report_exit` 的 `report_job_failure` 六个调用点
+  改走端口，实参与顺序逐字未动。
+- `remote/worker.py` 的 `WORK` 四缝（acquire/run/post/release）已由第八十二刀铺好，本刀
+  零生产改动。
+
+测试端新增两个「只换传入字段」的 helper（`_work` / `_round`，`replace(<模块当前端口>, **over)`
+——**必须读模块当前值**，否则同一用例里第二次调用会把第一次的字段抹掉，实测踩到）：
+两条用例的 15 处分散 patch 收成 2 次 helper 装配，加 helper 本体 1 处 ⇒ 该文件
+**16 → 3**；全仓 G21 **1,637 → 1,624**（266 文件），私有赋值 / 私有 import 不动。
+聚焦 132 passed，G21/G5/G19 绿，Ruff / ty 通过。
+
 ## §522 P0-8 第九十二刀：生命周期簇测试收出 `LifecyclePorts`（2026-12-03）
 
 `tests/hub/test_priority_schedule.py` **36 → 16**（先收 `JL` 这一组）。`remote/job_lifecycle.py`
