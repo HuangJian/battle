@@ -12576,3 +12576,24 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **口径断裂**：这是执行器语义变更 ⇒ 2026-12-03 之前的 hier-option 线读数
   （48.71/54.29/55.43 系列）与之后**不可相减**，只能当新实验臂。
 - **回归**：`tests/intent-options.test.ts` 的 HUNT 用例改钉纯委托（原用例钉的是旧行为）。
+
+## §2026-12-03-target-mode-eval-accounting（eval 必须与训练 targetMode 一致；全天读数作废重算）
+
+- **触发**：用户要求评估 defense 线。核查发现 `eval-course-ckpt.ts:807` 的 `--target-mode`
+  缺省 `nearest`，而课程 JSONC 的 `intent_target` **不进 eval**（`eval_course_once.py:405`
+  只读 spec 的 `targetMode`）⇒ 2026-12-03 全天所有 700 局都在 nearest 下跑，
+  而 `hier-option-def.it408` 是 **defense** 训练的权重。
+- **正确读数**（700 局同面板）：旧代码 nearest 54.29 / 新代码 nearest 72.43 /
+  **新代码 defense 75.43** / delegate 76.43 / E1 74.00 / God 79.00。
+- **决定**：
+  ① **真实基线 = 75.43%**（`--target-mode defense`）；此前所有 54.29 / 72.43 的绝对数字作废；
+  ② **§198 的「选择层 19.7pp」作废** —— 正确口径下策略 75.43 **已超 E1 74.00（+1.43pp）**，
+     选择层 headroom **为负**；要追的是 `God − 策略 = 3.57pp`；
+  ③ **保留 defense**：它值 +3.00pp（LCB +0.19，p=0.094），而废掉它换 `--option-delegate`
+     只多 +1.00pp（p=0.666 不显著），且两者互斥（targetKind=none 时 targetMode 无消费点，
+     `delegate defense ≡ delegate nearest` 逐位相同可证）⇒ 不为 1pp 砍掉一整条实验线；
+  ④ `--option-delegate` 只留作诊断臂，不做默认。
+- **硬规则（新增）**：**评估的 targetMode 必须与训练课程一致，不能依赖课程文件写了就算。**
+  判据：跑完先 grep 日志的 `targetMode=defense` 行（`eval_course_once.py:528` 只在非空时打印）；
+  没有 = nearest。任何「策略 vs 基线」的绝对数字引用前，先确认这一行。
+- **产物**：`reports/target-mode-accounting-20261203.md`、`docs/nn/experiments.md §205`。

@@ -7,7 +7,46 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §205 ★口径修正：真实基线是 **75.43%**，不是 54.29%；选择层 headroom 为负（2026-12-03）
+
+**错误**：全天所有 700 局都在 `nearest` 下跑（`eval-course-ckpt.ts:807` 默认 nearest，
+课程 JSONC 的 `intent_target` 不进 eval），而 `hier-option-def.it408` 是 **defense** 训的权重。
+
+**正确读数（700 局同面板）**
+
+| 配置 | 率 |
+|---|---:|
+| 旧代码 + nearest（全天用的） | 54.29% |
+| 当前代码 + nearest | 72.43% |
+| **当前代码 + defense（正确口径）** | **75.43%** |
+| delegate（与 targetMode 无关） | 76.43% |
+| E1（intent-oracle） | 74.00% |
+| God | 79.00% |
+
+配对：`defense − nearest` = **+3.00pp（LCB +0.19，p=0.094）**；
+`delegate − defense` = +1.00pp（p=0.666 不显著）；
+**`策略 − E1` = +1.43pp** ⇒ **策略已超 oracle**。
+
+**三条修正**
+1. **§198 的「选择层 19.7pp」作废** —— 那是 `74.00 − 54.29`。正确口径下策略 75.43 > E1 74.00，
+   选择层 headroom **为负**（NN 的 option 选择已比 God tagger 的意图更好；两者都 89-99% 选 HUNT）。
+2. 「执行器兑现」要追的是 **God 79.00 − 策略 75.43 = 3.57pp**。
+3. §200 / §204 的归因基线要按 75.43% 重算（结论方向大概率不变）。
+
+**defense 线评估（用户问）**：**保留**。它值 +3.00pp，而废掉它换 delegate 只多 1pp 且不显著；
+`delegate` 与 defense 互斥（`targetKind=none` 时 `targetMode` 无消费点，逐位相同可证）。
+
+**硬规则（新增）**：评估的 `targetMode` 必须与训练课程一致，**不能依赖课程文件写了就算** ——
+跑完先看日志有没有 `targetMode=defense` 行（`eval_course_once.py:528` 只在非空时打印）。
+
+**产物**：`reports/target-mode-accounting-20261203.md`、`tmp/e1-gap/def-*/rows.jsonl`。
+
+---
+
 ## §204 池 A 归因：4pp 缺口全在迷宫关，修法是去掉 IB/HOLD 的 target（2026-12-03）
+
+> **2026-12-03 追记：本条基线用的是 `nearest`（72.43%），正确口径应为 `defense`（75.43%）。
+> 结论方向（迷宫关集中、IB/HOLD 的 target 有害）待按 defense 重算后确认。**
 
 **池 A** = 128 个「God 赢我们输」的局。死因：基地被拆 **105（82.0%）** / 命耗光 23；
 其中开局崩（≤3 杀）只有 13 局，115 局都打得动（kills 中位 12）⇒ 打到一半被拆家。
