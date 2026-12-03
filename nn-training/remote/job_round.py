@@ -149,6 +149,8 @@ class RoundPorts:
     started: Callable[..., None] | None = None
     abandon: Callable[..., None] | None = None
     fail_report: Callable[..., None] | None = None
+    #: 还租约回池（瞬时失败 / 机器级停滞 / 热替换三条腿共用，P0-8 第九十六刀）。
+    release: Callable[..., None] | None = None
     #: 预取轮询间隔；`None` ⇒ 模块常量 `PREFETCH_ROUND_SEC`。
     round_sec: float | None = None
 
@@ -933,7 +935,7 @@ class _Round:
                 log=self.log,
             )
         )
-        release_job(self.base_url, self.token, self.jid, self.lease_token, log=self.log)
+        (ROUND.release or release_job)(self.base_url, self.token, self.jid, self.lease_token, log=self.log)
 
     def _release_retryable(self, e: RetryableError) -> None:
         """瞬时失败（网络/5xx/传输损坏）：主动还租约立即回池。"""
@@ -954,12 +956,12 @@ class _Round:
                 log=self.log,
             )
         )
-        release_job(self.base_url, self.token, self.jid, self.lease_token, log=self.log)
+        (ROUND.release or release_job)(self.base_url, self.token, self.jid, self.lease_token, log=self.log)
 
     def _maybe_reload(self, e: CodeChangedError) -> None:
         """热替换：有监督器 ⇒ 干净退出；无监督器 ⇒ 提示人工重启并停循环。"""
         self.log(f"job {self.jid}: {e}")
-        release_job(self.base_url, self.token, self.jid, self.lease_token, log=self.log)
+        (ROUND.release or release_job)(self.base_url, self.token, self.jid, self.lease_token, log=self.log)
         if not _request_reload(self.restart_argv, log=self.log):
             self.log(
                 "无监督器 —— 请手动重启本进程"

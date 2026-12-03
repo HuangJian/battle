@@ -44,6 +44,20 @@
 >
 
 
+## §526 P0-8 第九十六刀：`RoundPorts` 补 `release`，`test_remote_hotswap` 收三个 helper（2026-12-04）
+
+生产端：`remote/job_round.py::RoundPorts` 增加 `release` 缝（缺省 `None` 回退模块全局），
+`_release_unreapable` / `_release_retryable` / `_maybe_reload` 三处 `release_job` 改走
+`(ROUND.release or release_job)`，实参与顺序逐字未动。
+
+测试端：`tests/remote/test_remote_hotswap.py` 新增 `_work` / `_round` / `_wclock` 三个
+helper（前者读模块当前端口整份替换；后者把 `W.time` 的 `time`/`sleep` 绑到同一个
+`t["v"]` 推进器）。原先 18 处分散 patch（两条热替换用例的 acquire/run/release、停机
+三用例的 acquire/run/post/release、两处假时钟）收成 helper 装配，该文件
+**23 → 9**（3 个 helper 本体 + 4 处 `builtins.print` / `W.worker_loop` / `sys.argv` /
+`sys.modules` / `platform_utils` 留原样）；全仓 G21 **1,590 → 1,576**。聚焦 70 passed，
+Ruff / ty 通过。
+
 ## §525 P0-8 第九十五刀：`test_push_mode_integration` 的出站端口/退避收成三个 helper（2026-12-04）
 
 `e2e/test_push_mode_integration.py` 的 23 处 patch 里 17 处是同一形状：换

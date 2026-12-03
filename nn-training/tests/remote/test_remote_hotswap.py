@@ -30,6 +30,7 @@ from __future__ import annotations
 import os
 import sys
 import time as _time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,27 @@ from common.protocol import CodeChangedError, ProtocolError
 from remote import worker as W
 from remote.worker import WorkerLoopSpec, prune_job_dirs
 from tests.helpers import hub_seams
+
+# ── 端口装配 helper（P0-8 第九十六刀）────────────────────────────────────────────
+#
+# 本文件对 W./JR. 的 patch 全是「换宿主注入点」（WORK / ROUND 早就是端口对象），
+# 分散写只是把 G21 存量撑大；helper 读**模块当前端口**再整份替换，可多次调用叠加。
+
+
+def _work(monkeypatch: pytest.MonkeyPatch, **over) -> None:
+    """只换传入的 `WorkerPorts` 字段（未传的保持模块当前值）。"""
+    monkeypatch.setattr(W, "WORK", replace(W.WORK, **over))
+
+
+def _round(monkeypatch: pytest.MonkeyPatch, **over) -> None:
+    """只换传入的 `RoundPorts` 字段（未传的保持模块当前值）。"""
+    monkeypatch.setattr(JR, "ROUND", replace(JR.ROUND, **over))
+
+
+def _wclock(monkeypatch: pytest.MonkeyPatch, t: dict) -> None:
+    """假时钟：`time` 读 `t["v"]`，`sleep` 推进它（停机期 idle 判定要确定性）。"""
+    monkeypatch.setattr(W.time, "time", lambda: t["v"])
+    monkeypatch.setattr(W.time, "sleep", lambda s: t.update(v=t["v"] + s))
 
 
 def test_code_changed_error_is_not_protocol_error() -> None:
@@ -84,16 +106,15 @@ def test_worker_loop_hotswap_exits_for_supervisor_respawn(
     故此处钉的是**主循环接线**（拿到 job 后 run_job 抛热替换该走哪条路），不是取活实现。
     """
     polls: list[dict | None] = [{"job_id": "j-hot", "manifest": {"job_id": "j-hot"}}, None]
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: polls.pop(0), raising=True)
+    _work(monkeypatch, acquire=lambda *a, **k: polls.pop(0))
     hub_seams.stub_round_http(monkeypatch)  # 假 hub：别真发 peek / ready（每次 ~1.4s 代理空等）
 
     def _raise_hotswap(*a, **k):
         raise CodeChangedError("a" * 64, "b" * 64)
 
-    monkeypatch.setattr(W, "run_job", _raise_hotswap, raising=True)
-
     released: list[str] = []
-    monkeypatch.setattr(JR, "release_job", lambda *a, **k: released.append(str(a[2])), raising=True)
+    _work(monkeypatch, run=_raise_hotswap)
+    _round(monkeypatch, release=lambda *a, **k: released.append(str(a[2])))
 
     logs: list[str] = []
     with pytest.raises(SystemExit) as ei:
@@ -120,16 +141,15 @@ def test_worker_loop_hotswap_no_supervisor_returns(
 ) -> None:
     """无监督器（restart_argv=None 的裸直调）→ 降级为提示人工重启并返回，不退出进程。"""
     polls: list[dict | None] = [{"job_id": "j-hot", "manifest": {"job_id": "j-hot"}}, None]
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: polls.pop(0), raising=True)
+    _work(monkeypatch, acquire=lambda *a, **k: polls.pop(0))
     hub_seams.stub_round_http(monkeypatch)  # 假 hub：别真发 peek / ready（每次 ~1.4s 代理空等）
 
     def _raise_hotswap(*a, **k):
         raise CodeChangedError("a" * 64, "b" * 64)
 
-    monkeypatch.setattr(W, "run_job", _raise_hotswap, raising=True)
-
     released: list[str] = []
-    monkeypatch.setattr(JR, "release_job", lambda *a, **k: released.append(str(a[2])), raising=True)
+    _work(monkeypatch, run=_raise_hotswap)
+    _round(monkeypatch, release=lambda *a, **k: released.append(str(a[2])))
 
     logs: list[str] = []
     n = W.worker_loop(
@@ -237,7 +257,7 @@ def test_worker_halt_attempts_stop_then_keeps_working(
         {"halt": True, "job_id": "j1", "manifest": {"a": 1}},  # 达令 + 任务同批发
         None,  # 停机解除（acquire_job 对空候选返回 None）→ once 退出
     ]
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: polls.pop(0), raising=True)
+    _work(monkeypatch, acquire=lambda *a, **k: polls.pop(0))
     hub_seams.stub_round_http(monkeypatch)  # 假 hub：别真发 peek / ready（每次 ~1.4s 代理空等）
     ran: list[str] = []
 
@@ -245,8 +265,7 @@ def test_worker_halt_attempts_stop_then_keeps_working(
         ran.append("PRE")
         return {"rc": 0}
 
-    monkeypatch.setattr(W, "run_job", _run_job, raising=True)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: None, raising=True)
+    _work(monkeypatch, run=_run_job, post=lambda *a, **k: None)
     logs: list[str] = []
     n = W.worker_loop(
         WorkerLoopSpec(
@@ -265,13 +284,10 @@ def test_worker_halt_attempt_once_then_reset_on_clear(
 ) -> None:
     """§386：停机期间只尝试停机一次；停机条件消失（hub resume）后复位，可再次尝试。"""
     calls = {"n": 0}
-    monkeypatch.setattr(
-        W, "release_cloud_machine", lambda log=None: calls.update(n=calls["n"] + 1), raising=True
-    )
+    _work(monkeypatch, release=lambda log=None: calls.update(n=calls["n"] + 1))
     # 假时钟：让 None 分支的 idle 判定确定性触发（job 重置 idle_since 后，末段 None 超限退出）。
     t = {"v": 0.0}
-    monkeypatch.setattr(W.time, "time", lambda: t["v"], raising=True)
-    monkeypatch.setattr(W.time, "sleep", lambda s: t.update(v=t["v"] + s), raising=True)
+    _wclock(monkeypatch, t)
     polls: list[dict | None] = [
         {"halt": True, "job_id": None},  # 段 1：停机达令 → 尝试(1)
         {"halt": True, "job_id": "j1", "manifest": {"a": 1}},  # 达令+任务：干活并重置 idle
@@ -279,10 +295,9 @@ def test_worker_halt_attempt_once_then_reset_on_clear(
         {"halt": True, "job_id": None},  # 段 2：再次停机 → 复位后可再试(2)
         None,  # 收尾 None → idle 超限（job 重置点在 t=5，此处 15-5=10 ≥ max_idle）
     ]
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: polls.pop(0), raising=True)
+    _work(monkeypatch, acquire=lambda *a, **k: polls.pop(0))
     hub_seams.stub_round_http(monkeypatch)  # 假 hub：别真发 peek / ready（每次 ~1.4s 代理空等）
-    monkeypatch.setattr(W, "run_job", lambda *a, **k: {"rc": 0}, raising=True)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: None, raising=True)
+    _work(monkeypatch, run=lambda *a, **k: {"rc": 0}, post=lambda *a, **k: None)
     W.worker_loop(
         WorkerLoopSpec(
             base_url="http://hub",
@@ -301,12 +316,9 @@ def test_worker_halt_branch_still_logs_alive(
 ) -> None:
     """§386 修复：纯停机达令期间存活日志不被吞（否则停机期日志静默=误读罢工）。"""
     t = {"v": 0.0}
-    monkeypatch.setattr(W.time, "time", lambda: t["v"], raising=True)
-    monkeypatch.setattr(W.time, "sleep", lambda s: t.update(v=t["v"] + s), raising=True)
+    _wclock(monkeypatch, t)
     halts: list[dict | None] = [{"halt": True, "job_id": None}] * 8  # 8×10s→80s，跨过 60s 存活日志点
-    monkeypatch.setattr(
-        W, "acquire_job", lambda *a, **k: halts.pop(0) if halts else None, raising=True
-    )
+    _work(monkeypatch, acquire=lambda *a, **k: halts.pop(0) if halts else None)
     logs: list[str] = []
     W.worker_loop(
         WorkerLoopSpec(
