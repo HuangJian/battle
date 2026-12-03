@@ -44,6 +44,20 @@
 >
 
 
+## §521 P0-8 第九十一刀：单轮 rollout 测试收出 `IterPorts`（2026-12-03）
+
+`tests/remote/test_remote_iter.py` **31 → 23**（本文件最大的一组先收）。`worker/iter_rollout.py`
+新增 `IterPorts` / `ITER`（末置 dataclass，缺省 `None` ⇒ 调用点 `(ITER.x or x)`）：
+
+- 字段：`cpu_slots`（2 处：`workers_cap()` 与轮级槽位基数）、`kill_tree`（杀进程组）、
+  `popen`（起单局子进程 —— 原先用例 patch `iter_rollout.subprocess.Popen`，等于改全局
+  `subprocess`）、`verify_shards`（轮末校验）、`kill_reap_sec`（数据字段，新增 `_reap_sec()`
+  薄壳覆盖三处读法）。
+- 测试 helper `_iter(monkeypatch, **over: object)`（`replace(iter_rollout.ITER, **over)`）：
+  9 处 patch 一次装配。
+- 剩 23 = `game_watch` 的时限/次数常量（下一刀）+ `loop` / 字符串 patch 等。
+- 全仓 G21 1,665 → 1,657（266 文件），私有赋值 / 私有 import 不动。
+
 ## §520 P0-8 第九十刀：核数探测测试收成 `CoresPorts`（2026-12-03）
 
 `tests/common/test_platform_utils_cores.py` **40 → 3**。`common/platform_utils.py` 新增

@@ -149,7 +149,12 @@ def workers_cap() -> int:
             return max(0, int(raw))
         except ValueError:
             pass  # 非法值 ⇒ 回落到核数口径（响亮的事交给日志，不在这里抛）
-    return cpu_worker_slots()
+    return (ITER.cpu_slots or cpu_worker_slots)()
+
+
+def _reap_sec() -> float:
+    """被杀子进程的回收上限：端口可换（用例不再改模块常量）。"""
+    return ITER.kill_reap_sec if ITER.kill_reap_sec is not None else KILL_REAP_SEC
 
 
 def round_retry_max() -> int:
@@ -257,12 +262,12 @@ def _kill_and_reap(p: Any, *, label: str, log, where: str) -> bool:
     而机器上本来就已经被一堆进程压着，僵尸再占着 pid/句柄只有坏处。
     """
     sweep_unreaped()
-    kill_process_tree(p)  # 进程组：bun 自己带的子进程（编译缓存 worker/子工具）一起带走
-    if reap_bounded(p, KILL_REAP_SEC):
+    (ITER.kill_tree or kill_process_tree)(p)  # 进程组：bun 子进程一起带走
+    if reap_bounded(p, _reap_sec()):
         return True
     keep_unreaped(p)  # 之后非阻塞地再试（见 common.platform_utils.sweep_unreaped）
     log(
-        f"WARN rollout 单局子进程杀不掉：{label} —— SIGKILL 之后 {KILL_REAP_SEC:g}s 内回收不了"
+        f"WARN rollout 单局子进程杀不掉：{label} —— SIGKILL 之后 {_reap_sec():g}s 内回收不了"
         f"（pid={p.pid}，很可能卡在不可中断的 IO 里）——本局不就地重跑（同一目录上可能还有活写者），"
         f"交回整轮：清掉它的半截产出后与本轮其它没产出的局一起重投（不是失败，云机不停）；"
         f"现场 {where}"
@@ -405,7 +410,7 @@ def _run_one_game(spec: OneGameSpec) -> float:
         # `popen_own_group`：自带进程组（POSIX）⇒ 超时可以连 bun 自己带的子进程一起 SIGKILL（
         # 只杀父进程会留下孤儿继续吃 CPU/内存，机器越跑越卡）；代价是 Ctrl+C 不再自动传到它，
         # 而这条路径本来就总是自己 kill（超时/rc≠0/收池都各有出口）。
-        p = subprocess.Popen(
+        p = (ITER.popen or subprocess.Popen)(
             [bun, *_exec_argv(argv, exec_dir)],
             cwd=str(ts_dir),
             stdout=lf,
@@ -451,7 +456,7 @@ def _run_one_game(spec: OneGameSpec) -> float:
                     if not _kill_and_reap(p, label=label, log=log, where=str(log_path)):
                         raise UnreapableChildError(
                             msg
-                            + f"；且 SIGKILL 之后 {KILL_REAP_SEC:g}s 内回收不了（pid={p.pid}）"
+                            + f"；且 SIGKILL 之后 {_reap_sec():g}s 内回收不了（pid={p.pid}）"
                             "——本局不再重跑（同一目录上可能还有活写者）；整轮交回 worker，"
                             "**立即**重领重投同一份活（不睡/不报失败/云机不停）"
                         ) from None
@@ -960,7 +965,11 @@ def _setup_run(r: _IterRun) -> None:
     #   （现场：`满铺 width=1` + `spawned=1`）。口径与并发同一套夹取。
     # 自定档的基数是**本机核数口径**——不能拿 `cap` 当基数（env=「不夹」时它会塌成
     # MAX_WORKERS=256，那是给显式值放行用的，不该变成自定的基数）。
-    _base = requested_workers if requested_workers > 0 else (cpu_worker_slots() or MAX_WORKERS)
+    _base = (
+        requested_workers
+        if requested_workers > 0
+        else ((ITER.cpu_slots or cpu_worker_slots)() or MAX_WORKERS)
+    )
     slots = max(1, min(_base, MAX_WORKERS, cap))
     # 本批并发 = 槽位与局数的较小者（与改造前逐字等价：旧式 = min(请求/核数, …, len(argvs))）。
     # ★ 流式档没有「本批局数」这个上界（一局一拍）⇒ 并发就是**槽位**，否则 4 核只跑 1 局。
@@ -1529,7 +1538,10 @@ def _finish_run(r: _IterRun) -> dict[str, Any]:
         final_spec = validate_rollout_spec({**spec, "argv": [list(a) for a in argvs]})
     expected_fp = iter_expected_data_fp(final_spec)
     shard_dirs = _scan_bounded(
-        "verify_shards", lambda: verify_shards(out_root, expected_fp), log, where=where
+        "verify_shards",
+        lambda: (ITER.verify_shards or verify_shards)(out_root, expected_fp),
+        log,
+        where=where,
     )
     reports = _scan_bounded(
         "collect_reports", lambda: collect_reports(out_root, final_spec), log, where=where
@@ -1637,3 +1649,24 @@ def run_iter_rollout(spec: IterRunSpec) -> dict[str, Any]:
     _setup_pool(r)
     _run_games(r)
     return _finish_run(r)
+
+
+@dataclass(frozen=True)
+class IterPorts:
+    """单轮 rollout 与外界打交道的四步（P0-8 第九十一刀，2026-12-03）。
+
+    本轮只收 `iter_rollout` 自己的四处：核数槽位、杀进程组、起子进程、校验分片，外加
+    回收上限这个数据字段。`verify_shards` 与 `cpu_worker_slots` 的调用点都在本模块里，
+    用例原先只能 `patch worker.iter_rollout.<名>` 才能造数 —— 等于把编排的内部调用
+    关系冻结成 API。端口缺省 `None` ⇒ 调用点 `(ITER.x or x)` 回退模块全局。
+    """
+
+    cpu_slots: Callable[..., int] | None = None
+    kill_tree: Callable[[object], None] | None = None
+    popen: Callable[..., subprocess.Popen[bytes]] | None = None
+    verify_shards: Callable[..., list[Path]] | None = None
+    kill_reap_sec: float | None = None
+
+
+#: 缺省端口：全部回退模块全局。
+ITER = IterPorts()

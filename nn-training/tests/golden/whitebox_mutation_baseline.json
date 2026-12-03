@@ -123,7 +123,7 @@
     "tests/remote/test_push_probe_errors.py": 6,
     "tests/remote/test_push_register.py": 1,
     "tests/remote/test_remote_hotswap.py": 23,
-    "tests/remote/test_remote_iter.py": 31,
+    "tests/remote/test_remote_iter.py": 23,
     "tests/remote/test_remote_ppo.py": 11,
     "tests/remote/test_remote_probe.py": 2,
     "tests/remote/test_remote_specs_batch_e.py": 6,
