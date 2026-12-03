@@ -62,6 +62,16 @@ from tests.helpers.push_fixtures import (
 )
 from tests.helpers.push_worker import PAYLOAD, result_of
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十七刀）。
+
+    本文件的 patch 面是派发器优先级 / hub claim / push_client 缓存与提交。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 # ------------------------------------------------------------------ 夹具与工具
 
 
@@ -406,7 +416,7 @@ def test_bc_job_is_never_backed_up_by_the_push_leg(
         tried.append((spec.job_id, str(spec.mode)))
         return None  # 一律不发租约：本用例只看「试没试哪一份」
 
-    monkeypatch.setattr(hub, "claim", spy)
+    _set(monkeypatch, hub, claim=spy)
     ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     # 预置两条「主副本在飞」的派发账（真推送不在本用例范围：`_run_one` 不该被走到）
@@ -423,7 +433,7 @@ def test_bc_job_is_never_backed_up_by_the_push_leg(
             "state": "upload",
             "started": 0.0,
         }
-    monkeypatch.setattr(disp, "job_priority_of", lambda jid: PRIORITY_LOW)
+    _set(monkeypatch, disp, job_priority_of=lambda jid: PRIORITY_LOW)
     disp.tick()
     assert tried == [("p" * 16, CLAIM_MODE_BACKUP)], tried
 
@@ -472,7 +482,7 @@ def test_backup_claim_of_settled_job_is_refused_by_the_store_gate(
     ws = push_workers(tmp_path, worker_factory, (w1, {"id": "g1"}))
     disp = _dispatcher(hub, ws)
     _in_flight_primary(disp, jid, "c1", worker="gX", url="http://127.0.0.1:1")
-    monkeypatch.setattr(disp, "job_priority_of", lambda _jid: PRIORITY_LOW)
+    _set(monkeypatch, disp, job_priority_of=lambda _jid: PRIORITY_LOW)
 
     tick = disp.tick()
     assert tick["started"] == [], tick
@@ -515,8 +525,8 @@ def test_dispatch_reads_its_own_state_once_per_tick(
         disp._inflight.pop(jid, None)  # 主副本线程恰在此刻落地并 pop 掉在飞记录
         return PRIORITY_LOW
 
-    monkeypatch.setattr(disp, "job_priority_of", _priority_and_pop)
-    monkeypatch.setattr(hub, "claim", lambda spec: "")  # 让开 store 闸：只证快照
+    _set(monkeypatch, disp, job_priority_of=_priority_and_pop)
+    _set(monkeypatch, hub, claim=lambda spec: "")  # 让开 store 闸：只证快照
 
     tick = disp.tick()
     assert popped["n"] == 1, "夹具没走到「备份值不值得开」那一步"
@@ -664,7 +674,7 @@ def test_slow_upload_logs_a_loud_line(tmp_path: Path, worker_factory, monkeypatc
         out["upload_sec"] = 45.0  # 真机实测档位（it43–45：45.5 / 46.0 / 55.1s）
         return out
 
-    monkeypatch.setattr(pc, "submit_job", slow_submit)
+    _set(monkeypatch, pc, submit_job=slow_submit)
     disp.tick()
     assert wait_until(lambda: disp.state()["slow_upload"] >= 1), logs[-5:]
 
@@ -709,7 +719,7 @@ def test_slow_result_fetch_logs_a_loud_line(tmp_path: Path, worker_factory, monk
             return 202, b'{"status": "running"}'
         return real_http(url, key, path, **kw)
 
-    monkeypatch.setattr(pd, "http_request", slow_http)
+    _set(monkeypatch, pd, http_request=slow_http)
     disp.tick()
     # Wait for the counter, not just the result: accept_result() makes the result visible
     # before _warn_slow_result() increments slow_result, so waiting only on get_result
@@ -742,7 +752,7 @@ def test_cache_probe_failure_reuses_last_hit(monkeypatch) -> None:
             raise TimeoutError("tunnel slow")
         raise AssertionError(f"意外的路径：{path}")
 
-    monkeypatch.setattr(pc, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, pc, WIRE=PortPair(fake_request))
     url, tok, sha = "http://node.local", "tok", "a" * 64
     assert pc.code_cached_on_node(url, tok, sha) is True
     assert pc.code_cached_on_node(url, tok, sha) is True, (
@@ -770,9 +780,9 @@ def test_submit_job_transient_retry_ladder(monkeypatch) -> None:
     import remote.push_client as pc
 
     # 缓存探间全命中，把 httpx 面收窄到 /job 这一跳。
-    monkeypatch.setattr(pc, "code_cached_on_node", lambda *a, **k: True)
-    monkeypatch.setattr(pc, "ts_code_cached_on_node", lambda *a, **k: True)
-    monkeypatch.setattr(pc, "blob_cached_on_node", lambda *a, **k: True)
+    _set(monkeypatch, pc, code_cached_on_node=lambda *a, **k: True)
+    _set(monkeypatch, pc, ts_code_cached_on_node=lambda *a, **k: True)
+    _set(monkeypatch, pc, blob_cached_on_node=lambda *a, **k: True)
 
     calls = {"n": 0}
     slept: list[float] = []
@@ -781,10 +791,12 @@ def test_submit_job_transient_retry_ladder(monkeypatch) -> None:
         calls["n"] += 1
         return 409, b"busy"
 
-    monkeypatch.setattr(pc, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, pc, WIRE=PortPair(fake_request))
     # 只替 pc 命名空间里的 time：不碰全局 time.sleep（其它线程/插件还要用）。
-    monkeypatch.setattr(
-        pc, "time", _types.SimpleNamespace(sleep=lambda s: slept.append(s), time=time.time)
+    _set(
+        monkeypatch,
+        pc,
+        time=_types.SimpleNamespace(sleep=lambda s: slept.append(s), time=time.time),
     )
 
     manifest = {"job_id": "j" * 16, "code_sha256": "c" * 8}

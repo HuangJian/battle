@@ -44,6 +44,15 @@
 >
 
 
+## §556–§559 P0-8 第一百二十六~一百二十九刀：又四文件收口成 `_set`（2026-12-04）
+
+同型收尾第六批（**生产端全部零改动**）：`tests/remote/test_download_split.py`
+（下载腿三步 / 解包，13 → 1）、`tests/remote/test_hub_push_dispatch.py`（派发器
+优先级 / hub claim / push_client，13 → 1）、`tests/tools/test_tpu_probe_main.py`
+（探针模块 T 的模型 / torch 后端，13 → 1）、`tests/trainer/test_finish_course_drains_eval.py`
+（loop.lifecycle 各步 / drain 读数，13 → 1）。全仓 G21 **1,159 → 1,111**。聚焦
+72 passed，Ruff 通过。
+
 ## §552–§555 P0-8 第一百二十二~一百二十五刀：再四文件收口成 `_set`（2026-12-04）
 
 同型收尾第五批（**生产端全部零改动**）：`tests/trainer/test_serve_aborted_revival.py`

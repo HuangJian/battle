@@ -49,6 +49,15 @@ from remote.download import BlobAsk, CodeAsk, PayloadAsk
 from tests.helpers import remote_dag as dag
 from tests.helpers import source_scan
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十六刀）。
+
+    本文件的 patch 面是下载腿三步 / 解包，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 DL_FILE = ROOT / "remote" / "download.py"
 WORKER_FILE = ROOT / "remote" / "worker.py"
 #: S4 第十刀后 `_prefetch_fill` 住这里（它也是 `download_*` 的一个宿主调用点）。
@@ -154,10 +163,12 @@ def test_intra_module_seam_is_the_download_module(monkeypatch, tmp_path: Path) -
     """
     raw = b"opt-bytes"
     sha = hashlib.sha256(raw).hexdigest()
-    monkeypatch.setattr(
-        worker_mod, "download_blob", lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏"))
+    _set(
+        monkeypatch,
+        worker_mod,
+        download_blob=lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏")),
     )
-    monkeypatch.setattr(download_mod, "download_blob", lambda *a, **k: raw)
+    _set(monkeypatch, download_mod, download_blob=lambda *a, **k: raw)
     got, hit, src = download_mod.resolve_blob(
         BlobAsk(blob_root=tmp_path / "blob_cache",
         name=BLOB_OPT,
@@ -350,10 +361,10 @@ def test_payload_and_code_downloads_resolve_in_this_module(monkeypatch, tmp_path
 
         return _fn
 
-    monkeypatch.setattr(worker_mod, "download_payload", _boom)
-    monkeypatch.setattr(worker_mod, "download_code", _boom)
-    monkeypatch.setattr(download_mod, "download_payload", _record("payload"))
-    monkeypatch.setattr(download_mod, "download_code", _record("code"))
+    _set(monkeypatch, worker_mod, download_payload=_boom)
+    _set(monkeypatch, worker_mod, download_code=_boom)
+    _set(monkeypatch, download_mod, download_payload=_record("payload"))
+    _set(monkeypatch, download_mod, download_code=_record("code"))
 
     manifest = {"payload_sha256": "0" * 64, "code_sha256": "1" * 64}
     with pytest.raises(RetryableError):
@@ -449,8 +460,8 @@ def test_staged_payload_is_adopted_without_download_or_unpack(
     def _boom(*_a: object, **_k: object) -> bytes:
         raise AssertionError("staged 路径不该再下载/解包")
 
-    monkeypatch.setattr(download_mod, "download_payload", _boom)
-    monkeypatch.setattr(download_mod, "unpack_payload_or_fail", _boom)
+    _set(monkeypatch, download_mod, download_payload=_boom)
+    _set(monkeypatch, download_mod, unpack_payload_or_fail=_boom)
     landed = download_mod._ensure_payload(
         PayloadAsk(
             base_url="http://hub",
@@ -475,7 +486,7 @@ def test_staged_payload_missing_falls_back_to_the_critical_download(
 ) -> None:
     """暂存不在（被清/prune 掉了）⇒ 一行日志 + **就地回退**关键下载（预取不是任务）。"""
     packed = _packed(tmp_path, tag="fb")
-    monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
+    _set(monkeypatch, download_mod, download_payload=lambda *a, **k: packed)
     logs: list[str] = []
     landed = download_mod._ensure_payload(
         PayloadAsk(
@@ -555,7 +566,7 @@ def test_payload_nbytes_equals_the_byte_length_on_the_byte_path(
 ) -> None:
     """字节路径的 `payload_nbytes` == `len(raw)`（改名不许改口径；worker 的 wire 账读它）。"""
     packed = _packed(tmp_path, tag="nb")
-    monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
+    _set(monkeypatch, download_mod, download_payload=lambda *a, **k: packed)
     landed = download_mod._ensure_payload(
         PayloadAsk(
             base_url="http://hub",
@@ -580,7 +591,7 @@ def test_payload_cache_hit_skips_the_second_download(
     """
     packed = _packed(tmp_path, tag="cache")
     sha = hashlib.sha256(packed).hexdigest()
-    monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
+    _set(monkeypatch, download_mod, download_payload=lambda *a, **k: packed)
     first = download_mod._ensure_payload(
         PayloadAsk(
             base_url="http://hub",
@@ -598,7 +609,7 @@ def test_payload_cache_hit_skips_the_second_download(
     def _boom(*_a: object, **_k: object) -> bytes:
         raise AssertionError("缓存命中后不该再下载 payload")
 
-    monkeypatch.setattr(download_mod, "download_payload", _boom)
+    _set(monkeypatch, download_mod, download_payload=_boom)
     logs: list[str] = []
     second = download_mod._ensure_payload(
         PayloadAsk(
@@ -625,7 +636,7 @@ def test_corrupt_payload_cache_falls_back_and_is_repaired(
     cache = tmp_path / "payload_cache" / sha
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(b"not-the-payload")
-    monkeypatch.setattr(download_mod, "download_payload", lambda *a, **k: packed)
+    _set(monkeypatch, download_mod, download_payload=lambda *a, **k: packed)
     logs: list[str] = []
     landed = download_mod._ensure_payload(
         PayloadAsk(

@@ -31,6 +31,15 @@ from trainer.loop_core import TrainingLoop
 from worker.loop_round import ROUND_SMOKE_STOP, ROUND_STOP, RoundOutcome
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十九刀）。
+
+    本文件的 patch 面是 loop.lifecycle 各步 / drain 读数，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _args(**kw) -> types.SimpleNamespace:
     base = {
         "iters": 1,
@@ -56,17 +65,13 @@ def test_finish_course_drains_before_run_complete(tmp_path: Path, monkeypatch) -
     """drain（派发）先于 run_complete（横幅）；block 透传；drain=False 跳过。"""
     loop = _loop(tmp_path)
     order: list = []
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         TrainingLoop,
-        "sync_cloud_halt",
-        lambda self, it, v, readings=None: order.append(("halt", it, v)),
+        sync_cloud_halt=lambda self, it, v, readings=None: order.append(("halt", it, v)),
     )
-    monkeypatch.setattr(
-        TrainingLoop, "drain_pending_eval", lambda self, **kw: order.append(("drain", kw))
-    )
-    monkeypatch.setattr(
-        life, "write_run_complete", lambda *a, **k: order.append(("run_complete", a[1]))
-    )
+    _set(monkeypatch, TrainingLoop, drain_pending_eval=lambda self, **kw: order.append(("drain", kw)))
+    _set(monkeypatch, life, write_run_complete=lambda *a, **k: order.append(("run_complete", a[1])))
 
     loop.finish_course(40, drain=True, block=False)
     assert order == [
@@ -89,8 +94,8 @@ def test_finish_course_drains_before_run_complete(tmp_path: Path, monkeypatch) -
 
 
 def _prep_run(loop: TrainingLoop, monkeypatch, outcome: RoundOutcome) -> None:
-    monkeypatch.setattr(loop.lifecycle, "setup", lambda: None)
-    monkeypatch.setattr(loop.lifecycle, "run_one_round", lambda it: outcome)
+    _set(monkeypatch, loop.lifecycle, setup=lambda: None)
+    _set(monkeypatch, loop.lifecycle, run_one_round=lambda it: outcome)
     loop._start_it = 1
     loop.course_fp = None  # _setup 被替身跳过，手动补齐读点
     loop._corpus_fp = None
@@ -103,8 +108,8 @@ def test_run_park_path_drains_via_finish_course(tmp_path: Path, monkeypatch) -> 
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
     drains: list = []
     parked: list[int] = []
-    monkeypatch.setattr(TrainingLoop, "drain_pending_eval", lambda self, **kw: drains.append(kw))
-    monkeypatch.setattr(loop.lifecycle, "park_after_completion", lambda it: parked.append(it))
+    _set(monkeypatch, TrainingLoop, drain_pending_eval=lambda self, **kw: drains.append(kw))
+    _set(monkeypatch, loop.lifecycle, park_after_completion=lambda it: parked.append(it))
     loop.run()
     assert parked == [1], "默认停车路径必须进 park_after_completion"
     assert drains == [], (
@@ -117,11 +122,11 @@ def test_run_exit_on_done_still_drains(tmp_path: Path, monkeypatch) -> None:
     loop = _loop(tmp_path, exit_on_done=True)
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
     drains: list = []
-    monkeypatch.setattr(TrainingLoop, "drain_pending_eval", lambda self, **kw: drains.append(kw))
-    monkeypatch.setattr(
+    _set(monkeypatch, TrainingLoop, drain_pending_eval=lambda self, **kw: drains.append(kw))
+    _set(
+        monkeypatch,
         loop.lifecycle,
-        "park_after_completion",
-        lambda it: pytest.fail("exit-on-done 不得进停车"),
+        park_after_completion=lambda it: pytest.fail("exit-on-done 不得进停车"),
     )
     loop.run()
     assert drains == [{"block": True}], drains
@@ -133,9 +138,11 @@ def test_run_tripped_drains_then_exits(tmp_path: Path, monkeypatch) -> None:
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
     loop._tripped = "loss-streak"
     drains: list = []
-    monkeypatch.setattr(TrainingLoop, "drain_pending_eval", lambda self, **kw: drains.append(kw))
-    monkeypatch.setattr(
-        loop.lifecycle, "park_after_completion", lambda it: pytest.fail("熔断不得停车")
+    _set(monkeypatch, TrainingLoop, drain_pending_eval=lambda self, **kw: drains.append(kw))
+    _set(
+        monkeypatch,
+        loop.lifecycle,
+        park_after_completion=lambda it: pytest.fail("熔断不得停车"),
     )
     with pytest.raises(SystemExit):
         loop.run()
@@ -147,9 +154,11 @@ def test_run_smoke_skips_drain(tmp_path: Path, monkeypatch) -> None:
     loop = _loop(tmp_path)
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_SMOKE_STOP, 1))
     drains: list = []
-    monkeypatch.setattr(TrainingLoop, "drain_pending_eval", lambda self, **kw: drains.append(kw))
-    monkeypatch.setattr(
-        loop.lifecycle, "park_after_completion", lambda it: pytest.fail("smoke 不得停车")
+    _set(monkeypatch, TrainingLoop, drain_pending_eval=lambda self, **kw: drains.append(kw))
+    _set(
+        monkeypatch,
+        loop.lifecycle,
+        park_after_completion=lambda it: pytest.fail("smoke 不得停车"),
     )
     loop.run()
     assert drains == [], drains

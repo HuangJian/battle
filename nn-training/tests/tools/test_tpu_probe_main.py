@@ -12,6 +12,16 @@ pytest.importorskip("torch")
 
 from tests.tools.probe_loader import load_probe
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十八刀）。
+
+    本文件的 patch 面是探针模块 T 的模型 / torch 后端，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 T = cast(ModuleType, load_probe("tpu-probe"))
 
 _Call = tuple[tuple[int, ...], tuple[int, ...], int, str, str, int, int, int]
@@ -122,25 +132,25 @@ def _patch_probe(
             )
         return seconds, len(chunks) * epochs
 
-    monkeypatch.setattr(T, "Backend", _Backend)
-    monkeypatch.setattr(T, "PPOStudent", _Model)
-    monkeypatch.setattr(T, "make_chunk", make_chunk)
-    monkeypatch.setattr(T, "bench_case", bench)
-    monkeypatch.setattr(T, "prepare", lambda bk, chunks: chunks)
-    monkeypatch.setattr(T, "build_ref_cache", lambda bk, ref, chunks, mark=True: list(chunks))
-    monkeypatch.setattr(T.torch, "manual_seed", lambda seed: events.append(("seed", seed)))
-    monkeypatch.setattr(T.torch.cuda, "is_available", lambda: gpu_names is not None)
-    monkeypatch.setattr(T.torch.cuda, "device_count", lambda: len(gpu_names or []))
-    monkeypatch.setattr(
+    _set(monkeypatch, T, Backend=_Backend)
+    _set(monkeypatch, T, PPOStudent=_Model)
+    _set(monkeypatch, T, make_chunk=make_chunk)
+    _set(monkeypatch, T, bench_case=bench)
+    _set(monkeypatch, T, prepare=lambda bk, chunks: chunks)
+    _set(monkeypatch, T, build_ref_cache=lambda bk, ref, chunks, mark=True: list(chunks))
+    _set(monkeypatch, T.torch, manual_seed=lambda seed: events.append(("seed", seed)))
+    _set(monkeypatch, T.torch.cuda, is_available=lambda: gpu_names is not None)
+    _set(monkeypatch, T.torch.cuda, device_count=lambda: len(gpu_names or []))
+    _set(
+        monkeypatch,
         T.torch.cuda,
-        "get_device_name",
-        lambda index: (gpu_names or ["GPU"])[index],
+        get_device_name=lambda index: (gpu_names or ["GPU"])[index],
     )
     return calls, events
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
-    monkeypatch.setattr(sys, "argv", ["tpu-probe.py", *argv])
+    _set(monkeypatch, sys, argv=["tpu-probe.py", *argv])
     assert T.main() is None
 
 
@@ -314,11 +324,11 @@ def test_main_engine_mode_returns_before_standard_phases(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     calls, events = _patch_probe(monkeypatch, batched_seconds=1.0)
-    monkeypatch.setattr(T.torch.optim, "Adam", lambda model, lr: object())
-    monkeypatch.setattr(
+    _set(monkeypatch, T.torch.optim, Adam=lambda model, lr: object())
+    _set(
+        monkeypatch,
         T,
-        "run_engine_steps",
-        lambda spec: (0.004, len(spec.dev_chunks) * spec.epochs, [2.0, 4.0]),
+        run_engine_steps=lambda spec: (0.004, len(spec.dev_chunks) * spec.epochs, [2.0, 4.0]),
     )
 
     _run(monkeypatch, ["--device", "cpu", "--quick", "--engine", "--skip-e0", "--tail", "0"])
