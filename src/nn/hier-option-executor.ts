@@ -14,7 +14,7 @@
  * 确定性：纯前向 + 纯 World 读 + God-AI 独立 RNG（`opts.rng`，与 world.rng 解耦）；
  * 零 `Math.random()`、零 world.rng 消费。同 seed 双跑逐字节一致（单测断言）。
  */
-import { type Direction } from '../constants'
+import { type Direction, TICK_MS } from '../constants'
 import type { InputLike } from '../game/Input'
 import type { World } from '../game/World'
 import type { RNG } from '../utils/RNG'
@@ -89,6 +89,33 @@ export interface HierOptionExecutorOptions {
    * 与「IB/HOLD 槽的实现」分开测 —— §201 的四层全负是动作+实现双重坏，本开关拆开它们。
    */
   forceIntent?: (ctx: ForceSlotContext) => IntentId | undefined
+  /**
+   * 转向纪律（2026-12-03，§212 的直接产物）：**不请求会被冷却回退的转向**。
+   *
+   * 动机（实测 700 局）：策略每局出现 ~55 次「连续零位移 ≥10 拍」，其中 79.8% 的段
+   * 在采样那一拍的 `sinceTurnMs < turnCooldownMs`（本课程 200ms = 12 拍）——即
+   * **它请求了一个当前会被回退的转向**，`SimulationCombat.applyTurnCooldown` 的回应是
+   * `dir = prevMoveDir; moving = false` ⇒ 原地站住 11–12 拍。教师 863 段里 **0 段**
+   * 是这种形状（它 100% 是「主动不请求」）。转向冷却本身是任务侧规则，不动它；
+   * 这里只补执行器纪律：**当转向必然被拒时，改沿已提交朝向前进（该向可走才换）**。
+   *
+   * 性质的保证：不新增任何转向、不阻断任何能被接受的转向 —— 只把「本来要站住的拍」
+   * 换成沿旧轴的一格前进；旧轴不可走时保持原请求（照旧站住）。
+   */
+  turnDiscipline?: boolean
+  /**
+   * 转向去抖（2026-12-03，§212 的第二刀）：**新方向必须连续 N 拍出现才真的转**。
+   *
+   * 依据（逐拍实证，`stuck-ring`）：tick 366 把朝向从 `up` 转成 `left`（被接受、移动 1 拍），
+   * tick 367 候选链立刻又给出 `up` —— 一个 **1 拍的转向毛刺**，因转向冷却 200ms=12 拍
+   * 而变成 **11 拍原地站住**。700 局里这类「冷却回退」占卡住段的 79.8%（3301/4136），
+   * 每段中位 11 拍、`sinceTurnMs` 集中在 160–179ms（差 2 拍）。
+   *
+   * 与 `turnDiscipline` 的区别（那条已判负 −10.43pp）：discipline 用「沿旧轴前进」填坑，
+   * 改变了位移；hysteresis 只是**把 1 拍的毛刺丢掉**，不新增任何位移方向。
+   * 0 = 关闭（缺省，逐字节不变）。
+   */
+  turnHysteresis?: number
 }
 
 /** `forceSlot` 的局面入参（只读 World + 本窗口诊断量）。 */
@@ -175,6 +202,12 @@ export class HierOptionExecutor implements InputLike {
   private optionDelegate: boolean
   private forceSlot: HierOptionExecutorOptions['forceSlot']
   private forceIntent: HierOptionExecutorOptions['forceIntent']
+  private turnDiscipline: boolean
+  private turnHysteresis: number
+  /** 去抖状态：上一次真正输出的朝向 / 待确认方向 / 已连续出现拍数。 */
+  private lastEmittedDir: Direction | null = null
+  private pendDir: Direction | null = null
+  private pendCount = 0
   /** 上一窗口是否处于「强制意图」态（用于恢复时重建 optionCmd）。 */
   private forceIntentActive = false
 
@@ -211,6 +244,8 @@ export class HierOptionExecutor implements InputLike {
     this.optionDelegate = opts.optionDelegate === true
     this.forceSlot = opts.forceSlot
     this.forceIntent = opts.forceIntent
+    this.turnDiscipline = opts.turnDiscipline === true
+    this.turnHysteresis = Math.max(0, opts.turnHysteresis ?? 0)
     this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
     this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
     if (opts.recordDecisionTrace) this.decisionTraceArr = []
@@ -255,6 +290,9 @@ export class HierOptionExecutor implements InputLike {
     this.slotTrace.length = 0
     if (this.decisionTraceArr) this.decisionTraceArr.length = 0
     this.telemetryState = newOptionTelemetry()
+    this.lastEmittedDir = null
+    this.pendDir = null
+    this.pendCount = 0
     this.god.reset()
     this.god._optionCmd = null
     this.god._candidateOverride = null
@@ -270,8 +308,7 @@ export class HierOptionExecutor implements InputLike {
     this.god.isFiring()
 
     if (f % this.replanEvery !== 0) {
-      this.moveDir = this.god._moveDir
-      this.firing = this.god._fire
+      this.emitOutput()
       return
     }
 
@@ -341,8 +378,7 @@ export class HierOptionExecutor implements InputLike {
           tel.slotWindows[slot]++
           if (this.decisionTraceArr) this.decisionTraceArr.push({ tick: f, slot, threatened })
         }
-        this.moveDir = this.god._moveDir
-        this.firing = this.god._fire
+        this.emitOutput()
         return
       }
       if (this.forceIntentActive) {
@@ -371,8 +407,69 @@ export class HierOptionExecutor implements InputLike {
       if (this.god._optionCmd?.targetId != null) tel.enemyTargetWindows++
     }
 
-    this.moveDir = this.god._moveDir
+    this.emitOutput()
+  }
+
+  /** 输出落地：`_moveDir` 过转向纪律后写进本拍的 `moveDir`（`peekInput` 同源）。 */
+  private emitOutput(): void {
+    this.moveDir = this.applyTurnDiscipline(this.applyTurnHysteresis(this.god._moveDir))
     this.firing = this.god._fire
+  }
+
+  /**
+   * 转向去抖：`dir` 与上一次输出不同时，先记作「待确认」，连续 N 拍都是它才放行；
+   * 期间输出上一次的朝向。`null`（hold）不参与去抖 —— 停/走切换本身不消耗转向冷却。
+   */
+  private applyTurnHysteresis(dir: Direction | null): Direction | null {
+    const n = this.turnHysteresis
+    if (n <= 0 || dir === null) {
+      this.lastEmittedDir = dir
+      this.pendDir = null
+      this.pendCount = 0
+      return dir
+    }
+    const base = this.lastEmittedDir
+    if (base === null || dir === base) {
+      this.pendDir = null
+      this.pendCount = 0
+      this.lastEmittedDir = dir
+      return dir
+    }
+    if (dir === this.pendDir) this.pendCount++
+    else {
+      this.pendDir = dir
+      this.pendCount = 1
+    }
+    if (this.pendCount >= n) {
+      this.pendDir = null
+      this.pendCount = 0
+      this.lastEmittedDir = dir
+      return dir
+    }
+    return base
+  }
+
+  /**
+   * 转向纪律：请求的朝向若在与已提交朝向不同的方向上、且转向冷却未过，sim 会把朝向
+   * 回退并 `moving=false`（= 站住一拍）。这里提前一步改走已提交朝向，把「站住」换成
+   * 「沿旧轴前进一格」；旧轴不可走则不改（反正都会被回退，行为与不开时一致）。
+   *
+   * 帧序：`SimulationCombat.applyTurnCooldown` 用 `world.frame * TICK_MS` 作为 now；
+   * 本方法在 `decide()`（同一拍、frame 已推进）里跑 ⇒ 用同一表达式；用 `+1` 的保守
+   * 写法会让每次转向多等一拍，故不采用。
+   */
+  private applyTurnDiscipline(dir: Direction | null): Direction | null {
+    if (!this.turnDiscipline || dir === null) return dir
+    const p = this.world.player
+    if (!p || !p.alive) return dir
+    const prev = p.prevMoveDir ?? p.dir
+    if (dir === prev) return dir
+    const cd = this.world.rules?.turnCooldownMs ?? 0
+    if (cd <= 0) return dir
+    const now = this.world.frame * TICK_MS
+    if (now - (p.lastTurnMs ?? 0) >= cd) return dir
+    // 冷却未过：能沿旧轴走就走，不能走保持原请求。
+    return this.god.canMoveDir(p, prev) ? prev : dir
   }
 
   /** 槽 → 注入命令 + E2′ 候选 override（命令从下一拍生效，与 E1/E2′ 探针同语义）。 */
@@ -395,6 +492,62 @@ export class HierOptionExecutor implements InputLike {
   /** 逐 replan 决策轨迹（未开启 `recordDecisionTrace` 时为空数组）。 */
   decisionTrace(): readonly OptionDecisionRecord[] {
     return this.decisionTraceArr ?? []
+  }
+
+  /**
+   * 决策现场快照（诊断，2026-12-03）：`_moveDir` 为 null 时「是谁把它按住的」。
+   *
+   * §212 的采样显示：连续 62 拍零位移、前方 `free`、三面可走 ⇒ 不是撞墙。
+   * `moving` 在 option 线（无 `usesHoldFire3`）等价于 `getMoveDirection() !== null`，
+   * 所以「零位移」= **一个窗口都没请求方向**。能造成这一点的只有三处：
+   * ① 候选链全 decline（`think.ts` 末尾有 HUNT 兜底，理论上不可能）；
+   * ② 双人让行（`p1p2Yield`：伙伴挡前且无垂直出路 ⇒ P1 `_moveDir = null`）；
+   * ③ 上层（狂暴宣泄等）根本没读输入。本快照把三者分开。
+   */
+  debugSnapshot(): {
+    branch: string
+    godMove: string | null
+    partner: boolean
+    overrideSize: number
+  } {
+    return {
+      branch: String(this.god._lastBranch),
+      godMove: this.god._moveDir,
+      partner: this.god.hasLivingPartner(),
+      overrideSize: this.god._candidateOverride?.size ?? -1,
+    }
+  }
+
+  /**
+   * 当前注入的命令快照（诊断，2026-12-03：卡住归因）。
+   *
+   * 为什么需要：`§211` 量到策略在 115/700 局里连续 ≥10 拍零位移（教师只有 16 局），
+   * 而「零位移」的物理原因有四种（无候选 / 方向撞墙 / 转向被冷却按回 / 被围死），
+   * 决策原因也有四种（槽选错 / targetKind 指向墙体后的目标 / targetId 已死 / 命令冻结）。
+   * 没有这份快照就只能看到「没动」，看不到「它以为自己在去哪」。
+   *
+   * 只读：返回副本，调用方改写不影响执行器状态。
+   */
+  optionCmdSnapshot(): {
+    option: string
+    targetKind: string
+    targetId: number | null
+    targetCol: number | null
+    targetRow: number | null
+    pathMode: string
+    param: number
+  } | null {
+    const c = this.god._optionCmd
+    if (!c) return null
+    return {
+      option: String(c.option),
+      targetKind: String(c.targetKind),
+      targetId: c.targetId ?? null,
+      targetCol: c.target?.col ?? null,
+      targetRow: c.target?.row ?? null,
+      pathMode: String(c.pathMode),
+      param: c.param,
+    }
   }
 
   /** 诊断：当前承诺槽 id（未承诺 = '?'）。 */

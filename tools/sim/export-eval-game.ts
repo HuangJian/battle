@@ -353,6 +353,74 @@ interface OpeningReport {
 }
 let openingReport: OpeningReport | null = null
 
+/**
+ * 卡住归因（诊断，2026-12-03，§211 的直接延伸）：**连续零位移 ≥ N 拍**时落一条记录，
+ * 带上「那一刻的决策上下文」（槽 / optionCmd 目标 / 方向 / 前方阻挡 / 空余方向数）。
+ *
+ * 动机：§211 量到策略 115/700 局触发（这些局基线胜率 62.6%，比全体低 12.8pp），
+ * 教师只有 16/700 且全胜 ⇒ 「零位移」是策略特有的病灶。要知道**为什么**不动，
+ * 必须把物理原因（撞墙/被车挡/被围死/转向冷却）与决策原因（选了哪个槽、命令指向谁）
+ * 同时记下来 —— 只看 `moving=false` 分不出「无路可走」与「以为有路」。
+ *
+ * 只读：不改行为（`STUCK_TRACE` 未开时零分配、零 I/O）。
+ */
+const STUCK_TRACE_ON = process.env.STUCK_TRACE === '1'
+/**
+ * 转向纪律（2026-12-03，§212）：不请求必然被冷却回退的转向（换成沿旧轴前进）。
+ * env 开关只用于本机 A/B；胜出后才进 CLI/训练链（与 `--opening-*` 的落地顺序一致）。
+ */
+const TURN_DISCIPLINE = process.env.TURN_DISCIPLINE === '1'
+/** 转向去抖 N（2026-12-03，§212）：新方向需连续 N 拍才生效。0 = 关。 */
+const TURN_HYSTERESIS = Number(process.env.TURN_HYSTERESIS ?? 0) || 0
+/** 调试环：给每条卡住记录附 45 拍逐拍序列（只在本机小样本用）。 */
+const STUCK_RING = process.env.STUCK_RING === '1'
+const STUCK_TRACE_MIN = Number(process.env.STUCK_TRACE_MIN ?? 10) || 10
+const STUCK_TRACE_DIR = process.env.STUCK_TRACE_DIR ?? 'tmp/stuck-trace'
+
+/** 一条「进入卡住」记录（阈值那一拍的状态快照 + 该次卡住的总长度）。 */
+interface StuckRecord {
+  tick: number
+  runLen: number
+  col: number
+  row: number
+  dir: string
+  prevDir: string | null
+  lastActionDir: string | null
+  /** 前方（当前朝向）阻挡类型：wall / tank / bound / free（复用 probe 判据）。 */
+  front: string
+  /** 四个方向里「1px 推进畅通」的个数（0 = 被围死；≥1 = 有路但没走）。 */
+  freeDirs: number
+  /** 当前承诺槽 id（未承诺 = '?'）。 */
+  slot: string
+  cmd: ReturnType<HierOptionExecutor['optionCmdSnapshot']> | null
+  /** 决策现场：`_lastBranch` / `_moveDir` / 是否有活伙伴 / override 大小。 */
+  dbg: ReturnType<HierOptionExecutor['debugSnapshot']> | null
+  /** 玩家是否处于狂暴宣泄锁定期（`frenzyTimer > 0`）—— 那时 sim 直接跳过读输入。 */
+  frenzy: number
+  /** 三个「锁输入」计时器与速度（证明谁把 moving 按住了）。 */
+  timers: { frenzy: number; shield: number; boat: number }
+  vx: number
+  vy: number
+  /** 规则里的转向冷却（ms）与「距上次成功转向」的毫秒数 —— 证明 halt 是冷却造成的。 */
+  turnCd: number
+  sinceTurnMs: number
+  /** 本次卡住期间「请求方向」变了几次（抖动/振荡的直接读数）。 */
+  reqFlips: number
+  /** 像素对格点的偏移（0 = 完全对齐）。转向应在对齐后才请求。 */
+  misX: number
+  misY: number
+  /** 请求方向（`lastActionDir`）与当前朝向上「走一格是否畅通」。 */
+  reqFree: boolean
+  /** `STUCK_RING=1` 时附上卡住前 45 拍的逐拍序列（真凭实据，别再靠推理）。 */
+  ring?: Array<Record<string, number | string | null>>
+  /** 本次「卡住」期间的实际像素位移（证明 `moving=false` 是否真的零位移）。 */
+  runDx: number
+  runDy: number
+  /** 卡住期间命中的敌数 / 剩余命（给「卡住是否致命」一个粗背景）。 */
+  kills: number
+  lives: number
+}
+
 /** 数当前地图上的砖（opening 期间相对 stage start 的 delta）。 */
 function countBrickTiles(world: World): number {
   let n = 0
@@ -1162,6 +1230,8 @@ export function runEvalOne(
       targetMode,
       replanEvery,
       optionDelegate,
+      turnDiscipline: TURN_DISCIPLINE,
+      turnHysteresis: TURN_HYSTERESIS,
       forceSlot: forceSpec ? makeForceSlot(forceSpec.slot, forceSpec.when) : undefined,
       forceIntent: forceIntentSpec
         ? makeForceIntent(forceIntentSpec.intent, forceIntentSpec.when)
@@ -1448,6 +1518,15 @@ export function runEvalOne(
   const moveHist = [0, 0, 0, 0, 0]
   let decisions = 0
   let idleTicks = 0
+  // 卡住归因（§212）：`STUCK_TRACE=1` 才分配；三个变量与 `--opening-stuck` 同判据。
+  const stuckRecords: StuckRecord[] = []
+  let stuckRun = 0
+  let stuckIdx = -1
+  let runStartX = 0
+  let runStartY = 0
+  let prevReq: string | null = null
+  let reqFlips = 0
+  const ringBuf: Array<Record<string, number | string | null>> = []
   const stopRuns: number[] = []
   let curStopRun = 0
   // R2 决策门（唯一实现）：逐 tick 喂；`--decision-events` = 均匀 K ∪ threat-ONSET + Δt≥3。
@@ -1906,6 +1985,94 @@ export function runEvalOne(
       }
     }
     if (world.player?.alive && !world.player.moving) idleTicks++
+    // ── 卡住归因（§212）：连续零位移 ≥ STUCK_TRACE_MIN 时抓一次决策上下文 ──────────
+    // 判据与 `--opening-stuck` 完全同源（`!moving` 且活且过出生保护）—— 两处必须一致，
+    // 否则「A10 在救哪些局」和「我们归因哪些局」会变成两个集合。
+    if (STUCK_TRACE_ON) {
+      const pl = world.player
+      if (pl && pl.alive && (pl.spawnTimer ?? 0) <= 0) {
+        if (pl.moving) {
+          if (stuckIdx >= 0 && stuckRecords[stuckIdx]) stuckRecords[stuckIdx].runLen = stuckRun
+          stuckRun = 0
+          stuckIdx = -1
+        } else {
+          if (stuckRun === 0) {
+            runStartX = pl.x
+            runStartY = pl.y
+            prevReq = pl.lastActionDir ?? null
+            reqFlips = 0
+          }
+          if ((pl.lastActionDir ?? null) !== prevReq) {
+            reqFlips++
+            prevReq = pl.lastActionDir ?? null
+          }
+          stuckRun++
+          if (stuckRun === STUCK_TRACE_MIN) {
+            let freeDirs = 0
+            const FOUR = ['up', 'down', 'left', 'right'] as const
+            for (const d of FOUR) {
+              if (probeFrontBlock(world, pl, d) === 'free') freeDirs++
+            }
+            stuckRecords.push({
+              tick: world.frame,
+              runLen: 0,
+              col: Math.floor(pl.x / CELL),
+              row: Math.floor(pl.y / CELL),
+              dir: pl.dir,
+              prevDir: pl.prevMoveDir ?? null,
+              lastActionDir: pl.lastActionDir ?? null,
+              front: probeFrontBlock(world, pl, pl.dir),
+              freeDirs,
+              slot: exec && 'currentSlotId' in exec ? exec.currentSlotId() : '?',
+              cmd: exec && 'optionCmdSnapshot' in exec ? exec.optionCmdSnapshot() : null,
+              dbg: exec && 'debugSnapshot' in exec ? exec.debugSnapshot() : null,
+              frenzy: pl.frenzyTimer ?? 0,
+              timers: {
+                frenzy: pl.frenzyTimer ?? 0,
+                shield: pl.shieldTimer ?? 0,
+                boat: pl.boatTimer ?? 0,
+              },
+              vx: pl.vx,
+              vy: pl.vy,
+              turnCd: world.rules?.turnCooldownMs ?? 0,
+              sinceTurnMs: world.frame * TICK_MS - (pl.lastTurnMs ?? 0),
+              reqFlips,
+              ...(STUCK_RING ? { ring: [...ringBuf] } : {}),
+              misX: pl.x % CELL,
+              misY: pl.y % CELL,
+              reqFree: pl.lastActionDir
+                ? probeFrontBlock(world, pl, pl.lastActionDir as never) === 'free'
+                : false,
+              runDx: pl.x - runStartX,
+              runDy: pl.y - runStartY,
+              kills: world.killCount,
+              lives: world.lives,
+            })
+            stuckIdx = stuckRecords.length - 1
+          }
+        }
+      } else {
+        if (stuckIdx >= 0 && stuckRecords[stuckIdx]) stuckRecords[stuckIdx].runLen = stuckRun
+        stuckRun = 0
+        stuckIdx = -1
+      }
+    }
+    if (STUCK_RING) {
+      const pl = world.player
+      if (pl && pl.alive) {
+        ringBuf.push({
+          f: world.frame,
+          dir: pl.dir,
+          prev: pl.prevMoveDir ?? null,
+          req: pl.lastActionDir ?? null,
+          mv: pl.moving ? 1 : 0,
+          x: pl.x,
+          y: pl.y,
+          st: Math.round(world.frame * TICK_MS - (pl.lastTurnMs ?? 0)),
+        })
+        if (ringBuf.length > 45) ringBuf.shift()
+      }
+    }
     if (probeOn) {
       probe.ticks++
       if (decisions > 0) probe.decisions = decisions
@@ -2414,6 +2581,19 @@ export function runEvalOne(
   // E1 诊断（仅 intent-oracle）：oracle/exec 分支不一致率 + 本臂是否下白名单。
   // 无 override 的臂（noFilter）恒 0 —— 它自己就是基线。
   const oracleGap = isIntentOracle ? (exec as IntentOracleProbe).gapTelemetry() : undefined
+  // 卡住归因（§212）：按 (stage, seed) 落一份旁路文件，一行一条「进入卡住」记录。
+  // 不进 rows.jsonl（行 schema 有 122 列消费方），不影响任何账本（eval_rows）口径。
+  if (STUCK_TRACE_ON && stuckRecords.length > 0) {
+    try {
+      mkdirSync(STUCK_TRACE_DIR, { recursive: true })
+      const sid = replayStageId ?? stageIdx
+      const lines = stuckRecords.map((r) => JSON.stringify({ stageId: sid, seed, ...r }))
+      writeFileSync(`${STUCK_TRACE_DIR}/stuck-${sid}-${seed}.jsonl`, `${lines.join('\n')}\n`)
+    } catch (e) {
+      // 诊断旁路：写失败只告警，绝不改判局结果。
+      console.error(`[stuck-trace] write failed: ${(e as Error).message}`)
+    }
+  }
   return {
     ...(optionTelemetry ? { optionTelemetry } : {}),
     ...(oracleGap ? { oracleGap } : {}),
