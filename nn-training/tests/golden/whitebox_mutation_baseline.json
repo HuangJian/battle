@@ -144,7 +144,7 @@
     "tests/remote/test_train_core_split.py": 2,
     "tests/remote/test_ts_offline_install.py": 8,
     "tests/remote/test_weights_standard.py": 2,
-    "tests/remote/test_wire_reroll.py": 26,
+    "tests/remote/test_wire_reroll.py": 6,
     "tests/remote/test_wire_retry_plan.py": 5,
     "tests/remote/test_wire_seam.py": 2,
     "tests/remote/test_worker_bun_precheck.py": 9,

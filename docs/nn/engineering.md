@@ -44,6 +44,20 @@
 >
 
 
+## §524 P0-8 第九十四刀：`test_wire_reroll` 的出口/时钟/探针常量收成五个 helper（2026-12-04）
+
+`tests/remote/test_wire_reroll.py` 的 26 处 patch 全是「换一个出站端口 / 控一个时钟 /
+改两个探针常量」，零私有名。收成五个本地 helper（每个 helper 本体 = 1 处 setattr）：
+
+- `_http_wire(mp, fake)` / `_jl_wire(mp, fake)`：换 `remote.http` / `remote.job_lifecycle`
+  的 `WIRE`，`add` 恒取模块当前真实现（传输账仍记）；
+- `_no_sleep(mp)`：`http_mod.time.sleep` 置空；`_fake_clock(mp, step)`：确定性墙钟；
+- `_probe_cfg(mp, **over)`：按名循环改 `WIRE_PROBE_SEC` / `WIRE_REROLL_PROBES`。
+
+生产端零改动（`WIRE` 与两个常量早就是公开注入面）。该文件 **26 → 6**（剩 5 个 helper
+本体 + `BULK.slot` 一处），全仓 G21 **1,624 → 1,604**（266 文件）；私有赋值 / 私有 import
+不动。聚焦 41 passed，G21 绿，Ruff / ty 通过。
+
 ## §523 P0-8 第九十三刀：worker_loop 两条用例的 `W.*`/`JR.*` patch 收进 `WorkerPorts`/`RoundPorts`（2026-12-04）
 
 承 §522「下一刀按模块分组」：`tests/hub/test_priority_schedule.py` 剩下的 16 处全是

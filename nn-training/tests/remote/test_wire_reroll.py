@@ -105,6 +105,38 @@ class _FakeClock:
         return self.now
 
 
+# ── 端口装配 helper（P0-8 第九十四刀）：一处 setattr 服务整文件 ─────────────────
+#
+# 本文件的 patch 面全是「换一个出口 / 控一个时钟」，没有任何私有名 —— 分散写只是把
+# G21 存量撑大。helper 读**模块当前端口**再整份替换，`add` 恒取真实现（账仍记）。
+
+
+def _http_wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
+    """换 `remote.http` 的出站端口（`_get_with_retry` 在这一层解析）。"""
+    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+
+
+def _jl_wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
+    """换 `remote.job_lifecycle` 的出站端口（POST result 走它）。"""
+    monkeypatch.setattr(JL, "WIRE", PortPair(fake, add=JL.WIRE.add))
+
+
+def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """不替生产退避白等。"""
+    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)
+
+
+def _fake_clock(monkeypatch: pytest.MonkeyPatch, step: float = 1.0) -> None:
+    """确定性墙钟（判据按时间窗采样）。"""
+    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=step))
+
+
+def _probe_cfg(monkeypatch: pytest.MonkeyPatch, **over) -> None:
+    """改 `_read_body` 的探针常量（`WIRE_PROBE_SEC` / `WIRE_REROLL_PROBES`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(http_mod, name, value)
+
+
 # ────────────────────────────── ① 判据（纯函数） ──────────────────────────────
 
 
@@ -207,7 +239,7 @@ def _rerolling_request(monkeypatch, waste_bytes: int = 256 * 1024, *, improving:
 
     # 注入点 = `remote.http`：`_get_with_retry` 已搬进 http（S4 第五步），它在本模块命名空间
     # 解析 `_request` ⇒ patch `worker` 会静默失效（patch 后调**宿主**函数的仍是 `worker`）。
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     return calls, total
 
 
@@ -256,7 +288,7 @@ def test_a_server_that_ignores_range_is_accounted_as_waste(monkeypatch) -> None:
             raise worker_mod.WireSlowError(100_000, 6.4 * 1024, 1180.0, partial=b"z" * 100_000)
         return 200, b"q" * total  # 旧 hub：Range 被忽略
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     lines: list[str] = []
     out = worker_mod._get_with_retry(
         WireGet(
@@ -376,9 +408,9 @@ def test_exhausted_rerolls_still_fail_loudly(monkeypatch) -> None:
     def fake(spec: WireRequest, **_kw):
         return 500, b"boom"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     # 不替生产退避白等（`_get_with_retry` 第 1 次重试睡 2s；本用例只看抛不抛）：
-    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)
+    _no_sleep(monkeypatch)
     with pytest.raises(RetryableError):
         worker_mod._get_with_retry(
             WireGet(
@@ -395,9 +427,8 @@ def test_exhausted_rerolls_still_fail_loudly(monkeypatch) -> None:
 
 def test_read_body_samples_by_time_window_and_needs_two_slow_windows(monkeypatch) -> None:
     """快窗不关判据，连续两个慢窗才断；窗口字节与真实剩余一起喂给纯判据。"""
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
-    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
+    _probe_cfg(monkeypatch, WIRE_PROBE_SEC=1.0, WIRE_REROLL_PROBES=2)
+    _fake_clock(monkeypatch, step=1.0)
     fast = 256 * 1024
     slow = 256
     resp = _Read1Resp(
@@ -485,8 +516,8 @@ def test_failed_attempts_are_accounted_in_the_wire_line(monkeypatch) -> None:
             raise err
         return 200, body
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
-    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)  # 退避不真等
+    _http_wire(monkeypatch, fake)
+    _no_sleep(monkeypatch)  # 退避不真等
     lines: list[str] = []
     out = worker_mod._get_with_retry(
         WireGet(
@@ -530,7 +561,7 @@ def test_preempted_prefetch_attempts_are_accounted_too(monkeypatch) -> None:
             raise err
         return 200, body
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     lines: list[str] = []
     out = worker_mod._get_with_retry(
         WireGet(
@@ -562,11 +593,7 @@ def test_wire_buckets_are_capped() -> None:
 def test_download_payload_records_its_segment(monkeypatch) -> None:
     """真实下载路径（`download_payload`）自带记账：成功即落 `payload=` 段。"""
     # `download_payload` 走 `_get_with_retry`（已搬 `remote.http`）⇒ 注入点在 http。
-    monkeypatch.setattr(
-        http_mod,
-        "WIRE",
-        PortPair(lambda *a, **kw: (200, b"p" * (512 * 1024)), add=http_mod.WIRE.add),
-    )
+    _http_wire(monkeypatch, lambda *a, **kw: (200, b"p" * (512 * 1024)))
     worker_mod.download_payload("http://hub", "t", "j6", log=lambda _m: None)
     lines: list[str] = []
     worker_mod._wire_flush("j6", lines.append)
@@ -607,7 +634,7 @@ def test_post_result_never_rerolls_but_is_accounted(monkeypatch) -> None:
         return 200, b'{"ok":1}'
 
     # 这条断言的就是「字节进了账」⇒ `add` 必须留真的（缺省端口自己那一个），只换发送面。
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake, add=JL.WIRE.add))
+    _jl_wire(monkeypatch, fake)
     status = worker_mod.post_result(
         PostResultSpec("http://hub", "t", "j7", {"a": 1}, log=lambda _m: None)
     )
@@ -632,9 +659,8 @@ def test_post_result_never_rerolls_but_is_accounted(monkeypatch) -> None:
 
 def test_reroll_probe_uses_the_net_elapsed(monkeypatch) -> None:
     """墙钟 1s、让路 0.3s：速率必须按每窗净值 0.7s 计算，不能按墙钟或错误扣减。"""
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 0.3)
-    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 1)
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
+    _probe_cfg(monkeypatch, WIRE_PROBE_SEC=0.3, WIRE_REROLL_PROBES=1)
+    _fake_clock(monkeypatch, step=1.0)
     total = 8 * MB
     first = 64 * 1024
     second = 32 * 1024
@@ -680,8 +706,8 @@ def test_preempt_error_carries_the_bytes_already_read() -> None:
 
 def test_reroll_probe_still_fires_when_the_link_is_really_slow(monkeypatch) -> None:
     """净值 ≠ 万灵药：真慢仍须重抽，且连续两个慢窗后才动手。"""
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
+    _probe_cfg(monkeypatch, WIRE_PROBE_SEC=1.0)
+    _fake_clock(monkeypatch)
     chunk = 64 * 1024
     resp = _Read1Resp([b"x" * chunk, b"y" * chunk], total=8 * MB)
     with pytest.raises(worker_mod.WireSlowError) as ei:
@@ -703,7 +729,7 @@ def test_preempt_retries_do_not_consume_attempts(monkeypatch) -> None:
             raise BulkPreemptError("被 P1 挤走", bytes_read=MB)
         return 200, body
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     lines: list[str] = []
     out = worker_mod._get_with_retry(
         WireGet(
@@ -735,7 +761,7 @@ def test_preempt_budget_is_capped_and_still_raises_preempt_error(monkeypatch) ->
         calls["n"] += 1
         raise BulkPreemptError("被 P1 挤走", bytes_read=1024)
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     lines: list[str] = []
     with pytest.raises(BulkPreemptError):
         worker_mod._get_with_retry(
@@ -769,9 +795,9 @@ def test_real_failures_still_consume_attempts_after_preempts(monkeypatch) -> Non
             raise BulkPreemptError("被 P1 挤走", bytes_read=0)
         return 500, b"boom"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _http_wire(monkeypatch, fake)
     # 同上：2 次挤走 + 2 次真失败中间的退避（2s/4s）不用真等。
-    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)
+    _no_sleep(monkeypatch)
     with pytest.raises(RetryableError):
         worker_mod._get_with_retry(
             WireGet(
@@ -827,9 +853,7 @@ def _segment_seconds(line: str, seg: str) -> float:
 def test_segment_seconds_exclude_the_queue_wait(monkeypatch) -> None:
     """下载段账 = **纯传输**（排队归调度账 `wait=` / `排队 … 才拿到单通道`）。"""
     th = _hold_slot_for(0.3)
-    monkeypatch.setattr(
-        http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 128), add=http_mod.WIRE.add)
-    )
+    _http_wire(monkeypatch, lambda *a, **kw: (200, b"p" * 128))
     t0 = time.time()
     out = worker_mod._get_with_retry(
         WireGet(
@@ -864,9 +888,7 @@ def test_queue_log_label_carries_the_priority(monkeypatch) -> None:
     worker_mod._WIRE.clear()
     worker_mod.BULK.reset()
     th = _hold_slot_for(1.05)  # >1.0s 才触发 `slot()` 的「排队」日志（既有阈值）
-    monkeypatch.setattr(
-        http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 16), add=http_mod.WIRE.add)
-    )
+    _http_wire(monkeypatch, lambda *a, **kw: (200, b"p" * 16))
     logs: list[str] = []
     prev_log = worker_mod.BULK._log
     worker_mod.set_bulk_log(logs.append)
@@ -906,9 +928,7 @@ def test_queue_wait_is_attributed_by_jid(monkeypatch) -> None:
         return real_slot(*a, **kw)
 
     monkeypatch.setattr(worker_mod.BULK, "slot", _slow_slot)
-    monkeypatch.setattr(
-        http_mod, "WIRE", PortPair(lambda *a, **kw: (200, b"p" * 16), add=http_mod.WIRE.add)
-    )
+    _http_wire(monkeypatch, lambda *a, **kw: (200, b"p" * 16))
     worker_mod._get_with_retry(
         WireGet(
             "http://hub",
@@ -935,7 +955,7 @@ def test_queue_wait_is_attributed_by_jid(monkeypatch) -> None:
 def test_result_segment_seconds_exclude_the_queue_wait(monkeypatch) -> None:
     """回传段同理（现场 `result=0.63MB/18-19s` 的主角）。"""
     th = _hold_slot_for(0.3)
-    monkeypatch.setattr(JL, "WIRE", PortPair(lambda *a, **kw: (200, b'{"ok":1}'), add=JL.WIRE.add))
+    _jl_wire(monkeypatch, lambda *a, **kw: (200, b'{"ok":1}'))
     status = worker_mod.post_result(
         PostResultSpec("http://hub", "t", "jr", {"a": 1}, log=lambda _m: None)
     )
