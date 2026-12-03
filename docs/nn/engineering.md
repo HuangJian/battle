@@ -44,6 +44,14 @@
 >
 
 
+## §530 P0-8 第一百刀：`test_offline_eval_cloud` 的执行器+假 bun 收成 `_local_eval`（2026-12-04）
+
+`tests/remote/test_offline_eval_cloud.py` 里 `run_local_eval_game` 与 `find_bun`
+（`"bun"`）总是成对出现（7 对 = 14 处）：池由 `run_cloud_eval` 建，本机腿根本不跑。
+新增 `_local_eval(monkeypatch, runner)` 一次装配；**生产端零改动**。该文件
+**21 → 9**（2 个 helper 本体 + 7 处 `effective_cores` / `run_cloud_eval` /
+`find_bun("")` 留原样），全仓 G21 **1,528 → 1,516**。聚焦 36 passed，Ruff 通过。
+
 ## §529 P0-8 第九十九刀：`test_remote_iter` 常量面收 `_set` 批量装配（2026-12-04）
 
 `tests/remote/test_remote_iter.py` 的 patch 面以 `common.game_watch` 的轮询常量与

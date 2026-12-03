@@ -76,6 +76,16 @@ def _logs() -> tuple[list[str], Callable[[str], None]]:
     return out, log
 
 
+def _local_eval(monkeypatch: pytest.MonkeyPatch, runner) -> None:
+    """换掉本机评估执行器 + 假 bun（P0-8 第一百刀）。
+
+    这一对总在同一个用例里成对出现（池由 `run_cloud_eval` 建，本机腿根本不跑）；
+    散写 14 处只是把 G21 存量撑大。
+    """
+    monkeypatch.setattr(offline_eval, "run_local_eval_game", runner)
+    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+
+
 def _course(**over: object) -> SimpleNamespace:
     base: dict = {
         "eval_stages": "0-1",
@@ -192,8 +202,7 @@ def test_run_cloud_eval_passes_intent_policy_and_target(
             "seed": spec.seed,
         }
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, fake_runner)
     course = _course(
         mode="intent",
         intent_target="defense",
@@ -271,8 +280,7 @@ def test_run_cloud_eval_records_rows_and_settles_the_summary(
             "seed": spec.seed,
         }
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", fake_runner)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, fake_runner)
     plan = eval_plan_of(_course(eval_stages="0-1", eval_games_per_stage=3, eval_every=1))
     eval_jsonl = tmp_path / "eval_log.jsonl"
     w = _weights(tmp_path)
@@ -338,8 +346,7 @@ def test_run_cloud_eval_survives_single_game_failures(
             raise RuntimeError("rc=1 (boom)")
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.01}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", flaky)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, flaky)
     course = _course(eval_stages="0-1", eval_games_per_stage=2, eval_every=1)
     eval_jsonl = tmp_path / "eval_log.jsonl"
     logs, log = _logs()
@@ -384,8 +391,7 @@ def test_run_cloud_eval_watchdog_caps_and_retries_in_place(
         Path(spec.out_dir).mkdir(parents=True, exist_ok=True)
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.01}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", flaky)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, flaky)
     course = _course(eval_stages="0", eval_games_per_stage=1, eval_every=1)
     logs, log = _logs()
     out = run_cloud_eval(
@@ -472,8 +478,7 @@ def test_unreapable_eval_game_is_resubmitted_in_round_never_failing(
             "seed": spec.seed,
         }
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", flaky)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, flaky)
     eval_jsonl = tmp_path / "eval_log.jsonl"
     logs, log = _logs()
     t0 = time.time()
@@ -546,8 +551,7 @@ def test_eval_game_stuck_in_uncancellable_io_is_resubmitted_in_round(
             "seed": spec.seed,
         }
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", stuck)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, stuck)
     # 上界只裁**替身那一次**（毫秒级）；替身之后的真跑给足（与 rollout 腿的用例同规：
     # 判据是「超界有没有收场」，与绝对长度无关）。
     monkeypatch.setattr(
@@ -604,8 +608,7 @@ def test_eval_round_retry_cap_is_the_operators_exit_valve(
         Path(spec.out_dir).mkdir(parents=True, exist_ok=True)
         return {"win": True, "cleared": True, "outcome": "win", "elapsedSec": 0.01}
 
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", always_stuck)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _local_eval(monkeypatch, always_stuck)
     course = _course(eval_stages="0-1", eval_games_per_stage=2, eval_every=1)
     plan = eval_plan_of(course)
     target = eval_pairs(plan, 1)[0]

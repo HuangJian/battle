@@ -100,7 +100,7 @@
     "tests/remote/test_offline_deliver.py": 7,
     "tests/remote/test_offline_deliver_async.py": 5,
     "tests/remote/test_offline_deliver_proc.py": 4,
-    "tests/remote/test_offline_eval_cloud.py": 21,
+    "tests/remote/test_offline_eval_cloud.py": 9,
     "tests/remote/test_offline_eval_pool.py": 17,
     "tests/remote/test_offline_eval_wiring.py": 12,
     "tests/remote/test_offline_local_first.py": 14,
