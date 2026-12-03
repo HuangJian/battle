@@ -263,6 +263,10 @@ class FetchTaskSpec:
     force_slot_when: str = ""
     #: option 条件强制意图诊断臂（2026-12-03，hier-option 线）：`<when>:<INTENT>`。
     force_intent_when: str = ""
+    #: `race-gated` 的累计受压门（P'-6.3）：>0 才进 URL（缺省 URL 逐字节不变）。
+    pressure_gate: float = 0.0
+    #: `race-gated` 的预热窗口数（0 = 不预热）。
+    pressure_warmup: int = 0
     #: 击杀轨迹诊断（2026-12-03）：每 500 拍记 killCount。
     kill_trace: bool = False
     #: opening 全局臂（2026-12-03）：已连通的关也接管。
@@ -357,6 +361,11 @@ def task_params(spec: FetchTaskSpec) -> dict:
         params["forceSlotWhen"] = spec.force_slot_when
     if spec.force_intent_when:
         params["forceIntentWhen"] = spec.force_intent_when
+    # P'-6.3 压力门：只在显式给了时才进 URL（缺省 = 旧 URL 逐字节不变）。
+    if float(spec.pressure_gate or 0) > 0.0:
+        params["pressureGate"] = f"{float(spec.pressure_gate):g}"
+    if int(spec.pressure_warmup or 0) > 0:
+        params["pressureWarmup"] = str(int(spec.pressure_warmup))
     if spec.kill_trace:
         params["killTrace"] = "1"
     # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。

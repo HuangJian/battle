@@ -41,6 +41,19 @@ export type OptionId = (typeof OPTION_IDS)[number]
 export type OptionPathMode = 'direct' | 'break'
 export type OptionTargetMode = 'nearest' | 'defense'
 
+/**
+ * 窗口级 `targetMode` 规则（P′-6.0，2026-12-03）。
+ *
+ * `always` = 沿用构造期常量（缺省，逐字节不变）；其余把二值选择交给局面：
+ *   · `defense-iff-threatened`  —— 受压时打威胁者，其余打最近敌（HOLD 锚点也回到默认）
+ *   · `nearest-iff-threatened`  —— 反向（对照组：验证"是不是反过来更好"）
+ *   · `defense-iff-ring`        —— 只在敌人已进基地环时才打威胁者（更窄）
+ *
+ * 杠杆依据：`nearest`(507) ∪ `defense`(528) 逐局并集 589 = 84.14%（+8.71pp）。
+ */
+export type OptionTargetModeRule =
+  'always' | 'defense-iff-threatened' | 'nearest-iff-threatened' | 'defense-iff-ring'
+
 export interface OptionSlot {
   id: string
   option: OptionId

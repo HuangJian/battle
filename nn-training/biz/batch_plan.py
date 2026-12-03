@@ -165,6 +165,9 @@ def eval_rule_kwargs(args: object) -> dict:
         "option_delegate": bool(getattr(args, "option_delegate", False)),
         "force_slot_when": str(getattr(args, "force_slot_when", "") or ""),
         "force_intent_when": str(getattr(args, "force_intent_when", "") or ""),
+        # P'-6.3 压力门（2026-12-03）：只在显式给了时透传 ⇒ 缺省命令逐字节不变。
+        "pressure_gate": float(getattr(args, "pressure_gate", 0) or 0),
+        "pressure_warmup": int(getattr(args, "pressure_warmup", 0) or 0),
         "kill_trace": bool(getattr(args, "kill_trace", False)),
         "opening_all": bool(getattr(args, "opening_all", False)),
         "opening_move_only": bool(getattr(args, "opening_move_only", False)),

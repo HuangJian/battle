@@ -129,6 +129,7 @@ describe('spec 构造（透传给 Python 引擎的参数）', () => {
           slotWindows: [1, 2, 3, 4, 5, 6],
           enemyTargetWindows: 2,
           targetLost: 1,
+          forceIntentWindows: 0,
         },
       },
       {},
@@ -139,6 +140,7 @@ describe('spec 构造（透传给 Python 引擎的参数）', () => {
           slotWindows: [2, 1, 1, 1, 0, 0],
           enemyTargetWindows: 3,
           targetLost: 0,
+          forceIntentWindows: 0,
         },
       },
     ])

@@ -163,6 +163,9 @@ def test_apply_course_sets_eval_flag() -> None:
         "force_slot_when": "",
         # option 条件强制意图诊断臂：空 = 不干预。
         "force_intent_when": "",
+        # P'-6.3 压力门：0 = 不下发（用 export 侧缺省 0.30 / 不预热）。
+        "pressure_gate": 0.0,
+        "pressure_warmup": 0,
         # 击杀轨迹诊断：缺省关。
         "kill_trace": False,
         # opening 全局臂：缺省关。

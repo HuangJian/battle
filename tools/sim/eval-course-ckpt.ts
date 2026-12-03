@@ -263,6 +263,10 @@ export interface CourseOnceSpec {
   forceSlotWhen?: string
   /** option 条件强制意图诊断臂（仅 policy=hier-option）：`<when>:<INTENT>`。 */
   forceIntentWhen?: string
+  /** `race-gated` 的累计受压门（P′-6.3）：>0 才写 spec（缺省 spec 逐字节不变）。 */
+  pressureGate?: number
+  /** `race-gated` 的预热窗口数（0 = 不预热）。 */
+  pressureWarmup?: number
   /** 击杀轨迹诊断：每 500 拍记 killCount。 */
   killTrace?: boolean
   /** opening 全局臂：已连通的关也接管（缺省条件接管）。 */
@@ -296,6 +300,8 @@ export function buildSpec(o: {
   optionDelegate?: boolean
   forceSlotWhen?: string
   forceIntentWhen?: string
+  pressureGate?: number
+  pressureWarmup?: number
   killTrace?: boolean
   openingAll?: boolean
   openingMoveOnly?: boolean
@@ -329,6 +335,8 @@ export function buildSpec(o: {
   if (o.optionDelegate) spec.optionDelegate = true
   if (o.forceSlotWhen) spec.forceSlotWhen = o.forceSlotWhen
   if (o.forceIntentWhen) spec.forceIntentWhen = o.forceIntentWhen
+  if (o.pressureGate !== undefined && o.pressureGate > 0) spec.pressureGate = o.pressureGate
+  if (o.pressureWarmup !== undefined && o.pressureWarmup > 0) spec.pressureWarmup = o.pressureWarmup
   if (o.killTrace) spec.killTrace = true
   if (o.openingAll) spec.openingAll = true
   if (o.openingMoveOnly) spec.openingMoveOnly = true
@@ -698,12 +706,14 @@ export function sumOptionTelemetry(
         slotWindows: Array<number>(t.slotWindows.length).fill(0),
         enemyTargetWindows: 0,
         targetLost: 0,
+        forceIntentWindows: 0,
       }
     }
     out.replans += t.replans
     out.threatened += t.threatened
     out.enemyTargetWindows += t.enemyTargetWindows
     out.targetLost += t.targetLost
+    out.forceIntentWindows += t.forceIntentWindows
     for (let i = 0; i < out.slotWindows.length; i++) out.slotWindows[i] += t.slotWindows[i] ?? 0
   }
   return out
@@ -838,6 +848,36 @@ async function main(): Promise<void> {
   }
   if (replanTicks > 0 && policy !== 'hier-option') {
     console.error('[eval-course-ckpt] --replan-ticks 只支持 --policy hier-option')
+    process.exit(2)
+  }
+  // P′-6.3 压力门（2026-12-03）：`race-gated` 的两只旋钮。缺省不写 spec ⇒ 命令逐字节不变。
+  // ⚠ 这两个值必须一路追到子进程（spec.json → eval_local.eval_argv → export-eval-game），
+  //   只在本层解析而不下发 = 静默跑缺省（2026-12-03 实测：四臂读数逐位相同才发现）。
+  const pressureGateRaw = arg('pressure-gate')
+  const pressureGate = pressureGateRaw === undefined ? undefined : Number(pressureGateRaw)
+  if (
+    pressureGateRaw !== undefined &&
+    (!Number.isFinite(pressureGate) || (pressureGate as number) < 0 || (pressureGate as number) > 1)
+  ) {
+    console.error('[eval-course-ckpt] --pressure-gate 必须是 [0,1] 的实数')
+    process.exit(2)
+  }
+  const pressureWarmupRaw = arg('pressure-warmup')
+  const pressureWarmup = pressureWarmupRaw === undefined ? undefined : Number(pressureWarmupRaw)
+  if (
+    pressureWarmupRaw !== undefined &&
+    (!Number.isInteger(pressureWarmup) || (pressureWarmup as number) < 0)
+  ) {
+    console.error('[eval-course-ckpt] --pressure-warmup 必须是非负整数')
+    process.exit(2)
+  }
+  if (
+    (pressureGateRaw !== undefined || pressureWarmupRaw !== undefined) &&
+    policy !== 'hier-option'
+  ) {
+    console.error(
+      '[eval-course-ckpt] --pressure-gate/--pressure-warmup 只支持 --policy hier-option',
+    )
     process.exit(2)
   }
   // goal 层测试：nn-goal 的外部目标源（god|heuristic）+ 软偏置强度，透传 env/payload。
@@ -1011,6 +1051,8 @@ async function main(): Promise<void> {
     optionDelegate: flag('option-delegate') || undefined,
     forceSlotWhen: arg('force-slot-when') || undefined,
     forceIntentWhen: arg('force-intent-when') || undefined,
+    pressureGate,
+    pressureWarmup,
     killTrace: flag('kill-trace') || undefined,
     openingAll: flag('opening-all') || undefined,
     openingMoveOnly: flag('opening-move-only') || undefined,

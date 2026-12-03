@@ -416,6 +416,9 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.force_slot_when = str(spec.get("forceSlotWhen") or "")
     # option 条件强制意图诊断臂（2026-12-03）：`<when>:<INTENT>`；空 = 不干预。
     args.force_intent_when = str(spec.get("forceIntentWhen") or "")
+    # P'-6.3 压力门（2026-12-03）：`race-gated` 的累计受压门 / 预热窗口；0 = 用 export 缺省。
+    args.pressure_gate = float(spec.get("pressureGate") or 0)
+    args.pressure_warmup = int(spec.get("pressureWarmup") or 0)
     # 击杀轨迹诊断（2026-12-03）：每 500 拍快照 killCount。
     args.kill_trace = bool(spec.get("killTrace"))
     # opening 全局臂（2026-12-03）：已连通的关也接管（缺省条件接管）。

@@ -376,6 +376,28 @@ const TURN_HYSTERESIS = Number(process.env.TURN_HYSTERESIS ?? 0) || 0
 const STUCK_RING = process.env.STUCK_RING === '1'
 const STUCK_TRACE_MIN = Number(process.env.STUCK_TRACE_MIN ?? 10) || 10
 const STUCK_TRACE_DIR = process.env.STUCK_TRACE_DIR ?? 'tmp/stuck-trace'
+/**
+ * 窗口级 `targetMode` 规则（P′-6.0，2026-12-03）：把「打威胁者 / 打最近者」从全局常量
+ * 改成逐 replan 二选一。缺省 `always` = 沿用 `--target-mode`，逐字节不变。
+ *
+ * 为什么是 env 而不是 CLI：与 `TURN_DISCIPLINE` 同一落地顺序 —— 本机 A/B 先行，
+ * 只有胜出才进 CLI/训练链（避免给四层透传加一个可能立刻作废的旗标）。
+ * 非法值 fail-closed（exit 2），不静默回落。
+ */
+const TARGET_MODE_RULE_RAW = process.env.TARGET_MODE_RULE ?? 'always'
+const TARGET_MODE_RULES = [
+  'always',
+  'defense-iff-threatened',
+  'nearest-iff-threatened',
+  'defense-iff-ring',
+] as const
+if (!(TARGET_MODE_RULES as readonly string[]).includes(TARGET_MODE_RULE_RAW)) {
+  console.error(
+    `[export-eval-game] TARGET_MODE_RULE 非法（${TARGET_MODE_RULE_RAW}；只认 ${TARGET_MODE_RULES.join('|')}）`,
+  )
+  process.exit(2)
+}
+const TARGET_MODE_RULE = TARGET_MODE_RULE_RAW as (typeof TARGET_MODE_RULES)[number]
 
 /** 一条「进入卡住」记录（阈值那一拍的状态快照 + 该次卡住的总长度）。 */
 interface StuckRecord {
@@ -1030,7 +1052,39 @@ function replayStatusOf(outcome: SimOutcome, lossDetail?: string): ReplayType {
 }
 
 /** 条件强制的触发条件（诊断臂，2026-12-03）。 */
-export type ForceWhen = 'threatened' | 'ring' | 'ring-or-threatened'
+export type ForceWhen =
+  | 'threatened'
+  | 'ring'
+  | 'ring-or-threatened'
+  /** P′-6.2（2026-12-03）：预测式 —— `dE − dP ≤ lead`（lead 越大越早）。 */
+  | 'race'
+  /** P′-6.2：预测式 ∪ 已受压（严格比 `threatened` 宽）。 */
+  | 'race-or-threatened'
+  /**
+   * P′-6.3（2026-12-03）：预测式 **且** 本局累计受压占比 ≥ `pressureGate`。
+   *
+   * 动机：§214 的处理前分层显示回防效应**翻符号** —— 本局 `threatened/replans < 30%`
+   * 的局 −4.9~−5.6pp（显著），`≥ 30%` 的局 +4.9~+5.5pp（DiD +10.0~+11.1，z 2.7~3.05）。
+   * 全局开互相抵消 ≈ 0；按压力分层开才是净正。分层量必须是**在线可观测**的局内累计值
+   * （秒级 `threatened` 瞬时值没有这个区分力，见 §214 的 `thr` 臂）。
+   */
+  | 'race-gated'
+
+/** 诊断回调的局面入参（与 `HierOptionExecutor.ForceSlotContext` 同形）。 */
+export interface ForceCtx {
+  tick: number
+  threatened: boolean
+  ringIntruders: number
+  /** `min(dE − dP)` over `dE ≤ baseRaceRangeCells`；无候选敌 = Infinity。 */
+  raceGap: number
+  /**
+   * 本局**累计**受压占比 = `threatened窗口 / replan窗口`（含本窗口），∈[0,1]。
+   * 纯在线量：只用已经发生的窗口，不含任何未来信息（P′-6.3）。
+   */
+  pressure: number
+  /** 参与 `pressure` 统计的窗口数（局首几窗该量恒 0/1 ⇒ 需要预热才稳）。 */
+  pressureWindows: number
+}
 
 /**
  * 构造 `forceSlot` 回调：只在该窗口满足条件时覆盖槽，其余返回 undefined（不干预）。
@@ -1039,11 +1093,14 @@ export type ForceWhen = 'threatened' | 'ring' | 'ring-or-threatened'
  *   · threatened           —— 基地受压（`isBaseUnderThreat`，与 telemetry 同源）
  *   · ring                 —— 敌人已进基地环（`countBaseIntruders > 0`）
  *   · ring-or-threatened   —— 两者任一（更宽的守家窗口）
+ *
+ * 预测式口径（P′-6.2）只挂在 `makeForceIntent` 上：`forceSlot` 换的是槽（走 `nnOption`
+ * 劣化路径，§201 已证四层全负），B 刀要测的是**动作语义 + 更早的时机**。
  */
 export function makeForceSlot(
   slot: number,
   when: ForceWhen,
-): (ctx: { tick: number; threatened: boolean; ringIntruders: number }) => number | undefined {
+): (ctx: ForceCtx) => number | undefined {
   return (ctx) => {
     const ring = ctx.ringIntruders > 0
     const fire =
@@ -1056,11 +1113,24 @@ export function makeForceSlot(
 export function makeForceIntent(
   intent: IntentId,
   when: ForceWhen,
-): (ctx: { tick: number; threatened: boolean; ringIntruders: number }) => IntentId | undefined {
+  /** 预测式提前量（格）：`dE − dP ≤ lead` 即触发。缺省 2 = God hard 的 margin。 */
+  lead = 2,
+  /** `race-gated` 的累计受压门（`pressure ≥ gate` 才触发）。缺省 0.30 = §214 分层边界。 */
+  pressureGate = 0.3,
+  /** `race-gated` 的预热窗口数：窗口数不足时累计量无统计意义，门一律不开。缺省 0。 */
+  pressureWarmup = 0,
+): (ctx: ForceCtx) => IntentId | undefined {
   return (ctx) => {
     const ring = ctx.ringIntruders > 0
-    const fire =
-      when === 'threatened' ? ctx.threatened : when === 'ring' ? ring : ring || ctx.threatened
+    const race = ctx.raceGap <= lead
+    let fire: boolean
+    if (when === 'race') fire = race
+    else if (when === 'race-gated')
+      fire = race && ctx.pressureWindows >= pressureWarmup && ctx.pressure >= pressureGate
+    else if (when === 'race-or-threatened') fire = race || ctx.threatened
+    else if (when === 'threatened') fire = ctx.threatened
+    else if (when === 'ring') fire = ring
+    else fire = ring || ctx.threatened
     return fire ? intent : undefined
   }
 }
@@ -1147,7 +1217,15 @@ export function runEvalOne(
    */
   forceSpec: { slot: number; when: ForceWhen } | null = null,
   /** 条件强制意图白名单（仅 hier-option 线）：满足 when 时换成该意图的 God 白名单。 */
-  forceIntentSpec: { intent: IntentId; when: ForceWhen } | null = null,
+  forceIntentSpec: {
+    intent: IntentId
+    when: ForceWhen
+    lead?: number
+    /** `race-gated` 的累计受压门；缺省 0.30。 */
+    pressureGate?: number
+    /** `race-gated` 的预热窗口数；缺省 0。 */
+    pressureWarmup?: number
+  } | null = null,
   /**
    * 击杀轨迹（诊断，2026-12-03）：true ⇒ 每 500 拍记一次 `world.killCount`。
    * 用于分「匀速慢」与「后半崩」（`reports/failure-attrib-20261203.md` 的后续）。
@@ -1232,9 +1310,16 @@ export function runEvalOne(
       optionDelegate,
       turnDiscipline: TURN_DISCIPLINE,
       turnHysteresis: TURN_HYSTERESIS,
+      targetModeRule: TARGET_MODE_RULE,
       forceSlot: forceSpec ? makeForceSlot(forceSpec.slot, forceSpec.when) : undefined,
       forceIntent: forceIntentSpec
-        ? makeForceIntent(forceIntentSpec.intent, forceIntentSpec.when)
+        ? makeForceIntent(
+            forceIntentSpec.intent,
+            forceIntentSpec.when,
+            forceIntentSpec.lead,
+            forceIntentSpec.pressureGate,
+            forceIntentSpec.pressureWarmup,
+          )
         : undefined,
     })
   } else if (isHierOptionResidual) {
@@ -2776,6 +2861,12 @@ export function main(argv: string[]): void {
   /** option 条件强制意图（hier-option 线）。 */
   let forceIntentWhen: ForceWhen | null = null
   let forceIntentName = ''
+  /** 预测式窗口的提前量（格）；缺省 2 = God hard 的 `baseRaceMarginCells`。 */
+  let forceIntentLead = 2
+  /** `race-gated` 的累计受压门（`pressure ≥ gate`）；缺省 0.30 = §214 分层边界。 */
+  let pressureGate = 0.3
+  /** `race-gated` 的预热窗口数（0 = 不预热）。 */
+  let pressureWarmup = 0
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
@@ -2836,17 +2927,51 @@ export function main(argv: string[]): void {
       forceWhen = when as ForceWhen
       forceSlotIndex = slotN
     }
-    // option 条件强制意图（仅 hier-option 线）：--force-intent-when <when>:<INTENT>
+    // option 条件强制意图（仅 hier-option 线）：--force-intent-when <when>[@<lead>]:<INTENT>
     else if (argv[i] === '--force-intent-when') {
       const raw = String(argv[++i] ?? '')
-      const [when, intentName] = raw.split(':')
-      const okWhen = when === 'threatened' || when === 'ring' || when === 'ring-or-threatened'
-      if (!okWhen || !INTENT_IDS.includes(intentName as (typeof INTENT_IDS)[number])) {
-        console.error(`[export-eval-game] --force-intent-when 非法（${raw}；格式 <when>:<INTENT>）`)
+      const [whenRaw, intentName] = raw.split(':')
+      // 预测式窗口带提前量后缀：`race@4` ⇒ when='race', lead=4。
+      const at = whenRaw.indexOf('@')
+      const when = at >= 0 ? whenRaw.slice(0, at) : whenRaw
+      const lead = at >= 0 ? Number(whenRaw.slice(at + 1)) : 2
+      const okWhen =
+        when === 'threatened' ||
+        when === 'ring' ||
+        when === 'ring-or-threatened' ||
+        when === 'race' ||
+        when === 'race-or-threatened' ||
+        when === 'race-gated'
+      if (
+        !okWhen ||
+        !Number.isFinite(lead) ||
+        lead < 0 ||
+        !INTENT_IDS.includes(intentName as (typeof INTENT_IDS)[number])
+      ) {
+        console.error(
+          `[export-eval-game] --force-intent-when 非法（${raw}；格式 <threatened|ring|ring-or-threatened|race|race-or-threatened|race-gated>[@<lead>]:<INTENT>）`,
+        )
         process.exit(2)
       }
       forceIntentWhen = when as ForceWhen
       forceIntentName = intentName
+      forceIntentLead = lead
+    } else if (argv[i] === '--pressure-gate') {
+      // P′-6.3：`race-gated` 的累计受压门（∈[0,1]）。非法即 exit 2（fail-closed）。
+      const v = Number(argv[++i])
+      if (!Number.isFinite(v) || v < 0 || v > 1) {
+        console.error(`[export-eval-game] --pressure-gate 非法（${argv[i]}；必须 ∈[0,1]）`)
+        process.exit(2)
+      }
+      pressureGate = v
+    } else if (argv[i] === '--pressure-warmup') {
+      // P′-6.3：累计量的预热窗口数（非负整数）。
+      const v = Number(argv[++i])
+      if (!Number.isInteger(v) || v < 0) {
+        console.error(`[export-eval-game] --pressure-warmup 非法（${argv[i]}；必须是非负整数）`)
+        process.exit(2)
+      }
+      pressureWarmup = v
     } else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
     else if (argv[i] === '--residual-weights') residualWeightsPath = argv[++i]
@@ -3043,7 +3168,13 @@ export function main(argv: string[]): void {
     optionDelegate,
     forceWhen !== null ? { slot: forceSlotIndex, when: forceWhen } : null,
     forceIntentWhen !== null
-      ? { intent: forceIntentName as IntentId, when: forceIntentWhen }
+      ? {
+          intent: forceIntentName as IntentId,
+          when: forceIntentWhen,
+          lead: forceIntentLead,
+          pressureGate,
+          pressureWarmup,
+        }
       : null,
     killTraceOn,
   )

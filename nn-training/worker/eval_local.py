@@ -378,6 +378,10 @@ class EvalGameSpec:
     force_slot_when: str = ""
     #: option 条件强制意图诊断臂（2026-12-03）：`<when>:<INTENT>`；空 = 不干预。
     force_intent_when: str = ""
+    #: `race-gated` 的累计受压门（P'-6.3）：`pressure >= gate` 才触发。0 = 不传（用 export 侧缺省 0.30）。
+    pressure_gate: float = 0.0
+    #: `race-gated` 的预热窗口数（0 = 不预热）。
+    pressure_warmup: int = 0
     #: 击杀轨迹诊断（每 500 拍记 killCount）。
     kill_trace: bool = False
     #: opening 全局臂（已连通的关也接管）。
@@ -453,6 +457,11 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
         cmd += ["--force-slot-when", spec.force_slot_when]
     if spec.force_intent_when:
         cmd += ["--force-intent-when", spec.force_intent_when]
+    # P'-6.3 压力门：只在显式给了（>0）才透传 ⇒ 缺省命令逐字节不变。
+    if float(spec.pressure_gate) > 0.0:
+        cmd += ["--pressure-gate", f"{float(spec.pressure_gate):g}"]
+    if int(spec.pressure_warmup) > 0:
+        cmd += ["--pressure-warmup", str(int(spec.pressure_warmup))]
     if spec.kill_trace:
         cmd += ["--kill-trace"]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致

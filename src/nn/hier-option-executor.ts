@@ -14,7 +14,8 @@
  * 确定性：纯前向 + 纯 World 读 + God-AI 独立 RNG（`opts.rng`，与 world.rng 解耦）；
  * 零 `Math.random()`、零 world.rng 消费。同 seed 双跑逐字节一致（单测断言）。
  */
-import { type Direction, TICK_MS } from '../constants'
+import { type Direction, BASE_POS, TICK_MS } from '../constants'
+import { manhattan } from '../utils/helpers'
 import type { InputLike } from '../game/Input'
 import type { World } from '../game/World'
 import type { RNG } from '../utils/RNG'
@@ -27,6 +28,7 @@ import {
   buildOptionCommand,
   optionSlotId,
   type OptionTargetMode,
+  type OptionTargetModeRule,
 } from '../ai/intent/options'
 import { DURATION_MAX_TICKS, type IntentId } from '../ai/intent/vocab'
 import { candidateOverrideForIntent } from '../ai/intent/vocab'
@@ -116,6 +118,18 @@ export interface HierOptionExecutorOptions {
    * 0 = 关闭（缺省，逐字节不变）。
    */
   turnHysteresis?: number
+  /**
+   * 窗口级 `targetMode` 规则（P′-6.0，2026-12-03）：把「打威胁者 / 打最近者」从构造期常量
+   * 变成**逐 replan** 的选择。缺省 `always` ⇒ 行为与 `targetMode` 常量逐字节相同。
+   *
+   * 依据：`nearest`(507) 与 `defense`(528) 的同面板逐局并集 = **589 = 84.14%（+8.71pp）**
+   * ⇒ 一个只在受压窗口生效的二值选择，杠杆 8.71pp，现状却是全局常量（plan §2.7）。
+   *
+   * 注意语义边界：HUNT 已是纯委托、**不读 targetMode**；本规则只影响
+   * IB 的 `targetId`（仅在 `threatened` 时生效）与 HOLD 的锚点朝向（**不受 threatened 门控**）。
+   * 所以规则之间的差异几乎全部来自 HOLD 窗口。
+   */
+  targetModeRule?: OptionTargetModeRule
 }
 
 /** `forceSlot` 的局面入参（只读 World + 本窗口诊断量）。 */
@@ -125,6 +139,24 @@ export interface ForceSlotContext {
   threatened: boolean
   /** 当前基地环内活敌数（`countBaseIntruders`）。 */
   ringIntruders: number
+  /**
+   * 预测式回防信号（P′-6.2，2026-12-03）：`min(dE − dP)`，只统计 `dE ≤ range` 的活敌；
+   * 无候选敌时 `Infinity`。见 {@link HierOptionExecutor.baseRaceGap}。
+   */
+  raceGap: number
+  /**
+   * 本局**累计**受压占比（P′-6.3）：`threatened窗口 / replan窗口`，含本窗口。
+   *
+   * 只用已经发生的窗口 ⇒ 纯在线、无未来信息。§214 的处理前分层显示回防效应按这个量
+   * 翻符号（`<30%` 局 −4.9~−5.6pp、`≥30%` 局 +4.9~+5.5pp，DiD z 2.7~3.05）
+   * ⇒ 它是有区分力的门控量，而瞬时 `threatened` 不是。
+   */
+  pressure: number
+  /**
+   * 参与 `pressure` 统计的窗口数（= 本局至今的 replan 窗口数，含本窗口）。
+   * 用途：给累计量加**预热**——局首几窗 `threatened/1` 恒为 0 或 1，没有统计意义。
+   */
+  pressureWindows: number
 }
 
 /** 一条 replan 决策记录（仅 `recordDecisionTrace` 开启时产生）。 */
@@ -149,6 +181,12 @@ export interface OptionTelemetry {
   enemyTargetWindows: number
   /** 上一次 replan 指定的 targetId 到本窗口已不可用（死亡/消失）的次数。 */
   targetLost: number
+  /**
+   * `forceIntent` 真正接管本窗口的次数（P′-6.2 诊断）。
+   * 用途：给「预测式窗口」一个**窗口宽度**读数 —— 只看胜率无法区分「时机错了」
+   * 与「根本没触发」，两者必须分开判。缺省臂恒 0。
+   */
+  forceIntentWindows: number
 }
 
 function newOptionTelemetry(): OptionTelemetry {
@@ -158,6 +196,7 @@ function newOptionTelemetry(): OptionTelemetry {
     slotWindows: Array<number>(OPTION_DIM).fill(0),
     enemyTargetWindows: 0,
     targetLost: 0,
+    forceIntentWindows: 0,
   }
 }
 
@@ -199,6 +238,7 @@ export class HierOptionExecutor implements InputLike {
   private replanEvery: number
   private rlPick: HierOptionExecutorOptions['rlPick']
   private targetMode: OptionTargetMode
+  private targetModeRule: OptionTargetModeRule
   private optionDelegate: boolean
   private forceSlot: HierOptionExecutorOptions['forceSlot']
   private forceIntent: HierOptionExecutorOptions['forceIntent']
@@ -241,6 +281,7 @@ export class HierOptionExecutor implements InputLike {
     }
     this.rlPick = opts.rlPick
     this.targetMode = opts.targetMode ?? 'nearest'
+    this.targetModeRule = opts.targetModeRule ?? 'always'
     this.optionDelegate = opts.optionDelegate === true
     this.forceSlot = opts.forceSlot
     this.forceIntent = opts.forceIntent
@@ -351,11 +392,20 @@ export class HierOptionExecutor implements InputLike {
 
     // 诊断臂：按局面条件覆盖网络输出（在注入态更新之前，避免污染 prevSlot/duration
     // 的训练语义；这里只影响本窗口的 applySlot，不改网络输入侧）。
+    // `raceGap` / `pressure` 只在真的挂了诊断回调时才算 ⇒ 缺省路径零额外扫描、逐字节不变。
+    const diag = this.forceSlot !== undefined || this.forceIntent !== undefined
+    const raceGap = diag ? this.baseRaceGap() : Number.POSITIVE_INFINITY
+    // P′-6.3：本局累计受压占比（含本窗口）—— 与 `tel.threatened/tel.replans` 同源，纯在线量。
+    const pressure = diag && tel.replans > 0 ? tel.threatened / tel.replans : 0
+    const pressureWindows = diag ? tel.replans : 0
     if (this.forceSlot) {
       const forced = this.forceSlot({
         tick: f,
         threatened,
         ringIntruders: countBaseIntruders(this.world),
+        raceGap,
+        pressure,
+        pressureWindows,
       })
       if (forced !== undefined && forced >= 0) slot = forced
     }
@@ -363,11 +413,19 @@ export class HierOptionExecutor implements InputLike {
     // 诊断臂：强制意图白名单（清掉 optionCmd ⇒ NNOption 不在 subset 里，走 God 默认链）。
     if (this.forceIntent) {
       const ringIntruders = countBaseIntruders(this.world)
-      const fi = this.forceIntent({ tick: f, threatened, ringIntruders })
+      const fi = this.forceIntent({
+        tick: f,
+        threatened,
+        ringIntruders,
+        raceGap,
+        pressure,
+        pressureWindows,
+      })
       if (fi) {
         this.god._optionCmd = null
         this.god._candidateOverride = candidateOverrideForIntent(fi) ?? NN_OPTION_SET
         this.forceIntentActive = true
+        tel.forceIntentWindows++
         // 槽侧记账照常（诊断：这一刻策略本来想选哪个），但不 applySlot。
         if (slot >= 0) {
           if (this.prevSlot === slot) this.duration++
@@ -472,9 +530,64 @@ export class HierOptionExecutor implements InputLike {
     return this.god.canMoveDir(p, prev) ? prev : dir
   }
 
+  /**
+   * 预测式回防信号（P′-6.2，2026-12-03）：`min(dE − dP)`，只统计 `dE ≤ range` 的活敌。
+   *
+   * 与 God 的 race-to-base 判据**同构**，只是 margin 由调用方给：
+   * `ThreatAssessor.isBaseUnderThreatImpl` 判的是
+   * `dE ≤ params.baseRaceRangeCells && dP + margin ≥ dE`，等价于 `dE − dP ≤ margin`
+   * （hard 默认 `range=18 / margin=2`，`params.tables.ts:64`）。
+   * 本函数只把左边的量交出来，**判定交给上层**（`lead` 越大 ⇒ 触发越早）
+   * ⇒ 这是同一个量的一维平移，不是新规则；也不读写任何 God 参数。
+   *
+   * 为什么需要它：§202 的守家臂窗口用的是 `threatened`（= "已经拦不住了"），
+   * 而 only_god 120 局里 42 局打到 15+ 杀才输（plan §2.7）⇒ 要测的是**更早**那一段。
+   */
+  private baseRaceGap(): number {
+    const god = this.god
+    if (!god.hasBase) return Number.POSITIVE_INFINITY
+    const p = god.controlledTank(this.world)
+    if (!p || !p.alive) return Number.POSITIVE_INFINITY
+    const pc = god.playerCell()
+    if (!pc) return Number.POSITIVE_INFINITY
+    const bc = BASE_POS.col
+    const br = BASE_POS.row
+    const dP = manhattan(pc.col, pc.row, bc, br)
+    const range = god.params.baseRaceRangeCells
+    const tanks = this.world.allTanks
+    let best = Number.POSITIVE_INFINITY
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]
+      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+      const tc = god.tankCell(t)
+      const dE = manhattan(tc.col, tc.row, bc, br)
+      if (dE > range) continue
+      const gap = dE - dP
+      if (gap < best) best = gap
+    }
+    return best
+  }
+
+  /**
+   * 本窗口实际使用的 `targetMode`（P′-6.0）：`always` 直接回落构造期常量，
+   * 其余按局面二选一。纯 World 读、零 RNG ⇒ 不破坏确定性。
+   */
+  private resolveTargetMode(threatened: boolean): OptionTargetMode {
+    switch (this.targetModeRule) {
+      case 'defense-iff-threatened':
+        return threatened ? 'defense' : 'nearest'
+      case 'nearest-iff-threatened':
+        return threatened ? 'nearest' : 'defense'
+      case 'defense-iff-ring':
+        return countBaseIntruders(this.world) > 0 ? 'defense' : 'nearest'
+      default:
+        return this.targetMode
+    }
+  }
+
   /** 槽 → 注入命令 + E2′ 候选 override（命令从下一拍生效，与 E1/E2′ 探针同语义）。 */
   private applySlot(slot: number, threatened: boolean): void {
-    const cmd = buildOptionCommand(slot, this.world, threatened, this.targetMode)
+    const cmd = buildOptionCommand(slot, this.world, threatened, this.resolveTargetMode(threatened))
     // 诊断臂：强制纯委托（与 E1 白名单子链同语义）。
     if (this.optionDelegate) cmd.targetKind = 'none'
     this.god._optionCmd = cmd
