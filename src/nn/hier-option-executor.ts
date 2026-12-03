@@ -53,6 +53,32 @@ export interface HierOptionExecutorOptions {
   ) => number
   /** target 规则（intent_target 实验）：nearest 缺省 = 旧规则；defense 仅换 IB 受威胁目标 / HOLD 锚点。 */
   targetMode?: OptionTargetMode
+  /**
+   * 诊断臂（2026-12-03）：true ⇒ option 命令的 `targetKind` 强制 `none`（纯委托）。
+   *
+   * 背景：`buildOptionCommand` 在有敌时给 HUNT 填 `targetKind='enemy'` ⇒ NNOption 走
+   * 「目标执行」路径（自己 `navigateTowards` + 开火），而不是 God 的 7 候选链。
+   * 固定 HUNT 走白名单实测 75.14%，策略走 nnOption 目标执行只有 54.29%
+   * （`tmp/e1-gap/{fixed-HUNT,e1}/rows.jsonl`）⇒ 本开关就是把差异单独立出来的那一刀。
+   */
+  optionDelegate?: boolean
+  /**
+   * 逐 replan 决策轨迹（诊断，2026-12-03）：默认关 = 零额外分配、行为逐字节不变。
+   *
+   * 为什么不能复用 `slotTrace`：那个只在**槽变化**时 push，拿不到「每窗口选了什么」，
+   * 也就无法与 tagger 的逐窗口意图做一致率对齐。开的时候会记 (tick, slot, threatened)。
+   */
+  recordDecisionTrace?: boolean
+}
+
+/** 一条 replan 决策记录（仅 `recordDecisionTrace` 开启时产生）。 */
+export interface OptionDecisionRecord {
+  /** 该 replan 发生的世界帧号。 */
+  tick: number
+  /** 策略选中的槽（0..5）。 */
+  slot: number
+  /** 本窗口 `isBaseUnderThreat()`（分层用）。 */
+  threatened: boolean
 }
 
 /** 每局 option 线诊断（m1-eval `--option-telemetry` 时回传；零 RNG、零 World 写入）。 */
@@ -117,6 +143,7 @@ export class HierOptionExecutor implements InputLike {
   private replanEvery: number
   private rlPick: HierOptionExecutorOptions['rlPick']
   private targetMode: OptionTargetMode
+  private optionDelegate: boolean
 
   private thought = false
   private moveDir: Direction | null = null
@@ -132,6 +159,8 @@ export class HierOptionExecutor implements InputLike {
 
   /** telemetry：每 replan 的槽 (0..5)。 */
   readonly slotTrace: number[] = []
+  /** 逐 replan 决策轨迹（仅 `recordDecisionTrace`；默认 null = 零分配）。 */
+  private decisionTraceArr: OptionDecisionRecord[] | null = null
   /** 每局诊断（option 线；`optionTelemetry()` 返回快照）。 */
   private telemetryState = newOptionTelemetry()
 
@@ -146,8 +175,10 @@ export class HierOptionExecutor implements InputLike {
     }
     this.rlPick = opts.rlPick
     this.targetMode = opts.targetMode ?? 'nearest'
+    this.optionDelegate = opts.optionDelegate === true
     this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
     this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
+    if (opts.recordDecisionTrace) this.decisionTraceArr = []
   }
 
   getMoveDirection(): Direction | null {
@@ -187,6 +218,7 @@ export class HierOptionExecutor implements InputLike {
     this.currentSlot = -1
     this.slotStartTick = 0
     this.slotTrace.length = 0
+    if (this.decisionTraceArr) this.decisionTraceArr.length = 0
     this.telemetryState = newOptionTelemetry()
     this.god.reset()
     this.god._optionCmd = null
@@ -252,6 +284,7 @@ export class HierOptionExecutor implements InputLike {
         this.duration = 1
       }
       tel.slotWindows[slot]++
+      if (this.decisionTraceArr) this.decisionTraceArr.push({ tick: f, slot, threatened })
       // RL/argmax 输出即承诺（不做 margin 门控；切换成本由奖励治理）。
       if (slot !== this.currentSlot) {
         this.currentSlot = slot
@@ -269,7 +302,10 @@ export class HierOptionExecutor implements InputLike {
 
   /** 槽 → 注入命令 + E2′ 候选 override（命令从下一拍生效，与 E1/E2′ 探针同语义）。 */
   private applySlot(slot: number, threatened: boolean): void {
-    this.god._optionCmd = buildOptionCommand(slot, this.world, threatened, this.targetMode)
+    const cmd = buildOptionCommand(slot, this.world, threatened, this.targetMode)
+    // 诊断臂：强制纯委托（与 E1 白名单子链同语义）。
+    if (this.optionDelegate) cmd.targetKind = 'none'
+    this.god._optionCmd = cmd
     this.god._candidateOverride = NN_OPTION_SET
   }
 
@@ -279,6 +315,11 @@ export class HierOptionExecutor implements InputLike {
       ...this.telemetryState,
       slotWindows: [...this.telemetryState.slotWindows],
     }
+  }
+
+  /** 逐 replan 决策轨迹（未开启 `recordDecisionTrace` 时为空数组）。 */
+  decisionTrace(): readonly OptionDecisionRecord[] {
+    return this.decisionTraceArr ?? []
   }
 
   /** 诊断：当前承诺槽 id（未承诺 = '?'）。 */

@@ -407,6 +407,9 @@ def _course_once_args(spec: dict, knobs: _CourseKnobs) -> SimpleNamespace:
     args.replan_ticks = int(spec.get("replanTicks") or 0)
     # E1 诊断臂（2026-12-03）：仅 intent-oracle 有意义，缺省 False。
     args.oracle_no_filter = bool(spec.get("oracleNoFilter"))
+    args.oracle_fixed_intent = str(spec.get("oracleFixedIntent") or "")
+    # option 纯委托诊断臂（2026-12-03）：hier-option 线专用。
+    args.option_delegate = bool(spec.get("optionDelegate"))
     return args
 
 

@@ -7,6 +7,42 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §199 option 执行路径：`nnOption` 目标执行比 God 候选链差 **22.14pp**（2026-12-03）
+
+**背景**：§198 记了「选择层 19.7pp」。先做选择层一致率诊断，结论是**选择层没有 headroom**：
+700 局 89,721 窗口里策略 99.4% 恒选 HUNT、tagger 99.3% 也恒 HUNT；option 级一致率 89.85%
+是多数类幻觉，**balanced acc 33.55% ≈ 随机**（chance 33.3%），分层 opening 57.7% /
+base_pressure 36.6% / ring 31.0% / combat 30.9%。
+
+⇒ 19.7pp 只能来自「HUNT 这个 option 怎么执行」。两条路径：
+- **A 白名单委托**：`_candidateOverride = candidateOverrideForIntent('HUNT')` ⇒ 7 候选链；
+- **B 目标执行**：`_candidateOverride = {'nnOption'}` + `_optionCmd.targetKind='enemy'`
+  ⇒ `NNOption` 自己 `navigateTowards` + 自己开火（`options.ts:234` 按规则自动填）。
+
+**实测（700 局配对，it408 固定，只加 `--option-delegate` 强制 `targetKind='none'`）**
+
+| 臂 | 胜/700 | 率 |
+|---|---:|---:|
+| 策略（B 路径） | 380 | **54.29%** |
+| 策略 + 纯委托（A 路径） | 535 | **76.43%** |
+| 固定 HUNT + 白名单 | 526 | 75.14% |
+| E1（oracle 选意图） | 518 | 74.00% |
+| God 全链 | 553 | 79.00% |
+
+`delegate − 策略` = **+22.14pp（SE 2.41 / LCB +18.18 / b-c 82-237 / p<10⁻⁴）**；
+而 `fixed-HUNT − delegate`（−1.29, p=0.38）、`God − delegate`（+2.57, p=0.23）、
+`E1 − delegate`（−2.43, p=0.23）**全部不显著** ⇒ 走 A 路径后选择层差异与 God 差异都进噪声。
+
+**判决**：① 选择层之谜解除：不是选择问题，是 `NNOption` 的目标执行分支绕过了 God 的
+整套候选仲裁（清场/切角/追击/废射门全丢）；② 这同时解释了 P′-4c 低层头为什么全部测空
+（在劣化 22pp 的路径上做微调）；③ §P′-3 的 byte-identical 只覆盖「同一 option 命令的
+委托等价」，没覆盖「targetKind 会切到另一条实现」。
+
+**产物**：`reports/option-exec-path-20261203.md`、`tmp/e1-gap/{delegate,fixed-HUNT}/rows.jsonl`、
+一致率诊断 `tmp/agreement/agg.json`（工具 `tools/sim/option-agreement.ts`）。
+
+---
+
 ## §198 E1 天花板同口径重测：选择层 **19.7pp** / 执行器兑现 **5.0pp**（2026-12-03）
 
 **背景**：plan §2.3 的 A/B/E1 全产自 §165（2026-11-28），而 §184 的执行器修复把同一策略

@@ -86,6 +86,7 @@ import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
+import type { IntentId } from '../../src/ai/intent/vocab'
 import { HierOptionExecutor, type OptionTelemetry } from '../../src/nn/hier-option-executor'
 import {
   HierOptionResidualExecutor,
@@ -962,6 +963,10 @@ export function runEvalOne(
    * 「候选集粒度」的全部损失。缺省 false = 历史 E1 语义（旧调用逐字节不变）。
    */
   oracleNoFilter = false,
+  /** E1 固定意图诊断臂（仅 intent-oracle）：'' = 用 oracle；否则固定该意图。 */
+  oracleFixedIntent = '',
+  /** option 纯委托诊断臂（仅 hier-option 线）：true ⇒ targetKind 恒 none。 */
+  optionDelegate = false,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1038,6 +1043,7 @@ export function runEvalOne(
       rng: new RNG((seed ^ 0x9e3779b9) >>> 0), // 与 intent-exec 同源 RNG
       targetMode,
       replanEvery,
+      optionDelegate,
     })
   } else if (isHierOptionResidual) {
     exec = new HierOptionResidualExecutor(world, {
@@ -1078,6 +1084,7 @@ export function runEvalOne(
       seed: (seed ^ 0x9e3779b9) >>> 0,
       replanEvery,
       noFilter: oracleNoFilter,
+      fixedIntent: oracleFixedIntent ? (oracleFixedIntent as IntentId) : undefined,
     })
   }
   // goal 层测试：nn-goal 的转向器（外部目标源 = GOAL_SOURCE env，缺省 'god'）。
@@ -2421,6 +2428,10 @@ export function main(argv: string[]): void {
   let replanTicks = 0
   /** E1 诊断臂：intent-oracle 不提交白名单。 */
   let oracleNoFilter = false
+  /** E1 诊断臂：固定意图（空 = 用 oracle）。 */
+  let oracleFixedIntent = ''
+  /** option 纯委托诊断臂（hier-option 线）。 */
+  let optionDelegate = false
   let policy = 'nn'
   let targetMode: OptionTargetMode = 'nearest'
   let recordOptionTelemetry = false
@@ -2458,6 +2469,10 @@ export function main(argv: string[]): void {
     } else if (argv[i] === '--option-telemetry') recordOptionTelemetry = true
     // E1 诊断臂（仅 intent-oracle）：不提交白名单。
     else if (argv[i] === '--oracle-no-filter') oracleNoFilter = true
+    // E1 固定意图（仅 intent-oracle）：把「选哪个」钉死，单独测该意图下的执行实现。
+    else if (argv[i] === '--oracle-fixed-intent') oracleFixedIntent = argv[++i]
+    // option 纯委托（仅 hier-option 线）：targetKind 恒 none，与 E1 白名单子链同语义。
+    else if (argv[i] === '--option-delegate') optionDelegate = true
     else if (argv[i] === '--intent-weights') intentWeightsPath = argv[++i]
     else if (argv[i] === '--goal-weights') goalWeightsPath = argv[++i]
     else if (argv[i] === '--residual-weights') residualWeightsPath = argv[++i]
@@ -2648,6 +2663,8 @@ export function main(argv: string[]): void {
     replanTicks,
     // E1 诊断臂：缺省 false = 历史语义（旧命令逐字节不变）。
     oracleNoFilter,
+    oracleFixedIntent,
+    optionDelegate,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。

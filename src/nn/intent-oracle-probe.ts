@@ -39,6 +39,14 @@ export interface IntentOracleProbeOptions {
    * 语义零风险：exec 无 override 时 God 逐字节走默认链（`think.ts` 的 subset===null 分支）。
    */
   noFilter?: boolean
+  /**
+   * 诊断臂（2026-12-03）：固定意图（不做 oracle 选择、不跑 oracle 实例）。
+   *
+   * 用途：策略侧 99.4% 恒选 HUNT（`tmp/agreement/agg.json`），而 E1 的 HUNT 走的是
+   * **7 候选白名单链**、策略的 HUNT 走 **单候选 `nnOption` 扩展池** ⇒ 把 E1 的 19.7pp
+   * 归因到「选择」还是「HUNT 的实现」必须固定意图做 A/B。
+   */
+  fixedIntent?: IntentId
 }
 
 /**
@@ -57,6 +65,8 @@ export class IntentOracleProbe implements InputLike {
   private currentIntentId = -1
   /** 诊断臂：不提交白名单（exec 跑全链）。 */
   private noFilter: boolean
+  /** 诊断臂：固定意图（跳过 oracle 选择与 oracle 实例）。 */
+  private fixedIntent: IntentId | undefined
   /** 每 tick 观察：oracle 与 exec 的 `_lastBranch` 不一致次数（含两实例 RNG 抖动）。 */
   private branchMismatch = 0
   private branchTicks = 0
@@ -73,6 +83,7 @@ export class IntentOracleProbe implements InputLike {
     this.exec = new GodAIInput(world, { ...params }, new RNG((base ^ 0x9e3779b9) >>> 0))
     this.replanEvery = opts.replanEvery ?? INTENT_REPLAN_TICKS
     this.noFilter = opts.noFilter === true
+    this.fixedIntent = opts.fixedIntent
   }
 
   /**
@@ -122,8 +133,11 @@ export class IntentOracleProbe implements InputLike {
     const f = this.world.frame
 
     // oracle 全链先跑（提供该状态下的 God-AI 意图；不驱动世界）。
-    this.oracle.getMoveDirection()
-    this.oracle.isFiring()
+    // 固定意图诊断臂跳过它：exec 的状态与 oracle 无耦合（oracle 只读），省一半算力。
+    if (!this.fixedIntent) {
+      this.oracle.getMoveDirection()
+      this.oracle.isFiring()
+    }
 
     // executor 受限链跑（当前 override 白名单；默认 = 上一窗口提交）。
     this.exec.getMoveDirection()
@@ -136,7 +150,7 @@ export class IntentOracleProbe implements InputLike {
     }
 
     if (f % this.replanEvery === 0) {
-      const intent = currentIntent(this.oracle)
+      const intent = this.fixedIntent ?? currentIntent(this.oracle)
       if (intent) {
         this.currentIntentId = INTENT_IDS.indexOf(intent)
         this.applyIntent(intent)

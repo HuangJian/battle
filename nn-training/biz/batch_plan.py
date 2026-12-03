@@ -161,6 +161,8 @@ def eval_rule_kwargs(args: object) -> dict:
         "replan_ticks": int(getattr(args, "replan_ticks", 0) or 0),
         # E1 诊断臂（2026-12-03）：intent-oracle 不提交白名单（exec 跑全链 = God 副本）。
         "oracle_no_filter": bool(getattr(args, "oracle_no_filter", False)),
+        "oracle_fixed_intent": str(getattr(args, "oracle_fixed_intent", "") or ""),
+        "option_delegate": bool(getattr(args, "option_delegate", False)),
     }
 
 

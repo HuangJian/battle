@@ -155,6 +155,10 @@ def test_apply_course_sets_eval_flag() -> None:
         "replan_ticks": 0,
         # E1 诊断臂：缺省关（intent-oracle 不提交白名单才开）。
         "oracle_no_filter": False,
+        # E1 固定意图诊断臂：空 = 用 oracle 选择。
+        "oracle_fixed_intent": "",
+        # option 纯委托诊断臂：缺省关。
+        "option_delegate": False,
     }
     args_useless = types.SimpleNamespace(mode="per-tick")
     apply_course(args_useless, _course(inference_rules={"suppress_useless_fire": True}))

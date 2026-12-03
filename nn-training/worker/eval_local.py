@@ -370,6 +370,10 @@ class EvalGameSpec:
     replan_ticks: int = 0
     #: E1 诊断臂（2026-12-03，仅 policy=intent-oracle）：不提交白名单。
     oracle_no_filter: bool = False
+    #: E1 固定意图诊断臂（仅 policy=intent-oracle）：空 = 用 oracle 选择。
+    oracle_fixed_intent: str = ""
+    #: option 纯委托诊断臂（2026-12-03，hier-option 线）：targetKind 恒 none。
+    option_delegate: bool = False
 
 
 def eval_argv(spec: EvalGameSpec) -> list[str]:
@@ -429,6 +433,10 @@ def eval_argv(spec: EvalGameSpec) -> list[str]:
     # E1 诊断臂：仅激活时透传（缺省 = 历史语义，命令逐字节不变）。
     if spec.oracle_no_filter:
         cmd += ["--oracle-no-filter"]
+    if spec.oracle_fixed_intent:
+        cmd += ["--oracle-fixed-intent", spec.oracle_fixed_intent]
+    if spec.option_delegate:
+        cmd += ["--option-delegate"]
     # R2 事件 rung：课程 decision_events=True ⇒ 评估与训练同语义（train/deploy 不一致
     # 是 plan 点名的静默分裂；缺席 = 老行为，export 侧缺省 false）。
     if spec.decision_events:

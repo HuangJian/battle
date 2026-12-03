@@ -12540,3 +12540,24 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **方法论**：`_lastBranch` 粒度不足以数「首选被排除」（实测 mismatch=0）；同路径 A/B 臂
   一次分开「白名单损失」与「探针噪声」⇒ 以后优先造对照臂，不造新指标。
 - **产物**：`reports/e1-oracle-regauge-20261203.md`、`docs/nn/experiments.md §198`。
+
+## §2026-12-03-option-target-kind-bypass（`targetKind='enemy'` 绕过 God 候选链，22.14pp）
+
+- **触发**：选择层一致率诊断（700 局 89,721 窗口）——策略 99.4% 恒选 HUNT、tagger 99.3%
+  同，option 级一致率 89.85% 是多数类幻觉，**balanced acc 33.55% ≈ chance(33.3%)**
+  ⇒ 「选择层 19.7pp」的归因错误，选择层没有 headroom。
+- **真相**：`buildOptionCommandFromContext`（`src/ai/intent/options.ts:234`）在有敌时给
+  HUNT 填 `targetKind='enemy'` ⇒ `NNOption` 走「目标执行」分支（自己 `navigateTowards` +
+  自己开火），绕过 God 的 7 候选链（清场/切角/追击/废射门判断全丢）。
+- **实测**（700 局配对，it408 固定，只加 `--option-delegate` 强制 `targetKind='none'`）：
+  54.29% → **76.43%，+22.14pp（SE 2.41 / LCB +18.18 / p<10⁻⁴）**；
+  与 E1 74.00 / 固定 HUNT 75.14 / God 79.00 **两两不显著**（p 0.23–0.38）。
+- **决定**：
+  ① 判 `NNOption` 的「目标执行」分支为**劣化路径**，不得作为产品默认；
+  ② 修法顺序：先只改 HUNT（不填 `targetKind`），700 局验证 ≥76%；再分别测 IB/HOLD 的
+     `anchor`/`enemy` 是否也该委托；最后决定删除或保留该分支（保留则只作诊断臂）；
+  ③ **P′-4c 低层头的全部阴性结论（α / 承诺时长 / lr / wall / ent）不成立为「低层头无用」**
+     —— 它们是在劣化 22pp 的路径上做的微调，路径修好后必须重跑；
+  ④ §P′-3 的 byte-identical 只覆盖「同一 option 命令的委托等价」，不覆盖「targetKind
+     切换实现」——以后任何「等价」声明都必须写明覆盖的输入域。
+- **产物**：`reports/option-exec-path-20261203.md`、`docs/nn/experiments.md §199`。

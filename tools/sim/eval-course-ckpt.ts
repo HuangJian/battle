@@ -255,6 +255,10 @@ export interface CourseOnceSpec {
   replanTicks?: number
   /** E1 诊断臂（仅 policy=intent-oracle）：true ⇒ 不提交白名单（exec 跑全链）。 */
   oracleNoFilter?: boolean
+  /** E1 固定意图诊断臂（仅 policy=intent-oracle）：'' = 用 oracle 选择。 */
+  oracleFixedIntent?: string
+  /** option 纯委托诊断臂（仅 policy=hier-option）：true ⇒ targetKind 恒 none。 */
+  optionDelegate?: boolean
 }
 
 export function buildSpec(o: {
@@ -276,6 +280,8 @@ export function buildSpec(o: {
   targetMode?: 'nearest' | 'defense'
   replanTicks?: number
   oracleNoFilter?: boolean
+  oracleFixedIntent?: string
+  optionDelegate?: boolean
 }): CourseOnceSpec {
   const spec: CourseOnceSpec = {
     course: o.course,
@@ -301,6 +307,8 @@ export function buildSpec(o: {
   if (o.replanTicks !== undefined && o.replanTicks > 0) spec.replanTicks = o.replanTicks
   // E1 诊断臂：只有 true 写进 spec（缺省默认臂，spec 逐字节不变）。
   if (o.oracleNoFilter) spec.oracleNoFilter = true
+  if (o.oracleFixedIntent) spec.oracleFixedIntent = o.oracleFixedIntent
+  if (o.optionDelegate) spec.optionDelegate = true
   return spec
 }
 
@@ -975,6 +983,8 @@ async function main(): Promise<void> {
     targetMode,
     replanTicks: replanTicks > 0 ? replanTicks : undefined,
     oracleNoFilter: flag('oracle-no-filter') || undefined,
+    oracleFixedIntent: arg('oracle-fixed-intent') || undefined,
+    optionDelegate: flag('option-delegate') || undefined,
   })
   process.stderr.write(
     `[eval-course-ckpt] 本机槽位 distLocal=${distLocal}（来源：${distLocalSource}）\n`,

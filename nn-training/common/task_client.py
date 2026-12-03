@@ -255,6 +255,10 @@ class FetchTaskSpec:
     #: E1 诊断臂（2026-12-03，仅 mode=eval 的 intent-oracle）：不提交白名单，
     #: exec 跑全链 = God 副本。只激活时进 URL（`oracleNoFilter=1`；旧 URL 不变）。
     oracle_no_filter: bool = False
+    #: E1 固定意图诊断臂（2026-12-03，仅 mode=eval 的 intent-oracle）：空 = 用 oracle。
+    oracle_fixed_intent: str = ""
+    #: option 纯委托诊断臂（2026-12-03，hier-option 线）：targetKind 恒 none。
+    option_delegate: bool = False
     #: P′-4c 集群 rollout：第二层（冻结 option 策略）的 sha 与桶 kind。
     #: 仅 mode=option-low 填；空 = 单层任务（其它所有 mode 逐字节不变）。
     option_wver: str = ""
@@ -327,6 +331,10 @@ def task_params(spec: FetchTaskSpec) -> dict:
     # E1 诊断臂：仅激活时透传（缺席 = 历史语义，URL 逐字节不变）。
     if spec.oracle_no_filter:
         params["oracleNoFilter"] = "1"
+    if spec.oracle_fixed_intent:
+        params["oracleFixedIntent"] = spec.oracle_fixed_intent
+    if spec.option_delegate:
+        params["optionDelegate"] = "1"
     # P′-4c：第二层只在该 mode 存在；缺席 = 旧 URL 逐字节不变。
     if spec.option_wver:
         params["optionWver"] = spec.option_wver
