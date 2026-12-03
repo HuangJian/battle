@@ -26,14 +26,23 @@ from remote.rollout_node import CloudflaredAsk
 from tests.helpers.node_ports import Proc, ready_ports
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十八刀）。
+
+    本文件的 patch 面是 node_report 的机器缝 / 隧道探针 / NodePorts。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _node(monkeypatch: pytest.MonkeyPatch, **ports: object) -> None:
     """只换自己关心的 `NodePorts` 字段（其余保持 `rn.NODE` 的真实现）。"""
-    monkeypatch.setattr(rn, "NODE", replace(rn.NODE, **ports))
+    _set(monkeypatch, rn, NODE=replace(rn.NODE, **ports))
 
 
 def _ready_node(monkeypatch: pytest.MonkeyPatch, **ports: object) -> None:
     """`run()` 端到端面：以 `ready_ports` 的「已就绪」整张面为底，再换差异项。"""
-    monkeypatch.setattr(rn, "NODE", ready_ports(**ports))
+    _set(monkeypatch, rn, NODE=ready_ports(**ports))
 
 
 # ---------------------------------------------------------------- resolve_link
@@ -981,10 +990,8 @@ def test_net_probe_uses_proxy_aware_https(
 ) -> None:
     # 预检已下沉到 `remote/rollout_tunnel.py`（rollout_node 只 re-export）⇒ 插件目标在新所有者上，
     # 迁到之的都是两条真相。
-    monkeypatch.setattr(
-        "remote.rollout_tunnel.probe_https", lambda posture, **_k: posture == "inherit"
-    )
-    monkeypatch.setattr("remote.rollout_tunnel.probe_tcp", lambda *_a, **_k: True)
+    _set(monkeypatch, rt, probe_https=lambda posture, **_k: posture == "inherit")
+    _set(monkeypatch, rt, probe_tcp=lambda *_a, **_k: True)
     logs: list[str] = []
     postures = rn._net_probe(logs.append)
     assert postures == ("inherit", "direct")
@@ -997,10 +1004,8 @@ def test_net_probe_uses_proxy_aware_https(
 def test_net_probe_falls_back_to_direct(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "remote.rollout_tunnel.probe_https", lambda posture, **_k: posture == "direct"
-    )
-    monkeypatch.setattr("remote.rollout_tunnel.probe_tcp", lambda *_a, **_k: True)
+    _set(monkeypatch, rt, probe_https=lambda posture, **_k: posture == "direct")
+    _set(monkeypatch, rt, probe_tcp=lambda *_a, **_k: True)
     logs: list[str] = []
     postures = rn._net_probe(logs.append)
     assert postures == ("direct", "inherit")
@@ -1013,8 +1018,8 @@ def test_net_probe_falls_back_to_direct(
 def test_net_probe_reports_unreachable_but_still_returns_postures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("remote.rollout_tunnel.probe_https", lambda *_a, **_k: False)
-    monkeypatch.setattr("remote.rollout_tunnel.probe_tcp", lambda *_a, **_k: False)
+    _set(monkeypatch, rt, probe_https=lambda *_a, **_k: False)
+    _set(monkeypatch, rt, probe_tcp=lambda *_a, **_k: False)
     logs: list[str] = []
     postures = rn._net_probe(logs.append)
     assert postures == ("inherit", "direct")
@@ -1156,17 +1161,17 @@ class _ReclaimRig:
     """清场用的小夹具：pidfile 在 tmp、信号记账、存活状态可控（不碰真进程）。"""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alive: bool = True) -> None:
-        monkeypatch.setattr(node_report.tempfile, "gettempdir", lambda: str(tmp_path))
+        _set(monkeypatch, node_report.tempfile, gettempdir=lambda: str(tmp_path))
         self.path = tmp_path / "battle-rollout-dsw.pid"
         self.alive = {"v": alive}
         self.signals: list[bool] = []
         self.ident = {"v": "stamp:777"}
-        monkeypatch.setattr(node_report, "pid_alive", lambda _p: self.alive["v"])
-        monkeypatch.setattr(node_report, "proc_identity", lambda _p: self.ident["v"])
-        monkeypatch.setattr(node_report, "reclaim_signal", self._signal)
+        _set(monkeypatch, node_report, pid_alive=lambda _p: self.alive["v"])
+        _set(monkeypatch, node_report, proc_identity=lambda _p: self.ident["v"])
+        _set(monkeypatch, node_report, reclaim_signal=self._signal)
         # 别真睡 8s：这两条常量是「等对方走完 finally」的预算，用例里压成 0。
-        monkeypatch.setattr(node_report, "RECLAIM_GRACE_SEC", 0.0)
-        monkeypatch.setattr(node_report, "RECLAIM_POLL_SEC", 0.0)
+        _set(monkeypatch, node_report, RECLAIM_GRACE_SEC=0.0)
+        _set(monkeypatch, node_report, RECLAIM_POLL_SEC=0.0)
 
     def _signal(self, _pid: int, *, interrupt: bool) -> bool:
         self.signals.append(interrupt)
@@ -1212,7 +1217,7 @@ def test_hard_kills_when_the_old_node_ignores_sigint(
             rig.alive["v"] = False
         return True
 
-    monkeypatch.setattr(node_report, "reclaim_signal", stubborn)
+    _set(monkeypatch, node_report, reclaim_signal=stubborn)
     rig.write("4242|stamp:777")
     assert node_report.reclaim_node_id("dsw", lambda _m: None) == 4242
     assert rig.signals == [True, False]

@@ -23,12 +23,21 @@ import pytest
 from remote import offline_boot as ob
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十一刀）。
+
+    本文件的 patch 面是 BootPorts / BC 腿各步 / 代码目录，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _ready(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, hub: str = "http://hub") -> None:
     """把「有 hub、有 token、包内代码就绪」三条前置一次备好（每个用例各取所需）。"""
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: [hub])
+    _set(monkeypatch, ob, hub_candidates=lambda cfg, creds: [hub])
     code = tmp_path / "worker-code"
     code.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(ob, "CODE_DIR", str(code))
+    _set(monkeypatch, ob, CODE_DIR=str(code))
 
 
 def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
@@ -54,12 +63,12 @@ def test_missing_hub_or_code_is_a_quiet_no_op(
 ) -> None:
     """best-effort 腿：没有 hub / 没有 token / 包内代码还没就绪 ⇒ 不领，且只留一句可读日志。"""
     lines: list[str] = []
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: [])
+    _set(monkeypatch, ob, hub_candidates=lambda cfg, creds: [])
     assert ob.try_take_bc_job({}, {"HUB_TOKEN": "t"}, lines.append) == ""
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _set(monkeypatch, ob, hub_candidates=lambda cfg, creds: ["http://hub"])
     assert ob.try_take_bc_job({}, {}, lines.append) == ""  # 无 token
     code = tmp_path / "nope"
-    monkeypatch.setattr(ob, "CODE_DIR", str(code))
+    _set(monkeypatch, ob, CODE_DIR=str(code))
     assert ob.try_take_bc_job({}, {"HUB_TOKEN": "t"}, lines.append) == ""
     assert any("包内代码" in ln for ln in lines), lines
     assert not code.exists()
@@ -107,9 +116,9 @@ def test_run_auto_takes_bc_in_the_idle_branch_and_passes_my_holds(
         seen["holding"] = holding
         raise SystemExit("bc-leg-called")
 
-    monkeypatch.setattr(ob, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(ob, "worker_id_of", lambda work, log: "w1")
-    monkeypatch.setattr(ob, "try_take_bc_job", fake_take)
+    _set(monkeypatch, ob, resolve_courses=fake_resolve)
+    _set(monkeypatch, ob, worker_id_of=lambda work, log: "w1")
+    _set(monkeypatch, ob, try_take_bc_job=fake_take)
     with pytest.raises(SystemExit, match="bc-leg-called"):
         ob._run_auto({}, {}, lambda _m: None, None)
     assert seen["holding"] is True, "前置闸必须把「本盘还持着的课」带下去（Q5）"
@@ -126,16 +135,13 @@ def test_run_auto_does_not_take_bc_while_courses_are_runnable(
     def nope(*a: Any, **kw: Any) -> str:
         raise AssertionError("有活可跑时不该领 BC")
 
-    monkeypatch.setattr(ob, "resolve_courses", fake_resolve)
-    monkeypatch.setattr(ob, "worker_id_of", lambda work, log: "w1")
-    monkeypatch.setattr(ob, "try_take_bc_job", nope)
-    monkeypatch.setattr(
-        ob,
-        "BOOT",
-        ob.BOOT._replace(
-            run_batch=lambda *a, **kw: (_ for _ in ()).throw(SystemExit("batch-ran")),
-        ),
+    _set(monkeypatch, ob, resolve_courses=fake_resolve)
+    _set(monkeypatch, ob, worker_id_of=lambda work, log: "w1")
+    _set(monkeypatch, ob, try_take_bc_job=nope)
+    _boot(
+        monkeypatch,
+        run_batch=lambda *a, **kw: (_ for _ in ()).throw(SystemExit("batch-ran")),
     )
-    monkeypatch.setattr(ob, "hub_candidates", lambda cfg, creds: ["http://hub"])
+    _set(monkeypatch, ob, hub_candidates=lambda cfg, creds: ["http://hub"])
     with pytest.raises(SystemExit, match="batch-ran"):
         ob._run_auto({}, {}, lambda _m: None, None)

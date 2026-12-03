@@ -35,6 +35,15 @@ from worker.eval_local import (
 from worker.eval_yield import select_delayed_eval_it
 
 
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零十九刀）。
+
+    本文件的 patch 面是 `dispatch_eval_bg` 与 loop_eval 日志，全是公开位。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _every5(m: int) -> bool:
     return m % 5 == 0
 
@@ -132,7 +141,7 @@ def test_dispatch_delayed_eval_wiring(tmp_path: Path, monkeypatch: pytest.Monkey
         th = threading.Thread()
         return th
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path)
     a5 = _archive(ts, 5, '{"w":5}')
     ts.dispatch_delayed_eval(6, {})
@@ -158,7 +167,7 @@ def test_dispatch_delayed_eval_skips(tmp_path: Path, monkeypatch: pytest.MonkeyP
         calls.append(spec)
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path)
     _archive(ts, 5, "{}")
     ts.dispatch_delayed_eval(7, {})  # M=6 非评估轮
@@ -260,7 +269,7 @@ def test_dispatch_delayed_eval_never_builds_a_local_gate(
         seen.append({"local_gate": spec.local_gate, "local_fallback_only": spec.local_fallback_only})
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, epochs=4)
     _archive(ts, 5, "{}")
     ts.dispatch_delayed_eval(6, {})
@@ -372,7 +381,7 @@ def test_tail_harvested_when_next_rollout_ends(
     """集成：上一轮尾巴在下一轮采集落幕时被收拢（_dispatch_delayed_eval 入口）。"""
     import trainer.eval_dispatch as ed
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", lambda *a, **k: threading.Thread())
+    _set(monkeypatch, ed, dispatch_eval_bg=lambda *a, **k: threading.Thread())
     ts = _steps(tmp_path)
     ts.eval_tail = (_FinishedThread([]), time.time() - 300.0)
     _archive(ts, 5, "{}")
@@ -448,7 +457,7 @@ def test_drain_pending_eval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         calls.append({"rl_path": spec.rl_path, "it": spec.it})
         return _DummyThread(joins)
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path)
     elog = Path(str(_host(ts).traj_dir).replace("it6", "")) / "eval_log.jsonl"
     _archive(ts, 5, "{}")
@@ -478,7 +487,9 @@ def test_drain_pending_eval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 def test_drain_early_exits_are_logged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """G8：drain 的每条早退各打一行（现场 grep 零命中曾无法区分「没跑」与「跑了没做事」）。"""
     logs: list[str] = []
-    monkeypatch.setattr("trainer.loop_eval.log", logs.append)
+    import trainer.loop_eval
+
+    _set(monkeypatch, trainer.loop_eval, log=logs.append)
 
     ts = _steps(tmp_path, _tag="mode", mode="intent")
     ts.drain_pending_eval()
@@ -556,7 +567,7 @@ def test_dispatch_backfills_old_gaps_one_per_round(
         _summary(Path(spec.traj_dir).parent / "eval_log.jsonl", spec.it, 0)  # 整轮完整收工
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path)
     ts.eval_backfill = None  # 打开补账（夹具默认关）
     a50 = _archive(ts, 50, "{}")
@@ -598,7 +609,7 @@ def test_backfill_skips_smoke_and_is_a_noop_without_gaps(
         _summary(Path(spec.traj_dir).parent / "eval_log.jsonl", spec.it, 0)  # 整轮完整收工
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="smoke", smoke=True)
     ts.eval_backfill = None
     _archive(ts, 50, "{}")
@@ -634,7 +645,7 @@ def test_backfill_yields_when_arbiter_has_same_course_round(
         calls.append(spec.it)
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     arb = eval_arbiter()
     busy = _RoundStub()
     arb.register(busy)  # ty: ignore[invalid-argument-type]
@@ -680,7 +691,7 @@ def test_dispatch_caps_open_rounds_and_keeps_latest_pending(
         th.start()
         return th
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="cap")
     _host(ts)._eval_on_round = lambda m: True
     for m in (5, 6, 7, 8):
@@ -719,7 +730,7 @@ def test_dispatch_defers_when_same_course_round_is_registered(
         calls.append(spec.it)
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     arb = eval_arbiter()
     busy = _RoundStub()
     arb.register(busy)  # ty: ignore[invalid-argument-type]
@@ -752,7 +763,7 @@ def test_stopped_course_dispatches_no_eval(tmp_path: Path, monkeypatch: pytest.M
         calls.append(spec.it)
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="stopped")
     marker = _course(ts, opened=False)
     _archive(ts, 5, "{}")
@@ -779,7 +790,7 @@ def test_stopped_course_skips_drain(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         calls.append(spec.it)
         return _DummyThread([])
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="stopped-drain")
     marker = _course(ts, opened=False)
     _archive(ts, 10, "{}")
@@ -804,7 +815,7 @@ def test_drain_stops_between_rounds(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         marker.unlink(missing_ok=True)  # 第一轮派出去之后用户点了停课
         return _DummyThread([])
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="mid-drain")
     marker = _course(ts, opened=True)
     _archive(ts, 10, "{}")
@@ -827,7 +838,7 @@ def test_legacy_non_course_run_keeps_dispatching(
         calls.append(spec.it)
         return threading.Thread()
 
-    monkeypatch.setattr(ed, "dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="legacy")
     assert getattr(_host(ts).args, "course_obj", None) is None
     from common.protocol import COURSE_ENABLE_MARKER

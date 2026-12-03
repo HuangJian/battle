@@ -44,6 +44,19 @@
 >
 
 
+## §548–§551 P0-8 第一百零十八~一百二十一刀：四文件收口成 `_set`（2026-12-04）
+
+同型收尾第四批（**生产端全部零改动**）：`tests/remote/test_rollout_node.py`
+（node_report 机器缝 / 隧道探针 / NodePorts，15 → 1）、`tests/worker/test_eval_timing.py`
+（`dispatch_eval_bg` ×13 / loop_eval 日志，15 → 1）、`e2e/test_loop_supervisor_integration.py`
+（supervisor 各公开方法 / hub_http 读数 / 时钟，15 → 1）、`tests/remote/test_offline_bc_leg.py`
+（BootPorts / BC 腿各步 / CODE_DIR，14 → 2，`_set` 与既有 `_boot` 两个 helper 本体）。
+全仓 G21 **1,264 → 1,210**。聚焦 111 passed，Ruff 通过。
+
+两处口径坑（实测踩到）：`_set` 的 target **必须是模块对象**——pytest 的字符串
+target 与 `name` 的组合会按「最后一段」解析，`"pkg.mod"` + `"attr"` 会被读成
+「模块 pkg、属性 mod.attr」；统一传 `import` 进来的模块对象。
+
 ## §544–§547 P0-8 第一百零十四~一百十七刀：再四个同型文件收口成 `_set`（2026-12-04）
 
 同型收尾第三批（**生产端全部零改动**）：`tests/remote/test_rollout_scratch.py`

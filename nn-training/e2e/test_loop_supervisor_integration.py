@@ -37,6 +37,15 @@ from trainer.loop_core import TrainingLoop
 from trainer.loop_runner import LoopRunner
 from worker.loop_scheduler import Supervisor
 
+
+def _set(monkeypatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百二十刀）。
+
+    本文件的 patch 面是 supervisor 各协作对象的公开方法 / hub_http 读数 / 时钟。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 TS = "2026-09-18 12:00:00"
 
 
@@ -264,20 +273,20 @@ def _fake_dist(monkeypatch: pytest.MonkeyPatch) -> None:
 
     # S4 第二十刀：`lc.common.distribution` 这个中间名字随采集派发簇一起消失了（loop_core 不再 import
     # common.distribution）⇒ 补 `common.distribution` **模块对象**本身，不再依赖任何中间命名空间。
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: {})
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: {})
     # S4 第二十刀：不再带 `lc`（loop_core）——它的名字空间里早已没有这些平台函数（那四个名字
     # 随各簇搬进了 `loop_*` 混入）；仍在的只有 `lrs`（轮内步骤读它们的地方）。
     for mod in (lrs,):
         if hasattr(mod, "resolve_course_quota"):
-            monkeypatch.setattr(mod, "resolve_course_quota", lambda cfg, key, w, s: (w, s, ""))
-        monkeypatch.setattr(mod, "rollout_source", lambda args: "local")
+            _set(monkeypatch, mod, resolve_course_quota=lambda cfg, key, w, s: (w, s, ""))
+            _set(monkeypatch, mod, rollout_source=lambda args: "local")
         # ★M2：接管判据是**双通道 IO**（hub 直问 + 控制文件）——本文件的用例一律不碰网络/盘。
         # 要「被接管」的用例自己覆盖它（见 2b 那两条）。
         if hasattr(mod, "course_held"):
-            monkeypatch.setattr(mod, "course_held", lambda args, **kw: False)
-        monkeypatch.setattr(mod, "run_segment_iters", lambda args: 0)
+            _set(monkeypatch, mod, course_held=lambda args, **kw: False)
+            _set(monkeypatch, mod, run_segment_iters=lambda args: 0)
         if hasattr(mod, "spawn_next_collect"):
-            monkeypatch.setattr(mod, "spawn_next_collect", lambda *a, **kw: None)
+            _set(monkeypatch, mod, spawn_next_collect=lambda *a, **kw: None)
     # 引擎的失败退避（time.sleep(30)）在测试里不真睡——失败语义本身仍然被验证。
     # S4 第十九刀：不再经 `trainer.loop_core.time` 这个中间名字访问——主循环骨架搬去
     # `trainer.loop_lifecycle` 后 loop_core 不再 import time，该属性路径消失（补丁会响亮
@@ -285,20 +294,20 @@ def _fake_dist(monkeypatch: pytest.MonkeyPatch) -> None:
     # `lc.time` 本来就是同一个模块对象），且不再依赖任何中间名字空间。
     import time
 
-    monkeypatch.setattr(time, "sleep", lambda *_a, **_kw: None)
+    _set(monkeypatch, time, sleep=lambda *_a, **_kw: None)
     # 会看门狗（M1 `_remote_ppo_lost`）问一句「这份 job 还在不在」——会话里的 `hub_url` 是
     # `http://hub.invalid`（假件只建会话、不建服务），真发出去就是本机代理/DNS 的超时：
     # 一次 2s，本文件实测 4.4s 全在这（6 次 recv 全是它）。假云的默认现场就该是「hub 认识它、
     # 没丢」；要別的脸的用例（如 750 行那条）自己覆盖同一别名。
     import remote.hub_http as hub_http
 
-    monkeypatch.setattr(hub_http, "job_liveness", lambda *_a, **_kw: hub_http.JOB_ALIVE)
+    _set(monkeypatch, hub_http, job_liveness=lambda *_a, **_kw: hub_http.JOB_ALIVE)
     # 让位期间的「在等什么」打点同样会直问 hub 的状态端（`_wait_state_note` → `_request`）：
     # 它只是**观测**（生产里也是 best-effort，失败不影响等待语义），本文件逐条钉的是调度形状。
     # 打点自带的节流/文案由 `tests/trainer/test_ppo_watchdog.py` 与 wait-starvation 那批钉住。
     from trainer.loop_remote_drive import RemoteDrive
 
-    monkeypatch.setattr(RemoteDrive, "remote_wait_report", lambda _self, sess, now: None)
+    _set(monkeypatch, RemoteDrive, remote_wait_report=lambda _self, sess, now: None)
 
 
 def _ledger_iters(course_dir: Path) -> list[int]:
@@ -464,9 +473,7 @@ def test_held_course_waits_and_resumes_without_reopen(
     import trainer.loop_round_steps as lrs
     from trainer.loop_hold import HoldFacts
 
-    monkeypatch.setattr(
-        lrs, "course_hold_facts", lambda _args, **_kw: HoldFacts(held=True)
-    )
+    _set(monkeypatch, lrs, course_hold_facts=lambda _args, **_kw: HoldFacts(held=True))
     clock = {"t": 1000.0}
     a = _make_loop(tmp_path, "a", iters=2)
     runner = LoopRunner(loop=a, course="a", iters=2, now=lambda: clock["t"])
@@ -485,9 +492,7 @@ def test_held_course_waits_and_resumes_without_reopen(
     assert runner.finished is False and runner.finish_reason == ""
 
     # ② 接管解除（云机交还 / 900s 无进度自动恢复）⇒ 下一拍同一引擎实例续跑
-    monkeypatch.setattr(
-        lrs, "course_hold_facts", lambda _args, **_kw: HoldFacts(held=False)
-    )
+    _set(monkeypatch, lrs, course_hold_facts=lambda _args, **_kw: HoldFacts(held=False))
     clock["t"] += 16.0  # 越过 WAIT 的 resume_at（poll_interval=15s）
     _drive(sup)
     assert _ledger_iters(tmp_path / "a") == [1, 2]
@@ -504,7 +509,7 @@ def test_held_wait_does_not_block_other_courses(
     def _held(args: object, **_kw: object) -> HoldFacts:
         return HoldFacts(held=str(getattr(args, "traj", "")).endswith("a"))
 
-    monkeypatch.setattr(lrs, "course_hold_facts", _held)
+    _set(monkeypatch, lrs, course_hold_facts=_held)
     clock = {"t": 1000.0}
     loops = {"a": _make_loop(tmp_path, "a", iters=1), "b": _make_loop(tmp_path, "b", iters=2)}
     runners = {
@@ -763,13 +768,11 @@ def test_redo_intent_cancels_and_republishes_the_same_jid(
     import remote.hub_http as hub_http
     from worker.loop_round import RemotePpoJob
 
-    monkeypatch.setattr(hub_http, "unfreeze_job", lambda *a, **kw: False)
-    monkeypatch.setattr(
-        hub_http, "admin_cancel_job", lambda *a, **kw: hub_http.ADMIN_CANCEL_UNKNOWN
-    )
+    _set(monkeypatch, hub_http, unfreeze_job=lambda *a, **kw: False)
+    _set(monkeypatch, hub_http, admin_cancel_job=lambda *a, **kw: hub_http.ADMIN_CANCEL_UNKNOWN)
     # 观測面（看门狗/打点）也一律不碰网络：本用例判的是撤单与重发的顺序与身份，
     # 不是 hub 可达性；真网络尝试在 `hub.invalid` 上要等 DNS 超时（非封闭且拖慢门禁）。
-    monkeypatch.setattr(hub_http, "job_liveness", lambda *a, **kw: hub_http.JOB_ALIVE)
+    _set(monkeypatch, hub_http, job_liveness=lambda *a, **kw: hub_http.JOB_ALIVE)
 
     clock = {"t": 1000.0}
     ready = {"a": False}
