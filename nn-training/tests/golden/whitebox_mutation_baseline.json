@@ -222,7 +222,7 @@
     "tests/worker/test_bc_corpus_ratio.py": 2,
     "tests/worker/test_bc_course.py": 13,
     "tests/worker/test_bc_eval_course_env.py": 5,
-    "tests/worker/test_bc_xla.py": 21,
+    "tests/worker/test_bc_xla.py": 6,
     "tests/worker/test_commit_journal.py": 4,
     "tests/worker/test_corpus_memory.py": 1,
     "tests/worker/test_course_level.py": 2,

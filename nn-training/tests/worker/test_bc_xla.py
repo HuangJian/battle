@@ -50,25 +50,18 @@ def _write_shard(root: Path, name: str, seed: int) -> None:
     )
 
 
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """按名批量换模块属性（P0-8 第一百零一刀）。
+
+    本文件对 `worker.train.bc` 的 XLA 缝是一整组（10 个）同簇替换，逐个 setattr
+    只是把 G21 存量撑大。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _fake_xla(monkeypatch: pytest.MonkeyPatch, calls: dict[str, int]) -> None:
     """把 XLA 设备/助手换成 CPU 替身：训练循环本身在 CPU 张量上照样跑得通。"""
-    monkeypatch.setattr(bc_mod, "xla_spmd_mesh", lambda: (None, 1))  # 单设备 XLA
-    monkeypatch.setattr(bc_mod, "is_xla", lambda _dev: True)
-    monkeypatch.setattr(bc_mod, "xla_device", lambda: torch.device("cpu"))
-    monkeypatch.setattr(bc_mod, "xla_enable_compile_cache", lambda _p: "fake")
-    monkeypatch.setattr(
-        bc_mod,
-        "xla_fingerprint",
-        lambda _d: {
-            "device_type": "TPU",
-            "attrs": "{'coords': '0,0'}",
-            "global_device_count": 8,
-            "addressable_device_count": 8,
-            "replication_devices": 1,
-        },
-    )
-    monkeypatch.setattr(bc_mod, "xla_device_speed_probe", lambda _d: 0.0015)
-    monkeypatch.setattr(bc_mod, "xla_world_size", lambda: 8)
 
     def _mark(_dev: Any) -> None:
         calls["mark"] += 1
@@ -77,14 +70,30 @@ def _fake_xla(monkeypatch: pytest.MonkeyPatch, calls: dict[str, int]) -> None:
         calls["cpu_fetch"] += 1
         return [v.detach().cpu() for v in vals]
 
-    monkeypatch.setattr(bc_mod, "xla_mark_step", _mark)
-    monkeypatch.setattr(bc_mod, "to_cpu_batch", _fetch)
-
     def _step(opt: Any, _dev: Any) -> None:
         calls["step"] += 1
         opt.step()
 
-    monkeypatch.setattr(bc_mod, "optimizer_step", _step)
+    _set(
+        monkeypatch,
+        bc_mod,
+        xla_spmd_mesh=lambda: (None, 1),  # 单设备 XLA
+        is_xla=lambda _dev: True,
+        xla_device=lambda: torch.device("cpu"),
+        xla_enable_compile_cache=lambda _p: "fake",
+        xla_fingerprint=lambda _d: {
+            "device_type": "TPU",
+            "attrs": "{'coords': '0,0'}",
+            "global_device_count": 8,
+            "addressable_device_count": 8,
+            "replication_devices": 1,
+        },
+        xla_device_speed_probe=lambda _d: 0.0015,
+        xla_world_size=lambda: 8,
+        xla_mark_step=_mark,
+        to_cpu_batch=_fetch,
+        optimizer_step=_step,
+    )
 
 
 def _args(root: Path, tmp_path: Path, **over: Any) -> types.SimpleNamespace:
@@ -149,22 +158,22 @@ def test_xla_entry_rejects_a_non_tpu_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """torch_xla 的 CPU 插件也返回 `xla:0`：只看设备串会把「TPU 机跑 CPU」当正常。"""
-    monkeypatch.setattr(bc_mod, "xla_spmd_mesh", lambda: (None, 1))
-    monkeypatch.setattr(bc_mod, "xla_device", lambda: torch.device("cpu"))
-    monkeypatch.setattr(bc_mod, "xla_enable_compile_cache", lambda _p: "fake")
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         bc_mod,
-        "xla_fingerprint",
-        lambda _d: {
+        xla_spmd_mesh=lambda: (None, 1),
+        xla_device=lambda: torch.device("cpu"),
+        xla_enable_compile_cache=lambda _p: "fake",
+        xla_fingerprint=lambda _d: {
             "device_type": "CPU",
             "attrs": "{}",
             "global_device_count": 1,
             "addressable_device_count": 1,
             "replication_devices": 1,
         },
+        xla_device_speed_probe=lambda _d: 0.018,
+        xla_world_size=lambda: 1,
     )
-    monkeypatch.setattr(bc_mod, "xla_device_speed_probe", lambda _d: 0.018)
-    monkeypatch.setattr(bc_mod, "xla_world_size", lambda: 1)
     with pytest.raises(RuntimeError, match="不是 TPU"):
         bc_mod._xla_entry(types.SimpleNamespace(out=str(tmp_path / "w.json"), batch=16))
 

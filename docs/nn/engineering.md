@@ -44,6 +44,15 @@
 >
 
 
+## §531 P0-8 第一百零一刀：`test_bc_xla` 的 XLA 缝组收 `_set` 批量装配（2026-12-04）
+
+`tests/worker/test_bc_xla.py` 对 `worker.train.bc` 的 XLA 缝是一整组同簇替换：
+`_fake_xla` 10 处 + `test_xla_entry_rejects_a_non_tpu_backend` 6 处。新增通用
+`_set(monkeypatch, target, **over)` helper，两处都改走它（替身的定义先就位、再一次性
+装配）；**生产端零改动**。该文件 **21 → 6**（helper 本体 1 + 5 处 `sys.modules` /
+`mark_sharding` / `optimizer_step` 留原样），全仓 G21 **1,516 → 1,501**。聚焦 17 passed，
+Ruff / ty 通过。
+
 ## §530 P0-8 第一百刀：`test_offline_eval_cloud` 的执行器+假 bun 收成 `_local_eval`（2026-12-04）
 
 `tests/remote/test_offline_eval_cloud.py` 里 `run_local_eval_game` 与 `find_bun`
