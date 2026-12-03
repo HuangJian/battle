@@ -36,7 +36,12 @@ describe('optionLowRolloutArgs（与 worker/cmd.py::_option_low_cmd 同形）', 
       replan: 0,
       targetMode: 'nearest',
     })
-    expect(args).toEqual(['--option-weights', '/weights/option.json', '--target-mode', 'nearest'])
+    expect(args).toEqual([
+      '--option-weights',
+      '/weights/option.json',
+      '--target-mode',
+      'nearest',
+    ])
     expect(args).not.toContain('--pack-memory')
   })
 })

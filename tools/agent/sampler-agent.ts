@@ -1942,7 +1942,8 @@ async function runGame(
           if (policy === 'hier-option') args.push('--intent-weights', wfile)
           // intent target 规则（2026-12-03 fail-closed）：hier-option 必须显式拼，
           // 缺省也拼 nearest —— agent 在这里把「没给」变成明确选择（否则节点静默跑缺省）。
-          if (policy === 'hier-option') args.push('--target-mode', targetMode || 'nearest')
+          if (policy === 'hier-option')
+            args.push('--target-mode', targetMode || 'nearest')
           // T8.5：goal 策略权重经 kind='goal' 桶缓存。
           const gw = latestWeightsOfKind('goal')
           if (policy === 'goal' && gw) args.push('--goal-weights', gw.file)

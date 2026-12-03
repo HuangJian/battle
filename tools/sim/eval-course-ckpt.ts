@@ -862,7 +862,11 @@ async function main(): Promise<void> {
   // 2026-12-03 事故：`?? 'nearest'` 让 defense 训练的权重按 nearest 评（54.29 vs 75.43）；
   // 课程 JSONC 的 `intent_target` 只进训练侧，eval 侧必须自己把它接上，否则“写规则”是散文。
   const targetModeRaw = arg('target-mode')
-  if (targetModeRaw !== undefined && targetModeRaw !== 'nearest' && targetModeRaw !== 'defense') {
+  if (
+    targetModeRaw !== undefined &&
+    targetModeRaw !== 'nearest' &&
+    targetModeRaw !== 'defense'
+  ) {
     console.error(`[eval-course-ckpt] --target-mode 非法（${targetModeRaw}；只认 nearest|defense）`)
     process.exit(2)
   }
