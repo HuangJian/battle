@@ -301,6 +301,14 @@ class BootPorts(NamedTuple):
     prompt_upload: Callable[..., Path | None] | None = None
     #: `rmtree`：删码树 / 清暂存（缺省 `shutil.rmtree`）。
     rmtree: Callable[..., None] | None = None
+    #: `worker_id_of`：从工作目录算这台盘的 worker id。
+    worker_id_of: Callable[..., str] | None = None
+    #: 代码落点（缺省 `CODE_DIR`；`None` 之外的空串也按缺省走）。
+    code_dir: str | None = None
+    #: `run_bc_course`：一门 BC 课从领作业到收工。
+    run_bc_course: Callable[..., int] | None = None
+    #: `worker_loop`：包内 `remote.worker.worker_loop`（BC 单发腿复用同一循环）。
+    worker_loop: Callable[..., int] | None = None
 
 
 def _build_opener() -> urllib.request.OpenerDirector:

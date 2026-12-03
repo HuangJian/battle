@@ -521,6 +521,14 @@ class BootPorts(NamedTuple):
     prompt_upload: Callable[..., Path | None] | None = None
     #: `rmtree`：删码树 / 清暂存（缺省 `shutil.rmtree`）。
     rmtree: Callable[..., None] | None = None
+    #: `worker_id_of`：从工作目录算这台盘的 worker id。
+    worker_id_of: Callable[..., str] | None = None
+    #: 代码落点（缺省 `CODE_DIR`；`None` 之外的空串也按缺省走）。
+    code_dir: str | None = None
+    #: `run_bc_course`：一门 BC 课从领作业到收工。
+    run_bc_course: Callable[..., int] | None = None
+    #: `worker_loop`：包内 `remote.worker.worker_loop`（BC 单发腿复用同一循环）。
+    worker_loop: Callable[..., int] | None = None
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -2832,7 +2840,7 @@ def _reclaim_lease(
     """
     try:
         lease, why = (BOOT.claim_course or claim_course)(
-            hub, token, course, worker_id_of(work, log), log
+            hub, token, course, (BOOT.worker_id_of or worker_id_of)(work, log), log
         )
     except Exception as e:
         log(f"[打点] 重新领租约异常（忽略）：{type(e).__name__}: {e}")
@@ -3536,7 +3544,7 @@ def _explicit_leases(cfg: dict, creds: dict, log: Callable[[str], None]) -> dict
         "token": str(creds.get("HUB_TOKEN") or ""),
         # 本机 worker 身份（持久化在 `<work>/.worker-id`）：hub 判 `mine` 直接续上，
         # 不会把自己上一段留下的租约当成别人的。
-        "worker": worker_id_of(_queue_work_dir(cfg), log),
+        "worker": (BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log),
         "served": {},
     }
 
@@ -3555,7 +3563,7 @@ def _explicit_kinds(
     if not hubs or not token:
         return {}
     tasks = (BOOT.fetch_task_list or fetch_task_list)(
-        hubs[0], token, log, worker=worker_id_of(_queue_work_dir(cfg), log)
+        hubs[0], token, log, worker=(BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log)
     )
     if tasks is None:
         return {}
@@ -3619,7 +3627,9 @@ def _run_batch_bc(
 ) -> int:
     """BC 腿：反复领这门课的 BC job，跑到收官/停课/被别的主接管才交还。"""
     try:
-        bc_rc = run_bc_course(cfg, creds, log, keepalive_stop, course=course)
+        bc_rc = (BOOT.run_bc_course or run_bc_course)(
+            cfg, creds, log, keepalive_stop, course=course
+        )
     except SystemExit as e:
         if rest:
             log(
@@ -4129,7 +4139,7 @@ def _run_auto(
         # 本机 worker id 在**取清单之前**备好：`resolve_courses` 要拿它认「自己的租约」
         # （hub 判 `mine` 直接续上——否则 cell 中断重跑会白等 900s TTL，G1 的原始动机）。
         # 它持久化在 `<work>/.worker-id`，重复调用只读文件（不打日志）。
-        worker = worker_id_of(_queue_work_dir(cfg), log)
+        worker = (BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log)
         holds.clear()
         tasks, blocked_rows, manifest = (BOOT.resolve_courses or resolve_courses)(CoursesAsk(
             cfg=cfg,
@@ -4285,7 +4295,7 @@ def _run_bc_once(
     ★ 领 BC 后**不得再 claim 课程**（到跑完/让出）：本函数是**阻塞**的（`once=True` 跑到
     作业终局才回来），调用点（`_run_auto` 的空档分支）在它返回前不会回课程轮询。
     """
-    code_dir = str(CODE_DIR)
+    code_dir = str(BOOT.code_dir or CODE_DIR)
     if code_dir not in sys.path:
         sys.path.insert(0, code_dir)
     # 包内代码（顶层 import 会破 standalone 契约：取到任务包之前 `remote` 不存在）。
@@ -4315,7 +4325,7 @@ def _run_bc_once(
             cfg["device_resolved"] = device
 
     return int(
-        worker_loop(
+        (BOOT.worker_loop or worker_loop)(
             WorkerLoopSpec(
                 base_url=hub,
                 token=token,
@@ -4363,7 +4373,7 @@ def run_bc_course(
     if not hubs or not token:
         log(f"BC 课程 {course}：没有 hub/token ⇒ 本拍不跑（这门课由在线 trainer 发布 job）")
         return 0
-    worker = worker_id_of(_queue_work_dir(cfg), log)
+    worker = (BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log)
 
     def _num(key: str, default: float) -> float:
         raw = cfg.get(key)
@@ -4472,7 +4482,7 @@ def try_take_bc_job(
     token = str(creds.get("HUB_TOKEN") or "")
     if not hubs or not token:
         return ""
-    if not Path(CODE_DIR).is_dir():
+    if not Path(BOOT.code_dir or CODE_DIR).is_dir():
         log("BC：本机还没有包内代码（先跑一门课 / 用任务包引导）——这一拍不领")
         return ""
     try:

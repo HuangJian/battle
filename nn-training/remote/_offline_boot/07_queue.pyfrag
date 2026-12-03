@@ -346,7 +346,7 @@ def _reclaim_lease(
     """
     try:
         lease, why = (BOOT.claim_course or claim_course)(
-            hub, token, course, worker_id_of(work, log), log
+            hub, token, course, (BOOT.worker_id_of or worker_id_of)(work, log), log
         )
     except Exception as e:
         log(f"[打点] 重新领租约异常（忽略）：{type(e).__name__}: {e}")

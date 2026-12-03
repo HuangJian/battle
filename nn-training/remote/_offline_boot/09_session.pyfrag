@@ -323,7 +323,7 @@ def _explicit_leases(cfg: dict, creds: dict, log: Callable[[str], None]) -> dict
         "token": str(creds.get("HUB_TOKEN") or ""),
         # 本机 worker 身份（持久化在 `<work>/.worker-id`）：hub 判 `mine` 直接续上，
         # 不会把自己上一段留下的租约当成别人的。
-        "worker": worker_id_of(_queue_work_dir(cfg), log),
+        "worker": (BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log),
         "served": {},
     }
 
@@ -342,7 +342,7 @@ def _explicit_kinds(
     if not hubs or not token:
         return {}
     tasks = (BOOT.fetch_task_list or fetch_task_list)(
-        hubs[0], token, log, worker=worker_id_of(_queue_work_dir(cfg), log)
+        hubs[0], token, log, worker=(BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log)
     )
     if tasks is None:
         return {}

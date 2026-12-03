@@ -44,6 +44,22 @@
 >
 
 
+## §517 P0-8 第八十七刀：BC 课程腿测试收成 `BootPorts`（2026-12-03）
+
+`tests/remote/test_offline_bc_course.py` 的 **32** 处 monkeypatch 里，`hub_candidates` /
+`fetch_task_list` / `resolve_courses` / `claim_course` / `ensure_code` 已在端口里；这次补齐 BC 腿
+特有的四个步骤：
+
+- 新增字段：`worker_id_of`（4 个调用点：07 / 09 / 10 / 11 分片）、`code_dir`（数据字段，
+  `str(BOOT.code_dir or CODE_DIR)`）、`run_bc_course`（10_batch 的 BC 分派）、`worker_loop`
+  （11_bc 里 `from remote.worker import ...` 后的单发腿）。
+- `worker_loop` 是**本地 import** 的引用，调用点改 `(BOOT.worker_loop or worker_loop)(…)`：其它
+  测试文件里 patch `remote.worker.worker_loop` 仍然生效（缺省回退）。
+- 测试侧沿用文件已有的 `_boot(monkeypatch, **fields)`（`Any`，`_replace(**fields)`）：单测
+  **32 → 9**（helper 1 + `jl` / `nr` / `bc_job` 跨模块 8），全仓 **1,796 → 1,773**；
+  G14 / G17 / 同名 / 私有 import 不动。
+
+
 ## §516 P0-8 第八十六刀：本机优先测试收成 `BootPorts`（2026-12-03）
 
 `tests/remote/test_offline_local_first.py` 的 **34** 处 monkeypatch 里，取包 / 落码 / 删树全落在

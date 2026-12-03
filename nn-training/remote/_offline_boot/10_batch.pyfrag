@@ -33,7 +33,9 @@ def _run_batch_bc(
 ) -> int:
     """BC 腿：反复领这门课的 BC job，跑到收官/停课/被别的主接管才交还。"""
     try:
-        bc_rc = run_bc_course(cfg, creds, log, keepalive_stop, course=course)
+        bc_rc = (BOOT.run_bc_course or run_bc_course)(
+            cfg, creds, log, keepalive_stop, course=course
+        )
     except SystemExit as e:
         if rest:
             log(
@@ -543,7 +545,7 @@ def _run_auto(
         # 本机 worker id 在**取清单之前**备好：`resolve_courses` 要拿它认「自己的租约」
         # （hub 判 `mine` 直接续上——否则 cell 中断重跑会白等 900s TTL，G1 的原始动机）。
         # 它持久化在 `<work>/.worker-id`，重复调用只读文件（不打日志）。
-        worker = worker_id_of(_queue_work_dir(cfg), log)
+        worker = (BOOT.worker_id_of or worker_id_of)(_queue_work_dir(cfg), log)
         holds.clear()
         tasks, blocked_rows, manifest = (BOOT.resolve_courses or resolve_courses)(CoursesAsk(
             cfg=cfg,

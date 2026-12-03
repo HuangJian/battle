@@ -93,7 +93,7 @@
     "tests/remote/test_node_toolchain.py": 43,
     "tests/remote/test_node_upgrade.py": 2,
     "tests/remote/test_notebook_runtime.py": 26,
-    "tests/remote/test_offline_bc_course.py": 32,
+    "tests/remote/test_offline_bc_course.py": 9,
     "tests/remote/test_offline_bc_leg.py": 14,
     "tests/remote/test_offline_boot.py": 7,
     "tests/remote/test_offline_boot_push.py": 9,
