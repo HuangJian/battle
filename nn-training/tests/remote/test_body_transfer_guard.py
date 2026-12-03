@@ -39,6 +39,32 @@ from remote import worker as worker_mod
 from remote.http import WireRequest
 from tests.helpers.http_server import serve_fast
 
+# ── 端口装配 helper（P0-8 第一百零二刀）：一处 setattr 服务整文件 ─────────────────
+#
+# 本文件的 patch 面全是「换一个出站端口 / 控一个时钟 / 改两个探针常量」，
+# 目标都是公开名；分散写只是把 G21 存量撑大。
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
+    """换 `remote.http` 的出站端口（`_read_body` / `download_payload` 在这层解析）。"""
+    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake))
+
+
+def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """不替生产退避白等。"""
+    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
+
+
+def _probe_cfg(monkeypatch: pytest.MonkeyPatch, **over) -> None:
+    """改 `_read_body` 的探针常量（`BODY_PROGRESS_MIN_SEC` / `WIRE_*`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(http_mod, name, value)
+
+
+def _fake_clock(monkeypatch: pytest.MonkeyPatch, step: float = 1.0) -> None:
+    """确定性墙钟（判据按时间窗采样）。"""
+    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=step))
+
 
 class _FakeResp:
     """假响应：逐块吐数据，块可以是异常（模拟停滞/断开）。"""
@@ -87,7 +113,7 @@ def test_truncated_body_raises_named_timeout_with_byte_count() -> None:
 def test_body_progress_is_reported_and_budget_enforced(monkeypatch) -> None:
     """每片都报进度（节流值置 0）；总预算到点即抛（治「永远在滴水」）。"""
     # 注入点 = `remote.http`：`_read_body` 已搬进 http（S4 第五步），它读的是本模块的全局。
-    monkeypatch.setattr(http_mod, "BODY_PROGRESS_MIN_SEC", 0.0)
+    _probe_cfg(monkeypatch, BODY_PROGRESS_MIN_SEC=0.0)
     seen: list[tuple[int, int, float]] = []
     resp = _FakeResp([b"a" * 700, b"b" * 700], headers={"Content-Length": "1400"})
     out = worker_mod._read_body(
@@ -123,7 +149,7 @@ def test_download_payload_passes_idle_guard(monkeypatch) -> None:
         seen.update(vars(spec))
         return 200, b"payload"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake_request))
+    _wire(monkeypatch, fake_request)
     assert worker_mod.download_payload("http://hub", "t", "jid1", log=lambda _m: None) == b"payload"
     assert seen["idle_timeout"] == worker_mod.BODY_IDLE_TIMEOUT_SEC
     assert seen["total_timeout"] == worker_mod.BODY_TOTAL_TIMEOUT_SEC
@@ -132,7 +158,7 @@ def test_download_payload_passes_idle_guard(monkeypatch) -> None:
 
 def test_stalled_download_is_loud_and_retried(monkeypatch) -> None:
     """事故回归：停滞 → 一条带原因的日志 + 退避重试（不再静默等到天荒地老）。"""
-    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
+    _no_sleep(monkeypatch)
     logs: list[str] = []
     calls: list[str] = []
 
@@ -142,7 +168,7 @@ def test_stalled_download_is_loud_and_retried(monkeypatch) -> None:
             raise TimeoutError("body 停滞：45s 内没有新字节（已收 131072 bytes / 共 4848536）")
         return 200, b"payload-bytes"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake_request))
+    _wire(monkeypatch, fake_request)
     out = worker_mod.download_payload("http://hub", "t", "jid1", log=logs.append)
     assert out == b"payload-bytes" and len(calls) == 2
     retry = [line for line in logs if "瞬时失败" in line and "停滞" in line]
@@ -151,7 +177,7 @@ def test_stalled_download_is_loud_and_retried(monkeypatch) -> None:
 
 def test_truncated_body_retries_with_range_and_joins_tail(monkeypatch) -> None:
     """截断重试带 `Range: bytes=N-`，206 的尾巴拼回整份（2026-12-02）。"""
-    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
+    _no_sleep(monkeypatch)
     logs: list[str] = []
     ranges: list[int] = []
 
@@ -161,7 +187,7 @@ def test_truncated_body_retries_with_range_and_joins_tail(monkeypatch) -> None:
             raise http_mod.BodyTimeoutError("body 提前结束", b"abc", 6, status=206)
         return 206, b"def"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake_request))
+    _wire(monkeypatch, fake_request)
     out = worker_mod.download_payload("http://hub", "t", "jid1", log=logs.append)
     assert out == b"abcdef"
     assert ranges == [0, 3]
@@ -169,11 +195,10 @@ def test_truncated_body_retries_with_range_and_joins_tail(monkeypatch) -> None:
 
 def test_stalled_download_exhausts_into_retryable(monkeypatch) -> None:
     """停滞耗尽重试 → RetryableError（释放租约、重新领取；语义与旧行为一致）。"""
-    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(
-        http_mod,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (_ for _ in ()).throw(TimeoutError("body 停滞：45s 无新字节"))),
+    _no_sleep(monkeypatch)
+    _wire(
+        monkeypatch,
+        lambda *_a, **_k: (_ for _ in ()).throw(TimeoutError("body 停滞：45s 无新字节")),
     )
     with pytest.raises(RetryableError, match="重试 3 次"):
         worker_mod.download_payload("http://hub", "t", "jid1", attempts=3, log=lambda _m: None)
@@ -531,8 +556,7 @@ def test_guard_fires_inside_two_idle_timeouts_on_a_dripping_link(monkeypatch) ->
     """
     import urllib.request
 
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 0.3)
-    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
+    _probe_cfg(monkeypatch, WIRE_PROBE_SEC=0.3, WIRE_REROLL_PROBES=2)
     count, gap, idle = 1000, 0.1, 1.0
     srv, url = _drip_http_server(count, gap)
     try:
@@ -561,9 +585,8 @@ def test_guard_fires_inside_two_idle_timeouts_on_a_dripping_link(monkeypatch) ->
 @pytest.mark.usefixtures("_fresh_rate_reference")
 def test_read_body_needs_two_consecutive_slow_windows(monkeypatch) -> None:
     """★ R2′：快窗不关闭判据，连续两个慢窗才断；窗口字节不是累计值。"""
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
-    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
+    _probe_cfg(monkeypatch, WIRE_PROBE_SEC=1.0, WIRE_REROLL_PROBES=2)
+    _fake_clock(monkeypatch, step=1.0)
     fast = 256 * 1024
     slow = 256
     total = 8 * 1024 * 1024
@@ -578,9 +601,8 @@ def test_read_body_needs_two_consecutive_slow_windows(monkeypatch) -> None:
 @pytest.mark.usefixtures("_fresh_rate_reference")
 def test_a_single_slow_window_does_not_reroll(monkeypatch) -> None:
     """迟滞的反面：孤立慢窗不触发；快窗重置后再次出现的慢窗对仍须触发。"""
-    monkeypatch.setattr(http_mod, "WIRE_PROBE_SEC", 1.0)
-    monkeypatch.setattr(http_mod, "WIRE_REROLL_PROBES", 2)
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=1.0))
+    _probe_cfg(monkeypatch, WIRE_PROBE_SEC=1.0, WIRE_REROLL_PROBES=2)
+    _fake_clock(monkeypatch, step=1.0)
     fast = 256 * 1024
     slow = 256
     isolated = [slow, fast, slow, fast]

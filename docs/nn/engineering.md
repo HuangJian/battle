@@ -44,6 +44,16 @@
 >
 
 
+## §532 P0-8 第一百零二刀：`test_body_transfer_guard` 的端口/时钟/探针收成四个 helper（2026-12-04）
+
+与第九十四刀同型：`tests/remote/test_body_transfer_guard.py` 的 patch 面是
+`http_mod.WIRE`（5 处）、`worker_mod.time.sleep`（3 处）、`WIRE_PROBE_SEC` /
+`WIRE_REROLL_PROBES` / `BODY_PROGRESS_MIN_SEC`（5 处）与 `http_mod.time.time`
+假钟（2 处）。收成 `_wire` / `_no_sleep` / `_probe_cfg` / `_fake_clock` 四个 helper；
+**生产端零改动**。该文件 **20 → 8**（4 个 helper 本体 + 4 处 hub 侧 `SEND_TIMEOUT_SEC`
+/ `builtins.print` / `openers()` 留原样），全仓 G21 **1,501 → 1,489**。聚焦 25 passed，
+Ruff 通过。
+
 ## §531 P0-8 第一百零一刀：`test_bc_xla` 的 XLA 缝组收 `_set` 批量装配（2026-12-04）
 
 `tests/worker/test_bc_xla.py` 对 `worker.train.bc` 的 XLA 缝是一整组同簇替换：
