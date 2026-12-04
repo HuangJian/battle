@@ -44,6 +44,10 @@
 >
 
 
+## §577 P0-8 第一百四十七刀：五个 9 处簇收口（blob 批量 / 云评估 / 配对杀臂 / bun 自检 / BC 课，全仓 823 → 783）（2026-12-05）
+
+`test_blob_batch`（`remote.download` 的 `download_blob` / `download_blobs` / `FETCH`）、`test_offline_eval_cloud`（`offline_eval` 的执行器 / `find_bun` / `run_cloud_eval`、`platform_utils.effective_cores`、`game_watch.game_ceiling_sec`）、`test_paired_kill`（`worker.paired.CURRICULA_DIR` ×5、`trainer.loop_guards.set_cloud_halt` 与 `...common.distribution.course_name_of`——原写点分字符串，改按模块对象点名）、`test_worker_bun_precheck`（`shutil.which` ×5、`DL.download_payload`、`SHELL.validate_result` ×3）、`test_offline_bc_course`（`offline_boot.BOOT`、`bc_job.resolve_ppo_backend`、`notebook_runtime.resolve_device`、`job_lifecycle` 取件三动词）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；聚焦 **62 + 14 = 76 passed**；单文件各 **9 → 1**，全仓 G21 **823/266 → 783/266**。生产零改动。
+
 ## §576 P0-8 第一百四十六刀：五个 9 处簇收口（tmp-clean 转存 / push 腿 / evalA / stream 收官 / serve_pool，全仓 863 → 823）（2026-12-05）
 
 五个 9 处文件的目标都是公开注入点：`test_tmp_clean_needs_mirror`（被测脚本模块的 `TMP` / `REPO_ROOT` / `mirror_root` / `transload`）、`test_offline_boot_push`（`offline_boot` 五动词 / 交付模块的打包函数 / `run_loop` 两动词）、`test_eval_a_once`（`sys.argv` / `common.distribution.load_dist_config` / `eval_dispatch.dispatch_eval_round`）、`test_stream_collect_end`（stream 两动词 / `weights_fingerprint` / `loop_round_steps.eval_gate` / `worker.cmd.course_fp_for_args` / 实例上的 `rollout_phase` 壳——helper 加 `raising=` 透传）、`test_remote_serve_pool`（`game_watch` 轮询常量 / `serve_pool` 判据常量与准入两动词 / `ServePool.spawn` / `iter_rollout.serve_pool.make_pool`）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；聚焦 **68 passed**；单文件各 **9 → 1**，全仓 G21 **863/266 → 823/266**。生产零改动。

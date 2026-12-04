@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -30,6 +31,15 @@ from common.protocol import ProtocolError, normalize_manifest
 from remote import download as DL
 from remote import job_shell as SHELL
 from remote import worker
+
+
+# P0-8 第一百四十七刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`shutil.which`、`DL.download_payload`、`SHELL.validate_result`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 
 JID = "j" * 16
 
@@ -98,7 +108,7 @@ def _job(kind: str) -> dict:
 @pytest.fixture()
 def no_bun(monkeypatch: pytest.MonkeyPatch) -> None:
     """节点上没有 bun（`resolve_bun` 的 `shutil.which` 查不到）。"""
-    monkeypatch.setattr("shutil.which", lambda _name: None)
+    _set(monkeypatch, shutil, which=lambda _name: None)
 
 
 @pytest.fixture()
@@ -110,7 +120,7 @@ def downloads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         seen.append(jid)
         raise _DownloadedError(f"不该下载：{jid}")
 
-    monkeypatch.setattr(DL, "download_payload", _spy)  # 见文件头 DL 的说明（调用点在 download）
+    _set(monkeypatch, DL, download_payload=_spy)  # 见文件头 DL 的说明（调用点在 download）
     return seen
 
 
@@ -168,7 +178,7 @@ def test_bun_present_does_not_block_the_flow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: list[str]
 ) -> None:
     """正向对照：bun 在 ⇒ 自检放行（不是拦路虎）。"""
-    monkeypatch.setattr("shutil.which", lambda _name: "/usr/local/bin/bun")
+    _set(monkeypatch, shutil, which=lambda _name: "/usr/local/bin/bun")
     with pytest.raises(_DownloadedError):
         worker.run_job(
             worker.RunJobSpec(
@@ -191,7 +201,7 @@ def test_cached_result_is_reused_even_without_bun(
     """
     # 2026-11-18（长函数第三十五刀）：复用块搬进 `remote.job_shell.precheck_job`
     # ⇒ 拦截点随之搬到该模块（patch `worker.validate_result` 自本刀起是空操作）。
-    monkeypatch.setattr(SHELL, "validate_result", lambda *_a, **_k: None)
+    _set(monkeypatch, SHELL, validate_result=lambda *_a, **_k: None)
     cached = {"job_id": JID, "kind": "iter", "echo": False}
     job_dir = tmp_path / JID
     job_dir.mkdir(parents=True)
@@ -224,7 +234,7 @@ def test_a_corrupt_cache_falls_through_to_the_full_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: list[str]
 ) -> None:
     """缓存不是合法 JSON = 缓存坏了 ⇒ 清场走全流程（`ValueError` 这一档）。"""
-    monkeypatch.setattr("shutil.which", lambda _name: "/usr/local/bin/bun")
+    _set(monkeypatch, shutil, which=lambda _name: "/usr/local/bin/bun")
     _write_cache(tmp_path / JID, "{not json")
     with pytest.raises(_DownloadedError):
         worker.run_job(
@@ -242,13 +252,13 @@ def test_a_validation_failure_falls_through_to_the_full_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: list[str]
 ) -> None:
     """跨 manifest / 字段不符是**具名**的 `ProtocolError` ⇒ 同样清场重算。"""
-    monkeypatch.setattr("shutil.which", lambda _name: "/usr/local/bin/bun")
+    _set(monkeypatch, shutil, which=lambda _name: "/usr/local/bin/bun")
     _write_cache(tmp_path / JID, {"job_id": JID})
 
     def _reject(*_a: object, **_k: object) -> None:
         raise ProtocolError("result 缺失字段 games")
 
-    monkeypatch.setattr(SHELL, "validate_result", _reject)
+    _set(monkeypatch, SHELL, validate_result=_reject)
     with pytest.raises(_DownloadedError):
         worker.run_job(
             worker.RunJobSpec(
@@ -265,13 +275,13 @@ def test_a_broken_validator_is_not_a_broken_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: list[str]
 ) -> None:
     """校验器自己的 bug（`TypeError`）必须穿出去 —— 不许被读成「缓存无效」。"""
-    monkeypatch.setattr("shutil.which", lambda _name: "/usr/local/bin/bun")
+    _set(monkeypatch, shutil, which=lambda _name: "/usr/local/bin/bun")
     _write_cache(tmp_path / JID, {"job_id": JID})
 
     def _wrong_arity(*_a: object, **_k: object) -> None:
         raise TypeError("validate_result() got an unexpected keyword argument")
 
-    monkeypatch.setattr(SHELL, "validate_result", _wrong_arity)
+    _set(monkeypatch, SHELL, validate_result=_wrong_arity)
     with pytest.raises(TypeError):
         worker.run_job(
             worker.RunJobSpec(

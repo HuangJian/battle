@@ -55,6 +55,15 @@ from worker import serve_pool
 from worker.eval_local import a_eval_seed_list
 
 
+# P0-8 第一百四十七刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`offline_eval` 的执行器 / `find_bun` / `run_cloud_eval`、`platform_utils.effective_cores`、
+# `game_watch.game_ceiling_sec`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 @pytest.fixture(autouse=True)
 def _no_serve_pool(monkeypatch: pytest.MonkeyPatch) -> None:
     """本文件的用例都把 `run_local_eval_game` 换成了假执行器 ⇒ **谢绝建池**。
@@ -82,8 +91,12 @@ def _local_eval(monkeypatch: pytest.MonkeyPatch, runner) -> None:
     这一对总在同一个用例里成对出现（池由 `run_cloud_eval` 建，本机腿根本不跑）；
     散写 14 处只是把 G21 存量撑大。
     """
-    monkeypatch.setattr(offline_eval, "run_local_eval_game", runner)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "bun")
+    _set(
+        monkeypatch,
+        offline_eval,
+        run_local_eval_game=runner,
+        find_bun=lambda *_a, **_k: "bun",
+    )
 
 
 def _course(**over: object) -> SimpleNamespace:
@@ -129,10 +142,10 @@ def test_default_slots_is_the_same_formula_as_rollout(monkeypatch: pytest.Monkey
     # 见它那节的 224/96 事故）——所以这里 patch 它，而不是 `os.cpu_count`。
     # 4 核及以下全给（2026-10-04 用户校准：Colab TPU 配额 4 ⇒ 4，不再是 3）。
     for cores, want in ((96, 94), (40, 38), (24, 22), (16, 14), (8, 6), (5, 4), (4, 4), (1, 1)):
-        monkeypatch.setattr(pu, "effective_cores", lambda c=cores: c)
+        _set(monkeypatch, pu, effective_cores=lambda c=cores: c)
         assert offline_eval.default_slots() == want, f"{cores} 核 → {want}"
         assert offline_eval.default_slots() == cpu_worker_slots(cores), "与 rollout 同一口径"
-    monkeypatch.setattr(pu, "effective_cores", lambda: 1)
+    _set(monkeypatch, pu, effective_cores=lambda: 1)
     assert offline_eval.default_slots() == 1, "读不到核数也要能跑"
 
 
@@ -554,10 +567,10 @@ def test_eval_game_stuck_in_uncancellable_io_is_resubmitted_in_round(
     _local_eval(monkeypatch, stuck)
     # 上界只裁**替身那一次**（毫秒级）；替身之后的真跑给足（与 rollout 腿的用例同规：
     # 判据是「超界有没有收场」，与绝对长度无关）。
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         game_watch,
-        "game_ceiling_sec",
-        lambda base, explicit=False, reap_sec=None: 0.3 if not blocked else 60.0,
+        game_ceiling_sec=lambda base, explicit=False, reap_sec=None: 0.3 if not blocked else 60.0,
     )
     logs, log = _logs()
     t0 = time.time()
@@ -644,7 +657,7 @@ def test_run_cloud_eval_skips_loudly_when_prerequisites_are_missing(
     """没有 bun / 没有 TS 树 / 权重不在盘上：记一笔原因、返回 ran=False，**不抛**。"""
     course = _course(eval_stages="0-1", eval_games_per_stage=1, eval_every=1)
     plan = eval_plan_of(course)
-    monkeypatch.setattr(offline_eval, "find_bun", lambda *_a, **_k: "")
+    _set(monkeypatch, offline_eval, find_bun=lambda *_a, **_k: "")
     logs, log = _logs()
     out = run_cloud_eval(
         CloudEvalSpec(
@@ -698,7 +711,7 @@ def test_submit_does_not_block_ppo(monkeypatch: pytest.MonkeyPatch) -> None:
             finished.set()  # 后台任务「跑完过」的唯一证据（与 submit 是否阻塞无关）
         return {"ran": True, "it": spec.it}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", slow)
+    _set(monkeypatch, offline_eval, run_cloud_eval=slow)
     logs, log = _logs()
     runner = CloudEvalRunner(_spec, log=log)
     # 判据是**状态**，不是耗时（2026-11-15 补：`submit_sec < 0.5s` 在并行门禁满载时会红，
@@ -754,9 +767,7 @@ def test_submit_defers_the_job_build_to_the_background_thread(
             built_done.set()
         return _spec(it)
 
-    monkeypatch.setattr(
-        offline_eval, "run_cloud_eval", lambda spec: {"ran": True, "it": spec.it}
-    )
+    _set(monkeypatch, offline_eval, run_cloud_eval=lambda spec: {"ran": True, "it": spec.it})
     logs, log = _logs()
     caller = threading.current_thread()
     build_thread: list[threading.Thread] = []
@@ -792,7 +803,7 @@ def test_drain_is_bounded_and_reports_overrun(monkeypatch: pytest.MonkeyPatch) -
         release.wait(5)
         return {"ran": True}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", slow)
+    _set(monkeypatch, offline_eval, run_cloud_eval=slow)
     logs, log = _logs()
     runner = CloudEvalRunner(_spec, log=log)
     assert runner.submit(7)

@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import trainer.loop_guards as loop_guards
 import worker.paired as paired_mod
 from tests.trainer.guard_fixtures import GuardHost
 from worker.config import CourseConfig
@@ -36,6 +37,15 @@ from worker.paired_kill import (
     paired_kill_verdict,
     readings_by_iter,
 )
+
+
+# P0-8 第一百四十七刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`worker.paired.CURRICULA_DIR`、`trainer.loop_guards` 的两动词）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 
 V = 20260921
 
@@ -167,7 +177,7 @@ def _gate_halt_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_single_leg_is_inert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """未声明 `paired_rotate_seed` ⇒ 没有「对端」这回事（零行为，不落账）。"""
-    monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_write_curricula(tmp_path, V))
     _write_eval(tmp_path / "own", _own(0.40, 0.10, 0.10))
     g = _guards(tmp_path, declared=None)
     killed = g.leg._paired_kill(3)
@@ -180,7 +190,7 @@ def test_mispaired_peer_is_not_compared(tmp_path: Path, monkeypatch: pytest.Monk
 
     这条比「判得准」更重要：用错配的读数去杀一条**跑在正确 V 上**的腿，比漏报更贵。
     """
-    monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_write_curricula(tmp_path, V))
     _write_eval(tmp_path / "own", _own(0.40, 0.20, 0.20))
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V + 82)  # 事故现场：差 82 秒的抖动量级
@@ -195,17 +205,15 @@ def test_guard_stops_the_leg_and_writes_a_replayable_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """命中 ⇒ 停腿 + `paired_kill` 事件（可回放）+ ABORT 判决 + 按课程下发云端停机。"""
-    monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_write_curricula(tmp_path, V))
     calls: list[tuple[bool, str]] = []
 
     def _fake_set(hub, token, halt, log=None, course=""):
         calls.append((halt, course))
         return True
 
-    monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
-    monkeypatch.setattr(
-        "trainer.loop_guards.common.distribution.course_name_of", lambda: "t-own", raising=True
-    )
+    _set(monkeypatch, loop_guards, set_cloud_halt=_fake_set)
+    _set(monkeypatch, loop_guards.common.distribution, course_name_of=lambda: "t-own")
     _write_eval(tmp_path / "own", _own(0.40, 0.35, 0.32))
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)
@@ -256,17 +264,15 @@ def test_control_leg_trips_but_does_not_stop(
     判据照算、streak 事件照落账（复盘不断线），但不写 ABORT、不下发云端停机、不返回 True。
     杀对照等于撕毁终点 verdict——终点配对检验需要两条臂都活着。
     """
-    monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_write_curricula(tmp_path, V))
     calls: list[tuple[bool, str]] = []
 
     def _fake_set(hub, token, halt, log=None, course=""):
         calls.append((halt, course))
         return True
 
-    monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
-    monkeypatch.setattr(
-        "trainer.loop_guards.common.distribution.course_name_of", lambda: "t-own", raising=True
-    )
+    _set(monkeypatch, loop_guards, set_cloud_halt=_fake_set)
+    _set(monkeypatch, loop_guards.common.distribution, course_name_of=lambda: "t-own")
     _write_eval(tmp_path / "own", _own(0.40, 0.35, 0.32))
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)
@@ -302,7 +308,7 @@ def test_kill_is_opt_in_not_default() -> None:
 
 def test_disabled_guard_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """没开火的守卫：判据 tripped 也返回 False，且**零落账**（不写 streak，不写 verdict）。"""
-    monkeypatch.setattr(paired_mod, "CURRICULA_DIR", _write_curricula(tmp_path, V), raising=True)
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_write_curricula(tmp_path, V))
     _write_eval(tmp_path / "own", _own(0.40, 0.35, 0.32))
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)

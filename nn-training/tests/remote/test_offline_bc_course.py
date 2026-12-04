@@ -22,13 +22,22 @@ from remote import worker as worker_mod
 from remote.offline_boot import BatchRunSpec
 
 
+# P0-8 第一百四十七刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`offline_boot.BOOT`、`bc_job.resolve_ppo_backend`、`notebook_runtime.resolve_device`、
+# `job_lifecycle` 的取件三动词）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _ready(monkeypatch: pytest.MonkeyPatch) -> None:
     _boot(monkeypatch, hub_candidates=lambda cfg, creds: ["http://hub"])
     _boot(monkeypatch, worker_id_of=lambda work, log: "w1")
 
 
 def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
-    monkeypatch.setattr(ob, "BOOT", ob.BOOT._replace(**fields))
+    _set(monkeypatch, ob, BOOT=ob.BOOT._replace(**fields))
 
 
 def _row(**kw: Any) -> dict:
@@ -225,13 +234,13 @@ def test_run_bc_once_resolves_auto_device_before_the_worker(
     from remote import bc_job as bc_job
     from remote import notebook_runtime as nr
 
-    monkeypatch.setattr(bc_job, "resolve_ppo_backend", lambda _b: "torch")
+    _set(monkeypatch, bc_job, resolve_ppo_backend=lambda _b: "torch")
 
     def fake_resolve(cfg: dict, _log: Any) -> str:
         seen["resolve_cfg"] = dict(cfg)
         return "tpu"
 
-    monkeypatch.setattr(nr, "resolve_device", fake_resolve)
+    _set(monkeypatch, nr, resolve_device=fake_resolve)
     assert ob._run_bc_once({"device": "auto"}, "http://hub", "t", lambda _m: None) == 1
     assert seen["device"] == "tpu"
     assert seen["resolve_cfg"]["use_multi_gpu"] is False, (
@@ -256,7 +265,7 @@ def test_run_bc_once_keeps_an_explicit_tpu_device(
     def _boom(_cfg: dict, _log: Any) -> str:
         raise AssertionError("显式 tpu 不该再探测设备")
 
-    monkeypatch.setattr(nr, "resolve_device", _boom)
+    _set(monkeypatch, nr, resolve_device=_boom)
     assert ob._run_bc_once({"device": "tpu"}, "http://hub", "t", lambda _m: None) == 1
     assert seen["device"] == "tpu"
 
@@ -264,15 +273,15 @@ def test_run_bc_once_keeps_an_explicit_tpu_device(
 def test_acquire_job_filters_candidates_to_the_requested_course(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         jl,
-        "peek_jobs",
-        lambda *a, **kw: (
+        peek_jobs=lambda *a, **kw: (
             [{"job_id": "a", "course": "rl1"}, {"job_id": "b", "course": "bc1"}],
             False,
         ),
+        request_priority=lambda *a, **kw: {"priorities": {}},
     )
-    monkeypatch.setattr(jl, "request_priority", lambda *a, **kw: {"priorities": {}})
     seen: dict[str, Any] = {}
 
     def fake_claim(spec: Any, **kw: Any) -> dict:
@@ -284,7 +293,7 @@ def test_acquire_job_filters_candidates_to_the_requested_course(
             "course": "bc1",
         }
 
-    monkeypatch.setattr(jl, "claim_job", fake_claim)
+    _set(monkeypatch, jl, claim_job=fake_claim)
     got = jl.acquire_job(
         jl.AcquireSpec(
             "http://hub",
@@ -301,13 +310,11 @@ def test_acquire_job_filters_candidates_to_the_requested_course(
 def test_acquire_job_does_not_claim_when_no_candidate_matches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         jl,
-        "peek_jobs",
-        lambda *a, **kw: ([{"job_id": "a", "course": "rl1"}], True),
-    )
-    monkeypatch.setattr(
-        jl, "claim_job", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该 claim"))
+        peek_jobs=lambda *a, **kw: ([{"job_id": "a", "course": "rl1"}], True),
+        claim_job=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("不该 claim")),
     )
     got = jl.acquire_job(
         jl.AcquireSpec(

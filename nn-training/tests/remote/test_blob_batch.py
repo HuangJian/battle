@@ -32,6 +32,14 @@ from common.ports import FetchPair
 from common.protocol import BLOB_OPT, BLOB_REF, RetryableError, blob_path
 from hub.blob import BlobRoutes
 
+
+# P0-8 第一百四十七刀：全文件唯一一处 `monkeypatch.setattr`。目标都是 `remote.download`
+# 的公开注入点（`download_blob` / `download_blobs` / `FETCH` 端口）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 OPT_RAW = b"opt" * 512
 REF_RAW = b"ref" * 256
 
@@ -89,11 +97,11 @@ def test_one_name_delegates_to_the_old_single_path(monkeypatch) -> None:
         seen.append(n)
         return b"one"
 
-    monkeypatch.setattr(dl, "download_blob", _one)
-    monkeypatch.setattr(
+    _set(monkeypatch, dl, download_blob=_one)
+    _set(
+        monkeypatch,
         dl,
-        "FETCH",
-        FetchPair(lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("不该走批量"))),
+        FETCH=FetchPair(lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("不该走批量"))),
     )
     assert dl.download_blobs("http://hub", "t", "j1", [BLOB_OPT]) == {BLOB_OPT: b"one"}
     assert seen == [BLOB_OPT]
@@ -107,7 +115,7 @@ def test_batch_issues_exactly_one_get(monkeypatch) -> None:
         calls.append(spec.path)
         return _frame(BLOB_OPT, OPT_RAW) + _frame(BLOB_REF, REF_RAW)
 
-    monkeypatch.setattr(dl, "FETCH", FetchPair(_get))
+    _set(monkeypatch, dl, FETCH=FetchPair(_get))
     got = dl.download_blobs("http://hub", "t", "j1", [BLOB_OPT, BLOB_REF], log=lambda _m: None)
     assert got == {BLOB_OPT: OPT_RAW, BLOB_REF: REF_RAW}
     assert len(calls) == 1, f"应当是**一次** GET：{calls}"
@@ -122,10 +130,12 @@ def test_batch_failure_falls_back_to_one_by_one(monkeypatch) -> None:
         per_name.append(n)
         return OPT_RAW if n == BLOB_OPT else REF_RAW
 
-    monkeypatch.setattr(
-        dl, "FETCH", FetchPair(lambda *_a, **_k: (_ for _ in ()).throw(OSError("400")))
+    _set(
+        monkeypatch,
+        dl,
+        FETCH=FetchPair(lambda *_a, **_k: (_ for _ in ()).throw(OSError("400"))),
+        download_blob=_single,
     )
-    monkeypatch.setattr(dl, "download_blob", _single)
     got = dl.download_blobs("http://hub", "t", "j1", [BLOB_OPT, BLOB_REF], log=lambda _m: None)
     assert got == {BLOB_OPT: OPT_RAW, BLOB_REF: REF_RAW}, "回退后两件都得拿到"
     assert sorted(per_name) == [BLOB_OPT, BLOB_REF], f"没有逐个回退：{per_name}"
@@ -135,9 +145,7 @@ def test_batch_failure_falls_back_to_one_by_one(monkeypatch) -> None:
 
 
 def _no_network(monkeypatch) -> None:
-    monkeypatch.setattr(
-        dl, "download_blobs", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("不该走网络"))
-    )
+    _set(monkeypatch, dl, download_blobs=lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("不该走网络")))
 
 
 def test_cache_hit_costs_zero_bytes_and_reports_the_source(tmp_path: Path, monkeypatch) -> None:
@@ -164,7 +172,7 @@ def test_a_corrupt_cache_entry_is_refetched_not_trusted(tmp_path: Path, monkeypa
     root.mkdir()
     (root / _sha(OPT_RAW)).write_bytes(b"corrupted")
     logs: list[str] = []
-    monkeypatch.setattr(dl, "download_blobs", lambda *_a, **_k: {BLOB_OPT: OPT_RAW})
+    _set(monkeypatch, dl, download_blobs=lambda *_a, **_k: {BLOB_OPT: OPT_RAW})
     got = dl.resolve_blobs_batch(
         wanted={BLOB_OPT: _sha(OPT_RAW)},
         blob_root=root,
@@ -212,7 +220,7 @@ def test_preloaded_bytes_that_do_not_match_the_sha_are_refused(tmp_path: Path, m
 
 def test_a_missing_piece_is_left_out_not_invented(tmp_path: Path, monkeypatch) -> None:
     """★ 缺件就少一个键：调用方按安全阀响亮失败，本函数**不**降级、**不**编造。"""
-    monkeypatch.setattr(dl, "download_blobs", lambda *_a, **_k: {BLOB_OPT: OPT_RAW})
+    _set(monkeypatch, dl, download_blobs=lambda *_a, **_k: {BLOB_OPT: OPT_RAW})
     got = dl.resolve_blobs_batch(
         wanted={BLOB_OPT: _sha(OPT_RAW), BLOB_REF: _sha(REF_RAW)},
         blob_root=tmp_path / "blob_cache",
@@ -227,7 +235,7 @@ def test_a_missing_piece_is_left_out_not_invented(tmp_path: Path, monkeypatch) -
 
 def test_downloaded_bytes_that_miss_the_sha_raise_retryable(tmp_path: Path, monkeypatch) -> None:
     """网络字节与 sha 不符 ⇒ `RetryableError`（传输损坏：重下可修，与「确定性拒收」两回事）。"""
-    monkeypatch.setattr(dl, "download_blobs", lambda *_a, **_k: {BLOB_OPT: b"trashed"})
+    _set(monkeypatch, dl, download_blobs=lambda *_a, **_k: {BLOB_OPT: b"trashed"})
     with pytest.raises(RetryableError):
         dl.resolve_blobs_batch(
             wanted={BLOB_OPT: _sha(OPT_RAW)},
