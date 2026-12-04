@@ -293,9 +293,44 @@ REQUEUE_BACKOFF_FIRST_SEC = 1.0
 REQUEUE_BACKOFF_CAP_SEC = 8.0
 
 
+class YieldPorts:
+    """让位判据里三个**节拍常量**的缝（P0-8 第一百三十四刀，2026-12-04）。
+
+    用例要把「1/2/4/8s」压到毫秒级才能断言回队/回场的**形状**（`test_eval_dispatch_resilience`
+    里 7 处改模块常量）——原先只能 `monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_FIRST_SEC", …)`，
+    等于把「这个数字住哪个模块」冻结成 API。
+
+    为什么不是 `dataclass`：本模块是**零依赖叶子**（`test_eval_yield_split` 的 import 闭集守卫：
+    `__future__` 之外多一个即红），`from dataclasses import dataclass` 正是那多出来的一个。
+    `__slots__` + 带注解的缺省 `None` 形状不变，只用到标准语法。
+
+    字段缺省 `None` = 调用时读模块常量（不是抄值）：本文件自己的单测仍按常量断言。
+    """
+
+    __slots__ = ("requeue_cap_sec", "requeue_first_sec", "soft_comeback_first_sec")
+
+    def __init__(
+        self,
+        requeue_first_sec: float | None = None,
+        requeue_cap_sec: float | None = None,
+        soft_comeback_first_sec: float | None = None,
+    ) -> None:
+        self.requeue_first_sec = requeue_first_sec
+        self.requeue_cap_sec = requeue_cap_sec
+        self.soft_comeback_first_sec = soft_comeback_first_sec
+
+
+#: 生产缺省端口（全部走调用时解析）。
+YIELD: YieldPorts = YieldPorts()
+
+
 def requeue_backoff_sec(leg: int) -> float:
     """第 `leg` 次尝试失败后的退避秒数（`leg` 从 1 起；指数翻倍，8s 封顶）。"""
-    return float(min(REQUEUE_BACKOFF_CAP_SEC, REQUEUE_BACKOFF_FIRST_SEC * 2 ** max(0, leg - 1)))
+    first = (
+        REQUEUE_BACKOFF_FIRST_SEC if YIELD.requeue_first_sec is None else YIELD.requeue_first_sec
+    )
+    cap = REQUEUE_BACKOFF_CAP_SEC if YIELD.requeue_cap_sec is None else YIELD.requeue_cap_sec
+    return float(min(cap, first * 2 ** max(0, leg - 1)))
 
 
 def eval_slot_cap(concurrency: int, node_inflight: int) -> int:
@@ -367,4 +402,9 @@ def soft_comeback_due(done: int, now: float, eligible_at: float, deadline: float
 
 def soft_comeback_backoff_sec(done: int) -> float:
     """第 `done+1` 次回场前的退避秒数（指数翻倍，首档 `SOFT_COMEBACK_FIRST_SEC`）。"""
-    return float(SOFT_COMEBACK_FIRST_SEC * 2 ** max(0, int(done)))
+    first = (
+        SOFT_COMEBACK_FIRST_SEC
+        if YIELD.soft_comeback_first_sec is None
+        else YIELD.soft_comeback_first_sec
+    )
+    return float(first * 2 ** max(0, int(done)))

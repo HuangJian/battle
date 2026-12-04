@@ -44,6 +44,44 @@
 >
 
 
+## §564 P0-8 第一百三十四刀：C 层评估三端口（`ED` / `EXEC` / `YIELD`）（2026-12-04）
+
+`tests/trainer/test_eval_dispatch_resilience.py`（G21 单文件存量第一，**34**）里，22 处打在
+三个生产模块的**公开函数名**上：派发器（`ed.log` / `run_local_eval_game` / `eval_row` /
+`append_jsonl` / `EVAL_TASK_ATTEMPTS_TRANSIENT`）、执行面（`common.task_client.fetch_task` /
+`common.weights_client.refresh_weights` / `common.distribution.forget_weights_node`）、
+让位判据（`eval_yield.REQUEUE_BACKOFF_*` / `SOFT_COMEBACK_FIRST_SEC`）。本刀按**宿主**分三家
+收端口（不做「一个端口穿透三个模块」——那会把「谁负责取活」从代码里抹掉）：
+
+- `trainer/eval_dispatch.py` → `EvalPorts` / `ED`（frozen dataclass，零新增 `Any`）：
+  `ping_nodes_parallel` / `post_weights_parallel` / `abort_active_requests` /
+  `run_local_eval_game` / `eval_row` / `append_jsonl` / `log` / `attempts_transient_max`
+  （后者缺省 `None` ⇒ 读 `EVAL_TASK_ATTEMPTS_TRANSIENT`）。
+- `worker/eval_exec.py` → `ExecPorts` / `EXEC`：`fetch_task`（返回面仍写裸 `dict` / `list`
+  —— 它的字段表还没有契约）、`refresh_weights`、`forget_weights_node`。
+- `worker/eval_yield.py` → `YieldPorts` / `YIELD`：三个节拍常量。**手写类 + `__slots__`，
+  不是 dataclass**：本模块是零依赖叶子（`test_eval_yield_split` 的 import 闭集守卫），
+  `from dataclasses import dataclass` 正是那多出来的一个 import。
+
+三个字段一律缺省 `None` + 调用点 `(PORT.x or <模块全局>)`**调用时**解析 ⇒ 其余测试文件里仍在
+patch `common.*` / `ed.*` 的用例一条都不失效（抄值 = 悄悄变成空操作，是本仓踩过的坑）。
+
+刻意不收（写进 `EvalPorts` docstring）：`node_ping` —— 并行 fan-out 本身是
+`test_gate_pings_nodes_in_parallel` 的判据，换成串行替身等于把被测行为换掉；
+`compute_code_hash` —— `codehash_ref` 两个模块共读的一致性判据，不是派发器的能力；
+`EvalRound.arm_window` / `EvalArbiter.register` —— 真对象上的公开方法，用例要看的就是
+「谁在何时调它」。
+
+测试侧三个 helper：`_ed` / `_exec`（`replace(<当前端口>, **over)`，同一用例可连续调用，
+后一次只改点名字段）、`_yield_secs`（显式三参，`YieldPorts` 没有 `replace`）。单文件
+monkeypatch **34 → 12**（3 个 helper 本体 + 2 `compute_code_hash` + 2 `node_ping` +
+2 `arm_window` + 2 `register` + 1 `sibling_reuse.resolve_dir`），全仓 G21 **1,064 → 1,042**
+（266 文件；私有赋值 230/81、私有 import 1/1 不动）。
+
+遗留（下一刀候选）：`sibling_reuse.resolve_dir`（同族公开函数，可收进该模块端口）；
+`test_eval_dispatch_resilience` 已不再是单文件第一 —— 接下去是 `test_batch_eval`（29，
+`batch_lanes` 的 `post_weights` / `fetch_task` / `node_ping`）。
+
 ## §560–§563 P0-8 第一百三十~一百三十三刀：收尾四文件收口成 `_set`（2026-12-04）
 
 同型收尾第七批（**生产端全部零改动**）：`tests/trainer/test_loop_park.py`

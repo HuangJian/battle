@@ -98,6 +98,46 @@ EVAL_WEIGHTS_KIND = "eval"
 
 
 @dataclass(frozen=True)
+class EvalPorts:
+    """一轮干净评估面对「hub 动词 / 观测腿 / 本机腿」的缝（P0-8 第一百三十四刀，2026-12-04）。
+
+    原先这些步骤只能打到**它们的实现模块**上（`monkeypatch.setattr(common.weights_client,
+    "post_weights_parallel", …)`、`setattr(ed, "run_local_eval_game", …)`）——用例知道的不是
+    「派发器需要哪项能力」，而是「那项能力此刻住在哪个名字下」。本刀把它们收成字段，
+    装配点仍在本模块（`_round_spec` / `_eval_eligible` / `_eval_close`）。
+
+    字段缺省是 `None`（调用点 `(ED.x or <模块全局>)` 在**调用时**解析），不是把函数对象抄进来：
+    别的测试文件仍直接 patch `common.weights_client.*` / `ed.*`，抄值会让它们静默失效。
+
+    刻意**不收**：`node_ping`（并行探测 `ping_nodes_parallel` 本身的并发正是
+    `test_gate_pings_nodes_in_parallel` 的判据，打成串行替身等于把被测行为换掉；仍打
+    `common.distribution.node_ping`）、`compute_code_hash`（`codehash_ref` 两个模块共读的
+    一致性判据，不是本派发器的能力）、`EvalRound.arm_window` / `EvalArbiter.register`
+    （真对象上的公开方法，用例要看的就是「谁在什么时候调它」）。
+    """
+
+    #: 节点门的并行 ping（保序，失败 = `None`）。
+    ping_nodes_parallel: Callable[..., list[dict | None]] | None = None
+    #: 权重并行下发 → 就绪节点表。
+    post_weights_parallel: Callable[..., list[dict]] | None = None
+    #: 收工即断连（返回待关条数）。
+    abort_active_requests: Callable[..., int] | None = None
+    #: 本机跑一局的执行体（`EvalGameSpec` → manifest）。
+    run_local_eval_game: Callable[..., dict] | None = None
+    #: 逐局行的构造与落盘（摘要/迟到行同一对）。
+    eval_row: Callable[..., dict] | None = None
+    append_jsonl: Callable[..., None] | None = None
+    #: 本模块的日志出口（`course_logger` 的底子）。
+    log: Callable[..., None] | None = None
+    #: 瞬时失败的重投上限（`EVAL_TASK_ATTEMPTS_TRANSIENT` 的端口形）。
+    attempts_transient_max: int | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+ED: EvalPorts = EvalPorts()
+
+
+@dataclass(frozen=True)
 class EvalDispatchSpec:
     """一轮评估的旋钮袋（P0-3：11 参 → 一个对象）。"""
 
@@ -448,7 +488,7 @@ class EvalDispatcher:
                     key16=key16,
                     it=it,
                     pairs=pairs,
-                    append_row=lambda row: append_jsonl(eval_jsonl, row),
+                    append_row=lambda row: (ED.append_jsonl or append_jsonl)(eval_jsonl, row),
                     rollout_winrate=rollout_winrate,
                     course_fp=course_fp,
                     log_line=_log,
@@ -520,6 +560,8 @@ class EvalDispatcher:
         两个 meta 回调由 `_eval_register` 现造（它们捕获本轮的 meta 路径与日志），所以
         当参数传进来；其余值就在这儿，不再摊成 40 个关键字参数。
         """
+        # 断连腿走端口（`_eval_close` 同源）：收工即掐在飞，两处必须同一个实现。
+        abort = ED.abort_active_requests or common.distribution.abort_active_requests
         return RoundSpec(
             seq=r.arb.next_seq(),
             it=self.it,
@@ -550,16 +592,20 @@ class EvalDispatcher:
             weights_kind=EVAL_WEIGHTS_KIND,
             weights_bytes=None,
             attempts_max=EVAL_TASK_ATTEMPTS,
-            attempts_transient_max=EVAL_TASK_ATTEMPTS_TRANSIENT,
+            attempts_transient_max=(
+                EVAL_TASK_ATTEMPTS_TRANSIENT
+                if ED.attempts_transient_max is None
+                else ED.attempts_transient_max
+            ),
             record_retry_max=EVAL_RECORD_RETRY_MAX,
             reuse_node=REUSE_NODE,
-            row_builder=eval_row,
-            append_row=append_jsonl,
+            row_builder=ED.eval_row or eval_row,
+            append_row=ED.append_jsonl or append_jsonl,
             meta_ok=meta_ok,
             record_failed_meta=record_failed_meta,
             fail_recorder=record_eval_failed,
-            local_fn=run_local_eval_game,
-            abort_scope=lambda: common.distribution.abort_active_requests(r.req_scope),
+            local_fn=ED.run_local_eval_game or run_local_eval_game,
+            abort_scope=lambda: abort(r.req_scope),
             log=r.log,
         )
 
@@ -679,7 +725,9 @@ class EvalDispatcher:
         # push 节点（`gpu_push` / `offline_push`）没有 `/v1/ping` ⇒ 不进评估候选
         # （否则每轮评估都在日志里留一条「ping 失败/超时」，见 `sampler_nodes`）。
         enabled_nodes = common.protocol.sampler_nodes(cfg.get("nodes", []))
-        pings = common.distribution.ping_nodes_parallel(enabled_nodes, timeout=status_timeout)
+        pings = (ED.ping_nodes_parallel or common.distribution.ping_nodes_parallel)(
+            enabled_nodes, timeout=status_timeout
+        )
         # 参考 hash = self 自报的（同 rollout 门，2026-11-15）：零新增请求（复用上面的 pings）。
         probes = [
             (str(n.get("id") or n.get("url") or "?"), p)
@@ -785,7 +833,7 @@ class EvalDispatcher:
             return None
 
         nodes_ok = (
-            common.weights_client.post_weights_parallel(
+            (ED.post_weights_parallel or common.weights_client.post_weights_parallel)(
                 alive, iter_id, wver, weights_bytes, timeout=post_budget,
                 kind=EVAL_WEIGHTS_KIND,
                 hooks=common.weights_client.PushHooks(log=_log, on_alive=_on_weight_ready),
@@ -928,7 +976,9 @@ class EvalDispatcher:
             frozen_sec=float(stats.get("frozen_sec", 0.0) or 0.0),
         )
         # settled 满 = 断连（收工只等「正在写行」的赢家落盘）。
-        closing = common.distribution.abort_active_requests(req_scope)
+        closing = (ED.abort_active_requests or common.distribution.abort_active_requests)(
+            req_scope
+        )
         _announce_close(it, book, window=window, closing=closing, rnd=rnd, log=_log)
         _drain_writers(it, rnd, _log)
         _log_close_books(it, book, todo, _log)
@@ -947,7 +997,7 @@ class EvalDispatcher:
                 outcomes=rnd.outcomes,
                 node_games=rnd.node_games,
                 # summary 与逐局行走同一个单写者（两轮重叠时也不互相覆盖）。
-                append_row=lambda row: append_jsonl(eval_jsonl, row),
+                append_row=lambda row: (ED.append_jsonl or append_jsonl)(eval_jsonl, row),
                 t_eval_start=t_eval_start,
                 rollout_winrate=rollout_winrate,
                 # D14 课程血缘（门按 course_fp 过滤趋势行；无课程 = ""=不过滤）。
@@ -976,7 +1026,7 @@ class EvalDispatcher:
         arb = eval_arbiter()
         execs = eval_executors()
         r = _EvalRun(
-            log=course_logger(str(getattr(self.args, "course", "") or ""), log),
+            log=course_logger(str(getattr(self.args, "course", "") or ""), ED.log or log),
             eval_dir=eval_dir,
             arb=arb,
             execs=execs,

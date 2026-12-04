@@ -20,6 +20,7 @@ import re
 import threading
 import types
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,35 @@ from trainer.eval_dispatch import EvalDispatchSpec
 
 #: 慢节点的模拟单局耗时（秒）——用例断言一律与它比，不写死别的绝对数。
 SLOW_NODE_SEC = 3.0
+
+
+# P0-8 第一百三十四刀：三处装配 helper。原先每个替身都打在**实现模块的公开函数名**上
+# （`common.weights_client.post_weights_parallel` / `ed.run_local_eval_game` /
+# `eval_yield.REQUEUE_BACKOFF_FIRST_SEC`），用例知道的是「那项能力此刻住在哪个名字下」；
+# 现在打的是各自的端口对象（`EvalPorts` / `ExecPorts` / `YieldPorts`），一次装配改多个字段。
+def _ed(monkeypatch, **over: object) -> None:
+    """派发器端口（`ED`）的替换：读**当前**值再改点名字段，同一用例可多次调用。"""
+    monkeypatch.setattr(ed, "ED", replace(ed.ED, **over))
+
+
+def _exec(monkeypatch, **over: object) -> None:
+    """执行面 hub 三个动词（`EXEC`）的替换，语义同上。"""
+    monkeypatch.setattr(ee, "EXEC", replace(ee.EXEC, **over))
+
+
+def _yield_secs(
+    monkeypatch,
+    *,
+    requeue_first_sec: float | None = None,
+    requeue_cap_sec: float | None = None,
+    soft_comeback_first_sec: float | None = None,
+) -> None:
+    """让位判据的三个节拍常量（`YIELD`）；`YieldPorts` 是零依赖叶子里的手写类，无 `replace`。"""
+    monkeypatch.setattr(
+        eval_yield,
+        "YIELD",
+        eval_yield.YieldPorts(requeue_first_sec, requeue_cap_sec, soft_comeback_first_sec),
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -118,28 +148,27 @@ class _Harness:
                 "cpus": 1,
             },
         )
-        monkeypatch.setattr(
-            common.weights_client,
-            "post_weights_parallel",
-            lambda nodes, *a, **k: [
+        _ed(
+            monkeypatch,
+            post_weights_parallel=lambda nodes, *a, **k: [
                 # `baseC` = 扩容判据（`c<baseC` ⇒ 派发时让过位）；单节点夹具恒满额。
                 {"id": n["id"], "url": n["url"], "key": "", "c": 1, "baseC": 1}
                 for n in nodes
             ],
+            log=self.logs.append,
         )
         stub_toolchain(monkeypatch, ed, "1.1.0")
-        monkeypatch.setattr(ed, "log", self.logs.append)
 
         def fake_refresh(spec: common.weights_client.RefreshWeightsSpec) -> bool:
             self.refreshed.append({**vars(spec), "node": spec.node["id"]})
             return True
 
-        monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
+        _exec(monkeypatch, refresh_weights=fake_refresh)
 
     def run(self, fetch) -> list[dict]:
         """装好假节点（不碰网络）后跑一轮，返回 eval_log.jsonl 全部行。"""
         common.distribution.weights_push_cache_reset()
-        self.mp.setattr(common.task_client, "fetch_task", fetch)
+        _exec(self.mp, fetch_task=fetch)
         ed.dispatch_eval_round(
             EvalDispatchSpec("bun", str(self.weights), self.traj, self.args, self.cfg, "rid.c", 5)
         )
@@ -225,8 +254,7 @@ def test_task_lost_404_requeues_without_tripping_node(tmp_path, monkeypatch) -> 
     # 把首档压到 20ms 后仍走同一条 `retry_at` → `next_eval_wait` → `_take_ready_locked` 的路，
     # 形状与封顶由 `test_eval_yield_split.py::test_requeue_backoff_shape_and_cap` 钉住
     # （改前真等 1s+2s）。常量住 `worker/eval_yield.py`：函数在**调用时**读它自己的模块全局。
-    monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_FIRST_SEC", 0.02)
-    monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_CAP_SEC", 0.04)
+    _yield_secs(monkeypatch, requeue_first_sec=0.02, requeue_cap_sec=0.04)
     forgotten: list[str] = []
     real_forget = common.distribution.forget_weights_node
 
@@ -234,7 +262,7 @@ def test_task_lost_404_requeues_without_tripping_node(tmp_path, monkeypatch) -> 
         forgotten.append(nid)
         return real_forget(nid, kind)
 
-    monkeypatch.setattr(common.distribution, "forget_weights_node", spy_forget)
+    _exec(monkeypatch, forget_weights_node=spy_forget)
     calls = {"n": 0}
 
     def fetch(*_a, **kw):
@@ -292,8 +320,7 @@ def test_fallback_only_local_takes_over_when_nodes_die_midround(tmp_path, monkey
     现场：三节点 18 条线程在派发后十几秒全部退光，队列还剩 786/800 局；本机 0 线程，
     冻结快照 `_eval_frozen_weights.json` 已经建好却没人用。
     """
-    monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_FIRST_SEC", 0.01)
-    monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_CAP_SEC", 0.02)
+    _yield_secs(monkeypatch, requeue_first_sec=0.01, requeue_cap_sec=0.02)
     nodes = [{"id": "a97", "url": "http://a97.local", "concurrency": 1}]
     h = _LaneHarness(
         tmp_path,
@@ -328,10 +355,9 @@ def test_soft_stopped_node_rejoins_after_backoff(tmp_path, monkeypatch) -> None:
     旧实现里 `worker()` 因 `soft_streaks` 满而 return 之后没有任何路径再进来 —— 即使
     集群 20s 后就空出来了（it25 收工时窗口还剩 1776s）。
     """
-    monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_FIRST_SEC", 0.01)
-    monkeypatch.setattr(eval_yield, "REQUEUE_BACKOFF_CAP_SEC", 0.02)
-    # `raising=False`：旧代码没这个常量 —— 也得让用例跑到**行为断言**上红，而不是在夹具里 AttributeError。
-    monkeypatch.setattr(eval_yield, "SOFT_COMEBACK_FIRST_SEC", 0.05, raising=False)
+    _yield_secs(
+        monkeypatch, requeue_first_sec=0.01, requeue_cap_sec=0.02, soft_comeback_first_sec=0.05
+    )
     nodes = [{"id": "a97", "url": "http://a97.local", "concurrency": 1}]
     h = _LaneHarness(
         tmp_path,
@@ -570,10 +596,6 @@ class _LaneHarness:
 
         monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "deadbeef")
         monkeypatch.setattr(common.distribution, "node_ping", ping)
-        monkeypatch.setattr(common.weights_client, "post_weights_parallel", post)
-        monkeypatch.setattr(common.weights_client, "refresh_weights", lambda *a, **k: True)
-        stub_toolchain(monkeypatch, ed, "1.1.0")
-        monkeypatch.setattr(ed, "log", self.logs.append)
 
         def runner(spec, **kw) -> dict:
             # 本机直跑签名与生产一致（一个 `EvalGameSpec`）：字段名必须对齐，否则只会
@@ -582,7 +604,14 @@ class _LaneHarness:
             self.local_seen_at.append(time.monotonic())
             return self.manifest(spec.stage, spec.seed)
 
-        monkeypatch.setattr(ed, "run_local_eval_game", runner)
+        _ed(
+            monkeypatch,
+            post_weights_parallel=post,
+            log=self.logs.append,
+            run_local_eval_game=runner,
+        )
+        _exec(monkeypatch, refresh_weights=lambda *a, **k: True)
+        stub_toolchain(monkeypatch, ed, "1.1.0")
 
     def manifest(self, stage: int, seed: int) -> dict:
         return {
@@ -607,7 +636,7 @@ class _LaneHarness:
         本夹具的固定种子池与 it 无关，故用 run_id 做轮身份；`it` 只进日志/summary。
         """
         common.distribution.weights_push_cache_reset()
-        self.mp.setattr(common.task_client, "fetch_task", fetch)
+        _exec(self.mp, fetch_task=fetch)
         t0 = self.time.monotonic()
         self.play_t0 = t0
         ed.dispatch_eval_round(
@@ -661,7 +690,7 @@ def test_eval_request_scope_is_per_course(tmp_path, monkeypatch) -> None:
         current[0].add(tag)
         return 0
 
-    monkeypatch.setattr(common.distribution, "abort_active_requests", spy_abort)
+    _ed(monkeypatch, abort_active_requests=spy_abort)
     for name in ("z4-nav", "z4-polish"):
         work = tmp_path / name
         work.mkdir()
@@ -786,10 +815,9 @@ def test_fallback_only_partial_post_success_is_remote_only(tmp_path, monkeypatch
         {"id": "a96", "url": "http://a96.local", "concurrency": 1},
     ]
     h = _LaneHarness(tmp_path, monkeypatch, games=2, nodes=nodes, local_slots=1, fallback_only=True)
-    h.mp.setattr(
-        common.weights_client,
-        "post_weights_parallel",
-        lambda alive, *a, **k: [
+    _ed(
+        h.mp,
+        post_weights_parallel=lambda alive, *a, **k: [
             {"id": n["id"], "url": n["url"], "key": "", "c": 1} for n in alive[:1]
         ],
     )
@@ -962,7 +990,7 @@ def test_result_returning_after_close_is_dropped(tmp_path, monkeypatch, lane) ->
         assert release.wait(timeout=30.0), "本机局未被放行（用例内部死锁）"
         return h.manifest(spec.stage, spec.seed)
 
-    monkeypatch.setattr(ed, "run_local_eval_game", _blocking_runner)
+    _ed(monkeypatch, run_local_eval_game=_blocking_runner)
     box: dict = {}
 
     def _run() -> None:
@@ -1020,7 +1048,7 @@ def test_eval_leg_uses_its_own_weights_kind(tmp_path, monkeypatch) -> None:
         seen.append(kw)
         return h.manifest(kw["stage"], kw["seed"]), {}
 
-    h.mp.setattr(common.weights_client, "post_weights_parallel", spy_post)
+    _ed(h.mp, post_weights_parallel=spy_post)
     rows = h.run(fetch)
 
     assert ed.EVAL_WEIGHTS_KIND == "eval"  # 节点侧桶名（协议的一部分）
@@ -1132,7 +1160,7 @@ def test_record_failure_keeps_game_out_of_landed(tmp_path, monkeypatch) -> None:
             raise KeyError("kills")  # eval_row 缺键 = 行未落盘的现实形态
         return orig_eval_row(manifest, **kw)
 
-    monkeypatch.setattr(ed, "eval_row", flaky_eval_row)
+    _ed(monkeypatch, eval_row=flaky_eval_row)
     rows = h.run(fetch)
     bad_seed = int(bad[0]["seed"])
     played = [r for r in rows if r.get("event") == "eval"]
@@ -1169,7 +1197,7 @@ def test_record_transient_failure_retries_then_lands(tmp_path, monkeypatch) -> N
             raise OSError("disk hiccup")  # 首次失败，重试应恢复
         return orig_eval_row(manifest, **kw)
 
-    monkeypatch.setattr(ed, "eval_row", flaky_eval_row)
+    _ed(monkeypatch, eval_row=flaky_eval_row)
     rows = h.run(lambda spec, *_a, **kw: (h.manifest(spec.stage, spec.seed), {}))
     played = [r for r in rows if r.get("event") == "eval"]
     summ = [r for r in rows if r.get("event") == "eval_summary"]
@@ -1225,7 +1253,7 @@ def test_fanout_copy_during_record_is_deduped(tmp_path, monkeypatch) -> None:
         assert all_fetching.wait(timeout=20.0), "3 条腿未能在飞窗口内齐到（用例前提失效）"
         return h.manifest(kw["stage"], kw["seed"]), {}
 
-    monkeypatch.setattr(ed, "eval_row", slow_eval_row)
+    _ed(monkeypatch, eval_row=slow_eval_row)
     box: dict = {}
 
     def _run() -> None:
@@ -1360,7 +1388,7 @@ def test_settled_full_requires_landed_not_claimed(tmp_path, monkeypatch) -> None
             raise KeyError("kills")
         return orig_eval_row(manifest, **kw)
 
-    monkeypatch.setattr(ed, "eval_row", flaky_eval_row)
+    _ed(monkeypatch, eval_row=flaky_eval_row)
     rows = h.run(fetch)
     joined = "\n".join(h.logs)
     assert "settled 满（2/2）" not in joined, "认领满但落盘 1/2 时不得打「settled 满」：" + joined
@@ -1414,8 +1442,8 @@ class _LocalHarness(_Harness):
         本机拿到的那一局必然是本机先失败 — 否则调度快慢会决定「本机有没有撞过一局」。
         """
         common.distribution.weights_push_cache_reset()
-        self.mp.setattr(ed, "run_local_eval_game", fake)
-        self.mp.setattr(common.task_client, "fetch_task", fetch or _never_fetch)
+        _ed(self.mp, run_local_eval_game=fake)
+        _exec(self.mp, fetch_task=fetch or _never_fetch)
         own_gate = gate is None
         gate = gate or threading.Event()
         timer = None
@@ -1460,7 +1488,7 @@ def test_local_transient_retries_are_bounded(tmp_path, monkeypatch) -> None:
     """T3：瞬断回队到 `EVAL_TASK_ATTEMPTS_TRANSIENT` 就停 —— 队列必须收敛。"""
     from worker.local_eval_error import LocalEvalProcessError
 
-    monkeypatch.setattr(ed, "EVAL_TASK_ATTEMPTS_TRANSIENT", 2)
+    _ed(monkeypatch, attempts_transient_max=2)
     h = _LocalHarness(tmp_path, monkeypatch, games=1)
     calls: list[tuple[int, int]] = []
 
@@ -1702,7 +1730,7 @@ def test_eval_rows_and_summary_go_through_the_single_writer(tmp_path, monkeypatc
         seen.append(row)
         real_append(path, row)
 
-    monkeypatch.setattr(ed, "append_jsonl", spy)
+    _ed(monkeypatch, append_jsonl=spy)
     h.run(lambda spec, *a, **kw: (h.manifest(spec.stage, spec.seed), {}))
 
     played = [r for r in seen if r.get("event") == "eval"]
@@ -1765,7 +1793,7 @@ def test_weights_post_pipelines_node_start(tmp_path, monkeypatch) -> None:
             for n in nodes_
         ]
 
-    h.mp.setattr(common.weights_client, "post_weights_parallel", post)
+    _ed(h.mp, post_weights_parallel=post)
     rows, _ = h.play(fetch)
     assert saw["on_alive_passed"], "派发器没把 on_alive 传给权重下发（流水线断在参数上）"
     assert saw["pipelined"], "快节点在 POST 收工前没有开跑（旧形态：等最后一个节点就绪）"
@@ -2154,13 +2182,13 @@ def test_post_weights_is_deferred_until_thaw(tmp_path, monkeypatch) -> None:
         post_called.set()
         return [{"id": n["id"], "url": n["url"], "key": "", "c": 1, "baseC": 1} for n in nodes]
 
-    monkeypatch.setattr(common.weights_client, "post_weights_parallel", post)
+    _ed(monkeypatch, post_weights_parallel=post)
 
     def fetch(*_a, **kw):
         kw = dict(_a[0].__dict__) if _a else kw
         return h.manifest(kw["stage"], kw["seed"]), {}
 
-    monkeypatch.setattr(common.task_client, "fetch_task", fetch)
+    _exec(monkeypatch, fetch_task=fetch)
     common.distribution.weights_push_cache_reset()
     arb = eval_arbiter()
     arb.freeze(None)

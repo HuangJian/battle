@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +36,34 @@ class _Slot:
 #: 池线程拿到 `None`（= 「此刻没有轮需要这个节点」的空闲自缩）后的重问间隔。
 #: 线程寿命**只由** `stop`/`_closed` 决定：见 `_node_loop` 里的注释。
 IDLE_POLL_SEC = 0.05
+
+
+@dataclass(frozen=True)
+class ExecPorts:
+    """单局执行面对 hub 三个动词的缝（P0-8 第一百三十四刀，2026-12-04）。
+
+    缺口不是「函数太长」，而是**实现名成了 API**：`fetch_task` / `refresh_weights` /
+    `forget_weights_node` 原先只能 `monkeypatch.setattr(common.task_client, …)` 来编排
+    （`test_eval_dispatch_resilience` 一文件 7 处）——用例知道「谁去取活」以及它住在哪个
+    模块里，于是这三个动词换家就得改一屏用例。
+
+    字段缺省是 `None`（调用点 `(EXEC.x or common.…)` 在**调用时**读模块全局），而不是把
+    函数对象抄进来：别的测试文件仍有直接 patch `common.task_client.fetch_task` 的用例，
+    抄值会让那些 patch 静默失效（= 用例照绿、其实什么都没替换）。
+    """
+
+    #: 取活（`FetchTaskSpec` → `(manifest, files)`）。类型留成裸 `dict` / `list`：
+    #: 这个返回面的字段表还没有契约（`python.refactor.md` P0-4 的剩余项），钉一半反而
+    #: 逼出一个第二套协议。
+    fetch_task: Callable[..., tuple[dict, list]] | None = None
+    #: 409「wver not cached here」的就地重发（返回是否成功）。
+    refresh_weights: Callable[..., bool] | None = None
+    #: 任务丢失（404 restart/purge）后清该节点这条腿的 reuse 账本（返回清掉几条）。
+    forget_weights_node: Callable[..., int] | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+EXEC: ExecPorts = ExecPorts()
 
 
 class EvalExecutors:
@@ -246,7 +275,8 @@ class EvalExecutors:
             from worker.config import args_rollout_overrides, stage_json_for_args
 
             _ov = args_rollout_overrides(rnd.args)
-            manifest, _files = common.task_client.fetch_task(
+            fetch = EXEC.fetch_task or common.task_client.fetch_task
+            manifest, _files = fetch(
                 common.task_client.FetchTaskSpec(
                     url=nd["url"],
                     auth_key=nd["key"],
@@ -281,10 +311,11 @@ class EvalExecutors:
         except Exception as e:
             err = str(e)[:200]
             transient = common.distribution.is_transient_error(e)
+            refresh = EXEC.refresh_weights or common.weights_client.refresh_weights
             if (
                 isinstance(e, common.distribution.DistError)
                 and e.status == 409
-                and common.weights_client.refresh_weights(
+                and refresh(
                     common.weights_client.RefreshWeightsSpec(
                         node=nd,
                         iter_id=rnd.eval_iter_id,
@@ -300,7 +331,8 @@ class EvalExecutors:
                 transient = True
             task_lost = common.task_client.is_task_lost_error(e)
             if task_lost:
-                common.distribution.forget_weights_node(nd["id"], kind=rnd.weights_kind)
+                forget = EXEC.forget_weights_node or common.distribution.forget_weights_node
+                forget(nd["id"], kind=rnd.weights_kind)
                 transient = True
         wall_sec = round(time.time() - grant.started, 3)
         accepted = rnd.settle_task(
