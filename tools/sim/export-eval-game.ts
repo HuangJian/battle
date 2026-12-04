@@ -41,6 +41,9 @@ import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
 import { isArenaId, resolveArenaStage, arenaLevelOfId } from '../../src/nn/arena-ladder'
 import { decodeStageGrid } from '../../src/nn/config-stage'
+// 归因探针的「能不能赶到」判据：路径代价场（含砖 5 拍/格、钢不可通行），
+// 曼哈顿格距跨关不可比（同一格数在砖墙密集图里要走 3–5 倍时间）。
+import { buildEtaField, etaAt, ETA_UNREACHABLE } from '../../src/nn/eta-field'
 import { START_LIVES, ENEMIES_PER_STAGE, BASE_POS, CELL, GRID, TANK } from '../../src/constants'
 import { type Direction, TICK_MS } from '../../src/constants'
 import { InputRecorder } from '../../src/replay/InputRecorder'
@@ -1007,6 +1010,223 @@ interface EvalResult {
 // ================================================================
 export const POST_THAW_WINDOW_TICKS = 60
 
+/**
+ * 败局归因探针的单次采样（2026-12-04，`--loss-probe`）。
+ *
+ * 为什么需要它：`base_destroyed` 已是双方第一大败因（hard 0★ 700 局：God 24.3% /
+ * NN 27.7%，占败局 67–73%），但既有 telemetry 只累计「进环几次 / 拦下几个」，
+ * **不含空间信息** ⇒ 无法区分「玩家在远端追人没回来」与「就守在环边但打不过」。
+ *
+ * 只读 `world`（零 RNG、零决策写入）⇒ 开与不开的轨迹逐字节相同；字段全部是整数，
+ * 浮点只有 `hp`。
+ */
+export interface LossTraceSample {
+  /** 拍号。 */
+  t: number
+  /**
+   * `s` = 每 30 拍周期采样；`e` = 终局那一拍；
+   * `b` = **某辆敌车首次向基地/环墙开火**（`bid`/`bk` 有效，`t` = 该拍）；
+   * `h` = **一次玩家命中**（`es=[targetId, damage]`）——用来量「打伤不打杀」；
+   * `d` = **玩家击杀一辆敌车**（`es=[tankId]`），与 `h` 配对算几发一杀；
+   * `t` = **砖被打掉**（`es=[col, row, byKindIdx]`，`byKindIdx` = 0 玩家 / 1-4 敌种）
+   * ——用来量「哪条防线被凿穿、谁凿的」。
+   */
+  k: 's' | 'e' | 'b' | 'h' | 'd' | 't'
+  /** 玩家中心格；不可用（死亡 / 复活中）= -1。 */
+  pc: number
+  pr: number
+  /** 玩家到基地中心的**曼哈顿**格距；不可用 = -1。 */
+  pd: number
+  /** 玩家 HP 比例（0..1，两位小数）；不可用 = 0。 */
+  hp: number
+  /** 环内（`INTRUDER_RING_CELLS`）已接战活敌数。 */
+  ri: number
+  /** 场上已接战活敌数。 */
+  ne: number
+  /** 基地 HP。 */
+  bh: number
+  /**
+   * 敌车扁平四元组 `[kindIdx, 到基地 Chebyshev 格距, 到玩家曼哈顿格距, tankId]`
+   * （≤40 辆）。tankId 低 16 位——只用于跨采样追踪同一辆车，不参与任何计算。
+   */
+  es: number[]
+  /** 仅 `k:'b'`（首次向基地/环墙开火事件）：开火的敌车 tankId。 */
+  bid?: number
+  /** 仅 `k:'b'`：该敌车的 kind 下标（`ENEMY_KIND_ORDER`）。 */
+  bk?: number
+  /**
+   * 玩家到基地的 **ETA**（拍，`src/nn/eta-field.ts`：空地 1 拍/格、砖 5 拍/格、
+   * 钢不可通行）。不可达 / 玩家不可用 = 255。
+   *
+   * 为什么必须用它而不是曼哈顿格距：曼哈顿不含地形 ⇒ 同一格数在砖墙密集图里
+   * 要多走 3–5 倍时间，**跨关不可比**；ETA 才是「能不能赶到」的真判据。
+   */
+  pl?: number
+  /** 已接战敌人里最小的基地 ETA（拍）；无 = 255。 */
+  en?: number
+  /** `lead = en − pl`：>0 玩家先到（拦得住），<0 敌人先到（来不及）。 */
+  ld?: number
+  /**
+   * 玩家到「最近敌」直线上的第一格阻挡：`0` = 畅通（敌人就在该轴上且中间无阻挡）、
+   * `1` = 砖、`2` = 钢/水/基地/出界、`-1` = 不同轴（本来就没有直线）。
+   * 只在同轴时有意义；它回答「同轴了为什么还是打不到」。
+   */
+  rb?: number
+  /**
+   * 敌方冰冻剩余时长（ms，`world.freezeTimer`）。>0 = 全部敌车静止，
+   * 是**唯一可以自由挑目标的窗口**（`§12.1` 缺陷①：冰冻期还在「谁近打谁」）。
+   */
+  fz?: number
+  /**
+   * 该拍决策链的赢家（`GodAIInput._lastBranch`，即 `recordBranch` 的 `label`）。
+   *
+   * 为什么需要它：前面三轮实验（lane-align / seal / freeze）全部证明
+   * 「跑远了打谁」不是杠杆，真正没被回答的问题是**「玩家为什么往外走」**——
+   * 那是一个候选竞争问题，唯一能读到的现场就是链的赢家标签。没有这个字段，
+   * 所有关于「退防/追击/拾取谁赢」的说法都是推理，不是证据。
+   *
+   * 采样在 `sim.tick()` 之前 ⇒ 该值属于**上一拍**的决策（30 拍粒度下无关）。
+   * 仅 `policy=god` 有；其它执行器留空串。
+   */
+  br?: string
+  /**
+   * 该拍 HUNT/`selectTarget` 锁定的目标 id（`GodAIInput._lastSelectTargetId`）。
+   * 与 `es` 里的 tankId 对齐 ⇒ 能直接看出「玩家在走向谁」。仅 god 臂有，无 = -1。
+   */
+  tg?: number
+  /**
+   * 该拍玩家实际请求的移动方向（`_moveDir`，`''` = 停）。与 `br` 配对：
+   * 分支说了「为什么」，方向说了「做了什么」，两者对不上就是执行层问题。
+   */
+  mv?: string
+  /** 累计击杀（`world.killCount`）。用来直接读「这段窗口到底杀了几个」。 */
+  kc?: number
+}
+
+/**
+ * 一次探针采样（纯函数式读取；`world.allTanks` 是复用缓冲，只读即安全）。
+ * `dPl` 用曼哈顿（近身缠斗判据），`dBase` 用 Chebyshev（与环判据同口径）。
+ */
+function sampleLossTrace(
+  world: World,
+  t: number,
+  k: 's' | 'e',
+  branch?: string,
+  target?: number,
+  move?: string,
+): LossTraceSample {
+  const bcol = BASE_POS.col + 1
+  const brow = BASE_POS.row + 1
+  const p = world.player
+  let pc = -1
+  let pr = -1
+  let pd = -1
+  let hp = 0
+  if (p && p.alive) {
+    pc = Math.floor((p.x + p.w / 2) / CELL)
+    pr = Math.floor((p.y + p.h / 2) / CELL)
+    pd = Math.abs(pc - bcol) + Math.abs(pr - brow)
+    hp = p.maxHp > 0 ? p.hp / p.maxHp : 0
+  }
+  const es: number[] = []
+  let ri = 0
+  let ne = 0
+  // ETA 场必须先建：每个敌人除了格数，还要记「它还要几拍到基地」（砖 5 拍/格）。
+  const field = buildEtaField(world)
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const tk = tanks[i]
+    if (tk.isPlayer || !tk.alive || tk.spawnTimer > 0) continue
+    const ki = enemyKindIndex(tk.kind)
+    if (ki < 0) continue
+    ne++
+    const ec = Math.floor((tk.x + tk.w / 2) / CELL)
+    const er = Math.floor((tk.y + tk.h / 2) / CELL)
+    const dBase = Math.max(Math.abs(ec - bcol), Math.abs(er - brow))
+    if (dBase <= INTRUDER_RING_CELLS) ri++
+    const dPl = pc >= 0 ? Math.abs(ec - pc) + Math.abs(er - pr) : -1
+    // 七元组：kind / 到基地 Chebyshev / 到玩家曼哈顿 / tankId / 到基地 ETA /
+    // **col / row**。col,row 是必须的：射程全图，能不能打到只取决于**同轴对齐**
+    // （col 或 row 相同）与遮挡，与格距无关 ⇒ 只记距离无法判断任何射击可行性。
+    if (es.length < 280) es.push(ki, dBase, dPl, tk.id, etaAt(field, tk), ec, er)
+  }
+  // 同轴时的视线：玩家到最近敌直线上第一格阻挡（砖/钢/水）。
+  let rayBlock = -1
+  if (pc >= 0) {
+    let nc = -1
+    let nr = -1
+    let nd = 1e9
+    for (let i = 0; i < es.length; i += 7) {
+      const d = Math.abs(es[i + 1]!)
+      if (d < nd) {
+        nd = d
+        nc = es[i + 5]!
+        nr = es[i + 6]!
+      }
+    }
+    if (nc === pc && nr !== pr) {
+      rayBlock = 0
+      const step = nr > pr ? 1 : -1
+      for (let r = pr + step; r !== nr; r += step) {
+        const t = world.tileMap.get(pc, r)
+        if (t === 'brick') {
+          rayBlock = 1
+          break
+        }
+        if (t === 'steel' || t === 'water' || t === 'base') {
+          rayBlock = 2
+          break
+        }
+      }
+    } else if (nr === pr && nc !== pc) {
+      rayBlock = 0
+      const step = nc > pc ? 1 : -1
+      for (let c = pc + step; c !== nc; c += step) {
+        const t = world.tileMap.get(c, pr)
+        if (t === 'brick') {
+          rayBlock = 1
+          break
+        }
+        if (t === 'steel' || t === 'water' || t === 'base') {
+          rayBlock = 2
+          break
+        }
+      }
+    }
+  }
+  const pEta = p && p.alive ? etaAt(field, p) : ETA_UNREACHABLE
+  let eMin = ETA_UNREACHABLE
+  for (let i = 0; i < es.length; i += 7) {
+    const e = es[i + 4]!
+    if (e < eMin) eMin = e
+  }
+  const lead = eMin === ETA_UNREACHABLE ? 999 : pEta === ETA_UNREACHABLE ? -999 : eMin - pEta
+  return {
+    t,
+    k,
+    pc,
+    pr,
+    pd,
+    hp: +hp.toFixed(2),
+    ri,
+    ne,
+    bh: world.baseHp,
+    es,
+    pl: pEta,
+    en: eMin,
+    ld: lead,
+    rb: rayBlock,
+    fz: world.freezeTimer,
+    br: branch,
+    tg: target,
+    mv: move,
+    kc: world.killCount,
+  }
+}
+
+/** 探针采样周期（拍）：与 option 线的 30 拍 replan 节奏对齐，可与 `defense-eta` 报告互印。 */
+export const LOSS_TRACE_STEP = 30
+
 /** 逐局解冻窗口状态（纯数据，住在单局 run 里；不进 World、不进快照）。 */
 export interface PostThawState {
   /** 最近一次解冻的帧号；-1 = 无活动窗口。 */
@@ -1246,6 +1466,35 @@ export function runEvalOne(
   breakSlot = false,
   /** §170 追击承诺（拍；0 = 关）。hier-option 线：让 HUNT 目标承诺 N 拍。 */
   huntCommitTicks = 0,
+  /**
+   * 败局归因探针（2026-12-04，默认 null = 关）：非 null 时每 `LOSS_TRACE_STEP` 拍
+   * push 一条 `LossTraceSample`，终局再 push 一条 `k:'e'`。只读 world，零 RNG ⇒
+   * 开探针不改变轨迹，`--loss-probe` 之外的所有调用逐字节不变。
+   */
+  lossTrace: LossTraceSample[] | null = null,
+  /**
+   * 追尾入车道（2026-12-04，默认 0 = 关）：1 ⇒ `params.huntLaneAlignMode = 1`，
+   * 长距离追击（navDist > 5，A* 段）把导航目标投影到与目标同列/同行的中间点，
+   * 先进入射界轴再沿轴推进。0 ⇒ God 默认链逐字节不变。
+   * 与 `--break-slot` / `--hunt-defend` 同批：只影响 God 参数，不改执行器语义。
+   */
+  huntLaneAlign = 0,
+  /**
+   * 封线列放宽（2026-12-04，默认 0 = 只守基地本体两列）：1 ⇒ 把保护环侧列
+   * （`BASE_POS.col - 1` / `+2`）也纳入 `BaseLaneSeal` 候选。
+   */
+  sealWideCols = 0,
+  /** 封线 leash 距离（格，0 = 用 `DEFAULT_GOD_AI_PARAMS` 的 14）。 */
+  sealCellRange = 0,
+  /** 冰冻期目标选择放宽（2026-12-04，默认 0）：1 ⇒ 不依赖 spectateDual / aggressive。 */
+  freezeBaseAlways = 0,
+  /**
+   * 冰冻窗口目标规划（2026-12-04）。**`-1`（缺省）= 不写覆盖**，跟
+   * `DEFAULT_GOD_AI_PARAMS.freezePlanMode`（当前 2）走 —— 生产口径只能有一个来源。
+   * `0` = **显式关**（A/B 的 A 臂必须是旧逻辑，不能靠「恰好是缺省」来表达）；
+   * `1/2` = 显式模式。扫描旋钮 `FZ_ETA` / `FZ_RAY` 只在 `> 0` 时生效。
+   */
+  freezePlan = -1,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1311,6 +1560,35 @@ export function runEvalOne(
     | null = null
   // 承诺粒度覆盖：0/缺省 ⇒ undefined ⇒ 执行器默认（30），旧调用逐字节不变。
   const replanEvery = replanTicks > 0 ? replanTicks : undefined
+  // God 参数覆盖（只装非默认项；空对象 ⇒ 不传 godParams ⇒ 旧路径逐字节不变）。
+  const godOverride: {
+    huntCommitTicks?: number
+    huntLaneAlignMode?: number
+    baseLaneSealWideCols?: number
+    baseLaneSealCellRange?: number
+    freezeBaseAlways?: number
+    freezePlanMode?: number
+    freezeThreatEta?: number
+    freezePlanRayMax?: number
+  } = {}
+  if (huntCommitTicks > 0) godOverride.huntCommitTicks = huntCommitTicks
+  if (huntLaneAlign > 0) godOverride.huntLaneAlignMode = 1
+  if (sealWideCols > 0) godOverride.baseLaneSealWideCols = 1
+  if (sealCellRange > 0) godOverride.baseLaneSealCellRange = sealCellRange
+  if (freezeBaseAlways > 0) godOverride.freezeBaseAlways = 1
+  if (freezePlan > 0) {
+    godOverride.freezePlanMode = 1
+    // 扫描旋钮（只在 `freezePlan > 0` 的试验臂上生效，缺省不写 ⇒ 生产路径不变）：
+    // `FZ_ETA` = freezeThreatEta（威胁门，拍）、`FZ_RAY` = freezePlanRayMax
+    // （对齐射线途经砖数上限，0 合法 = 只认完全畅通）。
+    const modeEnv = Number(process.env.FZ_MODE)
+    if (Number.isFinite(modeEnv) && modeEnv >= 2) godOverride.freezePlanMode = modeEnv
+    const etaEnv = Number(process.env.FZ_ETA)
+    if (Number.isFinite(etaEnv) && etaEnv > 0) godOverride.freezeThreatEta = etaEnv
+    const rayEnv = Number(process.env.FZ_RAY)
+    if (Number.isFinite(rayEnv) && rayEnv >= 0) godOverride.freezePlanRayMax = rayEnv
+  }
+  const hasGodOverride = Object.keys(godOverride).length > 0
   if (isIntent) {
     exec = new IntentExecutor(world, {
       weightsText: intentWeightsText,
@@ -1326,7 +1604,7 @@ export function runEvalOne(
       defenseEta,
       huntDefend,
       breakSlot,
-      ...(huntCommitTicks > 0 ? { godParams: { ...DEFAULT_GOD_AI_PARAMS, huntCommitTicks } } : {}),
+      ...(hasGodOverride ? { godParams: { ...DEFAULT_GOD_AI_PARAMS, ...godOverride } } : {}),
       turnDiscipline: TURN_DISCIPLINE,
       turnHysteresis: TURN_HYSTERESIS,
       targetModeRule: TARGET_MODE_RULE,
@@ -1373,7 +1651,11 @@ export function runEvalOne(
       followGodNav: policy === 'goal-god',
     })
   } else if (isGod) {
-    exec = new GodAIInput(world, { ...DEFAULT_GOD_AI_PARAMS }, new RNG((seed ^ 0x9e3779b9) >>> 0))
+    exec = new GodAIInput(
+      world,
+      { ...DEFAULT_GOD_AI_PARAMS, ...godOverride },
+      new RNG((seed ^ 0x9e3779b9) >>> 0),
+    )
   } else if (isIntentOracle) {
     exec = new IntentOracleProbe(world, {
       // 与 intent-exec 同源 RNG 派生（同 seed 可复现；两臂 CRN 的对账基础）。
@@ -1734,9 +2016,44 @@ export function runEvalOne(
   let ablateObsScratch: Uint8Array | null = null
 
   const killTraceArr: number[] | null = killTraceOn ? [] : null
+  // 败局归因探针：敌车 id → 首次向基地/环墙开火的拍（`--loss-probe` 独有状态）。
+  // 判据直接复用 `bulletHitsBaseOrRing`（`src/ai/threat-budget.ts:457`，与
+  // `thShotsAtBaseCum` 同源）——**这是「敌人开始打基地」的最早可观测时刻**，
+  // 不是「基地掉血」（那时已经晚了：砖环先被打穿，满血到碎还有 400+ 拍）。
+  const lossBaseShot: Map<number, { tick: number; kind: number }> | null = lossTrace
+    ? new Map()
+    : null
+  // 每发弹只投影一次（子弹存活几十拍，不去重会重复计数）。
+  const lossSeenBullet: Set<number> | null = lossTrace ? new Set() : null
+  // 决策链赢家读取器（`--loss-probe` 专用；`exec` 只在 policy=god 时是 GodAIInput）。
+  // 其它执行器没有 `_lastBranch` ⇒ 返回空串，探针字段留空即可，不影响任何判据。
+  const lossBranchOf = (): string =>
+    (exec as unknown as { _lastBranch?: string } | null)?._lastBranch ?? ''
+  const lossTargetOf = (): number =>
+    (exec as unknown as { _lastSelectTargetId?: number } | null)?._lastSelectTargetId ?? -1
+  const lossMoveOf = (): string =>
+    (exec as unknown as { _moveDir?: string | null } | null)?._moveDir ?? ''
   while (t < maxTicks) {
     // 击杀轨迹（诊断）：每 500 拍一次快照；只读 world.killCount，零 RNG。
     if (killTraceArr && t % 500 === 0) killTraceArr.push(world.killCount)
+    // 首次「射向基地/环墙」：每 tick 扫在飞敌弹，只对新弹做一次弹道投影。
+    if (lossBaseShot && lossSeenBullet) {
+      const flying = world.bullets
+      for (let i = 0; i < flying.length; i++) {
+        const b = flying[i]
+        if (b.isPlayer || b.allegiance !== 'enemy' || lossSeenBullet.has(b.id)) continue
+        lossSeenBullet.add(b.id)
+        if (!bulletHitsBaseOrRing(world, b)) continue
+        const oid = b.ownerId
+        if (!lossBaseShot.has(oid)) {
+          const ki = enemyKindIndex(b.ownerKind)
+          lossBaseShot.set(oid, { tick: t, kind: ki })
+        }
+      }
+    }
+    // 败局归因探针（诊断）：每 LOSS_TRACE_STEP 拍一条；只读 world，零 RNG。
+    if (lossTrace && t % LOSS_TRACE_STEP === 0)
+      lossTrace.push(sampleLossTrace(world, t, 's', lossBranchOf(), lossTargetOf(), lossMoveOf()))
     // metrics v13（切片 5）：成本流按**决策步**采样（与 rollout `buildMetricsRow` 同刻；
     // 逐拍累加会差 K 倍）。四轴只依赖世界状态，不读策略 ⇒ 各 policy 同口径。
     if (t % decisionK === 0) {
@@ -2312,6 +2629,21 @@ export function runEvalOne(
     for (const e of world.consumeEvents()) {
       if (e.type === 'tank_destroyed') {
         if (e.by === 'player' && tel.firstKillTick === undefined) tel.firstKillTick = t - 1
+        // 命中归因探针：玩家击杀的敌车 id（与 `k:'h'` 配对，算「几发一杀」）。
+        if (lossTrace && e.by === 'player' && !e.tank.isPlayer) {
+          lossTrace.push({
+            t: t - 1,
+            k: 'd',
+            pc: 0,
+            pr: 0,
+            pd: -1,
+            hp: 0,
+            ri: 0,
+            ne: 0,
+            bh: 0,
+            es: [e.tank.id],
+          })
+        }
         if (e.tank.isPlayer) {
           tel.playerDeaths++
           // Phase 0（T3①）：谁杀了我 —— 凶手 kind 经 byId 回查（census 表，已死也在）。
@@ -2366,6 +2698,21 @@ export function runEvalOne(
           if (bulletHitsBaseOrRing(world, eb)) tel.thShotsAtBaseCum++
         }
       } else if (e.type === 'terrain_destroyed') {
+        // 防线凿穿探针：谁在哪一格打掉了砖（`--loss-probe` 独有）。
+        if (lossTrace) {
+          lossTrace.push({
+            t: t - 1,
+            k: 't',
+            pc: 0,
+            pr: 0,
+            pd: -1,
+            hp: 0,
+            ri: 0,
+            ne: 0,
+            bh: 0,
+            es: [e.col, e.row, e.by === 'player' ? 0 : 1 + enemyKindIndex(e.by)],
+          })
+        }
         // 本批：brick 桶（真破坏；一弹多格多条事件 ⇒ settle-once 去重）。
         if (e.bulletId !== undefined) {
           const rec = settleAimShot(e.bulletId, true)
@@ -2378,6 +2725,21 @@ export function runEvalOne(
       } else if (e.type === 'enemy_hit') {
         tel.enemyHits++
         hitThisTick = true
+        // 命中归因探针：谁被打、打了几点（`--loss-probe` 独有）。
+        if (lossTrace) {
+          lossTrace.push({
+            t: t - 1,
+            k: 'h',
+            pc: 0,
+            pr: 0,
+            pd: -1,
+            hp: 0,
+            ri: 0,
+            ne: 0,
+            bh: 0,
+            es: [e.targetId, e.damage],
+          })
+        }
         if (winKind === 'freeze' || winKind === 'propShield') tel.hitsInFreezeShieldWindow++
         // Phase 0（T3②④）：分敌种命中 + 首命中目标。
         const hk = e.targetKind
@@ -2543,6 +2905,7 @@ export function runEvalOne(
     }
 
     if (world.state === 'stageclear' || world.state === 'victory' || world.state === 'gameover') {
+      if (lossTrace) lossTrace.push(sampleLossTrace(world, t, 'e', lossBranchOf()))
       // 枚举对齐 simulation-runner 的 SimOutcome：细分（base_destroyed /
       // lives_exhausted）归一为 'gameover' 并经 lossDetail 单独透出，保证
       // ledger/报告与本地批可比（P0-1：此前 'timeout'/'base_destroyed'/
@@ -2554,6 +2917,28 @@ export function runEvalOne(
         outcome = 'stage_clear'
       }
       break
+    }
+  }
+
+  // 败局归因探针：循环统一收口（终局 break 与 timeout 同路）——每辆敌车「首次射向
+  // 基地/环墙」一条 `k:'b'`。这是防守时机的**最早**可观测锚点，比「基地掉血」早
+  // 400+ 拍（砖环先碎、基地后碎）。
+  if (lossTrace && lossBaseShot) {
+    for (const [id, v] of lossBaseShot) {
+      lossTrace.push({
+        t: v.tick,
+        k: 'b',
+        pc: 0,
+        pr: 0,
+        pd: -1,
+        hp: 0,
+        ri: 0,
+        ne: 0,
+        bh: 0,
+        es: [],
+        bid: id,
+        bk: v.kind,
+      })
     }
   }
 
@@ -2918,6 +3303,15 @@ export function main(argv: string[]): void {
   let decisionK = DEFAULT_DECISION_K
   // 可选：整局输入录制 → .replay 目录（训练控制台「导出 replay」）。报告 schema 零变化。
   let replayDir = ''
+  // 败局归因探针输出目录（--loss-probe）：每局一个 jsonl，文件名带 stage/seed ⇒
+  // 分片并行无冲突。缺省空 = 关，报告 schema 逐字节不变。
+  let lossProbeDir = ''
+  // 追尾入车道（--hunt-lane-align）：1 ⇒ 长距离追击目标投影到同列/同行。
+  let huntLaneAlign = 0
+  // 封线列放宽 / leash（--seal-wide-cols / --seal-cell-range）。
+  let sealWideCols = 0
+  let sealCellRange = 0
+  let freezeBaseAlways = 0
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') outDir = argv[++i]
     else if (argv[i] === '--difficulty') difficulty = argv[++i]
@@ -2943,6 +3337,21 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--option-delegate') optionDelegate = true
     // 击杀轨迹诊断（每 500 拍记 killCount；只读 world.killCount，零 RNG）。
     else if (argv[i] === '--kill-trace') killTraceOn = true
+    // 败局归因探针（诊断）：--loss-probe <dir>，每局一个 <stage>-<seed>.jsonl。
+    else if (argv[i] === '--loss-probe') lossProbeDir = argv[++i] ?? ''
+    // 追尾入车道：--hunt-lane-align（God 参数，默认关）。
+    else if (argv[i] === '--hunt-lane-align') huntLaneAlign = 1
+    // 封线列放宽（God 参数，默认关）。
+    else if (argv[i] === '--seal-wide-cols') sealWideCols = 1
+    else if (argv[i] === '--freeze-base-always') freezeBaseAlways = 1
+    else if (argv[i] === '--seal-cell-range') {
+      const n = parseInt(String(argv[++i] ?? ''), 10)
+      if (!Number.isFinite(n) || n < 1 || n > 40) {
+        console.error(`[export-eval-game] --seal-cell-range 必须是 1..40（收到 ${argv[i]}）`)
+        process.exit(2)
+      }
+      sealCellRange = n
+    }
     // 提前回防（仅 hier-option 线）：--defense-eta <拍>；缺省 0 = 关。
     else if (argv[i] === '--defense-eta') {
       const n = parseInt(String(argv[++i] ?? ''), 10)
@@ -3230,6 +3639,7 @@ export function main(argv: string[]): void {
     ...(breakSlot ? { breakSlot } : {}),
     ...(huntCommitTicks > 0 ? { huntCommitTicks } : {}),
   })
+  const lossTraceRows: LossTraceSample[] | null = lossProbeDir ? [] : null
   const res = runEvalOne(
     loadIndex,
     stage,
@@ -3288,7 +3698,21 @@ export function main(argv: string[]): void {
     huntDefendRadius > 0 ? { radius: huntDefendRadius, lead: huntDefendLead } : null,
     breakSlot,
     huntCommitTicks,
+    lossProbeDir ? lossTraceRows : null,
+    huntLaneAlign,
+    sealWideCols,
+    sealCellRange,
+    freezeBaseAlways,
   )
+  // 败局归因探针落盘：每局一个文件（stage/seed 命名 ⇒ 分片并行无写冲突）。
+  // 全量写（不只败局）：分析侧要拿通关局的近终局距离做对照。
+  if (lossProbeDir && lossTraceRows) {
+    mkdirSync(lossProbeDir, { recursive: true })
+    writeFileSync(
+      `${lossProbeDir}/loss-${stageIdx}-${seed}.jsonl`,
+      lossTraceRows.map((r) => JSON.stringify(r)).join('\n') + '\n',
+    )
+  }
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。
   const weightsSha = new Bun.CryptoHasher('sha256').update(weightsText).digest('hex').slice(0, 12)

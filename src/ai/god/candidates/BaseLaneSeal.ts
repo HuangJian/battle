@@ -36,6 +36,19 @@ const standable = (self: GodAIInput, c: number, r: number): boolean => {
   return t !== 'brick' && t !== 'steel' && t !== 'water' && t !== 'base'
 }
 
+/**
+ * 封线列集合。基地本体占 `BASE_POS.col` / `+1` 两列；保护环是 4 列
+ * （`-1 … +2`）。默认只认本体两列（历史行为）；`baseLaneSealWideCols=1`
+ * 把环侧两列也纳入——2026-12-04 实测：Battlement 的中路破环者会从
+ * **col 11 / col 14** 侧面凿环（该局敌人凿痕 44% 落在 4 列上，其中 col 11
+ * 独吞 11 格），而旧判断只守 12/13，等于放着侧面不管。
+ */
+function inSealColumns(self: GodAIInput, col: number): boolean {
+  const bc = BASE_POS.col
+  if (col === bc || col === bc + 1) return true
+  return self.params.baseLaneSealWideCols > 0 && (col === bc - 1 || col === bc + 2)
+}
+
 export function evalBaseLaneSeal(self: GodAIInput, ctx: DecisionContext): boolean {
   const prm = self.params
   if (prm.baseLaneSealMode <= 0 || !self.hasBase || self.aggressive) return false
@@ -65,7 +78,7 @@ export function evalBaseLaneSeal(self: GodAIInput, ctx: DecisionContext): boolea
     const col = tc.col
     const row = tc.row
     // Vertical lane only (see header): the shooter must sit on a base column.
-    if (col !== BASE_POS.col && col !== BASE_POS.col + 1) continue
+    if (!inSealColumns(self, col)) continue
     // Remote shooters only — the near band belongs to baseLaneSentry.
     if (manhattan(col, row, BASE_POS.col, BASE_POS.row) < prm.baseLaneSealMinDist) continue
     const dPlayer = manhattan(pc.col, pc.row, col, row)
@@ -171,7 +184,7 @@ function evalPreSeal(self: GodAIInput, ctx: DecisionContext): boolean {
     const tc = self.tankCell(t)
     const col = tc.col
     const row = tc.row
-    if (col !== BASE_POS.col && col !== BASE_POS.col + 1) continue
+    if (!inSealColumns(self, col)) continue
     if (row >= BASE_POS.row - 1) continue
     const sealRow = sealRowFor(col, row)
     if (sealRow < 0) continue

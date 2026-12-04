@@ -11,6 +11,7 @@ import { targetValue, enemyDeadline, killAssessment, countRingBrickCells } from 
 import { coveragePlanImpl } from './CoveragePlanner'
 import type { ActionId } from './DecisionCore'
 import { blocksBullet } from './Chokepoint'
+import { freezePlanTarget } from './FreezePlan'
 
 import { manhattan } from '../../utils/helpers'
 
@@ -1763,7 +1764,15 @@ function freezeChaseTarget(
   baseCol: number,
   baseRow: number,
 ): Cell {
-  const freezeBaseFirst = self.params.freezeBasePriority > 0 && self.hasBase && w.spectateDual
+  // `spectateDual` 只在 Game.ts 的双人观战路径为 true，`World` 默认 false，
+  // 而 runEvalOne / 训练环境从不设它 ⇒ 原条件 `&& w.spectateDual` 让整个
+  // 「冰冻期按基地距离选目标」静默失效（2026-12-04 实测：Labyrinth 一局
+  // 1170 拍冰冻窗口，玩家全程在左上角打 d22/d24 的敌人，离基地 9 格的那辆
+  // 一次没碰）。`freezeBaseAlways=1` 解除这条依赖。
+  const freezeBaseFirst =
+    self.params.freezeBasePriority > 0 &&
+    self.hasBase &&
+    (w.spectateDual || self.params.freezeBaseAlways > 0)
   let best = enemies[0]
   let bestDist = Infinity
   for (let ti = 0; ti < enemies.length; ti++) {
@@ -2251,8 +2260,23 @@ function selectTargetUncached(self: GodAIInput, playerCell: Cell): Cell | null {
   // release threshold) — drop the latch so the next entry is immediate again.
   self._defenseReturnLatch = false
 
+  // 冰冻窗口目标规划（2026-12-04）：威胁优先 + 对齐位通行代价 + 窗口利用率。
+  // 放在两条 `freezeChaseTarget` 之前 —— 它是那两条的替代实现，不是叠加：
+  // 旧路径「打离玩家最近的」/「打离基地最近的（曼哈顿）」都无法表达「走到哪个
+  // 对齐格、之后还能顺手杀谁」。命中时返回对齐射击位（不是敌人格）。
+  if (w.freezeTimer > 0 && self.params.freezePlanMode > 0) {
+    const plan = freezePlanTarget(self, w, playerCell, enemies)
+    if (plan) {
+      countBranch(self, 'freezePlan')
+      return plan
+    }
+  }
   // Aggressive mode (freeze): chase nearest — see freezeChaseTarget().
   if (self.aggressive) return freezeChaseTarget(self, w, playerCell, enemies, baseCol, baseRow)
+  // 冰冻期是**唯一可以自由挑目标的窗口**（敌人不动）：此时威胁判据是「谁离基地近」，
+  // 不是「谁离我近」。原实现只在 aggressive 下走这条路 ⇒ 常态冰冻期完全不挑目标。
+  if (w.freezeTimer > 0 && self.params.freezeBaseAlways > 0)
+    return freezeChaseTarget(self, w, playerCell, enemies, baseCol, baseRow)
 
   // §88: 据守咽喉要地 gate — see chokepointHoldGate().
   if (self.params.chokepointMode > 0 && self.hasBase && !baseUnderThreat) {

@@ -1,5 +1,20 @@
 # God AI 冻结签名 golden — tools/probe-det-baseline.sh 全量语料 sha256
-# --- 当前（hard+chaos 0★ 纪元，2026-12-04）---
+# --- 当前（0★ + freezePlanMode 2 纪元，2026-12-04）---
+# 采集：2026-12-04 @ `freezePlanMode: 0 → 2`（DECISIONS §2026-12-04-godai-freeze-plan-negative）。
+#       动因：用户拍板翻模式 2 —— 冰冻期**只在真有基地威胁时**接管目标规划
+#       （威胁优先 + 玩家通行代价到对齐射击位 + 贪心链窗口利用率，`src/ai/god/FreezePlan.ts`）。
+#       影响面：只在拾取冰冻道具后、且威胁门（敌到基地 ETA ≤ `freezeThreatEta`=20 拍）成立时
+#       才改目标 ⇒ 无冰冻结局的轨迹逐字节不变；三组合全漂移（每关都有冰）。
+#       新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000）：
+#         hard    SUITE 0.4858 / win 69%（0★ 无规划 0.4890 / 69% ⇒ Δ−0.32pp，±se 0.0066）
+#         classic SUITE 0.7183 / win 88%（0.7182 / 88% ⇒ Δ+0.01pp）
+#         chaos   SUITE 0.4479 / win 64%（0.4520 / 64% ⇒ Δ−0.41pp，±se 0.0068）
+#       ⇒ 三难度全在 ±se 内、符号不一（两微负一零）⇒ 口径是「无证据更差 / 也无可测更好」。
+#         另一面板（classic35 / seeds 2000000001 起，1400 → 5600 局配对，**赢率**）给
+#         +0.20pp / p=0.39、基毁 −0.16pp、均杀 +0.012；两面板一致地落在噪声内。
+#       ⚠ 出现更强的负读数（≥se）立即改回 0：模式 1（无条件接管）在 1400 局上是 −0.64pp。
+#       相对上一钉 14cc092b（hard+chaos 0★）。
+# --- 历史（hard+chaos 0★ 纪元，2026-12-04）---
 # 采集：2026-12-04 @ hard/chaos `playerStartLevel: 1 → 0`（DECISIONS §2026-12-04-hard-default-0star）。
 #       动因：classic35 评估只覆盖开局 world.playerLevel，复活路径读 difficulty 表 ⇒ 旧
 #       「3 命 0 星」实为「0★ 开 + 死后 1★」（77–79% 的局带 1★ 双倍弹速）；用户裁定改表。
@@ -144,4 +159,4 @@
 # 更新流程（新纪元三件套）：新 DECISIONS 条目 + 重跑 60-seed 基线 + 替换本文件，三者缺一不可
 # ⚠ 本纪元另需连带重标：metrics-v11 评估链金标（lane 落 0 / 过脆 ⇒ 换 seed）与
 #    §168 navstuck OFF 复现腿（A4 已消除该 pin ⇒ 复现腿须显式关 hysteresis）。
-14cc092bd7af022905fb753e932fa51816bc466c88133fa640a94512eee56703
+44493ac6e5654584dffeb126acac4ca1becc677372debb945334e6396c110191

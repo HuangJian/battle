@@ -669,6 +669,20 @@ export class GodAIInput implements InputLike {
   _lastBranch: string = 'navigate'
 
   /**
+   * 冰冻窗口击杀计划的提交态（`FreezePlan.ts`，2026-12-04）。
+   *
+   * 为什么必须**提交**而不是每拍重算：规划返回的是「对齐射击位」格，而这个
+   * 格会随玩家位置变化而变；每拍重算 ⇒ 导航目标每拍漂移 ⇒ A* 反复改路，
+   * 玩家在目标附近来回摆（实测 700 局 −2.50pp、McNemar p=0.0006 的主因之一）。
+   * 旧实现返回的是敌人格（冰冻期静止）所以天然稳定 —— 这里用显式提交复刻那份
+   * 稳定性，同时保留「按通行代价挑位」的选择质量。
+   *
+   * 只在以下时刻失效重算：解冻、新一次冰冻道具续期、当前目标死亡/消失。
+   * 决策状态（非诊断）：`reset()` 清空。
+   */
+  _fzPlan: import('./god/FreezePlan').FreezePlanState | null = null
+
+  /**
    * §290/M0b: intent-tagger 观测状态（src/ai/intent/tagger.ts）。纯观察、零 RNG；
    * 只存于 Input 实例（预注册 §5.1 语义），reset() 清空，不进 World。
    */
@@ -1305,6 +1319,7 @@ export class GodAIInput implements InputLike {
     this._blacklistExpiryFrame = 0
     this._lastSelectTargetId = -1
     this._targetStuckTicks = 0
+    this._fzPlan = null
     // Gap B (plan §3): cache whether this stage has a base. All BASE_POS-
     // dependent logic checks this flag instead of assuming a base exists.
     this.hasBase = this.world.tileMap.hasBase()

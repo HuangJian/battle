@@ -300,6 +300,10 @@ export const DEFAULT_GOD_AI_PARAMS: GodAIParams = {
   // 2026-12-04: HUNT 不可达降级（A*+directMove 双 null ⇒ 换目标/任选可走方向）。
   // 默认 0 = God 默认链逐字节不变；option 执行器在构造时显式开 1。
   huntDegradeMode: 0,
+  // 2026-12-04: HUNT 追尾入车道（长距离追击把目标投影到同列/同行，先进入射界）。
+  // 默认 0 = God 默认链逐字节不变；A/B 通过后按结果翻转。
+  huntLaneAlignMode: 0,
+  laneAlignBlockCells: 2,
   // 2026-12-04: HUNT 逐赋值点打标（纯诊断，默认关）。
   huntMoveTag: 0,
   carveLowerRow: 13,
@@ -511,6 +515,25 @@ export const DEFAULT_GOD_AI_PARAMS: GodAIParams = {
   baseLaneSealMode: 2,
   baseLaneSealMinDist: 8,
   baseLaneSealRange: 14,
+  // 2026-12-04: 封线列放宽到保护环 4 列（默认关，A/B 通过后翻）。
+  baseLaneSealWideCols: 0,
+  // 2026-12-04: 冰冻期不论 aggressive 都按基地距离选目标（默认关，A/B 通过后翻）。
+  freezeBaseAlways: 0,
+  // 2026-12-04: 冰冻窗口目标规划（威胁优先 + 对齐位通行代价 + 贪心链）。
+  // 缺省 **2** = 只在「真有基地威胁」时接管，其余窗口完全走旧逻辑。
+  //   0 = 关（God 默认链逐字节不变）
+  //   1 = 无条件接管（1400 局 −0.64pp / p=0.356 ⇒ 不采用）
+  //   2 = 威胁门控（5600 局 +0.20pp / p=0.39、基毁 −0.16pp、均杀 +0.012
+  //       ⇒ 2026-12-04 用户拍板翻 2：口径是「不比旧逻辑差 + 威胁优先这条语义正确」，
+  //       不是「读数显著为正」，因此遇到更强的负读数要立刻改回 0）
+  freezePlanMode: 2,
+  freezeThreatEta: 20,
+  freezePlanDepth: 4,
+  // 对齐射线途经砖数上限：0 = 只认完全畅通；1–2 允许顺手打穿一格（g=88 的
+  // 11 砖选位就是靠这一条被丢掉）。
+  freezePlanRayMax: 1,
+  // ↑ 冻结期规划打开时 `freezeBaseAlways` 不再生效（被 mode 1/2 整段替代），
+  //   保留作对照臂；两者不要同时开。
   // csb-only（只封「直射基地」的射手，不提前封拆环者）：35×20 上 +0.71pp(t=0.66)
   // vs 含 cbr 的 ±0 —— 拆环威胁太常见，提前封线会把玩家从进攻位拖走。
   baseLaneSealCbr: 0,

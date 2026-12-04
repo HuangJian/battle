@@ -2,7 +2,7 @@
 // Extracted verbatim from think.ts (plan/refactor.trae.md §3.4):
 // the M1 evaluate() closure became this named function; behavior
 // is byte-identical (per-tick determinism gate).
-import { type Direction, BASE_POS, CELL } from '../../../constants'
+import { type Direction, BASE_POS, CELL, GRID } from '../../../constants'
 import { ALL_DIRS } from '../../../utils/direction'
 import { type Cell } from '../../../utils/grid-search'
 import { type GodAIInput, recordBranch } from '../../GodAIInput'
@@ -292,6 +292,139 @@ function tryPixelStuckDirectMove(
  * Nav-target selection for HUNT (§3.7 extraction; body verbatim): nav-stuck
  * center/defense escape (P3.1/§179), M3 survival retreat, else selectTarget.
  */
+/**
+ * 追尾入车道（`huntLaneAlignMode=1`，2026-12-04）。
+ *
+ * 病灶：A* 走走廊（`Navigator` §177 注释原文：*"A* routes AROUND walls through
+ * corridors, so P2 never ends up on an enemy's row/column on open ground"*），
+ * 于是长距离追击永远差一个斜角。实测 700 局：玩家与最近敌同轴率 **20.1%**，
+ * 首个威胁敌追踪 975 拍里同轴累计只有 **90 拍（9.2%）**——射程全图也没用，方向不对。
+ *
+ * 修法：把导航目标从「敌人所在格」换成「**预测**同轴的中间点」。
+ *
+ * **预测而不是现状**（2026-12-04 第二版）：
+ *   · 朝 up/down 的敌车，**列**在运动中是稳定的（它只会沿该列前后走）⇒ 去对齐列；
+ *   · 朝 left/right 的敌车，**行**稳定 ⇒ 去对齐行；
+ *   · 但前方被挡（钢/水/基地/边界）时它必须转轴 ⇒ 转向后它沿**当前所在的行/列**走，
+ *     所以这时要反过来对齐「当前那条横/竖线」。
+ *
+ * 障碍距离就是转向概率的量化：`blocked ≤ laneAlignBlockCells`（默认 2 格）视作
+ * 「多半要转」，直接按转向后的轴对齐；更远则按直行对齐（相当于 P(转) < 0.5 的分界）。
+ *
+ * 三条护栏（都不改已被实测确定的有益行为）：
+ *   · 已同轴 ⇒ 原样返回；
+ *   · **不设距离门槛**：近战同样先入轴再打（2026-12-04 用户裁定；此前
+ *     `navDist ≤ 5` 回退给 directMove，实测同轴率只动 0.5pp）；
+ *   · 投影格是钢/水 ⇒ 原样返回（不可通行，A* 会失败）；砖可以打穿，放行。
+ */
+function laneAlignTarget(self: GodAIInput, pc: Cell, tgt: Cell): Cell {
+  const tk = targetTankFor(self, tgt)
+  if (!tk) {
+    // 拿不到目标车 ⇒ 无法预测，退回「选更近的轴」的静态投影。
+    if (pc.col === tgt.col || pc.row === tgt.row) return tgt
+    return pickAxisCell(
+      self,
+      pc,
+      tgt,
+      Math.abs(pc.col - tgt.col) <= Math.abs(pc.row - tgt.row) ? 'col' : 'row',
+    )
+  }
+  // **预测**同轴：用朝向 + 速度求「相遇格」，不是敌人当前所在格。
+  const ep = interceptCell(self, pc, tk)
+  // 预测点上已经同轴 ⇒ 玩家只要沿当前轴推进就会撞上它，不必换目标。
+  if (pc.col === ep.col || pc.row === ep.row) return tgt
+  const prefer = laneAlignAxis(self, tk)
+  return pickAxisCell(self, pc, ep, prefer)
+}
+
+/** `selectTarget` 的目标车（位置必须与 `tgt` 一致，否则说明目标被别的逻辑改写）。 */
+function targetTankFor(self: GodAIInput, tgt: Cell): Tank | null {
+  const id = self._lastSelectTargetId
+  if (id < 0) return null
+  const tanks = self.world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t.id !== id || !t.alive) continue
+    // 必须与 `tankCellImpl` 同式（Math.round，不是中心格）——2026-12-04 踩过：
+    // 用中心格校验永不匹配，整个预测分支静默退化成「选更近的轴」。
+    const c = Math.round(t.x / CELL)
+    const r = Math.round(t.y / CELL)
+    return c === tgt.col && r === tgt.row ? t : null
+  }
+  return null
+}
+
+/** 把对齐轴落成一个具体的投影格（不可通行则退回原目标）。 */
+function pickAxisCell(self: GodAIInput, pc: Cell, ep: Cell, prefer: 'col' | 'row'): Cell {
+  const cand: Cell = prefer === 'col' ? { col: ep.col, row: pc.row } : { col: pc.col, row: ep.row }
+  const tile = self.world.tileMap.get(cand.col, cand.row)
+  if (tile === 'steel' || tile === 'water') return ep
+  return cand
+}
+
+/** 敌方坦克按 `dir` 与 `speed` 走 `ticks` 拍后的格；`blocked` = 被硬阻挡提前停下。 */
+function predictEnemyCell(
+  self: GodAIInput,
+  tk: Tank,
+  ticks: number,
+): { col: number; row: number; blocked: boolean } {
+  const dx = tk.dir === 'left' ? -1 : tk.dir === 'right' ? 1 : 0
+  const dy = tk.dir === 'up' ? -1 : tk.dir === 'down' ? 1 : 0
+  let col = Math.round(tk.x / CELL)
+  let row = Math.round(tk.y / CELL)
+  if (dx === 0 && dy === 0) return { col, row, blocked: false }
+  const step = Math.max(1, tk.speed) // px/拍（FireControl.ts:506 同口径：距离/speed = 拍）
+  let fx = tk.x
+  let fy = tk.y
+  for (let i = 0; i < ticks; i++) {
+    const nx = fx + dx * step
+    const ny = fy + dy * step
+    const nc = Math.round(nx / CELL)
+    const nr = Math.round(ny / CELL)
+    if (nc < 0 || nr < 0 || nc >= GRID || nr >= GRID) return { col, row, blocked: true }
+    const tile = self.world.tileMap.get(nc, nr)
+    if (tile === 'steel' || tile === 'water' || tile === 'base') return { col, row, blocked: true }
+    fx = nx
+    fy = ny
+    col = nc
+    row = nr
+  }
+  return { col, row, blocked: false }
+}
+
+/**
+ * 相遇格：迭代求 `t ≈ 玩家到敌(t) 的距离`，收敛后返回敌人在 t 拍后的位置。
+ *
+ * 这是「用速度预测」的核心——静态投影（用敌人**当前**格）在长距离追击里必然过时，
+ * 玩家走 10–30 拍过去敌人早转向了（实测追踪时长被拉长 20%）。
+ */
+function interceptCell(self: GodAIInput, pc: Cell, tk: Tank): Cell {
+  let t = manhattan(pc.col, pc.row, Math.round(tk.x / CELL), Math.round(tk.y / CELL))
+  let ep = predictEnemyCell(self, tk, t)
+  for (let i = 0; i < 3; i++) {
+    const nt = manhattan(pc.col, pc.row, ep.col, ep.row)
+    if (nt === t) break
+    t = nt
+    ep = predictEnemyCell(self, tk, t)
+  }
+  return { col: ep.col, row: ep.row }
+}
+
+/**
+ * 该对齐哪一个轴（用**预测格** `ep` 与目标车朝向）。
+ */
+function laneAlignAxis(self: GodAIInput, tk: Tank): 'col' | 'row' {
+  const horizontal = tk.dir === 'left' || tk.dir === 'right'
+  const ahead = predictEnemyCell(self, tk, self.params.laneAlignBlockCells)
+  if (ahead.blocked) {
+    // 到预测点之前就被挡 ⇒ 它必须转轴 ⇒ 转向后沿「当前这条行/列」运动。
+    // 朝 up/down 被挡 ⇒ 转横向 ⇒ 行稳定 ⇒ 对齐行。
+    return horizontal ? 'col' : 'row'
+  }
+  // 前方通畅 ⇒ 它保持朝向 ⇒ 运动轴不变。朝 up/down ⇒ 列稳定。
+  return horizontal ? 'row' : 'col'
+}
+
 function selectHuntNavTarget(
   self: GodAIInput,
   w: World,
@@ -336,7 +469,8 @@ function selectHuntNavTarget(
   } else if (survivalRetreat && self.hasBase) {
     navTarget = self.getDefaultDefensePosition()
   } else {
-    navTarget = self.selectTarget(pc)
+    const raw = self.selectTarget(pc)
+    navTarget = raw && self.params.huntLaneAlignMode > 0 ? laneAlignTarget(self, pc, raw) : raw
   }
   return navTarget
 }
