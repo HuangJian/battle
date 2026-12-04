@@ -49,6 +49,15 @@ from tests.helpers.hub_poll import hub_poll
 TOKEN = "sekret"
 
 
+# P0-8 第一百四十九刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`job_lifecycle.WIRE` 端口、`remote.worker` 的取件/循环/监督动词与 `sys.argv`、
+# `notebook_runtime.PROBES`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 # ---------------------------------------------------------------- ① 头
 
 
@@ -60,7 +69,7 @@ def test_peek_sends_role_header_when_offline(monkeypatch: pytest.MonkeyPatch) ->
         seen.append({"path": spec.path, "headers": dict(spec.headers or {})})
         return 200, b'{"jobs": [], "halt": false}'
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(_fake_request))
     assert W.peek_jobs("http://hub", "t", worker_id="host:1", role=ROLE_OFFLINE) == ([], False)
     assert seen[0]["headers"][ROLE_HEADER] == ROLE_HEADER_VALUE
     assert seen[0]["headers"][WORKER_ID_HEADER] == "host:1"
@@ -74,7 +83,7 @@ def test_peek_sends_no_role_header_by_default(monkeypatch: pytest.MonkeyPatch) -
         seen.append(dict(spec.headers or {}))
         return 200, b'{"jobs": [], "halt": false}'
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(_fake_request))
     assert W.peek_jobs("http://hub", "t") == ([], False)
     assert ROLE_HEADER not in seen[0]
 
@@ -91,7 +100,7 @@ def test_claim_sends_role_header_too(monkeypatch: pytest.MonkeyPatch) -> None:
         seen.append({"path": spec.path, "headers": dict(spec.headers or {})})
         return 200, b'{"job_id": "j", "status": "ok", "lease_token": "t"}'
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(_fake_request))
     assert W.claim_job(ClaimSpec("http://hub", "t", "j" * 16, worker_id="host:1", role=ROLE_OFFLINE))
     assert seen[0]["path"].endswith("/claim")
     assert seen[0]["headers"][ROLE_HEADER] == ROLE_HEADER_VALUE
@@ -125,7 +134,7 @@ def test_worker_loop_forwards_role(
         seen.append({"role": spec.role})
         return None  # once=True ⇒ 立刻干净退出
 
-    monkeypatch.setattr(W, "acquire_job", _fake_poll, raising=True)
+    _set(monkeypatch, W, acquire_job=_fake_poll)
     n = W.worker_loop(
         WorkerLoopSpec(
             base_url="http://hub", token="tok", work_dir=_wd(tmp_path), poll_sec=0.0, once=True, role=ROLE_OFFLINE
@@ -171,14 +180,14 @@ def test_main_offline_flag_reaches_worker_loop(
         seen.update(vars(spec))
         raise SystemExit(0)
 
-    monkeypatch.setattr(W, "worker_loop", _fake_loop, raising=True)
+    _set(monkeypatch, W, worker_loop=_fake_loop)
     monkeypatch.setenv("REMOTE_WORKER_CHILD", "1")
     tok = tmp_path / "t"
     tok.write_text(TOKEN, encoding="utf-8")
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         W.sys,
-        "argv",
-        ["remote.remote_worker", "--poll", "http://x", "--token-file", str(tok), "--offline"],
+        argv=["remote.remote_worker", "--poll", "http://x", "--token-file", str(tok), "--offline"],
     )
     with pytest.raises(SystemExit):
         W.main()
@@ -213,13 +222,13 @@ def test_notebook_pull_worker_adds_offline_flag(
 
         return _Resp()
 
-    monkeypatch.setattr(nbr, "PROBES", dataclasses.replace(nbr.PROBES, hub_open=_fake_open))
+    _set(monkeypatch, nbr, PROBES=dataclasses.replace(nbr.PROBES, hub_open=_fake_open))
     # `supervise_worker` 是**函数内**导入的（`from remote.worker import …`）⇒ 补它的源模块
     def _fake_supervise(argv):
         captured.append(list(argv))
         return 0
 
-    monkeypatch.setattr(W, "supervise_worker", _fake_supervise, raising=True)
+    _set(monkeypatch, W, supervise_worker=_fake_supervise)
     cfg = {
         "hub_url": "http://hub",
         "hub_token": TOKEN,

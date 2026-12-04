@@ -44,7 +44,11 @@
 >
 
 
-## §578 P0-8 第一百四十八刀：最后四个 9 处簇收口（BC 补发 / 热替换 / remote_iter / push 集成，全仓 783 → 753）（2026-12-05）
+## §579 P0-8 第一百四十九刀：四个 8 处簇收口（失败策略 / batch_runner 相位 / TS 离线安装 / worker 归属，全仓 754 → 726）（2026-12-05）
+
+`test_loop_remote_split`（`trainer.loop_remote_fail` 的判决 / 日志 / 致命 HTTP）、`test_batch_runner_phases`（`batch_runner.log` ×6、`BatchStore`、`common.distribution.weights_fingerprint`）、`test_ts_offline_install`（`tailscale_boot` 的安装面及其 `shutil.which` / `subprocess.run`）、`test_worker_offline_cap`（`job_lifecycle.WIRE` ×3、`remote.worker` 的取件 / 循环 / 监督动词与 `sys.argv`、`notebook_runtime.PROBES`）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **8 → 1**，聚焦 **39 passed**；全仓 G21 **754/266 → 726/266**。生产零改动。
+
+## §578 P0-8 第一百四十八刀：最后四个 9 处簇收口（BC 补发 / 热替换 / remote_iter / push 集成，全仓 783 → 754）（2026-12-05）
 
 `test_bc_ingest_backfill`（`bc_ingest.run_epoch_eval` ×4、`hub_http.WIRE` ×4）、`test_remote_hotswap`（两个端口 helper、`remote.worker.worker_loop`、`builtins.print`、`sys.argv`、`common.platform_utils.rmtree_best_effort`——`sys.modules` 的 google/IPython 注入保持 `setitem`）、`test_remote_iter`（既有 `_set` helper 补齐全部调用点：`ITER` 端口、`iter_job.build_iter_spec` 的两处点分字符串、实例上的 `land_iter_ledger`、`loop_steps.log` / `loop_iter_dir.log`；progress-hook 的 `sys.modules` 注入保持 `setitem`）、`e2e/test_push_mode_integration`（两个 `WIRE` 端口 helper、`push_client.time.sleep` / `time`、`loop_transport` / `loop_remote_push` 的派发两动词——点分字符串改按模块对象点名）。单文件 **9 → 1 / 9 → 2 / 9 → 3 / 9 → 1**（后两个文件的 `sys.modules` 注入是 `setitem`/`delitem`，一并计入 G21），聚焦 **134 passed**；全仓 G21 **783/266 → 754/266**。生产零改动。
 

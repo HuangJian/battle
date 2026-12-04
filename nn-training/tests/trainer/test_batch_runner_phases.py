@@ -34,6 +34,15 @@ import trainer.batch_runner as br
 from trainer.batch_lanes import UnitLedger
 from trainer.batch_store import BatchStore
 
+
+# P0-8 第一百四十九刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`batch_runner.log` / `BatchStore`、`common.distribution.weights_fingerprint`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 SRC = (ROOT / "trainer" / "batch_runner.py").read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
 CLS = next(
@@ -297,7 +306,7 @@ def test_settle_marks_the_unit_done_and_records_node_dist(tmp_path, monkeypatch)
     (bid,) = [b["batch_id"] for b in store.all()]
     store.set_units_of(bid, 1)
     lines: list[str] = []
-    monkeypatch.setattr(br, "log", lines.append)
+    _set(monkeypatch, br, log=lines.append)
 
     out = _settle(
         _runner(batch={"batch_id": bid}),
@@ -319,7 +328,7 @@ def test_settle_reopens_the_batch_when_partial(tmp_path, monkeypatch) -> None:
     (bid,) = [b["batch_id"] for b in store.all()]
     store.claim()  # 置 running（reopen 只对 running 生效）
     lines: list[str] = []
-    monkeypatch.setattr(br, "log", lines.append)
+    _set(monkeypatch, br, log=lines.append)
 
     out = _settle(
         _runner(batch={"batch_id": bid}), todo=[(3, 100), (3, 101)], seen={(3, 100)}
@@ -338,8 +347,8 @@ def test_settle_swallows_store_failures(tmp_path, monkeypatch) -> None:
     def boom(*a, **k):
         raise RuntimeError("ledger locked")
 
-    monkeypatch.setattr(br, "BatchStore", boom)
-    monkeypatch.setattr(br, "log", lines.append)
+    _set(monkeypatch, br, BatchStore=boom)
+    _set(monkeypatch, br, log=lines.append)
     out = _settle(_runner(), todo=[(3, 100)], seen={(3, 100)})
     assert out["dropped"] == 0  # 正常返回，异常没外泄
     assert any("mark_unit_done failed" in s for s in lines)
@@ -348,7 +357,7 @@ def test_settle_swallows_store_failures(tmp_path, monkeypatch) -> None:
 def test_provenance_is_loud_when_remote_never_participated(monkeypatch) -> None:
     """两条响亮告警：远端 0 参与但本机跑成 ⇒ 警告「实际全本地」；本机也 0 局 ⇒ 点名权重桶。"""
     lines: list[str] = []
-    monkeypatch.setattr(br, "log", lines.append)
+    _set(monkeypatch, br, log=lines.append)
     prov = br.BatchEvalRunner._log_provenance
     r = _runner()
 
@@ -394,7 +403,7 @@ def test_open_unit_short_circuits_without_weights(tmp_path, monkeypatch) -> None
     """nn 单元没有权重 ⇒ 直接 0 局返回（**相位短路**，不是抛错也不是干等）。"""
     monkeypatch.setenv("EVALBOARD_DATA", str(tmp_path))
     lines: list[str] = []
-    monkeypatch.setattr(br, "log", lines.append)
+    _set(monkeypatch, br, log=lines.append)
     out = br.BatchEvalRunner._open_unit(_runner())
     assert out == {"settled": 0, "total": 0, "dropped": 0}
     assert any("without weights" in s for s in lines)
@@ -407,7 +416,7 @@ def test_open_unit_short_circuits_when_every_pair_is_settled(tmp_path, monkeypat
     weights = tmp_path / "w.json"
     weights.write_bytes(b"{}")
     wver = "deadbeef" * 8  # 指纹固定 => `key16 = wver[:16]` 可预期
-    monkeypatch.setattr(br.common.distribution, "weights_fingerprint", lambda p: wver)
+    _set(monkeypatch, br.common.distribution, weights_fingerprint=lambda p: wver)
     log_path.write_text(
         "\n".join(
             [
@@ -418,7 +427,7 @@ def test_open_unit_short_circuits_when_every_pair_is_settled(tmp_path, monkeypat
         encoding="utf-8",
     )
     lines: list[str] = []
-    monkeypatch.setattr(br, "log", lines.append)
+    _set(monkeypatch, br, log=lines.append)
     r = _runner(
         eval_log=log_path,
         rl_path=str(weights),

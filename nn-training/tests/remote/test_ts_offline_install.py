@@ -16,6 +16,14 @@ import pytest
 import remote.tailscale_boot as ts
 
 
+# P0-8 第一百四十九刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`tailscale_boot` 的安装面，及其 `shutil.which` / `subprocess.run`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _make_tarball(path: Path, bin_dir_name: str = "tailscale_1.102.4_amd64") -> Path:
     """造一个只含 tailscale/tailscaled 可执行占位的官方风格 tarball（strip-components=1）。"""
     root = path / bin_dir_name
@@ -82,7 +90,7 @@ def test_install_falls_back_to_online_when_no_tarball(
             stderr = ""
         return _R()
 
-    monkeypatch.setattr(ts.shutil, "which", lambda *_a, **_k: None)
+    _set(monkeypatch, ts.shutil, which=lambda *_a, **_k: None)
     logs: list[str] = []
     ts.install(
         logs.append,
@@ -110,15 +118,19 @@ def test_ensure_passes_tarball_from_cfg(tmp_path: Path, monkeypatch: pytest.Monk
     def _no_subprocess(*a, **k):
         raise AssertionError("本用例不得起真实子进程（安装/daemon 都要被打桩）")
 
-    monkeypatch.setattr(ts, "install", _fake_install)
-    monkeypatch.setattr(ts.shutil, "which", lambda *_a, **_k: None)
-    monkeypatch.setattr(ts.subprocess, "run", _no_subprocess)
-    monkeypatch.setattr(ts, "state", lambda: "Running")
-    monkeypatch.setattr(ts, "start_daemon", lambda log, order="": "already-running")
-    monkeypatch.setattr(ts, "self_ip", lambda: "100.64.0.9")
+    _set(monkeypatch, ts, install=_fake_install)
+    _set(monkeypatch, ts.shutil, which=lambda *_a, **_k: None)
+    _set(monkeypatch, ts.subprocess, run=_no_subprocess)
+    _set(
+        monkeypatch,
+        ts,
+        state=lambda: "Running",
+        start_daemon=lambda log, order="": "already-running",
+        self_ip=lambda: "100.64.0.9",
+    )
     # `already` 分支会探 `localhost:1055`（userspace SOCKS）——两个地址族各一次真
     # `connect`，本机/沙箱回环被丢包时每次烧 2s（实测本用例 4.02s 全在这里）。
     # 本用例的被测物是「cfg 的 tarball 有没有传到 install」，与代理端口无关 ⇒ 直接钉死。
-    monkeypatch.setattr(ts, "port_listening", lambda _addr: False)
+    _set(monkeypatch, ts, port_listening=lambda _addr: False)
     ts.ensure({"ts_authkey": "k", "ts_tarball": "/data/tailscale.tgz"}, lambda m: None)
     assert seen.get("tarball") == "/data/tailscale.tgz"

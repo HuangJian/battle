@@ -33,6 +33,15 @@ import pytest
 from tests.helpers import source_scan
 from trainer.loop_remote_fail import RemoteFailPolicy
 
+
+# P0-8 第一百四十九刀：全文件唯一一处 `monkeypatch.setattr`。目标都是
+# `trainer.loop_remote_fail` 的模块全局（判决 / 日志 / 致命 HTTP）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 NN_ROOT = Path(__file__).resolve().parents[2]
 RL = NN_ROOT / "trainer"
 
@@ -513,8 +522,12 @@ def test_fail_abort_writes_the_verdict_through_this_modules_seam(
     host = _FailHost()
     verdicts: list[tuple[tuple, dict]] = []
     logs: list[str] = []
-    monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: verdicts.append((a, k)))
-    monkeypatch.setattr(fail_mod, "log", lambda m: logs.append(str(m)))
+    _set(
+        monkeypatch,
+        fail_mod,
+        write_gate_verdict=lambda *a, **k: verdicts.append((a, k)),
+        log=lambda m: logs.append(str(m)),
+    )
     host.policy.abort_node_failure(7, ValueError("node lacks bun"), where="远端 PPO")
 
     assert host.policy.state().leg_aborted is True
@@ -529,9 +542,13 @@ def test_fail_policy_stops_the_leg(monkeypatch: pytest.MonkeyPatch) -> None:
     import trainer.loop_remote_fail as fail_mod
     from common.protocol import JobFailedError
 
-    monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: None)
-    monkeypatch.setattr(fail_mod, "log", lambda m: None)
-    monkeypatch.setattr(fail_mod, "fatal_remote_http", lambda e: None)
+    _set(
+        monkeypatch,
+        fail_mod,
+        write_gate_verdict=lambda *a, **k: None,
+        log=lambda m: None,
+        fatal_remote_http=lambda e: None,
+    )
 
     host = _FailHost()
     rc = host.policy.handle_remote_failure(1, JobFailedError("no bun"))
@@ -554,9 +571,13 @@ def test_cross_cluster_handoff_resolves_to_one_object(monkeypatch: pytest.Monkey
     from trainer.loop_remote_job import RemoteJob
     from trainer.loop_remote_push import PushTransport
 
-    monkeypatch.setattr(fail_mod, "write_gate_verdict", lambda *a, **k: None)
-    monkeypatch.setattr(fail_mod, "log", lambda m: None)
-    monkeypatch.setattr(fail_mod, "fatal_remote_http", lambda e: None)
+    _set(
+        monkeypatch,
+        fail_mod,
+        write_gate_verdict=lambda *a, **k: None,
+        log=lambda m: None,
+        fatal_remote_http=lambda e: None,
+    )
     loop = TrainingLoop.__new__(TrainingLoop)
     loop.jsonl_path = Path("unused.jsonl")
     loop.leg_abort = False
