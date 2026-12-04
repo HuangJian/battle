@@ -52,10 +52,10 @@ class ExecPorts:
     抄值会让那些 patch 静默失效（= 用例照绿、其实什么都没替换）。
     """
 
-    #: 取活（`FetchTaskSpec` → `(manifest, files)`）。类型留成裸 `dict` / `list`：
+    #: 取活（`FetchTaskSpec` → `(manifest, files)`）。类型留成裸 `dict` / `dict`：
     #: 这个返回面的字段表还没有契约（`python.refactor.md` P0-4 的剩余项），钉一半反而
     #: 逼出一个第二套协议。
-    fetch_task: Callable[..., tuple[dict, list]] | None = None
+    fetch_task: Callable[..., tuple[dict, dict]] | None = None
     #: 409「wver not cached here」的就地重发（返回是否成功）。
     refresh_weights: Callable[..., bool] | None = None
     #: 任务丢失（404 restart/purge）后清该节点这条腿的 reuse 账本（返回清掉几条）。

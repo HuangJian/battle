@@ -379,10 +379,25 @@ def test_transient_judgement_defined_once_and_wired() -> None:
     # 瞬断/404/409 的判据与重取随它走——接线判据连它一起扫，否则扫描面只是看起来还在。
     exec_layer = source_scan.read_text(str(root / "worker" / "eval_exec.py"))
     # 两条腿各自执行单局传输：rollout 在 A 层（dispatch + queue_worker），eval 在 exec 层。
+    def _callees(tree: ast.AST) -> set[str]:
+        """调用名；端口形态 `(PORT.x or impl)(…)` 两个操作数**都**算。
+
+        P0-8 第一百三十六刀起 `refresh_weights` 走 `QWORKER`（§566）：只记外层 BoolOp 的
+        文本会让接线判据静默漏掉那个函数本身（“端口化 = 合法摘掉接线”的假绿）。
+        """
+        names: set[str] = set()
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call):
+                continue
+            if isinstance(n.func, ast.BoolOp):
+                names |= {ast.unparse(v) for v in n.func.values}
+            else:
+                names.add(ast.unparse(n.func))
+        return names
+
     rollout_called: set[str] = set()
     for src in a_layers:
-        tree = ast.parse(src)
-        rollout_called |= {ast.unparse(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+        rollout_called |= _callees(ast.parse(src))
     # 接线判据 = rollout 腿整体真的调到了那几个单源函数（AST 调用名，不是源码文本）
     for name in (
         "common.distribution.is_transient_error",

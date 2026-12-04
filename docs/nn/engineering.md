@@ -44,6 +44,61 @@
 >
 
 
+## §566 P0-8 第一百三十六刀：rollout 队列三层宿主端口（`DISPATCH` / `QLOCAL` / `QWORKER`）（2026-12-04）
+
+`tests/trainer/test_rollout_dispatch_resilience.py`（G21 **26**）横跨三个模块，patch 打的是
+「实现名」而不是「能力」：派发器（`trainer.dispatch.run_rollout` / `run_local_rollout` /
+`make_local_pool`）、本机腿（`common.weights_client.post_weights` /
+`common.task_client.cancel_task` / `common.distribution.abort_active_requests`）、队列消费者
+（`common.task_client.fetch_task` / `common.weights_client.post_weights_parallel` /
+`common.weights_client.refresh_weights`）。按**宿主**分三家收端口（与 §564 同一条规矩：不做
+「一个端口穿三个模块」）：
+
+- `trainer/dispatch.py` → `DispatchPorts` / `DISPATCH`：`run_rollout`（三条回退分支共用）/ `make_local_pool` / `run_local_rollout`。
+- `trainer/queue_local.py` → `QueueLocalPorts` / `QLOCAL`：`post_weights` / `cancel_task` / `abort_active_requests`。
+- `trainer/queue_worker.py` → `QWorkerPorts` / `QWORKER`：`fetch_task` / `post_weights_parallel` / `refresh_weights`。
+
+十个字段全部缺省 `None` + 调用点 `(PORT.x or <模块全局>)(…)` **调用时**解析 ⇒ 其余测试文件里
+`patch common.*` 的用例一条都不失效。测试侧三个 helper `_dispatch` / `_qlocal` / `_qworker`
+（都是 `replace(<当前端口>, **over)`，可连调）。
+
+**本刀抓到的真 bug**：第一版把 `node_ping` 也收进 `DISPATCH`，8 个回场用例立刻红 ——
+`dispatch._probe` 与 `queue_local.rescan_nodes` 的 `ping_nodes_parallel` 共用
+`common.distribution.node_ping`，只收派发器这一半 = 回场探活打真端点（`a97.local` 解析失败）⇒
+节点永不回场、`nodeRearmLimit` 上界用例等不到收工信号。据此把 `node_ping` 从端口里**退出**
+（写进 `DispatchPorts` docstring），测试侧继续打全局单点。这是「多宿主动词不许单边端口化」的
+第三条实例（前两条：`abort_active_requests` @ §565、`forget_weights_node` @ §565）。
+
+**顺带修正（类型面）**：`EXEC.fetch_task` / `LANES.fetch_task` 原先注解 `tuple[dict, list]`，与
+真实现 `common.task_client.fetch_task -> tuple[dict, dict]` 不符；`QWORKER.fetch_task` 的
+`manifest, files = …` 一解包就被 `ty` 抓出 `files: list | dict`（`write_shard` 要 `dict`）。
+三处统一为 `tuple[dict, dict]`（返回面字段表仍无契约，见 §564 的口径）。
+
+**两处共享门禁跟着端口形态扩判（不是删断言）**：
+
+- `tests/common/test_dist_common_poll.py::test_transient_judgement_defined_once_and_wired` 原先记
+  `ast.unparse(n.func)`，端口形态下变成 `"QWORKER.refresh_weights or common.weights_client.refresh_weights"`
+  ⇒ `refresh_weights` 被误判「没接线」。新 `_callees` 对 BoolOp 展开**两个操作数**，并用注释钉住
+  「端口化不得合法摘掉接线」；判据方向反而更严（端口外的裸名也会被记）。
+- `tests/test_python_shape_budget.py`：`_queue_setup` 差两行过 150 ⇒ 池构造抽成模块级
+  `_make_local_pool()`（本就是一段独立的端口调用，不是为数字拆函数）。
+
+单文件 monkeypatch **26 → 20**（三个 helper 本体 + 17 处刻意保留，见下），全仓 G21
+**1,021 → 1,015**（266 文件；私有赋值 230/81、私有 import 1/1 不动）。
+
+刻意保留（都是**被测机制/跨宿主契约**，不是待迁耦合）：
+
+- `compute_code_hash` ×3 / `node_ping` ×2：`codehash_ref` 与回场探活跨模块共用的一致性判据。
+- `validate_result` / `write_shard` ×3：数据面契约 —— 用例包的是**真实现**，断言 callback 顺序与
+  materialize 透传；换成替身等于把被测行为换掉。
+- `forget_weights_node`：Q 层四宿主共用（§565 同因）。
+- `LocalLane.spawn` ×3 / `thread_for` ×1：并发机器本身（`local_slots` 的判据就是「何时起几条线程」）。
+- `log` ×3：日志闸按家分（`disp` / `ql` 各一份，rescan 线程持有自己的模块引用）。
+- `sibling_reuse.resolve_dir` ×1：§564 遗留项，仍是公开函数单点。
+
+遗留：本文件已不是族内第一；下一批按存量是 `test_notebook_runtime`（26）与
+`test_rollout_dispatch_resilience`（20，再收就得动上面那四类契约）。
+
 ## §565 P0-8 第一百三十五刀：B 层通道机器的 `LANES` 端口（2026-12-04）
 
 `tests/trainer/test_batch_eval.py`（G21 单文件第二，**29**）里 22 处是四个能力的替身：

@@ -20,6 +20,7 @@ from __future__ import annotations
 import threading
 import time
 import types
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ import common.task_client
 import common.weights_client
 import trainer.dispatch as disp
 import trainer.queue_local as ql
+import trainer.queue_worker as qw
 from biz.reward_library import METRICS_VERSION
 from tests.helpers.toolchain import stub_toolchain
 from trainer.dispatch_state import DispatchSpec
@@ -49,6 +51,23 @@ GOOD_PING: dict[str, Any] = {
 
 def node_row(nid: str, c: int = 1) -> dict[str, Any]:
     return {"id": nid, "url": f"http://{nid}.local", "concurrency": c}
+
+
+# P0-8 第一百三十六刀：Q 层三个宿主的端口装配（都是 `replace(<当前端口>, **over)`，
+# 同一用例可连调：后一次保留前一次点名的替身）。发出去的仍然是「某宿主需要哪项能力」。
+def _dispatch(monkeypatch, **over: object) -> None:
+    """派发器（`trainer.dispatch`）的探活 + 三条 rollout 腿。"""
+    monkeypatch.setattr(disp, "DISPATCH", replace(disp.DISPATCH, **over))
+
+
+def _qlocal(monkeypatch, **over: object) -> None:
+    """本机腿（`trainer.queue_local`）的 hub 三动词。"""
+    monkeypatch.setattr(ql, "QLOCAL", replace(ql.QLOCAL, **over))
+
+
+def _qworker(monkeypatch, **over: object) -> None:
+    """队列消费者（`trainer.queue_worker`）的 hub 三动词。"""
+    monkeypatch.setattr(qw, "QWORKER", replace(qw.QWORKER, **over))
 
 
 class Harness:
@@ -110,15 +129,17 @@ class Harness:
         self.games = games
         self.local_slots = local_slots
         # 本机腿的测试统一打桩：不启真 bun、不建长驻池。
-        monkeypatch.setattr(disp, "make_local_pool", lambda *a, **k: None)
+        _dispatch(monkeypatch, make_local_pool=lambda *a, **k: None)
         monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "deadbeef")
         stub_toolchain(monkeypatch, disp, "1.1.0")
+        # 探活**不走**端口：派发器与 `queue_local.rescan_nodes` 共用
+        # `common.distribution.node_ping`（只收一半 = 回场用例看不到动画上的节点）。
         monkeypatch.setattr(
             common.distribution,
             "node_ping",
             ping_fn or (lambda *a, **k: dict(GOOD_PING)),
         )
-        monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **k: "kept")
+        _qlocal(monkeypatch, post_weights=lambda *a, **k: "kept")
         monkeypatch.setattr(
             common.distribution, "validate_result", lambda manifest, files, wver, pairs, seen: ""
         )
@@ -131,7 +152,7 @@ class Harness:
             self.refreshed.append({**vars(spec), "node": spec.node["id"]})
             return True
 
-        monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
+        _qworker(monkeypatch, refresh_weights=fake_refresh)
 
         def fake_post(nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None):
             self.post_log.append((kind, self.fetch_n[0]))
@@ -150,7 +171,7 @@ class Harness:
                 out.append(nd)
             return out
 
-        monkeypatch.setattr(common.weights_client, "post_weights_parallel", fake_post)
+        _qworker(monkeypatch, post_weights_parallel=fake_post)
 
     def run(
         self,
@@ -167,7 +188,7 @@ class Harness:
             self.fetch_n[0] += 1
             return fetch(*a, **k)
 
-        self.mp.setattr(common.task_client, "fetch_task", counted)
+        _qworker(self.mp, fetch_task=counted)
         pairs = [(2000, i + 1) for i in range(self.games)]
         return disp.RolloutDispatcher(
             DispatchSpec(
@@ -694,8 +715,7 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
         cancel_seen.set()
         return True
 
-    monkeypatch.setattr(common.distribution, "abort_active_requests", spy_abort)
-    monkeypatch.setattr(common.task_client, "cancel_task", spy_cancel)
+    _qlocal(monkeypatch, abort_active_requests=spy_abort, cancel_task=spy_cancel)
     release = threading.Event()
 
     def fetch(spec, *_a, **kw):
@@ -753,7 +773,7 @@ def test_local_slots_zero_spawns_no_local_threads(tmp_path, monkeypatch) -> None
         return h.manifest()
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
-    monkeypatch.setattr(disp, "run_local_rollout", local_run)
+    _dispatch(monkeypatch, run_local_rollout=local_run)
 
     report = h.run(lambda *_a, **_k: (h.manifest(), {}))
 
@@ -777,7 +797,7 @@ def test_local_slots_caps_initial_local_threads(tmp_path, monkeypatch) -> None:
         real_spawn(self, n)
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
-    monkeypatch.setattr(disp, "run_local_rollout", lambda *_a, **_k: h.manifest())
+    _dispatch(monkeypatch, run_local_rollout=lambda *_a, **_k: h.manifest())
 
     report = h.run(lambda *_a, **_k: (h.manifest(), {}))
 
@@ -808,7 +828,7 @@ def test_local_slots_zero_falls_back_when_remote_dead(tmp_path, monkeypatch) -> 
         return h.manifest()
 
     monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
-    monkeypatch.setattr(disp, "run_local_rollout", local_run)
+    _dispatch(monkeypatch, run_local_rollout=local_run)
 
     def fetch(*_a, **_k):
         raise common.distribution.DistError(503, '{"error":"busy"}')
@@ -1032,10 +1052,9 @@ def test_option_low_routes_to_capable_nodes(tmp_path, monkeypatch) -> None:
         ping_fn=lambda *a, **k: {**GOOD_PING, "optionLowRolloutSupport": True},
     )
     _option_low_harness(h)
-    h.mp.setattr(
-        disp,
-        "run_rollout",
-        lambda *a, **k: (_ for _ in ()).throw(
+    _dispatch(
+        h.mp,
+        run_rollout=lambda *a, **k: (_ for _ in ()).throw(
             AssertionError("capable 节点存在时不得整轮回本机")
         ),
     )
@@ -1068,7 +1087,7 @@ def test_option_low_no_capable_node_falls_back_loudly(tmp_path, monkeypatch) -> 
         seen["pairs"] = list(pairs)
         return {"games": len(pairs)}
 
-    h.mp.setattr(disp, "run_rollout", fake_local)
+    _dispatch(h.mp, run_rollout=fake_local)
 
     def fetch(*_a, **_kw):
         raise AssertionError("无 capable 节点时不得向 pool 派发")
@@ -1098,7 +1117,7 @@ def test_option_low_option_layer_failure_blocks_spawn(tmp_path, monkeypatch) -> 
         h.post_log.append((kind, h.fetch_n[0]))
         return [] if kind == "option" else list(nodes)
 
-    h.mp.setattr(common.weights_client, "post_weights_parallel", fake_post)
+    _qworker(h.mp, post_weights_parallel=fake_post)
 
     def fetch(*_a, **_kw):
         raise AssertionError("缺 option 层的节点不得孵化")

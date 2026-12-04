@@ -124,7 +124,7 @@ class LanesPorts:
     #: 单节点权重下发 → `'kept' | 'purged'`。
     post_weights: Callable[..., str] | None = None
     #: 取活（`FetchTaskSpec` → `(manifest, files)`；返回面契约同 `ExecPorts`）。
-    fetch_task: Callable[..., tuple[dict, list]] | None = None
+    fetch_task: Callable[..., tuple[dict, dict]] | None = None
     #: 本机槽位直跑一局（`EvalGameSpec` → manifest）。
     run_local_eval_game: Callable[..., dict] | None = None
 

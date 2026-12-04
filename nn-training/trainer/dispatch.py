@@ -10,6 +10,8 @@ import secrets
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import common.codehash
@@ -57,6 +59,37 @@ from worker.sibling_reuse import reuse_rollouts
 # `job_seed(runId,it,init_weights_fp)` 在档间可比；未给 env 时保持随机（旧行为逐字节不变）。
 RUN_ID = os.environ.get("NN_VERIFY_RUN_ID") or secrets.token_hex(8)
 
+
+@dataclass(frozen=True)
+class DispatchPorts:
+    """中央队列调度对「探活 + 三条 rollout 腿」的缝（P0-8 第一百三十六刀，2026-12-04）。
+
+    原先这三条腿只能打到**门面模块**上（`trainer.queue_local.run_rollout` /
+    `make_local_pool` / `run_local_rollout`）——`test_rollout_dispatch_resilience` 一文件 5 处。
+    用例知道的不是「派发器委派给哪条腿」，
+    而是「那条腿此刻住在哪个模块的哪个名字下」（`queue_local` 再拆一次就得改用例）。
+
+    字段缺省 `None` ⇒ 调用点 `(DISPATCH.x or x)` 在**调用时**解析（其余测试文件里仍直接
+    patch `ql.*` / `common.*` 的用例一个不失效）。
+
+    刻意**不收**：`node_ping`（Q 层两个宿主共用 —— 派发器的并行探活与
+    `queue_local.rescan_nodes` 的 `ping_nodes_parallel` 都走
+    `common.distribution.node_ping`，只收本模块会让替身一半生效一半不生效）、
+    `log`（本模块有 40+ 个日志点，收端口只会把每行都变长；日志闸按家分，与 `batch_lanes`
+    同口径）、`LocalLane.spawn` / `thread_for`（并发机器本身，用例要看的就是它何时起线程）。
+    """
+
+    #: 纯本机整轮（三条回退分支共用同一个实现）。
+    run_rollout: Callable[..., dict] | None = None
+    #: 本机长驻池（按真 argv 决定要不要建；建不了 = `None` ⇒ 逐局 spawn）。
+    make_local_pool: Callable[..., serve_pool.ServePool | None] | None = None
+    #: 本机逐局执行体（交给 `QueuePlan`）。
+    run_local_rollout: Callable[..., dict] | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+DISPATCH: DispatchPorts = DispatchPorts()
+
 # F6（plan/dist-codehash-stale-fix.md）：dedup 静默排除的显式告警计数。RolloutDispatcher
 # 每迭代新建实例，计数器必须挂模块级才跨轮累积；连续 ≥3 轮 dedup 且非 self ⇒ WARN。
 # 非 dedup 结局（节点 rejoin / restart-requested / dirty-tree / restart-failed）清零。
@@ -70,6 +103,13 @@ DEDUP_STREAK: dict[str, int] = {}
 # _record_agent_meta），差别只在哪一份先被谁 import——两份注释都在解释同一件事。
 mm = _mm
 _record_agent_meta = _record_agent_meta_impl
+
+
+def _make_local_pool(bun: str, rl_path: str, traj_dir: Path, probe, args, wver: str, slots: int):
+    """本机长驻池正文（端口优先）；建不了 ⇒ `None`（本机两腿退回逐局 spawn）。"""
+    return (DISPATCH.make_local_pool or make_local_pool)(
+        bun, rl_path, traj_dir, probe, args, wver, slots
+    )
 
 
 def _raise_on_fatal(stats: dict[str, int], missing: list, iter_id: str) -> None:
@@ -231,7 +271,7 @@ class RolloutDispatcher:
                 "[dist] state_init: local-only round — "
                 "zero pool dispatch; snapshot threaded via --init-snapshot"
             )
-            return run_rollout(bun, rl_path, traj_dir, pairs, args)
+            return (DISPATCH.run_rollout or run_rollout)(bun, rl_path, traj_dir, pairs, args)
 
         # ── P′-4c option-low：节点能力过滤（2026-12-01，集群 rollout）───────────────
         # 旧 agent 没有两层权重入口，也没有 `--pack`：任务会落到 export-rl-rollout
@@ -243,7 +283,7 @@ class RolloutDispatcher:
             ]
             if not capable:
                 log("[dist] option-low: no capable node — local-only round")
-                return run_rollout(bun, rl_path, traj_dir, pairs, args)
+                return (DISPATCH.run_rollout or run_rollout)(bun, rl_path, traj_dir, pairs, args)
             if len(capable) != len(nodes):
                 log(
                     f"[dist] option-low: {len(nodes) - len(capable)} node(s) lack "
@@ -253,7 +293,7 @@ class RolloutDispatcher:
 
         if not nodes:
             log("[dist] no eligible node — falling back to local-only rollout")
-            return run_rollout(bun, rl_path, traj_dir, pairs, args)
+            return (DISPATCH.run_rollout or run_rollout)(bun, rl_path, traj_dir, pairs, args)
         st.policy = policy
         st.task_timeout = task_timeout
         st.window = window
@@ -478,7 +518,7 @@ class RolloutDispatcher:
         # 1.59×，docs/nn/runtime-opt.md §20）。宽度 = 本机槽位数；池起不来或某局跑挂就地回退
         # 一次性 spawn（`make_local_pool` / `serve_pool` 内部带熔断 —— 只慢不错）。
         probe = head_tasks[0] if head_tasks else (tasks[0] if tasks else None)
-        local_pool = make_local_pool(bun, rl_path, traj_dir, probe, args, wver, local_slots)
+        local_pool = _make_local_pool(bun, rl_path, traj_dir, probe, args, wver, local_slots)
         self._pool = local_pool
         all_tasks = list(tasks)  # 全量任务清单（含已划入本机保留段的）——完成判定/missing 口径
         pending: deque[tuple[int, int]] = deque(tasks)
@@ -579,7 +619,7 @@ class RolloutDispatcher:
             cap_full=cap_full, rescan_sec=rescan_sec,
             recover_first_sec=recover_first_sec, rearm_cap=rearm_cap,
             on_shard=self.on_shard, log=log, record_agent_meta=_record_agent_meta,
-            run_local_rollout=run_local_rollout,
+            run_local_rollout=DISPATCH.run_local_rollout or run_local_rollout,
             pending=pending, head_tasks=head_tasks, lock=lock, seen=seen,
             attempts=attempts, streaks=streaks, soft_streaks=soft_streaks,
             results=results, stats=stats, race_drops=race_drops,
