@@ -44,6 +44,42 @@
 >
 
 
+## §567 P0-8 第一百三十七刀：notebook 运行时的三支环境/进程缝（`test_notebook_runtime` 26 → 8）（2026-12-04）
+
+`tests/remote/test_notebook_runtime.py`（G21 **26**）此前已有 `PROBES` / `PROC` / `LOOP` 三个
+装配点，剩下的 26 处是**没有端口可打**的进程级 stdlib 面：`importlib.util.find_spec` /
+`importlib.metadata.version`（torch_xla 探针）、`nbr.run_capture`（探测子进程输出）、
+`nbr.glob.glob` / `nbr.os.readlink` / `builtins.open`（TPU 占用扫描）、
+`pt.shutil.which` / `pt.run_capture`（找 cloudflared）。注意后两组改的是**整仓同一个模块对象**
+（`nbr.glob` 就是 stdlib `glob`、`pt.shutil` 就是 stdlib `shutil`），假实现会漏进同时在跑的
+其它 check。按宿主补三处，不做跨模块大端口：
+
+- `RuntimeProbes` 补 `find_spec` / `dist_version`：torch_xla「装没装 / 什么版本」是环境读数，
+  与两个设备探针同宿主；`resolve_device` 的 torch 坏掉分支也改用 `PROBES.find_spec("paddle")`
+  （不再函数内 import）。
+- `NotebookPorts` 补 `capture`（`_run_probe` 的输出面，注解 `subprocess.CompletedProcess[str]`，
+  **不是 `Any`** —— 第一版写成 `Any` 被 G14 当场红）与 `find_cloudflared`（推模式依赖查找；
+  测试不再穿过 `push_tunnel` 去改 stdlib `shutil.which`）。
+- 新 `TpuPorts` / `TPU`：`glob` / `readlink` / `cmdline` 三件只读事实。`_read_cmdline(pid)`
+  把原来的 `builtins.open` 读法收成默认实现；测试侧只看「哪个 pid 的 cmdline 是什么」，
+  不再伪造 `open` 的全局行为。
+
+测试侧：`_set_probes` / `_proc` 各补新字段，新 `_tpu_scan` helper（唯一装配点）；两处
+`bc_job.resolve_ppo_backend` 的「patch + 手工 restore」去掉手工 restore（monkeypatch 自动收线）。
+单文件 monkeypatch **26 → 8**（四个 helper 本体 + 1 处后端接线 + 3 处 `urllib.request`
+代理面），全仓 G21 **1,015 → 997**（266 文件；私有赋值 230/81、私有 import 1/1 不动）。
+
+刻意保留：
+
+- `_set_probes` / `_proc` / `_loop` / `_tpu_scan`：四个装配点本体（各 1 处），迁移的入口。
+- `bc_job.resolve_ppo_backend`：测的是「判据只有一份」的接线，换掉被测对象就没意义。
+- `urllib.request.ProxyHandler` / `build_opener` / `urlopen` ×3：被测的就是 `_hub_open`
+  的代理感知实现（2026-10-28 真机事故的回归），换端口等于把被测逻辑换掉。
+
+门禁首轮全量红两条：`test_any_budget` 抓到上面那句 `Any`（已改真返回类型）；
+`test_rollout_scratch` 的 5s 上界在并行负载下实测 5.12s，单跑绿（计时用例 flake，与本刀无关）。
+最终全量 nn 门禁绿（60s，7,557 passed / 5 skipped）。
+
 ## §566 P0-8 第一百三十六刀：rollout 队列三层宿主端口（`DISPATCH` / `QLOCAL` / `QWORKER`）（2026-12-04）
 
 `tests/trainer/test_rollout_dispatch_resilience.py`（G21 **26**）横跨三个模块，patch 打的是
