@@ -23,6 +23,14 @@ from remote.offline_boot import CourseRunSpec, RunArgvSpec
 from tests.helpers.offline_fixtures import local_root, make_local_artifacts, pack_bundle
 
 
+# P0-8 第一百四十六刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`offline_boot` 的五个动词、交付模块的打包函数、`run_loop` 两动词）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _forbid(*_a, **_kw):
     raise AssertionError("push 腿不许碰 hub（探活/取包/取锚点都是 HTTP 出站）")
 
@@ -60,12 +68,16 @@ def _run_push_course(
     def fake_ts(p, log, **kw):
         calls.append("ensure_ts_tree")
 
-    monkeypatch.setattr(offline_boot, "obtain_pack", _forbid)
-    monkeypatch.setattr(offline_boot, "hub_candidates", _forbid)
-    monkeypatch.setattr(offline_boot, "probe_hub", _forbid)
-    monkeypatch.setattr(offline_boot, "fetch_resume", _forbid)
-    monkeypatch.setattr(offline_boot, "ensure_code", fake_code)
-    monkeypatch.setattr(offline_boot, "ensure_ts_tree", fake_ts)
+    _set(
+        monkeypatch,
+        offline_boot,
+        obtain_pack=_forbid,
+        hub_candidates=_forbid,
+        probe_hub=_forbid,
+        fetch_resume=_forbid,
+        ensure_code=fake_code,
+        ensure_ts_tree=fake_ts,
+    )
     seen: list[str] = []
     logs: list[str] = []
 
@@ -182,7 +194,7 @@ def test_push_course_skips_the_deliverable_zip(
         calls.append("zip")
         return None
 
-    monkeypatch.setattr(deliverable, "package_deliverable", _record_zip)
+    _set(monkeypatch, deliverable, package_deliverable=_record_zip)
     pack = pack_bundle(tmp_path / "task-c5-gae.zip")
     _argv, logs = _run_push_course(tmp_path, monkeypatch, pack=pack, outbox=tmp_path / "ob")
     assert calls == []
@@ -250,8 +262,12 @@ def test_run_loop_main_passes_stop_file_to_run_standalone(
         seen.append(setup)
         return {"it_end": 0, "run_state": "noop", "artifacts": {"dir": "d", "zip": ""}}
 
-    monkeypatch.setattr(run_loop, "load_planned_manifest", lambda _root: ({"start_it": 0}, {}))
-    monkeypatch.setattr(run_loop, "run_standalone", _spy)
+    _set(
+        monkeypatch,
+        run_loop,
+        load_planned_manifest=lambda _root: ({"start_it": 0}, {}),
+        run_standalone=_spy,
+    )
     stop = tmp_path / "stop"
     rc = run_loop.main(["--artifacts", str(tmp_path), "--stop-file", str(stop)])
     assert rc == 0

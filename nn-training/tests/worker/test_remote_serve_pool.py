@@ -37,6 +37,14 @@ from tests.helpers.iter_exec import stub_exec
 from worker.iter_run import IterRunSpec
 from worker.serve_pool import ServePool
 
+
+# P0-8 第一百四十六刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`game_watch` 的轮询常量、`serve_pool` 的判据常量与两动词、`ServePool.spawn`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 # ------------------------------------------------------------------ 桩
 
 #: 一个**两种模式都支持**的 stub 导出器（与真导出器同构：`main(argv)` 跑一局，`--serve` 只是
@@ -329,7 +337,7 @@ def _env_killed_worker(stats: dict) -> bool:
 
 def _fast_poll(monkeypatch: pytest.MonkeyPatch) -> None:
     """把轮询粒度调小（生产 0.5s）——否则超时用例要等秒级。"""
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
 
 
 def _is_stub(path: object) -> bool:
@@ -348,15 +356,11 @@ def _stub_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     real_mode = serve_pool.serve_mode_for
     real_capable = serve_pool.serve_capable
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         serve_pool,
-        "serve_mode_for",
-        lambda p: real_mode(p) or ("rollout" if _is_stub(p) else None),
-    )
-    monkeypatch.setattr(
-        serve_pool,
-        "serve_capable",
-        lambda argv: real_capable(argv) or (bool(argv) and _is_stub(argv[0])),
+        serve_mode_for=lambda p: real_mode(p) or ("rollout" if _is_stub(p) else None),
+        serve_capable=lambda argv: real_capable(argv) or (bool(argv) and _is_stub(argv[0])),
     )
 
 
@@ -545,8 +549,7 @@ def test_try_capture_declines_on_err_like_try_pool(tmp_path: Path) -> None:
 def test_slow_warn_line_carries_the_kind_and_where(tmp_path: Path, monkeypatch) -> None:
     """慢局告警要能被 eval/rollout 两腿分辨（`kind`）且带现场（`where`）。"""
     _fast_poll(monkeypatch)
-    monkeypatch.setattr(game_watch, "SLOW_GAME_WARN_SEC", 0.05)
-    monkeypatch.setattr(game_watch, "GAME_MAX_ATTEMPTS", 4)
+    _set(monkeypatch, game_watch, SLOW_GAME_WARN_SEC=0.05, GAME_MAX_ATTEMPTS=4)
     script = _write_stub(tmp_path, _STUB_HANGS_ON_TASK, name="stub_hang_task.py")
     msgs: list[str] = []
     pool = ServePool(sys.executable, tmp_path, 1, msgs.append, entry=script.name)
@@ -750,7 +753,7 @@ def test_breaker_stops_replenishing_but_keeps_serving_warm_workers(
     """
     _fast_poll(monkeypatch)
     # 一处超时就熔断（池小 ⇒ 阈值起步 4；这里把阈值打到 1，隔离「熔断之后」的行为）
-    monkeypatch.setattr(serve_pool, "FALLBACK_BREAKER_MIN", 1)
+    _set(monkeypatch, serve_pool, FALLBACK_BREAKER_MIN=1)
     script = _write_stub(tmp_path, _STUB_SERVE_SLOW_ONE, name="stub_slow_one.py", slow="7")
     msgs: list[str] = []
     pool = ServePool(sys.executable, tmp_path, 2, msgs.append, entry=script.name)
@@ -879,7 +882,7 @@ def test_start_batches_spawns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     **之前** ⇒ 「文件数」= 已就绪 worker 数的**下界**）。批次纪律（下一批只在前一批全就绪后
     才起）⇒ 计数序列必是 `[0, 0, 2, 2, 4, 4]` 的形状，与负载、与时钟跳变都无关。
     """
-    monkeypatch.setattr(serve_pool, "SPAWN_BATCH_SIZE", 2)
+    _set(monkeypatch, serve_pool, SPAWN_BATCH_SIZE=2)
     ready_dir = tmp_path / "ready"
     script = _write_stub(
         tmp_path, _STUB_SERVE_DELAY, name="stub_delay.py", ready=str(ready_dir), delay="0.25"
@@ -891,7 +894,7 @@ def test_start_batches_spawns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         batch_ready.append(len(list(ready_dir.iterdir())) if ready_dir.is_dir() else 0)
         return real_spawn(self)
 
-    monkeypatch.setattr(serve_pool.ServePool, "spawn", timed)
+    _set(monkeypatch, serve_pool.ServePool, spawn=timed)
     pool = ServePool(
         sys.executable, tmp_path, 6, entry=script.name, ready_timeout_sec=30.0
     )
@@ -1031,7 +1034,7 @@ def test_zero_real_ready_keeps_the_pool_instead_of_closing_it(
     def fast_make(spec: serve_pool.PoolBuildSpec):
         return real_make(dataclasses.replace(spec, ready_timeout_sec=0.3))
 
-    monkeypatch.setattr(iter_rollout.serve_pool, "make_pool", fast_make)
+    _set(monkeypatch, iter_rollout.serve_pool, make_pool=fast_make)
     script = _write_stub(tmp_path, _STUB_SLOW_BOOT, name="stub_slow_boot.py", delay="3600")
     msgs: list[str] = []
     job_dir = tmp_path / "job"

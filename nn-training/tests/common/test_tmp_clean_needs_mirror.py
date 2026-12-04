@@ -28,6 +28,14 @@ NN_ROOT = Path(__file__).resolve().parents[2]
 TOOLS = NN_ROOT.parent / "tools"
 
 
+# P0-8 第一百四十六刀：全文件唯一一处 `monkeypatch.setattr`。目标都是被测脚本模块的
+# 公开注入点（`TMP` / `REPO_ROOT` / `mirror_root` / `transload`）。
+def _set(monkeypatch: Any, target: Any, **over: Any) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _load() -> Any:
     spec = importlib.util.spec_from_file_location("_tmp_clean_mirror_under_test", TOOLS / "tmp-clean.py")
     assert spec and spec.loader
@@ -65,7 +73,7 @@ def test_uncovered_then_covered(tmp_path: Path, monkeypatch: Any) -> None:
     tmp = tmp_path / "tmp"
     course = tmp / "c1"
     _write(course / "training_log.jsonl", "a\n")
-    monkeypatch.setattr(mod, "TMP", tmp)
+    _set(monkeypatch, mod, TMP=tmp)
     root = tmp_path / "lib"
 
     assert mod.uncovered_reason(course, root)  # 无 mirror-meta
@@ -94,7 +102,7 @@ def test_rewrite_compares_sha(tmp_path: Path, monkeypatch: Any) -> None:
     course = tmp / "c2"
     body = '{"1":{"games":1}}'
     _write(course / ".pool-actuals-cache.json", body)
-    monkeypatch.setattr(mod, "TMP", tmp)
+    _set(monkeypatch, mod, TMP=tmp)
     root = tmp_path / "lib"
     digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
     _meta(
@@ -137,16 +145,16 @@ def _fixture(tmp_path: Path, mod: Any, monkeypatch: Any) -> tuple[Path, Path]:
     _write(junk, "junk")
     _old(course / "training_log.jsonl")
     _old(junk)
-    monkeypatch.setattr(mod, "TMP", tmp)
-    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)  # 打印相对路径用
-    monkeypatch.setattr(mod, "mirror_root", lambda: tmp_path / "lib")
+    _set(monkeypatch, mod, TMP=tmp)
+    _set(monkeypatch, mod, REPO_ROOT=tmp_path)  # 打印相对路径用
+    _set(monkeypatch, mod, mirror_root=lambda: tmp_path / "lib")
     return course, junk
 
 
 def test_apply_skips_uncovered_and_deletes_rest(tmp_path: Path, monkeypatch: Any, capsys: Any) -> None:
     mod = _load()
     course, junk = _fixture(tmp_path, mod, monkeypatch)
-    monkeypatch.setattr(mod, "transload", lambda: (True, "指标转存: 同步 0 课"))
+    _set(monkeypatch, mod, transload=lambda: (True, "指标转存: 同步 0 课"))
     rc = mod.main(["--apply", "--keep-runs", "0", "--keep-days", "0", "--force"])
     lines = capsys.readouterr().out.splitlines()
     assert rc == 0
@@ -162,7 +170,7 @@ def test_apply_skips_uncovered_and_deletes_rest(tmp_path: Path, monkeypatch: Any
 def test_transload_failure_skips_ledger_targets(tmp_path: Path, monkeypatch: Any) -> None:
     mod = _load()
     course, junk = _fixture(tmp_path, mod, monkeypatch)
-    monkeypatch.setattr(mod, "transload", lambda: (False, "bun 不在 PATH"))
+    _set(monkeypatch, mod, transload=lambda: (False, "bun 不在 PATH"))
     rc = mod.main(["--apply", "--keep-runs", "0", "--keep-days", "0", "--force"])
     assert rc == 0
     assert course.is_dir()
@@ -178,7 +186,7 @@ def test_no_mirror_deletes_like_before(tmp_path: Path, monkeypatch: Any) -> None
         called["n"] += 1
         return True, ""
 
-    monkeypatch.setattr(mod, "transload", _boom)
+    _set(monkeypatch, mod, transload=_boom)
     rc = mod.main(["--apply", "--no-mirror", "--keep-runs", "0", "--keep-days", "0", "--force"])
     assert rc == 0
     assert called["n"] == 0
@@ -194,7 +202,7 @@ def test_dry_run_previews_uncovered_without_touching(tmp_path: Path, monkeypatch
         called["n"] += 1
         return True, ""
 
-    monkeypatch.setattr(mod, "transload", _count)
+    _set(monkeypatch, mod, transload=_count)
     rc = mod.main(["--keep-runs", "0", "--keep-days", "0"])
     lines = capsys.readouterr().out.splitlines()
     assert rc == 0

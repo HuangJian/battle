@@ -24,6 +24,14 @@ from trainer.eval_dispatch import EvalDispatchSpec
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# P0-8 第一百四十六刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`sys.argv`、`common.distribution.load_dist_config`、`eval_dispatch.dispatch_eval_round`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_eval_a_once_dispatches_through_in_loop_dispatcher() -> None:
     """回归：手动 evalA 必须经 `trainer/eval_dispatch` 派到节点，不得自己串行跑局。
 
@@ -185,7 +193,7 @@ def _ledger_rows(traj: Path) -> list[dict]:
 
 
 def _run_main(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> int:
-    monkeypatch.setattr(sys, "argv", ["eval_a_once.py", *argv])
+    _set(monkeypatch, sys, argv=["eval_a_once.py", *argv])
     return eval_a_once.main()
 
 
@@ -237,8 +245,8 @@ def test_main_baseline_defaults_ckpt_to_course_out(
                 + "\n"
             )
 
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(eval_dispatch, "dispatch_eval_round", _fake_dispatch)
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: {})
+    _set(monkeypatch, eval_dispatch, dispatch_eval_round=_fake_dispatch)
 
     rc = _run_main(monkeypatch, ["--course", str(course_p), "--iter", "0", "--baseline"])
 
@@ -270,8 +278,8 @@ def test_main_baseline_skips_when_summary_landed(
         encoding="utf-8",
     )
     calls: list[str] = []
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(eval_dispatch, "dispatch_eval_round", lambda *a, **k: calls.append("x"))
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: {})
+    _set(monkeypatch, eval_dispatch, dispatch_eval_round=lambda *a, **k: calls.append("x"))
 
     assert _run_main(monkeypatch, ["--course", str(course_p), "--iter", "0", "--baseline"]) == 0
     assert calls == []
@@ -290,8 +298,8 @@ def test_main_requires_ckpt_without_baseline(
     from trainer import eval_dispatch
 
     calls: list[str] = []
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(eval_dispatch, "dispatch_eval_round", lambda *a, **k: calls.append("x"))
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: {})
+    _set(monkeypatch, eval_dispatch, dispatch_eval_round=lambda *a, **k: calls.append("x"))
 
     assert _run_main(monkeypatch, ["--course", str(course_p), "--iter", "27"]) == 2
     assert calls == []
@@ -361,8 +369,8 @@ def _fake_dispatch_recorder(monkeypatch: pytest.MonkeyPatch):
                 + "\n"
             )
 
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(eval_dispatch, "dispatch_eval_round", _fake_dispatch)
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: {})
+    _set(monkeypatch, eval_dispatch, dispatch_eval_round=_fake_dispatch)
     return seen
 
 

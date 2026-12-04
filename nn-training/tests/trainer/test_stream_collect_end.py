@@ -19,9 +19,19 @@ import types
 import common.distribution
 import trainer.loop_round_steps as rsteps
 import trainer.stream as stream
+import worker.cmd as worker_cmd
 from common.contracts import EpisodeLike
 from trainer.loop_round_steps import RoundSteps
 from worker.loop_round import COLLECT_LOCAL, RoundContext
+
+
+# P0-8 第一百四十六刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （stream 两动词、`common.distribution.weights_fingerprint`、`loop_round_steps.eval_gate`、
+# `worker.cmd.course_fp_for_args`、实例上的 `rollout_phase` 壳）。
+def _set(monkeypatch, target, *, raising: bool = True, **over):
+    """给一个模块/实例装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
 
 
 class _NoWaveBackend:
@@ -59,9 +69,8 @@ def test_on_collect_end_fires_once_after_collector_exits(tmp_path, monkeypatch) 
         collector_done.set()
         return {"games": 0}
 
-    monkeypatch.setattr(stream, "run_rollout_queue", fake_queue)
-    monkeypatch.setattr(stream, "completed_pairs", lambda *_a, **_kw: set())
-    monkeypatch.setattr(common.distribution, "weights_fingerprint", lambda _p: "w0")
+    _set(monkeypatch, stream, run_rollout_queue=fake_queue, completed_pairs=lambda *_a, **_kw: set())
+    _set(monkeypatch, common.distribution, weights_fingerprint=lambda _p: "w0")
 
     def on_collect_end() -> None:
         assert collector_done.is_set(), "collector 还没退出就解冻了 eval"
@@ -117,9 +126,8 @@ def test_dispatch_gate_opens_on_drain_and_refreezes_on_refill(tmp_path, monkeypa
         order.append("drained")
         return {"games": 0}
 
-    monkeypatch.setattr(stream, "run_rollout_queue", fake_queue)
-    monkeypatch.setattr(stream, "completed_pairs", lambda *_a, **_kw: set())
-    monkeypatch.setattr(common.distribution, "weights_fingerprint", lambda _p: "w0")
+    _set(monkeypatch, stream, run_rollout_queue=fake_queue, completed_pairs=lambda *_a, **_kw: set())
+    _set(monkeypatch, common.distribution, weights_fingerprint=lambda _p: "w0")
 
     args = types.SimpleNamespace(
         workers=1,
@@ -185,8 +193,8 @@ def test_step_rollout_gate_refcount_survives_drain_refill_cycles(monkeypatch) ->
                 self.trace.append(("end", self.depth))
 
     gate = _Gate()
-    monkeypatch.setattr(rsteps, "eval_gate", lambda: gate)
-    monkeypatch.setattr("worker.cmd.course_fp_for_args", lambda _args: "fp")
+    _set(monkeypatch, rsteps, eval_gate=lambda: gate)
+    _set(monkeypatch, worker_cmd, course_fp_for_args=lambda _args: "fp")
 
     steps = RoundSteps()
     steps.args = types.SimpleNamespace(course_path="c.jsonc")
@@ -213,7 +221,7 @@ def test_step_rollout_gate_refcount_survives_drain_refill_cycles(monkeypatch) ->
         on_dispatch_drained()  # 收官后重复 drain：不得把计数打成负数
 
     # P0-1 第四刀：`rollout_phase` 是组合根上的公开壳（裸 `RoundSteps` 没有它）⇒ 直接注入实例属性。
-    monkeypatch.setattr(steps, "rollout_phase", fake_rollout, raising=False)
+    _set(monkeypatch, steps, rollout_phase=fake_rollout, raising=False)
     ctx = RoundContext(it=1, pairs=[], collect_mode=COLLECT_LOCAL, eval_on_round=False)
 
     assert steps.step_rollout(ctx) is None

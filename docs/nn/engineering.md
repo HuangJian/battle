@@ -44,6 +44,10 @@
 >
 
 
+## §576 P0-8 第一百四十六刀：五个 9 处簇收口（tmp-clean 转存 / push 腿 / evalA / stream 收官 / serve_pool，全仓 863 → 823）（2026-12-05）
+
+五个 9 处文件的目标都是公开注入点：`test_tmp_clean_needs_mirror`（被测脚本模块的 `TMP` / `REPO_ROOT` / `mirror_root` / `transload`）、`test_offline_boot_push`（`offline_boot` 五动词 / 交付模块的打包函数 / `run_loop` 两动词）、`test_eval_a_once`（`sys.argv` / `common.distribution.load_dist_config` / `eval_dispatch.dispatch_eval_round`）、`test_stream_collect_end`（stream 两动词 / `weights_fingerprint` / `loop_round_steps.eval_gate` / `worker.cmd.course_fp_for_args` / 实例上的 `rollout_phase` 壳——helper 加 `raising=` 透传）、`test_remote_serve_pool`（`game_watch` 轮询常量 / `serve_pool` 判据常量与准入两动词 / `ServePool.spawn` / `iter_rollout.serve_pool.make_pool`）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；聚焦 **68 passed**；单文件各 **9 → 1**，全仓 G21 **863/266 → 823/266**。生产零改动。
+
 ## §575 P0-8 第一百四十五刀：三个 10 处簇收口（`test_loop_steps_split` / `test_lifecycle` / `test_boot_wire_guard`，全仓 889 → 863）（2026-12-05）
 
 `test_loop_steps_split` 的 10 处 patch 写的是**点分字符串**（`"trainer.loop_ledger.time.time"` / `"worker.config.load_course"` / `"biz.hot_reload.*"` / `"worker.events.write_event"` / `"trainer.loop_steps.time.time"`）——目标本身都是公开注入点，改成按模块对象点名（顶部 import 六个模块），装配语义与字符串解析逐字相同。`test_lifecycle` 收 `LC` 的 `post_error` / `report_error` / `signal` / `os` / `Path` 与 `lc_mod.shutil.disk_usage`；`sys.modules["torch"]` 那处 `setitem` 保持不动（它不是属性注入，且没有等价接缝）。`test_boot_wire_guard` 收 `tailscale_boot` 的判据常量 / `time.sleep` / `fetch_guarded` / `reroll_decision` 与 `offline_boot.BOOT`。三文件各新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；聚焦 **44 passed**；单文件 **10 → 1 / 10 → 2 / 10 → 1**，全仓 G21 **889/266 → 863/266**。生产零改动。
