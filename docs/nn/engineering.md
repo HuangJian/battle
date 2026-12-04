@@ -44,6 +44,40 @@
 >
 
 
+## §569 P0-8 第一百三十九刀：DAG 守卫的合成账本批装配（`test_remote_dag` 12 → 5）（2026-12-04）
+
+`tests/test_remote_dag.py` 的 12 处 patch 全部打在**测试助手** `tests/helpers/remote_dag.py`
+的四个模块全局（`REMOTE_DIR` / `HUB_DIR` / `WORKER_DIR` / `LAYERS`），生产零改动。把
+「铺合成源码 + 指三个目录 + 换账本」收进既有 `_synth(..., layers=…)` 一处装配（4 处），
+相对 import 用例也改走它（`_synth` 现在会为子目录建 parents）；`DEFERRED_CYCLES` 仍由那一个
+用例显式换。单文件 **12 → 5**。这四个全局是助手**故意**保留的注入面（`package_roots()`
+现读全局，合成源码用例才看得见）——不再往下拆成配置对象：四个全局就是四行，已是下限。
+
+## §568 P0-8 第一百三十八刀：离线腿退役回归的三支宿主端口（`test_offline_leg_retired` 16 → 4）（2026-12-04）
+
+`tests/trainer/test_offline_leg_retired.py`（G21 **16**，另有 12 处私有赋值）的 patch 分住
+五家：`loop_round_steps`（3：log / hold 事实 / 节点配置）、`loop_export`（5：log /
+`weights_fingerprint` / 延迟 import 的 `build_plan` / `build_iter_spec` / 实例方法
+`volume_plan_block`）、`loop_transport`（5：两张 `WarnOnce` 去重桶 / 日志 / rl-config）、
+`loop_remote_drive`（1：log）与 `remote.worker.download_payload`（1）。其中
+`common.distribution` / `common.log` / `worker.plan` / `worker.iter_job` 都是**全仓共享的
+模块对象**，假实现会漏进同时在跑的 check。
+
+按宿主补三处（缺省 `None` + 调用时回退，既有 patch 一条不失效）：
+
+- `StepsPorts` / `STEPS`：`hold_facts`（`Callable[..., HoldFacts]`）+ `load_dist_config`。
+- `ExportPorts` / `EXPORT` + `BundleExporter(host, *, ports=…)`：`log` /
+  `weights_fingerprint` / `build_plan` / `build_iter_spec`。测试用 `_NoVolumePlan` 子类替掉
+  实例级 `volume_plan_block` patch ⇒ 那 5 处全消。
+- `TransportPorts` / `TRANSPORT`：`log` / `load_dist_config` / `retired` / `restore`
+  （`WarnOnce` 没有 `clear()`，干净桶只能整份换新）。新 `_transport` helper 把 5 处收成 1。
+
+还剩 4 处：`remote.worker.download_payload`（「零下载」的直接证据；拒绝发生在
+`land_materials` 之前，无法用异常类型替代）+ `_lrs` / `_transport` 三个装配点本体。
+`loop_remote_drive.log` 那一处改读 `capsys` 捕获的真实 stdout（不再 patch 日志出口）。
+单文件 **16 → 4**；12 处私有赋值是裸 `RoundSteps` 测试替身的字段装配（`_bare_steps`），
+不是可注入的环境事实，未动。全仓 G21 **997 → 978**（两刀合计）。
+
 ## §567 P0-8 第一百三十七刀：notebook 运行时的三支环境/进程缝（`test_notebook_runtime` 26 → 8）（2026-12-04）
 
 `tests/remote/test_notebook_runtime.py`（G21 **26**）此前已有 `PROBES` / `PROC` / `LOOP` 三个

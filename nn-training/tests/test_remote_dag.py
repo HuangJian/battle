@@ -269,7 +269,13 @@ def test_the_graph_matches_a_second_independent_scan() -> None:
 # ─────────────────── ⑧ 判据自证活性（合成源码） ───────────────────
 
 
-def _synth(tmp_path: Path, files: dict[str, str], monkeypatch) -> None:
+def _synth(
+    tmp_path: Path,
+    files: dict[str, str],
+    monkeypatch,
+    *,
+    layers: dict[str, int],
+) -> None:
     """把合成源码铺成 `tmp_path/remote/*.py` 并让账本指向它。
 
     刀 1 后账本跨**两个**包（`remote` + `hub`）⇒ 这里必须把两个目录都指向 tmp
@@ -283,6 +289,7 @@ def _synth(tmp_path: Path, files: dict[str, str], monkeypatch) -> None:
     remote = tmp_path / "remote"
     remote.mkdir()
     for name, src in files.items():
+        (remote / name).parent.mkdir(parents=True, exist_ok=True)
         (remote / name).write_text(src, encoding="utf-8")
     hub = tmp_path / "hub"
     hub.mkdir()
@@ -291,6 +298,7 @@ def _synth(tmp_path: Path, files: dict[str, str], monkeypatch) -> None:
     monkeypatch.setattr(dag, "REMOTE_DIR", remote)
     monkeypatch.setattr(dag, "HUB_DIR", hub)
     monkeypatch.setattr(dag, "WORKER_DIR", worker)
+    monkeypatch.setattr(dag, "LAYERS", layers)
 
 
 def test_detector_catches_a_top_level_cycle(tmp_path: Path, monkeypatch) -> None:
@@ -302,8 +310,8 @@ def test_detector_catches_a_top_level_cycle(tmp_path: Path, monkeypatch) -> None
             "b.py": "from remote.a import y\n",
         },
         monkeypatch,
+        layers={"remote.a": 0, "remote.b": 0},
     )
-    monkeypatch.setattr(dag, "LAYERS", {"remote.a": 0, "remote.b": 0})
     top, deferred, _ = dag.graph()
     assert dag.cycles(top) == [["remote.a", "remote.b"]], dag.cycles(top)
     top_bad, _ = dag.layering_violations(top, deferred)
@@ -319,8 +327,8 @@ def test_detector_catches_an_upward_deferred_edge(tmp_path: Path, monkeypatch) -
             "high.py": "def g():\n    return 1\n",
         },
         monkeypatch,
+        layers={"remote.low": 0, "remote.high": 3},
     )
-    monkeypatch.setattr(dag, "LAYERS", {"remote.low": 0, "remote.high": 3})
     top, deferred, _ = dag.graph()
     _, deferred_bad = dag.layering_violations(top, deferred)
     assert [b[:2] for b in deferred_bad] == [("remote.low", "remote.high")]
@@ -338,8 +346,8 @@ def test_detector_ignores_an_edge_the_ledger_declares_as_a_cycle(
             "y.py": "def back():\n    from remote.x import g\n",
         },
         monkeypatch,
+        layers={"remote.x": 1, "remote.y": 0},
     )
-    monkeypatch.setattr(dag, "LAYERS", {"remote.x": 1, "remote.y": 0})
     monkeypatch.setattr(
         dag, "DEFERRED_CYCLES", {frozenset({"remote.x", "remote.y"}): "合成探针"}
     )
@@ -352,8 +360,12 @@ def test_detector_ignores_an_edge_the_ledger_declares_as_a_cycle(
 
 def test_detector_catches_a_module_the_ledger_forgot(tmp_path: Path, monkeypatch) -> None:
     """合成一个新模块而账本没登记 ⇒ 双向对账必须报「缺登记」。"""
-    _synth(tmp_path, {"new_leaf.py": "import os\n"}, monkeypatch)
-    monkeypatch.setattr(dag, "LAYERS", {"remote.somewhere": 0})
+    _synth(
+        tmp_path,
+        {"new_leaf.py": "import os\n"},
+        monkeypatch,
+        layers={"remote.somewhere": 0},
+    )
     real = set(dag.remote_modules())
     assert sorted(real - set(dag.LAYERS)) == ["remote.new_leaf"]
     assert sorted(set(dag.LAYERS) - real) == ["remote.somewhere"]
@@ -361,20 +373,18 @@ def test_detector_catches_a_module_the_ledger_forgot(tmp_path: Path, monkeypatch
 
 def test_detector_does_not_see_a_relative_import_as_nothing(tmp_path: Path, monkeypatch) -> None:
     """★ 相对 import 必须被展开（否则边静默消失）：`from . import b` 要算 `remote.pkg.b`。"""
-    remote = tmp_path / "remote"
-    (remote / "pkg").mkdir(parents=True)
-    (remote / "pkg" / "a.py").write_text("from . import b\nfrom .b import thing\n", encoding="utf-8")
-    (remote / "pkg" / "b.py").write_text("thing = 1\n", encoding="utf-8")
-    monkeypatch.setattr(dag, "REMOTE_DIR", remote)
-    # 账本跨两个包（刀 1）⇒ hub 侧也必须指向空目录：否则真 `hub/*.py` 会带着它们的
-    # `common.instance_lock` 等边一起入场，而合成包只声明了 `remote.pkg.*` ⇒ 无端 unresolved。
-    monkeypatch.setattr(dag, "HUB_DIR", tmp_path / "hub")
-    # 账本第三个包（刀 3 的 `worker/`）同理：真 worker 模块会带着它们的 `remote.*` 边入场，
-    # 而合成 `known` 里没有那些目标 ⇒ 无端 unresolved（2026-10-27 真被 worker 侧的
-    # remote 边抓到过一次；那条边随后按分层纪律下沉到 `common/`）。
-    (tmp_path / "worker").mkdir()
-    monkeypatch.setattr(dag, "WORKER_DIR", tmp_path / "worker")
-    monkeypatch.setattr(dag, "LAYERS", {"remote.pkg.a": 1, "remote.pkg.b": 0})
+    # 账本跨三个包（刀 1/刀 3）⇒ hub / worker 也必须指向空目录：否则真 `hub/*.py` /
+    # `worker/*.py` 会带着它们的边一起入场，而合成包只声明了 `remote.pkg.*` ⇒ 无端 unresolved。
+    # （2026-10-27 真被 worker 侧的 remote 边抓到过一次；那条边随后按分层纪律下沉到 `common/`。）
+    _synth(
+        tmp_path,
+        {
+            "pkg/a.py": "from . import b\nfrom .b import thing\n",
+            "pkg/b.py": "thing = 1\n",
+        },
+        monkeypatch,
+        layers={"remote.pkg.a": 1, "remote.pkg.b": 0},
+    )
     top, _, unresolved = dag.graph()
     assert top["remote.pkg.a"] == {"remote.pkg.b"}, top
     assert unresolved == {}

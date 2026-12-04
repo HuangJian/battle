@@ -68,6 +68,10 @@ MEMBERS = (
     "export_offline_bundle",
     "export_weights",
     "ts_code_view",
+    # P0-8 第一百三十八刀（2026-12-04）：日志 / 指纹两个私有助手（端口化后从模块级
+    # `log` / `common.distribution` 收到 `self._ports`，留在本对象里）。
+    "_emit",
+    "_fingerprint",
 )
 
 #: `TrainingSteps` 现仅组合远端腿与 in-loop 评估，已无自有方法。
@@ -264,7 +268,7 @@ def _self_calls(path: Path, cls_name: str, method: str) -> set[str]:
 
 
 def test_members_live_in_the_new_home_only() -> None:
-    """五成员定义只在新家；旧家（`TrainingSteps`）零同名定义。"""
+    """成员定义只在新家；旧家（`TrainingSteps`）零同名定义。"""
     got = set(_methods(EXPORT_PY, CLASS)) - {"__init__"}
     assert got == set(MEMBERS), f"新家成员集变了：{sorted(got ^ set(MEMBERS))}"
     left = set(_methods(STEPS_PY, "TrainingSteps"))
@@ -331,6 +335,8 @@ def test_host_surface_is_declared_and_owned_state_is_object_local() -> None:
     }
     assert owned == {
         "_host",
+        # P0-8 第一百三十八刀：本簇的端口句柄（日志 / 指纹 / 计划构造）。
+        "_ports",
         "_ts_code_sha256",
         "_ts_code_zip_path",
         "_replay_converter_sha256",

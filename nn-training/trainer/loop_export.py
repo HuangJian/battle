@@ -103,11 +103,33 @@ class BundleHost(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ExportPorts:
+    """出包腿与外部世界的四件缝（P0-8，2026-12-04）。
+
+    `log` / `weights_fingerprint` 原先只能 `setattr(lx, …)`；`build_plan` / `build_iter_spec`
+    是方法内的延迟 import，用例只能改 **worker 模块的全局名** —— 那是全仓共享的模块对象，
+    假计划构造器会漏进同时在跑的 check。收成端口后 `BundleExporter(host, ports=…)`
+    是唯一注入点；缺省 `None` ⇒ 调用时回退模块全局 / 延迟 import，生产路径逐字不变。
+    """
+
+    log: Callable[[str], None] | None = None
+    weights_fingerprint: Callable[[str], str] | None = None
+    build_iter_spec: Callable[..., dict] | None = None
+    build_plan: Callable[..., dict] | None = None
+
+
+#: 生产缺省端口（调用时解析）。
+EXPORT: ExportPorts = ExportPorts()
+
+
 class BundleExporter:
     """产物出包（6 成员；见本模块头注）。"""
 
-    def __init__(self, host: BundleHost) -> None:
+    def __init__(self, host: BundleHost, *, ports: ExportPorts = EXPORT) -> None:
         self._host = host
+        #: P0-8：本簇的日志 / 指纹 / 计划构造（缺省全走模块全局，见 `ExportPorts`）。
+        self._ports = ports
         #: TS 运行时 zip 的懒建缓存（写在这里、由远端两簇经 `ts_code_view()` 读）。
         self._ts_code_sha256 = ""
         self._ts_code_zip_path: Path | None = None
@@ -115,6 +137,14 @@ class BundleExporter:
         #: 随 kind=ppo job 附件下发；worker 只跑不建）。
         self._replay_converter_sha256 = ""
         self._replay_converter_path = ""
+
+    def _emit(self, msg: str) -> None:
+        """本簇日志出口（端口可换；缺省仍是模块级 `log`，既有 patch 照旧生效）。"""
+        (self._ports.log or log)(msg)
+
+    def _fingerprint(self, out: str) -> str:
+        """起点权重指纹（端口可换；缺省仍是 `common.distribution` 的那一份）。"""
+        return (self._ports.weights_fingerprint or common.distribution.weights_fingerprint)(out)
 
     def ts_code_view(self) -> TsCodeView:
         """本簇懒建缓存的公开读数（用例 / 诊断 / 远端腿共用；不触发打包、不写任何东西）。"""
@@ -184,7 +214,7 @@ class BundleExporter:
         sha = hashlib.sha256(out.read_bytes()).hexdigest()
         self._replay_converter_path = str(out)
         self._replay_converter_sha256 = sha
-        log(f"[run_rl] replay 转换器 bundle: {out.name} sha={sha[:12]}… ({out.stat().st_size} B)")
+        self._emit(f"[run_rl] replay 转换器 bundle: {out.name} sha={sha[:12]}… ({out.stat().st_size} B)")
         return str(out), sha
 
     def volume_plan_block(self, it: int) -> dict | None:
@@ -251,7 +281,7 @@ class BundleExporter:
         except ValueError as e:
             raise SystemExit(f"[run_rl] it{it}: rotation 配置非法（{e}）——修好课程再导出") from e
         if str(getattr(args, "rotation_mode", "") or ""):
-            log(f"[run_rl] it{it}: {_describe_window(window, stages)}（采集/配额按窗口）")
+            self._emit(f"[run_rl] it{it}: {_describe_window(window, stages)}（采集/配额按窗口）")
         # `agg` 与本地链同源（`--est-agg`，2026-10-21 评审 #8）：两侧不同值 = 同一轮两份反解。
         agg = str(getattr(args, "est_agg", "latest") or "latest")
         # ★ 2026-10-28（云机轮换）：开了轮换 ⇒ est 一次按**全关**取（窗口外的关也要有估计，
@@ -334,15 +364,15 @@ class BundleExporter:
             # ★ 2026-10-15（J1）：课程无限 ⇒ **放行**，导出**开区间段**（终点 = 段长，不是课程预算）。
             #   v1 在这里 `raise SystemExit`，正是现场「离线包不支持 iters 0」的拒因之一。
             #   响亮打一行（放行但改变默认段长，不能静默）。
-            log(
+            self._emit(
                 "[run_rl] 课程声明 iters<=0（无限）——导出**开区间段**：终点由段长定"
                 f"（--run-iters >0 = N 轮；缺省 = 段长 {RUN_SEGMENT_DEFAULT_ITERS} 轮，"
                 "可用 --run-max-iters 改；**没有上界**）"
             )
         # ★ 2026-10-15：包的起点（`init_weights.json`）与 `wver` 都取自 `args.out` —— 云机要把它
         #   当权重装载（`JSON.parse`），delta 容器会让整段在 PPO 之前死；读侧先落地（幂等）。
-        weights_standard.ensure_standard_weights(args.out, log=log)
-        if it <= 1 and not common.distribution.weights_fingerprint(args.out):
+        weights_standard.ensure_standard_weights(args.out, log=self._emit)
+        if it <= 1 and not self._fingerprint(args.out):
             raise SystemExit(
                 f"[run_rl] --export-bundle: 没有起点权重（{args.out}）——先跑至少一轮，"
                 "或把已有权重放到 --out 指向的位置"
@@ -351,7 +381,7 @@ class BundleExporter:
         from worker.plan import RUN_NODE_LABEL, PlanSpec, build_plan, dump_plan, planned_iters
         from worker.stage_rotation import recipe_from_args
 
-        wver = common.distribution.weights_fingerprint(args.out)
+        wver = self._fingerprint(args.out)
         # 节点并发（2026-10-09，plan/course-workers-removal §3-S2-3）：**0 = 节点自定**
         # （wire 语义），不再回退 `args.workers`（训练机配额 ≠ 云机规模）。
         # 注：计划块里的 `workers` 是「导出机规模」的老位置（`build_plan` 仍把 0 钳成 1）——
@@ -359,7 +389,7 @@ class BundleExporter:
         # 节点侧 `with_rollout_workers` 照旧覆盖 ⇒ 这条腿口径不变（§3 S2-3 的注解）。
         workers = int(getattr(args, "remote_iter_workers", 0) or 0)
         game_timeout = float(getattr(args, "remote_iter_game_timeout", 0.0) or 0.0)
-        spec = build_iter_spec(
+        spec = (self._ports.build_iter_spec or build_iter_spec)(
             args,
             pairs,
             wver=wver,
@@ -368,7 +398,7 @@ class BundleExporter:
             hub_bun=str(self._host.bun or "bun"),
             node_label=RUN_NODE_LABEL,
         )
-        plan = build_plan(
+        plan = (self._ports.build_plan or build_plan)(
             PlanSpec(
                 args=args,
                 it=it - 1,
@@ -384,10 +414,10 @@ class BundleExporter:
                 # 开区间段的段长（`--run-max-iters`；0 = 用缺省段长）——有限课程上只缩短、
                 # 永不拒（2026-11-22 起程序不设上界）；与 `common/manifest.py` 的注释同一件事。
                 max_segment_iters=int(getattr(args, "run_max_iters", 0) or 0),
-                log=log,
+                log=self._emit,
             )
         )
-        log(
+        self._emit(
             f"[run_rl] 全离线导出：it{it} → it{plan['end_it']}"
             f"（{len(planned_iters(plan))} 轮）——本轮不训练、不等待"
             + (
@@ -414,8 +444,8 @@ class BundleExporter:
         bak_prefix = str(getattr(args, "backup_prefix", "") or "") or _MODE_BACKUP_PREFIX[args.mode]
         bak_dir = str(getattr(args, "backup_dir", "") or "") or None
         bak = backup_weights(args.out, it, prefix=bak_prefix, backup_dir=bak_dir)
-        log(
+        self._emit(
             f"[run_rl] ppo it{it}: weights already landed by the claimed worker (D12) -> {args.out}"
         )
         if bak:
-            log(f"[run_rl] weights archived -> {bak}")
+            self._emit(f"[run_rl] weights archived -> {bak}")

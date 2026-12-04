@@ -37,7 +37,7 @@ from common.log import log
 from common.proc import TOOLCHAIN
 from common.protocol import RUN_SEGMENT_DEFAULT_ITERS
 from remote import weights_standard
-from trainer.loop_hold import course_hold_facts
+from trainer.loop_hold import HoldFacts, course_hold_facts
 from trainer.loop_steps import (
     BundleExportedError,
     SmokeVoidRoundError,
@@ -102,6 +102,26 @@ from worker.option_low_gate import (
 
 if TYPE_CHECKING:
     from trainer.loop_ledger import IterLedgerView
+
+
+@dataclass(frozen=True)
+class StepsPorts:
+    """轮内步骤与「外部事实」的两件缝（P0-8，2026-12-04）。
+
+    `hold_facts` = 这门课现在归谁（hub 直问 ∨ 控制文件缓存；每轮一次）；
+    `load_dist_config` = 节点 / 并发配额读取（每轮一次）。两者都是**环境读数**，原先只能
+    `monkeypatch.setattr(lrs, "course_hold_facts", …)` / 改 `lrs.common.distribution` ——
+    后者是全仓共享的模块对象，假配置会漏进同时在跑的 check。
+
+    缺省 `None` ⇒ 调用时回退模块全局，既有 patch 一条不失效。
+    """
+
+    hold_facts: Callable[..., HoldFacts] | None = None
+    load_dist_config: Callable[[], dict | None] | None = None
+
+
+#: 生产缺省端口（调用时解析）。
+STEPS: StepsPorts = StepsPorts()
 
 #: 被接管课的**唯一**执行者指路（日志/报错共用一句，免得几处各写一份说法）。
 #: 背景：半离线整段腿（发一份 `kind=run` 队列项、本机等 8h）2026-09-25 退役；
@@ -364,7 +384,7 @@ class RoundSteps:
         ctx.pairs = self._iteration_pairs(it)
         # 动态读取节点配置（每轮一次）：有 enabled 节点 → 队列调度模式；
         # nodes=[] / 文件缺失 → 现有纯本地路径零改动（字节一致回归基线）。
-        dist_cfg = common.distribution.load_dist_config()
+        dist_cfg = (STEPS.load_dist_config or common.distribution.load_dist_config)()
         self._last_dist_cfg = dist_cfg
         ctx.dist_cfg = dist_cfg
         # 本机并发配额热读（每轮一次，改 rl-config 下一轮即生效，无需重启）。
@@ -423,7 +443,7 @@ class RoundSteps:
         #   不是第四个采集模式。`_node_rollout` 决定「本机跑不跑 PPO」，所以它只认
         #   `mode != COLLECT_LOCAL`——降级轮必须回本机 PPO（否则 iter 涨、权重不变）。
         #   `facts.lapsed` 只来自 hub 的显式 `state=="stale"`（控制台缓存没资格判掉线）。
-        facts = course_hold_facts(args)
+        facts = (STEPS.hold_facts or course_hold_facts)(args)
         volume_note = node_volume_conflict(args, source=src)
         plan = resolve_collect(
             src,

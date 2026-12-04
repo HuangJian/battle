@@ -85,6 +85,41 @@ def _config_block(cfg: Mapping[str, object], key: str) -> Mapping[str, object]:
     return raw
 
 
+@dataclass(frozen=True)
+class TransportPorts:
+    """传输/发布层的四件外部事实（P0-8，2026-12-04）。
+
+    `log` / `load_dist_config` = 日志出口与 rl-config 读取（原先用例改的是
+    `common.log` / `common.distribution` 的**模块对象**，那是全仓共享的）；
+    `retired` / `restore` = 两张「只喊一次」的去重桶（`WarnOnce` 没有 `clear()`，
+    用例要干净桶只能换实例）。缺省 `None` ⇒ 回退模块内的真实现，既有 patch 照旧生效。
+    """
+
+    log: Callable[[str], None] | None = None
+    load_dist_config: Callable[[], dict | None] | None = None
+    retired: WarnOnce | None = None
+    restore: WarnOnce | None = None
+
+
+#: 生产缺省端口（调用时解析）。
+TRANSPORT: TransportPorts = TransportPorts()
+
+
+def _log_line(msg: str) -> None:
+    """本模块的告警出口（端口优先；缺省延迟 import `common.log.log`，patch 仍命中）。"""
+    if TRANSPORT.log is not None:
+        TRANSPORT.log(msg)
+        return
+    from common.log import log
+
+    log(msg)
+
+
+def _dist_config() -> dict | None:
+    """rl-config 读取（端口优先；缺省 `common.distribution.load_dist_config`）。"""
+    return (TRANSPORT.load_dist_config or common.distribution.load_dist_config)()
+
+
 def _course_stem(args: object) -> str:
     """课程路径 → 命名空间键（空串 = 没有课级覆盖可读）。只 `getattr` 一个键 ⇒ `object` 够。"""
     path = str(getattr(args, "course_path", "") or "")
@@ -102,7 +137,7 @@ def _course_stem(args: object) -> str:
 
 def _course_value(stem: str, key: str) -> object:
     """`courses.<stem>.<key>` > `rl.<key>`（读不到 ⇒ None）。纯读取，不抛。"""
-    cfg = common.distribution.load_dist_config()
+    cfg = _dist_config()
     if not isinstance(cfg, Mapping):
         return None
     course = _config_block(_config_block(cfg, "courses"), stem)
@@ -144,11 +179,9 @@ ROLLOUT_SRCS_RETIRED: tuple[str, ...] = ("run",)
 
 def _note_retired_source(stem: str, val: str) -> None:
     """旧 `run` 配置的容忍读告警（按课去重：`rollout_source` 每轮都被问一次）。"""
-    if not RETIRED_SOURCE.mark((stem or "?", val)):
+    if not (TRANSPORT.retired or RETIRED_SOURCE).mark((stem or "?", val)):
         return
-    from common.log import log
-
-    log(
+    _log_line(
         f"[run_rl] ⚠ {stem or '?'}: rollout_src={val} 已退役（★M2）——本机按 local 处理。"
         "「这门课由云机接手」现在是 hub 的事实（hold）：控制台点「导出任务包」并等云机 claim 即生效；"
         "本机不再读 rl-config 判断该不该跑（残留配置不会 brick 课程，但请删掉它）"
@@ -240,11 +273,9 @@ def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
     if mode != "node":
         return
     stem = _course_stem(args)
-    if not RESTORE_UNSUPPORTED.mark((stem or "?", mode)):
+    if not (TRANSPORT.restore or RESTORE_UNSUPPORTED).mark((stem or "?", mode)):
         return
-    from common.log import log
-
-    log(
+    _log_line(
         f"[run_rl] ⚠ {stem or '?'}: --rollout-src={mode} 是**显式**值（实测 {mode}）——"
         "它会短路 rl-config ⇒ 「控制台改回本机采样后自动续跑」**不支持**（写回不会被读到）。"
         "要保留自动复原请用 --rollout-src auto（缺省）并在 rl-config 里写 rollout_src"
@@ -308,7 +339,7 @@ def gpu_push_nodes(remote_token: str) -> list[dict]:
     env_node = push_node_from_env()
     if env_node:
         return [{"url": env_node.rstrip("/"), "authKey": remote_token}]
-    cfg = common.distribution.load_dist_config() or {}
+    cfg = _dist_config() or {}
     nodes = [n for n in cfg.get("nodes") or [] if n.get("gpu_push") and n.get("enabled", True)]
     for n in nodes:
         out.append({"url": str(n.get("url", "")).rstrip("/"), "authKey": str(n.get("authKey", ""))})
@@ -335,7 +366,7 @@ def hub_push_opt_in() -> bool:
     回落 / 多课程公平全集中在一处。显式 `"hub_push": false` 回到直推节点。
     需要 `hub_url` + token 齐备才真生效（`resolve_hub_push`）；缺则维持直推，不炸训练。
     """
-    cfg = common.distribution.load_dist_config()
+    cfg = _dist_config()
     if not isinstance(cfg, Mapping):
         return True  # 读不到配置 = 未配置 ⇒ 允许（缺省口径见上）
     v = _config_block(cfg, "rl").get("hub_push")
