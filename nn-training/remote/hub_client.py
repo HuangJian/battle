@@ -607,7 +607,7 @@ def pack_code_zip(
 #: 的依赖闭包会跨出 tools/sim——它 import `../eval/godai-score`（v7 评分口径）。
 #: 手写「该包哪几个子目录」就是在猜依赖图；靠
 #: `tests/worker/test_remote_iter_real_bun.py` 真跑一遍才是判据（那条测试就是这个事故的哨兵）。
-TS_CODE_DIRS: tuple[str, ...] = ("src", "tools")
+TS_CODE_DIRS: tuple[str, ...] = ("src", "tools", "sampler")
 #: 允许进 zip 的后缀（.ts 源码 + .jsonc 数据 + .wasm 权重——`src/nn/conv/conv_wasm_adapter.ts`
 #: 经 `import.meta.url` 读 `src/nn/conv/prebuilt/wasm/conv.wasm`，漏了它节点上卷积直接炸）。
 TS_CODE_SUFFIXES: tuple[str, ...] = (".ts", ".jsonc", ".wasm")
@@ -633,6 +633,30 @@ TS_CODE_EXCLUDE_DIRS: frozenset[str] = frozenset({
     "__pycache__",
     ".venv",
 })
+#: **codeHash 清单配套件**（2026-12-04，`plan/sampler-subproject.plan.md` §9-U6 核实）：
+#: 上面两条口子只收源码后缀，而节点启动第一件事是按 `sampler/codehash-files.txt`
+#: 展开文件集算 codeHash —— 清单本身（`.txt`）与它点名的非源码件（`.sha256` / `.c` /
+#: `.h` / `.json`）都收不进来。实测缺清单时 `_collect_code_hash_files()` 返回空集，
+#: 节点自报 `codeHash = e3b0c442…`，hub 端 `check_code_hash` 永远 mismatch：git clone
+#: 全挂、靠 `/code` + `/ts_code` bootstrap 的节点（DSW / 被墙云机）永远不接单。
+#:
+#: 逐件白名单，**不给 `.txt` / `.c` 开全局口子**（同 `TS_CODE_BINARY_DIRS` 的理由：
+#: 将来 `src/` 下出现别的 txt/c 应由它自己的白名单决定）。增删由
+#: `tests/remote/test_ts_code_pack.py::test_ts_code_tree_reproduces_code_hash` 兜底：
+#: 清单新增一件而这里没跟，该测试立刻红。
+TS_CODE_EXTRA_FILES: tuple[str, ...] = (
+    # 清单本体：节点算 codeHash 的展开规则与文件集都在这里面。
+    "sampler/codehash-files.txt",
+    # 清单点名的单文件（God 行为指纹）。
+    "tools/det-golden.v1.sha256",
+    # `src/nn/` 目录项下的内核源码（哈希集内，但不在 .ts/.wasm 白名单）。
+    "src/nn/conv/conv.c",
+    "src/nn/conv/conv_cli.c",
+    "src/nn/conv/conv_native.h",
+    "src/nn/conv/conv_wasm.h",
+    # prebuilt 产物矩阵（建/验库的审计件，也在 `src/nn/` 哈希集内）。
+    "src/nn/conv/prebuilt/manifest.json",
+)
 
 
 def pack_ts_code_zip(
@@ -642,8 +666,11 @@ def pack_ts_code_zip(
     log=lambda msg: None,
 ) -> str:
     """M3：把 rollout 用的 **TS 运行时** 打成 ts_code.zip（`src/**` + `tools/**` 下的
-    `.ts/.jsonc/.wasm`，**加** `src/nn/conv/prebuilt/**` 下的 `.dll/.so/.dylib` 共享库），
-    返回字节 sha256。
+    `.ts/.jsonc/.wasm`，**加** `src/nn/conv/prebuilt/**` 下的 `.dll/.so/.dylib` 共享库，
+    **加** `TS_CODE_EXTRA_FILES` 里逐件点名的清单配套件），返回字节 sha256。
+
+    最后一类不是「顺便带上」：节点用包里这份 `codehash-files.txt` 展开并计算自己的
+    codeHash，缺一件就算不出同一个值（见 `TS_CODE_EXTRA_FILES` 注释）。
 
     与 `pack_code_zip`（Python 侧，另走 zip+extract 到 sys.path）**完全独立**：这条
     链的消费者是 `bun`（节点上直接 `bun tools/sim/export-rl-rollout.ts`），不需要
@@ -703,7 +730,7 @@ def pack_ts_code_zip(
             if not base.is_dir():
                 raise HubClientError(
                     f"pack_ts_code_zip: 加速后端目录不存在 {base}（跑 "
-                    "bun tools/agent/native-build.ts --cross 重建）"
+                    "bun sampler/native-build.ts --cross 重建）"
                 )
             for dirpath, dirnames, filenames in os.walk(base):
                 dirnames[:] = [
@@ -724,6 +751,17 @@ def pack_ts_code_zip(
                     # ⑨）——无影响，库是给 dlopen 用的；若将来直接 `./conv_features_cli` 执行，
                     # 那边需自行 chmod +x。
                     _add(f, 0o755)
+        # ③ codeHash 清单配套件（见 TS_CODE_EXTRA_FILES）：后缀白名单收不到，但节点
+        #    展开 codeHash 必须逐字节拿到。单件缺失只跳过 —— 与清单「不存在则跳过」
+        #    同义（测试里的假仓没有这些件，不该因此拒打）。
+        for rel in TS_CODE_EXTRA_FILES:
+            f = repo_p / rel
+            try:
+                if not f.is_file():
+                    continue
+            except OSError:
+                continue
+            _add(f)
     sha = _sha256_bytes(zip_path_p.read_bytes())
     if log:
         log(

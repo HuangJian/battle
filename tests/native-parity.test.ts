@@ -50,7 +50,7 @@ const {
   setNativeConvEnabled,
 } = await import('../src/nn/conv/conv_native_adapter.ts')
 const { buildNative, nativeArtifactNames, nativeStaleReason, NATIVE_ABI } =
-  await import('../tools/agent/native-build.ts')
+  await import('../sampler/native-build.ts')
 
 const BOARD = 26
 const SP = BOARD * BOARD

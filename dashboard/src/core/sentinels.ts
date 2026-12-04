@@ -15,7 +15,7 @@ import { MONITOR_TOUCH, REPO_ROOT } from './paths'
 
 /** 全组件共用哨兵：codehash-files.txt（SSOT 清单，双侧哈希同源）。 */
 export function codeSentinels(): string[] {
-  return ['tools/agent/codehash-files.txt']
+  return ['sampler/codehash-files.txt']
 }
 
 /** python 组件哨兵：入口 .py（仓库相对 posix 路径）+ 共用清单。 */
@@ -23,7 +23,7 @@ export function pySentinels(...entries: string[]): string[] {
   return [...codeSentinels(), ...entries]
 }
 
-/** bun（tools/agent）组件哨兵。 */
+/** bun（sampler）组件哨兵。 */
 export function agentSentinels(entry: string): string[] {
   return [...codeSentinels(), entry]
 }

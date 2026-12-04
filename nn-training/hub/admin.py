@@ -921,7 +921,7 @@ class AdminRoutes:
             return
         auth_key = str(body.get("authKey") or "").strip()
         if not auth_key:
-            self._json({"error": "authKey 不能为空（节点 tools/agent/agent.auth 的内容）"}, 400)
+            self._json({"error": "authKey 不能为空（节点 sampler/agent.auth 的内容）"}, 400)
             return
         # `kind`（2026-10-23，plan/push-mode-notebooks §4.1）：显式出现才进 payload ⇒
         # 「缺席 = 不动能力键」落在合并函数里（老客户端每会话注册一次也不清能力键）。

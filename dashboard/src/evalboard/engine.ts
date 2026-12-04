@@ -1,7 +1,7 @@
 /** engine.ts — engine_epoch（plan/rl-eval-system.md §2.5）。
  *
  * `engine_epoch = sha256(codeHash)[0:16]`，其中 codeHash 展开自唯一 SSOT 清单
- * `tools/agent/codehash-files.txt`（rollout 门与 eval 门同源）。
+ * `sampler/codehash-files.txt`（rollout 门与 eval 门同源）。
  *
  * 2026-09-17 用户指令（rollout/eval 统一事实来源）：旧式
  * `sha256(git_commit + gameplay 指纹)[0:16]` 掺了 git commit ⇒ 任何与 rollout/eval
@@ -18,7 +18,7 @@
 import { execFileSync } from 'node:child_process'
 
 /**
- * codeHash 展开与配方唯一源 = tools/agent/codehash-files.ts（SSOT 清单 +
+ * codeHash 展开与配方唯一源 = sampler/codehash-files.ts（SSOT 清单 +
  * collectCodeHashEntries + computeCodeHash/engineEpochFromCodeHash，集内文件，
  * 改清单/改配方即改变节点门判据）。本模块只做训练机侧 plumbing（git_commit 注入）。
  */
@@ -27,8 +27,8 @@ export {
   computeCodeHash,
   engineEpochFromCodeHash,
   REPO_ROOT,
-} from '../../../tools/agent/codehash-files'
-import { computeCodeHash, engineEpochFromCodeHash } from '../../../tools/agent/codehash-files'
+} from '../../../sampler/codehash-files'
+import { computeCodeHash, engineEpochFromCodeHash } from '../../../sampler/codehash-files'
 
 /** 训练机 git_commit（纯观测字段；拿不到传 'nogit'）。 */
 export function gitCommit(repoRoot: string): string {

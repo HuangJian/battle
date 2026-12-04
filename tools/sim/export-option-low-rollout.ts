@@ -87,7 +87,7 @@ import { sampleBasePressure } from '../../src/nn/danger-metrics'
 import { InputRecorder } from '../../src/replay/InputRecorder'
 import { serializeReplayFile } from '../../src/replay/file'
 import { replayTypeFromOutcome } from '../../src/replay/types'
-import { computeCodeHash } from '../agent/codehash-files'
+import { computeCodeHash } from '../../sampler/codehash-files'
 
 const MAX_TICKS = 36000
 const DEFAULT_REPLAN = 30

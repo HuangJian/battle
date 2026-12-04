@@ -112,10 +112,10 @@ def test_codehash_manifest_expansion() -> None:
     assert len(rels) > 10, f"清单展开非空（got {len(rels)} files）"
     # 2026-09-01 事故：Python 侧加了这 3 个文件、TS 侧漏同步 → 节点被永久误判 stale。
     for need in (
-        "tools/agent/restart-guard.ts",
+        "sampler/restart-guard.ts",
         "src/types.ts",
         "src/game/SimulationCombat.ts",
-        "tools/agent/sampler-agent.ts",
+        "sampler/sampler-agent.ts",
     ):
         assert need in rels, f"清单含 {need}"
     assert any(r.startswith("src/nn/") for r in rels), "src/nn/ 目录条目递归纳入"
@@ -187,7 +187,7 @@ def test_codehash_bilingual_contract() -> None:
     bun = shutil.which("bun")
     if bun is None:
         pytest.skip("bun 不可用，跳过双语契约比对")
-    agent = REPO / "tools" / "agent" / "sampler-agent.ts"
+    agent = REPO / "sampler" / "sampler-agent.ts"
     # 两次 bun 调用互不依赖（同一条命令的两个读数），而每次都是「bun 启动 + 全仓 hash」——
     # 串行跑把同一份启动付两遍（实测 3.2s 里约 1.5s 是第二次启动）。并发起，断言顺序不变；
     # Python 侧 hash 在本进程算，正好与两个子进程重叠（它们在外面跑，不吃 GIL）。

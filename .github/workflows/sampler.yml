@@ -1,0 +1,57 @@
+# CI for sampler: typecheck + unit tests.
+#
+# 为什么需要它（2026-12-04，plan/sampler-subproject.plan.md §5-B3）：`sampler/` 是
+# **独立 bun 项目**（自带 package.json / bun.lock / node_modules），不在根 tsconfig
+# 与根套件之内。它只读消费 `src/**`、`tools/lib/cores.ts` 与 `tools/sim/**` 的若干
+# 导出器；这些被改而 sampler 没跑门禁，会静默打断节点（最坏：ts_code.zip 里打不出
+# 能跑的 agent）。根侧三条防线都覆盖不到它：pre-commit 只在 staged 含 sampler/ 时跑、
+# 根套件明确排除、CI 里原本没有 sampler 的 workflow。
+#
+# 触发 = `sampler/**` ∪ 它实际 import / spawn 的仓根模块 ∪ 本文件自身。
+# 只跑 ubuntu：typecheck/test 与平台无关，Windows 侧由开发者 pre-commit 承担。
+name: sampler
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'sampler/**'
+      - '.github/workflows/sampler.yml'
+      - 'src/**'
+      - 'tools/lib/cores.ts'
+      - 'tools/sim/**'
+  pull_request:
+    paths:
+      - 'sampler/**'
+      - '.github/workflows/sampler.yml'
+      - 'src/**'
+      - 'tools/lib/cores.ts'
+      - 'tools/sim/**'
+
+concurrency:
+  group: sampler-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sampler
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          # 与 dashboard.yml / 根 engines.bun 同钉：1.4.4 是 `bun fmt` 的地板版本。
+          bun-version: '1.4.4'
+
+      - name: Install deps (sampler 自己的 node_modules；无运行时依赖)
+        run: bun install --frozen-lockfile
+
+      - name: typecheck
+        run: bun run typecheck
+
+      - name: unit tests
+        run: bun run test

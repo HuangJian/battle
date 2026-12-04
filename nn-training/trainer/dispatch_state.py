@@ -231,7 +231,7 @@ def _stale_code(
                 f"rounds, upgrade suppressed by dedup （去重有"
                 f"{int(remote.node_upgrade.restart_dedup_cooldown_sec())}s 冷却窗，"
                 f"窗过后会自动重发一次）— 在节点执行 "
-                f"'bun tools/agent/codehash-report.ts' 与本机 diff"
+                f"'bun sampler/codehash-report.ts' 与本机 diff"
                 f"（见 plan/dist-codehash-stale-fix.md §4）"
             )
     else:

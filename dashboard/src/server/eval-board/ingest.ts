@@ -1,7 +1,7 @@
 /** ingest.ts — W1 read-through 入账：引擎身份、课程 ↔ rung 映射、eval_log 行入库。 */
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import path from 'path'
-import { REPO_ROOT as EVAL_REPO_ROOT } from '../../../../tools/agent/codehash-files'
+import { REPO_ROOT as EVAL_REPO_ROOT } from '../../../../sampler/codehash-files'
 import { REPO_ROOT, tmpLogsDir } from '../../core/paths'
 import { computeEngineEpoch, gitCommit } from '../../evalboard/engine'
 import { type IngestCtx, ingestRows, type RawEvalRow } from '../../evalboard/ingest'

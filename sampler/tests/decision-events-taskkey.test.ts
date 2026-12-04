@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { taskKey } from '../../tools/agent/sampler-agent'
+import { taskKey } from '../sampler-agent'
 
 /**
  * 决策门任务键后缀（plan/new-era-stop.plan.md §6 事件 rung + plan/k5-rhythm.plan.md K）：

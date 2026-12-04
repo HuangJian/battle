@@ -1,7 +1,7 @@
 /**
  * disk-level.test.ts — 磁盘水位：分级（回差）/ 准入守门 / 上报接线（plan/self-node-disk-alert）。
  *
- * 分层：`tools/agent/sampler-agent.ts` 的**纯函数**（`classifyDiskFree` / `decideTaskAdmission`）
+ * 分层：`sampler/sampler-agent.ts` 的**纯函数**（`classifyDiskFree` / `decideTaskAdmission`）
  * + 源码守卫（ping/status 两处必须从同一个 `diskReport()` 取字段——handler 在 `start()` 闭包里，
  * 行为面不开服务器测不了；本仓同款做法见 `tests/dist-agent.test.ts` 的源码守卫）。
  *
@@ -21,7 +21,7 @@ import {
   decideTaskAdmission,
   diskThresholds,
   type DiskLevel,
-} from '../../tools/agent/sampler-agent'
+} from '../sampler-agent'
 
 describe('阈值常量（冻结；改这里 = 改节点行为与告警口径）', () => {
   it('地板 2048 / 预警 4096 / 回差 512（plan §4.1：抬地板被否决，值不得漂移）', () => {
@@ -98,7 +98,7 @@ describe('decideTaskAdmission：拒收地板的唯一判据（N1 守门）', () 
 })
 
 describe('上报接线（源码守卫：handler 在闭包里，两处必须同源）', () => {
-  const src = readFileSync(new URL('../../tools/agent/sampler-agent.ts', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
 
   it('/v1/status 与 /v1/ping 各有一处 `...diskReport()`（且恰好两处）', () => {
     expect(src.split('...diskReport(),').length - 1).toBe(2)
@@ -135,7 +135,7 @@ describe('上报接线（源码守卫：handler 在闭包里，两处必须同�
 })
 
 describe('阈值覆盖（P3：默认冻结、可配置）', () => {
-  const src = readFileSync(new URL('../../tools/agent/sampler-agent.ts', import.meta.url), 'utf8')
+  const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
 
   it('未给 CLI 覆盖 ⇒ 生效值 = 冻结默认（2048/4096）', () => {
     expect(diskThresholds()).toEqual({ floorMB: 2048, warnMB: 4096 })

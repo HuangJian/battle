@@ -271,9 +271,9 @@ export function detectBestNode(opts: BestNodeOptions = {}): NodeRuntime | null {
 // ================= 引擎微基准自动选择（DECISIONS §374） =================
 /** node 需比 bun 快 ≥ 此比例才入选（迟滞，防噪声横跳）。 */
 export const ENGINE_BENCH_MARGIN = 0.97
-const BENCH_ENTRY_TS = 'tools/agent/engine-bench.ts'
+const BENCH_ENTRY_TS = 'sampler/engine-bench.ts'
 const BENCH_MJS = 'engine-bench.mjs'
-/** engine-bench.ts 的源指纹 stamp：TS 源不在 codeHash 白名单里，产物得自己判陈旧。 */
+/** engine-bench.ts 的源指纹 stamp：TS 源改了不会清理 tmp 里的旧 mjs，产物得自己判陈旧。 */
 const BENCH_STAMP = 'engine-bench.mjs.sha'
 const CHOICE_FILE = 'engine-choice.json'
 const BENCH_ROUNDS = 2

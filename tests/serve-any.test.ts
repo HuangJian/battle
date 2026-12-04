@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  PERSIST_MODE_BY_ENTRY,
-  PERSIST_SERVE_ENTRY,
-  persistModeFor,
-} from '../tools/agent/persist-pool'
+import { PERSIST_MODE_BY_ENTRY, PERSIST_SERVE_ENTRY, persistModeFor } from '../sampler/persist-pool'
 import { main as evalMain } from '../tools/sim/export-eval-game'
 import { main as goalMain } from '../tools/sim/export-goal-rollout'
 import { unpackContainer } from '../tools/sim/pack-container'

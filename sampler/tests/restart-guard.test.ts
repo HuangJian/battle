@@ -12,7 +12,7 @@ import {
   SUPERVISED_ENV,
   SUPERVISED_RESTART_EXIT_CODE,
   shouldAcceptRestart,
-} from '../../tools/agent/restart-guard'
+} from '../restart-guard'
 
 describe('shouldAcceptRestart — /v1/restart 防循环 grace 窗口', () => {
   const BOOT = 1_000_000

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { serveResult, stampServiceSec } from '../../tools/agent/sampler-agent'
+import { serveResult, stampServiceSec } from '../sampler-agent'
 import { buildPack, serviceElapsedSec, unpackContainer } from '../../tools/sim/pack-container'
 
 /**
@@ -53,7 +53,7 @@ describe('stampServiceSec（服务耗时戳）', () => {
   })
 
   it('同步出口只发 serveResult 的返回值（结构钉子：缓存 == 对外 + 零拷贝）', () => {
-    const src = readFileSync(join(REPO_ROOT, 'tools', 'agent', 'sampler-agent.ts'), 'utf8')
+    const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
     // 事故形态：缓存盖章、对外发原件
     expect(src.includes('controller.enqueue(new Uint8Array(buf))')).toBe(false)
     expect(src.includes('const served = serveResult(key, buf)')).toBe(true)
@@ -80,7 +80,7 @@ describe('服务计时前移（2026-11-14，真机容器实测）', () => {
   })
 
   it('结果出口不得再调 stampServiceSec（13–44ms/局同步阻塞的回归钉子）', () => {
-    const src = readFileSync(join(REPO_ROOT, 'tools', 'agent', 'sampler-agent.ts'), 'utf8')
+    const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
     expect(src.includes('const served = stampServiceSec(key, buf)')).toBe(false)
     expect(src).toContain('--service-started-at-ms')
   })

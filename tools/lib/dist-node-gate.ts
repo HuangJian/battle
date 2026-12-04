@@ -5,7 +5,7 @@
  * codeHash → 排除不合格节点」，此前一个各写一份（m1-eval 连 codeHash 门都**没有**
  * ——2026-09-19 核实：`tryActivate` 只看 HTTP 200，会把陈旧节点当作可用算力，
  * 让不同 era 的结果混进同一份读数）。门口径本身与 Python 侧
- * `common.distribution.check_code_hash` 同源（同一份 `tools/agent/codehash-files.txt`）。
+ * `common.codehash.check_code_hash` 同源（同一份 `sampler/codehash-files.txt`）。
  *
  * 「响亮告警」的目标：判读时**一眼看出**远端算力是否真的参与了，以及为什么没参与
  * ——`--dist-local 0` 也挡不住的全灭回落本地（`hybrid failed … falling back to local`）
@@ -225,7 +225,7 @@ export interface GateWarnOpts {
   localCap: number
   /** 远端升级指令是否已下发（`--upgrade-nodes`）——影响处置建议文案。 */
   upgradeRequested?: boolean
-  /** 提示里可加的工具名（如 `tools/agent/codehash-report.ts`）。 */
+  /** 提示里可加的工具名（如 `sampler/codehash-report.ts`）。 */
   reportHint?: boolean
 }
 
@@ -255,7 +255,7 @@ export function gateWarning(
     const remote = entries.find((e) => s.stale.includes(e.id))?.pingHash ?? ''
     lines.push(
       `${prefix}      stale cause: codeHash node ${remote.slice(0, 12) || '?'}… ≠ local ${localCodeHash.slice(0, 12)}…` +
-        ` (节点代码未同步/未重启——${opts.reportHint === false ? '用 codehash-report 双侧 diff 定位' : 'bun tools/agent/codehash-report.ts 与本机 diff'}）`,
+        ` (节点代码未同步/未重启——${opts.reportHint === false ? '用 codehash-report 双侧 diff 定位' : 'bun sampler/codehash-report.ts 与本机 diff'}）`,
     )
   }
   const remoteZero = s.usable.length === 0

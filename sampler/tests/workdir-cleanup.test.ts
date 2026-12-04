@@ -6,7 +6,7 @@ import {
   staleOrphanPlan,
   sweepWeightFilePlan,
   type DirEntry,
-} from '../../tools/agent/workdir-cleanup'
+} from '../workdir-cleanup'
 
 /** 16 位 hex sha 假名。 */
 const sha = (n: number): string => n.toString(16).padStart(16, '0')

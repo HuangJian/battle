@@ -15,11 +15,11 @@ import {
   weightsCachedInBucket,
   weightsKeyOk,
   weightsOf,
-} from '../tools/agent/sampler-agent'
-import { WEIGHT_RE } from '../tools/agent/workdir-cleanup'
+} from '../sampler/sampler-agent'
+import { WEIGHT_RE } from '../sampler/workdir-cleanup'
 // 单实例互斥（plan/sampler-single-instance.plan.md）：源码守卫用的常量
-import { HANDOFF_ENV, REFUSE_EXIT_CODE } from '../tools/agent/single-instance'
-import { SUPERVISED_ENV } from '../tools/agent/restart-guard'
+import { HANDOFF_ENV, REFUSE_EXIT_CODE } from '../sampler/single-instance'
+import { SUPERVISED_ENV } from '../sampler/restart-guard'
 // F3/F4 纯实现（与 sampler-agent 同源，诊断工具/单测共用）
 import {
   codeHashReport,
@@ -28,7 +28,7 @@ import {
   computeEngineEpoch,
   engineEpochFromCodeHash,
   REPO_ROOT,
-} from '../tools/agent/codehash-files'
+} from '../sampler/codehash-files'
 import { buildPack, PACK_MAGIC } from '../tools/sim/pack-container'
 
 /**
@@ -170,16 +170,16 @@ describe('BCV2 result container v2 (plan/distributed-rollout.md v3.6)', () => {
   })
 })
 
-describe('codeHash SSOT manifest (tools/agent/codehash-files.txt)', () => {
+describe('codeHash SSOT manifest (sampler/codehash-files.txt)', () => {
   it('collectCodeHashEntries expands dir + file entries with posix relPath', () => {
     const rels = collectCodeHashEntries().map((e) => e.relPath)
     expect(rels.length).toBeGreaterThan(10)
     // 2026-09-01 事故：Python 侧加了这 3 个文件、TS 侧漏同步 → 节点被永久误判 stale。
     for (const need of [
-      'tools/agent/restart-guard.ts',
+      'sampler/restart-guard.ts',
       'src/types.ts',
       'src/game/SimulationCombat.ts',
-      'tools/agent/sampler-agent.ts',
+      'sampler/sampler-agent.ts',
     ]) {
       expect(rels).toContain(need)
     }
@@ -241,7 +241,7 @@ describe('codeHash SSOT manifest (tools/agent/codehash-files.txt)', () => {
     expect(computeEngineEpoch()).toBe(want)
     expect(computeEngineEpoch()).toMatch(/^[0-9a-f]{16}$/)
     // 旧式实现掺 git full commit（sha256(git + gameplay)）——本文件源码不得再出现。
-    const src = readFileSync(new URL('../tools/agent/sampler-agent.ts', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('../sampler/sampler-agent.ts', import.meta.url), 'utf8')
     const body = src.slice(src.indexOf('function memoizedEngineEpoch'))
     expect(body.slice(0, 400)).not.toContain('rev-parse')
   })
@@ -385,10 +385,7 @@ describe('权重磁盘回查（agent 重启后不再对盘上已有的权重答 
 // F2（2026-09-19 审计）：`/v1/update` 只 pull 不重启 ⇒ 它**不得**使 codeHash memo 失效，
 // 否则节点会「报新 hash、跑旧代码」，codeHash 门（dist_common.check_code_hash）反向放行。
 describe('F2 codeHash 归属：报的是**运行中代码**，不是盘上代码', () => {
-  const SRC = readFileSync(
-    join(import.meta.dir, '..', 'tools', 'agent', 'sampler-agent.ts'),
-    'utf8',
-  )
+  const SRC = readFileSync(join(import.meta.dir, '..', 'sampler', 'sampler-agent.ts'), 'utf8')
 
   it('applyPullResult：pull 成功（changed）也不得改变已算出的 codeHash', () => {
     const before = memoizedCodeHash()
@@ -433,10 +430,7 @@ describe('F2 codeHash 归属：报的是**运行中代码**，不是盘上代码
 // 绑同一端口**不会**报错 ⇒ 判定必须在应用层、且必须在 `serveWithRetry` 之前跑；交接标记只准由
 // `/v1/restart` 的 spawn 注入；起听成功后要落锁（否则第一次启动没有「谁在服务」的事实）。
 describe('单实例互斥：起听前的互斥判定 + 锁 + 交接标记（源码守卫）', () => {
-  const SRC = readFileSync(
-    join(import.meta.dir, '..', 'tools', 'agent', 'sampler-agent.ts'),
-    'utf8',
-  )
+  const SRC = readFileSync(join(import.meta.dir, '..', 'sampler', 'sampler-agent.ts'), 'utf8')
 
   it('互斥判定在 serveWithRetry 调用点**之前**（reusePort 下 bind 必成功，不能靠它判）', () => {
     const bind = SRC.indexOf('activeServer = serveWithRetry(')

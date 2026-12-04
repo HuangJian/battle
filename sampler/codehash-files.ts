@@ -12,7 +12,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-export const REPO_ROOT = path.resolve(import.meta.dir, '..', '..')
+export const REPO_ROOT = path.resolve(import.meta.dir, '..')
 export const CODE_HASH_MANIFEST = path.join(import.meta.dir, 'codehash-files.txt')
 
 // ---------------- F3 噪声过滤（契约写死在 codehash-files.txt 头部注释） ----------------

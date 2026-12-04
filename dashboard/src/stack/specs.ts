@@ -63,7 +63,7 @@ export function resolveCloudflaredBin(): string | null {
 
 // ────────────────────────── self-node ──────────────────────────
 
-export const SELF_NODE_ENTRY = 'tools/agent/sampler-agent.ts'
+export const SELF_NODE_ENTRY = 'sampler/sampler-agent.ts'
 
 export function selfNodeSpec(cfg: RlConfig): ProcSpec {
   const selfKey = cfg.nodes.find((n) => n.id === 'self')?.authKey ?? ''
@@ -72,7 +72,7 @@ export function selfNodeSpec(cfg: RlConfig): ProcSpec {
     name: 'self-node',
     course: '',
     cmd: [process.execPath, 'run', SELF_NODE_ENTRY, '--port', String(cfg.rl.agent_port)],
-    // 入口是仓库相对路径（bun run tools/agent/sampler-agent.ts）—— cwd 必须钉死
+    // 入口是仓库相对路径（bun run sampler/sampler-agent.ts）—— cwd 必须钉死
     // REPO_ROOT，否则控制台以 dashboard/ 为 cwd 启动时 bun 解析不到入口，直接
     // Module not found 退出（2026-09-14）。
     cwd: REPO_ROOT,

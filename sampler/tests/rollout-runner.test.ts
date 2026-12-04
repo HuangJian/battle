@@ -20,7 +20,7 @@ import {
   parseBench,
   parseNodeVersion,
   prepareBundleDir,
-} from '../../tools/agent/rollout-runner'
+} from '../rollout-runner'
 
 const ENTRY_RL = 'tools/sim/export-rl-rollout.ts'
 

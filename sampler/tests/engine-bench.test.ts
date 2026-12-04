@@ -2,7 +2,7 @@
  * engine-bench 端到端守护：rollout 引擎选择用的微基准必须**真的跑进生产特征内核**。
  *
  * 事故现场（2026-11-12）：v7 把 IN_CH 18→19（conv_native.h::CF_IN_CH），
- * tools/agent/engine-bench.ts 的 dummy 模型仍按 18 构造 ⇒ native/wasm 两臂都在形状
+ * sampler/engine-bench.ts 的 dummy 模型仍按 18 构造 ⇒ native/wasm 两臂都在形状
  * 守卫处 return false ⇒ 计时的是空转函数（0.00x ms）、BENCH-ARM 恒 unknown，
  * 假数字还被写进 engine-choice.json 永久缓存（choiceValid 只看版本/资产 sha）。
  */
@@ -13,7 +13,7 @@ import path from 'node:path'
 import { IN_CH, STEM_W } from '../../src/nn/conv/conv-shape'
 
 const ROOT = path.resolve(import.meta.dir, '../..')
-const ENTRY = path.join(ROOT, 'tools/agent/engine-bench.ts')
+const ENTRY = path.join(ROOT, 'sampler/engine-bench.ts')
 
 describe('engine-bench 微基准（rollout 引擎选择的数据来源）', () => {
   it('bun 臂真跑特征内核：BENCH 非 0 且 BENCH-ARM 为 native/wasm，不是 unknown', () => {

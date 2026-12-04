@@ -1,7 +1,7 @@
 """common/codehash.py — 代码身份（codeHash）：清单展开、字节配方、节点门判据。
 
-与 `tools/agent/sampler-agent.ts` / `codehash-files.ts` 构成双语契约：两侧读**同一份**
-`tools/agent/codehash-files.txt`，按同一规则展开，按同一顺序喂 sha256（先路径字节、再内容
+与 `sampler/sampler-agent.ts` / `codehash-files.ts` 构成双语契约：两侧读**同一份**
+`sampler/codehash-files.txt`，按同一规则展开，按同一顺序喂 sha256（先路径字节、再内容
 字节）。任何一侧硬编码文件清单都会重新引入 2026-09-01 那次 stale 事故（本地改了、节点算不到）。
 
 从 `common/distribution.py` 拆出来（2026-11-16，B8 第一刀）：这里只有文件 IO 与哈希，
@@ -35,20 +35,20 @@ def compute_code_hash() -> str:
     return h.hexdigest()
 
 
-CODE_HASH_MANIFEST = os.path.join(REPO_ROOT, "tools", "agent", "codehash-files.txt")
+CODE_HASH_MANIFEST = os.path.join(REPO_ROOT, "sampler", "codehash-files.txt")
 
 
 def _skip_codehash_dir(name: str) -> bool:
     """目录递归时的跳过规则（F3，plan/dist-codehash-stale-fix.md）：任一路径段以
     '.' 开头（隐藏项 .git/.DS_Store/.venv）或名为 __pycache__ / node_modules。
-    与 tools/agent/codehash-files.ts isSkippedCodeHashDir 逐条对齐——契约写死在
+    与 sampler/codehash-files.ts isSkippedCodeHashDir 逐条对齐——契约写死在
     codehash-files.txt 头部注释，任一侧改动必须双侧同步。"""
     return name.startswith(".") or name in ("__pycache__", "node_modules")
 
 
 def _skip_codehash_file(name: str) -> bool:
     """文件级跳过规则（F3）：隐藏项（. 开头）+ 编辑器/构建临时后缀。
-    与 tools/agent/codehash-files.ts isSkippedCodeHashFile 逐条对齐。"""
+    与 sampler/codehash-files.ts isSkippedCodeHashFile 逐条对齐。"""
     return name.startswith(".") or name.endswith(
         (".pyc", ".orig", ".rej", ".bak", ".tmp", ".log", ".swp", "~")
     )
@@ -93,7 +93,7 @@ def _collect_code_hash_files() -> list[tuple[str, bytes]]:
 
 def code_hash_report() -> str:
     """codeHash 诊断报告（F4，plan/dist-codehash-stale-fix.md）：与
-    tools/agent/codehash-report.ts 同格式的 TSV，供双侧 diff 定位 stale 差异。
+    sampler/codehash-report.ts 同格式的 TSV，供双侧 diff 定位 stale 差异。
 
     每行 `sha8\tsize\trelPath`（按 relPath 排序），末行 `codeHash=<full>`。
     用法：python -c "import common.distribution;print(common.distribution.code_hash_report())"
@@ -112,7 +112,7 @@ def code_hash_report() -> str:
 
 # ---------------- 节点门指纹：唯一事实来源 = SSOT 清单（回 2026-09-17 用户指令） ----------------
 # rollout 门（dispatch / rescan）与 eval 门（eval_dispatch / batch_eval）现在比的是
-# **同一个值 = codeHash**（展开自 tools/agent/codehash-files.txt；引擎 src/game、config、
+# **同一个值 = codeHash**（展开自 sampler/codehash-files.txt；引擎 src/game、config、
 # RNG、God AI 已并入该清单）。先例（engine_epoch 掺 git commit）会让任何与 rollout/eval
 # 无关的提交（dashboard / nn-training / docs）把全节点判 stale、逼运维重启 sampler-agent。
 def compute_engine_epoch() -> str:
@@ -129,7 +129,7 @@ def check_code_hash(ping: dict, expected: str) -> str | None:
 
     2026-09-17：eval 侧改比 codeHash（原先比 ping.engineEpoch）——该字段已从
     /v1/ping 移除，engine_epoch 退为账本记录值。唯一事实来源 = SSOT 清单
-    （tools/agent/codehash-files.txt），与 rollout 无关的提交不会让本门变红。
+    （sampler/codehash-files.txt），与 rollout 无关的提交不会让本门变红。
     """
     got = ping.get("codeHash")
     if not got:

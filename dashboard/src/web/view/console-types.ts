@@ -72,7 +72,7 @@ export interface PushFleetProbe {
   probes: Array<{ id: string; url: string; healthy: boolean | null }>
 }
 
-/** 磁盘档位（wire 契约；agent 侧同口径 → `tools/agent/sampler-agent.ts::DiskLevel`）。
+/** 磁盘档位（wire 契约；agent 侧同口径 → `sampler/sampler-agent.ts::DiskLevel`）。
  *
  *  ⚠ 档位是**防抖后的展示口径，不是拒收判据**：回差带 `[floorMB, floorMB+Hyst]` 里 agent 照常收活
  *  ⇒ 「已在拒收作业」只能由 `freeMB < floorMB` 判（plan/self-node-disk-alert §4.2-F3）。 */

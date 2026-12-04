@@ -556,7 +556,7 @@ def test_cell_hub_packs_land_as_one_runnable_tree(tmp_path: Path) -> None:
         urls.append(url)
         with zipfile.ZipFile(dest, "w") as zf:
             if url.endswith("/ts_code"):
-                zf.writestr("tools/agent/sampler-agent.ts", "ts")
+                zf.writestr("sampler/sampler-agent.ts", "ts")
             else:
                 zf.writestr("remote/rollout_node.py", "py")
         return ""
@@ -572,7 +572,7 @@ def test_cell_hub_packs_land_as_one_runnable_tree(tmp_path: Path) -> None:
     assert packs() == ""
     assert urls == ["http://hub:8787/code", "http://hub:8787/ts_code"]
     assert (code_dir / "nn-training" / "remote" / "rollout_node.py").read_text() == "py"
-    assert (code_dir / "tools" / "agent" / "sampler-agent.ts").read_text() == "ts"
+    assert (code_dir / "sampler" / "sampler-agent.ts").read_text() == "ts"
 
 
 def test_cell_hub_packs_retry_forever_until_both_land(tmp_path: Path) -> None:

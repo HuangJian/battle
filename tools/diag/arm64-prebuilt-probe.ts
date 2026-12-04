@@ -33,7 +33,7 @@
  *
  * 退出码：0 = ATTEST=PASS；1 = FAIL 或环境不满足（缺 adb / 无设备 / 缺产物 / 设备上没有 python3）。
  * 环境要求：`adb` 在 PATH（`ADB` 可覆盖）· 设备是 arm64 · Termux 已装（自带 python3，见
- * `tools/agent/agent-setup.md` §3）。
+ * `sampler/README.md` §3）。
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -188,8 +188,7 @@ async function main(): Promise<void> {
   if (!devAbi.startsWith('arm64')) die(`设备 ${serial} 不是 arm64（ro.product.cpu.abi=${devAbi}）`)
 
   const newLib = argv('new-lib', NEW_LIB)
-  if (!fs.existsSync(newLib))
-    die(`缺被测产物 ${newLib}（跑 bun tools/agent/native-build.ts --cross）`)
+  if (!fs.existsSync(newLib)) die(`缺被测产物 ${newLib}（跑 bun sampler/native-build.ts --cross）`)
 
   const rev = argv('rev', 'HEAD')
   const scratch = path.join(ROOT, argv('out', HOST_SCRATCH))
@@ -252,7 +251,7 @@ async function main(): Promise<void> {
   const run = adb(['-s', serial, 'shell', `run-as ${pkg} sh -c '${shellScript}'`], 300_000)
   const out = `${run.stdout}${run.stderr}`.trim()
   if (out.includes('NO_PYTHON3')) {
-    die(`设备上没有 python3 ⇒ 先按 tools/agent/agent-setup.md §3 装 Termux（pkg install python）`)
+    die(`设备上没有 python3 ⇒ 先按 sampler/README.md §3 装 Termux（pkg install python）`)
   }
   if (out) console.log(out)
 

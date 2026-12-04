@@ -43,7 +43,7 @@ const {
 const { preferredVariants, resetVariantCacheForTest, variantKernelRuns } =
   await import('../src/nn/conv/native-variant.ts')
 const { prebuiltStaleReason, resolveNativeLib, sha256File } =
-  await import('../tools/agent/native-build.ts')
+  await import('../sampler/native-build.ts')
 const { runStudentConvWasm } = await import('../src/nn/conv/conv_wasm_adapter.ts')
 // src/ 侧的同类解析（两处优先级必须一致：src/ 不得依赖 tools/ ⇒ 只能各写一份，见下一段用例）
 const { ATTEST_TOLERANCE, nativeLibCandidates, nativeStatus } =
@@ -83,7 +83,7 @@ function targetArch(id: string): 'x64' | 'arm64' {
 /* ───────────────────────── ① 同源 / 齐全 ───────────────────────── */
 
 describe('prebuilt 分发物（同源/齐全）', () => {
-  it('manifest 与盘上产物同源（= bun tools/agent/native-build.ts --check-prebuilt）', () => {
+  it('manifest 与盘上产物同源（= bun sampler/native-build.ts --check-prebuilt）', () => {
     const why = prebuiltStaleReason(ROOT)
     expect(why).toBe('')
   })
@@ -107,7 +107,7 @@ describe('prebuilt 分发物（同源/齐全）', () => {
     const wp = path.join(PREBUILT_DIR_ABS, WASM_TARGET.dir, WASM_TARGET.lib)
     expect(
       fs.existsSync(wp),
-      `缺 ${path.relative(ROOT, wp)}（跑 bun tools/agent/native-build.ts --wasm）`,
+      `缺 ${path.relative(ROOT, wp)}（跑 bun sampler/native-build.ts --wasm）`,
     ).toBe(true)
     expect(sha256File(wp)).toBe(m.wasm!.sha256)
     expect(fs.statSync(wp).size).toBe(m.wasm!.bytes)
@@ -267,7 +267,7 @@ describe('共享库解析优先级（env → prebuilt → 本机构建）', () =
   })
 
   // 2026-09-21 评审：两处解析并行实现（src/nn/conv/conv_native_adapter.ts::nativeLibCandidates 与
-  // tools/agent/native-build.ts::resolveNativeLib，因 src/ 不得依赖 tools/）——优先级一旦漂移，
+  // sampler/native-build.ts::resolveNativeLib，因 src/ 不得依赖 tools/）——优先级一旦漂移，
   // 会出现「有的节点用 prebuilt、有的用本机构建」而 feat 分布莫名不均。这两条用例把两侧的
   // 顺序与今天的解析结果都钉住。（dist 侧的顺序已由上面几条覆盖。）
   it('src 侧候选顺序：env 最优先、prebuilt 先于本机构建', () => {

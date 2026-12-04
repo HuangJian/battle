@@ -5,7 +5,7 @@ import { dirname, relative, resolve } from 'node:path'
 /**
  * `.github/workflows/dashboard.yml` 的**触发范围**不得落后于 dashboard 的真实 import。
  *
- * 背景（2026-09-15）：dashboard 是独立 bun 项目，只读消费仓根的 10 个模块。它原本
+ * 背景（2026-09-15）：dashboard 是独立 bun 项目，只读消费仓根的若干模块。它原本
  * **没有任何 CI** —— 那些模块被改而三条防线同时失效（pre-commit 只在 staged 含
  * `dashboard/**` 时跑它、根套件 SKIP_RE 排除它、CI 里只有 nn-training.yml）。
  * 新 workflow 按「`dashboard/**` ∪ 它消费的仓根模块」触发；本测试就是让那份清单
@@ -101,7 +101,7 @@ describe('dashboard CI 触发范围', () => {
     expect(deps.length).toBeGreaterThanOrEqual(8)
     // 关键依赖必须在（这几条正是「改了会静默打断 dashboard」的那类）。
     expect(deps).toContain('src/config/stages.ts')
-    expect(deps).toContain('tools/agent/codehash-files.ts')
+    expect(deps).toContain('sampler/codehash-files.ts')
     expect(deps).toContain('tools/sim/pack-container.ts')
   })
 
@@ -111,7 +111,7 @@ describe('dashboard CI 触发范围', () => {
   })
 
   it('paths 里的 src/tools 条目都真实存在（拼错的路径等于永远不触发）', () => {
-    const checked = patterns.filter((p) => /^(src|tools)\//.test(p) && !p.includes('*'))
+    const checked = patterns.filter((p) => /^(src|tools|sampler)\//.test(p) && !p.includes('*'))
     expect(checked.length).toBeGreaterThan(0)
     const dangling = checked.filter((p) => !existsSync(resolve(ROOT, p)))
     expect(dangling).toEqual([])

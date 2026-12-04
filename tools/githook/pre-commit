@@ -21,7 +21,7 @@
 #                   必须写 eval_games_per_stage（显式 0 = 关闭）。纯课程提交会整跳上面的
 #                   python 门禁（它按 staged *.py 触发），所以单跑这一块（~0.3s）。
 #                   错误落在 staged 课程文件才拦；他人的课程改动只告警。
-#   typecheck       **仅当 staged 含根项目 TS/JS（排除 dashboard/ 与 userscript/）时**全量运行
+#   typecheck       **仅当 staged 含根项目 TS/JS（排除 dashboard/、userscript/ 与 sampler/）时**全量运行
 #                   （`bun check --no-script`，输出与 tsc 同格式）；
 #                   纯 md / nn-training / 仅 dashboard 提交不触发（2026-09-15）。
 #                   报错按文件归因，staged → 拦；全部未暂存/未跟踪 → 放行；
@@ -35,7 +35,10 @@
 #   userscript      仅 staged 含 userscript/ 时运行（同样独立 bun 项目，不属根
 #                   tsconfig / 根套件 —— plan/notebook-userscript.plan.md §4.1）；
 #                   typecheck 前缀 userscript/ 归因，test 红 → 拦。
-#   bun test        仅当 staged 含根项目 TS/JS（排除 dashboard/）时运行；
+#   sampler        仅 staged 含 sampler/ 时运行（独立 bun 项目，不属根 tsconfig /
+#                   根套件 —— plan/sampler-subproject.plan.md §5-B2）；typecheck
+#                   前缀 sampler/ 归因，test 红 → 拦 + 归因指引。
+#   bun test        仅当 staged 含根项目 TS/JS（排除 dashboard/、userscript/、sampler/）时运行；
 #                   跑的是**全量**（非 heavy）——test-silent 已删除 basename 窄跑
 #                   （它欠采样：改 stages.ts 只跑 1 个而 50 个依赖它；
 #                   DECISIONS §2026-09-15-gate-trigger-scope · 全文 → docs/nn/engineering.md §20）；纯文档/课程配置与
@@ -54,7 +57,7 @@
 #                   编辑折进提交（2026-09-06 v1 事故教训）。永不阻断。
 #   oxlint          staged 文件，红即拦（不变）
 #   freeze          仅 staged 含 **根项目** TS/游戏代码（*.ts 等 / src/，
-#                   排除 dashboard/ 与 userscript/）时运行；子项目的 TS 与纯
+#                   排除 dashboard/、userscript/ 与 sampler/）时运行；子项目的 TS 与纯
 #                   md/nn-training 不可能改变 det 签名。
 #                   2026-09-15 再收窄：`tests/**` 与 `src/assets/**` 也豁免——签名闭包
 #                   只含 src/** 与 tools/lib/**，不可能被测试文件或精灵图移动。该理由由
@@ -171,12 +174,12 @@ hook_selftest() {
   mkdir -p "$D"
   FAIL=0
   printf '%s\n' \
-    'tools/agent/sampler-agent.ts(32,21): error TS2440: Import declaration conflicts with local declaration' \
+    'sampler/sampler-agent.ts(32,21): error TS2440: Import declaration conflicts with local declaration' \
     'src/foo.ts(1,1): error TS2322: Type "x" is not "y"' \
     'src/bar.ts(2,2): error TS9999: bad' \
     > "$D/tsc.log"
   TSC_OUT=$(attrib_tsc "$D/tsc.log")
-  if ! printf '%s\n' "$TSC_OUT" | grep -Fqx 'tools/agent/sampler-agent.ts'; then
+  if ! printf '%s\n' "$TSC_OUT" | grep -Fqx 'sampler/sampler-agent.ts'; then
     echo "selftest FAIL: TS 路径提取缺失"; FAIL=1
   fi
   if ! printf '%s\n' "$TSC_OUT" | grep -Fqx 'src/bar.ts'; then
@@ -197,7 +200,7 @@ hook_selftest() {
   if printf '%s\n' "$TY_OUT" | grep -q 'Found 2 diagnostics'; then
     echo "selftest FAIL: ty 摘要行被误认为路径"; FAIL=1
   fi
-  printf '%s\n' 'tools/agent/sampler-agent.ts' > "$D/staged.txt"
+  printf '%s\n' 'sampler/sampler-agent.ts' > "$D/staged.txt"
   printf '%s\n' "$TSC_OUT" > "$D/tsc.files"
   HITS=$(attrib_staged_hits "$D/staged.txt" < "$D/tsc.files")
   if [ -z "$HITS" ]; then
@@ -226,6 +229,18 @@ hook_selftest() {
   printf '%s\n' 'src/server/build.ts' > "$D/dash-other.txt"
   if [ -n "$(printf '%s\n' "$DASH_FILES" | attrib_staged_hits "$D/dash-other.txt")" ]; then
     echo "selftest FAIL: dashboard 归因与非 staged 路径不得有交集"; FAIL=1
+  fi
+  # sampler 门禁块（同上：独立项目，bun check 输出相对 sampler/，必须补前缀才能归因）
+  printf '%s\n' \
+    'sampler-agent.ts(12,3): error TS2345: Argument of type x is not assignable' \
+    > "$D/sampler-tsc.log"
+  SAMPLER_FILES=$(attrib_tsc "$D/sampler-tsc.log" | sed 's|^|sampler/|' | sort -u)
+  if ! printf '%s\n' "$SAMPLER_FILES" | grep -Fqx 'sampler/sampler-agent.ts'; then
+    echo "selftest FAIL: sampler 前缀归因缺失（sampler-agent.ts）"; FAIL=1
+  fi
+  printf '%s\n' 'sampler/sampler-agent.ts' > "$D/sampler-staged.txt"
+  if [ -z "$(printf '%s\n' "$SAMPLER_FILES" | attrib_staged_hits "$D/sampler-staged.txt")" ]; then
+    echo "selftest FAIL: sampler 归因应与 staged 清单有交集"; FAIL=1
   fi
   # Bun 版本门禁（bun fmt 自 1.4.4 起才有）：边界两侧 + 空串保守拒绝
   for __v in 1.4.3 1.3.9 0.9.0 ''; do
@@ -279,6 +294,7 @@ TSC_LOG="$PCTMP/tsc.log"
 GATE_LOG="$PCTMP/nn.log"
 DASH_TSC_LOG="$PCTMP/dash.log"
 US_TSC_LOG="$PCTMP/userscript.log"
+SAMPLER_TSC_LOG="$PCTMP/sampler.log"
 COURSE_LOG="$PCTMP/course-lint.log"
 # EXIT 清理 = **截断不删除**（2026-09-15，进程树免疫的兜底铁律）：`rm -f` 是删除
 # syscall，会被沙箱识别（配额 FAIL_CLOSED / 弹人工删除审批）——v1 实测门禁全绿提交
@@ -286,7 +302,7 @@ COURSE_LOG="$PCTMP/course-lint.log"
 # `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED] count=182 threshold=50`）。
 # `: > file` 是写入不是删除，任何删除拦截都对其失效；残留 0 字节文件在 gitignored
 # tmp/ 下由 periodic 清理兜底。清理自己的临时文件失败/被拦，没有任何理由决定提交成败。
-trap 'for __f in "$STAGED_LIST" "$DIRTY_LIST" "$TSC_LOG" "$GATE_LOG" "$DASH_TSC_LOG" "$US_TSC_LOG" "$COURSE_LOG"; do [ -e "$__f" ] && : > "$__f"; done' EXIT
+trap 'for __f in "$STAGED_LIST" "$DIRTY_LIST" "$TSC_LOG" "$GATE_LOG" "$DASH_TSC_LOG" "$US_TSC_LOG" "$SAMPLER_TSC_LOG" "$COURSE_LOG"; do [ -e "$__f" ] && : > "$__f"; done' EXIT
 # `--diff-filter=ACMR`（2026-09-21 修）：**删除的路径不能进归因清单** —— 各 linter 都是
 # 「按路径打开文件」，路径不存在就是硬错（实测：删掉 `nn-training/tests/test_remote_degrade.py`
 # 后被 ruff 判 `E902 The system cannot find the file specified` ⇒ 整次提交被拦，而代码本身全绿）。
@@ -328,7 +344,7 @@ echo "  staged ${STAGED_N} 文件（门禁拦截归因集）；未暂存 ${DIRTY
 # dashboard / 纯 md / nn-training 时根 typecheck、根 bun test、freeze 都无归因
 # 交集，不应触发（2026-09-15 用户口径）。
 ROOT_TS_STAGED=$(grep -E '\.(ts|js|mjs|cjs|tsx|jsx)$' "$STAGED_LIST" \
-  | grep -v '^dashboard/' | grep -v '^userscript/' || true)
+  | grep -v '^dashboard/' | grep -v '^userscript/' | grep -v '^sampler/' || true)
 # freeze 敏感面：根项目 TS/JS + src/（游戏/det 路径），同样排除 dashboard/
 # 豁免 tests/** 与 src/assets/**（2026-09-15）：签名 = tools/probe-det-baseline.sh 跑
 # tools/diag/per-seed-diff.ts dump 出的文本哈希，其 import 传递闭包只含 src/**（游戏/
@@ -337,7 +353,7 @@ ROOT_TS_STAGED=$(grep -E '\.(ts|js|mjs|cjs|tsx|jsx)$' "$STAGED_LIST" \
 # （错 ~27×）。旧数字正是「豁免值不值」的唯一论据，所以别再引用它——下方 freeze 块会
 # 自报每次的真实 elapsed。安全性不靠注释：tests/freeze-scope.test.ts 算闭包并断言零交集。
 FREEZE_STAGED=$(grep -E '\.(ts|js|mjs|cjs|tsx|jsx)$|^src/' "$STAGED_LIST" \
-  | grep -v '^dashboard/' | grep -v '^userscript/' | grep -vE '^(tests/|src/assets/)' || true)
+  | grep -v '^dashboard/' | grep -v '^userscript/' | grep -v '^sampler/' | grep -vE '^(tests/|src/assets/)' || true)
 
 # ---------- AGENTS.md 注入预算（无触发条件：单文件量字符，微秒级） ----------
 # 规则：`AGENTS.md` 必须整份短于 harness 的**注入截断点**（≈9,205 字符，2026-09-10 实测），
@@ -532,6 +548,51 @@ else
     echo "✗ userscript bun test 红——按多 agent 协作语义判定归因后重试："
     echo "   · 失败由你 staged 的改动造成 → 修复后重新 commit；"
     echo "   · 失败源自他人未暂存改动 → 汇报对方，并以 SKIP_USERSCRIPT_GATE=1 重试本次 commit。"
+    exit 1
+  fi
+fi
+
+# ---------- sampler 门禁（独立 bun 项目；仅在 staged 含 sampler/ 时跑） ----------
+# sampler/ 自带 package.json / bun.lock / node_modules，且**不在**根 tsconfig 与根
+# 套件之内（plan/sampler-subproject.plan.md §5-B2）。没有这一块，「把它切出根门禁」
+# 会静默降级为「没人跑它的门禁」。归因语义与 dashboard/userscript 块一致：报错前缀
+# `sampler/` 后与 staged 求交（`bun check` 在 sampler/ 里输出的是相对它自己的路径）。
+SAMPLER_STAGED=$(grep '^sampler/' "$STAGED_LIST" || true)
+if [ -z "$SAMPLER_STAGED" ]; then
+  echo " ▸ sampler gate skipped（staged 无 sampler/ 改动）"
+elif [ -n "$SKIP_SAMPLER_GATE" ]; then
+  echo "▸ skip sampler gate (SKIP_SAMPLER_GATE set——请确保失败已归因并汇报)"
+else
+  SAMPLER_N=$(printf '%s\n' "$SAMPLER_STAGED" | wc -l | tr -d ' ')
+  echo " ▸ sampler gate（独立项目，$SAMPLER_N staged 文件）"
+  if [ ! -d "$TOP/sampler/node_modules" ]; then
+    echo "   ⚠ sampler/node_modules 缺失——先 cd sampler && bun install"
+  fi
+
+  SAMPLER_TSC_RC=0
+  ( cd "$TOP/sampler" && "$BUN" run typecheck ) > "$SAMPLER_TSC_LOG" 2>&1 || SAMPLER_TSC_RC=$?
+  if [ "$SAMPLER_TSC_RC" -ne 0 ]; then
+    cat "$SAMPLER_TSC_LOG"
+    SAMPLER_TSC_TOTAL=$(grep -cE ': error TS[0-9]+:' "$SAMPLER_TSC_LOG" || true)
+    if [ "$SAMPLER_TSC_TOTAL" -eq 0 ]; then
+      echo "✗ sampler typecheck 失败但无 TS 错误行（无法归因，保守拦截）"
+      exit 1
+    fi
+    SAMPLER_TS_FILES=$(attrib_tsc "$SAMPLER_TSC_LOG" | sed 's|^|sampler/|' | sort -u)
+    SAMPLER_TSC_BLOCK=$(printf '%s\n' "$SAMPLER_TS_FILES" | attrib_staged_hits "$STAGED_LIST")
+    if [ -n "$SAMPLER_TSC_BLOCK" ]; then
+      echo "✗ sampler typecheck 错误落在 staged 文件（提交被拦）:"
+      printf '    %s\n' $SAMPLER_TSC_BLOCK
+      exit 1
+    fi
+    echo "⚠ sampler typecheck 错误全部落在未暂存/未跟踪文件（他人改动，本次不拦）:"
+    printf '    %s\n' $SAMPLER_TS_FILES
+  fi
+
+  if ! ( cd "$TOP/sampler" && "$BUN" run test ); then
+    echo "✗ sampler bun test 红——按多 agent 协作语义判定归因后重试："
+    echo "   · 失败由你 staged 的改动造成 → 修复后重新 commit；"
+    echo "   · 失败源自他人未暂存改动 → 汇报对方，并以 SKIP_SAMPLER_GATE=1 重试本次 commit。"
     exit 1
   fi
 fi

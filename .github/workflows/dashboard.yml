@@ -7,7 +7,7 @@
 #   · pre-commit 的 dashboard 门禁只在 staged 含 `dashboard/**` 时跑；
 #   · 根套件的 SKIP_RE 明确排除 `dashboard/`（179 个根测试文件里没有一个 import 它）；
 #   · CI 里原本**只有** nn-training.yml —— 没有 dashboard 的 workflow。
-# ⇒ 改 `src/config/stages.ts` / `tools/agent/codehash-files.ts` 打断 dashboard 契约，
+# ⇒ 改 `src/config/stages.ts` / `sampler/codehash-files.ts` 打断 dashboard 契约，
 # 会静默落地，直到下次有人碰 dashboard 才炸。本 workflow 就是补这条边。
 #
 # 触发 = `dashboard/**` ∪ 它实际 import 的仓根模块 ∪ 本文件自身（自触发，改触发清单
@@ -33,7 +33,7 @@ on:
       - 'src/nn/arena-ladder.ts'
       - 'src/nn/config-stage.ts'
       - 'src/types.ts'
-      - 'tools/agent/codehash-files.ts'
+      - 'sampler/codehash-files.ts'
       - 'tools/eval/mcnemar.ts'
       - 'tools/lib/cores.ts'
       - 'tools/lib/node-upgrade.ts'
@@ -49,7 +49,7 @@ on:
       - 'src/nn/arena-ladder.ts'
       - 'src/nn/config-stage.ts'
       - 'src/types.ts'
-      - 'tools/agent/codehash-files.ts'
+      - 'sampler/codehash-files.ts'
       - 'tools/eval/mcnemar.ts'
       - 'tools/lib/cores.ts'
       - 'tools/lib/node-upgrade.ts'

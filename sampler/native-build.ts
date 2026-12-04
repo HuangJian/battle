@@ -22,13 +22,13 @@
  *     `src/nn/conv/native-prebuilt.ts` 头注与 `--check-prebuilt`（仓库侧新鲜度门禁）。
  *
  * 用法（仓根）:
- *   bun tools/agent/native-build.ts               # 本机共享库 + CLI → tmp/native（默认）
- *   bun tools/agent/native-build.ts --check       # 校验本机指纹/产物是否过期（exit 1 = 过期）
- *   bun tools/agent/native-build.ts --cross       # 全量交叉编译 prebuilt（9 目标）→ src/nn/conv/prebuilt
- *   bun tools/agent/native-build.ts --wasm        # 只重建 wasm32 产物 → prebuilt/wasm/conv.wasm
- *   bun tools/agent/native-build.ts --check-prebuilt   # prebuilt 与源码/产物 sha 是否同源
- *   bun tools/agent/native-build.ts --json        # 构建后打印 manifest（供 runner/测试读）
- *   bun tools/agent/native-build.ts --out-dir tmp/native --cc clang
+ *   bun sampler/native-build.ts               # 本机共享库 + CLI → tmp/native（默认）
+ *   bun sampler/native-build.ts --check       # 校验本机指纹/产物是否过期（exit 1 = 过期）
+ *   bun sampler/native-build.ts --cross       # 全量交叉编译 prebuilt（9 目标）→ src/nn/conv/prebuilt
+ *   bun sampler/native-build.ts --wasm        # 只重建 wasm32 产物 → prebuilt/wasm/conv.wasm
+ *   bun sampler/native-build.ts --check-prebuilt   # prebuilt 与源码/产物 sha 是否同源
+ *   bun sampler/native-build.ts --json        # 构建后打印 manifest（供 runner/测试读）
+ *   bun sampler/native-build.ts --out-dir tmp/native --cc clang
  *
  * 产物（默认 tmp/native/，gitignored）:
  *   conv_native.{dll,so,dylib}   生产共享库（bun:ffi 同步调用）
@@ -56,8 +56,8 @@ import {
   type PrebuiltEntry,
   type PrebuiltManifest,
   type PrebuiltWasmEntry,
-} from '../../src/nn/conv/native-prebuilt'
-import { preferredVariants } from '../../src/nn/conv/native-variant'
+} from '../src/nn/conv/native-prebuilt'
+import { preferredVariants } from '../src/nn/conv/native-variant'
 
 export { NATIVE_ABI, PREBUILT_DIR, PREBUILT_MANIFEST_NAME }
 export type { PrebuiltEntry, PrebuiltManifest }
@@ -840,8 +840,7 @@ export function prebuiltStaleReason(
   const srcProblem = sourcesStaleReason(repoRoot, m.sources)
   if (srcProblem) return `prebuilt 过期：${srcProblem}`
   // wasm32（与 native 同门禁；缺条目 = 上一次 --cross 没编成，绝不能默默过）
-  if (!m.wasm)
-    return `prebuilt 缺 ${WASM_TARGET.id} 产物（跑 bun tools/agent/native-build.ts --wasm）`
+  if (!m.wasm) return `prebuilt 缺 ${WASM_TARGET.id} 产物（跑 bun sampler/native-build.ts --wasm）`
   const wp = prebuiltWasmPath(dir)
   if (!fs.existsSync(wp)) return `prebuilt 缺 wasm 产物 ${path.relative(repoRoot, wp)}`
   if (sha256File(wp) !== m.wasm.sha256)
@@ -932,12 +931,12 @@ export function resolveNativeLib(
   const why =
     nativeTargetFor(platform, arch) === null
       ? `prebuilt 矩阵无 ${platform}-${arch}`
-      : `prebuilt 缺 ${platform}-${arch}（跑 bun tools/agent/native-build.ts --cross）且无本机构建`
+      : `prebuilt 缺 ${platform}-${arch}（跑 bun sampler/native-build.ts --cross）且无本机构建`
   return { path: null, kind: null, targetId: '', sha: '', reason: why }
 }
 
 function main(): void {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
   const argv = process.argv.slice(2)
   const arg = (name: string, def = ''): string => {
     const i = argv.indexOf(`--${name}`)

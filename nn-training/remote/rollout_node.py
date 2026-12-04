@@ -108,11 +108,11 @@ TUNNEL_RETRY_WAIT_SEC = 30.0
 
 #: 「近 30 分钟产出」摘要的打印节拍（用户 2026-10-18：「rollout.ipynb 及 sampler-agent 的 log
 #: 无法观察最近贡献情况，请持续统计半小时滑动窗口产出，每十分钟打印一行」）。
-#: 窗口计算在 agent 侧（`tools/agent/output-window.ts`，那里才有逐局完成时刻）——本模块
+#: 窗口计算在 agent 侧（`sampler/output-window.ts`，那里才有逐局完成时刻）——本模块
 #: **只负责把那一行搬进 notebook/rollout-node 日志**，第二个数字源就是第二个真相。
 OUTPUT_STATUS_EVERY_SEC = 600.0
 
-#: 受监护启动标记：与 `tools/agent/restart-guard.ts` 的 `SUPERVISED_ENV` 逐字对齐。
+#: 受监护启动标记：与 `sampler/restart-guard.ts` 的 `SUPERVISED_ENV` 逐字对齐。
 #: 有它时 agent 的 `/v1/restart` 只退出、不 spawn detached child —— 由本模块的监护循环
 #: 从盘上重新拉起（notebook 启动链没有控制台那套自交接 owner，抢端口就会把节点打崩）。
 AGENT_SUPERVISED_ENV = "SAMPLER_SUPERVISED"
@@ -406,7 +406,8 @@ def _open_tailscale(
 
 
 def _agent_entry(code_dir: Path) -> Path | None:
-    for rel in ("tools/agent/sampler-agent.ts", "tools/dist/sampler-agent.ts"):
+    # 新路径置首；旧两条保留到下一次升级波（滚动升级：还没 pull 完的节点仍能被找到）。
+    for rel in ("sampler/sampler-agent.ts", "tools/agent/sampler-agent.ts", "tools/dist/sampler-agent.ts"):
         p = code_dir / rel
         if p.is_file():
             return p
@@ -1232,7 +1233,7 @@ def _open_agent(plan: _RunPlan, cfg: dict, log: Callable[[str], None]) -> _Agent
     """找入口、拉起 agent、等 auth、打首拍 ping；入口缺失返回 None。"""
     entry = _agent_entry(plan.code_dir)
     if entry is None:
-        log(f"FATAL: 找不到 sampler-agent.ts（{plan.code_dir / 'tools'}）")
+        log(f"FATAL: 找不到 sampler-agent.ts（{plan.code_dir}）")
         return None
     agent_log = Path("/tmp/rollout-agent.log")
     auth_path = entry.parent / "agent.auth"

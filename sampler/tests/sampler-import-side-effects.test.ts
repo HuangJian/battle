@@ -27,9 +27,9 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { REPO_ROOT } from '../../tools/agent/codehash-files'
+import { REPO_ROOT } from '../codehash-files'
 
-const AGENT = join(REPO_ROOT, 'tools', 'agent', 'sampler-agent.ts')
+const AGENT = join(REPO_ROOT, 'sampler', 'sampler-agent.ts')
 
 /** 子进程里 import 模块（`import.meta.main` 为 false = 测试/工具路径）。 */
 function importAgent(workDir: string): { status: number | null; stderr: string } {

@@ -9,7 +9,7 @@ import {
   newOutputState,
   noteOutput,
   outputWindow,
-} from '../../tools/agent/output-window'
+} from '../output-window'
 
 /**
  * 采样节点「最近半小时产出」滑动窗口（2026-10-18 用户口径：「rollout.ipynb 及 sampler-agent
@@ -182,7 +182,7 @@ describe('startOutputTicker：接线到 agent 日志（不是纯函数银弹）'
     // 为何用假时钟：真等 10 分钟不可测，而「只在单测里算数字」正是「看不到最近贡献」的
     // 原形态（算对了但没人上屏）。这里让 ticker 真跑一次节拍。
     const { jest } = await import('bun:test')
-    const { noteTaskOutput, startOutputTicker } = await import('../../tools/agent/sampler-agent')
+    const { noteTaskOutput, startOutputTicker } = await import('../sampler-agent')
     jest.useFakeTimers()
     const seen: string[] = []
     const spy = jest.spyOn(console, 'log').mockImplementation((...a: unknown[]) => {
@@ -209,10 +209,7 @@ describe('startOutputTicker：接线到 agent 日志（不是纯函数银弹）'
   it('/v1/status 暴露同一份窗口：结构给看板，人读行给云机侧原样搬运', () => {
     // 结构钉子（与 result-stamp.test.ts 同手法）：这两行是「一行数字只有一个来源」的接线，
     // 删掉任一 → 云机侧只剩「不可知」，而纯函数单测仍会全绿。
-    const src = readFileSync(
-      join(import.meta.dir, '..', '..', 'tools', 'agent', 'sampler-agent.ts'),
-      'utf8',
-    )
+    const src = readFileSync(join(import.meta.dir, '..', 'sampler-agent.ts'), 'utf8')
     expect(src).toContain('output: currentOutputWindow(),')
     expect(src).toContain('outputLine: formatOutputLine(currentOutputWindow(), {')
   })

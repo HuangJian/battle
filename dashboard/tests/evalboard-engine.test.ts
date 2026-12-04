@@ -1,6 +1,6 @@
 /** evalboard-engine.test.ts ↔ dashboard/src/evalboard/engine.ts + codehash-files.ts（§2.5）。
  *
- * 2026-09-17 统一：eval 节点门与 rollout 门同源 = tools/agent/codehash-files.txt
+ * 2026-09-17 统一：eval 节点门与 rollout 门同源 = sampler/codehash-files.txt
  * （engine_epoch = sha256(codeHash)[0:16]，不再掺 git commit，也不再另立 GAMEPLAY_SPECS）。
  */
 import { describe, expect, it } from 'bun:test'

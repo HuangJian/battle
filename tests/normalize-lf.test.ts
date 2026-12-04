@@ -76,13 +76,13 @@ describe('EOL 归一器 — 修复行为', () => {
 })
 
 describe('EOL 归一器 — 覆盖面与接线', () => {
-  it('codehash 集含节点门敏感面（src/game、src/nn、tools/sim、tools/agent）', () => {
+  it('codehash 集含节点门敏感面（src/game、src/nn、tools/sim、sampler）', () => {
     const set = codeHashSetPaths()
     expect(set.length).toBeGreaterThan(50)
     expect(set.some((p) => p.startsWith('src/game/'))).toBe(true)
     expect(set.some((p) => p.startsWith('src/nn/'))).toBe(true)
     expect(set.some((p) => p.startsWith('tools/sim/'))).toBe(true)
-    expect(set.some((p) => p.startsWith('tools/agent/'))).toBe(true)
+    expect(set.some((p) => p.startsWith('sampler/'))).toBe(true)
   })
 
   it('钩子调了归一器，且在 dirty 清单之前', () => {
