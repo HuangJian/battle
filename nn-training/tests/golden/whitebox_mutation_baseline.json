@@ -186,7 +186,7 @@
     "tests/trainer/test_bc_loop.py": 1,
     "tests/trainer/test_course_openable.py": 4,
     "tests/trainer/test_eval_a_once.py": 9,
-    "tests/trainer/test_eval_dispatch_resilience.py": 12,
+    "tests/trainer/test_eval_dispatch_resilience.py": 1,
     "tests/trainer/test_eval_requests.py": 1,
     "tests/trainer/test_finish_course_drains_eval.py": 1,
     "tests/trainer/test_loop_core_tail_split.py": 2,

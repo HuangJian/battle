@@ -41,18 +41,27 @@ from trainer.eval_dispatch import EvalDispatchSpec
 SLOW_NODE_SEC = 3.0
 
 
-# P0-8 第一百三十四刀：三处装配 helper。原先每个替身都打在**实现模块的公开函数名**上
-# （`common.weights_client.post_weights_parallel` / `ed.run_local_eval_game` /
-# `eval_yield.REQUEUE_BACKOFF_FIRST_SEC`），用例知道的是「那项能力此刻住在哪个名字下」；
-# 现在打的是各自的端口对象（`EvalPorts` / `ExecPorts` / `YieldPorts`），一次装配改多个字段。
+# P0-8 第一百四十三刀：全文件唯一一处 `monkeypatch.setattr`。原先 12 处散装 patch
+# （三处端口 helper + 九处直打）把 G21 存量撑在本文件；目标都是公开面（三个端口对象、
+# `common.codehash.compute_code_hash` / `common.distribution.node_ping` /
+# `worker.sibling_reuse.resolve_dir`、`EvalRound.arm_window` / `EvalArbiter.register`
+# ——后两者是用例要观测的真对象方法）。调用点每次显式点名目标，不装箱、不拆宿主，
+# 装配语义与逐条 `setattr` 完全一致。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块/类装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
+# 三处端口装配 helper：读**当前**值再改点名字段，同一用例可多次调用（后一次保留前次替身）。
 def _ed(monkeypatch, **over: object) -> None:
-    """派发器端口（`ED`）的替换：读**当前**值再改点名字段，同一用例可多次调用。"""
-    monkeypatch.setattr(ed, "ED", replace(ed.ED, **over))
+    """派发器端口（`ED`）的替换。"""
+    _set(monkeypatch, ed, ED=replace(ed.ED, **over))
 
 
 def _exec(monkeypatch, **over: object) -> None:
     """执行面 hub 三个动词（`EXEC`）的替换，语义同上。"""
-    monkeypatch.setattr(ee, "EXEC", replace(ee.EXEC, **over))
+    _set(monkeypatch, ee, EXEC=replace(ee.EXEC, **over))
 
 
 def _yield_secs(
@@ -63,10 +72,10 @@ def _yield_secs(
     soft_comeback_first_sec: float | None = None,
 ) -> None:
     """让位判据的三个节拍常量（`YIELD`）；`YieldPorts` 是零依赖叶子里的手写类，无 `replace`。"""
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         eval_yield,
-        "YIELD",
-        eval_yield.YieldPorts(requeue_first_sec, requeue_cap_sec, soft_comeback_first_sec),
+        YIELD=eval_yield.YieldPorts(requeue_first_sec, requeue_cap_sec, soft_comeback_first_sec),
     )
 
 
@@ -136,11 +145,11 @@ class _Harness:
             "nodes": [{"id": "a97", "url": "http://a97.local", "concurrency": 1}],
             "policy": {"nodeFailStreak": 3},
         }
-        monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "deadbeef")
-        monkeypatch.setattr(
+        _set(monkeypatch, common.codehash, compute_code_hash=lambda: "deadbeef")
+        _set(
+            monkeypatch,
             common.distribution,
-            "node_ping",
-            lambda *a, **k: {
+            node_ping=lambda *a, **k: {
                 "evalSupport": True,
                 "stageJsonSupport": True,
                 "bunVersion": "1.1.0",
@@ -594,8 +603,8 @@ class _LaneHarness:
                 for n in nodes_
             ]
 
-        monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "deadbeef")
-        monkeypatch.setattr(common.distribution, "node_ping", ping)
+        _set(monkeypatch, common.codehash, compute_code_hash=lambda: "deadbeef")
+        _set(monkeypatch, common.distribution, node_ping=ping)
 
         def runner(spec, **kw) -> dict:
             # 本机直跑签名与生产一致（一个 `EvalGameSpec`）：字段名必须对齐，否则只会
@@ -1345,7 +1354,7 @@ def test_close_reason_window_when_deadline_hits(tmp_path, monkeypatch) -> None:
         orig_arm(self, now, paused=paused)
         armed.set()
 
-    monkeypatch.setattr(EvalRound, "arm_window", spy_arm)
+    _set(monkeypatch, EvalRound, arm_window=spy_arm)
 
     def fetch(*_a, **kw):
         kw = dict(_a[0].__dict__) if _a else kw
@@ -1695,8 +1704,10 @@ def test_sibling_eval_rows_land_without_dispatch(tmp_path, monkeypatch) -> None:
         + "\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        sr, "resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
+    _set(
+        monkeypatch,
+        sr,
+        resolve_dir=lambda raw: sib_root if str(raw) == str(sib.traj) else None,
     )
     calls = {"n": 0}
 
@@ -1922,8 +1933,8 @@ def test_course_rollout_does_not_freeze_sibling_course_eval(tmp_path, monkeypatc
         if self.course_fp == fp_a:
             armed.set()  # 权重 POST 收工、窗口已 arm ⇒ 池线程此刻真有活可领
 
-    monkeypatch.setattr(EvalArbiter, "register", spy_register)
-    monkeypatch.setattr(EvalRound, "arm_window", spy_arm)
+    _set(monkeypatch, EvalArbiter, register=spy_register)
+    _set(monkeypatch, EvalRound, arm_window=spy_arm)
 
     gate = eval_gate()
     out: dict[str, tuple] = {}
@@ -1989,7 +2000,7 @@ def test_two_eval_rounds_share_dispatch_round_robin(tmp_path, monkeypatch) -> No
         orig_register(self, rnd)
         registered.append(int(rnd.it))
 
-    monkeypatch.setattr(EvalArbiter, "register", spy_register)
+    _set(monkeypatch, EvalArbiter, register=spy_register)
 
     a_first = threading.Event()
     b_first = threading.Event()

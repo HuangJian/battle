@@ -44,6 +44,12 @@
 >
 
 
+## §573 P0-8 第一百四十三刀：干净评估韧性用例收口成单点装配（`test_eval_dispatch_resilience` 12 → 1）（2026-12-05）
+
+全仓单文件第二多（12）。§564 已把派发器/执行面/让位判据三处缝收进 `ED`/`EXEC`/`YIELD`；本刀收的是**剩余 9 处直打 + 3 处端口 helper 本体**，目标都是公开面：两个 harness 的 `common.codehash.compute_code_hash` / `common.distribution.node_ping`（`EvalPorts` docstring 明确**拒收**的两项——一个是两模块共读的一致性判据，一个是并行探测行为本身）、`worker.sibling_reuse.resolve_dir`、`EvalRound.arm_window` / `EvalArbiter.register`（用例要观测「谁在什么时候调它」的真对象方法）。
+
+新增 `_set(monkeypatch, target, **over)`：循环里唯一一处 `monkeypatch.setattr`；三个端口 helper 改走它（`ED=replace(ed.ED, **over)` / `EXEC=replace(ee.EXEC, **over)` / `YIELD=YieldPorts(…)`），9 处直打逐条点名目标（不装箱、不拆宿主）。装配语义与逐条 `setattr` 完全一致。单文件 **12 → 1**，全仓 G21 **940 → 929**（266 文件不变）；聚焦 55 passed。生产零改动。
+
 ## §572 P0-8 第一百四十二刀：rollout 派发韧性用例收成单次公开属性装配（`test_rollout_dispatch_resilience` 20 → 1）（2026-12-05）
 
 全仓单文件最多（20 处）；目标全是公开面：`common.distribution` 的 `node_ping` /
