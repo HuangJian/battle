@@ -46,10 +46,10 @@ def _memo_cmdline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _fake_repo(tmp_path: Path) -> Path:
-    """最小可打包仓：`code.zip` 用 `<root>/nn-training/**`，`ts_code.zip` 用 `<root>/src|tools|…`。
+    """最小可打包仓：`code.zip` 用 `<root>/nn-training/**`，`ts_code.zip` 用 `<root>/src|tools|sampler|…`。
 
     ★ 2026-10-10（P1）：两件物料都得打得出。`pack_ts_code_zip` 对 `src/` · `tools/` ·
-    `src/nn/conv/prebuilt/` 三处是**硬要求**（缺一抛 `HubClientError`）——夹具不补齐，
+    `sampler/` · `src/nn/conv/prebuilt/` 四处是**硬要求**（缺一抛 `HubClientError`）——夹具不补齐，
     每个用例都会落到「ts 打包失败」那条降级分支上，ts 的快照路径就永远测不到。
     """
     nn = tmp_path / "nn-training"
@@ -60,6 +60,8 @@ def _fake_repo(tmp_path: Path) -> Path:
     (tmp_path / "tools" / "sim" / "export-rl-rollout.ts").write_text("export const x = 1\n", encoding="utf-8")
     (tmp_path / "src" / "nn" / "conv" / "prebuilt").mkdir(parents=True)
     (tmp_path / "src" / "main.ts").write_text("export const y = 2\n", encoding="utf-8")
+    (tmp_path / "sampler").mkdir(parents=True)
+    (tmp_path / "sampler" / "sampler-agent.ts").write_text("export const z = 3\n", encoding="utf-8")
     return tmp_path
 
 

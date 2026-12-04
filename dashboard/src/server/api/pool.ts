@@ -89,7 +89,7 @@ export function invalidatePoolViews(): void {
 
 /** 本机 codeHash：按 SSOT 清单（`codehash-files.txt`）算内容摘要；失败降级空串。
  *
- *  ★ 2026-11-23：改从 `tools/agent/codehash-files.ts`（**纯模块**）取函数。旧实现 import
+ *  ★ 2026-11-23：改从 `sampler/codehash-files.ts`（**纯模块**）取函数。旧实现 import
  *  `sampler-agent` 只为拿两个 re-export，实测**模块加载 1445ms**、真正的 hash 只要 17ms；
  *  每个测试 worker 的冷 `buildPoolView` 都被这 1.4s 顶住（全量墙钟的主要长杆）。两份实现的
  *  codeHash 已对拍逐字节相等（`codehash-files.ts:34` 就是 sampler-agent 的实现来源）。
@@ -98,7 +98,7 @@ export function invalidatePoolViews(): void {
  *  自带 30s 采样节奏；给一个毫秒级计算挂窗口，换不到任何东西，只多一个陈旧面。 */
 async function localCodeHash(): Promise<string> {
   try {
-    const mod = (await import('../../../../tools/agent/codehash-files')) as {
+    const mod = (await import('../../../../sampler/codehash-files')) as {
       collectCodeHashEntries: () => { relPath: string; content: Buffer }[]
       computeCodeHashFromFiles: (e: { relPath: string; content: Buffer }[]) => string
     }

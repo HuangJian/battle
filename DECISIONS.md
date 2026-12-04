@@ -12722,3 +12722,12 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **违反后果**：重开这条线会重付 5 刀评估预算，且大概率仍落在 −0.6pp 附近。
 - **产物**：`reports/freeze-plan-ab-20261204.md`（`reports/` 被 `.gitignore` 忽略）、
   `tmp/hard0/{ab-pool,fz-worker,pool-stat,ab-fzplan,loss-probe-run}.ts`。
+
+## §2026-12-04-goalnn-sampler-subproject（采样节点提为仓内子项目 `sampler/`）
+
+- **背景**：采样节点代码原住 `tools/agent/`（6,475 行 TS + C 内核），但它是**常驻进程**：自带 package/门禁/部署目标完全成立，却与「tools = 工具集合」的语义不符；且 codeHash 清单只收了 6 个 agent 文件，准入/权重/清扫/引擎选择等 6 个改行为的文件漏登记（改了不触发升级波）。
+- **决定**：`mv tools/agent sampler`（**不**用 `git mv`），与 `dashboard/`、`userscript/` 同级；自带 `package.json` / `tsconfig.json` / `bun.lock` / `scripts/run-tests.ts` / `tests/`，**不建 `sampler/src/`**（入口由 Python/dashboard 按仓库相对路径 spawn，每文件都在哈希集内）。清单 6 条改路径 + 补 6 条漏项；跨层 import 少一层（`../src`、`../tools/lib`、`../tools/sim`）；`BENCH_ENTRY_TS` 与 `native-build` 的 `repoRoot` 同步。一次提交（B1+B2+B3）只买**一张**升级波。
+- **被否决**：① 拆独立仓库——codeHash 逐字节同源要求引擎/导出器/agent 同一 checkout，拆库只能靠 submodule 或版本配对降级结构保证；② 原地子项目（`tools/agent` 加 package.json）——目录名与 `AGENTS.md`/「编码 agent」全仓语义冲突；③ `src/nn/conv` 也拆——它是叶子库（无进程/门禁/部署目标），搬目录纯买升级波。全文：`plan/sampler-subproject.plan.md` §10。
+- **节点兼容**：`agent.auth` 是 gitignored 文件，不随目录迁移 ⇒ 首启一次性 shim 从 `tools/agent/agent.auth` 搬到 `sampler/agent.auth`（下版删）；`_agent_entry()` 保留旧两条路径到升级波结束；`codehash.py` 的清单路径与 `TS_CODE_DIRS` 同提交改。
+- **后果**：节点 `codeHash` 变 ⇒ 一次全节点升级波（顺序：push → **立刻重启训练进程** → `/v1/update` → 验 codeHash/无 401）；训练行为零变化。
+- **验收**：`bun run check` · `bun run build` · `cd sampler && bun run typecheck && bun run test` · dashboard 三件套 · 双语 `code_hash_report` 逐字节一致。

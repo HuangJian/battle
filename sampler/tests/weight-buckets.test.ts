@@ -5,7 +5,7 @@ import {
   kindOfBucketKey,
   latestOfKind,
   splitBucketKey,
-} from '../../tools/agent/weight-buckets'
+} from '../weight-buckets'
 
 interface W {
   sha: string

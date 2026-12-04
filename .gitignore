@@ -60,7 +60,9 @@ archive/courses/*/*
 .venv/
 
 # 分布式采样密钥（plan/distributed-rollout.md v3.3，严禁入库）
+# 旧路径保留：节点上未跟踪的密钥文件要靠 sampler-agent 的一次性 shim 搬过来。
 tools/agent/agent.auth
+sampler/agent.auth
 
 # RL EvalBench 账本（plan/rl-eval-system.md §3.1：gitignore + 人工备份，无 git 兜底；
 # 唯一例外 README.md 入库，写备份纪律；备份由 backup.ts 导出仓库外。

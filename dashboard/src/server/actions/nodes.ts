@@ -4,7 +4,7 @@ import path from 'path'
 import { loadConfig, saveConfig } from '../../core/config'
 import { REPO_ROOT } from '../../core/paths'
 import { rlConfigSmoke } from '../../stack/smoke'
-import { computeCodeHash } from '../../../../tools/agent/codehash-files'
+import { computeCodeHash } from '../../../../sampler/codehash-files'
 import { requestNodeUpgradesAsync, upgradeLogLines } from '../../../../tools/lib/node-upgrade'
 import { ActionError, ActionResult, done, guard, release } from './result'
 

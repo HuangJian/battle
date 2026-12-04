@@ -8,7 +8,7 @@ import type { RlConfig } from '../src/core/types'
 /**
  * self-node spec cwd 护栏（2026-09-14 sampler-agent Module not found 回归）。
  *
- * 背景：`selfNodeSpec.cmd = [bun, run, tools/agent/sampler-agent.ts]` 是仓库
+ * 背景：`selfNodeSpec.cmd = [bun, run, sampler/sampler-agent.ts]` 是仓库
  * 相对路径，但 spec 没写 `cwd` —— 控制台以 `dashboard/` 为 cwd 启动时，
  * `bun run` 在 dashboard/ 下解析入口，直接 Module not found 退出，
  * 健康检查 30s 超时后报 exit-error。其余 spec（hub/cloudflared/worker）

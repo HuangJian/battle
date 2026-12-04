@@ -35,7 +35,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { NATIVE_TARGETS, nativeFlags, nativeLinkArgs } from '../../src/nn/conv/native-prebuilt'
-import { hostTarget, resolveNativeLib } from '../agent/native-build'
+import { hostTarget, resolveNativeLib } from '../../sampler/native-build'
 
 const ROOT = path.resolve(import.meta.dir, '..', '..')
 const WORK = path.join(ROOT, 'tmp', 'kernel-phases')

@@ -4,7 +4,7 @@ import {
   ADMISSION_WAIT_MS,
   createAdmission,
   type AdmissionClock,
-} from '../../tools/agent/admission-queue'
+} from '../admission-queue'
 
 /**
  * 节点准入排队的判据（2026-11-01：`docs/nn/runtime-opt.md` §39 的第一刀）。

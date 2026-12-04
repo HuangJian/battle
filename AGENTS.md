@@ -41,10 +41,11 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 ## 3. Repository Map
 
 - **分层**：`src/game/` 仿真（`World` 唯一写者）· `src/ai/` · `src/presentation/` 只读渲染/UI · `src/config/` 数据行 ·
-  `src/{snapshot,replay,audio,utils,assets,perf}/` 支撑 · `tests/` 镜像关注点（目录树 → details §3）。
+  `src/{snapshot,replay,audio,utils,assets,perf}/` 支撑 · `tests/` 镜像关注点。
 - **canvas 只画战场**（416×416，DPR 走 offscreen）；HUD/菜单/浮层是 HTML/CSS，不得搬回 canvas。**坦克精灵朝上**（渲染按方向旋转）；`genId()` 是实体 ID 唯一来源。
-- **`dashboard/` = 训练控制台**（独立 bun 项目，:8900）：只 import 目录桶；唯一跨项目 import 边界（只读 `src/` 契约与
-  `tools/agent/codehash-files`），反向禁止；自带 `node_modules` + 入库 `bun.lock`（门禁 → details §3/§9）。
+- **`dashboard/` = 训练控制台**（独立 bun 项目，:8900）：只 import 目录桶；只读 `src/` 契约与
+  `sampler/codehash-files`，反向禁止；自带 `node_modules` + 入库 `bun.lock`（门禁 → details §3/§9）。
+- **`sampler/` = 采样节点**（独立 bun 项目）。
 
 ## 4. Development Workflow — Executing a Plan Autonomously
 
@@ -79,7 +80,7 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 ```
 bun run check   # green 的定义（只判根项目；→ details §5.2/§9）
 bun run build   # oxlint && bun check --no-script && vite build
-bun run test    # 只跑改动相关，只打失败  |  typecheck / lint / format / dev(:8956) / setup
+bun run test    # 只跑改动相关，只打失败
 bun run freeze:check  # det 签名 vs golden；红 ⇒ 新纪元三件套（§6.3b）
 cd dashboard && bun install && bun run typecheck && bun run test   |   bun run dashboard（:8900）
 ```
@@ -117,7 +118,7 @@ cd dashboard && bun install && bun run typecheck && bun run test   |   bun run d
 
 （多数由 pre-commit / `bun run check` 自动判定，失败指引见门禁输出 → details §9）
 
-- [ ] `bun run check` 绿（只判根项目）· 子项目（`dashboard/**`、`userscript/**`）改动 ⇒ 各自门禁也绿（details §9）· `bun run build` 过
+- [ ] `bun run check` 绿（只判根项目）· 子项目（`dashboard/**`、`userscript/**`、`sampler/**`）改动 ⇒ 各自门禁也绿（details §9）· `bun run build` 过
       （动过 `dashboard/src/web/**` ⇒ `bun dashboard/src/server/build.ts` 三份 bundle 也过）。
 - [ ] 无新增 Simulation `Math.random()` / 模块级可变玩法状态 / canvas UI（§2.3/§2.2/§2.5）。
 - [ ] plan DoD 满足 · 新决策已记（§6）· bugfix 有复现用例（§7）· 60 FPS · 内存有界（保留策略 → plan/Snapshot-Management-Framework.md）。

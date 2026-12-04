@@ -168,7 +168,7 @@ describe / 6 个用例，靠 `it(` 标题逐项 diff 找回）。
 - **`src/web/**` 是客户端代码**：不得 import `node:` / `fs` / `Bun` 或服务端层；三份
   bundle 构建时断言 gzip 体积与禁词（`bun run build:ui`）。
 - **只读消费游戏契约**：`src/`（stages / arena-ladder / config-stage / difficulty /
-  combat）与 `tools/agent/codehash-files` 是权威唯一源，用相对路径只读引用；反向依赖
+  combat）与 `sampler/codehash-files` 是权威唯一源，用相对路径只读引用；反向依赖
   永远禁止。
 - **测试出网直连**：门禁脚本预载 `tests/helpers/no-proxy.ts`（代理机上「连不上」的用例会白等
   1.5–4s：Bun 只认 NO_PROXY 的精确主机，不认 `127.*`）。新用例别假设「连不上 = 立刻」；

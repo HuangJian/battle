@@ -30,7 +30,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import fs from 'node:fs'
 import path from 'node:path'
 // /v1/restart 防循环 grace 护栏（独立纯函数文件，与单测共享——2026-09-01 重启循环修复）
-import { physicalCores } from '../lib/cores'
+import { physicalCores } from '../tools/lib/cores'
 import { ADMISSION_QUEUE_MAX, ADMISSION_WAIT_MS, createAdmission } from './admission-queue'
 import {
   RESTART_GRACE_MS,
@@ -40,14 +40,14 @@ import {
 } from './restart-guard'
 // 决策周期 K 的缺省值（单一来源 = src/nn/decision-gate；agent 只用于未传参时的缺省与
 // 「是否为默认值」判定，runtime 语义全在导出器里）。
-import { DEFAULT_DECISION_K } from '../../src/nn/decision-gate'
+import { DEFAULT_DECISION_K } from '../src/nn/decision-gate'
 // BCV2 结果容器读写（服务耗时打点改口径用——unpack → 改 manifest → repack）。
 // 本文件另有 v1 遗留 packContainer/unpackContainer（下方导出，兼容旧消费方），
 // 故别名导入 v2 实现。
 import {
   buildPack as buildPackV2,
   unpackContainer as unpackContainerV2,
-} from '../sim/pack-container'
+} from '../tools/sim/pack-container'
 // rollout 子进程运行时选择（node/V8 推理更快；§353）
 import { createRolloutRunner, type LaunchPlan, type RolloutRunner } from './rollout-runner'
 // 权重桶纯逻辑（多课程：(course, kind) 键 / 按 sha 精确查找；单测共享，见 weight-buckets.ts）
@@ -118,6 +118,10 @@ console.log = (...a: unknown[]): void => _agentLog(`[${_ts()}]`, ...a)
 console.error = (...a: unknown[]): void => _agentLogErr(`[${_ts()}]`, ...a)
 
 const AGENT_AUTH_PATH = path.join(import.meta.dir, 'agent.auth')
+/** 迁移前的位置（一次性兼容，2026-12-04 sampler 子项目）：节点上的 auth 是 **gitignored**
+ *  文件，`git pull` 不会把它搬进 `sampler/`。首启时原地搬过来 ⇒ `rl-config.json` 里的
+ *  authKey 不变（否则全网 401）。下个版本删（plan/sampler-subproject.plan.md §5-B1-2）。 */
+const LEGACY_AGENT_AUTH_PATH = path.join(REPO_ROOT, 'tools', 'agent', 'agent.auth')
 /** 工作目录（权重 / 结果缓存文件 / 单实例锁 / 在飞局目录）。
  *
  *  `SAMPLER_WORK_DIR` 仅供**单测**重定向（同仓库 `BCITY_*` 惯例）：导入本模块的副作用
@@ -422,6 +426,24 @@ function loadOrCreateAuthKey(): string {
   if (fs.existsSync(AGENT_AUTH_PATH)) {
     const key = fs.readFileSync(AGENT_AUTH_PATH, 'utf8').trim()
     if (key) return key
+  }
+  // 一次性兼容：把迁移前的 tools/agent/agent.auth 搬过来（copy+rm 而非 rename：
+  // 节点上两份路径可能跨挂载点）。失败不阻塞起服，但必须响亮——下一步就是 401。
+  try {
+    if (fs.existsSync(LEGACY_AGENT_AUTH_PATH)) {
+      fs.copyFileSync(LEGACY_AGENT_AUTH_PATH, AGENT_AUTH_PATH, fs.constants.COPYFILE_EXCL)
+      fs.chmodSync(AGENT_AUTH_PATH, 0o600)
+      fs.rmSync(LEGACY_AGENT_AUTH_PATH, { force: true })
+      const migrated = fs.readFileSync(AGENT_AUTH_PATH, 'utf8').trim()
+      if (migrated) {
+        console.log(`[sampler-agent] authKey migrated -> ${AGENT_AUTH_PATH}`)
+        return migrated
+      }
+    }
+  } catch (e) {
+    console.error(
+      `[sampler-agent] WARN: authKey 迁移失败（${String(e)}）——回退为新密钥，需同步 rl-config`,
+    )
   }
   const key = randomBytes(32).toString('base64url')
   fs.writeFileSync(AGENT_AUTH_PATH, key + '\n', { mode: 0o600 })
@@ -1942,8 +1964,7 @@ async function runGame(
           if (policy === 'hier-option') args.push('--intent-weights', wfile)
           // intent target 规则（2026-12-03 fail-closed）：hier-option 必须显式拼，
           // 缺省也拼 nearest —— agent 在这里把「没给」变成明确选择（否则节点静默跑缺省）。
-          if (policy === 'hier-option')
-            args.push('--target-mode', targetMode || 'nearest')
+          if (policy === 'hier-option') args.push('--target-mode', targetMode || 'nearest')
           // T8.5：goal 策略权重经 kind='goal' 桶缓存。
           const gw = latestWeightsOfKind('goal')
           if (policy === 'goal' && gw) args.push('--goal-weights', gw.file)

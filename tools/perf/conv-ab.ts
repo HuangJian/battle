@@ -36,7 +36,7 @@ import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import { nativeFlags, nativeLinkArgs } from '../../src/nn/conv/native-prebuilt'
-import { hostTarget, resolveNativeLib } from '../agent/native-build'
+import { hostTarget, resolveNativeLib } from '../../sampler/native-build'
 
 const ROOT = path.resolve(import.meta.dir, '..', '..')
 const WORK = path.join(ROOT, 'tmp', 'conv-ab')

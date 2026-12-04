@@ -156,7 +156,7 @@ const poolColumns: Col<NodeHistoryRow>[] = [
         {r.versionOk === false ? (
           <Pill
             tone="y"
-            title={`local=${r.versionLocal || '?'} remote=${r.version || '?'} — 在节点跑 bun tools/agent/codehash-report.ts 与本机 diff`}
+            title={`local=${r.versionLocal || '?'} remote=${r.version || '?'} — 在节点跑 bun sampler/codehash-report.ts 与本机 diff`}
           >
             旧
           </Pill>

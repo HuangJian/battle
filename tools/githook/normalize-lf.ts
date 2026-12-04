@@ -24,7 +24,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { collectCodeHashEntries, REPO_ROOT } from '../agent/codehash-files'
+import { collectCodeHashEntries, REPO_ROOT } from '../../sampler/codehash-files'
 
 /** 漂移分类：same = 逐字节一致；eol = 纯行尾污染（可安全修复）；real = 有真实内容差异（不碰）。 */
 export type Drift = 'same' | 'eol' | 'real'

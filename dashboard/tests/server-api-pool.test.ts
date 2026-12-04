@@ -77,7 +77,7 @@ describe('/api/pool（buildPoolView）', () => {
 describe('codeHash 取数不能拖慢冷 /api/pool（2026-11-23 慢测试）', () => {
   it('从纯模块 codehash-files 取函数，不再 import 重模块 sampler-agent', () => {
     const src = readFileSync(path.join(import.meta.dir, '../src/server/api/pool.ts'), 'utf-8')
-    expect(src).toContain('tools/agent/codehash-files')
-    expect(src).not.toContain("import('../../../../tools/agent/sampler-agent')")
+    expect(src).toContain('sampler/codehash-files')
+    expect(src).not.toContain("import('../../../../sampler/sampler-agent')")
   })
 })

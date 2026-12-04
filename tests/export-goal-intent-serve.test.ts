@@ -238,7 +238,7 @@ describe('同质池入口与 --serve 实现同规', () => {
     const serveAny = join(REPO_ROOT, 'tools', 'sim', 'serve-any.ts')
     expect(existsSync(serveAny)).toBe(true)
     expect(readFileSync(serveAny, 'utf8').includes('runServe(dispatch)')).toBe(true)
-    const pool = readFileSync(join(REPO_ROOT, 'tools', 'agent', 'persist-pool.ts'), 'utf8')
+    const pool = readFileSync(join(REPO_ROOT, 'sampler', 'persist-pool.ts'), 'utf8')
     const block = pool.slice(pool.indexOf('export const PERSIST_MODE_BY_ENTRY'))
     const entries = [...block.matchAll(/'(tools\/sim\/[^']+\.ts)':/g)].map((m) => m[1]!)
     expect(entries.length).toBeGreaterThanOrEqual(4) // rl / eval / goal / intent

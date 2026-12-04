@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { REPO_ROOT } from '../../tools/agent/codehash-files'
+import { REPO_ROOT } from '../codehash-files'
 import {
   PERSIST_DISABLE_STREAK,
   PERSIST_MODE_BY_ENTRY,
@@ -14,7 +14,7 @@ import {
   persistSpawningAllowed,
   reapPlan,
   type PersistBreaker,
-} from '../../tools/agent/persist-pool'
+} from '../persist-pool'
 
 /**
  * 长驻池的**纯策略 + 接线钉子**。
@@ -162,7 +162,7 @@ describe('单任务超时控制器（settle 后必须 cancel —— 2026-10-04 �
 })
 
 describe('sampler-agent 接线（源级钉子）', () => {
-  const src = readFileSync(join(REPO_ROOT, 'tools', 'agent', 'sampler-agent.ts'), 'utf8')
+  const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
 
   it('池子只 spawn 同质入口，且每行带 mode token', () => {
     // 池 worker 的 spawn 只在两处：启动预热 + 缺位时的按需新建。两处都必须经 launch(入口, [入口])
@@ -217,7 +217,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
     // attestation 参考/回退），按 HT 逻辑核预铺/放行只是把常驻内存翻倍（教义 runtime-opt §23.6/§31）。
     expect(src.includes('const CPUS = physicalCores()')).toBe(true)
     expect(src.includes('let workers = CPUS')).toBe(true)
-    expect(src.includes("import { physicalCores } from '../lib/cores'")).toBe(true)
+    expect(src.includes("import { physicalCores } from '../tools/lib/cores'")).toBe(true)
     // 两处口径已统一为物理核：effectiveCores 不再出现在 agent 里
     expect(src.includes('effectiveCores')).toBe(false)
   })
@@ -298,7 +298,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
 })
 
 describe('长驻池 IO 卫生（2026-11-14，最佳实践；不以墙钟收益为判据）', () => {
-  const src = readFileSync(join(REPO_ROOT, 'tools', 'agent', 'sampler-agent.ts'), 'utf8')
+  const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
 
   it('stderr 管道必须有人消费（写满 64KB 会把 worker 永久堵在 write 上）', () => {
     expect(src.includes("stdio: ['pipe', 'pipe', 'pipe']")).toBe(true)

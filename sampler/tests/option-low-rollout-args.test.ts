@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { optionLowRolloutArgs } from '../../tools/agent/sampler-agent'
+import { optionLowRolloutArgs } from '../sampler-agent'
 
 /**
  * P′-4c 集群 rollout：第二层权重的 argv 拼装（纯函数）。
@@ -36,12 +36,7 @@ describe('optionLowRolloutArgs（与 worker/cmd.py::_option_low_cmd 同形）', 
       replan: 0,
       targetMode: 'nearest',
     })
-    expect(args).toEqual([
-      '--option-weights',
-      '/weights/option.json',
-      '--target-mode',
-      'nearest',
-    ])
+    expect(args).toEqual(['--option-weights', '/weights/option.json', '--target-mode', 'nearest'])
     expect(args).not.toContain('--pack-memory')
   })
 })

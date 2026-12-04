@@ -12,7 +12,7 @@
   │  每轮迭代开始时：读 rl-config.json → GET /v1/ping 各节点
   │  → POST /v1/weights 下发权重 → 中央队列派局
   ▼
-各节点 = HTTP 服务端（bun tools/agent/sampler-agent.ts --port 8443 --workers N）
+各节点 = HTTP 服务端（bun sampler/sampler-agent.ts --port 8443 --workers N）
   每个任务：GET /v1/task?stage&seed&... → 本地 spawn 一局 headless 游戏
   → 子进程内打 BCV2 容器（v3.6，无 base64）→ 异步模式经 /v1/result 轮询取包
     （旧同步长连接模式保留兼容）→ 协调器落盘 itN/dist/<node>/
@@ -31,7 +31,7 @@
 | 门 | 要求 | 当前基准 |
 |---|---|---|
 | bun 版本 | major.minor 必须等于协调器本机 | **1.4.x**（patch 不同只警告可过） |
-| codeHash | `src/nn/**` + `tools/sim/export-rl-rollout.ts` 与协调器字节一致 | checkout 到协调器当前 commit（在协调器上 `git rev-parse HEAD` 取实时值） |
+| codeHash | `sampler/codehash-files.txt` 展开的全部件与协调器字节一致 | checkout 到协调器当前 commit（在协调器上 `git rev-parse HEAD` 取实时值） |
 | 网络与保活 | 协调器 → `<节点>:8443` 可达；进程不被系统杀 | 各平台保活方式见下文分节 |
 
 ## 2. 通用流程（所有平台一致）
@@ -45,13 +45,13 @@ git clone <repo-url> battle2 && cd battle2
 git checkout <协调器当前的完整 commit hash>
 git status                    # 必须干净
 
-# ③ 启动 agent（首启生成 tools/agent/agent.auth 并打印 authKey）
+# ③ 启动 agent（首启生成 sampler/agent.auth 并打印 authKey）
 #    --workers 缺省 = **物理核数 ×2**（2026-11-14：一局 `svc 2.2s / wall 9.3s`，槽位只在
 #    服务段被占住，多一倍池槽把装载/打包的空档叠起来）；池里每个 worker 常驻 ~75–100MB，
 #    按 HT 逻辑核预铺/放行只是把常驻内存翻倍 —— 显式传 N 才能覆盖。
 #    2 核小机器上 ×2 = 4 与 §2026-11-11 事故同型 ⇒ 看启动期的 `workers 自检` 行与
 #    `★ workers 超额认购`（ping ≥1.5×基准且 ≥1s）；要回到旧口径就显式传物理核数。
-bun tools/agent/sampler-agent.ts --port 8443 --workers <N>
+bun sampler/sampler-agent.ts --port 8443 --workers <N>
 #    日志应出现: [sampler-agent] listening on 0.0.0.0:8443 workers=<N> ...
 
 # ④ 解决"协调器如何连到我"——局域网直连或出站隧道（§3/§4）
@@ -59,7 +59,7 @@ bun tools/agent/sampler-agent.ts --port 8443 --workers <N>
 ```
 
 磁盘余量 ≥2GB（agent 自检：可用 <2048MB 拒单——阈值是 TS 侧常量，硬编码在
-`tools/agent/sampler-agent.ts:1520`，**不是** rl-config 键，别去配置里找）。
+`sampler/sampler-agent.ts:1520`，**不是** rl-config 键，别去配置里找）。
 
 ### 2.1 rollout 引擎：微基准自动选（engine × features 后端，DECISIONS §367）
 
@@ -139,7 +139,7 @@ bun tools/agent/sampler-agent.ts --port 8443 --workers <N>
 
   git clone https://github.com/HuangJian/battle.git
   cd battle; bun install
-  bun battle/tools/agent/sampler-agent.ts --port 8443 --workers 7
+  bun battle/sampler/sampler-agent.ts --port 8443 --workers 7
   ```
 
 - 配置 ssh
@@ -255,7 +255,7 @@ while ($true) {
 {
     "id": "tablet",
     "url": "http://<节点地址>:8443",
-    "authKey": "<该节点 tools/agent/agent.auth 内容>",
+    "authKey": "<该节点 sampler/agent.auth 内容>",
     "concurrency": 4,
     "enabled": true
 }
@@ -271,7 +271,7 @@ while ($true) {
 池满直接 503 且计入 nodeFailStreak；准入排队上线后 503 走背压豁免，见 docs/nn/legacy.md §10.4。）
 
 安全：authKey 是节点唯一门禁。走公网隧道时尤其保管好；疑似泄露就删掉该节点
-的 `tools/agent/agent.auth` 重启 agent 轮换，再同步更新 rl-config.json。
+的 `sampler/agent.auth` 重启 agent 轮换，再同步更新 rl-config.json。
 
 ## 6. 接入验证清单（按序核对）
 
@@ -304,7 +304,7 @@ while ($true) {
 # ① 训练机（协调器工作区）：
 python -c "import sys,common.distribution;sys.stdout.reconfigure(newline='\n');print(common.distribution.code_hash_report())" > local.tsv
 # ② 节点：
-bun tools/agent/codehash-report.ts > mac.tsv
+bun sampler/codehash-report.ts > mac.tsv
 # ③ 对比：
 diff local.tsv mac.tsv
 ```
@@ -314,7 +314,7 @@ diff local.tsv mac.tsv
 > Unix 训练机可直接用 `python -c "import common.distribution;print(common.distribution.code_hash_report())"`。
 
 报告每行 `sha8\tsize\trelPath`（按路径排序），末行 `codeHash=<full>`——多文件 / 少文件 /
-内容不同一目了然。节点侧也可用 `bun tools/agent/sampler-agent.ts --print-code-hash-files`
+内容不同一目了然。节点侧也可用 `bun sampler/sampler-agent.ts --print-code-hash-files`
 （输出同格式）。常见结论与处置：
 
 | 现象（diff 结论） | 处置 |
@@ -322,7 +322,7 @@ diff local.tsv mac.tsv
 | 节点多出 `.DS_Store` / 临时文件（`.pyc`/`*~`/`*.log` 等） | 删除；此类噪声已由 F3 过滤规则永久免疫（双侧同规则） |
 | 节点有本地未提交改动 | 决定 commit+push，或 `git checkout -- <文件>` 还原（**禁用 git stash**） |
 | `core.autocrlf` 与训练机（`input`）不一致 | 对齐后重新 checkout 集内文件 |
-| `src/nn/conv/prebuilt/wasm/conv.wasm`（或 `prebuilt/<平台>/conv_native.*`）字节不同 | 从训练机复制覆盖，勿在节点本地重编（`bun tools/agent/native-build.ts --cross` 一次重出 9 native + wasm） |
+| `src/nn/conv/prebuilt/wasm/conv.wasm`（或 `prebuilt/<平台>/conv_native.*`）字节不同 | 从训练机复制覆盖，勿在节点本地重编（`bun sampler/native-build.ts --cross` 一次重出 9 native + wasm） |
 | 分支/目录不对 | 确认 agent 的 `REPO_ROOT` 与分支 = 训练机 `UPGRADE_BRANCH` |
 
 > 训练机侧自身先自查：`common.distribution.dirty_hash_files()` 非空（集内有未提交改动）时，远端

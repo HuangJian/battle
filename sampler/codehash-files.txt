@@ -1,9 +1,9 @@
 # codeHash 文件集 SSOT（单一事实来源）
 #
-# python（nn-training/common/distribution.py）与 typescript（tools/agent/sampler-agent.ts）
+# python（nn-training/common/codehash.py）与 typescript（sampler/codehash-files.ts）
 # 都读本文件，按同一规则展开为 (posix 相对路径, 内容) 列表后计算 codeHash。
 # 两侧哈希必须逐字节一致——任一侧漏同步都会让节点被永久误判 stale、反复重启
-#（2026-09-01 事故：common/distribution.py 加了 3 个文件、sampler-agent.ts 漏同步）。
+#（2026-09-01 事故：Python 侧加了 3 个文件、TS 侧漏同步）。
 #
 # 规则：
 #   '#' 开头 = 注释；空行忽略；
@@ -19,7 +19,7 @@
 # 保留：*.ts / *.c / *.wasm（src/nn/conv/ 下的 conv.c / conv_*.h / prebuilt/** 都是受跟踪的
 # 内核源码与构建产物——prebuilt/wasm/conv.wasm 与 6 个平台的 conv_native.* 同属分发物）。
 # 实现：common.distribution._skip_codehash_dir/_skip_codehash_file ↔
-#   tools/agent/codehash-files.ts isSkippedCodeHashDir/isSkippedCodeHashFile。
+#   sampler/codehash-files.ts isSkippedCodeHashDir/isSkippedCodeHashFile。
 #
 # 纳入原则（2026-09-17 起 = 节点可用性的唯一事实来源）：影响节点采样/评估语义或
 # agent 协议行为的代码，必须入集——rollout 门与 eval 门都只比这一份清单的结果。
@@ -27,7 +27,8 @@
 #   tools/sim/export-*           采样导出器（per-tick / 意图 / goal / 干净评估 schema / BC）
 #   tools/sim/serve-loop.ts      长驻 worker 协议（四个导出器共用；改它 = 改 agent 侧协议行为）
 #   tools/sim/serve-any.ts       长驻池的**同质入口**（按每行 mode token 分派；改它 = 改池的分派语义）
-#   tools/agent/*.ts             agent 本体 + /v1/restart 护栏（重启行为修复须触发升级）
+#   sampler/*.ts                  节点本体 + 池/准入/引擎/权重/重启护栏（**显式逐条**，
+#                                 见下方列表；不承诺 `*.ts` 全收——漏登记 = 不触发升级波）
 #   src/types.ts                 事件类型（enemy_hit 等埋点契约）
 #   src/game/**                  Simulation 引擎（改引擎 ⇒ 采样与 eval 的 gameplay 都变）
 #   src/config/**                关卡/坦克/难度数据行（data-over-code 的行）
@@ -42,17 +43,30 @@
 #（sha256(codeHash)[0:16]），不再掺 git commit——归档的
 # GAMEPLAY_SPECS 双份清单已并入本文件。
 src/nn/
-tools/agent/sampler-agent.ts
+# ── sampler 子项目（2026-12-04 `tools/agent/` → `sampler/`）────────────────────
+# 头部不再承诺「*.ts 全收」：下面逐条列出，漏登记 = 改了行为却不触发升级波。
+sampler/sampler-agent.ts
 # 单实例互斥判定（起听前 lock + HTTP 探活；plan/sampler-single-instance.plan.md §4-S1）：
-# 它是「一个 node = 一个监听实例」的判据源，改它 = 改节点监听行为 ⇒ 必须入集
-#（漏登记 = 改它不触发升级波，正是 :30 那条 `tools/agent/*.ts` 注释要防的漏网）。
-tools/agent/single-instance.ts
-tools/agent/restart-guard.ts
-tools/agent/codehash-files.ts
+# 它是「一个 node = 一个监听实例」的判据源，改它 = 改节点监听行为 ⇒ 必须入集。
+sampler/single-instance.ts
+sampler/restart-guard.ts
+sampler/codehash-files.ts
+# 准入/busy 语义与池槽上限（改它 = 改节点拒单行为）。
+sampler/admission-queue.ts
+# 权重查找顺序（同一份缓存上的新旧选择）。
+sampler/weight-buckets.ts
+# boot 收敛计划（被杀进程残留的清理口径）。
+sampler/workdir-cleanup.ts
+# near-30min 产出摘要的窗口口径。
+sampler/output-window.ts
+# 引擎选择（bun/node × native/wasm）：节点实际跑哪个臂由它决定。
+sampler/engine-bench.ts
+# native 臂选库/构建（云机靠 prebuilt；选错 = 静默回落 wasm）。
+sampler/native-build.ts
 # P6（2026-12-01）option-low 进长驻池/节点引擎：池分派表与 node/bun 引擎选择都会改变
 # 节点的采样路径（漏登记 = 改了池却不触发升级，旧池继续无 option-low 分派）。
-tools/agent/persist-pool.ts
-tools/agent/rollout-runner.ts
+sampler/persist-pool.ts
+sampler/rollout-runner.ts
 tools/sim/export-rl-rollout.ts
 tools/sim/export-intent-rollout.ts
 tools/sim/export-goal-rollout.ts

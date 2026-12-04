@@ -66,7 +66,7 @@ const TEST_RE = /\.test\.(ts|tsx|js|jsx)$/
  * bun 项目（自带 package.json / bun.lock / node_modules），根套件不跑它的测试；它的门禁
  * 由 `cd userscript && bun run check` 与 pre-commit 的 userscript 块承担。
  */
-const SKIP_RE = /^(tmp|node_modules|dist|\.git|dashboard|userscript)([\\/]|$)/
+const SKIP_RE = /^(tmp|node_modules|dist|\.git|dashboard|userscript|sampler)([\\/]|$)/
 
 /**
  * 重负载 gate —— 默认排除，`--heavy` 显式带上。
@@ -144,7 +144,7 @@ export function isRootSuiteTestPath(rel: string): boolean {
 }
 
 /** 独立 bun 项目（根套件不覆盖；各自的门禁跑自己的测试）。 */
-const INDEPENDENT_PROJECTS = ['dashboard', 'userscript'] as const
+const INDEPENDENT_PROJECTS = ['dashboard', 'userscript', 'sampler'] as const
 
 /**
  * 改动**全部**落在同一组独立 bun 项目下的哪些项目（`[]` = 不是独立项目专属改动）。
@@ -338,7 +338,7 @@ export async function runSilentTest(
         detail:
           `${label}: ${changed.length} changed file(s) are all under ${names} — separate\n` +
           `  bun project(s) the root suite does not cover.\n` +
-          `  Run their gates instead:  cd dashboard && bun run test  ·  cd userscript && bun run check\n` +
+          `  Run their gates instead:  cd dashboard && bun run test  ·  cd userscript && bun run check  ·  cd sampler && bun run test\n` +
           `  Set BATTLE_TEST_FORCE_ALL=1 to run the root suite anyway.\n`,
       }
     } else if (
@@ -393,7 +393,14 @@ export async function runSilentTest(
   const first = await spawnCapture(
     'bun',
     changedFlag
-      ? ['test', changedFlag, ...gateArgs, '--path-ignore-patterns=dashboard/**']
+      ? [
+          'test',
+          changedFlag,
+          ...gateArgs,
+          '--path-ignore-patterns=dashboard/**',
+          '--path-ignore-patterns=userscript/**',
+          '--path-ignore-patterns=sampler/**',
+        ]
       : ['test', ...gateArgs, ...files],
     cwd,
     timeoutMs,

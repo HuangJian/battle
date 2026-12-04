@@ -19,7 +19,7 @@ import {
   instanceGuardOf,
   probeFromStatusJson,
   type GuardInput,
-} from '../../tools/agent/single-instance'
+} from '../single-instance'
 
 const SELF = 1000
 const OTHER = 2000
