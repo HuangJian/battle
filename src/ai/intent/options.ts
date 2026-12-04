@@ -236,6 +236,11 @@ export function buildOptionCommandFromContext(
   slot: number,
   ctx: OptionCommandContext,
   targetMode: OptionTargetMode = 'nearest',
+  /**
+   * 强制守位（2026-12-04，提前回防臂）：INTERCEPT_BASE 即使 `threatened` 也不追敌，
+   * 直接走基地锚点。缺省 false = 旧行为逐字节不变。
+   */
+  forceAnchor = false,
 ): NNOptionCommand {
   const def = OPTION_SLOTS[slot] ?? OPTION_SLOTS[0]
   const base: NNOptionCommand = {
@@ -266,7 +271,7 @@ export function buildOptionCommandFromContext(
     // 「追谁 / 捡哪个道具」由候选链按局面仲裁，不需要注入。
     // 旧 HUNT_break 等价槽已在 P-E 原地改为上面的真 BREAK；HUNT 仍保持纯委托。
   } else if (def.option === 'INTERCEPT_BASE') {
-    if (ctx.threatened && ctx.hasEnemy) {
+    if (!forceAnchor && ctx.threatened && ctx.hasEnemy) {
       targetKind = 'enemy'
       // defense：只换「受威胁时打谁」；空闲 IB 仍守玩家侧 anchor（收窄语义）。
       if (targetMode === 'defense' && ctx.threatEnemyId != null) targetId = ctx.threatEnemyId
@@ -297,6 +302,7 @@ export function buildOptionCommand(
   world: World,
   threatened: boolean,
   targetMode: OptionTargetMode = 'nearest',
+  forceAnchor = false,
 ): NNOptionCommand {
   // BREAK 无论 targetMode 都要「离基地最近的活敌」作目标；defense 仍复用同一规则。
   const threat = targetMode === 'defense' || slot === BREAK_SLOT ? baseThreatInfo(world) : null
@@ -310,6 +316,7 @@ export function buildOptionCommand(
       ...(threat ? { threatEnemyId: threat.enemyId, threatAnchor: threat.anchor } : {}),
     },
     targetMode,
+    forceAnchor,
   )
 }
 

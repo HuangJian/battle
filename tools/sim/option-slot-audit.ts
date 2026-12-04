@@ -177,6 +177,8 @@ function runBranch(
     replanEvery: a.replanTicks,
     targetMode: a.targetMode,
     rng: new RNG(branchSeed),
+    // 六槽审计必须用真 BREAK（2026-12-04 默认翻转为 HUNT 委托后，槽 1 会与槽 0 重复）。
+    breakSlot: true,
   })
   const sim = new Simulation(w, bexec)
   const phi0 = basePressure(w)
@@ -247,6 +249,8 @@ function runGame(
     targetMode: a.targetMode,
     recordDecisionTrace: true,
     rng: new RNG((seed ^ 0x9e3779b9) >>> 0),
+    // 审计对象是六个**语义不同**的槽 ⇒ 主 rollout 也要真 BREAK（与 cmdKey 对齐）。
+    breakSlot: true,
   })
 
   const audit = (tick: number, actual: number, threatened: boolean): void => {

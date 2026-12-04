@@ -1232,6 +1232,20 @@ export function runEvalOne(
    * 用于分「匀速慢」与「后半崩」（`reports/failure-attrib-20261203.md` 的后续）。
    */
   killTraceOn = process.env.KILL_TRACE === '1',
+  /**
+   * 提前回防阈值（拍，2026-12-04；仅 hier-option 线）：`lead = 敌 ETA − 玩家 ETA ≤ 本值`
+   * 时把 HUNT/BREAK 覆盖为 IB_direct 且目标强制基地锚点。0 = 关（旧调用逐字节不变）。
+   */
+  defenseEta = 0,
+  /**
+   * HUNT_DEFEND（2026-12-04；仅 hier-option 线）：`0 < lead ≤ lead` 时把导航目标夹到
+   * 基地 `radius` 格内（槽与候选链不变）。null = 关（旧调用逐字节不变）。
+   */
+  huntDefend: { radius: number; lead: number } | null = null,
+  /** 槽 1 真 BREAK（2026-12-04，默认 false = 按 HUNT 纯委托，与训练语义一致）。 */
+  breakSlot = false,
+  /** §170 追击承诺（拍；0 = 关）。hier-option 线：让 HUNT 目标承诺 N 拍。 */
+  huntCommitTicks = 0,
 ): EvalResult {
   const world = new World()
   world.rng.reseed(seed)
@@ -1309,6 +1323,10 @@ export function runEvalOne(
       targetMode,
       replanEvery,
       optionDelegate,
+      defenseEta,
+      huntDefend,
+      breakSlot,
+      ...(huntCommitTicks > 0 ? { godParams: { ...DEFAULT_GOD_AI_PARAMS, huntCommitTicks } } : {}),
       turnDiscipline: TURN_DISCIPLINE,
       turnHysteresis: TURN_HYSTERESIS,
       targetModeRule: TARGET_MODE_RULE,
@@ -2875,6 +2893,15 @@ export function main(argv: string[]): void {
   let recordOptionTelemetry = false
   /** 击杀轨迹诊断（每 500 拍）。 */
   let killTraceOn = false
+  /** 提前回防阈值（拍；0 = 关）。hier-option 线专用。 */
+  let defenseEta = 0
+  /** HUNT_DEFEND 活动半径（0 = 关）。 */
+  let huntDefendRadius = 0
+  let huntDefendLead = 30
+  /** 槽 1 真 BREAK 开关（默认 false = HUNT 纯委托）。 */
+  let breakSlot = false
+  /** §170 追击承诺（拍；0 = 关）。 */
+  let huntCommitTicks = 0
   let wver = ''
   let nodeLabel = ''
   // --pack <path>（v3.6）：BCV2 容器输出，语义同 export-rl-rollout（无 shards、空 entries）。
@@ -2916,6 +2943,42 @@ export function main(argv: string[]): void {
     else if (argv[i] === '--option-delegate') optionDelegate = true
     // 击杀轨迹诊断（每 500 拍记 killCount；只读 world.killCount，零 RNG）。
     else if (argv[i] === '--kill-trace') killTraceOn = true
+    // 提前回防（仅 hier-option 线）：--defense-eta <拍>；缺省 0 = 关。
+    else if (argv[i] === '--defense-eta') {
+      const n = parseInt(String(argv[++i] ?? ''), 10)
+      if (!Number.isFinite(n) || n < 0 || n > 3600) {
+        console.error(`[export-eval-game] --defense-eta 必须是 0..3600 的整数（收到 ${argv[i]}）`)
+        process.exit(2)
+      }
+      defenseEta = n
+    }
+    // HUNT_DEFEND（仅 hier-option 线）：--hunt-defend <radius>:<lead>
+    else if (argv[i] === '--hunt-defend') {
+      const raw = String(argv[++i] ?? '')
+      const [rRaw, lRaw] = raw.split(':')
+      const r = parseInt(rRaw ?? '', 10)
+      const l = lRaw === undefined ? 30 : parseInt(lRaw, 10)
+      if (!Number.isFinite(r) || r < 1 || r > 26 || !Number.isFinite(l) || l < 1) {
+        console.error(
+          `[export-eval-game] --hunt-defend 需要 <radius 1..26>:<lead ≥1>（收到 ${raw}）`,
+        )
+        process.exit(2)
+      }
+      huntDefendRadius = r
+      huntDefendLead = l
+    }
+    // 槽 1 真 BREAK（默认关；六槽审计用）。--legacy-slot1 保留为显式 no-op。
+    else if (argv[i] === '--break-slot') breakSlot = true
+    else if (argv[i] === '--legacy-slot1') breakSlot = false
+    // §170 追击承诺（仅 hier-option 线）：--hunt-commit <ticks>；缺省 0 = 关。
+    else if (argv[i] === '--hunt-commit') {
+      const n = parseInt(String(argv[++i] ?? ''), 10)
+      if (!Number.isFinite(n) || n < 0 || n > 3600) {
+        console.error(`[export-eval-game] --hunt-commit 必须是 0..3600 的整数（收到 ${argv[i]}）`)
+        process.exit(2)
+      }
+      huntCommitTicks = n
+    }
     // option 条件强制槽（仅 hier-option 线）：--force-slot-when <when>:<slot>
     else if (argv[i] === '--force-slot-when') {
       const raw = String(argv[++i] ?? '')
@@ -3161,6 +3224,11 @@ export function main(argv: string[]): void {
     oracleNoFilter,
     oracleFixedIntent,
     killTrace: killTraceOn,
+    // 提前回防只非默认值进指纹（旧报告形状不变）。
+    ...(defenseEta > 0 ? { defenseEta } : {}),
+    ...(huntDefendRadius > 0 ? { huntDefend: `${huntDefendRadius}:${huntDefendLead}` } : {}),
+    ...(breakSlot ? { breakSlot } : {}),
+    ...(huntCommitTicks > 0 ? { huntCommitTicks } : {}),
   })
   const res = runEvalOne(
     loadIndex,
@@ -3216,6 +3284,10 @@ export function main(argv: string[]): void {
         }
       : null,
     killTraceOn,
+    defenseEta,
+    huntDefendRadius > 0 ? { radius: huntDefendRadius, lead: huntDefendLead } : null,
+    breakSlot,
+    huntCommitTicks,
   )
   // 权重指纹：eval 报告必须自带"用的是哪份权重"（2026-08-30 A4/A5 评估
   // 排查教训——无指纹时静默回退无法被发现）。

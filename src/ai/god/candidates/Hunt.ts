@@ -29,6 +29,7 @@ import { MAP_CENTER, isDualCentralBreachHoldP1 } from '../candidates/shared'
 import { manhattan } from '../../../utils/helpers'
 
 import type { World } from '../../../game/World'
+import type { Tank } from '../../../types'
 import { findPathThreatImpl } from '../ThreatAssessor'
 
 function tryTravelFireDetour(
@@ -341,6 +342,89 @@ function selectHuntNavTarget(
 }
 
 /**
+ * HUNT 不可达降级（2026-12-04，`huntDegradeMode > 0`）：
+ * A*（followPath）与 directMove 都返回 null 时——
+ *   ① 换「排除上一次选中目标后的最近敌」再试 navigate/directMove；
+ *   ② 仍失败则任选一个可走方向（避免整窗零请求）。
+ * 判据来源：`tmp/hard0/idle-attrib.txt` —— 76.3% 的 ≥30 拍零位移段 `_moveDir === null`，
+ * 且 `navigate` 分支占卡住拍的 78%。`huntDegradeMode=0` ⇒ 逐字节不变（God 默认链）。
+ */
+function huntDegradeDir(
+  self: GodAIInput,
+  p: Tank,
+  pc: { col: number; row: number },
+): Direction | null {
+  // ① 贴脸（目标与玩家同格）优先：朝目标所在格的方向挤出去，而不是换目标。
+  //    这是 200 局打标的头号形态（`close:ok` 63% + 逐拍抖动，`Navigator.ts:535`
+  //    在 target==player 时返回 null）。
+  const tanks0 = self.world.tanks
+  let touch: Tank | null = null
+  for (let i = 0; i < tanks0.length; i++) {
+    const t = tanks0[i]!
+    if (!t.alive || t.isPlayer || t.spawnTimer > 0) continue
+    const tc = self.tankCell(t)
+    if (tc.col === pc.col && tc.row === pc.row) {
+      touch = t
+      break
+    }
+  }
+  if (touch) {
+    // 同格 ⇒ 方向由像素差决定；完全重叠时朝上一拍朝向的反方向挤开。
+    const pdx = touch.x - p.x
+    const pdy = touch.y - p.y
+    const prefA: Direction | null =
+      Math.abs(pdy) >= Math.abs(pdx) && pdy !== 0
+        ? pdy > 0
+          ? 'down'
+          : 'up'
+        : pdx !== 0
+          ? pdx > 0
+            ? 'right'
+            : 'left'
+          : null
+    const prefB: Direction | null =
+      prefA === 'up' || prefA === 'down'
+        ? pdx > 0
+          ? 'right'
+          : pdx < 0
+            ? 'left'
+            : null
+        : pdy > 0
+          ? 'down'
+          : pdy < 0
+            ? 'up'
+            : null
+    if (prefA && self.canMoveDir(p, prefA)) return prefA
+    if (prefB && self.canMoveDir(p, prefB)) return prefB
+    for (const d of ALL_DIRS) if (self.canMoveDir(p, d)) return d
+    return null
+  }
+  const skipId = self._lastSelectTargetId
+  let best: Tank | null = null
+  let bestD = Number.POSITIVE_INFINITY
+  const tanks = self.world.tanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.isPlayer || t.spawnTimer > 0 || t.id === skipId) continue
+    const tc = self.tankCell(t)
+    const d = manhattan(pc.col, pc.row, tc.col, tc.row)
+    if (d < bestD) {
+      bestD = d
+      best = t
+    }
+  }
+  if (best) {
+    const tc = self.tankCell(best)
+    const dir = self.navigateTowards(tc) ?? self.directMove(tc)
+    if (dir) return dir
+  }
+  for (const d of ALL_DIRS) {
+    if (self.canMoveDir(p, d)) return d
+  }
+  return null
+}
+
+/**
  * Movement-selection chain for HUNT (§3.7 extraction; body verbatim): stuck
  * escapes, direct-move ranges, §177/§181 dual-breach variants, long-range A*.
  * Writes self._moveDir only.
@@ -354,9 +438,12 @@ function pickHuntMoveDir(
   navStuck: boolean,
 ): void {
   const { p } = ctx
+  // 2026-12-04 诊断：逐赋值点打标（params.huntMoveTag > 0 时才写，纯读不影响决策）。
+  let tag = 'unknown'
   // P3.1: recompute (same formula as selectHuntNavTarget — cheap, pure).
   const stuckAtCenter = manhattan(pc.col, pc.row, MAP_CENTER.col, MAP_CENTER.row) <= 2
   if (navStuck && !stuckAtCenter) {
+    tag = 'stuck-noncenter'
     // P2.2: Stuck too long — break the loop. Try A* to center first, then
     // fall back to any passable direction (not directMove, which would
     // re-select the enemy target and re-enter the stuck loop).
@@ -407,6 +494,7 @@ function pickHuntMoveDir(
       }
     }
   } else if (navStuck && stuckAtCenter) {
+    tag = 'stuck-center'
     // P3.1: Stuck at/near center — chase nearest enemy directly instead
     // of re-targeting center. directMove breaks through brick walls.
     self._moveDir = self.directMove(pc)
@@ -420,8 +508,12 @@ function pickHuntMoveDir(
       }
     }
   } else if (navDist <= 5) {
+    tag = 'close'
     // Close range — directMove (responsive, tracks moving enemies).
     self._moveDir = self.directMove(pc)
+    // 2026-12-04 实测否决：曾有「close 分支也接降级（贴脸挤开/换目标）」，诊断上把
+    // `close:null` 段从 125 降到 13，但 700 局 458 → **442（−2.29pp）**：
+    // 贴脸时站着开火/等射门 > 挤开换目标。保持 null，不回填。
   } else if (
     // §177: Dual central breach — P2 navigates with directMove at ALL
     // ranges. A* routes AROUND walls through corridors, so P2 never ends
@@ -436,8 +528,10 @@ function pickHuntMoveDir(
     self.isPlayer2() &&
     self.params.dualCentralBreachP2DirectMove > 0
   ) {
+    tag = 'dual-p2'
     self._moveDir = self.directMove(pc)
     if (!self._moveDir) {
+      tag = 'dual-p2-null'
       // directMove found nothing (fully walled in / already on target) —
       // fall back to A*, the mirror of the default long-range order.
       self._moveDir = self.followPath()
@@ -457,18 +551,29 @@ function pickHuntMoveDir(
     !self.isPlayer2() &&
     self.params.dualCentralBreachP1DirectMove > 0
   ) {
+    tag = 'dual-p1'
     self._moveDir = self.directMove(pc)
     if (!self._moveDir) {
+      tag = 'dual-p1-null'
       self._moveDir = self.followPath()
     }
   } else {
     // Long range — A* pathfinding (finds corridors in mazes).
+    tag = 'long'
     self._moveDir = self.followPath()
     if (!self._moveDir) {
+      tag = 'long-direct'
       // A* failed or path exhausted — fall back to direct movement.
       self._moveDir = self.directMove(pc)
+      // 2026-12-04 降级：两者都失败 ⇒ 换目标再试 / 任选可走方向。
+      if (!self._moveDir && self.params.huntDegradeMode > 0) {
+        tag = 'long-degrade'
+        self._moveDir = huntDegradeDir(self, p, pc)
+      }
     }
   }
+  // 2026-12-04 诊断：本拍归因（分支 + 结果）。关闭时零开销、不写字段。
+  if (self.params.huntMoveTag > 0) self._moveDirTag = `${tag}:${self._moveDir ? 'ok' : 'null'}`
 }
 /**
  * §182 face-enemy fallback when physically immobile (§3.7 extraction).

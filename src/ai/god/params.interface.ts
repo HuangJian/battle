@@ -898,6 +898,18 @@ export interface GodAIParams {
    * 0 = OFF (byte-identical to pre-§161).
    */
   carvePathMode: number
+  /**
+   * HUNT 不可达降级（2026-12-04）：A*（followPath）与 directMove 都返回 null 时，
+   * 换「排除上一目标后的最近敌」再试一次，仍失败则任选可走方向。
+   * 0 = OFF（byte-identical）。1 = 开。option 执行器默认开（`hier-option-executor`），
+   * God 默认链保持 0 ⇒ golden 不变。
+   */
+  huntDegradeMode: number
+  /**
+   * HUNT 逐赋值点打标（2026-12-04，纯诊断）：1 ⇒ `_moveDirTag` 记录本拍
+   * 「走的是 pickHuntMoveDir 的哪条分支 + 结果是否 null」。0 = 关（逐字节不变）。
+   */
+  huntMoveTag: number
   /** §161: player-row gate — the carve is the lower-half spawn→post journey. */
   carveLowerRow: number
   /** §161 Mode B: player considered "at the post" within this many cells. */
@@ -2710,6 +2722,7 @@ export const ARCHIVED_KNOB_GROUPS: readonly ArchivedKnobGroup[] = [
     note: 'FIRING_LANE + firingLaneRadius/MinEnemyDist/ReplanTicks/BoxRow (§139 灾难性阴性)',
   },
   { gate: 'carvePathMode', note: 'CARVE_PATH + carve* 子参数 (§161 诚实阴性)' },
+  { gate: 'huntDegradeMode', note: 'HUNT 不可达降级（2026-12-04，option 线默认开）' },
   { gate: 'midLaneHold', note: 'MID_LANE_HOLD + midLaneHoldMaxRow/EnemyDist (§164 灾难性阴性)' },
   {
     gate: 'suicideReturnMode',

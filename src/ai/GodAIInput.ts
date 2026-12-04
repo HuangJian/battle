@@ -247,6 +247,8 @@ const DECISION_STATE_FIELDS = [
   '_candidateOverride',
   // P′-3 / E2′：注入的 option 指令（决定后续动作 ⇒ 必须进分支回档）
   '_optionCmd',
+  // 2026-12-04：活动半径约束（影响导航目标 ⇒ 进分支回档）
+  '_zoneClamp',
   // 开局清墙 / carve-dig
   '_baseConnectClearActive',
   '_baseConnectClearActiveTicks',
@@ -694,6 +696,20 @@ export class GodAIInput implements InputLike {
    * reset() 清空；分支回档走 DECISION_STATE_FIELDS（与 `_candidateOverride` 同组）。
    */
   _optionCmd: NNOptionCommand | null = null
+
+  /**
+   * 2026-12-04 活动半径约束（HUNT_DEFEND）：非 null 时 `navigateTowards` 把目标点
+   * 夹到「以 (col,row) 为心、radius 曼哈顿步」的圈内——候选链照常跑（hunt/engage/dodge
+   * 白名单不变），但敌人出圈时不追出去。null = 关（默认，逐字节不变）。
+   * reset() 清空；纯执行器机制，不进 God 参数表。
+   */
+  _zoneClamp: { col: number; row: number; radius: number } | null = null
+
+  /**
+   * HUNT 逐赋值点打标（2026-12-04，纯诊断；`params.huntMoveTag > 0` 时写）。
+   * 值 = `pickHuntMoveDir` 的分支名 + `:ok` / `:null`。不参与决策，不进快照。
+   */
+  _moveDirTag = ''
 
   /**
    * P′-3 / E2′: option → 候选子链（每 reset 按 `_orderedCandidates` 预构建一次；
@@ -1212,6 +1228,7 @@ export class GodAIInput implements InputLike {
     resetIntentTagger(this)
     this._candidateOverride = null // M6：执行器子链 override 每关重置
     this._optionCmd = null // P′-3：E2′ 注入指令每关重置（调用方在 reset 后再注入）
+    this._zoneClamp = null // 2026-12-04 活动半径约束每关重置
     // §3.3: stage-scoped cache invalidation — the full registry lives in
     // invalidateStageCaches() above (scan memos + nav/carve/dig/ring/parry/
     // memo/pickup families).

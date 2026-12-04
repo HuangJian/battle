@@ -136,6 +136,10 @@ const ALLOWLIST: Record<string, { cls: string; why: string }> = {
   },
   branchCounts: { cls: 'A', why: 'branch telemetry, never feeds back' },
   _lastBranch: { cls: 'A', why: 'forensics label, read by simulation-runner' },
+  _moveDirTag: {
+    cls: 'A',
+    why: '2026-12-04 HUNT 逐赋值点打标（params.huntMoveTag>0 才写，纯诊断，不参与决策）',
+  },
   _intentPrev: { cls: 'A', why: '§290 intent-tagger prev-intent (tagger.ts observation)' },
   _intentDuration: { cls: 'A', why: '§290 intent-tagger duration (tagger.ts observation)' },
   _intentUnknownLabels: {

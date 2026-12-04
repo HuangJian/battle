@@ -150,6 +150,24 @@ export function tankCellImpl(self: GodAIInput, t: Tank): Cell {
  * bound staleness. Byte-identical: when inputs are unchanged the result is
  * identical because terrain changes coincide with cell changes.
  */
+/**
+ * 2026-12-04 活动半径约束（HUNT_DEFEND）：把目标点夹到圈内——从圆心沿曼哈顿方向
+ * 走 radius 步（保持原方向，不抄近路）。
+ */
+function clampToZone(zc: { col: number; row: number; radius: number }, t: Cell): Cell {
+  let c = zc.col
+  let r = zc.row
+  for (let i = 0; i < zc.radius; i++) {
+    if (c === t.col && r === t.row) break
+    const dc = t.col - c
+    const dr = t.row - r
+    if (Math.abs(dc) >= Math.abs(dr) && dc !== 0) c += dc > 0 ? 1 : -1
+    else if (dr !== 0) r += dr > 0 ? 1 : -1
+    else break
+  }
+  return { col: c, row: r }
+}
+
 export function navigateTowardsImpl(self: GodAIInput, target: Cell): Direction | null {
   const w = self.world
   // §79: MUST be the controlled tank, not `w.player`. In co-op the God AI
@@ -157,6 +175,14 @@ export function navigateTowardsImpl(self: GodAIInput, target: Cell): Direction |
   // (canMoveDir / canMoveOrBreak) answer for the WRONG tank's surroundings.
   const p = self.controlledTank(w)!
   const playerCell = self.playerCell()
+
+  // 2026-12-04 活动半径约束（HUNT_DEFEND）：候选链照常选目标，但目标点被夹到
+  // 基地圈内 ⇒ 敌人出圈时不追出去。null = 关（默认逐字节不变）。
+  const zc = self._zoneClamp
+  if (zc !== null) {
+    const dist = Math.abs(target.col - zc.col) + Math.abs(target.row - zc.row)
+    if (dist > zc.radius) target = clampToZone(zc, target)
+  }
 
   if (target.col === playerCell.col && target.row === playerCell.row) {
     return null

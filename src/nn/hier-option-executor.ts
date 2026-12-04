@@ -36,6 +36,7 @@ import { candidateOverrideForIntent } from '../ai/intent/vocab'
 import { ObsEncoder } from './obs-encoder'
 import { buildIntentModelFromText, type IntentModelLike } from './infer'
 import { countBaseIntruders } from './danger-metrics'
+import { buildEtaField, etaLead } from './eta-field'
 
 export interface HierOptionExecutorOptions {
   /** option 线权重（`arch.intentDim` 必须 = 6；rlPick 模式下可省略）。 */
@@ -67,6 +68,39 @@ export interface HierOptionExecutorOptions {
    * （`tmp/e1-gap/{fixed-HUNT,e1}/rows.jsonl`）⇒ 本开关就是把差异单独立出来的那一刀。
    */
   optionDelegate?: boolean
+  /**
+   * 提前回防（2026-12-04，默认 0 = 关）：`lead = min(敌人 ETA) − 玩家 ETA ≤ 本值` 时，
+   * 把 HUNT/BREAK 覆盖为 `INTERCEPT_BASE_direct`，且**目标强制基地锚点**（守位，不追敌）。
+   *
+   * 依据：差速探针（`tmp/hard0/window-zones.txt` / `eta-lead.txt`）——thr 时 83% 的
+   * 窗口玩家还在 9 格以外；`lead` 在首次掉砖前 300 拍已 ≤0（中位 −2），而现有
+   * `isBaseUnderThreat()` 要等基地已受压。阈值量纲 = 拍，典型 10–60。
+   * 与 §214 的「提前 N 格回防」不同：那个按距离提前，触发点仍在受压附近；本项按
+   * 双向 ETA 比较，天然包含玩家自身回防时间。
+   */
+  defenseEta?: number
+  /**
+   * HUNT_DEFEND（2026-12-04）：`0 < lead ≤ lead` 时把导航目标夹到基地 `radius` 格内
+   * （`GodAIInput._zoneClamp`）——**槽与候选链都不变**，HUNT 仍纯委托，只是敌人出圈
+   * 时不追出去。null / 缺省 = 关（旧路径逐字节不变）。
+   */
+  huntDefend?: { radius: number; lead: number } | null
+  /**
+   * 槽 1 语义（2026-12-04 翻转默认）：**缺省 = 槽 1 按槽 0（HUNT 纯委托）执行**，
+   * 与 it408 的训练语义一致（训练时槽 1 = HUNT_break 等价）。
+   *
+   * 背景：P-E 把槽 1 原地改成真 BREAK 后，部署走 NNOption 目标执行、绕过 God 候选链；
+   * it408 没按该语义训练 ⇒ 700 局 58.86%，而按 HUNT 委托是 65.43%（+6.57pp，p=0.0086）。
+   * 真 BREAK 须显式 `breakSlot: true` 开启（`option-slot-audit` 这类六槽审计要用）。
+   */
+  breakSlot?: boolean
+  /** @deprecated 用 `breakSlot`；保留兼容：`legacySlot1:false` 等价于 `breakSlot:true`。 */
+  legacySlot1?: boolean
+  /**
+   * HUNT 不可达降级（2026-12-04）：缺省 **1 = 开**（option 线修正 idle）。
+   * 0 = 关（与 God 默认链一致）。`godParams.huntDegradeMode` 显式给值时以它为准。
+   */
+  huntDegradeMode?: number
   /**
    * 逐 replan 决策轨迹（诊断，2026-12-03）：默认关 = 零额外分配、行为逐字节不变。
    *
@@ -243,6 +277,13 @@ export class HierOptionExecutor implements InputLike {
   private optionDelegate: boolean
   private forceSlot: HierOptionExecutorOptions['forceSlot']
   private forceIntent: HierOptionExecutorOptions['forceIntent']
+  /** 提前回防阈值（0 = 关）；`etaForced` = 上一 replan 是否被它覆盖过。 */
+  private defenseEta: number
+  private etaForced = false
+  /** HUNT_DEFEND 配置（null = 关）。 */
+  private huntDefend: { radius: number; lead: number } | null
+  /** 槽 1 旧语义（缺省 true ⇒ 槽 1 当 HUNT 纯委托；`breakSlot:true` 关闭）。 */
+  private legacySlot1: boolean
   private turnDiscipline: boolean
   private turnHysteresis: number
   /** 去抖状态：上一次真正输出的朝向 / 待确认方向 / 已连续出现拍数。 */
@@ -286,9 +327,19 @@ export class HierOptionExecutor implements InputLike {
     this.optionDelegate = opts.optionDelegate === true
     this.forceSlot = opts.forceSlot
     this.forceIntent = opts.forceIntent
+    this.defenseEta = Math.max(0, opts.defenseEta ?? 0)
+    this.huntDefend = opts.huntDefend ?? null
+    // 2026-12-04 默认翻转：槽 1 = HUNT 纯委托（训练语义）。真 BREAK 显式 breakSlot。
+    this.legacySlot1 = opts.breakSlot === true ? false : opts.legacySlot1 !== false
     this.turnDiscipline = opts.turnDiscipline === true
     this.turnHysteresis = Math.max(0, opts.turnHysteresis ?? 0)
-    this.god = new GodAIInput(world, opts.godParams ?? { ...DEFAULT_GOD_AI_PARAMS }, opts.rng)
+    // 2026-12-04：option 线默认开 HUNT 不可达降级；God 默认链参数表仍是 0（golden 不变）。
+    const godParams = { ...DEFAULT_GOD_AI_PARAMS, ...(opts.godParams ?? {}) }
+    // 注意：opts.godParams 通常是 `{...DEFAULT, ...}` 展开，huntDegradeMode 恒有值（0），
+    // 不能用「是否 undefined」判「调用方是否显式关」——否则默认永远开不起来
+    // （2026-12-04 踩过：诊断脚本传 godParams 后降级静默失效，200 局读数逐位不变）。
+    godParams.huntDegradeMode = opts.huntDegradeMode ?? 1
+    this.god = new GodAIInput(world, godParams, opts.rng)
     this.replanEvery = Math.max(1, opts.replanEvery ?? DEFAULT_REPLAN)
     if (opts.recordDecisionTrace) this.decisionTraceArr = []
   }
@@ -357,6 +408,15 @@ export class HierOptionExecutor implements InputLike {
     // 诊断：本窗口是否受威胁，以及上一窗口指定的 targetId 是否已消失。
     // `isBaseUnderThreat()` 在 getMoveDirection 之后走 tick 缓存，纯读、零 RNG。
     const threatened = this.god.isBaseUnderThreat()
+    // HUNT_DEFEND（2026-12-04）：只在「还来得及」的窗口把活动半径夹到基地圈内；
+    // 槽与候选链都不变（HUNT 仍纯委托）。缺省 null ⇒ 这段不存在。
+    if (this.huntDefend) {
+      const lead = etaLead(this.world, buildEtaField(this.world))
+      const hit = lead > 0 && lead <= this.huntDefend.lead
+      this.god._zoneClamp = hit
+        ? { col: BASE_POS.col, row: BASE_POS.row, radius: this.huntDefend.radius }
+        : null
+    }
     const tel = this.telemetryState
     tel.replans++
     if (threatened) tel.threatened++
@@ -390,6 +450,9 @@ export class HierOptionExecutor implements InputLike {
       )
       slot = argmaxOptionSlot(this.model!.intentLogits)
     }
+
+    // 槽 1 旧语义（诊断臂）：it408 训练时槽 1 = HUNT_break 等价；这里按槽 0 执行。
+    if (this.legacySlot1 && slot === BREAK_SLOT) slot = 0
 
     // 诊断臂：按局面条件覆盖网络输出（在注入态更新之前，避免污染 prevSlot/duration
     // 的训练语义；这里只影响本窗口的 applySlot，不改网络输入侧）。
@@ -447,6 +510,30 @@ export class HierOptionExecutor implements InputLike {
       }
     }
 
+    // 提前回防（2026-12-04，默认关）：lead = 敌 ETA − 玩家 ETA ≤ 阈值 ⇒
+    // HUNT/BREAK 让位给 INTERCEPT_BASE_direct，且目标强制基地锚点（守位，不追敌）。
+    // 只在 replan 帧算一次 ETA 场；阈值 0 = 完全不进这段（旧路径逐字节不变）。
+    let etaForceApply = false
+    if (this.defenseEta > 0) {
+      if (slot === 0 || slot === BREAK_SLOT) {
+        const lead = etaLead(this.world, buildEtaField(this.world))
+        // 只在「还来得及」的窗口触发（0 < lead ≤ 阈值）。lead ≤ 0 = 敌人先到，
+        // 此时回防已无意义（2026-12-04 A/B：把 late 也纳入会覆盖 ~97% 的帧，
+        // 胜率 58.86% → 6.71%，见 tmp/hard0/ab-compare.py）。
+        if (lead > 0 && lead <= this.defenseEta) {
+          slot = 2
+          if (!this.etaForced) etaForceApply = true
+          this.etaForced = true
+        } else if (this.etaForced) {
+          this.etaForced = false
+          etaForceApply = true
+        }
+      } else if (this.etaForced) {
+        this.etaForced = false
+        etaForceApply = true
+      }
+    }
+
     if (slot >= 0) {
       if (this.prevSlot === slot) this.duration++
       else {
@@ -456,11 +543,15 @@ export class HierOptionExecutor implements InputLike {
       tel.slotWindows[slot]++
       if (this.decisionTraceArr) this.decisionTraceArr.push({ tick: f, slot, threatened })
       // RL/argmax 输出即承诺（不做 margin 门控；切换成本由奖励治理）。
-      if (slot !== this.currentSlot) {
+      // ETA 强制跨阈值时即使槽号没变也要重建命令（anchor 语义变了）。
+      if (slot !== this.currentSlot || etaForceApply) {
         this.currentSlot = slot
         this.slotStartTick = f
         this.slotTrace.push(slot)
-        this.applySlot(slot, threatened)
+        // ETA 覆盖时**伪造 threatened**：IB 走「打离基地最近的活敌」而不是守锚点。
+        // 守锚点 = 站桩（2026-12-04 A/B：forceAnchor=true 时 kills 16.3 → 7.3，
+        // 胜率 6.71%）——回防要「回来继续打」，不是「到点站着」。
+        this.applySlot(slot, threatened || this.etaForced, false)
       }
       // 命令冻结时 targetId 也冻结；每次 replan 计一个「带显式敌目标」窗口。
       if (this.god._optionCmd?.targetId != null) tel.enemyTargetWindows++
@@ -587,8 +678,14 @@ export class HierOptionExecutor implements InputLike {
   }
 
   /** 槽 → 注入命令 + E2′ 候选 override（命令从下一拍生效，与 E1/E2′ 探针同语义）。 */
-  private applySlot(slot: number, threatened: boolean): void {
-    const cmd = buildOptionCommand(slot, this.world, threatened, this.resolveTargetMode(threatened))
+  private applySlot(slot: number, threatened: boolean, forceAnchor = false): void {
+    const cmd = buildOptionCommand(
+      slot,
+      this.world,
+      threatened,
+      this.resolveTargetMode(threatened),
+      forceAnchor,
+    )
     // 诊断臂：强制纯委托（与 E1 白名单子链同语义）。
     // P-E：BREAK 槽例外——它有显式敌目标，强制 none 会再次退化成 direct。
     if (this.optionDelegate && slot !== BREAK_SLOT) cmd.targetKind = 'none'
@@ -624,12 +721,15 @@ export class HierOptionExecutor implements InputLike {
     godMove: string | null
     partner: boolean
     overrideSize: number
+    /** `params.huntMoveTag > 0` 时 = pickHuntMoveDir 的分支+结果；否则 ''。 */
+    huntTag: string
   } {
     return {
       branch: String(this.god._lastBranch),
       godMove: this.god._moveDir,
       partner: this.god.hasLivingPartner(),
       overrideSize: this.god._candidateOverride?.size ?? -1,
+      huntTag: this.god._moveDirTag,
     }
   }
 

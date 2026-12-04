@@ -297,6 +297,11 @@ export const DEFAULT_GOD_AI_PARAMS: GodAIParams = {
   // §161 / 开路策略 (carve path): default OFF — byte-identical to pre-§161.
   // A/B-measured on hard (Stage 33 Battlement + all 35); flip per result.
   carvePathMode: 0,
+  // 2026-12-04: HUNT 不可达降级（A*+directMove 双 null ⇒ 换目标/任选可走方向）。
+  // 默认 0 = God 默认链逐字节不变；option 执行器在构造时显式开 1。
+  huntDegradeMode: 0,
+  // 2026-12-04: HUNT 逐赋值点打标（纯诊断，默认关）。
+  huntMoveTag: 0,
   carveLowerRow: 13,
   carveAtPostCells: 2,
   carveChaseCells: 5,
