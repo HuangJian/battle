@@ -22,6 +22,14 @@ from trainer.bc_ingest import READY, BcMetricsSpec, BcWait, EpochEvalSpec, inges
 from worker.bc_config import BcCourseConfig, BcEvalBlock, BcTrainBlock
 
 
+# P0-8 第一百四十八刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`bc_ingest.run_epoch_eval`、`hub_http.WIRE` 端口）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _course() -> BcCourseConfig:
     return BcCourseConfig(
         name="bc-istest",
@@ -61,11 +69,11 @@ def test_late_backfill_row_is_ledgered_without_eval(
     def fake_eval(spec: EpochEvalSpec, _log: object = None) -> None:
         evaluated.append(spec.epoch)
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(
+        monkeypatch,
         hub_http,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(4, 6, 5)}).encode("utf-8"))),
+        WIRE=PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(4, 6, 5)}).encode("utf-8"))),
     )
 
     wait = BcWait(jid="j" * 16)
@@ -98,11 +106,11 @@ def test_duplicate_row_does_not_cancel_same_batch_boundary_eval(
     def fake_eval(spec: EpochEvalSpec, _log: object = None) -> None:
         evaluated.append(spec.epoch)
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(
+        monkeypatch,
         hub_http,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2, 3, 2)}).encode("utf-8"))),
+        WIRE=PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2, 3, 2)}).encode("utf-8"))),
     )
 
     wait = BcWait(jid="j" * 16)
@@ -136,7 +144,7 @@ def test_ready_on_first_poll_flushes_metrics_before_audit(
             return 200, json.dumps({"rows": _rows(1, 2, 3)}).encode("utf-8")
         return 404, b"{}"
 
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(request))
+    _set(monkeypatch, hub_http, WIRE=PortPair(request))
     course = BcCourseConfig(
         name="bc-flush",
         train=BcTrainBlock(epochs=3),
@@ -182,8 +190,8 @@ def test_ready_evaluates_final_epoch_when_metric_row_missing(
             return 200, json.dumps({"rows": _rows(1, 2, 3)}).encode("utf-8")
         return 404, b"{}"
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(request))
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(monkeypatch, hub_http, WIRE=PortPair(request))
     wait = BcWait(jid="j" * 16)
 
     status, _ = wait.poll_once(
@@ -210,11 +218,11 @@ def test_in_order_rows_keep_evaluating_at_boundaries(
     def fake_eval(spec: EpochEvalSpec, _log: object = None) -> None:
         evaluated.append(spec.epoch)
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(
+        monkeypatch,
         hub_http,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2)}).encode("utf-8"))),
+        WIRE=PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2)}).encode("utf-8"))),
     )
 
     wait = BcWait(jid="j" * 16)

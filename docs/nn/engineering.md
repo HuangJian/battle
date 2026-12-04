@@ -44,6 +44,10 @@
 >
 
 
+## §578 P0-8 第一百四十八刀：最后四个 9 处簇收口（BC 补发 / 热替换 / remote_iter / push 集成，全仓 783 → 753）（2026-12-05）
+
+`test_bc_ingest_backfill`（`bc_ingest.run_epoch_eval` ×4、`hub_http.WIRE` ×4）、`test_remote_hotswap`（两个端口 helper、`remote.worker.worker_loop`、`builtins.print`、`sys.argv`、`common.platform_utils.rmtree_best_effort`——`sys.modules` 的 google/IPython 注入保持 `setitem`）、`test_remote_iter`（既有 `_set` helper 补齐全部调用点：`ITER` 端口、`iter_job.build_iter_spec` 的两处点分字符串、实例上的 `land_iter_ledger`、`loop_steps.log` / `loop_iter_dir.log`；progress-hook 的 `sys.modules` 注入保持 `setitem`）、`e2e/test_push_mode_integration`（两个 `WIRE` 端口 helper、`push_client.time.sleep` / `time`、`loop_transport` / `loop_remote_push` 的派发两动词——点分字符串改按模块对象点名）。单文件 **9 → 1 / 9 → 2 / 9 → 3 / 9 → 1**（后两个文件的 `sys.modules` 注入是 `setitem`/`delitem`，一并计入 G21），聚焦 **134 passed**；全仓 G21 **783/266 → 754/266**。生产零改动。
+
 ## §577 P0-8 第一百四十七刀：五个 9 处簇收口（blob 批量 / 云评估 / 配对杀臂 / bun 自检 / BC 课，全仓 823 → 783）（2026-12-05）
 
 `test_blob_batch`（`remote.download` 的 `download_blob` / `download_blobs` / `FETCH`）、`test_offline_eval_cloud`（`offline_eval` 的执行器 / `find_bun` / `run_cloud_eval`、`platform_utils.effective_cores`、`game_watch.game_ceiling_sec`）、`test_paired_kill`（`worker.paired.CURRICULA_DIR` ×5、`trainer.loop_guards.set_cloud_halt` 与 `...common.distribution.course_name_of`——原写点分字符串，改按模块对象点名）、`test_worker_bun_precheck`（`shutil.which` ×5、`DL.download_payload`、`SHELL.validate_result` ×3）、`test_offline_bc_course`（`offline_boot.BOOT`、`bc_job.resolve_ppo_backend`、`notebook_runtime.resolve_device`、`job_lifecycle` 取件三动词）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；聚焦 **62 + 14 = 76 passed**；单文件各 **9 → 1**，全仓 G21 **823/266 → 783/266**。生产零改动。

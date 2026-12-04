@@ -28,6 +28,10 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import remote.hub_http as hub_http
+import remote.push_client as push_client
+import trainer.loop_remote_push
+import trainer.loop_transport
 from common.ports import PortPair
 from common.protocol import (
     WIRE_JOB_CONTENT_TYPE,
@@ -92,19 +96,28 @@ def _mini_manifest(jid: str, payload: bytes, code_sha: str) -> dict:
 # 对象），分散写只把 G21 存量撑大。
 
 
+# P0-8 第一百四十八刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （两个 `WIRE` 端口、`push_client.time` 的时钟/睡眠、`loop_transport` /
+# `loop_remote_push` 的派发两动词）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _push_wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
     """换 `remote.push_client` 的出站端口。"""
-    monkeypatch.setattr("remote.push_client.WIRE", PortPair(fake))
+    _set(monkeypatch, push_client, WIRE=PortPair(fake))
 
 
 def _hub_wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
     """换 `remote.hub_http` 的出站端口（`wait_result` 链路）。"""
-    monkeypatch.setattr("remote.hub_http.WIRE", PortPair(fake))
+    _set(monkeypatch, hub_http, WIRE=PortPair(fake))
 
 
 def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     """不替轮询退避白等。"""
-    monkeypatch.setattr("remote.push_client.time.sleep", lambda _s: None)
+    _set(monkeypatch, push_client.time, sleep=lambda _s: None)
 
 
 # ────────────────────────── push_client 线协议（mock _request） ──────────────────────────
@@ -436,7 +449,7 @@ def test_wait_result_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     # 让 deadline 立刻过期：time.time 先返回 t0 再返回 t0+10
     ticks = iter([1000.0, 1000.0, 1010.0, 1010.0, 1010.0])
 
-    monkeypatch.setattr("remote.push_client.time.time", lambda: next(ticks, 1010.0))
+    _set(monkeypatch, push_client.time, time=lambda: next(ticks, 1010.0))
     _no_sleep(monkeypatch)
     with pytest.raises(RetryableError, match="超时"):
         wait_result("http://n", "tok", "j1", timeout_sec=5, poll_sec=0.01, log=lambda m: None)
@@ -460,8 +473,7 @@ def test_push_job_round_failover_to_second_node(monkeypatch: pytest.MonkeyPatch)
         return {"job_id": jid, "from": url}
 
     # `push_job_round` 住在 trainer/loop_transport.py（S4 拆出）——patch 目标随实现走。
-    monkeypatch.setattr("trainer.loop_transport.submit_job", fake_submit)
-    monkeypatch.setattr("trainer.loop_transport.wait_result", fake_wait)
+    _set(monkeypatch, trainer.loop_transport, submit_job=fake_submit, wait_result=fake_wait)
     nodes = [
         {"url": "http://bad.example", "authKey": "k"},
         {"url": "http://good.example", "authKey": "k"},
@@ -487,7 +499,7 @@ def test_push_job_round_all_nodes_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_submit(url, key, upload, *, log=None, **kw):
         raise RetryableError(f"node {url} down")
 
-    monkeypatch.setattr("trainer.loop_transport.submit_job", fake_submit)
+    _set(monkeypatch, trainer.loop_transport, submit_job=fake_submit)
     with pytest.raises(RetryableError, match="全部节点失败"):
         push_job_round(
             PushJobRoundSpec(
@@ -585,8 +597,7 @@ def test_push_publish_phase_submits_and_wait_phase_switches_node(
     # `_push_submit_first` / `_push_fetch` 住在 trainer/loop_remote_push.py（S4 第二十二刀从
     # loop_remote.py 切出的直推腿）——patch 目标随实现走：公开 `submit_job` / `wait_result`
     # 在**新模块**命名空间解析，patch 旧的 `trainer.loop_remote.*` 会变成静默空操作。
-    monkeypatch.setattr("trainer.loop_remote_push.submit_job", fake_submit)
-    monkeypatch.setattr("trainer.loop_remote_push.wait_result", fake_wait)
+    _set(monkeypatch, trainer.loop_remote_push, submit_job=fake_submit, wait_result=fake_wait)
     st, sess = _push_session(tmp_path)
 
     st._push_submit_first(sess)

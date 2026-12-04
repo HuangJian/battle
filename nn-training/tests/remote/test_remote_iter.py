@@ -38,6 +38,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import common.platform_utils as pu
+import worker.iter_job as iter_job
 import worker.iter_rollout as iter_rollout
 from common import game_watch
 from common.protocol import (
@@ -80,7 +81,7 @@ from worker.loop_round import RemotePpoJob
 
 def _iter(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `IterPorts` 字段（未传的保持当前值）。"""
-    monkeypatch.setattr(iter_rollout, "ITER", replace(iter_rollout.ITER, **over))
+    _set(monkeypatch, iter_rollout, ITER=replace(iter_rollout.ITER, **over))
 
 
 def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
@@ -2083,8 +2084,10 @@ class _IterStub:
 
 def _stub_iter_spec(monkeypatch) -> None:
     """`build_iter_spec` 需要真课程对象——本用例只验失败分类，规格换桩。"""
-    monkeypatch.setattr(
-        "worker.iter_job.build_iter_spec", lambda *a, **k: {"argv": [], "wver": "w"}
+    _set(
+        monkeypatch,
+        iter_job,
+        build_iter_spec=lambda *a, **k: {"argv": [], "wver": "w"},
     )
 
 
@@ -2106,7 +2109,7 @@ def test_composition_root_owns_remote_iter_shared_landing(monkeypatch) -> None:
 
     loop = TrainingLoop.__new__(TrainingLoop)
     fields: dict[str, object] = {}
-    monkeypatch.setattr(loop, "land_iter_ledger", fields.update)
+    _set(monkeypatch, loop, land_iter_ledger=fields.update)
     report = {"games": 3, "elapsedSec": 12.5}
 
     loop.land_remote_iter(report, 12.5)
@@ -2177,7 +2180,7 @@ def test_remote_iter_workers_zero_means_node_decides(tmp_path: Path, monkeypatch
         seen.update(kw)
         return {"argv": [], "wver": "w"}
 
-    monkeypatch.setattr("worker.iter_job.build_iter_spec", _capture)
+    _set(monkeypatch, iter_job, build_iter_spec=_capture)
     st = _IterStub(tmp_path, HubClientError("boom"))
     st.args.workers = 8  # 训练机配额（旧行为会把它发下去）
     with pytest.raises(HubClientError):
@@ -2202,7 +2205,7 @@ def test_iter_stats_and_quota_check_skip_on_node_rollout(tmp_path: Path, monkeyp
     from trainer.loop_steps import IterSupport
 
     msgs: list[str] = []
-    monkeypatch.setattr(ls, "log", lambda m: msgs.append(m))
+    _set(monkeypatch, ls, log=lambda m: msgs.append(m))
     support = IterSupport(cast(Any, SimpleNamespace(node_rollout_sec=12.5)))
     support.write_iter_stats(3)
     assert any("云节点" in m for m in msgs), msgs
@@ -2216,7 +2219,7 @@ def test_quota_incident_not_triggered_on_node_rollout(tmp_path: Path, monkeypatc
     msgs: list[str] = []
     # `check_quota` 自 2026-11-28（P0-1）起住在协作对象 `IterWorkspace`——`log` 是**本模块**
     # 的全局，打 `trainer.loop_core.log` 会变成**静默空操作**（本仓撞过多次的同族陷阱）。
-    monkeypatch.setattr(lid, "log", lambda m: msgs.append(m))
+    _set(monkeypatch, lid, log=lambda m: msgs.append(m))
     # 被测对象只读宿主这几个声明面 ⇒ 用 SimpleNamespace 当宿主（不构造真 TrainingLoop 的 torch 栈）。
 
     def _host(node_rollout: bool) -> SimpleNamespace:

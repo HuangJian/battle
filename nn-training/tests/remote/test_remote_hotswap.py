@@ -27,6 +27,7 @@ sys.path.insert(0, 新目录)，但 import 只查 sys.modules → **跑的还是
 
 from __future__ import annotations
 
+import builtins
 import os
 import sys
 import time as _time
@@ -49,20 +50,28 @@ from tests.helpers import hub_seams
 # 分散写只是把 G21 存量撑大；helper 读**模块当前端口**再整份替换，可多次调用叠加。
 
 
+# P0-8 第一百四十八刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （两个端口对象、`remote.worker` 的两动词、`builtins.print` / `sys.argv`、
+# `common.platform_utils.rmtree_best_effort`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _work(monkeypatch: pytest.MonkeyPatch, **over) -> None:
     """只换传入的 `WorkerPorts` 字段（未传的保持模块当前值）。"""
-    monkeypatch.setattr(W, "WORK", replace(W.WORK, **over))
+    _set(monkeypatch, W, WORK=replace(W.WORK, **over))
 
 
 def _round(monkeypatch: pytest.MonkeyPatch, **over) -> None:
     """只换传入的 `RoundPorts` 字段（未传的保持模块当前值）。"""
-    monkeypatch.setattr(JR, "ROUND", replace(JR.ROUND, **over))
+    _set(monkeypatch, JR, ROUND=replace(JR.ROUND, **over))
 
 
 def _wclock(monkeypatch: pytest.MonkeyPatch, t: dict) -> None:
     """假时钟：`time` 读 `t["v"]`，`sleep` 推进它（停机期 idle 判定要确定性）。"""
-    monkeypatch.setattr(W.time, "time", lambda: t["v"])
-    monkeypatch.setattr(W.time, "sleep", lambda s: t.update(v=t["v"] + s))
+    _set(monkeypatch, W.time, time=lambda: t["v"], sleep=lambda s: t.update(v=t["v"] + s))
 
 
 def test_code_changed_error_is_not_protocol_error() -> None:
@@ -190,7 +199,7 @@ def test_supervise_worker_reenrolls_on_hot_reload(
     def _print(*a, **k):
         relayed.append("".join(str(x) for x in a))
 
-    monkeypatch.setattr("builtins.print", _print)  # 捕获监督器转发，不吃掉测试输出
+    _set(monkeypatch, builtins, print=_print)  # 捕获监督器转发，不吃掉测试输出
     logs: list[str] = []
     rc = W.supervise_worker(
         ["--poll", "http://x"],
@@ -240,9 +249,9 @@ def test_main_child_mode_forwards_restart_argv(monkeypatch: pytest.MonkeyPatch) 
         seen["restart_argv"] = spec.restart_argv
         raise SystemExit(0)
 
-    monkeypatch.setattr(W, "worker_loop", _fake_worker_loop, raising=True)
+    _set(monkeypatch, W, worker_loop=_fake_worker_loop)
     monkeypatch.setenv("REMOTE_WORKER_CHILD", "1")
-    monkeypatch.setattr(sys, "argv", ["remote.remote_worker", "--poll", "http://x", "--token", "t"])
+    _set(monkeypatch, sys, argv=["remote.remote_worker", "--poll", "http://x", "--token", "t"])
     with pytest.raises(SystemExit):
         W.main()
     assert seen["restart_argv"] == ["--poll", "http://x", "--token", "t"]  # 非空=有监督器
@@ -433,7 +442,7 @@ def test_prune_job_dirs_tolerates_failure(tmp_path: Path, monkeypatch: pytest.Mo
     def _boom(*a, **k):
         raise SystemExit("sandbox delete guard")
 
-    monkeypatch.setattr(common.platform_utils, "rmtree_best_effort", _boom, raising=True)
+    _set(monkeypatch, common.platform_utils, rmtree_best_effort=_boom)
     logs: list[str] = []
     assert prune_job_dirs(work, keep=1, log=logs.append) == 0
     assert any("跳过" in m for m in logs)
