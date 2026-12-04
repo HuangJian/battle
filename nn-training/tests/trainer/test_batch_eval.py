@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import trainer.batch_lanes as bl
 import trainer.batch_runner as br
 from tests.helpers.toolchain import stub_toolchain
 from trainer.batch_eval import (
@@ -38,6 +40,14 @@ def _isolate_evalboard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     （2026-10-02 实测：真 `runner_state.json` 被写进 `batch_id="bch"` 的测试状态）。
     """
     monkeypatch.setenv("EVALBOARD_DATA", str(tmp_path))
+
+
+def _lanes(monkeypatch, **over: object) -> None:
+    """B 层通道机器的 hub 三动词 + 本机腿（`LanesPorts`，P0-8 第一百三十五刀）。
+
+    读**当前** `LANES` 再改点名字段 ⇒ 同一用例可多次调用（后一次保留前一次的替身）。
+    """
+    monkeypatch.setattr(bl, "LANES", replace(bl.LANES, **over))
 
 
 def test_plan_units_mirrors_runner_ts() -> None:
@@ -240,8 +250,11 @@ def test_window_close_no_new_games(tmp_path: Path, monkeypatch) -> None:
         # 节点门指纹 = codeHash（2026-09-17 起；engine_epoch 不再进 ping）
         "codeHash": common.codehash.compute_code_hash(),
     }
-    monkeypatch.setattr(common.distribution, "node_ping", lambda *a, **k: dict(ping))
-    monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **k: "kept")
+    _lanes(
+        monkeypatch,
+        node_ping=lambda *a, **k: dict(ping),
+        post_weights=lambda *a, **k: "kept",
+    )
     stub_toolchain(monkeypatch, br, "9.9.9")
 
     def fake_fetch(spec, *args, **kw):
@@ -260,7 +273,7 @@ def test_window_close_no_new_games(tmp_path: Path, monkeypatch) -> None:
             {},
         )
 
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(monkeypatch, fetch_task=fake_fetch)
     # 窗只当「跑一会儿就关」的配速（断言只看「关窗后不派新局」，不看窗长）：
     # 2s → 0.4s（2026-09-26 墙钟收敛；fake 节点一局是瞬时的）。
     args = types.SimpleNamespace(eval_window_sec=0.4)
@@ -366,10 +379,13 @@ def _run_unit(
         "cpus": 1,
         "codeHash": common.codehash.compute_code_hash(),
     }
-    monkeypatch.setattr(common.distribution, "node_ping", lambda *a, **k: dict(ping))
-    monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **k: "kept")
+    _lanes(
+        monkeypatch,
+        node_ping=lambda *a, **k: dict(ping),
+        post_weights=lambda *a, **k: "kept",
+    )
     stub_toolchain(monkeypatch, br, "9.9.9")
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(monkeypatch, fetch_task=fake_fetch)
     args = types.SimpleNamespace(eval_window_sec=window)
     cfg = {
         "policy": cfg_policy,
@@ -524,11 +540,12 @@ def test_remote_zero_participation_is_loud(tmp_path: Path, monkeypatch) -> None:
 
     # 本机槽位签名（2026-11-21 起是对象）：`run_local_eval_game(EvalGameSpec(…))` ——
     # manifest 必须回显 wver（validate_eval_result 按 wver 对账）。
-    monkeypatch.setattr(
-        # 2026-11-20：本机槽位由机器（`trainer.batch_lanes`）调 ⇒ 注入口随机器改址。
-        "trainer.batch_lanes.run_local_eval_game",
-        lambda spec, *a, **k: _ok_manifest(int(spec.stage), int(spec.seed), spec.wver),
-        raising=False,
+    # 2026-11-20：本机槽位由机器（`trainer.batch_lanes`）调 ⇒ 注入口随机器走端口。
+    _lanes(
+        monkeypatch,
+        run_local_eval_game=lambda spec, *a, **k: _ok_manifest(
+            int(spec.stage), int(spec.seed), spec.wver
+        ),
     )
     out, logs, _ = _run_unit(
         tmp_path,
@@ -817,9 +834,7 @@ def test_working_node_is_never_repinged_or_reuploaded(tmp_path: Path, monkeypatc
         kw = dict(spec.__dict__)
         return _ok_manifest(int(kw["stage"]), int(kw["seed"]), kw["wver"]), {}
 
-    monkeypatch.setattr(common.distribution, "node_ping", fake_ping)
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(monkeypatch, node_ping=fake_ping, post_weights=fake_post, fetch_task=fake_fetch)
     nodes = [{"id": "n1", "url": "http://n1", "authKey": "", "enabled": True, "concurrency": 2}]
     r, logs, _ = _channels_runner(tmp_path, monkeypatch, nodes=nodes)
     out = r.run()
@@ -853,9 +868,7 @@ def test_unreachable_node_is_retried_then_joins(tmp_path: Path, monkeypatch) -> 
             st["first_fetch_at"] = time.monotonic()
         return _ok_manifest(int(kw["stage"]), int(kw["seed"]), kw["wver"]), {}
 
-    monkeypatch.setattr(common.distribution, "node_ping", fake_ping)
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(monkeypatch, node_ping=fake_ping, post_weights=fake_post, fetch_task=fake_fetch)
     nodes = [{"id": "n1", "url": "http://n1", "authKey": "", "enabled": True, "concurrency": 2}]
     r, logs, _ = _channels_runner(
         tmp_path, monkeypatch, nodes=nodes, cfg_policy={"recoverPingSec": 0.05}
@@ -906,9 +919,7 @@ def test_fast_node_dispatches_without_waiting_for_slow_bringup(tmp_path: Path, m
             fast_dispatched.set()
         return _ok_manifest(int(kw["stage"]), int(kw["seed"]), kw["wver"]), {}
 
-    monkeypatch.setattr(common.distribution, "node_ping", fake_ping)
-    monkeypatch.setattr(common.weights_client, "post_weights", fake_post)
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(monkeypatch, node_ping=fake_ping, post_weights=fake_post, fetch_task=fake_fetch)
     nodes = [
         {"id": "fast", "url": "http://fast", "authKey": "", "enabled": True, "concurrency": 1},
         {"id": "slow", "url": "http://slow", "authKey": "", "enabled": True, "concurrency": 2},
@@ -948,9 +959,14 @@ def test_settle_complete_closes_inflight_connections(tmp_path: Path, monkeypatch
             raise common.distribution.DistError(0, "connection reset by abort", transient=True)
         return _ok_manifest(int(kw["stage"]), int(kw["seed"]), kw["wver"]), {}
 
-    monkeypatch.setattr(common.distribution, "node_ping", lambda *a, **k: _ok_ping())
-    monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **k: "kept")
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(
+        monkeypatch,
+        node_ping=lambda *a, **k: _ok_ping(),
+        post_weights=lambda *a, **k: "kept",
+        fetch_task=fake_fetch,
+    )
+    # 断连**不**进端口：机器与执行器收尾各一个调用点，只收一半会变成「一半真断连、
+    # 一半假计数」。两个点仍共用同一个模块全局。
     monkeypatch.setattr(common.distribution, "abort_active_requests", fake_abort)
     nodes = [
         {"id": "fast", "url": "http://fast", "authKey": "", "enabled": True, "concurrency": 2},
@@ -989,9 +1005,12 @@ def test_unit_pairs_route_per_stage_params(tmp_path: Path, monkeypatch) -> None:
         }
         return _ok_manifest(int(kw["stage"]), int(kw["seed"]), kw["wver"]), {}
 
-    monkeypatch.setattr(common.distribution, "node_ping", lambda *a, **k: _ok_ping())
-    monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **k: "kept")
-    monkeypatch.setattr(common.task_client, "fetch_task", fake_fetch)
+    _lanes(
+        monkeypatch,
+        node_ping=lambda *a, **k: _ok_ping(),
+        post_weights=lambda *a, **k: "kept",
+        fetch_task=fake_fetch,
+    )
     unit = {
         "rung": "multi",
         "stageId": 2000,

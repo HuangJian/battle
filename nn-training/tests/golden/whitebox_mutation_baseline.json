@@ -172,7 +172,7 @@
     "tests/tools/test_spatial_probe_main.py": 8,
     "tests/tools/test_tpu_probe_main.py": 1,
     "tests/tools/test_wave2_judge_main.py": 4,
-    "tests/trainer/test_batch_eval.py": 29,
+    "tests/trainer/test_batch_eval.py": 8,
     "tests/trainer/test_batch_eval_facade.py": 2,
     "tests/trainer/test_batch_lanes_split.py": 6,
     "tests/trainer/test_batch_lanes_worker.py": 7,

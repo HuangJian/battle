@@ -44,6 +44,44 @@
 >
 
 
+## §565 P0-8 第一百三十五刀：B 层通道机器的 `LANES` 端口（2026-12-04）
+
+`tests/trainer/test_batch_eval.py`（G21 单文件第二，**29**）里 22 处是四个能力的替身：
+`common.distribution.node_ping` / `common.weights_client.post_weights` /
+`common.task_client.fetch_task` / `trainer.batch_lanes.run_local_eval_game`——每个用例都在
+「知道那项能力此刻住在哪个名字下」。`trainer/batch_lanes.py` 新增 `LanesPorts` / `LANES`
+（frozen dataclass，零新增 `Any`），四个字段全部缺省 `None` + 调用点
+`(LANES.x or <模块全局>)(…)` 调用时解析 ⇒ `tests/` 其余文件里的 `patch common.*` 不失效。
+
+刻意**不收**：
+
+- `abort_active_requests`：同一单元收尾有**两个**调用点（机器 `_lane_settle` + 执行器
+  `_settle_unit`）。只收机器这一半 ⇒ 一半真断连、一半假计数；收两个就得再给执行器开一个
+  单字段端口，收益只有 1 处打桩。仍打 `common.distribution.abort_active_requests`。
+- `log` / `record_agent_meta`：日志闸按家分，`test_batch_runner_split` 的 `LANES_DI` 钉的就是
+  「成员里裸名读、零限定名」——它们仍原样。
+- `STUCK_GRACE_SEC` / `BUSY_BACKOFF_CAP_SEC`：机器独占常量，`LANES_CONSTS` 的裸名读取守卫是
+  「常量搬错家会在运行期炸」的判据；不端口化。
+
+**守卫同步（不是删断言）**：两处结构守卫按新的合法形态扩展，判据反而更严：
+
+- `test_batch_runner_split.py`：`_callee_forms` 现在数三种形态（裸名 / 端口形态
+  `(PORT.x or x)` / 限定名），`LANES_DI` 要求 `bare + ported > 0` 且 `qualified == 0`；
+  新增 `test_hub_verbs_are_called_through_the_lanes_port`：四个调用点必须是端口形态、
+  且 **零限定名直调**（`common.task_client.fetch_task(…)` 绕过端口 = 替身一半生效一半不生效）。
+  `LANES_IMPORTS` 登记 `collections.abc`（`Callable` 注解，stdlib）。
+- `test_batch_eval_wver.py`：`_callee_name` 认端口形态（左 = 端口字段，右 = 实现），wver 全量 sha
+  的判据不变；只认裸名会让本文件静默退化成 0 个调用点（`checked >= 3` 会红）。
+
+测试侧一个 helper `_lanes(monkeypatch, **over)`（`replace(bl.LANES, **over)`，可连调）。
+单文件 monkeypatch **29 → 8**（helper 1 + `Path.open` 1 + 四个 `log` 闸 + `STUCK_GRACE_SEC` +
+`abort_active_requests`），全仓 G21 **1,042 → 1,021**（266 文件；私有赋值 / 私有 import 不动）。
+全量 nn 门禁（ruff + ty + pytest 全量，64s）绿；`tests/trainer` 946 passed、
+`test_whitebox_mutation_budget` / `test_batch_runner_split` / `test_batch_eval_wver` 单跑全绿。
+
+遗留：`test_batch_eval` 已不再是本族第一；下一批按存量是 `test_notebook_runtime`（26）与
+`test_rollout_dispatch_resilience`（26）。
+
 ## §564 P0-8 第一百三十四刀：C 层评估三端口（`ED` / `EXEC` / `YIELD`）（2026-12-04）
 
 `tests/trainer/test_eval_dispatch_resilience.py`（G21 单文件存量第一，**34**）里，22 处打在

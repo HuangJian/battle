@@ -78,6 +78,11 @@ RUNNER_DI = ("log",)
 LANES_DI = ("log", "record_agent_meta", "run_local_eval_game")
 DI_NAMES = (*RUNNER_DI, *LANES_DI)
 
+#: P0-8 第一百三十五刀：hub 三动词也进了 `LANES` 端口。调用点必须是端口形态
+#: `(LANES.x or <模块全局>)(…)` —— 直接写 `common.distribution.node_ping(…)` 会绕过端口
+#: （用例在端口里给的替身静默失效，而模块全局那条 patch 照旧生效 ⇒ 一半真一半假）。
+LANES_HUB = ("node_ping", "post_weights", "fetch_task")
+
 #: 新家的顶层 import 闭集（多一个也红：新依赖必须显式登记在这里）。
 RUNNER_IMPORTS = {
     "__future__",
@@ -133,6 +138,9 @@ RUNNER_IMPORTS = {
 LANES_IMPORTS = {
     "__future__",
     "collections",
+    # 2026-12-04（P0-8 第一百三十五刀）：`LanesPorts` 的字段注解用 `Callable` ——
+    # stdlib、无新依赖边（与 `dataclasses` 同源）。
+    "collections.abc",
     "dataclasses",
     "pathlib",
     "threading",
@@ -188,9 +196,17 @@ def _top_imports(src: str) -> set[str]:
     return out
 
 
-def _callee_forms(src: str, names: tuple[str, ...]) -> tuple[dict[str, int], dict[str, int]]:
-    """(裸名调用计数, 限定名调用计数) —— 依赖注入能不能被 patch 就取决于前者。"""
+def _callee_forms(
+    src: str, names: tuple[str, ...]
+) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """(裸名调用, 端口形态 `(PORT.x or x)` 调用, 限定名调用) —— 前两者都能被 patch。
+
+    端口形态只在 P0-8 第一百三十五刀后算数：`(LANES.run_local_eval_game or
+    run_local_eval_game)(…)` 的右支就是模块全局裸名，`monkeypatch.setattr(bl, "run_…")`
+    照旧生效 —— 写成 `bl.run_…(…)`（限定名）才是静默失效。
+    """
     bare: dict[str, int] = {n: 0 for n in names}
+    ported: dict[str, int] = {n: 0 for n in names}
     qualified: dict[str, int] = {n: 0 for n in names}
     for node in ast.walk(ast.parse(src)):
         if not isinstance(node, ast.Call):
@@ -198,9 +214,14 @@ def _callee_forms(src: str, names: tuple[str, ...]) -> tuple[dict[str, int], dic
         f = node.func
         if isinstance(f, ast.Name) and f.id in bare:
             bare[f.id] += 1
+        elif isinstance(f, ast.BoolOp) and isinstance(f.op, ast.Or):
+            # `(PORT.x or x)(…)`：左右支都是被叫的可调用对象（右支 = 模块全局裸名）。
+            for side in f.values:
+                if isinstance(side, ast.Name) and side.id in ported:
+                    ported[side.id] += 1
         elif isinstance(f, ast.Attribute) and f.attr in qualified:
             qualified[f.attr] += 1
-    return bare, qualified
+    return bare, ported, qualified
 
 
 def _class_member_src(src: str, cls: str) -> str:
@@ -315,17 +336,51 @@ def test_ledger_is_never_written_by_hand() -> None:
 
 
 def test_di_names_are_bound_and_called_bare_per_home() -> None:
-    """注入点必须是**读它的那个模块**的全局、且以**裸名**调用。
+    """注入点必须是**读它的那个模块**的全局、且以**裸名**（或端口形态的右支）调用。
 
     `monkeypatch.setattr("trainer.batch_runner.log", …)` 只改那一个模块的全局；调用点若写成
-    `common.log.log(...)` 一类限定名，patch 就**静默失效**。逐家数两种形态。
+    `common.log.log(...)` 一类限定名，patch 就**静默失效**。逐家数三种形态（限定名必须为 0）。
     """
     for src, names, mod in ((RUNNER_SRC, RUNNER_DI, br), (LANES_SRC, LANES_DI, bl)):
-        bare, qualified = _callee_forms(src, names)
-        assert all(n > 0 for n in bare.values()), (mod.__name__, bare)
+        bare, ported, qualified = _callee_forms(src, names)
+        assert all(bare[n] + ported[n] > 0 for n in names), (mod.__name__, bare, ported)
         assert all(n == 0 for n in qualified.values()), (mod.__name__, qualified)
         for name in names:
             assert hasattr(mod, name), f"{name} 没绑进 {mod.__name__}（patch 会静默失效）"
+
+
+def test_hub_verbs_are_called_through_the_lanes_port() -> None:
+    """机器对 hub 的三动词必须走 `LANES` 端口（P0-8 第一百三十五刀）。
+
+    两个量：① 四个调用点都是端口形态 `(LANES.x or <模块全局>)(…)`（右支就是模块全局
+    ⇒ 既有的 `patch common.*` 不失效）；② 没有任何限定名直调（`common.task_client
+    .fetch_task(…)` 会绕过端口，端口里给的替身与全局 patch 一半生效一半不生效）。
+    """
+    tree = ast.parse(LANES_SRC)
+    for name in (*LANES_HUB, "run_local_eval_game"):
+        forms = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.BoolOp)
+            # 右支有两种写法：本模块全局（`run_local_eval_game`，裸名）与
+            # `common.*` 限定名（hub 三动词，`common.distribution.node_ping`）。
+            and any(
+                (isinstance(v, ast.Name) and v.id == name)
+                or (isinstance(v, ast.Attribute) and v.attr == name)
+                for v in n.func.values
+            )
+        ]
+        assert forms, f"{name} 没走 `(LANES.x or x)(…)` 端口形态"
+    direct: list[str] = []
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in LANES_HUB
+        ):
+            direct.append(node.func.attr)
+    assert direct == [], f"hub 动词被限定名直调（绕过端口）：{direct}"
 
 
 def test_bun_version_is_read_through_the_port() -> None:
