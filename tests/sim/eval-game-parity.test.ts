@@ -241,7 +241,11 @@ describe('x2 事件门：部署/judge 同源 + Δt 不变式（R2）', () => {
     expect(lr.n - d.n).toBeLessThanOrEqual(1)
     expect(Math.abs(lr.avgDt - d.avgDt)).toBeLessThanOrEqual(0.01)
     expect(d.minDt).toBeGreaterThanOrEqual(3) // 最小间隔闸的不变式（R2.3）
-    expect(d.maxDt).toBeLessThanOrEqual(10)
+    // 上界 = K + (minGap − 1) = 12，不是 10：事件决策落在 t=8/9 时，紧随的均匀边界
+    // （t=10）会被 minGap 拒一次，下一次均匀决策落在 t=20 ⇒ Δt ∈ {11, 12}。
+    // 这是 `decisionDue` 的**实现保证**（minGap 只补事件、不改 K）；旧断言 ≤10
+    // 在旧口径下靠事件时机碰巧绿，hard 0★（2026-12-04）换轨迹后暴露成 11。
+    expect(d.maxDt).toBeLessThanOrEqual(12) // DEFAULT_DECISION_K(10) + MIN_GAP(3) − 1
     // 事件补充只加决策，不得减少：n ≥ 均匀下界
     expect(d.n).toBeGreaterThanOrEqual(Math.floor(remote.ticks / 10))
   })

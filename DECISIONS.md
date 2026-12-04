@@ -12597,3 +12597,57 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   判据：跑完先 grep 日志的 `targetMode=defense` 行（`eval_course_once.py:528` 只在非空时打印）；
   没有 = nearest。任何「策略 vs 基线」的绝对数字引用前，先确认这一行。
 - **产物**：`reports/target-mode-accounting-20261203.md`、`docs/nn/experiments.md §205`。
+
+## §2026-12-04-hard-default-0star（hard/chaos 缺省 1★ → 0★；训练口径与难度定义对齐）
+
+- **触发**：用户核查「classic35 / hard / 3 命 / 0 星」口径。核实发现评估只覆盖开局
+  `world.playerLevel`（`export-eval-game.ts:1253`），而复活路径
+  `SimulationEffects.ts:151/183` 读的是 `difficulty.playerStartLevel`（hard=1★）
+  ⇒ 旧 700 局面板实为「0★ 开 + 死后 1★」的混合口径：God 77% / NN 79% 的局死过，
+  胜局里 80.8%（God）/ 85.6%（NN）带过 1★ 双倍弹速（`fastBulletMult: 2.0`）。
+- **决定（用户 2026-12-04 拍板，二选一里选的改表）**：`src/config/difficulty.ts`
+  `hard.playerStartLevel: 1 → 0`。同日追加：**`chaos` 同批改 0**（理由相同——chaos 面板
+  的复活同样读本表，1★ 会重新渗进 chaos 读数）。备选「只修 `World.startLevel` 复活路径、
+  难度表不动」被否。
+- **代价（明确接受）**：人类 hard/chaos 出生不再 1★（§104 的「出生即一星」作废，§110 的
+  「2★ 欺负敌人」结论不再约束这两个档的默认）；God 三难度基线与 golden 签名全废。
+- **新读数（700 局 / seeds 2000000001 起 / 35 关 × 20 / 纯本地 `--no-dist`）**：
+
+  | 臂 | 新 win | 新率 | 旧率 | Δpp | 配对 p |
+  |---|---:|---:|---:|---:|---:|
+  | God | 469 | 67.00% | 79.00% | −12.00 | <1e-4 |
+  | fixed-HUNT（intent-oracle 固定 HUNT） | 443 | 63.29% | 75.14% | −11.86 | <1e-4 |
+  | E1（intent-oracle 白名单） | 438 | 62.57% | 74.00% | −11.43 | <1e-4 |
+  | delegate（it408 + defense + 全委托） | 428 | 61.14% | 76.43% | −15.29 | <1e-4 |
+  | def-policy（it408 + defense） | 412 | 58.86% | 75.43% | −16.57 | <1e-4 |
+  | nearest（it408 + nearest） | 409 | 58.43% | 72.43% | −14.00 | <1e-4 |
+
+- **三条判决**：
+  ① **God 领先扩大**：vs def-policy −3.57 → **−8.14pp**（p=0.0010）；vs delegate
+     −2.57 → **−5.86pp**（p=0.0157）。旧口径的「差 2–3pp、不显著」不再成立。
+  ② **`targetMode=defense` 在 0★ 下失效**：defense 58.86 vs nearest 58.43（+0.43pp，p=0.887），
+     旧口径它值 +3.00pp ⇒ 该变体的收益依赖 1★ 弹速，不能作为独立实验线继续记账。
+  ③ **固定 HUNT 反超训练策略**：fixed-HUNT 63.29 vs def-policy 58.86（+4.43pp，p=0.075）。
+     旧口径 75.14 vs 75.43（+0.29，不显著）⇒ 0★ 下「策略选槽」没有兑现任何增益。
+- **新纪元 60-seed 三难度基线（eval-suite v7，35 关 × 60 seeds / maxTicks 18000 / `--json` 落盘）**：
+  **hard SUITE 0.4890 / win 69%**（旧 A9 纪元 0.5748 / 79%）· **classic 0.7182 / 88%** ·
+  **chaos 0.4520 / 64%**（旧「chaos 1★」0.5997 / 81%）。产物 `tmp/hard0/suite-{hard,classic,chaos}.json`。
+  chaos 掉 17pp（比 hard 的 10pp 更大）：chaos 敌人 AI 最强，1★ 双倍弹速的边际价值最高。
+- **新纪元三件套已完成**：
+  ① 本条目；② 60-seed 三难度基线（上）；③ `tools/det-golden.v1.sha256` 换钉
+  `14cc092bd7af022905fb753e932fa51816bc466c88133fa640a94512eee56703`
+  （`freeze:check` → FROZEN-SIGNATURE OK）。
+- **连带重标（同纪元）**：
+  · `tests/sim/metrics-v11-hotlane.test.ts`：rollout 三例 + eval 三例按 `s0–s2 × seed1-30`
+    重扫（旧例 `near`/`lane` 归零，哨兵失效）⇒ rollout s1/9（163/291）、s0/13（0/0 零例）、
+    s0/4（468/132）；eval s0/6（303/162）、s0/28（160/140）、s1/11（149/156）。
+  · `tests/midlane-sticky.test.ts`：seed 10 → **seed 12**（0★ 下 10 变 gameover；
+    12 满足 sticky=0 clear 6814 / sticky=90 gameover 2685）。
+  · `tests/sim/eval-game-parity.test.ts`：`maxDt ≤ 10` → **`≤ 12`**
+    （= K 10 + minGap 3 − 1；事件决策落在 t=8/9 时均匀边界被 minGap 拒一次，
+    下一条在 t=20 ⇒ Δt 11/12 是实现保证，旧断言靠事件时机碰巧绿）。
+- **口径断裂**：2026-12-04 起 hard 与 chaos 读数与之前**不可相减**；`relax` 仍是 1★
+  （人类易玩档，不进工具扫描），`classic` 本就没动（0★）；签名因「难度配置快照」
+  一并漂移，故 golden 整文件换钉。
+- **产物**：`reports/hard-0star-baseline-20261204.md`、`tmp/hard0/`（六臂 rows + `compare.py`
+  + `golden-scan.ts` + `suite-*.json`）。

@@ -319,10 +319,16 @@ describe('真实 rollout 金标（采样链，§3.5 新① 改判）', () => {
   // ⚠ P′-4c 再重标（2026-12-01）：玩家「转身被冷却拒绝则不开火」规则（docs/nn/experiments.md
   // §183）改变了采样链的轨迹 ⇒ 同一 (stage, seed) 又是另一局；判据结构不变（两列各有非零
   // 正例 + 至少一个零例）。s2 seed11 的 lane 归零 ⇒ 换成 s2 seed5（87/27）。
+  // ⚠ hard 0★ 重标（2026-12-04，DECISIONS §2026-12-04-hard-default-0star）：
+  // `difficulty.ts` 的 hard.playerStartLevel 1→0（复活路径读同一张表）⇒ 整局无 1★
+  // 双倍弹速，fixture 随机权重的轨迹完全改写：原 s1/14（38/98）、s2/5（87/27）
+  // 在本纪元 `near` 全归零（违反「两列非零」哨兵）⇒ 按 s0–s2 × seed1-30 重扫，
+  // 取两列都非零且 `lane` 有余量的三例（2026-12-04 实测，确定性：同 seed 两跑逐值相同）。
+  // 零例 s0/13 在本纪元仍是 0/0（未变，保留）。
   const cases = [
-    { stage: 1, seed: 14, near: 38, lane: 98, note: 'near 非零' },
+    { stage: 1, seed: 9, near: 163, lane: 291, note: 'lane 主正例' },
     { stage: 0, seed: 13, near: 0, lane: 0, note: '两列全零（零例）' },
-    { stage: 2, seed: 5, near: 87, lane: 27, note: '两列非零（`near` 更大 + `lane` 非零）' },
+    { stage: 0, seed: 4, near: 468, lane: 132, note: '两列非零（`near` 更大 + `lane` 非零）' },
   ] as const
   for (const c of cases) {
     it(`stage ${c.stage} seed ${c.seed}：near=${c.near} / lane=${c.lane}（${c.note}）`, () => {
@@ -340,13 +346,13 @@ describe('真实 rollout 金标（采样链，§3.5 新① 改判）', () => {
   }
 
   it('同 seed 连跑两遍逐值相同（金标可复现；同进程第二局不继承第一局的窗）', () => {
-    // 用 stage 2 seed 5（重标后两列都非零的那例）而不是全零例：金标不是 0 == 0。
-    const a = runOneBench(2, STAGES[2] as never, 5, 'hard', MAX_TICKS, studentWeights)
-    const b = runOneBench(2, STAGES[2] as never, 5, 'hard', MAX_TICKS, studentWeights)
+    // 用 stage 0 seed 4（重标后两列都非零的那例）而不是全零例：金标不是 0 == 0。
+    const a = runOneBench(0, STAGES[0] as never, 4, 'hard', MAX_TICKS, studentWeights)
+    const b = runOneBench(0, STAGES[0] as never, 4, 'hard', MAX_TICKS, studentWeights)
     expect(b.nearSqSum).toBe(a.nearSqSum)
     expect(b.postHitLaneTicks).toBe(a.postHitLaneTicks)
-    expect(a.nearSqSum).toBe(87) // 非零正例：金标不是 0 == 0
-    expect(a.postHitLaneTicks).toBe(27)
+    expect(a.nearSqSum).toBe(468) // 非零正例：金标不是 0 == 0
+    expect(a.postHitLaneTicks).toBe(132)
   })
 })
 
@@ -361,14 +367,20 @@ describe('评估链金标（god 确定性策略；两列非零）', () => {
   // 回防目标从不可站的 (12,23) 变成可站的 (12,22)。扫描（stage0/1 × seed1-30，本测
   // 口径 1500 tick）后只有 **stage0 seed3** 的两列变了（108/67 → 47/49）；seed4 与
   // s1 seed27 逐值不变。种子不换，三例 lane 仍为 49/74/163（都远高于 0）。
+  // ⚠ hard 0★ 重标（2026-12-04，DECISIONS §2026-12-04-hard-default-0star）：
+  // 同一改动（hard.playerStartLevel 0）改写全部 hard 轨迹。原三例里 `lane` 只剩
+  // s0/7 的 23（过脆，下一个纪元一抖就归零），s0/4 与 s1/30 的 `lane` 直接归零
+  // ⇒ 按 s0/s1 × seed1-30 重扫，取 `lane` 最稳的三例（162/140/156）。
+  // 数值为 2026-12-04 实测（确定性：同 seed 两跑逐值相同）。
+  //
+  // 历史（旧纪元的换局记录；值已作废，只留决策线索）：
+  //   A24b（2026-10-26）s0 seed3 lane 归零 ⇒ 换 s0 seed7（144/152）；A26 重标 56/66。
+  //   A26 s0 seed4 100/87 → 175/87。
+  //   A18（2026-10-25）s1 seed27 lane 归零 ⇒ 换 s1 seed30（296/171，A24b 后 485/52）。
   const cases = [
-    // A24b 重标（2026-10-26）：s0 seed3 在残敌狩猎口径下 lane 归零（哨兵要求两列非零）
-    // ⇒ 换成 s0 seed7（144/152）。
-    { stage: 0, seed: 7, near: 56, lane: 66 }, // A26 重标（144/152 → 56/66）
-    { stage: 0, seed: 4, near: 175, lane: 87 }, // A26 重标（100/87 → 175/87）
-    // A18 重标（2026-10-25）：s1 seed27 在「God 零人为不完美 + 确定性开火纪律」下
-    // lane 变成 0（该口径要求两列都非零，否则哨兵失效）⇒ 换成 s1 seed30（296/171）。
-    { stage: 1, seed: 30, near: 485, lane: 52 }, // A24b 重标（171/14 → 485/52）
+    { stage: 0, seed: 6, near: 303, lane: 162 },
+    { stage: 0, seed: 28, near: 160, lane: 140 },
+    { stage: 1, seed: 11, near: 149, lane: 156 },
   ] as const
   for (const c of cases) {
     it(`stage ${c.stage} seed ${c.seed}：near=${c.near} / lane=${c.lane}`, () => {

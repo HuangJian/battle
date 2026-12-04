@@ -45,7 +45,14 @@ export const DIFFICULTIES: Record<string, DifficultyConfig> = {
     // +7.5pp，31/29 关变好）——§110 (2026-08-03) 用户否决回退为 1★：
     // 「2★ 起步有点儿欺负敌人」（影响人类 hard/chaos 游戏体验，非 AI 能力
     // 提升）。A/B 数据保留供参考；God AI 达成 50% 目标需非星经济杠杆。
-    playerStartLevel: 1,
+    //
+    // ★ 2026-12-04 用户裁定：hard 缺省改为 0★（原 1★）。classic35 训练/评估口径
+    // 一直写作「3 命 0 星」，但评估只覆盖开局 `world.playerLevel`，复活路径
+    // （`SimulationEffects.ts:151/183`）读的正是本表的 playerStartLevel ⇒ 旧 700 局
+    // 面板实为「0★ 开 + 死后 1★」的混合口径（77–79% 的局带 1★ 双倍弹速打完）。
+    // 改本表 = 让难度定义与任务口径一致，代价是人类 hard 出生不再 1★；
+    // God 三难度基线 / golden 签名按 AGENTS §6.3b 新纪元三件套重建。
+    playerStartLevel: 0,
   },
   chaos: {
     name: 'Chaos',
@@ -56,8 +63,13 @@ export const DIFFICULTIES: Record<string, DifficultyConfig> = {
     // 强信号，见 hard 条目）。
     // §109/§110 (2026-08-03): 出生二星曾发布（+7.5pp）被用户否决回退 1★，
     // 见 hard 条目。
+    //
+    // ★ 2026-12-04 用户裁定：chaos 同步改为 0★（与 hard 同批）。理由同 hard 条目：
+    // 训练/评估口径写 0 星，而复活路径读本表 ⇒ 1★ 会重新渗进 chaos 面板。
+    // 代价：人类 chaos 出生不再 1★（比 hard 更硬的档再降一档）；chaos 60-seed
+    // 基线与 golden 签名按 AGENTS §6.3b 重跑（不做跨纪元相减）。
     startLives: 3,
-    playerStartLevel: 1,
+    playerStartLevel: 0,
   },
 }
 
