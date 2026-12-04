@@ -532,8 +532,9 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
           const bytes = new Uint8Array(raw.byteLength)
           bytes.set(raw)
           const { rolloutSmokeNode, weightsFingerprint } = await import('../../stack/smoke')
+          const { loadCourseStartLives } = await import('../iters')
           const wver = await weightsFingerprint(weightsPath)
-          const passed = await rolloutSmokeNode(node, bytes, wver)
+          const passed = await rolloutSmokeNode(node, bytes, wver, loadCourseStartLives(cCourse))
           return okResp({
             ok: passed,
             message: passed ? `${id} rollout 冒烟通过` : `${id} 冒烟失败（明细见控制台服务日志）`,

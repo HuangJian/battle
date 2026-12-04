@@ -178,7 +178,7 @@ const courseStartLives = new Map<string, number>()
  *  缺它就一律按 1 命算，三命关的残血容量小 3 倍、承伤/杀 的分母也小 3 倍（2026-11-02
  *  用户报障：z4-pick-approach 的 eval 残血 <5%）。`lives` 是课程数据行，比逐行字段更可靠。
  *  读不到（课程已删/目录名不是课程名）⇒ `ASSUMED_START_LIVES`（= 旧行为）。 */
-function loadCourseStartLives(course: string): number {
+export function loadCourseStartLives(course: string): number {
   const hit = courseStartLives.get(course)
   if (hit !== undefined) return hit
   let lives = ASSUMED_START_LIVES

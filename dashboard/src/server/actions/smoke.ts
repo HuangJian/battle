@@ -8,6 +8,7 @@ import { sharedHubPort } from '../../core/slots'
 import type { Component } from '../../core/types'
 import { hubServerHealthy } from '../../stack/hub'
 import { rolloutSmoke, selfNodeSmoke, type SmokeItem, summarizeSmoke } from '../../stack/smoke'
+import { loadCourseStartLives } from '../iters'
 import { entryOf } from './cloud-halt'
 import { loadConsoleState } from './console-state'
 import { COMPONENT_LABELS, tailLines } from './labels'
@@ -29,7 +30,13 @@ export async function smokeComponent(key: Component, ctx: StartCtx): Promise<Act
       case 'selfNode': {
         items.push(await selfNodeSmoke(cfg))
         if (ctx.course) {
-          items.push(await rolloutSmoke(cfg, path.join(tmpCourseDir(ctx.course), 'weights.json')))
+          items.push(
+            await rolloutSmoke(
+              cfg,
+              path.join(tmpCourseDir(ctx.course), 'weights.json'),
+              loadCourseStartLives(ctx.course),
+            ),
+          )
         } else {
           items.push({ name: 'rollout 冒烟', passed: true, fatal: false, detail: '未设课程，跳过' })
         }

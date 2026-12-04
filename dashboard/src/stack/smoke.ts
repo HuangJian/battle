@@ -196,11 +196,25 @@ function peekContainer(buf: ArrayBuffer): { manifest: Record<string, unknown>; f
   return { manifest: payload.manifest ?? {}, fileCount: count }
 }
 
+/** 冒烟任务 URL（纯函数，单测钉住「命数必填」这条契约）。
+ *
+ *  `livesOverride` **不可省**：导出器把 `--lives-override` 定为必填、无默认值（难度默认 3 命
+ *  曾静默烧掉标定语料），缺参直接退出 1。训练侧由课程 `player.lives` 透传；冒烟是同一份
+ *  `/v1/task` 协议，必须自己带上。非法/零命回落 1（导出器要求 N≥1）。 */
+export function smokeTaskUrl(nodeUrl: string, wver: string, lives: number): string {
+  const n = Number.isFinite(lives) && lives >= 1 ? Math.floor(lives) : 1
+  return (
+    `${nodeUrl}/v1/task?iterId=smoke-it0&wver=${wver}&stage=0&seed=42&maxTicks=1200` +
+    `&difficulty=hard&livesOverride=${n}`
+  )
+}
+
 /** 单节点 rollout 冒烟（weights → task → result；控制台节点冒烟按钮复用）。 */
 export async function rolloutSmokeNode(
   node: { id: string; url: string; authKey: string },
   weightsBytes: Uint8Array<ArrayBuffer>,
   wver: string,
+  lives: number,
 ): Promise<boolean> {
   log(`  向 ${node.id} 派发 rollout 测试局...`)
   try {
@@ -222,7 +236,7 @@ export async function rolloutSmokeNode(
       return false
     }
 
-    const taskUrl = `${node.url}/v1/task?iterId=smoke-it0&wver=${wver}&stage=0&seed=42&maxTicks=1200&difficulty=hard`
+    const taskUrl = smokeTaskUrl(node.url, wver, lives)
     const tResp = await fetch(taskUrl, {
       headers: {
         Authorization: `Bearer ${node.authKey}`,
@@ -260,7 +274,11 @@ export async function rolloutSmokeNode(
 
 /** rollout 冒烟（全部 enabled 节点并行）。self 节点是本地采集底线，失败即不通过；
  *  其它节点（mac 等）降级容忍。 */
-export async function rolloutSmoke(cfg: RlConfig, weightsPath: string): Promise<SmokeItem> {
+export async function rolloutSmoke(
+  cfg: RlConfig,
+  weightsPath: string,
+  lives: number,
+): Promise<SmokeItem> {
   log('运行 rollout 冒烟测试...')
   if (!readFileSyncExists(weightsPath)) {
     warn(`权重文件不存在 (${weightsPath})，跳过 rollout 冒烟`)
@@ -273,7 +291,7 @@ export async function rolloutSmoke(cfg: RlConfig, weightsPath: string): Promise<
 
   const enabledNodes = cfg.nodes.filter((n) => n.enabled)
   const results = await Promise.all(
-    enabledNodes.map((node) => rolloutSmokeNode(node, weightsBytes, wver)),
+    enabledNodes.map((node) => rolloutSmokeNode(node, weightsBytes, wver, lives)),
   )
 
   const selfIdx = enabledNodes.findIndex((n) => n.id === 'self')
