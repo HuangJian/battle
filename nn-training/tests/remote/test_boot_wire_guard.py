@@ -30,6 +30,16 @@ if str(ROOT) not in sys.path:
 import remote.tailscale_boot as ts
 from remote.notebook_boot import CODE_TOTAL_TIMEOUT_SEC
 
+
+# P0-8 第一百四十五刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`tailscale_boot` 的判据常量 / `time.sleep` / `fetch_guarded` / `reroll_decision`、
+# `offline_boot.BOOT`）；散写只是把 G21 存量撑大。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 MB = 1024 * 1024
 
 
@@ -189,7 +199,7 @@ def test_truncated_draw_is_retried_in_the_same_fetch(monkeypatch) -> None:
 
     与「停滞重试」同一条内层重试路径——这正是现场「重跑一次 cell 就能读取了」的自动化。
     """
-    monkeypatch.setattr(ts.time, "sleep", lambda _s: None)
+    _set(monkeypatch, ts.time, sleep=lambda _s: None)
     full = b"z" * (512 * 1024)
     bad = _FakeResp([b"x" * (256 * 1024)], total=len(full))  # 声明 512KB，只给 256KB 就 FIN
     good = _FakeResp([full], total=len(full))
@@ -246,9 +256,13 @@ class _WindowedResp(_FakeResp):
 
 def _stub_decision(monkeypatch, verdicts: list[bool]) -> dict:
     """判据替身（按顺序出牌）+ 假钟 + 窗宽压到 1s；返回 `{"calls": n}`。"""
-    monkeypatch.setattr(ts, "BOOT_PROBE_SEC", 1.0)
-    monkeypatch.setattr(ts, "BOOT_REROLL_PROBES", 2)
-    monkeypatch.setattr(ts.time, "time", _FakeClock(step=1.0))
+    _set(
+        monkeypatch,
+        ts,
+        BOOT_PROBE_SEC=1.0,
+        BOOT_REROLL_PROBES=2,
+    )
+    _set(monkeypatch, ts.time, time=_FakeClock(step=1.0))
     state = {"calls": 0}
 
     def fake(spec: ts.BootRerollAsk):
@@ -256,7 +270,7 @@ def _stub_decision(monkeypatch, verdicts: list[bool]) -> dict:
         state["calls"] += 1
         return should, 6.4 * 1024, 1180.0
 
-    monkeypatch.setattr(ts, "reroll_decision", fake)
+    _set(monkeypatch, ts, reroll_decision=fake)
     return state
 
 
@@ -356,7 +370,7 @@ def test_decision_supports_a_window_sample() -> None:
 def test_stall_is_retried_within_the_same_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     """停滞也在同一次 fetch 内重试（引导期的外层循环是 30 s 退避，太慢）。"""
     # 内层重试的指数退避（第 1 次 2s）不用真等——本用例只看「有没有在同一 fetch 内重试」。
-    monkeypatch.setattr(ts.time, "sleep", lambda _s: None)
+    _set(monkeypatch, ts.time, sleep=lambda _s: None)
 
     class _Stalling(_FakeResp):
         def read(self, _n: int) -> bytes:
@@ -381,7 +395,7 @@ def test_stall_is_retried_within_the_same_fetch(monkeypatch: pytest.MonkeyPatch)
 def test_exhausted_attempts_raise_the_informative_error(monkeypatch: pytest.MonkeyPatch) -> None:
     """几次都没成 ⇒ 抛**带正文**的错误（调用方要能把它写进日志，而不是只写类型名）。"""
     # 同上：最后一次尝试后的退避也不用真等（只断言错误正文）。
-    monkeypatch.setattr(ts.time, "sleep", lambda _s: None)
+    _set(monkeypatch, ts.time, sleep=lambda _s: None)
 
     class _Stalling(_FakeResp):
         def read(self, _n: int) -> bytes:
@@ -431,7 +445,7 @@ def test_boot_pull_uses_the_guarded_fetch(monkeypatch) -> None:
         seen.update(vars(spec))
         raise SystemExit("stop-here")
 
-    monkeypatch.setattr(ts, "fetch_guarded", fake_fetch)
+    _set(monkeypatch, ts, fetch_guarded=fake_fetch)
     import remote.notebook_boot as nb
 
     with pytest.raises(SystemExit, match="stop-here"):
@@ -453,7 +467,7 @@ def test_offline_task_pack_uses_the_guarded_fetch(monkeypatch, tmp_path: Path) -
         seen.update(vars(spec))
         return b"PK\x03\x04 fake"
 
-    monkeypatch.setattr(ts, "fetch_guarded", fake_fetch)
+    _set(monkeypatch, ts, fetch_guarded=fake_fetch)
     got = ob.fetch_task_pack("http://hub", "tok", "c5-gae", tmp_path, lambda _m: None)
 
     assert got is not None and got.read_bytes() == b"PK\x03\x04 fake"
@@ -481,10 +495,10 @@ def test_offline_task_pack_survives_without_tailscale_boot(monkeypatch, tmp_path
             return _Resp()
 
     lines: list[str] = []
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         ob,
-        "BOOT",
-        ob.BOOT._replace(
+        BOOT=ob.BOOT._replace(
             build_opener=lambda: cast(urllib.request.OpenerDirector, _Opener()),
             load_tailscale_boot=lambda: (_ for _ in ()).throw(ImportError("没有 tailscale_boot")),
         ),

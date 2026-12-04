@@ -10,6 +10,23 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+import biz.hot_reload as hot_reload
+import trainer.loop_ledger as loop_ledger
+import trainer.loop_remote_job as loop_remote_job
+import trainer.loop_steps as loop_steps
+import worker.config as worker_config
+import worker.events as worker_events
+
+
+# P0-8 第一百四十五刀：全文件唯一一处 `monkeypatch.setattr`。原先 patch 写的是**点分字符串**
+# （`"trainer.loop_ledger.time.time"` / `"worker.config.load_course"` …），目标本身都是公开注入点；
+# 现在按模块对象点名，装配语义与字符串解析逐字相同。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 if TYPE_CHECKING:
     from tests.trainer.test_loop_eval_split import CLUSTER_SLOTS as CLUSTER_EVAL_SLOTS
     from trainer.loop_ledger import IterLedgerView
@@ -182,7 +199,7 @@ def test_log_report_lands_through_the_entry() -> None:
 def test_log_report_uses_the_node_rollout_clock(monkeypatch) -> None:
     from trainer.loop_ledger import IterLedger
 
-    monkeypatch.setattr("trainer.loop_ledger.time.time", lambda: 999.0)
+    _set(monkeypatch, loop_ledger.time, time=lambda: 999.0)
     ledger = IterLedger(_host(node_rollout_sec=12.5))
     ledger.log_report(2, 1.0)
     assert ledger.view().rollout_sec == 12.5
@@ -191,7 +208,7 @@ def test_log_report_uses_the_node_rollout_clock(monkeypatch) -> None:
 def test_log_report_uses_the_local_wall_clock(monkeypatch) -> None:
     from trainer.loop_ledger import IterLedger
 
-    monkeypatch.setattr("trainer.loop_ledger.time.time", lambda: 10.0)
+    _set(monkeypatch, loop_ledger.time, time=lambda: 10.0)
     ledger = IterLedger(_host())
     ledger.log_report(3, 6.0)
     assert ledger.view().rollout_sec == 4.0
@@ -243,7 +260,7 @@ def test_remote_settle_populates_the_shared_ledger_for_accept_log(monkeypatch) -
     assert view.ppo_cloud_sec == view.ppo_sec
 
     logs: list[str] = []
-    monkeypatch.setattr("trainer.loop_remote_job.log", logs.append)
+    _set(monkeypatch, loop_remote_job, log=logs.append)
     job._land_accept_log(sess, result)
     assert logs[-1].endswith(
         f"steps=9 chunks=3 kl=0.50000 entropy=1.2500 ({view.ppo_sec}s round-trip) -> out"
@@ -265,14 +282,18 @@ def test_hot_reload_restored_emits_event(monkeypatch) -> None:
         return object()
 
     events: list[dict] = []
-    monkeypatch.setattr("worker.config.load_course", load_course)
+    _set(monkeypatch, worker_config, load_course=load_course)
     verdicts = iter(("hot", "same", "rejected", "same"))
-    monkeypatch.setattr("biz.hot_reload.plan_reload", lambda _old, _new: (next(verdicts), {}, []))
-    monkeypatch.setattr("biz.hot_reload.changed_field_names", lambda _old, _new: [])
-    monkeypatch.setattr("biz.hot_reload.apply_hot_fields", lambda _args, _new: ["max_hours"])
-    monkeypatch.setattr("worker.config.corpus_identity_fp", lambda _course: "new")
-    monkeypatch.setattr("worker.events.write_event", lambda path, event: events.append(event))
-    monkeypatch.setattr("trainer.loop_steps.time.time", lambda: 100.0)
+    _set(
+        monkeypatch,
+        hot_reload,
+        plan_reload=lambda _old, _new: (next(verdicts), {}, []),
+        changed_field_names=lambda _old, _new: [],
+        apply_hot_fields=lambda _args, _new: ["max_hours"],
+    )
+    _set(monkeypatch, worker_config, corpus_identity_fp=lambda _course: "new")
+    _set(monkeypatch, worker_events, write_event=lambda path, event: events.append(event))
+    _set(monkeypatch, loop_steps.time, time=lambda: 100.0)
     support.hot_reload_course(1)
     support.hot_reload_course(2)
     support.hot_reload_course(3)

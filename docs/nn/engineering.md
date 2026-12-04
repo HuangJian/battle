@@ -44,6 +44,10 @@
 >
 
 
+## §575 P0-8 第一百四十五刀：三个 10 处簇收口（`test_loop_steps_split` / `test_lifecycle` / `test_boot_wire_guard`，全仓 889 → 863）（2026-12-05）
+
+`test_loop_steps_split` 的 10 处 patch 写的是**点分字符串**（`"trainer.loop_ledger.time.time"` / `"worker.config.load_course"` / `"biz.hot_reload.*"` / `"worker.events.write_event"` / `"trainer.loop_steps.time.time"`）——目标本身都是公开注入点，改成按模块对象点名（顶部 import 六个模块），装配语义与字符串解析逐字相同。`test_lifecycle` 收 `LC` 的 `post_error` / `report_error` / `signal` / `os` / `Path` 与 `lc_mod.shutil.disk_usage`；`sys.modules["torch"]` 那处 `setitem` 保持不动（它不是属性注入，且没有等价接缝）。`test_boot_wire_guard` 收 `tailscale_boot` 的判据常量 / `time.sleep` / `fetch_guarded` / `reroll_decision` 与 `offline_boot.BOOT`。三文件各新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；聚焦 **44 passed**；单文件 **10 → 1 / 10 → 2 / 10 → 1**，全仓 G21 **889/266 → 863/266**。生产零改动。
+
 ## §574 P0-8 第一百四十四刀：remote 四文件同型收口成单点装配（各 11 → 1，全仓 929 → 889）（2026-12-05）
 
 四个次大簇都是「同一批公开注入点上散写 setattr」：`test_prefetch_proc`（`payload_proc.PROC_TAKE_TIMEOUT_SEC`、`remote.worker` 四动词、`job_round` 预取面）、`test_job_round_split`（`round_mod` 的 `peek_jobs` / `PREFETCH_ROUND_SEC` / `report_prefetch` / `start_cancel_watcher` / `abandon_job`、`worker_mod` 两动词）、`test_remote_ppo`（`download_mod` 三动词、`http_mod.WIRE` / `JL.WIRE`、`worker_mod.time.sleep`）、`test_soft_hold_prefetch`（`PrefetchStore.__init__` ×3、两个 `WIRE`、`SHELL.validate_result` / `DL.download_payload`；`_round` / `_work` 两个既有端口 helper 一并改走）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`，调用点逐条点名目标；生产零改动。聚焦 **138 passed**；单文件各 **11 → 1**，全仓 G21 **929/266 → 889/266**。

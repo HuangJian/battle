@@ -41,6 +41,15 @@ from remote.lifecycle import (
 )
 
 
+# P0-8 第一百四十五刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`remote.lifecycle` 的 `post_error` / `report_error` / `signal` / `os` / `Path`、
+# `lc_mod.shutil.disk_usage`）；散写只是把 G21 存量撑大。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Clock:
     def __init__(self, t: float = 1_700_000_000.0) -> None:
         self.t = t
@@ -75,8 +84,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
             }
         )
 
-    monkeypatch.setattr(LC, "post_error", _post)
-    monkeypatch.setattr(LC, "report_error", _report)
+    _set(monkeypatch, LC, post_error=_post, report_error=_report)
     return box
 
 
@@ -196,11 +204,11 @@ def test_sigterm_reports_before_dying(
 ) -> None:
     """SIGTERM：**先上报、后死**（而不是先死、什么都没留下）。"""
     calls: list[tuple[str, Any]] = []
-    monkeypatch.setattr(LC, "signal", _SignalShim(calls))
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         LC,
-        "os",
-        SimpleNamespace(
+        signal=_SignalShim(calls),
+        os=SimpleNamespace(
             getpid=lambda: 0, kill=lambda pid, s: calls.append(("kill", s)), stat=os.stat
         ),
     )
@@ -217,7 +225,7 @@ def test_sigint_defers_to_python_default(
     tmp_path: Path, sent: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SIGINT：上报后交回默认处置 ⇒ `KeyboardInterrupt`（既有 finally 照跑）。"""
-    monkeypatch.setattr(LC, "signal", _SignalShim([]))  # 不真的改处置
+    _set(monkeypatch, LC, signal=_SignalShim([]))  # 不真的改处置
     lc = _life(tmp_path, _Clock())
     with pytest.raises(KeyboardInterrupt):
         lc._on_signal(signal.SIGINT, None)
@@ -251,9 +259,11 @@ def test_readings_survive_missing_proc_and_unreadable_disk(
             return SimpleNamespace(read_text=lambda *_: (_ for _ in ()).throw(OSError("no /proc")))
         return real_path(arg, *a, **k)
 
-    monkeypatch.setattr(lc_mod, "Path", _fake_path)
-    monkeypatch.setattr(
-        lc_mod.shutil, "disk_usage", lambda *_: (_ for _ in ()).throw(OSError("statvfs 挂了"))
+    _set(monkeypatch, lc_mod, Path=_fake_path)
+    _set(
+        monkeypatch,
+        lc_mod.shutil,
+        disk_usage=lambda *_: (_ for _ in ()).throw(OSError("statvfs 挂了")),
     )
 
     r = readings(tmp_path, "cpu")
@@ -292,11 +302,11 @@ def test_sigterm_selfkill_failure_is_reported(
     这是本模块里唯一会改变进程结局的失败：静默的话现场只有「这台机器明明在计费，hub 却说它
     早下线了」，且与「没人处理 SIGTERM」的形状完全一样。
     """
-    monkeypatch.setattr(LC, "signal", _SignalShim([]))
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         LC,
-        "os",
-        SimpleNamespace(
+        signal=_SignalShim([]),
+        os=SimpleNamespace(
             getpid=lambda: 0,
             kill=lambda pid, s: (_ for _ in ()).throw(OSError("kill 被拒")),
             stat=os.stat,
