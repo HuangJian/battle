@@ -42,6 +42,16 @@ from remote.prefetch import (
 )
 from remote.worker import WorkerLoopSpec
 
+
+# P0-8 第一百四十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`payload_proc.PROC_TAKE_TIMEOUT_SEC`、`remote.worker` 的四动词、`job_round` 的
+# 预取面），散写只是把 G21 存量撑大；调用点每次显式点名目标，语义与逐条 setattr 一致。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 JID1 = "a1" * 8
 JID2 = "b2" * 8
 
@@ -319,7 +329,7 @@ def test_child_death_midflight_degrades_instead_of_hanging(tmp_path: Path) -> No
 
 def test_take_timeout_is_a_miss_not_a_hang(tmp_path: Path, monkeypatch) -> None:
     """子进程不应答 `take` ⇒ 按**未命中**处理（走关键下载），绝不把训练卡在管道上。"""
-    monkeypatch.setattr(PP, "PROC_TAKE_TIMEOUT_SEC", 0.2)
+    _set(monkeypatch, PP, PROC_TAKE_TIMEOUT_SEC=0.2)
     logs: list[str] = []
     pf, child = _proc(tmp_path, logs=logs, silent=("take",))
     try:
@@ -499,18 +509,26 @@ def test_worker_loop_fills_through_the_child_not_a_local_thread(
     def _bomb(*a, **k):  # 进程内填充线程**不该**被走到
         local_fills.append("called")
 
-    monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "run_job", _run_job)
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: 200)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False))
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "start_cancel_watcher", lambda *a, **k: None)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(JR, "prefetch_fill", _bomb)
+    _set(
+        monkeypatch,
+        W,
+        acquire_job=_acquire,
+        run_job=_run_job,
+        post_result=lambda *a, **k: 200,
+        release_cloud_machine=lambda *a, **k: None,
+    )
+    _set(
+        monkeypatch,
+        JR,
+        peek_jobs=lambda *a, **k: ([], False),
+        job_ready=lambda *a, **k: None,
+        start_cancel_watcher=lambda *a, **k: None,
+        report_prefetch=lambda *a, **k: False,
+        prefetch_fill=_bomb,
+    )
 
     pf, child = _proc(tmp_path)
-    monkeypatch.setattr(W, "make_prefetcher", lambda *_a, **_kw: pf)
+    _set(monkeypatch, W, make_prefetcher=lambda *_a, **_kw: pf)
 
     logs: list[str] = []
     n = W.worker_loop(

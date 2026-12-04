@@ -1228,7 +1228,7 @@ def test_resolve_blob_safety_valve_and_inline_fallback(tmp_path: Path, monkeypat
 
     # `resolve_blob` 已随下载簇搬进 `remote.download`（S4 第七刀），它在本模块命名空间解析
     # `download_blob` ⇒ 注入点必须是 `remote.download`（patch `worker` 会静默失效）。
-    monkeypatch.setattr(download_mod, "download_blob", _missing)
+    _set(monkeypatch, download_mod, download_blob=_missing)
     with pytest.raises(ProtocolError):
         worker_mod.resolve_blob(
             BlobAsk(blob_root=root,
@@ -1258,7 +1258,7 @@ def test_resolve_blob_safety_valve_and_inline_fallback(tmp_path: Path, monkeypat
 
 def test_resolve_blob_sha_mismatch_is_retryable(tmp_path: Path, monkeypatch) -> None:
     """M2：blob 取回字节 sha 不符 = 传输损坏 → RetryableError（重下可修复），非静默接受。"""
-    monkeypatch.setattr(download_mod, "download_blob", lambda *_a, **_k: b"wrong-bytes")
+    _set(monkeypatch, download_mod, download_blob=lambda *_a, **_k: b"wrong-bytes")
     with pytest.raises(RetryableError):
         worker_mod.resolve_blob(
             BlobAsk(blob_root=tmp_path / "blob_cache",
@@ -1528,10 +1528,19 @@ from remote.job_lifecycle import PostResultSpec
 from tests.helpers.http_server import serve_fast
 
 
+# P0-8 第一百四十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`remote.download` 的三动词、`remote.http`/`remote.job_lifecycle` 的 `WIRE` 端口、
+# `worker_mod.time.sleep`）；散写只是把 G21 存量撑大。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 @pytest.fixture()
 def _no_sleep(monkeypatch):
     """重试退避不真睡——测试只验证次序与分类。"""
-    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
+    _set(monkeypatch, worker_mod.time, sleep=lambda _s: None)
 
 
 def test_download_retry_transient_then_success(monkeypatch, _no_sleep) -> None:
@@ -1544,7 +1553,7 @@ def test_download_retry_transient_then_success(monkeypatch, _no_sleep) -> None:
         return 200, b"payload-bytes"
 
     # 下载路径走 `_get_with_retry`（已搬 `remote.http`）⇒ 注入点在 http（S4 第五步）。
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, http_mod, WIRE=PortPair(fake_request))
     out = worker_mod.download_payload("http://hub", "t", "jid1", log=lambda _m: None)
     assert out == b"payload-bytes"
     assert calls == ["/jobs/jid1/payload"] * 2
@@ -1557,14 +1566,14 @@ def test_download_4xx_is_deterministic(monkeypatch, _no_sleep) -> None:
         calls.append(spec.path)
         return 404, b"not found"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, http_mod, WIRE=PortPair(fake_request))
     with pytest.raises(ProtocolError, match="404"):
         worker_mod.download_code("http://hub", "t", "jid1", log=lambda _m: None)
     assert len(calls) == 1  # 4xx 确定性拒绝：不重试
 
 
 def test_download_exhausted_raises_retryable(monkeypatch, _no_sleep) -> None:
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(lambda *_a, **_k: (500, b"x")))
+    _set(monkeypatch, http_mod, WIRE=PortPair(lambda *_a, **_k: (500, b"x")))
     with pytest.raises(RetryableError, match="重试 3 次"):
         worker_mod.download_payload("http://hub", "t", "jid1", attempts=3, log=lambda _m: None)
 
@@ -1575,7 +1584,7 @@ def test_post_result_retry_then_success(monkeypatch, _no_sleep) -> None:
     def fake_request(spec, **_kw):
         return next(statuses), b"{}"
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(fake_request))
     rc = worker_mod.post_result(
         PostResultSpec(
             "http://hub",
@@ -1590,7 +1599,7 @@ def test_post_result_retry_then_success(monkeypatch, _no_sleep) -> None:
 
 
 def test_post_result_409_is_idempotent_success(monkeypatch, _no_sleep) -> None:
-    monkeypatch.setattr(JL, "WIRE", PortPair(lambda *_a, **_k: (409, b"duplicate")))
+    _set(monkeypatch, JL, WIRE=PortPair(lambda *_a, **_k: (409, b"duplicate")))
     rc = worker_mod.post_result(
         PostResultSpec(
             "http://hub",
@@ -1617,7 +1626,7 @@ def test_post_result_4xx_rejected_no_retry(monkeypatch, _no_sleep) -> None:
         posted.append(spec.data or b"")
         return 400, b"result rejected: bad fingerprints"
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(fake_request))
     with pytest.raises(ProtocolError, match="400"):
         worker_mod.post_result(PostResultSpec("http://hub", "t", "jid1", {"x": 1}, log=lambda _m: None))
     assert len(posted) == 2, f"v2 -> 一次 JSON 退路 -> 抛错（实得 {len(posted)} 次）"
@@ -1666,8 +1675,7 @@ def test_run_job_result_cache_reuse(tmp_path: Path, monkeypatch) -> None:
     # `download_payload` / `download_code` 的**调用点**随之离开 `worker` ⇒ 打在
     # `remote.worker` 上会**静默失效**（那两个名字还在，是给别处直接调用用的入口，
     # 但 `run_job` 已不再读它们——名字是契约，位置不是）。
-    monkeypatch.setattr(download_mod, "download_payload", _boom)
-    monkeypatch.setattr(download_mod, "download_code", _boom)
+    _set(monkeypatch, download_mod, download_payload=_boom, download_code=_boom)
     out = worker_mod.run_job(
         worker_mod.RunJobSpec(
             base_url="http://hub",

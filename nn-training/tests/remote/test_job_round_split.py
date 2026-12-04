@@ -63,6 +63,15 @@ from remote.prefetch import PrefetchStore
 from remote.worker import WorkerLoopSpec
 from tests.helpers import remote_dag as dag
 
+
+# P0-8 第一百四十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`job_round` 的预取面、`remote.worker` 的两动词）；散写只是把 G21 存量撑大。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 ROUND_FILE = ROOT / "remote" / "job_round.py"
 WORKER_FILE = ROOT / "remote" / "worker.py"
 
@@ -416,16 +425,18 @@ def test_the_moved_seam_resolves_in_the_round_module(monkeypatch, tmp_path: Path
         hit.append(1)
         return ([], False)
 
-    monkeypatch.setattr(round_mod, "peek_jobs", _fake_peek)
-    monkeypatch.setattr(
+    _set(monkeypatch, round_mod, peek_jobs=_fake_peek)
+    _set(
+        monkeypatch,
         worker_mod,
-        "peek_jobs",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏：填充器不该走 remote.worker")),
+        peek_jobs=lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("打偏：填充器不该走 remote.worker")
+        ),
     )
-    monkeypatch.setattr(round_mod, "PREFETCH_ROUND_SEC", 0.02)
+    _set(monkeypatch, round_mod, PREFETCH_ROUND_SEC=0.02)
     # 第三条缝（预取状态上报）：本用例只钉 `peek_jobs` 的命名空间，上报腿不打桩就会
     # 在首轮真发 HTTP（~1.4s）并把线程 join 拖住（见 tests/helpers/hub_seams.py）。
-    monkeypatch.setattr(round_mod, "report_prefetch", lambda *a, **k: False)
+    _set(monkeypatch, round_mod, report_prefetch=lambda *a, **k: False)
 
     stop = threading.Event()
     store = PrefetchStore(tmp_path / "work", budget_bytes=1 << 20)
@@ -500,8 +511,7 @@ def test_host_bookkeeping_reads_the_round_outcome(monkeypatch, tmp_path: Path) -
         n_acquired["n"] += 1
         return {"job_id": f"j{n_acquired['n']}", "manifest": {}, "status": "ok", "lease_token": ""}
 
-    monkeypatch.setattr(worker_mod, "run_one_round", _fake_round)
-    monkeypatch.setattr(worker_mod, "acquire_job", _acquire)
+    _set(monkeypatch, worker_mod, run_one_round=_fake_round, acquire_job=_acquire)
 
     n = worker_mod.worker_loop(
         WorkerLoopSpec(
@@ -532,11 +542,15 @@ def test_bc_round_starts_no_prefetch_but_ppo_round_does(monkeypatch, tmp_path: P
         started.set()
         return ([], False)
 
-    monkeypatch.setattr(round_mod, "peek_jobs", _peek)
-    monkeypatch.setattr(round_mod, "PREFETCH_ROUND_SEC", 0.01)
-    monkeypatch.setattr(round_mod, "report_prefetch", lambda *_a, **_k: False)
-    monkeypatch.setattr(round_mod, "start_cancel_watcher", lambda *_a, **_k: None)
-    monkeypatch.setattr(round_mod, "abandon_job", lambda *_a, **_k: None)
+    _set(
+        monkeypatch,
+        round_mod,
+        peek_jobs=_peek,
+        PREFETCH_ROUND_SEC=0.01,
+        report_prefetch=lambda *_a, **_k: False,
+        start_cancel_watcher=lambda *_a, **_k: None,
+        abandon_job=lambda *_a, **_k: None,
+    )
 
     def _round(kind: str) -> bool:
         started.clear()

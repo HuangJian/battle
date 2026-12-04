@@ -44,6 +44,10 @@
 >
 
 
+## §574 P0-8 第一百四十四刀：remote 四文件同型收口成单点装配（各 11 → 1，全仓 929 → 889）（2026-12-05）
+
+四个次大簇都是「同一批公开注入点上散写 setattr」：`test_prefetch_proc`（`payload_proc.PROC_TAKE_TIMEOUT_SEC`、`remote.worker` 四动词、`job_round` 预取面）、`test_job_round_split`（`round_mod` 的 `peek_jobs` / `PREFETCH_ROUND_SEC` / `report_prefetch` / `start_cancel_watcher` / `abandon_job`、`worker_mod` 两动词）、`test_remote_ppo`（`download_mod` 三动词、`http_mod.WIRE` / `JL.WIRE`、`worker_mod.time.sleep`）、`test_soft_hold_prefetch`（`PrefetchStore.__init__` ×3、两个 `WIRE`、`SHELL.validate_result` / `DL.download_payload`；`_round` / `_work` 两个既有端口 helper 一并改走）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`，调用点逐条点名目标；生产零改动。聚焦 **138 passed**；单文件各 **11 → 1**，全仓 G21 **929/266 → 889/266**。
+
 ## §573 P0-8 第一百四十三刀：干净评估韧性用例收口成单点装配（`test_eval_dispatch_resilience` 12 → 1）（2026-12-05）
 
 全仓单文件第二多（12）。§564 已把派发器/执行面/让位判据三处缝收进 `ED`/`EXEC`/`YIELD`；本刀收的是**剩余 9 处直打 + 3 处端口 helper 本体**，目标都是公开面：两个 harness 的 `common.codehash.compute_code_hash` / `common.distribution.node_ping`（`EvalPorts` docstring 明确**拒收**的两项——一个是两模块共读的一致性判据，一个是并行探测行为本身）、`worker.sibling_reuse.resolve_dir`、`EvalRound.arm_window` / `EvalArbiter.register`（用例要观测「谁在什么时候调它」的真对象方法）。

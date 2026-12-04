@@ -55,6 +55,15 @@ from remote.worker import WorkerLoopSpec
 JID = "j" * 16
 
 
+# P0-8 第一百四十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`PrefetchStore.__init__`、两个 `WIRE` 端口、`job_shell.validate_result` /
+# `remote.download.download_payload`）；散写只是把 G21 存量撑大。
+def _set(monkeypatch, target, **over: object) -> None:
+    """给一个模块/类装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _round(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -72,10 +81,10 @@ def _round(
     `JR.start_cancel_watcher` / `JR.PREFETCH_ROUND_SEC`；现在它们是 `JR.ROUND` 的字段，
     用例只装配一次。
     """
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         JR,
-        "ROUND",
-        JR.RoundPorts(
+        ROUND=JR.RoundPorts(
             peek=peek,
             download=download,
             report=report,
@@ -95,10 +104,10 @@ def _work(
     release: Callable[..., None] | None = None,
 ) -> None:
     """只覆盖要替换的那几条 worker 缝（其余仍是调用时解析的模块实现）。"""
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         W,
-        "WORK",
-        W.WorkerPorts(acquire=acquire, run=run, post=post, release=release),
+        WORK=W.WorkerPorts(acquire=acquire, run=run, post=post, release=release),
     )
 
 
@@ -734,7 +743,7 @@ def test_worker_loop_uses_prefetched_payload_without_downloading(tmp_path: Path,
         self._items = store._items  # 让 worker_loop 造的那个 store 用我们的账本
         self.root = store.root
 
-    monkeypatch.setattr(PrefetchStore, "__init__", _init)
+    _set(monkeypatch, PrefetchStore, __init__=_init)
 
     logs: list[str] = []
     # `once=True` 只跑一个 job 就退出（它是「单发」语义），所以用 max_idle_sec 收尾：
@@ -810,7 +819,7 @@ def test_prefetch_survives_the_cancel_watcher_control_ring(
                 pace=getattr(spec, "pace", None),
             )
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, http_mod, WIRE=PortPair(_fake_request))
     logs: list[str] = []
     stop = threading.Event()
     def _run() -> None:
@@ -922,7 +931,7 @@ def test_prefetch_hit_is_visible_in_the_wire_line(tmp_path: Path, monkeypatch) -
         self._items = store._items  # 让 worker_loop 造的那个 store 用我们的账本
         self.root = store.root
 
-    monkeypatch.setattr(PrefetchStore, "__init__", _init)
+    _set(monkeypatch, PrefetchStore, __init__=_init)
     logs: list[str] = []
     n = W.worker_loop(
         WorkerLoopSpec(
@@ -1099,7 +1108,7 @@ def test_report_prefetch_is_best_effort_and_never_raises(monkeypatch) -> None:
         seen.append((spec.path, json.loads(spec.data.decode("utf-8"))))
         return 200, b'{"ok": true}'
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(_ok))
+    _set(monkeypatch, JL, WIRE=PortPair(_ok))
     snap = {"held": ["a" * 16], "dl": ["b" * 16]}
     assert JL.report_prefetch("http://hub", "tok", snap, worker_id="kaggle-c") is True
     assert seen == [
@@ -1109,7 +1118,7 @@ def test_report_prefetch_is_best_effort_and_never_raises(monkeypatch) -> None:
         )
     ], seen
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(lambda *a, **k: (403, b'{"error":"nope"}')))
+    _set(monkeypatch, JL, WIRE=PortPair(lambda *a, **k: (403, b'{"error":"nope"}')))
     logs: list[str] = []
     assert JL.report_prefetch("http://hub", "tok", snap, log=logs.append) is False
     assert any("被拒" in m for m in logs), logs
@@ -1117,7 +1126,7 @@ def test_report_prefetch_is_best_effort_and_never_raises(monkeypatch) -> None:
     def _boom(*a, **k):
         raise W.RetryableError("hub 不可达")
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(_boom))
+    _set(monkeypatch, JL, WIRE=PortPair(_boom))
     logs.clear()
     assert JL.report_prefetch("http://hub", "tok", snap, log=logs.append) is False
     assert any("上报失败" in m for m in logs), logs
@@ -1171,7 +1180,7 @@ def test_worker_loop_hands_over_a_stage_and_cleans_it_at_job_end(
         self._items = store._items  # 让 worker_loop 造的那个 store 用我们的账本
         self.root = store.root
 
-    monkeypatch.setattr(PrefetchStore, "__init__", _init)
+    _set(monkeypatch, PrefetchStore, __init__=_init)
     logs: list[str] = []
     n = W.worker_loop(
         WorkerLoopSpec(
@@ -1211,8 +1220,12 @@ def test_a_handed_off_stage_never_eats_the_cached_result(
     # 2026-11-18（长函数第三十五刀）：`_result.json` 的复用判据搬进
     # `remote.job_shell.precheck_job` ⇒ 拦截点随之搬到该模块（patch `W.validate_result`
     # 自本刀起是**空操作**——判据仍是同一条：复用路径不下载、不吃缓存）。
-    monkeypatch.setattr(SHELL, "validate_result", lambda *_a, **_k: None)
-    monkeypatch.setattr(DL, "download_payload", lambda *_a, **_k: pytest.fail("复用路径不该下载"))
+    _set(
+        monkeypatch,
+        SHELL,
+        validate_result=lambda *_a, **_k: None,
+    )
+    _set(monkeypatch, DL, download_payload=lambda *_a, **_k: pytest.fail("复用路径不该下载"))
     got = W.run_job(
         W.RunJobSpec(
             base_url="http://hub",
