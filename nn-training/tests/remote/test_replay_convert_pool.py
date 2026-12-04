@@ -30,6 +30,15 @@ from remote import replay_corpus as rc
 from worker import serve_pool
 from worker.serve_pool import PoolBuildSpec
 
+
+# P0-8 第一百五十刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`replay_corpus.resolve_js_runtime` / `physical_cores`、`serve_pool.make_pool`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 CONV = """\
 import sys, json
 from pathlib import Path
@@ -67,7 +76,7 @@ def _job(tmp_path: Path, n_shards: int = 2) -> tuple[Path, dict, list[Path]]:
 @pytest.fixture(autouse=True)
 def _python_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     """把 JS 运行时换成本测试的 python（假转换器是 .py；编排面与运行时无关）。"""
-    monkeypatch.setattr(rc, 'resolve_js_runtime', lambda: sys.executable)
+    _set(monkeypatch, rc, resolve_js_runtime=lambda: sys.executable)
 
 
 class _FakePool:
@@ -118,7 +127,7 @@ class _RecordingPool(_FakePool):
 def test_pool_path_converts_and_closes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     job, man, shards = _job(tmp_path)
     pool = _FakePool()
-    monkeypatch.setattr(serve_pool, 'make_pool', lambda *a, **k: pool)
+    _set(monkeypatch, serve_pool, make_pool=lambda *a, **k: pool)
     got = rc.convert_replay_corpus(
         job, shards, man, workers=2, pool_factory=serve_pool.pool_for_bundle
     )
@@ -139,7 +148,7 @@ def test_pool_path_converts_and_closes(tmp_path: Path, monkeypatch: pytest.Monke
 def test_pool_failure_falls_back_to_oneshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     job, man, shards = _job(tmp_path)
     pool = _DeadPool()
-    monkeypatch.setattr(serve_pool, 'make_pool', lambda *a, **k: pool)
+    _set(monkeypatch, serve_pool, make_pool=lambda *a, **k: pool)
     got = rc.convert_replay_corpus(
         job, shards, man, workers=1, pool_factory=serve_pool.pool_for_bundle
     )
@@ -191,11 +200,11 @@ def test_convert_workers_scales_with_physical_cores(monkeypatch: pytest.MonkeyPa
         (8, 8, 11),
         (12, 12, 17),
     ):
-        monkeypatch.setattr(rc, 'physical_cores', lambda c=cores: c)
+        _set(monkeypatch, rc, physical_cores=lambda c=cores: c)
         assert rc.convert_workers() == write, f'physical={cores}'
         assert rc.convert_workers(verify_only=True) == verify, f'physical={cores}'
     # 显式值优先（不被核数夹取），非法值收敛到 ≥1
-    monkeypatch.setattr(rc, 'physical_cores', lambda: 8)
+    _set(monkeypatch, rc, physical_cores=lambda: 8)
     assert rc.convert_workers(1) == 1
     assert rc.convert_workers(12) == 12
     assert rc.convert_workers(0) == 1
@@ -219,7 +228,7 @@ def test_str_shard_dirs_from_unpack_are_accepted(
     """
     job, man, shards = _job(tmp_path)
     pool = _FakePool()
-    monkeypatch.setattr(serve_pool, 'make_pool', lambda *a, **k: pool)
+    _set(monkeypatch, serve_pool, make_pool=lambda *a, **k: pool)
 
     as_str = [str(d) for d in shards]
     got = rc.convert_replay_corpus(
@@ -248,7 +257,7 @@ def test_verify_only_uses_11_width_and_skips_writes(
         seen.append(workers)
         return pool
 
-    monkeypatch.setattr(rc, 'physical_cores', lambda: 8)
+    _set(monkeypatch, rc, physical_cores=lambda: 8)
     got = rc.convert_replay_corpus(job, shards, man, verify_only=True, pool_factory=fake_factory)
 
     assert seen == [2], '11 受 2 个 shard 收敛'
@@ -277,7 +286,7 @@ def test_pool_width_and_readout_follow_workers(
         seen.append(workers)
         return pool
 
-    monkeypatch.setattr(rc, 'physical_cores', lambda: 7)
+    _set(monkeypatch, rc, physical_cores=lambda: 7)
     got = rc.convert_replay_corpus(job, shards, man, pool_factory=fake_factory)
     # 2 个 shard ⇒ 宽度收敛到 2（不为 2 个 shard 起 7 个 worker）
     assert seen == [2], '工厂拿到的是 min(核数, shard 数)'

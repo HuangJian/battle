@@ -44,6 +44,10 @@
 >
 
 
+## §580 P0-8 第一百五十刀：两个 8 处簇收口（replay 转换池 / spatial-probe，全仓 726 → 712）（2026-12-05）
+
+`test_replay_convert_pool`（`replay_corpus.resolve_js_runtime` / `physical_cores` ×4、`serve_pool.make_pool` ×3）、`test_spatial_probe_main`（被测脚本的 `time` / `load_model` / `bufa_forward` / `train_linear` / `train_tower` / `tower_features` / `auc_score`、`sys.argv`）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **8 → 1**，聚焦 **13 passed**；全仓 G21 **726/266 → 712/266**。生产零改动。
+
 ## §579 P0-8 第一百四十九刀：四个 8 处簇收口（失败策略 / batch_runner 相位 / TS 离线安装 / worker 归属，全仓 754 → 726）（2026-12-05）
 
 `test_loop_remote_split`（`trainer.loop_remote_fail` 的判决 / 日志 / 致命 HTTP）、`test_batch_runner_phases`（`batch_runner.log` ×6、`BatchStore`、`common.distribution.weights_fingerprint`）、`test_ts_offline_install`（`tailscale_boot` 的安装面及其 `shutil.which` / `subprocess.run`）、`test_worker_offline_cap`（`job_lifecycle.WIRE` ×3、`remote.worker` 的取件 / 循环 / 监督动词与 `sys.argv`、`notebook_runtime.PROBES`）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **8 → 1**，聚焦 **39 passed**；全仓 G21 **754/266 → 726/266**。生产零改动。

@@ -14,6 +14,14 @@ probe = load_probe("spatial-probe")
 LAB_NAMES = ["front", "back", "left", "right"]
 
 
+# P0-8 第一百五十刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （被测脚本的模型/训练/评分动词、`sys.argv`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _write_dump(root: Path) -> Path:
     dump = root / "dump"
     dump.mkdir()
@@ -102,12 +110,12 @@ def test_main_full_pipeline_characterization(
     dump = _write_dump(tmp_path)
     out = tmp_path / "nested" / "readings.json"
     events: list[tuple[str, int]] = []
-    monkeypatch.setattr(probe, "time", _Clock)
-    monkeypatch.setattr(probe, "load_model", lambda _path: object())
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         probe,
-        "bufa_forward",
-        lambda _model, obs: torch.zeros(
+        time=_Clock,
+        load_model=lambda _path: object(),
+        bufa_forward=lambda _model, obs: torch.zeros(
             (obs.shape[0], probe.BUF_CH, probe.BOARD, probe.BOARD), dtype=torch.float32
         ),
     )
@@ -120,14 +128,18 @@ def test_main_full_pipeline_characterization(
         events.append(("tower", spec.seed))
         return _Tower(), 0.5, 0.25
 
-    monkeypatch.setattr(probe, "train_linear", train_linear)
-    monkeypatch.setattr(probe, "train_tower", train_tower)
-    monkeypatch.setattr(probe, "tower_features", lambda _model, bufa: np.zeros((len(bufa), 128)))
-    monkeypatch.setattr(probe, "auc_score", lambda _scores, _labels: 0.75)
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
+        probe,
+        train_linear=train_linear,
+        train_tower=train_tower,
+        tower_features=lambda _model, bufa: np.zeros((len(bufa), 128)),
+        auc_score=lambda _scores, _labels: 0.75,
+    )
+    _set(
+        monkeypatch,
         sys,
-        "argv",
-        [
+        argv=[
             "spatial-probe.py",
             "--dump",
             str(dump),
