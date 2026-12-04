@@ -12651,3 +12651,35 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   一并漂移，故 golden 整文件换钉。
 - **产物**：`reports/hard-0star-baseline-20261204.md`、`tmp/hard0/`（六臂 rows + `compare.py`
   + `golden-scan.ts` + `suite-*.json`）。
+
+## §2026-12-04-slot1-semantics-and-idle（槽 1 恢复训练语义：58.86→66.00%；idle 四法全负）
+
+- **触发**：0★ 重建基线后 NN 58.86%（God 67.00%）。idle 诊断（200 局 / 2066 段）显示
+  槽 1 吃 **65%** 的窗口、零位移率 28.2%、连续零位移 ≥30 拍 **345 段 / 70 局**。
+- **根因**：it408（11-30）训练时槽 1 = `HUNT_break`，与 `HUNT_direct` **逐字节等价**；
+  P-E（`3804fb13`）原地改成真 `BREAK`（`INTERCEPT_BASE + break + 显式敌目标`，走 `NNOption`
+  目标执行、**绕过 God 候选链**），权重未重训 ⇒ **65% 的窗口在跑一个没学过的执行器**。
+- **决定**：`HierOptionExecutor` 缺省 **槽 1 = 槽 0（HUNT 纯委托）**；真 BREAK 须显式
+  `breakSlot: true`（CLI `--break-slot`）。`option-slot-audit.ts` 两处构造显式开。
+- **读数**（700 局 / seeds 2000000001 起 / hard 0★ / it408 + defense）：
+
+  | 口径 | win | rate |
+  |---|---:|---:|
+  | 真 BREAK（旧默认） | 412 | 58.86% |
+  | 槽 1 = HUNT 委托 | 458 | 65.43% |
+  | ＋ long 不可达降级 | **462** | **66.00%** |
+  | God 同面板 | 469 | 67.00%（差 −1.00pp，p=0.5376 不显著） |
+
+- **同批负结果（全部默认关，代码与注释留档）**：
+  · `defenseEta`（ETA 提前切 IB）：守锚点 **6.71%**；伪造受压打威胁敌 50.14/51.71/49.71
+    （−7~−9pp，阈值不敏感）。
+  · `huntDefend`（活动半径 4/6/8）：49.86/50.43/52.14（**半径越小越差**，单调）。
+  · `TURN_HYSTERESIS` 2/3：**11.14 / 8.86%**（「未达 N 拍输出旧方向」= 强制走错方向）。
+  · `huntCommitTicks` 30/60：63.14 / 66.71（p=0.795 不可读）。
+- **边界**：God 默认链未动（`params.tables` 里 `huntDegradeMode/huntMoveTag` 都是 0，
+  只在 `HierOptionExecutor` 构造时把 `huntDegradeMode` 设为 1）⇒ `freeze:check` 仍
+  `14cc092b…6703`；`bun run check` 3058 pass / 0 fail。
+- **未做**：`carveDigBlockTicks`（被困 90 拍才脱困）提前需新纪元三件套；观测层 ETA 场
+  （`src/nn/eta-field.ts` 已实现但未接 obs）留待下一阶段。
+- **产物**：`reports/idle-slot1-20261204.md`、`reports/defense-eta-20261204.md`
+  （`reports/` 被 `.gitignore:33` 忽略，不入库）、`tmp/hard0/` 全部探针与 rows。
