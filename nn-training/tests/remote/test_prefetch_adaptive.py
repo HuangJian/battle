@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,27 @@ from remote.prefetch import (
 )
 
 _PAY = b"x" * (2 * 1024 * 1024)  # 一份 ~2MB（现场 payload 量级）
+
+
+def _round(monkeypatch, *, peek=None, download=None, start_wire=None) -> None:
+    """预取轮的 `ROUND` 装配：短轮询间隔 + 静默上报，其余字段保持真实现。
+
+    原先每处用例各改 `JR.PREFETCH_ROUND_SEC` / `report_prefetch` / `peek_jobs` /
+    `download_payload` / `start_wire`（五处模块全局，其中 `start_wire` 还被轮 wall 共用）。
+    """
+    base = JR.ROUND
+    monkeypatch.setattr(
+        JR,
+        "ROUND",
+        replace(
+            base,
+            peek=peek or base.peek,
+            download=download or base.download,
+            start_wire=start_wire or base.start_wire,
+            report=lambda *a, **k: False,
+            round_sec=0.01,
+        ),
+    )
 
 
 def _summary(payload: bytes, jid: str) -> dict:
@@ -171,9 +193,7 @@ def test_self_stop_logs_a_reason_and_stops_even_issuing_peek(tmp_path: Path, mon
         peeks.append(1)
         return ([], False)
 
-    monkeypatch.setattr(JR, "peek_jobs", _peek)
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.01)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
+    _round(monkeypatch, peek=_peek)
     logs: list[str] = []
     stop = threading.Event()
     # 直接同步调用：`_prefetch_fill` 一轮就该 return（不用起线程）
@@ -200,15 +220,13 @@ def test_a_healthy_session_is_never_turned_off(tmp_path: Path, monkeypatch) -> N
     peeks: list[int] = []
     logs: list[str] = []
     stop = threading.Event()
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.01)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
 
     def _peek(*_a, **_k):
         peeks.append(1)
         stop.set()  # 只跑一轮就退出（`_prefetch_fill` 只靠 stop 结束循环）
         return ([], False)
 
-    monkeypatch.setattr(JR, "peek_jobs", _peek)
+    _round(monkeypatch, peek=_peek)
 
     # 模拟「预取 → 立刻被 take」连续 5 轮：白传恒 ≈0
     for i in range(5):
@@ -262,23 +280,23 @@ def _one_round_prefetch(monkeypatch, store, cands: list[dict]) -> list[str]:
     """
     stop = threading.Event()
     events: list[str] = []
-    monkeypatch.setattr(JR, "PREFETCH_ROUND_SEC", 0.01)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False)
-    monkeypatch.setattr(JR, "start_wire", lambda jid: events.append(f"start:{jid}"))
 
     def _peek(*_a, **_k):
         if not cands:
             stop.set()
         return (cands, False)
 
-    monkeypatch.setattr(JR, "peek_jobs", _peek)
-
     def _dl(*_a, **_k):
         events.append("download")
         stop.set()
         return _PAY
 
-    monkeypatch.setattr(JR, "download_payload", _dl)
+    _round(
+        monkeypatch,
+        peek=_peek,
+        download=_dl,
+        start_wire=lambda jid: events.append(f"start:{jid}"),
+    )
     JR._prefetch_fill(
         JR.PrefetchFillSpec(
             base_url="http://hub",
@@ -311,13 +329,18 @@ def test_prefetch_round_without_candidates_does_not_start_a_wire_clock(
     assert events == [], events
 
 
-def test_the_gate_reads_the_three_readings_the_store_exposes(monkeypatch) -> None:
+def test_the_gate_reads_the_three_readings_the_store_exposes() -> None:
     """装配点读的是 `stats()` 那三个键：**把 stats() 打空** ⇒ 装配点必然 `KeyError` 冒出来。
 
     （不去源码里找字符串：那是措辞判据，改个变量名就红而行为没变。这里判的是**行为**。）
     """
-    s = PrefetchStore(Path("."))
-    monkeypatch.setattr(PrefetchStore, "stats", lambda _self: {})
+    class _EmptyStats(PrefetchStore):
+        """`stats()` 返回空表：装配点只要读了任意键就会 KeyError。"""
+
+        def stats(self) -> dict:
+            return {}
+
+    s = _EmptyStats(Path("."))
     stop = threading.Event()
     with pytest.raises(KeyError) as ei:
         JR._prefetch_fill(

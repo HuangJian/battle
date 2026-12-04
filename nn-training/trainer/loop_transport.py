@@ -179,7 +179,8 @@ ROLLOUT_SRCS_RETIRED: tuple[str, ...] = ("run",)
 
 def _note_retired_source(stem: str, val: str) -> None:
     """旧 `run` 配置的容忍读告警（按课去重：`rollout_source` 每轮都被问一次）。"""
-    if not (TRANSPORT.retired or RETIRED_SOURCE).mark((stem or "?", val)):
+    bucket = TRANSPORT.retired if TRANSPORT.retired is not None else RETIRED_SOURCE
+    if not bucket.mark((stem or "?", val)):
         return
     _log_line(
         f"[run_rl] ⚠ {stem or '?'}: rollout_src={val} 已退役（★M2）——本机按 local 处理。"
@@ -273,7 +274,8 @@ def _warn_explicit_source_blocks_restore(args: Any, mode: str) -> None:
     if mode != "node":
         return
     stem = _course_stem(args)
-    if not (TRANSPORT.restore or RESTORE_UNSUPPORTED).mark((stem or "?", mode)):
+    bucket = TRANSPORT.restore if TRANSPORT.restore is not None else RESTORE_UNSUPPORTED
+    if not bucket.mark((stem or "?", mode)):
         return
     _log_line(
         f"[run_rl] ⚠ {stem or '?'}: --rollout-src={mode} 是**显式**值（实测 {mode}）——"

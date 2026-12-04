@@ -542,6 +542,9 @@ def test_explicit_rollout_src_declares_restore_unsupported(
 
     lines: list[str] = []
     _transport(monkeypatch, lines)
+    # `WarnOnce` 有 `__len__` ⇒ 空桶是**假值**：端口回退不能写 `port.restore or 模块桶`，
+    # 否则空端口桶会被静默跳过（2026-12-04 实测：前一用例先污染模块桶就红）。
+    lt.RESTORE_UNSUPPORTED.mark(("c5-gae", "node"))
 
     args = SimpleNamespace(rollout_src="node", run_iters=0, course_path="curricula/c5-gae.jsonc")
     assert lt.rollout_source(args) == "node"

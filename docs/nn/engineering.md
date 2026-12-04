@@ -44,6 +44,33 @@
 >
 
 
+## §571 P0-8 第一百四十一刀：离线评估接线守卫的批装配（`test_offline_eval_wiring` 12 → 4）（2026-12-04）
+
+12 处 patch 分三类：`run_cloud_eval` 7 处（5 个同一替身 + 2 个 `slow`）、`effective_cores`
+2 处、`offline_boot.BOOT` / `EVAL_ALTERNATE_WAIT_SEC` / 实例方法 `probe` 各 1。前两类收成
+`_cloud_eval(monkeypatch, fn)` / `_cores(monkeypatch, n)` 两个装配点；`probe` 那处改成
+`_ProbeOk(OfflineDeliverer)` 子类（实例局部，替代实例级 `setattr`）。保留 `_boot`
+（既有装配点）与 `EVAL_ALTERNATE_WAIT_SEC`（引擎读的模块常量，patch 面本身就是被测接线）。
+单文件 **12 → 4**。全仓 G21 **978 → 959**（两刀合计）。
+
+## §570 P0-8 第一百四十刀：预取轮的控制面/下载/账起点收进 `ROUND`（`test_prefetch_adaptive` 12 → 1）（2026-12-04）
+
+`test_prefetch_adaptive.py` 的 12 处 patch 全是预取轮的模块全局：`peek_jobs` /
+`download_payload` / `report_prefetch` / `PREFETCH_ROUND_SEC` / `start_wire`（四个名字跨 3 个
+用例重复）与 `PrefetchStore.stats`（类方法）。`RoundPorts` 已有 `peek` / `download` /
+`report` / `round_sec`，只缺 `start_wire`（轮 wall 与预取轮 wall 共用）⇒ 补第十个字段，
+两处调用改成 `(ROUND.start_wire or start_wire)(…)`。
+
+测试侧 `_round(monkeypatch, peek=…, download=…, start_wire=…)` 一处装配（短间隔 + 静默
+上报），三个用例共用；`stats` 那处改成 `_EmptyStats(PrefetchStore)` 子类（实例局部，
+不必 patch 类方法）。单文件 **12 → 1**。
+
+**坑（已修）**：`WarnOnce` 实现 `__len__` ⇒ **空桶为假值**。`TRANSPORT.restore or
+RESTORE_UNSUPPORTED` 在端口桶为空（正常状态）时会落到模块桶，前一用例先标记过同一 key
+就静默不告警——单跑绿、全量按文件序红。两处回退改成显式 `is not None`；
+`test_explicit_rollout_src_declares_restore_unsupported` 增加「模块桶先烧 key」的确定性
+守卫（不再依赖用例顺序）。
+
 ## §569 P0-8 第一百三十九刀：DAG 守卫的合成账本批装配（`test_remote_dag` 12 → 5）（2026-12-04）
 
 `tests/test_remote_dag.py` 的 12 处 patch 全部打在**测试助手** `tests/helpers/remote_dag.py`
