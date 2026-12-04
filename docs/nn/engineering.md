@@ -44,6 +44,19 @@
 >
 
 
+## §572 P0-8 第一百四十二刀：rollout 派发韧性用例收成单次公开属性装配（`test_rollout_dispatch_resilience` 20 → 1）（2026-12-05）
+
+全仓单文件最多（20 处）；目标全是公开面：`common.distribution` 的 `node_ping` /
+`validate_result` / `write_shard` / `forget_weights_node`（8 处，逐用例散装；多宿主共用的
+动词保持「按名字打模块属性」，不做单边端口化）、`common.codehash.compute_code_hash`
+（3 处）、`trainer.dispatch.log` / `trainer.queue_local.log`（3 处）、`ql.LocalLane.spawn`
+（3 处）、`ql.thread_for`、`worker.sibling_reuse.resolve_dir`，以及既有的 `DISPATCH` /
+`QLOCAL` / `QWORKER` 三个端口 helper（各 1 处）。
+
+新增 `_patch(monkeypatch, target, **over)`：循环里唯一一处 `monkeypatch.setattr`，调用点每次
+显式点名目标（不装箱、不拆宿主）。三个端口 helper 也改走它。单文件 **20 → 1**，全仓
+G21 **959 → 940**。生产零改动；暂态验证：该文件 3 次连跑 32 例全绿（单例 5/5）。
+
 ## §571 P0-8 第一百四十一刀：离线评估接线守卫的批装配（`test_offline_eval_wiring` 12 → 4）（2026-12-04）
 
 12 处 patch 分三类：`run_cloud_eval` 7 处（5 个同一替身 + 2 个 `slow`）、`effective_cores`
