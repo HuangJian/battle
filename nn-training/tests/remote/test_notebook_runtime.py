@@ -38,6 +38,16 @@ import pytest
 
 import remote.notebook_runtime as nbr
 
+
+# P0-8 第一百五十一刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （四个端口对象 `PROBES`/`PROC`/`TPU`/`LOOP`、`bc_job.resolve_ppo_backend`、
+# `urllib.request` 的 opener 三件套）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 #: autouse fixture `_torch_backend` 会把 `_resolve_backend` 换成「torch」假货 ⇒
 #: 钉「真货只调用 worker 那一份判据」的用例要留一份原始引用（模块级取，fixture 还没生效）。
 _REAL_RESOLVE_BACKEND = nbr.PROBES.backend
@@ -108,10 +118,10 @@ def _set_probes(
     要么加 `Any` 注解（G14），要么加 `type: ignore`（G6）—— 两个账本都不该为一层测试夹具让路。
     """
     base = nbr.PROBES
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         nbr,
-        "PROBES",
-        nbr.RuntimeProbes(
+        PROBES=nbr.RuntimeProbes(
             backend=backend or base.backend,
             cuda=cuda or base.cuda,
             paddle=paddle or base.paddle,
@@ -141,10 +151,10 @@ def _proc(
     `clock` 一个旋钮同时换 `now` / `sleep`（假钟的两种用法总是一起出现）。
     """
     base = nbr.PROC
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         nbr,
-        "PROC",
-        nbr.NotebookPorts(
+        PROC=nbr.NotebookPorts(
             now=clock.time if clock is not None else base.now,
             sleep=clock.sleep if clock is not None else base.sleep,
             popen=popen or base.popen,
@@ -167,10 +177,10 @@ def _tpu_scan(
 ) -> None:
     """只覆盖 `/proc` / `/dev` 扫描要替换的那几件只读事实（缺省全是真的）。"""
     base = nbr.TPU
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         nbr,
-        "TPU",
-        nbr.TpuPorts(
+        TPU=nbr.TpuPorts(
             glob=glob or base.glob,
             readlink=readlink or base.readlink,
             cmdline=cmdline or base.cmdline,
@@ -186,10 +196,10 @@ def _loop(
 ) -> None:
     """替换 `run_notebook` 的三段委托（缺省全是真的）。"""
     base = nbr.LOOP
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         nbr,
-        "LOOP",
-        nbr.LoopPorts(
+        LOOP=nbr.LoopPorts(
             resolve=resolve or base.resolve,
             pull=pull or base.pull,
             push=base.push,
@@ -481,7 +491,7 @@ def test_backend_comes_from_the_worker_resolver_not_a_local_copy(
 
     _set_probes(monkeypatch, backend=_REAL_RESOLVE_BACKEND)
   # 撤掉 autouse 的 torch 假货
-    monkeypatch.setattr(bc_job, "resolve_ppo_backend", lambda req: f"paddle:{req}")
+    _set(monkeypatch, bc_job, resolve_ppo_backend=lambda req: f"paddle:{req}")
     backend = nbr._resolve_backend()
     assert backend == "paddle:auto"
 
@@ -1436,14 +1446,18 @@ def test_push_registry_register_goes_through_proxy_aware_opener(
             seen["reqs"].append(req)
             return _FakeResp(200)
 
-    monkeypatch.setattr(urllib.request, "ProxyHandler", _spy_proxy_handler)
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: _FakeOpener())
+    _set(
+        monkeypatch,
+        urllib.request,
+        ProxyHandler=_spy_proxy_handler,
+        build_opener=lambda *a: _FakeOpener(),
+    )
 
     def _count_default_urlopen(*_a: Any, **_kw: Any) -> Any:
         seen["default_urlopen"] += 1
         raise AssertionError("注册用了默认 opener：tailnet 代理根本没参与")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _count_default_urlopen)
+    _set(monkeypatch, urllib.request, urlopen=_count_default_urlopen)
 
     cfg = _base_cfg(tmp_path, hub_url="http://100.124.208.62:8787", push_port=8790)
     reg = nbr._push_registry(cfg, lambda _m: None)

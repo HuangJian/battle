@@ -28,6 +28,14 @@ import common.task_client
 import common.weights_client
 
 
+# P0-8 第一百五十一刀：全文件唯一一处 `monkeypatch.setattr`。目标就是公开注入点
+# `common.distribution.node_request`（零 socket 的记账假实现）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Recorder:
     """记账版 `node_request`：按方法返回预设状态，并记下每次调用的 (method, url, headers, data)。"""
 
@@ -83,7 +91,7 @@ def test_post_weights_sends_course_header_from_env(
     monkeypatch: pytest.MonkeyPatch, no_course_env: None
 ) -> None:
     rec = _Recorder()
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     monkeypatch.setenv(common.distribution.COURSE_ENV, "tiny-a")
     common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
@@ -99,7 +107,7 @@ def test_post_weights_omits_course_header_when_unknown(
 ) -> None:
     """未知名 = 不发头（旧 agent 见到空头也无从使用，少一个字段少一份歧义）。"""
     rec = _Recorder()
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
             url="http://n", auth_key="k", iter_id="run.3", sha="s" * 64, weights_bytes=b"weights"
@@ -113,7 +121,7 @@ def test_post_weights_explicit_empty_course_beats_env(
 ) -> None:
     """显式 course="" 是「落旧桶」的意思——不该被进程身份悄悄覆盖。"""
     rec = _Recorder()
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     monkeypatch.setenv(common.distribution.COURSE_ENV, "tiny-a")
     common.weights_client.post_weights(
         common.weights_client.PostWeightsSpec(
@@ -131,7 +139,7 @@ def test_post_weights_explicit_empty_course_beats_env(
 def test_precheck_hit_skips_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
     """命中即不传体——这就是「避免同一份权重多次传递」的落点。"""
     rec = _Recorder(get_body={"cached": True})
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     monkeypatch.setenv(common.distribution.COURSE_ENV, "tiny-a")
     mode = common.weights_client.post_weights_cached(
         "http://n", "k", "run.3", "ab" * 32, b"x" * 1000
@@ -144,7 +152,7 @@ def test_precheck_hit_skips_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_precheck_miss_posts_once(monkeypatch: pytest.MonkeyPatch) -> None:
     rec = _Recorder(get_body={"cached": False})
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     mode = common.weights_client.post_weights_cached(
         "http://n", "k", "run.3", "ab" * 32, b"x" * 1000
     )
@@ -161,7 +169,7 @@ def test_precheck_unknown_falls_back_to_upload(
     少传一次是省流量，**错判不传是 409 停活**（`wver not cached here` ⇒ 那一局作废）。
     """
     rec = _Recorder(get_status=status)
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     assert (
         common.weights_client.post_weights_cached("http://n", "k", "run.3", "ab" * 32, b"x")
         == "purged"
@@ -172,7 +180,7 @@ def test_precheck_unknown_falls_back_to_upload(
 def test_precheck_empty_sha_does_not_ask(monkeypatch: pytest.MonkeyPatch) -> None:
     """空 sha（未开瘦身的旧路径）→ 连问都不问，直接按老路子上传。"""
     rec = _Recorder(get_body={"cached": True})
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     common.weights_client.post_weights_cached("http://n", "k", "run.3", "", b"x")
     assert rec.gets == []
     assert len(rec.posts) == 1
@@ -191,7 +199,7 @@ class _TaskRecorder(_Recorder):
 
 def _task_call(monkeypatch: pytest.MonkeyPatch) -> dict:
     rec = _TaskRecorder()
-    monkeypatch.setattr(common.distribution, "node_request", rec)
+    _set(monkeypatch, common.distribution, node_request=rec)
     common.task_client.fetch_task(
         common.task_client.FetchTaskSpec(
             url="http://n",

@@ -44,6 +44,10 @@
 >
 
 
+## §581 P0-8 第一百五十一刀：两个 8 处簇收口（权重课程桶 / notebook 运行时，全仓 712 → 698）（2026-12-05）
+
+`test_weight_course_buckets`（`common.distribution.node_request` ×8）、`test_notebook_runtime`（四个端口对象 `PROBES` / `PROC` / `TPU` / `LOOP` 的装配 helper、`bc_job.resolve_ppo_backend`、`urllib.request` 的 opener 三件套）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **8 → 1**，聚焦 **76 passed**（13 + 63）；全仓 G21 **712/266 → 698/266**。生产零改动。
+
 ## §580 P0-8 第一百五十刀：两个 8 处簇收口（replay 转换池 / spatial-probe，全仓 726 → 712）（2026-12-05）
 
 `test_replay_convert_pool`（`replay_corpus.resolve_js_runtime` / `physical_cores` ×4、`serve_pool.make_pool` ×3）、`test_spatial_probe_main`（被测脚本的 `time` / `load_model` / `bufa_forward` / `train_linear` / `train_tower` / `tower_features` / `auc_score`、`sys.argv`）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **8 → 1**，聚焦 **13 passed**；全仓 G21 **726/266 → 712/266**。生产零改动。
