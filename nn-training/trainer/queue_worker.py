@@ -48,6 +48,31 @@ FATAL_LOG_SAMPLE = 5
 
 
 @dataclass(frozen=True)
+class QWorkerPorts:
+    """队列消费者对 hub 的三个动词缝（P0-8 第一百三十六刀，2026-12-04）。
+
+    取活 / 两层权重并行下发 / 409 后重发：三处调用点原先只能打 `common.task_client` /
+    `common.weights_client` 的实现名（`test_rollout_dispatch_resilience` 一文件 4 处）。
+
+    字段缺省 `None` ⇒ 调用点 `(QWORKER.x or common.…)` **调用时**解析，其余测试文件里
+    的直接 patch 不失效。刻意**不收**：`write_shard`（数据面契约，用例包的就是真实现以断言
+    callback 顺序与 materialize 透传）、`validate_result`（同一类）、`forget_weights_node`
+    与 `log`（Q 层多宿主 / 日志闸按家）。
+    """
+
+    #: 取活（`FetchTaskSpec` → `(manifest, files)`）。
+    fetch_task: Callable[..., tuple[dict, dict]] | None = None
+    #: 两层权重并行下发 → 就绪节点表。
+    post_weights_parallel: Callable[..., list] | None = None
+    #: 409「wver not cached here」后重发一份。
+    refresh_weights: Callable[..., bool] | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+QWORKER: QWorkerPorts = QWorkerPorts()
+
+
+@dataclass(frozen=True)
 class QueuePlan:
     """③a 的计划产物：续跑过滤后的任务与保留段宽度。"""
 
@@ -348,7 +373,7 @@ def _fetch_dist_task(
         target_mode=_tm,
         option_low_rollout=bool(getattr(q.args, "option_low_rollout", False)),
     )
-    manifest, files = common.task_client.fetch_task(
+    manifest, files = (QWORKER.fetch_task or common.task_client.fetch_task)(
         common.task_client.FetchTaskSpec(
             url=nd["url"],
             auth_key=nd["key"],
@@ -886,7 +911,7 @@ def _push_need(q: QueueState, on_alive: Callable[[dict], None]) -> None:
         timeout = min(300.0, max(60.0, q.task_timeout))
         opt_ok: set[str] = set()
         if q.need_opt:
-            alive = common.weights_client.post_weights_parallel(
+            alive = (QWORKER.post_weights_parallel or common.weights_client.post_weights_parallel)(
                 q.need_opt,
                 q.iter_id,
                 q.option_wver,
@@ -910,7 +935,7 @@ def _push_need(q: QueueState, on_alive: Callable[[dict], None]) -> None:
                 on_alive(nd)
         push_low = [nd for nd in q.need_low if common.scheduling.node_id(nd) not in blocked]
         if push_low:
-            common.weights_client.post_weights_parallel(
+            (QWORKER.post_weights_parallel or common.weights_client.post_weights_parallel)(
                 push_low,
                 q.iter_id,
                 q.wver,
@@ -936,7 +961,7 @@ def _refresh_after_409(q: QueueState, nd: dict, err: str) -> bool:
     timeout = min(300.0, max(60.0, q.task_timeout))
 
     def _refresh(wver: str, weights_bytes: bytes, kind: str) -> bool:
-        return common.weights_client.refresh_weights(
+        return (QWORKER.refresh_weights or common.weights_client.refresh_weights)(
             common.weights_client.RefreshWeightsSpec(
                 node=nd,
                 iter_id=q.iter_id,

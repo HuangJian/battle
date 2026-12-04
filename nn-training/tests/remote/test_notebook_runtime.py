@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import hashlib
 import http.client
-import importlib.metadata
-import importlib.util
 import io
 import os
 import sys
@@ -39,7 +37,6 @@ from urllib.parse import urlsplit
 import pytest
 
 import remote.notebook_runtime as nbr
-import remote.push_tunnel as pt
 
 #: autouse fixture `_torch_backend` 会把 `_resolve_backend` 换成「torch」假货 ⇒
 #: 钉「真货只调用 worker 那一份判据」的用例要留一份原始引用（模块级取，fixture 还没生效）。
@@ -102,7 +99,9 @@ class _FakeProc:
         self.killed = True
 
 
-def _set_probes(monkeypatch, *, backend=None, cuda=None, paddle=None, hub_open=None) -> None:
+def _set_probes(
+    monkeypatch, *, backend=None, cuda=None, paddle=None, hub_open=None, find_spec=None, dist_version=None
+) -> None:
     """只覆盖要替换的那几个探针（其余仍是 `RuntimeProbes` 的真实现）。
 
     逐字段构造而不是 `dataclasses.replace(**over)`：后者在 mypy 下是「`**dict` 撞逐字段签名」，
@@ -117,6 +116,8 @@ def _set_probes(monkeypatch, *, backend=None, cuda=None, paddle=None, hub_open=N
             cuda=cuda or base.cuda,
             paddle=paddle or base.paddle,
             hub_open=hub_open or base.hub_open,
+            find_spec=find_spec or base.find_spec,
+            dist_version=dist_version or base.dist_version,
         ),
     )
 
@@ -130,6 +131,8 @@ def _proc(
     supervise: Callable[[list[str]], int] | None = None,
     alive: Callable[[int], bool] | None = None,
     kill: Callable[[int, int], None] | None = None,
+    capture: Callable[..., Any] | None = None,
+    cloudflared: Callable[..., str] | None = None,
 ) -> None:
     """只覆盖要替换的那几个进程缝（其余仍是 `NotebookPorts` 的真实现）。
 
@@ -145,10 +148,32 @@ def _proc(
             now=clock.time if clock is not None else base.now,
             sleep=clock.sleep if clock is not None else base.sleep,
             popen=popen or base.popen,
+            capture=capture or base.capture,
             urlopen=urlopen or base.urlopen,
             supervise=supervise or base.supervise,
             alive=alive or base.alive,
             kill=kill or base.kill,
+            find_cloudflared=cloudflared or base.find_cloudflared,
+        ),
+    )
+
+
+def _tpu_scan(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    glob: Callable[[str], list[str]] | None = None,
+    readlink: Callable[[str], str] | None = None,
+    cmdline: Callable[[int], str] | None = None,
+) -> None:
+    """只覆盖 `/proc` / `/dev` 扫描要替换的那几件只读事实（缺省全是真的）。"""
+    base = nbr.TPU
+    monkeypatch.setattr(
+        nbr,
+        "TPU",
+        nbr.TpuPorts(
+            glob=glob or base.glob,
+            readlink=readlink or base.readlink,
+            cmdline=cmdline or base.cmdline,
         ),
     )
 
@@ -314,10 +339,13 @@ def test_resolve_device_cuda_explicit_override_wins(
 def test_resolve_device_tpu_sets_pjrt_and_reports_holders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _set_probes(monkeypatch, cuda=lambda log: _fake_probe(n=0))
+    _set_probes(
+        monkeypatch,
+        cuda=lambda log: _fake_probe(n=0),
+        find_spec=lambda name: object() if name == "torch_xla" else None,
+        dist_version=lambda dist: "1.9",
+    )
     links = ["/proc/123/fd/4", "/proc/999/fd/5", "/proc/777/fd/1"]
-    monkeypatch.setattr(nbr.glob, "glob", lambda pattern: links)
-    real_open = open
 
     def fake_readlink(p: Any) -> str:
         table = {links[0]: "/dev/vfio/0", links[1]: "", links[2]: "/dev/accel/0"}
@@ -326,24 +354,11 @@ def test_resolve_device_tpu_sets_pjrt_and_reports_holders(
             raise OSError("bad link")
         return v
 
-    def fake_open(path: Any, *a: Any, **kw: Any):
-        if path == "/proc/123/cmdline":
-            return io.BytesIO(b"python\0-m\0remote.worker")
-        return real_open(path, *a, **kw)
-
-    monkeypatch.setattr(nbr.os, "readlink", fake_readlink)
-    monkeypatch.setattr("builtins.open", fake_open)
-    real_find_spec = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util,
-        "find_spec",
-        lambda name: (object() if name == "torch_xla" else real_find_spec(name)),
-    )
-    real_version = importlib.metadata.version
-    monkeypatch.setattr(
-        importlib.metadata,
-        "version",
-        lambda dist: "1.9" if dist == "torch_xla" else real_version(dist),
+    _tpu_scan(
+        monkeypatch,
+        glob=lambda pattern: links,
+        readlink=fake_readlink,
+        cmdline=lambda pid: "python -m remote.worker",
     )
     monkeypatch.delenv("PJRT_DEVICE", raising=False)
     logs: list[str] = []
@@ -356,12 +371,10 @@ def test_resolve_device_tpu_sets_pjrt_and_reports_holders(
 def test_resolve_device_tpu_present_but_cpu_requested(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _set_probes(monkeypatch, cuda=lambda log: _fake_probe(n=0))
-    real_find_spec = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util,
-        "find_spec",
-        lambda name: (object() if name == "torch_xla" else real_find_spec(name)),
+    _set_probes(
+        monkeypatch,
+        cuda=lambda log: _fake_probe(n=0),
+        find_spec=lambda name: object() if name == "torch_xla" else None,
     )
     assert nbr.resolve_device(_base_cfg(tmp_path, device="cpu"), lambda m: None) == "cpu"
 
@@ -466,13 +479,11 @@ def test_backend_comes_from_the_worker_resolver_not_a_local_copy(
     """
     from remote import bc_job
 
-    real = bc_job.resolve_ppo_backend
     _set_probes(monkeypatch, backend=_REAL_RESOLVE_BACKEND)
   # 撤掉 autouse 的 torch 假货
     monkeypatch.setattr(bc_job, "resolve_ppo_backend", lambda req: f"paddle:{req}")
     backend = nbr._resolve_backend()
     assert backend == "paddle:auto"
-    monkeypatch.setattr(bc_job, "resolve_ppo_backend", real)
 
 
 # ------------------------------------------------------------------ _run_probe 三态
@@ -486,10 +497,9 @@ class _FakeCompleted:
 
 
 def test_run_probe_reads_last_json_line(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        nbr,
-        "run_capture",
-        lambda argv, timeout=0: _FakeCompleted(
+    _proc(
+        monkeypatch,
+        capture=lambda argv, timeout=0: _FakeCompleted(
             stdout="一些噪声\n" + '{"v": "3.3.1", "n": 1, "names": ["A100"]}\n'
         ),
     )
@@ -506,10 +516,9 @@ def test_run_probe_nonzero_rc_is_err_not_none(monkeypatch: pytest.MonkeyPatch) -
 
     判据只钉**结构**（err 字典 / 键集），不钉 err 文案 —— 文案是内部串，不是交付物。
     """
-    monkeypatch.setattr(
-        nbr,
-        "run_capture",
-        lambda argv, timeout=0: _FakeCompleted(returncode=3, stderr="boom\n"),
+    _proc(
+        monkeypatch,
+        capture=lambda argv, timeout=0: _FakeCompleted(returncode=3, stderr="boom\n"),
     )
     out = nbr._run_probe(lambda m: None, "code", "paddle")
     assert out is not None and set(out) == {"err"}
@@ -517,9 +526,7 @@ def test_run_probe_nonzero_rc_is_err_not_none(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_run_probe_unparsable_output_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        nbr, "run_capture", lambda argv, timeout=0: _FakeCompleted(stdout="not json\n")
-    )
+    _proc(monkeypatch, capture=lambda argv, timeout=0: _FakeCompleted(stdout="not json\n"))
     probed = nbr._run_probe(lambda m: None, "code", "paddle")
     assert probed is None
 
@@ -529,8 +536,6 @@ def test_run_probe_unparsable_output_is_none(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_tpu_holders_parses_fd_links(monkeypatch: pytest.MonkeyPatch) -> None:
     links = ["/proc/123/fd/4", "/proc/999/fd/5", "/proc/777/fd/1"]
-    monkeypatch.setattr(nbr.glob, "glob", lambda pattern: links)
-    real_open = open
 
     def fake_readlink(p: Any) -> str:
         table = {links[0]: "/dev/vfio/0", links[1]: "", links[2]: "/dev/accel/0"}
@@ -539,13 +544,12 @@ def test_tpu_holders_parses_fd_links(monkeypatch: pytest.MonkeyPatch) -> None:
             raise OSError("bad link")
         return v
 
-    def fake_open(path: Any, *a: Any, **kw: Any):
-        if path == "/proc/123/cmdline":
-            return io.BytesIO(b"python\0-m\0remote.worker")
-        return real_open(path, *a, **kw)
-
-    monkeypatch.setattr(nbr.os, "readlink", fake_readlink)
-    monkeypatch.setattr("builtins.open", fake_open)
+    _tpu_scan(
+        monkeypatch,
+        glob=lambda pattern: links,
+        readlink=fake_readlink,
+        cmdline=lambda pid: "python -m remote.worker",
+    )
     # vfio 命中（cmdline 解析）收录；非 vfio（空串 / accel）跳过
     holders = nbr._tpu_holders()
     assert holders == [(123, "/dev/vfio/0", "python -m remote.worker")]
@@ -864,10 +868,7 @@ def test_push_accepts_code_dir_that_is_a_code_root(
     good = tmp_path / "worker-code"
     (good / "remote").mkdir(parents=True)
     logs: list[str] = []
-    monkeypatch.setattr(pt.shutil, "which", lambda _name: None)
-    monkeypatch.setattr(
-        pt, "run_capture", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("no net"))
-    )
+    _proc(monkeypatch, cloudflared=lambda hint, *, log: "")
     # 没 cloudflared + 装不上 ⇒ 停在 -2，但**不是**被代码根那道门拦的
     assert nbr.run_push_worker(_base_cfg(tmp_path, code_dir=str(good)), logs.append) == -2
     assert not any("没有 remote/ 包" in m for m in logs), logs
@@ -876,12 +877,9 @@ def test_push_accepts_code_dir_that_is_a_code_root(
 def test_push_cloudflared_missing_and_install_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 两道门都要堵：PATH 查不到 → 自动安装也失败。只堵 getoutput 是不够的（W4 之后
-    # 「找 cloudflared」住 `push_tunnel`，用的是 `shutil.which`，且安装会真的走网络）。
-    monkeypatch.setattr(pt.shutil, "which", lambda _name: None)
-    monkeypatch.setattr(
-        pt, "run_capture", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("no net"))
-    )
+    # 查找腿由端口注入「找不到」（PATH + 自动安装两条真腿归 `push_tunnel` 自己的用例），
+    # 这里钉 `run_push_worker` 对空结果的处理：配置致命 -2，不重启、不起 serve。
+    _proc(monkeypatch, cloudflared=lambda hint, *, log: "")
     assert nbr.run_push_worker(_base_cfg(tmp_path), lambda m: None) == -2
 
 
@@ -1506,7 +1504,7 @@ def test_unstartable_probe_child_falls_back_to_cpu(
     def _no_python(argv, timeout=0):
         raise OSError("interpreter missing")
 
-    monkeypatch.setattr(nbr, "run_capture", _no_python)
+    _proc(monkeypatch, capture=_no_python)
     assert nbr.resolve_device(_base_cfg(tmp_path), lambda m: None) == "cpu"
 
 
@@ -1522,6 +1520,6 @@ def test_probe_does_not_swallow_ctrl_c(
     def _interrupted(argv, timeout=0):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(nbr, "run_capture", _interrupted)
+    _proc(monkeypatch, capture=_interrupted)
     with pytest.raises(KeyboardInterrupt):
         nbr.resolve_device(_base_cfg(tmp_path), lambda m: None)

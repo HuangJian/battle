@@ -101,6 +101,8 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "ts_code_view",
         ),
         {
+            # P0-8 第一百三十八刀：端口句柄（日志 / 指纹 / 计划构造）。
+            "_ports",
             "_ts_code_sha256",
             "_ts_code_zip_path",
             "_replay_converter_sha256",

@@ -10,8 +10,12 @@
 
 **★ 注入点（patch 目标跟着读它的模块走）**：依赖注入靠模块全局，`monkeypatch.setattr` 必须打在
 **读它的那个模块**上：
-  * 本模块：`log`（通道日志）· `record_agent_meta`（机器健康行）· `run_local_eval_game`
-    （本机槽位）· `STUCK_GRACE_SEC` / `BUSY_BACKOFF_CAP_SEC`（机器独占常量）。
+  * 端口 `LANES`（P0-8 第一百三十五刀）：hub 三动词 `node_ping` / `post_weights` /
+    `fetch_task` + 本机腿 `run_local_eval_game`。字段缺省 `None` ⇒ 调用点
+    `(LANES.x or <模块全局>)` 调用时读全局，两个注入口都生效。
+  * 本模块：`log`（通道日志）· `record_agent_meta`（机器健康行）·
+    `STUCK_GRACE_SEC` / `BUSY_BACKOFF_CAP_SEC`（机器独占常量 —— 不端口化：
+    `test_batch_runner_split` 的 `LANES_CONSTS` 钉的就是「成员里裸名读它们」）。
   * 仍住 `trainer.batch_runner`：`TOOLCHAIN`（版本门端口）/ `RECOVER_PING_SEC` / `NO_CONSUMER_GRACE_SEC` /
     `NODE_RECOVERY_TRIES` / `BatchStore`（执行器那一侧）。
   打在错的家 = **静默空操作**（名字还在、没人读）⇒ `tests/trainer/test_batch_runner_split.py`
@@ -26,6 +30,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -95,6 +100,37 @@ BUSY_BACKOFF_CAP_SEC = 8.0
 #: 重试配额耗尽后被丢弃（收尾条件 `len(seen) >= total` 永不成立），立即响亮收工，
 #: 而不是干等到 deadline。取 10s：足够容纳回包 / 背压重排 / 节点重探的间隙。
 STUCK_GRACE_SEC = 10.0
+
+
+@dataclass(frozen=True)
+class LanesPorts:
+    """B 层通道机器对「hub 三动词 + 本机腿」的缝（P0-8 第一百三十五刀，2026-12-04）。
+
+    原先这四项只能打到**它们的实现模块**上：`common.distribution.node_ping` /
+    `common.weights_client.post_weights` / `common.task_client.fetch_task` /
+    `trainer.batch_lanes.run_local_eval_game`（`test_batch_eval` 一文件 22 处）。
+    用例知道的不是「机器需要哪项能力」，而是「那项能力此刻住在哪个名字下」。
+
+    字段缺省 `None` ⇒ 调用点 `(LANES.x or <模块全局>)` 在**调用时**解析：其余测试文件里
+    仍直接 patch `common.*` / `bl.run_local_eval_game` 的用例一个都不失效。
+
+    刻意**不收**：`abort_active_requests`（同一单元收尾还有 `batch_runner._settle_unit`
+    那一个调用点，只收机器这一半会让两处用到不同的替身 = 一半真断连、一半假计数）；
+    `log`（日志闸按家分，`test_batch_runner_split` 的 `LANES_DI` 钉的就是裸名）。
+    """
+
+    #: `GET /v1/ping`（任何失败 = `None`；机器据此决定重探）。
+    node_ping: Callable[..., dict | None] | None = None
+    #: 单节点权重下发 → `'kept' | 'purged'`。
+    post_weights: Callable[..., str] | None = None
+    #: 取活（`FetchTaskSpec` → `(manifest, files)`；返回面契约同 `ExecPorts`）。
+    fetch_task: Callable[..., tuple[dict, dict]] | None = None
+    #: 本机槽位直跑一局（`EvalGameSpec` → manifest）。
+    run_local_eval_game: Callable[..., dict] | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+LANES: LanesPorts = LanesPorts()
 
 
 class _UnitPlan(NamedTuple):
@@ -293,7 +329,7 @@ class _UnitLanes:
             self.node_pings[nid] = self.node_pings.get(nid, 0) + 1
         t0 = time.monotonic()
         try:
-            ping = common.distribution.node_ping(
+            ping = (LANES.node_ping or common.distribution.node_ping)(
                 str(nd.get("url") or ""),
                 str(nd.get("key") or ""),
                 timeout=self.status_timeout,
@@ -370,7 +406,7 @@ class _UnitLanes:
             return False
         t_w = time.monotonic()
         try:
-            mode = common.weights_client.post_weights(
+            mode = (LANES.post_weights or common.weights_client.post_weights)(
                 common.weights_client.PostWeightsSpec(
                     url=str(nd.get("url") or ""),
                     auth_key=str(nd.get("key") or ""),
@@ -595,7 +631,7 @@ class _UnitLanes:
         up = self.params_for(task[0])
         if nd["id"] == "local":
             assert self.local_weights is not None
-            m = run_local_eval_game(
+            m = (LANES.run_local_eval_game or run_local_eval_game)(
                 EvalGameSpec(
                     bun=self.owner.bun,
                     weights_snapshot=self.local_weights,
@@ -625,7 +661,7 @@ class _UnitLanes:
                 )
             )
         else:
-            m, _files = common.task_client.fetch_task(
+            m, _files = (LANES.fetch_task or common.task_client.fetch_task)(
                 common.task_client.FetchTaskSpec(
                     url=nd["url"],
                     auth_key=nd["key"],

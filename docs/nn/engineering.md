@@ -44,6 +44,247 @@
 >
 
 
+## §572 P0-8 第一百四十二刀：rollout 派发韧性用例收成单次公开属性装配（`test_rollout_dispatch_resilience` 20 → 1）（2026-12-05）
+
+全仓单文件最多（20 处）；目标全是公开面：`common.distribution` 的 `node_ping` /
+`validate_result` / `write_shard` / `forget_weights_node`（8 处，逐用例散装；多宿主共用的
+动词保持「按名字打模块属性」，不做单边端口化）、`common.codehash.compute_code_hash`
+（3 处）、`trainer.dispatch.log` / `trainer.queue_local.log`（3 处）、`ql.LocalLane.spawn`
+（3 处）、`ql.thread_for`、`worker.sibling_reuse.resolve_dir`，以及既有的 `DISPATCH` /
+`QLOCAL` / `QWORKER` 三个端口 helper（各 1 处）。
+
+新增 `_patch(monkeypatch, target, **over)`：循环里唯一一处 `monkeypatch.setattr`，调用点每次
+显式点名目标（不装箱、不拆宿主）。三个端口 helper 也改走它。单文件 **20 → 1**，全仓
+G21 **959 → 940**。生产零改动；暂态验证：该文件 3 次连跑 32 例全绿（单例 5/5）。
+
+## §571 P0-8 第一百四十一刀：离线评估接线守卫的批装配（`test_offline_eval_wiring` 12 → 4）（2026-12-04）
+
+12 处 patch 分三类：`run_cloud_eval` 7 处（5 个同一替身 + 2 个 `slow`）、`effective_cores`
+2 处、`offline_boot.BOOT` / `EVAL_ALTERNATE_WAIT_SEC` / 实例方法 `probe` 各 1。前两类收成
+`_cloud_eval(monkeypatch, fn)` / `_cores(monkeypatch, n)` 两个装配点；`probe` 那处改成
+`_ProbeOk(OfflineDeliverer)` 子类（实例局部，替代实例级 `setattr`）。保留 `_boot`
+（既有装配点）与 `EVAL_ALTERNATE_WAIT_SEC`（引擎读的模块常量，patch 面本身就是被测接线）。
+单文件 **12 → 4**。全仓 G21 **978 → 959**（两刀合计）。
+
+## §570 P0-8 第一百四十刀：预取轮的控制面/下载/账起点收进 `ROUND`（`test_prefetch_adaptive` 12 → 1）（2026-12-04）
+
+`test_prefetch_adaptive.py` 的 12 处 patch 全是预取轮的模块全局：`peek_jobs` /
+`download_payload` / `report_prefetch` / `PREFETCH_ROUND_SEC` / `start_wire`（四个名字跨 3 个
+用例重复）与 `PrefetchStore.stats`（类方法）。`RoundPorts` 已有 `peek` / `download` /
+`report` / `round_sec`，只缺 `start_wire`（轮 wall 与预取轮 wall 共用）⇒ 补第十个字段，
+两处调用改成 `(ROUND.start_wire or start_wire)(…)`。
+
+测试侧 `_round(monkeypatch, peek=…, download=…, start_wire=…)` 一处装配（短间隔 + 静默
+上报），三个用例共用；`stats` 那处改成 `_EmptyStats(PrefetchStore)` 子类（实例局部，
+不必 patch 类方法）。单文件 **12 → 1**。
+
+**坑（已修）**：`WarnOnce` 实现 `__len__` ⇒ **空桶为假值**。`TRANSPORT.restore or
+RESTORE_UNSUPPORTED` 在端口桶为空（正常状态）时会落到模块桶，前一用例先标记过同一 key
+就静默不告警——单跑绿、全量按文件序红。两处回退改成显式 `is not None`；
+`test_explicit_rollout_src_declares_restore_unsupported` 增加「模块桶先烧 key」的确定性
+守卫（不再依赖用例顺序）。
+
+## §569 P0-8 第一百三十九刀：DAG 守卫的合成账本批装配（`test_remote_dag` 12 → 5）（2026-12-04）
+
+`tests/test_remote_dag.py` 的 12 处 patch 全部打在**测试助手** `tests/helpers/remote_dag.py`
+的四个模块全局（`REMOTE_DIR` / `HUB_DIR` / `WORKER_DIR` / `LAYERS`），生产零改动。把
+「铺合成源码 + 指三个目录 + 换账本」收进既有 `_synth(..., layers=…)` 一处装配（4 处），
+相对 import 用例也改走它（`_synth` 现在会为子目录建 parents）；`DEFERRED_CYCLES` 仍由那一个
+用例显式换。单文件 **12 → 5**。这四个全局是助手**故意**保留的注入面（`package_roots()`
+现读全局，合成源码用例才看得见）——不再往下拆成配置对象：四个全局就是四行，已是下限。
+
+## §568 P0-8 第一百三十八刀：离线腿退役回归的三支宿主端口（`test_offline_leg_retired` 16 → 4）（2026-12-04）
+
+`tests/trainer/test_offline_leg_retired.py`（G21 **16**，另有 12 处私有赋值）的 patch 分住
+五家：`loop_round_steps`（3：log / hold 事实 / 节点配置）、`loop_export`（5：log /
+`weights_fingerprint` / 延迟 import 的 `build_plan` / `build_iter_spec` / 实例方法
+`volume_plan_block`）、`loop_transport`（5：两张 `WarnOnce` 去重桶 / 日志 / rl-config）、
+`loop_remote_drive`（1：log）与 `remote.worker.download_payload`（1）。其中
+`common.distribution` / `common.log` / `worker.plan` / `worker.iter_job` 都是**全仓共享的
+模块对象**，假实现会漏进同时在跑的 check。
+
+按宿主补三处（缺省 `None` + 调用时回退，既有 patch 一条不失效）：
+
+- `StepsPorts` / `STEPS`：`hold_facts`（`Callable[..., HoldFacts]`）+ `load_dist_config`。
+- `ExportPorts` / `EXPORT` + `BundleExporter(host, *, ports=…)`：`log` /
+  `weights_fingerprint` / `build_plan` / `build_iter_spec`。测试用 `_NoVolumePlan` 子类替掉
+  实例级 `volume_plan_block` patch ⇒ 那 5 处全消。
+- `TransportPorts` / `TRANSPORT`：`log` / `load_dist_config` / `retired` / `restore`
+  （`WarnOnce` 没有 `clear()`，干净桶只能整份换新）。新 `_transport` helper 把 5 处收成 1。
+
+还剩 4 处：`remote.worker.download_payload`（「零下载」的直接证据；拒绝发生在
+`land_materials` 之前，无法用异常类型替代）+ `_lrs` / `_transport` 三个装配点本体。
+`loop_remote_drive.log` 那一处改读 `capsys` 捕获的真实 stdout（不再 patch 日志出口）。
+单文件 **16 → 4**；12 处私有赋值是裸 `RoundSteps` 测试替身的字段装配（`_bare_steps`），
+不是可注入的环境事实，未动。全仓 G21 **997 → 978**（两刀合计）。
+
+## §567 P0-8 第一百三十七刀：notebook 运行时的三支环境/进程缝（`test_notebook_runtime` 26 → 8）（2026-12-04）
+
+`tests/remote/test_notebook_runtime.py`（G21 **26**）此前已有 `PROBES` / `PROC` / `LOOP` 三个
+装配点，剩下的 26 处是**没有端口可打**的进程级 stdlib 面：`importlib.util.find_spec` /
+`importlib.metadata.version`（torch_xla 探针）、`nbr.run_capture`（探测子进程输出）、
+`nbr.glob.glob` / `nbr.os.readlink` / `builtins.open`（TPU 占用扫描）、
+`pt.shutil.which` / `pt.run_capture`（找 cloudflared）。注意后两组改的是**整仓同一个模块对象**
+（`nbr.glob` 就是 stdlib `glob`、`pt.shutil` 就是 stdlib `shutil`），假实现会漏进同时在跑的
+其它 check。按宿主补三处，不做跨模块大端口：
+
+- `RuntimeProbes` 补 `find_spec` / `dist_version`：torch_xla「装没装 / 什么版本」是环境读数，
+  与两个设备探针同宿主；`resolve_device` 的 torch 坏掉分支也改用 `PROBES.find_spec("paddle")`
+  （不再函数内 import）。
+- `NotebookPorts` 补 `capture`（`_run_probe` 的输出面，注解 `subprocess.CompletedProcess[str]`，
+  **不是 `Any`** —— 第一版写成 `Any` 被 G14 当场红）与 `find_cloudflared`（推模式依赖查找；
+  测试不再穿过 `push_tunnel` 去改 stdlib `shutil.which`）。
+- 新 `TpuPorts` / `TPU`：`glob` / `readlink` / `cmdline` 三件只读事实。`_read_cmdline(pid)`
+  把原来的 `builtins.open` 读法收成默认实现；测试侧只看「哪个 pid 的 cmdline 是什么」，
+  不再伪造 `open` 的全局行为。
+
+测试侧：`_set_probes` / `_proc` 各补新字段，新 `_tpu_scan` helper（唯一装配点）；两处
+`bc_job.resolve_ppo_backend` 的「patch + 手工 restore」去掉手工 restore（monkeypatch 自动收线）。
+单文件 monkeypatch **26 → 8**（四个 helper 本体 + 1 处后端接线 + 3 处 `urllib.request`
+代理面），全仓 G21 **1,015 → 997**（266 文件；私有赋值 230/81、私有 import 1/1 不动）。
+
+刻意保留：
+
+- `_set_probes` / `_proc` / `_loop` / `_tpu_scan`：四个装配点本体（各 1 处），迁移的入口。
+- `bc_job.resolve_ppo_backend`：测的是「判据只有一份」的接线，换掉被测对象就没意义。
+- `urllib.request.ProxyHandler` / `build_opener` / `urlopen` ×3：被测的就是 `_hub_open`
+  的代理感知实现（2026-10-28 真机事故的回归），换端口等于把被测逻辑换掉。
+
+门禁首轮全量红两条：`test_any_budget` 抓到上面那句 `Any`（已改真返回类型）；
+`test_rollout_scratch` 的 5s 上界在并行负载下实测 5.12s，单跑绿（计时用例 flake，与本刀无关）。
+最终全量 nn 门禁绿（60s，7,557 passed / 5 skipped）。
+
+## §566 P0-8 第一百三十六刀：rollout 队列三层宿主端口（`DISPATCH` / `QLOCAL` / `QWORKER`）（2026-12-04）
+
+`tests/trainer/test_rollout_dispatch_resilience.py`（G21 **26**）横跨三个模块，patch 打的是
+「实现名」而不是「能力」：派发器（`trainer.dispatch.run_rollout` / `run_local_rollout` /
+`make_local_pool`）、本机腿（`common.weights_client.post_weights` /
+`common.task_client.cancel_task` / `common.distribution.abort_active_requests`）、队列消费者
+（`common.task_client.fetch_task` / `common.weights_client.post_weights_parallel` /
+`common.weights_client.refresh_weights`）。按**宿主**分三家收端口（与 §564 同一条规矩：不做
+「一个端口穿三个模块」）：
+
+- `trainer/dispatch.py` → `DispatchPorts` / `DISPATCH`：`run_rollout`（三条回退分支共用）/ `make_local_pool` / `run_local_rollout`。
+- `trainer/queue_local.py` → `QueueLocalPorts` / `QLOCAL`：`post_weights` / `cancel_task` / `abort_active_requests`。
+- `trainer/queue_worker.py` → `QWorkerPorts` / `QWORKER`：`fetch_task` / `post_weights_parallel` / `refresh_weights`。
+
+十个字段全部缺省 `None` + 调用点 `(PORT.x or <模块全局>)(…)` **调用时**解析 ⇒ 其余测试文件里
+`patch common.*` 的用例一条都不失效。测试侧三个 helper `_dispatch` / `_qlocal` / `_qworker`
+（都是 `replace(<当前端口>, **over)`，可连调）。
+
+**本刀抓到的真 bug**：第一版把 `node_ping` 也收进 `DISPATCH`，8 个回场用例立刻红 ——
+`dispatch._probe` 与 `queue_local.rescan_nodes` 的 `ping_nodes_parallel` 共用
+`common.distribution.node_ping`，只收派发器这一半 = 回场探活打真端点（`a97.local` 解析失败）⇒
+节点永不回场、`nodeRearmLimit` 上界用例等不到收工信号。据此把 `node_ping` 从端口里**退出**
+（写进 `DispatchPorts` docstring），测试侧继续打全局单点。这是「多宿主动词不许单边端口化」的
+第三条实例（前两条：`abort_active_requests` @ §565、`forget_weights_node` @ §565）。
+
+**顺带修正（类型面）**：`EXEC.fetch_task` / `LANES.fetch_task` 原先注解 `tuple[dict, list]`，与
+真实现 `common.task_client.fetch_task -> tuple[dict, dict]` 不符；`QWORKER.fetch_task` 的
+`manifest, files = …` 一解包就被 `ty` 抓出 `files: list | dict`（`write_shard` 要 `dict`）。
+三处统一为 `tuple[dict, dict]`（返回面字段表仍无契约，见 §564 的口径）。
+
+**两处共享门禁跟着端口形态扩判（不是删断言）**：
+
+- `tests/common/test_dist_common_poll.py::test_transient_judgement_defined_once_and_wired` 原先记
+  `ast.unparse(n.func)`，端口形态下变成 `"QWORKER.refresh_weights or common.weights_client.refresh_weights"`
+  ⇒ `refresh_weights` 被误判「没接线」。新 `_callees` 对 BoolOp 展开**两个操作数**，并用注释钉住
+  「端口化不得合法摘掉接线」；判据方向反而更严（端口外的裸名也会被记）。
+- `tests/test_python_shape_budget.py`：`_queue_setup` 差两行过 150 ⇒ 池构造抽成模块级
+  `_make_local_pool()`（本就是一段独立的端口调用，不是为数字拆函数）。
+
+单文件 monkeypatch **26 → 20**（三个 helper 本体 + 17 处刻意保留，见下），全仓 G21
+**1,021 → 1,015**（266 文件；私有赋值 230/81、私有 import 1/1 不动）。
+
+刻意保留（都是**被测机制/跨宿主契约**，不是待迁耦合）：
+
+- `compute_code_hash` ×3 / `node_ping` ×2：`codehash_ref` 与回场探活跨模块共用的一致性判据。
+- `validate_result` / `write_shard` ×3：数据面契约 —— 用例包的是**真实现**，断言 callback 顺序与
+  materialize 透传；换成替身等于把被测行为换掉。
+- `forget_weights_node`：Q 层四宿主共用（§565 同因）。
+- `LocalLane.spawn` ×3 / `thread_for` ×1：并发机器本身（`local_slots` 的判据就是「何时起几条线程」）。
+- `log` ×3：日志闸按家分（`disp` / `ql` 各一份，rescan 线程持有自己的模块引用）。
+- `sibling_reuse.resolve_dir` ×1：§564 遗留项，仍是公开函数单点。
+
+遗留：本文件已不是族内第一；下一批按存量是 `test_notebook_runtime`（26）与
+`test_rollout_dispatch_resilience`（20，再收就得动上面那四类契约）。
+
+## §565 P0-8 第一百三十五刀：B 层通道机器的 `LANES` 端口（2026-12-04）
+
+`tests/trainer/test_batch_eval.py`（G21 单文件第二，**29**）里 22 处是四个能力的替身：
+`common.distribution.node_ping` / `common.weights_client.post_weights` /
+`common.task_client.fetch_task` / `trainer.batch_lanes.run_local_eval_game`——每个用例都在
+「知道那项能力此刻住在哪个名字下」。`trainer/batch_lanes.py` 新增 `LanesPorts` / `LANES`
+（frozen dataclass，零新增 `Any`），四个字段全部缺省 `None` + 调用点
+`(LANES.x or <模块全局>)(…)` 调用时解析 ⇒ `tests/` 其余文件里的 `patch common.*` 不失效。
+
+刻意**不收**：
+
+- `abort_active_requests`：同一单元收尾有**两个**调用点（机器 `_lane_settle` + 执行器
+  `_settle_unit`）。只收机器这一半 ⇒ 一半真断连、一半假计数；收两个就得再给执行器开一个
+  单字段端口，收益只有 1 处打桩。仍打 `common.distribution.abort_active_requests`。
+- `log` / `record_agent_meta`：日志闸按家分，`test_batch_runner_split` 的 `LANES_DI` 钉的就是
+  「成员里裸名读、零限定名」——它们仍原样。
+- `STUCK_GRACE_SEC` / `BUSY_BACKOFF_CAP_SEC`：机器独占常量，`LANES_CONSTS` 的裸名读取守卫是
+  「常量搬错家会在运行期炸」的判据；不端口化。
+
+**守卫同步（不是删断言）**：两处结构守卫按新的合法形态扩展，判据反而更严：
+
+- `test_batch_runner_split.py`：`_callee_forms` 现在数三种形态（裸名 / 端口形态
+  `(PORT.x or x)` / 限定名），`LANES_DI` 要求 `bare + ported > 0` 且 `qualified == 0`；
+  新增 `test_hub_verbs_are_called_through_the_lanes_port`：四个调用点必须是端口形态、
+  且 **零限定名直调**（`common.task_client.fetch_task(…)` 绕过端口 = 替身一半生效一半不生效）。
+  `LANES_IMPORTS` 登记 `collections.abc`（`Callable` 注解，stdlib）。
+- `test_batch_eval_wver.py`：`_callee_name` 认端口形态（左 = 端口字段，右 = 实现），wver 全量 sha
+  的判据不变；只认裸名会让本文件静默退化成 0 个调用点（`checked >= 3` 会红）。
+
+测试侧一个 helper `_lanes(monkeypatch, **over)`（`replace(bl.LANES, **over)`，可连调）。
+单文件 monkeypatch **29 → 8**（helper 1 + `Path.open` 1 + 四个 `log` 闸 + `STUCK_GRACE_SEC` +
+`abort_active_requests`），全仓 G21 **1,042 → 1,021**（266 文件；私有赋值 / 私有 import 不动）。
+全量 nn 门禁（ruff + ty + pytest 全量，64s）绿；`tests/trainer` 946 passed、
+`test_whitebox_mutation_budget` / `test_batch_runner_split` / `test_batch_eval_wver` 单跑全绿。
+
+遗留：`test_batch_eval` 已不再是本族第一；下一批按存量是 `test_notebook_runtime`（26）与
+`test_rollout_dispatch_resilience`（26）。
+
+## §564 P0-8 第一百三十四刀：C 层评估三端口（`ED` / `EXEC` / `YIELD`）（2026-12-04）
+
+`tests/trainer/test_eval_dispatch_resilience.py`（G21 单文件存量第一，**34**）里，22 处打在
+三个生产模块的**公开函数名**上：派发器（`ed.log` / `run_local_eval_game` / `eval_row` /
+`append_jsonl` / `EVAL_TASK_ATTEMPTS_TRANSIENT`）、执行面（`common.task_client.fetch_task` /
+`common.weights_client.refresh_weights` / `common.distribution.forget_weights_node`）、
+让位判据（`eval_yield.REQUEUE_BACKOFF_*` / `SOFT_COMEBACK_FIRST_SEC`）。本刀按**宿主**分三家
+收端口（不做「一个端口穿透三个模块」——那会把「谁负责取活」从代码里抹掉）：
+
+- `trainer/eval_dispatch.py` → `EvalPorts` / `ED`（frozen dataclass，零新增 `Any`）：
+  `ping_nodes_parallel` / `post_weights_parallel` / `abort_active_requests` /
+  `run_local_eval_game` / `eval_row` / `append_jsonl` / `log` / `attempts_transient_max`
+  （后者缺省 `None` ⇒ 读 `EVAL_TASK_ATTEMPTS_TRANSIENT`）。
+- `worker/eval_exec.py` → `ExecPorts` / `EXEC`：`fetch_task`（返回面仍写裸 `dict` / `list`
+  —— 它的字段表还没有契约）、`refresh_weights`、`forget_weights_node`。
+- `worker/eval_yield.py` → `YieldPorts` / `YIELD`：三个节拍常量。**手写类 + `__slots__`，
+  不是 dataclass**：本模块是零依赖叶子（`test_eval_yield_split` 的 import 闭集守卫），
+  `from dataclasses import dataclass` 正是那多出来的一个 import。
+
+三个字段一律缺省 `None` + 调用点 `(PORT.x or <模块全局>)`**调用时**解析 ⇒ 其余测试文件里仍在
+patch `common.*` / `ed.*` 的用例一条都不失效（抄值 = 悄悄变成空操作，是本仓踩过的坑）。
+
+刻意不收（写进 `EvalPorts` docstring）：`node_ping` —— 并行 fan-out 本身是
+`test_gate_pings_nodes_in_parallel` 的判据，换成串行替身等于把被测行为换掉；
+`compute_code_hash` —— `codehash_ref` 两个模块共读的一致性判据，不是派发器的能力；
+`EvalRound.arm_window` / `EvalArbiter.register` —— 真对象上的公开方法，用例要看的就是
+「谁在何时调它」。
+
+测试侧三个 helper：`_ed` / `_exec`（`replace(<当前端口>, **over)`，同一用例可连续调用，
+后一次只改点名字段）、`_yield_secs`（显式三参，`YieldPorts` 没有 `replace`）。单文件
+monkeypatch **34 → 12**（3 个 helper 本体 + 2 `compute_code_hash` + 2 `node_ping` +
+2 `arm_window` + 2 `register` + 1 `sibling_reuse.resolve_dir`），全仓 G21 **1,064 → 1,042**
+（266 文件；私有赋值 230/81、私有 import 1/1 不动）。
+
+遗留（下一刀候选）：`sibling_reuse.resolve_dir`（同族公开函数，可收进该模块端口）；
+`test_eval_dispatch_resilience` 已不再是单文件第一 —— 接下去是 `test_batch_eval`（29，
+`batch_lanes` 的 `post_weights` / `fetch_task` / `node_ping`）。
+
 ## §560–§563 P0-8 第一百三十~一百三十三刀：收尾四文件收口成 `_set`（2026-12-04）
 
 同型收尾第七批（**生产端全部零改动**）：`tests/trainer/test_loop_park.py`

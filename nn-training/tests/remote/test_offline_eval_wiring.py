@@ -52,6 +52,16 @@ def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
     monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(**fields))
 
 
+def _cloud_eval(monkeypatch: pytest.MonkeyPatch, fn) -> None:
+    """云机评估执行者换 `fn`（7 个用例共用；原先每处各改一次模块全局）。"""
+    monkeypatch.setattr(offline_eval, "run_cloud_eval", fn)
+
+
+def _cores(monkeypatch: pytest.MonkeyPatch, n: int) -> None:
+    """核数读数（`effective_cores` = 容器配额 / 亲和掩码的唯一来源）。"""
+    monkeypatch.setattr(pu, "effective_cores", lambda: n)
+
+
 def _course(**over: object) -> SimpleNamespace:
     base: dict = {
         "eval_stages": "0-1",
@@ -131,7 +141,7 @@ def test_cloud_eval_is_wired_as_a_background_runner(
         calls.append(spec)
         return {"ran": True, "it": spec.it}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", fake)
+    _cloud_eval(monkeypatch, fake)
     course = _course()
     ctx, logs = _run_ctx(tmp_path, eval_on_cloud=True, course=course)
     try:
@@ -195,7 +205,7 @@ def test_cloud_eval_weights_are_landed_before_the_exporter_parses_them(
         calls.append(spec)
         return {"ran": True, "it": spec.it}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", fake)
+    _cloud_eval(monkeypatch, fake)
     ctx, _logs = _run_ctx(tmp_path, eval_on_cloud=True, course=_course())
     store = ctx.store.root
     base = _wjson(1)
@@ -234,7 +244,7 @@ def test_cloud_eval_skips_the_round_when_the_delta_base_is_missing(
         calls.append(spec)
         return {"ran": True, "it": spec.it}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", fake)
+    _cloud_eval(monkeypatch, fake)
     ctx, _logs = _run_ctx(tmp_path, eval_on_cloud=True, course=_course())
     store = ctx.store.root
     orphan = wd.pack_weights_delta(_wjson(1), _wjson(2), base_sha=sha256_bytes(_wjson(1)))
@@ -263,10 +273,8 @@ def test_default_slots_does_not_reserve_for_the_planned_rollout_workers(
     其中 cores 走 `common.platform_utils.effective_cores`（容器配额/亲和掩码，**不是**宿主机的
     `os.cpu_count()`——见它那节的 224/96 事故）⇒ 用例 patch 的也是那个单一来源。
     """
-    monkeypatch.setattr(pu, "effective_cores", lambda: 40)
-    monkeypatch.setattr(
-        offline_eval, "run_cloud_eval", lambda spec: {"ran": True, "it": spec.it}
-    )
+    _cores(monkeypatch, 40)
+    _cloud_eval(monkeypatch, lambda spec: {"ran": True, "it": spec.it})
     ctx, logs = _run_ctx(
         tmp_path, eval_on_cloud=True, course=_course(), plan_workers=8
     )
@@ -290,7 +298,7 @@ def test_rollout_workers_default_is_the_same_formula_as_eval(
     为什么不能沿用计划里钉着的 `plan.workers`：那是**导出机**的规模（常在 8~16 核的本机导出），
     而整段是在云机（Kaggle TPU 会话 = 96 核配额）上跑的；两侧还交替跑，没理由互相预留。
     """
-    monkeypatch.setattr(pu, "effective_cores", lambda: 96)
+    _cores(monkeypatch, 96)
     ctx, _ = _run_ctx(tmp_path / "auto", plan_workers=8)
     assert ctx.rollout_workers == cpu_worker_slots(96) == 94, "计划里的 8 不参与缺省"
     # 显式给数就完全按它（不夹取、不重算）
@@ -324,11 +332,7 @@ def test_eval_landing_triggers_a_repost_of_that_round(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """评估落账 ⇒ 重投该轮（否则逐局行只能等段末 artifacts zip）。"""
-    monkeypatch.setattr(
-        offline_eval,
-        "run_cloud_eval",
-        lambda spec: {"ran": True, "it": spec.it, "settled": 2},
-    )
+    _cloud_eval(monkeypatch, lambda spec: {"ran": True, "it": spec.it, "settled": 2})
 
     class _Deliverer:
         def __init__(self) -> None:
@@ -366,7 +370,7 @@ def test_close_eval_drains_and_is_safe_when_disabled(
         release.wait(30)
         return {"ran": True}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", slow)
+    _cloud_eval(monkeypatch, slow)
     ctx, logs = _run_ctx(tmp_path / "on", eval_on_cloud=True, course=_course(eval_every=1))
     setup_cloud_eval(ctx)
     assert ctx.eval_runner is not None
@@ -401,7 +405,7 @@ def test_maybe_cloud_eval_waits_for_the_round_so_the_two_legs_really_alternate(
         release.wait(30)
         return {"ran": True, "settled": 1}
 
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", slow)
+    _cloud_eval(monkeypatch, slow)
     # patch 面 = `remote.plan_run`：`EVAL_ALTERNATE_WAIT_SEC` 由**引擎**读（`_drain_cloud_eval`
     # 是引擎的函数），`run_loop` 是入口门面、不转发引擎的模块全局（分档见
     # `tests/remote/test_plan_run_split.py`：patch 门面 = 静默空操作，所以这里改指真家）。
@@ -756,9 +760,7 @@ def test_backfeed_body_includes_eval_rows_for_the_round(tmp_path: Path) -> None:
     assert sent[0]["it"] == 2 and sent[0]["weights_json"]
 
 
-def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(tmp_path: Path) -> None:
     """已投递的轮次仍可被**重投**（评估后到的读数）——hub 幂等但会并账。"""
     import threading
 
@@ -778,10 +780,13 @@ def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
             reposted.set()
         return 200, b"{}"
 
-    def probe(force: bool = False) -> bool:
-        return True
+    class _ProbeOk(OfflineDeliverer):
+        """探活不是本用例的被测面（不真打网络）；后台线程由公开 `start()` 启动。"""
 
-    d = OfflineDeliverer(
+        def probe(self, force: bool = False) -> bool:
+            return True
+
+    d = _ProbeOk(
         OfflineDelivererSpec(
             base_url="https://h",
             token="t",
@@ -792,8 +797,6 @@ def test_deliverer_reposts_a_delivered_round_for_late_eval_rows(
             log=_quiet,
         )
     )
-    # 探活不是本用例的被测面（不真打网络）；后台线程由公开 start() 启动。
-    monkeypatch.setattr(d, "probe", probe)
     d.start()
     try:
         sent_n = d._sync()

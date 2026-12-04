@@ -46,6 +46,35 @@ from worker.reports import combine_reports
 from worker.sibling_reuse import reuse_rollout, rollout_sources
 
 
+@dataclass(frozen=True)
+class QueueLocalPorts:
+    """本机腿/重握手面对 hub 的三个动词缝（P0-8 第一百三十六刀，2026-12-04）。
+
+    三处调用点原先只能打 `common.weights_client.post_weights` /
+    `common.task_client.cancel_task` / `common.distribution.abort_active_requests`
+    （`test_rollout_dispatch_resilience` 一文件 4 处）：用例知道实现名，而不是
+    「本模块需要哪项能力」。
+
+    字段缺省 `None` ⇒ 调用点 `(QLOCAL.x or common.…)` **调用时**解析，其余测试文件里
+    的直接 patch 不失效。
+
+    刻意**不收**：`forget_weights_node`（Q 层四个模块都有调用点，只收本模块会让替身
+    一半生效一半不生效；仍由 `common.distribution` 的单点 patch 覆盖）、`log`（日志闸按家分，
+    本模块 100+ 个日志点）、`_thread_for` / `LocalLane.spawn`（并发机器本身）。
+    """
+
+    #: 单节点权重下发（option 冻结层 + 训练头层同源）→ `'kept' | 'purged'`。
+    post_weights: Callable[..., str] | None = None
+    #: alloc-timeout 的远端取消（fail-open：拿不到 taskKey 就跳过）。
+    cancel_task: Callable[..., bool] | None = None
+    #: 同一任务其余在飞副本的断连（返回待关条数）。
+    abort_active_requests: Callable[..., int] | None = None
+
+
+#: 生产缺省端口（全部走调用时解析）。
+QLOCAL: QueueLocalPorts = QueueLocalPorts()
+
+
 def _thread_for(target, args):
     """采样线程工厂（单测注入点）：门禁并行时 `Thread.start()` 会抛 `can't start new thread`。"""
     name = getattr(target, "__name__", "worker")
@@ -704,7 +733,7 @@ def _rescan_push_weights(spec: RescanPushSpec) -> str | None:
     try:
         # 先冻结层、再训练头层（与 `queue_worker._push_need` 同序）；两层都成功才补孵。
         if option_wver:
-            common.weights_client.post_weights(
+            (QLOCAL.post_weights or common.weights_client.post_weights)(
                 common.weights_client.PostWeightsSpec(
                     url=n["url"],
                     auth_key=n.get("authKey", ""),
@@ -715,7 +744,7 @@ def _rescan_push_weights(spec: RescanPushSpec) -> str | None:
                     kind="option",
                 )
             )
-        return common.weights_client.post_weights(
+        return (QLOCAL.post_weights or common.weights_client.post_weights)(
             common.weights_client.PostWeightsSpec(
                 url=n["url"],
                 auth_key=n.get("authKey", ""),
@@ -1111,7 +1140,7 @@ def abort_other_tags(tags: set[str], current: str | None) -> None:
     aborted**（旧实现把成功那份也标了，下一波 tag 从 a1 重来时整批瞬断）。"""
     for tag in tags:
         if tag != current:
-            common.distribution.abort_active_requests(tag)
+            (QLOCAL.abort_active_requests or common.distribution.abort_active_requests)(tag)
 
 
 def remember_task_key(target: dict | None, key: str) -> None:
@@ -1175,7 +1204,8 @@ def _cancel_remote_targets(targets: list[dict], log: Any) -> None:
         if not key:
             continue
         tried += 1
-        if common.task_client.cancel_task(str(t.get("url") or ""), str(t.get("auth") or ""), key):
+        cancel = QLOCAL.cancel_task or common.task_client.cancel_task
+        if cancel(str(t.get("url") or ""), str(t.get("auth") or ""), key):
             ok += 1
     if tried:
         log(f"[dist] alloc-timeout: cancelled {ok}/{tried} remote task(s)")
@@ -1242,7 +1272,8 @@ def reap_alloc_timeouts(spec: ReapSpec) -> int:
     # 关掉超时那一份的 HTTP 响应（异步轮询会立刻抛；同步请求若已拿到响应头也能被
     # reset）。关不到的部分由原请求自己的 timeout 兜底——至少不再让 reaper 被
     # 竞速副本反复「续命」。
-    aborted = sum(common.distribution.abort_active_requests(tag) for tag in tags)
+    abort = QLOCAL.abort_active_requests or common.distribution.abort_active_requests
+    aborted = sum(abort(tag) for tag in tags)
     log(
         f"[dist] alloc-timeout: aborted {aborted}/{len(tags)} "
         "in-flight request(s) — the re-queued copy is the only live one"

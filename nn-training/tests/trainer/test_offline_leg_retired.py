@@ -37,6 +37,7 @@ from common.protocol import (
     ProtocolError,
     normalize_manifest,
 )
+from common.warn_once import WarnOnce
 from hub.queue import make_hub_queue
 from hub.server import make_server
 from hub.store import make_job_store
@@ -247,8 +248,34 @@ def _lrs(
     import trainer.loop_round_steps as lrs
 
     monkeypatch.setattr(lrs, "log", log)
-    monkeypatch.setattr(lrs.common.distribution, "load_dist_config", lambda: {})
-    monkeypatch.setattr(lrs, "course_hold_facts", _facts(held=held, lapsed=lapsed))
+    monkeypatch.setattr(
+        lrs,
+        "STEPS",
+        lrs.StepsPorts(
+            hold_facts=_facts(held=held, lapsed=lapsed),
+            load_dist_config=lambda: {},
+        ),
+    )
+
+
+def _transport(monkeypatch: pytest.MonkeyPatch, lines: list[str], *, dist=None) -> None:
+    """`loop_transport` 的四件外部事实：日志 / rl-config / 两张去重桶。
+
+    原先分别是 5 处 patch，其中两处改的是 `common.log` / `common.distribution` 的**模块对象**
+    （全仓共享）；换一份干净 `WarnOnce` 也只能靠换模块属性（它没有 `clear()`）。
+    """
+    from trainer import loop_transport as lt
+
+    monkeypatch.setattr(
+        lt,
+        "TRANSPORT",
+        lt.TransportPorts(
+            log=lines.append,
+            load_dist_config=lambda: dist,
+            retired=WarnOnce(),
+            restore=WarnOnce(),
+        ),
+    )
 
 
 def _bare_steps(*, held: bool = True) -> Any:
@@ -388,16 +415,17 @@ def test_infinite_course_exports_an_open_ended_segment(
         """哨兵：走到 `build_plan` = 过了「无限课」那道闸。"""
 
     lines: list[str] = []
-    monkeypatch.setattr(lx, "log", lines.append)
     seen: list[PlanSpec] = []
 
     def _fake_build_plan(spec: PlanSpec) -> dict:
         seen.append(spec)
         raise _ReachedPlanError
 
-    monkeypatch.setattr("worker.plan.build_plan", _fake_build_plan)
-    monkeypatch.setattr("worker.iter_job.build_iter_spec", lambda *a, **kw: {"k": 1})
-    monkeypatch.setattr(lx.common.distribution, "weights_fingerprint", lambda _o: "w" * 64)
+    class _NoVolumePlan(BundleExporter):
+        """只钉控制流：动态采集块不参与本用例（原先用实例级 monkeypatch）。"""
+
+        def volume_plan_block(self, it: int) -> dict | None:
+            return None
     steps_x = _bare_steps()
     steps_x.args.iters = 0
     steps_x.args.out = "w.json"  # 起点权重（指纹函数已被替身，不真读盘）
@@ -406,8 +434,15 @@ def test_infinite_course_exports_an_open_ended_segment(
     steps_x.traj_root = Path(".").resolve()
     steps_x.jsonl_path = None
     steps_x.bun = "bun"
-    exporter = BundleExporter(steps_x)
-    monkeypatch.setattr(exporter, "volume_plan_block", lambda _it: None)  # 替身：只钉控制流
+    exporter = _NoVolumePlan(
+        steps_x,
+        ports=lx.ExportPorts(
+            log=lines.append,
+            weights_fingerprint=lambda _o: "w" * 64,
+            build_iter_spec=lambda *a, **kw: {"k": 1},
+            build_plan=_fake_build_plan,
+        ),
+    )
     # `_bare_steps()` 是**裸** `RoundSteps`（MRO 没拼）：P0-1 第三刀后导出实现住
     # `BundleExporter`，所以显式构造协作对象（组合根才是生产形态）。
     with pytest.raises(_ReachedPlanError):
@@ -473,12 +508,10 @@ def test_retired_run_source_is_tolerated_not_bricked(monkeypatch: pytest.MonkeyP
     为什么不能拒启：一份残留配置（控制台旧版本写的，或人手改的）会让那门课永远停在原地，
     而日志里只有一个「未知取值」——那正是「配置删字段」那个坑的镜像。
     """
-    from common import log as common_log
     from trainer import loop_transport as lt
 
     lines: list[str] = []
-    monkeypatch.setattr(lt, "RETIRED_SOURCE", lt.WarnOnce())  # 每个用例一份干净的去重桶
-    monkeypatch.setattr(common_log, "log", lines.append)
+    _transport(monkeypatch, lines, dist={"courses": {"c5-gae": {"rollout_src": "run"}}})
 
     # CLI 与 rl-config 两条入口都要容忍（一条拒启就够 brick 一门课）
     assert lt.rollout_source(SimpleNamespace(rollout_src="run", course_path="")) == "local"
@@ -487,11 +520,6 @@ def test_retired_run_source_is_tolerated_not_bricked(monkeypatch: pytest.MonkeyP
     assert lt.rollout_source(SimpleNamespace(rollout_src="run", course_path="")) == "local"
     assert len(lines) == n, "同一（课, 值）只喊一次：`rollout_source` 每轮都被问"
 
-    monkeypatch.setattr(
-        lt.common.distribution,
-        "load_dist_config",
-        lambda: {"courses": {"c5-gae": {"rollout_src": "run"}}},
-    )
     assert (
         lt.rollout_source(SimpleNamespace(rollout_src="auto", course_path="curricula/c5-gae.jsonc"))
         == "local"
@@ -510,12 +538,13 @@ def test_explicit_rollout_src_declares_restore_unsupported(
     ★M2：这条契约现在只剩 `node`（`run` 已退役、走 `_note_retired_source` 那一条路）。
     同一（课, 实测值）去重——`rollout_source` 每轮都会被问一次。
     """
-    from common import log as common_log
     from trainer import loop_transport as lt
 
     lines: list[str] = []
-    monkeypatch.setattr(lt, "RESTORE_UNSUPPORTED", lt.WarnOnce())
-    monkeypatch.setattr(common_log, "log", lines.append)
+    _transport(monkeypatch, lines)
+    # `WarnOnce` 有 `__len__` ⇒ 空桶是**假值**：端口回退不能写 `port.restore or 模块桶`，
+    # 否则空端口桶会被静默跳过（2026-12-04 实测：前一用例先污染模块桶就红）。
+    lt.RESTORE_UNSUPPORTED.mark(("c5-gae", "node"))
 
     args = SimpleNamespace(rollout_src="node", run_iters=0, course_path="curricula/c5-gae.jsonc")
     assert lt.rollout_source(args) == "node"
@@ -646,10 +675,8 @@ def test_fallback_note_is_deduped_by_reason_not_by_the_whole_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """去重键 = 原因：静默分钟数每轮都在变，拿整句去重会让日志每轮刷一行。"""
-    import trainer.loop_round_steps as lrs
-
     lines: list[str] = []
-    monkeypatch.setattr(lrs, "log", lines.append)
+    _lrs(monkeypatch, log=lines.append)
     steps = _bare_steps()
     steps._fallback_note = ""
     steps._note_collect_fallback(FALLBACK_HOLD_STALE, 6_780.0, "")
@@ -679,18 +706,15 @@ def test_node_volume_conflict_falls_back_without_any_hold_history(
 
 
 def test_remote_iter_skips_the_round_instead_of_killing_the_course(
-    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """`_remote_iter` 的兜底守卫：不再 `SystemExit`（整课下线），只跳本轮。"""
-    import trainer.loop_remote_drive as drive
-
-    lines: list[str] = []
-    monkeypatch.setattr(drive, "log", lines.append)
     from trainer.loop_remote_drive import RemoteDrive
 
     host: Any = SimpleNamespace(args=SimpleNamespace(target_transitions=24576))
     assert RemoteDrive(host).remote_iter(1, []) == ROUND_SKIP
-    assert lines, "冲突必须响亮地喊一声（ERROR 行）——静默跳过等于把配置错藏起来"
+    out = capsys.readouterr().out
+    assert "不相容" in out, f"冲突必须响亮地喊一声——静默跳过等于把配置错藏起来：{out!r}"
 
 
 def test_step_rollout_propagates_the_skip_and_does_not_fall_into_ppo() -> None:

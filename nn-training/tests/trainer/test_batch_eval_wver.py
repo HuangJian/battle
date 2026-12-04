@@ -29,13 +29,30 @@ LANES_SRC = Path(__file__).resolve().parents[2] / "trainer" / "batch_lanes.py"
 WVER_CALLS = ("fetch_task", "run_local_eval_game")
 
 
-def _callee_name(node: ast.Call) -> str:
-    f = node.func
-    if isinstance(f, ast.Name):
-        return f.id
-    if isinstance(f, ast.Attribute):
-        return f.attr
+def _callee_name_of(node: ast.expr) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
     return ""
+
+
+def _callee_name(node: ast.Call) -> str:
+    """被调名；端口形态 `(PORT.x or <实现>)(…)` 取**实现**那一支的名字。
+
+    2026-12-04（P0-8 第一百三十五刀）：`fetch_task` / `run_local_eval_game` 的调用点改走
+    `LANES` 端口（`(LANES.fetch_task or common.task_client.fetch_task)(…)`）。判据关心的是
+    「这一拍在调 fetch_task、wver 是不是全量」，不是「它从端口还是模块全局来」——
+    只认裸名会让本文件静默退化成 0 个调用点（下面的 `checked >= 3` 会红，不算静默）。
+    """
+    f = node.func
+    if isinstance(f, ast.BoolOp) and isinstance(f.op, ast.Or):
+        for side in f.values:
+            name = _callee_name_of(side)
+            if name:
+                return name
+        return ""
+    return _callee_name_of(f)
 
 
 def _kw_or_pos(call: ast.Call, name: str, pos: int) -> ast.expr | None:

@@ -20,6 +20,7 @@ from __future__ import annotations
 import threading
 import time
 import types
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ import common.task_client
 import common.weights_client
 import trainer.dispatch as disp
 import trainer.queue_local as ql
+import trainer.queue_worker as qw
 from biz.reward_library import METRICS_VERSION
 from tests.helpers.toolchain import stub_toolchain
 from trainer.dispatch_state import DispatchSpec
@@ -49,6 +51,33 @@ GOOD_PING: dict[str, Any] = {
 
 def node_row(nid: str, c: int = 1) -> dict[str, Any]:
     return {"id": nid, "url": f"http://{nid}.local", "concurrency": c}
+
+
+def _patch(monkeypatch, target, **over: object) -> None:
+    """给一个模块/类装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。
+
+    20 处散装 patch 收成一处：目标都是**公开**模块属性或类方法，`target` 由调用点每次
+    显式点名（不装箱、不拆宿主），装配语义与逐条 `setattr` 完全一致。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
+# P0-8 第一百三十六刀：Q 层三个宿主的端口装配（都是 `replace(<当前端口>, **over)`，
+# 同一用例可连调：后一次保留前一次点名的替身）。发出去的仍然是「某宿主需要哪项能力」。
+def _dispatch(monkeypatch, **over: object) -> None:
+    """派发器（`trainer.dispatch`）的探活 + 三条 rollout 腿。"""
+    _patch(monkeypatch, disp, DISPATCH=replace(disp.DISPATCH, **over))
+
+
+def _qlocal(monkeypatch, **over: object) -> None:
+    """本机腿（`trainer.queue_local`）的 hub 三动词。"""
+    _patch(monkeypatch, ql, QLOCAL=replace(ql.QLOCAL, **over))
+
+
+def _qworker(monkeypatch, **over: object) -> None:
+    """队列消费者（`trainer.queue_worker`）的 hub 三动词。"""
+    _patch(monkeypatch, qw, QWORKER=replace(qw.QWORKER, **over))
 
 
 class Harness:
@@ -110,28 +139,28 @@ class Harness:
         self.games = games
         self.local_slots = local_slots
         # 本机腿的测试统一打桩：不启真 bun、不建长驻池。
-        monkeypatch.setattr(disp, "make_local_pool", lambda *a, **k: None)
-        monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "deadbeef")
+        _dispatch(monkeypatch, make_local_pool=lambda *a, **k: None)
+        _patch(monkeypatch, common.codehash, compute_code_hash=lambda: "deadbeef")
         stub_toolchain(monkeypatch, disp, "1.1.0")
-        monkeypatch.setattr(
+        # 探活**不走**端口：派发器与 `queue_local.rescan_nodes` 共用
+        # `common.distribution.node_ping`（只收一半 = 回场用例看不到动画上的节点）。
+        _patch(
+            monkeypatch,
             common.distribution,
-            "node_ping",
-            ping_fn or (lambda *a, **k: dict(GOOD_PING)),
+            node_ping=ping_fn or (lambda *a, **k: dict(GOOD_PING)),
+            validate_result=lambda manifest, files, wver, pairs, seen: "",
+            write_shard=lambda *a, **k: {},
         )
-        monkeypatch.setattr(common.weights_client, "post_weights", lambda *a, **k: "kept")
-        monkeypatch.setattr(
-            common.distribution, "validate_result", lambda manifest, files, wver, pairs, seen: ""
-        )
-        monkeypatch.setattr(common.distribution, "write_shard", lambda *a, **k: {})
-        monkeypatch.setattr(disp, "log", self.logs.append)
+        _qlocal(monkeypatch, post_weights=lambda *a, **k: "kept")
+        _patch(monkeypatch, disp, log=self.logs.append)
         # rescan 线程在自己的模块里持有 log 引用（trainer.queue_local.log），单 patcher 不够。
-        monkeypatch.setattr(ql, "log", self.logs.append)
+        _patch(monkeypatch, ql, log=self.logs.append)
 
         def fake_refresh(spec: common.weights_client.RefreshWeightsSpec) -> bool:
             self.refreshed.append({**vars(spec), "node": spec.node["id"]})
             return True
 
-        monkeypatch.setattr(common.weights_client, "refresh_weights", fake_refresh)
+        _qworker(monkeypatch, refresh_weights=fake_refresh)
 
         def fake_post(nodes, iter_id, wver, weights_bytes, timeout, kind="rollout", hooks=None):
             self.post_log.append((kind, self.fetch_n[0]))
@@ -150,7 +179,7 @@ class Harness:
                 out.append(nd)
             return out
 
-        monkeypatch.setattr(common.weights_client, "post_weights_parallel", fake_post)
+        _qworker(monkeypatch, post_weights_parallel=fake_post)
 
     def run(
         self,
@@ -167,7 +196,7 @@ class Harness:
             self.fetch_n[0] += 1
             return fetch(*a, **k)
 
-        self.mp.setattr(common.task_client, "fetch_task", counted)
+        _qworker(self.mp, fetch_task=counted)
         pairs = [(2000, i + 1) for i in range(self.games)]
         return disp.RolloutDispatcher(
             DispatchSpec(
@@ -203,7 +232,7 @@ class Harness:
             if "回场上界" in msg and "已用尽" in msg:
                 halt.set()
 
-        monkeypatch.setattr(ql, "log", _sink)
+        _patch(monkeypatch, ql, log=_sink)
         return halt
 
     def manifest(self) -> dict:
@@ -245,7 +274,7 @@ def test_on_shard_gets_the_memory_bytes_before_the_disk_write(tmp_path, monkeypa
         real_write_shard(files, man, out, on_receive, **kw)
         order.append(("write_shard", Path(out).name))
 
-    monkeypatch.setattr(common.distribution, "write_shard", spy)
+    _patch(monkeypatch, common.distribution, write_shard=spy)
 
     def fetch(*_a, **_kw):
         files = {name: b"filler" for name in common.shard.SHARD_FILES}
@@ -350,7 +379,7 @@ def test_task_lost_404_requeues_without_tripping_node(tmp_path, monkeypatch) -> 
         forgotten.append(nid)
         return real_forget(nid, kind)
 
-    monkeypatch.setattr(common.distribution, "forget_weights_node", spy_forget)
+    _patch(monkeypatch, common.distribution, forget_weights_node=spy_forget)
     calls = {"n": 0}
 
     def fetch(*_a, **_kw):
@@ -577,8 +606,8 @@ def test_sibling_reuse_filters_tasks_before_any_dispatch(tmp_path, monkeypatch) 
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        sr, "resolve_dir", lambda raw: sib_root if str(raw) == str(sib.traj) else None
+    _patch(
+        monkeypatch, sr, resolve_dir=lambda raw: sib_root if str(raw) == str(sib.traj) else None
     )
     calls = {"n": 0}
 
@@ -694,8 +723,7 @@ def test_alloc_timeout_aborts_original_and_requeues(tmp_path, monkeypatch) -> No
         cancel_seen.set()
         return True
 
-    monkeypatch.setattr(common.distribution, "abort_active_requests", spy_abort)
-    monkeypatch.setattr(common.task_client, "cancel_task", spy_cancel)
+    _qlocal(monkeypatch, abort_active_requests=spy_abort, cancel_task=spy_cancel)
     release = threading.Event()
 
     def fetch(spec, *_a, **kw):
@@ -752,8 +780,8 @@ def test_local_slots_zero_spawns_no_local_threads(tmp_path, monkeypatch) -> None
         local_calls.append(spec.task)
         return h.manifest()
 
-    monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
-    monkeypatch.setattr(disp, "run_local_rollout", local_run)
+    _patch(monkeypatch, ql.LocalLane, spawn=spy_spawn)
+    _dispatch(monkeypatch, run_local_rollout=local_run)
 
     report = h.run(lambda *_a, **_k: (h.manifest(), {}))
 
@@ -776,8 +804,8 @@ def test_local_slots_caps_initial_local_threads(tmp_path, monkeypatch) -> None:
         spawned.append(n)
         real_spawn(self, n)
 
-    monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
-    monkeypatch.setattr(disp, "run_local_rollout", lambda *_a, **_k: h.manifest())
+    _patch(monkeypatch, ql.LocalLane, spawn=spy_spawn)
+    _dispatch(monkeypatch, run_local_rollout=lambda *_a, **_k: h.manifest())
 
     report = h.run(lambda *_a, **_k: (h.manifest(), {}))
 
@@ -807,8 +835,8 @@ def test_local_slots_zero_falls_back_when_remote_dead(tmp_path, monkeypatch) -> 
         local_calls.append(spec.task)
         return h.manifest()
 
-    monkeypatch.setattr(ql.LocalLane, "spawn", spy_spawn)
-    monkeypatch.setattr(disp, "run_local_rollout", local_run)
+    _patch(monkeypatch, ql.LocalLane, spawn=spy_spawn)
+    _dispatch(monkeypatch, run_local_rollout=local_run)
 
     def fetch(*_a, **_k):
         raise common.distribution.DistError(503, '{"error":"busy"}')
@@ -880,7 +908,7 @@ def test_reference_code_hash_prefers_self_node() -> None:
 
 def test_reference_code_hash_falls_back_to_workspace(monkeypatch) -> None:
     """self 不在候选表 ⇒ 回落本机现算（老行为不变）。"""
-    monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "local")
+    _patch(monkeypatch, common.codehash, compute_code_hash=lambda: "local")
     nodes = [{"id": "a97", "url": "http://a97:8443"}]
     assert common.codehash_ref.reference_code_hash(nodes, [("a97", {"codeHash": "aaa"})]) == "local"
 
@@ -893,7 +921,7 @@ def test_reference_code_hash_pings_only_self_when_no_probes(monkeypatch) -> None
         seen.append(url)
         return {"codeHash": "selfhash"}
 
-    monkeypatch.setattr(common.distribution, "node_ping", fake_ping)
+    _patch(monkeypatch, common.distribution, node_ping=fake_ping)
     nodes = [
         {"id": "a97", "url": "http://a97:8443"},
         {"id": "self", "url": "http://127.0.0.1:8443"},
@@ -913,7 +941,7 @@ def test_dirty_workspace_does_not_exclude_the_cluster(tmp_path, monkeypatch) -> 
         ping_fn=lambda *_a, **_k: dict(GOOD_PING, codeHash=cluster),
     )
     # 工作区现算的是「谁都没在跑」的那份（模拟本地改代码未 commit/push）
-    monkeypatch.setattr(common.codehash, "compute_code_hash", lambda: "d" * 64)
+    _patch(monkeypatch, common.codehash, compute_code_hash=lambda: "d" * 64)
 
     report = h.run(lambda *_a, **_k: (h.manifest(), {}))
 
@@ -950,7 +978,7 @@ def test_spawn_failure_rolls_back_so_rescan_can_retry(monkeypatch) -> None:
         t.start = start  # type: ignore[method-assign]
         return t
 
-    monkeypatch.setattr(ql, "thread_for", _factory)
+    _patch(monkeypatch, ql, thread_for=_factory)
     alive: list = []
     threads: list = []
     extra: list = []
@@ -1032,10 +1060,9 @@ def test_option_low_routes_to_capable_nodes(tmp_path, monkeypatch) -> None:
         ping_fn=lambda *a, **k: {**GOOD_PING, "optionLowRolloutSupport": True},
     )
     _option_low_harness(h)
-    h.mp.setattr(
-        disp,
-        "run_rollout",
-        lambda *a, **k: (_ for _ in ()).throw(
+    _dispatch(
+        h.mp,
+        run_rollout=lambda *a, **k: (_ for _ in ()).throw(
             AssertionError("capable 节点存在时不得整轮回本机")
         ),
     )
@@ -1068,7 +1095,7 @@ def test_option_low_no_capable_node_falls_back_loudly(tmp_path, monkeypatch) -> 
         seen["pairs"] = list(pairs)
         return {"games": len(pairs)}
 
-    h.mp.setattr(disp, "run_rollout", fake_local)
+    _dispatch(h.mp, run_rollout=fake_local)
 
     def fetch(*_a, **_kw):
         raise AssertionError("无 capable 节点时不得向 pool 派发")
@@ -1098,7 +1125,7 @@ def test_option_low_option_layer_failure_blocks_spawn(tmp_path, monkeypatch) -> 
         h.post_log.append((kind, h.fetch_n[0]))
         return [] if kind == "option" else list(nodes)
 
-    h.mp.setattr(common.weights_client, "post_weights_parallel", fake_post)
+    _qworker(h.mp, post_weights_parallel=fake_post)
 
     def fetch(*_a, **_kw):
         raise AssertionError("缺 option 层的节点不得孵化")

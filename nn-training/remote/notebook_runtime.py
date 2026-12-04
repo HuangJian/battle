@@ -34,6 +34,8 @@ from __future__ import annotations
 import glob
 import hashlib
 import http.client
+import importlib.metadata
+import importlib.util
 import json
 import math
 import os
@@ -180,10 +182,14 @@ def pid_alive(pid: int | None) -> bool:
 class NotebookPorts:
     """`run_notebook` / 两个 runner 与「进程世界」的缝（P0-8，2026-12-03）。
 
-    字段 = 一个能力：现在几点 / 等多久 / 起子进程 / 打本机端点 / 起 worker 监督器 /
-    判活 / 发信号。它们原先都是模块级属性（`nbr.time` / `nbr.subprocess.Popen` /
-    `nbr.os.kill` / `remote.worker.supervise_worker`），用例为每个推模式场景各改一遍 ——
-    等于把「本机怎么起进程」写进了几十个用例。
+    字段 = 一个能力：现在几点 / 等多久 / 起子进程 / 收子进程输出 / 打本机端点 /
+    起 worker 监督器 / 判活 / 发信号 / 找 cloudflared。它们原先都是模块级属性
+    （`nbr.time` / `nbr.subprocess.Popen` / `nbr.os.kill` / `remote.worker.supervise_worker`），
+    用例为每个推模式场景各改一遍 —— 等于把「本机怎么起进程」写进了几十个用例。
+
+    2026-12-04（第一百三十七刀）补两格：`capture`（探测子进程的输出面，原先只能
+    `setattr(nbr, "run_capture", …)`）与 `find_cloudflared`（推模式的依赖查找，原先只能
+    穿过 `push_tunnel` 去改 stdlib `shutil.which` —— 那是**整仓同一个模块对象**）。
 
     缺省全是真实现；测试只覆盖自己要的那一个（`tests/remote/test_notebook_runtime.py`
     的 `_proc(...)` 是唯一装配点）。
@@ -192,10 +198,12 @@ class NotebookPorts:
     now: Callable[[], float] = time.time
     sleep: Callable[[float], None] = time.sleep
     popen: Callable[..., object] = subprocess.Popen
+    capture: Callable[..., subprocess.CompletedProcess[str]] = run_capture
     urlopen: Callable[..., object] = _local_urlopen
     supervise: Callable[[list[str]], int] = _supervise_worker
     alive: Callable[[int], bool] = pid_alive
     kill: Callable[[int, int], None] = os.kill
+    find_cloudflared: Callable[..., str] = find_cloudflared
 
 
 #: 生产缺省端口。调用点只碰这个对象（`PROC.sleep(5)`），测试也打它（公开名）。
@@ -205,25 +213,49 @@ PROC: NotebookPorts = NotebookPorts()
 # ════════════════════════ 设备探测：backend → CUDA → TPU → CPU ════════════════════════
 
 
+def _read_cmdline(pid: int) -> str:
+    """读 `/proc/<pid>/cmdline`（`\0` → 空格；只读，不碰设备节点）。"""
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+
+
+@dataclass(frozen=True)
+class TpuPorts:
+    """TPU 占用扫描的三件**只读**环境事实：设备枚举 / fd 指向 / 进程 cmdline。
+
+    P0-8（2026-12-04）：`_tpu_holders` 原先直接摸 `glob.glob` / `os.readlink` /
+    `builtins.open`，用例只能 `monkeypatch.setattr(nbr.glob, …)` —— 而 `nbr.glob` 就是
+    stdlib 的**同一个模块对象**，假实现会漏进别的模块。收成端口后，测试只重绑本模块的
+    `TPU`，缺省实现逐字不变。
+    """
+
+    glob: Callable[[str], list[str]] = glob.glob
+    readlink: Callable[[str], str] = os.readlink
+    cmdline: Callable[[int], str] = _read_cmdline
+
+
+#: 生产缺省端口（真 /proc 与 /dev 扫描）。
+TPU: TpuPorts = TpuPorts()
+
+
 def _tpu_device_nodes() -> list[str]:
     """本 runtime 映射进来的 TPU 设备节点（只 glob 目录名，绝不 open）。"""
-    return sorted(glob.glob("/dev/vfio/*")) + sorted(glob.glob("/dev/accel*"))
+    return sorted(TPU.glob("/dev/vfio/*")) + sorted(TPU.glob("/dev/accel*"))
 
 
 def _tpu_holders() -> list[tuple[int, str, str]]:
     """谁正占着 TPU 设备节点（pid + 节点 + cmdline）；扫 /proc/*/fd，同样不 open 设备。"""
     out: list[tuple[int, str, str]] = []
-    for fdlink in glob.glob("/proc/[0-9]*/fd/*"):
+    for fdlink in TPU.glob("/proc/[0-9]*/fd/*"):
         try:
-            tgt = os.readlink(fdlink)
+            tgt = TPU.readlink(fdlink)
         except OSError:
             continue
         if not tgt.startswith("/dev/vfio"):
             continue
         pid = int(fdlink.split("/")[2])
         try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+            cmd = TPU.cmdline(pid)
         except OSError:
             cmd = "?"
         out.append((pid, tgt, cmd))
@@ -248,7 +280,7 @@ def _run_probe(log, code: str, what: str) -> dict | None:
     try:
         # run_capture 显式 UTF-8：这台机器上 torch 可能吐出带中文的 warning/错误行，
         # 裸 text=True 会在读线程里抛 UnicodeDecodeError ⇒ stdout 变成 None（§19）。
-        r = run_capture(CaptureSpec(cmd=[sys.executable, "-u", "-c", code], timeout=60))
+        r = PROC.capture(CaptureSpec(cmd=[sys.executable, "-u", "-c", code], timeout=60))
     except (OSError, subprocess.SubprocessError) as e:
         # 子进程起不来（`OSError`：解释器没了 / 权限）/ 超时（`TimeoutExpired` 是
         # `SubprocessError`）⇒ 探测失败按未知。**故意不含 `BaseException`**：原来那条宽捕
@@ -354,21 +386,28 @@ def _resolve_backend() -> str:
 
 @dataclass(frozen=True)
 class RuntimeProbes:
-    """notebook 侧「问本机」的四类能力（P0-8 第三代，2026-11-28）。
+    """notebook 侧「问本机」的六类能力（P0-8 第三代，2026-11-28）。
 
-    为什么收成一个对象：这四样都是**进程级的环境事实**（后端解析 / 两个设备探针 /
-    代理感知的 `urlopen`），用例原先靠 `monkeypatch.setattr(nbr, "_probe_cuda", …)`
-    逐个替换私有名 —— 实现改名就得改用例，而它们只是「这台机器长什么样」的读数。
+    为什么收成一个对象：这些全是**进程级的环境事实**（后端解析 / 两个设备探针 /
+    代理感知的 `urlopen` / torch_xla 装没装与版本），用例原先靠
+    `monkeypatch.setattr(nbr, "_probe_cuda", …)` 逐个替换私有名 —— 实现改名就得改用例，
+    而它们只是「这台机器长什么样」的读数。
 
     字段缺省 = 本模块的真实现；测试只覆盖自己要的那一个
     （`dataclasses.replace(nbr.PROBES, cuda=fake)`），其余仍是真代码。
     `backend()` 是一次**委托**（问 worker 的同一个函数），不是第二份判据。
+
+    2026-12-04（第一百三十七刀）：`find_spec` / `dist_version` 补上 torch_xla 那两支 ——
+    用例原先直接改 `importlib.util.find_spec` / `importlib.metadata.version`（进程级、
+    全仓共享的 stdlib 面），假实现会漏到任何同时在跑的 check。
     """
 
     backend: Callable[[], str] = _resolve_backend
     cuda: Callable[..., dict | None] = _probe_cuda
     paddle: Callable[..., dict | None] = _probe_paddle
     hub_open: Callable[..., OpenResponse] = _hub_open
+    find_spec: Callable[[str], object | None] = importlib.util.find_spec
+    dist_version: Callable[[str], str] = importlib.metadata.version
 
 
 #: 生产缺省端口。调用点只碰这个对象（`PROBES.cuda(log)`），测试也打它（公开名）。
@@ -451,10 +490,8 @@ def resolve_device(cfg: dict[str, Any], log) -> str:
         # ★ 2026-10-27：这条 FATAL 现在只在「torch **装了**（find_spec 看得到 ⇒ auto 选它）
         #   但 import 就崩」时触发。**没装** torch 的机器走不到这里 —— auto 已经落到 paddle。
         #   所以修法要给出两条路：修 torch，或让 auto 落到 paddle（卸掉这份坏 torch）。
-        import importlib.util as _iu
-
         try:
-            has_paddle = _iu.find_spec("paddle") is not None
+            has_paddle = PROBES.find_spec("paddle") is not None
         except (ImportError, ValueError):
             has_paddle = False
         raise SystemExit(
@@ -499,13 +536,10 @@ def resolve_device(cfg: dict[str, Any], log) -> str:
         log(f"  显式指定 {d} 与 CUDA 环境不符——按指定执行")
         return d
 
-    import importlib.metadata as md
-    import importlib.util as iu
-
-    if iu.find_spec("torch_xla") is not None:
+    if PROBES.find_spec("torch_xla") is not None:
         try:
-            xla_ver: str = md.version("torch_xla")
-        except md.PackageNotFoundError:
+            xla_ver: str = PROBES.dist_version("torch_xla")
+        except importlib.metadata.PackageNotFoundError:
             # 唯一合理的失败：`find_spec` 看见了但元数据缺（精简镜像）。别的错照抛 ——
             # 「版本未知」这句不许把本模块的 bug 也说成它。
             xla_ver = "（已安装，版本未知）"
@@ -1102,7 +1136,7 @@ def run_push_worker(cfg: dict[str, Any], log) -> int:
         return _wait_existing_serving(cfg, log, reg, already)
 
     # ── cloudflared 查找 / 自动安装（与离线 push 同一条实现：`remote/push_tunnel`）──
-    cf_bin = find_cloudflared(str(cfg.get("cloudflared_path") or ""), log=log)
+    cf_bin = PROC.find_cloudflared(str(cfg.get("cloudflared_path") or ""), log=log)
     if not cf_bin:
         return -2
 
