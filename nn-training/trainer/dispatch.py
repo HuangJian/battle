@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import random
-import secrets
 import threading
 import time
 from collections import deque
@@ -27,6 +25,7 @@ from common.log import log
 # 本地对局子进程的无窗口 spawn 由 `trainer.queue_local` 负责（Windows 下不弹黑色 cmd 抢焦点）。
 from common.proc import TOOLCHAIN
 from common.proc import version_mm as _mm
+from common.settings import run_id_from_env
 from remote import weights_standard
 from trainer.dispatch_state import DispatchSpec, DispatchState, admit_rollout_nodes
 from trainer.queue_local import (
@@ -57,7 +56,7 @@ from worker.sibling_reuse import reuse_rollouts
 # 杜绝 relaunch 后旧 run 未取结果与新 run 任务在 agent 侧混叠。
 # GPU 真机验证课（plan/replay-corpus.plan.md §6.6）：四档共用同一个 runId ⇒
 # `job_seed(runId,it,init_weights_fp)` 在档间可比；未给 env 时保持随机（旧行为逐字节不变）。
-RUN_ID = os.environ.get("NN_VERIFY_RUN_ID") or secrets.token_hex(8)
+RUN_ID = run_id_from_env()
 
 
 @dataclass(frozen=True)

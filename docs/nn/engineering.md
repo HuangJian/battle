@@ -117,6 +117,29 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §601 P1-5 第三批：`NN_VERIFY_RUN_ID` 收进 `common/settings.py`（G13 68/38 → 66/36，2026-12-05）
+
+按 §1710 的判据重测「同一根旋钮被 ≥2 个模块各解一次」：全仓只剩 **4** 个这样的旋钮——
+`NN_VERIFY_RUN_ID`、`NO_PROXY` / `no_proxy`、`PATH`。后三个不是欠账（`NO_PROXY` 是系统代理
+旋钮，两个读者各判一次是平台事实；`PATH` 是引导文件的系统变量，§25 已裁定不动）。
+
+`NN_VERIFY_RUN_ID` 是真重复：`trainer/dispatch.py:60` 与 `trainer/dispatch_queue.py:16`
+各自写了**逐字相同**的 `os.environ.get("NN_VERIFY_RUN_ID") or secrets.token_hex(8)`。
+它是 GPU 真机验证课的四档可比性开关（`plan/replay-corpus.plan.md` §6.6）：值相同则
+`job_seed(runId,it,…)` 档间可比；两份实现里谁把随机长度改掉都不会有任何测试变红。
+
+- `common/settings.py::run_id_from_env(env=None)`（`RUN_ID_ENV`）= 读 + 去空白 + 未设回落
+  `secrets.token_hex(8)`；形态与 `push_node_from_env` 一致（调用时读、`env=` 可注入）。
+  登记进 `MIGRATED_ENV`（G13 的单家判据自动覆盖它）。
+- 两个调用点改 import，随之删掉两个文件里已失效的 `os` / `secrets` import；
+  行为逐字不变（既有用例 `tests/trainer/test_verify_run_id.py` 钉的就是「env 同值则两处相等 /
+  未设则各自 16 hex 随机」两条）。
+- 新增行为用例 `tests/common/test_settings.py::test_run_id_is_stripped_or_random`
+  （去空白 / 空白回落随机 / 每次新随机不缓存），并把 `RUN_ID_ENV` 加进
+  `test_migrated_knobs_are_registered` 的闭集。
+- 读数：G13 直读 **68/38 → 66/36**（两个文件条目归零删除）；G21 / G5 / G14 未动。
+- 验证：聚焦 **16 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（7553 passed / 13 skipped）。
+
 ## §600 P0-8 第一百七十刀：组合根两个旧名壳改公开名（私有赋值 48/22 → 42/18，B 层清零，2026-12-05）
 
 §599 余下的 6 处「跨模块公开化」单独一刀做完：组合根上两个**旧名转发壳**改成公开名，

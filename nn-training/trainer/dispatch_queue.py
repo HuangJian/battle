@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
-import secrets
-
+from common.settings import run_id_from_env
 from trainer.dispatch_state import DispatchSpec
 
 # 本模块是**编排层**（`run_rollout_queue` 等），不是第二个 import 面：re-export 面已于
@@ -13,7 +11,8 @@ from trainer.dispatch_state import DispatchSpec
 
 # GPU 真机验证课（plan/replay-corpus.plan.md §6.6）：四档共用同一个 runId ⇒
 # `job_seed(runId,it,init_weights_fp)` 在档间可比；未给 env 时保持随机（旧行为逐字节不变）。
-RUN_ID = os.environ.get("NN_VERIFY_RUN_ID") or secrets.token_hex(8)  # runId 使 iterId 全局唯一（跨 relaunch 防混叠）
+# runId 使 iterId 全局唯一（跨 relaunch 防混叠）；旋钮解读见 `common.settings`。
+RUN_ID = run_id_from_env()
 
 
 def dispatches_jobs(args) -> bool:

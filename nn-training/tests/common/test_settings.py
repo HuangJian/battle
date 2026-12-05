@@ -20,9 +20,11 @@ from common.settings import (
     HUB_TOKEN_ENV,
     MIGRATED_ENV,
     PUSH_NODE_ENV,
+    RUN_ID_ENV,
     evalboard_data_root,
     hub_token_from_env,
     push_node_from_env,
+    run_id_from_env,
 )
 
 
@@ -60,6 +62,21 @@ def test_push_node_override_is_stripped_and_empty_means_absent() -> None:
     assert push_node_from_env({PUSH_NODE_ENV: "http://h/"}) == "http://h/"
 
 
+def test_run_id_is_stripped_or_random() -> None:
+    """去空白；未设 / 空白 ⇒ 随机 16 hex（`secrets.token_hex(8)`，旧行为逐字节不变）。"""
+    assert run_id_from_env({RUN_ID_ENV: "  replay-verify-s1 \n"}) == "replay-verify-s1"
+    for blank in ("", "   "):
+        got = run_id_from_env({RUN_ID_ENV: blank})
+        assert len(got) == 16 and got != "replay-verify-s1"
+    assert len(run_id_from_env({})) == 16
+    assert run_id_from_env({}) != run_id_from_env({})  # 每次新随机，不缓存
+
+
 def test_migrated_knobs_are_registered() -> None:
     """G13 的单家判据从 `MIGRATED_ENV` 取；新旋钮忘了登记 = 门禁静默放行。"""
-    assert set(MIGRATED_ENV) == {EVALBOARD_DATA_ENV, HUB_TOKEN_ENV, PUSH_NODE_ENV}
+    assert set(MIGRATED_ENV) == {
+        EVALBOARD_DATA_ENV,
+        HUB_TOKEN_ENV,
+        PUSH_NODE_ENV,
+        RUN_ID_ENV,
+    }
