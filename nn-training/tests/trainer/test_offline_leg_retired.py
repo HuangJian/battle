@@ -59,6 +59,16 @@ from worker.loop_round import (
 )
 from worker.plan import PlanSpec
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 # 2026-09-30（刀 4）：`biz/` 是 `rl/` 的纯逻辑半（搬家前就在扫描面里）⇒ 必须补上，
 # 否则本文件的「发布点 / 导出路径」枚举判据会静默少扫 64 个模块。
@@ -210,7 +220,7 @@ def test_worker_refuses_a_run_kind_job_before_any_download(
         download_calls.append(jid)
         raise AssertionError("不该下载：kind=run 必须在零下载之前被拒")
 
-    monkeypatch.setattr(W, "download_payload", _spy)
+    _set(monkeypatch, W, download_payload=_spy)
     with pytest.raises(ProtocolError) as ei:
         W.run_job(
             W.RunJobSpec(
@@ -247,11 +257,11 @@ def _lrs(
     """
     import trainer.loop_round_steps as lrs
 
-    monkeypatch.setattr(lrs, "log", log)
-    monkeypatch.setattr(
+    _set(monkeypatch, lrs, log=log)
+    _set(
+        monkeypatch,
         lrs,
-        "STEPS",
-        lrs.StepsPorts(
+        STEPS=lrs.StepsPorts(
             hold_facts=_facts(held=held, lapsed=lapsed),
             load_dist_config=lambda: {},
         ),
@@ -266,10 +276,10 @@ def _transport(monkeypatch: pytest.MonkeyPatch, lines: list[str], *, dist=None) 
     """
     from trainer import loop_transport as lt
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         lt,
-        "TRANSPORT",
-        lt.TransportPorts(
+        TRANSPORT=lt.TransportPorts(
             log=lines.append,
             load_dist_config=lambda: dist,
             retired=WarnOnce(),

@@ -34,6 +34,16 @@ from trainer import loop_serve
 from worker import course_args
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _args(**kw: Any) -> Namespace:
     """最小 args（含覆盖白名单里的字段 + 几个不该被碰的字段）。"""
     base: dict[str, Any] = {
@@ -62,7 +72,7 @@ def test_overlay_applies_only_the_whitelisted_keys(monkeypatch: pytest.MonkeyPat
     今天真白名单是空的（两人都退役）⇒ 装一个**探针键**（`workers`）来钉机制本身：
     「只有白名单里的键会被 setattr」这条契约不因为数据空了就失去守卫。
     """
-    monkeypatch.setattr(course_args, "COURSE_MACHINE_OVERRIDE_KEYS", ("workers",))
+    _set(monkeypatch, course_args, COURSE_MACHINE_OVERRIDE_KEYS=("workers",))
     lines: list[str] = []
     args = _args()
     cfg = {
@@ -128,7 +138,7 @@ def test_overlay_skips_keys_the_args_namespace_does_not_have(
 
     同样用探针白名单（今天真白名单是空的）——跳过分支是**下一条键**的护栏。
     """
-    monkeypatch.setattr(course_args, "COURSE_MACHINE_OVERRIDE_KEYS", ("gate_halt_mode",))
+    _set(monkeypatch, course_args, COURSE_MACHINE_OVERRIDE_KEYS=("gate_halt_mode",))
     lines: list[str] = []
     args = Namespace()  # 白名单键一个都没有（BC 解析器就是这个形状）
     applied = loop_serve.apply_course_machine_overrides(
@@ -144,12 +154,8 @@ def test_overlay_skips_keys_the_args_namespace_does_not_have(
 
 def test_overlay_reads_rl_config_through_one_seam(monkeypatch: pytest.MonkeyPatch) -> None:
     """不传 cfg 时走 `read_rl_config`（**唯一**读取点，也是用例的注入点）。"""
-    monkeypatch.setattr(course_args, "COURSE_MACHINE_OVERRIDE_KEYS", ("workers",))
-    monkeypatch.setattr(
-        course_args,
-        "read_rl_config",
-        lambda: {"courses": {"c5-tick": {"workers": 7}}},
-    )
+    _set(monkeypatch, course_args, COURSE_MACHINE_OVERRIDE_KEYS=("workers",))
+    _set(monkeypatch, course_args, read_rl_config=lambda: {"courses": {"c5-tick": {"workers": 7}}})
     args = _args()
     assert loop_serve.apply_course_machine_overrides(args, "c5-tick", None, log_fn=lambda _l: None) == [
         "workers"

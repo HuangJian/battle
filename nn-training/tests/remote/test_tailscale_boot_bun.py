@@ -48,6 +48,16 @@ from remote import (
     tailscale_boot,
 )
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 NN = Path(__file__).resolve().parents[2]
 IPYNB = NN / "ipynb"
 
@@ -223,8 +233,8 @@ def test_notebook_bun_goes_through_the_cache_aware_installer(
         calls.append((dict(cfg), Path(code_dir)))
         return str(Path(cfg["bin_cache_dir"]) / "bun")
 
-    monkeypatch.setattr(rollout_node, "NODE", replace(rollout_node.NODE, ensure_bun=fake_ensure_bun))
-    monkeypatch.setattr(common_proc, "bun_version", lambda *a, **k: "1.4.4")
+    _set(monkeypatch, rollout_node, NODE=replace(rollout_node.NODE, ensure_bun=fake_ensure_bun))
+    _set(monkeypatch, common_proc, bun_version=lambda *a, **k: "1.4.4")
     cache = tmp_path / "cache"
     code = tmp_path / "code"
     logs: list[str] = []
@@ -250,7 +260,7 @@ def test_ensure_replay_bun_is_never_fatal(
         calls.append("x")
         return ""
 
-    monkeypatch.setattr(rollout_node, "NODE", replace(rollout_node.NODE, ensure_bun=empty_ensure))
+    _set(monkeypatch, rollout_node, NODE=replace(rollout_node.NODE, ensure_bun=empty_ensure))
     logs: list[str] = []
     assert notebook_runtime.ensure_replay_bun({}, logs.append) == ""
     assert calls == [], "没有代码根的宿主（单测/嵌入）不该去装 bun"
@@ -262,7 +272,7 @@ def test_ensure_replay_bun_is_never_fatal(
     def boom(code_dir: Path, cfg: dict, log) -> str:
         raise OSError("network down")
 
-    monkeypatch.setattr(rollout_node, "NODE", replace(rollout_node.NODE, ensure_bun=boom))
+    _set(monkeypatch, rollout_node, NODE=replace(rollout_node.NODE, ensure_bun=boom))
     assert notebook_runtime.ensure_replay_bun({"code_dir": str(tmp_path / "c")}, logs.append) == ""
 
 

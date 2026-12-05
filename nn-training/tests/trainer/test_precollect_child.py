@@ -32,6 +32,16 @@ if str(ROOT) not in sys.path:
 from tests.subproc_util import run_utf8
 from trainer.collect_only import RUN_RL_ENTRY, collect_child_spec
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 夹具课程：`curricula/s-dodge.jsonc` 在仓里（与 `test_serve_wiring` 的 oracle 同款用法）。
 COURSE = "s-dodge"
 
@@ -137,8 +147,8 @@ def _run_rl_main_with_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, a
         dumped.update({k: repr(v) for k, v in vars(args).items() if not k.startswith("_")})
         raise SystemExit(0)  # 走到 dump 即达目的（echo 在真源码里就是短路返回）
 
-    monkeypatch.setattr(cfg, "echo_config", fake_echo)
-    monkeypatch.setattr(sys, "argv", ["trainer/run_rl.py", *argv])
+    _set(monkeypatch, cfg, echo_config=fake_echo)
+    _set(monkeypatch, sys, argv=["trainer/run_rl.py", *argv])
     with pytest.raises(SystemExit) as e:
         run_rl.main()
     assert e.value.code == 0
@@ -181,16 +191,24 @@ def test_cli_action_keys_still_conflict(tmp_path: Path, monkeypatch: pytest.Monk
     fixture.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("BCITY_RL_CONFIG", str(fixture))
     monkeypatch.chdir(ROOT)
-    monkeypatch.setattr(
-        cfg,
-        "echo_config",
-        lambda *a, **k: pytest.fail("不该走到 echo —— 冲突闸应该先拒"),
-    )
-    monkeypatch.setattr(
+    _set(monkeypatch, cfg, echo_config=lambda *a, **k: pytest.fail("不该走到 echo —— 冲突闸应该先拒"))
+    _set(
+        monkeypatch,
         sys,
-        "argv",
-        ["trainer/run_rl.py", "--course", COURSE, "--collect-only", "1", "--bc", "/tmp/x.json",
-         "--start-it", "2", "--iters", "1", "--echo-config"],
+        argv=[
+            "trainer/run_rl.py",
+            "--course",
+            COURSE,
+            "--collect-only",
+            "1",
+            "--bc",
+            "/tmp/x.json",
+            "--start-it",
+            "2",
+            "--iters",
+            "1",
+            "--echo-config",
+        ],
     )
     with pytest.raises(SystemExit) as e:
         run_rl.main()

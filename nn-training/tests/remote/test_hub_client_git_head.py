@@ -16,6 +16,16 @@ from remote import hub_client
 from remote.hub_client import HubClientError, git_head
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _Done:
     """`subprocess.CompletedProcess` 的最小面（`returncode` / `stdout`）。"""
 
@@ -25,7 +35,7 @@ class _Done:
 
 
 def test_git_head_returns_the_commit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hub_client, "run_capture", lambda *a, **k: _Done(0, "abc123\n"))
+    _set(monkeypatch, hub_client, run_capture=lambda *a, **k: _Done(0, "abc123\n"))
     assert git_head() == "abc123", "通道机器要的是裸 commit 串（不带换行）"
 
 
@@ -37,7 +47,7 @@ def test_git_head_keeps_the_cause_when_git_itself_fails(
     def _boom(*a: Any, **k: Any) -> Any:
         raise subprocess.TimeoutExpired(cmd="git rev-parse HEAD", timeout=30)
 
-    monkeypatch.setattr(hub_client, "run_capture", _boom)
+    _set(monkeypatch, hub_client, run_capture=_boom)
     with pytest.raises(HubClientError) as ei:
         git_head()
     assert isinstance(ei.value.__cause__, subprocess.TimeoutExpired), (
@@ -48,7 +58,7 @@ def test_git_head_keeps_the_cause_when_git_itself_fails(
 
 def test_git_head_reports_a_nonzero_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
     """「不是 git 仓库」是**另一条**成因（退出码），不该和「git 没装」混成一句。"""
-    monkeypatch.setattr(hub_client, "run_capture", lambda *a, **k: _Done(128, ""))
+    _set(monkeypatch, hub_client, run_capture=lambda *a, **k: _Done(128, ""))
     with pytest.raises(HubClientError) as ei:
         git_head()
     assert "128" in str(ei.value), f"要带上退出码，实际：{ei.value}"
@@ -56,6 +66,6 @@ def test_git_head_reports_a_nonzero_exit_code(monkeypatch: pytest.MonkeyPatch) -
 
 def test_git_head_rejects_an_empty_commit(monkeypatch: pytest.MonkeyPatch) -> None:
     """退出码 0 但输出空（半死的仓库）也是解析失败 —— 不能把空串当 commit 传下去。"""
-    monkeypatch.setattr(hub_client, "run_capture", lambda *a, **k: _Done(0, "   \n"))
+    _set(monkeypatch, hub_client, run_capture=lambda *a, **k: _Done(0, "   \n"))
     with pytest.raises(HubClientError):
         git_head()

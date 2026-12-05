@@ -16,6 +16,7 @@ eval 边界派发（假 eval 节点多图干净评估聚合）。
 from __future__ import annotations
 
 import gzip
+import importlib
 import json
 import sys
 import threading
@@ -45,6 +46,16 @@ from trainer import bc_loop
 from worker import bc_eval as bc_eval_mod
 from worker.bc_config import BcEvalBlock, load_bc_course
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 「没人听的端口」的约定地址（cfg 里那个 dead 节点）。
 DEAD_NODE_URL = "http://127.0.0.1:1"
 
@@ -65,7 +76,7 @@ def _fast_dead_node(monkeypatch: pytest.MonkeyPatch) -> None:
             return None
         return real(url, auth_key, *args, **kw)
 
-    monkeypatch.setattr(bc_eval_mod, "node_ping", fast)
+    _set(monkeypatch, bc_eval_mod, node_ping=fast)
 
 TOKEN = "test-token"
 COURSE_FP = "course-fp-e2e"
@@ -350,7 +361,7 @@ def test_e2e_bc_interrupt_resume_continue_and_zeroretrain(
                 "params": 6,
             }
 
-        monkeypatch.setattr("worker.train.bc.train", fake_train)
+        _set(monkeypatch, importlib.import_module("worker.train.bc"), train=fake_train)
         manifest = json.loads((jd / "manifest.json").read_text(encoding="utf-8"))
         result = worker_mod._run_bc_job(
             BcJobSpec(
@@ -386,7 +397,7 @@ def test_e2e_bc_interrupt_resume_continue_and_zeroretrain(
         def boom(ns: Any) -> dict[str, Any]:  # pragma: no cover — 必须不被调用
             raise AssertionError("resume 已达总 epoch，不得重训")
 
-        monkeypatch.setattr("worker.train.bc.train", boom)
+        _set(monkeypatch, importlib.import_module("worker.train.bc"), train=boom)
         # 期望终态 = hub resume 现有字节（B 的 on_epoch 最后一次上传的权重文件）
         _, resume_body = _http_json(base, f"/jobs/{jid}/resume")
         expected_final = decode_weights_json(str(resume_body["weights"]))
@@ -440,7 +451,7 @@ def test_e2e_wait_bc_round_ledger_ingest_and_eval(
     }
     try:
         real_sleep = time.sleep
-        monkeypatch.setattr(bc_loop.time, "sleep", lambda s: real_sleep(0.01))
+        _set(monkeypatch, bc_loop.time, sleep=lambda s: real_sleep(0.01))
 
         def fake_worker() -> None:
             for ep in (1, 2, 3, 4):

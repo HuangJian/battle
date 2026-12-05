@@ -26,6 +26,16 @@ from trainer.loop_plan import course_openable
 from worker.loop_scheduler import CourseQueue
 from worker.loop_tasks import Task, TaskResult
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 FIXTURE = "c4-dodge"  # 真课程文件（合法链）；内容复制进 tmp，改一个字就有对照
 
 
@@ -33,7 +43,7 @@ def _tmp_curricula(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """课程目录 + rl-config 夹具都重定向进 tmp（不读别人机器上的 rl-config.json）。"""
     curricula = tmp_path / "curricula"
     curricula.mkdir()
-    monkeypatch.setattr(course_resolve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, course_resolve, CURRICULA_DIR=curricula)
     fixture = tmp_path / "rl-config.fixture.json"
     fixture.write_text('{"rl": {}}', encoding="utf-8")
     monkeypatch.setenv("BCITY_RL_CONFIG", str(fixture))
@@ -91,7 +101,7 @@ def test_bc_course_is_out_of_scope_ok_true(tmp_path: Path, monkeypatch: pytest.M
     bc_dir = tmp_path / "curricula"
     bc_dir.mkdir()
     (bc_dir / "c-bc.bc.jsonc").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(bc_config, "CURRICULA_DIR", bc_dir)
+    _set(monkeypatch, bc_config, CURRICULA_DIR=bc_dir)
     assert course_openable("c-bc") == (True, "")
 
 
@@ -143,13 +153,13 @@ def test_build_rows_exports_openable_and_blocked(
     )
     sup = Supervisor(executor=_never, planner=lambda *a: [], capacities={})
 
-    monkeypatch.setattr(cluster, "course_openable", lambda _c: (False, "SystemExit: boom"))
+    _set(monkeypatch, cluster, course_openable=lambda _c: (False, "SystemExit: boom"))
     (blocked_row,) = cluster.build_rows(["c-x"], str(tmp_path), sup)
     assert blocked_row["openable"] == {"ok": False, "reason": "SystemExit: boom"}
     assert blocked_row["waiting"]["kind"] == "blocked"
     assert "boom" in blocked_row["waiting"]["text"]
 
-    monkeypatch.setattr(cluster, "course_openable", lambda _c: (True, ""))
+    _set(monkeypatch, cluster, course_openable=lambda _c: (True, ""))
     (ok_row,) = cluster.build_rows(["c-x"], str(tmp_path), sup)
     assert ok_row["openable"] == {"ok": True, "reason": ""}
     assert ok_row["waiting"]["kind"] != "blocked"

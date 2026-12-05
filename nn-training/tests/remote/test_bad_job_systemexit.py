@@ -31,6 +31,16 @@ import remote.worker_server as ws
 from common.protocol import ROLE_ONLINE
 from remote.worker_proc import HOT_RELOAD_EXIT
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JID = "0123456789abcdef"
 #: 现场原话（`worker/ppo/lazy_corpus.py`）：只在断言里用，不按它扫日志措辞。
 BAD_CORPUS = "[ppo] no RL shards found under /tmp/remote-worker/0123456789abcdef"
@@ -43,8 +53,8 @@ class _Uploader:
 
 def _quiet_seams(monkeypatch: pytest.MonkeyPatch) -> None:
     """把一轮里与「失败分类」无关的网络面剪掉（本文件只判分类）。"""
-    monkeypatch.setattr(job_round, "job_ready", lambda *a, **k: None)
-    monkeypatch.setattr(job_round, "start_cancel_watcher", lambda *a, **k: None)
+    _set(monkeypatch, job_round, job_ready=lambda *a, **k: None)
+    _set(monkeypatch, job_round, start_cancel_watcher=lambda *a, **k: None)
 
 
 def _pull_round(
@@ -61,7 +71,7 @@ def _pull_round(
         reported.append({"args": a, "kwargs": k})
         return True
 
-    monkeypatch.setattr(job_round, "report_job_failure", _report)
+    _set(monkeypatch, job_round, report_job_failure=_report)
 
     def _run_job(*_a: Any, **_k: Any) -> dict:
         raise boom
@@ -131,7 +141,7 @@ def test_push_leg_records_systemexit_and_keeps_serving(
     def _run_job(*_a: Any, **_k: Any) -> dict:
         raise SystemExit(BAD_CORPUS)
 
-    monkeypatch.setattr(ws, "run_job", _run_job)
+    _set(monkeypatch, ws, run_job=_run_job)
     state = ws.WorkerServerState(tmp_path / "work")
     msgs: list[str] = []
     # 2026-11-20 P0-3 第六刀：`_execute_job` 收单个只读 JobExecSpec（kw_only），

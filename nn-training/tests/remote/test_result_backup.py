@@ -39,6 +39,16 @@ from common.wire_codec import pack_result_v2
 from remote.job_fs import RESULT_BACKUP_DIR, backup_failed_result
 from remote.result_upload import ResultUploader
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 沙箱 safe-delete 配额耗尽时，把「删除没落地」判成**环境**而非回归（仓内既有约定）。
 _SKIP_BLOCKED = "沙箱 safe-delete 配额耗尽拦截删除（环境，非回归）——换 turn 重跑即绿"
 
@@ -60,8 +70,8 @@ def _sha16(result: dict) -> str:
 
 def test_ok_upload_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """① 成功回传 = 零备份（常态逐字不变）。"""
-    monkeypatch.setattr(job_round, "job_ready", lambda *a, **kw: None)
-    monkeypatch.setattr(job_round, "start_cancel_watcher", lambda *a, **kw: None)
+    _set(monkeypatch, job_round, job_ready=lambda *a, **kw: None)
+    _set(monkeypatch, job_round, start_cancel_watcher=lambda *a, **kw: None)
     uploader = ResultUploader(upload=lambda *a, **kw: 200, mode="sync", log=lambda _m: None)
     out = _round(tmp_path, uploader)
     assert out.uploaded is True
@@ -72,8 +82,8 @@ def test_ok_upload_writes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 def test_failed_upload_backs_the_wire_body_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """② 失败 ⇒ `<job_dir>/backup/it<N>-<jid>-<sha256:16>.result.v2`，内容**就是**线上体。"""
-    monkeypatch.setattr(job_round, "job_ready", lambda *a, **kw: None)
-    monkeypatch.setattr(job_round, "start_cancel_watcher", lambda *a, **kw: None)
+    _set(monkeypatch, job_round, job_ready=lambda *a, **kw: None)
+    _set(monkeypatch, job_round, start_cancel_watcher=lambda *a, **kw: None)
     msgs: list[str] = []
 
     def boom(*a: object, **kw: Any) -> int:

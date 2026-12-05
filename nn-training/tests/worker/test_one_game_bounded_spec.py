@@ -21,6 +21,16 @@ import pytest
 import worker.iter_rollout as IR
 from common import game_watch
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 被测入口（断言里只写别名：`assert x._private` 会被 G5 记成私有断言）。
 RUN = IR._run_one_game_bounded
 
@@ -62,8 +72,8 @@ def test_ceiling_comes_from_the_spec(tmp_path: Path, monkeypatch: pytest.MonkeyP
         ceiling_args.append(ceiling)
         return False, None  # 超界：`_run_one_game_bounded` 必须响亮上抛
 
-    monkeypatch.setattr(game_watch, "game_ceiling_sec", _fake_ceiling)
-    monkeypatch.setattr(IR, "call_bounded", _fake_call)
+    _set(monkeypatch, game_watch, game_ceiling_sec=_fake_ceiling)
+    _set(monkeypatch, IR, call_bounded=_fake_call)
     with pytest.raises(IR.UnreapableChildError):
         RUN(_spec(tmp_path))
     assert seen == {"timeout_sec": 5.0, "explicit": True}, "上界必须按 spec 的两栏现场算"
@@ -82,8 +92,8 @@ def test_explicit_ceiling_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         ceiling_args.append(ceiling)
         return False, None
 
-    monkeypatch.setattr(game_watch, "game_ceiling_sec", _fake_ceiling)
-    monkeypatch.setattr(IR, "call_bounded", _fake_call)
+    _set(monkeypatch, game_watch, game_ceiling_sec=_fake_ceiling)
+    _set(monkeypatch, IR, call_bounded=_fake_call)
     with pytest.raises(IR.UnreapableChildError):
         RUN(_spec(tmp_path), ceiling_sec=0.25)
     assert called == [], "显式给了上界就不该再去问 game_watch（用例要给毫秒级的值）"

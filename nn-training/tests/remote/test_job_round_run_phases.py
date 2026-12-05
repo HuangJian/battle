@@ -17,6 +17,16 @@ import pytest
 import remote.job_round as jr
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _round(
     monkeypatch: pytest.MonkeyPatch,
     exc: BaseException | None = None,
@@ -67,10 +77,10 @@ def _round(
             raise exc
 
     r._execute = execute
-    monkeypatch.setattr(jr, "abandon_job", lambda *a, **k: calls["abandon"].append((a, k)))
-    monkeypatch.setattr(jr, "release_job", lambda *a, **k: calls["release"].append((a, k)))
-    monkeypatch.setattr(jr, "report_error", lambda spec: calls["error"].append(spec))
-    monkeypatch.setattr(jr, "report_job_failure", lambda spec: calls["failure"].append(spec))
+    _set(monkeypatch, jr, abandon_job=lambda *a, **k: calls["abandon"].append((a, k)))
+    _set(monkeypatch, jr, release_job=lambda *a, **k: calls["release"].append((a, k)))
+    _set(monkeypatch, jr, report_error=lambda spec: calls["error"].append(spec))
+    _set(monkeypatch, jr, report_job_failure=lambda spec: calls["failure"].append(spec))
     return r, calls
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -17,6 +18,16 @@ from worker.eval_replays_once import (
     write_fail_manifest,
     wver_sha16,
 )
+
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 
 def _write_weights(path: Path, payload: bytes) -> str:
@@ -186,7 +197,7 @@ def test_write_fail_manifest_does_not_mutate_existing_ok_manifest(tmp_path: Path
 
 def _run_main(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> int:
     """以给定 argv 调 `main()`（真解析器 + 真失败路径），返回退出码。"""
-    monkeypatch.setattr(sys, "argv", ["eval_replays_once.py", *argv])
+    _set(monkeypatch, sys, argv=["eval_replays_once.py", *argv])
     return main()
 
 
@@ -221,8 +232,12 @@ def _capture_replay_kwargs(
         captured.update(vars(spec))
         return {"outcome": "gameover", "ticks": 1, "kills": 0}
 
-    monkeypatch.setattr("worker.eval_local.run_local_eval_game", fake_run)
-    monkeypatch.setattr(mod, "resolve_weights", lambda *_a, **_k: tmp_path / "w.json")
+    _set(
+        monkeypatch,
+        importlib.import_module("worker.eval_local"),
+        run_local_eval_game=fake_run,
+    )
+    _set(monkeypatch, mod, resolve_weights=lambda *_a, **_k: tmp_path / "w.json")
     rc = _run_main(
         monkeypatch,
         [
@@ -334,7 +349,7 @@ def test_main_crash_writes_fail_manifest_with_reason_prefix_and_returns_4(
     def boom(_args: object, _manifest: Path) -> int:
         raise RuntimeError("权重文件坏了")
 
-    monkeypatch.setattr(mod, "export_replays", boom)
+    _set(monkeypatch, mod, export_replays=boom)
     games = tmp_path / "games.json"
     games.write_text(json.dumps([{"stage": 1, "seed": 2}]), encoding="utf-8")
     manifest = tmp_path / "replay-export.json"

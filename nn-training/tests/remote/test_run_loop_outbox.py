@@ -45,6 +45,16 @@ from tests.helpers.run_fixtures import FakeRunJob, quiet
 from worker.plan import planned_iters
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def test_run_standalone_with_outbox_writes_rounds_and_constructs_no_http_leg(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -56,7 +66,7 @@ def test_run_standalone_with_outbox_writes_rounds_and_constructs_no_http_leg(
     def _never(**_kw: Any) -> Any:  # 构造即失败：这就是「outbox 分支必须先于 hub 早退」的判据
         raise AssertionError("outbox 模式不许构造 HTTP 补传腿（P0-1）")
 
-    monkeypatch.setattr(deliver_proc_mod, "OfflineDeliverer", _never)
+    _set(monkeypatch, deliver_proc_mod, OfflineDeliverer=_never)
 
     res = run_standalone(
               RunSetup(
@@ -89,15 +99,15 @@ def test_main_passes_the_outbox_and_never_backfills_the_pack_hub_url(
     # `run_standalone` 会被打桩，但 `main` 自己仍要读产物目录（`load_planned_manifest`）⇒ 给一份真的。
     dest = run_offline_plan(tmp_path)[4]
     out = tmp_path / "outbox"
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         bundle_mod,
-        "read_bundle_index",
-        lambda _p: {"run_id": "r", "it": 1, "end_it": 3, "hub_url": "https://hub.example"},
+        read_bundle_index=lambda _p: {"run_id": "r", "it": 1, "end_it": 3, "hub_url": "https://hub.example"},
     )
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         bundle_mod,
-        "import_bundle",
-        lambda _p, d: {
+        import_bundle=lambda _p, d: {
             "artifacts_dir": str(d),
             "end_it": 3,
             "hub_url": "https://hub.example",
@@ -110,7 +120,7 @@ def test_main_passes_the_outbox_and_never_backfills_the_pack_hub_url(
         captured.append(setup)
         return {"it_end": 3, "run_state": "noop", "artifacts": {"dir": str(dest), "zip": "x"}}
 
-    monkeypatch.setattr(run_loop_mod, "run_standalone", spy)
+    _set(monkeypatch, run_loop_mod, run_standalone=spy)
     argv = ["--bundle", str(tmp_path / "task.zip"), "--artifacts", str(dest)]
 
     assert run_loop_mod.main([*argv, "--outbox", str(out)]) == 0

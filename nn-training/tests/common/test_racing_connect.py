@@ -39,6 +39,16 @@ import common.distribution as dist
 from common import net_http
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # 黑洞地址（RFC 3849 文档段，永不路由）；本文件不会真去连它们——connect 被桩截住。
 _BLACKHOLES = frozenset({"2001:db8::1", "2001:db8::2"})
 
@@ -118,8 +128,8 @@ def wired(monkeypatch):
         inner = real_socket(family, socktype, proto, fileno)
         return inner if fileno is not None else _Wrapped(inner)
 
-    monkeypatch.setattr(socket, "socket", _socket)
-    monkeypatch.setattr(socket, "getaddrinfo", _getaddrinfo)
+    _set(monkeypatch, socket, socket=_socket)
+    _set(monkeypatch, socket, getaddrinfo=_getaddrinfo)
     try:
         yield {
             "port": port,
@@ -186,7 +196,7 @@ def test_losers_are_closed(wired) -> None:
 
 def test_single_address_fast_path_unchanged(wired, monkeypatch) -> None:
     """只有一个地址（本机 / LAN IP 字面量的常态）⇒ 行为与 stdlib 逐字一致。"""
-    monkeypatch.setattr(socket, "getaddrinfo", _real_getaddrinfo)
+    _set(monkeypatch, socket, getaddrinfo=_real_getaddrinfo)
     sock = net_http.racing_create_connection(("127.0.0.1", wired["port"]), timeout=5.0)
     try:
         assert sock.getpeername()[1] == wired["port"]
@@ -205,7 +215,7 @@ def test_all_blackholes_bounded_by_total_budget(wired, monkeypatch) -> None:
             ]
         return _real_getaddrinfo(host, p, *a, **k)
 
-    monkeypatch.setattr(socket, "getaddrinfo", _only_blackholes)
+    _set(monkeypatch, socket, getaddrinfo=_only_blackholes)
     budget = 1.0
     t0 = time.monotonic()
     with pytest.raises(OSError):

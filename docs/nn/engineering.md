@@ -44,6 +44,10 @@
 >
 
 
+## §588 P0-8 第一百五十八刀：二十七个 4 处簇收口（全仓 460 → 380）（2026-12-05）
+
+二十七个 4 处簇同型收口（同一支断言式改写脚本，AST 按位置换 99 处）：26 个文件 **4 → 1**，`test_run_loop` **4 → 2**（`monkeypatch.setitem(sys.modules, …)` 的 DI seam 原样保留）。字符串寻址改按 `importlib.import_module(...)` 的模块对象点名（`test_bc_epoch_e2e` 的 `worker.train.bc.train` ×2、`test_eval_replays_once` 的 `worker.eval_local.run_local_eval_game`）；动态名与多行值用手写包裹 / 一次 `**{...}` 收进同一 `_set`（`test_job_lifecycle_split` / `test_run_loop_outbox` / `test_offline_leg_retired` / `test_precollect_child`）。`test_plan_run_split` 的结构守卫按装配形态扩判（打错模块的两个方向都拦，并合并为一条断言以不抬文本形态预算）。生产零改动；全仓 G21 **460/266 → 380/266**，G19 保持 5/1。聚焦 **305 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §587 P0-8 第一百五十七刀：二十二个 5 处簇收口（全仓 548 → 460）（2026-12-05）
 
 二十二个 5 处簇同型收口：每个文件插入一个 `_set(monkeypatch, target, *, raising=True, **over)`（AST 按位置批量改写 102 处直打，逐站点断言源码片段）；动态名也用一次 `**{...}` 装配收口（`worker_loop_fixtures.patch_hub` / `wire_retry_plan` 的记账表 / `loop_transport_split` 的 `raising=False` 两项），点分字符串寻址改按 `importlib.import_module(...)` 的模块对象点名（`test_single_resident_trainer` 三处、`test_hub_client_gone` 的 `NODE_RELAY`），`test_refactor_split_seams` 的多行 `replace(rn.NODE, …)` 一并收进。22 个文件各 **5 → 1**，生产零改动；全仓 G21 **548/266 → 460/266**，G19 保持 5/1。聚焦 **372 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。

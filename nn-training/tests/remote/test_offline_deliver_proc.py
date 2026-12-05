@@ -46,6 +46,16 @@ from remote.offline_deliver import SEG_END_KIND_ENV, OfflineDeliverer
 from tests.helpers.http_server import serve_fast
 from tests.helpers.offline_fixtures import RUN, make_artifacts
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret-proc"
 
 
@@ -273,7 +283,7 @@ def test_close_is_bounded_when_the_child_hangs_in_http(
 
     余量在测试里缩到 1s（生产 10s）——判据是「升级路径真的走到了」，不是墙钟数字。
     """
-    monkeypatch.setattr(dp, "PROC_CLOSE_GRACE_SEC", 1.0)
+    _set(monkeypatch, dp, PROC_CLOSE_GRACE_SEC=1.0)
     st = _State(tmp_path, hub)
     d = st.d
     hub.hang_path = "/ping"  # 从头就把探活卡死：子进程第一次探活就出不来（只能被 terminate）
@@ -448,7 +458,7 @@ def test_boot_failure_degrades_to_thread_mode_and_still_delivers(
         calls.append(list(argv))
         return real_popen(argv, *a, **kw)
 
-    monkeypatch.setattr(subprocess, "Popen", counting_popen)
+    _set(monkeypatch, subprocess, Popen=counting_popen)
     st = _State(tmp_path, hub, worker_module="remote.deliver_worker_missing_on_purpose")
     d = st.d
     try:
@@ -685,7 +695,7 @@ def test_spawn_failure_is_systemic_only(tmp_path: Path, monkeypatch: pytest.Monk
     def denied(*_a: object, **_k: object) -> object:
         raise OSError(13, "Permission denied")
 
-    monkeypatch.setattr(dp.subprocess, "Popen", denied)
+    _set(monkeypatch, dp.subprocess, Popen=denied)
     degraded = _proc(tmp_path)
     degraded.start()
     assert degraded.status()["mode"] == "thread", "起不来的真形态 ⇒ sticky 降级（训练不受影响）"
@@ -693,7 +703,7 @@ def test_spawn_failure_is_systemic_only(tmp_path: Path, monkeypatch: pytest.Monk
     def buggy(*_a: object, **_k: object) -> object:
         raise AttributeError("env lost .copy")
 
-    monkeypatch.setattr(dp.subprocess, "Popen", buggy)
+    _set(monkeypatch, dp.subprocess, Popen=buggy)
     broken = _proc(tmp_path / "b")
     with pytest.raises(AttributeError):
         broken.start()
