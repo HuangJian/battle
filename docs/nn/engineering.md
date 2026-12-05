@@ -44,6 +44,10 @@
 >
 
 
+## §586 P0-8 第一百五十六刀：十九个 6 处簇收口（全仓 637 → 548）（2026-12-05）
+
+全仓最后一批 ≥6 处文件同型收口（`test_rollout_relay` 除外：G19 五处私有锚点是文档明确延期的存量，保持字面 patch）：每个文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`，把 6 处直打收成一次装配 —— `test_course_resolve_split` / `test_relay_ping_cache` / `test_push_probe_errors` / `test_remote_specs_batch_e` / `test_worker_reap_stall` / `test_bc_epoch_archive` / `test_bc_ingest_restart` / `test_replay_publish_wiring` / `test_reuse_index` / `test_eval_local_capture` / `test_offline_task_pack` / `test_error_report` / `test_batch_lanes_split` / `test_loop_export_split` / `test_loop_plan_waiting` / `test_baseline_eval` / `test_wire_reroll` 各 **6 → 1**；`test_bc_xla` **6 → 2**（`_mods` 的 `sys.modules` `setitem` 保留）。`test_baseline_eval` 的点分字符串 patch（`trainer.eval_dispatch.dispatch_eval_bg`）一并改按模块对象点名（`import trainer.eval_dispatch as ed`）。生产零改动；全仓 G21 **637/266 → 548/266**，G19 保持 5/1。聚焦 **230 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §585 P0-8 第一百五十五刀：最后两个 7 处簇收口（offline_boot / 心跳可见性，全仓 647 → 637）（2026-12-05）
 
 `test_offline_boot`（`BOOT` 端口的装配 ×2、`bundle.normalize_manifest`、`sys.meta_path`、`urllib.request.urlopen` ×2；`sys.modules["common.progress_text"]` 的 `setitem` 保持不动）**7 → 2**；`test_loop_heartbeat_visibility`（新增 `_mods(monkeypatch, name, value)` 作为单点 `setitem` 收编 6 处 `sys.modules` DI seam，`batch_runner.default_router` 走 `_set`）**7 → 2**。聚焦 **55 passed**；全仓 G21 **647/266 → 637/266**。生产零改动。

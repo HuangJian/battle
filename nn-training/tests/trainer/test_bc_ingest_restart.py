@@ -58,6 +58,14 @@ def _ledger(path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 `run_epoch_eval`
+# 的派发缝与 `hub_http.WIRE`。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_restart_does_not_reingest_or_reeval_known_epochs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -90,11 +98,13 @@ def test_restart_does_not_reingest_or_reeval_known_epochs(
     def fake_eval(spec: EpochEvalSpec, _log: object = None) -> None:
         evaluated.append(spec.epoch)
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(
+        monkeypatch,
         hub_http,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2, 3, 4, 5, 6)}).encode("utf-8"))),
+        WIRE=PortPair(
+            lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2, 3, 4, 5, 6)}).encode("utf-8"))
+        ),
     )
 
     wait = BcWait(jid=JID)
@@ -139,11 +149,13 @@ def test_restart_evaluates_boundary_with_metric_row_but_no_eval(
     def fake_eval(spec: EpochEvalSpec, _log: object = None) -> None:
         evaluated.append(spec.epoch)
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(
+        monkeypatch,
         hub_http,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2, 3, 4)}).encode("utf-8"))),
+        WIRE=PortPair(
+            lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2, 3, 4)}).encode("utf-8"))
+        ),
     )
 
     wait = BcWait(jid=JID)
@@ -181,11 +193,13 @@ def test_new_job_starts_from_scratch(tmp_path: Path, monkeypatch: pytest.MonkeyP
     def fake_eval(spec: EpochEvalSpec, _log: object = None) -> None:
         evaluated.append(spec.epoch)
 
-    monkeypatch.setattr(bc_ingest, "run_epoch_eval", fake_eval)
-    monkeypatch.setattr(
+    _set(monkeypatch, bc_ingest, run_epoch_eval=fake_eval)
+    _set(
+        monkeypatch,
         hub_http,
-        "WIRE",
-        PortPair(lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2)}).encode("utf-8"))),
+        WIRE=PortPair(
+            lambda *_a, **_k: (200, json.dumps({"rows": _rows(1, 2)}).encode("utf-8"))
+        ),
     )
 
     wait = BcWait(jid=JID)

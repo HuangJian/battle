@@ -61,6 +61,14 @@ def _args(tmp: Path) -> SimpleNamespace:
     )
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是发布相位的公开注入面
+# （`publish_job` / `git_head` / `ensure_standard_weights` / `build_slim` / 打包与 manifest 三件）。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Publisher(RemoteJob):
     """发布编排：相位的每一步助手换成桩，`publish_job` 由用例接管。"""
 
@@ -156,8 +164,8 @@ def test_publish_spec_carries_replay_fmt_and_converter(tmp_path: Path, monkeypat
         seen["spec"] = spec
         return {"job_id": "jid-replay"}
 
-    monkeypatch.setattr(hub_publish, "publish_job", _fake_publish)
-    monkeypatch.setattr(hub_client, "git_head", lambda: "deadbeef")
+    _set(monkeypatch, hub_publish, publish_job=_fake_publish)
+    _set(monkeypatch, hub_client, git_head=lambda: "deadbeef")
 
     rig._remote_ppo_publish(7)
 
@@ -173,7 +181,7 @@ def test_pack_inputs_follow_shard_fmt_not_args(tmp_path: Path, monkeypatch) -> N
     现场：it2 已按 replay 采好 → 全局档被切走/进程重启使 `args.corpus_fmt=full` →
     旧口径按 full 打包，payload_slim 拒收 replay shard → job 从未进队列 → worker 空转。
     """
-    monkeypatch.setattr(weights_standard, "ensure_standard_weights", lambda *a, **k: None)
+    _set(monkeypatch, weights_standard, ensure_standard_weights=lambda *a, **k: None)
     conv = tmp_path / "replay-to-shard.node.js"
     rig = _PackRig(tmp_path, _args(tmp_path), conv)
     # 生产里由 `_remote_course_and_shards` 从盘上 shard / 零落盘段账推断。
@@ -219,9 +227,13 @@ def test_fallback_build_slim_uses_spec_corpus_fmt(tmp_path: Path, monkeypatch) -
         seen.update(kw)
         return _Slim()
 
-    monkeypatch.setattr(payload_slim, "build_slim", _fake_build_slim)
-    monkeypatch.setattr(hub_publish, "pack_payload_zip", lambda *a, **k: "0" * 64)
-    monkeypatch.setattr(hub_publish, "normalize_manifest", lambda m: m)
+    _set(monkeypatch, payload_slim, build_slim=_fake_build_slim)
+    _set(
+        monkeypatch,
+        hub_publish,
+        pack_payload_zip=lambda *a, **k: "0" * 64,
+        normalize_manifest=lambda m: m,
+    )
     spec = PublishSpec(
         job_root=str(tmp_path / "jobs"),
         jsonl_path=str(tmp_path / "log.jsonl"),

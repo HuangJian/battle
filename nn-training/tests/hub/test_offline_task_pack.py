@@ -43,6 +43,14 @@ from tests.helpers.http_server import serve_fast
 TOKEN = "sekret"
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 `bundle.normalize_manifest`、
+# `hub.offline.trigger_task_bundle_export`、节流常量与 `zipfile.ZipFile` 四个公开注入点。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _Net:
     """测试替身：只实现 `hub.seams.NetPort.open`，不碰任何私有名。"""
 
@@ -290,7 +298,7 @@ def _export_real_pack(tmp_path: Path, course: str, init: bytes, monkeypatch) -> 
     from remote import bundle as bundle_mod
     from remote.artifacts import sha256_bytes
 
-    monkeypatch.setattr(bundle_mod, "normalize_manifest", lambda m: m)
+    _set(monkeypatch, bundle_mod, normalize_manifest=lambda m: m)
     src = tmp_path / "_src"
     src.mkdir(parents=True, exist_ok=True)
     (src / "init_weights.json").write_bytes(init)
@@ -321,7 +329,7 @@ def _stub_trigger(monkeypatch, result: tuple[bool, str] = (True, "ok")) -> list[
 
     # ★ patch 面 = `hub.offline`：**调用点**在离线段面（它 import 这个门），
     # `hub_server` 只是门面转发名（patch 它是静默空操作——第一轮跑出来的是真去连控制台）。
-    monkeypatch.setattr(offline_mod, "trigger_task_bundle_export", fake)
+    _set(monkeypatch, offline_mod, trigger_task_bundle_export=fake)
     return calls
 
 
@@ -403,7 +411,7 @@ def test_task_pack_gives_up_and_serves_after_the_trigger_limit(tmp_path, monkeyp
     没有上界时云机会被 409 卡到 deadline（30 分钟）然后 SystemExit。
     """
     # 节流窗是**读取点**在 `hub/offline.py` 的模块全局（门面的同名副本不参与判据）。
-    monkeypatch.setattr(task_pack_mod, "TASK_PACK_STALE_THROTTLE_SEC", 0.0)  # 让每次请求都可触发
+    _set(monkeypatch, task_pack_mod, TASK_PACK_STALE_THROTTLE_SEC=0.0)  # 让每次请求都可触发
     calls = _stub_trigger(monkeypatch)
     pack = _export_real_pack(tmp_path, "c5-gae", INIT, monkeypatch)
     (tmp_path / "c5-gae" / "weights.json").write_bytes(INIT + b"-moved-on")
@@ -517,7 +525,7 @@ def test_missing_pack_triggers_one_rebuild_and_says_so(tmp_path, monkeypatch) ->
 
 def test_missing_pack_gives_up_after_the_miss_limit(tmp_path, monkeypatch) -> None:
     """上界：连推到顶仍没包 ⇒ 不再触发、只在正文里指路手动（**不制造新的等待理由**）。"""
-    monkeypatch.setattr(task_pack_mod, "TASK_PACK_STALE_THROTTLE_SEC", 0.0)
+    _set(monkeypatch, task_pack_mod, TASK_PACK_STALE_THROTTLE_SEC=0.0)
     calls = _stub_trigger(monkeypatch)
     base, hub, _srv = _boot(tmp_path)
     _training_course(tmp_path, hub)
@@ -538,7 +546,7 @@ def test_missing_pack_ledger_resets_when_the_pack_appears(tmp_path, monkeypatch)
     为什么非清不可：不清就等于**一次上界用一辈子**——运维修好再删包（或干脆重导失败）时，
     hub 再也不会替云机推一次（plan §3.6-10）。
     """
-    monkeypatch.setattr(task_pack_mod, "TASK_PACK_STALE_THROTTLE_SEC", 0.0)
+    _set(monkeypatch, task_pack_mod, TASK_PACK_STALE_THROTTLE_SEC=0.0)
     calls = _stub_trigger(monkeypatch)
     base, hub, _srv = _boot(tmp_path)
     _training_course(tmp_path, hub)
@@ -657,7 +665,7 @@ def test_a_programmer_error_in_the_pack_read_is_not_read_as_a_corrupt_pack(
     def boom(*_a, **_k):
         raise AttributeError("index record changed shape")
 
-    monkeypatch.setattr(task_pack_mod.zipfile, "ZipFile", boom)
+    _set(monkeypatch, task_pack_mod.zipfile, ZipFile=boom)
     with pytest.raises(AttributeError):
         task_pack_mod.pack_seg_end_kind(pack)
 

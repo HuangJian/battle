@@ -283,7 +283,7 @@ def test_spmd_shards_batches_on_dim0_and_replicates_params(
     def _mark(t: Any, _mesh: Any, spec: tuple) -> None:
         seen.append((tuple(t.shape), spec))
 
-    monkeypatch.setattr(bc_mod, "mark_sharding", _mark)
+    _set(monkeypatch, bc_mod, mark_sharding=_mark)
     model = torch.nn.Linear(4, 3)
     assert bc_mod._shard_model(model, object()) == 2
     assert [s for _shape, s in seen] == [(None, None), (None,)]
@@ -314,18 +314,18 @@ def test_spmd_train_shards_every_batch_and_skips_optimizer_step(
     _write_shard(corpus, "s0", 11)
     _write_shard(corpus, "s1", 12)
     _fake_xla(monkeypatch, {"step": 0, "mark": 0, "cpu_fetch": 0})
-    monkeypatch.setattr(bc_mod, "xla_spmd_mesh", lambda: (object(), 8))
+    _set(monkeypatch, bc_mod, xla_spmd_mesh=lambda: (object(), 8))
     sharded: list[tuple[int, ...]] = []
 
     def _mark(t: Any, _mesh: Any, _spec: tuple) -> None:
         sharded.append(tuple(t.shape))
 
-    monkeypatch.setattr(bc_mod, "mark_sharding", _mark)
+    _set(monkeypatch, bc_mod, mark_sharding=_mark)
 
     def _no_xla_optimizer_step(*_a: Any, **_kw: Any) -> None:
         raise AssertionError("SPMD 下不得调 xm.optimizer_step（会二次归约）")
 
-    monkeypatch.setattr(bc_mod, "optimizer_step", _no_xla_optimizer_step)
+    _set(monkeypatch, bc_mod, optimizer_step=_no_xla_optimizer_step)
     out = bc_mod.train(_args(corpus, tmp_path, batch=8))
     assert Path(out["out"]).is_file()
     assert (8, 17, 26, 26) in sharded, "obs 必须按 dim0 切分"

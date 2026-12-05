@@ -36,6 +36,15 @@ if str(ROOT) not in sys.path:
 import trainer.batch_lanes as bl
 import trainer.batch_runner as br
 
+
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是通道机器的日志锚点与
+# 三个公开分布/权重动词。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 SRC = (ROOT / "trainer" / "batch_lanes.py").read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
 RUNNER_SRC = (ROOT / "trainer" / "batch_runner.py").read_text(encoding="utf-8")
@@ -254,7 +263,7 @@ def test_mark_tripped_gives_up_after_max_recovery_tries(monkeypatch) -> None:
     """掉线计数：交出槽位 + 排重探；到 `max_recovery_tries` 才**认定坏节点**（响亮一行）。"""
     logged: list[str] = []
     # 2026-11-20：机器住 `trainer.batch_lanes` ⇒ 日志锚点搬过去（打在旧家 = 静默空操作）。
-    monkeypatch.setattr(bl, "log", logged.append)
+    _set(monkeypatch, bl, log=logged.append)
     lanes = _lanes(max_recovery_tries=2)
     lane = lanes.lane_state({"id": "n1"})
     lane["ready"] = True
@@ -300,8 +309,8 @@ def test_bringup_rejects_a_node_whose_bootid_changed_within_the_unit(monkeypatch
     192 局的请求分给两个代码版本 ⇒ 45 列的旧 shard 混进 payload、云 worker 5 连炸。
     """
     logged: list[str] = []
-    monkeypatch.setattr(bl, "log", logged.append)
-    monkeypatch.setattr(bl, "record_agent_meta", lambda *a, **k: None)
+    _set(monkeypatch, bl, log=logged.append)
+    _set(monkeypatch, bl, record_agent_meta=lambda *a, **k: None)
 
     def _ping(boot: str, pid: int) -> dict:
         # 节点门（能力位 / bun / codeHash）全部放行 ⇒ 唯一变量就是 bootId
@@ -316,9 +325,9 @@ def test_bringup_rejects_a_node_whose_bootid_changed_within_the_unit(monkeypatch
         }
 
     pings = iter([_ping("genA", 11), _ping("genB", 22)])
-    monkeypatch.setattr(br.common.distribution, "node_ping", lambda *a, **k: next(pings))
-    monkeypatch.setattr(br.common.weights_client, "post_weights", lambda *a, **k: "kept")
-    monkeypatch.setattr(br.common.distribution, "note_weights_pushed", lambda *a, **k: None)
+    _set(monkeypatch, br.common.distribution, node_ping=lambda *a, **k: next(pings))
+    _set(monkeypatch, br.common.weights_client, post_weights=lambda *a, **k: "kept")
+    _set(monkeypatch, br.common.distribution, note_weights_pushed=lambda *a, **k: None)
 
     lanes = _lanes()
     lanes.iter_id = "run.b0u0"  # 本轮的账本键 = 本单元的 iterId（每个单元一枚）

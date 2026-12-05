@@ -57,7 +57,7 @@ def relay(monkeypatch: pytest.MonkeyPatch) -> Iterator[NodeRelay]:
     `ping_busy` / box 会串味。注入独立实例后断言只量本测试自己的状态。
     """
     local = NodeRelay()
-    monkeypatch.setattr(http_face, "NODE_RELAY", local)
+    _set(monkeypatch, http_face, NODE_RELAY=local)
     yield local
 
 
@@ -95,6 +95,14 @@ def _boom(*_args: object, **_kwargs: object) -> object:
     raise AssertionError("这一次本该命中缓存，却发了真调用（= 又等了一轮往返）")
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 relay 单例装配与
+# `NodeRelay.call` 这条唯一出网缝。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个对象/模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _fresh(relay: NodeRelay, node: str) -> None:
     """把通道心跳刷成「刚刚轮询过」（`poll` 是唯一刷新它的人，`wait_sec=0` 立刻回）。"""
     assert relay.poll(node, wait_sec=0.0) is None
@@ -105,7 +113,7 @@ def test_fresh_payload_answers_with_no_roundtrip(
 ) -> None:
     _fresh(relay, node)
     relay.note_ping(node, {"alive": True, "queued": 3})
-    monkeypatch.setattr(relay, "call", _boom)  # 任何一次真调用都会当场炸
+    _set(monkeypatch, relay, call=_boom)  # 任何一次真调用都会当场炸
 
     status, body = _get(hub_port, f"/relay/{node}/v1/ping")
 
@@ -123,7 +131,7 @@ def test_stale_heartbeat_fails_fast_without_roundtrip(
     _fresh(relay, node)
     relay.note_ping(node, {"alive": True})
     relay._boxes[node].last_poll = relay.now() - (CHANNEL_STALE_SEC + 5.0)
-    monkeypatch.setattr(relay, "call", _boom)
+    _set(monkeypatch, relay, call=_boom)
 
     at = time.monotonic()
     status, body = _get(hub_port, f"/relay/{node}/v1/ping")
@@ -163,7 +171,7 @@ def test_expired_payload_is_served_then_refreshed_single_flight(
         release.wait(120.0)
         return 200, {"Content-Type": "application/json"}, b'{"v": 2}'
 
-    monkeypatch.setattr(relay, "call", fake_call)
+    _set(monkeypatch, relay, call=fake_call)
 
     status, body = _get(hub_port, f"/relay/{node}/v1/ping")
     assert status == 200, body
@@ -222,7 +230,7 @@ def test_missing_payload_falls_back_and_then_caches(
         calls.append(path)
         return 200, {"Content-Type": "application/json"}, b'{"ok": 1, "n": 7}'
 
-    monkeypatch.setattr(relay, "call", fake_call)
+    _set(monkeypatch, relay, call=fake_call)
 
     status, body = _get(hub_port, f"/relay/{node}/v1/ping")
     assert status == 200 and json.loads(body) == {"ok": 1, "n": 7}, body
@@ -255,7 +263,7 @@ def test_fossil_payload_is_not_used(
         calls.append(path)
         return 200, {"Content-Type": "application/json"}, b'{"v": 2}'
 
-    monkeypatch.setattr(relay, "call", fake_call)
+    _set(monkeypatch, relay, call=fake_call)
 
     status, body = _get(hub_port, f"/relay/{node}/v1/ping")
     assert status == 200 and json.loads(body)["v"] == 2, body

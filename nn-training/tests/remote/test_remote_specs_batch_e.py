@@ -75,6 +75,14 @@ def test_field_table(name: str) -> None:
     assert [f.name for f in dataclasses.fields(SPECS[name])] == FIELDS[name]
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是三个模块的公开注入面
+# （`peek_jobs` / `request_upgrade` / `is_self_node` / `build_register_payload` / `NODE`）。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _sample(name: str) -> Any:
     """一份最小可构造的 spec（三个入口都只读字段，不做校验）。"""
     if name == "PrefetchFillSpec":
@@ -134,7 +142,7 @@ def test_prefetch_depth_lands_in_the_peek_slot(monkeypatch: pytest.MonkeyPatch) 
         seen.update(base_url=base_url, token=token, worker_id=worker_id, role=role, n=n)
         raise KeyboardInterrupt  # 第一拍就退：填充器只捕 Exception
 
-    monkeypatch.setattr(JR, "peek_jobs", _peek)
+    _set(monkeypatch, JR, peek_jobs=_peek)
     spec = JR.PrefetchFillSpec(
         base_url="http://hub",
         token="tok",
@@ -165,8 +173,7 @@ def test_upgrade_ask_keeps_the_dedup_key_and_both_floats_apart(
         calls.append({"url": url, "auth_key": auth_key, "branch": branch, "timeout": timeout})
         return True
 
-    monkeypatch.setattr(nu, "request_upgrade", _request)
-    monkeypatch.setattr(nu, "is_self_node", lambda *_a: False)
+    _set(monkeypatch, nu, request_upgrade=_request, is_self_node=lambda *_a: False)
     nu.reset_restart_state()
 
     def _ask(**kw: Any) -> nu.UpgradeAsk:
@@ -211,8 +218,12 @@ def test_register_ask_keeps_four_address_slots_apart(monkeypatch: pytest.MonkeyP
         posted.append((urlopen, hub_url, hub_token, payload))
         return {"ok": True}
 
-    monkeypatch.setattr(rn, "build_register_payload", _payload)
-    monkeypatch.setattr(rn, "NODE", dataclasses.replace(rn.NODE, register=_register))
+    _set(
+        monkeypatch,
+        rn,
+        build_register_payload=_payload,
+        NODE=dataclasses.replace(rn.NODE, register=_register),
+    )
     spec = rn.RegisterAsk(
         url="https://tunnel.example",
         auth="NODE_KEY",
@@ -231,10 +242,12 @@ def test_register_ask_keeps_four_address_slots_apart(monkeypatch: pytest.MonkeyP
 
 
 def test_empty_url_short_circuits_before_any_hub_call(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         rn,
-        "NODE",
-        dataclasses.replace(rn.NODE, register=lambda *_a, **_k: pytest.fail("空 URL 不得发包")),
+        NODE=dataclasses.replace(
+            rn.NODE, register=lambda *_a, **_k: pytest.fail("空 URL 不得发包")
+        ),
     )
     out = rn._try_register_once(
         rn.RegisterAsk(

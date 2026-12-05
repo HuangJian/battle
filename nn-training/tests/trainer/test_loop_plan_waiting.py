@@ -47,6 +47,14 @@ from worker.loop_scheduler import CourseQueue, Supervisor
 from worker.loop_tasks import Task, TaskResult
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 hold 判据与课程读数的
+# 四个公开注入点。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _state(**kw: Any) -> tuple[str, str]:
     """默认值填好，只有被测的那一项需要显式给。"""
     base: dict[str, object] = {
@@ -87,15 +95,15 @@ def test_course_is_held_reads_the_same_source(monkeypatch: pytest.MonkeyPatch) -
 
     from trainer import loop_hold
 
-    monkeypatch.setattr(loop_hold, "course_held", lambda _args, **_kw: True)
+    _set(monkeypatch, loop_hold, course_held=lambda _args, **_kw: True)
     assert course_is_held(SimpleNamespace(course="c5-gae")) is True
-    monkeypatch.setattr(loop_hold, "course_held", lambda _args, **_kw: False)
+    _set(monkeypatch, loop_hold, course_held=lambda _args, **_kw: False)
     assert course_is_held(SimpleNamespace(course="c5-gae")) is False
     # 读不到（args 缺项 / 判据自己抛）⇒ False（不吃旧行为，也不炸读面）
     def _boom(_args: object, **_kw: object) -> bool:
         raise KeyError("args")
 
-    monkeypatch.setattr(loop_hold, "course_held", _boom)
+    _set(monkeypatch, loop_hold, course_held=_boom)
     assert course_is_held(SimpleNamespace()) is False
 
 
@@ -245,7 +253,7 @@ def test_build_rows_budget_exhausted_reports_done(
     import trainer.run_rl_cluster as cluster
 
     _make_course(tmp_path, "c4-budget", it=41)
-    monkeypatch.setattr(cluster, "course_iters", lambda _c: 40)
+    _set(monkeypatch, cluster, course_iters=lambda _c: 40)
     (r,) = build_rows(["c4-budget"], str(tmp_path), _supervisor())
     assert r["state"] == "done"
     assert r["waiting"]["kind"] == WAIT_IDLE and "40/40" in r["waiting"]["text"]
@@ -259,7 +267,7 @@ def test_build_rows_unreadable_iters_keeps_today_behavior(
 
     _make_course(tmp_path, "c4-nofile", it=41)
     # 本用例只测 iters 读数；tmp 课没有 curricula 文件，开课判据另有专测，这里隔离掉
-    monkeypatch.setattr(cluster, "course_openable", lambda _c: (True, ""))
+    _set(monkeypatch, cluster, course_openable=lambda _c: (True, ""))
     (r,) = build_rows(["c4-nofile"], str(tmp_path), _supervisor())
     assert r["state"] == "ready"
     assert r["waiting"]["kind"] == WAIT_READY
@@ -338,7 +346,7 @@ def test_build_rows_handles_course_without_any_disk_state(
 
     (tmp_path / "empty").mkdir()
     # 同上：隔离开课判据（"empty" 没有 curricula 文件不等于本用例要测的东西）
-    monkeypatch.setattr(cluster, "course_openable", lambda _c: (True, ""))
+    _set(monkeypatch, cluster, course_openable=lambda _c: (True, ""))
     (r,) = build_rows(["empty"], str(tmp_path), _supervisor())
     # 空账本 ⇒ 指针从 1 起（LedgerView.next_it 的默认值就是「第一轮」）
     assert r["it"] == 1 and r["inflight"] == []

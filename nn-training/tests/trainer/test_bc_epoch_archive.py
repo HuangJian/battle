@@ -70,9 +70,17 @@ def _archived(backup_dir: Path) -> list[Path]:
     return sorted(backup_dir.glob("bc-arch.ep*.json"))
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 `hub_http.WIRE`
+# 与 `bc_ingest.dispatch_bc_eval` 两个公开注入点。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_ingest_archives_every_new_epoch(tmp_path: Path, monkeypatch) -> None:
     paths: list[str] = []
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(_fake_hub(paths, _rows(1, 2))))
+    _set(monkeypatch, hub_http, WIRE=PortPair(_fake_hub(paths, _rows(1, 2))))
     course = _course(tmp_path)
     wait = BcWait(jid=JID)
 
@@ -98,7 +106,7 @@ def test_ingest_archives_every_new_epoch(tmp_path: Path, monkeypatch) -> None:
 def test_archive_is_idempotent_for_replayed_epoch(tmp_path: Path, monkeypatch) -> None:
     """补发链路会重放同一 epoch：归档复用旧文件，不产生第二份。"""
     paths: list[str] = []
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(_fake_hub(paths, _rows(3))))
+    _set(monkeypatch, hub_http, WIRE=PortPair(_fake_hub(paths, _rows(3))))
     course = _course(tmp_path)
     for _ in range(2):
         ingest_bc_metrics(
@@ -119,7 +127,7 @@ def test_archive_is_idempotent_for_replayed_epoch(tmp_path: Path, monkeypatch) -
 def test_no_backup_dir_means_no_archive(tmp_path: Path, monkeypatch) -> None:
     """没配 backup_dir 不写 RL 默认归档面（也不该去拉权重）。"""
     paths: list[str] = []
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(_fake_hub(paths, _rows(1))))
+    _set(monkeypatch, hub_http, WIRE=PortPair(_fake_hub(paths, _rows(1))))
     course = _course(tmp_path, backup=False)
 
     ingest_bc_metrics(
@@ -142,7 +150,7 @@ def test_no_backup_dir_means_no_archive(tmp_path: Path, monkeypatch) -> None:
 def test_epoch_eval_reads_that_epoch_not_latest_resume(tmp_path: Path, monkeypatch) -> None:
     """B6：ep4 的 eval 必须取 `/epoch-weights/4`，不能拿 `/resume`（可能是 ep6）。"""
     paths: list[str] = []
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(_fake_hub(paths, [])))
+    _set(monkeypatch, hub_http, WIRE=PortPair(_fake_hub(paths, [])))
     seen: dict[str, bytes] = {}
 
     def fake_eval(spec: Any):
@@ -150,7 +158,7 @@ def test_epoch_eval_reads_that_epoch_not_latest_resume(tmp_path: Path, monkeypat
         seen["weights"] = spec.weights_bytes
         return {"epoch": spec.epoch, "wver": "x", "levels": []}
 
-    monkeypatch.setattr(bc_ingest, "dispatch_bc_eval", fake_eval)
+    _set(monkeypatch, bc_ingest, dispatch_bc_eval=fake_eval)
 
     run_epoch_eval(
         EpochEvalSpec(
@@ -189,7 +197,7 @@ def test_archive_failure_does_not_break_ingest(tmp_path: Path, monkeypatch, stat
             return 200, json.dumps({"rows": _rows(1)}).encode("utf-8")
         return status, b"{}"
 
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(request))
+    _set(monkeypatch, hub_http, WIRE=PortPair(request))
     wait = BcWait(jid=JID)
     ingest_bc_metrics(
         BcMetricsSpec(

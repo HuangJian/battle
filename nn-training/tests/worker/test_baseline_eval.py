@@ -29,6 +29,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import common.distribution
+import trainer.eval_dispatch as ed
 from trainer.eval_dispatch import EvalDispatchSpec
 from trainer.loop_core import TrainingLoop
 from worker.eval_local import (
@@ -40,6 +41,14 @@ from worker.eval_local import (
 )
 
 WVER = "a" * 16
+
+
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 `trainer.eval_dispatch`
+# 的后台派发与本地评估腿两个公开注入点（原来的点分字符串一并改按模块对象点名）。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
 
 
 def _args(**kw) -> types.SimpleNamespace:
@@ -192,7 +201,7 @@ def test_dispatch_retries_baseline_when_gap_large(tmp_path, monkeypatch) -> None
         calls.append({"local_gate": spec.local_gate, "local_fallback_only": spec.local_fallback_only})
         return _FakeThread(False)
 
-    monkeypatch.setattr("trainer.eval_dispatch.dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     loop._maybe_dispatch_baseline_eval(NODES)
     assert len(calls) == 1, "大缺口不得算落账（否则那 95 局永远补不回来）"
     assert loop.baseline_eval_state().landed_wver is None, "重派中的 wver 不许缓存成已落账"
@@ -218,7 +227,7 @@ def test_baseline_does_not_build_a_local_gate(tmp_path, monkeypatch) -> None:
         calls.append({"local_gate": spec.local_gate, "local_fallback_only": spec.local_fallback_only})
         return _FakeThread(False)
 
-    monkeypatch.setattr("trainer.eval_dispatch.dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     loop._maybe_dispatch_baseline_eval(NODES)
     assert len(calls) == 1
     assert calls[0]["local_gate"] is None
@@ -239,7 +248,7 @@ def test_baseline_ignores_existing_gate(tmp_path, monkeypatch) -> None:
         calls.append({"local_gate": spec.local_gate, "local_fallback_only": spec.local_fallback_only})
         return _FakeThread(False)
 
-    monkeypatch.setattr("trainer.eval_dispatch.dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     loop._maybe_dispatch_baseline_eval(NODES)
     assert calls and calls[0]["local_gate"] is None
     assert calls[0]["local_fallback_only"] is True
@@ -356,7 +365,7 @@ def test_dispatch_retries_until_landed(
         )
         return _FakeThread(False)  # 线程立刻结束 → 下一轮可重试
 
-    monkeypatch.setattr("trainer.eval_dispatch.dispatch_eval_bg", _fake_bg)
+    _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
 
     loop._maybe_dispatch_baseline_eval(NODES)  # 首轮（it1）：未落账 → 派
     assert len(calls) == 1
@@ -410,7 +419,7 @@ def test_dispatch_failure_never_raises(tmp_path: Path, monkeypatch: pytest.Monke
     def _boom(*_a, **_k):
         raise RuntimeError("dist config unreadable")
 
-    monkeypatch.setattr("trainer.eval_dispatch.dispatch_eval_bg", _boom)
+    _set(monkeypatch, ed, dispatch_eval_bg=_boom)
     loop._maybe_dispatch_baseline_eval(NODES)  # 不抛即过
     assert loop.baseline_eval_state().eval_thread is None
 
@@ -474,7 +483,7 @@ def test_dispatch_baseline_writes_iter0_rows(
             "mode": "eval",
         }
 
-    monkeypatch.setattr(ed, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, ed, run_local_eval_game=fake_runner)
     gate = threading.Event()
     gate.set()
     ed.dispatch_eval_round(EvalDispatchSpec(
