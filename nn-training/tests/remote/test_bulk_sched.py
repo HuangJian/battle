@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import remote.bulk_sched as bs_mod
 import remote.worker as W
 from remote.bulk_sched import (
     BULK_P1_CRITICAL,
@@ -34,6 +35,16 @@ from remote.bulk_sched import (
     BulkScheduler,
     control_path,
 )
+
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 
 @pytest.fixture(autouse=True)
@@ -461,7 +472,7 @@ def test_configure_yield_pacing_switches_and_restores(monkeypatch) -> None:
     assert prev == (0.2, 0.03)
 
     sleeps: list[float] = []
-    monkeypatch.setattr("remote.bulk_sched.time.sleep", sleeps.append)
+    _set(monkeypatch, bs_mod.time, sleep=sleeps.append)
     with s.slot(BULK_P1_CRITICAL, label="result") as tok, s.control(label="/jobs/x/status"):
         spent = s.pause_if_needed(tok)
 
@@ -478,7 +489,7 @@ def test_configure_yield_pacing_can_change_only_step(monkeypatch) -> None:
     assert prev == (0.01, 0.03)
 
     sleeps: list[float] = []
-    monkeypatch.setattr("remote.bulk_sched.time.sleep", sleeps.append)
+    _set(monkeypatch, bs_mod.time, sleep=sleeps.append)
     with s.slot(BULK_P1_CRITICAL, label="result") as tok, s.control(label="/jobs/x/status"):
         spent = s.pause_if_needed(tok)
 
@@ -515,9 +526,7 @@ def test_no_yield_when_no_control(monkeypatch):
     """
     import remote.bulk_sched as bs_mod
 
-    monkeypatch.setattr(
-        bs_mod.time, "sleep", lambda *_a, **_k: pytest.fail("无控制面时让路点不许睡")
-    )
+    _set(monkeypatch, bs_mod.time, sleep=lambda *_a, **_k: pytest.fail("无控制面时让路点不许睡"))
     s = _sched()
     with s.slot(BULK_P1_CRITICAL, label="payload") as tok:
         spent = s.pause_if_needed(tok)

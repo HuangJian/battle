@@ -36,6 +36,16 @@ if str(ROOT) not in sys.path:
 from common.protocol import PAYLOAD_NAME, PAYLOAD_PERTURB_NAME, ProtocolError
 from remote import payload_pack
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ------------------------------------------------------------------ 夹具
 
 
@@ -206,7 +216,7 @@ def test_misjudged_payload_triggers_perturbed_repack(tmp_path: Path, monkeypatch
     payload.parent.mkdir()
     real = payload_pack.pack_payload
     pack, calls = _stub_packer(real, tmp_path, misjudge_first=True, always_misjudge=False)
-    monkeypatch.setattr(payload_pack, "pack_payload", pack)
+    _set(monkeypatch, payload_pack, pack_payload=pack)
     msgs: list[str] = []
 
     # `chunks=1` ⇒ 走被打桩的旧打包器（重打循环与被测判据跟打包实现无关；
@@ -236,7 +246,7 @@ def test_reader_selfcheck_failure_also_repacks(tmp_path: Path, monkeypatch) -> N
     pack, calls = _stub_packer(
         payload_pack.pack_payload, tmp_path, misjudge_first=False, always_misjudge=False, garbage_first=True
     )
-    monkeypatch.setattr(payload_pack, "pack_payload", pack)
+    _set(monkeypatch, payload_pack, pack_payload=pack)
     msgs: list[str] = []
 
     sha = payload_pack.pack_payload_zip(
@@ -258,7 +268,7 @@ def test_attempt_cap_gives_up_loudly_with_distinct_bytes(tmp_path: Path, monkeyp
     pack, calls = _stub_packer(
         payload_pack.pack_payload, tmp_path, misjudge_first=False, always_misjudge=True
     )
-    monkeypatch.setattr(payload_pack, "pack_payload", pack)
+    _set(monkeypatch, payload_pack, pack_payload=pack)
     msgs: list[str] = []
 
     with pytest.raises(ProtocolError) as ei:

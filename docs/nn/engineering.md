@@ -44,6 +44,10 @@
 >
 
 
+## §589 P0-8 第一百五十九刀：二十七个 3 处簇收口（全仓 380 → 330）（2026-12-05）
+
+二十七个 3 处簇同型收口：24 个文件 **3 → 1**。三个例外各有原因：`test_remote_iter` 保持 3（既有 `_set` + 两处 `sys.modules` 的 `setitem`/`delitem` DI seam，已到该文件的诚实下限）；`test_platform_utils_cores` **3 → 2**（helper + `delattr(os, 'sched_getaffinity')`）；`test_progress_hook` **3 → 2**（两处 `setitem` 收成 `_mods`，`delitem` 单独保留）。另有三类尾巴转公开形态：`pytest.MonkeyPatch.context()` 的 `mp.setattr` 走 `_set(mp, …)`（`test_offline_backfeed`）、点分串 `"remote.bulk_sched.time.sleep"` 改 `bs_mod.time` 模块对象（`test_bulk_sched`）、多行 `argv` 手写包裹进 `_set`（`test_eval_intent_m5_split`）。生产零改动；全仓 G21 **380/266 → 330/266**，G19 保持 5/1。聚焦 **391 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §588 P0-8 第一百五十八刀：二十七个 4 处簇收口（全仓 460 → 380）（2026-12-05）
 
 二十七个 4 处簇同型收口（同一支断言式改写脚本，AST 按位置换 99 处）：26 个文件 **4 → 1**，`test_run_loop` **4 → 2**（`monkeypatch.setitem(sys.modules, …)` 的 DI seam 原样保留）。字符串寻址改按 `importlib.import_module(...)` 的模块对象点名（`test_bc_epoch_e2e` 的 `worker.train.bc.train` ×2、`test_eval_replays_once` 的 `worker.eval_local.run_local_eval_game`）；动态名与多行值用手写包裹 / 一次 `**{...}` 收进同一 `_set`（`test_job_lifecycle_split` / `test_run_loop_outbox` / `test_offline_leg_retired` / `test_precollect_child`）。`test_plan_run_split` 的结构守卫按装配形态扩判（打错模块的两个方向都拦，并合并为一条断言以不抬文本形态预算）。生产零改动；全仓 G21 **460/266 → 380/266**，G19 保持 5/1。聚焦 **305 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。

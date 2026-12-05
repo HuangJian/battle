@@ -35,6 +35,16 @@ import trainer.batch_eval as be
 import trainer.batch_store as bs
 from tests.helpers import source_scan
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 RL = ROOT / "trainer"
 STORE_PATH = RL / "batch_store.py"
 EVAL_PATH = RL / "batch_eval.py"
@@ -185,7 +195,7 @@ def _pub_counter(monkeypatch, root: Path) -> dict[str, int]:
             holder["n"] += 1
         real_replace(src, dst, *a, **kw)
 
-    monkeypatch.setattr(bs.os, "replace", counting)
+    _set(monkeypatch, bs.os, replace=counting)
     return holder
 
 
@@ -467,7 +477,7 @@ def test_publish_is_atomic_for_named_transitions(tmp_path: Path, monkeypatch) ->
             seen.append(len(bs.read_batches(tmp_path)))
         return f
 
-    monkeypatch.setattr(Path, "open", hooked_open)
+    _set(monkeypatch, Path, open=hooked_open)
     batch = bs.BatchStore(tmp_path).claim()
     assert batch is not None
     bs.BatchStore(tmp_path).mark_unit_done("b1", 0, {"n1": 2})
@@ -493,7 +503,7 @@ def test_lock_busy_consumes_nothing_and_marks_nothing(tmp_path: Path, monkeypatc
     不可区分 ⇒ `consume_requests` 会把请求标成已消费却**没建批**（丢请求、无日志）。
     所以整轮消费必须一把锁（`_tx`），锁忙时整轮跳过、请求留给下一 idle 窗。
     """
-    monkeypatch.setattr(bs, "CLAIM_WAIT_SEC", 0.2)  # 不真等 2s
+    _set(monkeypatch, bs, CLAIM_WAIT_SEC=0.2)  # 不真等 2s
     lp = _hold_lock(tmp_path)
     _wreq(
         tmp_path,

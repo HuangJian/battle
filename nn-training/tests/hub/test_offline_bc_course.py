@@ -36,6 +36,16 @@ from hub.server import HubQueue, make_server
 from hub.task_pack import TASK_STATE_CLAIMED, TASK_STATE_COMPLETED
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 
 
@@ -57,7 +67,7 @@ def _boot_bc(
     (curricula / f"{course}.bc.jsonc").write_text("{}", encoding="utf-8")
     # hub 的 kind 判据读模块常量（与 `hub.store_offline.CURRICULA_DIR` 同源）——
     # 用例把它指到临时目录，不依赖机器上真实课程表。
-    monkeypatch.setattr(queue_offline, "CURRICULA_DIR", curricula, raising=False)
+    _set(monkeypatch, queue_offline, raising=False, CURRICULA_DIR=curricula)
     root = tmp_path / "tmp"
     root.mkdir()
     d = _mk_course(root, course)
@@ -159,7 +169,7 @@ def test_bc_course_is_detected_when_curricula_is_not_next_to_the_traj_root(
     curricula = tmp_path / "nn-training" / "curricula"
     curricula.mkdir(parents=True)
     (curricula / "bc-demo.bc.jsonc").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(queue_offline, "CURRICULA_DIR", curricula, raising=False)
+    _set(monkeypatch, queue_offline, raising=False, CURRICULA_DIR=curricula)
     root = tmp_path / "tmp"
     root.mkdir()
     _mk_course(root, "bc-demo")
@@ -216,7 +226,7 @@ def test_legacy_pending_export_on_a_bc_course_does_not_raise_a_stall_alert(
     curricula = tmp_path / "curricula"
     curricula.mkdir()
     (curricula / "bc-demo.bc.jsonc").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(queue_offline, "CURRICULA_DIR", curricula, raising=False)
+    _set(monkeypatch, queue_offline, raising=False, CURRICULA_DIR=curricula)
     root = tmp_path / "tmp"
     root.mkdir()
     _mk_course(root, "bc-demo")

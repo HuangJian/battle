@@ -34,6 +34,16 @@ from tests.helpers.push_fixtures import (
     wait_until,
 )
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # `worker_factory` 夹具由 `tests/conftest.py` 提供（无需 import，见那里的说明）。
 
 
@@ -103,7 +113,7 @@ def test_landed_cancels_the_other_copy(tmp_path: Path, worker_factory, monkeypat
         calls.append((url, key, jid))
         return True
 
-    monkeypatch.setattr(PC, "cancel_job", _fake_cancel, raising=True)
+    _set(monkeypatch, PC, raising=True, cancel_job=_fake_cancel)
 
     hub = make_push_hub(tmp_path, ["x2"])
     publish_push(hub, "x2", "j" * 16)
@@ -187,10 +197,10 @@ def test_cancel_job_unreachable_is_false_not_raise(monkeypatch) -> None:
     def _boom(*a, **k):
         raise OSError("隧道断了")
 
-    monkeypatch.setattr(PC, "WIRE", PortPair(_boom), raising=True)
+    _set(monkeypatch, PC, raising=True, WIRE=PortPair(_boom))
     assert PC.cancel_job("http://x", "t", "j1") is False
 
 
 def test_cancel_job_200_is_true(monkeypatch) -> None:
-    monkeypatch.setattr(PC, "WIRE", PortPair(lambda *a, **k: (200, b"{}")), raising=True)
+    _set(monkeypatch, PC, raising=True, WIRE=PortPair(lambda *a, **k: (200, b"{}")))
     assert PC.cancel_job("http://x", "t", "j1") is True

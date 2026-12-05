@@ -42,6 +42,16 @@
 from __future__ import annotations
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def stub_round_http(monkeypatch) -> None:
     """把一轮里三条会真发 HTTP 的缝打桩成「hub 不可达」的同形返回。
 
@@ -51,6 +61,6 @@ def stub_round_http(monkeypatch) -> None:
     """
     import remote.job_round as JR
 
-    monkeypatch.setattr(JR, "peek_jobs", lambda *a, **k: ([], False), raising=True)
-    monkeypatch.setattr(JR, "job_ready", lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(JR, "report_prefetch", lambda *a, **k: False, raising=True)
+    _set(monkeypatch, JR, raising=True, peek_jobs=lambda *a, **k: ([], False))
+    _set(monkeypatch, JR, raising=True, job_ready=lambda *a, **k: None)
+    _set(monkeypatch, JR, raising=True, report_prefetch=lambda *a, **k: False)

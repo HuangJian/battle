@@ -18,6 +18,16 @@ if str(ROOT) not in sys.path:
 # tmp 目录机制（含 `tmp_path` 覆盖）住在根 conftest：两层共享、每进程只注册一次。
 from conftest import tmp_dir_for
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ---- 回环流量不许走环境代理（2026-09-18 门禁实测：同一类用例红了两次）----
 # 本机用户级环境带 HTTP_PROXY/HTTPS_PROXY，而 no_proxy 里写的是 `127.*` 这种**通配** ——
 # Python 的 urllib.request.proxy_bypass() 只认 host == entry / *.suffix / .suffix，
@@ -190,8 +200,8 @@ def _no_observation_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     from remote import lifecycle
 
-    monkeypatch.setattr(lifecycle, "post_error", lambda *a, **k: True, raising=True)
-    monkeypatch.setattr(lifecycle, "report_error", lambda *a, **k: None, raising=True)
+    _set(monkeypatch, lifecycle, raising=True, post_error=lambda *a, **k: True)
+    _set(monkeypatch, lifecycle, raising=True, report_error=lambda *a, **k: None)
     # ② 错误上报腿的**按名导入的调用点**（`remote/job_round.py` / `remote/run_loop.py` 都是
     #    `from remote.error_report import report_error`，所以在源头打桩对它们无效）。源头模块
     #    本身**不**打桩：它自己的用例（`tests/remote/test_error_report.py`）要用真实现打真回环
@@ -205,7 +215,7 @@ def _no_observation_network(monkeypatch: pytest.MonkeyPatch) -> None:
     for _mod_name in ("remote.job_round", "remote.run_loop"):
         _mod = sys.modules.get(_mod_name)
         if _mod is not None:
-            monkeypatch.setattr(_mod, "report_error", lambda *a, **k: None, raising=True)
+            _set(monkeypatch, _mod, raising=True, report_error=lambda *a, **k: None)
 
 
 def bp_args(

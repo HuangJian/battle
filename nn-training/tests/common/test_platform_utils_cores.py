@@ -27,13 +27,23 @@ if str(ROOT) not in sys.path:
 import common.platform_utils as pu
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _cores(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `CoresPorts` 字段（未传的保持当前值）。
 
     2026-12-03（P0-8 第九十刀）：本文件原先逐条 patch 模块读面 / `os.cpu_count`，
     现在都走一次装配。
     """
-    monkeypatch.setattr(pu, "CORES", replace(pu.CORES, **over))
+    _set(monkeypatch, pu, CORES=replace(pu.CORES, **over))
 
 
 def _fake_fs(files: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -181,7 +191,7 @@ def test_parse_cpuinfo_physical_cores_counts_unique_pairs() -> None:
 
 def test_host_physical_cores_parses_cpuinfo_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
     """Linux 分支 = 读 `/proc/cpuinfo` 的唯一对数；读不到 ⇒ None（不假装 1）。"""
-    monkeypatch.setattr(pu.sys, "platform", "linux")
+    _set(monkeypatch, pu.sys, platform="linux")
     _fake_fs(
         {pu._PROC_CPUINFO: "processor : 0\nphysical id : 0\ncore id : 3\n"},
         monkeypatch,

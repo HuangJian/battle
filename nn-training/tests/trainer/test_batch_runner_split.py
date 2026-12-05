@@ -43,6 +43,16 @@ import trainer.batch_eval as be
 import trainer.batch_lanes as bl
 import trainer.batch_runner as br
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 RL = ROOT / "trainer"
 RUNNER_PATH = RL / "batch_runner.py"
 LANES_PATH = RL / "batch_lanes.py"
@@ -437,14 +447,14 @@ def test_heartbeat_writes_state_and_swallows_failure(monkeypatch) -> None:
     import worker.eval_heartbeat as hb
 
     seen: list[dict] = []
-    monkeypatch.setattr(hb, "write_state", lambda **kw: seen.append(kw))
+    _set(monkeypatch, hb, write_state=lambda **kw: seen.append(kw))
     br.heartbeat(batch_id="b1", rung=None, remaining_units=0)
     assert seen == [{"batch_id": "b1", "rung": None, "remaining_units": 0}]
 
     def boom(**kw):
         raise RuntimeError("board down")
 
-    monkeypatch.setattr(hb, "write_state", boom)
+    _set(monkeypatch, hb, write_state=boom)
     br.heartbeat(batch_id="b1")  # 不抛（心跳绝不打断单元）
 
 
@@ -462,7 +472,7 @@ def test_dispatch_batch_bg_starts_a_daemon_thread_from_the_new_home(monkeypatch)
             calls["ran"] = True
             return {}
 
-    monkeypatch.setattr(br, "BatchEvalRunner", FakeRunner)
+    _set(monkeypatch, br, BatchEvalRunner=FakeRunner)
     t = br.dispatch_batch_bg(
         br.RunnerSpec(
             bun="bun",

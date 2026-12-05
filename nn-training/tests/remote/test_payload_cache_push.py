@@ -26,6 +26,16 @@ from remote.worker_server import WorkerServerState, decode_job_body
 from tests.helpers.push_fixtures import push_manifest
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -62,8 +72,8 @@ def payload_probe(monkeypatch: pytest.MonkeyPatch):
         posts["n"] += 1
         return 202, b'{"status":"accepted"}'
 
-    monkeypatch.setattr(pc, "WIRE", PortPair(fake_request))
-    monkeypatch.setattr(pc.time, "sleep", lambda _s: None)
+    _set(monkeypatch, pc, WIRE=PortPair(fake_request))
+    _set(monkeypatch, pc.time, sleep=lambda _s: None)
     return hits, bodies, posts
 
 
@@ -102,7 +112,7 @@ def test_payload_missing_428_retries_with_payload(payload_probe, monkeypatch) ->
         )
 
     # 探针继续答命中（模拟「节点刚清掉缓存」的竞态）；428 必须让本轮补传。
-    monkeypatch.setattr(pc, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, pc, WIRE=PortPair(fake_request))
     out = submit_job(
         "http://node",
         "tok",

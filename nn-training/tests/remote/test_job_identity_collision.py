@@ -44,6 +44,16 @@ from hub.server import HubQueue, JobStore
 from remote.hub_client import HubClientError
 from remote.job_lifecycle import ClaimSpec
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 两门课共用的四分量（事故现场的「全同」部分）。
 _SHARED = {
     "runId": "923c663c35dc3e19",
@@ -315,7 +325,7 @@ def test_claim_reject_reason_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     # 关掉 (url,status) 节流：每条都拿到一份空表（`WarnThrottle` 收进对象后，替换**公开读面**
     # 即可——`_warn_non_200` 自己就走 `warn_throttle()`）。
-    monkeypatch.setattr(http_mod, "warn_throttle", http_mod.WarnThrottle)
+    _set(monkeypatch, http_mod, warn_throttle=http_mod.WarnThrottle)
 
     def _fake_request(*_a, **_kw):
         return 409, json.dumps({"error": "claim 被拒: held (already claimed)"}).encode("utf-8")
@@ -323,7 +333,7 @@ def test_claim_reject_reason_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
     # patch 面 = `remote.job_lifecycle`：`claim_job` 与它直调的 `_request` 都已搬到那一簇
     # （`patch remote.worker._request` 自从拆分起就是**静默空操作**——真请求打到 "http://hub" 上
     # 变成 502，正是本条用例第一次跑出来的形态）。分档见 `tests/remote/test_job_lifecycle_split.py`。
-    monkeypatch.setattr(jl_mod, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, jl_mod, WIRE=PortPair(_fake_request))
     lines: list[str] = []
     got = worker_mod.claim_job(ClaimSpec("http://hub", "t", "e" * 16, log=lines.append))
     assert got is None
@@ -335,7 +345,7 @@ def test_claim_reject_reason_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_warn_non_200_still_calls_5xx_a_hub_fault(monkeypatch: pytest.MonkeyPatch) -> None:
     """5xx 仍是 hub 异常（文案分派不许把真故障也说成调度拒绝）。"""
-    monkeypatch.setattr(http_mod, "warn_throttle", http_mod.WarnThrottle)
+    _set(monkeypatch, http_mod, warn_throttle=http_mod.WarnThrottle)
     lines: list[str] = []
     worker_mod._warn_non_200("http://hub", 502, lines.append, body=b"", jid="j" * 16)
     assert "hub 异常" in "\n".join(lines)

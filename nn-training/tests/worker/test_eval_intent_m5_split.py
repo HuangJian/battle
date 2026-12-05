@@ -11,6 +11,16 @@ import torch
 from worker.scripts import eval_intent_m5 as m5
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _PreviousIntentHead:
     def features(self, _obs: torch.Tensor, _scalars: torch.Tensor) -> torch.Tensor:
         return torch.zeros((_obs.shape[0], 128))
@@ -109,12 +119,12 @@ def test_main_report_characterization(
 ) -> None:
     _write_shard(tmp_path / "shards", [0, 1, 1, 2, 0], [0, 0, 0, 0, 0])
     report_path = tmp_path / "nested" / "report.json"
-    monkeypatch.setattr(m5, "load_weights_json", lambda _path: ({}, {}))
-    monkeypatch.setattr(m5, "build_intent_model", lambda *_args, **_kwargs: _PreviousIntentHead())
-    monkeypatch.setattr(
+    _set(monkeypatch, m5, load_weights_json=lambda _path: ({}, {}))
+    _set(monkeypatch, m5, build_intent_model=lambda *_args, **_kwargs: _PreviousIntentHead())
+    _set(
+        monkeypatch,
         sys,
-        "argv",
-        [
+        argv=[
             "eval_intent_m5.py",
             "--data",
             str(tmp_path / "shards"),

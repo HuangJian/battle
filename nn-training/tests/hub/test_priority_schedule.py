@@ -74,6 +74,16 @@ from remote.worker import WorkerLoopSpec
 from tests.helpers import hub_seams
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 JID = "j" * 16
 
@@ -486,17 +496,17 @@ def test_claim_unknown_job_409(tmp_path: Path) -> None:
 
 def _life(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `LifecyclePorts` 字段（未传的保持当前值）。"""
-    monkeypatch.setattr(JL, "LIFE", replace(JL.LIFE, **over))
+    _set(monkeypatch, JL, LIFE=replace(JL.LIFE, **over))
 
 
 def _work(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `WorkerPorts` 字段（未传的保持**模块当前值**，可多次调用叠加）。"""
-    monkeypatch.setattr(W, "WORK", replace(W.WORK, **over))
+    _set(monkeypatch, W, WORK=replace(W.WORK, **over))
 
 
 def _round(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `RoundPorts` 字段（未传的保持**模块当前值**，可多次调用叠加）。"""
-    monkeypatch.setattr(JR, "ROUND", replace(JR.ROUND, **over))
+    _set(monkeypatch, JR, ROUND=replace(JR.ROUND, **over))
 
 
 def _patch_request(monkeypatch: pytest.MonkeyPatch, status: int, body: bytes = b"{}") -> None:
