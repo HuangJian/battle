@@ -124,6 +124,10 @@ class GuardLeg:
             fallback_logged=bool(getattr(self, "_burn_fallback_logged", False)),
         )
 
+    def land_burn_streak(self, n: int) -> None:
+        """干烧连击的种子口（读数走 `burn_view()`；判据与停腿语义不改）。"""
+        self._burn_streak = n
+
     def _burn_paired_rows(self, peer_name: str) -> tuple[str, tuple] | None:
         """配对模式的参照账本：显式 `peer` 优先；否则要求**唯一**同 V 对端。
 

@@ -17,7 +17,7 @@ from tests.trainer.guard_fixtures import GuardHost
 NN_ROOT = Path(__file__).resolve().parents[2]
 HOMES = {
     "worker/loop_guards_trip.py": ("GuardTrip", ("_breaker", "_stop_loss")),
-    "worker/loop_guards_leg.py": ("GuardLeg", ("_kickstart_burn", "_paired_kill", "burn_view")),
+    "worker/loop_guards_leg.py": ("GuardLeg", ("_kickstart_burn", "_paired_kill", "burn_view", "land_burn_streak")),
     "worker/loop_guards_gate.py": (
         "GuardGate",
         ("_gate", "_apply_verdict", "_warn_min_train_unreachable", "_budget_hard_cut"),

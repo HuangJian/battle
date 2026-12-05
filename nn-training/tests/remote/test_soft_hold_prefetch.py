@@ -735,12 +735,12 @@ def test_worker_loop_uses_prefetched_payload_without_downloading(tmp_path: Path,
     _work(monkeypatch, acquire=_acquire, run=_run_job, post=lambda *a, **k: 200, release=lambda *a, **k: None)
     _round(monkeypatch, peek=lambda *a, **k: ([], False), report=lambda *a, **k: False, ready=lambda *a, **k: None, cancel=lambda *a, **k: None)
 
-    store = PrefetchStore(tmp_path)
+    ledger: dict[str, dict] = {}
+    store = PrefetchStore(tmp_path, items=ledger)
     real_init = PrefetchStore.__init__
 
     def _init(self, work_dir, **kw):
-        real_init(self, work_dir, **kw)
-        self._items = store._items  # 让 worker_loop 造的那个 store 用我们的账本
+        real_init(self, work_dir, items=ledger, **kw)
         self.root = store.root
 
     _set(monkeypatch, PrefetchStore, __init__=_init)
@@ -923,12 +923,12 @@ def test_prefetch_hit_is_visible_in_the_wire_line(tmp_path: Path, monkeypatch) -
 
     _work(monkeypatch, acquire=_acquire, run=_run_job, post=lambda *a, **k: 200, release=lambda *a, **k: None)
     _round(monkeypatch, peek=lambda *a, **k: ([], False), report=lambda *a, **k: False, ready=lambda *a, **k: None, cancel=lambda *a, **k: None)
-    store = PrefetchStore(tmp_path)
+    ledger: dict[str, dict] = {}
+    store = PrefetchStore(tmp_path, items=ledger)
     real_init = PrefetchStore.__init__
 
     def _init(self, work_dir, **kw):
-        real_init(self, work_dir, **kw)
-        self._items = store._items  # 让 worker_loop 造的那个 store 用我们的账本
+        real_init(self, work_dir, items=ledger, **kw)
         self.root = store.root
 
     _set(monkeypatch, PrefetchStore, __init__=_init)
@@ -1172,12 +1172,12 @@ def test_worker_loop_hands_over_a_stage_and_cleans_it_at_job_end(
 
     _work(monkeypatch, acquire=_acquire, run=_run_job, post=lambda *a, **k: 200, release=lambda *a, **k: None)
     _round(monkeypatch, peek=lambda *a, **k: ([], False), report=lambda *a, **k: False, ready=lambda *a, **k: None, cancel=lambda *a, **k: None)
-    store = PrefetchStore(tmp_path)
+    ledger: dict[str, dict] = {}
+    store = PrefetchStore(tmp_path, items=ledger)
     real_init = PrefetchStore.__init__
 
     def _init(self, work_dir, **kw):
-        real_init(self, work_dir, **kw)
-        self._items = store._items  # 让 worker_loop 造的那个 store 用我们的账本
+        real_init(self, work_dir, items=ledger, **kw)
         self.root = store.root
 
     _set(monkeypatch, PrefetchStore, __init__=_init)

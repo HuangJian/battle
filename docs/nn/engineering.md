@@ -117,6 +117,35 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §599 P0-8 第一百六十九刀：B 层第二批（机械写面，私有赋值 60/26 → 48/22，2026-12-05）
+
+B 层剩下的「一个具名写面就能收」的簇一次做完。四处新公开面，全部是**种子口**
+（读面早已存在，写的语义只是「从某个状态开始」，不重算、不改判据）：
+
+- `TrainingLoop.payload_parts` **setter**（原本只有读 property）——段账的落点写面。
+- `IterWorkspace.land_zero_shard_streak(n)`——连续零 shard 计数的种子（读数 `quota_state()`）。
+- `VolumePlanner.land_volume_account(collected, stage_stats)`——采集账两格（读数 `volume_view()`）。
+- `GuardLeg.land_burn_streak(n)`——干烧连击的种子（读数 `burn_view()`）。
+- `PrefetchStore(items=)` **构造注入**：同一个 dict 传给两个 store 实例即共享一本在册账；
+  生产不传 ⇒ 各自一本（`__init__` 参数 6 → 7，仍在形状闸 ≤7 内）。
+
+收掉的 12 处：`test_rollout_end_event` 5（`land_collect` ×2 / `land_ledger` ×2 /
+`payload_parts` setter）、`test_rollout_volume` 2（`land_volume_account`）、
+`test_soft_hold_prefetch` 3（三处 `_init` 包装改 `items=ledger` 注入）、
+`test_loop_core_tail_split` 1（`land_zero_shard_streak`）、`test_kickstart_burn_guard` 1
+（`land_burn_streak`）。三处闭集守卫按真实契约扩判（`COLLABORATORS` 的 IterWorkspace 方法集、
+两处 GuardLeg 成员元组、`VolumePlanner` 的 `COMMANDS`），exact / clone 与同名两条未动。
+
+**余下 6 处是「跨模块公开化」，单独一刀**（本节不动）：`_eval_on_round`（5 处，生产 3 个
+调用点 + 两份宿主协议 + `RoundSteps` 声明 + `test_loop_core_tail_split` 的名称钉）与
+`_volume_active`（1 处，`loop_round_steps` 调用点 + 两处 e2e/worker 替身的委派壳 +
+两张「壳 → 协作对象方法」映射表）。它们不是「补一个写面」能收的：改名要同时改守卫里
+刻意记录的「旧名壳」契约，属于 §596 说的「会动生产调用点，单独一刀」。
+
+- 读数：G21 私有赋值 **60/26 → 48/22**（−12）；基线同步；monkeypatch / 私有 import / G5 /
+  G14 / 同名散落均未动。**余下 48 = B 6 + C 42。**
+- 验证：受影响 5 个文件聚焦 **124 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（7552 passed）。
+
 ## §598 P0-8 第一百六十八刀：B 层第一批（补公开写面 + 替身收种子，私有赋值 79/35 → 60/26，2026-12-05）
 
 接 §597，按 §596「B 层里已有 `land_*` 的先收」的顺序落地。**两处新公开写面**（都放在

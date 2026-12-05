@@ -666,6 +666,11 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         """本轮零落盘段账（`ShardSegments`；首波/补波写、远端发布读）。"""
         return self._payload_parts
 
+    @payload_parts.setter
+    def payload_parts(self, parts: ShardSegments) -> None:
+        """段账写面（用例种子 / 采集簇落位共用；默认空账见 `__init__`）。"""
+        self._payload_parts = parts
+
     @property
     def eval_thread(self) -> threading.Thread | None:
         return self._eval_thread

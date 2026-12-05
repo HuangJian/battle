@@ -319,6 +319,16 @@ class VolumePlanner:
         self._volume_ordinary_seeds: set[tuple[int, int]] = set()
 
     # ------------------------------------------------- 观测面
+    def land_volume_account(self, collected: int | None, stage_stats: dict | None) -> None:
+        """采集账的种子口（读数走 `volume_view()`；只落位，不重算、不改判据）。
+
+        为什么与读面分家：写它的两格（`_volume_collected` / `_volume_stage_stats`）是
+        收官链的内部累加中间量，公开它们等于把「下一步怎么算」暴露成 API；用例要的是
+        「从某个账开始」，具名入口足够。
+        """
+        self._volume_collected = collected
+        self._volume_stage_stats = stage_stats
+
     def volume_view(self) -> VolumeView:
         """本轮采集的只读快照（字段语义见 `VolumeView`）。
 

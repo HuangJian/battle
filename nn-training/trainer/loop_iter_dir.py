@@ -97,6 +97,10 @@ class IterWorkspace:
         """连续零 shard 的轮数（只读；`check_quota` 的唯一状态读数）。"""
         return QuotaView(zero_shard_streak=self._zero_shard_streak)
 
+    def land_zero_shard_streak(self, n: int) -> None:
+        """连续零 shard 计数的种子口（读数走 `quota_state()`；判据与告警不改）。"""
+        self._zero_shard_streak = n
+
     def check_quota(self, it: int) -> None:
         """配额事故告警（plan P4-W3 / §3.4）：连续 2 轮零 shard 落盘 → 响亮警告行。
 

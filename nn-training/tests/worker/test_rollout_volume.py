@@ -1610,8 +1610,7 @@ def test_greedy_waves_merge_into_main_report(tmp_path: Path) -> None:
         "scoreList": [],
         "dimLists": {},
     }
-    stub.volume._volume_collected = 1000
-    stub.volume._volume_stage_stats = {"rule": 1, "stages": {}}
+    stub.volume.land_volume_account(1000, {"rule": 1, "stages": {}})
     _install_greedy_dispatch(
         stub,
         lambda wave, i: ("stage_clear", 50),

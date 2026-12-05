@@ -169,10 +169,10 @@ def _rollout_host(tmp_path: Path, parts: object) -> TrainingLoop:
     loop.jsonl_path = tmp_path / "training_log.jsonl"
     loop.traj_dir = _iter_dir(tmp_path)
     loop.traj_dir.mkdir()
-    loop._report = dict(REPORT)
+    loop.land_collect(dict(REPORT))
     loop.land_iter_ledger({"_rollout_sec": 31.5})
-    loop._ledger = LedgerView(path=loop.jsonl_path)
-    loop._payload_parts = cast(ShardSegments, parts)
+    loop.land_ledger(LedgerView(path=loop.jsonl_path))
+    loop.payload_parts = cast(ShardSegments, parts)
     return loop
 
 
@@ -215,9 +215,9 @@ def test_record_rollout_is_idempotent(tmp_path: Path) -> None:
         _args(traj=str(tmp_path), out=str(tmp_path / "weights.json")), None, "bun", {}
     )
     loop.jsonl_path = tmp_path / "training_log.jsonl"
-    loop._report = dict(REPORT)
+    loop.land_collect(dict(REPORT))
     loop.land_iter_ledger({"_rollout_sec": 31.5})
-    loop._ledger = LedgerView(path=loop.jsonl_path)
+    loop.land_ledger(LedgerView(path=loop.jsonl_path))
     loop._record_rollout(6)
     loop._record_rollout(6)  # 让步后重入
     lines = [x for x in loop.jsonl_path.read_text(encoding="utf-8").splitlines() if x.strip()]

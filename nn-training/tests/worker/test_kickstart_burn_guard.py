@@ -81,7 +81,7 @@ def test_rein_exhausted_does_not_judge(tmp_path, monkeypatch):
     """缺陷 2：kk 归零后不再判「回锚」，并清空落后计数。"""
     _set(monkeypatch, guard_mod, rein_active=lambda args, it: False)
     leg = _tripped_leg(tmp_path, block={"mode": "baseline"})
-    leg.leg._burn_streak = 2
+    leg.leg.land_burn_streak(2)
     tripped = leg.leg._kickstart_burn(15)
     assert tripped is False
     view = leg.burn_view()

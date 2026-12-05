@@ -156,6 +156,7 @@ class PrefetchStore:
         staged_max: int = PREFETCH_DEPTH_DEFAULT,
         clock: Callable[[], float] = time.time,
         log: Any = None,
+        items: dict[str, dict] | None = None,
     ) -> None:
         self.root = Path(work_dir) / PREFETCH_DIR_NAME
         self.budget_bytes = int(budget_bytes)
@@ -165,7 +166,9 @@ class PrefetchStore:
         self._clock = clock
         self._log = log
         self._lock = threading.Lock()
-        self._items: dict[str, dict] = {}  # jid -> {sha, bytes, at, summary, staged, staged_bytes, unpack_sec}
+        #: 在册账（jid -> {...}）。`items=` 是**用例缝**：同一个 dict 传给两个 store 实例，
+        #: 它们便共享一本账（worker_loop 自己造的那个与测试手里的那个）；生产不传 ⇒ 各自一本。
+        self._items: dict[str, dict] = items if items is not None else {}
         #: 已交给调用方（`take()`）但**还没被搬走**的 staged 目录（jid -> shards 路径）。
         #: 它是「不在 `_items` 里但也不该被清扫」的那一档：搬入在 `_ensure_payload`
         #: （`_result.json` 复用检查**之后**），中间任何早退路径（结果复用/bun 自检失败/

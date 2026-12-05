@@ -86,7 +86,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         "IterWorkspace",
         "iter_ws",
         "IterWorkspaceHost",
-        ("check_quota", "prepare", "quota_state"),
+        ("check_quota", "prepare", "quota_state", "land_zero_shard_streak"),
         {"_zero_shard_streak"},
         {"_check_quota_incident": "check_quota", "_prepare_iter_dir": "prepare"},
     ),
@@ -383,7 +383,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         "GuardLeg",
         "guard_leg",
         "LegHost",
-        ("_kickstart_burn", "_paired_kill", "burn_view"),
+        ("_kickstart_burn", "_paired_kill", "burn_view", "land_burn_streak"),
         {"_burn_streak", "_pair_kill_streak", "_burn_fallback_logged", "_burn_notified"},
         {
             "_kickstart_burn": "_kickstart_burn",
@@ -1181,7 +1181,7 @@ def test_quota_incident_runs_from_the_collaborator(tmp_path, monkeypatch) -> Non
     assert core_seen == [], "打 trainer.loop_core.log 竟收到了——seam 的落点不对"
     # 上云轮：本地零 shard 是**预期** ⇒ 不喊、计数归零
     node = lid.IterWorkspace(_host(True))
-    node._zero_shard_streak = 5
+    node.land_zero_shard_streak(5)
     node.check_quota(9)
     assert node.quota_state().zero_shard_streak == 0
     assert not any("quota" in m for m in seen[1:])

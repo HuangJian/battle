@@ -73,8 +73,9 @@ PLANNER_METHODS: dict[str, str] = {
 #: 只读观测面（组合根同名壳 + 外簇的唯一读入口）。
 VIEWS = ("volume_view", "greedy_view")
 
-#: 协作对象的写命令（外簇只许经这三个改它的状态）。
-COMMANDS = ("reset_greedy", "reset_ordinary_seeds", "merge_greedy")
+#: 协作对象的写命令（外簇只许经这几个改它的状态）。
+#: `land_volume_account`（第一百六十九刀）：采集账两格的具名种子口，读数走 `volume_view`。
+COMMANDS = ("reset_greedy", "reset_ordinary_seeds", "merge_greedy", "land_volume_account")
 
 #: 批次预算的公开写面（续跑装配 / 波次版驱动方用；sibling 集群不调它）。
 BATCH_COMMANDS = ("note_batch_done",)
