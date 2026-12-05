@@ -35,6 +35,15 @@ from tests.helpers.http_server import serve_fast
 from tests.subproc_util import DeadPort, dead_port, free_port
 
 
+# P0-8 第一百五十二刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`RelayPorts` 装配、`_route_open`、`RelayLink` 的 `_worker`/`start`/`wait_local_port`、
+# 实例上的 `_post_reply`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _ports(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `RelayPorts` 字段（未传的保持当前值）。
 
@@ -42,7 +51,7 @@ def _ports(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     `patch rr.http_pool.request`，现在都走一次装配。多个字段的差异项可以分次调用
     （`replace` 从当前 `rr.PORTS` 起算）。
     """
-    monkeypatch.setattr(rr, "PORTS", replace(rr.PORTS, **over))
+    _set(monkeypatch, rr, PORTS=replace(rr.PORTS, **over))
 
 
 class _Quiet(BaseHTTPRequestHandler):
@@ -488,6 +497,9 @@ def test_gateway_codes_are_not_treated_as_reachable(monkeypatch: pytest.MonkeyPa
         def __exit__(self, *_a: object) -> None:
             return None
 
+    # 这五处是**文档明确延期的私有锚点**（G19 基线 `test_rollout_relay.py: 5`）：
+    # 它们必须保持字面 `monkeypatch.setattr(obj, "_名", …)`，让「测试打私有名」的闸
+    # 继续看见存量；收口成 `_set(...)` 会把它藏进 kwargs、把延期项伪装成已清。
     monkeypatch.setattr(rr, "_route_open", lambda route, req, timeout: _Gateway())
     verdict, _human = rr._probe_one_route("inherit", "http://x/", "t", 1.0)
     assert verdict == "gateway-502", verdict
@@ -1103,8 +1115,12 @@ def test_channel_hub_url_follows_the_port_switch(monkeypatch: pytest.MonkeyPatch
         monkeypatch,
         probe_hub=lambda *_a, **_k: (True, "预检行", {"alt_port": 2096, "routes": {}}),
     )
-    monkeypatch.setattr(rr.RelayLink, "start", lambda self: None)
-    monkeypatch.setattr(rr.RelayLink, "wait_local_port", lambda self, timeout=40.0: 8787)
+    _set(
+        monkeypatch,
+        rr.RelayLink,
+        start=lambda self: None,
+        wait_local_port=lambda self, timeout=40.0: 8787,
+    )
     ch = RelayChannel(
         hub_url="https://hub.example.com", token="t", node_id="n1", agent_port=1,
         log=lambda _m: None,

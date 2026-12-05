@@ -18,6 +18,7 @@ hub 发送**有界**（超时即断且响亮）。免 torch（只碰 http 客户
 
 from __future__ import annotations
 
+import builtins
 import socket
 import sys
 import threading
@@ -39,6 +40,16 @@ from remote import worker as worker_mod
 from remote.http import WireRequest
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百五十二刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`remote.http.WIRE` 端口、worker 时钟、探针常量、`hub.http_face.SEND_TIMEOUT_SEC`、
+# `builtins.print`、opener 注册表）。
+def _set(monkeypatch, target, **over):
+    """给一个模块/对象装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 # ── 端口装配 helper（P0-8 第一百零二刀）：一处 setattr 服务整文件 ─────────────────
 #
 # 本文件的 patch 面全是「换一个出站端口 / 控一个时钟 / 改两个探针常量」，
@@ -47,23 +58,22 @@ from tests.helpers.http_server import serve_fast
 
 def _wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
     """换 `remote.http` 的出站端口（`_read_body` / `download_payload` 在这层解析）。"""
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake))
+    _set(monkeypatch, http_mod, WIRE=PortPair(fake))
 
 
 def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     """不替生产退避白等。"""
-    monkeypatch.setattr(worker_mod.time, "sleep", lambda _s: None)
+    _set(monkeypatch, worker_mod.time, sleep=lambda _s: None)
 
 
 def _probe_cfg(monkeypatch: pytest.MonkeyPatch, **over) -> None:
     """改 `_read_body` 的探针常量（`BODY_PROGRESS_MIN_SEC` / `WIRE_*`）。"""
-    for name, value in over.items():
-        monkeypatch.setattr(http_mod, name, value)
+    _set(monkeypatch, http_mod, **over)
 
 
 def _fake_clock(monkeypatch: pytest.MonkeyPatch, step: float = 1.0) -> None:
     """确定性墙钟（判据按时间窗采样）。"""
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=step))
+    _set(monkeypatch, http_mod.time, time=_FakeClock(step=step))
 
 
 class _FakeResp:
@@ -248,6 +258,8 @@ def test_hub_big_send_is_bounded_and_loud(tmp_path, monkeypatch) -> None:
     """
     # 0.5 → 0.2（2026-09-29，§43）：判据是「在发送超时内断开并**响亮打印**已发字节」这个**事件**，
     # 不是那个 0.5s 本身；而半开是在第一块写进去之后才发生的，0.2s 与 0.5s 走的是同一条路径。
+    # 这处必须保持字面点分字符串：`test_hub_entry_split` 用 AST 钉「全仓唯一的
+    # SEND_TIMEOUT_SEC patch 写在实现所在模块上」，收进 `_set(target, **over)` 会让它看不见。
     monkeypatch.setattr("hub.http_face.SEND_TIMEOUT_SEC", 0.2)
     payload = b"P" * (4 * 1024 * 1024)
     srv, port, jid = _payload_server(tmp_path, payload)
@@ -262,7 +274,7 @@ def test_hub_big_send_is_bounded_and_loud(tmp_path, monkeypatch) -> None:
             stalled.set()
         real_print(*a, **kw)
 
-    monkeypatch.setattr("builtins.print", _spy)
+    _set(monkeypatch, builtins, print=_spy)
     try:
         s = socket.create_connection(("127.0.0.1", port), timeout=5)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)  # 小读缓冲：写端很快填满
@@ -364,7 +376,7 @@ def test_big_upload_carries_an_explicit_content_length(monkeypatch) -> None:
             seen["body"] = req.data
             return _Resp()
 
-    monkeypatch.setattr(http_mod.openers(), "get", lambda: _Opener())
+    _set(monkeypatch, http_mod.openers(), get=lambda: _Opener())
     data = b"y" * (http_mod.BODY_CHUNK + 1)
     status, _body = http_mod._request(
         WireRequest("http://hub.invalid",
@@ -401,7 +413,7 @@ def test_small_upload_keeps_the_byte_body(monkeypatch) -> None:
             seen["body"] = req.data
             return _Resp()
 
-    monkeypatch.setattr(http_mod.openers(), "get", lambda: _Opener())
+    _set(monkeypatch, http_mod.openers(), get=lambda: _Opener())
     data = b"y" * 128
     http_mod._request(
         WireRequest("http://hub.invalid",

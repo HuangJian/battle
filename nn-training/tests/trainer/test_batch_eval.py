@@ -31,6 +31,15 @@ from trainer.batch_eval import (
 )
 
 
+# P0-8 第一百五十二刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`LanesPorts` 的装配、`Path.open` 钩子、`batch_runner`/`batch_lanes` 的日志、
+# `STUCK_GRACE_SEC`、`common.distribution.abort_active_requests`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_evalboard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """EvalBoard 数据根是**控制台与本机共享的活状态**：一律重定向进 tmp_path。
@@ -47,7 +56,7 @@ def _lanes(monkeypatch, **over: object) -> None:
 
     读**当前** `LANES` 再改点名字段 ⇒ 同一用例可多次调用（后一次保留前一次的替身）。
     """
-    monkeypatch.setattr(bl, "LANES", replace(bl.LANES, **over))
+    _set(monkeypatch, bl, LANES=replace(bl.LANES, **over))
 
 
 def test_plan_units_mirrors_runner_ts() -> None:
@@ -104,7 +113,7 @@ def test_batch_ledger_publish_is_atomic(tmp_path: Path, monkeypatch) -> None:
             truncated.append(len(read_batches(tmp_path)))
         return f
 
-    monkeypatch.setattr(Path, "open", hooked_open)
+    _set(monkeypatch, Path, open=hooked_open)
     write_batches(tmp_path, new)
 
     assert truncated == [], (
@@ -405,10 +414,10 @@ def _run_unit(
     unit = units_pick(units) if units_pick else units[0]
     batch = {"batch_id": "bp", "iter": 1, "units": {"of": 1, "done": []}}
     logs: list[str] = []
-    monkeypatch.setattr("trainer.batch_runner.log", lambda m: logs.append(str(m)))
+    _set(monkeypatch, br, log=lambda m: logs.append(str(m)))
     # 2026-11-20：通道机器住 `trainer.batch_lanes`（它的日志各自成闸）⇒ 两边都收，
     # 否则「单元打了什么」只剩执行器一半（打在旧家 = 静默空操作）。
-    monkeypatch.setattr("trainer.batch_lanes.log", lambda m: logs.append(str(m)))
+    _set(monkeypatch, bl, log=lambda m: logs.append(str(m)))
     r = be.BatchEvalRunner(
         be.RunnerSpec(
             bun="bun",
@@ -680,7 +689,7 @@ def test_settle_stall_exits_loudly_not_at_deadline(tmp_path: Path, monkeypatch) 
     import trainer.batch_lanes as bl
     import trainer.batch_runner as br
 
-    monkeypatch.setattr(bl, "STUCK_GRACE_SEC", 0.2)
+    _set(monkeypatch, bl, STUCK_GRACE_SEC=0.2)
 
     victim: list[tuple[int, int]] = []
 
@@ -761,10 +770,10 @@ def _channels_runner(
     u = unit if unit is not None else plan_units(load_ladder(), 0, 0)[0]
     batch = {"batch_id": "bch", "iter": 1, "units": {"of": 1, "done": []}}
     logs: list[str] = []
-    monkeypatch.setattr("trainer.batch_runner.log", lambda m: logs.append(str(m)))
+    _set(monkeypatch, br, log=lambda m: logs.append(str(m)))
     # 2026-11-20：通道机器住 `trainer.batch_lanes`（它的日志各自成闸）⇒ 两边都收，
     # 否则「单元打了什么」只剩执行器一半（打在旧家 = 静默空操作）。
-    monkeypatch.setattr("trainer.batch_lanes.log", lambda m: logs.append(str(m)))
+    _set(monkeypatch, bl, log=lambda m: logs.append(str(m)))
     r = be.BatchEvalRunner(
         be.RunnerSpec(
             bun="bun",
@@ -967,7 +976,7 @@ def test_settle_complete_closes_inflight_connections(tmp_path: Path, monkeypatch
     )
     # 断连**不**进端口：机器与执行器收尾各一个调用点，只收一半会变成「一半真断连、
     # 一半假计数」。两个点仍共用同一个模块全局。
-    monkeypatch.setattr(common.distribution, "abort_active_requests", fake_abort)
+    _set(monkeypatch, common.distribution, abort_active_requests=fake_abort)
     nodes = [
         {"id": "fast", "url": "http://fast", "authKey": "", "enabled": True, "concurrency": 2},
         {"id": "slow", "url": "http://slow", "authKey": "", "enabled": True, "concurrency": 2},
