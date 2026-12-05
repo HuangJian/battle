@@ -28,6 +28,16 @@ if str(ROOT) not in sys.path:
 import remote.hub_http as hub_http
 from remote.hub_client import cancel_jobs_of_previous_runs, reap_job_dir
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 RUN_NOW = "r-current"
 
 
@@ -141,11 +151,9 @@ def test_inflight_old_job_keeps_its_dir_for_the_worker_upload(
     jsonl = tmp_path / "training_log.jsonl"
     jd = _mk_job(job_root, "j" * 16, it=5, run_id="r-old")
     _ledger(jsonl, [_pending_row("j" * 16, it=5, run_id="r-old", ts=1.0)])
-    monkeypatch.setattr(
-        hub_http, "admin_cancel_job", lambda *a, **k: hub_http.ADMIN_CANCEL_INFLIGHT
-    )
+    _set(monkeypatch, hub_http, admin_cancel_job=lambda *a, **k: hub_http.ADMIN_CANCEL_INFLIGHT)
     # 解冻同属 best-effort 网络面：本用例不打真网络（判据是「在飞 409 保留目录」）。
-    monkeypatch.setattr(hub_http, "unfreeze_job", lambda *a, **k: False)
+    _set(monkeypatch, hub_http, unfreeze_job=lambda *a, **k: False)
     logs: list[str] = []
     out = cancel_jobs_of_previous_runs(
         jsonl, job_root, RUN_NOW, hub_url="http://hub.invalid", log=logs.append

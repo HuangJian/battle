@@ -68,6 +68,16 @@ from tests.helpers.http_server import serve_fast
 from trainer.loop_core import TrainingLoop
 from trainer.loop_volume import VolumePlanner
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 假节点的 ping 门（与 dispatch.bun_version / compute_code_hash 同源）。
 _BUN = shutil.which("bun")
 
@@ -523,7 +533,7 @@ def _env(
     先结算者赢、后到者**连 shard 目录一起退休**。默认关（配额算术不被竞速时序抖动
     影响），专项竞速用例显式打开。
     """
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: None)
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: None)
     # 预热 bun 版本：避免首 ping 在 xdist 负载下拿到 "?" 而整台节点被排除。
     _VolAgent._bun_version()
     srv = _VolServer(("127.0.0.1", 0), _VolAgent)
@@ -953,7 +963,7 @@ def test_racing_with_tight_budget_stops_loud_not_silent(
         lines.append(str(msg))
         real_log(str(msg))
 
-    monkeypatch.setattr(vol_mod, "log", _capture)
+    _set(monkeypatch, vol_mod, log=_capture)
     srv, cfg, _ = _env(tmp, monkeypatch, fanout=True, n_0=5, n_1=50)
     try:
         # stage 0 每局 5t（估 10 ⇒ 初波 10 局只到 50t）⇒ 两波补到 90t 后触波次上限；

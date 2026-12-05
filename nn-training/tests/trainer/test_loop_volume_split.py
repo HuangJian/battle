@@ -31,6 +31,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 NN_ROOT = Path(__file__).resolve().parents[2]
 VOLUME_PY = NN_ROOT / "trainer" / "loop_volume.py"
 LEDGER_PY = NN_ROOT / "trainer" / "loop_ledger.py"
@@ -419,9 +429,9 @@ def test_log_seam_lives_here_not_in_loop_core(monkeypatch) -> None:
 
     host = _stream_host()
     seen: list[str] = []
-    monkeypatch.setattr(vol_mod, "log", lambda m: seen.append(str(m)))
+    _set(monkeypatch, vol_mod, log=lambda m: seen.append(str(m)))
     core_seen: list[str] = []
-    monkeypatch.setattr(core_mod, "log", lambda m: core_seen.append(str(m)))
+    _set(monkeypatch, core_mod, log=lambda m: core_seen.append(str(m)))
 
     host.volume.volume_topup(1, None)
     assert seen and "流式路径" in seen[0], seen

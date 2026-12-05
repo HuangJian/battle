@@ -21,6 +21,16 @@ from worker.bc_corpus import (
 )
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _course(corpus: dict, *, action_v6: bool = False, stages: str = "0-3") -> BcCourseConfig:
     return BcCourseConfig.model_validate(
         {
@@ -286,7 +296,7 @@ def test_collect_corpus_applies_ratio_after_dispatch(
         _shard(Path(spec.out_dir), 0, 3, "lives_exhausted")
         return {"failed": 0, "failed_nodes": []}
 
-    monkeypatch.setattr(bc_collect, "dispatch_bc_corpus", fake_dispatch)
+    _set(monkeypatch, bc_collect, dispatch_bc_corpus=fake_dispatch)
     ledger = tmp_path / "log.jsonl"
     got = bc_loop.collect_corpus(
         CollectSpec(course, "cfp", "cfp", 1, out, smoke=False, cfg=None,
@@ -355,9 +365,7 @@ def test_fixed_config_skips_dispatch_and_records_data_fp(
         },
         action_v6=True,
     )
-    monkeypatch.setattr(
-        bc_collect, "dispatch_bc_corpus", lambda **_kw: pytest.fail("fixed 不应派发采集")
-    )
+    _set(monkeypatch, bc_collect, dispatch_bc_corpus=lambda **_kw: pytest.fail("fixed 不应派发采集"))
     ledger = tmp_path / "log.jsonl"
     got = bc_loop.collect_corpus(
         CollectSpec(course, "cfp", "cfp", 1, tmp_path / "bc-data" / "it1",

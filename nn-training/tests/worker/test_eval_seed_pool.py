@@ -37,6 +37,16 @@ from worker.eval_track import (
 )
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def test_release_local_gate_if_starved() -> None:
     """2026-09-15 x3-power it30：无远端节点时立刻开闸，否则 local 空等到 deadline。"""
     gate = threading.Event()
@@ -454,7 +464,7 @@ def test_dispatcher_daily_corpus_100_fixed_offpool(tmp_path: Path, monkeypatch) 
             "mode": "eval",
         }
 
-    monkeypatch.setattr(ed, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, ed, run_local_eval_game=fake_runner)
     args = types.SimpleNamespace(
         eval_games_per_stage=50,
         total_stages=1,
@@ -597,7 +607,7 @@ def test_dispatcher_prefix_when_not_daily_n(tmp_path: Path, monkeypatch) -> None
             "mode": "eval",
         }
 
-    monkeypatch.setattr(ed, "run_local_eval_game", fake_runner)
+    _set(monkeypatch, ed, run_local_eval_game=fake_runner)
     args = types.SimpleNamespace(
         eval_games_per_stage=2,
         total_stages=1,

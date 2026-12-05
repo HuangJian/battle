@@ -39,6 +39,16 @@ from common.shard import SHARD_FILES, manifest_bytes, write_shard
 from remote.payload_pack import PackSpec, ShardSegments, pack_payload_zip
 from remote.payload_slim import build_slim
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 STAGE = 2000
 
 
@@ -195,7 +205,7 @@ def test_begin_during_compression_drops_the_previous_round_segment(monkeypatch) 
         )
         return real(seg)
 
-    monkeypatch.setattr(payload_pack, "compress_segment", compress_after_switch)
+    _set(monkeypatch, payload_pack, compress_segment=compress_after_switch)
     parts.add(name, files, man)
 
     assert parts.take(20, wire_diet=True) is None, "上一轮的段不许漏进这一轮"
@@ -204,7 +214,7 @@ def test_begin_during_compression_drops_the_previous_round_segment(monkeypatch) 
     assert parts.metrics_blobs() == []
 
     # 正控：这一轮自己的段照常入账（守卫只丢「换轮前开始、换轮后写回」的那份）。
-    monkeypatch.setattr(payload_pack, "compress_segment", real)
+    _set(monkeypatch, payload_pack, compress_segment=real)
     parts.add(name, files, man)
     took = parts.take(20, wire_diet=True)
     assert took is not None

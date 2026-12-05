@@ -38,6 +38,16 @@ from remote.deliver_zip import (
 )
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _weights(it: int) -> bytes:
     return json.dumps({"it": it, "w": it * 0.5}).encode("utf-8")
 
@@ -745,8 +755,8 @@ def _no_directory_moves(monkeypatch: pytest.MonkeyPatch) -> None:
 
         return wrapper
 
-    monkeypatch.setattr(os, "rename", guard(real_rename))
-    monkeypatch.setattr(os, "replace", guard(real_replace))
+    _set(monkeypatch, os, rename=guard(real_rename))
+    _set(monkeypatch, os, replace=guard(real_replace))
 
 
 def test_import_never_moves_a_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

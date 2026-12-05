@@ -48,6 +48,16 @@ from tests.helpers.http_server import serve_fast
 from tests.helpers.hub_server import boot_hub, http_json, mini_manifest
 from tests.helpers.ppo_fixtures import write_shard
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 _QUIET = lambda _m: None  # noqa: E731 — 测试日志静音
 
 
@@ -341,8 +351,8 @@ def test_push_round_promotes_node_failure_over_retryable(
     def _boom(*_a: object, **_k: object) -> dict:
         raise JobFailedError("job j 失败: bun 未安装 [kind=ProtocolError]", kind="ProtocolError")
 
-    monkeypatch.setattr(lt, "submit_job", lambda *a, **k: {})
-    monkeypatch.setattr(lt, "wait_result", _boom)
+    _set(monkeypatch, lt, submit_job=lambda *a, **k: {})
+    _set(monkeypatch, lt, wait_result=_boom)
 
     nodes = [{"url": "http://a", "authKey": ""}, {"url": "http://b", "authKey": ""}]
     with pytest.raises(JobFailedError) as ei:

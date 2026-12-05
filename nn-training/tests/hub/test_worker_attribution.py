@@ -45,6 +45,16 @@ from remote.push_dispatch import accept_result
 from tests.helpers.http_server import serve_fast
 from tests.helpers.push_worker import result_of
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 JID = "j" * 16
 COURSE = "c5-gae"
@@ -184,7 +194,7 @@ def test_store_lock_loss_records_rejected_with_worker(
     ledger = _publish_course(tmp_path)
     manifest = _read_manifest(tmp_path)
     with _hub(tmp_path) as (_base, hub):
-        monkeypatch.setattr(hub, "store_result", lambda _jid, _result: False)
+        _set(monkeypatch, hub, store_result=lambda _jid, _result: False)
         code, why = accept_result(hub, JID, result_of(manifest), "", worker="cloudB")
         assert code == 409 and "already stored" in why
     rej = _events(ledger, "job_rejected")
@@ -292,7 +302,7 @@ def test_post_result_sends_worker_header(monkeypatch: pytest.MonkeyPatch) -> Non
             seen.update(headers)
         return 200, b"{}"
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(fake_request))
     rc = JL.post_result(PostResultSpec("http://hub", "tok", JID, {"a": 1}, log=lambda _m: None))
     assert rc == 200
     assert seen.get(WORKER_ID_HEADER) == JL.worker_tag()

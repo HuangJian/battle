@@ -69,6 +69,16 @@ from worker.iter_job import build_iter_spec
 from worker.plan import PlanSpec, build_plan, dump_plan
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 @pytest.fixture(autouse=True)
 def _isolate_weights_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """把**权重归档根**指到 tmp（2026-09-23）。
@@ -499,7 +509,7 @@ def _real_pack(
     """
     from remote import bundle as bundle_mod
 
-    monkeypatch.setattr(bundle_mod, "normalize_manifest", lambda m: m)
+    _set(monkeypatch, bundle_mod, normalize_manifest=lambda m: m)
     src = tmp_path / "_src"
     src.mkdir(parents=True, exist_ok=True)
     (src / INIT_WEIGHTS_NAME).write_bytes(b'{"format":"nn-weights-json","params":{"w":1}}')
@@ -559,10 +569,10 @@ def test_a_fresh_run_lays_down_code_and_ts_tree_before_the_loop(
 
     # 代码解包到临时目录（生产缺省是 `/tmp/worker-code`：本用例不该往机器上真写那个路径）。
     real_ensure_code = offline_boot.ensure_code
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         offline_boot,
-        "ensure_code",
-        lambda *a, **kw: real_ensure_code(*a, **{**kw, "code_dir": str(tmp_path / "worker-code")}),
+        ensure_code=lambda *a, **kw: real_ensure_code(*a, **{**kw, "code_dir": str(tmp_path / "worker-code")}),
     )
     cfg = {
         "course": C_OFF,

@@ -44,6 +44,10 @@
 >
 
 
+## §591 P0-8 第一百六十一刀：五十三个 2 处簇收口（全仓 330 → 286）（2026-12-05）
+
+五十三个 2 处簇里 **44 个收成 1**（同一支断言式脚本），**13 个留在 2** 且都是诚实下限：helper + `sys.modules` 的 `setitem`/`delitem` DI seam（`test_lifecycle` / `test_offline_boot` / `test_ppo_backend_switch` / `test_remote_hotswap` / `test_run_loop` / `test_loop_heartbeat_visibility` / `test_bc_xla` / `test_platform_utils_cores` / `test_progress_hook`）、两处 helper（`_replace` 端口装配 + `_set`：`test_offline_task_queue` / `test_offline_bc_leg`）、`delattr(os, 'fork')`（`test_forkdist`）、结构守卫钉住字面点分串（`test_body_transfer_guard`）。三处尾巴手工收口：`test_bootstrap_main` 删掉重复 helper（`_set` 并回 `_patch`）、`test_protocol_split` 的 `gzip.time.time` 点分串改 `time` 模块对象（ty 不认 `gzip.time`，两者是同一模块对象）、`test_loop_gate_nopark` 改 `loop_guards` 模块对象。生产零改动；全仓 G21 monkeypatch **330/266 → 286/266**，G19 0/0、私有赋值 230/81、私有 import 0/0。聚焦 45 文件全绿（2 Windows skip）；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §590 G19 清零：relay 的 5 处私有打桩改公开缝（2026-12-05）
 
 `test_rollout_relay.py` 的 5 处「文档明确延期」的私有锚点收口，G19 全仓归零（**0 / 0**）：

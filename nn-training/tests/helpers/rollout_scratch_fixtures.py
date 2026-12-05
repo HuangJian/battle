@@ -12,6 +12,16 @@ from common import game_watch
 from common.protocol import INIT_WEIGHTS_NAME
 from tests.helpers.iter_exec import stub_exec
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 桩导出器：**照真导出器的形状**落盘（shard 在 `--out` **里面**，不是平铺），并把 `--weights`
 #: 原样打出来 —— 换根有没有生效（`--weights` 指向 scratch）就靠这一行断言。
 _STUB = """\
@@ -49,7 +59,7 @@ def local_root(tmp_path: Path) -> Path:
 
 def watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
     """假 bun（本进程 python）+ 快轮询（生产 0.5s）。"""
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
     stub_exec(monkeypatch, bun=sys.executable, ver="")
 
 
@@ -85,4 +95,4 @@ def job_dir(tmp_path: Path, *, with_weights: bool = True) -> Path:
 
 def only_candidate(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     """候选链只留一个假本地盘（真 POSIX 候选在 Windows/CI 上不可控）。"""
-    monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", (str(root),))
+    _set(monkeypatch, scratch, SCRATCH_CANDIDATES=(str(root),))

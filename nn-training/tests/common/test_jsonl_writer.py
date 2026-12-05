@@ -27,6 +27,16 @@ import common.fs
 import worker.agent_meta
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _TrackedFile:
     """`with open(...) as f` 的透明代理：退出时关闭真句柄并递减并发计数。"""
 
@@ -77,7 +87,7 @@ def _track_append_handles(monkeypatch, path: Path, *, hold_sec: float = 0.02) ->
             return _TrackedFile(f, _release)
         return f
 
-    monkeypatch.setattr(builtins, "open", fake_open)
+    _set(monkeypatch, builtins, open=fake_open)
     return state
 
 
@@ -133,7 +143,7 @@ def test_write_error_reaches_caller_and_writer_keeps_running(tmp_path, monkeypat
                 raise PermissionError(13, "被别的句柄占着")
         return real_open(file, mode, *args, **kwargs)
 
-    monkeypatch.setattr(builtins, "open", flaky_open)
+    _set(monkeypatch, builtins, open=flaky_open)
     with pytest.raises(OSError):
         common.fs.append_jsonl(path, {"i": 0})
     common.fs.append_jsonl(path, {"i": 1})

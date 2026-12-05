@@ -21,6 +21,16 @@ if str(ROOT) not in sys.path:
 
 from common.scratch import on_tmpfs, warn_if_tmpfs
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 MOUNTS = """\
 /dev/root / ext4 rw,relatime 0 0
 tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0
@@ -64,11 +74,11 @@ def test_warn_if_tmpfs_says_path_when_hit(monkeypatch) -> None:
     from common import scratch as cs
 
     got: list[str] = []
-    monkeypatch.setattr(cs, 'on_tmpfs', lambda _p: True)
+    _set(monkeypatch, cs, on_tmpfs=lambda _p: True)
     assert cs.warn_if_tmpfs(Path('/dev/shm/battle/tmp/remote-worker'), say=got.append) is True
     assert len(got) == 1, '命中也只能喊一行（别刷屏）'
 
     got.clear()
-    monkeypatch.setattr(cs, 'on_tmpfs', lambda _p: False)
+    _set(monkeypatch, cs, on_tmpfs=lambda _p: False)
     assert cs.warn_if_tmpfs(Path('/tmp/remote-worker'), say=got.append) is False
     assert got == []

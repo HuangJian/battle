@@ -62,6 +62,16 @@ from pathlib import Path
 
 from tests.helpers import source_scan
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 NN_ROOT = Path(__file__).resolve().parents[2]
 CORE_PY = NN_ROOT / "trainer/loop_core.py"
 ROUND_STEPS_PY = NN_ROOT / "trainer/loop_round_steps.py"
@@ -1142,8 +1152,8 @@ def test_quota_incident_runs_from_the_collaborator(tmp_path, monkeypatch) -> Non
 
     seen: list[str] = []
     core_seen: list[str] = []
-    monkeypatch.setattr(lid, "log", lambda m: seen.append(str(m)))
-    monkeypatch.setattr(core_mod, "log", lambda m: core_seen.append(str(m)))  # 旧家：收不到
+    _set(monkeypatch, lid, log=lambda m: seen.append(str(m)))
+    _set(monkeypatch, core_mod, log=lambda m: core_seen.append(str(m)))  # 旧家：收不到
 
     def _host(node_rollout: bool) -> types.SimpleNamespace:
         return types.SimpleNamespace(

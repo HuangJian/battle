@@ -40,6 +40,16 @@ from tests.subproc_util import (
     spawn_bound_port,
 )
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ────────────────────────── 单元：取锁 / 释放 ──────────────────────────
 
 
@@ -188,7 +198,7 @@ def test_unreadable_cmdline_fails_closed(
     """身份读不到（无 /proc、wmic 不可用）→ 拒启，而不是猜「大概没事」放行。"""
     lock = tmp_path / ".hub_server.lock"
     lock.write_text(f"{os.getpid()}|{sys.executable}|1", encoding="utf-8")
-    monkeypatch.setattr(il, "proc_cmdline", lambda _pid: None)
+    _set(monkeypatch, il, proc_cmdline=lambda _pid: None)
     assert il.acquire_instance_lock(str(lock), marker="hub_server", tag="hub-server") is False
     out = capsys.readouterr().out
     assert "身份未知" in out and "fail-closed" in out
@@ -234,7 +244,7 @@ def test_unwritable_lock_fails_open(
     def _boom(_p: str) -> int:
         raise OSError(30, "Read-only file system")
 
-    monkeypatch.setattr(il, "create_exclusive", _boom)
+    _set(monkeypatch, il, create_exclusive=_boom)
     assert il.acquire_instance_lock(str(tmp_path / "x.lock"), marker="hub_server", tag="hub") is True
     out = capsys.readouterr().out
     assert "WARN" in out and "无法创建" in out

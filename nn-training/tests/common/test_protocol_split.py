@@ -26,6 +26,7 @@ import ast
 import base64
 import gzip
 import sys
+import time as _time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -35,6 +36,16 @@ if str(ROOT) not in sys.path:
 import common.errors as errors_mod
 import common.protocol as protocol_mod
 import common.wire_codec as wire_mod
+
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 PROTO_FILE = ROOT / "common" / "protocol.py"
 ERRORS_FILE = ROOT / "common" / "errors.py"
@@ -185,9 +196,9 @@ def test_wire_pack_is_a_pure_function_of_the_bytes(monkeypatch) -> None:
     边界两侧逐字节不等（`test_deliver_outbox` 的「同字节」断言偶发红，sha/rev 也跟着抖）。
     """
     raw = b'{"it": 1, "w": 1.5}'
-    monkeypatch.setattr("gzip.time.time", lambda: 1_700_000_000.0)
+    _set(monkeypatch, _time, time=lambda: 1_700_000_000.0)
     a = wire_mod.encode_weights_json(raw)
-    monkeypatch.setattr("gzip.time.time", lambda: 1_700_000_999.0)
+    _set(monkeypatch, _time, time=lambda: 1_700_000_999.0)
     b = wire_mod.encode_weights_json(raw)
     assert a == b, "墙钟不该进线上字节"
     head = base64.b64decode(a)
