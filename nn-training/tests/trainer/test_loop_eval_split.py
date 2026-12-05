@@ -1,7 +1,7 @@
 """in-loop 评估协作对象的契约守卫：`TrainingSteps` → `EvalSupport`
 （P0-1 第十一刀，2026-11-28）。
 
-`TrainingEval` 混入改成 `EvalSupport` 协作对象：十五个成员（去掉 `_eval_on_round`
+`TrainingEval` 混入改成 `EvalSupport` 协作对象：十五个成员（去掉 `eval_on_round`
 占位后）与八个私有槽位搬家；共享的 `_eval_thread` / `_eval_gate` 仍归宿主，经活
 property 读取、经 `land_eval_handles()` 一次交接。`TrainingSteps` 只继承
 `TrainingRemote`，组合根 MRO 13 → 12；旧方法名由组合根的一行壳保留。
@@ -169,7 +169,7 @@ def test_composition_keeps_eval_out_of_the_mro() -> None:
     )
     assert LoopLifecycle not in TrainingLoop.__mro__
     assert all("Eval" not in base.__name__ for base in TrainingLoop.__bases__)
-    assert TrainingLoop._eval_on_round.__module__ == "trainer.loop_core"
+    assert TrainingLoop.eval_on_round.__module__ == "trainer.loop_core"
 
 
 # ─────────────────────────────── 状态面 ───────────────────────────────
@@ -302,7 +302,7 @@ def test_stream_report_thread_hands_off_across_the_module_boundary() -> None:
         host.eval_gate = gate
 
     host.land_eval_handles = land_handles
-    host._eval_on_round = lambda it: False
+    host.eval_on_round = lambda it: False
     support = EvalSupport(cast(EvalSupportHost, host))
 
     IterLedger(cast(IterLedgerHost, host)).log_report(5, time.time())

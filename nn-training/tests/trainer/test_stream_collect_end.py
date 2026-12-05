@@ -202,7 +202,7 @@ def test_step_rollout_gate_refcount_survives_drain_refill_cycles(monkeypatch) ->
     steps.volume = types.SimpleNamespace(
         reset_greedy=lambda: None, volume_active=lambda: False
     )
-    steps._volume_active = lambda: False  # 组合根壳（生产经 MRO 解析到它）
+    steps.volume_active = lambda: False  # 组合根壳（生产经 MRO 解析到它）
 
     def fake_rollout(
         _it: int,

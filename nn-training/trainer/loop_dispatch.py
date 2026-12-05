@@ -22,7 +22,7 @@
 
 `trainer/loop_eval.py` 的同名成员原先是**占位**（body 用 `raise`，MRO 被改坏就响亮失败）。
 原先靠「`TrainingDispatch` 的线性化位置早于 `TrainingEval`」保证真实现胜出；评估链改成协作对象后，
-占位已删除，真正的保证是**组合根本体的转发壳**：`TrainingLoop._eval_on_round` 直接委派
+占位已删除，真正的保证是**组合根本体的转发壳**：`TrainingLoop.eval_on_round` 直接委派
 `self.dispatch.eval_on_round`。守卫（`test_loop_core_tail_split.py::test_eval_on_round_position_contract`）
 钉壳住在 `TrainingLoop.__dict__`、确实委派 Dispatcher，且评估对象不在 MRO。
 

@@ -90,7 +90,7 @@ class EvalSupportHost(Protocol):
     @property
     def eval_gate(self) -> threading.Event | None: ...
 
-    def _eval_on_round(self, it: int) -> bool: ...
+    def eval_on_round(self, it: int) -> bool: ...
 
     def land_eval_handles(
         self, thread: threading.Thread | None, gate: threading.Event | None
@@ -315,7 +315,7 @@ class EvalSupport:
         busy = bool(self.eval_open_threads()) or eval_arbiter().active_for(
             self.eval_course_fp()
         ) > 0
-        m = select_delayed_eval_it(it, self._host._eval_on_round)
+        m = select_delayed_eval_it(it, self._host.eval_on_round)
         if self._eval_pending_m is not None:
             m = self._eval_pending_m if m is None else max(m, self._eval_pending_m)
             self._eval_pending_m = None
@@ -427,7 +427,7 @@ class EvalSupport:
         cand = sorted(
             m
             for m in arch_m
-            if m >= 1 and self._host._eval_on_round(m) and not self.eval_covered(m, summaries)
+            if m >= 1 and self._host.eval_on_round(m) and not self.eval_covered(m, summaries)
         )
         return arch_m, cand
 

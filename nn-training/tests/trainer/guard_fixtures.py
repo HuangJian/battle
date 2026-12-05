@@ -103,5 +103,5 @@ class GuardHost(TrainingGuards):
     def burn_view(self):
         return self.leg.burn_view()
 
-    def _eval_on_round(self, it: int) -> bool:
+    def eval_on_round(self, it: int) -> bool:
         return True

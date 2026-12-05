@@ -925,7 +925,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         self._collect_child = outcome.collect_child
         self._spawned_early = outcome.spawned_early
 
-    def _eval_on_round(self, it: int) -> bool:  # ty: ignore[incompatible-mutable-override]
+    def eval_on_round(self, it: int) -> bool:  # ty: ignore[incompatible-mutable-override]
         return self.dispatch.eval_on_round(it)
 
     def _eval_policy_cfg(self) -> dict:
@@ -999,7 +999,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _round_mem_shards(self, it: int) -> dict[str, dict[str, int]] | None:
         return self.volume.round_mem_shards(it)
 
-    def _volume_active(self) -> bool:
+    def volume_active(self) -> bool:
         return self.volume.volume_active()
 
     def _volume_stages(self, it: int) -> list[int]:

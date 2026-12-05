@@ -324,7 +324,7 @@ def _bare_steps(*, held: bool = True) -> Any:
         volume_active=lambda: False,
         volume_collect_continuous=lambda *_a: None,
     )
-    steps._eval_on_round = lambda _it: False
+    steps.eval_on_round = lambda _it: False
     return steps
 
 

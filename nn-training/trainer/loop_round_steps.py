@@ -200,7 +200,7 @@ class RoundSteps:
     `step_*` 与本文件新引入的名字，不与既有方法重名。
 
     采集簇（`trainer/loop_volume.py::VolumePlanner`，P0-1 第五刀）= 动态采集（按样本量）编排：
-    本类的 `step_course_iter`（`iteration_pairs`）与 `step_rollout`（`_volume_active` /
+    本类的 `step_course_iter`（`iteration_pairs`）与 `step_rollout`（`volume_active` /
     `_volume_collect_continuous` / `_volume_collect_greedy`）是那一簇的**全部生产入口**，
     经协作对象（或组合根上的一行壳）调用——本类已无基类。
     （`step_volume_topup` 是保留的**空步**：离散补波退役于 VOLUME_RULE_V2，它不调那一簇。）
@@ -210,7 +210,7 @@ class RoundSteps:
     volume: Any
     #: 组合根上的旧名转发壳（生产经 MRO 解析到它们；本类不持有实现）。
     iteration_pairs: Any
-    _volume_active: Any
+    volume_active: Any
     _volume_collect_continuous: Any
     _volume_collect_greedy: Any
 
@@ -242,16 +242,16 @@ class RoundSteps:
     _hot_reload_course: Any
     course_iter: Any
     # 随基类继承而来、**不**在这里声明为 `Any` 的那些（声明会遮住基类实现，mypy 也会报不兼容）：
-    #   · 动态采集的四个入口（`iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
+    #   · 动态采集的四个入口（`iteration_pairs` / `volume_active` / `_volume_collect_continuous`
     #     / `_volume_topup`）—— 基类 `TrainingVolume`（`trainer/loop_volume.py`，S4 第十八刀）
-    #   · 本轮派发与让位（`rollout_phase` / `_eval_on_round` /
+    #   · 本轮派发与让位（`rollout_phase` / `eval_on_round` /
     #     `evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
     #   本轮目录与产出健康（`_prepare_iter_dir` / `_check_quota_incident`）自 2026-11-28（P0-1）
     #   起**不再**是基类：住在协作对象 `trainer/loop_iter_dir.py::IterWorkspace`，本类经组合根
     #   上的一行转发壳调用（`self` 在组合实例上解析，与搬家前逐字相同）。
     # P0-1 第四刀：派发簇的三条手现在是组合根上的壳 ⇒ 本类按「借来的方法」声明（mypy 可见）。
     rollout_phase: Callable[..., None]
-    _eval_on_round: Callable[[int], bool]
+    eval_on_round: Callable[[int], bool]
     evalboard_yield: Callable[[], None]
     _evalboard_idle: Any
     export_offline_bundle: Any
@@ -429,7 +429,7 @@ class RoundSteps:
         self._stream_meta = None
         # 本轮是否派发干净评估：**求值一次**并共享（原轮体在 rollout 调用点内联求值，
         # 同一 it 上是纯函数，故拆出来不改变行为）。
-        ctx.eval_on_round = self._eval_on_round(it)
+        ctx.eval_on_round = self.eval_on_round(it)
         # ★ 采集模式由 `resolve_collect_mode` **一处**裁决（被接管 > 整轮上云 > 本机采样）：
         #   R2c-3 拆 13 步时这里只算了 `ctx.seg` 而没翻 `collect_mode`，于是 kind=run 分支
         #   不可达（表面正常：本机照常采样、账本照常记账，只是云机永远领不到整段）。
@@ -731,7 +731,7 @@ class RoundSteps:
                 skipped = self.remote_iter(it, ctx.pairs)
                 if skipped:
                     return finish(skipped, "上云轮配置冲突：本轮跳过")
-            elif self._volume_active():
+            elif self.volume_active():
                 # 连续配额采集（2026-09-19）：替代「初波 + 补波」；实时按分关差额 + 软停
                 # 派发。必须在 `_log_report` 之前（本轮报告要含全部批）。
                 self.volume.reset_ordinary_seeds()

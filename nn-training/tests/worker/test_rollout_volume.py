@@ -618,8 +618,8 @@ class _StubLoop:
         if stream_meta is not None:
             self.stream_meta = stream_meta
 
-    def _volume_active(self) -> bool:
-        return TrainingLoop._volume_active(cast(Any, self))
+    def volume_active(self) -> bool:
+        return TrainingLoop.volume_active(cast(Any, self))
 
     def _volume_stages(self, it: int) -> list[int]:
         return TrainingLoop._volume_stages(cast(Any, self), it)

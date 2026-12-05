@@ -117,6 +117,30 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §600 P0-8 第一百七十刀：组合根两个旧名壳改公开名（私有赋值 48/22 → 42/18，B 层清零，2026-12-05）
+
+§599 余下的 6 处「跨模块公开化」单独一刀做完：组合根上两个**旧名转发壳**改成公开名，
+与它们委派的协作对象方法同名（这正是 §595 判过的「调用点与实现同一语义」）。
+
+- `TrainingLoop._eval_on_round` → **`eval_on_round`**（委派 `self.dispatch.eval_on_round`）。
+  跟改：`RoundSteps` 的借来声明、`loop_eval` 的 `EvalSupportHost` 协议与两个调用点、
+  `loop_guards_gate` 的 `GateHost` 协议与调用点、`guard_fixtures.GuardHost` 的替身方法、
+  `e2e/test_run_rl` 的假宿主字段；守卫三处（名称钉 `TrainingLoop.eval_on_round.__module__`、
+  「壳 → 方法」映射表、位置契约断言）按新名重锚，另加回一条 `# ty: ignore[incompatible-mutable-override]`
+  （与改名前逐字相同：`RoundSteps` 把借来的名字声明成可变属性，方法遮它要这条；G6 只数
+  `# type: ignore`，不数 `# ty: ignore`）。
+- `TrainingLoop._volume_active` → **`volume_active`**。跟改：`RoundSteps` 声明与 `step_rollout`
+  调用点、两处测试替身的委派壳（`test_rollout_volume` / `e2e/test_volume_e2e`）、
+  `test_stream_collect_end` 的种子；两张「壳 → 协作对象方法」映射表与 `TrainingLoop.volume_active`
+  直调断言同步。
+
+**B 层到此清零**：G21 私有赋值 **48/22 → 42/18**（−6），余下 42 处**全部是 C 层诚实下限**
+（原 34 + §597 改判 4 + §598 改判 4），按 §596 的口径不再当欠账追。
+
+- 随名对账：G5 私有断言基线删两条（`test_loop_eval_split` / `test_loop_volume_split` 各 1 → 0，
+  被本刀治好）；G14 / G6 / 同名散落 / monkeypatch / 私有 import 均未动。
+- 验证：受影响 9 个文件聚焦 **187 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（7552 passed）。
+
 ## §599 P0-8 第一百六十九刀：B 层第二批（机械写面，私有赋值 60/26 → 48/22，2026-12-05）
 
 B 层剩下的「一个具名写面就能收」的簇一次做完。四处新公开面，全部是**种子口**

@@ -100,7 +100,7 @@ def _steps(tmp_path: Path, **over) -> EvalSupport:
     host.last_dist_cfg = {}
     host.eval_thread = None
     host.eval_gate = None
-    host._eval_on_round = _every5
+    host.eval_on_round = _every5
     def land_handles(thread, gate) -> None:
         host.eval_thread = thread
         host.eval_gate = gate
@@ -693,7 +693,7 @@ def test_dispatch_caps_open_rounds_and_keeps_latest_pending(
 
     _set(monkeypatch, ed, dispatch_eval_bg=_fake_bg)
     ts = _steps(tmp_path, _tag="cap")
-    _host(ts)._eval_on_round = lambda m: True
+    _host(ts).eval_on_round = lambda m: True
     for m in (5, 6, 7, 8):
         _archive(ts, m, "{}")
 
@@ -736,7 +736,7 @@ def test_dispatch_defers_when_same_course_round_is_registered(
     arb.register(busy)  # ty: ignore[invalid-argument-type]
     try:
         ts = _steps(tmp_path, _tag="registered")
-        _host(ts)._eval_on_round = lambda m: True
+        _host(ts).eval_on_round = lambda m: True
         _archive(ts, 5, "{}")
         _archive(ts, 6, "{}")
         ts.dispatch_delayed_eval(6, {})

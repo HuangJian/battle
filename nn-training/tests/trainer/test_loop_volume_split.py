@@ -51,7 +51,7 @@ ROUND_STEPS_PY = NN_ROOT / "trainer" / "loop_round_steps.py"
 #: 协作对象的成员（闭集）：新名 → 组合根上的旧名壳。
 PLANNER_METHODS: dict[str, str] = {
     "round_mem_shards": "_round_mem_shards",
-    "volume_active": "_volume_active",
+    "volume_active": "volume_active",
     "volume_stages": "_volume_stages",
     "volume_est_samples": "_volume_est_samples",
     "iteration_pairs": "iteration_pairs",
@@ -322,7 +322,7 @@ def test_composition_root_only_forwards() -> None:
     # `test_loop_core_tail_split.py` 里挡它回来）。
     # 生产入口全在 RoundSteps（它才是调用者），且只经协作对象/壳。
     round_src = ROUND_STEPS_PY.read_text(encoding="utf-8")
-    for name in ("iteration_pairs", "_volume_active", "_volume_collect_continuous"):
+    for name in ("iteration_pairs", "volume_active", "_volume_collect_continuous"):
         assert f"self.{name}(" in round_src, f"RoundSteps 不再调 {name}——方向判断失效"
     # 退役的离散补波：生产路径零调用（只由既有 e2e/单测以 unbound 形式驱动）。
     assert "self._volume_topup(" not in round_src
@@ -493,5 +493,5 @@ def test_legacy_shells_drive_the_collaborator() -> None:
         ),
         volume=SimpleNamespace(volume_active=fake_active),
     )
-    assert TrainingLoop._volume_active(cast(Any, host)) is False
+    assert TrainingLoop.volume_active(cast(Any, host)) is False
     assert calls == ["active"]

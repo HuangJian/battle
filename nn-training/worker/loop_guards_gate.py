@@ -79,7 +79,7 @@ class GateHost(Protocol):
 
     def abort_leg(self) -> None: ...
 
-    def _eval_on_round(self, it: int) -> bool: ...
+    def eval_on_round(self, it: int) -> bool: ...
 
 
 class GuardGate:
@@ -110,7 +110,7 @@ class GuardGate:
         if spec is None:
             return False
         try:
-            eval_this_round = bool(self._host._eval_on_round(it))
+            eval_this_round = bool(self._host.eval_on_round(it))
         except AttributeError:
             eval_this_round = False
 

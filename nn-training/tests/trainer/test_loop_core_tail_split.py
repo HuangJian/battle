@@ -9,19 +9,19 @@
 |---|---|---|
 | `trainer/loop_baseline.py::TrainingBaseline` | `_baseline_eval_weights` · `_maybe_dispatch_baseline_eval` | it0 基线（wver 指纹 + 落地摘）——`step_course_iter` |
 | `trainer/loop_iter_dir.py::IterWorkspace` | `prepare` · `check_quota`（组合根留一行转发壳 `_prepare_iter_dir` / `_check_quota_incident`） | **本轮目录里有没有本轮的活**——`step_prepare_iter` / `step_course_iter` |
-| `trainer/loop_dispatch.py::TrainingDispatch` | `rollout_phase` · `_eval_on_round` · `_evalboard_yield` | **本轮把活派给谁 / 让位给谁**——`step_rollout` / `step_eval_dispatch` / `step_record_iteration` |
+| `trainer/loop_dispatch.py::TrainingDispatch` | `rollout_phase` · `eval_on_round` · `_evalboard_yield` | **本轮把活派给谁 / 让位给谁**——`step_rollout` / `step_eval_dispatch` / `step_record_iteration` |
 
 组合根余下 **只有** `__init__`（槽位持有者）与 `_run_inspect`（见下）。
 
 ## 宿主：三簇都挂 `RoundSteps` 一侧（而不动组合根）
 
-mixin 级父调用者**全部**是 `RoundSteps`（`_eval_on_round` 另有 `TrainingEval` /
+mixin 级父调用者**全部**是 `RoundSteps`（`eval_on_round` 另有 `TrainingEval` /
 `TrainingGuards` 两个 sibling 调用者，但三者**互不继承**也不碍事——本簇不必挂组合根，因为
 `RoundSteps` 是组合根的**第一个基类**，挂在它的基类里就已经在 `TrainingLoop` 的线性化里了）。
 方向仍是本仓规则「调用者依赖被调用者」⇒ `class RoundSteps(TrainingVolume, TrainingBaseline,
 TrainingIterDir, TrainingDispatch)`，`TrainingLoop.__bases__` **一行不改**。
 
-⚠ **`_eval_on_round` 的顺序契约**（本刀唯一的真约束）：`trainer/loop_eval.py` 的同名成员是**占位**
+⚠ **`eval_on_round` 的顺序契约**（本刀唯一的真约束）：`trainer/loop_eval.py` 的同名成员是**占位**
 （body `raise`，MRO 被改坏就响亮失败），真实现必须在**线性化里更靠前**。挂 `RoundSteps` 一侧
 天然满足（`TrainingDispatch` 的位置早于 `TrainingEval`）；若把本簇改成组合根的**末位**基类，
 占位会反过来胜出 ⇒ `test_eval_on_round_position_contract` 钉住。
@@ -50,7 +50,7 @@ S18/S19 的守卫各自钉过一份（两处逐字重复、会各自漂）⇒ �
    + **槽位读者**（本刀三簇恰各一处）与**写手唯一**（赋值点只许 `loop_lifecycle.setup_common`）；
 7. 顶层 import 闭集 / 禁反向 import / DI seam 只许方法体内延迟 import；
 8. ★ **功能性**：`_check_quota_incident` 真跑（含 `log` seam 在本模块 = 打 `trainer.loop_core.log` 收不到）
-   · `_eval_on_round` 位置契约（真实现压住占位；裸 `TrainingEval` 调它**响亮报错**）
+   · `eval_on_round` 位置契约（真实现压住占位；裸 `TrainingEval` 调它**响亮报错**）
    · 旧家不再吸收 patch（搬走的名字在旧家**不存在** ⇒ 陈旧 patch 响亮失败）。
 """
 
@@ -216,7 +216,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         ("eval_on_round", "evalboard_yield", "rollout_phase", "finalize_returned_shards"),
         set(),
         {
-            "_eval_on_round": "eval_on_round",
+            "eval_on_round": "eval_on_round",
             "evalboard_yield": "evalboard_yield",
             "rollout_phase": "rollout_phase",
             "_finalize_returned_shards": "finalize_returned_shards",
@@ -270,7 +270,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         },
         {
             "_round_mem_shards": "round_mem_shards",
-            "_volume_active": "volume_active",
+            "volume_active": "volume_active",
             "_volume_stages": "volume_stages",
             "_volume_est_samples": "volume_est_samples",
             "iteration_pairs": "iteration_pairs",
@@ -508,7 +508,7 @@ STAYS = (
     "payload_parts",
     "land_collect",
     "land_rollout",
-    "_eval_on_round",
+    "eval_on_round",
     "evalboard_yield",
     "rollout_phase",
     # P0-1 第五刀：采集协作对象的读面 / 写面 / 命令入口与全部旧名壳。
@@ -516,7 +516,7 @@ STAYS = (
     "stream_meta",
     "commit_journal",
     "_round_mem_shards",
-    "_volume_active",
+    "volume_active",
     "_volume_stages",
     "_volume_est_samples",
     "iteration_pairs",
@@ -682,8 +682,8 @@ INBOUND_CALLS = {
     "_check_quota_incident": {"loop_round_steps.py": 1},
     "_prepare_iter_dir": {"loop_round_steps.py": 1},
     "rollout_phase": {"loop_round_steps.py": 1},
-    # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self._eval_on_round` 自调。
-    "_eval_on_round": {"loop_round_steps.py": 1},
+    # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self.eval_on_round` 自调。
+    "eval_on_round": {"loop_round_steps.py": 1},
     "evalboard_yield": {"loop_round_steps.py": 1},
     "_finalize_returned_shards": {"loop_round_steps.py": 1},
     "_maybe_dispatch_baseline_eval": {"loop_round_steps.py": 1},
@@ -1093,7 +1093,7 @@ def test_composition_root_keeps_only_the_structural_pair() -> None:
 def test_inbound_hands_closed_set() -> None:
     """入边闭集：每个成员只有登记的调用者，且呼叫点数逐一对账。"""
     # 2026-09-30（刀 4）：族的调用者两棵树上都有（`trainer/` 编排 + `biz/` 纯逻辑，
-    # `_eval_on_round` 的唯一 external 调用点随 `_gate` 搬去了 `biz/loop_guards_gate.py`）
+    # `eval_on_round` 的唯一 external 调用点随 `_gate` 搬去了 `worker/loop_guards_gate.py`）
     # ⇒ 扫描面必须走 `logic_py_files`（两棵树），否则这里是**永真**的守卫。
     files = source_scan.logic_py_files(str(NN_ROOT))
     only = frozenset(INBOUND_CALLS)
@@ -1193,8 +1193,8 @@ def test_eval_on_round_position_contract() -> None:
 
     from trainer.loop_core import TrainingLoop
 
-    assert "_eval_on_round" in TrainingLoop.__dict__
-    src = inspect.getsource(TrainingLoop._eval_on_round)
+    assert "eval_on_round" in TrainingLoop.__dict__
+    src = inspect.getsource(TrainingLoop.eval_on_round)
     assert "eval_on_round" in src and "dispatch" in src, src
     assert all("Eval" not in base.__name__ for base in TrainingLoop.__mro__)
 

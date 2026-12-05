@@ -1023,7 +1023,7 @@ def test_it_eval_post_ppo_weights(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             last_dist_cfg=cfg,
             eval_thread=None,
             eval_gate=None,
-            _eval_on_round=lambda m: m % 5 == 0,
+            eval_on_round=lambda m: m % 5 == 0,
         )
         host.traj_dir.mkdir(parents=True)
 
