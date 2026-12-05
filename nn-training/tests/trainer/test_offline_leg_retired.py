@@ -314,10 +314,9 @@ def _bare_steps(*, held: bool = True) -> Any:
         export_bundle="",
         course_path="curricula/x1.jsonc",
     )
-    steps._total = 9
-    steps._course_iter = lambda _it: None
-    steps._iteration_pairs = lambda _it: []
-    steps._evalboard_yield = lambda: None
+    steps.course_iter = lambda _it: None
+    steps.iteration_pairs = lambda _it: []
+    steps.evalboard_yield = lambda: None
     # P0-1 第五刀：采集簇是协作对象（本步只碰它的「每轮清零」）。
     steps.volume = SimpleNamespace(
         reset_greedy=lambda: None,
@@ -343,7 +342,7 @@ def test_held_course_stops_the_round_cleanly_with_a_pointing_line(
     exported: list[tuple] = []
     steps = _bare_steps()
     steps.args.run_iters = run_iters
-    steps._export_offline_bundle = lambda *a: exported.append(a)
+    steps.export_offline_bundle = lambda *a: exported.append(a)
     ctx = RoundContext(it=4, pairs=[])
 
     out = steps.step_course_iter(ctx)
@@ -378,7 +377,7 @@ def test_export_bundle_still_wins_over_the_held_early_exit(
     exported: list[tuple] = []
     steps = _bare_steps()
     steps.args.export_bundle = "tools.task.zip"
-    steps._export_offline_bundle = lambda *a: exported.append(a)
+    steps.export_offline_bundle = lambda *a: exported.append(a)
     out = steps.step_course_iter(RoundContext(it=2, pairs=[]))
     assert len(exported) == 1
     assert out is not None and out.outcome == ROUND_HELD_EXIT
@@ -474,7 +473,7 @@ def test_infinite_course_exports_an_open_ended_segment(
     steps.args.export_bundle = "tools.task.zip"
     steps.args.run_iters = 0  # 没声明段长
     exported: list[tuple] = []
-    steps._export_offline_bundle = lambda *a: exported.append(a)
+    steps.export_offline_bundle = lambda *a: exported.append(a)
     with pytest.raises(SystemExit):
         steps.step_course_iter(RoundContext(it=1, pairs=[]))
     assert exported == []
@@ -483,7 +482,7 @@ def test_infinite_course_exports_an_open_ended_segment(
     steps2.args.export_bundle = "tools.task.zip"
     steps2.args.run_iters = -1  # 控制台导出腿用的就是它
     got: list[tuple] = []
-    steps2._export_offline_bundle = lambda *a: got.append(a)
+    steps2.export_offline_bundle = lambda *a: got.append(a)
     assert steps2.step_course_iter(RoundContext(it=1, pairs=[])) is None
     assert got != [], "声明了段长就必须走到导出腿"
 
@@ -684,7 +683,7 @@ def test_lapsed_node_course_falls_back_to_local_but_keeps_local_ppo(
     # 这一条错了就是「本机采样 + 本机不跑 PPO」（iter 涨、权重不变且不报错）
     assert steps.node_rollout is False
     # 降级时喊过（去重键被记下 = 走了 `_note_collect_fallback`）
-    assert steps._fallback_note == FALLBACK_HOLD_STALE
+    assert steps.fallback_note == FALLBACK_HOLD_STALE
     assert lines, "降级必须响亮：一行 WARN 是操作员唯一的现场读数"
 
 
@@ -695,7 +694,7 @@ def test_fallback_note_is_deduped_by_reason_not_by_the_whole_line(
     lines: list[str] = []
     _lrs(monkeypatch, log=lines.append)
     steps = _bare_steps()
-    steps._fallback_note = ""
+    steps.fallback_note = ""
     steps._note_collect_fallback(FALLBACK_HOLD_STALE, 6_780.0, "")
     steps._note_collect_fallback(FALLBACK_HOLD_STALE, 6_900.0, "")  # 分钟数变了，原因没变
     assert len(lines) == 1, lines
@@ -745,7 +744,7 @@ def test_step_rollout_propagates_the_skip_and_does_not_fall_into_ppo() -> None:
         calls.append((it, pairs))
         return ROUND_SKIP
 
-    steps._remote_iter = _skip
+    steps.remote_iter = _skip
     res = steps.step_rollout(ctx)
     assert calls == [(3, [])]
     assert res is not None and res.is_final and res.outcome == ROUND_SKIP

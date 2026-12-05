@@ -54,7 +54,7 @@ PLANNER_METHODS: dict[str, str] = {
     "volume_active": "_volume_active",
     "volume_stages": "_volume_stages",
     "volume_est_samples": "_volume_est_samples",
-    "iteration_pairs": "_iteration_pairs",
+    "iteration_pairs": "iteration_pairs",
     "volume_stage_ests_map": "_volume_stage_ests_map",
     "dispatch_volume_wave": "_dispatch_volume_wave",
     "volume_journal_replay": "_volume_journal_replay",
@@ -238,7 +238,10 @@ def test_cluster_is_defined_in_the_planner_only() -> None:
             continue
         assert legacy in core, f"旧调用点的壳不见了：{legacy}"
     # 新名不得在组合根上冒出第二份实现（只许壳，且壳里只有一次调用 + 可选 return）。
-    for name in PLANNER_METHODS:
+    # 第一百六十五刀：`iteration_pairs` 是公开同名壳，组合根上那一份**就是**壳。
+    for name, legacy in PLANNER_METHODS.items():
+        if name == legacy:
+            continue
         assert name not in core, f"{name} 不该出现在组合根（那是协作对象自己的名字）"
     for legacy, name in ((old, new) for new, old in PLANNER_METHODS.items()):
         fn = core[legacy]
@@ -318,7 +321,7 @@ def test_composition_root_only_forwards() -> None:
     # `test_loop_core_tail_split.py` 里挡它回来）。
     # 生产入口全在 RoundSteps（它才是调用者），且只经协作对象/壳。
     round_src = ROUND_STEPS_PY.read_text(encoding="utf-8")
-    for name in ("_iteration_pairs", "_volume_active", "_volume_collect_continuous"):
+    for name in ("iteration_pairs", "_volume_active", "_volume_collect_continuous"):
         assert f"self.{name}(" in round_src, f"RoundSteps 不再调 {name}——方向判断失效"
     # 退役的离散补波：生产路径零调用（只由既有 e2e/单测以 unbound 形式驱动）。
     assert "self._volume_topup(" not in round_src

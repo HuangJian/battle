@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import json
-import threading
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -49,7 +48,7 @@ class _Clock:
 class _Resp:
     def __init__(self, status: int, body: bytes) -> None:
         self.status = status
-        self._body = body
+        self.body = body
 
     def __enter__(self) -> _Resp:
         return self
@@ -58,7 +57,34 @@ class _Resp:
         return None
 
     def read(self) -> bytes:
-        return self._body
+        return self.body
+
+
+class _Dispatcher(pd.PushDispatcher):
+    """`_await_result` 的观察面：五个回落助手用子类方法记账（不用实例私有替身）。
+
+    构造走公开 `PushDispatchSpec`（`now_fn` / `log` / `timeout_sec` 都是旋钮），
+    所以本类不再往实例上写 `_now` / `_log` / `_stop`。
+    """
+
+    def __init__(self, spec: pd.PushDispatchSpec, calls: dict[str, list[Any]]) -> None:
+        super().__init__(spec)
+        self.calls = calls
+
+    def _requeue(self, *a: Any, **k: Any) -> None:
+        self.calls["requeue"].append((a, k))
+
+    def _wait_next_poll(self, jid: str) -> None:
+        self.calls["wait"].append(jid)
+
+    def _mark_started(self, jid: str, wid: str) -> None:
+        self.calls["mark"].append((jid, wid))
+
+    def _warn_slow_result(self, *a: Any, **k: Any) -> None:
+        self.calls["warn"].append((a, k))
+
+    def _cancel_others(self, *a: Any, **k: Any) -> None:
+        self.calls["cancel"].append((a, k))
 
 
 def _dispatcher(
@@ -78,29 +104,28 @@ def _dispatcher(
         "store": [],
         "log": [],
     }
-    d = cast(Any, pd.PushDispatcher.__new__(pd.PushDispatcher))
-    d._log = calls["log"].append
-    d.timeout_sec = 2.0
-    d._stop = threading.Event()
-    d._now = clock or _Clock()
-    d.workers = SimpleNamespace(is_online=lambda _wid: online)
-    d.hub = SimpleNamespace(
-        heartbeat=lambda jid, lease: calls["heartbeat"].append((jid, lease)),
-        store_job_failure=lambda jid, rec: calls["store"].append((jid, rec)),
-        _now=lambda: 7.0,
+    d = _Dispatcher(
+        pd.PushDispatchSpec(
+            hub=SimpleNamespace(
+                heartbeat=lambda jid, lease: calls["heartbeat"].append((jid, lease)),
+                store_job_failure=lambda jid, rec: calls["store"].append((jid, rec)),
+                _now=lambda: 7.0,
+            ),
+            workers=cast(Any, SimpleNamespace(is_online=lambda _wid: online)),
+            token="",
+            timeout_sec=2.0,
+            now_fn=clock or _Clock(),
+            log=calls["log"].append,
+        ),
+        calls,
     )
-    d._requeue = lambda *a, **k: calls["requeue"].append((a, k))
-    d._wait_next_poll = lambda jid: calls["wait"].append(jid)
-    d._mark_started = lambda jid, wid: calls["mark"].append((jid, wid))
-    d._warn_slow_result = lambda *a, **k: calls["warn"].append((a, k))
-    d._cancel_others = lambda *a, **k: calls["cancel"].append((a, k))
     seq = list(responses)
     seen = [0]
 
     def opener(_req: object, timeout: float | None = None) -> _Resp:
         seen[0] += 1
         if seen[0] >= 12:
-            d._stop.set()
+            d.stop()
         item = seq.pop(0) if seq else None
         if item is None:
             raise OSError("no answer")

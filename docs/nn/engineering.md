@@ -44,6 +44,39 @@
 >
 
 
+## §595 P0-8 第一百六十五刀：宿主协议公开读面 + RoundSteps 方法壳公开名（147 → 116）（2026-12-05）
+
+两处「借来的名字」收成公开契约；没有新增接口，只是把已有读/写面改名并补上文档。
+
+- **`RemoteJob` 宿主协议**：`loop_core` 的 `_forensics` / `_per_stage_quota` 改为公开 `forensics(tag)` /
+  `per_stage_quota(it)`（带 docstring，实现仍在 `IterSupport`）；`loop_remote_job.py` 的 `RemoteJobHost`
+  与 4 个调用点同步。`test_replay_publish_wiring` 删掉 6 个死宿主拷贝（Job 只真正读
+  `forensics` / `per_stage_quota` / `commit_journal`），并把 `_code_sha256` / `_published_fmt` 的替身
+  字段公开成 `code_sha256` / `published_fmt` —— 这两个本来就是 `RemoteJob` 的公开载荷字段。
+  **该文件私有赋值 11 → 0**。
+- **`PushDispatcher`**：`test_push_await_phases` 改走公开 `PushDispatchSpec`（hub/workers/token/
+  timeout_sec/now_fn/log）构造 + `stop()`；`_Resp._body` → `body`；5 个回落助手（`_wait_phase` /
+  `_assemble` 等）用 `_Dispatcher(PushDispatcher)` 子类覆写（方法定义不计 G21）。**9 → 0**。
+  生产零改动。
+- **`RoundSteps` 方法壳**：`_course_iter` / `_iteration_pairs` / `_export_offline_bundle` /
+  `_evalboard_yield` / `_remote_iter` 五个一行委派壳改成公开名（`course_iter` / `iteration_pairs` /
+  `export_offline_bundle` / `evalboard_yield` / `remote_iter`）；生产调用点全在 `loop_round_steps`，
+  同步 5 处。`_total` 不再镜像，日志改读宿主公开 `total`（`getattr(self, "total", "?")`）；
+  `_fallback_note` 加 `RoundSteps.fallback_note` property（getter/setter），`_note_collect_fallback`
+  与用例都走公开名。**`test_offline_leg_retired` 11 → 1**（只剩 `_eval_on_round` 方法替身）。
+- **守卫随名而变**：`test_loop_core_tail_split`（COLLABORATORS/SHELLS/STAYS/INBOUND_CALLS）、
+  `test_loop_volume_split`（`iteration_pairs` 同名壳）、`test_loop_export_split` /
+  `test_loop_remote_split` /
+  `test_loop_transport_split`（同名公开壳的定义面合法多一份）——守卫判据是「壳恰好一行委派 +
+  实现只在协作对象」，不是「名字必须以 `_` 开头」。e2e 的 `_stub` 与 `_NodeLoop` 替身同步公开名；
+  `test_reuse_ledger` 同名 ≥3 **205 → 206**（协议镜像 `forensics` / `per_stage_quota` 在 core /
+  steps / job 三处，理由写进该文件基线注释）。
+- 读数：G21 私有赋值 **147/61 → 116/59**（−31；剩余文件数不变，仍是 59 个）；私有断言 `loop_remote_split`
+  **6 → 5**、`offline_leg_retired` **1 → 0**；`Any` `loop_round_steps` 37 → 36（删 `_total` 镜像）；
+  monkeypatch 286/266、私有 import 0/0 不变。
+- 验证：受影响聚焦（replay/pub + push_await + 5 个 loop split + offline_leg + supervisor）全绿；
+  `bash tools/githook/nn-python-gate.sh` 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §594 P0-8 第一百六十四刀：生产补写面 + 替身收私有种子（183 → 147）（2026-12-05）
 
 接第一百六十三刀的手法，把「替身必须镜像生产私有槽」的簇成批收掉。

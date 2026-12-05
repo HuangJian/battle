@@ -6,7 +6,7 @@ torch、不跑一局游戏）；其余每一段都走真代码。
 
 链路（kind=iter = 一整轮上云：云机自己跑 rollout + PPO）：
 
-    训练侧 TrainingLoop._remote_iter(it)
+    训练侧 TrainingLoop.remote_iter(it)
       ├─ 真 build_iter_spec（课程 + 逐局 argv，与 _serial_ppo 同一个拼命令函数）
       ├─ 真 publish_job（磁盘 IPC：job 目录三件套 + payload.tar.xz + 账本 job_pending）
       ├─ 真 hub-server（hub.server，127.0.0.1 临时端口；真租约 / 真账本）
@@ -346,7 +346,7 @@ def _args_and_loop(tmp_path: Path, hub_url: str, weights: Path) -> tuple[Trainin
     args.stream = 0
     args.max_ticks = 60
     loop = TrainingLoop(args, None, "bun", {})
-    # A2（2026-11-17）：`corpus_fmt` 缺省已翻到 replay，而本用例直接调 `_remote_iter`
+    # A2（2026-11-17）：`corpus_fmt` 缺省已翻到 replay，而本用例直接调 `remote_iter`
     # （kind=iter）跳过了轮边界的 `_resolve_corpus_fmt`。生产里同机腿在那一处强制 full；
     # 这里照同一裁决走一遍，否则会撞发布端的「kind=iter 不收 replay」闸（不是本用例的判据）。
     # `it` 是必填（2026-11-30，plan/intent-replay-corpus §5/P2）：轮边界还要往账本写切换锚，
@@ -422,7 +422,7 @@ def test_cloud_iter_full_chain_is_dashboard_readable(
 
         def _iter() -> None:
             try:
-                loop._remote_iter(IT, PAIRS)  # 真发布 → 真等待 → 真三重校验 → 真落位
+                loop.remote_iter(IT, PAIRS)  # 真发布 → 真等待 → 真三重校验 → 真落位
             except BaseException as e:  # 原样带出给主线程断言（别在后台线程里丢栈）
                 raised.append(e)
 

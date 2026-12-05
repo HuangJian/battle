@@ -138,7 +138,7 @@ def _make_loop(
     _stub(loop, "_prepare_iter_dir", lambda it: (traj / f"it{it}").mkdir(parents=True, exist_ok=True))
     for name in (
         "_hot_reload_course",
-        "_course_iter",
+        "course_iter",
         "_volume_topup",
         "_dispatch_delayed_eval",
         "_maybe_dispatch_baseline_eval",
@@ -148,8 +148,8 @@ def _make_loop(
     ):
         _stub(loop, name, lambda *a, **kw: None)
     _stub(loop.lifecycle, "evalboard_idle", lambda *a, **kw: None)
-    _stub(loop, "_iteration_pairs", lambda it: [])
-    _stub(loop, "_evalboard_yield", lambda: None)
+    _stub(loop, "iteration_pairs", lambda it: [])
+    _stub(loop, "evalboard_yield", lambda: None)
     _stub(loop, "_log_report", lambda it, t0: None)
     _stub(loop, "_join_eval", lambda it: None)
 

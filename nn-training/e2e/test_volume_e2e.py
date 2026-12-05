@@ -339,8 +339,8 @@ class _Loop:
     def _volume_est_samples(self) -> int:
         return TrainingLoop._volume_est_samples(cast(Any, self))
 
-    def _iteration_pairs(self, it: int) -> list[tuple[int, int]]:
-        return TrainingLoop._iteration_pairs(cast(Any, self), it)
+    def iteration_pairs(self, it: int) -> list[tuple[int, int]]:
+        return TrainingLoop.iteration_pairs(cast(Any, self), it)
 
     def _dispatch_volume_wave(
         self, it: int, pairs: list[tuple[int, int]], dist_cfg: dict | None
@@ -492,7 +492,7 @@ class _Loop:
     # （volume_waves 纯逻辑保留）。_iteration_pairs 已改为 waves=0，这里手动
     # 记「初波已跑」以兼容 wave 语义的 topup 断言。
     def run_iteration(self, cfg: dict) -> None:
-        pairs = self._iteration_pairs(self.it)
+        pairs = self.iteration_pairs(self.it)
         self.wave0 = list(pairs)
         self.volume.note_batch_done()
         self.report = self._dispatch_volume_wave(self.it, pairs, cfg)
@@ -819,7 +819,7 @@ def test_racing_duplicates_do_not_distort_the_ledger(
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
         # 初波 16 局 / 并发 4：钉一局首派慢 0.4s，其余快局清空 pending 后 race 它。
-        srv.slow_once = {(0, loop._iteration_pairs(1)[0][1])}
+        srv.slow_once = {(0, loop.iteration_pairs(1)[0][1])}
         srv.slow_sec = 0.4
         srv.dup_hang = 0.05  # race 副本略慢 ⇒ 主副本/先返回者赢
         loop.run_iteration(cfg)
@@ -852,7 +852,7 @@ def test_racing_double_settle_never_inflates_and_quota_stays_sound(
     _add_second_node(cfg, srv)
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
-        srv.slow_once = {(0, loop._iteration_pairs(1)[0][1])}
+        srv.slow_once = {(0, loop.iteration_pairs(1)[0][1])}
         srv.slow_sec = 0.4
         srv.dup_hang = 0.0
         loop.run_iteration(cfg)
@@ -918,7 +918,7 @@ def test_dup_settle_shard_loss_is_compensated(tmp: Path, monkeypatch: pytest.Mon
     srv, cfg, _ = _env(tmp, monkeypatch, n_0=14, n_1=14)
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
-        pairs = loop._iteration_pairs(1)
+        pairs = loop.iteration_pairs(1)
         loop.report = loop._dispatch_volume_wave(1, pairs, cfg)
         unique = set(srv.dispatched)
         assert len(unique) == 16, f"初波应为 8 局/关: {sorted(unique)}"

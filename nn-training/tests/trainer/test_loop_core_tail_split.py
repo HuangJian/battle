@@ -121,7 +121,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         {
             "_ensure_ts_code": "ensure_ts_code",
             "_ensure_replay_converter": "ensure_replay_converter",
-            "_export_offline_bundle": "export_offline_bundle",
+            "export_offline_bundle": "export_offline_bundle",
             "_export_weights": "export_weights",
             "ts_code_view": "ts_code_view",
         },
@@ -180,7 +180,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         ),
         {
             "_code_zip_path",
-            "_code_sha256",
+            "code_sha256",
             "_published_mem",
             "_demo_raw",
             "_bundle_index",
@@ -217,7 +217,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         set(),
         {
             "_eval_on_round": "eval_on_round",
-            "_evalboard_yield": "evalboard_yield",
+            "evalboard_yield": "evalboard_yield",
             "rollout_phase": "rollout_phase",
             "_finalize_returned_shards": "finalize_returned_shards",
         },
@@ -273,7 +273,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
             "_volume_active": "volume_active",
             "_volume_stages": "volume_stages",
             "_volume_est_samples": "volume_est_samples",
-            "_iteration_pairs": "iteration_pairs",
+            "iteration_pairs": "iteration_pairs",
             "_volume_stage_ests_map": "volume_stage_ests_map",
             "_dispatch_volume_wave": "dispatch_volume_wave",
             "_volume_journal_replay": "volume_journal_replay",
@@ -312,12 +312,12 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         },
         {
             "_hot_reload_course": "hot_reload_course",
-            "_course_iter": "course_iter",
+            "course_iter": "course_iter",
             "_write_iter_stats": "write_iter_stats",
             "commit_journal": "commit_journal",
             "_commit_journal": "commit_journal",
-            "_forensics": "forensics",
-            "_per_stage_quota": "per_stage_quota",
+            "forensics": "forensics",
+            "per_stage_quota": "per_stage_quota",
         },
     ),
     # P0-1 第十二刀：远端驱动与重发意图去重状态。
@@ -336,7 +336,7 @@ COLLABORATORS: dict[str, tuple[str, str, str, tuple[str, ...], set[str], dict[st
         {"_redo_err_note"},
         {
             "_remote_ppo_step": "remote_ppo_step",
-            "_remote_iter": "remote_iter",
+            "remote_iter": "remote_iter",
         },
     ),
     # P0-1 第十四刀：主循环生命周期（共享运行态仍归宿主）。
@@ -493,7 +493,7 @@ STAYS = (
     "remote_ppo",
     "_ensure_ts_code",
     "_ensure_replay_converter",
-    "_export_offline_bundle",
+    "export_offline_bundle",
     "_export_weights",
     "ts_code_view",
     # P0-1 第四刀：派发协作对象的读面、写面与四个壳。
@@ -509,7 +509,7 @@ STAYS = (
     "land_collect",
     "land_rollout",
     "_eval_on_round",
-    "_evalboard_yield",
+    "evalboard_yield",
     "rollout_phase",
     # P0-1 第五刀：采集协作对象的读面 / 写面 / 命令入口与全部旧名壳。
     "report",
@@ -519,7 +519,7 @@ STAYS = (
     "_volume_active",
     "_volume_stages",
     "_volume_est_samples",
-    "_iteration_pairs",
+    "iteration_pairs",
     "_volume_stage_ests_map",
     "_dispatch_volume_wave",
     "_volume_journal_replay",
@@ -542,7 +542,7 @@ STAYS = (
     "node_rollout_sec",
     "land_remote_iter",
     "_remote_ppo_step",
-    "_remote_iter",
+    "remote_iter",
     "eval_join_sec",
     "collect_fallback",
     "wire",
@@ -579,11 +579,11 @@ STAYS = (
     "sync_optimizer_lr",
     "land_deadline",
     "_hot_reload_course",
-    "_course_iter",
+    "course_iter",
     "_write_iter_stats",
     "_commit_journal",
-    "_forensics",
-    "_per_stage_quota",
+    "forensics",
+    "per_stage_quota",
     # P0-1 第十一刀：评估协作对象的活读面、共享句柄交接与十四个旧名壳。
     "last_dist_cfg",
     "eval_gate",
@@ -684,7 +684,7 @@ INBOUND_CALLS = {
     "rollout_phase": {"loop_round_steps.py": 1},
     # P0-1 第十一刀：评估经宿主命令读轮次判据，不再以 `self._eval_on_round` 自调。
     "_eval_on_round": {"loop_round_steps.py": 1},
-    "_evalboard_yield": {"loop_round_steps.py": 1},
+    "evalboard_yield": {"loop_round_steps.py": 1},
     "_finalize_returned_shards": {"loop_round_steps.py": 1},
     "_maybe_dispatch_baseline_eval": {"loop_round_steps.py": 1},
 }
@@ -1109,6 +1109,11 @@ def test_inbound_hands_closed_set() -> None:
         want_definers = {owners[member]} | set(PLACEHOLDERS.get(member, ()))
         if member == "rollout_phase":
             want_definers.add("loop_dispatch.py")
+        # 第一百六十五刀：公开壳与协作对象**同名**时，实现与壳各有一份
+        # （`course_iter` / `iteration_pairs` / `export_offline_bundle` / `evalboard_yield`）。
+        for rel, spec in COLLABORATORS.items():
+            if member in spec[5] and spec[5][member] == member:
+                want_definers.add(rel.rsplit("/", 1)[-1])
         assert definers == want_definers, f"{member} 的定义面：{sorted(definers)}"
 
 

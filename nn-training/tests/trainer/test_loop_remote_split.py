@@ -81,7 +81,7 @@ INBOUND_CALLS: dict[str, dict[str, int]] = {
     # `remote_ppo`（壳本身也解析 `_remote_ppo`）⇒ 呼叫点从 loop_export 挪到 loop_core。
     "_remote_ppo": {"loop_core.py": 1},
     "_remote_ppo_step": {"loop_round_steps.py": 1},
-    "_remote_iter": {"loop_round_steps.py": 1},
+    "remote_iter": {"loop_round_steps.py": 1},
 }
 
 #: 出边闭集：文件 → 它调用的**跨簇**兄弟方法（同簇互调不算；经继承或组合根壳解析）。
@@ -104,7 +104,8 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_agg": frozenset(),
     "_bundle_index": frozenset({"loop_remote_job.py"}),
     "_chunks_n": frozenset(),
-    "_code_sha256": frozenset({"loop_remote_job.py"}),
+    # 公开字段（第一百六十五刀）：诊断/用例直接读，写手仍只许发布相位。
+    "code_sha256": frozenset({"loop_remote_job.py"}),
     "_code_zip_path": frozenset({"loop_remote_job.py"}),
     "_collect_child": frozenset(),
     "_demo_raw": frozenset({"loop_remote_job.py"}),
@@ -118,7 +119,7 @@ SLOT_WRITERS: dict[str, frozenset[str]] = {
     "_ppo_cloud_sec": frozenset(),
     "_ppo_sec": frozenset(),
     # 零落盘（2026-10-28）：发布那一刻的 `name → manifest` 快照，验收相位的活目录对账要读它。
-    "_published_fmt": frozenset({"loop_remote_job.py"}),
+    "published_fmt": frozenset({"loop_remote_job.py"}),
     "_published_mem": frozenset({"loop_remote_job.py"}),
     "_total_steps": frozenset(),
     "_wire": frozenset({"loop_remote_job.py"}),
@@ -359,7 +360,7 @@ def test_drive_is_owned_by_the_composition_root() -> None:
 
     assert RemoteDrive not in TrainingLoop.__mro__
     assert TrainingLoop._remote_ppo_step.__module__ == "trainer.loop_core"
-    assert TrainingLoop._remote_iter.__module__ == "trainer.loop_core"
+    assert TrainingLoop.remote_iter.__module__ == "trainer.loop_core"
 
 
 def test_composition_is_exact() -> None:
@@ -592,6 +593,6 @@ def test_cross_cluster_handoff_resolves_to_one_object(monkeypatch: pytest.Monkey
     assert TrainingLoop._push_submit_first.__module__ == "trainer.loop_core"
     assert PushTransport not in TrainingLoop.__mro__
     assert RemoteJob not in TrainingLoop.__mro__
-    for name in ("_remote_ppo_step", "_remote_iter"):
+    for name in ("_remote_ppo_step", "remote_iter"):
         owners = [k.__name__ for k in TrainingLoop.__mro__ if name in vars(k)]
         assert owners == ["TrainingLoop"], (name, owners)

@@ -82,16 +82,10 @@ class _Publisher(RemoteJob):
             open_evalboard=lambda it: None,
         )
         super().__init__(cast(RemoteJobHost, host))
-        self._code_sha256 = "0" * 64
-        host._remote_guard_plan = self._remote_guard_plan
+        self.code_sha256 = "0" * 64
         host.commit_journal = self._commit_journal
-        host._forensics = self._forensics
-        host._remote_transport = self._remote_transport
-        host._remote_course_and_shards = self._remote_course_and_shards
-        host._remote_code_snapshot = self._remote_code_snapshot
-        host._remote_kickstart_demo = self._remote_kickstart_demo
-        host._remote_after_publish = self._remote_after_publish
-        host._per_stage_quota = self._per_stage_quota
+        host.forensics = self.forensics
+        host.per_stage_quota = self.per_stage_quota
 
     def _remote_guard_plan(self, *a, **k) -> None:
         return None
@@ -99,7 +93,7 @@ class _Publisher(RemoteJob):
     def _commit_journal(self) -> SimpleNamespace:
         return SimpleNamespace(start=lambda *a, **k: None)
 
-    def _forensics(self, *a, **k) -> None:
+    def forensics(self, *a, **k) -> None:
         return None
 
     def _remote_transport(self, args) -> tuple:
@@ -117,7 +111,7 @@ class _Publisher(RemoteJob):
     def _remote_pack_inputs(self, args, it: int, rollout_spec, job_root, mem) -> PackInputs:
         return self.pack
 
-    def _per_stage_quota(self, it: int) -> int:
+    def per_stage_quota(self, it: int) -> int:
         return 0
 
     def _remote_after_publish(self, *a, **k) -> float:
@@ -185,7 +179,7 @@ def test_pack_inputs_follow_shard_fmt_not_args(tmp_path: Path, monkeypatch) -> N
     conv = tmp_path / "replay-to-shard.node.js"
     rig = _PackRig(tmp_path, _args(tmp_path), conv)
     # 生产里由 `_remote_course_and_shards` 从盘上 shard / 零落盘段账推断。
-    rig._published_fmt = "replay"
+    rig.published_fmt = "replay"
     rig._host.args.corpus_fmt = "full"  # 全局档在采样之后被改掉
 
     got = rig._remote_pack_inputs(rig._host.args, 7, None, str(tmp_path), {})
@@ -195,7 +189,7 @@ def test_pack_inputs_follow_shard_fmt_not_args(tmp_path: Path, monkeypatch) -> N
     assert rig.take_calls[-1]["corpus_fmt"] == "replay", "段账必须按 shard 格式取，不是按 args"
 
     # full shard：不建转换器，也不许把上一轮的路径漏进去。
-    rig._published_fmt = "full"
+    rig.published_fmt = "full"
     got_full = rig._remote_pack_inputs(rig._host.args, 7, None, str(tmp_path), {})
     assert got_full.corpus_fmt == "full"
     assert got_full.replay_converter_path == ""

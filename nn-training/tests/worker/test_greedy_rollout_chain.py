@@ -211,7 +211,7 @@ class _Gate:
 class _NodeLoop:
     """node 腿的最小脚手架：字段与旧 `SimpleNamespace` 一致，另带 `greedy_view()`。"""
 
-    _remote_iter: Any
+    remote_iter: Any
     args: Any
 
     def __init__(self) -> None:
@@ -224,7 +224,7 @@ class _NodeLoop:
 def _node_loop(gq: dict) -> _NodeLoop:
     loop = _NodeLoop()
     loop.args = SimpleNamespace(greedy_quota=gq)
-    loop._remote_iter = lambda it, pairs: None
+    loop.remote_iter = lambda it, pairs: None
     # 上一轮残留：node 分支不跑采集，但发布相位仍会读这三个槽位。
     loop.volume._greedy_plan = cast(Any, {"stale": True})
     loop.volume._greedy_stats = {"stale": True}

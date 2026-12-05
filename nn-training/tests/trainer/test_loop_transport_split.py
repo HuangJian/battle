@@ -214,7 +214,7 @@ def test_moved_push_path_reads_the_loop_transport_seams(
 #: 远端 PPO 的旧入口自 P0-1 第十二刀起由组合根一行壳委派，不再占 MRO。
 REMOTE_LEG = (
     "_remote_ppo_step",
-    "_remote_iter",
+    "remote_iter",
 )
 
 
@@ -240,9 +240,14 @@ def test_remote_leg_is_defined_in_the_remote_family_only() -> None:
     from trainer.loop_core import TrainingLoop
     from trainer.loop_remote_drive import RemoteDrive
 
+    drive = _class_methods(NN_ROOT / "trainer" / "loop_remote_drive.py", "RemoteDrive")
     for name in REMOTE_LEG:
         assert getattr(TrainingLoop, name).__module__ == "trainer.loop_core"
-        assert name not in _class_methods(NN_ROOT / "trainer" / "loop_remote_drive.py", "RemoteDrive")
+        # 私有旧入口只许留壳；公开名（`remote_iter`）必须有真实现。
+        if name.startswith("_"):
+            assert name not in drive
+        else:
+            assert name in drive, f"公开入口 {name} 没有实现"
     left = _class_methods(NN_ROOT / "trainer" / "loop_steps.py", "TrainingSteps")
     crept_back = sorted(set(REMOTE_LEG) & left)
     assert crept_back == [], f"这些方法又回到 TrainingSteps 了：{crept_back}"

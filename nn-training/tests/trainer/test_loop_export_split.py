@@ -96,7 +96,7 @@ INBOUND_CALLS: dict[str, dict[str, int]] = {
     "_ensure_ts_code": {},
     # P2：replay 转换器 bundle 的懒构建（`_remote_ppo_publish` 在 corpus_fmt=replay 时调）。
     "_ensure_replay_converter": {},
-    "_export_offline_bundle": {"loop_round_steps.py": 1},
+    "export_offline_bundle": {"loop_round_steps.py": 1},
     "_export_weights": {"loop_round_steps.py": 1},
 }
 
@@ -389,8 +389,12 @@ def test_inbound_hands_closed_set() -> None:
         got = {name: c[member] for name, c in calls.items() if member in c}
         assert got == want, f"{member} 的入边变了：{got}"
         # P0-1 第三刀：壳的定义面在组合根，实现只在协作对象。
+        # 第一百六十五刀：`export_offline_bundle` 改成公开同名壳 ⇒ 实现那一份也合法。
         definers = {name for name, names in defined.items() if member in names}
-        assert definers == {"loop_core.py"}, f"{member} 的定义面：{sorted(definers)}"
+        allowed = {"loop_core.py"}
+        if member == "export_offline_bundle":
+            allowed.add("loop_export.py")
+        assert definers == allowed, f"{member} 的定义面：{sorted(definers)}"
 
 
 def test_outbound_hands_closed_set() -> None:

@@ -200,7 +200,7 @@ class RoundSteps:
     `step_*` 与本文件新引入的名字，不与既有方法重名。
 
     采集簇（`trainer/loop_volume.py::VolumePlanner`，P0-1 第五刀）= 动态采集（按样本量）编排：
-    本类的 `step_course_iter`（`_iteration_pairs`）与 `step_rollout`（`_volume_active` /
+    本类的 `step_course_iter`（`iteration_pairs`）与 `step_rollout`（`_volume_active` /
     `_volume_collect_continuous` / `_volume_collect_greedy`）是那一簇的**全部生产入口**，
     经协作对象（或组合根上的一行壳）调用——本类已无基类。
     （`step_volume_topup` 是保留的**空步**：离散补波退役于 VOLUME_RULE_V2，它不调那一簇。）
@@ -209,7 +209,7 @@ class RoundSteps:
     #: 采集协作对象（P0-1 第五刀）：装配在 `TrainingLoop.__init__`，本类只经它调采集簇。
     volume: Any
     #: 组合根上的旧名转发壳（生产经 MRO 解析到它们；本类不持有实现）。
-    _iteration_pairs: Any
+    iteration_pairs: Any
     _volume_active: Any
     _volume_collect_continuous: Any
     _volume_collect_greedy: Any
@@ -217,8 +217,7 @@ class RoundSteps:
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
     args: Any
     bun: Any
-    # `_total` 是**展示用字符串**（`"0"` / `"∞"` / str(iters)），不是数字——见 loop_core 的赋值。
-    _total: Any
+    # `total`（宿主的展示用字符串：`"0"` / `"∞"` / str(iters)）不是数字——见 loop_core 的赋值。
     #: G3 后台门禁（2026-12-02 异步）：每次最多一个 job，收割后清空。懒初始化。
     _ol_gate_job: _OlGateJob | None
     #: 门禁线程域（`Runtime.thread` 起的那条属于它；收割时 `close(wait=False)`）。
@@ -241,22 +240,22 @@ class RoundSteps:
     _stop_cause: str
     _stop_detail: str
     _hot_reload_course: Any
-    _course_iter: Any
+    course_iter: Any
     # 随基类继承而来、**不**在这里声明为 `Any` 的那些（声明会遮住基类实现，mypy 也会报不兼容）：
-    #   · 动态采集的四个入口（`_iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
+    #   · 动态采集的四个入口（`iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
     #     / `_volume_topup`）—— 基类 `TrainingVolume`（`trainer/loop_volume.py`，S4 第十八刀）
     #   · 本轮派发与让位（`rollout_phase` / `_eval_on_round` /
-    #     `_evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
+    #     `evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
     #   本轮目录与产出健康（`_prepare_iter_dir` / `_check_quota_incident`）自 2026-11-28（P0-1）
     #   起**不再**是基类：住在协作对象 `trainer/loop_iter_dir.py::IterWorkspace`，本类经组合根
     #   上的一行转发壳调用（`self` 在组合实例上解析，与搬家前逐字相同）。
     # P0-1 第四刀：派发簇的三条手现在是组合根上的壳 ⇒ 本类按「借来的方法」声明（mypy 可见）。
     rollout_phase: Callable[..., None]
     _eval_on_round: Callable[[int], bool]
-    _evalboard_yield: Callable[[], None]
+    evalboard_yield: Callable[[], None]
     _evalboard_idle: Any
-    _export_offline_bundle: Any
-    _remote_iter: Any
+    export_offline_bundle: Any
+    remote_iter: Any
     #: in-loop 评估链的组合根入口（`_join_eval` / `_drain_pending_eval` 同簇）——实现在
     #: `trainer/loop_eval.py::EvalSupport`，经组合根一行壳调用。
     _dispatch_delayed_eval: Any
@@ -382,6 +381,15 @@ class RoundSteps:
 
     # --------------------------------------------------- ④ 本轮事实（M1c 上下文）
 
+    @property
+    def fallback_note(self) -> str:
+        """最近一次已落日志的降级原因（去重键；用例种子可写，生产只看不猜）。"""
+        return str(getattr(self, "_fallback_note", "") or "")
+
+    @fallback_note.setter
+    def fallback_note(self, value: str) -> None:
+        self._fallback_note = value
+
     def step_course_iter(self, ctx: RoundContext) -> StepResult | None:
         """本轮课程上下文 + 一切「每轮热读一次」的事实，全部写进 `ctx`。
 
@@ -391,9 +399,9 @@ class RoundSteps:
         """
         args = self.args
         it = ctx.it
-        self._course_iter(it)
-        log(f"[run_rl] === iteration {it}/{self._total} ===")
-        ctx.pairs = self._iteration_pairs(it)
+        self.course_iter(it)
+        log(f"[run_rl] === iteration {it}/{getattr(self, 'total', '?')} ===")
+        ctx.pairs = self.iteration_pairs(it)
         # 动态读取节点配置（每轮一次）：有 enabled 节点 → 队列调度模式；
         # nodes=[] / 文件缺失 → 现有纯本地路径零改动（字节一致回归基线）。
         dist_cfg = (STEPS.load_dist_config or common.distribution.load_dist_config)()
@@ -413,7 +421,7 @@ class RoundSteps:
             log(_quota_line)
         ctx.t_rollout = time.time()
         # yield：rollout 抢占集群 —— 关 evalboard 窗，在途 B/C 局停派新 seed。
-        self._evalboard_yield()
+        self.evalboard_yield()
         self._node_rollout_sec = None
         # 每轮采集报告重置：volume continuous 若把本轮 combine 进上一轮
         # _report，pure_collect 起点会被钉在历史波（§adopt_volume_report）。
@@ -449,7 +457,7 @@ class RoundSteps:
         # 为什么**不是**沉默改写：显式写了 replay 却被降级，必须有一行日志（去重），
         # 否则「我明明开了 replay」会变成一句没人能解释的话。
         self._resolve_corpus_fmt(src, it)
-        # M3/接管：node 时本机**完全不采样**（也不预采/不补波），由 `_remote_iter`
+        # M3/接管：node 时本机**完全不采样**（也不预采/不补波），由 `remote_iter`
         # （kind=iter）派发；被接管的课本机什么都不做。eval 不动（仍在本地 hub 跑，§5.4）。
         # ★ 2026-10-23（plan/offline-hold-stale-fallback §2/§3-S1）：降级是**正交事实**，
         #   不是第四个采集模式。`_node_rollout` 决定「本机跑不跑 PPO」，所以它只认
@@ -484,7 +492,7 @@ class RoundSteps:
                     "（>0 = N 轮；<0 = 到课程末尾，课程无限时 = 一段"
                     f"（缺省 {RUN_SEGMENT_DEFAULT_ITERS} 轮，没有上界））"
                 )
-            self._export_offline_bundle(it, ctx.pairs, ctx.seg)
+            self.export_offline_bundle(it, ctx.pairs, ctx.seg)
         if ctx.collect_mode == COLLECT_HELD:
             # 不是失败：不落 iter_error、不计连击（在 `round_failure` 里另行开路）。
             # ★P1-1（plan §3.5，五轮 P1-D）：接管 = **等待**不是收官 ⇒ 本轮留队、
@@ -639,11 +647,11 @@ class RoundSteps:
         这是想要的（新引擎的输出读面不该静默地少一句）。
         """
         if not fallback:
-            self._fallback_note = ""
+            self.fallback_note = ""
             return
-        if fallback == getattr(self, "_fallback_note", ""):
+        if fallback == self.fallback_note:
             return
-        self._fallback_note = fallback
+        self.fallback_note = fallback
         course = getattr(self.args, "course_name", "") or "?"
         if fallback == FALLBACK_HOLD_STALE:
             mins = "未知" if silent_sec is None else f"{max(0.0, silent_sec) / 60:.0f}"
@@ -675,7 +683,7 @@ class RoundSteps:
         self.volume.reset_greedy()
         # 2026-11-10：greedy 采集已做成全节点能力（队列 / kind=iter / 半离线都带
         # --teacher-argmax），不再按 collect_mode 拒绝。node 分支的整轮编排由
-        # `_remote_iter` 自己发 greedy 批次；本机侧无第二遍钩子时也不会静默降级
+        # `remote_iter` 自己发 greedy 批次；本机侧无第二遍钩子时也不会静默降级
         # （缺能力位的节点在 dispatch 侧 fail-closed）。
         if ctx.collect_mode == COLLECT_HELD:
             raise RuntimeError(
@@ -717,10 +725,10 @@ class RoundSteps:
 
         try:
             if ctx.collect_mode == COLLECT_NODE:
-                # ★ 2026-10-23（plan/offline-hold-stale-fallback §3-S3）：`_remote_iter` 的**返回值**
+                # ★ 2026-10-23（plan/offline-hold-stale-fallback §3-S3）：`remote_iter` 的**返回值**
                 #   必须被读——配置冲突就只跳过本轮（`ROUND_SKIP` 走既有 30s/5 连击梯子），
                 #   而不是「带着空 shard 走进 PPO」或「整课 SystemExit 下线」。
-                skipped = self._remote_iter(it, ctx.pairs)
+                skipped = self.remote_iter(it, ctx.pairs)
                 if skipped:
                     return finish(skipped, "上云轮配置冲突：本轮跳过")
             elif self._volume_active():

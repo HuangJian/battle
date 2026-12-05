@@ -741,7 +741,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _hot_reload_course(self, it: int) -> None:
         self.iter_support.hot_reload_course(it)
 
-    def _course_iter(self, it: int) -> None:
+    def course_iter(self, it: int) -> None:
         self.iter_support.course_iter(it)
 
     def _write_iter_stats(self, it: int) -> None:
@@ -750,10 +750,12 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _commit_journal(self) -> CommitJournal:
         return self.iter_support.commit_journal()
 
-    def _forensics(self, tag: str) -> None:
+    def forensics(self, tag: str) -> None:
+        """取证挂点（远端发布前后各一次；实现在 `IterSupport`）。"""
         self.iter_support.forensics(tag)
 
-    def _per_stage_quota(self, it: int) -> int:
+    def per_stage_quota(self, it: int) -> int:
+        """本轮每关配额（打包前裁剪 + PPO 截断同源；实现在 `IterSupport`）。"""
         return self.iter_support.per_stage_quota(it)
 
     @property
@@ -853,7 +855,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _remote_ppo_step(self, ctx: RoundContext) -> StepResult | None:  # ty: ignore[incompatible-mutable-override]
         return self.remote_drive.remote_ppo_step(ctx)
 
-    def _remote_iter(self, it: int, pairs: list[tuple[int, int]]) -> str | None:
+    def remote_iter(self, it: int, pairs: list[tuple[int, int]]) -> str | None:
         return self.remote_drive.remote_iter(it, pairs)
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:
@@ -891,7 +893,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     ) -> tuple[str, str]:
         return self.exporter.ensure_replay_converter(job_root, log=log)
 
-    def _export_offline_bundle(self, it: int, pairs: list[tuple[int, int]], n: int) -> None:
+    def export_offline_bundle(self, it: int, pairs: list[tuple[int, int]], n: int) -> None:
         self.exporter.export_offline_bundle(it, pairs, n)
 
     def _export_weights(self, it: int) -> None:
@@ -963,7 +965,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _drain_pending_eval(self, *, block: bool = True) -> None:
         self.eval_support.drain_pending_eval(block=block)
 
-    def _evalboard_yield(self) -> None:
+    def evalboard_yield(self) -> None:
         self.dispatch.evalboard_yield()
 
     def rollout_phase(
@@ -1001,7 +1003,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
     def _volume_est_samples(self) -> int:
         return self.volume.volume_est_samples()
 
-    def _iteration_pairs(self, it: int) -> list[tuple[int, int]]:
+    def iteration_pairs(self, it: int) -> list[tuple[int, int]]:
         return self.volume.iteration_pairs(it)
 
     def _volume_stage_ests_map(self, it: int) -> dict[int, int]:
