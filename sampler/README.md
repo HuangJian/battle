@@ -46,11 +46,10 @@ git checkout <协调器当前的完整 commit hash>
 git status                    # 必须干净
 
 # ③ 启动 agent（首启生成 sampler/agent.auth 并打印 authKey）
-#    --workers 缺省 = **物理核数 ×2**（2026-11-14：一局 `svc 2.2s / wall 9.3s`，槽位只在
-#    服务段被占住，多一倍池槽把装载/打包的空档叠起来）；池里每个 worker 常驻 ~75–100MB，
-#    按 HT 逻辑核预铺/放行只是把常驻内存翻倍 —— 显式传 N 才能覆盖。
-#    2 核小机器上 ×2 = 4 与 §2026-11-11 事故同型 ⇒ 看启动期的 `workers 自检` 行与
-#    `★ workers 超额认购`（ping ≥1.5×基准且 ≥1s）；要回到旧口径就显式传物理核数。
+#    --workers 缺省 = **物理核数**（`physicalCores()`：min(真物理核, cgroup 配额, 亲和掩码)）；
+#    池里每个 worker 常驻 ~75–100MB，按 HT 逻辑核预铺/放行只是把常驻内存翻倍 —— 显式传 N 才能覆盖。
+#    ⚠ 别和协调器侧 `CFG.workers=0` 的 auto（物理核 ×2，IO 重叠）混淆：那是派工并发，不是本机池上限。
+#    超卖判据在协调器侧：`workers 自检` 行与 `★ workers 超额认购`（ping ≥1.5×基准且 ≥1s）。
 bun sampler/sampler-agent.ts --port 8443 --workers <N>
 #    日志应出现: [sampler-agent] listening on 0.0.0.0:8443 workers=<N> ...
 
@@ -164,7 +163,7 @@ bun sampler/sampler-agent.ts --port 8443 --workers <N>
 按 §2 启动 agent 后，平板在局域网内即天然可达——协调器直接填
 `http://<平板IP>:8443`（`ip addr | grep inet` 查 IP）。无隧道环节。
 
-`--workers` 建议：8 核平板先 **4**，稳定后升 6（缺省 = 物理核 ×2，8 核机 = 16；传值即覆盖）。
+`--workers` 建议：8 核平板先 **4**，稳定后升 6（缺省 = 物理核数，8 核机 = 8；传值即覆盖）。
 一局一个单线程进程。
 空闲回收默认开：池空闲 ≥30min 时收回到 floor=min(4, workers)（`--pool-floor` 调保底、
 `--pool-idle-ms 0` 关）——池「只涨不回缩」的最大项由它兜住，热路径常见波次仍零冷启。

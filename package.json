@@ -27,6 +27,7 @@
     "lint": "oxlint",
     "format": "bun fmt",
     "dashboard": "cd dashboard && bun run start",
+    "sampler": "bun sampler/sampler-agent.ts --port 8443",
     "check": "bun check --no-script && bun tools/check-decisions.ts && bun tools/check-agents-budget.ts && bun tools/run-root-tests.ts",
     "budget:check": "bun tools/check-agents-budget.ts",
     "freeze:check": "bash tools/probe-det-baseline.sh --golden",
