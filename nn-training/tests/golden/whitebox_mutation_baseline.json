@@ -350,7 +350,5 @@
     "tests/worker/test_rollout_end_event.py": 5,
     "tests/worker/test_rollout_volume.py": 2
   },
-  "private_import": {
-    "tests/remote/test_rollout_relay.py": 1
-  }
+  "private_import": {}
 }

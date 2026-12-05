@@ -44,6 +44,16 @@
 >
 
 
+## §590 G19 清零：relay 的 5 处私有打桩改公开缝（2026-12-05）
+
+`test_rollout_relay.py` 的 5 处「文档明确延期」的私有锚点收口，G19 全仓归零（**0 / 0**）：
+
+- `_forward` → **`forward_request`**：私有 import **1 → 0**（`_serve_lane` 与用例共用公开入口）。
+- `_route_open` → **`route_open`**：一条请求怎么发的公开缝；返回值是 urllib 对象，进 `RelayPorts` 只会把 `Any` 塞进数据面，所以用公开函数而非端口。
+- `RelayLink._worker` / `_post_reply` → **`worker_loop` / `post_reply`**：绑实例的执行体，端口要传 `self`；构造注入会给 `__init__` 加两参、撞 `test_python_shape_budget` 的宽函数上限（7 参），故公开方法。
+
+用例改为 patch 公开名（`rr.route_open` / `rr.RelayLink.worker_loop` / `link.post_reply`），不再出现 `_` 目标；生产行为不变（默认路径即原名实现）。G19 **5/1 → 0/0**；G21 私有 import **1/1 → 0/0**（monkeypatch 该文件仍 6、全仓 330；私有赋值 230/81），`test_whitebox_mutation_budget` 的私有 import 锚改用一行合成源码自检。聚焦 **60 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §589 P0-8 第一百五十九刀：二十七个 3 处簇收口（全仓 380 → 330）（2026-12-05）
 
 二十七个 3 处簇同型收口：24 个文件 **3 → 1**。三个例外各有原因：`test_remote_iter` 保持 3（既有 `_set` + 两处 `sys.modules` 的 `setitem`/`delitem` DI seam，已到该文件的诚实下限）；`test_platform_utils_cores` **3 → 2**（helper + `delattr(os, 'sched_getaffinity')`）；`test_progress_hook` **3 → 2**（两处 `setitem` 收成 `_mods`，`delitem` 单独保留）。另有三类尾巴转公开形态：`pytest.MonkeyPatch.context()` 的 `mp.setattr` 走 `_set(mp, …)`（`test_offline_backfeed`）、点分串 `"remote.bulk_sched.time.sleep"` 改 `bs_mod.time` 模块对象（`test_bulk_sched`）、多行 `argv` 手写包裹进 `_set`（`test_eval_intent_m5_split`）。生产零改动；全仓 G21 **380/266 → 330/266**，G19 保持 5/1。聚焦 **391 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。

@@ -238,7 +238,7 @@ def _gw_detail(e: urllib.error.HTTPError) -> str:
     return f"（{'；'.join(bits)}）" if bits else ""
 
 
-def _route_open(route: str, req: urllib.request.Request, timeout: float):
+def route_open(route: str, req: urllib.request.Request, timeout: float):
     """按路由发一条请求，**两条路都并行竞速多地址**：`inherit` 挂进程代理，`direct` 摘掉代理。
 
     竞速不是优化而是修 bug：云机的隧道域名常解析出 2 个 IPv6 + 2 个 IPv4（2026-11-18 实测
@@ -319,7 +319,7 @@ def _probe_one_route(route: str, url: str, token: str, timeout: float) -> tuple[
     req.add_header("Authorization", f"Bearer {token}")
     t0 = _monotonic()
     try:
-        with _route_open(route, req, timeout) as r:
+        with route_open(route, req, timeout) as r:
             r.read(4096)
     except urllib.error.HTTPError as e:  # 401/404 是**应答**：路由通了；502/530 不是
         ms = (_monotonic() - t0) * 1000
@@ -776,9 +776,10 @@ class RelayPorts:
     …)` 打桩（`test_rollout_relay` 9 处），等于把五个私有名冻结成 API。端口只把它们收成字段，
     缺省实现就是本模块已有的函数，调用点一律 `PORTS.x(...)`（**调用时**读模块全局）。
 
-    为什么不收 `_route_open` / `RelayLink._post_reply` / `RelayLink._worker`：那三个分别是
-    「一条请求怎么发」与两个类内执行体（其中一个还是线程入口）—— 它们的返回值是 urllib 的
-    响应对象、绑定在实例上；改成端口会把 `Any` 或 `self` 塞进数据面，收益只是少 4 处打桩。
+    2026-12-05（P0-8 第一百六十刀）：最后三个私有锚点改为**公开名**，不再进端口 ——
+    `_route_open` → `route_open`（返回值是 urllib 的响应对象，进端口只会把 `Any` 塞进
+    数据面）；`RelayLink._post_reply` / `_worker` → `post_reply` / `worker_loop`（它们绑实例，
+    端口要传 `self`；构造注入会给 `__init__` 加两参、撞宽函数上限）。G19 由此清零。
     """
 
     #: 域名 → 去重后的地址表（v4/v6 混排，保持解析顺序）。
@@ -843,7 +844,7 @@ def _b64(raw: bytes) -> str:
     return base64.b64encode(raw or b"").decode("ascii")
 
 
-def _forward(port: int, req: RelayRequest) -> RelayReply:
+def forward_request(port: int, req: RelayRequest) -> RelayReply:
     """在本机 agent 上执行一条被转发的请求。
 
     传输面失败（连不上/超时/HTTP 帧坏）**绝不抛**，回一条可读的 502 回执；**程序员错
@@ -948,7 +949,7 @@ class RelayLink:
         # 实际一半结果来自旧代码 —— 这正是 2026-11-18 DSW「旧日志格式又出现了」的根源。
         (PORTS.stop_stale_links or stop_stale_links)(self.log)
         for i in range(self._workers):
-            t = threading.Thread(target=self._worker, name=f"relay-{i}", daemon=True)
+            t = threading.Thread(target=self.worker_loop, name=f"relay-{i}", daemon=True)
             t.start()
             self._threads.append(t)
         # 走 `live_links()` 这个**公开读面**而不是直接摸 `_LIVE`：用例要隔离时替换的是公开入口
@@ -1121,8 +1122,12 @@ class RelayLink:
         if route in ("inherit", "direct"):
             self._route = route
 
-    def _worker(self) -> None:
-        """线程入口：退场时关掉本线程的池连接（hub 那条 HTTP/1.1 连接会一直挂着一个 handler）。"""
+    def worker_loop(self) -> None:
+        """线程入口：退场时关掉本线程的池连接（hub 那条 HTTP/1.1 连接会一直挂着一个 handler）。
+
+        P0-8 第一百六十刀：原先的私有驼峰名改为公开方法 —— 用例要替换它是合法的
+        「这一道线程怎么跑」缝，且端口对象会把 `self` 塞进数据面。
+        """
         try:
             self._serve_lane()
         finally:
@@ -1152,7 +1157,7 @@ class RelayLink:
             req = answer.get("req")
             if not isinstance(req, dict) or not req.get("rid"):
                 continue  # 空拍（长轮询超时）= 正常
-            resp = _forward(self.agent_port, req)
+            resp = forward_request(self.agent_port, req)
             # 计「已执行」先于投递回执：回执丢了也算服务过一次（否则观测面会把干过的活报成 0）。
             self._bump("served")
             self._deliver(str(req["rid"]), resp)
@@ -1166,7 +1171,7 @@ class RelayLink:
         last: BaseException = RuntimeError("未尝试")
         for attempt in range(1, REPLY_TRIES + 1):
             try:
-                self._post_reply(rid, resp)
+                self.post_reply(rid, resp)
                 return
             except urllib.error.HTTPError as e:
                 last = e
@@ -1203,7 +1208,8 @@ class RelayLink:
         data = json.loads(raw.decode("utf-8"))
         return cast(RelayPoll, data) if isinstance(data, dict) else None
 
-    def _post_reply(self, rid: str, resp: RelayReply) -> None:
+    def post_reply(self, rid: str, resp: RelayReply) -> None:
+        """交一次回执（P0-8 第一百六十刀公开：隐藏的发送步骤是测试要替换的合法缝）。"""
         url = f"{self.hub_url}/relay/{self.node_id}/_reply/{rid}"
         payload = json.dumps(resp, ensure_ascii=False).encode("utf-8")
         self._send(
