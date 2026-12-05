@@ -22,6 +22,15 @@ import pytest
 import trainer.batch_lanes as bl
 
 
+# P0-8 第一百五十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开方法名
+# （`_UnitLanes.window_open` / `record`、`common.distribution.abort_active_requests`、
+# `batch_lanes.log`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块/类装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _lanes() -> bl._UnitLanes:
     lanes = bl._UnitLanes.__new__(bl._UnitLanes)
     lanes.lock = threading.Lock()
@@ -64,7 +73,7 @@ def test_claim_stops_before_touching_a_tripped_lane(monkeypatch: pytest.MonkeyPa
 
 
 def test_claim_counts_an_attempt_only_for_a_real_claim(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(bl._UnitLanes, "window_open", lambda self: True)
+    _set(monkeypatch, bl._UnitLanes, window_open=lambda self: True)
     lanes = _lanes()
     lanes.pending.append((0, 1))
     pick = lanes._lane_claim("n1", {})
@@ -80,7 +89,7 @@ def test_claim_counts_an_attempt_only_for_a_real_claim(monkeypatch: pytest.Monke
 
 
 def test_race_copy_does_not_consume_an_attempt(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(bl._UnitLanes, "window_open", lambda self: True)
+    _set(monkeypatch, bl._UnitLanes, window_open=lambda self: True)
     lanes = _lanes()
     lanes.inflight = {(0, 1): 1}
     lanes.inflight_nodes = {(0, 1): {"n0"}}
@@ -95,10 +104,10 @@ def test_accept_records_the_winner_once_and_dedups_the_copy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     recorded: list[tuple[str, tuple[int, int]]] = []
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         bl._UnitLanes,
-        "record",
-        lambda self, manifest, nd_id, task: recorded.append((nd_id, task)),
+        record=lambda self, manifest, nd_id, task: recorded.append((nd_id, task)),
     )
     lanes = _lanes()
     task = (0, 1)
@@ -126,8 +135,8 @@ def test_accept_marks_all_done_and_aborts_on_the_last_win(
         closed.append(scope)
         return 3
 
-    monkeypatch.setattr(bl.common.distribution, "abort_active_requests", _abort)
-    monkeypatch.setattr(bl._UnitLanes, "record", lambda self, manifest, nd_id, task: None)
+    _set(monkeypatch, bl.common.distribution, abort_active_requests=_abort)
+    _set(monkeypatch, bl._UnitLanes, record=lambda self, manifest, nd_id, task: None)
     lanes = _lanes()
     lanes.total = 1
     task = (0, 1)
@@ -141,7 +150,7 @@ def test_transient_failure_requeues_without_burning_an_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     logs: list[str] = []
-    monkeypatch.setattr(bl, "log", logs.append)
+    _set(monkeypatch, bl, log=logs.append)
     lanes = _lanes()
     task = (0, 1)
     lanes.streaks["n1"] = 1
@@ -164,7 +173,7 @@ def test_hard_failure_trips_the_lane_at_the_streak_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     logs: list[str] = []
-    monkeypatch.setattr(bl, "log", logs.append)
+    _set(monkeypatch, bl, log=logs.append)
     lanes = _lanes()
     task = (0, 1)
     lanes.streaks["n1"] = 1

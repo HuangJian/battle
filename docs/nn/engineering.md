@@ -44,6 +44,10 @@
 >
 
 
+## §584 P0-8 第一百五十四刀：四个 7 处簇收口（batch_lanes_worker / offline_deliver / round_ctx / kickstart_plan，全仓 671 → 647）（2026-12-05）
+
+`test_batch_lanes_worker`（`_UnitLanes.window_open` / `record`、`abort_active_requests`、`log`）、`test_offline_deliver`（`net_http.urlopen` ×3、备份盘 `shutil.rmtree`、`sanitize_run_id`、`OfflineDeliverer.pending` ×2）、`test_round_ctx`（`scratch` 的落点 / 装树 / 候选、`iter_rollout` 的两个容量动词）、`test_kickstart_plan`（`paired.CURRICULA_DIR` ×5、`loop_guards` 的两动词——原写点分字符串，改按模块对象点名）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **7 → 1**，聚焦 **119 passed**；全仓 G21 **671/266 → 647/266**。生产零改动。
+
 ## §583 P0-8 第一百五十三刀：两个 7 处簇收口（job 课程日志 / state_init，全仓 683 → 671）（2026-12-05）
 
 `test_job_log_course`（`job_round.job_ready` / `start_cancel_watcher`、`worker_server` 的四动词、`push_dispatch.http_request`）、`test_state_init`（`biz.course_resolve.CURRICULA_DIR`、`trainer.dispatch.run_rollout` ×2、`serve_pool` / `queue_local` 的进程与池动词）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **7 → 1**，聚焦 **39 passed**；全仓 G21 **683/266 → 671/266**。生产零改动。

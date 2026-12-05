@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import trainer.loop_guards as loop_guards
 import worker.paired as paired_mod
 from biz.hot_reload import RESTART_ONLY_FIELDS, apply_hot_fields, plan_reload
 from tests.trainer.guard_fixtures import GuardHost
@@ -44,6 +45,15 @@ from worker.kickstart_burn import (
     burn_overrides,
     burn_verdict,
 )
+
+
+# P0-8 第一百五十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`worker.paired.CURRICULA_DIR`、`trainer.loop_guards` 的两动词；原写点分字符串，
+# 现按模块对象点名）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
 
 
 def _course(**kw) -> CourseConfig:
@@ -380,10 +390,8 @@ def test_guard_also_halts_the_cloud_on_the_same_course(
         calls.append((halt, course))
         return True
 
-    monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
-    monkeypatch.setattr(
-        "trainer.loop_guards.common.distribution.course_name_of", lambda: "t5-kk", raising=True
-    )
+    _set(monkeypatch, loop_guards, set_cloud_halt=_fake_set)
+    _set(monkeypatch, loop_guards.common.distribution, course_name_of=lambda: "t5-kk")
     _write_eval_rows(tmp_path, _rows(0.35, 0.29, 0.28, 0.27))
     g = _guards(
         tmp_path,
@@ -537,9 +545,7 @@ def test_paired_wiring_uses_the_peer_and_survives_shared_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """接线：`mode=paired` + 同 V 对端 ⇒ 参照换成对端，**共享漂移不再停腿**。"""
-    monkeypatch.setattr(
-        paired_mod, "CURRICULA_DIR", _burn_curricula(tmp_path, peer_v=BURN_V), raising=True
-    )
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_burn_curricula(tmp_path, peer_v=BURN_V))
     _burn_write(tmp_path / "own", _rows(0.86, 0.79, 0.78, 0.77))
     _burn_write(tmp_path / "t-peer", _rows(0.86, 0.79, 0.78, 0.77))
     _burn_peer_run_start(tmp_path, BURN_V)
@@ -557,9 +563,7 @@ def test_paired_wiring_stops_and_records_the_delta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """接线：本臂落后对端 3 连点 ⇒ 停腿 + 事件带 mode/delta_pp/peer（可回放）。"""
-    monkeypatch.setattr(
-        paired_mod, "CURRICULA_DIR", _burn_curricula(tmp_path, peer_v=BURN_V), raising=True
-    )
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_burn_curricula(tmp_path, peer_v=BURN_V))
     _burn_write(tmp_path / "own", _rows(0.86, 0.77, 0.77, 0.77))
     _burn_write(tmp_path / "t-peer", _rows(0.86, 0.86, 0.86, 0.86))
     _burn_peer_run_start(tmp_path, BURN_V)
@@ -584,9 +588,7 @@ def test_paired_wiring_refuses_a_mispaired_peer(
     2026-10-23 契约变更：`auto`/`paired` 解析不出唯一对端时**不判**——baseline 参照的
     零假设假阳性 49.3%（`worker/kickstart_burn.py` 头注回测），拿它停腿 = 定时炸弹。
     """
-    monkeypatch.setattr(
-        paired_mod, "CURRICULA_DIR", _burn_curricula(tmp_path, peer_v=BURN_V + 82), raising=True
-    )
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_burn_curricula(tmp_path, peer_v=BURN_V + 82))
     _burn_write(tmp_path / "own", _rows(0.86, 0.79, 0.78, 0.77))
     _burn_write(tmp_path / "t-peer", _rows(0.86, 0.86, 0.86, 0.86))
     _burn_peer_run_start(tmp_path, BURN_V + 82)
@@ -604,7 +606,7 @@ def test_ambiguous_peer_does_not_judge(tmp_path: Path, monkeypatch: pytest.Monke
     (d / "t-peer2.jsonc").write_text(
         json.dumps({"name": "t-peer2", "paired_rotate_seed": BURN_V}), "utf-8"
     )
-    monkeypatch.setattr(paired_mod, "CURRICULA_DIR", d, raising=True)
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=d)
     _burn_write(tmp_path / "own", _rows(0.86, 0.79, 0.78, 0.77))
     for name in ("t-peer", "t-peer2"):
         _burn_write(tmp_path / name, _rows(0.86, 0.86, 0.86, 0.86))
@@ -627,9 +629,7 @@ def test_single_leg_auto_does_not_judge(tmp_path: Path, monkeypatch: pytest.Monk
 
     要用起点基线请显式写 `mode: baseline`（2026-10-23 契约变更）。
     """
-    monkeypatch.setattr(
-        paired_mod, "CURRICULA_DIR", _burn_curricula(tmp_path, peer_v=BURN_V), raising=True
-    )
+    _set(monkeypatch, paired_mod, CURRICULA_DIR=_burn_curricula(tmp_path, peer_v=BURN_V))
     _burn_write(tmp_path / "own", _rows(0.86, 0.79, 0.78, 0.77))
     _burn_write(tmp_path / "t-peer", _rows(0.86, 0.86, 0.86, 0.86))
     _burn_peer_run_start(tmp_path, BURN_V)

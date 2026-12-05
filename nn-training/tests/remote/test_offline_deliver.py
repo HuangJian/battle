@@ -65,6 +65,15 @@ from tests.helpers.offline_fixtures import RUN, make_artifacts
 from tests.helpers.run_fixtures import FakeRunJob, prepare_run, quiet
 
 
+# P0-8 第一百五十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`common.net_http.urlopen`、备份盘的 `shutil.rmtree`、`sanitize_run_id`、
+# `OfflineDeliverer.pending`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块/类装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_weights_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """把**权重归档根**指到 tmp（2026-09-23）：回传轮会往它写 `<课>.it<N>.<时间戳>.json`
@@ -110,7 +119,7 @@ def hub_down(monkeypatch: pytest.MonkeyPatch) -> _RefusingHub:
     from common import net_http
 
     stub = _RefusingHub(net_http.urlopen)
-    monkeypatch.setattr(net_http, "urlopen", stub)
+    _set(monkeypatch, net_http, urlopen=stub)
     return stub
 
 
@@ -1487,7 +1496,7 @@ def test_drawer_prune_failure_is_only_a_warning(tmp_path: Path, monkeypatch: pyt
     def _boom(*_a: object, **_kw: object) -> None:
         raise OSError("占住了")
 
-    monkeypatch.setattr(bd.shutil, "rmtree", _boom)
+    _set(monkeypatch, bd.shutil, rmtree=_boom)
     d2._prune_forced = True
     assert d2.backup_pending() == 0  # 不抛
     assert _drawer_rounds(drawer) == ["it-001"]
@@ -2029,13 +2038,13 @@ def test_probe_calls_only_transport_failure_unreachable(
     def refused(req, timeout: float = 30.0):
         raise ConnectionRefusedError(111, "Connection refused")
 
-    monkeypatch.setattr(net_http, "urlopen", refused)
+    _set(monkeypatch, net_http, urlopen=refused)
     assert d.probe() is False, "断连是「不可达」——补传跳过本轮，训练照跑"
 
     def buggy(req, timeout: float = 30.0):
         raise AttributeError("opener lost .read")
 
-    monkeypatch.setattr(net_http, "urlopen", buggy)
+    _set(monkeypatch, net_http, urlopen=buggy)
     # 新建一份：上一份刚把「不可达」进了负缓存（`PROBE_FAIL_TTL_SEC` 内不再真探）。
     with pytest.raises(AttributeError):
         _deliverer("http://hub.invalid", root).probe()
@@ -2066,7 +2075,7 @@ def test_a_bad_run_id_is_the_only_constructor_failure(
     def buggy(_raw: object) -> str:
         raise KeyError("RUN_ID_MAX was renamed")
 
-    monkeypatch.setattr(od, "sanitize_run_id", buggy)
+    _set(monkeypatch, od, sanitize_run_id=buggy)
     with pytest.raises(KeyError):
         OfflineDeliverer(
             OfflineDelivererSpec(
@@ -2093,12 +2102,12 @@ def test_backup_pending_treats_only_disk_and_row_shape_as_unknown(
     def broken(_self) -> list[int]:
         raise OSError("artifacts dir vanished")
 
-    monkeypatch.setattr(OfflineDeliverer, "pending", broken)
+    _set(monkeypatch, OfflineDeliverer, pending=broken)
     assert d.backup_pending() == 0, "盘坏了 ⇒ 跳过备份，不抛"
 
     def buggy(_self) -> list[int]:
         raise AttributeError("pending lost .iterdir")
 
-    monkeypatch.setattr(OfflineDeliverer, "pending", buggy)
+    _set(monkeypatch, OfflineDeliverer, pending=buggy)
     with pytest.raises(AttributeError):
         d.backup_pending()

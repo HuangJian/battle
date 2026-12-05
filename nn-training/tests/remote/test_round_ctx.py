@@ -41,6 +41,14 @@ from worker.iter_rollout import RoundContext, run_iter_rollout
 from worker.iter_run import IterRunSpec
 
 
+# P0-8 第一百五十四刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`common.scratch` 的落点/装树/候选、`worker.iter_rollout` 的两个容量动词）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 class _FakePool:
     """池的替身：只记「建了几次 / 收了几次」（不启 bun）。"""
 
@@ -85,8 +93,7 @@ def _count_pick_and_tree(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
         counts["tree"] += 1
         return real_tree(*a, **kw)
 
-    monkeypatch.setattr(scratch, "open_scratch", pick)
-    monkeypatch.setattr(scratch, "install_tree", tree)
+    _set(monkeypatch, scratch, open_scratch=pick, install_tree=tree)
     return counts
 
 
@@ -238,8 +245,7 @@ def test_pool_is_built_at_the_round_slot_width_for_topup_rounds(
     """
     watchdog(monkeypatch)
     only_candidate(monkeypatch, local_root(tmp_path))
-    monkeypatch.setattr(iter_rollout, "cpu_worker_slots", lambda cores=None: 4)
-    monkeypatch.setattr(iter_rollout, "workers_cap", lambda: 0)
+    _set(monkeypatch, iter_rollout, cpu_worker_slots=lambda cores=None: 4, workers_cap=lambda: 0)
     widths: list[int] = []
 
     def make_pool(bun: Any, tsd: Any, argvs: Any, workers: int, log: Any) -> _FakePool:
@@ -269,8 +275,7 @@ def test_narrow_pool_is_rebuilt_to_the_round_slot(
     """A2 的保险丝：上游遗留的窄池（`max_workers < 本批想要的宽`）⇒ 关旧建新。"""
     watchdog(monkeypatch)
     only_candidate(monkeypatch, local_root(tmp_path))
-    monkeypatch.setattr(iter_rollout, "workers_cap", lambda: 0)
-    monkeypatch.setattr(iter_rollout, "cpu_worker_slots", lambda cores=None: 8)
+    _set(monkeypatch, iter_rollout, workers_cap=lambda: 0, cpu_worker_slots=lambda cores=None: 8)
     narrow = _FakePool(width=1)
     wide = _FakePool(width=8)
     built: list[_FakePool] = []
@@ -297,7 +302,7 @@ def test_narrow_pool_is_rebuilt_to_the_round_slot(
 def test_round_ctx_fallback_picks_once_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """回退档（候选链空）同样只解一次：抄 `SCRATCH_CANDIDATES=()` 时不该每批重跑一遍落点链。"""
     watchdog(monkeypatch)
-    monkeypatch.setattr(scratch, "SCRATCH_CANDIDATES", ())
+    _set(monkeypatch, scratch, SCRATCH_CANDIDATES=())
     counts = _count_pick_and_tree(monkeypatch)
     job = job_dir(tmp_path)
     rctx = RoundContext()
