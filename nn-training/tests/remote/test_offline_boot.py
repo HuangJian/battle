@@ -30,6 +30,15 @@ from remote import offline_boot
 from remote.offline_boot import RunArgvSpec
 
 
+# P0-8 第一百五十五刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`BOOT` 端口的装配、`bundle.normalize_manifest`、`sys.meta_path`、
+# `urllib.request.urlopen`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _boot(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -47,10 +56,10 @@ def _boot(
     现在它们都是 `BOOT` 的字段，用例只装配一次；同一用例不要再调第二次（`None` 会显式
     覆盖先前装配）。
     """
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         offline_boot,
-        "BOOT",
-        offline_boot.BOOT._replace(
+        BOOT=offline_boot.BOOT._replace(
             hub_candidates=hub_candidates,
             probe_hub=probe_hub,
             fetch_task_pack=fetch_task_pack,
@@ -63,9 +72,7 @@ def _boot(
 
 def _boot_sibling(monkeypatch: pytest.MonkeyPatch, fn: Callable[[], object]) -> None:
     """`load_tailscale_boot` 是必填字段（不能传 `None`），单独一个装配点。"""
-    monkeypatch.setattr(
-        offline_boot, "BOOT", offline_boot.BOOT._replace(load_tailscale_boot=fn)
-    )
+    _set(monkeypatch, offline_boot, BOOT=offline_boot.BOOT._replace(load_tailscale_boot=fn))
 
 
 def test_blocked_poll_shortens_to_the_nearest_lease_expiry() -> None:
@@ -178,7 +185,7 @@ def test_read_pack_index_accepts_a_pack_written_by_the_exporter(
         "plan_sha256": sha256_bytes(plan),
         "commit": "c" * 40,
     }
-    monkeypatch.setattr(bundle_mod, "normalize_manifest", lambda m: m)
+    _set(monkeypatch, bundle_mod, normalize_manifest=lambda m: m)
     w = tmp_path / "w"
     w.mkdir()
     (w / "init_weights.json").write_bytes(b"w")
@@ -293,7 +300,7 @@ def test_delivery_face_missing_sibling_fails_loudly(monkeypatch: pytest.MonkeyPa
     saved = list(sys.path)
     saved_mods = {k: sys.modules.pop(k) for k in list(sys.modules) if k.startswith("remote")}
     # editable install 的 meta finder 能在 sys.path 之外找到仓库包；standalone 场景须排除它。
-    monkeypatch.setattr(sys, "meta_path", [importlib.machinery.PathFinder])
+    _set(monkeypatch, sys, meta_path=[importlib.machinery.PathFinder])
     for probe in ("offline_boot", "offline_deliverable"):
         sys.modules.pop(probe, None)
     try:
@@ -1094,7 +1101,7 @@ def test_boot_net_errors_only_cover_the_wire(monkeypatch: pytest.MonkeyPatch) ->
     def dead(*_a: object, **_k: object) -> Any:
         raise OSError("connection refused")
 
-    monkeypatch.setattr(offline_boot.urllib.request, "urlopen", dead)
+    _set(monkeypatch, offline_boot.urllib.request, urlopen=dead)
     status, body = offline_boot._post_json("http://hub.invalid/x", "t", lines.append)
     assert (status, body) == (0, {}), "连不上 ⇒ (0, {})（训练永不因网络停摆）"
     assert len(lines) == 1, "失败要恰留一行（多一行是刷屏、零行是静默）"
@@ -1116,7 +1123,7 @@ def test_boot_net_errors_only_cover_the_wire(monkeypatch: pytest.MonkeyPatch) ->
     def buggy(*_a: object, **_k: object) -> Any:
         raise AttributeError("urlopen lost .read")
 
-    monkeypatch.setattr(offline_boot.urllib.request, "urlopen", buggy)
+    _set(monkeypatch, offline_boot.urllib.request, urlopen=buggy)
     with pytest.raises(AttributeError):
         offline_boot._post_json("http://hub.invalid/x", "t", lines.append)
 

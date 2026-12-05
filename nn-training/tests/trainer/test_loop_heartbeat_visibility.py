@@ -28,6 +28,20 @@ from trainer.batch_runner import heartbeat
 from trainer.loop_dispatch import Dispatcher, DispatchHost
 
 
+# P0-8 第一百五十五刀：全文件唯一一处 `monkeypatch.setattr` / 一处 `setitem`。
+# 两个延迟 import 的 DI seam（`sys.modules["worker.eval_heartbeat"]` /
+# `sys.modules["trainer.batch_eval"]`）与 `batch_runner.default_router` 都是公开注入点。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
+def _mods(monkeypatch, name, value):
+    """往 `sys.modules` 注入模块/占位（本文件唯一一处 `monkeypatch.setitem`）。"""
+    monkeypatch.setitem(sys.modules, name, value)
+
+
 def _recorder(calls: list[dict[str, Any]]) -> types.ModuleType:
     """假心跳模块（真 `ModuleType`，`sys.modules` 的契约）：记下每次 `write_state(**patch)` 的入参。"""
 
@@ -55,7 +69,7 @@ def _yield_probe() -> Dispatcher:
 def test_evalboard_yield_writes_closed_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """正常路径：关窗那一刻写 `window_open=False` + 关窗时刻 —— 这是 console 的读数来源。"""
     calls: list[dict[str, Any]] = []
-    monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", _recorder(calls))
+    _mods(monkeypatch, "worker.eval_heartbeat", _recorder(calls))
     _yield_probe().evalboard_yield()
     assert calls == [{"window_open": False, "last_window_closed_ts": 42}]
 
@@ -65,7 +79,7 @@ def test_evalboard_yield_reports_heartbeat_failure_once(
 ) -> None:
     probe = _yield_probe()
     # `None` ⇒ `from worker.eval_heartbeat import …` 抛 ImportError：这就是「包不可用」那条成因。
-    monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", None)
+    _mods(monkeypatch, "worker.eval_heartbeat", None)
     probe.evalboard_yield()  # 不抛即前半段契约
     probe.evalboard_yield()
 
@@ -95,9 +109,9 @@ def test_evalboard_idle_reports_heartbeat_failure_once(
     claimed: list[int] = []
     from trainer.batch_runner import BatchDispatchSpec
 
-    monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", None)
-    monkeypatch.setitem(
-        sys.modules,
+    _mods(monkeypatch, "worker.eval_heartbeat", None)
+    _mods(
+        monkeypatch,
         "trainer.batch_eval",
         types.SimpleNamespace(
             BatchDispatchSpec=BatchDispatchSpec,
@@ -121,7 +135,7 @@ def test_evalboard_idle_reports_heartbeat_failure_once(
 
 def test_batch_heartbeat_writes_the_patch(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[dict[str, Any]] = []
-    monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", _recorder(calls))
+    _mods(monkeypatch, "worker.eval_heartbeat", _recorder(calls))
     heartbeat(it=7, unit_total=3)
     assert calls == [{"it": 7, "unit_total": 3}], "心跳入参必须原样落到 write_state"
 
@@ -131,8 +145,8 @@ def test_batch_heartbeat_reports_failure_once(monkeypatch: pytest.MonkeyPatch, c
     # （`test_batch_runner_split` 的「心跳不抛」那条就先把 `write_state` 打爆），
     # 于是「喊了几次」取决于谁先跑 —— 换一个**新的** router 让本用例自足。
     fresh = LogRouter()  # **同一个**实例：每次 new 一个等于把去重关掉
-    monkeypatch.setattr(batch_runner, "default_router", lambda: fresh)
-    monkeypatch.setitem(sys.modules, "worker.eval_heartbeat", None)
+    _set(monkeypatch, batch_runner, default_router=lambda: fresh)
+    _mods(monkeypatch, "worker.eval_heartbeat", None)
     heartbeat(it=1)  # 不抛即契约：心跳绝不打断单元
     heartbeat(it=2)
 

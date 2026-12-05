@@ -44,6 +44,10 @@
 >
 
 
+## §585 P0-8 第一百五十五刀：最后两个 7 处簇收口（offline_boot / 心跳可见性，全仓 647 → 637）（2026-12-05）
+
+`test_offline_boot`（`BOOT` 端口的装配 ×2、`bundle.normalize_manifest`、`sys.meta_path`、`urllib.request.urlopen` ×2；`sys.modules["common.progress_text"]` 的 `setitem` 保持不动）**7 → 2**；`test_loop_heartbeat_visibility`（新增 `_mods(monkeypatch, name, value)` 作为单点 `setitem` 收编 6 处 `sys.modules` DI seam，`batch_runner.default_router` 走 `_set`）**7 → 2**。聚焦 **55 passed**；全仓 G21 **647/266 → 637/266**。生产零改动。
+
 ## §584 P0-8 第一百五十四刀：四个 7 处簇收口（batch_lanes_worker / offline_deliver / round_ctx / kickstart_plan，全仓 671 → 647）（2026-12-05）
 
 `test_batch_lanes_worker`（`_UnitLanes.window_open` / `record`、`abort_active_requests`、`log`）、`test_offline_deliver`（`net_http.urlopen` ×3、备份盘 `shutil.rmtree`、`sanitize_run_id`、`OfflineDeliverer.pending` ×2）、`test_round_ctx`（`scratch` 的落点 / 装树 / 候选、`iter_rollout` 的两个容量动词）、`test_kickstart_plan`（`paired.CURRICULA_DIR` ×5、`loop_guards` 的两动词——原写点分字符串，改按模块对象点名）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **7 → 1**，聚焦 **119 passed**；全仓 G21 **671/266 → 647/266**。生产零改动。
