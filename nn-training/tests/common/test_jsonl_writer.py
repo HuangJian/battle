@@ -41,24 +41,24 @@ class _TrackedFile:
     """`with open(...) as f` 的透明代理：退出时关闭真句柄并递减并发计数。"""
 
     def __init__(self, f: Any, on_exit: Callable[[], None]) -> None:
-        self._f = f
-        self._on_exit = on_exit
-        self._done = False
+        self.handle = f
+        self.on_exit = on_exit
+        self.done = False
 
     def __enter__(self) -> Any:
-        self._f.__enter__()
-        return self._f
+        self.handle.__enter__()
+        return self.handle
 
     def __exit__(self, *exc: Any) -> Any:
         try:
-            return self._f.__exit__(*exc)
+            return self.handle.__exit__(*exc)
         finally:
-            if not self._done:
-                self._done = True
-                self._on_exit()
+            if not self.done:
+                self.done = True
+                self.on_exit()
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._f, name)
+        return getattr(self.handle, name)
 
 
 def _track_append_handles(monkeypatch, path: Path, *, hold_sec: float = 0.02) -> dict:

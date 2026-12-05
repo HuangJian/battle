@@ -1222,7 +1222,7 @@ def test_result_ready_wakes_the_waiter_within_one_poll(tmp_path: Path, worker_fa
     )
     assert hub.get_result(jid) is None, "通知本身绝不能入账"
 
-    with w1._lock:
+    with w1.lock:
         w1.results[jid] = result_of(m)
     assert disp.note_ready(jid) is True
     t0 = time.monotonic()

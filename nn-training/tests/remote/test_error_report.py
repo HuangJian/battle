@@ -123,24 +123,24 @@ class _FakeHub:
 
     def __init__(self, *, status: int = 200, delay: float = 0.0) -> None:
         self.calls: list[dict] = []
-        self._srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self._srv.status = status  # ty: ignore[missing-attribute]
-        self._srv.delay = delay  # ty: ignore[missing-attribute]
-        self._srv.calls = self.calls  # ty: ignore[missing-attribute]
-        self._th = serve_fast(self._srv)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.srv.status = status  # ty: ignore[missing-attribute]
+        self.srv.delay = delay  # ty: ignore[missing-attribute]
+        self.srv.calls = self.calls  # ty: ignore[missing-attribute]
+        self.th = serve_fast(self.srv)
 
     def __enter__(self) -> _FakeHub:
-        self._th.start()
+        self.th.start()
         return self
 
     def __exit__(self, *_a: object) -> None:
-        self._srv.shutdown()
-        self._srv.server_close()
-        self._th.join()
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.th.join()
 
     @property
     def base(self) -> str:
-        return f"http://127.0.0.1:{self._srv.server_address[1]}"
+        return f"http://127.0.0.1:{self.srv.server_address[1]}"
 
 
 def _wait_for(pred: Any, timeout: float = 5.0) -> bool:

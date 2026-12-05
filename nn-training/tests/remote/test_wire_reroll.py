@@ -70,24 +70,24 @@ class _FakeResp:
     """
 
     def __init__(self, chunks: list[bytes], total: int):
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = {"Content-Length": str(total)}
         self.status = 200
 
     def read(self, _n: int) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+        return self.chunks.pop(0) if self.chunks else b""
 
 
 class _Read1Resp:
     """按给定块吐数据的 `read1` 响应；`read` 故意抛，钉住单次 recv 读路。"""
 
     def __init__(self, chunks: list[bytes], total: int):
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = {"Content-Length": str(total)}
         self.status = 200
 
     def read1(self, _n: int) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+        return self.chunks.pop(0) if self.chunks else b""
 
     def read(self, _n: int) -> bytes:
         raise AssertionError("body 读回到了定长 read（M1：必须走 read1）")

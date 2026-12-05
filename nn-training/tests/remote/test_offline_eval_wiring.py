@@ -492,10 +492,10 @@ def test_fetch_resume_pulls_all_three_parts_or_gives_up(
 
     class _Resp:
         def __init__(self, body: bytes) -> None:
-            self._body = body
+            self.body = body
 
         def read(self) -> bytes:
-            return self._body
+            return self.body
 
         def __enter__(self) -> _Resp:
             return self
@@ -561,10 +561,10 @@ def _fake_hub(
 
     class _Resp:
         def __init__(self, body: bytes) -> None:
-            self._body = body
+            self.body = body
 
         def read(self) -> bytes:
-            return self._body
+            return self.body
 
         def __enter__(self) -> _Resp:
             return self

@@ -99,30 +99,30 @@ def wired(monkeypatch):
         """真 socket 的薄包装：只有「连黑洞」这一支被换成挂死，其余逐字转发。"""
 
         def __init__(self, inner) -> None:
-            self._inner = inner
-            self._timeout = None
-            self._blackhole = False
+            self.inner = inner
+            self.timeout = None
+            self.blackhole = False
 
         def settimeout(self, t) -> None:
-            self._timeout = t
-            self._inner.settimeout(t)
+            self.timeout = t
+            self.inner.settimeout(t)
 
         def connect(self, sa) -> None:
-            self._blackhole = bool(isinstance(sa, tuple) and sa and str(sa[0]) in _BLACKHOLES)
-            if self._blackhole:
-                release.wait(self._timeout if isinstance(self._timeout, (int, float)) else 5.0)
+            self.blackhole = bool(isinstance(sa, tuple) and sa and str(sa[0]) in _BLACKHOLES)
+            if self.blackhole:
+                release.wait(self.timeout if isinstance(self.timeout, (int, float)) else 5.0)
                 raise TimeoutError("timed out")
-            self._inner.connect(sa)
+            self.inner.connect(sa)
 
         def close(self) -> None:
-            if self._blackhole:
+            if self.blackhole:
                 closed.append(self)
                 if len(closed) >= len(_BLACKHOLES):
                     losers_closed.set()
-            self._inner.close()
+            self.inner.close()
 
         def __getattr__(self, name):
-            return getattr(self._inner, name)
+            return getattr(self.inner, name)
 
     def _socket(family=socket.AF_INET, socktype=socket.SOCK_STREAM, proto=0, fileno=None):
         inner = real_socket(family, socktype, proto, fileno)

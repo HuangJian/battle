@@ -60,10 +60,10 @@ class Cache:
         self.version = version
         self.hits = 0
         self.misses = 0
-        self._entries: dict[str, Any] = self._load()
+        self.entries: dict[str, Any] = self._load()
         #: 本轮真正用到的键（命中或写入）—— `save(full_scan=True)` 只留这些。
-        self._live: set[str] = set()
-        self._dirty = False
+        self.live: set[str] = set()
+        self.dirty = False
 
     def _load(self) -> dict[str, Any]:
         try:
@@ -85,8 +85,8 @@ class Cache:
 
     def get(self, path: str | Path, text: str) -> Any | None:
         key = self._key(path, text)
-        self._live.add(key)
-        value = self._entries.get(key)
+        self.live.add(key)
+        value = self.entries.get(key)
         if value is None:
             self.misses += 1
         else:
@@ -95,9 +95,9 @@ class Cache:
 
     def put(self, path: str | Path, text: str, value: Any) -> None:
         key = self._key(path, text)
-        self._live.add(key)
-        self._entries[key] = value
-        self._dirty = True
+        self.live.add(key)
+        self.entries[key] = value
+        self.dirty = True
 
     def save(self, *, full_scan: bool = False) -> None:
         """落盘（原子替换）。写不了就算了 —— 缓存坏了也不能让守卫失败。
@@ -106,19 +106,19 @@ class Cache:
         的条目（键含哈希），不清就随编辑次数无限长；局部扫描传了会把没走到的条目误删。
         """
         if full_scan:
-            pruned = {k: v for k, v in self._entries.items() if k in self._live}
-            if len(pruned) != len(self._entries):
-                self._entries = pruned
-                self._dirty = True
-        if not self._dirty:
+            pruned = {k: v for k, v in self.entries.items() if k in self.live}
+            if len(pruned) != len(self.entries):
+                self.entries = pruned
+                self.dirty = True
+        if not self.dirty:
             return
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
             with tmp.open("wb") as fh:
-                pickle.dump({"version": self.version, "entries": self._entries}, fh, protocol=5)
+                pickle.dump({"version": self.version, "entries": self.entries}, fh, protocol=5)
             os.chmod(tmp, 0o600)  # POSIX 生效；Windows 只落只读位，无害
             os.replace(tmp, self.path)
         except OSError:
             return
-        self._dirty = False
+        self.dirty = False

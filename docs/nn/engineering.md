@@ -44,6 +44,10 @@
 >
 
 
+## §592 P0-8 第一百六十二刀：测试替身字段公开化（私有赋值 230 → 185）（2026-12-05）
+
+私有赋值的首个测试替身簇：15 个文件 / **45 处**把测试本地双的 `self._x` 改成公开字段（`scan_cache` 7、`subproc_util` 6、`test_racing_connect` 5、`test_jsonl_writer` 4、`test_offline_deliver_async` 4，其余十个文件各 1–2 处）。这些字段只被双自己的方法读，改名不影响生产。跨文件引用（`FakeWorker.lock`）同步更新；`test_option_low_eval_async` 的两个字段**不改**——`_traj_root` / `_course_fp` 被 `loop_round_steps._option_low_eval_join` 直接读，双必须镜像生产的私有名，要收只能先把 RoundSteps 的那两个字段做成公开读数（另开一刀）。生产零改动；G21 私有赋值 **230/81 → 185/66**，monkeypatch 286/266、G19 0/0、私有 import 0/0。聚焦受影响文件全绿；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §591 P0-8 第一百六十一刀：五十三个 2 处簇收口（全仓 330 → 286）（2026-12-05）
 
 五十三个 2 处簇里 **44 个收成 1**（同一支断言式脚本），**13 个留在 2** 且都是诚实下限：helper + `sys.modules` 的 `setitem`/`delitem` DI seam（`test_lifecycle` / `test_offline_boot` / `test_ppo_backend_switch` / `test_remote_hotswap` / `test_run_loop` / `test_loop_heartbeat_visibility` / `test_bc_xla` / `test_platform_utils_cores` / `test_progress_hook`）、两处 helper（`_replace` 端口装配 + `_set`：`test_offline_task_queue` / `test_offline_bc_leg`）、`delattr(os, 'fork')`（`test_forkdist`）、结构守卫钉住字面点分串（`test_body_transfer_guard`）。三处尾巴手工收口：`test_bootstrap_main` 删掉重复 helper（`_set` 并回 `_patch`）、`test_protocol_split` 的 `gzip.time.time` 点分串改 `time` 模块对象（ty 不认 `gzip.time`，两者是同一模块对象）、`test_loop_gate_nopark` 改 `loop_guards` 模块对象。生产零改动；全仓 G21 monkeypatch **330/266 → 286/266**，G19 0/0、私有赋值 230/81、私有 import 0/0。聚焦 45 文件全绿（2 Windows skip）；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。

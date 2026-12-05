@@ -701,8 +701,8 @@ def test_console_status_running_stale_or_expired_is_unknown(monkeypatch) -> None
 
     class _Resp:
         def __init__(self, status: dict | None, exporting: object = _MISSING) -> None:
-            self._status = status
-            self._exporting = exporting
+            self.status = status
+            self.exporting = exporting
 
         def __enter__(self):
             return self
@@ -711,9 +711,9 @@ def test_console_status_running_stale_or_expired_is_unknown(monkeypatch) -> None
             return None
 
         def read(self) -> bytes:
-            doc: dict = {"status": self._status}
-            if self._exporting is not _MISSING:
-                doc["exporting"] = self._exporting
+            doc: dict = {"status": self.status}
+            if self.exporting is not _MISSING:
+                doc["exporting"] = self.exporting
             return json.dumps(doc).encode("utf-8")
 
     def ask(status: dict | None, exporting: object = _MISSING) -> dict:

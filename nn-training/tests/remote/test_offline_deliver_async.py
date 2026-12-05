@@ -71,20 +71,20 @@ class _FakeProc:
         self.stderr = StringIO("")
         self.stdin = BytesIO()
         self.pid = 1
-        self._code: int | None = None
+        self.code: int | None = None
 
     def poll(self) -> int | None:
-        return self._code
+        return self.code
 
     def wait(self, timeout: float | None = None) -> int:
-        self._code = 0
+        self.code = 0
         return 0
 
     def terminate(self) -> None:
-        self._code = -15
+        self.code = -15
 
     def kill(self) -> None:
-        self._code = -9
+        self.code = -9
 
 
 def _seed_ledger(

@@ -97,11 +97,11 @@ class Recorder:
         self.local_train: list[int] = []
         self.marked: list[str] = []
         self.halts: list[tuple[str, str, bool]] = []
-        self._n = 0
+        self.count = 0
 
     def new_jid(self) -> str:
-        self._n += 1
-        return f"jid{self._n}"
+        self.count += 1
+        return f"jid{self.count}"
 
 
 @pytest.fixture

@@ -180,23 +180,23 @@ class _RecordingHub:
 
     def __init__(self, routes: dict[str, list[bytes]]) -> None:
         self.calls: list[tuple[str, dict[str, str], bytes]] = []
-        self._srv = _HubServer(("127.0.0.1", 0), _Handler)
-        self._srv.routes = {k: list(v) for k, v in routes.items()}
-        self._srv.calls = self.calls
-        self._th = serve_fast(self._srv)
+        self.srv = _HubServer(("127.0.0.1", 0), _Handler)
+        self.srv.routes = {k: list(v) for k, v in routes.items()}
+        self.srv.calls = self.calls
+        self.th = serve_fast(self.srv)
 
     def __enter__(self) -> _RecordingHub:
-        self._th.start()
+        self.th.start()
         return self
 
     def __exit__(self, *_a: object) -> None:
-        self._srv.shutdown()
-        self._srv.server_close()
-        self._th.join()
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.th.join()
 
     @property
     def base(self) -> str:
-        return f"http://127.0.0.1:{self._srv.server_address[1]}"
+        return f"http://127.0.0.1:{self.srv.server_address[1]}"
 
     def paths(self) -> list[str]:
         return [p for p, _h, _b in self.calls]

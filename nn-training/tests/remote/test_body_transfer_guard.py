@@ -80,14 +80,14 @@ class _FakeResp:
     """假响应：逐块吐数据，块可以是异常（模拟停滞/断开）。"""
 
     def __init__(self, chunks: list[bytes | BaseException], headers: dict | None = None):
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = headers or {}
         self.status = 200
 
     def read(self, _n: int) -> bytes:
-        if not self._chunks:
+        if not self.chunks:
             return b""
-        chunk = self._chunks.pop(0)
+        chunk = self.chunks.pop(0)
         if isinstance(chunk, BaseException):
             raise chunk
         return chunk
@@ -480,14 +480,14 @@ class _DripResp:
     """
 
     def __init__(self, sizes: list[int], total: int | None = None):
-        self._sizes = list(sizes)
+        self.sizes = list(sizes)
         self.headers = {"Content-Length": str(total if total is not None else sum(sizes))}
         self.status = 200
 
     def read1(self, _n: int) -> bytes:
-        if not self._sizes:
+        if not self.sizes:
             return b""
-        return b"x" * self._sizes.pop(0)
+        return b"x" * self.sizes.pop(0)
 
     def read(self, _n: int) -> bytes:
         raise AssertionError("body 读回到了定长 read（M1：必须走 read1）")

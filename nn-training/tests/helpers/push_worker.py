@@ -60,8 +60,8 @@ class FakeWorker:
         #: 的判据：先看到一次 202，再把结果放进去，旧行为要等满 poll_sec 才会再问。
         self.polled: list[str] = []
         self.results: dict[str, dict] = {}
-        self._manifests: dict[str, dict] = {}
-        self._lock = threading.Lock()
+        self.manifests: dict[str, dict] = {}
+        self.lock = threading.Lock()
         srv = self._build()
         self.srv = srv
         self.url = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -112,10 +112,10 @@ class FakeWorker:
                     return
                 if path.startswith("/job/") and path.endswith("/result"):
                     jid = path[len("/job/") : -len("/result")]
-                    with outer._lock:
+                    with outer.lock:
                         outer.polled.append(jid)
                         res = outer.results.get(jid)
-                        known = jid in outer._manifests
+                        known = jid in outer.manifests
                     if res is not None:
                         self._json(res)
                     elif known:
@@ -125,7 +125,7 @@ class FakeWorker:
                     return
                 if path.startswith("/job/") and path.endswith("/status"):
                     jid = path[len("/job/") : -len("/status")]
-                    with outer._lock:
+                    with outer.lock:
                         state = "done" if jid in outer.results else "running"
                     self._json({"state": state})
                     return
@@ -152,8 +152,8 @@ class FakeWorker:
                 if hashlib.sha256(payload).hexdigest() != manifest["payload_sha256"]:
                     self._json({"error": "payload_sha256 不匹配"}, 400)
                     return
-                with outer._lock:
-                    outer._manifests[jid] = manifest
+                with outer.lock:
+                    outer.manifests[jid] = manifest
                     outer.received.append(jid)
                     if outer.complete:
                         outer.results[jid] = result_of(manifest, tamper=outer.tamper)
