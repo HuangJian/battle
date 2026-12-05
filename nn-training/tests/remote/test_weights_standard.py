@@ -30,6 +30,16 @@ from remote import weights_delta as wd
 from remote import weights_standard as ws
 from remote.artifacts import WEIGHTS_ARCHIVE_ROOT_ENV
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 SHAPES = {"conv.w": (4, 3, 3, 3), "fc.b": (16,), "head.w": (16, 165)}
 
 
@@ -314,7 +324,7 @@ def test_mutually_referencing_deltas_are_bounded(
         reads["n"] += 1
         return real(self)
 
-    monkeypatch.setattr(Path, "read_bytes", counted)
+    _set(monkeypatch, Path, read_bytes=counted)
     with pytest.raises(ws.BaseNotFoundError):
         ws.ensure_standard_weights(paths[0], course="c", log=_quiet)
     assert reads["n"] >= n, f"读计数钩子没生效？只读到 {reads['n']} 次（n={n}）"
@@ -334,7 +344,7 @@ def test_same_path_is_read_once_and_counted_once(
         reads["n"] += 1
         return real(self)
 
-    monkeypatch.setattr(Path, "read_bytes", counted)
+    _set(monkeypatch, Path, read_bytes=counted)
     ctx = ws._SearchContext()
     assert ctx.read(p) == ctx.read(p) == b"X" * 10
     assert reads["n"] == 1

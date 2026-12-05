@@ -36,6 +36,16 @@ from remote.bulk_sched import (
 )
 from remote.worker import WorkerLoopSpec
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ───────────────── ① 判据表（纯函数）─────────────────
 
 
@@ -111,10 +121,10 @@ def _run_two_rounds(
         prevs.append(prev)
         return prev
 
-    monkeypatch.setattr(W.BULK, "configure_yield", _spy)
-    monkeypatch.setattr(W, "run_one_round", _fake_round)
-    monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *_a, **_k: None)
+    _set(monkeypatch, W.BULK, configure_yield=_spy)
+    _set(monkeypatch, W, run_one_round=_fake_round)
+    _set(monkeypatch, W, acquire_job=_acquire)
+    _set(monkeypatch, W, release_cloud_machine=lambda *_a, **_k: None)
     logs: list[str] = []
     W.worker_loop(
         WorkerLoopSpec(
@@ -175,7 +185,7 @@ def test_the_check_reads_the_quantiles_stats_exposes(monkeypatch, tmp_path: Path
     用「把 `stats()` 打空」而不是去源码里找字符串：装配点读不到 `p0_rt_ms_p95` 就必然
     `KeyError` 冒到 `worker_loop` 外面——这是**行为**判据，不是措辞判据。
     """
-    monkeypatch.setattr(W.BULK, "stats", lambda: {})
+    _set(monkeypatch, W.BULK, stats=lambda: {})
     with pytest.raises(KeyError) as ei:
         _run_two_rounds(monkeypatch, tmp_path)
     # 契约是「**这三个键**必须真读到」（键名一改就静默失准）——**先炸哪一个**是取值顺序，

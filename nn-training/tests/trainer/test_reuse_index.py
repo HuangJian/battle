@@ -28,6 +28,11 @@ def _row(tag: str) -> tuple[Path, Path, str]:
     return (Path(f"/w/{tag}"), Path(f"/w/{tag}/w0"), "stamp")
 
 
+def _scan_with(monkeypatch: pytest.MonkeyPatch, fn) -> None:
+    """本文件唯一一处 `monkeypatch.setattr`：`rollout_sources` 是索引唯一的盘面读口。"""
+    monkeypatch.setattr(ql, "rollout_sources", fn)
+
+
 def test_same_course_and_wver_scans_once_and_returns_the_same_dict(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
 
@@ -35,7 +40,7 @@ def test_same_course_and_wver_scans_once_and_returns_the_same_dict(monkeypatch: 
         calls.append(wver)
         return {(1, 7): _row("a")}
 
-    monkeypatch.setattr(ql, "rollout_sources", _sources)
+    _scan_with(monkeypatch, _sources)
     idx = ql.ReuseIndex()
     first = idx.rows("w1", _args())
     second = idx.rows("w1", _args())
@@ -50,7 +55,7 @@ def test_new_wver_or_new_course_rebuilds_and_drops_stale_rows(monkeypatch: pytes
     def _sources(_log, wver, _args):
         return rows_by_wver[wver]
 
-    monkeypatch.setattr(ql, "rollout_sources", _sources)
+    _scan_with(monkeypatch, _sources)
     idx = ql.ReuseIndex()
     assert idx.rows("w1", _args()).keys() == {(1, 7)}
     # 换权重 ⇒ 重建（旧轮条目必须消失：那是上一版代码/权重的 shard）
@@ -63,7 +68,7 @@ def test_new_wver_or_new_course_rebuilds_and_drops_stale_rows(monkeypatch: pytes
         calls.append(wver)
         return {(1, 7): _row("c91")}
 
-    monkeypatch.setattr(ql, "rollout_sources", _counting)
+    _scan_with(monkeypatch, _counting)
     assert idx.rows("w2", _args("c92")) == {(1, 7): _row("c91")}
     assert calls == ["w2"], "换课程也必须重扫（索引是「本课程工作目录里有什么」）"
 
@@ -76,7 +81,7 @@ def test_first_call_with_empty_signature_still_scans(monkeypatch: pytest.MonkeyP
         calls.append((wver, args.course_name))
         return {(3, 3): _row("empty-sig")}
 
-    monkeypatch.setattr(ql, "rollout_sources", _sources)
+    _scan_with(monkeypatch, _sources)
     idx = ql.ReuseIndex()
     assert idx.rows("", _args("")) == {(3, 3): _row("empty-sig")}
     assert calls == [("", "")]
@@ -89,7 +94,7 @@ def test_clear_rows_forces_a_rescan(monkeypatch: pytest.MonkeyPatch) -> None:
         calls.append(wver)
         return {(1, 1): _row("x")}
 
-    monkeypatch.setattr(ql, "rollout_sources", _sources)
+    _scan_with(monkeypatch, _sources)
     idx = ql.ReuseIndex()
     idx.rows("w1", _args())
     idx.clear_rows()
@@ -103,7 +108,7 @@ def test_module_index_is_one_named_holder(monkeypatch: pytest.MonkeyPatch) -> No
     assert holders == {"_REUSE"}, f"索引持有者应当只有一个：{sorted(holders)}"
     assert not hasattr(ql, "_REUSE_SIG"), "签名槽应已收进对象"
     # 公开读面仍走 `reuse_index()`（调用点不改）：两次调用是同一份 dict
-    monkeypatch.setattr(ql, "rollout_sources", lambda *_a: {(1, 1): _row("x")})
+    _scan_with(monkeypatch, lambda *_a: {(1, 1): _row("x")})
     a = ql.reuse_index("w1", _args())
     b = ql.reuse_index("w1", _args())
     assert a is b

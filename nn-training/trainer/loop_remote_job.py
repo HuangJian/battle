@@ -188,9 +188,9 @@ class RemoteJobHost(Protocol):
 
     def commit_journal(self) -> Any: ...
 
-    def _forensics(self, tag: str) -> None: ...
+    def forensics(self, tag: str) -> None: ...
 
-    def _per_stage_quota(self, it: int) -> int: ...
+    def per_stage_quota(self, it: int) -> int: ...
 
     def _push_submit_first(self, sess: RemotePpoJob) -> None: ...
 
@@ -211,7 +211,8 @@ class RemoteJob:
     def __init__(self, host: RemoteJobHost) -> None:
         self._host = host
         self._code_zip_path: Path | None = None
-        self._code_sha256 = ""
+        #: 本次发布的代码快照 sha（公开字段：诊断/用例读它，发布相位写它）。
+        self.code_sha256 = ""
         self._published_mem: dict[str, dict] | None = None
         self._demo_raw: bytes | None = None
         self._bundle_index: dict | None = None
@@ -292,14 +293,14 @@ class RemoteJob:
         # 重启后见 pending ⇒ 按同 it 重发 job（publish 幂等键 = run_id+it+wver，
         # verify_and_land 三重校验防错位落盘）。
         self._host.commit_journal().start("ppo_remote", str(it))
-        self._host._forensics(f"remote_pre it{it}")
+        self._host.forensics(f"remote_pre it{it}")
         # 本相位只做「打包 + 发布」：等结果与校验落位各在自己的相位里（三相拆分后
         # 三处的导入也各自独立——一份 import 清单服务三段，是拆相前那种形状的残留）。
         # 发布前的装配（传输 / 课程+shard / 代码快照 / ckpt / kickstart）整段进
         # `_remote_publish_setup`；它必须留在 guard + journal 之后、打包之前。
         setup = self._remote_publish_setup(args, it, rollout_spec, export_path)
         # I1 取证：publish 前的临终对照点（上传大 payload 前的 RSS/磁盘基线）。
-        self._host._forensics(f"remote_pre_publish it{it}")
+        self._host.forensics(f"remote_pre_publish it{it}")
         # M0：打包（tar.xz + 编码）/ 落盘墙钟——iteration 事件的 wire.pack_sec。
         t_pack = time.time()
         pack = self._remote_pack_inputs(args, it, rollout_spec, setup.job_root, setup.mem)
@@ -439,7 +440,7 @@ class RemoteJob:
                 init_weights_path=args.out,
                 ckpt_remote_dir=setup.ckpt_remote,
                 commit=setup.commit,
-                code_sha256=self._code_sha256,
+                code_sha256=self.code_sha256,
                 code_zip_path=self._code_zip_path,
                 course=setup.course_text,
                 course_fp=setup.course_fp,
@@ -483,7 +484,7 @@ class RemoteJob:
                 schedule_raw=setup.course.ppo_schedule_dicts(),
                 # 严格样本量配额（target_transitions 路线）：与 _serial_ppo 同一个来源，
                 # 保证 remote 与本机两条 PPO 路径装载口径一致。0 = 全收（历史行为）。
-                per_stage_quota=self._host._per_stage_quota(it),
+                per_stage_quota=self._host.per_stage_quota(it),
                 # M2：瘦身开关 + 冒烟轮强制带 init_weights.json（echo 回显要用）。
                 slim=pack.slim,
                 keep_init_weights=bool(getattr(args, "smoke", False)),
@@ -705,12 +706,12 @@ class RemoteJob:
         # job 才能被 worker 正常领取。零落盘段账与盘上 shard 在此合流为同一份真相。
         # 用 `local_shards`（实际扫到的）而非 gate 后的 `shard_dirs`：导出腿刻意返回空集，
         # 但盘上 shard 的格式仍决定那一份包怎么打。
-        self._published_fmt = resolve_shard_corpus_fmt(local_shards, mem)
+        self.published_fmt = resolve_shard_corpus_fmt(local_shards, mem)
         # ★ 2026-10-26：**打包前**按 per_stage_quota 裁掉超采（见 `trim_shards_to_quota`
         #   的 docstring）。裁在发布端 ⇒ payload / data_fp / 云机装载集三者**同时变小且自洽**；
         #   PPO 侧 `per_stage_quota` 的截断保留作第二道保险（裁后几乎不会再有触发）。
         #   `exporting` 档（`--export-bundle`，只读快照 + 不训练）不裁：那份包是给人看的全量。
-        quota = self._host._per_stage_quota(it)
+        quota = self._host.per_stage_quota(it)
         protected: set[str] = set()
         plan = self._host.volume.greedy_view().plan
         if plan is not None and export_path is None and shard_dirs:
@@ -761,7 +762,7 @@ class RemoteJob:
         # 快照缺失（从没起过 hub/trainer，或 tmp 被清理过）⇒ **回落 per-course 打包**（改动前
         # 的逐字节行为）+ 响亮 WARN：绝不在这里悄悄把工作区变成新锚——那正是本需求要防的
         # 「改代码中开新课拿到不同代码」。进程内缓存保留：一进程一份，逐轮零成本。
-        if self._code_sha256:
+        if self.code_sha256:
             return
         from remote.code_snapshot import published_code_zip
 
@@ -769,7 +770,7 @@ class RemoteJob:
         _zip, _sha, _from_snapshot = published_code_zip(
             job_root, pack_root=nn_root, log=lambda m: log(f"[run_rl] {m}")
         )
-        self._code_sha256 = _sha
+        self.code_sha256 = _sha
         self._code_zip_path = _zip
 
     def _remote_kickstart_demo(self, args, it: int) -> tuple[bool, float, str, str, bytes | None, float, int]:
@@ -824,7 +825,7 @@ class RemoteJob:
         # 发布端格式来源 = `_remote_course_and_shards` 从本轮 shard 自述推断的那一份，
         # 与 `args.corpus_fmt`（采样端 / 全局档）彻底脱钩——段身份、兜底 slim、manifest
         # 自述、转换器四处都读这一个局部量（见 PackInputs）。
-        corpus_fmt = str(getattr(self, "_published_fmt", "") or "full")
+        corpus_fmt = str(getattr(self, "published_fmt", "") or "full")
         _taken = self._host.payload_parts.take(it, wire_diet=wire_diet, corpus_fmt=corpus_fmt)
         if mem and _taken is None:
             # 零落盘轮没有盘上副本可回退（`take` 的降级路只在有磁盘 shard 时成立）。
@@ -1001,7 +1002,7 @@ class RemoteJob:
         # I1：远端提交序列完成（校验落位 + job 记账）——WAL 收口。冒烟作废轮也算
         # 完成（commit 本身成功了；作废轮由 _prepare_iter_dir 清场后重试新轮）。
         self._host.commit_journal().finish("ppo_remote", str(sess.it), jid=sess.jid)
-        self._host._forensics(f"remote_post it{sess.it}")
+        self._host.forensics(f"remote_post it{sess.it}")
         if result.get("smoke"):
             # 冒烟回显（worker --echo）：全链路已验证，但权重 = init 回显非真 PPO——
             # 作废本轮。job_completed 已记账（审计链完整）；落位的 out 权重与

@@ -23,6 +23,16 @@ import pytest
 from worker import eval_track
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _Bundle:
     def __init__(self) -> None:
         self.events: list[tuple[str, str, str]] = []
@@ -171,7 +181,7 @@ def test_zero_games_is_unknown_and_logs_once(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     logs: list[str] = []
-    monkeypatch.setattr(eval_track, "log", logs.append)
+    _set(monkeypatch, eval_track, log=logs.append)
     spec, rows = _spec(tmp_path, total=0, pairs=[], landed=set())
     eval_track.settle_eval_summary(spec)
     row = rows[0]
@@ -186,7 +196,7 @@ def test_eval_bundle_replaces_the_log_line(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     logs: list[str] = []
-    monkeypatch.setattr(eval_track, "log", logs.append)
+    _set(monkeypatch, eval_track, log=logs.append)
     bundle = _Bundle()
     spec, _rows = _spec(
         tmp_path, total=1, pairs=[(0, 1)], landed={(0, 1)}, bundle=bundle

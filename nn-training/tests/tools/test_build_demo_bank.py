@@ -25,6 +25,16 @@ if str(NN_ROOT) not in sys.path:
 from common.schema import BOARD, OBS_CHANNELS, OBS_SCHEMA_MAJOR, POLICY_EXTRA_DIM, SCALAR_DIM
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _load_tool() -> Any:
     """按文件路径加载（tools/ 无 __init__.py；与 test_course_compare 同款）。"""
     spec = importlib.util.spec_from_file_location(
@@ -86,9 +96,7 @@ def _write_shard(
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, corpus: Path, out: Path) -> None:
-    monkeypatch.setattr(
-        sys, "argv", ["build_demo_bank.py", "--corpus", str(corpus), "--out", str(out)]
-    )
+    _set(monkeypatch, sys, argv=["build_demo_bank.py", "--corpus", str(corpus), "--out", str(out)])
     TOOL.main()
 
 
@@ -151,7 +159,7 @@ def _write_defense_shard(root: Path, name: str, *, n: int = 10, **kw: Any) -> Pa
 
 
 def _run_args(monkeypatch: pytest.MonkeyPatch, *argv: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["build_demo_bank.py", *argv])
+    _set(monkeypatch, sys, argv=["build_demo_bank.py", *argv])
     TOOL.main()
 
 

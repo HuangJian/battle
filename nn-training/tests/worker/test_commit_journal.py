@@ -25,6 +25,16 @@ if str(ROOT) not in sys.path:
 from worker.commit_journal import CommitJournal
 from worker.forensics import log_snapshot, rss_mb, snapshot
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ---- CommitJournal：WAL 语义 ----
 
 
@@ -241,7 +251,7 @@ def test_rss_probe_survives_a_foreign_module_rewriting_kernel32(
     # 不为这个测试加 `type: ignore`（抑制符预算只许降不许升）。
     k32 = ctypes.__dict__["windll"].kernel32
     # 与 paddle 同款：把返回值声明成 64 位句柄（`HANDLE` == `c_void_p`），不再按 c_int 截断。
-    monkeypatch.setattr(k32.GetCurrentProcess, "restype", wintypes.HANDLE)
+    _set(monkeypatch, k32.GetCurrentProcess, restype=wintypes.HANDLE)
 
     snap = forensics.snapshot("rss-poison", paths=[tmp_path])
     # 取值即断言（不用字符串成员判据：那会被文本形态预算计入，而这完全不是「读源码文本」）。
@@ -278,7 +288,7 @@ def test_snapshot_records_why_the_rss_probe_failed(
     def _boom(errors=None):
         raise OSError("/proc/self/status 不可读")
 
-    monkeypatch.setattr(forensics, "probe_rss", _boom)
+    _set(monkeypatch, forensics, probe_rss=_boom)
     snap = forensics.snapshot("oom-check", paths=[tmp_path])
     assert snap["rss_mb"] == 0.0 and snap["rss_peak_mb"] == 0.0
     # 取键即断言（缺 `rss` 会 KeyError）；前缀判据钉住「成因类型」而不钉文案全文。
@@ -295,7 +305,7 @@ def test_rss_mb_never_raises_even_when_the_probe_explodes(monkeypatch) -> None:
     def _boom(errors=None):
         raise RuntimeError("probe bug")
 
-    monkeypatch.setattr(forensics, "probe_rss", _boom)
+    _set(monkeypatch, forensics, probe_rss=_boom)
     assert forensics.rss_mb() == (0.0, 0.0)
 
 
@@ -326,7 +336,7 @@ def test_log_line_names_the_fields_that_could_not_be_measured(
     def _boom(errors=None):
         raise OSError("/proc/self/status 不可读")
 
-    monkeypatch.setattr(forensics, "probe_rss", _boom)
+    _set(monkeypatch, forensics, probe_rss=_boom)
     forensics.log_snapshot("t", tmp_path / "tl.jsonl")
     assert capsys.readouterr().out.count("probe_errors=rss") == 1
 

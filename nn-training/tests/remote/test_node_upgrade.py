@@ -29,6 +29,16 @@ from tests.helpers import net_seams
 from tests.helpers.http_server import serve_fast
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class MockAgent:
     """可配置的 mock agent：codeHash 按构造参数区分（stale/current 行为）。"""
 
@@ -275,7 +285,7 @@ def test_request_upgrade_guarded_retired_dirty_field(monkeypatch) -> None:
     nu.reset_restart_state()
     remote = MockAgent(code_hash="stale-hash-abc")
     self_mock = MockAgent(code_hash="stale-hash-abc")
-    monkeypatch.setattr(nu, "is_self_node", lambda url, node_id="": node_id == "self")
+    _set(monkeypatch, nu, is_self_node=lambda url, node_id="": node_id == "self")
     try:
         dirty = ["src/types.ts", "src/game/SimulationCombat.ts"]
         ok, r = nu.request_upgrade_guarded(
@@ -307,7 +317,7 @@ def test_upgrade_stale_nodes_ignores_retired_dirty(monkeypatch) -> None:
     nu.reset_restart_state()
     stale = MockAgent(code_hash="stale-hash-abc")
     cfg = {"nodes": [{"id": "stale", "url": stale.url(), "authKey": "K1", "enabled": True}]}
-    monkeypatch.setattr(nu, "is_self_node", lambda url, node_id="": False)  # 模拟非回环远端
+    _set(monkeypatch, nu, is_self_node=lambda url, node_id="": False)  # 模拟非回环远端
     try:
         res = nu.upgrade_stale_nodes(nu.UpgradeScanSpec(
             cfg=cfg,

@@ -42,6 +42,16 @@ import remote.worker as worker_mod
 from remote.job_lifecycle import AcquireSpec, PostResultSpec
 from tests.helpers import remote_dag as dag
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JL_FILE = ROOT / "remote" / "job_lifecycle.py"
 WORKER_FILE = ROOT / "remote" / "worker.py"
 
@@ -205,21 +215,26 @@ def test_cluster_internal_seam_is_the_job_lifecycle_module(monkeypatch) -> None:
     def bomb(*a, **k):
         raise AssertionError("打偏：应 patch job_lifecycle")
 
-    for name in ("peek_jobs", "request_priority", "claim_job"):
-        monkeypatch.setattr(worker_mod, name, bomb)
+    _set(
+        monkeypatch,
+        worker_mod,
+        **{name: bomb for name in ("peek_jobs", "request_priority", "claim_job")},
+    )
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         jl_mod,
-        "peek_jobs",
-        lambda *a, **k: ([{"job_id": "j1", "manifest": {"m": 1}, "course": "c1"}], False),
+        peek_jobs=lambda *a, **k: ([{"job_id": "j1", "manifest": {"m": 1}, "course": "c1"}], False),
     )
-    monkeypatch.setattr(
-        jl_mod, "request_priority", lambda *a, **k: {"epoch": 3, "priorities": {"j1": "highest"}}
-    )
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         jl_mod,
-        "claim_job",
-        lambda *a, **k: {"job_id": "j1", "manifest": {"m": 1}, "status": "ok"},
+        request_priority=lambda *a, **k: {"epoch": 3, "priorities": {"j1": "highest"}},
+    )
+    _set(
+        monkeypatch,
+        jl_mod,
+        claim_job=lambda *a, **k: {"job_id": "j1", "manifest": {"m": 1}, "status": "ok"},
     )
 
     got = worker_mod.acquire_job(AcquireSpec("http://hub", "tok", worker_id="host:1"))

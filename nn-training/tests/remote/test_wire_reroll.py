@@ -70,24 +70,24 @@ class _FakeResp:
     """
 
     def __init__(self, chunks: list[bytes], total: int):
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = {"Content-Length": str(total)}
         self.status = 200
 
     def read(self, _n: int) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+        return self.chunks.pop(0) if self.chunks else b""
 
 
 class _Read1Resp:
     """按给定块吐数据的 `read1` 响应；`read` 故意抛，钉住单次 recv 读路。"""
 
     def __init__(self, chunks: list[bytes], total: int):
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = {"Content-Length": str(total)}
         self.status = 200
 
     def read1(self, _n: int) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+        return self.chunks.pop(0) if self.chunks else b""
 
     def read(self, _n: int) -> bytes:
         raise AssertionError("body 读回到了定长 read（M1：必须走 read1）")
@@ -111,30 +111,38 @@ class _FakeClock:
 # G21 存量撑大。helper 读**模块当前端口**再整份替换，`add` 恒取真实现（账仍记）。
 
 
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。
+
+    P0-8 第一百五十六刀：五个装配 helper 与直打的 `BULK.slot` 都走这一个点。
+    """
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def _http_wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
     """换 `remote.http` 的出站端口（`_get_with_retry` 在这一层解析）。"""
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake, add=http_mod.WIRE.add))
+    _set(monkeypatch, http_mod, WIRE=PortPair(fake, add=http_mod.WIRE.add))
 
 
 def _jl_wire(monkeypatch: pytest.MonkeyPatch, fake) -> None:
     """换 `remote.job_lifecycle` 的出站端口（POST result 走它）。"""
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake, add=JL.WIRE.add))
+    _set(monkeypatch, JL, WIRE=PortPair(fake, add=JL.WIRE.add))
 
 
 def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     """不替生产退避白等。"""
-    monkeypatch.setattr(http_mod.time, "sleep", lambda _s: None)
+    _set(monkeypatch, http_mod.time, sleep=lambda _s: None)
 
 
 def _fake_clock(monkeypatch: pytest.MonkeyPatch, step: float = 1.0) -> None:
     """确定性墙钟（判据按时间窗采样）。"""
-    monkeypatch.setattr(http_mod.time, "time", _FakeClock(step=step))
+    _set(monkeypatch, http_mod.time, time=_FakeClock(step=step))
 
 
 def _probe_cfg(monkeypatch: pytest.MonkeyPatch, **over) -> None:
     """改 `_read_body` 的探针常量（`WIRE_PROBE_SEC` / `WIRE_REROLL_PROBES`）。"""
-    for name, value in over.items():
-        monkeypatch.setattr(http_mod, name, value)
+    _set(monkeypatch, http_mod, **over)
 
 
 # ────────────────────────────── ① 判据（纯函数） ──────────────────────────────
@@ -927,7 +935,7 @@ def test_queue_wait_is_attributed_by_jid(monkeypatch) -> None:
         time.sleep(0.4)
         return real_slot(*a, **kw)
 
-    monkeypatch.setattr(worker_mod.BULK, "slot", _slow_slot)
+    _set(monkeypatch, worker_mod.BULK, slot=_slow_slot)
     _http_wire(monkeypatch, lambda *a, **kw: (200, b"p" * 16))
     worker_mod._get_with_retry(
         WireGet(

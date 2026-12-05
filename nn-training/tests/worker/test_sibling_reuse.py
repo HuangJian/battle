@@ -29,6 +29,16 @@ from biz.course_resolve import load_course
 from biz.reward_library import METRICS, METRICS_VERSION
 from worker import sibling_reuse as sr
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 REPO = Path(__file__).resolve().parents[3]
 CURRICULA = REPO / "nn-training" / "curricula"
 
@@ -60,7 +70,7 @@ def _reuse_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     lib.mkdir()
     for _name in (LEG_A, LEG_B, OTHER):
         (lib / f"{_name}.jsonc").write_bytes((CURRICULA / f"{_name}.jsonc").read_bytes())
-    monkeypatch.setattr(sr, "CURRICULA_DIR", lib)
+    _set(monkeypatch, sr, CURRICULA_DIR=lib)
 
 
 def _course(name: str):
@@ -73,7 +83,7 @@ def _wire_trajs(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, Path]) -> No
     def _resolve(raw: str) -> Path | None:
         return mapping.get(str(raw))
 
-    monkeypatch.setattr(sr, "resolve_dir", _resolve)
+    _set(monkeypatch, sr, resolve_dir=_resolve)
 
 
 def _shard(root: Path, stage: int = 2000, seed: int = 7, *, wver: str = WVER) -> Path:
@@ -164,7 +174,7 @@ def test_a_broken_course_file_is_skipped_but_our_shape_bug_is_not(
             raise AttributeError("identity payload lost ['stages']")
         return real(course)
 
-    monkeypatch.setattr(fp_mod, "episode_identity_fp", buggy)
+    _set(monkeypatch, fp_mod, episode_identity_fp=buggy)
     with pytest.raises(AttributeError):
         sr.sibling_courses(a)
 

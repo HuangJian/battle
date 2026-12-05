@@ -34,6 +34,16 @@ from remote import push_dispatch
 from remote.job_lifecycle import ClaimSpec
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 JID = "j" * 16
 
@@ -113,7 +123,7 @@ def test_claim_body_carries_capabilities_only_when_given(monkeypatch) -> None:
         bodies.append(json.loads(spec.data))
         return 200, b'{"status":"ok","lease_token":"t","job_id":"j"}'
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(_fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(_fake_request))
     JL.claim_job(ClaimSpec("http://hub", TOKEN, JID, capabilities=[CAP_REPLAY_CORPUS]))
     JL.claim_job(ClaimSpec("http://hub", TOKEN, JID))
     assert bodies[0]["capabilities"] == [CAP_REPLAY_CORPUS]
@@ -146,7 +156,7 @@ def test_ping_all_records_replay_corpus(tmp_path: Path, monkeypatch) -> None:
         body = {"ok": True, "busy": False, "capabilities": [CAP_REPLAY_CORPUS]}
         return 200, json.dumps(body).encode("utf-8")
 
-    monkeypatch.setattr(push_dispatch, "http_request", _fake_http)
+    _set(monkeypatch, push_dispatch, http_request=_fake_http)
     assert pw.ping_all() == {"g1": "ok"}
     assert paths == ["/ping"]
     rec = next(w for w in pw.snapshot() if w["id"] == "g1")

@@ -19,6 +19,16 @@ from common.ports import PortPair
 from common.protocol import ProtocolError, RetryableError
 from remote import bc_job as mod
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 URL = "http://127.0.0.1:9"
 TOKEN = "tok"
 JID = "j1"
@@ -38,7 +48,7 @@ def post_epoch(log) -> bool:
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     """退避不真睡（3 次重试的 2s+4s 不进用例墙钟）。"""
-    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+    _set(monkeypatch, mod.time, sleep=lambda _s: None)
 
 
 def _dead(monkeypatch: pytest.MonkeyPatch, err: BaseException) -> list[int]:
@@ -49,7 +59,7 @@ def _dead(monkeypatch: pytest.MonkeyPatch, err: BaseException) -> list[int]:
         calls.append(1)
         raise err
 
-    monkeypatch.setattr(mod, "WIRE", PortPair(boom))
+    _set(monkeypatch, mod, WIRE=PortPair(boom))
     return calls
 
 

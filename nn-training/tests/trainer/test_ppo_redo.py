@@ -33,6 +33,16 @@ from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_control import read_redo_applied
 from worker.loop_round import RemotePpoJob, RoundContext
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JID = "j" * 16
 IT = 7
 
@@ -163,7 +173,7 @@ def test_redo_current_iter_is_consumed_by_any_iter_when_it_is_zero(tmp_path: Pat
 def test_broken_intent_file_is_ignored_and_warned_once(tmp_path: Path, monkeypatch) -> None:
     """★ 坏文件：一次都不动作 + **只喊一次**（每拍重放同一行 = 把日志刷成噪声）。"""
     rig = _Rig(tmp_path)
-    monkeypatch.setattr(drive_mod, "log", rig.logs.append)
+    _set(monkeypatch, drive_mod, log=rig.logs.append)
     (tmp_path / "redo-ppo.json").write_text("{ not json", encoding="utf-8")
     ctx = RoundContext(it=IT, resumable=True)
     rig.step._remote_ppo_step(ctx)
@@ -177,7 +187,7 @@ def test_broken_intent_file_is_ignored_and_warned_once(tmp_path: Path, monkeypat
 def test_no_intent_file_is_a_plain_steady_state(tmp_path: Path, monkeypatch) -> None:
     """没有意图（正常态）：零动作、零日志——这条路径每拍都过，不能有任何噪声。"""
     rig = _Rig(tmp_path)
-    monkeypatch.setattr(drive_mod, "log", rig.logs.append)
+    _set(monkeypatch, drive_mod, log=rig.logs.append)
     ctx = RoundContext(it=IT, resumable=True)
     rig.step._remote_ppo_step(ctx)
     rig.step._remote_ppo_step(ctx)

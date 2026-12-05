@@ -25,6 +25,16 @@ if str(ROOT) not in sys.path:
 import remote.hub_http as http_mod
 from common.ports import PortPair
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JID = "j" * 16
 
 
@@ -52,7 +62,7 @@ def _routes(
             raise r
         return r
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(fake))
+    _set(monkeypatch, http_mod, WIRE=PortPair(fake))
     return seen
 
 
@@ -94,7 +104,7 @@ def test_unfreeze_is_best_effort_and_never_raises(monkeypatch) -> None:
         sent.append("x")
         return 200, b"{}"
 
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(_count))
+    _set(monkeypatch, http_mod, WIRE=PortPair(_count))
     assert http_mod.unfreeze_job("", "t", JID) is False
     assert http_mod.unfreeze_job("http://hub.invalid", "t", "") is False
     assert sent == []

@@ -9,6 +9,16 @@ import pytest
 
 from tests.tools.probe_loader import load_probe
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 probe = cast(ModuleType, load_probe("lever_scan"))
 
 
@@ -57,8 +67,8 @@ def _patch_corpus(
         path.touch()
     rows = {arm: [_row(i, offset) for offset in range(2)] for i, arm in enumerate(probe.WJ.ARMS)}
     iterations = {path: it for it, path in ledgers.items()}
-    monkeypatch.setattr(probe.WJ, "LEDGERS", ledgers)
-    monkeypatch.setattr(probe.WJ, "key_map", lambda: ({}, list(problems)))
+    _set(monkeypatch, probe.WJ, LEDGERS=ledgers)
+    _set(monkeypatch, probe.WJ, key_map=lambda: ({}, list(problems)))
 
     def load_rows(path: Path, _wmap: dict[str, tuple[str, int]]):
         it = iterations[path]
@@ -67,11 +77,11 @@ def _patch_corpus(
         }
         return part, unknown if it == probe.WJ.ITS[0] else 0
 
-    monkeypatch.setattr(probe.WJ, "load_rows", load_rows)
+    _set(monkeypatch, probe.WJ, load_rows=load_rows)
     nn_root = tmp_path / "nn"
     root = tmp_path / "repo"
-    monkeypatch.setattr(probe, "NN_ROOT", nn_root)
-    monkeypatch.setattr(probe, "ROOT", root)
+    _set(monkeypatch, probe, NN_ROOT=nn_root)
+    _set(monkeypatch, probe, ROOT=root)
     curricula = nn_root / "curricula"
     curricula.mkdir(parents=True)
     (curricula / "h5a-earlydmg.jsonc").write_text(

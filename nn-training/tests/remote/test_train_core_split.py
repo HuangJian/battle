@@ -57,6 +57,16 @@ from remote import download as download_mod
 from remote import wire as wire_mod
 from tests.helpers import remote_dag as dag
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 CORE_FILE = ROOT / "remote" / "train_core.py"
 PROC_FILE = ROOT / "remote" / "worker_proc.py"
 WIRE_FILE = ROOT / "remote" / "wire.py"
@@ -434,10 +444,10 @@ def test_training_core_sits_below_the_host() -> None:
 
 def test_resolved_prefers_the_batch_result(monkeypatch) -> None:
     """批量解析里有这件 ⇒ 直接用（**不**再走一次 `resolve_blob`：那会各发一次 GET）。"""
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         core_mod,
-        "resolve_blob",
-        lambda **_k: (_ for _ in ()).throw(AssertionError("批量已给结果，不该再单取")),
+        resolve_blob=lambda **_k: (_ for _ in ()).throw(AssertionError("批量已给结果，不该再单取")),
     )
     raw = b"opt-bytes"
     got = core_mod._resolved(
@@ -463,7 +473,7 @@ def test_resolved_delegates_when_the_batch_has_no_such_piece(monkeypatch) -> Non
     退回而不是重写，才不会把 `resolve_blob` 那套安全阀分叉成两份（那是静默 warm-start 的入口）。
     """
     sentinel = (b"inline-bytes", True, "inline")
-    monkeypatch.setattr(core_mod, "resolve_blob", lambda _spec: sentinel)
+    _set(monkeypatch, core_mod, resolve_blob=lambda _spec: sentinel)
     got = core_mod._resolved(
         core_mod.ResolvedSpec(
             jid="j1",

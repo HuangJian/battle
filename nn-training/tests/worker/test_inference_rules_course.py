@@ -27,6 +27,16 @@ from worker.cmd import RolloutCmdSpec, build_rollout_cmd
 from worker.config import CourseConfig, apply_course, corpus_identity_fp
 from worker.eval_local import EvalGameSpec, run_local_eval_game
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 部署面名字的唯一来源（测试内常量：断言用变量，不把措辞散在每条判据里）。
 SKIP_FLAG = "--skip-steel-only-shots"
 SKIP_PARAM = "skipSteelOnlyShots"
@@ -230,7 +240,7 @@ def test_local_eval_cmd_flag_only_when_enabled(monkeypatch, tmp_path: Path) -> N
         )
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(eval_local_mod, "run_eval_runner_capture", fake_capture)
+    _set(monkeypatch, eval_local_mod, run_eval_runner_capture=fake_capture)
     run_local_eval_game(
         EvalGameSpec(
             bun="bun",
@@ -423,7 +433,7 @@ def test_local_eval_hier_option_defense_cmd(monkeypatch, tmp_path: Path) -> None
         )
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(eval_local_mod, "run_eval_runner_capture", fake_capture)
+    _set(monkeypatch, eval_local_mod, run_eval_runner_capture=fake_capture)
 
     def run(out: str, mode: str) -> list[str]:
         run_local_eval_game(

@@ -54,6 +54,16 @@ from remote.plan_handoff import (
 from remote.run_loop import run_standalone
 from worker.plan import PlanSpec, build_plan, dump_plan, planned_iters
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 INIT_W = b'{"format":"nn-weights-json","params":{"w":0}}'
 OPT_W = b'{"format":"intent-weights-json","params":{"w":1}}'
 CODE_ZIP = b"PK\x03\x04" + b"py-code" * 50
@@ -148,7 +158,7 @@ def test_export_waits_out_a_sharing_violation_on_the_replace(
             raise _SharingViolationError(13, "sharing violation")
         return real_replace(self, target)
 
-    monkeypatch.setattr(Path, "replace", flaky)
+    _set(monkeypatch, Path, replace=flaky)
     out, index, _plan = _export(tmp_path)
     assert calls["n"] >= 2, "撞锁之后必须再试一次"
     assert out.is_file() and index["run_id"] == "run-bundle"
@@ -164,7 +174,7 @@ def test_export_does_not_retry_real_permission_errors(
         calls["n"] += 1
         raise PermissionError(13, "denied")
 
-    monkeypatch.setattr(Path, "replace", denied)
+    _set(monkeypatch, Path, replace=denied)
     with pytest.raises(PermissionError):
         _export(tmp_path)
     assert calls["n"] == 1
@@ -180,7 +190,7 @@ def test_replace_wait_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     def never(self: Path, target: Path) -> Path:
         raise _SharingViolationError(13, "still open")
 
-    monkeypatch.setattr(Path, "replace", never)
+    _set(monkeypatch, Path, replace=never)
     with pytest.raises(PermissionError):
         replace_when_released(tmp, out, timeout=0.0)
 

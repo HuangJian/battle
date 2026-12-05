@@ -38,6 +38,16 @@ import remote.bc_job as bc_mod
 import remote.job_lifecycle as jl_mod
 from common.ports import PortPair, WirePort
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 SEAMS_FILE = ROOT / "common" / "ports.py"
 HOSTS = (
     ROOT / "remote" / "job_lifecycle.py",
@@ -283,16 +293,18 @@ def test_stub_wire_is_actually_read_by_peek_jobs(monkeypatch: pytest.MonkeyPatch
     def fake_request(spec):
         return 200, b'{"jobs": [{"job_id": "j1", "stage": 1}], "halt": false}'
 
-    monkeypatch.setattr(
-        jl_mod, "WIRE", PortPair(fake_request, add=lambda jid, seg, n, s: seen.append(seg))
+    _set(
+        monkeypatch,
+        jl_mod,
+        WIRE=PortPair(fake_request, add=lambda jid, seg, n, s: seen.append(seg)),
     )
     got = jl_mod.peek_jobs("http://127.0.0.1:1", "tok")
     assert got is not None and got[0][0]["job_id"] == "j1", got
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         jl_mod,
-        "WIRE",
-        PortPair(lambda spec: (200, b"{}"), add=lambda jid, seg, n, s: seen.append(seg)),
+        WIRE=PortPair(lambda spec: (200, b"{}"), add=lambda jid, seg, n, s: seen.append(seg)),
     )
     assert (
         jl_mod.post_result(jl_mod.PostResultSpec("http://127.0.0.1:1", "tok", "j1", {"a": 1}))

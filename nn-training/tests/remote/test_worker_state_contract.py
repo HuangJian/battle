@@ -55,6 +55,16 @@ import remote.wire as wire_mod
 import remote.worker as W
 from remote.bulk_sched import BulkScheduler
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 WORKER = ROOT / "remote" / "worker.py"
 WIRE = ROOT / "remote" / "wire.py"
 HTTP = ROOT / "remote" / "http.py"
@@ -307,7 +317,7 @@ def test_note_rate_is_session_stateful_and_reproducible() -> None:
 def test_poll_warn_throttles_per_url_and_status(monkeypatch: pytest.MonkeyPatch) -> None:
     """（此前零覆盖）非 200 告警按 `base_url:status` 每 60s 最多一条；401/403 带封禁提示。"""
     clock = {"now": 1000.0}
-    monkeypatch.setattr(http_mod.time, "time", lambda: clock["now"])
+    _set(monkeypatch, http_mod.time, time=lambda: clock["now"])
     http_mod.warn_throttle().forget_all()
     lines: list[str] = []
     log = lines.append
@@ -326,7 +336,7 @@ def test_poll_warn_throttles_per_url_and_status(monkeypatch: pytest.MonkeyPatch)
 
 def test_poll_warn_without_log_is_a_noop(monkeypatch: pytest.MonkeyPatch) -> None:
     """`log=None` 直接返回，且**不**占用节流窗（否则一次静默调用会吃掉一分钟的告警）。"""
-    monkeypatch.setattr(http_mod.time, "time", lambda: 5000.0)
+    _set(monkeypatch, http_mod.time, time=lambda: 5000.0)
     http_mod.warn_throttle().forget_all()
     http_mod._warn_non_200("http://hub", 403, None)
     assert len(http_mod.warn_throttle()) == 0

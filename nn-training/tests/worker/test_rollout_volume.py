@@ -627,8 +627,8 @@ class _StubLoop:
     def _volume_est_samples(self) -> int:
         return TrainingLoop._volume_est_samples(cast(Any, self))
 
-    def _iteration_pairs(self, it: int) -> list[tuple[int, int]]:
-        return TrainingLoop._iteration_pairs(cast(Any, self), it)
+    def iteration_pairs(self, it: int) -> list[tuple[int, int]]:
+        return TrainingLoop.iteration_pairs(cast(Any, self), it)
 
     def _volume_topup(self, it: int, dist_cfg: dict | None) -> None:
         TrainingLoop._volume_topup(cast(Any, self), it, dist_cfg)
@@ -879,7 +879,7 @@ def test_settled_totals_accept_both_manifest_schemas(tmp_path: Path) -> None:
 def test_iteration_pairs_identity_without_volume(tmp_path: Path, _patch_wver: None) -> None:
     """★ 无键课程：走 build_pairs 原路，逐字节同一（接线不许动老路径）。"""
     stub = _StubLoop(tmp_path)
-    pairs = stub._iteration_pairs(9)
+    pairs = stub.iteration_pairs(9)
     view = stub.volume_view()
     assert pairs == build_pairs(stub.args, 9, view.rotation_seed)
     assert view.target is None and view.collected is None
@@ -888,7 +888,7 @@ def test_iteration_pairs_identity_without_volume(tmp_path: Path, _patch_wver: No
 def test_iteration_pairs_volume_initial_wave(tmp_path: Path, _patch_wver: None) -> None:
     """volume 课程仍产出 node/export 预排表；串行连续采集不预置 waves=1。"""
     stub = _StubLoop(tmp_path, target=600000, est=967)
-    pairs = stub._iteration_pairs(3)
+    pairs = stub.iteration_pairs(3)
     view = stub.volume_view()
     assert view.waves == 0
     assert view.g0 == 156
@@ -902,7 +902,7 @@ def test_iteration_pairs_rejects_gated_window_modes(tmp_path: Path, _patch_wver:
     """curriculum/rotate 门控窗口 + 配额分关 v1 不兼容 → 响亮失败（不静默错分）。"""
     stub = _StubLoop(tmp_path, target=600000, curriculum_stages="13,1,16")
     with pytest.raises(SystemExit):
-        stub._iteration_pairs(1)
+        stub.iteration_pairs(1)
 
 
 def test_volume_stages_rejects_missing_or_empty_stages(tmp_path: Path) -> None:
@@ -1056,7 +1056,7 @@ def test_stage_est_ignores_the_empty_current_round(tmp_path: Path, _patch_wver: 
     仍是**分关**值，而不是 4 关同一个 fallback(20)。
     """
     stub = _StubLoop(tmp_path, target=200, est=20, samples=10, it=3)
-    stub._iteration_pairs(3)  # 生产里由 step_course_iter 调；这里只为把 _volume_est 就位
+    stub.iteration_pairs(3)  # 生产里由 step_course_iter 调；这里只为把 _volume_est 就位
     for it_no, table in ((1, {0: 900}), (2, {0: 530, 1: 423})):
         prev = stub.traj_root / f"it{it_no}"
         for stage, samples in table.items():
@@ -1079,7 +1079,7 @@ def test_stage_est_ignores_the_empty_current_round(tmp_path: Path, _patch_wver: 
 def test_volume_topup_quota_met_in_first_wave(tmp_path: Path, _patch_wver: None) -> None:
     """初波就达标：不补波，只记账（est 估准的正常情形）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=967)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()  # wave 测试：初波已跑（生产连续配额不再预置）
     _settle_first_wave(stub)
     stub._volume_topup(1, None)
@@ -1091,7 +1091,7 @@ def test_volume_topup_quota_met_in_first_wave(tmp_path: Path, _patch_wver: None)
 def test_volume_topup_iterates_until_wave_cap(tmp_path: Path, _patch_wver: None) -> None:
     """每局 samples 偏少（est 声明值偏大）⇒ 逐关补波，至多 3 波后停（不无限补）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub._volume_topup(1, None)
@@ -1113,7 +1113,7 @@ def test_volume_topup_iterates_until_wave_cap(tmp_path: Path, _patch_wver: None)
 def test_volume_topup_hard_cap_marks_capped(tmp_path: Path, _patch_wver: None) -> None:
     """局数硬顶：本波截断到剩余额度，触顶后停采并打标（配额未满但停）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500, max_games_per_stage=20)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub._volume_topup(1, None)
@@ -1140,7 +1140,7 @@ def test_volume_topup_partial_ledger_replays_same_continuation(
     # DEFAULT_MAX_WAVES=3 挡住）。
     _T, _EST, _S = 60000, 967, 500
     full = _StubLoop(tmp_path / "full", target=_T, est=_EST, samples=_S)
-    full._iteration_pairs(1)
+    full.iteration_pairs(1)
     full.volume.note_batch_done()
     _settle_first_wave(full)
     full._volume_topup(1, None)
@@ -1196,7 +1196,7 @@ def test_volume_topup_replays_unfinished_wave(tmp_path: Path, _patch_wver: None)
     from worker.volume_waves import WAVE_PHASE, wave_round_key
 
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()
     _settle_first_wave(stub)
     # 造「崩在 w2 中间」的 WAL：w2 有 start、无 finish（对局表 = 每关 8 局）
@@ -1217,7 +1217,7 @@ def test_volume_topup_does_not_replay_finished_wave(tmp_path: Path, _patch_wver:
     from worker.volume_waves import WAVE_PHASE, wave_round_key
 
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub.journal.start(WAVE_PHASE, wave_round_key(1, 2), games={"0": 8})
@@ -1230,7 +1230,7 @@ def test_volume_topup_does_not_replay_finished_wave(tmp_path: Path, _patch_wver:
 def test_volume_topup_skips_stream_path(tmp_path: Path, _patch_wver: None) -> None:
     """v1 边界：stream 路径保持老语义（只记日志，不补波）。"""
     stub = _StubLoop(tmp_path, target=_TARGET_VOLUME, est=967, samples=500)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()
     _settle_first_wave(stub)
     stub.stream_meta = {"rollout_sec": 1.0}
@@ -1255,7 +1255,7 @@ def _topup_from_ledger(
 ) -> _StubLoop:
     """造一个「初波已结算 + 第二波只落了一半」的循环桩，然后跑补波（崩后续跑）。"""
     stub = _StubLoop(tmp, target=target, est=est, samples=samples)
-    stub._iteration_pairs(1)
+    stub.iteration_pairs(1)
     stub.volume.note_batch_done()
     _settle_first_wave(stub)
     for stage, seed in half:

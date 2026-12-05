@@ -291,7 +291,11 @@ BASELINE_CLONE = 19
 #: `load_episode_from_shard`）—— 这是**协议镜像**（`OptionLowApi` 注入装配靠同名），不是第二份
 #: 实现；真重复仍由 exact / clone 两条抓（16 / 19 未动，`_cat_logprob`/`_empty`/`_policy_features`
 #: 三组在这同一次里抽掉）。
-BASELINE_SAME_NAME_GE3 = 205
+#: **2026-12-05 抬同名 1 格（205 → 206）的账**：P0-8 第一百六十五刀把 `RemoteJob` 的宿主协议
+#: 读面改成公开名（`forensics` / `per_stage_quota`），与 `IterSupport` 的实现同名 ⇒ 该协议名在
+#: `loop_core` / `loop_steps` / `loop_remote_job` 三处出现。**协议镜像，不是第二份实现**：实现在
+#: `IterSupport` 一份，Job 侧只经宿主读；同名正是「调用点与实现同一语义」的判据。exact / clone 未动。
+BASELINE_SAME_NAME_GE3 = 206
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

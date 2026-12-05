@@ -36,6 +36,16 @@ import remote.worker as W
 from remote.download import BlobAsk, CodeAsk
 from remote.worker import WorkerLoopSpec
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 MB = 1024 * 1024
 
 
@@ -326,9 +336,9 @@ def _run_one_round_capture(monkeypatch, tmp_path: Path, **kw) -> dict:
         n["i"] += 1
         return {"job_id": f"j{n['i']}", "manifest": {}, "status": "ok", "lease_token": ""}
 
-    monkeypatch.setattr(W, "run_one_round", _fake_round)
-    monkeypatch.setattr(W, "acquire_job", _acquire)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *_a, **_k: None)
+    _set(monkeypatch, W, run_one_round=_fake_round)
+    _set(monkeypatch, W, acquire_job=_acquire)
+    _set(monkeypatch, W, release_cloud_machine=lambda *_a, **_k: None)
     W.worker_loop(
         WorkerLoopSpec(
             base_url="http://hub",

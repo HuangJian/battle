@@ -50,8 +50,9 @@ class _Fake(steps.RoundSteps):
         (tmp_path / "weights.json").write_bytes(b"{}")
         (tmp_path / "opt.json").write_bytes(b"{}")
         self.bun = "bun"
-        self._traj_root = str(tmp_path / "traj")
-        self._course_fp = "f" * 64
+        # 宿主的**公开**读数（RoundSteps 不碰私有槽；替身不再镜像 `_traj_root` / `_course_fp`）。
+        self.traj_root = tmp_path / "traj"
+        self.course_fp = "f" * 64
 
     def iter_ledger(self):
         return SimpleNamespace(agg={"entropy": 0.031})
@@ -133,7 +134,7 @@ def test_no_free_slots_defers_without_local_fallback(tmp_path: Path) -> None:
     fake._ol_gate_harvest()
     assert local_calls == [], "无槽时必须等下一轮，不许 fallback 本机（会与 rollout 抢 CPU）"
     assert not fake.ol_gate_busy()
-    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    log_path = fake.traj_root / "eval_log.jsonl"
     assert not log_path.exists(), "defer 轮不许落账（没有读数可判）"
 
 
@@ -144,7 +145,7 @@ def test_harvest_writes_summary_and_updates_streak(tmp_path: Path) -> None:
     _wait_idle(fake)
     fake._ol_gate_harvest()
 
-    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    log_path = fake.traj_root / "eval_log.jsonl"
     rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
     assert rows and rows[-1]["event"] == "eval_summary"
     assert rows[-1]["gate"] == "G3-option-low"
@@ -180,7 +181,7 @@ def test_harvest_runs_on_non_eval_round(tmp_path: Path) -> None:
     _wait_idle(fake)
     # it4 不是评估点：旧实现整段跳过，读数留在后台 job 里等 it6。
     fake.step_eval_join(cast(Any, SimpleNamespace(it=4, eval_on_round=False, dist_cfg={})))
-    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    log_path = fake.traj_root / "eval_log.jsonl"
     assert log_path.is_file(), "非评估点也必须收割已完成的 gate"
     rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
     assert rows[-1]["event"] == "eval_summary" and rows[-1]["iter"] == 3
@@ -199,7 +200,7 @@ def test_gate_books_without_any_round_step(tmp_path: Path) -> None:
     fake._option_low_eval_join(_ctx(15))
     _wait_idle(fake)
 
-    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    log_path = fake.traj_root / "eval_log.jsonl"
     assert log_path.is_file(), "门禁跑完必须自己落账（不许等轮次走到 eval_join）"
     rows = [json.loads(x) for x in log_path.read_text(encoding="utf-8").splitlines() if x]
     assert rows[-1]["event"] == "eval_summary" and rows[-1]["iter"] == 15
@@ -218,7 +219,7 @@ def test_book_failure_falls_back_to_harvest(tmp_path: Path) -> None:
     不引入任何白盒注入。
     """
     fake = _Fake(tmp_path)
-    log_path = Path(fake._traj_root) / "eval_log.jsonl"
+    log_path = fake.traj_root / "eval_log.jsonl"
     log_path.mkdir(parents=True)  # 目录占位 ⇒ 追加写必失败
     fake.ol_gate_cluster = lambda _spec: _outcome(3)
     fake._option_low_eval_join(_ctx(3))

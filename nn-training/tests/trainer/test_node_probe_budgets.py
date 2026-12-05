@@ -39,6 +39,16 @@ import remote.node_upgrade
 import trainer.dispatch as disp
 from tests.trainer.test_rollout_dispatch_resilience import GOOD_PING, Harness, node_row
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ------------------------------------------------------------------ 1) 预算唯一来源
 
 
@@ -78,7 +88,7 @@ def _wver_of(h: Harness) -> str:
 def test_ping_timeout_keeps_the_weights_ledger(tmp_path, monkeypatch) -> None:
     """超时的节点**这轮不派**，但它「已收过这份权重」的事实要留着（否则下轮白传 0.38MB）。"""
     # 账本由 `Harness.run()` 清零；本用例要预置一条，故先换成 no-op。
-    monkeypatch.setattr(common.distribution, "weights_push_cache_reset", lambda: None)
+    _set(monkeypatch, common.distribution, weights_push_cache_reset=lambda: None)
     h = Harness(
         tmp_path,
         monkeypatch,
@@ -101,9 +111,9 @@ def test_ping_timeout_keeps_the_weights_ledger(tmp_path, monkeypatch) -> None:
 
 def test_codehash_mismatch_still_forgets_the_weights_ledger(tmp_path, monkeypatch) -> None:
     """真重启（codeHash 变了）才摘：那条路径的桶确实空了，不摘就会带脏缓存进 reuse。"""
-    monkeypatch.setattr(common.distribution, "weights_push_cache_reset", lambda: None)
+    _set(monkeypatch, common.distribution, weights_push_cache_reset=lambda: None)
     # 不锁存升级分支 ⇒ mismatch 只打⛔「excluded (red)」，不发重启请求（不碰网络）
-    monkeypatch.setattr(remote.node_upgrade, "current_upgrade_branch", lambda: "")
+    _set(monkeypatch, remote.node_upgrade, current_upgrade_branch=lambda: "")
     stale = {**GOOD_PING, "codeHash": "ffffffff"}
     h = Harness(
         tmp_path,

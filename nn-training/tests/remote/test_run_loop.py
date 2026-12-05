@@ -67,6 +67,16 @@ from tests.helpers.run_fixtures import (
 from worker.plan import PlanSpec, build_plan, dump_plan, pairs_for, planned_iters
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _ledger(art: Path) -> list[dict]:
     p = art / ArtifactStore.METRICS_NAME
     return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
@@ -128,7 +138,7 @@ def test_run_standalone_loads_course_snapshot_into_iter_spec(
         seen["course"] = kw.get("course")
         return real_iter_spec(*a, **kw)
 
-    monkeypatch.setattr(plan_run_mod, "iter_spec", spy)
+    _set(monkeypatch, plan_run_mod, iter_spec=spy)
     run_standalone(
         RunSetup(
             artifacts_dir=art,
@@ -421,7 +431,7 @@ def test_main_accepts_artifacts_only_and_leaves_the_local_plan_alone(
         captured.append(setup)
         return {"it_end": 3, "run_state": "noop", "artifacts": {"dir": str(art), "zip": "x"}}
 
-    monkeypatch.setattr(run_loop_mod, "run_standalone", spy)
+    _set(monkeypatch, run_loop_mod, run_standalone=spy)
     assert run_loop_mod.main(["--artifacts", str(art)]) == 0
     assert Path(str(captured[-1].artifacts_dir)) == art
     assert captured[-1].plan and captured[-1].plan["end_it"] > 0, "计划/清单必须从产物目录读"
@@ -446,7 +456,7 @@ def test_main_reads_the_lease_file_and_hands_it_to_the_runner(
 
     lease_file = tmp_path / "hub.lease"
     lease_file.write_text("lease-9\n", encoding="utf-8")
-    monkeypatch.setattr(run_loop_mod, "run_standalone", spy)
+    _set(monkeypatch, run_loop_mod, run_standalone=spy)
     assert run_loop_mod.main(["--artifacts", str(art), "--hub-lease-file", str(lease_file)]) == 0
     assert captured[-1].hub_lease == "lease-9"
     assert run_loop_mod.main(["--artifacts", str(art)]) == 0

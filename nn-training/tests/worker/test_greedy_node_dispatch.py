@@ -27,6 +27,16 @@ import common.task_client as task
 from worker.iter_job import build_iter_spec
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _BoomError(Exception):
     pass
 
@@ -54,7 +64,7 @@ def _capture_url(monkeypatch: pytest.MonkeyPatch, **kw) -> str:
         seen["url"] = url
         raise _BoomError()
 
-    monkeypatch.setattr(dist, "node_request", fake_request)
+    _set(monkeypatch, dist, node_request=fake_request)
     with pytest.raises(dist.DistError):
         task.fetch_task(
             task.FetchTaskSpec(
@@ -79,8 +89,8 @@ def test_poll_url_keeps_greedy_label_mode(monkeypatch: pytest.MonkeyPatch) -> No
         seen["url"] = url
         return 202, b'{"status": "running"}'
 
-    monkeypatch.setattr(dist, "node_request", fake_request)
-    monkeypatch.setattr(task, "POLL_MIN_BUDGET_SEC", 0.05)
+    _set(monkeypatch, dist, node_request=fake_request)
+    _set(monkeypatch, task, POLL_MIN_BUDGET_SEC=0.05)
     with pytest.raises(dist.DistError):
         task._poll_result(
             "http://node", "tok",

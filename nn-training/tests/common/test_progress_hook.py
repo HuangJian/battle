@@ -21,6 +21,15 @@ from remote import offline_boot
 from remote.offline_boot import PingerSpec
 
 
+# P0-8 第一百五十九刀：全文件唯一一处 `setitem` —— `progress_hook` 的 `sys.modules` DI seam。
+def _mods(monkeypatch, name, mod) -> None:
+    """往 `sys.modules` 注入模块/占位（本文件的批量装配点）。"""
+    monkeypatch.setitem(sys.modules, name, mod)
+
+
+
+
+
 @pytest.fixture()
 def installed(monkeypatch: pytest.MonkeyPatch):
     """装一个**记录型**打点层（返回 `(seen, hook)`；teardown 自动卸下注册）。"""
@@ -36,7 +45,7 @@ def installed(monkeypatch: pytest.MonkeyPatch):
 
         mod = ModuleType(progress_hook.HOOK_NAME)
         mod.__dict__["note_progress"] = note_progress
-        monkeypatch.setitem(sys.modules, progress_hook.HOOK_NAME, mod)
+        _mods(monkeypatch, progress_hook.HOOK_NAME, mod)
         return seen
 
     return _install
@@ -72,7 +81,7 @@ def test_report_swallows_a_broken_hook(installed) -> None:
 
 def test_report_ignores_a_hook_without_the_contract(installed, monkeypatch) -> None:
     """注册了但没有 `note_progress`（别人占了同名键）⇒ 当作没注册。"""
-    monkeypatch.setitem(sys.modules, progress_hook.HOOK_NAME, SimpleNamespace())
+    _mods(monkeypatch, progress_hook.HOOK_NAME, SimpleNamespace())
     assert progress_hook.report("iter") is False
 
 

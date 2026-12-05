@@ -23,6 +23,14 @@ from common.platform_utils import KILL_REAP_SEC
 from common.platform_utils import POPEN_NO_WINDOW as _POPEN_NO_WINDOW
 from worker.eval_local import run_eval_runner_capture
 
+
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 `game_watch` 的两个
+# 节拍常量与 `subprocess.Popen` 这条进程缝。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
 #: 故意混字节：UTF-8 的中文 + 单独的 0xaf（在 gbk 与 utf-8 下都不是合法序列）。
 _CHILD = (
     "import sys\n"
@@ -78,8 +86,7 @@ def test_capture_watchdog_warns_slow_game_by_identity(monkeypatch) -> None:
     """慢局（卡住期间）就点名告警——不是等硬顶到了才知道某一局有问题（2026-09-22）。"""
     from common import game_watch
 
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
-    monkeypatch.setattr(game_watch, "SLOW_GAME_WARN_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05, SLOW_GAME_WARN_SEC=0.05)
     msgs: list[str] = []
     # 只「慢」不「卡」：0.4s 就出结果，但已越过被 monkeypatch 成 0.05s 的软告警线
     child = (
@@ -118,7 +125,7 @@ def test_capture_hard_cap_kills_and_keeps_output(monkeypatch) -> None:
     """
     from common import game_watch
 
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
     launch = _python_launch_sec()
     cap = max(0.3, launch * 3)
     child = (
@@ -178,9 +185,9 @@ def test_capture_distinguishes_an_unreapable_child_from_a_plain_timeout(monkeypa
     from common import game_watch
     from common.protocol import UnreapableChildError
 
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
     _UnreapablePopen.instances.clear()
-    monkeypatch.setattr(eval_local.subprocess, "Popen", _UnreapablePopen)
+    _set(monkeypatch, eval_local.subprocess, Popen=_UnreapablePopen)
     msgs: list[str] = []
     try:
         with pytest.raises(UnreapableChildError) as e:
@@ -206,7 +213,7 @@ def test_capture_plain_timeout_is_still_a_timeout(monkeypatch) -> None:
     """对照：**收得了尸**的超时仍然是 TimeoutExpired（分类不能把这一档也吞进来）。"""
     from common import game_watch
 
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
     launch = _python_launch_sec()
     cap = max(0.3, launch * 3)
     child = "import time; time.sleep(30)\n"

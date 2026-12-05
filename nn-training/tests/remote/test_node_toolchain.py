@@ -23,13 +23,23 @@ import pytest
 from remote import node_toolchain as nt
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _tools(monkeypatch: pytest.MonkeyPatch, **over: object) -> None:
     """只换传入的 `ToolPorts` 字段（未传的保持当前值）。
 
     2026-12-03（P0-8 第八十九刀）：本文件原先逐条 patch 模块名 / stdlib 模块属性，
     现在都走一次装配。
     """
-    monkeypatch.setattr(nt, "TOOLS", replace(nt.TOOLS, **over))
+    _set(monkeypatch, nt, TOOLS=replace(nt.TOOLS, **over))
 
 
 class _Listing:
@@ -463,11 +473,7 @@ def test_bun_mirror_install_swallows_transport_and_bad_zip_only(
 
     _tools(monkeypatch, download_retry=fake_download)
     _tools(monkeypatch, latest_bun_version=lambda _txt: "1.2.3")
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda *a, **k: _Listing("bun-v1.2.3"),
-    )
+    _set(monkeypatch, urllib.request, urlopen=lambda *a, **k: _Listing("bun-v1.2.3"))
     installed = nt.install_bun_mirror({}, logs.append)
     assert installed == "", "坏 zip ⇒ 回落直连，不抛"
     assert len(logs) >= 1, "失败要留痕（否则现场只看到「镜像总是不行」而不知道是坏包）"

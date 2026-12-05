@@ -16,6 +16,16 @@ import pytest
 
 from worker.config import corpus_identity_fp, load_course
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 REPO = Path(__file__).resolve().parents[3]
 C6_DMGFIX = REPO / "nn-training" / "curricula" / "c6-dmgfix.jsonc"
 C6_CHIP = REPO / "nn-training" / "curricula" / "c6-chip.jsonc"
@@ -83,9 +93,9 @@ def test_corpus_fp_covers_obs_schema(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     c = load_course(_write_course(tmp_path, base))
     fp = corpus_identity_fp(c)
 
-    monkeypatch.setattr(common.schema, "OBS_SCHEMA_MAJOR", common.schema.OBS_SCHEMA_MAJOR + 1)
+    _set(monkeypatch, common.schema, OBS_SCHEMA_MAJOR=common.schema.OBS_SCHEMA_MAJOR + 1)
     assert corpus_identity_fp(c) != fp
-    monkeypatch.setattr(common.schema, "SCHEMA_FINGERPRINT", "deadbeef")
+    _set(monkeypatch, common.schema, SCHEMA_FINGERPRINT="deadbeef")
     assert corpus_identity_fp(c) != fp
 
 

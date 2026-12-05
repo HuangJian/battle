@@ -21,6 +21,16 @@ import remote.cloud_pool as cloud_pool
 from remote.plan_handoff import RunContext
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class FakePool:
     def __init__(self, *, width: int = 2, ts_dir: Path | None = None, closed: bool = False) -> None:
         self.max_workers = int(width)
@@ -129,8 +139,8 @@ def test_close_cloud_pools_skips_eval_runner_in_flight(monkeypatch: pytest.Monke
     from remote import run_loop
 
     calls: list[str] = []
-    monkeypatch.setattr(run_loop.CLOUD_EVAL_POOL, "close_all", lambda: calls.append("eval"))
-    monkeypatch.setattr(run_loop.CLOUD_ROLLOUT_POOL, "close_all", lambda: calls.append("rollout"))
+    _set(monkeypatch, run_loop.CLOUD_EVAL_POOL, close_all=lambda: calls.append("eval"))
+    _set(monkeypatch, run_loop.CLOUD_ROLLOUT_POOL, close_all=lambda: calls.append("rollout"))
 
     class Runner:
         def inflight_it(self):

@@ -72,6 +72,15 @@ TOKEN = "tok-err"
 REASON = "RetryableError: 传输损坏"
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是上报/生命周期面的
+# 公开注入点（`post_error` / `report_error` / `release_job` / `abandon_job` /
+# `report_job_failure`）。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=True)
+
+
 # ────────────────────────── 假 hub（stdlib http.server）──────────────────────────
 
 
@@ -114,24 +123,24 @@ class _FakeHub:
 
     def __init__(self, *, status: int = 200, delay: float = 0.0) -> None:
         self.calls: list[dict] = []
-        self._srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-        self._srv.status = status  # ty: ignore[missing-attribute]
-        self._srv.delay = delay  # ty: ignore[missing-attribute]
-        self._srv.calls = self.calls  # ty: ignore[missing-attribute]
-        self._th = serve_fast(self._srv)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.srv.status = status  # ty: ignore[missing-attribute]
+        self.srv.delay = delay  # ty: ignore[missing-attribute]
+        self.srv.calls = self.calls  # ty: ignore[missing-attribute]
+        self.th = serve_fast(self.srv)
 
     def __enter__(self) -> _FakeHub:
-        self._th.start()
+        self.th.start()
         return self
 
     def __exit__(self, *_a: object) -> None:
-        self._srv.shutdown()
-        self._srv.server_close()
-        self._th.join()
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.th.join()
 
     @property
     def base(self) -> str:
-        return f"http://127.0.0.1:{self._srv.server_address[1]}"
+        return f"http://127.0.0.1:{self.srv.server_address[1]}"
 
 
 def _wait_for(pred: Any, timeout: float = 5.0) -> bool:
@@ -302,7 +311,7 @@ def test_report_error_returns_before_the_send_finishes(
             finished.set()
         return True
 
-    monkeypatch.setattr(ER, "post_error", _blocking_post)
+    _set(monkeypatch, ER, post_error=_blocking_post)
 
     done = threading.Event()
 
@@ -361,15 +370,15 @@ def _round_with(
     reports: list[dict] = []
     # 替身接的是 spec（不是散参）：`vars(spec)` 就是调用点传进来的那张字段表 ——
     # 「这条上报带没带现场/归属」仍按同一组键断言，不必猜关键字顺序。
-    monkeypatch.setattr(
-        JR, "report_error", lambda spec: reports.append(dict(vars(spec))), raising=True
+    _set(
+        monkeypatch,
+        JR,
+        report_error=lambda spec: reports.append(dict(vars(spec))),
+        release_job=lambda *a, **k: None,
+        abandon_job=lambda *a, **k: None,
     )
-    monkeypatch.setattr(JR, "release_job", lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(JR, "abandon_job", lambda *a, **k: None, raising=True)
     failures: list[str] = []
-    monkeypatch.setattr(
-        JR, "report_job_failure", lambda *a, **k: failures.append(str(a[0].jid)), raising=True
-    )
+    _set(monkeypatch, JR, report_job_failure=lambda *a, **k: failures.append(str(a[0].jid)))
     run_loop(
         tmp_path,
         monkeypatch,
@@ -447,12 +456,7 @@ def test_offline_leg_failure_reports_an_err_with_the_segment_context(
     判据落在「调用方真的接上了」，而不是「模块里有这个函数」。
     """
     reports: list[dict] = []
-    monkeypatch.setattr(
-        run_loop_mod,
-        "report_error",
-        lambda spec: reports.append(dict(vars(spec))),
-        raising=True,
-    )
+    _set(monkeypatch, run_loop_mod, report_error=lambda spec: reports.append(dict(vars(spec))))
     rc = run_loop_mod.main(
         [
             "--artifacts",

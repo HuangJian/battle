@@ -38,6 +38,16 @@ from worker.ppo.lazy_corpus import LazyCorpusSpec, load_lazy_corpus
 from worker.ppo.update_spec import PaddleUpdateSpec, TorchUpdateSpec
 
 
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 @pytest.fixture(autouse=True)
 def _ctx_reset() -> Iterator[None]:
     reset()
@@ -296,8 +306,8 @@ def test_ppo_update_lazy_transfers_only_per_batch(tmp_path: Path, monkeypatch) -
     def _boom(*_a, **_k):
         raise AssertionError("lazy 路径不得调用 tensored_chunks（全量副本会顶爆小 VRAM）")
 
-    monkeypatch.setattr(eng, "tensored_batch", _spy)
-    monkeypatch.setattr(eng, "tensored_chunks", _boom)
+    _set(monkeypatch, eng, tensored_batch=_spy)
+    _set(monkeypatch, eng, tensored_chunks=_boom)
 
     class Tiny(torch.nn.Module):
         def __init__(self) -> None:
@@ -389,7 +399,7 @@ def test_load_ppo_episodes_passes_manifest_loader(monkeypatch) -> None:
         )
         return sentinel
 
-    monkeypatch.setattr(lc, "load_ppo_corpus", _fake)
+    _set(monkeypatch, lc, load_ppo_corpus=_fake)
     manifest = {
         "ppo_loader": "lazy",
         "gamma": 0.99,
@@ -485,8 +495,8 @@ def test_paddle_lazy_transfers_only_per_batch(tmp_path: Path, monkeypatch) -> No
     def _boom(*_a, **_k):
         raise AssertionError("paddle lazy 路径不得调用 tensored_chunks（全量副本会顶爆显存）")
 
-    monkeypatch.setattr(eng, "tensored_batch", _spy)
-    monkeypatch.setattr(eng, "tensored_chunks", _boom)
+    _set(monkeypatch, eng, tensored_batch=_spy)
+    _set(monkeypatch, eng, tensored_chunks=_boom)
 
     class Tiny:
         """引擎只要 callable + `parameters()`/`train()`。

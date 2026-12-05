@@ -44,6 +44,168 @@
 >
 
 
+## §596 P0-8 剩余私有赋值审计：诚实下限（59 文件 / 116 处，2026-12-05）
+
+第一百六十五刀后的存量逐文件过了一遍 AST（口径 = §595 同一份扫描：`tests/**` +
+`e2e/**` 的 `Assign` / `AnnAssign` / `AugAssign` 私有 `Attribute` 目标）。结论：**116 处不都是欠账**，
+按「收得动 / 要先补生产面 / 诚实下限」分三层：
+
+| 层 | 处数 | 占比 | 含义 |
+|---|---:|---:|---|
+| A 测试自有字段 | 41 | 35% | 替身/桩/探针自己的 `self._x`，改成公开名即可，**生产零改动** |
+| B 需先补生产公开面 | 41 | 35% | 字段属于生产对象，但已有/可加 `land_*` / 公开读；补面后替身随之收 |
+| C 诚实下限 | 34 | 29% | 私有状态**就是被测语义**，或只为测试而开的公开 setter 会制造假接口 |
+
+### C 层：诚实下限清单（34 处，不建议再收）
+
+| 文件 | 处 | 私有对象与理由 |
+|---|---:|---|
+| `tests/worker/test_eval_pool_permits.py` | 6 | `EvalArbiter` 的发牌账（`_grant_seq` / `_done_grants` / `_lock` / `_log` / `_fail_recorder` / `_frozen_at`）：用例要钉「重复 finish 不重扣预算」，种子必须直接落在账本上；开公开 setter 等于把被测账本变成可写 API |
+| `tests/worker/test_eval_replica_cap.py` | 3 | 同上（`_grant_seq` / `_lock` / `_log`） |
+| `tests/common/test_offline_task_queue.py` | 4 | `hub._now`：队列测试要**中途拨表**（到期/租约），构造参数只能定初值；时钟是测试缝，不是产品旋钮 |
+| `tests/hub/test_hub_queue_split.py` | 3 | `hub._cursor` / `_halt_default` / `_discover_root`：直接摆队列持久化状态来测恢复；公开写面会把「盘上状态」变成可变字段 |
+| `tests/hub/test_hub_discover_eviction.py` | 1 | 同上（`hub._cursor`） |
+| `tests/worker/test_greedy_rollout_chain.py` | 4 | `volume._greedy_plan/_greedy_stats/_greedy_report/_greedy_waves`：用例的题眼就是「脏 greedy 状态被清掉」，私有槽是断言对象 |
+| `tests/worker/test_remote_serve_pool.py` | 2 | `pool._workers`：注入坏/半启/死的 worker 表测回收；`workers` 只读属性不该配一个测试专用写口 |
+| `tests/remote/test_offline_deliver.py` | 4 | `d2._prune_forced`：强制剪枝标志是内部节拍信号（生产只在自己流程里翻），公开它只为测试 |
+| `tests/remote/test_soft_hold_prefetch.py` | 1 | `store._log`：构造函数已接 `log` 参数，私有字段是 DI 约定；再加 setter 无收益 |
+| `tests/remote/test_boot_wire_guard.py` | 2 | `ts._BEST_RATE`：模块级缓存哨兵的私有常量，守卫要验证「限速被读/被重置」；公开常量会让缓存语义从调用点消失 |
+| `tests/remote/test_worker_state_contract.py` | 2 | `W._CODE`：`worker` 模块级会话单例，用例替换它验证契约；单例注入是结构缝，没有公开 API 的合理形态 |
+| `tests/worker/test_bc_xla.py` | 1 | `xla_any._XLAC`：第三方/可选 XLA 模块的哨兵，测试要模拟「已载入」；公开它会把探测细节抬成产品面 |
+| `tests/trainer/test_remote_failure_policy.py` | 1 | `loop._ledger_apply`：用例要拦内部落账钩子；生产内部直接调私有名，改 patch 公开 `ledger_apply` 根本收不到 |
+
+### B 层：补生产面后即可收（41 处）
+
+| 文件 | 处 | 需要补的公开面 |
+|---|---:|---|
+| `tests/trainer/test_rollout_end_event.py` | 5 | `land_collect` / `land_ledger` 已有；`_payload_parts` 缺 `land_payload_parts`（`payload_parts` 读面已存在） |
+| `tests/trainer/test_finish_course_drains_eval.py` | 4 | `land_start_it` / `land_run_paths`（`corpus_fp`）/ `set_collect_child` / `record_trip` 均已存在，改调用即可 |
+| `tests/trainer/test_serve_aborted_revival.py` | 4 | `land_consec_fail`（第一百六十四刀新增）已能覆盖全部 4 处 |
+| `tests/trainer/guard_fixtures.py` | 4 | `land_ledger`；`_cloud_halted` / `_soft_remediate_count` 需要一对公开 `land_*`（写面） |
+| `tests/trainer/test_loop_park.py` | 3 | `clear_stop()` + `set_collect_child()` 已存在（2 处 stop 字段 + 1 处子进程） |
+| `tests/trainer/test_loop_guards_split.py` | 2 | `land_ledger` |
+| `tests/trainer/test_eval_timing.py` + `test_loop_eval_split.py` | 4 | 公开 `eval_on_round`：生产 3 个调用点统一改公开名后，替身才能改 patch 公开口 |
+| `tests/trainer/test_offline_leg_retired.py` | 1 | 同上（`_eval_on_round`） |
+| `tests/trainer/test_stream_collect_end.py` | 1 | 公开 `volume_active` 壳已在；生产轮内改调公开壳后替身才可跟 |
+| `tests/trainer/test_loop_core_tail_split.py` | 1 | `IterWorkspace.quota_view()` 读面已有，补 `land_zero_shard_streak` 或构造参数 |
+| `tests/trainer/test_rollout_volume.py` | 2 | VolumePlanner 的采集账需要 `land_volume_account`（`_volume_collected` / `_volume_stage_stats`） |
+| `tests/worker/test_paired_kill.py` + `test_kickstart_plan.py` + `test_loop_gate_nopark.py` | 4 | `_cloud_halted` 的公开写/读面（guards 只读它） |
+| `tests/worker/test_kickstart_burn_guard.py` | 1 | `_burn_streak` 的公开种子口（leg guard 自己写） |
+| `tests/remote/test_soft_hold_prefetch.py` | 3 | `PrefetchStore` 的账本公开读 `items`（替身拿它共享，不再 `store._items`） |
+| `e2e/test_push_mode_integration.py` | 1 | `RemoteJob.code_zip_path`（与 `code_sha256` / `published_fmt` 同批公开） |
+| `e2e/test_loop_supervisor_integration.py` | 1 | `land_collect(dict(REPORT))` 已可用 |
+
+### A 层：测试自有字段（41 处，机械改名）
+
+`offline_deliver`（`self._real`）· `soft_hold_prefetch`（`self._chunks`）· `boot_wire_guard`（`self._chunks` / `self._results`）·
+`precollect_ready`（`self._code` ×3）· `notebook_runtime`（`self._polls` ×3）· `offline_deliver_proc`（`self._server` / `self._thread` /
+`probe._boot`）· `multi_course_single_hub_e2e`（`self._thread` / `self._console`）· `offline_push_e2e`（`self._port` ×2）·
+`push_mode_integration`（`self._thread`）· `auto_handoff` / `hold_e2e` / `offline_training`（`self._console`）· `deliver_backup`（`self._t`）·
+`stream_collect_e2e`（`self._lock`）· `hub_routes_split`（`self._dir`）· `node_register`（`self._authed`）· `offline_task_pack`（`self._open`）·
+`control_pool`（`self._body`）· `http_split`（`self._chunks`）· `node_toolchain` / `push_register` / `rollout_node`（`self._b`）·
+`node_upgrade`（`self._handler_cls`）· `offline_local_first`（`self._err`）· `start_beacon`（`stub._thread`）· `forkdist`（`self._n`）·
+`batch_runner_split`（`self._rt`）· `loop_hold`（`self._body`）· `loop_plan_waiting` / `loop_runner_budget`（`self._next_it`）·
+`stage_rotation_wiring`（`self._rotate_seed`）· `job_round_run_phases`（`_execute`）。
+
+### 口径与下一步
+
+- **诚实下限的判据**：① 私有状态本身是断言对象（C 的第一、六、八、十项）；② 测试要**中途**改时钟/单例/缓存，
+  公开 API 会变成测试专用旋钮（C 第三、四、九、十一、十二项）；③ 私有钩子被生产内部直接调用，
+  改 patch 公开名会失效（C 第十三、九项）。
+- **不要为了降 G21 空造接口**：`land_*` 只在「续跑/用例种子」有语义时加；A 层纯改名不涨生产面。
+- **建议顺序**：先做 A 层（41 处，零生产风险）→ B 层里已有 `land_*` 的 4 个文件（15 处）→ 再评估
+  `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
+  C 层 34 处留在基线，不再当欠账追。
+
+## §595 P0-8 第一百六十五刀：宿主协议公开读面 + RoundSteps 方法壳公开名（147 → 116）（2026-12-05）
+
+两处「借来的名字」收成公开契约；没有新增接口，只是把已有读/写面改名并补上文档。
+
+- **`RemoteJob` 宿主协议**：`loop_core` 的 `_forensics` / `_per_stage_quota` 改为公开 `forensics(tag)` /
+  `per_stage_quota(it)`（带 docstring，实现仍在 `IterSupport`）；`loop_remote_job.py` 的 `RemoteJobHost`
+  与 4 个调用点同步。`test_replay_publish_wiring` 删掉 6 个死宿主拷贝（Job 只真正读
+  `forensics` / `per_stage_quota` / `commit_journal`），并把 `_code_sha256` / `_published_fmt` 的替身
+  字段公开成 `code_sha256` / `published_fmt` —— 这两个本来就是 `RemoteJob` 的公开载荷字段。
+  **该文件私有赋值 11 → 0**。
+- **`PushDispatcher`**：`test_push_await_phases` 改走公开 `PushDispatchSpec`（hub/workers/token/
+  timeout_sec/now_fn/log）构造 + `stop()`；`_Resp._body` → `body`；5 个回落助手（`_wait_phase` /
+  `_assemble` 等）用 `_Dispatcher(PushDispatcher)` 子类覆写（方法定义不计 G21）。**9 → 0**。
+  生产零改动。
+- **`RoundSteps` 方法壳**：`_course_iter` / `_iteration_pairs` / `_export_offline_bundle` /
+  `_evalboard_yield` / `_remote_iter` 五个一行委派壳改成公开名（`course_iter` / `iteration_pairs` /
+  `export_offline_bundle` / `evalboard_yield` / `remote_iter`）；生产调用点全在 `loop_round_steps`，
+  同步 5 处。`_total` 不再镜像，日志改读宿主公开 `total`（`getattr(self, "total", "?")`）；
+  `_fallback_note` 加 `RoundSteps.fallback_note` property（getter/setter），`_note_collect_fallback`
+  与用例都走公开名。**`test_offline_leg_retired` 11 → 1**（只剩 `_eval_on_round` 方法替身）。
+- **守卫随名而变**：`test_loop_core_tail_split`（COLLABORATORS/SHELLS/STAYS/INBOUND_CALLS）、
+  `test_loop_volume_split`（`iteration_pairs` 同名壳）、`test_loop_export_split` /
+  `test_loop_remote_split` /
+  `test_loop_transport_split`（同名公开壳的定义面合法多一份）——守卫判据是「壳恰好一行委派 +
+  实现只在协作对象」，不是「名字必须以 `_` 开头」。e2e 的 `_stub` 与 `_NodeLoop` 替身同步公开名；
+  `test_reuse_ledger` 同名 ≥3 **205 → 206**（协议镜像 `forensics` / `per_stage_quota` 在 core /
+  steps / job 三处，理由写进该文件基线注释）。
+- 读数：G21 私有赋值 **147/61 → 116/59**（−31；剩余文件数不变，仍是 59 个）；私有断言 `loop_remote_split`
+  **6 → 5**、`offline_leg_retired` **1 → 0**；`Any` `loop_round_steps` 37 → 36（删 `_total` 镜像）；
+  monkeypatch 286/266、私有 import 0/0 不变。
+- 验证：受影响聚焦（replay/pub + push_await + 5 个 loop split + offline_leg + supervisor）全绿；
+  `bash tools/githook/nn-python-gate.sh` 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §594 P0-8 第一百六十四刀：生产补写面 + 替身收私有种子（183 → 147）（2026-12-05）
+
+接第一百六十三刀的手法，把「替身必须镜像生产私有槽」的簇成批收掉。
+
+- **生产补公开写面**（全部是「续跑种子/用例」语义，与既有 `land_*` 家族同源）：
+  `TrainingLoop.land_consec_fail(count)`（此前只能 `reset_consec_fail()` 归零）；`land_ledger` 放宽为 `LedgerView | None`（测试要把账本清空，`ledger_view` 本就返回 `None`）；`BaselineEval.land_thread(thread)`（在飞线程的唯一写面，读面走 `state().eval_thread`）。`LifecycleHost` 协议同步放宽。
+- **生产改公开读**：`loop_round_steps` 的 `getattr(self, "_node_rollout", False)` → `node_rollout`（两处）、`self._report` → `getattr(self, "report", None)`（一处）。写面不变（`_node_rollout` 仍由 `step_course_iter` 写、`_report` 仍由 `land_collect` 写），读面走组合根 property。
+- **替身去私有种子**：`test_loop_lifecycle_split` 8→0、`test_remote_failure_policy` 7→1（只剩 `_ledger_apply` 方法替身）、`test_loop_round` 7→0、`test_baseline_eval` 9→0（全改 `land_*` / `land_eval_handles` / `land_eval_schedule`；`_FakeThread._alive` 是替身自用字段，直接公开化）。
+- **`test_remote_iter` 5→0**：`_IterStub` 已有公开 `report` / `node_rollout_sec` property，但种子仍写私有槽 ⇒ 改成普通公开属性（`land_remote_iter` 也写公开名）；`node_rollout = True` 直接公开。
+- **`test_offline_leg_retired` 12→11**：不再往裸 `RoundSteps` 上写 `_node_rollout`，改用本地 `_BareSteps(RoundSteps)` 提供**公开读 property**（`node_rollout` 读 `_node_rollout`）——否则 `assert steps.node_rollout is False` 会退化成「读一个从没人写的普通属性」，永远为真。三条断言仍钉生产真实写入。
+- 读数：G21 私有赋值 **183/65 → 147/61**（−36）；私有断言基线 `tests/trainer/test_offline_leg_retired.py` **4 → 1**；monkeypatch 286/266、私有 import 0/0、`Any` 不变。
+- 验证：受影响 10 文件聚焦 **162 + 68 + 11 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §593 P0-8 第一百六十三刀：RoundSteps 镜像字段收成公开读数（私有赋值 185 → 183）（2026-12-05）
+
+第一百六十二刀留下的尾巴：`test_option_low_eval_async._Fake` 必须把 `_traj_root` / `_course_fp` 写成私有名，因为 `loop_round_steps` 直接读私有槽。本刀把生产侧改成**只读宿主的公开读数**，替身随之不再镜像私有字段。
+
+- `trainer/loop_round_steps.py`：删掉 `_traj_root: Any` / `_course_fp: Any` 两条镜像声明；8 个读点全部改公开面 —— `traj_root` 走新模块级 `_host_path(host, name)`（`getattr` + `isinstance(str, Path)` 校验，缺失就点名字抛 `AttributeError`，同时满足 ty 对 `Path` 参数的要求），`course_fp` 沿用同文件既有口径 `getattr(self, "course_fp", None)`（与 `jsonl_path` / `corpus_fp` 一致：读 property，未装配的替身拿 `None`）。
+- `tests/trainer/test_option_low_eval_async.py`：`_Fake.__init__` 改设 `self.traj_root = tmp_path / "traj"` / `self.course_fp = "f" * 64`，5 处 `Path(fake._traj_root)` 改 `fake.traj_root`。**测试本身就是回归守卫**：生产若退回读 `_traj_root`，替身不再提供该槽 ⇒ `_option_low_eval_join` 当场抛错；若替身又把私有名加回来，G21 私有赋值会涨。
+- 读数：G21 私有赋值 **185/66 → 183/65**（该文件 2 → 0），monkeypatch 286/266、私有 import 0/0 不变；`Any` 预算 `trainer/loop_round_steps.py` **39 → 37**。生产行为不变（`TrainingLoop.traj_root` / `course_fp` 本来就是 property）。
+- 验证：受影响 6 文件聚焦 **54 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §592 P0-8 第一百六十二刀：测试替身字段公开化（私有赋值 230 → 185）（2026-12-05）
+
+私有赋值的首个测试替身簇：15 个文件 / **45 处**把测试本地双的 `self._x` 改成公开字段（`scan_cache` 7、`subproc_util` 6、`test_racing_connect` 5、`test_jsonl_writer` 4、`test_offline_deliver_async` 4，其余十个文件各 1–2 处）。这些字段只被双自己的方法读，改名不影响生产。跨文件引用（`FakeWorker.lock`）同步更新；`test_option_low_eval_async` 的两个字段**不改**——`_traj_root` / `_course_fp` 被 `loop_round_steps._option_low_eval_join` 直接读，双必须镜像生产的私有名，要收只能先把 RoundSteps 的那两个字段做成公开读数（另开一刀）。生产零改动；G21 私有赋值 **230/81 → 185/66**，monkeypatch 286/266、G19 0/0、私有 import 0/0。聚焦受影响文件全绿；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §591 P0-8 第一百六十一刀：五十三个 2 处簇收口（全仓 330 → 286）（2026-12-05）
+
+五十三个 2 处簇里 **44 个收成 1**（同一支断言式脚本），**13 个留在 2** 且都是诚实下限：helper + `sys.modules` 的 `setitem`/`delitem` DI seam（`test_lifecycle` / `test_offline_boot` / `test_ppo_backend_switch` / `test_remote_hotswap` / `test_run_loop` / `test_loop_heartbeat_visibility` / `test_bc_xla` / `test_platform_utils_cores` / `test_progress_hook`）、两处 helper（`_replace` 端口装配 + `_set`：`test_offline_task_queue` / `test_offline_bc_leg`）、`delattr(os, 'fork')`（`test_forkdist`）、结构守卫钉住字面点分串（`test_body_transfer_guard`）。三处尾巴手工收口：`test_bootstrap_main` 删掉重复 helper（`_set` 并回 `_patch`）、`test_protocol_split` 的 `gzip.time.time` 点分串改 `time` 模块对象（ty 不认 `gzip.time`，两者是同一模块对象）、`test_loop_gate_nopark` 改 `loop_guards` 模块对象。生产零改动；全仓 G21 monkeypatch **330/266 → 286/266**，G19 0/0、私有赋值 230/81、私有 import 0/0。聚焦 45 文件全绿（2 Windows skip）；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §590 G19 清零：relay 的 5 处私有打桩改公开缝（2026-12-05）
+
+`test_rollout_relay.py` 的 5 处「文档明确延期」的私有锚点收口，G19 全仓归零（**0 / 0**）：
+
+- `_forward` → **`forward_request`**：私有 import **1 → 0**（`_serve_lane` 与用例共用公开入口）。
+- `_route_open` → **`route_open`**：一条请求怎么发的公开缝；返回值是 urllib 对象，进 `RelayPorts` 只会把 `Any` 塞进数据面，所以用公开函数而非端口。
+- `RelayLink._worker` / `_post_reply` → **`worker_loop` / `post_reply`**：绑实例的执行体，端口要传 `self`；构造注入会给 `__init__` 加两参、撞 `test_python_shape_budget` 的宽函数上限（7 参），故公开方法。
+
+用例改为 patch 公开名（`rr.route_open` / `rr.RelayLink.worker_loop` / `link.post_reply`），不再出现 `_` 目标；生产行为不变（默认路径即原名实现）。G19 **5/1 → 0/0**；G21 私有 import **1/1 → 0/0**（monkeypatch 该文件仍 6、全仓 330；私有赋值 230/81），`test_whitebox_mutation_budget` 的私有 import 锚改用一行合成源码自检。聚焦 **60 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §589 P0-8 第一百五十九刀：二十七个 3 处簇收口（全仓 380 → 330）（2026-12-05）
+
+二十七个 3 处簇同型收口：24 个文件 **3 → 1**。三个例外各有原因：`test_remote_iter` 保持 3（既有 `_set` + 两处 `sys.modules` 的 `setitem`/`delitem` DI seam，已到该文件的诚实下限）；`test_platform_utils_cores` **3 → 2**（helper + `delattr(os, 'sched_getaffinity')`）；`test_progress_hook` **3 → 2**（两处 `setitem` 收成 `_mods`，`delitem` 单独保留）。另有三类尾巴转公开形态：`pytest.MonkeyPatch.context()` 的 `mp.setattr` 走 `_set(mp, …)`（`test_offline_backfeed`）、点分串 `"remote.bulk_sched.time.sleep"` 改 `bs_mod.time` 模块对象（`test_bulk_sched`）、多行 `argv` 手写包裹进 `_set`（`test_eval_intent_m5_split`）。生产零改动；全仓 G21 **380/266 → 330/266**，G19 保持 5/1。聚焦 **391 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §588 P0-8 第一百五十八刀：二十七个 4 处簇收口（全仓 460 → 380）（2026-12-05）
+
+二十七个 4 处簇同型收口（同一支断言式改写脚本，AST 按位置换 99 处）：26 个文件 **4 → 1**，`test_run_loop` **4 → 2**（`monkeypatch.setitem(sys.modules, …)` 的 DI seam 原样保留）。字符串寻址改按 `importlib.import_module(...)` 的模块对象点名（`test_bc_epoch_e2e` 的 `worker.train.bc.train` ×2、`test_eval_replays_once` 的 `worker.eval_local.run_local_eval_game`）；动态名与多行值用手写包裹 / 一次 `**{...}` 收进同一 `_set`（`test_job_lifecycle_split` / `test_run_loop_outbox` / `test_offline_leg_retired` / `test_precollect_child`）。`test_plan_run_split` 的结构守卫按装配形态扩判（打错模块的两个方向都拦，并合并为一条断言以不抬文本形态预算）。生产零改动；全仓 G21 **460/266 → 380/266**，G19 保持 5/1。聚焦 **305 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §587 P0-8 第一百五十七刀：二十二个 5 处簇收口（全仓 548 → 460）（2026-12-05）
+
+二十二个 5 处簇同型收口：每个文件插入一个 `_set(monkeypatch, target, *, raising=True, **over)`（AST 按位置批量改写 102 处直打，逐站点断言源码片段）；动态名也用一次 `**{...}` 装配收口（`worker_loop_fixtures.patch_hub` / `wire_retry_plan` 的记账表 / `loop_transport_split` 的 `raising=False` 两项），点分字符串寻址改按 `importlib.import_module(...)` 的模块对象点名（`test_single_resident_trainer` 三处、`test_hub_client_gone` 的 `NODE_RELAY`），`test_refactor_split_seams` 的多行 `replace(rn.NODE, …)` 一并收进。22 个文件各 **5 → 1**，生产零改动；全仓 G21 **548/266 → 460/266**，G19 保持 5/1。聚焦 **372 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
+## §586 P0-8 第一百五十六刀：十九个 6 处簇收口（全仓 637 → 548）（2026-12-05）
+
+全仓最后一批 ≥6 处文件同型收口（`test_rollout_relay` 除外：G19 五处私有锚点是文档明确延期的存量，保持字面 patch）：每个文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`，把 6 处直打收成一次装配 —— `test_course_resolve_split` / `test_relay_ping_cache` / `test_push_probe_errors` / `test_remote_specs_batch_e` / `test_worker_reap_stall` / `test_bc_epoch_archive` / `test_bc_ingest_restart` / `test_replay_publish_wiring` / `test_reuse_index` / `test_eval_local_capture` / `test_offline_task_pack` / `test_error_report` / `test_batch_lanes_split` / `test_loop_export_split` / `test_loop_plan_waiting` / `test_baseline_eval` / `test_wire_reroll` 各 **6 → 1**；`test_bc_xla` **6 → 2**（`_mods` 的 `sys.modules` `setitem` 保留）。`test_baseline_eval` 的点分字符串 patch（`trainer.eval_dispatch.dispatch_eval_bg`）一并改按模块对象点名（`import trainer.eval_dispatch as ed`）。生产零改动；全仓 G21 **637/266 → 548/266**，G19 保持 5/1。聚焦 **230 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §585 P0-8 第一百五十五刀：最后两个 7 处簇收口（offline_boot / 心跳可见性，全仓 647 → 637）（2026-12-05）
 
 `test_offline_boot`（`BOOT` 端口的装配 ×2、`bundle.normalize_manifest`、`sys.meta_path`、`urllib.request.urlopen` ×2；`sys.modules["common.progress_text"]` 的 `setitem` 保持不动）**7 → 2**；`test_loop_heartbeat_visibility`（新增 `_mods(monkeypatch, name, value)` 作为单点 `setitem` 收编 6 处 `sys.modules` DI seam，`batch_runner.default_router` 走 `_set`）**7 → 2**。聚焦 **55 passed**；全仓 G21 **647/266 → 637/266**。生产零改动。

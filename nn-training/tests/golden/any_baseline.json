@@ -104,7 +104,7 @@
     "trainer/loop_lifecycle.py": 5,
     "trainer/loop_plan.py": 1,
     "trainer/loop_remote_job.py": 2,
-    "trainer/loop_round_steps.py": 39,
+    "trainer/loop_round_steps.py": 36,
     "trainer/loop_runner.py": 1,
     "trainer/loop_serve.py": 24,
     "trainer/loop_steps.py": 2,

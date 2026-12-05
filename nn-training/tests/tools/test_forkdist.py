@@ -43,6 +43,16 @@ import pytest
 import common.platform_utils
 from tests.helpers.bash_paths import bash_path, bash_usable
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 NN_ROOT = REPO_ROOT / "nn-training"
 PLUGIN = NN_ROOT / "tools" / "forkdist.py"
@@ -159,7 +169,7 @@ def test_configure_resolves_auto_from_physical_cores(
     if not hasattr(os, "fork"):
         pytest.skip("Windows")
     fc = _plugin()
-    monkeypatch.setattr(common.platform_utils, "physical_cores", lambda: 7)
+    _set(monkeypatch, common.platform_utils, physical_cores=lambda: 7)
     cfg = _StubConfig(fc._AUTO)
     fc.pytest_configure(cfg)
     assert cfg.forkdist_workers == 7, (

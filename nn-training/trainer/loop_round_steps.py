@@ -172,6 +172,19 @@ def _ol_iter_id(it: int) -> str:
         return f"gate.{it}"
 
 
+def _host_path(host: object, name: str) -> Path:
+    """读宿主的**公开**路径读数（`traj_root` 等 property），缺失即点名字报错。
+
+    这些读数只由组合根（`TrainingLoop`）提供；本类不碰私有槽（P0-8：镜像字段收成公开名）。
+    未走 `_setup` / 没给公开读数的替身不该走到轮内步骤——报错点名字比
+    `AttributeError('_traj_root')` 好查，也把「替身只该镜像公开读数」写进运行期。
+    """
+    value = getattr(host, name, None)
+    if not isinstance(value, (str, Path)):
+        raise AttributeError(f"宿主缺少公开读数 {name}（替身要给公开属性，不要镜像私有槽）")
+    return Path(value)
+
+
 def _ol_local_bun(bun: str | Path) -> str:
     """本机 bun 版本（节点能力门用）；拿不到就空串（不因此跳过集群腿）。"""
     try:
@@ -187,7 +200,7 @@ class RoundSteps:
     `step_*` 与本文件新引入的名字，不与既有方法重名。
 
     采集簇（`trainer/loop_volume.py::VolumePlanner`，P0-1 第五刀）= 动态采集（按样本量）编排：
-    本类的 `step_course_iter`（`_iteration_pairs`）与 `step_rollout`（`_volume_active` /
+    本类的 `step_course_iter`（`iteration_pairs`）与 `step_rollout`（`_volume_active` /
     `_volume_collect_continuous` / `_volume_collect_greedy`）是那一簇的**全部生产入口**，
     经协作对象（或组合根上的一行壳）调用——本类已无基类。
     （`step_volume_topup` 是保留的**空步**：离散补波退役于 VOLUME_RULE_V2，它不调那一簇。）
@@ -196,7 +209,7 @@ class RoundSteps:
     #: 采集协作对象（P0-1 第五刀）：装配在 `TrainingLoop.__init__`，本类只经它调采集簇。
     volume: Any
     #: 组合根上的旧名转发壳（生产经 MRO 解析到它们；本类不持有实现）。
-    _iteration_pairs: Any
+    iteration_pairs: Any
     _volume_active: Any
     _volume_collect_continuous: Any
     _volume_collect_greedy: Any
@@ -204,9 +217,7 @@ class RoundSteps:
     # 依赖的 TrainingLoop 实例属性（声明类型供 mypy/阅读；实际赋值在 TrainingLoop）
     args: Any
     bun: Any
-    # `_total` 是**展示用字符串**（`"0"` / `"∞"` / str(iters)），不是数字——见 loop_core 的赋值。
-    _total: Any
-    _traj_root: Any
+    # `total`（宿主的展示用字符串：`"0"` / `"∞"` / str(iters)）不是数字——见 loop_core 的赋值。
     #: G3 后台门禁（2026-12-02 异步）：每次最多一个 job，收割后清空。懒初始化。
     _ol_gate_job: _OlGateJob | None
     #: 门禁线程域（`Runtime.thread` 起的那条属于它；收割时 `close(wait=False)`）。
@@ -216,12 +227,12 @@ class RoundSteps:
     ol_gate_local: Callable[[GateRunSpec], GateOutcome | None] | None = None
     _traj_dir: Any
     _jsonl_path: Any
-    #: 为什么**不**在这里声明宿主的 `jsonl_path` / `course_fp` / `corpus_fp`（切换锚要用）：
-    #: 它们是 `TrainingLoop` 上的**只读 property**（`trainer/loop_core.py`），mixin 里写
+    #: 为什么**不**在这里声明宿主的 `jsonl_path` / `traj_root` / `course_fp` / `corpus_fp`：
+    #: 它们是 `TrainingLoop` 上的 property（`trainer/loop_core.py`，读面全部是活读数），mixin 里写
     #: `jsonl_path: Path` 会被 mypy 判「writeable attribute 覆盖 read-only property」，
     #: 写成 `Any` 又要抬 `tests/golden/any_baseline.json`。⇒ 统一走 `getattr(self, …, None)`
-    #: （未走 `_setup` 的替身拿到的就是 None，锚点跳过）。
-    _course_fp: Any
+    #: （未走 `_setup` 的替身拿到的就是 None）。替身只该镜像这份**公开**读数——本类不碰
+    #: `_traj_root` / `_course_fp` 私有槽（P0-8：把镜像字段收成公开名）。
     _last_dist_cfg: dict | None
     _collect_child: Any
     #: 收工原因（★2026-10-15）：本文件是 `_leg_abort` 的唯一读点 ⇒ 在这里兜底记因
@@ -229,22 +240,22 @@ class RoundSteps:
     _stop_cause: str
     _stop_detail: str
     _hot_reload_course: Any
-    _course_iter: Any
+    course_iter: Any
     # 随基类继承而来、**不**在这里声明为 `Any` 的那些（声明会遮住基类实现，mypy 也会报不兼容）：
-    #   · 动态采集的四个入口（`_iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
+    #   · 动态采集的四个入口（`iteration_pairs` / `_volume_active` / `_volume_collect_continuous`
     #     / `_volume_topup`）—— 基类 `TrainingVolume`（`trainer/loop_volume.py`，S4 第十八刀）
     #   · 本轮派发与让位（`rollout_phase` / `_eval_on_round` /
-    #     `_evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
+    #     `evalboard_yield`）—— 2026-11-28 起是协作对象 `Dispatcher`（P0-1 第四刀）
     #   本轮目录与产出健康（`_prepare_iter_dir` / `_check_quota_incident`）自 2026-11-28（P0-1）
     #   起**不再**是基类：住在协作对象 `trainer/loop_iter_dir.py::IterWorkspace`，本类经组合根
     #   上的一行转发壳调用（`self` 在组合实例上解析，与搬家前逐字相同）。
     # P0-1 第四刀：派发簇的三条手现在是组合根上的壳 ⇒ 本类按「借来的方法」声明（mypy 可见）。
     rollout_phase: Callable[..., None]
     _eval_on_round: Callable[[int], bool]
-    _evalboard_yield: Callable[[], None]
+    evalboard_yield: Callable[[], None]
     _evalboard_idle: Any
-    _export_offline_bundle: Any
-    _remote_iter: Any
+    export_offline_bundle: Any
+    remote_iter: Any
     #: in-loop 评估链的组合根入口（`_join_eval` / `_drain_pending_eval` 同簇）——实现在
     #: `trainer/loop_eval.py::EvalSupport`，经组合根一行壳调用。
     _dispatch_delayed_eval: Any
@@ -309,10 +320,10 @@ class RoundSteps:
         """
         return precollect_ready(
             getattr(self, "_collect_child", None),
-            self._traj_root,
+            _host_path(self, "traj_root"),
             it,
             self.args,
-            course_fp=self._course_fp,
+            course_fp=getattr(self, "course_fp", None),
         )
 
     # ------------------------------------------------------------- 步骤序列
@@ -339,10 +350,10 @@ class RoundSteps:
         """
         self._collect_child = join_precollect_child(
             self._collect_child,
-            self._traj_root,
+            _host_path(self, "traj_root"),
             ctx.it,
             self.args,
-            course_fp=self._course_fp,
+            course_fp=getattr(self, "course_fp", None),
         )
         return None
 
@@ -356,7 +367,7 @@ class RoundSteps:
         #   wver / 推给 sampler 的字节 / 本机 PPO 装载 / 发布给 hub 的 init 都吃这一个文件。
         #   幂等且便宜：整份只读 4 字节（稳态等于零额外 IO）。
         weights_standard.ensure_standard_weights(self.args.out, log=log)
-        self._traj_dir = self._traj_root / f"it{ctx.it}"
+        self._traj_dir = _host_path(self, "traj_root") / f"it{ctx.it}"
         self._prepare_iter_dir(ctx.it)
         return None
 
@@ -370,6 +381,15 @@ class RoundSteps:
 
     # --------------------------------------------------- ④ 本轮事实（M1c 上下文）
 
+    @property
+    def fallback_note(self) -> str:
+        """最近一次已落日志的降级原因（去重键；用例种子可写，生产只看不猜）。"""
+        return str(getattr(self, "_fallback_note", "") or "")
+
+    @fallback_note.setter
+    def fallback_note(self, value: str) -> None:
+        self._fallback_note = value
+
     def step_course_iter(self, ctx: RoundContext) -> StepResult | None:
         """本轮课程上下文 + 一切「每轮热读一次」的事实，全部写进 `ctx`。
 
@@ -379,9 +399,9 @@ class RoundSteps:
         """
         args = self.args
         it = ctx.it
-        self._course_iter(it)
-        log(f"[run_rl] === iteration {it}/{self._total} ===")
-        ctx.pairs = self._iteration_pairs(it)
+        self.course_iter(it)
+        log(f"[run_rl] === iteration {it}/{getattr(self, 'total', '?')} ===")
+        ctx.pairs = self.iteration_pairs(it)
         # 动态读取节点配置（每轮一次）：有 enabled 节点 → 队列调度模式；
         # nodes=[] / 文件缺失 → 现有纯本地路径零改动（字节一致回归基线）。
         dist_cfg = (STEPS.load_dist_config or common.distribution.load_dist_config)()
@@ -401,7 +421,7 @@ class RoundSteps:
             log(_quota_line)
         ctx.t_rollout = time.time()
         # yield：rollout 抢占集群 —— 关 evalboard 窗，在途 B/C 局停派新 seed。
-        self._evalboard_yield()
+        self.evalboard_yield()
         self._node_rollout_sec = None
         # 每轮采集报告重置：volume continuous 若把本轮 combine 进上一轮
         # _report，pure_collect 起点会被钉在历史波（§adopt_volume_report）。
@@ -437,7 +457,7 @@ class RoundSteps:
         # 为什么**不是**沉默改写：显式写了 replay 却被降级，必须有一行日志（去重），
         # 否则「我明明开了 replay」会变成一句没人能解释的话。
         self._resolve_corpus_fmt(src, it)
-        # M3/接管：node 时本机**完全不采样**（也不预采/不补波），由 `_remote_iter`
+        # M3/接管：node 时本机**完全不采样**（也不预采/不补波），由 `remote_iter`
         # （kind=iter）派发；被接管的课本机什么都不做。eval 不动（仍在本地 hub 跑，§5.4）。
         # ★ 2026-10-23（plan/offline-hold-stale-fallback §2/§3-S1）：降级是**正交事实**，
         #   不是第四个采集模式。`_node_rollout` 决定「本机跑不跑 PPO」，所以它只认
@@ -455,8 +475,10 @@ class RoundSteps:
         ctx.collect_mode = plan.mode
         ctx.collect_fallback = plan.fallback
         self._collect_fallback = plan.fallback
-        self._node_rollout = plan.mode != COLLECT_LOCAL
-        ctx.node_rollout = self._node_rollout
+        # 写私有槽（本机 PPO 判据的唯一事实源）；读面走宿主的公开属性 `node_rollout`。
+        node = plan.mode != COLLECT_LOCAL
+        self._node_rollout = node
+        ctx.node_rollout = node
         self._note_collect_fallback(plan.fallback, facts.silent_sec, volume_note)
         if getattr(args, "export_bundle", ""):
             # 全离线导出：本轮**不训练**——把 it..it+n-1 打成可上传云机的任务包后退出。
@@ -470,7 +492,7 @@ class RoundSteps:
                     "（>0 = N 轮；<0 = 到课程末尾，课程无限时 = 一段"
                     f"（缺省 {RUN_SEGMENT_DEFAULT_ITERS} 轮，没有上界））"
                 )
-            self._export_offline_bundle(it, ctx.pairs, ctx.seg)
+            self.export_offline_bundle(it, ctx.pairs, ctx.seg)
         if ctx.collect_mode == COLLECT_HELD:
             # 不是失败：不落 iter_error、不计连击（在 `round_failure` 里另行开路）。
             # ★P1-1（plan §3.5，五轮 P1-D）：接管 = **等待**不是收官 ⇒ 本轮留队、
@@ -625,11 +647,11 @@ class RoundSteps:
         这是想要的（新引擎的输出读面不该静默地少一句）。
         """
         if not fallback:
-            self._fallback_note = ""
+            self.fallback_note = ""
             return
-        if fallback == getattr(self, "_fallback_note", ""):
+        if fallback == self.fallback_note:
             return
-        self._fallback_note = fallback
+        self.fallback_note = fallback
         course = getattr(self.args, "course_name", "") or "?"
         if fallback == FALLBACK_HOLD_STALE:
             mins = "未知" if silent_sec is None else f"{max(0.0, silent_sec) / 60:.0f}"
@@ -661,7 +683,7 @@ class RoundSteps:
         self.volume.reset_greedy()
         # 2026-11-10：greedy 采集已做成全节点能力（队列 / kind=iter / 半离线都带
         # --teacher-argmax），不再按 collect_mode 拒绝。node 分支的整轮编排由
-        # `_remote_iter` 自己发 greedy 批次；本机侧无第二遍钩子时也不会静默降级
+        # `remote_iter` 自己发 greedy 批次；本机侧无第二遍钩子时也不会静默降级
         # （缺能力位的节点在 dispatch 侧 fail-closed）。
         if ctx.collect_mode == COLLECT_HELD:
             raise RuntimeError(
@@ -703,10 +725,10 @@ class RoundSteps:
 
         try:
             if ctx.collect_mode == COLLECT_NODE:
-                # ★ 2026-10-23（plan/offline-hold-stale-fallback §3-S3）：`_remote_iter` 的**返回值**
+                # ★ 2026-10-23（plan/offline-hold-stale-fallback §3-S3）：`remote_iter` 的**返回值**
                 #   必须被读——配置冲突就只跳过本轮（`ROUND_SKIP` 走既有 30s/5 连击梯子），
                 #   而不是「带着空 shard 走进 PPO」或「整课 SystemExit 下线」。
-                skipped = self._remote_iter(it, ctx.pairs)
+                skipped = self.remote_iter(it, ctx.pairs)
                 if skipped:
                     return finish(skipped, "上云轮配置冲突：本轮跳过")
             elif self._volume_active():
@@ -803,7 +825,7 @@ class RoundSteps:
             )
         # getattr 兜底（2026-10-02 事故）：引擎被驱逐重建后可能尚未走过 `step_course_iter`。
         # 属性已在 `loop_core.__init__` 初值，这里只是不让一条早读把整门课打成重启循环。
-        if not getattr(self, "_node_rollout", False):
+        if not getattr(self, "node_rollout", False):
             res = self._remote_ppo_step(ctx)
             if res is not None:
                 return res  # 让位（或停车）
@@ -929,9 +951,9 @@ class RoundSteps:
         streak = int(getattr(self, "_ol_sentinel_streak", 0) or 0)
         kind = "full" if streak >= SENTINEL_PASS_STREAK else "sentinel"
         per_stage = FULL_PER_STAGE if kind == "full" else SENTINEL_PER_STAGE
-        course_fp = str(getattr(self, "_course_fp", "") or "")
-        local_out = Path(self._traj_root) / "gate" / f"it{it}-{kind}"
-        cluster_out = Path(self._traj_root) / "gate" / f"it{it}-{kind}-cluster"
+        course_fp = str(getattr(self, "course_fp", "") or "")
+        local_out = _host_path(self, "traj_root") / "gate" / f"it{it}-{kind}"
+        cluster_out = _host_path(self, "traj_root") / "gate" / f"it{it}-{kind}-cluster"
         stage_ids = tuple(range(2000, 2035))
         stage_jsons, difficulty, max_ticks, lives, player_level = self._gate_level_facts(
             level_path, it
@@ -1074,7 +1096,7 @@ class RoundSteps:
         try:
             from worker.eval_rows import append_eval_rows, append_eval_summaries
 
-            eval_log = Path(self._traj_root) / "eval_log.jsonl"
+            eval_log = _host_path(self, "traj_root") / "eval_log.jsonl"
             if outcome.game_rows:
                 append_eval_rows(eval_log, list(outcome.game_rows))
             append_eval_summaries(
@@ -1149,14 +1171,16 @@ class RoundSteps:
         self._check_quota_incident(it)
         self._train_sec_total += float(ledger.ppo_cloud_sec or ledger.ppo_sec or 0.0)
         self._train_samples_total += float(
-            (self._report or {}).get("totalSamples") or ledger.total_steps or 0.0
+            (getattr(self, "report", None) or {}).get("totalSamples")
+            or ledger.total_steps
+            or 0.0
         ) * float(getattr(args, "epochs", 1) or 1)
         # M1c：每 iter 指标统计落盘（非致命）
         self._write_iter_stats(it)
         # 每轮 ppo_backend 写回后自动生成巡检 HTML（intent/goal 总是生成；
         # per-tick 仅默认 traj）
         if self._auto_inspect:
-            self._run_inspect(self.bun, it, traj_dir=self._traj_root)
+            self._run_inspect(self.bun, it, traj_dir=_host_path(self, "traj_root"))
         # 零落盘（2026-10-28）：本轮回传的 shard **从未落盘**，这里只补一份几百字节的分关账
         # （`stage_est.json`）。必须排在 `_record_iteration` / `_write_iter_stats` / 巡检**之后**
         # ——那三步还要读内存账与 local 腿的盘上 shard。
@@ -1210,7 +1234,7 @@ class RoundSteps:
         self._rotate_cleanup(it)
         self._collect_child = (
             None
-            if getattr(self, "_node_rollout", False)  # getattr 兜底：同 step_ppo（2026-10-02）
+            if getattr(self, "node_rollout", False)  # getattr 兜底：同 step_ppo（2026-10-02）
             else spawn_next_collect(args, it, self._stream_meta, self._spawned_early)
         )
         self._consec_fail = 0

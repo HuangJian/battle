@@ -26,6 +26,16 @@ if str(NN_ROOT) not in sys.path:
 
 from biz import course_archive as CA
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ────────────────────────── 纯函数表 ──────────────────────────
 
 
@@ -255,7 +265,7 @@ def test_verify_failure_leaves_source_untouched(tmp_path, monkeypatch):
     c = Course(tmp_path, "x-verify", "A")
     before = sorted(p.relative_to(c.traj).as_posix() for p in c.traj.rglob("*"))
 
-    monkeypatch.setattr(CA, "read_gz_aware", lambda _p: b"corrupted")
+    _set(monkeypatch, CA, read_gz_aware=lambda _p: b"corrupted")
     rep = c.run(dry_run=False)
     assert rep.verify_failed and not rep.ok
     after = sorted(p.relative_to(c.traj).as_posix() for p in c.traj.rglob("*"))
@@ -389,8 +399,8 @@ def test_manifest_weights_resolve_concrete_file_with_sha(tmp_path, monkeypatch):
     wdir.mkdir(parents=True)
     (wdir / "rl-weights.it100.20260101-000000.json").write_bytes(b"old")
     (wdir / "rl-weights.it100.20260102-000000.json").write_bytes(b"newer")
-    monkeypatch.setattr(CA, "REPO_ROOT", tmp_path)
-    monkeypatch.setattr(CA, "WEIGHTS_ARCHIVE_DIR", tmp_path / "weights")
+    _set(monkeypatch, CA, REPO_ROOT=tmp_path)
+    _set(monkeypatch, CA, WEIGHTS_ARCHIVE_DIR=tmp_path / "weights")
 
     rep = c.run(dry_run=False)
     assert rep.ok, rep.summary()
@@ -408,7 +418,7 @@ def test_manifest_weights_resolve_concrete_file_with_sha(tmp_path, monkeypatch):
 def test_manifest_weights_fall_back_to_glob_without_archive(tmp_path, monkeypatch):
     """归档里没有该轮（旧课 / 被 prune）⇒ glob 提示、**不带** sha（不编造）。"""
     c = Course(tmp_path, "x-wglob", "A")
-    monkeypatch.setattr(CA, "WEIGHTS_ARCHIVE_DIR", tmp_path / "no-such-weights")
+    _set(monkeypatch, CA, WEIGHTS_ARCHIVE_DIR=tmp_path / "no-such-weights")
     rep = c.run(dry_run=False)
     assert rep.ok, rep.summary()
     m = json.loads((c.archive / c.name / "archive-manifest.json").read_text(encoding="utf-8"))

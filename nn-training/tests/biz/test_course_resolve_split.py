@@ -103,6 +103,14 @@ def _top_level_imports(path: Path) -> set[str]:
     return out
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。解析面的目录常量就是本模块
+# 自己的读取点（门面转发只是同一对象的另一份引用）。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_moved_names_are_defined_in_course_resolve_and_not_in_config() -> None:
     """定义唯一：搬走的名字只在新家实现（门面只许转发）；新增名也不许外溢。"""
     assert _defined(NEW_FILE) == MOVED_NAMES | LOCAL_HELPERS
@@ -143,13 +151,12 @@ def test_module_globals_are_the_live_read_points(tmp_path, monkeypatch) -> None:
     tmp = tmp_path / "curricula"
     tmp.mkdir()
     (tmp / "only-here.jsonc").write_text('{"name": "only-here"}', encoding="utf-8")
-    monkeypatch.setattr(resolve_mod, "CURRICULA_DIR", tmp)
+    _set(monkeypatch, resolve_mod, CURRICULA_DIR=tmp)
     assert resolve_mod.resolve_course("only-here") == tmp / "only-here.jsonc"
 
 
 def test_resolve_course_and_level_list_available_names_on_miss(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(resolve_mod, "CURRICULA_DIR", tmp_path)
-    monkeypatch.setattr(resolve_mod, "LEVELS_DIR", tmp_path)
+    _set(monkeypatch, resolve_mod, CURRICULA_DIR=tmp_path, LEVELS_DIR=tmp_path)
     (tmp_path / "real-course.jsonc").write_text('{"name": "real-course"}', encoding="utf-8")
     (tmp_path / "real-level.jsonc").write_text("{}", encoding="utf-8")
     with pytest.raises(FileNotFoundError, match="可用"):
@@ -169,7 +176,7 @@ def test_load_course_injects_level_keys_and_refuses_duplicates(tmp_path, monkeyp
         ' "player": {"lives": 3}}',
         encoding="utf-8",
     )
-    monkeypatch.setattr(resolve_mod, "LEVELS_DIR", levels)
+    _set(monkeypatch, resolve_mod, LEVELS_DIR=levels)
 
     ok = tmp_path / "lv.jsonc"
     ok.write_text('{"name": "lv", "level": "arena-x"}', encoding="utf-8")
@@ -186,7 +193,7 @@ def test_load_course_injects_level_keys_and_refuses_duplicates(tmp_path, monkeyp
 
 
 def test_course_from_args_freezes_bytes_and_refuses_mutual_flags(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(resolve_mod, "CURRICULA_DIR", tmp_path)
+    _set(monkeypatch, resolve_mod, CURRICULA_DIR=tmp_path)
     (tmp_path / "c1.jsonc").write_text('{"name": "c1"}', encoding="utf-8")
 
     args = SimpleNamespace(course="c1", course_file="")
@@ -204,7 +211,7 @@ def test_resolve_state_init_bank_accepts_three_bases(tmp_path, monkeypatch) -> N
     repo = tmp_path / "repo" / "nn-training"
     (repo / "worker" / "data").mkdir(parents=True)
     (repo / "worker" / "data" / "manifest.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(resolve_mod, "CURRICULA_DIR", repo / "curricula")
+    _set(monkeypatch, resolve_mod, CURRICULA_DIR=repo / "curricula")
     monkeypatch.chdir(tmp_path)  # cwd 与两个基准都不同 ⇒ 靠仓库根/ nn-training 基准命中
     assert resolve_mod.resolve_state_init_bank("nn-training/worker/data/manifest.json") is not None
     assert resolve_mod.resolve_state_init_bank("worker/data/manifest.json") is not None

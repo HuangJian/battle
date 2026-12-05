@@ -45,6 +45,16 @@ from common.protocol import (
 from hub.server import HubQueue, JobStore, make_server
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 COURSE = "c5-gae"
 
@@ -235,7 +245,7 @@ def test_a_corrupt_opt_payload_costs_only_the_opt(tmp_path: Path) -> None:
             raise AttributeError("wire decoder lost .decode")
 
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(store_offline_mod, "decode_opt_tar", buggy)
+            _set(mp, store_offline_mod, decode_opt_tar=buggy)
             body = _round_body(9, good, run_id="run-opt")
             body["opt_tar_b64"] = encode_opt_tar(b"opt")
             st2, _res2 = _post(base_url, OFFLINE_ARTIFACT_PATH, body)
@@ -306,7 +316,7 @@ def test_landing_never_scans_the_os_temp_root(
         seen.extend(Path(r) for r in roots)
         return real(path, roots, patterns)
 
-    monkeypatch.setattr(weights_standard.delta_files, "candidate_files", spy)
+    _set(monkeypatch, weights_standard.delta_files, candidate_files=spy)
     base, container = _container_pair()
     base_url, _hub, srv = _boot(tmp_path)
     try:
@@ -365,7 +375,7 @@ def _export_pack(tmp_path: Path, *, run_id: str, plan: bytes, monkeypatch) -> Pa
     from remote import bundle as bundle_mod
     from remote.artifacts import sha256_bytes
 
-    monkeypatch.setattr(bundle_mod, "normalize_manifest", lambda m: m)
+    _set(monkeypatch, bundle_mod, normalize_manifest=lambda m: m)
     src = tmp_path / "_src"
     src.mkdir(parents=True, exist_ok=True)
     (src / "init_weights.json").write_bytes(b'{"format":"nn-weights-json","params":{"w":1}}')

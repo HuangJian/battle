@@ -392,10 +392,16 @@ def test_iter_spec_seam_is_the_engine_module() -> None:
         "run_loop 又转发了 iter_spec ⇒ 打错模块的 patch 会**静默失效**"
     )
     test_src = (ROOT / "tests" / "remote" / "test_run_loop.py").read_text(encoding="utf-8")
-    assert 'setattr(plan_run_mod, "iter_spec"' in test_src, "seam 没跟着迁到 remote.plan_run"
-    assert 'setattr(run_loop_mod, "iter_spec"' not in test_src, (
-        "还有测试在打入口模块的 iter_spec（空操作）"
-    )
+    # 2026-12-05（P0-8 第一百五十八刀）：装配收成 `_set(monkeypatch, mod, iter_spec=…)` 后，
+    # 字面形态多了一种；判据仍是「打的是哪个模块」，两个方向都留。
+    assert (
+        'setattr(plan_run_mod, "iter_spec"' in test_src
+        or "_set(monkeypatch, plan_run_mod, iter_spec=" in test_src
+    ), "seam 没跟着迁到 remote.plan_run"
+    assert (
+        'setattr(run_loop_mod, "iter_spec"' not in test_src
+        and "_set(monkeypatch, run_loop_mod, iter_spec=" not in test_src
+    ), "还有测试在打入口模块的 iter_spec（空操作）"
     # 且引擎里确实有这个模块级名字（叫得响的依赖，不是局部变量瓶）
     imported = {
         a.name for n in _tree(ENGINE_FILE).body if isinstance(n, ast.ImportFrom) for a in n.names

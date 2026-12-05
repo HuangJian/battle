@@ -23,6 +23,16 @@ from remote import worker_server as ws
 from tests.helpers.http_server import serve_fast
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _HubStub:
     """只收 `/jobs/{id}/result-ready` 的最小 hub（记录 path / token / body）。"""
 
@@ -110,8 +120,8 @@ def test_execute_job_notifies_only_after_the_result_is_visible(
         calls.append((hub_url, token, jid))
         return True
 
-    monkeypatch.setattr(ws, "run_job", fake_run_job)
-    monkeypatch.setattr(ws, "notify_result_ready", fake_notify)
+    _set(monkeypatch, ws, run_job=fake_run_job)
+    _set(monkeypatch, ws, notify_result_ready=fake_notify)
     ws._execute_job(
         ws.JobExecSpec(
             state=state,
@@ -146,7 +156,7 @@ def test_bootstrap_passes_hub_url_only_when_configured(
         seen.append(list(argv))
         return _Proc()
 
-    monkeypatch.setattr(pb.subprocess, "Popen", fake_popen)
+    _set(monkeypatch, pb.subprocess, Popen=fake_popen)
     kw: dict[str, Any] = dict(port=1234, token="tok", work_dir=tmp_path, device="cpu",
                               code_dir=tmp_path, log_path=tmp_path / "serve.log")
     pb.spawn_full_worker_server(pb.ServeBootSpec(**kw, hub_url="http://hub.example/"))

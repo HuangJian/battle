@@ -42,6 +42,16 @@ from remote import weights_delta as wd
 from remote import weights_standard as ws
 from remote.download import WeightsAsk
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 SHAPES = {"conv.w": (4, 3, 3, 3), "fc.b": (16,), "head.w": (16, 165)}
 #: 坏 hub：任何真发出去的请求都会连接失败（用例据此证明「零传输」不是空话）。
 DEAD_HUB = "http://127.0.0.1:9"
@@ -100,7 +110,7 @@ def _forbid_download(monkeypatch: pytest.MonkeyPatch, called: list[str]) -> None
         called.append("download")
         return b""
 
-    monkeypatch.setattr(download_mod, "download_blob", _fake)
+    _set(monkeypatch, download_mod, download_blob=_fake)
 
 
 def _resolve(job_dir: Path, fp: str, *, blob_root: Path, preloaded=None):
@@ -186,7 +196,7 @@ def test_without_local_copy_it_does_go_to_the_wire(
         calls.append(name)
         return delta
 
-    monkeypatch.setattr(download_mod, "download_blob", _fake_download)
+    _set(monkeypatch, download_mod, download_blob=_fake_download)
     jd = _job(tmp_path)
 
     path, src, wire = _resolve(jd, _sha(delta), blob_root=cache)

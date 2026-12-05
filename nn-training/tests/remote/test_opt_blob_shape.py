@@ -56,6 +56,16 @@ from remote.download import WeightsAsk
 from remote.worker_server import missing_blobs
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _log(_msg: str) -> None:
     return None
 
@@ -181,7 +191,7 @@ def test_resolve_init_weights_source_priority(tmp_path: Path, monkeypatch) -> No
         return raw
 
     # patch 面 = `remote.download`（`resolve_blob` → `download_blob` 是组内互调）。
-    monkeypatch.setattr(download_mod, "download_blob", _dl)
+    _set(monkeypatch, download_mod, download_blob=_dl)
     path3, src3, wire3 = _resolve(_job(tmp_path, "w3/job"), fp)
     assert (src3, wire3) == ("download", len(raw))
     assert seen == [BLOB_INIT], f"下载路径只该走 name=init（实得 {seen}）"
@@ -206,7 +216,7 @@ def test_resolve_init_weights_transient_is_retryable(tmp_path: Path, monkeypatch
     报成确定性失败 = `report_job_failure` 停掉一条腿（§3.2 的失败分类红线）。
     """
     # patch 面 = `remote.download`（见模块头「patch 面」那一条）。
-    monkeypatch.setattr(download_mod, "download_blob", lambda *_a, **_k: b"wrong-bytes")
+    _set(monkeypatch, download_mod, download_blob=lambda *_a, **_k: b"wrong-bytes")
     with pytest.raises(RetryableError):
         _resolve(_job(tmp_path, "job"), "a" * 64)
 
@@ -221,7 +231,7 @@ def test_resolve_init_weights_legacy_tar_without_init_blob(tmp_path: Path, monke
     def _400(*_a, **_k):
         raise ProtocolError("blob init: HTTP 400")
 
-    monkeypatch.setattr(download_mod, "download_blob", _400)
+    _set(monkeypatch, download_mod, download_blob=_400)
     path, src, wire = _resolve(_job(tmp_path, "job"), "b" * 64)
     assert (path, src, wire) == (None, "none", 0)
 
@@ -276,7 +286,7 @@ def test_resolve_init_weights_sentinel_sha_skips_blobs(tmp_path: Path, monkeypat
         calls.append("called")
         raise AssertionError("哨兵 sha 下不许碰 blob 路径")
 
-    monkeypatch.setattr(worker_mod, "download_blob", _boom)
+    _set(monkeypatch, worker_mod, download_blob=_boom)
     for fp in ("", "bc", "deadbeef", "A" * 64):
         assert _resolve(_job(tmp_path, f"job_{fp or 'empty'}"), fp) == (None, "none", 0), fp
     assert calls == []

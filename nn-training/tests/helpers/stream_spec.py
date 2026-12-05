@@ -93,10 +93,10 @@ class Course:
     """最小课程替身：只回答「这一关的自定义 stageJson」（`worker.plan.stage_json_of` 的契约）。"""
 
     def __init__(self, stage_json: dict[int, str] | None = None) -> None:
-        self._m = dict(stage_json or {})
+        self.stage_map = dict(stage_json or {})
 
     def stage_json(self, stage: int) -> str:
-        return str(self._m.get(int(stage), ""))
+        return str(self.stage_map.get(int(stage), ""))
 
 
 def build_spec(

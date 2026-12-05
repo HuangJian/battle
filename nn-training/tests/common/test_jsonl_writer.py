@@ -27,28 +27,38 @@ import common.fs
 import worker.agent_meta
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _TrackedFile:
     """`with open(...) as f` 的透明代理：退出时关闭真句柄并递减并发计数。"""
 
     def __init__(self, f: Any, on_exit: Callable[[], None]) -> None:
-        self._f = f
-        self._on_exit = on_exit
-        self._done = False
+        self.handle = f
+        self.on_exit = on_exit
+        self.done = False
 
     def __enter__(self) -> Any:
-        self._f.__enter__()
-        return self._f
+        self.handle.__enter__()
+        return self.handle
 
     def __exit__(self, *exc: Any) -> Any:
         try:
-            return self._f.__exit__(*exc)
+            return self.handle.__exit__(*exc)
         finally:
-            if not self._done:
-                self._done = True
-                self._on_exit()
+            if not self.done:
+                self.done = True
+                self.on_exit()
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._f, name)
+        return getattr(self.handle, name)
 
 
 def _track_append_handles(monkeypatch, path: Path, *, hold_sec: float = 0.02) -> dict:
@@ -77,7 +87,7 @@ def _track_append_handles(monkeypatch, path: Path, *, hold_sec: float = 0.02) ->
             return _TrackedFile(f, _release)
         return f
 
-    monkeypatch.setattr(builtins, "open", fake_open)
+    _set(monkeypatch, builtins, open=fake_open)
     return state
 
 
@@ -133,7 +143,7 @@ def test_write_error_reaches_caller_and_writer_keeps_running(tmp_path, monkeypat
                 raise PermissionError(13, "被别的句柄占着")
         return real_open(file, mode, *args, **kwargs)
 
-    monkeypatch.setattr(builtins, "open", flaky_open)
+    _set(monkeypatch, builtins, open=flaky_open)
     with pytest.raises(OSError):
         common.fs.append_jsonl(path, {"i": 0})
     common.fs.append_jsonl(path, {"i": 1})

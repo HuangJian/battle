@@ -31,6 +31,16 @@ import trainer.batch_eval as be
 import trainer.batch_runner as br
 import trainer.batch_store as bs
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 EVAL_PATH = ROOT / "trainer" / "batch_eval.py"
 EVAL_SRC = EVAL_PATH.read_text(encoding="utf-8")
 TREE = ast.parse(EVAL_SRC)
@@ -221,7 +231,7 @@ def _stub_dispatch(monkeypatch):
         calls.append(a)
         return threading.Thread(target=lambda: None, name="fake-unit")
 
-    monkeypatch.setattr(be, "dispatch_batch_bg", fake)
+    _set(monkeypatch, be, dispatch_batch_bg=fake)
     return calls
 
 
@@ -329,7 +339,7 @@ def test_a_batch_whose_filter_matches_no_unit_is_not_left_silent(tmp_path, monke
         course="c4", rung_from="c4l1", ckpt=w, ladder_pos=0, only_rungs=["nope"]
     )
     lines: list[str] = []
-    monkeypatch.setattr(be, "log", lines.append)
+    _set(monkeypatch, be, log=lines.append)
     calls = _stub_dispatch(monkeypatch)
 
     assert _call(tmp_path, rl_path=w) is None

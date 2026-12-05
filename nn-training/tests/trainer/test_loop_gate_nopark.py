@@ -21,6 +21,17 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tests.trainer.guard_fixtures import GuardHost
+from trainer import loop_guards as lg
+
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 
 def _fake(hub: str = "http://hub", token: str = "tok", jsonl: Path | None = None) -> GuardHost:
@@ -50,7 +61,7 @@ def halt_calls(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
         calls.append(halt)
         return True
 
-    monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
+    _set(monkeypatch, lg, set_cloud_halt=_fake_set)
     return calls
 
 
@@ -122,7 +133,7 @@ def test_halt_carries_process_course_identity(
         seen.append(course)
         return True
 
-    monkeypatch.setattr("trainer.loop_guards.set_cloud_halt", _fake_set, raising=True)
+    _set(monkeypatch, lg, set_cloud_halt=_fake_set)
     monkeypatch.setenv("RL_COURSE_NAME", "  x1-rebirth-a2  ")
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
     fake.gate._apply_verdict(3, _res("REMEDIATE"))

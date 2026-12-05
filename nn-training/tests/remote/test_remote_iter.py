@@ -2015,9 +2015,9 @@ class _IterStub:
         self.jsonl_path.write_text("", encoding="utf-8")
         self.leg_abort = False
         self.remote_fail = RemoteFailPolicy(self)
-        self._node_rollout = True
-        self._report: dict = {}
-        self._node_rollout_sec: float | None = None
+        self.node_rollout = True
+        self.report: dict = {}
+        self.node_rollout_sec: float | None = None
         self.ledger_fields: dict[str, object] = {}
         self.calls = 0
         self.exc = exc
@@ -2046,17 +2046,9 @@ class _IterStub:
     def _abort_node_failure(self, it: int, e: BaseException, *, where: str) -> None:
         self.remote_fail.abort_node_failure(it, e, where=where)
 
-    @property
-    def node_rollout_sec(self) -> float | None:
-        return self._node_rollout_sec
-
-    @property
-    def report(self) -> dict:
-        return self._report
-
     def land_remote_iter(self, report: dict, node_rollout_sec: float) -> None:
-        self._report = report
-        self._node_rollout_sec = node_rollout_sec
+        self.report = report
+        self.node_rollout_sec = node_rollout_sec
         self.land_iter_ledger({"_rollout_sec": node_rollout_sec})
 
     def land_iter_ledger(self, fields: dict[str, object]) -> None:

@@ -36,22 +36,27 @@ from tests.helpers.worker_loop_fixtures import job, patch_hub, run_loop
 from worker import iter_rollout as _iter_rollout
 
 
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是 job 控制面与
+# `worker.run_job` 这两个公开注入点。
+def _set(monkeypatch: pytest.MonkeyPatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 def test_reap_stall_is_retried_immediately_and_never_reported_as_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """机器级停滞 ⇒ 还租约 + **立即**重领（不睡）；**不**报确定性失败（那会停腿、停云机）。"""
     patch_hub(monkeypatch, [job("j1"), job("j2")])
     released: list[tuple[str, str]] = []
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         JR,
-        "release_job",
-        lambda base, tok, jid, lease, log=None: released.append((jid, lease)),
-        raising=True,
+        release_job=lambda base, tok, jid, lease, log=None: released.append((jid, lease)),
     )
     reported: list[str] = []
-    monkeypatch.setattr(
-        JR, "report_job_failure", lambda base, tok, jid, *a, **k: reported.append(jid), raising=True
-    )
+    _set(monkeypatch, JR, report_job_failure=lambda base, tok, jid, *a, **k: reported.append(jid))
     records: list[tuple[str, float]] = []
     logs: list[str] = []
     wall = run_loop(
@@ -87,11 +92,9 @@ def test_repeated_stalls_keep_being_reclaimed(tmp_path: Path, monkeypatch: pytes
     """
     # 同一份 job 被连着领 3 次（每次都停滞），第 4 次领到时它好了。
     patch_hub(monkeypatch, [job("j1"), job("j1"), job("j1"), job("j1"), job("j2")])
-    monkeypatch.setattr(JR, "release_job", lambda *a, **k: None, raising=True)
+    _set(monkeypatch, JR, release_job=lambda *a, **k: None)
     reported: list[str] = []
-    monkeypatch.setattr(
-        JR, "report_job_failure", lambda base, tok, jid, *a, **k: reported.append(jid), raising=True
-    )
+    _set(monkeypatch, JR, report_job_failure=lambda base, tok, jid, *a, **k: reported.append(jid))
     stall = _iter_rollout.UnreapableChildError("rollout 单局超时（5.0s > 硬顶 5s）：s0/d0；收不了尸")
     state = {"n": 0}
     records: list[tuple[str, float]] = []
@@ -107,7 +110,7 @@ def test_repeated_stalls_keep_being_reclaimed(tmp_path: Path, monkeypatch: pytes
             raise stall
         return {"job_id": jid}
 
-    monkeypatch.setattr(W, "run_job", _run_job, raising=True)
+    _set(monkeypatch, W, run_job=_run_job)
     t0 = time.time()
     W.worker_loop(
         WorkerLoopSpec(
@@ -134,7 +137,7 @@ def test_plain_transient_failure_still_reclaims_immediately(
 ) -> None:
     """对照腿：普通瞬时失败照旧立即重领（2026-09-05 起的既有语义，本次没动）。"""
     patch_hub(monkeypatch, [job("j1"), job("j2")])
-    monkeypatch.setattr(JR, "release_job", lambda *a, **k: None, raising=True)
+    _set(monkeypatch, JR, release_job=lambda *a, **k: None)
     records: list[tuple[str, float]] = []
     wall = run_loop(
         tmp_path,

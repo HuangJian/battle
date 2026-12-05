@@ -15,6 +15,16 @@ from worker.cmd import RolloutCmdSpec, build_rollout_cmd
 from worker.config import CourseConfig, corpus_identity_fp
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _course(**kw) -> CourseConfig:
     return CourseConfig(name="k5", mode="per-tick", **kw)
 
@@ -100,7 +110,7 @@ def test_fetch_task_encodes_k(monkeypatch) -> None:
         seen["url"] = url
         raise _BoomError()
 
-    monkeypatch.setattr(common.distribution, "node_request", fake_request)
+    _set(monkeypatch, common.distribution, node_request=fake_request)
     # node_request 的异常会被包成 DistError——URL 已在抛错前捕获，断它即可。
     with pytest.raises(common.distribution.DistError):
         common.task_client.fetch_task(
@@ -134,8 +144,8 @@ def test_poll_url_keeps_gate_components(monkeypatch) -> None:
         seen["url"] = url
         return 202, b'{"status": "running"}'
 
-    monkeypatch.setattr(common.distribution, "node_request", fake_request)
-    monkeypatch.setattr(common.task_client, "POLL_MIN_BUDGET_SEC", 0.05)
+    _set(monkeypatch, common.distribution, node_request=fake_request)
+    _set(monkeypatch, common.task_client, POLL_MIN_BUDGET_SEC=0.05)
     with pytest.raises(common.distribution.DistError):
         common.task_client._poll_result(
             "http://node",

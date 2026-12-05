@@ -10,6 +10,16 @@ import common.distribution as dist
 import common.task_client as task
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def test_task_key_matches_agent_vectors() -> None:
     """固定向量与 tools/agent/tests 的 taskKey 用例逐字节一致。"""
     assert (
@@ -223,7 +233,7 @@ def test_cancel_task_posts_key(monkeypatch) -> None:
         calls.append((url, auth_key, timeout, data, headers, method))
         return 200, b"{}"
 
-    monkeypatch.setattr(dist, "node_request", fake_request)
+    _set(monkeypatch, dist, node_request=fake_request)
     assert task.cancel_task("http://node:1/", "secret", "it1:rollout:rollout:0:1", 2.0)
     url, auth_key, timeout, data, headers, method = calls[0]
     assert url == "http://node:1/v1/cancel"
@@ -238,10 +248,10 @@ def test_cancel_task_is_quiet_on_error(monkeypatch) -> None:
     def boom(*_a, **_kw):
         raise OSError("node down")
 
-    monkeypatch.setattr(dist, "node_request", boom)
+    _set(monkeypatch, dist, node_request=boom)
     assert task.cancel_task("http://node:1", "secret", "key") is False
 
-    monkeypatch.setattr(dist, "node_request", lambda *_a, **_kw: (404, b""))
+    _set(monkeypatch, dist, node_request=lambda *_a, **_kw: (404, b""))
     assert task.cancel_task("http://node:1", "secret", "key") is False
 
 

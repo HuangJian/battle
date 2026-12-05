@@ -28,6 +28,16 @@ if str(ROOT) not in sys.path:
 from common.errors import ProtocolError
 from remote import replay_corpus as rc
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 CONV = """\
 import sys, json
 from pathlib import Path
@@ -68,7 +78,7 @@ def _job(tmp_path: Path, n_shards: int = 2, *, converter: bytes | None = None) -
 @pytest.fixture(autouse=True)
 def _python_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     """把 JS 运行时换成本测试的 python（假转换器是 .py；编排面与运行时无关）。"""
-    monkeypatch.setattr(rc, "resolve_js_runtime", lambda: sys.executable)
+    _set(monkeypatch, rc, resolve_js_runtime=lambda: sys.executable)
 
 
 def test_converter_identity_is_a_hard_gate(tmp_path: Path) -> None:
@@ -152,7 +162,7 @@ def test_fallback_warns_loudly_and_primary_stays_quiet(
     rc.convert_replay_corpus(job, shards, man, workers=2, log=logs2.append)
     assert len([ln for ln in logs2 if ln.startswith("WARN replay 转换在 ")]) == 1
     # 主运行时（bun）档：全部命中标记 ⇒ 不跑子进程，日志里一条 WARN 都不许有。
-    monkeypatch.setattr(rc, "resolve_js_runtime", lambda: "bun")
+    _set(monkeypatch, rc, resolve_js_runtime=lambda: "bun")
     logs3: list[str] = []
     rc.convert_replay_corpus(job, shards, man, workers=2, log=logs3.append)
     assert [ln for ln in logs3 if ln.startswith("WARN")] == []
@@ -187,11 +197,11 @@ def test_ensure_payload_carries_replay_readout(tmp_path: Path, monkeypatch) -> N
     landed = dl.PayloadLanded(
         payload_nbytes=1, job_dir=job, shard_dirs=[], dl_sec=0.0, unpack_sec=0.0
     )
-    monkeypatch.setattr(dl, "ensure_payload_raw", lambda *_a, **_k: landed)
-    monkeypatch.setattr(
+    _set(monkeypatch, dl, ensure_payload_raw=lambda *_a, **_k: landed)
+    _set(
+        monkeypatch,
         rc,
-        "prepass",
-        lambda *_a, **_k: {"corpus_fmt": "replay", "sec": 1.2, "convert_jobs": 3},
+        prepass=lambda *_a, **_k: {"corpus_fmt": "replay", "sec": 1.2, "convert_jobs": 3},
     )
     got = dl._ensure_payload(
         dl.PayloadAsk(
@@ -205,7 +215,7 @@ def test_ensure_payload_carries_replay_readout(tmp_path: Path, monkeypatch) -> N
     assert got.replay is not None
     assert got.replay["corpus_fmt"] == "replay" and got.replay["convert_jobs"] == 3
     # full：prepass 返回 None ⇒ landed.replay 保持 None（旧行为）。
-    monkeypatch.setattr(rc, "prepass", lambda *_a, **_k: None)
+    _set(monkeypatch, rc, prepass=lambda *_a, **_k: None)
     got_full = dl._ensure_payload(
         dl.PayloadAsk(
             base_url="u",

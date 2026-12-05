@@ -51,7 +51,7 @@ def _prepare_main(monkeypatch: pytest.MonkeyPatch, root: Path, *extra: str) -> P
         machine=lambda: "x86_64",
         python_version=lambda: "3.12.0",
     )
-    monkeypatch.setattr(sys, "argv", ["bootstrap.py", "--variant", "cpu", *extra])
+    _patch(monkeypatch, sys, argv=["bootstrap.py", "--variant", "cpu", *extra])
     return vpy
 
 

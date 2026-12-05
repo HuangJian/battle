@@ -41,6 +41,16 @@ from worker.greedy_quota import (
 from worker.loop_round import COLLECT_NODE
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _shard(root: Path, stage: int, seed: int, outcome: str, n: int, *, greedy: bool) -> Path:
     d = root / f"rl_s{stage}_seed{seed}"
     d.mkdir(parents=True, exist_ok=True)
@@ -201,7 +211,7 @@ class _Gate:
 class _NodeLoop:
     """node 腿的最小脚手架：字段与旧 `SimpleNamespace` 一致，另带 `greedy_view()`。"""
 
-    _remote_iter: Any
+    remote_iter: Any
     args: Any
 
     def __init__(self) -> None:
@@ -214,7 +224,7 @@ class _NodeLoop:
 def _node_loop(gq: dict) -> _NodeLoop:
     loop = _NodeLoop()
     loop.args = SimpleNamespace(greedy_quota=gq)
-    loop._remote_iter = lambda it, pairs: None
+    loop.remote_iter = lambda it, pairs: None
     # 上一轮残留：node 分支不跑采集，但发布相位仍会读这三个槽位。
     loop.volume._greedy_plan = cast(Any, {"stale": True})
     loop.volume._greedy_stats = {"stale": True}
@@ -231,8 +241,8 @@ def _patch_node_round(monkeypatch: pytest.MonkeyPatch) -> None:
     import trainer.loop_round_steps as rsteps
     import worker.cmd as wcmd
 
-    monkeypatch.setattr(rsteps, "eval_gate", lambda: _Gate())
-    monkeypatch.setattr(wcmd, "course_fp_for_args", lambda args: "fp")
+    _set(monkeypatch, rsteps, eval_gate=lambda: _Gate())
+    _set(monkeypatch, wcmd, course_fp_for_args=lambda args: "fp")
 
 
 def test_node_path_accepts_active_greedy_quota(

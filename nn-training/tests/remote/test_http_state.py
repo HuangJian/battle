@@ -15,6 +15,16 @@ import urllib.request
 import remote.http as http_mod
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def test_opener_is_built_once_and_reused(monkeypatch) -> None:
     built: list[int] = []
     real = urllib.request.build_opener
@@ -23,7 +33,7 @@ def test_opener_is_built_once_and_reused(monkeypatch) -> None:
         built.append(1)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(urllib.request, "build_opener", _counting)
+    _set(monkeypatch, urllib.request, build_opener=_counting)
     monkeypatch.delenv("http_proxy", raising=False)
     monkeypatch.delenv("HTTP_PROXY", raising=False)
     monkeypatch.delenv("https_proxy", raising=False)
@@ -39,7 +49,7 @@ def test_opener_reset_rebuilds_and_repicks_env(monkeypatch) -> None:
     """`reset()` 是「下次重建」的唯一入口：改完代理 env 要 reset 才生效（旧语义逐字保留）。"""
     for k in ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    _set(monkeypatch, urllib.request, getproxies=lambda: {})
     openers = http_mod.ProxyOpeners()
     direct = openers.get()
     monkeypatch.setenv("http_proxy", "http://proxy.invalid:1")

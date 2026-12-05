@@ -10,6 +10,16 @@ import pytest
 
 from tests.tools.probe_loader import load_probe
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 WJ = cast(ModuleType, load_probe("wave2_judge"))
 
 
@@ -76,10 +86,10 @@ def _prepare(
     ledgers = {it: tmp_path / f"judge-it{it}" / "eval_log.jsonl" for it in WJ.ITS}
     daily = {arm: tmp_path / arm / "daily" / "eval_log.jsonl" for arm in WJ.ARMS}
     wmap = {f"{arm}-it{it}": (arm, it) for arm in WJ.ARMS for it in WJ.ITS}
-    monkeypatch.setattr(WJ, "ROOT", tmp_path)
-    monkeypatch.setattr(WJ, "LEDGERS", ledgers)
-    monkeypatch.setattr(WJ, "DAILY_LEDGER", daily)
-    monkeypatch.setattr(WJ, "key_map", lambda: (wmap, []))
+    _set(monkeypatch, WJ, ROOT=tmp_path)
+    _set(monkeypatch, WJ, LEDGERS=ledgers)
+    _set(monkeypatch, WJ, DAILY_LEDGER=daily)
+    _set(monkeypatch, WJ, key_map=lambda: (wmap, []))
     if variant == "missing":
         return 0
 

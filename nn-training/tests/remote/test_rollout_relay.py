@@ -30,14 +30,20 @@ import pytest
 
 from common import net_http
 from remote import rollout_relay as rr
-from remote.rollout_relay import RelayChannel, RelayLink, RelayUnreachable, _forward, probe_hub
+from remote.rollout_relay import (
+    RelayChannel,
+    RelayLink,
+    RelayUnreachable,
+    forward_request,
+    probe_hub,
+)
 from tests.helpers.http_server import serve_fast
 from tests.subproc_util import DeadPort, dead_port, free_port
 
 
-# P0-8 第一百五十二刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
-# （`RelayPorts` 装配、`_route_open`、`RelayLink` 的 `_worker`/`start`/`wait_local_port`、
-# 实例上的 `_post_reply`）。
+# P0-8 第一百五十二刀：本文件的批量装配点。直接打桩只剩公开缝：`RelayPorts` 装配、
+# 公开 `route_open`（一条请求怎么发）、公开 `RelayLink.worker_loop` / `post_reply`
+# （第一百六十刀：私有名改公开，不再打私有名）。
 def _set(monkeypatch, target, **over):
     """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
     for name, value in over.items():
@@ -251,7 +257,7 @@ def test_forward_keeps_agent_4xx_as_reply() -> None:
     agent_log: dict = {}
     agent_srv, agent_port = _fake_agent(agent_log)
     try:
-        resp = _forward(
+        resp = forward_request(
             agent_port,
             {"method": "GET", "path": "/v1/cancel", "headers": {"Authorization": "Bearer k"}},
         )
@@ -266,7 +272,9 @@ def test_forward_reports_unreachable_agent_as_502() -> None:
     # 端口不通用 `dead_port()`（接受即 RST）：Windows 上连闭端口是 timeout 而非 refused，
     # 旧写法让本条白等 2s（见 `tests/subproc_util.py::DeadPort`）。
     with dead_port() as closed_port:
-        resp = _forward(closed_port, {"method": "GET", "path": "/v1/ping", "headers": {}})
+        resp = forward_request(
+            closed_port, {"method": "GET", "path": "/v1/ping", "headers": {}}
+        )
     assert resp["status"] == 502
     # 体里必须是一条可读的 failure 说明（结构判据，不抠字面）
     assert isinstance(json.loads(base64.b64decode(resp["body_b64"])).get("error"), str)
@@ -497,10 +505,9 @@ def test_gateway_codes_are_not_treated_as_reachable(monkeypatch: pytest.MonkeyPa
         def __exit__(self, *_a: object) -> None:
             return None
 
-    # 这五处是**文档明确延期的私有锚点**（G19 基线 `test_rollout_relay.py: 5`）：
-    # 它们必须保持字面 `monkeypatch.setattr(obj, "_名", …)`，让「测试打私有名」的闸
-    # 继续看见存量；收口成 `_set(...)` 会把它藏进 kwargs、把延期项伪装成已清。
-    monkeypatch.setattr(rr, "_route_open", lambda route, req, timeout: _Gateway())
+    # 公开缝 `route_open`（P0-8 第一百六十刀）：一条请求怎么发由用例替换，
+    # 不再把 `rr._route_open` 这个私有名冻结成 API。
+    monkeypatch.setattr(rr, "route_open", lambda route, req, timeout: _Gateway())
     verdict, _human = rr._probe_one_route("inherit", "http://x/", "t", 1.0)
     assert verdict == "gateway-502", verdict
     assert rr._pick_route({"routes": {"inherit": "gateway-502"}}) == "", "网关腿不能被钉住"
@@ -638,7 +645,8 @@ def test_new_link_sweeps_before_polling(monkeypatch: pytest.MonkeyPatch) -> None
         return 0
 
     _ports(monkeypatch, stop_stale_links=_count_sweep)
-    monkeypatch.setattr(rr.RelayLink, "_worker", lambda self: None)  # 线程空转即退，不碰网络
+    # 公开缝：这一道线程怎么跑（空转即退，不碰网络）。
+    monkeypatch.setattr(rr.RelayLink, "worker_loop", lambda self: None)
     link = RelayLink(
         hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9, log=lambda _m: None
     )
@@ -966,19 +974,19 @@ def test_relay_lanes_follow_agent_workers() -> None:
 def test_reply_delivery_retries_gateway_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     """CF 偶发 502/530 时回执要重发：丢一条 = 一整局白跑（hub 侧等到超时再回队重算）。"""
     logs: list[str] = []
-    link = RelayLink(
-        hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
-        log=logs.append, workers=1,
-    )
     calls: list[str] = []
 
-    def _flaky(rid: str, resp: dict) -> None:
+    def _flaky(rid: str, resp: rr.RelayReply) -> None:
         calls.append(rid)
         if len(calls) < 3:
             raise urllib.error.HTTPError("u", 502, "bad gateway", {}, None)  # ty: ignore[invalid-argument-type]
 
     _ports(monkeypatch, reply_retry_sec=0.0)
-    monkeypatch.setattr(link, "_post_reply", _flaky)
+    link = RelayLink(
+        hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
+        log=logs.append, workers=1,
+    )
+    monkeypatch.setattr(link, "post_reply", _flaky)  # 公开缝：发送步骤本身
     link._deliver("r1", {"status": 200, "headers": {}, "body_b64": ""})
     assert len(calls) == 3, calls
     assert link.errors == 0
@@ -988,18 +996,18 @@ def test_reply_delivery_retries_gateway_errors(monkeypatch: pytest.MonkeyPatch) 
 def test_reply_delivery_does_not_retry_permanent_4xx(monkeypatch: pytest.MonkeyPatch) -> None:
     """401/404 是确定性失败（令牌不对 / hub 没升级）：重发只会把同一条错误刷三遍。"""
     logs: list[str] = []
-    link = RelayLink(
-        hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
-        log=logs.append, workers=1,
-    )
     calls: list[str] = []
 
-    def _denied(rid: str, resp: dict) -> None:
+    def _denied(rid: str, resp: rr.RelayReply) -> None:
         calls.append(rid)
         raise urllib.error.HTTPError("u", 401, "unauthorized", {}, None)  # ty: ignore[invalid-argument-type]
 
     _ports(monkeypatch, reply_retry_sec=0.0)
-    monkeypatch.setattr(link, "_post_reply", _denied)
+    link = RelayLink(
+        hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
+        log=logs.append, workers=1,
+    )
+    monkeypatch.setattr(link, "post_reply", _denied)  # 公开缝：发送步骤本身
     link._deliver("r1", {"status": 200, "headers": {}, "body_b64": ""})
     assert len(calls) == 1, calls
     assert link.errors == 1
@@ -1011,18 +1019,18 @@ def test_reply_delivery_gives_up_after_budget_and_logs_once(
 ) -> None:
     """真断了（三次都失败）⇒ 一次错误 + 一行日志，不刷屏；调用方那一侧的超时语义不变。"""
     logs: list[str] = []
-    link = RelayLink(
-        hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
-        log=logs.append, workers=1,
-    )
     calls: list[str] = []
 
-    def _down(rid: str, resp: dict) -> None:
+    def _down(rid: str, resp: rr.RelayReply) -> None:
         calls.append(rid)
         raise urllib.error.URLError(TimeoutError("timed out"))
 
     _ports(monkeypatch, reply_retry_sec=0.0)
-    monkeypatch.setattr(link, "_post_reply", _down)
+    link = RelayLink(
+        hub_url="http://127.0.0.1:9", token="t", node_id="n1", agent_port=9,
+        log=logs.append, workers=1,
+    )
+    monkeypatch.setattr(link, "post_reply", _down)  # 公开缝：发送步骤本身
     link._deliver("r1", {"status": 200, "headers": {}, "body_b64": ""})
     assert len(calls) == rr.REPLY_TRIES, calls
     assert link.errors == 1

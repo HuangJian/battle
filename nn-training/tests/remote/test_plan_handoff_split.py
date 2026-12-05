@@ -30,6 +30,16 @@ from common.protocol import ProtocolError
 from remote.artifacts import sha256_bytes
 from worker.plan import PlanSpec, build_plan, dump_plan
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 HANDOFF_FILE = ROOT / "remote" / "plan_handoff.py"
 ENGINE_FILE = ROOT / "remote" / "plan_run.py"
 ENTRY_FILE = ROOT / "remote" / "run_loop.py"
@@ -293,9 +303,9 @@ def test_eval_alternate_wait_dual_namespace(monkeypatch: pytest.MonkeyPatch) -> 
     """两个读点分家：patch 一处**不动**另一处（`test_offline_eval_wiring` 打的是引擎家）。"""
     assert plan_run_mod.EVAL_ALTERNATE_WAIT_SEC is handoff_mod.EVAL_ALTERNATE_WAIT_SEC
     assert float(handoff_mod.EVAL_ALTERNATE_WAIT_SEC) == 300.0
-    monkeypatch.setattr(plan_run_mod, "EVAL_ALTERNATE_WAIT_SEC", 0.3)
+    _set(monkeypatch, plan_run_mod, EVAL_ALTERNATE_WAIT_SEC=0.3)
     assert float(handoff_mod.EVAL_ALTERNATE_WAIT_SEC) == 300.0  # 打引擎家 ⇒ 交接面读者不受影响
-    monkeypatch.setattr(handoff_mod, "EVAL_ALTERNATE_WAIT_SEC", 1.5)
+    _set(monkeypatch, handoff_mod, EVAL_ALTERNATE_WAIT_SEC=1.5)
     assert float(plan_run_mod.EVAL_ALTERNATE_WAIT_SEC) == 0.3  # 打交接面 ⇒ 引擎读者不受影响
 
 

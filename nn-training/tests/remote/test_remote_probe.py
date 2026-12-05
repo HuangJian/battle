@@ -38,6 +38,16 @@ from remote.hub_client import (
 )
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _FakeHTTP:
     """底层 HTTP 的记账假件：`push()` 预置响应，`seen` 记录每次请求的 (路径, 超时)。
 
@@ -65,7 +75,7 @@ def http(monkeypatch: pytest.MonkeyPatch) -> _FakeHTTP:
 
     # ★ 注入点 = HTTP 面的所有者（S5 第五刀：`_request` 已下沉 `remote.hub_http`）。
     # 旧家的 `hub_client._request` 是**转发名**，照它打补丁不会影响宿主函数。
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, hub_http, WIRE=PortPair(fake_request))
     return fake
 
 
@@ -99,7 +109,7 @@ def test_network_error_is_transient(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*a: object, **kw: Any):
         raise OSError("tunnel i/o timeout")
 
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(boom))
+    _set(monkeypatch, hub_http, WIRE=PortPair(boom))
     res = probe_job_result("http://h", "t", "j1")
     assert res.state == PROBE_TRANSIENT and "OSError" in res.detail
 

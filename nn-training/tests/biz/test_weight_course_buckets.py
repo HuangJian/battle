@@ -41,8 +41,8 @@ class _Recorder:
 
     def __init__(self, get_status: int = 200, get_body: dict | None = None) -> None:
         self.calls: list[dict] = []
-        self._get_status = get_status
-        self._get_body = get_body if get_body is not None else {"cached": False}
+        self.get_status = get_status
+        self.get_body = get_body if get_body is not None else {"cached": False}
 
     def __call__(
         self,
@@ -57,7 +57,7 @@ class _Recorder:
             {"method": method, "url": url, "headers": dict(headers or {}), "data": data}
         )
         if method == "GET":
-            return self._get_status, json.dumps(self._get_body).encode("utf-8")
+            return self.get_status, json.dumps(self.get_body).encode("utf-8")
         return 200, json.dumps({"cache": "purged"}).encode("utf-8")
 
     @property

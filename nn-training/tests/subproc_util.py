@@ -129,20 +129,20 @@ class DeadPort:
     """
 
     def __init__(self, host: str = "127.0.0.1") -> None:
-        self._host = host
-        self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._srv.bind((host, 0))
-        self._srv.listen(64)
-        self.port = int(self._srv.getsockname()[1])
-        self._stop = threading.Event()
-        self._th = threading.Thread(target=self._reject, daemon=True, name=f"dead-port:{self.port}")
-        self._th.start()
+        self.host = host
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.srv.bind((host, 0))
+        self.srv.listen(64)
+        self.port = int(self.srv.getsockname()[1])
+        self.stop = threading.Event()
+        self.th = threading.Thread(target=self._reject, daemon=True, name=f"dead-port:{self.port}")
+        self.th.start()
 
     def _reject(self) -> None:
-        while not self._stop.is_set():
+        while not self.stop.is_set():
             try:
-                conn, _ = self._srv.accept()
+                conn, _ = self.srv.accept()
             except OSError:
                 return
             try:
@@ -152,16 +152,16 @@ class DeadPort:
                 pass
 
     def close(self) -> None:
-        self._stop.set()
+        self.stop.set()
         # 自连一次把阻塞在 `accept()` 的线程叫醒 —— 只 `close()` 监听套接字在 Windows 上叫不醒它。
         try:
-            with socket.create_connection((self._host, self.port), timeout=1.0):
+            with socket.create_connection((self.host, self.port), timeout=1.0):
                 pass
         except OSError:
             pass
-        self._th.join(timeout=2.0)
+        self.th.join(timeout=2.0)
         try:
-            self._srv.close()
+            self.srv.close()
         except OSError:
             pass
 
@@ -226,16 +226,16 @@ class _Drain(threading.Thread):
 
     def __init__(self, proc: subprocess.Popen[str], lines: list[str]) -> None:
         super().__init__(daemon=True)
-        self._proc = proc
-        self._lines = lines
+        self.proc = proc
+        self.lines = lines
 
     def run(self) -> None:
-        out = self._proc.stdout
+        out = self.proc.stdout
         if out is None:
             return
         try:
             for line in out:
-                self._lines.append(line.rstrip("\n"))
+                self.lines.append(line.rstrip("\n"))
         except Exception:  # 子进程被杀 / 管道被关：诊断面绝不能再抛
             return
 

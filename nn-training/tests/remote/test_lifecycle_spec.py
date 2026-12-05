@@ -20,6 +20,16 @@ import pytest
 from remote import lifecycle as LC
 from remote.lifecycle import LIFECYCLE_COMPONENT, Lifecycle, LifecycleSpec
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 字段表（按声明顺序；前三位 = 旧的位置面）。
 FIELDS = [
     "base_url",
@@ -44,8 +54,8 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
         box.append({"url": base, "token": token, **payload})
         return True
 
-    monkeypatch.setattr(LC, "post_error", _post)
-    monkeypatch.setattr(LC, "report_error", lambda spec: box.append(dict(vars(spec))))
+    _set(monkeypatch, LC, post_error=_post)
+    _set(monkeypatch, LC, report_error=lambda spec: box.append(dict(vars(spec))))
     return box
 
 

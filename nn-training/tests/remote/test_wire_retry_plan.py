@@ -18,6 +18,16 @@ from remote.bulk_sched import BULK_P1_CRITICAL, BULK_P2_PREFETCH, BulkPreemptErr
 from remote.http import Attempt, RetryAction, RetryState, WireGet, plan_after
 from remote.wire import WireSlowError
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 记账函数 → 记录器上的**公开**字段名（断言不读私有键，G5 口径）。
 LEDGER = {
     "_wire_note_preempt": "preempt",
@@ -34,25 +44,25 @@ def seen(monkeypatch):
     calls = types.SimpleNamespace(
         preempt=[], failed=[], reroll=[], resend=[], add=[], rate=[]
     )
-    for name, attr in LEDGER.items():
-        monkeypatch.setattr(
-            http, name, (lambda a: lambda *args: getattr(calls, a).append(args))(attr)
-        )
+    _set(
+        monkeypatch,
+        http,
+        **{
+            name: (lambda a: lambda *args: getattr(calls, a).append(args))(attr)
+            for name, attr in LEDGER.items()
+        },
+    )
     # `_wire_add` 不再是裸调用（P0-8 第三代）：它被 `WIRE.add` 承载 ⇒ 打公开端口，
     # 发送面保留真实现（本文件不发请求，只走 `_plan_*` 的记账分支）。
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         http,
-        "WIRE",
-        PortPair(request=http.WIRE.request, add=lambda *args: calls.add.append(args)),
+        WIRE=PortPair(request=http.WIRE.request, add=lambda *args: calls.add.append(args)),
     )
     # `_min_rate` 读的是 `remote.wire.rate_reference()` ⇒ 打公开名的替身，不动私有名。
-    monkeypatch.setattr(
-        wire, "rate_reference", lambda: types.SimpleNamespace(floor=lambda: 10_000.0)
-    )
+    _set(monkeypatch, wire, rate_reference=lambda: types.SimpleNamespace(floor=lambda: 10_000.0))
     # 假钟：决策里的记账秒数 = 105 - t_xfer(101) = 4.0，不读墙钟。
-    monkeypatch.setattr(
-        http, "time", types.SimpleNamespace(time=lambda: 105.0, sleep=lambda _s: None)
-    )
+    _set(monkeypatch, http, time=types.SimpleNamespace(time=lambda: 105.0, sleep=lambda _s: None))
     return calls
 
 
@@ -219,6 +229,6 @@ def test_planner_never_logs_or_sleeps(seen, monkeypatch):
     def forbid(_sec):
         raise AssertionError("plan_after 不许睡眠")
 
-    monkeypatch.setattr(http.time, "sleep", forbid)
+    _set(monkeypatch, http.time, sleep=forbid)
     out = plan(spec(), state(), attempt(status=200, body=b"ok"))
     assert out.action is RetryAction.DELIVER

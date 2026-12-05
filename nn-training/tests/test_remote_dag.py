@@ -38,6 +38,16 @@ if str(ROOT) not in sys.path:
 
 from tests.helpers import remote_dag as dag
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # 2026-09-29（§48）：**收集期不算整张图**。原来这里是模块级 `dag.graph()`，它用 AST
 # 扫一遍 `remote/` 下 40+ 个模块（实测 0.35s/进程，争夺态 ~0.75s）；而 `-n 12` 下**每个
 # worker 都要收集全部测试模块**，收集相又是满核串行段 ⇒ 这笔钱白堵在开跑前。
@@ -295,10 +305,10 @@ def _synth(
     hub.mkdir()
     worker = tmp_path / "worker"
     worker.mkdir()
-    monkeypatch.setattr(dag, "REMOTE_DIR", remote)
-    monkeypatch.setattr(dag, "HUB_DIR", hub)
-    monkeypatch.setattr(dag, "WORKER_DIR", worker)
-    monkeypatch.setattr(dag, "LAYERS", layers)
+    _set(monkeypatch, dag, REMOTE_DIR=remote)
+    _set(monkeypatch, dag, HUB_DIR=hub)
+    _set(monkeypatch, dag, WORKER_DIR=worker)
+    _set(monkeypatch, dag, LAYERS=layers)
 
 
 def test_detector_catches_a_top_level_cycle(tmp_path: Path, monkeypatch) -> None:
@@ -348,9 +358,7 @@ def test_detector_ignores_an_edge_the_ledger_declares_as_a_cycle(
         monkeypatch,
         layers={"remote.x": 1, "remote.y": 0},
     )
-    monkeypatch.setattr(
-        dag, "DEFERRED_CYCLES", {frozenset({"remote.x", "remote.y"}): "合成探针"}
-    )
+    _set(monkeypatch, dag, DEFERRED_CYCLES={frozenset({"remote.x", "remote.y"}): "合成探针"})
     top, deferred, _ = dag.graph()
     top_bad, deferred_bad = dag.layering_violations(top, deferred)
     assert top_bad == [] and deferred_bad == []

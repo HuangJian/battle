@@ -34,6 +34,16 @@ from worker.ppo.common import sync_scalars
 from worker.ppo.engine import ppo_update
 from worker.ppo.update_spec import TorchUpdateSpec
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 ENGINE_KEYS = {
     "policy",
     "value",
@@ -97,7 +107,7 @@ def test_single_sync_for_eight_scalars(monkeypatch) -> None:
         calls["n"] += 1
         return real(self, *a, **kw)
 
-    monkeypatch.setattr(torch.Tensor, "tolist", counting)
+    _set(monkeypatch, torch.Tensor, tolist=counting)
     out = sync_scalars({f"k{i}": torch.randn(()) for i in range(8)})
     assert len(out) == 8
     assert calls["n"] == 1, f"同步次数 {calls['n']}（应为 1）"
@@ -300,7 +310,7 @@ def test_engine_aggregate_bit_identical_to_per_item_path(monkeypatch) -> None:
         """老路径：每个标量各来一次 host 同步。"""
         return {k: float(v.detach().reshape(()).item()) for k, v in vals.items()}
 
-    monkeypatch.setattr(eng, "sync_scalars", _per_item)
+    _set(monkeypatch, eng, sync_scalars=_per_item)
     np.random.seed(9)
     torch.manual_seed(9)
     model2 = PPOStudent(NetSpec(h=8, d=1))

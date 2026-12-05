@@ -68,6 +68,16 @@ from tests.helpers.http_server import serve_fast
 from trainer.loop_core import TrainingLoop
 from trainer.loop_volume import VolumePlanner
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 假节点的 ping 门（与 dispatch.bun_version / compute_code_hash 同源）。
 _BUN = shutil.which("bun")
 
@@ -329,8 +339,8 @@ class _Loop:
     def _volume_est_samples(self) -> int:
         return TrainingLoop._volume_est_samples(cast(Any, self))
 
-    def _iteration_pairs(self, it: int) -> list[tuple[int, int]]:
-        return TrainingLoop._iteration_pairs(cast(Any, self), it)
+    def iteration_pairs(self, it: int) -> list[tuple[int, int]]:
+        return TrainingLoop.iteration_pairs(cast(Any, self), it)
 
     def _dispatch_volume_wave(
         self, it: int, pairs: list[tuple[int, int]], dist_cfg: dict | None
@@ -482,7 +492,7 @@ class _Loop:
     # （volume_waves 纯逻辑保留）。_iteration_pairs 已改为 waves=0，这里手动
     # 记「初波已跑」以兼容 wave 语义的 topup 断言。
     def run_iteration(self, cfg: dict) -> None:
-        pairs = self._iteration_pairs(self.it)
+        pairs = self.iteration_pairs(self.it)
         self.wave0 = list(pairs)
         self.volume.note_batch_done()
         self.report = self._dispatch_volume_wave(self.it, pairs, cfg)
@@ -523,7 +533,7 @@ def _env(
     先结算者赢、后到者**连 shard 目录一起退休**。默认关（配额算术不被竞速时序抖动
     影响），专项竞速用例显式打开。
     """
-    monkeypatch.setattr(common.distribution, "load_dist_config", lambda: None)
+    _set(monkeypatch, common.distribution, load_dist_config=lambda: None)
     # 预热 bun 版本：避免首 ping 在 xdist 负载下拿到 "?" 而整台节点被排除。
     _VolAgent._bun_version()
     srv = _VolServer(("127.0.0.1", 0), _VolAgent)
@@ -809,7 +819,7 @@ def test_racing_duplicates_do_not_distort_the_ledger(
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
         # 初波 16 局 / 并发 4：钉一局首派慢 0.4s，其余快局清空 pending 后 race 它。
-        srv.slow_once = {(0, loop._iteration_pairs(1)[0][1])}
+        srv.slow_once = {(0, loop.iteration_pairs(1)[0][1])}
         srv.slow_sec = 0.4
         srv.dup_hang = 0.05  # race 副本略慢 ⇒ 主副本/先返回者赢
         loop.run_iteration(cfg)
@@ -842,7 +852,7 @@ def test_racing_double_settle_never_inflates_and_quota_stays_sound(
     _add_second_node(cfg, srv)
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
-        srv.slow_once = {(0, loop._iteration_pairs(1)[0][1])}
+        srv.slow_once = {(0, loop.iteration_pairs(1)[0][1])}
         srv.slow_sec = 0.4
         srv.dup_hang = 0.0
         loop.run_iteration(cfg)
@@ -908,7 +918,7 @@ def test_dup_settle_shard_loss_is_compensated(tmp: Path, monkeypatch: pytest.Mon
     srv, cfg, _ = _env(tmp, monkeypatch, n_0=14, n_1=14)
     try:
         loop = _Loop(tmp, stages="0-1", target=200, est=14)
-        pairs = loop._iteration_pairs(1)
+        pairs = loop.iteration_pairs(1)
         loop.report = loop._dispatch_volume_wave(1, pairs, cfg)
         unique = set(srv.dispatched)
         assert len(unique) == 16, f"初波应为 8 局/关: {sorted(unique)}"
@@ -953,7 +963,7 @@ def test_racing_with_tight_budget_stops_loud_not_silent(
         lines.append(str(msg))
         real_log(str(msg))
 
-    monkeypatch.setattr(vol_mod, "log", _capture)
+    _set(monkeypatch, vol_mod, log=_capture)
     srv, cfg, _ = _env(tmp, monkeypatch, fanout=True, n_0=5, n_1=50)
     try:
         # stage 0 每局 5t（估 10 ⇒ 初波 10 局只到 50t）⇒ 两波补到 90t 后触波次上限；

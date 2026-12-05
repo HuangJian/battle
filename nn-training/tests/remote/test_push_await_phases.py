@@ -14,13 +14,22 @@
 from __future__ import annotations
 
 import json
-import threading
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 import remote.push_dispatch as pd
+
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 OK = json.dumps({"ok": True}).encode()
 QUEUED = json.dumps({"status": "queued"}).encode()
@@ -39,7 +48,7 @@ class _Clock:
 class _Resp:
     def __init__(self, status: int, body: bytes) -> None:
         self.status = status
-        self._body = body
+        self.body = body
 
     def __enter__(self) -> _Resp:
         return self
@@ -48,7 +57,34 @@ class _Resp:
         return None
 
     def read(self) -> bytes:
-        return self._body
+        return self.body
+
+
+class _Dispatcher(pd.PushDispatcher):
+    """`_await_result` 的观察面：五个回落助手用子类方法记账（不用实例私有替身）。
+
+    构造走公开 `PushDispatchSpec`（`now_fn` / `log` / `timeout_sec` 都是旋钮），
+    所以本类不再往实例上写 `_now` / `_log` / `_stop`。
+    """
+
+    def __init__(self, spec: pd.PushDispatchSpec, calls: dict[str, list[Any]]) -> None:
+        super().__init__(spec)
+        self.calls = calls
+
+    def _requeue(self, *a: Any, **k: Any) -> None:
+        self.calls["requeue"].append((a, k))
+
+    def _wait_next_poll(self, jid: str) -> None:
+        self.calls["wait"].append(jid)
+
+    def _mark_started(self, jid: str, wid: str) -> None:
+        self.calls["mark"].append((jid, wid))
+
+    def _warn_slow_result(self, *a: Any, **k: Any) -> None:
+        self.calls["warn"].append((a, k))
+
+    def _cancel_others(self, *a: Any, **k: Any) -> None:
+        self.calls["cancel"].append((a, k))
 
 
 def _dispatcher(
@@ -68,35 +104,34 @@ def _dispatcher(
         "store": [],
         "log": [],
     }
-    d = cast(Any, pd.PushDispatcher.__new__(pd.PushDispatcher))
-    d._log = calls["log"].append
-    d.timeout_sec = 2.0
-    d._stop = threading.Event()
-    d._now = clock or _Clock()
-    d.workers = SimpleNamespace(is_online=lambda _wid: online)
-    d.hub = SimpleNamespace(
-        heartbeat=lambda jid, lease: calls["heartbeat"].append((jid, lease)),
-        store_job_failure=lambda jid, rec: calls["store"].append((jid, rec)),
-        _now=lambda: 7.0,
+    d = _Dispatcher(
+        pd.PushDispatchSpec(
+            hub=SimpleNamespace(
+                heartbeat=lambda jid, lease: calls["heartbeat"].append((jid, lease)),
+                store_job_failure=lambda jid, rec: calls["store"].append((jid, rec)),
+                _now=lambda: 7.0,
+            ),
+            workers=cast(Any, SimpleNamespace(is_online=lambda _wid: online)),
+            token="",
+            timeout_sec=2.0,
+            now_fn=clock or _Clock(),
+            log=calls["log"].append,
+        ),
+        calls,
     )
-    d._requeue = lambda *a, **k: calls["requeue"].append((a, k))
-    d._wait_next_poll = lambda jid: calls["wait"].append(jid)
-    d._mark_started = lambda jid, wid: calls["mark"].append((jid, wid))
-    d._warn_slow_result = lambda *a, **k: calls["warn"].append((a, k))
-    d._cancel_others = lambda *a, **k: calls["cancel"].append((a, k))
     seq = list(responses)
     seen = [0]
 
     def opener(_req: object, timeout: float | None = None) -> _Resp:
         seen[0] += 1
         if seen[0] >= 12:
-            d._stop.set()
+            d.stop()
         item = seq.pop(0) if seq else None
         if item is None:
             raise OSError("no answer")
         return _Resp(item[0], item[1])
 
-    monkeypatch.setattr(pd.net_http, "urlopen", opener)
+    _set(monkeypatch, pd.net_http, urlopen=opener)
     return d, calls
 
 
@@ -137,7 +172,7 @@ def test_queued_202_respects_the_queue_deadline(monkeypatch: pytest.MonkeyPatch)
 
 def test_landed_200_accepts_and_cancels_others(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(200, OK)])
-    monkeypatch.setattr(pd, "accept_result", lambda *_a, **_k: (200, "ok"))
+    _set(monkeypatch, pd, accept_result=lambda *_a, **_k: (200, "ok"))
     d._await_result(_leg(), started=False)
     assert calls["mark"] == [("j1", "w1")]
     assert len(calls["cancel"]) == 1 and calls["requeue"] == []
@@ -145,14 +180,14 @@ def test_landed_200_accepts_and_cancels_others(monkeypatch: pytest.MonkeyPatch) 
 
 def test_accept_409_is_dropped_not_requeued(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(200, OK)])
-    monkeypatch.setattr(pd, "accept_result", lambda *_a, **_k: (409, "lost"))
+    _set(monkeypatch, pd, accept_result=lambda *_a, **_k: (409, "lost"))
     d._await_result(_leg())
     assert calls["requeue"] == [] and calls["cancel"] == []
 
 
 def test_accept_400_requeues(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(200, OK)])
-    monkeypatch.setattr(pd, "accept_result", lambda *_a, **_k: (400, "bad"))
+    _set(monkeypatch, pd, accept_result=lambda *_a, **_k: (400, "bad"))
     d._await_result(_leg())
     assert len(calls["requeue"]) == 1
     assert calls["requeue"][0][0][3].startswith("结果入账被拒 HTTP 400")
@@ -160,7 +195,7 @@ def test_accept_400_requeues(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_410_stores_a_failure_record(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(410, b'{"error": "no bun"}')])
-    monkeypatch.setattr(pd, "push_failure_record", lambda fb, wid, now: {"fb": fb, "wid": wid})
+    _set(monkeypatch, pd, push_failure_record=lambda fb, wid, now: {"fb": fb, "wid": wid})
     d._await_result(_leg())
     assert calls["store"] == [("j1", {"fb": {"error": "no bun"}, "wid": "w1"})]
 

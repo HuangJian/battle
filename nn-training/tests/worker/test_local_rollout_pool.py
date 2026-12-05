@@ -25,6 +25,16 @@ from types import SimpleNamespace
 
 import pytest
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -84,7 +94,7 @@ def test_pooled_run_rollout_is_byte_identical_to_per_game_spawn(tmp_path, monkey
     weights = _weights(tmp_path)
 
     logs: list[str] = []
-    monkeypatch.setattr(ql, "log", logs.append)
+    _set(monkeypatch, ql, log=logs.append)
     a = tmp_path / "pooled"
     a.mkdir()
     rep_a = ql.run_rollout(BUN, weights, a, list(PAIRS), _args())
@@ -134,7 +144,7 @@ def test_pool_probe_skips_scripts_that_cannot_serve(tmp_path, monkeypatch) -> No
         built.append(str(spec.for_script))
         return real_make(spec)
 
-    monkeypatch.setattr(serve_pool, "make_pool", spy_make)
+    _set(monkeypatch, serve_pool, make_pool=spy_make)
     # 真跑一局太贵（intent 模式要 replan 参数）——只钉「探针按真 argv 选脚本」这一步：
     # `make_local_pool` 的返回值就是判据，脚本不在名单时必须是 None。
     assert ql.make_local_pool(BUN, weights, tmp_path, PAIRS[0], args, "wver", 2) is None
@@ -169,9 +179,9 @@ def test_local_pool_is_built_on_the_homogeneous_entry(tmp_path, monkeypatch) -> 
         )
         return FakePool()
 
-    monkeypatch.setattr(serve_pool, "make_pool", spy_make)
+    _set(monkeypatch, serve_pool, make_pool=spy_make)
     logs: list[str] = []
-    monkeypatch.setattr(ql, "log", logs.append)
+    _set(monkeypatch, ql, log=logs.append)
     assert ql.make_local_pool(BUN, weights, tmp_path, PAIRS[0], _args(), "wver", 2) is not None
     assert seen == [
         {"entry_default": "tools/sim/serve-any.ts", "for_script": "tools/sim/export-rl-rollout.ts"}

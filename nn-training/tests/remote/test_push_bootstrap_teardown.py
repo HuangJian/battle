@@ -41,6 +41,16 @@ from tests.helpers.http_server import serve_fast
 from tests.subproc_util import free_port
 
 
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _running_bootstrap(port: int, tmp_path: Path):
     srv = start_bootstrap_server(port, "tok", tmp_path, lambda raw: None)
     serve_fast(srv).start()
@@ -137,8 +147,8 @@ def test_a_stolen_port_is_not_a_teardown_failure(
         seen.append(port)
         return port
 
-    monkeypatch.setattr(sys.modules[__name__], "free_port", counting_free)
-    monkeypatch.setattr(sys.modules[__name__], "start_bootstrap_server", stolen_once)
+    _set(monkeypatch, sys.modules[__name__], free_port=counting_free)
+    _set(monkeypatch, sys.modules[__name__], start_bootstrap_server=stolen_once)
     test_port_free_for_next_bind_after_teardown(tmp_path)
     assert len(attempts) == 2, "被抢走的那一轮必须让开（换号重试），不是硬红"
     assert len(seen) >= 2, "重试必须重新探号（换号），而不是拿同一个号硬碰"

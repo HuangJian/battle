@@ -29,6 +29,16 @@ if str(ROOT) not in sys.path:
 from common.ports import PortPair
 from remote import job_lifecycle as jl
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JID = "jid-visibility-1"
 
 #: 五个控制面通知：函数名 → (调用, 出错时兜底是否靠租约)。签名各不相同，逐个包一层。
@@ -48,7 +58,7 @@ def test_control_post_failure_is_logged_and_not_raised(
     def _unreachable(*_a: object, **_k: object) -> tuple[int, bytes]:
         raise OSError("hub 不可达")
 
-    monkeypatch.setattr(jl, "WIRE", PortPair(_unreachable))
+    _set(monkeypatch, jl, WIRE=PortPair(_unreachable))
 
     # ① 不致命：调用方不该被控制面的失败拖死（租约兜底是设计好的语义）。
     _NOTICES[name]()
@@ -71,7 +81,7 @@ def test_heartbeat_failure_says_the_lease_is_still_running(
     def _unreachable(*_a: object, **_k: object) -> tuple[int, bytes]:
         raise TimeoutError("timed out")
 
-    monkeypatch.setattr(jl, "WIRE", PortPair(_unreachable))
+    _set(monkeypatch, jl, WIRE=PortPair(_unreachable))
     jl.heartbeat("http://hub", "tok", JID, lease_token="lt")
 
     lines = [ln for ln in capsys.readouterr().out.splitlines() if JID in ln]
@@ -95,7 +105,7 @@ def test_programmer_error_is_not_disguised_as_a_network_failure(
     def _buggy(*_a: object, **_k: object) -> tuple[int, bytes]:
         raise AttributeError("'NoneType' object has no attribute 'job_id'")
 
-    monkeypatch.setattr(jl, "WIRE", PortPair(_buggy))
+    _set(monkeypatch, jl, WIRE=PortPair(_buggy))
     assert issubclass(AttributeError, http_mod.NET_ERRORS) is False  # 口径自检
     with pytest.raises(AttributeError):
         _NOTICES[name]()

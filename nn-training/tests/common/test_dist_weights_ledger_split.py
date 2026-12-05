@@ -32,6 +32,16 @@ import common.weights_client as weights_mod
 import common.weights_ledger as ledger_mod
 from tests.helpers import source_scan
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 LEDGER_FILE = ROOT / "common/weights_ledger.py"
 COMMON_FILE = ROOT / "common/distribution.py"
 
@@ -182,8 +192,8 @@ def test_patching_the_implementation_reaches_its_in_module_callers(
     升级簇搬家同款坑，第三次：**patch 目标随实现走**）。
     """
     seen: list[tuple] = []
-    monkeypatch.setattr(weights_mod, "note_weights_pushed", lambda *a, **k: seen.append((a, k)))
-    monkeypatch.setattr(weights_mod, "post_weights", lambda *a, **k: "kept")
+    _set(monkeypatch, weights_mod, note_weights_pushed=lambda *a, **k: seen.append((a, k)))
+    _set(monkeypatch, weights_mod, post_weights=lambda *a, **k: "kept")
     nd = {"id": "n1", "url": "http://n1"}
 
     ok = weights_mod.post_weights_parallel([nd], "it1", "ab" * 32, b"{}", timeout=5.0)

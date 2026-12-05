@@ -52,6 +52,15 @@ from typing import Any, cast
 
 from tests.helpers import source_scan
 
+
+# P0-8 第一百五十六刀：全文件唯一一处 `monkeypatch.setattr`。目标是代码快照的两个动词、
+# 导出面的日志/备份动词与分布指纹。
+def _set(monkeypatch, target, **over) -> None:
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 NN_ROOT = Path(__file__).resolve().parents[2]
 EXPORT_PY = NN_ROOT / "trainer/loop_export.py"
 STEPS_PY = NN_ROOT / "trainer/loop_steps.py"
@@ -87,7 +96,7 @@ INBOUND_CALLS: dict[str, dict[str, int]] = {
     "_ensure_ts_code": {},
     # P2：replay 转换器 bundle 的懒构建（`_remote_ppo_publish` 在 corpus_fmt=replay 时调）。
     "_ensure_replay_converter": {},
-    "_export_offline_bundle": {"loop_round_steps.py": 1},
+    "export_offline_bundle": {"loop_round_steps.py": 1},
     "_export_weights": {"loop_round_steps.py": 1},
 }
 
@@ -380,8 +389,12 @@ def test_inbound_hands_closed_set() -> None:
         got = {name: c[member] for name, c in calls.items() if member in c}
         assert got == want, f"{member} 的入边变了：{got}"
         # P0-1 第三刀：壳的定义面在组合根，实现只在协作对象。
+        # 第一百六十五刀：`export_offline_bundle` 改成公开同名壳 ⇒ 实现那一份也合法。
         definers = {name for name, names in defined.items() if member in names}
-        assert definers == {"loop_core.py"}, f"{member} 的定义面：{sorted(definers)}"
+        allowed = {"loop_core.py"}
+        if member == "export_offline_bundle":
+            allowed.add("loop_export.py")
+        assert definers == allowed, f"{member} 的定义面：{sorted(definers)}"
 
 
 def test_outbound_hands_closed_set() -> None:
@@ -512,7 +525,7 @@ def test_ensure_ts_code_cache_semantics(monkeypatch, tmp_path) -> None:
         calls.append(str(job_root))
         return Path(job_root) / "ts_code.zip", "deadbeef", False
 
-    monkeypatch.setattr(code_snapshot, "published_ts_code_zip", fake_published)
+    _set(monkeypatch, code_snapshot, published_ts_code_zip=fake_published)
     # 真实例（不是 `_stub()` 的 SimpleNamespace）：缓存要经公开读数 `ts_code_view()` 问
     # （G5 第十四批） —— 裸 `__new__` 的实例没有 `__init__` 赋值，正好等于「还没建」。
     obj = _stub()
@@ -543,7 +556,7 @@ def test_ensure_ts_code_falls_back_through_the_snapshot_seam(monkeypatch, tmp_pa
         Path(zip_path).write_bytes(b"PK\x03\x04-ts")
         return "cafebabe"
 
-    monkeypatch.setattr(code_snapshot, "pack_ts_code_zip", fake_pack_ts)
+    _set(monkeypatch, code_snapshot, pack_ts_code_zip=fake_pack_ts)
     job_root = tmp_path / "traj" / "course" / "remote-jobs"
     obj = _stub()
     obj.ensure_ts_code(str(job_root), log=lines.append)
@@ -563,9 +576,9 @@ def test_export_weights_runs_and_log_seam_lands_here(monkeypatch, tmp_path) -> N
 
     seen: list[str] = []
     old_seen: list[str] = []
-    monkeypatch.setattr(exp_mod, "log", lambda m: seen.append(str(m)))
-    monkeypatch.setattr(steps_mod, "log", lambda m: old_seen.append(str(m)))
-    monkeypatch.setattr(exp_mod, "backup_weights", lambda *a, **k: "bak/it1.json")
+    _set(monkeypatch, exp_mod, log=lambda m: seen.append(str(m)))
+    _set(monkeypatch, steps_mod, log=lambda m: old_seen.append(str(m)))
+    _set(monkeypatch, exp_mod, backup_weights=lambda *a, **k: "bak/it1.json")
 
     obj = _stub(out=str(tmp_path / "w.json"), mode="per-tick")
     obj._host.args.backup_prefix = "x"
@@ -590,7 +603,7 @@ def test_export_offline_bundle_fails_loud_without_start_weights(tmp_path, monkey
     """
     import trainer.loop_export as lx
 
-    monkeypatch.setattr(lx.common.distribution, "weights_fingerprint", lambda _p: "")
+    _set(monkeypatch, lx.common.distribution, weights_fingerprint=lambda _p: "")
     obj = _stub(out=str(tmp_path / "w.json"), iters=3)
     obj._host.rotate_seed = 0
     obj._host.bun = "bun"

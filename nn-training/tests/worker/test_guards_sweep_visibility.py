@@ -20,6 +20,16 @@ from tests.trainer.guard_fixtures import GuardHost
 from worker import loop_guards_sweep
 
 
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _probe(tmp_path: Path) -> GuardHost:
     host = GuardHost(tmp_path, keep_iters=1)
     host.traj_dir = tmp_path / "run"
@@ -35,9 +45,9 @@ def test_sweep_failure_is_reported_but_not_fatal(
     def _explode(*a: Any, **k: Any) -> int:
         raise OSError("磁盘只读")
 
-    monkeypatch.setattr(loop_guards_sweep, "sweep_failed_wave_dirs", _explode)
+    _set(monkeypatch, loop_guards_sweep, sweep_failed_wave_dirs=_explode)
     # `log` 是模块级的（`from common.log import log`）：换掉它就能看到这一行到底有没有打。
-    monkeypatch.setattr(loop_guards_sweep, "log", lines.append)
+    _set(monkeypatch, loop_guards_sweep, log=lines.append)
     _probe(tmp_path).sweep._rotate_cleanup(it=5)  # 不抛即契约
 
     joined = "\n".join(lines)
@@ -54,7 +64,7 @@ def test_keyboard_interrupt_is_not_swallowed(
     def _interrupted(*a: Any, **k: Any) -> int:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(loop_guards_sweep, "sweep_failed_wave_dirs", _interrupted)
-    monkeypatch.setattr(loop_guards_sweep, "log", lambda _m: None)
+    _set(monkeypatch, loop_guards_sweep, sweep_failed_wave_dirs=_interrupted)
+    _set(monkeypatch, loop_guards_sweep, log=lambda _m: None)
     with pytest.raises(KeyboardInterrupt):
         _probe(tmp_path).sweep._rotate_cleanup(it=6)

@@ -36,6 +36,16 @@ from tests.helpers.ppo_fixtures import kick_chunks, kick_models
 from worker.ppo.update_spec import TorchUpdateSpec
 
 
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _rig() -> tuple[LogBundle, list[str]]:
     """bundle + 它打出来的行（同一份 append）。"""
     lines: list[str] = []
@@ -67,10 +77,8 @@ def _load(
     """用假 shard 表驱动 `load_episodes_common`（与 `test_ppo_quota._collect` 同口径）。"""
     # 形参与本模块的 `discover_shards` **逐名对齐**（`need_any` = wire-diet 的奖励面「或」判据）：
     # 少收一个形参 = 测试假绿，而生产侧已经在走那条分支。
-    monkeypatch.setattr(
-        C, "discover_shards", lambda root, need, need_any=(): list(range(len(shards)))
-    )
-    monkeypatch.setattr(C, "log", logs.append)
+    _set(monkeypatch, C, discover_shards=lambda root, need, need_any=(): list(range(len(shards))))
+    _set(monkeypatch, C, log=logs.append)
 
     def loader(sd):  # 无注解 = 与 `test_ppo_quota._collect` 同口径（mypy 视作 Callable[..., Any]）
         n, stage = shards[sd]
@@ -205,7 +213,7 @@ def test_engine_diag_is_one_line_not_one_per_window(
 
 
 def _fast_watchdog(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(game_watch, "GAME_POLL_SEC", 0.05)
+    _set(monkeypatch, game_watch, GAME_POLL_SEC=0.05)
     stub_exec(monkeypatch, bun=sys.executable, ver="")
 
 

@@ -38,6 +38,16 @@ import remote.hub_http as hub_http_mod
 from common.ports import PortPair
 from tests.helpers import remote_dag as dag
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 HTTP_FILE = ROOT / "remote" / "hub_http.py"
 CLIENT_FILE = ROOT / "remote" / "hub_client.py"
 
@@ -208,7 +218,7 @@ def test_request_seam_is_the_hub_http_module(monkeypatch) -> None:
     """
     # 「转发名同源」由 `test_hub_client_module_has_no_request_call_site_any_more` 的
     # `hasattr` 判据钉住（私有属性逐条对比会进 G5 的私有断言预算）。
-    monkeypatch.setattr(hub_http_mod, "WIRE", PortPair(lambda *a, **k: (200, b'{"ok": 1}')))
+    _set(monkeypatch, hub_http_mod, WIRE=PortPair(lambda *a, **k: (200, b'{"ok": 1}')))
     probe = hub_http_mod.probe_job_result("http://hub", "t", "j1")
     assert probe.state == hub_http_mod.PROBE_READY
     assert probe.result == {"ok": 1}
@@ -227,7 +237,7 @@ def test_patching_the_forwarding_name_is_a_no_op_by_design(monkeypatch) -> None:
         calls.append(path)
         return 200, b'{"ok": 1}'
 
-    monkeypatch.setattr(hub_http_mod, "WIRE", PortPair(fake_real))
+    _set(monkeypatch, hub_http_mod, WIRE=PortPair(fake_real))
     # 不再「真打一枪」验证空操作：`hub_client` 没有 `_request` 调用点这件事由
     # `test_hub_client_module_has_no_request_call_site_any_more` 的 AST 判据钉住，
     # 这里只留行为面 —— 请求确实从 `WIRE` 发出去。
@@ -274,7 +284,7 @@ def test_probe_classifies_ready_pending_transient_and_terminal_failure(monkeypat
             raise st
         return st, body
 
-    monkeypatch.setattr(hub_http_mod, "WIRE", PortPair(fake))
+    _set(monkeypatch, hub_http_mod, WIRE=PortPair(fake))
 
     reply["st"], reply["body"] = 200, b'{"job_id": "j1"}'
     probe = hub_http_mod.probe_job_result("http://hub", "t", "j1")
@@ -318,6 +328,6 @@ def test_probe_does_not_disguise_a_programmer_error_as_transient(monkeypatch) ->
     def _buggy(*_a: object, **_k: object) -> tuple[int, bytes]:
         raise AttributeError("'dict' object has no attribute 'decode'")
 
-    monkeypatch.setattr(hub_http_mod, "WIRE", PortPair(_buggy))
+    _set(monkeypatch, hub_http_mod, WIRE=PortPair(_buggy))
     with pytest.raises(AttributeError):
         hub_http_mod.probe_job_result("http://hub", "t", "j1")

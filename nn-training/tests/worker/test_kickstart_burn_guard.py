@@ -23,6 +23,16 @@ from tests.trainer.guard_fixtures import GuardHost
 from worker import loop_guards_leg as guard_mod
 from worker.loop_guards_leg import GuardLeg
 
+
+# P0-8 第一百六十一刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 BASE = 0.9025
 LOW = 0.79  # 比 BASE 低 11.25pp > 5pp 门限
 
@@ -58,7 +68,7 @@ def _rein_alive(monkeypatch):
 
     公开接缝缺失时由 monkeypatch 直接报错，不拿旧私有名兜底。
     """
-    monkeypatch.setattr(guard_mod, "rein_active", lambda args, it: True)
+    _set(monkeypatch, guard_mod, rein_active=lambda args, it: True)
 
 
 def _tripped_leg(tmp_path, **kw):
@@ -69,7 +79,7 @@ def _tripped_leg(tmp_path, **kw):
 
 def test_rein_exhausted_does_not_judge(tmp_path, monkeypatch):
     """缺陷 2：kk 归零后不再判「回锚」，并清空落后计数。"""
-    monkeypatch.setattr(guard_mod, "rein_active", lambda args, it: False)
+    _set(monkeypatch, guard_mod, rein_active=lambda args, it: False)
     leg = _tripped_leg(tmp_path, block={"mode": "baseline"})
     leg.leg._burn_streak = 2
     tripped = leg.leg._kickstart_burn(15)

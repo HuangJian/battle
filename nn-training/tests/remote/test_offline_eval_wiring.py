@@ -41,6 +41,16 @@ from remote.plan_handoff import RunSetup, setup_cloud_eval
 from remote.plan_run import close_eval, maybe_cloud_eval
 from remote.run_loop import open_run_context, with_rollout_workers
 
+
+# P0-8 第一百五十八刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 COURSE = "c5-gae"
 
 
@@ -49,17 +59,17 @@ def _quiet(_msg: str) -> None:
 
 
 def _boot(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
-    monkeypatch.setattr(offline_boot, "BOOT", offline_boot.BOOT._replace(**fields))
+    _set(monkeypatch, offline_boot, BOOT=offline_boot.BOOT._replace(**fields))
 
 
 def _cloud_eval(monkeypatch: pytest.MonkeyPatch, fn) -> None:
     """云机评估执行者换 `fn`（7 个用例共用；原先每处各改一次模块全局）。"""
-    monkeypatch.setattr(offline_eval, "run_cloud_eval", fn)
+    _set(monkeypatch, offline_eval, run_cloud_eval=fn)
 
 
 def _cores(monkeypatch: pytest.MonkeyPatch, n: int) -> None:
     """核数读数（`effective_cores` = 容器配额 / 亲和掩码的唯一来源）。"""
-    monkeypatch.setattr(pu, "effective_cores", lambda: n)
+    _set(monkeypatch, pu, effective_cores=lambda: n)
 
 
 def _course(**over: object) -> SimpleNamespace:
@@ -409,7 +419,7 @@ def test_maybe_cloud_eval_waits_for_the_round_so_the_two_legs_really_alternate(
     # patch 面 = `remote.plan_run`：`EVAL_ALTERNATE_WAIT_SEC` 由**引擎**读（`_drain_cloud_eval`
     # 是引擎的函数），`run_loop` 是入口门面、不转发引擎的模块全局（分档见
     # `tests/remote/test_plan_run_split.py`：patch 门面 = 静默空操作，所以这里改指真家）。
-    monkeypatch.setattr(plan_run_mod, "EVAL_ALTERNATE_WAIT_SEC", 0.3)
+    _set(monkeypatch, plan_run_mod, EVAL_ALTERNATE_WAIT_SEC=0.3)
     ctx, logs = _run_ctx(tmp_path, eval_on_cloud=True, course=_course(eval_every=1))
     setup_cloud_eval(ctx)
     maybe_cloud_eval(ctx, 2)  # 在飞 + 等待超时 ⇒ 必须已返回（否则本用例挂到超时）
@@ -482,10 +492,10 @@ def test_fetch_resume_pulls_all_three_parts_or_gives_up(
 
     class _Resp:
         def __init__(self, body: bytes) -> None:
-            self._body = body
+            self.body = body
 
         def read(self) -> bytes:
-            return self._body
+            return self.body
 
         def __enter__(self) -> _Resp:
             return self
@@ -551,10 +561,10 @@ def _fake_hub(
 
     class _Resp:
         def __init__(self, body: bytes) -> None:
-            self._body = body
+            self.body = body
 
         def read(self) -> bytes:
-            return self._body
+            return self.body
 
         def __enter__(self) -> _Resp:
             return self

@@ -27,12 +27,22 @@ from common.ports import PortPair
 from common.protocol import WORKER_ID_HEADER
 from remote.job_lifecycle import PostResultSpec
 
+
+# P0-8 第一百五十九刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JID = "j" * 16
 
 
 def _pin_env(monkeypatch, env: str) -> None:
     """把 worker_tag 的环境探测钉成固定值（只注入探测函数，link 判据走真实现）。"""
-    monkeypatch.setattr(JL.env_probe, "probe_cloud_env", lambda **_k: env)
+    _set(monkeypatch, JL.env_probe, probe_cloud_env=lambda **_k: env)
 
 
 # ────────────────────────── ① 名字 = env + link ──────────────────────────
@@ -73,7 +83,7 @@ def test_post_result_threads_worker_id(monkeypatch) -> None:
             seen.update(headers)
         return 200, b"{}"
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(fake_request))
     rc = JL.post_result(
         PostResultSpec(
             "http://hub", "tok", JID, {"a": 1}, worker_id="kaggle-c", log=lambda _m: None
@@ -95,7 +105,7 @@ def test_report_job_failure_threads_worker_id(monkeypatch) -> None:
             captured["body"] = json.loads(data.decode("utf-8"))
         return 200, b"{}"
 
-    monkeypatch.setattr(JL, "WIRE", PortPair(fake_request))
+    _set(monkeypatch, JL, WIRE=PortPair(fake_request))
     ok = JL.report_job_failure(
         JL.FailReportSpec("http://hub", "tok", JID, "boom", worker_id="colab-t", log=lambda _m: None)
     )
