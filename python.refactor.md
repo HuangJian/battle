@@ -93,7 +93,7 @@
 
 > 口径同上一节；数字取 `tests/golden/*.json` 与当前树实测。这里只记「相对 11-23 变了什么 / 还剩什么」，不改旧表。
 
-- G14 `Any` **1,207 / 184**（11-23 为 1,211 / 185）；G17 墙钟 **521 / 102**；G6 `type: ignore` **166 / 68**。
+- G14 `Any` **1,036 / 182**（2026-12-05 实测；11-23 为 1,211 / 185）；G17 墙钟直读 **485**（基线实测）；G6 `type: ignore` **166 / 68**。
 - P1-1 `sys.path` **444 文件**（11-23 为 439）；函数内 import 596 未动。
 - P0-8 含 `monkeypatch` 的行 **4,763**（11-23 为 4,630，仍在涨）；G19 审查时 **392 / 95**（本轮后 384 / 91）；私有属性赋值 **429**、`from x import _name` **71**。
 - 形状（2026-11-30）：>200 行 / >7 参 / >150 行 **0 / 0 / 0**。§P0-2 的「`bc_paddle.run_epochs` 200 行、推荐下一刀」**已过期**：当前 AST 57 行，`train` 141 行；最后一个 >150 函数 `tools/wave2_judge.py::main` 已从 189 拆到 45 行。
@@ -103,7 +103,7 @@
 1. **P0-8 全量 monkeypatch / 私有属性赋值 / 私有 import 迁移**：G19 只冻结「打私有名」（现 **0 / 0**，2026-12-05 清零）；G21 已冻结全量真实写入（**286/266 · 42/18 · 0/0**，2026-12-05 实测），新增即红、存量只减不增（G5 **106/41**）；剩余 59 文件已逐文件分层（A 测试自有 41 / B 需先补生产面 41 / C 诚实下限 34，见 `docs/nn/engineering.md` §596）：**A 层清零**（§597）、**B 层清零**（§598 公开写面 19 + §599 种子口 12 + §600 旧名壳改公开名 6；另 8 处改判 C —— `probe._boot` / `stub._thread` / `self._rt` / `r._execute` 与 `revive_hygiene` 按字面名清账那 4 处，名字即契约）；余下 42 处**全部是 C 层诚实下限**，不再当欠账追。私有 import 面已在 trainer / worker / remote 三批清零（42/34 → 0/0，relay `_forward` 一并公开化，见 §590）；剩余工作集中在 monkeypatch / 私有赋值两类，按公开端口/构造注入逐文件降压，不再是「无闸债务」。
 2. **P0-1 `TrainingLoop`**：协作对象十四刀已全部落地（MRO 21 → 5），四叶 Guard、生命周期与既有轮级簇均已独立；`RoundSteps` / `TrainingSteps` / `TrainingGuards` 是保留下来的组合点/共享根，不再有剩余簇。
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
-4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
+4. **P1-4 `Any` / mypy 非 strict**：**1,036 / 182**（2026-12-05 实测；11-23 为 1,211 / 185）。批量换 `object` 已实测否决；数据面 TypedDict 两轮实测（§602/§603）表明：**跨模块契约**（`load_dist_config`、`worker/reports` 采集报告）会被满仓 `dict[str, Any]` 签名与未标注字面量顶回来（19–25 条诊断 / 10+ 文件），单模块一定越收越宽 ⇒ 要先有「`Mapping` 化 + 空字面量标注」的全局约定；**自包含数据面**（`biz/ladder_ledger` 台账，Any 6 → 2）可以直接收。
 5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §452–§457）；合并 `7b6dd786` 临时带入的 2 个长函数 / 3 个宽签名也已同批清零（§480）；120 行 / CC>40 仍待定义口径。
 6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。P1-5 的「多读者 env 旋钮」面 **2026-12-05 已清零**（第三批把最后两根真重复之一 `NN_VERIFY_RUN_ID` 收进 `common/settings.py`，G13 68/38 → 66/36；见 §601）；剩下的只有「 notebook 侧裸 dict」这类门禁扫不到的面。**B5 实测否决（同日，§602）**：给 `load_dist_config` 加顶层 `DistConfig` TypedDict 会撞 `dict[str, Any]` 签名满仓 ⇒ `ty` 25 条诊断 / 13 文件，压掉它要逐改十几处签名而收益只剩「顶层键拼错」—— 不做；C 层 42 处也逐条复核确认为诚实下限（G21 私有赋值到此是终态）。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。

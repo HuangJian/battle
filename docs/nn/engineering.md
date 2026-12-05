@@ -117,6 +117,43 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §603 P1-4 切片实测：`worker/reports` 否决、`biz/ladder_ledger` 收下（Any 1040 → 1036，2026-12-05）
+
+按「挑 Any 最集中且边界清晰的模块做数据面 TypedDict」做了一轮实测。结论是**分水岭不在
+Any 的密度，而在「这份数据是不是跨模块的公共契约」**：
+
+### 否决：`worker/reports.py` 的采集报告（18 处 Any）
+
+报告（`CollectReport`）确实是公共契约（events / dispatch / loop_volume / iter_rollout /
+greedy_round / queue_local + e2e + 测试都碰），TypedDict 覆盖的键也枚举得出来（聚合列 +
+时间锚点 + 队列停机 + 回传溯源共 ~35 个）。但**两轮的传播面都压不平**：
+
+- 第一轮把 6 个签名换成 `CollectReport` ⇒ **19 条诊断 / 10 文件**；
+- 第二轮输入侧改 `Mapping[str, Any]`、补键 ⇒ 反而 **24 条**，又牵出 `zero_disk`、
+  `test_rollout_end_event`、`loop_core._report` 槽、未标注字面量的 `dict[Unknown, Unknown]` 推断。
+
+根因有两条，都不是加几个类型能解的：① **ty 不接受 `TypedDict` 当作 `dict[X, Y]`**
+（对满仓 `dict[str, Any]` 签名的模块，等于要逐处改）；② 输入侧收 `Mapping` 后与
+**未标注的空字面量**（`reports=[]` / `disk_manifests=[]`）的推断冲突，要连标注一起补。
+已回滚，没留代码。**判据记在这里**：P1-4 切片要先有「`Mapping` 化 + 空字面量标注」的全局约定，
+否则单模块一定越收越宽。
+
+### 收下：`biz/ladder_ledger.py` 的台账数据面（Any 6 → 2）
+
+自包含模块（消费者只有本模块 CLI 与 `tests/biz/test_ladder_ledger.py`），台账形状在
+模块 docstring 里已写死 ⇒ 不需要任何传播：
+
+- `LedgerData` / `LevelEntry` / `GateReport` 三个 `TypedDict(total=False)`（顶层
+  `version` / `levels.<id>`，行内 status/hypothesis/teacherWR/lastGate/disk_bytes/
+  ckpt_keep_list/graduate_weights/gate_report/tier_boundary_ack/escalate_reason/updated_at）。
+- `load() -> LedgerData`、`save(data: LedgerData)`、`mark()` 内的 `entry: LevelEntry`。
+- `mark(**patch: Any)` 的 kwargs 收不成 TypedDict ⇒ 显式 `cast(LevelEntry, patch)`
+  （调用方只传已列键；理由写在旁边）。剩下的 2 处 `Any`（`**patch` 与 `dict(entry)` 返回）
+  是本模块的下限。
+- `ty check .` 零诊断；G14 基线 `biz/ladder_ledger.py` 6 → 2；聚焦 8 passed。
+
+**读数**：全仓 `Any` **1040 → 1036**（182 → 182 文件）。
+
 ## §602 复核：B5「`load_dist_config` 契约」实测不可行 + C 层 42 处逐条确认（2026-12-05）
 
 §599/§600 收完 B 层后，对剩下两个「看起来还能收」的面各做了一次实证复核，结论都写在这里，

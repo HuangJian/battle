@@ -30,7 +30,7 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 from common.cli import house_parser, run_main
 from common.logutil import log_line
@@ -40,6 +40,39 @@ NN_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LEDGER = NN_ROOT / "ladder" / "LEDGER.jsonc"
 
 STATUSES = ("pending", "bc", "ppo", "graduated", "stuck")
+
+
+class GateReport(TypedDict, total=False):
+    """`lastGate`（I4 runner 写）：过线判定与 Wilson 下界。"""
+
+    verdict: str
+    pooledPassRate: float
+    wilsonLB: float
+    report: str
+
+
+class LevelEntry(TypedDict, total=False):
+    """`levels.<level_id>` 的一行；字段级 merge 的写面（本模块与各写方共用同一份表）。"""
+
+    status: str
+    hypothesis: str
+    teacherWR: float
+    lastGate: GateReport
+    disk_bytes: int
+    ckpt_keep_list: list[str]
+    graduate_weights: str
+    gate_report: str
+    tier_boundary_ack: bool
+    escalate_reason: str
+    updated_at: str
+
+
+class LedgerData(TypedDict, total=False):
+    """整张台账（`ladder/LEDGER.jsonc`）。自由形状的是 `levels` 的行数 —— 关卡由课程表决定。"""
+
+    version: int
+    levels: dict[str, LevelEntry]
+
 #: tier 边界：晋级过线需人工 ack（D11 立案处，ms C2 自动晋级在此停）
 TIER_BOUNDARIES = ("ladder-c07", "ladder-c14", "ladder-c20")
 
@@ -48,17 +81,17 @@ class LadderLedger:
     def __init__(self, path: str | Path = DEFAULT_LEDGER) -> None:
         self.path = Path(path)
 
-    def load(self) -> dict[str, Any]:
+    def load(self) -> LedgerData:
         if not self.path.exists():
             return {"version": 1, "levels": {}}
         try:
-            data: dict[str, Any] = json.loads(self.path.read_text(encoding="utf-8"))
+            data: LedgerData = json.loads(self.path.read_text(encoding="utf-8"))
             return data
         except (OSError, ValueError) as e:
             log_line("ladder-ledger", f"读取失败（{e}）——返回空台账，写入前请先人工核对")
             return {"version": 1, "levels": {}}
 
-    def save(self, data: dict[str, Any]) -> None:
+    def save(self, data: LedgerData) -> None:
         """读-合并-原子 rename：多写方（TS gate / 本 CLI / 训练循环）字段级安全。"""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
@@ -68,8 +101,11 @@ class LadderLedger:
     def mark(self, level: str, **patch: Any) -> dict[str, Any]:
         data = self.load()
         levels = data.setdefault("levels", {})
-        entry: dict[str, Any] = levels.setdefault(level, {})
-        entry.update(patch)
+        entry: LevelEntry = levels.setdefault(level, {})
+        # `**patch` 是给 CLI 的具名写面（调用方只传本表已列的键：status /
+        # hypothesis / disk_bytes / graduate_weights / tier_boundary_ack /
+        # escalate_reason）；kwargs 收不成 TypedDict，这里显式落位。
+        entry.update(cast(LevelEntry, patch))
         entry["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
         self.save(data)
         return dict(entry)

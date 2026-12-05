@@ -4,7 +4,7 @@
     "biz/course_archive.py": 9,
     "biz/course_spec.py": 33,
     "biz/hot_reload.py": 6,
-    "biz/ladder_ledger.py": 6,
+    "biz/ladder_ledger.py": 2,
     "biz/reward_context.py": 4,
     "biz/reward_library.py": 15,
     "common/adam_sq.py": 2,
