@@ -44,6 +44,79 @@
 >
 
 
+## §596 P0-8 剩余私有赋值审计：诚实下限（59 文件 / 116 处，2026-12-05）
+
+第一百六十五刀后的存量逐文件过了一遍 AST（口径 = §595 同一份扫描：`tests/**` +
+`e2e/**` 的 `Assign` / `AnnAssign` / `AugAssign` 私有 `Attribute` 目标）。结论：**116 处不都是欠账**，
+按「收得动 / 要先补生产面 / 诚实下限」分三层：
+
+| 层 | 处数 | 占比 | 含义 |
+|---|---:|---:|---|
+| A 测试自有字段 | 41 | 35% | 替身/桩/探针自己的 `self._x`，改成公开名即可，**生产零改动** |
+| B 需先补生产公开面 | 41 | 35% | 字段属于生产对象，但已有/可加 `land_*` / 公开读；补面后替身随之收 |
+| C 诚实下限 | 34 | 29% | 私有状态**就是被测语义**，或只为测试而开的公开 setter 会制造假接口 |
+
+### C 层：诚实下限清单（34 处，不建议再收）
+
+| 文件 | 处 | 私有对象与理由 |
+|---|---:|---|
+| `tests/worker/test_eval_pool_permits.py` | 6 | `EvalArbiter` 的发牌账（`_grant_seq` / `_done_grants` / `_lock` / `_log` / `_fail_recorder` / `_frozen_at`）：用例要钉「重复 finish 不重扣预算」，种子必须直接落在账本上；开公开 setter 等于把被测账本变成可写 API |
+| `tests/worker/test_eval_replica_cap.py` | 3 | 同上（`_grant_seq` / `_lock` / `_log`） |
+| `tests/common/test_offline_task_queue.py` | 4 | `hub._now`：队列测试要**中途拨表**（到期/租约），构造参数只能定初值；时钟是测试缝，不是产品旋钮 |
+| `tests/hub/test_hub_queue_split.py` | 3 | `hub._cursor` / `_halt_default` / `_discover_root`：直接摆队列持久化状态来测恢复；公开写面会把「盘上状态」变成可变字段 |
+| `tests/hub/test_hub_discover_eviction.py` | 1 | 同上（`hub._cursor`） |
+| `tests/worker/test_greedy_rollout_chain.py` | 4 | `volume._greedy_plan/_greedy_stats/_greedy_report/_greedy_waves`：用例的题眼就是「脏 greedy 状态被清掉」，私有槽是断言对象 |
+| `tests/worker/test_remote_serve_pool.py` | 2 | `pool._workers`：注入坏/半启/死的 worker 表测回收；`workers` 只读属性不该配一个测试专用写口 |
+| `tests/remote/test_offline_deliver.py` | 4 | `d2._prune_forced`：强制剪枝标志是内部节拍信号（生产只在自己流程里翻），公开它只为测试 |
+| `tests/remote/test_soft_hold_prefetch.py` | 1 | `store._log`：构造函数已接 `log` 参数，私有字段是 DI 约定；再加 setter 无收益 |
+| `tests/remote/test_boot_wire_guard.py` | 2 | `ts._BEST_RATE`：模块级缓存哨兵的私有常量，守卫要验证「限速被读/被重置」；公开常量会让缓存语义从调用点消失 |
+| `tests/remote/test_worker_state_contract.py` | 2 | `W._CODE`：`worker` 模块级会话单例，用例替换它验证契约；单例注入是结构缝，没有公开 API 的合理形态 |
+| `tests/worker/test_bc_xla.py` | 1 | `xla_any._XLAC`：第三方/可选 XLA 模块的哨兵，测试要模拟「已载入」；公开它会把探测细节抬成产品面 |
+| `tests/trainer/test_remote_failure_policy.py` | 1 | `loop._ledger_apply`：用例要拦内部落账钩子；生产内部直接调私有名，改 patch 公开 `ledger_apply` 根本收不到 |
+
+### B 层：补生产面后即可收（41 处）
+
+| 文件 | 处 | 需要补的公开面 |
+|---|---:|---|
+| `tests/trainer/test_rollout_end_event.py` | 5 | `land_collect` / `land_ledger` 已有；`_payload_parts` 缺 `land_payload_parts`（`payload_parts` 读面已存在） |
+| `tests/trainer/test_finish_course_drains_eval.py` | 4 | `land_start_it` / `land_run_paths`（`corpus_fp`）/ `set_collect_child` / `record_trip` 均已存在，改调用即可 |
+| `tests/trainer/test_serve_aborted_revival.py` | 4 | `land_consec_fail`（第一百六十四刀新增）已能覆盖全部 4 处 |
+| `tests/trainer/guard_fixtures.py` | 4 | `land_ledger`；`_cloud_halted` / `_soft_remediate_count` 需要一对公开 `land_*`（写面） |
+| `tests/trainer/test_loop_park.py` | 3 | `clear_stop()` + `set_collect_child()` 已存在（2 处 stop 字段 + 1 处子进程） |
+| `tests/trainer/test_loop_guards_split.py` | 2 | `land_ledger` |
+| `tests/trainer/test_eval_timing.py` + `test_loop_eval_split.py` | 4 | 公开 `eval_on_round`：生产 3 个调用点统一改公开名后，替身才能改 patch 公开口 |
+| `tests/trainer/test_offline_leg_retired.py` | 1 | 同上（`_eval_on_round`） |
+| `tests/trainer/test_stream_collect_end.py` | 1 | 公开 `volume_active` 壳已在；生产轮内改调公开壳后替身才可跟 |
+| `tests/trainer/test_loop_core_tail_split.py` | 1 | `IterWorkspace.quota_view()` 读面已有，补 `land_zero_shard_streak` 或构造参数 |
+| `tests/trainer/test_rollout_volume.py` | 2 | VolumePlanner 的采集账需要 `land_volume_account`（`_volume_collected` / `_volume_stage_stats`） |
+| `tests/worker/test_paired_kill.py` + `test_kickstart_plan.py` + `test_loop_gate_nopark.py` | 4 | `_cloud_halted` 的公开写/读面（guards 只读它） |
+| `tests/worker/test_kickstart_burn_guard.py` | 1 | `_burn_streak` 的公开种子口（leg guard 自己写） |
+| `tests/remote/test_soft_hold_prefetch.py` | 3 | `PrefetchStore` 的账本公开读 `items`（替身拿它共享，不再 `store._items`） |
+| `e2e/test_push_mode_integration.py` | 1 | `RemoteJob.code_zip_path`（与 `code_sha256` / `published_fmt` 同批公开） |
+| `e2e/test_loop_supervisor_integration.py` | 1 | `land_collect(dict(REPORT))` 已可用 |
+
+### A 层：测试自有字段（41 处，机械改名）
+
+`offline_deliver`（`self._real`）· `soft_hold_prefetch`（`self._chunks`）· `boot_wire_guard`（`self._chunks` / `self._results`）·
+`precollect_ready`（`self._code` ×3）· `notebook_runtime`（`self._polls` ×3）· `offline_deliver_proc`（`self._server` / `self._thread` /
+`probe._boot`）· `multi_course_single_hub_e2e`（`self._thread` / `self._console`）· `offline_push_e2e`（`self._port` ×2）·
+`push_mode_integration`（`self._thread`）· `auto_handoff` / `hold_e2e` / `offline_training`（`self._console`）· `deliver_backup`（`self._t`）·
+`stream_collect_e2e`（`self._lock`）· `hub_routes_split`（`self._dir`）· `node_register`（`self._authed`）· `offline_task_pack`（`self._open`）·
+`control_pool`（`self._body`）· `http_split`（`self._chunks`）· `node_toolchain` / `push_register` / `rollout_node`（`self._b`）·
+`node_upgrade`（`self._handler_cls`）· `offline_local_first`（`self._err`）· `start_beacon`（`stub._thread`）· `forkdist`（`self._n`）·
+`batch_runner_split`（`self._rt`）· `loop_hold`（`self._body`）· `loop_plan_waiting` / `loop_runner_budget`（`self._next_it`）·
+`stage_rotation_wiring`（`self._rotate_seed`）· `job_round_run_phases`（`_execute`）。
+
+### 口径与下一步
+
+- **诚实下限的判据**：① 私有状态本身是断言对象（C 的第一、六、八、十项）；② 测试要**中途**改时钟/单例/缓存，
+  公开 API 会变成测试专用旋钮（C 第三、四、九、十一、十二项）；③ 私有钩子被生产内部直接调用，
+  改 patch 公开名会失效（C 第十三、九项）。
+- **不要为了降 G21 空造接口**：`land_*` 只在「续跑/用例种子」有语义时加；A 层纯改名不涨生产面。
+- **建议顺序**：先做 A 层（41 处，零生产风险）→ B 层里已有 `land_*` 的 4 个文件（15 处）→ 再评估
+  `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
+  C 层 34 处留在基线，不再当欠账追。
+
 ## §595 P0-8 第一百六十五刀：宿主协议公开读面 + RoundSteps 方法壳公开名（147 → 116）（2026-12-05）
 
 两处「借来的名字」收成公开契约；没有新增接口，只是把已有读/写面改名并补上文档。
