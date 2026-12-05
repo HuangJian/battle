@@ -44,6 +44,10 @@
 >
 
 
+## §583 P0-8 第一百五十三刀：两个 7 处簇收口（job 课程日志 / state_init，全仓 683 → 671）（2026-12-05）
+
+`test_job_log_course`（`job_round.job_ready` / `start_cancel_watcher`、`worker_server` 的四动词、`push_dispatch.http_request`）、`test_state_init`（`biz.course_resolve.CURRICULA_DIR`、`trainer.dispatch.run_rollout` ×2、`serve_pool` / `queue_local` 的进程与池动词）。每文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`；单文件各 **7 → 1**，聚焦 **39 passed**；全仓 G21 **683/266 → 671/266**。生产零改动。
+
 ## §582 P0-8 第一百五十二刀：三个 8 处簇收口（batch_eval / rollout_relay / body_transfer_guard，全仓 698 → 683）（2026-12-05）
 
 `test_batch_eval`（`LanesPorts` 装配、`Path.open` 钩子、`batch_runner` / `batch_lanes` 的日志、`STUCK_GRACE_SEC`、`common.distribution.abort_active_requests`）**8 → 1**；`test_rollout_relay` 收口时撞上两条既有守卫——G19 基线里 **relay 五处私有锚点是文档明确延期的存量**，收进 `_set(target, **over)` 会把它们藏进 kwargs、把延期项伪装成已清，故 `_route_open` / `RelayLink._worker` / 实例 `_post_reply` ×3 保持字面 `monkeypatch.setattr(obj, "_名", …)`，只把公开的 `PORTS` / `start` / `wait_local_port` 收进 `_set`（**8 → 6**）；`test_body_transfer_guard` 里 `SEND_TIMEOUT_SEC` 那处被 `test_hub_entry_split` 用 AST 钉成「全仓唯一且写在实现所在模块上」的字面点分字符串，同样不能收进 `_set`（**8 → 2**）。单文件合计聚焦 **80 passed**；全仓 G21 **698/266 → 683/266**。生产零改动。

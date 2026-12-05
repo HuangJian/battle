@@ -30,6 +30,15 @@ from remote import push_dispatch
 from remote.job_spec import RunJobSpec
 from remote.result_upload import Outcome, UploaderLike, UploadTask
 
+
+# P0-8 第一百五十三刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`job_round` 的两动词、`worker_server` 的四动词、`push_dispatch.http_request`）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 JID = "0123456789abcdef"
 COURSE = "g2-classic35"
 TAG = f"[course={COURSE}] "
@@ -78,8 +87,12 @@ class _Uploader:
 
 
 def _pull_round(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, job: dict, msgs: list[str]) -> None:
-    monkeypatch.setattr(job_round, "job_ready", lambda *a, **k: None)
-    monkeypatch.setattr(job_round, "start_cancel_watcher", lambda *a, **k: None)
+    _set(
+        monkeypatch,
+        job_round,
+        job_ready=lambda *a, **k: None,
+        start_cancel_watcher=lambda *a, **k: None,
+    )
 
     def _run_job(spec: RunJobSpec) -> dict:
         assert spec.log is not None
@@ -151,10 +164,14 @@ def test_push_execute_logs_carry_the_course_name(
 ) -> None:
     """push 腿（云机常驻 worker_server）的收尾行也带课名——它先于 run_job 的日志。"""
     msgs: list[str] = []
-    monkeypatch.setattr(worker_server, "run_job", lambda *_a, **_k: {"job_id": JID})
-    monkeypatch.setattr(worker_server, "notify_result_ready", lambda *_a, **_k: False)
-    monkeypatch.setattr(worker_server, "worker_wire_start", lambda *_a, **_k: None)
-    monkeypatch.setattr(worker_server, "worker_wire_flush", lambda *_a, **_k: None)
+    _set(
+        monkeypatch,
+        worker_server,
+        run_job=lambda *_a, **_k: {"job_id": JID},
+        notify_result_ready=lambda *_a, **_k: False,
+        worker_wire_start=lambda *_a, **_k: None,
+        worker_wire_flush=lambda *_a, **_k: None,
+    )
 
     state = worker_server.WorkerServerState(tmp_path)
     worker_server._execute_job(
@@ -239,7 +256,7 @@ def test_hub_result_intake_lines_carry_the_course_name(
     """hub 回传面（`_await_result` 的取结果腿）也带课名——410 终局失败那行。"""
     msgs: list[str] = []
     d = _dispatcher(tmp_path, msgs, online="w1")
-    monkeypatch.setattr(push_dispatch, "http_request", lambda *_a, **_k: (410, b'{"error": "no bun"}'))
+    _set(monkeypatch, push_dispatch, http_request=lambda *_a, **_k: (410, b'{"error": "no bun"}'))
 
     d._await_result(
         push_dispatch.JobLeg(

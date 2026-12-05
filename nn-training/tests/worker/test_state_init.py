@@ -39,6 +39,16 @@ from worker.config import (
     load_course,
 )
 
+
+# P0-8 第一百五十三刀：全文件唯一一处 `monkeypatch.setattr`。目标都是公开注入点
+# （`biz.course_resolve.CURRICULA_DIR`、`trainer.dispatch.run_rollout`、
+# `serve_pool`/`queue_local` 的进程与池动词）。
+def _set(monkeypatch, target, **over):
+    """给一个模块装一组覆盖（本文件唯一一处 `monkeypatch.setattr`）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value)
+
+
 COURSE = "x20-state-init"
 
 
@@ -163,7 +173,7 @@ def test_a_bank_written_repo_relative_is_accepted_from_either_cwd(
     import biz.course_resolve as cfg
 
     fake_nn = tmp_path / "repo" / "nn-training"
-    monkeypatch.setattr(cfg, "CURRICULA_DIR", fake_nn / "curricula")
+    _set(monkeypatch, cfg, CURRICULA_DIR=fake_nn / "curricula")
     _bank(fake_nn / "worker" / "data")
     monkeypatch.chdir(tmp_path)  # cwd 与两种基准都不是同一个地方
     for written in ("nn-training/worker/data/manifest.json", "worker/data/manifest.json"):
@@ -498,7 +508,7 @@ def test_state_init_with_remote_nodes_still_runs_local_only(tmp_path, monkeypatc
         seen["pairs"] = list(pairs)
         return {"games": len(pairs)}
 
-    monkeypatch.setattr(disp, "run_rollout", fake_local)
+    _set(monkeypatch, disp, run_rollout=fake_local)
 
     def fetch(*_a, **_kw):
         raise AssertionError("state_init 轮不得向 pool 派发（节点腿拼 argv 没有快照项）")
@@ -529,7 +539,7 @@ def test_state_init_without_remote_nodes_runs_local_only(tmp_path, monkeypatch) 
         seen["pairs"] = list(pairs)
         return {"games": len(pairs)}
 
-    monkeypatch.setattr(disp, "run_rollout", fake_local)
+    _set(monkeypatch, disp, run_rollout=fake_local)
 
     def fetch(*_a, **_kw):
         raise AssertionError("零派发")
@@ -589,7 +599,7 @@ def test_every_local_argv_carries_a_snapshot(tmp_path, monkeypatch) -> None:
         (out / "_rl_report.json").write_text(json.dumps({"games": 1}), encoding="utf-8")
         return _Proc()
 
-    monkeypatch.setattr(sp, "Popen", fake_popen)
+    _set(monkeypatch, sp, Popen=fake_popen)
     ql.run_rollout("bun", str(weights), traj, [(2000, 1), (2000, 2), (2000, 3)], args)
 
     assert len(seen) == 3, seen
@@ -653,14 +663,14 @@ def test_the_local_pool_serves_every_game_with_the_snapshot(tmp_path, monkeypatc
         pools.append(p)
         return p
 
-    monkeypatch.setattr(serve_pool, "make_pool", fake_make_pool)
+    _set(monkeypatch, serve_pool, make_pool=fake_make_pool)
 
     def boom(*_a, **_k):
         raise AssertionError("池已服务了每一局 —— 不该还有人 spawn 一次性进程")
 
-    monkeypatch.setattr(ql.subprocess, "Popen", boom)
+    _set(monkeypatch, ql.subprocess, Popen=boom)
     logs: list[str] = []
-    monkeypatch.setattr(ql, "log", logs.append)
+    _set(monkeypatch, ql, log=logs.append)
     report = ql.run_rollout("bun", str(weights), traj, [(2000, 1), (2000, 2), (2000, 3)], args)
 
     # 准入仍按**真 argv** 选脚本（同质化只改了池的形状，没动门槛）

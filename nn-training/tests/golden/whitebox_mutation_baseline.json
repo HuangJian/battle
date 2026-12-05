@@ -84,7 +84,7 @@
     "tests/remote/test_job_fail_report.py": 2,
     "tests/remote/test_job_identity_collision.py": 3,
     "tests/remote/test_job_lifecycle_split.py": 4,
-    "tests/remote/test_job_log_course.py": 7,
+    "tests/remote/test_job_log_course.py": 1,
     "tests/remote/test_job_round_run_phases.py": 4,
     "tests/remote/test_job_round_split.py": 1,
     "tests/remote/test_lifecycle.py": 2,
@@ -262,7 +262,7 @@
     "tests/worker/test_rollout_volume.py": 1,
     "tests/worker/test_serve_course_overrides.py": 4,
     "tests/worker/test_sibling_reuse.py": 3,
-    "tests/worker/test_state_init.py": 7,
+    "tests/worker/test_state_init.py": 1,
     "tests/worker/test_terminal_stats.py": 1,
     "tests/worker/test_to_cpu_batch.py": 1,
     "tests/worker/test_tpu_backend_guard.py": 1
