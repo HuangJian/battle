@@ -770,11 +770,11 @@ class _FakeResp:
     """假响应：逐块吐数据（`_read_body` 的入参形状）。"""
 
     def __init__(self, chunks: list[bytes], total: int) -> None:
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = {"Content-Length": str(total)}
 
     def read(self, _n: int) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+        return self.chunks.pop(0) if self.chunks else b""
 
 
 def test_prefetch_survives_the_cancel_watcher_control_ring(

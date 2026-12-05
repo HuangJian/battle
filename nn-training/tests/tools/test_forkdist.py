@@ -105,13 +105,13 @@ class _StubConfig:
     """
 
     def __init__(self, n: int | None, numprocesses: int | None = None) -> None:
-        self._n = n
+        self.n = n
         self.option = types.SimpleNamespace(numprocesses=numprocesses)
         self.forkdist_workers: int | None = None
 
     def getoption(self, name: str) -> int | None:
         assert name == "forkdist", name
-        return self._n
+        return self.n
 
 
 def _plugin():

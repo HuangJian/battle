@@ -96,8 +96,8 @@ class _Hub:
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), _H)
         self.srv.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
-        self._t = serve_fast(self.srv)
-        self._t.start()
+        self.thread = serve_fast(self.srv)
+        self.thread.start()
 
     def close(self) -> None:
         self.srv.shutdown()

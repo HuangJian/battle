@@ -1183,10 +1183,10 @@ class _RaisingFetcher:
     FetchSpec = ts.FetchSpec
 
     def __init__(self, err: BaseException) -> None:
-        self._err = err
+        self.err = err
 
     def fetch_guarded(self, _spec: ts.FetchSpec) -> bytes:
-        raise self._err
+        raise self.err
 
 
 def test_http_error_parts_reads_the_body_exactly_once() -> None:

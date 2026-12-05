@@ -43,7 +43,7 @@ class _Stub(AdminRoutes):
 
     def __init__(self, body: dict | None = None, *, authed: bool = True) -> None:
         self.sent: list[tuple[str, Any, int]] = []
-        self._authed = authed
+        self.authed = authed
         self.client_address = ("100.64.0.9", 12345)
         self.path = "/admin/nodes"
         self.headers = Message()
@@ -55,7 +55,7 @@ class _Stub(AdminRoutes):
             self.rfile = BytesIO(raw)
 
     def _auth_ok(self) -> bool:
-        if not self._authed:
+        if not self.authed:
             self._json({"error": "unauthorized"}, 401)
             return False
         return True

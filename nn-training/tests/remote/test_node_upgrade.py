@@ -45,8 +45,8 @@ class MockAgent:
     def __init__(self, code_hash: str = "stale-hash-abc") -> None:
         self.code_hash = code_hash
         self.restart_calls: list[dict] = []
-        self._handler_cls = self._make_handler()
-        self.server = HTTPServer(("127.0.0.1", 0), self._handler_cls)
+        self.handler_cls = self._make_handler()
+        self.server = HTTPServer(("127.0.0.1", 0), self.handler_cls)
         self.port = self.server.server_address[1]
         self.thread = serve_fast(self.server)
         self.thread.start()

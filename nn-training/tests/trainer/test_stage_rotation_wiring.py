@@ -61,8 +61,7 @@ class _Vol:
 
     def __init__(self, **over: object) -> None:
         self.args = _args(**over)
-        self._rotate_seed = int(getattr(self.args, "rotate_seed", 0) or 0)
-        self.rotate_seed = self._rotate_seed
+        self.rotate_seed = int(getattr(self.args, "rotate_seed", 0) or 0)
         self.volume = VolumePlanner(cast(Any, self))
 
 

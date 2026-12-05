@@ -538,12 +538,12 @@ class _FakeHub:
     BC_EPOCH_BODY_MAX = 4096
 
     def __init__(self, job_dir: Path) -> None:
-        self._dir = job_dir
+        self.job_dir = job_dir
         self.ready: list[str] = []
         self.started: list[str] = []
 
     def _job_dir(self, jid: str) -> Path:
-        return self._dir
+        return self.job_dir
 
     def set_ready(self, jid: str, worker_id: str = "") -> bool:
         self.ready.append(jid)

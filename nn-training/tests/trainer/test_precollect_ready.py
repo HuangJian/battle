@@ -44,23 +44,23 @@ class _Child:
     """`subprocess.Popen` 的最小替身：只需要 `poll()` / `returncode`。"""
 
     def __init__(self, code: int | None) -> None:
-        self._code = code
+        self.code = code
 
     def poll(self) -> int | None:
-        return self._code
+        return self.code
 
     @property
     def returncode(self) -> int | None:
-        return self._code
+        return self.code
 
     def terminate(self) -> None:  # join 的就绪/超时分支会调它
-        self._code = -15
+        self.code = -15
 
     def wait(self, timeout: float | None = None) -> int | None:
-        return self._code
+        return self.code
 
     def kill(self) -> None:
-        self._code = -9
+        self.code = -9
 
 
 def _as_popen(child: _Child) -> subprocess.Popen[bytes]:
@@ -151,9 +151,9 @@ class _StubbornChild(_Child):
         pass
 
     def wait(self, timeout: float | None = None) -> int | None:
-        if self._code is None:
+        if self.code is None:
             raise subprocess.TimeoutExpired("precollect", timeout or 0.0)
-        return self._code
+        return self.code
 
 
 def test_join_kills_child_that_ignores_terminate(tmp_path: Path, monkeypatch) -> None:

@@ -144,8 +144,8 @@ class _LiveWorker:
         self.srv = make_worker_server(WorkerServerSpec(state=self.state, port=0, token=TOKEN))
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self.started: list[str] = []
-        self._thread = serve_fast(self.srv)
-        self._thread.start()
+        self.thread = serve_fast(self.srv)
+        self.thread.start()
         self.state.set_starter(self._fake_starter)
 
     def _fake_starter(self, jid: str, item: dict) -> None:
@@ -178,7 +178,7 @@ class _Hub:
     def __init__(self, traj_root: Path, push_config: Path, *, extra: list[str] | None = None) -> None:
         # claim 的**同步**控制台腿（`hub/task_pack.py`）：死端口在本机要 2s 才回
         # `ECONNREFUSED`，本文件两条用例都走 claim ⇒ 用「一切回 404」的假控制台。
-        self._console = NoHandoffConsole()
+        self.console = NoHandoffConsole()
 
         def _argv(port: int) -> list[str]:
             return [
@@ -220,7 +220,7 @@ class _Hub:
             env={
                 **os.environ,
                 "PYTHONPATH": str(ROOT),
-                "BCITY_CONSOLE_URL": self._console.url,
+                "BCITY_CONSOLE_URL": self.console.url,
             },
         )
         self.port = srv.port
@@ -290,7 +290,7 @@ class _Hub:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
         finally:
-            self._console.close()
+            self.console.close()
 
 
 # ────────────────────────── 训练侧发布 ──────────────────────────

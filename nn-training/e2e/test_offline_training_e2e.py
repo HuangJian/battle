@@ -282,7 +282,7 @@ class _Hub:
         # 控制台腿是 claim 的**同步**分支（`hub/task_pack.py`）：死端口在本机要 2s 才回
         # `ECONNREFUSED`，而本文件每条用例至少 claim 一次 ⇒ 换成「一切回 404」的假控制台
         # （语义同为「控制台不可达，降级手动」；见 tests/helpers/console_stub.py）。
-        self._console = NoHandoffConsole()
+        self.console = NoHandoffConsole()
 
         def _argv(port: int) -> list[str]:
             return [
@@ -314,7 +314,7 @@ class _Hub:
             env={
                 **os.environ,
                 "PYTHONPATH": str(ROOT),
-                "BCITY_CONSOLE_URL": self._console.url,
+                "BCITY_CONSOLE_URL": self.console.url,
             },
         )
         self.port = srv.port
@@ -372,7 +372,7 @@ class _Hub:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
         finally:
-            self._console.close()
+            self.console.close()
 
 
 # ───────────── ① 队列里**遗留**的离线项：谁能领、谁不能（队列腿已退役，闸仍要对） ─────────────

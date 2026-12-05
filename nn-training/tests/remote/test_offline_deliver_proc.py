@@ -134,10 +134,10 @@ class _HubStub:
                 n = int(self.headers.get("Content-Length") or 0)
                 self._serve(self.rfile.read(n) if n else b"")
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
-        self._thread = serve_fast(self._server)
-        self._thread.start()
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = serve_fast(self.server)
+        self.thread.start()
 
     def artifact_bodies(self) -> list[dict]:
         return self.bodies.get(OFFLINE_ARTIFACT_PATH, [])
@@ -146,9 +146,9 @@ class _HubStub:
         return self.bodies.get(OFFLINE_RESULT_PATH, [])
 
     def close(self) -> None:
-        self._server.shutdown()
-        self._server.server_close()
-        self._thread.join(timeout=5.0)
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5.0)
 
 
 @pytest.fixture

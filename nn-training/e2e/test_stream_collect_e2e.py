@@ -98,11 +98,11 @@ class _Trace:
         self.n_starts = 0
         #: 「按满了 HOLD_MAX_SEC 才结算」的局：这就是「槽位没被及时补上」的直接证据。
         self.hold_timeouts: list[str] = []
-        self._lock = threading.Lock()
+        self.lock = threading.Lock()
 
     def _append(self, kind: str, stage: int, seed: int) -> int:
         """登记一条事件，返回「这是第几次 start」（0 = 这是一条 end）。"""
-        with self._lock:
+        with self.lock:
             self.events.append((kind, int(stage), int(seed), time.monotonic()))
             if kind != "start":
                 return 0

@@ -36,11 +36,11 @@ from tests.helpers.http_server import serve_fast
 
 class _Resp:
     def __init__(self, body: Any, status: int = 200) -> None:
-        self._b = json.dumps(body).encode("utf-8")
+        self.body = json.dumps(body).encode("utf-8")
         self.status = status
 
     def read(self) -> bytes:
-        return self._b
+        return self.body
 
     def __enter__(self) -> _Resp:
         return self

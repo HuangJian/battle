@@ -132,7 +132,7 @@ class _Hub:
         self.lines: list[str] = []
         self.proc: subprocess.Popen | None = None
         self.base = ""
-        self._port = 0
+        self.port = 0
 
     def start(self) -> None:
         argv = [
@@ -176,8 +176,8 @@ class _Hub:
         }
         bound = spawn_bound_port(_argv, cwd=str(ROOT), env=env)
         self.proc = bound.proc
-        self._port = int(bound.port)
-        self.base = f"http://127.0.0.1:{self._port}"
+        self.port = int(bound.port)
+        self.base = f"http://127.0.0.1:{self.port}"
 
         def _pump() -> None:
             """把子进程输出收进 `self.lines`（失败时贴给断言看）。**文本/字节都收**：

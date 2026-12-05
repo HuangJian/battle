@@ -56,10 +56,10 @@ class _Resp:
 
     def __init__(self, status: int, body: bytes) -> None:
         self.status = status
-        self._body = body
+        self.body = body
 
     def read(self) -> bytes:
-        return self._body
+        return self.body
 
 
 def _no_proxy(monkeypatch) -> None:

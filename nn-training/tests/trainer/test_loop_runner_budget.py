@@ -27,11 +27,11 @@ class _Loop:
     """最小引擎：`ledger_next_it` 是 planner 判预算的唯一外部事实（不碰盘）。"""
 
     def __init__(self, next_it: int, iters: int) -> None:
-        self._next_it = int(next_it)
+        self.next_it = int(next_it)
         self.args = types.SimpleNamespace(iters=int(iters))
 
     def ledger_next_it(self, fallback: int = 1) -> int:
-        return self._next_it
+        return self.next_it
 
 
 def _runner(loop: _Loop, *, iters: int = 0) -> LoopRunner:

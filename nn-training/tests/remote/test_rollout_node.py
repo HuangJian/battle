@@ -153,11 +153,11 @@ class _Resp:
     # body 放宽到 Any：有用例要盖「响应体不是 dict」这条分支（agent 变坏/旧版），
     # 它必须走 `_status` 的「不编状态」路径而不是被夹具的注解挡住。
     def __init__(self, body: Any, status: int = 200) -> None:
-        self._b = json.dumps(body).encode("utf-8")
+        self.body = json.dumps(body).encode("utf-8")
         self.status = status
 
     def read(self) -> bytes:
-        return self._b
+        return self.body
 
     def __enter__(self) -> _Resp:
         return self

@@ -178,7 +178,7 @@ class _Hub:
     def __init__(
         self, traj_root: Path, *, hold_stale_sec: float = 0.0, bc_stale_sec: float = 0.0
     ) -> None:
-        self._console = NoHandoffConsole()
+        self.console = NoHandoffConsole()
 
         def _argv(port: int) -> list[str]:
             return [
@@ -211,7 +211,7 @@ class _Hub:
             # 「控制台不可达 ⇒ 降级为手动导出」），但 claim 会**同步**走这条腿，而死端口在
             # 本机要 2.06s 才回 `ECONNREFUSED`（四条 claim = 8.2s 白等）。
             "BCITY_WEIGHTS_ARCHIVE_ROOT": str(traj_root / "weights-archive"),
-            "BCITY_CONSOLE_URL": self._console.url,
+            "BCITY_CONSOLE_URL": self.console.url,
         }
         if hold_stale_sec:
             env["BCITY_HOLD_PROGRESS_STALE_SEC"] = str(hold_stale_sec)
@@ -248,7 +248,7 @@ class _Hub:
                 self.proc.kill()
                 self.proc.wait(timeout=5)
         finally:
-            self._console.close()
+            self.console.close()
 
 
 # ──────────────────────── ① hold 全循环 ────────────────────────

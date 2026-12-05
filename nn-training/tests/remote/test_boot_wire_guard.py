@@ -55,7 +55,7 @@ class _FakeResp:
     """假响应：逐块吐数据；`chunks` 用尽即 EOF（供 `_read_body` 用）。"""
 
     def __init__(self, chunks: list[bytes], total: int):
-        self._chunks = list(chunks)
+        self.chunks = list(chunks)
         self.headers = {"Content-Length": str(total)}
         self.status = 200
 
@@ -66,19 +66,19 @@ class _FakeResp:
         return False
 
     def read(self, _n: int) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+        return self.chunks.pop(0) if self.chunks else b""
 
 
 class _FakeOpener:
     """假 ``opener.open``：每次调用按顺序取一个「本次尝试」的结果（响应 / 异常）。"""
 
     def __init__(self, results: list[object]):
-        self._results = list(results)
+        self.results = list(results)
         self.calls = 0
 
     def open(self, _req, timeout=None):  # 测试替身：签名对齐 urllib 的 opener.open
         self.calls += 1
-        item = self._results.pop(0) if self._results else b""
+        item = self.results.pop(0) if self.results else b""
         if isinstance(item, BaseException):
             raise item
         assert isinstance(item, _FakeResp)

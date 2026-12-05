@@ -266,7 +266,7 @@ class _Hub:
         （丢 SYN 的机器上每次触发 8s，本机实测 2s），而 claim 是**同步**走控制台腿的那条路
         （2026-10-20）。
         """
-        self._console = NoHandoffConsole() if not console_url else None
+        self.console = NoHandoffConsole() if not console_url else None
 
         def _argv(port: int) -> list[str]:
             return [
@@ -294,7 +294,7 @@ class _Hub:
             **os.environ,
             "PYTHONPATH": str(ROOT),
             "BCITY_WEIGHTS_ARCHIVE_ROOT": str(traj_root / "weights-archive"),
-            "BCITY_CONSOLE_URL": console_url or (self._console.url if self._console else ""),
+            "BCITY_CONSOLE_URL": console_url or (self.console.url if self.console else ""),
         }
         if stall_sec:
             env["BCITY_OFFLINE_STALL_SEC"] = str(stall_sec)
@@ -338,8 +338,8 @@ class _Hub:
         except subprocess.TimeoutExpired:
             self.proc.kill()
             self.proc.wait(timeout=5)
-        if self._console is not None:
-            self._console.close()
+        if self.console is not None:
+            self.console.close()
 
 
 # ─────────────── ① 全链：在训在线课 → claim 接管 → 跑满 → 不可再领 → 重导解封 ───────────────

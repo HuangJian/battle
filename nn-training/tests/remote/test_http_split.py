@@ -230,10 +230,10 @@ def test_body_progress_threshold_is_read_from_the_http_module(monkeypatch) -> No
         headers = {"Content-Length": "20"}
 
         def __init__(self) -> None:
-            self._chunks = [b"a" * 10, b"b" * 10]
+            self.chunks = [b"a" * 10, b"b" * 10]
 
         def read(self, _n: int) -> bytes:
-            return self._chunks.pop(0) if self._chunks else b""
+            return self.chunks.pop(0) if self.chunks else b""
 
     seen: list[tuple[int, int, float]] = []
     _set(monkeypatch, worker_mod, BODY_PROGRESS_MIN_SEC=1e9)  # 打偏：不该生效（转发名）

@@ -215,10 +215,10 @@ class _LedgerLoop:
     """假引擎：只实现 `ledger_next_it` 钩子（`LoopRunner` 判预算只需它）。"""
 
     def __init__(self, next_it: int) -> None:
-        self._next_it = next_it
+        self.next_it = next_it
 
     def ledger_next_it(self, fallback: int = 1) -> int:
-        return self._next_it
+        return self.next_it
 
 
 def test_plan_course_budget_gate_matches_loop_runner(tmp_path: Path) -> None:

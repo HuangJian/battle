@@ -100,7 +100,7 @@ class _RefusingHub:
     """
 
     def __init__(self, real) -> None:
-        self._real = real
+        self.real = real
         self.down = True
         #: 每一次被拦下的 URL（断言「真发过探活」用——否则「不可达」可能只是没发）。
         self.calls: list[str] = []
@@ -110,7 +110,7 @@ class _RefusingHub:
         self.calls.append(url)
         if self.down:
             raise ConnectionRefusedError(111, "Connection refused")
-        return self._real(req, timeout=timeout)
+        return self.real(req, timeout=timeout)
 
 
 @pytest.fixture

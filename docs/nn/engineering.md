@@ -117,6 +117,45 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §597 P0-8 第一百六十七刀：A 层测试自有字段公开化（私有赋值 116/59 → 79/35，2026-12-05）
+
+接 §596 的分层审计落地 A 层。**动手前逐文件复核改判了 4 处**——它们的宿主不是测试替身而是生产对象，
+按 §596 自己的「不要为了降 G21 空造接口」原则归入 C 层诚实下限（§596 的 A 表把这四条列在
+「替身/桩/探针自己的 `self._x`」里，实测不成立）：
+
+| 位置 | 宿主 | 生产耦合（为什么公开它只是造接口） |
+|---|---|---|
+| `tests/remote/test_offline_deliver_proc.py::probe._boot` | `object.__new__(DelivererProcess)` | `remote/deliver_proc.py` 的 `self._boot`（`_forward` 置位 / `_wait_boot` 等读） |
+| `tests/remote/test_start_beacon.py::stub._thread` | `job_round._StartBeacon`（`__slots__` 含 `_thread`） | `settle()` 读它 `join`；公开槽 = 测试专用旋钮 |
+| `tests/trainer/test_batch_runner_split.py::self._rt` | 替身镜像 `BatchEvalRunner._rt` | `dispatch_batch_bg` **跨对象**读 `runner._rt.thread(...)` |
+| `tests/remote/test_job_round_run_phases.py::r._execute` | 替身镜像 `_Round._execute` | `_Round.run` 内部 `self._execute()`；改公开名要连生产一起改 |
+
+其余 **37 处**（29 个文件）是纯测试自有字段，机械改名，**生产零改动**。命名取「这个字段是什么」
+而不是单纯去下划线（`_dir` → `job_dir`、`_b` → `body`、`_open` → `opener`，避让内建 / 歧义）：
+
+| 文件 | 改动 |
+|---|---|
+| `e2e/test_auto_handoff_e2e.py` · `test_hold_e2e.py` · `test_offline_training_e2e.py` | `_console` → `console` |
+| `e2e/test_multi_course_single_hub_e2e.py` | `_thread` → `thread`、`_console` → `console` |
+| `e2e/test_offline_push_e2e.py` | `_port` → `port` |
+| `e2e/test_push_mode_integration.py` · `test_stream_collect_e2e.py` · `test_deliver_backup_contract_e2e.py` | `_thread` / `_lock` / `_t` → 公开名 |
+| `tests/hub/test_hub_routes_split.py` · `test_node_register.py` · `test_offline_task_pack.py` | `_dir`→`job_dir`、`_authed`→`authed`、`_open`→`opener` |
+| `tests/remote/test_boot_wire_guard.py` | `_chunks`→`chunks`、`_results`→`results` |
+| `tests/remote/test_control_pool.py` · `test_http_split.py` · `test_soft_hold_prefetch.py` · `test_push_register.py` · `test_rollout_node.py` · `test_node_toolchain.py` | `_body` / `_chunks` / `_b` → `body` / `chunks` |
+| `tests/remote/test_offline_deliver.py` · `test_offline_local_first.py` | `_real`→`real`、`_err`→`err` |
+| `tests/remote/test_notebook_runtime.py` | `_polls` → `polls`（`_FakeProc` 的列表与 `_TunnelDies` 的计数器两份） |
+| `tests/remote/test_offline_deliver_proc.py` | `_server` → `server`、`_thread` → `thread` |
+| `tests/remote/test_node_upgrade.py` | `_handler_cls` → `handler_cls` |
+| `tests/tools/test_forkdist.py` | `_n` → `n` |
+| `tests/trainer/test_loop_hold.py` · `test_loop_plan_waiting.py` · `test_loop_runner_budget.py` · `test_precollect_ready.py` | `_body`→`body`、`_next_it`→`next_it`、`_code`→`code` |
+| `tests/trainer/test_stage_rotation_wiring.py` | `_Vol` 的 `_rotate_seed` 镜像两行收成一行（直接算 `rotate_seed`，不再自赋值） |
+
+- 读数：G21 私有赋值 **116/59 → 79/35**（−37）；`whitebox_mutation_baseline.json` 同步
+  （monkeypatch 286/266、私有 import 0/0 不变；G5 私有断言基线无变化，未动）。
+  剩余 79 = B 层 41 + C 层 34 + 本刀改判的 4。
+- 验证：改名的 29 个单测文件聚焦 **633 passed / 6 skipped**；8 个 e2e 文件 **58 passed**；
+  `bash tools/githook/nn-python-gate.sh` 全绿。
+
 ## §595 P0-8 第一百六十五刀：宿主协议公开读面 + RoundSteps 方法壳公开名（147 → 116）（2026-12-05）
 
 两处「借来的名字」收成公开契约；没有新增接口，只是把已有读/写面改名并补上文档。

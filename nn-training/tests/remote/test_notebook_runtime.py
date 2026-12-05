@@ -95,14 +95,14 @@ class _FakeProc:
     """Popen 的最小替身：poll 序列 + kill 标记。"""
 
     def __init__(self, poll_seq: list[int | None], pid: int = 4242) -> None:
-        self._polls = list(poll_seq)
+        self.polls = list(poll_seq)
         self.pid = pid
         self.returncode: int | None = None
         self.killed = False
 
     def poll(self) -> int | None:
-        if self._polls:
-            self.returncode = self._polls.pop(0)
+        if self.polls:
+            self.returncode = self.polls.pop(0)
         return self.returncode
 
     def kill(self) -> None:
@@ -975,11 +975,11 @@ def test_push_tunnel_dies_mid_wait_restarts_the_runner(
         killed = False
 
         def __init__(self) -> None:
-            self._polls = 0
+            self.polls = 0
 
         def poll(self) -> int | None:
-            self._polls += 1
-            if self._polls >= 3:
+            self.polls += 1
+            if self.polls >= 3:
                 self.returncode = 7
             return self.returncode
 

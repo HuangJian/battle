@@ -46,10 +46,10 @@ class _Listing:
     """npmmirror 目录 JSON 的假响应（只被 `read()` 一次）。"""
 
     def __init__(self, text: str) -> None:
-        self._b = text.encode("utf-8")
+        self.body = text.encode("utf-8")
 
     def read(self) -> bytes:
-        return self._b
+        return self.body
 
     def __enter__(self) -> _Listing:
         return self

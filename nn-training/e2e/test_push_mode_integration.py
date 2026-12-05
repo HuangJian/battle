@@ -636,8 +636,8 @@ class _LiveWorker:
         self.started: list[str] = []
         #: 每 job 解包后的 item（M3：验 ts_code_zip 真字节到达执行侧）。
         self.items: dict[str, dict] = {}
-        self._thread = serve_fast(self.srv)
-        self._thread.start()
+        self.thread = serve_fast(self.srv)
+        self.thread.start()
         # 覆盖真 starter（会 spawn run_job 线程）——只记 jid 并立刻写结果。
         self.state.set_starter(self._fake_starter)
 

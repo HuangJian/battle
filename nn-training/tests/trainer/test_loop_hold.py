@@ -46,10 +46,10 @@ class _Resp:
     """够用的 `urlopen` 替身（只被 `with ... as resp: resp.read()` 用）。"""
 
     def __init__(self, body: bytes) -> None:
-        self._body = body
+        self.body = body
 
     def read(self) -> bytes:
-        return self._body
+        return self.body
 
     def __enter__(self) -> _Resp:
         return self

@@ -55,10 +55,10 @@ class _Net:
     """测试替身：只实现 `hub.seams.NetPort.open`，不碰任何私有名。"""
 
     def __init__(self, open_fn) -> None:
-        self._open = open_fn
+        self.opener = open_fn
 
     def open(self, req, timeout=30.0):
-        return self._open(req, timeout=timeout)
+        return self.opener(req, timeout=timeout)
 
 
 # ------------------------------------------------------------------ 夹具
