@@ -165,7 +165,9 @@ def test_scan_floor_and_known_surfaces() -> None:
         total = sum(actual[kind].values())
         assert total >= sanity_floor(_baseline()[kind]), f"{kind} 扫描面可能坏了：只数到 {total}"
     assert actual["monkeypatch"].get("tests/remote/test_rollout_node.py", 0) > 0
-    assert actual["private_assign"].get("tests/trainer/guard_fixtures.py", 0) > 0
+    # 锚点 2026-12-05 换成 `test_eval_pool_permits`：原锚 `guard_fixtures.py` 随第一百六十八刀
+    # 收成 0（正是本闸要奖励的方向），锚点不能选刚被治好的文件（同 §148 的扫描器自检口径）。
+    assert actual["private_assign"].get("tests/worker/test_eval_pool_permits.py", 0) > 0
     # 私有 import 已清零（P0-8 第一百六十刀）：用一行合成源码自检扫描面仍然认得。
     assert _count_surface("from pkg import _private\n")["private_import"] == 1
     assert sum(1 for _ in _iter_face_py()) >= 500

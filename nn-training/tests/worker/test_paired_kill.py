@@ -218,7 +218,7 @@ def test_guard_stops_the_leg_and_writes_a_replayable_event(
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)
     g = _guards(tmp_path, remote_hub_url="http://hub", remote_token="tok")
-    g._cloud_halted = False
+    g.land_cloud_halted(False)
     g.args.paired_kill = {"enabled": True}  # args 物化快照 = 课程文件块
 
     killed = g.leg._paired_kill(3)
@@ -277,7 +277,7 @@ def test_control_leg_trips_but_does_not_stop(
     _write_eval(tmp_path / "t-peer", _own(0.40, 0.40, 0.40))
     _write_peer_run_start(tmp_path, V)
     g = _guards(tmp_path, remote_hub_url="http://hub", remote_token="tok")
-    g._cloud_halted = False
+    g.land_cloud_halted(False)
     g.args.paired_kill = {"enabled": True, "self_kill": False}
 
     killed = g.leg._paired_kill(3)

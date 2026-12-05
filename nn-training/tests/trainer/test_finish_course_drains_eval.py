@@ -96,10 +96,10 @@ def test_finish_course_drains_before_run_complete(tmp_path: Path, monkeypatch) -
 def _prep_run(loop: TrainingLoop, monkeypatch, outcome: RoundOutcome) -> None:
     _set(monkeypatch, loop.lifecycle, setup=lambda: None)
     _set(monkeypatch, loop.lifecycle, run_one_round=lambda it: outcome)
-    loop._start_it = 1
+    loop.land_start_it(1)
     loop.course_fp = None  # _setup 被替身跳过，手动补齐读点
-    loop._corpus_fp = None
-    loop._collect_child = None
+    loop.land_run_paths(loop.traj_root, loop.jsonl_path, None, None, False)
+    loop.set_collect_child(None)
 
 
 def test_run_park_path_drains_via_finish_course(tmp_path: Path, monkeypatch) -> None:
@@ -136,7 +136,7 @@ def test_run_tripped_drains_then_exits(tmp_path: Path, monkeypatch) -> None:
     """熔断退出：drain 先于 sys.exit(CIRCUIT_EXIT_CODE)（与旧行为逐字一致）。"""
     loop = _loop(tmp_path)
     _prep_run(loop, monkeypatch, RoundOutcome(ROUND_STOP, 1))
-    loop._tripped = "loss-streak"
+    loop.record_trip("loss-streak")
     drains: list = []
     _set(monkeypatch, TrainingLoop, drain_pending_eval=lambda self, **kw: drains.append(kw))
     _set(

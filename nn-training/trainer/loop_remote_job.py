@@ -224,6 +224,11 @@ class RemoteJob:
     def code_zip_path(self) -> Path:
         return cast(Path, self._code_zip_path)
 
+    @code_zip_path.setter
+    def code_zip_path(self, path: Path | None) -> None:
+        """落点写面（用例种子 / 发布相位共用；默认 None = 还没打包）。"""
+        self._code_zip_path = path
+
     @property
     def wire(self) -> dict | None:
         return self._wire

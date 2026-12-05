@@ -42,10 +42,10 @@ class GuardHost(TrainingGuards):
         self.traj_root = traj
         self.traj_dir = traj
         self.course_fp = None
-        self._ledger = None
-        self._cloud_halted = False
+        self.land_ledger(None)
+        self.land_cloud_halted(False)
         self.leg_abort = False
-        self._soft_remediate_count = 0
+        self.land_soft_remediate_count(0)
         self.train_sec_total = 0.0
         self.train_samples_total = 0.0
         self.stop_cause = ""
@@ -83,8 +83,8 @@ class GuardHost(TrainingGuards):
         self.stop_detail = detail
 
     def bump_soft_remediate(self) -> int:
-        self._soft_remediate_count += 1
-        return self._soft_remediate_count
+        self.land_soft_remediate_count(self.soft_remediate_count + 1)
+        return self.soft_remediate_count
 
     def gate_halt_mode(self) -> str:
         return self.gate_mode

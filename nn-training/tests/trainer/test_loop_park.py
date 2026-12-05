@@ -19,6 +19,7 @@ import sys
 import time
 import types
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -133,7 +134,7 @@ def test_finish_course_puts_the_stop_cause_into_run_complete(
     """
     loop = _loop(tmp_path, iters=iters)
     _set(monkeypatch, TrainingLoop, sync_cloud_halt=lambda self, it, v, readings=None: None)
-    loop._stop_cause, loop._stop_detail = cause, detail
+    loop.record_stop(cause, detail)
     loop.finish_course(239, drain=False)
     row = json.loads((tmp_path / "training_log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert row["cause"] == want_cause
@@ -213,7 +214,7 @@ def test_park_drains_live_precollect_child(tmp_path: Path, monkeypatch: pytest.M
             self.terminated = True
 
     child = _Child()
-    loop._collect_child = child  # type: ignore[assignment]
+    loop.set_collect_child(cast(Any, child))  # 替身只是 Popen 的鸭子类型（poll/terminate）
     loop.lifecycle.park_after_completion(80)
     assert child.terminated is True  # 在飞预采子进程被收敛，不留孤儿空烧
     assert loop.collect_child() is None

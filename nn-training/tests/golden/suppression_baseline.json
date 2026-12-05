@@ -19,7 +19,6 @@
     "tests/remote/test_offline_deliver_proc.py": 1,
     "tests/remote/test_offline_eval_wiring.py": 1,
     "tests/test_reuse_ledger.py": 1,
-    "tests/trainer/test_loop_park.py": 1,
     "tests/trainer/test_rollout_dispatch_resilience.py": 1,
     "tests/worker/test_engine_pool.py": 1,
     "tests/worker/test_gate_check.py": 1,

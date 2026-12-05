@@ -117,6 +117,48 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §598 P0-8 第一百六十八刀：B 层第一批（补公开写面 + 替身收种子，私有赋值 79/35 → 60/26，2026-12-05）
+
+接 §597，按 §596「B 层里已有 `land_*` 的先收」的顺序落地。**两处新公开写面**（都放在
+「声明该槽的类」上，与既有 `land_*` 家族同形；不是为谁方便就往组合根堆）：
+
+- `TrainingGuards`（`trainer/loop_guards.py`）补 `land_ledger` / `land_cloud_halted` /
+  `land_soft_remediate_count`——三个槽由本类声明、组合根赋值，用例替身要播种只能经具名入口。
+  成员闭集守卫 `test_loop_guards_split::test_four_leaves_are_objects_and_root_keeps_only_shared_sinks`
+  按真实契约扩判（加三个名字），不是删断言。
+- `RemoteJob.code_zip_path` 补 **setter**（原本只有读 property）：发布相位与用例种子共用一个写面。
+
+收掉的 19 处：
+
+| 文件 | 处 | 改法 |
+|---|---:|---|
+| `tests/trainer/guard_fixtures.py` | 4 | `_ledger`/`_cloud_halted`/`_soft_remediate_count` 的 `__init__` 与 `bump_soft_remediate` 全走 `land_*` / `guard_state()` 读数 |
+| `tests/trainer/test_finish_course_drains_eval.py` | 4 | `_start_it`→`land_start_it`、`_corpus_fp`→`land_run_paths`、`_collect_child`→`set_collect_child`、`_tripped`→`record_trip` |
+| `tests/trainer/test_loop_park.py` | 3 | 停机原因对 → `record_stop(cause, detail)`；在飞预采子进程 → `set_collect_child` |
+| `tests/trainer/test_loop_guards_split.py` | 2 | `host._ledger = …` → `host.land_ledger(…)` |
+| `tests/trainer/test_loop_gate_nopark.py` | 1 | `fake._cloud_halted = True` → `fake.land_cloud_halted(True)` |
+| `tests/worker/test_paired_kill.py` | 2 | `g._cloud_halted = False` → `g.land_cloud_halted(False)` |
+| `tests/worker/test_kickstart_plan.py` | 1 | 同上 |
+| `e2e/test_loop_supervisor_integration.py` | 1 | `loop._report = dict(REPORT)` → `loop.land_collect(dict(REPORT))` |
+| `e2e/test_push_mode_integration.py` | 1 | `st.remote_job._code_zip_path = …` → 公开 setter |
+
+**同期证伪一条 B 层误判**：§596 说 `test_serve_aborted_revival.py` 的 4 处「`land_consec_fail`
+已能覆盖」——不成立。`revive_hygiene` 是按**字面名**清账（`hasattr`/`setattr` 三键
+`leg_abort` / `_consec_fail` / `_stop_cause` / `_stop_detail`），该文件 479–482 行也写明
+「名字本身即契约，换读数反而把『到底清了哪几个键』藏起来」。改名会让 `land_consec_fail`
+收不到，故这 4 处归 **C 层诚实下限**（B 41 → 37）。
+
+- 读数：G21 私有赋值 **79/35 → 60/26**（−19）；基线同步；monkeypatch / 私有 import / G5 不变；
+  G14 `Any` **+1**（`trainer/loop_guards.py` 4 → 5，`land_ledger` 形参与本类 `_ledger: Any`
+  槽同宽——用 `object` 会与组合根更窄的覆写撞「无效覆写」，理由写在该方法 docstring 里）。
+  随名的三处对账：`suppression_baseline` 删 `test_loop_park` 一条（`type: ignore` 随私有赋值一起消失）、
+  G21 扫描锚从 `guard_fixtures` 换到 `test_eval_pool_permits`（原锚被本刀治好，锚点不能选刚治好的文件）、
+  同名散落 **206 → 208**（`land_ledger` / `land_soft_remediate_count` 在组合根 / 声明槽的类 / 宿主协议
+  三处出现 = 协议镜像，exact / clone 两条 16 / 19 未动；账记在 `test_reuse_ledger.py` 基线上方）。
+  **余下 60 的构成**：B 层 18（原 41 − 本节收 19 − 本节改判 4）+ C 层 42（原 34 +
+  §597 改判 4 + 本节改判 4）。
+- 验证：受影响 11 个文件聚焦 **121 + 28 passed**；`bash tools/githook/nn-python-gate.sh` 全绿。
+
 ## §597 P0-8 第一百六十七刀：A 层测试自有字段公开化（私有赋值 116/59 → 79/35，2026-12-05）
 
 接 §596 的分层审计落地 A 层。**动手前逐文件复核改判了 4 处**——它们的宿主不是测试替身而是生产对象，

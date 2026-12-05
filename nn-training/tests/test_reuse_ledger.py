@@ -295,7 +295,12 @@ BASELINE_CLONE = 19
 #: 读面改成公开名（`forensics` / `per_stage_quota`），与 `IterSupport` 的实现同名 ⇒ 该协议名在
 #: `loop_core` / `loop_steps` / `loop_remote_job` 三处出现。**协议镜像，不是第二份实现**：实现在
 #: `IterSupport` 一份，Job 侧只经宿主读；同名正是「调用点与实现同一语义」的判据。exact / clone 未动。
-BASELINE_SAME_NAME_GE3 = 206
+#: **2026-12-05 再抬同名 2 格（206 → 208）的账**：P0-8 第一百六十八刀给 `TrainingGuards`
+#: 补上与组合根同名的写面 `land_ledger` / `land_soft_remediate_count` ⇒ 这两个名字现在在
+#: `loop_core`（组合根）/ `loop_guards`（声明槽的类）/ `loop_lifecycle`（宿主协议）三处出现。
+#: **协议镜像，不是第二份实现**：写面是同一个语义在两层的具名入口，真实赋值仍只有组合根一处；
+#: exact / clone 两条（16 / 19）未动。
+BASELINE_SAME_NAME_GE3 = 208
 
 
 def _stems(modules: frozenset[str]) -> frozenset[str]:

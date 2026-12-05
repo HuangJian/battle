@@ -399,7 +399,7 @@ def test_guard_also_halts_the_cloud_on_the_same_course(
         remote_token="tok",
         kickstart_burn={"mode": "baseline"},
     )
-    g._cloud_halted = False
+    g.land_cloud_halted(False)
 
     stopped = g.leg._kickstart_burn(3)
 

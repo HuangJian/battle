@@ -46,6 +46,28 @@ class TrainingGuards:
             soft_remediate_count=int(getattr(self, "_soft_remediate_count", 0) or 0),
         )
 
+    # ── 公开写面（用例种子用；与 `TrainingLoop` 的 `land_*` 家族同形）─────────────
+    # 为什么写在声明这些槽的类上：`_ledger` / `_cloud_halted` / `_soft_remediate_count`
+    # 由本类声明（组合根负责真实赋值），替身要播种就只能经这里的具名入口，而不是
+    # 在测试里裸写私有槽（G21 记的那笔）。
+
+    def land_ledger(self, ledger: Any) -> None:
+        """R2a 账本视图的写面（读数 = `guard_state()` 之外的唯一入口，`_ledger_apply` 读它）。
+
+        形参是 `Any` 而不是 `object`：本类把 `_ledger` 声明为 `Any`（视图缺失是常态），
+        而组合根侧的同名写面收得更窄（`LedgerView | None`）—— 用 `object` 会与那个
+        更窄的覆写撞「无效覆写」，这里保持与槽位同宽。
+        """
+        self._ledger = ledger
+
+    def land_cloud_halted(self, halted: bool) -> None:
+        """云停机达令 latch 的种子口（真实翻转在 `_sync_cloud_halt`，重启即复位）。"""
+        self._cloud_halted = halted
+
+    def land_soft_remediate_count(self, count: int) -> None:
+        """软纠正计数的种子口（读数走 `guard_state().soft_remediate_count`）。"""
+        self._soft_remediate_count = count
+
     def _ledger_apply(self, event: dict | None) -> None:
         """把刚写入账本的事件并入本进程的 `LedgerView`（R2a，2026-09-18）。
 

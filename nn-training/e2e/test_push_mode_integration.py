@@ -554,7 +554,7 @@ def _push_session(tmp_path: Path, *, bad_first: bool = True):
     st = TrainingLoop.__new__(TrainingLoop)
     st.args = SimpleNamespace(smoke=False)
     st.remote_job = RemoteJob(st)
-    st.remote_job._code_zip_path = tmp_path / "code.zip"
+    st.remote_job.code_zip_path = tmp_path / "code.zip"
     st.remote_job.code_zip_path.write_bytes(b"code-bytes")
     st.exporter = BundleExporter(st)
     st.push = PushTransport(st)

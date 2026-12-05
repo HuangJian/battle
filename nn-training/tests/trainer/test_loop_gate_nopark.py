@@ -99,7 +99,7 @@ def test_pause_and_abort_also_halts_cloud(halt_calls: list[bool], tmp_path: Path
 def test_hold_after_halt_resumes_cloud(halt_calls: list[bool], tmp_path: Path) -> None:
     """停机条件消失（HOLD）→ 下发 resume；未停机时 HOLD 幂等不发。"""
     fake = _fake(jsonl=tmp_path / "tl.jsonl")
-    fake._cloud_halted = True
+    fake.land_cloud_halted(True)
     fake._sync_cloud_halt(5, "HOLD")
     assert halt_calls == [False]
     assert fake.guard_state().cloud_halted is False

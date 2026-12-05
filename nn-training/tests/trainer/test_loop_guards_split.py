@@ -53,6 +53,10 @@ def test_four_leaves_are_objects_and_root_keeps_only_shared_sinks() -> None:
     assert TrainingGuards.__bases__ == (object,)
     assert _methods("trainer/loop_guards.py", "TrainingGuards") == {
         "guard_state",
+        # 三个公开写面（第一百六十八刀）：用例种子走具名入口，不再裸写私有槽。
+        "land_ledger",
+        "land_cloud_halted",
+        "land_soft_remediate_count",
         "_ledger_apply",
         "_is_soft_verdict",
         "_gate_halt_mode",
@@ -159,10 +163,10 @@ def test_root_ledger_view_advances_by_increment() -> None:
             seen.append(event["event"])
 
     host = GuardHost(Path("."))
-    host._ledger = View()
+    host.land_ledger(View())
     host._ledger_apply({"event": "iteration"})
     assert seen == ["iteration"]
-    host._ledger = None
+    host.land_ledger(None)
     host._ledger_apply({"event": "iteration"})
 
 
