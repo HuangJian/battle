@@ -172,6 +172,19 @@ def _ol_iter_id(it: int) -> str:
         return f"gate.{it}"
 
 
+def _host_path(host: object, name: str) -> Path:
+    """读宿主的**公开**路径读数（`traj_root` 等 property），缺失即点名字报错。
+
+    这些读数只由组合根（`TrainingLoop`）提供；本类不碰私有槽（P0-8：镜像字段收成公开名）。
+    未走 `_setup` / 没给公开读数的替身不该走到轮内步骤——报错点名字比
+    `AttributeError('_traj_root')` 好查，也把「替身只该镜像公开读数」写进运行期。
+    """
+    value = getattr(host, name, None)
+    if not isinstance(value, (str, Path)):
+        raise AttributeError(f"宿主缺少公开读数 {name}（替身要给公开属性，不要镜像私有槽）")
+    return Path(value)
+
+
 def _ol_local_bun(bun: str | Path) -> str:
     """本机 bun 版本（节点能力门用）；拿不到就空串（不因此跳过集群腿）。"""
     try:
@@ -206,7 +219,6 @@ class RoundSteps:
     bun: Any
     # `_total` 是**展示用字符串**（`"0"` / `"∞"` / str(iters)），不是数字——见 loop_core 的赋值。
     _total: Any
-    _traj_root: Any
     #: G3 后台门禁（2026-12-02 异步）：每次最多一个 job，收割后清空。懒初始化。
     _ol_gate_job: _OlGateJob | None
     #: 门禁线程域（`Runtime.thread` 起的那条属于它；收割时 `close(wait=False)`）。
@@ -216,12 +228,12 @@ class RoundSteps:
     ol_gate_local: Callable[[GateRunSpec], GateOutcome | None] | None = None
     _traj_dir: Any
     _jsonl_path: Any
-    #: 为什么**不**在这里声明宿主的 `jsonl_path` / `course_fp` / `corpus_fp`（切换锚要用）：
-    #: 它们是 `TrainingLoop` 上的**只读 property**（`trainer/loop_core.py`），mixin 里写
+    #: 为什么**不**在这里声明宿主的 `jsonl_path` / `traj_root` / `course_fp` / `corpus_fp`：
+    #: 它们是 `TrainingLoop` 上的 property（`trainer/loop_core.py`，读面全部是活读数），mixin 里写
     #: `jsonl_path: Path` 会被 mypy 判「writeable attribute 覆盖 read-only property」，
     #: 写成 `Any` 又要抬 `tests/golden/any_baseline.json`。⇒ 统一走 `getattr(self, …, None)`
-    #: （未走 `_setup` 的替身拿到的就是 None，锚点跳过）。
-    _course_fp: Any
+    #: （未走 `_setup` 的替身拿到的就是 None）。替身只该镜像这份**公开**读数——本类不碰
+    #: `_traj_root` / `_course_fp` 私有槽（P0-8：把镜像字段收成公开名）。
     _last_dist_cfg: dict | None
     _collect_child: Any
     #: 收工原因（★2026-10-15）：本文件是 `_leg_abort` 的唯一读点 ⇒ 在这里兜底记因
@@ -309,10 +321,10 @@ class RoundSteps:
         """
         return precollect_ready(
             getattr(self, "_collect_child", None),
-            self._traj_root,
+            _host_path(self, "traj_root"),
             it,
             self.args,
-            course_fp=self._course_fp,
+            course_fp=getattr(self, "course_fp", None),
         )
 
     # ------------------------------------------------------------- 步骤序列
@@ -339,10 +351,10 @@ class RoundSteps:
         """
         self._collect_child = join_precollect_child(
             self._collect_child,
-            self._traj_root,
+            _host_path(self, "traj_root"),
             ctx.it,
             self.args,
-            course_fp=self._course_fp,
+            course_fp=getattr(self, "course_fp", None),
         )
         return None
 
@@ -356,7 +368,7 @@ class RoundSteps:
         #   wver / 推给 sampler 的字节 / 本机 PPO 装载 / 发布给 hub 的 init 都吃这一个文件。
         #   幂等且便宜：整份只读 4 字节（稳态等于零额外 IO）。
         weights_standard.ensure_standard_weights(self.args.out, log=log)
-        self._traj_dir = self._traj_root / f"it{ctx.it}"
+        self._traj_dir = _host_path(self, "traj_root") / f"it{ctx.it}"
         self._prepare_iter_dir(ctx.it)
         return None
 
@@ -929,9 +941,9 @@ class RoundSteps:
         streak = int(getattr(self, "_ol_sentinel_streak", 0) or 0)
         kind = "full" if streak >= SENTINEL_PASS_STREAK else "sentinel"
         per_stage = FULL_PER_STAGE if kind == "full" else SENTINEL_PER_STAGE
-        course_fp = str(getattr(self, "_course_fp", "") or "")
-        local_out = Path(self._traj_root) / "gate" / f"it{it}-{kind}"
-        cluster_out = Path(self._traj_root) / "gate" / f"it{it}-{kind}-cluster"
+        course_fp = str(getattr(self, "course_fp", "") or "")
+        local_out = _host_path(self, "traj_root") / "gate" / f"it{it}-{kind}"
+        cluster_out = _host_path(self, "traj_root") / "gate" / f"it{it}-{kind}-cluster"
         stage_ids = tuple(range(2000, 2035))
         stage_jsons, difficulty, max_ticks, lives, player_level = self._gate_level_facts(
             level_path, it
@@ -1074,7 +1086,7 @@ class RoundSteps:
         try:
             from worker.eval_rows import append_eval_rows, append_eval_summaries
 
-            eval_log = Path(self._traj_root) / "eval_log.jsonl"
+            eval_log = _host_path(self, "traj_root") / "eval_log.jsonl"
             if outcome.game_rows:
                 append_eval_rows(eval_log, list(outcome.game_rows))
             append_eval_summaries(
@@ -1156,7 +1168,7 @@ class RoundSteps:
         # 每轮 ppo_backend 写回后自动生成巡检 HTML（intent/goal 总是生成；
         # per-tick 仅默认 traj）
         if self._auto_inspect:
-            self._run_inspect(self.bun, it, traj_dir=self._traj_root)
+            self._run_inspect(self.bun, it, traj_dir=_host_path(self, "traj_root"))
         # 零落盘（2026-10-28）：本轮回传的 shard **从未落盘**，这里只补一份几百字节的分关账
         # （`stage_est.json`）。必须排在 `_record_iteration` / `_write_iter_stats` / 巡检**之后**
         # ——那三步还要读内存账与 local 腿的盘上 shard。

@@ -314,7 +314,6 @@
     "tests/trainer/test_loop_plan_waiting.py": 1,
     "tests/trainer/test_loop_runner_budget.py": 1,
     "tests/trainer/test_offline_leg_retired.py": 12,
-    "tests/trainer/test_option_low_eval_async.py": 2,
     "tests/trainer/test_precollect_ready.py": 3,
     "tests/trainer/test_remote_failure_policy.py": 7,
     "tests/trainer/test_replay_publish_wiring.py": 11,

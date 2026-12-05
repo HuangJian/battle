@@ -44,6 +44,15 @@
 >
 
 
+## §593 P0-8 第一百六十三刀：RoundSteps 镜像字段收成公开读数（私有赋值 185 → 183）（2026-12-05）
+
+第一百六十二刀留下的尾巴：`test_option_low_eval_async._Fake` 必须把 `_traj_root` / `_course_fp` 写成私有名，因为 `loop_round_steps` 直接读私有槽。本刀把生产侧改成**只读宿主的公开读数**，替身随之不再镜像私有字段。
+
+- `trainer/loop_round_steps.py`：删掉 `_traj_root: Any` / `_course_fp: Any` 两条镜像声明；8 个读点全部改公开面 —— `traj_root` 走新模块级 `_host_path(host, name)`（`getattr` + `isinstance(str, Path)` 校验，缺失就点名字抛 `AttributeError`，同时满足 ty 对 `Path` 参数的要求），`course_fp` 沿用同文件既有口径 `getattr(self, "course_fp", None)`（与 `jsonl_path` / `corpus_fp` 一致：读 property，未装配的替身拿 `None`）。
+- `tests/trainer/test_option_low_eval_async.py`：`_Fake.__init__` 改设 `self.traj_root = tmp_path / "traj"` / `self.course_fp = "f" * 64`，5 处 `Path(fake._traj_root)` 改 `fake.traj_root`。**测试本身就是回归守卫**：生产若退回读 `_traj_root`，替身不再提供该槽 ⇒ `_option_low_eval_join` 当场抛错；若替身又把私有名加回来，G21 私有赋值会涨。
+- 读数：G21 私有赋值 **185/66 → 183/65**（该文件 2 → 0），monkeypatch 286/266、私有 import 0/0 不变；`Any` 预算 `trainer/loop_round_steps.py` **39 → 37**。生产行为不变（`TrainingLoop.traj_root` / `course_fp` 本来就是 property）。
+- 验证：受影响 6 文件聚焦 **54 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §592 P0-8 第一百六十二刀：测试替身字段公开化（私有赋值 230 → 185）（2026-12-05）
 
 私有赋值的首个测试替身簇：15 个文件 / **45 处**把测试本地双的 `self._x` 改成公开字段（`scan_cache` 7、`subproc_util` 6、`test_racing_connect` 5、`test_jsonl_writer` 4、`test_offline_deliver_async` 4，其余十个文件各 1–2 处）。这些字段只被双自己的方法读，改名不影响生产。跨文件引用（`FakeWorker.lock`）同步更新；`test_option_low_eval_async` 的两个字段**不改**——`_traj_root` / `_course_fp` 被 `loop_round_steps._option_low_eval_join` 直接读，双必须镜像生产的私有名，要收只能先把 RoundSteps 的那两个字段做成公开读数（另开一刀）。生产零改动；G21 私有赋值 **230/81 → 185/66**，monkeypatch 286/266、G19 0/0、私有 import 0/0。聚焦受影响文件全绿；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
