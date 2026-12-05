@@ -117,6 +117,41 @@
   `eval_on_round` / `volume_active` / `cloud_halted` 三个跨模块公开化（会动生产调用点，单独一刀）。
   C 层 34 处留在基线，不再当欠账追。
 
+## §602 复核：B5「`load_dist_config` 契约」实测不可行 + C 层 42 处逐条确认（2026-12-05）
+
+§599/§600 收完 B 层后，对剩下两个「看起来还能收」的面各做了一次实证复核，结论都写在这里，
+省得下一个人重走。
+
+### B5：给 `load_dist_config` 加顶层 TypedDict —— 实测否决
+
+试了 §126/§127 的形态：`common/contracts.py` 加 `DistConfig(TypedDict, total=False)`
+（顶层五段 `version/policy/nodes/rl/courses`），`load_dist_config` 返回 `DistConfig | None`。
+`ty check .` 当场 **25 条诊断 / 13 文件**，全部是同一根因：**TypedDict 与满仓的
+`dict[str, Any]` 签名不相容**（`Expected dict[Unknown, Unknown], found DistConfig`、
+`**cfg` 解包要求 Mapping、`x or {}` 出来的 `~AlwaysFalsy | dict[...]` 没有 `.get`）。
+要把这 25 条压掉就得把十几处 `cfg: dict | None` 签名逐个改成 `DistConfig | None` ——
+那是「为了签名改签名」，且 `courses.<课>` 是自由形状、`policy`/`rl` 段内仍是 `Any`，
+收益只剩「顶层键拼错」这一类。**裁定：不做**（B5 仍是可选项）。真要做的前提是先有
+一轮「配置段内的逐键类型化」，而它的读者面在 notebook cell 里，门禁看不见。
+
+### C 层 42 处：逐条复核 = 诚实下限（§596 的「不再追」现在有证据）
+
+按 §596 的分层把 42 处重新过了一遍宿主与生产耦合，**没有一处是误判**（对比 §597/§598
+在 A/B 层各抓到 4 处）。几类代表证据：
+
+| 类别 | 处数 | 为什么公开它只是造接口 |
+|---|---:|---|
+| 时钟/单例/缓存哨兵（`hub._now`、`W._CODE`、`ts._BEST_RATE`、`xla_any._XLAC`） | 8 | 「中途拨表 / 换掉可选模块」是测试缝；公开即成产品旋钮 |
+| 生产私有槽被跨对象读（`BatchEvalRunner._rt`、`_StartBeacon._thread`、`DelivererProcess._boot`） | 3 | 生产代码自己在读，改名要连生产一起改，语义零增益 |
+| 名字即契约（`revive_hygiene` 清 `_consec_fail`、`loop._ledger_apply`、`_execute`） | 6 | `hasattr`/`setattr` 按字面名操作，公开名收不到 |
+| 被测账本/状态的注入（仲裁器发牌账、greedy 脏状态、serve pool 坏 worker 表） | 14 | 用例的题眼就是「往里塞脏状态看它清不清」，公开写面 = 把被测账本变可写 API |
+| 属性可写性本身就是判据（`HubQueue._cursor/_halt_default` 的 setter、`_solo/_registry`） | 6 | 用例钉的是「组合根属性可写且委派到协作者」，不是某个名字 |
+| 结构同一性（`_stores/_locate_cache/_job_dir/_WIRE`） | 5 | 「两份实现必须指向同一份账」的断言对象 |
+
+**结论**：G21 私有赋值 **42/18 是终态**（C 层 34 + §597 改判 4 + §598 改判 4）；
+G5 私有断言 106/41 复查后同样以「纯函数被测入口 / 结构同一性 / 常量镜像」为主，
+剩下可迁的只有个别测试自有命名空间字段，不足一刀。
+
 ## §601 P1-5 第三批：`NN_VERIFY_RUN_ID` 收进 `common/settings.py`（G13 68/38 → 66/36，2026-12-05）
 
 按 §1710 的判据重测「同一根旋钮被 ≥2 个模块各解一次」：全仓只剩 **4** 个这样的旋钮——

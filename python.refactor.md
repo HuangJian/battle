@@ -105,7 +105,7 @@
 3. **P1-1 导入体系 / src layout**：444 个 `sys.path` 文件、596 处函数内 import；editable 安装已可用，但不能一次性删。
 4. **P1-4 `Any` / mypy 非 strict**：1,207 / 184 处；批量换 `object` 已实测否决，只能按数据边界做 `TypedDict` / dataclass。
 5. **P0-2 / P0-3 形状均已清零**：200 行硬顶、七参数门禁与 150 行存量闸现均为 **0**。2026-11-30 已依次拆完 `eval_intent_m5.main`、`bootstrap.main`、`spatial-probe.main`、`lever_scan.main`、`tpu-probe.main` 与 `wave2_judge.main`（6→0，详见 `docs/nn/engineering.md` §452–§457）；合并 `7b6dd786` 临时带入的 2 个长函数 / 3 个宽签名也已同批清零（§480）；120 行 / CC>40 仍待定义口径。
-6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。P1-5 的「多读者 env 旋钮」面 **2026-12-05 已清零**（第三批把最后两根真重复之一 `NN_VERIFY_RUN_ID` 收进 `common/settings.py`，G13 68/38 → 66/36；见 §601）；剩下的只有「 notebook 侧裸 dict」这类门禁扫不到的面。
+6. **B5 可选项 + P1-5**：`cfg` / `course` schema、`load_dist_config` 裸 dict、notebook 侧 26 处裸 CFG。P1-5 的「多读者 env 旋钮」面 **2026-12-05 已清零**（第三批把最后两根真重复之一 `NN_VERIFY_RUN_ID` 收进 `common/settings.py`，G13 68/38 → 66/36；见 §601）；剩下的只有「 notebook 侧裸 dict」这类门禁扫不到的面。**B5 实测否决（同日，§602）**：给 `load_dist_config` 加顶层 `DistConfig` TypedDict 会撞 `dict[str, Any]` 签名满仓 ⇒ `ty` 25 条诊断 / 13 文件，压掉它要逐改十几处签名而收益只剩「顶层键拼错」—— 不做；C 层 42 处也逐条复核确认为诚实下限（G21 私有赋值到此是终态）。
 7. **P0-6 标准 logging / 日志级别**：`print` 123 / 38 已裁定冻结；除非出现级别/结构化日志需求，否则不动。
 
 **不算欠账**：P0-5 清单 15/15 清零；P0-4 manifest/result/action 已收；P1-2/3/6/7/8/9/10 已修；B1/B3/B4/B6/B7/B8 已落；P1-11 活转发名是契约、P1-12 没有未完成改造；G3/G4/G5/G6/G9/G13/G14/G17/G18/G19 是冻结存量（G18 是 9/4，不是 0）。
