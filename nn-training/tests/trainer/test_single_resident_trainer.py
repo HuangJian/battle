@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import sys
 import types
 from pathlib import Path
@@ -37,6 +38,16 @@ from worker.trainer_gate import (
     refuse_detached_trainer,
     resident_trainer_wanted,
 )
+
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 
 def _args(**over: object) -> types.SimpleNamespace:
@@ -186,11 +197,12 @@ def _drive_entry(monkeypatch, tmp_path: Path, extra: list[str]) -> list[str]:
     cfg.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("BCITY_RL_CONFIG", str(cfg))
     seen: list[str] = []
-    monkeypatch.setattr(
-        "trainer.once_shot.run_once_shot",
-        lambda args, *, course_key: seen.append(course_key),
+    _set(
+        monkeypatch,
+        importlib.import_module("trainer.once_shot"),
+        run_once_shot=lambda args, *, course_key: seen.append(course_key),
     )
-    monkeypatch.setattr(sys, "argv", ["trainer/run_rl.py", "--course", "s-dodge", *extra])
+    _set(monkeypatch, sys, argv=["trainer/run_rl.py", "--course", "s-dodge", *extra])
     monkeypatch.chdir(ROOT)
     run_rl.main()
     return seen
@@ -211,7 +223,11 @@ def test_echo_config_short_circuits_before_dispatch(monkeypatch, tmp_path: Path)
     判据不靠 stdout 文本：打桩 `echo_config` 看它被调过，且 `run_once_shot` **没**被调。
     """
     dumped: list[object] = []
-    monkeypatch.setattr("worker.config.echo_config", lambda args, course: dumped.append(course))
+    _set(
+        monkeypatch,
+        importlib.import_module("worker.config"),
+        echo_config=lambda args, course: dumped.append(course),
+    )
     assert _drive_entry(monkeypatch, tmp_path, ["--echo-config"]) == []
     assert len(dumped) == 1  # 走了 dump 分支，而不是腿
 
@@ -226,10 +242,13 @@ def test_run_rl_entry_refuses_bare_start(tmp_path: Path, monkeypatch) -> None:
     cfg = tmp_path / "rl-config.json"
     cfg.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("BCITY_RL_CONFIG", str(cfg))
-    monkeypatch.setattr(sys, "argv", ["trainer/run_rl.py"])
+    _set(monkeypatch, sys, argv=["trainer/run_rl.py"])
     # 闸在代码快照之前 ⇒ 快照不该被触发；但为稳妥仍打桩（真跑会碰 hub）
-    monkeypatch.setattr(
-        "remote.code_snapshot.ensure_cluster_snapshot", lambda **_kw: None, raising=False
+    _set(
+        monkeypatch,
+        importlib.import_module("remote.code_snapshot"),
+        raising=False,
+        ensure_cluster_snapshot=lambda **_kw: None,
     )
     monkeypatch.chdir(ROOT)  # main() 自己会 chdir 到仓根；monkeypatch 兜底还原
     with pytest.raises(SystemExit) as e:

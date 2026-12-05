@@ -39,6 +39,16 @@ from worker import cli
 from worker.ppo import backend
 from worker.ppo.engine import torch_backend
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 NN_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -205,16 +215,16 @@ def test_run_plan_returns_none_on_disk_failure(monkeypatch) -> None:
     """磁盘门必须在起 agent 之前把整段拒掉；`run` 统一把它映射成退出码 2。"""
     import remote.rollout_node as rn
 
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         rn,
-        "NODE",
-        replace(
+        NODE=replace(
             rn.NODE,
             probe_env=lambda: "local",
             resolve_link=lambda env, want, has_ts: "direct",
         ),
     )
-    monkeypatch.setattr(rn.node_report, "startup_disk", lambda cfg: ((10, 20), "disk below floor"))
+    _set(monkeypatch, rn.node_report, startup_disk=lambda cfg: ((10, 20), "disk below floor"))
     plan = rn._run_plan(_cfg(), lambda line: None, Path("/code"), "ts", "10.0.0.1", "tok")
     assert plan is None
 
@@ -243,7 +253,7 @@ def _deliverer_setup(**over):
 
 def test_resolve_deliverer_prefers_explicit(monkeypatch, tmp_path: Path) -> None:
     called: list[FactorySpec] = []
-    monkeypatch.setattr(plan_handoff, "make_deliverer", lambda spec: called.append(spec))
+    _set(monkeypatch, plan_handoff, make_deliverer=lambda spec: called.append(spec))
     explicit = _Sentinel()
     got = plan_handoff._resolve_deliverer(
         _deliverer_setup(deliverer=explicit),
@@ -262,8 +272,8 @@ def test_resolve_deliverer_outbox_then_none(monkeypatch, tmp_path: Path) -> None
         captured.append(spec)
         return sentinel
 
-    monkeypatch.setattr(plan_handoff, "make_deliverer", _factory)
-    monkeypatch.setattr(plan_handoff, "worker_tag", lambda **kw: "w1")
+    _set(monkeypatch, plan_handoff, make_deliverer=_factory)
+    _set(monkeypatch, plan_handoff, worker_tag=lambda **kw: "w1")
     store = ArtifactStore(tmp_path / "art", run_id="r")
     got = plan_handoff._resolve_deliverer(
         _deliverer_setup(outbox_dir="/outbox"),

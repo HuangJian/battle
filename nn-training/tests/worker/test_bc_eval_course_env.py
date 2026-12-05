@@ -20,6 +20,16 @@ import worker.bc_eval as be
 from worker.bc_config import load_bc_course
 
 
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 def _course(tmp_path: Path, **over: object) -> Path:
     doc: dict[str, object] = {
         "kind": "bc",
@@ -60,9 +70,9 @@ def _mock_engine(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
             None,
         )
 
-    monkeypatch.setattr(be, "fetch_task", fake_fetch)
-    monkeypatch.setattr(be, "post_weights_cached", lambda *a, **k: None)
-    monkeypatch.setattr(be, "validate_eval_result", lambda m, w: "")
+    _set(monkeypatch, be, fetch_task=fake_fetch)
+    _set(monkeypatch, be, post_weights_cached=lambda *a, **k: None)
+    _set(monkeypatch, be, validate_eval_result=lambda m, w: "")
     return calls
 
 
@@ -194,8 +204,8 @@ def test_dispatch_records_failed_games_in_agent_meta(
     def fail_fetch(spec, *args, **kw: Any):
         raise DistError(0, "boom")
 
-    monkeypatch.setattr(be, "fetch_task", fail_fetch)
-    monkeypatch.setattr(be, "post_weights_cached", lambda *a, **k: None)
+    _set(monkeypatch, be, fetch_task=fail_fetch)
+    _set(monkeypatch, be, post_weights_cached=lambda *a, **k: None)
     meta = tmp_path / "dist-agent-meta.jsonl"
     be.dispatch_bc_eval(
         be.BcEvalSpec(

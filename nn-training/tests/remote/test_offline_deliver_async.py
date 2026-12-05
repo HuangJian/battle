@@ -48,6 +48,16 @@ from remote.offline_deliver import OfflineDeliverer
 from tests.helpers.offline_fixtures import RUN, make_artifacts
 
 
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _FakeProc:
     """假子进程：拉起面用（argv/env/cwd/退出码）——**不起真进程**。
 
@@ -421,7 +431,7 @@ def test_process_mode_passes_the_token_by_env_never_by_argv(
         seen["cwd"] = str(kw.get("cwd") or "")
         return _FakeProc()
 
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    _set(monkeypatch, subprocess, Popen=fake_popen)
     d = DelivererProcess(
         DelivererSpec(base_url="http://127.0.0.1:1",
         token="sekret-tok",
@@ -466,7 +476,7 @@ def test_process_mode_passes_the_worker_name_by_env_never_by_argv(
         seen["env"] = dict(kw.get("env") or {})
         return _FakeProc()
 
-    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    _set(monkeypatch, subprocess, Popen=fake_popen)
     d = DelivererProcess(
         DelivererSpec(base_url="http://127.0.0.1:1",
         token="tok",
@@ -509,7 +519,7 @@ def test_make_deliverer_defaults_to_process_mode(
     补传起真子进程），所以这里先把那个桩拆掉 —— 顺带钉住解析顺序「参数 > env > 缺省」。
     """
     monkeypatch.delenv("NN_DELIVER_MODE", raising=False)
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    _set(monkeypatch, subprocess, Popen=lambda *a, **kw: _FakeProc())
     d = make_deliverer(
         FactorySpec(hub_url="http://127.0.0.1:1",
         hub_token="tok",
@@ -557,7 +567,7 @@ def test_restart_restating_the_final_does_not_self_lock(
     判据是**有界返回**（自锁死是「不返回」不是「抛错」）：起一条线程调 `_append`，主线程等 5s；
     没返回就不收线（收线也要拿那把锁，会跟着一起挂死），直接判失败。
     """
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    _set(monkeypatch, subprocess, Popen=lambda *a, **kw: _FakeProc())
     root = tmp_path / "art"
     root.mkdir()
     _seed_ledger(root, result_done=False)
@@ -618,7 +628,7 @@ def test_result_done_prefers_the_ledger_over_a_stale_status_snapshot(
         work_dir=tmp_path / "work",
         log=lambda _m: None),
     )
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    _set(monkeypatch, subprocess, Popen=lambda *a, **kw: _FakeProc())
     d.start()
     try:
         # 状态面：**陈旧快照**（上一个 tick 写的，说没送）—— 0.5s 的窗口就在这

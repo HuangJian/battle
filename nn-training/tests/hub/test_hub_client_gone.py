@@ -42,10 +42,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from common.protocol import AUTH_HEADER
+from hub import http_face
 from hub import relay as relay_mod
 from hub.http_face import CLIENT_GONE_LOG_EVERY, HubHandler
 from hub.server import HubQueue, make_server
 from tests.helpers.http_server import serve_fast
+
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
 
 TOKEN = "sekret"
 
@@ -64,7 +75,7 @@ def _record_logs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     def _log(_self: HubHandler, fmt: str, *args: object) -> None:
         lines.append(fmt % args)
 
-    monkeypatch.setattr(HubHandler, "log_message", _log)
+    _set(monkeypatch, HubHandler, log_message=_log)
     return lines
 
 
@@ -99,7 +110,7 @@ def test_client_gone_is_warn_not_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """调用方等不及先走了 ⇒ 一行 WARN（无 ERROR），且 hub 照常服务下一条请求。"""
-    monkeypatch.setattr(HubHandler.state, "client_gone", {"n": 0})
+    _set(monkeypatch, HubHandler.state, client_gone={"n": 0})
     lines = _record_logs(monkeypatch)
     srv = _boot(tmp_path)
     port = int(srv.server_address[1])
@@ -152,7 +163,7 @@ def test_real_error_still_logs_error_and_500(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """反证：真异常不许被 `except ConnectionError` 顺手咽掉 —— 仍要 ERROR + 500。"""
-    monkeypatch.setattr(HubHandler.state, "client_gone", {"n": 0})
+    _set(monkeypatch, HubHandler.state, client_gone={"n": 0})
     lines = _record_logs(monkeypatch)
     srv = _boot(tmp_path)
 
@@ -168,7 +179,7 @@ def test_real_error_still_logs_error_and_500(
         def call(self, *_args: object, **_kwargs: object) -> None:
             raise RuntimeError("boom-for-test")
 
-    monkeypatch.setattr("hub.http_face.NODE_RELAY", _Boom())
+    _set(monkeypatch, http_face, NODE_RELAY=_Boom())
     url = f"http://127.0.0.1:{srv.server_address[1]}/relay/n1/v1/ping"
     with pytest.raises(urllib.error.HTTPError) as ei:
         urllib.request.urlopen(url, timeout=5.0)
@@ -182,7 +193,7 @@ def test_real_error_still_logs_error_and_500(
 
 def test_warn_is_throttled_to_first_and_every_nth(monkeypatch: pytest.MonkeyPatch) -> None:
     """首条一定打（当场可见），此后每 N 条一条（15 连发不会刷 15 行红号）。"""
-    monkeypatch.setattr(HubHandler.state, "client_gone", {"n": 0})
+    _set(monkeypatch, HubHandler.state, client_gone={"n": 0})
     err = ConnectionAbortedError(10053, "An established connection was aborted")
     notes = [
         HubHandler.note_client_gone("/relay/dsw/v1/result", err)

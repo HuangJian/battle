@@ -22,6 +22,16 @@ import pytest
 
 import remote.push_dispatch as pd
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 OK = json.dumps({"ok": True}).encode()
 QUEUED = json.dumps({"status": "queued"}).encode()
 RUNNING = json.dumps({"status": "running"}).encode()
@@ -96,7 +106,7 @@ def _dispatcher(
             raise OSError("no answer")
         return _Resp(item[0], item[1])
 
-    monkeypatch.setattr(pd.net_http, "urlopen", opener)
+    _set(monkeypatch, pd.net_http, urlopen=opener)
     return d, calls
 
 
@@ -137,7 +147,7 @@ def test_queued_202_respects_the_queue_deadline(monkeypatch: pytest.MonkeyPatch)
 
 def test_landed_200_accepts_and_cancels_others(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(200, OK)])
-    monkeypatch.setattr(pd, "accept_result", lambda *_a, **_k: (200, "ok"))
+    _set(monkeypatch, pd, accept_result=lambda *_a, **_k: (200, "ok"))
     d._await_result(_leg(), started=False)
     assert calls["mark"] == [("j1", "w1")]
     assert len(calls["cancel"]) == 1 and calls["requeue"] == []
@@ -145,14 +155,14 @@ def test_landed_200_accepts_and_cancels_others(monkeypatch: pytest.MonkeyPatch) 
 
 def test_accept_409_is_dropped_not_requeued(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(200, OK)])
-    monkeypatch.setattr(pd, "accept_result", lambda *_a, **_k: (409, "lost"))
+    _set(monkeypatch, pd, accept_result=lambda *_a, **_k: (409, "lost"))
     d._await_result(_leg())
     assert calls["requeue"] == [] and calls["cancel"] == []
 
 
 def test_accept_400_requeues(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(200, OK)])
-    monkeypatch.setattr(pd, "accept_result", lambda *_a, **_k: (400, "bad"))
+    _set(monkeypatch, pd, accept_result=lambda *_a, **_k: (400, "bad"))
     d._await_result(_leg())
     assert len(calls["requeue"]) == 1
     assert calls["requeue"][0][0][3].startswith("结果入账被拒 HTTP 400")
@@ -160,7 +170,7 @@ def test_accept_400_requeues(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_410_stores_a_failure_record(monkeypatch: pytest.MonkeyPatch) -> None:
     d, calls = _dispatcher(monkeypatch, [(410, b'{"error": "no bun"}')])
-    monkeypatch.setattr(pd, "push_failure_record", lambda fb, wid, now: {"fb": fb, "wid": wid})
+    _set(monkeypatch, pd, push_failure_record=lambda fb, wid, now: {"fb": fb, "wid": wid})
     d._await_result(_leg())
     assert calls["store"] == [("j1", {"fb": {"error": "no bun"}, "wid": "w1"})]
 

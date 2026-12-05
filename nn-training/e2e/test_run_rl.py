@@ -80,6 +80,16 @@ from worker.resume import (
     resumed_manifests,
 )
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 ITEST = os.environ.get("RUN_RL_ITEST") == "1" or "--itest" in sys.argv
 
 
@@ -540,7 +550,7 @@ def _itest_env(
     weights.write_text(json.dumps({"stub": True, "case": tmp_path.name}))
     # 账本清零保留作双保险（内容唯一已使撞键不可能）：防「手写同内容」的新用例把这个坑带回来。
     common.distribution.weights_push_cache_reset()
-    monkeypatch.setattr(_rdispatch, "run_local_rollout", _stub_local_rollout)
+    _set(monkeypatch, _rdispatch, run_local_rollout=_stub_local_rollout)
     srv = FakeServer(("127.0.0.1", 0), FakeAgent)
     serve_fast(srv).start()
     cfg = {
@@ -666,7 +676,7 @@ def test_it_stream_local_loser_retire(tmp_path: Path, monkeypatch: pytest.Monkey
         lines.append(msg)
         _real_log(msg)
 
-    monkeypatch.setattr(_rdispatch, "log", _capture_log)
+    _set(monkeypatch, _rdispatch, log=_capture_log)
 
     def _slow_stub(spec) -> dict:
         # 赌的是**相对快慢**（节点那侧是即时假服务），不是「等对方先跑」；
@@ -674,7 +684,7 @@ def test_it_stream_local_loser_retire(tmp_path: Path, monkeypatch: pytest.Monkey
         time.sleep(0.35)
         return _stub_local_rollout(spec)
 
-    monkeypatch.setattr(_rdispatch, "run_local_rollout", _slow_stub)
+    _set(monkeypatch, _rdispatch, run_local_rollout=_slow_stub)
     try:
         traj = tmp_path / "i3b"
         traj.mkdir()
@@ -1416,7 +1426,7 @@ def test_it_early_race_v314(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         lines.append(msg)
         _real_log(msg)
 
-    monkeypatch.setattr(_dispatch_mod, "log", _capture_log)
+    _set(monkeypatch, _dispatch_mod, log=_capture_log)
     try:
         traj = tmp_path / "i9"
         traj.mkdir()
@@ -1707,7 +1717,7 @@ def test_eval_fallback_only_healthy_remote(
         local_calls.append((spec.stage, spec.seed))
         raise AssertionError("健康集群不该启动本机 eval")
 
-    monkeypatch.setattr(ed, "run_local_eval_game", fake_local)
+    _set(monkeypatch, ed, run_local_eval_game=fake_local)
     traj = tmp_path / "fb"
     traj.mkdir()
     ns = types.SimpleNamespace(

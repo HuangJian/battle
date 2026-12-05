@@ -30,6 +30,16 @@ from trainer.loop_serve import CourseRuntime, ServeReport, build_executor
 from worker.loop_tasks import ABORT, Task
 
 
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _Engine:
     """最小假引擎：只数 `_setup`（ensure_ready 的首用判据）。"""
 
@@ -53,10 +63,10 @@ class _Runner:
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    monkeypatch.setattr(loop_serve, "NN_DIR", tmp_path)
+    _set(monkeypatch, loop_serve, NN_DIR=tmp_path)
     curricula = tmp_path / "curricula"
     curricula.mkdir()
-    monkeypatch.setattr(loop_serve, "CURRICULA_DIR", curricula)
+    _set(monkeypatch, loop_serve, CURRICULA_DIR=curricula)
     loop_serve.close_course_sinks()
     yield
     loop_serve.close_course_sinks()
@@ -122,9 +132,9 @@ def test_foreign_live_holder_aborts_then_revives_on_death(
     Path(rt.lock_path).write_text(f"{foreign}|python|0", encoding="utf-8")
     # 假存活探测：foreign 活着（instance_lock 与 _lock_signature 各取一份，两处都要钉）。
     alive = {foreign}
-    monkeypatch.setattr(instance_lock, "pid_alive", lambda pid: pid in alive)
-    monkeypatch.setattr(pid_probe, "pid_alive", lambda pid: pid in alive)
-    monkeypatch.setattr(instance_lock, "proc_cmdline", lambda pid: None)
+    _set(monkeypatch, instance_lock, pid_alive=lambda pid: pid in alive)
+    _set(monkeypatch, pid_probe, pid_alive=lambda pid: pid in alive)
+    _set(monkeypatch, instance_lock, proc_cmdline=lambda pid: None)
 
     result = execute(_task(), None)
     assert result.status == ABORT

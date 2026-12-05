@@ -38,6 +38,16 @@ from remote.http import WireGet
 from remote.job_lifecycle import PostResultSpec
 from tests.helpers import remote_dag as dag
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 HTTP_FILE = ROOT / "remote" / "http.py"
 WORKER_FILE = ROOT / "remote" / "worker.py"
 
@@ -170,7 +180,7 @@ def test_request_seam_for_the_moved_callers_is_the_http_module(
     member = "_get_with_retry"
     get_with_retry = getattr(worker_mod, member)
     assert get_with_retry.__globals__ is vars(http_mod)
-    monkeypatch.setattr(http_mod, "WIRE", PortPair(lambda *a, **k: (200, b"payload-bytes")))
+    _set(monkeypatch, http_mod, WIRE=PortPair(lambda *a, **k: (200, b"payload-bytes")))
     out = get_with_retry(
         WireGet("http://hub", "t", "/jobs/j1/payload", timeout=1.0, attempts=1, log=lambda _m: None)
     )
@@ -185,12 +195,12 @@ def test_request_seam_for_the_job_face_is_the_job_lifecycle_module(monkeypatch) 
     拼出来）。判据不变：「patch 作业面的端口，同时把 `remote.http._request` 换成炸弹」必须仍然
     成功 —— 打偏的话这里看到的会是 `打偏` 而不是 200。
     """
-    monkeypatch.setattr(
+    _set(
+        monkeypatch,
         http_mod,
-        "WIRE",
-        PortPair(lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏"))),
+        WIRE=PortPair(lambda *a, **k: (_ for _ in ()).throw(AssertionError("打偏"))),
     )
-    monkeypatch.setattr(jl_mod, "WIRE", PortPair(lambda spec: (200, b"{}")))
+    _set(monkeypatch, jl_mod, WIRE=PortPair(lambda spec: (200, b"{}")))
     rc = jl_mod.post_result(PostResultSpec("http://hub", "t", "jid1", {"job_id": "jid1"}, log=lambda _m: None))
     assert rc == 200
 
@@ -226,8 +236,8 @@ def test_body_progress_threshold_is_read_from_the_http_module(monkeypatch) -> No
             return self._chunks.pop(0) if self._chunks else b""
 
     seen: list[tuple[int, int, float]] = []
-    monkeypatch.setattr(worker_mod, "BODY_PROGRESS_MIN_SEC", 1e9)  # 打偏：不该生效（转发名）
-    monkeypatch.setattr(http_mod, "BODY_PROGRESS_MIN_SEC", 0.0)
+    _set(monkeypatch, worker_mod, BODY_PROGRESS_MIN_SEC=1e9)  # 打偏：不该生效（转发名）
+    _set(monkeypatch, http_mod, BODY_PROGRESS_MIN_SEC=0.0)
     out = worker_mod._read_body(
         _Resp(), idle_timeout=45.0, total_timeout=None, progress=lambda g, t, e: seen.append((g, t, e))
     )

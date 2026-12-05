@@ -33,6 +33,16 @@ from trainer.loop_remote_drive import LOST_GRACE_SEC, LOST_PROBE_SEC, RemoteDriv
 from trainer.loop_remote_fail import RemoteFailPolicy
 from worker.loop_round import RemotePpoJob, RoundContext
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 JID = "j" * 16
 
 
@@ -107,7 +117,7 @@ class _Rig:
 
 
 def _patch_liveness(monkeypatch, rig: _Rig) -> None:
-    monkeypatch.setattr(hub_http, "job_liveness", lambda *a, **k: rig.liveness)
+    _set(monkeypatch, hub_http, job_liveness=lambda *a, **k: rig.liveness)
 
 
 def _due(sess: RemotePpoJob) -> None:
@@ -199,7 +209,7 @@ def test_probe_throttle_limits_status_queries(tmp_path: Path, monkeypatch) -> No
         queried.append(jid)
         return rig.liveness
 
-    monkeypatch.setattr(hub_http, "job_liveness", liveness)
+    _set(monkeypatch, hub_http, job_liveness=liveness)
     ctx = RoundContext(it=7, resumable=True)
     rig.step._remote_ppo_step(ctx)  # 第一问
     assert len(queried) == 1
@@ -217,7 +227,7 @@ def test_push_transport_is_untouched(tmp_path: Path, monkeypatch) -> None:
         queried.append(jid)
         return rig.liveness
 
-    monkeypatch.setattr(hub_http, "job_liveness", liveness)
+    _set(monkeypatch, hub_http, job_liveness=liveness)
     ctx = RoundContext(it=7, resumable=True)
     rig.step._remote_ppo_step(ctx)
     sess = ctx.remote
@@ -264,9 +274,13 @@ def test_wait_report_line_when_period_elapses(tmp_path: Path, monkeypatch) -> No
     """细粒度路径等满一个 `WAIT_REPORT_SEC` ⇒ 必有一行「在等什么」（可 grep 的现场可见性）。"""
     rig = _Rig(hub_http.JOB_ALIVE, ledger=tmp_path / "training_log.jsonl", stub_report=False)
     _patch_liveness(monkeypatch, rig)
-    monkeypatch.setattr(drive_mod, "log", rig.logs.append)
+    _set(monkeypatch, drive_mod, log=rig.logs.append)
     # hub 侧观测走 _request：这里全部失败（best-effort —— 打点不允许依赖网络成败）。
-    monkeypatch.setattr(hub_http, "WIRE", PortPair(lambda *a, **k: (_ for _ in ()).throw(OSError("no net"))))
+    _set(
+        monkeypatch,
+        hub_http,
+        WIRE=PortPair(lambda *a, **k: (_ for _ in ()).throw(OSError("no net"))),
+    )
 
     ctx = RoundContext(it=7, resumable=True)
     rig.step._remote_ppo_step(ctx)

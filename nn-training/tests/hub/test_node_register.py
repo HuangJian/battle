@@ -28,6 +28,16 @@ from hub.admin import AdminRoutes
 from tests.helpers.http_server import serve_fast
 
 
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
+
 class _Stub(AdminRoutes):
     """最小宿主（与 `test_hub_admin_split._Stub` 同规）：鉴权/响应记录/请求体可控。"""
 
@@ -76,8 +86,10 @@ def cfg_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def ping_ok(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        distribution, "node_probe", lambda url, key, timeout=3.0, **kw: ({"ok": True}, "")
+    _set(
+        monkeypatch,
+        distribution,
+        node_probe=lambda url, key, timeout=3.0, **kw: ({"ok": True}, ""),
     )
 
 
@@ -232,8 +244,10 @@ def test_label_domain(ping_ok: None) -> None:
 # ---------------------------------------------------------------- ping 门
 
 def test_ping_gate_blocks_write(cfg_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        distribution, "node_probe", lambda url, key, timeout=3.0, **kw: (None, "HTTPError 400")
+    _set(
+        monkeypatch,
+        distribution,
+        node_probe=lambda url, key, timeout=3.0, **kw: (None, "HTTPError 400"),
     )
     before = cfg_path.read_bytes()
     st = _Stub({"id": "n", "url": "http://h:1", "authKey": "k"})
@@ -246,8 +260,10 @@ def test_ping_gate_failure_logs_url_reason_and_elapsed(
     cfg_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """422 必须留下**可归因**的一行：URL + 端点 + 原因 + 耗时（2026-11-17 现场）。"""
-    monkeypatch.setattr(
-        distribution, "node_probe", lambda url, key, timeout=3.0, **kw: (None, "HTTPError 400")
+    _set(
+        monkeypatch,
+        distribution,
+        node_probe=lambda url, key, timeout=3.0, **kw: (None, "HTTPError 400"),
     )
     st = _reg_default()
     assert st.last[2] == 422
@@ -271,7 +287,7 @@ def test_skip_ping_bypasses_the_gate(cfg_path: Path, monkeypatch: pytest.MonkeyP
         called.append(url)
         raise AssertionError("skipPing 不该调探活")
 
-    monkeypatch.setattr(distribution, "node_probe", _boom)
+    _set(monkeypatch, distribution, node_probe=_boom)
     st = _Stub({"id": "n", "url": "http://h:1", "authKey": "k", "skipPing": True})
     st._admin_nodes_register()
     assert called == []
@@ -496,7 +512,7 @@ def _push_ping(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[str]]:
         (push_called if path == "/ping" else sample_called).append(url)
         return {"ok": True, "busy": False}, ""
 
-    monkeypatch.setattr(distribution, "node_probe", _probe)
+    _set(monkeypatch, distribution, node_probe=_probe)
     return push_called, sample_called
 
 

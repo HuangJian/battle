@@ -12,6 +12,16 @@ from remote import job_round as JR
 from remote import worker as W
 from remote.worker import WorkerLoopSpec
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 #: 一轮之内与 hub 打交道的那批名字，**实现与调用点都在 `remote/job_round.py`**（S4 第十刀把
 #: `run_one_round` 从 worker 搬走）。所以要拦它们必须 patch **该模块**：patch `remote.worker.X`
 #: 是**静默空操作**（worker 只是转发面，没人再读它）——那是本文件并入时踩到的第一个坑
@@ -30,12 +40,11 @@ def patch_hub(monkeypatch: pytest.MonkeyPatch, jobs: list[dict]) -> None:
     空间（宿主），而那三个一轮之内才用的面（`_HUB_FACES`）住在 `remote.job_round`。
     """
     seq = list(jobs)
-    monkeypatch.setattr(W, "acquire_job", lambda *a, **k: seq.pop(0) if seq else None, raising=True)
-    for name in _HUB_FACES:
-        monkeypatch.setattr(JR, name, lambda *a, **k: None, raising=True)
-    monkeypatch.setattr(W, "release_cloud_machine", lambda *a, **k: None, raising=True)
+    _set(monkeypatch, W, raising=True, acquire_job=lambda *a, **k: seq.pop(0) if seq else None)
+    _set(monkeypatch, JR, **{name: (lambda *a, **k: None) for name in _HUB_FACES})
+    _set(monkeypatch, W, raising=True, release_cloud_machine=lambda *a, **k: None)
     # 回传也必须假（缺省 async：真 POST 会撞 502 然后退避重试 2+4+8+16s ⇒ 用例等成钟表）
-    monkeypatch.setattr(W, "post_result", lambda *a, **k: 200, raising=True)
+    _set(monkeypatch, W, raising=True, post_result=lambda *a, **k: 200)
 
 
 def run_loop(
@@ -58,7 +67,7 @@ def run_loop(
             raise boom
         return {"job_id": jid}
 
-    monkeypatch.setattr(W, "run_job", _run_job, raising=True)
+    _set(monkeypatch, W, raising=True, run_job=_run_job)
     t0 = time.time()
     W.worker_loop(
         WorkerLoopSpec(

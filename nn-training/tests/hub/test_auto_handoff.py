@@ -67,6 +67,16 @@ from hub.store_leases import LeaseSpec
 from hub.task_pack import lease_verdict
 from tests.helpers.http_server import serve_fast
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 TOKEN = "sekret"
 #: autouse 夹具会把 `console_export_status` 打桩；这里的解析用例要拿**真函数**（import 期抓一份）。
 _REAL_CONSOLE_EXPORT_STATUS = task_pack_mod.console_export_status
@@ -156,8 +166,8 @@ def _stub_auto_handoff(monkeypatch, result: tuple[bool, str] = (True, "ok")) -> 
     # patch 面 = 两个调用点所在的模块：`hub.offline`（claim / 交接腿）与 `hub.offline_ingest`
     # （段末滚下一段 + 缺包请导包 —— W5 把它们抽成共享入账面后住在这里）。两者都是真调用点，
     # 只打一边会漏真发 HTTP。
-    monkeypatch.setattr(offline_mod, "trigger_auto_handoff", fake)
-    monkeypatch.setattr(ingest_mod, "trigger_auto_handoff", fake)
+    _set(monkeypatch, offline_mod, trigger_auto_handoff=fake)
+    _set(monkeypatch, ingest_mod, trigger_auto_handoff=fake)
     return calls
 
 
@@ -200,7 +210,7 @@ def _stub_console_export_status(
             "exporting": exporting,
         }
 
-    monkeypatch.setattr(task_pack_mod, "console_export_status", fake)
+    _set(monkeypatch, task_pack_mod, console_export_status=fake)
     return calls
 
 
@@ -711,7 +721,7 @@ def test_console_status_running_stale_or_expired_is_unknown(monkeypatch) -> None
             def open(self, _req, timeout=None):
                 return _Resp(status, exporting)
 
-        monkeypatch.setattr(task_pack_mod, "console_export_status", _REAL_CONSOLE_EXPORT_STATUS)
+        _set(monkeypatch, task_pack_mod, console_export_status=_REAL_CONSOLE_EXPORT_STATUS)
         return _REAL_CONSOLE_EXPORT_STATUS("c1", net=cast(NetPort, _Net()))
 
     # ★ 2026-10-22：返回值多了 `present` / `exporting` 两个事实字段（`exporting` 三态，
@@ -890,7 +900,7 @@ def test_claim_hold_anchor_is_stamped_when_the_lease_reaches_the_client(
         clock[0] += 5.0  # 控制台核对耗 5s（> 判活窗 2s）
         return True, "ok"
 
-    monkeypatch.setattr(offline_mod, "trigger_auto_handoff", slow_console)
+    _set(monkeypatch, offline_mod, trigger_auto_handoff=slow_console)
     base, hub, _srv = _boot(tmp_path, now_fn=lambda: clock[0])
     _course(tmp_path, hub, "c5-gae")
     _pack(tmp_path, "c5-gae")

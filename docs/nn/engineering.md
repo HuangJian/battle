@@ -44,6 +44,10 @@
 >
 
 
+## §587 P0-8 第一百五十七刀：二十二个 5 处簇收口（全仓 548 → 460）（2026-12-05）
+
+二十二个 5 处簇同型收口：每个文件插入一个 `_set(monkeypatch, target, *, raising=True, **over)`（AST 按位置批量改写 102 处直打，逐站点断言源码片段）；动态名也用一次 `**{...}` 装配收口（`worker_loop_fixtures.patch_hub` / `wire_retry_plan` 的记账表 / `loop_transport_split` 的 `raising=False` 两项），点分字符串寻址改按 `importlib.import_module(...)` 的模块对象点名（`test_single_resident_trainer` 三处、`test_hub_client_gone` 的 `NODE_RELAY`），`test_refactor_split_seams` 的多行 `replace(rn.NODE, …)` 一并收进。22 个文件各 **5 → 1**，生产零改动；全仓 G21 **548/266 → 460/266**，G19 保持 5/1。聚焦 **372 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §586 P0-8 第一百五十六刀：十九个 6 处簇收口（全仓 637 → 548）（2026-12-05）
 
 全仓最后一批 ≥6 处文件同型收口（`test_rollout_relay` 除外：G19 五处私有锚点是文档明确延期的存量，保持字面 patch）：每个文件新增 `_set(monkeypatch, target, **over)` 作为唯一一处 `monkeypatch.setattr`，把 6 处直打收成一次装配 —— `test_course_resolve_split` / `test_relay_ping_cache` / `test_push_probe_errors` / `test_remote_specs_batch_e` / `test_worker_reap_stall` / `test_bc_epoch_archive` / `test_bc_ingest_restart` / `test_replay_publish_wiring` / `test_reuse_index` / `test_eval_local_capture` / `test_offline_task_pack` / `test_error_report` / `test_batch_lanes_split` / `test_loop_export_split` / `test_loop_plan_waiting` / `test_baseline_eval` / `test_wire_reroll` 各 **6 → 1**；`test_bc_xla` **6 → 2**（`_mods` 的 `sys.modules` `setitem` 保留）。`test_baseline_eval` 的点分字符串 patch（`trainer.eval_dispatch.dispatch_eval_bg`）一并改按模块对象点名（`import trainer.eval_dispatch as ed`）。生产零改动；全仓 G21 **637/266 → 548/266**，G19 保持 5/1。聚焦 **230 passed**；nn python gate 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。

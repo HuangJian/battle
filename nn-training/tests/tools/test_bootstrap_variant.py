@@ -21,6 +21,16 @@ if str(ROOT) not in sys.path:
 
 from tools import bootstrap
 
+
+# P0-8 第一百五十七刀：批量装配点 —— 本文件的历史直打逐步收口到这里。
+def _set(monkeypatch, target, *, raising=True, **over) -> None:
+    """给一个模块/对象装一组覆盖（本文件的批量装配点）。"""
+    for name, value in over.items():
+        monkeypatch.setattr(target, name, value, raising=raising)
+
+
+
+
 # ---------------------------------------------------------------------------
 # 假命令执行器：模拟 nvidia-smi 的存在与输出
 # ---------------------------------------------------------------------------
@@ -96,13 +106,13 @@ def test_detect_none_when_no_tool() -> None:
 
 
 def test_detect_macos_arm_is_mps(monkeypatch) -> None:
-    monkeypatch.setattr(bootstrap.platform, "machine", lambda: "arm64")
+    _set(monkeypatch, bootstrap.platform, machine=lambda: "arm64")
     gpu = bootstrap.detect_gpu("Darwin", _runner({}))
     assert gpu["backend"] == "mps"
 
 
 def test_detect_macos_intel_is_none(monkeypatch) -> None:
-    monkeypatch.setattr(bootstrap.platform, "machine", lambda: "x86_64")
+    _set(monkeypatch, bootstrap.platform, machine=lambda: "x86_64")
     gpu = bootstrap.detect_gpu("Darwin", _runner({}))
     assert gpu["backend"] == "none"
 
@@ -110,16 +120,18 @@ def test_detect_macos_intel_is_none(monkeypatch) -> None:
 def test_detect_rocm_on_linux(monkeypatch) -> None:
     # 注意：不能按 `str(p) == "/dev/kfd"` 比对 —— Windows 上 Path("/dev/kfd")
     # 的字符串是 "\dev\kfd"。用末尾两段比对，跨平台都成立。
-    monkeypatch.setattr(bootstrap.Path, "exists", lambda self: self.parts[-2:] == ("dev", "kfd"))
+    _set(monkeypatch, bootstrap.Path, exists=lambda self: self.parts[-2:] == ("dev", "kfd"))
     gpu = bootstrap.detect_gpu("Linux", _runner({}))
     assert gpu["backend"] == "rocm"
 
 
 def test_detect_xpu(monkeypatch) -> None:
-    monkeypatch.setattr(
-        bootstrap.shutil, "which", lambda name: "/tools/sycl-ls" if name == "sycl-ls" else None
+    _set(
+        monkeypatch,
+        bootstrap.shutil,
+        which=lambda name: "/tools/sycl-ls" if name == "sycl-ls" else None,
     )
-    monkeypatch.setattr(bootstrap.Path, "exists", lambda self: False)
+    _set(monkeypatch, bootstrap.Path, exists=lambda self: False)
     gpu = bootstrap.detect_gpu("Windows", _runner({}))
     assert gpu["backend"] == "xpu"
 
