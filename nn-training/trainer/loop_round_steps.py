@@ -467,8 +467,10 @@ class RoundSteps:
         ctx.collect_mode = plan.mode
         ctx.collect_fallback = plan.fallback
         self._collect_fallback = plan.fallback
-        self._node_rollout = plan.mode != COLLECT_LOCAL
-        ctx.node_rollout = self._node_rollout
+        # 写私有槽（本机 PPO 判据的唯一事实源）；读面走宿主的公开属性 `node_rollout`。
+        node = plan.mode != COLLECT_LOCAL
+        self._node_rollout = node
+        ctx.node_rollout = node
         self._note_collect_fallback(plan.fallback, facts.silent_sec, volume_note)
         if getattr(args, "export_bundle", ""):
             # 全离线导出：本轮**不训练**——把 it..it+n-1 打成可上传云机的任务包后退出。
@@ -815,7 +817,7 @@ class RoundSteps:
             )
         # getattr 兜底（2026-10-02 事故）：引擎被驱逐重建后可能尚未走过 `step_course_iter`。
         # 属性已在 `loop_core.__init__` 初值，这里只是不让一条早读把整门课打成重启循环。
-        if not getattr(self, "_node_rollout", False):
+        if not getattr(self, "node_rollout", False):
             res = self._remote_ppo_step(ctx)
             if res is not None:
                 return res  # 让位（或停车）
@@ -1161,7 +1163,9 @@ class RoundSteps:
         self._check_quota_incident(it)
         self._train_sec_total += float(ledger.ppo_cloud_sec or ledger.ppo_sec or 0.0)
         self._train_samples_total += float(
-            (self._report or {}).get("totalSamples") or ledger.total_steps or 0.0
+            (getattr(self, "report", None) or {}).get("totalSamples")
+            or ledger.total_steps
+            or 0.0
         ) * float(getattr(args, "epochs", 1) or 1)
         # M1c：每 iter 指标统计落盘（非致命）
         self._write_iter_stats(it)
@@ -1222,7 +1226,7 @@ class RoundSteps:
         self._rotate_cleanup(it)
         self._collect_child = (
             None
-            if getattr(self, "_node_rollout", False)  # getattr 兜底：同 step_ppo（2026-10-02）
+            if getattr(self, "node_rollout", False)  # getattr 兜底：同 step_ppo（2026-10-02）
             else spawn_next_collect(args, it, self._stream_meta, self._spawned_early)
         )
         self._consec_fail = 0

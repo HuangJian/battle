@@ -228,26 +228,30 @@ def test_resume_state_reads_live_host_and_ledger() -> None:
     from trainer.loop_lifecycle import LoopLifecycle
 
     obj = TrainingLoop.__new__(TrainingLoop)
-    obj._start_it = 4
-    obj._rotate_seed = 19
-    obj._soft_remediate_count = 2
-    obj._train_sec_total = 3.5
-    obj._train_samples_total = 8.0
-    obj._consec_fail = 1
+    obj.land_start_it(4)
+    obj.land_rotate_seed(19)
+    obj.land_soft_remediate_count(2)
+    obj.land_training_totals(3.5, 8.0)
+    obj.land_consec_fail(1)
     from worker.loop_guards_trip import GuardTrip
 
     obj.guard_trip = cast(GuardTrip, SimpleNamespace(kl_streak=3, ent_peak=0.25))
-    obj._ledger = SimpleNamespace(
-        verdicts=[SimpleNamespace(verdict="PASS")],
-        last_verdict="PASS",
-        iterations_n=3,
-        next_it=4,
+    obj.land_ledger(
+        cast(
+            Any,
+            SimpleNamespace(
+                verdicts=[SimpleNamespace(verdict="PASS")],
+                last_verdict="PASS",
+                iterations_n=3,
+                next_it=4,
+            ),
+        )
     )
     state = LoopLifecycle(obj).resume_state()
     assert state.start_it == 4 and state.rotate_seed == 19
     assert state.kl_streak == 3 and state.ent_peak == 0.25
     assert state.verdicts == ("PASS",) and state.next_it == 4
-    obj._ledger = None
+    obj.land_ledger(None)
     assert LoopLifecycle(obj).resume_state().last_verdict is None
 
 

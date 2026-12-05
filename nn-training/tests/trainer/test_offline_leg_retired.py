@@ -288,6 +288,14 @@ def _transport(monkeypatch: pytest.MonkeyPatch, lines: list[str], *, dist=None) 
     )
 
 
+class _BareSteps(RoundSteps):
+    """裸 `RoundSteps` + 宿主的公开读面：`node_rollout` 反映生产写的私有槽。"""
+
+    @property
+    def node_rollout(self) -> bool:
+        return bool(getattr(self, "_node_rollout", False))
+
+
 def _bare_steps(*, held: bool = True) -> Any:
     """不跑 `__init__` 的 `RoundSteps`：只喂 `step_course_iter` 真正会碰到的那几样。
 
@@ -297,7 +305,7 @@ def _bare_steps(*, held: bool = True) -> Any:
     `held` 旗子由调用方经 `lrs.course_hold_facts` 的 monkeypatch 注入（★M2 的双通道判据不在
     本文件的测程里——它有自己的用例，见 `tests/trainer/test_loop_hold.py`）。
     """
-    steps: Any = RoundSteps()
+    steps: Any = _BareSteps()
     steps.args = SimpleNamespace(
         workers=0,
         local_slots=0,
@@ -307,7 +315,6 @@ def _bare_steps(*, held: bool = True) -> Any:
         course_path="curricula/x1.jsonc",
     )
     steps._total = 9
-    steps._node_rollout = False
     steps._course_iter = lambda _it: None
     steps._iteration_pairs = lambda _it: []
     steps._evalboard_yield = lambda: None
@@ -356,7 +363,7 @@ def test_not_held_keeps_the_local_leg_untouched(monkeypatch: pytest.MonkeyPatch)
     ctx = RoundContext(it=4, pairs=[])
     assert steps.step_course_iter(ctx) is None
     assert ctx.collect_mode == COLLECT_LOCAL
-    assert steps._node_rollout is False
+    assert steps.node_rollout is False
 
 
 def test_export_bundle_still_wins_over_the_held_early_exit(
@@ -675,7 +682,7 @@ def test_lapsed_node_course_falls_back_to_local_but_keeps_local_ppo(
     assert ctx.collect_mode == COLLECT_LOCAL
     assert ctx.collect_fallback == FALLBACK_HOLD_STALE
     # 这一条错了就是「本机采样 + 本机不跑 PPO」（iter 涨、权重不变且不报错）
-    assert steps._node_rollout is False
+    assert steps.node_rollout is False
     # 降级时喊过（去重键被记下 = 走了 `_note_collect_fallback`）
     assert steps._fallback_note == FALLBACK_HOLD_STALE
     assert lines, "降级必须响亮：一行 WARN 是操作员唯一的现场读数"
@@ -712,7 +719,7 @@ def test_node_volume_conflict_falls_back_without_any_hold_history(
         COLLECT_LOCAL,
         FALLBACK_NODE_UNAVAILABLE,
     )
-    assert steps._node_rollout is False
+    assert steps.node_rollout is False
 
 
 def test_remote_iter_skips_the_round_instead_of_killing_the_course(

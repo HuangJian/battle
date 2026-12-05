@@ -402,7 +402,7 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
         self._corpus_fp = corpus_fp
         self._state_init = state_init
 
-    def land_ledger(self, ledger: LedgerView) -> None:
+    def land_ledger(self, ledger: LedgerView | None) -> None:
         self._ledger = ledger
 
     def land_rotate_seed(self, rotate_seed: int) -> None:
@@ -420,6 +420,9 @@ class TrainingLoop(RoundSteps, TrainingSteps, TrainingGuards):
 
     def reset_consec_fail(self) -> None:
         self._consec_fail = 0
+
+    def land_consec_fail(self, count: int) -> None:
+        self._consec_fail = count
 
     def land_soft_remediate_count(self, count: int) -> None:
         self._soft_remediate_count = count

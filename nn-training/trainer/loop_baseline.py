@@ -78,6 +78,10 @@ class BaselineEval:
         """DI 接缝：替换 intent/goal 的 m1 派发器（`None` = 回到生产实现）。"""
         self._m1_dispatch = dispatch
 
+    def land_thread(self, thread: threading.Thread | None) -> None:
+        """交接在飞线程（续跑种子/用例）；读面走 `state().eval_thread`。"""
+        self._thread = thread
+
     def state(self) -> BaselineEvalView:
         """这一簇的公开读数（用例 / 诊断共用；不改变派发判据）。"""
         landed = self._landed_wver

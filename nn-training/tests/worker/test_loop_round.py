@@ -189,12 +189,11 @@ def _bare_loop(tmp_path: Path) -> TrainingLoop:
     """不跑 `__init__` 的引擎骨架：本组用例只验证组合循环怎么施加步骤表。"""
     loop = TrainingLoop.__new__(TrainingLoop)
     loop.args = types.SimpleNamespace(smoke=False)
-    loop._consec_fail = 0
-    loop._start_it = 1
-    loop._rotate_seed = 0
-    loop._soft_remediate_count = 0
-    loop._train_sec_total = 0.0
-    loop._train_samples_total = 0.0
+    loop.reset_consec_fail()
+    loop.land_start_it(1)
+    loop.land_rotate_seed(0)
+    loop.land_soft_remediate_count(0)
+    loop.land_training_totals(0.0, 0.0)
     loop.jsonl_path = tmp_path / "training_log.jsonl"
     loop.leg_abort = False
     from worker.loop_guards_trip import GuardTrip
@@ -297,7 +296,7 @@ def test_composition_raises_after_five_consecutive_failures(
 
     _set(monkeypatch, lrs.time, sleep=lambda _s: None)
     loop = _bare_loop(tmp_path)
-    loop._consec_fail = 4  # 已是第 5 次
+    loop.land_consec_fail(4)  # 已是第 5 次
     _install_fake_steps(loop, [], raise_at="rollout")
     with pytest.raises(RuntimeError):
         loop.run_one_round(1)

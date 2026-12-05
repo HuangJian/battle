@@ -199,12 +199,11 @@ def test_jobfailed_marks_leg_dead_and_never_republishes(tmp_path: Path) -> None:
     # 重试段：bare loop（不跑 __init__）+ 真 `round_failure`
     loop = TrainingLoop.__new__(TrainingLoop)
     loop.args = SimpleNamespace(smoke=False)
-    loop._consec_fail = 0
-    loop._start_it = 1
-    loop._rotate_seed = 0
-    loop._soft_remediate_count = 0
-    loop._train_sec_total = 0.0
-    loop._train_samples_total = 0.0
+    loop.reset_consec_fail()
+    loop.land_start_it(1)
+    loop.land_rotate_seed(0)
+    loop.land_soft_remediate_count(0)
+    loop.land_training_totals(0.0, 0.0)
     loop.jsonl_path = tmp_path / "loop_log.jsonl"
     loop.leg_abort = True  # 由上面的判决段置位（真 RemoteFailPolicy 经宿主命令写的）
     from worker.loop_guards_trip import GuardTrip

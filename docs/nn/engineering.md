@@ -44,6 +44,19 @@
 >
 
 
+## §594 P0-8 第一百六十四刀：生产补写面 + 替身收私有种子（183 → 147）（2026-12-05）
+
+接第一百六十三刀的手法，把「替身必须镜像生产私有槽」的簇成批收掉。
+
+- **生产补公开写面**（全部是「续跑种子/用例」语义，与既有 `land_*` 家族同源）：
+  `TrainingLoop.land_consec_fail(count)`（此前只能 `reset_consec_fail()` 归零）；`land_ledger` 放宽为 `LedgerView | None`（测试要把账本清空，`ledger_view` 本就返回 `None`）；`BaselineEval.land_thread(thread)`（在飞线程的唯一写面，读面走 `state().eval_thread`）。`LifecycleHost` 协议同步放宽。
+- **生产改公开读**：`loop_round_steps` 的 `getattr(self, "_node_rollout", False)` → `node_rollout`（两处）、`self._report` → `getattr(self, "report", None)`（一处）。写面不变（`_node_rollout` 仍由 `step_course_iter` 写、`_report` 仍由 `land_collect` 写），读面走组合根 property。
+- **替身去私有种子**：`test_loop_lifecycle_split` 8→0、`test_remote_failure_policy` 7→1（只剩 `_ledger_apply` 方法替身）、`test_loop_round` 7→0、`test_baseline_eval` 9→0（全改 `land_*` / `land_eval_handles` / `land_eval_schedule`；`_FakeThread._alive` 是替身自用字段，直接公开化）。
+- **`test_remote_iter` 5→0**：`_IterStub` 已有公开 `report` / `node_rollout_sec` property，但种子仍写私有槽 ⇒ 改成普通公开属性（`land_remote_iter` 也写公开名）；`node_rollout = True` 直接公开。
+- **`test_offline_leg_retired` 12→11**：不再往裸 `RoundSteps` 上写 `_node_rollout`，改用本地 `_BareSteps(RoundSteps)` 提供**公开读 property**（`node_rollout` 读 `_node_rollout`）——否则 `assert steps.node_rollout is False` 会退化成「读一个从没人写的普通属性」，永远为真。三条断言仍钉生产真实写入。
+- 读数：G21 私有赋值 **183/65 → 147/61**（−36）；私有断言基线 `tests/trainer/test_offline_leg_retired.py` **4 → 1**；monkeypatch 286/266、私有 import 0/0、`Any` 不变。
+- 验证：受影响 10 文件聚焦 **162 + 68 + 11 passed**；`bash tools/githook/nn-python-gate.sh` 全绿（ruff + ty + pytest **7560 passed / 5 skipped**）。
+
 ## §593 P0-8 第一百六十三刀：RoundSteps 镜像字段收成公开读数（私有赋值 185 → 183）（2026-12-05）
 
 第一百六十二刀留下的尾巴：`test_option_low_eval_async._Fake` 必须把 `_traj_root` / `_course_fp` 写成私有名，因为 `loop_round_steps` 直接读私有槽。本刀把生产侧改成**只读宿主的公开读数**，替身随之不再镜像私有字段。

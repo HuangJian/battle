@@ -639,6 +639,7 @@ STAYS = (
     "land_auto_inspect",
     "land_total",
     "reset_consec_fail",
+    "land_consec_fail",
     "land_soft_remediate_count",
     "reset_trip",
     "clear_stop",
