@@ -12841,6 +12841,27 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验证**：`cd sampler && bun run check` **283 pass**；`cd dashboard && bun run typecheck && bun run test`
   **2263 pass**；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
 
+## §2026-12-07-goalnn-sampler-w3b-persist-task-router（W3b：持久池 / task 状态 / router 出门）
+
+- **背景**：W3a 后入口仍有整套长驻池实现（spawn/切行/预热/回收/熔断）、task 的 `inflight`/`failedTasks`/
+  按轮计数/产出窗口，以及鉴权与权重门；根 `tests/dist-agent.test.ts` 仍从入口 import 13 个内部符号，
+  入口一改就整组测试失焦。W4 的路由拆分也被鉴权/权重门挡着。
+- **决定**：① `agent/persist-runtime.ts` 收池的 IO 与熔断（`createPersistRuntime`：`prewarm/run/recycle/
+  notePoolFailure/reapIdle/startReapTicker/shutdown/stats`），入口只注入 `launch`/`workers`/`log` 与薄
+  wrapper；切行抽成 `consumePersistLines`，半行/多行/READY/ERR 可直接单测；② `agent/task-state.ts` 的
+  `createTaskRunState()` 收 `inflight/failedTasks/gamesDoneByIter/outputState`，`newInflightTask` /
+  `cancelTaskState` / `noteTaskOutput` / `currentOutputWindow` 纯函数化，入口保留同名导出；③ 根测试迁移：
+  `agent/shards.ts`、`agent/container-v1.ts`、`agent/codehash-memo.ts`、`agent/update.ts`，权重用例改用
+  `createWeightStore`，根测试不再 import 入口；④ `agent/router.ts` 收公开池页、Bearer 鉴权、
+  `/v1/weights/cached`、POST/GET 权重门，其余路由经 `rest` 回调留在入口（W4 继续收）。
+- **行为变化**：POST 权重已缓存现在返回真正的 **204 空 body**（旧实现借 `jsonResponse` 带了
+  `{"cache":"kept"}`；Python 客户端本来就把空 body 读成 `kept`，兼容）。
+- **被否决**：① 一次把 `handle` 全部 500 行搬进 router（依赖面未冻结，W4 再做）；② 为测池起真实
+  worker/服务（门禁不可控、写工作目录）；③ 把 `memoizedCodeHash` 留在入口只 re-export（测试仍会因
+  入口副作用/大文件 import 失焦）。
+- **验证**：`cd sampler && bun run check` **302 pass / 0 fail**；根 `bun run check` **2852 pass / 39 skip**；
+  `bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。新增 `persist-lines` 2 例、`router-http` 10 例。
+
 ## §2026-12-07-goalnn-sampler-w3a-weight-disk-log（W3a 续：WeightStore / DiskMonitor / logger / 异步路由 / status 单源）
 
 - **背景**：W3a 前半只落了 paths/ResultCache/runtime；入口仍有 29 个模块级 `let`，权重桶、磁盘档位、日志包装、异步 submit/poll 分支继续塞在 2800 行文件里；dashboard 的 status fixture 另抄一份 37 键清单，两侧漂移只能靠人眼。

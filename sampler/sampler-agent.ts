@@ -25,8 +25,7 @@
  * 首启生成随机 authKey 写同目录 agent.auth 并打印一次；运维复制到 rl-config.json。
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 // /v1/restart 防循环 grace 护栏（独立纯函数文件，与单测共享——2026-09-01 重启循环修复）
@@ -77,34 +76,31 @@ import {
   unpackContainer as unpackContainerV2,
 } from '../tools/sim/pack-container'
 // rollout 子进程运行时选择（node/V8 推理更快；§353）
-import { createRolloutRunner, type LaunchPlan, type RolloutRunner } from './rollout-runner'
+import { createRolloutRunner, type RolloutRunner } from './rollout-runner'
 // 长驻池纯策略（预热槽位分配 + 熔断状态机；单测共享，见 persist-pool.ts）
 import {
-  PERSIST_DISABLE_STREAK,
   PERSIST_IDLE_MS,
   PERSIST_POOL_FLOOR,
-  PERSIST_REARM_MS,
   PERSIST_SERVE_ENTRY,
-  armTaskTimeout,
-  newPersistBreaker,
-  notePersistAttempt,
   persistModeFor,
-  persistSpawningAllowed,
-  reapPlan,
   type PersistAttempt,
-  type PersistBreaker,
 } from './persist-pool'
+import { createPersistRuntime, type PoolWorker } from './agent/persist-runtime'
+import { createRouter } from './agent/router'
+import {
+  cancelTaskState,
+  createTaskRunState,
+  currentOutputWindow as currentTaskOutputWindow,
+  newInflightTask,
+  noteTaskOutput as noteTaskOutputIn,
+  type CancelVerdict,
+} from './agent/task-state'
+import type { OutputWindow } from './output-window'
 // 工作目录磁盘收敛纯函数（boot 孤儿清理 + 权重文件保留；修正则 2026-09-08，§374）
 import { staleOrphanPlan, sweepWeightFilePlan } from './workdir-cleanup'
 // 「最近半小时产出」滑动窗口（2026-10-18 用户指令）：本文件**故意不逐局打日志**，累计计数
 // 又读不出「最近还在不在产出」——一个 10 分钟的摘要行补上这层观测（纯逻辑在 output-window.ts）。
-import {
-  OUTPUT_LINE_EVERY_MS,
-  formatOutputLine,
-  newOutputState,
-  noteOutput,
-  outputWindow,
-} from './output-window'
+import { OUTPUT_LINE_EVERY_MS, formatOutputLine } from './output-window'
 // 单实例互斥纯判定（plan/sampler-single-instance.plan.md，2026-09-29）：Linux 上为重启链开的
 // SO_REUSEPORT 让第二个实例绑同一端口**静默成功** ⇒ EADDRINUSE 护栏失效（一台节点两个代码
 // 版本同时服务）。判定表在 single-instance.ts（纯函数，单测共享）——本文件只做 IO 与接线。
@@ -139,22 +135,7 @@ const logger = createLogger()
 const log = logger.log
 const logErr = logger.err
 
-export const SHARD_FILES = [
-  'obs.npy',
-  'scalars.npy',
-  // v4（plan/policy-spatial-head.plan.md S0-b）：POLICY_EXTRA(9) f4。
-  'extra.npy',
-  'a_move.npy',
-  'a_fire.npy',
-  'lp_move.npy',
-  'lp_fire.npy',
-  'value.npy',
-  // per-tick RL shard（export-rl-rollout.ts 产物）；plan §4.2：奖励改由 Python
-  // 公式引擎按 metrics.npy（[N+1,21] f8）计算，TS 不再落 reward.npy。
-  'metrics.npy',
-  'done.npy',
-  'mask.npy',
-] as const
+export { SHARD_FILES } from './agent/shards'
 
 // ---------------- CLI ----------------
 /** 本机核数（**唯一口径**）：`physicalCores()` = min(真物理核, cgroup 配额, 亲和掩码)，见
@@ -220,7 +201,6 @@ const persistEnabled = CLI_CONFIG.persistEnabled
 const prewarmEnabled = CLI_CONFIG.prewarmEnabled
 /** 显式接管既有实例（运维兜底）：唯一不需要交接标记的接管入口（§3.1 判定表行 1）。 */
 const cliTakeover = CLI_CONFIG.takeover
-const breaker: { value: PersistBreaker } = { value: newPersistBreaker() }
 /** pool-page.ts 热加载缓存（W4 会随池页一起删除）。 */
 const poolPageMod: { mtimeMs: number; mod: typeof import('./pool-page') | null } = {
   mtimeMs: -1,
@@ -284,6 +264,17 @@ function rolloutRunner(): RolloutRunner {
   }
   return rt.runner
 }
+
+/** 长驻池运行时（W3b）：状态/熔断/进程 IO 都在模块里，入口只给启动计划。 */
+const persistRuntime = createPersistRuntime({
+  workers,
+  poolFloor,
+  poolIdleMs,
+  enabled: persistEnabled,
+  prewarmEnabled,
+  launch: () => rolloutRunner().launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY]),
+  log,
+})
 
 // ---------------- 运维控制：git pull / 重启（v3.7，用户需求 2026-08-27） ----------------
 function git(args: string[]): string {
@@ -374,44 +365,10 @@ function serveWithRetry(
 // ---------------- codeHash（与 nn-training/common/distribution.py 逐字节一致的双语契约） ----------------
 // 实现已迁至 ./codehash-files（纯模块，无本文件模块加载副作用）；此处仅 re-export。
 
-/**
- * memo 化 codeHash：启动/首次调用算一次缓存，**生命周期 = 本进程**（永不因 git pull 失效）。
- * 否则每次 /v1/ping /v1/status 都会对 src/nn/** 全量 statSync + readFileSync + sha256——
- * 在 proot/eMMC 弱机上把响应拖到秒级。
- *
- * F2（2026-09-19 审计）：POST /v1/update 只 pull、**不重启**，进程里跑的仍是启动时那份
- * 代码 ⇒ 这个 memo 必须继续报「运行中代码」的 hash。旧实现在 pull 成功后把它置空重算 ⇒ 节点会
- * 「报新代码、跑旧代码」，codeHash 门（common.codehash.check_code_hash）随即放行它——正是该门
- * 要拦的东西的反向漏网。要换 hash，只有重启（/v1/restart，可带 pullBranch）。
- */
-export function memoizedCodeHash(): string {
-  const memo: { value: string | null } = codeHashMemo
-  if (memo.value === null) memo.value = computeCodeHash()
-  return memo.value
-}
-
-/**
- * F2：一次 git pull 的结果落到进程状态 —— **只记日志，绝不动 codeHash/gitShort memo**。
- *
- * 抽成导出函数的唯一目的：让单测能钉住「/v1/update 不得使已算出的 codeHash 失效」这条
- * 不变量（HTTP 分支只调它，不再自己改 memo）。返回是否发生了代码变更（日志用）。
- */
-export function applyPullResult(r: {
-  changed: boolean
-  branch: string
-  oldSha: string
-  newSha: string
-}): boolean {
-  if (!r.changed) return false
-  log(
-    `[sampler-agent] pulled ${r.branch} ${r.oldSha.slice(0, 8)} -> ${r.newSha.slice(0, 8)}` +
-      ` — 仍在跑启动时那份代码（codeHash 不变）；重启后生效`,
-  )
-  return true
-}
-
-/** 模块级 memo 单元（惰性）：null=未算，非 null=缓存值；进程内一经算出就不再失效（F2）。 */
-const codeHashMemo: { value: string | null } = { value: null }
+import { memoizedCodeHash } from './agent/codehash-memo'
+import { applyPullResult } from './agent/update'
+export { memoizedCodeHash } from './agent/codehash-memo'
+export { applyPullResult } from './agent/update'
 
 function gitShortHash(): string {
   try {
@@ -475,77 +432,32 @@ function loadOrCreateAuthKey(): string {
   return key
 }
 
-function safeEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a)
-  const bb = Buffer.from(b)
-  return ba.length === bb.length && timingSafeEqual(ba, bb)
-}
-
 // ---------------- state ----------------
-// 计数/runner/404 窗口已归 rt（W3a）；这里只留与任务生命周期绑定的 Map/环。
-const gamesDoneByIter = new Map<string, number>()
-/** 最近 30 分钟的完成/失败事件环（顶部摘要行与 `/v1/status.output` 的唯一数据源）。 */
-const outputState = newOutputState()
+// 计数/runner/404 窗口已归 rt（W3a）；任务 Map/环已归 task-state（W3b）。
+const tasks = createTaskRunState()
 
-/** 记一笔产出（完成或失败）——窗口的唯一入口。
- *
- *  `mode` 而不是 `kind` 分 rollout/eval：与看板 `pool-history` 同判据（`mode === 'eval'` 才
- *  是 eval；kind 是权重桶的维度，历史上有 goal/intent 等写法，拿它分列会与看板对不上）。
- */
+/** 测试/兼容入口：默认 task-run 状态上的产出窗口。 */
 export function noteTaskOutput(mode: string, iterId: string, ok: boolean): void {
-  noteOutput(outputState, { ms: Date.now(), mode, iterId, ok })
+  noteTaskOutputIn(tasks, mode, iterId, ok)
 }
 
 /** 当前窗口视图（`/v1/status` 与摘要行共用一次计算，避免两处数字漂开）。 */
-function currentOutputWindow(): ReturnType<typeof outputWindow> {
-  return outputWindow(outputState, Date.now(), rt.startedAt)
-}
-interface InflightTask {
-  stage: number
-  seed: number
-  startedAt: number
-  cancelled: boolean
-  signal: AbortSignal
-  cancel: () => void
-}
-const inflight = new Map<string, InflightTask>()
-
-/** /v1/cancel 的纯判定（导出供单测）：只负责“标取消 + 调一次 cancel”。 */
-export type CancelVerdict = 'cancelled' | 'already' | 'not-found'
-export function cancelTaskState(
-  task: { cancelled: boolean; cancel: () => void } | undefined,
-): CancelVerdict {
-  if (!task) return 'not-found'
-  if (task.cancelled) return 'already'
-  task.cancelled = true
-  task.cancel()
-  return 'cancelled'
+function currentOutputWindow(): OutputWindow {
+  return currentTaskOutputWindow(tasks, rt.startedAt)
 }
 
-function newInflightTask(stage: number, seed: number): InflightTask {
-  const ac = new AbortController()
-  return {
-    stage,
-    seed,
-    startedAt: Date.now(),
-    cancelled: false,
-    signal: ac.signal,
-    cancel: () => ac.abort(),
-  }
-}
+/** /v1/cancel 的纯判定（导出供单测）。 */
+export { cancelTaskState, type CancelVerdict } from './agent/task-state'
 
 /** 取消一个在飞任务（幂等）；返回 not-found 时 handler 回 404。 */
 function cancelTask(key: string): CancelVerdict {
-  const verdict = cancelTaskState(inflight.get(key))
+  const verdict = cancelTaskState(tasks.inflight.get(key))
   if (verdict === 'cancelled') {
     rt.cancelledTotal++
     log(`[sampler-agent] task CANCELLED key=${key}`)
   }
   return verdict
 }
-// v3.6 异步模式：已完成但失败的任务登记表（/v1/result 消费一次即删）。
-// 权重切换清场时与 resultCache 一并清空——跨轮生命周期一致。
-const failedTasks = new Map<string, string>()
 
 // ---------------- 节点池监控页（③，2026-08-30 用户指令） ----------------
 // 实现已拆至独立文件 tools/agent/pool-page.ts（不在 dist codeHash 集内——
@@ -625,7 +537,7 @@ async function renderPoolPageLocal(): Promise<string> {
     return '<html><body><p>pool-page.ts unavailable — see sampler-agent log</p></body></html>'
   return pool.renderPoolPage({
     workers,
-    inflight,
+    inflight: tasks.inflight,
     gamesDoneTotal: rt.gamesDoneTotal,
     localHash: memoizedCodeHash,
     nodes: poolNodes(),
@@ -915,226 +827,25 @@ async function runInstanceGuard(): Promise<void> {
 
 // ---------------- game execution ----------------
 
-/** 结果容器：gzip(JSON {manifest, files:{name:base64}})——TS/Python 双语契约，见 common/distribution.py。 */
-export function packContainer(
-  report: Record<string, unknown>,
-  files: Record<string, string>,
-): Buffer {
-  return gzipSync(Buffer.from(JSON.stringify({ manifest: report, files })))
-}
-
-export function unpackContainer(buf: Buffer): {
-  manifest: Record<string, unknown>
-  files: Record<string, string>
-} {
-  return JSON.parse(gunzipSync(buf).toString('utf8'))
-}
+export { packContainer, unpackContainer } from './agent/container-v1'
 
 // ---------------- §368 提速④：长驻 worker 池（--persist，默认关） ----------------
-// 一次性子进程每局付一次：进程启动 + wasm 编译 + JIT 预热 + 权重解析。serve 模式把 N 局
-// 复用到同一进程（export-rl-rollout.ts --serve：stdin 一行一局，`__SERVE_OK__` /
-// `__SERVE_ERR__` 标记结果；per-game shard 与一次性路径逐字节一致，已实测）。
-// 只对 per-tick rollout 生效；worker 异常/超时 → 杀掉并**本局回退一次性 spawn**（不丢局）。
-// 池 worker 的**同质入口**（`tools/sim/serve-any.ts`，2026-09-28）：一个进程按每行的 mode token
-// 分派到任一导出器 ⇒ 池里没有「腿」，也就不存在「预热猜错腿 / 换腿要退役重补」那一类问题。
-// 历史（为什么要写这一段）：2026-09-21 起 eval 入池、2026-09-23 goal/intent 入池，都是**按导出器
-// 分种类**开长驻 worker（`bun <exporter>.ts --serve`，入口在 spawn 时烧死在 argv[0]）；于是池里
-// 出现「腿」，预热得猜（按盘上权重 mtime），猜错腿 = 池满 ⇒ 这一波每一局退回一次性 spawn。
-// 详见 DECISIONS §2026-09-28-goalnn-persist-homogeneous-serve。
-// 不走的：BC（`export-godai-bc.ts`：教师口径、非 PERSIST_MODE_BY_ENTRY 成员，兜底一次性）。
-const PERSIST_TASK_TIMEOUT_MS = 600_000
-interface PoolWorker {
-  child: ChildProcess
-  busy: boolean
-  /** 已打出 `__SERVE_READY__`（冷启 = bun + 整图 TS transpile + JIT + 权重装载都付清了）。 */
-  ready: boolean
-  /** 预热「等这一个就绪」的钩子；就绪或退出各调一次（只挂在对它感兴趣的那段时间）。 */
-  readyWait: ((ok: boolean) => void) | null
-  buf: string
-  /** stderr 尾部（有界 4KB）：只用于 worker 异常退出时的诊断，不参与协议。 */
-  errTail: string
-  pending: ((outcome: WorkerSettle, msg: string) => void) | null
-  /** 空闲起点（ms）：在飞时置 null，settle 回池时刷新。空闲回收（reapPlan）的判据。 */
-  idleSinceMs: number | null
+// 池运行时已迁至 ./agent/persist-runtime（W3b）；入口只注入启动计划、时钟与日志。
+// 纯策略（熔断/mode 表/reapPlan）仍在 ./persist-pool。
+
+function prewarmPersistPool(): Promise<void> {
+  return persistRuntime.prewarm()
 }
 
-/**
- * worker 一路的结算信号（三态，2026-09-28）：
- *   · `ok`      = 跑完（`__SERVE_OK__`）；
- *   · `taskErr` = `__SERVE_ERR__`：**这一局错了，worker 本身健康**（serve-loop 捕获了 main 抛的
- *                 异常并继续收下一行）⇒ 不能因为一局任务/数据问题把一个好 worker 杀掉；
- *   · `dead`    = worker 进程异常（spawn 失败 / 中途退出 / 超时）⇒ 必须回收。
- */
-type WorkerSettle = 'ok' | 'taskErr' | 'dead'
-const persistPool: PoolWorker[] = []
-
-function persistSpawn(plan: LaunchPlan): PoolWorker | null {
-  try {
-    const child = spawn(plan.cmd, [plan.argv[0]!, '--serve'], {
-      cwd: REPO_ROOT,
-      // serve worker 靠 stdin 收任务 → 必须 'pipe'（一次性 spawn 的 stdin=ignore 是另一条路径）
-      stdio: ['pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-    })
-    const w: PoolWorker = {
-      child,
-      busy: false,
-      ready: false,
-      readyWait: null,
-      buf: '',
-      errTail: '',
-      pending: null,
-      idleSinceMs: Date.now(),
-    }
-    const settle = (outcome: WorkerSettle, msg: string): void => {
-      const pend = w.pending
-      if (pend) {
-        w.pending = null
-        // taskErr 也一样：serve-loop 已回到「等下一行」，这个 worker 的下一个任务可以马上发
-        w.busy = false
-        w.idleSinceMs = Date.now()
-        pend(outcome, msg)
-      }
-    }
-    child.stdout.setEncoding('utf8')
-    child.stdout.on('data', (c: string) => {
-      // 一次切出本拍所有完整行：旧实现每处理一行就 `buf.slice(nl + 1)` 复制剩余全串，
-      // 一个 chunk 含 N 行即 O(N × chunk)（导出器每局会往 stdout 打若干行汇总日志）。
-      const data = w.buf + c
-      const lastNl = data.lastIndexOf('\n')
-      if (lastNl < 0) {
-        w.buf = data
-        return
-      }
-      const lines = data.slice(0, lastNl).split('\n')
-      w.buf = data.slice(lastNl + 1)
-      for (const raw of lines) {
-        const line = raw.trim()
-        if (line.startsWith('__SERVE_READY__')) {
-          w.ready = true
-          const wait = w.readyWait
-          if (wait) {
-            w.readyWait = null
-            wait(true)
-          }
-        } else if (line.startsWith('__SERVE_OK__')) settle('ok', '')
-        else if (line.startsWith('__SERVE_ERR__'))
-          settle('taskErr', line.slice('__SERVE_ERR__'.length).trim() || 'worker error')
-      }
-    })
-    // stdio 第三路是 'pipe' 就必须有人消费：worker 的报错/堆栈写满 64KB 管道后会
-    // 永久阻塞在 write 上，整局只能等 600s 超时回收。标记行协议只走 stdout，
-    // stderr 留 4KB 尾部供异常退出诊断。
-    child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (c: string) => {
-      w.errTail = (w.errTail + c).slice(-4000)
-    })
-    child.on('error', () => settle('dead', 'spawn error'))
-    child.on('close', (code, signal) => {
-      // 预热等着它就绪却等来了退出 ⇒ 立刻放行，别把启动挂在一个死掉的 worker 上
-      const wait = w.readyWait
-      if (wait) {
-        w.readyWait = null
-        wait(false)
-      }
-      // 正常关池（SIGTERM idle / restart）不刷屏；busy 中途被杀或异常退出才留痕
-      if (w.busy || (code !== 0 && code !== null) || signal != null) {
-        log(
-          `[sampler-agent] persist worker closed code=${code} signal=${signal} (was busy=${w.busy})` +
-            (w.errTail ? ` stderr=${w.errTail.slice(-600)}` : ''),
-        )
-      }
-      settle('dead', 'worker exited')
-      recyclePersistWorker(w)
-    })
-    persistPool.push(w)
-    return w
-  } catch {
-    return null
-  }
-}
-
-/**
- * 记一次**池的**失败（连败 +1，到阈值就停补位）。只在「一次性兜底跑通」的前提下调：
- * 那才证明是池这一路（worker 挂了 / 与一次性结论不一致），而不是这一局的任务/数据有问题。
- */
-function notePoolFailure(): void {
-  breaker.value = notePersistAttempt(breaker.value, 'failed', Date.now())
-  if (breaker.value.stopped)
-    log(
-      `[sampler-agent] persist worker 连败 ${PERSIST_DISABLE_STREAK} 次 → 停补位` +
-        `（暖 worker 继续服务；${PERSIST_REARM_MS / 1000}s 后放一次探针）`,
-    )
-}
-
-/** 把一个 worker 从池里摘掉并杀掉（幂等：已死 / 已摘走都安全）。
- * 只在两种时候调：进程异常（`dead`）与「两路结论不一致」（见 runViaPersistWorker 的调用方）——
- * 单纯这一局任务失败（两路都挂）留下的 worker 是好的，不能拿它顶罪。 */
-function recyclePersistWorker(w: PoolWorker | null): void {
-  if (!w) return
-  const i = persistPool.indexOf(w)
-  if (i >= 0) persistPool.splice(i, 1)
-  try {
-    w.child.kill('SIGTERM')
-  } catch {
-    /* gone */
-  }
-}
-
-function killPersistPool(): void {
-  for (const w of persistPool) {
-    try {
-      w.child.kill('SIGTERM')
-    } catch {
-      /* gone */
-    }
-  }
-  persistPool.length = 0
-}
-
-/** 空闲回收节拍：60s 扫一次（阈值 30min 级，不需要更细）。 */
-const REAP_SWEEP_MS = 60_000
-
-/**
- * 空闲回收（2026-10-04，用户指令「floor + 长阈值」）：把**空闲 ≥ poolIdleMs** 的 worker
- * 回收到 `min(poolFloor, workers)`（纯计划 reapPlan；只收空闲、绝不碰在飞）。
- * 回收 = SIGTERM + 摘池：下次缺位时按需再 spawn（冷启 ~几秒）——这是「用一次冷启换长闲时的
- * ~75–100MB/个常驻」的取舍；floor 保底把常见波次挡在冷启之外（默认 4，典型并发 4–6）。
- */
-function reapIdleWorkers(nowMs = Date.now()): number {
-  const floor = Math.min(poolFloor, workers)
-  const idx = reapPlan(
-    persistPool.map((w) => ({ idleSinceMs: w.busy || w.pending ? null : w.idleSinceMs })),
-    { floor, idleMs: poolIdleMs, nowMs },
-  )
-  // 先取对象再收：recycle 会 splice 池，按下标边收边查会错位。
-  const targets = idx.map((i) => persistPool[i]).filter((w): w is PoolWorker => w !== undefined)
-  for (const w of targets) recyclePersistWorker(w)
-  if (targets.length > 0)
-    log(
-      `[sampler-agent] persist worker reaped ×${targets.length} ` +
-        `(idle≥${Math.round(poolIdleMs / 1000)}s, floor=${floor}, pool=${persistPool.length})`,
-    )
-  return targets.length
-}
-
-/** 起「近 30 分钟产出」摘要节拍（每 10 分钟一行；用户 2026-10-18 指令）。
- *
- *  为什么是 10 分钟：日志是给人扫的。比 10 分钟更密会把 `tmp/sampler-agent.log` 变成时序
- *  数据流（本文件**故意不逐局打日志**正是为此）；更疏则「停摆」发现太慢——一次停 20 分钟，
- *  摘要行会连续两拍显示窗口在下滑。
- *
- *  窗口 30 分钟、行形状与 `/v1/status.outputLine` **同一份实现**（`output-window.ts`）：云机侧
- *  （`rollout_node.py`）直接原样上屏，两份日志逐字相同才好对账。
- */
+/** 起「近 30 分钟产出」摘要节拍（每 10 分钟一行；用户 2026-10-18 指令）。 */
 export function startOutputTicker(say: (line: string) => void = log): void {
   const t = setInterval(() => {
     try {
       say(
         `[sampler-agent] 近30min产出 ${formatOutputLine(currentOutputWindow(), {
-          inflight: inflight.size,
+          inflight: tasks.inflight.size,
           total: rt.gamesDoneTotal,
-          failedRecent: failedTasks.size,
+          failedRecent: tasks.failedTasks.size,
         })}`,
       )
     } catch {
@@ -1144,204 +855,13 @@ export function startOutputTicker(say: (line: string) => void = log): void {
   t.unref?.()
 }
 
-/** 起回收节拍（`--pool-idle-ms 0` / `--no-persist` 时不起）。 */
+/** 起回收节拍（`--pool-idle-ms 0` / `--no-persist` 时由 runtime 自行跳过）。 */
 function startReapTicker(): void {
-  if (!persistEnabled || poolIdleMs <= 0) return
-  const t = setInterval(() => {
-    try {
-      reapIdleWorkers()
-    } catch {
-      /* best effort：回收失败不影响服务 */
-    }
-  }, REAP_SWEEP_MS) as ReturnType<typeof setInterval> & { unref?: () => void }
-  t.unref?.()
+  persistRuntime.startReapTicker()
 }
 
-/**
- * 单槽等就绪的上限（超了不等它，接着铺下一个）。 */
-const PREWARM_READY_TIMEOUT_MS = 60_000
-/** 预热整体预算（超了就直接上线——别把节点挂在启动里）。 */
-const PREWARM_BUDGET_MS = 180_000
-/** 槽与槽之间让位事件循环的间隔。 */
-const PREWARM_GAP_MS = 200
-/** 连着这么多个 worker 都没到 READY ⇒ 判定入口本身坏了，停止预热（走一次性 spawn）。 */
-const PREWARM_DRY_LIMIT = 2
-
-/** 等一个刚 spawn 的 worker 打出 `__SERVE_READY__`（退出/超时 ⇒ false）。 */
-function waitPersistReady(w: PoolWorker): Promise<boolean> {
-  if (w.ready) return Promise.resolve(true)
-  return new Promise((resolve) => {
-    const t = setTimeout(() => {
-      w.readyWait = null
-      resolve(false)
-    }, PREWARM_READY_TIMEOUT_MS)
-    ;(t as ReturnType<typeof setTimeout>).unref?.()
-    w.readyWait = (ok) => {
-      clearTimeout(t)
-      resolve(ok)
-    }
-  })
-}
-
-/**
- * 铺满长驻池：同质 worker × `workers` 个（启动预热，调用方**必须**在 bind 之前 await）。
- *
- * 依据（a95 真机同批同参数）：冷池 31.6s/局 vs 热池 1.6s/局——冷启成本 = bun + 整图 TS transpile
- * + JIT + native/权重装载。第三轮上机（同日）又把机理钉死了：**fork 本身**在 a95/proot 上
- * 就把事件循环占死 ~7s/次，且与子进程无关（`spawn('/bin/true')` 也要 7.1s，50ms 定时器
- * ticks=0）；7 个槽位连发 = 全程失联 ~50s。而协调器侧 `node_ping(timeout=3s)` ⇒
- * **边上线边预热 = 上线即被判 `ping failed — excluded`**（账本 2029 次的同一机制）。三条约束：
- *   ① 启动预热必须**在 bind 之前** await：启动期失联是诚实的（还没开始应答），上线即热池；
- *      反过来先 bind 再预热 = 对着协调器的探针失踪 50s。
- *   ② **逐个** spawn 并等这个 worker READY 再铺下一个：一次性连发会把慢机用 N 个 CPU-bound
- *      启动（TS transpile/JIT）饿死，连自己的 /v1/ping 都答不上（a95 实测 8s 超时）。
- *   ③ 有整体预算，坏 worker / 慢机不把调用方无限期拖住（--no-prewarm 是总开关）。
- *
- * 预热**不需要知道这一波要跑什么**（这正是同质化的收益）：所有 worker 都是 `PERSIST_SERVE_ENTRY`，
- * 具体跑哪个导出器由每行的 mode token 在进程内分派。被删掉的那一版按「盘上权重 mtime」猜主腿、
- * 猜错就整批退回一次性（a95 实测 3.0s/局 vs 1.39s/局），还得退役空闲 worker 换腿（一次 ~39s）。
- */
-async function prewarmPersistPool(): Promise<void> {
-  if (!prewarmEnabled || !persistEnabled) return
-  const t0 = Date.now()
-  let spawned = 0
-  let ready = 0
-  let dry = 0
-  while (persistPool.length < workers) {
-    if (Date.now() - t0 > PREWARM_BUDGET_MS) break
-    // 连着几个都「生出来就死」⇒ 入口本身坏了（缺模块 / 语法错 / 权限），别再一个一个烧预算：
-    // 2026-09-28 上机实测（推上去的 `export-rl-rollout.ts` 引了设备上不存在的模块）：每个 worker
-    // 活 ~7.5s 就 code=1，重试把 180s 预算耗光才 bind —— 那段时间节点**既没上线也没预热**。
-    if (dry >= PREWARM_DRY_LIMIT) {
-      log(
-        `[sampler-agent] persist prewarm 中止：连续 ${dry} 个 worker 起不来（入口坏？）—— 本轮走一次性 spawn`,
-      )
-      break
-    }
-    // ⚠️ launch 对 bun 臂**直接透传 argv**（不像 runGame 那样自己拼 entryTs）⇒ argv[0] 必须就是
-    // entryTs。传空数组会 spawn 出 `bun undefined --serve`，预热 worker 立刻 code=1 退出
-    // （2026-09-28 首次上机实测：日志「persist prewarm: 4 worker(s)」紧跟 4 条 `closed code=1`）。
-    const w = persistSpawn(rolloutRunner().launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY]))
-    if (!w) break
-    spawned++
-    if (await waitPersistReady(w)) {
-      ready++
-      dry = 0
-    } else dry++
-    await new Promise((r) => setTimeout(r, PREWARM_GAP_MS))
-  }
-  if (spawned > 0)
-    log(
-      `[sampler-agent] persist prewarm: ${ready}/${spawned} worker(s) ready — ` +
-        `${PERSIST_SERVE_ENTRY}（同质，按每行 mode 分派）(${Date.now() - t0}ms)`,
-    )
-}
-
-/**
- * 走长驻 worker 跑一局。返回 `{ outcome, worker }`：
- *   · `ok`      = 跑完且 `_result.pack` 已写入（worker 回池）；
- *   · `busy`    = **不是失败**（池满 / 停补位冷却）→ 调用方一次性兜底且**不记连败**；
- *   · `taskErr` = worker 报这一局错，但 **worker 健康、已回池**（`worker` 一并返回，
- *                  供调用方在「一次性却跑通」时把它换掉）；
- *   · `failed`  = worker 挂了 / 无产物（已从池里摘掉杀掉）。
- * 一句话：**这里只判“这一局”的结果，不删账也不定生死** —— 池的账在调用方拿到一次性兜底的结果
- * 之后才算（2026-09-28 改：以前 `__SERVE_ERR__` 就地杀 worker，一条任务级错误就白付一次冷启）。
- *
- * `mode` 是本局要跑的导出器的 mode token（`persistModeFor(entryTs)`）：池是同质的，所以「用哪个
- * 导出器」是**每行的进程内分派**，不再是 spawn 时烧死的入口——这是「池里没有腿」的落地形态。
- */
-async function runViaPersistWorker(
-  mode: string,
-  args: string[],
-  gameDir: string,
-  signal?: AbortSignal,
-): Promise<{ outcome: PersistAttempt; worker: PoolWorker | null }> {
-  if (signal?.aborted) return { outcome: 'failed', worker: null }
-  // 同质池：任意空闲 worker 都能服务任意 mode（不再按 key 找“对腿的那个”）。
-  let w: PoolWorker | undefined = persistPool.find((x) => !x.busy)
-  if (!w) {
-    // 池满 = 纯背压（协调器并发门可能 > workers，eval 与 rollout 共池）⇒ busy，不是失败。
-    if (persistPool.length >= workers) return { outcome: 'busy', worker: null }
-    // 熔断/半开冷却 = 停补位：暖 worker 照常服务，只是这一波不再新建。
-    if (!persistSpawningAllowed(breaker.value, Date.now())) return { outcome: 'busy', worker: null }
-    w =
-      persistSpawn(rolloutRunner().launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY])) ?? undefined
-    if (w) log(`[sampler-agent] persist worker spawned (${path.basename(PERSIST_SERVE_ENTRY)})`)
-  }
-  if (!w) return { outcome: 'failed', worker: null }
-  w.busy = true
-  w.idleSinceMs = null
-  // 超时句柄必须**可撤销**（2026-10-04 回归）：旧实现任务完成后不 clearTimeout，600s 后旧定时器
-  // 撞上新任务时按「此刻有没有 pending」判超时 ⇒ 健康 worker 被误杀 + 在飞局弃去走冷启动兜底。
-  // 先建 promise（executor 同步把 pending 装上），再单独立句柄 —— 避开 TS 对闭包内赋值的流分析。
-  const result = new Promise<WorkerSettle>((resolve) => {
-    w!.pending = (outcome) => resolve(outcome)
-  })
-  const taskTimer = armTaskTimeout(PERSIST_TASK_TIMEOUT_MS, () => {
-    const pend = w!.pending
-    if (pend) {
-      w!.pending = null
-      // 超时 = 这一局卡在 worker 里 ⇒ worker 可疑，回收（与 dead 同路）
-      recyclePersistWorker(w!)
-      pend('dead', 'timeout')
-    }
-  })
-  let detachAbort = (): void => {}
-  if (signal) {
-    const onAbort = (): void => {
-      const pend = w!.pending
-      if (!pend) return
-      w!.pending = null
-      // 取消不是 worker 的错，但这一局卡在它进程里 ⇒ 只能回收；池按需再补。
-      recyclePersistWorker(w!)
-      pend('dead', 'cancelled')
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    detachAbort = () => signal.removeEventListener('abort', onAbort)
-    if (signal.aborted) onAbort()
-  }
-  if (signal?.aborted) {
-    taskTimer.cancel()
-    detachAbort()
-    return { outcome: 'failed', worker: null }
-  }
-  if (!w.child.stdin) {
-    w.busy = false
-    w.idleSinceMs = Date.now()
-    w.pending = null
-    taskTimer.cancel()
-    detachAbort()
-    return { outcome: 'failed', worker: null }
-  }
-  try {
-    // 送的是 `args.slice(1)`（不含入口路径）+ 行首 mode token：与 `serve-any.dispatch` 同规。
-    w.child.stdin.write(JSON.stringify([mode, ...args.slice(1)]) + '\n')
-  } catch {
-    w.busy = false
-    w.idleSinceMs = Date.now()
-    w.pending = null
-    taskTimer.cancel()
-    detachAbort()
-    return { outcome: 'failed', worker: null }
-  }
-  const settled = await result
-  // 结算（ok/taskErr/dead 三态）后立刻撤销：定时器只属于**这一个**任务（回归见上）。
-  detachAbort()
-  taskTimer.cancel()
-  if (settled === 'ok') {
-    try {
-      await fs.promises.access(path.join(gameDir, '_result.pack'))
-      return { outcome: 'ok', worker: null }
-    } catch {
-      // 报 OK 却没产物 ⇒ 这个 worker 不可信，回收
-      recyclePersistWorker(w)
-      return { outcome: 'failed', worker: null }
-    }
-  }
-  // taskErr：worker 健康（serve-loop 已在等下一行）⇒ 留着，由调用方按兜底结果定夺
-  if (settled === 'taskErr') return { outcome: 'taskErr', worker: w }
-  if (signal?.aborted) return { outcome: 'failed', worker: null }
-  return { outcome: 'failed', worker: null } // dead：close / 超时已回收
+function killPersistPool(): void {
+  persistRuntime.shutdown()
 }
 
 function killChildTree(child: ChildProcess): void {
@@ -1791,18 +1311,18 @@ async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buf
     // 进池的准入 = 这个导出器在同质入口的 mode 表里（BC / 未知条目 ⇒ 一次性 spawn）。
     const persistMode = persistEnabled ? persistModeFor(entryTs) : null
     if (persistMode) {
-      const run = await runViaPersistWorker(persistMode, args, gameDir, signal)
+      const run = await persistRuntime.run(persistMode, args, gameDir, signal)
       attempt = run.outcome
       errWorker = run.worker
       if (signal?.aborted) throw new Error('task cancelled')
     }
     if (attempt === 'ok') {
-      breaker.value = notePersistAttempt(breaker.value, 'ok', Date.now())
+      persistRuntime.note('ok')
       runner.noteSuccess(plan.engine)
       packBuf = await fs.promises.readFile(packFile)
     } else if (attempt === 'busy') {
       // 背压显式入账（状态不变）：旧实现把「池满」也算失败，3 连就把池永久关掉。
-      breaker.value = notePersistAttempt(breaker.value, 'busy', Date.now())
+      persistRuntime.note('busy')
     }
     if (!packBuf) {
       // ---- 一次性 spawn（默认路径 / 长驻不可用或失败时的兜底）----
@@ -1834,8 +1354,7 @@ async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buf
         // 两路都挂 ⇒ 任务/数据问题：池无责——**worker 也留着**（以前这里已经把它杀了，
         // 于是一条缺参数的请求会让节点白付一次冷启：a95 实测 7–8s/条 vs 热池 1.4s/条）。
         // 显式记一笔 taskErr（状态不变）只是让「为什么没动池的账」在代码里读得出来。
-        if (attempt === 'taskErr')
-          breaker.value = notePersistAttempt(breaker.value, 'taskErr', Date.now())
+        if (attempt === 'taskErr') persistRuntime.note('taskErr')
         throw new Error(`${scriptName} exited ${rc}: ${summarizeChildFailure(tail)}`)
       }
 
@@ -1843,13 +1362,13 @@ async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buf
       if (attempt === 'failed') {
         // 池的账只在「worker 挂但**一次性跑通**」时记：一次性也挂 ⇒ 任务/数据问题（异常照旧上抛），
         // 不动池。2026-09-28 a95 现场：一条缺 --lives-override 的 rollout 请求 3 连把池熔断了。
-        notePoolFailure()
+        persistRuntime.notePoolFailure()
       } else if (attempt === 'taskErr') {
         // worker 说这一局错、而一次性同 argv 却跑通 ⇒ **两路结论不一致**：这不是任务问题，
         // 是池这一路可疑（serve 与一次性在 argv / 环境上起了分歧——那正是池的收益会被静默
         // 抵消的形态）。照池的失败记，并把那个 worker 换掉。
-        recyclePersistWorker(errWorker)
-        notePoolFailure()
+        persistRuntime.recycle(errWorker)
+        persistRuntime.notePoolFailure()
       }
       // 子进程已把结果打成 BCV2 容器（manifest 含 stage/seed/mode/elapsedSec 溯源戳），
       // 主线程只做一次异步顺序读——不再读 12 个 shard + base64 + gzip。
@@ -1954,7 +1473,7 @@ export function serveResult(key: string, buf: Buffer): Buffer {
 function recordSuccess(key: string, req: TaskRequest, buf: Buffer): Buffer {
   const served = serveResult(key, buf)
   rt.gamesDoneTotal++
-  gamesDoneByIter.set(req.iterId, (gamesDoneByIter.get(req.iterId) ?? 0) + 1)
+  tasks.gamesDoneByIter.set(req.iterId, (tasks.gamesDoneByIter.get(req.iterId) ?? 0) + 1)
   noteTaskOutput(req.mode, req.iterId, true)
   return served
 }
@@ -1968,14 +1487,14 @@ function recordFailure(
 ): string {
   const msg = e instanceof Error ? e.message : String(e)
   noteTaskOutput(req.mode, req.iterId, false)
-  if (opts.storeForPoll) failedTasks.set(key, msg.slice(0, 600))
+  if (opts.storeForPoll) tasks.failedTasks.set(key, msg.slice(0, 600))
   rt.lastError = `${new Date().toISOString()} s${req.stage}/seed${req.seed}: ${msg}`
   return msg
 }
 
 function beginTask(key: string, req: TaskRequest): void {
   const task = newInflightTask(req.stage, req.seed)
-  inflight.set(key, task)
+  tasks.inflight.set(key, task)
   // 每局 beginTask/done/finally 不打日志：多 worker RL 采样下会刷爆 tmp/sampler-agent.log。
   // 进度看 /v1/status（gamesDoneTotal/inflight）；失败走 task FAILED。
   runGame(req, { signal: task.signal, startedAtMs: task.startedAt })
@@ -1987,30 +1506,37 @@ function beginTask(key: string, req: TaskRequest): void {
       const msg = recordFailure(key, req, e, { storeForPoll: true })
       logErr(
         `[sampler-agent] task FAILED key=${key} stage=${req.stage} seed=${req.seed} ` +
-          `msg=${msg} failedTasks.size=${failedTasks.size}`,
+          `msg=${msg} failedTasks.size=${tasks.failedTasks.size}`,
       )
     })
     .finally(() => {
       admission.release()
-      inflight.delete(key)
+      tasks.inflight.delete(key)
     })
 }
 
-async function handle(req: Request): Promise<Response> {
-  const url = new URL(req.url)
-  // 节点池监控页（③）：公开只读、无密钥渲染；仅主控机（配置含 nodes）有内容。
-  if (req.method === 'GET' && (url.pathname === '/pool' || url.pathname === '/pool/')) {
+/** 鉴权 + 公开池页 + 权重门（W3b 路由拆分）；其余路由进 handleRest。 */
+const handle = createRouter({
+  authKey,
+  weights,
+  weightsOf,
+  sweepWorkdir,
+  log,
+  onRejected: () => {
+    rt.rejectedCount++
+  },
+  poolPage: async () => {
     const pool = await loadPoolPage()
-    if (!pool || !poolNodes())
-      return new Response('pool page disabled (no nodes in rl-config.json)', { status: 404 })
+    if (!pool || !poolNodes()) return null
     return new Response(await renderPoolPageLocal(), {
       headers: { 'Content-Type': 'text/html; charset=utf-8' },
     })
-  }
-  const auth = req.headers.get('authorization') ?? ''
-  const token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
-  if (!token || !safeEqual(token, authKey())) return jsonResponse({ error: 'unauthorized' }, 401)
+  },
+  rest: handleRest,
+})
 
+async function handleRest(req: Request): Promise<Response> {
+  const url = new URL(req.url)
   // 取消在飞任务（2026-11-10）：分配超时后 trainer 先断本端连接，再按 taskKey 要求
   // 节点停算。key 走 JSON body（含 ':' 等字符，不依赖 query 转义）；也接受 ?key=。
   if (req.method === 'POST' && url.pathname === '/v1/cancel') {
@@ -2034,77 +1560,6 @@ async function handle(req: Request): Promise<Response> {
     return jsonResponse({ status: verdict, key })
   }
 
-  // kept 短路径探针（2026-09-19）：只查内存桶，不读 body。trainer 命中后跳过 POST。
-  if (req.method === 'GET' && url.pathname === '/v1/weights/cached') {
-    const claimedSha = req.headers.get('x-weights-sha256') ?? ''
-    const kind = req.headers.get('x-kind') ?? 'rollout'
-    if (!claimedSha) return jsonResponse({ error: 'missing x-weights-sha256' }, 400)
-    // 磁盘回查（2026-09-19）：agent 重启后内存桶空、文件仍在盘上——探针若答 false，客户端
-    // 就会重传一份盘上已有的权重。weightsOf 命中即顺便回填桶（后续任务零额外开销）。
-    const cached =
-      // 探针头不带 course（旧 trainer 也不带）⇒ weightsOf 的第三跳「任意同 kind 桶」兜底：
-      // sha 内容寻址，命中哪门课的桶都是同一份字节。weightsOf 命中即顺便回填桶。
-      weightsOf(kind, claimedSha) !== null
-    return jsonResponse({ ok: true, cached, kind }, 200)
-  }
-
-  if (req.method === 'POST' && url.pathname === '/v1/weights') {
-    const declared = req.headers.get('content-length') ?? '0'
-    if (parseInt(declared, 10) > 64 * 1024 * 1024)
-      return jsonResponse({ error: 'payload too large' }, 413)
-    const claimedSha = req.headers.get('x-weights-sha256') ?? ''
-    const iterId = req.headers.get('x-iter-id') ?? ''
-    if (!claimedSha || !iterId)
-      return jsonResponse({ error: 'missing x-weights-sha256/x-iter-id' }, 400)
-    const raw = Buffer.from(await req.arrayBuffer())
-    let weightsBytes: Buffer
-    try {
-      weightsBytes = gunzipSync(raw)
-    } catch {
-      return jsonResponse({ error: 'body is not valid gzip' }, 400)
-    }
-    const actualSha = new Bun.CryptoHasher('sha256').update(weightsBytes).digest('hex')
-    if (actualSha !== claimedSha) {
-      rt.rejectedCount++
-      return jsonResponse({ error: `sha mismatch: header=${claimedSha} actual=${actualSha}` }, 400)
-    }
-    // v3.7 kind 分桶（'intent' 供 intent-exec 评估）；v5（2026-09-18）**再按课程分桶**：
-    // 缺 X-Course 的旧训练侧照旧落「空课程桶」（升级期两向兼容，见 weight-buckets.ts）。
-    const kind = req.headers.get('x-kind') ?? 'rollout'
-    const course = req.headers.get('x-course') ?? ''
-    // 这里**不再**有「按 x-kind 补位换腿」（2026-09-28 同质化删掉）：池里的 worker 都能跑任意
-    // mode，收到哪个 kind 都无需重铺——预告这一波要什么已不再影响池的形状。
-    // 多桶（v4.1）：新 sha 追加进该 kind 的桶组。结果缓存按 iterId 天然分命名空间
-    //（不同训练流互不可见），整池清除会把其它训练流在飞结果顶掉——不再全清。
-    const stored = weights.put(kind, actualSha, weightsBytes, iterId, course)
-    if (stored.cache === 'kept') return jsonResponse({ ok: true, cache: 'kept', course }, 204)
-    // 该 kind 桶数超限 → 驱逐最旧（与磁盘回查共用）
-    sweepWorkdir()
-    log(
-      `[sampler-agent] weights[course=${course || '-'} kind=${kind}] ` +
-        `switched -> ${actualSha.slice(0, 12)}… (buckets=${stored.bucketSize})`,
-    )
-    // 状态变更触发（清场）：带 JSON body，返回 200（204 不应带 body，HTTP 语义）
-    return jsonResponse({ ok: true, cache: 'purged', course, bucket: stored.bucketSize }, 200)
-  }
-
-  // ---- 权重预检（2026-09-18 多课程）：“你有这个 sha 吗” ----
-  // 为什么要它：POST 是「先收完整个体才知道已缓存」（返回 kept 时那 ~0.5MB 已经传完了）。
-  // 多课程并行时每个评估轮的每节点都重传同一份权重，白传量按「课程数 × 节点数」放大。
-  // 命中就根本不上传。语义与 `worker_server` 的 `/code-sha`、`/blob-sha` 同族。
-  // 查询失败/未知一律 `cached:false`（保守上传）——少传一次是省流量，错判不传是 409 停活。
-  if (req.method === 'GET' && url.pathname === '/v1/weights') {
-    const sha = url.searchParams.get('sha') ?? ''
-    const kind = url.searchParams.get('kind') ?? 'rollout'
-    const course = url.searchParams.get('course') ?? ''
-    return jsonResponse({
-      sha,
-      kind,
-      course,
-      cached: Boolean(sha) && weightsOf(kind, sha, course) !== null,
-    })
-  }
-
   // ---- 运维控制（v3.7）：拉取指定 branch 最新代码 ----
   if (req.method === 'POST' && url.pathname === '/v1/update') {
     let branch: string | undefined
@@ -2122,7 +1577,7 @@ async function handle(req: Request): Promise<Response> {
       // 变，/v1/ping 必须继续报那份代码的 hash——否则刚 pull 的节点会以「新 hash」通过
       // codeHash 门、静默跑旧代码（旧实现正是如此：门被反向绕过）。盘上新代码只在**重启**
       // 后生效（POST /v1/restart，可带 pullBranch），故这里只响亮提示。
-      applyPullResult(r)
+      applyPullResult(r, log)
       return jsonResponse({ ok: true, ...r }, 200)
     } catch (e) {
       return jsonResponse(
@@ -2300,7 +1755,7 @@ async function handle(req: Request): Promise<Response> {
     if (req.headers.get('x-async') === '1') {
       // 202/running/accepted 的状态码与 body 由纯路由模块生产（HTTP 集成测试同源）。
       return acceptAsyncTask(key, req, {
-        isRunning: (k) => inflight.has(k),
+        isRunning: (k) => tasks.inflight.has(k),
         admit,
         begin: (k) => beginTask(k, taskReq),
         release: () => admission.release(),
@@ -2310,7 +1765,7 @@ async function handle(req: Request): Promise<Response> {
     const noticed = await admit(req.signal)
     if (noticed) return noticed
     const task = newInflightTask(taskReq.stage, taskReq.seed)
-    inflight.set(key, task)
+    tasks.inflight.set(key, task)
     // 保活流式响应：单局可能长达 ~480s，而 Bun.serve idleTimeout 上限仅 255s。若连接全程静默，
     // server 回收连接 → trainer 端报 "Remote end closed"。用合法 chunk 字节(' '空格)每 20s 发一次
     // 保活，防 server 空闲回收；单局完成后追加 gzip payload 并结束。trainer 在 gunzip 前 strip 空格
@@ -2351,7 +1806,7 @@ async function handle(req: Request): Promise<Response> {
           })
           .finally(() => {
             admission.release()
-            inflight.delete(key)
+            tasks.inflight.delete(key)
           })
       },
       cancel() {
@@ -2368,8 +1823,8 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === 'GET' && url.pathname === '/v1/result') {
     return pollAsyncResult(url.searchParams, {
       cache: rt.cache,
-      failedTasks,
-      inflight,
+      failedTasks: tasks.failedTasks,
+      inflight: tasks.inflight,
       missLog: rt.missLog,
       log,
     })
@@ -2384,31 +1839,31 @@ async function handle(req: Request): Promise<Response> {
         uptimeSec: Math.floor((Date.now() - rt.startedAt) / 1000),
         persist: persistEnabled,
         // 池可观测（2026-09-28）：预热/熔断排障——stopped=停补位中（暖 worker 仍在服务）
-        persistPoolSize: persistPool.length,
-        persistReady: persistPool.filter((w) => w.ready).length,
-        persistFailStreak: breaker.value.streak,
-        persistStopped: breaker.value.stopped,
+        persistPoolSize: persistRuntime.stats().size,
+        persistReady: persistRuntime.stats().ready,
+        persistFailStreak: persistRuntime.stats().failStreak,
+        persistStopped: persistRuntime.stats().stopped,
         // 空闲回收（2026-10-04）：floor 是夹取后的实际保底，idleMs=0 表示关闭
         persistFloor: Math.min(poolFloor, workers),
         persistIdleMs: poolIdleMs,
         gamesDoneTotal: rt.gamesDoneTotal,
-        gamesDoneByIter: Object.fromEntries(gamesDoneByIter),
+        gamesDoneByIter: Object.fromEntries(tasks.gamesDoneByIter),
         // 最近 30 分钟产出（2026-10-18 用户指令）：结构给程序读（dashboard / 断言），
         // `outputLine` 是**同一份数字**的人读行——云机侧（rollout_node）直接原样上屏，
         // 两侧逐字相同才好对账（格式只在这个文件里实现一次，别在 python 里再拼一遍）。
         output: currentOutputWindow(),
         outputLine: formatOutputLine(currentOutputWindow(), {
-          inflight: inflight.size,
+          inflight: tasks.inflight.size,
           total: rt.gamesDoneTotal,
-          failedRecent: failedTasks.size,
+          failedRecent: tasks.failedTasks.size,
         }),
-        inflight: [...inflight.entries()].map(([k, v]) => ({
+        inflight: [...tasks.inflight.entries()].map(([k, v]) => ({
           key: k,
           ...v,
           elapsedSec: +((Date.now() - v.startedAt) / 1000).toFixed(1),
         })),
         lastError: rt.lastError,
-        recentFailed: failedTasks.size,
+        recentFailed: tasks.failedTasks.size,
         cacheHits: cacheStats.hits,
         cacheEvicted: cacheStats.evicted,
         rejectedCount: rt.rejectedCount,
@@ -2423,7 +1878,7 @@ async function handle(req: Request): Promise<Response> {
     return jsonResponse(
       buildPing({
         ...agentFacts(),
-        inflight: inflight.size,
+        inflight: tasks.inflight.size,
         startedAt: rt.startedAt,
       }),
     )
