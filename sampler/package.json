@@ -10,7 +10,7 @@
   "scripts": {
     "typecheck": "bun check --no-script",
     "test": "bun scripts/run-tests.ts",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "format": "bun fmt"
   },
   "devDependencies": {

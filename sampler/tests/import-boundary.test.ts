@@ -17,9 +17,9 @@ import path from 'node:path'
 const SAMPLER = path.resolve(import.meta.dir, '..')
 const REPO = path.resolve(SAMPLER, '..')
 
-const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s[^'\"]*?from\s+['\"]([^'\"]+)['\"]/g
+const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/g
 /** `await import('...')` 也要管：pool.ts 里那类延迟 import 同样会越过边界。 */
-const DYNAMIC_RE = /\bimport\s*\(\s*['\"]([^'\"]+)['\"]\s*\)/g
+const DYNAMIC_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
 /** 允许被 sampler 直接 import 的 `tools/sim` 成员（名字，不含扩展名）。 */
 const ALLOWED_SIM = new Set([

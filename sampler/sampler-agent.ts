@@ -3181,6 +3181,8 @@ async function handle(req: Request): Promise<Response> {
       cacheHits,
       cacheEvicted,
       rejectedCount,
+      // 取消总数（2026-12-06）：上一版只自增不读（`/v1/status` 唯一计数器出口）。
+      cancelledTotal,
       resultCache: { items: resultCache.size, bytes: cacheBytes },
     })
   }

@@ -12731,3 +12731,25 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **节点兼容**：`agent.auth` 是 gitignored 文件，不随目录迁移 ⇒ 首启一次性 shim 从 `tools/agent/agent.auth` 搬到 `sampler/agent.auth`（下版删）；`_agent_entry()` 保留旧两条路径到升级波结束；`codehash.py` 的清单路径与 `TS_CODE_DIRS` 同提交改。
 - **后果**：节点 `codeHash` 变 ⇒ 一次全节点升级波（顺序：push → **立刻重启训练进程** → `/v1/update` → 验 codeHash/无 401）；训练行为零变化。
 - **验收**：`bun run check` · `bun run build` · `cd sampler && bun run typecheck && bun run test` · dashboard 三件套 · 双语 `code_hash_report` 逐字节一致。
+## §2026-12-06-goalnn-lint-warnings-are-red（oxlint 警告即红）
+
+- **背景**：`bun run build` 长期打印 15 条 oxlint 警告却 exit 0 —— oxlint 默认**警告不影响退出码**，
+  而 `build` / `lint` / pre-commit 都只看退出码 ⇒ 门禁「运行了但什么都没拦」。仓库口径一直是
+  「oxlint 0 warning」（多处 progress 文档拿它当验收证据），实际从 2026-11-10 起逐条累积：
+  * `sampler/sampler-agent.ts` 的 `cancelledTotal` 只自增不读（取消功能那次的漏项）；
+  * `src/nn/hier-option-executor.ts` 的 `...(opts.godParams ?? {})` 空兜底（展开 undefined 本就无副作用）；
+  * `tools/gap-text-table.ts` ×2 处、`sampler/tests/import-boundary.test.ts` 的冗余正则转义；
+  * `tools/diag/positioning-dose-probe.ts` 用三元表达式当语句（计数值靠副作用）。
+- **决定**：root `build` / `lint`、`sampler` 的 `lint`、pre-commit 的 oxlint 调用一律加
+  `--deny-warnings`；15 条警告按最小改动修掉（`cancelledTotal` 补进 `/v1/status` 计数器出口，
+  不是删变量 —— 取消数是运维要看的量）。
+- **被否决**：① 只修这 15 条、不动门禁 —— 下一条新警告照样静默通过（就是这次事故的形状）；
+  ② 把 `.oxlintrc.json` 全规则改 `error` —— 规则集（84 条 / correctness）不是问题，改严重度是
+  同一件事的另一种写法，还会抹掉「警告 vs 错误」的语义；
+  ③ 给 dashboard/userscript 的 `lint` 也加 flag —— 根 `build` 已整仓扫这 554 个文件，重复加只在
+  两个子项目各自单跑 lint 时才有差别，留给它们按需加。
+- **后果**：staged 文件出现任何 lint 警告即拦提交（归因语义不变：只看 staged）；修复时点从
+  「攒到某天有人跑 build」提前到「提交时」。
+- **验收**：`bun run build` → `Found 0 warnings and 0 errors`；`cd sampler && bun run typecheck && bun run test`
+  （201 pass）；`sh tools/githook/pre-commit --selftest` 通过；反证：临时文件 `const unusedThing = 1`
+  裸跑 oxlint exit 0，加 `--deny-warnings` 后 exit 1。
