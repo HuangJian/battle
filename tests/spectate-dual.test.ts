@@ -9,6 +9,7 @@ import { GodAIInput } from '../src/ai/GodAIInput'
 import { DIFFICULTIES } from '../src/config/difficulty'
 import { THEMES } from '../src/config/theme'
 import { STAGES } from '../src/config/stages'
+import { TICK_MS } from '../src/constants'
 import type { InputLike } from '../src/game/Input'
 
 // ================================================================
@@ -169,6 +170,60 @@ describe('spectateDual — Simulation deferred apply', () => {
     expect(w.coop).toBe(true)
     expect(w.player2).toBe(player2Before)
     expect(w.lives2).toBe(lives2Before)
+  })
+})
+
+// ---- (3b) Stage transition must not resurrect an out-of-lives player ----
+
+describe('spectateDual — stage transition respects lives', () => {
+  it('P1 out of lives does NOT respawn on next stage; P2 still spawns', () => {
+    const w = makeWorld()
+    w.spectateDual = true
+    w.lives = 0
+    w.lives2 = 2
+    w.loadStageData(STAGES[0], 0)
+    expect(w.player).toBeNull()
+    expect(w.player2).not.toBeNull()
+    expect(w.allTanks.filter((t) => t.isPlayer)).toHaveLength(1)
+  })
+
+  it('P2 out of lives does NOT respawn on next stage; P1 still spawns', () => {
+    const w = makeWorld()
+    w.spectateDual = true
+    w.lives = 2
+    w.lives2 = 0
+    w.loadStageData(STAGES[0], 0)
+    expect(w.player).not.toBeNull()
+    expect(w.player2).toBeNull()
+    expect(w.allTanks.filter((t) => t.isPlayer)).toHaveLength(1)
+  })
+
+  it('both players out of lives spawn neither tank', () => {
+    const w = makeWorld()
+    w.spectateDual = true
+    w.lives = 0
+    w.lives2 = 0
+    w.loadStageData(STAGES[0], 0)
+    expect(w.player).toBeNull()
+    expect(w.player2).toBeNull()
+    expect(w.allTanks.filter((t) => t.isPlayer)).toHaveLength(0)
+  })
+
+  it('stageclear tick advances stage without reviving the out-of-lives P1', () => {
+    const w = makeWorld()
+    w.spectateDual = true
+    w.lives = 0
+    w.lives2 = 2
+    w.loadStageData(STAGES[0], 0)
+    const sim = new Simulation(w, new IdleInput())
+    w.state = 'stageclear'
+    w.stageClearTimer = TICK_MS
+    sim.tick()
+    expect(w.stageIndex).toBe(1)
+    expect(w.state as string).toBe('playing')
+    expect(w.player).toBeNull()
+    expect(w.player2).not.toBeNull()
+    expect(w.allTanks.filter((t) => t.isPlayer)).toHaveLength(1)
   })
 })
 

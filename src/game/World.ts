@@ -547,11 +547,16 @@ export class World {
       })
     }
 
-    // Spawn player
-    this.spawnPlayer()
+    // A player who is out of lives stays out across stage transitions.
+    // `tanks` was just cleared above, so drop stale tank references first —
+    // otherwise a dead player would still be observed as an alive tank.
+    this.player = null
+    this.player2 = null
+    if (this.lives > 0) this.spawnPlayer()
     // Lie-Back-Win-Mode §3.8: recompute P2 spawn point from new stage's
-    // playerSpawn and respawn player2 if coop (or dual supervise) is active.
-    if (this.coop || this.spectateDual) {
+    // playerSpawn and respawn player2 if coop (or dual supervise) is active
+    // AND it still has lives left.
+    if ((this.coop || this.spectateDual) && this.lives2 > 0) {
       const p1Col = this.playerSpawnPoint.col
       this.player2SpawnPoint = { col: computePlayer2SpawnCol(p1Col), row: 24 }
       this.spawnPlayer2()
