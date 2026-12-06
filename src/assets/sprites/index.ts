@@ -27,6 +27,8 @@ import item_sacrifice from './item_sacrifice.svg?url'
 import item_guard from './item_guard.svg?url'
 import item_repair from './item_repair.svg?url'
 import item_decoy from './item_decoy.svg?url'
+import item_mine from './item_mine.svg?url'
+import mine from './mine.svg?url'
 import explosion from './explosion.svg?url'
 import fx_shield from './fx_shield.svg?url'
 import fx_starbuf1 from './fx_starbuf1.svg?url'
@@ -59,6 +61,7 @@ export const SPRITE_URLS: Record<string, string> = {
   'terrain.forest': forest,
   // Projectiles / items
   bullet,
+  mine, // placed mine on the field (distinct from the pickup badge above)
   'item.star': item_star,
   'item.bomb': item_bomb,
   'item.shield': item_shield,
@@ -71,6 +74,7 @@ export const SPRITE_URLS: Record<string, string> = {
   'item.guard': item_guard,
   'item.repair': item_repair,
   'item.decoy': item_decoy,
+  'item.mine': item_mine,
   // Effects
   'fx.explosion': explosion,
   'fx.shield': fx_shield,

@@ -110,6 +110,8 @@ export class SpriteCache {
   private insigniaSprites = new Map<string, CanvasImageSource>()
   private itemSprites = new Map<string, CanvasImageSource>()
   private bulletSprite: CanvasImageSource | null = null
+  /** Placed mine (field entity) — distinct from the `item.mine` pickup badge. */
+  private mineSprite: CanvasImageSource | null = null
   private explosionSprite: CanvasImageSource | null = null
   /** Two phase-animated water frames (theme-aware), rebuilt on theme change. */
   private waterSprites: CanvasImageSource[] = []
@@ -254,6 +256,12 @@ export class SpriteCache {
     const expImg = lib.get('fx.explosion')
     if (expImg) {
       this.explosionSprite = this.renderItemAtSize(expImg, EXPLOSION_SIZE)
+    }
+
+    // --- Placed mine sprite (at tank cell size, non-rotated) ---
+    const mineImg = lib.get('mine')
+    if (mineImg) {
+      this.mineSprite = this.renderItemAtSize(mineImg, TANK)
     }
 
     // --- Aura bitmaps (R3): pre-render 16 pulse buckets per aura variant.
@@ -453,6 +461,11 @@ export class SpriteCache {
     return this.bulletSprite
   }
 
+  /** Pre-rasterized field mine; `null` when the SVG failed to load. */
+  getMineSprite(): CanvasImageSource | null {
+    return this.mineSprite
+  }
+
   getExplosionSprite(): CanvasImageSource | null {
     return this.explosionSprite
   }
@@ -532,6 +545,7 @@ export class SpriteCache {
     this.insigniaSprites.clear()
     this.itemSprites.clear()
     this.bulletSprite = null
+    this.mineSprite = null
     this.explosionSprite = null
     this.waterSprites = []
     this.auraSprites.clear()

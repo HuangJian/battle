@@ -539,6 +539,18 @@ export class PresentationLayer {
       if (!pu.alive) continue
       sig = (sig * 31 + ((pu.x >> 3) + (pu.y >> 3) * 64) + pu.type.charCodeAt(0) * 7) | 0
     }
+    // Placed mines — the arming bit matters (dimmed + amber ring while
+    // armTimer > 0), and live mines breathe alpha at ~15fps; both must reach
+    // the signature or an idle scene freezes the channel.
+    const mines = world.mines
+    const minePhase = Math.floor(frame / 4) // matches the drawMine pulse cadence
+    for (let i = 0; i < mines.length; i++) {
+      const m = mines[i]
+      if (!m.alive) continue
+      let s = (sig * 31 + ((m.x >> 3) + (m.y >> 3) * 64) + (m.armTimer > 0 ? 977 : 0)) | 0
+      if (m.armTimer <= 0) s = (s * 31 + minePhase) | 0
+      sig = s
+    }
     // Camera offset (integer; shake is handled separately as a forced render).
     const cam = this.camera.getOffset()
     sig = (sig * 31 + (Math.round(cam.x) + Math.round(cam.y) * 64)) | 0

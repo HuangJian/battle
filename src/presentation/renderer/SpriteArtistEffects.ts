@@ -78,6 +78,73 @@ export class EffectSpriteSlice {
   }
 
   // ================================================================
+  // Placed mines (World.mines)
+  // ================================================================
+
+  /**
+   * Draw a mine already placed on the field. `armed=false` means the
+   * MINE_ARM_MS delay is still running — dim it and add an amber ring so the
+   * player can tell it is not live yet. Live mines breathe (alpha pulse), so
+   * the SVG's translucent/dashed shell reads as "若隐若现" on the field.
+   */
+  drawMine(x: number, y: number, size: number, armed: boolean, frame: number): void {
+    const ctx = this.r.ctx
+    const cache = this.r.spriteCache
+    const alpha = armed ? 0.55 : 0.68 + 0.22 * Math.sin(frame * 0.09)
+    ctx.save()
+    ctx.globalAlpha = alpha
+    let drawn = false
+    if (cache?.built) {
+      const sprite = cache.getMineSprite()
+      if (sprite) {
+        ctx.drawImage(sprite, x, y, size, size)
+        drawn = true
+      }
+    }
+    if (!drawn && !this.r.skipSvg) {
+      drawn = this.r.drawSvgCentered('mine', x, y, size)
+    }
+    if (!drawn) {
+      this.drawMineFallback(x, y, size)
+    }
+    ctx.restore()
+    if (armed) {
+      ctx.strokeStyle = '#F4C430'
+      ctx.lineWidth = Math.max(1, size * 0.06)
+      ctx.beginPath()
+      ctx.arc(x + size / 2, y + size / 2, size * 0.42, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+  }
+
+  /** Last-resort mine if the SVG/cache is missing — no theme dependency. */
+  drawMineFallback(x: number, y: number, size: number): void {
+    const ctx = this.r.ctx
+    const cx = x + size / 2
+    const cy = y + size / 2
+    const r = size * 0.3
+    ctx.strokeStyle = '#AAB2C0'
+    ctx.lineWidth = Math.max(1, size * 0.07)
+    ctx.beginPath()
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4
+      const dx = Math.cos(a)
+      const dy = Math.sin(a)
+      ctx.moveTo(cx + dx * r * 0.85, cy + dy * r * 0.85)
+      ctx.lineTo(cx + dx * r * 1.35, cy + dy * r * 1.35)
+    }
+    ctx.stroke()
+    ctx.fillStyle = '#20252F'
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#FF4B3E'
+    ctx.beginPath()
+    ctx.arc(cx + r * 0.28, cy + r * 0.2, Math.max(1, size * 0.07), 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // ================================================================
   // Power-ups
   // ================================================================
 

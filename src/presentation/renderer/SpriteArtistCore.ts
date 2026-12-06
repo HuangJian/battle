@@ -592,6 +592,9 @@ export class SpriteArtistCore {
   drawBullet(x: number, y: number, size: number, dir: Direction): void {
     this.spriteEffectSlice.drawBullet(x, y, size, dir)
   }
+  drawMine(x: number, y: number, size: number, armed: boolean, frame: number): void {
+    this.spriteEffectSlice.drawMine(x, y, size, armed, frame)
+  }
   drawPowerUp(
     x: number,
     y: number,

@@ -369,6 +369,11 @@ export class GameRendererCore {
     // 7. Forest (cached, drawn on top of tanks for hiding)
     this.terrainSlice.blitForest()
 
+    // 7b. Placed mines — deliberately ABOVE forest. Unlike tanks, a mine is a
+    // static hazard marker the player must be able to spot; drawing it under
+    // the forest canopy made every mine on a forest tile invisible.
+    this.entitySlice.renderMines(world)
+
     // 8. Explosions
     this.effectsSlice.renderExplosions(world)
 

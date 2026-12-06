@@ -125,4 +125,17 @@ export class EntityRenderSlice {
       artist.drawPowerUp(pu.x, pu.y, pu.w, pu.type, frame, pu.lifeTimer, POWERUP_TIMEOUT_MS)
     }
   }
+
+  // ---- Placed mines ----
+
+  renderMines(world: World): void {
+    const artist = this.r.artist
+    const frame = world.frame
+    const mines = world.mines
+    for (let i = 0; i < mines.length; i++) {
+      const mine = mines[i]
+      if (!mine.alive) continue
+      artist.drawMine(mine.x, mine.y, mine.w, mine.armTimer > 0, frame)
+    }
+  }
 }

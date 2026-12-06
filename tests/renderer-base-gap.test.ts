@@ -120,6 +120,7 @@ function makeWorld(theme: any, tileMap: TileMap) {
     allTanks: [],
     bullets: [],
     powerUps: [],
+    mines: [],
     explosions: [],
     popups: [],
   } as any
