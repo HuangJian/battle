@@ -10,7 +10,7 @@ import { describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { IN_CH, STEM_W } from '../../src/nn/conv/conv-shape'
+import { BOARD } from '../../src/nn/conv/conv-shape'
 
 const ROOT = path.resolve(import.meta.dir, '../..')
 const ENTRY = path.join(ROOT, 'sampler/engine-bench.ts')
@@ -31,10 +31,9 @@ describe('engine-bench 微基准（rollout 引擎选择的数据来源）', () =
     expect(Number.isFinite(ms) && ms > 0.01).toBe(true)
   })
 
-  it('TS 形状常量的唯一来源与 C 头 CF_IN_CH 对齐（跨语言契约）', () => {
+  it('唯一保留的编译期形状 board 与 C 头 CF_BOARD 对齐（in_ch/h/d 自 2026-12-06 起是运行期）', () => {
     const h = readFileSync(path.join(ROOT, 'src/nn/conv/conv_native.h'), 'utf8')
-    const cInCh = Number(/#define\s+CF_IN_CH\s+(\d+)/.exec(h)?.[1] ?? NaN)
-    expect(cInCh).toBe(IN_CH)
-    expect(STEM_W).toBe(IN_CH * 64 * 9)
+    const cBoard = Number(/#define\s+CF_BOARD\s+(\d+)/.exec(h)?.[1] ?? NaN)
+    expect(cBoard).toBe(BOARD)
   })
 })

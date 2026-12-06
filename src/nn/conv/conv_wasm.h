@@ -1,12 +1,16 @@
 /* conv_wasm.h —— wasm32 目标的入口视图（单源 conv.c 的 wasm 分支只加这一层）。
  *
- * 与 conv_native.h 的分工：**常量 / 权重 blob 顺序 / CF_ABI 的唯一来源是 conv_native.h**
- * （native 与 wasm 上传的是同一个 blob，JS 侧只有一份拼接代码），本头只补 wasm 特有的两件事：
+ * 与 conv_native.h 的分工：**常量 / 形状结构 / 权重 blob 顺序 / CF_ABI 的唯一来源是
+ * conv_native.h**（native 与 wasm 上传的是同一个 blob，JS 侧只有一份拼接代码），
+ * 本头只补 wasm 特有的两件事：
  *
  *  ① **导出名**：wasm-ld 只导出带 `export_name` 或链接期 `--export=` 的符号。JS 侧按名字取
  *     （`inst.exports['cf_student_features']`），所以入口必须显式标出；
  *  ② 目标条件常量 `CF_PW_PX`：定义在 conv_native.h 的 `#if defined(__wasm32__)` 分支里
  *     （wasm = 8，其余 = 16 —— 理由与实测见那里的注释），本头不重复定义。
+ *
+ * 2026-12-06 起入口带 `cf_shape`（in_ch/h/d 运行期；board 仍 == CF_BOARD）并把工作区
+ * 交给调用方。wasm 侧内存布局由 conv_wasm_adapter.ts 负责，本头不参与。
  *
  * 编译（见 tools/agent/native-build.ts --wasm；`-ffp-contract=off` 是**必须保留**的硬要求 ——
  * 它保证 wasm 侧不收缩 FMA，从而与 native（`-ffp-contract=fast`）的差停在 `ATTEST_TOLERANCE`

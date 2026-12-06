@@ -1,11 +1,11 @@
 {
-  "abi": 2,
+  "abi": 3,
   "cc": "clang",
   "ccVersion": "clang version 20.1.0",
   "sources": [
     {
       "path": "src/nn/conv/conv_native.h",
-      "digest": "6a1f9c164e4bea706f84940ce169dcc9f47f425b32b1977aadb77f00d6b38275"
+      "digest": "eccca3792c77b8a059ec01d0c55d8c18764ef4858cd2eef0883029bcaf1ad3e8"
     },
     {
       "path": "src/nn/conv/conv_wasm.h",
@@ -13,7 +13,7 @@
     },
     {
       "path": "src/nn/conv/conv.c",
-      "digest": "bfd1ed0c7a4d664eda1977ab59a181fdfc2f6f7de712480188b38798dd90a453"
+      "digest": "9517664b4ce522961bc3dfb54784035d6f17b332facea72f27a6b98fba30a8d7"
     }
   ],
   "targets": [
@@ -34,8 +34,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "316c772c3545e244ce20677fec765701ab796b6846cc3ff1caaba102fbc097eb",
-      "bytes": 16384
+      "sha256": "63b53f2ffb383b53a93b1f91b28655613cad85aac315b7fae511b2ceefd87f8b",
+      "bytes": 18432
     },
     {
       "id": "win32-x64-fma",
@@ -55,8 +55,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "05f79699c2bc9a23b95659f070ca58825f1a1efd6d7c957f7f6e0d5cc6397aa5",
-      "bytes": 15360
+      "sha256": "d484a171525a64f9bddf214afba45d1498ad6caa00eb5f9d0c0e64c0365c91a8",
+      "bytes": 17408
     },
     {
       "id": "win32-arm64",
@@ -73,8 +73,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "7c9b2f732baf38a0e2c9561d18dc04caedbdb304826043da551de9bdee3fb6c5",
-      "bytes": 9216
+      "sha256": "754bae83a0fe998a5424ded1a0a07e6b008ee8649b8630d0e65a928481c423be",
+      "bytes": 10752
     },
     {
       "id": "linux-x64",
@@ -93,8 +93,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "6353d5c7491c6479a0dc0fc62e62d62cc8fa6c5d4e28c8521acc794de30858bb",
-      "bytes": 15872
+      "sha256": "586dfe0ab34e55322534c52125532d3c9371f25883ae3bfadf928c5f20048ac4",
+      "bytes": 17632
     },
     {
       "id": "linux-x64-fma",
@@ -114,8 +114,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "6c7b4d4b869edfff513d259d22597d126624f7da9fb165696b6316eed5f471f8",
-      "bytes": 14896
+      "sha256": "b858a305f00f3cf6074f6bd1a659b2897a7088fd8bdf24ccdfc0c825ede83ad4",
+      "bytes": 16672
     },
     {
       "id": "linux-arm64",
@@ -132,8 +132,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "1ee0fa3c2e57de78e61f2e013474c9ddd15c0a42f00b659e83bdeed85ab1747f",
-      "bytes": 8712
+      "sha256": "235ba3fbb72c3649f68c8c435d2944bbd31eaeb23ab9ecd4c9aadb4be969d3ae",
+      "bytes": 10032
     },
     {
       "id": "darwin-x64",
@@ -152,8 +152,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "ac7ddf8aec270f6732ede4881485ffd8fa26dc7df151141637e6e4abd52d0e99",
-      "bytes": 16560
+      "sha256": "ecf9c35642e1628b40a6b3d9ecf9a54ed0ff6c8109d331641302505e1440a7e5",
+      "bytes": 20600
     },
     {
       "id": "darwin-x64-fma",
@@ -173,8 +173,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "6e252030398125fd65fd8552482a6a32e7777b5aece80b4d1e8009e026767ac7",
-      "bytes": 16560
+      "sha256": "d83f7bc1541222c66e1523cdc87f0deb8c4b7d57cde716d1d0df30f08ed806d4",
+      "bytes": 16504
     },
     {
       "id": "darwin-arm64",
@@ -191,8 +191,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "79f25265368597ef03f9f6773ed3077d55e341d24c0b081737cbb887b98c0c7d",
-      "bytes": 16864
+      "sha256": "1985cf644d4f5563ad7928d66bf9515d896459ac35498b534b59158a4cea1dae",
+      "bytes": 16816
     }
   ],
   "wasm": {
@@ -211,9 +211,9 @@
       "-Wl,--export-memory",
       "-Wl,--strip-all"
     ],
-    "sha256": "6e506781eba9c216aa1fd2ef27cfcb87bc4bec982d79c047cdca516757ec84f7",
-    "bytes": 7350
+    "sha256": "21eef907ed3c1289709af6d53983a41260f52eeb040b62975e5a178150f65a60",
+    "bytes": 8496
   },
   "sourceDigest": "c-strip-comments+lf/v1",
-  "builtAt": "2026-11-17T09:54:16.020Z"
+  "builtAt": "2026-12-06T15:15:59.812Z"
 }

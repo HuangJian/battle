@@ -34,7 +34,12 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
-import { NATIVE_TARGETS, nativeFlags, nativeLinkArgs } from '../../src/nn/conv/native-prebuilt'
+import {
+  NATIVE_TARGETS,
+  nativeFlags,
+  nativeLinkArgs,
+  nativeTargetFor,
+} from '../../src/nn/conv/native-prebuilt'
 import { hostTarget, resolveNativeLib } from '../../sampler/native-build'
 
 const ROOT = path.resolve(import.meta.dir, '..', '..')
@@ -50,6 +55,8 @@ const STEM_W = IN_CH * 576
 const DW_W = D * H * 25
 const PW_W = D * H * H
 const BLOB = STEM_W + H + DW_W + D * H + PW_W + D * H
+/** 工作区 = pad3 + pad5 + bufB（ABI 3 起由调用方分配） */
+const WS = 28 * 28 * IN_CH + 30 * 30 * H + H * SP
 
 const MACS = [0, 0, 64 * SP * IN_CH * 9, 0, D * H * SP * 25, D * H * SP * H, 0]
 const NAMES = ['total', 'pad3', 'conv3', 'pad5×8', 'dw×8', 'pw×8', 'GAP']
@@ -98,28 +105,32 @@ static inline unsigned long long cf_timer_hz(void) {
 
 const HUNKS: Array<[string, string]> = [
   [
-    `  f32* bufB = bufB_store;
+    `  f32* pad3_ = ws;
+  f32* pad5_ = pad3_ + W3 * W3 * in_ch;
+  f32* bufB = pad5_ + W5 * W5 * h;
 
-  pad3(in16, CF_IN_CH, pad3_);
-  conv3(pad3_, stemW, stemB, bufA, CF_IN_CH, CF_H);
-  for (int i = 0; i < CF_D; i++) {
-    pad5(bufA, pad5_);
-    conv5dw(pad5_, dwW + i * CF_H * 25, dwB + i * CF_H, bufB);
-    conv1x1_res(bufB, pwW + i * CF_H * CF_H, pwB + i * CF_H, bufA);
+  pad3(in16, in_ch, pad3_);
+  conv3(pad3_, stemW, stemB, bufA, in_ch, h);
+  for (int i = 0; i < d; i++) {
+    pad5(bufA, h, pad5_);
+    conv5dw(pad5_, dwW + i * h * 25, dwB + i * h, bufB, h);
+    conv1x1_res(bufB, pwW + i * h * h, pwB + i * h, bufA, h);
   }
-  for (int c = 0; c < CF_H; c++) {`,
-    `  f32* bufB = bufB_store;
+  for (int c = 0; c < h; c++) {`,
+    `  f32* pad3_ = ws;
+  f32* pad5_ = pad3_ + W3 * W3 * in_ch;
+  f32* bufB = pad5_ + W5 * W5 * h;
 
   CF_PH_BEG(0);
-  CF_PH_BEG(1); pad3(in16, CF_IN_CH, pad3_); CF_PH_END(1);
-  CF_PH_BEG(2); conv3(pad3_, stemW, stemB, bufA, CF_IN_CH, CF_H); CF_PH_END(2);
-  for (int i = 0; i < CF_D; i++) {
-    CF_PH_BEG(3); pad5(bufA, pad5_); CF_PH_END(3);
-    CF_PH_BEG(4); conv5dw(pad5_, dwW + i * CF_H * 25, dwB + i * CF_H, bufB); CF_PH_END(4);
-    CF_PH_BEG(5); conv1x1_res(bufB, pwW + i * CF_H * CF_H, pwB + i * CF_H, bufA); CF_PH_END(5);
+  CF_PH_BEG(1); pad3(in16, in_ch, pad3_); CF_PH_END(1);
+  CF_PH_BEG(2); conv3(pad3_, stemW, stemB, bufA, in_ch, h); CF_PH_END(2);
+  for (int i = 0; i < d; i++) {
+    CF_PH_BEG(3); pad5(bufA, h, pad5_); CF_PH_END(3);
+    CF_PH_BEG(4); conv5dw(pad5_, dwW + i * h * 25, dwB + i * h, bufB, h); CF_PH_END(4);
+    CF_PH_BEG(5); conv1x1_res(bufB, pwW + i * h * h, pwB + i * h, bufA, h); CF_PH_END(5);
   }
   CF_PH_BEG(6);
-  for (int c = 0; c < CF_H; c++) {`,
+  for (int c = 0; c < h; c++) {`,
   ],
   [
     `    pooled[c] = sum / (f32)CF_SP;
@@ -137,11 +148,11 @@ const HUNKS: Array<[string, string]> = [
 
 const TAIL = `
 /* 台架入口（由 kernel-phases.ts 追加）：跑一次并把累计 ticks 抄出去。 */
-CF_EXPORT int cf_phase_profile(const float* wblob, const float* in16, float* pooled, float* bufA,
-                               unsigned long long* out, int reset) {
+CF_EXPORT int cf_phase_profile(const cf_shape* s, const float* wblob, const float* in16, float* pooled,
+                               float* bufA, float* ws, unsigned long long* out, int reset) {
   if (reset)
     for (int i = 0; i < 8; i++) cf_phase_ticks[i] = 0;
-  const int rc = cf_student_features(wblob, in16, pooled, bufA);
+  const int rc = cf_student_features(s, wblob, in16, pooled, bufA, ws);
   for (int i = 0; i < 8; i++) out[i] = cf_phase_ticks[i];
   return rc;
 }
@@ -166,7 +177,17 @@ const SRC_OUT = path.join(WORK, 'conv.c')
 fs.writeFileSync(SRC_OUT, outSrc)
 
 /* ── 构建（--lib 时跳过） ─────────────────────────────────────────────────── */
-const target = TARGET_ID ? NATIVE_TARGETS.find((t) => t.id === TARGET_ID) : hostTarget()
+// 插桩库要与生产库同变体：生产路径优先用 `-fma` 产物，而 `hostTarget()` 是基线；
+// 基线 vs FMA 本来就差 ~1 ulp，默认的逐字节对拍会假红。
+const prod = EXTRA.length || NO_EQ ? { path: '' } : resolveNativeLib(ROOT)
+const prodIsFma = (prod.path ?? '')
+  .replace(/\\/g, '/')
+  .split('/')
+  .some((seg) => seg.endsWith('-fma'))
+const host = prodIsFma
+  ? (nativeTargetFor(process.platform, process.arch, 'fma') ?? hostTarget())
+  : hostTarget()
+const target = TARGET_ID ? NATIVE_TARGETS.find((t) => t.id === TARGET_ID) : host
 if (!target) {
   console.error(`未知目标：${TARGET_ID}（可用：${NATIVE_TARGETS.map((t) => t.id).join(' / ')}）`)
   process.exit(2)
@@ -193,7 +214,7 @@ if (!LIB_ARG) {
     process.exit(2)
   }
 }
-if (!LIB_ARG && target.id !== hostTarget().id) {
+if (!LIB_ARG && target.triple !== hostTarget().triple) {
   // 交叉目标只负责**构建**：本机（x64）载入不了 arm64 的 .so，得拷到目标机器上用 --lib 跑。
   console.log(
     `[build] 交叉目标 ${target.id} 已产出 ${path.relative(ROOT, OUT_LIB).replace(/\\/g, '/')}` +
@@ -256,13 +277,22 @@ const symDef = {
       ffi.FFIType.ptr,
       ffi.FFIType.ptr,
       ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
       ffi.FFIType.i32,
     ],
     returns: ffi.FFIType.i32,
   },
   cf_phase_timer_hz: { args: [], returns: u64 },
   cf_student_features: {
-    args: [ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr],
+    args: [
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+    ],
     returns: ffi.FFIType.i32,
   },
 } as Record<string, unknown>
@@ -271,6 +301,10 @@ const wb = ffi.ptr(blob)
 const ip = ffi.ptr(in16)
 const pooled = new Float32Array(H)
 const bufA = new Float32Array(H * SP)
+const cfg = new Int32Array([BOARD, IN_CH, H, D])
+const ws = new Float32Array(WS)
+const cp = ffi.ptr(cfg)
+const wp = ffi.ptr(ws)
 // ⚠ 必须用 BigUint64Array（8B/元素）：C 侧写的是 u64，用 Float64Array 存会把位型当 double 解读
 // （小整数变成 ~1e-318 的次正规数 ⇒ 比值侥幸还对、绝对值全错，2026-09-23 踩过）。
 const ticks = new BigUint64Array(8)
@@ -282,7 +316,6 @@ if (EXTRA.length || NO_EQ) {
       (EXTRA.length ? ` KP_EXTRA_FLAGS=${EXTRA.join(' ')}` : ''),
   )
 }
-const prod = EXTRA.length || NO_EQ ? { path: '' } : resolveNativeLib(ROOT)
 if (prod.path) {
   try {
     const plib = ffi.dlopen(prod.path, {
@@ -291,14 +324,16 @@ if (prod.path) {
     const p2 = new Float32Array(H)
     const a2 = new Float32Array(H * SP)
     lib.symbols.cf_phase_profile(
+      cp,
       wb,
       ip,
       ffi.ptr(p2),
       ffi.ptr(a2),
+      wp,
       ffi.ptr(new BigUint64Array(8)),
       1,
     )
-    plib.symbols.cf_student_features(wb, ip, ffi.ptr(pooled), ffi.ptr(bufA))
+    plib.symbols.cf_student_features(cp, wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), wp)
     const eq =
       Buffer.from(p2.buffer).equals(Buffer.from(pooled.buffer)) &&
       Buffer.from(a2.buffer).equals(Buffer.from(bufA.buffer))
@@ -312,11 +347,11 @@ if (prod.path) {
 }
 
 for (let i = 0; i < 5; i++)
-  lib.symbols.cf_phase_profile(wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), ffi.ptr(ticks), 1)
-lib.symbols.cf_phase_profile(wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), ffi.ptr(ticks), 1)
+  lib.symbols.cf_phase_profile(cp, wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), wp, ffi.ptr(ticks), 1)
+lib.symbols.cf_phase_profile(cp, wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), wp, ffi.ptr(ticks), 1)
 const t0 = performance.now()
 for (let i = 0; i < ITERS; i++)
-  lib.symbols.cf_phase_profile(wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), ffi.ptr(ticks), 0)
+  lib.symbols.cf_phase_profile(cp, wb, ip, ffi.ptr(pooled), ffi.ptr(bufA), wp, ffi.ptr(ticks), 0)
 const wallMs = performance.now() - t0
 
 const tick = (i: number): number => Number(ticks[i])

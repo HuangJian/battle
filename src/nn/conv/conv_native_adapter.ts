@@ -56,13 +56,18 @@ import {
   type NativeVariant,
 } from './native-prebuilt'
 import { preferredVariants } from './native-variant'
-import { D, H, IN_CH, SP, STEM_W } from './conv-shape'
+import {
+  blobFloats,
+  D,
+  deriveConvShape,
+  H,
+  IN_CH,
+  SP,
+  shapeCfg,
+  workspaceFloats,
+  type ConvShape,
+} from './conv-shape'
 
-// 形状常量走 ./conv-shape（与 wasm 侧、engine-bench 同一份；见该文件的事故说明）。
-const DW_W = D * H * 25
-const PW_W = D * H * H
-/** 权重 blob 的 float 数（顺序必须与 src/nn/conv/conv_native.h 一致）。 */
-const BLOB_FLOATS = STEM_W + H + DW_W + D * H + PW_W + D * H
 const ABI = NATIVE_ABI
 
 export type FeaturesEngine = 'native' | 'wasm' | 'ts'
@@ -107,11 +112,21 @@ interface FfiLib {
 }
 
 interface NativeKernel {
-  /** kernel 入口（参数为内存地址）。 */
-  run: (wblob: number, in16: number, pooled: number, bufA: number) => number
+  /** kernel 入口（参数为内存地址；cfg = cf_shape*）。 */
+  run: (
+    cfg: number,
+    wblob: number,
+    in16: number,
+    pooled: number,
+    bufA: number,
+    ws: number,
+  ) => number
   /** 一次性权重 blob（实例变化时重建）。 */
   blob: Float32Array | null
   blobOwner: unknown
+  /** 工作区（形状变化时重建；每次 forward 复用）。 */
+  ws: Float32Array | null
+  wsKey: string | null
 }
 
 let _status: NativeStatus | null = null
@@ -245,7 +260,14 @@ function loadKernel(): NativeKernel | null {
     const lib = ffi.dlopen(libPath, {
       cf_abi: { args: [], returns: ffi.FFIType.u32 },
       cf_student_features: {
-        args: [ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr],
+        args: [
+          ffi.FFIType.ptr,
+          ffi.FFIType.ptr,
+          ffi.FFIType.ptr,
+          ffi.FFIType.ptr,
+          ffi.FFIType.ptr,
+          ffi.FFIType.ptr,
+        ],
         returns: ffi.FFIType.i32,
       },
     })
@@ -260,9 +282,11 @@ function loadKernel(): NativeKernel | null {
       return null
     }
     _kernel = {
-      run: (w, i, p, b) => sym(w, i, p, b),
+      run: (c, w, i, p, b, s) => sym(c, w, i, p, b, s),
       blob: null,
       blobOwner: null,
+      ws: null,
+      wsKey: null,
     }
     return _kernel
   } catch (e) {
@@ -282,7 +306,7 @@ function loadKernel(): NativeKernel | null {
  * （wver / 内容指纹）或在那条路径里显式重建视图（`resetNativeConvForTest()` 是现成的钩子），
  * 不要只改一侧。
  */
-function ensureBlob(k: NativeKernel, m: ConvModelView): Float32Array | null {
+function ensureBlob(k: NativeKernel, m: ConvModelView, s: ConvShape): Float32Array | null {
   if (k.blob && k.blobOwner === m.stemW) return k.blob
   const sizes = [
     m.stemW.length,
@@ -293,7 +317,7 @@ function ensureBlob(k: NativeKernel, m: ConvModelView): Float32Array | null {
     ...m.pwB.map((a) => a.length),
   ]
   const total = sizes.reduce((s, n) => s + n, 0)
-  if (total !== BLOB_FLOATS) return null
+  if (total !== blobFloats(s)) return null
   const blob = new Float32Array(total)
   let o = 0
   for (const a of [m.stemW, m.stemB]) {
@@ -311,20 +335,13 @@ function ensureBlob(k: NativeKernel, m: ConvModelView): Float32Array | null {
   return blob
 }
 
-/** 形状守卫：与 wasm 侧同一套契约（h64/d8/board26/19ch），不符直接回落。 */
-function shapeOk(m: ConvModelView): boolean {
-  return (
-    m.dwW.length === D &&
-    m.dwB.length === D &&
-    m.pwW.length === D &&
-    m.pwB.length === D &&
-    m.stemW.length === STEM_W &&
-    m.stemB.length === H &&
-    !!m.bufA &&
-    m.bufA.length === H * SP &&
-    m.pooled.length === H &&
-    m.in16.length === IN_CH * SP
-  )
+/** 工作区：形状变化时重建一次；同一形状的每次 forward 复用（零分配）。 */
+function ensureWs(k: NativeKernel, s: ConvShape): Float32Array {
+  const key = `${s.inCh}/${s.h}/${s.d}`
+  if (k.ws && k.wsKey === key) return k.ws
+  k.ws = new Float32Array(workspaceFloats(s))
+  k.wsKey = key
+  return k.ws
 }
 
 interface AttestRef {
@@ -367,13 +384,17 @@ function withinTolerance(got: Float32Array, want: Float32Array): TolCheck {
   return { ok: maxDiff <= ATTEST_TOLERANCE * scale, maxDiff, bound: ATTEST_TOLERANCE * scale }
 }
 
-function attest(k: NativeKernel, m: ConvModelView, ref: AttestRef): boolean {
-  const blob = ensureBlob(k, m)
+function attest(k: NativeKernel, m: ConvModelView, s: ConvShape, ref: AttestRef): boolean {
+  const blob = ensureBlob(k, m, s)
   if (!blob) {
-    _reason = '权重 blob 尺寸不符（架构不是 h64/d8/19ch）'
+    _reason = '权重 blob 尺寸不符（权重数组彼此不一致）'
     return false
   }
+  const ws = ensureWs(k, s)
+  const cfg = shapeCfg(s)
   const wblobPtr = requireBunFfi()!.ptr(blob)
+  const cfgPtr = requireBunFfi()!.ptr(cfg)
+  const wsPtr = requireBunFfi()!.ptr(ws)
   const keepIn16 = Float32Array.from(m.in16)
   const keepPooled = Float32Array.from(m.pooled)
   const keepBufA = Float32Array.from(m.bufA)
@@ -396,7 +417,7 @@ function attest(k: NativeKernel, m: ConvModelView, ref: AttestRef): boolean {
       const wPooled = Float32Array.from(m.pooled)
       const wBufA = Float32Array.from(m.bufA)
       const ffi = requireBunFfi()!
-      const rc = k.run(wblobPtr, ffi.ptr(m.in16), ffi.ptr(m.pooled), ffi.ptr(m.bufA))
+      const rc = k.run(cfgPtr, wblobPtr, ffi.ptr(m.in16), ffi.ptr(m.pooled), ffi.ptr(m.bufA), wsPtr)
       if (rc !== 0) {
         _reason = `kernel 返回 ${rc}`
         return false
@@ -426,14 +447,15 @@ function attest(k: NativeKernel, m: ConvModelView, ref: AttestRef): boolean {
  */
 export function runStudentConvNative(model: unknown, ref: AttestRef): boolean {
   const m = model as ConvModelView
-  if (!shapeOk(m)) {
-    _reason = _reason || '架构不符（非 h64/d8/26/19ch）'
+  const s = deriveConvShape(m)
+  if (!s) {
+    _reason = _reason || '权重数组彼此不一致（形状无法反推）'
     return false
   }
   const k = loadKernel()
   if (!k) return false
   if (!_status?.tested) {
-    const ok = attest(k, m, ref)
+    const ok = attest(k, m, s, ref)
     _status = {
       available: ok,
       tested: true,
@@ -451,12 +473,21 @@ export function runStudentConvNative(model: unknown, ref: AttestRef): boolean {
     if (!ok) return false
   }
   if (!_status.available) return false
-  const blob = ensureBlob(k, m)
+  const blob = ensureBlob(k, m, s)
   if (!blob) return false
+  const ws = ensureWs(k, s)
+  const cfg = shapeCfg(s)
   try {
     const ffi = requireBunFfi()
     if (!ffi) return false
-    const rc = k.run(ffi.ptr(blob), ffi.ptr(m.in16), ffi.ptr(m.pooled), ffi.ptr(m.bufA))
+    const rc = k.run(
+      ffi.ptr(cfg),
+      ffi.ptr(blob),
+      ffi.ptr(m.in16),
+      ffi.ptr(m.pooled),
+      ffi.ptr(m.bufA),
+      ffi.ptr(ws),
+    )
     if (rc !== 0) throw new Error(`kernel rc=${rc}`)
     _lastEngine = 'native'
     return true
@@ -532,27 +563,36 @@ export function resetNativeConvForTest(): void {
  * dummy 权重下的 kernel 稳态微基准（rollout 引擎选择用；**不经 attestation** ——
  * 它只量速度、不产数据，故不涉及正确性主张）。返回 ms/次；native 不可用返回 null。
  */
-export function benchNativeKernel(rounds = 2, warm = 15, iters = 30): number | null {
+export function benchNativeKernel(
+  rounds = 2,
+  warm = 15,
+  iters = 30,
+  shape: ConvShape = { inCh: IN_CH, h: H, d: D },
+): number | null {
   const k = loadKernel()
   if (!k) return null
   const ffi = requireBunFfi()
   if (!ffi) return null
-  const blob = new Float32Array(BLOB_FLOATS)
+  const blob = new Float32Array(blobFloats(shape))
   blob.fill(0.01)
-  const in16 = new Float32Array(IN_CH * SP)
+  const in16 = new Float32Array(shape.inCh * SP)
   in16.fill(0.5)
-  const pooled = new Float32Array(H)
-  const bufA = new Float32Array(H * SP)
+  const pooled = new Float32Array(shape.h)
+  const bufA = new Float32Array(shape.h * SP)
+  const ws = new Float32Array(workspaceFloats(shape))
+  const cfg = shapeCfg(shape)
+  const c = ffi.ptr(cfg)
   const w = ffi.ptr(blob)
   const i = ffi.ptr(in16)
   const p = ffi.ptr(pooled)
   const b = ffi.ptr(bufA)
+  const s = ffi.ptr(ws)
   let best = Number.POSITIVE_INFINITY
   try {
     for (let r = 0; r < Math.max(1, rounds); r++) {
-      for (let n = 0; n < warm; n++) k.run(w, i, p, b)
+      for (let n = 0; n < warm; n++) k.run(c, w, i, p, b, s)
       const t0 = performance.now()
-      for (let n = 0; n < iters; n++) k.run(w, i, p, b)
+      for (let n = 0; n < iters; n++) k.run(c, w, i, p, b, s)
       best = Math.min(best, (performance.now() - t0) / iters)
     }
   } catch {

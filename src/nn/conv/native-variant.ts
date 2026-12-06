@@ -26,11 +26,17 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { D, H, IN_CH, SP, STEM_W } from './conv-shape'
+import { blobFloats, SP, workspaceFloats, type ConvShape } from './conv-shape'
 import type { NativeVariant } from './native-prebuilt'
 
-/** 权重 blob 的 float 数（与 conv_native.h::CF_BLOB_FLOATS / adapter 的 ensureBlob 同序同长）。 */
-const BLOB_FLOATS = STEM_W + H + D * H * 25 + D * H + D * H * H + D * H
+/**
+ * 探针形状：只要求合法、能真跑一遍内核（board 必须 26，这是编译期常量）。
+ * 用小形状是刻意的：探针在**首次 forward 的同步等待**里跑，越小越快；它只回答
+ * 「这条产物在本机跑不跑得起来」，与生产形状无关。
+ */
+const PROBE_SHAPE: ConvShape = { inCh: 2, h: 4, d: 1 }
+const PROBE_BLOB = blobFloats(PROBE_SHAPE)
+const PROBE_WS = workspaceFloats(PROBE_SHAPE)
 
 /** 探针逻辑版本：改了探针（参数/断言）就 +1，让旧缓存失效。 */
 const PROBE_VERSION = 1
@@ -85,8 +91,8 @@ function fileKey(p: string): string {
 /**
  * 子进程探针脚本：dlopen 目标产物、问 ABI、用 dummy 权重跑一次内核。
  *
- * 只用 `bun:ffi` 的基础 API；尺寸/ABI 从 `conv-shape` 与 `NATIVE_ABI` 注入，避免跑着跑着
- * 两边常量漂了（探针若用旧尺寸，会把「尺寸不符」误判成「内核不可用」——失败方向倒是保守的）。
+ * 只用 `bun:ffi` 的基础 API；尺寸/ABI 从 `conv-shape` 的 PROBE_SHAPE 与 `NATIVE_ABI` 注入，
+ * 避免跑着跑着两边常量漂了（探针若用旧尺寸，会把「尺寸不符」误判成「内核不可用」）。
  */
 function probeScript(abi: number): string {
   return [
@@ -94,16 +100,18 @@ function probeScript(abi: number): string {
     'const lib = dlopen(process.env.NN_PROBE_LIB, {',
     '  cf_abi: { args: [], returns: FFIType.u32 },',
     '  cf_student_features: {',
-    '    args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],',
+    '    args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],',
     '    returns: FFIType.i32,',
     '  },',
     '})',
     `if (lib.symbols.cf_abi() !== ${abi}) process.exit(3)`,
-    `const blob = new Float32Array(${BLOB_FLOATS}).fill(0.01)`,
-    `const in16 = new Float32Array(${IN_CH * SP}).fill(0.5)`,
-    'const pooled = new Float32Array(64)',
-    `const bufA = new Float32Array(64 * ${SP})`,
-    'const rc = lib.symbols.cf_student_features(ptr(blob), ptr(in16), ptr(pooled), ptr(bufA))',
+    `const cfg = new Int32Array([26, ${PROBE_SHAPE.inCh}, ${PROBE_SHAPE.h}, ${PROBE_SHAPE.d}])`,
+    `const blob = new Float32Array(${PROBE_BLOB}).fill(0.01)`,
+    `const in16 = new Float32Array(${PROBE_SHAPE.inCh * SP}).fill(0.5)`,
+    `const pooled = new Float32Array(${PROBE_SHAPE.h})`,
+    `const bufA = new Float32Array(${PROBE_SHAPE.h * SP})`,
+    `const ws = new Float32Array(${PROBE_WS})`,
+    'const rc = lib.symbols.cf_student_features(ptr(cfg), ptr(blob), ptr(in16), ptr(pooled), ptr(bufA), ptr(ws))',
     'process.exit(rc === 0 ? 0 : 4)',
   ].join('\n')
 }

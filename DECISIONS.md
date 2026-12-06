@@ -12731,3 +12731,29 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **节点兼容**：`agent.auth` 是 gitignored 文件，不随目录迁移 ⇒ 首启一次性 shim 从 `tools/agent/agent.auth` 搬到 `sampler/agent.auth`（下版删）；`_agent_entry()` 保留旧两条路径到升级波结束；`codehash.py` 的清单路径与 `TS_CODE_DIRS` 同提交改。
 - **后果**：节点 `codeHash` 变 ⇒ 一次全节点升级波（顺序：push → **立刻重启训练进程** → `/v1/update` → 验 codeHash/无 401）；训练行为零变化。
 - **验收**：`bun run check` · `bun run build` · `cd sampler && bun run typecheck && bun run test` · dashboard 三件套 · 双语 `code_hash_report` 逐字节一致。
+
+## §2026-12-06-goalnn-conv-shape-runtime（conv 内核 in_ch/h/d 运行期化；board 保持编译期）
+
+- **背景**：换网络宽度/深度/输入通道时，`CF_H/CF_D/CF_IN_CH` 全是 C 头常量 ⇒ 改 C、
+  bump ABI、重出 10 个 prebuilt（9 native + wasm）、同步 6 处 TS 常量；漏一项的表现是
+  **静默回落**（native→wasm→TS），不是崩溃。
+- **决策**（用户 2026-12-06 指令「board 继续做编译期常量」）：`in_ch/h/d` 进入运行期
+  `cf_shape`；`board=26 / SP=676` 保持编译期。入口改为
+  `cf_student_features(shape, wblob, in16, pooled, bufA, ws)`，`CF_ABI 2→3`；工作区
+  （pad3 + pad5 + bufB）由调用方传入，删除 static scratch 与「一进程一内核实例」契约。
+- **为什么 board 不跟着改**：配对 A/B（同轮比值，机器中途降频故只信比值）——board 运行期化
+  native 1.06–1.11×、wasm **2.56×**（pw 完全标量化，0 条 `f32x4`）；board 常量时 native
+  0.91–0.98×、wasm 1.01–1.03×，即免费。board 是 26×26 观测网格，不是网络超参。
+- **不采纳**：显式 `vector_size(32/64)` pw tile（wasm 可回 1.21×，但 native 退化 20%+）；
+  board 运行期化；保留 static scratch（多实例/多形状会互相踩工作区）。
+- **形状来源**：JS 从权重反推（`h=stemB.length`、`d=dwW.length`、`in_ch=in16.length/SP`）
+  并交叉校验 stem/dw/pw/bufA/pooled 长度；不自洽 ⇒ `null` ⇒ 回落 wasm/TS。
+  `conv-shape.ts` 只保留 `BOARD/SP`、生产默认形状与
+  `deriveConvShape/blobFloats/workspaceFloats/shapeCfg`，生产路径不再依赖默认形状常量。
+- **验证**：生产形状 + 非生产形状 `in_ch=5, h=15, d=2`（h%4≠0，覆盖 conv3 与 pw 尾路径）
+  native↔wasm 容差 ≤1e-5；参考 CLI 走 6 参协议；poison 库 ABI 3；WSL dlopen 两条
+  linux-x64 产物 abi=3（基线逐位、FMA 最大差 1.43e-6）；prebuilt 9 native + wasm 同源重建，
+  `--check-prebuilt` 绿；`bun run check` 2903 pass / 9 skip / 0 fail；`bun run build`；
+  sampler 201 pass。
+- **后续**：换网络形状只换权重，不再动 C/ABI/prebuilt；换 tap 大小（3×3/5×5/1×1）仍是
+  架构变更。

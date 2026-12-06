@@ -27,9 +27,14 @@ import os
 import sys
 import time
 
-H, SP, IN_CH = 64, 676, 19
+H, SP, IN_CH, D = 64, 676, 19, 8
 NIN, NBUF = IN_CH * SP, H * SP
+NWS = 28 * 28 * IN_CH + 30 * 30 * H + H * SP
 ATTEST_TOLERANCE = 1e-5  # 与 src/nn/conv/conv_native_adapter.ts 同值
+
+# 形状运行期化（ABI 3）：board 仍编译期 26，其余从这里传入。每次复用同一块工作区。
+CFG = (ctypes.c_int * 4)(26, IN_CH, H, D)
+WS = (ctypes.c_float * NWS)()
 
 
 def load(path):
@@ -37,10 +42,10 @@ def load(path):
     lib = ctypes.CDLL(os.path.abspath(path))
     lib.cf_abi.restype = ctypes.c_uint32
     abi = lib.cf_abi()
-    if abi != 2:
-        raise SystemExit(f"ABI 不符 {path}: {abi}（NATIVE_ABI=2）")
+    if abi != 3:
+        raise SystemExit(f"ABI 不符 {path}: {abi}（NATIVE_ABI=3）")
     P = ctypes.POINTER(ctypes.c_float)
-    lib.cf_student_features.argtypes = [P, P, P, P]
+    lib.cf_student_features.argtypes = [ctypes.POINTER(ctypes.c_int), P, P, P, P, P]
     lib.cf_student_features.restype = ctypes.c_int
     return lib
 
@@ -54,7 +59,7 @@ def floats(path, n=None):
 
 
 def run(lib, blob, in16, pooled, buf):
-    rc = lib.cf_student_features(blob, in16, pooled, buf)
+    rc = lib.cf_student_features(CFG, blob, in16, pooled, buf, WS)
     if rc != 0:
         raise SystemExit(f"kernel rc={rc}（{lib._name}）")
 
