@@ -612,6 +612,9 @@ export class SpriteArtistCore {
   drawShield(x: number, y: number, size: number, frame: number): void {
     this.spriteEffectSlice.drawShield(x, y, size, frame)
   }
+  drawBoat(x: number, y: number, size: number): void {
+    this.spriteEffectSlice.drawBoat(x, y, size)
+  }
   drawExplosion(x: number, y: number, size: number, progress: number, kind: 'small' | 'big'): void {
     this.spriteEffectSlice.drawExplosion(x, y, size, progress, kind)
   }

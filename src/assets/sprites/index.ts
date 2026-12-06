@@ -33,6 +33,7 @@ import item_mine from './item_mine.svg?url'
 import mine from './mine.svg?url'
 import explosion from './explosion.svg?url'
 import fx_shield from './fx_shield.svg?url'
+import fx_boat from './fx_boat.svg?url'
 import fx_starbuf1 from './fx_starbuf1.svg?url'
 import fx_starbuf2 from './fx_starbuf2.svg?url'
 import fx_starbuf3 from './fx_starbuf3.svg?url'
@@ -82,6 +83,7 @@ export const SPRITE_URLS: Record<string, string> = {
   // Effects
   'fx.explosion': explosion,
   'fx.shield': fx_shield,
+  'fx.boat': fx_boat,
   'fx.starbuf1': fx_starbuf1,
   'fx.starbuf2': fx_starbuf2,
   'fx.starbuf3': fx_starbuf3,

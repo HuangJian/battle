@@ -73,6 +73,7 @@ export const SPRITE_FILES: Record<string, string> = {
   mine: 'mine.svg',
   'fx.explosion': 'explosion.svg',
   'fx.shield': 'fx_shield.svg',
+  'fx.boat': 'fx_boat.svg',
   'fx.starbuf1': 'fx_starbuf1.svg',
   'fx.starbuf2': 'fx_starbuf2.svg',
   'fx.starbuf3': 'fx_starbuf3.svg',

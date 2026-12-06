@@ -80,6 +80,11 @@ export class EntityRenderSlice {
         artist.drawShield(tank.x, tank.y, tank.w, frame)
       }
 
+      // Boat (amphibious) status bubble — same z-order as shield, below insignia.
+      if (tank.boatTimer && tank.boatTimer > 0) {
+        artist.drawBoat(tank.x, tank.y, tank.w)
+      }
+
       // Allies get a distinct purple friendly aura (not the enemy rank
       // insignia / commander crown); everyone else draws the insignia LAST so
       // it sits above the HP level border, bonus frame, and shield.

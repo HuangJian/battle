@@ -431,6 +431,37 @@ export class EffectSpriteSlice {
   }
 
   // ================================================================
+  // Boat (amphibious) status overlay
+  // ================================================================
+
+  /**
+   * Direction-agnostic wave bubble drawn on top of a tank while `boatTimer>0`.
+   * Mirrors drawShield's cache → SVG → procedural fallback chain; no animation
+   * phase, so the render signature only needs a boolean boat bit.
+   */
+  drawBoat(x: number, y: number, size: number): void {
+    const cache = this.r.spriteCache
+    if (cache?.built) {
+      const sprite = cache.getEffectSprite('fx.boat')
+      if (sprite) {
+        const cs = cache.canvasSize
+        const cx = x + size / 2
+        const cy = y + size / 2
+        this.r.ctx.drawImage(sprite, cx - cs / 2, cy - cs / 2, cs, cs)
+        return
+      }
+    }
+    if (this.r.drawSvgCentered('fx.boat', x, y, size, 0, 1.28)) return
+    const ctx = this.r.ctx
+    ctx.strokeStyle = 'rgba(255,166,61,0.9)'
+    ctx.lineWidth = 2
+    ctx.strokeRect(x - 2, y - 2, size + 4, size + 4)
+    ctx.strokeStyle = 'rgba(255,224,163,0.5)'
+    ctx.lineWidth = 1
+    ctx.strokeRect(x - 1, y - 1, size + 2, size + 2)
+  }
+
+  // ================================================================
   // Explosions (enhanced multi-stage)
   // ================================================================
 

@@ -680,6 +680,59 @@ export class PowerUpSystem {
   }
 
   /**
+   * Boat expiry rescue — called by Simulation on the timer's >0 → 0 tick.
+   * A tank whose footprint still overlaps water would be permanently stuck:
+   * `rectHitsTerrain(..., ignoreWater=false)` rejects every subsequent move.
+   * Move it to the nearest tank-sized dry cell (empty / forest / ice all
+   * qualify; water / brick / steel / base do not) and zero residual velocity.
+   */
+  rescueStrandedPlayer(p: Tank): void {
+    const w = this.d.world
+    if (!p.alive || !this.rectOverlapsWater(p.x, p.y)) return
+    const dryAndClear = (x: number, y: number): boolean =>
+      !w.rectHitsTerrain(x, y, TANK, TANK) && !this.rectHitsOtherTank(x, y, p)
+    let spot = findNearestFreeCell(p.x, p.y, dryAndClear)
+    // Crowded stages: prefer a dry cell over an exact tank-overlap solution;
+    // tank overlap resolves on the next movement tick, water never does.
+    if (
+      w.rectHitsTerrain(spot.x, spot.y, TANK, TANK) ||
+      this.rectHitsOtherTank(spot.x, spot.y, p)
+    ) {
+      spot = findNearestFreeCell(p.x, p.y, (x, y) => !w.rectHitsTerrain(x, y, TANK, TANK))
+    }
+    p.x = spot.x
+    p.y = spot.y
+    p.vx = 0
+    p.vy = 0
+  }
+
+  /** True when any cell under the tank's 2×2 footprint is water. */
+  private rectOverlapsWater(x: number, y: number): boolean {
+    const w = this.d.world
+    const c0 = Math.floor(x / CELL)
+    const r0 = Math.floor(y / CELL)
+    const c1 = Math.floor((x + TANK - 1) / CELL)
+    const r1 = Math.floor((y + TANK - 1) / CELL)
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (w.tileMap.get(c, r) === 'water') return true
+      }
+    }
+    return false
+  }
+
+  private rectHitsOtherTank(x: number, y: number, self: Tank): boolean {
+    const w = this.d.world
+    const tanks = w.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]
+      if (!t.alive || t === self) continue
+      if (aabb(x, y, TANK, TANK, t.x, t.y, t.w, t.h)) return true
+    }
+    return false
+  }
+
+  /**
    * Apply Repair power-up: restore the COLLECTOR tank's HP by a fixed amount
    * (= one basic enemy bullet damage: firepower 50 × DAMAGE_SCALE 2 = 100).
    * §189: single pickup supplements HP by the 普通敌人一发炮弹伤害值, not a

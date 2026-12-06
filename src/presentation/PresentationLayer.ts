@@ -510,12 +510,14 @@ export class PresentationLayer {
       const spawning = t.spawnTimer > 0
       const shielded = !!(t.shieldTimer && t.shieldTimer > 0)
       const flashing = !!(t.flashTimer && t.flashTimer > 0)
+      const boating = !!(t.boatTimer && t.boatTimer > 0)
       let bits = 0
       if (spawning) bits |= 1
       if (shielded) bits |= 2
       if (flashing) bits |= 4
       if (t.bonus) bits |= 8
       if (t.moving) bits |= 16
+      if (boating) bits |= 32 // boat wave overlay is state, not animation
       let s =
         (sig * 31 +
           ((t.x >> 3) + (t.y >> 3) * 64) +

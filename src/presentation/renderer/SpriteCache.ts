@@ -84,7 +84,7 @@ export function dirRotation(dir: string): number {
 
 /**
  * The static overlay key lists above (STARBUF_KEYS / HIT_KEYS / INSIGNIA_KEYS
- * and the lone 'fx.shield' effect) carry POSITIONAL contracts — index =
+ * and the 'fx.shield' / 'fx.boat' overlays) carry POSITIONAL contracts — index =
  * stage−1 — and the fx.hit0 exclusion, so they cannot be prefix-derived like
  * the tank/item key sets (§2.2). That hand-maintenance is the residual drift
  * risk: renaming a key in SPRITE_URLS would silently blank the overlays.
@@ -92,7 +92,13 @@ export function dirRotation(dir: string): number {
  * boot listing the drifted entries instead.
  */
 function assertStaticFxKeysRegistered(): void {
-  const declared = ['fx.shield', ...STARBUF_KEYS, ...HIT_KEYS, ...Object.values(INSIGNIA_KEYS)]
+  const declared = [
+    'fx.shield',
+    'fx.boat',
+    ...STARBUF_KEYS,
+    ...HIT_KEYS,
+    ...Object.values(INSIGNIA_KEYS),
+  ]
   const missing = declared.filter((k) => !(k in SPRITE_URLS))
   if (missing.length > 0) {
     throw new Error(`SpriteCache: fx keys missing from SPRITE_URLS registry: ${missing.join(', ')}`)
@@ -180,10 +186,9 @@ export class SpriteCache {
     }
 
     // --- Effect overlays (non-rotated, at tank scale) ---
-    // Only the shield lives here: it's a radially-symmetric bubble centered on
-    // the tank, so it reads identically at any rotation and doesn't need to
-    // follow the tank's facing.
-    const effectKeys = ['fx.shield']
+    // Shield and boat are radially-symmetric bubbles centered on the tank, so
+    // they read identically at any rotation and never follow the tank facing.
+    const effectKeys = ['fx.shield', 'fx.boat']
     for (const key of effectKeys) {
       const img = lib.get(key)
       if (!img) continue

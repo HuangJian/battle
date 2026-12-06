@@ -238,14 +238,18 @@ export class Simulation {
       }
     }
 
-    // Update player boat timers (both players)
+    // Update player boat timers (both players). On the >0 → 0 transition we
+    // must eject a tank still standing on water — with boatTimer=0 every
+    // further water step is blocked, so leaving it there strands the player.
     if (w.player && w.player.boatTimer && w.player.boatTimer > 0) {
       w.player.boatTimer -= TICK_MS
       if (w.player.boatTimer < 0) w.player.boatTimer = 0
+      if (w.player.boatTimer === 0) s.powerUps.rescueStrandedPlayer(w.player)
     }
     if (w.player2 && w.player2.boatTimer && w.player2.boatTimer > 0) {
       w.player2.boatTimer -= TICK_MS
       if (w.player2.boatTimer < 0) w.player2.boatTimer = 0
+      if (w.player2.boatTimer === 0) s.powerUps.rescueStrandedPlayer(w.player2)
     }
 
     // Update spawn animations
