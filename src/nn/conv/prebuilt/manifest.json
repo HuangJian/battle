@@ -5,7 +5,7 @@
   "sources": [
     {
       "path": "src/nn/conv/conv_native.h",
-      "digest": "eccca3792c77b8a059ec01d0c55d8c18764ef4858cd2eef0883029bcaf1ad3e8"
+      "digest": "984d88a70c9311fc4ad911b3f9cfb277ca67fe06b53da688d0a9afa1232e16ff"
     },
     {
       "path": "src/nn/conv/conv_wasm.h",
@@ -13,7 +13,7 @@
     },
     {
       "path": "src/nn/conv/conv.c",
-      "digest": "9517664b4ce522961bc3dfb54784035d6f17b332facea72f27a6b98fba30a8d7"
+      "digest": "5d295827866c88a85d237356979f5cff846a316a23dc542b9590fcdeb25ed0dd"
     }
   ],
   "targets": [
@@ -34,7 +34,7 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "63b53f2ffb383b53a93b1f91b28655613cad85aac315b7fae511b2ceefd87f8b",
+      "sha256": "252cc5c6fb59acd9b63e63068f44d33da0df460c99309e1787a29b89a265a2c8",
       "bytes": 18432
     },
     {
@@ -55,7 +55,7 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "d484a171525a64f9bddf214afba45d1498ad6caa00eb5f9d0c0e64c0365c91a8",
+      "sha256": "d5e5b5a41b6afbe9e27a414129408e3a8436d4a34c7f28e033d622a70bfb7604",
       "bytes": 17408
     },
     {
@@ -73,7 +73,7 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "754bae83a0fe998a5424ded1a0a07e6b008ee8649b8630d0e65a928481c423be",
+      "sha256": "9b69b2e429683312e5c99946fcae0b938d9d7c90576a09532d6d08829da43297",
       "bytes": 10752
     },
     {
@@ -93,8 +93,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "586dfe0ab34e55322534c52125532d3c9371f25883ae3bfadf928c5f20048ac4",
-      "bytes": 17632
+      "sha256": "f18fde7134409dd6753df2804454bb4973e4239325455be3d6e0283ea82f17fc",
+      "bytes": 17264
     },
     {
       "id": "linux-x64-fma",
@@ -114,8 +114,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "b858a305f00f3cf6074f6bd1a659b2897a7088fd8bdf24ccdfc0c825ede83ad4",
-      "bytes": 16672
+      "sha256": "5fc13afd664638175b53431ce9413e3224eba44fa7dc0c5e71c2f3f2039131dc",
+      "bytes": 16384
     },
     {
       "id": "linux-arm64",
@@ -132,8 +132,8 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "235ba3fbb72c3649f68c8c435d2944bbd31eaeb23ab9ecd4c9aadb4be969d3ae",
-      "bytes": 10032
+      "sha256": "9f20e0c42d7f7e627a1e82ffbb82a514016a6598645abefd1eac9c7206804be2",
+      "bytes": 10000
     },
     {
       "id": "darwin-x64",
@@ -152,7 +152,7 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "ecf9c35642e1628b40a6b3d9ecf9a54ed0ff6c8109d331641302505e1440a7e5",
+      "sha256": "56b4c3cf5820eb7e12ac6e577c0edca5f428e6b4e9ed212f533ef6f1d5fae8bd",
       "bytes": 20600
     },
     {
@@ -173,7 +173,7 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "d83f7bc1541222c66e1523cdc87f0deb8c4b7d57cde716d1d0df30f08ed806d4",
+      "sha256": "5b5bc3e05103ab04621b0eb334625f2e2974c67d6cde493563b6d015589a3d89",
       "bytes": 16504
     },
     {
@@ -191,7 +191,7 @@
         "-fvisibility=hidden",
         "-DCF_FREESTANDING=1"
       ],
-      "sha256": "1985cf644d4f5563ad7928d66bf9515d896459ac35498b534b59158a4cea1dae",
+      "sha256": "0b784c7eb7ab30ec2ac6852cf7c94bc0adbb3a602d1cd8f48bcf45c1bd8608e3",
       "bytes": 16816
     }
   ],
@@ -211,9 +211,9 @@
       "-Wl,--export-memory",
       "-Wl,--strip-all"
     ],
-    "sha256": "21eef907ed3c1289709af6d53983a41260f52eeb040b62975e5a178150f65a60",
-    "bytes": 8496
+    "sha256": "71da693132389081b52520506caa3b7e6866c5ed16184a5515e94556b230be2e",
+    "bytes": 9963
   },
   "sourceDigest": "c-strip-comments+lf/v1",
-  "builtAt": "2026-12-06T15:15:59.812Z"
+  "builtAt": "2026-12-06T16:09:06.154Z"
 }

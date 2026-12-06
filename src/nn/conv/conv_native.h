@@ -72,6 +72,19 @@ typedef struct {
 #define CF_PW_PX 16
 #endif
 
+/* conv3 的 oc 分组宽度（2026-12-06）。
+ *
+ * 与 CF_PW_PX 同理：只决定「哪几个 oc 共用一次像素循环」，**不改变任何元素的累加次序**
+ * （每个输出仍是 bias → ic 升序，9 个乘积的联结顺序逐字保持）。
+ *   · wasm：8 组实测 1.23–1.34×（4 组时每个像素只有 4 条独立累加链，藏不住 FMA 延迟）；
+ *   · native：8 组因寄存器压力只有 0.81–1.20×（噪声内）⇒ 保持 4。
+ * ⇒ 两侧输出仍逐位相同（tests/native-parity 只关心容差，这里是更强的性质）。 */
+#if defined(__wasm__) || defined(__wasm32__)
+#define CF_CONV3_OC 8
+#else
+#define CF_CONV3_OC 4
+#endif
+
 /* 导出宏。wasm 目标不用 __declspec，导出名由 conv_wasm.h 指定。 */
 #if defined(_WIN32)
 #define CF_EXPORT __declspec(dllexport)

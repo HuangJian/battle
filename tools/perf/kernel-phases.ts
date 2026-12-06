@@ -13,7 +13,8 @@
  * 读 `src/nn/conv/conv.c`，用**断言过的文本替换**把计时宏插到各阶段调用两侧，生成一份副本
  * （留在 `tmp/kernel-phases/conv.c`，可 `diff -u` 复核）；再追加两个导出：
  *   · `cf_phase_profile(wblob, in16, pooled, bufA, out[8], reset)` —— 跑一次 `cf_student_features`
- *     并把累计 ticks 抄进 `out`（0=总计 1=pad3 2=conv3 3=pad5 4=dw 5=pw 6=GAP）
+ *     并把累计 ticks 抄进 `out`（0=总计 1=pad3 2=conv3 3=(停用) 4=dw含pad5 5=pw 6=GAP；
+ *     2026-12-06 起 pad5 并入 conv5dw 的通道循环，阶段 3 不再有可插桩的独立边界）
  *   · `cf_phase_timer_hz()` —— aarch64 直接给 `cntfrq_el0`；x86 的 TSC 频率由驱动用墙钟标定
  * 计时用 aarch64 的 `cntvct_el0` / x86 的 `rdtsc`（**只读计数器，无副作用**）⇒ 数值与生产库逐字节相同
  * （驱动默认自带一致性校验：同一份输入下与生产库 memcmp 对拍）。
@@ -59,7 +60,8 @@ const BLOB = STEM_W + H + DW_W + D * H + PW_W + D * H
 const WS = 28 * 28 * IN_CH + 30 * 30 * H + H * SP
 
 const MACS = [0, 0, 64 * SP * IN_CH * 9, 0, D * H * SP * 25, D * H * SP * H, 0]
-const NAMES = ['total', 'pad3', 'conv3', 'pad5×8', 'dw×8', 'pw×8', 'GAP']
+// 2026-12-06：pad5 改为「每通道在 dw 循环内铺单通道小图」⇒ 不再有可单独插桩的 pad5 阶段。
+const NAMES = ['total', 'pad3', 'conv3', '(停用)', 'dw×8(含 pad5)', 'pw×8', 'GAP']
 
 /* ── 参数 ─────────────────────────────────────────────────────────────────── */
 const argv = process.argv.slice(2)
@@ -112,8 +114,7 @@ const HUNKS: Array<[string, string]> = [
   pad3(in16, in_ch, pad3_);
   conv3(pad3_, stemW, stemB, bufA, in_ch, h);
   for (int i = 0; i < d; i++) {
-    pad5(bufA, h, pad5_);
-    conv5dw(pad5_, dwW + i * h * 25, dwB + i * h, bufB, h);
+    conv5dw(bufA, dwW + i * h * 25, dwB + i * h, bufB, h, pad5_);
     conv1x1_res(bufB, pwW + i * h * h, pwB + i * h, bufA, h);
   }
   for (int c = 0; c < h; c++) {`,
@@ -125,8 +126,8 @@ const HUNKS: Array<[string, string]> = [
   CF_PH_BEG(1); pad3(in16, in_ch, pad3_); CF_PH_END(1);
   CF_PH_BEG(2); conv3(pad3_, stemW, stemB, bufA, in_ch, h); CF_PH_END(2);
   for (int i = 0; i < d; i++) {
-    CF_PH_BEG(3); pad5(bufA, h, pad5_); CF_PH_END(3);
-    CF_PH_BEG(4); conv5dw(pad5_, dwW + i * h * 25, dwB + i * h, bufB, h); CF_PH_END(4);
+    /* pad5 已并入 conv5dw（单通道小图），阶段 3 停用 */
+    CF_PH_BEG(4); conv5dw(bufA, dwW + i * h * 25, dwB + i * h, bufB, h, pad5_); CF_PH_END(4);
     CF_PH_BEG(5); conv1x1_res(bufB, pwW + i * h * h, pwB + i * h, bufA, h); CF_PH_END(5);
   }
   CF_PH_BEG(6);
