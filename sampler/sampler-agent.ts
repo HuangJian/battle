@@ -33,15 +33,22 @@ import path from 'node:path'
 import { physicalCores } from '../tools/lib/cores'
 import { ADMISSION_QUEUE_MAX, ADMISSION_WAIT_MS, createAdmission } from './admission-queue'
 import { ConfigError, parseAgentArgs, usage } from './agent/config'
+import { DEFAULT_DECISION_K } from '../src/nn/decision-gate'
+import {
+  type OptionLayer,
+  type TaskRequest,
+  parseTaskQuery,
+  pollTaskKeyParts,
+  taskKeyOf,
+  taskKeyPartsOf,
+  validateTaskRequestLate,
+} from './agent/task-request'
 import {
   RESTART_GRACE_MS,
   SUPERVISED_ENV,
   SUPERVISED_RESTART_EXIT_CODE,
   shouldAcceptRestart,
 } from './restart-guard'
-// 决策周期 K 的缺省值（单一来源 = src/nn/decision-gate；agent 只用于未传参时的缺省与
-// 「是否为默认值」判定，runtime 语义全在导出器里）。
-import { DEFAULT_DECISION_K } from '../src/nn/decision-gate'
 // BCV2 结果容器读写（服务耗时打点改口径用——unpack → 改 manifest → repack）。
 // 本文件另有 v1 遗留 packContainer/unpackContainer（下方导出，兼容旧消费方），
 // 故别名导入 v2 实现。
@@ -469,14 +476,6 @@ function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a)
   const bb = Buffer.from(b)
   return ba.length === bb.length && timingSafeEqual(ba, bb)
-}
-
-function jsonParseSafe(t: string): unknown {
-  try {
-    return JSON.parse(t)
-  } catch {
-    return null
-  }
 }
 
 // ---------------- state ----------------
@@ -1640,11 +1639,7 @@ export function courseFpArgs(courseFp: string, isGoalRollout: boolean): string[]
   return courseFp && !isGoalRollout ? ['--course-fp', courseFp] : []
 }
 
-/** P′-4c 集群 rollout：第二层（冻结 option 策略）的权重桶引用。 */
-export interface OptionLayer {
-  kind: string
-  wver: string
-}
+export type { OptionLayer }
 
 /**
  * option-low 导出器的专属 argv（纯函数，单测直接对拍）。
@@ -1782,68 +1777,48 @@ export function optionLowGateFullArgs(input: {
   ]
 }
 
-async function runGame(
-  stage: number,
-  seed: number,
-  maxTicks: number,
-  difficulty: string,
-  mode: string,
-  kind = 'rollout',
-  policy = 'nn',
-  replan = 0,
-  heartbeat = 240,
-  goalCoarse = false,
-  dodge = '',
-  wver = '',
-  stageJson = '',
-  livesOverride = '',
-  playerLevel = '',
-  courseFp = '',
-  wins = '1',
-  nearMiss = '3',
-  // v5 多课程：本局权重该从哪门课的桶里取（空串 = 旧单课程桶）。
-  course = '',
-  // R2 事件 rung：`?decisionEvents=1` 时本局走事件门；缺席/false = 老行为。
-  decisionEvents = false,
-  // 决策周期 K（plan/k5-rhythm.plan.md）：`?decisionK=<n>` 时本局按该 K 跑
-  // （评估/rollout 同传）；缺席/10 = 导出器缺省（旧训练侧逐字节不变）。
-  decisionK: number = DEFAULT_DECISION_K,
-  // 评估/部署链推理规则（课程 `inference_rules.skip_steel_only_shots`）：
-  // `?skipSteelOnlyShots=1` 时评估局抑制「顶钢空枪」；缺席/false = 老行为。
-  // 训练 rollout 分支不消费（评估专用）。
-  skipSteelOnlyShots = false,
-  // 评估/部署链推理规则：`?breakBricksOnPath=1` 时评估局拆掉挡路的砖；
-  // 训练 rollout 分支不消费（评估专用）。
-  breakBricksOnPath = false,
-  // 评估/部署链推理规则：`?suppressUselessFire=1` 时评估局抑制「打不到任何坦克」的空枪。
-  // 与 suppressLeadMissFire 同机制，二者不得同开（提交端互斥校验）。
-  suppressUselessFire = false,
-  // 评估/部署链推理规则：`?suppressLeadMissFire=1` 时按子弹到达时刻的敌人位置判空枪。
-  suppressLeadMissFire = false,
-  // Hybrid opening：`?openingConnect=1` 时 eval/rollout 都拼 `--opening-connect`
-  // （默认条件接管：只对 strict 不连通的关生效）。缺席 = 老行为。
-  openingConnect = false,
-  // v5 多课程：本局权重该从哪门课的桶里取（空串 = 旧单课程桶）。
-  // 仅 mode=bc-v6 消费；legacy bc / rollout 保持原行为。
-  labelMode: string = 'argmax',
-  // P2（plan/replay-corpus.plan.md）：`replay` = 导出器逐局录 replay、不产 obs/scalars/extra。
-  // per-tick 与 intent RL rollout 都支持（eval/BC/goal 由 /v1/task 提前 400，强制 full）。
-  corpusFmt: 'full' | 'replay' = 'full',
-  // 取消信号（/v1/cancel）：abort ⇒ 杀子进程 / 回收长驻 worker，结果不再回包。
-  signal?: AbortSignal,
-  // 接单时刻：透给导出器，让它在打包时自己写 manifest.elapsedSec
-  // （单一来源 tools/sim/pack-container.ts::serviceElapsedSec）。0 = 旧口径（本机直跑）。
-  serviceStartedAtMs = 0,
-  // intent target 规则（2026-11-29）：只有 defense 追加 `--target-mode defense`；
-  // 仅 intent rollout 消费（eval/其他 kind 在 /v1/task 已拒）。空串 = nearest 旧行为。
-  targetMode = '',
-  // P′-4c 集群 rollout：kind=option-low 时第二层（冻结 option 策略）的桶引用。
-  // 收成一个对象（不再加两个位置参数）：本函数已有 30+ 位置参数，漏传一格是静默的。
-  optionLayer: OptionLayer | null = null,
-  // P′-4c α 扫描（2026-12-02）：eval-gate 的混合系数（缺省 0.5 = 历史口径）。
-  // 只被 `mode=eval-gate` 消费；其它 mode 传了也不进 argv（各自导出器没有这个旋钮）。
-  optionAlpha = 0.5,
-): Promise<Buffer> {
+interface TaskRunOptions {
+  signal?: AbortSignal
+  startedAtMs?: number
+}
+
+async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buffer> {
+  const {
+    stage,
+    seed,
+    maxTicks,
+    difficulty,
+    mode,
+    kind,
+    policy,
+    heartbeat,
+    goalCoarse,
+    dodge,
+    wver,
+    stageJson,
+    livesOverride,
+    playerLevel,
+    courseFp,
+    wins,
+    nearMiss,
+    course,
+    decisionEvents,
+    decisionK,
+    skipSteelOnlyShots,
+    breakBricksOnPath,
+    suppressUselessFire,
+    suppressLeadMissFire,
+    openingConnect,
+    labelMode,
+    corpusFmt,
+    targetMode,
+    optionLayer,
+    optionAlpha,
+  } = req
+  // eval 用 replanTicks（--replan-ticks），rollout 用 replan；mode 互斥 ⇒ 合并成一个槽。
+  const replan = mode === 'eval' ? req.replanTicks || req.replan : req.replan
+  const signal = opts.signal
+  const serviceStartedAtMs = opts.startedAtMs ?? 0
   if (signal?.aborted) throw new Error('task cancelled')
   // 多桶：按 (course, kind, wver) 精确取——同节点可同时服务多个课程/权重的训练流。
   // mode=bc（BC 语料任务，2026-09-13）：God-AI 教师自对弈，无策略权重语义——
@@ -2251,170 +2226,46 @@ export function serveResult(key: string, buf: Buffer): Buffer {
  * 但不挂任何 HTTP 流——局完成（或失败）后结果落在 resultCache/failedTasks 里，
  * 由 trainer 轮询 /v1/result 取走。同 key 重复提交幂等（不重复 spawn）。
  */
-// M1d：resultCache / inflight / failedTasks 的任务键。stageJsonHash 非空时并入
-// 键尾（布局指纹，评审 R0-3）——改 grid 不改 stage id 不会静默复用旧局；无
-// stageJson 时与历史键逐字节一致。
-// export 供单测：键形状是跨端契约（提交端/轮询端/python 透传三处同配方），改键必改三处。
-export function taskKey(
-  iterId: string,
-  mode: string,
-  kind: string,
-  stage: number,
-  seed: number,
-  sjHash = '',
-  courseFp = '',
-  // R2 事件 rung：决策粒度变了 ⇒ 同一种子也是不同的局。仅激活时进键
-  // （无条件进键会让一切既有键漂移，老缓存/老轮询对不上）。
-  // export 供单测钉住键形状（与 common.distribution.fetch_task 的透传 + 轮询端配方一致）。
-  de = '',
-  // 决策周期 K（plan/k5-rhythm.plan.md）：同一种子在不同 K 下是不同的局
-  // （决策边界不同）⇒ 非默认值时并入 `:k<N>` 后缀。仅激活时进键（同上）。
-  dk = '',
-  // v6 BC 标签来源（argmax/sampled）：同一 iterId 下两种标签是不同语料，
-  // 仅非空时进 `:lm<mode>` 后缀（legacy 键逐字节不变）。
-  lm = '',
-  // 评估/部署链推理规则（顶钢空枪门）：同一 (stage, seed) 在开/关两态是不同局，
-  // 仅激活时进 `:skipSteelShots` 后缀（老键逐字节不变）。
-  sso = '',
-  // 拆砖免绕路：同 (stage, seed) 开/关是不同局，仅激活时进 `:breakBricks` 后缀。
-  bbo = '',
-  // B8 通用废射门：同 (stage, seed) 开/关是不同局，仅激活时进 `:suppressUselessFire`。
-  suf = '',
-  // B10 预测门：同 (stage, seed) 开/关是不同局，仅激活时进 `:suppressLeadMissFire`。
-  slm = '',
-  // Hybrid opening：bare / hybrid 是不同局，仅激活时进 `:hybridOpen`。
-  oc = '',
-  // replay 语料（plan/replay-corpus.plan.md P2）：同 (stage,seed) 的 full/replay 是不同
-  // 产物，仅 replay 时进 `:cfr` 后缀（full 键逐字节不变）。
-  cf = '',
-  // intent target 规则：defense 与 nearest 是不同局，仅激活时进 `:tmdefense`
-  // （旧键逐字节不变；Python `common.task_key` 同配方）。
-  tm = '',
-  // P′-4c 集群 rollout：同一低层头配不同冻结 option 策略是不同局，仅非空时进
-  // `:ow<16>`（键尾最后一段；Python `common.task_key` 同配方）。
-  ow = '',
-  // P′-4c α 扫描（2026-12-02）：同一 (stage, seed) 在不同 α 下是**不同的局**
-  // （μ 不同 ⇒ 行为不同）⇒ 仅非默认（非空）时进 `:oa<α>`。不加这段的后果：
-  // 节点 resultCache 会把 α=0.25 的行当成 α=1.0 的行返回，扫描结论整体失真。
-  oa = '',
-  // option 承诺时长（2026-12-03）：同一 (stage, seed) 在 30/120/240 拍承诺下是**不同的局**
-  // ⇒ 仅非空时进 `:rp<n>`（键尾最后一段；Python `common.task_key` 同配方）。
-  // 不加这段的后果：节点 resultCache 会把 120 拍承诺的行当成 30 拍的行返回。
-  rp = '',
-): string {
-  let base: string
-  if (sjHash && courseFp)
-    base = `${iterId}:${mode}:${kind}:${stage}:${seed}:${sjHash}:${courseFp.slice(0, 16)}`
-  else if (sjHash) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:${sjHash}`
-  else if (courseFp) base = `${iterId}:${mode}:${kind}:${stage}:${seed}:c${courseFp.slice(0, 16)}`
-  else base = `${iterId}:${mode}:${kind}:${stage}:${seed}`
-  return `${base}${de ? ':de1' : ''}${dk ? `:k${dk}` : ''}${lm ? `:lm${lm}` : ''}${sso ? ':skipSteelShots' : ''}${bbo ? ':breakBricks' : ''}${suf ? ':suppressUselessFire' : ''}${slm ? ':suppressLeadMissFire' : ''}${oc ? ':hybridOpen' : ''}${cf ? ':cfr' : ''}${tm ? `:tm${tm}` : ''}${ow ? `:ow${ow.slice(0, 16)}` : ''}${oa ? `:oa${oa}` : ''}${rp ? `:rp${rp}` : ''}`
+/**
+ * 结果计数器/缓存出口的单点：同步流式与异步后台两条路径都走这里，
+ * 防止缓存命中率、产出窗口与完成计数在两条路径上出现两套口径。
+ */
+function recordSuccess(key: string, req: TaskRequest, buf: Buffer): Buffer {
+  const served = serveResult(key, buf)
+  gamesDoneTotal++
+  gamesDoneByIter.set(req.iterId, (gamesDoneByIter.get(req.iterId) ?? 0) + 1)
+  noteTaskOutput(req.mode, req.iterId, true)
+  return served
 }
 
-function beginTask(
+/** 失败计数/产出窗口/最后错误单点；异步路径额外把错误留给 /v1/result 一次性消费。 */
+function recordFailure(
   key: string,
-  iterId: string,
-  stage: number,
-  seed: number,
-  maxTicks: number,
-  difficulty: string,
-  mode: string,
-  kind = 'rollout',
-  policy = 'nn',
-  replan = 0,
-  heartbeat = 240,
-  goalCoarse = false,
-  dodge = '',
-  wver = '',
-  stageJson = '',
-  livesOverride = '',
-  playerLevel = '',
-  courseFp = '',
-  wins = '1',
-  nearMiss = '3',
-  // v5 多课程：本局权重该从哪门课的桶里取（空串 = 旧单课程桶）。
-  course = '',
-  // R2 事件 rung：`?decisionEvents=1` 时本局走事件门（均匀 K ∪ threat-ONSET + Δt≥3）；
-  // 缺席/false = 均匀 K 老行为（旧训练侧不传 ⇒ 行为与改造前一致）。
-  decisionEvents = false,
-  // 决策周期 K：`?decisionK=<n>` 时本局按该 K 跑；缺席/10 = 导出器缺省（同上）。
-  decisionK: number = DEFAULT_DECISION_K,
-  // 评估/部署链推理规则：`?skipSteelOnlyShots=1` 时评估局抑制顶钢空枪。
-  skipSteelOnlyShots = false,
-  // 评估/部署链推理规则：`?breakBricksOnPath=1` 时评估局拆掉挡路的砖。
-  breakBricksOnPath = false,
-  // 评估/部署链推理规则：`?suppressUselessFire=1` 时抑制静态车道空枪。
-  suppressUselessFire = false,
-  // 评估/部署链推理规则：`?suppressLeadMissFire=1` 时抑制预测空枪。
-  suppressLeadMissFire = false,
-  // Hybrid opening：`?openingConnect=1` 时 eval/rollout 都拼 `--opening-connect`。
-  openingConnect = false,
-  // v6 BC 标签来源（argmax/sampled）；legacy bc/rollout 忽略。
-  labelMode: string = 'argmax',
-  // P2：`replay` = 导出器逐局录 replay、不产 obs/scalars/extra（per-tick 与 intent 均支持）。
-  corpusFmt: 'full' | 'replay' = 'full',
-  // intent target 规则（仅 defense 拼 flag；空串 = nearest 旧行为）。
-  targetMode = '',
-  // P′-4c 集群 rollout：第二层（冻结 option 策略）的桶；null = 单层任务。
-  optionLayer: OptionLayer | null = null,
-  // P′-4c α 扫描（2026-12-02）：透传给 runGame 的 eval-gate 混合系数（缺省 0.5）。
-  optionAlpha = 0.5,
-): void {
-  const task = newInflightTask(stage, seed)
+  req: TaskRequest,
+  e: unknown,
+  opts: { storeForPoll: boolean },
+): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  noteTaskOutput(req.mode, req.iterId, false)
+  if (opts.storeForPoll) failedTasks.set(key, msg.slice(0, 600))
+  lastError = `${new Date().toISOString()} s${req.stage}/seed${req.seed}: ${msg}`
+  return msg
+}
+
+function beginTask(key: string, req: TaskRequest): void {
+  const task = newInflightTask(req.stage, req.seed)
   inflight.set(key, task)
   // 每局 beginTask/done/finally 不打日志：多 worker RL 采样下会刷爆 tmp/sampler-agent.log。
   // 进度看 /v1/status（gamesDoneTotal/inflight）；失败走 task FAILED。
-  runGame(
-    stage,
-    seed,
-    maxTicks,
-    difficulty,
-    mode,
-    kind,
-    policy,
-    replan,
-    heartbeat,
-    goalCoarse,
-    dodge,
-    wver,
-    stageJson,
-    livesOverride,
-    playerLevel,
-    courseFp,
-    wins,
-    nearMiss,
-    course,
-    decisionEvents,
-    decisionK,
-    skipSteelOnlyShots,
-    breakBricksOnPath,
-    suppressUselessFire,
-    suppressLeadMissFire,
-    openingConnect,
-    labelMode,
-    corpusFmt,
-    task.signal,
-    task.startedAt,
-    targetMode,
-    optionLayer,
-    optionAlpha,
-  )
+  runGame(req, { signal: task.signal, startedAtMs: task.startedAt })
     .then((buf) => {
-      serveResult(key, buf)
-      gamesDoneTotal++
-      gamesDoneByIter.set(iterId, (gamesDoneByIter.get(iterId) ?? 0) + 1)
-      noteTaskOutput(mode, iterId, true)
+      recordSuccess(key, req, buf)
     })
     .catch((e: unknown) => {
       if (task.signal.aborted) return
-      const msg = e instanceof Error ? e.message : String(e)
-      noteTaskOutput(mode, iterId, false)
-      // 600：摘要已把错误类型行排在最前（summarizeChildFailure），留足余量让
-      // 栈顶帧也进得来（原 300 会在长源码帧上切掉诊断本体）。
-      failedTasks.set(key, msg.slice(0, 600))
-      lastError = `${new Date().toISOString()} s${stage}/seed${seed}: ${msg}`
+      const msg = recordFailure(key, req, e, { storeForPoll: true })
       console.error(
-        `[sampler-agent] task FAILED key=${key} stage=${stage} seed=${seed} ` +
+        `[sampler-agent] task FAILED key=${key} stage=${req.stage} seed=${req.seed} ` +
           `msg=${msg} failedTasks.size=${failedTasks.size}`,
       )
     })
@@ -2689,191 +2540,43 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === 'GET' && url.pathname === '/v1/task') {
     if (updating)
       return jsonResponse({ error: 'agent updating (git pull in progress)', retryAfter: 30 }, 503)
-    const iterId = url.searchParams.get('iterId') ?? ''
-    const wver = url.searchParams.get('wver') ?? ''
-    const stage = parseInt(url.searchParams.get('stage') ?? '', 10)
-    const seed = parseInt(url.searchParams.get('seed') ?? '', 10)
-    const maxTicks = parseInt(url.searchParams.get('maxTicks') ?? '', 10)
-    const difficulty = url.searchParams.get('difficulty') ?? 'hard'
-    // mode=eval → 干净评估局（贪心、无 shards）；缺省 rollout。旧 trainer 不发此参数。
-    const mode = url.searchParams.get('mode') ?? 'rollout'
-    const isEvalGate = mode === 'eval-gate'
-    const isBcV6 = mode === 'bc-v6'
-    // v6 标签来源：argmax=教师最优动作，sampled=策略采样。只在 v6 校验；legacy
-    // bc/rollout 不传 labelMode（空串不漂移历史 taskKey）。
-    const labelMode = url.searchParams.get('labelMode') ?? (isBcV6 ? 'argmax' : '')
-    // greedy = RL rollout 按 argmax 采（所有节点通用）；argmax/sampled 仅 BC v6 标签。
-    // 旧 agent 不认识 greedy ⇒ 训练侧凭 greedyRolloutSupport 能力位 fail-closed。
-    if (labelMode && !['argmax', 'sampled', 'greedy'].includes(labelMode))
-      return jsonResponse({ error: `labelMode invalid: ${labelMode}` }, 400)
-    if (isBcV6 && labelMode !== 'argmax' && labelMode !== 'sampled')
-      return jsonResponse({ error: `labelMode invalid for bc-v6: ${labelMode}` }, 400)
-    if (
-      !iterId ||
-      !wver ||
-      !Number.isInteger(stage) ||
-      !Number.isInteger(seed) ||
-      !Number.isInteger(maxTicks)
-    )
-      return jsonResponse({ error: 'missing/invalid query params' }, 400)
-    // v3.7 kind 分桶 + policy 透传（mode=eval 支持 intent-exec）。
-    const kind = url.searchParams.get('kind') ?? 'rollout'
-    const policy = url.searchParams.get('policy') ?? 'nn'
-    // M8：意图 rollout 的 replan cadence（export-intent-rollout --replan；缺省 0=不传）。
-    const replan = parseInt(url.searchParams.get('replan') ?? '0', 10)
-    // option 承诺时长（2026-12-03）：eval 侧专用（`--replan-ticks`，只对 hier-option）。
-    // 与 rollout 的 `replan` 分开解析：两者进不同导出器，混成一个键会让 taskKey
-    // 把「eval 120 拍」与「rollout 120 拍」当同一局缓存。
-    const replanTicks = parseInt(url.searchParams.get('replanTicks') ?? '0', 10)
-    if (replanTicks < 0 || replanTicks > 3600)
-      return jsonResponse({ error: `replanTicks invalid: ${replanTicks}` }, 400)
-    // BC 语料任务（2026-09-13 legacy / 2026-11-05 v6）：
-    // - mode=bc：God-AI 教师自对弈，无权重语义；
-    // - mode=bc-v6：策略权重（wver=label_policy sha）+ labelMode 决定 argmax/sampled。
-    const isBcLegacy = mode === 'bc'
-    const wins = url.searchParams.get('wins') ?? '1'
-    const nearMissTimes = url.searchParams.get('nearMissTimes') ?? '3'
-    // v5 多课程：课程名从任务 URL 来（训练侧按课程下发），权重按 (course, kind) 取桶。
-    // 缺省空串 = 旧单课程桶（旧训练侧不传 → 行为与改造前一致）。
-    const course = url.searchParams.get('course') ?? ''
-    // P′-4c 集群 rollout：第二层（冻结 option 策略）按 (course, optionKind) 取桶。
-    // fail-closed：kind=option-low 缺 optionWver 直接 400（绝不单层静默跑）。
-    const optionWver = url.searchParams.get('optionWver') ?? ''
-    const optionKind = url.searchParams.get('optionKind') ?? 'option'
-    // P′-4c α 扫描（2026-12-02）：`?optionAlpha=0.25` ⇒ 节点 argv `--alpha 0.25`。
-    // 缺省 0.5 = 历史口径；非法值 400（不静默夹紧——夹紧会把扫描点错位成别的一档）。
-    const optionAlphaRaw = url.searchParams.get('optionAlpha')
-    const optionAlpha = optionAlphaRaw === null ? 0.5 : Number(optionAlphaRaw)
-    if (isEvalGate && !(Number.isFinite(optionAlpha) && optionAlpha >= 0 && optionAlpha <= 1))
-      return jsonResponse({ error: `optionAlpha invalid: ${optionAlphaRaw}` }, 400)
-    if (isEvalGate && kind !== 'eval')
-      return jsonResponse({ error: 'eval-gate requires kind=eval' }, 400)
-    if ((kind === 'option-low' || isEvalGate) && !optionWver)
-      return jsonResponse({ error: `${mode} requires optionWver` }, 400)
-    if (isEvalGate && optionKind !== 'option')
-      return jsonResponse({ error: 'eval-gate requires optionKind=option' }, 400)
-    if (kind === 'option-low' && !optionKind)
-      return jsonResponse({ error: 'option-low requires optionKind' }, 400)
-    const ws = isBcLegacy ? null : weightsOf(kind, wver, course)
+    const parsed = parseTaskQuery(url.searchParams)
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400)
+    const taskReq = parsed.request
+    const isBcLegacy = taskReq.mode === 'bc'
+    const ws = isBcLegacy ? null : weightsOf(taskReq.kind, taskReq.wver, taskReq.course)
     if (!ws && !isBcLegacy) return jsonResponse({ error: 'wver not cached here' }, 409)
-    if ((kind === 'option-low' || isEvalGate) && !weightsOf(optionKind, optionWver, course))
+    const optionKind = taskReq.optionLayer?.kind ?? 'option'
+    if (
+      (taskReq.kind === 'option-low' || taskReq.mode === 'eval-gate') &&
+      !weightsOf(optionKind, taskReq.optionLayer?.wver ?? '', taskReq.course)
+    )
       return jsonResponse(
         {
-          error: `option weights not cached here (kind=${optionKind} wver=${optionWver.slice(0, 12)}…)`,
+          error: `option weights not cached here (kind=${optionKind} wver=${(taskReq.optionLayer?.wver ?? '').slice(0, 12)}…)`,
         },
         409,
       )
-    // M1d：课程自定义关参数（仅 per-tick rollout 消费；eval/其它 kind 忽略）。
-    const stageJson = url.searchParams.get('stageJson') ?? ''
-    const livesOverride = url.searchParams.get('livesOverride') ?? ''
-    const playerLevel = url.searchParams.get('playerLevel') ?? ''
-    // D14：语料血缘 course_fp（课程文件 sha256，进 shard manifest + 缓存键）
-    const courseFp = url.searchParams.get('courseFp') ?? ''
-    // R2 事件 rung：`?decisionEvents=1` 时本局走事件门；缺席 = 老行为（旧训练侧不传）。
-    const decisionEvents = url.searchParams.get('decisionEvents') === '1'
-    // 决策周期 K（plan/k5-rhythm.plan.md）：`?decisionK=<n>` 时本局按该 K 跑；
-    // 缺席 = 导出器缺省 10（旧训练侧不传 → 行为与改造前一致）。值非法 = 响亮 400
-    // （绝不静默回退成 K=10——那正是本通道要防的混批）。
-    const dkRaw = url.searchParams.get('decisionK')
-    const decisionK = dkRaw === null ? DEFAULT_DECISION_K : Number.parseInt(dkRaw, 10)
-    if (!Number.isInteger(decisionK) || decisionK < 1)
-      return jsonResponse({ error: `decisionK invalid: ${dkRaw}` }, 400)
-    // 评估/部署链推理规则：`?skipSteelOnlyShots=1` 时评估局抑制顶钢空枪；
-    // 缺席 = 老行为（训练 rollout 不发该参数）。
-    const skipSteelOnlyShots = url.searchParams.get('skipSteelOnlyShots') === '1'
-    // 拆砖免绕路：`?breakBricksOnPath=1`；缺席 = 老行为。
-    const breakBricksOnPath = url.searchParams.get('breakBricksOnPath') === '1'
-    // B8/B10（同机制，互斥）：`?suppressUselessFire=1` / `?suppressLeadMissFire=1`。
-    const suppressUselessFire = url.searchParams.get('suppressUselessFire') === '1'
-    const suppressLeadMissFire = url.searchParams.get('suppressLeadMissFire') === '1'
-    // Hybrid opening：评估/rollout 共用（缺省 = 老行为）。
-    const openingConnect = url.searchParams.get('openingConnect') === '1'
-    // intent target 规则（2026-11-29）：只对 intent rollout 生效；值非法/用错 kind
-    // 一律 400（旧 agent 会静默跑 nearest，正是本通道要防的假实验）。
-    const tmRaw = url.searchParams.get('targetMode')
-    if (tmRaw !== null && tmRaw !== 'defense')
-      return jsonResponse({ error: `targetMode invalid: ${tmRaw}` }, 400)
-    const targetMode = tmRaw === 'defense' ? 'defense' : ''
+    // 后段 400 必须在权重 409 之后：保持旧 handler 的「409 先于后段 400」顺序。
+    const lateError = validateTaskRequestLate(taskReq)
+    if (lateError) return jsonResponse({ error: lateError }, 400)
     if (
-      targetMode &&
-      !(
-        (mode !== 'eval' && (kind === 'intent' || kind === 'option-low')) ||
-        (mode === 'eval' && policy === 'hier-option')
-      )
+      taskReq.mode === 'eval' &&
+      taskReq.policy === 'intent-exec' &&
+      !latestWeightsOfKind('intent')
     )
-      return jsonResponse(
-        {
-          error:
-            'targetMode=defense 只支持 mode=rollout & kind=intent|option-low（或 mode=eval & policy=hier-option）',
-        },
-        400,
-      )
-    // P2（plan/replay-corpus.plan.md）：`?corpusFmt=replay` 让 rollout 只产 replay+标签。
-    // 值非法 = 400；eval/BC/goal 强制 full（请求 replay 直接拒，不静默降级）。
-    // ★ 2026-11-30：intent **不再在拒收名单里**——Python 侧 `_resolve_corpus_fmt` 已按
-    // plan/intent-replay-corpus.plan.md D5 放开，而这条闸漏改，导致控制台全局档切 replay
-    // 时每一局 intent rollout 都 400、节点三连败熔断、整轮退回单机单飞
-    // （hier-option-5.it209：140 局本地串行 197.9s，线上 26 槽闲置）。
-    // 判据 = 导出器真的支持：`export-intent-rollout.ts` 认 `--corpus-fmt`，
-    // `common/shard.py::intent_replay_shard_files()` 是 Python 侧的清单对账。
-    const cfRaw = url.searchParams.get('corpusFmt')
-    if (cfRaw !== null && cfRaw !== 'full' && cfRaw !== 'replay')
-      return jsonResponse({ error: `corpusFmt invalid: ${cfRaw}` }, 400)
-    const corpusFmt: 'full' | 'replay' = cfRaw === 'replay' ? 'replay' : 'full'
-    if (
-      corpusFmt === 'replay' &&
-      (mode === 'eval' || isEvalGate || mode === 'bc' || mode === 'bc-v6' || kind === 'goal')
-    )
-      return jsonResponse(
-        { error: 'corpusFmt=replay 只支持 RL rollout（eval/BC/goal 强制 full）' },
-        400,
-      )
-    if (suppressUselessFire && suppressLeadMissFire)
-      return jsonResponse(
-        { error: 'suppressUselessFire 与 suppressLeadMissFire 同机制，不得同时开启' },
-        400,
-      )
-    if (stageJson && (stageJson.length > 16384 || !jsonParseSafe(stageJson)))
-      return jsonResponse({ error: 'stageJson invalid/oversized' }, 400)
-    if (mode === 'eval' && policy === 'intent-exec' && !latestWeightsOfKind('intent'))
       return jsonResponse(
         { error: 'intent weights not cached (POST /v1/weights x-kind=intent)' },
         409,
       )
-    if (mode === 'eval' && policy === 'goal' && !latestWeightsOfKind('goal'))
+    if (taskReq.mode === 'eval' && taskReq.policy === 'goal' && !latestWeightsOfKind('goal'))
       return jsonResponse({ error: 'goal weights not cached (POST /v1/weights x-kind=goal)' }, 409)
     const free = diskFreeMB()
     // 地板缺省冻结 2048（plan/self-node-disk-alert §4.1），可被 CFG/CLI 覆盖（P3）；
     // 判据住纯函数（守门用例吃它）。
     if (decideTaskAdmission(free, diskFloorMb) === 'low-disk')
       return jsonResponse({ error: `low disk: ${free}MB` }, 503)
-    // key 含 mode+kind：避免同 iterId 下 eval 与 rollout 同 (stage,seed) 撞缓存。
-    // M1d：stageJson 布局指纹进键（python 端算同一 sha256[:16]，见 common.distribution）。
-    const sjHash = stageJson
-      ? new Bun.CryptoHasher('sha256').update(stageJson).digest('hex').slice(0, 16)
-      : ''
-    const key = taskKey(
-      iterId,
-      mode,
-      kind,
-      stage,
-      seed,
-      sjHash,
-      courseFp,
-      decisionEvents ? 'de1' : '',
-      decisionK !== DEFAULT_DECISION_K ? String(decisionK) : '',
-      labelMode,
-      skipSteelOnlyShots ? '1' : '',
-      breakBricksOnPath ? '1' : '',
-      suppressUselessFire ? '1' : '',
-      suppressLeadMissFire ? '1' : '',
-      openingConnect ? '1' : '',
-      corpusFmt === 'replay' ? 'replay' : '',
-      targetMode,
-      optionWver,
-      optionAlphaRaw ?? '',
-      replanTicks > 0 ? String(replanTicks) : '',
-    )
+    const key = taskKeyOf(taskKeyPartsOf(taskReq))
     const cached = resultCache.get(key)
     if (cached) {
       cacheHits++
@@ -2898,49 +2601,13 @@ async function handle(req: Request): Promise<Response> {
         admission.release()
         return jsonResponse({ status: 'running', token: key }, 202)
       }
-      beginTask(
-        key,
-        iterId,
-        stage,
-        seed,
-        maxTicks,
-        difficulty,
-        mode,
-        kind,
-        policy,
-        // 承诺 cadence：eval 用 replanTicks（--replan-ticks），rollout 用 replan
-        // （--replan）。mode 互斥 ⇒ 合并成一个槽不产生歧义。
-        mode === 'eval' ? replanTicks || replan : replan,
-        parseInt(url.searchParams.get('heartbeat') ?? '240', 10),
-        url.searchParams.get('goalCoarse') === '1',
-        url.searchParams.get('dodge') ?? '',
-        wver,
-        stageJson,
-        livesOverride,
-        playerLevel,
-        courseFp,
-        wins,
-        nearMissTimes,
-        course, // v5 多课程：异步路径同规（取 (course,kind) 桶）
-        decisionEvents,
-        decisionK,
-        skipSteelOnlyShots,
-        breakBricksOnPath,
-        suppressUselessFire,
-        suppressLeadMissFire,
-        openingConnect,
-        labelMode,
-        corpusFmt,
-        targetMode,
-        optionWver ? { kind: optionKind, wver: optionWver } : null,
-        optionAlpha,
-      )
+      beginTask(key, taskReq)
       return jsonResponse({ status: 'accepted', token: key }, 202)
     }
 
     const noticed = await admit(req.signal)
     if (noticed) return noticed
-    const task = newInflightTask(stage, seed)
+    const task = newInflightTask(taskReq.stage, taskReq.seed)
     inflight.set(key, task)
     // 保活流式响应：单局可能长达 ~480s，而 Bun.serve idleTimeout 上限仅 255s。若连接全程静默，
     // server 回收连接 → trainer 端报 "Remote end closed"。用合法 chunk 字节(' '空格)每 20s 发一次
@@ -2957,53 +2624,13 @@ async function handle(req: Request): Promise<Response> {
             /* client gone */
           }
         }, 20_000)
-        runGame(
-          stage,
-          seed,
-          maxTicks,
-          difficulty,
-          mode,
-          kind,
-          policy,
-          // 承诺 cadence：eval 用 replanTicks（--replan-ticks），rollout 用 replan。
-          mode === 'eval' ? replanTicks || replan : replan,
-          parseInt(url.searchParams.get('heartbeat') ?? '240', 10),
-          url.searchParams.get('goalCoarse') === '1',
-          url.searchParams.get('dodge') ?? '',
-          wver,
-          stageJson,
-          livesOverride,
-          playerLevel,
-          courseFp,
-          wins,
-          nearMissTimes,
-          course, // v5 多课程：同步流式路径同规（取 (course,kind) 桶）
-          decisionEvents,
-          decisionK,
-          skipSteelOnlyShots,
-          breakBricksOnPath,
-          suppressUselessFire,
-          suppressLeadMissFire,
-          openingConnect,
-          labelMode,
-          corpusFmt,
-          task.signal,
-          task.startedAt,
-          targetMode,
-          optionWver ? { kind: optionKind, wver: optionWver } : null,
-          optionAlpha,
-        )
+        runGame(taskReq, { signal: task.signal, startedAtMs: task.startedAt })
           .then((buf) => {
             if (hb) clearInterval(hb)
             // 唯一出口（2026-09-21 修；2026-11-14 起不再盖章，只保证缓存 == 对外）：
-            // 此前存盖章副本、发原件，客户端拿到的 elapsedSec 漏掉子进程冷启动
-            // （a95 实测 0.7s vs 真值 3.2s）。
-            const served = serveResult(key, buf)
-            gamesDoneTotal++
-            gamesDoneByIter.set(iterId, (gamesDoneByIter.get(iterId) ?? 0) + 1)
-            noteTaskOutput(mode, iterId, true)
+            // Buffer 本身就是 Uint8Array：不需再 `new Uint8Array(buf)` 全量复制一遍。
+            const served = recordSuccess(key, taskReq, buf)
             try {
-              // Buffer 本身就是 Uint8Array：不需再 `new Uint8Array(buf)` 全量复制一遍。
               controller.enqueue(served)
               controller.close()
             } catch {
@@ -3016,8 +2643,7 @@ async function handle(req: Request): Promise<Response> {
               controller.error(new Error('task cancelled'))
               return
             }
-            noteTaskOutput(mode, iterId, false)
-            lastError = `${new Date().toISOString()} s${stage}/seed${seed}: ${e instanceof Error ? e.message : String(e)}`
+            recordFailure(key, taskReq, e, { storeForPoll: false })
             console.error(`[sampler-agent] task failed: ${lastError}`)
             controller.error(e instanceof Error ? e : new Error(String(e)))
           })
@@ -3043,61 +2669,9 @@ async function handle(req: Request): Promise<Response> {
     const seed = parseInt(url.searchParams.get('seed') ?? '', 10)
     if (!iterId || !Number.isInteger(stage) || !Number.isInteger(seed))
       return jsonResponse({ error: 'missing/invalid query params' }, 400)
-    // v3.7：与提交端同 key 配方（mode+kind 避免 eval/rollout 同局撞缓存）。
-    const mode = url.searchParams.get('mode') ?? 'rollout'
-    const kind = url.searchParams.get('kind') ?? 'rollout'
-    // stageJsonHash：与提交端 taskKey 配方一致（M1d 布局指纹）
-    // courseFp（D14）：2026-09-05 修复——此前缺漏导致轮询 key ≠ 提交 key，
-    // 有 courseFp 时 taskKey 格式不同（多 c${fp} 前缀），轮询永远找不到任务。
-    const sjHash = url.searchParams.get('stageJsonHash') ?? ''
-    const courseFp = url.searchParams.get('courseFp') ?? ''
-    // R2：轮询端同提交端配方（含决策事件后缀，否则异步任务永远找不到）。
-    // 决策周期 K 同规（plan/k5-rhythm.plan.md）：`decisionK` 解码为与提交端相同的
-    // 规范串（`String(parseInt)`），后缀与提交端逐字节一致。
-    const dkPoll = Number.parseInt(url.searchParams.get('decisionK') ?? '', 10)
-    // v6 BC 标签来源：与提交端同配方（空串 = legacy 键不变）。
-    const lmPoll = url.searchParams.get('labelMode') ?? ''
-    // 评估/部署链推理规则：与提交端同配方（缺席 = 老键不变）。
-    const ssoPoll = url.searchParams.get('skipSteelOnlyShots') === '1' ? '1' : ''
-    // 拆砖免绕路：与提交端同配方。
-    const bboPoll = url.searchParams.get('breakBricksOnPath') === '1' ? '1' : ''
-    // B8/B10：与提交端同配方（缺席 = 老键不变）。
-    const sufPoll = url.searchParams.get('suppressUselessFire') === '1' ? '1' : ''
-    const slmPoll = url.searchParams.get('suppressLeadMissFire') === '1' ? '1' : ''
-    const ocPoll = url.searchParams.get('openingConnect') === '1' ? '1' : ''
-    // P2：replay 语料键后缀（与提交端同配方；缺席 = 老键不变）。
-    const cfPoll = url.searchParams.get('corpusFmt') === 'replay' ? 'replay' : ''
-    // intent target 规则：与提交端同配方（缺席 = 老键不变）。
-    const tmPoll = url.searchParams.get('targetMode') === 'defense' ? 'defense' : ''
-    // P′-4c 集群 gate：第二层权重 sha 同样进键（提交端 :ow 后缀；漏读 = async 必 404）。
-    const owPoll = url.searchParams.get('optionWver') ?? ''
-    // α 扫描键后缀（与提交端同配方）：漏读的后果是 α=0.25 的异步轮询去取 α=1.0 的键
-    // ⇒ 必 404（然后重试成缺失行），不会静默串味，但仍然白跑。
-    const oaPoll = url.searchParams.get('optionAlpha') ?? ''
-    // option 承诺时长键后缀（与提交端同配方）；漏读 = 异步轮询取错键 ⇒ 必 404。
-    const rpPoll = url.searchParams.get('replanTicks') ?? ''
-    const key = taskKey(
-      iterId,
-      mode,
-      kind,
-      stage,
-      seed,
-      sjHash,
-      courseFp,
-      url.searchParams.get('decisionEvents') === '1' ? 'de1' : '',
-      Number.isInteger(dkPoll) && dkPoll !== DEFAULT_DECISION_K ? String(dkPoll) : '',
-      lmPoll,
-      ssoPoll,
-      bboPoll,
-      sufPoll,
-      slmPoll,
-      ocPoll,
-      cfPoll,
-      tmPoll,
-      owPoll,
-      oaPoll,
-      rpPoll,
-    )
+    // 与提交端同 key 配方；轮询端 mapper 保留既有原始字节语义（含 replanTicks 差异）。
+    const pollParts = pollTaskKeyParts(url.searchParams)
+    const key = taskKeyOf(pollParts)
     const cached = resultCache.get(key)
     if (cached) {
       // 与提交端（resultCache 命中那一处）对齐：轮询命中也算一次缓存命中。
@@ -3125,8 +2699,8 @@ async function handle(req: Request): Promise<Response> {
     if (nowMs - missLogWindowAt >= 30_000) {
       console.log(
         `[sampler-agent] /v1/result MISS key=${key} iterId=${iterId} ` +
-          `stage=${stage} seed=${seed} mode=${mode} kind=${kind} ` +
-          `sjHash=${sjHash} courseFp=${courseFp} ` +
+          `stage=${stage} seed=${seed} mode=${pollParts.mode} kind=${pollParts.kind} ` +
+          `sjHash=${pollParts.sjHash} courseFp=${pollParts.courseFp} ` +
           `resultCache.size=${resultCache.size} failedTasks.size=${failedTasks.size} inflight.size=${inflight.size}` +
           (missLogSuppressed > 0 ? ` suppressed=${missLogSuppressed}` : ''),
       )

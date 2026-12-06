@@ -56,7 +56,9 @@ describe('stampServiceSec（服务耗时戳）', () => {
     const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
     // 事故形态：缓存盖章、对外发原件
     expect(src.includes('controller.enqueue(new Uint8Array(buf))')).toBe(false)
+    // W2a：出口收进 recordSuccess（唯一出口）；serveResult 仍返回同一 buffer（缓存 == 对外）。
     expect(src.includes('const served = serveResult(key, buf)')).toBe(true)
+    expect(src.includes('const served = recordSuccess(key, taskReq, buf)')).toBe(true)
     expect(src.includes('controller.enqueue(served)')).toBe(true)
     // 容器已在 resultCache 里，出口与轮询命中都不该再整体复制一份
     expect(src.includes('new Uint8Array(cached.buf)')).toBe(false)

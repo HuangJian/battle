@@ -12772,3 +12772,21 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验证**：`cd sampler && bun run check`（229 pass）；根 `bun run check`（2852 pass / 39 skip）；
   `bun run build` 绿；手工 `--workers`（缺值）exit 2 + usage、`--help` exit 0、`--print-code-hash` exit 0。
   plan：`plan/sampler-engineering-refactor.plan.md` §4 W1 / §12 R1–R16。
+
+## §2026-12-07-goalnn-sampler-task-request-w2a（任务请求契约与 taskKey mapper）
+
+- **背景**：`/v1/task` 的 query 读取、400 校验、taskKey 拼装与 33 个位置参数的 `runGame`/`beginTask`
+  全在 handler 闭包里；新增一个任务开关要改 5 处，漏传一格是静默的。taskKey 的提交端/轮询端
+  各手写一遍 20 个实参，跨端漂移只能靠源码断言兜。
+- **决定**：新增 `sampler/agent/task-request.ts`：`TaskRequest` + `parseTaskQuery` + `validateTaskRequestLate`；
+  `beginTask(key, req)` / `runGame(req, opts)`；`TaskKeyParts` + `taskKeyOf`，提交端/轮询端各一个 mapper；
+  同步/异步共用 `recordSuccess` / `recordFailure`。parser 只做权重 409 之前的 400，后段由 late 校验在
+  409 之后调用，保持旧「409 先于后段 400」顺序；stageJson hash 留到 key mapper，避免 409 前哈希超大 body。
+- **被否决**：① parser 内注入权重查询以一并做 409（把纯契约重新绑回 runtime）；② 把 `mode/kind/policy`
+  收成枚举（会收紧旧 fallback，属行为变更）；③ 顺手把轮询端 `replanTicks` 规范化（跨端行为变更，另开任务）。
+- **后果**：加新任务开关只改 `TaskRequest` + parser + argv 三处，且 required 字段强制；键串逐字节不变。
+  已知不一致：`replanTicks=0120` 提交 `:rp120`、轮询 `:rp0120`；`replanTicks=0` 提交无后缀、轮询 `:rp0`，
+  已由 `sampler/tests/task-key-submit-poll.test.ts` 钉住，本波不改键。
+- **验证**：`cd sampler && bun run check` 262 pass；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
+  bench 同输入 `taskKeyOf` 2.44M ops/s vs 旧签名 oracle 2.23M（+9%）；W1 记录的 6.24M 在本机对
+  821cd023 原样复测也是 2.15M（宿主差异，不是 W2a 回归）。
