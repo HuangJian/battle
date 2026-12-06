@@ -78,6 +78,60 @@ export interface InflightWire {
   [key: string]: unknown
 }
 
+/**
+ * `/v1/status` wire 字段的唯一来源（W3a 自动对账）：dashboard 测试直接 import 本常量，
+ * 不再各自维护第二份 37 键清单。新增/删除字段必须同时改 `StatusSnapshot` 与此表；
+ * `satisfies` 挡住表中拼错/多出的键，下面的类型断言挡住接口新增却漏登记。
+ */
+export const STATUS_WIRE_KEYS = Object.freeze([
+  'nodeId',
+  'pid',
+  'bootId',
+  'instanceGuard',
+  'codeHash',
+  'bunVersion',
+  'agentVersion',
+  'cpus',
+  'workers',
+  'admission',
+  'rolloutEngine',
+  'nodeVersion',
+  'diskFreeMB',
+  'diskLevel',
+  'diskWarnMB',
+  'diskFloorMB',
+  'diskLevelSince',
+  'uptimeSec',
+  'persist',
+  'persistPoolSize',
+  'persistReady',
+  'persistFailStreak',
+  'persistStopped',
+  'persistFloor',
+  'persistIdleMs',
+  'gamesDoneTotal',
+  'gamesDoneByIter',
+  'output',
+  'outputLine',
+  'inflight',
+  'lastError',
+  'recentFailed',
+  'cacheHits',
+  'cacheEvicted',
+  'rejectedCount',
+  'cancelledTotal',
+  'resultCache',
+] as const satisfies readonly (keyof StatusSnapshot | keyof DiskSnapshot)[])
+
+/** 编译期门：接口里的键必须全部出现在 wire 表里（漏一个就报错）。
+ *  `disk` 只是 buildStatus 的内部展开源，不作为 wire 键；它的五个字段是扁平展开的。 */
+type MissingStatusWireKey = Exclude<
+  Exclude<keyof StatusSnapshot, 'disk'> | keyof DiskSnapshot,
+  (typeof STATUS_WIRE_KEYS)[number]
+>
+const _statusWireKeysExhaustive: MissingStatusWireKey extends never ? true : never = true
+void _statusWireKeysExhaustive
+
 export interface StatusSnapshot extends AgentFacts {
   nodeId: string
   uptimeSec: number

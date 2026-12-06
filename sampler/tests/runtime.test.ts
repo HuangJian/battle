@@ -17,6 +17,13 @@ describe('AgentRuntime 骨架', () => {
     expect(rt.updating).toBe(false)
     expect(rt.instanceGuard).toBe('fresh')
     expect(rt.authKey).toBeNull()
+    expect(rt.runner).toBeNull()
+    expect(rt.gamesDoneTotal).toBe(0)
+    expect(rt.cancelledTotal).toBe(0)
+    expect(rt.rejectedCount).toBe(0)
+    expect(rt.lastError).toBe('')
+    expect(rt.gameSeq).toBe(0)
+    expect(rt.missLog).toEqual({ at: 0, suppressed: 0 })
   })
 
   it('缺省 bootId 是 8 hex；两次构造状态互不共享', () => {
@@ -29,5 +36,7 @@ describe('AgentRuntime 骨架', () => {
     expect(b.updating).toBe(false)
     expect(b.instanceGuard).toBe('fresh')
     expect(b.authKey).toBeNull()
+    a.missLog.suppressed = 2
+    expect(b.missLog.suppressed).toBe(0)
   })
 })

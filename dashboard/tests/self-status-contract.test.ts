@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test'
+import { STATUS_WIRE_KEYS } from '../../sampler/agent/capabilities'
 import { parseSelfStatus } from '../src/server/api/pool'
 
 /**
- * 读取端对账：fixture 是 `sampler/agent/capabilities.ts::StatusSnapshot` 的完整 W2b 字段集
- * （37 键，见 `sampler/tests/status-payload.test.ts`）。dashboard 只消费其中 11 个；
- * 多余字段必须被忽略，缺字段必须按旧 agent 降级，不能把 undefined 带进视图。
+ * 读取端对账：fixture 是 `sampler/agent/capabilities.ts::StatusSnapshot` 的完整 W2b 字段集；
+ * 键清单直接 import sampler 的 `STATUS_WIRE_KEYS`（不再手抄第二份）。dashboard 只消费其中
+ * 11 个；多余字段必须被忽略，缺字段必须按旧 agent 降级，不能把 undefined 带进视图。
  */
 const AGENT_STATUS = {
   nodeId: 'bun-4242',
@@ -64,48 +65,8 @@ const AGENT_STATUS = {
 }
 
 describe('dashboard selfStatus 对 W2b 状态快照的读取契约', () => {
-  it('fixture 与 W2b status 字段集一一对应（37 键，不靠记忆）', () => {
-    expect(Object.keys(AGENT_STATUS).sort()).toEqual(
-      [
-        'nodeId',
-        'pid',
-        'bootId',
-        'instanceGuard',
-        'uptimeSec',
-        'codeHash',
-        'bunVersion',
-        'agentVersion',
-        'cpus',
-        'rolloutEngine',
-        'nodeVersion',
-        'diskFreeMB',
-        'diskLevel',
-        'diskWarnMB',
-        'diskFloorMB',
-        'diskLevelSince',
-        'workers',
-        'admission',
-        'persist',
-        'persistPoolSize',
-        'persistReady',
-        'persistFailStreak',
-        'persistStopped',
-        'persistFloor',
-        'persistIdleMs',
-        'gamesDoneTotal',
-        'gamesDoneByIter',
-        'output',
-        'outputLine',
-        'inflight',
-        'lastError',
-        'recentFailed',
-        'cacheHits',
-        'cacheEvicted',
-        'rejectedCount',
-        'cancelledTotal',
-        'resultCache',
-      ].sort(),
-    )
+  it('fixture 与 sampler 的 STATUS_WIRE_KEYS 一一对应（单份契约，不靠记忆）', () => {
+    expect(Object.keys(AGENT_STATUS).sort()).toEqual([...STATUS_WIRE_KEYS].sort())
   })
 
   it('消费字段逐值正确；未知/能力位字段被忽略', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
   CAPABILITIES,
+  STATUS_WIRE_KEYS,
   buildPing,
   buildStatus,
   type AgentFacts,
@@ -128,46 +129,8 @@ describe('/v1/ping 载荷', () => {
 describe('/v1/status 载荷', () => {
   const status = buildStatus(STATUS)
 
-  it('字段名快照固定，且不混入任何 *Support 能力位', () => {
-    expect(Object.keys(status).sort()).toEqual([
-      'admission',
-      'agentVersion',
-      'bootId',
-      'bunVersion',
-      'cacheEvicted',
-      'cacheHits',
-      'cancelledTotal',
-      'codeHash',
-      'cpus',
-      'diskFloorMB',
-      'diskFreeMB',
-      'diskLevel',
-      'diskLevelSince',
-      'diskWarnMB',
-      'gamesDoneByIter',
-      'gamesDoneTotal',
-      'inflight',
-      'instanceGuard',
-      'lastError',
-      'nodeId',
-      'nodeVersion',
-      'output',
-      'outputLine',
-      'persist',
-      'persistFailStreak',
-      'persistFloor',
-      'persistIdleMs',
-      'persistPoolSize',
-      'persistReady',
-      'persistStopped',
-      'pid',
-      'recentFailed',
-      'rejectedCount',
-      'resultCache',
-      'rolloutEngine',
-      'uptimeSec',
-      'workers',
-    ])
+  it('wire 字段与 STATUS_WIRE_KEYS 一一对应，且不混入任何 *Support 能力位', () => {
+    expect(Object.keys(status).sort()).toEqual([...STATUS_WIRE_KEYS].sort())
     expect(Object.keys(status).filter((k) => k.endsWith('Support'))).toEqual([])
   })
 })

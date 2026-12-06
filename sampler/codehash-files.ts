@@ -3,7 +3,7 @@
  * 一致的双语契约，2026-09-01 事故防线）。
  *
  * 从 sampler-agent.ts 抽出（plan/dist-codehash-stale-fix.md F3/F4）：sampler-agent
- * 模块加载有副作用（agent.auth 生成 / workdir 清扫 / console.log 时间戳包装），诊断
+ * 模块加载无副作用（agent.auth 生成 / workdir 清扫 / 日志都只在 entry 或显式调用时发生），诊断
  * 工具与单测不应连带触发；且 F3 过滤规则需要一个两侧对拍的纯实现。
  *
  * 本文件**必须在 codehash-files.txt 集内**（它决定 codeHash 的取值规则，不在集内则

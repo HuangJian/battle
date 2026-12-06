@@ -25,7 +25,7 @@ on:
     paths:
       - 'dashboard/**'
       - '.github/workflows/dashboard.yml'
-      # dashboard 只读消费的仓根模块（11 个，见 dashboard/tests/ci-scope.test.ts）
+      # dashboard 只读消费的仓根模块（12 个，见 dashboard/tests/ci-scope.test.ts）
       - 'src/config/combat.ts'
       - 'src/config/difficulty.ts'
       - 'src/config/stages.ts'
@@ -33,6 +33,7 @@ on:
       - 'src/nn/arena-ladder.ts'
       - 'src/nn/config-stage.ts'
       - 'src/types.ts'
+      - 'sampler/agent/capabilities.ts'
       - 'sampler/codehash-files.ts'
       - 'tools/eval/mcnemar.ts'
       - 'tools/lib/cores.ts'
@@ -49,6 +50,7 @@ on:
       - 'src/nn/arena-ladder.ts'
       - 'src/nn/config-stage.ts'
       - 'src/types.ts'
+      - 'sampler/agent/capabilities.ts'
       - 'sampler/codehash-files.ts'
       - 'tools/eval/mcnemar.ts'
       - 'tools/lib/cores.ts'

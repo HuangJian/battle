@@ -42,13 +42,23 @@ import {
 } from './agent/paths'
 import { createResultCache } from './agent/result-cache'
 import { createAgentRuntime } from './agent/runtime'
+import { createLogger } from './agent/log'
+import { createWeightStore } from './agent/weights'
+import {
+  DISK_FLOOR_MB,
+  DISK_HYST_MB,
+  DISK_WARN_MB,
+  createDiskMonitor,
+  decideTaskAdmission,
+} from './agent/disk'
+import { acceptAsyncTask, pollAsyncResult } from './agent/async-result'
+import { binaryResponse, jsonResponse } from './agent/http'
 import { buildPing, buildStatus, type AgentFacts, type DiskSnapshot } from './agent/capabilities'
 import { DEFAULT_DECISION_K } from '../src/nn/decision-gate'
 import {
   type OptionLayer,
   type TaskRequest,
   parseTaskQuery,
-  pollTaskKeyParts,
   taskKeyOf,
   taskKeyPartsOf,
   validateTaskRequestLate,
@@ -68,8 +78,6 @@ import {
 } from '../tools/sim/pack-container'
 // rollout 子进程运行时选择（node/V8 推理更快；§353）
 import { createRolloutRunner, type LaunchPlan, type RolloutRunner } from './rollout-runner'
-// 权重桶纯逻辑（多课程：(course, kind) 键 / 按 sha 精确查找；单测共享，见 weight-buckets.ts）
-import { bucketKey, findSha, latestOfKind } from './weight-buckets'
 // 长驻池纯策略（预热槽位分配 + 熔断状态机；单测共享，见 persist-pool.ts）
 import {
   PERSIST_DISABLE_STREAK,
@@ -125,13 +133,11 @@ import {
 
 export { collectCodeHashEntries, computeCodeHash, computeCodeHashFromFiles }
 
-// 时间戳日志（2026-08-30 用户指令）：单点包装 console——agent 全部日志带本地时间
-// 前缀（HH:MM:SS，与训练侧 log() 同格式）。必须位于任何日志调用之前。
-const _agentLog = console.log.bind(console)
-const _agentLogErr = console.error.bind(console)
-const _ts = (): string => new Date().toLocaleTimeString('sv-SE')
-console.log = (...a: unknown[]): void => _agentLog(`[${_ts()}]`, ...a)
-console.error = (...a: unknown[]): void => _agentLogErr(`[${_ts()}]`, ...a)
+// agent 日志（W3-6）：时间戳前缀搬进 logger，**不再替换全局 console**——测试/诊断
+// import 本模块时不会劫持调用方的 stdout/stderr。所有本文件日志走 `log/logErr`。
+const logger = createLogger()
+const log = logger.log
+const logErr = logger.err
 
 export const SHARD_FILES = [
   'obs.npy',
@@ -160,38 +166,7 @@ export const SHARD_FILES = [
  * 为什么不读 `os.cpus().length`：容器里报宿主机核数（Kaggle 224 vs 配额 96）⇒ 派工与上报
  * 都虚高 2.3×（2026-09-25 云机 rollout 卡死的那条账）。 */
 const CPUS = physicalCores()
-let port = 8443
-let workers = CPUS
-/** 空闲回收（2026-10-04 用户指令「floor + 长阈值」）：池按需长起来，空闲超过阈值后把
- * 超出 floor 的收掉（旧行为只涨不回缩，最坏 = `workers` × ~75–100MB 常驻）。
- * `--pool-idle-ms 0` 关回收；floor 被 `workers` 夹取，保底热路径常见波次零冷启。 */
-let poolIdleMs = PERSIST_IDLE_MS
-let poolFloor = PERSIST_POOL_FLOOR
-let cacheMaxBytes = 2048 * 1024 * 1024
-let cacheMaxItems = 32
-/** 准入排队（2026-11-01，docs/nn/runtime-opt.md §39）：池满时等空槽而不是立刻 503。
- *  `--admission-wait-ms 0` = 回退档（逐字节旧行为：池满立即 busy）。 */
-let admissionWaitMs = ADMISSION_WAIT_MS
-let admissionQueueMax = ADMISSION_QUEUE_MAX
-/** 磁盘阈值的**覆盖槽**（0 = 用冻结默认值）。为什么先存覆盖值再算生效值： `DISK_FLOOR_MB`
- *  等常量声明在文件的磁盘段（更靠后），在这里直接读会踩 `const` 的 TDZ。生效值在那边算。 */
-let diskFloorOverride: number | null = null
-let diskWarnOverride: number | null = null
-/** --no-node：强制 rollout 子进程走 bun（A/B 对照与回滚开关；见 rollout-runner.ts）。 */
-let forceBun = false
-/** 长驻 worker（§368 提速④）：默认开（2026-09-08 用户指令"全量开关"）；
- * `--no-persist` 回退每局一次性 spawn。熔断/预热策略收在 ./persist-pool（纯函数）：连败到阈值
- * 只**停补位**（暖 worker 继续服务、冷却后放一次探针），不再停用整池。 */
-let persistEnabled = true
-/** 启动预热 worker 池（2026-09-28 a95 归因）：默认开，`--no-prewarm` 关。 */
-let prewarmEnabled = true
-/** 显式接管既有实例（运维兜底）：唯一不需要交接标记的接管入口（§3.1 判定表行 1）。 */
-let cliTakeover = false
-let persistBreaker: PersistBreaker = newPersistBreaker()
-/** /v1/result 404 调试：轮询高峰可刷屏——30s 窗口只打首条+suppressed 汇总。 */
-let missLogWindowAt = 0
-let missLogSuppressed = 0
-/** CLI 解析一次、启动后冻结；W3 会把这块搬进 runtime/config 对象。 */
+/** CLI 解析一次、启动后冻结：先解析再声明 const，后续不再有可写配置。 */
 const CLI_CONFIG = (() => {
   try {
     return parseAgentArgs(process.argv.slice(2), {
@@ -203,31 +178,64 @@ const CLI_CONFIG = (() => {
     })
   } catch (e) {
     if (e instanceof ConfigError) {
-      console.error(`[sampler-agent] ${e.message}`)
-      console.error(usage())
+      logErr(`[sampler-agent] ${e.message}`)
+      logErr(usage())
       process.exit(2)
     }
     throw e
   }
 })()
-port = CLI_CONFIG.port
-workers = CLI_CONFIG.workers
-poolIdleMs = CLI_CONFIG.poolIdleMs
-poolFloor = CLI_CONFIG.poolFloor
-cacheMaxBytes = CLI_CONFIG.cacheMaxBytes
-cacheMaxItems = CLI_CONFIG.cacheMaxItems
-admissionWaitMs = CLI_CONFIG.admissionWaitMs
-admissionQueueMax = CLI_CONFIG.admissionQueueMax
-diskFloorOverride = CLI_CONFIG.diskFloorOverride
-diskWarnOverride = CLI_CONFIG.diskWarnOverride
-forceBun = CLI_CONFIG.forceBun
-persistEnabled = CLI_CONFIG.persistEnabled
-prewarmEnabled = CLI_CONFIG.prewarmEnabled
-cliTakeover = CLI_CONFIG.takeover
+const port = CLI_CONFIG.port
+const workers = CLI_CONFIG.workers
+/** 空闲回收（2026-10-04 用户指令「floor + 长阈值」）：池按需长起来，空闲超过阈值后把
+ * 超出 floor 的收掉（旧行为只涨不回缩，最坏 = `workers` × ~75–100MB 常驻）。
+ * `--pool-idle-ms 0` 关回收；floor 被 `workers` 夹取，保底热路径常见波次零冷启。 */
+const poolIdleMs = CLI_CONFIG.poolIdleMs
+const poolFloor = CLI_CONFIG.poolFloor
+const cacheMaxBytes = CLI_CONFIG.cacheMaxBytes
+const cacheMaxItems = CLI_CONFIG.cacheMaxItems
+/** 准入排队（2026-11-01，docs/nn/runtime-opt.md §39）：池满时等空槽而不是立刻 503。
+ *  `--admission-wait-ms 0` = 回退档（逐字节旧行为：池满立即 busy）。 */
+const admissionWaitMs = CLI_CONFIG.admissionWaitMs
+const admissionQueueMax = CLI_CONFIG.admissionQueueMax
+const diskFloorMb = CLI_CONFIG.diskFloorOverride ?? DISK_FLOOR_MB
+const diskWarnMb = CLI_CONFIG.diskWarnOverride ?? DISK_WARN_MB
+if (!(diskFloorMb >= 512 && diskFloorMb <= 65536)) {
+  logErr(`[sampler-agent] --disk-floor-mb 需在 [512, 65536]，收到 ${diskFloorMb}`)
+  process.exit(2)
+}
+if (!(diskWarnMb >= diskFloorMb + DISK_HYST_MB)) {
+  logErr(
+    `[sampler-agent] --disk-warn-mb (${diskWarnMb}) 必须 >= --disk-floor-mb (${diskFloorMb}) + ${DISK_HYST_MB}`,
+  )
+  process.exit(2)
+}
+/** --no-node：强制 rollout 子进程走 bun（A/B 对照与回滚开关；见 rollout-runner.ts）。 */
+const forceBun = CLI_CONFIG.forceBun
+/** 长驻 worker（§368 提速④）：默认开（2026-09-08 用户指令"全量开关"）；
+ * `--no-persist` 回退每局一次性 spawn。熔断/预热策略收在 ./persist-pool（纯函数）：连败到阈值
+ * 只**停补位**（暖 worker 继续服务、冷却后放一次探针），不再停用整池。 */
+const persistEnabled = CLI_CONFIG.persistEnabled
+/** 启动预热 worker 池（2026-09-28 a95 归因）：默认开，`--no-prewarm` 关。 */
+const prewarmEnabled = CLI_CONFIG.prewarmEnabled
+/** 显式接管既有实例（运维兜底）：唯一不需要交接标记的接管入口（§3.1 判定表行 1）。 */
+const cliTakeover = CLI_CONFIG.takeover
+const breaker: { value: PersistBreaker } = { value: newPersistBreaker() }
+/** pool-page.ts 热加载缓存（W4 会随池页一起删除）。 */
+const poolPageMod: { mtimeMs: number; mod: typeof import('./pool-page') | null } = {
+  mtimeMs: -1,
+  mod: null,
+}
 
 /** 进程级可变状态（W3a）：入口暂时持有单个 runtime；路由/task-run 的注入留到 W3b/W4。 */
 const rt = createAgentRuntime({
   cache: createResultCache({ maxBytes: cacheMaxBytes, maxItems: cacheMaxItems }),
+})
+const weights = createWeightStore({ dir: WORK_DIR, log })
+const diskMonitor = createDiskMonitor({
+  freeMB: diskFreeMB,
+  floorMB: diskFloorMb,
+  warnMB: diskWarnMb,
 })
 
 // ---------------- rollout 子进程运行时（node/V8 vs bun/JSC，§353） ----------------
@@ -236,7 +244,6 @@ const rt = createAgentRuntime({
 // 引擎按启动微基准选（本机 2026-10 实测：bun 1.81ms[native] vs node 3.33ms[wasm] → bun）。
 // agent 自身仍在 bun（Bun.serve / bunVersion 版本门 / codeHash 口径不变），只把
 // 采样子进程按 runner 交给选定引擎：node 臂 = 预打包 exporter（--target=node）+ 同级 prebuilt。
-let _runner: RolloutRunner | null = null
 /** 子进程失败摘要（2026-09-14 mac 节点 BC 语料事故）。
  *
  *  bun/node 的崩溃输出以**源码帧**开头（`111 |   const masks = new Uint8Array(...)`），
@@ -266,16 +273,16 @@ export function summarizeChildFailure(output: string): string {
 }
 
 function rolloutRunner(): RolloutRunner {
-  if (!_runner) {
-    _runner = createRolloutRunner({
+  if (!rt.runner) {
+    rt.runner = createRolloutRunner({
       repoRoot: REPO_ROOT,
       bundleDir: BUNDLE_DIR,
       codeHash: memoizedCodeHash(),
       forceBun,
-      log: (m: string) => console.log(m),
+      log,
     })
   }
-  return _runner
+  return rt.runner
 }
 
 // ---------------- 运维控制：git pull / 重启（v3.7，用户需求 2026-08-27） ----------------
@@ -396,7 +403,7 @@ export function applyPullResult(r: {
   newSha: string
 }): boolean {
   if (!r.changed) return false
-  console.log(
+  log(
     `[sampler-agent] pulled ${r.branch} ${r.oldSha.slice(0, 8)} -> ${r.newSha.slice(0, 8)}` +
       ` — 仍在跑启动时那份代码（codeHash 不变）；重启后生效`,
   )
@@ -455,20 +462,16 @@ function loadOrCreateAuthKey(): string {
       fs.rmSync(LEGACY_AGENT_AUTH_PATH, { force: true })
       const migrated = fs.readFileSync(AGENT_AUTH_PATH, 'utf8').trim()
       if (migrated) {
-        console.log(`[sampler-agent] authKey migrated -> ${AGENT_AUTH_PATH}`)
+        log(`[sampler-agent] authKey migrated -> ${AGENT_AUTH_PATH}`)
         return migrated
       }
     }
   } catch (e) {
-    console.error(
-      `[sampler-agent] WARN: authKey 迁移失败（${String(e)}）——回退为新密钥，需同步 rl-config`,
-    )
+    logErr(`[sampler-agent] WARN: authKey 迁移失败（${String(e)}）——回退为新密钥，需同步 rl-config`)
   }
   const key = randomBytes(32).toString('base64url')
   fs.writeFileSync(AGENT_AUTH_PATH, key + '\n', { mode: 0o600 })
-  console.log(
-    `[sampler-agent] authKey generated -> ${AGENT_AUTH_PATH}\n[sampler-agent] authKey=${key}`,
-  )
+  log(`[sampler-agent] authKey generated -> ${AGENT_AUTH_PATH}\n[sampler-agent] authKey=${key}`)
   return key
 }
 
@@ -479,9 +482,7 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 // ---------------- state ----------------
-let rejectedCount = 0
-let lastError = ''
-let gamesDoneTotal = 0
+// 计数/runner/404 窗口已归 rt（W3a）；这里只留与任务生命周期绑定的 Map/环。
 const gamesDoneByIter = new Map<string, number>()
 /** 最近 30 分钟的完成/失败事件环（顶部摘要行与 `/v1/status.output` 的唯一数据源）。 */
 const outputState = newOutputState()
@@ -508,7 +509,6 @@ interface InflightTask {
   cancel: () => void
 }
 const inflight = new Map<string, InflightTask>()
-let cancelledTotal = 0
 
 /** /v1/cancel 的纯判定（导出供单测）：只负责“标取消 + 调一次 cancel”。 */
 export type CancelVerdict = 'cancelled' | 'already' | 'not-found'
@@ -538,20 +538,14 @@ function newInflightTask(stage: number, seed: number): InflightTask {
 function cancelTask(key: string): CancelVerdict {
   const verdict = cancelTaskState(inflight.get(key))
   if (verdict === 'cancelled') {
-    cancelledTotal++
-    console.log(`[sampler-agent] task CANCELLED key=${key}`)
+    rt.cancelledTotal++
+    log(`[sampler-agent] task CANCELLED key=${key}`)
   }
   return verdict
 }
 // v3.6 异步模式：已完成但失败的任务登记表（/v1/result 消费一次即删）。
 // 权重切换清场时与 resultCache 一并清空——跨轮生命周期一致。
 const failedTasks = new Map<string, string>()
-
-interface WeightsState {
-  sha: string
-  iterId: string
-  file: string
-}
 
 // ---------------- 节点池监控页（③，2026-08-30 用户指令） ----------------
 // 实现已拆至独立文件 tools/agent/pool-page.ts（不在 dist codeHash 集内——
@@ -565,22 +559,21 @@ interface WeightsState {
 // 沿用上一版可用模块并打日志——页面永不因 pool-page 的坏状态 500。注意：本
 // 文件自身在 dist codeHash 集内，本次接线改动是最后一次节点升级波；此后
 // pool-page.ts 的调整既免重启也不触碰 codeHash。
-let _poolPageMod: { mtimeMs: number; mod: typeof import('./pool-page') } | null = null
-
 async function loadPoolPage(): Promise<typeof import('./pool-page') | null> {
   try {
     const mtimeMs = fs.statSync(path.join(import.meta.dir, 'pool-page.ts')).mtimeMs
-    if (_poolPageMod && _poolPageMod.mtimeMs === mtimeMs) return _poolPageMod.mod
+    if (poolPageMod.mod && poolPageMod.mtimeMs === mtimeMs) return poolPageMod.mod
     const mod = await import(`./pool-page.ts?m=${mtimeMs}`)
-    _poolPageMod = { mtimeMs, mod }
-    console.log(`[sampler-agent] pool-page.ts hot-reloaded (mtime=${Math.round(mtimeMs)})`)
+    poolPageMod.mtimeMs = mtimeMs
+    poolPageMod.mod = mod
+    log(`[sampler-agent] pool-page.ts hot-reloaded (mtime=${Math.round(mtimeMs)})`)
     return mod
   } catch (e) {
-    console.error(
+    logErr(
       `[sampler-agent] pool-page.ts hot-reload FAILED — serving previous version: ` +
         `${String(e).slice(0, 160)}`,
     )
-    return _poolPageMod?.mod ?? null
+    return poolPageMod.mod ?? null
   }
 }
 
@@ -633,87 +626,23 @@ async function renderPoolPageLocal(): Promise<string> {
   return pool.renderPoolPage({
     workers,
     inflight,
-    gamesDoneTotal,
+    gamesDoneTotal: rt.gamesDoneTotal,
     localHash: memoizedCodeHash,
     nodes: poolNodes(),
     localSlots: poolLocalSlots(),
   })
 }
 
-// v3.7 权重按 kind 分桶：'rollout'（RL 采样权重）/ 'intent'（意图网络权重，供 intent-exec 评估）。
-// goal-nn 卡 A2/A5（2026-08-30，用户指令"不同实验并行"）：同一 kind 升级为按 sha 的
-// 多桶 LRU——不同训练流（A2 三臂 / A4+A5 消融）各有自己的权重 sha，共享同一节点池
-// 时按 (kind, wver) 精确取桶，不再互相 409 顶掉对方的权重。'intent'/'goal' 的
-// "最新桶"语义由 latestWeightsOfKind() 保持（评估类调用方不受影响）。
-// 64：三训练流并发时每轮各产生 1 个新 sha（8 → 慢节点滞后 2–3 轮就被挤掉 ⇒
-// 永远 409，2026-08-30 实测）。单桶 ~0.5MB，64 桶 ≈ 32MB 内存/磁盘，可忽略。
-const WEIGHT_BUCKETS_PER_KIND = 64
-// v5（2026-09-18 多课程）：键从 `kind` 改为 **(course, kind)**（见 weight-buckets.ts）。
-// 为什么要改：5 门课每轮各出一个新 sha，全挤进同一个 `rollout` 桶 ⇒ 64 桶被 5 门课
-// 分着用，历史深度从 64 掉到 ~13 轮；再叠加「慢节点落后几轮才回来取」，撞上驱逐就是
-// `409 wver not cached here`（那一局作废）。分桶后每门课各自拥有完整历史。
-// 另一条要求（用户 2026-09-18：「避免同一份权重多次传递」）：新增 `GET /v1/weights`
-// 预检——调用方先问「你有这个 sha 吗」，命中就不再上传体（~0.5MB/轮/节点）。
-const weightsByBucket: Map<string, Map<string, WeightsState>> = new Map()
-
-/** 权重文件基名（**单一来源**：POST 落盘、磁盘回查、retention 清理必须同名）。 */
-export function weightFileBase(kind: string, sha: string): string {
-  return `weights-${kind}-${sha.slice(0, 16)}.json`
-}
-
-/** kind 合法性（kind 直接进文件名 ⇒ 防路径穿越）。 */
-export function kindOk(kind: string): boolean {
-  return /^[a-z][a-z0-9_-]{0,31}$/.test(kind)
-}
-
-/** 键合法性（kind 进文件名 + sha 必须是全量 64 hex）。 */
-export function weightsKeyOk(kind: string, sha: string): boolean {
-  return kindOk(kind) && /^[0-9a-f]{64}$/.test(sha)
-}
-
-/**
- * 磁盘回查（2026-09-19，用户指令「让节点侧的权重查找在内存桶未命中时回查磁盘」）。
- *
- * 为什么必须有：`/v1/task` 只查内存桶（`weightsOf`）。agent 一重启内存桶就空了，而权重
- * 文件仍在 `WORK_DIR`（boot 收敛只按 kind 留最新 KEEP 份）⇒ 节点对**盘上就有的**权重答
- * 409「wver not cached here」，客户端只能靠 409 自愈重发兜（每节点每次重启白传一份）。
- * 文件名里的 sha 前缀只有 16 hex、**不足以判定内容**，故此处按字节重算 sha256 全量比对
- * ——不符即视为未命中（坏/被截断的文件留给 sweep 收拾）。
- *
- * `dir` 仅为单测注入隔离目录；生产调用走缺省 `WORK_DIR`。
- */
-export function readWeightsFile(
-  kind: string,
-  sha: string,
-  dir: string = WORK_DIR,
-): WeightsState | null {
-  if (!weightsKeyOk(kind, sha)) return null
-  const file = path.join(dir, weightFileBase(kind, sha))
-  try {
-    const bytes = fs.readFileSync(file)
-    if (new Bun.CryptoHasher('sha256').update(bytes).digest('hex') !== sha) return null
-    // iterId 只在 POST 时记账（无消费方）——回查来的权重没有它，置空。
-    return { sha, iterId: '', file }
-  } catch {
-    return null
-  }
-}
-
-/** 桶满驱逐最旧（POST 落盘与磁盘回查共用）。文件尽力删（忙时留给 retention 扫）。 */
-function evictWeightBucket(bucket: Map<string, WeightsState>): void {
-  while (bucket.size > WEIGHT_BUCKETS_PER_KIND) {
-    const oldestSha = bucket.keys().next().value as string
-    const oldest = bucket.get(oldestSha)
-    bucket.delete(oldestSha)
-    if (oldest) {
-      try {
-        fs.rmSync(oldest.file, { force: true })
-      } catch {
-        /* in-flight game holds the handle — best effort */
-      }
-    }
-  }
-}
+// v3.7+ 权重桶已迁至 ./agent/weights（W3-3）：入口只保留同名导出以稳定旧消费方。
+// 多课程/多训练流的 (course, kind) 分桶、磁盘回查、retention 都在 store 内。
+export {
+  WEIGHT_BUCKETS_PER_KIND,
+  weightFileBase,
+  kindOk,
+  weightsKeyOk,
+  readWeightsFile,
+  weightsCachedInBucket,
+} from './agent/weights'
 
 /**
  * 权重查找（内存桶 → 磁盘回查）；`course` = 本局属于哪门课（空串 = 旧单课程桶）。
@@ -723,78 +652,8 @@ function evictWeightBucket(bucket: Map<string, WeightsState>): void {
  * 而文件仍在 WORK_DIR ⇒ 旧实现会把**盘上就有的**权重答 409，客户端白传一份）。
  * `dir` 仅供单测注入隔离目录（生产走缺省 WORK_DIR）。
  */
-export function weightsOf(
-  kind: string,
-  wver: string,
-  course = '',
-  dir: string = WORK_DIR,
-): WeightsState | null {
-  const hit = findSha(weightsByBucket, course, kind, wver)
-  if (hit) return hit
-  // 未命中 → 回查磁盘（重启后内存桶为空、文件还在）；命中即回填桶，后续任务零额外开销。
-  const fromDisk = readWeightsFile(kind, wver, dir)
-  if (!fromDisk) return null
-  const bkey = bucketKey(course, kind)
-  let target = weightsByBucket.get(bkey)
-  if (!target) {
-    target = new Map()
-    weightsByBucket.set(bkey, target)
-  }
-  target.set(wver, fromDisk)
-  evictWeightBucket(target)
-  console.log(
-    `[sampler-agent] weights[course=${course || '-'} kind=${kind}] rehydrated ` +
-      `${wver.slice(0, 12)}… from disk (in-memory bucket was empty — agent restarted)`,
-  )
-  return fromDisk
-}
-
-/** 探针纯函数（单测共用）：该 kind 桶是否已持有 sha。 */
-export function weightsCachedInBucket(
-  bucket: Map<string, unknown> | undefined,
-  sha: string,
-): boolean {
-  return Boolean(sha) && (bucket?.has(sha) ?? false)
-}
-
-/**
- * 磁盘上的「最新一份」该 kind 权重（2026-09-19，覆盖 intent/goal 评估的另一类重启 409）。
- *
- * 语义对齐内存桶：POST 顺序 = 「最后一个 set 的为最新」；重启后内存桶空了，只能按文件 mtime 取最新
- *（POST 会写文件 ⇒ 顺序基本一致；命中 kept 不重写时 mtime 可能偏旧，属可接受近似）。文件名只有 16 hex
- * 前缀 ⇒ 逐候选**按字节重算 sha256**，并要求 sha 前 16 hex 与文件名一致（改名/损坏的文件跳过，留给 sweep）。
- */
-function latestWeightsOnDisk(kind: string, dir: string): WeightsState | null {
-  if (!kindOk(kind)) return null
-  let names: string[]
-  try {
-    names = fs.readdirSync(dir)
-  } catch {
-    return null
-  }
-  const re = new RegExp(`^weights-${kind}-([0-9a-f]{16})\\.json$`)
-  const cands: { file: string; prefix: string; mtimeMs: number }[] = []
-  for (const n of names) {
-    const m = re.exec(n)
-    if (!m) continue
-    const file = path.join(dir, n)
-    try {
-      cands.push({ file, prefix: m[1], mtimeMs: fs.statSync(file).mtimeMs })
-    } catch {
-      /* 并发删除 — 跳过该候选 */
-    }
-  }
-  if (cands.length > 1) cands.sort((a, b) => b.mtimeMs - a.mtimeMs) // 空/单元素不 sort
-  for (const c of cands) {
-    try {
-      const sha = new Bun.CryptoHasher('sha256').update(fs.readFileSync(c.file)).digest('hex')
-      if (sha.slice(0, 16) !== c.prefix) continue
-      return { sha, iterId: '', file: c.file }
-    } catch {
-      /* 读不到 — 试下一个候选 */
-    }
-  }
-  return null
+export function weightsOf(kind: string, wver: string, course = '', dir: string = WORK_DIR) {
+  return weights.get(kind, wver, course, dir)
 }
 
 /**
@@ -806,27 +665,8 @@ function latestWeightsOnDisk(kind: string, dir: string): WeightsState | null {
  *
  * `dir` 仅供单测注入隔离目录。
  */
-export function latestWeightsOfKind(kind: string, dir: string = WORK_DIR): WeightsState | null {
-  const latest = latestOfKind(weightsByBucket, kind)
-  if (latest) return latest
-  const fromDisk = latestWeightsOnDisk(kind, dir)
-  if (!fromDisk) return null
-  // 盘上文件名不含课程 ⇒ 回填「旧单课程桶」（findSha 的第三跳按 kind 扫全部桶，仍能命中）
-  const bkey = bucketKey('', kind)
-  let target = weightsByBucket.get(bkey)
-  if (!target) {
-    target = new Map()
-    weightsByBucket.set(bkey, target)
-  }
-  if (!target.has(fromDisk.sha)) {
-    target.set(fromDisk.sha, fromDisk)
-    evictWeightBucket(target)
-  }
-  console.log(
-    `[sampler-agent] weights[${kind}] rehydrated latest ${fromDisk.sha.slice(0, 12)}… from disk` +
-      ' (in-memory bucket was empty — agent restarted)',
-  )
-  return fromDisk
+export function latestWeightsOfKind(kind: string, dir: string = WORK_DIR) {
+  return weights.latest(kind, dir)
 }
 /** authKey（惰性）：**不在模块顶层生成**——单测/诊断工具 import 本模块不该往
  *  `sampler/agent.auth` 写秘密文件（导入副作用，2026-10-20 与工作目录扫掠同批清理）。 */
@@ -849,8 +689,7 @@ function sweepWorkdirAtBoot(): void {
   try {
     sweepWorkdir()
     const swept = workdirBefore - fs.readdirSync(WORK_DIR).length
-    if (swept > 0)
-      console.log(`[sampler-agent] workdir swept @boot (${swept} stale entries removed)`)
+    if (swept > 0) log(`[sampler-agent] workdir swept @boot (${swept} stale entries removed)`)
   } catch {
     /* best effort */
   }
@@ -869,103 +708,25 @@ function diskFreeMB(): number | null {
 }
 
 // ---------------- 磁盘水位（plan/self-node-disk-alert） ----------------
+// 分级/准入/阈值/档位记忆已迁至 ./agent/disk（W3-5）；入口保留同名导出以稳定旧消费方。
+export {
+  DISK_FLOOR_MB,
+  DISK_WARN_MB,
+  DISK_HYST_MB,
+  classifyDiskFree,
+  createDiskMonitor,
+  decideTaskAdmission,
+  type DiskLevel,
+} from './agent/disk'
 
-/** 拒收地板：低于它，agent 拒绝接受任何作业（HTTP 503）。**值冻结**。
- *
- *  §4.1 的否决（2026-10-09）：实测训练中盘会长期停在 1.2–1.8 GB（Oct8 08:13→09:44 横跨 1.5h），
- *  把地板抬到 4–5 GB = 节点在几乎全部训练时段拒收一切作业，比故障更糟。
- *  守门用例：`decideTaskAdmission(3000) === 'accept'`（tests/agent/disk-level.test.ts）。 */
-export const DISK_FLOOR_MB = 2048
-/** 预警档：低于它只是**告诉操作员**（dashboard 告警坞），agent 照常收活。
- *  4096 距地板 ≈10h（实测排水 ≈205 MB/h），且高于健康水位（4.5–4.9 GB）⇒ 不会常亮。 */
-export const DISK_WARN_MB = 4096
-/** 回差：入档用严格 `<`、出档要 `>= 阈值 + 回差` ⇒ 阈值附近不抖振（512 MB ≈ 2.5h 排水量）。 */
-export const DISK_HYST_MB = 512
-
-/** **生效阈值**（2026-11-14，plan/node-throughput-and-keepalive P3）：默认 = 上面两个冻结常量，
- *  可被 `--disk-floor-mb` / `--disk-warn-mb` 覆盖（rollout_node 从 `CFG.disk_floor_mb` 透传）。
- *  `ping`/`status` 回显与 `/v1/task` 的拒收门都读**这两个值**，不再直读常量——否则控制台看到
- *  的阈值和真正生效的阈值会不是一回事。
- *  范围校验（响亮失败）：floor ∈ [512, 65536]、warn ≥ floor + 512。 */
-// `??` 而不是 `||`：手工传 `--disk-floor-mb abc` ⇒ NaN ⇒ 下面的范围校验会响亮失败，
-// 而不是静默退回默认值（「阈值填坏了」必须在启动时就看见）。
-let diskFloorMb = diskFloorOverride ?? DISK_FLOOR_MB
-let diskWarnMb = diskWarnOverride ?? DISK_WARN_MB
-if (!(diskFloorMb >= 512 && diskFloorMb <= 65536)) {
-  console.error(`[sampler-agent] --disk-floor-mb 需在 [512, 65536]，收到 ${diskFloorMb}`)
-  process.exit(2)
-}
-if (!(diskWarnMb >= diskFloorMb + DISK_HYST_MB)) {
-  console.error(
-    `[sampler-agent] --disk-warn-mb 需 ≥ floor+${DISK_HYST_MB}（floor=${diskFloorMb}），收到 ${diskWarnMb}`,
-  )
-  process.exit(2)
-}
 /** 生效值（观测/测试用；agent 是单实例进程，启动后不变）。 */
 export function diskThresholds(): { floorMB: number; warnMB: number } {
-  return { floorMB: diskFloorMb, warnMB: diskWarnMb }
+  return diskMonitor.thresholds()
 }
-
-/** 磁盘档位（wire 契约；dashboard 侧同口径类型见 `web/view/console-types.ts::DiskLevel`）。 */
-export type DiskLevel = 'ok' | 'warn' | 'critical'
-
-/** 分级（纯函数）。入参 `prevLevel` = 上一次档位（回差需要；agent 进程内记忆，重启后从 `ok` 重算）。
- *
- *  ★ 回差只做**防抖**：档位里的 `critical` **不等于**「正在拒收」——回差带 `[floor, floor+hyst)` 里
- *  agent 照常收活（门是 `free < DISK_FLOOR_MB`）。"已在拒收作业"类后果句**只能由数字判**
- *  （`freeMB < diskFloorMB`），不得由档位推（plan §4.2-F3）。 */
-export function classifyDiskFree(
-  freeMB: number,
-  prevLevel: DiskLevel,
-  opts: { floor?: number; warn?: number; hyst?: number } = {},
-): DiskLevel {
-  const floor = opts.floor ?? DISK_FLOOR_MB
-  const warn = opts.warn ?? DISK_WARN_MB
-  const hyst = opts.hyst ?? DISK_HYST_MB
-  if (freeMB < (prevLevel === 'critical' ? floor + hyst : floor)) return 'critical'
-  return freeMB < (prevLevel === 'ok' ? warn : warn + hyst) ? 'warn' : 'ok'
-}
-
-/** 作业准入（纯函数）：拒收地板的**唯一判据**。
- *
- *  抽出来是为了可测：`/v1/task` 里的 free 来自真实 `statfsSync`，测试注不进去，
- *  而「地板不得被抬高」这条恰恰是本案最重要的守门（plan §6-W-A / §11-F5）。 */
-export function decideTaskAdmission(
-  freeMB: number | null,
-  floor = DISK_FLOOR_MB,
-): 'accept' | 'low-disk' {
-  return freeMB !== null && freeMB < floor ? 'low-disk' : 'accept'
-}
-
-/** 档位记忆（模块级：agent 是单实例进程，档位是**当前事实**不是持久状态）——
- *  只服务回差；`diskLevelSince` 只在**换档**时刷新，它是告警坞 ack 的事件身份（plan §4.5-F2：
- *  纯档位键会被只增不减的本地 ack 表永久吃掉，回到 ok 后再跌破必须能重弹）。 */
-let diskLevel: DiskLevel = 'ok'
-let diskLevelSince = 0
 
 /** ping/status 共用的磁盘事实（两处**同源同拍**；不可知时 `level=null` 而不是编一个档位）。 */
 function diskReport(): DiskSnapshot {
-  const free = diskFreeMB()
-  if (free === null)
-    return {
-      diskFreeMB: null,
-      diskLevel: null,
-      diskWarnMB: diskWarnMb,
-      diskFloorMB: diskFloorMb,
-      diskLevelSince: null,
-    }
-  const next = classifyDiskFree(free, diskLevel, { floor: diskFloorMb, warn: diskWarnMb })
-  if (next !== diskLevel) {
-    diskLevel = next
-    diskLevelSince = Date.now()
-  }
-  return {
-    diskFreeMB: free,
-    diskLevel,
-    diskWarnMB: diskWarnMb,
-    diskFloorMB: diskFloorMb,
-    diskLevelSince,
-  }
+  return diskMonitor.report()
 }
 
 /** 两路由共享的基础事实（每请求构造一次；`diskReport()` 仍是一处单点）。 */
@@ -1001,9 +762,7 @@ function agentFacts(): AgentFacts {
  */
 function sweepWorkdir(nowMs = Date.now()): void {
   try {
-    const live = new Set<string>()
-    for (const bucket of weightsByBucket.values())
-      for (const ws of bucket.values()) live.add(path.basename(ws.file))
+    const live = weights.liveFiles()
     const names = fs
       .readdirSync(WORK_DIR)
       .filter(
@@ -1138,24 +897,23 @@ async function runInstanceGuard(): Promise<void> {
     handoffBootId: process.env[HANDOFF_BOOTID_ENV] ?? null,
   })
   if (verdict.action === 'refuse') {
-    console.error(`[sampler-agent] refusing to start: ${verdict.reason}`)
+    logErr(`[sampler-agent] refusing to start: ${verdict.reason}`)
     process.exit(REFUSE_EXIT_CODE)
   }
   rt.instanceGuard = instanceGuardOf(verdict.action)
   // 接管既有事实（交接 child / 陈旧残留 / 显式 --takeover）：先清旧锁再原子抢占。
   if (cliTakeover || verdict.action !== 'serve') removeInstanceLock()
   if (!acquireInstanceLock()) {
-    console.error(
+    logErr(
       `[sampler-agent] refusing to start: another instance won the lock race (${LOCK_PATH})` +
         ` — 停掉既有实例后重启本进程；确认强接管请用 --takeover`,
     )
     process.exit(REFUSE_EXIT_CODE)
   }
-  console.log(`[sampler-agent] instance guard: ${verdict.action} (${verdict.reason})`)
+  log(`[sampler-agent] instance guard: ${verdict.action} (${verdict.reason})`)
 }
 
 // ---------------- game execution ----------------
-let gameSeq = 0
 
 /** 结果容器：gzip(JSON {manifest, files:{name:base64}})——TS/Python 双语契约，见 common/distribution.py。 */
 export function packContainer(
@@ -1281,7 +1039,7 @@ function persistSpawn(plan: LaunchPlan): PoolWorker | null {
       }
       // 正常关池（SIGTERM idle / restart）不刷屏；busy 中途被杀或异常退出才留痕
       if (w.busy || (code !== 0 && code !== null) || signal != null) {
-        console.log(
+        log(
           `[sampler-agent] persist worker closed code=${code} signal=${signal} (was busy=${w.busy})` +
             (w.errTail ? ` stderr=${w.errTail.slice(-600)}` : ''),
         )
@@ -1301,9 +1059,9 @@ function persistSpawn(plan: LaunchPlan): PoolWorker | null {
  * 那才证明是池这一路（worker 挂了 / 与一次性结论不一致），而不是这一局的任务/数据有问题。
  */
 function notePoolFailure(): void {
-  persistBreaker = notePersistAttempt(persistBreaker, 'failed', Date.now())
-  if (persistBreaker.stopped)
-    console.log(
+  breaker.value = notePersistAttempt(breaker.value, 'failed', Date.now())
+  if (breaker.value.stopped)
+    log(
       `[sampler-agent] persist worker 连败 ${PERSIST_DISABLE_STREAK} 次 → 停补位` +
         `（暖 worker 继续服务；${PERSIST_REARM_MS / 1000}s 后放一次探针）`,
     )
@@ -1353,7 +1111,7 @@ function reapIdleWorkers(nowMs = Date.now()): number {
   const targets = idx.map((i) => persistPool[i]).filter((w): w is PoolWorker => w !== undefined)
   for (const w of targets) recyclePersistWorker(w)
   if (targets.length > 0)
-    console.log(
+    log(
       `[sampler-agent] persist worker reaped ×${targets.length} ` +
         `(idle≥${Math.round(poolIdleMs / 1000)}s, floor=${floor}, pool=${persistPool.length})`,
     )
@@ -1369,13 +1127,13 @@ function reapIdleWorkers(nowMs = Date.now()): number {
  *  窗口 30 分钟、行形状与 `/v1/status.outputLine` **同一份实现**（`output-window.ts`）：云机侧
  *  （`rollout_node.py`）直接原样上屏，两份日志逐字相同才好对账。
  */
-export function startOutputTicker(): void {
+export function startOutputTicker(say: (line: string) => void = log): void {
   const t = setInterval(() => {
     try {
-      console.log(
+      say(
         `[sampler-agent] 近30min产出 ${formatOutputLine(currentOutputWindow(), {
           inflight: inflight.size,
-          total: gamesDoneTotal,
+          total: rt.gamesDoneTotal,
           failedRecent: failedTasks.size,
         })}`,
       )
@@ -1455,7 +1213,7 @@ async function prewarmPersistPool(): Promise<void> {
     // 2026-09-28 上机实测（推上去的 `export-rl-rollout.ts` 引了设备上不存在的模块）：每个 worker
     // 活 ~7.5s 就 code=1，重试把 180s 预算耗光才 bind —— 那段时间节点**既没上线也没预热**。
     if (dry >= PREWARM_DRY_LIMIT) {
-      console.log(
+      log(
         `[sampler-agent] persist prewarm 中止：连续 ${dry} 个 worker 起不来（入口坏？）—— 本轮走一次性 spawn`,
       )
       break
@@ -1473,7 +1231,7 @@ async function prewarmPersistPool(): Promise<void> {
     await new Promise((r) => setTimeout(r, PREWARM_GAP_MS))
   }
   if (spawned > 0)
-    console.log(
+    log(
       `[sampler-agent] persist prewarm: ${ready}/${spawned} worker(s) ready — ` +
         `${PERSIST_SERVE_ENTRY}（同质，按每行 mode 分派）(${Date.now() - t0}ms)`,
     )
@@ -1505,12 +1263,10 @@ async function runViaPersistWorker(
     // 池满 = 纯背压（协调器并发门可能 > workers，eval 与 rollout 共池）⇒ busy，不是失败。
     if (persistPool.length >= workers) return { outcome: 'busy', worker: null }
     // 熔断/半开冷却 = 停补位：暖 worker 照常服务，只是这一波不再新建。
-    if (!persistSpawningAllowed(persistBreaker, Date.now()))
-      return { outcome: 'busy', worker: null }
+    if (!persistSpawningAllowed(breaker.value, Date.now())) return { outcome: 'busy', worker: null }
     w =
       persistSpawn(rolloutRunner().launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY])) ?? undefined
-    if (w)
-      console.log(`[sampler-agent] persist worker spawned (${path.basename(PERSIST_SERVE_ENTRY)})`)
+    if (w) log(`[sampler-agent] persist worker spawned (${path.basename(PERSIST_SERVE_ENTRY)})`)
   }
   if (!w) return { outcome: 'failed', worker: null }
   w.busy = true
@@ -1837,7 +1593,7 @@ async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buf
   // T7.2：kind='goal' 且 mode='rollout' → export-goal-rollout.ts（goal 承诺步采样）。
   // 心跳承诺期经 URL 参数 heartbeat 透传（缺省 240）；--coarse 由 URL 参数 goalCoarse=1。
   const isGoalRollout = kind === 'goal' && !isEval
-  const seq = ++gameSeq
+  const seq = ++rt.gameSeq
   const gameDir = path.join(WORK_DIR, `game-${process.pid}-${seq}`)
   // 单线程事件循环服务里不做同步 FS：慢盘 / 挂载点抖动会卡住所有在飞请求
   // （docs/nn/runtime-opt.md 记过挂载点挂住导致整轮拒收）。
@@ -2041,12 +1797,12 @@ async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buf
       if (signal?.aborted) throw new Error('task cancelled')
     }
     if (attempt === 'ok') {
-      persistBreaker = notePersistAttempt(persistBreaker, 'ok', Date.now())
+      breaker.value = notePersistAttempt(breaker.value, 'ok', Date.now())
       runner.noteSuccess(plan.engine)
       packBuf = await fs.promises.readFile(packFile)
     } else if (attempt === 'busy') {
       // 背压显式入账（状态不变）：旧实现把「池满」也算失败，3 连就把池永久关掉。
-      persistBreaker = notePersistAttempt(persistBreaker, 'busy', Date.now())
+      breaker.value = notePersistAttempt(breaker.value, 'busy', Date.now())
     }
     if (!packBuf) {
       // ---- 一次性 spawn（默认路径 / 长驻不可用或失败时的兜底）----
@@ -2079,7 +1835,7 @@ async function runGame(req: TaskRequest, opts: TaskRunOptions = {}): Promise<Buf
         // 于是一条缺参数的请求会让节点白付一次冷启：a95 实测 7–8s/条 vs 热池 1.4s/条）。
         // 显式记一笔 taskErr（状态不变）只是让「为什么没动池的账」在代码里读得出来。
         if (attempt === 'taskErr')
-          persistBreaker = notePersistAttempt(persistBreaker, 'taskErr', Date.now())
+          breaker.value = notePersistAttempt(breaker.value, 'taskErr', Date.now())
         throw new Error(`${scriptName} exited ${rc}: ${summarizeChildFailure(tail)}`)
       }
 
@@ -2124,25 +1880,11 @@ const admission = createAdmission({
   waitMs: admissionWaitMs,
 })
 
-/** Buffer → BodyInit 的**零拷贝视图**：TS 的 `BodyInit` 只接受
- * `ArrayBufferView<ArrayBuffer>`，而 Node `Buffer` 的泛型是 `ArrayBufferLike`，
- * 直接传会 TS2345；`new Uint8Array(buf)` 虽能过检但会整包复制一次。 */
-function bodyView(buf: Buffer): BodyInit {
-  return new Uint8Array(buf.buffer as ArrayBuffer, buf.byteOffset, buf.byteLength)
-}
-
-function jsonResponse(obj: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(obj), {
-    status,
-    headers: { 'Content-Type': 'application/json', ...headers },
-  })
-}
-
 /** 准入失败：**body/状态码逐字节不变**（协调器按 503 + Retry-After 判瞬断背压），
  *  只在真的排过队时留一行——池被压住的原因应该看得见。 */
 function admissionBusy(waitedMs: number): Response {
   if (waitedMs >= 1000)
-    console.log(
+    log(
       `[sampler-agent] admission busy after ${waitedMs}ms ` +
         `(active=${admission.active()}/${workers}, waiting=${admission.waiting()}, ` +
         `timedOut=${admission.counters().timedOut})`,
@@ -2211,7 +1953,7 @@ export function serveResult(key: string, buf: Buffer): Buffer {
  */
 function recordSuccess(key: string, req: TaskRequest, buf: Buffer): Buffer {
   const served = serveResult(key, buf)
-  gamesDoneTotal++
+  rt.gamesDoneTotal++
   gamesDoneByIter.set(req.iterId, (gamesDoneByIter.get(req.iterId) ?? 0) + 1)
   noteTaskOutput(req.mode, req.iterId, true)
   return served
@@ -2227,7 +1969,7 @@ function recordFailure(
   const msg = e instanceof Error ? e.message : String(e)
   noteTaskOutput(req.mode, req.iterId, false)
   if (opts.storeForPoll) failedTasks.set(key, msg.slice(0, 600))
-  lastError = `${new Date().toISOString()} s${req.stage}/seed${req.seed}: ${msg}`
+  rt.lastError = `${new Date().toISOString()} s${req.stage}/seed${req.seed}: ${msg}`
   return msg
 }
 
@@ -2243,7 +1985,7 @@ function beginTask(key: string, req: TaskRequest): void {
     .catch((e: unknown) => {
       if (task.signal.aborted) return
       const msg = recordFailure(key, req, e, { storeForPoll: true })
-      console.error(
+      logErr(
         `[sampler-agent] task FAILED key=${key} stage=${req.stage} seed=${req.seed} ` +
           `msg=${msg} failedTasks.size=${failedTasks.size}`,
       )
@@ -2323,7 +2065,7 @@ async function handle(req: Request): Promise<Response> {
     }
     const actualSha = new Bun.CryptoHasher('sha256').update(weightsBytes).digest('hex')
     if (actualSha !== claimedSha) {
-      rejectedCount++
+      rt.rejectedCount++
       return jsonResponse({ error: `sha mismatch: header=${claimedSha} actual=${actualSha}` }, 400)
     }
     // v3.7 kind 分桶（'intent' 供 intent-exec 评估）；v5（2026-09-18）**再按课程分桶**：
@@ -2332,27 +2074,18 @@ async function handle(req: Request): Promise<Response> {
     const course = req.headers.get('x-course') ?? ''
     // 这里**不再**有「按 x-kind 补位换腿」（2026-09-28 同质化删掉）：池里的 worker 都能跑任意
     // mode，收到哪个 kind 都无需重铺——预告这一波要什么已不再影响池的形状。
-    const bkey = bucketKey(course, kind)
-    let bucket = weightsByBucket.get(bkey)
-    if (!bucket) {
-      bucket = new Map()
-      weightsByBucket.set(bkey, bucket)
-    }
-    if (bucket.has(actualSha)) return jsonResponse({ ok: true, cache: 'kept', course }, 204)
     // 多桶（v4.1）：新 sha 追加进该 kind 的桶组。结果缓存按 iterId 天然分命名空间
     //（不同训练流互不可见），整池清除会把其它训练流在飞结果顶掉——不再全清。
-    const wfile = path.join(WORK_DIR, weightFileBase(kind, actualSha))
-    fs.writeFileSync(wfile, weightsBytes)
-    bucket.set(actualSha, { sha: actualSha, iterId, file: wfile })
-    // 该 kind 桶数超限 → 驱逐最旧（与磁盘回查共用，见 evictWeightBucket）
-    evictWeightBucket(bucket)
+    const stored = weights.put(kind, actualSha, weightsBytes, iterId, course)
+    if (stored.cache === 'kept') return jsonResponse({ ok: true, cache: 'kept', course }, 204)
+    // 该 kind 桶数超限 → 驱逐最旧（与磁盘回查共用）
     sweepWorkdir()
-    console.log(
+    log(
       `[sampler-agent] weights[course=${course || '-'} kind=${kind}] ` +
-        `switched -> ${actualSha.slice(0, 12)}… (buckets=${bucket.size})`,
+        `switched -> ${actualSha.slice(0, 12)}… (buckets=${stored.bucketSize})`,
     )
     // 状态变更触发（清场）：带 JSON body，返回 200（204 不应带 body，HTTP 语义）
-    return jsonResponse({ ok: true, cache: 'purged', course, bucket: bucket.size }, 200)
+    return jsonResponse({ ok: true, cache: 'purged', course, bucket: stored.bucketSize }, 200)
   }
 
   // ---- 权重预检（2026-09-18 多课程）：“你有这个 sha 吗” ----
@@ -2435,7 +2168,7 @@ async function handle(req: Request): Promise<Response> {
       if (pullBranch) {
         const r = runGitPull(pullBranch)
         if (r.changed)
-          console.log(
+          log(
             `[sampler-agent] restart-pull ${r.branch} ${r.oldSha.slice(0, 8)} -> ${r.newSha.slice(0, 8)}`,
           )
       }
@@ -2458,7 +2191,7 @@ async function handle(req: Request): Promise<Response> {
           // 这里绝不能再 spawn detached child，否则 child 与 supervisor 的新进程会抢端口/锁。
           killPersistPool()
           setTimeout(() => {
-            console.log(
+            log(
               `[sampler-agent] restarting under supervisor (exit ${SUPERVISED_RESTART_EXIT_CODE})`,
             )
             process.exit(SUPERVISED_RESTART_EXIT_CODE)
@@ -2483,12 +2216,12 @@ async function handle(req: Request): Promise<Response> {
           } catch {
             /* best effort */
           }
-          console.log(
+          log(
             `[sampler-agent] restart: parent pid ${process.pid} -> child pid ${child.pid} ` +
               `(彻底停止请 kill ${child.pid}，或 kill \`cat ${path.join(WORK_DIR, 'agent-child.pid')}\`)`,
           )
         } catch (e) {
-          console.error(
+          logErr(
             `[sampler-agent] restart spawn failed: ${e instanceof Error ? e.message : String(e)}`,
           )
           rt.restartPending = false // 不退出，保持旧实例存活
@@ -2500,7 +2233,7 @@ async function handle(req: Request): Promise<Response> {
         // 并把没人消费的 game-* 目录留在盘上。这里显式收池：重启语义 = 旧代码立即退场。
         killPersistPool()
         setTimeout(() => {
-          console.log(`[sampler-agent] restarting (exit)`)
+          log(`[sampler-agent] restarting (exit)`)
           process.exit(0)
         }, delayMs)
       })
@@ -2558,26 +2291,20 @@ async function handle(req: Request): Promise<Response> {
     const key = taskKeyOf(taskKeyPartsOf(taskReq))
     const cached = rt.cache.get(key)
     if (cached) {
-      return new Response(bodyView(cached), {
-        headers: { 'Content-Type': 'application/octet-stream' },
-      })
+      return binaryResponse(cached)
     }
 
     // v3.6 异步模式（plan/distributed-rollout.md §4.2）：带 x-async:1 的提交立即返回
     // 202+token，游戏后台执行，trainer 轮询 /v1/result 取包。同 key 在跑 → 幂等回同一
     // token（不重复 spawn）；旧 trainer 不发此头，走下方同步流式路径，行为不变。
     if (req.headers.get('x-async') === '1') {
-      if (inflight.has(key)) return jsonResponse({ status: 'running', token: key }, 202)
-      const noticed = await admit(req.signal)
-      if (noticed) return noticed
-      // 排队期间同键可能已经被别的人开跑（`await` 打开了窗口，旧实现没有）：
-      // 幂等回 running 并**归还槽位**（否则这条重复请求白占一个池槽到收工）。
-      if (inflight.has(key)) {
-        admission.release()
-        return jsonResponse({ status: 'running', token: key }, 202)
-      }
-      beginTask(key, taskReq)
-      return jsonResponse({ status: 'accepted', token: key }, 202)
+      // 202/running/accepted 的状态码与 body 由纯路由模块生产（HTTP 集成测试同源）。
+      return acceptAsyncTask(key, req, {
+        isRunning: (k) => inflight.has(k),
+        admit,
+        begin: (k) => beginTask(k, taskReq),
+        release: () => admission.release(),
+      })
     }
 
     const noticed = await admit(req.signal)
@@ -2619,7 +2346,7 @@ async function handle(req: Request): Promise<Response> {
               return
             }
             recordFailure(key, taskReq, e, { storeForPoll: false })
-            console.error(`[sampler-agent] task failed: ${lastError}`)
+            logErr(`[sampler-agent] task failed: ${rt.lastError}`)
             controller.error(e instanceof Error ? e : new Error(String(e)))
           })
           .finally(() => {
@@ -2639,47 +2366,13 @@ async function handle(req: Request): Promise<Response> {
   // v3.6 异步模式取包端点：200=容器就绪 | 202=仍在跑 | 500=局失败（登记一次性消费）
   // | 404=无此任务（重启/跨轮清场后过期，trainer 应重新提交）。
   if (req.method === 'GET' && url.pathname === '/v1/result') {
-    const iterId = url.searchParams.get('iterId') ?? ''
-    const stage = parseInt(url.searchParams.get('stage') ?? '', 10)
-    const seed = parseInt(url.searchParams.get('seed') ?? '', 10)
-    if (!iterId || !Number.isInteger(stage) || !Number.isInteger(seed))
-      return jsonResponse({ error: 'missing/invalid query params' }, 400)
-    // 与提交端同 key 配方；轮询端 mapper 保留既有原始字节语义（含 replanTicks 差异）。
-    const pollParts = pollTaskKeyParts(url.searchParams)
-    const key = taskKeyOf(pollParts)
-    const cached = rt.cache.get(key)
-    if (cached) {
-      return new Response(bodyView(cached), {
-        headers: { 'Content-Type': 'application/octet-stream' },
-      })
-    }
-    const failed = failedTasks.get(key)
-    if (failed !== undefined) {
-      failedTasks.delete(key)
-      return jsonResponse({ error: failed }, 500)
-    }
-    const running = inflight.get(key)
-    if (running && !running.cancelled)
-      return jsonResponse(
-        { status: 'running', elapsedSec: +((Date.now() - running.startedAt) / 1000).toFixed(1) },
-        202,
-      )
-    // 404 调试：D14 courseFp 类问题——轮询高峰不刷屏，30s 窗口内只打首条+汇总
-    const nowMs = Date.now()
-    if (nowMs - missLogWindowAt >= 30_000) {
-      console.log(
-        `[sampler-agent] /v1/result MISS key=${key} iterId=${iterId} ` +
-          `stage=${stage} seed=${seed} mode=${pollParts.mode} kind=${pollParts.kind} ` +
-          `sjHash=${pollParts.sjHash} courseFp=${pollParts.courseFp} ` +
-          `resultCache.size=${rt.cache.stats().items} failedTasks.size=${failedTasks.size} inflight.size=${inflight.size}` +
-          (missLogSuppressed > 0 ? ` suppressed=${missLogSuppressed}` : ''),
-      )
-      missLogWindowAt = nowMs
-      missLogSuppressed = 0
-    } else {
-      missLogSuppressed++
-    }
-    return jsonResponse({ error: 'unknown task (expired/purged/restart)' }, 404)
+    return pollAsyncResult(url.searchParams, {
+      cache: rt.cache,
+      failedTasks,
+      inflight,
+      missLog: rt.missLog,
+      log,
+    })
   }
 
   if (req.method === 'GET' && url.pathname === '/v1/status') {
@@ -2693,12 +2386,12 @@ async function handle(req: Request): Promise<Response> {
         // 池可观测（2026-09-28）：预热/熔断排障——stopped=停补位中（暖 worker 仍在服务）
         persistPoolSize: persistPool.length,
         persistReady: persistPool.filter((w) => w.ready).length,
-        persistFailStreak: persistBreaker.streak,
-        persistStopped: persistBreaker.stopped,
+        persistFailStreak: breaker.value.streak,
+        persistStopped: breaker.value.stopped,
         // 空闲回收（2026-10-04）：floor 是夹取后的实际保底，idleMs=0 表示关闭
         persistFloor: Math.min(poolFloor, workers),
         persistIdleMs: poolIdleMs,
-        gamesDoneTotal,
+        gamesDoneTotal: rt.gamesDoneTotal,
         gamesDoneByIter: Object.fromEntries(gamesDoneByIter),
         // 最近 30 分钟产出（2026-10-18 用户指令）：结构给程序读（dashboard / 断言），
         // `outputLine` 是**同一份数字**的人读行——云机侧（rollout_node）直接原样上屏，
@@ -2706,7 +2399,7 @@ async function handle(req: Request): Promise<Response> {
         output: currentOutputWindow(),
         outputLine: formatOutputLine(currentOutputWindow(), {
           inflight: inflight.size,
-          total: gamesDoneTotal,
+          total: rt.gamesDoneTotal,
           failedRecent: failedTasks.size,
         }),
         inflight: [...inflight.entries()].map(([k, v]) => ({
@@ -2714,13 +2407,13 @@ async function handle(req: Request): Promise<Response> {
           ...v,
           elapsedSec: +((Date.now() - v.startedAt) / 1000).toFixed(1),
         })),
-        lastError,
+        lastError: rt.lastError,
         recentFailed: failedTasks.size,
         cacheHits: cacheStats.hits,
         cacheEvicted: cacheStats.evicted,
-        rejectedCount,
+        rejectedCount: rt.rejectedCount,
         // 取消总数（2026-12-06）：上一版只自增不读（`/v1/status` 唯一计数器出口）。
-        cancelledTotal,
+        cancelledTotal: rt.cancelledTotal,
         resultCache: { items: cacheStats.items, bytes: cacheStats.bytes },
       }),
     )
@@ -2742,22 +2435,22 @@ async function handle(req: Request): Promise<Response> {
 // ---------------- entry ----------------
 if (import.meta.main) {
   if (CLI_CONFIG.printCodeHash) {
-    console.log(computeCodeHash())
+    log(computeCodeHash())
     process.exit(0)
   }
   if (CLI_CONFIG.printCodeHashFiles) {
     // F4：TSV 报告（与 codehash-report.ts / common.codehash.code_hash_report() 同格式）。
-    // console.log 已被时间戳包装覆盖，用 process.stdout.write 保证输出可 diff。
+    // logger 会加时间戳前缀；F4 TSV 要走原始 stdout 才能与 Python 报告逐字节 diff。
     process.stdout.write(codeHashReport() + '\n')
     process.exit(0)
   }
   if (CLI_CONFIG.help) {
-    console.log(usage())
+    log(usage())
     process.exit(0)
   }
   // 只在真起服务时告警：bun test 的 argv 也含 --timeout/--parallel，不能在 import 时刷屏。
   if (CLI_CONFIG.unknown.length > 0) {
-    console.error(`[sampler-agent] 忽略未知参数: ${CLI_CONFIG.unknown.join(' ')}`)
+    logErr(`[sampler-agent] 忽略未知参数: ${CLI_CONFIG.unknown.join(' ')}`)
   }
   // boot 收敛（工作目录 + 旧权重 + 被强杀进程残留）：**只在本进程真的起服务时做**。
   // 必须在 runInstanceGuard **之前**——锁文件就住 WORK_DIR（目录得先存在）。
@@ -2775,7 +2468,7 @@ if (import.meta.main) {
   } catch {
     /* best effort：预热失败不影响服务 */
   }
-  console.log(
+  log(
     `[sampler-agent] listening on 0.0.0.0:${port} workers=${workers} cache=${(cacheMaxBytes / (1024 * 1024)).toFixed(0)}MB/${cacheMaxItems} ` +
       `codeHash=${memoizedCodeHash().slice(0, 12)}… agentVersion=${cachedGitShortHash()} cpus=${CPUS} ` +
       `rolloutEngine=${rolloutRunner().engine}${rolloutRunner().node ? ` (node ${rolloutRunner().node!.version})` : ''} ` +
@@ -2790,7 +2483,7 @@ if (import.meta.main) {
   // 重启交接的 detached 子进程又把服务拉起来"（2026-08-30 用户报告）。
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     process.on(sig, () => {
-      console.log(
+      log(
         `[sampler-agent] ${sig} received — exiting (pending child: ${rt.pendingChildPid ?? 'none'})`,
       )
       if (rt.restartPending && rt.pendingChildPid) {
@@ -2807,8 +2500,8 @@ if (import.meta.main) {
   }
   rt.activeServer = serveWithRetry(port, (req) =>
     handle(req).catch((e: unknown) => {
-      lastError = `${new Date().toISOString()} handler: ${e instanceof Error ? e.message : String(e)}`
-      return jsonResponse({ error: 'internal error', detail: lastError }, 500)
+      rt.lastError = `${new Date().toISOString()} handler: ${e instanceof Error ? e.message : String(e)}`
+      return jsonResponse({ error: 'internal error', detail: rt.lastError }, 500)
     }),
   )
   // 起听成功：刷新锁（落定 pid/bootId/startedAt/codeHash8 的最终事实；§3.3）。

@@ -185,12 +185,9 @@ describe('startOutputTicker：接线到 agent 日志（不是纯函数银弹）'
     const { noteTaskOutput, startOutputTicker } = await import('../sampler-agent')
     jest.useFakeTimers()
     const seen: string[] = []
-    const spy = jest.spyOn(console, 'log').mockImplementation((...a: unknown[]) => {
-      seen.push(a.map((x) => String(x)).join(' '))
-    })
     try {
       noteTaskOutput('rollout', 'y22-a:it1', true)
-      startOutputTicker()
+      startOutputTicker((line) => seen.push(line))
       expect(seen.some((l) => l.includes('近30min产出'))).toBe(false) // 不到点不打
       jest.advanceTimersByTime(OUTPUT_LINE_EVERY_MS)
       const line = seen.find((l) => l.includes('近30min产出'))
@@ -201,7 +198,6 @@ describe('startOutputTicker：接线到 agent 日志（不是纯函数银弹）'
       jest.advanceTimersByTime(OUTPUT_LINE_EVERY_MS)
       expect(seen.filter((l) => l.includes('近30min产出')).length).toBe(2)
     } finally {
-      spy.mockRestore()
       jest.useRealTimers()
     }
   })

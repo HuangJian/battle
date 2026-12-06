@@ -12840,3 +12840,12 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   包 ResultCache/Runtime（仓库「能函数别类」）；③ 异步集成测试起真实子进程（门禁不可控、会写工作目录）。
 - **验证**：`cd sampler && bun run check` **283 pass**；`cd dashboard && bun run typecheck && bun run test`
   **2263 pass**；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
+
+## §2026-12-07-goalnn-sampler-w3a-weight-disk-log（W3a 续：WeightStore / DiskMonitor / logger / 异步路由 / status 单源）
+
+- **背景**：W3a 前半只落了 paths/ResultCache/runtime；入口仍有 29 个模块级 `let`，权重桶、磁盘档位、日志包装、异步 submit/poll 分支继续塞在 2800 行文件里；dashboard 的 status fixture 另抄一份 37 键清单，两侧漂移只能靠人眼。
+- **决定**：① `agent/weights.ts::createWeightStore({dir,log})` 收内存桶/磁盘回查/`latest`/PUT 落盘/64 桶驱逐/在飞文件集，入口保留同名 wrapper 稳定旧消费方；② `agent/disk.ts` 收阈值/回差/准入/`DiskMonitor`（`freeMB/now` 注入，档位与换档时刻住闭包）；③ `agent/log.ts::createLogger({now,sink})`，入口只留 `log/logErr`，**删除全局 `console` 包装**，ticker 改注入 sink；④ CLI 先解析再声明 const，计数/runner/404 窗口进 `AgentRuntime`，`persistBreaker`/pool-page 缓存改 const 对象（池页留 W4 删除）；⑤ 异步 202 与 `/v1/result` 抽到 `agent/async-result.ts`，真实 `Request`/`URLSearchParams` 做 submit→202→poll→200 集成测试（任务执行注入，不 spawn）；⑥ `capabilities.ts` 导出 `STATUS_WIRE_KEYS` + 编译期穷尽门，sampler/dashboard 测试都 import 它。
+- **被否决**：① 把 WeightStore 做成 class / 模块级单例（仓库能函数别类，且测试要注入目录）；② logger 继续包装全局 console（import 副作用，测试互相污染）；③ HTTP 测试起真导出器（门禁不可控、写工作目录）；④ dashboard 自己维护 schema（正是漂移来源）。
+- **后果**：`grep -nE '^let ' sampler/sampler-agent.ts` = 0；权重/磁盘/日志都可不启服务单测。保留例外：`persistBreaker`、`poolPageMod` 是 const 可变对象，属 W3b/W4 的池页/持久池迁移，不宣称模块级状态已清零。路由原语只覆盖异步分支，鉴权/权重门仍在 `handle`，由源码/行为测试兜。
+- **验证**：`cd sampler && bun run check` **290 pass**（+7）；`cd dashboard && bun run typecheck && bun run test` **2264 pass**；根 `bun run check` **2852 pass / 39 skip**；`bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。
+

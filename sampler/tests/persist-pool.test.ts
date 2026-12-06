@@ -201,7 +201,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('熔断：连败只在「worker 挂 + 一次性跑通」时记，且不再停用整池', () => {
-    expect(src.includes("notePersistAttempt(persistBreaker, 'failed'")).toBe(true)
+    expect(src.includes("notePersistAttempt(breaker.value, 'failed'")).toBe(true)
     // 旧实现：非 ok 一律 ++persistFailStreak 且 persistEnabled = false
     expect(src.includes('++persistFailStreak')).toBe(false)
     expect(src.includes('→ 熔断，改回一次性 spawn')).toBe(false)
@@ -209,7 +209,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
 
   it('池满 / 停补位冷却走 busy（不计失败），新建前查 persistSpawningAllowed', () => {
     expect(src.includes("if (persistPool.length >= workers) return { outcome: 'busy'")).toBe(true)
-    expect(src.includes('persistSpawningAllowed(persistBreaker')).toBe(true)
+    expect(src.includes('persistSpawningAllowed(breaker.value')).toBe(true)
   })
 
   it('--workers 缺省与上报 cpus 都 = 物理核（单一口径 CPUS；池上限 = 内存纪律）', () => {
@@ -217,7 +217,9 @@ describe('sampler-agent 接线（源级钉子）', () => {
     // 池里每个 worker 是 ~75–100MB 的重型常驻进程（native 卷积库 + 权重装载；wasm 仅
     // attestation 参考/回退），按 HT 逻辑核预铺/放行只是把常驻内存翻倍（教义 runtime-opt §23.6/§31）。
     expect(src.includes('const CPUS = physicalCores()')).toBe(true)
-    expect(src.includes('let workers = CPUS')).toBe(true)
+    // CLI 缺省值仍只来自 CPUS；解析后冻结成 const（W3a 清掉模块级 let）。
+    expect(src.includes('workers: CPUS,')).toBe(true)
+    expect(src.includes('const workers = CLI_CONFIG.workers')).toBe(true)
     expect(src.includes("import { physicalCores } from '../tools/lib/cores'")).toBe(true)
     // 两处口径已统一为物理核：effectiveCores 不再出现在 agent 里
     expect(src.includes('effectiveCores')).toBe(false)
@@ -263,7 +265,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
   it('池的连败只经 notePoolFailure（唯一入口，且只在兜底跑通之后可达）', () => {
     const callSites = src.split('\n').filter((l) => l.trim() === 'notePoolFailure()').length
     expect(callSites).toBe(2) // failed 分支 + taskErr 分歧分支
-    expect(src.split("notePersistAttempt(persistBreaker, 'failed'").length - 1).toBe(1)
+    expect(src.split("notePersistAttempt(breaker.value, 'failed'").length - 1).toBe(1)
   })
 
   it('启动预热已接线且有开关', () => {
