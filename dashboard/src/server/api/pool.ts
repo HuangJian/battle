@@ -135,6 +135,44 @@ export interface SelfStatusIO {
  *  后台 SWR 探测，不给「账本陈旧」这一档更小的预算，否则又是一个「用不可信的 pid 决定行为」的
  *  角落，评审 F1）。
  *  `export` 只为单测（本模块的既有两个消费者都走 `computePoolProbes`）。 */
+/** `/v1/status` 读取端只取这些字段；其余字段（池/产出/能力位）不影响本面板。 */
+export interface SelfStatusBody {
+  workers?: number
+  gamesDoneTotal?: number
+  inflight?: unknown[]
+  diskFreeMB?: number | null
+  diskLevel?: string | null
+  diskWarnMB?: number | null
+  diskFloorMB?: number | null
+  lastError?: string
+  uptimeSec?: number
+  resultCache?: { items?: number; bytes?: number }
+  recentFailed?: number
+}
+
+/** 把 `/v1/status` 的 JSON 解成 SelfStatus；非对象/缺字段按旧 agent 的降级口径。 */
+export function parseSelfStatus(body: unknown): SelfStatus | null {
+  if (body === null || typeof body !== 'object') return null
+  const b = body as SelfStatusBody
+  return {
+    workers: Number(b.workers ?? 0),
+    inflight: Array.isArray(b.inflight) ? b.inflight.length : 0,
+    gamesDoneTotal: Number(b.gamesDoneTotal ?? 0),
+    diskFreeMB: typeof b.diskFreeMB === 'number' ? b.diskFreeMB : null,
+    diskLevel:
+      b.diskLevel === 'ok' || b.diskLevel === 'warn' || b.diskLevel === 'critical'
+        ? b.diskLevel
+        : null,
+    diskWarnMB: typeof b.diskWarnMB === 'number' ? b.diskWarnMB : null,
+    diskFloorMB: typeof b.diskFloorMB === 'number' ? b.diskFloorMB : null,
+    lastError: b.lastError ? stripIsoPrefix(String(b.lastError)).slice(0, 200) : null,
+    uptimeSec: typeof b.uptimeSec === 'number' ? b.uptimeSec : null,
+    resultCacheItems: Number(b.resultCache?.items ?? 0),
+    resultCacheBytes: Number(b.resultCache?.bytes ?? 0),
+    recentFailed: Number(b.recentFailed ?? 0),
+  }
+}
+
 export async function fetchSelfStatus(
   cfg: RlConfig,
   io: SelfStatusIO = {},
@@ -154,37 +192,7 @@ export async function fetchSelfStatus(
       budget,
     )
     if (!resp.ok) return null
-    const b = (await resp.json()) as {
-      workers?: number
-      gamesDoneTotal?: number
-      inflight?: unknown[]
-      diskFreeMB?: number | null
-      // 磁盘水位（plan/self-node-disk-alert）：旧 agent 无这些键 ⇒ 解析成 null（徽标降级为只显 MB）。
-      diskLevel?: string | null
-      diskWarnMB?: number | null
-      diskFloorMB?: number | null
-      lastError?: string
-      uptimeSec?: number
-      resultCache?: { items?: number; bytes?: number }
-      recentFailed?: number
-    }
-    return {
-      workers: Number(b.workers ?? 0),
-      inflight: Array.isArray(b.inflight) ? b.inflight.length : 0,
-      gamesDoneTotal: Number(b.gamesDoneTotal ?? 0),
-      diskFreeMB: typeof b.diskFreeMB === 'number' ? b.diskFreeMB : null,
-      diskLevel:
-        b.diskLevel === 'ok' || b.diskLevel === 'warn' || b.diskLevel === 'critical'
-          ? b.diskLevel
-          : null,
-      diskWarnMB: typeof b.diskWarnMB === 'number' ? b.diskWarnMB : null,
-      diskFloorMB: typeof b.diskFloorMB === 'number' ? b.diskFloorMB : null,
-      lastError: b.lastError ? stripIsoPrefix(String(b.lastError)).slice(0, 200) : null,
-      uptimeSec: typeof b.uptimeSec === 'number' ? b.uptimeSec : null,
-      resultCacheItems: Number(b.resultCache?.items ?? 0),
-      resultCacheBytes: Number(b.resultCache?.bytes ?? 0),
-      recentFailed: Number(b.recentFailed ?? 0),
-    }
+    return parseSelfStatus(await resp.json())
   } catch {
     return null
   }

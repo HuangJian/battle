@@ -33,6 +33,15 @@ import path from 'node:path'
 import { physicalCores } from '../tools/lib/cores'
 import { ADMISSION_QUEUE_MAX, ADMISSION_WAIT_MS, createAdmission } from './admission-queue'
 import { ConfigError, parseAgentArgs, usage } from './agent/config'
+import {
+  AGENT_AUTH_PATH,
+  BUNDLE_DIR,
+  LEGACY_AGENT_AUTH_PATH,
+  LOCK_PATH,
+  WORK_DIR,
+} from './agent/paths'
+import { createResultCache } from './agent/result-cache'
+import { createAgentRuntime } from './agent/runtime'
 import { buildPing, buildStatus, type AgentFacts, type DiskSnapshot } from './agent/capabilities'
 import { DEFAULT_DECISION_K } from '../src/nn/decision-gate'
 import {
@@ -94,7 +103,6 @@ import {
 import {
   HANDOFF_BOOTID_ENV,
   HANDOFF_ENV,
-  LOCK_NAME,
   PROBE_PATH,
   PROBE_TIMEOUT_MS,
   REFUSE_EXIT_CODE,
@@ -102,7 +110,6 @@ import {
   emptyProbe,
   instanceGuardOf,
   probeFromStatusJson,
-  type InstanceGuard,
   type LockInfo,
   type ProbeInfo,
 } from './single-instance'
@@ -126,17 +133,6 @@ const _ts = (): string => new Date().toLocaleTimeString('sv-SE')
 console.log = (...a: unknown[]): void => _agentLog(`[${_ts()}]`, ...a)
 console.error = (...a: unknown[]): void => _agentLogErr(`[${_ts()}]`, ...a)
 
-const AGENT_AUTH_PATH = path.join(import.meta.dir, 'agent.auth')
-/** 迁移前的位置（一次性兼容，2026-12-04 sampler 子项目）：节点上的 auth 是 **gitignored**
- *  文件，`git pull` 不会把它搬进 `sampler/`。首启时原地搬过来 ⇒ `rl-config.json` 里的
- *  authKey 不变（否则全网 401）。下个版本删（plan/sampler-subproject.plan.md §5-B1-2）。 */
-const LEGACY_AGENT_AUTH_PATH = path.join(REPO_ROOT, 'tools', 'agent', 'agent.auth')
-/** 工作目录（权重 / 结果缓存文件 / 单实例锁 / 在飞局目录）。
- *
- *  `SAMPLER_WORK_DIR` 仅供**单测**重定向（同仓库 `BCITY_*` 惯例）：导入本模块的副作用
- *  用例必须在临时目录里验证，绝不能对着正在服务的真 `tmp/dist-agent` 断言（那既会把
- *  被删的证据一起删掉，也会在跑门禁时伤到运行中的节点）。默认行为零变化。 */
-const WORK_DIR = process.env.SAMPLER_WORK_DIR?.trim() || path.join(REPO_ROOT, 'tmp', 'dist-agent')
 export const SHARD_FILES = [
   'obs.npy',
   'scalars.npy',
@@ -229,6 +225,11 @@ persistEnabled = CLI_CONFIG.persistEnabled
 prewarmEnabled = CLI_CONFIG.prewarmEnabled
 cliTakeover = CLI_CONFIG.takeover
 
+/** 进程级可变状态（W3a）：入口暂时持有单个 runtime；路由/task-run 的注入留到 W3b/W4。 */
+const rt = createAgentRuntime({
+  cache: createResultCache({ maxBytes: cacheMaxBytes, maxItems: cacheMaxItems }),
+})
+
 // ---------------- rollout 子进程运行时（node/V8 vs bun/JSC，§353） ----------------
 // 推理同一个卷积内核（src/nn/conv）：**bun 臂走 native prebuilt（bun:ffi；首用 attest 3/3 vs
 // wasm）**，node 臂没有 bun:ffi 才走 wasm32（prebuilt/wasm/conv.wasm）；native 失效时逐级回退。
@@ -268,6 +269,7 @@ function rolloutRunner(): RolloutRunner {
   if (!_runner) {
     _runner = createRolloutRunner({
       repoRoot: REPO_ROOT,
+      bundleDir: BUNDLE_DIR,
       codeHash: memoizedCodeHash(),
       forceBun,
       log: (m: string) => console.log(m),
@@ -277,9 +279,6 @@ function rolloutRunner(): RolloutRunner {
 }
 
 // ---------------- 运维控制：git pull / 重启（v3.7，用户需求 2026-08-27） ----------------
-/** /v1/update 进行中（git pull 期间拒绝新 task，避免拉取中签发旧代码样本）。 */
-let updating = false
-
 function git(args: string[]): string {
   const r = spawnSync('git', args, {
     cwd: REPO_ROOT,
@@ -480,14 +479,6 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 // ---------------- state ----------------
-interface CachedResult {
-  buf: Buffer
-  bytes: number
-}
-const resultCache = new Map<string, CachedResult>()
-let cacheBytes = 0
-let cacheHits = 0
-let cacheEvicted = 0
 let rejectedCount = 0
 let lastError = ''
 let gamesDoneTotal = 0
@@ -506,7 +497,7 @@ export function noteTaskOutput(mode: string, iterId: string, ok: boolean): void 
 
 /** 当前窗口视图（`/v1/status` 与摘要行共用一次计算，避免两处数字漂开）。 */
 function currentOutputWindow(): ReturnType<typeof outputWindow> {
-  return outputWindow(outputState, Date.now(), startedAt)
+  return outputWindow(outputState, Date.now(), rt.startedAt)
 }
 interface InflightTask {
   stage: number
@@ -555,23 +546,12 @@ function cancelTask(key: string): CancelVerdict {
 // v3.6 异步模式：已完成但失败的任务登记表（/v1/result 消费一次即删）。
 // 权重切换清场时与 resultCache 一并清空——跨轮生命周期一致。
 const failedTasks = new Map<string, string>()
-const startedAt = Date.now()
-/** 进程启动随机 8 hex（§3.3）：区分「同 pid 不同代」，并作交接父子核对通道。 */
-const BOOT_ID = randomBytes(4).toString('hex')
-/** 单实例锁（§3.1）：<WORK_DIR>/agent.lock；'wx' 独占创建是唯一互斥原语。 */
-const LOCK_PATH = path.join(WORK_DIR, LOCK_NAME)
-/** 本次起听的判定结论（§3.4：/v1/status 与 /v1/ping 的 instanceGuard）。 */
-let instanceGuard: InstanceGuard = 'fresh'
 
 interface WeightsState {
   sha: string
   iterId: string
   file: string
 }
-// /v1/restart 单飞护栏 + 监听句柄（优雅交接用，见 restart 处理器）
-let restartPending = false
-let activeServer: ReturnType<typeof Bun.serve> | null = null
-let pendingChildPid: number | null = null
 
 // ---------------- 节点池监控页（③，2026-08-30 用户指令） ----------------
 // 实现已拆至独立文件 tools/agent/pool-page.ts（不在 dist codeHash 集内——
@@ -849,11 +829,10 @@ export function latestWeightsOfKind(kind: string, dir: string = WORK_DIR): Weigh
   return fromDisk
 }
 /** authKey（惰性）：**不在模块顶层生成**——单测/诊断工具 import 本模块不该往
- *  `tools/agent/agent.auth` 写秘密文件（导入副作用，2026-10-20 与工作目录扫掠同批清理）。 */
-let authKeyMemo: string | null = null
+ *  `sampler/agent.auth` 写秘密文件（导入副作用，2026-10-20 与工作目录扫掠同批清理）。 */
 function authKey(): string {
-  if (authKeyMemo === null) authKeyMemo = loadOrCreateAuthKey()
-  return authKeyMemo
+  if (rt.authKey === null) rt.authKey = loadOrCreateAuthKey()
+  return rt.authKey
 }
 
 /** boot 收敛（§374）：清被杀进程残留的 game-* 孤儿 / 陈旧 pid，权重按 kind 收敛到最新
@@ -874,24 +853,6 @@ function sweepWorkdirAtBoot(): void {
       console.log(`[sampler-agent] workdir swept @boot (${swept} stale entries removed)`)
   } catch {
     /* best effort */
-  }
-}
-
-function lruPut(key: string, buf: Buffer): void {
-  const prev = resultCache.get(key)
-  if (prev) {
-    cacheBytes -= prev.bytes
-    resultCache.delete(key)
-  }
-  resultCache.set(key, { buf, bytes: buf.length })
-  cacheBytes += buf.length
-  while ((resultCache.size > cacheMaxItems || cacheBytes > cacheMaxBytes) && resultCache.size > 0) {
-    const oldest = resultCache.keys().next().value as string | undefined
-    if (oldest === undefined) break
-    const v = resultCache.get(oldest)
-    if (v) cacheBytes -= v.bytes
-    resultCache.delete(oldest)
-    cacheEvicted++
   }
 }
 
@@ -1012,8 +973,8 @@ function agentFacts(): AgentFacts {
   const runner = rolloutRunner()
   return {
     pid: process.pid,
-    bootId: BOOT_ID,
-    instanceGuard,
+    bootId: rt.bootId,
+    instanceGuard: rt.instanceGuard,
     codeHash: memoizedCodeHash(),
     bunVersion: Bun.version,
     agentVersion: cachedGitShortHash(),
@@ -1110,8 +1071,8 @@ function readInstanceLock(): LockInfo | null {
 function instanceLockBody(): Record<string, unknown> {
   return {
     pid: process.pid,
-    bootId: BOOT_ID,
-    startedAt,
+    bootId: rt.bootId,
+    startedAt: rt.startedAt,
     codeHash8: memoizedCodeHash().slice(0, 8),
   }
 }
@@ -1180,7 +1141,7 @@ async function runInstanceGuard(): Promise<void> {
     console.error(`[sampler-agent] refusing to start: ${verdict.reason}`)
     process.exit(REFUSE_EXIT_CODE)
   }
-  instanceGuard = instanceGuardOf(verdict.action)
+  rt.instanceGuard = instanceGuardOf(verdict.action)
   // 接管既有事实（交接 child / 陈旧残留 / 显式 --takeover）：先清旧锁再原子抢占。
   if (cliTakeover || verdict.action !== 'serve') removeInstanceLock()
   if (!acquireInstanceLock()) {
@@ -2206,10 +2167,10 @@ async function admit(signal?: AbortSignal): Promise<Response | null> {
  * 计时已前移到导出器（`--service-started-at-ms` → `serviceElapsedSec`），容器在
  * 子进程一次成型。本函数保留为回滚档与单测标的，**结果出口不得再调用它**。 */
 export function stampServiceSec(
-  key: string,
+  _key: string,
   buf: Buffer,
-  /** 注入缝（单测）：缺省取 inflight 里的接单时刻。 */
-  startedAtMs: number | undefined = inflight.get(key)?.startedAt,
+  /** W3a 起**显式传入**接单时刻（回滚档不得再读模块单例）。 */
+  startedAtMs: number | undefined,
   nowMs: number = Date.now(),
 ): Buffer {
   if (!startedAtMs) return buf
@@ -2234,7 +2195,7 @@ export function stampServiceSec(
  * 不再解包重压。结构钉子见 tests/agent/result-stamp.test.ts。
  */
 export function serveResult(key: string, buf: Buffer): Buffer {
-  lruPut(key, buf)
+  rt.cache.put(key, buf)
   return buf
 }
 
@@ -2420,8 +2381,8 @@ async function handle(req: Request): Promise<Response> {
     } catch {
       /* 空 body = 用当前分支 */
     }
-    if (updating) return jsonResponse({ error: 'update already in progress' }, 409)
-    updating = true
+    if (rt.updating) return jsonResponse({ error: 'update already in progress' }, 409)
+    rt.updating = true
     try {
       const r = runGitPull(branch)
       // F2（2026-09-19 审计）：pull **不作废** codeHash/gitShort memo。本进程执行的代码没有
@@ -2436,7 +2397,7 @@ async function handle(req: Request): Promise<Response> {
         500,
       )
     } finally {
-      updating = false
+      rt.updating = false
     }
   }
 
@@ -2445,7 +2406,7 @@ async function handle(req: Request): Promise<Response> {
     // 防循环护栏（2026-09-01）：本代进程启动 grace 窗口内的重启请求是「协调器重扫
     // 回声」（它尚未观察到本代新 codeHash）——拒绝 409，协调器下轮 rescan 再试
     //（request_upgrade 对非 200/202 记为失败、不写去重状态，故稍后必然重试）。
-    if (!shouldAcceptRestart(Date.now(), startedAt)) {
+    if (!shouldAcceptRestart(Date.now(), rt.startedAt)) {
       return jsonResponse(
         { ok: false, error: 'restart-grace-period', graceMs: RESTART_GRACE_MS },
         409,
@@ -2463,13 +2424,13 @@ async function handle(req: Request): Promise<Response> {
     }
     // 单飞护栏：多个训练流的升级请求并发到达时，只有第一个触发重启
     //（此前曾出现两个 child 竞速抢端口、输家 EADDRINUSE 崩溃——2026-08-30）。
-    if (restartPending) {
+    if (rt.restartPending) {
       return jsonResponse(
         { ok: true, restarting: true, dedup: true, pullBranch: pullBranch ?? null },
         200,
       )
     }
-    restartPending = true
+    rt.restartPending = true
     try {
       if (pullBranch) {
         const r = runGitPull(pullBranch)
@@ -2485,7 +2446,7 @@ async function handle(req: Request): Promise<Response> {
       // child 立即绑定成功，消除"child 先起、parent 未退"的 EADDRINUSE 竞速窗口。
       setImmediate(() => {
         try {
-          activeServer?.stop(true)
+          rt.activeServer?.stop(true)
         } catch {
           /* best effort */
         }
@@ -2510,10 +2471,10 @@ async function handle(req: Request): Promise<Response> {
             detached: true,
             stdio: 'inherit',
             windowsHide: true,
-            env: { ...process.env, [HANDOFF_ENV]: '1', [HANDOFF_BOOTID_ENV]: BOOT_ID },
+            env: { ...process.env, [HANDOFF_ENV]: '1', [HANDOFF_BOOTID_ENV]: rt.bootId },
           })
           child.unref()
-          pendingChildPid = child.pid ?? null
+          rt.pendingChildPid = child.pid ?? null
           // pidfile：彻底停止服务时 kill 这个 PID（detached 子进程不随父进程退出，
           // 手动 kill 父进程后它会接管端口——2026-08-30 运维教训）。
           try {
@@ -2530,7 +2491,7 @@ async function handle(req: Request): Promise<Response> {
           console.error(
             `[sampler-agent] restart spawn failed: ${e instanceof Error ? e.message : String(e)}`,
           )
-          restartPending = false // 不退出，保持旧实例存活
+          rt.restartPending = false // 不退出，保持旧实例存活
           writeInstanceLock() // 父仍在服务 ⇒ 把锁写回（§3.2）
           return
         }
@@ -2556,7 +2517,7 @@ async function handle(req: Request): Promise<Response> {
   }
 
   if (req.method === 'GET' && url.pathname === '/v1/task') {
-    if (updating)
+    if (rt.updating)
       return jsonResponse({ error: 'agent updating (git pull in progress)', retryAfter: 30 }, 503)
     const parsed = parseTaskQuery(url.searchParams)
     if (!parsed.ok) return jsonResponse({ error: parsed.error }, 400)
@@ -2595,13 +2556,9 @@ async function handle(req: Request): Promise<Response> {
     if (decideTaskAdmission(free, diskFloorMb) === 'low-disk')
       return jsonResponse({ error: `low disk: ${free}MB` }, 503)
     const key = taskKeyOf(taskKeyPartsOf(taskReq))
-    const cached = resultCache.get(key)
+    const cached = rt.cache.get(key)
     if (cached) {
-      cacheHits++
-      // LRU touch
-      resultCache.delete(key)
-      resultCache.set(key, cached)
-      return new Response(bodyView(cached.buf), {
+      return new Response(bodyView(cached), {
         headers: { 'Content-Type': 'application/octet-stream' },
       })
     }
@@ -2690,14 +2647,9 @@ async function handle(req: Request): Promise<Response> {
     // 与提交端同 key 配方；轮询端 mapper 保留既有原始字节语义（含 replanTicks 差异）。
     const pollParts = pollTaskKeyParts(url.searchParams)
     const key = taskKeyOf(pollParts)
-    const cached = resultCache.get(key)
+    const cached = rt.cache.get(key)
     if (cached) {
-      // 与提交端（resultCache 命中那一处）对齐：轮询命中也算一次缓存命中。
-      // 此前漏计 ⇒ 面板缓存命中率被系统性低估（trainer 轮询是主要取包路径）。
-      cacheHits++
-      resultCache.delete(key)
-      resultCache.set(key, cached)
-      return new Response(bodyView(cached.buf), {
+      return new Response(bodyView(cached), {
         headers: { 'Content-Type': 'application/octet-stream' },
       })
     }
@@ -2719,7 +2671,7 @@ async function handle(req: Request): Promise<Response> {
         `[sampler-agent] /v1/result MISS key=${key} iterId=${iterId} ` +
           `stage=${stage} seed=${seed} mode=${pollParts.mode} kind=${pollParts.kind} ` +
           `sjHash=${pollParts.sjHash} courseFp=${pollParts.courseFp} ` +
-          `resultCache.size=${resultCache.size} failedTasks.size=${failedTasks.size} inflight.size=${inflight.size}` +
+          `resultCache.size=${rt.cache.stats().items} failedTasks.size=${failedTasks.size} inflight.size=${inflight.size}` +
           (missLogSuppressed > 0 ? ` suppressed=${missLogSuppressed}` : ''),
       )
       missLogWindowAt = nowMs
@@ -2731,11 +2683,12 @@ async function handle(req: Request): Promise<Response> {
   }
 
   if (req.method === 'GET' && url.pathname === '/v1/status') {
+    const cacheStats = rt.cache.stats()
     return jsonResponse(
       buildStatus({
         ...agentFacts(),
         nodeId: `bun-${process.pid}`,
-        uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+        uptimeSec: Math.floor((Date.now() - rt.startedAt) / 1000),
         persist: persistEnabled,
         // 池可观测（2026-09-28）：预热/熔断排障——stopped=停补位中（暖 worker 仍在服务）
         persistPoolSize: persistPool.length,
@@ -2763,12 +2716,12 @@ async function handle(req: Request): Promise<Response> {
         })),
         lastError,
         recentFailed: failedTasks.size,
-        cacheHits,
-        cacheEvicted,
+        cacheHits: cacheStats.hits,
+        cacheEvicted: cacheStats.evicted,
         rejectedCount,
         // 取消总数（2026-12-06）：上一版只自增不读（`/v1/status` 唯一计数器出口）。
         cancelledTotal,
-        resultCache: { items: resultCache.size, bytes: cacheBytes },
+        resultCache: { items: cacheStats.items, bytes: cacheStats.bytes },
       }),
     )
   }
@@ -2778,7 +2731,7 @@ async function handle(req: Request): Promise<Response> {
       buildPing({
         ...agentFacts(),
         inflight: inflight.size,
-        startedAt,
+        startedAt: rt.startedAt,
       }),
     )
   }
@@ -2826,7 +2779,7 @@ if (import.meta.main) {
     `[sampler-agent] listening on 0.0.0.0:${port} workers=${workers} cache=${(cacheMaxBytes / (1024 * 1024)).toFixed(0)}MB/${cacheMaxItems} ` +
       `codeHash=${memoizedCodeHash().slice(0, 12)}… agentVersion=${cachedGitShortHash()} cpus=${CPUS} ` +
       `rolloutEngine=${rolloutRunner().engine}${rolloutRunner().node ? ` (node ${rolloutRunner().node!.version})` : ''} ` +
-      `guard=${instanceGuard} pid=${process.pid} bootId=${BOOT_ID}`,
+      `guard=${rt.instanceGuard} pid=${process.pid} bootId=${rt.bootId}`,
   )
   // Bun.serve 的 idleTimeout 上限 255s，而单局最长 ~480s——仅靠它不足以阻止长静默 task 连接被回收。
   // 因此设 idleTimeout=255(允许的最大值) + task 响应流式的"保活 chunk"（每 20s 发一个空格字节），
@@ -2838,11 +2791,11 @@ if (import.meta.main) {
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     process.on(sig, () => {
       console.log(
-        `[sampler-agent] ${sig} received — exiting (pending child: ${pendingChildPid ?? 'none'})`,
+        `[sampler-agent] ${sig} received — exiting (pending child: ${rt.pendingChildPid ?? 'none'})`,
       )
-      if (restartPending && pendingChildPid) {
+      if (rt.restartPending && rt.pendingChildPid) {
         try {
-          process.kill(pendingChildPid, 'SIGTERM')
+          process.kill(rt.pendingChildPid, 'SIGTERM')
         } catch {
           /* already gone */
         }
@@ -2852,7 +2805,7 @@ if (import.meta.main) {
       process.exit(0)
     })
   }
-  activeServer = serveWithRetry(port, (req) =>
+  rt.activeServer = serveWithRetry(port, (req) =>
     handle(req).catch((e: unknown) => {
       lastError = `${new Date().toISOString()} handler: ${e instanceof Error ? e.message : String(e)}`
       return jsonResponse({ error: 'internal error', detail: lastError }, 500)

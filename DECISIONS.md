@@ -12819,3 +12819,24 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验证**：`cd sampler && bun run check` 267 pass / 0 fail；typecheck 绿；根 `bun run check` 2852 pass /
   39 skip；`bun run build` 绿。bench：`buildStatus` 1.02M ops/s（200k 固定快照）；ENV 指纹见
   `bench-agent.ts`。
+
+## §2026-12-07-goalnn-sampler-w3a-paths-cache-runtime（W3a：路径 / 结果缓存 / runtime 骨架）
+
+- **背景**：`sampler-agent.ts` 仍把 auth/lock/bundle 路径、LRU 结果缓存、bootId/单实例/重启/更新等
+  进程状态散在模块级；W2b 已把状态载荷收口，但缓存与状态没有可注入的契约，测试只能整只 import。
+- **决定**：W3a 先落三个无 IO 的骨架并接线：① `agent/paths.ts` 单点 `AGENT_AUTH_PATH` /
+  `LEGACY_AGENT_AUTH_PATH` / `WORK_DIR` / `LOCK_PATH` / `BUNDLE_DIR`；② `agent/result-cache.ts`
+  的 `createResultCache({maxBytes,maxItems})`（`put/get/touch/stats`，同 key 覆盖不双计字节）；
+  ③ `agent/runtime.ts` 的 `createAgentRuntime({cache,startedAt?,bootId?})`，收 `startedAt/bootId/
+  instanceGuard/authKey/activeServer/restartPending/pendingChildPid/updating/cache`。入口创建单个 `rt`，
+  提交/轮询/`serveResult`/status 全走同一个缓存；`stampServiceSec` 改为显式接单时刻，不再读 inflight。
+- **边界（本轮例外）**：W3-3 `WeightStore`、W3-5 `DiskMonitor`、W3-6 logger 未做；`diskLevel` /
+  `diskLevelSince` 与权重桶、池/CLI 配置仍留在模块级，属已记录的后续波次，不宣称 W3a 全完。
+  结果缓存测试覆盖「提交算键 → 落缓存 → 轮询算键取回」，不启动真实导出器子进程（`handle` 依赖
+  全局 runtime 与 spawn）；HTTP 级 submit→poll 留给 W4 router 测试。
+- **dashboard 对账**：`fetchSelfStatus` 的 inline 解析抽成导出纯函数 `parseSelfStatus`；新增完整
+  W2b 37 字段 fixture 测试，未知字段忽略、旧 agent 缺磁盘/缓存字段降级 null/0。
+- **被否决**：① 一次搬完 ~1100 行（W3a 拆不开评审，且 WeightStore/DiskMonitor 未设计）；② 用 class
+  包 ResultCache/Runtime（仓库「能函数别类」）；③ 异步集成测试起真实子进程（门禁不可控、会写工作目录）。
+- **验证**：`cd sampler && bun run check` **283 pass**；`cd dashboard && bun run typecheck && bun run test`
+  **2263 pass**；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
