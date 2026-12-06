@@ -142,8 +142,9 @@ describe('阈值覆盖（P3：默认冻结、可配置）', () => {
   })
 
   it('启动参数接上 --disk-floor-mb / --disk-warn-mb，并做范围校验（响了就停）', () => {
-    expect(src).toContain("a === '--disk-floor-mb'")
-    expect(src).toContain("a === '--disk-warn-mb'")
+    const configSrc = readFileSync(new URL('../agent/config.ts', import.meta.url), 'utf8')
+    expect(configSrc).toContain("'--disk-floor-mb'")
+    expect(configSrc).toContain("'--disk-warn-mb'")
     expect(src).toContain('diskFloorMb >= 512 && diskFloorMb <= 65536')
     expect(src).toContain('diskWarnMb >= diskFloorMb + DISK_HYST_MB')
   })

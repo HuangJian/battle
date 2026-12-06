@@ -32,6 +32,7 @@ import path from 'node:path'
 // /v1/restart 防循环 grace 护栏（独立纯函数文件，与单测共享——2026-09-01 重启循环修复）
 import { physicalCores } from '../tools/lib/cores'
 import { ADMISSION_QUEUE_MAX, ADMISSION_WAIT_MS, createAdmission } from './admission-queue'
+import { ConfigError, parseAgentArgs, usage } from './agent/config'
 import {
   RESTART_GRACE_MS,
   SUPERVISED_ENV,
@@ -186,28 +187,39 @@ let persistBreaker: PersistBreaker = newPersistBreaker()
 /** /v1/result 404 调试：轮询高峰可刷屏——30s 窗口只打首条+suppressed 汇总。 */
 let missLogWindowAt = 0
 let missLogSuppressed = 0
-{
-  const argv = process.argv.slice(2)
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]
-    if (a === '--port') port = parseInt(argv[++i], 10)
-    else if (a === '--workers') workers = Math.max(1, parseInt(argv[++i], 10))
-    else if (a === '--cache-mb') cacheMaxBytes = Math.max(1, parseInt(argv[++i], 10)) * 1024 * 1024
-    else if (a === '--max-cache-items') cacheMaxItems = Math.max(1, parseInt(argv[++i], 10))
-    else if (a === '--admission-wait-ms')
-      admissionWaitMs = Math.max(0, parseInt(argv[++i], 10) || 0)
-    else if (a === '--admission-queue-max')
-      admissionQueueMax = Math.max(0, parseInt(argv[++i], 10) || 0)
-    else if (a === '--no-node') forceBun = true
-    else if (a === '--no-persist') persistEnabled = false
-    else if (a === '--no-prewarm') prewarmEnabled = false
-    else if (a === '--pool-idle-ms') poolIdleMs = Math.max(0, parseInt(argv[++i], 10))
-    else if (a === '--pool-floor') poolFloor = Math.max(1, parseInt(argv[++i], 10))
-    else if (a === '--disk-floor-mb') diskFloorOverride = parseInt(argv[++i], 10)
-    else if (a === '--disk-warn-mb') diskWarnOverride = parseInt(argv[++i], 10)
-    else if (a === '--takeover') cliTakeover = true
+/** CLI 解析一次、启动后冻结；W3 会把这块搬进 runtime/config 对象。 */
+const CLI_CONFIG = (() => {
+  try {
+    return parseAgentArgs(process.argv.slice(2), {
+      workers: CPUS,
+      poolIdleMs: PERSIST_IDLE_MS,
+      poolFloor: PERSIST_POOL_FLOOR,
+      admissionWaitMs: ADMISSION_WAIT_MS,
+      admissionQueueMax: ADMISSION_QUEUE_MAX,
+    })
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      console.error(`[sampler-agent] ${e.message}`)
+      console.error(usage())
+      process.exit(2)
+    }
+    throw e
   }
-}
+})()
+port = CLI_CONFIG.port
+workers = CLI_CONFIG.workers
+poolIdleMs = CLI_CONFIG.poolIdleMs
+poolFloor = CLI_CONFIG.poolFloor
+cacheMaxBytes = CLI_CONFIG.cacheMaxBytes
+cacheMaxItems = CLI_CONFIG.cacheMaxItems
+admissionWaitMs = CLI_CONFIG.admissionWaitMs
+admissionQueueMax = CLI_CONFIG.admissionQueueMax
+diskFloorOverride = CLI_CONFIG.diskFloorOverride
+diskWarnOverride = CLI_CONFIG.diskWarnOverride
+forceBun = CLI_CONFIG.forceBun
+persistEnabled = CLI_CONFIG.persistEnabled
+prewarmEnabled = CLI_CONFIG.prewarmEnabled
+cliTakeover = CLI_CONFIG.takeover
 
 // ---------------- rollout 子进程运行时（node/V8 vs bun/JSC，§353） ----------------
 // 推理同一个卷积内核（src/nn/conv）：**bun 臂走 native prebuilt（bun:ffi；首用 attest 3/3 vs
@@ -3293,24 +3305,23 @@ async function handle(req: Request): Promise<Response> {
 
 // ---------------- entry ----------------
 if (import.meta.main) {
-  const showHelp = process.argv.includes('--help')
-  if (process.argv.includes('--print-code-hash')) {
+  if (CLI_CONFIG.printCodeHash) {
     console.log(computeCodeHash())
     process.exit(0)
   }
-  if (process.argv.includes('--print-code-hash-files')) {
+  if (CLI_CONFIG.printCodeHashFiles) {
     // F4：TSV 报告（与 codehash-report.ts / common.codehash.code_hash_report() 同格式）。
     // console.log 已被时间戳包装覆盖，用 process.stdout.write 保证输出可 diff。
     process.stdout.write(codeHashReport() + '\n')
     process.exit(0)
   }
-  if (showHelp) {
-    console.log(
-      'usage: bun tools/dist/sampler-agent.ts --port 8443 [--workers N] [--cache-mb 2048] [--max-cache-items 32] [--pool-idle-ms 1800000] [--pool-floor 4] [--disk-floor-mb 2048] [--disk-warn-mb 4096] [--print-code-hash] [--print-code-hash-files] [--no-node] [--no-persist] [--no-prewarm] [--takeover]\n' +
-        '       --workers/cpus default = physical cores；idle reap: idle≥--pool-idle-ms down to --pool-floor (0 = off)\n' +
-        '       --disk-floor-mb/--disk-warn-mb override the frozen 2048/4096 thresholds (warn ≥ floor+512)',
-    )
+  if (CLI_CONFIG.help) {
+    console.log(usage())
     process.exit(0)
+  }
+  // 只在真起服务时告警：bun test 的 argv 也含 --timeout/--parallel，不能在 import 时刷屏。
+  if (CLI_CONFIG.unknown.length > 0) {
+    console.error(`[sampler-agent] 忽略未知参数: ${CLI_CONFIG.unknown.join(' ')}`)
   }
   // boot 收敛（工作目录 + 旧权重 + 被强杀进程残留）：**只在本进程真的起服务时做**。
   // 必须在 runInstanceGuard **之前**——锁文件就住 WORK_DIR（目录得先存在）。

@@ -12753,3 +12753,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验收**：`bun run build` → `Found 0 warnings and 0 errors`；`cd sampler && bun run typecheck && bun run test`
   （201 pass）；`sh tools/githook/pre-commit --selftest` 通过；反证：临时文件 `const unusedThing = 1`
   裸跑 oxlint exit 0，加 `--deny-warnings` 后 exit 1。
+
+## §2026-12-06-goalnn-sampler-cli-fail-fast（sampler CLI 坏值启动即失败）
+
+- **背景**：`sampler/sampler-agent.ts` 手写 CLI 用 `parseInt` 后直接 `Math.max(1, …)`，缺值/坏值得到
+  `NaN`：`--workers` 缺值 ⇒ `workers=NaN` ⇒ 准入容量 `free() <= 0` 恒假（**不限流**）；`--cache-mb`
+  坏值 ⇒ 上限 `NaN` ⇒ 缓存**不驱逐**（内存无界）。`--admission-*` 的 `|| 0` 则把坏值静默吞成 0。
+- **决定**：CLI 解析搬到 `sampler/agent/config.ts`，表驱动、纯函数、返回冻结配置；缺值/非整数抛
+  `ConfigError`，bootstrap 打 usage + `exit(2)`。保留旧夹取语义（`--workers/--cache-mb/--max-cache-items/
+  --pool-floor` 低于下界夹到 1，`--admission-*/--pool-idle-ms` 夹到 0）；`--port` 限 1..65535；
+  未知 `--flag` 收进 `unknown[]` 由真起服务时告警；位置参数（`bun test` 路径）静默忽略；`--help` 优先。
+  磁盘两个 flag 只解析，范围与 `warn ≥ floor + 512` 仍由既有磁盘段校验（错误文案不变）。
+- **被否决**：① 只把 `NaN` 用 `|| 默认值` 兜住——把「打错参数」静默变成「按默认跑」，正是本次要消灭的
+  故障形态；② 继续在 3374 行单体里就地校验——不可单测、下次加 flag 仍会漏；③ 未知 flag 直接 fail-closed——
+  会破坏向前兼容（旧脚本带新 flag）且 `bun test` 自身 argv 也含未知 flag。
+- **后果**：坏 CLI 值从「静默 NaN/0」变「启动即 exit 2」；`--admission-wait-ms abc` 以前起成 0、现在拒起；
+  `--port 0/-1` 以前交给 Bun.serve、现在拒起。合法值与旧夹取行为逐字节不变。
+- **验证**：`cd sampler && bun run check`（229 pass）；根 `bun run check`（2852 pass / 39 skip）；
+  `bun run build` 绿；手工 `--workers`（缺值）exit 2 + usage、`--help` exit 0、`--print-code-hash` exit 0。
+  plan：`plan/sampler-engineering-refactor.plan.md` §4 W1 / §12 R1–R16。

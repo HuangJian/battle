@@ -163,6 +163,7 @@ describe('单任务超时控制器（settle 后必须 cancel —— 2026-10-04 �
 
 describe('sampler-agent 接线（源级钉子）', () => {
   const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
+  const configSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'config.ts'), 'utf8')
 
   it('池子只 spawn 同质入口，且每行带 mode token', () => {
     // 池 worker 的 spawn 只在两处：启动预热 + 缺位时的按需新建。两处都必须经 launch(入口, [入口])
@@ -223,8 +224,8 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('空闲回收接线：CLI 开关 + 节拍 + 状态字段', () => {
-    expect(src.includes("a === '--pool-idle-ms'")).toBe(true)
-    expect(src.includes("a === '--pool-floor'")).toBe(true)
+    expect(configSrc.includes("'--pool-idle-ms'")).toBe(true)
+    expect(configSrc.includes("'--pool-floor'")).toBe(true)
     expect(src.includes('startReapTicker()')).toBe(true)
     expect(src.includes('reapIdleWorkers()')).toBe(true)
     expect(src.includes('persistFloor: Math.min(poolFloor, workers)')).toBe(true)
@@ -267,7 +268,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
 
   it('启动预热已接线且有开关', () => {
     expect(src.includes('prewarmPersistPool()')).toBe(true)
-    expect(src.includes("a === '--no-prewarm'")).toBe(true)
+    expect(configSrc.includes("'--no-prewarm'")).toBe(true)
   })
 
   it('预热在 bind 之前 await（先上线再预热 = 对着协调器探针失踪 ~50s）', () => {
