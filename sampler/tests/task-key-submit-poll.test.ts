@@ -6,9 +6,8 @@ import { parseTaskQuery, pollTaskKeyParts, taskKeyOf, taskKeyPartsOf } from '../
  * 提交端（/v1/task）与轮询端（/v1/result）必须对同一任务算出同一个 key，
  * 否则异步任务永远 404。矩阵直接跑两个真实 mapper。
  *
- * 已知例外（本波只记录、不改键）：提交端把 replanTicks parseInt 后只保留 >0 的
- * 规范串；轮询端读原始 query。于是 `replanTicks=0120` 提交 `:rp120`、轮询
- * `:rp0120`；`replanTicks=0` 提交无后缀、轮询 `:rp0`。修复属跨端行为变更，另开任务。
+ * 2026-12-07 修复：`replanTicks` 两端共用 `replanKey()`（parseInt 后 >0 才写 rp）。
+ * 旧提交端已经写 `rp120`，所以轮询端规范化对旧缓存键是兼容的；`0120/0/abc` 不再分叉。
  */
 function submitKey(query: string): string {
   const parsed = parseTaskQuery(new URLSearchParams(query))
@@ -48,21 +47,30 @@ describe('submit/poll taskKey 同键矩阵', () => {
     expect(pollKey(q)).toBe(submitKey(q))
   })
 
-  it('现有不一致：replanTicks=0120 提交 rp120、轮询 rp0120（记录，不修）', () => {
+  it('跨端兼容：replanTicks=0120 两端都规范化为 rp120（旧缓存键仍命中）', () => {
     const q = `${BASE}&replanTicks=0120`
     expect(submitKey(q)).toBe('it1:rollout:rollout:2000:7:rp120')
-    expect(pollKey(q)).toBe('it1:rollout:rollout:2000:7:rp0120')
-    expect(submitKey(q)).not.toBe(pollKey(q))
+    expect(pollKey(q)).toBe('it1:rollout:rollout:2000:7:rp120')
+    expect(submitKey(q)).toBe(pollKey(q))
   })
 
-  it('现有不一致：replanTicks=0 提交无后缀、轮询 rp0（记录，不修）', () => {
+  it('跨端兼容：replanTicks=0 两端都无 rp 后缀（不再出现无法命中的 rp0）', () => {
     const q = `${BASE}&replanTicks=0`
     expect(submitKey(q)).toBe('it1:rollout:rollout:2000:7')
-    expect(pollKey(q)).toBe('it1:rollout:rollout:2000:7:rp0')
-    expect(submitKey(q)).not.toBe(pollKey(q))
+    expect(pollKey(q)).toBe('it1:rollout:rollout:2000:7')
+    expect(submitKey(q)).toBe(pollKey(q))
   })
 
-  it('decisionK=05：两端都规范化成 k5（与 replanTicks 的原始字节路径不同）', () => {
+  it('跨端兼容：replanTicks=120.5 / abc 两端都按 parseInt + >0 规则', () => {
+    const decimal = `${BASE}&replanTicks=120.5`
+    expect(submitKey(decimal)).toBe('it1:rollout:rollout:2000:7:rp120')
+    expect(pollKey(decimal)).toBe(submitKey(decimal))
+    const nan = `${BASE}&replanTicks=abc`
+    expect(submitKey(nan)).toBe('it1:rollout:rollout:2000:7')
+    expect(pollKey(nan)).toBe(submitKey(nan))
+  })
+
+  it('decisionK=05：两端都规范化成 k5（与 replanTicks 的 parseInt 路径不同）', () => {
     const q = `${BASE}&decisionK=05`
     expect(submitKey(q)).toBe('it1:rollout:rollout:2000:7:k5')
     expect(pollKey(q)).toBe(submitKey(q))

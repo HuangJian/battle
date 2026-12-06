@@ -72,10 +72,10 @@ describe('taskKey 完整键 golden', () => {
           tm: 'defense',
           ow: 'abcdef0123456789ff',
           oa: '0.250',
-          rp: '0120',
+          rp: '120',
         }),
       ),
-    ).toBe('it1:rollout:option-low:2000:7:tmdefense:owabcdef0123456789:oa0.250:rp0120')
+    ).toBe('it1:rollout:option-low:2000:7:tmdefense:owabcdef0123456789:oa0.250:rp120')
   })
 
   it('8. 全后缀：顺序 de→k→lm→sso→bbo→suf→slm→oc→cfr→tm→ow→oa→rp', () => {

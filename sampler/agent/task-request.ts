@@ -273,15 +273,22 @@ export function taskKeyPartsOf(req: TaskRequest): TaskKeyParts {
     tm: req.targetMode,
     ow: req.optionLayer?.wver ?? '',
     oa: req.optionAlphaRaw,
-    rp: req.replanTicks > 0 ? String(req.replanTicks) : '',
+    rp: replanKey(req.replanTicks),
   }
+}
+
+/** 提交/轮询共用的 rp 键规范：parseInt 后只保留 >0 的十进制串（旧提交端语义）。 */
+function replanKey(raw: number | string | null): string {
+  const n = typeof raw === 'number' ? raw : parseInt(raw ?? '0', 10)
+  return n > 0 ? String(n) : ''
 }
 
 /**
  * 轮询端 mapper：`/v1/result` query → taskKey 组件。
  *
- * 注意：轮询端读的是原始 query 字节（`replanTicks`/`optionAlpha` 不重新解析），
- * 这是既有跨端形状；与提交端的差异由 `task-key-submit-poll.test.ts` 显式记录。
+ * `replanTicks` 与提交端共用 `replanKey()` 规范化（2026-12-07 修）：旧提交端已写
+ * `rp120`，轮询若读原始 `0120` 会 404；规范化后两端同键，且旧任务键不变。
+ * `optionAlpha` 仍保留原始字节（两端本来就一致）。
  */
 export function pollTaskKeyParts(sp: URLSearchParams): TaskKeyParts {
   const dk = Number.parseInt(sp.get('decisionK') ?? '', 10)
@@ -305,7 +312,7 @@ export function pollTaskKeyParts(sp: URLSearchParams): TaskKeyParts {
     tm: sp.get('targetMode') === 'defense' ? 'defense' : '',
     ow: sp.get('optionWver') ?? '',
     oa: sp.get('optionAlpha') ?? '',
-    rp: sp.get('replanTicks') ?? '',
+    rp: replanKey(sp.get('replanTicks')),
   }
 }
 

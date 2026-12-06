@@ -12786,7 +12786,19 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   收成枚举（会收紧旧 fallback，属行为变更）；③ 顺手把轮询端 `replanTicks` 规范化（跨端行为变更，另开任务）。
 - **后果**：加新任务开关只改 `TaskRequest` + parser + argv 三处，且 required 字段强制；键串逐字节不变。
   已知不一致：`replanTicks=0120` 提交 `:rp120`、轮询 `:rp0120`；`replanTicks=0` 提交无后缀、轮询 `:rp0`，
-  已由 `sampler/tests/task-key-submit-poll.test.ts` 钉住，本波不改键。
+  已由 `sampler/tests/task-key-submit-poll.test.ts` 钉住；后续已由
+  `§2026-12-07-goalnn-sampler-replantick-key-canonical` 修复（轮询端与提交端同规范化）。
 - **验证**：`cd sampler && bun run check` 262 pass；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
   bench 同输入 `taskKeyOf` 2.44M ops/s vs 旧签名 oracle 2.23M（+9%）；W1 记录的 6.24M 在本机对
   821cd023 原样复测也是 2.15M（宿主差异，不是 W2a 回归）。
+
+## §2026-12-07-goalnn-sampler-replantick-key-canonical（轮询端 replanTicks 规范化）
+
+- **背景**：W2a 记录提交端把 `replanTicks` parseInt 后只保留 >0 的规范串，轮询端读原始 query；
+  `replanTicks=0120` 提交 `:rp120`、轮询 `:rp0120`，`0` 提交无后缀、轮询 `:rp0`，异步任务会 404。
+- **决定**：`pollTaskKeyParts` 与提交端共用 `replanKey()`（parseInt 后 >0 才写 `rp<String>`）。
+  只改轮询端：旧提交端本来已写规范键，所以旧缓存键仍命中；无需双键查找，也不改提交端字节。
+- **被否决**：① 改提交端保留原始字节（会让旧任务缓存键全部失效）；② 轮询双键查找（增加结果缓存
+  复杂度，且无法覆盖格式组合）。
+- **后果**：`0120/0/120.5/abc` 两端同键；非法 heartbeat/NaN 语义未收紧（既有 bug 仍记录）。
+- **验证**：`tests/task-key-submit-poll.test.ts` 的矩阵覆盖上述四类；`cd sampler && bun run check` 267 pass。
