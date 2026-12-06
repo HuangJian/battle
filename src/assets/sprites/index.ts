@@ -25,8 +25,10 @@ import item_boat from './item_boat.svg?url'
 import item_frenzy from './item_frenzy.svg?url'
 import item_sacrifice from './item_sacrifice.svg?url'
 import item_guard from './item_guard.svg?url'
+import item_rewind from './item_rewind.svg?url'
 import item_repair from './item_repair.svg?url'
 import item_decoy from './item_decoy.svg?url'
+import item_emp from './item_emp.svg?url'
 import item_mine from './item_mine.svg?url'
 import mine from './mine.svg?url'
 import explosion from './explosion.svg?url'
@@ -72,8 +74,10 @@ export const SPRITE_URLS: Record<string, string> = {
   'item.frenzy': item_frenzy,
   'item.sacrifice': item_sacrifice,
   'item.guard': item_guard,
+  'item.rewind': item_rewind,
   'item.repair': item_repair,
   'item.decoy': item_decoy,
+  'item.emp': item_emp,
   'item.mine': item_mine,
   // Effects
   'fx.explosion': explosion,
