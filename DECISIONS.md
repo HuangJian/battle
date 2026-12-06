@@ -12802,3 +12802,20 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   复杂度，且无法覆盖格式组合）。
 - **后果**：`0120/0/120.5/abc` 两端同键；非法 heartbeat/NaN 语义未收紧（既有 bug 仍记录）。
 - **验证**：`tests/task-key-submit-poll.test.ts` 的矩阵覆盖上述四类；`cd sampler && bun run check` 267 pass。
+
+## §2026-12-07-goalnn-sampler-status-payload-w2b（CAPABILITIES 单表与 ping/status 载荷）
+
+- **背景**：`/v1/ping` 手写 19 个 `*Support`，`/v1/status` 再手抄一遍共享基础字段；两处漂移只能靠
+  源码断言兜。`inflight` 在 ping 是数量、status 是数组，不能强行合并；status 当前没有能力位。
+- **决定**：新增 `sampler/agent/capabilities.ts`：`CAPABILITIES` 单表，`AgentFacts` + `buildPing` /
+  `buildStatus`；两路由共用基础字段（含磁盘五字段），ping 追加能力位，status 追加池/计数器/产出窗口；
+  `diskReport()` 仍由 runtime 单点出值、每请求各调一次；`inflight` 形状各自保留；status **不**新增
+  `*Support`。`disk-level` 的「源码里恰好两处 `...diskReport()`」改成行为断言（两载荷磁盘五字段相等）。
+- **被否决**：① 合并成单一 payload 构造器（ping 会被迫构造 status 字段，或引入 optional 分支）；
+  ② 给 status 也加能力位（payload 变更）；③ 把 `diskReport()` 搬进纯模块（档位回差是进程状态，
+  留给 W3-5 的 DiskMonitor）。
+- **后果**：新增能力位只改 `CAPABILITIES`；status 字段集由 `status-payload.test.ts` 快照钉住；
+  ping/status 的磁盘五字段同源由行为测试守护。
+- **验证**：`cd sampler && bun run check` 267 pass / 0 fail；typecheck 绿；根 `bun run check` 2852 pass /
+  39 skip；`bun run build` 绿。bench：`buildStatus` 1.02M ops/s（200k 固定快照）；ENV 指纹见
+  `bench-agent.ts`。

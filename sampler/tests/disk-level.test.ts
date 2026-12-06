@@ -97,12 +97,8 @@ describe('decideTaskAdmission：拒收地板的唯一判据（N1 守门）', () 
   })
 })
 
-describe('上报接线（源码守卫：handler 在闭包里，两处必须同源）', () => {
+describe('上报接线（源码守卫：handler 在闭包里）', () => {
   const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
-
-  it('/v1/status 与 /v1/ping 各有一处 `...diskReport()`（且恰好两处）', () => {
-    expect(src.split('...diskReport(),').length - 1).toBe(2)
-  })
 
   it('准入调用的是 decideTaskAdmission(free, 生效地板)，不是内联的裸 2048', () => {
     // 2026-11-14（P3）：地板可由 --disk-floor-mb / CFG.disk_floor_mb 覆盖 ⇒

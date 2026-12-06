@@ -33,6 +33,7 @@ import path from 'node:path'
 import { physicalCores } from '../tools/lib/cores'
 import { ADMISSION_QUEUE_MAX, ADMISSION_WAIT_MS, createAdmission } from './admission-queue'
 import { ConfigError, parseAgentArgs, usage } from './agent/config'
+import { buildPing, buildStatus, type AgentFacts, type DiskSnapshot } from './agent/capabilities'
 import { DEFAULT_DECISION_K } from '../src/nn/decision-gate'
 import {
   type OptionLayer,
@@ -982,13 +983,7 @@ let diskLevel: DiskLevel = 'ok'
 let diskLevelSince = 0
 
 /** ping/status 共用的磁盘事实（两处**同源同拍**；不可知时 `level=null` 而不是编一个档位）。 */
-function diskReport(): {
-  diskFreeMB: number | null
-  diskLevel: DiskLevel | null
-  diskWarnMB: number
-  diskFloorMB: number
-  diskLevelSince: number | null
-} {
+function diskReport(): DiskSnapshot {
   const free = diskFreeMB()
   if (free === null)
     return {
@@ -1009,6 +1004,29 @@ function diskReport(): {
     diskWarnMB: diskWarnMb,
     diskFloorMB: diskFloorMb,
     diskLevelSince,
+  }
+}
+
+/** 两路由共享的基础事实（每请求构造一次；`diskReport()` 仍是一处单点）。 */
+function agentFacts(): AgentFacts {
+  const runner = rolloutRunner()
+  return {
+    pid: process.pid,
+    bootId: BOOT_ID,
+    instanceGuard,
+    codeHash: memoizedCodeHash(),
+    bunVersion: Bun.version,
+    agentVersion: cachedGitShortHash(),
+    cpus: CPUS,
+    workers,
+    admission: {
+      active: admission.active(),
+      waiting: admission.waiting(),
+      ...admission.counters(),
+    },
+    rolloutEngine: runner.engine,
+    nodeVersion: runner.node?.version ?? null,
+    disk: diskReport(),
   }
 }
 
@@ -2713,165 +2731,56 @@ async function handle(req: Request): Promise<Response> {
   }
 
   if (req.method === 'GET' && url.pathname === '/v1/status') {
-    return jsonResponse({
-      nodeId: `bun-${process.pid}`,
-      // 单实例观测（§3.4，加法）：pid/bootId 让「同一 node 两个代码版本」一眼可查；
-      // instanceGuard = 本次起听的判定结论（fresh / handoff / took-over-stale）。
-      pid: process.pid,
-      bootId: BOOT_ID,
-      instanceGuard,
-      uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
-      codeHash: memoizedCodeHash(),
-      bunVersion: Bun.version,
-      agentVersion: cachedGitShortHash(),
-      cpus: CPUS,
-      // §353：rollout 子进程实际运行时（bun=JSC 直跑 TS / node=V8 跑打包产物）
-      rolloutEngine: rolloutRunner().engine,
-      nodeVersion: rolloutRunner().node?.version ?? null,
-      persist: persistEnabled,
-      // 池可观测（2026-09-28）：预热/熔断排障——stopped=停补位中（暖 worker 仍在服务）
-      persistPoolSize: persistPool.length,
-      persistReady: persistPool.filter((w) => w.ready).length,
-      persistFailStreak: persistBreaker.streak,
-      persistStopped: persistBreaker.stopped,
-      // 空闲回收（2026-10-04）：floor 是夹取后的实际保底，idleMs=0 表示关闭
-      persistFloor: Math.min(poolFloor, workers),
-      persistIdleMs: poolIdleMs,
-      workers,
-      // 准入排队（2026-11-01）：active = 已占槽、waiting = 池满时在排队的人数。
-      admission: {
-        active: admission.active(),
-        waiting: admission.waiting(),
-        ...admission.counters(),
-      },
-      gamesDoneTotal,
-      gamesDoneByIter: Object.fromEntries(gamesDoneByIter),
-      // 最近 30 分钟产出（2026-10-18 用户指令）：结构给程序读（dashboard / 断言），
-      // `outputLine` 是**同一份数字**的人读行——云机侧（rollout_node）直接原样上屏，
-      // 两侧逐字相同才好对账（格式只在这个文件里实现一次，别在 python 里再拼一遍）。
-      output: currentOutputWindow(),
-      outputLine: formatOutputLine(currentOutputWindow(), {
-        inflight: inflight.size,
-        total: gamesDoneTotal,
-        failedRecent: failedTasks.size,
+    return jsonResponse(
+      buildStatus({
+        ...agentFacts(),
+        nodeId: `bun-${process.pid}`,
+        uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+        persist: persistEnabled,
+        // 池可观测（2026-09-28）：预热/熔断排障——stopped=停补位中（暖 worker 仍在服务）
+        persistPoolSize: persistPool.length,
+        persistReady: persistPool.filter((w) => w.ready).length,
+        persistFailStreak: persistBreaker.streak,
+        persistStopped: persistBreaker.stopped,
+        // 空闲回收（2026-10-04）：floor 是夹取后的实际保底，idleMs=0 表示关闭
+        persistFloor: Math.min(poolFloor, workers),
+        persistIdleMs: poolIdleMs,
+        gamesDoneTotal,
+        gamesDoneByIter: Object.fromEntries(gamesDoneByIter),
+        // 最近 30 分钟产出（2026-10-18 用户指令）：结构给程序读（dashboard / 断言），
+        // `outputLine` 是**同一份数字**的人读行——云机侧（rollout_node）直接原样上屏，
+        // 两侧逐字相同才好对账（格式只在这个文件里实现一次，别在 python 里再拼一遍）。
+        output: currentOutputWindow(),
+        outputLine: formatOutputLine(currentOutputWindow(), {
+          inflight: inflight.size,
+          total: gamesDoneTotal,
+          failedRecent: failedTasks.size,
+        }),
+        inflight: [...inflight.entries()].map(([k, v]) => ({
+          key: k,
+          ...v,
+          elapsedSec: +((Date.now() - v.startedAt) / 1000).toFixed(1),
+        })),
+        lastError,
+        recentFailed: failedTasks.size,
+        cacheHits,
+        cacheEvicted,
+        rejectedCount,
+        // 取消总数（2026-12-06）：上一版只自增不读（`/v1/status` 唯一计数器出口）。
+        cancelledTotal,
+        resultCache: { items: resultCache.size, bytes: cacheBytes },
       }),
-      inflight: [...inflight.entries()].map(([k, v]) => ({
-        key: k,
-        ...v,
-        elapsedSec: +((Date.now() - v.startedAt) / 1000).toFixed(1),
-      })),
-      lastError,
-      recentFailed: failedTasks.size,
-      // 磁盘水位（plan/self-node-disk-alert）：五字段与 /v1/ping 同源同拍（diskReport() 单点）。
-      ...diskReport(),
-      cacheHits,
-      cacheEvicted,
-      rejectedCount,
-      // 取消总数（2026-12-06）：上一版只自增不读（`/v1/status` 唯一计数器出口）。
-      cancelledTotal,
-      resultCache: { items: resultCache.size, bytes: cacheBytes },
-    })
+    )
   }
 
   if (req.method === 'GET' && url.pathname === '/v1/ping') {
-    return jsonResponse({
-      ok: true,
-      // 在飞局数（2026-11-01）：eval 腿按 `concurrency − 在飞` 让出槽位（§39）。
-      // eval 的节点门要求 codeHash 一致 ⇒ 消费方一定跑这份代码，不需要回退分支。
-      inflight: inflight.size,
-      // 单实例观测（§3.4，加法）：pid/bootId/instanceGuard（旧消费方忽略未知字段）。
-      pid: process.pid,
-      bootId: BOOT_ID,
-      instanceGuard,
-      // 身份自证（2026-11-29，plan/dashboard-orphan-adoption §5.1）：控制台用它把「端口上这个
-      // 进程」认成 self-node 并写回账本（接管），`entry` 让人一眼看出是谁在答。
-      // `startedAt` = epoch ms（与 `/v1/status.uptimeSec` 同一基准），旧消费方忽略。
-      startedAt,
-      entry: 'sampler-agent',
-      codeHash: memoizedCodeHash(),
-      bunVersion: Bun.version,
-      agentVersion: cachedGitShortHash(),
-      cpus: CPUS,
-      // 派工缺省（2026-11-14，plan/node-throughput-and-keepalive P1）：trainer 的派工槽位在
-      // config 缺省时回落到这里（节点自报的池容量 = `--workers`）；旧消费方忽略未知字段。
-      // 与 `/v1/status.workers` 同源（同一个模块变量），不是新事实。
-      workers,
-      // 准入排队（2026-11-15，加法）：与 `/v1/status.admission` 同源同值。训练侧把
-      // `queueFull/timedOut` 的**累计增量**打进每轮日志（503 归因）；旧消费方忽略。
-      admission: {
-        active: admission.active(),
-        waiting: admission.waiting(),
-        ...admission.counters(),
-      },
-      // 节点门唯一指纹就是上面的 codeHash（rollout 与 eval 同一判据，唯一事实来源 =
-      // codehash-files.txt）。2026-09-17 起不再报 engineEpoch：它是账本记录值，不是门。
-      // §353：rollout 引擎与 node 版本（纯观测；调度口径不变）
-      rolloutEngine: rolloutRunner().engine,
-      nodeVersion: rolloutRunner().node?.version ?? null,
-      // 能力声明：trainer 据此把节点纳入干净评估分发（旧 agent 无此字段 → 自动跳过）
-      evalSupport: true,
-      // M1d：课程自定义关（stageJson）支持位——不支持的节点绝不派 stageJson 任务
-      stageJsonSupport: true,
-      // R2 事件 rung 支持位：`/v1/task?decisionEvents=1`（均匀 K ∪ threat-ONSET + Δt≥3）。
-      // 旧 agent 无此字段 ⇒ 训练侧不派事件任务（fail-closed，同 stageJsonSupport）。
-      decisionEventsSupport: true,
-      // 决策周期 K 支持位（plan/k5-rhythm.plan.md）：`/v1/task?decisionK=<n>`（≠10）。
-      // 旧 agent 无此字段 ⇒ 训练侧不派 K≠10 任务（fail-closed：旧 agent 会静默按
-      // K=10 跑，混批比不派更坏；同 decisionEventsSupport）。
-      decisionKSupport: true,
-      // intent target 规则支持位：`/v1/task?targetMode=defense` 拼 `--target-mode defense`。
-      // 旧 agent 无此字段 ⇒ trainer fail-closed 不派 defense（否则节点静默跑 nearest）。
-      targetModeSupport: true,
-      // P′-4c 集群 rollout 能力位（2026-12-01）：`kind=option-low` 走两层权重 +
-      // export-option-low-rollout.ts + BCV2 --pack。旧 agent 会拿 export-rl-rollout
-      // 跑单层权重（静默采错线）⇒ trainer 缺位一律拒派。
-      optionLowRolloutSupport: true,
-      // P′-4c 集群 G3 门（2026-12-01）：`mode=eval-gate` 走新导出器（两臂/单行）。
-      // 旧 agent 会把它当普通 rollout（静默跑错线）⇒ trainer 缺位一律拒派。
-      optionLowGateSupport: true,
-      // P′-4c α 扫描能力位（2026-12-02）：`?optionAlpha=<α>` 拼 `--alpha <α>`。
-      // 旧 agent 把 α 硬编码 0.5 ⇒ trainer 对 α≠0.5 一律拒派（fail-closed：
-      // 静默按 0.5 跑出来的「α=1.0 读数」会污染整条扫描结论）。
-      optionLowAlphaSupport: true,
-      // 评估/部署链推理规则支持位（课程 inference_rules.skip_steel_only_shots）：
-      // `/v1/task?skipSteelOnlyShots=1` 时评估局拼 --skip-steel-only-shots。
-      // 旧 agent 无此字段 ⇒ 训练侧不派开启批（fail-closed，同 decisionKSupport）。
-      skipSteelOnlyShotsSupport: true,
-      // 拆砖免绕路支持位：`/v1/task?breakBricksOnPath=1` 时评估局拼
-      // --break-bricks-on-path。旧 agent 无此字段 ⇒ 不派开启批（fail-closed）。
-      breakBricksOnPathSupport: true,
-      // B8 通用废射门支持位：`/v1/task?suppressUselessFire=1` 时评估局拼
-      // --suppress-useless-fire。旧 agent 无此字段 ⇒ 不派开启批（fail-closed）。
-      suppressUselessFireSupport: true,
-      // B10 预测门支持位：`/v1/task?suppressLeadMissFire=1` 时评估局拼
-      // --suppress-lead-miss-fire。旧 agent 无此字段 ⇒ 不派开启批。
-      suppressLeadMissFireSupport: true,
-      // Hybrid opening：`/v1/task?openingConnect=1` 时 eval/rollout 拼 --opening-connect。
-      openingConnectSupport: true,
-      // option 承诺时长支持位（2026-12-03）：`/v1/task?replanTicks=<n>` 时 eval 局拼
-      // `--replan-ticks <n>`（只对 hier-option）。旧 agent 会静默跑默认 30 ⇒
-      // trainer 对 replanTicks>0 一律拒派（fail-closed，同 decisionKSupport）。
-      evalReplanSupport: true,
-      // replay 语料支持位（plan/replay-corpus.plan.md P2）：`?corpusFmt=replay` 时
-      // export-rl-rollout 逐局录 replay、不产 obs/scalars/extra。旧 agent 无此字段 ⇒
-      // 训练侧只在有此能力位的节点上派 replay 任务（fail-closed，同 decisionKSupport）。
-      replayCorpusSupport: true,
-      // BC 语料任务支持位（2026-09-13）：/v1/task ?mode=bc（God-AI 单局 → BCV2 npy
-      // shard）。旧 agent 无此字段 → bc_dispatch 不派（fail-closed，同 stageJsonSupport）。
-      bcSupport: true,
-      // v6 BC 采集支持位（2026-11-05）：/v1/task ?mode=bc-v6（export-rl-rollout +
-      // 标签权重 + 可选 --teacher-argmax）。旧 agent 无此字段 → bc_dispatch v6 不派。
-      bcV6Support: true,
-      // greedy 分层采集支持位（2026-11-10）：`?labelMode=greedy` 时**任意 rollout 节点**
-      // 都给 export-rl-rollout 拼 --teacher-argmax。旧 agent 会静默跑成采样局（数据污染）
-      // ⇒ 训练侧只在有此能力位的节点上派 greedy 任务（fail-closed，同 decisionKSupport）。
-      greedyRolloutSupport: true,
-      // /v1/cancel 支持位（2026-11-10）：分配超时后按 taskKey 取消在飞局。
-      // 旧 agent 无此字段 ⇒ 训练侧只断本端连接，行为不变。
-      cancelSupport: true,
-      // 磁盘水位（plan/self-node-disk-alert）：纯加法字段，旧消费方忽略未知键。
-      ...diskReport(),
-    })
+    return jsonResponse(
+      buildPing({
+        ...agentFacts(),
+        inflight: inflight.size,
+        startedAt,
+      }),
+    )
   }
 
   return jsonResponse({ error: 'not found' }, 404)
