@@ -13440,3 +13440,75 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验证**：`tests/seed-reroll.test.ts`（重掷换流 / 同毫秒不撞 / `startGame` 不重掷）；
   `bun check --no-script` 绿；根测试 2897 pass / 0 fail（9 skip）。
 - **落点**：`src/game/World.ts`、`src/game/GameMenu.ts`、`src/snapshot/RecoveryController.ts`。
+
+## §2026-12-07-p1d-core5-set-gate（P1d set 硬门改为 5 类核心集；NAVIGATE/CARVE 只报）
+
+- **背景**：P1d-2 分科诊断（`docs/nn/experiments.md §230`）显示全 7 类 set 的失败几乎全来自
+  NAVIGATE/CARVE：两类合计 FP 61% / FN 47%，TP 仅 133；去掉两类后其余 5 类 set **P 49.8 / R 60.0%**。
+  计划早已注明 NAVIGATE 是弱标签、CARVE 是事后归因且「只报」，target 门也不含这两类；
+  把它们按逐格精确匹配算进 set 硬门属于口径错配。阈值 0.70 的 aggregate 双 40 是靠压掉难类，
+  不是学会（提高阈值不能增加 TP，0.75 就掉到 R 38.3）。
+- **决定**：
+  1. P1d/P1c 的 set 硬门改为 `set_p1d_core`：只算 **PICKUP / DEFEND / FREEZE / SHOOT / HUNT**；
+     阈值仍 **P/R ≥40%**，不降门。NAVIGATE/CARVE 保留全 7 类报告与逐类诊断，但不进硬门。
+  2. 全 7 类 `set_p1d_*` 继续输出，只作历史/诊断；不允许按验证集挑 type 阈值，gate 固定 0.5。
+  3. **P1d-3 暂缓**：只有 core5 在 3 seeds × 5 折 × 6ep 确认后仍 <40%，才启动结构改造。
+  4. 正式确认门：core5 P/R ≥40%、PICKUP/DEFEND ≥40%、action Δ≥+1pp 且 LCB>0；split 不变。
+- **被否决**：用 0.70 阈值让全 7 类过线（压掉难类，且是 test-set tuning）；
+  保留全 7 类硬门、先逼模型拟合弱标签（把标签口径问题带进结构）；先做 4-slot 重写（归因错误）。
+- **落点**：`nn-training/probes/p1c_v2_goal_action.py`（`SET_GATE_NAMES`/`set_p1d_core_*`）、
+  `nn-training/tests/probes/test_p1c_set_diagnostics.py`、`plan/spatial-goal-set-policy.plan.md §5.2c Step 3`、
+  `docs/nn/experiments.md §230`。
+
+## §2026-12-07-p1c-probe-paddle-twin（P1c 探针补 Paddle 双生；临时 job 不再靠 --allow-single）
+
+- **背景**：P1d core5 确认的两个 job（`0ff48e04111a2500` / `46487933ed3aea21`）用
+  `--allow-single` 单版本发布。那是 `remote/temp_submit.py` 的**显式逃生阀**，理由是 P1c
+  探针只有 torch 腿——即 AGENTS §0.3「Paddle + CUDA 双框架」在探针上是欠账，只是探针
+  （plan §1.5）被豁免。两个 job 尚在 pending、未被任何节点认领 ⇒ 重发成本≈0。
+- **决定**：
+  1. 抽出 `nn-training/probes/p1c_common.py`（**numpy-only**：数据装载 / 分折 / 指标算术 /
+     CLI 契约 / 报告落盘），torch 与 Paddle 两腿导入**同一份**算术。等价性证据：同参数
+     前后两遍 **856 个汇总指标 + 逐折 val 全等**（`tmp/p1c-refactor-{baseline,after}`）。
+  2. 新增 `nn-training/probes/p1c_v2_goal_action_paddle.py`：同 argv / 同参名同形状（28 个）/
+     同 loss / 同指标。允许的差异只有三条（文件头写死）：无 DataLoader worker、`auto` 只取
+     单卡（`cuda-dp` 才多卡，卡不足降级并响亮记日志）、报告多 `backend` 字段。
+  3. 新增 `nn-training/tools/p1c_paddle_parity.py`：fixture → check → verify 三步，
+     **fail-closed（超容差退出码 2）**；`check` 还承担参数名/形状覆盖闸（缺/多即拒）。
+  4. `dashboard/src/launch/cli.ts` 增加 `--script-paddle`（含与 `--script` 同级路径守卫），
+     透传 `temp_submit --script-paddle`；`--allow-single` 保留为显式逃生阀。
+- **被否决**：① 在 Paddle 脚本里复制一份 numpy 指标（两套算术必然漂移，parity 退化成
+  「两个实现碰巧接近」）；② 给探针加 `--backend` 在脚本内分叉（双生的语义是**节点按自己
+  backend 选脚本**，脚本内分叉会让一个 job 只在一种机器上跑）；③ 先让两个单版本 job 跑完
+  再补双生（重复花云机、且产出的读数仍带「单腿」标签）；④ 用 PPO/BC 的 `StudentNet` 夹具
+  凑合对账（架构不同，会把两套不变式搅在一起）。
+- **已知未覆盖**：双卡 parity（探针单卡；双卡仍是 P3 交付门，plan §1.5 已声明 P1 豁免）；
+  CUDA 上的 Paddle 腿本机无 GPU，未实测。
+- **落点**：`nn-training/probes/p1c_common.py`、`p1c_v2_goal_action_paddle.py`、
+  `nn-training/tools/p1c_paddle_parity.py`、`nn-training/tests/probes/test_p1c_{common,paddle_twin}.py`、
+  `dashboard/src/launch/cli.ts`、`docs/nn/experiments.md §231`。
+
+## §2026-12-08-p1d-confirmed-p2-open（P1d 三门确认：core5 / 分科 / action 全过；P1d-3 不启动，P2 放行）
+
+- **背景**：P1d core5 确认（3 seeds × 5 折 × 6ep，同 split）此前只有 set 两门过、action 门因
+  「flat 臂与 goal 臂被调度到不同腿」而记「未测到」。2026-12-08 00:40 用 paddle 腿把两条被污染的臂
+  重测成同腿配对（`3f847c3f54f76028` flat s20261207 / `29c798b0a3d2ced9` goal s20261208）。
+- **读数**：core5 **P 48.85% / R 54.81%**（15/15 折 ≥40%，最低 P 43.13%）；分科 `hit_PICKUP` /
+  `hit_DEFEND` 15/15 折 ≥40%（最低 52.97% / 46.44%）；action Δ(act_exact) 逐 seed **+2.43 / +2.29 / +0.72pp**
+  ⇒ 3-seed **+1.81pp，95% CI [+0.08, +3.55]**。
+- **决定**：
+  1. **P1 门绿 ⇒ P2 放行**（plan §5.3）。放行不改变任务侧口径，也不改任何旧门阈值。
+  2. **P1d-3（4-slot 结构改造）不启动**：其触发条件（core5 3 seeds 仍 <40%）不成立。
+  3. **配对纪律（新硬规）**：`goal` 与 `flat`（以及任何 A/B 臂）**必须同 backend、同卡数**；
+     跨腿配对会系统性压低 Δ 0.3–1.1pp（实测同臂 1.18→2.29、0.40→0.72），属测量污染而非能力差异。
+     调度层不保证这一点（claim 只看谁先到），所以**发配对实验前先让非目标腿的节点离线**、
+     用 `--out …-leg2` 这类可自证的名字区分，结果表必须标「腿/设备」。
+  4. **腿间差异登记**：同 seed 同 split 换腿，core5 P 差 ~3pp（20261208 torch 45.95% vs paddle 48.84%）、
+     act 差 ~0.3pp ⇒ set 侧读数不许跨腿横向比较，只许同腿对比或标腿。
+  5. P2 期 action 门降为护栏「同腿 Δ 不为负」；`+1pp 且 LCB>0` 只用于 P1 验收，不再当进门槛。
+- **被否决**：① 按 `+1.34pp / LCB −0.54` 判 P1d 失败（那是跨腿污染读数，不是能力）；② 加第 4 个
+  seed 把 LCB 顶过 0（预注册写「未确认即不加」，且已确认，加 seed 属挑读数）；③ 用 0.70 type 阈值
+  或调 λ 让 action 门更好看（test-set tuning）；④ 让调度层「配对亲和」自动解决（hub 只管派发，
+  不知道实验设计；能力在发布侧，不该下沉到 hub）。
+- **落点**：`plan/spatial-goal-set-policy.plan.md`（头部状态 + §5.2c 结论 + §5.3）、
+  `docs/nn/experiments.md §232/§233`、`tmp/analyze-p1d-flat-delta.py`（配对 Δ 脚本）。

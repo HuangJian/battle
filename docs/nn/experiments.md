@@ -7,6 +7,230 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §233 P1d core5 3-seed 收口（goal 臂）：P/R 47.89/54.64，15/15 折过门；分科 15/15 过；action Δ 待同腿配对（2026-12-07）
+
+| seed | 腿/设备（job） | core5 P | core5 R | 逐折 min P / min R | hit_PICKUP（min） | hit_DEFEND（min） | act_exact |
+|---|---|---:|---:|---|---:|---:|---:|
+| 20261206 | torch / cuda-dp（前一轮） | 49.34% | 55.30% | 43.66 / 46.61 | 78.18%（52.97） | 65.00%（53.10） | 85.70% |
+| 20261207 | paddle / gpu（`35bae1e53a72c4bd`） | 48.37% | 54.29% | 43.13 / 42.85 | 82.47%（76.93） | 61.81%（46.44） | 86.42% |
+| 20261208 | torch / cuda-dp（`4e5a36a143a383aa`，1201s） | 45.95% | 54.33% | **40.70** / 43.57 | 81.80%（68.52） | 63.00%（49.22） | 85.04% |
+| 均值 | — | **47.89%** | **54.64%** | — | 80.82% | 63.27% | 85.72% |
+
+- **core5 门**：15/15 折 ≥40%（最低 P 40.70% / R 42.85%）⇒ 确认。**分科门（`hit_*`）**：15/15 折 ≥40% ⇒ 确认。
+- **补记（2026-12-08 00:40，同 seed 换腿）**：20261208 的 goal 臂在 **paddle/gpu** 上重跑
+  （`29c798b0a3d2ced9`，1037s）读数为 core5 P **48.84%** / R 54.83%、min P **46.19%** / min R 46.10%、
+  hit_PICKUP min 70.20%、hit_DEFEND min 54.26%、act 85.36% —— 比 torch/cuda-dp 那份**更高**
+  （P +2.89pp / R +0.50pp / act +0.32pp）。⇒ 上一表的 20261208 torch 行（min P 40.70%）是该 seed 的
+  **保守端**；按 paddle 读数，3-seed core5 均值变 **P 48.85% / R 54.81%**，最低折 P 43.13%。
+- **action 门未确认（贴边）**：Δ 需同 seed 同 split 的 flat 臂。flat 两条（`d098ce709a98d212` s20261207 /
+  `f4f1155da6cfe757` s20261208）发布后**立即被两台不同腿的节点领走** ⇒ 每个 seed 的 (goal, flat)
+  都跨腿（20261207 goal=paddle/flat=torch；20261208 goal=torch/flat=paddle）。
+  跨腿 Δ 混入「框架差异 + cuda-dp/单卡」两项噪声（同 seed 的 goal 读数差 0.2–1.0pp 量级），
+  **判据收紧**：Δ 明显超 +1pp 才采纳，贴边 1pp 记「未测到」；严格判门须重发同腿配对。
+- 工程读数：paddle GPU 腿 1034s / 5 折；torch cuda-dp 腿 1201s ⇒ 同量级（探针不再有「单腿才跑得动」的问题）。
+
+**P1d action 门实测（2026-12-08 00:40，同腿配对补齐后）**：
+
+| seed | goal 腿/设备 | flat 腿/设备 | Δ(act_exact) | 95% CI | 逐折 Δ |
+|---|---|---|---:|---|---|
+| 20261206 | torch / cuda-dp | torch / cuda-dp | **+2.43pp** | [−0.66, +5.52] | [−1.20, +4.83, +4.45, +0.37, +3.70] |
+| 20261207 | paddle / gpu | paddle / gpu（`3f847c3f54f76028`） | **+2.29pp** | [−1.14, +5.71] | [+0.53, −1.86, +3.59, +5.79, +3.38] |
+| 20261208 | paddle / gpu（`29c798b0a3d2ced9`） | paddle / gpu | **+0.72pp** | [−2.22, +3.67] | [+0.94, −2.54, +4.52, +1.01, −0.31] |
+| **3-seed 聚合** | — | — | **+1.81pp** | **[+0.08, +3.55]**（df=2） | — |
+
+- 判据「Δ≥+1pp 且 LCB>0」：**过门，但 LCB 只 +0.08pp（薄）**。
+- **跨腿污染已量化**：同样两条臂跨腿时 Δ = +1.18 / +0.40pp，同腿重测后 = **+2.29 / +0.72pp** ⇒
+  跨腿配对系统性压低 Δ 0.3–1.1pp。**结论：配对必须同腿**（前一轮的「未测到」是测量污染）。
+- 20261208 同 seed 双腿对照（只换腿）：core5 P 45.95→**48.84**、R 54.33→54.83、hit_PICKUP min
+  68.52→70.20、act 85.04→85.36 ⇒ 腿间差在 core5 P 上可达 ~3pp、act 上 ~0.3pp；**set 读数必须标腿**。
+
+**P1d 三门汇总（2026-12-08）**：core5 P/R **15/15 折过**（min P 43.13、min R 42.85）、
+分科 hit_PICKUP/hit_DEFEND **15/15 折过**（min 52.97 / 46.44）、action Δ **+1.81pp，LCB +0.08 ⇒ 过（薄）**。
+按 plan §5.2c 决策树 ⇒ P1d 确认，P2 的「target+set 双门过」前置满足。
+
+**落点**：`plan/spatial-goal-set-policy.plan.md §5.2c`；报告
+`tmp/_temp-jobs/artifacts-{35bae1e5,4e5a36a1}/tmp/p1d-core5-s2026120{7,8}/report.json`、
+`tmp/_temp-jobs/artifacts-leg2-{3f847c3f,29c798b0}/tmp/p1d-{flat,core5}-s2026120{7,8}-leg2/report.json`、
+`tmp/_temp-jobs/artifacts-flat-{d098ce70,f4f1155d}/…`（跨腿对照，仅存档）；
+配对脚本 `tmp/analyze-p1d-flat-delta.py`。
+
+---
+
+## §232 P1d core5 确认 seed 20261207（Paddle GPU 腿）：core5 P/R 48.37/54.29，分科全过；action Δ 缺 flat 臂（2026-12-07）
+
+**job** `35bae1e53a72c4bd`（双生 manifest 下的 **paddle** 腿，`aistudio-c`，gpu，1034s，exit 0）。
+配置与 s20261206 逐字相同：104 局 / 5 折 / 6ep / `--modes goal` / action_goal / aux_type 0.2 /
+aux_heat 1.0 / slot 0.1 / pair-rng / split=seed=20261207。
+
+| 指标 | 均值 ± std（5 折） | 逐折范围 |
+|---|---|---|
+| `set_p1d_core_precision` | **0.4837 ± 0.0358** | 0.431–0.524 |
+| `set_p1d_core_recall` | **0.5429 ± 0.0626** | 0.4285–0.601 |
+| `hit_PICKUP`（分科门口径） | 0.825 ± 0.042 | 0.769–0.876 |
+| `hit_DEFEND` | 0.618 ± 0.086 | **0.464**–0.678 |
+| `set_p1d`（全 7 类，诊断） | P 0.2469 / R 0.4019 | — |
+| `act_exact` | **0.8642 ± 0.0103** | 0.850–0.879 |
+
+- **core5 门 5/5 折过**（P 最低 43.13%、R 最低 42.85%，都贴边）。
+- **分科门口径已核清**：计划里 20261206 的「PICKUP 0.530–0.901 / DEFEND 0.531–0.700」是
+  `hit_PICKUP` / `hit_DEFEND`（target 格命中率）的逐折范围，不是 set P/R —— 本 seed 同口径
+  0.769–0.876 / 0.464–0.678，**全过**。set 级 PICKUP precision 只有 0.28–0.40，但 20261206（torch）
+  同样是 0.23–0.44 ⇒ 是 PICKUP 过预测的结构性现象，**不是框架差异**。
+- **与 s20261206（torch）对照**：core5 −0.97 / −1.01pp、act_exact +0.23pp。
+  注意两者 split_seed 不同（20261206 vs 20261207），这 1pp 量级同时含「框架 + 换折」两个来源，
+  不能当 parity 证据（parity 证据是 §231 的 fixture 三步，1e-7）。
+- **缺口（必须补）**：两个确认 job 都是 `--modes goal`，**没有 flat 臂 ⇒ action Δ 与 LCB 无从计算**。
+  s20261206 那个 +2.43pp（CI [−0.91,+5.77]）来自早先独立的 flat 臂。要关「action Δ≥+1pp 且 LCB>0」
+  这一条，3 个 seed 各需一条同 split 的 `--modes flat`。
+- 另一个确认 job `4e5a36a143a383aa`（s20261208）正在 `kaggle-c`（torch 腿）上跑。
+
+**落点**：`plan/spatial-goal-set-policy.plan.md §5.2c`；报告
+`tmp/_temp-jobs/artifacts-35bae1e5/tmp/p1d-core5-s20261207/{report.json,report.md}`。
+
+---
+
+## §231 P1c 探针补 Paddle 双生：三步 parity 到 1e-7；P1d 两个 job 由单版本重发为双生（2026-12-07）
+
+**背景**：P1d core5 确认的 `0ff48e04111a2500` / `46487933ed3aea21`（s20261208 / s20261207）
+此前以 **`--allow-single`** 发布 —— 那是仓库「临时 job 必双生」规则下的**显式逃生阀**，
+理由是 P1c 探针当时只有 torch 腿（`remote/temp_submit.py` 缺 `--script-paddle` 即拒发）。
+
+**改动（三块）**：
+
+1. **共享层** `probes/p1c_common.py`（numpy-only）：ShardSet / make_folds / 指标算术
+   （`compute_metrics`、set P/R、逐类诊断）/ CLI 契约 / 报告落盘。torch 探针改为导入它。
+   **等价性**：同参数（limit=8 / 2 折 / 1ep / goal / pair-rng / split 20261207）跑前后两遍，
+   **856 个汇总指标 + 逐折 val 全等（0 处差异）**，config 键集合一致。
+2. **双生** `probes/p1c_v2_goal_action_paddle.py`：与 torch 版**同 argv、同参数名同形状
+   （28 个）、同 loss、同指标**。差异只允许三处并已写进文件头：无 DataLoader worker、
+   `auto` 只取单卡（`cuda-dp` 才多卡，卡不足降级并记日志）、报告多 `backend` 字段。
+3. **对账** `tools/p1c_paddle_parity.py`：`fixture`（torch 造权重+批次+参考输出）→
+   `check`（Paddle 载入后比主干/头部/端到端）→ `verify`（torch 读回 Paddle 写的权重）。
+   任一步超容差 **退出码 2**（fail-closed）。
+
+**读数（CPU / 单卡口径，2026-12-07 本机）**：
+
+| 步 | 判据 | 实测 |
+|---|---|---|
+| ① 主干 | max abs Δ | **2.38e-7**（ctx）/ 1.79e-7（spatial），容差 2e-4 |
+| ② 头部 | max abs Δ | type 8.94e-8 / heat 7.45e-8 / slot 2.98e-8 / action 5.96e-8 |
+| ③ 端到端 | argmax 一致率 | **1.0000**（type / heat / action 逐元素全等） |
+| 权重回读 | torch 读 Paddle 写的 JSON | max abs Δ ≤ **9e-8**（无转置/无丢键） |
+
+- Paddle 腿冒烟（limit=4 / 2 折 / 1ep / 同 split）与 torch 同参数对照：训练侧分项 loss
+  一致（action 2.74 vs 2.77–2.81 / type 1.03–1.05 / heat 0.59–0.60 / slot 1.17–1.27）；
+  val `act_exact` 0.174–0.183 vs torch 0.185–0.368 —— 1 折 1 游戏下在 torch 自身的折间
+  波动范围内，**不作为 parity 判据**（判据是 ①②③，不是「两次训练读数接近」）。
+- **未测 / 明确缺口**：双卡 parity（探针按 plan §1.5 不受 §0.3 约束，双卡仍是 P3 门）；
+  CUDA 上的 Paddle 腿本机无卡，未跑；Paddle CPU 比 torch CPU 慢 ~7×（同折 82s vs 12s），
+  云 GPU 上是主战场。
+
+**重发**：两个 job 取消后以 `--script-paddle` 双生重发（同 corpus sha / 同 argv / 同 out）：
+`35bae1e53a72c4bd`（s20261207）/ `4e5a36a143a383aa`（s20261208），manifest 带
+`scripts={torch,paddle}`；老 jid `46487933ed3aea21` / `0ff48e04111a2500` 均已
+`admin cancel-job`（都不是 inflight，没烧算力）。
+
+**落点**：`nn-training/probes/{p1c_common,p1c_v2_goal_action,p1c_v2_goal_action_paddle}.py`、
+`nn-training/tools/p1c_paddle_parity.py`、`nn-training/tests/probes/{test_p1c_common,
+test_p1c_paddle_twin}.py`、`dashboard/src/launch/cli.ts`（`--script-paddle`）。
+
+---
+
+## §230 P1d-2 分科诊断：set 失败集中在 NAVIGATE/CARVE；阈值 0.70 的“双 40”是假过（2026-12-07）
+
+**job**：`7c031676522c3068`，heat=1.0，fold 0 × 6ep，104 局同 split；新代码逐类 TP/FP/FN +
+0.05–0.95 threshold sweep。报告：`tmp/p1d-diag-heat100/report.json`。
+
+**逐类 @0.5（fold 0）**：
+
+| 类 | true_n | pred_n | tp | fp | fn | P | R |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| PICKUP | 2660 | 5729 | 2051 | 3678 | 609 | 0.358 | 0.771 |
+| NAVIGATE | 5342 | 13896 | 116 | 13780 | 5226 | **0.008** | **0.022** |
+| DEFEND | 19018 | 21358 | 12059 | 9299 | 6959 | 0.565 | 0.634 |
+| FREEZE | 5369 | 5751 | 2318 | 3433 | 3051 | 0.403 | 0.432 |
+| CARVE | 4627 | 12751 | 17 | 12734 | 4610 | **0.001** | **0.004** |
+| SHOOT | 571 | 582 | 230 | 352 | 341 | 0.395 | 0.403 |
+| HUNT | 434 | 380 | 188 | 192 | 246 | 0.495 | 0.433 |
+
+- **NAVIGATE + CARVE 是绝对主因**：两类合计 FP **26,514 / 43,468（61%）**、FN **9,836 / 21,042（47%）**；
+  TP 只有 133。它们的 `pred_n` 分别是 `true_n` 的 2.6× / 2.8×，且格子几乎全错——不是“稍微多一点”。
+- **拿掉这两类后，set 直接过门**：其余 5 类合计 tp 16,846 / fp 16,954 / fn 11,206
+  ⇒ **P 49.8% / R 60.0%**。说明 PICKUP/DEFEND/FREEZE/SHOOT/HUNT 这套集合已经基本可用。
+- **逐类留一法**：去掉 NAVIGATE 后 36.2/51.6；去掉 CARVE 后 35.6/50.8；两类都去掉才 49.8/60.0。
+- **阈值 0.70 的“双 40”不能收**：aggregate 到 0.70 是 P 42.5 / R 40.4，但 NAV/CARVE 在 0.5 的 TP 只有
+  133；提高阈值只能删预测、不能把错格变对，所以这点过线必然是“把这两类几乎全压掉”换来的，
+  不是学会。0.75 就掉到 R 38.3。用同一折挑阈值也是 test-set tuning。
+- **action**：本折 goal 0.8581 vs flat 0.8755（−1.74pp）；但 5 折 heat1.0 是 +3.02pp（CI [+0.50,+5.54]），
+  单折噪声不足以改写 action 结论，也提醒 1 折诊断不能当正式判决。
+- **标签背景（plan §1/§5.2）**：NAVIGATE 是“未来位移 ≥3、t+30 路点”，3/5/7 敏感性 2,430/54/51，
+  计划已注明“只作辅助/弱标签，不单独作为主目标门”；CARVE 是事后墙破坏归因，计划也写“只报”。
+  当前 set 门却把这两类按逐格精确匹配算进 aggregate，和 target 门的口径不一致。
+
+**结论**：P1d-3 **暂缓**。先决定 set 门的类别范围/标签口径：
+
+1. **推荐**：按 target 门同口径，set 硬门只算 PICKUP/DEFEND/FREEZE/SHOOT/HUNT；NAVIGATE/CARVE
+   保留报告但不进硬门。这不是降门，是修正“弱标签却进硬门”的口径错配；需新预注册 + DECISIONS。
+2. **替代**：保留 7 类硬门，但把 NAVIGATE/CARVE 改成候选/容差标签（类似 DEFEND 多候选），
+   先做标签审计/重导，再评估。
+3. **不推荐**：用 0.70 阈值让 aggregate 过线；它靠压掉难类，不能证明 goal set 可用，也不进 P2。
+
+**证据**：`tmp/p1d-diag-heat100/report.json`、`tmp/p1d-diag-inspect.log`（均未入库）。
+
+**决定（A，2026-12-07）**：set 硬门改为 **core5**（PICKUP/DEFEND/FREEZE/SHOOT/HUNT），阈值仍 P/R ≥40%；
+NAVIGATE/CARVE 保留全 7 类报告与逐类诊断，不进硬门。探针新增 `set_p1d_core_*`；
+P1d-3 暂缓到 core5 在 3 seeds × 5 折后仍 <40% 才启动。详见
+`DECISIONS §2026-12-07-p1d-core5-set-gate`。
+
+---
+
+## §229 P1d-2 诊断：heat 1.0 把 PICKUP/DEFEND 拉过门，action 保持；set precision 仍 24.6% fail（2026-12-07）
+
+**两个云 job 均 exit 0**（各约 1176s）：`79411340598b27f1` heat=0.1 控制臂、
+`9064cdf59979c496` heat=1.0 诊断臂；104 局 × 5 折 × 6ep，seed/split=20261206，
+其余配置相同（type 0.2 / slot 0.1 / action_goal=True / pair_rng）。
+
+**控制臂复现**：heat=0.1 与旧 G6 不是逐位一致：135 个共同指标里最大绝对差是
+`slot_decode_n=14`；`act_exact` 逐折差最大 **+3.23pp**，fold 3 的 PICKUP/DEFEND 分别差
+**−19.71pp / +15.70pp**。说明同参数重跑仍有非确定性（GPU/运行噪声或代码快照差异），
+**1pp 级读数不能当确定结论**；但 heat=1.0 的 target 增益是 28–69pp，远超该噪声。
+
+**heat=1.0 vs heat=0.1（5 折配对，诊断口径）**：
+
+| 指标 | heat0.1 | heat1.0 | Δpp | 95% CI |
+|---|---:|---:|---:|---|
+| PICKUP hit | 0.1491 | **0.8347** | **+68.56** | [+55.12, +82.01] |
+| DEFEND hit | 0.3613 | **0.6430** | **+28.17** | [+23.53, +32.81] |
+| set_p1d precision | 0.1161 | **0.2461** | +13.00 | [+10.06, +15.93] |
+| set_p1d recall | 0.1957 | **0.4142** | +21.85 | [+18.01, +25.69] |
+| act_exact | 0.8679 | 0.8628 | −0.50 | [−1.62, +0.61] |
+| spawn SHOOT hit1 | 0.4134 | 0.4088 | −0.46 | [−1.92, +1.01] |
+| spawn HUNT hit1 | 0.5101 | 0.5127 | +0.26 | [−0.77, +1.28] |
+
+- **heat 权重是 target 低的主因**：PICKUP/DEFEND 双过 40% 门；action 相对 heat0.1 无显著损失，
+  相对 flat 仍 **+3.02pp，CI [+0.50,+5.54]**，诊断性非劣通过（但 LCB 只有 +0.50，1 seed 不稳）。
+- **set 仍 fail，且瓶颈明确是 precision**：P1d-1 新口径 0.2461/0.4142；逐折 precision
+  **0.300 / 0.243 / 0.230 / 0.244 / 0.212**，5/5 折都低于 40%；逐折 recall
+  0.475 / 0.416 / 0.413 / 0.409 / 0.357，4/5 折过线、均值 0.414，属于“刚好过线”。
+- **PICKUP/DEFEND 已不是主要瓶颈**：heat=1.0 的逐类 hit = PICKUP 0.835、DEFEND 0.643、FREEZE 0.443、
+  NAVIGATE **0.024**、CARVE **0.015**；SHOOT/HUNT 的全 tick hit 为 0.053/0.050，但 set 只用
+  spawn 帧，spawn combined 为 **0.409/0.513**（基本没变）。AP 仍为 7/7 较高
+  （NAVIGATE 0.507 / CARVE 0.248 / SHOOT 0.833 / HUNT 0.795）。说明排序尚可但 argmax 逐格命中差；
+  set recall 仍被 NAVIGATE/CARVE 等难类拖累，precision 低则还需逐类拆解（过预测 vs 定位差），
+  不能只用 PICKUP/DEFEND 的改善代表 set 已解决。
+- **口径修正的贡献**：旧 G6 旧口径 7.3/10.5 → heat0.1 新口径 11.6/19.6（约 +4.3/+9.1pp）；
+  heat1.0 再贡献 +13.0/+21.9pp → 24.6/41.4。口径错配和 heat 权重都真实存在，但都不足以让 set 过门。
+
+**判决**：P1d-2 **诊断通过**（target 头不是坏的，heat 权重确实压住了它；action 未丢），
+但 **P1d 正式门仍 fail**（set precision 24.6% < 40%），且这只是 1 seed 诊断，不是 3-seed 确认。
+按 Step 3 触发 **P1d-3 结构改造**；在此之前建议先补一个只读的逐类 set P/R / type 阈值诊断，
+区分“过预测/阈值”与“逐格定位差”，避免把校准问题误判成结构问题。P2 继续暂停。
+
+**证据**：`tmp/p1d-heat010/report.json`、`tmp/p1d-heat100/report.json`、`tmp/p1d-judge.log`、
+`tmp/p1d-diagnosis.json`（均未入库）。
+
+---
+
 ## §228 P1c 交接复核：target「长训退化」是 heat 权重混淆；set P/R 混入未监督的 SHOOT/HUNT 格（2026-12-07）
 
 **只读复核，无新训练。** 对账 `tmp/p1c-x104-s20261206-goal/report.json` 的逐 epoch history

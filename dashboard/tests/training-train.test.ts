@@ -330,6 +330,11 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(t.opts.follow).toBe(true)
     expect(t.opts.restoreInplace).toBe(true)
     expect(t.opts.allowSingle).toBe(true)
+    // 双生脚本（2026-12-07）：给了就透传；不给时为空串（是否放行由 temp_submit 判）。
+    expect(t.opts.scriptPaddle).toBe('')
+    expect(parseCli(['--script-paddle', 'probes/x_paddle.py']).opts.scriptPaddle).toBe(
+      'probes/x_paddle.py',
+    )
     expect(isTempMode(t.opts)).toBe(true)
     expect(parseCli(['--remote', 'cloud']).opts.remote).toBe('cloud')
     expect(parseCli(['--cancel']).opts.cancel).toBe(true)
@@ -363,6 +368,7 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
       rerun: false,
       restoreInplace: false,
       allowSingle: false,
+      scriptPaddle: '',
       hubRoot: '',
       hubJsonl: '',
     }
@@ -438,6 +444,49 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(remote).toContain('"--corpus" "tmp/goal-corpus-v2-x104"')
     expect(remote).toContain('"--seed" "20261207"')
     expect(remote).toContain('"--epochs" "6"')
+  }, 15000)
+
+  // 双生（2026-12-07）：P1d 的两个 job 曾用 `--allow-single` 只交 torch 腿。CLI 现在必须
+  // 能把 `--script-paddle` 透传下去，且默认**不**带逃生阀——否则「双生是缺省要求」只是口号。
+  it('--echo 临时 job：--script-paddle 进远程命令且不带 --allow-single', () => {
+    const r = Bun.spawnSync(
+      [
+        'bun',
+        'dashboard/src/launch/cli.ts',
+        '--echo',
+        '--script',
+        'probes/p1c_v2_goal_action.py',
+        '--script-paddle',
+        'probes/p1c_v2_goal_action_paddle.py',
+        '--remote',
+        'cloud',
+        '--input',
+        'tmp/goal-corpus-v2-x104',
+        '--artifact',
+        'tmp/p1d-x/report.json',
+        '--timeout',
+        '3600',
+        '--hub-root',
+        'tmp/p1d-x/remote-jobs',
+        '--hub-jsonl',
+        'tmp/p1d-x/training_log.jsonl',
+        // 故意带上 shell 终止符 `--`：它**不是**脚本参数，带进 argv 会让脚本的 argparse
+        // 把后面的旗标全判成 unrecognized（2026-12-07 实测退出 2）。
+        '--',
+        '--epochs',
+        '6',
+      ],
+      { cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect(r.exitCode).toBe(0)
+    const remote =
+      r.stdout
+        .toString()
+        .split(/\r?\n/)
+        .find((l) => l.startsWith('remote:')) ?? ''
+    expect(remote).toContain('"--script-paddle" "probes/p1c_v2_goal_action_paddle.py"')
+    expect(remote).not.toContain('--allow-single')
+    expect(remote).toContain('"--argv" "--epochs" "6"')
   }, 15000)
 
   it('--echo 临时 job：未给 hub 旗标时用 tmp/_temp-jobs 默认工作根', () => {

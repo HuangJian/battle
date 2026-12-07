@@ -89,8 +89,10 @@ export interface TrainOptions {
   cancel: boolean
   rerun: boolean
   restoreInplace: boolean
-  /** 临时 job 单版本逃生阀（P1c 探针尚无 Paddle twin）；透传 `temp_submit --allow-single`。 */
+  /** 临时 job 单版本逃生阀（透传 `temp_submit --allow-single`）；双生是缺省要求。 */
   allowSingle: boolean
+  /** Paddle 双生脚本（相对 nn-training/）；空 = 未给（须显式 `--allow-single` 才放行）。 */
+  scriptPaddle: string
   hubRoot: string
   hubJsonl: string
 }
@@ -141,6 +143,27 @@ export function resolveTrainScript(raw: string): string {
   const abs = path.join(NN_TRAINING, s)
   if (!existsSync(abs)) {
     fail(`script not found: ${abs}`)
+    process.exit(2)
+  }
+  return s
+}
+
+/** 解析 `--script-paddle`：与 `--script` 同一条路径守卫，但不认别名、不猜缺省。 */
+export function resolvePaddleScript(raw: string): string {
+  const s = raw || ''
+  if (
+    s.includes('\\') ||
+    s.startsWith('/') ||
+    /^[A-Za-z]:/.test(s) ||
+    s.split(/[\\/]/).includes('..')
+  ) {
+    fail(
+      `--script-paddle must be a .py path inside nn-training/ (no leading /, drive, \\, or ..): ${s}`,
+    )
+    process.exit(2)
+  }
+  if (s !== '' && !existsSync(path.join(NN_TRAINING, s))) {
+    fail(`paddle script not found: ${path.join(NN_TRAINING, s)}`)
     process.exit(2)
   }
   return s
@@ -591,6 +614,9 @@ function tempSubmitCmd(
   ]
   for (const i of opts.inputs) cmd.push('--input', i)
   for (const a of opts.artifacts) cmd.push('--artifact', a)
+  // 双生（2026-12-07 起是缺省要求）：给了 paddle 腿就按 manifest.scripts 发布，
+  // 节点按自己 backend 选脚本；`--allow-single` 只是**显式逃生阀**，两者同时给 = 前者无效。
+  if (opts.scriptPaddle) cmd.push('--script-paddle', opts.scriptPaddle)
   if (opts.allowSingle) cmd.push('--allow-single')
   cmd.push('--timeout', String(opts.timeoutSec || 1800))
   if (opts.follow) cmd.push('--follow')
@@ -598,7 +624,9 @@ function tempSubmitCmd(
   if (opts.restoreInplace) cmd.push('--restore-inplace')
   // `--argv` 必须是最后一项：它之后的所有 token 原样交给训练脚本
   // （`temp_submit` 按硬分隔符切分，脚本的 `--seed/--timeout` 不会被提交端吞掉）。
-  if (opts.scriptArgs.length > 0) cmd.push('--argv', ...opts.scriptArgs)
+  // 前导 `--` 是 shell 终止符不是脚本参数（见 `launchTempJob` 里的同款说明）。
+  const scriptArgv = opts.scriptArgs[0] === '--' ? opts.scriptArgs.slice(1) : opts.scriptArgs
+  if (scriptArgv.length > 0) cmd.push('--argv', ...scriptArgv)
   return cmd
 }
 
@@ -737,7 +765,11 @@ export async function launchTempJob(
     process.env.NN_HUB_JSONL ||
     path.join('tmp', '_temp-jobs', 'training_log.jsonl')
   const scriptAbs = path.join(NN_TRAINING, script)
-  const localCmd = [python, '-u', scriptAbs, ...opts.scriptArgs]
+  // 前导 `--` 是给 shell 看的终止符，**不是**脚本参数：带进 argv 会让脚本的 argparse
+  // 把它当 end-of-options，后面的旗标全部报 `unrecognized arguments`（2026-12-07 实测：
+  // `-- --corpus x --seed 5` ⇒ 直接退出 2）。这里只丢恰好一个，其余原样。
+  const scriptArgs = opts.scriptArgs[0] === '--' ? opts.scriptArgs.slice(1) : opts.scriptArgs
+  const localCmd = [python, '-u', scriptAbs, ...scriptArgs]
 
   if (opts.cancel) {
     const rec = latestTempRecord()
@@ -851,6 +883,8 @@ export async function launchTempJob(
 /** 启动训练（前台 exec 语义 / detach 分离语义；临时 job 走 launchTempJob）。 */
 export async function launchTraining(opts: TrainOptions): Promise<TrainLaunchResult> {
   const script = resolveTrainScript(opts.script)
+  // 双生脚本先做路径守卫（在下载/装 venv 之前）：写错路径不该等到 pack code.zip 才炸。
+  if (opts.scriptPaddle) opts.scriptPaddle = resolvePaddleScript(opts.scriptPaddle)
   if (isTempMode(opts)) return launchTempJob(opts, script)
 
   // --echo：只打印命令、不执行，**不碰 venv/torch**。必须排在 ensureVenv() 之前 ——
@@ -1005,7 +1039,9 @@ function usage(): void {
   --rerun                    同参数重跑：清 result/fail.json 并补一条 job_pending
                              （缺省只覆盖物料——净态已完成时**不会重跑**，会当场提示）
   --restore-inplace          产物写回仓库原相对路径（仅 tmp/**；默认只归档）
-  --allow-single             临时 job 只交 torch 单版本（P1c 探针无 Paddle twin 时的显式逃生阀）
+  --script-paddle PATH       Paddle 双生脚本（相对 nn-training/）；双生是缺省要求，
+                             缺它必须显式 --allow-single
+  --allow-single             临时 job 只交 torch 单版本（显式逃生阀；该 job 只能被 torch 节点跑）
   --cancel                   取消最近提交的那份临时任务（按记录 ts，不是文件名）
   --hub-root / --hub-jsonl   hub 作业根/账本（缺省 NN_HUB_ROOT / NN_HUB_JSONL；仅云路径必需）
   其余参数原样透传给训练脚本。
@@ -1043,6 +1079,7 @@ export function parseCli(argv: string[]): Cli {
     rerun: false,
     restoreInplace: false,
     allowSingle: false,
+    scriptPaddle: '',
     hubRoot: '',
     hubJsonl: '',
   }
@@ -1104,6 +1141,15 @@ export function parseCli(argv: string[]): Cli {
       case '--allow-single':
         opts.allowSingle = true
         continue
+      case '--script-paddle': {
+        const v = argv[++i] ?? ''
+        if (!v) {
+          console.error('ERROR: --script-paddle 需要一个相对 nn-training/ 的脚本路径')
+          process.exit(2)
+        }
+        opts.scriptPaddle = v
+        continue
+      }
       case '--hub-root': {
         opts.hubRoot = argv[++i] ?? ''
         continue
