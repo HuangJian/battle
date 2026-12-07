@@ -22,10 +22,20 @@
  *  raw python"规则（AGENTS §5.6）的无头执行通道（CI / 脚本 / 一次性脚本）。
  */
 
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, unlinkSync } from 'fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from 'fs'
 import path from 'path'
 import { LOG_DIR, NN_TRAINING, fmtStamp } from '../core/paths'
-import { pidAlive, portListen, shapeLoopbackNoProxy, waitUntil } from '../core/net'
+import { killPidTree, pidAlive, portListen, shapeLoopbackNoProxy, waitUntil } from '../core/net'
 import { ensureVenv, resolveTorchThreads, resolveVenvPython, torchThreadEnv } from '../core/venv'
 import { loadConfig } from '../core/config'
 import {
@@ -64,6 +74,34 @@ export interface TrainOptions {
   check: boolean
   detach: boolean
   torchThreads: number
+  // ---- 临时 job（plan/temp-training-jobs.plan.md §4.5，2026-12-07）----
+  /** '' = 旧本地路径（行为逐字节不变）；'auto'|'cloud'|'local' = 临时 job 模式。 */
+  remote: '' | 'auto' | 'cloud' | 'local'
+  /** 单节点直推的节点 id（v1 预留；缺省走 hub 磁盘发布）。 */
+  node: string
+  inputs: string[]
+  artifacts: string[]
+  timeoutSec: number
+  estMin: number
+  maxLocalMin: number
+  follow: boolean
+  cancel: boolean
+  restoreInplace: boolean
+  hubRoot: string
+  hubJsonl: string
+}
+
+/** 临时 job 模式是否启用（任意一个临时旗标出现即进入；裸 `--script` 保持旧行为）。 */
+export function isTempMode(opts: TrainOptions): boolean {
+  return (
+    opts.remote !== '' ||
+    opts.inputs.length > 0 ||
+    opts.artifacts.length > 0 ||
+    opts.timeoutSec > 0 ||
+    opts.estMin > 0 ||
+    opts.follow ||
+    opts.cancel
+  )
 }
 
 /** 解析 --script：别名归一 + 路径守卫（相对 nn-training/，拒绝绝对/盘符/越级）。 */
@@ -440,9 +478,307 @@ export interface TrainLaunchResult {
   env: Record<string, string>
 }
 
-/** 启动训练（前台 exec 语义 / detach 分离语义）。 */
-export function launchTraining(opts: TrainOptions): TrainLaunchResult {
+// ─────────────────────────── 临时 job（plan §4.5） ───────────────────────────
+
+interface TempRoute {
+  mode: 'cloud' | 'local'
+  reason: string
+}
+
+/** 本机历史 p50（分钟）：扫 `tmp/temp-jobs/*.json` 里同 script+argv 的记录（最近 200 份）。 */
+function localHistoryMinutes(script: string, argvKey: string): number {
+  const dir = path.join(NN_TRAINING, 'tmp', 'temp-jobs')
+  let files: string[] = []
+  try {
+    files = readdirSync(dir)
+      .filter((f) => f.endsWith('.json') && !f.includes('-'))
+      .slice(-200)
+  } catch {
+    return 0
+  }
+  const durs: number[] = []
+  for (const f of files) {
+    try {
+      const rec = JSON.parse(readFileSync(path.join(dir, f), 'utf8'))
+      if (!rec || rec.script !== script) continue
+      if (Array.isArray(rec.argv) && rec.argv.join(' ') !== argvKey) continue
+      let d = Number(rec.duration_sec ?? 0)
+      if (!d) {
+        try {
+          const rj = JSON.parse(
+            readFileSync(path.join(dir, String(rec.jid), 'result.json'), 'utf8'),
+          )
+          d = Number(rj?.duration_sec ?? 0)
+        } catch {
+          /* 无结果文件：跳过 */
+        }
+      }
+      if (d > 0) durs.push(d)
+    } catch {
+      /* 坏记录跳过 */
+    }
+  }
+  if (!durs.length) return 0
+  durs.sort((a, b) => a - b)
+  return durs[Math.floor(durs.length / 2)] / 60
+}
+
+/** 10 分钟闸分流（plan §4.5(b)）：显式 > 估时 > 历史 p50 > 脚本类别。 */
+export function decideTempRoute(opts: TrainOptions, script: string): TempRoute {
+  if (opts.remote === 'cloud') return { mode: 'cloud', reason: '显式 --remote' }
+  if (opts.remote === 'local') return { mode: 'local', reason: '显式 --local' }
+  if (opts.estMin > 10) return { mode: 'cloud', reason: `--est-min ${opts.estMin} > 10` }
+  const hist = localHistoryMinutes(script, opts.scriptArgs.join(' '))
+  if (hist > 10) return { mode: 'cloud', reason: `历史 p50 ${hist.toFixed(1)}min > 10` }
+  if (script.startsWith('probes/')) {
+    return { mode: 'cloud', reason: 'probes/ 下一律先按训练类处理（无历史证明 <10min）' }
+  }
+  return { mode: 'local', reason: '一次性计算脚本默认本机' }
+}
+
+/** 提交命令（云路径）：`venv python -m remote.temp_submit …`。 */
+function tempSubmitCmd(
+  opts: TrainOptions,
+  script: string,
+  python: string,
+  hubRoot: string,
+  hubJsonl: string,
+): string[] {
+  const cmd = [
+    python,
+    '-m',
+    'remote.temp_submit',
+    '--hub-root',
+    hubRoot,
+    '--hub-jsonl',
+    hubJsonl,
+    '--script',
+    script,
+  ]
+  for (const i of opts.inputs) cmd.push('--input', i)
+  for (const a of opts.artifacts) cmd.push('--artifact', a)
+  cmd.push('--timeout', String(opts.timeoutSec || 1800))
+  if (opts.follow) cmd.push('--follow')
+  if (opts.restoreInplace) cmd.push('--restore-inplace')
+  return cmd
+}
+
+/** 杀断前快照 `nn-training/tmp` 的文件 mtime（用于把本机半产物挪进 local-killed/）。 */
+function snapshotTmpMtimes(): Map<string, number> {
+  const out = new Map<string, number>()
+  const walk = (dir: string) => {
+    let entries: string[] = []
+    try {
+      entries = readdirSync(dir)
+    } catch {
+      return
+    }
+    for (const name of entries) {
+      const p = path.join(dir, name)
+      try {
+        const st = statSync(p)
+        if (st.isDirectory()) walk(p)
+        else if (st.isFile()) out.set(p, st.mtimeMs)
+      } catch {
+        /* 跳过 */
+      }
+    }
+  }
+  walk(path.join(NN_TRAINING, 'tmp'))
+  return out
+}
+
+/** 把 `startTs` 之后新写/改过的 tmp 文件挪进隔离目录（保留相对路径；跨卷用 rename 失败退复制+删）。 */
+function quarantineFreshFiles(before: Map<string, number>, startTs: number, dest: string): number {
+  let moved = 0
+  const moveOne = (p: string) => {
+    const rel = path.relative(NN_TRAINING, p)
+    const target = path.join(dest, rel)
+    try {
+      mkdirSync(path.dirname(target), { recursive: true })
+      try {
+        renameSync(p, target)
+      } catch {
+        // 跨卷/占用：复制后删原件
+        readFileSync(p) // 触发可读性错误早暴露
+        Bun.write(target, Bun.file(p))
+        unlinkSync(p)
+      }
+      moved++
+    } catch {
+      /* 占用中：留原地，不影响转云 */
+    }
+  }
+  for (const [p, mtime] of before) {
+    if (mtime < startTs) continue
+    try {
+      if (statSync(p).isFile()) moveOne(p)
+    } catch {
+      /* 已不在 */
+    }
+  }
+  // 新出现的文件（快照里没有的）也扫一遍
+  const walk = (dir: string) => {
+    let entries: string[] = []
+    try {
+      entries = readdirSync(dir)
+    } catch {
+      return
+    }
+    for (const name of entries) {
+      const p = path.join(dir, name)
+      try {
+        const st = statSync(p)
+        if (st.isDirectory()) walk(p)
+        else if (st.isFile() && !before.has(p) && st.mtimeMs >= startTs) moveOne(p)
+      } catch {
+        /* 跳过 */
+      }
+    }
+  }
+  walk(path.join(NN_TRAINING, 'tmp'))
+  return moved
+}
+
+/** 最近一份本地临时任务记录（`--cancel` 用）。 */
+function latestTempRecord(): Record<string, unknown> | null {
+  const dir = path.join(NN_TRAINING, 'tmp', 'temp-jobs')
+  let files: string[] = []
+  try {
+    files = readdirSync(dir).filter((f) => /^[0-9a-f]{16}\.json$/.test(f))
+  } catch {
+    return null
+  }
+  if (!files.length) return null
+  const f = files.sort()[files.length - 1]!
+  try {
+    return JSON.parse(readFileSync(path.join(dir, f), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 临时 job 启动（plan §4.5）：云路径 = `temp_submit --follow`；本机路径 = 异步 spawn +
+ * 看门狗——墙钟超过 `--max-local-min`（缺省 10）就杀进程树并**自动转同一任务的云 job**。
+ * `--echo` 同时打印本地/远端两条命令。
+ */
+export async function launchTempJob(
+  opts: TrainOptions,
+  script: string,
+): Promise<TrainLaunchResult> {
+  // `python` 可能是 uv 托管解释器：第三方包在 `.venv/Lib/site-packages`，必须显式挂
+  // PYTHONPATH（与旧本地路径的 env 同口径），否则子进程 import pydantic/torch 会落空。
+  const { python, sitePackages } = resolveVenvPython()
+  const childEnv = {
+    ...process.env,
+    PYTHONPATH: [sitePackages, NN_TRAINING].filter(Boolean).join(path.delimiter),
+  }
+  const hubRoot = opts.hubRoot || process.env.NN_HUB_ROOT || ''
+  const hubJsonl = opts.hubJsonl || process.env.NN_HUB_JSONL || ''
+  const scriptAbs = path.join(NN_TRAINING, script)
+  const localCmd = [python, '-u', scriptAbs, ...opts.scriptArgs]
+
+  if (opts.cancel) {
+    const rec = latestTempRecord()
+    if (!rec) {
+      info('没有本地临时任务记录（tmp/temp-jobs/）')
+      return { exitCode: 0, cmd: [], env: {} }
+    }
+    const jid = String(rec.jid ?? '')
+    const cfg = (() => {
+      try {
+        return loadConfig()
+      } catch {
+        return null
+      }
+    })()
+    const base = String(cfg?.rl?.remote_hub_url ?? '')
+    if (!base) {
+      info(`最近临时任务 jid=${jid} script=${String(rec.script ?? '')}；未配置 hub，请在控制台取消`)
+      return { exitCode: 0, cmd: [], env: {} }
+    }
+    const token = String(cfg?.rl?.remote_token ?? '')
+    const res = await fetch(`${base}/admin/cancel-job?job_id=${encodeURIComponent(jid)}`, {
+      method: 'POST',
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    })
+    ok(`取消请求已发送（jid=${jid}，HTTP ${res.status}）`)
+    return { exitCode: res.ok ? 0 : 1, cmd: [], env: {} }
+  }
+
+  if (!hubRoot || !hubJsonl) {
+    fail('临时 job 需要 --hub-root 与 --hub-jsonl（或 NN_HUB_ROOT / NN_HUB_JSONL）')
+    process.exit(2)
+  }
+  const submitCmd = tempSubmitCmd(opts, script, python, hubRoot, hubJsonl)
+
+  if (opts.echo) {
+    console.log('local : ' + localCmd.map((c) => JSON.stringify(c)).join(' '))
+    console.log('remote: ' + submitCmd.map((c) => JSON.stringify(c)).join(' '))
+    process.exit(0)
+  }
+
+  const route = decideTempRoute(opts, script)
+  info(`临时 job 分流：${route.mode}（${route.reason}）`)
+
+  if (route.mode === 'cloud') {
+    const r = Bun.spawnSync({
+      cmd: submitCmd,
+      cwd: NN_TRAINING,
+      env: childEnv,
+      stdout: 'inherit',
+      stderr: 'inherit',
+      stdin: 'inherit',
+      windowsHide: true,
+    })
+    return { exitCode: r.exitCode ?? 1, cmd: submitCmd, env: childEnv }
+  }
+
+  // ---- 本机试跑 + 看门狗（只针对本次 spawn 的子树）----
+  const budgetMin = Math.max(1, opts.maxLocalMin || 10)
+  const tmpBefore = snapshotTmpMtimes()
+  const startTs = Date.now()
+  log(`本机试跑（预算 ${budgetMin} 分钟；超时杀进程树并自动转云）…`)
+  const proc = Bun.spawn({
+    cmd: localCmd,
+    cwd: NN_TRAINING,
+    env: childEnv,
+    stdout: 'inherit',
+    stderr: 'inherit',
+    stdin: 'inherit',
+    windowsHide: true,
+  })
+  let killed = false
+  const timer = setTimeout(() => {
+    killed = true
+    warn(`本机超过 ${budgetMin} 分钟——掐断并自动转云（同一 script/argv/inputs）`)
+    void killPidTree(proc.pid)
+  }, budgetMin * 60_000)
+  const code = await proc.exited
+  clearTimeout(timer)
+  if (!killed) return { exitCode: code ?? 1, cmd: localCmd, env: {} }
+  // 本机半产物（含脚本自己写到 tmp/** 的输出）挪进隔离目录，避免污染后续归档
+  const qdir = path.join(NN_TRAINING, 'tmp', 'temp-jobs', `local-killed-${fmtStamp()}`)
+  const moved = quarantineFreshFiles(tmpBefore, startTs, qdir)
+  if (moved > 0) info(`本机半产物已挪入 ${qdir}（${moved} 个文件）`)
+  const cloudFollow = submitCmd.includes('--follow') ? submitCmd : [...submitCmd, '--follow']
+  const r = Bun.spawnSync({
+    cmd: cloudFollow,
+    cwd: NN_TRAINING,
+    env: childEnv,
+    stdout: 'inherit',
+    stderr: 'inherit',
+    stdin: 'inherit',
+    windowsHide: true,
+  })
+  return { exitCode: r.exitCode ?? 1, cmd: cloudFollow, env: childEnv }
+}
+
+/** 启动训练（前台 exec 语义 / detach 分离语义；临时 job 走 launchTempJob）。 */
+export async function launchTraining(opts: TrainOptions): Promise<TrainLaunchResult> {
   const script = resolveTrainScript(opts.script)
+  if (isTempMode(opts)) return launchTempJob(opts, script)
 
   // --echo：只打印命令、不执行，**不碰 venv/torch**。必须排在 ensureVenv() 之前 ——
   // 否则一次「纯打印」会触发 tools/bootstrap.py 联网装 torch（pre-commit 门禁曾因此卡 40s+
@@ -583,7 +919,20 @@ function usage(): void {
   --detach             分离启动（后台隐藏窗口，stdout/stderr 落盘）
   --torch-threads N    torch 线程档（缺省 rl-config rl.torch_threads，再缺省 CPU 数）
   --check              校验 venv+torch 可用即退出（打印解释器路径）
-  --echo               只打印将执行的命令，不执行
+  --echo               只打印将执行的命令，不执行（临时模式同时打印本地/远端两条）
+
+  临时 job（plan/temp-training-jobs.plan.md §4.5；出现任一临时旗标即进入，裸 --script 不变）：
+  --remote auto|cloud|local  分流：显式 > --est-min > 历史 p50 > probes/ 默认云（缺省 auto）
+  --input SRC[:MOUNT]        输入目录（相对仓库根，可重复；MOUNT 缺省 = SRC）
+  --artifact GLOB             产物 glob（相对 run_root，可重复；压缩后 zip ≤8MB）
+  --timeout N                执行超时秒（1..3600，缺省 1800）
+  --est-min N                预估分钟（>10 直接上云）
+  --max-local-min N          本机看门狗预算（缺省 10；超时杀进程树并自动转云）
+  --follow                   跟到结果并把产物归档到 tmp/temp-jobs/<jid>/artifacts/
+  --restore-inplace          产物写回仓库原相对路径（仅 tmp/**；默认只归档）
+  --cancel                   取消最近一份本地临时任务
+  --hub-root / --hub-jsonl   hub 作业根/账本（缺省 NN_HUB_ROOT / NN_HUB_JSONL）
+  --node ID                  单节点直推（v1 预留）
   其余参数原样透传给训练脚本。
 
   多课程并行：请总是带上 --course <name>（锁/日志/traj 均按课程隔离）；
@@ -608,10 +957,77 @@ export function parseCli(argv: string[]): Cli {
     check: false,
     detach: false,
     torchThreads: 0,
+    remote: '',
+    node: '',
+    inputs: [],
+    artifacts: [],
+    timeoutSec: 0,
+    estMin: 0,
+    maxLocalMin: 10,
+    follow: false,
+    cancel: false,
+    restoreInplace: false,
+    hubRoot: '',
+    hubJsonl: '',
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? ''
     switch (a) {
+      case '--remote': {
+        const v = argv[++i] ?? ''
+        if (v !== 'auto' && v !== 'cloud' && v !== 'local') {
+          console.error('ERROR: --remote 只认 auto | cloud | local')
+          process.exit(2)
+        }
+        opts.remote = v
+        continue
+      }
+      case '--node': {
+        opts.node = argv[++i] ?? ''
+        continue
+      }
+      case '--input': {
+        const v = argv[++i] ?? ''
+        if (v) opts.inputs.push(v)
+        continue
+      }
+      case '--artifact': {
+        const v = argv[++i] ?? ''
+        if (v) opts.artifacts.push(v)
+        continue
+      }
+      case '--timeout': {
+        const v = Number(argv[++i])
+        if (Number.isFinite(v) && v > 0) opts.timeoutSec = Math.floor(v)
+        continue
+      }
+      case '--est-min': {
+        const v = Number(argv[++i])
+        if (Number.isFinite(v) && v >= 0) opts.estMin = v
+        continue
+      }
+      case '--max-local-min': {
+        const v = Number(argv[++i])
+        if (Number.isFinite(v) && v > 0) opts.maxLocalMin = v
+        continue
+      }
+      case '--follow':
+        opts.follow = true
+        continue
+      case '--cancel':
+        opts.cancel = true
+        continue
+      case '--restore-inplace':
+        opts.restoreInplace = true
+        continue
+      case '--hub-root': {
+        opts.hubRoot = argv[++i] ?? ''
+        continue
+      }
+      case '--hub-jsonl': {
+        opts.hubJsonl = argv[++i] ?? ''
+        continue
+      }
       case '--script': {
         const v = argv[++i] ?? ''
         if (!v) {
@@ -654,7 +1070,7 @@ export function parseCli(argv: string[]): Cli {
   return { opts, help: false }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const { opts, help } = parseCli(process.argv.slice(2))
   if (help) {
     usage()
@@ -662,9 +1078,9 @@ function main(): void {
   }
   if (shapeLoopbackNoProxy()) info('检测到代理环境变量——已追加 NO_PROXY 直连回环')
   initLog('train-cli')
-  const r = launchTraining(opts)
+  const r = await launchTraining(opts)
   process.exitCode = r.exitCode
 }
 
 // 仅直跑本文件时启动 CLI；被 import（测试/复用）不执行——避免测试导入即拉起训练。
-if (import.meta.main) main()
+if (import.meta.main) void main()

@@ -43,6 +43,7 @@ import { CourseAdmin } from './panels/CourseAdmin'
 import { CourseMatrix } from './panels/CourseMatrix'
 import { WorkerRegistry } from './panels/WorkerRegistry'
 import { OfflinePushPanel } from './panels/OfflinePushPanel'
+import { TempJobsPanel } from './panels/TempJobsPanel'
 
 import { WirePanel } from './panels/WirePanel'
 import { StageRotationPanel } from './panels/StageRotationPanel'
@@ -715,6 +716,11 @@ export function App({ initial }: AppProps) {
             </PanelErrorBoundary>
             <PanelErrorBoundary>
               <OfflinePushPanel view={stateView?.offlinePush ?? null} />
+            </PanelErrorBoundary>
+            {/* 临时任务（kind=script）只读列表 + 取消：跑在本页因为它的活就在这些算力上
+                领走；提交仍走 CLI，UI 不建表单（plan/temp-training-jobs §4.6）。 */}
+            <PanelErrorBoundary>
+              <TempJobsPanel readOnly={readOnly} />
             </PanelErrorBoundary>
           </>
         ) : null}

@@ -78,6 +78,8 @@ export const CONSOLE_ROUTES: readonly ConsoleRoute[] = [
   { path: '/api/notebookHub', methods: ['GET'] },
   // hub 队列汇总（userscript 判「还要不要烧配额」的**唯一事实面**）：只读 GET + 同一个自定义头。
   { path: '/api/hubQueue', methods: ['GET'] },
+  // 临时任务只读列表（plan/temp-training-jobs §4.6）：本地提交记录 × hub 状态合并。
+  { path: '/api/temp-jobs', methods: ['GET'] },
   { path: '/api/notebookLog', methods: ['POST'] },
   // 操作日志（面板/命令/调度事件）：写入是 typed POST、读取仍是 GET。
   { path: '/api/notebookOps', methods: ['GET'] },

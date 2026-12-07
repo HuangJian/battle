@@ -180,3 +180,23 @@ class PublishStaged:
     jd: Path
     tmp_extra_dir: Path
     extra_files: list[Path]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScriptPublishSpec:
+    """kind=script 的发布入参（plan/temp-training-jobs.plan.md §4.2）。
+
+    与 `PublishSpec` **刻意分开**：PPO 那份要 shard 目录 / 课程指纹 / rollout 规格 /
+    opt/ref/demo blob 字节，一次性脚本只有「代码快照 + 输入压缩包 + manifest 声明」。
+    复用同一份只会让每个字段都要编解释。
+
+    字段分档：落点（`job_root`/`jsonl_path`）· 身份与声明（`manifest`，由提交端预建，
+    缺 `job_id`/`runId`/`code_sha256`/`payload_sha256` 由发布端补）· 字节（`code_zip`，
+    `inputs_tar_gz` 可为空）。
+    """
+
+    job_root: Path
+    jsonl_path: Path
+    manifest: dict
+    code_zip: bytes
+    inputs_tar_gz: bytes = b""

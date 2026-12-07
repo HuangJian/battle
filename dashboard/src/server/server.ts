@@ -69,6 +69,7 @@ import {
   buildBcEpochsView,
   buildCompareTrendsView,
   buildHubQueueSummary,
+  buildTempJobsView,
   buildEvalCkptsView,
   buildEvalGamesView,
   buildEvalReplayJobView,
@@ -706,6 +707,10 @@ async function main(): Promise<void> {
     return json(await buildHubQueueSummary())
   }
 
+  // 临时任务只读列表（plan/temp-training-jobs §4.6）：本地记录 × hub 状态；无自定义头
+  // （面板自用），hub 不可达只是把非终态降为 unknown，不回 500。
+  const tempJobsRoute: RouteFn = async () => json(await buildTempJobsView())
+
   // 操作日志（面板按钮 / 命令 / 调度事件）：与 `/api/notebookLog` 同一套防线，但**零状态**
   // ——不占 epoch/offset/租约，只往 `<session>.ops.jsonl` 追加一行。
   const notebookOpRoute: RouteFn = async (req) => {
@@ -963,6 +968,7 @@ async function main(): Promise<void> {
     '/api/notebookLogs': { GET: guard(notebookLogsRoute) },
     '/api/notebookHub': { GET: guard(notebookHubRoute) },
     '/api/hubQueue': { GET: guard(hubQueueRoute, { activity: false }) },
+    '/api/temp-jobs': { GET: guard(tempJobsRoute, { activity: false }) },
     '/api/notebookLog': { POST: guard(notebookLogRoute, { activity: false }) },
     '/api/notebookOps': { GET: guard(notebookOpsRoute) },
     '/api/notebookOp': { POST: guard(notebookOpRoute, { activity: false }) },

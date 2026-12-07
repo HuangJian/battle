@@ -336,6 +336,11 @@ from remote.result_upload import (
 from remote.result_upload import (
     ResultUploader as ResultUploader,
 )
+
+# kind=script 的执行器（2026-12-07）：纯 stdlib，不拉 torch；job_shell.script_or_none 是装配点。
+from remote.script_job import (
+    _run_script_job as _run_script_job,
+)
 from remote.train_common import IntentApi, OptionLowApi
 from remote.train_core import TrainSpec as TrainSpec
 from remote.train_core import (
@@ -612,6 +617,9 @@ def run_job(spec: RunJobSpec) -> dict:
     bc_result = bc_or_none(st, run_bc=_run_bc_job)
     if bc_result is not None:
         return bc_result
+    script_result = job_shell.script_or_none(st, run_script=_run_script_job)
+    if script_result is not None:
+        return script_result
     resolve_job_weights(st)
     run_iter_phase(st, collect_round=collect_round)
     check_mode_and_d14(st)

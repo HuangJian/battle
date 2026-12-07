@@ -1,0 +1,226 @@
+"""kind=script 提交/产物门的**单测**（不真跑 worker；plan §4.2/§4.4 的单元面）。
+
+覆盖：确定性 `inputs.tar.gz`、发布幂等（同 jid/字节一致/账本去重）、产物两段门
+（扩展名白名单 / 单文件 ≤2MB，经执行器公共入口；压缩后 zip ≤8MB 由 protocol 用例钉）、
+取活优先级（PPO/iter 先于 script）、归档与 `--restore-inplace` 的边界（仅 `tmp/**`）。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from common.errors import ProtocolError
+from common.manifest import normalize_manifest
+from remote import temp_submit
+from remote.hub_publish import publish_script_job, script_job_id
+from remote.job_lifecycle import rank_candidates
+from remote.publish_spec import ScriptPublishSpec
+from remote.script_job import ARTIFACT_FILE_MAX, ScriptJobSpec, run_script_job
+
+
+def _net_state(jsonl: Path, jid: str) -> str:
+    """账本里该 jid 的净态（测试内自查；口径与 hub 一致：取最后一条三态事件）。"""
+    net = ""
+    try:
+        for line in jsonl.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if (
+                isinstance(e, dict)
+                and e.get("job_id") == jid
+                and e.get("event") in ("job_pending", "job_completed", "job_cancelled")
+            ):
+                net = str(e["event"])
+    except OSError:
+        return ""
+    return net
+
+
+# ---------------------------------------------------------------- 输入打包
+
+
+def test_pack_inputs_deterministic_and_layout(tmp_path):
+    src = tmp_path / "corpus"
+    (src / "sub").mkdir(parents=True)
+    (src / "a.txt").write_text("A", encoding="utf-8")
+    (src / "sub" / "b.txt").write_text("B", encoding="utf-8")
+
+    raw1, entries1 = temp_submit.pack_inputs([("corpus", "tmp/corpus")], repo_root=tmp_path)
+    raw2, entries2 = temp_submit.pack_inputs([("corpus", "tmp/corpus")], repo_root=tmp_path)
+    assert raw1 == raw2, "同输入两次打包必须逐字节相同"
+    assert entries1 == entries2
+    e = entries1[0]
+    assert e["mount"] == "tmp/corpus" and e["bytes"] == len(raw1)
+    assert e["sha256"] == hashlib.sha256(raw1).hexdigest()
+    with tarfile.open(fileobj=io.BytesIO(raw1), mode="r:gz") as tf:
+        names = tf.getnames()
+        assert "tmp/corpus/a.txt" in names and "tmp/corpus/sub/b.txt" in names
+        for m in tf.getmembers():
+            assert m.mtime == 0 and m.uid == 0 and m.gid == 0
+
+
+def test_cli_rejects_unsafe_input_path(tmp_path):
+    with pytest.raises(SystemExit):
+        temp_submit.main(
+            ["--hub-root", str(tmp_path), "--hub-jsonl", str(tmp_path / "j.jsonl"),
+             "--script", "probes/x.py", "--input", "../outside"]
+        )
+
+
+# ---------------------------------------------------------------- 发布幂等
+
+
+def test_publish_script_job_idempotent(tmp_path):
+    job_root = tmp_path / "jobs"
+    jsonl = tmp_path / "training_log.jsonl"
+    code_zip = b"PK\x05\x06" + b"\x00" * 18  # 空 zip 也能过 sha（发布端不解包）
+    spec = ScriptPublishSpec(
+        job_root=job_root,
+        jsonl_path=jsonl,
+        manifest={
+            "proto": 1,
+            "kind": "script",
+            "commit": "dirty",
+            "seed": "20261207",
+            "script": "probes/x.py",
+            "argv": ["--limit", "2"],
+            "inputs": [],
+            "artifacts": ["tmp/x/report.json"],
+            "timeout_sec": 60,
+        },
+        code_zip=code_zip,
+    )
+    r1 = publish_script_job(spec)
+    jid = r1["jid"]
+    assert jid == script_job_id("probes/x.py", ["--limit", "2"], [],
+                               r1["code_sha256"], "20261207")
+    jd = job_root / jid
+    assert (jd / "payload.zip").exists() and (jd / "manifest.json").exists()
+    assert (jd / "code.zip").read_bytes() == code_zip
+    man = json.loads((jd / "manifest.json").read_text(encoding="utf-8"))
+    assert man["job_id"] == jid and man["runId"] == f"temp-{jid}"
+    assert man["payload_sha256"] == r1["payload_sha256"]
+    p1 = (jd / "payload.zip").read_bytes()
+
+    # 重发同参数：同 jid、字节一致、账本仍只有一条 pending
+    r2 = publish_script_job(spec)
+    assert r2["jid"] == jid
+    assert (jd / "payload.zip").read_bytes() == p1
+    assert _net_state(jsonl, jid) == "job_pending"
+
+
+# ---------------------------------------------------------------- 取活优先级（D4）
+
+
+def test_script_jobs_rank_after_ppo_iter():
+    """D4：候选里只要有非 script 的活，script 排最后；全非 script 时顺序与旧行为一致。"""
+    cands = [
+        {"job_id": "s1", "kind": "script"},
+        {"job_id": "p1", "kind": "ppo"},
+        {"job_id": "i1", "kind": "iter"},
+        {"job_id": "b1", "kind": "bc"},
+    ]
+    prios = {"s1": "highest", "p1": "low", "i1": "medium", "b1": "none"}
+    order = [c["job_id"] for c in rank_candidates(cands, prios)]
+    assert set(order[:3]) == {"p1", "i1", "b1"} and order[3] == "s1"
+    # 非 script 内部仍按 priority 降序（medium > low > none）
+    assert order[:3] == ["i1", "p1", "b1"]
+    only_ppo = [{"job_id": "p1", "kind": "ppo"}, {"job_id": "b1", "kind": "bc"}]
+    # priority 降序：low(p1) > none(b1)
+    assert [c["job_id"] for c in rank_candidates(only_ppo, prios)] == ["p1", "b1"]
+
+
+# ---------------------------------------------------------------- 产物门（走公共执行器入口）
+
+
+def _mk_job(tmp_path: Path, body: str, artifacts: list[str], jid: str = "abc123def4567890"):
+    jd = tmp_path / jid
+    jd.mkdir(parents=True)
+    with zipfile.ZipFile(jd / "code.zip", "w") as zf:
+        zf.writestr("probes/hello.py", body)
+    man = normalize_manifest(
+        {
+            "proto": 1,
+            "kind": "script",
+            "job_id": jid,
+            "runId": f"temp-{jid}",
+            "it": 0,
+            "commit": "dirty",
+            "code_sha256": hashlib.sha256((jd / "code.zip").read_bytes()).hexdigest(),
+            "payload_sha256": "p" * 64,
+            "seed": "20261207",
+            "script": "probes/hello.py",
+            "argv": [],
+            "timeout_sec": 60,
+            "artifacts": artifacts,
+        }
+    )
+    return jd, man
+
+
+def test_artifacts_whitelist_and_per_file_gate(tmp_path):
+    body_ok = (
+        "import os, pathlib\n"
+        "root = pathlib.Path(os.environ['NN_RUN_ROOT'])\n"
+        "(root/'tmp/out').mkdir(parents=True, exist_ok=True)\n"
+        "(root/'tmp/out/report.json').write_text('{}', encoding='utf-8')\n"
+        "(root/'tmp/out/weights.pt').write_text('big', encoding='utf-8')\n"
+    )
+    jd, man = _mk_job(tmp_path, body_ok, ["tmp/out/*"])
+    res = run_script_job(ScriptJobSpec(jid=man["job_id"], manifest=man, job_dir=jd))
+    assert res["exit_code"] == 0
+    assert [a["path"] for a in res["artifacts"]] == ["tmp/out/report.json"]
+
+    body_big = body_ok.replace("'{}'", repr("x" * (ARTIFACT_FILE_MAX + 1)))
+    jd2, man2 = _mk_job(tmp_path, body_big, ["tmp/out/*"], jid="bbbbbbbbbbbbbbbb")
+    with pytest.raises(ProtocolError, match=r"预检上限"):
+        run_script_job(ScriptJobSpec(jid=man2["job_id"], manifest=man2, job_dir=jd2))
+
+
+# ---------------------------------------------------------------- 归档
+
+
+def _result_with_zip(files: dict[str, bytes]) -> dict:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for k, v in files.items():
+            zf.writestr(k, v)
+    return {
+        "artifacts_zip_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        "artifacts": [{"path": k, "sha256": "0" * 64, "bytes": len(v)}
+                      for k, v in files.items()],
+    }
+
+
+def test_archive_default_vs_inplace(tmp_path):
+    res = _result_with_zip({"tmp/e2e-out/report.json": b"{}", "other/place.json": b"{}"})
+    root = tmp_path / "temp-jobs"
+    nn_root = tmp_path / "nn-training"
+    dests = temp_submit._archive_artifacts(
+        "jid1", res, restore_inplace=False, root=root, nn_root=nn_root
+    )
+    assert len(dests) == 2  # 归档目录照单全收
+    dests2 = temp_submit._archive_artifacts(
+        "jid1", res, restore_inplace=True, root=root, nn_root=nn_root
+    )
+    # --restore-inplace 只写回 tmp/**
+    assert all(d.startswith(str(nn_root / "tmp")) for d in dests2)
+    assert len(dests2) == 1

@@ -37,6 +37,7 @@ from typing import Protocol
 from common.log_bundle import LogBundle
 from common.logutil import secs
 from common.protocol import (
+    KIND_SCRIPT,
     ProtocolError,
     d14_corpus_match,
     encode_opt_tar,
@@ -55,6 +56,7 @@ from remote.download import (
     WeightsAsk,
     _ensure_code,
     _ensure_payload,
+    ensure_script_payload,
     ensure_ts_code,
     resolve_init_weights,
 )
@@ -191,6 +193,28 @@ def land_materials(st: JobState) -> None:
     """payload 与 code.zip 的「取字节 + 摆好」——实现住 `remote/download.py`，这里只收读数。"""
     jid, manifest, log, prep_b = st.jid, st.manifest, st.log, st.prep_b
 
+    # ---- kind=script（2026-12-07，plan/temp-training-jobs.plan.md §4.3）：只落
+    # `payload.zip` + `code.zip` 两个文件；**不解 shard、不跑 replay pre-pass**——
+    # inputs.tar.gz 的解压由执行器按 `inputs[].sha256` 缓存着做（见 remote/script_job.py）。
+    if str(manifest.get("kind")) == KIND_SCRIPT:
+        landed = ensure_script_payload(
+            PayloadAsk(
+                base_url=st.base_url,
+                token=st.token,
+                jid=jid,
+                manifest=manifest,
+                work_dir=st.work_dir,
+                preloaded=st.preloaded,
+                log=log,
+                bundle=prep_b,
+            )
+        )
+        st.job_dir = landed.job_dir
+        st.payload_nbytes = landed.payload_nbytes
+        st.payload_dl_sec = landed.dl_sec
+        st.shard_dirs = []
+        return
+
     # ---- 物料落地（S4 第十二刀）：payload 与 code.zip 的「取字节 + 摆好」整段在
     # `remote/download.py`（与 kind=iter 的 `ensure_ts_code` 并列成三兄弟）。
     # 这一刀之后 `run_job` 不再认识缓存树 / 解包 / 清场细节——它读 `MATERIALS` 两个落地端口
@@ -263,6 +287,34 @@ def bc_or_none(st: JobState, *, run_bc) -> dict | None:
             device=st.device,
             torch_threads=st.torch_threads,
             echo=st.echo,
+            base_url=st.base_url,
+            token=st.token,
+            lease_token=st.lease_token,
+            backend=st.backend,
+            log=st.log,
+        )
+    )
+    return result
+
+
+def script_or_none(st: JobState, *, run_script) -> dict | None:
+    """kind=script 走独立执行链（一次性脚本：无 reward/γ/λ/init_weights/rollout 语义）。
+
+    与 `bc_or_none` 同形：非 script ⇒ `None`（PPO 链继续）；script ⇒ 结果 dict，宿主当场
+    return，**不进**权重五源 / iter rollout / D14 那几段。执行体在 `remote/script_job.py`
+    （延迟 import：保持本模块 L4 的依赖面，也避免把执行器拖进每个 shell 调用）。
+    """
+    if str(st.manifest["kind"]) != KIND_SCRIPT:
+        return None
+    from remote.script_job import ScriptJobSpec
+
+    result: dict | None = run_script(
+        ScriptJobSpec(
+            jid=st.jid,
+            manifest=st.manifest,
+            job_dir=st.job_dir,
+            device=st.device,
+            torch_threads=st.torch_threads,
             base_url=st.base_url,
             token=st.token,
             lease_token=st.lease_token,

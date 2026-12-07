@@ -56,6 +56,7 @@ from common.protocol import (
     CLAIM_MODE_EXCLUSIVE,
     CLAIM_MODES,
     JOB_CANCEL_POLL_SEC,
+    KIND_SCRIPT,
     PRIORITY_NONE,
     PRIORITY_ORDER,
     ROLE_ONLINE,
@@ -520,6 +521,22 @@ def _priority_rank(prio: str) -> int:
         return len(PRIORITY_ORDER)
 
 
+def rank_candidates(alive: list[dict], prios: dict) -> list[dict]:
+    """候选排序：**PPO/iter 优先于 script**（计划 §4.3/D4），同档内再按 priority 降序。
+
+    kind=script（一次性临时任务）不抢占常驻训练：只要这批候选里有任何非 script 的活，
+    script 就排到最后（script 在跑时 PPO 排队等，由 hub/观测面提示，见计划风险表）。
+    全部为非 script 时排序键与旧行为逐字段相同（回归零变化）。
+    """
+    return sorted(
+        alive,
+        key=lambda c: (
+            1 if str(c.get("kind") or "") == KIND_SCRIPT else 0,
+            -_priority_rank(str(prios.get(str(c.get("job_id")), "highest"))),
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class AcquireSpec:
     """`acquire_job` 的旋钮袋（P0-3：9 参 → 一个对象）。"""
@@ -612,7 +629,7 @@ def acquire_job(spec: AcquireSpec) -> dict | None:
         alive.append(cand)
     if not alive:
         return {"halt": True} if halt else None
-    ranked = sorted(alive, key=lambda c: -_priority_rank(str(prios.get(c["job_id"], "highest"))))
+    ranked = rank_candidates(alive, prios)
     for cand in ranked:
         jid = str(cand["job_id"])
         # 模式由 hub 在 peek 里定（只有它知道这份活有没有活租约，见模块头那段）：`backup`

@@ -667,7 +667,10 @@ ROOT = Path(__file__).resolve().parents[1]
 #:   判据（legacy manifest 不得伪造 `specFingerprint` / `targetMode`；非 option 线不得拼
 #:   `--target-mode`）。行为面已由 argv/行字典本身覆盖，这三条文本断言是同一行为的镜像
 #:   （口径 A 也会扫新增测试文件），按惯例抬格登记。
-BASELINE_FORM = 1567
+#: 2026-12-07 再 +2 → **1569**：临时 job（kind=script）新增 `tests/remote/test_temp_submit_unit.py`
+#:   的镜像判据（jid/payload 字节/归档条数等），行为面已由发布幂等、执行器回传与 protocol
+#:   对账覆盖；与 2026-12-03 P-A 同族，按惯例抬格登记。
+BASELINE_FORM = 1569
 BASELINE_SRC = 1278
 
 

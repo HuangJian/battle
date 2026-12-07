@@ -14,6 +14,7 @@ import type {
   EvalRoundsView,
   LogPayload,
   PoolView,
+  TempJobsView,
   TrendSeriesView,
   TrendSource,
 } from '../../view'
@@ -79,6 +80,13 @@ export async function fetchState(course = ''): Promise<ConsoleStateView> {
   const r = await fetch(`/api/state${q}`)
   if (!r.ok) throw new Error(`/api/state HTTP ${r.status}`)
   return (await r.json()) as ConsoleStateView
+}
+
+/** 拉「临时任务」只读列表（plan/temp-training-jobs §4.6；hub 不可达也只是状态降级）。 */
+export async function fetchTempJobs(): Promise<TempJobsView> {
+  const r = await fetch('/api/temp-jobs')
+  if (!r.ok) throw new Error(`/api/temp-jobs HTTP ${r.status}`)
+  return (await r.json()) as TempJobsView
 }
 
 /** 拉池视图。`days` = 本地日窗口（today/yesterday/7/all/N，缺省 today）。

@@ -7,7 +7,13 @@ import {
   type SmokeItem,
 } from '../src/stack/smoke'
 import { resolveTorchThreads, torchThreadEnv } from '../src/core/venv'
-import { resolveTrainScript, parseCli } from '../src/launch/cli'
+import {
+  decideTempRoute,
+  isTempMode,
+  parseCli,
+  resolveTrainScript,
+  type TrainOptions,
+} from '../src/launch/cli'
 import { aggregateNodeHistory, emptyHistory, poolStatus } from '../src/server/pool-history'
 import { readIterMetrics } from '../src/server/iters'
 import { stripIsoPrefix } from '../src/web/view'
@@ -288,6 +294,73 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(parseCli(['--help']).help).toBe(true)
     expect(parseCli(['-h']).help).toBe(true)
     expect(parseCli(['--help']).opts.scriptArgs).toEqual([])
+  })
+
+  // ---- 临时 job 旗标（plan/temp-training-jobs.plan.md §4.5，2026-12-07）----
+  it('临时旗标被解析；裸 --script 不进临时模式', () => {
+    const bare = parseCli(['--script', 'worker/ppo/bench.py'])
+    expect(bare.opts.remote).toBe('')
+    expect(isTempMode(bare.opts)).toBe(false)
+
+    const t = parseCli([
+      '--script',
+      'probes/x.py',
+      '--remote',
+      'auto',
+      '--input',
+      'tmp/corpus',
+      '--artifact',
+      'tmp/out/*.json',
+      '--timeout',
+      '600',
+      '--est-min',
+      '3',
+      '--max-local-min',
+      '5',
+      '--follow',
+      '--restore-inplace',
+    ])
+    expect(t.opts.remote).toBe('auto')
+    expect(t.opts.inputs).toEqual(['tmp/corpus'])
+    expect(t.opts.artifacts).toEqual(['tmp/out/*.json'])
+    expect(t.opts.timeoutSec).toBe(600)
+    expect(t.opts.estMin).toBe(3)
+    expect(t.opts.maxLocalMin).toBe(5)
+    expect(t.opts.follow).toBe(true)
+    expect(t.opts.restoreInplace).toBe(true)
+    expect(isTempMode(t.opts)).toBe(true)
+    expect(parseCli(['--remote', 'cloud']).opts.remote).toBe('cloud')
+    expect(parseCli(['--cancel']).opts.cancel).toBe(true)
+  })
+
+  it('10 分钟闸分流：显式 > 估时 > probes/ 默认云 > 其它本机', () => {
+    const base: TrainOptions = {
+      script: 'probes/x.py',
+      scriptArgs: [],
+      force: false,
+      killPrevious: false,
+      echo: false,
+      check: false,
+      detach: false,
+      torchThreads: 0,
+      remote: '',
+      node: '',
+      inputs: [],
+      artifacts: [],
+      timeoutSec: 0,
+      estMin: 0,
+      maxLocalMin: 10,
+      follow: false,
+      cancel: false,
+      restoreInplace: false,
+      hubRoot: '',
+      hubJsonl: '',
+    }
+    expect(decideTempRoute({ ...base, remote: 'local' }, 'probes/x.py').mode).toBe('local')
+    expect(decideTempRoute({ ...base, remote: 'cloud' }, 'tools/y.py').mode).toBe('cloud')
+    expect(decideTempRoute({ ...base, estMin: 11 }, 'tools/y.py').mode).toBe('cloud')
+    expect(decideTempRoute(base, 'probes/x.py').mode).toBe('cloud') // probes/ 无历史默认云
+    expect(decideTempRoute(base, 'tools/y.py').mode).toBe('local')
   })
 
   // 唯一保留的 spawn：端到端守住「--echo 不碰 venv/torch」这条回归线。

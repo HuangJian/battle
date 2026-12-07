@@ -61,13 +61,14 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 - **Never `git stash`** —— 任何子命令/flag；A/B 用 `git worktree add --detach <dir> HEAD`。
 - **永不 `git push`** · git 路径不含 `..` · 不给 git 命令接 `2>/dev/null` · 不用 `||` 串两个 git 写 · 改名/删除用 `mv`/`rm`（**非** `git mv`/`git rm`）。
-- **Never start the dev server / 开浏览器**验证改动（验证 = 门禁；UI 例外 → details §5.5）。
+- **Never start the dev server / 开浏览器**验证改动（UI 例外 → details §5.5）。
 - **训练操作唯一入口 = 控制台**（`bun run dashboard` :8900）或同源 API；绕过 = 漏课程开关 / 暂停解禁 / hub 三件套。
-- **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」；**本机无 GPU ⇒ agent 不得开本机 worker**（零 worker 就等，本机 worker 只能由人启动，细则 → details §5.14），**永不**就地降级。
+- **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」；**本机无 GPU ⇒ agent 不得开本机 worker**（本机 worker 只能由人启动，细则 → details §5.14），**永不**就地降级。
 - **NN 训练禁裸 `python`**：无头 → `bun dashboard/src/launch/cli.ts --script <x>.py`；其余 → 控制台（分流细则 → details §5.6）。
-- **NN 训练变更/评估/教训 → `docs/nn/*.md` 顶部**（编号/索引细则 → details §5.9）；改架构前先读该档。
-- **提交走临时消息文件** `git commit -F tmp/<ascii-file>`，完成后 `git log -1 --pretty=fuller` 核对（`-m` 会静默失败）。
-- **未跟踪的 `*.md` 不得 `git add`**（也禁 `git add -A` / `git add .`）；只提交已跟踪的与人点名的那份。
+- **训练超 10 分钟必须转云**：本机只跑短冒烟；实际超时立刻杀进程、自动转同一任务的云 job（`--remote`），不得挂机等完。→ details §5.16。
+- **NN 训练变更/评估/教训 → `docs/nn/*.md` 顶部**（细则 → details §5.9）；改架构前先读该档。
+- **提交走临时消息文件** `git commit -F tmp/<ascii-file>`，完成后 `git log -1 --pretty=fuller` 核对。
+- **未跟踪的 `*.md` 不得 `git add`**（禁 `add -A`/`add .`）；只提交已跟踪的与人点名的那份。
 - **长任务不 sleep 等待**：后台跑 + 干别的活；必须等时用有界 marker-grep 循环。
 
 ### Language & tooling

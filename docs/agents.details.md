@@ -686,6 +686,24 @@ packed-refs write gotcha) — verify with `git show-ref`, not the fetch banner.
 
 ---
 
+### 5.16 临时训练 job 与本机 10 分钟闸（2026-12-07 用户拍板）
+
+**规则（AGENTS §5）**：本机只跑 ≤10 分钟的冒烟/小实验；训练/探针超过 10 分钟一律转云。
+
+- **跑前估时**：启动任何训练/探针前先给预计墙钟（`--est-min`、同参数历史 p50，或训练类脚本
+  启发式），打印依据并记入 `tmp/temp-jobs/index.jsonl`。
+- **超时掐断**：实际墙钟超 10 分钟 ⇒ 立刻杀本机进程树，记 `killed_over_budget`，自动把同一
+  `(script, argv, inputs)` 提交为云 job 并 `--follow`；本机半成品留在
+  `tmp/temp-jobs/<jid>/local-killed/`，不参与结果。**不得挂机等完**。
+- **机制**：新 job kind `script`，复用 hub 的发布/认领/租约/结果回传；提交入口
+  `bun dashboard/src/launch/cli.ts --script … --remote`。详见 `plan/temp-training-jobs.plan.md`。
+- **产物**：只回传**压缩打包后 ≤8MB** 的产物（报告/日志；按 zip 字节判）；训练权重等大产物
+  走云机网络盘手工下载，v1 不做大文件结果端点。
+- **输入**：gzip 压缩上传（语料通常几十 MB），按压缩包 sha 去重；云机重启丢缓存按同 sha 重传。
+- **优先级**：临时 job 排在 PPO 后面，不抢占；节点无 PPO 可领/在算时才 claim。
+
+---
+
 ## §6 When in doubt — derive, then execute; recording is the exception
 
 The autonomy contract: make judgment calls instead of stalling. **A doubt is answered by deciding, not by filing an entry** — admission gates live in `docs/decisions/HOW-TO-ADD.md` and the default verdict is "don't write".

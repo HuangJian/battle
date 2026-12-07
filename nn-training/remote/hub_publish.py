@@ -23,9 +23,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import json
 import shutil
 import time
+import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -39,6 +42,7 @@ from common.protocol import (
     BLOB_OPT,
     BLOB_REF,
     FAIL_NAME,
+    KIND_SCRIPT,
     PAYLOAD_NAME,
     PLAN_NAME,
     ROLE_FIELD,
@@ -60,7 +64,12 @@ from remote.hub_client import cancel_stale_jobs, previous_job_id
 from remote.hub_http import HubClientError
 from remote.payload_pack import PackSpec
 from remote.payload_pack import pack_payload_zip as pack_payload_zip
-from remote.publish_spec import PublishFacts, PublishSpec, PublishStaged
+from remote.publish_spec import (
+    PublishFacts,
+    PublishSpec,
+    PublishStaged,
+    ScriptPublishSpec,
+)
 
 if TYPE_CHECKING:  # 只在类型面（运行时由 wire_diet 分支内延迟 import，见 hub_client 模块头）
     from remote.payload_slim import ShardSlim
@@ -562,3 +571,137 @@ def publish_job(
     facts = _publish_facts(spec)
     staged = _publish_stage(spec, facts)
     return _publish_commit(spec, facts, staged, log=log)
+
+
+# ------------------------------------------------------------------ kind=script 发布
+# plan/temp-training-jobs.plan.md §3.1/§4.2（2026-12-07）：一次性脚本 job。**不走**
+# `_stage_keys` 的 PPO 分支——没有 reward/γ/λ/init_weights 语义，也没有 shard/opt blob。
+
+
+def script_job_id(
+    script: str,
+    argv: list[str],
+    input_shas: list[str],
+    code_sha256: str,
+    seed: str,
+) -> str:
+    """kind=script 的幂等身份：canonical{script, argv, inputs sha, code sha, seed} 的前 16 hex。
+
+    同参数重复提交 ⇒ 同 jid（覆盖 payload、不重复入账）；改代码/参数/输入 ⇒ 新 jid。
+    """
+    h = hashlib.sha256()
+    for part in (
+        str(script),
+        "|".join(str(a) for a in argv),
+        ",".join(sorted(str(s) for s in input_shas)),
+        str(code_sha256),
+        str(seed),
+    ):
+        h.update(part.encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()[:16]
+
+
+def _ledger_net_state(jsonl_path: Path, jid: str) -> str:
+    """账本里该 jid 的净态（与 `hub/store_ledger.Ledger.ledger_net_state` 同口径）。
+
+    单独一份是因为提交端**没有** hub 的组合根（`JobStore`/`Ledger` 要 leases/sched），
+    而「撤单后同 jid 复活」的语义必须一致：取文件序里最后一条三态事件；无记录 = ""。
+    """
+    net = ""
+    try:
+        with open(jsonl_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("job_id") == jid and e.get("event") in (
+                    "job_pending",
+                    "job_completed",
+                    "job_cancelled",
+                ):
+                    net = str(e["event"])
+    except OSError:
+        return ""
+    return net
+
+
+def _pack_script_payload(m: dict, inputs_tar_gz: bytes) -> bytes:
+    """payload.zip = manifest.json + inputs.tar.gz（**确定性**：成员排序 + 固定时间戳）。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        names = ["manifest.json"]
+        blobs = [json.dumps(m, ensure_ascii=False, indent=2).encode("utf-8")]
+        if inputs_tar_gz:
+            names.append("inputs.tar.gz")
+            blobs.append(inputs_tar_gz)
+        for name, data in sorted(zip(names, blobs, strict=True), key=lambda kv: kv[0]):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            zf.writestr(info, data)
+    return buf.getvalue()
+
+
+def publish_script_job(
+    spec: ScriptPublishSpec,
+    *,
+    log=_log,
+) -> dict:
+    """发布一件 kind=script 的活（磁盘 IPC）：`<job_root>/<jid>/` + 账本 `job_pending`。
+
+    与 `publish_job` 的边界（plan §4.2）：**不**走 `_stage_keys`（PPO/BC 键集）、**不**打包
+    shard、**不**碰 opt/ref/demo blob；只写 `payload.zip`（manifest + inputs）+ 权威
+    `manifest.json` + `code.zip`。返回 `{"jid", "manifest", "code_sha256", "payload_sha256"}`。
+    """
+    m = dict(spec.manifest)
+    code_sha = sha256_bytes(spec.code_zip)
+    inputs = list(m.get("inputs") or [])
+    input_shas = [str(i.get("sha256") or "") for i in inputs]
+    seed = str(m.get("seed") or "")
+    jid = script_job_id(str(m.get("script") or ""), [str(a) for a in (m.get("argv") or [])],
+                        input_shas, code_sha, seed)
+    # payload 内的 manifest 是**占位副本**（权威 manifest 是 job 目录里那份；worker 以它校验）。
+    # 先放 code_sha，payload_sha 此刻还未知——与 PPO 的「解包仅取 shard」同口径。
+    embedded = {**m, "kind": KIND_SCRIPT, "code_sha256": code_sha}
+    payload_zip = _pack_script_payload(embedded, spec.inputs_tar_gz)
+    payload_sha = sha256_bytes(payload_zip)
+    m.update(
+        {
+            "kind": KIND_SCRIPT,
+            "job_id": jid,
+            "runId": f"temp-{jid}",
+            "it": int(m.get("it") or 0),
+            "code_sha256": code_sha,
+            "payload_sha256": payload_sha,
+        }
+    )
+    m = normalize_manifest(m)  # 独立 ScriptManifest 契约；失败在此响亮
+    jd = Path(spec.job_root) / jid
+    jd.mkdir(parents=True, exist_ok=True)
+    (jd / "payload.zip").write_bytes(payload_zip)
+    (jd / "code.zip").write_bytes(spec.code_zip)
+    (jd / "manifest.json").write_text(
+        json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    net = _ledger_net_state(Path(spec.jsonl_path), jid)
+    if net not in ("job_pending", "job_completed"):
+        # 复活例外与 hub 同口径：净态 cancelled/缺失 ⇒ 追加一条 pending（见 store_ledger.publish）
+        append_jsonl(
+            Path(spec.jsonl_path),
+            {"event": "job_pending", "job_id": jid, "runId": m["runId"], "it": m["it"],
+             "ts": time.time()},
+        )
+        log(f"script job {jid}: published（script={m['script']}，输入 {len(inputs)} 份）")
+    else:
+        log(f"script job {jid}: 已在账本净态 {net}——覆盖物料但不重复入 pending")
+    return {
+        "jid": jid,
+        "manifest": m,
+        "code_sha256": code_sha,
+        "payload_sha256": payload_sha,
+    }

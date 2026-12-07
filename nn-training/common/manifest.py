@@ -135,22 +135,27 @@ MANIFEST_OPTIONAL_DEFAULTS: dict[str, object] = {
 # 控制台可热切），用它当判据 ⇒ 切一次模式，历史 job 的归属就跳一次（事故现场：两小时前
 # 缺 bun 被拒的那个 `kind=run` job 在切成在线后被 tailscale 盘领走）。
 #: 合法 kind 全集（`validate_manifest` 与 `KIND_ROLES` 共用一份；穷举由用例钉住）。
-MANIFEST_KINDS: tuple[str, ...] = ("ppo", "bc", "iter", "run")
-#: kind → 归属角色（**唯一**映射）：`run`（整段自主）= 离线盘的活；其余（逐轮/整轮/BC）
-#: 都是在线盘的活。加新 kind 必须同时给出角色，否则 `test_role_routing` 当场红。
+MANIFEST_KINDS: tuple[str, ...] = ("ppo", "bc", "iter", "run", "script")
+#: kind → 归属角色（**唯一**映射）：`run`（整段自主）= 离线盘的活；其余（逐轮/整轮/BC/
+#: 一次性脚本）都是在线盘的活。加新 kind 必须同时给出角色，否则 `test_role_routing` 当场红。
 KIND_ROLES: dict[str, str] = {
     "run": ROLE_OFFLINE,
     "iter": ROLE_ONLINE,
     "ppo": ROLE_ONLINE,
     "bc": ROLE_ONLINE,
+    "script": ROLE_ONLINE,
 }
 #: BC 作业的 kind（★M5/Q5，2026-10-08）——需求 7 点名的那一种活。
 KIND_BC = "bc"
+#: 一次性脚本 job（2026-12-07，plan/temp-training-jobs.plan.md §3.1）：`nn-training/**/*.py`
+#: + argv 上云跑一次，回传 exit_code / 日志尾 / 小产物；无 reward/γ/λ/init_weights 语义。
+KIND_SCRIPT = "script"
 #: **双角色 kind 集**（★M5/Q5）：这些 kind 的作业两种 worker 都能领——豁免的只是**角色闸**
 #: （`store_leases.role_blocked` 的 ①）；「领取后独占（drain）」住在 hub 租约面，不在这里。
 #: `KIND_ROLES` **不动**：它仍是「这个 kind 的默认归属」，双角色是叠加在归属之上的豁免
-#: （bc 缺省归在线盘，但自主盘也能领——需求 7）。
-BOTH_ROLE_KINDS: frozenset[str] = frozenset({KIND_BC})
+#: （bc 缺省归在线盘，但自主盘也能领——需求 7）。script（2026-12-07）同样双角色：
+#: 一次性探针该在哪台有空就在哪台跑。
+BOTH_ROLE_KINDS: frozenset[str] = frozenset({KIND_BC, KIND_SCRIPT})
 
 
 def role_of(manifest: Mapping[str, object]) -> str:
@@ -291,7 +296,13 @@ NonEmptyStr = Annotated[str, Field(min_length=1)]
 
 
 def required_of(kind: str) -> tuple[str, ...]:
-    """kind → 必填字段集（模型与下游共用一份；加 kind 只改 `MANIFEST_*_EXTRA` 常量）。"""
+    """kind → 必填字段集（模型与下游共用一份；加 kind 只改 `MANIFEST_*_EXTRA` 常量）。
+
+    `script`（2026-12-07）走**独立契约**（`ScriptManifest`），不套 PPO 的必填集——它的
+    「必填」里没有 course/reward/γ/λ/init_weights/data_fp 这些 PPO 语义字段。
+    """
+    if kind == KIND_SCRIPT:
+        return MANIFEST_SCRIPT_REQUIRED
     required = [k for k in MANIFEST_REQUIRED if not (kind == "bc" and k in MANIFEST_BC_EXEMPT)]
     if kind == "bc":
         required += list(MANIFEST_BC_EXTRA)
@@ -421,7 +432,12 @@ def normalize_manifest(m: dict) -> dict:
     `ProtocolError`（带字段级定位）；② 按 `MANIFEST_OPTIONAL_DEFAULTS` 补默认值、保留原字典
     里的未知字段（`dict(m)` 就是今天的返回形状；改 `model_dump()` 会让未知键与「缺席 vs null」
     的区分静默变样）。校验失败抛 `ProtocolError`，错误信息指明缺失/非法字段。
+
+    kind=script（2026-12-07）在**进入 PPO 模型之前**早退到 `normalize_script_manifest`：
+    PPO 的必填档与红线（mode↔kind、γ/λ/lr…）对一次性脚本没有语义，套上去只会拒收合法活。
     """
+    if isinstance(m, Mapping) and str(m.get("kind") or "") == KIND_SCRIPT:
+        return normalize_script_manifest(dict(m))
     try:
         model = Manifest.model_validate(m)
     except ValidationError as e:
@@ -757,3 +773,170 @@ def iter_declared_entries(spec: dict) -> list[tuple[str, str, int, int]]:
 def iter_expected_data_fp(spec: dict) -> str:
     """kind=iter 的 manifest.data_fp = 对**声明集**的 data_fp（hub 算、节点复算比对）。"""
     return data_fp_entries(iter_declared_entries(spec))
+
+
+# ------------------------------------------------------------------ 一次性脚本: kind="script"
+# plan/temp-training-jobs.plan.md §3.1（2026-12-07）：`nn-training/**/*.py` + argv 上云跑一次，
+# 回传 exit_code / 日志尾 / 小产物。**独立契约**——不复用 PPO `Manifest` 的无条件必填档与
+# mode/γ/λ 红线（那些对本 kind 没有语义），也不进 `_stage_keys` 的 PPO 分支。
+#：本 kind 的必填字段（`required_of("script")` 返回它）。
+MANIFEST_SCRIPT_REQUIRED: tuple[str, ...] = (
+    "proto",
+    "kind",
+    "job_id",
+    "runId",
+    "it",
+    "commit",
+    "code_sha256",
+    "payload_sha256",  # payload.zip（manifest.json + inputs.tar.gz）的 sha；下载层无条件读它
+    "seed",
+    "script",
+    "argv",
+    "timeout_sec",
+)
+#: v1 支持的执行引擎（只有节点 venv）。
+SCRIPT_PYTHON_ENGINES: tuple[str, ...] = ("venv",)
+#: 执行超时缺省 / 硬上限（秒）。
+SCRIPT_TIMEOUT_DEFAULT = 1800
+SCRIPT_TIMEOUT_MAX = 3600
+
+
+class ScriptInput(BaseModel):
+    """一个输入目录（语料/数据/权重…）：本机相对仓库根打包上传，节点解到 `<run_root>/<mount>`。"""
+
+    model_config = ConfigDict(extra="allow")
+
+    #: 本机路径（相对**仓库根**，路径守卫见 `_script_rel_path`）。
+    src: NonEmptyStr
+    #: `inputs.tar.gz`（压缩包）的 sha256——节点按它缓存，命中不重解。
+    sha256: NonEmptyStr
+    #: 压缩包字节数（发布端自检；节点只做日志）。
+    bytes: StrictInt
+    #: 节点上的解压点（相对 run_root）；缺省 = `src`。
+    mount: str | None = None
+
+
+class ScriptManifest(BaseModel):
+    """kind=script 的 wire 形状（独立于 PPO `Manifest`）。
+
+    字段分档：① 必填（`MANIFEST_SCRIPT_REQUIRED`）；② 可选带默认（inputs/artifacts/
+    python/timeout_sec/role）。`extra="allow"`：未知字段保留（与其它 kind 同口径）。
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    proto: int
+    kind: str = KIND_SCRIPT
+    job_id: NonEmptyStr
+    runId: NonEmptyStr  # noqa: N815 —— wire 字段名就是 `runId`（与其它 kind 同形）
+    it: StrictInt
+    commit: NonEmptyStr
+    code_sha256: NonEmptyStr
+    payload_sha256: NonEmptyStr
+    seed: NonEmptyStr
+    script: NonEmptyStr
+    argv: list[str]
+    inputs: list[ScriptInput] = Field(default_factory=list)
+    artifacts: list[str] = Field(default_factory=list)
+    timeout_sec: StrictInt = SCRIPT_TIMEOUT_DEFAULT
+    python: str = "venv"
+    role: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_kind(cls, data: object) -> object:
+        if not isinstance(data, dict):
+            raise ProtocolError(f"script manifest 必须是对象，收到 {type(data).__name__}")
+        kind = str(data.get("kind") or KIND_SCRIPT)
+        if kind != KIND_SCRIPT:
+            raise ProtocolError(
+                f"ScriptManifest 只收 kind='script'，收到 {kind!r}——走 normalize_manifest 的 PPO 分支"
+            )
+        return {**data, "kind": KIND_SCRIPT}
+
+    @model_validator(mode="after")
+    def _check_red_lines(self) -> ScriptManifest:
+        if self.proto != PROTO:
+            raise ProtocolError(f"proto={self.proto!r} != {PROTO}（协议版本不匹配）")
+        self.script = _script_rel_path(self.script, "script")
+        for i, a in enumerate(self.argv):
+            if "\x00" in a:
+                raise ProtocolError(f"argv[{i}] 含 NUL 字节——拒收")
+        if not 1 <= self.timeout_sec <= SCRIPT_TIMEOUT_MAX:
+            raise ProtocolError(
+                f"timeout_sec={self.timeout_sec!r} 越界（合法 1..{SCRIPT_TIMEOUT_MAX}）"
+            )
+        if self.python not in SCRIPT_PYTHON_ENGINES:
+            raise ProtocolError(
+                f"python={self.python!r} 不支持（v1 只认 {list(SCRIPT_PYTHON_ENGINES)}）"
+            )
+        for i, inp in enumerate(self.inputs):
+            inp.src = _script_rel_path(inp.src, f"inputs[{i}].src")
+            if inp.mount is None:
+                inp.mount = inp.src
+            else:
+                inp.mount = _script_rel_path(inp.mount, f"inputs[{i}].mount")
+            if len(inp.sha256) != 64 or any(c not in "0123456789abcdef" for c in inp.sha256):
+                raise ProtocolError(
+                    f"inputs[{i}].sha256={inp.sha256[:16]!r}… 不是 64 位小写 hex（压缩包 sha）"
+                )
+            if inp.bytes < 0:
+                raise ProtocolError(f"inputs[{i}].bytes={inp.bytes!r} 必须 >= 0")
+        for i, pat in enumerate(self.artifacts):
+            _script_rel_path(pat, f"artifacts[{i}]")
+        if self.role not in (None, "") and str(self.role) not in ROLES:
+            raise ProtocolError(f"{ROLE_FIELD}={self.role!r} 未知（只认 {list(ROLES)}）——拒收")
+        return self
+
+
+def _script_rel_path(value: object, field: str) -> str:
+    """script/inputs/artifacts 的相对路径守卫：拒绝绝对路径、盘符、反斜杠、`..`、空。
+
+    与 `_iter_rel_path` 的区别是**刻意**的：后者面向 rollout argv（认 UNC/`~` 但只逐段查
+    `..`），本函数面向「从本机打包 / 往节点解压」的路径，更严——任意反斜杠都拒（跨平台
+    打包的 arcname 一律正斜杠），盘符与绝对路径一律拒。
+    """
+    s = str(value or "")
+    if not s:
+        raise ProtocolError(f"{field} 不能为空")
+    if "\\" in s:
+        raise ProtocolError(f"{field}={s!r} 含反斜杠——打包/解压路径一律用正斜杠")
+    if (
+        os.path.isabs(s)
+        or Path(s).is_absolute()
+        or s.startswith("~")
+        or _WIN_DRIVE_RE.match(s)
+    ):
+        raise ProtocolError(f"{field}={s!r} 必须是相对路径（相对仓库根）")
+    if ".." in Path(s).parts:
+        raise ProtocolError(f"{field}={s!r} 不得包含 ..（越界）")
+    return s
+
+
+def normalize_script_manifest(m: dict) -> dict:
+    """校验 + 归一化 kind=script 的 manifest（`ScriptManifest` 的薄包装）。
+
+    与 `normalize_manifest` 同口径：pydantic 类型错误翻成带字段定位的 `ProtocolError`；
+    返回原字典浅拷贝 + 缺省键补齐（inputs/artifacts/python/timeout_sec），未知字段保留。
+    """
+    try:
+        model = ScriptManifest.model_validate(m)
+    except ValidationError as e:
+        raise ProtocolError(_validation_text(e)) from None
+    out = dict(m)
+    out.setdefault("inputs", [])
+    out.setdefault("artifacts", [])
+    out.setdefault("python", "venv")
+    out.setdefault("timeout_sec", SCRIPT_TIMEOUT_DEFAULT)
+    out["kind"] = KIND_SCRIPT
+    if model.inputs:
+        out["inputs"] = [
+            {
+                "src": i.src,
+                "sha256": i.sha256,
+                "bytes": i.bytes,
+                "mount": i.mount if i.mount is not None else i.src,
+            }
+            for i in model.inputs
+        ]
+    return out

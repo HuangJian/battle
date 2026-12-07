@@ -24,8 +24,11 @@ test_no_torch_on_import guards the `import trainer.run_rl` chain).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import re
+import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated
@@ -82,6 +85,9 @@ from common.manifest import (
 )
 from common.manifest import (
     KIND_ROLES as KIND_ROLES,
+)
+from common.manifest import (
+    KIND_SCRIPT as KIND_SCRIPT,
 )
 from common.manifest import (
     MANIFEST_BC_EXEMPT as MANIFEST_BC_EXEMPT,
@@ -825,6 +831,105 @@ def _result_validation_text(e: ValidationError) -> str:
     return "result 校验失败：" + "；".join(parts)
 
 
+#: kind=script 产物包的**真实门**：压缩后 zip 字节上限（plan/temp-training-jobs.plan.md §3.3）。
+#: 按 zip 字节判，不按原始文件之和；超限由发布/执行端明确失败并提示缩小 --artifact。
+SCRIPT_ARTIFACT_ZIP_MAX = 8 * 1024 * 1024
+
+
+def _validate_script_result(
+    r: dict,
+    manifest: dict,
+    *,
+    commit_echo_must_match: bool = True,
+) -> dict:
+    """kind=script 的结果校验（独立于 PPO 信封；plan/temp-training-jobs.plan.md §3.3）。
+
+    刻意**不要求** `data_fp` / `init_weights_fp` / `weights_json` / `commit_echo`——这些是
+    PPO/BC 的对账键，一次性脚本没有对应语义。校验面：身份一致、exit_code/timeout 自洽、
+    artifacts 索引与内联 zip **逐成员对账**（独立重实现，不信自述 sha）。
+    """
+    del commit_echo_must_match  # script 无此对账键；保留签名与 PPO 分支同形
+    if not isinstance(r, dict):
+        raise ProtocolError(f"script result 必须是对象，收到 {type(r).__name__}")
+    if str(r.get("kind") or "") != KIND_SCRIPT:
+        raise ProtocolError(f"script result 缺 kind='{KIND_SCRIPT}'——拒收")
+    jid = str(manifest.get("job_id") or "")
+    got_jid = str(r.get("job_id") or "")
+    if got_jid != jid:
+        raise ProtocolError(f"result.job_id={got_jid!r} != manifest.job_id={jid!r}")
+    code = r.get("exit_code")
+    if isinstance(code, bool) or not isinstance(code, int):
+        raise ProtocolError(f"script result.exit_code 必须是整数，收到 {code!r}")
+    timeout = r.get("timeout", False)
+    if not isinstance(timeout, bool):
+        raise ProtocolError(f"script result.timeout 必须是布尔，收到 {timeout!r}")
+    if timeout and code == 0:
+        raise ProtocolError("script result 自相矛盾：timeout=true 但 exit_code=0")
+    dur = r.get("duration_sec")
+    if dur is not None and (isinstance(dur, bool) or not isinstance(dur, (int, float)) or float(dur) < 0):
+        raise ProtocolError(f"script result.duration_sec 必须是非负数字，收到 {dur!r}")
+    log = r.get("log")
+    if log is not None:
+        if not isinstance(log, dict):
+            raise ProtocolError(f"script result.log 必须是对象，收到 {type(log).__name__}")
+        tail, lines, truncated = log.get("tail"), log.get("lines"), log.get("truncated")
+        if tail is not None and not isinstance(tail, str):
+            raise ProtocolError(f"script result.log.tail 必须是字符串，收到 {tail!r}")
+        if lines is not None and (isinstance(lines, bool) or not isinstance(lines, int) or lines < 0):
+            raise ProtocolError(f"script result.log.lines 必须是非负整数，收到 {lines!r}")
+        if truncated is not None and not isinstance(truncated, bool):
+            raise ProtocolError(f"script result.log.truncated 必须是布尔，收到 {truncated!r}")
+    arts = r.get("artifacts")
+    if not isinstance(arts, list):
+        raise ProtocolError(f"script result.artifacts 必须是数组，收到 {type(arts).__name__}")
+    index: list[tuple[str, str, int]] = []
+    for i, a in enumerate(arts):
+        if not isinstance(a, dict):
+            raise ProtocolError(f"script result.artifacts[{i}] 必须是对象")
+        p = str(a.get("path") or "")
+        s = str(a.get("sha256") or "")
+        b = a.get("bytes")
+        if not p:
+            raise ProtocolError(f"script result.artifacts[{i}].path 不能为空")
+        if len(s) != 64 or any(c not in "0123456789abcdef" for c in s):
+            raise ProtocolError(f"script result.artifacts[{i}].sha256 不是 64 位小写 hex：{s[:16]!r}…")
+        if isinstance(b, bool) or not isinstance(b, int) or b < 0:
+            raise ProtocolError(f"script result.artifacts[{i}].bytes 必须是非负整数，收到 {b!r}")
+        index.append((p, s, b))
+    zb64 = r.get("artifacts_zip_b64")
+    if index:
+        if not isinstance(zb64, str) or not zb64:
+            raise ProtocolError("script result 有 artifacts 索引但缺 artifacts_zip_b64")
+        try:
+            raw = base64.b64decode(zb64)
+        except (binascii.Error, ValueError) as e:
+            raise ProtocolError(f"artifacts_zip_b64 不是合法 base64：{e}") from None
+        if len(raw) > SCRIPT_ARTIFACT_ZIP_MAX:
+            raise ProtocolError(
+                f"产物 zip {len(raw)} 字节 > 上限 {SCRIPT_ARTIFACT_ZIP_MAX}——请缩小 --artifact 范围"
+            )
+        import io
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                names = set(zf.namelist())
+                for p, s, b in index:
+                    if p not in names:
+                        raise ProtocolError(f"产物 {p!r} 不在 artifacts zip 内——拒收")
+                    data = zf.read(p)
+                    if len(data) != b or hashlib.sha256(data).hexdigest() != s:
+                        raise ProtocolError(
+                            f"产物 {p!r} 的 sha/bytes 与 zip 内容不符——拒收（索引不可信）"
+                        )
+        except zipfile.BadZipFile:
+            raise ProtocolError("artifacts_zip_b64 解出来不是合法 zip——拒收") from None
+    out = dict(r)
+    out.setdefault("timeout", False)
+    out.setdefault("duration_sec", 0.0)
+    out["artifacts"] = [{"path": p, "sha256": s, "bytes": b} for p, s, b in index]
+    return out
+
+
 def validate_result(
     r: dict,
     manifest: dict,
@@ -839,7 +944,12 @@ def validate_result(
 
     commit_echo_must_match=False：hub 侧对账时用（hub 不依赖云 echo 决定 commit
     是否一致——manifest.commit 是 hub 自己写的，echo 只是审计）。
+
+    kind=script（2026-12-07）在**信封之前**早退到 `_validate_script_result`：PPO 的五个必带键
+    对一次性脚本没有语义（它们要求 weights_json/base64 等），套上去只会拒收合法活。
     """
+    if str(manifest.get("kind") or "") == KIND_SCRIPT:
+        return _validate_script_result(r, manifest, commit_echo_must_match=commit_echo_must_match)
     try:
         CloudResult.model_validate(r)
     except ValidationError as e:
