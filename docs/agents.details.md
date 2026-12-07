@@ -690,13 +690,24 @@ packed-refs write gotcha) — verify with `git show-ref`, not the fetch banner.
 
 **规则（AGENTS §5）**：本机只跑 ≤10 分钟的冒烟/小实验；训练/探针超过 10 分钟一律转云。
 
-- **跑前估时**：启动任何训练/探针前先给预计墙钟（`--est-min`、同参数历史 p50，或训练类脚本
-  启发式），打印依据并记入 `tmp/temp-jobs/index.jsonl`。
-- **超时掐断**：实际墙钟超 10 分钟 ⇒ 立刻杀本机进程树，记 `killed_over_budget`，自动把同一
-  `(script, argv, inputs)` 提交为云 job 并 `--follow`；本机半成品留在
-  `tmp/temp-jobs/<jid>/local-killed/`，不参与结果。**不得挂机等完**。
+- **跑前估时**：启动任何训练/探针前先给预计墙钟（`--est-min`、本机历史 p50，或训练类脚本
+  启发式），打印依据。本机腿每次跑完（含被掐断）追加一行
+  `nn-training/tmp/temp-jobs/local-history.jsonl`（`{ts, script, argv, duration_sec, killed}`）
+  ——那是「这个脚本在本机要多久」的唯一来源；`<jid>.json` 记的是**提交**，不是时长。
+- **超时掐断**：实际墙钟超 `--max-local-min`（缺省 10）⇒ 立刻杀本机进程树，自动把同一
+  `(script, argv, inputs)` 提交为云 job 并 `--follow`；本机半产物（本次运行期间新写/改过的
+  `nn-training/tmp/**`）挪进 `tmp/temp-jobs/local-killed-<时间戳>/`（保留相对路径；
+  本机腿没有 jid，所以不是 `<jid>/local-killed/`），不参与结果。**不得挂机等完**。
 - **机制**：新 job kind `script`，复用 hub 的发布/认领/租约/结果回传；提交入口
   `bun dashboard/src/launch/cli.ts --script … --remote`。详见 `plan/temp-training-jobs.plan.md`。
+  **活性 = `CLAIM_TTL_SEC` + 心跳**（执行器每 `BEAT_SEC=30s` 打一次；它**不**走 BC 的进度锚
+  判活——那档只认 `POST /jobs/{id}/epoch`，一次性脚本没有进度语义）。别把这个 kind 塞进
+  `PROGRESS_LIVENESS_KINDS`，否则超过 15 分钟的活会被判孤儿、被第二台节点重领重跑
+  （2026-12-07 评审 P0 的原始病灶）。
+- **重跑**：`<jid>` 是内容身份（script+argv+inputs sha+code sha+seed），同参数重发**同 jid**。
+  净态已是 `job_completed` 时缺省只覆盖物料、**不会重跑**（CLI 会当场说出来）；要真的重跑
+  同一命令加 `--rerun`（清 `result/` 与 `fail.json` 再补一条 `job_pending`，否则 hub 的
+  `landed` 判据会把刚补的 pending 挡回去）。
 - **产物**：只回传**压缩打包后 ≤8MB** 的产物（报告/日志；按 zip 字节判）；训练权重等大产物
   走云机网络盘手工下载，v1 不做大文件结果端点。
 - **输入**：gzip 压缩上传（语料通常几十 MB），按压缩包 sha 去重；云机重启丢缓存按同 sha 重传。

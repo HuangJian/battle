@@ -226,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=int, default=1800, help="执行超时秒（1..3600）")
     ap.add_argument("--seed", default="", help="复现种子（缺省 20261207）")
     ap.add_argument("--follow", action="store_true", help="跟到结果并归档产物")
+    ap.add_argument("--rerun", action="store_true",
+                    help="同参数重跑：清 result/fail.json 并补一条 job_pending（缺省只覆盖物料）")
     ap.add_argument("--restore-inplace", action="store_true",
                     help="产物写回仓库原相对路径（仅 tmp/**；默认只归档）")
     # `--argv` 之后的旗标式参数（如 `--tag a`）由 argparse 留给 unknown——原样并入脚本参数。
@@ -263,7 +265,8 @@ def main(argv: list[str] | None = None) -> int:
             manifest=manifest,
             code_zip=code_zip,
             inputs_tar_gz=tar_gz,
-        )
+        ),
+        rerun=bool(args.rerun),
     )
     jid = pub["jid"]
     rec_dir = TEMP_JOBS_DIR / jid
@@ -279,6 +282,14 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
     _log(f"published jid={jid} script={args.script} inputs={len(inputs)}")
+
+    if not pub.get("enqueued"):
+        # 静默空转是最坏的一种失败：同参数同 jid、净态已完成 ⇒ 这一轮**不会跑**，而
+        # `--follow` 立刻能读到上一轮那份 result.json。把这句话说出来，别让人以为跑了。
+        _log(
+            f"jid={jid} 净态已是 {pub.get('net_state')}——物料已覆盖，但**这一轮不会重跑**；"
+            f"要重跑同一命令请加 --rerun"
+        )
 
     if not args.follow:
         return 0

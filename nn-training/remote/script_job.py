@@ -19,12 +19,19 @@
 * **超时**：墙钟超过 `manifest.timeout_sec` ⇒ 杀进程树（Windows `taskkill /T`，POSIX
   进程组），结果 `timeout=true` / `exit_code=-9`。
 
+* **租约活性**（2026-12-07 评审 P0）：`script` **不**走 BC 的进度锚判活（那档只认
+  `POST /jobs/{id}/epoch`，一次性脚本没有进度语义），它按通用档 = `CLAIM_TTL_SEC` + 心跳。
+  所以主循环里每 `BEAT_SEC` 打一次心跳（`beat` 端口，由 `job_shell` 绑到
+  `job_lifecycle.heartbeat`）：不打的后果是认领满 300s 就回池、被第二台节点重领重跑。
+  首个心跳必须**紧跟 spawn**（claim 之后没有任何宽限期）。
+
 * **产物门**：先按扩展名 + 单文件 ≤2MB 预检（防打爆节点），再把命中的文件打成 zip，
   按**压缩后 zip 字节** ≤8MB 判（真实门，`common.protocol.SCRIPT_ARTIFACT_ZIP_MAX`）；
   超限 = 确定性失败（`ProtocolError`），提示缩小 `--artifact`。
 
 依赖面 = stdlib + `common.{errors,protocol,manifest}`（L0/L1）+ 延迟 import
-`remote.job_fs._persist_result`。**不** import torch / worker / job_shell（拓扑秩 L3）。
+`remote.job_fs._persist_result`。**不** import torch / worker / job_shell / job_lifecycle
+（拓扑秩 L2；心跳走注入端口，不在这里拉 HTTP 面）。
 """
 
 from __future__ import annotations
@@ -62,6 +69,13 @@ ARTIFACT_FILE_MAX = 2 * 1024 * 1024
 ARTIFACT_MAX_FILES = 200
 #: 日志尾回传的行数。
 LOG_TAIL_LINES = 200
+#: 心跳周期（秒）。`CLAIM_TTL_SEC = 300` ⇒ 30s 给 10 次失败余量；`HEARTBEAT_SEC = 60` 是
+#: PPO/iter 那条 `job_round` 心线程的节奏，这里取一半：一次性脚本没有轮边界，宁可密一点。
+BEAT_SEC = 30.0
+#: 心跳可捕的失败面：传输层（`heartbeat` 内部已把 `NET_ERRORS` 收成一行日志，这里再兜
+#: 慢/断/超时）+ 上一次注入实现自己抛的运行时错。**不收 `AttributeError`/`TypeError`**：
+#: 那是我们自己的形状 bug，穿出去比「静默丢租约」好（G4 同一条纪律）。
+_BEAT_ERRORS = (OSError, RuntimeError, ValueError, TimeoutError)
 
 #: 节点侧 inputs 解压缓存目录名（`<work_dir>/script_inputs_cache/<tar_sha>/`）。
 INPUTS_CACHE_DIR = "script_inputs_cache"
@@ -77,10 +91,12 @@ class ScriptJobSpec:
     job_dir: Path
     device: str = "cpu"
     torch_threads: int = 0
-    base_url: str = ""
-    token: str = ""
-    lease_token: str = ""
     backend: str = "torch"
+    #: 续租端口（TPO：`job_shell.script_or_none` 绑 `job_lifecycle.heartbeat`）。缺省 None ⇒
+    #: 不打心跳（单测/离线复算）；真跑必须给，否则 300s 后 hub 会把活判死重派。
+    beat: Callable[[], None] | None = None
+    #: 心跳周期（秒）；单测可压到 0.3。
+    beat_sec: float = BEAT_SEC
     #: 日志出口；None = 不出声（执行器自己的进展写进 job 目录的 `run.log`）。
     log: Callable[[str], None] | None = None
 
@@ -346,7 +362,24 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
     started = time.time()
     timeout = False
     exit_code = -9
+    beats = 0
+    beat_fails = 0
     _say(spec, f"job {jid}: exec {' '.join(cmd)} (cwd={code_dir}, timeout={timeout_sec}s)")
+
+    def _beat(now: float) -> float:
+        """打一次心跳；返回下一次该打的时刻。失败**不致命**（下一次再续，TTL 有 10 次余量）。"""
+        nonlocal beats, beat_fails
+        if spec.beat is None:
+            return float("inf")  # 未注入 ⇒ 全程不打（单测/离线复算）
+        beats += 1
+        try:
+            spec.beat()
+        except _BEAT_ERRORS as e:
+            beat_fails += 1
+            if beat_fails == 1:  # 一条/任务：连续失败才是租约要掉的前兆
+                _say(spec, f"job {jid}: 续租心跳失败（{type(e).__name__}: {e}）——下一个心跳再试")
+        return now + max(0.05, spec.beat_sec)
+
     # 日志以**二进制**落盘（不涉 locale/编码假设，回传时再按 utf-8 读尾）。
     with log_path.open("wb") as log_fh:
         proc = subprocess.Popen(
@@ -358,13 +391,17 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
             start_new_session=(os.name != "nt"),
             **POPEN_NO_WINDOW,
         )
+        next_beat = 0.0  # ★第一次循环就续租：hub 的 TTL 从 claim 那一刻开始跑，没有宽限期
         deadline = started + timeout_sec
         while True:
             rc = proc.poll()
             if rc is not None:
                 exit_code = int(rc)
                 break
-            if time.time() >= deadline:
+            now = time.time()
+            if now >= next_beat:
+                next_beat = _beat(now)
+            if now >= deadline:
                 _say(spec, f"job {jid}: 超过 timeout_sec={timeout_sec}s——杀进程树")
                 _kill_tree(proc.pid)
                 try:
@@ -379,7 +416,7 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
     _say(
         spec,
         f"job {jid}: exit={exit_code} timeout={timeout} {duration:.1f}s "
-        f"log={nlines} 行（run_root={run_root}）",
+        f"log={nlines} 行 心跳={beats}（失败 {beat_fails}）（run_root={run_root}）",
     )
 
     # ---- 产物收集（两段门：扩展名/单文件 ≤2MB → 压缩后 zip ≤8MB） ----
@@ -401,6 +438,8 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
         "device": spec.device,
         "inputs_bytes": 0 if inputs_cache_hit else payload_nbytes,
         "inputs_cache_hit": inputs_cache_hit,
+        "beats": beats,
+        "beat_fails": beat_fails,
     }
     result["artifacts_zip_b64"] = _pack_artifact_zip(run_root, arts, jid)
 

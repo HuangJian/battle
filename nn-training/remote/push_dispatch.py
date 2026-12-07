@@ -941,8 +941,9 @@ class PushDispatcher(TickLoopHost):
                 if tgt is None:
                     continue
                 if self.hub.job_kind(tgt) in BOTH_ROLE_KINDS:
-                    # ★M5（需求 7）：BC **不发备份副本**——「领取后独占」。判据源在 store
-                    # （`_claim_locked` 也拒 backup），这里只是「不值当推」的过滤。
+                    # ★M5（需求 7）：双角色 kind（bc / script）**不发备份副本**——「领取后
+                    # 独占」，脚本的备份就是同一份活白跑第二遍。判据源在 store（`_claim_locked`
+                    # 也拒 backup），这里只是「不值当推」的过滤。
                     continue
                 jid, mode = tgt, CLAIM_MODE_BACKUP
             if not jid:

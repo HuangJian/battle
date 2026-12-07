@@ -224,3 +224,89 @@ def test_archive_default_vs_inplace(tmp_path):
     # --restore-inplace 只写回 tmp/**
     assert all(d.startswith(str(nn_root / "tmp")) for d in dests2)
     assert len(dests2) == 1
+
+
+# ---------------------------------------------------------------- 重跑（rerun）
+
+
+def test_publish_after_completion_is_a_noop_unless_rerun(tmp_path):
+    """净态 completed 时再发同一命令：**不会重跑**且要如实说出来；`--rerun` 才真的重开张。
+
+    （2026-12-07 评审 P1：旧行为只覆盖物料、不补 pending，`--follow` 还会把上一轮那份
+    `result/result.json` 当本轮结果返回——静默空转。）
+    """
+    job_root = tmp_path / "jobs"
+    jsonl = tmp_path / "training_log.jsonl"
+    spec = ScriptPublishSpec(
+        job_root=job_root,
+        jsonl_path=jsonl,
+        manifest={
+            "proto": 1,
+            "kind": "script",
+            "commit": "dirty",
+            "seed": "20261207",
+            "script": "probes/x.py",
+            "argv": [],
+            "inputs": [],
+            "artifacts": [],
+            "timeout_sec": 60,
+        },
+        code_zip=b"PK\x05\x06" + b"\x00" * 18,
+    )
+    r1 = publish_script_job(spec)
+    jid = r1["jid"]
+    assert r1["enqueued"] is True
+    # 模拟跑完：结算事实在盘 + 账本 job_completed
+    jd = job_root / jid
+    (jd / "result").mkdir()
+    (jd / "result" / "result.json").write_text('{"exit_code": 0}', encoding="utf-8")
+    with open(jsonl, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"event": "job_completed", "job_id": jid}) + "\n")
+
+    r2 = publish_script_job(spec)
+    assert r2["enqueued"] is False and r2["net_state"] == "job_completed"
+    assert _net_state(jsonl, jid) == "job_completed"
+    assert (jd / "result" / "result.json").exists(), "非 rerun 不该动别人的结算事实"
+
+    r3 = publish_script_job(spec, rerun=True)
+    assert r3["enqueued"] is True and r3["jid"] == jid
+    assert _net_state(jsonl, jid) == "job_pending"
+    assert not (jd / "result").exists(), "rerun 必须清掉 landed 事实（否则补了 pending 也领不到）"
+
+
+# ---------------------------------------------------------------- 租约续命（心跳）
+
+
+def test_script_job_beats_while_running(tmp_path):
+    """执行器必须**周期性**打心跳（2026-12-07 评审 P0）：hub 的 `CLAIM_TTL_SEC=300`
+    靠心跳续租；一次性脚本原先全程零上报 ⇒ 15 分钟后被别的节点重领重跑。"""
+    import time
+
+    jd, man = _mk_job(tmp_path, "import time\ntime.sleep(1.2)\n", [], jid="dddddddddddddddd")
+    beats: list[float] = []
+    t0 = time.monotonic()
+    res = run_script_job(
+        ScriptJobSpec(
+            jid=man["job_id"],
+            manifest=man,
+            job_dir=jd,
+            beat=lambda: beats.append(time.monotonic() - t0),
+            beat_sec=0.3,
+        )
+    )
+    assert res["exit_code"] == 0
+    assert len(beats) >= 3, f"心跳太少：{beats}"
+    assert beats[0] < 0.5, f"首个心跳必须立刻打（claim 后无宽限）：{beats}"
+
+
+def test_script_job_survives_a_failing_beat(tmp_path):
+    """心跳失败不致命：hub 抖动不该把活杀掉（下一次心跳再续）。"""
+    jd, man = _mk_job(tmp_path, "import time\ntime.sleep(0.8)\n", [], jid="eeeeeeeeeeeeeeee")
+
+    def boom() -> None:
+        raise RuntimeError("hub 不可达")
+
+    res = run_script_job(
+        ScriptJobSpec(jid=man["job_id"], manifest=man, job_dir=jd, beat=boom, beat_sec=0.2)
+    )
+    assert res["exit_code"] == 0 and res["timeout"] is False

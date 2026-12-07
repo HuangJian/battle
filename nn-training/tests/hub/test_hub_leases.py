@@ -350,3 +350,70 @@ def test_halt_does_not_block_leases(tmp_path: Path) -> None:
     assert store.claimable_job_ids() == []
     assert store.heartbeat("j" * 16, token) is True
     assert store.result_token_ok("j" * 16, token) is True
+
+
+# ─────────────────── kind=script：活性 = TTL + 心跳（2026-12-07） ───────────────────
+# 现场：`script` 一度与 `bc` 共用一个集合（`BOTH_ROLE_KINDS`）⇒ 活性判据被 BC 的**进度窗**
+# （900s，唯一刷新源是 `POST /jobs/{id}/epoch`）接管，而一次性脚本全程不发 epoch ⇒ 任何
+# 超过 15 分钟的临时脚本被判孤儿、回池、被他节点重领重跑；`timeout_sec` 默认 1800 全在
+# 误杀区。修法：把「角色豁免」与「进度判活」拆成两个集合——script 只进前者，活性回到
+# `CLAIM_TTL_SEC` + 心跳。
+
+
+def _script_manifest(jid: str = "s" * 16) -> dict:
+    return {
+        "proto": 1,
+        "kind": "script",
+        "job_id": jid,
+        "runId": f"temp-{jid}",
+        "it": 0,
+        "commit": "dirty",
+        "code_sha256": "z" * 64,
+        "payload_sha256": "p" * 64,
+        "seed": "20261207",
+        "script": "probes/x.py",
+        "argv": [],
+        "timeout_sec": 1800,
+    }
+
+
+def test_script_kind_is_role_exempt_but_not_progress_anchored() -> None:
+    """两个集合的边界：script 豁免角色闸，但**不**吃 BC 的进度活性/课程独占。"""
+    from common.manifest import BOTH_ROLE_KINDS, KIND_BC, KIND_SCRIPT
+    from common.protocol import PROGRESS_LIVENESS_KINDS
+
+    assert KIND_SCRIPT in BOTH_ROLE_KINDS and KIND_BC in BOTH_ROLE_KINDS
+    assert KIND_SCRIPT not in PROGRESS_LIVENESS_KINDS
+    assert KIND_BC in PROGRESS_LIVENESS_KINDS
+
+
+def test_script_lease_expires_on_claim_ttl_not_bc_progress_window(tmp_path: Path) -> None:
+    """静默过 `CLAIM_TTL_SEC` 就回池——不是 900s。旧口径下这条会在 400s 时仍被原主占住。"""
+    clock = _Clock()
+    store = _store(tmp_path, clock)
+    store.publish("s" * 16, _script_manifest(), b"payload-bytes")
+    assert store.claim(LeaseSpec("s" * 16, worker_id="cloud-1"))
+    clock.t += CLAIM_TTL_SEC + 1
+    assert store.claim(LeaseSpec("s" * 16, worker_id="cloud-2"))
+
+
+def test_script_claim_never_writes_bc_course_lock(tmp_path: Path) -> None:
+    """script 没有课程 ⇒ 认领不得写课程级 BC 独占锁（否则会挡别人的 BC/script）。"""
+    clock = _Clock()
+    store = _store(tmp_path, clock)
+    store.publish("s" * 16, _script_manifest(), b"payload-bytes")
+    assert store.claim(LeaseSpec("s" * 16, worker_id="cloud-1"))
+    assert store.bc_exclusive_owner() == ("", "")
+
+
+def test_script_heartbeat_renews_lease_past_ttl(tmp_path: Path) -> None:
+    """心跳（执行器 30s 节奏）能续命：跨过 TTL 两次仍独占到窗口结束。"""
+    clock = _Clock()
+    store = _store(tmp_path, clock)
+    store.publish("s" * 16, _script_manifest(), b"payload-bytes")
+    token = store.claim(LeaseSpec("s" * 16, worker_id="cloud-1"))
+    assert token
+    for _ in range(2):
+        clock.t += CLAIM_TTL_SEC - 60
+        assert store.heartbeat("s" * 16, token) is True
+        assert store.claim(LeaseSpec("s" * 16, worker_id="cloud-2")) is None

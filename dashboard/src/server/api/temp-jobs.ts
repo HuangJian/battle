@@ -82,34 +82,45 @@ export function scanTempJobRecords(dir: string = TEMP_JOBS_DIR): ScannedTempReco
 }
 
 /** 现探一次：本地记录 + hub 状态合并成页面读面。任何一段失败只掉那一项，不回 500。 */
+/** 并发探活上限：每行 `HUB_PROBE_TIMEOUT_MS=1200`，串行 N 行能把面板拖到 N×1.2s。 */
+const PROBE_CONCURRENCY = 4
+
 export async function buildTempJobsView(dir: string = TEMP_JOBS_DIR): Promise<TempJobsView> {
   const recs = scanTempJobRecords(dir)
   let hubBase = ''
   let token = ''
-  let hubReachable = false
+  let hubConfigured = false
   try {
     const cfg = loadConfigSafe()
     const cands = hubCandidates(cfg, '')
     if (cands.length > 0) {
       hubBase = cands[0] ?? ''
       token = String(cfg.rl?.remote_token ?? '')
-      hubReachable = hubBase !== ''
+      hubConfigured = hubBase !== ''
     }
   } catch {
     /* 配置不可读 ⇒ 当作无 hub */
   }
-  const rows = [] as TempJobsView['rows']
-  for (const r of recs) {
-    let status: string | null = null
-    if (hubReachable && hubBase) {
-      try {
-        status = await hubJobStatus(hubBase, token, r.jid)
-      } catch {
-        status = null
-      }
+  // hub 状态的**一次**探活结果：第一次失败就短路（半死隧道下别把每一行都等满 1.2s）；
+  // `hubReachable` 是**真探活**的结论，不是「配置里有 url」（旧实现把两者混为一谈）。
+  const statuses = new Map<string, string | null>()
+  let hubDead = !hubConfigured
+  const probeOne = async (jid: string): Promise<void> => {
+    if (hubDead) return
+    try {
+      statuses.set(jid, await hubJobStatus(hubBase, token, jid))
+    } catch {
+      hubDead = true // 抛异常 = 这一轮不再试别人
     }
-    rows.push(summarizeTempJobRow({ ...r, hubStatus: status }))
   }
+  for (let i = 0; i < recs.length; i += PROBE_CONCURRENCY) {
+    if (hubDead) break
+    await Promise.all(recs.slice(i, i + PROBE_CONCURRENCY).map((r) => probeOne(r.jid)))
+  }
+  const hubReachable = hubConfigured && !hubDead
+  const rows = recs.map((r) =>
+    summarizeTempJobRow({ ...r, hubStatus: statuses.get(r.jid) ?? null }),
+  )
   // 新的在前；没有时间戳的排最后（不编顺序）。
   rows.sort((a, b) => (b.submittedAt ?? -1) - (a.submittedAt ?? -1))
   return { rows, hubBase, hubReachable }

@@ -13234,3 +13234,45 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   产物不参与 P1c/RL 判决；不新增运行时依赖。
 - **产物**：`plan/temp-training-jobs.plan.md`、`AGENTS.md` §5、`.workbuddy/memory/MEMORY.md`、
   `docs/nn/engineering.md`（实现后补「临时任务」一节）。
+
+## §2026-12-07-temp-job-review-fixes（评审 4232b937：拆集合 + 心跳 + rerun；修上条三处口径）
+
+- **背景**：`4232b937` 评审发现 P0 —— `script` 加进 `BOTH_ROLE_KINDS` 后，hub 的租约活性判据
+  （`store_leases._lease_state`）把它当成 BC：只认 `POST /jobs/{id}/epoch` 的进度锚
+  （`BC_PROGRESS_STALE_SEC=900`），而 `run_script_job` 全程零上报 ⇒ 任何 >15 分钟的临时脚本被判
+  孤儿、回池、被第二台节点重领**重跑**（`timeout_sec` 缺省 1800 整段落在误杀区）。同根两处：
+  认领时给它写了**课程级 BC 独占锁**（它根本没有课程键），`bc_drain_of` / `/jobs/{id}/status` 也走错档。
+- **决定**：把两件事拆成两个集合（判据源唯一——别再用「也在 BOTH_ROLE_KINDS 里」代替语义）：
+  1. `BOTH_ROLE_KINDS = {bc, script}` —— **只**表示「角色闸豁免 + 不长备份副本」；
+  2. `PROGRESS_LIVENESS_KINDS = {bc}` —— 进度锚定的活性档（`_lease_state`、课程独占锁
+     `_bc_lock_write`/`_bc_lock_touch`、`bc_drain_of`、`lease_expires_in`、`_drain_blocked`
+     的 `bc_exclusive` 腿）。
+  script 的活性回到通用档 = `CLAIM_TTL_SEC(300)` + 心跳：执行器主循环每 `BEAT_SEC=30s` 打一次
+  （`ScriptJobSpec.beat` 端口，`job_shell` 绑到 `job_lifecycle.heartbeat`，带 `lease_token`）；
+  第一个循环拍即打（claim 之后没有宽限期）。心跳失败不致命（窄捕
+  `OSError/RuntimeError/ValueError/TimeoutError`，每个任务只记一条；程序员错穿出去）。
+- **备选（否决）**：让 script 也发 `POST /jobs/{id}/epoch` 骗过 BC 分支 —— 那会把「一次性脚本
+  有进度语义」写进协议，且 drain / 课程锁继续串味。
+- **重跑口径**：`<jid>` 是内容身份（script+argv+inputs sha+code sha+seed）⇒ 同参数重发同 jid。
+  旧行为「净态 `job_completed` 只覆盖物料、不补 pending」= 静默空转，且 `--follow` 会把上一轮的
+  `result/result.json` 当本轮结果返回。现在：缺省**明确报告**「这一轮不会重跑，要重跑加
+  `--rerun`」；`--rerun` 先删 `<jid>/result/` 与 `fail.json`（hub 的 `landed` 判据源），再无条件
+  补一条 `job_pending`。
+- **修上条（§2026-12-07-temp-training-jobs）三处与实现不符**：① 没有 `index.jsonl`，提交记录是
+  `tmp/temp-jobs/<jid>.json`；② 本机预算/时长记录在 `tmp/temp-jobs/local-history.jsonl`
+  （`{ts, script, argv, duration_sec, killed}`），**没有** `killed_over_budget` 这个字段；
+  ③ 本机半产物隔离目录是 `tmp/temp-jobs/local-killed-<时间戳>/`（本机腿没有 jid），
+  不是 `<jid>/local-killed/`。
+- **连带修**：`--remote local` / 纯 `--input` 的本机路径不再要求 hub 配置（校验挪进云分支）；
+  隔离挪文件改同步 `copyFileSync`（旧 `Bun.write` 未 await 就 unlink ⇒ 可能落 0 字节/半文件）；
+  `--cancel` 的「最近一份」按记录 `ts` 排序（旧按 jid 字典序 = 取消一份随机的活）；
+  `/api/temp-jobs` 探 hub 加并发上限 4 + 首次失败短路（`hubReachable` 现在是真的探活结论，
+  不是「配置里有 url」）；`--node` 删除（v1 从未实现）、`--max-local-min` 计入 `isTempMode`、
+  `--timeout` 在 parse 期校验 1..3600。
+- **判据**：`tests/hub/test_hub_leases.py`（两个集合的边界 / TTL 回池 / 不写 BC 课程锁 / 心跳续命）、
+  `tests/remote/test_temp_submit_unit.py`（心跳 ≥3 次且首拍 <0.5s / 心跳失败仍跑完 / rerun 真重开张）、
+  `dashboard/tests/training-train.test.ts`（`--rerun` / `--max-local-min` 单用 / `latestTempRecord`
+  按 ts）。修前 5 条全红（`claim` 在 301s 时被原主占住、script 写出 BC 锁、`ScriptJobSpec` 无
+  `beat` 参数），修后 54 条绿。
+- **违反后果**：任何新 kind「顺便」加进 `BOTH_ROLE_KINDS` 都会静默继承 BC 的进度活性 ⇒ 长任务
+  双跑；课程锁与 drain 也会被没有课程的活污染。

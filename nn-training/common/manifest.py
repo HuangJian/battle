@@ -151,11 +151,23 @@ KIND_BC = "bc"
 #: + argv 上云跑一次，回传 exit_code / 日志尾 / 小产物；无 reward/γ/λ/init_weights 语义。
 KIND_SCRIPT = "script"
 #: **双角色 kind 集**（★M5/Q5）：这些 kind 的作业两种 worker 都能领——豁免的只是**角色闸**
-#: （`store_leases.role_blocked` 的 ①）；「领取后独占（drain）」住在 hub 租约面，不在这里。
+#: （`store_leases.role_blocked` 的 ①）；「领取后独占 / 不长备份副本」也挂在它上面。
 #: `KIND_ROLES` **不动**：它仍是「这个 kind 的默认归属」，双角色是叠加在归属之上的豁免
 #: （bc 缺省归在线盘，但自主盘也能领——需求 7）。script（2026-12-07）同样双角色：
 #: 一次性探针该在哪台有空就在哪台跑。
+#:
+#: ⚠ 这个集合**不管活性**。曾经 `script` 只靠「也在 BOTH_ROLE_KINDS 里」就继承了 BC 的
+#: 进度活性判据（900s 窗，唯一刷新源 `POST /jobs/{id}/epoch`），而一次性脚本全程不发 epoch
+#: ⇒ 超过 15 分钟的临时 job 被判孤儿、回池、被第二台节点重领重跑（2026-12-07 评审 P0）。
+#: 「角色豁免」与「进度判活」是两件事，判据源就得分两个集合。
 BOTH_ROLE_KINDS: frozenset[str] = frozenset({KIND_BC, KIND_SCRIPT})
+#: **进度锚定活性**的 kind 集：这些 kind 没有心跳线程，租约活性只认
+#: `POST /jobs/{id}/epoch` 的进度锚（`store_leases._lease_state` 的 BC 分支），独占窗 =
+#: `BC_PROGRESS_STALE_SEC`。课程级独占锁（`_bc_lock_write`）与 drain 判据同源。
+#:
+#: script **不在**这里：它有自己的执行器（`remote/script_job.py`）按 `BEAT_SEC` 打心跳，
+#: 活性回到通用的 `CLAIM_TTL_SEC` + 心跳那一档。
+PROGRESS_LIVENESS_KINDS: frozenset[str] = frozenset({KIND_BC})
 
 
 def role_of(manifest: Mapping[str, object]) -> str:

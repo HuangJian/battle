@@ -650,13 +650,25 @@ def _pack_script_payload(m: dict, inputs_tar_gz: bytes) -> bytes:
 def publish_script_job(
     spec: ScriptPublishSpec,
     *,
+    rerun: bool = False,
     log=_log,
 ) -> dict:
     """发布一件 kind=script 的活（磁盘 IPC）：`<job_root>/<jid>/` + 账本 `job_pending`。
 
     与 `publish_job` 的边界（plan §4.2）：**不**走 `_stage_keys`（PPO/BC 键集）、**不**打包
     shard、**不**碰 opt/ref/demo blob；只写 `payload.zip`（manifest + inputs）+ 权威
-    `manifest.json` + `code.zip`。返回 `{"jid", "manifest", "code_sha256", "payload_sha256"}`。
+    `manifest.json` + `code.zip`。返回
+    `{"jid", "manifest", "code_sha256", "payload_sha256", "net_state", "enqueued"}`。
+
+    **`rerun`（2026-12-07 评审 P1）**：jid 是内容身份（script+argv+inputs sha+code sha+seed），
+    同参数重发必然同 jid。旧行为下「净态 job_completed ⇒ 只覆盖物料、不补 pending」，
+    于是「跑挂了、修完再跑一遍同一命令」既不重跑也不报错，`--follow` 还会把上一轮那份
+    `result/result.json` 当成本轮结果返回。现在两条路都摆明：
+
+    * `rerun=False`（缺省）⇒ 只覆盖物料，**返回 `enqueued=False`**，由调用方把「已完成、
+      不会重跑」说出来（不许静默）；
+    * `rerun=True` ⇒ 先删 `<jid>/result/` 与 `fail.json`（那是 hub 判 `landed` 的事实源，
+      不删就算补了 pending 也会被「已结算不发/不领」挡住），再无条件追加一条 `job_pending`。
     """
     m = dict(spec.manifest)
     code_sha = sha256_bytes(spec.code_zip)
@@ -689,19 +701,47 @@ def publish_script_job(
         json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     net = _ledger_net_state(Path(spec.jsonl_path), jid)
-    if net not in ("job_pending", "job_completed"):
+    if rerun:
+        _clear_settlement(Path(spec.job_root), jid, log=log)
+        net = "job_cancelled"  # 强制走「补 pending」那条路（净态语义：这一轮重新开张）
+    enqueued = net not in ("job_pending", "job_completed")
+    if enqueued:
         # 复活例外与 hub 同口径：净态 cancelled/缺失 ⇒ 追加一条 pending（见 store_ledger.publish）
         append_jsonl(
             Path(spec.jsonl_path),
             {"event": "job_pending", "job_id": jid, "runId": m["runId"], "it": m["it"],
              "ts": time.time()},
         )
-        log(f"script job {jid}: published（script={m['script']}，输入 {len(inputs)} 份）")
+        log(f"script job {jid}: published（script={m['script']}，输入 {len(inputs)} 份"
+            f"{'，rerun' if rerun else ''}）")
     else:
-        log(f"script job {jid}: 已在账本净态 {net}——覆盖物料但不重复入 pending")
+        log(f"script job {jid}: 已在账本净态 {net}——覆盖物料但**不会重跑**（要重跑加 --rerun）")
     return {
         "jid": jid,
         "manifest": m,
         "code_sha256": code_sha,
         "payload_sha256": payload_sha,
+        "net_state": net,
+        "enqueued": enqueued,
     }
+
+
+def _clear_settlement(job_root: Path, jid: str, *, log=_log) -> None:
+    """删掉「已结算」的盘上事实：`result/` 与 `fail.json`（`rerun` 专用）。
+
+    hub 的 `landed` 判据 = `result/` 或 `fail.json` 在盘（`store_leases._facts_locked`）；
+    不删这两样，补了 `job_pending` 也只会被「已结算不发/不领」挡住 —— 那样的 `--rerun`
+    是假的。只删这两个名字，不碰 `payload.zip` / `code.zip` / `manifest.json`（刚写好）。
+    """
+    jd = job_root / jid
+    removed: list[str] = []
+    res = jd / "result"
+    if res.exists():
+        shutil.rmtree(res, ignore_errors=True)
+        removed.append("result/")
+    fail = jd / FAIL_NAME
+    if fail.exists():
+        fail.unlink()
+        removed.append(FAIL_NAME)
+    if removed:
+        log(f"script job {jid}: rerun——已清结算事实 {removed}")

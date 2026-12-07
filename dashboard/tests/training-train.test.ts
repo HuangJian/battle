@@ -331,6 +331,13 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(isTempMode(t.opts)).toBe(true)
     expect(parseCli(['--remote', 'cloud']).opts.remote).toBe('cloud')
     expect(parseCli(['--cancel']).opts.cancel).toBe(true)
+    expect(parseCli(['--rerun']).opts.rerun).toBe(true)
+    // `--max-local-min` 单独出现也必须算临时模式（旧实现漏了这一项 ⇒ 静默忽略）
+    expect(isTempMode(parseCli(['--max-local-min', '5']).opts)).toBe(true)
+    // 缺省不显式给 ⇒ 0（由 `launchTempJob` 回落 10），否则 `--max-local-min` 会把
+    // "有没有给" 和 "给了多少" 混成一个数。
+    expect(parseCli(['--script', 'x.py']).opts.maxLocalMin).toBe(0)
+    expect(parseCli(['--timeout', '3600']).opts.timeoutSec).toBe(3600)
   })
 
   it('10 分钟闸分流：显式 > 估时 > probes/ 默认云 > 其它本机', () => {
@@ -344,14 +351,14 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
       detach: false,
       torchThreads: 0,
       remote: '',
-      node: '',
       inputs: [],
       artifacts: [],
       timeoutSec: 0,
       estMin: 0,
-      maxLocalMin: 10,
+      maxLocalMin: 0,
       follow: false,
       cancel: false,
+      rerun: false,
       restoreInplace: false,
       hubRoot: '',
       hubJsonl: '',
@@ -399,6 +406,28 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(r.exitCode).toBe(0)
     expect(r.stdout.toString()).toContain('用法')
   }, 15000)
+
+  // `--cancel` 的「最近一份」曾经按 `<jid>.json` 文件名排序取最后一份 —— jid 是内容 hash，
+  // 字典序与提交时间无关，于是会取消一份随机的活（2026-12-07 评审 P2）。
+  it('latestTempRecord 按记录 ts 取最新，不按 jid 字典序', async () => {
+    const { latestTempRecord } = await import('../src/launch/cli')
+    const dir = mkdtempSync(join(tmpdir(), 'tempjobs-'))
+    try {
+      // 旧 jid 字典序更大（ff…），但提交时间更早；新 jid 字典序更小（00…）。
+      writeFileSync(
+        join(dir, 'ffffffffffffffff.json'),
+        JSON.stringify({ jid: 'ffffffffffffffff', ts: 100 }),
+      )
+      writeFileSync(
+        join(dir, '0000000000000000.json'),
+        JSON.stringify({ jid: '0000000000000000', ts: 200 }),
+      )
+      const rec = latestTempRecord(dir)
+      expect(rec?.jid).toBe('0000000000000000')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('supervisor sentinel fingerprint', () => {

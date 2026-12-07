@@ -117,6 +117,9 @@ from common.manifest import (
     PLAN_PROTO as PLAN_PROTO,
 )
 from common.manifest import (
+    PROGRESS_LIVENESS_KINDS as PROGRESS_LIVENESS_KINDS,
+)
+from common.manifest import (
     PROTO as PROTO,
 )
 from common.manifest import (

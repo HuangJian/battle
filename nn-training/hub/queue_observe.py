@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Any
 
 from common.protocol import (
-    BOTH_ROLE_KINDS,
     PRIORITY_NONE,
+    PROGRESS_LIVENESS_KINDS,
     ROLE_OFFLINE,
     TS_CODE_NAME,
     WORKER_ERROR_TTL_SEC,
@@ -365,10 +365,10 @@ class QueueObserveMixin(QueuePeer):
         exp = st.lease_expiry(job_id)
         if exp is None:
             return None
-        if st.job_kind(job_id) in BOTH_ROLE_KINDS:
+        if st.job_kind(job_id) in PROGRESS_LIVENESS_KINDS:
             # ★2026-11-12：BC 腿没有心跳（进度是唯一续命信号）⇒ 剩余独占时长按**进度窗**算，
             # 与 `_lease_state` 同一把尺子；否则 `/jobs/{id}/status` 在 300s 后把一份仍在
-            # 正常回传的 BC 读成 pending（旧行为）。
+            # 正常回传的 BC 读成 pending（旧行为）。script 有心跳（`BEAT_SEC`）⇒ 走 TTL。
             now = float(st._now())
             prog = float(st.job_progress_at(job_id))
             if prog <= 0.0:

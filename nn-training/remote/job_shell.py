@@ -61,6 +61,7 @@ from remote.download import (
     resolve_init_weights,
 )
 from remote.job_fs import _persist_result
+from remote.job_lifecycle import heartbeat as _heartbeat
 from remote.job_spec import BcJobSpec
 from remote.wire import _wire_block
 from worker.iter_rollout import RoundContext, resolve_bun
@@ -303,22 +304,30 @@ def script_or_none(st: JobState, *, run_script) -> dict | None:
     与 `bc_or_none` 同形：非 script ⇒ `None`（PPO 链继续）；script ⇒ 结果 dict，宿主当场
     return，**不进**权重五源 / iter rollout / D14 那几段。执行体在 `remote/script_job.py`
     （延迟 import：保持本模块 L4 的依赖面，也避免把执行器拖进每个 shell 调用）。
+
+    `beat` 端口：script 的活性 = `CLAIM_TTL_SEC` + 心跳（它**不**走 BC 的进度锚判活）。
+    `_heartbeat` 是 `remote.job_lifecycle.heartbeat` 的注入别名（与 `_run_script_job` 同形，
+    patch 打在它上面）；给它 `lease_token` 才能续到本 worker 的租约。
     """
     if str(st.manifest["kind"]) != KIND_SCRIPT:
         return None
     from remote.script_job import ScriptJobSpec
 
+    jid, lease = st.jid, st.lease_token
+    base_url, token = st.base_url, st.token
+
+    def beat() -> None:
+        _heartbeat(base_url, token, jid, lease)
+
     result: dict | None = run_script(
         ScriptJobSpec(
-            jid=st.jid,
+            jid=jid,
             manifest=st.manifest,
             job_dir=st.job_dir,
             device=st.device,
             torch_threads=st.torch_threads,
-            base_url=st.base_url,
-            token=st.token,
-            lease_token=st.lease_token,
             backend=st.backend,
+            beat=beat,
             log=st.log,
         )
     )
