@@ -122,165 +122,287 @@ export interface PersistRuntime {
   stats(): PersistStats
 }
 
-export function createPersistRuntime(opts: PersistRuntimeOptions): PersistRuntime {
-  const now = opts.now ?? (() => Date.now())
-  const spawnFn = opts.spawn ?? nodeSpawn
-  const pool: PoolWorker[] = []
-  const breaker: { value: PersistBreaker } = { value: newPersistBreaker() }
+interface PoolContext {
+  opts: PersistRuntimeOptions
+  now: () => number
+  spawnFn: typeof nodeSpawn
+  pool: PoolWorker[]
+  breaker: { value: PersistBreaker }
+}
 
-  function settleWorker(w: PoolWorker, outcome: WorkerSettle, msg: string): void {
-    const pend = w.pending
-    if (pend) {
-      w.pending = null
-      // taskErr 也一样：serve-loop 已回到「等下一行」，这个 worker 的下一个任务可以马上发
-      w.busy = false
-      w.idleSinceMs = now()
-      pend(outcome, msg)
-    }
+function settleWorker(w: PoolWorker, outcome: WorkerSettle, msg: string, now: () => number): void {
+  const pend = w.pending
+  if (pend) {
+    w.pending = null
+    // taskErr 也一样：serve-loop 已回到「等下一行」，这个 worker 的下一个任务可以马上发
+    w.busy = false
+    w.idleSinceMs = now()
+    pend(outcome, msg)
   }
+}
 
-  function spawnWorker(): PoolWorker | null {
-    try {
-      const plan = opts.launch()
-      const child = spawnFn(plan.cmd, [plan.argv[0]!, '--serve'], {
-        cwd: REPO_ROOT,
-        // serve worker 靠 stdin 收任务 → 必须 'pipe'（一次性 spawn 的 stdin=ignore 是另一条路径）
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      })
-      const w: PoolWorker = {
-        child,
-        busy: false,
-        ready: false,
-        readyWait: null,
-        buf: '',
-        errTail: '',
-        pending: null,
-        idleSinceMs: now(),
-      }
-      child.stdout.setEncoding('utf8')
-      child.stdout.on('data', (c: string) => {
-        // 一次切出本拍所有完整行：旧实现每处理一行就 `buf.slice(nl + 1)` 复制剩余全串，
-        // 一个 chunk 含 N 行即 O(N × chunk)（导出器每局会往 stdout 打若干行汇总日志）。
-        consumePersistLines(w, c, (outcome, msg) => settleWorker(w, outcome, msg))
-      })
-      // stdio 第三路是 'pipe' 就必须有人消费：worker 的报错/堆栈写满 64KB 管道后会
-      // 永久阻塞在 write 上，整局只能等 600s 超时回收。标记行协议只走 stdout，
-      // stderr 留 4KB 尾部供异常退出诊断。
-      child.stderr?.setEncoding('utf8')
-      child.stderr?.on('data', (c: string) => {
-        w.errTail = (w.errTail + c).slice(-4000)
-      })
-      child.on('error', () => settleWorker(w, 'dead', 'spawn error'))
-      child.on('close', (code, signal) => {
-        // 预热等着它就绪却等来了退出 ⇒ 立刻放行，别把启动挂在一个死掉的 worker 上
-        const wait = w.readyWait
-        if (wait) {
-          w.readyWait = null
-          wait(false)
-        }
-        // 正常关池（SIGTERM idle / restart）不刷屏；busy 中途被杀或异常退出才留痕
-        if (w.busy || (code !== 0 && code !== null) || signal != null) {
-          opts.log(
-            `[sampler-agent] persist worker closed code=${code} signal=${signal} (was busy=${w.busy})` +
-              (w.errTail ? ` stderr=${w.errTail.slice(-600)}` : ''),
-          )
-        }
-        settleWorker(w, 'dead', 'worker exited')
-        recycle(w)
-      })
-      pool.push(w)
-      return w
-    } catch {
-      return null
-    }
-  }
-
-  function recycle(w: PoolWorker | null): void {
-    if (!w) return
-    const i = pool.indexOf(w)
-    if (i >= 0) pool.splice(i, 1)
-    try {
-      w.child.kill('SIGTERM')
-    } catch {
-      /* gone */
-    }
-  }
-
-  function waitReady(w: PoolWorker): Promise<boolean> {
-    if (w.ready) return Promise.resolve(true)
-    return new Promise((resolve) => {
-      const t = setTimeout(() => {
-        w.readyWait = null
-        resolve(false)
-      }, PREWARM_READY_TIMEOUT_MS)
-      ;(t as ReturnType<typeof setTimeout>).unref?.()
-      w.readyWait = (ok) => {
-        clearTimeout(t)
-        resolve(ok)
-      }
+function spawnPoolWorker(ctx: PoolContext): PoolWorker | null {
+  const { opts, pool } = ctx
+  try {
+    const plan = opts.launch()
+    const child = ctx.spawnFn(plan.cmd, [plan.argv[0]!, '--serve'], {
+      cwd: REPO_ROOT,
+      // serve worker 靠 stdin 收任务 → 必须 'pipe'（一次性 spawn 的 stdin=ignore 是另一条路径）
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     })
+    const w: PoolWorker = {
+      child,
+      busy: false,
+      ready: false,
+      readyWait: null,
+      buf: '',
+      errTail: '',
+      pending: null,
+      idleSinceMs: ctx.now(),
+    }
+    child.stdout!.setEncoding('utf8')
+    child.stdout!.on('data', (c: string) => {
+      // 一次切出本拍所有完整行：旧实现每处理一行就 `buf.slice(nl + 1)` 复制剩余全串，
+      // 一个 chunk 含 N 行即 O(N × chunk)（导出器每局会往 stdout 打若干行汇总日志）。
+      consumePersistLines(w, c, (outcome, msg) => settleWorker(w, outcome, msg, ctx.now))
+    })
+    // stdio 第三路是 'pipe' 就必须有人消费：worker 的报错/堆栈写满 64KB 管道后会
+    // 永久阻塞在 write 上，整局只能等 600s 超时回收。标记行协议只走 stdout，
+    // stderr 留 4KB 尾部供异常退出诊断。
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (c: string) => {
+      w.errTail = (w.errTail + c).slice(-4000)
+    })
+    child.on('error', () => settleWorker(w, 'dead', 'spawn error', ctx.now))
+    child.on('close', (code, signal) => {
+      // 预热等着它就绪却等来了退出 ⇒ 立刻放行，别把启动挂在一个死掉的 worker 上
+      const wait = w.readyWait
+      if (wait) {
+        w.readyWait = null
+        wait(false)
+      }
+      // 正常关池（SIGTERM idle / restart）不刷屏；busy 中途被杀或异常退出才留痕
+      if (w.busy || (code !== 0 && code !== null) || signal != null) {
+        opts.log(
+          `[sampler-agent] persist worker closed code=${code} signal=${signal} (was busy=${w.busy})` +
+            (w.errTail ? ` stderr=${w.errTail.slice(-600)}` : ''),
+        )
+      }
+      settleWorker(w, 'dead', 'worker exited', ctx.now)
+      recyclePoolWorker(ctx, w)
+    })
+    pool.push(w)
+    return w
+  } catch {
+    return null
   }
+}
+
+function recyclePoolWorker(ctx: PoolContext, w: PoolWorker | null): void {
+  if (!w) return
+  const i = ctx.pool.indexOf(w)
+  if (i >= 0) ctx.pool.splice(i, 1)
+  try {
+    w.child.kill('SIGTERM')
+  } catch {
+    /* gone */
+  }
+}
+
+function waitForReady(w: PoolWorker): Promise<boolean> {
+  if (w.ready) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const t = setTimeout(() => {
+      w.readyWait = null
+      resolve(false)
+    }, PREWARM_READY_TIMEOUT_MS)
+    ;(t as ReturnType<typeof setTimeout>).unref?.()
+    w.readyWait = (ok) => {
+      clearTimeout(t)
+      resolve(ok)
+    }
+  })
+}
+
+async function prewarmPool(ctx: PoolContext, spawnWorker: () => PoolWorker | null): Promise<void> {
+  const { opts, now } = ctx
+  if (!opts.prewarmEnabled || !opts.enabled) return
+  const t0 = now()
+  let spawned = 0
+  let ready = 0
+  let dry = 0
+  while (ctx.pool.length < opts.workers) {
+    if (now() - t0 > PREWARM_BUDGET_MS) break
+    // 连着几个都「生出来就死」⇒ 入口本身坏了（缺模块 / 语法错 / 权限），别再一个一个烧预算：
+    // 2026-09-28 上机实测（推上去的 `export-rl-rollout.ts` 引了设备上不存在的模块）：每个 worker
+    // 活 ~7.5s 就 code=1，重试把 180s 预算耗光才 bind —— 那段时间节点**既没上线也没预热**。
+    if (dry >= PREWARM_DRY_LIMIT) {
+      opts.log(
+        `[sampler-agent] persist prewarm 中止：连续 ${dry} 个 worker 起不来（入口坏？）—— 本轮走一次性 spawn`,
+      )
+      break
+    }
+    // ⚠️ launch 对 bun 臂**直接透传 argv**（不像 runGame 那样自己拼 entryTs）⇒ argv[0] 必须就是
+    // entryTs。传空数组会 spawn 出 `bun undefined --serve`，预热 worker 立刻 code=1 退出
+    // （2026-09-28 首次上机实测：日志「persist prewarm: 4 worker(s)」紧跟 4 条 `closed code=1`）。
+    const w = spawnWorker()
+    if (!w) break
+    spawned++
+    if (await waitForReady(w)) {
+      ready++
+      dry = 0
+    } else dry++
+    await new Promise((r) => setTimeout(r, PREWARM_GAP_MS))
+  }
+  if (spawned > 0)
+    opts.log(
+      `[sampler-agent] persist prewarm: ${ready}/${spawned} worker(s) ready — ` +
+        `${PERSIST_SERVE_ENTRY}（同质，按每行 mode 分派）(${now() - t0}ms)`,
+    )
+}
+
+function reapPool(
+  ctx: PoolContext,
+  recycle: (w: PoolWorker | null) => void,
+  nowMs = ctx.now(),
+): number {
+  const { opts, pool } = ctx
+  const floor = Math.min(opts.poolFloor, opts.workers)
+  const idx = reapPlan(
+    pool.map((w) => ({ idleSinceMs: w.busy || w.pending ? null : w.idleSinceMs })),
+    { floor, idleMs: opts.poolIdleMs, nowMs },
+  )
+  // 先取对象再收：recycle 会 splice 池，按下标边收边查会错位。
+  const targets = idx.map((i) => pool[i]).filter((w): w is PoolWorker => w !== undefined)
+  for (const w of targets) recycle(w)
+  if (targets.length > 0)
+    opts.log(
+      `[sampler-agent] persist worker reaped ×${targets.length} ` +
+        `(idle≥${Math.round(opts.poolIdleMs / 1000)}s, floor=${floor}, pool=${pool.length})`,
+    )
+  return targets.length
+}
+
+async function runPoolTask(
+  ctx: PoolContext,
+  spawnWorker: () => PoolWorker | null,
+  recycle: (w: PoolWorker | null) => void,
+  mode: string,
+  args: string[],
+  gameDir: string,
+  signal?: AbortSignal,
+): Promise<PersistRunResult> {
+  const { opts, pool, breaker, now } = ctx
+  if (signal?.aborted) return { outcome: 'failed', worker: null }
+  // 同质池：任意空闲 worker 都能服务任意 mode（不再按 key 找“对腿的那个”）。
+  let w: PoolWorker | undefined = pool.find((x) => !x.busy)
+  if (!w) {
+    // 池满 = 纯背压（协调器并发门可能 > workers，eval 与 rollout 共池）⇒ busy，不是失败。
+    if (pool.length >= opts.workers) return { outcome: 'busy', worker: null }
+    // 熔断/半开冷却 = 停补位：暖 worker 照常服务，只是这一波不再新建。
+    if (!persistSpawningAllowed(breaker.value, now())) return { outcome: 'busy', worker: null }
+    w = spawnWorker() ?? undefined
+    if (w)
+      opts.log(`[sampler-agent] persist worker spawned (${path.basename(PERSIST_SERVE_ENTRY)})`)
+  }
+  if (!w) return { outcome: 'failed', worker: null }
+  w.busy = true
+  w.idleSinceMs = null
+  // 超时句柄必须**可撤销**（2026-10-04 回归）：旧实现任务完成后不 clearTimeout，600s 后旧定时器
+  // 撞上新任务时按「此刻有没有 pending」判超时 ⇒ 健康 worker 被误杀 + 在飞局弃去走冷启动兜底。
+  // 先建 promise（executor 同步把 pending 装上），再单独立句柄 —— 避开 TS 对闭包内赋值的流分析。
+  const result = new Promise<WorkerSettle>((resolve) => {
+    w!.pending = (outcome) => resolve(outcome)
+  })
+  const taskTimer = armTaskTimeout(PERSIST_TASK_TIMEOUT_MS, () => {
+    const pend = w!.pending
+    if (pend) {
+      w!.pending = null
+      // 超时 = 这一局卡在 worker 里 ⇒ worker 可疑，回收（与 dead 同路）
+      recycle(w!)
+      pend('dead', 'timeout')
+    }
+  })
+  let detachAbort = (): void => {}
+  if (signal) {
+    const onAbort = (): void => {
+      const pend = w!.pending
+      if (!pend) return
+      w!.pending = null
+      // 取消不是 worker 的错，但这一局卡在它进程里 ⇒ 只能回收；池按需再补。
+      recycle(w!)
+      pend('dead', 'cancelled')
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    detachAbort = () => signal.removeEventListener('abort', onAbort)
+    if (signal.aborted) onAbort()
+  }
+  if (signal?.aborted) {
+    taskTimer.cancel()
+    detachAbort()
+    return { outcome: 'failed', worker: null }
+  }
+  if (!w.child.stdin) {
+    w.busy = false
+    w.idleSinceMs = now()
+    w.pending = null
+    taskTimer.cancel()
+    detachAbort()
+    return { outcome: 'failed', worker: null }
+  }
+  try {
+    // 送的是 `args.slice(1)`（不含入口路径）+ 行首 mode token：与 `serve-any.dispatch` 同规。
+    w.child.stdin.write(JSON.stringify([mode, ...args.slice(1)]) + '\n')
+  } catch {
+    w.busy = false
+    w.idleSinceMs = now()
+    w.pending = null
+    taskTimer.cancel()
+    detachAbort()
+    return { outcome: 'failed', worker: null }
+  }
+  const settled = await result
+  // 结算（ok/taskErr/dead 三态）后立刻撤销：定时器只属于**这一个**任务（回归见上）。
+  detachAbort()
+  taskTimer.cancel()
+  if (settled === 'ok') {
+    try {
+      await fs.promises.access(path.join(gameDir, '_result.pack'))
+      return { outcome: 'ok', worker: null }
+    } catch {
+      // 报 OK 却没产物 ⇒ 这个 worker 不可信，回收
+      recycle(w)
+      return { outcome: 'failed', worker: null }
+    }
+  }
+  // taskErr：worker 健康（serve-loop 已在等下一行）⇒ 留着，由调用方按兜底结果定夺
+  if (settled === 'taskErr') return { outcome: 'taskErr', worker: w }
+  if (signal?.aborted) return { outcome: 'failed', worker: null }
+  return { outcome: 'failed', worker: null } // dead：close / 超时已回收
+}
+
+export function createPersistRuntime(opts: PersistRuntimeOptions): PersistRuntime {
+  const ctx: PoolContext = {
+    opts,
+    now: opts.now ?? (() => Date.now()),
+    spawnFn: opts.spawn ?? nodeSpawn,
+    pool: [],
+    breaker: { value: newPersistBreaker() },
+  }
+  const spawnWorker = (): PoolWorker | null => spawnPoolWorker(ctx)
+  const recycle = (w: PoolWorker | null): void => recyclePoolWorker(ctx, w)
+  const reapIdle = (nowMs?: number): number => reapPool(ctx, recycle, nowMs)
 
   return {
-    async prewarm() {
-      if (!opts.prewarmEnabled || !opts.enabled) return
-      const t0 = now()
-      let spawned = 0
-      let ready = 0
-      let dry = 0
-      while (pool.length < opts.workers) {
-        if (now() - t0 > PREWARM_BUDGET_MS) break
-        // 连着几个都「生出来就死」⇒ 入口本身坏了（缺模块 / 语法错 / 权限），别再一个一个烧预算：
-        // 2026-09-28 上机实测（推上去的 `export-rl-rollout.ts` 引了设备上不存在的模块）：每个 worker
-        // 活 ~7.5s 就 code=1，重试把 180s 预算耗光才 bind —— 那段时间节点**既没上线也没预热**。
-        if (dry >= PREWARM_DRY_LIMIT) {
-          opts.log(
-            `[sampler-agent] persist prewarm 中止：连续 ${dry} 个 worker 起不来（入口坏？）—— 本轮走一次性 spawn`,
-          )
-          break
-        }
-        // ⚠️ launch 对 bun 臂**直接透传 argv**（不像 runGame 那样自己拼 entryTs）⇒ argv[0] 必须就是
-        // entryTs。传空数组会 spawn 出 `bun undefined --serve`，预热 worker 立刻 code=1 退出
-        // （2026-09-28 首次上机实测：日志「persist prewarm: 4 worker(s)」紧跟 4 条 `closed code=1`）。
-        const w = spawnWorker()
-        if (!w) break
-        spawned++
-        if (await waitReady(w)) {
-          ready++
-          dry = 0
-        } else dry++
-        await new Promise((r) => setTimeout(r, PREWARM_GAP_MS))
-      }
-      if (spawned > 0)
-        opts.log(
-          `[sampler-agent] persist prewarm: ${ready}/${spawned} worker(s) ready — ` +
-            `${PERSIST_SERVE_ENTRY}（同质，按每行 mode 分派）(${now() - t0}ms)`,
-        )
-    },
-
-    reapIdle(nowMs = now()) {
-      const floor = Math.min(opts.poolFloor, opts.workers)
-      const idx = reapPlan(
-        pool.map((w) => ({ idleSinceMs: w.busy || w.pending ? null : w.idleSinceMs })),
-        { floor, idleMs: opts.poolIdleMs, nowMs },
-      )
-      // 先取对象再收：recycle 会 splice 池，按下标边收边查会错位。
-      const targets = idx.map((i) => pool[i]).filter((w): w is PoolWorker => w !== undefined)
-      for (const w of targets) recycle(w)
-      if (targets.length > 0)
-        opts.log(
-          `[sampler-agent] persist worker reaped ×${targets.length} ` +
-            `(idle≥${Math.round(opts.poolIdleMs / 1000)}s, floor=${floor}, pool=${pool.length})`,
-        )
-      return targets.length
-    },
+    prewarm: () => prewarmPool(ctx, spawnWorker),
+    reapIdle,
 
     startReapTicker() {
       if (!opts.enabled || opts.poolIdleMs <= 0) return
       const t = setInterval(() => {
         try {
-          this.reapIdle()
+          reapIdle()
         } catch {
           /* best effort：回收失败不影响服务 */
         }
@@ -288,102 +410,16 @@ export function createPersistRuntime(opts: PersistRuntimeOptions): PersistRuntim
       t.unref?.()
     },
 
-    async run(mode, args, gameDir, signal) {
-      if (signal?.aborted) return { outcome: 'failed', worker: null }
-      // 同质池：任意空闲 worker 都能服务任意 mode（不再按 key 找“对腿的那个”）。
-      let w: PoolWorker | undefined = pool.find((x) => !x.busy)
-      if (!w) {
-        // 池满 = 纯背压（协调器并发门可能 > workers，eval 与 rollout 共池）⇒ busy，不是失败。
-        if (pool.length >= opts.workers) return { outcome: 'busy', worker: null }
-        // 熔断/半开冷却 = 停补位：暖 worker 照常服务，只是这一波不再新建。
-        if (!persistSpawningAllowed(breaker.value, now())) return { outcome: 'busy', worker: null }
-        w = spawnWorker() ?? undefined
-        if (w)
-          opts.log(`[sampler-agent] persist worker spawned (${path.basename(PERSIST_SERVE_ENTRY)})`)
-      }
-      if (!w) return { outcome: 'failed', worker: null }
-      w.busy = true
-      w.idleSinceMs = null
-      // 超时句柄必须**可撤销**（2026-10-04 回归）：旧实现任务完成后不 clearTimeout，600s 后旧定时器
-      // 撞上新任务时按「此刻有没有 pending」判超时 ⇒ 健康 worker 被误杀 + 在飞局弃去走冷启动兜底。
-      // 先建 promise（executor 同步把 pending 装上），再单独立句柄 —— 避开 TS 对闭包内赋值的流分析。
-      const result = new Promise<WorkerSettle>((resolve) => {
-        w!.pending = (outcome) => resolve(outcome)
-      })
-      const taskTimer = armTaskTimeout(PERSIST_TASK_TIMEOUT_MS, () => {
-        const pend = w!.pending
-        if (pend) {
-          w!.pending = null
-          // 超时 = 这一局卡在 worker 里 ⇒ worker 可疑，回收（与 dead 同路）
-          recycle(w!)
-          pend('dead', 'timeout')
-        }
-      })
-      let detachAbort = (): void => {}
-      if (signal) {
-        const onAbort = (): void => {
-          const pend = w!.pending
-          if (!pend) return
-          w!.pending = null
-          // 取消不是 worker 的错，但这一局卡在它进程里 ⇒ 只能回收；池按需再补。
-          recycle(w!)
-          pend('dead', 'cancelled')
-        }
-        signal.addEventListener('abort', onAbort, { once: true })
-        detachAbort = () => signal.removeEventListener('abort', onAbort)
-        if (signal.aborted) onAbort()
-      }
-      if (signal?.aborted) {
-        taskTimer.cancel()
-        detachAbort()
-        return { outcome: 'failed', worker: null }
-      }
-      if (!w.child.stdin) {
-        w.busy = false
-        w.idleSinceMs = now()
-        w.pending = null
-        taskTimer.cancel()
-        detachAbort()
-        return { outcome: 'failed', worker: null }
-      }
-      try {
-        // 送的是 `args.slice(1)`（不含入口路径）+ 行首 mode token：与 `serve-any.dispatch` 同规。
-        w.child.stdin.write(JSON.stringify([mode, ...args.slice(1)]) + '\n')
-      } catch {
-        w.busy = false
-        w.idleSinceMs = now()
-        w.pending = null
-        taskTimer.cancel()
-        detachAbort()
-        return { outcome: 'failed', worker: null }
-      }
-      const settled = await result
-      // 结算（ok/taskErr/dead 三态）后立刻撤销：定时器只属于**这一个**任务（回归见上）。
-      detachAbort()
-      taskTimer.cancel()
-      if (settled === 'ok') {
-        try {
-          await fs.promises.access(path.join(gameDir, '_result.pack'))
-          return { outcome: 'ok', worker: null }
-        } catch {
-          // 报 OK 却没产物 ⇒ 这个 worker 不可信，回收
-          recycle(w)
-          return { outcome: 'failed', worker: null }
-        }
-      }
-      // taskErr：worker 健康（serve-loop 已在等下一行）⇒ 留着，由调用方按兜底结果定夺
-      if (settled === 'taskErr') return { outcome: 'taskErr', worker: w }
-      if (signal?.aborted) return { outcome: 'failed', worker: null }
-      return { outcome: 'failed', worker: null } // dead：close / 超时已回收
-    },
+    run: (mode, args, gameDir, signal) =>
+      runPoolTask(ctx, spawnWorker, recycle, mode, args, gameDir, signal),
 
     note(outcome) {
-      breaker.value = notePersistAttempt(breaker.value, outcome, now())
+      ctx.breaker.value = notePersistAttempt(ctx.breaker.value, outcome, ctx.now())
     },
 
     notePoolFailure() {
-      breaker.value = notePersistAttempt(breaker.value, 'failed', now())
-      if (breaker.value.stopped)
+      ctx.breaker.value = notePersistAttempt(ctx.breaker.value, 'failed', ctx.now())
+      if (ctx.breaker.value.stopped)
         opts.log(
           `[sampler-agent] persist worker 连败 ${PERSIST_DISABLE_STREAK} 次 → 停补位` +
             `（暖 worker 继续服务；${PERSIST_REARM_MS / 1000}s 后放一次探针）`,
@@ -393,22 +429,22 @@ export function createPersistRuntime(opts: PersistRuntimeOptions): PersistRuntim
     recycle,
 
     shutdown() {
-      for (const w of pool) {
+      for (const w of ctx.pool) {
         try {
           w.child.kill('SIGTERM')
         } catch {
           /* gone */
         }
       }
-      pool.length = 0
+      ctx.pool.length = 0
     },
 
     stats() {
       return {
-        size: pool.length,
-        ready: pool.filter((w) => w.ready).length,
-        failStreak: breaker.value.streak,
-        stopped: breaker.value.stopped,
+        size: ctx.pool.length,
+        ready: ctx.pool.filter((w) => w.ready).length,
+        failStreak: ctx.breaker.value.streak,
+        stopped: ctx.breaker.value.stopped,
       }
     },
   }

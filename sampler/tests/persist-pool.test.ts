@@ -203,7 +203,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('熔断：连败只在「worker 挂 + 一次性跑通」时记，且不再停用整池', () => {
-    expect(runtimeSrc.includes("notePersistAttempt(breaker.value, 'failed'")).toBe(true)
+    expect(runtimeSrc.includes("notePersistAttempt(ctx.breaker.value, 'failed'")).toBe(true)
     // 旧实现：非 ok 一律 ++persistFailStreak 且 persistEnabled = false
     expect(runtimeSrc.includes('++persistFailStreak')).toBe(false)
     expect(runtimeSrc.includes('→ 熔断，改回一次性 spawn')).toBe(false)
@@ -235,7 +235,8 @@ describe('sampler-agent 接线（源级钉子）', () => {
     expect(configSrc.includes("'--pool-idle-ms'")).toBe(true)
     expect(configSrc.includes("'--pool-floor'")).toBe(true)
     expect(src.includes('persistRuntime.startReapTicker()')).toBe(true)
-    expect(runtimeSrc.includes('reapIdle(nowMs = now())')).toBe(true)
+    expect(runtimeSrc.includes('reapIdle = (nowMs?: number)')).toBe(true)
+    expect(runtimeSrc.includes('reapPool(ctx, recycle, nowMs)')).toBe(true)
     expect(src.includes('persistFloor: Math.min(poolFloor, workers)')).toBe(true)
   })
 
@@ -273,7 +274,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
       .split('\n')
       .filter((l) => l.trim() === 'deps.persist.notePoolFailure()').length
     expect(callSites).toBe(2) // failed 分支 + taskErr 分歧分支
-    expect(runtimeSrc.split("notePersistAttempt(breaker.value, 'failed'").length - 1).toBe(1)
+    expect(runtimeSrc.split("notePersistAttempt(ctx.breaker.value, 'failed'").length - 1).toBe(1)
   })
 
   it('启动预热已接线且有开关', () => {
@@ -293,7 +294,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
 
   it('预热逐个 spawn 并等 __SERVE_READY__（连发会把慢机的事件循环饿死）', () => {
     expect(runtimeSrc.includes('__SERVE_READY__')).toBe(true)
-    expect(runtimeSrc.includes('await waitReady(w)')).toBe(true)
+    expect(runtimeSrc.includes('await waitForReady(w)')).toBe(true)
     // 坏 worker / 慢机不把上线无限期拖住
     expect(runtimeSrc.includes('PREWARM_BUDGET_MS')).toBe(true)
     expect(runtimeSrc.includes('PREWARM_READY_TIMEOUT_MS')).toBe(true)
