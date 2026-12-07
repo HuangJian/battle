@@ -1,4 +1,6 @@
 /** utils.ts — 纯函数（无 DOM / 无 GM）。 */
+// 切块默认值就是 wire 协议的单块上限（48 KiB）：唯一的常量住 protocol.ts，这里不另写一份。
+import { MAX_TEXT_BYTES } from './notebook-companion/protocol'
 
 /**
  * 归一 `\r\n` 与孤立 `\r` 为 `\n`。
@@ -74,7 +76,7 @@ export function tailByBytes(text: string, maxBytes: number): string {
  *   2. **单行本身超限 ⇒ 按码点硬切**（surrogate pair / emoji / 中文不切坏）。
  * 保证：每块 ≤ maxBytes，`chunks.join('') === text`。
  */
-export function chunkText(text: string, maxBytes = 48 * 1024): string[] {
+export function chunkText(text: string, maxBytes = MAX_TEXT_BYTES): string[] {
   if (text.length === 0) return []
   const chunks: string[] = []
   let buf = ''

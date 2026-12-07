@@ -9,6 +9,8 @@ import { normalizeNewlines, utf8Bytes } from '../../utils'
 import type { BncConfig } from '../config'
 import { createShipState, shipOnce, type ShipReport, type ShipState } from '../log-shipper'
 import type { NotebookChunk, NotebookResponse, NotebookSite } from '../protocol'
+import { dashboardFetch } from './dashboard'
+import { API } from './endpoints'
 import { parseKaggleSession, withPageTag } from '../sites/kaggle'
 import { parseColabSession } from '../sites/colab'
 import { parseAistudioSession } from '../sites/aistudio'
@@ -111,20 +113,13 @@ export function createShipLoop(opts: ShipLoopOptions): ShipLoop {
   const send = async (
     chunk: NotebookChunk,
   ): Promise<{ status: number; body: NotebookResponse | null }> => {
-    const res = await opts.runtime.gmRequest({
+    const res = await dashboardFetch(opts.runtime, opts.config.dashboardBase, {
       method: 'POST',
-      url: `${opts.config.dashboardBase}/api/notebookLog`,
-      headers: { 'Content-Type': 'application/json', 'X-Notebook-Companion': '1' },
-      data: JSON.stringify(chunk),
+      path: API.notebookLog,
+      body: chunk,
       timeout: 8000,
     })
-    let body: NotebookResponse | null = null
-    try {
-      body = JSON.parse(res.responseText) as NotebookResponse
-    } catch {
-      body = null
-    }
-    return { status: res.status, body }
+    return { status: res.status, body: (res.json ?? null) as NotebookResponse | null }
   }
 
   const runOnce = async (ids: string[]): Promise<ShipReport> => {

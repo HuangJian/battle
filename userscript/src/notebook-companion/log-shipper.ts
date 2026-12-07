@@ -7,7 +7,12 @@
  *   ③ 永久错误（400/413）停发该 cell；网络错误只停这一拍，下一拍用同一 seq 重发。
  */
 import { chunkText, hashRange, tailByBytes, utf8Bytes } from '../utils'
-import type { NotebookChunk, NotebookResponse, NotebookSite } from './protocol'
+import {
+  MAX_TEXT_BYTES,
+  type NotebookChunk,
+  type NotebookResponse,
+  type NotebookSite,
+} from './protocol'
 import type { CellRef } from './sites/types'
 
 export interface CellCursor {
@@ -119,7 +124,7 @@ export interface ShipInput extends ShipDeps {
 export async function shipOnce(input: ShipInput): Promise<ShipReport> {
   const { state, cells, send, now } = input
   const budget = input.budgetBytes ?? 1024 * 1024
-  const maxChunk = input.maxChunkBytes ?? 48 * 1024
+  const maxChunk = input.maxChunkBytes ?? MAX_TEXT_BYTES
   const backlog = input.backlogDropBytes ?? 8 * 1024 * 1024
   const keep = input.keepBytes ?? 1024 * 1024
   const report: ShipReport = { sentBytes: 0, chunks: 0, errors: [], passive: false, stopped: [] }

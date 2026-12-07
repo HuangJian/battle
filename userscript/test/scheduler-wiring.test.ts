@@ -15,6 +15,11 @@ const OP_LOG = readFileSync(
   join(import.meta.dir, '../src/notebook-companion/app/op-log.ts'),
   'utf8',
 )
+// 端点/入口头已收敛成单一出口（W1a）：invariant 跟着模块走。
+const ENDPOINTS = readFileSync(
+  join(import.meta.dir, '../src/notebook-companion/app/endpoints.ts'),
+  'utf8',
+)
 
 describe('调度器接线：页面身份 + 操作日志', () => {
   it('三个角色都交 page（host 的 frameSession、single 的 loop.session、frame 的日志/自动保存）', () => {
@@ -34,8 +39,9 @@ describe('调度器接线：页面身份 + 操作日志', () => {
   })
 
   it('操作日志走自己的 typed POST 通道（不污染 cell 搬运的 epoch/offset）', () => {
-    expect(OP_LOG).toContain('/api/notebookOp')
-    expect(OP_LOG).toContain("'X-Notebook-Companion': '1'")
+    expect(OP_LOG).toContain('API.notebookOp')
+    expect(OP_LOG).toContain('dashboardFetch')
+    expect(ENDPOINTS).toContain("notebookOp: '/api/notebookOp'")
     // 零状态：不 import 搬运器（不碰 shipper / meta / 游标）
     expect(OP_LOG).not.toContain("from '../log-shipper'")
     expect(OP_LOG).not.toContain('createShipState')

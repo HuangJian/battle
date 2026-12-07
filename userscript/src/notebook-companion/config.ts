@@ -1,5 +1,6 @@
 /** config.ts — GM 配置（plan §4.7）：每个字段都做形状/范围校验，非法值回默认、绝不抛。 */
 import type { Runtime } from '../runtime'
+import { MAX_TEXT_BYTES } from './protocol'
 
 export interface BncConfig {
   dashboardBase: string
@@ -43,7 +44,7 @@ export const DEFAULT_CONFIG: BncConfig = {
   dashboardBase: 'http://127.0.0.1:8900',
   enabled: true,
   shipIntervalSec: 5,
-  maxChunkBytes: 48 * 1024,
+  maxChunkBytes: MAX_TEXT_BYTES,
   maxBytesPerTick: 1024 * 1024,
   backlogDropBytes: 8 * 1024 * 1024,
   keepBytes: 1024 * 1024,
@@ -102,7 +103,7 @@ export function sanitizeConfig(raw: unknown): BncConfig {
     dashboardBase: base,
     enabled: bool(o, 'enabled'),
     shipIntervalSec: num(o, 'shipIntervalSec', 1, 60),
-    maxChunkBytes: num(o, 'maxChunkBytes', 1024, 48 * 1024),
+    maxChunkBytes: num(o, 'maxChunkBytes', 1024, MAX_TEXT_BYTES),
     maxBytesPerTick: num(o, 'maxBytesPerTick', 4096, 8 * 1024 * 1024),
     backlogDropBytes: num(o, 'backlogDropBytes', 1024 * 1024, 64 * 1024 * 1024),
     keepBytes: num(o, 'keepBytes', 1024, 4 * 1024 * 1024),

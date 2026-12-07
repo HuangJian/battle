@@ -17,6 +17,8 @@
  */
 import type { Runtime } from '../../runtime'
 import type { NotebookSite } from '../protocol'
+import { dashboardFetch } from './dashboard'
+import { API } from './endpoints'
 
 /** 默认轮询间隔：15s 够快（对方最多晚 15s 停），也不至于把 dashboard 打满。 */
 export const STOP_CMD_POLL_MS = 15_000
@@ -119,16 +121,15 @@ export function createStopCmdPoller(deps: StopCmdDeps): StopCmdPoller {
     try {
       let body: unknown
       try {
-        const r = await deps.runtime.gmRequest({
+        const r = await dashboardFetch(deps.runtime, deps.dashboardBase, {
           method: 'GET',
-          url:
-            `${deps.dashboardBase}/api/notebookCmds` +
-            `?site=${encodeURIComponent(deps.site)}&session=${encodeURIComponent(session)}`,
-          headers: { 'X-Notebook-Companion': '1' },
+          path: API.notebookCmds,
+          query: { site: deps.site, session },
           timeout: 5000,
         })
-        if (r.status < 200 || r.status >= 300) return 0
-        body = JSON.parse(r.responseText) as unknown
+        if (!r.ok) return 0
+        if (r.json === undefined) return 0
+        body = r.json
       } catch {
         return 0
       }

@@ -1,0 +1,775 @@
+{
+  "head": [],
+  "panel": {
+    "tag": "#root",
+    "kids": [
+      {
+        "tag": "style"
+      },
+      {
+        "tag": "div",
+        "attrs": {
+          "aria-label": "Notebook Companion",
+          "class": "bnc",
+          "role": "group"
+        },
+        "kids": [
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "hd",
+              "data-drag": "",
+              "title": "拖动移动面板"
+            },
+            "kids": [
+              {
+                "tag": "span",
+                "attrs": {
+                  "class": "grip"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "⠿"
+                  }
+                ]
+              },
+              {
+                "tag": "span",
+                "attrs": {
+                  "class": "title"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "Notebook Companion"
+                  }
+                ]
+              },
+              {
+                "tag": "span",
+                "attrs": {
+                  "class": "hint"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "拖动"
+                  }
+                ]
+              },
+              {
+                "tag": "button",
+                "attrs": {
+                  "aria-label": "最小化",
+                  "class": "min",
+                  "data-min": "",
+                  "title": "最小化成小方块（可拖动 · 点一下还原）",
+                  "type": "button"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "–"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "sess",
+              "data-sess": "",
+              "title": "notebook:colab-#ID#"
+            },
+            "kids": [
+              {
+                "tag": "#text",
+                "text": "日志 notebook:colab-#ID#"
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "hub",
+              "data-hub": ""
+            }
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "group"
+            },
+            "kids": [
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "row"
+                },
+                "kids": [
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "saveAndClear",
+                      "title": "排空所有输出 → 再清空 cell 输出（任一失败则不清空）",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "保存并清空"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "flush",
+                      "title": "只排空，不清空",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "保存"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "openLog",
+                      "title": "打开 dashboard 日志页",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "打开日志"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "group"
+            },
+            "kids": [
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "glabel"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "折叠"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "row"
+                },
+                "kids": [
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "collapseAll",
+                      "title": "每段保留顶部四行：代码 = 蓝、Markdown = 琥珀",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "折叠全部"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "expandAll",
+                      "title": "代码 + Markdown 段全部展开",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "展开全部"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "collapseCurrent",
+                      "title": "当前 cell 只留顶部四行",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "折叠当前"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "expandCurrent",
+                      "title": "展开当前 cell",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "展开当前"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "group"
+            },
+            "kids": [
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "glabel"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "跳转"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "row"
+                },
+                "kids": [
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "scrollTop",
+                      "title": "笔记本滚动到顶",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "顶"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "scrollBottom",
+                      "title": "笔记本滚动到底",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "底"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-act": "jumpConfig",
+                      "title": "跳转并聚焦到代码里的 CFG 行（不复制）",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "CFG"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "group"
+            },
+            "kids": [
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "glabel"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "自动"
+                  }
+                ]
+              },
+              {
+                "tag": "label",
+                "attrs": {
+                  "class": "arow"
+                },
+                "kids": [
+                  {
+                    "tag": "input",
+                    "attrs": {
+                      "data-auto": "enabled",
+                      "type": "checkbox"
+                    }
+                  },
+                  {
+                    "tag": "#text",
+                    "text": "每"
+                  },
+                  {
+                    "tag": "input",
+                    "attrs": {
+                      "data-auto": "minutes",
+                      "inputmode": "numeric",
+                      "max": "1440",
+                      "min": "1",
+                      "step": "1",
+                      "type": "number"
+                    }
+                  },
+                  {
+                    "tag": "#text",
+                    "text": "分钟保存并清空"
+                  }
+                ]
+              },
+              {
+                "tag": "label",
+                "attrs": {
+                  "class": "arow",
+                  "title": "hub 不可达（连续 3 拍问不到）或整条队列静默 10 分钟 ⇒ 倒计时 60s 后停会话"
+                },
+                "kids": [
+                  {
+                    "tag": "input",
+                    "attrs": {
+                      "data-idle": "enabled",
+                      "type": "checkbox"
+                    }
+                  },
+                  {
+                    "tag": "#text",
+                    "text": "空闲自动停会话（省配额）"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "snote"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "判据只看 hub 队列：没有可领的活、也没有在飞才算空闲；自主盘整课在跑时按课程 hold 算在训。停前 60s 倒计时可取消。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "group"
+            },
+            "kids": [
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "glabel"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "定时（一次性 ·"
+                  },
+                  {
+                    "tag": "span",
+                    "attrs": {
+                      "data-tz": ""
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "UTC+#HH:MM#"
+                      }
+                    ]
+                  },
+                  {
+                    "tag": "#text",
+                    "text": "· 页面开着才跑）"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "srow"
+                },
+                "kids": [
+                  {
+                    "tag": "input",
+                    "attrs": {
+                      "data-sched": "at",
+                      "inputmode": "numeric",
+                      "maxlength": "5",
+                      "placeholder": "HH:MM",
+                      "title": "24 小时制 HH:MM；早于现在就是#DAY#",
+                      "type": "text",
+                      "value": "#HH:MM#"
+                    }
+                  },
+                  {
+                    "tag": "select",
+                    "attrs": {
+                      "data-sched": "action",
+                      "title": "到点做什么"
+                    },
+                    "kids": [
+                      {
+                        "tag": "option",
+                        "attrs": {
+                          "value": "run-cell"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "运行选中的 cell"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "option",
+                        "attrs": {
+                          "value": "run-all"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "运行全部"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "option",
+                        "attrs": {
+                          "value": "stop-session"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "停会话"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "option",
+                        "attrs": {
+                          "value": "interrupt"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "中断内核"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "srow"
+                },
+                "kids": [
+                  {
+                    "tag": "button",
+                    "attrs": {
+                      "data-sched": "add",
+                      "type": "button"
+                    },
+                    "kids": [
+                      {
+                        "tag": "#text",
+                        "text": "设为下一次"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "label",
+                "attrs": {
+                  "class": "sack",
+                  "data-ack": ""
+                },
+                "kids": [
+                  {
+                    "tag": "input",
+                    "attrs": {
+                      "data-sched": "ack",
+                      "type": "checkbox"
+                    }
+                  },
+                  {
+                    "tag": "#text",
+                    "text": "我确认到点会停止会话"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "slist",
+                  "data-sched": "list"
+                },
+                "kids": [
+                  {
+                    "tag": "div",
+                    "attrs": {
+                      "class": "sitem"
+                    },
+                    "kids": [
+                      {
+                        "tag": "input",
+                        "attrs": {
+                          "title": "停用（到点不再执行）",
+                          "type": "checkbox"
+                        }
+                      },
+                      {
+                        "tag": "span",
+                        "attrs": {
+                          "class": "stext"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "#HH:MM# · 停会话"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "span",
+                        "attrs": {
+                          "class": "snext"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "#DAY# #HH:MM#"
+                          }
+                        ]
+                      },
+                      {
+                        "tag": "button",
+                        "attrs": {
+                          "title": "删除这个定时任务",
+                          "type": "button"
+                        },
+                        "kids": [
+                          {
+                            "tag": "#text",
+                            "text": "✕"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "hist",
+                  "data-hist": "",
+                  "hidden": ""
+                }
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "snote"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "只跑一次（执行后自动移除）；24 小时制，早于现在 = #DAY# ；运行 cell = 添加时选中的那一段（内容变了不跑）。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "group",
+              "data-ppo-group": "",
+              "hidden": ""
+            },
+            "kids": [
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "glabel"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "离线训练"
+                  }
+                ]
+              },
+              {
+                "tag": "label",
+                "attrs": {
+                  "class": "arow"
+                },
+                "kids": [
+                  {
+                    "tag": "input",
+                    "attrs": {
+                      "data-ppo": "enabled",
+                      "type": "checkbox"
+                    }
+                  },
+                  {
+                    "tag": "#text",
+                    "text": "启动后停止其它 ppo worker"
+                  }
+                ]
+              },
+              {
+                "tag": "div",
+                "attrs": {
+                  "class": "snote"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "训练 cell 开始执行时上报 stopOthers；dashboard 只让其它正在跑 PPO worker 的页停会话（日志里有 [worker] 才算，对方 15s 内取到命令）。"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "status",
+              "data-tone": "ok"
+            },
+            "kids": [
+              {
+                "tag": "#text",
+                "text": "已添加定时：#HH:MM#"
+              }
+            ]
+          },
+          {
+            "tag": "div",
+            "attrs": {
+              "class": "ask",
+              "data-ask": "",
+              "hidden": ""
+            },
+            "kids": [
+              {
+                "tag": "span",
+                "attrs": {
+                  "data-ask-text": ""
+                }
+              },
+              {
+                "tag": "button",
+                "attrs": {
+                  "data-ask-cancel": "",
+                  "type": "button"
+                },
+                "kids": [
+                  {
+                    "tag": "#text",
+                    "text": "取消"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "div",
+        "attrs": {
+          "aria-label": "还原控制面板",
+          "class": "mini",
+          "data-mini": "",
+          "hidden": "",
+          "role": "button",
+          "tabindex": "0",
+          "title": "Notebook Companion：点一下还原；拖动移动"
+        },
+        "kids": [
+          {
+            "tag": "#text",
+            "text": "NC"
+          }
+        ]
+      }
+    ]
+  },
+  "ops": [
+    {
+      "op": "boot",
+      "detail": "colab single notebook=colab/1VUDX_hyHVvzc2kQxrAOSgsPvzwcuXD7n session=colab-#ID# page=#PAGE#"
+    },
+    {
+      "op": "cmd:scrollTop",
+      "detail": "ok"
+    },
+    {
+      "op": "cmd:flush",
+      "detail": "ok"
+    },
+    {
+      "op": "schedule:add:request",
+      "detail": "stop-session #HH:MM#"
+    },
+    {
+      "op": "schedule:add",
+      "detail": "id=#ID# action=stop-session at=#HH:MM#"
+    },
+    {
+      "op": "dispose"
+    }
+  ]
+}

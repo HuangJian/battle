@@ -17,6 +17,9 @@ const BOOT = readFileSync(join(SRC, 'app/boot.ts'), 'utf8')
 const PANEL = readFileSync(join(SRC, 'ui/panel.ts'), 'utf8')
 const CONFIG = readFileSync(join(SRC, 'config.ts'), 'utf8')
 const IDLE = readFileSync(join(SRC, 'app/idle-stop.ts'), 'utf8')
+// 端点/入口头已收敛成单一出口（W1a）：invariant 跟着模块走，不钉旧的字面量位置。
+const DASHBOARD = readFileSync(join(SRC, 'app/dashboard.ts'), 'utf8')
+const ENDPOINTS = readFileSync(join(SRC, 'app/endpoints.ts'), 'utf8')
 
 const count = (text: string, re: RegExp): number => text.match(re)?.length ?? 0
 
@@ -56,8 +59,10 @@ describe('空闲停会话：接线', () => {
   })
 
   it('判据只问回环 dashboard（不扩大 @connect、不碰 hub token）', () => {
-    expect(IDLE).toContain('/api/hubQueue')
-    expect(IDLE).toContain("'X-Notebook-Companion': '1'")
+    expect(IDLE).toContain('API.hubQueue')
+    expect(IDLE).toContain('dashboardFetch')
+    expect(ENDPOINTS).toContain("hubQueue: '/api/hubQueue'")
+    expect(DASHBOARD).toContain('X-Notebook-Companion')
     expect(IDLE).toContain('IDLE_WINDOW_MS')
     expect(IDLE).toContain('UNREACHABLE_ATTEMPTS')
     // 在飞也算活：缺这一条会把「本机正在算」读成「没活」

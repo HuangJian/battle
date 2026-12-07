@@ -15,6 +15,8 @@
 import type { Runtime } from '../../runtime'
 import type { CellRef, CmdResult, FrameAdapter } from '../sites/types'
 import { isHubUrl, normalizeHubUrl, planHubUrlEdit } from '../sites/hub-url'
+import { dashboardFetch } from './dashboard'
+import { API } from './endpoints'
 
 export const HUB_SYNC_WAIT_MS = 20_000
 /** 周期复查间隔：隧道域名可能随时被 hub 重启换掉（与下行命令轮询同节奏；值没变不写）。 */
@@ -88,12 +90,11 @@ export function locateHubUrlCell(adapter: FrameAdapter, markers: string[] = []):
 export async function fetchHubUrl(
   deps: Pick<HubSyncDeps, 'runtime' | 'dashboardBase'>,
 ): Promise<HubFetch> {
-  let res: { status: number; responseText: string }
+  let res: { status: number; json: unknown }
   try {
-    res = await deps.runtime.gmRequest({
+    res = await dashboardFetch(deps.runtime, deps.dashboardBase, {
       method: 'GET',
-      url: `${deps.dashboardBase}/api/notebookHub`,
-      headers: { 'X-Notebook-Companion': '1' },
+      path: API.notebookHub,
       timeout: HUB_SYNC_TIMEOUT_MS,
     })
   } catch (e) {
@@ -106,12 +107,10 @@ export async function fetchHubUrl(
   if (res.status !== 200) {
     return { ok: false, retry: true, reason: `/api/notebookHub HTTP ${res.status}` }
   }
-  let body: { ok?: unknown; hubUrl?: unknown }
-  try {
-    body = JSON.parse(res.responseText) as { ok?: unknown; hubUrl?: unknown }
-  } catch {
+  if (res.json === undefined) {
     return { ok: false, reason: '/api/notebookHub 返回的不是 JSON' }
   }
+  const body = res.json as { ok?: unknown; hubUrl?: unknown }
   if (!body || typeof body !== 'object') return { ok: false, reason: '/api/notebookHub 载荷无效' }
   if (body.ok === false) return { ok: false, reason: 'dashboard 拒绝读取 hub URL' }
   const raw = typeof body.hubUrl === 'string' ? body.hubUrl.trim() : ''

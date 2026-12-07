@@ -22,6 +22,8 @@
  * 云机会话在两次派发之间掐掉（下一轮要重新排队起 worker）。默认窗口 10 分钟 + 停前 60s 倒计时。
  */
 import type { Runtime } from '../../runtime'
+import { dashboardFetch } from './dashboard'
+import { API } from './endpoints'
 
 /** 一拍间隔（60s：一次 `/api/hubQueue` 探测；偷懒也算得过来，hub 那边 1.2s 超时）。 */
 export const IDLE_POLL_MS = 60_000
@@ -123,23 +125,18 @@ export async function fetchHubQueueFacts(deps: {
   runtime: Pick<Runtime, 'gmRequest'>
   dashboardBase: string
 }): Promise<HubQueueFacts | null> {
-  let res: { status: number; responseText: string }
+  let res: { status: number; json: unknown }
   try {
-    res = await deps.runtime.gmRequest({
+    res = await dashboardFetch(deps.runtime, deps.dashboardBase, {
       method: 'GET',
-      url: `${deps.dashboardBase}/api/hubQueue`,
-      headers: { 'X-Notebook-Companion': '1' },
+      path: API.hubQueue,
       timeout: HUB_QUEUE_TIMEOUT_MS,
     })
   } catch {
     return null
   }
   if (res.status !== 200) return null
-  try {
-    return parseHubQueueFacts(JSON.parse(res.responseText))
-  } catch {
-    return null
-  }
+  return parseHubQueueFacts(res.json)
 }
 
 export function createIdleStop(deps: IdleStopDeps): IdleStop {
