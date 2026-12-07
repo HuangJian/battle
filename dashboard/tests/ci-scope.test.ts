@@ -101,6 +101,7 @@ describe('dashboard CI 触发范围', () => {
     expect(deps.length).toBeGreaterThanOrEqual(8)
     // 关键依赖必须在（这几条正是「改了会静默打断 dashboard」的那类）。
     expect(deps).toContain('src/config/stages.ts')
+    expect(deps).toContain('sampler/agent/capabilities.ts')
     expect(deps).toContain('sampler/codehash-files.ts')
     expect(deps).toContain('tools/sim/pack-container.ts')
   })

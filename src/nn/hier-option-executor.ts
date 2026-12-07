@@ -334,7 +334,7 @@ export class HierOptionExecutor implements InputLike {
     this.turnDiscipline = opts.turnDiscipline === true
     this.turnHysteresis = Math.max(0, opts.turnHysteresis ?? 0)
     // 2026-12-04：option 线默认开 HUNT 不可达降级；God 默认链参数表仍是 0（golden 不变）。
-    const godParams = { ...DEFAULT_GOD_AI_PARAMS, ...(opts.godParams ?? {}) }
+    const godParams = { ...DEFAULT_GOD_AI_PARAMS, ...opts.godParams }
     // 注意：opts.godParams 通常是 `{...DEFAULT, ...}` 展开，huntDegradeMode 恒有值（0），
     // 不能用「是否 undefined」判「调用方是否显式关」——否则默认永远开不起来
     // （2026-12-04 踩过：诊断脚本传 godParams 后降级静默失效，200 局读数逐位不变）。

@@ -1,21 +1,17 @@
 import { describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { applyPullResult } from '../sampler/agent/update'
+import { memoizedCodeHash } from '../sampler/agent/codehash-memo'
+import { packContainer, unpackContainer } from '../sampler/agent/container-v1'
+import { SHARD_FILES } from '../sampler/agent/shards'
 import {
-  applyPullResult,
-  collectCodeHashEntries,
-  computeCodeHashFromFiles,
-  memoizedCodeHash,
-  packContainer,
-  unpackContainer,
-  SHARD_FILES,
-  latestWeightsOfKind,
+  createWeightStore,
   readWeightsFile,
   weightFileBase,
   weightsCachedInBucket,
   weightsKeyOk,
-  weightsOf,
-} from '../sampler/sampler-agent'
+} from '../sampler/agent/weights'
 import { WEIGHT_RE } from '../sampler/workdir-cleanup'
 // 单实例互斥（plan/sampler-single-instance.plan.md）：源码守卫用的常量
 import { HANDOFF_ENV, REFUSE_EXIT_CODE } from '../sampler/single-instance'
@@ -23,8 +19,10 @@ import { SUPERVISED_ENV } from '../sampler/restart-guard'
 // F3/F4 纯实现（与 sampler-agent 同源，诊断工具/单测共用）
 import {
   codeHashReport,
+  collectCodeHashEntries,
   collectCodeHashEntries as collectCodeHashEntriesPure,
   computeCodeHash,
+  computeCodeHashFromFiles,
   computeEngineEpoch,
   engineEpochFromCodeHash,
   REPO_ROOT,
@@ -314,13 +312,14 @@ describe('权重磁盘回查（agent 重启后不再对盘上已有的权重答 
     const dir = mkDir()
     const { sha, body } = fresh('rehydrate')
     const file = join(dir, weightFileBase('eval', sha))
+    const store = createWeightStore({ dir, log: () => {} })
     try {
-      expect(weightsOf('eval', sha, '', dir)).toBeNull() // 盘上还没有 ⇒ 仍应 409
+      expect(store.get('eval', sha)).toBeNull() // 盘上还没有 ⇒ 仍应 409
       writeFileSync(file, body)
-      expect(weightsOf('eval', sha, '', dir)?.sha).toBe(sha) // 回查磁盘命中
+      expect(store.get('eval', sha, '', dir)?.sha).toBe(sha) // 回查磁盘命中
       rmSync(file, { force: true })
       // 已回填内存桶：文件没了（被 sweep 清 / 另一进程删）也照样命中
-      expect(weightsOf('eval', sha, '', dir)?.sha).toBe(sha)
+      expect(store.get('eval', sha, '', dir)?.sha).toBe(sha)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -342,6 +341,7 @@ describe('权重磁盘回查（agent 重启后不再对盘上已有的权重答 
 
   it('latestWeightsOfKind：桶空（重启后）→ 取盘上 mtime 最新的一份；坏/改名的跳过；不串 kind', () => {
     const dir = mkDir()
+    const store = createWeightStore({ dir, log: () => {} })
     const older = fresh('intent-old')
     const newer = fresh('intent-new')
     const goalOld = fresh('goal-old')
@@ -359,23 +359,23 @@ describe('权重磁盘回查（agent 重启后不再对盘上已有的权重答 
       writeFileSync(join(dir, weightFileBase('rollout', distractor.sha)), distractor.body)
       utimesSync(fOld, at(120), at(120))
       utimesSync(fNew, at(60), at(60))
-      expect(latestWeightsOfKind('intent', dir)?.sha).toBe(newer.sha)
+      expect(store.latest('intent', dir)?.sha).toBe(newer.sha)
 
       // 已回填内存桶 ⇒ 文件删掉也照样返回（不再读盘）
       rmSync(fNew, { force: true })
-      expect(latestWeightsOfKind('intent', dir)?.sha).toBe(newer.sha)
+      expect(store.latest('intent', dir)?.sha).toBe(newer.sha)
 
       // kind='goal'：**最新那份是被改名的坏文件**（内容 sha ≠ 文件名前缀）⇒ 跳过它取旧的
       writeFileSync(gOld, goalOld.body)
       writeFileSync(gBad, Buffer.from('renamed/corrupted bytes'))
       utimesSync(gOld, at(120), at(120))
       utimesSync(gBad, at(10), at(10))
-      expect(latestWeightsOfKind('goal', dir)?.sha).toBe(goalOld.sha)
+      expect(store.latest('goal', dir)?.sha).toBe(goalOld.sha)
 
       // 该 kind 盘上什么都没有 ⇒ null（不串到别的 kind）
-      expect(latestWeightsOfKind('zzprobe', dir)).toBeNull()
+      expect(store.latest('zzprobe', dir)).toBeNull()
       // 非法 kind（路径穿越）⇒ null
-      expect(latestWeightsOfKind('../etc', dir)).toBeNull()
+      expect(store.latest('../etc', dir)).toBeNull()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

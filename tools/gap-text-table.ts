@@ -457,7 +457,7 @@ const smartMode = (comparePath: string, hp: string, np: string): void => {
   const byFeat = new Map<string, { h: string; n: string; cliff: string; p: string }>()
   for (const l of lines) {
     const m = l.match(
-      /^(\S+)\s+(.+?)\s{2,}([0-9.<>=][0-9.eE<>=.\-]*)\s+([0-9.<>=][0-9.eE<>=.\-]*)\s+(-?[0-9.]+)\s+(\S+)\s*$/,
+      /^(\S+)\s+(.+?)\s{2,}([0-9.<>=][0-9.eE<>=.-]*)\s+([0-9.<>=][0-9.eE<>=.-]*)\s+(-?[0-9.]+)\s+(\S+)\s*$/,
     )
     if (!m) continue
     const [, , feat, h, n, cliff, p] = m
@@ -1158,7 +1158,7 @@ const main = (): void => {
   const byFeat = new Map<string, { h: string; n: string; cliff: string; p: string }>()
   for (const l of lines) {
     const m = l.match(
-      /^(\S+)\s+(.+?)\s{2,}([0-9.<>=][0-9.eE<>=.\-]*)\s+([0-9.<>=][0-9.eE<>=.\-]*)\s+(-?[0-9.]+)\s+(\S+)\s*$/,
+      /^(\S+)\s+(.+?)\s{2,}([0-9.<>=][0-9.eE<>=.-]*)\s+([0-9.<>=][0-9.eE<>=.-]*)\s+(-?[0-9.]+)\s+(\S+)\s*$/,
     )
     if (!m) continue
     const [, , feat, h, n, cliff, p] = m

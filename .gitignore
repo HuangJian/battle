@@ -96,4 +96,7 @@ __pycache__/
 # userscript 同理（独立 bun 项目，锁文件是它可复现安装的唯一保证）
 !userscript/bun.lock
 
+# sampler 同理（独立 bun 项目；2026-12-06 重构 W1-4）
+!sampler/bun.lock
+
 nn-training/rl-config.json

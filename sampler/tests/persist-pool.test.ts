@@ -163,24 +163,26 @@ describe('单任务超时控制器（settle 后必须 cancel —— 2026-10-04 �
 
 describe('sampler-agent 接线（源级钉子）', () => {
   const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
+  const runtimeSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'persist-runtime.ts'), 'utf8')
+  const configSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'config.ts'), 'utf8')
 
   it('池子只 spawn 同质入口，且每行带 mode token', () => {
     // 池 worker 的 spawn 只在两处：启动预热 + 缺位时的按需新建。两处都必须经 launch(入口, [入口])
     // ——launch 对 bun 臂**直接透传 argv**，传 [] 会 spawn 出 `bun undefined --serve`
     //（2026-09-28 首次上机：4 个 worker 立刻 code=1 退出）。
-    const spawns = src.split('persistSpawn(rolloutRunner().launch(').length - 1
-    expect(spawns).toBe(2)
-    expect(src.split('launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY])').length - 1).toBe(2)
+    // W3b 后 spawn 单点在 runtime；入口只给启动计划（预热/按需共用同一个 launch）。
+    expect(src.split('launch(PERSIST_SERVE_ENTRY, [PERSIST_SERVE_ENTRY])').length - 1).toBe(1)
+    expect(runtimeSrc.split('spawnFn(plan.cmd').length - 1).toBe(1)
     // 送进 stdin 的是 `[mode, ...args.slice(1)]`：与 serve-any.dispatch 同规
-    expect(src.includes("JSON.stringify([mode, ...args.slice(1)]) + '\\n'")).toBe(true)
+    expect(runtimeSrc.includes("JSON.stringify([mode, ...args.slice(1)]) + '\\n'")).toBe(true)
     // 准入 = persistModeFor（表外 ⇒ null ⇒ 一次性 spawn）
     expect(src.includes('persistModeFor(entryTs)')).toBe(true)
   })
 
   it('池是按「空闲」挑 worker，不再按 key 找「对腿的那个」', () => {
-    expect(src.includes('persistPool.find((x) => !x.busy)')).toBe(true)
+    expect(runtimeSrc.includes('pool.find((x) => !x.busy)')).toBe(true)
     // 旧形态：persistPool.find((x) => !x.busy && x.key === key)
-    expect(src.includes('!x.busy && x.key === key')).toBe(false)
+    expect(runtimeSrc.includes('!x.busy && x.key === key')).toBe(false)
   })
 
   it('腿部对齐那一套策略已被删掉（不许悄悄回来）', () => {
@@ -200,15 +202,17 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('熔断：连败只在「worker 挂 + 一次性跑通」时记，且不再停用整池', () => {
-    expect(src.includes("notePersistAttempt(persistBreaker, 'failed'")).toBe(true)
+    expect(runtimeSrc.includes("notePersistAttempt(breaker.value, 'failed'")).toBe(true)
     // 旧实现：非 ok 一律 ++persistFailStreak 且 persistEnabled = false
-    expect(src.includes('++persistFailStreak')).toBe(false)
-    expect(src.includes('→ 熔断，改回一次性 spawn')).toBe(false)
+    expect(runtimeSrc.includes('++persistFailStreak')).toBe(false)
+    expect(runtimeSrc.includes('→ 熔断，改回一次性 spawn')).toBe(false)
   })
 
   it('池满 / 停补位冷却走 busy（不计失败），新建前查 persistSpawningAllowed', () => {
-    expect(src.includes("if (persistPool.length >= workers) return { outcome: 'busy'")).toBe(true)
-    expect(src.includes('persistSpawningAllowed(persistBreaker')).toBe(true)
+    expect(runtimeSrc.includes("if (pool.length >= opts.workers) return { outcome: 'busy'")).toBe(
+      true,
+    )
+    expect(runtimeSrc.includes('persistSpawningAllowed(breaker.value')).toBe(true)
   })
 
   it('--workers 缺省与上报 cpus 都 = 物理核（单一口径 CPUS；池上限 = 内存纪律）', () => {
@@ -216,37 +220,39 @@ describe('sampler-agent 接线（源级钉子）', () => {
     // 池里每个 worker 是 ~75–100MB 的重型常驻进程（native 卷积库 + 权重装载；wasm 仅
     // attestation 参考/回退），按 HT 逻辑核预铺/放行只是把常驻内存翻倍（教义 runtime-opt §23.6/§31）。
     expect(src.includes('const CPUS = physicalCores()')).toBe(true)
-    expect(src.includes('let workers = CPUS')).toBe(true)
+    // CLI 缺省值仍只来自 CPUS；解析后冻结成 const（W3a 清掉模块级 let）。
+    expect(src.includes('workers: CPUS,')).toBe(true)
+    expect(src.includes('const workers = CLI_CONFIG.workers')).toBe(true)
     expect(src.includes("import { physicalCores } from '../tools/lib/cores'")).toBe(true)
     // 两处口径已统一为物理核：effectiveCores 不再出现在 agent 里
     expect(src.includes('effectiveCores')).toBe(false)
   })
 
   it('空闲回收接线：CLI 开关 + 节拍 + 状态字段', () => {
-    expect(src.includes("a === '--pool-idle-ms'")).toBe(true)
-    expect(src.includes("a === '--pool-floor'")).toBe(true)
-    expect(src.includes('startReapTicker()')).toBe(true)
-    expect(src.includes('reapIdleWorkers()')).toBe(true)
+    expect(configSrc.includes("'--pool-idle-ms'")).toBe(true)
+    expect(configSrc.includes("'--pool-floor'")).toBe(true)
+    expect(src.includes('persistRuntime.startReapTicker()')).toBe(true)
+    expect(runtimeSrc.includes('reapIdle(nowMs = now())')).toBe(true)
     expect(src.includes('persistFloor: Math.min(poolFloor, workers)')).toBe(true)
   })
 
   it('任务超时定时器在结算后撤销（旧定时器误杀忙 worker 的回归）', () => {
     // 旧实现：executor 里裸 setTimeout + 只 unref，任务完成后不 clearTimeout ⇒ 600s 后旧定时器
     // 撞上新任务时把健康 worker 回收（live 日志每 ~10min 一批 closed SIGTERM busy=true）。
-    const awaitAt = src.indexOf('const settled = await result')
-    const cancelAt = src.indexOf('taskTimer.cancel()', awaitAt)
+    const awaitAt = runtimeSrc.indexOf('const settled = await result')
+    const cancelAt = runtimeSrc.indexOf('taskTimer.cancel()', awaitAt)
     expect(awaitAt).toBeGreaterThan(0)
     expect(cancelAt).toBeGreaterThan(awaitAt)
-    expect(src.includes('armTaskTimeout(PERSIST_TASK_TIMEOUT_MS')).toBe(true)
-    expect(src.includes(';(timer as ReturnType<typeof setTimeout>).unref?.()')).toBe(false)
+    expect(runtimeSrc.includes('armTaskTimeout(PERSIST_TASK_TIMEOUT_MS')).toBe(true)
+    expect(runtimeSrc.includes(';(timer as ReturnType<typeof setTimeout>).unref?.()')).toBe(false)
   })
 
   it('__SERVE_ERR__ 只算「这一局错」，不当场杀 worker', () => {
     // 2026-09-28：以前 `__SERVE_ERR__` 就地 recycle（杀 + 摘），于是一条任务级错误就白付
     // 一次冷启（a95 实测 7–8s/条 vs 热池 1.4s/条）；serve-loop 捕了 main 的异常继续收行，
     // 这个 worker 的下一个任务可以马上发。
-    expect(src.includes("settle('taskErr', line.slice('__SERVE_ERR__'.length)")).toBe(true)
-    expect(src.includes("return { outcome: 'taskErr', worker: w }")).toBe(true)
+    expect(runtimeSrc.includes("settle('taskErr', line.slice('__SERVE_ERR__'.length)")).toBe(true)
+    expect(runtimeSrc.includes("return { outcome: 'taskErr', worker: w }")).toBe(true)
   })
 
   it('回收 worker 只在「两路结论不一致」时（一次性跑通而 worker 报错）', () => {
@@ -254,20 +260,22 @@ describe('sampler-agent 接线（源级钉子）', () => {
     expect(fail).toBeGreaterThan(0)
     const afterFail = src.indexOf('if (attempt ===', fail)
     // 一次性也挂（rc≠0）那段里**不得**回收：那才是任务/数据问题，池无责、worker 留用。
-    expect(src.slice(fail, afterFail).includes('recyclePersistWorker')).toBe(false)
+    expect(src.slice(fail, afterFail).includes('recycle')).toBe(false)
     // 只有「一次性跑通」之后的分歧分支才回收
-    expect(src.slice(afterFail).includes('recyclePersistWorker(errWorker)')).toBe(true)
+    expect(src.slice(afterFail).includes('persistRuntime.recycle(errWorker)')).toBe(true)
   })
 
   it('池的连败只经 notePoolFailure（唯一入口，且只在兜底跑通之后可达）', () => {
-    const callSites = src.split('\n').filter((l) => l.trim() === 'notePoolFailure()').length
+    const callSites = src
+      .split('\n')
+      .filter((l) => l.trim() === 'persistRuntime.notePoolFailure()').length
     expect(callSites).toBe(2) // failed 分支 + taskErr 分歧分支
-    expect(src.split("notePersistAttempt(persistBreaker, 'failed'").length - 1).toBe(1)
+    expect(runtimeSrc.split("notePersistAttempt(breaker.value, 'failed'").length - 1).toBe(1)
   })
 
   it('启动预热已接线且有开关', () => {
     expect(src.includes('prewarmPersistPool()')).toBe(true)
-    expect(src.includes("a === '--no-prewarm'")).toBe(true)
+    expect(configSrc.includes("'--no-prewarm'")).toBe(true)
   })
 
   it('预热在 bind 之前 await（先上线再预热 = 对着协调器探针失踪 ~50s）', () => {
@@ -281,24 +289,24 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('预热逐个 spawn 并等 __SERVE_READY__（连发会把慢机的事件循环饿死）', () => {
-    expect(src.includes('__SERVE_READY__')).toBe(true)
-    expect(src.includes('await waitPersistReady(w)')).toBe(true)
+    expect(runtimeSrc.includes('__SERVE_READY__')).toBe(true)
+    expect(runtimeSrc.includes('await waitReady(w)')).toBe(true)
     // 坏 worker / 慢机不把上线无限期拖住
-    expect(src.includes('PREWARM_BUDGET_MS')).toBe(true)
-    expect(src.includes('PREWARM_READY_TIMEOUT_MS')).toBe(true)
+    expect(runtimeSrc.includes('PREWARM_BUDGET_MS')).toBe(true)
+    expect(runtimeSrc.includes('PREWARM_READY_TIMEOUT_MS')).toBe(true)
   })
 
   it('入口坏（worker 生出来就死）时预热自行中止，不把启动预算烧在重试上', () => {
     // 2026-09-28 上机实测：推上去的 export-rl-rollout.ts 引了设备上不存在的模块 ⇒ 每个 worker
     // 活 ~7.5s 就 code=1，重试把 180s 预算耗光才 bind（那段时间既没上线也没预热）。
-    expect(src.includes('PREWARM_DRY_LIMIT')).toBe(true)
-    expect(src.includes('persist prewarm 中止')).toBe(true)
-    expect(src.includes('} else dry++')).toBe(true)
+    expect(runtimeSrc.includes('PREWARM_DRY_LIMIT')).toBe(true)
+    expect(runtimeSrc.includes('persist prewarm 中止')).toBe(true)
+    expect(runtimeSrc.includes('} else dry++')).toBe(true)
   })
 })
 
 describe('长驻池 IO 卫生（2026-11-14，最佳实践；不以墙钟收益为判据）', () => {
-  const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
+  const src = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'persist-runtime.ts'), 'utf8')
 
   it('stderr 管道必须有人消费（写满 64KB 会把 worker 永久堵在 write 上）', () => {
     expect(src.includes("stdio: ['pipe', 'pipe', 'pipe']")).toBe(true)
@@ -312,8 +320,9 @@ describe('长驻池 IO 卫生（2026-11-14，最佳实践；不以墙钟收益�
   })
 
   it('runGame 生命周期不做同步 FS（单线程服务不阻塞事件循环）', () => {
-    const from = src.indexOf('async function runGame(')
-    const runGame = src.slice(from, src.indexOf('function jsonResponse(', from))
+    const agentSrc = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
+    const from = agentSrc.indexOf('async function runGame(')
+    const runGame = agentSrc.slice(from, agentSrc.indexOf('function jsonResponse(', from))
     for (const bad of [
       'mkdirSync(gameDir',
       'readFileSync(packFile)',

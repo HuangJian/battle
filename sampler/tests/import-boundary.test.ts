@@ -17,9 +17,9 @@ import path from 'node:path'
 const SAMPLER = path.resolve(import.meta.dir, '..')
 const REPO = path.resolve(SAMPLER, '..')
 
-const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s[^'\"]*?from\s+['\"]([^'\"]+)['\"]/g
+const IMPORT_RE = /(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s+['"]([^'"]+)['"]/g
 /** `await import('...')` 也要管：pool.ts 里那类延迟 import 同样会越过边界。 */
-const DYNAMIC_RE = /\bimport\s*\(\s*['\"]([^'\"]+)['\"]\s*\)/g
+const DYNAMIC_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
 /** 允许被 sampler 直接 import 的 `tools/sim` 成员（名字，不含扩展名）。 */
 const ALLOWED_SIM = new Set([
@@ -37,7 +37,11 @@ const ALLOWED_SIM = new Set([
 ])
 
 function sourceFiles(): string[] {
-  return [...new Bun.Glob('*.ts').scanSync({ cwd: SAMPLER })].map((f) => path.join(SAMPLER, f))
+  return [...new Bun.Glob('**/*.ts').scanSync({ cwd: SAMPLER })]
+    .filter(
+      (f) => !f.startsWith('tests/') && !f.startsWith('scripts/') && !f.startsWith('node_modules/'),
+    )
+    .map((f) => path.join(SAMPLER, f))
 }
 
 function specifiers(src: string): string[] {
@@ -48,6 +52,32 @@ function specifiers(src: string): string[] {
 }
 
 describe('sampler 导入边界', () => {
+  it('扫描集覆盖 agent/（哨兵存在；空集也能绿是假门禁）', () => {
+    const rel = sourceFiles().map((f) => path.relative(SAMPLER, f).split(path.sep).join('/'))
+    expect(rel).toContain('agent/capabilities.ts')
+    expect(rel).toContain('agent/paths.ts')
+  })
+
+  it('agent/** 不反向 import 入口或导出器（分层方向）', () => {
+    const bad: string[] = []
+    const entry = path.join(SAMPLER, 'sampler-agent.ts')
+    const sim = path.join(REPO, 'tools', 'sim')
+    for (const file of sourceFiles()) {
+      const rel = path.relative(SAMPLER, file).split(path.sep).join('/')
+      if (!rel.startsWith('agent/')) continue
+      for (const spec of specifiers(readFileSync(file, 'utf8'))) {
+        if (!spec.startsWith('.')) continue
+        const resolved = path.resolve(path.dirname(file), spec)
+        // 生产 import 常省略 .ts（Bun 直接解析）；候选集必须补扩展名，否则方向断言是空转。
+        const candidates = [resolved, `${resolved}.ts`, path.join(resolved, 'index.ts')]
+        if (candidates.includes(entry)) bad.push(`${rel} -> sampler-agent.ts`)
+        if (candidates.some((p) => p.startsWith(sim + path.sep)))
+          bad.push(`${rel} -> ${spec}（导出器）`)
+      }
+    }
+    expect(bad).toEqual([])
+  })
+
   it('没有第三方运行时依赖（裸包名 = 违约）', () => {
     const bad: string[] = []
     for (const file of sourceFiles()) {

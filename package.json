@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "oxlint && bun check --no-script && vite build",
+    "build": "oxlint --deny-warnings && bun check --no-script && vite build",
     "preview": "vite build && vite preview",
     "test": "bun tools/test-silent.ts",
     "test:changed": "bun tools/test-silent.ts --changed",
@@ -24,7 +24,7 @@
     "gen-thumbnails": "bun tools/level/gen-thumbnails.ts",
     "gen-library": "bun tools/level/gen-library.ts",
     "play-generated": "bun tools/level/play-generated.ts",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
     "format": "bun fmt",
     "dashboard": "cd dashboard && bun run start",
     "sampler": "bun sampler/sampler-agent.ts --port 8443",

@@ -12757,3 +12757,142 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   sampler 201 pass。
 - **后续**：换网络形状只换权重，不再动 C/ABI/prebuilt；换 tap 大小（3×3/5×5/1×1）仍是
   架构变更。
+## §2026-12-06-goalnn-lint-warnings-are-red（oxlint 警告即红）
+
+- **背景**：`bun run build` 长期打印 15 条 oxlint 警告却 exit 0 —— oxlint 默认**警告不影响退出码**，
+  而 `build` / `lint` / pre-commit 都只看退出码 ⇒ 门禁「运行了但什么都没拦」。仓库口径一直是
+  「oxlint 0 warning」（多处 progress 文档拿它当验收证据），实际从 2026-11-10 起逐条累积：
+  * `sampler/sampler-agent.ts` 的 `cancelledTotal` 只自增不读（取消功能那次的漏项）；
+  * `src/nn/hier-option-executor.ts` 的 `...(opts.godParams ?? {})` 空兜底（展开 undefined 本就无副作用）；
+  * `tools/gap-text-table.ts` ×2 处、`sampler/tests/import-boundary.test.ts` 的冗余正则转义；
+  * `tools/diag/positioning-dose-probe.ts` 用三元表达式当语句（计数值靠副作用）。
+- **决定**：root `build` / `lint`、`sampler` 的 `lint`、pre-commit 的 oxlint 调用一律加
+  `--deny-warnings`；15 条警告按最小改动修掉（`cancelledTotal` 补进 `/v1/status` 计数器出口，
+  不是删变量 —— 取消数是运维要看的量）。
+- **被否决**：① 只修这 15 条、不动门禁 —— 下一条新警告照样静默通过（就是这次事故的形状）；
+  ② 把 `.oxlintrc.json` 全规则改 `error` —— 规则集（84 条 / correctness）不是问题，改严重度是
+  同一件事的另一种写法，还会抹掉「警告 vs 错误」的语义；
+  ③ 给 dashboard/userscript 的 `lint` 也加 flag —— 根 `build` 已整仓扫这 554 个文件，重复加只在
+  两个子项目各自单跑 lint 时才有差别，留给它们按需加。
+- **后果**：staged 文件出现任何 lint 警告即拦提交（归因语义不变：只看 staged）；修复时点从
+  「攒到某天有人跑 build」提前到「提交时」。
+- **验收**：`bun run build` → `Found 0 warnings and 0 errors`；`cd sampler && bun run typecheck && bun run test`
+  （201 pass）；`sh tools/githook/pre-commit --selftest` 通过；反证：临时文件 `const unusedThing = 1`
+  裸跑 oxlint exit 0，加 `--deny-warnings` 后 exit 1。
+
+## §2026-12-06-goalnn-sampler-cli-fail-fast（sampler CLI 坏值启动即失败）
+
+- **背景**：`sampler/sampler-agent.ts` 手写 CLI 用 `parseInt` 后直接 `Math.max(1, …)`，缺值/坏值得到
+  `NaN`：`--workers` 缺值 ⇒ `workers=NaN` ⇒ 准入容量 `free() <= 0` 恒假（**不限流**）；`--cache-mb`
+  坏值 ⇒ 上限 `NaN` ⇒ 缓存**不驱逐**（内存无界）。`--admission-*` 的 `|| 0` 则把坏值静默吞成 0。
+- **决定**：CLI 解析搬到 `sampler/agent/config.ts`，表驱动、纯函数、返回冻结配置；缺值/非整数抛
+  `ConfigError`，bootstrap 打 usage + `exit(2)`。保留旧夹取语义（`--workers/--cache-mb/--max-cache-items/
+  --pool-floor` 低于下界夹到 1，`--admission-*/--pool-idle-ms` 夹到 0）；`--port` 限 1..65535；
+  未知 `--flag` 收进 `unknown[]` 由真起服务时告警；位置参数（`bun test` 路径）静默忽略；`--help` 优先。
+  磁盘两个 flag 只解析，范围与 `warn ≥ floor + 512` 仍由既有磁盘段校验（错误文案不变）。
+- **被否决**：① 只把 `NaN` 用 `|| 默认值` 兜住——把「打错参数」静默变成「按默认跑」，正是本次要消灭的
+  故障形态；② 继续在 3374 行单体里就地校验——不可单测、下次加 flag 仍会漏；③ 未知 flag 直接 fail-closed——
+  会破坏向前兼容（旧脚本带新 flag）且 `bun test` 自身 argv 也含未知 flag。
+- **后果**：坏 CLI 值从「静默 NaN/0」变「启动即 exit 2」；`--admission-wait-ms abc` 以前起成 0、现在拒起；
+  `--port 0/-1` 以前交给 Bun.serve、现在拒起。合法值与旧夹取行为逐字节不变。
+- **验证**：`cd sampler && bun run check`（229 pass）；根 `bun run check`（2852 pass / 39 skip）；
+  `bun run build` 绿；手工 `--workers`（缺值）exit 2 + usage、`--help` exit 0、`--print-code-hash` exit 0。
+  plan：`plan/sampler-engineering-refactor.plan.md` §4 W1 / §12 R1–R16。
+
+## §2026-12-07-goalnn-sampler-task-request-w2a（任务请求契约与 taskKey mapper）
+
+- **背景**：`/v1/task` 的 query 读取、400 校验、taskKey 拼装与 33 个位置参数的 `runGame`/`beginTask`
+  全在 handler 闭包里；新增一个任务开关要改 5 处，漏传一格是静默的。taskKey 的提交端/轮询端
+  各手写一遍 20 个实参，跨端漂移只能靠源码断言兜。
+- **决定**：新增 `sampler/agent/task-request.ts`：`TaskRequest` + `parseTaskQuery` + `validateTaskRequestLate`；
+  `beginTask(key, req)` / `runGame(req, opts)`；`TaskKeyParts` + `taskKeyOf`，提交端/轮询端各一个 mapper；
+  同步/异步共用 `recordSuccess` / `recordFailure`。parser 只做权重 409 之前的 400，后段由 late 校验在
+  409 之后调用，保持旧「409 先于后段 400」顺序；stageJson hash 留到 key mapper，避免 409 前哈希超大 body。
+- **被否决**：① parser 内注入权重查询以一并做 409（把纯契约重新绑回 runtime）；② 把 `mode/kind/policy`
+  收成枚举（会收紧旧 fallback，属行为变更）；③ 顺手把轮询端 `replanTicks` 规范化（跨端行为变更，另开任务）。
+- **后果**：加新任务开关只改 `TaskRequest` + parser + argv 三处，且 required 字段强制；键串逐字节不变。
+  已知不一致：`replanTicks=0120` 提交 `:rp120`、轮询 `:rp0120`；`replanTicks=0` 提交无后缀、轮询 `:rp0`，
+  已由 `sampler/tests/task-key-submit-poll.test.ts` 钉住；后续已由
+  `§2026-12-07-goalnn-sampler-replantick-key-canonical` 修复（轮询端与提交端同规范化）。
+- **验证**：`cd sampler && bun run check` 262 pass；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
+  bench 同输入 `taskKeyOf` 2.44M ops/s vs 旧签名 oracle 2.23M（+9%）；W1 记录的 6.24M 在本机对
+  821cd023 原样复测也是 2.15M（宿主差异，不是 W2a 回归）。
+
+## §2026-12-07-goalnn-sampler-replantick-key-canonical（轮询端 replanTicks 规范化）
+
+- **背景**：W2a 记录提交端把 `replanTicks` parseInt 后只保留 >0 的规范串，轮询端读原始 query；
+  `replanTicks=0120` 提交 `:rp120`、轮询 `:rp0120`，`0` 提交无后缀、轮询 `:rp0`，异步任务会 404。
+- **决定**：`pollTaskKeyParts` 与提交端共用 `replanKey()`（parseInt 后 >0 才写 `rp<String>`）。
+  只改轮询端：旧提交端本来已写规范键，所以旧缓存键仍命中；无需双键查找，也不改提交端字节。
+- **被否决**：① 改提交端保留原始字节（会让旧任务缓存键全部失效）；② 轮询双键查找（增加结果缓存
+  复杂度，且无法覆盖格式组合）。
+- **后果**：`0120/0/120.5/abc` 两端同键；非法 heartbeat/NaN 语义未收紧（既有 bug 仍记录）。
+- **验证**：`tests/task-key-submit-poll.test.ts` 的矩阵覆盖上述四类；`cd sampler && bun run check` 267 pass。
+
+## §2026-12-07-goalnn-sampler-status-payload-w2b（CAPABILITIES 单表与 ping/status 载荷）
+
+- **背景**：`/v1/ping` 手写 19 个 `*Support`，`/v1/status` 再手抄一遍共享基础字段；两处漂移只能靠
+  源码断言兜。`inflight` 在 ping 是数量、status 是数组，不能强行合并；status 当前没有能力位。
+- **决定**：新增 `sampler/agent/capabilities.ts`：`CAPABILITIES` 单表，`AgentFacts` + `buildPing` /
+  `buildStatus`；两路由共用基础字段（含磁盘五字段），ping 追加能力位，status 追加池/计数器/产出窗口；
+  `diskReport()` 仍由 runtime 单点出值、每请求各调一次；`inflight` 形状各自保留；status **不**新增
+  `*Support`。`disk-level` 的「源码里恰好两处 `...diskReport()`」改成行为断言（两载荷磁盘五字段相等）。
+- **被否决**：① 合并成单一 payload 构造器（ping 会被迫构造 status 字段，或引入 optional 分支）；
+  ② 给 status 也加能力位（payload 变更）；③ 把 `diskReport()` 搬进纯模块（档位回差是进程状态，
+  留给 W3-5 的 DiskMonitor）。
+- **后果**：新增能力位只改 `CAPABILITIES`；status 字段集由 `status-payload.test.ts` 快照钉住；
+  ping/status 的磁盘五字段同源由行为测试守护。
+- **验证**：`cd sampler && bun run check` 267 pass / 0 fail；typecheck 绿；根 `bun run check` 2852 pass /
+  39 skip；`bun run build` 绿。bench：`buildStatus` 1.02M ops/s（200k 固定快照）；ENV 指纹见
+  `bench-agent.ts`。
+
+## §2026-12-07-goalnn-sampler-w3a-paths-cache-runtime（W3a：路径 / 结果缓存 / runtime 骨架）
+
+- **背景**：`sampler-agent.ts` 仍把 auth/lock/bundle 路径、LRU 结果缓存、bootId/单实例/重启/更新等
+  进程状态散在模块级；W2b 已把状态载荷收口，但缓存与状态没有可注入的契约，测试只能整只 import。
+- **决定**：W3a 先落三个无 IO 的骨架并接线：① `agent/paths.ts` 单点 `AGENT_AUTH_PATH` /
+  `LEGACY_AGENT_AUTH_PATH` / `WORK_DIR` / `LOCK_PATH` / `BUNDLE_DIR`；② `agent/result-cache.ts`
+  的 `createResultCache({maxBytes,maxItems})`（`put/get/touch/stats`，同 key 覆盖不双计字节）；
+  ③ `agent/runtime.ts` 的 `createAgentRuntime({cache,startedAt?,bootId?})`，收 `startedAt/bootId/
+  instanceGuard/authKey/activeServer/restartPending/pendingChildPid/updating/cache`。入口创建单个 `rt`，
+  提交/轮询/`serveResult`/status 全走同一个缓存；`stampServiceSec` 改为显式接单时刻，不再读 inflight。
+- **边界（本轮例外）**：W3-3 `WeightStore`、W3-5 `DiskMonitor`、W3-6 logger 未做；`diskLevel` /
+  `diskLevelSince` 与权重桶、池/CLI 配置仍留在模块级，属已记录的后续波次，不宣称 W3a 全完。
+  结果缓存测试覆盖「提交算键 → 落缓存 → 轮询算键取回」，不启动真实导出器子进程（`handle` 依赖
+  全局 runtime 与 spawn）；HTTP 级 submit→poll 留给 W4 router 测试。
+- **dashboard 对账**：`fetchSelfStatus` 的 inline 解析抽成导出纯函数 `parseSelfStatus`；新增完整
+  W2b 37 字段 fixture 测试，未知字段忽略、旧 agent 缺磁盘/缓存字段降级 null/0。
+- **被否决**：① 一次搬完 ~1100 行（W3a 拆不开评审，且 WeightStore/DiskMonitor 未设计）；② 用 class
+  包 ResultCache/Runtime（仓库「能函数别类」）；③ 异步集成测试起真实子进程（门禁不可控、会写工作目录）。
+- **验证**：`cd sampler && bun run check` **283 pass**；`cd dashboard && bun run typecheck && bun run test`
+  **2263 pass**；根 `bun run check` 2852 pass / 39 skip；`bun run build` 绿。
+
+## §2026-12-07-goalnn-sampler-w3b-persist-task-router（W3b：持久池 / task 状态 / router 出门）
+
+- **背景**：W3a 后入口仍有整套长驻池实现（spawn/切行/预热/回收/熔断）、task 的 `inflight`/`failedTasks`/
+  按轮计数/产出窗口，以及鉴权与权重门；根 `tests/dist-agent.test.ts` 仍从入口 import 13 个内部符号，
+  入口一改就整组测试失焦。W4 的路由拆分也被鉴权/权重门挡着。
+- **决定**：① `agent/persist-runtime.ts` 收池的 IO 与熔断（`createPersistRuntime`：`prewarm/run/recycle/
+  notePoolFailure/reapIdle/startReapTicker/shutdown/stats`），入口只注入 `launch`/`workers`/`log` 与薄
+  wrapper；切行抽成 `consumePersistLines`，半行/多行/READY/ERR 可直接单测；② `agent/task-state.ts` 的
+  `createTaskRunState()` 收 `inflight/failedTasks/gamesDoneByIter/outputState`，`newInflightTask` /
+  `cancelTaskState` / `noteTaskOutput` / `currentOutputWindow` 纯函数化，入口保留同名导出；③ 根测试迁移：
+  `agent/shards.ts`、`agent/container-v1.ts`、`agent/codehash-memo.ts`、`agent/update.ts`，权重用例改用
+  `createWeightStore`，根测试不再 import 入口；④ `agent/router.ts` 收公开池页、Bearer 鉴权、
+  `/v1/weights/cached`、POST/GET 权重门，其余路由经 `rest` 回调留在入口（W4 继续收）。
+- **行为变化**：POST 权重已缓存现在返回真正的 **204 空 body**（旧实现借 `jsonResponse` 带了
+  `{"cache":"kept"}`；Python 客户端本来就把空 body 读成 `kept`，兼容）。
+- **被否决**：① 一次把 `handle` 全部 500 行搬进 router（依赖面未冻结，W4 再做）；② 为测池起真实
+  worker/服务（门禁不可控、写工作目录）；③ 把 `memoizedCodeHash` 留在入口只 re-export（测试仍会因
+  入口副作用/大文件 import 失焦）。
+- **验证**：`cd sampler && bun run check` **302 pass / 0 fail**；根 `bun run check` **2852 pass / 39 skip**；
+  `bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。新增 `persist-lines` 2 例、`router-http` 10 例。
+
+## §2026-12-07-goalnn-sampler-w3a-weight-disk-log（W3a 续：WeightStore / DiskMonitor / logger / 异步路由 / status 单源）
+
+- **背景**：W3a 前半只落了 paths/ResultCache/runtime；入口仍有 29 个模块级 `let`，权重桶、磁盘档位、日志包装、异步 submit/poll 分支继续塞在 2800 行文件里；dashboard 的 status fixture 另抄一份 37 键清单，两侧漂移只能靠人眼。
+- **决定**：① `agent/weights.ts::createWeightStore({dir,log})` 收内存桶/磁盘回查/`latest`/PUT 落盘/64 桶驱逐/在飞文件集，入口保留同名 wrapper 稳定旧消费方；② `agent/disk.ts` 收阈值/回差/准入/`DiskMonitor`（`freeMB/now` 注入，档位与换档时刻住闭包）；③ `agent/log.ts::createLogger({now,sink})`，入口只留 `log/logErr`，**删除全局 `console` 包装**，ticker 改注入 sink；④ CLI 先解析再声明 const，计数/runner/404 窗口进 `AgentRuntime`，`persistBreaker`/pool-page 缓存改 const 对象（池页留 W4 删除）；⑤ 异步 202 与 `/v1/result` 抽到 `agent/async-result.ts`，真实 `Request`/`URLSearchParams` 做 submit→202→poll→200 集成测试（任务执行注入，不 spawn）；⑥ `capabilities.ts` 导出 `STATUS_WIRE_KEYS` + 编译期穷尽门，sampler/dashboard 测试都 import 它。
+- **被否决**：① 把 WeightStore 做成 class / 模块级单例（仓库能函数别类，且测试要注入目录）；② logger 继续包装全局 console（import 副作用，测试互相污染）；③ HTTP 测试起真导出器（门禁不可控、写工作目录）；④ dashboard 自己维护 schema（正是漂移来源）。
+- **后果**：`grep -nE '^let ' sampler/sampler-agent.ts` = 0；权重/磁盘/日志都可不启服务单测。保留例外：`persistBreaker`、`poolPageMod` 是 const 可变对象，属 W3b/W4 的池页/持久池迁移，不宣称模块级状态已清零。路由原语只覆盖异步分支，鉴权/权重门仍在 `handle`，由源码/行为测试兜。
+- **验证**：`cd sampler && bun run check` **290 pass**（+7）；`cd dashboard && bun run typecheck && bun run test` **2264 pass**；根 `bun run check` **2852 pass / 39 skip**；`bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。
+

@@ -237,8 +237,11 @@ function processDecision(
     const dx = t.x + t.w / 2 - pcx
     const dy = t.y + t.h / 2 - pcy
     if (Math.abs(dx) > 4 * CELL || Math.abs(dy) > 4 * CELL) continue
-    if (Math.abs(dx) >= Math.abs(dy)) dx < 0 ? pincerL++ : pincerR++
-    else dy < 0 ? pincerU++ : pincerD++
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (dx < 0) pincerL++
+      else pincerR++
+    } else if (dy < 0) pincerU++
+    else pincerD++
   }
   if ((pincerL > 0 && pincerR > 0) || (pincerU > 0 && pincerD > 0)) {
     d.c3PincerOpportunities++

@@ -18,6 +18,7 @@ import {
   DISK_HYST_MB,
   DISK_WARN_MB,
   classifyDiskFree,
+  createDiskMonitor,
   decideTaskAdmission,
   diskThresholds,
   type DiskLevel,
@@ -97,40 +98,74 @@ describe('decideTaskAdmission：拒收地板的唯一判据（N1 守门）', () 
   })
 })
 
-describe('上报接线（源码守卫：handler 在闭包里，两处必须同源）', () => {
-  const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
-
-  it('/v1/status 与 /v1/ping 各有一处 `...diskReport()`（且恰好两处）', () => {
-    expect(src.split('...diskReport(),').length - 1).toBe(2)
-  })
-
+describe('DiskMonitor：生效阈值 + 单点五字段 + 假时钟换档', () => {
   it('准入调用的是 decideTaskAdmission(free, 生效地板)，不是内联的裸 2048', () => {
+    const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
     // 2026-11-14（P3）：地板可由 --disk-floor-mb / CFG.disk_floor_mb 覆盖 ⇒
     // 读的是生效值 `diskFloorMb`，而不是常量（否则控制台看 2048、真正拒收用另一个数）。
     expect(src).toContain("decideTaskAdmission(free, diskFloorMb) === 'low-disk'")
     expect(src).not.toContain('free !== null && free < 2048')
   })
 
-  it('diskReport 用的是生效阈值变量（不是直读冻结常量）', () => {
-    const block = src.slice(
-      src.indexOf('function diskReport():'),
-      src.indexOf('/**\n * 工作目录磁盘收敛'),
-    )
-    expect(block).toContain('diskWarnMB: diskWarnMb')
-    expect(block).toContain('diskFloorMB: diskFloorMb')
-    expect(block).toContain(
-      'classifyDiskFree(free, diskLevel, { floor: diskFloorMb, warn: diskWarnMb })',
-    )
+  it('report 单点产出五个 wire 字段；阈值走注入值；换档时刻只随档位变化', () => {
+    let free: number | null = 5000
+    let now = 1_000
+    const monitor = createDiskMonitor({
+      freeMB: () => free,
+      floorMB: 2048,
+      warnMB: 4096,
+      now: () => now,
+    })
+    expect(monitor.report()).toEqual({
+      diskFreeMB: 5000,
+      diskLevel: 'ok',
+      diskWarnMB: 4096,
+      diskFloorMB: 2048,
+      diskLevelSince: 0,
+    })
+
+    free = 4095
+    now = 2_000
+    expect(monitor.report()).toMatchObject({ diskLevel: 'warn', diskLevelSince: 2_000 })
+    // 回差带内不换档 ⇒ since 不刷新（告警坞 ack 的事件身份）
+    free = 4607
+    now = 3_000
+    expect(monitor.report()).toMatchObject({ diskLevel: 'warn', diskLevelSince: 2_000 })
+    free = 4608
+    now = 4_000
+    expect(monitor.report()).toMatchObject({ diskLevel: 'ok', diskLevelSince: 4_000 })
+    free = 2047
+    now = 5_000
+    expect(monitor.report()).toMatchObject({ diskLevel: 'critical', diskLevelSince: 5_000 })
+    free = 2560
+    now = 6_000
+    expect(monitor.report()).toMatchObject({ diskLevel: 'warn', diskLevelSince: 6_000 })
+
+    // 不可知时三个可空字段一起 null（不得编档位/时刻）
+    free = null
+    now = 7_000
+    expect(monitor.report()).toEqual({
+      diskFreeMB: null,
+      diskLevel: null,
+      diskWarnMB: 4096,
+      diskFloorMB: 2048,
+      diskLevelSince: null,
+    })
   })
 
-  it('diskReport 单点产出五个 wire 字段（ping/status 不得各拼一遍）', () => {
-    const block = src.slice(
-      src.indexOf('function diskReport():'),
-      src.indexOf('/**\n * 工作目录磁盘收敛'),
-    )
-    for (const k of ['diskFreeMB', 'diskLevel', 'diskWarnMB', 'diskFloorMB', 'diskLevelSince']) {
-      expect(block).toContain(k)
-    }
+  it('注入的覆盖阈值原样回显（不是直读冻结常量）', () => {
+    const monitor = createDiskMonitor({
+      freeMB: () => 5000,
+      floorMB: 6144,
+      warnMB: 8192,
+      now: () => 1,
+    })
+    expect(monitor.thresholds()).toEqual({ floorMB: 6144, warnMB: 8192 })
+    expect(monitor.report()).toMatchObject({
+      diskFloorMB: 6144,
+      diskWarnMB: 8192,
+      diskLevel: 'critical',
+    })
   })
 })
 
@@ -142,8 +177,9 @@ describe('阈值覆盖（P3：默认冻结、可配置）', () => {
   })
 
   it('启动参数接上 --disk-floor-mb / --disk-warn-mb，并做范围校验（响了就停）', () => {
-    expect(src).toContain("a === '--disk-floor-mb'")
-    expect(src).toContain("a === '--disk-warn-mb'")
+    const configSrc = readFileSync(new URL('../agent/config.ts', import.meta.url), 'utf8')
+    expect(configSrc).toContain("'--disk-floor-mb'")
+    expect(configSrc).toContain("'--disk-warn-mb'")
     expect(src).toContain('diskFloorMb >= 512 && diskFloorMb <= 65536')
     expect(src).toContain('diskWarnMb >= diskFloorMb + DISK_HYST_MB')
   })
