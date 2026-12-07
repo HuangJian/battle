@@ -76,6 +76,9 @@ export interface GoalControllerStats {
 
 const N = 25
 
+/** 方向最短持有拍数：> turnCooldownMs/TICK_MS（hard 的 200ms ≈ 12 拍）。 */
+const TURN_HOLD_TICKS = 13
+
 export class GoalController implements InputLike {
   private readonly world: World
   private readonly replanEvery: number
@@ -94,11 +97,20 @@ export class GoalController implements InputLike {
   private goalSeq = 0
   private plannedGoalSeq = -1
   private plannedRevision = -1
+  /** 进展看门狗：每 `WATCHDOG_TICKS` 拍比一次格子；没动就判卡死（振荡也能抓到）。 */
+  private watchCell: Cell | null = null
+  private watchTick = 0
+  private watchCarves = 0
   /** 目标格本身是砖（CARVE 语义）：A* 只能导到它旁边，到位后由本层对着砖开火。 */
   private carveCell: Cell | null = null
 
   private moveDir: Direction | null = null
   private firing = false
+  /** 引擎的转向冷却（`rules.turnCooldownMs`，hard≈200ms≈12 拍）不允许逐拍改方向：
+   *  每拍改一次方向 ⇒ 每次都被 revert + `moving=false` ⇒ 坦克**永远不动**（实测死锁）。
+   *  所以每个方向至少握住 `TURN_HOLD_TICKS` 拍再换。 */
+  private heldDir: Direction | null = null
+  private heldTicks = 0
   /** 连续「压着方向却一格没进」的拍数（出口被堵/对墙时的自愈依据）。 */
   private stuck = 0
   private depth = 0
@@ -187,6 +199,25 @@ export class GoalController implements InputLike {
     }
     if (!this.goalCell) return
     if (this.depth > 4) return
+
+    // 进展看门狗：来回振荡时「每拍都有 moveDir」但一格没进（旧的 stuck 计数抓不到）。
+    const here = tankCell(player)
+    this.watchTick += 1
+    if (this.watchTick >= 240) {
+      const moved =
+        !this.watchCell ||
+        Math.abs(here.col - this.watchCell.col) + Math.abs(here.row - this.watchCell.row) >= 1
+      // 原地凿墙也算进展：凿一条 2 格宽的通道要十几发，纯粹按位移判会把它误杀。
+      const carved = this.stats.carves > this.watchCarves
+      this.watchCell = here
+      this.watchCarves = this.stats.carves
+      this.watchTick = 0
+      if (!moved && !carved) {
+        this.stats.unreachable += 1
+        this.advanceGoal()
+        return
+      }
+    }
     this.drive(player)
   }
 
@@ -268,21 +299,125 @@ export class GoalController implements InputLike {
     if (this.path.length === 0) return
 
     const dir = this.path[0]!
-    // 实际能不能迈这一步：A* 给的是「凿墙路径」，但 2×2 足迹在角落/贴墙时可能根本摆不下
-    // （只按格中心判可通行会高估）。不查这一步就会在 (1,1)↔(2,0) 之间来回抖，
-    // 白白烧掉整个预算（2026-12-08 实测 3000 拍原地振荡）。
-    const step = this.stepBlocked(cell, dir)
+
+    // ① 摆位 / 贴墙：先问「这一步的新足迹全空吗」，而不是「格中心可通行吗」。
+    //    2×2 坦克摆不下时会一直顶着墙（A* 认为可达），必须显式处理。
+    const step = this.stepStatus(player, dir)
     if (step === 'hard') {
-      this.stuck += 5 // 加速升级：连续硬阻 ⇒ 判不可达、弹槽
+      if (this.slideAlongWall(player, cell, dir)) return
+      this.stuck += 20 // 四周都摆不下 ⇒ 加速升级到「判不可达、弹槽」
       this.replanTimer = 0
       return
     }
-    this.moveDir = dir
-    // 前缘是砖 ⇒ 面向它开火（路径是 breakBrick 的凿墙路径，砖一破就能进）。
-    if (this.frontIsBrick(cell, dir) && !this.baseInLine(player, dir)) {
+
+    // ② 砖块连通：要清的是**整条 2 格宽的前缘**，而子弹只走中线那一列 ⇒
+    //    「先打中线，再横移一格打另一列，然后进格」（2026-12-08 实测：不清另一列会永远顶着）。
+    if (step === 'brick') {
+      if (this.carvePlan(player, cell, dir)) return
+    }
+
+    this.setMove(dir)
+    if (this.frontIsBrick(player, dir) && !this.baseInLine(player, dir)) {
       this.firing = true
       this.stats.carves += 1
     }
+  }
+
+  /**
+   * 方向保持闸：引擎里「换向」要等 `turnCooldownMs`，逐拍换向会被 revert 并把 `moving`
+   * 清零（`SimulationCombat.applyTurnCooldown`）⇒ 坦克原地不动。这里保证同一方向至少发
+   * `TURN_HOLD_TICKS` 拍，之后再换（等于人类玩家的操作精度）。
+   */
+  private setMove(dir: Direction | null): void {
+    if (dir === null) {
+      this.moveDir = null
+      this.heldDir = null
+      this.heldTicks = 0
+      return
+    }
+    if (this.heldDir !== null && this.heldDir !== dir && this.heldTicks < TURN_HOLD_TICKS) {
+      this.moveDir = this.heldDir
+      this.heldTicks += 1
+      return
+    }
+    if (this.heldDir !== dir) {
+      this.heldDir = dir
+      this.heldTicks = 0
+    }
+    this.heldTicks += 1
+    this.moveDir = dir
+  }
+
+  /**
+   * 前缘有砖：子弹只覆盖中线那一列，所以要「打一列 → 横移一格 → 打另一列」。
+   * 返回 true = 本拍已定（开火或横移），不要再按原方向移动。
+   */
+  private carvePlan(player: Tank, cell: Cell, dir: Direction): boolean {
+    const vertical = dir === 'up' || dir === 'down'
+    const front = vertical ? (dir === 'down' ? cell.row + 2 : cell.row - 1) : 0
+    const frontCol = vertical ? 0 : dir === 'right' ? cell.col + 2 : cell.col - 1
+    // 2×2 的中线：竖走时是右列（col+1），横走时是下行（row+1）
+    const centerCol = cell.col + 1
+    const centerRow = cell.row + 1
+    const brickA = vertical ? this.isBrick(front, cell.col) : this.isBrick(cell.row, frontCol)
+    const brickB = vertical
+      ? this.isBrick(front, cell.col + 1)
+      : this.isBrick(cell.row + 1, frontCol)
+    const centerBrick = vertical
+      ? this.isBrick(front, centerCol)
+      : this.isBrick(centerRow, frontCol)
+    if (!brickA && !brickB) return false
+
+    if (centerBrick && !this.baseInLine(player, dir)) {
+      this.setMove(dir)
+      this.firing = true
+      this.stats.carves += 1
+      return true
+    }
+    if (centerBrick) return false // 中线是砖但会打到基地 ⇒ 交给上层判死
+
+    // 中线已空、另一列还是砖：横移一格，让中线覆盖那一列
+    const otherBrickCol = brickA && !vertical ? cell.col : cell.col
+    const slide: Direction = vertical ? (brickA ? 'left' : 'right') : brickB ? 'down' : 'up'
+    // 竖走时：只有左列是砖就左移（中线右移一格 → 覆盖左列）；反之右移
+    const target: Direction = vertical
+      ? this.isBrick(front, cell.col)
+        ? 'left'
+        : 'right'
+      : this.isBrick(cell.row, frontCol)
+        ? 'up'
+        : 'down'
+    void otherBrickCol
+    void slide
+    if (this.stepStatus(player, target) === 'free') {
+      this.setMove(target)
+      return true
+    }
+    // 横移不了（贴地图边/被挡）⇒ 朝另一列补一枪（子弹只清中线，仍会卡住，交看门狗）
+    this.setMove(dir)
+    this.firing = true
+    this.stats.carves += 1
+    return true
+  }
+
+  /** 前面摆不下：沿墙滑一格（垂直于期望方向、且新足迹全空、且不远离目标）。 */
+  private slideAlongWall(player: Tank, cell: Cell, dir: Direction): boolean {
+    const goal = this.goalCell
+    if (!goal) return false
+    const vertical = dir === 'up' || dir === 'down'
+    const sides: Direction[] = vertical ? ['left', 'right'] : ['up', 'down']
+    const baseDist = Math.abs(goal.col - cell.col) + Math.abs(goal.row - cell.row)
+    for (const s of sides) {
+      if (this.stepStatus(player, s) !== 'free') continue
+      const dc = s === 'left' ? -1 : s === 'right' ? 1 : 0
+      const dr = s === 'up' ? -1 : s === 'down' ? 1 : 0
+      const nd = Math.abs(goal.col - (cell.col + dc)) + Math.abs(goal.row - (cell.row + dr))
+      if (nd > baseDist) continue
+      this.setMove(s)
+      this.replanTimer = 0
+      return true
+    }
+    return false
   }
 
   // ------------------------------------------------------------------ 仲裁 / 规划
@@ -371,12 +506,25 @@ export class GoalController implements InputLike {
    * 朝 dir 迈一步后，2×2 足迹是否会压到硬障碍（钢/水/基地/越界）。
    * 返回 `brick` = 可以靠开火凿开；`free` = 直接可走；`hard` = 这一步物理不成立。
    */
-  private stepBlocked(cell: Cell, dir: Direction): 'free' | 'brick' | 'hard' {
+  /**
+   * 朝 dir 迈一步后，坦克（**像素矩形**）会不会压到硬障碍。
+   *
+   * 为什么按像素矩形而不是「格子 ±1」：坦克在移动轴上是**非对齐**的（x=176.9 时它
+   * 实占 176.9..208.9，横跨 3 列），按格中心/±1 判会漏掉第三列 ⇒ 顶墙却算 free，
+   * 然后「压着方向不动」到看门狗误杀（2026-12-08 实测：1200 拍不动的局全是这一类）。
+   */
+  private stepStatus(player: Tank, dir: Direction): 'free' | 'brick' | 'hard' {
     const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
     const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+    const nx = player.x + dc * CELL
+    const ny = player.y + dr * CELL
+    const c0 = Math.floor(nx / CELL)
+    const c1 = Math.floor((nx + player.w - 1) / CELL)
+    const r0 = Math.floor(ny / CELL)
+    const r1 = Math.floor((ny + player.h - 1) / CELL)
     let brick = false
-    for (let r = cell.row + dr; r <= cell.row + dr + 1; r++) {
-      for (let c = cell.col + dc; c <= cell.col + dc + 1; c++) {
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
         if (r < 0 || r >= 26 || c < 0 || c >= 26) return 'hard'
         const tile = this.world.tileMap.grid[r]![c]!
         if (tile === 'steel' || tile === 'water' || tile === 'base') return 'hard'
@@ -386,14 +534,52 @@ export class GoalController implements InputLike {
     return brick ? 'brick' : 'free'
   }
 
-  /** 前缘（2×2 足迹之外的下一排/列）是否有砖。 */
-  private frontIsBrick(cell: Cell, dir: Direction): boolean {
-    const r0 = cell.row
-    const c0 = cell.col
-    if (dir === 'down') return this.isBrick(r0 + 2, c0) || this.isBrick(r0 + 2, c0 + 1)
-    if (dir === 'up') return this.isBrick(r0 - 1, c0) || this.isBrick(r0 - 1, c0 + 1)
-    if (dir === 'right') return this.isBrick(r0, c0 + 2) || this.isBrick(r0 + 1, c0 + 2)
-    return this.isBrick(r0, c0 - 1) || this.isBrick(r0 + 1, c0 - 1)
+  /** 前缘（坦克像素矩形之外、朝 dir 的那一条边）是否有砖。 */
+  private frontIsBrick(player: Tank, dir: Direction): boolean {
+    const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+    const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+    if (dr !== 0) {
+      const r = Math.floor((player.y + player.h - 1) / CELL) + (dr > 0 ? 1 : 0)
+      if (dr < 0) {
+        const ru = Math.floor(player.y / CELL) - 1
+        for (
+          let c = Math.floor(player.x / CELL);
+          c <= Math.floor((player.x + player.w - 1) / CELL);
+          c++
+        ) {
+          if (this.isBrick(ru, c)) return true
+        }
+        return false
+      }
+      for (
+        let c = Math.floor(player.x / CELL);
+        c <= Math.floor((player.x + player.w - 1) / CELL);
+        c++
+      ) {
+        if (this.isBrick(r, c)) return true
+      }
+      return false
+    }
+    const c = Math.floor((player.x + player.w - 1) / CELL) + (dc > 0 ? 1 : 0)
+    if (dc < 0) {
+      const cl = Math.floor(player.x / CELL) - 1
+      for (
+        let r = Math.floor(player.y / CELL);
+        r <= Math.floor((player.y + player.h - 1) / CELL);
+        r++
+      ) {
+        if (this.isBrick(r, cl)) return true
+      }
+      return false
+    }
+    for (
+      let r = Math.floor(player.y / CELL);
+      r <= Math.floor((player.y + player.h - 1) / CELL);
+      r++
+    ) {
+      if (this.isBrick(r, c)) return true
+    }
+    return false
   }
 
   /** 朝 dir 的射线先命中自家基地 ⇒ 不开火（硬约束；v1 的开火面几乎打不响，属纵深防御）。 */
