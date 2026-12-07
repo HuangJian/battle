@@ -170,7 +170,9 @@ export class RecoveryController {
         this.fadeTimer += dt
         if (this.fadeTimer >= FADE_DURATION_MS) {
           if (this.pendingRestart) {
-            // Restart Without Loading — a clean stage start.
+            // Restart Without Loading — a clean stage start with a fresh seed,
+            // so the retry does not inherit the dead run's RNG stream.
+            world.rerollSeed()
             world.startGame(world.difficultyKey, world.themeKey, world.stageIndex)
           } else if (this.pendingSnap) {
             this.manager.restore(this.pendingSnap.id, world)

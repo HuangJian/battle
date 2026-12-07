@@ -360,6 +360,9 @@ export class MenuController {
     this.g.audio.playMenuSelect()
     this.g.recovery.reset()
     this.g.prevStageIndex = -1
+    // Fresh run ⇒ fresh random stream. Without this the whole page session
+    // inherits the seed rolled once in the World constructor.
+    this.g.world.rerollSeed()
     this.g.world.startGame(
       this.g.world.difficultyKey,
       this.g.world.themeKey,

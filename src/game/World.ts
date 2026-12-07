@@ -152,8 +152,9 @@ export class World {
    */
   ui: UIState
   rng: RNG
-  /** Initial RNG seed (Date.now() at construction). Surfaces as the replay
-   *  filename seed so browser recordings are reproducible / round-trippable. */
+  /** RNG seed of the current run — `Date.now()` at construction, re-rolled by
+   *  `rerollSeed()` whenever the UI starts a fresh run (menu NEW GAME /
+   *  recovery Restart Without Loading). Surfaces as the replay filename seed. */
   seed: number
 
   // Events (consumed by renderer/audio/stats) — double-buffered bus (§1.3
@@ -421,6 +422,23 @@ export class World {
     // 督战 (supervise) mode: clean up spectate state too.
     this.spectate = false
     this.spectateDual = false
+  }
+
+  /**
+   * Roll a fresh seed and restart the RNG stream from it. The UI's run-start
+   * paths (menu NEW GAME, recovery Restart Without Loading) call this before
+   * `startGame()` so every run gets its own random stream instead of
+   * inheriting the page-load seed for the whole session.
+   *
+   * Deliberately NOT part of `startGame()`: headless harnesses seed
+   * `world.rng` themselves before `startGame` and must stay reproducible.
+   * `now` is injectable for deterministic tests (SnapshotManager /
+   * ReplayManager precedence); mixing the previous seed keeps back-to-back
+   * rolls in the same millisecond distinct.
+   */
+  rerollSeed(now: number = Date.now()): void {
+    this.seed = (now ^ Math.imul(this.seed | 0, 0x9e3779b1)) >>> 0
+    this.rng.reseed(this.seed)
   }
 
   startGame(difficultyKey: string, themeKey: string, startStage = 0): void {

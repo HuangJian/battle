@@ -13345,3 +13345,23 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **落点**：`dashboard/src/web/app/panels/TempJobPills.tsx`、`temp-job-pill.ts`、
   `TrainingPills.tsx`（导出 `PILL_DOT`）、`app.tsx`（总览 pill 行）、`theme.css`
   （`.tc-tpills--temp` / `.tc-tpill--temp`）、`server/build.ts`（预算）。
+
+## §2026-12-07-per-run-seed-roll（网页每次开新局重掷 seed；startGame 保持种子中性）
+
+- **背景**：网页端 `World.seed` 只在构造时取一次 `Date.now()`，同一页面会话里玩多少局都沿用
+  同一个 seed 标签；`world.rng` 连续不重置，随机事件其实每局不同，但 replay 文件名全部挂
+  同一个 `seed<…>`。用户要求「每一局开始重新随机生成 seed」。
+- **决定**：
+  1. 新增 `World.rerollSeed(now = Date.now())`：`seed = (now ^ imul(旧 seed, 0x9e3779b1)) >>> 0`
+     并 `rng.reseed(seed)`；混入旧 seed 使同毫秒连续重掷也不撞。`now` 可注入供确定性测试。
+  2. 只在 UI 开局路径调用：`MenuController.menuStart()`（NEW GAME / 回车）与
+     `RecoveryController` 的 Restart Without Loading。
+  3. **不放进 `startGame()`**：无头 harness / 训练导出都是先 seed `world.rng` 再 `startGame`，
+     在里面重掷会把 100+ 确定性入口变成墙钟随机。
+  4. 关内切关不重掷（同一 run 的 RNG 流延续）；快照恢复仍按 `snap.rngState` 精确重放。
+- **被否决**：`Math.random()` / `crypto` 播种（破坏 seeded 纪律）；只改 seed 标签不重置 rng
+  （每局仍从旧流继续，不满足「重新随机」）；把 seed 写进快照（`seed` 是会话身份，
+  恢复以 `rngState` 为准 — WorldSerializer 的 excluded 语义）。
+- **验证**：`tests/seed-reroll.test.ts`（重掷换流 / 同毫秒不撞 / `startGame` 不重掷）；
+  `bun check --no-script` 绿；根测试 2897 pass / 0 fail（9 skip）。
+- **落点**：`src/game/World.ts`、`src/game/GameMenu.ts`、`src/snapshot/RecoveryController.ts`。
