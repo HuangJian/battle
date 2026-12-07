@@ -734,6 +734,26 @@ packed-refs write gotcha) — verify with `git show-ref`, not the fetch banner.
 6. **结果/产物**：完成 result 带 `log.tail` 与 ≤8MB 产物；没加 `--follow` 也能从
    `/jobs/{id}/result` 取（dashboard 的 pill 即这条链）。
 
+### 5.18 nn python / pytest 一律经 `nn-py-safe.sh`（AGENTS §5）
+
+**机理**（`tools/githook/nn-py-safe.sh` 头注释，2026-09-15 用户提问「直接跑 `python.exe` 也会被拦吗」
+—— **会**）：删除拦截发生在 **python 进程内部**（`os.remove`/`shutil.rmtree`/`pathlib.unlink` 上的
+sitecustomize 守卫），bash 的 `rm()` 包装覆盖不到。裸 `python -m pytest` 里的 `tmp_path` 清理
+一删一个准：交互环境弹确认，无交互环境超「每回合删除配额」即 FAIL_CLOSED ⇒ 假红 / INTERNAL ERROR。
+启动器在 `exec` 前 source `tools/githook/_sandbox-sanitize.sh`（与 pre-commit 同一套进程树级拉闸）。
+
+- **时限**：60s / 用例是 pytest 自己的 per-test 超时；它兜不住 C 层原生阻塞（`subprocess.wait`、
+  文件锁 —— 实测 `test_rollout_volume` 卡住但不触发超时），所以 `-m pytest` 外面还套一层
+  **480s 墙钟连树杀**（`NN_PYTEST_WALL_S`，`tools/githook/nn-wall.py`）。非 pytest 透传、无墙钟。
+- **解释器**：缺省 = `nn-training/.venv`（Windows `Scripts/python.exe` 与 Linux `bin/python` 都认），
+  `NN_PY=/path/to/python` 覆盖；POSIX 路径按「python 是不是 Windows 二进制」转换（2026-09-18 补
+  WSL：`uname` 是 Linux 但 `pwd` 给 `/mnt/d/...`，走 `wslpath -w`）。
+- **CPU 归属**：pytest 分支把 OMP/MKL/OPENBLAS 线程封到 1（`NN_PY_THREADS` 可改，0 = 不设），
+  否则单进程私有提交 642MB → 159MB（docs/nn/engineering.md §68）。
+- **例**：`bash tools/githook/nn-py-safe.sh -m pytest -q tests/worker/test_dual_track_eval.py -x`。
+- **为何 agent 侧格外要紧**：agent 跑 pytest 时没有交互人可点「允许删除」，撞配额就是整腿假红，
+  所以连短冒烟也不裸跑（AGENTS §16.1 的「先量 1–2 用例」同样经这个入口）。
+
 ---
 
 ## §6 When in doubt — derive, then execute; recording is the exception
@@ -1340,6 +1360,12 @@ Properties that make it reliable:
 - **Encoding**: always `encoding='utf-8'` on both read and write; the repo is
   full of CJK comments and a default codepage read/write on Windows will garble
   them.
+- **Console output (17.6)**: the Windows console is **gb2312**, so CJK printed
+  from python lands garbled or raises `UnicodeEncodeError`. Redirect CJK-printing
+  output to a file (read it back with `encoding='utf-8'`), or route it through the
+  17.1 script channel with explicit `encoding='utf-8'`. `PYTHONIOENCODING` is
+  already set user-level — **do not** reconfigure it per script (that overrides the
+  machine setup and hides real encoding bugs).
 
 Escalation ladder for edit jobs (biggest hammer only when needed):
 1. Dedicated edit tool for single, uniquely-anchored hunks — then verify with
