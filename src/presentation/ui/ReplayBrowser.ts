@@ -1,5 +1,5 @@
 import type { Replay, ReplayID, ReplayType } from '../../replay/types'
-import { isReplayFilename } from '../../replay/file'
+import { isReplayFilename, parseReplayFile } from '../../replay/file'
 import { t } from '../../i18n'
 import { formatBytes, formatCreated } from './helpers'
 import { localizedStageName } from '../../config/stages'
@@ -273,7 +273,6 @@ export class ReplayBrowser {
   private async importFile(file: File): Promise<void> {
     try {
       const text = await file.text()
-      const { parseReplayFile } = await import('../../replay/file')
       const result = parseReplayFile(text)
       if ('error' in result) {
         console.warn(`[replay] import failed: ${result.error}`)
