@@ -1,26 +1,29 @@
 /**
- * HTTP 路由（W3b）：鉴权、公开池页、权重 cached/POST/GET 三门先过这里；
- * 其余（cancel/update/restart/task/result/status/ping）交给 `rest`。
+ * HTTP 路由（W4-1）：鉴权 → `switch (url.pathname)` → route 函数。
  *
- * 拆出来的目的：鉴权与权重门可以用真实 `Request` 做集成测试，不必起 `Bun.serve`
- * 或 spawn worker。
+ * 纪律：
+ *  - 认证先于分派（`/v1/ping` 与 `/v1/status` 同鉴权；旧公开池页已随 W4-4 删除）。
+ *  - 方法不匹配仍回 404（不改 405）：旧 trainer 依赖「路径对了、方法错了 = 未找到」。
+ *  - 不建 `method+path` 字符串 map：switch 不分配模板串，与旧 if-chain 同为 O(1)。
  */
 import { timingSafeEqual } from 'node:crypto'
-import { gunzipSync } from 'node:zlib'
 import { jsonResponse } from './http'
-import type { WeightsState, WeightStore } from './weights'
+
+/** 已鉴权路由：URL 已由 router 解析一次，避免每个 handler 再 `new URL`。 */
+export type RouteHandler = (req: Request, url: URL) => Promise<Response> | Response
+
+export interface AgentRoutes {
+  task: RouteHandler
+  result: RouteHandler
+  weights: RouteHandler
+  control: RouteHandler
+  status: RouteHandler
+}
 
 export interface RouterOptions {
   authKey: () => string
-  weights: Pick<WeightStore, 'put'>
-  weightsOf: (kind: string, sha: string, course?: string) => WeightsState | null
-  sweepWorkdir: () => void
-  log: (line: string) => void
   onRejected: () => void
-  /** 公开池页（无鉴权）；返回 null = 404。 */
-  poolPage: () => Promise<Response | null>
-  /** 已鉴权的其余路由。 */
-  rest: (req: Request) => Promise<Response>
+  routes: AgentRoutes
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -31,79 +34,29 @@ function safeEqual(a: string, b: string): boolean {
 
 export function createRouter(opts: RouterOptions): (req: Request) => Promise<Response> {
   return async (req) => {
-    const url = new URL(req.url)
-    // 节点池监控页（③）：公开只读、无密钥渲染；仅主控机（配置含 nodes）有内容。
-    if (req.method === 'GET' && (url.pathname === '/pool' || url.pathname === '/pool/')) {
-      return (
-        (await opts.poolPage()) ??
-        new Response('pool page disabled (no nodes in rl-config.json)', { status: 404 })
-      )
-    }
-
     const auth = req.headers.get('authorization') ?? ''
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
     if (!token || !safeEqual(token, opts.authKey()))
       return jsonResponse({ error: 'unauthorized' }, 401)
 
-    // kept 短路径探针（2026-09-19）：只查内存桶/磁盘回查，不读 body。
-    if (req.method === 'GET' && url.pathname === '/v1/weights/cached') {
-      const claimedSha = req.headers.get('x-weights-sha256') ?? ''
-      const kind = req.headers.get('x-kind') ?? 'rollout'
-      if (!claimedSha) return jsonResponse({ error: 'missing x-weights-sha256' }, 400)
-      // 探针头不带 course（旧 trainer 也不带）⇒ 第三跳「任意同 kind 桶」兜底。
-      const cached = opts.weightsOf(kind, claimedSha) !== null
-      return jsonResponse({ ok: true, cached, kind }, 200)
+    const url = new URL(req.url)
+    switch (url.pathname) {
+      case '/v1/task':
+        return opts.routes.task(req, url)
+      case '/v1/result':
+        return opts.routes.result(req, url)
+      case '/v1/weights':
+      case '/v1/weights/cached':
+        return opts.routes.weights(req, url)
+      case '/v1/cancel':
+      case '/v1/update':
+      case '/v1/restart':
+        return opts.routes.control(req, url)
+      case '/v1/status':
+      case '/v1/ping':
+        return opts.routes.status(req, url)
+      default:
+        return jsonResponse({ error: 'not found' }, 404)
     }
-
-    if (req.method === 'POST' && url.pathname === '/v1/weights') {
-      const declared = req.headers.get('content-length') ?? '0'
-      if (parseInt(declared, 10) > 64 * 1024 * 1024)
-        return jsonResponse({ error: 'payload too large' }, 413)
-      const claimedSha = req.headers.get('x-weights-sha256') ?? ''
-      const iterId = req.headers.get('x-iter-id') ?? ''
-      if (!claimedSha || !iterId)
-        return jsonResponse({ error: 'missing x-weights-sha256/x-iter-id' }, 400)
-      const raw = Buffer.from(await req.arrayBuffer())
-      let weightsBytes: Buffer
-      try {
-        weightsBytes = gunzipSync(raw)
-      } catch {
-        return jsonResponse({ error: 'body is not valid gzip' }, 400)
-      }
-      const actualSha = new Bun.CryptoHasher('sha256').update(weightsBytes).digest('hex')
-      if (actualSha !== claimedSha) {
-        opts.onRejected()
-        return jsonResponse(
-          { error: `sha mismatch: header=${claimedSha} actual=${actualSha}` },
-          400,
-        )
-      }
-      const kind = req.headers.get('x-kind') ?? 'rollout'
-      const course = req.headers.get('x-course') ?? ''
-      const stored = opts.weights.put(kind, actualSha, weightsBytes, iterId, course)
-      // 204 不带 body（HTTP 语义；旧实现经 jsonResponse 带了一小段 JSON）。
-      if (stored.cache === 'kept') return new Response(null, { status: 204 })
-      opts.sweepWorkdir()
-      opts.log(
-        `[sampler-agent] weights[course=${course || '-'} kind=${kind}] ` +
-          `switched -> ${actualSha.slice(0, 12)}… (buckets=${stored.bucketSize})`,
-      )
-      return jsonResponse({ ok: true, cache: 'purged', course, bucket: stored.bucketSize }, 200)
-    }
-
-    // ---- 权重预检（2026-09-18 多课程）：“你有这个 sha 吗” ----
-    if (req.method === 'GET' && url.pathname === '/v1/weights') {
-      const sha = url.searchParams.get('sha') ?? ''
-      const kind = url.searchParams.get('kind') ?? 'rollout'
-      const course = url.searchParams.get('course') ?? ''
-      return jsonResponse({
-        sha,
-        kind,
-        course,
-        cached: Boolean(sha) && opts.weightsOf(kind, sha, course) !== null,
-      })
-    }
-
-    return opts.rest(req)
   }
 }

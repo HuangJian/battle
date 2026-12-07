@@ -1,23 +1,21 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { serveResult, stampServiceSec } from '../sampler-agent'
-import { buildPack, serviceElapsedSec, unpackContainer } from '../../tools/sim/pack-container'
+import { createResultCache, serveResult } from '../agent/result-cache'
+import { buildPack, serviceElapsedSec } from '../../tools/sim/pack-container'
 
 /**
  * 服务耗时戳（elapsedSec）的两个不变量。
  *
  * 背景（2026-09-21 真机归因，docs/nn/runtime-opt.md §5）：a95 上同一局「客户端看到 3.4s、
- * manifest 只记 0.7s」，第二次请求（命中缓存）却记 3.2s —— 根因是同步路径把 `stampServiceSec`
- * 的**盖章副本**放进缓存、把**原 buf**发给客户端（缓存里那份才带真值）。
+ * manifest 只记 0.7s」，第二次请求（命中缓存）却记 3.2s —— 根因是同步路径把盖章副本
+ * 放进缓存、把原 buf 发给客户端（缓存里那份才带真值）。
  *
- * 这里钉两件事：
- *   ① 盖章函数本身：改写 elapsedSec、其余字段与 entries 逐字节不动、没有接单时刻时原样透传；
- *   ② 同步出口只发盖章值（结构钉子）——真 agent over-HTTP 的判例在 `bun test` 里起不来/极慢
- *      （实测 30s 超时），而这条不变量的唯一另一种破坏形式就是「谁又把 buf 发出去」，
- *      源码级断言能以 ~0 成本挡住这次事故的复发。
+ * 2026-12-07（W4-4）：`stampServiceSec` 回滚档已删（出口只保证缓存 == 对外；elapsedSec
+ * 由导出器写定）。本用例保留**事故守卫**：出口不得再盖章、不得整体复制 buffer。
  */
 const REPO_ROOT = join(import.meta.dir, '..', '..')
+const SAMPLER = join(REPO_ROOT, 'sampler')
 
 const MANIFEST = { stage: 0, seed: 7, outcome: 'gameover', ticks: 120, mode: 'eval', wver: 'x' }
 
@@ -27,44 +25,19 @@ function pack(): Buffer {
   ])
 }
 
-describe('stampServiceSec（服务耗时戳）', () => {
-  it('有接单时刻：只改 elapsedSec，其余字段与 entries 原样', () => {
-    const before = pack()
-    const after = stampServiceSec('k1', before, 1000, 4200)
-
-    const a = unpackContainer(before)
-    const b = unpackContainer(after)
-    expect(b.manifest.elapsedSec).toBe(3.2)
-    expect({ ...b.manifest, elapsedSec: undefined }).toEqual({
-      ...a.manifest,
-      elapsedSec: undefined,
-    })
-    expect([...b.entries.keys()]).toEqual([...a.entries.keys()])
-    for (const [name, data] of a.entries) {
-      expect(b.entries.get(name)!.equals(data)).toBe(true)
+function productionSources(dir: string): string[] {
+  const out: string[] = []
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    if (statSync(full).isDirectory()) {
+      if (name === 'tests' || name === 'scripts' || name === 'node_modules') continue
+      out.push(...productionSources(full))
+    } else if (name.endsWith('.ts')) {
+      out.push(full)
     }
-  })
-
-  it('没有接单时刻（未知 key / 解包失败）：原样透传同一个 buffer', () => {
-    const before = pack()
-    expect(stampServiceSec('no-such-key', before, undefined)).toBe(before)
-    const junk = Buffer.from('not a pack')
-    expect(stampServiceSec('no-such-key', junk, 1000, 9000)).toBe(junk)
-  })
-
-  it('同步出口只发 serveResult 的返回值（结构钉子：缓存 == 对外 + 零拷贝）', () => {
-    const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
-    // 事故形态：缓存盖章、对外发原件
-    expect(src.includes('controller.enqueue(new Uint8Array(buf))')).toBe(false)
-    // W2a：出口收进 recordSuccess（唯一出口）；serveResult 仍返回同一 buffer（缓存 == 对外）。
-    expect(src.includes('const served = serveResult(key, buf)')).toBe(true)
-    expect(src.includes('const served = recordSuccess(key, taskReq, buf)')).toBe(true)
-    expect(src.includes('controller.enqueue(served)')).toBe(true)
-    // 容器已在 resultCache 里，出口与轮询命中都不该再整体复制一份
-    expect(src.includes('new Uint8Array(cached.buf)')).toBe(false)
-    expect(src.includes('new Uint8Array(served)')).toBe(false)
-  })
-})
+  }
+  return out
+}
 
 describe('服务计时前移（2026-11-14，真机容器实测）', () => {
   it('serviceElapsedSec：有服务起点用起点，缺席/非法值回退导出器 t0', () => {
@@ -78,12 +51,42 @@ describe('服务计时前移（2026-11-14，真机容器实测）', () => {
 
   it('serveResult 原样返回同一个 buffer（不再解包重压）', () => {
     const before = pack()
-    expect(serveResult('service-clock-probe', before)).toBe(before)
+    expect(
+      serveResult(
+        createResultCache({ maxBytes: 1024, maxItems: 4 }),
+        'service-clock-probe',
+        before,
+      ),
+    ).toBe(before)
   })
 
   it('结果出口不得再调 stampServiceSec（13–44ms/局同步阻塞的回归钉子）', () => {
-    const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
-    expect(src.includes('const served = stampServiceSec(key, buf)')).toBe(false)
-    expect(src).toContain('--service-started-at-ms')
+    const offenders = productionSources(SAMPLER).filter((f) =>
+      readFileSync(f, 'utf8').includes('stampServiceSec'),
+    )
+    expect(offenders).toEqual([])
+    const taskRun = readFileSync(join(SAMPLER, 'agent', 'task-run.ts'), 'utf8')
+    expect(taskRun).toContain('--service-started-at-ms')
+  })
+})
+
+describe('同步出口只发 recordSuccess 的返回值（结构钉子：缓存 == 对外 + 零拷贝）', () => {
+  const route = readFileSync(join(SAMPLER, 'agent', 'routes', 'task.ts'), 'utf8')
+  const taskRun = readFileSync(join(SAMPLER, 'agent', 'task-run.ts'), 'utf8')
+
+  it('事故形态「缓存盖章、对外发原件」不得回来', () => {
+    expect(route.includes('controller.enqueue(new Uint8Array(buf))')).toBe(false)
+    expect(route.includes('new Uint8Array(served)')).toBe(false)
+    expect(route.includes('new Uint8Array(cached.buf)')).toBe(false)
+  })
+
+  it('唯一出口：recordSuccess → serveResult，同一 buffer 进缓存并出站', () => {
+    expect(route.includes('const served = deps.recordSuccess(key, taskReq, buf)')).toBe(true)
+    expect(route.includes('controller.enqueue(served)')).toBe(true)
+    expect(taskRun.includes('serveResult(deps.runtime.cache, key, buf)')).toBe(true)
+  })
+
+  it('容器在缓存里，命中回放不得整体复制一份', () => {
+    expect(route.includes('binaryResponse(cached)')).toBe(true)
   })
 })

@@ -164,6 +164,7 @@ describe('单任务超时控制器（settle 后必须 cancel —— 2026-10-04 �
 describe('sampler-agent 接线（源级钉子）', () => {
   const src = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
   const runtimeSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'persist-runtime.ts'), 'utf8')
+  const taskRunSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'task-run.ts'), 'utf8')
   const configSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'config.ts'), 'utf8')
 
   it('池子只 spawn 同质入口，且每行带 mode token', () => {
@@ -176,7 +177,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
     // 送进 stdin 的是 `[mode, ...args.slice(1)]`：与 serve-any.dispatch 同规
     expect(runtimeSrc.includes("JSON.stringify([mode, ...args.slice(1)]) + '\\n'")).toBe(true)
     // 准入 = persistModeFor（表外 ⇒ null ⇒ 一次性 spawn）
-    expect(src.includes('persistModeFor(entryTs)')).toBe(true)
+    expect(taskRunSrc.includes('persistModeFor(entryTs)')).toBe(true)
   })
 
   it('池是按「空闲」挑 worker，不再按 key 找「对腿的那个」', () => {
@@ -222,7 +223,9 @@ describe('sampler-agent 接线（源级钉子）', () => {
     expect(src.includes('const CPUS = physicalCores()')).toBe(true)
     // CLI 缺省值仍只来自 CPUS；解析后冻结成 const（W3a 清掉模块级 let）。
     expect(src.includes('workers: CPUS,')).toBe(true)
-    expect(src.includes('const workers = CLI_CONFIG.workers')).toBe(true)
+    // 解析后从冻结的 CLI_CONFIG 解构成 const（W3a 清掉模块级 let）。
+    expect(src.includes('} = CLI_CONFIG')).toBe(true)
+    expect(/\n  workers,\n  poolIdleMs,/.test(src)).toBe(true)
     expect(src.includes("import { physicalCores } from '../tools/lib/cores'")).toBe(true)
     // 两处口径已统一为物理核：effectiveCores 不再出现在 agent 里
     expect(src.includes('effectiveCores')).toBe(false)
@@ -256,25 +259,25 @@ describe('sampler-agent 接线（源级钉子）', () => {
   })
 
   it('回收 worker 只在「两路结论不一致」时（一次性跑通而 worker 报错）', () => {
-    const fail = src.indexOf('if (rc !== 0) {')
+    const fail = taskRunSrc.indexOf('if (rc !== 0) {')
     expect(fail).toBeGreaterThan(0)
-    const afterFail = src.indexOf('if (attempt ===', fail)
+    const afterFail = taskRunSrc.indexOf('if (attempt ===', fail)
     // 一次性也挂（rc≠0）那段里**不得**回收：那才是任务/数据问题，池无责、worker 留用。
-    expect(src.slice(fail, afterFail).includes('recycle')).toBe(false)
+    expect(taskRunSrc.slice(fail, afterFail).includes('recycle')).toBe(false)
     // 只有「一次性跑通」之后的分歧分支才回收
-    expect(src.slice(afterFail).includes('persistRuntime.recycle(errWorker)')).toBe(true)
+    expect(taskRunSrc.slice(afterFail).includes('deps.persist.recycle(errWorker)')).toBe(true)
   })
 
   it('池的连败只经 notePoolFailure（唯一入口，且只在兜底跑通之后可达）', () => {
-    const callSites = src
+    const callSites = taskRunSrc
       .split('\n')
-      .filter((l) => l.trim() === 'persistRuntime.notePoolFailure()').length
+      .filter((l) => l.trim() === 'deps.persist.notePoolFailure()').length
     expect(callSites).toBe(2) // failed 分支 + taskErr 分歧分支
     expect(runtimeSrc.split("notePersistAttempt(breaker.value, 'failed'").length - 1).toBe(1)
   })
 
   it('启动预热已接线且有开关', () => {
-    expect(src.includes('prewarmPersistPool()')).toBe(true)
+    expect(src.includes('await persistRuntime.prewarm()')).toBe(true)
     expect(configSrc.includes("'--no-prewarm'")).toBe(true)
   })
 
@@ -282,7 +285,7 @@ describe('sampler-agent 接线（源级钉子）', () => {
     // 回归钉子（2026-09-28 第三轮上机）：a95/proot 上 fork 本身阻塞事件循环 ~7s/次
     // （spawn('/bin/true') 亦然），7 槽连发 = 50s 全程失联，而协调器 node_ping 超时 3s
     // ⇒ 先 bind 再预热 = 上线即被判 ping failed — excluded（账本 2029 次的同一机制）。
-    const prewarmAt = src.indexOf('await prewarmPersistPool()')
+    const prewarmAt = src.indexOf('await persistRuntime.prewarm()')
     expect(prewarmAt).toBeGreaterThan(0)
     expect(prewarmAt).toBeLessThan(src.indexOf('listening on 0.0.0.0:${port}'))
     expect(prewarmAt).toBeLessThan(src.indexOf('serveWithRetry(port,'))
@@ -320,9 +323,9 @@ describe('长驻池 IO 卫生（2026-11-14，最佳实践；不以墙钟收益�
   })
 
   it('runGame 生命周期不做同步 FS（单线程服务不阻塞事件循环）', () => {
-    const agentSrc = readFileSync(join(REPO_ROOT, 'sampler', 'sampler-agent.ts'), 'utf8')
+    const agentSrc = readFileSync(join(REPO_ROOT, 'sampler', 'agent', 'task-run.ts'), 'utf8')
     const from = agentSrc.indexOf('async function runGame(')
-    const runGame = agentSrc.slice(from, agentSrc.indexOf('function jsonResponse(', from))
+    const runGame = agentSrc.slice(from, agentSrc.indexOf('/** 一局任务的依赖注入单点', from))
     for (const bad of [
       'mkdirSync(gameDir',
       'readFileSync(packFile)',

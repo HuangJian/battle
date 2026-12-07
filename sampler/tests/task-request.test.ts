@@ -184,3 +184,86 @@ describe('validateTaskRequestLate 后段 400（权重 409 之后）', () => {
     ).toBeNull()
   })
 })
+
+/**
+ * W2-1 对拍：旧 handler 的**前段校验**（权重 409 之前）独立重实现。
+ *
+ * 只复刻「通过/拒绝 + 文案」，不复用新 parser 的任何代码；URL 矩阵覆盖每个分支。
+ * 旧实现已随 W4 删除，这里保留其判据作为契约 oracle（plan W2-1 的验证要求）。
+ */
+function oldEarlyVerdict(sp: URLSearchParams): { ok: true } | { ok: false; error: string } {
+  const iterId = sp.get('iterId') ?? ''
+  const wver = sp.get('wver') ?? ''
+  const stage = parseInt(sp.get('stage') ?? '', 10)
+  const seed = parseInt(sp.get('seed') ?? '', 10)
+  const maxTicks = parseInt(sp.get('maxTicks') ?? '', 10)
+  const mode = sp.get('mode') ?? 'rollout'
+  const isEvalGate = mode === 'eval-gate'
+  const labelMode = sp.get('labelMode') ?? (mode === 'bc-v6' ? 'argmax' : '')
+  if (labelMode && !['argmax', 'sampled', 'greedy'].includes(labelMode))
+    return { ok: false, error: `labelMode invalid: ${labelMode}` }
+  if (mode === 'bc-v6' && labelMode !== 'argmax' && labelMode !== 'sampled')
+    return { ok: false, error: `labelMode invalid for bc-v6: ${labelMode}` }
+  if (
+    !iterId ||
+    !wver ||
+    !Number.isInteger(stage) ||
+    !Number.isInteger(seed) ||
+    !Number.isInteger(maxTicks)
+  )
+    return { ok: false, error: 'missing/invalid query params' }
+
+  const kind = sp.get('kind') ?? 'rollout'
+  const replanTicks = parseInt(sp.get('replanTicks') ?? '0', 10)
+  if (replanTicks < 0 || replanTicks > 3600)
+    return { ok: false, error: `replanTicks invalid: ${replanTicks}` }
+  const optionWver = sp.get('optionWver') ?? ''
+  const optionKind = sp.get('optionKind') ?? 'option'
+  const optionAlphaRaw = sp.get('optionAlpha')
+  const optionAlpha = optionAlphaRaw === null ? 0.5 : Number(optionAlphaRaw)
+  if (isEvalGate && !(Number.isFinite(optionAlpha) && optionAlpha >= 0 && optionAlpha <= 1))
+    return { ok: false, error: `optionAlpha invalid: ${optionAlphaRaw}` }
+  if (isEvalGate && kind !== 'eval') return { ok: false, error: 'eval-gate requires kind=eval' }
+  if ((kind === 'option-low' || isEvalGate) && !optionWver)
+    return { ok: false, error: `${mode} requires optionWver` }
+  if (isEvalGate && optionKind !== 'option')
+    return { ok: false, error: 'eval-gate requires optionKind=option' }
+  if (kind === 'option-low' && !optionKind)
+    return { ok: false, error: 'option-low requires optionKind' }
+  return { ok: true }
+}
+
+describe('W2-1 对拍：旧 handler 前段校验 vs parseTaskQuery', () => {
+  const cases = [
+    BASE,
+    '',
+    `${BASE}&labelMode=nope`,
+    `${BASE}&mode=bc-v6`,
+    `${BASE}&mode=bc-v6&labelMode=greedy`,
+    `${BASE}&stage=12abc`,
+    `${BASE}&seed=`,
+    `${BASE}&replanTicks=-1`,
+    `${BASE}&replanTicks=3601`,
+    `${BASE}&mode=eval-gate`,
+    `${BASE}&mode=eval-gate&kind=eval&optionWver=ow&optionAlpha=1.5`,
+    `${BASE}&mode=eval-gate&kind=eval&optionWver=ow&optionAlpha=0`,
+    `${BASE}&mode=eval-gate&kind=eval&optionWver=ow&optionKind=other`,
+    `${BASE}&kind=option-low`,
+    `${BASE}&kind=option-low&optionWver=ow&optionKind=`,
+    `${BASE}&kind=option-low&optionWver=ow&optionKind=option`,
+  ]
+
+  for (const query of cases) {
+    it(`同判：${query || '<空>'}`, () => {
+      const sp = new URLSearchParams(query)
+      const old = oldEarlyVerdict(sp)
+      const parsed = parseTaskQuery(sp)
+      if (old.ok) {
+        expect(parsed.ok).toBe(true)
+      } else {
+        expect(parsed.ok).toBe(false)
+        if (!parsed.ok) expect(parsed.error).toBe(old.error)
+      }
+    })
+  }
+})

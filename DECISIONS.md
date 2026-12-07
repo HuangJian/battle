@@ -12870,3 +12870,18 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **后果**：`grep -nE '^let ' sampler/sampler-agent.ts` = 0；权重/磁盘/日志都可不启服务单测。保留例外：`persistBreaker`、`poolPageMod` 是 const 可变对象，属 W3b/W4 的池页/持久池迁移，不宣称模块级状态已清零。路由原语只覆盖异步分支，鉴权/权重门仍在 `handle`，由源码/行为测试兜。
 - **验证**：`cd sampler && bun run check` **290 pass**（+7）；`cd dashboard && bun run typecheck && bun run test` **2264 pass**；根 `bun run check` **2852 pass / 39 skip**；`bun run build` 绿（仅既有 Vite 动态 import/chunk 警告）。
 
+
+## §2026-12-07-goalnn-sampler-w3b-instance-taskrun（W3b 收尾：锁 IO / 任务执行 / 薄入口）
+
+- **背景**：W3b 前半已拆 persist/task-state/router 门，但 `sampler-agent.ts` 仍持有锁文件读写、探活、`runGame`/`beginTask` 与 33 参数转发；源码守卫只能扫入口，搬动即失真。
+- **决定**：① `agent/instance.ts` 收锁读/抢/写/删、`pidAlive`、`probeLocalInstance`、`runInstanceGuard`；判定表仍住 `single-instance.ts`，入口只注入 port/authKey/bootId/startedAt/codeHash；② `agent/task-run.ts` 收 `runGame`/`beginTask`/计数器/取消/产出 ticker，`serveResult` 归 `agent/result-cache.ts`；③ 入口改为单 runtime 构造 + guard → prewarm → bind 顺序、SIGTERM 交接、ticker；`processArgv`/`resolveAgentConfig` 收进 `agent/config.ts`，磁盘阈值校验失败仍打 usage + exit(2)。
+- **验证**：新增 `single-instance.test.ts` 临时目录锁 IO 用例；根 `tests/dist-agent.test.ts` 守卫改扫 `agent/instance.ts` / `agent/routes/control.ts`；`sampler-agent.ts` **300 行**、无 `handle()` 函数。
+- **被否决**：把 guard 判定复制进入口（双份判定必漂）；为行数拆无意义文件（按职责拆）。
+
+## §2026-12-07-goalnn-sampler-w4-router-scripts-pool（W4：路由拆分 / 脚本卫生 / 池页下线）
+
+- **背景**：入口仍有一个 877 行 `handle()`，`/pool` 热加载与 `pool-page.ts` 已无消费方，`stampServiceSec` 已无生产调用；`test-dist-ops.ts` 名字像测试且依赖调用方 cwd。
+- **决定**：① `agent/router.ts` 做鉴权 → `switch(pathname)`，路由拆 `agent/routes/{task,result,weights,control,status}.ts`，组合根在 `agent/handler.ts`；方法不匹配仍 404，答案流/心跳/一次性消费/零拷贝语义不变；② 删除 `/pool` 路由、`pool-page.ts` 与 mtime 热加载，`/pool` 请求 404；③ 删除 `stampServiceSec`（保留「结果出口不得 stamp」源码守卫）；④ `codehash-report.ts`/`engine-bench.ts` 加 `import.meta.main`，`test-dist-ops.ts` → `sampler/scripts/ops-ping.ts` 并按 `import.meta.dir` 定位仓库根；⑤ `process.argv` 只留 `agent/config.ts`，脚本走 `scriptArgs()`。
+- **被否决**：① 建 `method+path` 字符串 map（每请求分配，收益为零）；② 保留 `/pool` 占位页（死代码 + 误导运维）；③ 保留 `test-*` 旧名（会被 `bun test`/人误判）。
+- **后果**：新增路由 = `router.ts` 一个 case + `handler.ts` 一行注入；`/pool` 监控统一走控制台 :8900；旧脚本路径 `test-dist-ops.ts` 不再存在。
+- **验证**：`sampler/tests/router.test.ts` 直接 `handler(new Request(...))` 覆盖 401/404/400/202/409/503 与权重 204/413；sync 缓存==对外值；根 `tests/dist-agent.test.ts` 守卫跟随新模块；`cd sampler && bun run check` 333 pass / 34 files。

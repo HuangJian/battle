@@ -20,9 +20,8 @@ import {
   classifyDiskFree,
   createDiskMonitor,
   decideTaskAdmission,
-  diskThresholds,
   type DiskLevel,
-} from '../sampler-agent'
+} from '../agent/disk'
 
 describe('阈值常量（冻结；改这里 = 改节点行为与告警口径）', () => {
   it('地板 2048 / 预警 4096 / 回差 512（plan §4.1：抬地板被否决，值不得漂移）', () => {
@@ -100,10 +99,10 @@ describe('decideTaskAdmission：拒收地板的唯一判据（N1 守门）', () 
 
 describe('DiskMonitor：生效阈值 + 单点五字段 + 假时钟换档', () => {
   it('准入调用的是 decideTaskAdmission(free, 生效地板)，不是内联的裸 2048', () => {
-    const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('../agent/routes/task.ts', import.meta.url), 'utf8')
     // 2026-11-14（P3）：地板可由 --disk-floor-mb / CFG.disk_floor_mb 覆盖 ⇒
     // 读的是生效值 `diskFloorMb`，而不是常量（否则控制台看 2048、真正拒收用另一个数）。
-    expect(src).toContain("decideTaskAdmission(free, diskFloorMb) === 'low-disk'")
+    expect(src).toContain("decideTaskAdmission(free, deps.diskFloorMb) === 'low-disk'")
     expect(src).not.toContain('free !== null && free < 2048')
   })
 
@@ -170,17 +169,21 @@ describe('DiskMonitor：生效阈值 + 单点五字段 + 假时钟换档', () =>
 })
 
 describe('阈值覆盖（P3：默认冻结、可配置）', () => {
+  // W3-5/W4：阈值解析 + 范围校验已收进 agent/config.ts；入口只解构生效值。
   const src = readFileSync(new URL('../sampler-agent.ts', import.meta.url), 'utf8')
+  const configSrc = readFileSync(new URL('../agent/config.ts', import.meta.url), 'utf8')
 
   it('未给 CLI 覆盖 ⇒ 生效值 = 冻结默认（2048/4096）', () => {
-    expect(diskThresholds()).toEqual({ floorMB: 2048, warnMB: 4096 })
+    expect(configSrc).toContain('cli.diskFloorOverride ?? DISK_FLOOR_MB')
+    expect(configSrc).toContain('cli.diskWarnOverride ?? DISK_WARN_MB')
+    expect(src).toContain('diskFloorMb,')
+    expect(src).toContain('diskWarnMb,')
   })
 
   it('启动参数接上 --disk-floor-mb / --disk-warn-mb，并做范围校验（响了就停）', () => {
-    const configSrc = readFileSync(new URL('../agent/config.ts', import.meta.url), 'utf8')
     expect(configSrc).toContain("'--disk-floor-mb'")
     expect(configSrc).toContain("'--disk-warn-mb'")
-    expect(src).toContain('diskFloorMb >= 512 && diskFloorMb <= 65536')
-    expect(src).toContain('diskWarnMb >= diskFloorMb + DISK_HYST_MB')
+    expect(configSrc).toContain('diskFloorMb >= 512 && diskFloorMb <= 65536')
+    expect(configSrc).toContain('diskWarnMb >= diskFloorMb + DISK_HYST_MB')
   })
 })

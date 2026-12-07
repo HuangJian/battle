@@ -58,6 +58,7 @@ import {
   type PrebuiltWasmEntry,
 } from '../src/nn/conv/native-prebuilt'
 import { preferredVariants } from '../src/nn/conv/native-variant'
+import { scriptArgs } from './agent/config'
 
 export { NATIVE_ABI, PREBUILT_DIR, PREBUILT_MANIFEST_NAME }
 export type { PrebuiltEntry, PrebuiltManifest }
@@ -937,7 +938,7 @@ export function resolveNativeLib(
 
 function main(): void {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-  const argv = process.argv.slice(2)
+  const argv = scriptArgs()
   const arg = (name: string, def = ''): string => {
     const i = argv.indexOf(`--${name}`)
     return i >= 0 && argv[i + 1] ? argv[i + 1]! : def

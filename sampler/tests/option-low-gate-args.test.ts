@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { optionLowGateArgs, optionLowGateFullArgs } from '../sampler-agent'
+import { optionLowGateArgs, optionLowGateFullArgs } from '../agent/task-run'
 
 /**
  * P′-4c 集群 G3：节点腿 argv 的纯函数对拍。

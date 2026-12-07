@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { courseFpArgs } from '../sampler-agent'
+import { courseFpArgs } from '../agent/task-run'
 
 /**
  * D14 语料血缘：`course_fp` 必须进 shard manifest，否则发布端 `iter_shard_dirs`

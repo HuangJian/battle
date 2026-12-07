@@ -1,23 +1,32 @@
 /**
- * test-dist-ops.ts — 测试 rollout agent 运维功能（/v1/update、/v1/restart）与连通性。
+ * ops-ping.ts — rollout 节点连通性/运维 CLI（/v1/update、/v1/restart）。
  *
- * 用法：bun tools/agent/test-dist-ops.ts [--node mac] [--branch intent-ai]
+ * 用法：bun sampler/scripts/ops-ping.ts [--node mac] [--branch intent-ai]
  *   --pull  执行一次 /v1/update（git pull 指定 branch）
  *   --restart 执行一次 /v1/restart（重启 agent，应用最新代码）
  * 缺省只 ping 各节点报告存活/版本。
+ *
+ * 从 `sampler/test-dist-ops.ts` 迁来（W4-3）：名字不再伪装成测试，且按 `import.meta.dir`
+ * 定位仓库根读取 `nn-training/rl-config.json`——不再依赖调用方 cwd。
  */
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { scriptArgs } from '../agent/config'
 
+const argv = scriptArgs()
 const arg = (n: string, fb?: string) => {
-  const i = process.argv.indexOf(`--${n}`)
-  return i >= 0 ? process.argv[i + 1] : fb
+  const i = argv.indexOf(`--${n}`)
+  return i >= 0 ? argv[i + 1] : fb
 }
 const only = arg('node', 'mac')
-const doPull = process.argv.includes('--pull')
-const doRestart = process.argv.includes('--restart')
+const doPull = argv.includes('--pull')
+const doRestart = argv.includes('--restart')
 const branch = arg('branch', '')
 
-const cfg = JSON.parse(readFileSync('nn-training/rl-config.json', 'utf8')) as {
+const REPO_ROOT = path.resolve(import.meta.dir, '..', '..')
+const cfg = JSON.parse(
+  readFileSync(path.join(REPO_ROOT, 'nn-training/rl-config.json'), 'utf8'),
+) as {
   nodes: Array<{
     id: string
     url: string

@@ -24,7 +24,7 @@ import {
 const SAMPLER = path.resolve(import.meta.dir, '..')
 
 /** 明确不入集（诊断/占位脚本；与 codehash-files.txt 头注一致）。 */
-const ALLOWED_UNHASHED = new Set(['codehash-report.ts', 'pool-page.ts', 'test-dist-ops.ts'])
+const ALLOWED_UNHASHED = new Set(['codehash-report.ts'])
 
 function normalize(p: string): string {
   return p.replace(/\\/g, '/')

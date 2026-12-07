@@ -42,6 +42,32 @@ export interface AgentConfig {
   readonly unknown: readonly string[]
 }
 
+import { DISK_FLOOR_MB, DISK_HYST_MB, DISK_WARN_MB } from './disk'
+
+/** CLI + 磁盘生效阈值：启动后冻结，后续不再有可写配置。 */
+export interface ResolvedAgentConfig extends AgentConfig {
+  readonly diskFloorMb: number
+  readonly diskWarnMb: number
+}
+
+/**
+ * 把解析结果落成生效配置（纯函数，不 `process.exit`）。
+ *
+ * 磁盘阈值校验住这里（W3-5：启动时阈值校验留在 config）：地板可被 CLI 覆盖，
+ * 但必须落在 [512, 65536]，且 warn ≥ floor + 回差；否则 bootstrap 打 usage + exit(2)。
+ */
+export function resolveAgentConfig(cli: AgentConfig): ResolvedAgentConfig {
+  const diskFloorMb = cli.diskFloorOverride ?? DISK_FLOOR_MB
+  const diskWarnMb = cli.diskWarnOverride ?? DISK_WARN_MB
+  if (!(diskFloorMb >= 512 && diskFloorMb <= 65536))
+    throw new ConfigError(`--disk-floor-mb 需在 [512, 65536]，收到 ${diskFloorMb}`)
+  if (!(diskWarnMb >= diskFloorMb + DISK_HYST_MB))
+    throw new ConfigError(
+      `--disk-warn-mb (${diskWarnMb}) 必须 >= --disk-floor-mb (${diskFloorMb}) + ${DISK_HYST_MB}`,
+    )
+  return { ...cli, diskFloorMb, diskWarnMb }
+}
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message)
@@ -285,6 +311,20 @@ export function parseAgentArgs(
   }
 
   return freezeConfig(config, unknown)
+}
+
+/**
+ * `process.argv` 的**唯一读取点**（DoD：生产模块不直接读全局 argv；脚本走 `scriptArgs`）。
+ *
+ * `script` 是入口脚本路径（`/v1/restart` 用它重新拉起自己）；`args` 是用户参数。
+ */
+export function processArgv(): { script: string; args: string[] } {
+  return { script: process.argv[1] ?? '', args: process.argv.slice(2) }
+}
+
+/** 脚本 CLI 参数（诊断/基准/运维脚本共用；`process.argv` 的第二个读取点也收在这里）。 */
+export function scriptArgs(): string[] {
+  return process.argv.slice(2)
 }
 
 export function usage(): string {

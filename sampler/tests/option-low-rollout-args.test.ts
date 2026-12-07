@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { optionLowRolloutArgs } from '../sampler-agent'
+import { optionLowRolloutArgs } from '../agent/task-run'
 
 /**
  * P′-4c 集群 rollout：第二层权重的 argv 拼装（纯函数）。

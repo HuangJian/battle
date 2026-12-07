@@ -182,12 +182,19 @@ describe('startOutputTicker：接线到 agent 日志（不是纯函数银弹）'
     // 为何用假时钟：真等 10 分钟不可测，而「只在单测里算数字」正是「看不到最近贡献」的
     // 原形态（算对了但没人上屏）。这里让 ticker 真跑一次节拍。
     const { jest } = await import('bun:test')
-    const { noteTaskOutput, startOutputTicker } = await import('../sampler-agent')
+    const { noteTaskOutput, createTaskRunState } = await import('../agent/task-state')
+    const { startOutputTicker } = await import('../agent/task-run')
+    const { createAgentRuntime } = await import('../agent/runtime')
+    const { createResultCache } = await import('../agent/result-cache')
     jest.useFakeTimers()
     const seen: string[] = []
+    const tasks = createTaskRunState()
+    const runtime = createAgentRuntime({
+      cache: createResultCache({ maxBytes: 1024, maxItems: 4 }),
+    })
     try {
-      noteTaskOutput('rollout', 'y22-a:it1', true)
-      startOutputTicker((line) => seen.push(line))
+      noteTaskOutput(tasks, 'rollout', 'y22-a:it1', true)
+      startOutputTicker(tasks, runtime, (line) => seen.push(line))
       expect(seen.some((l) => l.includes('近30min产出'))).toBe(false) // 不到点不打
       jest.advanceTimersByTime(OUTPUT_LINE_EVERY_MS)
       const line = seen.find((l) => l.includes('近30min产出'))
@@ -205,8 +212,9 @@ describe('startOutputTicker：接线到 agent 日志（不是纯函数银弹）'
   it('/v1/status 暴露同一份窗口：结构给看板，人读行给云机侧原样搬运', () => {
     // 结构钉子（与 result-stamp.test.ts 同手法）：这两行是「一行数字只有一个来源」的接线，
     // 删掉任一 → 云机侧只剩「不可知」，而纯函数单测仍会全绿。
-    const src = readFileSync(join(import.meta.dir, '..', 'sampler-agent.ts'), 'utf8')
-    expect(src).toContain('output: currentOutputWindow(),')
-    expect(src).toContain('outputLine: formatOutputLine(currentOutputWindow(), {')
+    const src = readFileSync(join(import.meta.dir, '..', 'agent', 'routes', 'status.ts'), 'utf8')
+    expect(src).toContain('const output = currentOutputWindow(deps.tasks, deps.runtime.startedAt)')
+    expect(src).toContain('output,')
+    expect(src).toContain('outputLine: formatOutputLine(output, {')
   })
 })

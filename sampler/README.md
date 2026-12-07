@@ -57,8 +57,9 @@ bun sampler/sampler-agent.ts --port 8443 --workers <N>
 # ⑤ 记下访问地址与 authKey，进入 §5 协调器侧接入
 ```
 
-磁盘余量 ≥2GB（agent 自检：可用 <2048MB 拒单——阈值是 TS 侧常量，硬编码在
-`sampler/sampler-agent.ts:1520`，**不是** rl-config 键，别去配置里找）。
+磁盘余量 ≥2GB（agent 自检：可用 <2048MB 拒单——阈值常量住
+`sampler/agent/disk.ts`（`DISK_FLOOR_MB`），可用 `--disk-floor-mb` / `--disk-warn-mb`
+覆盖，**不是** rl-config 键，别去配置里找）。
 
 ### 2.1 rollout 引擎：微基准自动选（engine × features 后端，DECISIONS §367）
 
@@ -295,6 +296,9 @@ while ($true) {
 | `wver not cached here` (409) | 该节点尚未收到本轮权重 | 等下轮 weights POST；持续出现则查 POST 失败行 |
 | `Remote end closed` | 传输中断连（休眠/省电断网） | 插电 + wake-lock；任务 900s 超时自动回队 |
 
+> `/pool` 页面已随控制台 Preact 化下线（W4-4：路由删除，请求返回 404）。节点池统计与
+> 控制统一在主控机训练控制台 `http://127.0.0.1:8900` 查看。
+
 ### 7.1 codeHash stale 双侧诊断（codehash-report，plan/dist-codehash-stale-fix.md §4）
 
 `codeHash mismatch` 只说明两侧不一致，看不出差在哪一侧。双侧各生成一份文件级报告，diff 即定位：
@@ -326,6 +330,16 @@ diff local.tsv mac.tsv
 
 > 训练机侧自身先自查：`common.distribution.dirty_hash_files()` 非空（集内有未提交改动）时，远端
 > pull 永远无法收敛到期望 hash——先 commit+push 再谈节点。
+
+### 7.2 节点运维 CLI（ops-ping）
+
+`bun sampler/scripts/ops-ping.ts [--node mac] [--branch <branch>] [--pull] [--restart]`
+
+- 缺省：对 `nn-training/rl-config.json` 里的节点逐个 `GET /v1/ping`，报告存活/版本。
+- `--pull`：对选中节点发 `POST /v1/update`（只拉代码，不重启）。
+- `--restart`：发 `POST /v1/restart`（应用最新代码）。
+- 脚本按 `import.meta.dir` 定位仓库根，**不依赖调用方 cwd**；旧名 `test-dist-ops.ts`
+  已删除（名字易被误当测试）。
 
 ## 8. 确定性说明（为什么跨架构安全）
 

@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import { summarizeChildFailure } from '../sampler-agent'
+import { summarizeChildFailure } from '../agent/task-run'
 
 /** 还原 bun 崩溃输出的真实结构（源码帧在前，error 行在后）。 */
 const BUN_CRASH = [

@@ -32,6 +32,7 @@
 // 静态 import：node 打包（bun build --target=node）能把它内联进来；
 // 用动态 URL import 在产物里会指向不存在的源文件（裸跑才有）。
 import { featuresEngine, runStudentFeatures } from '../src/nn/conv/conv'
+import { scriptArgs } from './agent/config'
 import { D, H, IN_CH, SP, STEM_W } from '../src/nn/conv/conv-shape'
 
 /** 确定性伪随机（LCG）；只为形状合法的假权重，不用 Math.random。 */
@@ -67,7 +68,7 @@ function makeModel(): Record<string, unknown> {
 }
 
 function main(): void {
-  const nums = process.argv.slice(2).filter((a) => /^\d+$/.test(a))
+  const nums = scriptArgs().filter((a) => /^\d+$/.test(a))
   const rounds = Math.max(1, parseInt(nums[0] ?? '2', 10))
   const m = makeModel()
   const once = (): void => {
@@ -97,4 +98,4 @@ function main(): void {
   console.log(`BENCH ${best.toFixed(3)}`)
   console.log(`BENCH-ARM ${arm}`)
 }
-main()
+if (import.meta.main) main()

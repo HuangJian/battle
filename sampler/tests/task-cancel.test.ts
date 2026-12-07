@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { cancelTaskState } from '../sampler-agent'
+import { cancelTaskState } from '../agent/task-state'
 
 /**
  * `/v1/cancel` 的判定必须幂等：reaper 可能重试同一条取消（网络超时），

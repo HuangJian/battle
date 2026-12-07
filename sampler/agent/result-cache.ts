@@ -94,3 +94,14 @@ export function createResultCache(opts: ResultCacheOptions): ResultCache {
     },
   }
 }
+
+/**
+ * 结果容器的**唯一出口**：同一个 buffer 既进缓存又发给客户端（零拷贝）。
+ *
+ * 2026-09-21 事故：同步路径曾把盖章副本放进缓存、原件发给客户端 ⇒ 同一局两个
+ * elapsedSec。现在 elapsedSec 由导出器写定，出口只保证「缓存值 == 对外值」。
+ */
+export function serveResult(cache: ResultCache, key: string, buf: Buffer): Buffer {
+  cache.put(key, buf)
+  return buf
+}

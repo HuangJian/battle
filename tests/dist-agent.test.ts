@@ -238,10 +238,16 @@ describe('codeHash SSOT manifest (sampler/codehash-files.txt)', () => {
     expect(engineEpochFromCodeHash(ch)).toBe(want)
     expect(computeEngineEpoch()).toBe(want)
     expect(computeEngineEpoch()).toMatch(/^[0-9a-f]{16}$/)
-    // 旧式实现掺 git full commit（sha256(git + gameplay)）——本文件源码不得再出现。
-    const src = readFileSync(new URL('../sampler/sampler-agent.ts', import.meta.url), 'utf8')
-    const body = src.slice(src.indexOf('function memoizedEngineEpoch'))
-    expect(body.slice(0, 400)).not.toContain('rev-parse')
+    // 旧式实现掺 git full commit（sha256(git + gameplay)）——epoch 纯函数不得再出现 git。
+    // R13：旧断言用 indexOf('function memoizedEngineEpoch')，函数已删 ⇒ slice(-1) 恒真；
+    // 这里改为扫描实际承载 epoch 的纯模块，函数不存在本身也是断言的一部分。
+    const epochSrc = readFileSync(
+      new URL('../sampler/agent/codehash-memo.ts', import.meta.url),
+      'utf8',
+    )
+    expect(epochSrc).not.toContain('memoizedEngineEpoch')
+    expect(epochSrc).not.toContain('rev-parse')
+    expect(epochSrc).not.toContain('gitFullHash')
   })
 
   it('F4 codeHashReport 输出格式：sha8\\tsize\\trelPath + codeHash=<full> 末行', () => {
@@ -386,6 +392,11 @@ describe('权重磁盘回查（agent 重启后不再对盘上已有的权重答 
 // 否则节点会「报新 hash、跑旧代码」，codeHash 门（dist_common.check_code_hash）反向放行。
 describe('F2 codeHash 归属：报的是**运行中代码**，不是盘上代码', () => {
   const SRC = readFileSync(join(import.meta.dir, '..', 'sampler', 'sampler-agent.ts'), 'utf8')
+  // W4-1：/v1/update、/v1/restart 已搬进控制路由；源码守卫跟着模块走（不再扫入口全文）。
+  const CONTROL = readFileSync(
+    join(import.meta.dir, '..', 'sampler', 'agent', 'routes', 'control.ts'),
+    'utf8',
+  )
 
   it('applyPullResult：pull 成功（changed）也不得改变已算出的 codeHash', () => {
     const before = memoizedCodeHash()
@@ -412,16 +423,18 @@ describe('F2 codeHash 归属：报的是**运行中代码**，不是盘上代码
   })
 
   it('源码守卫：/v1/update 不得置空 codeHash/gitShort memo（防「pull 后重算」回归）', () => {
-    expect(SRC).not.toContain('codeHashMemo.value = null')
-    expect(SRC).not.toContain('gitShortMemo.value = null')
+    expect(SRC + CONTROL).not.toContain('codeHashMemo.value = null')
+    expect(SRC + CONTROL).not.toContain('gitShortMemo.value = null')
     // 唯一允许 hash 变化的途径 = 重启（进程换代码）
     expect(SRC).toContain('memoizedCodeHash()')
   })
 
   it('源码守卫：/v1/restart 分支在退出前显式收长驻 worker 池（旧代码带着旧代码继续算）', () => {
-    const start = SRC.indexOf("url.pathname === '/v1/restart'")
+    const start = CONTROL.indexOf('async function restartResponse')
     expect(start).toBeGreaterThan(0)
-    const branch = SRC.slice(start, SRC.indexOf('process.exit(0)', start))
+    const branch = CONTROL.slice(start, CONTROL.indexOf('export function createControlRoute'))
+    // 交接在 setImmediate 里做：restartResponse 必须调 handoff，handoff 必须收池。
+    expect(branch).toContain('handoff(deps,')
     expect(branch).toContain('killPersistPool()')
   })
 })
@@ -431,47 +444,60 @@ describe('F2 codeHash 归属：报的是**运行中代码**，不是盘上代码
 // `/v1/restart` 的 spawn 注入；起听成功后要落锁（否则第一次启动没有「谁在服务」的事实）。
 describe('单实例互斥：起听前的互斥判定 + 锁 + 交接标记（源码守卫）', () => {
   const SRC = readFileSync(join(import.meta.dir, '..', 'sampler', 'sampler-agent.ts'), 'utf8')
+  // W3-7/W3-9：判定表仍在 single-instance.ts；锁 IO/接线在 agent/instance.ts；
+  // /v1/restart 的交接在 agent/routes/control.ts。守卫按模块扫，不要求入口保留旧行。
+  const INSTANCE = readFileSync(
+    join(import.meta.dir, '..', 'sampler', 'agent', 'instance.ts'),
+    'utf8',
+  )
+  const CONTROL = readFileSync(
+    join(import.meta.dir, '..', 'sampler', 'agent', 'routes', 'control.ts'),
+    'utf8',
+  )
 
   it('互斥判定在 serveWithRetry 调用点**之前**（reusePort 下 bind 必成功，不能靠它判）', () => {
     const bind = SRC.indexOf('activeServer = serveWithRetry(')
     expect(bind).toBeGreaterThan(0)
     const before = SRC.slice(0, bind)
-    expect(before).toContain('decideSingleInstance({')
-    expect(before).toContain('await runInstanceGuard()')
+    expect(before).toContain('await runInstanceGuard({')
+    // 纯判定表在 instance.ts 里调用（入口只传事实，不复制判定）
+    expect(INSTANCE).toContain('decideSingleInstance({')
   })
 
   it('refuse 分支用非 0 退出码（supervisor/运维看得见），且指路日志在', () => {
-    const idx = SRC.indexOf('refusing to start')
+    const idx = INSTANCE.indexOf('refusing to start')
     expect(idx).toBeGreaterThan(0)
-    const branch = SRC.slice(idx, idx + 300)
-    expect(branch).toContain('process.exit(REFUSE_EXIT_CODE)')
+    const branch = INSTANCE.slice(idx, idx + 400)
+    expect(branch).toContain('exit(REFUSE_EXIT_CODE)')
     expect(REFUSE_EXIT_CODE).toBeGreaterThan(0)
   })
 
   it(`交接标记 ${HANDOFF_ENV} 只在 /v1/restart 的 spawn 处注入（命令行 flag 会被复制粘贴继承）`, () => {
-    const start = SRC.indexOf("url.pathname === '/v1/restart'")
+    const start = CONTROL.indexOf('async function restartResponse')
     expect(start).toBeGreaterThan(0)
-    const branch = SRC.slice(start, SRC.indexOf('process.exit(0)', start))
+    const branch = CONTROL.slice(start, CONTROL.indexOf('export function createControlRoute'))
     expect(HANDOFF_ENV).toBe('SAMPLER_HANDOFF') // 源里的 [HANDOFF_ENV] 就是这个契约名
     expect(branch).toContain("[HANDOFF_ENV]: '1'")
     // 全文只有这一处置 '1'（读侧是 process.env[HANDOFF_ENV] === '1'，不在此列）
-    expect(SRC.match(/\[HANDOFF_ENV\]: '1'/g)?.length ?? 0).toBe(1)
+    expect(CONTROL.match(/\[HANDOFF_ENV\]: '1'/g)?.length ?? 0).toBe(1)
   })
 
   it('起听成功后写锁，且锁的原子性靠 wx 独占创建', () => {
     const bind = SRC.indexOf('activeServer = serveWithRetry(')
     expect(bind).toBeGreaterThan(0)
-    expect(SRC.slice(bind)).toContain('writeInstanceLock()')
-    expect(SRC).toContain("{ flag: 'wx' }")
+    expect(SRC.slice(bind)).toContain('writeInstanceLock(instanceIdentity)')
+    expect(INSTANCE).toContain("{ flag: 'wx' }")
   })
 
   it(`受监护模式（${SUPERVISED_ENV}）不 spawn detached child，只按专用码退出交给 supervisor`, () => {
-    const start = SRC.indexOf("url.pathname === '/v1/restart'")
+    const start = CONTROL.indexOf('async function restartResponse')
     expect(start).toBeGreaterThan(0)
-    const branch = SRC.slice(start, SRC.indexOf("url.pathname === '/v1/task'", start))
+    const branch = CONTROL.slice(start, CONTROL.indexOf('export function createControlRoute'))
     expect(branch).toContain('SUPERVISED_ENV')
     expect(branch).toContain('process.exit(SUPERVISED_RESTART_EXIT_CODE)')
     // 受监护分支必须在 spawn 之前 return（不能落进 detached 交接）
-    expect(branch.indexOf('if (supervised)')).toBeLessThan(branch.indexOf('const child = spawn'))
+    expect(branch.indexOf('if (supervised)')).toBeLessThan(
+      branch.indexOf('const child = deps.spawnFn'),
+    )
   })
 })

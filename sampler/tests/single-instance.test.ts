@@ -20,6 +20,13 @@ import {
   probeFromStatusJson,
   type GuardInput,
 } from '../single-instance'
+import {
+  acquireInstanceLock,
+  readInstanceLock,
+  removeInstanceLock,
+  runInstanceGuard,
+  writeInstanceLock,
+} from '../agent/instance'
 
 const SELF = 1000
 const OTHER = 2000
@@ -232,6 +239,86 @@ describe("'wx' 独占创建是唯一互斥原语（§3.1 原子性；§3.5-5）"
       expect(code).toBe('EEXIST')
       // 失败者不得覆盖赢家的锁
       expect(JSON.parse(readFileSync(lock, 'utf8')).pid).toBe(SELF)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('agent/instance：锁 IO 与起听前判定（临时目录，不碰真 WORK_DIR）', () => {
+  const identity = {
+    port: 8443,
+    bootId: 'boot-1',
+    startedAt: 1_700_000_000_000,
+    authKey: () => 'test-key',
+    codeHash: () => 'a'.repeat(64),
+  }
+
+  it('acquire/read/write/remove：原子抢占 + 事实集 + 删除', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'instance-io-'))
+    const lock = join(dir, LOCK_NAME)
+    try {
+      expect(acquireInstanceLock(identity, lock)).toBe(true)
+      const read = readInstanceLock(lock)
+      expect(read).toMatchObject({
+        pid: process.pid,
+        pidAlive: true,
+        isSelf: true,
+        bootId: 'boot-1',
+      })
+      // 第二次 'wx' 失败 = 冷启动竞态输家
+      expect(acquireInstanceLock({ ...identity, bootId: 'boot-2' }, lock)).toBe(false)
+      expect(readInstanceLock(lock)?.bootId).toBe('boot-1')
+
+      writeInstanceLock({ ...identity, bootId: 'boot-3' }, lock)
+      expect(readInstanceLock(lock)?.bootId).toBe('boot-3')
+
+      removeInstanceLock(lock)
+      expect(readInstanceLock(lock)).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('runInstanceGuard：无冲突 ⇒ serve 并抢锁；探活命中别人 ⇒ 拒起（exit 非 0）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'instance-guard-'))
+    const lock = join(dir, LOCK_NAME)
+    const exits: number[] = []
+    const fetchEmpty = (async () =>
+      new Response('nope', { status: 503 })) as unknown as typeof fetch
+    try {
+      const guard = await runInstanceGuard({
+        ...identity,
+        lockPath: lock,
+        takeover: false,
+        env: {},
+        selfPid: process.pid,
+        ppid: 1,
+        exit: (code) => exits.push(code),
+        fetchFn: fetchEmpty,
+      })
+      expect(guard).toBe('fresh')
+      expect(readInstanceLock(lock)?.pid).toBe(process.pid)
+
+      const other = (async () =>
+        new Response(
+          JSON.stringify({ pid: 4242, bootId: 'other', codeHash: 'b'.repeat(64), uptimeSec: 10 }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as unknown as typeof fetch
+      removeInstanceLock(lock)
+      await runInstanceGuard({
+        ...identity,
+        lockPath: lock,
+        takeover: false,
+        env: {},
+        selfPid: process.pid,
+        ppid: 1,
+        exit: (code) => exits.push(code),
+        fetchFn: other,
+      })
+      expect(exits).toEqual([REFUSE_EXIT_CODE])
+      // 拒起路径不得写锁
+      expect(readInstanceLock(lock)).toBeNull()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
