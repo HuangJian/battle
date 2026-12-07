@@ -31,6 +31,7 @@ python -m remote.temp_submit \
 
 from __future__ import annotations
 
+import ast
 import base64
 import gzip
 import hashlib
@@ -41,6 +42,7 @@ import sys
 import tarfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from common.cli import house_parser, run_main
 from common.errors import ProtocolError
@@ -156,6 +158,11 @@ def build_manifest(args, inputs: list[dict], code_sha: str) -> dict:
         "artifacts": list(args.artifact or []),
         "timeout_sec": int(args.timeout or 1800),
     }
+    if args.script_paddle:
+        m["scripts"] = {"torch": args.script, "paddle": args.script_paddle}
+    else:
+        # 单版本（--allow-single）：明确声明只能在 torch 节点跑，hub 派发按能力过滤。
+        m["requires"] = ["torch"]
     return normalize_manifest(m)
 
 
@@ -238,6 +245,89 @@ def _split_script_argv(raw: list[str]) -> tuple[list[str], list[str]]:
     return raw[:i], raw[i + 1 :]
 
 
+#: 创建张量的 torch 工厂：没带 `device=` 时在 CUDA 上会与输入张量设备不一致。
+_TORCH_DEVICE_FACTORIES = frozenset({"arange", "full", "zeros", "ones", "tensor"})
+
+
+class ProbeWarning(NamedTuple):
+    """发布前预检的一条读数（结构化：测试用 `(code, line)` 判，不靠措辞）。"""
+
+    code: str  # "device" | "workers"
+    line: int
+    message: str
+
+
+class _ProbeLint(ast.NodeVisitor):
+    """发布前静态预检的 visitor（只收集警告，不拒绝发布）。
+
+    两类本轮踩过的坑：
+    1. `torch.arange/full/zeros/ones/tensor(...)` 没带 `device=`：goal/eval 首次上卡时
+       `Expected all tensors to be on the same device`。
+    2. `DataLoader(...)` 没启用 worker（缺省/0）：主进程逐样本 numpy→tensor，本机 CPU
+       冒烟看不出来，云机 T4×2 实测每 epoch 50s→30s。
+    `Dataset.__getitem__` 里的 `torch.tensor(int(...))` 是故意的 CPU 标量，跳过。
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.stack: list[str] = []
+        self.warnings: list[ProbeWarning] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        self.stack.append(node.name)
+        self.generic_visit(node)
+        self.stack.pop()
+
+    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+        self.stack.append(node.name)
+        self.generic_visit(node)
+        self.stack.pop()
+
+    def visit_Call(self, node: ast.Call) -> None:
+        fn = node.func
+        if (
+            isinstance(fn, ast.Attribute)
+            and isinstance(fn.value, ast.Name)
+            and fn.value.id == "torch"
+            and fn.attr in _TORCH_DEVICE_FACTORIES
+        ):
+            in_getitem = bool(self.stack) and self.stack[-1] == "__getitem__"
+            has_device = any(k.arg == "device" for k in node.keywords)
+            if not has_device and not (in_getitem and fn.attr == "tensor"):
+                self.warnings.append(
+                    ProbeWarning(
+                        "device",
+                        node.lineno,
+                        f"{self.name}:{node.lineno}: torch.{fn.attr}(...) 没带 device= "
+                        "——CUDA 上会与输入张量设备不一致",
+                    )
+                )
+        if isinstance(fn, ast.Name) and fn.id == "DataLoader":
+            kw = {k.arg: k.value for k in node.keywords if k.arg}
+            nw = kw.get("num_workers")
+            if nw is None or (isinstance(nw, ast.Constant) and nw.value == 0):
+                self.warnings.append(
+                    ProbeWarning(
+                        "workers",
+                        node.lineno,
+                        f"{self.name}:{node.lineno}: DataLoader 未启用多 worker"
+                        "（num_workers=0）——CUDA 上会卡在数据准备",
+                    )
+                )
+        self.generic_visit(node)
+
+
+def probe_script_warnings(path: Path) -> list[ProbeWarning]:
+    """发布前静态预检（2026-12-07；只警告，不拒绝）：抓设备/数据加载两类坑。"""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as e:
+        return [ProbeWarning("parse", 0, f"无法静态检查 {path.name}（{type(e).__name__}: {e}）")]
+    lint = _ProbeLint(path.name)
+    lint.visit(tree)
+    return lint.warnings
+
+
 def prepare_hub_paths(
     hub_root: str,
     hub_jsonl: str,
@@ -275,7 +365,12 @@ def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
                     help="hub 的 job 根目录（缺省 = tmp/_temp-jobs/remote-jobs；相对路径按仓库根解析）")
     ap.add_argument("--hub-jsonl", default=os.environ.get("NN_HUB_JSONL", ""),
                     help="hub 的 training_log.jsonl（缺省 = tmp/_temp-jobs/training_log.jsonl）")
-    ap.add_argument("--script", required=True, help="相对 nn-training 的脚本路径")
+    ap.add_argument("--script", required=True,
+                    help="torch 版脚本（相对 nn-training；旧单版本用法仍按 torch 记）")
+    ap.add_argument("--script-paddle", default="",
+                    help="paddle 版脚本（相对 nn-training）——双生必填；缺省时须显式 --allow-single")
+    ap.add_argument("--allow-single", action="store_true",
+                    help="逃生阀：允许只给 torch 单版本（该 job 只能被 torch 节点执行）")
     ap.add_argument("--argv", nargs="*", default=[],
                     help="`--argv` 之后的所有 token 原样交给脚本（硬分隔符；含同名旗标）")
     ap.add_argument("--input", action="append", default=[],
@@ -306,7 +401,28 @@ def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
             items.append((src, mount or src))
         for pat in args.artifact:
             _script_rel_path(pat, "--artifact")
+        # 双生强制（2026-12-07）：缺 paddle 版拒绝发布；`--allow-single` 是**显式逃生阀**
+        # （本轮 P1c 的临时例外：goal 三个任务要带 device 修复重交，但 P1c 还没有 paddle 版）。
+        if not args.script_paddle and not args.allow_single:
+            raise SystemExit(
+                "必须同时提供 --script-paddle（torch/paddle 双生）；"
+                "确需单版本请显式加 --allow-single（该 job 只能被 torch 节点执行）"
+            )
         _script_rel_path(args.script, "--script")
+        targets = [(args.script, "--script")]
+        if args.script_paddle:
+            _script_rel_path(args.script_paddle, "--script-paddle")
+            targets.append((args.script_paddle, "--script-paddle"))
+        # 「未提供双生版本禁止发布」（2026-12-07 用户口径）：两个文件都必须真的存在，
+        # 光有 argv 不算——节点按 backend 选中的那一份会在 code.zip 里找不到。
+        for rel, flag in targets:
+            if not (NN_ROOT / rel).is_file():
+                raise SystemExit(f"{flag} 脚本不存在（相对 nn-training）: {rel}")
+        # 发布前静态预检（只警告）：设备创建与 DataLoader worker 两类累计坑。
+        for rel in (args.script, args.script_paddle):
+            if rel:
+                for w in probe_script_warnings(NN_ROOT / rel):
+                    _log(f"WARN 发布前预检：{w.message}")
     except ProtocolError as e:
         raise SystemExit(str(e)) from None
 
@@ -327,6 +443,7 @@ def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
             inputs_tar_gz=tar_gz,
         ),
         rerun=bool(args.rerun),
+        allow_single=bool(args.allow_single),
     )
     jid = pub["jid"]
     rec_dir = records_dir / jid

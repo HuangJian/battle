@@ -38,11 +38,13 @@ remote.worker._request` 从此不再影响任何东西（`tests/remote/test_job_
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import common.env_probe as env_probe
@@ -51,7 +53,9 @@ from common.logutil import tag_logger
 from common.ports import PortPair, WirePort
 from common.protocol import (
     ADMIN_WORKER_PREFETCH_PATH,
+    CAP_PADDLE,
     CAP_REPLAY_CORPUS,
+    CAP_TORCH,
     CLAIM_MODE_BACKUP,
     CLAIM_MODE_EXCLUSIVE,
     CLAIM_MODES,
@@ -552,6 +556,24 @@ class AcquireSpec:
     log: Any = None
 
 
+@lru_cache(maxsize=1)
+def runtime_caps() -> tuple[str, ...]:
+    """本进程能跑的运行时能力（2026-12-07）：replay + 实际装了的 torch/paddle。
+
+    `find_spec` **不 import**（两个框架的 import 都贵）；`lru_cache` 缓存一次（不引入
+    模块级可变全局——`test_job_lifecycle_split` 钉住本模块零 `global`）。
+    空表 = 旧 worker 形状；hub 的 `requires` 闸会 fail-closed（缺能力就领不到）。
+    """
+    caps = [CAP_REPLAY_CORPUS]
+    for name, cap in (("torch", CAP_TORCH), ("paddle", CAP_PADDLE)):
+        try:
+            if importlib.util.find_spec(name) is not None:
+                caps.append(cap)
+        except (ImportError, ValueError):
+            pass
+    return tuple(caps)
+
+
 def acquire_job(spec: AcquireSpec) -> dict | None:
     """job 边界的取活三件套：`peek → priority → claim`（§2.3 / §2.6）。
 
@@ -581,7 +603,7 @@ def acquire_job(spec: AcquireSpec) -> dict | None:
     role, accept, depth = spec.role, spec.accept, spec.depth
     on_drop, capabilities, log = spec.on_drop, spec.capabilities, spec.log
     if capabilities is None:
-        capabilities = [CAP_REPLAY_CORPUS]
+        capabilities = list(runtime_caps())
     peeked = (LIFE.peek_jobs or peek_jobs)(
         base_url,
         token,
@@ -988,6 +1010,32 @@ def heartbeat(base_url: str, token: str, jid: str, lease_token: str = "") -> Non
         # 心跳失败不致命（下一次再续），但连续失败 = 租约在走向过期：那是「活干完了 hub 却
         # 把活派给别人」的前兆，必须看得见。周期 60s，一条/分钟，不构成刷屏。
         _log(f"job {jid}: 续租心跳失败（{e!r}）—— 租约仍在倒计时，下一个心跳再试")
+
+
+def post_job_log(base_url: str, token: str, jid: str, lease_token: str, tail: str) -> bool:
+    """运行中日志尾回传（`POST /jobs/{id}/log`；2026-12-07 用户口径：临时 job 强制回传日志）。
+
+    best-effort：失败吞掉（下一拍再传），**绝不**影响脚本执行或租约。`tail` 只送最后
+    200 行（`script_job.LOG_TAIL_LINES`），hub 侧另有 body 上限。
+    """
+    try:
+        status, _ = (LIFE.wire or WIRE).request(
+            WireRequest(
+                base_url,
+                token,
+                f"/jobs/{jid}/log",
+                timeout=5.0,
+                method="POST",
+                data=json.dumps({"tail": tail}, ensure_ascii=False).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    **({} if not lease_token else {"X-Lease-Token": lease_token}),
+                },
+            )
+        )
+    except NET_ERRORS:
+        return False
+    return status == 200
 
 
 @dataclass(frozen=True)

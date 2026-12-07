@@ -9,6 +9,7 @@
     "hub/admin.py": 1,
     "hub/http_face.py": 1,
     "remote/rollout_relay.py": 6,
+    "remote/script_job.py": 1,
     "trainer/queue_local.py": 1
   }
 }

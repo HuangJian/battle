@@ -93,7 +93,7 @@ export async function fetchTempJobs(): Promise<TempJobsView> {
 export interface TempJobLogView {
   jid: string
   log: string
-  source: 'local' | 'result' | 'none'
+  source: 'local' | 'live' | 'result' | 'none'
   message: string
 }
 

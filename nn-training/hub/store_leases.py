@@ -218,6 +218,8 @@ class LeaseBook:
         #: 认领闸要判「这份活是不是 replay」——manifest 在盘上，每拍每候选重读是白烧 IO。
         #: 失效点与 `_roles`/`_kinds` 同（`publish` 重发覆盖 manifest）。
         self._fmts: dict[str, str] = {}
+        #: 运行时需求缓存（2026-12-07）：script job 的 `manifest.requires`（torch/paddle）。
+        self._requires: dict[str, tuple[str, ...]] = {}
         self._role_lock = Lock()
         #: ★M5：`job_id -> 最近一次进度信号（`POST /jobs/{id}/epoch`）时刻`。
         #: 为什么 BC 要一条**独立于心跳**的活性信号：bc 作业是小时级长跑，心跳只证明
@@ -242,6 +244,7 @@ class LeaseBook:
             self._roles.pop(job_id, None)
             self._kinds.pop(job_id, None)
             self._fmts.pop(job_id, None)  # 同理由：新的 manifest 可能换了 corpus_fmt
+            self._requires.pop(job_id, None)
         self._last_progress.pop(job_id, None)
 
     def clear_backup(self, job_id: str) -> None:
@@ -522,6 +525,22 @@ class LeaseBook:
             self._kinds[job_id] = kind
         return kind
 
+    def job_requires(self, job_id: str) -> tuple[str, ...]:
+        """script job 的运行时需求（`manifest.requires`；读不到/旧 job ⇒ 空 = 谁都能领）。"""
+        with self._role_lock:
+            cached = self._requires.get(job_id)
+        if cached is not None:
+            return cached
+        try:
+            man = json.loads((self._job_dir(job_id) / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ()
+        req = man.get("requires") if isinstance(man, dict) else None
+        out = tuple(str(x) for x in req) if isinstance(req, list) else ()
+        with self._role_lock:
+            self._requires[job_id] = out
+        return out
+
     def job_corpus_fmt(self, job_id: str) -> str:
         """job 的语料格式（`manifest.corpus_fmt`；读不到/旧 job ⇒ `"full"`）。
 
@@ -732,6 +751,14 @@ class LeaseBook:
                 capabilities or ()
             ):
                 return False, "", "no_replay_corpus"
+            # 运行时能力闸（2026-12-07）：script 的 `requires`（torch/paddle）必须被
+            # claimer 自报的能力覆盖——否则 torch 脚本会被纯 Paddle 机领走、`import torch`
+            # 当场炸。旧 job 没有 requires ⇒ 空，行为不变。
+            requires = self.job_requires(job_id)
+            if requires:
+                missing = [r for r in requires if r not in set(capabilities or ())]
+                if missing:
+                    return False, "", f"missing_runtime:{','.join(missing)}"
             now = self._clock()
             if mode == CLAIM_MODE_BACKUP:
                 if self.job_kind(job_id) in BOTH_ROLE_KINDS:

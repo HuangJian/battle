@@ -386,7 +386,13 @@ from common.scheduling import (
     CAP_OFFLINE_PUSH as CAP_OFFLINE_PUSH,
 )
 from common.scheduling import (
+    CAP_PADDLE as CAP_PADDLE,
+)
+from common.scheduling import (
     CAP_REPLAY_CORPUS as CAP_REPLAY_CORPUS,
+)
+from common.scheduling import (
+    CAP_TORCH as CAP_TORCH,
 )
 from common.scheduling import (
     CLAIM_MODE_BACKUP as CLAIM_MODE_BACKUP,

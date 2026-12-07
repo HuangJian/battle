@@ -63,6 +63,7 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 - **永不 `git push`** · git 路径不含 `..` · 不给 git 命令接 `2>/dev/null` · 不用 `||` 串两个 git 写 · 改名/删除用 `mv`/`rm`（**非** `git mv`/`git rm`）。
 - **Never start the dev server / 开浏览器**验证改动（UI 例外 → details §5.5）。
 - **训练操作唯一入口 = 控制台**（`bun run dashboard` :8900）或同源 API；绕过 = 漏课程开关 / 暂停解禁 / hub 三件套。
+- **临时任务发布清单**：runtime 刷新 / 双生 / CUDA smoke / 日志 / 状态 → details §5.17。
 - **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」；**本机无 GPU ⇒ agent 不得开本机 worker**（本机 worker 只能由人启动，细则 → details §5.14），**永不**就地降级。
 - **NN 训练禁裸 `python`**：无头 → `bun dashboard/src/launch/cli.ts --script <x>.py`；其余 → 控制台（分流细则 → details §5.6）。
 - **训练超 10 分钟必须转云**：本机只跑短冒烟；实际超时立刻杀进程、自动转同一任务的云 job（`--remote`），不得挂机等完。→ details §5.16。

@@ -62,6 +62,7 @@ from remote.download import (
 )
 from remote.job_fs import _persist_result
 from remote.job_lifecycle import heartbeat as _heartbeat
+from remote.job_lifecycle import post_job_log as _post_job_log
 from remote.job_spec import BcJobSpec
 from remote.wire import _wire_block
 from worker.iter_rollout import RoundContext, resolve_bun
@@ -131,6 +132,24 @@ class JobState:
     ts_code_hit: bool = False
 
 
+def backend_accepts(backend: str, manifest: dict) -> bool:
+    """该训练后端是否允许执行这份 manifest（纯函数；`precheck_job` 的唯一判据）。
+
+    先看 `requires`（torch/paddle）：不匹配即拒（hub 的 claim 闸是第一道，这里是节点侧
+    兜底）。Paddle 后端再按 kind：只跑 `ppo` / `bc`，以及**带 paddle 双生脚本**
+    （`scripts.paddle`）的 `script`；旧单脚本 script job 没有这个键 ⇒ 拒收。
+    """
+    req = set(manifest.get("requires") or ())
+    if req and backend not in req:
+        return False
+    if backend != "paddle":
+        return True
+    kind = str(manifest.get("kind") or "")
+    if kind in ("ppo", "bc"):
+        return True
+    return kind == KIND_SCRIPT and bool((manifest.get("scripts") or {}).get("paddle"))
+
+
 def precheck_job(st: JobState, *, resolve_backend) -> dict | None:
     """离线腿拒收 / 后端解析 / 结果复用 / bun 能力自检——全部在**任何下载之前**。"""
     jid, manifest, log = st.jid, st.manifest, st.log
@@ -154,10 +173,11 @@ def precheck_job(st: JobState, *, resolve_backend) -> dict | None:
     # "No module named torch"。载荷是**入参**（`--backend` 一路传下来）；空串 = auto
     # （看本机，torch 优先，逐字节旧行为）。
     st.backend = resolve_backend(st.backend)
-    if st.backend == "paddle" and str(manifest["kind"]) not in ("ppo", "bc"):
+    kind = str(manifest["kind"])
+    if not backend_accepts(st.backend, manifest):
         raise ProtocolError(
-            f"job {jid}: 本 worker 是 Paddle 后端，只跑 kind=ppo/bc；这份活是 "
-            f"kind={manifest['kind']}——拒收（节点侧 rollout 仍是 torch/bun 语义）"
+            f"job {jid}: 本 worker 是 Paddle 后端，只跑 kind=ppo/bc 或带 paddle 双生脚本的 "
+            f"kind=script；这份活是 kind={kind}——拒收（节点侧 rollout 仍是 torch/bun 语义）"
         )
 
     # ---- 结果复用（2026-09-05）：上次已算完但回传失败 → 本地缓存直接重传，不重算 PPO ----
@@ -319,6 +339,9 @@ def script_or_none(st: JobState, *, run_script) -> dict | None:
     def beat() -> None:
         _heartbeat(base_url, token, jid, lease)
 
+    def push_log(tail: str) -> bool:
+        return _post_job_log(base_url, token, jid, lease, tail)
+
     result: dict | None = run_script(
         ScriptJobSpec(
             jid=jid,
@@ -328,6 +351,7 @@ def script_or_none(st: JobState, *, run_script) -> dict | None:
             torch_threads=st.torch_threads,
             backend=st.backend,
             beat=beat,
+            log_push=push_log,
             log=st.log,
         )
     )

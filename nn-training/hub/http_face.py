@@ -309,6 +309,7 @@ GET_ROUTES: tuple[Route, ...] = (
     Route("job_suffix", "/code", "_get_code"),
     Route("job_suffix", "/blob", "_get_blob"),
     Route("job_suffix", "/status", "_get_status"),
+    Route("job_suffix", "/log", "_get_log"),
     Route("job_suffix", "/result", "_get_result"),
     Route("job_contains", "/epoch-weights/", "_get_bc_epoch_weights"),
     Route("job_suffix", "/resume", "_get_bc_resume"),
@@ -326,6 +327,7 @@ POST_ROUTES: tuple[Route, ...] = (
     Route("job_suffix", "/abandon", "_post_abandon"),
     Route("job_suffix", "/release", "_post_release"),
     Route("job_suffix", "/fail", "_post_fail"),
+    Route("job_suffix", "/log", "_post_log"),
     Route("job_suffix", "/result", "_post_result"),
     Route("job_suffix", "/epoch", "_post_bc_epoch"),
     # 优雅自退（同上 §6.3）：一键重启的「停旧」，比 SIGTERM 少一个锁交接窗口。

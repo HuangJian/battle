@@ -81,7 +81,9 @@ def test_cli_rejects_unsafe_input_path(tmp_path):
     with pytest.raises(SystemExit):
         temp_submit.main(
             ["--hub-root", str(tmp_path), "--hub-jsonl", str(tmp_path / "j.jsonl"),
-             "--script", "probes/x.py", "--input", "../outside"]
+             "--script", "probes/p1_goal_head.py",
+             "--script-paddle", "probes/p1_goal_head.py",
+             "--input", "../outside"]
         )
 
 
@@ -107,7 +109,8 @@ def test_argv_is_verbatim_after_delimiter(tmp_path):
         [
             "--hub-root", str(tmp_path / "jobs"),
             "--hub-jsonl", str(tmp_path / "log.jsonl"),
-            "--script", "probes/x.py",
+            "--script", "probes/p1c_v2_goal_action.py",
+            "--script-paddle", "probes/p1_goal_head.py",
             "--timeout", "600",
             "--argv", "--seed", "7", "--timeout", "5", "--out", "tmp/o",
         ],
@@ -123,7 +126,7 @@ def test_argv_is_verbatim_after_delimiter(tmp_path):
     rec = json.loads(
         (tmp_path / "temp-root" / "records" / f"{man['job_id']}.json").read_text(encoding="utf-8")
     )
-    assert rec["script"] == "probes/x.py"
+    assert rec["script"] == "probes/p1c_v2_goal_action.py"
     assert not (temp_submit.TEMP_JOBS_DIR / f"{man['job_id']}.json").exists()
 
 
@@ -171,6 +174,7 @@ def test_publish_script_job_idempotent(tmp_path):
             "commit": "dirty",
             "seed": "20261207",
             "script": "probes/x.py",
+            "scripts": {"torch": "probes/x.py", "paddle": "probes/x_paddle.py"},
             "argv": ["--limit", "2"],
             "inputs": [],
             "artifacts": ["tmp/x/report.json"],
@@ -180,8 +184,9 @@ def test_publish_script_job_idempotent(tmp_path):
     )
     r1 = publish_script_job(spec)
     jid = r1["jid"]
+    twin = {"torch": "probes/x.py", "paddle": "probes/x_paddle.py"}
     assert jid == script_job_id("probes/x.py", ["--limit", "2"], [],
-                               r1["code_sha256"], "20261207")
+                               r1["code_sha256"], "20261207", twin)
     jd = job_root / jid
     assert (jd / "payload.zip").exists() and (jd / "manifest.json").exists()
     assert (jd / "code.zip").read_bytes() == code_zip
@@ -195,6 +200,276 @@ def test_publish_script_job_idempotent(tmp_path):
     assert r2["jid"] == jid
     assert (jd / "payload.zip").read_bytes() == p1
     assert _net_state(jsonl, jid) == "job_pending"
+
+
+def test_script_payload_shared_by_same_inputs(tmp_path):
+    """同语料、不同 argv 的 job 必须共享同一个 `payload_sha256`（worker 缓存才能命中）。
+
+    回归（2026-12-07）：payload.zip 里曾塞含 job_id/argv 的 manifest 副本 ⇒ 6 个只差
+    `--out/--seed` 的 job 得到 6 个不同 sha，同一份 34MB 语料被重复传输 6 次。
+    """
+    inputs_tar = b"\x1f\x8b\x08\x00" + b"same-corpus" * 100
+    digest = hashlib.sha256(inputs_tar).hexdigest()
+    code_zip = b"PK\x05\x06" + b"\x00" * 18
+
+    def _publish(argv: list[str]) -> dict:
+        return publish_script_job(
+            ScriptPublishSpec(
+                job_root=tmp_path / "jobs",
+                jsonl_path=tmp_path / "training_log.jsonl",
+                manifest={
+                    "proto": 1,
+                    "kind": "script",
+                    "commit": "dirty",
+                    "seed": "20261207",
+                    "script": "probes/x.py",
+                    "scripts": {"torch": "probes/x.py", "paddle": "probes/x_paddle.py"},
+                    "argv": argv,
+                    "inputs": [
+                        {"src": "tmp/corpus", "mount": "tmp/corpus",
+                         "sha256": digest, "bytes": len(inputs_tar)}
+                    ],
+                    "artifacts": [],
+                    "timeout_sec": 60,
+                },
+                code_zip=code_zip,
+                inputs_tar_gz=inputs_tar,
+            )
+        )
+
+    a = _publish(["--out", "tmp/a"])
+    b = _publish(["--out", "tmp/b"])
+    assert a["jid"] != b["jid"]
+    assert a["payload_sha256"] == b["payload_sha256"]
+    with zipfile.ZipFile(tmp_path / "jobs" / a["jid"] / "payload.zip") as zf:
+        assert zf.namelist() == ["inputs.tar.gz"]
+
+
+def test_code_zip_cache_shared_across_script_jobs(tmp_path):
+    """同 code_sha 的第二个 script job 不再下载 code.zip（`code_nbytes=0`）。
+
+    回归（2026-12-07）：code.zip 原先每 job 重下（v1 的已知边界），6 个同代码 job
+    白传 6 份；现在按 `code_sha256` 内容寻址，同一 worker 上只下一次。
+    """
+    from hub.server import JobStore, make_server
+    from remote.download import PayloadAsk, ensure_script_payload
+    from tests.helpers.http_server import serve_fast
+
+    inputs_tar = b"\x1f\x8b\x08\x00" + b"corpus" * 50
+    digest = hashlib.sha256(inputs_tar).hexdigest()
+    code_zip = b"PK\x05\x06" + b"\x00" * 18
+    job_root = tmp_path / "jobs"
+    jsonl = tmp_path / "training_log.jsonl"
+
+    def _publish(argv: list[str]) -> dict:
+        return publish_script_job(
+            ScriptPublishSpec(
+                job_root=job_root,
+                jsonl_path=jsonl,
+                manifest={
+                    "proto": 1,
+                    "kind": "script",
+                    "commit": "dirty",
+                    "seed": "20261207",
+                    "script": "probes/x.py",
+                    "scripts": {"torch": "probes/x.py", "paddle": "probes/x_paddle.py"},
+                    "argv": argv,
+                    "inputs": [
+                        {"src": "tmp/corpus", "mount": "tmp/corpus",
+                         "sha256": digest, "bytes": len(inputs_tar)}
+                    ],
+                    "artifacts": [],
+                    "timeout_sec": 60,
+                },
+                code_zip=code_zip,
+                inputs_tar_gz=inputs_tar,
+            )
+        )
+
+    a = _publish(["--out", "tmp/a"])
+    b = _publish(["--out", "tmp/b"])
+    assert a["code_sha256"] == b["code_sha256"]
+    srv = make_server(JobStore(job_root, jsonl), 0, "tok", host="127.0.0.1")
+    th = serve_fast(srv)
+    th.start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        work = tmp_path / "work"
+        r1 = ensure_script_payload(
+            PayloadAsk(
+                base_url=base, token="tok", jid=a["jid"],
+                manifest=a["manifest"], work_dir=work,
+            )
+        )
+        r2 = ensure_script_payload(
+            PayloadAsk(
+                base_url=base, token="tok", jid=b["jid"],
+                manifest=b["manifest"], work_dir=work,
+            )
+        )
+        assert r1.code_nbytes > 0
+        assert r2.code_nbytes == 0, "第二个 job 必须从 code_zip_cache 取（零下载）"
+        assert r1.from_cache is False and r2.from_cache is True
+        assert (work / "code_zip_cache" / a["code_sha256"]).is_file()
+    finally:
+        srv.shutdown()
+        th.join(timeout=5)
+
+
+def test_publish_requires_dual_scripts(tmp_path):
+    """未提供双生版本禁止发布（2026-12-07 用户口径）。"""
+    with pytest.raises(ProtocolError, match="双生"):
+        publish_script_job(
+            ScriptPublishSpec(
+                job_root=tmp_path / "jobs",
+                jsonl_path=tmp_path / "training_log.jsonl",
+                manifest={
+                    "proto": 1,
+                    "kind": "script",
+                    "commit": "dirty",
+                    "seed": "20261207",
+                    "script": "probes/x.py",
+                    "argv": [],
+                    "inputs": [],
+                    "artifacts": [],
+                    "timeout_sec": 60,
+                },
+                code_zip=b"PK\x05\x06" + b"\x00" * 18,
+            )
+        )
+
+
+def test_publish_allows_single_script_with_explicit_flag(tmp_path):
+    """`--allow-single` 是显式逃生阀：无 scripts 的 manifest 只有它能在发布端放行。"""
+    r = publish_script_job(
+        ScriptPublishSpec(
+            job_root=tmp_path / "jobs",
+            jsonl_path=tmp_path / "training_log.jsonl",
+            manifest={
+                "proto": 1,
+                "kind": "script",
+                "commit": "dirty",
+                "seed": "20261207",
+                "script": "probes/x.py",
+                "argv": [],
+                "inputs": [],
+                "artifacts": [],
+                "timeout_sec": 60,
+            },
+            code_zip=b"PK\x05\x06" + b"\x00" * 18,
+        ),
+        allow_single=True,
+    )
+    assert r["jid"]
+    man = json.loads(
+        (tmp_path / "jobs" / r["jid"] / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert man.get("scripts") is None
+
+
+def test_cli_single_script_requires_allow_single(tmp_path):
+    """CLI：缺 `--script-paddle` 必须显式 `--allow-single`，否则拒发。"""
+    base = [
+        "--hub-root", str(tmp_path / "jobs"),
+        "--hub-jsonl", str(tmp_path / "log.jsonl"),
+        "--script", "probes/p1_goal_head.py",
+        "--timeout", "60",
+    ]
+    with pytest.raises(SystemExit):
+        temp_submit.main(base, temp_root=tmp_path / "t1")
+    assert temp_submit.main([*base, "--allow-single"], temp_root=tmp_path / "t2") == 0
+    assert list((tmp_path / "t2" / "records").glob("*.json"))
+
+
+def test_probe_script_warnings_flag_device_and_workers(tmp_path):
+    """发布前 AST 预检：缺 device= / num_workers=0 警告；__getitem__ 的 CPU 标量豁免。"""
+    p = tmp_path / "probe.py"
+    p.write_text(
+        "import torch\n"
+        "from torch.utils.data import DataLoader\n"
+        "def f(cells):\n"
+        "    return torch.arange(3)\n"
+        "def g(ds):\n"
+        "    return DataLoader(ds, batch_size=2)\n"
+        "class D:\n"
+        "    def __getitem__(self, i):\n"
+        "        return torch.tensor(i)\n",
+        encoding="utf-8",
+    )
+    ws = temp_submit.probe_script_warnings(p)
+    assert [(w.code, w.line) for w in ws] == [("device", 4), ("workers", 6)]
+    # __getitem__ 里的 CPU 标量不产生 device 警告
+    assert all(w.code != "device" or w.line != 9 for w in ws)
+
+    good = tmp_path / "good.py"
+    good.write_text(
+        "import torch\n"
+        "from torch.utils.data import DataLoader\n"
+        "def f(cells):\n"
+        "    return torch.arange(3, device=cells.device)\n"
+        "def g(ds):\n"
+        "    return DataLoader(ds, batch_size=2, num_workers=3)\n",
+        encoding="utf-8",
+    )
+    assert temp_submit.probe_script_warnings(good) == []
+
+
+def test_backend_accepts_script_only_with_paddle_twin():
+    """Paddle 后端只接受带 `scripts.paddle` 的 script；旧单脚本 job 仍拒收。"""
+    from remote.job_shell import backend_accepts
+
+    assert backend_accepts("torch", {"kind": "script"})
+    assert not backend_accepts("paddle", {"kind": "script"})
+    assert not backend_accepts("paddle", {"kind": "script", "scripts": {"torch": "a.py"}})
+    assert backend_accepts("paddle", {"kind": "script", "scripts": {"paddle": "b.py"}})
+    assert backend_accepts("paddle", {"kind": "ppo"})
+    # requires 是节点侧第二道闸（hub 的 claim 闸是第一道）
+    assert not backend_accepts("paddle", {"kind": "script", "requires": ["torch"]})
+    assert not backend_accepts("torch", {"kind": "script", "requires": ["paddle"]})
+
+
+def test_script_job_selects_runtime(tmp_path):
+    """同一个 job 的两份实现：节点按 backend 选 torch / paddle 那份执行。"""
+    jid = "abcdabcdabcdabcd"
+    jd = tmp_path / jid
+    jd.mkdir()
+    with zipfile.ZipFile(jd / "code.zip", "w") as zf:
+        for name, tag in (
+            ("probes/twin_torch.py", "torch"),
+            ("probes/twin_paddle.py", "paddle"),
+        ):
+            zf.writestr(
+                name,
+                "import os, pathlib\n"
+                "p = pathlib.Path(os.environ['NN_RUN_ROOT']) / 'tmp' / 'out'\n"
+                "p.mkdir(parents=True, exist_ok=True)\n"
+                f"(p / 'r.txt').write_text({tag!r})\n",
+            )
+    man = normalize_manifest(
+        {
+            "proto": 1,
+            "kind": "script",
+            "job_id": jid,
+            "runId": f"temp-{jid}",
+            "it": 0,
+            "commit": "dirty",
+            "code_sha256": hashlib.sha256((jd / "code.zip").read_bytes()).hexdigest(),
+            "payload_sha256": "f" * 64,
+            "seed": "20261207",
+            "script": "probes/twin_torch.py",
+            "scripts": {"torch": "probes/twin_torch.py", "paddle": "probes/twin_paddle.py"},
+            "argv": [],
+            "timeout_sec": 60,
+        }
+    )
+    logs: list[str] = []
+    for backend in ("torch", "paddle"):
+        res = run_script_job(
+            ScriptJobSpec(jid=jid, manifest=man, job_dir=jd, backend=backend, log=logs.append)
+        )
+        assert res["exit_code"] == 0
+        assert res["runtime"] == backend
+        assert (jd / "tmp" / "out" / "r.txt").read_text(encoding="utf-8") == backend
 
 
 # ---------------------------------------------------------------- 取活优先级（D4）
@@ -316,6 +591,7 @@ def test_publish_after_completion_is_a_noop_unless_rerun(tmp_path):
             "commit": "dirty",
             "seed": "20261207",
             "script": "probes/x.py",
+            "scripts": {"torch": "probes/x.py", "paddle": "probes/x_paddle.py"},
             "argv": [],
             "inputs": [],
             "artifacts": [],
@@ -367,6 +643,33 @@ def test_script_job_beats_while_running(tmp_path):
     assert res["exit_code"] == 0
     assert len(beats) >= 3, f"心跳太少：{beats}"
     assert beats[0] < 0.5, f"首个心跳必须立刻打（claim 后无宽限）：{beats}"
+
+
+def test_script_job_pushes_live_log(tmp_path):
+    """运行中/结束时强制回传日志尾（2026-12-07 用户口径）。"""
+    jd, man = _mk_job(
+        tmp_path,
+        "import time\n"
+        "print('hello-from-script', flush=True)\n"
+        "time.sleep(0.9)\n"
+        "print('bye-from-script', flush=True)\n",
+        [],
+        jid="1111222233334444",
+    )
+    pushed: list[str] = []
+    res = run_script_job(
+        ScriptJobSpec(
+            jid=man["job_id"],
+            manifest=man,
+            job_dir=jd,
+            log_push=lambda tail: pushed.append(tail) or True,
+            log_push_sec=0.3,
+        )
+    )
+    assert res["exit_code"] == 0
+    assert pushed, "运行中一次都没推送日志"
+    assert any(line == "hello-from-script" for t in pushed for line in t.splitlines())
+    assert res["log"]["tail"].splitlines()[-1] == "bye-from-script"
 
 
 def test_script_job_survives_a_failing_beat(tmp_path):

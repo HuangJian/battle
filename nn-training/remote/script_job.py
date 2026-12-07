@@ -45,6 +45,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import zipfile
 from collections.abc import Callable, Sequence
@@ -69,6 +70,9 @@ ARTIFACT_FILE_MAX = 2 * 1024 * 1024
 ARTIFACT_MAX_FILES = 200
 #: 日志尾回传的行数。
 LOG_TAIL_LINES = 200
+#: 运行中日志回传周期（秒）。2026-12-07 用户口径：临时 job 强制回传日志——不依赖
+#: `--follow`，运行中就能在控制台看到进度；15s 对 26 分钟的 job 足够密，又不刷传输。
+LOG_PUSH_SEC = 15.0
 #: 心跳周期（秒）。`CLAIM_TTL_SEC = 300` ⇒ 30s 给 10 次失败余量；`HEARTBEAT_SEC = 60` 是
 #: PPO/iter 那条 `job_round` 心线程的节奏，这里取一半：一次性脚本没有轮边界，宁可密一点。
 BEAT_SEC = 30.0
@@ -97,6 +101,10 @@ class ScriptJobSpec:
     beat: Callable[[], None] | None = None
     #: 心跳周期（秒）；单测可压到 0.3。
     beat_sec: float = BEAT_SEC
+    #: 运行中日志尾回传端口（2026-12-07）：每 `log_push_sec` 调一次 `log_push(tail)`；
+    #: None = 不上报（旧宿主/单测）。失败由宿主自己吞（不阻塞脚本）。
+    log_push: Callable[[str], bool] | None = None
+    log_push_sec: float = LOG_PUSH_SEC
     #: 日志出口；None = 不出声（执行器自己的进展写进 job 目录的 `run.log`）。
     log: Callable[[str], None] | None = None
 
@@ -302,7 +310,20 @@ def _prepare_run_root(
         _materialize_mounts(cache, run_root, [str(i.get("mount") or "") for i in inputs], spec)
 
     # ---- 脚本与 import 闭包自检 ----
-    script_rel = str(manifest["script"])
+    # 双生脚本（2026-12-07）：节点按自己解析出的 backend 选一份；旧 manifest 没有
+    # `scripts` ⇒ 按 `script` 单版本执行（向后兼容）。有 `scripts` 但缺当前 runtime
+    # 视为manifest 不自洽——响亮拒收，不悄悄退回另一份实现。
+    runtime = "paddle" if str(spec.backend) == "paddle" else "torch"
+    scripts = manifest.get("scripts") or {}
+    if scripts:
+        script_rel = str(scripts.get(runtime) or "")
+        if not script_rel:
+            raise ProtocolError(
+                f"job {jid}: 双生 manifest 缺 {runtime} 实现（有 {sorted(scripts)}）——拒收"
+            )
+    else:
+        script_rel = str(manifest["script"])
+    _say(spec, f"job {jid}: runtime={runtime} script={script_rel}")
     script_path = code_dir / script_rel
     if not script_path.is_file():
         raise ProtocolError(
@@ -364,7 +385,11 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
     exit_code = -9
     beats = 0
     beat_fails = 0
-    _say(spec, f"job {jid}: exec {' '.join(cmd)} (cwd={code_dir}, timeout={timeout_sec}s)")
+    _say(
+        spec,
+        f"job {jid}: exec [runtime={'paddle' if str(spec.backend) == 'paddle' else 'torch'}] "
+        f"{' '.join(cmd)} (cwd={code_dir}, timeout={timeout_sec}s)",
+    )
 
     def _beat(now: float) -> float:
         """打一次心跳；返回下一次该打的时刻。失败**不致命**（下一次再续，TTL 有 10 次余量）。"""
@@ -379,6 +404,29 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
             if beat_fails == 1:  # 一条/任务：连续失败才是租约要掉的前兆
                 _say(spec, f"job {jid}: 续租心跳失败（{type(e).__name__}: {e}）——下一个心跳再试")
         return now + max(0.05, spec.beat_sec)
+
+    # 运行中日志尾回传（2026-12-07 用户口径：强制回传，不依赖 --follow）：
+    # 后台线程每 `log_push_sec` 读 log.txt 尾（200 行）经注入端口推给 hub；失败静默，
+    # 下一拍再传。进程结束后停线程并**最后再推一次**（含退出前的输出）。
+    push_stop = threading.Event()
+    push_thread: threading.Thread | None = None
+    push_fn = spec.log_push
+    if push_fn is not None:
+
+        def _push_loop() -> None:
+            while not push_stop.wait(max(0.2, float(spec.log_push_sec))):
+                try:
+                    tail_now, _n, _t = _read_tail(log_path, LOG_TAIL_LINES)
+                except OSError:
+                    continue
+                if tail_now:
+                    try:
+                        push_fn(tail_now)
+                    except _BEAT_ERRORS:
+                        pass
+
+        push_thread = threading.Thread(target=_push_loop, daemon=True, name="script-log-push")
+        push_thread.start()
 
     # 日志以**二进制**落盘（不涉 locale/编码假设，回传时再按 utf-8 读尾）。
     with log_path.open("wb") as log_fh:
@@ -411,8 +459,16 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
                 timeout = True
                 break
             time.sleep(0.5)
+    push_stop.set()
+    if push_thread is not None:
+        push_thread.join(timeout=2)
     duration = round(time.time() - started, 3)
     tail, nlines, truncated = _read_tail(log_path, LOG_TAIL_LINES)
+    if push_fn is not None and tail:
+        try:
+            push_fn(tail)
+        except _BEAT_ERRORS:
+            pass
     _say(
         spec,
         f"job {jid}: exit={exit_code} timeout={timeout} {duration:.1f}s "
@@ -428,6 +484,7 @@ def run_script_job(spec: ScriptJobSpec) -> dict:
         "exit_code": exit_code,
         "duration_sec": duration,
         "timeout": timeout,
+        "runtime": "paddle" if str(spec.backend) == "paddle" else "torch",
         "log": {"tail": tail, "lines": nlines, "truncated": truncated},
         "artifacts": [
             {"path": p, "sha256": s, "bytes": b} for p, s, b in arts

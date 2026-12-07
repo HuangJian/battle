@@ -317,6 +317,21 @@ export async function hubJobStatus(
   return typeof legacy === 'string' ? legacy : null
 }
 
+/** 读一个**运行中** job 的日志尾（`GET /jobs/{id}/log`；2026-12-07 强制回传）。
+ *
+ *  worker 每 15s 把 `log.txt` 尾（200 行）推到 hub；排队/旧 hub 没有这个端点 ⇒ 空串
+ *  （调用方再回落 `/result` 的 `log.tail`，不伪造）。 */
+export async function hubJobLiveLog(url: string, token: string, jobId: string): Promise<string> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/log`,
+    token,
+    HUB_PROBE_TIMEOUT_MS,
+  )
+  const tail = (body as { tail?: unknown } | null)?.tail
+  return typeof tail === 'string' ? tail : ''
+}
+
 /** 读一个**已完成** job 的 result 里的日志尾（`GET /jobs/{id}/result` 的 `log.tail`）。
  *
  *  用途：提交时没加 `--follow` 的临时任务，完成后也能在控制台看日志（200 行尾）。
@@ -330,6 +345,41 @@ export async function hubJobResultLog(url: string, token: string, jobId: string)
   )
   const tail = (body as { log?: { tail?: unknown } } | null)?.log?.tail
   return typeof tail === 'string' ? tail : ''
+}
+
+/** 读已完成 job 的 **exit_code 元数据**（`GET /jobs/{id}/result`）。
+ *
+ *  为什么需要：hub 的 `/jobs/{id}/status` 只看 `result/result.json` 在不在 ⇒ `state=done`，
+ *  脚本 `exit_code != 0` 也会被显示成「完成」（2026-12-07 用户报障）。提交时没带 `--follow`
+ *  时本地没有 result，控制台只能再问一次 hub 的 result 面。
+ *  `HUB_RESULT_TIMEOUT_MS` 比探活长：result 体可能含产物 zip（虽已压到 ≤8MB）。 */
+export const HUB_RESULT_TIMEOUT_MS = 5000
+
+export interface HubJobResultMeta {
+  exitCode: number
+  durationSec: number | null
+  artifacts: unknown
+}
+
+export async function hubJobResultMeta(
+  url: string,
+  token: string,
+  jobId: string,
+): Promise<HubJobResultMeta | null> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/result`,
+    token,
+    HUB_RESULT_TIMEOUT_MS,
+  )
+  if (!body || typeof body !== 'object') return null
+  const b = body as { exit_code?: unknown; duration_sec?: unknown; artifacts?: unknown }
+  if (typeof b.exit_code !== 'number') return null
+  return {
+    exitCode: b.exit_code,
+    durationSec: typeof b.duration_sec === 'number' ? b.duration_sec : null,
+    artifacts: b.artifacts,
+  }
 }
 
 /** **作废一个临时任务**：`POST /admin/cancel-job?job_id=`（plan/temp-training-jobs §4.6）。

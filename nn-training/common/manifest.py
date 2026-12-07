@@ -808,6 +808,9 @@ MANIFEST_SCRIPT_REQUIRED: tuple[str, ...] = (
 )
 #: v1 支持的执行引擎（只有节点 venv）。
 SCRIPT_PYTHON_ENGINES: tuple[str, ...] = ("venv",)
+#: 双生脚本的运行时键（2026-12-07）：同一个 job 可带 torch / paddle 两份实现，
+#: 节点按自己解析出的 backend 选一份执行（`remote/script_job.py`）。
+SCRIPT_RUNTIMES: tuple[str, ...] = ("torch", "paddle")
 #: 执行超时缺省 / 硬上限（秒）。
 SCRIPT_TIMEOUT_DEFAULT = 1800
 SCRIPT_TIMEOUT_MAX = 3600
@@ -852,6 +855,13 @@ class ScriptManifest(BaseModel):
     artifacts: list[str] = Field(default_factory=list)
     timeout_sec: StrictInt = SCRIPT_TIMEOUT_DEFAULT
     python: str = "venv"
+    #: 双生脚本（2026-12-07）：`{"torch": "probes/x.py", "paddle": "probes/x_paddle.py"}`。
+    #: **可选**：旧 manifest 没有这个键 ⇒ 节点按 `script` 单版本执行（向后兼容）。
+    #: 发布端（`publish_script_job`）强制两份齐全；消费端只校验形状。
+    scripts: dict[str, str] = Field(default_factory=dict)
+    #: 运行时能力需求（2026-12-07）：`["torch"]` / `["paddle"]`；hub 派发时按 worker
+    #: 自报能力过滤（缺省空 = 兼容旧 job，谁都能领）。
+    requires: list[str] = Field(default_factory=list)
     role: str | None = None
 
     @model_validator(mode="before")
@@ -882,6 +892,17 @@ class ScriptManifest(BaseModel):
             raise ProtocolError(
                 f"python={self.python!r} 不支持（v1 只认 {list(SCRIPT_PYTHON_ENGINES)}）"
             )
+        for rt, rel in self.scripts.items():
+            if rt not in SCRIPT_RUNTIMES:
+                raise ProtocolError(
+                    f"scripts 键 {rt!r} 未知（只认 {list(SCRIPT_RUNTIMES)}）——拒收"
+                )
+            self.scripts[rt] = _script_rel_path(rel, f"scripts[{rt}]")
+        for i, req in enumerate(self.requires):
+            if req not in SCRIPT_RUNTIMES:
+                raise ProtocolError(
+                    f"requires[{i}]={req!r} 未知（只认 {list(SCRIPT_RUNTIMES)}）——拒收"
+                )
         for i, inp in enumerate(self.inputs):
             inp.src = _script_rel_path(inp.src, f"inputs[{i}].src")
             if inp.mount is None:

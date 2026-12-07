@@ -80,8 +80,10 @@ from remote.http import (
 )
 from remote.job_fs import (
     JOB_DIR_KEEP,
+    cache_code_zip,
     cache_payload,
     prune_job_dirs,
+    read_cached_code_zip,
     read_cached_payload,
     unpack_payload_or_fail,
 )
@@ -1057,15 +1059,23 @@ def ensure_script_payload(spec: PayloadAsk) -> ScriptPayloadLanded:
     # log=log` 这种同位置实参的出现次数（存量红线，现值为 2）；新调用点别写同字面第三遍。
     prune_job_dirs(work_dir, keep=JOB_DIR_KEEP, log=log)
     (job_dir / "payload.zip").write_bytes(raw)
-    # code.zip：v1 不做盘上缓存（push 腿的 `/code-sha` 探针已经把重复上传挡掉了）；
-    # sha 不匹配 = 传输损坏（瞬时，与 payload 同规）。
+    # code.zip：按 `code_sha256` 内容寻址缓存（2026-12-07 用户口径：同代码的多个 script
+    # job 只传一次）。与 payload 同规——sha 不符 = 传输损坏（瞬时）。
+    code_sha = str(manifest["code_sha256"])
     code_raw = preloaded.get("code_zip")
-    if code_raw is None:
-        code_raw = download_code(spec.base_url, spec.token, jid)
-        code_nbytes = len(code_raw)
-    else:
+    if code_raw is not None:
         code_nbytes = 0
-    if hashlib.sha256(code_raw).hexdigest() != str(manifest["code_sha256"]):
+    else:
+        cached_code = read_cached_code_zip(work_dir, code_sha, log=log)
+        if cached_code is not None:
+            code_raw = cached_code
+            code_nbytes = 0
+            log(f"job {jid}: code.zip 缓存命中（{len(cached_code)} bytes）——零下载")
+        else:
+            code_raw = download_code(spec.base_url, spec.token, jid)
+            code_nbytes = len(code_raw)
+            cache_code_zip(work_dir, code_sha, code_raw, log=log)
+    if hashlib.sha256(code_raw).hexdigest() != code_sha:
         raise RetryableError("code_sha256 不匹配——传输损坏（重下可修复）")
     (job_dir / "code.zip").write_bytes(code_raw)
     if spec.bundle is not None:

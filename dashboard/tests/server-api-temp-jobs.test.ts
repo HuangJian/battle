@@ -11,7 +11,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildRouteTable, CONSOLE_ROUTES, type RouteHandlers } from '../src/server/route-table'
-import { buildTempJobsView, buildTempJobLogView, scanTempJobRecords } from '../src/server/api'
+import {
+  buildTempJobsView,
+  buildTempJobLogView,
+  fillMissingResultMetas,
+  scanTempJobRecords,
+} from '../src/server/api'
 import { hubStatusToTempState, summarizeTempJobRow } from '../src/web/view'
 import {
   TEMP_PILL_STATE_TEXT,
@@ -161,6 +166,54 @@ describe('buildTempJobsView', () => {
   })
 })
 
+describe('fillMissingResultMetas（hub done 但 exit≠0，2026-12-07）', () => {
+  it('只对 done 且本地无 result 的行拉一次；归档后下一轮不再请求', async () => {
+    const dir = fixtureDir()
+    writeRecord(dir, { jid: JID, ts: 1, script: 'x', argv: [] })
+    const statuses = new Map<string, string | null>([[JID, 'done']])
+    const calls: string[] = []
+    const metas = await fillMissingResultMetas(
+      dir,
+      scanTempJobRecords(dir),
+      statuses,
+      async (jid) => {
+        calls.push(jid)
+        return { exitCode: 1, durationSec: 2.0, artifacts: [] }
+      },
+    )
+    expect(calls).toEqual([JID])
+    expect(metas.get(JID)?.exitCode).toBe(1)
+
+    // 归档到 <jid>/result.json ⇒ 下一轮 scan 直接读到，状态判 failed
+    const rows = scanTempJobRecords(dir)
+    expect(rows[0]?.result?.exitCode).toBe(1)
+    expect(summarizeTempJobRow({ ...rows[0]!, hubStatus: 'done' }).state).toBe('failed')
+
+    const calls2: string[] = []
+    await fillMissingResultMetas(dir, rows, statuses, async (jid) => {
+      calls2.push(jid)
+      return null
+    })
+    expect(calls2).toEqual([])
+  })
+
+  it('未 done 的行不拉 result（排队/在跑不产生请求）', async () => {
+    const dir = fixtureDir()
+    writeRecord(dir, { jid: JID, ts: 1, script: 'x', argv: [] })
+    const calls: string[] = []
+    await fillMissingResultMetas(
+      dir,
+      scanTempJobRecords(dir),
+      new Map([[JID, 'leased']]),
+      async (jid) => {
+        calls.push(jid)
+        return { exitCode: 0, durationSec: null, artifacts: [] }
+      },
+    )
+    expect(calls).toEqual([])
+  })
+})
+
 describe('hubJobStatus', () => {
   it('读 hub wire 的 `state`（旧实现读 status ⇒ 面板全 unknown）', async () => {
     const { hubJobStatus } = await import('../src/stack/hub-admin')
@@ -170,6 +223,21 @@ describe('hubJobStatus', () => {
     })
     try {
       expect(await hubJobStatus(`http://127.0.0.1:${srv.port}`, '', JID)).toBe('pending')
+    } finally {
+      srv.stop(true)
+    }
+  })
+})
+
+describe('hubJobLiveLog', () => {
+  it('读 `GET /jobs/{id}/log` 的 tail（运行中日志，2026-12-07）', async () => {
+    const { hubJobLiveLog } = await import('../src/stack/hub-admin')
+    const srv = Bun.serve({
+      port: 0,
+      fetch: () => Response.json({ job_id: JID, tail: 'live-tail' }),
+    })
+    try {
+      expect(await hubJobLiveLog(`http://127.0.0.1:${srv.port}`, '', JID)).toBe('live-tail')
     } finally {
       srv.stop(true)
     }

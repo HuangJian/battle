@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from email.message import Message
 from io import BufferedIOBase
@@ -40,6 +41,9 @@ from remote.push_dispatch import accept_result
 #: 两端都要报错，不要静默失败）。`BaseHTTPRequestHandler.log_message` 只走 handler 的
 #: stderr，控制台吞掉它就只剩账本里一行 `job_failed`——现场看着像 hub 不知道 job 失败。
 _log = tag_logger("hub-server", lambda: time)
+
+#: 运行中日志尾的请求体上限（字节）。worker 只送最后 200 行；64KB 是防滥用/误发的硬门。
+LOG_BODY_MAX = 64 * 1024
 
 
 class ResultRoutes:
@@ -212,6 +216,53 @@ class ResultRoutes:
         )
 
 
+    # ---- POST /jobs/{id}/log（运行中日志尾回传；2026-12-07 用户口径）----
+    def _post_log(self) -> None:
+        """接收脚本运行中的日志尾（`{"tail": "..."}` → `<job>/log.tail`）。
+
+        鉴权同 result（活租约持有人）。写临时文件再原子替换：GET 侧永远读到完整的一份。
+        """
+        jid = self._job_or_404(known=True)
+        if jid is None:
+            return
+        raw = self._read_capped_body(LOG_BODY_MAX)
+        if raw is None:
+            return
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except ValueError as e:
+            self._json({"error": f"bad json: {e}"}, 400)
+            return
+        if not isinstance(body, dict) or not isinstance(body.get("tail"), str):
+            self._json({"error": "tail 必填（字符串）"}, 400)
+            return
+        lease_token = self._lease_token()
+        if not self.hub.result_token_ok(jid, lease_token):
+            self._json({"error": "lease mismatch — 非本 job 租约持有人"}, 403)
+            return
+        jd = self.hub._job_dir(jid)
+        p = jd / "log.tail"
+        try:
+            tmp = jd / "log.tail.tmp"
+            tmp.write_text(str(body["tail"])[-LOG_BODY_MAX:], encoding="utf-8")
+            os.replace(tmp, p)
+        except OSError as e:
+            self._json({"error": f"log 写入失败: {e}"}, 500)
+            return
+        self._json({"job_id": jid, "status": "accepted"})
+
+    # ---- GET /jobs/{id}/log（运行中日志尾读面）----
+    def _get_log(self) -> None:
+        jid = self._job_or_404()
+        if jid is None:
+            return
+        jd = self.hub._job_dir(jid)
+        try:
+            tail = (jd / "log.tail").read_text(encoding="utf-8")
+        except OSError:
+            tail = ""
+        self._json({"job_id": jid, "tail": tail})
+
     # ---- GET /jobs/{id}/status ----
     def _get_status(self) -> None:
         jid = self._job_or_404()
@@ -225,6 +276,14 @@ class ResultRoutes:
         frozen = self.hub.frozen_info(jid)
         if (jd / "result" / "result.json").exists():
             state = "done"
+            # script 的 exit_code 旁挂（2026-12-07）：result 在 ≠ 成功。worker 受理时
+            # 写 `result/exit_code`；非 0 判 failed，避免控制台把崩溃任务显示成「完成」。
+            try:
+                ec = (jd / "result" / "exit_code").read_text(encoding="utf-8").strip()
+            except OSError:
+                ec = ""
+            if ec not in ("", "0"):
+                state = "failed"
         elif fail is not None:
             # 终局（2026-09-17）：节点已报确定性失败——控制台与 wait_job 的收尾
             # 二次确认都读这个 state，不必再去 /result 取 410。

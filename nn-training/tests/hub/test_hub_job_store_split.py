@@ -218,6 +218,8 @@ LEASE_STATE = (
     "_progress_lock",
     # D10：manifest 的 corpus_fmt 进程内缓存（claim 的能力闸用；forget_job 时清）。
     "_fmts",
+    # 2026-12-07：script 的 requires（torch/paddle）缓存，claim 运行时能力闸用。
+    "_requires",
 )
 #: `LeaseBook.__init__` 除了上面 15 个状态之外还要接的 5 个注入面。
 LEASE_INJECTED = ("_lock", "_clock", "_job_dir", "sched", "ledger")

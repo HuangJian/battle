@@ -713,6 +713,27 @@ packed-refs write gotcha) — verify with `git show-ref`, not the fetch banner.
 - **输入**：gzip 压缩上传（语料通常几十 MB），按压缩包 sha 去重；云机重启丢缓存按同 sha 重传。
 - **优先级**：临时 job 排在 PPO 后面，不抢占；节点无 PPO 可领/在算时才 claim。
 
+### 5.17 临时任务发布前检查清单（2026-12-07 用户口径）
+
+发布前逐条确认；前两条不满足时任务会「领到才发现跑不动」：
+
+1. **runtime 刷新**：worker 的 `script_job` / `job_shell` / 实时日志都在 `/code` 快照里。
+   hub 重启（旧锚死 → 重打快照）→ 云机重启 cell 拉新 `/code`；否则旧 runtime 会拒
+   `kind=script`、也不会有运行中日志。
+2. **双生脚本**：`--script <torch>` + `--script-paddle <paddle>`（缺一拒发）。P1c 等
+   临时例外用 `--allow-single`：manifest 写 `requires=["torch"]`，hub 只发给自报 torch 的
+   worker；Paddle 机领不到。
+3. **CUDA smoke**：本机无 GPU 时，runtime 刷新后先跑
+   `--limit 12 --fold-limit 1 --epochs 1 --modes flat,goal`（goal 才覆盖 device 网格与
+   `gaussian_target`）。`temp_submit` 的 AST 预检（缺 `device=` / `num_workers=0`）只是
+   警告，替代不了真机一步。
+4. **日志回传**：worker 每 15s `POST /jobs/{id}/log`（结束再推一次），hub 存
+   `<job>/log.tail`；不依赖 `--follow`。dashboard 点临时任务 pill 先读 live 再回落 result。
+5. **状态语义**：hub `/jobs/{id}/status` 对 script 读 `result/exit_code`（非 0 → failed）；
+   dashboard 对没有本地 result 的旧 job 补拉一次 exit_code 并归档。
+6. **结果/产物**：完成 result 带 `log.tail` 与 ≤8MB 产物；没加 `--follow` 也能从
+   `/jobs/{id}/result` 取（dashboard 的 pill 即这条链）。
+
 ---
 
 ## §6 When in doubt — derive, then execute; recording is the exception

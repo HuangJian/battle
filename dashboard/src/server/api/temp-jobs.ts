@@ -12,9 +12,16 @@
  *  `rl.remote_hub_url`/`remote_token` 打 `/admin/cancel-job`。
  */
 
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { hubCandidates, hubJobResultLog, hubJobStatus } from '../../stack/hub-admin'
+import {
+  hubCandidates,
+  hubJobLiveLog,
+  hubJobResultLog,
+  hubJobResultMeta,
+  hubJobStatus,
+  type HubJobResultMeta,
+} from '../../stack/hub-admin'
 import type { TempJobResultMeta, TempJobsView } from '../../web/view'
 import { summarizeTempJobRow } from '../../web/view'
 import { tempJobsRoot } from '../../core/paths'
@@ -39,7 +46,8 @@ const RECORD_NAME_RE = /^[0-9a-f]{16}\.json$/
 export interface TempJobLogView {
   jid: string
   log: string
-  source: 'local' | 'result' | 'none'
+  /** `live` = 运行中日志（worker 每 15s 回传）；`local`/`result` = 已落盘的整份尾。 */
+  source: 'local' | 'live' | 'result' | 'none'
   message: string
 }
 
@@ -84,7 +92,7 @@ export function buildTempJobLogView(jid: string, dir: string = TEMP_JOBS_DIR): T
   }
 }
 
-/** 路由用：本地优先；本地没有时向 hub 取**已完成** job 的日志尾（未 `--follow` 也能看）。 */
+/** 路由用：本地优先；本地没有时先取 hub 的**运行中日志尾**，再回落已完成 result 的日志尾。 */
 export async function buildTempJobLogViewLive(jid: string): Promise<TempJobLogView> {
   const local = buildTempJobLogView(jid)
   if (local.source !== 'none') return local
@@ -92,7 +100,10 @@ export async function buildTempJobLogViewLive(jid: string): Promise<TempJobLogVi
     const cfg = loadConfigSafe()
     const base = hubCandidates(cfg, '')[0] ?? ''
     if (base) {
-      const tail = await hubJobResultLog(base, String(cfg.rl?.remote_token ?? ''), jid)
+      const token = String(cfg.rl?.remote_token ?? '')
+      const live = await hubJobLiveLog(base, token, jid)
+      if (live) return { ...local, log: live, source: 'live', message: '' }
+      const tail = await hubJobResultLog(base, token, jid)
       if (tail) return { ...local, log: tail, source: 'result', message: '' }
     }
   } catch {
@@ -161,6 +172,45 @@ export function scanTempJobRecords(dir: string = TEMP_JOBS_DIR): ScannedTempReco
 /** 并发探活上限：每行 `HUB_PROBE_TIMEOUT_MS=1200`，串行 N 行能把面板拖到 N×1.2s。 */
 const PROBE_CONCURRENCY = 4
 
+/** 给「hub 已 done、但本地没有 result」的行补一次 exit_code（2026-12-07 用户报障）。
+ *
+ *  hub 的 `/jobs/{id}/status` 只看 `result/result.json` 在不在 ⇒ `state=done`，脚本
+ *  `exit_code=1` 也会被显示成「完成」。提交时没带 `--follow` 时本地没有 result，
+ *  只能再问一次 hub 的 `/jobs/{id}/result`；拿到后**归档到 `<jid>/result.json`**
+ *  （与 `--follow` 的落点相同），下一轮 `scanTempJobRecords` 直接读到，不再重复请求。
+ *
+ *  `fetchMeta` 显式注入（生产 = `hubJobResultMeta`），测试不必起真 hub。 */
+export async function fillMissingResultMetas(
+  dir: string,
+  recs: ScannedTempRecord[],
+  statuses: Map<string, string | null>,
+  fetchMeta: (jid: string) => Promise<HubJobResultMeta | null>,
+): Promise<Map<string, TempJobResultMeta>> {
+  const out = new Map<string, TempJobResultMeta>()
+  for (const r of recs) {
+    if (r.result || statuses.get(r.jid) !== 'done') continue
+    const meta = await fetchMeta(r.jid)
+    if (!meta) continue
+    out.set(r.jid, meta)
+    try {
+      const d = path.join(dir, r.jid)
+      mkdirSync(d, { recursive: true })
+      writeFileSync(
+        path.join(d, 'result.json'),
+        JSON.stringify({
+          exit_code: meta.exitCode,
+          duration_sec: meta.durationSec,
+          artifacts: meta.artifacts,
+        }),
+        'utf8',
+      )
+    } catch {
+      /* 只读盘：本轮用内存 meta 显示，下一轮再试 */
+    }
+  }
+  return out
+}
+
 export async function buildTempJobsView(dir: string = TEMP_JOBS_DIR): Promise<TempJobsView> {
   const recs = scanTempJobRecords(dir)
   let hubBase = ''
@@ -194,8 +244,18 @@ export async function buildTempJobsView(dir: string = TEMP_JOBS_DIR): Promise<Te
     await Promise.all(recs.slice(i, i + PROBE_CONCURRENCY).map((r) => probeOne(r.jid)))
   }
   const hubReachable = hubConfigured && !hubDead
+  // 已 done 但本地没 result（提交没带 --follow）⇒ 补一次 exit_code，避免 exit≠0 显示「完成」。
+  const metaByJid = hubReachable
+    ? await fillMissingResultMetas(dir, recs, statuses, (jid) =>
+        hubJobResultMeta(hubBase, token, jid),
+      )
+    : new Map<string, TempJobResultMeta>()
   const rows = recs.map((r) =>
-    summarizeTempJobRow({ ...r, hubStatus: statuses.get(r.jid) ?? null }),
+    summarizeTempJobRow({
+      ...r,
+      result: r.result ?? metaByJid.get(r.jid) ?? null,
+      hubStatus: statuses.get(r.jid) ?? null,
+    }),
   )
   // 新的在前；没有时间戳的排最后（不编顺序）。
   rows.sort((a, b) => (b.submittedAt ?? -1) - (a.submittedAt ?? -1))

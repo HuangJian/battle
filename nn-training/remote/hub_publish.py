@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, cast
 from common.fs import append_jsonl
 from common.hashing import sha256_bytes, sha256_file
 from common.logutil import tag_logger
+from common.manifest import SCRIPT_RUNTIMES
 from common.platform_utils import rmtree_best_effort
 from common.protocol import (
     BLOB_DEMO,
@@ -48,6 +49,7 @@ from common.protocol import (
     ROLE_FIELD,
     ROLES,
     TS_CODE_NAME,
+    ProtocolError,
     blob_path,
     collision_rows,
     data_fp,
@@ -584,19 +586,25 @@ def script_job_id(
     input_shas: list[str],
     code_sha256: str,
     seed: str,
+    scripts: dict[str, str] | None = None,
 ) -> str:
     """kind=script 的幂等身份：canonical{script, argv, inputs sha, code sha, seed} 的前 16 hex。
 
     同参数重复提交 ⇒ 同 jid（覆盖 payload、不重复入账）；改代码/参数/输入 ⇒ 新 jid。
+    `scripts`（双生脚本）非空时并入身份——换 paddle 实现也必须换 jid（否则覆盖物料后
+    旧 jid 的结果会被当成新实现的）。旧调用（None/空）逐字节保持旧公式。
     """
     h = hashlib.sha256()
-    for part in (
+    parts = [
         str(script),
         "|".join(str(a) for a in argv),
         ",".join(sorted(str(s) for s in input_shas)),
         str(code_sha256),
         str(seed),
-    ):
+    ]
+    if scripts:
+        parts.append(",".join(f"{k}={scripts[k]}" for k in sorted(scripts)))
+    for part in parts:
         h.update(part.encode("utf-8"))
         h.update(b"\x00")
     return h.hexdigest()[:16]
@@ -630,20 +638,22 @@ def _ledger_net_state(jsonl_path: Path, jid: str) -> str:
     return net
 
 
-def _pack_script_payload(m: dict, inputs_tar_gz: bytes) -> bytes:
-    """payload.zip = manifest.json + inputs.tar.gz（**确定性**：成员排序 + 固定时间戳）。"""
+def _pack_script_payload(inputs_tar_gz: bytes) -> bytes:
+    """payload.zip = 只有 `inputs.tar.gz`（**确定性**：固定时间戳；同语料 ⇒ 同字节 ⇒ 同 sha）。
+
+    ★ 2026-12-07：不再打 manifest.json 副本（与 `remote/payload_slim` 的 PPO 同一条纪律：
+    payload 的身份只由**语料字节**决定，job 身份/argv 住 job 目录的权威 manifest.json）。
+    旧实现把含 job_id/argv 的 manifest 打进 zip ⇒ 共享同一份语料、只差 `--out/--seed`
+    的 job 得到不同 `payload_sha256` ⇒ worker 的 `payload_cache` / 预取缓存永不命中，
+    同一份 34MB 语料被 6 个 job 各传一遍（2026-12-07 云机现场）。
+    """
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        names = ["manifest.json"]
-        blobs = [json.dumps(m, ensure_ascii=False, indent=2).encode("utf-8")]
         if inputs_tar_gz:
-            names.append("inputs.tar.gz")
-            blobs.append(inputs_tar_gz)
-        for name, data in sorted(zip(names, blobs, strict=True), key=lambda kv: kv[0]):
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo("inputs.tar.gz", date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            zf.writestr(info, data)
+            zf.writestr(info, inputs_tar_gz)
     return buf.getvalue()
 
 
@@ -651,6 +661,7 @@ def publish_script_job(
     spec: ScriptPublishSpec,
     *,
     rerun: bool = False,
+    allow_single: bool = False,
     log=_log,
 ) -> dict:
     """发布一件 kind=script 的活（磁盘 IPC）：`<job_root>/<jid>/` + 账本 `job_pending`。
@@ -675,12 +686,27 @@ def publish_script_job(
     inputs = list(m.get("inputs") or [])
     input_shas = [str(i.get("sha256") or "") for i in inputs]
     seed = str(m.get("seed") or "")
-    jid = script_job_id(str(m.get("script") or ""), [str(a) for a in (m.get("argv") or [])],
-                        input_shas, code_sha, seed)
-    # payload 内的 manifest 是**占位副本**（权威 manifest 是 job 目录里那份；worker 以它校验）。
-    # 先放 code_sha，payload_sha 此刻还未知——与 PPO 的「解包仅取 shard」同口径。
-    embedded = {**m, "kind": KIND_SCRIPT, "code_sha256": code_sha}
-    payload_zip = _pack_script_payload(embedded, spec.inputs_tar_gz)
+    # 双生脚本（2026-12-07 用户口径）：**发布端强制**两份齐全，消费端兼容旧 manifest。
+    # 放发布端而不是 `normalize_script_manifest`：已发布的单脚本 job 仍要能被节点读。
+    scripts = {str(k): str(v) for k, v in (m.get("scripts") or {}).items() if str(v)}
+    missing = [rt for rt in SCRIPT_RUNTIMES if not scripts.get(rt)]
+    if missing and not allow_single:
+        raise ProtocolError(
+            f"script job 必须同时提供 torch/paddle 双生脚本（缺 {missing}）——拒发；"
+            "用法：--script <torch 版> --script-paddle <paddle 版>"
+            "（逃生阀 --allow-single 仅限显式临时例外）"
+        )
+    jid = script_job_id(
+        str(m.get("script") or ""),
+        [str(a) for a in (m.get("argv") or [])],
+        input_shas,
+        code_sha,
+        seed,
+        scripts,
+    )
+    # payload 只装 inputs（身份 = 语料字节）：权威 manifest 是 job 目录里那份，
+    # worker 以它校验；同语料的 job 因此共享同一个 payload_sha256（内容寻址缓存可命中）。
+    payload_zip = _pack_script_payload(spec.inputs_tar_gz)
     payload_sha = sha256_bytes(payload_zip)
     m.update(
         {
