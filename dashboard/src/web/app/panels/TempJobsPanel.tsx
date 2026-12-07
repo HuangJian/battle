@@ -13,27 +13,10 @@ import type { ComponentChildren } from 'preact'
 import { fetchTempJobs, postAction } from '../lib/api-client'
 import { DataTable, type Col } from '../../components/DataTable'
 import { Empty } from '../../components/Empty'
-import { Pill, type Tone } from '../../components/Pill'
+import { Pill } from '../../components/Pill'
 import { SectionHeader } from '../../components/SectionHeader'
-import type { TempJobRow, TempJobState, TempJobsView } from '../../view'
-
-const STATE_TONE: Record<TempJobState, Tone> = {
-  done: 'g',
-  running: 'a',
-  queued: 'y',
-  failed: 'r',
-  cancelled: 'gray',
-  unknown: 'gray',
-}
-
-const STATE_TEXT: Record<TempJobState, string> = {
-  done: '完成',
-  running: '运行中',
-  queued: '排队中',
-  failed: '失败',
-  cancelled: '已作废',
-  unknown: '未知',
-}
+import type { TempJobRow, TempJobsView } from '../../view'
+import { TEMP_PANEL_TONE, TEMP_PILL_STATE_TEXT } from './temp-job-pill'
 
 function fmtSubmitted(ts: number | null): string {
   if (!ts) return '—'
@@ -88,8 +71,8 @@ export function TempJobsPanel({
       label: '状态',
       sortValue: (r) => r.state,
       cell: (r) => (
-        <Pill tone={STATE_TONE[r.state]} title={`hub 状态映射：${r.state}`}>
-          {STATE_TEXT[r.state]}
+        <Pill tone={TEMP_PANEL_TONE[r.state]} title={`hub 状态映射：${r.state}`}>
+          {TEMP_PILL_STATE_TEXT[r.state]}
         </Pill>
       ),
     },

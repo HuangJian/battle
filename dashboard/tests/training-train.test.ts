@@ -397,6 +397,71 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(out).toContain('--iters')
   }, 15000)
 
+  // 2026-12-07 回归：云路径一度只提交 `--script/--input/--artifact`，把 scriptArgs 全丢了
+  // ⇒ 云端用脚本默认参数跑，实验等于没提交。`--argv` 之后必须原样带上全部脚本参数。
+  it('--echo 临时 job：远程命令带 --argv 与全部脚本参数', () => {
+    const r = Bun.spawnSync(
+      [
+        'bun',
+        'dashboard/src/launch/cli.ts',
+        '--echo',
+        '--script',
+        'probes/p1c_v2_goal_action.py',
+        '--remote',
+        'cloud',
+        '--input',
+        'tmp/goal-corpus-v2-x104',
+        '--artifact',
+        'tmp/p1c-x104-a/report.json',
+        '--timeout',
+        '3600',
+        '--hub-root',
+        'tmp/p1c-x104/remote-jobs',
+        '--hub-jsonl',
+        'tmp/p1c-x104/training_log.jsonl',
+        '--corpus',
+        'tmp/goal-corpus-v2-x104',
+        '--seed',
+        '20261207',
+        '--epochs',
+        '6',
+      ],
+      { cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect(r.exitCode).toBe(0)
+    const out = r.stdout.toString()
+    const remote = out.split(/\r?\n/).find((l) => l.startsWith('remote:')) ?? ''
+    expect(remote).toContain('"--argv"')
+    expect(remote).toContain('"--corpus" "tmp/goal-corpus-v2-x104"')
+    expect(remote).toContain('"--seed" "20261207"')
+    expect(remote).toContain('"--epochs" "6"')
+  }, 15000)
+
+  it('--echo 临时 job：未给 hub 旗标时用 tmp/_temp-jobs 默认工作根', () => {
+    const r = Bun.spawnSync(
+      [
+        'bun',
+        'dashboard/src/launch/cli.ts',
+        '--echo',
+        '--script',
+        'probes/p1c_v2_goal_action.py',
+        '--remote',
+        'cloud',
+        '--limit',
+        '2',
+      ],
+      { cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect(r.exitCode).toBe(0)
+    const remote =
+      r.stdout
+        .toString()
+        .split(/\r?\n/)
+        .find((l) => l.startsWith('remote:')) ?? ''
+    expect(remote).toContain('_temp-jobs')
+    expect(remote).toContain('"--argv" "--limit" "2"')
+  }, 15000)
+
   it('--help exits 0 with usage', () => {
     const r = Bun.spawnSync(['bun', 'dashboard/src/launch/cli.ts', '--help'], {
       cwd: REPO_ROOT,

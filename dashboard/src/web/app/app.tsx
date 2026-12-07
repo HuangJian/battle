@@ -38,6 +38,8 @@ import { NodeStats } from './panels/NodeStats'
 import { TrainLaunchModal, type TunnelLaunchOpts } from './panels/TrainLaunchModal'
 import { OpenCourseModal } from './panels/OpenCourseModal'
 import { TrainingPills } from './panels/TrainingPills'
+import { TempJobPills } from './panels/TempJobPills'
+import { TempJobLogPanel } from './panels/TempJobLogPanel'
 import { BcPanel } from './panels/BcPanel'
 import { CourseAdmin } from './panels/CourseAdmin'
 import { CourseMatrix } from './panels/CourseMatrix'
@@ -118,6 +120,8 @@ export function App({ initial }: AppProps) {
     if (v !== DEFAULT_INTERVAL) setRefreshInterval(v)
   }, [])
   const [flash, setFlash] = useState<FlashState | null>(null)
+  // 正在看日志的临时任务（点总览的临时任务 pill 设置；2026-12-07 用户口径）。
+  const [tempLogJid, setTempLogJid] = useState('')
   const [documentVisible, setDocumentVisible] = useState(
     typeof document === 'undefined' || !document.hidden,
   )
@@ -513,24 +517,30 @@ export function App({ initial }: AppProps) {
             // 在训课程 pill 行 = 「在训 n/N」裸计数的**明细版**（每门课一个 pill：it / 状态 /
             // 停课）。零门在训时 pill 行自身不渲染，顶栏退回裸计数 chip。
             pills={
-              <TrainingPills
-                courses={trainingCourses}
-                rows={stateView?.loopQueue?.rows ?? []}
-                trainerRunning={trainerRunning}
-                overview={stateView?.overview ?? null}
-                // BC 课读数 = epoch（`bcProgress`；RL 课不在表里，照旧读 it 指针）。
-                bcProgress={stateView?.bcProgress ?? null}
-                // 收官停车态（账本尾行 run_complete）：已收官的课不得再报「推进中」
-                //（与告警坞的「✅ 训练已完成」同一份事实，resume 后服务端条目自动消失）。
-                loopCompletes={stateView?.loopCompletes ?? null}
-                // 「不在 worker 登记表里」的判据输入 = rl-config 的 push worker id 集
-                // （`workerRegistry.workers` 的 id；不是 hub 探活 `pushMap`）。
-                registeredWorkers={stateView?.workerRegistry?.workers.map((w) => w.id) ?? null}
-                viewCourse={viewCourse}
-                onSelect={selectCourse}
-                onStop={(c) => void handleStopCourse(c)}
-                readOnly={readOnly}
-              />
+              // 铺满顶栏横向剩余空间；两组 pill 装不下时换行（用户 2026-12-07 口径）。
+              <div className="tc-top__pills">
+                <TrainingPills
+                  courses={trainingCourses}
+                  rows={stateView?.loopQueue?.rows ?? []}
+                  trainerRunning={trainerRunning}
+                  overview={stateView?.overview ?? null}
+                  // BC 课读数 = epoch（`bcProgress`；RL 课不在表里，照旧读 it 指针）。
+                  bcProgress={stateView?.bcProgress ?? null}
+                  // 收官停车态（账本尾行 run_complete）：已收官的课不得再报「推进中」
+                  //（与告警坞的「✅ 训练已完成」同一份事实，resume 后服务端条目自动消失）。
+                  loopCompletes={stateView?.loopCompletes ?? null}
+                  // 「不在 worker 登记表里」的判据输入 = rl-config 的 push worker id 集
+                  // （`workerRegistry.workers` 的 id；不是 hub 探活 `pushMap`）。
+                  registeredWorkers={stateView?.workerRegistry?.workers.map((w) => w.id) ?? null}
+                  viewCourse={viewCourse}
+                  onSelect={selectCourse}
+                  onStop={(c) => void handleStopCourse(c)}
+                  readOnly={readOnly}
+                />
+                {/* 临时脚本任务（tmp/_temp-jobs）：与在训课程同处总览 pill 行，
+                    名称 + 状态；无在途任务时自身不渲染（2026-12-07 用户口径）。 */}
+                <TempJobPills selectedJid={tempLogJid} onSelect={setTempLogJid} />
+              </div>
             }
             nodeSummary={nodeSummary}
             connError={connError}
@@ -585,28 +595,40 @@ export function App({ initial }: AppProps) {
         {/* ══════════════════ 总览 ══════════════════ */}
         {page === 'overview' ? (
           <>
-            {/* ★ KPI 条（「关键指标」六格）已于 2026-09-20 下线（用户指令）——连同
+            {/* 临时任务日志：点顶部临时任务 pill 展开（2026-12-07 用户口径）。 */}
+            {tempLogJid ? (
+              <PanelErrorBoundary>
+                <TempJobLogPanel jid={tempLogJid} onClose={() => setTempLogJid('')} />
+              </PanelErrorBoundary>
+            ) : null}
+            {/* 课程训练内容（走势图 / 指标表）只在没看临时任务日志时渲染；
+                服务 / 节点 / 课程矩阵始终保留（2026-12-07 用户口径）。 */}
+            {tempLogJid ? null : (
+              <>
+                {/* ★ KPI 条（「关键指标」六格）已于 2026-09-20 下线（用户指令）——连同
                 `components/KpiStrip.tsx` / `view/kpi.ts` / `tests/web-kpi.test.ts` 一并删除。
                 理由：它是「索引」型面板（六个数都能在 Hero / 节点行 / 课程表头读到同一个值），
                 首屏纵向空间给了**能直接动手**的那几区；留一个指针不如把那几区往上提。 */}
-            {/* RL 区（与 BC 区互斥：isBc 课只出 BC 区；Hero/EvalBoard 只属 RL） */}
-            {stateView?.isBc ? null : (
-              <PanelErrorBoundary>
-                <Hero
-                  stateView={stateView}
-                  onMore={() => navigate('metrics')}
-                  onRefresh={() => void refreshState()}
-                  readOnly={readOnly}
-                  refreshSec={refreshInterval}
-                />
-              </PanelErrorBoundary>
+                {/* RL 区（与 BC 区互斥：isBc 课只出 BC 区；Hero/EvalBoard 只属 RL） */}
+                {stateView?.isBc ? null : (
+                  <PanelErrorBoundary>
+                    <Hero
+                      stateView={stateView}
+                      onMore={() => navigate('metrics')}
+                      onRefresh={() => void refreshState()}
+                      readOnly={readOnly}
+                      refreshSec={refreshInterval}
+                    />
+                  </PanelErrorBoundary>
+                )}
+                {/* BC 区：与 RL 区**同位**（都在「服务」上方）——BC 课只出这一区，RL 课只出 Hero/EvalBoard。 */}
+                {stateView?.isBc ? (
+                  <PanelErrorBoundary>
+                    <BcPanel course={viewCourse} enabled={documentVisible} />
+                  </PanelErrorBoundary>
+                ) : null}
+              </>
             )}
-            {/* BC 区：与 RL 区**同位**（都在「服务」上方）——BC 课只出这一区，RL 课只出 Hero/EvalBoard。 */}
-            {stateView?.isBc ? (
-              <PanelErrorBoundary>
-                <BcPanel course={viewCourse} enabled={documentVisible} />
-              </PanelErrorBoundary>
-            ) : null}
             <PanelErrorBoundary>
               <ComponentCards
                 stateView={stateView}
@@ -657,7 +679,7 @@ export function App({ initial }: AppProps) {
             {/* EvalBoard 摘要（RL 区）：完整看板独立成页 /eval。2026-10-05（R4）：开关缺省关
                 （plan/dashboard-memory-evalboard-off）⇒ 不渲染 —— 首页也就不再发 /api/evalboard；
                 开关值走服务端 state 下发，客户端**不读** env（会进 bundle ⇒ ReferenceError）。 */}
-            {stateView?.isBc || !stateView?.evalboardEnabled ? null : (
+            {tempLogJid || stateView?.isBc || !stateView?.evalboardEnabled ? null : (
               <PanelErrorBoundary>
                 <EvalSummary
                   course={viewCourse}

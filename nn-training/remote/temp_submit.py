@@ -4,24 +4,29 @@
 可选 `--follow` 等结果并归档产物。本机 10 分钟闸不在这里——那在启动器
 （`dashboard/src/launch/cli.ts`，见计划 §4.5）；本模块只做「提交 + 可选跟到底」。
 
-用法：
+用法（hub 路径缺省 = `tmp/_temp-jobs/{remote-jobs,training_log.jsonl}`）：
 ```
 python -m remote.temp_submit \
-  --hub-root <traj>/remote-jobs --hub-jsonl <traj>/training_log.jsonl \
   --script probes/p1c_v2_goal_action.py \
-  --argv --limit 2 --fold-limit 1 --epochs 1 --modes flat --device auto \
   --input tmp/goal-corpus-v2 \
   --artifact 'tmp/p1c-*/report.json' --artifact 'tmp/p1c-*/report.md' \
-  [--timeout 1800] [--seed 20261206] [--follow] [--restore-inplace]
+  [--hub-root <traj>/remote-jobs --hub-jsonl <traj>/training_log.jsonl] \
+  [--timeout 1800] [--seed 20261206] [--follow] [--restore-inplace] \
+  --argv --limit 2 --fold-limit 1 --epochs 1 --modes flat --device auto
 ```
 
-路径基准：`--script` / `--input` / `--artifact` 一律相对**仓库根**（`battle2/`，
-即 `nn-training/` 的上一级）；节点上对应 `<run_root>` 下的同相对路径。
+`--argv` 是**硬分隔符**：之后的 token 原样交给脚本（脚本的同名旗标如 `--seed/--timeout`
+不会被提交端吃掉）；提交端自己的旗标必须放在它之前。
 
-本地记录与归档（`nn-training/tmp/` 下）：
-* `tmp/temp-jobs/<jid>.json` —— 每任务一份提交记录（并发追加互不干扰）；
-* `tmp/temp-jobs/<jid>/{submit.json,result.json,log.txt,artifacts/…}` —— 跟随结果；
+路径基准：`--script` / `--input` / `--artifact` / `--hub-root` / `--hub-jsonl` 一律相对
+**仓库根**（`battle2/`，即 `nn-training/` 的上一级）；节点上对应 `<run_root>` 下的同相对路径。
+
+本地记录与归档（2026-12-07 起与 hub 工作根同居，删目录即清痕迹）：
+* `tmp/_temp-jobs/records/<jid>.json` —— 每任务一份提交记录；
+* `tmp/_temp-jobs/records/<jid>/{submit.json,result.json,log.txt,artifacts/…}` —— 跟随结果；
   产物默认归档在 `artifacts/`，只有 `--restore-inplace` 才写回仓库原相对路径（仅 `tmp/**`）。
+* `tmp/_temp-jobs/` 起 `_` 前缀 ⇒ trainer / dashboard 正式课程发现都跳过它；它只出现在
+  控制台「临时任务」面板（queued → running → done/failed）。
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tarfile
 import time
 from pathlib import Path
@@ -46,7 +52,15 @@ from remote.hub_publish import publish_script_job
 from remote.publish_spec import ScriptPublishSpec
 
 NN_ROOT = REPO_ROOT / "nn-training"
-TEMP_JOBS_DIR = NN_ROOT / "tmp" / "temp-jobs"
+#: 临时脚本 job 的**唯一工作根**（2026-12-07）：hub 的 `remote-jobs/` + 账本 + 开课标记，
+#: 与本地提交记录/归档同住 `tmp/_temp-jobs/`。删掉整个目录 = hub 课程消失 +
+#: dashboard「临时任务」无痕迹（records 一起没了）；`_` 前缀同时让 trainer 与正式课程
+#: 发现（dashboard `isCourseName` / python `discover_courses`）跳过它。
+TEMP_ROOT = REPO_ROOT / "tmp" / "_temp-jobs"
+TEMP_JOBS_DIR = TEMP_ROOT / "records"
+DEFAULT_HUB_ROOT = TEMP_ROOT / "remote-jobs"
+DEFAULT_HUB_JSONL = TEMP_ROOT / "training_log.jsonl"
+COURSE_ENABLE_MARKER = "training-enabled.txt"
 DEFAULT_SEED = "20261207"
 
 _log = tag_logger("temp", lambda: time)
@@ -211,14 +225,59 @@ def _follow(jid: str, job_root: Path, *, timeout_sec: int, log=print) -> dict:
         time.sleep(2.0)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _split_script_argv(raw: list[str]) -> tuple[list[str], list[str]]:
+    """`--argv` 是硬分隔符：之后的 token 原样交给脚本。
+
+    不能依赖 argparse 的 `nargs="*"`：它遇到 `--seed`/`--timeout` 这类**与提交端同名**
+    的脚本旗标就停下并把它们当提交端选项吃掉（2026-12-07 实测：云端 P1c 的 --seed 丢失）。
+    """
+    try:
+        i = raw.index("--argv")
+    except ValueError:
+        return raw, []
+    return raw[:i], raw[i + 1 :]
+
+
+def prepare_hub_paths(
+    hub_root: str,
+    hub_jsonl: str,
+    *,
+    repo_root: Path = REPO_ROOT,
+    temp_root: Path = TEMP_ROOT,
+) -> tuple[Path, Path]:
+    """解析 hub 路径（相对路径按**仓库根**；空 ⇒ 默认临时命名空间）。
+
+    默认命名空间会补目录与开课标记（hub discover 派发闸）；显式指向真实课程时**绝不**
+    代写标记（否则会把停掉的课重新派发）。纯函数 + 显式注入，便于行为断言（不用 monkeypatch）。
+    """
+    root = Path(hub_root) if hub_root else temp_root / "remote-jobs"
+    js = Path(hub_jsonl) if hub_jsonl else temp_root / "training_log.jsonl"
+    if not root.is_absolute():
+        root = repo_root / root
+    if not js.is_absolute():
+        js = repo_root / js
+    if root.parent == temp_root:
+        temp_root.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
+        (temp_root / COURSE_ENABLE_MARKER).touch(exist_ok=True)
+    return root, js
+
+
+def main(argv: list[str] | None = None, *, temp_root: Path = TEMP_ROOT) -> int:
+    """CLI 入口。`temp_root` 只给测试注入（记录/缓存落盘根）：默认生产命名空间，
+    测试必须指到 pytest 临时目录，否则会在真实 `tmp/_temp-jobs/records` 留下
+    假任务（dashboard 总览会把它当真的临时任务显示）。"""
+    raw = list(sys.argv[1:] if argv is None else argv)
+    records_dir = temp_root / "records"
+    head, script_argv = _split_script_argv(raw)
     ap = house_parser("提交一次性脚本 job 到 hub", prog="remote.temp_submit")
     ap.add_argument("--hub-root", default=os.environ.get("NN_HUB_ROOT", ""),
-                    help="hub 的 job 根目录（或环境变量 NN_HUB_ROOT）")
+                    help="hub 的 job 根目录（缺省 = tmp/_temp-jobs/remote-jobs；相对路径按仓库根解析）")
     ap.add_argument("--hub-jsonl", default=os.environ.get("NN_HUB_JSONL", ""),
-                    help="hub 的 training_log.jsonl（或环境变量 NN_HUB_JSONL）")
+                    help="hub 的 training_log.jsonl（缺省 = tmp/_temp-jobs/training_log.jsonl）")
     ap.add_argument("--script", required=True, help="相对 nn-training 的脚本路径")
-    ap.add_argument("--argv", nargs="*", default=[], help="脚本参数")
+    ap.add_argument("--argv", nargs="*", default=[],
+                    help="`--argv` 之后的所有 token 原样交给脚本（硬分隔符；含同名旗标）")
     ap.add_argument("--input", action="append", default=[],
                     help="输入目录（相对仓库根；可 src:mount 指定挂载点），可重复")
     ap.add_argument("--artifact", action="append", default=[],
@@ -230,13 +289,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="同参数重跑：清 result/fail.json 并补一条 job_pending（缺省只覆盖物料）")
     ap.add_argument("--restore-inplace", action="store_true",
                     help="产物写回仓库原相对路径（仅 tmp/**；默认只归档）")
-    # `--argv` 之后的旗标式参数（如 `--tag a`）由 argparse 留给 unknown——原样并入脚本参数。
-    args, extra = ap.parse_known_args(argv)
-    if extra:
-        args.argv = list(args.argv or []) + extra
+    # `--argv` 之后的 token 由 `_split_script_argv` 原样切出；head 里的未知旗标
+    # 仍按旧行为并入脚本参数。
+    args, extra = ap.parse_known_args(head)
+    args.argv = list(args.argv or []) + script_argv + extra
 
-    if not args.hub_root or not args.hub_jsonl:
-        raise SystemExit("需要 --hub-root 与 --hub-jsonl（或 NN_HUB_ROOT / NN_HUB_JSONL）")
+    # hub 路径：相对路径一律按**仓库根**解析（旧实现按 cwd=nn-training ⇒ 任务被发布到
+    # nn-training/tmp/ 下，hub（traj-root=仓库 tmp）看不见）。
+    hub_root, hub_jsonl = prepare_hub_paths(args.hub_root, args.hub_jsonl, temp_root=temp_root)
 
     items = []
     try:
@@ -252,16 +312,16 @@ def main(argv: list[str] | None = None) -> int:
 
     tar_gz, inputs = pack_inputs(items)
 
-    TEMP_JOBS_DIR.mkdir(parents=True, exist_ok=True)
-    code_zip_path = TEMP_JOBS_DIR / "_pack_code.zip"
+    records_dir.mkdir(parents=True, exist_ok=True)
+    code_zip_path = records_dir / "_pack_code.zip"
     code_sha = pack_code_zip(NN_ROOT, code_zip_path)
     code_zip = code_zip_path.read_bytes()
 
     manifest = build_manifest(args, inputs, code_sha)
     pub = publish_script_job(
         ScriptPublishSpec(
-            job_root=Path(args.hub_root),
-            jsonl_path=Path(args.hub_jsonl),
+            job_root=hub_root,
+            jsonl_path=hub_jsonl,
             manifest=manifest,
             code_zip=code_zip,
             inputs_tar_gz=tar_gz,
@@ -269,12 +329,12 @@ def main(argv: list[str] | None = None) -> int:
         rerun=bool(args.rerun),
     )
     jid = pub["jid"]
-    rec_dir = TEMP_JOBS_DIR / jid
+    rec_dir = records_dir / jid
     rec_dir.mkdir(parents=True, exist_ok=True)
     (rec_dir / "submit.json").write_text(
         json.dumps(pub["manifest"], ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    (TEMP_JOBS_DIR / f"{jid}.json").write_text(
+    (records_dir / f"{jid}.json").write_text(
         json.dumps({"jid": jid, "ts": time.time(), "hub_root": str(args.hub_root),
                     "hub_jsonl": str(args.hub_jsonl), "script": args.script,
                     "argv": list(args.argv or []), "timeout_sec": args.timeout},
@@ -299,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     tail = str(result.get("log", {}).get("tail") or "")
     (rec_dir / "log.txt").write_text(tail, encoding="utf-8")
-    dests = _archive_artifacts(jid, result, args.restore_inplace)
+    dests = _archive_artifacts(jid, result, args.restore_inplace, root=records_dir)
     _log(
         f"jid={jid} exit={result.get('exit_code')} timeout={result.get('timeout')} "
         f"duration={result.get('duration_sec')}s 产物={len(result.get('artifacts') or [])} "

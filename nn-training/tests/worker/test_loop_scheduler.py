@@ -464,3 +464,14 @@ def test_discover_courses_by_ledger_existence(tmp_path: Path) -> None:
     assert discover_courses(tmp_path) == ["c4"]
     assert discover_courses(tmp_path / "nope") == []
     assert course_traj(tmp_path, "c4") == tmp_path / "c4"
+
+
+def test_discover_courses_skips_underscore_temp_namespace(tmp_path: Path) -> None:
+    """`tmp/_temp-jobs/` 是临时脚本任务的 hub 工作根，**不是**课程（2026-12-07）。
+
+    它有账本 + 开课标记（hub 派发闸需要），旧实现会把它当课程 ⇒ 每次扫描报
+    「课程配置不可开课」（没有 curricula/_temp-jobs.jsonc）。
+    """
+    _ledger(tmp_path / "c4", with_iteration=False)
+    _ledger(tmp_path / "_temp-jobs", with_iteration=False)
+    assert discover_courses(tmp_path) == ["c4"]

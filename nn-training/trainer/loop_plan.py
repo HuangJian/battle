@@ -402,12 +402,19 @@ def discover_courses(traj_root: str | Path) -> list[str]:
     「有账本 = 这门课在这里跑过」是文件系统事实，不需要注册表（R1 的同一原则）。
     ⚠ 它**不是**「哪几门课在训」：「在训」的判据是 `enabled_courses`（开课标记）——
     把这两件事混为一谈的后果是进程一起来就把历史课全拉去训练（2026-09-20 实测）。
+
+    `_` 前缀目录**不是课程**（2026-12-07）：`tmp/_temp-jobs/` 是临时脚本 job 的
+    hub 工作根（有账本与开课标记才能被 hub 派发），与 dashboard 的
+    `isCourseName`（`dashboard/src/server/course-metrics/meta.ts`）同一条排除规则。
+    否则 trainer 会把它当一门没有 curricula 的课，整课报「配置不可开课」。
     """
     root = Path(traj_root)
     if not root.exists():
         return []
     out: list[str] = []
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
+        if d.name.startswith('_'):
+            continue
         if (d / "training_log.jsonl").exists():
             out.append(d.name)
     return out

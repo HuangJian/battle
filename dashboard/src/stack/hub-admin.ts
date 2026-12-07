@@ -295,7 +295,10 @@ export async function hubUnfreeze(
   }
 }
 
-/** 读单个 job 的状态：`GET /jobs/{id}/status` 的 `status`；不可达/坏形状 → null（观测面坏不撒谎）。 */
+/** 读单个 job 的状态：`GET /jobs/{id}/status` 的 `state`；不可达/坏形状 → null（观测面坏不撒谎）。
+ *
+ *  线上形状是 `state`（`pending/leased/done/failed/cancelled`）；旧实现读 `status`
+ *  ⇒ 临时任务面板永远「未知」（2026-12-07 实测）。保留 `status` 兜底，兼容老 hub。 */
 export async function hubJobStatus(
   url: string,
   token: string,
@@ -308,8 +311,25 @@ export async function hubJobStatus(
     HUB_PROBE_TIMEOUT_MS,
   )
   if (!body || typeof body !== 'object') return null
-  const s = (body as { status?: unknown }).status
-  return typeof s === 'string' ? s : null
+  const s = (body as { state?: unknown; status?: unknown }).state
+  if (typeof s === 'string') return s
+  const legacy = (body as { status?: unknown }).status
+  return typeof legacy === 'string' ? legacy : null
+}
+
+/** 读一个**已完成** job 的 result 里的日志尾（`GET /jobs/{id}/result` 的 `log.tail`）。
+ *
+ *  用途：提交时没加 `--follow` 的临时任务，完成后也能在控制台看日志（200 行尾）。
+ *  best-effort：排队/在跑/不可达/旧 hub 没这个形状 ⇒ 空串（不伪造）。 */
+export async function hubJobResultLog(url: string, token: string, jobId: string): Promise<string> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/result`,
+    token,
+    HUB_PROBE_TIMEOUT_MS,
+  )
+  const tail = (body as { log?: { tail?: unknown } } | null)?.log?.tail
+  return typeof tail === 'string' ? tail : ''
 }
 
 /** **作废一个临时任务**：`POST /admin/cancel-job?job_id=`（plan/temp-training-jobs §4.6）。

@@ -170,6 +170,15 @@ export const EVALBOARD_DATA_DIR = path.join(DASHBOARD_ROOT, 'data', 'evalboard')
 export function courseMetricsDir(): string {
   return process.env.BCITY_COURSE_METRICS || path.join(DASHBOARD_ROOT, 'data', 'course-metrics')
 }
+
+/** 临时脚本任务工作根（`<tmp>/_temp-jobs/`；2026-12-07 用户口径）。
+ *
+ *  hub 的 `remote-jobs/` + 账本 + 开课标记与本地 records 同住这里：删掉整个目录 =
+ *  hub 课程与「临时任务」面板痕迹一起消失。`_` 前缀让 trainer 与正式课程发现跳过它。
+ *  测试以 `BCITY_TMP_LOGS_DIR` 重定向（与 `tmpLogsDir` 同源），故**惰性**取值。 */
+export function tempJobsRoot(): string {
+  return path.join(tmpLogsDir(), '_temp-jobs')
+}
 /** EvalBoard 阶梯定义正本（入库副本，随代码走；工作副本在 EVALBOARD_DATA_DIR）。 */
 export const LADDER_CANON_PATH = path.join(DASHBOARD_ROOT, 'src', 'evalboard', 'ladder.json')
 

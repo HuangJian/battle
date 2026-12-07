@@ -75,9 +75,12 @@ export function Topbar({
           {meta.title}
         </h1>
       </div>
-      {/* 在训课程 pill 行：**左对齐**（标题之后、全局读数之前）。它是 flex:1 的项，
-          靠右的全局读数不会被它推到换行——只有它自己横向滚动。零门在训时不渲染。 */}
-      {pills && trainingCount > 0 ? pills : null}
+      {/* pill 行：**左对齐**（标题之后、全局读数之前）。它是 flex:1 的项，
+          靠右的全局读数不会被它推到换行——只有它自己横向滚动。
+          ★ 2026-12-07：**不再**用 `trainingCount>0` 当渲染闸——该闸会把「零门在训但
+          有临时任务」的 pill 行整行吞掉（用户报障：临时任务 pill 看不到）。
+          在训课程为零时 `TrainingPills` 自身返回 null，本行只剩临时任务 pill。 */}
+      {pills ?? null}
       <div className="tc-top__right">
         {phase && phase.phase !== 'idle' ? (
           <span

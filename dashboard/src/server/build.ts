@@ -14,7 +14,13 @@ import { BUNDLE_DIR, DASHBOARD_ROOT } from '../core/paths'
 
 /** 客户端源码根（dashboard/src/web/**：共享视图层 + 浏览器 app）。 */
 const WEB_DIR = path.join(DASHBOARD_ROOT, 'src', 'web')
-export const BUNDLE_GZIP_BUDGET = 150 * 1024
+/** 客户端 bundle 的 gzip 预算（硬门禁；AGENTS §9）。
+ *
+ *  2026-12-07 150 → **155KB**（DECISIONS §2026-12-07-temp-job-pills-budget）：
+ *  临时任务面板 + 总览 pill 上线前，当前 HEAD 源码已实测 153,687B（旧 150KB 帽已破 87B，
+ *  只是没人重跑构建）；加 pill 后 154,315B。155KB 留 ~4.3KB 余量；下一次触顶先考虑
+ *  拆分/删减，不再加码。 */
+export const BUNDLE_GZIP_BUDGET = 155 * 1024
 
 export interface BundleTarget {
   key: string

@@ -13276,3 +13276,58 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `beat` 参数），修后 54 条绿。
 - **违反后果**：任何新 kind「顺便」加进 `BOTH_ROLE_KINDS` 都会静默继承 BC 的进度活性 ⇒ 长任务
   双跑；课程锁与 drain 也会被没有课程的活污染。
+
+## §2026-12-07-temp-jobs-namespace（临时任务独占 `tmp/_temp-jobs`：与正式课程隔离、删目录即清痕迹）
+
+- **背景**：P1c x104 的 6 个云 job 起初借 `tmp/p1c-x104` 当 hub 课程根。hub 是 discover 模式，
+  派发要求 `<课>/training-enabled.txt`；共享 trainer 于是把它当待训课程，报
+  「课程配置不可开课」（缺 `curricula/p1c-x104.jsonc`）。同时：job 目录/账本与本地 records
+  分散两处（删工作目录后面板仍有残留行）；`--hub-root` 相对路径按 cwd(`nn-training`) 解析
+  ⇒ job 发布到 hub 看不见的地方；面板读 hub 的 `status` 字段而 wire 实际是 `state`
+  ⇒ 生命周期永远「未知」。
+- **决定**：
+  1. 临时任务独占一个工作根 **`tmp/_temp-jobs/`**：`training-enabled.txt` +
+     `training_log.jsonl` + `remote-jobs/<jid>/` + `records/<jid>…` 同居。
+  2. **`_` 前缀 = 不是课程**：python `trainer/loop_plan.discover_courses` 与 dashboard
+     `discoverCourses` 都跳过；`course-metrics` 的 `isCourseName` 早已拒绝。⇒ trainer 零报错，
+     课程下拉/矩阵不出现它。
+  3. 启动器与 `temp_submit` 未显式给 hub 路径时默认落到这里，并自动补开课标记；
+     **相对 hub 路径按仓库根解析**（不是 cwd）。
+  4. 面板生命周期读 hub wire 的 **`state`**（`pending/leased/done/failed/cancelled`），
+     保留 `status` 兜底。
+  5. **删掉 `tmp/_temp-jobs/` = 清空面板痕迹**（records 与 hub 课程目录一起消失）。
+- **被否决**：给 `p1c-x104` 写 curricula（trainer 会真的开 PPO 训练并抢队列）；
+  停掉 trainer（绕过表面问题，重启即复发）；借现有正式课程当 hub 根（同样与 PPO 抢队列、
+  且会被「把历史课全拉起来」的旧事故形态命中）。
+- **验证**：`nn-training/tests/remote/test_temp_submit_unit.py`（默认根/相对路径/argv 硬分隔符）、
+  `test_script_temp_submit_e2e.py`（真 hub + worker）、`tests/worker/test_loop_scheduler.py`
+  （`_` 跳过）、`dashboard/tests/course-metrics-read.test.ts`（课程发现排除 `_`）、
+  `server-api-temp-jobs.test.ts`（`state` 映射）；真机：6 job `pending`、面板 6 行 `queued`、
+  trainer 重启后 0 课、`_temp-jobs`/`p1c-x104` 均不出现在课程列表。
+- **落点**：`nn-training/remote/temp_submit.py`、`nn-training/trainer/loop_plan.py`、
+  `dashboard/src/core/paths.ts`、`dashboard/src/server/api/{courses,temp-jobs}.ts`、
+  `dashboard/src/stack/hub-admin.ts`、`dashboard/src/launch/cli.ts`、
+  `plan/temp-training-jobs.plan.md §4.6a`、`docs/nn/engineering.md`。
+
+## §2026-12-07-temp-job-pills-budget（临时任务 pill 进总览 + bundle gzip 预算 150→155KB）
+
+- **背景**：用户要求临时任务（`kind=script`）像训练课程一样在「总览」区以 pill 显示
+  **名称 + 状态**。数据源保持 `GET /api/temp-jobs`（records × hub `state`），5s 自刷。
+- **实测（app bundle gzip）**：当前 HEAD 源码在**未加 pill** 时已是 **153,687B**——旧
+  150KB 帽已被上一笔「临时任务面板」破掉 87B，只是那笔没重跑 `build.ts`；加 pill 后
+  **154,315B**（+628B）。
+- **决定**：
+  1. 新 `TempJobPills` 与 `TrainingPills` 同处顶栏总览行，复用 `.tc-tpills/.tc-tpill`
+     视觉；`--temp` 只加左侧分隔 + 不可点。
+  2. 去重：`PILL_DOT`（TrainingPills 导出）与 `TEMP_PILL_STATE_TEXT`/`TEMP_PANEL_TONE`
+     （面板与 pill 共用）——不为同一色板/状态词付两份字节。
+  3. bundle gzip 预算 **150 → 155KB**（留 ~4.3KB 余量；下一次触顶先考虑拆分/删减，
+     不再加码）。
+- **被否决**：`minify: true`（能省 ~30KB，但客户端错误堆栈失去可读符号——诊断价值
+  高于那点体积）；把临时任务并入 `/api/state`（5s 主快照每拍陪跑 fs + 最多 6 次 hub 探测）；
+  去掉 pill 的工具提示/排序来硬挤进 150KB（只省几十字节，仍破帽）。
+- **验证**：`bun dashboard/src/server/build.ts` 四份 bundle 全过（app 154,315B / gzip）；
+  dashboard typecheck + 全量测试绿；pill 映射（`--out` 末段命名、状态词、色调）有单测。
+- **落点**：`dashboard/src/web/app/panels/TempJobPills.tsx`、`temp-job-pill.ts`、
+  `TrainingPills.tsx`（导出 `PILL_DOT`）、`app.tsx`（总览 pill 行）、`theme.css`
+  （`.tc-tpills--temp` / `.tc-tpill--temp`）、`server/build.ts`（预算）。

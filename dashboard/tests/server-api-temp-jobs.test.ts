@@ -11,8 +11,13 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildRouteTable, CONSOLE_ROUTES, type RouteHandlers } from '../src/server/route-table'
-import { buildTempJobsView, scanTempJobRecords } from '../src/server/api'
+import { buildTempJobsView, buildTempJobLogView, scanTempJobRecords } from '../src/server/api'
 import { hubStatusToTempState, summarizeTempJobRow } from '../src/web/view'
+import {
+  TEMP_PILL_STATE_TEXT,
+  tempPillLabel,
+  tempPillTone,
+} from '../src/web/app/panels/temp-job-pill'
 
 const dirs: string[] = []
 function fixtureDir(): string {
@@ -106,11 +111,98 @@ describe('summarizeTempJobRow', () => {
   })
 })
 
+describe('临时任务 pill（总览区，2026-12-07 用户口径）', () => {
+  const row = (script: string, argv: string[]) =>
+    summarizeTempJobRow({
+      jid: 'abcdef1234567890',
+      script,
+      argv,
+      result: null,
+      hubStatus: 'pending',
+    })
+
+  it('名称：优先 `--out` 末段；否则脚本名去 .py；再退 jid 前 8 位', () => {
+    expect(
+      tempPillLabel(row('probes/p1c_v2_goal_action.py', ['--out', 'tmp/p1c-x104-s20261206-flat'])),
+    ).toBe('p1c-x104-s20261206-flat')
+    expect(tempPillLabel(row('probes/p1c_v2_goal_action.py', ['--epochs', '6']))).toBe(
+      'p1c_v2_goal_action',
+    )
+    expect(
+      tempPillLabel(
+        summarizeTempJobRow({
+          jid: 'ffffffffffffffff',
+          script: '',
+          argv: [],
+          result: null,
+          hubStatus: null,
+        }),
+      ),
+    ).toBe('ffffffff')
+  })
+
+  it('状态词与色调：排队=黄、运行/完成=绿、失败=红、其余灰', () => {
+    expect(TEMP_PILL_STATE_TEXT.queued).toBe('排队中')
+    expect(TEMP_PILL_STATE_TEXT.running).toBe('运行中')
+    expect(tempPillTone('queued')).toBe('y')
+    expect(tempPillTone('running')).toBe('g')
+    expect(tempPillTone('done')).toBe('g')
+    expect(tempPillTone('failed')).toBe('r')
+    expect(tempPillTone('cancelled')).toBe('gray')
+    expect(tempPillTone('unknown')).toBe('gray')
+  })
+})
+
 describe('buildTempJobsView', () => {
   it('空记录目录 ⇒ rows:[]，形状稳定', async () => {
     const v = await buildTempJobsView(fixtureDir())
     expect(v.rows).toEqual([])
     expect(typeof v.hubReachable).toBe('boolean')
+  })
+})
+
+describe('hubJobStatus', () => {
+  it('读 hub wire 的 `state`（旧实现读 status ⇒ 面板全 unknown）', async () => {
+    const { hubJobStatus } = await import('../src/stack/hub-admin')
+    const srv = Bun.serve({
+      port: 0,
+      fetch: () => Response.json({ job_id: JID, state: 'pending', landed: false }),
+    })
+    try {
+      expect(await hubJobStatus(`http://127.0.0.1:${srv.port}`, '', JID)).toBe('pending')
+    } finally {
+      srv.stop(true)
+    }
+  })
+})
+
+describe('buildTempJobLogView（点 pill 看日志，2026-12-07）', () => {
+  const LOG_JID = 'a1b2c3d4e5f60718'
+
+  it('优先 log.txt；其次 result.json 的 log.tail；都没有 ⇒ 明确说明', () => {
+    const dir = fixtureDir()
+    const none = buildTempJobLogView(LOG_JID, dir)
+    expect(none.source).toBe('none')
+    expect(none.message).toContain('尚无日志回传')
+
+    mkdirSync(path.join(dir, LOG_JID))
+    writeFileSync(
+      path.join(dir, LOG_JID, 'result.json'),
+      JSON.stringify({ log: { tail: 'from result' } }),
+    )
+    const fromResult = buildTempJobLogView(LOG_JID, dir)
+    expect(fromResult.source).toBe('result')
+    expect(fromResult.log).toContain('from result')
+
+    writeFileSync(path.join(dir, LOG_JID, 'log.txt'), 'from local')
+    const fromLocal = buildTempJobLogView(LOG_JID, dir)
+    expect(fromLocal.source).toBe('local')
+    expect(fromLocal.log).toBe('from local')
+  })
+
+  it('坏 jid 直接抛（路由层翻 400，不落路径拼接）', () => {
+    expect(() => buildTempJobLogView('../etc', fixtureDir())).toThrow()
+    expect(() => buildTempJobLogView('zzzz', fixtureDir())).toThrow()
   })
 })
 

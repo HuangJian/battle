@@ -1,7 +1,7 @@
 /**
  * temp-jobs.ts — 「临时任务」只读列表（`GET /api/temp-jobs`；plan/temp-training-jobs.plan.md §4.6）。
  *
- *  数据 = **本地提交记录**（`nn-training/tmp/temp-jobs/<jid>.json`，由 `remote.temp_submit`
+ *  数据 = **本地提交记录**（`tmp/_temp-jobs/records/<jid>.json`，由 `remote.temp_submit`
  *  写）× **跟随结果**（`<jid>/result.json`）× **hub 实时状态**（`GET /jobs/{id}/status`）。
  *  三者的分工：记录给「提交了什么」，结果给终态与产物，hub 只补「还在排队/在跑」。
  *
@@ -14,16 +14,92 @@
 
 import { readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
-import { hubCandidates, hubJobStatus } from '../../stack/hub-admin'
+import { hubCandidates, hubJobResultLog, hubJobStatus } from '../../stack/hub-admin'
 import type { TempJobResultMeta, TempJobsView } from '../../web/view'
 import { summarizeTempJobRow } from '../../web/view'
-import { NN_TRAINING } from '../../core/paths'
+import { tempJobsRoot } from '../../core/paths'
 import { loadConfigSafe } from './config'
 
-export const TEMP_JOBS_DIR = path.join(NN_TRAINING, 'tmp', 'temp-jobs')
+/** 与 hub 工作根同居（`tmp/_temp-jobs/`）：删掉该目录 ⇒ 记录与产物一起消失，
+ *  控制台「临时任务」面板的痕迹同步清空（2026-12-07 用户口径）。 */
+export const TEMP_JOBS_DIR = path.join(tempJobsRoot(), 'records')
 
 /** `<jid>.json` 的文件名形状（16 hex；与 `script_job_id` 一致）。 */
 const RECORD_NAME_RE = /^[0-9a-f]{16}\.json$/
+
+/** 单个临时任务的日志读面（`GET /api/temp-job-log?jid=`；2026-12-07 用户口径：
+ *  点总览的临时任务 pill ⇒ 首页显示该任务 logs）。
+ *
+ *  来源优先级：① `records/<jid>/log.txt`（`temp_submit --follow` 落盘的云机日志尾）；
+ *  ② `records/<jid>/result.json` 的 `log.tail`（只有结果、没有 log.txt 的旧记录）；
+ *  ③ 都没有 ⇒ 空日志 + 明确说明（**不伪造**）。
+ *
+ *  ⚠ 能力边界：云端**在跑时**没有实时日志通道（hub `/jobs/{id}/log` 仍未实现），
+ *  排队/在跑且未 `--follow` 时本地确实没有日志可显示。 */
+export interface TempJobLogView {
+  jid: string
+  log: string
+  source: 'local' | 'result' | 'none'
+  message: string
+}
+
+const JID_RE = /^[0-9a-f]{16}$/
+const LOG_TAIL_MAX = 256 * 1024
+
+function tailText(raw: Buffer | string): string {
+  const buf = typeof raw === 'string' ? Buffer.from(raw) : raw
+  const slice = buf.byteLength > LOG_TAIL_MAX ? buf.subarray(buf.byteLength - LOG_TAIL_MAX) : buf
+  return slice.toString('utf8')
+}
+
+/** 纯读盘（目录可注入便于单测）；坏 jid 直接抛（路由层翻 400，不落到路径拼接）。 */
+export function buildTempJobLogView(jid: string, dir: string = TEMP_JOBS_DIR): TempJobLogView {
+  if (!JID_RE.test(jid)) throw new Error(`坏 jid: ${jid}`)
+  try {
+    return {
+      jid,
+      log: tailText(readFileSync(path.join(dir, jid, 'log.txt'))),
+      source: 'local',
+      message: '',
+    }
+  } catch {
+    /* 没有 log.txt ⇒ 试 result.json */
+  }
+  try {
+    const res = JSON.parse(readFileSync(path.join(dir, jid, 'result.json'), 'utf8')) as {
+      log?: { tail?: unknown }
+    }
+    const tail = typeof res.log?.tail === 'string' ? res.log.tail : ''
+    if (tail) return { jid, log: tailText(tail), source: 'result', message: '' }
+  } catch {
+    /* 没有/坏 result.json ⇒ none */
+  }
+  return {
+    jid,
+    log: '',
+    source: 'none',
+    message:
+      '尚无日志回传：任务仍在排队/在跑，或提交时未加 --follow（云端日志随结果回传；' +
+      '加 --follow 可落盘 log.txt）。',
+  }
+}
+
+/** 路由用：本地优先；本地没有时向 hub 取**已完成** job 的日志尾（未 `--follow` 也能看）。 */
+export async function buildTempJobLogViewLive(jid: string): Promise<TempJobLogView> {
+  const local = buildTempJobLogView(jid)
+  if (local.source !== 'none') return local
+  try {
+    const cfg = loadConfigSafe()
+    const base = hubCandidates(cfg, '')[0] ?? ''
+    if (base) {
+      const tail = await hubJobResultLog(base, String(cfg.rl?.remote_token ?? ''), jid)
+      if (tail) return { ...local, log: tail, source: 'result', message: '' }
+    }
+  } catch {
+    /* hub 不可达 = 保持「尚无日志回传」，不伪造 */
+  }
+  return local
+}
 
 /** python 写的 `result.json`（exit_code / duration_sec）→ 视图用的 camelCase 元数据。 */
 function normalizeWireResult(raw: Record<string, unknown> | null): TempJobResultMeta | null {

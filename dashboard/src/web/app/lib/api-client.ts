@@ -89,6 +89,20 @@ export async function fetchTempJobs(): Promise<TempJobsView> {
   return (await r.json()) as TempJobsView
 }
 
+/** 单个临时任务的日志（点总览 pill 时取；2026-12-07）。 */
+export interface TempJobLogView {
+  jid: string
+  log: string
+  source: 'local' | 'result' | 'none'
+  message: string
+}
+
+export async function fetchTempJobLog(jid: string): Promise<TempJobLogView> {
+  const r = await fetch(`/api/temp-job-log?jid=${encodeURIComponent(jid)}`)
+  if (!r.ok) throw new Error(`/api/temp-job-log HTTP ${r.status}`)
+  return (await r.json()) as TempJobLogView
+}
+
 /** 拉池视图。`days` = 本地日窗口（today/yesterday/7/all/N，缺省 today）。
  *  ★ 2026-09-26：`?course=` 已移除（池视图与课程无关，切天只改窗口、不重算探测）。 */
 export async function fetchPool(fresh = false, days = 'today'): Promise<PoolView> {

@@ -593,6 +593,9 @@ function tempSubmitCmd(
   if (opts.follow) cmd.push('--follow')
   if (opts.rerun) cmd.push('--rerun')
   if (opts.restoreInplace) cmd.push('--restore-inplace')
+  // `--argv` 必须是最后一项：它之后的所有 token 原样交给训练脚本
+  // （`temp_submit` 按硬分隔符切分，脚本的 `--seed/--timeout` 不会被提交端吞掉）。
+  if (opts.scriptArgs.length > 0) cmd.push('--argv', ...opts.scriptArgs)
   return cmd
 }
 
@@ -721,8 +724,15 @@ export async function launchTempJob(
     ...process.env,
     PYTHONPATH: [sitePackages, NN_TRAINING].filter(Boolean).join(path.delimiter),
   }
-  const hubRoot = opts.hubRoot || process.env.NN_HUB_ROOT || ''
-  const hubJsonl = opts.hubJsonl || process.env.NN_HUB_JSONL || ''
+  // 临时任务有**自己的** hub 工作根（`tmp/_temp-jobs/`）：`_` 前缀让 trainer 与正式
+  // 课程发现跳过它；删除该目录即清空控制台的临时任务痕迹（2026-12-07 用户口径）。
+  // 仍尊重显式 `--hub-root/--hub-jsonl` 或环境变量（指向真实课程的老用法）。
+  const hubRoot =
+    opts.hubRoot || process.env.NN_HUB_ROOT || path.join('tmp', '_temp-jobs', 'remote-jobs')
+  const hubJsonl =
+    opts.hubJsonl ||
+    process.env.NN_HUB_JSONL ||
+    path.join('tmp', '_temp-jobs', 'training_log.jsonl')
   const scriptAbs = path.join(NN_TRAINING, script)
   const localCmd = [python, '-u', scriptAbs, ...opts.scriptArgs]
 

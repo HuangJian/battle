@@ -85,6 +85,76 @@ def test_cli_rejects_unsafe_input_path(tmp_path):
         )
 
 
+def test_module_entry_reads_sys_argv():
+    """`python -m remote.temp_submit --help` 必须能走通（回归：main() 读了未导入的 sys）。"""
+    import subprocess
+
+    r = subprocess.run(
+        [sys.executable, "-m", "remote.temp_submit", "--help"],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip()
+
+
+def test_argv_is_verbatim_after_delimiter(tmp_path):
+    """`--argv` 之后原样交给脚本：脚本的 `--seed/--timeout` 不得被提交端吞掉。
+
+    回归（2026-12-07）：云端路径曾连 `--argv` 都没带，实验用默认参数静默跑；
+    即使带了，argparse 的 `nargs='*'` 也会把 `--seed` 当成提交端自己的选项。
+    """
+    rc = temp_submit.main(
+        [
+            "--hub-root", str(tmp_path / "jobs"),
+            "--hub-jsonl", str(tmp_path / "log.jsonl"),
+            "--script", "probes/x.py",
+            "--timeout", "600",
+            "--argv", "--seed", "7", "--timeout", "5", "--out", "tmp/o",
+        ],
+        temp_root=tmp_path / "temp-root",
+    )
+    assert rc == 0
+    man_path = next((tmp_path / "jobs").glob("*/manifest.json"))
+    man = json.loads(man_path.read_text(encoding="utf-8"))
+    assert man["argv"] == ["--seed", "7", "--timeout", "5", "--out", "tmp/o"]
+    assert man["timeout_sec"] == 600
+    # 记录必须落在注入根（2026-12-07 回归：测试写真实 `tmp/_temp-jobs/records`，
+    # dashboard 总览就把这些假任务当临时任务显示成 `_e2e_tmp_smoke` /「未知」）。
+    rec = json.loads(
+        (tmp_path / "temp-root" / "records" / f"{man['job_id']}.json").read_text(encoding="utf-8")
+    )
+    assert rec["script"] == "probes/x.py"
+    assert not (temp_submit.TEMP_JOBS_DIR / f"{man['job_id']}.json").exists()
+
+
+def test_prepare_hub_paths_default_temp_namespace(tmp_path):
+    """空 hub 参数 ⇒ 落在临时命名空间，并自动补开课标记（hub 派发闸）。
+
+    纯函数 + 显式注入（不用 monkeypatch 改模块状态）：行为断言直接打返回值与盘上事实。
+    """
+    root = tmp_path / "_temp-jobs"
+    hr, hj = temp_submit.prepare_hub_paths("", "", repo_root=tmp_path, temp_root=root)
+    assert hr == root / "remote-jobs"
+    assert hj == root / "training_log.jsonl"
+    assert (root / "training-enabled.txt").exists()
+    assert hr.is_dir()
+
+
+def test_prepare_hub_paths_relative_against_repo_root(tmp_path):
+    """相对 hub 路径按**仓库根**解析（旧实现按 cwd=nn-training ⇒ hub 看不见 job）。"""
+    root = tmp_path / "_temp-jobs"
+    hr, hj = temp_submit.prepare_hub_paths(
+        "tmp/some-course/remote-jobs",
+        "tmp/some-course/training_log.jsonl",
+        repo_root=tmp_path,
+        temp_root=root,
+    )
+    assert hr == tmp_path / "tmp" / "some-course" / "remote-jobs"
+    assert hj == tmp_path / "tmp" / "some-course" / "training_log.jsonl"
+    # 显式指向真实课程时**不**代写开课标记（否则会把停掉的课重新派发）
+    assert not (tmp_path / "tmp" / "some-course" / "training-enabled.txt").exists()
+
+
 # ---------------------------------------------------------------- 发布幂等
 
 

@@ -70,9 +70,12 @@ SCRIPT_BODY = (
 
 @pytest.fixture()
 def e2e_env(tmp_path, monkeypatch):
-    """起旁路 hub + 写探针脚本 + 造输入目录；返回 (job_root, jsonl, url, script_path)。"""
+    """起旁路 hub + 写探针脚本 + 造输入目录；返回 (job_root, jsonl, url, script_path, temp_root)。"""
     job_root = tmp_path / "jobs"
     jsonl = tmp_path / "training_log.jsonl"
+    # 本地记录/归档也必须落在 pytest 临时目录：写真实 `tmp/_temp-jobs/records`
+    # 会让 dashboard 总览出现 `_e2e_tmp_smoke` 这类假临时任务（2026-12-07 用户所见）。
+    temp_root = tmp_path / "temp-root"
     store = JobStore(job_root, jsonl)
     srv = make_server(store, 0, "tok", host="127.0.0.1")
     port = srv.server_address[1]
@@ -87,22 +90,24 @@ def e2e_env(tmp_path, monkeypatch):
     (corpus / "data.txt").write_text("corpus-line\n", encoding="utf-8")
 
     monkeypatch.chdir(ROOT)
-    yield job_root, jsonl, f"http://127.0.0.1:{port}", script
+    yield job_root, jsonl, f"http://127.0.0.1:{port}", script, temp_root
     srv.shutdown()
     th.join(timeout=5)
     script.unlink(missing_ok=True)
 
 
-def _submit(job_root, jsonl, *extra):
+def _submit(job_root, jsonl, temp_root, *extra):
+    # `--argv` 是硬分隔符：提交端旗标（--input/--artifact/--follow）必须放在它之前。
     return temp_submit.main(
         [
             "--hub-root", str(job_root),
             "--hub-jsonl", str(jsonl),
             "--script", f"probes/{SCRIPT_NAME}",
-            "--argv", "--tag", "a",
             "--artifact", "tmp/e2e-*/report.json",
             *extra,
-        ]
+            "--argv", "--tag", "a",
+        ],
+        temp_root=temp_root,
     )
 
 
@@ -119,15 +124,20 @@ def _run_worker(url: str, out: Path):
 
 
 def test_script_job_e2e(e2e_env):
-    job_root, jsonl, url, script = e2e_env
-    assert _submit(job_root, jsonl, "--input", "tmp/e2e-corpus") == 0
+    job_root, jsonl, url, script, temp_root = e2e_env
+    assert _submit(job_root, jsonl, temp_root, "--input", "tmp/e2e-corpus") == 0
 
     subs = sorted(
-        (ROOT / "tmp" / "temp-jobs").glob("*.json"), key=lambda p: p.stat().st_mtime
+        (temp_root / "records").glob("*.json"),
+        key=lambda p: p.stat().st_mtime,
     )
     rec = json.loads(subs[-1].read_text(encoding="utf-8"))
     jid = rec["jid"]
-    man = json.loads((ROOT / "tmp" / "temp-jobs" / jid / "submit.json").read_text(encoding="utf-8"))
+    man = json.loads(
+        (temp_root / "records" / jid / "submit.json").read_text(
+            encoding="utf-8"
+        )
+    )
     assert man["inputs"][0]["mount"] == "tmp/e2e-corpus"
     assert man["inputs"][0]["sha256"] != ""
     assert _net_state(jsonl, jid) == "job_pending"
@@ -146,9 +156,12 @@ def test_script_job_e2e(e2e_env):
     assert _net_state(jsonl, jid) in ("job_pending", "job_completed")
 
     # 幂等重交：同 jid、不重复 pending；--follow 从既有结果归档产物（默认不覆盖仓库）
-    assert _submit(job_root, jsonl, "--input", "tmp/e2e-corpus", "--follow") == 0
+    assert _submit(job_root, jsonl, temp_root, "--input", "tmp/e2e-corpus", "--follow") == 0
     assert _net_state(jsonl, jid) in ("job_pending", "job_completed")
-    arch = ROOT / "tmp" / "temp-jobs" / jid / "artifacts" / "tmp" / "e2e-out" / "report.json"
+    arch = (
+        temp_root / "records" / jid / "artifacts"
+        / "tmp" / "e2e-out" / "report.json"
+    )
     assert arch.exists(), "产物未归档"
     assert not (ROOT / "tmp" / "e2e-out" / "report.json").exists(), "默认不该回写原路径"
 
