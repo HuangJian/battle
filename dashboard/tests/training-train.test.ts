@@ -319,6 +319,7 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
       '5',
       '--follow',
       '--restore-inplace',
+      '--allow-single',
     ])
     expect(t.opts.remote).toBe('auto')
     expect(t.opts.inputs).toEqual(['tmp/corpus'])
@@ -328,6 +329,7 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(t.opts.maxLocalMin).toBe(5)
     expect(t.opts.follow).toBe(true)
     expect(t.opts.restoreInplace).toBe(true)
+    expect(t.opts.allowSingle).toBe(true)
     expect(isTempMode(t.opts)).toBe(true)
     expect(parseCli(['--remote', 'cloud']).opts.remote).toBe('cloud')
     expect(parseCli(['--cancel']).opts.cancel).toBe(true)
@@ -360,6 +362,7 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
       cancel: false,
       rerun: false,
       restoreInplace: false,
+      allowSingle: false,
       hubRoot: '',
       hubJsonl: '',
     }

@@ -7,6 +7,665 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §228 P1c 交接复核：target「长训退化」是 heat 权重混淆；set P/R 混入未监督的 SHOOT/HUNT 格（2026-12-07）
+
+**只读复核，无新训练。** 对账 `tmp/p1c-x104-s20261206-goal/report.json` 的逐 epoch history
+与 `tmp/p1c-spawn-confirm-7cls/report.json` 的 config/history：
+
+- x104 G6（`aux_heat_weight=0.1`、`action_goal=True`）：PICKUP hit ep1 0.007–0.080 →
+  ep6 0.091–0.366；DEFEND ep1 0.214–0.332 → ep6 0.224–0.404。**没有随 epoch 退化**。
+- 7 类确认（`aux_heat_weight` 缺省 **1.0**、`action_goal=False`、fold 3–4）：PICKUP hit
+  ep1 0.267–0.278、ep2 0.381–0.585；DEFEND ep1 0.492–0.553、ep2 0.580–0.611。
+- **同 fold 3/4 对照**：x104 G 的 ep1 PICKUP 0.009/0.040 vs 确认跑 0.278/0.267
+  ⇒ 折组成不是解释；heat 权重差 10× 是主因候选。
+- ⇒ §227 的「2ep 0.483 → 6ep 0.13–0.18 = 长训退化」是**跨语料/跨臂/跨损失权重**比较；
+  heat 权重差 10× 是更直接的解释。§227 的 action 判决不受影响。
+- **set P/R 口径错配**：evaluate 对 7 类全 tick 取 `(type, heat argmax cell)` 入集合，但训练
+  只对 SHOOT/HUNT 的 `shoot_spawn=1` 拍给 heat 监督（`heat_mask` 显式 mask 掉非 spawn 拍）。
+  HUNT 全 tick prevalence 50.7%、SHOOT 22.8%，非 spawn 拍的目标格未定义却被计入 set
+  ⇒ set P/R 被系统性压低，且与已预注册的开火帧 target 门不同口径。具体幅度待 P1d-1 复算。
+- **4 槽容量复核**：v2.9 标签层 `setSizeHistogram` = 0/1/2/3/4/5 标签 64,125/307,326/222,900/
+  37,338/3,356/98 拍；4 槽截断 **98/635,143 = 0.015%**。标签层容量不是 P1b/P1c set 失败的主因
+  （P1c 事件采样分布需在 P1d-3 前复核）。
+
+**P1d-1 实施进度（2026-12-07，结果未出）**：`p1c_v2_goal_action.py` 现在同时输出旧
+`set_*`（全 tick）与 `set_p1d_*`（SHOOT/HUNT 仅 spawn 拍；预测格用 slot-combined）。
+`tmp/p1d-selftest.py` 合成自测 PASS（旧 0.75/0.75，新 1.00/1.00；覆盖非 spawn 排除、
+slot-combined 命中、DEFEND 候选）。启动器补 `--allow-single`（P1c 无 Paddle twin 的显式
+逃生阀），dashboard typecheck + 30 tests 绿。heat 0.1 / 1.0 两组云 job 排队中。
+
+**结论**：P1d 先做口径修正 + heat 权重恢复；P1d-3 结构改造只在仍不过门时启动。
+P2 继续暂停；action 判据已过门，不重开。
+
+**下一步**：`plan/spatial-goal-set-policy.plan.md §5.2c Step 3`（P1d-1/2/3）。
+
+---
+
+## §227 P1c x104/v2.9 三 seed 确认：action 有用性**首次过门**（+3.86pp，CI [+2.45,+5.28]）；set/target 仍 fail（2026-12-07）
+
+> 2026-12-07 复核：本条「heat 头长训退化」的机制结论被 §228 修正（heat 权重 0.1 vs 1.0
+> 的混淆）；action 判决不变。target/set 的下一步见 §228。
+
+**预注册**：`plan/spatial-goal-set-policy.plan.md §5.2c`；
+DECISIONS §2026-12-07-p1c-x104-v29-prereg。语料 `tmp/goal-corpus-v2-x104`
+（v2.9，104 局 / 223,257 samples / `label_valid[8]`，IDLE 出 schema）；
+折 = 5 折按局 grouped + 按关分层 + 同 replay seed 强制同折；`--split-seed 20261206`；
+臂 F（flat）/ G6（goal + `--action-goal` + λ .2/.1/.1）；训练 seed 20261206/7/8；
+6 epochs。**聚合 = 每 fold 内先对 3 seed 平均，再 5 折配对 t 95% CI**（不把 15 run 当独立样本）。
+
+| metric | flat | goal | Δpp | 配对 95% CI |
+|---|---:|---:|---:|---|
+| **act_exact** | 82.74 | 86.60 | **+3.86** | **[+2.45, +5.28]** |
+| act_move_acc | 87.69 | 91.69 | +4.00 | [+2.48, +5.52] |
+| act_fire_acc | 96.14 | 96.15 | +0.01 | [−0.00, +0.03] |
+| act_hold_acc | 96.96 | 96.95 | −0.01 | [−0.07, +0.05] |
+
+- **预注册门（Δ exact ≥ +1pp 且配对 CI LCB > 0）：PASS**。逐折 Δ：+3.31 / +5.13 / +4.91 / +3.57 / +2.40pp（5/5 正）。
+- **逐 seed**：20261206 +2.42（−0.92/+5.59/+4.80/+2.17/+0.48）· 20261207 +4.53（全正）·
+  20261208 +4.64（+6.48/+5.12/+5.40/+4.90/+1.29）。15 个 fold×seed 中 **14 正**；
+  唯一负值 seed206/fold0 −0.92pp。与 x89 的 4ep/6ep（fold3 单折主导）不同，**不再是单点驱动**。
+- **仍 fail 的两项（预注册必报，不是新门）**：
+  - PICKUP hit **12.7%** / DEFEND hit **34.2%**（逐 tick 门 ≥40%）；
+  - set P/R **7.0 / 10.0%**（门 ≥40%）。
+- **过门的必报项**：AP 7/7（PICKUP .662 / NAV .504 / DEFEND .874 / FREEZE .986 / CARVE .250 /
+  SHOOT .830 / HUNT .798，均 ≥ prevalence+10pp）；开火帧 slot-combined SHOOT **41.2%**（≥40）、
+  HUNT **51.2%**（≥25），中位距离 **1.0 / 0.23**（≤3）。
+- **heat 头长训退化（与 action 并存）**：x89 的 2ep 确认跑 PICKUP hit 0.483，同语料 4ep/6ep 掉到
+  0.14–0.28；本轮 x104 6ep 为 0.13–0.18。⇒ target 头的监督在长训下饱和/漂移，而
+  action 的通路收益持续增长；这正是**结构化 slots + set 头**要替换的东西。
+- **代码一致性（用户期间改过 probe）**：云端 `code.zip` 与当前工作区 `probes/*.py` **逐字节一致**；
+  改动 = `--workers`（DataLoader 子进程）+ `--device cuda-dp`（DataParallel）+ CUDA 张量设备修复，
+  不改语义。两个 flat（seed206/207）提交于 `--workers` 之前（等价 workers=0）：
+  已实测同折单 epoch `--workers 0` vs `2` **全指标逐位一致**（`act_exact` 0.7478416195296219 相同），
+  且 DataLoader 的 `_base_seed` 无条件从 `train_gen` 抽取 ⇒ workers 数不改变 shuffle 序列、配对完好。
+  6 个 job 全部 `exit_code=0`（927–1581s，device 均 `cuda-dp`，每折 6 epochs）。
+- **判决**：**action 有用性确认通过**（P1c 主判据首次 PASS）；**P1c 整体仍 fail**（PICKUP/DEFEND target
+  与 set 未过）。按 §5.2c Step 4 ⇒ 进入**结构化 slots + set 头**；P2 仍暂缓到 set 过门。
+- 产物：`tmp/p1c-x104-s{seed}-{flat,goal}/`、`tmp/p1c-action-pair-x104-3seed.json`、
+  `tmp/p1c-wk{0,2}/`（workers 等价性）、job 结果 `tmp/_temp-jobs/`。
+
+---
+
+## §226 action 有用性复验：6ep G +2.46pp 但 CI LCB<0，预注册门 fail（2026-12-07）
+
+**预注册实验**（plan §5.2b；DECISIONS §2026-12-07-p1c-action-prereg）：5 折 × 4 epochs、
+`--pair-rng`、7 类 goal、λ type/heat/slot = 0.2/0.1/0.1。F = Flat；G = Goal-conditioned
+（action head 直接吃 heat GAP + type logits + slot sigmoid）。
+
+| fold | Flat exact | G exact | Δpp | G move | Flat move |
+|---|---:|---:|---:|---:|---:|
+| 0 | 0.8299 | 0.8252 | −0.47 | 0.8781 | 0.8812 |
+| 1 | 0.8195 | 0.8180 | −0.16 | 0.8674 | 0.8689 |
+| 2 | 0.8218 | 0.8172 | −0.45 | 0.8689 | 0.8743 |
+| 3 | 0.7998 | **0.8467** | **+4.69** | 0.8976 | 0.8503 |
+| 4 | 0.8034 | 0.8001 | −0.33 | 0.8514 | 0.8550 |
+| **mean** | **0.8149** | **0.8214** | **+0.66** | 0.8727 | 0.8659 |
+
+- 配对 95% CI（t, df=4）：exact **+0.66pp [−2.15, +3.46]** ⇒ **门（≥+1pp 且 LCB>0）fail**。
+  move +0.67pp [−2.14, +3.49]；fire/hold 持平（+0.01/+0.01pp）。
+- **均值完全由 fold 3 单折驱动**：该折 G 在 ep3→ep4 从 0.8072 跳到 0.8467（+3.95pp），
+  其余 4 折全负（−0.16 ~ −0.47pp）。去掉 fold 3，均值约 −0.35pp。
+- Flat 的 4 折曲线平稳（ep3→ep4 均值 −0.11pp）；G 的 ep3→ep4 均值 **+0.92pp**
+  （≥预注册 0.2pp 阈值）⇒ **触发延长规则**：G/F 另起 `--out` 跑 6 epochs。
+- **判决**：4-epoch 口径下 action 有用性**未确认**；不改变 P1c 旧判决，P2 继续暂停。
+  W（只加权）与 D（detach 辅助头）在队列中，用于区分“加权”与“辅助梯度伤害”。
+- 产物：`tmp/p1c-action-flat/`、`tmp/p1c-action-goalcond/`、`tmp/p1c-action-pair.json/md`。
+
+**6-epoch 延长（预注册规则触发；G/F 新 `--out`）**：
+
+| fold | F exact | G exact | Δpp |
+|---|---:|---:|---:|
+| 0 | 0.8370 | 0.8482 | +1.12 |
+| 1 | 0.8172 | 0.8323 | +1.51 |
+| 2 | 0.8178 | 0.8077 | −1.00 |
+| 3 | 0.7937 | 0.8632 | **+6.94** |
+| 4 | 0.8077 | 0.8452 | +3.75 |
+| **mean** | **0.8147** | **0.8393** | **+2.46** |
+
+- 配对 95% CI（t, df=4）：**+2.46pp [−1.28, +6.21]** ⇒ mean ≥+1pp 但 **LCB<0，门 fail**。
+- **复现检查**：6ep 的前 4 个 epoch 与 4ep 运行逐折完全一致（差 0.00E+00）⇒ 延长是干净续训，
+  差异来自 ep5–6。
+- 曲线：fold0/1/4 在 ep5–6 继续升（fold4 +4.5pp）；fold2 在 ep5–6 回落（−0.95pp）；
+  fold3 在 ep4 跳升后 ep5–6 稳定在 0.863。
+- **结论**：+2.46pp 是**未确认信号**，不是过门；5 折方差太大（fold3 +6.94 主导 CI），
+  不放松 LCB>0。要确认需更多折/更多 seed 的新预注册。
+- **fold3 逐类 move 诊断**（G vs F，6ep；条件于该类标签存在，样本可多标签重叠）：
+  SHOOT **+15.5**、FREEZE **+10.0**、CARVE **+6.6**、DEFEND **+6.2**、HUNT **+5.2**、
+  NAVIGATE **+1.9**、PICKUP **+0.9**pp；7 类全部为正。只作 fold3 机制证据，不是 5 折平均。
+
+**W/D 4-epoch 消融（预注册预算）**：
+
+| 臂 | exact | move | Δ exact vs F | 配对 95% CI |
+|---|---:|---:|---:|---|
+| W 只加权 | 0.8170 | 0.8683 | +0.21pp | [−1.51, +1.94] |
+| D detach 辅助头 | 0.8149 | 0.8659 | **0.00pp** | [0.00, 0.00] |
+
+- W 逐折 Δ：−0.03 / +2.44 / −0.31 / +0.31 / −1.33pp。加权后 aux 不再明显伤动作，
+  但也没有增益；+0.21pp 在噪声内。
+- **D 与 Flat 逐折逐指标完全一致（0.00）**，符合设计：detach 后 trunk/action 只受
+  action loss，且 `--pair-rng` 保证初始化/数据顺序一致。这同时验证了 pair-rng 与
+  detach 实现没有旁路。
+- 机制分解：aux 梯度 only（W）≈0；aux 梯度 + goal→action 通路（G）+0.66pp@4ep /
+  +2.46pp@6ep，但 CI 均含 0；无 aux 梯度、无通路（D）= Flat。⇒ 任何正信号都只能
+  来自 **goal→action 通路**，不是辅助表示学习本身；但 5 折下仍未统计确认。
+- **最终判决**：action 有用性未确认；不放松 +1pp/LCB>0，不改变 P1c 旧判决，P2 暂停。
+
+---
+
+## §225 开火帧 target 确认：SHOOT 41.6 / HUNT 48.4；IDLE 移出 goal；P1c 整体仍 fail（2026-12-07）
+
+**预注册确认跑（fold 3–4，2 折、2 epochs、goal-only、不调参；8 类 v2.8）**：
+
+| 指标 | fold 3 | fold 4 | 均值 / 门 |
+|---|---:|---:|---:|
+| spawn 组合 SHOOT hit@1 | 0.436 | 0.396 | **0.416**（门 ≥0.40） |
+| spawn 组合 HUNT hit@1 | 0.513 | 0.454 | **0.484**（门 ≥0.25） |
+| 中位距离 SHOOT / HUNT | 1 / 0 | 1 / 1 | **1.0 / 0.5**（门 ≤3） |
+| spawn slot 选敌 | 0.832 | 0.772 | 0.802 |
+| spawn slot 解码 | 0.485 | 0.431 | 0.458 |
+| PICKUP hit（逐 tick） | 0.547 | 0.412 | 0.480（门 ≥0.40） |
+| DEFEND hit（逐 tick） | 0.578 | 0.559 | 0.568（门 ≥0.40） |
+| IDLE hit（逐 tick，8 类） | 0.167 | 0.143 | 0.155（<0.40，fail） |
+| AP 7/7 | — | — | PICKUP .643 / NAV .440 / DEFEND .922 / FREEZE .988 / CARVE .243 / SHOOT .807 / HUNT .784 |
+| set P/R | — | — | 0.130 / 0.194（门 ≥0.40，fail） |
+| action exact | 0.809 | 0.802 | 0.805 vs Flat 0.807（同折，−0.18pp；门 ≥+1pp，fail） |
+
+- **结论 1**：SHOOT/HUNT 的开火帧 slot-combined 门在未参与诊断的 fold 3–4 上**确认通过**
+  （SHOOT 41.6%、HUNT 48.4%、中位距离 1.0/0.5）。fold 0–2 的 41.5% 不再是唯一证据。
+- **结论 2（8 类口径）**：P1c 整体**仍未过**。IDLE 15.5%、set P/R 13.0/19.4%、
+  动作 −0.18pp；target 的 PICKUP 48.0% / DEFEND 56.8% 过。IDLE 随后移出 goal
+  （见下节），7 类口径仍因 set/action fail。
+- **AP prevalence（v2.8 实测）**：PICKUP 5.94 / NAV 12.42 / DEFEND 38.94 / FREEZE 11.22 /
+  CARVE 9.09 / SHOOT 22.77 / HUNT 50.74 / IDLE 3.02%。7 个 ≥5% 类的阈值分别为
+  .159/.224/.489/.212/.191/.328/.607，均低于上表 AP ⇒ **AP 7/7 过**。
+- 语料 prevalence 与 §219 的 v2.5 读数不同（DEFEND 14.0→38.9、NAV 34.7→12.4），
+  因为 v2.6+ 的 DEFEND 多候选/采样口径变了；跨版本只引用，不相减。
+- **confirm 产物**：`tmp/p1c-spawn-confirm/`、`tmp/p1c-spawn-confirm-flat/`、
+  `tmp/p1c-spawn-confirm.log`、`tmp/p1c-spawn-confirm-flat.log`。
+
+**IDLE 移出 goal（同日决定，probe 层）**：
+
+- 见 DECISIONS §2026-12-07-idle-not-goal。P1c 改 **7 类**；语料第 8 列暂留诊断，
+  不单独重导 89 shards。
+- **7 类重跑（fold 3–4，同一协议，`tmp/p1c-spawn-confirm-7cls/`）**：
+
+| 指标 | fold 3 | fold 4 | 均值 / 门 |
+|---|---:|---:|---:|
+| spawn 组合 SHOOT hit@1 | 0.438 | 0.399 | **0.418**（门 ≥0.40） |
+| spawn 组合 HUNT hit@1 | 0.503 | 0.459 | **0.481**（门 ≥0.25） |
+| 中位距离 SHOOT / HUNT | 1 / 0 | 1 / 1 | **1.0 / 0.5**（门 ≤3） |
+| PICKUP / DEFEND hit（逐 tick） | — | — | 0.483 / 0.596（门 ≥0.40） |
+| AP 7/7 | — | — | PICKUP .616 / NAV .442 / DEFEND .942 / FREEZE .983 / CARVE .240 / SHOOT .802 / HUNT .795 |
+| set P/R | — | — | 0.144 / 0.201（门 ≥0.40，fail） |
+| action exact | 0.809 | 0.795 | 0.802 vs Flat 0.807（同折，−0.51pp；门 ≥+1pp，fail） |
+
+- **7 类判决**：开火帧 SHOOT/HUNT 的 target 门**确认通过**；PICKUP 48.3% / DEFEND
+  59.6% hit 过（per-class 中位距离未单独落指标，整体中位 4.0）；set 与 action 仍
+  fail ⇒ **P1c 整体未过**，P2 继续暂停，不烧 RL。
+- 8 类同折读数（SHOOT 41.6 / HUNT 48.4 / 中位 1.0、0.5）只作对照；去掉 IDLE 后
+  动作从 −0.18pp 变为 −0.51pp，仍在噪声量级内，但门是单向的。
+
+---
+
+## §224 开火帧监督（v2.8）：slot 目标 41.5% 过 40% 线，heat 仍 ~5%（2026-12-06）
+
+**改动（`labelVersion=v2.8`）**：
+- SHOOT/HUNT 标签 meta 加 `spawnTick`（目标子弹开火拍）；语料新增 `shoot_spawn[n]`，
+  采样强制包含开火帧。
+- P1c 训练：SHOOT/HUNT 的 heat 目标与 slot CE **只在开火帧监督**；type presence
+  仍逐 tick；评估新增 `spawn_*` 指标（开火帧 heat / slot / 组合，拆 hit/fallback）。
+
+**语料读数（x89）**：
+- 196,379 samples（+4,888 开火帧采样）；SHOOT/HUNT 标签 144,051（hit 74,694 /
+  回退 69,357）；开火帧样本 4,152（hit 2,142 / 回退 2,010）。
+- 开火帧 slot 可锚 97.8%；真槽解码：hit **63.0%** / 回退 **41.0%**（全体 52.4% 精确、
+  67.6% ≤1 格）。对比逐 tick 全体真槽解码仅 25.0% ⇒ 开火帧才是正确口径。
+
+**P1c 结果（3/5 折、2 epochs、goal-only）**：
+
+| 指标 | 值 |
+|---|---:|
+| action exact | 0.8167 ± 0.0050 vs **Flat 0.8212 ± 0.0046**（**−0.45pp**，动作门 fail） |
+| AP 7/7 | PICKUP 0.654 / NAV 0.478 / DEFEND 0.918 / FREEZE 0.985 / CARVE 0.267 / SHOOT 0.845 / HUNT 0.802 |
+| DEFEND target | **0.515 / 距离 1.30（过门）** |
+| spawn heat SHOOT / HUNT | 0.052 / 0.073（hit 0.091 / 0.137；fallback 0.015 / 0.005） |
+| **spawn slot 选敌** | **0.790**（hit 0.821 / 回退 0.759） |
+| **spawn slot 解码精确 / ≤1 格** | **0.427 / 0.561**（hit **0.545** / 回退 0.308） |
+| **spawn 组合精确（全体 / hit / 回退）** | **0.415 / 0.530 / 0.300** |
+| all-tick target hit | 0.187（mask 后不可与旧口径直接比） |
+| set P/R | 0.112 / 0.164 |
+
+**判决**：**开火帧口径验证了“打谁”目标头**——spawn 组合 41.5%（hit 53.0%），
+首次越过 40% target 线；heat 头同口径只有 5.2/7.3%，证明瓶颈确实是热图头，
+不是标签或物理。**但 P1c 整体仍未过**：动作 Goal-aux 比 Flat **−0.45pp**（门 ≥+1pp）、
+set P/R 11.2/16.4、IDLE/heat 其他类仍低。开火帧回退 30.8% 低于出生帧审计 83.3%，
+因为语料在 pre-tick 用玩家枪口/基础弹速模拟，而审计用了实际子弹的抖动后弹速与
+出生位置；这是解码精度可继续补的点，不是标签不可算。
+
+**下一步**：
+1. 预注册把 SHOOT/HUNT 的 target 门改成**开火帧口径**（本次 41.5% 已过 40%），
+   其余类保持原口径；这是门/契约变更，需明确记录。
+2. 动作门仍未过（goal −0.45pp）；目标头是空间接口，不应期待它单独提升 BC 动作，
+   后续要靠 P2 执行器/RL 验证价值。
+3. 回退解码用更接近实际子弹的出生状态（速度抖动/出生位置），把 30.8% 往上推。
+
+**产物**：`tmp/p1c-spawn/report.json`、`tmp/p1c-spawn/report.md`、`tmp/check-v28.py`（临时对账）。
+
+**相关**：§223（v2.7 统一解码）· §221（规则对账）· DECISIONS §2026-12-06-v2-target-defend-candidates。
+
+---
+
+## §223 v2.7 统一每槽解码 + slot 头：组合 16.7%、回退 13.7%，tick 级上限 23.8%（2026-12-06）
+
+**改动（`labelVersion=v2.7`）**：
+- 未命中标签也填 `targetEnemyId`（最近时刻的敌人）；`shoot_intercept` 改成每槽
+  **统一解码格**：命中 → 碰撞格；未命中 → 子弹路径上离该敌人最近的路径格。
+- 新增 `shoot_inflight[n]`（开火原点是否为在飞子弹）；slot 头在真命中 + 回退两类
+  样本上一起训练；评估继续拆 hit / fallback。
+
+**语料读数（x89，191,491 samples）**：
+- SHOOT/HUNT 标签 139,163；其中 hit 72,315、回退 66,848（其余 52,328 个 sample
+  没有 SHOOT/HUNT 标签）。
+- slot 可锚：全体 82.3%（hit 77.6%、回退 49.0%）。
+- **用真槽解码**（物理规则）：全体 23.8% 精确 / 42.2% ≤1 格；hit 26.8%、回退 20.8%。
+  在飞子弹子集：hit 35.5%、回退 24.7%；枪口子集：hit 23.0%、回退 17.7%。
+- 对比出生帧规则（§221）：hit 68.4%、回退 83.3% ⇒ **tick 级标签把子弹目标摊到
+  最长 74 拍的 hold/pre 窗口，当前帧的朝向/敌人状态已经漂移**，这是主要折扣。
+
+**P1c 结果（3/5 折、2 epochs、goal-only）**：
+
+| 指标 | 值 |
+|---|---:|
+| action exact | 0.8086 ± 0.0152（Flat 上轮 0.8118） |
+| AP 7/7 | PICKUP 0.595 / NAV 0.494 / DEFEND 0.901 / FREEZE 0.985 / CARVE 0.283 / SHOOT 0.803 / HUNT 0.806 |
+| DEFEND target | **0.466 / 距离 1.12（过门）** |
+| **slot 选敌** | **0.799**（hit 0.824 / 回退 0.774） |
+| **slot 解码精确 / ≤1 格** | **0.196 / 0.358**（hit 0.195 / 回退 0.137） |
+| **组合目标全量 / hit / 回退** | **0.167 / 0.195 / 0.137** |
+| set P/R | 0.101 / 0.147（门 0.40） |
+
+- 对比 v2.6：组合 0.099 → **0.167**，回退 0.032 → **0.137**；统一解码明显改善了覆盖。
+- 但 slot 选敌 0.799 × tick 级真槽上限 0.238 ≈ 0.190，正好等于观测解码 0.196 ⇒
+  **slot 选择已接近当前 tick 级解码上限，瓶颈不再是“选谁”，而是标签在 hold/pre
+  窗口上的归因漂移**。
+
+**判决**：**P1c 仍未过**。三步（回退 targetEnemyId、统一解码、slot 双类训练）都做了，
+提升真实但被 tick 级上限压住。下一步应把 SHOOT/HUNT 目标头改成**开火帧监督/评估**
+（或只把目标赋给子弹出生拍/在飞窗口），而不是继续加 slot 容量；这是标签契约的
+时序变更，需用户确认后再动。未命中回退不是噪声。
+
+**产物**：`tmp/p1c-unified/report.json`、`tmp/p1c-unified/report.md`、`tmp/check-v27.py`（临时对账）。
+
+**相关**：§222（v2.6 slot 头）· §221（规则对账）· DECISIONS §2026-12-06-v2-target-defend-candidates。
+
+---
+
+## §222 P1c + enemy-slot 目标头：选敌 81.6%、解码命中 39.4%，全量仍 9.9%（2026-12-06）
+
+**动机**：§221 证明单帧物理能复现“打谁”，但 P1c 的 1×1 conv 热图头只有 4%。按用户要求
+把 SHOOT/HUNT 目标头改成“先选敌人实体，再算拦截点”，并把真命中/未命中回退拆开评估。
+
+**实现（`labelVersion=v2.6`）**：
+- 标签 meta 加 `targetEnemyId`；语料新增 entity tokens、`shoot_hit`、`shoot_slot`
+  （0..3 enemy token 槽）、`shoot_intercept[n,4]`（各槽按当前帧物理算出的拦截格）。
+- P1c 新增 4-way enemy-slot 头（4 个 enemy token + trunk ctx → CE）；预测槽位后用
+  `shoot_intercept[slot]` 解码目标格；组合指标 = 有拦截点用 slot 解码，否则回退 heat。
+- 评估报 `slot_acc`、`slot_decode_*`、`slot_combined_*`，并把 SHOOT/HUNT 的 heat 指标
+  按 `shoot_hit` 拆成“真命中 / 未命中回退”。
+
+**结果（3/5 折、2 epochs、goal-only、U-Net）**：
+
+| 指标 | 值 |
+|---|---:|
+| action exact | 0.8088 ± 0.0155（Flat 上轮 0.8118） |
+| AP 7/7 | PICKUP 0.591 / NAV 0.495 / DEFEND 0.904 / FREEZE 0.986 / CARVE 0.276 / SHOOT 0.802 / HUNT 0.808 |
+| DEFEND target | **0.412 / 距离 1.33（过门）** |
+| heat SHOOT / HUNT | 0.038 / 0.043 |
+| heat SHOOT：真命中 / 回退 | 0.053 / 0.023 |
+| heat HUNT：真命中 / 回退 | 0.047 / 0.039 |
+| **slot 选敌准确率** | **0.816 ± 0.009** |
+| **slot 解码命中 / ≤1 格 / 距离** | **0.394 / 0.631 / 1.61**（真命中且可解码样本） |
+| 组合目标全量 / 真命中 / 回退 | 0.099 / **0.160** / 0.032 |
+| set P/R | 0.092 / 0.134（门 0.40） |
+
+**判决**：**P1c 仍未过**。slot 头把“真命中”目标从 heat 的 ~5% 拉到 39.4%（可解码样本），
+说明实体选择 + 规则拦截点方向正确；但：
+1. 只有约 45% 的 slot-valid 样本在“预测槽”上存在拦截点（预测错槽或该槽无碰撞），
+   组合命中覆盖率被拉低；
+2. **（2026-12-06 修正）未命中回退不是不可算**：§221 的直线外推回退规则在 2,515 行
+   未命中样本上格精确 **83.3%**、≤1 格 92.2%。当前组合回退只有 3.2%，是因为
+   `shoot_intercept` 只存了碰撞拦截格，没有存“无碰撞时的最近路径格”；
+3. slot 准确率 81.6%（2 epochs）仍有提升空间；且 slot 监督目前只覆盖真命中样本。
+
+**下一步候选**：
+1. **统一每槽解码**：`shoot_decode[slot]` = 碰撞格（若命中）否则子弹路径最近格；
+   同时给未命中标签也填 `targetEnemyId`（最近路径格对应的敌人），让 slot 头在
+   真命中 + 回退两类样本上一起训练。这是当前最直接的修复。
+2. slot 头加容量/epochs，或改成 token 间 attention（当前是 4 个独立 MLP）。
+3. 不建议把 SHOOT/HUNT 只砍到真命中的子集——回退目标已验证可算，不应丢。
+
+**产物**：`tmp/p1c-slot/report.json`、`tmp/p1c-slot/report.md`、`nn-training/probes/p1c_v2_goal_action.py`。
+
+**相关**：§221（规则对账）· §220（P1c v2.5）· DECISIONS §2026-12-06-v2-target-defend-candidates。
+
+---
+
+## §221 SHOOT/HUNT 目标规则拦截对账：单帧物理可复现 68%，瓶颈在目标头（2026-12-06）
+
+**动机**：§220 里 SHOOT hit 0.040、HUNT 0.042。需要判断是“标签不可算”还是“网络没学会”。
+用户观点：敌人类型绑定速度、朝向可见、子弹速度固定 ⇒ 出生帧就能算拦截点。
+
+**方法**：`export-goal-labels-v2.ts --dump-bullets` 导出 6,053 发玩家子弹（出生像素状态
++ 当时敌人的 kind/x/y/w/h/speed/dir + 子弹逐拍路径 + 实际标签目标）。规则 = 匀速直线：
+命中 → 最早碰撞敌人的碰撞格；未命中 → 子弹路径上离任一敌人最近的路径格。
+基线 = 同一规则但敌人静止（瞄当前位置）。
+
+**读数（x89）**：
+
+| 对象 | 规则（敌人匀速） | 基线（静止） |
+|---|---:|---:|
+| 命中子弹：格精确 | **68.4%** | 52.0% |
+| 命中子弹：≤1 格 | **82.4%** | 71.4% |
+| 命中子弹：同敌人 id | **87.3%** | 78.3% |
+| 命中子弹：平均格距 | **0.37** | 0.54 |
+| **未命中回退：格精确** | **83.3%** | 70.3% |
+| **未命中回退：≤1 格** | **92.2%** | 84.4% |
+| **未命中回退：平均格距** | **0.49** | 0.89 |
+
+- 非拆墙子弹 5,118；实际命中 2,816（**55.0%**），未命中 2,302（含打墙不破共 2,533 行）。
+- 未命中回退在 2,515 行可比样本上精确 83.3%、≤1 格 92.2%——**回退目标同样可算**。
+  之前“36.5%”只统计“规则是否预测碰撞”，不是回退目标的算法，不能用来判回退不可算。
+- 分敌种格精确：armor 74.9 / basic 69.1 / fast 65.3 / power 65.0。
+- 全非拆墙子弹的规则精确上限 ≈ 55.0% × 68.4% + 45.0% × 83.3% = **75.1%**；
+  剩余误差主要来自敌人途中转弯/新刷敌人/贴墙等非匀速情形。
+
+**结论**：用户的判断成立——命中与未命中的目标都能由单帧物理复现（加权 ~75%）。
+P1c 的 4% 不是标签不可算，而是当前 1×1 conv 单帧 heat head 没学出这个计算。
+下一步优先改目标头（敌人实体选择 + 拦截点/回退路径格 + 显式速度特征），
+不是继续堆 epoch，也不应把未命中回退当成“不可算噪声”。
+
+**产物**：`tools/nn/audit-shoot-intercept.ts`、`tmp/goal-labels-v2/bullets.ndjson`（诊断）。
+
+**相关**：§220（P1c v2.5）· §218（v2 标签）· DECISIONS §2026-12-06-v2-target-defend-candidates。
+
+---
+
+## §220 P1c 重跑（v2.5：SHOOT/HUNT 子弹目标 + DEFEND 多候选）：DEFEND target 过、其余仍崩（2026-12-06）
+
+**口径**：`tmp/goal-corpus-v2/`（x89，191,491 samples，`labelVersion=v2.5`）；
+U-Net，3/5 折（按样本量平衡的 grouped CV）、2 epochs、batch 256；Goal-aux vs
+Flat Human Action BC；`TYPE_NAMES` 已按 label type id 修正（2=NAVIGATE、3=DEFEND）。
+
+**结果（3 折均值±std）**：
+
+| 指标 | Goal-aux | Flat BC |
+|---|---:|---:|
+| action exact | 0.8068 ± 0.0163 | **0.8118 ± 0.0143** |
+| move / fire / hold acc | 0.859 / 0.960 / 0.965 | 0.864 / 0.960 / 0.966 |
+
+- **动作有用性 fail**：Goal-aux 比 Flat **−0.49pp**（门 ≥+1pp）。旧语料的 +1.29pp 在新
+  采样分布/目标语义下消失（差值在折间噪声内，但门是单向的）。
+- **AP 7/7 过**：PICKUP 0.593 / NAVIGATE 0.499 / DEFEND 0.901 / FREEZE 0.989 /
+  CARVE 0.282 / SHOOT 0.802 / HUNT 0.804；IDLE 0.494 只报。
+- **DEFEND target 过门**：hit **0.419 ± 0.041**（门 ≥0.40）、距离 **1.20 ± 0.13**（门 ≤3）。
+  旧单中点口径下 DEFEND 实际 hit 只有 0.046 / 距离 4.74 ⇒ 多候选契约有效。
+- **其余 target fail**：PICKUP 0.323（5.29）、SHOOT 0.040（8.25）、IDLE 0.244（8.65）、
+  HUNT 0.042（7.64）；NAVIGATE 0.010、CARVE 0.009 只报。overall hit 0.155、
+  距离中位 4.0。
+- **set fail**：precision 0.093、recall 0.136、exact 0.009（门 0.40）。
+
+**判决**：**P1c 仍未过**。DEFEND 多候选显著修复了防守目标，但：
+1. SHOOT 目标从“我在哪停留”（hit 0.370）变成“打谁/弹道最近敌人”（hit 0.040），
+   单帧静态特征不足以预测未来命中对象；HUNT 同样。
+2. goal-aux 对动作的增量在新语料上消失。
+3. set P/R 仍远低于门。
+
+**下一步候选**：
+1. **饱和检查**：2 折 × 6–8 epochs（goal-only），确认 DEFEND target 与 AP 不再上升后
+   再判“不可学”；P1b 曾从 2ep 16.5% → 6ep 37.9%。
+2. **target 分层**：把 PICKUP/DEFEND（当前可观测）与 SHOOT/HUNT/NAV/CARVE
+   （未来/回顾）分开报告，不混在一个 hit 门里。
+3. **目标头**：§221 的规则对账证明单帧物理可复现命中目标（格精确 68.4%），
+   当前 1×1 conv heat head 只学到 4%。优先改成“先选敌人实体，再算/回归拦截点”
+   或喂显式速度特征；不是继续堆 epoch。
+
+**产物**：`tmp/p1c/report.json`、`tmp/p1c/report.md`、`nn-training/probes/p1c_v2_goal_action.py`。
+
+**相关**：§218（v2 标签）· §219（旧口径 P1c）· DECISIONS §2026-12-06-v2-target-defend-candidates。
+
+---
+
+## §219 P1c v2 标签可学性 + 动作有用性：AP/动作过、target/set 崩，P1c 未过（2026-12-06）
+
+**口径**：`tmp/goal-corpus-v2/`（x89，169,958 samples，`labelVersion=v2.4`）；
+U-Net，3/5 折（按样本量平衡的 grouped CV）、2 epochs、batch 256；Goal-aux 与
+Flat Human Action BC 同 trunk/action head；动作 = v6 move4/fire3/hold。
+
+**结果（3 折均值±std）**：
+
+| 指标 | Goal-aux | Flat BC |
+|---|---:|---:|
+| action exact | **0.8184 ± 0.0001** | 0.8055 ± 0.0047 |
+| move / fire / hold acc | 0.876 / 0.957 / 0.962 | 0.864 / 0.957 / 0.962 |
+
+- **动作有用性：Goal-aux 比 Flat +1.29pp**（3 折同向），过 +1pp 门。
+- **AP（7/7 过）**：PICKUP 0.620 / DEFEND 0.861 / NAVIGATE 0.457 / FREEZE 0.990 /
+  CARVE 0.274 / SHOOT 0.770 / HUNT 0.796；IDLE 0.519（prevalence 3.5% 只报）。
+  语料 prevalence：PICKUP 6.5 / DEFEND 14.0 / NAV 34.7 / FREEZE 12.2 / CARVE 9.4 /
+  SHOOT 18.8 / HUNT 52.1 / IDLE 3.5%。
+- **target（fail）**：PICKUP hit 0.369（dist 4.43）、SHOOT 0.370（3.27）、IDLE 0.522（3.40）、
+  HUNT 0.044（7.12）、NAVIGATE 0.014（6.87）、CARVE 0.008（9.02）、DEFEND 0.046（4.74）；
+  overall hit 0.122、dist 中位 4.0。
+- **⚠ 指标勘误（2026-12-06）**：旧 probe 的 TYPE_NAMES 把 NAVIGATE/DEFEND 写反
+  （label type id 2=NAVIGATE、3=DEFEND）；上面 DEFEND/NAVIGATE 两列已按实际类名更正，
+  旧报告中的这两列需对调。门判定不变（两类 AP 都过、target 都 fail）。
+- **set（fail）**：precision 0.070、recall 0.107、exact 0.012（门 0.40）。
+
+**判决**：**P1c 未过**。AP 与动作有用性说明 v2 标签有信号，且 goal-aux 对动作有
++1.29pp 增量；但空间 target / 集合在 2 epochs 下远低于预注册门，不能进 P2/P3，
+不烧 RL。
+
+**下一步候选**：
+1. **饱和检查**：2 折 × 6–8 epochs（goal-only），看 target hit/set 是否随 epoch
+   继续上升（P1b 曾从 2ep 16.5% → 6ep 37.9%；本 probe 2ep 12.2%）。
+2. **指标拆分**：把 target 分为“静态/当前可观测”（PICKUP/SHOOT/IDLE/DEFEND）
+   与“未来/回顾”（HUNT 前窗、CARVE 尾、NAV 前视）；当前门把两类混在一起，
+   DEFEND 的中点 target 也不该按 hit 判。
+3. **热图头**：当前是 1×1 conv 的 8 通道 heat head；若饱和检查显示欠训练，
+   再加 slot/context 条件或更大 heat 容量。
+
+**产物**：`tmp/p1c/report.json`、`tmp/p1c/report.md`、`nn-training/probes/p1c_v2_goal_action.py`。
+
+**相关**：§218（v2 标签）· §220（v2.5 重跑）· DECISIONS §2026-12-06-p1c-v2-probe-fail。
+
+---
+
+## §218 v2 动作归因标签契约：8 类、93.2% 覆盖、事件感知语料（2026-12-06）
+
+**动机**：§217 的 P1b 失败后，复盘确认 v1 标签是“未来 2 秒事件”的事后代理，
+不是当前动作；类型 presence 可学、精确 target/集合不可用。按用户逐条规则重做
+**v2 动作/状态归因标签**，并定版为后续 P1c/P2/P3 的唯一标签契约。
+
+**8 类规则（逐 tick，每类每 tick 最多一个目标，离玩家最近）**：
+
+| 类型 | 触发 | 目标 |
+|---|---|---|
+| **PICKUP** | 从拾取拍回溯：A\* 距离非增（至少一次严格下降）、像素未停留、不早于道具出现拍；**不再限制距离 >1** | 道具当前格 |
+| **DEFEND** | 敌人位于可直射基地/环墙的位置，或该位置 4 邻格；不在任何直射线上但距基地 ≤6 格也算；**冰冻期也保留** | **多候选**（任一命中即可）：直射威胁 = 敌人与基地/环墙之间的**所有可站立空位**；非直射 ≤6 = 敌人到最近基地格的分数中点候选；所有符合条件的威胁都纳入，去重后最多 64 |
+| **NAVIGATE** | 后继 **74 拍（一个开火 cooldown 周期）**每拍都有像素位移且未开火 | 74 拍后的玩家格 |
+| **FREEZE** | `freezeTimer > 0` 的所有 tick | 最近敌人（无敌人用玩家格） |
+| **CARVE** | 砖/钢被玩家子弹破坏 → 归因到子弹出现拍所在的开火输入按住连续期；区间 = 按住起点 → 墙破拍；全拆墙按住期在下一发开火前继续算上一次 CARVE | 被破坏的墙格 |
+| **SHOOT** | 像素停留 ≥60 拍、期间开火、至少一发非拆墙；首发之前的按住段若首发属 SHOOT 也补 SHOOT | **子弹命中敌人的格；未命中 = 弹道行进中离任意敌人最近的格；无敌人 = 弹道终点** |
+| **HUNT** | 未拆墙（含打墙不破）的玩家炮弹；**不要求命中**；区间 = 移动开火前 74 拍 + 开火拍 → max(按住结束, 开火+74)；无弹按住期归到下一个 CARVE/SHOOT/HUNT | **同 SHOOT：命中敌人的格 / 弹道上离敌人最近的格 / 弹道终点** |
+| **IDLE** | 不开火、无位移、无基地威胁（含空场无敌人/无道具） | 玩家当前格 |
+
+**共存/优先级**：主输出是变长集合，不截断；一个 tick 每类最多一个目标。
+显示顺序：**PICKUP > DEFEND > NAVIGATE > FREEZE > CARVE > SHOOT > HUNT > IDLE**。
+SHOOT 与 HUNT 互斥；DEFEND 与 FREEZE 可共存；其余可共存。
+
+**全量 89 局读数（x89，2026-12-06）**：
+
+- 546,418 ticks；覆盖率 **93.1%**（无标签 37,690 = 6.9%）；决策网格 50,920/54,680（93.1%）。
+- 逐 tick：PICKUP 26,215 / DEFEND 137,673 / NAVIGATE 42,055 / FREEZE 75,157 /
+  CARVE 57,758 / SHOOT 152,523 / HUNT 256,301 / IDLE 17,830。
+- 决策网格：PICKUP 2,609 / DEFEND 13,757 / NAVIGATE 4,201 / FREEZE 7,513 /
+  CARVE 5,780 / SHOOT 15,246 / HUNT 25,617 / IDLE 1,819。
+- 同 tick 标签数 0/1/2/3/4/5 = 37,690 / 286,024 / 190,734 / 29,874 / 2,082 / 14；
+  4 槽只在 14 个 tick 截断。
+- 剩余无标签：平静期移动 30,217（80.2%）、威胁区非直射 5,307、平静期开火 1,292、
+  空场移动 874。威胁区细分：不在直射线 3,604、被砖挡 1,414、被钢挡 289；
+  平静期开火细分：首发前 545、有 HUNT 炮弹但空标签 433、无弹且无下一发 176、
+  静止≥60 不满足 SHOOT 138。
+
+**关键口径/坑**：
+
+- HUNT 占 46.9%、SHOOT 27.9%、DEFEND 25.2%、CARVE 10.6%；HUNT 不要求命中（敌人会动）。
+- PICKUP 目标格已改为与 obs ch12 对齐的左上格（不再用 2×2 右下角）。
+- 标签是**逐 tick**；旧 10 拍决策网格会丢掉大量 CARVE/HUNT/IDLE 单拍信息。
+  训练语料用事件感知采样（决策网格 + 标签/候选集合变化边界 + 开火边沿 + ±2 上下文），
+  x89 实测 **191,491 samples**（约 2.4GB），按局 shard。
+- DEFEND 候选单独落盘：`defend_count[n] u1` + `defend_cell[n,64] u2`（pad 0xffff）；
+  P1c 训练用多峰高斯（每个候选一个峰，取 max），评估时预测格命中任一候选即 hit、
+  距离取到最近候选。x89 全部 137,673 个 DEFEND tick 都有候选，均值 7.7、最大 50。
+  候选集合变化也进入采样签名，DEFEND 样本 75,653/191,491（39.5%），高于逐 tick 占比
+  （25.2%），是事件采样对防守转折的加权，不是标签口径变化。
+- SHOOT/HUNT 的目标改为**子弹视角**：命中 → 敌人格；未命中 → 弹道行进中离任意敌人
+  最近的格；无敌人 → 弹道终点。旧“命中/靠近的敌人格，否则终点”把 44.7% HUNT 目标
+  落到空射终点，且部分前窗目标是当前帧不可见的未来落点。
+- v2.6–2.8 起 SHOOT/HUNT 标签 meta 带 `targetEnemyId`（命中=被命中敌人；未命中=最近
+  时刻的敌人）和 `spawnTick`（目标子弹开火拍）；语料新增 `entities[n,17,16] f4` +
+  `entity_mask[n,17] u1`、`shoot_hit[n]`、`shoot_slot[n]`（目标敌人槽 0..3）、
+  `shoot_intercept[n,4] u2`（各槽解码格：命中=碰撞格，未命中=最近路径格）、
+  `shoot_inflight[n]`、`shoot_spawn[n]`（1=当前 sample 是开火帧）。
+  x89 中 SHOOT/HUNT 标签 144,051；hit 74,694 / 回退 69,357；开火帧样本 4,152
+  （hit 2,142 / 回退 2,010），开火帧 slot 可锚 97.8%。
+  开火帧真槽解码：hit 63.0% / 回退 41.0%（全体 52.4% 精确、67.6% ≤1 格）。
+- 部分标签是回顾式（HUNT 前窗、CARVE 尾、NAV 前视 74 拍）；当前帧可预测性必须由
+  P1c 探针验证，不能假设。
+- 目标格为 26×26 格；A* 为 2×2 车身 BFS；DEFEND 的“可直射”用首个砖/钢/基地遮挡。
+
+**产物**：`tools/nn/export-goal-labels-v2.ts`；`tools/nn/export-goal-corpus-v2.ts`；
+`tmp/goal-labels-v2/{labels.ndjson,summary.json,summary.md,goal_type_v2.npy,...}`；
+`tmp/goal-corpus-v2/`（x89，196,379 samples，~2.6GB，89 shards，`labelVersion=v2.8`）。
+
+**下一步（P1c）**：语料已导出；跑标签可学性 + 动作有用性探针
+（U-Net/GAP vs Flat Human Action BC）；两门都过才进 P2/P3，不烧 RL。
+
+**相关**：§216（P1）· §217（P1b）· DECISIONS §2026-12-06-v2-action-labels · plan §5.2。
+
+---
+
+## §217 P1b 空间 heatmap + slot-specific type 头：AP 全过、槽位/集合仍崩，P1b 未过（2026-12-06）
+
+**动机**：§216 的 P1 证明「类型 presence 有信号，但 629-way 平铺 target + canonical 共享头
+把槽位压成 ATTACK」。P1b 按 plan §5.2 的下一步：target 改 **type-conditioned 26×26 空间
+heatmap**（高斯软标签 + BCE），type 头改 **slot-specific**，全量 49k、5 折、同 seed 重跑；
+仍不过则不烧 RL。
+
+**口径**：`tmp/goal-labels/` 49,083 decisions；5 折按局 grouped / 按关分层；2 epochs、batch 256、
+约 200K 参数；U-Net 与 GAP 两臂；heat 目标 sigma=0.8、pos_weight=5；unknown/invalid 只 mask。
+指标：每类 AP（presence）、top1 type share、target hit@1（同 type 槽）、target 曼哈顿距离中位数、
+≥2 目标集合 precision/recall、exact2（只报）。
+
+**结果（5 折均值±std）**：
+
+| 臂 | AP DEFEND | AP ATTACK | AP PICKUP | AP CARVE | AP NAV | top1 type | hit@1 | 距离中位 | set P/R | exact2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| U-Net | 76.6±5.2 | 53.4±3.3 | 61.6±2.8 | 27.4±2.5 | 15.3±0.9 | **54.0±5.3%** | **16.5±2.5%** | **3.8±0.4** | **14.5/9.5%** | 0.16% |
+| GAP | 77.0±5.0 | 53.0±3.7 | 60.7±4.4 | 27.4±2.4 | 14.5±0.7 | **52.6±1.6%** | **24.0±7.0%** | **4.4±0.8** | **19.8/13.3%** | 0.24% |
+
+**预注册门**（stage-equal marginal +10pp；top1 < 最大边际+5pp = 37.3%；hit@1 ≥50%；
+距离中位 ≤1；set P/R ≥50%；exact2 只报；常量 exact2 基线 4.31%）：
+
+- **AP：两臂 4/4 pass**（DEFEND/ATTACK/PICKUP/CARVE；NAV 边际 4.96% 只报）。
+  ⇒ 类型 presence 从 obs 高度可预测，P1 的 AP 结论在全量上复现且更强。
+- **top1 type share：U-Net 54.0%、GAP 52.6% ⇒ 两臂 fail**。slot-specific 头把 P1 的 93–97%
+  降到 ~53%，但 ATTACK 仍主导所有槽位，未达到「按边际分布」的 32% 左右。
+- **target hit@1 / 距离：U-Net 16.5% / 3.8、GAP 24.0% / 4.4 ⇒ 两臂 fail**（门 50% / ≤1）。
+- **集合：U-Net P/R 14.5/9.5%、GAP 19.8/13.3% ⇒ 两臂 fail**（门 50%）。
+- **exact2：0.16%/0.24% vs 常量基线 4.31% ⇒ 仍远低于常量集合**。
+- U-Net vs GAP：AP 基本持平；GAP 的 hit@1/set P/R 更好，U-Net 的距离中位更好；
+  **再次没有「U-Net 定胜」证据**。
+
+**事后饱和诊断（非预注册门；前 2 折、6 epochs、U-Net、同 seed）**：
+
+| epoch | AP DEFEND | AP ATTACK | AP PICKUP | AP CARVE | top1 | hit@1 | 距离中位 | set P/R | exact2 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2 | 76.6 | 53.4 | 61.6 | 27.4 | 54.0% | 16.5% | 3.8 | 14.5/9.5% | 0.16% |
+| 6 | **81.0** | **57.1** | **70.8** | **29.7** | **54.0%** | **37.9%** | **1.5** | **25.6/18.1%** | **0.64%** |
+
+- target 定位仍在快速上升（fold0 hit@1 0.056→0.360、fold1 0.050→0.397；距离中位 10→1–2），
+  **2 epochs 明显欠训练**，hit@1/距离门在更多 epoch 下可能接近。
+- 但 **top1 在 2→6 epochs 完全不变（54.0%）**、set P/R 仍 <30%、exact2 仍低于常量基线
+  ⇒ 瓶颈是**槽位/类型赋值与集合输出**，不是单纯训练预算；继续加 epoch 不会自动过门。
+
+**P0 标签缺陷（本轮实测，下一语料必修）**：PICKUP 的 `goal_cell` 用 `cellOf(pu.x,pu.y,pu.w,pu.h)`
+（TANK=32 ⇒ 2×2 footprint 的右下格），而 obs ch12 只标 `floor(pu.x/CELL)` 的左上格；
+3,941 个 PICKUP 目标中 **84.5% 呈固定 (+1,+1) 偏移**（样本 label=(16,15) vs obs=(15,14)）。
+ATTACK 的 entity 目标与 obs 敌通道 100% 对齐；CARVE 的砖格 100% 对齐；DEFEND/NAV 是未来玩家位置。
+⇒ PICKUP 的 exact-cell 指标有系统误差，下一轮标签需统一角点约定（或改 obs 标满 2×2，后者动 schema）。
+
+**判决**：**P1b 未过**（预注册 2-epoch 口径）。类型 presence 可学；空间目标可学且随训练上升；
+但槽位坍缩、集合 P/R 与 exact2 仍不可用。**P2 继续暂停，不烧 RL。**
+不据此否决 goal-set 假设（P1 DoD）；也不把 6-epoch 诊断当成过门（它只说明欠训练 + 结构瓶颈）。
+
+**下一步（需新 prereg，P1c 候选）**：
+1. 修 PICKUP 角点约定并重导标签（新语料/新 `--out`，按 §15.5）。
+2. 槽位/集合：per-slot 类型先验/校准（当前 class weight 是全局的，高槽 NONE 99.5% 却大量误报）
+   + **Hungarian/set-prediction 只做消融**（A3 主路径不变）。
+3. 目标指标拆分「静态/实体目标」与「未来位置目标（DEFEND/NAV/CARVE）」，避免用一个
+   exact-cell 门混合两种可预测性；新门在重跑前预注册，不事后放宽。
+
+**产物**：`tmp/p1b/{report,gate}.json`、`tmp/p1b-gap/{report,gate}.json`、
+`tmp/p1b-sat/report.json`、`nn-training/probes/p1b_goal_head.py`、`nn-training/probes/p1b_gate.py`。
+
+**相关**：§216（P1）· DECISIONS §2026-12-06-p1-goal-head-fail / §2026-12-06-p1b-heatmap-goal-head-fail ·
+`plan/spatial-goal-set-policy.plan.md` §5.2。
+
+---
+
+## §216 P1 goal-set 可预测性探针：AP 过、槽位坍缩、exact2≈0，P1 未过（2026-12-06）
+
+**动机**：P0 已证明 x80 人类轨迹可用 4-slot 多目标描述；P1 要回答「obs 里能不能学出
+goal-set」，而不是直接烧 RL。按 plan §5.2：canonical 逐槽 CE、type 7 + target 629、
+unknown mask、5 折按局/按关、GAP vs U-Net、train/holdout 拟合差。
+
+**口径**：`tmp/goal-labels/`（49,083 decisions）做 **stride=3 的 quick probe**
+（16,361 decisions；CPU 算力限制；5 折平衡 grouped CV；3 epochs；batch 256；约 200K 参数）。
+完整 49k 全量 P1 尚未跑，结论以 quick probe 为准，不把 AP 当最终数。
+
+**结果（5 折均值±std）**：
+
+| 臂 | AP DEFEND | AP ATTACK | AP PICKUP | AP CARVE | AP NAV | top1 type | target acc | exact2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| U-Net | 40.9±2.7 | 48.7±1.0 | 23.6±6.9 | 18.3±9.2 | 10.8±3.8 | **93.1%** | 33.0% | **0.04%** |
+| GAP | 34.4±7.4 | 48.4±1.3 | 23.8±10.1 | 25.5±13.3 | 8.0±1.9 | **97.0%** | 33.3% | **0.19%** |
+
+门（stage-equal marginal +10pp；top1 < 最大边际+5pp；exact2 ≥ 常量基线+10pp）：
+
+- AP：U-Net 3/5 pass（CARVE 18.3 vs 18.48 差 0.2pp fail）；GAP 4/5 pass；NAV report-only。
+- **top1 type share：U-Net 93.1%、GAP 97.0%，门 37.3% ⇒ 双臂 fail（严重坍缩）。**
+- **exact2：U-Net 0.04%、GAP 0.19%；常量基线 4.31%，门 14.31% ⇒ 双臂 fail。**
+- 拟合差（fold0）：U-Net target −4.1pp、GAP target −3.2pp；无强过拟合。
+- U-Net vs GAP：DEFEND/ATTACK U-Net 略好，CARVE GAP 明显好；**没有“U-Net 定胜”证据**。
+
+**判决**：**P1 未过**。类型 presence 有可预测信号（AP 多数过），但槽位分配/优先级坍缩，
+629-way 平铺 target + canonical 槽序在 200K/16k quick probe 下学不出可用的 goal-set；
+不能进入 P2。
+
+**下一步（P1b，未开工）**：
+
+1. target 改 **type-conditioned 26×26 空间 heatmap**（替代 629-way 平铺 CE）；exact2 改为
+   set precision/recall + 目标距离，不再用单点 exact 作为唯一门。
+2. type 头加 **slot-specific prior / set-prediction 消融**；若 canonical 仍坍缩，重新评估
+   A3「不用 Hungarian」的约束（只做消融，不改主路径）。
+3. 全量 49k、5 折、同 seed 重跑 P1b；仍不过则不烧 RL。
+
+**产物**：`tmp/p1/report.json`、`tmp/p1/gate.json`、`nn-training/probes/p1_goal_head.py`、
+`nn-training/probes/p1_gate.py`。
+
+---
+
 ## §215 P-E 真 BREAK 槽：零训练双门「分歧过、价值负」，停线且 90%→85%（2026-12-03）
 
 **动机**：P′-2a2（`pathMode=break` 唯一 LCB>0，+5.2pp / LCB +3.14，仅 9% 窗口选中）、

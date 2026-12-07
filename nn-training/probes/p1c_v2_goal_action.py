@@ -1,8 +1,8 @@
 """
 p1c_v2_goal_action.py — P1c：v2 标签可学性 + 动作有用性探针（CPU）。
 
-标签：7 类多标签（PICKUP/DEFEND/NAVIGATE/FREEZE/CARVE/SHOOT/HUNT；IDLE 不是
-goal，语料列保留仅作诊断，见 DECISIONS §2026-12-07-idle-not-goal），
+标签：7 类多标签（PICKUP/DEFEND/NAVIGATE/FREEZE/CARVE/SHOOT/HUNT；IDLE 已移出
+goal 与 v2.9 语料 schema，见 DECISIONS §2026-12-07-idle-not-goal），
 每类一个 26×26 空间 target；动作：v6 [move4, fire3, hold]。
 
 两模式：
@@ -10,13 +10,13 @@ goal，语料列保留仅作诊断，见 DECISIONS §2026-12-07-idle-not-goal）
   flat:  只用 action CE（Flat Human Action BC 对照）
 同 trunk / action head；比较验证集动作准确率，判断 goal 标签是否有用。
 
-数据：tmp/goal-corpus-v2 shards（每局 obs/scalars/label_valid/label_cell/action
-      + defend_count/defend_cell 多候选；DEFEND 任一候选命中即算 hit）。
-5 折按局 grouped（按关分层）；默认 U-Net，GAP 可另跑。
+数据：tmp/goal-corpus-v2-x104 shards（v2.9，label_valid[8]；每局 obs/scalars/
+      label_valid/label_cell/action + defend_count/defend_cell 多候选；DEFEND 任一候选命中即算 hit）。
+5 折按局 grouped（按关分层；同 replay seed 强制同折）；默认 U-Net，GAP 可另跑。
 
 用法：
   bun dashboard/src/launch/cli.ts --script probes/p1c_v2_goal_action.py -- \
-      --corpus tmp/goal-corpus-v2 --out tmp/p1c --folds 5 --epochs 2 --modes goal,flat --arms unet
+      --corpus tmp/goal-corpus-v2-x104 --out tmp/p1c --folds 5 --epochs 2 --modes goal,flat --arms unet
 """
 from __future__ import annotations
 
@@ -34,10 +34,11 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from _common import dump_report, make_loader, resolve_device, resolve_workers
 
-# p1_goal_head.py 是随脚本一起分发的同目录伴生模块（本仓未收录）——ty 静态解析不到，
-# 但运行时由脚本目录解析（云机按 job code.zip 与脚本同层展开，见 remote/script_job.py）。
-from p1_goal_head import (  # ty: ignore[import-not-found]
+# p1_goal_head.py 是随脚本同目录分发的伴生模块；运行时由脚本目录解析
+# （云机按 job code.zip 与脚本同层展开，见 remote/script_job.py）。
+from p1_goal_head import (
     GapTrunk,
     UNetTrunk,
     average_precision,
@@ -87,9 +88,21 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--action-goal", action="store_true", help="action head 直接吃 goal 特征")
     p.add_argument("--pair-rng", action="store_true", help="固定 sampler/dropout RNG，跨臂配对")
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument(
+        "--workers",
+        type=int,
+        default=-1,
+        help="DataLoader worker 数：-1=auto（CUDA 留 1 核给主进程，CPU=0 旧行为）· 0=主进程加载",
+    )
     p.add_argument("--device", default="auto",
-                   help="auto（有 CUDA 用 CUDA，否则 CPU）/ cpu / cuda（缺卡直接报错）")
+                   help="auto（多卡自动 DataParallel / 单卡 CUDA / 否则 CPU）· cpu · cuda · cuda-dp（强制多卡）")
     p.add_argument("--seed", type=int, default=20261206)
+    p.add_argument(
+        "--split-seed",
+        type=int,
+        default=None,
+        help="折划分 RNG 种子（缺省 = --seed，保持旧行为）；多训练 seed 复验时固定它",
+    )
     p.add_argument("--dry-run", action="store_true", help="only print fold sizes")
     return p.parse_args()
 
@@ -264,11 +277,37 @@ class P1cNet(nn.Module):
         return type_logits, heat_logits, action, slot_logits
 
 
+class _DPWrap(nn.Module):
+    """DataParallel 的 forward 适配层：把 flat 臂的 `None` 输出换成空 tensor。
+
+    `nn.DataParallel.gather` 只认 tensor；flat 模式原返回 `(None, None, action, None)`，
+    多卡 gather 会当场炸。空 tensor 不改变训练语义（flat 分支只读 action）。
+    """
+
+    def __init__(self, inner: P1cNet) -> None:
+        super().__init__()
+        self.inner = inner
+
+    def forward(
+        self, obs: torch.Tensor, scalars: torch.Tensor, ent: torch.Tensor, ent_mask: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        tl, heat, action, slot = self.inner(obs, scalars, ent, ent_mask)
+        empty = obs.new_zeros((0,))
+        return (
+            empty if tl is None else tl,
+            empty if heat is None else heat,
+            action,
+            empty if slot is None else slot,
+        )
+
+
 def gaussian_target(cells: torch.Tensor, valid: torch.Tensor, sigma: float) -> torch.Tensor:
     # cells [B,8] 0..675, valid [B,8]; returns [B,8,26,26]
+    # 网格必须跟 cells 同设备（2026-12-07 云机：goal 模式首次跑 CUDA 时 arange 留在 CPU →
+    # `Expected all tensors to be on the same device`）。
     b = cells.shape[0]
-    yy = torch.arange(BOARD, dtype=torch.float32).view(1, 1, BOARD, 1)
-    xx = torch.arange(BOARD, dtype=torch.float32).view(1, 1, 1, BOARD)
+    yy = torch.arange(BOARD, dtype=torch.float32, device=cells.device).view(1, 1, BOARD, 1)
+    xx = torch.arange(BOARD, dtype=torch.float32, device=cells.device).view(1, 1, 1, BOARD)
     r = (cells // BOARD).float().view(b, TYPE_DIM, 1, 1)
     c = (cells % BOARD).float().view(b, TYPE_DIM, 1, 1)
     g = torch.exp(-((yy - r) ** 2 + (xx - c) ** 2) / (2 * sigma * sigma))
@@ -280,9 +319,9 @@ def gaussian_target(cells: torch.Tensor, valid: torch.Tensor, sigma: float) -> t
 def defend_target(cells: torch.Tensor, count: torch.Tensor, sigma: float) -> torch.Tensor:
     """DEFEND 多候选 target：[B,26,26]，每个候选一个高斯峰（取 max），count=0 时全 0。"""
     b = cells.shape[0]
-    yy = torch.arange(BOARD, dtype=torch.float32).view(1, 1, BOARD, 1)
-    xx = torch.arange(BOARD, dtype=torch.float32).view(1, 1, 1, BOARD)
-    d2_min = torch.full((b, BOARD, BOARD), float("inf"))
+    yy = torch.arange(BOARD, dtype=torch.float32, device=cells.device).view(1, 1, BOARD, 1)
+    xx = torch.arange(BOARD, dtype=torch.float32, device=cells.device).view(1, 1, 1, BOARD)
+    d2_min = torch.full((b, BOARD, BOARD), float("inf"), device=cells.device)
     k_total = cells.shape[1]
     chunk = 8
     for s in range(0, k_total, chunk):
@@ -291,7 +330,7 @@ def defend_target(cells: torch.Tensor, count: torch.Tensor, sigma: float) -> tor
         r = (cc // BOARD).view(b, kk, 1, 1)
         c = (cc % BOARD).view(b, kk, 1, 1)
         d2 = (yy - r) ** 2 + (xx - c) ** 2
-        keep = torch.arange(s, s + kk).view(1, kk) < count.view(b, 1)
+        keep = torch.arange(s, s + kk, device=cells.device).view(1, kk) < count.view(b, 1)
         d2 = torch.where(keep.view(b, kk, 1, 1), d2, torch.full_like(d2, float("inf")))
         d2_min = torch.minimum(d2_min, d2.amin(dim=1))
     return torch.exp(-d2_min / (2 * sigma * sigma))
@@ -304,9 +343,71 @@ def action_loss(action_logits: torch.Tensor, action: torch.Tensor) -> torch.Tens
     return move + fire + hold
 
 
+def compute_set_metrics(
+    true_type: np.ndarray,
+    true_cell: np.ndarray,
+    pred_type: np.ndarray,
+    pred_cell: np.ndarray,
+    defend_count: np.ndarray,
+    defend_cell: np.ndarray,
+    shoot_spawn: np.ndarray,
+    *,
+    spawn_only_shoot_hunt: bool,
+    prefix: str,
+) -> dict[str, float]:
+    """按 (type, cell) 元素算 set P/R。
+
+    `spawn_only_shoot_hunt=True` 是 P1d-1 口径：SHOOT/HUNT 只在 `shoot_spawn=1` 的拍
+    入集合（与 heat 监督 / target 门对齐）；False 是旧全 tick 口径，只作历史对照。
+    """
+    tp = fp = fn = 0
+    exact = 0
+    exact_n = 0
+    for i in range(pred_type.shape[0]):
+        ts: set[tuple[int, int]] = set()
+        ps: set[tuple[int, int]] = set()
+        for t in range(TYPE_DIM):
+            if spawn_only_shoot_hunt and t in (SHOOT_IDX, HUNT_IDX) and not shoot_spawn[i]:
+                continue
+            if true_type[i, t] and t != DEFEND_IDX:
+                ts.add((t, int(true_cell[i, t])))
+            if pred_type[i, t]:
+                ps.add((t, int(pred_cell[i, t])))
+        ps_other = {(t, cell) for (t, cell) in ps if t != DEFEND_IDX}
+        ps_def = [cell for (t, cell) in ps if t == DEFEND_IDX]
+        has_defend = bool(true_type[i, DEFEND_IDX])
+        if has_defend:
+            cnt = int(defend_count[i])
+            cand = set(
+                int(x)
+                for x in (defend_cell[i, :cnt] if cnt > 0 else [true_cell[i, DEFEND_IDX]])
+            )
+            matched = sum(1 for cell in ps_def if cell in cand)
+            tp += matched
+            fp += len(ps_def) - matched
+            fn += 0 if matched > 0 else 1
+            ok_def = matched > 0
+        else:
+            fp += len(ps_def)
+            ok_def = len(ps_def) == 0
+        tp += len(ts & ps_other)
+        fp += len(ps_other - ts)
+        fn += len(ts - ps_other)
+        if len(ts) + (1 if has_defend else 0) >= 1:
+            exact_n += 1
+            if ok_def and ts == ps_other:
+                exact += 1
+    return {
+        f"{prefix}_precision": float(tp / max(1, tp + fp)),
+        f"{prefix}_recall": float(tp / max(1, tp + fn)),
+        f"{prefix}_exact": float(exact / max(1, exact_n)),
+        f"{prefix}_n": float(tp + fn),
+    }
+
+
 @torch.no_grad()
 def evaluate(
-    model: P1cNet,
+    model: nn.Module,
     loader: DataLoader,
     type_pos_weight: torch.Tensor,
     args: argparse.Namespace,
@@ -351,9 +452,9 @@ def evaluate(
         shoot_slot_all.append(slot.numpy())
         shoot_inter_all.append(inter.numpy())
         shoot_spawn_all.append(spawn.numpy())
-        if slot_logits is not None:
+        if slot_logits is not None and slot_logits.numel() > 0:
             slot_pred_all.append(slot_logits.argmax(dim=-1).cpu().numpy())
-        if tl is not None and heat is not None:
+        if tl is not None and tl.numel() > 0 and heat is not None:
             probs_all.append(torch.sigmoid(tl).cpu().numpy())
             heat_all.append(heat.reshape(heat.shape[0], TYPE_DIM, -1).argmax(dim=-1).cpu().numpy())
     valid = np.concatenate(valid_all, axis=0)  # [N,9]
@@ -559,45 +660,42 @@ def evaluate(
             metrics[f"hit_{name}_{tag}"] = float((d == 0).mean())
             metrics[f"dist_{name}_{tag}"] = float(d.mean())
             metrics[f"n_{name}_{tag}"] = int(m.sum())
-    # set precision/recall (pred type prob > 0.5)；DEFEND 任一候选命中即匹配
+    # set P/R：旧全 tick 口径保留作历史；P1d-1 口径让 SHOOT/HUNT 只在开火帧入集合，
+    # 预测格用 slot-combined（与 target 门同口径）。
     pred_type = (probs > 0.5).astype(np.int64)
-    tp = fp = fn = 0
-    exact = 0
-    exact_n = 0
-    for i in range(probs.shape[0]):
-        ts = set()
-        ps = set()
-        for t in range(TYPE_DIM):
-            if true_type[i, t] and t != DEFEND_IDX:
-                ts.add((t, int(true_cell[i, t])))
-            if pred_type[i, t]:
-                ps.add((t, int(heat_cell[i, t])))
-        ps_other = {(t, cell) for (t, cell) in ps if t != DEFEND_IDX}
-        ps_def = [cell for (t, cell) in ps if t == DEFEND_IDX]
-        has_defend = bool(true_type[i, DEFEND_IDX])
-        if has_defend:
-            cnt = int(defend_count[i])
-            cand = set(
-                int(x) for x in (defend_cell[i, :cnt] if cnt > 0 else [true_cell[i, DEFEND_IDX]])
-            )
-            matched = sum(1 for cell in ps_def if cell in cand)
-            tp += matched
-            fp += len(ps_def) - matched
-            fn += 0 if matched > 0 else 1
-            ok_def = matched > 0
-        else:
-            fp += len(ps_def)
-            ok_def = len(ps_def) == 0
-        tp += len(ts & ps_other)
-        fp += len(ps_other - ts)
-        fn += len(ts - ps_other)
-        if len(ts) + (1 if has_defend else 0) >= 1:
-            exact_n += 1
-            if ok_def and ts == ps_other:
-                exact += 1
-    metrics["set_precision"] = float(tp / max(1, tp + fp))
-    metrics["set_recall"] = float(tp / max(1, tp + fn))
-    metrics["set_exact"] = float(exact / max(1, exact_n))
+    metrics.update(
+        compute_set_metrics(
+            true_type,
+            true_cell,
+            pred_type,
+            heat_cell,
+            defend_count,
+            defend_cell,
+            shoot_spawn,
+            spawn_only_shoot_hunt=False,
+            prefix="set",
+        )
+    )
+    pred_cell_p1d = heat_cell.copy()
+    if slot_pred is not None:
+        slot_cell = shoot_inter[
+            np.arange(shoot_spawn.shape[0]), np.clip(slot_pred, 0, ENEMY_SLOTS - 1)
+        ]
+        for t in (SHOOT_IDX, HUNT_IDX):
+            pred_cell_p1d[:, t] = np.where(slot_cell != EMPTY_CELL, slot_cell, heat_cell[:, t])
+    metrics.update(
+        compute_set_metrics(
+            true_type,
+            true_cell,
+            pred_type,
+            pred_cell_p1d,
+            defend_count,
+            defend_cell,
+            shoot_spawn,
+            spawn_only_shoot_hunt=True,
+            prefix="set_p1d",
+        )
+    )
     return metrics
 
 
@@ -609,6 +707,7 @@ def train_fold(
     val_shards: ShardSet,
     args: argparse.Namespace,
     device: torch.device,
+    use_dp: bool = False,
 ) -> dict[str, Any]:
     torch.manual_seed(args.seed + fold)
     train_ds = ShardDataset(train_shards)
@@ -617,17 +716,31 @@ def train_fold(
     if args.pair_rng:
         train_gen = torch.Generator()
         train_gen.manual_seed(args.seed + 100003 * fold + 17)
-    train_loader = DataLoader(
-        train_ds, batch_size=args.batch, shuffle=True, num_workers=0, generator=train_gen
+    workers = int(args.workers)
+    # 多 worker：逐样本 numpy→tensor 挪到子进程（主进程只剩 H2D + 反传）。索引仍由主进程的
+    # `train_gen` 生成 ⇒ 样本顺序与 workers=0 相同（数值可复现）。
+    cuda = device.type == "cuda"
+    train_loader = make_loader(
+        train_ds,
+        batch_size=args.batch,
+        shuffle=True,
+        workers=workers,
+        cuda=cuda,
+        generator=train_gen,
     )
-    val_loader = DataLoader(val_ds, batch_size=args.batch, shuffle=False, num_workers=0)
-    model = P1cNet(
+    val_loader = make_loader(
+        val_ds, batch_size=args.batch, shuffle=False, workers=workers, cuda=cuda
+    )
+    net = P1cNet(
         arm,
         args.dropout,
         mode == "goal",
         action_goal=args.action_goal,
         detach_aux=args.detach_aux,
     ).to(device)
+    # 多卡：DataParallel 把 batch 切到各卡，梯度在 device0 归约（归约顺序与单卡不同，
+    # 数值不可逐位比——报告里 device_actual 会记 cuda-dp）。
+    model: nn.Module = nn.DataParallel(_DPWrap(net)) if use_dp else net
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     if args.pair_rng:
         # 模型 init 会消耗全局 RNG；重置后 dropout mask 在臂间对齐。
@@ -734,14 +847,27 @@ def train_fold(
             f"comb={val.get('slot_combined_hit1', float('nan')):.3f} "
             f"spS={val.get('spawn_hit_SHOOT', float('nan')):.3f} "
             f"spd={val.get('spawn_slot_decode_hit1', float('nan')):.3f} "
-            f"setP={val.get('set_precision', float('nan')):.3f} setR={val.get('set_recall', float('nan')):.3f}",
+            f"setP={val.get('set_precision', float('nan')):.3f} "
+            f"setR={val.get('set_recall', float('nan')):.3f} "
+            f"setP1d={val.get('set_precision_p1d', float('nan')):.3f} "
+            f"setR1d={val.get('set_recall_p1d', float('nan')):.3f}",
             flush=True,
         )
     return {"arm": arm, "mode": mode, "fold": fold, "history": history, "val": history[-1]["val"]}
 
 
-def make_folds(stages: dict[int, int], sizes: dict[int, int], n_folds: int, seed: int) -> list[list[int]]:
-    """按关分散 + 按样本量贪心平衡：每关的局依次放进当前样本量最小的折。"""
+def make_folds(
+    stages: dict[int, int],
+    sizes: dict[int, int],
+    n_folds: int,
+    seed: int,
+    seed_of: dict[int, int] | None = None,
+) -> list[list[int]]:
+    """按关分散 + 按样本量贪心平衡：每关的局依次放进当前样本量最小的折。
+
+    seed_of 存在时，同一 replay seed 的多局视为一个不可拆单元（同折），
+    避免同初始局跨折泄漏（plan §5.2c 数据审计）。
+    """
     rng = random.Random(seed)
     by_stage: dict[int, list[int]] = {}
     for g in sorted(stages):
@@ -749,13 +875,17 @@ def make_folds(stages: dict[int, int], sizes: dict[int, int], n_folds: int, seed
     folds: list[list[int]] = [[] for _ in range(n_folds)]
     load = [0] * n_folds
     for s in sorted(by_stage):
-        gs = by_stage[s][:]
-        rng.shuffle(gs)
-        gs.sort(key=lambda g: -sizes[g])
-        for g in gs:
+        groups: dict[int, list[int]] = {}
+        for g in by_stage[s]:
+            key = seed_of[g] if seed_of is not None and g in seed_of else g
+            groups.setdefault(key, []).append(g)
+        units = list(groups.values())
+        rng.shuffle(units)
+        units.sort(key=lambda gs: -sum(sizes[g] for g in gs))
+        for gs in units:
             k = min(range(n_folds), key=lambda f: (load[f], len(folds[f])))
-            folds[k].append(g)
-            load[k] += sizes[g]
+            folds[k].extend(gs)
+            load[k] += sum(sizes[g] for g in gs)
     return folds
 
 
@@ -770,25 +900,28 @@ def main() -> None:
         out = root / out
     os.makedirs(out, exist_ok=True)
     set_seed(args.seed)
-    _dev = str(args.device or "auto").strip().lower()
-    if _dev == "auto":
-        _dev = "cuda" if torch.cuda.is_available() else "cpu"
-    if _dev == "cuda" and not torch.cuda.is_available():
-        raise SystemExit("--device cuda 但本机没有可用 CUDA——改用 auto 或 cpu")
-    device = torch.device(_dev)
-    print(f"[p1c] device={device} corpus={corpus}", flush=True)
+    device, _dev, use_dp = resolve_device(args.device)
+    workers = resolve_workers(int(args.workers), cuda=torch.cuda.is_available())
+    args.workers = workers
+    _gpus = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    print(f"[p1c] device={_dev} gpus={_gpus} workers={workers} corpus={corpus}", flush=True)
     manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
     shards = manifest["shards"]
     stages = {int(s["game"]): int(s["stage"]) for s in shards}
     sizes = {int(s["game"]): int(s["samples"]) for s in shards}
+    seed_of = {int(s["game"]): int(s["seed"]) for s in shards if "seed" in s}
+    if len(seed_of) != len(shards):
+        seed_of = None  # 旧语料无 seed 字段：退回按 game 独立分折
     all_games = sorted(stages)
     if args.limit > 0:
         all_games = all_games[: args.limit]
+    split_seed = args.seed if args.split_seed is None else args.split_seed
     folds_all = make_folds(
         {g: stages[g] for g in all_games},
         {g: sizes[g] for g in all_games},
         args.folds,
-        args.seed,
+        split_seed,
+        seed_of,
     )
     fold_ids = list(range(args.folds))
     start = max(0, args.fold_start)
@@ -804,6 +937,8 @@ def main() -> None:
         "n_samples": int(manifest["samples"]),
         "games": len(all_games),
         "folds": args.folds,
+        "split_seed": split_seed,
+        "device_actual": _dev,
         "config": vars(args),
         "results": {},
     }
@@ -816,7 +951,9 @@ def main() -> None:
                 train_shards = ShardSet(corpus, train_games)
                 val_shards = ShardSet(corpus, val_games)
                 print(f"[{arm}/{mode}] fold {k}: train={train_shards.total} val={val_shards.total}", flush=True)
-                res = train_fold(arm, mode, k, train_shards, val_shards, args, device)
+                res = train_fold(
+                    arm, mode, k, train_shards, val_shards, args, device, use_dp=use_dp
+                )
                 results.append(res)
                 report["results"].setdefault(f"{arm}/{mode}", []).append(res)
             keys = [k for k in results[0]["val"] if not (isinstance(results[0]["val"][k], float) and math.isnan(results[0]["val"][k]))]
@@ -828,7 +965,7 @@ def main() -> None:
                     summary[f"{key}_std"] = float(np.std(vals))
             report["results"].setdefault("summary", {})[f"{arm}/{mode}"] = summary
             print(f"[{arm}/{mode}] summary {json.dumps(summary, ensure_ascii=False)}", flush=True)
-    (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    dump_report(out, report)
     md = [
         "# P1c v2 goal/action probe",
         "",

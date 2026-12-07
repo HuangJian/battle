@@ -13291,6 +13291,40 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **违反后果**：任何新 kind「顺便」加进 `BOTH_ROLE_KINDS` 都会静默继承 BC 的进度活性 ⇒ 长任务
   双跑；课程锁与 drain 也会被没有课程的活污染。
 
+## §2026-12-07-goal-canonical-order-pickup-before-attack（canonical 槽序改为 DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE）
+
+- **决定**：按用户 2026-12-07 指令，canonical 槽序把 PICKUP 放到 ATTACK 之前；
+  完整序 = DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD > NONE。
+- **落点**：`src/nn/goal-set.ts` 的 `CANONICAL_RANK` 改为 `[6,0,2,1,3,4,5]`；
+  `tests/nn/goal-set.test.ts` 断言同步；`plan/spatial-goal-set-policy.plan.md`
+  的 §0.4/§3.3.2/§5.2c 等已替换。
+- **注意**：这是 P0/P3 GoalToken 的 canonical 槽序，不是 v2 labels 的 display order
+  （display 仍是 PICKUP > DEFEND > NAVIGATE > FREEZE > CARVE > SHOOT > HUNT）。
+  v1 label exporter 使用 `canonicalRank` 排序，后续若重导 v1 标签会按新序。
+- **验证**：`bun run check` 2894 pass / 0 fail。
+
+## §2026-12-07-p1c-x104-v29-prereg（P1c 三 seed 确认：x104 + v2.9 语料）
+
+- **背景**：action 有用性在 x89/v2.8 上 4ep +0.66pp / 6ep +2.46pp，但 5 折配对 CI LCB<0；
+  独立局太少（89 局，每折 ~18 局）是主要限制。人类录像已扩到 **104 局**
+  （`nn-demo/human-classic35-hard-x104.ndjson`；101 独立 seed），按 plan §5.2c Step 2
+  做新预注册实验。
+- **决定**：
+  1. 语料升 **v2.9**（7 类，IDLE 出 schema；`label_valid[8]`）：x104 / 223,257 samples；
+     IDLE 不再产生（DECISIONS §2026-12-07-idle-not-goal）。
+  2. 折：5 折按局 grouped、按关分层；**同 replay seed 强制同折**
+     （1796456524277×3、1796476005035×2）；`--split-seed 20261206`；
+     fold samples 44,755/44,550/42,627/45,113/46,212。
+  3. 训练 seed 20261206/20261207/20261208；F = flat；G6 = goal + `--action-goal` +
+     λ(type 0.2 / heat 0.1 / slot 0.1)、6 epochs、`--pair-rng`。
+  4. 聚合：每个 fold 内先对 3 个训练 seed 取平均，再对 5 fold 做配对 t 95% CI；
+     主判据不变（Δ exact ≥ +1pp 且 LCB > 0）。
+- **纪律**：新语料/新 seed = 新实验，不与 x89/v2.8 读数相减；不过不加 seed/折来救；
+  不过 ⇒ 按 plan §5.2c Step 4 停止 goal→action BC 线。P2 继续暂停。
+- **产物**：`tmp/goal-labels-v2-x104/`、`tmp/goal-corpus-v2-x104/`、
+  `tmp/p1c-x104-s{seed}/`、`tmp/p1c-action-pair-x104.{json,md}`、
+  `plan/spatial-goal-set-policy.plan.md §5.2c`。
+
 ## §2026-12-07-temp-jobs-namespace（临时任务独占 `tmp/_temp-jobs`：与正式课程隔离、删目录即清痕迹）
 
 - **背景**：P1c x104 的 6 个云 job 起初借 `tmp/p1c-x104` 当 hub 课程根。hub 是 discover 模式，
@@ -13323,6 +13357,29 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `dashboard/src/stack/hub-admin.ts`、`dashboard/src/launch/cli.ts`、
   `plan/temp-training-jobs.plan.md §4.6a`、`docs/nn/engineering.md`。
 
+## §2026-12-07-p1c-x104-action-passed（P1c action 有用性首次过门：+3.86pp / LCB +2.45）
+
+- **背景**：§2026-12-07-p1c-x104-v29-prereg 的三 seed 确认跑完（6/6 job exit 0，云机 cuda-dp）。
+- **结果**：fold 内 3-seed 平均后，`act_exact` flat 82.74 → goal 86.60，
+  **Δ +3.86pp，配对 95% CI [+2.45, +5.28]** ⇒ 预注册门（≥+1pp 且 LCB>0）**PASS**。
+  逐折 5/5 正（+3.31/+5.13/+4.91/+3.57/+2.40）；逐 seed +2.42/+4.53/+4.64，
+  15 个 fold×seed 中 14 正。move +4.00pp，fire/hold 持平。
+- **未过**（同一预注册的必报项）：PICKUP hit 12.7% / DEFEND hit 34.2%（≥40 门）、
+  set P/R 7.0/10.0%（≥40 门）。AP 7/7 与开火帧 SHOOT 41.2% / HUNT 51.2% 过。
+- **决定**：P1c 主判据过 ⇒ 走 §5.2c Step 4 的确认分支，进入**结构化 slots + set 头**；
+  **P1c 整体仍判 fail**（target PICKUP/DEFEND + set），P2 继续暂停到 set 过门。
+  不因 action 过门而把 set 门降级。
+- **机制解读**：heat/target 头在长训下退化（同语料 2ep PICKUP 0.483 → 6ep 0.13–0.18），
+  而 action 收益随训练增长 ⇒ 正信号来自 goal→action 通路（与 §2026-12-07-p1c-action-prereg 的
+  W/D 消融一致），target/set 需要结构性替换而不是加 epochs。
+- **代码一致性注**：云端 code.zip 与工作区逐字节一致；期间改动只有 `--workers` /
+  `--device cuda-dp` / CUDA 设备修复。两个 flat 提交于 `--workers` 之前，但已实测
+  `--workers 0` vs `2` 同折同 epoch **全指标逐位一致**，且 DataLoader `_base_seed` 无条件取自
+  `train_gen` ⇒ shuffle 序列不受 workers 影响、配对完好。
+- **产物**：`tmp/p1c-x104-s{seed}-{flat,goal}/`、`tmp/p1c-action-pair-x104-3seed.json`、
+  `tmp/p1c-wk{0,2}/`（workers 等价性）、`docs/nn/experiments.md §227`、
+  `plan/spatial-goal-set-policy.plan.md §5.2c Step 2 结果`。
+
 ## §2026-12-07-temp-job-pills-budget（临时任务 pill 进总览 + bundle gzip 预算 150→155KB）
 
 - **背景**：用户要求临时任务（`kind=script`）像训练课程一样在「总览」区以 pill 显示
@@ -13345,6 +13402,24 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **落点**：`dashboard/src/web/app/panels/TempJobPills.tsx`、`temp-job-pill.ts`、
   `TrainingPills.tsx`（导出 `PILL_DOT`）、`app.tsx`（总览 pill 行）、`theme.css`
   （`.tc-tpills--temp` / `.tc-tpill--temp`）、`server/build.ts`（预算）。
+
+## §2026-12-07-p1d-set-metric-heat-weight（P1d：先对齐 set 口径/heat 权重，结构改造延后）
+
+- **背景**：交接复核发现 §227 的 target「长训退化」是 heat 权重混淆：x104 G6 用
+  `aux_heat_weight=0.1`，PICKUP hit 从 ep1 0.007–0.080 升到 ep6 0.091–0.366（不是退化）；
+  通过 target 门的 7 类确认跑用默认 1.0，ep1 已 0.267–0.278。另 set P/R 对 7 类全 tick
+  取格子，但 SHOOT/HUNT 只在 `shoot_spawn=1` 拍有 heat 监督 ⇒ 非 spawn 拍未定义格被计入。
+- **决定**：
+  1. P1c 不直接进入 4-slot/attention 重写；先做 **P1d-1** set 口径对齐（SHOOT/HUNT 只在
+     spawn 拍入集合，预测格用 slot-combined；其余类不变；门阈值仍 ≥40%）。
+  2. **P1d-2** 用 `aux_heat_weight=1.0`（type 0.2 / slot 0.1 不变）先 1 seed × 5 折诊断，
+     诊断通过后 3 seeds × 5 折确认；主判据同时要求 target/set 过门且 action Δ≥+1pp/LCB>0。
+  3. **P1d-3** 结构改造（4 slot queries + attention + per-slot type/target）仅在 P1d-2 后
+     set 仍 <40% 时启动；先 1 折 smoke。
+- **被否决**：直接按 §227 做结构重写（会把权重/口径问题带进新结构，无法归因）；
+  放宽 set 门（口径对齐不是降门，阈值仍 ≥40%）；按 action 读数回调 λ（违反预注册纪律）。
+- **落点**：`plan/spatial-goal-set-policy.plan.md §0.2/§5.2c Step 3/§5.6.6`、
+  `docs/nn/experiments.md §228`；P2 暂停不变。
 
 ## §2026-12-07-per-run-seed-roll（网页每次开新局重掷 seed；startGame 保持种子中性）
 

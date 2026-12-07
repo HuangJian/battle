@@ -1,0 +1,106 @@
+/**
+ * goal-set.ts — Spatial Goal-Set Policy 的共享契约（P0/P1/P3 共用）。
+ *
+ * 只放纯函数/常量：GoalToken 形状、canonical 排序、matchKey 打包、25×25 合法顶点。
+ * 不读 World、不分配热路径对象；运行时执行器与训练期 extractor 必须引用同一份。
+ */
+export const GOAL_SLOTS = 4
+
+export const GOAL_TYPE = {
+  NONE: 0,
+  DEFEND: 1,
+  ATTACK: 2,
+  PICKUP: 3,
+  CARVE: 4,
+  NAVIGATE: 5,
+  HOLD: 6,
+} as const
+
+export type GoalType = (typeof GOAL_TYPE)[keyof typeof GOAL_TYPE]
+
+export const GOAL_TARGET_KIND = {
+  NONE: 0,
+  CELL: 1,
+  ENTITY: 2,
+} as const
+
+export type GoalTargetKind = (typeof GOAL_TARGET_KIND)[keyof typeof GOAL_TARGET_KIND]
+
+/** 一个并发目标；priority/horizon 在 P1 不学，P3 若要学需先给可观测代理。 */
+export interface GoalToken {
+  type: GoalType
+  targetKind: GoalTargetKind
+  /** 空间目标：25×25 合法顶点索引 0..624；无效为 -1。 */
+  cell: number
+  /** 实体目标：obs entity slot（ATTACK 只需 1..4；PICKUP 只用 cell）。 */
+  slot: number
+  /** A1：tier(3b) | bonus(1b) | cell26(10b) 的重锚键。 */
+  matchKey: number
+  valid: boolean
+}
+
+export const GOAL_TYPE_NAMES = [
+  'NONE',
+  'DEFEND',
+  'ATTACK',
+  'PICKUP',
+  'CARVE',
+  'NAVIGATE',
+  'HOLD',
+] as const
+
+/**
+ * canonical 排序：DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD > NONE。
+ * 同 type 的紧迫度由 extractor/执行器在排序前算好；这里只做 type 级排序。
+ */
+const CANONICAL_RANK: readonly number[] = [6, 0, 2, 1, 3, 4, 5]
+
+export function canonicalRank(type: GoalType): number {
+  return CANONICAL_RANK[type] ?? 6
+}
+
+/** 稳定比较：canonical type 优先，valid 优先，再按 cell/slot。 */
+export function compareGoalTokens(a: GoalToken, b: GoalToken): number {
+  const r = canonicalRank(a.type) - canonicalRank(b.type)
+  if (r !== 0) return r
+  if (a.valid !== b.valid) return a.valid ? -1 : 1
+  if (a.cell !== b.cell) return a.cell - b.cell
+  return a.slot - b.slot
+}
+
+/** 合法坦克顶点：2×2 车身左上角只能落在 25×25（row/col 0..24）。 */
+export function legalVertexIndex(col: number, row: number): number {
+  if (col < 0 || col >= 25 || row < 0 || row >= 25) return -1
+  return row * 25 + col
+}
+
+export function legalVertexCell(index: number): { col: number; row: number } {
+  if (index < 0 || index >= 625) return { col: -1, row: -1 }
+  return { col: index % 25, row: Math.floor(index / 25) }
+}
+
+/** A1 matchKey：tier 3b | bonus 1b | cell26 10b（cell26 = row*26+col, 0..675）。 */
+export function packMatchKey(tier: number, bonus: boolean, cell26: number): number {
+  const t = Math.max(0, Math.min(7, tier | 0))
+  const b = bonus ? 1 : 0
+  const c = Math.max(0, Math.min(1023, cell26 | 0))
+  return (t & 7) | (b << 3) | (c << 4)
+}
+
+export function unpackMatchKey(key: number): {
+  tier: number
+  bonus: boolean
+  cell26: number
+} {
+  const k = key | 0
+  return { tier: k & 7, bonus: ((k >> 3) & 1) === 1, cell26: (k >> 4) & 0x3ff }
+}
+
+/** obs v7 的敌槽固定为 1..4；base=0，powerup=13..16。 */
+export function isEnemySlot(slot: number): boolean {
+  return slot >= 1 && slot <= 4
+}
+
+export function isPowerUpSlot(slot: number): boolean {
+  return slot >= 13 && slot <= 16
+}

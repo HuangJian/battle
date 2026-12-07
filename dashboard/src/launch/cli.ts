@@ -89,6 +89,8 @@ export interface TrainOptions {
   cancel: boolean
   rerun: boolean
   restoreInplace: boolean
+  /** 临时 job 单版本逃生阀（P1c 探针尚无 Paddle twin）；透传 `temp_submit --allow-single`。 */
+  allowSingle: boolean
   hubRoot: string
   hubJsonl: string
 }
@@ -589,6 +591,7 @@ function tempSubmitCmd(
   ]
   for (const i of opts.inputs) cmd.push('--input', i)
   for (const a of opts.artifacts) cmd.push('--artifact', a)
+  if (opts.allowSingle) cmd.push('--allow-single')
   cmd.push('--timeout', String(opts.timeoutSec || 1800))
   if (opts.follow) cmd.push('--follow')
   if (opts.rerun) cmd.push('--rerun')
@@ -1002,6 +1005,7 @@ function usage(): void {
   --rerun                    同参数重跑：清 result/fail.json 并补一条 job_pending
                              （缺省只覆盖物料——净态已完成时**不会重跑**，会当场提示）
   --restore-inplace          产物写回仓库原相对路径（仅 tmp/**；默认只归档）
+  --allow-single             临时 job 只交 torch 单版本（P1c 探针无 Paddle twin 时的显式逃生阀）
   --cancel                   取消最近提交的那份临时任务（按记录 ts，不是文件名）
   --hub-root / --hub-jsonl   hub 作业根/账本（缺省 NN_HUB_ROOT / NN_HUB_JSONL；仅云路径必需）
   其余参数原样透传给训练脚本。
@@ -1038,6 +1042,7 @@ export function parseCli(argv: string[]): Cli {
     cancel: false,
     rerun: false,
     restoreInplace: false,
+    allowSingle: false,
     hubRoot: '',
     hubJsonl: '',
   }
@@ -1095,6 +1100,9 @@ export function parseCli(argv: string[]): Cli {
         continue
       case '--restore-inplace':
         opts.restoreInplace = true
+        continue
+      case '--allow-single':
+        opts.allowSingle = true
         continue
       case '--hub-root': {
         opts.hubRoot = argv[++i] ?? ''
