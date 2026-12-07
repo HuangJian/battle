@@ -5,8 +5,15 @@
  * 标题那条路走不通——Kaggle 把标题写死成通用文案，每拍纠回既和页面打架、又把 notebook 名
  * 挤掉；favicon 是标签栏里另一个一直可见的位置，且完全不动页面自己的标题。
  *
- * emoji 用 canvas 画成 PNG data URL（SVG data URL 在 Firefox 上不当 favicon 用）；站点原有
- * `<link rel=icon>` 一律不碰，只追加/移除我们自己那一条 ⇒ 撤状态即还原。
+ * emoji 用 canvas 画成 PNG data URL（SVG data URL 在 Firefox 上不当 favicon 用）。
+ *
+ * 为什么是「接管站点自己那条 `<link rel=icon>`」而不是追加第二条（2026-12-07 修正）：
+ * Chromium 的选择不是「后声明的赢」——候选按 `sizes` 打**声明分**（无 sizes 与 `any` 都是
+ * 1.0），稳定排序后按 DOM 顺序逐个下载，下载完再按**实际位图**与首选 16px 的接近度重新打分，
+ * 只有更高分才替换（components/favicon/core/favicon_handler.cc）。站点自带的多尺寸 `.ico`
+ * 里有 16×16 那一帧 ⇒ 实际分 1.0；它排在前面，追加的 64×64 PNG 连下载都轮不到。
+ * 接管（改 href/type）后整页只剩我们的图，顺序与尺寸都无所谓。撤状态时按接管前记下的
+ * 原值逐条还原；站点中途自己改写 href 的话，下一拍 `refresh()` 会重新接管。
  */
 
 /** 有 code cell 正在执行（含排队）。 */
@@ -32,6 +39,7 @@ export function faviconMark(status: FaviconStatus): string {
   return ''
 }
 
+/** 页面本来没有图标时，我们自己那条的标记（有站点图标就一条都不加）。 */
 const LINK_ATTR = 'data-bnc-favicon'
 const SIZE = 64
 
@@ -54,11 +62,22 @@ function renderEmoji(doc: Document, emoji: string): string {
   }
 }
 
-function findLink(doc: Document): HTMLLinkElement | null {
+/** rel 里的 token 判断（`shortcut icon` / `ICON` 都算）：不走 CSS 属性选择器，免大小写坑。 */
+function hasIconRel(link: HTMLLinkElement): boolean {
+  const rel = link.getAttribute('rel') ?? ''
+  return rel.toLowerCase().split(/\s+/).includes('icon')
+}
+
+/** 站点自己的图标 link（<head> 里；favicon 只能在 head 生效）。不含我们自己补的那条。 */
+function pageIconLinks(doc: Document): HTMLLinkElement[] {
   try {
-    return doc.head?.querySelector<HTMLLinkElement>(`link[${LINK_ATTR}]`) ?? null
+    const head = doc.head
+    if (!head) return []
+    return [...head.querySelectorAll<HTMLLinkElement>('link[rel]')].filter(
+      (link) => hasIconRel(link) && !link.hasAttribute(LINK_ATTR),
+    )
   } catch {
-    return null
+    return []
   }
 }
 
@@ -73,8 +92,15 @@ function addLink(doc: Document): HTMLLinkElement | null {
   return link
 }
 
-function dropLink(doc: Document): void {
-  findLink(doc)?.remove()
+/** 记下被接管 link 的原值，撤状态时逐字段还原（原本没有的属性删掉）。 */
+interface SavedAttrs {
+  href: string | null
+  type: string | null
+}
+
+function restoreAttr(link: HTMLLinkElement, name: 'href' | 'type', value: string | null): void {
+  if (value === null) link.removeAttribute(name)
+  else if (link.getAttribute(name) !== value) link.setAttribute(name, value)
 }
 
 export interface FaviconReporterOptions {
@@ -91,9 +117,9 @@ export interface FaviconReporter {
   setScheduled(scheduled: boolean): void
   /** 会话状态读数：`stopped` 上图标；`running | idle` 撤掉（重新连上/开新会话）。 */
   observeSession(state: SessionState): void
-  /** 套用当前状态并写 favicon。 */
+  /** 套用当前状态并写 favicon（幂等：站点中途改写/新加图标时就是靠这一拍纠回）。 */
   refresh(): void
-  /** 拆掉我们加的 `<link>`（页面恢复原 favicon）。 */
+  /** 还原站点原图标（页面恢复原样）。 */
   destroy(): void
   readonly stopped: boolean
   readonly running: boolean
@@ -113,24 +139,68 @@ export function createFaviconReporter(
   let stopped = false
   let running = false
   let scheduled = false
-  /** 当前上屏的图标；'' = 站点原 favicon。 */
+  /** 当前要上屏的图标；'' = 站点原 favicon。 */
   let shown = ''
+  /** 当前图标的 data URL（同一 emoji 不重复画 canvas）。 */
+  let shownUrl = ''
+  /** 被我们改过 href/type 的站点 link → 接管前的原值。 */
+  const adopted = new Map<HTMLLinkElement, SavedAttrs>()
+  /** 页面原本没有图标时我们自己补的那条。 */
+  let own: HTMLLinkElement | null = null
+
+  /** 还原所有被接管的 link，并撤掉自己补的那条。 */
+  const release = (): void => {
+    for (const [link, saved] of adopted) {
+      restoreAttr(link, 'href', saved.href)
+      restoreAttr(link, 'type', saved.type)
+    }
+    adopted.clear()
+    own?.remove()
+    own = null
+  }
+
+  /** 把站点每条图标 link 的 href 换成我们的图：任何候选都是我们。 */
+  const takeOver = (url: string): void => {
+    for (const link of adopted.keys()) {
+      if (!link.isConnected) adopted.delete(link) // 页面重建过 head：没什么可还原
+    }
+    const links = pageIconLinks(doc)
+    if (links.length === 0) {
+      if (!own?.isConnected) own = addLink(doc)
+      if (own && own.getAttribute('href') !== url) own.setAttribute('href', url)
+      return
+    }
+    // 站点后来自己加了图标：自己补的那条会让候选打架，撤掉，统一接管站点的
+    own?.remove()
+    own = null
+    for (const link of links) {
+      if (!adopted.has(link)) {
+        adopted.set(link, { href: link.getAttribute('href'), type: link.getAttribute('type') })
+      }
+      if (link.getAttribute('href') !== url) link.setAttribute('href', url)
+      // data URL 是 PNG：把 type 也换成 PNG，免得站点原来的 image/x-icon 提示误导浏览器
+      if (link.getAttribute('type') !== 'image/png') link.setAttribute('type', 'image/png')
+    }
+  }
 
   const paint = (mark: string): void => {
-    if (mark === shown) return
-    shown = mark
     if (mark === '') {
-      dropLink(doc)
+      if (shown !== '' || adopted.size > 0 || own !== null) release()
+      shown = ''
+      shownUrl = ''
       return
     }
-    const url = render(doc, mark)
+    const url = mark === shown && shownUrl !== '' ? shownUrl : render(doc, mark)
     if (url === '') {
-      // 画不出图就撤干净，别把上一个图标钉在标签栏上
-      dropLink(doc)
+      // 画不出图就撤干净，别把上一个图标钉在标签栏上（下一拍还会重试）
+      if (shown !== '' || adopted.size > 0 || own !== null) release()
+      shown = ''
+      shownUrl = ''
       return
     }
-    const link = findLink(doc) ?? addLink(doc)
-    if (link) link.href = url
+    shown = mark
+    shownUrl = url
+    takeOver(url)
   }
 
   const apply = (): void => paint(faviconMark({ stopped, running, scheduled }))
@@ -166,8 +236,9 @@ export function createFaviconReporter(
     },
     refresh: apply,
     destroy() {
+      release()
       shown = ''
-      dropLink(doc)
+      shownUrl = ''
     },
     get stopped() {
       return stopped

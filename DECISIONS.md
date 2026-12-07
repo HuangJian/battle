@@ -13440,3 +13440,29 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **验证**：`tests/seed-reroll.test.ts`（重掷换流 / 同毫秒不撞 / `startGame` 不重掷）；
   `bun check --no-script` 绿；根测试 2897 pass / 0 fail（9 skip）。
 - **落点**：`src/game/World.ts`、`src/game/GameMenu.ts`、`src/snapshot/RecoveryController.ts`。
+
+## §2026-12-07-userscript-favicon-takeover（状态图标接管站点那条 <link rel=icon>，不再追加第二条）
+
+- **背景**：`§2026-12-02-userscript-favicon-status` 的实现是「只追加一条自己的
+  `<link rel=icon>`」，实测标签栏不换图标。根因在 Chromium 的选图标算法
+  （`components/favicon/core/favicon_handler.cc`）：候选按 `sizes` 打声明分（无 sizes 与
+  `sizes="any"` 都是 1.0），`stable_sort` 后按 DOM 顺序逐个下载，下载完再用**实际位图**
+  与首选 16px 的接近度重打分，只有更高分才替换、且下一候选声明分不更高就停止下载。
+  站点自带的多尺寸 `.ico` 含 16×16 帧（实际分 1.0）且排在前面 ⇒ 追加的 64×64 PNG 连
+  下载都轮不到；规范里的「同分取最后一条」在 Blink 里不成立。
+- **决定**：
+  1. `ui/favicon.ts` 改为**接管** `doc.head` 里每条 `link[rel~=icon]`（`shortcut icon` 也算）：
+     记下原 `href`/`type`，把它们指到我们的 PNG data URL（`type` 一并改 `image/png`）。
+     候选只剩我们的图，顺序与尺寸都无所谓。
+  2. 撤状态（`''` 或 `destroy()`）逐字段还原；页面中途自己改写/新加图标 ⇒ 每秒的
+     `refresh()` 重新接管（幂等，不比较 `shown`）。接管前记下的原值是还原口径，
+     站点中途的改写不追。
+  3. 页面本来没有图标时才自己补一条（`data-bnc-favicon` 标记），有了站点图标就撤掉自己的。
+  4. 渲染失败（无 canvas）⇒ 立刻还原站点图标，下一拍重试，不把「已上屏」缓存成永久失败。
+- **被否决**：继续追加第二条但补 `sizes`（声明分打平后仍按 DOM 顺序输给站点）；删掉站点
+  `<link>` 再插自己的（Colab 的 `#favicon-link` 有 id，页面自己会 `getElementById` 改 href，
+  删了会让页内代码抛错）；先删后插（head 由 SPA 重建，元素引用失效）。
+- **验证**：`userscript/test/favicon.test.ts` 扩到 6 例（接管/还原/站点改写后重取/
+  页面后加图标/无图标页自补/渲染失败不动站点图）；`cd userscript && bun run check` 全绿
+  （typecheck / oxlint 0 warning / 375 pass / build）。
+- **落点**：`userscript/src/notebook-companion/ui/favicon.ts`、`userscript/test/favicon.test.ts`。
