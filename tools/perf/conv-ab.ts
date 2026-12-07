@@ -29,7 +29,9 @@
  * 另：native 源码与 wasm 产物**最后一次增改未必同一次提交**，故各自定位。
  *
  * 输出：每侧的 ms/forward + `old/new` 加速比 + 四方（native old/new × wasm old/new）的
- * 逐位等价矩阵。全绿时最后一行 `[verdict]` 为 OK。
+ * 等价矩阵。wasm/旧 native 之间要求逐位；涉及 `nat-new` 的比较用容差（2026-11-16 起
+ * x64 生产路径优先 `-fma` 产物，乘加融合只舍入一次 ⇒ 与 wasm 结构性差 ~1 ulp）。
+ * 全绿时最后一行 `[verdict]` 为 OK。
  */
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -227,15 +229,29 @@ if (!resolved.path) {
 }
 say(`[native] 新库来源=${resolved.kind} ${path.relative(ROOT, resolved.path).replace(/\\/g, '/')}`)
 
-const symDef = {
+const symDefOld = {
   cf_abi: { args: [], returns: ffi.FFIType.u32 },
   cf_student_features: {
     args: [ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr, ffi.FFIType.ptr],
     returns: ffi.FFIType.i32,
   },
 }
-const libOld = ffi.dlopen(OLD_LIB, symDef)
-const libNew = ffi.dlopen(resolved.path, symDef)
+const symDefNew = {
+  cf_abi: { args: [], returns: ffi.FFIType.u32 },
+  cf_student_features: {
+    args: [
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+      ffi.FFIType.ptr,
+    ],
+    returns: ffi.FFIType.i32,
+  },
+}
+const libOld = ffi.dlopen(OLD_LIB, symDefOld)
+const libNew = ffi.dlopen(resolved.path, symDefNew)
 
 const wb = ffi.ptr(blob)
 const ip = ffi.ptr(in16)
@@ -243,9 +259,14 @@ const pOld = new Float32Array(H)
 const aOld = new Float32Array(H * SP)
 const pNew = new Float32Array(H)
 const aNew = new Float32Array(H * SP)
+// ABI 3：形状运行期 + 调用方工作区。旧壳仍按 18ch 喂，新核也接 18ch → 两侧同数据。
+const cfgNew = new Int32Array([BOARD, IN_CH, H, D])
+const wsNew = new Float32Array(28 * 28 * IN_CH + 30 * 30 * H + H * SP)
+const cp = ffi.ptr(cfgNew)
+const wp = ffi.ptr(wsNew)
 
 const rcO = libOld.symbols.cf_student_features(wb, ip, ffi.ptr(pOld), ffi.ptr(aOld))
-const rcN = libNew.symbols.cf_student_features(wb, ip, ffi.ptr(pNew), ffi.ptr(aNew))
+const rcN = libNew.symbols.cf_student_features(cp, wb, ip, ffi.ptr(pNew), ffi.ptr(aNew), wp)
 if (rcO !== 0 || rcN !== 0) {
   console.error(`kernel rc old=${rcO} new=${rcN}`)
   process.exit(2)
@@ -256,7 +277,7 @@ say(`[native] abi old=${libOld.symbols.cf_abi()} new=${libNew.symbols.cf_abi()}`
 say(`[native] bitexact pooled=${eqPooled} bufA=${eqBufA}`)
 const [tOldN, tNewN] = benchPair(
   () => void libOld.symbols.cf_student_features(wb, ip, ffi.ptr(pOld), ffi.ptr(aOld)),
-  () => void libNew.symbols.cf_student_features(wb, ip, ffi.ptr(pNew), ffi.ptr(aNew)),
+  () => void libNew.symbols.cf_student_features(cp, wb, ip, ffi.ptr(pNew), ffi.ptr(aNew), wp),
 )
 say(
   `[native] ms/forward old=${tOldN.toFixed(4)} new=${tNewN.toFixed(4)} speedup=${(tOldN / tNewN).toFixed(3)}x`,
@@ -275,7 +296,8 @@ function loadNewWasm(): WasmSide {
   const mem = inst.exports.memory as WebAssembly.Memory
   say(`[wasm-new] initial memory = ${mem.buffer.byteLength} bytes`)
   const base = Math.max(1 << 20, mem.buffer.byteLength)
-  const need = base + BLOB * 4 + IN_CH * SP * 4 + H * 4 + H * SP * 4
+  const NWS = 28 * 28 * IN_CH + 30 * 30 * H + H * SP
+  const need = base + BLOB * 4 + IN_CH * SP * 4 + H * 4 + H * SP * 4 + 16 + NWS * 4
   const grow = Math.ceil((need - mem.buffer.byteLength) / 65536)
   if (grow > 0) mem.grow(grow)
   const f32At = (o: number): Float32Array => new Float32Array(mem.buffer, o)
@@ -283,11 +305,14 @@ function loadNewWasm(): WasmSide {
   const oIn = base + BLOB * 4
   const oPooled = oIn + IN_CH * SP * 4
   const oBufA = oPooled + H * 4
+  const oCfg = oBufA + H * SP * 4
+  const oWs = oCfg + 16
+  new Int32Array(mem.buffer, oCfg, 4).set([BOARD, IN_CH, H, D])
   f32At(oBlob).set(blob)
   f32At(oIn).set(in16)
   const feats = inst.exports['cf_student_features'] as (...a: number[]) => void
   return {
-    feats: (...a) => void feats(oBlob, oIn, oPooled, oBufA, ...a),
+    feats: (...a) => void feats(oCfg, oBlob, oIn, oPooled, oBufA, oWs, ...a),
     buf: () =>
       Buffer.concat([
         bytesOf(f32At(oPooled).subarray(0, H)),
@@ -383,13 +408,31 @@ if (wasmOld) {
   say(`[wasm-new] rerun bitexact=${wasmNew.buf().equals(wNew)}`)
 }
 
+/** 容差比较（只用于涉及 FMA 变体的对；其余仍逐位）。 */
+function bufMax(b: Buffer): number {
+  let m = 0
+  for (let i = 0; i < b.length / 4; i++) m = Math.max(m, Math.abs(b.readFloatLE(i * 4)))
+  return m
+}
+function bufDiff(x: Buffer, y: Buffer): number {
+  let m = 0
+  for (let i = 0; i < Math.min(x.length, y.length) / 4; i++) {
+    m = Math.max(m, Math.abs(x.readFloatLE(i * 4) - y.readFloatLE(i * 4)))
+  }
+  return m
+}
+const TOL = 1e-5
 let allEq = true
 for (const [an, ab] of sides) {
   for (const [bn, bb] of sides) {
     if (an >= bn) continue
-    const eq = ab.equals(bb)
+    const fma = an === 'nat-new' || bn === 'nat-new'
+    const diff = fma ? bufDiff(ab, bb) : 0
+    const eq = fma ? diff <= TOL * Math.max(1, bufMax(bb)) : ab.equals(bb)
     if (!eq) allEq = false
-    say(`[eq] ${an} == ${bn}: ${eq}`)
+    say(
+      `[eq] ${an} == ${bn}: ${eq}${fma ? `（容差，最大差 ${diff.toExponential(2)}）` : '（逐位）'}`,
+    )
   }
 }
 
@@ -403,5 +446,5 @@ if (wasmOld) {
   )
   say(`[wasm-vs-native] new wasm/native = ${(tNewW / tNewN).toFixed(3)}x（>1 表示 native 更快）`)
 }
-say(`[verdict] bitexact=${allEq ? 'OK' : 'MISMATCH'}（${sides.length} 方互比）`)
+say(`[verdict] equivalent=${allEq ? 'OK' : 'MISMATCH'}（${sides.length} 方互比）`)
 if (!allEq) process.exit(1)

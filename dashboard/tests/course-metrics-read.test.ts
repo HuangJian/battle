@@ -125,6 +125,15 @@ describe('读侧回退', () => {
     expect(names).toContain('r-hot')
   })
 
+  it('tmp 下的 `_` 前缀目录不是课程（临时脚本任务的 hub 工作根）', () => {
+    // 2026-12-07：`tmp/_temp-jobs/` 有账本 + 开课标记（hub 派发需要），但它不是训练
+    // 课程（没有 curricula/<课>.jsonc）——课程发现必须跳过，否则控制台报「配置不可开课」。
+    const dir = path.join(TMP, '_temp-jobs')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'training_log.jsonl'), '')
+    expect(discoverCourses()).not.toContain('_temp-jobs')
+  })
+
   it('live 优先：同名课重开后显示当次 run', async () => {
     makeCourse('r-hot', [9])
     const m = await readCourseMetrics('r-hot')

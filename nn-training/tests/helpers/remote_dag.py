@@ -475,6 +475,15 @@ LAYERS: dict[str, int] = {
     # `_run_bc_job`），不 import `offline_greedy`·`bc_job`，否则会顶到 L5。
     # `remote.worker`(L5) 站在它上面，边严格向下。
     "remote.job_shell": 4,
+    # kind=script（2026-12-07，plan/temp-training-jobs）的两个新模块：
+    # · `script_job` 执行器——顶层只碰 `common.*`（L0），`remote.job_fs._persist_result`
+    #   是函数内延迟 import（job_fs=L1）⇒ 拓扑秩 **L2**（读它的是 `remote.worker`(L5)，
+    #   以及 job_shell 的延迟分叉）；纯 stdlib，不拉 torch。
+    # · `temp_submit` 提交 CLI——依赖 `common.cli/logutil/paths/manifest`(L0) +
+    #   `hub_client`(L1) + `publish_spec`(L0) + `hub_publish`(L2) ⇒ 秩 **L3**；
+    #   走 `house_parser`/`run_main` 统一入口，不新增裸 argparse。
+    "remote.script_job": 2,
+    "remote.temp_submit": 3,
     "remote.worker": 5,
     # 引导链（S4 第十六刀）：`as_hub` / `make_server` / `main`。它站在 L5 的 `http_face` 上 ⇒ **L6**。
     # 读者是 `hub_server`（L7）—— 方向是「入口 → 引导链 → HTTP 面 → 路由混入」，不反向。

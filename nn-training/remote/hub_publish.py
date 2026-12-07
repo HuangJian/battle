@@ -23,15 +23,19 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import json
 import shutil
 import time
+import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from common.fs import append_jsonl
 from common.hashing import sha256_bytes, sha256_file
 from common.logutil import tag_logger
+from common.manifest import SCRIPT_RUNTIMES
 from common.platform_utils import rmtree_best_effort
 from common.protocol import (
     BLOB_DEMO,
@@ -39,11 +43,13 @@ from common.protocol import (
     BLOB_OPT,
     BLOB_REF,
     FAIL_NAME,
+    KIND_SCRIPT,
     PAYLOAD_NAME,
     PLAN_NAME,
     ROLE_FIELD,
     ROLES,
     TS_CODE_NAME,
+    ProtocolError,
     blob_path,
     collision_rows,
     data_fp,
@@ -60,7 +66,12 @@ from remote.hub_client import cancel_stale_jobs, previous_job_id
 from remote.hub_http import HubClientError
 from remote.payload_pack import PackSpec
 from remote.payload_pack import pack_payload_zip as pack_payload_zip
-from remote.publish_spec import PublishFacts, PublishSpec, PublishStaged
+from remote.publish_spec import (
+    PublishFacts,
+    PublishSpec,
+    PublishStaged,
+    ScriptPublishSpec,
+)
 
 if TYPE_CHECKING:  # 只在类型面（运行时由 wire_diet 分支内延迟 import，见 hub_client 模块头）
     from remote.payload_slim import ShardSlim
@@ -562,3 +573,201 @@ def publish_job(
     facts = _publish_facts(spec)
     staged = _publish_stage(spec, facts)
     return _publish_commit(spec, facts, staged, log=log)
+
+
+# ------------------------------------------------------------------ kind=script 发布
+# plan/temp-training-jobs.plan.md §3.1/§4.2（2026-12-07）：一次性脚本 job。**不走**
+# `_stage_keys` 的 PPO 分支——没有 reward/γ/λ/init_weights 语义，也没有 shard/opt blob。
+
+
+def script_job_id(
+    script: str,
+    argv: list[str],
+    input_shas: list[str],
+    code_sha256: str,
+    seed: str,
+    scripts: dict[str, str] | None = None,
+) -> str:
+    """kind=script 的幂等身份：canonical{script, argv, inputs sha, code sha, seed} 的前 16 hex。
+
+    同参数重复提交 ⇒ 同 jid（覆盖 payload、不重复入账）；改代码/参数/输入 ⇒ 新 jid。
+    `scripts`（双生脚本）非空时并入身份——换 paddle 实现也必须换 jid（否则覆盖物料后
+    旧 jid 的结果会被当成新实现的）。旧调用（None/空）逐字节保持旧公式。
+    """
+    h = hashlib.sha256()
+    parts = [
+        str(script),
+        "|".join(str(a) for a in argv),
+        ",".join(sorted(str(s) for s in input_shas)),
+        str(code_sha256),
+        str(seed),
+    ]
+    if scripts:
+        parts.append(",".join(f"{k}={scripts[k]}" for k in sorted(scripts)))
+    for part in parts:
+        h.update(part.encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()[:16]
+
+
+def _ledger_net_state(jsonl_path: Path, jid: str) -> str:
+    """账本里该 jid 的净态（与 `hub/store_ledger.Ledger.ledger_net_state` 同口径）。
+
+    单独一份是因为提交端**没有** hub 的组合根（`JobStore`/`Ledger` 要 leases/sched），
+    而「撤单后同 jid 复活」的语义必须一致：取文件序里最后一条三态事件；无记录 = ""。
+    """
+    net = ""
+    try:
+        with open(jsonl_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("job_id") == jid and e.get("event") in (
+                    "job_pending",
+                    "job_completed",
+                    "job_cancelled",
+                ):
+                    net = str(e["event"])
+    except OSError:
+        return ""
+    return net
+
+
+def _pack_script_payload(inputs_tar_gz: bytes) -> bytes:
+    """payload.zip = 只有 `inputs.tar.gz`（**确定性**：固定时间戳；同语料 ⇒ 同字节 ⇒ 同 sha）。
+
+    ★ 2026-12-07：不再打 manifest.json 副本（与 `remote/payload_slim` 的 PPO 同一条纪律：
+    payload 的身份只由**语料字节**决定，job 身份/argv 住 job 目录的权威 manifest.json）。
+    旧实现把含 job_id/argv 的 manifest 打进 zip ⇒ 共享同一份语料、只差 `--out/--seed`
+    的 job 得到不同 `payload_sha256` ⇒ worker 的 `payload_cache` / 预取缓存永不命中，
+    同一份 34MB 语料被 6 个 job 各传一遍（2026-12-07 云机现场）。
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if inputs_tar_gz:
+            info = zipfile.ZipInfo("inputs.tar.gz", date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            zf.writestr(info, inputs_tar_gz)
+    return buf.getvalue()
+
+
+def publish_script_job(
+    spec: ScriptPublishSpec,
+    *,
+    rerun: bool = False,
+    allow_single: bool = False,
+    log=_log,
+) -> dict:
+    """发布一件 kind=script 的活（磁盘 IPC）：`<job_root>/<jid>/` + 账本 `job_pending`。
+
+    与 `publish_job` 的边界（plan §4.2）：**不**走 `_stage_keys`（PPO/BC 键集）、**不**打包
+    shard、**不**碰 opt/ref/demo blob；只写 `payload.zip`（manifest + inputs）+ 权威
+    `manifest.json` + `code.zip`。返回
+    `{"jid", "manifest", "code_sha256", "payload_sha256", "net_state", "enqueued"}`。
+
+    **`rerun`（2026-12-07 评审 P1）**：jid 是内容身份（script+argv+inputs sha+code sha+seed），
+    同参数重发必然同 jid。旧行为下「净态 job_completed ⇒ 只覆盖物料、不补 pending」，
+    于是「跑挂了、修完再跑一遍同一命令」既不重跑也不报错，`--follow` 还会把上一轮那份
+    `result/result.json` 当成本轮结果返回。现在两条路都摆明：
+
+    * `rerun=False`（缺省）⇒ 只覆盖物料，**返回 `enqueued=False`**，由调用方把「已完成、
+      不会重跑」说出来（不许静默）；
+    * `rerun=True` ⇒ 先删 `<jid>/result/` 与 `fail.json`（那是 hub 判 `landed` 的事实源，
+      不删就算补了 pending 也会被「已结算不发/不领」挡住），再无条件追加一条 `job_pending`。
+    """
+    m = dict(spec.manifest)
+    code_sha = sha256_bytes(spec.code_zip)
+    inputs = list(m.get("inputs") or [])
+    input_shas = [str(i.get("sha256") or "") for i in inputs]
+    seed = str(m.get("seed") or "")
+    # 双生脚本（2026-12-07 用户口径）：**发布端强制**两份齐全，消费端兼容旧 manifest。
+    # 放发布端而不是 `normalize_script_manifest`：已发布的单脚本 job 仍要能被节点读。
+    scripts = {str(k): str(v) for k, v in (m.get("scripts") or {}).items() if str(v)}
+    missing = [rt for rt in SCRIPT_RUNTIMES if not scripts.get(rt)]
+    if missing and not allow_single:
+        raise ProtocolError(
+            f"script job 必须同时提供 torch/paddle 双生脚本（缺 {missing}）——拒发；"
+            "用法：--script <torch 版> --script-paddle <paddle 版>"
+            "（逃生阀 --allow-single 仅限显式临时例外）"
+        )
+    jid = script_job_id(
+        str(m.get("script") or ""),
+        [str(a) for a in (m.get("argv") or [])],
+        input_shas,
+        code_sha,
+        seed,
+        scripts,
+    )
+    # payload 只装 inputs（身份 = 语料字节）：权威 manifest 是 job 目录里那份，
+    # worker 以它校验；同语料的 job 因此共享同一个 payload_sha256（内容寻址缓存可命中）。
+    payload_zip = _pack_script_payload(spec.inputs_tar_gz)
+    payload_sha = sha256_bytes(payload_zip)
+    m.update(
+        {
+            "kind": KIND_SCRIPT,
+            "job_id": jid,
+            "runId": f"temp-{jid}",
+            "it": int(m.get("it") or 0),
+            "code_sha256": code_sha,
+            "payload_sha256": payload_sha,
+        }
+    )
+    m = normalize_manifest(m)  # 独立 ScriptManifest 契约；失败在此响亮
+    jd = Path(spec.job_root) / jid
+    jd.mkdir(parents=True, exist_ok=True)
+    (jd / "payload.zip").write_bytes(payload_zip)
+    (jd / "code.zip").write_bytes(spec.code_zip)
+    (jd / "manifest.json").write_text(
+        json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    net = _ledger_net_state(Path(spec.jsonl_path), jid)
+    if rerun:
+        _clear_settlement(Path(spec.job_root), jid, log=log)
+        net = "job_cancelled"  # 强制走「补 pending」那条路（净态语义：这一轮重新开张）
+    enqueued = net not in ("job_pending", "job_completed")
+    if enqueued:
+        # 复活例外与 hub 同口径：净态 cancelled/缺失 ⇒ 追加一条 pending（见 store_ledger.publish）
+        append_jsonl(
+            Path(spec.jsonl_path),
+            {"event": "job_pending", "job_id": jid, "runId": m["runId"], "it": m["it"],
+             "ts": time.time()},
+        )
+        log(f"script job {jid}: published（script={m['script']}，输入 {len(inputs)} 份"
+            f"{'，rerun' if rerun else ''}）")
+    else:
+        log(f"script job {jid}: 已在账本净态 {net}——覆盖物料但**不会重跑**（要重跑加 --rerun）")
+    return {
+        "jid": jid,
+        "manifest": m,
+        "code_sha256": code_sha,
+        "payload_sha256": payload_sha,
+        "net_state": net,
+        "enqueued": enqueued,
+    }
+
+
+def _clear_settlement(job_root: Path, jid: str, *, log=_log) -> None:
+    """删掉「已结算」的盘上事实：`result/` 与 `fail.json`（`rerun` 专用）。
+
+    hub 的 `landed` 判据 = `result/` 或 `fail.json` 在盘（`store_leases._facts_locked`）；
+    不删这两样，补了 `job_pending` 也只会被「已结算不发/不领」挡住 —— 那样的 `--rerun`
+    是假的。只删这两个名字，不碰 `payload.zip` / `code.zip` / `manifest.json`（刚写好）。
+    """
+    jd = job_root / jid
+    removed: list[str] = []
+    res = jd / "result"
+    if res.exists():
+        shutil.rmtree(res, ignore_errors=True)
+        removed.append("result/")
+    fail = jd / FAIL_NAME
+    if fail.exists():
+        fail.unlink()
+        removed.append(FAIL_NAME)
+    if removed:
+        log(f"script job {jid}: rerun——已清结算事实 {removed}")

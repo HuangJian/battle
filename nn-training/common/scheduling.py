@@ -144,6 +144,10 @@ CAP_OFFLINE_PUSH = "offline_push"
 #: `NODE_CAPABILITIES`（那份名单只服务 kind 切换清理）。未声明 = 旧 worker ⇒ hub 拒发
 #: replay job（fail-closed，绝不把它当 0 样本训练）。
 CAP_REPLAY_CORPUS = "replay_corpus"
+#: 运行时能力位（2026-12-07）：临时任务按 manifest.requires 领活，Paddle 机不再领 torch
+#: 脚本（反之亦然）。**不是**节点 kind，故不进 `NODE_CAPABILITIES`。
+CAP_TORCH = "torch"
+CAP_PADDLE = "paddle"
 #: 全部能力键（切换 kind 时按这份名单清理 ⇒ 新增能力不会漏清）。
 NODE_CAPABILITIES = (CAP_GPU_PUSH, CAP_OFFLINE_PUSH)
 #: 注册 `kind` 的白名单。`sampler` = 采样节点（老客户端**根本不发** `kind`，见 §4.2-P0）。

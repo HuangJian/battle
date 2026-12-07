@@ -28,6 +28,7 @@ import json
 import os
 import tarfile
 import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from common.fs import extract_tar_bytes
@@ -38,6 +39,9 @@ from common.wire_codec import pack_result_v2
 from remote.prefetch import PREFETCH_DIR_NAME
 
 __all__ = [
+    "CODE_ZIP_CACHE_DIR_NAME",
+    "CODE_ZIP_CACHE_KEEP",
+    "CODE_ZIP_CACHE_MAX_BYTES",
     "JOB_DIR_KEEP",
     "PAYLOAD_CACHE_DIR_NAME",
     "PAYLOAD_CACHE_KEEP",
@@ -46,12 +50,17 @@ __all__ = [
     "RESULT_BACKUP_DIR",
     "_persist_result",
     "backup_failed_result",
+    "cache_code_zip",
     "cache_payload",
+    "code_zip_cache_path",
+    "code_zip_cached",
     "pack_opt_tar",
     "payload_cache_path",
     "payload_cached",
+    "prune_code_zip_cache",
     "prune_job_dirs",
     "prune_payload_cache",
+    "read_cached_code_zip",
     "read_cached_payload",
     "unpack_opt_tar",
     "unpack_payload_or_fail",
@@ -78,10 +87,70 @@ PAYLOAD_CACHE_KEEP = 2
 #: （删了等于每轮重下），只清更旧的；不能让它把 code_cache 的 256MB 预算挤爆。
 PAYLOAD_CACHE_MAX_BYTES = 4 * 1024 * 1024 * 1024
 
+#: script job 的 code.zip 原始字节缓存（按 `code_sha256` 内容寻址；2026-12-07 用户口径：
+#: 同一份代码的 6 个 job 只传一次）。与 PPO 的 `code_cache/<sha>/`（解包目录）分住两个
+#: 名字：script 要的是 zip 原件（`script_job` 自己解到 run_root），不解压。
+CODE_ZIP_CACHE_DIR_NAME = "code_zip_cache"
+#: 留 4 份：覆盖「改代码前后各一版」+ 一次回滚，单份 ≈2.3MB。
+CODE_ZIP_CACHE_KEEP = 4
+CODE_ZIP_CACHE_MAX_BYTES = 256 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class CachePolicy:
+    """一份内容寻址缓存的策略（目录 / 日志标签 / 保留规则）。
+
+    把读/写/prune 的 8 参签名收成一个对象（`test_python_shape_budget` 的 >7 参红线）。
+    """
+
+    dirname: str
+    label: str
+    noun: str
+    keep: int
+    max_bytes: int
+
+
+_PAYLOAD_POLICY = CachePolicy(
+    PAYLOAD_CACHE_DIR_NAME, "payload", "旧语料", PAYLOAD_CACHE_KEEP, PAYLOAD_CACHE_MAX_BYTES
+)
+_CODE_ZIP_POLICY = CachePolicy(
+    CODE_ZIP_CACHE_DIR_NAME, "code.zip", "旧代码包", CODE_ZIP_CACHE_KEEP, CODE_ZIP_CACHE_MAX_BYTES
+)
+
+
+def _cache_path(work_dir: Path, dirname: str, sha: str) -> Path:
+    """一份内容寻址缓存的路径（空 sha / 非缓存名字由调用方先挡）。"""
+    return Path(work_dir) / dirname / str(sha)
+
+
+def _read_cache_file(
+    work_dir: Path, policy: CachePolicy, sha: str, *, log=lambda _m: None
+) -> bytes | None:
+    """读缓存并**逐字节校验** `sha256`；损坏则删掉并返回 None（调用方回源下载）。"""
+    if not sha:
+        return None
+    p = _cache_path(work_dir, policy.dirname, sha)
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(raw).hexdigest() != str(sha):
+        log(f"{policy.label} cache {str(sha)[:12]}… 内容与 sha 不符（损坏）——删除并回源")
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        return None
+    try:
+        os.utime(p, None)  # LRU：命中即抬 mtime
+    except OSError:
+        pass
+    return raw
+
 
 def payload_cache_path(work_dir: Path, sha: str) -> Path:
     """payload 缓存文件路径（空 sha / 非缓存名字由调用方先挡）。"""
-    return Path(work_dir) / PAYLOAD_CACHE_DIR_NAME / str(sha)
+    return _cache_path(work_dir, PAYLOAD_CACHE_DIR_NAME, sha)
 
 
 def payload_cached(work_dir: Path, sha: str) -> bool:
@@ -95,55 +164,60 @@ def payload_cached(work_dir: Path, sha: str) -> bool:
 
 
 def read_cached_payload(work_dir: Path, sha: str, *, log=lambda _m: None) -> bytes | None:
-    """读缓存并**逐字节校验** `sha256`；损坏则删掉并返回 None（调用方回源下载）。"""
+    """读 payload 缓存（校验见 `_read_cache_file`）。"""
+    return _read_cache_file(work_dir, _PAYLOAD_POLICY, sha, log=log)
+
+
+def code_zip_cache_path(work_dir: Path, sha: str) -> Path:
+    """script job 的 code.zip 缓存路径（键 = `code_sha256`）。"""
+    return _cache_path(work_dir, CODE_ZIP_CACHE_DIR_NAME, sha)
+
+
+def code_zip_cached(work_dir: Path, sha: str) -> bool:
+    """code.zip 缓存**在不在**（探针用；损坏由 `read_cached_code_zip` 校验并删除）。"""
     if not sha:
-        return None
-    p = payload_cache_path(work_dir, sha)
+        return False
     try:
-        raw = p.read_bytes()
+        return code_zip_cache_path(work_dir, sha).is_file()
     except OSError:
-        return None
-    if hashlib.sha256(raw).hexdigest() != str(sha):
-        log(f"payload cache {str(sha)[:12]}… 内容与 sha 不符（损坏）——删除并回源")
-        try:
-            p.unlink()
-        except OSError:
-            pass
-        return None
-    try:
-        os.utime(p, None)  # LRU：命中即抬 mtime
-    except OSError:
-        pass
-    return raw
+        return False
 
 
-def cache_payload(
+def read_cached_code_zip(
+    work_dir: Path, sha: str, *, log=lambda _m: None
+) -> bytes | None:
+    """读 code.zip 缓存（校验见 `_read_cache_file`）。"""
+    return _read_cache_file(work_dir, _CODE_ZIP_POLICY, sha, log=log)
+
+
+def _write_cache_file(
     work_dir: Path,
+    policy: CachePolicy,
     sha: str,
     raw: bytes,
     *,
     log=lambda _m: None,
 ) -> bool:
-    """把**已校验过**的 payload 原始字节写进内容寻址缓存（原子替换 + LRU）。
+    """把**已校验过**的字节写进内容寻址缓存（原子替换 + LRU）。
 
     写入前再核一次 `sha256(raw)`：调用方传错 sha 时宁可不缓存，也不让坏字节占住
-    `payload_sha256` 这个键（下一次命中会把错误带进训练）。
+    这个键（下一次命中会把错误带进训练/执行）。
     """
     sha = str(sha or "")
     if not sha or not raw:
         return False
     if hashlib.sha256(raw).hexdigest() != sha:
-        log(f"payload cache 拒绝写入：字节 sha 与键 {sha[:12]}… 不符")
+        log(f"{policy.label} cache 拒绝写入：字节 sha 与键 {sha[:12]}… 不符")
         return False
-    d = payload_cache_path(work_dir, sha).parent
-    p = payload_cache_path(work_dir, sha)
+    d = _cache_path(work_dir, policy.dirname, sha).parent
+    p = _cache_path(work_dir, policy.dirname, sha)
     try:
         d.mkdir(parents=True, exist_ok=True)
         if p.is_file():
             try:
                 if sha256_file(p) == sha:
                     os.utime(p, None)
-                    prune_payload_cache(work_dir, pin=sha, log=log)
+                    _prune_cache_dir(work_dir, policy, pin=sha, log=log)
                     return True
             except OSError:
                 pass
@@ -162,26 +236,47 @@ def cache_payload(
             except OSError:
                 pass
     except OSError as e:
-        log(f"payload cache 写失败（{type(e).__name__}: {e}）——下一轮重下")
+        log(f"{policy.label} cache 写失败（{type(e).__name__}: {e}）——下一轮重下")
         return False
-    prune_payload_cache(work_dir, pin=sha, log=log)
+    _prune_cache_dir(work_dir, policy, pin=sha, log=log)
     return True
 
 
-def prune_payload_cache(
+def cache_payload(
     work_dir: Path,
+    sha: str,
+    raw: bytes,
     *,
-    keep: int = PAYLOAD_CACHE_KEEP,
-    max_bytes: int = PAYLOAD_CACHE_MAX_BYTES,
+    log=lambda _m: None,
+) -> bool:
+    """把 payload 原始字节写进内容寻址缓存（语义见 `_write_cache_file`）。"""
+    return _write_cache_file(work_dir, _PAYLOAD_POLICY, sha, raw, log=log)
+
+
+def cache_code_zip(
+    work_dir: Path,
+    sha: str,
+    raw: bytes,
+    *,
+    log=lambda _m: None,
+) -> bool:
+    """把 script job 的 code.zip 原始字节写进内容寻址缓存（键 = `code_sha256`）。"""
+    return _write_cache_file(work_dir, _CODE_ZIP_POLICY, sha, raw, log=log)
+
+
+def _prune_cache_dir(
+    work_dir: Path,
+    policy: CachePolicy,
+    *,
     pin: str = "",
     log=lambda _m: None,
 ) -> int:
-    """payload 缓存按 mtime **最旧先丢**，同时受份数与字节上限约束。
+    """内容寻址缓存按 mtime **最旧先丢**，同时受份数与字节上限约束。
 
     `pin`（当前 sha）永不删除：刚写完/刚命中的这一份删掉，下一轮立刻重下。
-    单份超上限时保留 pin 并响亮说明配额没兑现——静默删掉当前语料比超限更贵。
+    单份超上限时保留 pin 并响亮说明配额没兑现——静默删掉当前这一份比超限更贵。
     """
-    d = Path(work_dir) / PAYLOAD_CACHE_DIR_NAME
+    d = Path(work_dir) / policy.dirname
     if not d.is_dir():
         return 0
     try:
@@ -197,8 +292,8 @@ def prune_payload_cache(
         return 0
     total = sum(e[1] for e in entries)
     entries.sort(key=lambda t: t[0])
-    keep_n = max(1, int(keep))
-    limit = int(max_bytes)
+    keep_n = max(1, int(policy.keep))
+    limit = int(policy.max_bytes)
     removed = 0
     for _mtime, nbytes, p in entries:
         if len(entries) - removed <= keep_n and total <= limit:
@@ -213,15 +308,42 @@ def prune_payload_cache(
         total -= nbytes
     if removed:
         log(
-            f"payload cache prune: 丢 {removed} 份旧语料（保留 {len(entries) - removed} 份，"
+            f"{policy.label} cache prune: 丢 {removed} 份{policy.noun}"
+            f"（保留 {len(entries) - removed} 份，"
             f"合计 {total / 1048576:.0f}MB / 上限 {limit / 1048576:.0f}MB）"
         )
     if total > limit and pin:
         log(
-            f"payload cache: 当前语料仍 {total / 1048576:.0f}MB 超上限 "
+            f"{policy.label} cache: 当前份仍 {total / 1048576:.0f}MB 超上限 "
             f"{limit / 1048576:.0f}MB（当前份不可删；其余旧份已清）"
         )
     return removed
+
+
+def prune_payload_cache(
+    work_dir: Path,
+    *,
+    keep: int = PAYLOAD_CACHE_KEEP,
+    max_bytes: int = PAYLOAD_CACHE_MAX_BYTES,
+    pin: str = "",
+    log=lambda _m: None,
+) -> int:
+    """payload 缓存的 LRU 清理（语义见 `_prune_cache_dir`）。"""
+    policy = replace(_PAYLOAD_POLICY, keep=keep, max_bytes=max_bytes)
+    return _prune_cache_dir(work_dir, policy, pin=pin, log=log)
+
+
+def prune_code_zip_cache(
+    work_dir: Path,
+    *,
+    keep: int = CODE_ZIP_CACHE_KEEP,
+    max_bytes: int = CODE_ZIP_CACHE_MAX_BYTES,
+    pin: str = "",
+    log=lambda _m: None,
+) -> int:
+    """code.zip 缓存的 LRU 清理（语义见 `_prune_cache_dir`）。"""
+    policy = replace(_CODE_ZIP_POLICY, keep=keep, max_bytes=max_bytes)
+    return _prune_cache_dir(work_dir, policy, pin=pin, log=log)
 
 
 def _persist_result(work_dir: Path, jid: str, result: dict) -> None:
@@ -325,6 +447,7 @@ def prune_job_dirs(
                 "blob_cache",
                 "ts_code_cache",
                 "course_cache",
+                CODE_ZIP_CACHE_DIR_NAME,
                 PAYLOAD_CACHE_DIR_NAME,
                 PREFETCH_DIR_NAME,
             )

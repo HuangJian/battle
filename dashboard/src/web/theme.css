@@ -2726,23 +2726,32 @@ a.tc-btn {
    同一套视觉语言（圆角胶囊 / 状态点色板 / hover 描边）——相邻的 pill 不该长得像两个体系。
 
    ★ 它是**顶栏行里的一个 flex 项**（不再自占一行，用户 2026-09-20：「和课程 select 挤进
-   同一行，避免占用宝贵的纵向页面空间」）：无卡片底/边框/下边距（那是“一个面板”的语言，
-   而行内应只是几个胶囊）；pill 多时**本组自己横向滚动**，绝不 `flex-wrap` 撑出第二行
-   （那又回到吃纵向空间，还顺带把后面的「触发门禁」挤下去）。
-   `min-width: 0` 是横向滚动的必要条件：flex 项的默认 `min-width: auto` 拒绝缩到内容以下，
-   于是会把右边的全局读数挤没（而不是自己出滚动条）。 */
+   同一行，避免占用宝贵的纵向页面空间」）。
+   ★ 2026-12-07 用户口径：**铺满该行横向剩余空间，装不下就换行全部显示**——不再横向滚动
+   （旧实现 `nowrap + overflow-x:auto` 把 pill 挤进一条滚动条，看不见总数）。顶栏本身
+   `flex-wrap: wrap`，换行只让顶栏长高，不挤压页面。 */
+.tc-top__pills {
+  /* 顶栏中段、**靠左**（用户 2026-09-20）：标题之后向右占位，把全局读数顶到最右；
+     没开课/没临时任务时本组件不渲染（顶栏只剩标题 + 全局读数）。
+     ★ `flex-basis: 0`（不是 auto）是「右侧读数不被挤到下一行」的关键：flex 换行
+     按 **base size** 分行，auto = 全部 pill 的 max-content 宽 ⇒ 右侧读数被判定放不下、
+     整块掉到多行 pill 下面（2026-12-07 用户报障的现象）。basis 0 让它先占 0、
+     再 grow 吃掉剩余宽度，自己内部换行。 */
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  min-width: 0;
+}
 .tc-tpills {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  /* 顶栏中段、**靠左**（用户 2026-09-20）：标题之后向右占位，把全局读数顶到最右；
-     没开课时本组件不渲染（顶栏只剩标题 + 全局读数）。 */
-  flex: 1 1 auto;
-  flex-wrap: nowrap;
+  /* 组本身按内容取宽（不抢父级空间）；单组内部也允许换行。 */
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  padding-bottom: 2px; /* 给细滚动条留位，避免贴住描述线 */
 }
 /* 词表说明签（2026-11-02 用户：「这些状态提示让人混淆难以理解」）：状态词统一成
    `环节·状态` 语法，读法只在 `PILL_WORD_GUIDE` 一处——组首一枚中性 `?` 悬停即全表。
@@ -2760,6 +2769,57 @@ a.tc-btn {
   line-height: 1;
   cursor: help;
   user-select: none;
+}
+/* 临时任务 pill 组（2026-12-07 用户口径：临时任务也要在总览区以 pill 显示名称+状态）。
+   它是**独立读面**（`tmp/_temp-jobs/`，无趋势/指标页）⇒ 左侧分隔线 + 不吃 flex-grow
+   （在训课程 pill 仍是主组），宽了各自横向滚动；pill 本身不可点。 */
+.tc-tpills--temp {
+  flex: 0 1 auto;
+  border-left: 1px solid var(--line);
+  padding-left: var(--sp-2);
+}
+.tc-tpill--temp {
+  cursor: pointer;
+}
+.tc-tpill--temp:hover {
+  border-color: var(--accent);
+}
+/* 总览页的临时任务日志（点临时任务 pill 出现；2026-12-07 用户口径）。 */
+.tc-templog {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.tc-templog__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+}
+.tc-templog__head code {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  color: var(--muted);
+}
+.tc-templog__hint {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.tc-templog__head .tc-btn {
+  margin-left: auto;
+}
+.tc-templog__body {
+  margin: var(--sp-2) 0 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--sp-2);
+  border-radius: 6px;
+  background: var(--surface-0);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 /* ✖ `.tc-tpills .lbl`（pill 组前的「在训」文字标签）已于 2026-09-20 删除（用户指令）——
    pill 自己带课名/it/状态；组名留给 `aria-label`（不可见，不吃视觉噪声）。 */
@@ -3679,6 +3739,9 @@ a.tc-btn {
 }
 .tc-top__head {
   min-width: 0;
+  /* pill 多行时标题与右侧全局读数都贴顶（2026-12-07 用户口径：「在训/节点/更新于」
+     不许被多行 pill 挤到中间或下面）。 */
+  align-self: flex-start;
 }
 .tc-top__title {
   margin: 0;
@@ -3693,6 +3756,7 @@ a.tc-btn {
    这轮跑到哪了？ -- 去掉」）：它现在只做标题悬停（`PAGES[].desc` 仍是活的契约数据）。 */
 .tc-top__right {
   margin-left: auto;
+  align-self: flex-start;
   display: flex;
   align-items: center;
   gap: var(--sp-3);

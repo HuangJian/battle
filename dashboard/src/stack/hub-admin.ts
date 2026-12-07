@@ -295,6 +295,124 @@ export async function hubUnfreeze(
   }
 }
 
+/** 读单个 job 的状态：`GET /jobs/{id}/status` 的 `state`；不可达/坏形状 → null（观测面坏不撒谎）。
+ *
+ *  线上形状是 `state`（`pending/leased/done/failed/cancelled`）；旧实现读 `status`
+ *  ⇒ 临时任务面板永远「未知」（2026-12-07 实测）。保留 `status` 兜底，兼容老 hub。 */
+export async function hubJobStatus(
+  url: string,
+  token: string,
+  jobId: string,
+): Promise<string | null> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/status`,
+    token,
+    HUB_PROBE_TIMEOUT_MS,
+  )
+  if (!body || typeof body !== 'object') return null
+  const s = (body as { state?: unknown; status?: unknown }).state
+  if (typeof s === 'string') return s
+  const legacy = (body as { status?: unknown }).status
+  return typeof legacy === 'string' ? legacy : null
+}
+
+/** 读一个**运行中** job 的日志尾（`GET /jobs/{id}/log`；2026-12-07 强制回传）。
+ *
+ *  worker 每 15s 把 `log.txt` 尾（200 行）推到 hub；排队/旧 hub 没有这个端点 ⇒ 空串
+ *  （调用方再回落 `/result` 的 `log.tail`，不伪造）。 */
+export async function hubJobLiveLog(url: string, token: string, jobId: string): Promise<string> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/log`,
+    token,
+    HUB_PROBE_TIMEOUT_MS,
+  )
+  const tail = (body as { tail?: unknown } | null)?.tail
+  return typeof tail === 'string' ? tail : ''
+}
+
+/** 读一个**已完成** job 的 result 里的日志尾（`GET /jobs/{id}/result` 的 `log.tail`）。
+ *
+ *  用途：提交时没加 `--follow` 的临时任务，完成后也能在控制台看日志（200 行尾）。
+ *  best-effort：排队/在跑/不可达/旧 hub 没这个形状 ⇒ 空串（不伪造）。 */
+export async function hubJobResultLog(url: string, token: string, jobId: string): Promise<string> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/result`,
+    token,
+    HUB_PROBE_TIMEOUT_MS,
+  )
+  const tail = (body as { log?: { tail?: unknown } } | null)?.log?.tail
+  return typeof tail === 'string' ? tail : ''
+}
+
+/** 读已完成 job 的 **exit_code 元数据**（`GET /jobs/{id}/result`）。
+ *
+ *  为什么需要：hub 的 `/jobs/{id}/status` 只看 `result/result.json` 在不在 ⇒ `state=done`，
+ *  脚本 `exit_code != 0` 也会被显示成「完成」（2026-12-07 用户报障）。提交时没带 `--follow`
+ *  时本地没有 result，控制台只能再问一次 hub 的 result 面。
+ *  `HUB_RESULT_TIMEOUT_MS` 比探活长：result 体可能含产物 zip（虽已压到 ≤8MB）。 */
+export const HUB_RESULT_TIMEOUT_MS = 5000
+
+export interface HubJobResultMeta {
+  exitCode: number
+  durationSec: number | null
+  artifacts: unknown
+}
+
+export async function hubJobResultMeta(
+  url: string,
+  token: string,
+  jobId: string,
+): Promise<HubJobResultMeta | null> {
+  const base = url.replace(/\/+$/, '')
+  const body = await hubGet(
+    `${base}/jobs/${encodeURIComponent(jobId)}/result`,
+    token,
+    HUB_RESULT_TIMEOUT_MS,
+  )
+  if (!body || typeof body !== 'object') return null
+  const b = body as { exit_code?: unknown; duration_sec?: unknown; artifacts?: unknown }
+  if (typeof b.exit_code !== 'number') return null
+  return {
+    exitCode: b.exit_code,
+    durationSec: typeof b.duration_sec === 'number' ? b.duration_sec : null,
+    artifacts: b.artifacts,
+  }
+}
+
+/** **作废一个临时任务**：`POST /admin/cancel-job?job_id=`（plan/temp-training-jobs §4.6）。
+ *
+ *  语义照 `redo-ppo` 的裁决：hub 对在飞（已租出）的活回 409，控制台把原话带回、
+ *  不替它决定强杀——「在算的不管，只管没领的」。 */
+export async function hubCancelJob(
+  url: string,
+  token: string,
+  jobId: string,
+): Promise<{ ok: boolean; message: string }> {
+  const base = url.replace(/\/+$/, '')
+  try {
+    const resp = await fetch(`${base}/admin/cancel-job?job_id=${encodeURIComponent(jobId)}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(3000),
+    })
+    const body = (await resp.json().catch(() => null)) as {
+      error?: unknown
+      message?: unknown
+    } | null
+    if (resp.status === 200) {
+      const m = typeof body?.message === 'string' ? body.message : '已请求作废（未领取的立即下架）'
+      return { ok: true, message: m }
+    }
+    const err = typeof body?.error === 'string' ? body.error : `HTTP ${resp.status}`
+    return { ok: false, message: err }
+  } catch (e) {
+    return { ok: false, message: `hub 不可达：${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
 /** **清空课程级 BC 续训索引**（#8）：`POST /admin/bc-resume/clear?course=<课>`。
  *
  *  只删 hub 的 `bc-resume/by-course/<course>/*.json` 别名——下一次开课从 ep1 起。

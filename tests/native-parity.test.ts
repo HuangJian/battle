@@ -57,8 +57,6 @@ const SP = BOARD * BOARD
 const H = 64
 const D = 8
 const IN_CH = 19
-const DW_OC = H * 25
-const PW_OC = H * H
 
 interface TestModel {
   in16: Float32Array
@@ -70,6 +68,17 @@ interface TestModel {
   pwB: Float32Array[]
   pooled: Float32Array
   bufA: Float32Array
+}
+
+interface TestShape {
+  inCh: number
+  h: number
+  d: number
+}
+const PROD_SHAPE: TestShape = { inCh: IN_CH, h: H, d: D }
+
+function shapeOf(m: TestModel): TestShape {
+  return { inCh: m.in16.length / SP, h: m.stemB.length, d: m.dwW.length }
 }
 
 /** 确定性伪随机（LCG）——不用 Math.random，失败可复现。 */
@@ -89,19 +98,19 @@ function fill(rng: () => number, n: number, scale = 0.4): Float32Array {
   return a
 }
 
-/** 一次性构造 shape 合法的假权重模型（对拍与数值无关，但要覆盖真实形状）。 */
-function makeModel(seed = 20260921): TestModel {
+/** 一次性构造 shape 合法的假权重模型（对拍与数值无关；形状可换以覆盖运行期路径）。 */
+function makeModel(seed = 20260921, s: TestShape = PROD_SHAPE): TestModel {
   const rng = makeRng(seed)
   return {
-    in16: new Float32Array(IN_CH * SP),
-    stemW: fill(rng, IN_CH * H * 9),
-    stemB: fill(rng, H),
-    dwW: Array.from({ length: D }, () => fill(rng, DW_OC)),
-    dwB: Array.from({ length: D }, () => fill(rng, H)),
-    pwW: Array.from({ length: D }, () => fill(rng, PW_OC)),
-    pwB: Array.from({ length: D }, () => fill(rng, H)),
-    pooled: new Float32Array(H),
-    bufA: new Float32Array(H * SP),
+    in16: new Float32Array(s.inCh * SP),
+    stemW: fill(rng, s.inCh * s.h * 9),
+    stemB: fill(rng, s.h),
+    dwW: Array.from({ length: s.d }, () => fill(rng, s.h * 25)),
+    dwB: Array.from({ length: s.d }, () => fill(rng, s.h)),
+    pwW: Array.from({ length: s.d }, () => fill(rng, s.h * s.h)),
+    pwB: Array.from({ length: s.d }, () => fill(rng, s.h)),
+    pooled: new Float32Array(s.h),
+    bufA: new Float32Array(s.h * SP),
   }
 }
 
@@ -129,11 +138,13 @@ function maxDiffWithinTolerance(got: Float32Array, want: Float32Array): number {
   return maxDiff
 }
 
-/** 参考 CLI 的入参协议：magic u32 + in16 + wblob（顺序见 conv_native.h）。 */
+/** 参考 CLI 的入参协议：magic u32 + shape i32[4] + in16 + wblob（顺序见 conv_cli.c）。 */
 function packCliInput(m: TestModel): Buffer {
+  const s = shapeOf(m)
   const parts: Float32Array[] = [m.in16, m.stemW, m.stemB, ...m.dwW, ...m.dwB, ...m.pwW, ...m.pwB]
   return Buffer.concat([
     Buffer.from(new Uint32Array([0x434f4e56]).buffer),
+    Buffer.from(new Int32Array([BOARD, s.inCh, s.h, s.d]).buffer),
     ...parts.map((a) => bytesOf(a)),
   ])
 }
@@ -237,10 +248,27 @@ describe('native 内核 vs wasm（容差）', () => {
     }
   })
 
-  it('架构不符（d=4）时生产入口不启用任何加速后端', () => {
+  it.skipIf(!nativeOk)('非生产形状（in_ch=5, h=15, d=2）也过同一套 native/wasm 容差门', () => {
+    // h 不是 4 的倍数：同时覆盖 conv3 与 pw 的 oc 尾路径；形状全部运行期。
+    resetNativeConvForTest()
+    const m = makeModel(31337, { inCh: 5, h: 15, d: 2 })
+    const rng = makeRng(13)
+    for (let t = 0; t < 3; t++) {
+      randInput(m, rng)
+      expect(runStudentConvWasm(m)).toBe(true)
+      const wPooled = Float32Array.from(m.pooled)
+      const wBufA = Float32Array.from(m.bufA)
+      expect(runStudentConvNative(m, { runWasm: (x) => runStudentConvWasm(x) })).toBe(true)
+      maxDiffWithinTolerance(m.pooled, wPooled)
+      maxDiffWithinTolerance(m.bufA, wBufA)
+    }
+    expect(featuresEngine()).toBe('native')
+  })
+
+  it('形状不自洽（pwB 被截断）时生产入口不启用任何加速后端', () => {
     resetNativeConvForTest()
     const m = makeModel()
-    const bad = { ...m, dwW: m.dwW.slice(0, 4), dwB: m.dwB.slice(0, 4) }
+    const bad = { ...m, pwB: m.pwB.slice(0, 1) }
     expect(runStudentConvNative(bad, { runWasm: (x) => runStudentConvWasm(x) })).toBe(false)
     expect(runStudentConvWasm(bad)).toBe(false)
   })
@@ -294,8 +322,9 @@ describe('native 选择链（T1′：native → wasm → TS）', () => {
 })
 
 describe('eval 侧记账（T4：eval 与 rollout 同咽喉 + 可查）', () => {
-  it('export-eval-game 的报告带 feat，且与 featuresEngine() 同口径（瘦身规格 ⇒ TS）', () => {
-    // h=16/d=2 的 fixture 不满足加速守卫（h64/d8）⇒ 走 TS，正好验证「回落也要记账」这一半。
+  it('export-eval-game 的报告带 feat，且与 featuresEngine() 同口径（强制 TS 臂）', () => {
+    // 用 NN_NATIVE=0/NN_WASM=0 在两个子进程里强制关掉加速后端 ⇒ 走 TS，
+    // 验证「回落也要记账」这一半（形状运行期化后 h16/d2 本身已不再是回落理由）。
     const g = JSON.parse(
       fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'student-golden.json'), 'utf8'),
     ) as { h: number; d: number; params: Record<string, unknown> }
@@ -330,7 +359,13 @@ describe('eval 侧记账（T4：eval 与 rollout 同咽喉 + 可查）', () => {
         '--out',
         out,
       ],
-      { cwd: ROOT, encoding: 'utf8', timeout: 120_000, windowsHide: true },
+      {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 120_000,
+        windowsHide: true,
+        env: { ...process.env, NN_NATIVE: '0', NN_WASM: '0' },
+      },
     )
     expect(r.status).toBe(0)
     const report = JSON.parse(
@@ -351,12 +386,14 @@ describe('attestation 守卫（B2/B4）', () => {
     fs.writeFileSync(
       src,
       '#include <string.h>\n' +
+        'typedef struct { int board, in_ch, h, d; } cf_shape;\n' +
         '#if defined(_WIN32)\n#define EXPORT __declspec(dllexport)\n#else\n#define EXPORT\n#endif\n' +
-        'EXPORT unsigned cf_abi(void) { return 2u; }\n' +
-        'EXPORT int cf_student_features(const float* w, const float* i, float* pooled, float* bufA) {\n' +
-        '  (void)w; (void)i;\n' +
-        '  memset(pooled, 0, 64 * sizeof(float));\n' +
-        '  memset(bufA, 0, 64 * 676 * sizeof(float));\n' +
+        'EXPORT unsigned cf_abi(void) { return 3u; }\n' +
+        'EXPORT int cf_student_features(const cf_shape* s, const float* w, const float* i, float* pooled, float* bufA, float* ws) {\n' +
+        '  (void)w; (void)i; (void)ws;\n' +
+        '  const int h = s ? s->h : 0;\n' +
+        '  memset(pooled, 0, (size_t)h * sizeof(float));\n' +
+        '  memset(bufA, 0, (size_t)h * 676 * sizeof(float));\n' +
         '  return 0;\n' +
         '}\n',
       { encoding: 'utf8' },

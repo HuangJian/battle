@@ -59,9 +59,13 @@ describe('AGENTS.md 注入预算', () => {
     expect(over.errors.some((e) => e.includes('硬上限'))).toBe(true)
     expect(over.errors.some((e) => e.includes('不可见'))).toBe(true) // 说清后果，不只是数字
 
+    // 2026-12-07：AGENTS.md 合法进入 WARN 带（9168 > 9100 但 ≤ HARD）后，旧构造
+    // `repeat(WARN_LIMIT + 1 - 真实长度)` 的参数变负 ⇒ RangeError，门禁假红。
+    // 两条路都验同一语义：① 文件还没到 WARN ⇒ 填充到 WARN+1；② 已在 WARN..HARD ⇒ 直接用它。
+    const chars = measureChars(agentsText)
     const near = evaluate(
       // 只在 WARN 与 HARD 之间：章节结构保持完好，于是只有告警没有错误
-      agentsText + 'x'.repeat(WARN_LIMIT + 1 - measureChars(agentsText)),
+      chars > WARN_LIMIT ? agentsText : agentsText + 'x'.repeat(WARN_LIMIT + 1 - chars),
       detailsText,
     )
     expect(near.errors).toEqual([])

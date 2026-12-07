@@ -37,6 +37,7 @@ from typing import Protocol
 from common.log_bundle import LogBundle
 from common.logutil import secs
 from common.protocol import (
+    KIND_SCRIPT,
     ProtocolError,
     d14_corpus_match,
     encode_opt_tar,
@@ -55,10 +56,13 @@ from remote.download import (
     WeightsAsk,
     _ensure_code,
     _ensure_payload,
+    ensure_script_payload,
     ensure_ts_code,
     resolve_init_weights,
 )
 from remote.job_fs import _persist_result
+from remote.job_lifecycle import heartbeat as _heartbeat
+from remote.job_lifecycle import post_job_log as _post_job_log
 from remote.job_spec import BcJobSpec
 from remote.wire import _wire_block
 from worker.iter_rollout import RoundContext, resolve_bun
@@ -128,6 +132,24 @@ class JobState:
     ts_code_hit: bool = False
 
 
+def backend_accepts(backend: str, manifest: dict) -> bool:
+    """该训练后端是否允许执行这份 manifest（纯函数；`precheck_job` 的唯一判据）。
+
+    先看 `requires`（torch/paddle）：不匹配即拒（hub 的 claim 闸是第一道，这里是节点侧
+    兜底）。Paddle 后端再按 kind：只跑 `ppo` / `bc`，以及**带 paddle 双生脚本**
+    （`scripts.paddle`）的 `script`；旧单脚本 script job 没有这个键 ⇒ 拒收。
+    """
+    req = set(manifest.get("requires") or ())
+    if req and backend not in req:
+        return False
+    if backend != "paddle":
+        return True
+    kind = str(manifest.get("kind") or "")
+    if kind in ("ppo", "bc"):
+        return True
+    return kind == KIND_SCRIPT and bool((manifest.get("scripts") or {}).get("paddle"))
+
+
 def precheck_job(st: JobState, *, resolve_backend) -> dict | None:
     """离线腿拒收 / 后端解析 / 结果复用 / bun 能力自检——全部在**任何下载之前**。"""
     jid, manifest, log = st.jid, st.manifest, st.log
@@ -151,10 +173,11 @@ def precheck_job(st: JobState, *, resolve_backend) -> dict | None:
     # "No module named torch"。载荷是**入参**（`--backend` 一路传下来）；空串 = auto
     # （看本机，torch 优先，逐字节旧行为）。
     st.backend = resolve_backend(st.backend)
-    if st.backend == "paddle" and str(manifest["kind"]) not in ("ppo", "bc"):
+    kind = str(manifest["kind"])
+    if not backend_accepts(st.backend, manifest):
         raise ProtocolError(
-            f"job {jid}: 本 worker 是 Paddle 后端，只跑 kind=ppo/bc；这份活是 "
-            f"kind={manifest['kind']}——拒收（节点侧 rollout 仍是 torch/bun 语义）"
+            f"job {jid}: 本 worker 是 Paddle 后端，只跑 kind=ppo/bc 或带 paddle 双生脚本的 "
+            f"kind=script；这份活是 kind={kind}——拒收（节点侧 rollout 仍是 torch/bun 语义）"
         )
 
     # ---- 结果复用（2026-09-05）：上次已算完但回传失败 → 本地缓存直接重传，不重算 PPO ----
@@ -190,6 +213,28 @@ def precheck_job(st: JobState, *, resolve_backend) -> dict | None:
 def land_materials(st: JobState) -> None:
     """payload 与 code.zip 的「取字节 + 摆好」——实现住 `remote/download.py`，这里只收读数。"""
     jid, manifest, log, prep_b = st.jid, st.manifest, st.log, st.prep_b
+
+    # ---- kind=script（2026-12-07，plan/temp-training-jobs.plan.md §4.3）：只落
+    # `payload.zip` + `code.zip` 两个文件；**不解 shard、不跑 replay pre-pass**——
+    # inputs.tar.gz 的解压由执行器按 `inputs[].sha256` 缓存着做（见 remote/script_job.py）。
+    if str(manifest.get("kind")) == KIND_SCRIPT:
+        landed = ensure_script_payload(
+            PayloadAsk(
+                base_url=st.base_url,
+                token=st.token,
+                jid=jid,
+                manifest=manifest,
+                work_dir=st.work_dir,
+                preloaded=st.preloaded,
+                log=log,
+                bundle=prep_b,
+            )
+        )
+        st.job_dir = landed.job_dir
+        st.payload_nbytes = landed.payload_nbytes
+        st.payload_dl_sec = landed.dl_sec
+        st.shard_dirs = []
+        return
 
     # ---- 物料落地（S4 第十二刀）：payload 与 code.zip 的「取字节 + 摆好」整段在
     # `remote/download.py`（与 kind=iter 的 `ensure_ts_code` 并列成三兄弟）。
@@ -267,6 +312,46 @@ def bc_or_none(st: JobState, *, run_bc) -> dict | None:
             token=st.token,
             lease_token=st.lease_token,
             backend=st.backend,
+            log=st.log,
+        )
+    )
+    return result
+
+
+def script_or_none(st: JobState, *, run_script) -> dict | None:
+    """kind=script 走独立执行链（一次性脚本：无 reward/γ/λ/init_weights/rollout 语义）。
+
+    与 `bc_or_none` 同形：非 script ⇒ `None`（PPO 链继续）；script ⇒ 结果 dict，宿主当场
+    return，**不进**权重五源 / iter rollout / D14 那几段。执行体在 `remote/script_job.py`
+    （延迟 import：保持本模块 L4 的依赖面，也避免把执行器拖进每个 shell 调用）。
+
+    `beat` 端口：script 的活性 = `CLAIM_TTL_SEC` + 心跳（它**不**走 BC 的进度锚判活）。
+    `_heartbeat` 是 `remote.job_lifecycle.heartbeat` 的注入别名（与 `_run_script_job` 同形，
+    patch 打在它上面）；给它 `lease_token` 才能续到本 worker 的租约。
+    """
+    if str(st.manifest["kind"]) != KIND_SCRIPT:
+        return None
+    from remote.script_job import ScriptJobSpec
+
+    jid, lease = st.jid, st.lease_token
+    base_url, token = st.base_url, st.token
+
+    def beat() -> None:
+        _heartbeat(base_url, token, jid, lease)
+
+    def push_log(tail: str) -> bool:
+        return _post_job_log(base_url, token, jid, lease, tail)
+
+    result: dict | None = run_script(
+        ScriptJobSpec(
+            jid=jid,
+            manifest=st.manifest,
+            job_dir=st.job_dir,
+            device=st.device,
+            torch_threads=st.torch_threads,
+            backend=st.backend,
+            beat=beat,
+            log_push=push_log,
             log=st.log,
         )
     )

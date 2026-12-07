@@ -94,8 +94,9 @@ export interface NativeTarget {
   variant?: 'fma'
 }
 
-/** ABI 版本：内核签名/权重布局变更时必须 +1（不符即拒用 native，回落 wasm）。 */
-export const NATIVE_ABI = 2
+/** ABI 版本：内核签名/权重布局变更时必须 +1（不符即拒用 native，回落 wasm）。
+ *  v3（2026-12-06）：入口带 cf_shape + 调用方工作区；in_ch/h/d 运行期 ⇒ 以后换网络形状不再 bump。 */
+export const NATIVE_ABI = 3
 
 /** prebuilt 根目录（相对仓根，posix）。 */
 export const PREBUILT_DIR = 'src/nn/conv/prebuilt'

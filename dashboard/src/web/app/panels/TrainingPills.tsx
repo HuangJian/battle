@@ -71,8 +71,9 @@ export interface TrainingPillsProps {
 /** 只读视图的停课按钮提示（与节点 pill 同款口径）。 */
 const RO_STOP_TITLE = '只读模式：停课仅限本机 localhost（点击会被服务端拒绝）'
 
-/** 色调 → 圆点 / 状态字色的 class（与节点 pill 的 tc-dot--* 同一套色板）。 */
-const DOT: Record<CoursePillTone, string> = {
+/** 色调 → 圆点 / 状态字色的 class（与节点 pill 的 tc-dot--* 同一套色板）。
+ *  导出给「临时任务」pill 复用（同一视觉语言；避免两份同样的 class 字符串）。 */
+export const PILL_DOT: Record<CoursePillTone, string> = {
   g: 'tc-dot tc-dot--on',
   y: 'tc-dot tc-dot--warn',
   r: 'tc-dot tc-dot--dead',
@@ -137,7 +138,7 @@ export function TrainingPills({
               }
             }}
           >
-            <span className={DOT[p.tone]} />
+            <span className={PILL_DOT[p.tone]} />
             {p.kind === 'bc' ? <span className="tc-tpill__kind">BC</span> : null}
             <b>{p.course}</b>
             {/* 读数词走 `pointerWord`：RL 课 = `it37`（账本指针），BC 课 = `ep57`

@@ -24,7 +24,7 @@
     "remote/deliver_outbox.py": 2,
     "remote/deliver_proc.py": 2,
     "remote/deliver_worker.py": 11,
-    "remote/download.py": 8,
+    "remote/download.py": 10,
     "remote/error_report.py": 1,
     "remote/http.py": 10,
     "remote/hub_client.py": 3,
@@ -42,6 +42,8 @@
     "remote/result_upload.py": 4,
     "remote/rollout_node.py": 1,
     "remote/rollout_tunnel.py": 2,
+    "remote/script_job.py": 3,
+    "remote/temp_submit.py": 7,
     "remote/train_common.py": 4,
     "remote/train_core.py": 27,
     "remote/upload_proc.py": 10,
@@ -107,6 +109,6 @@
     "remote/replay_corpus.py": 5,
     "remote/rollout_relay.py": 7,
     "worker/ppo/lazy_corpus.py": 4,
-    "remote/hub_publish.py": 1
+    "remote/hub_publish.py": 2
   }
 }

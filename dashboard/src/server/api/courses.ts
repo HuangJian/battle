@@ -122,11 +122,16 @@ export function discoverCourses(max = 500, archivedNames?: Set<string>): string[
     seen.add(name)
     out.push({ name, mtime: backupCourseMtime(name) })
   }
-  return out
-    .filter((c) => !archived.has(c.name))
-    .sort((a, b) => b.mtime - a.mtime)
-    .slice(0, max)
-    .map((c) => c.name)
+  return (
+    out
+      // `_` 前缀目录**不是课程**（2026-12-07）：`tmp/_temp-jobs/` 是临时脚本任务的 hub
+      // 工作根（有账本 + 开课标记才能被 hub 派发），只在「临时任务」面板出现；
+      // 与 python `trainer/loop_plan.discover_courses` 同一条排除规则。
+      .filter((c) => !archived.has(c.name) && !c.name.startsWith('_'))
+      .sort((a, b) => b.mtime - a.mtime)
+      .slice(0, max)
+      .map((c) => c.name)
+  )
 }
 
 // ───────────────────── 逐课盘上事实（课程管理页 /courses） ─────────────────────

@@ -132,9 +132,11 @@ describe('conv.wasm vs TS naive（数值对拍）', () => {
       DW_W = D * H * 25,
       PW_W = D * H * H
     const BLOB = STEM_W + H + DW_W + D * H + PW_W + D * H
-    // base 必须在模块自己的静态区之后（内核 scratch/bufB 在 BSS，不在数据段）
+    // 工作区 = pad3 + pad5 + bufB（2026-12-06 起由调用方传入，内核无 static scratch）
+    const WS = 28 * 28 * 19 + 30 * 30 * H + H * SP
+    // base 取 1MB 下界（与适配器同一口径）
     const base = Math.max(1 << 20, mem.buffer.byteLength)
-    const need = base + BLOB * 4 + 19 * SP * 4 + H * 4 + H * SP * 4
+    const need = base + BLOB * 4 + 19 * SP * 4 + H * 4 + H * SP * 4 + 16 + WS * 4
     const grow = Math.ceil((need - mem.buffer.byteLength) / 65536)
     if (grow > 0) mem.grow(grow)
     const f32At = (o: number) => new Float32Array(mem.buffer, o)
@@ -146,13 +148,18 @@ describe('conv.wasm vs TS naive（数值对拍）', () => {
       oPwB = oPwW + PW_W * 4
     const oIn = base + BLOB * 4,
       oPool = oIn + 19 * SP * 4,
-      oBufA = oPool + H * 4
-    expect((inst.exports['cf_abi'] as () => number)()).toBe(2)
+      oBufA = oPool + H * 4,
+      oCfg = oBufA + H * SP * 4,
+      oWs = oCfg + 16
+    new Int32Array(mem.buffer, oCfg, 4).set([B, 19, H, D])
+    expect((inst.exports['cf_abi'] as () => number)()).toBe(3)
     const feats = inst.exports['cf_student_features'] as (
+      cfg: number,
       wblob: number,
       in16: number,
       pooled: number,
       bufA: number,
+      ws: number,
     ) => number
 
     for (let frame = 0; frame < 3; frame++) {
@@ -186,7 +193,7 @@ describe('conv.wasm vs TS naive（数值对拍）', () => {
         f32At(oPwB + i * H * 4).set(pwB[i])
       }
       f32At(oIn).set(in16)
-      expect(feats(oStemW, oIn, oPool, oBufA)).toBe(0)
+      expect(feats(oCfg, oStemW, oIn, oPool, oBufA, oWs)).toBe(0)
       const wm = f32At(oPool).subarray(0, H)
       let maxD = 0
       let maxA = 0

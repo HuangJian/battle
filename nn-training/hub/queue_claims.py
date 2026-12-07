@@ -40,6 +40,7 @@ from common.protocol import (
     CLAIM_MODES,
     PEEK_MAX,
     PRIORITY_NONE,
+    PROGRESS_LIVENESS_KINDS,
     ROLE_ONLINE,
     find_payload,
     may_avoid_stale_holder,
@@ -254,9 +255,13 @@ class QueueClaimsMixin(QueuePeer):
         # ★2026-11-12（二次报障）：课程级 BC 独占（落盘）——进度窗内**谁都不能领**：
         # `kaggle-t` 这种 worker 名按环境命名，两台同环境云机同名，按名字放行 = 闸失效。
         # 原机正在跑时本就不需要重领；它若真重启，等窗口结束即可。持有者未知（`""`）同样挡。
-        owner, held = st.bc_exclusive_owner()
-        if owner or held:
-            return f"bc_exclusive:{owner or '?'}"
+        #
+        # 只对进度锚定的 kind（bc）判：课程锁是 BC 的独占窗，script 没有课程键，让它读这把
+        # 锁等于「一次性脚本被别人的 BC 窗挡掉/或反过来占住整门课」（2026-12-07 评审 P0）。
+        if st.job_kind(job_id) in PROGRESS_LIVENESS_KINDS:
+            owner, held = st.bc_exclusive_owner()
+            if owner or held:
+                return f"bc_exclusive:{owner or '?'}"
         holds = self.worker_holds(wid)
         if not holds:
             return ""

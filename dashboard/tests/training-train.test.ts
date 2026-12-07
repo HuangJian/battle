@@ -7,7 +7,13 @@ import {
   type SmokeItem,
 } from '../src/stack/smoke'
 import { resolveTorchThreads, torchThreadEnv } from '../src/core/venv'
-import { resolveTrainScript, parseCli } from '../src/launch/cli'
+import {
+  decideTempRoute,
+  isTempMode,
+  parseCli,
+  resolveTrainScript,
+  type TrainOptions,
+} from '../src/launch/cli'
 import { aggregateNodeHistory, emptyHistory, poolStatus } from '../src/server/pool-history'
 import { readIterMetrics } from '../src/server/iters'
 import { stripIsoPrefix } from '../src/web/view'
@@ -290,6 +296,80 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(parseCli(['--help']).opts.scriptArgs).toEqual([])
   })
 
+  // ---- 临时 job 旗标（plan/temp-training-jobs.plan.md §4.5，2026-12-07）----
+  it('临时旗标被解析；裸 --script 不进临时模式', () => {
+    const bare = parseCli(['--script', 'worker/ppo/bench.py'])
+    expect(bare.opts.remote).toBe('')
+    expect(isTempMode(bare.opts)).toBe(false)
+
+    const t = parseCli([
+      '--script',
+      'probes/x.py',
+      '--remote',
+      'auto',
+      '--input',
+      'tmp/corpus',
+      '--artifact',
+      'tmp/out/*.json',
+      '--timeout',
+      '600',
+      '--est-min',
+      '3',
+      '--max-local-min',
+      '5',
+      '--follow',
+      '--restore-inplace',
+    ])
+    expect(t.opts.remote).toBe('auto')
+    expect(t.opts.inputs).toEqual(['tmp/corpus'])
+    expect(t.opts.artifacts).toEqual(['tmp/out/*.json'])
+    expect(t.opts.timeoutSec).toBe(600)
+    expect(t.opts.estMin).toBe(3)
+    expect(t.opts.maxLocalMin).toBe(5)
+    expect(t.opts.follow).toBe(true)
+    expect(t.opts.restoreInplace).toBe(true)
+    expect(isTempMode(t.opts)).toBe(true)
+    expect(parseCli(['--remote', 'cloud']).opts.remote).toBe('cloud')
+    expect(parseCli(['--cancel']).opts.cancel).toBe(true)
+    expect(parseCli(['--rerun']).opts.rerun).toBe(true)
+    // `--max-local-min` 单独出现也必须算临时模式（旧实现漏了这一项 ⇒ 静默忽略）
+    expect(isTempMode(parseCli(['--max-local-min', '5']).opts)).toBe(true)
+    // 缺省不显式给 ⇒ 0（由 `launchTempJob` 回落 10），否则 `--max-local-min` 会把
+    // "有没有给" 和 "给了多少" 混成一个数。
+    expect(parseCli(['--script', 'x.py']).opts.maxLocalMin).toBe(0)
+    expect(parseCli(['--timeout', '3600']).opts.timeoutSec).toBe(3600)
+  })
+
+  it('10 分钟闸分流：显式 > 估时 > probes/ 默认云 > 其它本机', () => {
+    const base: TrainOptions = {
+      script: 'probes/x.py',
+      scriptArgs: [],
+      force: false,
+      killPrevious: false,
+      echo: false,
+      check: false,
+      detach: false,
+      torchThreads: 0,
+      remote: '',
+      inputs: [],
+      artifacts: [],
+      timeoutSec: 0,
+      estMin: 0,
+      maxLocalMin: 0,
+      follow: false,
+      cancel: false,
+      rerun: false,
+      restoreInplace: false,
+      hubRoot: '',
+      hubJsonl: '',
+    }
+    expect(decideTempRoute({ ...base, remote: 'local' }, 'probes/x.py').mode).toBe('local')
+    expect(decideTempRoute({ ...base, remote: 'cloud' }, 'tools/y.py').mode).toBe('cloud')
+    expect(decideTempRoute({ ...base, estMin: 11 }, 'tools/y.py').mode).toBe('cloud')
+    expect(decideTempRoute(base, 'probes/x.py').mode).toBe('cloud') // probes/ 无历史默认云
+    expect(decideTempRoute(base, 'tools/y.py').mode).toBe('local')
+  })
+
   // 唯一保留的 spawn：端到端守住「--echo 不碰 venv/torch」这条回归线。
   // 超时 60s → 15s 是护栏：一旦 --echo 又被挪到 ensureVenv() 之后，它会去联网
   // 装 torch，必然超时变红（而不是悄悄慢下来）。
@@ -317,6 +397,71 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(out).toContain('--iters')
   }, 15000)
 
+  // 2026-12-07 回归：云路径一度只提交 `--script/--input/--artifact`，把 scriptArgs 全丢了
+  // ⇒ 云端用脚本默认参数跑，实验等于没提交。`--argv` 之后必须原样带上全部脚本参数。
+  it('--echo 临时 job：远程命令带 --argv 与全部脚本参数', () => {
+    const r = Bun.spawnSync(
+      [
+        'bun',
+        'dashboard/src/launch/cli.ts',
+        '--echo',
+        '--script',
+        'probes/p1c_v2_goal_action.py',
+        '--remote',
+        'cloud',
+        '--input',
+        'tmp/goal-corpus-v2-x104',
+        '--artifact',
+        'tmp/p1c-x104-a/report.json',
+        '--timeout',
+        '3600',
+        '--hub-root',
+        'tmp/p1c-x104/remote-jobs',
+        '--hub-jsonl',
+        'tmp/p1c-x104/training_log.jsonl',
+        '--corpus',
+        'tmp/goal-corpus-v2-x104',
+        '--seed',
+        '20261207',
+        '--epochs',
+        '6',
+      ],
+      { cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect(r.exitCode).toBe(0)
+    const out = r.stdout.toString()
+    const remote = out.split(/\r?\n/).find((l) => l.startsWith('remote:')) ?? ''
+    expect(remote).toContain('"--argv"')
+    expect(remote).toContain('"--corpus" "tmp/goal-corpus-v2-x104"')
+    expect(remote).toContain('"--seed" "20261207"')
+    expect(remote).toContain('"--epochs" "6"')
+  }, 15000)
+
+  it('--echo 临时 job：未给 hub 旗标时用 tmp/_temp-jobs 默认工作根', () => {
+    const r = Bun.spawnSync(
+      [
+        'bun',
+        'dashboard/src/launch/cli.ts',
+        '--echo',
+        '--script',
+        'probes/p1c_v2_goal_action.py',
+        '--remote',
+        'cloud',
+        '--limit',
+        '2',
+      ],
+      { cwd: REPO_ROOT, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect(r.exitCode).toBe(0)
+    const remote =
+      r.stdout
+        .toString()
+        .split(/\r?\n/)
+        .find((l) => l.startsWith('remote:')) ?? ''
+    expect(remote).toContain('_temp-jobs')
+    expect(remote).toContain('"--argv" "--limit" "2"')
+  }, 15000)
+
   it('--help exits 0 with usage', () => {
     const r = Bun.spawnSync(['bun', 'dashboard/src/launch/cli.ts', '--help'], {
       cwd: REPO_ROOT,
@@ -326,6 +471,28 @@ describe('train CLI arg parsing (dashboard/src/launch/cli.ts, DECISIONS §349)',
     expect(r.exitCode).toBe(0)
     expect(r.stdout.toString()).toContain('用法')
   }, 15000)
+
+  // `--cancel` 的「最近一份」曾经按 `<jid>.json` 文件名排序取最后一份 —— jid 是内容 hash，
+  // 字典序与提交时间无关，于是会取消一份随机的活（2026-12-07 评审 P2）。
+  it('latestTempRecord 按记录 ts 取最新，不按 jid 字典序', async () => {
+    const { latestTempRecord } = await import('../src/launch/cli')
+    const dir = mkdtempSync(join(tmpdir(), 'tempjobs-'))
+    try {
+      // 旧 jid 字典序更大（ff…），但提交时间更早；新 jid 字典序更小（00…）。
+      writeFileSync(
+        join(dir, 'ffffffffffffffff.json'),
+        JSON.stringify({ jid: 'ffffffffffffffff', ts: 100 }),
+      )
+      writeFileSync(
+        join(dir, '0000000000000000.json'),
+        JSON.stringify({ jid: '0000000000000000', ts: 200 }),
+      )
+      const rec = latestTempRecord(dir)
+      expect(rec?.jid).toBe('0000000000000000')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('supervisor sentinel fingerprint', () => {

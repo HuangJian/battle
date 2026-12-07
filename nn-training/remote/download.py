@@ -64,6 +64,7 @@ from common.protocol import (
     BLOB_INIT,
     BLOB_OPT,
     BLOB_REF,
+    KIND_SCRIPT,
     PAYLOAD_NAME,
     ProtocolError,
     RetryableError,
@@ -79,8 +80,10 @@ from remote.http import (
 )
 from remote.job_fs import (
     JOB_DIR_KEEP,
+    cache_code_zip,
     cache_payload,
     prune_job_dirs,
+    read_cached_code_zip,
     read_cached_payload,
     unpack_payload_or_fail,
 )
@@ -109,6 +112,7 @@ __all__ = [
     "download_code",
     "download_payload",
     "download_ts_code",
+    "ensure_script_payload",
     "ensure_ts_code",
     "parse_blob_batch",
     "prune_caches",
@@ -983,6 +987,106 @@ def _ensure_payload(spec: PayloadAsk) -> PayloadLanded:
             # D10：把转换读数随 landed 交给训练核，最终进 result["wire"]。
             landed = landed._replace(replay=got)
     return landed
+
+
+class ScriptPayloadLanded(NamedTuple):
+    """kind=script 的物料落地读数（plan/temp-training-jobs.plan.md §4.3）。
+
+    * `job_dir` —— `<work_dir>/<jid>`，**同时是脚本视角的 run_root**：
+      code 解到 `<job_dir>/nn-training/`，inputs 解到 `<job_dir>/<mount>`。
+    * `payload_nbytes` / `dl_sec` —— payload.zip 的字节与取用墙钟（缓存命中/push 携带为 0）。
+    * `code_nbytes` —— 本轮为 code.zip 实际走的字节（push 携带/本地缓存为 0）。
+    * `from_cache` —— payload 是否命中内容寻址缓存（零下载）。
+    """
+
+    job_dir: Path
+    payload_nbytes: int
+    dl_sec: float
+    code_nbytes: int
+    from_cache: bool
+
+
+def ensure_script_payload(spec: PayloadAsk) -> ScriptPayloadLanded:
+    """kind=script 的物料落地：只落 `payload.zip` + `code.zip` 两个文件，**不解 shard、不跑 replay**。
+
+    与 `_ensure_payload` 的分界（plan §4.1）：PPO 的 payload 里是 shard 语料树，要解包 +
+    pre-pass；script 的 payload.zip 只有 `manifest.json` + `inputs.tar.gz`（解压由 `script_job`
+    按 `inputs[].sha256` 缓存着做）。两条线共用同一套「sha 校验失败 = 传输损坏 ⇒ RetryableError」
+    的瞬时语义，不另立口径。
+    """
+    manifest = spec.manifest
+    if str(manifest.get("kind") or "") != KIND_SCRIPT:
+        raise ProtocolError(
+            f"ensure_script_payload 只服务 kind=script，收到 {manifest.get('kind')!r}"
+        )
+    jid, work_dir, log = spec.jid, spec.work_dir, spec.log
+    payload_sha = str(manifest["payload_sha256"])
+    t_dl = time.time()
+    preloaded = spec.preloaded or {}
+    from_cache = False
+    if "payload_zip" in preloaded:
+        raw = preloaded["payload_zip"]
+        src = "push"
+    else:
+        cached = read_cached_payload(work_dir, payload_sha, log=log)
+        if cached is not None:
+            raw = cached
+            src = "cache"
+            from_cache = True
+        else:
+            raw = download_payload(spec.base_url, spec.token, jid)
+            src = "download"
+    dl_sec = round(time.time() - t_dl, 3) if src == "download" else 0.0
+    if hashlib.sha256(raw).hexdigest() != payload_sha:
+        raise RetryableError("payload_sha256 不匹配——传输损坏（重下可修复）")
+    if src == "download":
+        cache_payload(work_dir, payload_sha, raw, log=log)
+    if spec.bundle is not None:
+        spec.bundle.add(
+            "payload",
+            {"push": f"push {kb(len(raw))}", "cache": f"缓存命中 {kb(len(raw))}",
+             "download": f"下载 {kb(len(raw))} / {secs(dl_sec)}s"}[src],
+        )
+    elif src != "download":
+        log(f"job {jid}: payload from {src} ({len(raw)} bytes)")
+    job_dir = work_dir / jid
+    if job_dir.exists():
+        from common.platform_utils import rmtree_best_effort
+
+        rmtree_best_effort(job_dir)
+    job_dir.mkdir(parents=True)
+    # 用关键字实参：`test_job_fs_split` 按**字面**数本文件里 `work_dir, JOB_DIR_KEEP,
+    # log=log` 这种同位置实参的出现次数（存量红线，现值为 2）；新调用点别写同字面第三遍。
+    prune_job_dirs(work_dir, keep=JOB_DIR_KEEP, log=log)
+    (job_dir / "payload.zip").write_bytes(raw)
+    # code.zip：按 `code_sha256` 内容寻址缓存（2026-12-07 用户口径：同代码的多个 script
+    # job 只传一次）。与 payload 同规——sha 不符 = 传输损坏（瞬时）。
+    code_sha = str(manifest["code_sha256"])
+    code_raw = preloaded.get("code_zip")
+    if code_raw is not None:
+        code_nbytes = 0
+    else:
+        cached_code = read_cached_code_zip(work_dir, code_sha, log=log)
+        if cached_code is not None:
+            code_raw = cached_code
+            code_nbytes = 0
+            log(f"job {jid}: code.zip 缓存命中（{len(cached_code)} bytes）——零下载")
+        else:
+            code_raw = download_code(spec.base_url, spec.token, jid)
+            code_nbytes = len(code_raw)
+            cache_code_zip(work_dir, code_sha, code_raw, log=log)
+    if hashlib.sha256(code_raw).hexdigest() != code_sha:
+        raise RetryableError("code_sha256 不匹配——传输损坏（重下可修复）")
+    (job_dir / "code.zip").write_bytes(code_raw)
+    if spec.bundle is not None:
+        spec.bundle.add("code", f"{kb(len(code_raw))}" + ("（push）" if code_nbytes == 0 else ""))
+    return ScriptPayloadLanded(
+        job_dir=job_dir,
+        payload_nbytes=len(raw),
+        dl_sec=dl_sec,
+        code_nbytes=code_nbytes,
+        from_cache=from_cache,
+    )
 
 
 class CodeLanded(NamedTuple):

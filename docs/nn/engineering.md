@@ -21284,6 +21284,63 @@ argmax 恒选同一格。
 
 ---
 
+## 临时任务（kind=script）：一条命令上云 + 本机 10 分钟闸（2026-12-07）
+
+> 计划：`plan/temp-training-jobs.plan.md`；评审：`plan/tmp-job.review.md`；
+> 决定：`DECISIONS.md §2026-12-07-temp-training-jobs`。本节是工程面速查。
+
+**是什么**：`nn-training/**/*.py` + argv 的一次性任务可以提交到 GPU 云机跑一次，日志尾与小产物
+自动回本地。它**不是**新调度器——发布/认领/租约/心跳/重试全部复用 hub 既有链路，新增的只是
+「一种 job kind + 一个提交 CLI + 一个执行分支」。
+
+**怎么用**（无头通道仍是启动器，AGENTS §5.6 不变）：
+
+```bash
+bun dashboard/src/launch/cli.ts --script probes/p1c_v2_goal_action.py \
+  --remote auto --input tmp/goal-corpus-v2 \
+  --artifact 'tmp/p1c-*/report.json' --artifact 'tmp/p1c-*/report.md' \
+  --follow \
+  --limit 2 --fold-limit 1 --epochs 1 --modes flat --device auto
+```
+
+**脚本参数直接跟在启动器后面**（启动器会自动插入 `--argv`；不要再手写 `--argv`，
+否则它会变成脚本的第一个参数）。`--argv` 在 `temp_submit` 层是**硬分隔符**：之后的
+token 原样交给脚本（脚本的同名旗标 `--seed/--timeout` 不会被提交端吞掉）；提交端旗标
+（`--input/--artifact/--follow/--timeout`）必须放在它**之前**。
+
+也可以直接 `python -m remote.temp_submit --hub-root <traj>/remote-jobs --hub-jsonl <traj>/training_log.jsonl …`
+（`--hub-root/--hub-jsonl` 缺省取环境变量 `NN_HUB_ROOT` / `NN_HUB_JSONL`）。
+
+**10 分钟闸**：本机只跑 ≤10 分钟的活。启动前估时（`--est-min` > 历史 p50 > 脚本类别），超预算
+或实际墙钟超过 `--max-local-min`（缺省 10）⇒ 杀本机进程树并**自动转同一任务的云 job**。
+`probes/` 下的脚本无历史时一律先按训练类处理（默认上云）；一次性计算脚本默认本机。
+规则已写进 `AGENTS.md` §5 与 `.workbuddy/memory/MEMORY.md`。
+
+**路径基准**：`--script` / `--input` / `--artifact` 相对**仓库根**（`battle2/`）。云机布局
+（`remote/script_job.py` 写死）：`<run_root>/nn-training/<script>`、`<run_root>/<mount>`,
+`cwd=<run_root>/nn-training`、`PYTHONPATH=<run_root>/nn-training`、`NN_RUN_ROOT=<run_root>`。
+现有探针的 `Path(__file__).resolve().parents[2]` 写法在本布局下仍指向 `run_root`（兼容保留）。
+
+**工作根与生命周期（2026-12-07）**：临时任务独占 `tmp/_temp-jobs/`
+（`training-enabled.txt` + `training_log.jsonl` + `remote-jobs/<jid>/` + `records/<jid>…`）。
+`temp_submit` 与启动器在未显式给 hub 路径时默认落到这里，并自动补开课标记；相对 hub 路径按
+**仓库根**解析（旧实现按 cwd=nn-training ⇒ hub 看不见 job）。`_` 前缀 = 不是课程：
+python `trainer/loop_plan.discover_courses` 与 dashboard `discoverCourses` 都跳过它 ⇒
+trainer 不报「课程配置不可开课」，课程下拉/矩阵也不出现它。控制台只在「临时任务」面板展示
+生命周期（queued → running → done/failed/cancelled；hub 的 wire 字段是 `state`，不是 `status`）。
+**删掉 `tmp/_temp-jobs/` 即清空面板痕迹**（records 与 hub job 目录一起消失）。
+
+**控制台**：节点页有只读「临时任务」面板（`GET /api/temp-jobs`：本地记录 × hub `/jobs/{id}/status`
+合并；取消走 `POST /api/temp-job-cancel` → hub `/admin/cancel-job`，在飞不撤）。不做提交表单。
+
+**产物**：默认归档到 `tmp/_temp-jobs/records/<jid>/artifacts/`；`--restore-inplace` 才写回
+仓库原路径（仅 `tmp/**`）。产物门两段：扩展名白名单 + 单文件 ≤2MB 预检；**压缩后 zip ≤8MB** 才是
+真实门（超限确定性失败并提示缩小 `--artifact`）。大产物（权重）走云机网络盘手工下载。
+
+**幂等**：同 `(script, argv, inputs sha, code sha, seed)` ⇒ 同 `jid`；重复提交覆盖物料、不重复入
+`job_pending`（净态 cancelled/缺失例外，与 hub 同口径）。
+
+---
 
 ## §20 决策正文归档（搬自 `DECISIONS.md`，2026-09-23）
 

@@ -23,7 +23,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from common.protocol import FAIL_NAME
+from common.protocol import FAIL_NAME, KIND_SCRIPT
 
 #: 课程级 resume 索引目录（相对 job 根）：`bc-resume/by-course/<course_key>/<it>.json`。
 #: 它是 per-jid `bc-resume.json` 的**别名**，不是第二份权威：写入点只有 `store_bc_epoch`，
@@ -150,6 +150,12 @@ class ResultsMixin:
             (rdir / "result.json").write_text(
                 json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            # script 的退出码旁挂（2026-12-07）：`/jobs/{id}/status` 只看 result 存在会把
+            # exit≠0 报成 done；写一行小文件供 status 读（不解析可能含大 base64 的 result）。
+            if str(result.get("kind") or "") == KIND_SCRIPT:
+                ec = result.get("exit_code")
+                if isinstance(ec, int):
+                    (rdir / "exit_code").write_text(str(ec), encoding="utf-8")
             # weights_json / opt_tar 以 base64 存于 result.json（< 数 MB，可接受）
             # 备份授权随胜负结束（同一份 job 不会再有人回传）：及时收紧 token 闸。
             self.leases.clear_backup(job_id)

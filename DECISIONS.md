@@ -12731,6 +12731,230 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **节点兼容**：`agent.auth` 是 gitignored 文件，不随目录迁移 ⇒ 首启一次性 shim 从 `tools/agent/agent.auth` 搬到 `sampler/agent.auth`（下版删）；`_agent_entry()` 保留旧两条路径到升级波结束；`codehash.py` 的清单路径与 `TS_CODE_DIRS` 同提交改。
 - **后果**：节点 `codeHash` 变 ⇒ 一次全节点升级波（顺序：push → **立刻重启训练进程** → `/v1/update` → 验 codeHash/无 401）；训练行为零变化。
 - **验收**：`bun run check` · `bun run build` · `cd sampler && bun run typecheck && bun run test` · dashboard 三件套 · 双语 `code_hash_report` 逐字节一致。
+
+## §2026-12-06-p0-goal-labels（P0 数据/口径：human x80 终端 74/6；4-slot 标签落地）
+
+- **背景**：执行 `plan/spatial-goal-set-policy.plan.md` 的 P0 任务卡；human 语料从 x71 扩到 x80。
+- **决定**：
+  1. 语料改用 `nn-demo/human-classic35-hard-x80.ndjson`；**终端口径 74 胜 6 负 = 92.5%**
+     （Wilson 95% CI 84.59–96.52%）；metadata `killCount>=enemiesTotal` 交叉校验是 75/5，
+     差 1 局 stage 33（20/20 但基地被拆）。**胜负以重放终局为主**，`perGame.outcome` 作废。
+  2. 开局从 `initialSnapshot` 断言 3 命/level0/enemiesTotal=20；80/80 通过。
+  3. `tools/nn/export-goal-labels.ts` 落地 4-slot 标签：49,083 decisions；**truncation 0**
+     （当前归因标签集 ≤4，4 槽够用）；raw 边际 DEFEND 11.49 / ATTACK 31.78 / PICKUP 10.27 /
+     CARVE 9.01 / NAVIGATE 4.57%；stage-equal 10.59/32.33/10.67/8.48/4.96%。
+  4. **A1 matchKey 重锚**：ATTACK token 16,404；ok 16,136、drift 0、lost 0、noTime 125；
+     unknown 268（1.6%）。x80 上实体目标稳定，P2 仍要补“两敌交换最近性”确定性单测。
+  5. **A3 canonical 序**：P0 序代理 violation 3,477/6,172 = **56.3%** ⇒ canonical 只作确定性
+     槽序，**不是人类优先级真值**；P3 priority 只做弱初始化/弱正则，不作强约束。
+  6. **unknown pickup 3,151/7,092 = 44.4%**（决策拍尚未 spawn 的道具）⇒ P1 必须 mask，
+     不得把 unknown 当负样本；PICKUP raw/stage-equal 边际降为 7.62%/7.93%。
+  7. **当前 0★ 败局归因**：DECISIONS 的 66.00%（462/700）只在 `degrade.jsonl`/`th-0.jsonl`
+     等简化行（win/kills/ticks，无 baseAlive/lives）里存在；当前 HEAD 同面板/同权重/同 defense
+     全量重跑 = **458/700 = 65.43%**（完整终局字段）：基地被拆 184/242=76.0%、命耗 58、
+     超时 0；败局 stage top 2033(20)/2027(13)/2015(13)。4 局差不可复现，可能来自原 degrade
+     参数/代码快照；用 65.43% full-detail 作 current baseline，不伪造 66% 的败因拆分。
+     旧 75.43% 时代的 86–89% 基地被拆**不直接沿用**。
+- **产物**：`tmp/goal-labels/`（manifest/report/goals.jsonl/grouped npy/loss-attribution）、
+  `tmp/spatial-goal-prereg.v1.json`、`src/nn/goal-set.ts`、`tools/nn/export-goal-labels.ts`、
+  `tools/nn/aggregate-loss-attribution.ts`、`tests/nn/goal-set.test.ts`。
+- **门**：G0 绿；P1 可在用户审查后开工。
+- **违反后果**：终端/metadata 混用会把 1 局败局写成胜局；unknown pickup 当负样本会污染 P1；
+  把 A3 canonical 当人类优先级真值会把 56.3% 的序冲突硬编码进 P3。
+
+## §2026-12-06-p1-goal-head-fail（P1 quick probe：AP 过、槽位坍缩、exact2≈0，P2 暂停）
+
+- **口径**：`tmp/goal-labels/` 49,083 decisions 的 stride=3 quick probe（16,361；CPU 限制）；
+  5 折平衡 grouped CV、3 epochs、batch 256、约 200K 参数；U-Net vs GAP。
+- **结果**：U-Net AP DEFEND/ATTACK/PICKUP/CARVE = 40.9/48.7/23.6/18.3（CARVE 差 0.2pp 未过）；
+  top1 type share 93.1%（门 37.3%）；exact2 0.04%（常量基线 4.31%，门 14.31%）。
+  GAP AP 34.4/48.4/23.8/25.5；top1 97.0%；exact2 0.19%。
+- **判决**：**P1 未过**；类型 presence 有信号，但槽位分配/优先级/精确 target 学不出来；
+  U-Net 无定胜证据。**P2 暂停，不烧 RL。**
+- **下一步 P1b（未开工）**：type-conditioned 26×26 heatmap target 替代 629-way 平铺 CE；
+  slot-specific prior/set-prediction 消融；全量 49k 重跑；仍不过不烧 RL。
+- **产物**：`tmp/p1/report.json`、`tmp/p1/gate.json`、`nn-training/probes/p1_goal_head.py`、
+  `nn-training/probes/p1_gate.py`、`docs/nn/experiments.md §216`。
+- **违反后果**：把 P1 AP 过当成 goal-set 可用，会把坍缩策略送进 P2/P3；exact2/ top1 门不可省。
+
+## §2026-12-06-p1b-heatmap-goal-head-fail（P1b：AP 全过、槽位/集合仍崩；P2 继续暂停）
+
+- **口径**：`tmp/goal-labels/` 全量 49,083 decisions；5 折按局 grouped / 按关分层；2 epochs、
+  batch 256、约 200K 参数；U-Net 与 GAP 同 seed；target 改 26×26 高斯 heatmap（sigma 0.8、
+  pos_weight 5）+ slot-specific type 头；unknown/invalid 只 mask。预注册门见
+  `plan/spatial-goal-set-policy.plan.md` §5.2。
+- **结果（5 折均值）**：U-Net AP DEFEND/ATTACK/PICKUP/CARVE = 76.6/53.4/61.6/27.4（4/4 过门）；
+  top1 54.0%（门 <37.3%）；target hit@1 16.5%（门 ≥50%）；距离中位 3.8（门 ≤1）；
+  set P/R 14.5/9.5%（门 ≥50%）；exact2 0.16%（常量 4.31%）。GAP：AP 77.0/53.0/60.7/27.4；
+  top1 52.6%；hit@1 24.0%；距离 4.4；set P/R 19.8/13.3%；exact2 0.24%。
+  **两臂均不过门；U-Net 仍无定胜证据。**
+- **事后饱和诊断（非预注册门；前 2 折、6 epochs、U-Net）**：AP 升至 81.0/57.1/70.8/29.7；
+  hit@1 37.9%、距离中位 1.5、set P/R 25.6/18.1%、exact2 0.64%；**top1 仍 54.0% 不变**。
+  ⇒ target 定位欠训练（更多 epoch 可能接近 hit/距离门），但**槽位/类型赋值与集合输出是结构瓶颈**，
+  加 epoch 不会自动过门；exact2 仍低于常量基线。
+- **标签缺陷**：PICKUP 的 `cellOf(..., TANK=32)` 取 2×2 footprint 右下格，obs ch12 只标左上格；
+  3,941 个 PICKUP 中 84.5% 固定 (+1,+1) 偏移；ATTACK/CARVE 对齐 100%。
+  下一语料必须统一角点约定（改 extractor，不动 obs schema），并作为新实验重跑（§15.5）。
+- **决定**：**P1b 未过；P2 继续暂停，不烧 RL。** 不据此否决 goal-set 假设；下一步 P1c 需新 prereg：
+  ① 修 PICKUP 角点并重导标签；② per-slot 类型先验/校准 + Hungarian/set-prediction 仅消融；
+  ③ 目标指标拆分静态/实体目标与未来位置目标，新门重跑前预注册。
+- **产物**：`tmp/p1b/`、`tmp/p1b-gap/`、`tmp/p1b-sat/`；`nn-training/probes/p1b_goal_head.py`、
+  `nn-training/probes/p1b_gate.py`；`docs/nn/experiments.md §217`。
+- **违反后果**：把 6-epoch 诊断的 hit@1 上升当成 P1b 过门，会跳过槽位/集合瓶颈直接烧 RL；
+  继续用 PICKUP 的 (+1,+1) 标签评估 exact-cell，会把系统偏移误判成模型定位失败。
+
+## §2026-12-06-v2-action-labels（v2 动作归因标签定版：8 类、每类一个目标、逐 tick）
+
+- **背景**：P1/P1b（§216/§217）证明“未来 2 秒事件”标签不适合做 goal-set 监督。
+  按用户逐条规则重做 v2，并用动作一致率/无标签分布反复收敛；本条目定版为后续
+  P1c/P2/P3 的唯一标签契约。
+- **8 类**：PICKUP / DEFEND / NAVIGATE / FREEZE / CARVE / SHOOT / HUNT / IDLE。
+  逐 tick；每类每 tick 最多一个目标（离玩家最近）；主输出变长不截断；显示优先级
+  PICKUP > DEFEND > NAVIGATE > FREEZE > CARVE > SHOOT > HUNT > IDLE。
+- **关键规则**（全文 `docs/nn/experiments.md §218`）：
+  1. PICKUP：拾取拍回溯 A\* 距离非增（至少一次严格下降）、像素未停留、不早于道具出现；
+     **去掉距离 >1 限制**。
+  2. DEFEND：敌人在可直射基地/环墙的位置或 4 邻格；不在任何直射线但距基地 ≤6 也标；
+     **与 FREEZE 不互斥**；目标 = 敌人→直射目标的中点可站立格（不是敌人格）。
+  3. NAVIGATE：后继 **74 拍（一个 cooldown）**持续像素移动且未开火。
+  4. FREEZE：`freezeTimer>0`。
+  5. CARVE：玩家子弹破墙 → 按住起点→墙破拍；全拆墙按住期到下一发前继续算上一次 CARVE。
+  6. SHOOT：像素停留 ≥60、开火、至少一发非拆墙；首发前若属 SHOOT 也补。
+  7. HUNT：未拆墙炮弹（含打墙不破），**不要求命中**；移动开火前 74 拍 + 开火拍→
+     max(按住结束, +74)；无弹按住期归到下一个 CARVE/SHOOT/HUNT。
+  8. IDLE：不开火、无位移、无基地威胁（含空场无敌人/无道具）。
+- **全量读数（x89）**：546,418 ticks；覆盖 93.1%；无标签 6.9%；决策网格 50,920/54,680；
+  逐 tick HUNT 256,301 / SHOOT 152,523 / DEFEND 137,673 / FREEZE 75,157 /
+  CARVE 57,758 / NAVIGATE 42,055 / PICKUP 26,215 / IDLE 17,830；
+  同 tick 5 标签仅 14 个。PICKUP 目标格已对齐 obs ch12。
+  事件感知语料 x89 实测 **169,958 samples**（约 1.95GB，按局 shard）。
+  详见 `tmp/goal-labels-v2/summary.json`、`tmp/goal-corpus-v2/manifest.json`。
+- **决定**：标签定版（版本锚点 `labelVersion=v2.4` 写入 label/corpus manifest）。**不直接烧 RL**；
+  下一步 P1c：标签可学性 + 动作有用性探针（U-Net/GAP vs Flat Human Action BC）。
+  两门都过才进 P2/P3。
+- **产物**：`tools/nn/export-goal-labels-v2.ts`、`tools/nn/export-goal-corpus-v2.ts`、
+  `tmp/goal-labels-v2/`、`tmp/goal-corpus-v2/`、`docs/nn/experiments.md §218`。
+- **违反后果**：用旧 10 拍网格直接训练会丢 CARVE/HUNT/IDLE 单拍信息；把回顾式标签
+  （HUNT 前窗/CARVE 尾/NAV 前视）当当前帧可预测会重复 P1b 的错误；HUNT 全猜即可刷高 AP，
+  必须保留 Flat BC 对照。
+
+## §2026-12-06-p1c-v2-probe-fail（P1c：AP/动作过、target/set 崩；不进 P2）
+
+- **口径**：`tmp/goal-corpus-v2/`（x89，169,958 samples，`labelVersion=v2.4`）；
+  U-Net，3/5 折按样本量平衡、2 epochs、batch 256；Goal-aux vs Flat Human Action BC。
+- **结果**：action exact **0.8184 vs 0.8055（+1.29pp，3 折同向）**；AP 7/7 过
+  （PICKUP 0.620 / DEFEND 0.457 / NAV 0.861 / FREEZE 0.990 / CARVE 0.274 /
+  SHOOT 0.770 / HUNT 0.796；IDLE 0.519 只报）；target hit 0.122、dist 中位 4.0；
+  set P/R 0.070/0.107（门 0.40）⇒ **target/set fail**。
+- **判决**：**P1c 未过**；v2 标签有信号且 goal-aux 对动作有正增量，但空间 target/集合
+  在 2 epochs 下不可用。**不进 P2/P3，不烧 RL。**
+- **下一步候选**：① 2 折 × 6–8 epochs 饱和检查（P1b 曾 2ep 16.5%→6ep 37.9%）；
+  ② target 指标拆“静态/当前可观测”与“未来/回顾”，DEFEND 中点不按 hit 判；
+  ③ 若欠训练，再改 heat head 条件/容量。
+- **产物**：`tmp/p1c/report.json`、`nn-training/probes/p1c_v2_goal_action.py`、
+  `docs/nn/experiments.md §219`。
+- **违反后果**：把 +1.29pp 动作增量当成 goal-set 可交付，会跳过 target/set 失败直接进 P2；
+  用 2 epochs 的 target hit 否定标签假设，会重复 P1b 的“欠训练 vs 不可学”混淆。
+
+## §2026-12-06-v2-target-defend-candidates（SHOOT/HUNT 目标改子弹视角；DEFEND 多候选）
+
+- **背景**：P1c quick probe 的 target/set 崩，诊断出两处标签问题：① SHOOT 目标是玩家
+  自己的停留格，不是“打谁”；HUNT 44.7% 目标落在空射终点，部分前窗目标是当前帧不可见
+  的未来落点。② DEFEND 只给一个中点，命中判定过严。
+- **SHOOT/HUNT 新目标**（用户 2026-12-06 指令）：子弹**命中敌人** → 敌人格；
+  **未命中** → 弹道行进中与任意敌人曼哈顿距离最近那一刻的格；无敌人 → 弹道终点。
+  SHOOT/HUNT/CARVE 归因分类共用同一函数（CARVE 仍是墙格）。
+- **DEFEND 多候选**：取**所有符合条件**的威胁敌人（不只最近）。直射威胁 = 敌人与
+  基地/环墙之间的**所有可站立空位**（不含两端）；非直射且距基地 ≤6 = 敌人到最近基地格
+  的分数中点候选。去重后 cap 64；主 `label_cell` 仍取首个威胁的拦截中点（兼容旧视图）。
+- **语料契约**：`labelVersion` 升到 **v2.5**；新增 `defend_count/gameXX.npy [n] u1` +
+  `defend_cell/gameXX.npy [n,64] u2`（pad 0xffff）；采样签名加入候选集合变化。
+  x89 重导出 **191,491 samples**（原 169,958），137,673 个 DEFEND tick 全部有候选
+  （均值 7.7、最大 50）。
+- **P1c 评估口径**：DEFEND 训练目标 = 每个候选一个高斯峰取 max；评估时预测格命中任一
+  候选即 hit，距离取到最近候选；set P/R 的 DEFEND 匹配同样按候选集合。
+- **P1c 指标勘误**：旧 probe 的 `TYPE_NAMES` 把 NAVIGATE/DEFEND 写反（label type id
+  2=NAVIGATE、3=DEFEND）。§2026-12-06-p1c-v2-probe-fail 里的 AP DEFEND 0.457 /
+  NAVIGATE 0.861 实为 **NAVIGATE 0.457 / DEFEND 0.861**，target 两列同理对调；
+  门判定不变（两类 AP 都过、target 都 fail）。本轮 probe 已按正确顺序修正。
+- **P1c v2.5 重跑（2026-12-06，3/5 折 / 2 epochs）**：Goal-aux action exact **0.8068**
+  vs Flat **0.8118**（**−0.49pp**，动作门 fail）；AP 7/7 过（DEFEND 0.901 / NAV 0.499 /
+  PICKUP 0.593 / FREEZE 0.989 / CARVE 0.282 / SHOOT 0.802 / HUNT 0.804）；
+  **DEFEND target 过门**：hit 0.419、距离 1.20（旧单中点实际 0.046 / 4.74）；
+  PICKUP 0.323 / SHOOT 0.040 / IDLE 0.244 / HUNT 0.042 仍 fail；set P/R 0.093/0.136 fail。
+  ⇒ **P1c 仍未过**；多候选修复了 DEFEND，但“打谁”的 SHOOT/HUNT 目标头没学出来
+  （后续规则对账证明单帧可算，见下条）、goal-aux 的动作增量消失。下一步：先改目标头，
+  再做 2 折 × 6–8 epochs 饱和检查，不放宽门、不烧 RL。
+- **SHOOT/HUNT 规则对账（2026-12-06）**：用“敌人当前速度/朝向 + 子弹速度”的匀速
+  直线规则复现标签。5,118 发非拆墙子弹中 2,816 发实际命中（55.0%）；命中子弹上
+  规则格精确 **68.4%**、≤1 格 82.4%、同敌人 87.3%（静止瞄准基线 52.0%/71.4%/78.3%）。
+  **未命中回退**同规则逐拍找“子弹路径离敌人最近的格”：2,515 行可比样本格精确
+  **83.3%**、≤1 格 92.2%（静止基线 70.3%/84.4%）。之前 36.5% 只是“是否预测碰撞”，
+  不是回退目标。全非拆墙子弹精确上限 ≈ 55.0%×68.4% + 45.0%×83.3% = **75.1%**。
+  ⇒ 命中与回退目标都可由单帧物理算出，**P1c 的 4% 是目标头/特征瓶颈，不是标签不可算**。
+  下一步优先改目标头（敌人实体选择 + 拦截点/回退路径格 + 显式速度），不是堆 epoch。
+- **目标头改造（2026-12-06，`labelVersion=v2.6`）**：SHOOT/HUNT 标签 meta 加
+  `targetEnemyId`；语料新增 entity tokens、`shoot_hit`、`shoot_slot`、
+  `shoot_intercept`（各 enemy 槽的规则拦截格）。P1c 加 4-way enemy-slot 头
+  （4 个 enemy token + trunk ctx → slot CE），预测槽位后用 `shoot_intercept[slot]`
+  解码目标格；评估新增 slot 准确率/解码命中，并把 SHOOT/HUNT 的 heat 指标按
+  `shoot_hit` 拆“真命中 vs 未命中回退”。结果见 `docs/nn/experiments.md §222`。
+- **slot 头结果（3/5 折 2 epochs，goal-only）**：slot 选敌 **81.6%**；真命中且可解码
+  样本上 slot 解码命中 **39.4%**、≤1 格 63.1%（heat 头同口径 ~5%）；组合目标全量
+  9.9%（真命中 16.0%、回退 3.2%）。**P1c 仍未过**：约 45% 的 slot-valid 样本在预测槽
+  上无拦截点、且 `shoot_intercept` 只存碰撞格，未命中回退没有解码路径
+  （§221 已证明回退可算 83.3%），所以回退 3.2% 是解码口径缺失，不是标签不可算。
+  下一步：**统一每槽解码**（碰撞格或最近路径格）+ 给未命中标签也填
+  `targetEnemyId`，让 slot 头在真命中/回退两类样本上一起训练；再做容量/attention。
+- **统一解码结果（v2.7，3/5 折 2 epochs，goal-only）**：未命中标签也填
+  `targetEnemyId`；`shoot_intercept` 改为每槽“碰撞格或最近路径格”；slot 头在
+  hit/回退两类样本上训练。slot 选敌 **79.9%**（hit 82.4 / 回退 77.4）；
+  解码精确 **19.6%**（hit 19.5 / 回退 13.7）；组合全量 **16.7%**（v2.6 9.9%）、
+  回退 **13.7%**（v2.6 3.2%）。真槽 tick 级解码上限 23.8%，而出生帧规则是
+  hit 68.4% / 回退 83.3% ⇒ **选敌已接近 tick 级上限，瓶颈是标签把子弹目标摊到
+  最长 74 拍 hold/pre 窗口的归因漂移**。下一步把 SHOOT/HUNT 目标头改成
+  **开火帧监督/评估**（或只给出生拍/在飞窗口赋目标）；这是标签时序变更，需确认。
+  详见 `docs/nn/experiments.md §223`。
+- **开火帧监督（v2.8，3/5 折 2 epochs，goal-only）**：SHOOT/HUNT 的 heat/slot 只在
+  目标子弹开火拍监督，type presence 仍逐 tick；语料新增 `shoot_spawn` 并强制采样
+  开火帧（196,379 samples；开火帧 4,152）。结果：spawn slot 选敌 **79.0%**；
+  spawn 解码精确 **42.7%**（hit **54.5%** / 回退 30.8%）；**spawn 组合 41.5%**
+  （hit 53.0% / 回退 30.0%），首次越过 40% target 线；heat 头同口径仅 5.2/7.3%。
+  Flat 动作对照 **0.8212** vs Goal **0.8167**（**−0.45pp**，动作门 fail）。
+  ⇒ **开火帧口径验证了“打谁”目标头**；但 P1c 整体仍未过（动作/set/IDLE/heat 其他类）。
+  下一步：预注册 SHOOT/HUNT target 门改开火帧口径、提高回退解码精度；
+  动作价值留给 P2 执行器/RL 验证。详见 `docs/nn/experiments.md §224`。
+- **产物**：`tools/nn/export-goal-labels-v2.ts`、`tools/nn/export-goal-corpus-v2.ts`、
+  `nn-training/probes/p1c_v2_goal_action.py`、`tmp/goal-labels-v2/`、`tmp/goal-corpus-v2/`、
+  `docs/nn/experiments.md §218/§220`。
+- **违反后果**：把 SHOOT 目标当玩家格会训练“位置分类器”而不是“打谁”；只取单个
+  DEFEND 中点会把“拦在敌人与基地之间任意位置”都判错。
+
+## §2026-12-06-goalnn-conv-shape-runtime（conv 内核 in_ch/h/d 运行期化；board 保持编译期）
+
+- **背景**：换网络宽度/深度/输入通道时，`CF_H/CF_D/CF_IN_CH` 全是 C 头常量 ⇒ 改 C、
+  bump ABI、重出 10 个 prebuilt（9 native + wasm）、同步 6 处 TS 常量；漏一项的表现是
+  **静默回落**（native→wasm→TS），不是崩溃。
+- **决策**（用户 2026-12-06 指令「board 继续做编译期常量」）：`in_ch/h/d` 进入运行期
+  `cf_shape`；`board=26 / SP=676` 保持编译期。入口改为
+  `cf_student_features(shape, wblob, in16, pooled, bufA, ws)`，`CF_ABI 2→3`；工作区
+  （pad3 + pad5 + bufB）由调用方传入，删除 static scratch 与「一进程一内核实例」契约。
+- **为什么 board 不跟着改**：配对 A/B（同轮比值，机器中途降频故只信比值）——board 运行期化
+  native 1.06–1.11×、wasm **2.56×**（pw 完全标量化，0 条 `f32x4`）；board 常量时 native
+  0.91–0.98×、wasm 1.01–1.03×，即免费。board 是 26×26 观测网格，不是网络超参。
+- **不采纳**：显式 `vector_size(32/64)` pw tile（wasm 可回 1.21×，但 native 退化 20%+）；
+  board 运行期化；保留 static scratch（多实例/多形状会互相踩工作区）。
+- **形状来源**：JS 从权重反推（`h=stemB.length`、`d=dwW.length`、`in_ch=in16.length/SP`）
+  并交叉校验 stem/dw/pw/bufA/pooled 长度；不自洽 ⇒ `null` ⇒ 回落 wasm/TS。
+  `conv-shape.ts` 只保留 `BOARD/SP`、生产默认形状与
+  `deriveConvShape/blobFloats/workspaceFloats/shapeCfg`，生产路径不再依赖默认形状常量。
+- **验证**：生产形状 + 非生产形状 `in_ch=5, h=15, d=2`（h%4≠0，覆盖 conv3 与 pw 尾路径）
+  native↔wasm 容差 ≤1e-5；参考 CLI 走 6 参协议；poison 库 ABI 3；WSL dlopen 两条
+  linux-x64 产物 abi=3（基线逐位、FMA 最大差 1.43e-6）；prebuilt 9 native + wasm 同源重建，
+  `--check-prebuilt` 绿；`bun run check` 2903 pass / 9 skip / 0 fail；`bun run build`；
+  sampler 201 pass。
+- **后续**：换网络形状只换权重，不再动 C/ABI/prebuilt；换 tap 大小（3×3/5×5/1×1）仍是
+  架构变更。
 ## §2026-12-06-goalnn-lint-warnings-are-red（oxlint 警告即红）
 
 - **背景**：`bun run build` 长期打印 15 条 oxlint 警告却 exit 0 —— oxlint 默认**警告不影响退出码**，
@@ -12885,3 +13109,239 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：① 建 `method+path` 字符串 map（每请求分配，收益为零）；② 保留 `/pool` 占位页（死代码 + 误导运维）；③ 保留 `test-*` 旧名（会被 `bun test`/人误判）。
 - **后果**：新增路由 = `router.ts` 一个 case + `handler.ts` 一行注入；`/pool` 监控统一走控制台 :8900；旧脚本路径 `test-dist-ops.ts` 不再存在。
 - **验证**：`sampler/tests/router.test.ts` 直接 `handler(new Request(...))` 覆盖 401/404/400/202/409/503 与权重 204/413；sync 缓存==对外值；根 `tests/dist-agent.test.ts` 守卫跟随新模块；`cd sampler && bun run check` 333 pass / 34 files。
+## §2026-12-07-p1c-spawn-target-prereg（P1c 预注册修订：SHOOT/HUNT target 改开火帧口径）
+
+- **背景**：2026-12-06 的 P1c 预注册要求 SHOOT/HUNT 在全 tick 标签上 hit@1 ≥40%/25%。
+  §223/§224 诊断证明一发子弹的目标被摊到最长 74 拍 hold/pre 窗口，当前帧朝向/敌人
+  状态漂移：逐 tick 真槽物理上限 25.0%，开火帧 63.0%（hit）/ 41.0%（回退）。
+  继续用全 tick 口径会把“归因漂移”误判成“目标不可学”。
+- **修订（只动 SHOOT/HUNT target）**：
+  - 样本 = `shoot_spawn=1` 且该类型 `label_valid=1`；
+  - 预测格 = slot-combined：预测 enemy slot 的 `shoot_intercept` 解码格；无有效
+    slot/解码时回退 heat 格；
+  - 门 = SHOOT hit@1 ≥40%、HUNT ≥25%，中位距离 ≤3（每类开火帧样本上
+    slot-combined 预测格到标签格的曼哈顿距离中位数）；
+  - PICKUP/DEFEND/IDLE 仍逐 tick；AP/set/action 门不变。
+- **确认纪律**：fold 0–2 的 spawn 组合 41.5% 只作开发证据，**不直接宣称过门**；
+  用未参与诊断的 fold 3–4（2 折、2 epochs、goal-only、不调参）确认，通过才更新
+  P1c 的 target 判决。`nn-training/probes/p1c_v2_goal_action.py` 新增
+  `--fold-start` 与 `spawn_combined_hit1_SHOOT/HUNT` 指标。
+- **已知折扣**：开火帧回退 30.8% 低于出生帧审计 83.3%（pre-tick 枪口/基础弹速 vs
+  实际子弹抖动/出生状态）；可继续提高解码精度，但门不回退到逐 tick。
+- **产物**：`plan/spatial-goal-set-policy.plan.md §5.2b`、`docs/nn/experiments.md §224`。 
+- **违反后果**：用本次 41.5% 直接宣称 P1c 过门（未做 fold 3–4 确认）会把开发集
+  读数当确认；把其他类别也改成开火帧口径则是超范围改门。
+
+## §2026-12-06-conv-round2（conv 二轮：pad5 并进 dw + wasm 8-oc conv3；其余两项实测否决）
+
+- **背景**：conv 形状运行期化之后重审 native/wasm 内核的性能余量（用户 2026-12-06 指令：
+  「试验仍然值得做的前 4 项，任何微小提升都要，只要正确且稳定」）。
+- **采纳①（pad5 单通道化）**：原实现一次铺 h 个通道的 30×30（h=64 ⇒ 230 KB 写 + 回读），
+  再逐通道读；现在在 `conv5dw` 的通道循环里每通道铺一张 3.6 KB 小图（放**工作区**，不是栈：
+  3.6 KB 栈帧会引入 `__chkstk`，破坏 freestanding 零符号）。写入字节与拷贝内容不变 ⇒ 逐位相同。
+  工作区契约不变（仍按 `workspaceFloats` 的上界分配，`pad5` 区只用到前 900 个 float，不 bump ABI）。
+- **采纳②（conv3 组宽 = `CF_CONV3_OC`，wasm 8 / native 4）**：wasm 单层 1.23–1.34×（4 条累加链
+  藏不住 FMA 延迟）；native 8 组在寄存器压力下无稳定收益（0.81–1.20×，噪声内）。组宽只决定
+  「哪几个 oc 共用一次像素循环」⇒ 两侧输出仍逐位相同。
+- **实测否决③（bias 初写 / relu 尾扫融进 conv3 像素循环）**：native ≈1.00×、wasm **0.905×**
+  （每像素多一个 first/last 分支，破坏像素向量化）；而两趟整张扫本来就只值 ~1%（173 KB×2）。
+- **实测否决④（dw+pw 行融合，去掉 bufB 往返）**：native **0.90×**、wasm **0.59×**（逐位相同）。
+  pw 已在 FMA 峰值，按 26 像素行切块只能出 16+8+2 的碎 tile；dw 也失去整行 26px 的矢量循环。
+- **测量方法（本轮教训）**：本机墙钟抖动 ±40%，同一进程 dlopen 两个库还会让权重工作集翻倍
+  （绝对时间近似 ×2）。可信做法 = 单库单进程、逐次计时取**最小值/分位数**，两库交替跑多轮；
+  `kernel-phases.ts` 的插桩库在 pw 阶段与生产库差 ~20%（插桩改变内联/寄存器分配），**不能**
+  当生产 A/B 用，只能看阶段占比。
+- **收益（保守口径）**：native ≈ +1%（min/p10，噪声内偏正）、wasm ≈ +2–6%（各进程最小值的
+  中位数）；四项合起来是「小优化」，不是大改。
+- **验证**：4 个形状（含 `h=17` ⇒ 8-oc 与 4-oc 尾路径、`in_ch=18`）native/wasm 输出与 HEAD
+  **逐位相同**；prebuilt 重建 9 native + wasm32（wasm 7350→9963 B），`--check-prebuilt` 绿；
+  `bun run check` 2894 pass / 9 skip / 0 fail；`bun run build`；conv-wasm / native-parity /
+  native-prebuilt 37 pass（含 WSL dlopen 两条 linux-x64，最大差 1.43e-6）。
+
+## §2026-12-07-idle-not-goal（IDLE 移出 goal 类型；probe 层先执行，语料列暂留诊断）
+
+- **决定**：IDLE 不再是 goal 类型。P1c / 后续 goal 头用 **7 类**
+  （PICKUP/NAVIGATE/DEFEND/FREEZE/CARVE/SHOOT/HUNT）；“无目标”由全零 presence 表示。
+  本条取代 §2026-12-07-p1c-spawn-target-prereg 中“PICKUP/DEFEND/IDLE 逐 tick”的 IDLE 部分。
+- **理由**：IDLE 是残余类——只有该 tick 无其他任何标签，且不开火、不位移、无基地威胁
+  才给（`export-goal-labels-v2.ts` 的 `labels[i].length > 0 continue`）；target = 玩家
+  当前格，是自指而非可追求目标；执行层没有 IDLE 动作，hold 已由 action 头从人类动作学。
+  它可作为 state 诊断，但不进 goal 集合，也不该有 heat/target 门。
+- **执行**：`tmp/goal-corpus-v2` 的 `label_valid` / `label_cell` 第 8 列**暂时保留**
+  （诊断用）；P1c 只取 `[1:1+TYPE_DIM]`，TYPE_DIM=7。**不为它单独重导 89 shards**；
+  下一次因其他原因重导语料时升 v2.9，从 schema 去掉 IDLE。
+- **门**：target 门移除 IDLE；PICKUP/DEFEND 逐 tick、SHOOT/HUNT 开火帧口径不变；
+  AP/set/action 门不变。
+- **纪律（重要）**：本修订发生在看到 8 类确认折 IDLE target 15.5%（<40%）之后，
+  理由是定义冗余，**不是放宽门**。P1c 整体仍 fail（fold 3–4 set P/R 13.0/19.4%；
+  动作 Goal 0.8054 vs Flat 0.8072，−0.18pp），不得据此宣称 P1c 过。
+- **确认状态**：7 类 fold 3–4 已重跑（`tmp/p1c-spawn-confirm-7cls/`）：SHOOT **41.85%**
+  （门 ≥40）、HUNT **48.09%**（≥25）、中位 **1.0 / 0.5**（≤3）；PICKUP 48.3%、
+  DEFEND 59.6%；AP 7/7；set P/R **14.4/20.1%**；action **0.8021 vs Flat 0.8072**
+  （−0.51pp）。⇒ 开火帧 SHOOT/HUNT 的 target 门确认通过；PICKUP/DEFEND hit 过
+  （per-class 中位距离未单独落指标）；但 **P1c 整体仍 fail**。8 类同折读数
+  （SHOOT 41.6 / HUNT 48.4 / 中位 1.0、0.5）只作对照，不能替代 7 类确认。
+- **产物**：`nn-training/probes/p1c_v2_goal_action.py`、`tmp/p1c-spawn-confirm-7cls/`、
+  `plan/spatial-goal-set-policy.plan.md §5.2b`、`docs/nn/experiments.md §225`。
+
+## §2026-12-07-p1c-action-prereg（action 有用性复验：配对 RNG + 加权 + goal→action 通路）
+
+- **背景**：P1c action 门在 7 类确认折为 0.8021 vs Flat 0.8072（−0.51pp）；差额全在
+  move（−0.54pp），fire/hold 持平。诊断：action head 只吃 ctx，goal 头是并行辅助头；
+  辅助损失未加权（goal 总 loss ~1.88 vs flat action ~0.64）；且两臂 sampler RNG 未配对。
+- **决定**：按新预注册做 4 臂复验（F Flat / W Goal-weighted / G Goal-conditioned /
+  D Goal-detached），5 折 × 4 epochs，固定 λ（type 0.2 / heat 0.1 / slot 0.1）、
+  `--pair-rng`、`--action-goal`。主臂 G；主判据 G vs F 均值 Δ exact ≥ +1pp 且
+  配对 95% CI LCB > 0；W 只作 secondary，D 只作诊断，不替换 G。
+- **纪律**：这是新实验，不改变 P1c 旧门与判决；λ 只按分项 loss 比例定，不按 action
+  读数调；失败则记录“action usefulness 未确认”，不放宽 +1pp，P2 继续暂停。
+- **结果（4 epochs，G vs F）**：F 0.8149；G 0.8214；Δ **+0.66pp**，配对 95% CI
+  [**−2.15, +3.46**] ⇒ 门 **fail**。逐折 −0.47 / −0.16 / −0.45 / **+4.69** / −0.33；
+  fold 3 的 ep3→ep4 单折跳升（0.8072→0.8467）驱动均值，去掉该折约 −0.35pp。
+  G 的 ep3→ep4 均值 +0.92pp ≥0.2pp ⇒ 触发预注册的 G/F 6-epoch 延长；W/D 继续跑。
+- **6-epoch 延长结果**：F 0.8147；G 0.8393；Δ **+2.46pp**，配对 95% CI
+  [**−1.28, +6.21**] ⇒ mean ≥+1pp 但 **LCB<0，门 fail**。逐折 +1.12/+1.51/−1.00/
+  +6.94/+3.75；前 4 个 epoch 与 4ep 运行逐折完全一致（干净续训）。+2.46pp 是
+  **未确认信号**，不放松 LCB>0；要确认需更多折/seed 的新预注册。
+- **W/D 4ep 消融**：W（只加权）0.8170，Δ **+0.21pp**，CI [−1.51, +1.94]；D（detach）
+  0.8149，Δ **0.00pp**，逐折逐指标与 Flat 完全一致（验证 detach/pair-rng 无旁路）。
+  机制：aux 梯度 only（W）≈0；无 aux 梯度、无通路（D）= Flat；正信号只能来自
+  **goal→action 通路**（G），但 5 折 CI 含 0 ⇒ action 有用性未确认，P1c 旧判决不变。
+- **产物**：`plan/spatial-goal-set-policy.plan.md §5.2b`、
+  `nn-training/probes/p1c_v2_goal_action.py`、`nn-training/probes/p1c_action_pair.py`、
+  `tmp/p1c-action-*/`、`docs/nn/experiments.md §226`。
+
+## §2026-12-07-temp-training-jobs（临时训练 job：新 kind=script + 本机 10 分钟闸）
+
+- **背景**：P1c 探针在本机 CPU 上单次跑 30 分钟到数小时；云端 GPU 空闲。现有 hub 只服务
+  PPO/BC/iter/run 四种固定 kind，一次性脚本无法上云。
+- **决定**：
+  1. 新增 job kind **`script`**：manifest = `script`（`nn-training/` 相对路径）+ `argv` +
+     `inputs` + `artifacts` + `timeout_sec`；豁免 PPO/BC 的课程/奖励/权重字段；角色 online，
+     并在 `BOTH_ROLE_KINDS` 中允许两类盘领取。
+  2. 复用现有 hub：发布走 `job_pending` + job 目录；worker 用 `peek/claim/lease/heartbeat`；
+     执行挂在 `remote.run_job` 的 kind 分叉（与 `bc_or_none` 同位置）；结果走 `post_result`。
+  3. 提交入口 = `bun dashboard/src/launch/cli.ts --script … --remote`（无头通道，AGENTS §5.6）；
+     底层 `python -m remote.temp_submit` 负责打包/发布/跟随。
+  4. **本机 10 分钟闸**：启动前必须估时；实际跑超 10 分钟**立刻杀本机进程并自动转云 job**，
+     不挂机等完；每任务记录 `tmp/temp-jobs/<jid>.json`（含 `killed_over_budget`）。
+  5. 产物只回传 **压缩打包后 ≤8MB** 的产物（按 zip 字节判，不按原始文件之和）；权重等大产物
+     走云机网络盘手工下载（本项目预估无大产物）。
+  6. 输入语料 **gzip 压缩上传**，按压缩包 sha 去重；云机重启丢缓存按同 sha 重传。
+  7. 云机优先级：临时 job **排在 PPO 后面**，不抢占；节点取活面在无 PPO 可领/在算时才 claim。
+- **评审修订 v2（2026-12-07，`plan/tmp-job.review.md`）**：
+  - 契约层不采用「把 PPO 必填字段改成 Optional」：新增独立 `ScriptManifest` +
+    `normalize_manifest` 早退，保住旧 PPO/BC 的红线与字节不变。
+  - `validate_result` 在 `CloudResult` 信封**之前**为 script 早退：script 不要求
+    `data_fp/init_weights_fp/weights_json/commit_echo`；hub 的 `accept_result` 由该早退覆盖。
+  - 材料层开分支：`precheck_job`（Paddle 节点拒收 script；结果复用走 script 校验）、
+    `land_materials`（script 只落 code + inputs，跳过 shard/D14）、`ensure_payload_raw`
+    （script manifest 必带 `payload_sha256`，不新增下载分支）。
+  - 执行布局写成契约：`<run_root>/nn-training/<script>`、`PYTHONPATH=<run_root>/nn-training`、
+    `NN_RUN_ROOT=<run_root>`（非密，D2=B）；artifacts glob 以 `<run_root>` 为基准。
+  - M1 验收放宽为「跑通 + 产物存在 + 量级合理」（D1=C）；M2 补「同节点同 device 两次对拍
+    逐字段相等」作为可复现性证据。
+  - 产物默认归档到 `tmp/temp-jobs/<jid>/artifacts/`，`--restore-inplace` 才回写原路径（D3=B）。
+  - script 与 PPO 严格串行、PPO 优先（D4=A）；`timeout_sec` 缺省 1800、上限 3600，
+    PPO 排队 >60s 打印提示。
+- **纪律**：临时 job 仅用于实验/分析，不替代正式训练入口（控制台）；不写 `weights/`（默认拒绝）；
+  产物不参与 P1c/RL 判决；不新增运行时依赖。
+- **产物**：`plan/temp-training-jobs.plan.md`、`AGENTS.md` §5、`.workbuddy/memory/MEMORY.md`、
+  `docs/nn/engineering.md`（实现后补「临时任务」一节）。
+
+## §2026-12-07-temp-job-review-fixes（评审 4232b937：拆集合 + 心跳 + rerun；修上条三处口径）
+
+- **背景**：`4232b937` 评审发现 P0 —— `script` 加进 `BOTH_ROLE_KINDS` 后，hub 的租约活性判据
+  （`store_leases._lease_state`）把它当成 BC：只认 `POST /jobs/{id}/epoch` 的进度锚
+  （`BC_PROGRESS_STALE_SEC=900`），而 `run_script_job` 全程零上报 ⇒ 任何 >15 分钟的临时脚本被判
+  孤儿、回池、被第二台节点重领**重跑**（`timeout_sec` 缺省 1800 整段落在误杀区）。同根两处：
+  认领时给它写了**课程级 BC 独占锁**（它根本没有课程键），`bc_drain_of` / `/jobs/{id}/status` 也走错档。
+- **决定**：把两件事拆成两个集合（判据源唯一——别再用「也在 BOTH_ROLE_KINDS 里」代替语义）：
+  1. `BOTH_ROLE_KINDS = {bc, script}` —— **只**表示「角色闸豁免 + 不长备份副本」；
+  2. `PROGRESS_LIVENESS_KINDS = {bc}` —— 进度锚定的活性档（`_lease_state`、课程独占锁
+     `_bc_lock_write`/`_bc_lock_touch`、`bc_drain_of`、`lease_expires_in`、`_drain_blocked`
+     的 `bc_exclusive` 腿）。
+  script 的活性回到通用档 = `CLAIM_TTL_SEC(300)` + 心跳：执行器主循环每 `BEAT_SEC=30s` 打一次
+  （`ScriptJobSpec.beat` 端口，`job_shell` 绑到 `job_lifecycle.heartbeat`，带 `lease_token`）；
+  第一个循环拍即打（claim 之后没有宽限期）。心跳失败不致命（窄捕
+  `OSError/RuntimeError/ValueError/TimeoutError`，每个任务只记一条；程序员错穿出去）。
+- **备选（否决）**：让 script 也发 `POST /jobs/{id}/epoch` 骗过 BC 分支 —— 那会把「一次性脚本
+  有进度语义」写进协议，且 drain / 课程锁继续串味。
+- **重跑口径**：`<jid>` 是内容身份（script+argv+inputs sha+code sha+seed）⇒ 同参数重发同 jid。
+  旧行为「净态 `job_completed` 只覆盖物料、不补 pending」= 静默空转，且 `--follow` 会把上一轮的
+  `result/result.json` 当本轮结果返回。现在：缺省**明确报告**「这一轮不会重跑，要重跑加
+  `--rerun`」；`--rerun` 先删 `<jid>/result/` 与 `fail.json`（hub 的 `landed` 判据源），再无条件
+  补一条 `job_pending`。
+- **修上条（§2026-12-07-temp-training-jobs）三处与实现不符**：① 没有 `index.jsonl`，提交记录是
+  `tmp/temp-jobs/<jid>.json`；② 本机预算/时长记录在 `tmp/temp-jobs/local-history.jsonl`
+  （`{ts, script, argv, duration_sec, killed}`），**没有** `killed_over_budget` 这个字段；
+  ③ 本机半产物隔离目录是 `tmp/temp-jobs/local-killed-<时间戳>/`（本机腿没有 jid），
+  不是 `<jid>/local-killed/`。
+- **连带修**：`--remote local` / 纯 `--input` 的本机路径不再要求 hub 配置（校验挪进云分支）；
+  隔离挪文件改同步 `copyFileSync`（旧 `Bun.write` 未 await 就 unlink ⇒ 可能落 0 字节/半文件）；
+  `--cancel` 的「最近一份」按记录 `ts` 排序（旧按 jid 字典序 = 取消一份随机的活）；
+  `/api/temp-jobs` 探 hub 加并发上限 4 + 首次失败短路（`hubReachable` 现在是真的探活结论，
+  不是「配置里有 url」）；`--node` 删除（v1 从未实现）、`--max-local-min` 计入 `isTempMode`、
+  `--timeout` 在 parse 期校验 1..3600。
+- **判据**：`tests/hub/test_hub_leases.py`（两个集合的边界 / TTL 回池 / 不写 BC 课程锁 / 心跳续命）、
+  `tests/remote/test_temp_submit_unit.py`（心跳 ≥3 次且首拍 <0.5s / 心跳失败仍跑完 / rerun 真重开张）、
+  `dashboard/tests/training-train.test.ts`（`--rerun` / `--max-local-min` 单用 / `latestTempRecord`
+  按 ts）。修前 5 条全红（`claim` 在 301s 时被原主占住、script 写出 BC 锁、`ScriptJobSpec` 无
+  `beat` 参数），修后 54 条绿。
+- **违反后果**：任何新 kind「顺便」加进 `BOTH_ROLE_KINDS` 都会静默继承 BC 的进度活性 ⇒ 长任务
+  双跑；课程锁与 drain 也会被没有课程的活污染。
+
+## §2026-12-07-temp-jobs-namespace（临时任务独占 `tmp/_temp-jobs`：与正式课程隔离、删目录即清痕迹）
+
+- **背景**：P1c x104 的 6 个云 job 起初借 `tmp/p1c-x104` 当 hub 课程根。hub 是 discover 模式，
+  派发要求 `<课>/training-enabled.txt`；共享 trainer 于是把它当待训课程，报
+  「课程配置不可开课」（缺 `curricula/p1c-x104.jsonc`）。同时：job 目录/账本与本地 records
+  分散两处（删工作目录后面板仍有残留行）；`--hub-root` 相对路径按 cwd(`nn-training`) 解析
+  ⇒ job 发布到 hub 看不见的地方；面板读 hub 的 `status` 字段而 wire 实际是 `state`
+  ⇒ 生命周期永远「未知」。
+- **决定**：
+  1. 临时任务独占一个工作根 **`tmp/_temp-jobs/`**：`training-enabled.txt` +
+     `training_log.jsonl` + `remote-jobs/<jid>/` + `records/<jid>…` 同居。
+  2. **`_` 前缀 = 不是课程**：python `trainer/loop_plan.discover_courses` 与 dashboard
+     `discoverCourses` 都跳过；`course-metrics` 的 `isCourseName` 早已拒绝。⇒ trainer 零报错，
+     课程下拉/矩阵不出现它。
+  3. 启动器与 `temp_submit` 未显式给 hub 路径时默认落到这里，并自动补开课标记；
+     **相对 hub 路径按仓库根解析**（不是 cwd）。
+  4. 面板生命周期读 hub wire 的 **`state`**（`pending/leased/done/failed/cancelled`），
+     保留 `status` 兜底。
+  5. **删掉 `tmp/_temp-jobs/` = 清空面板痕迹**（records 与 hub 课程目录一起消失）。
+- **被否决**：给 `p1c-x104` 写 curricula（trainer 会真的开 PPO 训练并抢队列）；
+  停掉 trainer（绕过表面问题，重启即复发）；借现有正式课程当 hub 根（同样与 PPO 抢队列、
+  且会被「把历史课全拉起来」的旧事故形态命中）。
+- **验证**：`nn-training/tests/remote/test_temp_submit_unit.py`（默认根/相对路径/argv 硬分隔符）、
+  `test_script_temp_submit_e2e.py`（真 hub + worker）、`tests/worker/test_loop_scheduler.py`
+  （`_` 跳过）、`dashboard/tests/course-metrics-read.test.ts`（课程发现排除 `_`）、
+  `server-api-temp-jobs.test.ts`（`state` 映射）；真机：6 job `pending`、面板 6 行 `queued`、
+  trainer 重启后 0 课、`_temp-jobs`/`p1c-x104` 均不出现在课程列表。
+- **落点**：`nn-training/remote/temp_submit.py`、`nn-training/trainer/loop_plan.py`、
+  `dashboard/src/core/paths.ts`、`dashboard/src/server/api/{courses,temp-jobs}.ts`、
+  `dashboard/src/stack/hub-admin.ts`、`dashboard/src/launch/cli.ts`、
+  `plan/temp-training-jobs.plan.md §4.6a`、`docs/nn/engineering.md`。
+
+## §2026-12-07-temp-job-pills-budget（临时任务 pill 进总览 + bundle gzip 预算 150→155KB）
+
+- **背景**：用户要求临时任务（`kind=script`）像训练课程一样在「总览」区以 pill 显示
+  **名称 + 状态**。数据源保持 `GET /api/temp-jobs`（records × hub `state`），5s 自刷。
+- **实测（app bundle gzip）**：当前 HEAD 源码在**未加 pill** 时已是 **153,687B**——旧
+  150KB 帽已被上一笔「临时任务面板」破掉 87B，只是那笔没重跑 `build.ts`；加 pill 后
+  **154,315B**（+628B）。
+- **决定**：
+  1. 新 `TempJobPills` 与 `TrainingPills` 同处顶栏总览行，复用 `.tc-tpills/.tc-tpill`
+     视觉；`--temp` 只加左侧分隔 + 不可点。
+  2. 去重：`PILL_DOT`（TrainingPills 导出）与 `TEMP_PILL_STATE_TEXT`/`TEMP_PANEL_TONE`
+     （面板与 pill 共用）——不为同一色板/状态词付两份字节。
+  3. bundle gzip 预算 **150 → 155KB**（留 ~4.3KB 余量；下一次触顶先考虑拆分/删减，
+     不再加码）。
+- **被否决**：`minify: true`（能省 ~30KB，但客户端错误堆栈失去可读符号——诊断价值
+  高于那点体积）；把临时任务并入 `/api/state`（5s 主快照每拍陪跑 fs + 最多 6 次 hub 探测）；
+  去掉 pill 的工具提示/排序来硬挤进 150KB（只省几十字节，仍破帽）。
+- **验证**：`bun dashboard/src/server/build.ts` 四份 bundle 全过（app 154,315B / gzip）；
+  dashboard typecheck + 全量测试绿；pill 映射（`--out` 末段命名、状态词、色调）有单测。
+- **落点**：`dashboard/src/web/app/panels/TempJobPills.tsx`、`temp-job-pill.ts`、
+  `TrainingPills.tsx`（导出 `PILL_DOT`）、`app.tsx`（总览 pill 行）、`theme.css`
+  （`.tc-tpills--temp` / `.tc-tpill--temp`）、`server/build.ts`（预算）。

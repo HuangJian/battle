@@ -58,6 +58,7 @@ import { runRunPythonAsyncModule } from '../run-python'
 import { launchEvalA } from '../eval-a-run'
 import { launchEvalBc } from '../eval-bc-run'
 import { isEpochMultChoice, isSamplingFmt } from '../../stack/specs'
+import { hubCancelJob } from '../../stack/hub-admin'
 import { ALL_COMPONENTS } from './component-meta'
 import { loadConfigSafe } from './config'
 import { actionCtx } from './courses'
@@ -253,6 +254,21 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
         const badJob = jobIdError(jobId)
         if (badJob) return errResp(badJob, 400)
         return okResp(await unfreezeJob(ctx.course, jobId))
+      }
+      case 'temp-job-cancel': {
+        // 临时任务（kind=script）的作废口（plan/temp-training-jobs §4.6）。语义照
+        // redo-ppo 裁决：hub 对在飞（已租出）的活回 409，这里把原话带回，不替它强杀。
+        const jobId = bodyStr(body, 'jobId')
+        const badJob = jobIdError(jobId)
+        if (badJob) return errResp(badJob, 400)
+        const cfg = loadConfigSafe()
+        return okResp(
+          await hubCancelJob(
+            String(cfg.rl?.remote_hub_url ?? ''),
+            String(cfg.rl?.remote_token ?? ''),
+            jobId,
+          ),
+        )
       }
       case 'smoke': {
         const key = bodyStr(body, 'component') as Component

@@ -60,6 +60,7 @@ from common.protocol import (
     CLAIM_TTL_SEC,
     FAIL_NAME,
     PRIORITY_HIGHEST,
+    PROGRESS_LIVENESS_KINDS,
     PUSH_WORKER_PREFIX,
     ROLE_ONLINE,
     role_of,
@@ -217,6 +218,8 @@ class LeaseBook:
         #: 认领闸要判「这份活是不是 replay」——manifest 在盘上，每拍每候选重读是白烧 IO。
         #: 失效点与 `_roles`/`_kinds` 同（`publish` 重发覆盖 manifest）。
         self._fmts: dict[str, str] = {}
+        #: 运行时需求缓存（2026-12-07）：script job 的 `manifest.requires`（torch/paddle）。
+        self._requires: dict[str, tuple[str, ...]] = {}
         self._role_lock = Lock()
         #: ★M5：`job_id -> 最近一次进度信号（`POST /jobs/{id}/epoch`）时刻`。
         #: 为什么 BC 要一条**独立于心跳**的活性信号：bc 作业是小时级长跑，心跳只证明
@@ -241,6 +244,7 @@ class LeaseBook:
             self._roles.pop(job_id, None)
             self._kinds.pop(job_id, None)
             self._fmts.pop(job_id, None)  # 同理由：新的 manifest 可能换了 corpus_fmt
+            self._requires.pop(job_id, None)
         self._last_progress.pop(job_id, None)
 
     def clear_backup(self, job_id: str) -> None:
@@ -272,7 +276,7 @@ class LeaseBook:
 
         ★M1b / Q5：**分支顺序定死**（别调换，「调换」就是把两条语义接错）：
 
-          ① `kind ∈ BOTH_ROLE_KINDS`（bc）⇒ **只豁免角色闸**（两种 worker 都能领 BC 作业；
+          ① `kind ∈ BOTH_ROLE_KINDS`（bc / script）⇒ **只豁免角色闸**（两种 worker 都能领）；
              「领后独占 / drain」住在租约面与 hub 层的跨课程腿上，不住这里）；
           ② `job_role != role` ⇒ `"role"`（归属不符）。
           ③ **课程 hold 闸所有 kind 都吃** ⇒ `"held:<worker>"`（有人接管这门课时，
@@ -335,7 +339,12 @@ class LeaseBook:
         # ★2026-11-28：把**同一个** `now` 交给锁（不再让锁自己再读一次钟）。
         # 两处锚差一次 `_clock()` + 一次落盘 IO，满载下能拉开毫秒级：租约先过期、锁后过期
         # ⇒ `e2e/test_hold_e2e` 的「超窗后换人重领」偶发被 `bc_exclusive` 拒（2026-11-28 门禁）。
-        self._bc_lock_touch(job_id, at=now)  # 课程级独占窗跟随 epoch 进度续命（落盘）
+        #
+        # ★2026-12-07：课程级独占锁**只属于进度锚定的 kind**（PROGRESS_LIVENESS_KINDS = bc）。
+        # 认领本身就会走 `note_job_progress`，所以这里不设闸的话，一份 script 的认领照样会
+        # 写出一把「课程级 BC 独占」锁——它没有课程键，等于凭空占住一门课（评审 P0 的同一根）。
+        if self.job_kind(job_id) in PROGRESS_LIVENESS_KINDS:
+            self._bc_lock_touch(job_id, at=now)  # 课程级独占窗跟随 epoch 进度续命（落盘）
 
     def job_progress_at(self, job_id: str) -> float:
         """最近一次进度锚（`epoch`）时刻；从未有过 ⇒ `0.0`（哨兵：`>` 才是真值）。"""
@@ -358,7 +367,8 @@ class LeaseBook:
         """本 worker 正「drain」的 BC 作业 job_id；无 ⇒ `""`（★M5/Q5 的判据源）。
 
         drain = **还在推进的 BC 作业**，三条合取：
-          · `kind ∈ BOTH_ROLE_KINDS`（只有双角色 kind 才谈得上 drain）；
+          · `kind ∈ PROGRESS_LIVENESS_KINDS`（只有进度锚定的 kind 才谈得上 drain——
+            `script` 虽然同样双角色，但它有心跳、不写课程锁，不参与 drain）；
           · 租约活（`_lease_state`，与池 / 认领闸同一把尺子）且持有人是它；
           · 进度新鲜（`job_progress_at` 在窗内）——**心跳不算**：一个卡死的 bc 不许把
             整台自主盘永久钉在 drain 上（与 hold 面同一条纪律）。
@@ -370,7 +380,7 @@ class LeaseBook:
             return ""
         now = self._clock()
         for jid in list(self._leases):
-            if self.job_kind(jid) not in BOTH_ROLE_KINDS:
+            if self.job_kind(jid) not in PROGRESS_LIVENESS_KINDS:
                 continue
             if self._lease_workers.get(jid, "") != wid:
                 continue
@@ -515,6 +525,22 @@ class LeaseBook:
             self._kinds[job_id] = kind
         return kind
 
+    def job_requires(self, job_id: str) -> tuple[str, ...]:
+        """script job 的运行时需求（`manifest.requires`；读不到/旧 job ⇒ 空 = 谁都能领）。"""
+        with self._role_lock:
+            cached = self._requires.get(job_id)
+        if cached is not None:
+            return cached
+        try:
+            man = json.loads((self._job_dir(job_id) / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ()
+        req = man.get("requires") if isinstance(man, dict) else None
+        out = tuple(str(x) for x in req) if isinstance(req, list) else ()
+        with self._role_lock:
+            self._requires[job_id] = out
+        return out
+
     def job_corpus_fmt(self, job_id: str) -> str:
         """job 的语料格式（`manifest.corpus_fmt`；读不到/旧 job ⇒ `"full"`）。
 
@@ -619,12 +645,17 @@ class LeaseBook:
         exp = self._leases.get(job_id)
         if exp is None:
             return LEASE_NONE  # 无租约（含 backup 副本：它只写 _last_heartbeat，从不写 _leases）
-        if self.job_kind(job_id) in BOTH_ROLE_KINDS:
+        if self.job_kind(job_id) in PROGRESS_LIVENESS_KINDS:
             # ★M5（Q5）：bc 判活**只认进度**（`POST /jobs/{id}/epoch`）——心跳（60s）只说明
             # 进程还在，不说明在推进，而 drain 闸与让出回收都挂在推进上。进度静默超窗 ⇒
             # 孤儿（= 让出）：与过期**同路回收**（stale 记录 + 毒包计数 + 账本事件），
             # 下一个 worker 顶上。代价（有意，plan §3-M5）：原 holder 可能仍在跑——最坏这份
             # BC 被别人重跑一遍，有界（它自己的回传还是会被首写锁定挡掉）。
+            #
+            # ★2026-12-07：这里换成 `PROGRESS_LIVENESS_KINDS`（= 只有 bc）。`script` 曾经
+            # 因为「也在 BOTH_ROLE_KINDS 里」混进这条分支，而一次性脚本全程不发 epoch ⇒
+            # 认领满 900s 就被判孤儿、被第二台节点重领重跑。它现在走下面的 TTL + 心跳档
+            # （执行器 `remote/script_job.py` 按 `BEAT_SEC` 打心跳）。
             #
             # ★2026-11-12（用户报障）：**进度闸排在 TTL 之前**。BC 腿从不发心跳
             # （`remote/worker.py` 的 bc 分叉早退，没有 `job_round` 的心跳线程）⇒ 只靠
@@ -720,11 +751,20 @@ class LeaseBook:
                 capabilities or ()
             ):
                 return False, "", "no_replay_corpus"
+            # 运行时能力闸（2026-12-07）：script 的 `requires`（torch/paddle）必须被
+            # claimer 自报的能力覆盖——否则 torch 脚本会被纯 Paddle 机领走、`import torch`
+            # 当场炸。旧 job 没有 requires ⇒ 空，行为不变。
+            requires = self.job_requires(job_id)
+            if requires:
+                missing = [r for r in requires if r not in set(capabilities or ())]
+                if missing:
+                    return False, "", f"missing_runtime:{','.join(missing)}"
             now = self._clock()
             if mode == CLAIM_MODE_BACKUP:
                 if self.job_kind(job_id) in BOTH_ROLE_KINDS:
-                    # ★M5（需求 7）：BC **不发备份副本**——它「领取后独占」，而备份那份
-                    # 不会有 epoch（进度只从开辟的那一份来），发出去只会多一个影子跑者。
+                    # ★M5（需求 7）：双角色 kind（bc / script）**不发备份副本**——它们都
+                    # 「领取后独占」：bc 的备份那份不会有 epoch（进度只从开辟的那一份来），
+                    # 一次性脚本的备份就是同一份活白跑第二遍。发出去只多一个影子跑者。
                     return False, "", "no_backup"
                 if self.sched._facts_locked(job_id)["landed"]:
                     # ★ 已结算（`result/` 或 `fail.json` 在盘）⇒ **不发备份副本**（2026-10-11）。
@@ -742,12 +782,14 @@ class LeaseBook:
                 self._backup_authorized.add(job_id)
                 self._last_heartbeat[job_id] = now  # 仅供观测（谁在跑）
                 return True, "", "backup"
-            if self.job_kind(job_id) in BOTH_ROLE_KINDS:
+            if self.job_kind(job_id) in PROGRESS_LIVENESS_KINDS:
                 # ★2026-11-12（二次报障）：课程级 BC 独占是「窗内谁也不行」——worker 名是
                 # `kaggle-t` 这类**按环境**的标签（两台同环境云机同名），把「worker_id 相等」
                 # 当原机重领会把第二台放进来（同名 ⇒ 闸形同虚设）。原机正在跑时本就不需要
                 # 重领；它若真重启，等窗口结束即可。持有者未知（`""`，epoch 重建的锁）同样挡。
                 # 闸放在 backup 分支**之后**：bc 的备份拒因必须是 `no_backup`（语义优先）。
+                # 判据是 `PROGRESS_LIVENESS_KINDS`（不是 BOTH_ROLE_KINDS）：课程锁只属于 BC，
+                # script 没有课程，它进这条分支会凭空占住别人的课（2026-12-07 评审 P0）。
                 held_owner, held_jid = self.bc_exclusive_owner()
                 if held_owner or held_jid:
                     return False, "", f"bc_exclusive:{held_owner or '?'}"
@@ -793,8 +835,10 @@ class LeaseBook:
                 self._stale_holders.pop(job_id, None)  # 有人接手了 ⇒ 避让记录使命结束
             self._last_heartbeat[job_id] = now
             self.note_job_progress(job_id, now)  # ★M5：领取即第一个进度锚（同 hold 口径）
-            if self.job_kind(job_id) in BOTH_ROLE_KINDS:
-                self._bc_lock_write(job_id, worker_id)  # 课程级独占落盘（重启不丢）
+            if self.job_kind(job_id) in PROGRESS_LIVENESS_KINDS:
+                # 课程级独占落盘（重启不丢）。只对进度锚定的 kind 写：script 没有课程键，
+                # 写进去等于让一次性脚本占住某门课的 BC 独占窗（2026-12-07 评审 P0）。
+                self._bc_lock_write(job_id, worker_id)
             self.sched._bump_epoch_locked()
             return True, token, "ok"
 
