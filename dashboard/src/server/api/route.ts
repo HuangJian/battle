@@ -61,6 +61,7 @@ import { isEpochMultChoice, isSamplingFmt } from '../../stack/specs'
 import { hubCancelJob } from '../../stack/hub-admin'
 import { ALL_COMPONENTS } from './component-meta'
 import { loadConfigSafe } from './config'
+import { setTempJobArchived } from './temp-jobs'
 import { actionCtx } from './courses'
 import { REPLAY_EXPORT_BUSY_KEY, REPLAY_EXPORT_MAX_GAMES, replayExportPaths } from './eval-games'
 
@@ -269,6 +270,26 @@ async function dispatchAction(action: string, body: PostBody): Promise<Response 
             jobId,
           ),
         )
+      }
+      case 'temp-job-archive': {
+        // 归档/恢复临时任务：**只写展示标记**（总览 pill 隐藏），不删记录、日志、产物。
+        // 不要和作废混：作废改 hub 队列事实，归档只改「操作员还看不看这一行」。
+        const jobId = bodyStr(body, 'jobId')
+        const badJob = jobIdError(jobId)
+        if (badJob) return errResp(badJob, 400)
+        const archived = body.archived !== false
+        try {
+          setTempJobArchived(jobId, archived)
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e)
+          return errResp(message, message.includes('不存在') ? 404 : 400)
+        }
+        return okResp({
+          ok: true,
+          message: archived
+            ? `[${jobId}] 已归档（仅从总览隐藏；记录/日志/产物保留，可在临时任务面板恢复）`
+            : `[${jobId}] 已恢复（重新显示在总览）`,
+        })
       }
       case 'smoke': {
         const key = bodyStr(body, 'component') as Component

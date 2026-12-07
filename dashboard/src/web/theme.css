@@ -2894,6 +2894,35 @@ a.tc-btn {
   border-color: var(--red);
   color: var(--red);
 }
+/* 归档：只从总览隐藏（非破坏，所以不跟作废共用红色 hover）。 */
+.tc-tpill__archive {
+  border: 1px solid var(--border);
+  background: none;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  padding: 3px 5px;
+  cursor: pointer;
+}
+.tc-tpill__archive:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tc-tpill__archive:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.tc-tpill__err {
+  color: var(--red);
+  font-size: var(--fs-xs);
+}
+/* 面板状态列：状态 + 「已归档」并列（归档行默认在面板里仍可见/可恢复）。 */
+.tc-tpj-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 
 /* 工具行（TrainingLoop 启动弹窗内） */
 .tc-line {

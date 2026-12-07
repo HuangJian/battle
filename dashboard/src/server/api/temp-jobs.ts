@@ -12,7 +12,7 @@
  *  `rl.remote_hub_url`/`remote_token` 打 `/admin/cancel-job`。
  */
 
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   hubCandidates,
@@ -138,6 +138,32 @@ export interface ScannedTempRecord {
   argv?: unknown
   timeout_sec?: unknown
   result: TempJobResultMeta | null
+  /** 归档时刻（`<jid>/archived.json`）；未归档为 null。 */
+  archivedAt: number | null
+}
+
+/** 归档/恢复一个临时任务（**只写展示标记**；不删记录、日志、产物）。
+ *
+ *  `archived = true` 写 `<jid>/archived.json`，总览 pill 据此隐藏；`false` 删标记。
+ *  记录不存在 ⇒ 抛（路由翻 404），防止对任意 jid 造标记。 */
+export function setTempJobArchived(
+  jid: string,
+  archived: boolean,
+  dir: string = TEMP_JOBS_DIR,
+): number | null {
+  if (!JID_RE.test(jid)) throw new Error(`坏 jid: ${jid}`)
+  const rec = readJsonFile(path.join(dir, `${jid}.json`))
+  if (!rec || rec.jid !== jid) throw new Error(`临时任务不存在: ${jid}`)
+  const d = path.join(dir, jid)
+  const marker = path.join(d, 'archived.json')
+  if (!archived) {
+    rmSync(marker, { force: true })
+    return null
+  }
+  mkdirSync(d, { recursive: true })
+  const at = Math.floor(Date.now() / 1000)
+  writeFileSync(marker, JSON.stringify({ jid, archived_at: at }), 'utf8')
+  return at
 }
 
 /** 扫本地提交记录（纯 IO，目录可注入便于单测；坏记录跳过而不是抛）。 */
@@ -155,6 +181,11 @@ export function scanTempJobRecords(dir: string = TEMP_JOBS_DIR): ScannedTempReco
     const jid = name.replace(/\.json$/, '')
     const rec = readJsonFile(path.join(dir, name))
     if (!rec || rec.jid !== jid) continue // 文件名与内容不自洽 ⇒ 不当数据
+    const marker = readJsonFile(path.join(dir, jid, 'archived.json'))
+    const archivedAt =
+      typeof marker?.archived_at === 'number' && Number.isFinite(marker.archived_at)
+        ? marker.archived_at
+        : null
     out.push({
       jid,
       ts: rec.ts,
@@ -163,6 +194,7 @@ export function scanTempJobRecords(dir: string = TEMP_JOBS_DIR): ScannedTempReco
       timeout_sec: rec.timeout_sec,
       // result.json 是**wire 形状**（python 侧写的 snake_case）；视图内部统一 camelCase。
       result: normalizeWireResult(readJsonFile(path.join(dir, jid, 'result.json'))),
+      archivedAt,
     })
   }
   return out

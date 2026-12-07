@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { buildRouteTable, CONSOLE_ROUTES, type RouteHandlers } from '../src/server/route-table'
@@ -16,10 +16,12 @@ import {
   buildTempJobLogView,
   fillMissingResultMetas,
   scanTempJobRecords,
+  setTempJobArchived,
 } from '../src/server/api'
 import { hubStatusToTempState, summarizeTempJobRow } from '../src/web/view'
 import {
   TEMP_PILL_STATE_TEXT,
+  tempPillArchivable,
   tempPillLabel,
   tempPillTone,
 } from '../src/web/app/panels/temp-job-pill'
@@ -99,6 +101,20 @@ describe('summarizeTempJobRow', () => {
     expect(failed.state).toBe('failed')
   })
 
+  it('归档标记进视图；未归档行 archived=false', () => {
+    const base = {
+      jid: JID,
+      script: 'x',
+      argv: [],
+      result: { exitCode: 0 },
+      hubStatus: null,
+    }
+    expect(summarizeTempJobRow(base).archived).toBe(false)
+    const row = summarizeTempJobRow({ ...base, archivedAt: 1_700_000_000 })
+    expect(row.archived).toBe(true)
+    expect(row.archivedAt).toBe(1_700_000_000)
+  })
+
   it('无结果时状态来自 hub；hub 也没答 ⇒ unknown（不编状态）', () => {
     expect(
       summarizeTempJobRow({ jid: JID, script: 'x', argv: [], result: null, hubStatus: 'leased' })
@@ -146,6 +162,15 @@ describe('临时任务 pill（总览区，2026-12-07 用户口径）', () => {
     ).toBe('ffffffff')
   })
 
+  it('只有终态能归档：排队/运行中不给归档键', () => {
+    expect(tempPillArchivable('done')).toBe(true)
+    expect(tempPillArchivable('failed')).toBe(true)
+    expect(tempPillArchivable('cancelled')).toBe(true)
+    expect(tempPillArchivable('queued')).toBe(false)
+    expect(tempPillArchivable('running')).toBe(false)
+    expect(tempPillArchivable('unknown')).toBe(false)
+  })
+
   it('状态词与色调：排队=黄、运行/完成=绿、失败=红、其余灰', () => {
     expect(TEMP_PILL_STATE_TEXT.queued).toBe('排队中')
     expect(TEMP_PILL_STATE_TEXT.running).toBe('运行中')
@@ -155,6 +180,35 @@ describe('临时任务 pill（总览区，2026-12-07 用户口径）', () => {
     expect(tempPillTone('failed')).toBe('r')
     expect(tempPillTone('cancelled')).toBe('gray')
     expect(tempPillTone('unknown')).toBe('gray')
+  })
+})
+
+describe('setTempJobArchived（归档只写展示标记）', () => {
+  it('归档写 marker，scan 读出；恢复删 marker，result/log 原样保留', () => {
+    const dir = fixtureDir()
+    writeRecord(dir, { jid: JID, ts: 1, script: 'x', argv: [] })
+    mkdirSync(path.join(dir, JID))
+    writeFileSync(path.join(dir, JID, 'result.json'), JSON.stringify({ exit_code: 0 }), 'utf8')
+    writeFileSync(path.join(dir, JID, 'log.txt'), 'keep me', 'utf8')
+
+    const at = setTempJobArchived(JID, true, dir)
+    expect(at).toBeNumber()
+    expect(scanTempJobRecords(dir)[0]?.archivedAt).toBe(at)
+    expect(summarizeTempJobRow({ ...scanTempJobRecords(dir)[0]!, hubStatus: null }).archived).toBe(
+      true,
+    )
+
+    setTempJobArchived(JID, false, dir)
+    expect(scanTempJobRecords(dir)[0]?.archivedAt).toBeNull()
+    expect(existsSync(path.join(dir, JID, 'result.json'))).toBe(true)
+    expect(existsSync(path.join(dir, JID, 'log.txt'))).toBe(true)
+  })
+
+  it('不存在/坏 jid 直接拒绝，不造孤儿标记', () => {
+    const dir = fixtureDir()
+    expect(() => setTempJobArchived(JID, true, dir)).toThrow('不存在')
+    expect(() => setTempJobArchived('bad', true, dir)).toThrow('坏 jid')
+    expect(existsSync(path.join(dir, JID, 'archived.json'))).toBe(false)
   })
 })
 
@@ -211,6 +265,16 @@ describe('fillMissingResultMetas（hub done 但 exit≠0，2026-12-07）', () =>
       },
     )
     expect(calls).toEqual([])
+  })
+})
+
+describe('temp-job-archive 动作', () => {
+  it('坏 jid 400；记录不存在 404（不写孤儿归档标记）', async () => {
+    const { routeAction } = await import('../src/server/api/route')
+    const bad = await routeAction('temp-job-archive', { jobId: 'bad' })
+    expect(bad?.status).toBe(400)
+    const missing = await routeAction('temp-job-archive', { jobId: '0123456789abcdef' })
+    expect(missing?.status).toBe(404)
   })
 })
 
