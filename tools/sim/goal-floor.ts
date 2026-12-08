@@ -20,6 +20,7 @@ import { CELL } from '../../src/constants'
 import { genId } from '../../src/game/World'
 import {
   GoalController,
+  GOAL_DEFEND,
   GOAL_NAVIGATE,
   GOAL_PICKUP,
   type GoalTokenLike,
@@ -27,7 +28,7 @@ import {
 import { findPath } from '../../src/utils/pathfind'
 import { isPassable } from '../../src/utils/grid-search'
 import { ObsEncoder } from '../../src/nn/obs-encoder'
-import { matchKeyOf } from '../../src/nn/goal-set'
+import { GOAL_SLOTS, matchKeyOf } from '../../src/nn/goal-set'
 import { PolicyV6Input } from '../../src/nn/policy-v6-input'
 
 import type { Tank } from '../../src/types'
@@ -37,8 +38,20 @@ import { join } from 'node:path'
 
 const N = 25
 
-/** canonical 序：DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD（与 `goal-controller.ts` 同源）。 */
-const CANON_RANK: Record<number, number> = { 1: 0, 3: 1, 2: 2, 4: 3, 5: 4, 6: 5 }
+/** canonical 序：DEFEND > PICKUP > SHOOT > HUNT > ATTACK > CARVE > NAVIGATE > HOLD（与 `goal-controller.ts` 同源）。 */
+const CANON_RANK: Record<number, number> = { 1: 0, 3: 1, 7: 2, 8: 3, 2: 4, 4: 5, 5: 6, 6: 7 }
+/** GoalController 的 type 名（直方图用；索引 = type 数值）。 */
+const GOAL_TYPE_NAMES = [
+  'NONE',
+  'DEFEND',
+  'ATTACK',
+  'PICKUP',
+  'CARVE',
+  'NAVIGATE',
+  'HOLD',
+  'SHOOT',
+  'HUNT',
+]
 
 interface PredictedGoal {
   type: number
@@ -60,6 +73,8 @@ interface InjectedGoal extends PredictedGoal {
   enemyCell: number | null
   /** A1：`packMatchKey(tier, bonus, cell26)`；空间目标 / 槽指针指空 = undefined。 */
   matchKey?: number
+  /** 目标持久化：模型这次没再给时，剩下的 TTL（拍）。只在决策点结算。 */
+  ttlLeft?: number
 }
 
 interface PredictReport {
@@ -71,18 +86,33 @@ interface PredictReport {
   expired: number
   superseded: number
   pending: number
-  /** 与 §3b 单目标臂可直接比较的口径：第一次注入的首目标是否完成。 */
+  /** 与 §3b 单目标臂可直接比较的口径：第一次注入的首目标是否完成（到达/命中/击杀）。 */
   firstGoalCompleted: boolean
+  /** 首目标按「目标」归因：被 30 拍重注入顶掉后，它的敌人后来被命中/击杀仍算。 */
+  firstGoalHit: boolean
+  firstGoalKilled: boolean
   fallbackRounds: number
+  /** OOD 空场注入次数（obs ch7..16 全零；P1d 训练分布外 ⇒ 模型返回空集）。 */
+  oodInjections: number
   slotInjected: number[]
+  /** 控制器命中跟踪目标的次数（现阶段 SHOOT/HUNT 的完成判据；击杀另计）。 */
+  hits: number
   slotCompleted: number[]
+  /** 注入目标的 GoalController type 直方图（0..8；用来确认集合只含 gated 类型）。 */
+  typeInjected: number[]
+  /** 注入目标的 P1d 原始类名直方图（PICKUP/.../HUNT；确认没有 NAVIGATE/CARVE）。 */
+  rawTypeInjected: Record<string, number>
   entityTargets: number
   entityDrift: number
   /** A1：实体目标正在被跟踪的总拍数。 */
   /** 槽指针指空（模型给的 slot 上没有敌人）：不入集合，不算失配也不算不可达。 */
   noTarget: number
+  /** 持久化命中次数：一个未完成目标在模型新集合里缺席后又被保留一轮。 */
+  persisted: number
+  /** 持久化后仍在 TTL 内完成的目标数（= 持久化真正赚到的完成数）。 */
+  ttlCompleted: number
   entityTicks: number
-  /** A1：其中「驾驶格偏离被跟踪敌人 > 1 格」的拍数（重锚前这个比例就是旧行为的失败率）。 */
+  /** A1：其中跟踪目标丢失（id 解析不到/已死）的拍数；HUNT 站位后不再拿驾驶格比距离。 */
   entityStaleTicks: number
   /** A1：valid=0 弹槽的目标数（敌人活着但认不出）。 */
   invalid: number
@@ -199,7 +229,7 @@ class Predictor {
   async predict(
     encoder: ObsEncoder,
     world: World,
-  ): Promise<{ goals: PredictedGoal[]; fallback: boolean; heatMargin: number }> {
+  ): Promise<{ goals: PredictedGoal[]; fallback: boolean; heatMargin: number; ood: boolean }> {
     const f32 = (a: Float32Array): string =>
       Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
     const u8 = (a: Uint8Array): string => Buffer.from(a).toString('base64')
@@ -227,6 +257,8 @@ class Predictor {
       }[]
       fallback?: boolean
       heat_margin?: number
+      /** P1d 训练分布外的空场（obs ch7..16 全零）⇒ goals 必为空。 */
+      ood?: boolean
       error?: string
     }
     if (out.error) throw new Error(`predictor: ${out.error}`)
@@ -242,6 +274,7 @@ class Predictor {
       goals: normalizeGoals(goals),
       fallback: out.fallback === true,
       heatMargin: out.heat_margin ?? 0,
+      ood: out.ood === true,
     }
   }
 
@@ -276,6 +309,18 @@ function enemySlotList(world: World): Tank[] {
   return out.slice(0, 4)
 }
 
+/**
+ * C8 复合误差诊断的污染规格（`--c8 <kind> --c8-arg N`）。
+ * 只污染注入副本，成功标准始终是「到达原正确格」。
+ */
+function c8Spec(argv: string[]): { kind: string; arg: number } | null {
+  const i = argv.indexOf('--c8')
+  if (i < 0) return null
+  const kind = argv[i + 1] ?? ''
+  if (!['shift', 'type', 'empty', 'deadline'].includes(kind)) return null
+  return { kind, arg: Math.max(0, Math.floor(argNum(argv, '--c8-arg', 0))) }
+}
+
 /** 集合规范化：canonical 序（稳定）+ 截前 4 个（`GOAL_SLOTS`），与控制器内部排序逐字一致。 */
 function normalizeGoals(goals: PredictedGoal[]): PredictedGoal[] {
   const rank = (t: number): number => CANON_RANK[t] ?? 9
@@ -286,8 +331,11 @@ function normalizeGoals(goals: PredictedGoal[]): PredictedGoal[] {
 }
 
 function predictDegenerate(uniquePerEpisode: number[], marginMean: number | null): boolean {
-  if (uniquePerEpisode.length === 0) return false
-  const maxUnique = Math.max(...uniquePerEpisode)
+  // 空集（OOD 空场 / 模型明确不给目标）不是「退化」：没有目标就没有格子可数。
+  // OOD 单独由 `oodInjections` 报；这里只判「给过目标但目标格几乎不变」。
+  const withGoals = uniquePerEpisode.filter((n) => n > 0)
+  if (withGoals.length === 0) return false
+  const maxUnique = Math.max(...withGoals)
   return maxUnique <= 2 || (marginMean !== null && marginMean < 0.5)
 }
 
@@ -365,13 +413,34 @@ async function runEpisode(
   }
   // A/B 开关：`--no-a1` 关掉实体重锚（目标格冻结在注入时那一刻 = 旧行为）。
   const noA1 = process.argv.includes('--no-a1')
+  // **C8 复合误差诊断**：对 oracle 目标做可控污染，主判仍是「到达原正确格」。
+  //   shift  偏格：目标格向右移 N 格（越界则向左）
+  //   type   换类：目标类型换成 --c8-arg（1=DEFEND / 4=CARVE）
+  //   empty  空集：模型什么都不输出 ⇒ 执行器 HOLD
+  //   deadline 过期：注入后 remainingTicks=N 拍就弹槽
+  const c8 = c8Spec(process.argv.slice(2))
+  // 目标持久化 TTL（0 = 旧行为）；只在预测臂有意义。
+  const goalTtl = Math.max(0, Math.floor(argNum(process.argv.slice(2), '--goal-ttl', 0)))
+  const goalTtlTail = process.argv.includes('--goal-ttl-tail')
   const controller = new GoalController(world, { replanEvery: 10000, a1: !noA1 })
   const sim = new Simulation(world, controller)
-  const goals: GoalTokenLike[] = [
-    { type: pickupGoals ? GOAL_PICKUP : GOAL_NAVIGATE, targetKind: 1, cell: goalCell },
-  ]
+  const baseType = pickupGoals ? GOAL_PICKUP : GOAL_NAVIGATE
+  /** 原正确的目标集（oracle）；C8 只污染注入副本，主判仍用它。 */
+  const goals: GoalTokenLike[] = [{ type: baseType, targetKind: 1, cell: goalCell }]
+  const injectGoals: GoalTokenLike[] = (() => {
+    if (!c8) return goals
+    if (c8.kind === 'empty') return []
+    if (c8.kind === 'type') return [{ ...goals[0]!, type: c8.arg || GOAL_DEFEND }]
+    if (c8.kind === 'shift') {
+      const col = goalCell % N
+      const row = (goalCell / N) | 0
+      const nc = col + c8.arg <= N - 1 ? col + c8.arg : Math.max(0, col - c8.arg)
+      return [{ ...goals[0]!, cell: row * N + nc }]
+    }
+    return goals // deadline：格子不变，只改存活预算
+  })()
   // 预测臂不用采样目标：第一拍就用预测集合，避免头 30 拍追一个无关的随机格。
-  if (!predictor) controller.setGoals(goals)
+  if (!predictor) controller.setGoals(injectGoals, c8?.kind === 'deadline' ? c8.arg : 0)
 
   const debug = process.argv.includes('--debug')
   const encoder = new ObsEncoder()
@@ -387,12 +456,20 @@ async function runEpisode(
         superseded: 0,
         pending: 0,
         firstGoalCompleted: false,
+        firstGoalHit: false,
+        firstGoalKilled: false,
         fallbackRounds: 0,
+        oodInjections: 0,
         slotInjected: [0, 0, 0, 0],
+        hits: 0,
         slotCompleted: [0, 0, 0, 0],
+        typeInjected: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+        rawTypeInjected: {},
         entityTargets: 0,
         entityDrift: 0,
         noTarget: 0,
+        persisted: 0,
+        ttlCompleted: 0,
         entityTicks: 0,
         entityStaleTicks: 0,
         invalid: 0,
@@ -410,6 +487,11 @@ async function runEpisode(
   let curGoals: InjectedGoal[] = []
   /** 第一次注入的首目标：判「与 §3b 单目标口径可比的首目标完成率」。 */
   let firstGoal: InjectedGoal | null = null
+  /** 首目标按目标归因（30 拍重注入后仍能判断它后来有没有被命中/击杀）。 */
+  let firstGoalEnemyId: number | null = null
+  let firstGoalHp0 = 0
+  let firstGoalHit = false
+  let firstGoalKilled = false
   /** 统计快照：把相对快照的弹槽增量归到具体目标上。 */
   let snapStats = {
     switches: 0,
@@ -442,6 +524,7 @@ async function runEpisode(
     if (!predictReport) return
     if (status === 'completed') {
       predictReport.completed += 1
+      if (g.ttlLeft !== undefined) predictReport.ttlCompleted += 1
       const idx = curGoals.indexOf(g)
       if (idx >= 0 && idx < 4) predictReport.slotCompleted[idx] += 1
     } else if (status === 'unreachable') predictReport.unreachable += 1
@@ -503,6 +586,16 @@ async function runEpisode(
   for (; t < ticks; t++) {
     sim.tick()
     controller.endFrame()
+    // 首目标按「目标」归因：被重注入顶掉后，它的敌人后来被命中/击杀仍算首目标命中。
+    if (firstGoalEnemyId !== null && !firstGoalHit) {
+      const e = world.allTanks.find((tk) => tk.id === firstGoalEnemyId)
+      if (!e || !e.alive) {
+        firstGoalHit = true
+        firstGoalKilled = true
+      } else if (e.hp < firstGoalHp0) {
+        firstGoalHit = true
+      }
+    }
     if (predictor && predictReport && t % predictor.every === 0) {
       reconcile()
       encoder.encode(world)
@@ -548,8 +641,30 @@ async function runEpisode(
           }
         })
         .filter((g): g is InjectedGoal => g !== null)
-      // 没被续用的旧目标：被这次新集合顶掉（诚实入账，不算完成）。
-      for (const g of prevPending) if (!used.has(g)) settle(g, 'superseded')
+      // **目标持久化（TTL）**：模型这次没再给、但还没完成的旧目标，不立刻判被顶掉，
+      // 而是留在集合里直到完成 / 失效 / TTL 用尽。TTL 只在决策点结算（semi-MDP 语义：
+      // 集合沿用到下一个决策点，中途不改），所以这里是「每轮扣一个 predictEvery」。
+      const kept: InjectedGoal[] = []
+      for (const p of prevPending) {
+        if (used.has(p)) continue
+        if (goalTtl <= 0) {
+          settle(p, 'superseded')
+          continue
+        }
+        const left = (p.ttlLeft ?? goalTtl) - (p.ttlLeft === undefined ? 0 : predictor.every)
+        if (left <= 0) {
+          settle(p, 'superseded')
+          continue
+        }
+        p.ttlLeft = left
+        kept.push(p)
+        predictReport.persisted += 1
+      }
+      // 保留目标的排序：`--goal-ttl-tail` = 排在模型新集合之后（只记账、不改执行优先级）；
+      // 缺省排在前（canonical 同排名时它先执行，真持久化）。
+      const merged = goalTtlTail ? [...curGoals, ...kept] : [...kept, ...curGoals]
+      for (const g of merged.slice(GOAL_SLOTS)) if (g.status === 'pending') settle(g, 'superseded')
+      curGoals = merged.slice(0, GOAL_SLOTS)
       if (debug) {
         let nz = 0
         for (let i = 0; i < encoder.obs.length; i++) if (encoder.obs[i] !== 0) nz += 1
@@ -567,13 +682,29 @@ async function runEpisode(
       for (const g of curGoals) seen.add(g.cell)
       for (const c of seen)
         if (!predictReport.uniqueCells.includes(c)) predictReport.uniqueCells.push(c)
-      predictReport.heatMargins.push(out.heatMargin)
+      predictReport.heatMargins.push(out.ood ? Number.NaN : out.heatMargin)
       predictReport.injections += 1
       predictReport.setSizes.push(curGoals.length)
-      predictReport.injected += curGoals.length
+      // 只统计模型实际给出的槽次（保留的旧目标不算新目标，否则完成率分母被持久化虚高）。
+      predictReport.injected += curGoals.length - kept.length
+      for (const g of curGoals) {
+        predictReport.typeInjected[g.type] = (predictReport.typeInjected[g.type] ?? 0) + 1
+        predictReport.rawTypeInjected[g.rawType] =
+          (predictReport.rawTypeInjected[g.rawType] ?? 0) + 1
+      }
+      if (out.ood) predictReport.oodInjections += 1
       if (out.fallback) predictReport.fallbackRounds += 1
       for (let i = 0; i < curGoals.length && i < 4; i++) predictReport.slotInjected[i] += 1
-      if (!firstGoal && curGoals[0]) firstGoal = curGoals[0]
+      if (!firstGoal && curGoals[0]) {
+        firstGoal = curGoals[0]
+        if (firstGoal.enemyId !== null) {
+          const e = world.allTanks.find((t) => t.id === firstGoal!.enemyId)
+          if (e) {
+            firstGoalEnemyId = e.id
+            firstGoalHp0 = e.hp
+          }
+        }
+      }
       predictedFirstType = curGoals[0]?.type ?? null
       if (curGoals[0]) {
         const gc0 = curGoals[0].cell % N
@@ -627,23 +758,22 @@ async function runEpisode(
     }
     if (predictor) {
       reconcile()
-      // A1 读数：实体目标的「驾驶格 vs 被跟踪敌人当前格」偏离（重锚后应≈ 0）。
+      // A1 读数：跟踪目标是否还在（HUNT 会去站位，驾驶格不再等于敌人格，故不比距离）。
       if (predictReport && controller.activeGoal?.targetKind === 2) {
         predictReport.entityTicks += 1
         const tracked = controller.trackedEnemyId
         const enemy = tracked !== null ? world.allTanks.find((t) => t.id === tracked) : undefined
-        const goal = controller.activeGoalCell
-        if (!enemy || !goal) {
-          predictReport.entityStaleTicks += 1
-        } else {
-          const dc = Math.abs(((enemy.x / CELL) | 0) - goal.col)
-          const dr = Math.abs(((enemy.y / CELL) | 0) - goal.row)
-          if (dc + dr > 1) predictReport.entityStaleTicks += 1
-        }
+        if (!enemy || !enemy.alive) predictReport.entityStaleTicks += 1
       }
     } else if (pickupGoals) {
       const stillThere = world.powerUps.some((pu) => pu.id === pickupId && pu.alive)
       if (!stillThere) {
+        reason = 'complete'
+        break
+      }
+    } else if (c8) {
+      // C8：只有到达**原正确格**才算完成；到达被污染的格不算（否则污染越狠分越高）。
+      if (gc >= c && gc <= c + 1 && gr >= r && gr <= r + 1) {
         reason = 'complete'
         break
       }
@@ -654,7 +784,11 @@ async function runEpisode(
   }
   if (predictReport) {
     for (const g of curGoals) if (g.status === 'pending') predictReport.pending += 1
-    predictReport.firstGoalCompleted = firstGoal?.status === 'completed'
+    predictReport.firstGoalCompleted =
+      firstGoal?.status === 'completed' || firstGoal?.status === 'targetGone' || firstGoalHit
+    predictReport.firstGoalHit = firstGoalHit
+    predictReport.firstGoalKilled = firstGoalKilled
+    predictReport.hits = controller.stats.hits
     // A1 的执行器侧计数（控制器内部不变式，直接抄）。
     predictReport.reanchors = controller.stats.reanchors
     predictReport.mismatches = controller.stats.mismatches
@@ -825,6 +959,9 @@ async function main(): Promise<void> {
   })()
 
   const predictEvery = Math.max(1, Math.floor(argNum(argv, '--predict-every', 30)))
+  // 目标持久化：未完成目标在模型新集合里缺席后还能活多少拍（0 = 旧行为，立刻判被顶掉）。
+  const goalTtl = Math.max(0, Math.floor(argNum(argv, '--goal-ttl', 0)))
+  const goalTtlTail = argv.includes('--goal-ttl-tail')
   const flatArg = (() => {
     const i = argv.indexOf('--policy-flat')
     return i >= 0 ? (argv[i + 1] ?? '') : ''
@@ -905,11 +1042,21 @@ async function main(): Promise<void> {
         // 新目标 = 注入槽次 − 续用槽次；完成率的分母用它，避免长目标被重注入摊薄。
         const newGoals = injected - carried
         const completed = predSum((p) => p.completed)
+        // plan §5.3：goal completion = 已到达目标格 / 拾取成功 / **目标消失（被打死）**。
+        // targetGone 单列在弹槽桶里（不变式用），但完成率必须把它算进去。
+        const killed = predSum((p) => p.targetGone)
         // 已结算 = 完成 + 不可达 + 超时 + 被顶掉（pending 不算，局终未结算单列）。
         const closed = predSum(
           (p) => p.completed + p.unreachable + p.expired + p.invalid + p.targetGone + p.superseded,
         )
         const multi = preds.reduce((a, p) => a + p.setSizes.filter((s) => s > 1).length, 0)
+        const typeInjected = GOAL_TYPE_NAMES.map((_, i) => predSum((p) => p.typeInjected[i] ?? 0))
+        const rawTypeInjected: Record<string, number> = {}
+        for (const p of preds) {
+          for (const [k, v] of Object.entries(p.rawTypeInjected)) {
+            rawTypeInjected[k] = (rawTypeInjected[k] ?? 0) + v
+          }
+        }
         return {
           episodes: preds.length,
           injections,
@@ -917,18 +1064,26 @@ async function main(): Promise<void> {
           carried,
           newGoals,
           completed,
+          killed,
           unreachable: predSum((p) => p.unreachable),
           expired: predSum((p) => p.expired),
           superseded: predSum((p) => p.superseded),
           pending: predSum((p) => p.pending),
+          hits: predSum((p) => p.hits),
           completionRate: newGoals > 0 ? completed / newGoals : 0,
-          completionOfClosed: closed > 0 ? completed / closed : 0,
+          completionInclKillRate: newGoals > 0 ? (completed + killed) / newGoals : 0,
+          completionOfClosed: closed > 0 ? (completed + killed) / closed : 0,
           avgSetSize: injections > 0 ? injected / injections : 0,
           multiInjectionRate: injections > 0 ? multi / injections : 0,
           firstGoalCompletionRate: completion,
+          firstGoalHits: predSum((p) => (p.firstGoalHit ? 1 : 0)),
+          firstGoalKills: predSum((p) => (p.firstGoalKilled ? 1 : 0)),
           fallbackRate: injections > 0 ? predSum((p) => p.fallbackRounds) / injections : 0,
+          oodInjections: predSum((p) => p.oodInjections),
           slotInjected: [0, 1, 2, 3].map((i) => predSum((p) => p.slotInjected[i] ?? 0)),
           slotCompleted: [0, 1, 2, 3].map((i) => predSum((p) => p.slotCompleted[i] ?? 0)),
+          typeInjected,
+          rawTypeInjected,
           entityTargets: predSum((p) => p.entityTargets),
           entityDrift: predSum((p) => p.entityDrift),
           entityTicks: predSum((p) => p.entityTicks),
@@ -936,6 +1091,10 @@ async function main(): Promise<void> {
           invalid: predSum((p) => p.invalid),
           targetGone: predSum((p) => p.targetGone),
           noTarget: predSum((p) => p.noTarget),
+          persisted: predSum((p) => p.persisted),
+          ttlCompleted: predSum((p) => p.ttlCompleted),
+          goalTtl,
+          goalTtlTail,
           reanchors: predSum((p) => p.reanchors),
           mismatches: predSum((p) => p.mismatches),
           idSwitches: predSum((p) => p.idSwitches),
@@ -953,6 +1112,15 @@ async function main(): Promise<void> {
   const marginMean = marginVals.length
     ? marginVals.reduce((a, b) => a + b, 0) / marginVals.length
     : null
+  const episodesWithGoals = results.filter((r) => r.predict?.setSizes.some((s) => s > 0)).length
+  const noGoalEpisodes = preds.length - episodesWithGoals
+  const oodInjections = predAgg?.oodInjections ?? 0
+  const allOod = predAgg !== null && predAgg.injections > 0 && oodInjections === predAgg.injections
+  const noGoal = predAgg !== null && preds.length > 0 && episodesWithGoals === 0 && !allOod
+  const degenerate = predictDegenerate(
+    results.map((r) => r.predUniqueCells ?? 0),
+    marginMean,
+  )
   const report = {
     generatedAt: new Date().toISOString(),
     panel: {
@@ -965,6 +1133,10 @@ async function main(): Promise<void> {
       pickupGoals,
       predictor: predictorArg,
       predictEvery,
+      goalTtl,
+      goalTtlTail: argv.includes('--goal-ttl-tail'),
+      c8: c8Spec(argv)?.kind ?? null,
+      c8Arg: c8Spec(argv)?.arg ?? 0,
       a1: !argv.includes('--no-a1'),
     },
     episodes: attempted,
@@ -987,10 +1159,12 @@ async function main(): Promise<void> {
     degeneracy: {
       uniqueCellsPerEpisode: [...new Set(results.map((r) => r.predUniqueCells ?? -1))],
       heatMarginMean: marginMean,
-      degenerate: predictDegenerate(
-        results.map((r) => r.predUniqueCells ?? 0),
-        marginMean,
-      ),
+      episodesWithGoals,
+      noGoalEpisodes,
+      oodInjections,
+      ood: allOod,
+      noGoal,
+      degenerate,
     },
     perStage: [...stageStats.entries()].map(([stage, v]) => ({ stage, ...v })),
     results,
@@ -1008,14 +1182,22 @@ async function main(): Promise<void> {
     `- 完成局到达拍数：均值 ${report.ticksToDone.mean ?? '—'} / 最慢 ${report.ticksToDone.max ?? '—'}`,
     ...(predictor
       ? [
-          ...(predictDegenerate(
-            results.map((r) => r.predUniqueCells ?? 0),
-            marginMean,
-          )
+          ...(allOod
             ? [
-                `- ⚠ **预测退化（读数作废）**：每局不同目标格数 ${JSON.stringify(report.degeneracy.uniqueCellsPerEpisode)}、heat margin 均值 ${marginMean?.toFixed(3) ?? '—'} —— 模型恒指同一格（实测 cell=0），下面的 completion 只等于「走到那个固定角」。`,
+                `- ⚠ **输入 OOD（预测臂空场）**：${oodInjections}/${predAgg?.injections ?? 0} 次注入的 obs ch7..16 全零；人类 x104 语料仅 3/223,257 帧。模型按设计返回空集，此臂**不是模型目标判断读数**；模型测试请加 \`--enemies\`。`,
               ]
             : []),
+          ...(noGoal
+            ? [
+                `- ⚠ **模型未给出任何目标**：空集局 ${noGoalEpisodes}/${preds.length}；0% 不是目标格读数，先查输入分布/阈值（合成状态也可能是 OOD）。`,
+              ]
+            : []),
+          ...(!allOod && degenerate
+            ? [
+                `- ⚠ **预测退化（读数作废）**：每局不同目标格数 ${JSON.stringify(report.degeneracy.uniqueCellsPerEpisode)}、heat margin 均值 ${marginMean?.toFixed(3) ?? '—'} —— 给了目标但几乎不变，下面的 completion 不能当结论。`,
+              ]
+            : []),
+          `- OOD 注入：${oodInjections}/${predAgg?.injections ?? 0}；有目标局 ${episodesWithGoals}/${preds.length}（空集局 ${noGoalEpisodes}）`,
           `- 预测目标距玩家均值：${distMean?.toFixed(2) ?? '—'} 格（<6 格算短目标，易虚高）`,
           `- **非平凡目标（≥6 格）completion：${nontrivial.length ? ((nontrivialDone / nontrivial.length) * 100).toFixed(1) : '—'}%**（${nontrivialDone}/${nontrivial.length}）`,
         ]
@@ -1026,14 +1208,25 @@ async function main(): Promise<void> {
           '## 多目标集合（预测臂）',
           '',
           `- 注入 ${predAgg.injections} 次 / 槽次 ${predAgg.injected}（其中续用 ${predAgg.carried}）⇒ 新目标 **${predAgg.newGoals}**；平均集合 **${predAgg.avgSetSize.toFixed(2)}** 个，多目标注入占比 **${(predAgg.multiInjectionRate * 100).toFixed(1)}%**`,
-          `- **集合内 goal completion：${(predAgg.completionRate * 100).toFixed(1)}%**（${predAgg.completed}/${predAgg.newGoals}，口径=新目标）；只看已结算 ${(predAgg.completionOfClosed * 100).toFixed(1)}%`,
+          `- 目标类型直方图（GoalToken）：${predAgg.typeInjected.map((n, i) => `${GOAL_TYPE_NAMES[i]} ${n}`).join(' · ')}`,
+          `- P1d 原始类直方图：${
+            Object.entries(predAgg.rawTypeInjected)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([k, n]) => `${k} ${n}`)
+              .join(' · ') || '—'
+          }`,
+          `- **集合内 goal completion（含击杀）：${(predAgg.completionInclKillRate * 100).toFixed(1)}%**（到达 ${predAgg.completed} + 击杀 ${predAgg.killed} / ${predAgg.newGoals}，口径=新目标）；只看已结算 ${(predAgg.completionOfClosed * 100).toFixed(1)}%`,
+          `- 到达口径（不含击杀）：${(predAgg.completionRate * 100).toFixed(1)}%（${predAgg.completed}/${predAgg.newGoals}）`,
           `- 弹槽拆分：完成 ${predAgg.completed} / 不可达 ${predAgg.unreachable} / 超时 ${predAgg.expired} / A1失效 ${predAgg.invalid} / 目标已消灭 ${predAgg.targetGone} / 被下次注入顶掉 ${predAgg.superseded} / 局终未结算 ${predAgg.pending}`,
-          `- **首目标完成率（与 §3b 单目标臂同义）：${(predAgg.firstGoalCompletionRate * 100).toFixed(1)}%**（${done.length}/${attempted}）`,
+          `- **命中 ${predAgg.hits} 次 / 击杀 ${predAgg.targetGone} 次**（现阶段 SHOOT/HUNT 以命中为完成，不要求击杀）`,
+          `- **首目标完成率（到达/命中/击杀）：${(predAgg.firstGoalCompletionRate * 100).toFixed(1)}%**（${done.length}/${attempted}）`,
+          `- 首目标按目标归因：命中 **${predAgg.firstGoalHits}** / 击杀 **${predAgg.firstGoalKills}**（被下次注入顶掉后仍算）`,
           `- 槽位 注入/完成：slot0 ${predAgg.slotInjected[0]}/${predAgg.slotCompleted[0]} · slot1 ${predAgg.slotInjected[1]}/${predAgg.slotCompleted[1]} · slot2 ${predAgg.slotInjected[2]}/${predAgg.slotCompleted[2]} · slot3 ${predAgg.slotInjected[3]}/${predAgg.slotCompleted[3]}`,
-          `- 低置信兜底（无类过阈值 ⇒ 退化成 top-1）：${(predAgg.fallbackRate * 100).toFixed(1)}% 次注入`,
-          `- **A1 实体跟踪**：跟踪 ${predAgg.entityTicks} 拍，其中驾驶格偏离被跟踪敌人 >1 格 **${(predAgg.entityTicks ? (predAgg.entityStaleTicks / predAgg.entityTicks) * 100 : 0).toFixed(1)}%**（${predAgg.entityStaleTicks} 拍）；重锚 ${predAgg.reanchors} 次 / 单拍失配 ${predAgg.mismatches} 次（${(predAgg.entityTicks ? (predAgg.mismatches / predAgg.entityTicks) * 100 : 0).toFixed(2)}%）/ valid=0 ${predAgg.invalid} 个 / 目标已消灭 ${predAgg.targetGone} 个 / id 切换 ${predAgg.idSwitches} 次`,
+          `- 低置信兜底（无类过阈值 ⇒ 只退到有敌可指的实体目标）：${(predAgg.fallbackRate * 100).toFixed(1)}% 次注入`,
+          `- **A1 实体跟踪**：跟踪 ${predAgg.entityTicks} 拍，其中跟踪目标丢失（id 解析不到）**${(predAgg.entityTicks ? (predAgg.entityStaleTicks / predAgg.entityTicks) * 100 : 0).toFixed(1)}%**（${predAgg.entityStaleTicks} 拍）；重锚 ${predAgg.reanchors} 次 / 单拍失配 ${predAgg.mismatches} 次（${(predAgg.entityTicks ? (predAgg.mismatches / predAgg.entityTicks) * 100 : 0).toFixed(2)}%）/ valid=0 ${predAgg.invalid} 个 / 目标已消灭 ${predAgg.targetGone} 个 / id 切换 ${predAgg.idSwitches} 次`,
           `- 实体目标「注入格漂移」（settle 时旧口径）：${predAgg.entityDrift}/${predAgg.entityTargets}`,
           `- 槽指针指空（未入集合）：${predAgg.noTarget}`,
+          `- **目标持久化（TTL=${predAgg.goalTtl} 拍）**：保留 ${predAgg.persisted} 次，其中 TTL 内完成 **${predAgg.ttlCompleted}** 个`,
           `- 弹槽计数不变式破坏：${predAgg.statMismatch} 次（应恒为 0）`,
         ]
       : []),

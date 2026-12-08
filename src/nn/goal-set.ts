@@ -9,11 +9,15 @@ export const GOAL_SLOTS = 4
 export const GOAL_TYPE = {
   NONE: 0,
   DEFEND: 1,
+  /** P0 旧 5 类标签仍用它；P1d/P2 的实际攻击目标用 SHOOT/HUNT 分开。 */
   ATTACK: 2,
   PICKUP: 3,
   CARVE: 4,
   NAVIGATE: 5,
   HOLD: 6,
+  /** 2026-12-08：执行器与 P1d 模型输出对齐，SHOOT/HUNT 不再合成 ATTACK。 */
+  SHOOT: 7,
+  HUNT: 8,
 } as const
 
 export type GoalType = (typeof GOAL_TYPE)[keyof typeof GOAL_TYPE]
@@ -32,7 +36,7 @@ export interface GoalToken {
   targetKind: GoalTargetKind
   /** 空间目标：25×25 合法顶点索引 0..624；无效为 -1。 */
   cell: number
-  /** 实体目标：obs entity slot（ATTACK 只需 1..4；PICKUP 只用 cell）。 */
+  /** 实体目标：obs entity slot（SHOOT/HUNT 用 1..4；PICKUP 只用 cell）。 */
   slot: number
   /** A1：tier(3b) | bonus(1b) | cell26(10b) 的重锚键。 */
   matchKey: number
@@ -47,13 +51,15 @@ export const GOAL_TYPE_NAMES = [
   'CARVE',
   'NAVIGATE',
   'HOLD',
+  'SHOOT',
+  'HUNT',
 ] as const
 
 /**
- * canonical 排序：DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD > NONE。
- * 同 type 的紧迫度由 extractor/执行器在排序前算好；这里只做 type 级排序。
+ * canonical 排序：DEFEND > PICKUP > SHOOT > HUNT > ATTACK(legacy) > CARVE > NAVIGATE > HOLD > NONE。
+ * SHOOT 在 HUNT 前：能立刻开火优先于追着打。ATTACK 只为 P0 旧标签保留，P2/P3 不再产出。
  */
-const CANONICAL_RANK: readonly number[] = [6, 0, 2, 1, 3, 4, 5]
+const CANONICAL_RANK: readonly number[] = [8, 0, 4, 1, 5, 6, 7, 2, 3]
 
 export function canonicalRank(type: GoalType): number {
   return CANONICAL_RANK[type] ?? 6

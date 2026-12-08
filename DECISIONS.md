@@ -13639,3 +13639,215 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **落点**：`tools/sim/goal-floor.ts`（退化护栏 + `--policy-flat`/`--policy-nudge`）、
   `src/nn/policy-v6-input.ts`、`nn-training/probes/p1d_predict_server.py`（`mode:"action"` + arch 感知加载）、
   `nn-training/probes/p1c_v2_goal_action{,_paddle}.py`（flat 也能导出权重）。
+
+## §2026-12-08-p2-gated-goal-interface（预测臂目标格：资格过滤 + 空场 OOD；「协变量偏移」细化为可复现根因）
+
+- **背景**：用户 2026-12-08 指出「模型在真实场景下目标格判断错误，应先修模型而不是纠结执行层」，
+  并对上一条的「协变量偏移」结论存疑。复核确认：模型在人类状态的 target 格没有坏；坏的是预测臂的
+  **输入分布**（空场 OOD）和**解码资格**（未过 target 门的类被当执行目标）。
+- **证据**：
+  - 预测臂 `withEnemies=false` 把 obs ch7..16（敌/生成/子弹/道具/波次/命中/距离场）全清零；人类 x104
+    语料这种帧只有 **3/223,257（0.001%）**。把人类帧 obs[7:17] 清零 ⇒ 复现 7 类 heat argmax 恒指 (0,0)；
+    把空场帧 obs[7:17] 换成人类帧 ⇒ 恢复可变目标；带敌人 harness 帧 heat 指向敌人/基地附近。
+  - 旧服务把 NAVIGATE/CARVE 的 heat argmax 也解码成 GoalToken；这两类在 P1d target 门是 report-only
+    （逐格 hit ≈2.4%/1.5%）。带敌人面板 CARVE 概率常驻 0.55–0.75，执行器被反复送去地图边缘凿墙
+    （`CARVE@50/125/175/…`）——这是带敌人时「目标格错」的直接来源。
+  - SHOOT/HUNT 无敌人时回退 heat 格；heat 是弹道拦截点，不是导航目标，空场上还会退化。
+- **决定**：
+  - 执行目标只来自 **PICKUP/DEFEND（heat，已过 target 门）+ SHOOT/HUNT（实体槽，必须有活敌）**；
+    NAVIGATE/CARVE 默认不出（`--allow-ungated` 只作诊断）；FREEZE 无目标；ATTACK 不再回退 heat；
+    低置信兜底只退到「有敌可指的 SHOOT/HUNT」。
+  - obs ch7..16 全零 ⇒ 服务返回空集（`ood=true`），上层 HOLD；面板打 OOD 警告，**不**把空集算成退化。
+  - goal completion 按 plan §5.3 把「目标被打死」计入（`targetGone`）；报告同时给到达/含击杀两套。
+  - 无敌人预测臂**不是模型目标判断读数**；模型测试必须带敌人。CARVE/NAVIGATE 仍是覆盖缺口，
+    要模型自己处理需新预注册（DAgger 或 gated-label 重训），不得用规则兜底冒充模型。
+- **被否决**：① 继续用无敌人臂的 completion 判门；② 因为类型头把 CARVE/NAVIGATE 打高就继续执行它们；
+  ③ 用「退化护栏」只盖章而不修接口；④ 先重训再修接口（会把数据覆盖与接口 bug 混在一起，读数不可归因）；
+  ⑤ 改 P1d 门/阈值让读数好看。
+- **边界**：修正后完整 **204 局**（35×2×3，3000 拍，带敌人）含击杀 completion **11.4%**
+  （1,269/11,103），首目标 0/204、`targetGone=0`；132 局 dead、72 局 timeout ⇒ v1 打不死移动目标，
+  P2 预测臂**仍未过 60% 门**；该失败归执行层战斗能力，不是本次修的目标格接口。目标直方图确认只有
+  DEFEND 6,849 / ATTACK 15,699（CARVE/NAVIGATE/HOLD 全 0），P1d 原始类只有 DEFEND/SHOOT/HUNT。
+- **落点**：`nn-training/probes/p1d_predict_server.py`、`tools/sim/goal-floor.ts`、
+  `nn-training/tests/probes/test_p1d_predict_select.py`、`docs/nn/experiments.md §236`、
+  `docs/nn/p2-executor.md §3b`。
+
+## §2026-12-08-goal-token-shoot-hunt（用户拍板：执行器与模型输出对齐，SHOOT/HUNT 分开）
+
+- **背景**：用户 2026-12-08 指出「把执行器改为和模型输出对齐」，不接受把模型给的 SHOOT/HUNT
+  在桥接层合成 ATTACK。
+- **决定**：
+  - GoalToken 扩展 `SHOOT=7` / `HUNT=8`；保留 `ATTACK=2` 只给 P0 旧 5 类标签，P2/P3 不再产出。
+  - canonical 序：DEFEND > PICKUP > SHOOT > HUNT > ATTACK(legacy) > CARVE > NAVIGATE > HOLD。
+  - 执行器：SHOOT = 同排/同列且射线通 ⇒ 停住/转向开火，真正开火即完成（`stats.shots++`，
+    不要求走到敌人格）；HUNT = 同一射线上冷却好就开火，否则继续 A* 追（开火不完成目标）。
+    两者都保留 A1 实体重锚；绝不朝自家基地开火。
+  - 预测服务 `TYPE_MAP` 改为 `SHOOT→7 / HUNT→8`；报告直方图按 9 个 type 分开统计。
+- **读数（完整 204 局，35×2×3，3000 拍，带敌人，δ30）**：17,847 注入 / 23,208 槽次、
+  14,091 新目标；直方图 DEFEND 6,462 / SHOOT 6,825 / HUNT 9,435 / PICKUP 486，
+  ATTACK/CARVE/NAV/HOLD 全 0；含击杀 completion **21.0%**（到达 2,691 + 击杀 **273**），
+  首目标 0/204；78 dead / 126 timeout / 180 局不可达。对齐前同口径 11.4%、0 击杀
+  （`tmp/p2-multigoal-d30-gated/`），对齐后 `tmp/p2-multigoal-d30-shoot-hunt/`。
+- **被否决**：① 继续把 SHOOT/HUNT 合成 ATTACK；② 只把 SHOOT/HUNT 留在 raw 诊断、执行层仍用 ATTACK；
+  ③ 反过来让模型改输出 ATTACK（丢标签语义）；④ 只给类型改名、不实现开火行为（那还是旧 bug）。
+- **边界**：SHOOT/HUNT 的行为仍是规则 v1（没有躲弹/走位）；首目标 0/204 与 21% 的差距主要是
+  「目标被 30 拍重注入顶掉 + v1 战斗能力」，不是类型映射。GoalToken 新增类型属于 schema 扩展，
+  P3 若用 4-slot/RL 需按新 enum 重新生成/校验（见 plan §4.3）。
+- **落点**：`src/nn/goal-set.ts`、`src/nn/goal-controller.ts`、`tools/sim/goal-floor.ts`、
+  `nn-training/probes/p1d_predict_server.py`、`tests/nn/goal-{set,controller}.test.ts`、
+  `nn-training/tests/probes/test_p1d_predict_select.py`、`docs/nn/p2-executor.md`、
+  `docs/nn/experiments.md §236`、`plan/spatial-goal-set-policy.plan.md §3.3/§4.3/§5.3`。
+
+## §2026-12-08-shoot-hunt-intercept-stance-hit（开火用拦截解 + HUNT 站位 + 现阶段以命中为完成）
+
+- **背景**：用户 2026-12-08 指出：① SHOOT/HUNT 不应只看「同排/同列」，要按敌人朝向/速度 +
+  玩家弹速算开火时机；HUNT 要算站位，命中面优先级 **背击 > 侧击 > 正面错开半格 > 正面对齐**；
+  ② 首目标现阶段看「命中」就够了，击杀/残血优先以后再按威胁度和 HP 做。
+- **决定**：
+  - **拦截开火**：对 4 个朝向各模拟「子弹按 `player.bulletSpeed` 飞行 + 敌人按 `vx/vy` 匀速外推」，
+    0.5 tick 子步、24 tick 视界；先撞砖/钢/水/基地不算命中；选命中面最好、其次最早命中的方向。
+  - **HUNT 站位**：围绕敌人枚举背/两侧/正面对齐/正面错开 1 格（2×2 可站 + 拦截解验证），
+    评分 `命中面*100 - 到玩家距离`；缓存 10 拍；HUNT 的驾驶格=站位，不再开进敌人格。
+  - **命中即完成（现阶段）**：跟踪目标 `hp` 下降或 `hitCount` 上升 ⇒ `stats.hits++`，
+    SHOOT/HUNT/ATTACK 目标完成（`completed++`）；击杀仍由 A1 `targetGone` 单列。
+    首目标完成 = 到达/命中/击杀；不再要求 SHOOT 开火即完成（打空不算）。
+  - A1 stale 指标改为「跟踪目标丢失（id 解析不到/已死）」；HUNT 站位后不再拿驾驶格与敌人格比距离。
+- **读数（smoke 1 关 × 800 拍，带敌人）**：14 个新目标；3 命中 / 1 击杀；集合含击杀 completion 28.6%；
+  A1 丢失 0.5%；轨迹里 HUNT 确实先到位再开火。完整 204 局面板另行落盘。
+- **读数（完整 204 局，拦截/站位/命中版，2026-12-08）**：18,558 注入 / 24,795 槽次、
+  15,063 新目标；直方图 DEFEND 6,813 / SHOOT 7,041 / HUNT 10,023 / PICKUP 918；
+  **命中 897 / 击杀 423**；含击杀 completion **17.4%**（2,193 到达 + 423 击杀 / 15,063）；
+  首目标 0/204；90 dead / 114 timeout。与上一版（SHOOT 开火即完成、273 击杀、21.0%）**不可直接相减**：
+  完成语义已改为「命中」，但击杀 **273→423**、命中 897 证明拦截/站位生效。
+  报告：`tmp/p2-multigoal-d30-intercept/`。
+- **读数（+ 严格站位面优先级，2026-12-08）**：18,318 注入 / 24,687 槽次、15,003 新目标；
+  **命中 750 / 击杀 357**；含击杀 completion **17.1%**；首目标 0/204；99 dead / 105 timeout。
+  对比不严格门（897 命中/423 击杀/17.4%）⇒ 严格「当前命中面 < 站位面就不开火」少 147 命中 /
+  66 击杀；站位面优先级有效，但下一步应只在「当前正面（0/1）→ 站位背/侧（2/3）」或站位近距离时等待。
+  报告：`tmp/p2-multigoal-d30-stance-face/`。
+- **站位面门调优（2026-12-08 用户拍板）**：当前只能正面（0/1）而站位能给背/侧（2/3）⇒ 等待；
+  侧击（2）→背击（3）只在站位距离 ≤2 格时等待，远了先打侧击；避免严格门白等。
+  重跑 204 局读数见下一条。
+- **读数（站位面门调优，2026-12-08）**：18,594 注入 / 25,167 槽次、15,345 新目标；
+  **命中 840 / 击杀 342**；集合含击杀 completion **16.6%**；**首目标按目标归因 132/204 = 64.7%**
+  （命中 132 / 击杀 6）；87 dead / 117 timeout。对比严格门 750/357/17.1% ⇒ 捞回 **90 命中**。
+  口径：首目标 64.7% 是命中；若 60% 预测门指首目标命中（§3b 单目标臂）则达到，若指集合完成
+  则 16.6% 未达（superseded 9,972 是主因）。报告：`tmp/p2-multigoal-d30-gate-tuned/`。
+- **首目标口径（用户 2026-12-08 问「击杀还是命中」）**：现阶段 **hit 即完成**；报告新增
+  「首目标按目标归因」（30 拍重注入顶掉槽后，首目标敌人后来被命中/击杀仍算）。35 局诊断：
+  **首目标完成 26/34 = 76.5%**（命中 26 / 击杀 1），204 局的 0/204 是只看当前槽状态的度量伪影；
+  后续残血/威胁度目标选择另开预注册。报告：`tmp/p2-firstgoal-35/`。
+- **被否决**：① 继续同排/同列 + 静止瞄准；② 只按敌人当前格开火（不预测）；③ HUNT 直接开进敌人格；
+  ④ SHOOT 开火即完成（打空也算）；⑤ 现阶段就做残血/威胁度目标选择（缺观测与预注册）。
+- **边界**：拦截是短视界匀速外推，敌人撞墙/转向后会重算；HUNT 站位每 10 拍/敌人换格重算，
+  额外 A* 只发生在目标变化时；v1 仍无躲弹。首目标仍可能被 30 拍重注入顶掉。
+- **落点**：`src/nn/goal-controller.ts`、`tools/sim/goal-floor.ts`、`tests/nn/goal-controller.test.ts`、
+  `docs/nn/p2-executor.md §3/§3b/§5`、`docs/nn/experiments.md §236`、
+  `plan/spatial-goal-set-policy.plan.md §3.3.5/§5.3`。
+
+## §2026-12-08-goal-ttl-negative（目标持久化/TTL 负结果；A1 重锚落地口径）
+
+- **背景**：P2 预测臂的集合 completion 16.6%，最大漏斗是 `superseded 9,972`（30 拍重注入时模型换了目标）。
+  按 plan §3.3.5「目标沿用到完成/失效」在 harness 实现 TTL 保留并做 A/B，判断该不该由执行器兜住 churn。
+- **决定**：
+  - **TTL 默认 0**（不改行为）；`--goal-ttl <拍>` + `--goal-ttl-tail` 只作可复现实验开关。
+  - 记账修正：`injected` 只统计模型给出的槽次（保留的旧目标不再算「新目标」），否则完成率分母被持久化虚高。
+  - A1 落地口径：**有 matchKey 就不信槽序**（按 tier/bonus + 中心格漂移 ≤2 匹配；槽序在「模型输出 →
+    执行器」之间隔一拍会翻转，实测 invalid 全来自此处）；连续 3 拍失配 ⇒ `valid=0` 弹槽；
+    弹槽拆 `invalid`（敌人在但认不出）/`targetGone`（敌人已死/消失），不变式加这两桶。
+- **读数**（204 局 = 35×2×3，3,000 拍，带敌人，δ30，同一 P1d 权重）：
+
+  | 臂 | 到达 | 命中 | 击杀 | 含击杀 completion | 新目标 | 顶掉 |
+  |---|---:|---:|---:|---:|---:|---:|
+  | TTL 0（默认） | 2,208 | **840** | **342** | 16.6% | 15,345 | 9,972 |
+  | TTL 60 尾部（只记账） | 2,337 | 690 | 282 | 21.6% | 12,099 | 6,387 |
+  | TTL 60 前端（真持久化） | 2,436 | 642 | 243 | 21.7% | 12,327 | 5,373 |
+
+- **判读**：completion 上升是**分母缩小**（新目标 −21%，到达仅 +5.8%），命中/击杀/首目标命中全面下降
+  （−18%/−18%/132→123）；前端（真持久化）最差（−24%/−29%，A1 失效 1,239→2,787）。
+  ⇒ 30 拍 churn 的真实问题是**模型每 30 拍换目标**，执行器硬留只会抢走开火时间。
+- **被否决**：① 默认开 TTL 换一个更好看的 completion；② 用「已结算」当分母把 superseded 排除出统计；
+  ③ 继续调站位面/开火门来补 TTL 的损失（已在 `§2026-12-08-shoot-hunt-intercept-stance-hit` 收口）。
+- **边界**：TTL 只在决策点结算（semi-MDP，中途不改集合）；v1 仍无躲弹；`tmp/p2-ttl-120` 是旧记账产物
+  （分母虚高），不作结论。
+- **落点**：`tools/sim/goal-floor.ts`、`src/nn/goal-controller.ts`、`tests/nn/goal-controller.test.ts`、
+  `docs/nn/experiments.md §237`、`docs/nn/p2-executor.md §3b/§4`、`plan/spatial-goal-set-policy.plan.md §5.3 D5b`。
+
+## §2026-12-08-human-corpus-x117（人类语料升到 x117；x104 读数不跨语料相减）
+
+- **事实**：`nn-demo/human-classic35-hard-x117.ndjson` = **x104 的严格超集**：117 局 / 114 独立 seed /
+  724,464 拍；x104 的 104 局一场不少，新增 13 局全部落在 stage 6/7/8（6: 1→6、7: 1→5、8: 1→5）。
+  比 x104 多 13 个独立 seed、+89,321 拍（+14%）；3 个重复 seed 沿用「同 seed 强制同折」规则。
+- **产物**（本地 TS 导出，各 ~20s）：`tmp/goal-labels-v2-x117`（v2.9，72,498 决策）与
+  `tmp/goal-corpus-v2-x117`（252,586 samples，比 x104 +13.1%）。
+- **分布核对**：标签边际与 x104 基本一致（DEFEND 26.2%→25.8%、SHOOT 28.2%→28.0%、
+  HUNT 46.7%→46.4%、CARVE 10.8%→10.0%），新增局没有引入分布跳变；35 关覆盖不变，
+  per-stage 上限 6/117 = 5.1%（≤10% C15 护栏）。
+- **决定**：x117 起为**新实验语料**（AGENTS §15.5）；x104 上的 P1c/P1d 读数只作历史，**不跨语料相减**；
+  任何续跑换新 `--out`。
+- **被否决**：① 把 x117 追加进 `tmp/goal-corpus-v2-x104` 续跑（旧 report 与语料不一致，指标无法归因）；
+  ② 因新增局只覆盖 3 个 stage 就把它们丢掉（seed 多样性比 stage 均衡更值钱，且分布无跳变）。
+- **边界**：x117 只解决「样本更多」，不解决观测/接口问题；P1d 的 set/target 门若要用 x117 重判，
+  属**新实验**（新 `--out` + 预注册），不得与 x104 的 §227/§232 读数混算。
+- **落点**：`plan/spatial-goal-set-policy.plan.md §2.2`、`tmp/spatial-goal-prereg.v1.json`（`humanCorpusX117`）。
+
+## §2026-12-08-c8-error-injection-envelope（C8 目标误差注入：容差包络定为 P3 低层门槛）
+
+- **背景**：P2 步骤 5（C8 复合误差诊断）一直未做；P3 要训低层，需要一个「目标要多准才够」的量化门槛，
+  否则无法判断 P1d 的格级误差会不会直接吃掉完成率。
+- **决定**：
+  - **主判口径写死**：污染注入后，成功 = 玩家 2×2 足迹覆盖**原正确格**；「到达被污染的格」不计完成
+    （否则污染越狠分越高）。
+  - **容差包络作为 P3 门槛**：格级误差 0 格要求 ≥80%（现基线 88.2%）、±1 格 ≥70%、召回不许丢整集、
+    目标寿命 ≥300 拍。低层 BC 的 goal-conditioned 输入必须让执行器在 ±1 格内仍能完成（否则
+    P1d 的 heat argmax 误差会直接吞掉一半完成率）。
+- **读数**（68 局/臂，35 关 × 2 seed × 1 目标，3,000 拍，无敌人，零 RNG）：
+  | 臂 | 完成 | 均拍 |
+  |---|---:|---:|
+  | 基线 | 88.2% | 209 |
+  | 偏格 1 / 2 / 3 / 5 | 41.2 / 26.5 / 20.6 / 23.5% | 216–243 |
+  | 换类 DEFEND / CARVE | **88.2%（逐位相同）** | 209 |
+  | 空集 | 0% | — |
+  | 寿命 60 / 150 / 300 拍 | 0 / 42.6 / 85.3% | — / 164 / 201 |
+- **判读**：① 格级精度是硬约束（偏 1 格 −47pp，其中 41% 的「完成」还是路径经过真格）；
+  ② v1 对**空间目标**的 type 不敏感 ⇒ 空间类错免费，类错成本只在 SHOOT/HUNT/PICKUP 完成口径上；
+  ③ 召回比精度致命（空集 = 0%，执行器不会自己找事）；④ 目标寿命 150 拍腰斩、300 拍基本无损。
+  与 §2026-12-08-goal-ttl-negative 相容：TTL 输在抢执行时间，不是预算不足。
+- **被否决**：① 用「到达污染格」当完成（污染越狠分越高，方向反了）；② 用 3 目标/带敌人面板做 C8
+  （仲裁与死亡会混入误差信号）；③ 把 ±1 格容差直接放宽进执行器（那是改判定，不是诊断）。
+- **边界**：68 局单面板；无敌人；偏格 5 非单调（越界改左移 + 路径经过）；换类只测两种空间类，
+  SHOOT/HUNT ↔ 空间类混淆未测。
+- **落点**：`tools/sim/goal-floor.ts`（`--c8`/`--c8-arg`）、`docs/nn/experiments.md §238`、
+  `docs/nn/p2-executor.md §5`、`plan/spatial-goal-set-policy.plan.md §5.3 步骤 5`。
+
+## §2026-12-08-cadence-sweep-neutral（重选间隔 30/60/90/120：调度层第二个负结果；completion 不跨 cadence 比）
+
+- **背景**：TTL（§2026-12-08-goal-ttl-negative）失败后，检查「模型每 30 拍换目标」本身是不是漏斗。
+  做法：只改 `--predict-every`，不训练、不增删目标、`--goal-ttl 0`，204 局带敌人同权重。
+- **读数**：δ30/60/90/120 ⇒ 命中 840/804/780/753、击杀 342/354/342/297、到达 2,208/1,686/1,578/1,434、
+  含击杀 completion 16.6/23.3/29.3/34.2%、首目标命中 132/141/120/138、新目标 15,345/8,769/6,564/5,061。
+- **决定**：**调度层不再调**。completion 上升是分母缩小的算术（新目标 −67%），绝对产出下降；
+  δ60 的 +12 击杀 / +9 首目标在噪声内，不足以改默认（保持 δ30）。
+  **口径红线**：completion 率不得跨 cadence 比较，跨调度实验只比绝对命中/击杀/到达。
+- **被否决**：① 用 δ120 的 34.2% 宣称「决策更慢更好」；② 再扫 δ150/180 找更漂亮的数字
+  （分母继续缩，机会继续少）；③ 把 cadence 与 TTL 组合再试（两者都是调度层，已各测一次，负）。
+- **推论**：执行器导航不是瓶颈（C8：目标正确时 88.2%），瓶颈是**命中转化与存活**
+  （87/204 dead、840 命中、1.7 击杀/局）——这正是 P3 学习低层要接的能力。
+- **落点**：`tools/sim/goal-floor.ts`（`--predict-every`，无代码改动）、`docs/nn/experiments.md §239`、
+  `plan/spatial-goal-set-policy.plan.md §5.3`。
+
+## §2026-12-08-p3-low-bc-first-run（P3 低层 BC 首跑已发：x117 / 3 seed × 5 折 × 2ep / flat+goal 配对）
+
+- **背景**：P2 的机制项收口后（A1 ✅、C6 ✅、C8 ✅、调度层 TTL/cadence 两个负结果），瓶颈定位到
+  **命中转化与存活**（204 局 87 dead、840 命中、1.7 击杀/局；C8 显示目标正确时导航 88.2%）——
+  这是规则执行器学不会的部分，转 P3 步骤 1（低层 BC）。
+- **语料**：`tmp/goal-corpus-v2-x117`（v2.9，117 局 / 252,586 samples；`DECISIONS §2026-12-08-human-corpus-x117`）。
+- **job（6 个，均双后端 manifest `scripts.torch`+`scripts.paddle`，节点按自身 backend 选腿；`--restore-inplace`）**：
+  `7f5b00776531edf4` s20261206-flat、`33eb9dd6588b55ec` s20261206-goal、`82cee970267729c4` s20261207-flat、
+  `d8f2878b137a94af` s20261207-goal、`6caf8762362d2bd5` s20261208-flat、`b284651b289d60fd` s20261208-goal。
+  参数：`--folds 5 --epochs 2 --arms unet --pair-rng --split-seed 20261207 --export-weights …`。
+- **判据（预注册 `P3_lowBC_v1`）**：goal vs flat 的 action exact，同 fold 内先对 3 seed 平均再配对 t；
+  门 = Δ ≥ +1pp 且 95% CI LCB > 0；move/fire/hold 分项必报不设门；闭环面板本轮不做。
+- **边界**：flat 的 `0/70` idle 自锁是**基线失败模式**，不得当「goal 层无用」的否证；若本轮 flat 仍自锁，
+  单开 DAgger 预注册，不混在这轮改配方。weights 只导 fold0，闭环用前需确认 backend 与 TS 加载器一致。
+- **落点**：`tmp/spatial-goal-prereg.v1.json`（`P3_lowBC_v1`）、`plan/spatial-goal-set-policy.plan.md §5.4 步骤 1`。

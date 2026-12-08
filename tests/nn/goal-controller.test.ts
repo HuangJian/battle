@@ -18,10 +18,11 @@ import { CELL, GRID } from '../../src/constants'
 import type { StageData, Tank } from '../../src/types'
 import {
   GoalController,
-  GOAL_ATTACK,
   GOAL_DEFEND,
+  GOAL_HUNT,
   GOAL_NAVIGATE,
   GOAL_PICKUP,
+  GOAL_SHOOT,
   type GoalTokenLike,
 } from '../../src/nn/goal-controller'
 import { matchKeyOf } from '../../src/nn/goal-set'
@@ -116,6 +117,17 @@ describe('goal-controller v1', () => {
     )
     // 第一拍就该朝 DEFEND（右），不是朝 far（上/右）
     expect(trace[0]!.dir).toBe('right')
+  })
+
+  it('②g canonical：SHOOT 压过 HUNT 和 NAVIGATE', () => {
+    const world = makeWorld()
+    const controller = new GoalController(world, { replanEvery: 10 })
+    controller.setGoals([
+      { type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(22, 2) },
+      { type: GOAL_HUNT, targetKind: 1, cell: cellIndex(14, 4) },
+      { type: GOAL_SHOOT, targetKind: 1, cell: cellIndex(9, 20) },
+    ])
+    expect(controller.activeGoal?.type).toBe(GOAL_SHOOT)
   })
 
   it('③a 空地到达并在目标格停住', () => {
@@ -219,16 +231,20 @@ describe('goal-controller v1', () => {
   })
 
   /** 实体目标的 matchKey：与 extractor 同口径（tier / bonus / 中心格 cell26）。 */
-  function attackGoal(enemy: Tank): GoalTokenLike {
+  function huntGoal(enemy: Tank): GoalTokenLike {
     const col = Math.floor((enemy.x + enemy.w / 2) / CELL)
     const row = Math.floor((enemy.y + enemy.h / 2) / CELL)
     return {
-      type: GOAL_ATTACK,
+      type: GOAL_HUNT,
       targetKind: 2,
       slot: 1,
       cell: cellIndex(col, row),
       matchKey: matchKeyOf(enemy.aiState?.level, !!enemy.bonus, col, row),
     }
+  }
+
+  function shootGoal(enemy: Tank): GoalTokenLike {
+    return { ...huntGoal(enemy), type: GOAL_SHOOT }
   }
 
   it('②d A1 重锚：敌人移动时驾驶格跟着更新（不冻结在注入格）', () => {
@@ -238,7 +254,7 @@ describe('goal-controller v1', () => {
     const enemy = placeEnemy(world, 14, 4)
     const controller = new GoalController(world, { replanEvery: 10 })
     const sim = new Simulation(world, controller)
-    controller.setGoals([attackGoal(enemy)])
+    controller.setGoals([huntGoal(enemy)])
     for (let i = 0; i < 5; i++) {
       sim.tick()
       controller.endFrame()
@@ -262,7 +278,7 @@ describe('goal-controller v1', () => {
     const enemy = placeEnemy(world, 14, 4)
     const controller = new GoalController(world, { replanEvery: 10 })
     const sim = new Simulation(world, controller)
-    controller.setGoals([attackGoal(enemy)])
+    controller.setGoals([huntGoal(enemy)])
     sim.tick()
     controller.endFrame()
     enemy.alive = false // 目标消失：重锚找不到 ⇒ 3 拍后 valid=0
@@ -284,7 +300,7 @@ describe('goal-controller v1', () => {
     const enemy = placeEnemy(world, 14, 4)
     const controller = new GoalController(world, { replanEvery: 10 })
     const sim = new Simulation(world, controller)
-    const goal = attackGoal(enemy)
+    const goal = huntGoal(enemy)
     // 故意把 tier 改成 enemy 不可能匹配的值（敌人活着，但 matchKey 对不上）
     const key = goal.matchKey ?? 0
     controller.setGoals([{ ...goal, matchKey: (key & ~7) | 7 }])
@@ -296,6 +312,75 @@ describe('goal-controller v1', () => {
     expect(s.invalid).toBe(1)
     expect(s.targetGone).toBe(0)
     expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
+  })
+
+  it('②h SHOOT：有拦截解 ⇒ 开火；命中才完成（不要求击杀/到达）', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    world.player!.lastFire = -9999 // 枪已就绪（否则出生冷却 ~30 拍）
+    const enemy = placeEnemy(world, 10, 20)
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([shootGoal(enemy)])
+    for (let i = 0; i < 5; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    expect(controller.stats.shots).toBe(1)
+    expect(controller.stats.completed).toBe(0) // 子弹还在飞，命中前不算完成
+    enemy.hp -= 1 // 模拟命中（现阶段 hit is enough）
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.hits).toBe(1)
+    expect(controller.stats.completed).toBe(1)
+    expect(controller.activeGoal).toBe(null)
+    expect((world.player!.x / CELL) | 0).toBe(3) // 没有追到敌人格
+  })
+
+  it('②i HUNT：背击站位 ⇒ 开火但目标保留；命中后才完成', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    world.player!.lastFire = -9999
+    // 敌人朝下 ⇒ 背击站位在它上方；玩家先站到背后。
+    world.player!.x = 10 * CELL
+    world.player!.y = 6 * CELL
+    world.player!.dir = 'down'
+    const enemy = placeEnemy(world, 10, 10, 'basic', 'down')
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([huntGoal(enemy)])
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.shots).toBe(1)
+    expect(controller.stats.completed).toBe(0)
+    expect(controller.activeGoal?.type).toBe(GOAL_HUNT)
+    enemy.hp -= 1
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.hits).toBe(1)
+    expect(controller.stats.completed).toBe(1)
+    expect(controller.activeGoal).toBe(null)
+  })
+
+  it('②j HUNT 站位面门：侧击 vs 远处背击 ⇒ 先打侧击', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    world.player!.lastFire = -9999
+    world.player!.x = 5 * CELL
+    world.player!.y = 10 * CELL
+    world.player!.dir = 'right'
+    const enemy = placeEnemy(world, 10, 10, 'basic', 'down')
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([huntGoal(enemy)])
+    sim.tick()
+    controller.endFrame()
+    // 背击站位在 (10,7)，距玩家 8 格 ⇒ 不为它等待，先打当前侧击。
+    expect(controller.stats.shots).toBe(1)
+    expect(controller.stats.completed).toBe(0)
   })
 
   it('④ 源码不依赖 God 链（无 ai/god、无 GodAIInput）', () => {

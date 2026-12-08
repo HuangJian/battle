@@ -4,8 +4,8 @@
  * 设计笔记：`docs/nn/p2-executor.md`；阶段门：`plan/spatial-goal-set-policy.plan.md §5.3`。
  *
  * 为什么不用旧的 `goal-executor.ts`（T8.5）：
- *   · 那版的目标空间是 629 类 target + 单一 selectGoal argmax，与本轮 7 类 goal set（canonical
- *     槽序仲裁，§3.3.2）语义不同；
+ *   · 那版的目标空间是 629 类 target + 单一 selectGoal argmax，与本轮 GoalToken
+ *     （DEFEND/PICKUP/SHOOT/HUNT/CARVE/NAVIGATE，canonical 槽序仲裁，§3.3.2）语义不同；
  *   · 它的 L0 闪避直接复用 God reflex、回退链末位是 God-AI 兜底 —— 用户 2026-12-08 口径：
  *     **God 只做评估锚点，执行器不得回退到 God 链**；
  *   · 它不喂权重就跑不动，而 P2 的第一道门恰恰是「oracle 真值目标」的地板。
@@ -40,23 +40,31 @@ import type { Direction } from '../constants'
 import type { InputLike } from '../game/Input'
 import type { World } from '../game/World'
 import type { Tank } from '../types'
-import { CELL } from '../constants'
+import { CELL, TICK_MS } from '../constants'
 import { findPath, type Cell } from '../utils/pathfind'
+import { isPassable } from '../utils/grid-search'
+import { DIR_VECTORS } from '../utils/direction'
 import { tierBits, unpackMatchKey } from './goal-set'
 
 /** §3.3.1 的 type 枚举（与 `goal-set.ts` / 标签口径同源）。 */
 export const GOAL_NONE = 0
 export const GOAL_DEFEND = 1
+/** P0 旧 5 类标签保留；P2/P3 不再产出。 */
 export const GOAL_ATTACK = 2
 export const GOAL_PICKUP = 3
 export const GOAL_CARVE = 4
 export const GOAL_NAVIGATE = 5
 export const GOAL_HOLD = 6
+/** 2026-12-08：与 P1d 模型输出对齐，SHOOT/HUNT 分开进执行器。 */
+export const GOAL_SHOOT = 7
+export const GOAL_HUNT = 8
 
-/** §3.3.2 canonical 序：DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE（HOLD 最后）。 */
+/** §3.3.2 canonical 序：DEFEND > PICKUP > SHOOT > HUNT > ATTACK > CARVE > NAVIGATE（HOLD 最后）。 */
 export const CANONICAL_ORDER: readonly number[] = [
   GOAL_DEFEND,
   GOAL_PICKUP,
+  GOAL_SHOOT,
+  GOAL_HUNT,
   GOAL_ATTACK,
   GOAL_CARVE,
   GOAL_NAVIGATE,
@@ -92,7 +100,7 @@ export interface GoalControllerStats {
   unreachable: number
   /** A1：连续失配达阈值 ⇒ valid=0 弹槽（实体目标**活着但找不到**：tier/bonus 不匹配或漂移超限）。 */
   invalid: number
-  /** A1：跟踪中的敌人已死亡/消失 ⇒ 目标作废（ATTACK 的「已经打死了」大体落在这一桶）。 */
+  /** A1：跟踪中的敌人已死亡/消失 ⇒ 目标作废（SHOOT/HUNT 的「已经打死了」大体落在这一桶）。 */
   targetGone: number
   /** A1：成功重锚（每拍一次）的次数。 */
   reanchors: number
@@ -102,6 +110,10 @@ export interface GoalControllerStats {
   idSwitches: number
   replans: number
   carves: number
+  /** SHOOT/HUNT 真正开火的次数（不计入弹槽不变式）。 */
+  shots: number
+  /** 跟踪目标被命中的次数（hp 下降/非致命命中计数上升；现阶段 SHOOT/HUNT 的完成判据）。 */
+  hits: number
   blockedShots: number
 }
 
@@ -109,6 +121,21 @@ const N = 25
 
 /** 方向最短持有拍数：> turnCooldownMs/TICK_MS（hard 的 200ms ≈ 12 拍）。 */
 const TURN_HOLD_TICKS = 13
+
+// ---- 2026-12-08 拦截/站位（与敌人朝向、速度、玩家弹速一起算）----
+const AIM_HORIZON_TICKS = 24
+const AIM_SUBSTEPS = 2
+const AIM_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
+const OPPOSITE: Record<Direction, Direction> = {
+  up: 'down',
+  down: 'up',
+  left: 'right',
+  right: 'left',
+}
+/** HUNT 站位重算间隔（拍）；敌人格/朝向变化时立即重算。 */
+const STANCE_REFRESH_TICKS = 10
+/** 站位面门调优：只有「正面→背/侧」或站位距离 ≤ 此值时，才为更好的命中面等待。 */
+const STANCE_HOLD_NEAR = 2
 
 export class GoalController implements InputLike {
   private readonly world: World
@@ -140,6 +167,16 @@ export class GoalController implements InputLike {
   private trackedId: number | null = null
   private lastKnownCell: Cell | null = null
   private mismatchStreak = 0
+  /** 命中判定：跟踪目标的 hp / 非致命命中计数（在本目标生命周期内）。 */
+  private trackedHp = 0
+  private trackedHitCount = 0
+  /** HUNT 站位缓存：敌人格/朝向不变时复用，避免每拍重算。 */
+  private stanceTick = 0
+  private stanceCell: Cell | null = null
+  private stanceFace = 0
+  private stanceEnemyCol = -1
+  private stanceEnemyRow = -1
+  private stanceEnemyDir: Direction = 'up'
 
   private moveDir: Direction | null = null
   private firing = false
@@ -165,6 +202,8 @@ export class GoalController implements InputLike {
     idSwitches: 0,
     replans: 0,
     carves: 0,
+    shots: 0,
+    hits: 0,
     blockedShots: 0,
   }
 
@@ -227,6 +266,14 @@ export class GoalController implements InputLike {
     this.trackedId = null
     this.lastKnownCell = null
     this.mismatchStreak = 0
+    this.trackedHp = 0
+    this.trackedHitCount = 0
+    this.stanceTick = 0
+    this.stanceCell = null
+    this.stanceFace = 0
+    this.stanceEnemyCol = -1
+    this.stanceEnemyRow = -1
+    this.stanceEnemyDir = 'up'
     this.dirty = true
   }
 
@@ -274,6 +321,9 @@ export class GoalController implements InputLike {
     }
     if (!this.goalCell) return
     if (this.depth > 4) return
+    // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ 现阶段 SHOOT/HUNT 目标完成（hit is enough）。
+    this.checkHit()
+    if (!this.goalCell) return
     // A1：实体目标每拍重锚（可能当场弹槽 ⇒ 本拍不再驱动）。
     if (this.a1 && !this.reanchor()) return
 
@@ -303,9 +353,14 @@ export class GoalController implements InputLike {
     const goal = this.goalCell
     if (!goal) return
     const cell = tankCell(player)
+    const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
 
     // 目标已进入 2×2 足迹 ⇒ 完成，弹槽（弹槽后立刻用新目标重算）。
+    // SHOOT/HUNT/ATTACK 是实体攻击目标：到达站位/敌人格不算完成，命中（或击杀）才算。
     if (
+      goalType !== GOAL_SHOOT &&
+      goalType !== GOAL_HUNT &&
+      goalType !== GOAL_ATTACK &&
       goal.col >= cell.col &&
       goal.col <= cell.col + 1 &&
       goal.row >= cell.row &&
@@ -324,6 +379,9 @@ export class GoalController implements InputLike {
       }
       return
     }
+
+    // SHOOT/HUNT 在射线上时直接开火；SHOOT 开完即完成，HUNT 打一枪后继续追。
+    if (this.tryDirectFire(player, goalType)) return
 
     // CARVE 语义：目标格是砖 ⇒ A* 只能导到它旁边；到位后对着砖开火，砖破了自然进得去。
     if (this.carveCell) {
@@ -401,6 +459,299 @@ export class GoalController implements InputLike {
       this.firing = true
       this.stats.carves += 1
     }
+  }
+
+  /**
+   * SHOOT/HUNT 的直接开火（2026-12-08 用户口径）：
+   *   对 4 个朝向都做「子弹飞行 + 敌人匀速预测」的拦截计算，选**命中面最好**且最早命中的方向：
+   *   背击 > 侧击 > 正面错开半格 > 正面对齐。
+   *
+   * · SHOOT：有拦截解就停住/转向打（冷却没好也保持）；
+   * · HUNT：冷却没好先继续去站位；
+   * · ATTACK（P0 legacy）：按 HUNT。
+   * 命中由 `checkHit` 结算（现阶段 SHOOT/HUNT 以「命中」为完成，不要求击杀）。
+   */
+  private tryDirectFire(player: Tank, goalType: number): boolean {
+    if (goalType !== GOAL_SHOOT && goalType !== GOAL_HUNT && goalType !== GOAL_ATTACK) return false
+    const enemy =
+      this.trackedId === null ? undefined : this.world.allTanks.find((t) => t.id === this.trackedId)
+    if (!enemy || !enemy.alive || enemy.spawnTimer > 0) return false
+
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    let bestDir: Direction | null = null
+    let bestScore = -1
+    let bestTick = Infinity
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (this.baseInLine(player, dir)) continue
+      const t = this.interceptTickAt(pcx, pcy, player.bulletSpeed, enemy, dir)
+      if (t < 0) continue
+      const score = this.hitFaceScore(player, enemy, dir)
+      if (score > bestScore || (score === bestScore && t < bestTick)) {
+        bestScore = score
+        bestTick = t
+        bestDir = dir
+      }
+    }
+    if (!bestDir) return false
+    // HUNT 站位面门（2026-12-08 调优）：
+    //   · 当前只能正面（0/1）而站位能给背/侧（2/3）⇒ 先去站位；
+    //   · 侧击（2）→ 背击（3）只在站位很近时等；远了就打侧击，不白等。
+    if (goalType === GOAL_HUNT && this.stanceCell) {
+      const pc = tankCell(player)
+      const stanceDist =
+        Math.abs(this.stanceCell.col - pc.col) + Math.abs(this.stanceCell.row - pc.row)
+      const waitForBetterFace =
+        stanceDist > 0 &&
+        ((bestScore <= 1 && this.stanceFace >= 2) ||
+          (this.stanceFace > bestScore && stanceDist <= STANCE_HOLD_NEAR))
+      if (waitForBetterFace) return false
+    }
+
+    const ready = this.fireReady(player)
+    if (goalType === GOAL_HUNT && !ready) return false
+    if (player.dir === bestDir) {
+      this.moveDir = null
+      this.heldDir = null
+      this.heldTicks = 0
+    } else {
+      this.forceMove(bestDir)
+    }
+    this.firing = true
+    if (ready) this.stats.shots += 1
+    return true
+  }
+
+  /**
+   * 从 (px,py) 以弹速 bv 朝 dir 发射，敌人按当前 vx/vy 匀速外推；返回命中时刻（tick），
+   * 无解/先撞墙 = -1。子步长 0.5 tick，避免高速子弹穿透 2×2 敌身。
+   */
+  private interceptTickAt(px: number, py: number, bv: number, enemy: Tank, dir: Direction): number {
+    if (!(bv > 0)) return -1
+    const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+    const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+    const dt = 1 / AIM_SUBSTEPS
+    let x = px
+    let y = py
+    for (let k = 1; k <= AIM_HORIZON_TICKS * AIM_SUBSTEPS; k++) {
+      const t = k * dt
+      x += dvx * bv * dt
+      y += dvy * bv * dt
+      const ex = enemy.x + enemy.vx * t
+      const ey = enemy.y + enemy.vy * t
+      if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
+      if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
+      const tile = this.world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
+      if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') return -1
+    }
+    return -1
+  }
+
+  /** 命中面：背击 3 > 侧击 2 > 正面错开半格 1 > 正面对齐 0。 */
+  private hitFaceScore(player: Tank, enemy: Tank, dir: Direction): number {
+    const eDir = this.enemyFacing(enemy)
+    if (dir === eDir) return 3 // 子弹追着敌人背后打
+    if (dir === OPPOSITE[eDir]) {
+      const pcx = player.x + player.w / 2
+      const pcy = player.y + player.h / 2
+      const ecx = enemy.x + enemy.w / 2
+      const ecy = enemy.y + enemy.h / 2
+      const perp = eDir === 'up' || eDir === 'down' ? Math.abs(pcx - ecx) : Math.abs(pcy - ecy)
+      return perp >= CELL / 2 ? 1 : 0
+    }
+    return 2 // 侧击
+  }
+
+  /** 敌人当前朝向（优先用实际速度，静止时用 dir）。 */
+  private enemyFacing(enemy: Tank): Direction {
+    if (enemy.vx > 0.01) return 'right'
+    if (enemy.vx < -0.01) return 'left'
+    if (enemy.vy > 0.01) return 'down'
+    if (enemy.vy < -0.01) return 'up'
+    return enemy.dir
+  }
+
+  /**
+   * HUNT 站位：围绕敌人枚举「背后 / 两侧 / 正面错开 1 格 / 正面对齐」的候选格，
+   * 用拦截解验证能打中，再按 背击>侧击>正面错开>正面对齐、距离近优先 选一个。
+   * 敌人格/朝向不变时缓存 10 拍；找不到任何可打中的站位 ⇒ null（回退追敌人格）。
+   */
+  private chooseStance(player: Tank, enemy: Tank): Cell | null {
+    const ec = (enemy.x / CELL) | 0
+    const er = (enemy.y / CELL) | 0
+    const eDir = this.enemyFacing(enemy)
+    this.stanceTick += 1
+    if (
+      this.stanceCell &&
+      ec === this.stanceEnemyCol &&
+      er === this.stanceEnemyRow &&
+      eDir === this.stanceEnemyDir &&
+      this.stanceTick < STANCE_REFRESH_TICKS
+    ) {
+      return this.stanceCell
+    }
+
+    const pc = tankCell(player)
+    const forward = DIR_VECTORS[eDir]
+    const fx = forward.dx
+    const fy = forward.dy
+    const rx = -fy
+    const ry = fx
+    let bestCol = -1
+    let bestRow = -1
+    let bestScore = -Infinity
+    let bestFace = 0
+
+    // 背击 / 正面对齐：沿敌朝向轴，距离 3..5。
+    for (let dist = 3; dist <= 5; dist++) {
+      const back = this.stanceScore(player, enemy, ec - fx * dist, er - fy * dist, eDir, 3, pc)
+      if (back > bestScore) {
+        bestScore = back
+        bestFace = 3
+        bestCol = ec - fx * dist
+        bestRow = er - fy * dist
+      }
+      const front = this.stanceScore(
+        player,
+        enemy,
+        ec + fx * dist,
+        er + fy * dist,
+        OPPOSITE[eDir],
+        0,
+        pc,
+      )
+      if (front > bestScore) {
+        bestScore = front
+        bestFace = 0
+        bestCol = ec + fx * dist
+        bestRow = er + fy * dist
+      }
+    }
+    // 侧击：垂直轴两侧，距离 3..4。
+    for (let dist = 3; dist <= 4; dist++) {
+      const left = this.stanceScore(
+        player,
+        enemy,
+        ec - rx * dist,
+        er - ry * dist,
+        this.vecToDir(rx, ry),
+        2,
+        pc,
+      )
+      if (left > bestScore) {
+        bestScore = left
+        bestFace = 2
+        bestCol = ec - rx * dist
+        bestRow = er - ry * dist
+      }
+      const right = this.stanceScore(
+        player,
+        enemy,
+        ec + rx * dist,
+        er + ry * dist,
+        this.vecToDir(-rx, -ry),
+        2,
+        pc,
+      )
+      if (right > bestScore) {
+        bestScore = right
+        bestFace = 2
+        bestCol = ec + rx * dist
+        bestRow = er + ry * dist
+      }
+    }
+    // 正面错开 1 格（半身位），距离 3..4。
+    for (let dist = 3; dist <= 4; dist++) {
+      for (const offset of [-1, 1]) {
+        const col = ec + fx * dist + rx * offset
+        const row = er + fy * dist + ry * offset
+        const s = this.stanceScore(player, enemy, col, row, OPPOSITE[eDir], 1, pc)
+        if (s > bestScore) {
+          bestScore = s
+          bestFace = 1
+          bestCol = col
+          bestRow = row
+        }
+      }
+    }
+
+    this.stanceEnemyCol = ec
+    this.stanceEnemyRow = er
+    this.stanceEnemyDir = eDir
+    this.stanceTick = 0
+    this.stanceCell = bestCol >= 0 ? { col: bestCol, row: bestRow } : null
+    this.stanceFace = this.stanceCell ? bestFace : 0
+    return this.stanceCell
+  }
+
+  /** 候选站位评分：不可站/打不中 ⇒ -Infinity；否则 命中面*100 - 到玩家距离。 */
+  private stanceScore(
+    player: Tank,
+    enemy: Tank,
+    col: number,
+    row: number,
+    shotDir: Direction,
+    face: number,
+    pc: Cell,
+  ): number {
+    if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
+    if (!isPassable(this.world.tileMap, col, row, false)) return -Infinity
+    const t = this.interceptTickAt(
+      col * CELL + CELL,
+      row * CELL + CELL,
+      player.bulletSpeed,
+      enemy,
+      shotDir,
+    )
+    if (t < 0) return -Infinity
+    return face * 100 - (Math.abs(col - pc.col) + Math.abs(row - pc.row))
+  }
+
+  private vecToDir(dx: number, dy: number): Direction {
+    if (dx > 0) return 'right'
+    if (dx < 0) return 'left'
+    if (dy > 0) return 'down'
+    return 'up'
+  }
+
+  /**
+   * 命中判定：跟踪目标 hp 下降 / 非致命命中计数上升 ⇒ `stats.hits++`。
+   * 现阶段用户口径：SHOOT/HUNT 以「命中」为完成（不要求击杀）；死亡仍由 A1 targetGone 结算。
+   */
+  private checkHit(): void {
+    if (this.trackedId === null) return
+    const enemy = this.world.allTanks.find((t) => t.id === this.trackedId)
+    if (!enemy || !enemy.alive) return
+    const hits = enemy.hitCount ?? 0
+    if (enemy.hp < this.trackedHp || hits > this.trackedHitCount) {
+      this.stats.hits += 1
+      this.trackedHp = enemy.hp
+      this.trackedHitCount = hits
+      const g = this.goals[this.goalIdx]
+      if (g && (g.type === GOAL_SHOOT || g.type === GOAL_HUNT || g.type === GOAL_ATTACK)) {
+        this.stats.switches += 1
+        this.stats.completed += 1
+        this.advanceGoal()
+      }
+    } else {
+      this.trackedHp = enemy.hp
+      this.trackedHitCount = hits
+    }
+  }
+
+  /** 玩家这一拍能不能开火（与引擎 fire cooldown 同口径）。 */
+  private fireReady(player: Tank): boolean {
+    const iv = player.nextFireInterval ?? 0
+    if (!(iv > 0)) return false
+    return this.world.frame * TICK_MS - (player.lastFire ?? -9999) >= iv
+  }
+
+  /** 直接朝 dir 转向/移动一拍（绕过方向保持闸；只用于开火）。 */
+  private forceMove(dir: Direction): void {
+    this.moveDir = dir
+    this.heldDir = dir
+    this.heldTicks = TURN_HOLD_TICKS
   }
 
   /**
@@ -536,8 +887,20 @@ export class GoalController implements InputLike {
       this.goalCell = cell
       this.goalSeq += 1
       this.trackedId = pick ? pick.id : null
+      this.trackedHp = pick ? pick.hp : 0
+      this.trackedHitCount = pick ? (pick.hitCount ?? 0) : 0
       this.lastKnownCell = pick ? centerCell(pick) : entity ? seed : null
       this.mismatchStreak = 0
+      this.stanceTick = 0
+      this.stanceEnemyCol = -1
+      this.stanceEnemyRow = -1
+      this.stanceEnemyDir = 'up'
+      // HUNT/ATTACK 不是开到敌人格，而是先占一个「背击>侧击>正面错开>正面对齐」的站位。
+      if (pick && (g.type === GOAL_HUNT || g.type === GOAL_ATTACK)) {
+        const player = this.world.player
+        const stance = player ? this.chooseStance(player, pick) : null
+        if (stance) this.goalCell = stance
+      }
       return
     }
     this.goalCell = null
@@ -552,6 +915,14 @@ export class GoalController implements InputLike {
     this.trackedId = null
     this.lastKnownCell = null
     this.mismatchStreak = 0
+    this.trackedHp = 0
+    this.trackedHitCount = 0
+    this.stanceTick = 0
+    this.stanceCell = null
+    this.stanceFace = 0
+    this.stanceEnemyCol = -1
+    this.stanceEnemyRow = -1
+    this.stanceEnemyDir = 'up'
     this.resolveGoal()
   }
 
@@ -588,9 +959,18 @@ export class GoalController implements InputLike {
     this.mismatchStreak = 0
     this.stats.reanchors += 1
     if (this.trackedId !== null && this.trackedId !== best.id) this.stats.idSwitches += 1
+    if (this.trackedId !== best.id) {
+      this.trackedHp = best.hp
+      this.trackedHitCount = best.hitCount ?? 0
+    }
     this.trackedId = best.id
     this.lastKnownCell = centerCell(best)
-    const cell = tankCell(best)
+    let cell = tankCell(best)
+    if (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) {
+      const player = this.world.player
+      const stance = player ? this.chooseStance(player, best) : null
+      if (stance) cell = stance
+    }
     if (this.goalCell.col !== cell.col || this.goalCell.row !== cell.row) {
       this.goalCell = cell
       this.goalSeq += 1 // 目标动了 ⇒ 下一次 drive 必须重规划

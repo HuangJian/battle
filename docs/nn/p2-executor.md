@@ -9,7 +9,7 @@
 
 | 冲突 | 旧实现 | 现在的要求 |
 |---|---|---|
-| 目标语义 | 629 类 target（625 格 + 4 实体）+ 单一 `selectGoal` argmax | 7 类 set（DEFEND/PICKUP/ATTACK/CARVE/NAVIGATE…）+ canonical 槽序仲裁（§3.3.2） |
+| 目标语义 | 629 类 target（625 格 + 4 实体）+ 单一 `selectGoal` argmax | 8 类 set（DEFEND/PICKUP/SHOOT/HUNT/ATTACK(legacy)/CARVE/NAVIGATE/HOLD）+ canonical 槽序仲裁（§3.3.2） |
 | God 依赖 | L0 闪躲避复用 God reflex；`followGodNav` 诊断臂；回退链末位是 God-AI 兜底 | **God 只做评估锚点**，执行器不得回退到 God 链（用户口径 2026-12-08） |
 | 仲裁 | 优先级级联 + 心跳重选，570 行里一半是 God 参数适配 | 槽序即优先级、单裁决者；目标完成/不可达即弹槽（§3.3.5） |
 | 可测性 | 依赖 `buildGoalModelFromText`（权重）才跑得动 | 无权重也要能跑：oracle（真值目标）臂是 P2 第一道门 |
@@ -20,10 +20,10 @@
 
 ```ts
 export interface GoalTokenLike {
-  type: 0|1|2|3|4|5|6   // NONE/DEFEND/ATTACK/PICKUP/CARVE/NAVIGATE/HOLD
+  type: 0|1|2|3|4|5|6|7|8   // NONE/DEFEND/ATTACK(legacy)/PICKUP/CARVE/NAVIGATE/HOLD/SHOOT/HUNT
   targetKind: 0|1|2     // none / cell / entity
   cell: number          // 0..624（25×25 合法顶点）
-  slot?: number         // 实体槽（1..4 敌 / 13..16 道具），v1 只用于 ATTACK
+  slot?: number         // 实体槽（1..4 敌 / 13..16 道具）；SHOOT/HUNT 用敌槽
 }
 
 export class GoalController implements InputLike {
@@ -32,7 +32,7 @@ export class GoalController implements InputLike {
   getMoveDirection(): Direction | null
   isFiring(): boolean
   // 其余 InputLike 方法给空实现（无 hold/fire3/item）
-  readonly stats: { switches: number; unreachable: number; replans: number; carves: number }
+  readonly stats: { switches: number; unreachable: number; replans: number; carves: number; shots: number }
 }
 ```
 
@@ -42,16 +42,24 @@ export class GoalController implements InputLike {
 
 ## 3. 决策（每拍）
 
-1. **仲裁**：valid 槽里取 canonical 序最前者（`DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD`）。
+1. **仲裁**：valid 槽里取 canonical 序最前者
+   （`DEFEND > PICKUP > SHOOT > HUNT > ATTACK(legacy) > CARVE > NAVIGATE > HOLD`）。
    高槽控移动；低槽只允许「顺路预移动」（方向一致才采纳，否则忽略）——v1 先只做单槽控制，
    低槽顺路留到 v2（理由：先量地板，别把两个未验证的机制叠一起）。
 2. **路径**：自带 A*（8 邻域、四方向实际移动、brick 代价 6 = 凿墙、steel/water/base 不可通行）。
    重规划触发：目标变化 / `tileMap.revision` 变化 / 每 `replanEvery`（缺省 10）拍 / 下一步被挡。
    找不到路 ⇒ `stats.unreachable++`，弹到下一槽；全弹完 ⇒ HOLD。
 3. **跟随**：朝下一格方向；格间途中不换向（避免转向抖动）。`getMoveDirection()` 返回 `null` 表示原地。
-4. **开火**：
+4. **开火 / 站位（2026-12-08 用户口径）**：
    - 下一格是 brick 且已对齐 ⇒ 开火凿墙（`stats.carves++`）；
-   - 当前槽是 ATTACK/DEFEND 且视线内（同排/同列、无 steel 阻挡、无砖）有目标实体 ⇒ 开火；
+   - **拦截解**：对 4 个朝向模拟「玩家子弹按 `bulletSpeed` 飞行 + 敌人按 `vx/vy` 匀速外推」，
+     0.5 tick 子步、24 tick 视界；先撞砖/钢/水/基地不算命中；
+   - **SHOOT**：有拦截解就停住/转向打（冷却没好也保持）；**命中**（hp 下降/ hitCount 上升）即完成，
+     不要求走到敌人格，也不再把「开火」当完成；
+   - **HUNT**：先占一个「背击 > 侧击 > 正面错开 1 格 > 正面对齐」的站位（2×2 可站 + 拦截解验证，
+     `命中面*100 - 距离` 评分，缓存 10 拍），再在射线上开火；命中即完成。**站位面门调优**：
+     当前只能正面（0/1）而站位能给背/侧（2/3）⇒ 先去站位；侧击（2）→背击（3）只在站位距离
+     ≤2 格时等，远了先打侧击；
    - **绝不朝自家基地开火**：射线先命中基地 ⇒ 不开火（硬约束，见单测）。
 5. **HOLD/NONE/超时**：原地不动、不开火。
 
@@ -62,32 +70,79 @@ export class GoalController implements InputLike {
 | oracle（短前瞻、不凿墙） | 186 | **91.4%** | 不可达 8.6%，过门 |
 | 拾取 | 186 | **100%** | 过门 |
 | 带敌人 | 186 | **91.4%** | 9 局掉命 |
-| 预测（P1d 权重闭环） | 186 | **作废** | ⚠ 模型恒指 cell=0（heat margin 0.117、每局唯一格 2–6）⇒ 只是「走到固定角」 |
-| C9 扁基线（paddle, 104×6ep） | 70 | 胜 **0/70** | 纯 BC 在出生 idle 自锁（恒 hold=1）；nudge 后仍 0/70 |
+| 预测（P1d 权重闭环，无敌人） | 186 | **作废（OOD）** | obs ch7..16 全零；人类语料仅 3/223,257 帧 ⇒ 模型返回空集，旧版 100%/cell 0 均不可解读 |
+| 预测（P1d 修正后，带敌人，站位面门调优） | 204（35×2×3） | **首目标 64.7%**（132/204；命中/击杀=132/6）/ 集合 16.6% | 直方图 DEFEND 7,278 / SHOOT 6,900 / HUNT 10,089 / PICKUP 900；命中 840 / 击杀 342；A1 丢失 2.1% |
 
-- **预测臂作废的原因是协变量偏移**：P1d 只在人类状态训练，喂执行器自走状态时 heat 头平厥。
-  面板已加退化护栏（唯一格 ≤2 或 margin<0.5 ⇒ `degenerate`）。
+- **「目标格恒指 cell 0」的根因不是协变量偏移一句话，而是两条可复现的接口问题**（`docs/nn/experiments.md §236`）：
+  ① **空场 OOD**：预测臂 `withEnemies=false` 把 obs ch7..16 全清零；人类语料这种帧只有 3/223,257 帧。
+  把人类帧的 obs[7:17] 清零即可复现 (0,0)，把空场帧的 obs[7:17] 换成人类帧又恢复可变目标。
+  ② **未过 target 门的类被当执行目标**：旧服务把 NAVIGATE/CARVE 的 heat argmax 也解码成 GoalToken；
+  这两类在 P1d 是 report-only（逐格 hit ≈2.4%/1.5%），带敌人时 CARVE 常驻高概率，执行器被送去地图边缘凿墙。
+- **修正**：执行目标只来自 **PICKUP/DEFEND（heat）+ SHOOT/HUNT（实体槽，必须有活敌）**；
+  **SHOOT=7 / HUNT=8 分开输出**（用户 2026-12-08 拍板），SHOOT 停下开火、HUNT 追击开火；
+  ATTACK 只为 P0 legacy；FREEZE 无目标；NAVIGATE/CARVE 默认不出（`--allow-ungated` 只作诊断）；
+  obs ch7..16 全零 ⇒ 返回空集并标 `ood`，面板打 OOD 警告而不是 `degenerate`。goal completion 按
+  plan §5.3 把「目标被打死」计入，报告同时给到达/含击杀。
+- **完整 204 局（拦截/站位/严格命中面，2026-12-08）**：18,318 次注入 / 24,687 槽次
+  （续用 9,684）⇒ 15,003 个新目标；直方图 **DEFEND 7,257 / SHOOT 6,591 / HUNT 10,197 /
+  PICKUP 642**，ATTACK/CARVE/NAV/HOLD 全 0；**命中 750 / 击杀 357**；含击杀 completion
+  **17.1%**；首目标 0/204（**这是只看当前槽状态的旧度量**；按目标归因后 35 局诊断
+  **26/34 = 76.5%**，命中 26 / 击杀 1）；99 dead / 105 timeout；A1 丢失 2.2%。
+  不严格站位面门（897 命中/423 击杀/17.4%）对比：严格「当前命中面 < 站位面就不开火」
+  少 **147 命中 / 66 击杀** ⇒ 优先级有效但需调成只在「正面对齐/错开 → 背/侧」或近距离等待。
+  命中口径不可与上一版开火口径 21.0% 直接相减。报告：
+  `tmp/p2-multigoal-d30-stance-face/floor.{json,md}`（不严格门版：`tmp/p2-multigoal-d30-intercept/`）。
+- **完整 204 局（站位面门调优，2026-12-08 用户裁定）**：18,594 注入 / 25,167 槽次、15,345 新目标；
+  直方图 DEFEND 7,278 / SHOOT 6,900 / HUNT 10,089 / PICKUP 900；**命中 840 / 击杀 342**；
+  集合含击杀 completion **16.6%**；**首目标按目标归因 132/204 = 64.7%**（命中 132 / 击杀 6）；
+  87 dead / 117 timeout；A1 丢失 2.1%。三版：不严格 897/423/17.4% → 严格 750/357/17.1% →
+  **调优 840/342/16.6%**：捞回 **90 次命中**（750→840），保留「正面→背/侧」等待；击杀在
+  342–423 区间随命中和方差波动。首目标 64.7% 是命中口径；集合 16.6% 仍受 superseded 9,972 拖累。
+  报告：`tmp/p2-multigoal-d30-gate-tuned/floor.{json,md}`。
 - **C9 扁基线无效**：不能用来否证 goal 层；下一步需 DAgger（on-policy 重标注）后再比。
-- 对话中「100% 预测」的旧结论**已撤回**，见 `DECISIONS §2026-12-08-pred-arm-degenerate-and-flat-baseline-invalid`。
+- **A1 落地（2026-12-08）**：实体目标每拍用 `matchKey`（tier/bonus/cell26）重锚；
+  **有 matchKey 就不信槽序**（槽序在「模型输出 → 执行器」之间隔一拍会翻转，实测失配全来自此），
+  漂移 ≤2 个中心格；连续 3 拍失配 ⇒ `valid=0` 弹槽。弹槽桶拆成 `invalid`（敌人在但认不出）
+  与 `targetGone`（敌人已死/消失），不变式 `switches = completed+expired+unreachable+invalid+targetGone`。
+  带敌人 A/B（204 局）：实体 stale δ30 **36.4%→2.7%**、δ90 **64.1%→3.3%**；关闭开关 `a1:false` 复现旧行为。
+- **目标持久化（TTL）负结果**：`--goal-ttl` 把未完成目标保留下来能把集合 completion 抬到 21.6%，
+  但那是分母缩小的假象（新目标 −21%，到达仅 +5.8%），命中 −18%、击杀 −18%、首目标命中 132→123；
+  真持久化（前端保留）更差（命中 −24%）。⇒ **默认 TTL=0，不在执行器层硬留**。详见 `experiments.md §237`。
+- 对话中「100% 预测」的旧结论**已撤回**，见 `DECISIONS §2026-12-08-pred-arm-degenerate-and-flat-baseline-invalid`
+  与 `§2026-12-08-p2-gated-goal-interface`。
 
 ## 4. v1 明确不做（写下来防止被当成 bug）
 
 - 躲弹（L0 安全层）：需要弹道预测 + 侧移代价，v2 再加；v1 的中间死亡数会因此偏高，读数时区分。
-- 低槽顺路预移动、事件触发重选（基地受击/冰冻）、entity 重锚（A1 的 matchKey 漂移匹配）：
-  v1 只做「槽内最近敌」的静态解析。
+- 低槽顺路预移动、事件触发重选（基地受击/冰冻）：v1 只做「槽内最近敌」的静态解析。
+  （**entity 重锚已在 2026-12-08 落地**，见 §3b；v1 原文的「不做」已过时。）
 - 道具释放（guard/frenzy/rewind）：`wasItemPressed()` 恒 false。
 
 ## 5. 指标（P2 步骤 8）
 
 | 指标 | 定义 | 判据位置 |
 |---|---|---|
-| goal completion | 已到达目标格 / 拾取成功 / 目标消失（被吃/被打死） | 主判，oracle ≥80%、预测 ≥60% |
+| goal completion | 已到达目标格 / 拾取成功 / **命中（SHOOT/HUNT 现阶段）** / 目标消失（被吃/被打死） | 主判，oracle ≥80%、预测 ≥60%（**空间目标 PICKUP/DEFEND**；SHOOT/HUNT 命中即完成，击杀另计） |
 | unreachable rate | A* 判不可达的次数 / 决策数 | <10% |
 | transit deaths | 途中玩家死亡次数（v1 无躲弹，作参照） | 只记录 |
 | ticks-to-goal | 目标出现到完成/失效的拍数 | 只记录 |
+| C8 容差包络 | 污染后仍到达**原正确格**的比例 | 偏 1 格 ≥70%？当前 41.2%，**未达**（见 §5 下方） |
+
+**C8 复合误差注入（`--c8 <shift|type|empty|deadline> --c8-arg N`，2026-12-08）**：68 局 / 臂，无敌人，
+主判固定为「2×2 足迹覆盖原正确格」。读数：偏格 1 **41.2%**、2 **26.5%**、3 20.6%（基线 88.2%）；
+换类 DEFEND / CARVE 与基线逐位相同（**空间目标类错免费**）；空集 **0%**；目标寿命 150 拍 42.6%、
+300 拍 85.3%。⇒ 误差预算：**格级必须 near-exact（±1 格就开始崩）、召回不能丢集、目标寿命 ≥300 拍**。
+详见 `experiments.md §238`。
 
 ## 6. 落点与命令
 
 - 实现：`src/nn/goal-controller.ts`；单测 `tests/nn/goal-controller.test.ts`
 - 地板面板：`tools/sim/goal-floor.ts` → `tmp/p2/floor.json` + `tmp/p2/floor.md`
 - 复跑：`bun tools/sim/goal-floor.ts --stages 35 --seeds 2 --ticks 1200`
+- C8 复合误差注入（本地，无敌人，68 局/臂）：
+  `bun tools/sim/goal-floor.ts --stages 35 --seeds 2 --goals-per-stage 1 --ticks 3000 --c8 shift --c8-arg 1 --out tmp/c8-shift-1`
+  （`--c8` 取 `shift|type|empty|deadline`，`--c8-arg` 为格数/类型/拍数；主判恒为覆盖**原正确格**）
+- 调度层实验（只改重选间隔；completion 不可跨 δ 比）：`--predict-every 60|90|120`
+- 预测臂（模型测试**必须带敌人**；无敌人是 OOD）：
+  `bun tools/sim/goal-floor.ts --stages 35 --seeds 2 --goals-per-stage 3 --ticks 3000 --enemies --predictor <weights.json> --predict-every 30 --out tmp/p2-multigoal-d30-gated`
+  报告内的 GoalToken/P1d 原始类直方图用来确认集合只含 gated 类型（CARVE/NAVIGATE/HOLD = 0）。

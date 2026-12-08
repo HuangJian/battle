@@ -50,11 +50,13 @@ describe('goal-set contract', () => {
     expect(legalVertexCell(-1)).toEqual({ col: -1, row: -1 })
   })
 
-  it('orders DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE', () => {
+  it('orders DEFEND > PICKUP > SHOOT > HUNT > ATTACK > CARVE > NAVIGATE', () => {
     const types = [
       GOAL_TYPE.NAVIGATE,
       GOAL_TYPE.CARVE,
       GOAL_TYPE.ATTACK,
+      GOAL_TYPE.HUNT,
+      GOAL_TYPE.SHOOT,
       GOAL_TYPE.PICKUP,
       GOAL_TYPE.DEFEND,
     ]
@@ -62,6 +64,8 @@ describe('goal-set contract', () => {
     expect(sorted.map((t) => t.type)).toEqual([
       GOAL_TYPE.DEFEND,
       GOAL_TYPE.PICKUP,
+      GOAL_TYPE.SHOOT,
+      GOAL_TYPE.HUNT,
       GOAL_TYPE.ATTACK,
       GOAL_TYPE.CARVE,
       GOAL_TYPE.NAVIGATE,
