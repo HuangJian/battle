@@ -55,21 +55,20 @@ export class GoalController implements InputLike {
    - **绝不朝自家基地开火**：射线先命中基地 ⇒ 不开火（硬约束，见单测）。
 5. **HOLD/NONE/超时**：原地不动、不开火。
 
-## 3b. 实测（2026-12-08 收口）：四臂全过
+## 3b. 实测（2026-12-08 接手后续）
 
-| 臂 | 面板 | completion | 判据 |
+| 臂 | 面板 | completion | 备注 |
 |---|---:|---:|---|
-| oracle（短前瞻、不凿墙） | 186 | **91.4%** | 不可达 8.6% ⇒ ≥80% / <10% 双过 |
-| 拾取（注入道具，判真被吃掉） | 186 | **100%** | 过 |
-| 带敌人（真关卡） | 186 | **91.4%** | 9 局掉命，完成率不掉 |
-| 预测（云端完整 P1d fold0 权重） | 186 | **100%** | ≥60% 过；预测目标距玩家均值 23.82 格（非平凡目标也 100%） |
+| oracle（短前瞻、不凿墙） | 186 | **91.4%** | 不可达 8.6%，过门 |
+| 拾取 | 186 | **100%** | 过门 |
+| 带敌人 | 186 | **91.4%** | 9 局掉命 |
+| 预测（P1d 权重闭环） | 186 | **作废** | ⚠ 模型恒指 cell=0（heat margin 0.117、每局唯一格 2–6）⇒ 只是「走到固定角」 |
+| C9 扁基线（paddle, 104×6ep） | 70 | 胜 **0/70** | 纯 BC 在出生 idle 自锁（恒 hold=1）；nudge 后仍 0/70 |
 
-- 预测管线：双腿 `--export-weights` → `probes/p1d_predict_server.py`（Python 常驻前向）→
-  `tools/sim/goal-floor.ts --predictor <weights>`（每 30 拍注入预测 GoalToken）。
-  权重来自云 job `678d3e4cc32fce8a`（torch/cuda-dp，328s，104 局 × 6ep）。
-- **假阳性护栏**：小模型（24 局 × 3ep）的预测目标平均仅 2.1 格，completion 虚高到 93.5%；
-  面板现记录 `predDistMean` 与非平凡目标（≥6 格）completion，最终用完整模型重测才判门。
-- 报告：`reports/p2-executor-floor-20261208.md`（gitignore，本机）。
+- **预测臂作废的原因是协变量偏移**：P1d 只在人类状态训练，喂执行器自走状态时 heat 头平厥。
+  面板已加退化护栏（唯一格 ≤2 或 margin<0.5 ⇒ `degenerate`）。
+- **C9 扁基线无效**：不能用来否证 goal 层；下一步需 DAgger（on-policy 重标注）后再比。
+- 对话中「100% 预测」的旧结论**已撤回**，见 `DECISIONS §2026-12-08-pred-arm-degenerate-and-flat-baseline-invalid`。
 
 ## 4. v1 明确不做（写下来防止被当成 bug）
 

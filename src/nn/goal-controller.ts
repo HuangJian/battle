@@ -20,11 +20,21 @@
  *
  * 契约：
  *   · `setGoals(goals, remainingTicks)` 注入目标集（决策点产物，沿用到下一次注入）；
+ *     集合按 canonical 序重排，**当前只执行最高优先级的 valid 槽**，到/不可达就弹下一个；
  *   · 每拍只读 `world`（AGENTS §2.1），**零 RNG**（§2.3）。
  *   · 无 valid 目标 / 超时 / 全部不可达 ⇒ 原地不动（HOLD）。
  *
- * v1 明确不做（不是 bug，见笔记 §4）：躲弹、低槽顺路预移动、事件触发重选、entity 重锚、
- * 道具释放。中间死亡数会因此偏高，读地板时区分。
+ * 弹槽计数不变式（P2 多目标读数靠它把「completion / 不可达 / 超时 / A1 失效 / 目标已消灭」拆开）：
+ *   `stats.switches === completed + expired + unreachable + invalid + targetGone`
+ *   —— 每一次弹槽都只记其中一个原因；`switches` 是总弹槽数（旧字段，语义不变）。
+ *
+ * **A1 实体重锚（2026-12-08）**：entity 目标不靠持久 tank id —— 每拍用 `matchKey` 的
+ * tier/bonus + 中心格漂移 ≤ `A1_DRIFT_MAX` 在存活敌人里找回同一个，找到就跟随（驾驶目标格同步更新）；
+ * 连续 `A1_MISMATCH_PATIENCE` 拍失配 ⇒ `valid=0` 弹槽（计 `stats.invalid`）。
+ * `a1:false` 可关掉重锚做 A/B（关掉后与旧行为一致：目标格冻结在注入时那一刻）。
+ *
+ * v1 明确不做（不是 bug，见笔记 §4）：躲弹、低槽顺路预移动、事件触发重选、道具释放。
+ * 中间死亡数会因此偏高，读地板时区分。
  */
 import type { Direction } from '../constants'
 import type { InputLike } from '../game/Input'
@@ -32,6 +42,7 @@ import type { World } from '../game/World'
 import type { Tank } from '../types'
 import { CELL } from '../constants'
 import { findPath, type Cell } from '../utils/pathfind'
+import { tierBits, unpackMatchKey } from './goal-set'
 
 /** §3.3.1 的 type 枚举（与 `goal-set.ts` / 标签口径同源）。 */
 export const GOAL_NONE = 0
@@ -56,7 +67,9 @@ export interface GoalTokenLike {
   type: number
   targetKind?: number // 0 none / 1 cell / 2 entity
   cell?: number // 0..624 (25×25)
-  slot?: number // 实体槽（v1：1..4 敌槽，按距离排序）
+  slot?: number // 实体槽（1..4 敌槽，按像素距离排序；只在注入时判身份）
+  /** A1：`packMatchKey(tier, bonus, cell26)`；没有 ⇒ 退化成「注入时冻结格」。 */
+  matchKey?: number
 }
 
 export interface GoalControllerOptions {
@@ -64,11 +77,29 @@ export interface GoalControllerOptions {
   replanEvery?: number
   /** 目标存活预算（拍）；超时即弹槽。0/缺省 = 不限。 */
   horizonTicks?: number
+  /** A1 实体重锚（缺省 true）。`false` = 旧行为（目标格冻结），只用于 A/B。 */
+  a1?: boolean
 }
 
 export interface GoalControllerStats {
+  /** 总弹槽数 = completed + expired + unreachable（不变式，单测钉死）。 */
   switches: number
+  /** 目标格进入 2×2 足迹 ⇒ 完成。 */
+  completed: number
+  /** `horizonTicks` 到期（缺省 0 = 不限，所以通常为 0）。 */
+  expired: number
+  /** A* 无路 / 看门狗判卡死 / 连续顶墙 / 目标本身非法。 */
   unreachable: number
+  /** A1：连续失配达阈值 ⇒ valid=0 弹槽（实体目标**活着但找不到**：tier/bonus 不匹配或漂移超限）。 */
+  invalid: number
+  /** A1：跟踪中的敌人已死亡/消失 ⇒ 目标作废（ATTACK 的「已经打死了」大体落在这一桶）。 */
+  targetGone: number
+  /** A1：成功重锚（每拍一次）的次数。 */
+  reanchors: number
+  /** A1：单拍没匹配到目标的次数（未达阈值也记）。 */
+  mismatches: number
+  /** A1：重锚时换到了另一个 tank id 的次数（matchKey 碰撞会暴露在这里）。 */
+  idSwitches: number
   replans: number
   carves: number
   blockedShots: number
@@ -83,6 +114,7 @@ export class GoalController implements InputLike {
   private readonly world: World
   private readonly replanEvery: number
   private readonly horizonTicks: number
+  private readonly a1: boolean
 
   private goals: GoalTokenLike[] = []
   private goalIdx = 0
@@ -104,6 +136,11 @@ export class GoalController implements InputLike {
   /** 目标格本身是砖（CARVE 语义）：A* 只能导到它旁边，到位后由本层对着砖开火。 */
   private carveCell: Cell | null = null
 
+  /** A1 跟踪状态：当前跟踪的敌人 id、上次确认的中心格、连续失配拍数。 */
+  private trackedId: number | null = null
+  private lastKnownCell: Cell | null = null
+  private mismatchStreak = 0
+
   private moveDir: Direction | null = null
   private firing = false
   /** 引擎的转向冷却（`rules.turnCooldownMs`，hard≈200ms≈12 拍）不允许逐拍改方向：
@@ -118,7 +155,14 @@ export class GoalController implements InputLike {
 
   readonly stats: GoalControllerStats = {
     switches: 0,
+    completed: 0,
+    expired: 0,
     unreachable: 0,
+    invalid: 0,
+    targetGone: 0,
+    reanchors: 0,
+    mismatches: 0,
+    idSwitches: 0,
     replans: 0,
     carves: 0,
     blockedShots: 0,
@@ -128,6 +172,7 @@ export class GoalController implements InputLike {
     this.world = world
     this.replanEvery = Math.max(1, opts.replanEvery ?? 30)
     this.horizonTicks = Math.max(0, opts.horizonTicks ?? 0)
+    this.a1 = opts.a1 !== false
   }
 
   // ------------------------------------------------------------------ 注入
@@ -145,6 +190,32 @@ export class GoalController implements InputLike {
     this.resolveGoal()
   }
 
+  /** A1 当前跟踪到的敌人 id（没在跟实体目标 = null）；机制读数用它判身份。 */
+  get trackedEnemyId(): number | null {
+    return this.trackedId
+  }
+
+  /** 当前驾驶目标格（top-left 口径；`null` = 无目标 / HOLD）。 */
+  get activeGoalCell(): Cell | null {
+    return this.goalCell
+  }
+
+  /** 当前正在执行的目标（未解析出可执行格时 = null）；`null` ⇒ 正在 HOLD。 */
+  get activeGoal(): GoalTokenLike | null {
+    const g = this.goals[this.goalIdx]
+    return g && this.goalCell ? g : null
+  }
+
+  /** 当前目标在（canonical 排序后的）集合里的下标；越界 = 已全部弹完。 */
+  get activeIndex(): number {
+    return this.goalIdx
+  }
+
+  /** 本次注入的集合大小（canonical 排序后）。 */
+  get goalCount(): number {
+    return this.goals.length
+  }
+
   reset(): void {
     this.goals = []
     this.goalIdx = 0
@@ -153,6 +224,9 @@ export class GoalController implements InputLike {
     this.path = []
     this.moveDir = null
     this.firing = false
+    this.trackedId = null
+    this.lastKnownCell = null
+    this.mismatchStreak = 0
     this.dirty = true
   }
 
@@ -194,11 +268,14 @@ export class GoalController implements InputLike {
       this.ticksLeft -= 1
       if (this.ticksLeft === 0) {
         this.stats.switches += 1
+        this.stats.expired += 1
         this.advanceGoal()
       }
     }
     if (!this.goalCell) return
     if (this.depth > 4) return
+    // A1：实体目标每拍重锚（可能当场弹槽 ⇒ 本拍不再驱动）。
+    if (this.a1 && !this.reanchor()) return
 
     // 进展看门狗：来回振荡时「每拍都有 moveDir」但一格没进（旧的 stuck 计数抓不到）。
     const here = tankCell(player)
@@ -214,6 +291,7 @@ export class GoalController implements InputLike {
       this.watchTick = 0
       if (!moved && !carved) {
         this.stats.unreachable += 1
+        this.stats.switches += 1
         this.advanceGoal()
         return
       }
@@ -234,6 +312,7 @@ export class GoalController implements InputLike {
       goal.row <= cell.row + 1
     ) {
       this.stats.switches += 1
+      this.stats.completed += 1
       this.advanceGoal()
       if (this.goalCell) {
         this.depth += 1
@@ -277,6 +356,7 @@ export class GoalController implements InputLike {
       if (this.stuck === 40) this.replanTimer = 0 // 触发 mustReplan
       if (this.stuck >= 120) {
         this.stats.unreachable += 1
+        this.stats.switches += 1
         this.stuck = 0
         this.advanceGoal()
         return
@@ -428,14 +508,36 @@ export class GoalController implements InputLike {
     while (this.goalIdx < this.goals.length) {
       const g = this.goals[this.goalIdx]
       if (g.type === GOAL_NONE || g.type === GOAL_HOLD) break
-      const cell = this.cellOf(g)
+      // A1：实体目标初始化跟踪。
+      // **有 matchKey 就以它为身份锚，不信槽序** —— 槽序只是「模型输出 → 执行器」的约定点，
+      // 两者之间隔了一拍，相邻敌人的排序可能已翻转（实测失配就是这么来的，不是敌人换了 tier）。
+      // 无 matchKey（旧调用方）退化成槽。拿不到格时用 matchKey 的 cell26 当驾驶格（去敌人最后出现的位置）。
+      const entity = (g.targetKind ?? 1) === 2
+      const key = unpackMatchKey(g.matchKey ?? 0)
+      const seed = decodeCell26(key.cell26)
+      const pick = !entity
+        ? null
+        : g.matchKey === undefined
+          ? this.pickEntityAtSlot(g.slot ?? 1)
+          : this.matchEntity(key, seed)
+      const cell = entity
+        ? pick
+          ? tankCell(pick)
+          : g.matchKey === undefined
+            ? null
+            : seed
+        : this.cellOf(g)
       if (!cell) {
         this.stats.unreachable += 1
+        this.stats.switches += 1
         this.goalIdx += 1
         continue
       }
       this.goalCell = cell
       this.goalSeq += 1
+      this.trackedId = pick ? pick.id : null
+      this.lastKnownCell = pick ? centerCell(pick) : entity ? seed : null
+      this.mismatchStreak = 0
       return
     }
     this.goalCell = null
@@ -447,7 +549,90 @@ export class GoalController implements InputLike {
     this.path = []
     this.replanTimer = 0
     this.lastCell = null
+    this.trackedId = null
+    this.lastKnownCell = null
+    this.mismatchStreak = 0
     this.resolveGoal()
+  }
+
+  /**
+   * **A1 实体重锚**（每拍）：matchKey 的 tier/bonus 必须相等、中心格漂移 ≤ `A1_DRIFT_MAX`，
+   * 在存活敌人里取最近者；命中即更新驾驶目标格（敌人移动 ⇒ 重规划），连续
+   * `A1_MISMATCH_PATIENCE` 拍失配 ⇒ `valid=0` 弹槽。返回 false = 已弹槽。
+   */
+  private reanchor(): boolean {
+    const g = this.goals[this.goalIdx]
+    if (!g || (g.targetKind ?? 1) !== 2 || !this.goalCell) return true
+    const key = unpackMatchKey(g.matchKey ?? 0)
+    const last = this.lastKnownCell ?? decodeCell26(key.cell26)
+    const best = this.matchEntity(key, last)
+    if (!best) {
+      this.stats.mismatches += 1
+      this.mismatchStreak += 1
+      if (this.mismatchStreak >= A1_MISMATCH_PATIENCE) {
+        // 区分「敌人没了」与「敌人在但认不出」：活敌人一拍的位移不可能超出漂移窗口，
+        // 所以「无候选 + 跟踪对象已不在场上/已死」= 目标已消灭，不是匹配失败。
+        const tracked =
+          this.trackedId === null
+            ? undefined
+            : this.world.allTanks.find((t) => t.id === this.trackedId)
+        if (this.trackedId !== null && (!tracked || !tracked.alive)) this.stats.targetGone += 1
+        else this.stats.invalid += 1
+        this.stats.switches += 1
+        this.mismatchStreak = 0
+        this.advanceGoal()
+        return false
+      }
+      return true // 窗口内允许短暂丢失：本拍继续朝最后确认的格走
+    }
+    this.mismatchStreak = 0
+    this.stats.reanchors += 1
+    if (this.trackedId !== null && this.trackedId !== best.id) this.stats.idSwitches += 1
+    this.trackedId = best.id
+    this.lastKnownCell = centerCell(best)
+    const cell = tankCell(best)
+    if (this.goalCell.col !== cell.col || this.goalCell.row !== cell.row) {
+      this.goalCell = cell
+      this.goalSeq += 1 // 目标动了 ⇒ 下一次 drive 必须重规划
+      this.replanTimer = 0
+    }
+    return true
+  }
+
+  /**
+   * A1 身份匹配：存活敌人里 tier/bonus 与 `key` 相等、中心格离 `from` 曼哈顿 ≤ `A1_DRIFT_MAX`，
+   * 取最近者（平局取小 id）。零 RNG、每拍一次线性扫描（≤ 敌人上限）。
+   */
+  private matchEntity(
+    key: { tier: number; bonus: boolean; cell26: number },
+    from: Cell,
+  ): Tank | null {
+    let best: Tank | null = null
+    let bestDist = Infinity
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+      if (tierBits(t.aiState?.level) !== key.tier || !!t.bonus !== key.bonus) continue
+      const c = centerCell(t)
+      const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
+      if (d > A1_DRIFT_MAX) continue
+      if (d < bestDist || (d === bestDist && best !== null && t.id < best.id)) {
+        best = t
+        bestDist = d
+      }
+    }
+    return best
+  }
+
+  /** 按敌槽（1..4，像素距离排序）取敌人；槽越界/无敌人 ⇒ null。 */
+  private pickEntityAtSlot(slot: number): Tank | null {
+    const player = this.world.player
+    if (!player) return null
+    const enemies = this.enemiesByDistance(player)
+    if (enemies.length === 0) return null
+    const idx = Math.min(enemies.length - 1, Math.max(1, slot) - 1)
+    return enemies[idx] ?? null
   }
 
   /** 目标 → 格（top-left 口径，与 `utils/pathfind` 的 `Cell` 一致）。 */
@@ -458,11 +643,7 @@ export class GoalController implements InputLike {
       if (cell < 0 || cell >= N * N) return null
       return { col: cell % N, row: (cell / N) | 0 }
     }
-    const player = this.world.player
-    if (!player) return null
-    const enemies = this.enemiesByDistance(player)
-    const slot = Math.max(1, g.slot ?? 1)
-    const pick = enemies[Math.min(enemies.length - 1, slot - 1)]
+    const pick = this.pickEntityAtSlot(g.slot ?? 1)
     return pick ? tankCell(pick) : null
   }
 
@@ -474,6 +655,7 @@ export class GoalController implements InputLike {
     const path = aim ? findPath(this.world.tileMap, from, aim, { breakBrick: true }) : null
     if (!path) {
       this.stats.unreachable += 1
+      this.stats.switches += 1
       this.path = []
       this.advanceGoal()
       return
@@ -613,24 +795,48 @@ export class GoalController implements InputLike {
     return this.world.tileMap.grid[row]![col] === 'brick'
   }
 
-  /** 敌人按到玩家的曼哈顿距离升序（与 obs 敌槽 1..4 的顺序同构）。 */
+  /**
+   * 敌人按 obs 敌槽 1..4 的**同一口径**排序：与 `obs-encoder` 一致 —— 存活、`allegiance==='enemy'`、
+   * `spawnTimer<=0`，按到玩家的**像素中心距离平方**升序，平局 id。
+   * 之前按「曼哈顿格距离」排序，与编码器顺序会在斜向场景下错位 ⇒ 实体指针选错目标。
+   */
   private enemiesByDistance(player: Tank): Tank[] {
     const out: Tank[] = []
     const tanks = this.world.allTanks
     for (let i = 0; i < tanks.length; i++) {
       const t = tanks[i]!
-      if (t.alive && t.kind !== 'player') out.push(t)
+      if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) out.push(t)
     }
-    const a = tankCell(player)
+    const px = player.x + player.w / 2
+    const py = player.y + player.h / 2
     out.sort((x, y) => {
-      const bx = tankCell(x)
-      const by = tankCell(y)
-      const dx = Math.abs(bx.col - a.col) + Math.abs(bx.row - a.row)
-      const dy = Math.abs(by.col - a.col) + Math.abs(by.row - a.row)
-      return dx - dy || x.id - y.id
+      const ax = x.x + x.w / 2 - px
+      const ay = x.y + x.h / 2 - py
+      const bx = y.x + y.w / 2 - px
+      const by = y.y + y.h / 2 - py
+      return ax * ax + ay * ay - (bx * bx + by * by) || x.id - y.id
     })
     return out
   }
+}
+
+/** A1：中心格漂移容差（格）。超过就不认为是同一个目标。 */
+const A1_DRIFT_MAX = 2
+/** A1：连续失配拍数阈值；达到即 valid=0 弹槽。 */
+const A1_MISMATCH_PATIENCE = 3
+
+/** 中心格（与标签 extractor 的 `cellOf(x,y,w,h)` 同口径）。 */
+function centerCell(t: Tank): Cell {
+  return {
+    col: Math.floor((t.x + t.w / 2) / CELL),
+    row: Math.floor((t.y + t.h / 2) / CELL),
+  }
+}
+
+/** matchKey 里的 cell26（row*26+col，26 网格）→ 中心格。 */
+function decodeCell26(cell26: number): Cell {
+  const col = cell26 % 26
+  return { col, row: (cell26 / 26) | 0 }
 }
 
 function rankOf(type: number): number {

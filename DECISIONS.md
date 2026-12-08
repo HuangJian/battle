@@ -13576,3 +13576,66 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **落点**：`nn-training/probes/p1d_predict_server.py`、`probes/p1c_common.py --export-weights`、
   `probes/p1c_v2_goal_action{,_paddle}.py`、`tools/sim/goal-floor.ts`、`docs/nn/p2-executor.md`、
   `reports/p2-executor-floor-20261208.md`（gitignore）。
+
+## §2026-12-08-p2-interface-and-gates（接手 P2：高层接口改多标签主口径、扁平臂必做、P3 v1 不上记忆）
+
+- **背景**：2026-12-08 接手核对发现三处「文档与代码不同步」：① plan §3.3.4 / prereg 的 A2 写 4 槽自回归，
+  而这条结构正是 P1/P1b **未过门**那版；真正过门的是 P1c/P1d 的「7 类多标签 + 每类一张 heat + 敌槽指针」。
+  ② P2 执行器四臂已过地板门，但只有**单槽**、A1 未接、预测臂口径受限（每 30 拍换一个目标、无敌人、
+  踩到即结束）。③ 现有全部读数（P1d +1.81pp、P2 四臂）都来自**无记忆主干**，ConvGRU/Transformer 从未验证。
+- **决定（用户 2026-12-08 拍板）**：
+  - **D1 高层接口 = 多标签为主，4 槽自回归降为消融**。槽位由 canonical 序派生、不学；4 槽只在
+    「单独预注册 + 3 seed×5 折证明对多标签有增量」后才启用，不得直接进 P3。
+  - **D2 P2 必须补 BC-only 扁平臂**（35 关面板、同主干/同 human BC/无 goal 层），拿到读数才放行 P3。
+  - **D3 P3 第一版不上记忆**（无 ConvGRU / region-entity Transformer）；长时滞成瓶颈再单独立项。
+- **被否决**：① 照 §3.3.4 直接实现 4 槽自回归（把已否决结构再实现一遍，还要 2–3 天补门才知行不行）；
+  ② 跳过扁平臂直接进 P3（把能提前否证的实验推到几周后）；③ 扁平臂做 8 关分层省成本版
+  （n 小、±5pp 噪声，只能当哨兵）；④ P3 里开「有记忆/无记忆」两腿 A/B（训练成本翻倍，负增益等于白烧一半）。
+- **边界（不得声称）**：预测臂 100% **≠** 比 oracle 91.4% 强，**≠** 机制闭环完成；四臂只覆盖
+  「单槽 + 无敌人 + 短前瞻」。「4-slot 已可用」这个说法在任何文档里都不成立。
+- **落点**：`plan/spatial-goal-set-policy.plan.md`（v7：§0.2 状态板、§3.3.4、§4.5、§5.3、§5.4、§5.6.5、§5.6.6）、
+  `tmp/spatial-goal-prereg.v1.json`（就地 `version: 2`：新增 `humanCorpusX104` / `gates.G1_asRun` /
+  `A2` 重写 / `P2_asRun` / `flatArm` / `memory`，v1 原文保留在 `revisions`）。
+
+## §2026-12-08-p2-multigoal-loop（P2 多目标闭环：记账口径写死；无敌人预测臂作废）
+
+- **背景**：P2 剩下的第一件是「预测 set 跑机制闭环」。旧预测臂每次只注入一个目标、无敌人、踩到即结束，
+  所以「机制闭环」四个字一直是空的。本次把预测服务改成输出**集合**，执行器按 canonical 序仲裁 + 弹槽，
+  harness 逐目标记账。
+- **决定**：
+  - 集合口径 = 逐类 `sigmoid > 0.5`（与 P1d set 指标同阈值）+ 每类 heat 在 **25×25 合法顶点** argmax；
+    SHOOT/HUNT 走实体指针；**无敌人时退化成空间目标**（不退化会让整集当场判不可达）。
+  - **同一目标续用**：下一拍仍预测同一 `(type,kind,cell,slot)` 时沿用同一目标对象，不算新目标、不算被顶掉。
+  - 完成率分母 = **新目标数**（槽次 − 续用）；弹槽拆成 completed/unreachable/expired/superseded/pending 五桶。
+  - 控制器不变式：`switches = completed + expired + unreachable`（每个弹槽点只记一个原因，单测钉死）。
+  - cadence 做成 `--predict-every`：主臂 30（plan 的 δ），另跑 90 当持久化上限。
+- **读数**（204 局，带敌人）：δ30 集完 6.9% / 首目标 14.7% / 顶掉 87.7% / 漂移 8.1%；
+  δ90 集完 16.4% / 首目标 20.6% / 漂移 **74.7%**。低槽几乎从不执行（slot1 完成 2.1%、slot2 0.2%）。
+- **被否决**：① 用注入槽次当完成率分母（长目标被重注入摊薄）；② 把「重注入同一目标」记成被顶掉
+  （完成率恒 0，第一版踩过）；③ 用**无敌人**预测臂的 100% 当能力读数——实测模型在无敌人帧上
+  heat 退化到恒指 cell 0（集合恒 1、cell 恒 0），所以 §3b 的「预测 100%」是「走到地图左上角」，已作废。
+- **边界**：v1 仍无躲弹、无 A1 重锚、低槽不做顺路预移动；因此 δ90 的实体臂在追过期格子（漂移 74.7%），
+  这两个数不能当「执行器能力上限」。
+- **落点**：`nn-training/probes/p1d_predict_server.py`、`src/nn/goal-controller.ts`、`tools/sim/goal-floor.ts`、
+  `tests/nn/goal-controller.test.ts`、`docs/nn/p2-executor.md §3c`、`docs/nn/experiments.md §235`。
+
+
+## §2026-12-08-pred-arm-degenerate-and-flat-baseline-invalid（预测臂读数作废 + C9 扁基线自锁）
+
+- **预测臂退化（证据）**：`[pred]` 逐次注入实况显示 `set=1 / cell=0` 恒定（cell 0 = 第 0 行第 0 列），
+  面板统计 `uniqueCellsPerEpisode=[3,2,4,6]`、`heatMarginMean=0.117` ⇒ `degenerate=TRUE`。
+  原因是**协变量偏移**：P1d 只在人类录像状态上训练，喂执行器自己走出来的状态时 heat 头近乎平厥，
+  argmax 恒指固定角。因此 §5.3 步骤 7 的「预测臂 100%」**作废**（那只是「执行器很会走到 (0,0)」）。
+- **C9 扁基线（paddle，job `137ed1321e63c94f`）**：104 局 × 6ep，act_exact 0.8109，权重已回传。
+  闭环 70 局：**胜 0/70**（负 18 / 超时 52），均击杀 1.33；nudge 120 拍版 **胜 0/70**、均击杀 0.01。
+  逐拍追踪显示模型在出生 idle 状态下恒输出 `hold=1`（站着不动）⇒ **纯 BC 自锁**，
+  手动推 120 拍后才开始动（且贴墙、不开火）。⇒ **该基线不能用来否证 goal 层**，需 DAgger/恢复数据。
+- **决定**：① 预测臂与扁基线的读数都**不得**当作「机制闭环已确认」；② 面板新增退化护栏
+  （每局唯一目标格 ≤2 或 heat margin 均值 <0.5 ⇒ 报告打 `degenerate` 并注明读数作废）；
+  ③ C9 的下一步是 **on-policy 重标注（DAgger）**：用执行器/策略自己走出的状态采人类或专家目标，
+  再做 P1d 与扁臂的对照训练（都用 paddle 腿，同 corpus/同 split）；④ 在此之前 P3 不放行。
+- **被否决**：把 cell=0 的 completion 当「预测臂过门」；用 nudge 后的 0.01 击杀当「扁基线有效」；
+  提高阈值/挑 seed 让退化看起来正常。
+- **落点**：`tools/sim/goal-floor.ts`（退化护栏 + `--policy-flat`/`--policy-nudge`）、
+  `src/nn/policy-v6-input.ts`、`nn-training/probes/p1d_predict_server.py`（`mode:"action"` + arch 感知加载）、
+  `nn-training/probes/p1c_v2_goal_action{,_paddle}.py`（flat 也能导出权重）。

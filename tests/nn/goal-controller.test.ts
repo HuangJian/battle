@@ -13,15 +13,18 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
-import { clearArena, seedWorld } from '../helpers'
+import { clearArena, placeEnemy, seedWorld } from '../helpers'
 import { CELL, GRID } from '../../src/constants'
-import type { StageData } from '../../src/types'
+import type { StageData, Tank } from '../../src/types'
 import {
   GoalController,
+  GOAL_ATTACK,
   GOAL_DEFEND,
   GOAL_NAVIGATE,
+  GOAL_PICKUP,
   type GoalTokenLike,
 } from '../../src/nn/goal-controller'
+import { matchKeyOf } from '../../src/nn/goal-set'
 
 const N = 25
 
@@ -173,6 +176,126 @@ describe('goal-controller v1', () => {
     expect(controller.stats.unreachable).toBeGreaterThan(0)
     const last = trace[trace.length - 1]!
     expect(covered(last, okGoal)).toBe(true)
+  })
+
+  it('②b 多目标集合：canonical 序仲裁 + 弹槽计数不变式', () => {
+    const world = makeWorld()
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([
+      { type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(22, 2) },
+      { type: GOAL_PICKUP, targetKind: 1, cell: cellIndex(20, 3) },
+      { type: GOAL_DEFEND, targetKind: 1, cell: cellIndex(9, 20) },
+    ])
+    // 注入即按 canonical 序重排：DEFEND 先走，且集合大小/当前下标可读（P2 多目标读数靠它）。
+    expect(controller.goalCount).toBe(3)
+    expect(controller.activeGoal?.type).toBe(GOAL_DEFEND)
+    expect(controller.activeIndex).toBe(0)
+
+    for (let t = 0; t < 1800 && controller.stats.completed < 3; t++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const s = controller.stats
+    expect(s.completed).toBeGreaterThanOrEqual(2) // 真的在走完目标，不是空跑
+    expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
+    expect(controller.activeIndex).toBeGreaterThanOrEqual(s.completed)
+  })
+
+  it('②c 不可达弹槽也计入 switches（不变式在所有弹槽点成立）', () => {
+    const world = makeWorld()
+    world.tileMap.grid[20]![6] = 'steel' // 目标格本身不可通行 ⇒ replan 失败即弹槽
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([{ type: GOAL_DEFEND, targetKind: 1, cell: cellIndex(6, 20) }])
+    for (let t = 0; t < 60; t++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const s = controller.stats
+    expect(s.unreachable).toBeGreaterThan(0)
+    expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
+    expect(controller.activeGoal).toBe(null) // 全弹完 ⇒ HOLD
+  })
+
+  /** 实体目标的 matchKey：与 extractor 同口径（tier / bonus / 中心格 cell26）。 */
+  function attackGoal(enemy: Tank): GoalTokenLike {
+    const col = Math.floor((enemy.x + enemy.w / 2) / CELL)
+    const row = Math.floor((enemy.y + enemy.h / 2) / CELL)
+    return {
+      type: GOAL_ATTACK,
+      targetKind: 2,
+      slot: 1,
+      cell: cellIndex(col, row),
+      matchKey: matchKeyOf(enemy.aiState?.level, !!enemy.bonus, col, row),
+    }
+  }
+
+  it('②d A1 重锚：敌人移动时驾驶格跟着更新（不冻结在注入格）', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999 // 别让「打死一个」判成 stageclear
+    world.enemiesRemaining = 999
+    const enemy = placeEnemy(world, 14, 4)
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([attackGoal(enemy)])
+    for (let i = 0; i < 5; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const before = controller.activeGoalCell
+    // 每拍挪 1 格（在 drift ≤2 的容差内）：重锚应持续命中，驾驶格跟着敌人走。
+    for (let i = 0; i < 4; i++) {
+      enemy.x += CELL
+      sim.tick()
+      controller.endFrame()
+    }
+    expect(controller.stats.reanchors).toBeGreaterThan(0)
+    expect(controller.stats.invalid).toBe(0)
+    expect(controller.activeGoalCell).not.toEqual(before)
+  })
+
+  it('②e A1 目标被消灭 ⇒ targetGone 作废（不是匹配失败）', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    const enemy = placeEnemy(world, 14, 4)
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([attackGoal(enemy)])
+    sim.tick()
+    controller.endFrame()
+    enemy.alive = false // 目标消失：重锚找不到 ⇒ 3 拍后 valid=0
+    for (let i = 0; i < 5; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const s = controller.stats
+    expect(s.targetGone).toBe(1)
+    expect(s.invalid).toBe(0) // 敌人没了 ≠ 认不出
+    expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
+    expect(controller.activeGoal).toBe(null)
+  })
+
+  it('②f A1 敌人尚在但 matchKey 不匹配 ⇒ valid=0（真失配桶）', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    const enemy = placeEnemy(world, 14, 4)
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    const goal = attackGoal(enemy)
+    // 故意把 tier 改成 enemy 不可能匹配的值（敌人活着，但 matchKey 对不上）
+    const key = goal.matchKey ?? 0
+    controller.setGoals([{ ...goal, matchKey: (key & ~7) | 7 }])
+    for (let i = 0; i < 5; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const s = controller.stats
+    expect(s.invalid).toBe(1)
+    expect(s.targetGone).toBe(0)
+    expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
   })
 
   it('④ 源码不依赖 God 链（无 ai/god、无 GodAIInput）', () => {

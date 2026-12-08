@@ -479,7 +479,7 @@ def train_fold(
     # P2 预测臂：把 fold0 的权重导出成 TS/Python 共用的 base64-f32 JSON。
     # 只导 fold0（验证折的读数不影响导出），路径相对仓库根。
     export = getattr(args, "export_weights", "")
-    if export and fold == 0 and mode == "goal":
+    if export and fold == 0 and mode in ("goal", "flat"):
         import base64
 
         root = Path(__file__).resolve().parents[2]
@@ -489,7 +489,12 @@ def train_fold(
         dest.parent.mkdir(parents=True, exist_ok=True)
         raw = model.state_dict()
         payload = {
-            "arch": {"kind": f"p1c-{arm}", "use_goals": True, "action_goal": bool(args.action_goal)},
+            "arch": {
+                "kind": f"p1c-{arm}",
+                "mode": mode,
+                "use_goals": mode == "goal",
+                "action_goal": bool(args.action_goal and mode == "goal"),
+            },
             "params": {
                 k: {
                     "shape": list(v.shape),

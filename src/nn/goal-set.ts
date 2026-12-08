@@ -79,6 +79,32 @@ export function legalVertexCell(index: number): { col: number; row: number } {
   return { col: index % 25, row: Math.floor(index / 25) }
 }
 
+/** 敌人 tier 的 3bit 编码（与 `tools/nn/export-goal-labels.ts` 的 TIER 表同源）。 */
+export const ENEMY_TIER: Record<string, number> = {
+  none: 0,
+  rookie: 1,
+  soldier: 2,
+  veteran: 3,
+  commander: 4,
+}
+
+export function tierBits(level: string | undefined): number {
+  return ENEMY_TIER[level ?? 'none'] ?? 0
+}
+
+/**
+ * A1 的**共享打包口**：标签 extractor 与执行器必须用同一套 tier/bonus/cell 语义。
+ * `col/row` 传**中心格**（与标签侧 `cellOf(x,y,w,h)` 同口径），不是左上角。
+ */
+export function matchKeyOf(
+  level: string | undefined,
+  bonus: boolean,
+  col: number,
+  row: number,
+): number {
+  return packMatchKey(tierBits(level), bonus, row * 26 + col)
+}
+
 /** A1 matchKey：tier 3b | bonus 1b | cell26 10b（cell26 = row*26+col, 0..675）。 */
 export function packMatchKey(tier: number, bonus: boolean, cell26: number): number {
   const t = Math.max(0, Math.min(7, tier | 0))

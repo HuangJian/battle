@@ -607,7 +607,7 @@ def train_fold(
         )
     # 与 torch 腿同契约：fold0/goal 导出 base64-f32 权重（双生 job 被哪条腿领走都有产物）。
     export = getattr(args, "export_weights", "")
-    if export and fold == 0 and mode == "goal":
+    if export and fold == 0 and mode in ("goal", "flat"):
         import base64
 
         root = Path(__file__).resolve().parents[2]
@@ -617,7 +617,12 @@ def train_fold(
         dest.parent.mkdir(parents=True, exist_ok=True)
         raw = model.state_dict()
         payload = {
-            "arch": {"kind": f"p1c-{arm}-paddle", "use_goals": True, "action_goal": bool(args.action_goal)},
+            "arch": {
+                "kind": f"p1c-{arm}-paddle",
+                "mode": mode,
+                "use_goals": mode == "goal",
+                "action_goal": bool(args.action_goal and mode == "goal"),
+            },
             "params": {
                 k: {
                     "shape": list(v.shape),
