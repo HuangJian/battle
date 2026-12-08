@@ -905,8 +905,8 @@ async function runPolicyEpisode(
     } else if (t % decideEvery === 0 && pNow && pNow.spawnTimer <= 0) {
       encoder.encode(world)
       let act = await predictor.predictAction(encoder)
-      // 部署期兜底（2026-12-08 诊断）：模型自报 goal=HOLD(5) 且身边 8 格无敌人时，
-      // 强行前进（hold=0），用于区分「HOLD 预测是唯一锁」与「动了也没用」。
+      // 部署期兜底（2026-12-08 诊断）：模型自报 goal 类型 = SHOOT(5，NN 标签无 HOLD) 且
+      // 身边 8 格无敌人时，强行前进（hold=0）——用于区分「站桩开火是唯一锁」与「动了也没用」。
       if (holdGuard && act.diag?.type_argmax === 5) {
         const near = enemySlotList(world).some((e) => {
           const dc = Math.abs(((e.x / CELL) | 0) - (((pNow?.x ?? 0) / CELL) | 0))
