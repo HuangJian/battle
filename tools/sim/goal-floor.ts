@@ -205,7 +205,18 @@ class Predictor {
    * 实体指针就会指错敌人（2026-12-08 发现：之前用的是 `world.tanks` 原始顺序）。
    */
   /** C9 扁手臂：直接要动作（move4 / fire3 / hold2），不经过目标层。 */
-  async predictAction(encoder: ObsEncoder): Promise<{ move: number; fire: number; hold: number }> {
+  async predictAction(encoder: ObsEncoder): Promise<{
+    move: number
+    fire: number
+    hold: number
+    diag?: {
+      type_probs?: number[]
+      type_argmax?: number
+      heat_cell?: number
+      heat_margin?: number
+      slot_probs?: number[]
+    }
+  }> {
     const f32 = (a: Float32Array): string =>
       Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
     const u8 = (a: Uint8Array): string => Buffer.from(a).toString('base64')
@@ -219,7 +230,7 @@ class Predictor {
       })}\n`,
     )
     const out = JSON.parse(await this.nextLine()) as {
-      action?: { move: number; fire: number; hold: number }
+      action?: { move: number; fire: number; hold: number; diag?: Record<string, unknown> }
       error?: string
     }
     if (out.error) throw new Error(`predictor: ${out.error}`)
@@ -840,6 +851,8 @@ interface PolicyResult {
   holdRate: number
   /** 决策里 fire≠0 的占比。 */
   fireRate: number
+  /** 决策序列（仅 --policy-trace 时填）：拍号/格子/朝向/动作/模型给的 goal。 */
+  trace?: Array<Record<string, unknown>>
 }
 
 async function runPolicyEpisode(
@@ -849,6 +862,9 @@ async function runPolicyEpisode(
   predictor: Predictor,
   decideEvery: number,
   nudgeTicks: number,
+  trace: boolean,
+  holdGuard: boolean,
+  wantObs: boolean,
 ): Promise<PolicyResult> {
   const world = new World()
   world.rng.reseed(seed)
@@ -871,6 +887,7 @@ async function runPolicyEpisode(
   let firstKillTick = -1
   let deathTick = -1
   let deathCell = -1
+  const traceOut: Array<Record<string, unknown>> = []
   let decisions = 0
   let holdCount = 0
   let fireCount = 0
@@ -887,10 +904,41 @@ async function runPolicyEpisode(
       input.apply({ move: 0, fire: 0, hold: 0 })
     } else if (t % decideEvery === 0 && pNow && pNow.spawnTimer <= 0) {
       encoder.encode(world)
-      const act = await predictor.predictAction(encoder)
+      let act = await predictor.predictAction(encoder)
+      // 部署期兜底（2026-12-08 诊断）：模型自报 goal=HOLD(5) 且身边 8 格无敌人时，
+      // 强行前进（hold=0），用于区分「HOLD 预测是唯一锁」与「动了也没用」。
+      if (holdGuard && act.diag?.type_argmax === 5) {
+        const near = enemySlotList(world).some((e) => {
+          const dc = Math.abs(((e.x / CELL) | 0) - (((pNow?.x ?? 0) / CELL) | 0))
+          const dr = Math.abs(((e.y / CELL) | 0) - (((pNow?.y ?? 0) / CELL) | 0))
+          return dc + dr <= 8
+        })
+        if (!near) act = { ...act, hold: 0 }
+      }
       decisions += 1
       if (act.hold === 1) holdCount += 1
       if (act.fire !== 0) fireCount += 1
+      if (trace && pNow) {
+        traceOut.push({
+          t,
+          row: (pNow.y / CELL) | 0,
+          col: (pNow.x / CELL) | 0,
+          dir: pNow.dir,
+          move: act.move,
+          fire: act.fire,
+          hold: act.hold,
+          type: act.diag?.type_argmax ?? -1,
+          ptype: act.diag?.type_probs ?? null,
+          heatCell: act.diag?.heat_cell ?? -1,
+          heatMargin: act.diag?.heat_margin ?? null,
+          enemiesAlive: world.allTanks.filter((tk) => tk.alive && tk.allegiance === 'enemy').length,
+          enemiesNear: enemySlotList(world).length,
+          stage,
+          seed,
+          scalars: Array.from(encoder.scalars),
+          ...(wantObs ? { obs: Buffer.from(encoder.obs).toString('base64') } : {}),
+        })
+      }
       input.apply(act)
     }
     // 卡点埋点：格子级停留 + 探索面积 + 首杀
@@ -936,6 +984,7 @@ async function runPolicyEpisode(
     endCell: pEnd ? ((pEnd.y / CELL) | 0) * N + ((pEnd.x / CELL) | 0) : -1,
     holdRate: decisions ? holdCount / decisions : 0,
     fireRate: decisions ? fireCount / decisions : 0,
+    ...(trace ? { trace: traceOut } : {}),
   }
 }
 
@@ -950,11 +999,26 @@ async function runPolicyPanel(
   weights: string,
 ): Promise<void> {
   const results: PolicyResult[] = []
+  const allTraces: Array<Record<string, unknown>> = []
+  const wantTrace = process.argv.includes('--policy-trace')
   for (let stage = 0; stage < stages; stage++) {
     for (let s = 0; s < seeds; s++) {
-      results.push(
-        await runPolicyEpisode(stage, 20261207 + s, ticks, predictor, decideEvery, nudgeTicks),
+      const rec = wantTrace
+      const r = await runPolicyEpisode(
+        stage,
+        20261207 + s,
+        ticks,
+        predictor,
+        decideEvery,
+        nudgeTicks,
+        rec,
+        process.argv.includes('--policy-hold-guard'),
+        process.argv.includes('--policy-trace-obs'),
       )
+      results.push(r)
+      if (rec && r.trace) {
+        allTraces.push(...r.trace)
+      }
     }
   }
   const win = results.filter((r) => r.outcome === 'win').length
@@ -987,6 +1051,9 @@ async function runPolicyPanel(
   }
   mkdirSync(outDir, { recursive: true })
   writeFileSync(join(outDir, 'policy.json'), JSON.stringify(report, null, 2), 'utf8')
+  if (wantTrace && allTraces.length) {
+    writeFileSync(join(outDir, 'policy-trace.json'), JSON.stringify(allTraces), 'utf8')
+  }
   const md = [
     '# C9 BC-only 扁手臂（无 goal 层）',
     '',
