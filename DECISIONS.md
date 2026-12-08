@@ -13878,3 +13878,8 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   高于该噪声地板，配对比较可用；但结论里应写明「GPU 非确定性 0.25pp」。
 - **落点**：`remote/script_job.py`（`_collect_artifacts`/`_require_artifacts`/`_backup_artifacts`）、
   `remote/temp_submit.py`（`--allow-bare-artifact` + 发布前闸）、`remote/job_fs.py`（`JOB_DIR_KEEP`）。
+- **2026-12-08 补：百度 AI Studio 持久盘**（用户口径）。`is_aistudio()` 以 `/home/aistudio/work`
+  存在（或 `HOME=/home/aistudio*` / `AISTUDIO_PERSISTENT`）判定；`resolve_backup_root` 与
+  `resolve_artifact_dir` 都补这一档，备份顺序 = Kaggle → Colab → **AI Studio** → `<work_dir>/backup`。
+  产物根仍**本地盘优先**（plan/offline-local-disk-first §3.2）：aistudio 上产物落 `/tmp`、备份落
+  `/home/aistudio/work`，容器销毁后仍能从持久盘捞回。回归：`tests/remote/test_artifacts_platforms.py`（8 条）。
