@@ -13942,3 +13942,19 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   ③ 后续任何「goal 层有用/无用」的结论必须以闭环为准。
 - **落点**：`tmp/p2-c9-6ep-{flat206,flat207,goalag206,goal206}/policy.json`、
   `docs/nn/experiments.md §241`。
+
+## §2026-12-08-idle-lock-invalidates-closed-loop-comparison（更正 §2026-12-08-closed-loop-flips-action-exact）
+
+- **新证据（逐拍埋点，70 局/臂）**：两臂 **hold=1 的决策占比都是 100%**，覆盖格子数 = **1**，
+  卡住拍数 2221/2256（总 2400）。也就是说：**从第 0 拍起就没动过**，任何关卡都一样。
+- 两臂唯一差别是**开火占比**：goal 0.609 vs flat 0.047（13 倍）⇒ 击杀 1.59 vs 0.14 全部来自
+  「站着不动但开枪更勤」，**不是导航/策略更好**。nudge 120 拍后两臂都只走到 20 个格子又自锁
+  （卡住 1609/1652 拍，75%）。
+- **判**：§2026-12-08-closed-loop-flips-action-exact 的结论**作废**（把「站桩开火率」误读成
+  「goal 层行为更好」）。当前闭环面板**不能**用来判 goal 条件：它测的是自锁状态下的开火频率。
+- **真正的根因**：语料里 `hold=1` = 人类没移动；出生点人类在等，策略学会了「等」，且没有恢复数据
+  ⇒ 100% hold 自锁。这不是关卡难点，是**模仿学习的 idle attractor**，flat/goal 两臂同病。
+- **下一步（按代价）**：① 决策级统计 hold 与位置的关系（已埋点，可复用）；
+  ② 用 DAgger 采「执行器自走状态 + 人类/规则目标」的恢复数据，专治自锁；
+  ③ 在此之前，闭环任何「谁更强」的读数都必须先报 holdRate/coverage，否则无效。
+- **落点**：`tmp/p2-c9-hold-{flat206,goalag206}/policy.json`（含 holdRate/fireRate/coverage/stuckTicks）。

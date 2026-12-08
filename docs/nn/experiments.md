@@ -7,6 +7,22 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §242 逐拍埋点：两臂 100% hold、覆盖 1 格 —— §241 作废（2026-12-08）
+
+- 在 `--policy-flat` 面板加埋点（holdRate / fireRate / coverage / stuckTicks / enemiesLeft / deathCell）。
+- 70 局/臂读数：
+
+| 臂 | holdRate | fireRate | coverage | stuck 拍 | 击杀/局 |
+|---|---:|---:|---:|---:|---:|
+| flat 206 | **1.000** | 0.047 | **1** | 2221 | 0.14 |
+| goal+AG 206 | **1.000** | 0.609 | **1** | 2256 | 1.59 |
+
+- ⇒ 两臂**从第 0 拍起就没移动**（覆盖 1 格），差别只在站桩开火频率（13 倍）；
+  §241 的「goal 闭环更强」是把开火率误读成策略优势，**作废**。
+- 根因：语料 `hold=1` = 人类未移动；出生点人类在等 ⇒ 策略学会「等」，无恢复数据即自锁。
+- 结论：闭环面板在自锁未解决前不能判 goal 条件；须先报 holdRate/coverage 再谈强弱。
+- 决策：`DECISIONS §2026-12-08-idle-lock-invalidates-closed-loop-comparison`。
+
 ## §241 闭环 vs 逐拍：goal 逐拍更差 3.4pp，闭环击杀高 10 倍（2026-12-08）
 
 - 面板：`--policy-flat` 35 关 × 2 seed = **70 局/臂**，2400 拍，真关卡敌人；权重为 6ep fold0。

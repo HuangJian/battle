@@ -823,6 +823,23 @@ interface PolicyResult {
   kills: number
   livesLost: number
   baseHp: number
+  /** 结束时存活敌人数（含未刷出的波次不计；卡点归因主量）。 */
+  enemiesLeft: number
+  /** 整局累计「连续 ≥20 拍格子没变」的拍数 —— 卡住/贴墙的诊断量。 */
+  stuckTicks: number
+  /** 走过的不同格子数（探索面积）。 */
+  coverage: number
+  /** 第一次击杀的拍数（-1 = 没杀过）。 */
+  firstKillTick: number
+  /** 死亡时（outcome=lose）的拍数与格子。 */
+  deathTick: number
+  deathCell: number
+  /** 结束时玩家格子（便于看停在哪）。 */
+  endCell: number
+  /** 决策里 hold=1（只转向不前进）的占比 —— 自锁的直接证据。 */
+  holdRate: number
+  /** 决策里 fire≠0 的占比。 */
+  fireRate: number
 }
 
 async function runPolicyEpisode(
@@ -847,6 +864,17 @@ async function runPolicyEpisode(
   const sim = new Simulation(world, input)
   const lives0 = world.lives
   let t = 0
+  // 卡点归因埋点（2026-12-08）：敌人余量、卡住拍数、探索面积、首杀、死亡点。
+  let stuckTicks = 0
+  let stillStreak = 0
+  let lastCell = -1
+  let firstKillTick = -1
+  let deathTick = -1
+  let deathCell = -1
+  let decisions = 0
+  let holdCount = 0
+  let fireCount = 0
+  const seenCells = new Set<number>()
   for (; t < ticks; t++) {
     sim.tick()
     input.endFrame()
@@ -859,14 +887,38 @@ async function runPolicyEpisode(
       input.apply({ move: 0, fire: 0, hold: 0 })
     } else if (t % decideEvery === 0 && pNow && pNow.spawnTimer <= 0) {
       encoder.encode(world)
-      input.apply(await predictor.predictAction(encoder))
+      const act = await predictor.predictAction(encoder)
+      decisions += 1
+      if (act.hold === 1) holdCount += 1
+      if (act.fire !== 0) fireCount += 1
+      input.apply(act)
+    }
+    // 卡点埋点：格子级停留 + 探索面积 + 首杀
+    const pTrack = world.player
+    if (pTrack) {
+      const cell = ((pTrack.y / CELL) | 0) * 1000 + ((pTrack.x / CELL) | 0)
+      seenCells.add(cell)
+      if (cell === lastCell) {
+        stillStreak += 1
+        if (stillStreak >= 20) stuckTicks += 1
+      } else {
+        stillStreak = 0
+        lastCell = cell
+      }
+      if (firstKillTick < 0 && (world.killCount ?? 0) > 0) firstKillTick = t
     }
     if (world.state !== 'playing') break
     const p = world.player
-    if (!p || !p.alive) break
+    if (!p || !p.alive) {
+      deathTick = t
+      deathCell = (((p?.y ?? 0) / CELL) | 0) * N + (((p?.x ?? 0) / CELL) | 0)
+      break
+    }
   }
   const outcome: PolicyResult['outcome'] =
     world.state === 'stageclear' ? 'win' : t >= ticks ? 'timeout' : 'lose'
+  const enemiesLeft = world.allTanks.filter((tk) => tk.alive && tk.allegiance === 'enemy').length
+  const pEnd = world.player
   return {
     stage,
     seed,
@@ -875,6 +927,15 @@ async function runPolicyEpisode(
     kills: world.killCount ?? 0,
     livesLost: Math.max(0, lives0 - world.lives),
     baseHp: world.baseHp,
+    enemiesLeft,
+    stuckTicks,
+    coverage: seenCells.size,
+    firstKillTick,
+    deathTick,
+    deathCell,
+    endCell: pEnd ? ((pEnd.y / CELL) | 0) * N + ((pEnd.x / CELL) | 0) : -1,
+    holdRate: decisions ? holdCount / decisions : 0,
+    fireRate: decisions ? fireCount / decisions : 0,
   }
 }
 
@@ -933,6 +994,7 @@ async function runPolicyPanel(
     '',
     `- **胜率：${(report.winRate * 100).toFixed(1)}%**（${win}/${results.length}）；负 ${lose}、超时 ${timeout}`,
     `- 均值击杀 ${report.meanKills.toFixed(2)}、存活拍数 ${report.meanTicks.toFixed(0)}、掉命 ${report.meanLivesLost.toFixed(2)}`,
+    `- 卡点：结束剩余敌人均值 ${mean(results.map((r) => r.enemiesLeft)).toFixed(1)}、卡住拍数 ${mean(results.map((r) => r.stuckTicks)).toFixed(0)}、探索格子 ${mean(results.map((r) => r.coverage)).toFixed(0)}`,
     `- nudge：前 ${nudgeTicks} 拍手动向上推（0 = 纯策略从出生点起）`,
     '- 口径：plan §5.3 C9「机制不判胜率」，本读数只作 goal-set 路线的**对照基线**。',
   ].join('\n')
