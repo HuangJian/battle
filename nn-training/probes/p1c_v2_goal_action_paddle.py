@@ -605,6 +605,31 @@ def train_fold(
             f"c5R={val.get('set_p1d_core_recall', float('nan')):.3f}",
             flush=True,
         )
+    # 与 torch 腿同契约：fold0/goal 导出 base64-f32 权重（双生 job 被哪条腿领走都有产物）。
+    export = getattr(args, "export_weights", "")
+    if export and fold == 0 and mode == "goal":
+        import base64
+
+        root = Path(__file__).resolve().parents[2]
+        dest = Path(export)
+        if not dest.is_absolute():
+            dest = root / dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        raw = model.state_dict()
+        payload = {
+            "arch": {"kind": f"p1c-{arm}-paddle", "use_goals": True, "action_goal": bool(args.action_goal)},
+            "params": {
+                k: {
+                    "shape": list(v.shape),
+                    "data": base64.b64encode(
+                        np.ascontiguousarray(v.numpy(), dtype="<f4").tobytes()
+                    ).decode("ascii"),
+                }
+                for k, v in raw.items()
+            },
+        }
+        dest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        print(f"[p1c-paddle] exported weights -> {dest} ({len(raw)} params)", flush=True)
     return {"arm": arm, "mode": mode, "fold": fold, "history": history, "val": history[-1]["val"]}
 
 

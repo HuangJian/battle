@@ -17,9 +17,17 @@ import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
 import { CELL } from '../../src/constants'
-import { GoalController, GOAL_NAVIGATE, type GoalTokenLike } from '../../src/nn/goal-controller'
+import { genId } from '../../src/game/World'
+import {
+  GoalController,
+  GOAL_NAVIGATE,
+  GOAL_PICKUP,
+  type GoalTokenLike,
+} from '../../src/nn/goal-controller'
 import { findPath } from '../../src/utils/pathfind'
 import { isPassable } from '../../src/utils/grid-search'
+import { ObsEncoder } from '../../src/nn/obs-encoder'
+import { join as pathJoin } from 'node:path'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -34,6 +42,8 @@ interface EpisodeResult {
   reason: 'complete' | 'timeout' | 'dead' | 'stageclear' | 'lose' | 'unreachable'
   livesLost: number
   unreachable: number
+  predictedType?: number | null
+  predDistMean?: number | null
 }
 
 function argNum(argv: string[], flag: string, dflt: number): number {
@@ -44,6 +54,89 @@ function argNum(argv: string[], flag: string, dflt: number): number {
 }
 
 /** 确定性目标格：在 25×25 顶点里按步长扫，取前 `k` 个「从出生点可达」的空格。 */
+/** P1d 预测臂：常驻 Python 预测服务（stdin/stdout JSONL，一次前向一拍）。 */
+class Predictor {
+  private readonly proc: ReturnType<typeof Bun.spawn>
+  private readonly reader: ReadableStreamDefaultReader<Uint8Array>
+  private readonly decoder = new TextDecoder()
+  private buf = ''
+  /** 预测间隔（拍）= plan §3.3.5 的最小重规划间隔 δ。 */
+  readonly every = 30
+
+  constructor(weights: string) {
+    const root = process.cwd()
+    const py =
+      process.platform === 'win32'
+        ? pathJoin(root, 'nn-training', '.venv', 'Scripts', 'python.exe')
+        : pathJoin(root, 'nn-training', '.venv', 'bin', 'python')
+    this.proc = Bun.spawn(
+      [
+        py,
+        '-u',
+        pathJoin(root, 'nn-training', 'probes', 'p1d_predict_server.py'),
+        '--weights',
+        weights,
+      ],
+      { cwd: root, stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', windowsHide: true },
+    )
+    this.reader = (this.proc.stdout as ReadableStream<Uint8Array>).getReader()
+  }
+
+  private async nextLine(): Promise<string> {
+    for (;;) {
+      const nl = this.buf.indexOf('\n')
+      if (nl >= 0) {
+        const line = this.buf.slice(0, nl).trim()
+        this.buf = this.buf.slice(nl + 1)
+        if (line) return line
+        continue
+      }
+      const { value, done } = await this.reader.read()
+      if (done) throw new Error('predictor stdout 关闭')
+      this.buf += this.decoder.decode(value as Uint8Array)
+    }
+  }
+
+  /** 返回 GoalToken 的 (type, cell)；模型前向在 Python 侧，TS 只编码观测。 */
+  async predict(encoder: ObsEncoder, world: World): Promise<{ type: number; cell: number }> {
+    const f32 = (a: Float32Array): string =>
+      Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
+    const u8 = (a: Uint8Array): string => Buffer.from(a).toString('base64')
+    const tanks = world.allTanks
+    const enemyCells: number[][] = []
+    for (let i = 0; i < tanks.length && enemyCells.length < 4; i++) {
+      const tk = tanks[i]!
+      if (!tk.alive || tk.kind === 'player') continue
+      enemyCells.push([Math.floor(tk.x / CELL), Math.floor(tk.y / CELL)])
+    }
+    ;(this.proc.stdin as { write: (s: string) => void }).write(
+      `${JSON.stringify({
+        obs: u8(encoder.obs),
+        scalars: f32(encoder.scalars),
+        ent: f32(encoder.entities),
+        mask: u8(encoder.entityMask),
+        enemy_cells: enemyCells,
+      })}\n`,
+    )
+    const out = JSON.parse(await this.nextLine()) as {
+      type?: number
+      cell?: number
+      error?: string
+    }
+    if (out.error) throw new Error(`predictor: ${out.error}`)
+    return { type: out.type!, cell: out.cell! }
+  }
+
+  close(): void {
+    try {
+      ;(this.proc.stdin as { end: () => void }).end()
+      this.proc.kill()
+    } catch {
+      /* 退出时无副作用 */
+    }
+  }
+}
+
 function pickGoals(
   world: World,
   spawn: { col: number; row: number },
@@ -70,13 +163,15 @@ function pickGoals(
   return out
 }
 
-function runEpisode(
+async function runEpisode(
   stage: number,
   seed: number,
   goalCell: number,
   ticks: number,
   withEnemies: boolean,
-): EpisodeResult {
+  pickupGoals: boolean,
+  predictor: Predictor | null,
+): Promise<EpisodeResult> {
   const world = new World()
   world.rng.reseed(seed)
   world.difficultyKey = 'hard'
@@ -96,12 +191,35 @@ function runEpisode(
     world.enemiesRemaining = 999
   }
 
+  // 拾取臂：把道具放到目标格，主判改为「道具真的被吃掉」。
+  let pickupId = -1
+  if (pickupGoals) {
+    pickupId = genId()
+    const gc = goalCell % N
+    const gr = (goalCell / N) | 0
+    world.addPowerUp({
+      id: pickupId,
+      type: 'star',
+      x: gc * CELL,
+      y: gr * CELL,
+      w: CELL,
+      h: CELL,
+      alive: true,
+      blinkTimer: 0,
+      lifeTimer: 0, // 这是「已存活毫秒」；写 1e9 会让引擎首拍就判超时消失（假阳性）
+    })
+  }
   const controller = new GoalController(world, { replanEvery: 10000 })
   const sim = new Simulation(world, controller)
-  const goals: GoalTokenLike[] = [{ type: GOAL_NAVIGATE, targetKind: 1, cell: goalCell }]
+  const goals: GoalTokenLike[] = [
+    { type: pickupGoals ? GOAL_PICKUP : GOAL_NAVIGATE, targetKind: 1, cell: goalCell },
+  ]
   controller.setGoals(goals)
 
   const debug = process.argv.includes('--debug')
+  const encoder = new ObsEncoder()
+  let predicted: { type: number; cell: number } | null = null
+  const predDists: number[] = []
   const lives0 = world.lives
   const gc = goalCell % N
   const gr = (goalCell / N) | 0
@@ -110,6 +228,18 @@ function runEpisode(
   for (; t < ticks; t++) {
     sim.tick()
     controller.endFrame()
+    if (predictor && t % predictor.every === 0) {
+      encoder.encode(world)
+      predicted = await predictor.predict(encoder, world)
+      const pl = world.player!
+      predDists.push(
+        Math.abs((predicted.cell % N) - Math.floor(pl.x / CELL)) +
+          Math.abs(Math.floor(predicted.cell / N) - Math.floor(pl.y / CELL)),
+      )
+      controller.setGoals(
+        predicted.type === 6 ? [] : [{ type: predicted.type, targetKind: 1, cell: predicted.cell }],
+      )
+    }
     const p = world.player
     if (world.state !== 'playing') {
       reason =
@@ -132,7 +262,23 @@ function runEpisode(
         `    [dbg] t=${t} cell=${c},${r} dir=${controller.getMoveDirection()} path=${anyc.path.length} stuck=${anyc.stuck} goal=${JSON.stringify(anyc.goalCell)} ${JSON.stringify(controller.stats)}`,
       )
     }
-    if (gc >= c && gc <= c + 1 && gr >= r && gr <= r + 1) {
+    if (predictor) {
+      // 预测臂口径：判「模型当前命令的那个目标」有没有被走到，不是采样目标。
+      if (predicted && predicted.type !== 6) {
+        const pc = predicted.cell % N
+        const pr = (predicted.cell / N) | 0
+        if (pc >= c && pc <= c + 1 && pr >= r && pr <= r + 1) {
+          reason = 'complete'
+          break
+        }
+      }
+    } else if (pickupGoals) {
+      const stillThere = world.powerUps.some((pu) => pu.id === pickupId && pu.alive)
+      if (!stillThere) {
+        reason = 'complete'
+        break
+      }
+    } else if (gc >= c && gc <= c + 1 && gr >= r && gr <= r + 1) {
       reason = 'complete'
       break
     }
@@ -146,10 +292,12 @@ function runEpisode(
     reason,
     livesLost: Math.max(0, lives0 - world.lives),
     unreachable: controller.stats.unreachable,
+    predictedType: predicted?.type ?? null,
+    predDistMean: predDists.length ? predDists.reduce((a, b) => a + b, 0) / predDists.length : null,
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const argv = process.argv.slice(2)
   const stages = Math.min(STAGES.length, argNum(argv, '--stages', 35))
   const seeds = argNum(argv, '--seeds', 2)
@@ -157,11 +305,17 @@ function main(): void {
   const ticks = argNum(argv, '--ticks', 3000)
   const withEnemies = argv.includes('--enemies')
   const noCarveGoals = argv.includes('--goals-no-carve')
+  const pickupGoals = argv.includes('--goals-pickup')
+  const predictorArg = (() => {
+    const i = argv.indexOf('--predictor')
+    return i >= 0 ? (argv[i + 1] ?? '') : ''
+  })()
   const outDir = (() => {
     const i = argv.indexOf('--out')
     return i >= 0 && argv[i + 1] ? argv[i + 1]! : 'tmp/p2'
   })()
 
+  const predictor = predictorArg ? new Predictor(predictorArg) : null
   const results: EpisodeResult[] = []
   let skipped = 0
   for (let stage = 0; stage < stages; stage++) {
@@ -178,7 +332,9 @@ function main(): void {
       const spawn = p ? { col: (p.x / CELL) | 0, row: (p.y / CELL) | 0 } : { col: 8, row: 22 }
       const goals = pickGoals(probe, spawn, perStage, noCarveGoals)
       if (goals.length === 0) skipped++
-      for (const g of goals) results.push(runEpisode(stage, seed, g, ticks, withEnemies))
+      for (const g of goals) {
+        results.push(await runEpisode(stage, seed, g, ticks, withEnemies, pickupGoals, predictor))
+      }
     }
   }
 
@@ -190,6 +346,11 @@ function main(): void {
   const ticksToDone = done.map((r) => r.ticks)
   const deaths = results.reduce((a, r) => a + (r.livesLost > 0 ? 1 : 0), 0)
   const unreachableEpisodes = results.filter((r) => r.unreachable > 0).length
+  // 预测臂防假阳性：模型若总预测「脚边 1–3 格」，completion 会虚高。
+  const dists = results.map((r) => r.predDistMean).filter((v): v is number => v != null)
+  const distMean = dists.length ? dists.reduce((a, b) => a + b, 0) / dists.length : null
+  const nontrivial = results.filter((r) => r.predDistMean != null && r.predDistMean >= 6)
+  const nontrivialDone = nontrivial.filter((r) => r.completed).length
   const stageStats = new Map<number, { done: number; n: number }>()
   for (const r of results) {
     const s = stageStats.get(r.stage) ?? { done: 0, n: 0 }
@@ -200,13 +361,28 @@ function main(): void {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    panel: { stages, seeds, perStage, ticks, withEnemies, noCarveGoals },
+    panel: {
+      stages,
+      seeds,
+      perStage,
+      ticks,
+      withEnemies,
+      noCarveGoals,
+      pickupGoals,
+      predictor: predictorArg,
+    },
     episodes: attempted,
     skippedStages: skipped,
     goalCompletion: completion,
     byReason,
     deaths,
     unreachableEpisodes,
+    predictedGoalDistance: distMean,
+    nontrivial: {
+      n: nontrivial.length,
+      done: nontrivialDone,
+      completion: nontrivial.length ? nontrivialDone / nontrivial.length : null,
+    },
     ticksToDone: {
       mean: ticksToDone.length ? ticksToDone.reduce((a, b) => a + b, 0) / ticksToDone.length : null,
       max: ticksToDone.length ? Math.max(...ticksToDone) : null,
@@ -225,11 +401,18 @@ function main(): void {
     `- 结局分布：${JSON.stringify(byReason)}`,
     `- 中途至少掉一条命：${deaths} 局；控制器判不可达：${unreachableEpisodes} 局`,
     `- 完成局到达拍数：均值 ${report.ticksToDone.mean ?? '—'} / 最慢 ${report.ticksToDone.max ?? '—'}`,
+    ...(predictor
+      ? [
+          `- 预测目标距玩家均值：${distMean?.toFixed(2) ?? '—'} 格（<6 格算短目标，易虚高）`,
+          `- **非平凡目标（≥6 格）completion：${nontrivial.length ? ((nontrivialDone / nontrivial.length) * 100).toFixed(1) : '—'}%**（${nontrivialDone}/${nontrivial.length}）`,
+        ]
+      : []),
     '',
     '> v1 无躲弹层（见 `docs/nn/p2-executor.md §4`），死亡数偏高是预期；主判只看 completion。',
   ].join('\n')
   writeFileSync(join(outDir, 'floor.md'), md, 'utf8')
   console.log(md)
+  predictor?.close()
 }
 
-main()
+void main()

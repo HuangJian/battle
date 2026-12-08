@@ -476,6 +476,30 @@ def train_fold(
             f"c5R={val.get('set_p1d_core_recall', float('nan')):.3f}",
             flush=True,
         )
+    # P2 预测臂：把 fold0 的权重导出成 TS/Python 共用的 base64-f32 JSON。
+    # 只导 fold0（验证折的读数不影响导出），路径相对仓库根。
+    export = getattr(args, "export_weights", "")
+    if export and fold == 0 and mode == "goal":
+        import base64
+
+        root = Path(__file__).resolve().parents[2]
+        dest = Path(export)
+        if not dest.is_absolute():
+            dest = root / dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        raw = model.state_dict()
+        payload = {
+            "arch": {"kind": f"p1c-{arm}", "use_goals": True, "action_goal": bool(args.action_goal)},
+            "params": {
+                k: {
+                    "shape": list(v.shape),
+                    "data": base64.b64encode(np.ascontiguousarray(v.detach().cpu().numpy(), dtype=np.float32).tobytes()).decode("ascii"),
+                }
+                for k, v in raw.items()
+            },
+        }
+        dest.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        print(f"[p1c] exported weights -> {dest} ({len(raw)} params)", flush=True)
     return {"arm": arm, "mode": mode, "fold": fold, "history": history, "val": history[-1]["val"]}
 
 

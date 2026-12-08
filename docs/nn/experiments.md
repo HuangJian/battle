@@ -7,6 +7,17 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §234 P2 执行器三臂收口：拾取 100% / 带敌人 91.4% / 预测 100%（2026-12-08）
+
+- 同面板 35 关 × 2 seed × 3 目标 = 186 局（短前瞻 6–12 格，plan §5.3 口径）。
+- oracle 到达臂 91.4% / 不可达 8.6% 已过门（`§2026-12-08-p2-oracle-arrival-pass`）。
+- **拾取臂**（注入道具、判真被吃掉）100%；**带敌人臂** 91.4%（9 局掉命）；
+  **预测臂** 100%（云 job `678d3e4cc32fce8a` 完整 P1d fold0 权重，torch/cuda-dp 328s）。
+- 预测臂防假阳性：预测目标距玩家均值 **23.82 格**，非平凡目标（≥6 格）completion 也 100%；
+  本机 24 局×3ep 小模型的 93.5% 因目标仅 2.1 格远被否（见 `DECISIONS §2026-12-08-p2-three-arms-pass`）。
+- 落点：`nn-training/probes/p1d_predict_server.py`、`tools/sim/goal-floor.ts`、
+  `docs/nn/p2-executor.md §3b`；报告 `reports/p2-executor-floor-20261208.md`（gitignore）。
+
 ## §233 P1d core5 3-seed 收口（goal 臂）：P/R 47.89/54.64，15/15 折过门；分科 15/15 过；action Δ 待同腿配对（2026-12-07）
 
 | seed | 腿/设备（job） | core5 P | core5 R | 逐折 min P / min R | hit_PICKUP（min） | hit_DEFEND（min） | act_exact |

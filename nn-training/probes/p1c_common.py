@@ -93,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="折划分 RNG 种子（缺省 = --seed，保持旧行为）；多训练 seed 复验时固定它",
     )
+    p.add_argument("--export-weights", default="",
+                   help="把 fold0 训练好的权重落成 base64-f32 JSON（P2 预测臂用）")
     p.add_argument("--dry-run", action="store_true", help="only print fold sizes")
     return p
 

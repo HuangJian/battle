@@ -13557,3 +13557,22 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   页面后加图标/无图标页自补/渲染失败不动站点图）；`cd userscript && bun run check` 全绿
   （typecheck / oxlint 0 warning / 375 pass / build）。
 - **落点**：`userscript/src/notebook-companion/ui/favicon.ts`、`userscript/test/favicon.test.ts`。
+
+## §2026-12-08-p2-three-arms-pass（P2 三臂收口：拾取 / 带敌人 / 预测全过；一次性提交）
+
+- **背景**：用户要求三件事一起做完再一起提交：① oracle 拾取臂；② 带敌人臂；③ P1d 预测接执行器。
+- **读数（186 局/臂）**：拾取 **100%**（注入道具、判真被吃掉）；带敌人 **91.4%**（9 局掉命，
+  完成率不掉）；预测 **100%**（云 job `678d3e4cc32fce8a` 的完整 P1d fold0 权重，torch/cuda-dp 328s）。
+  oracle 到达臂仍为 91.4% / 不可达 8.6%。预测目标的平均距离 **23.82 格**，非平凡目标（≥6 格）
+  completion 也 100% ⇒ 不是「模型只预测脚边」的假阳性。
+- **决定**：① 三件事做完一并提交，不再逐项提交（用户口径）；② 预测臂走「Python 常驻预测服务 +
+  TS 编码观测」的桥，不在 TS 重写 U-Net（几何对账由 parity 工具负责）；③ `--export-weights` 给双腿
+  都加，保证 job 被哪条腿领走都有权重产物；④ 面板加 `predDistMean` + 非平凡目标双护栏。
+- **被否决**：① 用本机 24 局×3ep 小模型的 93.5% 判门（目标平均仅 2.1 格，假阳性）；② 8 局×2ep
+  更小模型的 32.3% 判门（模型未训练够，不是机制问题）；③ 本机硬跑完整 fold0（7 分钟才 ep1，
+  超 10 分钟闸，已掐并转云）；④ 单独提交某一臂（用户明确要一起）。
+- **仍未覆盖（不得声称闭环全部确认）**：预测臂每次只注入一个目标（非多槽 set 仲裁）；A1 entity 重锚
+  未接；带敌人 + 预测的组合臂未跑。这三项是 P2 后续，不是本次已确认范围。
+- **落点**：`nn-training/probes/p1d_predict_server.py`、`probes/p1c_common.py --export-weights`、
+  `probes/p1c_v2_goal_action{,_paddle}.py`、`tools/sim/goal-floor.ts`、`docs/nn/p2-executor.md`、
+  `reports/p2-executor-floor-20261208.md`（gitignore）。
