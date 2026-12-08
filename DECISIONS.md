@@ -13899,3 +13899,46 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `artifacts_zip_b64` 有值 —— `§2026-12-08-artifact-silent-loss-guard` 的三道闸在真机验证有效。
 - **落点**：`docs/nn/experiments.md §240`、`tmp/p3-low-v2-s<seed>-<arm>/report.json`、
   预注册 `tmp/spatial-goal-prereg.v1.json::P3_lowBC_v1`。
+
+## §2026-12-08-p3-lowbc-actiongoal-missing（P3 低层 BC 的两轮 goal 判定作废：漏了 `--action-goal`）
+
+- **事实**：`P3_lowBC_v1`（2ep）与 `P3_lowBC_6ep_sensitivity_v1`（6ep）的 goal 臂 argv 里都**没有**
+  `--action-goal`。该模型的 `forward` 在缺省下算 `action = action_head(ctx)`，goal 特征只喂
+  type/heat/slot 三个辅助头 ⇒ **动作头从未看到目标**，这不是「goal 条件低层」的实验。
+- **证据（6ep，同一 GPU 腿）**：flat `0.8273 → 0.8617`（+3.44pp），goal `0.8232 → 0.8238`（+0.06pp），
+  Δ 由 2ep 的 −0.41pp 扩到 **−3.79pp**（逐折 −3.79 / −2.50 / +1.25 / −7.64 / −6.29pp）。
+  与「goal 臂只是多了辅助损失、动作通路完全相同」的预测一致：多训练只帮了 flat。
+- **判**：两条旧判定（2ep/6ep 的「goal 不如 flat」）**作废**，不得作为「goal 层无用」的证据；
+  它们现在只算「+aux loss（type/heat/slot）对动作精度的消融」，且该消融的结论是**负作用**。
+- **纠正**：新预注册 `P3_lowBC_6ep_actionGoal_v1`（goal 臂带 `--action-goal`，6ep/5 折/3 seed，
+  门与旧版相同：Δ ≥ +1pp 且 95% LCB > 0），job `4e78eebdbca9aa0e` / `5c843b6541fa2a10` / `755d7f62ab771a3b`。
+  另按用户要求取消了不再需要的 `33919141539ab945`（208-goal 无 AG，仍在排队）。
+- **教训（写进流程）**：提交训练 job 前必须核对 `--modes goal` 是否配 `--action-goal`；
+  只改 `--modes` 不会改动作头的输入通路。后续可加一条提交前自检（goal 臂缺 AG 直接拒绝发布）。
+- **落点**：`tmp/spatial-goal-prereg.v1.json::P3_lowBC_6ep_actionGoal_v1`、
+  `docs/nn/experiments.md §240`（待补：该条目的 6ep 段标注「配置错误，作废」）。
+
+## §2026-12-08-closed-loop-flips-action-exact（闭环把结论翻过来了：goal 逐拍更差，但会打 10 倍）
+
+- **实验**：用已训好的 6ep 权重直接跑闭环（`goal-floor.ts --policy-flat <weights>`，
+  35 关 × 2 seed = 70 局/臂，2400 拍，真关卡敌人）。四臂：flat206 / flat207 / goal+AG206 / goal(无AG)206。
+- **读数（逐拍 exact 更高的臂，闭环反而更差）**：
+
+| 臂 | 逐拍 act_exact | 胜 | 均击杀/局 | 均掉命/局 | 超时 |
+|---|---:|---:|---:|---:|---:|
+| flat 206 | **0.8617** | 0/70 | **0.14** | 0.57 | 49 |
+| flat 207 | 0.8423 | 0/70 | 0.04 | 0.60 | 49 |
+| goal+AG 206 | 0.8276 | 0/70 | **1.59** | **0.11** | 54 |
+| goal 206（无 AG） | 0.8238 | 0/70 | **1.61** | 0.14 | 56 |
+
+逐关看同样成立：stage1 目标臂 4.5–5.0 杀、flat 0–1.5；stage4 目标臂 2.5–4.5 杀、flat 0。
+- **判**：**逐拍 action exact 与闭环能力在这对模型上方向相反**（exact 高 3.4pp 的 flat，
+  击杀只有目标臂的 1/10，死亡是 4–5 倍）。⇒ 用 action exact 判 goal 层是**选错了指标**；
+  `P3_lowBC_v1` 及其 6ep 变体的「goal 不如 flat」只能读作「模仿精度不如」，不能读作「不会打」。
+- **仍未解决**：两臂都是 **0 胜**（70 局无一关通过），所以还不能用胜率判门。当前可用的机制量是
+  击杀/掉命/存活拍数；「能否过关」要等更强的低层（更多/更好的人类数据、DAgger、或提高容量）。
+- **决定**：① P3 的门从「action exact ≥ +1pp」改为「闭环机制指标（击杀/掉命/推进关数）显著优于 flat」，
+  胜率门等有臂能过关后再立；② action exact 降级为诊断量（只看趋势，不判门）；
+  ③ 后续任何「goal 层有用/无用」的结论必须以闭环为准。
+- **落点**：`tmp/p2-c9-6ep-{flat206,flat207,goalag206,goal206}/policy.json`、
+  `docs/nn/experiments.md §241`。
