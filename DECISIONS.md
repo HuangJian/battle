@@ -13883,3 +13883,19 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   `resolve_artifact_dir` 都补这一档，备份顺序 = Kaggle → Colab → **AI Studio** → `<work_dir>/backup`。
   产物根仍**本地盘优先**（plan/offline-local-disk-first §3.2）：aistudio 上产物落 `/tmp`、备份落
   `/home/aistudio/work`，容器销毁后仍能从持久盘捞回。回归：`tests/remote/test_artifacts_platforms.py`（8 条）。
+
+## §2026-12-08-p3-lowbc-verdict-fail（P3 低层 BC 首跑：goal −0.41pp，预注册门 FAIL；epoch 是唯一混淆项）
+
+- **预注册**：`P3_lowBC_v1`（x117 / 5 折 / **2 epochs** / 3 train seeds / dual backend / pair-rng），
+  门 = 同 fold 先对 3 seed 平均再配对 t，Δ act_exact ≥ **+1pp** 且 95% CI LCB > 0。
+- **结果（6 个 job 全部回传，cuda/torch 腿）**：Δ = **−0.41pp**（sd 0.18pp，**95% LCB −0.63pp**），
+  5 折全负、3 seed 全负；分项 move **−0.42pp**、fire −0.01pp、hold −0.05pp
+  ⇒ **差距全在移动头**，开火/转向持平。
+- **判**：预注册门 **FAIL（且方向为负）**。goal 条件在本预算下**没有**带来低层动作增益。
+- **不得过度解读**：此前「P1d +1.81pp」是 **6 epochs / x104** 的同腿配对；本轮是 **2 epochs / x117**。
+  epoch 与语料是唯一显著差异 ⇒ 先做**预注册的 6-epoch 敏感性对照**（同 split / 3 seed / 同门），
+  再决定是「改注入方式」还是「放弃 goal 条件低层」。**不据本轮宣布 goal 层无用。**
+- **附带确认（产物闸生效）**：本轮 6 个 job 全部带全路径产物清单，`artifacts` 三项齐全、
+  `artifacts_zip_b64` 有值 —— `§2026-12-08-artifact-silent-loss-guard` 的三道闸在真机验证有效。
+- **落点**：`docs/nn/experiments.md §240`、`tmp/p3-low-v2-s<seed>-<arm>/report.json`、
+  预注册 `tmp/spatial-goal-prereg.v1.json::P3_lowBC_v1`。

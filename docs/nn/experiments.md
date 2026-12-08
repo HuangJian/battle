@@ -7,6 +7,29 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §240 P3 低层 BC 首跑（x117 / 5 折 × 3 seed × 2ep）：goal **−0.41pp**，预注册门 FAIL（2026-12-08）
+
+- 预注册：`tmp/spatial-goal-prereg.v1.json` → `P3_lowBC_v1`（x117 / v2.9 / 252,586 samples / 5 折 /
+  **2 epochs** / split-seed 20261207 / 3 train seeds / dual backend / `--pair-rng`）。
+  门 = 同 fold 内先对 3 seed 平均再配对 t：Δ act_exact ≥ **+1pp** 且 95% CI LCB > 0。
+- 读数（全部 cuda / torch 腿，6 个 job 产物已回传）：
+
+| seed | flat act_exact | goal act_exact | Δ（goal−flat） |
+|---|---:|---:|---:|
+| 20261206 | 0.8273 | 0.8232 | −0.41pp |
+| 20261207 | 0.8256 | 0.8220 | −0.36pp |
+| 20261208 | 0.8269 | 0.8222 | −0.47pp |
+
+- 逐 fold 配对（3 seed 先平均）：−0.43 / −0.64 / −0.19 / −0.29 / −0.49pp
+  ⇒ **Δ 均值 −0.41pp，sd 0.18pp，95% LCB（df=4）−0.63pp ⇒ FAIL（方向为负）**。
+- 分项（fold 平均）：move **−0.42pp**、fire −0.01pp、hold −0.05pp ⇒ 差距**全部在移动头**，
+  开火/转向不受影响。
+- **对照口径**：此前的「P1d +1.81pp」是 **6 epochs / x104** 的同腿配对；本轮是 **2 epochs / x117**。
+  epoch 数是唯一显著差异 ⇒ 不能据本轮宣布「goal 层无用」，下一步是**预注册一个 6-epoch 版本**
+  做预算敏感性对照（同 split、同 3 seed、同门）。
+- 另注：teacher-forced action exact 只是代理指标；闭环面板（D2 的 35 关）本轮按预注册**未跑**。
+- 复跑：`--out tmp/p3-low-v2-s<seed>-<arm>`；报告在 `tmp/p3-low-v2-s<seed>-<arm>/report.json`。
+
 ## §239 决策 cadence 扇出（δ30/60/90/120）：completion 涨 17.6pp，绝对产出反降（2026-12-08）
 
 - **动机**：§237 的 TTL 失败后，下一个嫌疑是「模型每 30 拍换目标」本身。直接改重选间隔（`--predict-every`）
