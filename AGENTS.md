@@ -17,14 +17,14 @@
 ### 0.3 新网络架构接口基线
 
 扩展新架构（新模型/新头/新语料线）**必须同时做齐** ① **GPU 双卡** · ② **Paddle + CUDA 双框架** ·
-③ **replay 语料**（`corpus_fmt='replay'`，worker 端重建 obs/scalars/extra）。
+③ **replay 语料**（`corpus_fmt='replay'`）。
 先契约后实现再逐字节 parity；只在 torch/full 单腿跑通 = 未交付。
 
 ## 1. Read These Before Writing Any Code
 
-`MANIFEST.md`（§13「三关」终审）→ `DECISIONS.md`（只扩展不违背）→ 活跃 plan（`plan/mvp.md` §10 的 MVP DoD 对每个改动都成立；
-`plan/Snapshot-Management-Framework.md`、`plan/presentation-upgrade.md` 的 DoD = 验收标准）→ 本文件。
-plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`docs/presentation-audit.md` 只读方法不读事实。
+`MANIFEST.md`（§13「三关」终审）→ `DECISIONS.md`（只扩展不违背）→ 活跃 plan（其 DoD = 验收标准）→ 本文件。
+plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`docs/presentation-audit.md` 只读方法不读事实
+（必读清单与理由 → details §1）。
 
 ## 2. Architecture Invariants — Non-Negotiable
 
@@ -40,8 +40,8 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 ## 3. Repository Map
 
-- **分层**：`src/game/` 仿真（`World` 唯一写者）· `src/ai/` · `src/presentation/` 只读渲染/UI · `src/config/` 数据行 ·
-  `src/{snapshot,replay,audio,utils,assets,perf}/` 支撑 · `tests/` 镜像关注点。
+- **分层**：`src/game/` 仿真（`World` 唯一写者）· `src/presentation/` 只读渲染/UI · `src/config/` 数据行 · `tests/` 镜像关注点
+  （目录树与支撑层 → details §3）。
 - **canvas 只画战场**（416×416，DPR 走 offscreen）；HUD/菜单/浮层是 HTML/CSS，不得搬回 canvas。**坦克精灵朝上**（渲染按方向旋转）；`genId()` 是实体 ID 唯一来源。
 - **`dashboard/` = 训练控制台**（独立 bun 项目，:8900）：只 import 目录桶；只读 `src/` 契约与
   `sampler/codehash-files`，反向禁止；自带 `node_modules` + 入库 `bun.lock`（门禁 → details §3/§9）。
@@ -51,50 +51,49 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 1. **Decode**：交付物、触及的不变式（§2）、约束它的 DECISIONS 条目；规格含糊 ⇒ 取三关（§2.7）+ MANIFEST §12。
 2. **Audit before build**：有审计文档先读；非平凡重构无文档 ⇒ 先在 `docs/` 写现状/目标短记。
-3. **Implement** 守 §5 并持续跑门禁（§9）→ **Verify** plan DoD + MVP DoD（plan/mvp.md §10）：能跑 · 无 TS/运行期错 · 60 FPS · 能整合 · 可重启 · 无隐藏状态。
+3. **Implement** 守 §5 并持续跑门禁（§9）→ **Verify** plan DoD + MVP DoD（plan/mvp.md §10，逐条 → details §4.4）。
 4. **Record** 决策进 `DECISIONS.md`（§6）+ memory 一行（§11）→ **Hand off green**：`bun run check` 过才交付。
-5. **调试重跑只用失败子集**（DECISIONS §120）：`bun tools/diag/run-forensics.ts --from-json <corpus>`；只有语料变了才全量。
+5. **调试重跑只用失败子集**（DECISIONS §120），只有语料变了才全量（命令 → details §4.7）。
 
 ## 5. Code Conventions
 
 ### Hard rules (NEVER)
 
-- **Never `git stash`** —— 任何子命令/flag；A/B 用 `git worktree add --detach <dir> HEAD`。
+- **Never `git stash`**（任何子命令/flag）；A/B 用 worktree（recipe → details §5.12）。
 - **永不 `git push`** · git 路径不含 `..` · 不给 git 命令接 `2>/dev/null` · 不用 `||` 串两个 git 写 · 改名/删除用 `mv`/`rm`（**非** `git mv`/`git rm`）。
 - **Never start the dev server / 开浏览器**验证改动（UI 例外 → details §5.5）。
-- **训练操作唯一入口 = 控制台**（`bun run dashboard` :8900）或同源 API；绕过 = 漏课程开关 / 暂停解禁 / hub 三件套。
-- **临时任务发布清单**：runtime 刷新 / 双生 / CUDA smoke / 日志 / 状态 → details §5.17。
-- **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」；**本机无 GPU ⇒ agent 不得开本机 worker**（本机 worker 只能由人启动，细则 → details §5.14），**永不**就地降级。
-- **NN 训练禁裸 `python`**：无头 → `bun dashboard/src/launch/cli.ts --script <x>.py`；其余 → 控制台（分流细则 → details §5.6）。
-- **训练超 10 分钟必须转云**：本机只跑短冒烟；实际超时立刻杀进程、自动转同一任务的云 job（`--remote`），不得挂机等完。→ details §5.16。
+- **训练操作唯一入口 = 控制台**（:8900）或同源 API；绕过 = 漏课程开关 / 暂停解禁 / hub 三件套（→ details §5.14）。
+- **临时任务发布清单**：发前逐条确认 → details §5.17。
+- **训练 backend 无参可调**：PPO 恒为「发布 → 等 worker 认领」，**永不**就地降级；**本机无 GPU ⇒ agent 不得开本机 worker**（→ details §5.14）。
+- **NN 训练禁裸 `python`**：无头走 `dashboard/src/launch/cli.ts --script`，其余走控制台（→ details §5.6）。
+- **训练超 10 分钟必须转云**：超时立刻杀进程、转同一任务的云 job（`--remote`），不得挂机等完 → details §5.16。
 - **NN 训练变更/评估/教训 → `docs/nn/*.md` 顶部**（细则 → details §5.9）；改架构前先读该档。
-- **提交走临时消息文件** `git commit -F tmp/<ascii-file>`，完成后 `git log -1 --pretty=fuller` 核对。
-- **未跟踪的 `*.md` 不得 `git add`**（禁 `add -A`/`add .`）；只提交已跟踪的与人点名的那份。
-- **长任务不 sleep 等待**：后台跑 + 干别的活；必须等时用有界 marker-grep 循环。
+- **提交走消息文件** `git commit -F tmp/<ascii-file>`，提交后核对（recipe → details §5.7）。
+- **未跟踪的 `*.md` 不得 `git add`**（禁 `add -A`/`add .`；→ details §5.8）。
+- **长任务不 sleep 等待**：后台跑 + 干别的活（等法 → details §5.13）。
 
 ### Language & tooling
 
-- TS `strict`（编译器是评审：禁 `any` / `@ts-ignore` 消音）· Bun 一把梭 · Vite target `es2020` · 只用 oxlint + bun fmt。
-- **nn python / pytest 一律 `bash tools/githook/nn-py-safe.sh …`；严禁裸 `python -m pytest`**（删除保护沙箱拦 python 内的删/写 ⇒ pytest 静默挂死）。60s/用例上限，`-m pytest` 另套 480s 外墙钟。
+- TS `strict`（编译器是评审：禁 `any` / `@ts-ignore` 消音）· Bun 一把梭 · Vite `es2020` · 只用 oxlint + bun fmt。
+- **nn python / pytest 一律 `bash tools/githook/nn-py-safe.sh …`；严禁裸 `python -m pytest`**（→ details §5.18）。
 
 ### Commands (canonical)
 
 ```
-bun run check   # green 的定义（只判根项目；→ details §5.2/§9）
-bun run build   # oxlint && bun check --no-script && vite build
+bun run check   # green 的定义（→ details §5.2/§9）
+bun run build   # oxlint + typecheck + vite build（组成 → details §5.2）
 bun run test    # 只跑改动相关，只打失败
 bun run freeze:check  # det 签名 vs golden；红 ⇒ 新纪元三件套（§6.3b）
-cd dashboard && bun install && bun run typecheck && bun run test   |   bun run dashboard（:8900）
+bun run dashboard     # 控制台 :8900（子项目门禁命令 → details §5.2/§9）
 ```
 
-- `bun test` 必带 `--parallel=<物理核数> --timeout=50000`；跳跑/HEAVY/过滤/配对评估 → details §5.3–5.4、§5.15。
+- `bun test` 必带 `--parallel=<物理核数> --timeout=50000`（跳跑/HEAVY/配对评估 → details §5.3–5.4、§5.15）。
 
 ### Style & placement
 
-- 能写成函数就别写类；玩法状态不用单例；`utils/` 优先纯函数（Simulation 方法可改自己拥有的 World）。
-- 影响玩法的随机只走 seeded `world.rng`；`Math.random()` 只在回灌不到 World 的表现层；保持包小，新依赖要在 `DECISIONS.md` 论证。
-- 玩法 → `src/game/` · 视觉 → `src/presentation/`（除类型外不得 import `src/game/`）· 内容 → `src/config/` ·
-  精灵 → `src/assets/sprites/*.svg` + 注册 `SPRITE_URLS` · 测试 → `tests/` 镜像关注点。
+- 写函数优先于类；玩法状态不用单例；`utils/` 优先纯函数。影响玩法的随机只走 seeded `world.rng`，`Math.random()` 只在回灌不到 World 的表现层；新依赖要在 `DECISIONS.md` 论证。
+- 玩法 → `src/game/` · 视觉 → `src/presentation/`（除类型外不得 import `src/game/`）· 内容 → `src/config/` · 测试 → `tests/`
+  （精灵注册见 §10；放置细则 → details §5.11）。
 
 ## 6. When in Doubt — Derive, Then Execute; Recording Is the Exception
 
@@ -112,27 +111,27 @@ cd dashboard && bun install && bun run typecheck && bun run test   |   bun run d
 
 ## 8. Testing Conventions
 
-`bun:test`；测试住 `tests/` 并按关注点镜像；codec/数据优先**独立重实现**对账（`tests/stages.test.ts` 抓得住 golden 测试漏的解码器回归）；
-单测不开 DOM，除非被测系统要（`Simulation`/`World`/`TileMap`/`SnapshotManager` 纯逻辑，无头测）；快照/恢复用例断言**全字段**；
-新增消耗 RNG 的逻辑 ⇒ 补「同 seed 两遍、World 逐字段相同」用例。
+`bun:test`；测试住 `tests/` 并按关注点镜像；codec/数据优先**独立重实现**对账，单测不开 DOM，除非被测系统要
+（`Simulation`/`World`/`TileMap`/`SnapshotManager` 纯逻辑，无头测）；快照/恢复用例断言**全字段**；
+新增消耗 RNG 的逻辑 ⇒ 补「同 seed 两遍、World 逐字段相同」用例（依据与范例 → details §8）。
 
 ## 9. Quality Gates — Definition of Done
 
 （多数由 pre-commit / `bun run check` 自动判定，失败指引见门禁输出 → details §9）
 
-- [ ] `bun run check` 绿（只判根项目）· 子项目（`dashboard/**`、`userscript/**`、`sampler/**`）改动 ⇒ 各自门禁也绿（details §9）· `bun run build` 过
-      （动过 `dashboard/src/web/**` ⇒ `bun dashboard/src/server/build.ts` 三份 bundle 也过）。
+- [ ] `bun run check` 绿（只判根项目）· 子项目（`dashboard/**`、`userscript/**`、`sampler/**`）改动 ⇒ 各自门禁也绿 · `bun run build` 过
+      （动过 `dashboard/src/web/**` ⇒ 三份 bundle 也过；细则 → details §9）。
 - [ ] 无新增 Simulation `Math.random()` / 模块级可变玩法状态 / canvas UI（§2.3/§2.2/§2.5）。
 - [ ] plan DoD 满足 · 新决策已记（§6）· bugfix 有复现用例（§7）· 60 FPS · 内存有界（保留策略 → plan/Snapshot-Management-Framework.md）。
 
 ## 10. Asset Pipeline
 
-SVG 手写于 `src/assets/sprites/`（96×96 viewBox，坦克朝上），注册进 `src/assets/sprites/index.ts` → `SPRITE_URLS`；改生成器用 `node tools/gen-sprites.mjs` 重建整库。
-消费链固定 `SpriteLibrary` → `SpriteCache` → `SpriteArtist`/`GameRenderer`，**不得**在渲染循环里绕开缓存 inline 加载（地形无缝 / 主题色 → details §10）。
+SVG 手写于 `src/assets/sprites/`（96×96 viewBox，坦克朝上）并注册进 `SPRITE_URLS`；改生成器用 `node tools/gen-sprites.mjs` 重建整库。
+**不得**在渲染循环里绕开 `SpriteCache` inline 加载（消费链 / 地形无缝 / 主题色 → details §10）。
 
 ## 11. Memory & Continuity
 
-干完实质工作，追加 `.workbuddy/memory/YYYY-MM-DD.md`（append-only，缺则建）+ 持久约定进 `MEMORY.md`：做了什么 · 决策理由（链 DECISIONS）· 坑 · 下一步。它是补充，不替代交付物与回复。
+干完实质工作，追加 `.workbuddy/memory/YYYY-MM-DD.md`（append-only，缺则建）+ 持久约定进 `MEMORY.md`：做了什么 · 决策理由（链 DECISIONS）· 坑 · 下一步。
 
 ## 12. Quick Reference
 
@@ -152,10 +151,10 @@ SVG 手写于 `src/assets/sprites/`（96×96 viewBox，坦克朝上），注册�
 
 ## 15. Closed-loop corpus discipline (RL / CMA-ES / sweep)
 
-任何「评估 → 更新 → 再评估」的环都在自优化评估集：不轮换语料，分数涨而能力不涨（案例 → details §15）
+任何「评估 → 更新 → 再评估」的环都在自优化评估集：不轮换语料，分数涨而能力不涨（why + 案例 → details §15）
 **15.1** 每轮换语料：第 *it* 轮 `(stage, seed)` 不得与更早轮重复（resume-safe 细则 → details §15）；重磨固定集 = 记忆化，指标作废 ·
 **15.2** 微语料是哨兵不是判决 · **15.3** 部署模式单独评估（采样 ≠ greedy；不同权重 60/60 相同对局 = 坍缩指纹）·
-**15.4** 每次 update 必读 kl / entropy / value / gnorm（大批次是 KL 稳定器）· **15.5** 改语料/课程/奖励语义 = 新实验：新 `--out`/`--traj` + 一条 DECISIONS，**不得跨改动续跑** ·
+**15.4** 每次 update 必读 kl / entropy / value / gnorm · **15.5** 改语料/课程/奖励语义 = 新实验：新 `--out`/`--traj` + 一条 DECISIONS，**不得跨改动续跑** ·
 **15.6** RL 默认 stream 模式，`--stream 0` 写理由且保持 stream 路径有人跑。
 
 ## 16. Long-Run Task Discipline — Budget, Parallelism & Observability
@@ -168,6 +167,6 @@ SVG 手写于 `src/assets/sprites/`（96×96 viewBox，坦克朝上），注册�
 ## 17. Editing Files on Windows — Text-Splicing Discipline
 
 （案例与模板 → details §17）**17.1** 多 hunk 改动写脚本 + 逐 hunk `assert old.count(...) == expected`，全命中才写盘 ·
-**17.2** hunk 文本不进 shell；超一行用文件工具写临时 `.py`，跑完删 · **17.3** 用托管 runtime 的绝对 python 路径（别写裸 `./.venv`）；脚本放仓库内 —— 原生 Python 的 `/tmp` = `D:\tmp` ·
-**17.4** 写完验证落盘（语法 / 构建 / grep 锚点）· **17.5** 多行 hunk 锚唯一上下文，不替换会重复的裸行 · **17.6** 输出 CJK 重定向到文件或用 §17.1 通道显式
-`encoding='utf-8'`（控制台是 gb2312；`PYTHONIOENCODING` 已用户级设好，别再 reconfigure）· **17.7** 只 `pwsh`，禁裸 `powershell`（DECISIONS §323）。
+**17.2** hunk 文本不进 shell；超一行用文件工具写临时 `.py`，跑完删 · **17.3** 用托管 runtime 的绝对 python 路径，脚本放仓库内（`/tmp` 陷阱 → details §17）·
+**17.4** 写完验证落盘（语法 / 构建 / grep 锚点）· **17.5** 多行 hunk 锚唯一上下文，不替换会重复的裸行 ·
+**17.6** 输出 CJK 重定向到文件或用 §17.1 通道显式 `encoding='utf-8'` · **17.7** 只 `pwsh`，禁裸 `powershell`（DECISIONS §323）。
