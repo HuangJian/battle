@@ -44,7 +44,12 @@ function argNum(argv: string[], flag: string, dflt: number): number {
 }
 
 /** 确定性目标格：在 25×25 顶点里按步长扫，取前 `k` 个「从出生点可达」的空格。 */
-function pickGoals(world: World, spawn: { col: number; row: number }, k: number): number[] {
+function pickGoals(
+  world: World,
+  spawn: { col: number; row: number },
+  k: number,
+  noCarveGoals: boolean,
+): number[] {
   const out: number[] = []
   for (let i = 0; i < N * N && out.length < k; i++) {
     // 只取**远离边界**的格：坦克是 2×2 足迹，贴 row/col 0 或 25 的格它根本摆不下
@@ -55,9 +60,11 @@ function pickGoals(world: World, spawn: { col: number; row: number }, k: number)
     // 目标必须是**坦克站得下的格**（2×2 足迹全空；不借 breakBrick，否则会采到
     // 只能凿进去、却站不进去的角落）。
     if (!isPassable(world.tileMap, col, row, false)) continue
-    const path = findPath(world.tileMap, spawn, { col, row }, { breakBrick: true })
+    const path = findPath(world.tileMap, spawn, { col, row }, { breakBrick: !noCarveGoals })
     if (!path) continue
-    if (Math.abs(col - spawn.col) + Math.abs(row - spawn.row) < 6) continue // 太近没意义
+    const dist = Math.abs(col - spawn.col) + Math.abs(row - spawn.row)
+    // plan §5.3 的 oracle 口径是「短前瞻」：目标在 6..12 格内，不是半张图。
+    if (dist < 6 || dist > 12) continue
     out.push(row * N + col)
   }
   return out
@@ -89,11 +96,12 @@ function runEpisode(
     world.enemiesRemaining = 999
   }
 
-  const controller = new GoalController(world)
+  const controller = new GoalController(world, { replanEvery: 10000 })
   const sim = new Simulation(world, controller)
   const goals: GoalTokenLike[] = [{ type: GOAL_NAVIGATE, targetKind: 1, cell: goalCell }]
   controller.setGoals(goals)
 
+  const debug = process.argv.includes('--debug')
   const lives0 = world.lives
   const gc = goalCell % N
   const gr = (goalCell / N) | 0
@@ -118,6 +126,12 @@ function runEpisode(
     }
     const c = (p.x / CELL) | 0
     const r = (p.y / CELL) | 0
+    if (debug && t % 300 === 0) {
+      const anyc = controller as unknown as { path: unknown[]; stuck: number; goalCell: unknown }
+      console.log(
+        `    [dbg] t=${t} cell=${c},${r} dir=${controller.getMoveDirection()} path=${anyc.path.length} stuck=${anyc.stuck} goal=${JSON.stringify(anyc.goalCell)} ${JSON.stringify(controller.stats)}`,
+      )
+    }
     if (gc >= c && gc <= c + 1 && gr >= r && gr <= r + 1) {
       reason = 'complete'
       break
@@ -142,6 +156,7 @@ function main(): void {
   const perStage = argNum(argv, '--goals-per-stage', 3)
   const ticks = argNum(argv, '--ticks', 3000)
   const withEnemies = argv.includes('--enemies')
+  const noCarveGoals = argv.includes('--goals-no-carve')
   const outDir = (() => {
     const i = argv.indexOf('--out')
     return i >= 0 && argv[i + 1] ? argv[i + 1]! : 'tmp/p2'
@@ -161,7 +176,7 @@ function main(): void {
       probe.loadStageData(STAGES[stage]!, stage)
       const p = probe.player
       const spawn = p ? { col: (p.x / CELL) | 0, row: (p.y / CELL) | 0 } : { col: 8, row: 22 }
-      const goals = pickGoals(probe, spawn, perStage)
+      const goals = pickGoals(probe, spawn, perStage, noCarveGoals)
       if (goals.length === 0) skipped++
       for (const g of goals) results.push(runEpisode(stage, seed, g, ticks, withEnemies))
     }
@@ -185,7 +200,7 @@ function main(): void {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    panel: { stages, seeds, perStage, ticks },
+    panel: { stages, seeds, perStage, ticks, withEnemies, noCarveGoals },
     episodes: attempted,
     skippedStages: skipped,
     goalCompletion: completion,
