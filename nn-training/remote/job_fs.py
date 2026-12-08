@@ -73,8 +73,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 #: （600 shard × 439 KB 解包后 + payload 归档 + code.zip），20 轮 ≈5.6 GB。
 #: ⚠ hub 侧 keep_iters=3 只轮转本地 it* 与 remote-jobs——**管不到**这里的
 #:   /tmp/remote-worker（云）与 tmp/remote-worker-serve（本机 self 节点）。
-#: 保留 2 个：上一个 job 的 _result.json 要留给"回传失败后重领同 job"的幂等路径。
-JOB_DIR_KEEP = 2
+#: 保留窗口：上一个 job 的 `_result.json` 要留给"回传失败后重领同 job"的幂等路径。
+#:
+#: 2026-12-08 从 2 提到 4：一次连发 6 个 P3 训练 job 时，`keep=2` 只留下最后两个工作目录，
+#: 前 4 个的 `report.json`（产物收集因路径写错而空手）**在云机上被轮转删掉**，只能重跑。
+#: 4 个窗口对 `tmp/` 体量无压力，却能把「产物没打回来但源文件还在」的抢救机会留住；
+#: 需要更省盘时直接改这个常量（刻意不接 env：G13 不许生产面新增 `os.environ` 直读）。
+JOB_DIR_KEEP = 4
 
 # ── payload 内容寻址缓存（plan/minimize-payload.plan.md §4.6 / M5）──────────────
 #: 原始 payload 归档（zip/tar.xz）按 `payload_sha256` 存一份；命中即零下载。

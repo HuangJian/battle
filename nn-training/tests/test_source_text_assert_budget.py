@@ -670,7 +670,10 @@ ROOT = Path(__file__).resolve().parents[1]
 #: 2026-12-07 再 +2 → **1569**：临时 job（kind=script）新增 `tests/remote/test_temp_submit_unit.py`
 #:   的镜像判据（jid/payload 字节/归档条数等），行为面已由发布幂等、执行器回传与 protocol
 #:   对账覆盖；与 2026-12-03 P-A 同族，按惯例抬格登记。
-BASELINE_FORM = 1569
+#: 2026-12-08 +6：产物空手事故的两条闸（服务端 `require_artifacts` / 客户端发布前拒绝）
+#: 的**报错文本就是交付物**（要告诉用户「你的 --out 是 X，清单该写 X/<文件名>」）。
+#: 这类判据改成行为断言会退化成「只要抛错就算对」，把真正要防的静默失败放走 ⇒ 抬一格。
+BASELINE_FORM = 1575
 BASELINE_SRC = 1278
 
 

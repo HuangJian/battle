@@ -13851,3 +13851,30 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **边界**：flat 的 `0/70` idle 自锁是**基线失败模式**，不得当「goal 层无用」的否证；若本轮 flat 仍自锁，
   单开 DAgger 预注册，不混在这轮改配方。weights 只导 fold0，闭环用前需确认 backend 与 TS 加载器一致。
 - **落点**：`tmp/spatial-goal-prereg.v1.json`（`P3_lowBC_v1`）、`plan/spatial-goal-set-policy.plan.md §5.4 步骤 1`。
+
+## §2026-12-08-artifact-silent-loss-guard（产物空手 = 协议错误；job 目录窗口 2→4；持久盘备份）
+
+- **事故（P3_lowBC 首跑 6 个 job 全中）**：清单声明 `report.json` 等裸文件名，而脚本把文件写在
+  `--out tmp/p3-low-…/report.json`。节点 `_collect_artifacts` 用 `run_root.glob(pattern)` 收集，
+  裸名只匹配顶层 ⇒ **一个都没命中**，但 job 仍以 `exit=0`「成功」结算，`artifacts=[]`、
+  `artifacts_zip_b64=""`、`weights_json=""`，只剩 8–10KB 日志尾巴。4 个云端 job 的工作目录随后
+  又被 `JOB_DIR_KEEP=2` 轮转删掉，只能重跑（2 个本机跑的有目录残留，抢救回 208-flat 的
+  report+weights）。**不是网络问题，是静默丢产物。**
+- **三道闸（本次落地）**：
+  1. **服务端响亮失败**：声明了产物却一个都没收到 ⇒ `ProtocolError`（`_require_artifacts`），
+     报错里带「本次 --out=X，清单应写成 X/<文件名>」。部分缺失只告警。
+  2. **客户端发布前拒绝**：`--artifact` 为裸文件名（无 `/`）直接拒发，附同样的建议；
+     逃生阀 `--allow-bare-artifact`（真有人往 run_root 顶层写时才用）。**不浪费一次 GPU 跑**。
+  3. **工作目录窗口 2 → 4**：`JOB_DIR_KEEP` 改为 `BATTLE_JOB_DIR_KEEP` 可覆盖，默认 4；
+     把「产物没打回来但源文件还在」的抢救窗口从 2 个 job 扩到 4 个。
+- **持久盘备份（best-effort，永不阻断结算）**：新增 `_backup_artifacts`，产物收集成功后复制到
+  `resolve_backup_root()` —— Colab 有 Drive 就落 `MyDrive/battle2-<jid>/backup/`，Kaggle 落
+  `/kaggle/working/...`，否则读 `BATTLE_BACKUP_DIR`；**同盘（落在工作目录树下）视为假备份直接跳过**。
+  结果里新增 `backup_dir` 字段（空 = 无可用盘或备份失败）。
+- **回归**：`tests/remote/test_script_job_artifacts.py`（6 条：裸名不命中/嵌套命中/全空抛错/
+  部分缺不致命/持久盘复制/同盘跳过）、`tests/remote/test_temp_submit_bare_artifact.py`（2 条）。
+- **同 seed 双跑噪声（顺带测得）**：208-flat 的 v2 与抢救版逐 fold 对比，
+  `act_exact` 差 0.0008（0.82772 vs 0.82690），fold 级最大差 **0.25pp** ⇒ 预注册的 +1pp 门
+  高于该噪声地板，配对比较可用；但结论里应写明「GPU 非确定性 0.25pp」。
+- **落点**：`remote/script_job.py`（`_collect_artifacts`/`_require_artifacts`/`_backup_artifacts`）、
+  `remote/temp_submit.py`（`--allow-bare-artifact` + 发布前闸）、`remote/job_fs.py`（`JOB_DIR_KEEP`）。
