@@ -14331,3 +14331,48 @@ S1/S2 的既有读数（决策间隔 10 / K=1）与 K=12 面板**不可直接相
 **证据**：`docs/nn/experiments.md §260/§261`；预注册文件 `jobLedger`/`closure`；
 `tmp/_temp-jobs/records/{d5fb0ba708f07c60,4a4d76e9979788f8}/artifacts/`；
 `tmp/s3prime-{pos,focal}-panel/policy.json`。
+
+## §2026-12-09-s3-prime-iii-verdict-fail
+
+**裁定**：`plan/s3-prime-iii-three-switch.prereg.v1.json` 的三开关 job
+`c979f38873abb9c8` **门 FAIL**，按预注册 `decisionRule` **停**；S3′ 三条路线（采样密度 /
+单开关 loss 权重 / 三开关结构）全 FAIL ⇒ **停止在 BC 上继续调**，转 S4 PPO 或另开
+「状态→决策因果信号」预注册。任务侧不动（AGENTS §0.2）。
+
+1. 三开关（9 动作 + 3 独立 switch，旋钮中性）离线真值：`sw_move_exact 0.596`（差 0.004）、
+   `sw_fire_exact 0.997`、`sw_hold_exact 0.922`；闭环与 focal 臂逐项相同：0/70 胜、
+   **击杀 0**、探索 10 格、coverage 6.8%、墙前开火 **0/7476** ⇒ 闭环门全 FAIL。
+2. 判读：瓶颈不在开关数量/权重，而在**非变更拍的动作头没监督**（9 路 CE 只在变更拍算，
+   `act_exact` 0.0034）⇒ 部署时 switch 不触发就复制旧动作、开火永远起不来。
+3. **指标 bug 已修**：`axis_switch_metrics` 的 `sw_*_detect` 原为 `mean(sigmoid 概率)`
+   未二值化，读数失真；已改为 `mean(prob>=0.5)` + 回归测试。本轮判决不以 detect 为依据。
+4. 权重已回传（`arch.three_switch=true`）；三开关推理端 `p1d_predict_server` 支持 12 维 +
+   per-axis 复制分支（已实现并实跑闭环）。
+
+**证据**：`docs/nn/experiments.md §262`；`tmp/_temp-jobs/records/c979f38873abb9c8/artifacts/`；
+`tmp/s3prime-iii-panel/policy.json`。
+
+## §2026-12-09-opening-bc-v2-gate-rewrite
+
+**裁定**：`plan/opening-bc-v1.prereg.v1.json` 的离线门 `act_exact − copy_exact ≥ +0.10`
+**作废**，改为 `plan/opening-bc-v1.prereg.v2.json`：硬门 `bucket_hold_on_acc ≥ 0.60` +
+`sw_move_exact ≥ 0.60`；`act_exact / copy_exact` 降为报告项；闭环四条（coverage ≥10 格、
+归一化 coverage ≥0.10、击杀 ≥4.0、墙前开火 >0、权重回传）不动。v1 原文件改名
+`...prereg.v1.superseded.json` 保留审计痕迹，**未发过 job**。
+
+1. **v1 证据无效**：支撑 +22pp 的 `act_exact 0.368 vs copy 0.149` 跑在 `tmp/open1200-smoke`，
+   该语料**无 `prev_action/`**，`p1c_common.py:204-211` 填全零 ⇒ 「copy」实为
+   『永远预测 (0,0,0)』。核对：fold0 0.2033 = game01 全零占比、fold1 0.095 = game00 全零占比。
+2. **真实 copy 基线 0.97–0.99**（`tmp/open-wrap-smoke/corpus-open1200`，带 prev_action）：
+   开局方向段中位 11 个、最长连按中位 174 拍 ⇒ 动作锁存。同语料逐拍 CE 6 epoch 只有
+   0.4825 / 0.7808（最佳 0.8017），8 局 3 epoch 0.5229 / 0.7065 ⇒ 均低于 copy 19–50pp。
+   故 `+10pp` 需 `act_exact ≥1.07`，**门恒 FAIL**（发出去即预设结论）。
+3. **口径修正**：语料 `move` = v6 `move4`（未按键时填面朝方向），`hold=1` 才代表未按键。
+   旧表「move≠0 且 hold=0」= 按了非向上方向、漏掉「按上走」；「真跑」应读 `hold==0`：
+   121 局开局均值 **46.5%**（p10 22.8 / p50 48.2 / p90 68.4），方向对、数字来源错。
+4. **新门理由**：门只放在复制必错的转场拍上——hold off→on（站桩→起步）、move 换向拍，
+   copy 得分按定义 0 ⇒ 测的是本轮真正补的监督，不是锁存器送分题。
+
+**证据**：`plan/opening-bc-v1.prereg.v2.json` 的 `correction` 块；
+`tmp/open1200-honest/report.json`（6 epoch）、`tmp/opening-smoke8-out/report.json`（8 局 3 epoch）、
+`tmp/opening-stats2.py`（121 局按键率/段数/最长连按）。

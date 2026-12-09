@@ -56,16 +56,92 @@ def _run(cmd: list[str]) -> None:
         raise SystemExit(f"[replay-corpus] command failed ({rc}): {' '.join(cmd)}")
 
 
+def _slice_opening(corpus: Path, ticks: int) -> Path:
+    """逐拍语料 → 每局前 N 拍（开局段）。返回新语料目录；已存在则复用。"""
+    import numpy as np
+
+    out = corpus.parent / f"{corpus.name}-open{ticks}"
+    marker = out / "manifest.json"
+    if marker.is_file():
+        return out
+    out.mkdir(parents=True, exist_ok=True)
+    src_manifest = json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))
+    subdirs = [
+        "obs",
+        "scalars",
+        "action",
+        "label_valid",
+        "label_cell",
+        "entities",
+        "entity_mask",
+        "defend_count",
+        "defend_cell",
+        "tick",
+        "shoot_hit",
+        "shoot_slot",
+        "shoot_intercept",
+        "shoot_spawn",
+        "goal_type",
+        "goal_feat",
+        "goal_valid",
+        "prev_action",
+        "meta",
+    ]
+    new_shards = []
+    total = 0
+    for sub in subdirs:
+        sd = corpus / sub
+        if not sd.is_dir():
+            continue
+        (out / sub).mkdir(parents=True, exist_ok=True)
+    for shard in src_manifest.get("shards") or []:
+        g = int(shard["game"])
+        tag = f"game{g:02d}"
+        tp = corpus / "tick" / f"{tag}.npy"
+        if not tp.is_file():
+            continue
+        t = np.load(tp)
+        cut = min(int(ticks), len(t))
+        for sub in subdirs:
+            f = corpus / sub / f"{tag}.npy"
+            if not f.is_file():
+                continue
+            a = np.load(f, mmap_mode="r")
+            np.save(out / sub / f"{tag}.npy", np.asarray(a[:cut]))
+        ns = dict(shard)
+        ns["samples"] = int(cut)
+        new_shards.append(ns)
+        total += cut
+    m = dict(src_manifest)
+    m["shards"] = new_shards
+    m["samples"] = int(total)
+    m["openingSlice"] = {"ticks": int(ticks), "source": str(corpus.name)}
+    marker.write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(
+        f"[replay-corpus] opening slice: games={len(new_shards)} samples={total} -> {out}",
+        flush=True,
+    )
+    return out
+
+
 def main(backend: str) -> int:
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--replay", required=True, help="replay NDJSON（相对 run root）")
     parser.add_argument("--labeler", required=True, help="预构建的 export-goal-labels bundle")
-    parser.add_argument("--corpus-builder", required=True, help="预构建的 export-goal-corpus bundle")
+    parser.add_argument(
+        "--corpus-builder", required=True, help="预构建的 export-goal-corpus bundle"
+    )
     parser.add_argument("--work-dir", default="tmp/p2-s2-worker-build")
     parser.add_argument(
         "--corpus-flags",
         default="--events all",
         help="传给语料构建器的旗标（默认事件采样 `--events all`；S2 的逐拍口径用 `--stream`）",
+    )
+    parser.add_argument(
+        "--open-ticks",
+        type=int,
+        default=0,
+        help=">0 时把逐拍语料切成每局前 N 拍（开局段 BC），再训练",
     )
     parser.add_argument("--force", action="store_true", help="丢弃已有 labels/corpus，重新生成")
     args, train_args = parser.parse_known_args()
@@ -122,6 +198,13 @@ def main(backend: str) -> int:
     samples = int(manifest.get("samples") or 0)
     if games <= 0 or samples <= 0:
         raise SystemExit(f"[replay-corpus] 语料为空: games={games} samples={samples}")
+
+    if int(args.open_ticks) > 0:
+        if "--stream" not in flags:
+            raise SystemExit(
+                "[replay-corpus] --open-ticks 需要 --corpus-flags '--stream'（逐拍语料）"
+            )
+        corpus = _slice_opening(corpus, int(args.open_ticks))
 
     probe_name = "p1c_v2_goal_action_paddle.py" if backend == "paddle" else "p1c_v2_goal_action.py"
     probe = Path(__file__).with_name(probe_name)

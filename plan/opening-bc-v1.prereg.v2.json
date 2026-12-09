@@ -1,0 +1,114 @@
+{
+  "version": 2,
+  "date": "2026-12-09",
+  "supersedes": "plan/opening-bc-v1.prereg.v1.json（离线门作废，理由见 correction；v1 冻结不改）",
+  "status": "PREGISTERED — 冻结",
+  "card": "opening-BC-v1",
+  "plan": "plan/spatial-goal-set-policy.plan.md §5.3.7 B",
+  "purpose": "S3′ 全线 FAIL 后转开局专门 BC：人类开局 1200 拍里 46.5% 的拍在按方向（hold==0；121 局实测 p10 22.8 / p50 48.2 / p90 68.4），方向段中位 11 个、最长连按中位 174 拍 ⇒ 动作是锁存器。head-split 的『只在变更拍算 CE』让这些持续按键拍无监督，部署时 switch 不触发就复制 (0,0,0) ⇒ 站桩。本轮用逐拍 CE（不开关 head-split）学开局，**不是 DAgger**。",
+  "immutability": "值/门/判据跑前冻结；不许挑 best epoch/seed/hidden knob。改动=新 v2+日期+DECISIONS。",
+  "correction": {
+    "whyV2": "v1 的离线门 `act_exact − copy_exact ≥ +0.10` 在真实 copy 基线下数学不可达，且 v1 依据的 +22pp 是无效读数。",
+    "bogusEvidence": "v1 引用的小验证（act_exact 0.368 vs copy 0.149）跑在 `tmp/open1200-smoke`，该语料**没有 prev_action/ 目录** ⇒ `p1c_common.py:204-211` 把 prev 填成全零，所谓 copy 基线实为『永远预测 (0,0,0)』的准确率。核对：报告 fold0 copy 0.2033 = game01 全零动作占比，fold1 0.095 = game00 全零动作占比（`tmp/opening-stats*.py`）。",
+    "trueBaseline": "带 prev_action 的 x121 逐拍语料（`tmp/open-wrap-smoke/corpus-open1200`）：copy_exact 0.9817 / 0.9892。同一语料 6 epoch 的 act_exact 只有 0.4825 / 0.7808（最佳 0.8017）⇒ 比 copy 低 19–50pp；8 局 3 epoch 同样（0.5229 / 0.7065 vs 0.9698 / 0.9748）。",
+    "gateMath": "copy 0.97 上要 +10pp 需 act_exact ≥1.07 ⇒ 门恒 FAIL，发出去等于预设结论。",
+    "wordingFix": "语料的 move 列不是『是否移动』：v6 `move4` 在没按方向时填**面朝方向**，`hold=1` 才代表未按键。旧表『move≠0 且 hold=0』= 按了非向上方向，漏掉『按上走』；正确读法是 hold==0 的比例。",
+    "newGateRationale": "门只放在『复制上一拍必错』的转场拍上：hold off→on（站桩→起步）copy 预测继续站桩、move 换向拍 copy 预测旧方向，两者 copy 得分按定义为 0 ⇒ 门测的是本轮真正要补的监督，而不是锁存器的送分题。"
+  },
+  "task": {
+    "level": "classic35",
+    "difficulty": "hard (0★)",
+    "lives": 3,
+    "enemies": 20,
+    "maxTicks": 6000
+  },
+  "pipeline": {
+    "note": "replay 上云；云机上导逐拍语料 + 切开局 + 训练；本机不导语料。",
+    "wrapper": "probes/p2_goal_corpus_from_replay.py（torch）/ _paddle.py（同一 main，backend=paddle）",
+    "corpusFlags": "--stream",
+    "openTicks": 1200,
+    "openingSlice": "wrapper 的 _slice_opening：每局 tick<1200 的所有数组（含 prev_action）+ manifest.shards.samples 重写 + manifest.openingSlice",
+    "replay": "tmp/s3prime-iii-input/replay.ndjson（human-classic35-hard-x121，121 局）",
+    "labeler": "tmp/s3prime-iii-input/export-goal-labels-v2.js",
+    "corpusBuilder": "tmp/s3prime-iii-input/export-goal-corpus-v2.js",
+    "expectedSamples": 145164,
+    "expectedSamplesWhy": "120 局 × 1200 拍 + 1 局只有 1164 拍（min ticks 实测）"
+  },
+  "training": {
+    "script": "probes/p2_goal_corpus_from_replay.py",
+    "scriptPaddle": "probes/p2_goal_corpus_from_replay_paddle.py",
+    "probe": "p1c_v2_goal_action.py / _paddle.py",
+    "arm": "unet",
+    "modes": ["flat"],
+    "headSplit": false,
+    "threeSwitch": false,
+    "perTickCE": true,
+    "loss": "原 action_loss = CE(move4)+CE(fire3)+CE(hold2) 逐拍全监督（不开关 head-split、不只在变更拍）",
+    "epochs": 6,
+    "folds": 5,
+    "splitSeed": 20261207,
+    "seed": 20261206,
+    "pairRng": true,
+    "device": "auto",
+    "dualBackend": "manifest.scripts 双生（torch + paddle 各一条腿，同一 argv）",
+    "out": "tmp/opening-bc-s20261206",
+    "workDir": "tmp/opening-bc-corpus"
+  },
+  "rationale": {
+    "whyNoHeadSplit": "§262 判读：head-split 的 9 路 CE 只在变更拍算，`act_exact` 掉到 0.0034；部署侧 switch 不触发就复制旧动作。开局 46.5% 的拍在持续按键但方向不换，正是被漏掉的那批。",
+    "whyOpeningOnly": "缩到开局 1200 拍 = 让『起步 + 持续按方向 + 到狙击位停下开火』这段占满梯度；全量逐拍语料已被 x117 跑过（act_exact 93.9% 仍闭环 fire=0），本卡检验的是『监督点改逐拍 + 聚焦开局』是否改变部署行为。",
+    "goal": "学人类开局的持续 move + hold 节奏（走到位再停），不是鼓励乱动。"
+  },
+  "gates": {
+    "offline": {
+      "hard": [
+        "bucket_hold_on_acc ≥ 0.60（hold off→on 拍；copy 按定义为 0）",
+        "sw_move_exact ≥ 0.60（move 换向拍；copy 按定义为 0）"
+      ],
+      "reportOnly": [
+        "act_exact / copy_exact（两者并列报，不再当门；锁存语料上 copy≈0.97）",
+        "act_move_acc / act_fire_acc / act_hold_acc",
+        "bucket_hold_off_acc / bucket_fire_on_acc / bucket_fire_off_acc（copy 亦必错，但开局 fire 事件仅 ~4/局，样本太少，只报不判）",
+        "每项附 Wilson 区间与事件数 n"
+      ]
+    },
+    "closedLoop": {
+      "panel": "35 关 × 2 seed × 6000 拍，决策间隔 12（新默认）；权重来自本 job fold0",
+      "primary": [
+        "均值探索格子 ≥ 10（基线 plain 1 格 / focal 10 格）",
+        "按关归一化 coverage ≥ 0.10（基线 1.8%）",
+        "均值击杀 ≥ 4.0（站桩基线 4.00；focal 只走不打 0.00）",
+        "墙前开火率 > 0（focal 0/7476）"
+      ],
+      "reportOnly": [
+        "胜率（6000 拍内 0 胜不作能力否证）",
+        "carve 事件",
+        "掉命",
+        "decisions 中 hold=1 的比例（人类开局 53.5%）"
+      ]
+    },
+    "decisionRule": "离线两条硬门全过 + 闭环四条全过 ⇒ opening-BC PASS，作为 S4 PPO 暖启权重候选；任一不过 ⇒ 停，结论写『开局专门逐拍 BC 也不够 ⇒ 状态表征/在线交互问题』，转 S4 PPO。不动任务侧（AGENTS §0.2）。"
+  },
+  "artifactContract": {
+    "MANDATORY": "argv 必须带 --export-weights tmp/opening-bc-s20261206/weights.json；--artifact 声明 report.json + report.md + weights.json。只回传 report = job 未完成。",
+    "verifyAfterRun": [
+      "hub artifacts 含 weights.json 且解压 >100KB",
+      "arch.head_split=false 且 arch.three_switch=false（逐拍 CE 口径）",
+      "report.manifest 记 openingSlice.ticks=1200 且 samples=145164"
+    ]
+  },
+  "jobLedger": {
+    "jid": "b336761ac1111c74",
+    "publishedAt": "2026-12-09T23:47:30+08:00",
+    "codeSha256": "316c389bdbefde624e3d8184127f2d9d5c7d0ae26039d7c57cdb3b102ffc1b6e",
+    "payloadSha256": "b1a01a5a02b39542e7baa62a8446d2db07eb051d04167cbd3ba006ccffa8e71c",
+    "timeoutSec": 3600,
+    "localSmoke": "8 局 × 1200 拍 × 2 折 × 3 epoch（tmp/opening-smoke8-out）：act_exact 0.5229/0.7065、copy 0.9698/0.9748、bucket_hold_on_acc 0.24–0.52 ⇒ 仅链路与量级验证，不作判决"
+  },
+  "caveats": [
+    "本项目历史 DAgger 已判死刑（§57 人工成本 / §244 hold 被压到 0.5%）；本轮不是 DAgger，无真人逐态标注，只用人类开局录像做逐拍 BC。",
+    "8 局 / 2 折 / 3 epoch 的本机冒烟（act_exact 0.52/0.71，hold_on 0.24–0.52）不是判决依据；门只在全量 121 局 × 5 折 × 6 ep 上算。",
+    "开局 1200 拍切分在云上完成（wrapper _slice_opening），不传 npy 语料；语料约 1.7GB 只在节点磁盘活一次。",
+    "本卡不改任务侧、不改架构、不加新依赖。"
+  ]
+}

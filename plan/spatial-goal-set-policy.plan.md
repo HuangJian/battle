@@ -48,6 +48,17 @@
 > （`switch_exact` 0.305/0.081 × 0.60；闭环击杀 1.07/0.00），三臂各占一端
 > 「站桩开火 / 乱切 / 只走不打」，无一把「会走+会开火」同时拿到 ⇒ 停，不开 confirmation；
 > S3′ III 换变量到状态→决策因果信号。见 `plan/s3-prime-switch-supervision.prereg.v1.json`、§260/§261。
+> **S3′ III 三开关也 FAIL（2026-12-09，§262）**：`sw_move_exact 0.596`（差 0.004）、闭环击杀 0 /
+> 墙前开火 0/7476，与 focal 臂逐项相同 ⇒ **S3′ 三条路线全 FAIL，停止在 BC 上调**，转 S4 PPO
+> 或「状态→决策因果信号」新预注册。见 `plan/s3-prime-iii-three-switch.prereg.v1.json`。
+> **opening-BC v2（2026-12-09 发布，`plan/opening-bc-v1.prereg.v2.json`）**：v1 的离线门
+> `act_exact−copy ≥+10pp` **作废**——其 +22pp 证据跑在缺 `prev_action/` 的语料上（loader 填零 ⇒
+> 「copy」实为『永远预测 (0,0,0)』），真实 copy 基线 **0.97–0.99**（开局方向段最长连按中位 174 拍），
+> 门数学不可达。v2 把门移到**复制必错**的转场拍：`bucket_hold_on_acc ≥0.60` +
+> `sw_move_exact ≥0.60`（copy 按定义 0 分），`act_exact/copy_exact` 降为报告项；闭环四条不动。
+> 另修正口径：语料 `move` 列是 v6 `move4`（未按键时填面朝方向），`hold=1` 才是未按键 ⇒
+> 「真跑」= `hold==0`，121 局开局均值 46.5%（p10 22.8 / p90 68.4），不是旧表的 26–51%
+> 「move≠0 且 hold=0」。
 > **放行规则**：P0 可开工；P1 需 P0 门绿；P2 需 P1 门绿；P3 低层 BC 探针可提前（2026-12-08 已发）；
 > **P3 全量 RL / P4 需 S2（goal-conditioned 低层）门绿 + 三件齐**（§5.3.7）。
 > **单一事实源**：本文件。评审逐条处置见附录 A，证据计算见附录 B，代码坐标见附录 D。
