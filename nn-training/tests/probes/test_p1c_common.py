@@ -102,9 +102,9 @@ def test_shared_cli_accepts_head_split() -> None:
     """S3′ ②：两条腿共用 parser，任一腿缺这些旗标都会在云机 argparse 当场崩。"""
     args = C.build_parser().parse_args(
         ["--head-split", "--switch-weight", "1.0", "--switch-threshold", "0.5",
-         "--switch-pos-weight", "2.68", "--switch-focal-gamma", "2.0"]
+         "--switch-pos-weight", "2.68", "--switch-focal-gamma", "2.0", "--three-switch"]
     )
-    assert args.head_split is True
+    assert args.head_split is True and args.three_switch is True
     assert (args.switch_weight, args.switch_threshold) == (1.0, 0.5)
     assert (args.switch_pos_weight, args.switch_focal_gamma) == (2.68, 2.0)
 
@@ -142,7 +142,7 @@ def test_compute_metrics_copy_baseline_and_transition_buckets() -> None:
     assert perfect["switch_exact"] == 1.0 and perfect["act_exact_split"] == 1.0
     assert perfect["bucket_fire_on_n"] == 1
     assert perfect["bucket_fire_off_n"] == 0  # 空桶不落键
-    assert "bucket_fire_off_acc" not in perfect
+    assert set(perfect).isdisjoint({"bucket_fire_off_acc"})
     assert perfect["bucket_hold_on_acc"] == 1.0
     assert perfect["bucket_hold_off_detect"] == 1.0
 
@@ -159,4 +159,21 @@ def test_compute_metrics_copy_baseline_and_transition_buckets() -> None:
 
     # 老语料（无 prev_action）不得凭空造基线键。
     legacy = C.compute_metrics(**common, pred_acts=acts, pred_acts_split=None)
-    assert "copy_exact" not in legacy and "switch_rate" not in legacy
+    assert set(legacy).isdisjoint({"copy_exact", "switch_rate"})
+
+
+def test_axis_switch_metrics_separates_move_fire_hold() -> None:
+    """S3′ III：move 变了、fire/hold 没变 ⇒ 只有 move 轴有 switch 正例。"""
+    import numpy as np
+    acts = np.array([[2, 0, 0], [2, 0, 0]], dtype=np.int64)
+    prev = np.array([[1, 0, 0], [2, 0, 0]], dtype=np.int64)
+    pred = np.array([[2, 0, 0], [2, 0, 0]], dtype=np.int64)
+    m = C.axis_switch_metrics(acts, prev, pred,
+                              np.array([[1., 0., 0.], [0., 0., 0.]]))
+    assert m['sw_move_n'] == 1 and m['sw_move_exact'] == 1.0
+    assert m['sw_fire_n'] == 0 and m['sw_hold_n'] == 0
+    assert m['sw_move_detect'] == 1.0 and m['sw_move_precision'] == 0.0
+    # 概率口径必须按 0.5 二值化：0.6 算检出，0.4 不算。
+    m2 = C.axis_switch_metrics(acts, prev, pred,
+                              np.array([[0.6, 0.4, 0.1], [0.4, 0.1, 0.1]]))
+    assert m2['sw_move_detect'] == 1.0  # 唯一变更拍概率 0.6 >= 0.5

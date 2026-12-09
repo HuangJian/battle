@@ -99,7 +99,13 @@ export class GoalController implements InputLike {
   **调优 840/342/16.6%**：捞回 **90 次命中**（750→840），保留「正面→背/侧」等待；击杀在
   342–423 区间随命中和方差波动。首目标 64.7% 是命中口径；集合 16.6% 仍受 superseded 9,972 拖累。
   报告：`tmp/p2-multigoal-d30-gate-tuned/floor.{json,md}`。
-- **C9 扁基线无效**：不能用来否证 goal 层；下一步需 DAgger（on-policy 重标注）后再比。
+- **C9 扁基线读数（2026-12-09）**：70 局 0 胜、0.23 杀/局、coverage 40.4、hold 0.6%、fire 8.9%；
+  DAgger1/2 把 hold 压到 0.5% 但 coverage 仍 40–44（按关平均 32% 的不凿墙可达面积），规则解码层
+  把击杀拉到 1.87/局但不抬 coverage ⇒ **读数只能说明低层未过能力门，不能否证 goal 层**；
+  下一步见 `plan §5.3.7`、`experiments §244`。
+  **S1 6,000 拍复跑（2026-12-09）**：plain 0/70（63 死、coverageRatio 38.7%、墙前开火 4.2%）、
+  rules 0/70（66 死、26.0%、100%）、rulesnav 0/70（64 死、27.3%、11.4%）⇒ 0 胜不是 horizon，
+  是战斗/存活；详见 `experiments §245`。
 - **A1 落地（2026-12-08）**：实体目标每拍用 `matchKey`（tier/bonus/cell26）重锚；
   **有 matchKey 就不信槽序**（槽序在「模型输出 → 执行器」之间隔一拍会翻转，实测失配全来自此），
   漂移 ≤2 个中心格；连续 3 拍失配 ⇒ `valid=0` 弹槽。弹槽桶拆成 `invalid`（敌人在但认不出）

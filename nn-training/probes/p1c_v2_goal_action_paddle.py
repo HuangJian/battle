@@ -186,6 +186,7 @@ class P1cNet(nn.Layer):
         detach_aux: bool = False,
         goal_cond: bool = False,
         head_split: bool = False,
+        three_switch: bool = False,
     ) -> None:
         super().__init__()
         self.trunk = UNetTrunk(dropout) if arm == "unet" else GapTrunk(dropout)
@@ -194,6 +195,7 @@ class P1cNet(nn.Layer):
         self.detach_aux = bool(detach_aux and use_goals)
         self.goal_cond = bool(goal_cond)
         self.head_split = bool(head_split)
+        self.three_switch = bool(three_switch)
         if self.goal_cond and use_goals:
             raise ValueError("goal_cond 是纯动作臂：不要再开 use_goals/action_goal")
         ctx = self.trunk.out
@@ -202,8 +204,8 @@ class P1cNet(nn.Layer):
             TorchLinear(action_in, 128),
             nn.ReLU(),
             nn.Dropout(dropout),
-            # move4(4)+fire3(3)+hold(2)；head_split 时第 10 列 = switch logit。
-            TorchLinear(128, 10 if self.head_split else 9),
+            # move4(4)+fire3(3)+hold(2)；head_split=+1，three_switch=+3。
+            TorchLinear(128, 12 if self.three_switch else (10 if self.head_split else 9)),
         )
         if self.goal_cond:
             self.goal_type_emb = nn.Embedding(8, 8)
@@ -321,6 +323,39 @@ def action_loss(action_logits: paddle.Tensor, action: paddle.Tensor) -> paddle.T
     fire = F.cross_entropy(action_logits[:, 4:7], action[:, 1])
     hold = F.cross_entropy(action_logits[:, 7:9], action[:, 2])
     return move + fire + hold
+
+
+def action_loss_three_switch(
+    action_logits: paddle.Tensor,
+    action: paddle.Tensor,
+    prev: paddle.Tensor,
+    switch_weight: float = 1.0,
+    pos_weight: float = 1.0,
+    focal_gamma: float = 0.0,
+) -> paddle.Tensor:
+    """S3′ III：三个独立 switch；与 torch 腿逐式对齐。"""
+    total = action_logits.sum() * 0.0
+    for lo, hi, axis, sw_col in [(0, 4, 0, 9), (4, 7, 1, 10), (7, 9, 2, 11)]:
+        changed = paddle.cast(action[:, axis] != prev[:, axis], "float32")
+        logits = action_logits[:, sw_col]
+        if focal_gamma > 0:
+            bce = F.binary_cross_entropy_with_logits(
+                logits, changed, reduction="none",
+                pos_weight=paddle.to_tensor(float(pos_weight), dtype="float32"))
+            p = F.sigmoid(logits)
+            pt = p * changed + (1 - p) * (1 - changed)
+            sw = paddle.mean(paddle.pow(1 - pt, focal_gamma) * bce)
+        else:
+            sw = F.binary_cross_entropy_with_logits(
+                logits, changed,
+                pos_weight=paddle.to_tensor(float(pos_weight), dtype="float32"))
+        mask = changed > 0.5
+        if bool(mask.any()):
+            ce = F.cross_entropy(action_logits[mask, lo:hi], action[mask, axis])
+        else:
+            ce = action_logits.sum() * 0.0
+        total = total + switch_weight * sw + ce
+    return total
 
 
 def action_loss_split(
@@ -490,6 +525,7 @@ def evaluate(
     goal_cond: bool = False,
     device: str,
     head_split: bool = False,
+    three_switch: bool = False,
     switch_threshold: float = 0.5,
 ) -> dict[str, Any]:
     model.eval()
@@ -500,6 +536,7 @@ def evaluate(
     act_all: list[np.ndarray] = []
     prev_act_all: list[np.ndarray] = []
     switch_prob_all: list[np.ndarray] = []
+    three_prob_all: list[np.ndarray] = []
     pred_act_all: list[np.ndarray] = []
     dc_all: list[np.ndarray] = []
     df_all: list[np.ndarray] = []
@@ -526,8 +563,10 @@ def evaluate(
         )
         act_all.append(a.numpy())
         prev_act_all.append(prev.numpy())
-        if head_split:
+        if head_split and not three_switch:
             switch_prob_all.append(F.sigmoid(al[:, 9]).numpy())
+        if three_switch:
+            three_prob_all.append(F.sigmoid(al[:, 9:12]).numpy())
         valid_all.append(v.numpy())
         cell_all.append(c.numpy())
         dc_all.append(dc.numpy())
@@ -555,6 +594,7 @@ def evaluate(
         pred_acts=pred_acts,
         prev_acts=prev_acts,
         pred_acts_split=pred_acts_split,
+        pred_switches=(np.concatenate(three_prob_all, axis=0) if three_switch and three_prob_all else None),
         defend_count=np.concatenate(dc_all, axis=0),
         defend_cell=np.concatenate(df_all, axis=0),
         shoot_hit=np.concatenate(shoot_hit_all, axis=0),
@@ -593,6 +633,7 @@ def train_fold(
         detach_aux=args.detach_aux,
         goal_cond=goal_cond,
         head_split=bool(getattr(args, "head_split", False)),
+        three_switch=bool(getattr(args, "three_switch", False)),
     )
     model: nn.Layer = paddle.DataParallel(_DPWrap(net)) if use_dp else net
     # `--pair-rng`：模型 init 若消耗 RNG，重置后 dropout mask 在臂间对齐（同 torch 侧语义）。
@@ -632,7 +673,12 @@ def train_fold(
                 tl, heat, al, slot_logits = model(x, s, ent, em, gt, gf, gm)
             else:
                 tl, heat, al, slot_logits = model(x, s, ent, em)
-            if getattr(args, "head_split", False):
+            if getattr(args, "three_switch", False):
+                action_l = action_loss_three_switch(
+                    al, a, prev, float(args.switch_weight),
+                    float(args.switch_pos_weight), float(args.switch_focal_gamma),
+                )
+            elif getattr(args, "head_split", False):
                 action_l = action_loss_split(
                     al, a, prev, float(args.switch_weight),
                     float(args.switch_pos_weight), float(args.switch_focal_gamma),
@@ -697,6 +743,7 @@ def train_fold(
             model, val_shards, args.batch, use_goals=mode == "goal",
             goal_cond=goal_cond, device=place,
             head_split=bool(getattr(args, "head_split", False)),
+            three_switch=bool(getattr(args, "three_switch", False)),
             switch_threshold=float(getattr(args, "switch_threshold", 0.5)),
         )
         m = max(1, n)
@@ -748,6 +795,7 @@ def train_fold(
                 "action_goal": bool(args.action_goal and mode == "goal"),
                 "goal_cond": bool(goal_cond),
                 "head_split": bool(getattr(args, "head_split", False)),
+                "three_switch": bool(getattr(args, "three_switch", False)),
                 "goal_feat_dim": 8,
             },
             "params": {

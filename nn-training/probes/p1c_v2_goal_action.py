@@ -124,6 +124,7 @@ class P1cNet(nn.Module):
         detach_aux: bool = False,
         goal_cond: bool = False,
         head_split: bool = False,
+        three_switch: bool = False,
     ) -> None:
         super().__init__()
         self.trunk = UNetTrunk(dropout) if arm == "unet" else GapTrunk(dropout)
@@ -132,6 +133,7 @@ class P1cNet(nn.Module):
         self.detach_aux = bool(detach_aux and use_goals)
         self.goal_cond = bool(goal_cond)
         self.head_split = bool(head_split)
+        self.three_switch = bool(three_switch)
         if self.goal_cond and use_goals:
             raise ValueError("goal_cond 是纯动作臂：不要再开 use_goals/action_goal")
         ctx = self.trunk.out
@@ -140,8 +142,9 @@ class P1cNet(nn.Module):
             nn.Linear(action_in, 128),
             nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            # move4(4)+fire3(3)+hold(2)；head_split 时第 10 列 = 「这一拍要不要变」的 logit。
-            nn.Linear(128, 10 if self.head_split else 9),
+            # move4(4)+fire3(3)+hold(2)；head_split=+1 列（整体 switch）；
+            # three_switch=+3 列（move/fire/hold 各自 switch，S3′ III）。
+            nn.Linear(128, 12 if self.three_switch else (10 if self.head_split else 9)),
         )
         if self.goal_cond:
             # 外部 goal token：type embedding + 8 维连续特征（dx/dy/dist/slot/kind/los/remaining/valid）。
@@ -328,6 +331,39 @@ def action_loss_split(
     return switch_weight * switch + ce
 
 
+def action_loss_three_switch(
+    action_logits: torch.Tensor,
+    action: torch.Tensor,
+    prev: torch.Tensor,
+    switch_weight: float = 1.0,
+    pos_weight: float = 1.0,
+    focal_gamma: float = 0.0,
+) -> torch.Tensor:
+    """S3′ III：move/fire/hold 三个独立 switch，各自 BCE + 各自动作 CE（只在变更拍）。"""
+    slices = [(0, 4, 0, 9), (4, 7, 1, 10), (7, 9, 2, 11)]
+    total = action_logits.sum() * 0.0
+    for lo, hi, axis, sw_col in slices:
+        changed = action[:, axis] != prev[:, axis]
+        target = changed.float()
+        logits = action_logits[:, sw_col]
+        if focal_gamma > 0:
+            bce = F.binary_cross_entropy_with_logits(
+                logits, target, reduction="none",
+                pos_weight=torch.tensor(pos_weight, device=logits.device))
+            p = torch.sigmoid(logits)
+            pt = p * target + (1 - p) * (1 - target)
+            sw = ((1 - pt).pow(focal_gamma) * bce).mean()
+        else:
+            sw = F.binary_cross_entropy_with_logits(
+                logits, target, pos_weight=torch.tensor(pos_weight, device=logits.device))
+        if changed.any():
+            ce = F.cross_entropy(action_logits[changed, lo:hi], action[changed, axis])
+        else:
+            ce = action_logits.sum() * 0.0
+        total = total + switch_weight * sw + ce
+    return total
+
+
 @torch.no_grad()
 def evaluate(
     model: nn.Module,
@@ -345,6 +381,7 @@ def evaluate(
     act_all: list[np.ndarray] = []
     prev_act_all: list[np.ndarray] = []
     switch_prob_all: list[np.ndarray] = []
+    three_prob_all: list[np.ndarray] = []
     pred_act_all: list[np.ndarray] = []
     dc_all: list[np.ndarray] = []
     df_all: list[np.ndarray] = []
@@ -377,8 +414,12 @@ def evaluate(
         )
         act_all.append(a.numpy())
         prev_act_all.append(prev.numpy())
-        if getattr(args, "head_split", False):
+        if getattr(args, "head_split", False) and not getattr(args, "three_switch", False):
             switch_prob_all.append(torch.sigmoid(al[:, 9]).float().cpu().numpy())
+        if getattr(args, "three_switch", False):
+            three_prob_all.append(
+                torch.sigmoid(al[:, 9:12]).float().cpu().numpy()
+            )
         valid_all.append(v.numpy())
         cell_all.append(c.numpy())
         dc_all.append(dc.numpy())
@@ -398,10 +439,15 @@ def evaluate(
     prev_acts = np.concatenate(prev_act_all, axis=0) if prev_act_all else None  # [N,3]
     pred_acts = np.concatenate(pred_act_all, axis=0)  # [N,9]
     pred_acts_split = None
-    if getattr(args, "head_split", False) and switch_prob_all and prev_acts is not None:
-        # copy(prev) + switch 解码：switch 概率低于阈值就照抄上一拍。
-        sw = np.concatenate(switch_prob_all, axis=0) >= float(args.switch_threshold)
-        pred_acts_split = np.where(sw[:, None], pred_acts, prev_acts)
+    if getattr(args, "head_split", False) and prev_acts is not None:
+        if getattr(args, "three_switch", False) and three_prob_all:
+            # S3′ III：每轴独立判定「切 or 复制上一拍」。
+            probs3 = np.concatenate(three_prob_all, axis=0)
+            sw3 = probs3 >= float(args.switch_threshold)
+            pred_acts_split = np.where(sw3, pred_acts, prev_acts)
+        elif switch_prob_all:
+            sw = np.concatenate(switch_prob_all, axis=0) >= float(args.switch_threshold)
+            pred_acts_split = np.where(sw[:, None], pred_acts, prev_acts)
     defend_count = np.concatenate(dc_all, axis=0)  # [N]
     defend_cell = np.concatenate(df_all, axis=0)  # [N,64]
     shoot_hit = np.concatenate(shoot_hit_all, axis=0)  # [N]
@@ -429,6 +475,8 @@ def evaluate(
         slot_pred=slot_pred,
         prev_acts=prev_acts,
         pred_acts_split=pred_acts_split,
+        pred_switches=(np.concatenate(three_prob_all, axis=0)
+                       if getattr(args, "three_switch", False) and three_prob_all else None),
     )
 
 
@@ -487,6 +535,7 @@ def train_fold(
         detach_aux=args.detach_aux,
         goal_cond=goal_cond,
         head_split=bool(getattr(args, "head_split", False)),
+        three_switch=bool(getattr(args, "three_switch", False)),
     ).to(device)
     # 多卡：DataParallel 把 batch 切到各卡，梯度在 device0 归约（归约顺序与单卡不同，
     # 数值不可逐位比——报告里 device_actual 会记 cuda-dp）。
@@ -534,7 +583,12 @@ def train_fold(
             else:
                 tl, heat, al, slot_logits = model(x, s, ent, em)
             prev = prev.to(device)
-            if getattr(args, "head_split", False):
+            if getattr(args, "three_switch", False):
+                action_l = action_loss_three_switch(
+                    al, a, prev, float(args.switch_weight),
+                    float(args.switch_pos_weight), float(args.switch_focal_gamma),
+                )
+            elif getattr(args, "head_split", False):
                 action_l = action_loss_split(
                     al, a, prev, float(args.switch_weight),
                     float(args.switch_pos_weight), float(args.switch_focal_gamma),
@@ -638,6 +692,7 @@ def train_fold(
                 "action_goal": bool(args.action_goal and mode == "goal"),
                 "goal_cond": bool(goal_cond),
                 "head_split": bool(getattr(args, "head_split", False)),
+                "three_switch": bool(getattr(args, "three_switch", False)),
                 "goal_feat_dim": 8,
             },
             "params": {

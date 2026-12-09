@@ -97,6 +97,7 @@ def load_model(path: Path) -> P1cNet:
     arch = payload.get("arch") or {}
     goal_cond = bool(arch.get("goal_cond", False))
     head_split = bool(arch.get("head_split", False))
+    three_switch = bool(arch.get("three_switch", False))
     if goal_cond and int(arch.get("goal_feat_dim", GOAL_FEAT_DIM)) != GOAL_FEAT_DIM:
         raise SystemExit(
             f"goal_cond 权重的 goal_feat_dim={arch.get('goal_feat_dim')}，"
@@ -110,6 +111,7 @@ def load_model(path: Path) -> P1cNet:
         action_goal=False if goal_cond else bool(arch.get("action_goal", True)),
         goal_cond=goal_cond,
         head_split=head_split,
+        three_switch=three_switch,
     )
     sd: dict[str, torch.Tensor] = {}
     for name, p in params.items():
@@ -275,9 +277,20 @@ def predict_action(model: P1cNet, req: dict[str, Any], switch_threshold: float =
     logits = action[0].cpu().numpy()
     diag: dict[str, Any] = {}
     if model.head_split:
-        # head-split 权重：第 10 列 = 「要不要变」。低阈值就复制上一拍动作（执行器随请求带来）。
-        sw_prob = float(torch.sigmoid(action[0, 9]).item())
+        # head-split：单开关=第 10 列；three_switch：第 10/11/12 列各管 move/fire/hold。
         prev = req.get("prev_action") or [0, 0, 0]
+        if model.three_switch:
+            probs = torch.sigmoid(action[0, 9:12]).cpu().numpy()
+            sw = probs >= float(switch_threshold)
+            diag["switch_prob"] = [round(float(p), 4) for p in probs]
+            diag["switch"] = [bool(x) for x in sw]
+            if not bool(sw.any()):
+                return {"action": {"move": int(prev[0]), "fire": int(prev[1]),
+                                   "hold": int(prev[2]), "diag": diag}}
+            final = [int(prev[k]) if not sw[k] else [0, 1, 2][k] for k in range(3)]
+            return {"action": {"move": final[0], "fire": final[1],
+                               "hold": final[2], "diag": diag}}
+        sw_prob = float(torch.sigmoid(action[0, 9]).item())
         sw = sw_prob >= float(switch_threshold)
         diag["switch_prob"] = round(sw_prob, 4)
         diag["switch"] = bool(sw)

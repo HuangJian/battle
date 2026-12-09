@@ -112,6 +112,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="switch focal 的 γ（0=普通 BCE；>0 时按 (1-p_t)^γ 降易例权重）",
     )
     p.add_argument(
+        "--three-switch",
+        action="store_true",
+        help="S3′ III：三个独立 switch（move/fire/hold），动作头 9+3 路",
+    )
+    p.add_argument(
         "--switch-threshold",
         type=float,
         default=0.5,
@@ -136,8 +141,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="折划分 RNG 种子（缺省 = --seed，保持旧行为）；多训练 seed 复验时固定它",
     )
-    p.add_argument("--export-weights", default="",
-                   help="把 fold0 训练好的权重落成 base64-f32 JSON（P2 预测臂用）")
+    p.add_argument(
+        "--export-weights",
+        default="",
+        help="把 fold0 训练好的权重落成 base64-f32 JSON（P2 预测臂用）",
+    )
     p.add_argument("--dry-run", action="store_true", help="only print fold sizes")
     return p
 
@@ -210,7 +218,9 @@ class ShardSet:
                 self.defend_cell[g] = np.load(corpus / "defend_cell" / f"{tag}.npy")
             else:
                 self.defend_count[g] = np.zeros(self.sizes[g], dtype=np.uint8)
-                self.defend_cell[g] = np.full((self.sizes[g], DEFEND_K), EMPTY_CELL, dtype=np.uint16)
+                self.defend_cell[g] = np.full(
+                    (self.sizes[g], DEFEND_K), EMPTY_CELL, dtype=np.uint16
+                )
             ent_path = corpus / "entities" / f"{tag}.npy"
             if ent_path.exists():
                 self.entities[g] = np.load(ent_path, mmap_mode="r")
@@ -220,14 +230,20 @@ class ShardSet:
                 self.shoot_intercept[g] = np.load(corpus / "shoot_intercept" / f"{tag}.npy")
                 spawn_path = corpus / "shoot_spawn" / f"{tag}.npy"
                 self.shoot_spawn[g] = (
-                    np.load(spawn_path) if spawn_path.exists() else np.ones(self.sizes[g], dtype=np.uint8)
+                    np.load(spawn_path)
+                    if spawn_path.exists()
+                    else np.ones(self.sizes[g], dtype=np.uint8)
                 )
             else:
-                self.entities[g] = np.zeros((self.sizes[g], ENTITY_TOKENS, ENTITY_FEAT_DIM), dtype=np.float32)
+                self.entities[g] = np.zeros(
+                    (self.sizes[g], ENTITY_TOKENS, ENTITY_FEAT_DIM), dtype=np.float32
+                )
                 self.entity_mask[g] = np.zeros((self.sizes[g], ENTITY_TOKENS), dtype=np.uint8)
                 self.shoot_hit[g] = np.zeros(self.sizes[g], dtype=np.uint8)
                 self.shoot_slot[g] = np.full(self.sizes[g], 255, dtype=np.uint8)
-                self.shoot_intercept[g] = np.full((self.sizes[g], ENEMY_SLOTS), EMPTY_CELL, dtype=np.uint16)
+                self.shoot_intercept[g] = np.full(
+                    (self.sizes[g], ENEMY_SLOTS), EMPTY_CELL, dtype=np.uint16
+                )
                 self.shoot_spawn[g] = np.ones(self.sizes[g], dtype=np.uint8)
         self.order = games
         self.prefix: list[int] = []
@@ -342,8 +358,7 @@ def compute_set_metrics(
         if has_defend:
             cnt = int(defend_count[i])
             cand = set(
-                int(x)
-                for x in (defend_cell[i, :cnt] if cnt > 0 else [true_cell[i, DEFEND_IDX]])
+                int(x) for x in (defend_cell[i, :cnt] if cnt > 0 else [true_cell[i, DEFEND_IDX]])
             )
             matched = sum(1 for cell in ps_def if cell in cand)
             tp += matched
@@ -496,6 +511,33 @@ def compute_set_diagnostics(
     return metrics
 
 
+def axis_switch_metrics(
+    acts: np.ndarray,
+    prev_acts: np.ndarray,
+    pred_acts: np.ndarray,
+    pred_switches: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """S3′ III：move/fire/hold 三路独立的 switch 检出与准确率（两腿共用）。"""
+    out: dict[str, Any] = {}
+    names = ["move", "fire", "hold"]
+    for k, name in enumerate(names):
+        changed = acts[:, k] != prev_acts[:, k]
+        out[f"sw_{name}_rate"] = float(changed.mean())
+        out[f"sw_{name}_n"] = int(changed.sum())
+        if changed.any():
+            out[f"sw_{name}_exact"] = float(np.mean(pred_acts[changed, k] == acts[changed, k]))
+            out[f"sw_{name}_copy"] = float(np.mean(prev_acts[changed, k] == acts[changed, k]))
+        if pred_switches is not None:
+            # `pred_switches` 是 sigmoid 后的**概率**（0..1），必须先按阈值二值化才是
+            # 预注册定义的「检出比例」。直接 mean(概率) 得到的是平均置信度，不是 detect。
+            hit = pred_switches >= 0.5
+            out[f"sw_{name}_detect"] = float(np.mean(hit[changed, k]))
+            out[f"sw_{name}_precision"] = float(
+                np.mean(hit[:, k][~changed]) if (~changed).any() else 0.0
+            )
+    return out
+
+
 def compute_metrics(
     *,
     valid: np.ndarray,
@@ -513,6 +555,7 @@ def compute_metrics(
     slot_pred: np.ndarray | None,
     prev_acts: np.ndarray | None = None,
     pred_acts_split: np.ndarray | None = None,
+    pred_switches: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """验证集指标（**两腿共用**）：动作准确率 + AP + target hit/距离 + SHOOT/HUNT 槽位
     + set P/R（旧全 tick 与 P1d-1 口径双报）+ **S3′ ⑤ 的复制基线/transition 四桶**。
@@ -524,6 +567,8 @@ def compute_metrics(
     for k, name in enumerate(["move", "fire", "hold"]):
         metrics[f"act_{name}_acc"] = float(np.mean(pred_acts[:, k] == acts[:, k]))
     metrics["act_exact"] = float(np.mean(np.all(pred_acts[:, :3] == acts, axis=1)))
+    if prev_acts is not None:
+        metrics.update(axis_switch_metrics(acts, prev_acts, pred_acts, pred_switches))
     if pred_acts_split is not None:
         metrics["act_exact_split"] = float(np.mean(np.all(pred_acts_split[:, :3] == acts, axis=1)))
     if prev_acts is not None:
@@ -800,17 +845,16 @@ def dump_report(out: Path, report: dict[str, Any]) -> None:
 
 def summarize(results: list[dict[str, Any]]) -> dict[str, float]:
     """逐指标跨折均值/标准差（跳过 NaN；NaN 表示该折无支撑样本）。"""
-    keys = [
-        k
-        for k in results[0]["val"]
-        if not (isinstance(results[0]["val"][k], float) and np.isnan(results[0]["val"][k]))
-    ]
+    # 键取所有折的并集：开局段聚焦语料里某些 goal 类在某折根本没有样本，
+    # 只看 results[0] 会让「析取式缺键」在折 1 上 KeyError。
+    keys = sorted({k for r in results for k in r["val"]})
     summary: dict[str, float] = {}
     for key in keys:
         vals = [
             r["val"][key]
             for r in results
-            if not (isinstance(r["val"][key], float) and np.isnan(r["val"][key]))
+            if key in r["val"]
+            and not (isinstance(r["val"][key], float) and np.isnan(r["val"][key]))
         ]
         if vals:
             summary[key] = float(np.mean(vals))

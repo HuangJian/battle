@@ -56,6 +56,23 @@ def test_param_names_and_shapes_match(tmp_path: Path) -> None:
     _ = torch  # 保持 torch 已导入：只造模型，不跑前向
 
 
+def test_goal_cond_param_names_and_shapes_match() -> None:
+    """S2 外部 goal token 头也必须双生：名字/形状逐一相同。"""
+    from probes.p1c_v2_goal_action import P1cNet as TorchNet
+    from probes.p1c_v2_goal_action_paddle import P1cNet as PaddleNet
+
+    t = TorchNet("unet", 0.0, False, goal_cond=True)
+    p = PaddleNet("unet", 0.0, False, goal_cond=True)
+    ts = {k: list(v.shape) for k, v in t.state_dict().items()}
+    ps = {k: list(v.shape) for k, v in p.state_dict().items()}
+    assert ts == ps, {
+        "missing_in_paddle": sorted(set(ts) - set(ps)),
+        "missing_in_torch": sorted(set(ps) - set(ts)),
+        "shape_mismatch": {k: (ts[k], ps[k]) for k in ts if k in ps and ts[k] != ps[k]},
+    }
+    assert {"goal_type_emb.weight", "goal_mlp.0.weight"} <= set(ts)
+
+
 def test_three_step_parity_passes(tmp_path: Path) -> None:
     out = tmp_path / "parity"
     out.mkdir()
