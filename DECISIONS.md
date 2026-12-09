@@ -13976,3 +13976,12 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   （墙在前→hold+fire 凿；敌人同轴→hold+fire；否则前进）；③ 第 3 轮 DAgger 专采「凿墙/瞄准」状态。
 - **落点**：`tmp/p3-dagger-flat/report.json`、`tmp/p3-dagger2-flat/report.json`、
   `tmp/p2-dagger*-flat/policy.json`、`tmp/export-dagger-shard.py`（KEEP_ALL / CORR_WEIGHT 可调）。
+
+## §2026-12-09-goal-representation-per-class（目标按类表示：三类可用的不是格子）
+
+- **量法**：2,000 样本/类，只评目标头，四向随机基线 25%；脚本 `tmp/goal-representation-table.py`。
+- **结论**：DEFEND 邻域 ≤2 格 **64.2%**、SHOOT 敌槽 **67.3%**、HUNT 敌槽 **62.2%**、
+  FREEZE top5 **79.3%**（hit@1 32.6%）、PICKUP 方向 **66.4%**（落任意道具 33.4%）；
+  NAVIGATE 方向 44.4%、CARVE 57.0% 是唯一**真需要重训**的两类。
+- **判**：统一 hit@1 会误杀四类；执行层接口改为 `(type, payload)`，`SHOOT/HUNT` 传**敌槽不传交点格**。
+- **落点**：`docs/nn/experiments.md §243`、`plan §5.3.6`（工作树，不入库）。
