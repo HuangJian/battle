@@ -210,11 +210,27 @@ def predict_action(model: P1cNet, req: dict[str, Any]) -> dict[str, Any]:
             torch.from_numpy(mask),
         )
     logits = action[0].cpu().numpy()
+    diag: dict[str, Any] = {}
+    if _t is not None:
+        # 决策序列诊断（2026-12-08 用户口径：先看「给了什么 goal」）
+        tp = torch.sigmoid(_t)[0].cpu().numpy()
+        heat = _h[0].float()
+        flat = heat.reshape(-1)
+        top2 = torch.topk(flat, 2).values.cpu().numpy()
+        diag = {
+            "type_probs": [round(float(x), 4) for x in tp],
+            "type_argmax": int(tp.argmax()),
+            "heat_cell": int(flat.argmax().item()),
+            "heat_margin": round(float(top2[0] - top2[1]), 4),
+        }
+        if _s is not None:
+            diag["slot_probs"] = [round(float(x), 4) for x in torch.sigmoid(_s)[0].cpu().numpy()]
     return {
         "action": {
             "move": int(logits[0:4].argmax()),
             "fire": int(logits[4:7].argmax()),
             "hold": int(logits[7:9].argmax()),
+            "diag": diag,
         }
     }
 

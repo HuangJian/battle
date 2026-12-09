@@ -73,6 +73,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--detach-aux", action="store_true", help="辅助头不回传 trunk（消融）")
     p.add_argument("--action-goal", action="store_true", help="action head 直接吃 goal 特征")
     p.add_argument("--pair-rng", action="store_true", help="固定 sampler/dropout RNG，跨臂配对")
+    p.add_argument(
+        "--drop-spawn-decisions",
+        type=int,
+        default=0,
+        help="剔除每局出生后前 K 个决策（hold=1 的「等」样本；闭环自锁的根因，2026-12-08）",
+    )
     p.add_argument("--limit", type=int, default=0)
     p.add_argument(
         "--workers",
@@ -117,6 +123,7 @@ class ShardSet:
         self.shoot_slot: dict[int, np.ndarray] = {}
         self.shoot_intercept: dict[int, np.ndarray] = {}
         self.shoot_spawn: dict[int, np.ndarray] = {}
+        self.tick: dict[int, np.ndarray] = {}
         self.sizes: dict[int, int] = {}
         for g in games:
             tag = f"game{g:02d}"
@@ -126,6 +133,12 @@ class ShardSet:
             self.valid[g] = np.load(corpus / "label_valid" / f"{tag}.npy")
             self.cell[g] = np.load(corpus / "label_cell" / f"{tag}.npy")
             self.action[g] = np.load(corpus / "action" / f"{tag}.npy")
+            tick_path = corpus / "tick" / f"{tag}.npy"
+            if tick_path.exists():
+                self.tick[g] = np.load(tick_path)
+            else:
+                # 老语料没有 tick 索引 ⇒ 用「样本序 × 10」近似（决策间隔固定 10 拍）
+                self.tick[g] = (np.arange(self.sizes[g], dtype=np.uint32) * 10).astype(np.uint16)
             dc_path = corpus / "defend_count" / f"{tag}.npy"
             if dc_path.exists():
                 self.defend_count[g] = np.load(dc_path)
@@ -162,6 +175,26 @@ class ShardSet:
     def locate(self, i: int) -> tuple[int, int]:
         k = bisect_right(self.prefix, i) - 1
         return self.order[k], i - self.prefix[k]
+
+
+def spawn_drop_indices(shards: ShardSet, decisions: int, decision_ticks: int = 10) -> list[int]:
+    """返回**保留**的全局样本下标：剔除每局「出生后前 `decisions` 个决策」。
+
+    为什么：语料里 `hold=1` = 人类没移动；出生点人类在等 ⇒ 这些样本教的是「等」。
+    闭环实测（2026-12-08）策略因此 100% hold 自锁、覆盖 1 格。剔除后前 K 个决策不进损失，
+    让模型只学「已经动起来之后」的行为。缺 tick 的旧语料按「样本序×10」推。
+
+    `decisions=0` ⇒ 全保留（旧行为）。
+    """
+    if decisions <= 0:
+        return list(range(shards.total))
+    cutoff = int(decisions) * int(decision_ticks)
+    keep: list[int] = []
+    for idx in range(shards.total):
+        g, j = shards.locate(idx)
+        if int(shards.tick[g][j]) >= cutoff:
+            keep.append(idx)
+    return keep
 
 
 def make_folds(

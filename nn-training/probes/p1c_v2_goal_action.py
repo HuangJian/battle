@@ -50,6 +50,7 @@ from p1c_common import (
     compute_metrics,
     dump_report,
     make_folds,
+    spawn_drop_indices,
     summarize,
 )
 from torch.utils.data import DataLoader, Dataset
@@ -333,6 +334,15 @@ def train_fold(
     torch.manual_seed(args.seed + fold)
     train_ds = ShardDataset(train_shards)
     val_ds = ShardDataset(val_shards)
+    if args.drop_spawn_decisions > 0:
+        # 出生段全是「等」样本（hold=1）——闭环自锁的根因，剔除它们再训（2026-12-08）。
+        keep = spawn_drop_indices(train_shards, args.drop_spawn_decisions)
+        train_ds = torch.utils.data.Subset(train_ds, keep)
+        print(
+            f"[{arm}/{mode} fold{fold}] drop-spawn K={args.drop_spawn_decisions} "
+            f"⇒ 训练样本 {len(keep)}/{train_shards.total}",
+            flush=True,
+        )
     train_gen = None
     if args.pair_rng:
         train_gen = torch.Generator()

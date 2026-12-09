@@ -60,6 +60,7 @@ from p1c_common import (
     compute_metrics,
     dump_report,
     make_folds,
+    spawn_drop_indices,
     summarize,
 )
 
@@ -315,13 +316,14 @@ def iter_batches(
     *,
     shuffle: bool,
     rng: np.random.Generator | None,
+    keep: list[int] | None = None,
 ):
     """产出 `(x, s, v, c, a, dc, df, ent, em, hit, slot, inter, spawn)` 的 numpy 批次。
 
     shuffle 只用**传入的** rng ⇒ 与 arm/seed 配对；不 shuffle 时索引顺序即 `range(n)`。
     """
-    n = shards.total
-    order = np.arange(n)
+    order = np.asarray(keep if keep is not None else range(shards.total), dtype=np.int64)
+    n = order.size
     if shuffle:
         if rng is None:
             raise ValueError("shuffle=True 必须显式给 rng（配对口径来自调用方，不在这里造）")
@@ -516,7 +518,12 @@ def train_fold(
         total_loss = 0.0
         comp_action = comp_type = comp_heat = comp_slot = 0.0
         n = 0
-        for raw in iter_batches(train_shards, args.batch, shuffle=True, rng=rng):
+        keep = (
+            spawn_drop_indices(train_shards, args.drop_spawn_decisions)
+            if args.drop_spawn_decisions > 0
+            else None
+        )
+        for raw in iter_batches(train_shards, args.batch, shuffle=True, rng=rng, keep=keep):
             x, s, v, c, a, dc, df, ent, em, _hit, slot, _inter, spawn = _to_device(raw)
             tl, heat, al, slot_logits = model(x, s, ent, em)
             action_l = action_loss(al, a)
