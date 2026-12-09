@@ -36,6 +36,9 @@ ENTITY_TOKENS = 17
 ENTITY_FEAT_DIM = 16
 ENEMY_SLOT_START = 1
 ENEMY_SLOTS = 4
+# S2 外部 goal token：4 槽、8 维连续特征（type 另走 embedding）。
+GOAL_SLOTS = 4
+GOAL_FEAT_DIM = 8
 SHOOT_IDX = TYPE_NAMES.index("SHOOT")
 HUNT_IDX = TYPE_NAMES.index("HUNT")
 # P1d 核心 set 门：NAVIGATE/CARVE 是弱标签/只报，不进硬门
@@ -72,6 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--aux-heat-weight", type=float, default=1.0)
     p.add_argument("--detach-aux", action="store_true", help="辅助头不回传 trunk（消融）")
     p.add_argument("--action-goal", action="store_true", help="action head 直接吃 goal 特征")
+    p.add_argument(
+        "--goal-cond",
+        action="store_true",
+        help="action head 接外部 goal token（S2；配合 --modes goal_cond，语料需 goal_type/goal_feat）",
+    )
     p.add_argument("--pair-rng", action="store_true", help="固定 sampler/dropout RNG，跨臂配对")
     p.add_argument(
         "--drop-spawn-decisions",
@@ -80,6 +88,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="剔除每局出生后前 K 个决策（hold=1 的「等」样本；闭环自锁的根因，2026-12-08）",
     )
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument(
+        "--head-split",
+        action="store_true",
+        help="动作头分解 copy(prev)+switch（S3′ ②）：第 10 个 logit = 「这一拍要不要变」",
+    )
+    p.add_argument(
+        "--switch-weight",
+        type=float,
+        default=1.0,
+        help="switch BCE 的权重（默认 1.0 = 不加权；采样已把正例抬到 ~25%%，见 §256）",
+    )
+    p.add_argument(
+        "--switch-threshold",
+        type=float,
+        default=0.5,
+        help="推理时 switch 概率阈值（≥ 阈值才改用动作头，否则复制上一拍）",
+    )
     p.add_argument(
         "--workers",
         type=int,
@@ -115,6 +140,11 @@ class ShardSet:
         self.valid: dict[int, np.ndarray] = {}
         self.cell: dict[int, np.ndarray] = {}
         self.action: dict[int, np.ndarray] = {}
+        self.goal_type: dict[int, np.ndarray] = {}
+        self.goal_feat: dict[int, np.ndarray] = {}
+        self.goal_valid: dict[int, np.ndarray] = {}
+        # 旧（非 --stream）语料没有 goal_*；goal_cond 训练必须响亮失败，不能静默喂全零。
+        self.has_goal_tokens = False
         self.defend_count: dict[int, np.ndarray] = {}
         self.defend_cell: dict[int, np.ndarray] = {}
         self.entities: dict[int, np.ndarray] = {}
@@ -124,6 +154,9 @@ class ShardSet:
         self.shoot_intercept: dict[int, np.ndarray] = {}
         self.shoot_spawn: dict[int, np.ndarray] = {}
         self.tick: dict[int, np.ndarray] = {}
+        # S3′：上一拍动作（copy(prev)+switch 分解与复制基线都要它）。老语料没有 ⇒ 全零 + 响亮标记。
+        self.prev_action: dict[int, np.ndarray] = {}
+        self.has_prev_action = False
         self.sizes: dict[int, int] = {}
         for g in games:
             tag = f"game{g:02d}"
@@ -133,12 +166,32 @@ class ShardSet:
             self.valid[g] = np.load(corpus / "label_valid" / f"{tag}.npy")
             self.cell[g] = np.load(corpus / "label_cell" / f"{tag}.npy")
             self.action[g] = np.load(corpus / "action" / f"{tag}.npy")
+            gt_path = corpus / "goal_type" / f"{tag}.npy"
+            if gt_path.exists():
+                self.goal_type[g] = np.load(gt_path)
+                self.goal_feat[g] = np.load(corpus / "goal_feat" / f"{tag}.npy")
+                self.goal_valid[g] = np.load(corpus / "goal_valid" / f"{tag}.npy")
+                self.has_goal_tokens = True
+            else:
+                self.goal_type[g] = np.zeros((self.sizes[g], GOAL_SLOTS), dtype=np.uint8)
+                self.goal_feat[g] = np.zeros(
+                    (self.sizes[g], GOAL_SLOTS, GOAL_FEAT_DIM), dtype=np.float32
+                )
+                self.goal_valid[g] = np.zeros((self.sizes[g], GOAL_SLOTS), dtype=np.uint8)
             tick_path = corpus / "tick" / f"{tag}.npy"
             if tick_path.exists():
                 self.tick[g] = np.load(tick_path)
             else:
                 # 老语料没有 tick 索引 ⇒ 用「样本序 × 10」近似（决策间隔固定 10 拍）
                 self.tick[g] = (np.arange(self.sizes[g], dtype=np.uint32) * 10).astype(np.uint16)
+            pa_path = corpus / "prev_action" / f"{tag}.npy"
+            if pa_path.exists():
+                self.prev_action[g] = np.load(pa_path)
+                self.has_prev_action = True
+            else:
+                # 老语料（§256 之前）没有 prev_action ⇒ 复制基线/transition 桶算不出来。
+                # 不抛错（旧 job 要能跑），但 `has_prev_action=False` 会让报告里这些键缺席。
+                self.prev_action[g] = np.zeros((self.sizes[g], 3), dtype=np.uint8)
             dc_path = corpus / "defend_count" / f"{tag}.npy"
             if dc_path.exists():
                 self.defend_count[g] = np.load(dc_path)
@@ -446,16 +499,47 @@ def compute_metrics(
     probs: np.ndarray | None,
     heat_cell: np.ndarray | None,
     slot_pred: np.ndarray | None,
+    prev_acts: np.ndarray | None = None,
+    pred_acts_split: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """验证集指标（**两腿共用**）：动作准确率 + AP + target hit/距离 + SHOOT/HUNT 槽位
-    + set P/R（旧全 tick 与 P1d-1 口径双报）。
+    + set P/R（旧全 tick 与 P1d-1 口径双报）+ **S3′ ⑤ 的复制基线/transition 四桶**。
 
     入参全是 numpy；`probs/heat_cell` 为 None ⇒ flat 臂（只算动作指标）。
+    `prev_acts` 为 None（老语料无 `prev_action`）⇒ 复制基线/四桶整块缺席，不猜。
     """
     metrics: dict[str, Any] = {}
     for k, name in enumerate(["move", "fire", "hold"]):
         metrics[f"act_{name}_acc"] = float(np.mean(pred_acts[:, k] == acts[:, k]))
     metrics["act_exact"] = float(np.mean(np.all(pred_acts[:, :3] == acts, axis=1)))
+    if pred_acts_split is not None:
+        metrics["act_exact_split"] = float(np.mean(np.all(pred_acts_split[:, :3] == acts, axis=1)))
+    if prev_acts is not None:
+        # ---- S3′ ⑤：复制基线 + 只在决策点上看准确率 + 四个 transition 桶 ----
+        # 复制基线 = 零参数「照抄上一拍」，act_exact 必须与它比才有意义（§251）。
+        metrics["copy_exact"] = float(np.mean(np.all(prev_acts[:, :3] == acts, axis=1)))
+        changed = np.any(acts != prev_acts, axis=1)
+        metrics["switch_rate"] = float(changed.mean())
+        metrics["switch_n"] = int(changed.sum())
+        ref = pred_acts_split if pred_acts_split is not None else pred_acts
+        if changed.any():
+            metrics["switch_exact"] = float(np.mean(np.all(ref[changed] == acts[changed], axis=1)))
+        buckets = {
+            "fire_on": (acts[:, 1] > 0) & (prev_acts[:, 1] == 0),
+            "fire_off": (acts[:, 1] == 0) & (prev_acts[:, 1] > 0),
+            "hold_on": (acts[:, 2] == 1) & (prev_acts[:, 2] == 0),
+            "hold_off": (acts[:, 2] == 0) & (prev_acts[:, 2] == 1),
+        }
+        for name, m in buckets.items():
+            # `_n` 恒落（0 也要报，否则「没样本」与「键缺失」分不清）；空桶不报 acc/detect。
+            metrics[f"bucket_{name}_n"] = int(m.sum())
+            if not m.any():
+                continue
+            metrics[f"bucket_{name}_acc"] = float(np.mean(np.all(ref[m] == acts[m], axis=1)))
+            # 检出率：这些拍里模型有没有「动」（不要求动对，只要求没照抄）
+            metrics[f"bucket_{name}_detect"] = float(
+                np.mean(np.any(ref[m] != prev_acts[m], axis=1))
+            )
     # 按标签类拆动作准确率：一个 sample 可属于多个类，各类独立统计。
     valid_types = valid[:, 1 : 1 + TYPE_DIM].astype(np.int64)
     for t, name in enumerate(TYPE_NAMES):

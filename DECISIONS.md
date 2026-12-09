@@ -13985,3 +13985,296 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   NAVIGATE 方向 44.4%、CARVE 57.0% 是唯一**真需要重训**的两类。
 - **判**：统一 hit@1 会误杀四类；执行层接口改为 `(type, payload)`，`SHOOT/HUNT` 传**敌槽不传交点格**。
 - **落点**：`docs/nn/experiments.md §243`、`plan §5.3.6`（工作树，不入库）。
+
+## §2026-12-09-spatial-goal-low-level-handoff（低层接手：K=1 逐拍 + 外部 goal token + 按关归一化验收）
+
+- **背景**：P1d 目标头已过、P2 执行器地板 91.4%，但学到的低层两轮 DAgger 后仍 0 胜、
+  coverage 40–44 格、闭环 fire 8.9%；规则解码层把击杀拉到 1.87/局却不抬 coverage。
+- **诊断**：① 现「低层」是 **K=10 动作块**（`tools/replay/export-observations.ts: const K=10`），
+  `hold=1` 被解释成原地 10 拍，凿墙/躲弹学不到；② `P1cNet.action_goal` 只把 32 维自预测摘要
+  接进 action head，不是外部 GoalToken，`src/nn/goal-policy.ts` 未建；③ 7/35 关不凿墙只有
+  4–45 格（stage 33=4），`coverage≥100` 验收门物理不可达；2,400 拍 < 人类均值 6,131 拍。
+- **决定**：① 低层改 **K=1 逐拍**、目标每 10 拍更新（plan D18）；② action head 接
+  **外部 goal token**（type + Δcell/slot + remaining，plan D16）；③ 验收改按关归一化
+  coverage + escapedPocket + 6,000 拍（plan D15）；④ 不跑第 3 轮同配方 DAgger，优先
+  carve 解码/辅助信号（plan D17，不改 v6 动作位）。
+- **落点**：`plan/spatial-goal-set-policy.plan.md §5.3.7`（工作树，不入库）、
+  `docs/nn/experiments.md §244`、`docs/nn/p2-executor.md`。
+- **S1 复跑（2026-12-09）**：同 DAgger2 权重 35×2×6,000 拍，plain 0/70（63 死）、
+  rules 0/70（66 死）、rulesnav 0/70（64 死）；归一化 coverage 38.7/26.0/27.3%、
+  墙前开火 4.2/100/11.4% ⇒ 「0 胜」不是 horizon，低层死在战斗/存活；规则层只换到击杀，
+  不换覆盖率。落点 `tmp/p2-s1-*`、`docs/nn/experiments.md §245`。
+
+## §2026-12-09-s2-goal-cond-k1
+
+- **触发**：P3 低层旧 `P1cNet.action_goal` 只把模型自己 goal 头的 32 维摘要接进 action head，
+  不是外部 GoalToken；且低层实际是 K=10 动作块，`hold=1` 被解释成原地 10 拍（plan D16/D18）。
+- **决定**：S2 第一版 = **K=1 逐拍流式语料** + **外部 4 槽 goal token**（type embedding +
+  `dx/dy/dist/slot/kind/los/remaining/valid` 8 维，masked mean）+ `goal_cond` 动作头；
+  goal 每 10 拍从 P0 标签边界更新；v6 动作位不变；torch/Paddle 双生。
+- **证据**：2 局 / 13,083 拍；92.4–93.7% 的拍至少一个有效 token；2ep 1 折烟测
+  goal_cond 65.1% vs flat 69.4% act_exact（小样本，**不作能力结论**）；Paddle 参数名/形状 21/21、
+  同权重前向 `max|Δ|=3.7e-08`、argmax 100%、回读 100%。
+- **被否决**：继续用 `action_goal` 32 维自预测摘要；只做单 token（丢掉多目标）；跨改动续用旧
+  K=10 语料冒充 S2；用 2 局离线 act 当 S2 门。
+- **边界**：oracle-goal 闭环 completion/不可达/pocket escape **未跑**；P1d 预测服务/`goal-floor`
+  尚未接 goal token（`load_model` 对 `goal_cond` 权重 fail-closed）；`src/nn/goal-policy.ts`
+  仍「未建」。S2 门未过，不得写成已交付。
+- **落点**：`docs/nn/experiments.md §246`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
+  代码 `tools/nn/export-goal-corpus-v2.ts`、`nn-training/probes/p1c_common.py`、
+  `p1c_v2_goal_action{,_paddle}.py`；读数 `tmp/p2-s2-*`。
+
+## §2026-12-09-s2-oracle-goal-loop
+
+- **触发**：P1d 预测服务对 `goal_cond` 权重 fail-closed、`goal-floor` 无外部 token 入口，
+  S2 的 oracle-goal 门（completion ≥80% / 不可达 <10% / pocket escape ≥70%）无法执行。
+- **决定**：① P1d 只在 `mode=action` 下接受 `goal_type[4]/goal_feat[4][8]/goal_valid[4]`，
+  缺字段/形状/值域错响亮失败，`goal_cond` 权重走目标模式直接报错；② `goal-floor` 新增
+  `--policy-goal-cond` oracle 面板（K=1、token 每 10 拍重选）；③ oracle token 在路径第一块砖
+  远处发 NAVIGATE 到砖前站位格、贴脸才发 CARVE 指砖格；④ CARVE 的 `los` 固定 0、NAVIGATE
+  按几何算（2 局语料 CARVE 100% los=0、NAVIGATE 100% los=1）。
+- **证据**：2 局 / 13,083 拍 / 4ep 权重（act_exact 0.7970）；语料 NAVIGATE token action exact
+  226/230 = 98.3%；35×2×1×600 = 68 局闭环 completion **20.6%**（14/68）、超时 54、
+  pocket escape **0/14**、fire 0%；带敌人同面板 0 死 0 杀（600 拍太短，不作存活读数）。
+- **被否决**：固定 NAVIGATE token 穿墙（墙前停住）；把 CARVE 的 los 写成 1（分布外，模型当导航）；
+  用 `GOAL_NAVIGATE=5/GOAL_CARVE=4` 执行器枚举冒充 token 类号（语料是 2=NAVIGATE、5=CARVE）；
+  用 2 局烟测权重判 S2 门或写「goal 条件无用」。
+- **边界**：S2 门**未判**，20.6% 只是接线烟测；正式判决要 x117 全量 stream 权重。带敌人臂
+  600 拍无战斗，不能当存活读数；`src/nn/goal-policy.ts` 仍「未建」。
+- **落点**：`docs/nn/experiments.md §247`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
+  代码 `nn-training/probes/p1d_predict_server.py`、`tools/sim/goal-floor.ts`；
+  测试 `nn-training/tests/probes/test_p1d_goal_cond.py`；读数 `tmp/p2-s2-oracle-*`。
+- **更新（2026-12-09）**：P1d 与 `goal-floor` 的 token 入口已接，oracle 闭环已跑；
+  见 §2026-12-09-s2-oracle-goal-loop（本条边界中的「未跑/未接」已作废）。
+
+## §2026-12-09-oracle-frontier-carve
+
+- **触发**：§2026-12-09-s2-oracle-goal-loop 的 oracle 只取 A* 第一块砖、走到砖前一格就发 CARVE；
+  pocket 目标 0/14，且低层常在袋外很远的砖前停住。
+- **决定**：oracle 子目标改为 ① 不凿砖可达 ⇒ NAVIGATE；② 否则 BFS 当前可达坦克格，取足迹四向
+  紧贴、`canShootBrick` 可打的**边界砖**；③ 先 NAVIGATE 到该砖的可射击站位（2×2 停得下、
+  不凿砖可达），到位再 CARVE；④ 候选按站位 BFS 距离优先、同距按砖到目标距离（先出最近的袋口）；
+  ⑤ CARVE 90 拍砖还在 ⇒ 拉黑换砖，全黑名单才回 A* 路径。
+- **证据**：同 2 局/4ep 权重、35×2×1×600 = 68 局：completion **20.6%**、pocket **0/14** 不变；
+  CARVE 计划 363 次、拉黑 33 块。stage 7 在 (22,7) 对砖 (22,9) 连发 180 拍 CARVE，模型仍 fire=0、
+  不走站位。
+- **被否决**：继续在 oracle 侧加规则（会变成规则执行器读数，不能当 S2 能力）；只按目标距离选边界砖
+  （会选到袋外十几格的砖，低层走不到）；斜对砖直接 CARVE（打不中）；把 stance 路径允许 breakBrick
+  （会变成隐式递归/多砖规划，超出本卡）。
+- **边界**：规划正确但 pocket escape 无提升；S2 门仍未判。下一步是 x117 全量权重或 S4 PPO，
+  不是继续调 oracle 子目标。
+- **落点**：`docs/nn/experiments.md §248`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
+  代码 `tools/sim/goal-floor.ts`；读数 `tmp/p2-s2-oracle-35x2-frontier/`。
+
+## §2026-12-09-cadence-and-copy-baseline（撤回 D18 的逐拍 K=1；act_exact 必须以复制基线为参照）
+
+- **触发**：§251 审出低层在学「复制上一拍」（`act_exact 93.90%` < 零参数基线 97.54%）；用户四点纠偏：
+  ① 时序意图靠多周期复合目标表达、不加新类；② 不能只采「动作变更事件」（SHOOT 是长 hold+fire）；
+  ③ fire 要有目标命中才有价值（省 cooldown）；④ K=1 没必要，人类动作不可能到 tick 粒度。
+- **决定**：
+  1. **撤回 D18**（低层 cadence 改逐拍 K=1）。实测联合动作游程中位 **13 拍**、p25 5 / p75 32，
+     开火冷却 **49.5 拍** ⇒ 语料采样用 **K≈12 主采样 + 事件锚定必采**（转向/起停开火/子弹 spawn 帧；
+     exporter 已有 `spawnTick` 必入样）。K=1 只作对照臂。
+  2. **`fire` 分「训练侧」与「执行侧」两件事，不得混用**：
+     - **训练侧：不过滤任何人类 fire**。按钮事件（0→2 有 4,566 次、2→0 有 4,495 次）、发射事件、
+       空枪帧全部入语料并全部参与损失。人类空枪是策略的一部分（开路、压制、骗闪避、试探），
+       过滤掉等于删掉「什么时候不该开火」的负样本。
+     - **时长问题只调「权重/锚点」，不调「取舍」**：`fireModel='cooldown'`（hard 默认）下按住中位
+       35 拍 < 冷却 49.5 拍 ⇒ 按住期大量拍是**冷却中的无效按压**，逐拍等权加权等于教「按着不放」；
+       改为按**按钮事件 + cooldown 边界**做锚点加权，样本一个不丢。难度若切 `classic`
+       （`fireModel='bulletCap'`，玩家 1 发上限、最小间隔 18 拍）则代价换口径，权重表按
+       `world.rules.fireModel` 分支。
+     - **执行侧才「否决」**：推理时若这一发按几何必然无效（正前首格 steel 且 `power<2` 且无
+       steelPierce；或射线全空且同轴无敌），在执行层丢弃 fire，不进权重、可 ablation，
+       必须报 on/off 对照。见 `§2026-12-09-fire-veto-at-execution`（下一条）。
+  3. **目标层不加类**：多槽复合本来就在语料里（39.7% 拍 ≥2 槽、DEFEND+HUNT 8,898 次、
+     相邻周期同槽同 cell 77.0%、连续同 type 中位 8 周期）。只补**跨周期 age** 特征
+     （`goal_remaining` 每周期重置，无 aging）。
+  4. **任何 BC 读数必须并排「复制上一拍」基线**，且 `act_exact` 不作主判；主判 = transition-only
+     精度 + 闭环。K=10 语料的复制基线 **90.24%**、K=1 语料 **97.54%** ⇒ §240 的 ±1pp 判决落在
+     饱和区噪声内，只保留其「两臂无差别」的含义，不保留「goal 层 −0.41pp」的解读。
+- **被否决**：只采动作变更事件（丢长按住行为）；新增 5 类时序目标（无标签来源、且复合机制已足）；
+  K=1 全量重训（13× 冗余）；把规则执行器逐拍 91.4% 当 K=1 的理由（执行器属性，不是语料节奏）。
+- **边界**：游程/命中统计来自 x117 stream 语料；K=12 + 事件锚定的新语料**尚未导出**，
+  故「K=12 优于 K=1」目前只是推论（有 13 拍中位的支撑），须 A/B 实跑。
+- **落点**：`docs/nn/experiments.md §251/§252`、`plan/spatial-goal-set-policy.plan.md §5.3.7 A.9–A.12 + S3′ + D18`；
+  脚本 `tmp/p2-s2-latch-audit.py`、`tmp/p2-corpus-cadence-audit.py`。
+
+## §2026-12-09-fire-veto-at-execution（fire 的「命中才值钱」是执行层否决，不是语料过滤）
+
+- **触发**：§2026-12-09-cadence-and-copy-baseline 第 2 条把「fire 事件」写成监督口径，容易被读成
+  「训练时丢掉空枪帧」。用户明确：**语料采集与训练阶段所有人类 fire 事件都要用上**；
+  「fire 要有命中才有价值」指的是**行为输出**——网络想出 fire 时，若按几何必然落空或打钢墙，
+  在执行层把该动作否决掉。
+- **决定**：新增执行层 **fire veto**（推理期，不进权重）：
+  1. **必否决**：射线首格 `steel` 且 `bullet.power < 2` 且无 `steelPierce` ⇒ 子弹停住、零收益。
+  2. **必否决（可选臂）**：射线一路 `empty`（water/forest/ice 不阻挡）到出界、同轴无敌 ⇒ 纯空放。
+  3. **不否决**：首格 `brick`（开路/凿墙有收益）；同轴有敌但在射程外（概率命中）；目标含 CARVE。
+  4. **代价口径随难度分支**：`hard`（`DEFAULT_RULES.fireModel='cooldown'`，无弹数上限）⇒ 空枪代价
+     = 一次 **49.5 拍**冷却；`classic`（`fireModel='bulletCap'`，玩家 **1 发**上限、最小间隔 **18 拍**）
+     ⇒ 空枪代价 = 独占唯一弹槽直到子弹出界（≤104 拍），veto 收益更大。
+  5. 实现挂 `src/nn/` 执行器侧（判定要纯函数、只读 World），与 `GoalController` 同层；
+     由 `--fire-veto` 开关控制，默认关。
+- **证据**：x117 语料 352,079 个 `fire=2` 拍，cooldown 上限 **7,109** 发、标注开火帧 5,468；
+  标注子弹命中率 **52.3%**（`shoot_hit` 只填 SHOOT/HUNT 目标子弹 ⇒ 未标注的开路弹被排除，
+  真实「空放」比例更高）。按压中位 35 拍 < 49.5 拍冷却 ⇒ 存在大量冷却期无效按压。
+- **被否决**：训练时过滤空枪帧（删负样本、破坏时序连续）；用 `shoot_hit` 当训练掩码；
+  把 veto 写进权重（不可 ablation、会与规则层同样掉 coverage，§5.3.7 F）。
+- **边界**：veto 只挡「必然无效」，不碰概率命中；压制/骗闪避的价值未验证，故第 2 条只作可选臂；
+  veto 会改变闭环状态分布，**必须报 on/off 的墙前开火率、击杀/局、coverage、pocket escape、
+  实际发射数（≠ 输出 fire=1 的拍数）**。
+- **落点**：`docs/nn/experiments.md §252`、`plan/spatial-goal-set-policy.plan.md §5.3.7 A.13 + S3′⑥`。
+
+## §2026-12-09-hold-label-is-advanceability（`action[2]=hold` 的真值是「本拍不前进」，不是「没按方向键」）
+
+- **触发**：实现事件采样时把 T1 的 hold 判据写成 `direction===null`（并据此声称「语料里的 hold
+  来自不按方向键」）。用户否决：**hold 主要用于「按了方向键却没产生位移」**（顶墙 / 原地转向 / 凿墙）。
+- **决定**：
+  1. **hold 判据 = 前脸能不能走**：`hold = 1 ⟺ dir===null ∨ corridorCells(dir,1)===0 ∨ 无车体`，
+     与 `restrictAdvanceMask` 的 `hold[0]=0` **同一条几何式**（`src/nn/obs-encoder.ts`）。
+  2. **语料 `action[2]` 按此重写**（`export-goal-corpus-v2.ts` 的 `actionTriplesOf`）：旧式
+     `hold = (move===0)` 只在「松键」那半正确；顶墙那拍被标 `hold=0` = 一个推理时会被掩码禁掉的
+     非法动作 ⇒ 训练目标永远发不出来。实测 x104 g0/g1 样本变化 **19/911、27/689**（2.1% / 3.9%），
+     差异全是 `hold 0→1`，含 `[3,2,0]→[3,2,1]`（右向+开火 = 凿墙）。
+  3. **不得用「观测位移=0」替代**：转向冷却（200ms≈12 拍）那拍位移为 0 但意图是前进；两口径只有
+     **1/3 重叠**（x117 g0：零位移 215 拍里仅 67 拍前脸真被挡）。按位移标会把「转向」教成「不要前进」。
+  4. `InputFrame.hold` 是 v3/NN 专属字段，人类录像（x100/x104/x117，schema v1）恒 false，
+     **不得**作为人类语料的 hold 来源（按它判会得到 0 个 hold 锚点）。
+  5. T1 的 `BLOCKED`（顶墙状态）**只记位不造锚点**：顶墙可连续 30 拍，当锚点会挤爆预算；
+     顶墙的起始由 `HOLD_ON`/`MOVE_CHANGE` 边沿捕获。
+- **证据**：`tmp/probe-hold.ts`（位移 × 按键 × `corridorCells` 三方对账，x104/x117 各 3 局）：
+  无方向键 37–54%、有方向键+有位移 42–58%、有方向键+零位移 **3.7–5.0%**（其中开火 65–160 拍）。
+- **影响面**：只动 `action[:,2]`（hold 列）的 2–4% 行，其余字节不变；但**改变了训练目标**，任何跨版本
+  loss/eval 对比必须重导语料，不得拿旧权重对新语料直接比。
+- **落点**：`tools/nn/export-goal-corpus-v2.ts`（`actionTriplesOf` / `actionMasksOf` / `T1_ANCHOR_MASK`）、
+  `tests/nn/goal-corpus-events.test.ts`（14 例）、`docs/nn/experiments.md §254`。
+
+## §2026-12-09-event-sampling-k-gap
+
+**裁定**：语料采样规则改为「事件锚点（±2 合并）+ 事件间按 K=12 均匀补样」；T3 的 `enemy_shot` 完全忽略。
+
+1. **`enemy_shot` 既不记位也不锚点**。每颗敌弹都锚 = 把「敌人在开火」这个持续状态密集重采，
+   实测占世界侧锚点一半以上且全是冗余。新威胁的起始由 `ENEMY_SPAWN` + T1 边沿覆盖，弹幕在
+   obs 通道逐拍可见。实测 T3 锚点 764 → 288（两局合计，−62%），同时 t1 保持 490 不动 = 口径对照。
+
+2. **间隔 T ≤ K ⇒ 只采事件本身；T > K ⇒ 洞内均匀补 `floor(T/K)` 个，间距 ≤ K**。
+   `floor` 而非 `ceil`：间距 T/(cnt+1) ≤ K，恰好满足「无跨度超过 K」且多留样本。
+
+3. **头段与尾段也是空洞**（虚拟边界 −1 / ticks）。首事件前的开局、末事件后的清场段必须按 K 补，
+   否则「无处可去」的长静默态永远进不了语料。
+
+4. **间隔按合并块边界的未覆盖跨度量，不用事件中心距**。±2 膨胀后单事件实占 5 拍；
+   中心距 14 的两事件真实未覆盖只有 4 拍，用中心距会重复计算膨胀区。
+
+5. **K=12 的物理含义**：`turnCooldownMs=200ms ≈ 12 拍`。跨度 ≤ K 等价于「每个输入锁死窗至少
+   被采样一次」——冷却期间按着方向键但引擎不接受，这 12 拍的语义只能靠密度保住。别改成别的值
+   除非有同等量级的论据。
+
+6. **★ 预算旋钮不是 K**。旧说法「超预算就放粗 K」在事件密集时无效：体积下限 = `blockTicks`
+   （x104 g0 2248 拍），K 放大到超过全长也只能削掉 `gapTicks`（179 拍，−7%）。
+   `MAX_SAMPLES_PER_GAME=4000` 只是防爆炸保险丝。压体积只有三个显式杠杆：砍层 / 把某层降级为
+   「只记位不锚点」/ 抽稀事件块（明确不做）。
+
+7. **删除 `MAX_EVENT_SHARE` 与 10 拍全局网格**。旧的占比红线在网格消失后 base 趋 0 ⇒ cap 趋 0 ⇒
+   会把事件样本抽成渣；旧网格在静默段与交火段花同样预算，密度不随信息量变化。改为每局自检
+   `maxGap <= kGap`，违反直接抛。
+
+**影响面**：语料体积 +87%（2893 → 5423，两局）；`ev_t3` bit 2 退役，manifest 的 `eventFormat`
+与 meta 字段（`eventOnlySamples/eventShare/thinning` → `anchorBlockTicks/gapTicks/anchorShare/kGap/maxGap`）
+同步改名 ⇒ **旧语料不能与新语料混用**，跨版本对比必须整份重导。
+
+**证据**：`docs/nn/experiments.md §255`；`tests/nn/goal-corpus-events.test.ts`（18 例）；
+x104 前两局 `--events all` 实测 2427 / 2996 样本，anchor 占比 92.6% / 94.3%，maxGap 均为 12。
+
+**遗留**：T4 的 `DEFEND_CAND` 与已退役的 `enemy_shot` 是同一类问题（候选格每拍可能变，更像观测
+漂移而非人类决策边界）。若要压体积，优先把它降级为只记位。
+
+## §2026-12-09-anchor-dilate-zero-and-k12-decision
+
+**裁定**：① 事件锚点**只采该拍本身**（`ANCHOR_DILATE 2 → 0`）；② T4 的 `DEFEND_CAND` **只记位、不当锚点**；
+③ 低层执行侧决策周期 `--decide-every` 默认 **10 → 12**。三条是同一个物理量（`turnCooldownMs=200ms ≈ 12 拍`）
+在不同侧的对齐。
+
+1. **膨胀环不是决策边界，是软边界上的重复采样**。曾把它当「事件前一拍 = 旧动作仍正确 / 后一拍 = 新动作正确」的
+   对照样本。两条独立证据否掉：
+   - **边界是软的**：这局完全可观测、可预判（墙从开局就在、敌出生点固定、弹道可见），人按计划出手，
+     switch 前后几拍内早一点晚一点都算对 ⇒ `t-1` 标成旧动作不等于「旧动作仍然正确」，
+     拿它当硬负样本 = 用互相矛盾的标签教模型。
+   - **抖动**：6 局 1,334 次 switch 里，新动作只持续 1 拍 5.4% / ≤2 拍 10.0% / ≤3 拍 15.3% / **≤5 拍 25.3%**
+     ⇒ ±2 块每四次就有一次跨到另一个 switch，块内标签自相矛盾。
+   ⇒ 决策点覆盖由锚点本身保证（100%），静默态由 K 补样保证，不靠邻拍膨胀。
+
+2. **`DEFEND_CAND` 降级为只记位**。它随敌人移动逐拍漂移，不是人类决策边界：dil2 下贡献 −2,060 条
+   （−6.9%）样本、决策覆盖 **+0**。与已退役的 `enemy_shot` 同类。位仍逐拍落盘供筛选。
+
+3. **决策周期 = 12 拍**。`turnCooldownMs` 12 拍 = 实测联合动作游程中位 12 拍 = 语料 K-gap。
+   执行器持锁 12 拍把「过度切换」从物理上封顶（每 12 拍最多变一次，与人同频）。
+   注意：`src/nn/decision-gate.ts` 的 `DEFAULT_DECISION_K` **保持 10**——它服务的是扁臂/option 旧线，
+   其 65.43% 基线是在 K=10 下测的，改它会静默作废基线可比性；本次只改低层 goal 线的
+   `goal-floor --decide-every`。
+
+**影响面**：12 局 70,079 拍 ⇒ **9,742 条**（dil2 全层 29,997 = **−67.5%**；旧 §254 语料 15,206 = **−35.9%**）；
+anchor 6,622（68%）+ gap 3,120（32%）；决策密度 **25.7%**、复制率 74.3%、动作变更覆盖 **100%**。
+x117 投影 ≈ 162k 样本。**旧语料（含 dil2 版本）不能与新语料混用**，跨版本对比必须整份重导。
+S1/S2 的既有读数（决策间隔 10 / K=1）与 K=12 面板**不可直接相减**。
+
+**类权重**：不加。采样已把 switch 正例从 3.58% 抬到 25.7%，§5.3.7 S3′ ② 的「27:1」是逐拍语料时代的
+数字，按事件语料应重算且当前不需要；先跑 plain CE，看 transition-only 与闭环 switch 率。
+
+**证据**：`docs/nn/experiments.md §256`（12 局离线重放 + 落地实测）；`tests/nn/goal-corpus-events.test.ts`
+（22 例全绿）；`tools/nn/export-goal-corpus-v2.ts`（`ANCHOR_DILATE=0` / `T4_ANCHOR_MASK`）；
+`tools/sim/goal-floor.ts`（`--decide-every` 默认 12）。
+
+**否决的备选**：dil1（−29%，但仍是环）；dil0 + 类权重（采样已平衡，加权会把失败模式从「锁死」翻成
+「乱转」）；标签取 `[t,t+12)` 多数动作（人类按计划出手、无延迟可消，见 §256「已否决的候选」）。
+
+## §2026-12-09-s3-prime-head-split-metrics
+
+**裁定**：S3′ 的 ②⑤ 落地，作为**新语料基线 job 之后的第二发**（不回填已发布的 `8716b269ecfb07ec`）。
+
+1. **语料 schema 增 `prev_action[n,3] u1`**：上一拍动作的**逐 tick 真值**，不是「上一条样本」（事件采样
+   下样本不连续），t=0 为 0。老语料没有 ⇒ `has_prev_action=False`，复制基线/四桶整块缺席，不猜不填零。
+   `ev_t5`/`s41..s43` 都不能替代它（前者是标记，后者只有 fire 位、prevHold 未填）。
+
+2. **`--head-split`（默认关）**：动作头第 10 列 = switch logit；loss = `BCE(switch)` +
+   `CE(9 路动作，只在 change 拍上算)`。copy 由「照抄 prev」免费给出，不占参数。
+   **不加类权重**：采样已把正例从 3.58% 抬到 25.7%，旧「27:1」是逐拍语料时代的数字（§256 第 6 条）。
+   `--switch-weight`（switch 项权重）与 `--switch-threshold`（推理阈值，默认 0.5）是**预注册旋钮**，
+   全部运行都报值，不许跑完再挑。
+
+3. **⑤ 必报指标**（两腿共用 `p1c_common.compute_metrics`）：`copy_exact` / `switch_rate,n,exact` /
+   `act_exact_split` / 四桶 `bucket_{fire_on,fire_off,hold_on,hold_off}_{n,acc,detect}` / 闭环实际发射数。
+   空桶 `_n=0` 仍落键。`act_exact` 保留只作与旧读数的对照，**不判门**。
+
+**影响面**：第一发 job（已发布、using 旧 code.zip 与无 `prev_action` 的语料）不会突然长出这些指标；
+第二发用新 bundle + `--head-split`，两腿同 argv（`scripts` 双生契约不变）。
+
+**冒烟证据**：2 局 / 2 折 / 1 epoch，torch+paddle 双绿；`copy_exact=0.748`、`switch_rate=0.252`、
+四桶 n=42/42/49/50。但 `switch_exact=0` 且四桶 `detect=0` ⇒ switch 头在 815 训练样本 / 1 epoch 下
+**塌成「永远复制」**。这是欠拟合还是 0.5 阈值问题，只在全量（102k × 2 epoch × 5 折）上判；
+若仍塌，另开预注册决定 `pos_weight`/阈值，不事后改门。
+
+**证据**：`docs/nn/experiments.md §257`；`nn-training/tests/probes/test_p1c_common.py`（6 例）；
+`nn-training/probes/p1c_{common,v2_goal_action,v2_goal_action_paddle}.py`；`tools/nn/export-goal-corpus-v2.ts`。
+
+## §2026-12-09-s3-prime-verdict-fail
+
+**裁定**：S3′ 第二发（`8137c48f2bd286b0`，x121 新语料 + `--head-split`）的门 **FAIL**，
+闭环对照（§258）同步确认；不进入 S4/P4，不动任务侧（AGENTS §0.2）。
+
+1. **离线**：`switch_exact` flat **0.0698** / goal **0.0432**（门 ≥60%），
+   `act_exact_split ≈ copy_exact`（0.726 ≈ 0.728 ⇒ 与零参数「复制上一拍」无差别）。
+   四桶 detect：`fire_on` 0.376/0.273（acc 仅 0.293/0.218）、`fire_off` **0.0015**、
+   `hold_on` **0.0099/0.0079**、`hold_off` 0.159/0.057。⇒ 开了火不会停、不会起原地转。
+2. **闭环**（35×2×6000 拍、决策间隔 12）：goal/flat 都 **0/70 胜**、coverage **1 格 / 1.8%**、
+   击杀 3.51/4.00、掉命 0.50/0.43 ⇒ 「站桩开火」而非「不会开火」。goal 层零收益甚至略负。
+3. **归因**：新采样把动作变更覆盖从 36.5% 补到 100%（§256），head-split 给了独立 switch 通道（§257），
+   但两者都没改 loss 的正负例权重：真实 switch 率 27%，plain CE + 0.5 阈值仍收敛到「全不切」。
+   §257 冒烟里的小样本塌缩不是假象，是全量行为。
+4. **下一步（须另开预注册，不得事后调）**：决定 switch 的 `pos_weight` / 阈值 / focal 三选一，
+   门写死为 `switch_exact ≥60%` + 四桶 detect 下限 + 闭环 coverage 相对 1 格的提升幅度；
+   跑通后才谈 S4。失配的 `fire_off`/`hold_on` 优先于 `fire_on`。
+
+**证据**：`docs/nn/experiments.md §257/§258/§259`；plan §5.3.7 B；
+产物 `tmp/_temp-jobs/records/8137c48f2bd286b0/artifacts/tmp/p3-s3b-x121-bc/report.json`、
+`tmp/p3-s3-{goal,flat}-panel/policy.json`。

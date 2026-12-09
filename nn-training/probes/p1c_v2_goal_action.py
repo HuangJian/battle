@@ -87,6 +87,11 @@ class ShardDataset(Dataset):
         slot = torch.tensor(int(self.shards.shoot_slot[g][j]), dtype=torch.long)
         inter = torch.from_numpy(self.shards.shoot_intercept[g][j].astype(np.int64))
         spawn = torch.tensor(int(self.shards.shoot_spawn[g][j]), dtype=torch.long)
+        gt = torch.from_numpy(self.shards.goal_type[g][j].astype(np.int64))
+        gf = torch.from_numpy(
+            np.array(self.shards.goal_feat[g][j], dtype=np.float32, copy=True)
+        )
+        gm = torch.from_numpy(self.shards.goal_valid[g][j].astype(np.int64))
         return (
             x,
             s,
@@ -101,7 +106,11 @@ class ShardDataset(Dataset):
             slot,
             inter,
             spawn,
+            gt,
+            gf,
+            gm,
             torch.tensor(index, dtype=torch.long),
+            torch.from_numpy(self.shards.prev_action[g][j].astype(np.int64)),
         )
 
 
@@ -113,20 +122,36 @@ class P1cNet(nn.Module):
         use_goals: bool,
         action_goal: bool = False,
         detach_aux: bool = False,
+        goal_cond: bool = False,
+        head_split: bool = False,
     ) -> None:
         super().__init__()
         self.trunk = UNetTrunk(dropout) if arm == "unet" else GapTrunk(dropout)
         self.use_goals = use_goals
         self.action_goal = bool(action_goal and use_goals)
         self.detach_aux = bool(detach_aux and use_goals)
+        self.goal_cond = bool(goal_cond)
+        self.head_split = bool(head_split)
+        if self.goal_cond and use_goals:
+            raise ValueError("goal_cond 是纯动作臂：不要再开 use_goals/action_goal")
         ctx = self.trunk.out
-        action_in = ctx + (32 if self.action_goal else 0)
+        action_in = ctx + (32 if self.action_goal else 0) + (32 if self.goal_cond else 0)
         self.action_head = nn.Sequential(
             nn.Linear(action_in, 128),
             nn.ReLU(inplace=True),
             nn.Dropout(dropout),
-            nn.Linear(128, 9),  # move4(4)+fire3(3)+hold(2)
+            # move4(4)+fire3(3)+hold(2)；head_split 时第 10 列 = 「这一拍要不要变」的 logit。
+            nn.Linear(128, 10 if self.head_split else 9),
         )
+        if self.goal_cond:
+            # 外部 goal token：type embedding + 8 维连续特征（dx/dy/dist/slot/kind/los/remaining/valid）。
+            self.goal_type_emb = nn.Embedding(8, 8)
+            self.goal_mlp = nn.Sequential(
+                nn.Linear(8 + 8, 32),
+                nn.ReLU(inplace=True),
+                nn.Linear(32, 32),
+                nn.ReLU(inplace=True),
+            )
         if use_goals:
             self.type_head = nn.Linear(ctx, TYPE_DIM)
             self.heat_head = nn.Conv2d(self.trunk.spatial_ch, TYPE_DIM, 1)
@@ -145,9 +170,24 @@ class P1cNet(nn.Module):
                 )
 
     def forward(
-        self, obs: torch.Tensor, scalars: torch.Tensor, ent: torch.Tensor, ent_mask: torch.Tensor
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        ent: torch.Tensor,
+        ent_mask: torch.Tensor,
+        goal_type: torch.Tensor | None = None,
+        goal_feat: torch.Tensor | None = None,
+        goal_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor, torch.Tensor | None]:
         ctx, spatial = self.trunk(obs, scalars)
+        if self.goal_cond:
+            if goal_type is None or goal_feat is None or goal_mask is None:
+                raise ValueError("goal_cond forward 需要 goal_type/goal_feat/goal_mask")
+            e = self.goal_type_emb(goal_type.clamp(0, 7))
+            h = self.goal_mlp(torch.cat([e, goal_feat], dim=-1))
+            m = goal_mask.unsqueeze(-1).float()
+            pooled = (h * m).sum(dim=1) / m.sum(dim=1).clamp_min(1.0)
+            return None, None, self.action_head(torch.cat([ctx, pooled], dim=-1)), None
         if not self.use_goals:
             return None, None, self.action_head(ctx), None
         ctx_aux = ctx.detach() if self.detach_aux else ctx
@@ -183,9 +223,18 @@ class _DPWrap(nn.Module):
         self.inner = inner
 
     def forward(
-        self, obs: torch.Tensor, scalars: torch.Tensor, ent: torch.Tensor, ent_mask: torch.Tensor
+        self,
+        obs: torch.Tensor,
+        scalars: torch.Tensor,
+        ent: torch.Tensor,
+        ent_mask: torch.Tensor,
+        goal_type: torch.Tensor | None = None,
+        goal_feat: torch.Tensor | None = None,
+        goal_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        tl, heat, action, slot = self.inner(obs, scalars, ent, ent_mask)
+        tl, heat, action, slot = self.inner(
+            obs, scalars, ent, ent_mask, goal_type, goal_feat, goal_mask
+        )
         empty = obs.new_zeros((0,))
         return (
             empty if tl is None else tl,
@@ -237,6 +286,34 @@ def action_loss(action_logits: torch.Tensor, action: torch.Tensor) -> torch.Tens
     return move + fire + hold
 
 
+def action_loss_split(
+    action_logits: torch.Tensor,
+    action: torch.Tensor,
+    prev: torch.Tensor,
+    switch_weight: float = 1.0,
+) -> torch.Tensor:
+    """copy(prev) + switch 分解（S3′ ②）。
+
+    - `switch`：二分类「这一拍要不要变」，正例 = 动作与上一拍不同；
+    - `action`：9 路只在**决策点**上算 CE（照抄上一拍的那部分由 copy 免费负责）。
+
+    不加类权重是刻意的（§256 第 6 条）：采样已把正例抬到 ~25%，再按频率加权会把
+    「锁死」翻成「乱抖」。真要动是代价敏感，不是频率。
+    """
+    changed = (action != prev).any(dim=1)
+    switch = F.binary_cross_entropy_with_logits(action_logits[:, 9], changed.float())
+    if changed.any():
+        sub = action_logits[changed]
+        ce = (
+            F.cross_entropy(sub[:, :4], action[changed, 0])
+            + F.cross_entropy(sub[:, 4:7], action[changed, 1])
+            + F.cross_entropy(sub[:, 7:9], action[changed, 2])
+        )
+    else:
+        ce = action_logits.sum() * 0.0
+    return switch_weight * switch + ce
+
+
 @torch.no_grad()
 def evaluate(
     model: nn.Module,
@@ -244,6 +321,7 @@ def evaluate(
     type_pos_weight: torch.Tensor,
     args: argparse.Namespace,
     device: torch.device,
+    goal_cond: bool = False,
 ) -> dict[str, Any]:
     model.eval()
     probs_all: list[np.ndarray] = []
@@ -251,6 +329,8 @@ def evaluate(
     valid_all: list[np.ndarray] = []
     cell_all: list[np.ndarray] = []
     act_all: list[np.ndarray] = []
+    prev_act_all: list[np.ndarray] = []
+    switch_prob_all: list[np.ndarray] = []
     pred_act_all: list[np.ndarray] = []
     dc_all: list[np.ndarray] = []
     df_all: list[np.ndarray] = []
@@ -259,12 +339,18 @@ def evaluate(
     shoot_slot_all: list[np.ndarray] = []
     shoot_inter_all: list[np.ndarray] = []
     shoot_spawn_all: list[np.ndarray] = []
-    for x, s, v, c, a, dc, df, ent, em, hit, slot, inter, spawn, _idx in loader:
+    for x, s, v, c, a, dc, df, ent, em, hit, slot, inter, spawn, gt, gf, gm, _idx, prev in loader:
         x = x.to(device)
         s = s.to(device)
         ent = ent.to(device)
         em = em.to(device)
-        tl, heat, al, slot_logits = model(x, s, ent, em)
+        gt = gt.to(device)
+        gf = gf.to(device)
+        gm = gm.to(device)
+        if goal_cond:
+            tl, heat, al, slot_logits = model(x, s, ent, em, gt, gf, gm)
+        else:
+            tl, heat, al, slot_logits = model(x, s, ent, em)
         pred_act_all.append(
             np.stack(
                 [
@@ -276,6 +362,9 @@ def evaluate(
             )
         )
         act_all.append(a.numpy())
+        prev_act_all.append(prev.numpy())
+        if getattr(args, "head_split", False):
+            switch_prob_all.append(torch.sigmoid(al[:, 9]).float().cpu().numpy())
         valid_all.append(v.numpy())
         cell_all.append(c.numpy())
         dc_all.append(dc.numpy())
@@ -292,7 +381,13 @@ def evaluate(
     valid = np.concatenate(valid_all, axis=0)  # [N,9]
     cells = np.concatenate(cell_all, axis=0)  # [N,9]
     acts = np.concatenate(act_all, axis=0)  # [N,3]
+    prev_acts = np.concatenate(prev_act_all, axis=0) if prev_act_all else None  # [N,3]
     pred_acts = np.concatenate(pred_act_all, axis=0)  # [N,9]
+    pred_acts_split = None
+    if getattr(args, "head_split", False) and switch_prob_all and prev_acts is not None:
+        # copy(prev) + switch 解码：switch 概率低于阈值就照抄上一拍。
+        sw = np.concatenate(switch_prob_all, axis=0) >= float(args.switch_threshold)
+        pred_acts_split = np.where(sw[:, None], pred_acts, prev_acts)
     defend_count = np.concatenate(dc_all, axis=0)  # [N]
     defend_cell = np.concatenate(df_all, axis=0)  # [N,64]
     shoot_hit = np.concatenate(shoot_hit_all, axis=0)  # [N]
@@ -318,6 +413,8 @@ def evaluate(
         probs=probs,
         heat_cell=heat_cell,
         slot_pred=slot_pred,
+        prev_acts=prev_acts,
+        pred_acts_split=pred_acts_split,
     )
 
 
@@ -332,6 +429,12 @@ def train_fold(
     use_dp: bool = False,
 ) -> dict[str, Any]:
     torch.manual_seed(args.seed + fold)
+    goal_cond = mode == "goal_cond"
+    if goal_cond and not train_shards.has_goal_tokens:
+        raise ValueError(
+            "--modes goal_cond 需要 --stream 语料的 goal_type/goal_feat/goal_valid；"
+            "当前 corpus 没有这些文件"
+        )
     train_ds = ShardDataset(train_shards)
     val_ds = ShardDataset(val_shards)
     if args.drop_spawn_decisions > 0:
@@ -368,6 +471,8 @@ def train_fold(
         mode == "goal",
         action_goal=args.action_goal,
         detach_aux=args.detach_aux,
+        goal_cond=goal_cond,
+        head_split=bool(getattr(args, "head_split", False)),
     ).to(device)
     # 多卡：DataParallel 把 batch 切到各卡，梯度在 device0 归约（归约顺序与单卡不同，
     # 数值不可逐位比——报告里 device_actual 会记 cuda-dp）。
@@ -395,7 +500,7 @@ def train_fold(
         total_loss = 0.0
         comp_action = comp_type = comp_heat = comp_slot = 0.0
         n = 0
-        for x, s, v, c, a, dc, df, ent, em, _hit, slot, _inter, spawn, _idx in train_loader:
+        for x, s, v, c, a, dc, df, ent, em, _hit, slot, _inter, spawn, gt, gf, gm, _idx, prev in train_loader:
             x = x.to(device)
             s = s.to(device)
             v = v.to(device)
@@ -407,8 +512,18 @@ def train_fold(
             em = em.to(device)
             slot = slot.to(device)
             spawn = spawn.to(device)
-            tl, heat, al, slot_logits = model(x, s, ent, em)
-            action_l = action_loss(al, a)
+            gt = gt.to(device)
+            gf = gf.to(device)
+            gm = gm.to(device)
+            if goal_cond:
+                tl, heat, al, slot_logits = model(x, s, ent, em, gt, gf, gm)
+            else:
+                tl, heat, al, slot_logits = model(x, s, ent, em)
+            prev = prev.to(device)
+            if getattr(args, "head_split", False):
+                action_l = action_loss_split(al, a, prev, float(args.switch_weight))
+            else:
+                action_l = action_loss(al, a)
             loss = action_l
             comp_action += float(action_l.item()) * x.shape[0]
             if mode == "goal" and tl is not None and heat is not None:
@@ -452,7 +567,7 @@ def train_fold(
             opt.step()
             total_loss += float(loss.item()) * x.shape[0]
             n += x.shape[0]
-        val = evaluate(model, val_loader, type_pos_weight, args, device)
+        val = evaluate(model, val_loader, type_pos_weight, args, device, goal_cond=goal_cond)
         m = max(1, n)
         history.append(
             {
@@ -489,7 +604,7 @@ def train_fold(
     # P2 预测臂：把 fold0 的权重导出成 TS/Python 共用的 base64-f32 JSON。
     # 只导 fold0（验证折的读数不影响导出），路径相对仓库根。
     export = getattr(args, "export_weights", "")
-    if export and fold == 0 and mode in ("goal", "flat"):
+    if export and fold == 0 and mode in ("goal", "flat", "goal_cond"):
         import base64
 
         root = Path(__file__).resolve().parents[2]
@@ -504,6 +619,9 @@ def train_fold(
                 "mode": mode,
                 "use_goals": mode == "goal",
                 "action_goal": bool(args.action_goal and mode == "goal"),
+                "goal_cond": bool(goal_cond),
+                "head_split": bool(getattr(args, "head_split", False)),
+                "goal_feat_dim": 8,
             },
             "params": {
                 k: {

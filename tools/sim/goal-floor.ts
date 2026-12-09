@@ -10,13 +10,15 @@
  *
  * 用法：
  *   bun tools/sim/goal-floor.ts --stages 35 --seeds 2 --out tmp/p2
+ *   bun tools/sim/goal-floor.ts --policy-flat <weights.json> --stages 35 --seeds 2 \
+ *     --policy-ticks 6000 --out tmp/p2-policy
  */
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
 import { DIFFICULTIES } from '../../src/config/difficulty'
 import { RULES, DEFAULT_RULES } from '../../src/config/rules'
 import { STAGES } from '../../src/config/stages'
-import { CELL } from '../../src/constants'
+import { CELL, GRID } from '../../src/constants'
 import { genId } from '../../src/game/World'
 import {
   GoalController,
@@ -60,6 +62,16 @@ interface PredictedGoal {
   slot: number
   p: number
   rawType: string
+}
+
+/** S2 外部 goal token（4 槽；与 `p1d_predict_server.py::goal_tensors` 的请求契约一致）。 */
+interface ExtGoalToken {
+  /** 4 槽语料 v2 类号（0 空）。 */
+  type: number[]
+  /** 4×8 连续特征，行优先。 */
+  feat: number[][]
+  /** 4 槽 valid（0/1）。 */
+  valid: number[]
 }
 
 /** 一个被注入过的目标与它的最终去向；`pending` = 局终时仍未结算（不计入完成率分子）。 */
@@ -204,8 +216,14 @@ class Predictor {
    * `enemy_cells` 必须与 obs 敌槽 1..4 **同序**（像素中心距离升序、平局 id）—— 顺序错了
    * 实体指针就会指错敌人（2026-12-08 发现：之前用的是 `world.tanks` 原始顺序）。
    */
-  /** C9 扁手臂：直接要动作（move4 / fire3 / hold2），不经过目标层。 */
-  async predictAction(encoder: ObsEncoder): Promise<{
+  /**
+   * C9 扁手臂 / S2 goal_cond：直接要动作（move4 / fire3 / hold2），不经过目标层。
+   * `goal` 只在 goal_cond 权重时传；flat 权重传了也会被 Python 侧忽略（架构由权重决定）。
+   */
+  async predictAction(
+    encoder: ObsEncoder,
+    goal?: ExtGoalToken | null,
+  ): Promise<{
     move: number
     fire: number
     hold: number
@@ -220,15 +238,19 @@ class Predictor {
     const f32 = (a: Float32Array): string =>
       Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
     const u8 = (a: Uint8Array): string => Buffer.from(a).toString('base64')
-    ;(this.proc.stdin as { write: (s: string) => void }).write(
-      `${JSON.stringify({
-        mode: 'action',
-        obs: u8(encoder.obs),
-        scalars: f32(encoder.scalars),
-        ent: f32(encoder.entities),
-        mask: u8(encoder.entityMask),
-      })}\n`,
-    )
+    const req: Record<string, unknown> = {
+      mode: 'action',
+      obs: u8(encoder.obs),
+      scalars: f32(encoder.scalars),
+      ent: f32(encoder.entities),
+      mask: u8(encoder.entityMask),
+    }
+    if (goal) {
+      req.goal_type = goal.type
+      req.goal_feat = goal.feat
+      req.goal_valid = goal.valid
+    }
+    ;(this.proc.stdin as { write: (s: string) => void }).write(`${JSON.stringify(req)}\n`)
     const out = JSON.parse(await this.nextLine()) as {
       action?: { move: number; fire: number; hold: number; diag?: Record<string, unknown> }
       error?: string
@@ -300,6 +322,135 @@ class Predictor {
 }
 
 /** 与 obs 敌槽 1..4 同序的存活敌人（像素中心距离升序、平局 id）；最多 4 个。 */
+/** 方向 → (dc, dr) */
+const DIR_DELTA: Record<string, [number, number]> = {
+  up: [0, -1],
+  down: [0, 1],
+  left: [-1, 0],
+  right: [1, 0],
+}
+
+/** 该格是否可凿（砖墙；钢/水/基地都不动）。 */
+function isBrickCell(world: World, col: number, row: number): boolean {
+  const tile = world.tileMap.get(col, row)
+  return tile === 'brick'
+}
+
+/** S1 归一化分母：该关从出生点出发、**不凿砖**能到达的 2×2 空格数。 */
+function countReachableNoCarve(stage: number): number {
+  const world = new World()
+  world.rng.reseed(1)
+  world.difficultyKey = 'hard'
+  world.difficulty = DIFFICULTIES['hard']
+  world.rules = RULES['hard'] ?? DEFAULT_RULES
+  world.playerLevel = 0
+  world.lives = world.difficulty?.startLives ?? 3
+  world.loadStageData(STAGES[stage]!, stage)
+  const p = world.player
+  const spawn = p ? { col: (p.x / CELL) | 0, row: (p.y / CELL) | 0 } : { col: 8, row: 24 }
+  let n = 0
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      if (findPath(world.tileMap, spawn, { col: c, row: r }, { breakBrick: false })) n++
+    }
+  }
+  return n
+}
+
+/** S1：场上砖块数（carve 产出的粗代理；局末相对局初的减少量）。 */
+function countBricks(world: World): number {
+  let n = 0
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      if (world.tileMap.get(c, r) === 'brick') n++
+    }
+  }
+  return n
+}
+
+/**
+ * 规则解码层（2026-12-09，plan §5.3.5 路线①）：给 BC 输出加三条"该干什么"的规则。
+ *
+ * 为什么需要：纯 BC 在自身状态上只开火 8.9%（人类 48.1%），而凿墙=hold+fire ⇒ 永远凿不开墙、
+ * 走不出被围区域（覆盖 40 格）。目标通道缺失时，用规则补"这一格该干什么"。
+ *
+ * 优先级：同轴敌人（瞄准打）> 正前砖墙（凿墙）> 前进（模型给的 move，模型想 hold 时按当前朝向推）。
+ */
+function applyRules(
+  world: World,
+  act: { move: number; fire: number; hold: number; diag?: Record<string, unknown> },
+  /** `full` = ①同轴敌 + ②正前砖 + ③寻路；`nav` = 只 ③寻路（复现旧 rulesnav 臂）。 */
+  mode: 'full' | 'nav' = 'full',
+): { move: number; fire: number; hold: number; diag?: Record<string, unknown> } {
+  const p = world.player
+  if (!p) return act
+  const col = (p.x / CELL) | 0
+  const row = (p.y / CELL) | 0
+
+  const enemies = world.allTanks.filter(
+    (tk) => tk.alive && tk.allegiance === 'enemy' && tk.spawnTimer <= 0,
+  )
+  if (mode === 'full') {
+    // ① 同轴敌人（12 格内、同一行/列）⇒ 转向它 + 开火
+    for (const e of enemies) {
+      const ec = (e.x / CELL) | 0
+      const er = (e.y / CELL) | 0
+      if (ec === col && Math.abs(er - row) <= 12) {
+        const dir = er < row ? 0 : 2
+        return { move: dir, fire: 2, hold: 1, diag: act.diag }
+      }
+      if (er === row && Math.abs(ec - col) <= 12) {
+        const dir = ec < col ? 1 : 3
+        return { move: dir, fire: 2, hold: 1, diag: act.diag }
+      }
+    }
+
+    // ② 正前是砖墙 ⇒ 原地凿（hold + fire）
+    const cur = String(p.dir ?? 'up')
+    const d = DIR_DELTA[cur] ?? [0, -1]
+    if (isBrickCell(world, col + d[0], row + d[1])) {
+      return { move: act.move, fire: 2, hold: 1, diag: act.diag }
+    }
+  }
+
+  // ③ 导航：用现成 findPath（允许破砖）走向最近敌人；下一格是砖就原地凿
+  const DIR_INDEX: Record<string, number> = { up: 0, left: 1, down: 2, right: 3 }
+  if (enemies.length) {
+    let best = enemies[0]!
+    let bestD = Number.POSITIVE_INFINITY
+    for (const e of enemies) {
+      const ec = (e.x / CELL) | 0
+      const er = (e.y / CELL) | 0
+      const d = Math.abs(ec - col) + Math.abs(er - row)
+      if (d < bestD) {
+        bestD = d
+        best = e
+      }
+    }
+    const path = findPath(
+      world.tileMap,
+      { col, row },
+      { col: (best.x / CELL) | 0, row: (best.y / CELL) | 0 },
+      {
+        breakBrick: true,
+      },
+    )
+    const step = path && path.length ? path[0]! : null
+    if (step) {
+      const d = DIR_DELTA[step] ?? [0, 0]
+      const tile = world.tileMap.get(col + d[0], row + d[1])
+      if (tile === 'brick') {
+        return { move: DIR_INDEX[step] ?? act.move, fire: 2, hold: 1, diag: act.diag }
+      }
+      return { move: DIR_INDEX[step] ?? act.move, fire: 0, hold: 0, diag: act.diag }
+    }
+  }
+
+  // ④ 兜底：前进（模型想 hold 时也往前推）
+  return { ...act, hold: 0 }
+}
+
 function enemySlotList(world: World): Tank[] {
   const p = world.player
   const out: Tank[] = []
@@ -330,6 +481,13 @@ function c8Spec(argv: string[]): { kind: string; arg: number } | null {
   const kind = argv[i + 1] ?? ''
   if (!['shift', 'type', 'empty', 'deadline'].includes(kind)) return null
   return { kind, arg: Math.max(0, Math.floor(argNum(argv, '--c8-arg', 0))) }
+}
+
+/** policy 面板的规则模式（`--policy-rules` 全规则 / `--policy-rules-nav` 只导航）。 */
+function policyRulesMode(argv: string[]): 'none' | 'full' | 'nav' {
+  if (argv.includes('--policy-rules')) return 'full'
+  if (argv.includes('--policy-rules-nav')) return 'nav'
+  return 'none'
 }
 
 /** 集合规范化：canonical 序（稳定）+ 截前 4 个（`GOAL_SLOTS`），与控制器内部排序逐字一致。 */
@@ -851,6 +1009,17 @@ interface PolicyResult {
   holdRate: number
   /** 决策里 fire≠0 的占比。 */
   fireRate: number
+  /** S1：该关不凿砖可达格数（归一化分母；stage 级重复到每局）。 */
+  reachNoCarve: number
+  /** S1：min(coverage / reachNoCarve, 1)。 */
+  coverageRatio: number
+  /** S1：逃出出生袋（coverage > reachNoCarve + 10）。 */
+  escapedPocket: boolean
+  /** S1：决策时正前方是砖的次数 / 其中 fire≠0 的次数。 */
+  blockedDecisions: number
+  blockedFire: number
+  /** S1：局内砖块减少量（含敌人炮火；carve 产出的粗代理）。 */
+  carveEvents: number
   /** 决策序列（仅 --policy-trace 时填）：拍号/格子/朝向/动作/模型给的 goal。 */
   trace?: Array<Record<string, unknown>>
 }
@@ -859,6 +1028,7 @@ async function runPolicyEpisode(
   stage: number,
   seed: number,
   ticks: number,
+  reachNoCarve: number,
   predictor: Predictor,
   decideEvery: number,
   nudgeTicks: number,
@@ -879,7 +1049,11 @@ async function runPolicyEpisode(
   const input = new PolicyV6Input()
   const sim = new Simulation(world, input)
   const lives0 = world.lives
+  const bricks0 = countBricks(world)
   let t = 0
+  // S1：墙前开火/凿墙产出；只统计决策拍，不逐拍扫图。
+  let blockedDecisions = 0
+  let blockedFire = 0
   // 卡点归因埋点（2026-12-08）：敌人余量、卡住拍数、探索面积、首杀、死亡点。
   let stuckTicks = 0
   let stillStreak = 0
@@ -891,6 +1065,7 @@ async function runPolicyEpisode(
   let decisions = 0
   let holdCount = 0
   let fireCount = 0
+  const rulesMode = policyRulesMode(process.argv.slice(2))
   const seenCells = new Set<number>()
   for (; t < ticks; t++) {
     sim.tick()
@@ -907,6 +1082,7 @@ async function runPolicyEpisode(
       let act = await predictor.predictAction(encoder)
       // 部署期兜底（2026-12-08 诊断）：模型自报 goal 类型 = SHOOT(5，NN 标签无 HOLD) 且
       // 身边 8 格无敌人时，强行前进（hold=0）——用于区分「站桩开火是唯一锁」与「动了也没用」。
+      if (rulesMode !== 'none') act = applyRules(world, act, rulesMode)
       if (holdGuard && act.diag?.type_argmax === 5) {
         const near = enemySlotList(world).some((e) => {
           const dc = Math.abs(((e.x / CELL) | 0) - (((pNow?.x ?? 0) / CELL) | 0))
@@ -914,6 +1090,12 @@ async function runPolicyEpisode(
           return dc + dr <= 8
         })
         if (!near) act = { ...act, hold: 0 }
+      }
+      // S1：正前方是砖的决策里，最终动作有没有开火（规则层/守卫层之后）。
+      const pdir = DIR_DELTA[String(pNow.dir ?? 'up')] ?? [0, -1]
+      if (isBrickCell(world, ((pNow.x / CELL) | 0) + pdir[0], ((pNow.y / CELL) | 0) + pdir[1])) {
+        blockedDecisions += 1
+        if (act.fire !== 0) blockedFire += 1
       }
       decisions += 1
       if (act.hold === 1) holdCount += 1
@@ -984,8 +1166,607 @@ async function runPolicyEpisode(
     endCell: pEnd ? ((pEnd.y / CELL) | 0) * N + ((pEnd.x / CELL) | 0) : -1,
     holdRate: decisions ? holdCount / decisions : 0,
     fireRate: decisions ? fireCount / decisions : 0,
+    reachNoCarve,
+    coverageRatio: reachNoCarve > 0 ? Math.min(seenCells.size / reachNoCarve, 1) : 0,
+    escapedPocket: seenCells.size > reachNoCarve + 10,
+    blockedDecisions,
+    blockedFire,
+    carveEvents: Math.max(0, bricks0 - countBricks(world)),
     ...(trace ? { trace: traceOut } : {}),
   }
+}
+
+/** 语料 v2 的类号（1 PICKUP / 2 NAVIGATE / 3 DEFEND / 4 FREEZE / 5 CARVE / 6 SHOOT / 7 HUNT）。
+ *  注意：**不是**执行器 `GOAL_*` 的 5/1/4 那套编号。 */
+const CORPUS_NAVIGATE = 2
+const CORPUS_CARVE = 5
+
+/** 玩家中心格 → 目标格的直线 LOS（与 `export-goal-corpus-v2.ts::goalLos` 同口径：
+ *  目标格本身是砖/钢/基地不算遮挡）。 */
+function oracleLos(world: World, c0: number, r0: number, c1: number, r1: number): boolean {
+  const steps = Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0)) * 2
+  if (steps <= 0) return true
+  for (let s = 1; s < steps; s++) {
+    const f = s / steps
+    const c = Math.round(c0 + (c1 - c0) * f)
+    const r = Math.round(r0 + (r1 - r0) * f)
+    if (c === c1 && r === r1) continue
+    const tile = world.tileMap.grid[r]?.[c]
+    if (tile === 'brick' || tile === 'steel' || tile === 'base') return false
+  }
+  return true
+}
+
+/** 2×2 足迹能否**直接**打中砖 (bc,br)：同轴且紧贴（中间没有空格/墙）。 */
+function canShootBrick(pc: number, pr: number, bc: number, br: number): boolean {
+  // 竖打：砖在足迹正上/正下，且列落在足迹两列内。
+  if (bc >= pc && bc <= pc + 1 && (br === pr - 1 || br === pr + 2)) return true
+  // 横打：砖在足迹正左/正右，且行落在足迹两行内。
+  if (br >= pr && br <= pr + 1 && (bc === pc - 1 || bc === pc + 2)) return true
+  return false
+}
+
+/** 砖的四向射击站位（坦克左上角，含 2×2 足迹）。 */
+function brickStances(bc: number, br: number): Array<{ col: number; row: number }> {
+  return [
+    { col: bc, row: br + 1 }, // 向上打
+    { col: bc, row: br - 2 }, // 向下打
+    { col: bc - 2, row: br }, // 向右打
+    { col: bc + 1, row: br }, // 向左打
+  ]
+}
+
+interface OracleSubgoal {
+  type: number
+  cell: number
+  /** 要凿的砖格（CARVE / 去 CARVE 站位的 NAVIGATE 才有）；用于卡住黑名单。 */
+  brick: number | null
+}
+
+interface FrontierCandidate {
+  brick: number
+  /** 可站立的射击位（坦克左上角，25×25）。 */
+  stance: number
+}
+
+/**
+ * 出生袋/封闭区的**边界砖**规划：先 BFS 当前不凿砖可达的坦克格，再找这些格能直接打中的砖，
+ * 取「砖离 oracle 目标最近」的那块。
+ *
+ * 为什么不只看 A* 路径第一块砖：breakBrick A* 可能为了少凿砖绕很远，第一块砖在袋外十几格，
+ * 低层还没走到就先在墙前停住。边界砖是「现在就能站到、立刻能打」的那一层墙，
+ * 才是 pocket escape 的第一步。
+ */
+function frontierCarve(
+  world: World,
+  goalCell: number,
+  blacklist: Set<number>,
+): FrontierCandidate | null {
+  const p = world.player
+  if (!p) return null
+  const start = { col: (p.x / CELL) | 0, row: (p.y / CELL) | 0 }
+  const dist = new Int16Array(N * N)
+  dist.fill(-1)
+  const queue = new Int32Array(N * N)
+  let head = 0
+  let tail = 0
+  const si = start.row * N + start.col
+  dist[si] = 0
+  queue[tail++] = si
+  while (head < tail) {
+    const cur = queue[head++]!
+    const cc = cur % N
+    const cr = (cur / N) | 0
+    const d = dist[cur]!
+    // 四邻（2×2 足迹；不借 breakBrick）。
+    for (let k = 0; k < 4; k++) {
+      const nc = cc + (k === 2 ? -1 : k === 3 ? 1 : 0)
+      const nr = cr + (k === 0 ? -1 : k === 1 ? 1 : 0)
+      if (nc < 0 || nr < 0 || nc >= N || nr >= N) continue
+      const ni = nr * N + nc
+      if (dist[ni] !== -1) continue
+      if (!isPassable(world.tileMap, nc, nr, false)) continue
+      dist[ni] = d + 1
+      queue[tail++] = ni
+    }
+  }
+  const gc = goalCell % N
+  const gr = (goalCell / N) | 0
+  let best: FrontierCandidate | null = null
+  let bestScore = Number.POSITIVE_INFINITY
+  for (let i = 0; i < N * N; i++) {
+    if (dist[i]! < 0) continue
+    const cc = i % N
+    const cr = (i / N) | 0
+    // 从站位的 2×2 足迹四向找紧贴的砖。
+    const side: Array<[number, number]> = [
+      [cc, cr - 1],
+      [cc + 1, cr - 1],
+      [cc, cr + 2],
+      [cc + 1, cr + 2],
+      [cc - 1, cr],
+      [cc - 1, cr + 1],
+      [cc + 2, cr],
+      [cc + 2, cr + 1],
+    ]
+    for (const [bc, br] of side) {
+      if (bc < 0 || br < 0 || bc >= N || br >= N) continue
+      if (!canShootBrick(cc, cr, bc, br)) continue
+      if (world.tileMap.get(bc, br) !== 'brick') continue
+      const brick = br * N + bc
+      if (blacklist.has(brick)) continue
+      // pocket escape 先出**最近的**袋口（低层能走到的那一层墙）；同距再朝目标方向。
+      // 反过来（goal 优先）会选中袋外十几格的砖，低层还没到就先在墙前停住。
+      const toGoal = Math.abs(bc - gc) + Math.abs(br - gr)
+      const score = dist[i]! * 1000 + toGoal
+      if (score < bestScore) {
+        bestScore = score
+        best = { brick, stance: i }
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * oracle 的**当前子目标**：把「路径上第一块砖」升级成**可射击的凿墙站位**规划。
+ *
+ * 规则（2026-12-09，S2 pocket escape）：
+ *   1. 沿 breakBrick A* 路径收集砖；跳过本局已黑名单的砖。
+ *   2. 若当前 2×2 足迹已同轴贴脸（`canShootBrick`）⇒ CARVE 指砖格。
+ *   3. 否则找该砖四个方向的可站立位（`brickStances`），优先**不凿砖就能走到**的站位，
+ *      取路径最短者 ⇒ NAVIGATE 到站位；到位后下一轮自然转成 CARVE。
+ *   4. 路径上没砖 / 所有候选都黑名单 ⇒ NAVIGATE 目标格（A* 的绕行路线）。
+ *
+ * 为什么不是「走到砖前随便一格」：斜对砖打不中，低层会在「看着像到了」的状态里转圈；
+ * 站位必须让砖落在足迹的同一列/行且紧贴，CARVE 才是可执行的。`blacklist` 由调用方在
+ * 「CARVE 90 拍砖还在」时加入 ⇒ 下一轮换砖/换路，避免对一块打不掉的砖死循环。
+ */
+function oracleSubgoal(
+  world: World,
+  goalCell: number,
+  blacklist: Set<number>,
+): OracleSubgoal | null {
+  const p = world.player
+  if (!p) return null
+  const from = { col: (p.x / CELL) | 0, row: (p.y / CELL) | 0 }
+  const to = { col: goalCell % N, row: (goalCell / N) | 0 }
+  // 绕行优先：不凿砖能到目标就不凿（省砖、且训练里 NAVIGATE 的 98% 是前进）。
+  if (findPath(world.tileMap, from, to, { breakBrick: false })) {
+    return { type: CORPUS_NAVIGATE, cell: goalCell, brick: null }
+  }
+  // 被困在袋里：先打「可达边界上离目标最近的那块砖」；站位不在脚下就先去站位。
+  const front = frontierCarve(world, goalCell, blacklist)
+  if (front) {
+    const bc = front.brick % N
+    const br = (front.brick / N) | 0
+    if (canShootBrick(from.col, from.row, bc, br)) {
+      return { type: CORPUS_CARVE, cell: front.brick, brick: front.brick }
+    }
+    return { type: CORPUS_NAVIGATE, cell: front.stance, brick: front.brick }
+  }
+  // 兜底：沿 breakBrick A* 路径逐块凿（边界规划没有候选时，例如袋口不在四邻）。
+  const path = findPath(world.tileMap, from, to, { breakBrick: true })
+  if (!path) return null
+  // `findPath` 返回方向序列（与 GoalController 一致），沿路收集砖（保持路径序）。
+  const bricks: number[] = []
+  let c = from.col
+  let r = from.row
+  for (const d of path) {
+    const delta = DIR_DELTA[d]
+    if (!delta) break
+    c += delta[0]
+    r += delta[1]
+    if (c === to.col && r === to.row) break
+    if (world.tileMap.get(c, r) === 'brick') {
+      const b = r * N + c
+      if (bricks[bricks.length - 1] !== b) bricks.push(b)
+    }
+  }
+  for (const b of bricks) {
+    if (blacklist.has(b)) continue
+    const bc = b % N
+    const br = (b / N) | 0
+    if (canShootBrick(from.col, from.row, bc, br)) {
+      return { type: CORPUS_CARVE, cell: b, brick: b }
+    }
+    let best: { cell: number; len: number } | null = null
+    for (const st of brickStances(bc, br)) {
+      if (st.col < 0 || st.col >= N || st.row < 0 || st.row >= N) continue
+      // 站位必须停得下 2×2（不借 breakBrick），且从当前位置不凿砖可达；
+      // 否则会把「凿 A 才能到凿 B 的站位」变成隐式递归。
+      if (!isPassable(world.tileMap, st.col, st.row, false)) continue
+      const stancePath = findPath(
+        world.tileMap,
+        from,
+        { col: st.col, row: st.row },
+        { breakBrick: false },
+      )
+      if (!stancePath) continue
+      if (!best || stancePath.length < best.len) {
+        best = { cell: st.row * N + st.col, len: stancePath.length }
+      }
+    }
+    if (best) return { type: CORPUS_NAVIGATE, cell: best.cell, brick: b }
+  }
+  return { type: CORPUS_NAVIGATE, cell: goalCell, brick: null }
+}
+
+/**
+ * 把一个 oracle 目标格编成外部 goal token（S2 闭环）。
+ *
+ * 逐拍重算 dx/dy/dist/remaining：特征是**相对当前位置**的，训练语料也是逐拍算的；
+ * 目标格本身保持不变（oracle 不随模型漂移）。`remaining` 按语料的 10 拍边界相位回绕。
+ */
+function buildOracleToken(
+  world: World,
+  goalCell: number,
+  tick: number,
+  type: number,
+): ExtGoalToken {
+  const p = world.player
+  const gc = goalCell % N
+  const gr = (goalCell / N) | 0
+  const feat: number[][] = [
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0, 0],
+  ]
+  if (!p) return { type: [0, 0, 0, 0], feat, valid: [0, 0, 0, 0] }
+  const pc = Math.floor((p.x + p.w / 2) / CELL)
+  const pr = Math.floor((p.y + p.h / 2) / CELL)
+  const dx = gc - pc
+  const dy = gr - pr
+  const remaining = 10 - (((tick % 10) + 10) % 10)
+  // LOS 必须按标签口径：语料里 CARVE 目标 100% 是砖 ⇒ 视线被砖挡往 ⇒ los=0；
+  // NAVIGATE 目标 100% los=1。把前方砖算成 los=1 是分布外输入（实测模型会当导航继续走）。
+  const los = type === CORPUS_CARVE ? 0 : oracleLos(world, pc, pr, gc, gr) ? 1 : 0
+  feat[0] = [
+    dx / 25,
+    dy / 25,
+    (Math.abs(dx) + Math.abs(dy)) / 25,
+    -1, // 空间目标无实体槽
+    1 / 2, // kind = cell(1)
+    los,
+    remaining / 10,
+    1, // valid
+  ]
+  return { type: [type, 0, 0, 0], feat, valid: [1, 0, 0, 0] }
+}
+
+interface OracleGoalResult {
+  stage: number
+  seed: number
+  goalCell: number
+  /** 不凿砖无路可达 ⇒ 完成它就算「逃出出生袋」。 */
+  needsCarve: boolean
+  completed: boolean
+  ticks: number
+  reason: 'complete' | 'timeout' | 'dead' | 'unreachable'
+  coverage: number
+  holdRate: number
+  fireRate: number
+  endCell: number
+  /** 带敌人臂的存活读数（无敌人臂恒 0）。 */
+  kills: number
+  livesLost: number
+  /** 凿墙规划：CARVE 子目标计划次数 / 90 拍未破被拉黑的砖数。 */
+  carvePlans: number
+  blacklisted: number
+  trace?: Array<Record<string, unknown>>
+}
+
+/** S2 oracle-goal 闭环：逐拍（K=1）发动作，外部 goal token 指固定目标格。 */
+async function runOracleGoalEpisode(
+  stage: number,
+  seed: number,
+  goalCell: number,
+  ticks: number,
+  predictor: Predictor,
+  withEnemies: boolean,
+  trace: boolean,
+  wantObs: boolean,
+): Promise<OracleGoalResult> {
+  const world = new World()
+  world.rng.reseed(seed)
+  world.difficultyKey = 'hard'
+  world.difficulty = DIFFICULTIES['hard']
+  world.rules = RULES['hard'] ?? DEFAULT_RULES
+  world.playerLevel = 0
+  world.lives = world.difficulty?.startLives ?? 3
+  world.loadStageData(STAGES[stage]!, stage)
+  if (!withEnemies) {
+    // plan §5.3 的 oracle-goal 门就是无敌人面板：只测「token → 动作 → 到达」。
+    world.spawnQueue = []
+    world.tanks = []
+    world.enemiesSpawned = 0
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+  }
+  const p0 = world.player
+  const spawn = p0 ? { col: (p0.x / CELL) | 0, row: (p0.y / CELL) | 0 } : { col: 8, row: 22 }
+  const needsCarve = !findPath(
+    world.tileMap,
+    spawn,
+    { col: goalCell % N, row: (goalCell / N) | 0 },
+    {
+      breakBrick: false,
+    },
+  )
+  // oracle 采样已按 breakBrick 路径过滤；这里再守一次，把几何不可达单独计数。
+  if (
+    !findPath(
+      world.tileMap,
+      spawn,
+      { col: goalCell % N, row: (goalCell / N) | 0 },
+      { breakBrick: true },
+    )
+  ) {
+    return {
+      stage,
+      seed,
+      goalCell,
+      needsCarve,
+      completed: false,
+      ticks: 0,
+      reason: 'unreachable',
+      coverage: 0,
+      holdRate: 0,
+      fireRate: 0,
+      endCell: -1,
+      kills: 0,
+      livesLost: 0,
+      carvePlans: 0,
+      blacklisted: 0,
+    }
+  }
+  const encoder = new ObsEncoder()
+  const input = new PolicyV6Input()
+  const sim = new Simulation(world, input)
+  const lives0 = world.lives
+  const gc = goalCell % N
+  const gr = (goalCell / N) | 0
+  const seen = new Set<number>()
+  let decisions = 0
+  let holds = 0
+  let fires = 0
+  let completed = false
+  let subCell = goalCell
+  let subType = CORPUS_NAVIGATE
+  let subBrick: number | null = null
+  let subSince = 0
+  let carvePlans = 0
+  const brickBlacklist = new Set<number>()
+  const traceOut: Array<Record<string, unknown>> = []
+  let t = 0
+  for (; t < ticks; t++) {
+    // 先落地再决策：出生动画帧在语料里不存在，喂进去是 OOD。
+    const pNow = world.player
+    if (pNow && pNow.spawnTimer <= 0) {
+      const pc = (pNow.x / CELL) | 0
+      const pr = (pNow.y / CELL) | 0
+      if (gc >= pc && gc <= pc + 1 && gr >= pr && gr <= pr + 1) {
+        completed = true
+        break
+      }
+      // 外部 goal token 与训练语料同节奏：10 拍边界重选子目标，逐拍持有。
+      if (t % 10 === 0) {
+        // 一块砖在 CARVE 下 90 拍还没破 ⇒ 拉黑，下一轮换下一块砖或 A* 绕行。
+        if (subType === CORPUS_CARVE && subBrick !== null && t - subSince >= 90) {
+          const bc = subBrick % N
+          const br = (subBrick / N) | 0
+          if (world.tileMap.get(bc, br) === 'brick') brickBlacklist.add(subBrick)
+        }
+        const sub = oracleSubgoal(world, goalCell, brickBlacklist)
+        if (sub) {
+          if (sub.type !== subType || sub.cell !== subCell) subSince = t
+          subType = sub.type
+          subCell = sub.cell
+          subBrick = sub.brick
+          if (subType === CORPUS_CARVE) carvePlans += 1
+        }
+      }
+      encoder.encode(world)
+      const token = buildOracleToken(world, subCell, t, subType)
+      const act = await predictor.predictAction(encoder, token)
+      input.apply(act)
+      decisions += 1
+      if (act.hold === 1) holds += 1
+      if (act.fire !== 0) fires += 1
+      if (trace) {
+        traceOut.push({
+          t,
+          stage,
+          seed,
+          row: pr,
+          col: pc,
+          dir: pNow.dir,
+          move: act.move,
+          fire: act.fire,
+          hold: act.hold,
+          goalCell,
+          subCell,
+          subType,
+          subBrick,
+          token,
+          ...(wantObs && t % 50 === 0
+            ? {
+                obs: Buffer.from(encoder.obs).toString('base64'),
+                scalars: Array.from(encoder.scalars),
+                ent: Buffer.from(
+                  encoder.entities.buffer,
+                  encoder.entities.byteOffset,
+                  encoder.entities.byteLength,
+                ).toString('base64'),
+                mask: Buffer.from(encoder.entityMask).toString('base64'),
+              }
+            : {}),
+        })
+      }
+    }
+    sim.tick()
+    input.endFrame()
+    const pTrack = world.player
+    if (pTrack) seen.add(((pTrack.y / CELL) | 0) * N + ((pTrack.x / CELL) | 0))
+    if (world.state !== 'playing') break
+    if (!pTrack || !pTrack.alive) break
+  }
+  const pEnd = world.player
+  return {
+    stage,
+    seed,
+    goalCell,
+    needsCarve,
+    completed,
+    ticks: t,
+    reason: completed ? 'complete' : t >= ticks ? 'timeout' : 'dead',
+    coverage: seen.size,
+    holdRate: decisions ? holds / decisions : 0,
+    fireRate: decisions ? fires / decisions : 0,
+    endCell: pEnd ? ((pEnd.y / CELL) | 0) * N + ((pEnd.x / CELL) | 0) : -1,
+    kills: world.killCount ?? 0,
+    livesLost: Math.max(0, lives0 - world.lives),
+    carvePlans,
+    blacklisted: brickBlacklist.size,
+    ...(trace ? { trace: traceOut } : {}),
+  }
+}
+
+async function runOracleGoalPanel(
+  predictor: Predictor,
+  stages: number,
+  seeds: number,
+  goalsPerStage: number,
+  ticks: number,
+  outDir: string,
+  weights: string,
+  withEnemies: boolean,
+): Promise<void> {
+  const results: OracleGoalResult[] = []
+  const wantTrace = process.argv.includes('--policy-trace')
+  const allTraces: Array<Record<string, unknown>> = []
+  for (let stage = 0; stage < stages; stage++) {
+    for (let s = 0; s < seeds; s++) {
+      const seed = 20261207 + s
+      const probe = new World()
+      probe.rng.reseed(seed)
+      probe.difficultyKey = 'hard'
+      probe.difficulty = DIFFICULTIES['hard']
+      probe.rules = RULES['hard'] ?? DEFAULT_RULES
+      probe.loadStageData(STAGES[stage]!, stage)
+      const p = probe.player
+      const spawn = p ? { col: (p.x / CELL) | 0, row: (p.y / CELL) | 0 } : { col: 8, row: 22 }
+      const goals = pickGoals(
+        probe,
+        spawn,
+        goalsPerStage,
+        process.argv.includes('--goals-no-carve'),
+      )
+      for (const g of goals) {
+        const r = await runOracleGoalEpisode(
+          stage,
+          seed,
+          g,
+          ticks,
+          predictor,
+          withEnemies,
+          wantTrace,
+          process.argv.includes('--policy-trace-obs'),
+        )
+        results.push(r)
+        if (wantTrace && r.trace) allTraces.push(...r.trace)
+      }
+    }
+  }
+  const mean = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
+  const completed = results.filter((r) => r.completed)
+  const unreachable = results.filter((r) => r.reason === 'unreachable')
+  const ran = results.length - unreachable.length
+  const carveGoals = results.filter((r) => r.needsCarve && r.reason !== 'unreachable')
+  const carveDone = carveGoals.filter((r) => r.completed)
+  const completion = ran > 0 ? completed.length / ran : 0
+  const unreachableRate = results.length ? unreachable.length / results.length : 0
+  const pocketEscape = carveGoals.length ? carveDone.length / carveGoals.length : null
+  const byReason: Record<string, number> = {}
+  for (const r of results) byReason[r.reason] = (byReason[r.reason] ?? 0) + 1
+  const perStage = Array.from({ length: stages }, (_, stage) => {
+    const rs = results.filter((r) => r.stage === stage)
+    const run = rs.filter((r) => r.reason !== 'unreachable')
+    return {
+      meanKills: mean(rs.map((r) => r.kills)),
+      deaths: rs.filter((r) => r.reason === 'dead').length,
+      stage,
+      n: rs.length,
+      completed: rs.filter((r) => r.completed).length,
+      completion: run.length ? rs.filter((r) => r.completed).length / run.length : 0,
+      needsCarve: rs.filter((r) => r.needsCarve).length,
+      needsCarveCompleted: rs.filter((r) => r.needsCarve && r.completed).length,
+      meanTicks: mean(rs.map((r) => r.ticks)),
+    }
+  })
+  const report = {
+    generatedAt: new Date().toISOString(),
+    kind: 'policy-goal-cond-oracle',
+    weights,
+    panel: {
+      stages,
+      seeds,
+      goalsPerStage,
+      ticks,
+      withEnemies,
+      decideEvery: 1,
+      token: 'external NAVIGATE cell (4 slots: 1 valid, remaining 10-tick phase)',
+    },
+    episodes: results.length,
+    completed: completed.length,
+    completionRate: completion,
+    unreachable: unreachable.length,
+    unreachableRate,
+    pocketGoals: carveGoals.length,
+    pocketEscaped: carveDone.length,
+    pocketEscapeRate: pocketEscape,
+    byReason,
+    meanTicks: mean(results.map((r) => r.ticks)),
+    meanCoverage: mean(results.map((r) => r.coverage)),
+    meanHoldRate: mean(results.map((r) => r.holdRate)),
+    meanFireRate: mean(results.map((r) => r.fireRate)),
+    deaths: results.filter((r) => r.reason === 'dead').length,
+    meanKills: mean(results.map((r) => r.kills)),
+    meanLivesLost: mean(results.map((r) => r.livesLost)),
+    carvePlans: results.reduce((a, r) => a + r.carvePlans, 0),
+    blacklisted: results.reduce((a, r) => a + r.blacklisted, 0),
+    gate: {
+      completion: completion >= 0.8,
+      unreachable: unreachableRate < 0.1,
+      pocketEscape: pocketEscape !== null && pocketEscape >= 0.7,
+    },
+    perStage,
+    results,
+  }
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(join(outDir, 'oracle-goal.json'), JSON.stringify(report, null, 2), 'utf8')
+  if (wantTrace && allTraces.length) {
+    writeFileSync(join(outDir, 'oracle-goal-trace.json'), JSON.stringify(allTraces), 'utf8')
+  }
+  const md = [
+    '# S2 oracle-goal 闭环（外部 goal token → 逐拍动作）',
+    '',
+    `面板：${stages} 关 × ${seeds} seed × ${goalsPerStage} 目标 = ${results.length} 局（每局 ≤${ticks} 拍，K=1；敌人：${withEnemies ? '有' : '无'}）`,
+    '',
+    `- **oracle goal completion：${(completion * 100).toFixed(1)}%**（${completed.length}/${ran}；门 ≥80%）`,
+    `- **目标不可达率：${(unreachableRate * 100).toFixed(1)}%**（${unreachable.length}/${results.length}；oracle 采样已按 breakBrick 路径过滤；门 <10%）`,
+    `- **逃出出生袋（需凿砖目标）：${pocketEscape === null ? 'n/a' : `${(pocketEscape * 100).toFixed(1)}%`}**（${carveDone.length}/${carveGoals.length}；门 ≥70%）`,
+    `- 结局：${JSON.stringify(byReason)}；完成局到达拍数均值 ${mean(completed.map((r) => r.ticks)).toFixed(0)}`,
+    `- 决策：hold ${(report.meanHoldRate * 100).toFixed(1)}% · fire ${(report.meanFireRate * 100).toFixed(1)}%；探索格子均值 ${report.meanCoverage.toFixed(0)}`,
+    `- 凿墙规划：CARVE 子目标计划 ${report.carvePlans} 次；90 拍未破拉黑 ${report.blacklisted} 块（换砖/绕行）`,
+    `- 带敌人臂存活（无敌人臂恒 0）：死亡 ${report.deaths}/${results.length} · 击杀均值 ${report.meanKills.toFixed(2)} · 掉命均值 ${report.meanLivesLost.toFixed(2)}`,
+    `- 门判定：completion ${report.gate.completion ? 'PASS' : 'FAIL'} · unreachable ${report.gate.unreachable ? 'PASS' : 'FAIL'} · pocket escape ${pocketEscape === null ? 'n/a（本面板未采到需凿砖目标）' : report.gate.pocketEscape ? 'PASS' : 'FAIL'}`,
+    '',
+    '> 口径：oracle 面板只测「外部 token → 逐拍动作 → 到达」；若本次权重不是 x117 全量 stream，读数只能算**接线烟测**，不作能力门结论。',
+  ].join('\n')
+  writeFileSync(join(outDir, 'oracle-goal.md'), md, 'utf8')
+  console.log(md)
 }
 
 async function runPolicyPanel(
@@ -1001,6 +1782,9 @@ async function runPolicyPanel(
   const results: PolicyResult[] = []
   const allTraces: Array<Record<string, unknown>> = []
   const wantTrace = process.argv.includes('--policy-trace')
+  // S1：每关不凿砖可达格数只算一次；归一化分母不随 episode 变。
+  const reachByStage = new Map<number, number>()
+  for (let stage = 0; stage < stages; stage++) reachByStage.set(stage, countReachableNoCarve(stage))
   for (let stage = 0; stage < stages; stage++) {
     for (let s = 0; s < seeds; s++) {
       const rec = wantTrace
@@ -1008,6 +1792,7 @@ async function runPolicyPanel(
         stage,
         20261207 + s,
         ticks,
+        reachByStage.get(stage) ?? 0,
         predictor,
         decideEvery,
         nudgeTicks,
@@ -1025,11 +1810,48 @@ async function runPolicyPanel(
   const lose = results.filter((r) => r.outcome === 'lose').length
   const timeout = results.filter((r) => r.outcome === 'timeout').length
   const mean = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
+  // S1：按关归一化（分母 = 不凿砖可达格），跨关不再被大图/封锁关的绝对格数带偏。
+  const perStage = Array.from({ length: stages }, (_, stage) => {
+    const rs = results.filter((r) => r.stage === stage)
+    const reach = reachByStage.get(stage) ?? 0
+    const coverage = mean(rs.map((r) => r.coverage))
+    const blocked = rs.reduce((a, r) => a + r.blockedDecisions, 0)
+    const blockedFire = rs.reduce((a, r) => a + r.blockedFire, 0)
+    return {
+      stage,
+      n: rs.length,
+      win: rs.filter((r) => r.outcome === 'win').length,
+      kills: mean(rs.map((r) => r.kills)),
+      coverage,
+      reachNoCarve: reach,
+      coverageRatio: reach > 0 ? Math.min(coverage / reach, 1) : 0,
+      escapedPocketRate: rs.length ? rs.filter((r) => r.escapedPocket).length / rs.length : 0,
+      blockedDecisions: blocked,
+      fireWhenBlocked: blocked > 0 ? blockedFire / blocked : 0,
+      carveEvents: mean(rs.map((r) => r.carveEvents)),
+    }
+  })
+  const coverageRatioMean = mean(perStage.map((p) => p.coverageRatio))
+  const escapedPocketRate = results.length
+    ? results.filter((r) => r.escapedPocket).length / results.length
+    : 0
+  const blockedTotal = results.reduce((a, r) => a + r.blockedDecisions, 0)
+  const blockedFireTotal = results.reduce((a, r) => a + r.blockedFire, 0)
+  const fireWhenBlocked = blockedTotal > 0 ? blockedFireTotal / blockedTotal : 0
+  const carveEventsTotal = results.reduce((a, r) => a + r.carveEvents, 0)
   const report = {
     generatedAt: new Date().toISOString(),
     kind: 'policy-flat',
     weights,
-    panel: { stages, seeds, ticks, decideEvery, nudgeTicks },
+    panel: {
+      stages,
+      seeds,
+      ticks,
+      decideEvery,
+      nudgeTicks,
+      rules: policyRulesMode(process.argv.slice(2)),
+      holdGuard: process.argv.includes('--policy-hold-guard'),
+    },
     episodes: results.length,
     win,
     lose,
@@ -1038,15 +1860,14 @@ async function runPolicyPanel(
     meanKills: mean(results.map((r) => r.kills)),
     meanTicks: mean(results.map((r) => r.ticks)),
     meanLivesLost: mean(results.map((r) => r.livesLost)),
-    perStage: Array.from({ length: stages }, (_, stage) => {
-      const rs = results.filter((r) => r.stage === stage)
-      return {
-        stage,
-        n: rs.length,
-        win: rs.filter((r) => r.outcome === 'win').length,
-        kills: mean(rs.map((r) => r.kills)),
-      }
-    }),
+    // S1 汇总：按关均值，不是总格数。
+    coverageRatioMean,
+    escapedPocketRate,
+    blockedDecisions: blockedTotal,
+    blockedFire: blockedFireTotal,
+    fireWhenBlocked,
+    carveEvents: carveEventsTotal,
+    perStage,
     results,
   }
   mkdirSync(outDir, { recursive: true })
@@ -1062,8 +1883,11 @@ async function runPolicyPanel(
     `- **胜率：${(report.winRate * 100).toFixed(1)}%**（${win}/${results.length}）；负 ${lose}、超时 ${timeout}`,
     `- 均值击杀 ${report.meanKills.toFixed(2)}、存活拍数 ${report.meanTicks.toFixed(0)}、掉命 ${report.meanLivesLost.toFixed(2)}`,
     `- 卡点：结束剩余敌人均值 ${mean(results.map((r) => r.enemiesLeft)).toFixed(1)}、卡住拍数 ${mean(results.map((r) => r.stuckTicks)).toFixed(0)}、探索格子 ${mean(results.map((r) => r.coverage)).toFixed(0)}`,
-    `- nudge：前 ${nudgeTicks} 拍手动向上推（0 = 纯策略从出生点起）`,
-    '- 口径：plan §5.3 C9「机制不判胜率」，本读数只作 goal-set 路线的**对照基线**。',
+    `- **按关归一化 coverage：${(coverageRatioMean * 100).toFixed(1)}%**（每关 min(coverage/reachNoCarve, 1) 的均值；分母见 perStage.reachNoCarve）`,
+    `- **逃出出生袋：${(escapedPocketRate * 100).toFixed(1)}%**（coverage > reachNoCarve+10 的局；绝对 coverage≥100 在封锁关不可达，plan D15）`,
+    `- **墙前开火：${(fireWhenBlocked * 100).toFixed(1)}%**（${blockedFireTotal}/${blockedTotal} 次「正前是砖」决策）；carve 事件 ${carveEventsTotal} 块（含敌人炮火）`,
+    `- nudge：前 ${nudgeTicks} 拍手动向上推（0 = 纯策略从出生点起）；规则：${policyRulesMode(process.argv.slice(2))}`,
+    '- 口径：plan §5.3 C9「机制不判胜率」，本读数只作 goal-set 路线的**对照基线**；horizon 见 panel.ticks。',
   ].join('\n')
   writeFileSync(join(outDir, 'policy.md'), md, 'utf8')
   console.log(md)
@@ -1095,15 +1919,53 @@ async function main(): Promise<void> {
     const i = argv.indexOf('--policy-flat')
     return i >= 0 ? (argv[i + 1] ?? '') : ''
   })()
+  const goalCondArg = (() => {
+    const i = argv.indexOf('--policy-goal-cond')
+    return i >= 0 ? (argv[i + 1] ?? '') : ''
+  })()
+  if (goalCondArg) {
+    if (flatArg) {
+      console.error('--policy-flat 与 --policy-goal-cond 只能二选一')
+      process.exit(1)
+    }
+    const oracleTicks = Math.max(1, Math.floor(argNum(argv, '--oracle-ticks', 600)))
+    const oracleGoals = Math.max(1, Math.floor(argNum(argv, '--oracle-goals-per-stage', 1)))
+    // 这里是 **S2 机制探针口径（K=1 逐拍）**，与部署口径（K=12，`--policy-flat` 的
+    // `--decide-every` 默认值）不是一回事：S2 的 41.2%/38.2% 只能与同为 K=1 的读数比。
+    const oraclePredictor = new Predictor(goalCondArg, 1)
+    try {
+      await runOracleGoalPanel(
+        oraclePredictor,
+        stages,
+        seeds,
+        oracleGoals,
+        oracleTicks,
+        outDir,
+        goalCondArg,
+        withEnemies,
+      )
+    } finally {
+      oraclePredictor.close()
+    }
+    return
+  }
   if (flatArg) {
-    const decideEvery = Math.max(1, Math.floor(argNum(argv, '--decide-every', 10)))
+    // 决策周期 12 拍 = 语料 K-gap（`DEFAULT_K_GAP`）= `turnCooldownMs` 200ms = 人类游程中位 12 拍。
+    // 三条是同一个物理量：一次决策持锁一拍转向冷却。改这里必须同步改语料 K-gap，否则
+    // 「训练按 12 拍一条、执行按别的周期问」会重新引入分布错配。
+    const decideEvery = Math.max(1, Math.floor(argNum(argv, '--decide-every', 12)))
+    // S1：policy 面板默认 6,000 拍（人类均值 6,131）；显式 --ticks 仍可覆盖。
+    const policyTicks = Math.max(
+      1,
+      Math.floor(argNum(argv, '--policy-ticks', argv.includes('--ticks') ? ticks : 6000)),
+    )
     const flatPredictor = new Predictor(flatArg, decideEvery)
     try {
       await runPolicyPanel(
         flatPredictor,
         stages,
         seeds,
-        ticks,
+        policyTicks,
         decideEvery,
         Math.max(0, Math.floor(argNum(argv, '--policy-nudge', 0))),
         outDir,
