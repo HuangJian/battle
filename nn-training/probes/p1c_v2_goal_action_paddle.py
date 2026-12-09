@@ -328,10 +328,26 @@ def action_loss_split(
     action: paddle.Tensor,
     prev: paddle.Tensor,
     switch_weight: float = 1.0,
+    pos_weight: float = 1.0,
+    focal_gamma: float = 0.0,
 ) -> paddle.Tensor:
-    """copy(prev) + switch 分解（S3′ ②）；与 torch 腿逐式对齐。"""
+    """copy(prev) + switch 分解；与 torch 腿逐式对齐（旋钮由预注册固定）。"""
     changed = paddle.cast(paddle.any(action != prev, axis=1), "float32")
-    switch = F.binary_cross_entropy_with_logits(action_logits[:, 9], changed)
+    if focal_gamma > 0:
+        logits = action_logits[:, 9]
+        bce = F.binary_cross_entropy_with_logits(
+            logits, changed,
+            pos_weight=paddle.to_tensor(float(pos_weight), dtype='float32'),
+            reduction='none',
+        )
+        p = F.sigmoid(logits)
+        pt = p * changed + (1 - p) * (1 - changed)
+        switch = paddle.mean(paddle.pow(1 - pt, focal_gamma) * bce)
+    else:
+        switch = F.binary_cross_entropy_with_logits(
+            action_logits[:, 9], changed,
+            pos_weight=paddle.to_tensor(float(pos_weight), dtype='float32'),
+        )
     mask = changed > 0.5
     if bool(mask.any()):
         sub = action_logits[mask]
@@ -617,7 +633,10 @@ def train_fold(
             else:
                 tl, heat, al, slot_logits = model(x, s, ent, em)
             if getattr(args, "head_split", False):
-                action_l = action_loss_split(al, a, prev, float(args.switch_weight))
+                action_l = action_loss_split(
+                    al, a, prev, float(args.switch_weight),
+                    float(args.switch_pos_weight), float(args.switch_focal_gamma),
+                )
             else:
                 action_l = action_loss(al, a)
             loss = action_l

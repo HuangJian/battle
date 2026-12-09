@@ -291,17 +291,31 @@ def action_loss_split(
     action: torch.Tensor,
     prev: torch.Tensor,
     switch_weight: float = 1.0,
+    pos_weight: float = 1.0,
+    focal_gamma: float = 0.0,
 ) -> torch.Tensor:
-    """copy(prev) + switch 分解（S3′ ②）。
+    """copy(prev) + switch 分解（S3′ ② + §259 后的预注册旋钮）。
 
     - `switch`：二分类「这一拍要不要变」，正例 = 动作与上一拍不同；
-    - `action`：9 路只在**决策点**上算 CE（照抄上一拍的那部分由 copy 免费负责）。
-
-    不加类权重是刻意的（§256 第 6 条）：采样已把正例抬到 ~25%，再按频率加权会把
-    「锁死」翻成「乱抖」。真要动是代价敏感，不是频率。
+    - `action`：9 路只在**决策点**上算 CE（照抄上一拍的那部分由 copy 免费负责）；
+    - `pos_weight`：BCE 正例权重（`pos_weight=1` 是 §257/§259 的原口径，已判 FAIL）；
+    - `focal_gamma`：focal 降易例权重（`0` = 普通 BCE）。两者都由**预注册**固定，
+      不得跑完再挑（DECISIONS §2026-12-09-s3-prime-verdict-fail）。
     """
     changed = (action != prev).any(dim=1)
-    switch = F.binary_cross_entropy_with_logits(action_logits[:, 9], changed.float())
+    target = changed.float()
+    if focal_gamma > 0:
+        logits = action_logits[:, 9]
+        bce = F.binary_cross_entropy_with_logits(logits, target, reduction="none",
+                                                  pos_weight=torch.tensor(pos_weight, device=logits.device))
+        p = torch.sigmoid(logits)
+        pt = p * target + (1 - p) * (1 - target)
+        switch = ((1 - pt).pow(focal_gamma) * bce).mean()
+    else:
+        switch = F.binary_cross_entropy_with_logits(
+            action_logits[:, 9], target,
+            pos_weight=torch.tensor(pos_weight, device=action_logits.device),
+        )
     if changed.any():
         sub = action_logits[changed]
         ce = (
@@ -521,7 +535,10 @@ def train_fold(
                 tl, heat, al, slot_logits = model(x, s, ent, em)
             prev = prev.to(device)
             if getattr(args, "head_split", False):
-                action_l = action_loss_split(al, a, prev, float(args.switch_weight))
+                action_l = action_loss_split(
+                    al, a, prev, float(args.switch_weight),
+                    float(args.switch_pos_weight), float(args.switch_focal_gamma),
+                )
             else:
                 action_l = action_loss(al, a)
             loss = action_l

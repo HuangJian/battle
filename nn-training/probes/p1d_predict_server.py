@@ -7,6 +7,10 @@ TS harness 负责把每一决策拍的 obs/scalars/entities 编码好发过来�
   {"obs": <b64 u8 17*26*26>, "scalars": <b64 f32 46>, "ent": <b64 f32 17*16>,
    "mask": <b64 u8 17>, "enemy_cells": [[col,row], ...]}
 
+**goal_cond 权重（S2）**：纯动作臂，不预测 goal set。请求必须带外部 goal token
+  "goal_type": [4] u8 (0 空 / 1..7 v2 类), "goal_feat": [4][8] f32,
+  "goal_valid": [4] u8；缺字段或走目标模式 ⇒ 响亮报错，不静默喂零。
+
 响应（一行 JSON）：
   {"goals": [{"type", "targetKind", "cell", "slot", "p", "raw_type"}, ...],
    "type": <first goal 的 type，空集 = 6/HOLD>, "cell": <first goal 的 cell>,
@@ -40,6 +44,9 @@ sys.path.insert(0, str(ROOT / "nn-training" / "probes"))
 from p1c_v2_goal_action import P1cNet
 
 N = 25
+#: 外部 goal token 形状（与 `p1c_common.GOAL_SLOTS/GOAL_FEAT_DIM` 同源）。
+GOAL_SLOTS = 4
+GOAL_FEAT_DIM = 8
 #: P1d 的 TYPE_NAMES 顺序（与 `p1c_common.TYPE_NAMES` 同源）
 TYPE_NAMES = ["PICKUP", "NAVIGATE", "DEFEND", "FREEZE", "CARVE", "SHOOT", "HUNT"]
 #: P1d 类型 → GoalController 的 type 枚举（2026-12-08：SHOOT/HUNT 不再合成 ATTACK）
@@ -88,12 +95,21 @@ def b64_f32(s: str, n: int) -> np.ndarray:
 def load_model(path: Path) -> P1cNet:
     payload = json.loads(path.read_text(encoding="utf-8"))
     arch = payload.get("arch") or {}
+    goal_cond = bool(arch.get("goal_cond", False))
+    head_split = bool(arch.get("head_split", False))
+    if goal_cond and int(arch.get("goal_feat_dim", GOAL_FEAT_DIM)) != GOAL_FEAT_DIM:
+        raise SystemExit(
+            f"goal_cond 权重的 goal_feat_dim={arch.get('goal_feat_dim')}，"
+            f"本服务只认 {GOAL_FEAT_DIM}（先对齐语料/模型契约）"
+        )
     params = payload["params"]
     model = P1cNet(
         "unet",
         0.0,
-        bool(arch.get("use_goals", True)),
-        action_goal=bool(arch.get("action_goal", True)),
+        False if goal_cond else bool(arch.get("use_goals", True)),
+        action_goal=False if goal_cond else bool(arch.get("action_goal", True)),
+        goal_cond=goal_cond,
+        head_split=head_split,
     )
     sd: dict[str, torch.Tensor] = {}
     for name, p in params.items():
@@ -196,21 +212,82 @@ def select_goals(
     return goals[: max(1, max_goals)], fallback
 
 
-def predict_action(model: P1cNet, req: dict[str, Any]) -> dict[str, Any]:
-    """C9 扁手臂：直接给动作（move4 / fire3 / hold2），不经过目标层。"""
+def goal_tensors(
+    req: dict[str, Any],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """请求里的 4 槽外部 goal token → `goal_type [1,4]` / `goal_feat [1,4,8]` / `goal_valid [1,4]`。
+
+    空槽约定：type=0、valid=0、feat 全零（与 `export-goal-corpus-v2.ts --stream` 一致）。
+    形状/值域不对就抛错——预测臂不许猜 token，也不许把缺字段当空集静默跑。
+    """
+    raw_t = req.get("goal_type")
+    raw_f = req.get("goal_feat")
+    raw_v = req.get("goal_valid")
+    if raw_t is None or raw_f is None or raw_v is None:
+        raise ValueError(
+            "goal_cond 请求缺 goal_type/goal_feat/goal_valid（4 槽外部 goal token）"
+        )
+    gt = np.asarray(raw_t, dtype=np.int64)
+    gf = np.asarray(raw_f, dtype=np.float32)
+    gv = np.asarray(raw_v, dtype=np.int64)
+    if gt.shape != (GOAL_SLOTS,) or gv.shape != (GOAL_SLOTS,):
+        raise ValueError(f"goal_type/goal_valid 必须是 [{GOAL_SLOTS}]，收到 {gt.shape}/{gv.shape}")
+    if gf.size != GOAL_SLOTS * GOAL_FEAT_DIM:
+        raise ValueError(
+            f"goal_feat 必须是 [{GOAL_SLOTS},{GOAL_FEAT_DIM}]（或展平 {GOAL_SLOTS * GOAL_FEAT_DIM}），收到 {gf.shape}"
+        )
+    gf = gf.reshape(GOAL_SLOTS, GOAL_FEAT_DIM)
+    if not np.isfinite(gf).all():
+        raise ValueError("goal_feat 含 NaN/Inf")
+    if int(gt.min()) < 0 or int(gt.max()) > 7:
+        raise ValueError(f"goal_type 取值必须 0..7，收到 [{int(gt.min())},{int(gt.max())}]")
+    if int(gv.min()) < 0 or int(gv.max()) > 1:
+        raise ValueError(f"goal_valid 只能是 0/1，收到 [{int(gv.min())},{int(gv.max())}]")
+    return (
+        torch.from_numpy(gt).unsqueeze(0),
+        torch.from_numpy(gf).unsqueeze(0),
+        torch.from_numpy(gv).unsqueeze(0),
+    )
+
+
+def predict_action(model: P1cNet, req: dict[str, Any], switch_threshold: float = 0.5) -> dict[str, Any]:
+    """C9 扁手臂 / S2 goal_cond：直接给动作（move4 / fire3 / hold2），不经过目标层。
+
+    `goal_cond` 权重读请求里的外部 goal token；flat 权重忽略该字段（架构由权重决定）。
+    """
     obs = b64_u8(req["obs"], 17 * 26 * 26).reshape(1, 17, 26, 26).astype(np.float32) / 255.0
     scalars = b64_f32(req["scalars"], 46).reshape(1, 46)
     ent = b64_f32(req["ent"], 17 * 16).reshape(1, 17, 16)
     mask = b64_u8(req["mask"], 17).astype(np.float32).reshape(1, 17)
+    gt = gf = gv = None
+    if model.goal_cond:
+        gt, gf, gv = goal_tensors(req)
     with torch.no_grad():
         _t, _h, action, _s = model(
             torch.from_numpy(obs),
             torch.from_numpy(scalars),
             torch.from_numpy(ent),
             torch.from_numpy(mask),
+            gt,
+            gf,
+            gv,
         )
     logits = action[0].cpu().numpy()
     diag: dict[str, Any] = {}
+    if model.head_split:
+        # head-split 权重：第 10 列 = 「要不要变」。低阈值就复制上一拍动作（执行器随请求带来）。
+        sw_prob = float(torch.sigmoid(action[0, 9]).item())
+        prev = req.get("prev_action") or [0, 0, 0]
+        sw = sw_prob >= float(switch_threshold)
+        diag["switch_prob"] = round(sw_prob, 4)
+        diag["switch"] = bool(sw)
+        if not sw:
+            return {
+                "action": {
+                    "move": int(prev[0]), "fire": int(prev[1]), "hold": int(prev[2]),
+                    "diag": diag,
+                }
+            }
     if _t is not None:
         # 决策序列诊断（2026-12-08 用户口径：先看「给了什么 goal」）
         tp = torch.sigmoid(_t)[0].cpu().numpy()
@@ -242,8 +319,12 @@ def predict(
     max_goals: int = 4,
     allow_ungated: bool = False,
 ) -> dict[str, Any]:
+    if model.goal_cond and req.get("mode") != "action":
+        raise ValueError(
+            "goal_cond 是纯动作臂（无 goal 头）：请求必须 mode=action 并带 goal_* token"
+        )
     if req.get("mode") == "action":
-        return predict_action(model, req)
+        return predict_action(model, req, switch_threshold=0.5)
     obs_u8 = b64_u8(req["obs"], 17 * 26 * 26)
     if is_ood(obs_u8):
         # OOD 空场：P1d 没有可信目标。空集 = 上层 HOLD，比伪造一个 (0,0) 目标诚实。

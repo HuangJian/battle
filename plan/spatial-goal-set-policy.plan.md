@@ -44,6 +44,10 @@
 > 0.070/0.043（门 60）、`act_exact_split≈copy_exact`、四桶 `fire_off` detect 0.0015 / `hold_on` 0.008；
 > 闭环 goal/flat 都 0/70 胜、coverage 1 格、站桩开火。⇒ 根因是 copy 锁存不是采样密度/goal 层；
 > 下一步**另开预注册**决定 switch 的 `pos_weight`/阈值/focal（不得事后调），见 §5.3.7 B。
+> **预注册 v1 已关闭（2026-12-09）**：A `pos_weight=2.68` / B `focal γ=2` 两臂 screening 全 FAIL
+> （`switch_exact` 0.305/0.081 × 0.60；闭环击杀 1.07/0.00），三臂各占一端
+> 「站桩开火 / 乱切 / 只走不打」，无一把「会走+会开火」同时拿到 ⇒ 停，不开 confirmation；
+> S3′ III 换变量到状态→决策因果信号。见 `plan/s3-prime-switch-supervision.prereg.v1.json`、§260/§261。
 > **放行规则**：P0 可开工；P1 需 P0 门绿；P2 需 P1 门绿；P3 低层 BC 探针可提前（2026-12-08 已发）；
 > **P3 全量 RL / P4 需 S2（goal-conditioned 低层）门绿 + 三件齐**（§5.3.7）。
 > **单一事实源**：本文件。评审逐条处置见附录 A，证据计算见附录 B，代码坐标见附录 D。
@@ -1455,6 +1459,13 @@ God 只保留评估锚点与目标候选生成两个用途（AGENTS §0.2）。
 | S4 | **PPO 暖启**：从 S2/S3 权重起，低层 PPO + 密集 goal reward + 存活；高层目标冻结（P1d 头）；35×2、6,000 拍、stream；走控制台/云 `--remote`，**本机不开 worker** | 云 GPU | 击杀/千拍 ≥2× BC、escape ≥80%、死亡 ≤0.5/局；过此才谈胜率门 | S2/S3、三件齐 |
 | S5 | **多槽仲裁（C5/A3）**：低槽顺路预移动 + 事件重规划；用 oracle 2–3 目标集评估 | CPU，~1 天 | 集合 completion > 首目标 completion（同面板）；槽 1–3 完成 >0 | 无 |
 | S6 | **预测臂 payload 对齐**（§5.3.6）：SHOOT/HUNT 只传敌槽；PICKUP 传四向；DEFEND 传环上邻域格；FREEZE 格+top5 | CPU，~0.5 天 | 执行器不再读远格 `label_cell`；报告分科 completion | 无 |
+
+**S3′ switch 监督预注册（2026-12-09，`plan/s3-prime-switch-supervision.prereg.v1.json`）**：
+§259 的 copy 锁存不能用采样/head-split 单独修，下一步冻结两臂 —— **A** `pos_weight=2.68`（按真实
+27%/73% 比例）· **B** `focal γ=2`（压「照抄」送分题）；阈值固定 0.5 **不许挑**。门：
+`switch_exact ≥60%` + 四桶 acc/detect 全 ≥60% + `act_exact_split−copy_exact ≥5pp`；
+screening 1 seed 全不过 ⇒ 直接停，不开 confirmation；过者补 3 seed + 闭环 coverage ≥10%。
+**所有 job 必须 `--export-weights` + `--artifact weights.json`**，没权重不算完成。
 
 **发布纪律（2026-12-09 用户裁定，硬规则）**：**任何训练 job 都必须回传权重**。
 具体 = ① argv 必须显式带 `--export-weights tmp/<out>/weights.json`；② `--artifact` 必须声明

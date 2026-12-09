@@ -14278,3 +14278,56 @@ S1/S2 的既有读数（决策间隔 10 / K=1）与 K=12 面板**不可直接相
 **证据**：`docs/nn/experiments.md §257/§258/§259`；plan §5.3.7 B；
 产物 `tmp/_temp-jobs/records/8137c48f2bd286b0/artifacts/tmp/p3-s3b-x121-bc/report.json`、
 `tmp/p3-s3-{goal,flat}-panel/policy.json`。
+
+## §2026-12-09-s3-prime-switch-prereg-v1
+
+**裁定**：采纳 `plan/s3-prime-switch-supervision.prereg.v1.json` 作为 S3′ switch 监督的**冻结预注册**；
+任何值/门/判据改动必须新开 v2 并带日期，不得跑完再挑。
+
+1. 两臂固定：**A `pos_weight=2.68`**（真实 switch 率 27.19%，按 73/27 类平衡）·
+   **B `focal γ=2, pos_weight=1`**（压「照抄上一拍」的送分题）。`switch-threshold` 固定 **0.5**，
+   0.25/0.15 只作报告读数、不参与判决；`switch-weight=1.0`，head-split 保持开。
+2. 门写死：`switch_exact ≥0.60`、四桶 `acc` 与 `detect` 全 ≥0.60、
+   `act_exact_split − copy_exact ≥0.05`；`fire_off`/`hold_on` 两个 §259 里近乎 0 的桶必须过线。
+   screening（1 seed）全不过 ⇒ **直接停**，不开 confirmation、不换阈值再试。
+   confirmation（3 seed）LCB ≥0.55 才进闭环；闭环 coverage ≥10%（基线 1.8%）、探索格子 ≥10、
+   `hold_rate<0.9`、击杀不低于站桩基线。
+3. **每个训练 job 必须回传权重**：argv 带 `--export-weights`，`--artifact` 声明 `weights.json`；
+   hub artifacts 列表 + zip 解包后校验存在且 >100KB、`arch.head_split=true`。只回传 report = job 未完成。
+4. 代码落点：`p1c_common.build_parser` 增 `--switch-pos-weight` / `--switch-focal-gamma`；
+   torch/paddle 两腿的 `action_loss_split` 同步实现 BCE pos_weight 与 focal（`(1-p_t)^γ`），
+   CLI 契约测试 6 例、两腿 2 局/1 epoch 冒烟通过。
+
+**证据**：`plan/s3-prime-switch-supervision.prereg.v1.json`；`docs/nn/experiments.md §259`；
+`nn-training/tests/probes/test_p1c_common.py`。
+
+**否决**：沿用 `pos_weight=1, γ=0`（§259 已 FAIL）；事后挑阈值；用 `act_exact` 判门（退化指标）。
+
+## §2026-12-09-s3-prime-switch-prereg-closed
+
+**裁定**：`plan/s3-prime-switch-supervision.prereg.v1.json` 的两臂 screening **全 FAIL**，
+按预注册 `decisionRule` **直接停**：不开 confirmation、不换阈值、不挑别的旋钮。预注册文件
+`status=CLOSED`，两臂结果与理由回填 `jobLedger`。不开 S4/P4，不动任务侧（AGENTS §0.2）。
+
+1. **A `pos_weight=2.68`**（jid `d5fb0ba708f07c60`，权重已回传）：`switch_exact` **0.3048**
+   （门 0.60 FAIL）、`act_exact_split−copy_exact = −0.13`（门 +0.05 FAIL）；
+   `fire_on` detect **0.829** / `hold_off` **0.744** 过线，但 `fire_off` 0.283 / `hold_on` 0.527 未过、
+   四桶 acc 全 <0.6。闭环 0/70、击杀 **1.07**（基线 4.00）、coverage 2.8% ⇒ 从「站桩开火」
+   退化成「乱切」，正是 §256 担心的「锁死翻成乱抖」。
+2. **B `focal γ=2`**（jid `4a4d76e9979788f8`，权重已回传）：`switch_exact` **0.0813**
+   （比基线仅 +1.1pp）、`act_exact_split−copy_exact = −0.004`；四桶 acc 几乎全零。
+   闭环 0/70、击杀 **0.00**、探索 10 格、coverage 6.8%、墙前开火 **0/7476** ⇒ 「只走不打」。
+3. **三臂对照（同一 35×2×6000 拍面板 / 决策间隔 12）**：plain CE = 1 格 / 4 杀（站桩开火）；
+   pos_weight = 3 格 / 1 杀（乱切）；focal = 10 格 / 0 杀（只走不打）。
+   **没有任何一档同时拿到「会走 + 会开火」** ⇒ 问题不是 loss 权重大小，而是 switch 头只学到
+   「切/不切」的统计偏好、**没学到「在什么局面下该切」**。
+4. **下一步**：S3′ III 另开预注册，变量从 loss 形状换成**状态→决策的因果信号**
+   （把 `fire_off` / `hold_on` 两个近乎零的桶单列成监督目标）；不得事后挑阈值或换旋钮。
+
+**附带修复（必要才能跑闭环）**：`p1d_predict_server.py` 原先不认 head-split 权重
+（`action_head` 10 维 vs 构造 9 维，`load_state_dict` 崩）；现按 `arch.head_split` 构造，
+并从请求 `prev_action` 取复制分支；`goal-floor` 的 Predictor 记录上次动作随请求带上。
+
+**证据**：`docs/nn/experiments.md §260/§261`；预注册文件 `jobLedger`/`closure`；
+`tmp/_temp-jobs/records/{d5fb0ba708f07c60,4a4d76e9979788f8}/artifacts/`；
+`tmp/s3prime-{pos,focal}-panel/policy.json`。

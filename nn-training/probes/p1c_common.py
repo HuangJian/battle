@@ -97,7 +97,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--switch-weight",
         type=float,
         default=1.0,
-        help="switch BCE 的权重（默认 1.0 = 不加权；采样已把正例抬到 ~25%%，见 §256）",
+        help="switch 项整体 loss 权重（不是类权重；默认 1.0）",
+    )
+    p.add_argument(
+        "--switch-pos-weight",
+        type=float,
+        default=1.0,
+        help="switch BCE 的正例权重（1.0=不加权；类平衡口径 = n_neg/n_pos ≈ 2.68）",
+    )
+    p.add_argument(
+        "--switch-focal-gamma",
+        type=float,
+        default=0.0,
+        help="switch focal 的 γ（0=普通 BCE；>0 时按 (1-p_t)^γ 降易例权重）",
     )
     p.add_argument(
         "--switch-threshold",

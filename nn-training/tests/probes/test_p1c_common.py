@@ -101,10 +101,12 @@ def test_shared_cli_accepts_production_argv() -> None:
 def test_shared_cli_accepts_head_split() -> None:
     """S3′ ②：两条腿共用 parser，任一腿缺这些旗标都会在云机 argparse 当场崩。"""
     args = C.build_parser().parse_args(
-        ["--head-split", "--switch-weight", "1.0", "--switch-threshold", "0.5"]
+        ["--head-split", "--switch-weight", "1.0", "--switch-threshold", "0.5",
+         "--switch-pos-weight", "2.68", "--switch-focal-gamma", "2.0"]
     )
     assert args.head_split is True
     assert (args.switch_weight, args.switch_threshold) == (1.0, 0.5)
+    assert (args.switch_pos_weight, args.switch_focal_gamma) == (2.68, 2.0)
 
 
 def test_compute_metrics_copy_baseline_and_transition_buckets() -> None:

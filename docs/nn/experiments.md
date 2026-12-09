@@ -7,6 +7,66 @@
 > `docs/nn.progress.md` 附录。每节内容拆分时**未改写**（只更新了内部交叉引用）。
 ---
 
+## §261 S3′ 预注册 screening B（focal γ=2）：几乎无变化；两臂全 FAIL，预注册关闭（2026-12-09）
+
+job `4a4d76e9979788f8`（flat/unet/5折/2ep/seed 20261206/paddle leg，权重已回传 866,588B、
+`arch.head_split=true`）。
+
+| 读数 | B focal γ=2 | 第二发基线 | 预注册门 |
+|---|---:|---:|---:|
+| switch_exact | **0.0813** | 0.0698 | ≥0.60 ❌ |
+| act_exact_split − copy_exact | 0.724 − 0.728 = **−0.004** | −0.002 | ≥+0.05 ❌ |
+| bucket_fire_on detect / acc | 0.433 / 0.340 | 0.376 / 0.293 | ❌ / ❌ |
+| bucket_fire_off detect | 0.0028 | 0.0015 | ❌ |
+| bucket_hold_on detect | 0.0152 | 0.0099 | ❌ |
+
+闭环：胜率 0/70、**击杀 0.00**、探索格子 10、coverage **6.8%**、墙前开火 **0/7476**、掉命 0.46。
+门（coverage ≥10%、击杀 ≥4.0）全 FAIL。
+
+**三臂总对照（同一 35×2×6000 拍面板 / 决策间隔 12）**：
+
+| | 第二发 plain CE | A pos_weight=2.68 | B focal γ=2 |
+|---|---:|---:|---:|
+| 探索格子 | 1 | 3 | **10** |
+| coverage | 1.8% | 2.8% | **6.8%** |
+| 击杀 | **4.00** | 1.07 | **0.00** |
+| 墙前开火 | 3.5% | 2.6% | **0.0%** |
+
+**判**：三种 loss 形状各自把行为推向一端 —— plain CE = **站桩开火**（不动但打得中）；
+pos_weight = **乱切**（动一点、开火节奏被打乱，1 杀）；focal = **只走不打**（探索涨到 10 格但
+7,476 次墙前决策一次没开火、0 杀）。**没有任何一档同时拿到「会走 + 会开火」**，
+这不是阈值/权重能单独修的：switch 头只学到「切/不切」的统计偏好，没学到「在什么局面下该切」。
+⇒ 按预注册 `decisionRule` 两臂全 FAIL，**直接停**：不开 confirmation、不换阈值、
+不挑别的旋钮。下一步 S3′ III 必须另开预注册，把变量从 loss 形状换到
+**状态→决策的因果信号**（如把 `fire_off` / `hold_on` 这两个近乎零的桶单列成监督目标），
+任务侧不动（AGENTS §0.2）。
+
+## §260 S3′ 预注册 screening A（pos_weight=2.68）：检出拉起但切不准，闭环更差（2026-12-09）
+
+预注册 `plan/s3-prime-switch-supervision.prereg.v1.json` 的两臂 screening 第一臂。
+job `d5fb0ba708f07c60`（flat/unet/5折/2ep/seed 20261206/paddle leg，权重已回传
+866,588B、`arch.head_split=true`）。
+
+| 读数 | A pos_weight=2.68 | 第二发基线 | 预注册门 |
+|---|---:|---:|---:|
+| switch_exact | **0.3048** | 0.0698 | ≥0.60 ❌ |
+| act_exact_split / copy_exact | 0.597 / 0.728 | 0.726 / 0.728 | 差 ≥+5pp ❌（实为 −13pp） |
+| bucket_fire_on detect / acc | **0.829** / 0.533 | 0.376 / 0.293 | detect ✅ acc ❌ |
+| bucket_hold_off detect | **0.744** | 0.159 | ✅ |
+| bucket_fire_off detect | 0.283 | 0.0015 | ❌ |
+| bucket_hold_on detect | 0.527 | 0.0099 | ❌ |
+
+**闭环**（35×2×6000 拍、决策间隔 12、推理端 `--head-split` 解码已修）：
+胜率 0/70、击杀 **1.07**（基线 4.00）、探索格子 3（基线 1）、coverage **2.8%**（基线 1.8%）、
+掉命 0.54。**门 ≥10% / ≥10 格 / 击杀 ≥4.0 全 FAIL。**
+
+**判**：类平衡把「敢切」拉起来了（fire_on/hold_off detect 大幅上升），但**切得不准**
+（switch_exact 仅 0.305，四桶 acc 全 <0.6），闭环从「站桩开火 4 杀」退化成「乱切 1 杀」——
+正是 §256 里担心的「锁死翻成乱抖」。A 臂不进 confirmation。
+**附带修复**：`p1d_predict_server.py` 原先不认 head-split 权重（`action_head` 10 维 vs 9 维，
+`load_state_dict` 直接崩），现按 `arch.head_split` 构造并从请求 `prev_action` 取复制分支；
+`goal-floor` Predictor 记录上次动作随请求带上。
+
 ## §259 第二发 head-split 判决：switch 头未学会，仍等于零参数复制（2026-12-09）
 
 第二发 `8137c48f2bd286b0`（121 局 / 102,594 样本 / 5 折 / 2ep / cuda / torch 腿），

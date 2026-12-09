@@ -175,6 +175,8 @@ class Predictor {
   private buf = ''
   /** 预测间隔（拍）= plan §3.3.5 的最小重规划间隔 δ（默认 30；`--predict-every` 可改）。 */
   readonly every: number
+  /** 上一次下发的动作：head-split 权重的 switch 解码需要它（复制分支）。 */
+  private lastAction: [number, number, number] | null = null
 
   constructor(weights: string, every: number) {
     this.every = Math.max(1, every)
@@ -244,6 +246,7 @@ class Predictor {
       scalars: f32(encoder.scalars),
       ent: f32(encoder.entities),
       mask: u8(encoder.entityMask),
+      prev_action: this.lastAction ?? [0, 0, 0],
     }
     if (goal) {
       req.goal_type = goal.type
@@ -256,6 +259,7 @@ class Predictor {
       error?: string
     }
     if (out.error) throw new Error(`predictor: ${out.error}`)
+    this.lastAction = [out.action!.move, out.action!.fire, out.action!.hold]
     return out.action!
   }
 
