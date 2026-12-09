@@ -14376,3 +14376,23 @@ S1/S2 的既有读数（决策间隔 10 / K=1）与 K=12 面板**不可直接相
 **证据**：`plan/opening-bc-v1.prereg.v2.json` 的 `correction` 块；
 `tmp/open1200-honest/report.json`（6 epoch）、`tmp/opening-smoke8-out/report.json`（8 局 3 epoch）、
 `tmp/opening-stats2.py`（121 局按键率/段数/最长连按）。
+
+## §2026-12-09-opening-bc-v2-verdict-fail
+
+**裁定**：`plan/opening-bc-v1.prereg.v2.json` 的 job `b336761ac1111c74` **离线两条硬门 +
+闭环四条全 FAIL**，按 `decisionRule` **停**：开局专门逐拍 BC 也不够 ⇒ 转 S4 PPO
+（用现有权重暖启 + 密集 goal reward + 存活），**不得**再在 BC 上加数据/加 epoch/换锁存写法。
+任务侧不动（AGENTS §0.2）。
+
+1. 语料 121 局 × 前 1200 拍 = 145,163 样本；离线 `act_exact` 0.81–0.86 vs `copy_exact`
+   0.966–0.969（**−10…−16pp**）⇒ 逐拍 CE 在锁存语料上仍输给「复制上一拍」。
+2. 门项差一个数量级：`bucket_hold_on_acc` 0.079–0.101（门 0.60）、`sw_move_exact`
+   0.191–0.207（门 0.60）、`bucket_fire_on_acc` 五折**恰好 0.000**。
+3. 闭环更差：0/70 胜、击杀 0.53、**探索 1 格**、归一化 coverage 1.9%、墙前开火 0/1283、
+   卡住拍 3702 ⇒ 只是在出生点站到死（对比 S3′ 各臂 coverage 10 格）。
+4. 判读：瓶颈不是监督密度（§256）、不是开关结构（§262）、不是开局语料，而是
+   **自状态分布 + 起步/开火的因果信号**——只能 on-policy 拿。稳态离线 0.90 的 move 准确率
+   在自状态上完全兑现不了，这条再次钉死「离线准确率不能当能力判据」（§A.5 的反向版）。
+
+**证据**：`docs/nn/experiments.md §263`；`tmp/opening-bc-artifacts/{report.json,weights.json}`；
+`tmp/opening-bc-panel/policy.json`；`tmp/_temp-jobs/remote-jobs/b336761ac1111c74/result/result.json`。

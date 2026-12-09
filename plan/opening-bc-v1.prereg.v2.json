@@ -105,6 +105,38 @@
     "timeoutSec": 3600,
     "localSmoke": "8 局 × 1200 拍 × 2 折 × 3 epoch（tmp/opening-smoke8-out）：act_exact 0.5229/0.7065、copy 0.9698/0.9748、bucket_hold_on_acc 0.24–0.52 ⇒ 仅链路与量级验证，不作判决"
   },
+  "closure": {
+    "closedAt": "2026-12-09T23:59+08:00",
+    "runtime": "paddle / cuda / 610.3s / exit 0",
+    "samples": 145163,
+    "offline": {
+      "act_exact": [0.8614, 0.8124, 0.8417, 0.8193, 0.8141],
+      "copy_exact": [0.967, 0.9692, 0.9693, 0.9661, 0.9663],
+      "bucket_hold_on_acc": [0.0819, 0.0989, 0.0857, 0.1007, 0.0789],
+      "sw_move_exact": [0.1905, 0.1934, 0.1925, 0.2069, 0.2034],
+      "bucket_fire_on_acc": [0.0, 0.0, 0.0, 0.0, 0.0]
+    },
+    "closedLoop": {
+      "win": "0/70",
+      "lose": 53,
+      "timeout": 17,
+      "meanKills": 0.5286,
+      "coverageCells": 1,
+      "coverageRatioMean": 0.0192,
+      "escapedPocketRate": 0.0,
+      "fireWhenBlocked": "0/1283",
+      "stuckTicks": 3702,
+      "meanLivesLost": 1.01
+    },
+    "verdict": "FAIL",
+    "verdictReason": "离线两条硬门差一个数量级（hold_on 0.08–0.10 / sw_move 0.19–0.21）+ 闭环四条全败（探索 1 格、墙前开火 0/1283）⇒ 按 decisionRule 停，转 S4 PPO；不得再加数据/epoch/换锁存写法。",
+    "evidence": [
+      "docs/nn/experiments.md §263",
+      "DECISIONS.md §2026-12-09-opening-bc-v2-verdict-fail",
+      "tmp/opening-bc-artifacts/{report.json,report.md,weights.json}",
+      "tmp/opening-bc-panel/policy.json"
+    ]
+  },
   "caveats": [
     "本项目历史 DAgger 已判死刑（§57 人工成本 / §244 hold 被压到 0.5%）；本轮不是 DAgger，无真人逐态标注，只用人类开局录像做逐拍 BC。",
     "8 局 / 2 折 / 3 epoch 的本机冒烟（act_exact 0.52/0.71，hold_on 0.24–0.52）不是判决依据；门只在全量 121 局 × 5 折 × 6 ep 上算。",
