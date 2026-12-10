@@ -66,6 +66,13 @@
 > 墙前开火 0/1283 ⇒ 比 S3′ 各臂更差（只在出生点站桩）。**判**：开局专门逐拍 BC 也不够，
 > 瓶颈是自状态分布 + 起步/开火因果信号，只有 on-policy 能拿 ⇒ **转 S4 PPO**（权重可暖启），
 > 不再在 BC 上加数据/epoch。见 `DECISIONS §2026-12-09-opening-bc-v2-verdict-fail`。
+> **路线切换（2026-12-10，`plan/executor-first-curriculum.plan.md`）**：S4 暂停。先测目标层真实表现
+> （§264，同执行器同面板只换目标来源）：oracle 可达格 **88.2%/203 拍/6 死** vs P1d 预测
+> **77.9%/3,307 拍/61 死**，62% 目标被下次注入顶掉、slot1 完成仅 3.2% ⇒ **目标可达性不差，
+> 差在「内容 + 时序」，死亡是执行层的账**。新路线 = 执行器优先三阶段：Stage 0 三个前置缺口
+> （dodge 接入 / churn 口径 / 人类目标回放器）→ Stage 1 规则执行器对齐人类目标并产出**能力矩阵**
+> → Stage 2 规则当环境训**目标头 PPO**（执行器随机化）→ Stage 3 冻结目标头训 NN 执行层，
+> 主判「≥ 规则执行器」再谈超越人类。本文件的 S1/S5/S6 保留为其子任务，S3′/逐拍 BC 各变体不再复跑。
 > **放行规则**：P0 可开工；P1 需 P0 门绿；P2 需 P1 门绿；P3 低层 BC 探针可提前（2026-12-08 已发）；
 > **P3 全量 RL / P4 需 S2（goal-conditioned 低层）门绿 + 三件齐**（§5.3.7）。
 > **单一事实源**：本文件。评审逐条处置见附录 A，证据计算见附录 B，代码坐标见附录 D。
@@ -1474,7 +1481,7 @@ God 只保留评估锚点与目标候选生成两个用途（AGENTS §0.2）。
      loss 只在决策点上算 9 路 CE；**类权重先不加**（采样已把正例从 3.6% 抬到 25.7%，27:1 是逐拍语料时代的数）；③ `fire` 的时长问题只做**锚点加权**（按钮事件 + cooldown 边界，A.13），**样本一个不丢**；④ 目标 token 加**跨周期 age**（A.12；`remaining` 每周期重置 ⇒ 现无 aging）；⑤ **已实现（§257）**：必报 `copy_exact` 复制基线、`switch_exact`、四桶
     `bucket_{fire_on,fire_off,hold_on,hold_off}_{n,acc,detect}` + 闭环 + **实际发射数**，
     `act_exact` 只作参考。冒烟（2 局/1 epoch）switch 头塌成「永远复制」，全量仍塌 ⇒ 另开预注册；⑥ 执行层 `--fire-veto`（A.13：必挡 steel 首格；可选挡全空射线），默认关、必须报 on/off | CPU/云，1–2 天 | transition 四桶（起/停 fire、起/停 hold）≥60%；闭环 `fire>0` 且 `hold` 可退出；oracle completion 显著 >41.2%；墙前开火 >50% | S1 |
-| S4 | **PPO 暖启**：从 S2/S3 权重起，低层 PPO + 密集 goal reward + 存活；高层目标冻结（P1d 头）；35×2、6,000 拍、stream；走控制台/云 `--remote`，**本机不开 worker** | 云 GPU | 击杀/千拍 ≥2× BC、escape ≥80%、死亡 ≤0.5/局；过此才谈胜率门 | S2/S3、三件齐 |
+| S4 | ⏸ **暂停（2026-12-10 路线切换）**：原计划「从 S2/S3 权重起，低层 PPO + 密集 goal reward + 存活；高层目标冻结（P1d 头）」——冻结件只有 41% 完成 + 62% churn，训出来无处申诉（§264）。改由 `plan/executor-first-curriculum.plan.md` 的 Stage 3 承接：目标头先由 Stage 2 用规则执行器学出来，再冻结训执行层，主判「≥ 规则执行器」 | 云 GPU | 见新 plan §5 | 新 plan Stage 2 |
 | S5 | **多槽仲裁（C5/A3）**：低槽顺路预移动 + 事件重规划；用 oracle 2–3 目标集评估 | CPU，~1 天 | 集合 completion > 首目标 completion（同面板）；槽 1–3 完成 >0 | 无 |
 | S6 | **预测臂 payload 对齐**（§5.3.6）：SHOOT/HUNT 只传敌槽；PICKUP 传四向；DEFEND 传环上邻域格；FREEZE 格+top5 | CPU，~0.5 天 | 执行器不再读远格 `label_cell`；报告分科 completion | 无 |
 

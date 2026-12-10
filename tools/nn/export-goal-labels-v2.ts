@@ -41,6 +41,7 @@ import { restoreWorld } from '../../src/snapshot/WorldSerializer'
 import { isPassable } from '../../src/utils/grid-search'
 import { RING_CELLS } from '../../src/utils/base-ring'
 import { writeNpy } from '../../src/nn/npy'
+import { matchKeyOf } from '../../src/nn/goal-set'
 import type { Tank } from '../../src/types'
 import type { TileMap } from '../../src/game/TileMap'
 
@@ -83,6 +84,9 @@ interface Cell {
 
 interface EnemySnap extends Cell {
   id: number
+  /** G3：执行器 A1 身份锚（tier/bonus）——供 SHOOT/HUNT 标签打包 matchKey。 */
+  level: string
+  bonus: boolean
 }
 
 interface PowerUpSnap extends Cell {
@@ -111,6 +115,9 @@ interface SpawnEnemySnap {
   h: number
   speed: number
   dir: string
+  /** G3：执行器 A1 身份锚（tier/bonus）——与 `matchKeyOf` 同源，只在标签 meta 里用到。 */
+  level: string
+  bonus: boolean
 }
 
 interface BulletInfo {
@@ -277,7 +284,13 @@ function snapEnemies(world: World, player: Tank | null): EnemySnap[] {
   for (const t of world.tanks) {
     if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
     const c = cellOf(t.x, t.y, t.w, t.h)
-    out.push({ id: t.id, col: c.col, row: c.row })
+    out.push({
+      id: t.id,
+      col: c.col,
+      row: c.row,
+      level: t.aiState?.level ?? 'none',
+      bonus: !!t.bonus,
+    })
   }
   out.sort((a, b) => {
     const ax = (a.col + 0.5) * CELL - px
@@ -570,15 +583,33 @@ interface BulletTarget {
   cell: Cell
   /** 命中时=被命中敌人；未命中时=最近时刻的敌人；无敌人 null。 */
   enemyId: number | null
+  /** G3：`packMatchKey(tier, bonus, cell26)`（子弹出生时的敌人快照）；无敌人 null。 */
+  matchKey: number | null
 }
 
 /** 子弹目标：命中敌人 → 敌人格；未命中 → 飞行路径上离任意敌人最近的格；否则终点格。 */
 function bulletTarget(bi: BulletInfo, rs: RunState): BulletTarget {
+  // G3：用**该拍敌人快照**的 `(tier, bonus, 中心格 26)` 打包 matchKey（人类局真值）。
+  // 不用 targetEnemyId 当身份：重放/执行器进程的 genId 会漂移（plan §2-G3 断层 ②）。
+  const keyAt = (id: number | null, tick: number): number | null => {
+    if (id === null) return null
+    const e = rs.enemyTicks[tick]?.find((x) => x.id === id)
+    return e ? matchKeyOf(e.level, e.bonus, e.col, e.row) : null
+  }
   if (bi.hitEnemy)
-    return { cell: { col: bi.hitEnemy.col, row: bi.hitEnemy.row }, enemyId: bi.hitEnemyId }
+    return {
+      cell: { col: bi.hitEnemy.col, row: bi.hitEnemy.row },
+      enemyId: bi.hitEnemyId,
+      // 命中拍敌人已被移除时，往回调 1–2 拍（阵亡前最后一帧仍带着 tier/bonus）。
+      matchKey:
+        keyAt(bi.hitEnemyId, bi.endTick) ??
+        keyAt(bi.hitEnemyId, bi.endTick - 1) ??
+        keyAt(bi.hitEnemyId, bi.spawnTick),
+    }
   let best: Cell = { col: bi.endCell.col, row: bi.endCell.row }
   let bestD = Number.POSITIVE_INFINITY
   let bestEnemyId: number | null = null
+  let bestKey: number | null = null
   for (const rec of bi.cells) {
     const enemies = rs.enemyTicks[rec.tick]
     if (!enemies) continue
@@ -588,10 +619,11 @@ function bulletTarget(bi: BulletInfo, rs: RunState): BulletTarget {
         bestD = d
         best = { col: rec.cell.col, row: rec.cell.row }
         bestEnemyId = e.id
+        bestKey = matchKeyOf(e.level, e.bonus, e.col, e.row)
       }
     }
   }
-  return { cell: best, enemyId: bestEnemyId }
+  return { cell: best, enemyId: bestEnemyId, matchKey: bestKey }
 }
 
 function runGame(text: string, game: number): GameResult | null {
@@ -780,6 +812,8 @@ function runGame(text: string, game: number): GameResult | null {
             h: e.h,
             speed: e.speed,
             dir: e.dir,
+            level: e.aiState?.level ?? 'none',
+            bonus: !!e.bonus,
           })
         }
         bi = {
@@ -1064,7 +1098,7 @@ function runGame(text: string, game: number): GameResult | null {
           const tgt: BulletTarget | null = chosen
             ? bulletTarget(chosen, rs)
             : rs.playerCells[start]
-              ? { cell: rs.playerCells[start] as Cell, enemyId: null }
+              ? { cell: rs.playerCells[start] as Cell, enemyId: null, matchKey: null }
               : null
           if (!tgt) continue
           add(i, V2_TYPE.SHOOT, tgt.cell, {
@@ -1072,6 +1106,7 @@ function runGame(text: string, game: number): GameResult | null {
             len,
             hitEnemy: chosen ? chosen.hitEnemy !== null : false,
             targetEnemyId: tgt.enemyId ?? -1,
+            matchKey: tgt.matchKey ?? 0,
             spawnTick: chosen?.spawnTick ?? -1,
           })
           shootTickSet.add(i)
@@ -1106,6 +1141,7 @@ function runGame(text: string, game: number): GameResult | null {
         add(i, V2_TYPE.HUNT, tgt.cell, {
           hitEnemy: bi.hitEnemy !== null,
           targetEnemyId: tgt.enemyId ?? -1,
+          matchKey: tgt.matchKey ?? 0,
           spawnTick: bi.spawnTick,
           pre: true,
         })
@@ -1121,6 +1157,7 @@ function runGame(text: string, game: number): GameResult | null {
       add(i, V2_TYPE.HUNT, tgt.cell, {
         hitEnemy: bi.hitEnemy !== null,
         targetEnemyId: tgt.enemyId ?? -1,
+        matchKey: tgt.matchKey ?? 0,
         spawnTick: bi.spawnTick,
         wallShot: bi.wallShot,
         hold: i !== bi.spawnTick,
@@ -1139,11 +1176,13 @@ function runGame(text: string, game: number): GameResult | null {
   const bulletSpawnSorted = [...bullets.values()].map((b) => b.spawnTick).sort((a, b) => a - b)
   const bySpawn = new Map<number, BulletInfo>()
   for (const bi of bullets.values()) bySpawn.set(bi.spawnTick, bi)
-  const shotClass = (bi: BulletInfo): { type: number; target: Cell } | null => {
-    if (bi.wallBreak && bi.wallCell) return { type: V2_TYPE.CARVE, target: bi.wallCell }
+  const shotClass = (bi: BulletInfo): { type: number; target: Cell; matchKey: number } | null => {
+    if (bi.wallBreak && bi.wallCell)
+      return { type: V2_TYPE.CARVE, target: bi.wallCell, matchKey: 0 }
+    const tgt = bulletTarget(bi, rs)
     if (shootTickSet.has(bi.spawnTick))
-      return { type: V2_TYPE.SHOOT, target: bulletTarget(bi, rs).cell }
-    return { type: V2_TYPE.HUNT, target: bulletTarget(bi, rs).cell }
+      return { type: V2_TYPE.SHOOT, target: tgt.cell, matchKey: tgt.matchKey ?? 0 }
+    return { type: V2_TYPE.HUNT, target: tgt.cell, matchKey: tgt.matchKey ?? 0 }
   }
   const nextSpawnAfter = (t: number): number => {
     let lo = 0
@@ -1171,7 +1210,7 @@ function runGame(text: string, game: number): GameResult | null {
         if (cls) {
           for (let i = hs; i <= he; i++) {
             if (!rs.playerCells[i]) continue
-            add(i, cls.type, cls.target, { nextShot: true })
+            add(i, cls.type, cls.target, { nextShot: true, matchKey: cls.matchKey })
             noBulletHoldTicks++
           }
         }
@@ -1197,7 +1236,7 @@ function runGame(text: string, game: number): GameResult | null {
         const tgt: BulletTarget | null = firstBi
           ? bulletTarget(firstBi, rs)
           : rs.playerCells[first]
-            ? { cell: rs.playerCells[first] as Cell, enemyId: null }
+            ? { cell: rs.playerCells[first] as Cell, enemyId: null, matchKey: null }
             : null
         if (tgt) {
           for (let i = hs; i < first; i++) {
@@ -1205,6 +1244,7 @@ function runGame(text: string, game: number): GameResult | null {
             add(i, V2_TYPE.SHOOT, tgt.cell, {
               preSpawn: true,
               targetEnemyId: tgt.enemyId ?? -1,
+              matchKey: tgt.matchKey ?? 0,
               spawnTick: firstBi?.spawnTick ?? -1,
             })
             shootPreSpawnTicks++

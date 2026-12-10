@@ -15,7 +15,7 @@ import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 import { CELL, GRID } from '../../src/constants'
-import type { StageData, Tank } from '../../src/types'
+import type { Bullet, StageData, Tank } from '../../src/types'
 import {
   GoalController,
   GOAL_DEFEND,
@@ -102,6 +102,16 @@ describe('goal-controller v1', () => {
     const b = run(makeWorld(), goals, 300, { replanEvery: 10 })
     expect(a.trace).toEqual(b.trace)
     expect(a.trace.some((x) => x.dir !== null)).toBe(true) // 真的走了，不是空跑
+  })
+
+  it('⑤ 下一步被敌车占住 ⇒ 原地开火清路（不顶着干等）', () => {
+    const world = makeWorld()
+    placeEnemy(world, 5, 20) // 玩家在 (3,20)，右移一步的 2×2 足迹 = cols 4..5 / rows 20..21
+    const goals = [{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(20, 20) }]
+    const { trace } = run(world, goals, 40)
+    expect(trace.some((x) => x.fire)).toBe(true)
+    // 不硬顶：开火期间不要求它穿过敌车（敌车血量/冷却不在本测范围）
+    expect(trace.every((x) => x.col <= 3 || x.fire)).toBe(true)
   })
 
   it('② canonical 优先级：DEFEND 压过 NAVIGATE，且弹槽后切下一个', () => {
@@ -271,14 +281,45 @@ describe('goal-controller v1', () => {
     expect(controller.activeGoalCell).not.toEqual(before)
   })
 
-  it('②e A1 目标被消灭 ⇒ targetGone 作废（不是匹配失败）', () => {
+  it('②g2 A1 时间放宽：排在后面的同型目标隔几十拍才轮到，仍能重锚（不判 invalid）', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    const first = placeEnemy(world, 14, 4)
+    const second = placeEnemy(world, 4, 20)
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    // 两个 HUNT 同类型 ⇒ 稳定排序保持注入序：first 先执行，second 的 matchKey 会一直放到「过期」。
+    controller.setGoals([huntGoal(first), huntGoal(second)])
+    sim.tick()
+    controller.endFrame()
+    // second 在 60 拍里挪开 5 格（远超固定 ±2 窗口，但在「速度上界」内）。
+    for (let i = 0; i < 60; i++) {
+      second.x += i % 12 === 0 ? CELL : 0
+      sim.tick()
+      controller.endFrame()
+    }
+    first.alive = false // first 被清掉 ⇒ 轮到 second
+    first.hp = 0
+    for (let i = 0; i < 4; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const s = controller.stats
+    expect(s.invalid).toBe(0) // 旧版固定 ±2 ⇒ 这里必然 3 拍失配
+    expect(controller.activeGoal?.type).toBe(GOAL_HUNT)
+    expect(controller.activeGoalCell).not.toBeNull()
+  })
+
+  it('②e A1 目标被消灭 ⇒ SHOOT 记 targetGone；HUNT 记完成（击杀即完成）', () => {
     const world = makeWorld()
     world.enemiesTotal = 999
     world.enemiesRemaining = 999
     const enemy = placeEnemy(world, 14, 4)
     const controller = new GoalController(world, { replanEvery: 10 })
     const sim = new Simulation(world, controller)
-    controller.setGoals([huntGoal(enemy)])
+    // SHOOT：目标在命中前消失 ⇒ 不是完成，是 targetGone
+    controller.setGoals([shootGoal(enemy)])
     sim.tick()
     controller.endFrame()
     enemy.alive = false // 目标消失：重锚找不到 ⇒ 3 拍后 valid=0
@@ -288,9 +329,50 @@ describe('goal-controller v1', () => {
     }
     const s = controller.stats
     expect(s.targetGone).toBe(1)
+    expect(s.completed).toBe(0)
     expect(s.invalid).toBe(0) // 敌人没了 ≠ 认不出
     expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
     expect(controller.activeGoal).toBe(null)
+
+    // HUNT：击杀就是完成（2026-12-10 口径），不是 targetGone。
+    const world2 = makeWorld()
+    world2.enemiesTotal = 999
+    world2.enemiesRemaining = 999
+    const e2 = placeEnemy(world2, 14, 4)
+    const c2 = new GoalController(world2, { replanEvery: 10 })
+    const sim2 = new Simulation(world2, c2)
+    c2.setGoals([huntGoal(e2)])
+    sim2.tick()
+    c2.endFrame()
+    e2.hp = 0
+    e2.alive = false
+    sim2.tick()
+    c2.endFrame()
+    expect(c2.stats.completed).toBe(1)
+    expect(c2.stats.targetGone).toBe(0)
+  })
+
+  it('②e2 HUNT 一枪不死不弹槽：命中 ≠ 完成，敌方仍在 ⇒ 继续打', () => {
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    world.player!.lastFire = -9999
+    world.player!.x = 10 * CELL
+    world.player!.y = 6 * CELL
+    world.player!.dir = 'down'
+    const enemy = placeEnemy(world, 10, 10, 'basic', 'down')
+    const controller = new GoalController(world, { replanEvery: 10 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([huntGoal(enemy)])
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.shots).toBeGreaterThanOrEqual(1)
+    enemy.hp -= 1 // 命中但没死（basic 有 2 HP）
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.hits).toBe(1)
+    expect(controller.stats.completed).toBe(0)
+    expect(controller.activeGoal?.type).toBe(GOAL_HUNT)
   })
 
   it('②f A1 敌人尚在但 matchKey 不匹配 ⇒ valid=0（真失配桶）', () => {
@@ -338,7 +420,7 @@ describe('goal-controller v1', () => {
     expect((world.player!.x / CELL) | 0).toBe(3) // 没有追到敌人格
   })
 
-  it('②i HUNT：背击站位 ⇒ 开火但目标保留；命中后才完成', () => {
+  it('②i HUNT：背击站位 ⇒ 开火但目标保留；击杀后才完成', () => {
     const world = makeWorld()
     world.enemiesTotal = 999
     world.enemiesRemaining = 999
@@ -356,10 +438,10 @@ describe('goal-controller v1', () => {
     expect(controller.stats.shots).toBe(1)
     expect(controller.stats.completed).toBe(0)
     expect(controller.activeGoal?.type).toBe(GOAL_HUNT)
-    enemy.hp -= 1
+    enemy.hp = 0
+    enemy.alive = false
     sim.tick()
     controller.endFrame()
-    expect(controller.stats.hits).toBe(1)
     expect(controller.stats.completed).toBe(1)
     expect(controller.activeGoal).toBe(null)
   })
@@ -381,6 +463,85 @@ describe('goal-controller v1', () => {
     // 背击站位在 (10,7)，距玩家 8 格 ⇒ 不为它等待，先打当前侧击。
     expect(controller.stats.shots).toBe(1)
     expect(controller.stats.completed).toBe(0)
+  })
+
+  /** G1 敌弹夹具：玩家上方 `dyCells` 格、同列、向下逼近（dodge-l0 只读几何）。 */
+  function enemyBulletAbove(world: World, dyCells: number): void {
+    const p = world.player!
+    world.bullets.push({
+      id: 9001,
+      x: p.x + p.w / 2 - 3,
+      y: p.y + p.h / 2 - 3 + dyCells * CELL,
+      w: 6,
+      h: 6,
+      dir: 'down',
+      speed: 4,
+      alive: true,
+      isPlayer: false,
+      allegiance: 'enemy',
+    } as unknown as Bullet)
+  }
+
+  it('④a G1 dodge：弹道内改判横移（perp）并计数', () => {
+    const world = makeWorld()
+    const controller = new GoalController(world, { replanEvery: 30 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(3, 14) }])
+    // 先沿路走 15 拍：转向冷却（hard 200ms ≈ 12 拍）过期后横移才会被引擎接受。
+    for (let i = 0; i < 15; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    enemyBulletAbove(world, -3)
+    sim.tick()
+    controller.endFrame()
+    const d = controller.getMoveDirection()
+    expect(d === 'left' || d === 'right').toBe(true)
+    // 测试末尾的 getMoveDirection() 本身会再刷新一拍（世界已前进），所以只下限断言。
+    expect(controller.stats.dodges).toBeGreaterThanOrEqual(1)
+    expect(controller.stats.dodgePerp).toBe(controller.stats.dodges)
+  })
+
+  it('④b G1 转向冷却内不强转：只允许引擎本拍会执行的方向', () => {
+    const world = makeWorld()
+    const p = world.player!
+    world.rules = { ...world.rules, turnCooldownMs: 200 }
+    p.dir = 'up'
+    p.prevMoveDir = 'up'
+    p.lastTurnMs = 0 // 本拍仍在冷却窗口内
+    enemyBulletAbove(world, -3)
+    const controller = new GoalController(world, { replanEvery: 30 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(3, 14) }])
+    sim.tick()
+    controller.endFrame()
+    // 横移/后退都要转向，冷却内会被引擎整条回退 ⇒ 不覆盖，只沿已接受方向走（或停车）。
+    expect(controller.stats.dodges).toBe(0)
+    const d = controller.getMoveDirection()
+    expect(d === 'up' || d === null).toBe(true)
+  })
+
+  it('④c G1 路径消费：偏离上一格不丢步，立即重规划', () => {
+    const world = makeWorld()
+    const p = world.player!
+    // 放在格中（不在边界）：否则首拍前移 1px 就会跨格，断言依赖亚像素位置。
+    p.y = 20 * CELL + 8
+    const controller = new GoalController(world, { replanEvery: 30 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(10, 10) }])
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.replans).toBe(1)
+    // 2026-12-10 站位选择：路径终点可能是「覆盖目标格」的 4 个左上角之一（不一定是目标格本身），
+    // 所以只钉「偏离后步数 +1」这个契约，不再钉曼哈顿绝对值。
+    const steps = controller.plannedSteps
+    expect(steps).toBeGreaterThan(0)
+    // 模拟 dodge / 冰面滑移把坦克横向挪一格（不经过路径首步）。
+    p.x -= CELL
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.replans).toBe(2) // 偏离 ⇒ 立即重算
+    expect(controller.plannedSteps).toBe(steps + 1) // 从 (2,20) 重新出发，不是旧路径少一步
   })
 
   it('④ 源码不依赖 God 链（无 ai/god、无 GodAIInput）', () => {

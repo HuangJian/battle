@@ -119,7 +119,11 @@ export class GoalController implements InputLike {
 
 ## 4. v1 明确不做（写下来防止被当成 bug）
 
-- 躲弹（L0 安全层）：需要弹道预测 + 侧移代价，v2 再加；v1 的中间死亡数会因此偏高，读数时区分。
+> **2026-12-10 更新（Stage 0 G1/G4）**：`dodge-l0` 已接进 controller（默认开，`--no-dodge` 为配对零点），
+> 受击主判改 `hitsPer1kAliveTicks`；x121×2k 读数与 kill-switch 结论见
+> `DECISIONS §2026-12-10-executor-first-stage0-g1-g4`。下条旧表述保留为当时坐标。
+
+- ~~躲弹（L0 安全层）：需要弹道预测 + 侧移代价，v2 再加；v1 的中间死亡数会因此偏高，读数时区分。~~
 - 低槽顺路预移动、事件触发重选（基地受击/冰冻）：v1 只做「槽内最近敌」的静态解析。
   （**entity 重锚已在 2026-12-08 落地**，见 §3b；v1 原文的「不做」已过时。）
 - 道具释放（guard/frenzy/rewind）：`wasItemPressed()` 恒 false。
@@ -130,7 +134,7 @@ export class GoalController implements InputLike {
 |---|---|---|
 | goal completion | 已到达目标格 / 拾取成功 / **命中（SHOOT/HUNT 现阶段）** / 目标消失（被吃/被打死） | 主判，oracle ≥80%、预测 ≥60%（**空间目标 PICKUP/DEFEND**；SHOOT/HUNT 命中即完成，击杀另计） |
 | unreachable rate | A* 判不可达的次数 / 决策数 | <10% |
-| transit deaths | 途中玩家死亡次数（v1 无躲弹，作参照） | 只记录 |
+| transit deaths | 途中玩家死亡次数（`--no-dodge` 关闭躲弹时的参照） | 只记录 |
 | ticks-to-goal | 目标出现到完成/失效的拍数 | 只记录 |
 | C8 容差包络 | 污染后仍到达**原正确格**的比例 | 偏 1 格 ≥70%？当前 41.2%，**未达**（见 §5 下方） |
 

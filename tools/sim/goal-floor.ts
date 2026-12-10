@@ -32,6 +32,14 @@ import { isPassable } from '../../src/utils/grid-search'
 import { ObsEncoder } from '../../src/nn/obs-encoder'
 import { GOAL_SLOTS, matchKeyOf } from '../../src/nn/goal-set'
 import { PolicyV6Input } from '../../src/nn/policy-v6-input'
+import {
+  createHitMeter,
+  consumeHitEvents,
+  hitsPer1kAliveTicks,
+  meterAliveTick,
+  mergeHitMeters,
+  type HitMeter,
+} from './hit-meter'
 
 import type { Tank } from '../../src/types'
 import { join as pathJoin } from 'node:path'
@@ -157,6 +165,11 @@ interface EpisodeResult {
   /** 本次 episode 注入过的不同目标格数（≤2 视为模型退化，completion 不可解读）。 */
   predUniqueCells?: number | null
   predict?: PredictReport
+  /** G4：受击计量（跨复活累计；`hitsPer1k` = 每千存活拍受击率）。 */
+  hitsTaken: number
+  damageTaken: number
+  aliveTicks: number
+  hitsPer1k: number
 }
 
 function argNum(argv: string[], flag: string, dflt: number): number {
@@ -586,6 +599,8 @@ async function runEpisode(
   }
   // A/B 开关：`--no-a1` 关掉实体重锚（目标格冻结在注入时那一刻 = 旧行为）。
   const noA1 = process.argv.includes('--no-a1')
+  // G1 配对零点：`--no-dodge` 关掉保命层（Stage 0 探针的「无 dodge」臂）。
+  const noDodge = process.argv.includes('--no-dodge')
   // **C8 复合误差诊断**：对 oracle 目标做可控污染，主判仍是「到达原正确格」。
   //   shift  偏格：目标格向右移 N 格（越界则向左）
   //   type   换类：目标类型换成 --c8-arg（1=DEFEND / 4=CARVE）
@@ -595,7 +610,11 @@ async function runEpisode(
   // 目标持久化 TTL（0 = 旧行为）；只在预测臂有意义。
   const goalTtl = Math.max(0, Math.floor(argNum(process.argv.slice(2), '--goal-ttl', 0)))
   const goalTtlTail = process.argv.includes('--goal-ttl-tail')
-  const controller = new GoalController(world, { replanEvery: 10000, a1: !noA1 })
+  const controller = new GoalController(world, {
+    replanEvery: 30,
+    a1: !noA1,
+    dodge: !noDodge,
+  })
   const sim = new Simulation(world, controller)
   const baseType = pickupGoals ? GOAL_PICKUP : GOAL_NAVIGATE
   /** 原正确的目标集（oracle）；C8 只污染注入副本，主判仍用它。 */
@@ -755,10 +774,13 @@ async function runEpisode(
   const gc = goalCell % N
   const gr = (goalCell / N) | 0
   let reason: EpisodeResult['reason'] = 'timeout'
+  const meter: HitMeter = createHitMeter()
   let t = 0
   for (; t < ticks; t++) {
+    meterAliveTick(world, meter)
     sim.tick()
     controller.endFrame()
+    consumeHitEvents(world, meter)
     // 首目标按「目标」归因：被重注入顶掉后，它的敌人后来被命中/击杀仍算首目标命中。
     if (firstGoalEnemyId !== null && !firstGoalHit) {
       const e = world.allTanks.find((tk) => tk.id === firstGoalEnemyId)
@@ -984,6 +1006,10 @@ async function runEpisode(
     predUniqueCells: predictReport ? predictReport.uniqueCells.length : null,
     predDistMean: predDists.length ? predDists.reduce((a, b) => a + b, 0) / predDists.length : null,
     predict: predictReport ?? undefined,
+    hitsTaken: meter.hitsTaken,
+    damageTaken: meter.damageTaken,
+    aliveTicks: meter.aliveTicks,
+    hitsPer1k: hitsPer1kAliveTicks(meter),
   }
 }
 
@@ -2040,6 +2066,12 @@ async function main(): Promise<void> {
         // plan §5.3：goal completion = 已到达目标格 / 拾取成功 / **目标消失（被打死）**。
         // targetGone 单列在弹槽桶里（不变式用），但完成率必须把它算进去。
         const killed = predSum((p) => p.targetGone)
+        // G2 三口径：判门主体 = completion_incl_kill（分母含顶掉）。
+        //   completion_of_closed = (完成+击杀)/已结算（也含顶掉，诊断）；
+        //   completion_excl_churn = 分母去顶掉（**只报不判**——延长 TTL 就能刷高）。
+        const superseded = predSum((p) => p.superseded)
+        const unreachable = predSum((p) => p.unreachable)
+        const exclChurnBase = newGoals - superseded
         // 已结算 = 完成 + 不可达 + 超时 + 被顶掉（pending 不算，局终未结算单列）。
         const closed = predSum(
           (p) => p.completed + p.unreachable + p.expired + p.invalid + p.targetGone + p.superseded,
@@ -2068,6 +2100,9 @@ async function main(): Promise<void> {
           completionRate: newGoals > 0 ? completed / newGoals : 0,
           completionInclKillRate: newGoals > 0 ? (completed + killed) / newGoals : 0,
           completionOfClosed: closed > 0 ? (completed + killed) / closed : 0,
+          completionExclChurn: exclChurnBase > 0 ? (completed + killed) / exclChurnBase : 0,
+          churnRate: newGoals > 0 ? superseded / newGoals : 0,
+          unreachableRate: newGoals > 0 ? unreachable / newGoals : 0,
           avgSetSize: injections > 0 ? injected / injections : 0,
           multiInjectionRate: injections > 0 ? multi / injections : 0,
           firstGoalCompletionRate: completion,
@@ -2116,6 +2151,17 @@ async function main(): Promise<void> {
     results.map((r) => r.predUniqueCells ?? 0),
     marginMean,
   )
+  // G4：受击主判（池化 = Σhits / Σ存活拍；另报按局均值，防长局权重过大）。
+  const hitPooled = mergeHitMeters(
+    results.map((r) => ({
+      hitsTaken: r.hitsTaken,
+      damageTaken: r.damageTaken,
+      aliveTicks: r.aliveTicks,
+    })),
+  )
+  const hitMeanPerEpisode = results.length
+    ? results.reduce((a, r) => a + r.hitsPer1k, 0) / results.length
+    : 0
   const report = {
     generatedAt: new Date().toISOString(),
     panel: {
@@ -2133,6 +2179,7 @@ async function main(): Promise<void> {
       c8: c8Spec(argv)?.kind ?? null,
       c8Arg: c8Spec(argv)?.arg ?? 0,
       a1: !argv.includes('--no-a1'),
+      dodge: !argv.includes('--no-dodge'),
     },
     episodes: attempted,
     skippedStages: skipped,
@@ -2149,6 +2196,13 @@ async function main(): Promise<void> {
     ticksToDone: {
       mean: ticksToDone.length ? ticksToDone.reduce((a, b) => a + b, 0) / ticksToDone.length : null,
       max: ticksToDone.length ? Math.max(...ticksToDone) : null,
+    },
+    hits: {
+      hitsPer1kPooled: hitsPer1kAliveTicks(hitPooled),
+      hitsPer1kMeanPerEpisode: hitMeanPerEpisode,
+      hitsTaken: hitPooled.hitsTaken,
+      damageTaken: hitPooled.damageTaken,
+      aliveTicks: hitPooled.aliveTicks,
     },
     predict: predAgg,
     degeneracy: {
@@ -2175,6 +2229,7 @@ async function main(): Promise<void> {
     `- 结局分布：${JSON.stringify(byReason)}`,
     `- 中途至少掉一条命：${deaths} 局；控制器判不可达：${unreachableEpisodes} 局`,
     `- 完成局到达拍数：均值 ${report.ticksToDone.mean ?? '—'} / 最慢 ${report.ticksToDone.max ?? '—'}`,
+    `- **受击（G4）：hitsPer1kAliveTicks = ${report.hits.hitsPer1kPooled.toFixed(2)}**（池化：${report.hits.hitsTaken} 次受击 / ${report.hits.aliveTicks} 存活拍；按局均值 ${report.hits.hitsPer1kMeanPerEpisode.toFixed(2)}）· damageTaken ${report.hits.damageTaken}`,
     ...(predictor
       ? [
           ...(allOod
@@ -2210,7 +2265,9 @@ async function main(): Promise<void> {
               .map(([k, n]) => `${k} ${n}`)
               .join(' · ') || '—'
           }`,
-          `- **集合内 goal completion（含击杀）：${(predAgg.completionInclKillRate * 100).toFixed(1)}%**（到达 ${predAgg.completed} + 击杀 ${predAgg.killed} / ${predAgg.newGoals}，口径=新目标）；只看已结算 ${(predAgg.completionOfClosed * 100).toFixed(1)}%`,
+          `- **completion_incl_kill（判门主体）：${(predAgg.completionInclKillRate * 100).toFixed(1)}%**（到达 ${predAgg.completed} + 击杀 ${predAgg.killed} / ${predAgg.newGoals}，分母含顶掉）`,
+          `- completion_of_closed（诊断）：${(predAgg.completionOfClosed * 100).toFixed(1)}% · completion_excl_churn（**只报不判**：分母去顶掉）：${(predAgg.completionExclChurn * 100).toFixed(1)}%`,
+          `- 顶掉率：${(predAgg.churnRate * 100).toFixed(1)}%（${predAgg.superseded}/${predAgg.newGoals}）· 不可达率：${(predAgg.unreachableRate * 100).toFixed(1)}%（${predAgg.unreachable}/${predAgg.newGoals}）`,
           `- 到达口径（不含击杀）：${(predAgg.completionRate * 100).toFixed(1)}%（${predAgg.completed}/${predAgg.newGoals}）`,
           `- 弹槽拆分：完成 ${predAgg.completed} / 不可达 ${predAgg.unreachable} / 超时 ${predAgg.expired} / A1失效 ${predAgg.invalid} / 目标已消灭 ${predAgg.targetGone} / 被下次注入顶掉 ${predAgg.superseded} / 局终未结算 ${predAgg.pending}`,
           `- **命中 ${predAgg.hits} 次 / 击杀 ${predAgg.targetGone} 次**（现阶段 SHOOT/HUNT 以命中为完成，不要求击杀）`,
@@ -2226,7 +2283,7 @@ async function main(): Promise<void> {
         ]
       : []),
     '',
-    '> v1 无躲弹层（见 `docs/nn/p2-executor.md §4`），死亡数偏高是预期；主判只看 completion。',
+    '> 躲弹层（dodge-l0）默认开启，A/B 用 `--no-dodge`（G1 配对零点）；死亡数偏高是预期，主判只看 completion。',
   ].join('\n')
   writeFileSync(join(outDir, 'floor.md'), md, 'utf8')
   console.log(md)

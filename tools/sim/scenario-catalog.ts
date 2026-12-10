@@ -1,0 +1,768 @@
+/**
+ * scenario-catalog.ts — 把人类录像拆成「单目标场景」快照目录（用户 2026-12-10 口径）。
+ *
+ * 五类场景，各按人类实际完成的事件切段；每段存一拍世界快照（含 RNG），执行器从该拍接管：
+ *   · pickup   ：道具进入玩家 K 格（3/5/7/10）→ 人类拾取；成功 = 该道具消失；
+ *   · hunt     ：最后 N 个敌人（1/2/3，全部已刷出）→ 人类清场；成功 = N 个目标全死；
+ *   · shoot    ：人类子弹命中敌人前 T 拍（12/30/90）；成功 = 新开火的弹命中同一条敌人；
+ *   · navigate ：人类纯走位（整段不开火）抵达目标格；成功 = 2×2 足迹覆盖；
+ *   · carve    ：人类连续开墙 M 块（1/3/6）；成功 = 这些格不再有砖。
+ *
+ * 两遍扫描：① 只记候选（起点拍 / 预算 / 目标），② 重放到起点拍克隆世界并写档。
+ * 快照按 `<out>/<class>/<tier>/<id>.json.gz` 分类。
+ *
+ * 用法：
+ *   bun tools/sim/scenario-catalog.ts --replays nn-demo/human-classic35-hard-x121.ndjson \
+ *     --labels tmp/goal-labels-v2-x121 --ticks 2000 --out tmp/scenarios-x121 --cap 400
+ */
+import { mkdirSync, readFileSync, readdirSync, unlinkSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CELL } from '../../src/constants'
+import { Simulation } from '../../src/game/Simulation'
+import type { World } from '../../src/game/World'
+import { withFrozenIdCounterForDiagnostics } from '../../src/game/ids'
+import { ReplayInput } from '../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../src/replay/file'
+import { unpackFrames } from '../../src/replay/pack'
+import { cloneWorld } from '../../src/snapshot/WorldSerializer'
+import type { WorldSnapshot } from '../../src/snapshot/types'
+import {
+  GOAL_CARVE,
+  GOAL_HUNT,
+  GOAL_SHOOT,
+  GOAL_NAVIGATE,
+  GOAL_PICKUP,
+} from '../../src/nn/goal-controller'
+import { entityGoal, goalSignature, mapCell26ToVertex, V2 } from './goal-human-map'
+import { emptyGameLabels, ingestLabelsFile, setupWorld, type GameInput } from './goal-human-floor'
+import type { GameLabels } from './goal-human-map'
+import {
+  SCENARIO_CLASSES,
+  SCENARIO_VERSION,
+  aliveEnemies,
+  cell25Of,
+  cell26Of,
+  footprint,
+  scenarioPath,
+  writeScenario,
+  type ScenarioClass,
+  type ScenarioFile,
+  type ScenarioGoal,
+  type ScenarioMeta,
+  type ScenarioSuccess,
+} from './scenario-common'
+
+const GRID = 26
+const MAX_BUDGET = 1500
+/** shoot 场景在「T + 弹道飞行」之外多给的余量（拍）：执行器可能先微调位置再开火。 */
+const SHOOT_MARGIN = 10
+
+// ------------------------------------------------------------------ args
+
+interface Args {
+  replays: string
+  labels: string
+  out: string
+  ticks: number
+  cap: number
+  games: number
+  classes: Set<ScenarioClass> | null
+  fresh: boolean
+  quiet: boolean
+}
+
+function num(argv: string[], flag: string, dflt: number): number {
+  const i = argv.indexOf(flag)
+  if (i < 0) return dflt
+  const v = Number(argv[i + 1])
+  return Number.isFinite(v) && v >= 0 ? v : dflt
+}
+
+function parseArgs(argv: string[]): Args {
+  const classesRaw = argv.includes('--classes') ? argv[argv.indexOf('--classes') + 1]! : ''
+  return {
+    replays: argv.find((a) => a.endsWith('.ndjson')) ?? 'nn-demo/human-classic35-hard-x121.ndjson',
+    labels: argv.includes('--labels')
+      ? argv[argv.indexOf('--labels') + 1]!
+      : 'tmp/goal-labels-v2-x121',
+    out: argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/scenarios',
+    ticks: Math.floor(num(argv, '--ticks', 2000)),
+    cap: Math.floor(num(argv, '--cap', 400)),
+    games: Math.floor(num(argv, '--games', 0)),
+    classes:
+      classesRaw.trim().length > 0
+        ? new Set(
+            classesRaw
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s): s is ScenarioClass =>
+                (SCENARIO_CLASSES as readonly string[]).includes(s),
+              ),
+          )
+        : null,
+    quiet: argv.includes('--quiet'),
+    fresh: argv.includes('--fresh'),
+  }
+}
+
+function loadGames(path: string, limit: number): GameInput[] {
+  const raw = readFileSync(path, 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0)
+  const out: GameInput[] = []
+  for (let g = 0; g < raw.length; g++) {
+    if (limit > 0 && out.length >= limit) break
+    const parsed = parseReplayFile(raw[g]!)
+    if ('error' in parsed) throw new Error(`replay ${g}: ${parsed.error}`)
+    const snap = parsed.replay.initialSnapshot
+    out.push({
+      game: g,
+      stage: snap.stageIndex ?? parsed.replay.metadata?.stage ?? 0,
+      replay: parsed.replay,
+      lines: raw[g]!,
+    })
+  }
+  return out
+}
+
+// ------------------------------------------------------------------ pass 1: candidates
+
+interface Candidate {
+  cls: ScenarioClass
+  tier: string
+  game: number
+  stage: number
+  startTick: number
+  endTick: number
+  budget: number
+  powerUpId?: number
+  enemyId?: number
+  enemyIds?: number[]
+  cell26s?: number[]
+  distance?: number
+  note?: string
+}
+
+function tierForPickup(d: number): string {
+  return d <= 3 ? 'k03' : d <= 5 ? 'k05' : d <= 7 ? 'k07' : 'k10'
+}
+
+function tierForHunt(n: number): string {
+  return `n0${n}`
+}
+
+function tierForShoot(t: number): string {
+  return `t${String(t).padStart(3, '0')}`
+}
+
+function tierForNav(d: number): string {
+  return d <= 8 ? 'd-near' : d <= 16 ? 'd-mid' : 'd-far'
+}
+
+function tierForCarve(m: number): string {
+  return m >= 6 ? 'm06' : m >= 3 ? 'm03' : 'm01'
+}
+
+/** 人类逐拍世界扫描：只记候选，不克隆。 */
+function collectCandidates(
+  game: GameInput,
+  glMask: Uint8Array,
+  glCells: Uint16Array,
+  maxTicks: number,
+): Candidate[] {
+  const world = setupWorld(game.replay)
+  const input = new ReplayInput(game.replay.frames)
+  const sim = new Simulation(world, input)
+  sim.input2 = input.input2 ?? null
+  const out: Candidate[] = []
+  /** 人类子弹 id → 开火拍（`bullet_fired` 事件）。shoot 场景要按**开火拍**回退，不能按命中拍。 */
+  const bulletFireTick = new Map<number, number>()
+  /** 逐拍玩家在场（死亡/复活间隙 = 0）。执行器接管的前提；不在场的片段一律不产场景。 */
+  const aliveAt = new Uint8Array(Math.max(1, maxTicks))
+
+  interface PickTrack {
+    tick: number
+    cell: number
+    dist: number
+    lastCell: number
+  }
+  const pickTrack = new Map<number, PickTrack>()
+  interface Hit {
+    tick: number
+    enemyId: number
+    bulletId: number
+  }
+  const hits: Hit[] = []
+  let huntStart: number | null = null
+  let huntIds: number[] | null = null
+  let huntTier = ''
+  let nav: { start: number; cell26: number; fired: boolean; dist: number } | null = null
+  let carve: { start: number; cells: Set<number>; end: number } | null = null
+  let lastTick = 0
+
+  const playerCell26 = (): number => {
+    const p = world.player
+    return p ? cell26Of(p.x, p.y, p.w, p.h) : -1
+  }
+
+  for (let t = 0; t < maxTicks; t++) {
+    sim.tick()
+    input.advance()
+    const p = world.player
+    const pc26 = playerCell26()
+    if (t < aliveAt.length) aliveAt[t] = p && p.alive ? 1 : 0
+
+    for (const ev of world.consumeEvents()) {
+      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) bulletFireTick.set(ev.bullet.id, t)
+      else if (
+        ev.type === 'enemy_hit' &&
+        ev.bulletId !== undefined &&
+        bulletFireTick.has(ev.bulletId)
+      ) {
+        if (hits.length < 8000) hits.push({ tick: t, enemyId: ev.targetId, bulletId: ev.bulletId })
+      }
+    }
+
+    // --- pickup：道具首次进入 K 格，到消失（且玩家在附近）为一个完成片段
+    const live = new Set<number>()
+    for (const pu of world.powerUps) {
+      if (!pu.alive) continue
+      live.add(pu.id)
+      const c = cell26Of(pu.x, pu.y, pu.w, pu.h)
+      const rec = pickTrack.get(pu.id)
+      const d =
+        pc26 >= 0
+          ? Math.abs((c % GRID) - (pc26 % GRID)) + Math.abs(((c / GRID) | 0) - ((pc26 / GRID) | 0))
+          : 99
+      if (!rec) {
+        if (d <= 10) pickTrack.set(pu.id, { tick: t, cell: c, dist: d, lastCell: c })
+      } else {
+        rec.lastCell = c
+      }
+    }
+    for (const [id, rec] of pickTrack) {
+      if (live.has(id)) continue
+      pickTrack.delete(id)
+      if (t - rec.tick < 12) continue
+      const near =
+        pc26 >= 0 &&
+        Math.abs((rec.lastCell % GRID) - (pc26 % GRID)) +
+          Math.abs(((rec.lastCell / GRID) | 0) - ((pc26 / GRID) | 0)) <=
+          2
+      if (!near) continue // 过期消失，不是人类拾取
+      out.push({
+        cls: 'pickup',
+        tier: tierForPickup(rec.dist),
+        game: game.game,
+        stage: game.stage,
+        startTick: rec.tick,
+        endTick: t,
+        budget: Math.min(MAX_BUDGET, t - rec.tick),
+        powerUpId: id,
+        distance: rec.dist,
+      })
+    }
+
+    // --- hunt：全部敌人已刷出、只剩 N 个，到清场
+    const spawnedAll = world.enemiesSpawned >= world.enemiesTotal && world.spawnQueue.length === 0
+    const alive = aliveEnemies(world)
+    if (spawnedAll && huntStart === null && alive.length >= 1 && alive.length <= 3) {
+      huntStart = t
+      huntIds = alive.map((e) => e.id)
+      huntTier = tierForHunt(alive.length)
+    }
+    if (huntStart !== null && alive.length === 0) {
+      const budget = t - huntStart
+      if (budget >= 24 && huntIds) {
+        out.push({
+          cls: 'hunt',
+          tier: huntTier,
+          game: game.game,
+          stage: game.stage,
+          startTick: huntStart,
+          endTick: t,
+          budget: Math.min(MAX_BUDGET, budget),
+          enemyIds: huntIds,
+        })
+      }
+      huntStart = null
+      huntIds = null
+    }
+
+    // --- navigate：标签连续 NAVIGATE、整段不开火、最后确实到达
+    const hasNav = (glMask[t]! & (1 << V2.NAVIGATE)) !== 0
+    if (hasNav && !nav) {
+      const c = glCells[t * 8 + V2.NAVIGATE] ?? 0
+      const dist =
+        pc26 >= 0
+          ? Math.abs((c % GRID) - (pc26 % GRID)) + Math.abs(((c / GRID) | 0) - ((pc26 / GRID) | 0))
+          : 99
+      nav = { start: t, cell26: c, fired: input.isFiring(), dist }
+    } else if (hasNav && nav) {
+      nav.fired ||= input.isFiring()
+    }
+    if (nav && !hasNav) {
+      const v = mapCell26ToVertex(world.tileMap, nav.cell26 % GRID, (nav.cell26 / GRID) | 0)
+      const ok = v >= 0 && p !== undefined && p !== null && footprint(v, p.x, p.y)
+      const budget = t - nav.start
+      if (!nav.fired && ok && budget >= 10) {
+        out.push({
+          cls: 'navigate',
+          tier: tierForNav(nav.dist),
+          game: game.game,
+          stage: game.stage,
+          startTick: nav.start,
+          endTick: t,
+          budget: Math.min(MAX_BUDGET, budget),
+          cell26s: [nav.cell26],
+          distance: nav.dist,
+        })
+      }
+      nav = null
+    }
+
+    // --- carve：标签连续 CARVE 的墙格集合
+    const hasCarve = (glMask[t]! & (1 << V2.CARVE)) !== 0
+    lastTick = t
+    if (hasCarve) {
+      const c = glCells[t * 8 + V2.CARVE] ?? 0
+      if (!carve) carve = { start: t, cells: new Set([c]), end: t }
+      else {
+        carve.cells.add(c)
+        carve.end = t
+      }
+    } else if (carve) {
+      const cells = [...carve.cells]
+      const budget = carve.end - carve.start
+      let cleared = 0
+      for (const c of cells) {
+        const v = mapCell26ToVertex(world.tileMap, c % GRID, (c / GRID) | 0)
+        if (v < 0) continue
+        if (world.tileMap.grid[(v / 25) | 0]![v % 25] !== 'brick') cleared += 1
+      }
+      if (budget >= 8 && cleared >= 1) {
+        out.push({
+          cls: 'carve',
+          tier: tierForCarve(cleared),
+          game: game.game,
+          stage: game.stage,
+          startTick: carve.start,
+          endTick: carve.end,
+          budget: Math.min(MAX_BUDGET, budget),
+          cell26s: cells,
+        })
+      }
+      carve = null
+    }
+    if (world.state !== 'playing' || input.isFinished) break
+  }
+
+  // 收尾：标签跑到录像末尾仍开着的走位/开墙片段，用最后一拍结算。
+  if (nav) {
+    const v = mapCell26ToVertex(world.tileMap, nav.cell26 % GRID, (nav.cell26 / GRID) | 0)
+    const p = world.player
+    const budget = lastTick - nav.start
+    if (!nav.fired && v >= 0 && p && footprint(v, p.x, p.y) && budget >= 10) {
+      out.push({
+        cls: 'navigate',
+        tier: tierForNav(nav.dist),
+        game: game.game,
+        stage: game.stage,
+        startTick: nav.start,
+        endTick: lastTick,
+        budget: Math.min(MAX_BUDGET, budget),
+        cell26s: [nav.cell26],
+        distance: nav.dist,
+      })
+    }
+  }
+  if (carve) {
+    const cells = [...carve.cells]
+    const budget = lastTick - carve.start
+    let cleared = 0
+    for (const c of cells) {
+      const v = mapCell26ToVertex(world.tileMap, c % GRID, (c / GRID) | 0)
+      if (v < 0) continue
+      if (world.tileMap.grid[(v / 25) | 0]![v % 25] !== 'brick') cleared += 1
+    }
+    if (budget >= 8 && cleared >= 1) {
+      out.push({
+        cls: 'carve',
+        tier: tierForCarve(cleared),
+        game: game.game,
+        stage: game.stage,
+        startTick: carve.start,
+        endTick: lastTick,
+        budget: Math.min(MAX_BUDGET, budget),
+        cell26s: cells,
+      })
+    }
+  }
+
+  // --- shoot：按**人类开火拍**回退 T 拍，预算 = T + 弹道飞行拍数 + 余量
+  //
+  // 旧版按「命中拍 − T」切，实测结构性不可能完成：人类命中前 T 拍的坦克还在开火冷却里
+  // （`nextFireInterval` ≈ 800ms ≈ 49 拍，远大于 T=12），执行器在预算内**一枪都发不出**
+  // （x121·12k：t012 失败局 150/170 是 fired=0）。改为回到开火拍前 T 拍：那时冷却刚好
+  // 走完，执行器有同样的开火机会，判据「新弹命中同一敌人」才有意义。
+  for (const h of hits) {
+    const fireTick = bulletFireTick.get(h.bulletId)
+    if (fireTick === undefined) continue
+    const travel = h.tick - fireTick
+    if (travel <= 0) continue
+    for (const T of [12, 30, 90]) {
+      const start = fireTick - T
+      if (start < 0) continue
+      out.push({
+        cls: 'shoot',
+        tier: tierForShoot(T),
+        game: game.game,
+        stage: game.stage,
+        startTick: start,
+        endTick: h.tick,
+        budget: T + travel + SHOOT_MARGIN,
+        enemyId: h.enemyId,
+        note: `pre-roll ${T} + travel ${travel}`,
+      })
+    }
+  }
+
+  // 同 (cls, start, target) 去重；起点拍玩家必须在场（否则执行器接管时没有坦克）。
+  const seen = new Set<string>()
+  return out.filter((c) => {
+    if (!aliveAt[c.startTick]) return false
+    const key = `${c.cls}:${c.startTick}:${c.powerUpId ?? c.enemyId ?? (c.cell26s ?? []).join('.')}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** 每 (class,tier) 等步长抽样到 cap 条（跨局均匀）。 */
+function capCandidates(all: Candidate[], cap: number): Candidate[] {
+  const by = new Map<string, Candidate[]>()
+  for (const c of all) {
+    const k = `${c.cls}/${c.tier}`
+    const list = by.get(k)
+    if (list) list.push(c)
+    else by.set(k, [c])
+  }
+  const out: Candidate[] = []
+  for (const list of by.values()) {
+    list.sort((a, b) => a.game - b.game || a.startTick - b.startTick)
+    if (list.length <= cap) {
+      out.push(...list)
+      continue
+    }
+    const step = list.length / cap
+    for (let i = 0; i < cap; i++) out.push(list[Math.floor(i * step)]!)
+  }
+  return out
+}
+
+// ------------------------------------------------------------------ pass 2: snapshot + goals
+
+function buildAndWrite(
+  root: string,
+  c: Candidate,
+  world: World,
+  snap: WorldSnapshot,
+  humanPath: number[],
+): string | null {
+  const goals: ScenarioGoal[] = []
+  let success: ScenarioSuccess | null = null
+  let tier = c.tier
+  let note: string | undefined
+
+  if (c.cls === 'pickup') {
+    const pu = world.powerUps.find((p) => p.id === c.powerUpId && p.alive)
+    if (!pu) return null
+    const v = mapCell26ToVertex(
+      world.tileMap,
+      Math.floor((pu.x + pu.w / 2) / CELL) % GRID,
+      Math.floor((pu.y + pu.h / 2) / CELL),
+    )
+    if (v < 0) return null
+    goals.push({ type: GOAL_PICKUP, targetKind: 1, cell: v })
+    success = { kind: 'pickup', powerUpId: pu.id }
+    note = `dist ${c.distance ?? '?'} cells`
+  } else if (c.cls === 'shoot') {
+    const e = world.allTanks.find((t) => t.id === c.enemyId && t.alive)
+    if (!e) return null
+    goals.push(entityGoal(world, e, GOAL_SHOOT))
+    success = { kind: 'enemy_hit', enemyId: e.id }
+    // 快照里的在飞玩家弹会白送命中：清掉，逼执行器自己开火。
+    snap.bullets = snap.bullets.filter((b) => !b.isPlayer)
+    note = c.note ?? `pre-roll ${c.budget}`
+  } else if (c.cls === 'hunt') {
+    const alive = aliveEnemies(world).filter((e) => (c.enemyIds ?? []).includes(e.id))
+    if (alive.length === 0) return null
+    // 近的先打（entityGoal.slot 就是按到玩家距离排的槽位）：同类型目标按注入序执行。
+    const huntGoals = alive.map((e) => entityGoal(world, e, GOAL_HUNT))
+    huntGoals.sort((a, b) => (a.slot ?? 9) - (b.slot ?? 9))
+    for (const g of huntGoals) goals.push(g)
+    success = { kind: 'clear', enemyIds: alive.map((e) => e.id) }
+    if (alive.length !== (c.enemyIds ?? []).length) tier = tierForHunt(alive.length)
+    note = `${alive.length} enemies left`
+  } else if (c.cls === 'navigate') {
+    const cell26 = (c.cell26s ?? [])[0]
+    if (cell26 === undefined) return null
+    const v = mapCell26ToVertex(world.tileMap, cell26 % GRID, (cell26 / GRID) | 0)
+    if (v < 0) return null
+    goals.push({ type: GOAL_NAVIGATE, targetKind: 1, cell: v })
+    success = { kind: 'cell', cell: v }
+  } else {
+    const cells: number[] = []
+    for (const cell26 of c.cell26s ?? []) {
+      const col = cell26 % GRID
+      const row = (cell26 / GRID) | 0
+      const v = mapCell26ToVertex(world.tileMap, col, row)
+      if (v < 0) continue
+      if (world.tileMap.grid[(v / 25) | 0]![v % 25] !== 'brick') continue // 这格本来就没砖
+      if (!cells.includes(v)) cells.push(v)
+    }
+    if (cells.length === 0) return null
+    // 顺序 = 从玩家起点出发的**贪心最近链**（≤6 面墙，近似 TSP）。
+    // 旧版只按「到起点的距离」单点排序：凿完第 1 面墙后，第 2 面常在反方向 ⇒ 预算全花在路上
+    // （x121·12k 的 m03/m06 失败局里 19/25 是「只剩 1 面墙没凿」）。
+    const pc = world.player
+      ? cell25Of(world.player.x, world.player.y, world.player.w, world.player.h)
+      : 0
+    let cx = pc % 25
+    let cy = (pc / 25) | 0
+    const ordered: number[] = []
+    const pool = cells.slice()
+    while (pool.length > 0) {
+      let bi = 0
+      let bd = Infinity
+      for (let i = 0; i < pool.length; i++) {
+        const v = pool[i]!
+        const d = Math.abs((v % 25) - cx) + Math.abs(((v / 25) | 0) - cy)
+        if (d < bd) {
+          bd = d
+          bi = i
+        }
+      }
+      const next = pool.splice(bi, 1)[0]!
+      ordered.push(next)
+      cx = next % 25
+      cy = (next / 25) | 0
+    }
+    for (const v of ordered) goals.push({ type: GOAL_CARVE, targetKind: 1, cell: v })
+    success = { kind: 'carve', cells: ordered }
+    tier = tierForCarve(cells.length)
+    note = `${cells.length} walls`
+  }
+
+  const goalKey = goalSignature(goals)
+  const id = `${c.cls}-g${c.game}-t${c.startTick}-${goalKey.replace(/[^\w.-]/g, '_')}`.slice(0, 180)
+  const meta: ScenarioMeta = {
+    id,
+    cls: c.cls,
+    tier,
+    game: c.game,
+    stage: c.stage,
+    startTick: c.startTick,
+    budget: c.budget,
+    humanEndTick: c.endTick,
+    goals,
+    success: success!,
+    humanPath,
+    ...(note ? { note } : {}),
+  }
+  const file: ScenarioFile = { version: SCENARIO_VERSION, meta, world: snap }
+  writeScenario(root, file)
+  return scenarioPath(root, meta)
+}
+
+function runPass2(
+  root: string,
+  games: GameInput[],
+  picked: Candidate[],
+  maxTicks: number,
+  quiet: boolean,
+): number {
+  const byGame = new Map<number, Candidate[]>()
+  for (const c of picked) {
+    const list = byGame.get(c.game)
+    if (list) list.push(c)
+    else byGame.set(c.game, [c])
+  }
+  let written = 0
+  for (const game of games) {
+    const cs = byGame.get(game.game)
+    if (!cs || cs.length === 0) continue
+    // 同一局在两遍扫描里必须拿到同一串 id（genId 是进程级单调计数器）。
+    // 只用于诊断克隆：实体在函数结束时全部丢弃，冻结/回滚是安全的。
+    written += withFrozenIdCounterForDiagnostics(() =>
+      runPass2Game(root, game, cs, maxTicks, quiet),
+    )
+  }
+  return written
+}
+
+function runPass2Game(
+  root: string,
+  game: GameInput,
+  cs: Candidate[],
+  maxTicks: number,
+  quiet: boolean,
+): number {
+  let written = 0
+  {
+    const want = new Map<number, Candidate[]>()
+    for (const c of cs) {
+      const list = want.get(c.startTick)
+      if (list) list.push(c)
+      else want.set(c.startTick, [c])
+    }
+    const world = setupWorld(game.replay)
+    const input = new ReplayInput(game.replay.frames)
+    const sim = new Simulation(world, input)
+    sim.input2 = input.input2 ?? null
+    const cells25: number[] = []
+    const aliveTick: number[] = []
+    let maxStart = 0
+    // 人类轨迹要覆盖到**最后一个片段的结束拍**；旧版只跑到 maxStart，后面全是 `-1`
+    // （快照 startTick 到完成之间的人工轨迹整段丢失 ⇒ 没法对照「人类怎么走」）。
+    let maxEnd = 0
+    for (const c of cs) {
+      maxStart = Math.max(maxStart, c.startTick)
+      maxEnd = Math.max(maxEnd, Math.min(c.endTick, c.startTick + c.budget))
+    }
+    const until = Math.min(Math.max(maxStart, maxEnd), maxTicks - 1)
+    for (let t = 0; t <= until; t++) {
+      sim.tick()
+      input.advance()
+      world.consumeEvents()
+      const p = world.player
+      cells25.push(p ? cell25Of(p.x, p.y, p.w, p.h) : -1)
+      aliveTick.push(p && p.alive ? 1 : 0)
+      const list = want.get(t)
+      if (!list) continue
+      for (const c of list) {
+        if (!aliveTick[t]) continue // 快照拍玩家不在场（死亡/复活间隙）⇒ 执行器无从接管
+        const snap = cloneWorld(world)
+        // 人类轨迹：起点到完成，每 4 拍一个格
+        const end = Math.min(c.endTick, t + c.budget)
+        const path: number[] = []
+        for (let k = t; k <= end; k += 4) path.push(cells25[k] ?? -1)
+        const p2 = buildAndWrite(root, c, world, snap, path)
+        if (p2) written += 1
+      }
+    }
+    if (!quiet)
+      console.log(`[pass2] game ${game.game}: ${cs.length} candidates -> ${written} written`)
+  }
+  return written
+}
+
+// ------------------------------------------------------------------ main
+
+function main(): void {
+  const args = parseArgs(process.argv.slice(2))
+  mkdirSync(args.out, { recursive: true })
+  if (args.fresh) {
+    // 只删本工具自己的产物（`*.json.gz`），不碰目录里的 README/manifest 之外的任何东西；
+    // 带 `--classes` 时只清这些 class 的子目录（分班重生成不动别的档）。
+    let removed = 0
+    const rec = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name)
+        const st = statSync(p)
+        if (st.isDirectory()) rec(p)
+        else if (name.endsWith('.json.gz')) {
+          unlinkSync(p)
+          removed += 1
+        }
+      }
+    }
+    for (const name of readdirSync(args.out)) {
+      const p = join(args.out, name)
+      if (!statSync(p).isDirectory()) continue
+      if (args.classes && !args.classes.has(name as ScenarioClass)) continue
+      rec(p)
+    }
+    if (!args.quiet)
+      console.log(`[fresh] removed ${removed} stale scenario files under ${args.out}`)
+  }
+  const games = loadGames(args.replays, args.games)
+  const glFull = new Map<number, GameLabels>()
+  for (const g of games) {
+    const frames = unpackFrames(g.replay.frames)?.p1.length ?? 0
+    const n = Math.max(1, Math.min(args.ticks, Math.max(frames, 1)))
+    glFull.set(g.game, emptyGameLabels(n))
+  }
+  ingestLabelsFile(join(args.labels, 'labels.ndjson'), glFull)
+
+  const all: Candidate[] = []
+  for (const g of games) {
+    const gl = glFull.get(g.game)!
+    const maxTicks = Math.min(args.ticks, gl.ticks)
+    const cs = withFrozenIdCounterForDiagnostics(() =>
+      collectCandidates(g, gl.mask, gl.cells, maxTicks),
+    )
+    for (const c of cs) if (!args.classes || args.classes.has(c.cls)) all.push(c)
+  }
+  const picked = capCandidates(all, args.cap)
+  mkdirSync(args.out, { recursive: true })
+  const written = runPass2(args.out, games, picked, args.ticks, args.quiet)
+
+  // manifest：按磁盘上的实际文件清点（多次分 class 跑进同一目录也能得到全量账）。
+  const counts: Record<string, Record<string, number>> = {}
+  for (const cls of readdirSync(args.out)) {
+    const clsDir = join(args.out, cls)
+    let tiers: string[] = []
+    try {
+      tiers = readdirSync(clsDir)
+    } catch {
+      continue
+    }
+    for (const tier of tiers) {
+      let n = 0
+      try {
+        n = readdirSync(join(clsDir, tier)).filter((f) => f.endsWith('.json.gz')).length
+      } catch {
+        continue
+      }
+      if (n === 0) continue
+      const t = counts[cls] ?? (counts[cls] = {})
+      t[tier] = n
+    }
+  }
+  const manifest = {
+    version: SCENARIO_VERSION,
+    generatedAt: new Date().toISOString(),
+    source: {
+      replays: args.replays,
+      labels: args.labels,
+      games: games.length,
+      ticks: args.ticks,
+      cap: args.cap,
+      classes: args.classes ? [...args.classes] : SCENARIO_CLASSES,
+    },
+    candidates: all.length,
+    sampled: picked.length,
+    written,
+    counts,
+  }
+  writeFileSync(join(args.out, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8')
+  const lines = [
+    '# 场景目录',
+    '',
+    `来源：${args.replays} · ${games.length} 局 × ≤${args.ticks} 拍`,
+    '',
+    '| class | tier | n |',
+    '|---|---|---:|',
+  ]
+  for (const cls of SCENARIO_CLASSES) {
+    const byTier = counts[cls]
+    if (!byTier) continue
+    for (const [tier, n] of Object.entries(byTier).sort()) lines.push(`| ${cls} | ${tier} | ${n} |`)
+  }
+  lines.push('', `候选 ${all.length} 条，抽样 ${picked.length} 条，写档 ${written} 个。`)
+  writeFileSync(join(args.out, 'README.md'), lines.join('\n'), 'utf8')
+  console.log(lines.join('\n'))
+}
+
+main()

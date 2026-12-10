@@ -40,6 +40,16 @@ export interface DodgeDecision {
   reason: string
 }
 
+/** G1：执行器接入时的可选约束。 */
+export interface DodgeOptions {
+  /**
+   * 方向过滤：只参评「引擎本拍真的会执行」的方向。执行器用它避开转向冷却
+   * （`SimulationCombat.applyTurnCooldown`）：冷却窗口内强行转向会被整条回退并
+   * `moving=false`（= 把坦克钉在弹道中央），比不覆盖更糟。缺省 = 全允许。
+   */
+  allowed?: (dir: Direction) => boolean
+}
+
 const NO_DODGE: DodgeDecision = { triggered: false, dir: null, reason: '' }
 
 const CANDIDATE_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
@@ -78,7 +88,11 @@ function laneScore(bullets: World['bullets'], cx: number, cy: number): number {
  * 只当最优方向严格优于采样动作时才覆盖——保底层只兜底，不做转向教学
  * （覆盖率纪律 §3.5①：覆盖率应低且可辩护）。
  */
-export function dodgeL0(world: World, sampledDir: Direction | null): DodgeDecision {
+export function dodgeL0(
+  world: World,
+  sampledDir: Direction | null,
+  opts?: DodgeOptions,
+): DodgeDecision {
   const p = world.player
   if (!p || !p.alive) return NO_DODGE
   const pcx = p.x + p.w / 2
@@ -121,6 +135,7 @@ export function dodgeL0(world: World, sampledDir: Direction | null): DodgeDecisi
   let bestScore = sampledScore
   for (let i = 0; i < CANDIDATE_DIRS.length; i++) {
     const dir = CANDIDATE_DIRS[i]
+    if (opts?.allowed && !opts.allowed(dir)) continue
     if (!canStep(world, p, dir, true)) continue
     const dst = stepCenter(p, dir)
     const score = laneScore(bullets, dst.x, dst.y)

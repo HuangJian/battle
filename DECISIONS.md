@@ -14396,3 +14396,497 @@ S1/S2 的既有读数（决策间隔 10 / K=1）与 K=12 面板**不可直接相
 
 **证据**：`docs/nn/experiments.md §263`；`tmp/opening-bc-artifacts/{report.json,weights.json}`；
 `tmp/opening-bc-panel/policy.json`；`tmp/_temp-jobs/remote-jobs/b336761ac1111c74/result/result.json`。
+
+## §2026-12-10-executor-first-curriculum（用户裁定：暂停 S4，改「执行器优先」三阶段）
+
+**裁定**：暂停 `spatial-goal-set-policy` 的 S4（执行层 PPO on 冻结 P1d 头），改走
+`plan/executor-first-curriculum.plan.md`（v1 待审查）：
+
+0. **前置缺口**：① `dodge-l0` 接进 `GoalController`（现在**零调用**，61/68 死的直接原因）；
+   ② 集合完成口径去 churn（顶掉单列，现 62% 目标被下次注入顶掉）；③ 人类目标回放器
+   （121 局 tick 级 goal 标签 → 决策点目标流 + 失配判定）。
+1. **Stage 1（规则，零训练）**：规则执行器在人类拆出的目标上对齐人类，产出**能力矩阵**
+   `{goal_type × stage_archetype} → completion / mean_time / survival / failure_class`。
+2. **Stage 2（PPO）**：规则执行器当环境训**目标头**（semi-MDP 承诺步 + `export-goal-rollout.ts`），
+   rollout 在「规则 / 加噪规则 / 早期 NN（6:3:1）」上随机化，防过拟合执行器怪癖。
+3. **Stage 3**：冻结 Stage 2 的目标头训 NN 执行层，主判 **≥ 规则执行器**（完成率/time-to-goal/
+   死亡 ≤0.5/局），过此才谈超越人类（人类只报数，不进 DoD，AGENTS §0.2）。
+
+**理由**（`docs/nn/experiments.md §264`，68 局 35×2×1×6000 带敌，同执行器只换目标来源）：
+oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 死 61**；不可达 6.2–10.7%；
+62% 目标被顶掉；slot0 完成 9.9% / slot1 **3.2%** / slot2 0。⇒ **目标可达性不差（−10pp），
+差在「内容 + 时序」；死亡 61/68 是执行层的账**。故：单目标执行可规则化，长局存活与多目标整合不可；
+选择层当前**不可测**（churn 污染 + token 无代价/紧迫特征）。
+
+**被否决**：① 继续 S4（冻结 41% 头训执行，等于把 41% 天花板焊死）；
+② 直接开目标层 PPO 而不先修执行器与口径（奖励会被规则怪癖 hack，读数不可归因）；
+③ 再跑逐拍 BC / DAgger / head-split 变体（§263 已判死）。
+
+**证据**：`plan/executor-first-curriculum.plan.md`、`docs/nn/experiments.md §264`、
+`tmp/goal-{oracle-real,layer-real,layer-pe12,layer-pe120}/floor.json`。
+
+## §2026-12-10-executor-first-params（用户拍板 Q1–Q4；AI 定 Q5）
+
+**裁定**（接 `§2026-12-10-executor-first-curriculum`）：
+
+| # | 问题 | 决定 |
+|---|---|---|
+| Q1 | Stage 2 目标承诺步 | **事件触发**（goal_done / goal_invalid / powerup_spawn / player_hit / base_threat / idle_timeout=60）；加事件走新预注册 |
+| Q2 | Stage 2 是否动执行器 | **全冻结**，只做观测噪声/动作抖动；不引入改变能力上限的变体 |
+| Q3 | Stage 1「接近人类」门槛 | **完成率 ≥80% · 耗时 ≤1.5×人类 · 被击中数 ≤1.5×人类**；失配率只报不判 |
+| Q4 | Stage 3 用 God-AI 轨迹 | **完全不用**（无蒸馏、无数据增广、无奖励塑形） |
+| Q5 | dodge 覆盖记账 | AI 定（AGENTS §6.2）：**视为环境动态**——策略只对覆盖前动作负责，采样记 `dodgeOverride=1`，不丢样本、不做重要性修正 |
+
+**派生硬前置（G4 受击计量）**：Q3 的“被击中数”**当前不存在**——`Tank.hitCount` 是渲染装饰
+（`SimulationCombat.ts:653` `Math.min(...,4)` 封顶），真实伤害走事件总线
+（`player_hit` / `player_damage{damage}`）。必须在 Stage 0 增：面板侧计 `hitsTaken`/`damageTaken`
+（跨复活累计），人类侧用 `tickHashes` 校验的确定性重放数同一指标。Stage 0 由 1–2 天改 **2–3 天**。
+
+**风险记录**：Q2 全冻结 ⇒ 目标头过拟合规则执行器的不迁移风险上升（原计划用 6:3:1 执行器随机化缓解，
+现改为纯噪声扰动）。缓解押在 Stage 3 主判「NN 执行层 ≥ 规则执行层」——回退即停，不进 P4。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v1.1 §10；`src/game/SimulationCombat.ts:648-653`；
+`src/types.ts:311-317`。
+
+## §2026-12-10-executor-first-review-v2（ink 评审处置：接受 17 条，修正 3 处口径，不采纳 1 条）
+
+**裁定**：`plan/executor-first-curriculum.plan.md` 升 v2，按 `plan/executor-first.review-ink.md` 逐条处置
+（追踪表见该 plan §12）。**接受** 全部 P0-1/P0-2/P0-3/P0-4、P1-1–P1-6、P2-1–P2-6 与两处事实纠错；
+**修正** 我 v1 的三处口径；**不采纳** 评审的 Q5（dodge 记账 F3 方案）。
+
+1. **修正 1（S2 41% 的表述）**：41.2%/38.2% 是 goal_cond 低层在 **oracle 目标**下的地板读数，
+   不是「冻结 P1d 头训执行」的实验。论点（冻结件太糙 ⇒ 无处申诉）不变，来源改回 §250 原口径。
+2. **修正 2（G2 不是缺口）**：`goal-floor.ts:2028–2075` 已有 `completionOfClosed`（分母含 superseded），
+   且单列顶掉数 ⇒ G2 改「双口径并报 + 顶掉率上限」，**不得只报宽松版**（§264 的 pe=120 已证明
+   「减少顶掉 ⇒ 完成率涨 18pp 而能力不变」是幻觉放大器）。
+3. **修正 3（G1 归因）**：61/68 死不能直接归因「不会躲弹」——oracle 流（中性目标）只死 6，
+   P1d 流死 61 ⇒「无 dodge」与「目标按在火线上」是**共同必要条件、效应量未测**。
+   故 G1 改为「接入 + 双流探针（只量）」，**门阈值后置进预注册**（D1）。
+4. **口径统一**：`死亡 ≤0.5/局` **全部降级**——Stage 1 不作门（用户 Q3 已换成「被击中 ≤1.5×人类」），
+   Stage 2/3 改**同 (stage,seed) 配对差 + LCB**；§11.1 删「路线作废」，路线生死线只留 §11.2/§11.3。
+   已知死亡读数只有 0.94（纯规则）/ 0.90（P1d 流）/ 0.09（oracle 流），0.5 在未测区间。
+5. **Stage 2 拆 2a/2b**：核实「现成采集器」不成立——`export-goal-rollout.ts` 驱动的是旧
+   `GoalExecutor` + 9 维 `GOAL_INJECT`（不是 `GoalController`）；`MODE_PROFILES["goal"]` 是
+   `enabled=False/paddle_supported=False`；`worker/ppo/goal.py` 只是 676 路热图头；
+   `goal_paddle.py` 与 `src/nn/goal-policy.ts` 均不存在；`export-rl-rollout.ts` 零 goal token。
+   ⇒ 2a（基建 3–6 天）+ 2b（训练 3–5 天）分开立项，**2a 未完成不开 2b**。
+6. **D3 的 §0.3 豁免（记录并加护栏）**：允许 Stage 2 先 torch 单腿 **screening**，
+   但 **screening 不算交付**；Paddle 双生 + 逐字节 parity + GPU 双卡是 2a 收尾硬项，
+   **不得滑到 Stage 3 之后**；腿间差按上游实测预留（同 seed 可差 ~3pp）。
+7. **奖励与随机化**：删除「目标完成小额」（上游 §3.5 明文不进回报，且事件奖励已重复计账）；
+   6:3:1 的「早期 NN」在 Stage 2 时点不存在 ⇒ 改 **7:3（规则:加噪规则）**，Stage 3 出 ckpt 后补一轮。
+8. **统计与采样**：判据面板 **35×4（n≥140）**、按局量一律配对差 + LCB；G3 目标流改
+   **签名变化点 ∪ K=12 补洞**（不用 12 拍均匀网格）；`time-to-goal` 分母改 **BFS 路径拍数**。
+9. **不采纳 Q5（F3）**：`dodge-l0` 是 `(状态, 采样动作)` 的确定性函数 ⇒ 把 dodge 当环境动力学时，
+   策略梯度对采样动作仍无偏，不需要重要性修正；F3「落盘 executed 动作 + 采集 logp」在确定性
+   安全层下会让 `π_old(a')` 在覆盖点趋 0、ratio 爆炸。头注的「污染 ratio」警告针对旧接线
+   （God-AI 的 `_lastBranch==='dodge'`，执行动作来自另一条策略）。对冲：报告 `dodgeOverride` 率，
+   >10% 再评估把覆盖步 mask 出 policy loss。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v2（§0/§2/§3/§4.1/§10/§12）；
+`plan/executor-first.review-ink.md`；代码核实点：`tools/sim/export-goal-rollout.ts:37-47`、
+`nn-training/biz/course_modes.py:309-316`、`nn-training/worker/ppo/`（无 goal_paddle.py）、
+`tools/sim/goal-floor.ts:2028-2075`、`src/nn/goal-controller.ts:45-70`（无 GOAL_FREEZE）。
+
+## §2026-12-10-d3-exemption-revoked（用户撤销 torch 单腿 screening）
+
+**裁定**：`§2026-12-10-executor-first-review-v2` 第 6 条（torch 单腿 screening 豁免）**撤销**。
+Stage 2a 一律按 AGENTS §0.3 双框架交付：torch + Paddle 双生 + 逐字节 parity + GPU 双卡 +
+`corpus_fmt='replay'`，缺一不算完成；**不得**以「先出读数」为由先跑单腿。
+
+**理由**：单腿跑出来的读数在本仓有先例（`docs/nn/experiments.md §249`：同配置 CPU 两遍可逐字节一致，
+但 torch/paddle 两腿同 seed 权重差异幅度与权重同量级、决策一致率 96.08%）⇒ 单腿读数无法外推到另一腿，
+「先单腿快」省下的时间会在判决时以重跑的形式还回去，且会污染门阈值的来源。
+
+**落点**：`plan/executor-first-curriculum.plan.md` v2 §4.1（2a 交付清单）、§10 D3 行、§13（删除该待批项）。
+
+## §2026-12-10-probe-panel-human-seeds（G1 探针与判据面板统一用人类 121 局的 (stage, seed) 集）
+
+**裁定**（用户 2026-12-10）：「按人类录像来跑，人类录像有多少局就用同样 seed 跑多少局」。
+⇒ G1 双流探针、Stage 1 对齐、Stage 2/3 主判**统一用同一批 121 个 (stage, seed)**，
+不再另造 35×2 / 35×4 网格。
+
+**理由**：
+1. 每一局都有**同关同 seed 的人类参照**（`killCount` / `playTime` / `hitsTaken` / `time-to-goal`）⇒
+   Stage 1 的三道门与 Stage 3 的「≥ 规则 / 超越人类」全部可配对，省掉「跨面板换算」这一类口径争议。
+2. n=121 与 35×4=140 统计量级相当（按局 SE ≈ 0.05/局），且**配对差**比独立差功效更高。
+3. 少一套网格 = 少一处可能漂移的口径（AGENTS §15.3 部署模式单独评估、§15.5 不跨改动续跑）。
+
+**边界**：121 局按 stage 分布不均（个别关 9 局、多数关 1 局）⇒ 报告必须同时给「按局」与
+「按关分层」两种汇总，门用同 (stage,seed) 配对差 + LCB。Stage 2/3 另跑 35×4 扩面板只作**稳健性报告**，
+不单独判门（避免两套面板各自判门造成的选择性汇报）。
+
+**落点**：`plan/executor-first-curriculum.plan.md` v2 §2-G1、§3、§4.2、§5、§6、§7 R8、§8。
+
+## §2026-12-10-panel-versioning（语料可持续增长，判决面板必须冻结）
+
+**裁定**（用户 2026-12-10 预告「后面还会继续补充更多人类录像」）：人类语料增长**只进训练池**，
+**判决面板冻结为版本化文件** `panel-x<N>.json`；换面板 = 新纪元。
+
+**规则**：
+1. 面板 = 语料的**冻结切片**：`{panel_id, corpus_sha256, corpus_version, created_at,
+   games:[{stage, seed, replay_sha}], n, per_stage_counts}`，从语料 manifest 派生，不许手抄。
+2. **新增期数只进训练池**（人类 BC 辅助 loss、G3 目标流立即生效，§15.1 每轮换语料）；
+   统计功效的增额走 `panel-x<N>-ext` **扩面板**，只作稳健性报告、**不判门**。
+3. 换面板需三件齐：新 DECISIONS + 在新面板上重跑**基线**（规则执行器 / 现 P1d 头 / 上一轮最优权重）
+   + 更新 golden；换后旧读数一律标「不可跨版本相减」。
+
+**理由**：若面板随语料一起长，n 与 stage 分布每轮都变，门阈值与历史读数不可比（AGENTS §15.3/§15.5
+「改语料 = 新实验」）。当前 `panel-x121`：121 局、35 关全覆盖，按 stage 分布不均（个别关 9 局、
+多数关 1 局）⇒ 报告必须同时给「按局」与「按关分层」两套汇总，门用同 (stage,seed) 配对差 + LCB。
+
+**未来**：语料成 `x130`/`x150` 时，训练可立刻扩，判决面板仍是 `panel-x121`，直到显式开新纪元。
+
+**落点**：`plan/executor-first-curriculum.plan.md` v2 §6.1、§2-G1、§3、§4.2、§5、§7 R8。
+
+## §2026-12-10-executor-first-review-cat（cat 评审处置：接受 15 条，驳回 1 条，plan 升 v3）
+
+**裁定**：`plan/executor-first-curriculum.plan.md` 升 v3，按 `plan/executor-first.review-cat.md` 逐条处置
+（追踪表见该 plan §12 第二张表）。核心改动五条：
+
+1. **集合完成口径改名对齐代码，判门主体写死**（P0-1）：代码 `completionOfClosed` 的分母**含** superseded，
+   v2 的 `completion_closed`（说不含）语义相反。改为三口径：`completion_incl_kill`（分母=新目标总数，
+   **判门主体**）/ `completion_of_closed`（代码原义，诊断）/ `completion_excl_churn`（新名，**只报不判**）；
+   顶掉率另有独立上限（≤30%，G1 探针后定）。
+2. **防坍缩机制前置**（P0-2）：Stage 2 奖励表与 M8 事故同构（`KILL 4.0` 对所有目标同等生效，
+   当年策略熵 0.38→0.006、坍缩纯 HUNT 99.9%）。改为：势函数**直接复用** `intent-rl-reward.potential()`
+   （不新造）+ `GOAL_SHAPING_MULT[goal_type]` 类型加权（DEFEND 1.8 / 其余 1.0 / CARVE 0.6 为初值）
+   + **类型分布熵**监控（< 人类同口径熵 × 50% 连续 2 轮 ⇒ 停）+ 报告常附类型直方图。
+3. **parity 三层 + replay 线只接线**（P0-3）：`replay-corpus.plan.md` 已封口（判据 C =
+   `max(实测噪声底, 2×ulp32)`；`NN_NATIVE=0` 下 obs 逐字节相同）⇒ 2a 不再「新建 replay 语料线」，
+   只接线；parity 分三层（契约层容差 / 钉死层零容差 / 指标层 ~3pp），**禁止把跨框架逐字节当验收对象**。
+4. **噪声规格 + 评估口径**（P0-4）：训练 7:3（确定性:加噪），四参数（`p_jit/p_fire/d_react/rng`）
+   2a 定值入 manifest；**评估一律确定性**（与 Stage 1 同口径），噪声只作稳健性；P1d 基线**重测一次**。
+5. **文档级修正**：停止条件改「全部判据低于各自收敛带」（比值类用相对改善，不用 pp）；
+   Stage 0 增**人类锚**（人类自拆目标达成率；锚 <80% ⇒ 门改「≥锚−5pp」）；事件 × 最小承诺写死
+   「入队、12 拍期满合并重选，仅 done/invalid 可打断」；Stage 3 暖启加**层形状对齐表**（禁静默 reshape）；
+   §11 两条排他结论改候选诊断 + 甄别实验；§8 加「回环上限 1 次」与 GPU 卡时占位；§13 清除过期待批项。
+
+**驳回 1 条**：cat 称「§3 矩阵 `{type × stage}` 与 §7 R2 的 `7 类 × 5 archetype` 维度不一致」——
+v2 的 R2 已是「(type × stage) 定性归档」，与 §3 一致；archetype 5 分类只是 §3 里「尚未定义、暂用 2 原型」
+的备注，不构成第二套维度。不改。
+
+**证据**：`tools/sim/goal-floor.ts:2040-2070`（三口径公式）· `src/nn/intent-rl-reward.ts:30-75`
+（M8 事故记录 + `INTENT_SHAPING_MULT` + `potential()`）· `plan/replay-corpus.plan.md` 头部状态与判据 C ·
+`plan/executor-first.review-cat.md`。
+
+## §2026-12-10-executor-first-review-gemini（gemini 评审处置：G-1..G-6 全按 ★ 拍板；plan 升 v4）
+
+**裁定**：`plan/executor-first-curriculum.plan.md` 升 v4。gemini 的 P0×4 / P1×4 / P2×4 全部接受
+（12 处事实出入已逐条回代码复核），仅「13 个关卡各 1 局」实测为 **12** 关。G-1..G-6 全按评审 ★ 拍板：
+
+| # | 决定 | 落点 |
+|---|---|---|
+| G-1 | Stage 3 用 **UNet + goal_cond**，**增设 Stage 3a 基建（3–6 天）**（双框架模型 + value 头 + PPO + replay token + TS 推理） | plan §5.1 / §8 |
+| G-2 | 判决面板 **maxTicks = 12,000**（人类 p50 6,050 / max 10,855 / 68 局 > 6,000）；Stage 1 附报前 6,000 切片 | §6 |
+| G-3 | Stage 2 目标头 **单槽**（每步 1 目标）；**S5 移出前置**，改为 Stage 2 PASS 后独立消融 | §4.2 / §9 |
+| G-4 | **Stage 3 训练与部署都关闭 `dodge-l0`**；安全网只在 Stage 0–2（Q5 因此不再适用 Stage 3） | §5.2 / §10 Q5 |
+| G-5 | `FREEZE` 是**阶段**（`freezeTimer>0`）不是目标；受击主判改 `hitsPer1kAliveTicks` | §2-G3 / §3 / §4.2 |
+| G-6 | 主判 = **按局配对差 + LCB**；按关分层均值只作护栏 | §6 |
+
+**用户追加要求（冰冻期设计，写进 §4.2）**：冰期（约 10 秒敌人全定住）是零风险容错窗口 ⇒
+① `freeze_active` 作为**阶段特征**而非目标类型；② 重要度在冰期内**重估**：
+`FREEZE_MULT = {PICKUP 1.5, CARVE 1.5, SHOOT 1.2, HUNT 1.2, DEFEND 0.4}` 乘在 `GOAL_SHAPING_MULT` 上；
+③ **冰期允许并发一个副目标**（白名单 `PICKUP/CARVE`，由规则从 valid slots 挑，不进策略动作空间）
+——这是**多目标融合的唯一例外**，冰外仍严格单槽；④ `freeze_start/freeze_end` 是重选事件。
+
+**随 v4 修掉的具体 Bug/口径（评审 P0-2/P0-3/P1-3 实指）**：
+`goal-controller.ts:404-408` 的 `enteredNewCell ⇒ path.shift()` 错位（dodge 横移会丢步）·
+`goal-floor.ts:598` `replanEvery:10000` 恢复 30 · dodge 需感知 `turnCooldownMs=200` 防冷却刹车 ·
+标签 26×26 → `GoalToken.cell` 25×25 的映射与 `matchKey` 重建（禁用 `targetEnemyId`）·
+`replay-to-shard.ts:486` 的 `entities.npy` 只在 intent 分支写出 · `train_common.py:233` 硬拒 `demo_bank` ·
+`DEFEND` 脚边格触发 `goal_done` 架空 12 拍最小承诺（改为停留 ≥12 拍）· 补 `SWITCH_COST 0.05`。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v4 §0/§2/§3/§4/§5/§6/§8/§12.3；
+`plan/executor-first.review-gemini.md`；复核命令：`tmp/opening-bc-artifacts/weights.json` arch kind、
+`nn-demo/human-classic35-hard-x121.ndjson` 逐局 `totalTicks`、`tmp/goal-labels-v2-x117/labels.ndjson` 首行、
+`src/nn/goal-controller.ts:404-408`、`src/nn/intent-rl-reward.ts:79-100`。
+
+## §2026-12-10-freeze-multislot-correction（用户 09:12 修正：冰期副目标要学习、20 秒、多目标 ⇒ G-3 翻案）
+
+**裁定**（覆盖 `§2026-12-10-executor-first-review-gemini` 的 G-3 ★A 与冰期 V1 设计）：
+
+1. **G-3 翻案：Stage 2 目标头改多槽并发**，不是单槽。
+   动作 = **主槽 + 副槽**（副槽可为 `none`），自回归采样（先主槽 → 条件化采副槽），联合 logp 两槽相加。
+   **N_max = 2**：人类 `goal_valid` 逐拍实测 1 槽 66–83%、**2 槽 13–20%**、3 槽 ≤2%、4 槽 0%
+   ⇒ N_max=2 覆盖 ≥98% 的并发意图；4 槽降为消融。
+2. **冰期副目标必须由学习产生**，不得用规则白名单（v4 的 `PICKUP/CARVE` 白名单作废）。
+   监督信号 = 人类并发目标（标签脚本 `goal_type[n,4]` / `goal_valid[n,4]` 的 canonical 前 2 槽），
+   BC 辅助 loss 学「该不该挂副目标、挂哪个」。
+3. **冰期时长 20 秒**（`POWERUP_DURATION_MS = 20000`，`constants.ts:102`），且
+   `SimulationPowerUps.ts:404` 是 `+=` ⇒ **可叠加**，剩余可 >20s。
+   **必须给 `freeze_remaining`（归一化剩余拍）**，否则网络分不出「刚冻住」与「快解冻」。
+4. **冰期分早/晚两段**（用户先验，作为训练信号）：早期（剩余 >25%）多打敌、多捡道具、无弹干扰拆砖；
+   后期（≤25%）转防守、清基地附近敌人、回安全位。`FREEZE_MULT` 只作 shaping 先验
+   （后期把 `DEFEND/HUNT` 抬回 ≥1.0），**不决定动作**，允许梯度覆盖。
+5. **Stage 1 新增「双目标并发执行」**：规则执行器要能同时跑主+副（NAVIGATE+SHOOT / SHOOT+PICKUP），
+   否则多槽输出无载体。判据：挂副目标时主目标完成率掉 ≤3pp；副目标完成率单列（`secondary_completion`）。
+   工期 Stage 1 4–6 → **5–7 天**，Stage 2b 3–5 → **4–6 天**，总账 5–6 → **5–7 周**。
+6. **S5 由 Stage 2 多槽输出承接**，不再单独立项；`slot1` 完成率（基线 3.2%）成为 Stage 2 的硬指标；
+   若学不出并发（`slot1` ≤5% 且并发分布塌成 0/1）⇒ 回退单槽 + 执行器顺路，并把并发列为 Stage 3 观测目标（§11.4）。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v5 §3/§4.1/§4.2/§6/§8/§9/§10/§11/§12.4；
+`src/constants.ts:102`（20000ms）；`src/game/SimulationPowerUps.ts:404`（`+=`）；
+`tmp/open-wrap-smoke/corpus/goal_valid/*.npy`（并发槽数分布实测）。
+
+## §2026-12-10-executor-first-stage0-g1-g4（Stage 0 四缺口落地：dodge 接线 / 三口径 / matchKey 标签流 / 受击计量）
+
+**范围**：只做 `plan/executor-first-curriculum.plan.md` v5 §2 的 Stage 0（零训练），不改 Stage 1 判据、
+不碰 Stage 2/3。Stage 0 交付的是**量具 + 读数**；Stage 1 是否达门另判。
+
+**G1 躲弹接线**（`src/nn/goal-controller.ts`）：
+- `DodgeOptions.allowed` 过滤冷却窗内方向；`turnWillCommit` 保证 `turnCooldownMs≈12 拍` 内不请求转向。
+- **偏离 plan 字面**：dodge 覆盖后把 `heldDir` 设为 dodge 方向并握满 `TURN_HOLD_TICKS`，而非 plan 写的
+  `heldDir=null`。置 null 会在下一拍立刻请求回路径方向，被引擎冷却整条回退并置 `moving=false`，
+  等于把坦克钉在弹道中央——正是「感知转向冷却」那条要防的失败。备选（照字面置 null / 冷却内不 dodge）
+  已否决；仍满足 plan 的「冷却内退化为前进/沿弹道后退」。
+- `enteredNewCell` 只在「新格 == lastCell + path[0]」时 shift，否则 `replanTimer=0`（dodge 横移不再丢步）。
+- 读数（x121 × 2,000 拍，人类目标流）：dodge on 完成率 11.8% · hits/1k 0.52 · 触发 1,682 次（perp 887 /
+  retreat 795）；off 12.2% · 0.50。**本切片无正收益**；oracle 流（136 局）on/off 逐字段相同（6 次受击、
+  2 局死亡）⇒ 按 G1 kill-switch「人类流受击无改善 ⇒ 停」，保留开关（`--no-dodge`）不再加深覆盖，
+  不宣称收益。G1 结论留给 Stage 1 预算重测。
+
+**G2 三口径**（`goal-human-floor.ts`）：判门 `completion_incl_kill`（分母含顶掉）· 诊断
+`completion_of_closed` · `completion_excl_churn`（只报不判）+ `churnRate` / `unreachableRate`；
+空标签 / FREEZE / 全 unmappable 沿用上一有效目标集（不清成 HOLD）。
+
+**G4 受击计量**：`tools/sim/hit-meter.ts` 订阅 `player_hit` / `player_damage`，跨复活累计
+`hitsTaken/damageTaken/aliveTicks`，池化 `hitsPer1kAliveTicks`；双跑逐局 hits 相同。
+
+**G3 标签流（关键）**：
+- 导出器给 `meta` 补 `matchKey = pack(tier, bonus, centerCell26)`（SHOOT/HUNT），来源 = **该拍敌人快照**；
+  命中拍敌人已移除 ⇒ 回退 `endTick-1` / `spawnTick`；仍取不到时缺失按 0 处理（不猜）。
+- 重放器**只认 matchKey**，彻底删除 `targetEnemyId` 回退。理由：`genId` 是进程级计数器，同一局在
+  human/controller 两臂读数不同（实测 unmappable 51 vs 1,559）；首个世界碰巧对上是静默错杀的陷阱。
+- 决策点 = 目标签名变化锚点 ∪ K=12 补洞（非均匀网格重放）。
+- 门（5 关 × 2,000 拍）：前 2,000 拍人类臂失配率 **1.5%**（<15%），unmappable 113/279,650（0.04%，
+  全为无目标子弹的 HUNT，单列不猜）；双跑 `runDigest` 相同（`e3b0ee04cba2c6ab…`），逐局 traceHash/hits 一致。
+
+**人类锚（Stage 0 量出）**：x121 × 2,000 拍、同一生命周期记账下人类自己 **23.4%**
+（PICKUP 21.1 / DEFEND 17.7 / SHOOT 18.2 / HUNT 27.2；顶掉率 74.4%，`completion_excl_churn` 91.5%）。
+按 plan §3 判据 0：锚 <80% ⇒ Stage 1 门改 **≥18.4%**；规则执行器当前 11.8% ⇒ **Stage 1 未达门**
+（缺口集中在实体类：SHOOT 0.6% / HUNT 0.5%；A1 失效 7,952 次）。**待用户拍板**：锚定义是否改为
+「标签真值」（SHOOT/HUNT 用 `meta.hitEnemy`，PICKUP/CARVE 构造即成功）或给被顶掉目标加宽限窗口；
+不改则按 18.4% 机械执行。DEFEND 的「停留 ≥12 拍」完成判据按 plan §4.2 属 Stage 2，本阶段仍按到达判。
+
+**证据**：`tests/nn/goal-controller.test.ts` ④a–c · `tests/nn/goal-human-map.test.ts` 9/9 ·
+`tmp/x121-human` / `tmp/x121-ctl` / `tmp/x121-ctl-nododge` / `tmp/gf-oracle-{on,off}` ·
+`bun run check` 2,947 pass / 0 fail（2,956 tests）。
+
+## §2026-12-10-human-completed-goal-replay（人类确实完成片段 → 单目标重放台；执行器能力与面板口径分离）
+
+**做法**（`tools/sim/human-goal-replay.ts`）：从人类 121 局里只抽**人类确实完成**（到达/命中/击杀）的
+目标片段；把注入拍的人类世界整包克隆（`cloneWorld`，含 `rngState`），只注入**这一个**目标，预算 =
+人类当时用掉的拍数（`settleTick - injectTick`），完成判据与人类臂逐字一致。关键严格化：实体目标只认
+**注入后开火**的子弹命中（按 `bullet_fired`→`enemy_hit.bulletId` 归因），快照里在飞的旧弹命中不算。
+
+**读数**（x121 × 2,000 拍；每类 ≤150，HUNT 复测 n=334）：DEFEND 93.3% · PICKUP 60.9% · CARVE 81.3% ·
+NAVIGATE 81.3% · SHOOT **33.6%**（n=125）· HUNT **26.9%**（n=334）。
+
+**三条结论**：
+1. **面板的 SHOOT 0.6% / HUNT 0.5% 主要是口径，不是能力**：同一执行器在目标被固定住的片段里能到
+   33.6% / 26.9%。面板里每个子弹标签的 `matchKey` 都带新的 `cell26` ⇒ `sameGoal` 判新目标 ⇒ 顶掉
+   （顶掉率 22.5%，A1 失效 7,974）；人类自己的顶掉率也有 74%。Stage 1 要修的是**目标身份**（按敌人
+   锚，不按子弹格）与**最小承诺**，不是继续加瞄准规则。
+2. **执行器会把「旧弹命中」当成自己完成**：`checkHit` 只看跟踪目标 hp/命中数，分不清弹是谁打的。
+   片段台上表现为目标被提前弹掉、后半段 HOLD；测试台按固定目标重新注入后 SHOOT 11.2% → 33.6%。
+   面板侧不修也不影响读数（12 拍后总会再注入），但**固定目标任务**必须重注入。
+3. **HUNT 站位**：只在「更好的命中面就在 ≤2 格」时才为站位放弃当前一枪（旧口径对远距离也等站位，
+   实测整段走位一枪不发）。n=150 时「完全取消站位、直接追」+2 球属噪声，已回退保留站位。
+   剩余 SHOOT/HUNT 超时局 49–63% 全程 0 发；人类侧很多完成是**边导航边顺手一枪**（标签按子弹生成），
+   单目标重放是下界，不是人类真实调度。
+
+**产物**：每片段同时记录人类逐拍轨迹（位置/朝向/开火）供对照；失败样本带执行器逐拍 trace
+（`--trace N`）。**证据**：`tmp/hgr-2k-line`（SHOOT/HUNT）、`tmp/hgr-chase400`（HUNT n=334）、
+`tmp/hgr-an`（人类路径对照）、`tmp/x121-ctl-v2`（面板 11.8% 复测）；`bun run check` 见交付记录。
+
+## §2026-12-10-goal-identity-min-commit（目标身份按敌人、12 拍最小承诺；面板复测：降顶掉但不动完成率）
+
+**改动**（用户 2026-12-10 指定）：
+- **身份**：`buildGoalsFromLabels` 在人类参考世界里把 `matchKey` 解析成敌人，记 `trackId`；`sameGoal` 对实体
+  目标优先比 `trackId`（不按 `matchKey` 的 cell26——它随每发子弹变）；`goalSignature` 同样用 `trackId`。
+  执行器仍只用 `matchKey` 自行重锚，**不拿这个 id**。
+- **最小承诺**：`injectGoals` 里未匹配上的 pending 目标若注入不足 12 拍，不判顶掉、继续执行（plan §4.2）；
+  期满才让位。两臂共用，人类锚口径同步。
+- 测试：`tests/nn/goal-human-map.test.ts` 增 `trackId = 解析到的敌人 id` 断言。
+
+**面板复测**（x121 × 2,000 拍，`tmp/x121-ident`）：
+| 臂 | 完成率 | 顶掉率 | A1 失效 | SHOOT | HUNT |
+|---|---:|---:|---:|---:|---:|
+| controller（改后） | **11.6%** | 20.7% | 8,164 | 0.8% | 0.7% |
+| controller（改前，§2026-12-10-executor-first-stage0-g1-g4） | 11.8% | 22.5% | 7,952 | 0.6% | 0.5% |
+| human 锚（改后） | 24.0% | 73.7% | — | 19.3% | 28.2% |
+
+**结论**：顶掉率降 1.8pp，但完成率没动（−0.2pp，噪声内），A1 失效反升 212。原因是**世界发散**：控制器的
+世界里人类那只敌人大半已不在/换位，身份再对也认不到（A1 失效 8,164 > 实体目标总数）。目标身份不是面板
+瓶颈；**同世界评估**（`human-goal-replay` 单目标台）才是执行器能力的量具。保留本改动：它符合 plan §4.2
+语义、无回归；但别指望它抬面板数。
+
+**同目标台复测**（事件抽取也受最小承诺影响，样本从 1,497 → 1,571，非受控对比）：DEFEND 91.3% ·
+PICKUP 60.9% · CARVE 80.0% · NAVIGATE 81.3% · SHOOT 31.3%（n=150）· HUNT 32.0%（n=150）。
+**下一步（需拍板）**：新注入的实体目标在控制器世界找不到同 tier/bonus 的敌人时，是 ① 判不可执行（现状，
+读数不动）还是 ② 放宽到「最近同 tier 敌人」（执行器有活干，但可能打错目标）。这是 Stage 1 口径选择。
+
+**证据**：`tmp/x121-ident`（两臂）、`tmp/hgr-ident`、`tmp/hgr-chase400`；`bun run check` 2,947 pass / 0 fail。
+
+## §2026-12-10-scenario-catalog-and-pool（人类录像 → 单目标场景目录 → 进程池跑台）
+
+**工具**（`tools/sim/`）：
+- `scenario-catalog.ts`：两遍扫描人类局。① 记候选（起点/预算/目标），② 重放到起点拍 `cloneWorld` +
+  `Bun.gzipSync` 写 `<out>/<class>/<tier>/<id>.json.gz`。场景 = 快照 + 目标集 + 成功判据 + 人类预算。
+  五类：pickup（道具进 K=3/5/7/10 格 → 拾到）· hunt（最后 N=1/2/3 敌 → 清场）· shoot（人类命中前
+  T=12/30/90 拍，清掉在飞玩家弹 → 新弹命中同敌）· navigate（整段不开火的走位 → 足迹到格）· carve
+  （连续开墙 M=1/3/6 → 这些格无砖）。
+- `scenario-run.ts`：父进程把文件轮询分片给 **K 个常驻 bun worker**（stdin 收任务、stdout 回一行 JSON，
+  不为每个场景冷启动），`windowsHide: true`；报告按 class×tier 出成功率/完成拍/失败原因。
+- `scenario-common.ts`：快照/World 重建、足迹判据、成功判据的共享契约。
+- **坑**：`genId()` 是进程级单调计数器，两遍扫描在同一进程里跑会让第 2 遍的实体 id 整体漂移（pickup 按
+  id 找不到道具、shoot 找不到敌人，1,557 候选只写出 480）。修法 = 每局重放包一层
+  `withFrozenIdCounterForDiagnostics`（只用于诊断克隆）。
+
+**基线**（x121，1,656 场景，8 workers ≈ 2s；dodge on，replan 30）：
+| class | tier | n | ok | rate |
+|---|---|---:|---:|---:|
+| pickup | k03/k05/k07/k10 | 7/39/22/27 | 7/28/17/18 | 100/71.8/77.3/66.7% |
+| navigate | d-near | 50 | 39 | 78.0% |
+| carve | m01/m03/m06 | 137/51/16 | 83/13/4 | 60.6/25.5/25.0% |
+| shoot | t012/t030/t090 | 400/400/395 | 173/137/181 | 43.3/34.3/45.8% |
+| hunt | n01/n02/n03 | 12/15/85 | 3/5/3 | 25.0/33.3/3.5% |
+
+**读出的问题（下一步的靶子）**：
+- pickup 剩余失败是「比人类慢几拍」：转弯闸门 + 绕 2×2 足迹，不是卡死；replan 12/20/30/45 结果逐字相同。
+- carve 的慢常常是**被敌车顶住**（g119 白等 30+ 拍）。已加最小规则：下一步 2×2 足迹被敌车占住 ⇒ 开火
+  清路（不站定、不绕路，`tests/nn/goal-controller.test.ts ⑤`）；成功率 ±0，n03 略升。
+- hunt n03 的 26/85 是 `state_end`（基地被拆）：注入集合只有 HUNT，执行器不管基地 ⇒ **Stage 2 的
+  DEFEND/HUNT 仲裁**问题，不是单目标执行器能修的。
+- shoot t012 失败是物理下界：清掉在飞弹后要在 12 拍内「开火 + 弹飞到命中」。
+- 多目标同类场景按**离玩家近的先**注入（carve/hunt），比按标签序稳（hunt n02 0→33.3%）。
+
+**用法**：`bun tools/sim/scenario-catalog.ts --labels tmp/goal-labels-v2-x121 --ticks 2000 --classes pickup,shoot,navigate,carve --out tmp/scenarios-x121`；hunt 要 `--ticks 12000`。跑台：`bun tools/sim/scenario-run.ts --catalog tmp/scenarios-x121 --workers 8 [--class pickup --trace 5]`。
+
+## §2026-12-10-turn-cost-stance-and-aim-horizon（站位选转弯少的；拦截视界 24→48）
+
+**1）转弯代价 → 站位选择**（`GoalController.chooseAim`）：
+- 硬约束不变：不改共享 `findPath`（God AI 也用它，改代价 = 新纪元三件套）。控制器对**空间目标**
+  （PICKUP/NAVIGATE/CARVE）在 replan 时试 4 个「2×2 足迹覆盖目标」的左上角（砖目标试原 8 个邻位），
+  取 `路径长度 + 2 × 换向数` 最小（hard 换向 ≈12 拍 ≈ 1.5 格，取 2）。实体目标（SHOOT/HUNT）不动。
+- 测试 ④c 从「曼哈顿 17 步」改为钉契约「偏离后步数 +1」（终点可能换成覆盖目标的站位，绝对值不再是契约）。
+- 效果（x121）：PICKUP k05 71.8→**82.1**、k07 77.3→**81.8**、k10 66.7→**77.8**；CARVE m01 60.6→**63.5**、
+  m06 25.0→**37.5**；NAVIGATE 78.0→**94.0**（顺带）。
+
+**2）SHOOT t030 为什么比 t012/t090 低**（数据结论，非猜测）：
+- 失败局 `fired`（实际 `bullet_fired`）拆分：t012 189/227 **一枪没开**（12 拍连转向都不够）；t030
+  122/242 没开、120/242 开了 1–3 枪没中；t090 只有 44/192 没开。
+- t030 起点到目标中位距离 **176px**，子弹速 4.2px/拍 ⇒ 旧拦截视界 24 拍只覆盖 ~100px；30 拍 × 约
+  2.2px/拍 只够接近 ~66px ⇒ 中距离「够不着又走不到」。t012 起点近（命中在 12 拍内），t090 有时间走。
+- 修：`AIM_HORIZON_TICKS` 24→48（拦截/命中面计算的外推窗口；只影响直接开火判定）。t030 34.3→**39.5**、
+  t090 45.8→**51.4**、t012 43.3 不变；HUNT n01 41.7（n=12，噪声）。
+- 顺带更正：`interceptTickAt` **本来就有**弹道墙检（砖/钢/水/基地），此前「隔墙空放」的猜测不成立。
+
+**当前基线**（`tmp/scen-report-final2`，1,656 场景 / 8 workers ≈ 2s）：pickup 100/82.1/81.8/77.8 ·
+navigate 94.0 · carve 63.5/25.5/37.5 · shoot 43.3/39.5/51.4 · hunt 41.7/26.7/3.5。
+**剩**：CARVE m03（连续 3 面墙）与 HUNT n03（基地被拆，DEFEND/HUNT 仲裁）是下一档。
+
+## §2026-12-10-carve-fire-line-and-shoot-shotlog（拆墙无距离限制；SHOOT 逐枪归因）
+
+**1）拆墙只看火线**（用户 2026-12-10 口径）：CARVE 分支删掉「2 格内才开火」，改成砖只要在 2×2 车身
+正前方的火线带里（col/row band 对齐）就开火，子弹自己飞到第一个障碍。多面墙的预算不再花在「走到墙边」。
+- 效果：CARVE **m01 65.7→87.6%**、**m03 27.5→58.8%**；m06 50.0→43.8%（n=16，2 局一面没拆，样本小，
+  9 个失败里 6 个还剩 ≥3 面，属于路线/顺序问题）。m03 的 21 个失败：还剩 1 面 9 个、2 面 10 个。
+- 同时保留「砖破即完成」（不必把车开进洞里）——m01 +2.2pp、m06 +12.5pp。
+- 试过但回退：开火距离 3/4 格（m03 −2~−4pp）、砖目标只留 ±2 站位并计「最后转向」（m01 −0.7、m03 −2.0）。
+
+**2）SHOOT 开了枪但没中**（runner 新增 `fired` / `shotLog` / `hitLog` / `remaining`）：
+- 失败局拆分：t012 189/227 一枪没开；t030 122/242 没开、**120/242 开了 1–3 枪没中**；t090 44/192 没开。
+- 逐枪看方向：t030 有 **29 发**、t090 有 **77 发**子弹方向与「目标当前所在方向」不符——转向冷却里
+  `forceMove(bestDir)` 的同时按了开火，引擎按 `player.dir` 生成子弹（旧朝向）。
+- 修法 A/B：加「朝向未到 bestDir 就先转、不开火」⇒ t012 43.3→42.5、t030 39.5→38.5、t090 51.4→51.6、
+  HUNT n01 41.7→25.0（n=12）——**负收益，已回退**。等转向的 12 拍比浪费一发更贵。
+- 另有 t090 **17 个**失败局其实打中了别的敌人（子弹被路过的敌车挡下），属于正常战场干扰，不是瞄准错。
+- 结论：t030 的主因是「中距离 + 30 拍预算」的距离带（见 §2026-12-10-turn-cost-stance-and-aim-horizon），
+  已用拦截视界 24→48 吃到 39.5%；继续抬要靠更早进入射界/更快的接近，而不是修「开火方向」。
+
+**当前基线**（`tmp/scen-report-final3`）：pickup 100/82.1/81.8/77.8 · navigate 94.0 ·
+carve **87.6/58.8/43.8** · shoot 43.3/39.5/51.4 · hunt 41.7/26.7/3.5。
+
+## §2026-12-10-budget-1.5x-and-time-ratio（执行器预算 1.5× 人类；耗时比逐场景入库）
+
+**口径**（用户 2026-12-10）：执行器允许比人类慢，默认 `--budget-mult 1.5`（人类 20 拍 → 执行器 30 拍内
+完成算完成）。**耗时变化必须记录**：每个场景写 `humanBudget` / `doneTick` / `ratio=doneTick/humanBudget` /
+`withinHuman`（严格 ≤ 人类预算）。报告同时给 `ok@1x`、`≤人类%`、`mean ratio`、ratio 分桶
+（≤1 / 1–1.25 / 1.25–1.5 / >1.5）；`--budget-mult 1` 可回到严格口径。跑台上限 `--max-budget` 提到 3000
+（人类预算封顶 1500 ⇒ 1.5× = 2250）。
+
+**1.5× 基线**（x121，1,656 场景，8 workers ≈ 2s）：
+| class | tier | ok@1.5x | ok@1x | ≤人类% | mean ratio |
+|---|---|---:|---:|---:|---:|
+| pickup | k03/k05/k07/k10 | 100 / 87.2 / 81.8 / 81.5% | 100 / 82.1 / 81.8 / 77.8% | 100 / 94.1 / 100 / 95.5 | 0.32 / 0.60 / 0.58 / 0.75 |
+| navigate | d-near | 98.0% | 94.0% | 95.9 | 0.77 |
+| carve | m01/m03/m06 | 93.4 / 76.5 / 62.5% | 87.6 / 58.8 / 43.8% | 93.8 / 76.9 / 70.0 | 0.60 / 0.89 / 0.97 |
+| shoot | t012/t030/t090 | 49.5 / **53.8** / 60.0% | 43.3 / 39.5 / 51.4% | 87.4 / 73.5 / 85.7 | 0.83 / 0.96 / 0.70 |
+| hunt | n01/n02/n03 | 58.3 / 33.3 / 10.6% | 41.7 / 26.7 / 3.5% | 71.4 / 80.0 / 33.3 | 0.78 / 0.93 / 0.98 |
+
+**读法**：大多数成功局其实**不比人类慢**（mean ratio 0.6–0.97，`≤人类%` 73–100%）；1.5× 主要救回
+「预算卡死」的档：SHOOT t030 +14.3pp、t090 +8.6pp、CARVE m03 +17.7pp / m06 +18.7pp。
+HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露更久，再次指向 DEFEND/HUNT 仲裁缺失。
+
+## §2026-12-10-pickup-long-range-alignment（PICKUP 长距离未完成：非对齐车身的 3 列足迹楔死）
+
+**现象**（1.5× 预算，x121）：k07/k10 共 9 个失败；9/9 都有物理上站得进去的站位（不是道具贴墙），
+但收尾停在离目标 1–4 格不动，`path` 常剩 1 步、`moveDir=null`。
+
+**根因**（逐拍解剖 g46：目标 (6,15)，车停在 x=110.9, y=256）：
+- 车宽 32px，x 不是 16 的倍数 ⇒ 向上一步的足迹横跨 **3 列**（col6–8），第三列 col8 是水 ⇒
+  `stepStatus('up')='hard'`；
+- 左右各一步其实 `free`，但 `slideAlongWall` 要求「横移后曼哈顿距离不能变大」⇒ 两边都被拒；
+- 于是 `drive` 直接 return，`moveDir=null`，坦克原地到预算结束（x=110.9 一直没变）。
+  人类局里车会先横移半格对齐到 col6/7 再上去——执行器缺的正是这一步。
+
+**修法**（`slideAlongWall` 的对齐回退）：直接步 hard 且没有「更近」的横移时，允许朝**目标中线方向**
+横移（暂时 +1 曼哈顿，下一拍仍重规划），让 2×2 足迹回到 2 列后再走；另一侧 free 时作备选。
+- 效果（1.5×）：PICKUP **k05 87.2→94.9**、**k07 81.8→90.9**、**k10 81.5→88.9**；k03 保持 100；
+  NAVIGATE 98→100。1× 口径也升：k05 89.7 / k07 90.9 / k10 85.2。CARVE/SHOOT/HUNT 无回归
+  （hunt n03 10.6→11.8 是连带）。
+
+**剩余 5 个失败**（k05 2 / k07 2 / k10 3）是另一类：走廊中段卡住（g58：x=96,y=218.5，左右 hard、上下
+free，目标 (5,12)），`unreachable` 弹掉目标后跑台重注入、再规划仍不过去；需要单独查 A* 可达性与 2×2
+footprint 的差异，不在本次对齐修复范围内。
+
+## §2026-12-10-scenario-executor-r1（单目标场景目录 + 执行器第 1 轮打磨）
+
+**裁定**（用户在 `plan/executor-first-curriculum.plan.md` 之外追加的口径）：把人类录像按**单目标片段**
+拆成快照目录，逐段重建 World 让规则执行器接管，从易到难打磨执行器。本轮交付基建 + 5 个 bug 修复，
+读数见 `reports/scenario-executor-20261210.md`。
+
+**基建**：`tools/sim/scenario-catalog.ts`（两遍扫描：候选 → 重放到起点拍克隆世界写档）·
+`tools/sim/scenario-run.ts`（父进程分片 + K 个常驻 bun worker，无逐场景冷启动，`--compare` 出 Δrate）·
+`tools/sim/scenario-common.ts`（场景文件契约）。五类 × 三档，2404 个场景。
+
+**口径修正（旧口径不可判，作废）**：
+1. shoot 片段改为**按人类开火拍**回退 T 拍（旧「命中拍 − T」在冷却里，执行器一枪都发不出，
+   t012 失败局 150/170 是 `fired=0`）⇒ 旧 shoot 读数（b0）作废。
+2. 快照起点必须有存活玩家（死亡/复活间隙排除），跑台记 `no_player`。
+3. `entityGoal.cell` 改 25×25 顶点（旧版写 `row*26+col`，越界错行）。
+4. 目录加 `--fresh` 与 source 戳（旧目录串档：manifest 写档 212 vs 磁盘 1195）。
+
+**执行器行为变更**（`src/nn/goal-controller.ts`）：
+1. **HUNT/ATTACK = 击杀才完成**（SHOOT 仍是命中即完成）。旧版统一按命中 ⇒ 清场片段里每个敌人挨一枪就换目标，
+   3 敌段 1052 拍只发 5 弹。
+2. **A1 漂移预算时间化**：`2 + 距上次确认拍数 / 8`，封顶 12 格。旧版固定 ±2 ⇒ 排队几十拍才轮到的目标必判
+   `invalid`（实测 65 拍后 3 连失配 → 目标全放生 → HOLD 到超时）。
+3. **当面命中优先于匀速外推**（预测解限 ≤10 拍）。敌人撞墙反弹是常态，长时外推等于抽签。
+4. **实体目标格不可达时退到邻域候选**，不再一律弹槽（「弹槽 = 放生」）——但**仅**在敌人格不可达时启用
+   （先算「到敌人格」的路径，可达就用它；否则会把坦克停在敌人旁边干等，实测 n03 41%→26%）。
+
+**A/B**（112 个 hunt 场景按 `game:stage:startTick` 配对，b0→b9）：**由败转胜 34 / 由胜转败 5**，
+完成率 21.4% → 47.3%（n01 58.3→91.7 / n02 33.3→53.3 / n03 14.1→40.0）。`bun run check` 绿。
+
+**被否决**：① 保留旧 shoot 口径再调执行器（判据本身不可能满足）；② 用固定 ±2 漂移加「重注入」绕过
+（重注入会把目标集整个重置，等于把「追不上」伪装成完成）；③ 对无火线情形做贪心「对火线」移动
+（实测在砖墙后左右横跳，t090 −4.7pp，已撤）。
+
+**剩余差距**：hunt n03 24/85 `state_end`（不守基地/不避弹）· shoot t030/t090 ≈31% timeout（世界首拍即分叉，
+人类那发长提前量已不存在）· carve m03/m06 失败局 19/25 是「只剩 1–2 面墙」预算不够。
+
+**证据**：`reports/scenario-executor-20261210.md`；`tmp/scenarios-x121b/manifest.json`；
+`tmp/scenario-report-{b0,b1,b9}`；`tmp/check-20261210.log`。

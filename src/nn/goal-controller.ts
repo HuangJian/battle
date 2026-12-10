@@ -28,6 +28,12 @@
  *   `stats.switches === completed + expired + unreachable + invalid + targetGone`
  *   —— 每一次弹槽都只记其中一个原因；`switches` 是总弹槽数（旧字段，语义不变）。
  *
+ * **G1 保命层（2026-12-10，plan/executor-first-curriculum §2-G1）**：每拍算完路径动作后过一遍
+ * `dodge-l0`，只在「移一步明显更安全」且「引擎本拍真会执行这个转向」时覆盖移动方向；
+ * 覆盖后清 `heldDir`/`heldTicks` 并触发重规划。转向冷却内的候选由 `turnWillCommit` 过滤
+ * （冷却中强转会被 Engine 整条回退 + `moving=false`，等于把坦克钉在弹道里）。
+ * `dodge:false` 可关掉做配对零点（Stage 0 探针的「无 dodge」臂）。
+ *
  * **A1 实体重锚（2026-12-08）**：entity 目标不靠持久 tank id —— 每拍用 `matchKey` 的
  * tier/bonus + 中心格漂移 ≤ `A1_DRIFT_MAX` 在存活敌人里找回同一个，找到就跟随（驾驶目标格同步更新）；
  * 连续 `A1_MISMATCH_PATIENCE` 拍失配 ⇒ `valid=0` 弹槽（计 `stats.invalid`）。
@@ -45,6 +51,8 @@ import { findPath, type Cell } from '../utils/pathfind'
 import { isPassable } from '../utils/grid-search'
 import { DIR_VECTORS } from '../utils/direction'
 import { tierBits, unpackMatchKey } from './goal-set'
+import { dodgeL0 } from './dodge-l0'
+import { turnWillCommit } from '../utils/turn-gate'
 
 /** §3.3.1 的 type 枚举（与 `goal-set.ts` / 标签口径同源）。 */
 export const GOAL_NONE = 0
@@ -87,6 +95,8 @@ export interface GoalControllerOptions {
   horizonTicks?: number
   /** A1 实体重锚（缺省 true）。`false` = 旧行为（目标格冻结），只用于 A/B。 */
   a1?: boolean
+  /** G1 保命层（缺省 true）。`false` = 配对零点的「无 dodge」臂。 */
+  dodge?: boolean
 }
 
 export interface GoalControllerStats {
@@ -115,6 +125,11 @@ export interface GoalControllerStats {
   /** 跟踪目标被命中的次数（hp 下降/非致命命中计数上升；现阶段 SHOOT/HUNT 的完成判据）。 */
   hits: number
   blockedShots: number
+  /** G1：dodge-l0 覆盖移动方向的次数（不计入弹槽不变式）。 */
+  dodges: number
+  /** G1：覆盖类型（横移出弹道 / 沿弹道后退）。 */
+  dodgePerp: number
+  dodgeRetreat: number
 }
 
 const N = 25
@@ -122,8 +137,13 @@ const N = 25
 /** 方向最短持有拍数：> turnCooldownMs/TICK_MS（hard 的 200ms ≈ 12 拍）。 */
 const TURN_HOLD_TICKS = 13
 
+/** 站位选择时一次换向折算多少格路（hard 的换向≈12 拍 ≈ 1.5 格，取 2）。 */
+const TURN_COST_CELLS = 2
+
 // ---- 2026-12-08 拦截/站位（与敌人朝向、速度、玩家弹速一起算）----
-const AIM_HORIZON_TICKS = 24
+const AIM_HORIZON_TICKS = 48
+/** 预测解的时限（拍）：只靠敌人匀速外推才中的方向，超出就等下一拍再判断。 */
+const AIM_PREDICT_MAX_TICKS = 10
 const AIM_SUBSTEPS = 2
 const AIM_DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
 const OPPOSITE: Record<Direction, Direction> = {
@@ -142,6 +162,7 @@ export class GoalController implements InputLike {
   private readonly replanEvery: number
   private readonly horizonTicks: number
   private readonly a1: boolean
+  private readonly dodge: boolean
 
   private goals: GoalTokenLike[] = []
   private goalIdx = 0
@@ -167,6 +188,11 @@ export class GoalController implements InputLike {
   private trackedId: number | null = null
   private lastKnownCell: Cell | null = null
   private mismatchStreak = 0
+  /** A1 时间感知漂移（2026-12-10）：matchKey 里的 cell26 是**打包那一拍**的位置；
+   *  目标排在后面（HUNT 多敌 / 副槽）时，轮到它执行已是几十拍后，固定 ±2 格窗口必然失配。
+   *  活敌人一拍位移有上界 ⇒ 窗口随「距上次确认的拍数」线性放宽。 */
+  private goalsFrame = 0
+  private lastMatchFrame = -1
   /** 命中判定：跟踪目标的 hp / 非致命命中计数（在本目标生命周期内）。 */
   private trackedHp = 0
   private trackedHitCount = 0
@@ -205,6 +231,9 @@ export class GoalController implements InputLike {
     shots: 0,
     hits: 0,
     blockedShots: 0,
+    dodges: 0,
+    dodgePerp: 0,
+    dodgeRetreat: 0,
   }
 
   constructor(world: World, opts: GoalControllerOptions = {}) {
@@ -212,6 +241,7 @@ export class GoalController implements InputLike {
     this.replanEvery = Math.max(1, opts.replanEvery ?? 30)
     this.horizonTicks = Math.max(0, opts.horizonTicks ?? 0)
     this.a1 = opts.a1 !== false
+    this.dodge = opts.dodge !== false
   }
 
   // ------------------------------------------------------------------ 注入
@@ -226,6 +256,8 @@ export class GoalController implements InputLike {
     this.path = []
     this.replanTimer = 0
     this.dirty = true
+    this.goalsFrame = this.world.frame
+    this.lastMatchFrame = -1
     this.resolveGoal()
   }
 
@@ -237,6 +269,11 @@ export class GoalController implements InputLike {
   /** 当前驾驶目标格（top-left 口径；`null` = 无目标 / HOLD）。 */
   get activeGoalCell(): Cell | null {
     return this.goalCell
+  }
+
+  /** 诊断/测试：当前路径剩余步数（只读，不分配）。 */
+  get plannedSteps(): number {
+    return this.path.length
   }
 
   /** 当前正在执行的目标（未解析出可执行格时 = null）；`null` ⇒ 正在 HOLD。 */
@@ -266,6 +303,8 @@ export class GoalController implements InputLike {
     this.trackedId = null
     this.lastKnownCell = null
     this.mismatchStreak = 0
+    this.goalsFrame = 0
+    this.lastMatchFrame = -1
     this.trackedHp = 0
     this.trackedHitCount = 0
     this.stanceTick = 0
@@ -319,11 +358,17 @@ export class GoalController implements InputLike {
         this.advanceGoal()
       }
     }
-    if (!this.goalCell) return
+    if (!this.goalCell) {
+      this.applyDodge(player)
+      return
+    }
     if (this.depth > 4) return
     // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ 现阶段 SHOOT/HUNT 目标完成（hit is enough）。
     this.checkHit()
-    if (!this.goalCell) return
+    if (!this.goalCell) {
+      this.applyDodge(player)
+      return
+    }
     // A1：实体目标每拍重锚（可能当场弹槽 ⇒ 本拍不再驱动）。
     if (this.a1 && !this.reanchor()) return
 
@@ -347,6 +392,29 @@ export class GoalController implements InputLike {
       }
     }
     this.drive(player)
+    this.applyDodge(player)
+  }
+
+  /**
+   * G1：路径动作算完后套保命层。只在 dodge-l0 判定「严格更安全」时覆盖；
+   * 转向是否会被引擎接受由 `turnWillCommit` 过滤（冷却内只允许继续沿已接受方向走）。
+   */
+  private applyDodge(player: Tank): void {
+    if (!this.dodge) return
+    const d = dodgeL0(this.world, this.moveDir, {
+      allowed: (dir) => turnWillCommit(this.world, player, dir),
+    })
+    if (!d.triggered || !d.dir) return
+    this.stats.dodges += 1
+    if (d.reason === 'perp') this.stats.dodgePerp += 1
+    else this.stats.dodgeRetreat += 1
+    this.moveDir = d.dir
+    // 覆盖不是路径的一步：把 dodge 方向当成一个已承诺方向握住（否则下一拍 setMove 会立刻
+    // 请求回到路径方向，引擎在转向冷却里把它整条回退 + `moving=false`，坦克就停在弹道里），
+    // 同时强制重规划（偏离路径后旧首步不可信）。
+    this.heldDir = d.dir
+    this.heldTicks = TURN_HOLD_TICKS
+    this.replanTimer = 0
   }
 
   private drive(player: Tank): void {
@@ -354,6 +422,20 @@ export class GoalController implements InputLike {
     if (!goal) return
     const cell = tankCell(player)
     const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+
+    // CARVE：砖破了就算完成，不必再把车开进洞里（3 面墙的预算里这步每面浪费 ~10–20 拍）。
+    if (goalType === GOAL_CARVE && !this.isBrick(goal.row, goal.col)) {
+      this.completeGoal()
+      if (this.goalCell) {
+        this.depth += 1
+        try {
+          this.drive(player)
+        } finally {
+          this.depth -= 1
+        }
+      }
+      return
+    }
 
     // 目标已进入 2×2 足迹 ⇒ 完成，弹槽（弹槽后立刻用新目标重算）。
     // SHOOT/HUNT/ATTACK 是实体攻击目标：到达站位/敌人格不算完成，命中（或击杀）才算。
@@ -366,9 +448,7 @@ export class GoalController implements InputLike {
       goal.row >= cell.row &&
       goal.row <= cell.row + 1
     ) {
-      this.stats.switches += 1
-      this.stats.completed += 1
-      this.advanceGoal()
+      this.completeGoal()
       if (this.goalCell) {
         this.depth += 1
         try {
@@ -380,7 +460,7 @@ export class GoalController implements InputLike {
       return
     }
 
-    // SHOOT/HUNT 在射线上时直接开火；SHOOT 开完即完成，HUNT 打一枪后继续追。
+    // SHOOT/HUNT 在射线上时直接开火；SHOOT 命中即完成，HUNT 打完继续追（打到自己击杀为止）。
     if (this.tryDirectFire(player, goalType)) return
 
     // CARVE 语义：目标格是砖 ⇒ A* 只能导到它旁边；到位后对着砖开火，砖破了自然进得去。
@@ -388,11 +468,27 @@ export class GoalController implements InputLike {
       const c = this.carveCell
       const dr = c.row - cell.row
       const dc = c.col - cell.col
-      if (Math.abs(dr) <= 2 && Math.abs(dc) <= 2) {
-        const dir: Direction =
-          Math.abs(dr) >= Math.abs(dc) ? (dr < 0 ? 'up' : 'down') : dc < 0 ? 'left' : 'right'
-        this.moveDir = dir
-        if (this.isBrick(c.row, c.col) && !this.baseInLine(player, dir)) {
+      // 拆墙**不看距离**（用户 2026-12-10）：砖只要在 2×2 车身正前方的火线带里就开火，
+      // 子弹会一直飞到第一个障碍。旧版「2 格内才开火」把远处同线的砖留到走到跟前才打，
+      // 多面墙的预算全花在接近上。
+      const inColBand = c.col >= cell.col && c.col <= cell.col + 1
+      const inRowBand = c.row >= cell.row && c.row <= cell.row + 1
+      const alignedDir: Direction | null = inColBand
+        ? dr < 0
+          ? 'up'
+          : dr > 1
+            ? 'down'
+            : null
+        : inRowBand
+          ? dc < 0
+            ? 'left'
+            : dc > 1
+              ? 'right'
+              : null
+          : null
+      if (alignedDir) {
+        this.moveDir = alignedDir
+        if (this.isBrick(c.row, c.col) && !this.baseInLine(player, alignedDir)) {
           this.firing = true
           this.stats.carves += 1
         }
@@ -404,7 +500,18 @@ export class GoalController implements InputLike {
     const enteredNewCell =
       !this.lastCell || this.lastCell.col !== cell.col || this.lastCell.row !== cell.row
     if (enteredNewCell) {
-      if (this.path.length > 0) this.path.shift()
+      const prev = this.lastCell
+      const stepDir = this.path[0]
+      // G1 bug 修（gemini P0-3）：只有「新格 == 上一格 + path[0]」才是沿路走了一步。
+      // dodge 横移 / 滑墙的格变化不能消耗路径首步，否则未走的那一步被静默丢掉，
+      // 之后沿错位路径顶墙（配 replanEvery=30 时 30 拍才自愈）。偏离 ⇒ 立即重规划。
+      const followedPath =
+        prev !== null &&
+        stepDir !== undefined &&
+        cell.col === prev.col + DIR_VECTORS[stepDir].dx &&
+        cell.row === prev.row + DIR_VECTORS[stepDir].dy
+      if (followedPath) this.path.shift()
+      else if (prev !== null) this.replanTimer = 0
       this.lastCell = cell
       this.stuck = 0
     } else if (this.moveDir !== null) {
@@ -438,10 +545,24 @@ export class GoalController implements InputLike {
 
     const dir = this.path[0]!
 
+    // ⓪ 下一步被敌车占住：先开火清路，**继续**走原来的摆位/滑墙逻辑（不要站定等死）。
+    //    CARVE 实测旧行为白等 30+ 拍；站定又会让 PICKUP 丢掉绕行机会。
+    if (this.tankBlocksStep(player, dir) && !this.baseInLine(player, dir)) {
+      this.firing = true
+    }
+
     // ① 摆位 / 贴墙：先问「这一步的新足迹全空吗」，而不是「格中心可通行吗」。
     //    2×2 坦克摆不下时会一直顶着墙（A* 认为可达），必须显式处理。
     const step = this.stepStatus(player, dir)
     if (step === 'hard') {
+      // 优先沿路径方向微移：整格探测的 16px 会提前看到 3 列/行外的障碍，但下一个像素是空的
+      // （g46-k05：x=111 向左整格碰 col5，向左 2px 仍 free；旧逻辑按「目标在右」反向右移 ⇒
+      // 在 x=111..124 之间永久振荡）。脏路走到墙/对齐后自然停，下一拍重规划。
+      if (!this.pixelStepBlocked(player, dir)) {
+        this.setMove(dir)
+        this.replanTimer = 0
+        return
+      }
       if (this.slideAlongWall(player, cell, dir)) return
       this.stuck += 20 // 四周都摆不下 ⇒ 加速升级到「判不可达、弹槽」
       this.replanTimer = 0
@@ -459,6 +580,21 @@ export class GoalController implements InputLike {
       this.firing = true
       this.stats.carves += 1
     }
+  }
+
+  /** 下一步的 2×2 足迹是否与一辆存活敌车重叠（被顶住的直接原因）。 */
+  private tankBlocksStep(player: Tank, dir: Direction): boolean {
+    const cell = tankCell(player)
+    const v = DIR_VECTORS[dir]
+    const nx = (cell.col + v.dx) * CELL
+    const ny = (cell.row + v.dy) * CELL
+    const w = player.w
+    const h = player.h
+    for (const t of this.world.allTanks) {
+      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+      if (!(nx + w <= t.x || t.x + t.w <= nx || ny + h <= t.y || t.y + t.h <= ny)) return true
+    }
+    return false
   }
 
   /**
@@ -482,19 +618,37 @@ export class GoalController implements InputLike {
     let bestDir: Direction | null = null
     let bestScore = -1
     let bestTick = Infinity
+    let bestStraight = false
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
       if (this.baseInLine(player, dir)) continue
-      const t = this.interceptTickAt(pcx, pcy, player.bulletSpeed, enemy, dir)
-      if (t < 0) continue
-      const score = this.hitFaceScore(player, enemy, dir)
-      if (score > bestScore || (score === bestScore && t < bestTick)) {
-        bestScore = score
-        bestTick = t
+      // 「当面命中」优先（2026-12-10）：把敌人当**静止**目标模拟一遍，能中就说明这一枪
+      // 不依赖敌人保持匀速。旧版只按匀速外推解选方向，实测大量「往敌人侧面打空」
+      // （敌人正好撞墙反弹 / 只差 1 格没进火线），x121·12k 的 164 次单发失败几乎全是这类。
+      const frozen = this.interceptTickAt(pcx, pcy, player.bulletSpeed, enemy, dir, true)
+      const live =
+        frozen >= 0 ? frozen : this.interceptTickAt(pcx, pcy, player.bulletSpeed, enemy, dir, false)
+      if (live < 0) continue
+      // 预测解只在很近时采用（敌人路径不可预知，长时外推等于抽签）。
+      if (frozen < 0 && live > AIM_PREDICT_MAX_TICKS) continue
+      const straight = frozen >= 0
+      const face = this.hitFaceScore(player, enemy, dir)
+      // 主键：当面命中 > 预测命中；次键：命中面；三键：更早命中。
+      if (
+        (straight && !bestStraight) ||
+        (straight === bestStraight && face > bestScore) ||
+        (straight === bestStraight && face === bestScore && live < bestTick)
+      ) {
+        bestStraight = straight
+        bestScore = face
+        bestTick = live
         bestDir = dir
       }
     }
-    if (!bestDir) return false
+    if (!bestDir) {
+      this.stats.blockedShots += 1
+      return false
+    }
     // HUNT 站位面门（2026-12-08 调优）：
     //   · 当前只能正面（0/1）而站位能给背/侧（2/3）⇒ 先去站位；
     //   · 侧击（2）→ 背击（3）只在站位很近时等；远了就打侧击，不白等。
@@ -502,10 +656,11 @@ export class GoalController implements InputLike {
       const pc = tankCell(player)
       const stanceDist =
         Math.abs(this.stanceCell.col - pc.col) + Math.abs(this.stanceCell.row - pc.row)
+      // 2026-12-10（人类完成片段回放）：只在「更好的命中面就在脚边」时才为站位放弃这一枪。
+      // 旧口径对远距离也等站位（`bestScore<=1 && stanceFace>=2` 不看距离），实测 HUNT
+      // 整段预算都在走位、一枪不发；站位远时先打当前面，走到位再补背/侧击。
       const waitForBetterFace =
-        stanceDist > 0 &&
-        ((bestScore <= 1 && this.stanceFace >= 2) ||
-          (this.stanceFace > bestScore && stanceDist <= STANCE_HOLD_NEAR))
+        stanceDist > 0 && stanceDist <= STANCE_HOLD_NEAR && this.stanceFace > bestScore
       if (waitForBetterFace) return false
     }
 
@@ -526,11 +681,23 @@ export class GoalController implements InputLike {
   /**
    * 从 (px,py) 以弹速 bv 朝 dir 发射，敌人按当前 vx/vy 匀速外推；返回命中时刻（tick），
    * 无解/先撞墙 = -1。子步长 0.5 tick，避免高速子弹穿透 2×2 敌身。
+   *
+   * `frozen = true` 把敌人当静止目标（只验证「这一枪当下是否打得到」），用于区分
+   * 「当面必中」与「靠预测才中」——后者受敌人转向/撞墙影响极大。
    */
-  private interceptTickAt(px: number, py: number, bv: number, enemy: Tank, dir: Direction): number {
+  private interceptTickAt(
+    px: number,
+    py: number,
+    bv: number,
+    enemy: Tank,
+    dir: Direction,
+    frozen = false,
+  ): number {
     if (!(bv > 0)) return -1
     const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
     const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+    const evx = frozen ? 0 : enemy.vx
+    const evy = frozen ? 0 : enemy.vy
     const dt = 1 / AIM_SUBSTEPS
     let x = px
     let y = py
@@ -538,8 +705,8 @@ export class GoalController implements InputLike {
       const t = k * dt
       x += dvx * bv * dt
       y += dvy * bv * dt
-      const ex = enemy.x + enemy.vx * t
-      const ey = enemy.y + enemy.vy * t
+      const ex = enemy.x + evx * t
+      const ey = enemy.y + evy * t
       if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
       if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
       const tile = this.world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
@@ -717,27 +884,38 @@ export class GoalController implements InputLike {
 
   /**
    * 命中判定：跟踪目标 hp 下降 / 非致命命中计数上升 ⇒ `stats.hits++`。
-   * 现阶段用户口径：SHOOT/HUNT 以「命中」为完成（不要求击杀）；死亡仍由 A1 targetGone 结算。
+   *
+   * **完成判据（2026-12-10 修正）**：
+   *   · `SHOOT` = **命中即完成**（打一枪，与 P1d 的「打击敌人」语义一致）；
+   *   · `HUNT`/`ATTACK` = **击杀才完成**。旧版把 HUNT 也按命中弹槽 ⇒ 人类「清场」片段里
+   *     执行器打完一枪就换目标，N 个敌人各挨一枪，永远清不了场（x121 HUNT 场景实测：
+   *     3 敌段 1052 拍只发 5 弹、命中 1 次就弹槽）。
+   *   目标被消灭（不再在场上/`alive=false`）由 `targetGone` 兜底计数。
    */
   private checkHit(): void {
     if (this.trackedId === null) return
+    const g = this.goals[this.goalIdx]
+    const type = g?.type ?? GOAL_NONE
     const enemy = this.world.allTanks.find((t) => t.id === this.trackedId)
-    if (!enemy || !enemy.alive) return
-    const hits = enemy.hitCount ?? 0
-    if (enemy.hp < this.trackedHp || hits > this.trackedHitCount) {
-      this.stats.hits += 1
-      this.trackedHp = enemy.hp
-      this.trackedHitCount = hits
-      const g = this.goals[this.goalIdx]
-      if (g && (g.type === GOAL_SHOOT || g.type === GOAL_HUNT || g.type === GOAL_ATTACK)) {
-        this.stats.switches += 1
-        this.stats.completed += 1
-        this.advanceGoal()
-      }
-    } else {
-      this.trackedHp = enemy.hp
-      this.trackedHitCount = hits
+    if (!enemy || !enemy.alive) {
+      if (type === GOAL_HUNT || type === GOAL_ATTACK) this.completeGoal()
+      return
     }
+    const hits = enemy.hitCount ?? 0
+    const damaged = enemy.hp < this.trackedHp || hits > this.trackedHitCount
+    this.trackedHp = enemy.hp
+    this.trackedHitCount = hits
+    if (!damaged) return
+    this.stats.hits += 1
+    if (type === GOAL_SHOOT) this.completeGoal()
+    else if ((type === GOAL_HUNT || type === GOAL_ATTACK) && enemy.hp <= 0) this.completeGoal()
+  }
+
+  /** 目标完成 ⇒ 弹槽（`switches` 不变式：每次弹槽只记一个原因）。 */
+  private completeGoal(): void {
+    this.stats.switches += 1
+    this.stats.completed += 1
+    this.advanceGoal()
   }
 
   /** 玩家这一拍能不能开火（与引擎 fire cooldown 同口径）。 */
@@ -838,12 +1016,78 @@ export class GoalController implements InputLike {
     const vertical = dir === 'up' || dir === 'down'
     const sides: Direction[] = vertical ? ['left', 'right'] : ['up', 'down']
     const baseDist = Math.abs(goal.col - cell.col) + Math.abs(goal.row - cell.row)
+    // 0) 非对齐的 3 列/行足迹：枚举两个 2 列/行窗口，选**能放下直接步**的那个并移过去。
+    //    不能用「朝目标」猜：g46-k05 目标在右，但向上要先把足迹收到 col6/7（向左），猜右会在
+    //    x=111..124 之间振荡。这一步必须排在「nd 更近」之前——向右虽然离目标更近，却永远上不去。
+    const c0 = Math.floor(player.x / CELL)
+    const c1 = Math.floor((player.x + player.w - 1) / CELL)
+    const r0 = Math.floor(player.y / CELL)
+    const r1 = Math.floor((player.y + player.h - 1) / CELL)
+    if (vertical && c1 - c0 >= 2) {
+      for (const cx of [c0, c1 - 1]) {
+        if (!this.stepFreeAt(player, cx * CELL, player.y, dir)) continue
+        const s: Direction = cx * CELL < player.x ? 'left' : 'right'
+        this.setMove(s)
+        this.replanTimer = 0
+        return true
+      }
+    }
+    if (!vertical && r1 - r0 >= 2) {
+      for (const ry of [r0, r1 - 1]) {
+        if (!this.stepFreeAt(player, player.x, ry * CELL, dir)) continue
+        const s: Direction = ry * CELL < player.y ? 'up' : 'down'
+        this.setMove(s)
+        this.replanTimer = 0
+        return true
+      }
+    }
     for (const s of sides) {
       if (this.stepStatus(player, s) !== 'free') continue
       const dc = s === 'left' ? -1 : s === 'right' ? 1 : 0
       const dr = s === 'up' ? -1 : s === 'down' ? 1 : 0
       const nd = Math.abs(goal.col - (cell.col + dc)) + Math.abs(goal.row - (cell.row + dr))
       if (nd > baseDist) continue
+      this.setMove(s)
+      this.replanTimer = 0
+      return true
+    }
+    // 对齐回退（2026-12-10 PICKUP 长距离盲区）：车身停在非 16px 对齐位置时，2×2 足迹横跨
+    // 3 列，直接步会撞到第三列的水/墙（g46：x=110.9，向上第三列 col8 是水）；左右各一步
+    // 其实都 free，但「横移不能离目标更远」把两条都拒了 ⇒ 原地到底。这里允许朝目标中线
+    // 方向横移（哪怕暂时 +1 曼哈顿），走到对齐后直接步自然会 free；下一拍仍会重规划。
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const toward: Direction = vertical
+      ? goal.col * CELL + CELL / 2 < pcx
+        ? 'left'
+        : 'right'
+      : goal.row * CELL + CELL / 2 < pcy
+        ? 'up'
+        : 'down'
+    const other: Direction = vertical
+      ? toward === 'left'
+        ? 'right'
+        : 'left'
+      : toward === 'up'
+        ? 'down'
+        : 'up'
+    // 像素级对齐（2026-12-10 PICKUP 走廊盲区 g58）：整格探测会看到「3 行/列之外」的砖/水，
+    // 但下一两个像素其实是空的；此时先朝目标中线微移，把 2×2 足迹收回 2 行/列再拐。
+    // **toward 的像素探测必须排在 other 的整格探测之前**：g58 向左整格被 3 行外的水挡、
+    // 向上整格被更上面的砖挡，但向上 2px 是空的；旧顺序先看到向下整格 free ⇒ 永远上下振荡
+    // （实测 180 拍看门狗、702 拍预算耗尽）。
+    if (this.stepStatus(player, toward) === 'free') {
+      this.setMove(toward)
+      this.replanTimer = 0
+      return true
+    }
+    if (!this.pixelStepBlocked(player, toward)) {
+      this.setMove(toward)
+      this.replanTimer = 0
+      return true
+    }
+    for (const s of [other]) {
+      if (this.stepStatus(player, s) !== 'free' && this.pixelStepBlocked(player, s)) continue
       this.setMove(s)
       this.replanTimer = 0
       return true
@@ -886,6 +1130,7 @@ export class GoalController implements InputLike {
       }
       this.goalCell = cell
       this.goalSeq += 1
+      if (pick) this.lastMatchFrame = this.world.frame
       this.trackedId = pick ? pick.id : null
       this.trackedHp = pick ? pick.hp : 0
       this.trackedHitCount = pick ? (pick.hitCount ?? 0) : 0
@@ -915,6 +1160,7 @@ export class GoalController implements InputLike {
     this.trackedId = null
     this.lastKnownCell = null
     this.mismatchStreak = 0
+    this.lastMatchFrame = -1
     this.trackedHp = 0
     this.trackedHitCount = 0
     this.stanceTick = 0
@@ -958,6 +1204,7 @@ export class GoalController implements InputLike {
     }
     this.mismatchStreak = 0
     this.stats.reanchors += 1
+    this.lastMatchFrame = this.world.frame
     if (this.trackedId !== null && this.trackedId !== best.id) this.stats.idSwitches += 1
     if (this.trackedId !== best.id) {
       this.trackedHp = best.hp
@@ -980,12 +1227,16 @@ export class GoalController implements InputLike {
   }
 
   /**
-   * A1 身份匹配：存活敌人里 tier/bonus 与 `key` 相等、中心格离 `from` 曼哈顿 ≤ `A1_DRIFT_MAX`，
+   * A1 身份匹配：存活敌人里 tier/bonus 与 `key` 相等、中心格离 `from` 曼哈顿 ≤ `maxDrift`，
    * 取最近者（平局取小 id）。零 RNG、每拍一次线性扫描（≤ 敌人上限）。
+   *
+   * `maxDrift` 缺省走 `driftBudget()`：matchKey 的 cell26 是打包拍的位置，目标排队越久越旧
+   * （HUNT 多敌时第 2、第 3 个目标常隔几十拍才轮到）⇒ 固定 ±2 会当场判 invalid。
    */
   private matchEntity(
     key: { tier: number; bonus: boolean; cell26: number },
     from: Cell,
+    maxDrift = this.driftBudget(),
   ): Tank | null {
     let best: Tank | null = null
     let bestDist = Infinity
@@ -996,13 +1247,23 @@ export class GoalController implements InputLike {
       if (tierBits(t.aiState?.level) !== key.tier || !!t.bonus !== key.bonus) continue
       const c = centerCell(t)
       const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
-      if (d > A1_DRIFT_MAX) continue
+      if (d > maxDrift) continue
       if (d < bestDist || (d === bestDist && best !== null && t.id < best.id)) {
         best = t
         bestDist = d
       }
     }
     return best
+  }
+
+  /**
+   * A1 漂移预算（格）：基准 `A1_DRIFT_MAX` + 距上次确认的拍数 / `A1_DRIFT_TICKS_PER_CELL`，
+   * 封顶 `A1_DRIFT_AGE_MAX`。敌人最快约 1.5px/拍 ⇒ 1 格 ≈ 11 拍；用 8 拍/格留余量。
+   */
+  private driftBudget(): number {
+    const anchor = this.lastMatchFrame >= 0 ? this.lastMatchFrame : this.goalsFrame
+    const age = Math.max(0, this.world.frame - anchor)
+    return Math.min(A1_DRIFT_AGE_MAX, A1_DRIFT_MAX + Math.floor(age / A1_DRIFT_TICKS_PER_CELL))
   }
 
   /** 按敌槽（1..4，像素距离排序）取敌人；槽越界/无敌人 ⇒ null。 */
@@ -1031,35 +1292,81 @@ export class GoalController implements InputLike {
     this.stats.replans += 1
     const isBrickGoal = this.isBrick(to.row, to.col)
     this.carveCell = isBrickGoal ? to : null
-    const aim = isBrickGoal ? this.neighborOf(from, to) : to
-    const path = aim ? findPath(this.world.tileMap, from, aim, { breakBrick: true }) : null
-    if (!path) {
+    const cellGoal = (this.goals[this.goalIdx]?.targetKind ?? 1) === 1
+    const plan = this.chooseAim(from, to, isBrickGoal, cellGoal)
+    if (!plan) {
       this.stats.unreachable += 1
       this.stats.switches += 1
       this.path = []
       this.advanceGoal()
       return
     }
-    this.path = path
+    this.path = plan
   }
 
-  /** 找一个「紧邻 to 的可通行格」当作凿墙前的站位（确定性：先上、再左、再右、最后下）。 */
-  private neighborOf(from: Cell, to: Cell): Cell | null {
-    const cands: Cell[] = [
-      { col: to.col, row: to.row - 2 },
-      { col: to.col - 2, row: to.row },
-      { col: to.col + 2, row: to.row },
-      { col: to.col, row: to.row + 2 },
-      { col: to.col, row: to.row - 1 },
-      { col: to.col - 1, row: to.row },
-      { col: to.col + 1, row: to.row },
-      { col: to.col, row: to.row + 1 },
-    ]
-    for (const c of cands) {
-      if (c.col < 0 || c.row < 0 || c.col >= N || c.row >= N) continue
-      if (findPath(this.world.tileMap, from, c, { breakBrick: true })) return c
+  /**
+   * 目标站位选择（2026-12-10）：同一个目标常有 4 个「2×2 足迹覆盖它」的左上角。
+   * 只按 A* 长度选，会挑到「路短但要多转一次弯」的站位；hard 的换向≈12 拍，等于 1.5 格，
+   * 人类完成片段里 PICKUP 就差这几拍。这里按 `长度 + TURN_COST_CELLS × 换向数` 选。
+   *
+   * 不改 `findPath` 本身：它是 God AI 共用的，改代价会动 God 行为（新纪元三件套）。
+   * 砖目标仍用 `neighborOf` 的 8 个候选（±1/±2 格），只把「第一个可达」换成「分最低的」。
+   */
+  private chooseAim(from: Cell, to: Cell, brick: boolean, cellGoal: boolean): Direction[] | null {
+    // 实体目标：先只算「到敌人格」这一条，可达就用它（与旧行为一致）；
+    // 不可达才进下面的邻域回退，避免把「弹槽」当成唯一出路。
+    if (!brick && !cellGoal) {
+      const direct = findPath(this.world.tileMap, from, to, { breakBrick: true })
+      if (direct) return direct
     }
-    return null
+    const cands: Cell[] = brick
+      ? [
+          { col: to.col, row: to.row - 2 },
+          { col: to.col - 2, row: to.row },
+          { col: to.col + 2, row: to.row },
+          { col: to.col, row: to.row + 2 },
+          { col: to.col, row: to.row - 1 },
+          { col: to.col - 1, row: to.row },
+          { col: to.col + 1, row: to.row },
+          { col: to.col, row: to.row + 1 },
+        ]
+      : !cellGoal
+        ? // 实体目标：**敌人所在格优先**（能被 A* 命中就用它，别再挑「更顺路」的邻格——
+          // 那会让坦克停在敌人旁边干等，实测 HUNT 完成率从 41% 掉到 26%）。
+          // 只有敌人格不可达（贴墙/被围/站在不可站格）才退到邻域，避免「弹槽 = 放生」。
+          [
+            to,
+            { col: to.col - 1, row: to.row },
+            { col: to.col + 1, row: to.row },
+            { col: to.col, row: to.row - 1 },
+            { col: to.col, row: to.row + 1 },
+          ]
+        : [
+            to,
+            { col: to.col - 1, row: to.row },
+            { col: to.col, row: to.row - 1 },
+            { col: to.col - 1, row: to.row - 1 },
+          ]
+    const dir0 = this.world.player?.dir ?? null
+    let best: Direction[] | null = null
+    let bestScore = Infinity
+    for (const aim of cands) {
+      if (aim.col < 0 || aim.row < 0 || aim.col >= N || aim.row >= N) continue
+      const path = findPath(this.world.tileMap, from, aim, { breakBrick: true })
+      if (!path) continue
+      let turns = 0
+      let prev = dir0
+      for (const d of path) {
+        if (prev !== null && d !== prev) turns += 1
+        prev = d
+      }
+      const score = path.length + TURN_COST_CELLS * turns
+      if (score < bestScore) {
+        bestScore = score
+        best = path
+      }
+    }
+    return best
   }
 
   // ------------------------------------------------------------------ 闸
@@ -1094,6 +1401,46 @@ export class GoalController implements InputLike {
       }
     }
     return brick ? 'brick' : 'free'
+  }
+
+  /** 假设坦克在 (x,y)，朝 dir 迈一格是否不会压到硬障碍（用于枚举对齐窗口）。 */
+  private stepFreeAt(player: Tank, x: number, y: number, dir: Direction): boolean {
+    const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+    const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+    const nx = x + dc * CELL
+    const ny = y + dr * CELL
+    const c0 = Math.floor(nx / CELL)
+    const c1 = Math.floor((nx + player.w - 1) / CELL)
+    const r0 = Math.floor(ny / CELL)
+    const r1 = Math.floor((ny + player.h - 1) / CELL)
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (r < 0 || r >= 26 || c < 0 || c >= 26) return false
+        const tile = this.world.tileMap.grid[r]![c]!
+        if (tile === 'steel' || tile === 'water' || tile === 'base') return false
+      }
+    }
+    return true
+  }
+
+  /** 朝 dir 只挪几像素时，足迹是否会压到硬障碍（整格探测之外的微调通道）。 */
+  private pixelStepBlocked(player: Tank, dir: Direction, px = 2): boolean {
+    const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+    const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+    const nx = player.x + dc * px
+    const ny = player.y + dr * px
+    const c0 = Math.floor(nx / CELL)
+    const c1 = Math.floor((nx + player.w - 1) / CELL)
+    const r0 = Math.floor(ny / CELL)
+    const r1 = Math.floor((ny + player.h - 1) / CELL)
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        if (r < 0 || r >= 26 || c < 0 || c >= 26) return true
+        const tile = this.world.tileMap.grid[r]![c]!
+        if (tile === 'steel' || tile === 'water' || tile === 'base') return true
+      }
+    }
+    return false
   }
 
   /** 前缘（坦克像素矩形之外、朝 dir 的那一条边）是否有砖。 */
@@ -1202,6 +1549,10 @@ export class GoalController implements InputLike {
 
 /** A1：中心格漂移容差（格）。超过就不认为是同一个目标。 */
 const A1_DRIFT_MAX = 2
+/** A1：漂移窗口的时间放宽率（拍/格）：敌人最快 ~1.5px/拍 ⇒ 1 格 ≈ 11 拍，取 8 有余量。 */
+const A1_DRIFT_TICKS_PER_CELL = 8
+/** A1：时间放宽的封顶（格）。再大就不是「同一辆坦克动了」，而是匹配到别的敌人。 */
+const A1_DRIFT_AGE_MAX = 12
 /** A1：连续失配拍数阈值；达到即 valid=0 弹槽。 */
 const A1_MISMATCH_PATIENCE = 3
 
