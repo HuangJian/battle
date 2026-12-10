@@ -13,15 +13,19 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join, relative } from 'node:path'
 import { CELL } from '../../src/constants'
 import { Simulation } from '../../src/game/Simulation'
-import { GoalController } from '../../src/nn/goal-controller'
+import { GoalController, GOAL_SHOOT, type GoalTokenLike } from '../../src/nn/goal-controller'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/nn/goal/tuning'
 import {
   cell25Of,
+  classifyShot,
   footprint,
+  rayHitsEnemy,
   readScenario,
   worldFromScenario,
   type ScenarioClass,
   type ScenarioFile,
 } from './scenario-common'
+import { entityGoal } from './goal-human-map'
 
 const CELLS = 25
 
@@ -39,6 +43,12 @@ interface Args {
   maxBudget: number
   /** 执行器预算 = 人类预算 × mult（用户 2026-12-10：1.5× 内算完成，但耗时比要记录）。 */
   budgetMult: number
+  /** SHOOT 空放枪门（`blindShotScore` 下限；0 = 关）。只用于 A/B。 */
+  shootMin: number
+  /** 长提前量放行门（`leadProbability` 下限；1 = 只接受敌人无法转向）。 */
+  leadMin: number
+  /** 横穿时机模型开关（默认关；A/B 用）。 */
+  crossWait: boolean
   trace: number
   quiet: boolean
   worker: boolean
@@ -77,6 +87,17 @@ function parseArgs(argv: string[]): Args {
       const v = i >= 0 ? Number(argv[i + 1]) : 1.5
       return Number.isFinite(v) && v >= 1 ? v : 1.5
     })(),
+    shootMin: (() => {
+      const i = argv.indexOf('--shoot-min')
+      const v = i >= 0 ? Number(argv[i + 1]) : BLIND_MIN_PROB
+      return Number.isFinite(v) && v >= 0 ? v : BLIND_MIN_PROB
+    })(),
+    leadMin: (() => {
+      const i = argv.indexOf('--lead-min')
+      const v = i >= 0 ? Number(argv[i + 1]) : LEAD_MIN_PROB
+      return Number.isFinite(v) && v >= 0 && v <= 1 ? v : LEAD_MIN_PROB
+    })(),
+    crossWait: !argv.includes('--cross-wait') || argv[argv.indexOf('--cross-wait') + 1] !== '0',
     // 执行器预算上限（安全帽）；1.5× 下人类预算封顶 1500 ⇒ 2250，留余量到 3000。
     maxBudget: Math.floor(num(argv, '--max-budget', 3000)),
     trace: Math.floor(num(argv, '--trace', 0)),
@@ -172,6 +193,8 @@ interface Result {
   /** 人类原始预算（拍）。 */
   humanBudget: number
   ok: boolean
+  /** shoot 类：人类自己在同窗口内打中了没有（对比基线，不参与判据）。 */
+  humanHit: boolean
   fail: string
   doneTick: number
   /** 完成耗时 / 人类耗时（>1 = 比人类慢；只对成功局有值）。 */
@@ -182,10 +205,48 @@ interface Result {
   unreachable: number
   targetGone: number
   shots: number
+  /** 提前量射击的标定：放行次数 / 命中次数（`lead.ts` 概率模型的实测命中率）。 */
+  silentNoGoal: number
+  silentNoLane: number
+  firingTicks: number
+  readyTicks: number
+  /** 引擎侧开火口径（玩家）：想开火 / 被冷却挡 / 被换向取消 / 被弹数挡 / 真发出。 */
+  engAttempts: number
+  engBlockedCd: number
+  engBlockedTurn: number
+  engBlockedCap: number
+  engDone: number
+  /** 判分窗口内玩家发出的全部子弹（不分归类）。 */
+  engWindowFire: number
+  /** 其中「先撞砖」被判 carve 的（即不在窗口总账里的 shoot 缺口）。 */
+  engCarveFire: number
+  /** 窗口前（快照 → 判分窗口之间）玩家发出的全部子弹。 */
+  engPreWindow: number
+  /** 其中按同一口径判 shoot / carve 的。 */
+  engPreShoot: number
+  engPreCarve: number
+  /** 窗口前的 shoot 类子弹打中敌人的次数（把窗口提前到快照时的对照）。 */
+  engPreHits: number
+  /** 窗口内/前：射线先遇到敌人（= 真的瞄了一辆车）的枪数。 */
+  engAimedFire: number
+  engPreAimedFire: number
+  /** 其中命中的次数。 */
+  engAimedHits: number
+  engPreAimedHits: number
+  leadShots: number
+  leadHits: number
+  leadProbSum: number
+  /** 横穿时机模型主动持火的拍数。 */
+  crossWaits: number
   /** CARVE 失败局：还剩几面目标墙没清。 */
   remaining?: number
   /** 本场景玩家实际发射的子弹数（`bullet_fired` 事件；`shots` 只数控制器自判 ready 的决策）。 */
   fired: number
+  /** 本场景玩家实际打中的敌人数（`enemy_hit` 事件，按弹去重）。 */
+  hitsLanded: number
+  /** shoot 长片段：人类那一段开了几枪 / 击中几次。 */
+  humanShots: number
+  humanHits: number
   /** 每一枪（方向/起点/当时目标位置）；只用于失败归因。 */
   shotLog?: ShotLog[]
   /** 本场景所有弹→敌命中（含打错目标）。 */
@@ -227,6 +288,7 @@ function runOne(file: string, args: Args, root: string): Result {
     budget,
     humanBudget,
     ok: false,
+    humanHit: meta.humanHit === true,
     fail: 'timeout',
     doneTick: -1,
     withinHuman: false,
@@ -234,22 +296,73 @@ function runOne(file: string, args: Args, root: string): Result {
     unreachable: 0,
     targetGone: 0,
     shots: 0,
+    silentNoGoal: 0,
+    silentNoLane: 0,
+    firingTicks: 0,
+    readyTicks: 0,
+    engAttempts: 0,
+    engBlockedCd: 0,
+    engBlockedTurn: 0,
+    engBlockedCap: 0,
+    engDone: 0,
+    engWindowFire: 0,
+    engCarveFire: 0,
+    engPreWindow: 0,
+    engPreShoot: 0,
+    engPreCarve: 0,
+    engPreHits: 0,
+    engAimedFire: 0,
+    engPreAimedFire: 0,
+    engAimedHits: 0,
+    engPreAimedHits: 0,
+    leadShots: 0,
+    leadHits: 0,
+    leadProbSum: 0,
+    crossWaits: 0,
     fired: 0,
+    hitsLanded: 0,
+    humanShots: 0,
+    humanHits: 0,
     finalDist: null,
     humanEndTick: meta.humanEndTick,
   }
+  base.humanShots = meta.humanShots ?? 0
+  base.humanHits = meta.humanHits ?? 0
   try {
     const world = worldFromScenario(sc)
     if (!world.player || !world.player.alive) {
       base.fail = 'no_player'
       return base
     }
-    const ctl = new GoalController(world, { replanEvery: args.replanEvery, dodge: args.dodge })
+    const eng0 = {
+      a: world.fireAttempts,
+      cd: world.fireBlockedCooldown,
+      turn: world.fireBlockedTurn,
+      cap: world.fireBlockedCap,
+      done: world.fireDone,
+    }
+    const ctl = new GoalController(world, {
+      replanEvery: args.replanEvery,
+      dodge: args.dodge,
+      shootMinScore: args.shootMin,
+      leadMinProb: args.leadMin,
+      crossWait: args.crossWait,
+    })
     const sim = new Simulation(world, ctl)
     const goals = meta.goals
     ctl.setGoals(goals)
-    const s0 = ctl.stats
+    // 快照必须**拷贝**：`ctl.stats` 是同一个对象引用，直接相减恒等于 0
+    // （2026-12-10 发现的报告 bug：`shots`/`invalid`/`unreachable` 在 results.ndjson 里一直是 0）。
+    const shootAt = meta.shootAt ?? 0
+    const s0 = { ...ctl.stats }
     const playerBullets = new Set<number>()
+    /** 只在判分窗口内发出、且归类为 shoot 的子弹（命中按 bulletId 去重计数）。 */
+    const windowBullets = new Set<number>()
+    /** 窗口前发出的 shoot 类子弹（只用于「窗口提前到快照」的对照）。 */
+    const preBullets = new Set<number>()
+    /** 窗口内 / 窗口前：射线先遇到敌人的子弹（命中按子集统计）。 */
+    const aimedBullets = new Set<number>()
+    const preAimedBullets = new Set<number>()
     const hitIds = new Set<number>()
     const shotLog: ShotLog[] = []
     const hitLog: HitLog[] = []
@@ -268,7 +381,33 @@ function runOne(file: string, args: Args, root: string): Result {
       for (const ev of world.consumeEvents()) {
         if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
           playerBullets.add(ev.bullet.id)
-          base.fired += 1
+          // 与建目录同一口径：先撞砖 ⇒ carve（不计入 shoot 的开枪数），先够到敌人 ⇒ shoot。
+          const aimed = rayHitsEnemy(world, ev.bullet.x, ev.bullet.y, ev.bullet.dir)
+          if (k - 1 >= shootAt) {
+            base.engWindowFire += 1
+            if (classifyShot(world, ev.bullet.x, ev.bullet.y, ev.bullet.dir) === 'shoot') {
+              base.fired += 1
+              windowBullets.add(ev.bullet.id)
+              if (aimed) {
+                base.engAimedFire += 1
+                aimedBullets.add(ev.bullet.id)
+              }
+            } else {
+              base.engCarveFire += 1
+            }
+          } else {
+            base.engPreWindow += 1
+            if (classifyShot(world, ev.bullet.x, ev.bullet.y, ev.bullet.dir) === 'shoot') {
+              base.engPreShoot += 1
+              preBullets.add(ev.bullet.id)
+              if (aimed) {
+                base.engPreAimedFire += 1
+                preAimedBullets.add(ev.bullet.id)
+              }
+            } else {
+              base.engPreCarve += 1
+            }
+          }
           const te = targetId >= 0 ? world.allTanks.find((t) => t.id === targetId) : undefined
           shotLog.push({
             t: k,
@@ -281,9 +420,17 @@ function runOne(file: string, args: Args, root: string): Result {
         } else if (
           ev.type === 'enemy_hit' &&
           ev.bulletId !== undefined &&
-          playerBullets.has(ev.bulletId)
+          preBullets.has(ev.bulletId)
+        ) {
+          base.engPreHits += 1
+          if (preAimedBullets.has(ev.bulletId)) base.engPreAimedHits += 1
+        } else if (
+          ev.type === 'enemy_hit' &&
+          ev.bulletId !== undefined &&
+          windowBullets.has(ev.bulletId)
         ) {
           hitIds.add(ev.targetId)
+          if (aimedBullets.has(ev.bulletId)) base.engAimedHits += 1
           hitLog.push({ t: k, targetId: ev.targetId, bulletId: ev.bulletId })
         }
       }
@@ -293,6 +440,8 @@ function runOne(file: string, args: Args, root: string): Result {
       else if (success.kind === 'pickup')
         ok = !world.powerUps.some((pu) => pu.id === success.powerUpId && pu.alive)
       else if (success.kind === 'enemy_hit') ok = hitIds.has(success.enemyId)
+      else if (success.kind === 'hit_any') ok = hitIds.size > 0
+      else if (success.kind === 'episode') ok = hitIds.size > 0
       else if (success.kind === 'carve')
         ok = success.cells.every((c) => world.tileMap.grid[(c / 25) | 0]![c % 25] !== 'brick')
       else if (success.kind === 'clear') ok = success.enemyIds.every((id) => !enemyAlive(id))
@@ -302,7 +451,10 @@ function runOne(file: string, args: Args, root: string): Result {
         base.doneTick = k
         base.ratio = k / humanBudget
         base.withinHuman = k <= humanBudget
-        break
+        // shoot 长片段的判据是「整段命中数」，不是「第一次命中」。
+        // 旧版在这里 break ⇒ 执行器一命中就收工，人类还在同一条火线上继续打了 20 枪
+        // （g68 人类 22 中、执行器 1 枪的全部原因）；episode 必须跑完整段预算。
+        if (success.kind !== 'episode') break
       }
       base.doneTick = k
       if (!p || !p.alive) {
@@ -314,12 +466,67 @@ function runOne(file: string, args: Args, root: string): Result {
         break
       }
       // 固定目标任务：控制器弹槽后重新注入，整段预算都有人执行（判完成的是本工具）。
-      if (!ctl.activeGoal) ctl.setGoals(goals)
+      if (!ctl.activeGoal) {
+        if (success.kind === 'episode') {
+          // SHOOT 长片段的目标是「向场上的敌人开火」，不是一张快照里冻结的 matchKey。
+          // 片段可长达数千拍，旧 matchKey 的 cell26 早就不对了（A1 漂移封顶 12 格）
+          // ⇒ 重锚连续失配、目标被弹光、重注入的还是同一批陈旧目标 ⇒ 整段不开枪
+          // （取证：差距最大的片段 3239/3960 拍无 activeGoal）。按当前 world 重建实体目标。
+          const alive: GoalTokenLike[] = []
+          for (const t of world.allTanks) {
+            if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+            alive.push(entityGoal(world, t, GOAL_SHOOT))
+          }
+          ctl.setGoals(alive.length > 0 ? alive : goals)
+        } else {
+          ctl.setGoals(goals)
+        }
+      }
+    }
+    // 尾流（2026-12-10）：人类命中是「窗口内开的枪」在整个录像里追到底（`hitOf` 全量对账），
+    // 我们的跑台到窗口末就停 ⇒ 末尾几拍打出的弹命中被丢。窗口后继续空跑 ≤120 拍
+    // （HOLD、不开火），只把窗口内子弹的命中补进来；不延长 budget/ratio。
+    if (success.kind === 'episode') {
+      ctl.setGoals([])
+      for (let k = 1; k <= 120; k++) {
+        sim.tick()
+        ctl.endFrame()
+        for (const ev of world.consumeEvents()) {
+          if (
+            ev.type === 'enemy_hit' &&
+            ev.bulletId !== undefined &&
+            windowBullets.has(ev.bulletId)
+          ) {
+            hitIds.add(ev.targetId)
+            if (aimedBullets.has(ev.bulletId)) base.engAimedHits += 1
+            hitLog.push({ t: base.budget + k, targetId: ev.targetId, bulletId: ev.bulletId })
+          }
+        }
+      }
+      base.ok = hitIds.size > 0
+      base.fail = base.ok ? '' : 'timeout'
+      base.doneTick = base.budget
+      base.ratio = base.budget / Math.max(1, humanBudget)
+      base.withinHuman = false
     }
     base.invalid = ctl.stats.invalid - s0.invalid
     base.unreachable = ctl.stats.unreachable - s0.unreachable
     base.targetGone = ctl.stats.targetGone - s0.targetGone
     base.shots = ctl.stats.shots - s0.shots
+    base.silentNoGoal = ctl.stats.silentNoGoal - s0.silentNoGoal
+    base.silentNoLane = ctl.stats.silentNoLane - s0.silentNoLane
+    base.firingTicks = ctl.stats.firingTicks - s0.firingTicks
+    base.readyTicks = ctl.stats.readyTicks - s0.readyTicks
+    base.engAttempts = world.fireAttempts - eng0.a
+    base.engBlockedCd = world.fireBlockedCooldown - eng0.cd
+    base.engBlockedTurn = world.fireBlockedTurn - eng0.turn
+    base.engBlockedCap = world.fireBlockedCap - eng0.cap
+    base.engDone = world.fireDone - eng0.done
+    base.leadShots = ctl.stats.leadShots - s0.leadShots
+    base.leadHits = ctl.stats.leadHits - s0.leadHits
+    base.leadProbSum = ctl.stats.leadProbSum - s0.leadProbSum
+    base.crossWaits = ctl.stats.crossWaits - s0.crossWaits
+    base.hitsLanded = hitLog.length
     if (!base.ok) {
       if (shotLog.length > 0) base.shotLog = shotLog
       if (hitLog.length > 0) base.hitLog = hitLog
@@ -373,6 +580,14 @@ interface ReportRow {
   strictRate: number
   /** 完成局里「严格 <= 人类预算」的占比。 */
   withinHumanRate: number | null
+  /** shoot 类：同一批场景里人类自己的命中率（对比基线）。 */
+  humanRate: number | null
+  /** shoot 长片段：执行器总命中数 / 总开枪数（按段汇总）。 */
+  hits: number
+  shotsFired: number
+  hitRate: number | null
+  humanHits: number
+  humanShots: number
   meanRatio: number | null
   /** 耗时比分桶：<=1 / 1–1.25 / 1.25–1.5 / >1.5。 */
   ratioBuckets: Record<string, number>
@@ -411,6 +626,17 @@ function summarize(results: Result[]): ReportRow[] {
       strictOk: ok.filter((r) => r.withinHuman).length,
       strictRate: ok.filter((r) => r.withinHuman).length / rs.length,
       withinHumanRate: ok.length ? ok.filter((r) => r.withinHuman).length / ok.length : null,
+      humanRate: rs[0]?.cls === 'shoot' ? rs.filter((r) => r.humanHit).length / rs.length : null,
+      hits: rs.reduce((a, r) => a + r.hitsLanded, 0),
+      shotsFired: rs.reduce((a, r) => a + r.fired, 0),
+      hitRate: (() => {
+        const sh = rs.reduce((a, r) => a + r.fired, 0)
+        return rs[0]?.cls === 'shoot' && sh > 0
+          ? rs.reduce((a, r) => a + r.hitsLanded, 0) / sh
+          : null
+      })(),
+      humanHits: rs.reduce((a, r) => a + r.humanHits, 0),
+      humanShots: rs.reduce((a, r) => a + r.humanShots, 0),
       meanRatio: ok.length ? ok.reduce((a, r) => a + (r.ratio ?? 0), 0) / ok.length : null,
       ratioBuckets,
       fails,
@@ -442,6 +668,12 @@ async function parentMain(): Promise<void> {
       String(args.replanEvery),
       '--budget-mult',
       String(args.budgetMult),
+      '--shoot-min',
+      String(args.shootMin),
+      '--lead-min',
+      String(args.leadMin),
+      '--cross-wait',
+      args.crossWait ? '1' : '0',
       '--trace',
       String(args.trace),
     ]
@@ -516,17 +748,24 @@ async function parentMain(): Promise<void> {
   const md = [
     '# 场景跑台报告',
     '',
-    `目录：${args.catalog} · 场景 ${files.length} 个 · ${workers} workers · ${elapsed.toFixed(1)}s · dodge=${args.dodge} · 预算=${args.budgetMult}×人类`,
+    `目录：${args.catalog} · 场景 ${files.length} 个 · ${workers} workers · ${elapsed.toFixed(1)}s · dodge=${args.dodge} · 预算=${args.budgetMult}×人类 · shootMin=${args.shootMin} · leadMin=${args.leadMin} · crossWait=${args.crossWait}`,
     '',
-    `| class | tier | n | ok | rate | ${prevRows ? 'Δrate | ' : ''}ok@1x | ≤人类% | mean ratio | ratio 分布 | mean done | mean budget | fail |`,
-    `|---|---|---:|---:|---:|---:${prevRows ? '---:' : ''}|---:|---:|---:|---|---:|---:|---|`,
+    `| class | tier | n | ok | rate | ${prevRows ? 'Δrate | ' : ''}命中/开枪 | 命中率 | 人类命中/开枪 | 人类率 | ok@1x | ≤人类% | mean ratio | ratio 分布 | mean done | mean budget | fail |`,
+    `|---|---|---:|---:|---:|---:${prevRows ? '---:' : ''}|---|---:|---|---:|---:|---:|---:|---|---:|---:|---|`,
     ...rows.map((r) => {
       const prev = prevRows?.get(`${r.cls}/${r.tier}`)
       const delta =
         prev === undefined
           ? ''
           : `${((r.rate - prev) * 100 >= 0 ? '+' : '') + ((r.rate - prev) * 100).toFixed(1)}pp | `
-      return `| ${r.cls} | ${r.tier} | ${r.n} | ${r.ok} | ${(r.rate * 100).toFixed(1)}% | ${delta}${r.strictOk} (${(
+      const hitCell = r.cls === 'shoot' ? `${r.hits}/${r.shotsFired}` : '—'
+      const hitRateCell = r.hitRate === null ? '—' : (r.hitRate * 100).toFixed(1) + '%'
+      const humanCell = r.cls === 'shoot' ? `${r.humanHits}/${r.humanShots}` : '—'
+      const humanRateCell =
+        r.cls === 'shoot' && r.humanShots > 0
+          ? ((r.humanHits / r.humanShots) * 100).toFixed(1) + '%'
+          : '—'
+      return `| ${r.cls} | ${r.tier} | ${r.n} | ${r.ok} | ${(r.rate * 100).toFixed(1)}% | ${delta}${hitCell} | ${hitRateCell} | ${humanCell} | ${humanRateCell} | ${r.strictOk} (${(
         r.strictRate * 100
       ).toFixed(1)}%) | ${
         r.withinHumanRate === null ? '—' : (r.withinHumanRate * 100).toFixed(1)
@@ -548,9 +787,28 @@ async function parentMain(): Promise<void> {
       ? `> \`Δrate\` 对比 ${args.compare}（同 class/tier 的完成率差；场景集不同时只作方向参考）。`
       : '',
     '> 每场景的 humanBudget / doneTick / ratio / withinHuman 都在 results.ndjson。',
-  ].join('\n')
-  writeFileSync(join(args.out, 'report.md'), md, 'utf8')
-  console.log(md)
+  ]
+  // 对齐快照窗口（命中数优先的判据）：窗口前首枪 + 窗口后 120 拍尾流。
+  // 表里的「命中/开枪」仍是旧窗口（从 shootAt 起）；这一行是对齐人类 `hitOf` 全量追击的读数。
+  const shootRs = results.filter((r) => r.cls === 'shoot')
+  if (shootRs.length > 0) {
+    const sum = (f: (r: Result) => number): number => shootRs.reduce((a, r) => a + f(r), 0)
+    const af = sum((r) => r.fired + r.engPreShoot)
+    const ah = sum((r) => r.hitsLanded + r.engPreHits)
+    const hf = sum((r) => r.humanShots)
+    const hh = sum((r) => r.humanHits)
+    md.push(
+      '',
+      `**shoot 对齐快照窗口**（窗口前首枪 + 窗口后 ≤120 拍尾流）：${af} 枪 / ${ah} 中 / ${(
+        (ah / Math.max(1, af)) *
+        100
+      ).toFixed(1)}%；人类 ${hf} / ${hh} / ${((hh / Math.max(1, hf)) * 100).toFixed(1)}%。`,
+      `> 旧窗口（从 shootAt 起）${sum((r) => r.fired)} / ${sum((r) => r.hitsLanded)}；尾流与窗口前命中另计，不再丢弃。`,
+    )
+  }
+  const text = md.join('\n')
+  writeFileSync(join(args.out, 'report.md'), text, 'utf8')
+  console.log(text)
 }
 
 if (parseArgs(process.argv.slice(2)).worker) {

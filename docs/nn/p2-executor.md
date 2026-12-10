@@ -3,6 +3,27 @@
 > 归属：`plan/spatial-goal-set-policy.plan.md §5.3` P2 步骤 3/8。本文只写**这一层**的契约与判据；
 > 阶段门/预注册仍以 plan 为准。决策索引：`DECISIONS §2026-12-08-goal-controller-v1`。
 
+## 0. 代码布局（2026-12-10 拆分，行为零变更）
+
+`src/nn/goal-controller.ts` 曾是 1,580 行的单体文件，按模块拆到 `src/nn/goal/`；
+原路径保留为 15 行兼容层（`export * from './goal/index'`），9 处调用点不用改。
+
+| 文件 | 行数 | 职责 |
+|---|---:|---|
+| `goal/types.ts` | 107 | 目标类型枚举 / `GoalTokenLike` / 选项 / 统计（对外契约，数值不可改） |
+| `goal/tuning.ts` | 42 | 全部魔法数（朝向保持、拦截窗口、站位重算、A1 漂移） |
+| `goal/grid.ts` | 240 | 2×2 足迹/砖/基地射线的几何闸门（像素矩形口径） |
+| `goal/aim.ts` | 229 | 弹道拦截模拟、命中面评分、HUNT 站位候选、开火冷却 |
+| `goal/pathing.ts` | 151 | 目标 → 格、A1 `matchKey` 匹配 + 时间漂移预算、A* 选站 |
+| `goal/tracking.ts` | 231 | 目标生命周期：解析槽 / 弹槽 / A1 重锚 / 命中结算 |
+| `goal/motion.ts` | 168 | 贴墙 / 摆位 / 凿墙（每拍「往哪挪、要不要开火」） |
+| `goal/lead.ts` | 150 | 提前量命中概率（按敌人转向设置估算，见 §4b） |
+| `goal/controller.ts` | 660 | 状态 + 仲裁 + `drive()` + InputLike |
+| `goal/index.ts` | 25 | 门面（导出与旧文件完全一致） |
+
+拆分验证：`bun tools/sim/scenario-run.ts --catalog tmp/scenarios-x121b` 的 2,404 个场景
+`results.ndjson` 与拆分前**逐行一致**（0 差异），单测 31 pass。
+
 ## 1. 为什么不用旧的 `src/nn/goal-executor.ts`
 
 旧的（T8.5，`plan/Goal-Space-Policy-Rebuild.md §7`）是**浅尝辄止**的实现，与当前目标有四处硬冲突：
@@ -156,3 +177,98 @@ export class GoalController implements InputLike {
 - 预测臂（模型测试**必须带敌人**；无敌人是 OOD）：
   `bun tools/sim/goal-floor.ts --stages 35 --seeds 2 --goals-per-stage 3 --ticks 3000 --enemies --predictor <weights.json> --predict-every 30 --out tmp/p2-multigoal-d30-gated`
   报告内的 GoalToken/P1d 原始类直方图用来确认集合只含 gated 类型（CARVE/NAVIGATE/HOLD = 0）。
+
+## 4b. 提前量命中概率（`lead.ts`，2026-12-10）
+
+**口径**：不做 AI 前向模拟（用户 2026-12-10：那是作弊）。只用**敌人转向设置**估概率：
+
+- `none` 档每 `NONE_TURN_MIN_MS + U(0, NONE_TURN_JITTER_MS)`（700–1600 ms）重掷方向，
+  在「当前格可走的方向」上按 `rules.classicDirWeights`（down 3 / left 1 / right 1 / up 0.35）加权抽；
+- 战术档（rookie…commander）`TACTICAL_INTERVAL_MS × (0.7…1.3)` = 3.5–6.5 s 一轮；
+- 撞墙立刻重掷 ⇒「直行到撞墙的拍数」是硬上界（`straightRunTicks`）；
+- 单发概率 `p = keepDirWeight ^ (tHit / 平均残值)`；`keepDirWeight` = 重掷时又抽回原方向的概率。
+
+**实测的方向保持间隔**（`tmp/measure-turn-interval.ts`，40 局人类录像，n≈7.4k 次换向）：
+
+| tier | n | mean | p50 | p10 |
+|---|---:|---:|---:|---:|
+| commander | 847 | 85 拍 | 65 | 17 |
+| rookie | 2042 | 107 拍 | 77 | 27 |
+| soldier | 2203 | 92 拍 | 68 | 12 |
+| veteran | 2327 | 87 拍 | 65 | 12 |
+
+⇒ 实战换向比配置周期（42–96 拍定时 + 5 s 战术轮）更频繁，且**短尾很短**（10% 在 12 拍内就换向）。
+
+**门限实测**（1180 个 shoot 场景，同 catalog）：
+
+| `LEAD_MIN_PROB` | t012 | t030 | t090 |
+|---|---:|---:|---:|
+| 0.45 / 0.6 | 77.5% | 67.2% | 65.1% |
+| 0.9 | 77.8% | 66.9% | 64.8% |
+| 0.99 | 78.8% | 70.2% | 68.5% |
+| 1（现值：只接受「敌人物理上无法换向」） | 79.8% | 69.9% | 68.2% |
+
+基准（固定 ≤10 拍硬门）= 80.0 / 69.9 / 68.2 ⇒ 概率门**只在 p=1 时是免费的**；放宽到 0.9，
+新增的提前量射击就以「打空的弹锁住再开火 1–2 秒」的代价净亏 2–3pp（`fireModel='bulletCap'`）。
+p=1 那批场景自身完成率 94%（116/123），故保留这一档。
+
+**副产品（基建 bug）**：`tools/sim/scenario-run.ts` 的 `const s0 = ctl.stats` 是**对象引用**，
+所以 `results.ndjson` 里的 `shots / invalid / unreachable / targetGone` 一直是 0
+（历史报告里这些字段不可信；本文件所有结论都没用它们）。已改 `{ ...ctl.stats }`，
+并新增 `leadShots / leadHits / leadProbSum` 三个标定字段。
+## 4c. 开火数口径（引擎侧，2026-12-10）
+
+`SimulationCombat.tryFire` 对玩家计数（`World` 字段，只读诊断、不进快照）：
+`fireAttempts`（想开火拍）/ `fireBlockedCooldown` / `fireBlockedTurn`（换向被拒取消）/ `fireBlockedCap` / `fireDone`。
+跑台另记判分窗口内全部玩家子弹与「先撞砖」数，目录记 `humanFrenzy`（该拍 `lastFire` 未变 ⇒ 狂暴弹幕）。
+
+799 段 shoot / 1× 实测：请求 138,089 拍、冷却挡 97.66%、换向取消 81（0.06%）、弹数 0；窗口内 2,341 发
+（先撞砖 18），**51.1 拍/枪 = 引擎冷却上限**。人类 3,114 发（窗口从人类首枪开始 ⇒ 首枪免费）+
+40 发狂暴弹幕。⇒ **800 发缺口是窗口相位 + 道具弹幕，不是执行器能力**；shoot 的差距在命中率
+（37.4% vs 60.1%），不要再加开火频控。决策：`DECISIONS §2026-12-10-fire-gate-attribution`。
+
+**空放枪门（2026-12-10 默认 0.2）**：`rayHitsEnemy` 实测窗口内 55% 的枪射线上没有敌人（命中率 16.4%），
+却占着 48 拍冷却。`--shoot-min` 扫描（1×）：0 = 3,102 枪/1,324 中/42.7%，0.2 = 2,015/1,391/69.0%
+（对齐快照窗口）；旧窗口同步从 869/37.4% 升到 971/64.5%。⇒ `BLIND_MIN_PROB=0.2` 恢复为默认，
+枪数降 35% 但命中数与命中率都升。决策：`DECISIONS §2026-12-10-shoot-empty-shot-gate`。
+
+**2026-12-10 命中数优先（覆盖上条默认值）**：先补尾流——人类命中按 `hitOf` 追到整段录像，
+跑台在 `budget` 末停 ⇒ episode 后空跑 ≤120 拍（HOLD、不开火）只补 `windowBullets` 命中；
+0.2 门对齐命中 1,391→1,596。再扫门限/提前量：**`BLIND_MIN_PROB=0.02` + `LEAD_MIN_PROB=0.8`**
+= 2,943 枪/1,721 中/58.5%/通过 599；0.03 门 1,716 中但命中率 60.3% 已 ≈ 人类 60.1%。
+人类 3,114/1,871/60.1%；瞄准率 80.6% vs 80.1%、空放率 35.4% vs 38.6%，剩余差在枪数
+（瞄准 1,502 vs 1,615），不再靠门限。决策：`DECISIONS §2026-12-10-hit-parity-tail-and-gate`；报告 §25。
+
+**2026-12-10 横穿时机（`crossWait`，默认开）**：敌人矩形近边进入当前射线的拍 `tEnter` 减子弹飞行
+`tFly` 得应等拍 `d`；`d∈[0.75,12]` 时四向取最近交会点，当前朝向持火、其他朝向先转；
+`interceptTickAt(..., delay=d)` 验证有解 + `leadProbability` 排除撞墙。A/B：1,721→**1,724**
+（+3，58.7%，通过 600，持火 23 拍）；全类只 shoot s2 +1。**不是主杠杆**：6,810 次触发仅 23 个
+可等机会，人类空放命中主要来自近轴横穿；剩余 147 中在站位/选靶（g56 38 发死线 0 中）。
+`--cross-wait 0` 复现旧臂。决策：`DECISIONS §2026-12-10-crossing-timing`；报告 §26。
+
+### 4d 转向开火对齐与两发视野（2026-12-10）
+
+**人类 64 段转向片段**（799 段 shoot 的 8.0%；s2 30 / s3plus 34）：261 枪/168 中（64.4%）、瞄准 144/117、
+换向 70 次（58 段恰好 1 次）。执行器对齐口径（含窗口前首枪 + 尾流）：229/152（66.4%）、瞄准 124/108、
+换向 53、26 段零换向。**命中率已高 2.0pp，缺口是枪数 32 发与换向 17 次。**
+
+- 转向优势 `SHOOT_TURN_ADVANTAGE=1.2`：四向 `blindScoreFor`，另一方向 ≥ 当前 ×1.2 且当前可开火 ⇒ 先转；
+  799 段 1,724→**1,738**（59.5%，通过 604），全类 1,565→1,569。
+- 两发视野 `futureLeadScore`：冷却 `nextFireInterval/TICK_MS` 后用 `interceptTickAt(delay)` +
+  `leadProbability` 检查另一方向是否仍有预判解；有 ⇒ 门槛 ×1.25（先打当前），无 ⇒ ×0.9（更愿意转）。
+  1,738/605，**命中数中性、通过 +1**；更强档 1,731，否决。
+- 距离/密度：密度 0 辆 32–38%、1 辆 73–81%；距离 2–10 格 60–94%、10+ 格 32–40%。10 格外降权
+  实测 1,728（-10），**否决**；`max` 已隐式覆盖“车道内有敌”，单独密度项无空间。
+- up 过射（turn64 94 枪/47 中 vs 人类 79/49）是语境，不是全局方向偏差（全局 up 38.3% / left 37.6% /
+  right 40.6%）。下一步：多目标选靶切换，26 个零换向片段作验收集。
+
+证据：`reports/scenario-turnfire-20261210.md`；`DECISIONS §2026-12-10-turnfire-two-shot`。
+- **SHOOT 站定不闪避（2026-12-10，默认）**：`applyDodge` 在 `GOAL_SHOOT` 时早退。799 段 shoot
+  1,738→**1,766** 中（59.6%，通过 612），全类 1,570→**1,577**，0 死亡；HUNT/PICKUP/NAVIGATE 保留 dodge。
+  全局关 dodge 全类 1,589 更高，但超出本轮范围，未采纳。g54 是“站位上被打死重生”，g55 人类 20/21 发
+  是狂暴弹幕，二者都不是选靶能修。决策：`DECISIONS §2026-12-10-shoot-no-dodge`。
+- **shoot 阶段总结（2026-12-10 收尾）**：官方跑台 2,961 枪/**1,766 中（59.6%）**/通过 612（旧默认
+  1,738/604）；对齐分析 2,961/1,771，差 100 中 = 瞄准 −39 + 盲射 −61。瞄准率 78.6% vs 人类 80.1%、
+  盲射 37.8% vs 38.6%、s3plus 56.4% vs 56.3%（持平）。64 段转向片段 231/154（66.7%）vs 人类
+  261/168（64.4%），但少 30 枪、25 段零换向。玩家受击 56 枪（旧 dodge 臂 89）、0 死亡。
+  **准度已追平，缺口是枪数与零换向；下一步站位生存/多目标选靶，不再调距离或密度。**

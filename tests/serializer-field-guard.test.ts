@@ -64,6 +64,14 @@ const EXCLUDED: Record<string, string> = {
   // Session-scoped signal & identity.
   rewindPending: 'one-tick signal consumed by Game.ts within the same session',
   seed: 'session identity for RNG stream derivation; preserved by object identity across restoreWorld',
+
+  // Fire-gate diagnostics (2026-12-10, `DECISIONS §2026-12-10-fire-gate-attribution`):
+  // counters inside the engine, never read by gameplay; a fresh World starts at 0.
+  fireAttempts: 'diagnostic counter; not gameplay state (fresh World starts at 0)',
+  fireBlockedCooldown: 'diagnostic counter; not gameplay state (fresh World starts at 0)',
+  fireBlockedTurn: 'diagnostic counter; not gameplay state (fresh World starts at 0)',
+  fireBlockedCap: 'diagnostic counter; not gameplay state (fresh World starts at 0)',
+  fireDone: 'diagnostic counter; not gameplay state (fresh World starts at 0)',
 }
 
 describe('WorldSerializer field coverage (§1.5 Option C guard)', () => {

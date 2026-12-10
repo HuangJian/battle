@@ -49,7 +49,12 @@ export interface ScenarioGoal {
 export type ScenarioSuccess =
   | { kind: 'cell'; cell: number }
   | { kind: 'pickup'; powerUpId: number }
+  /** 打中**指定**敌人（旧口径，只从人类命中的射击里取片段）。 */
   | { kind: 'enemy_hit'; enemyId: number }
+  /** 打中**任意**敌人（2026-12-10：shoot 片段扩展到人类打空的场景后用这个）。 */
+  | { kind: 'hit_any' }
+  /** shoot 长片段（站定开枪到离开位置）：判据是**命中数 / 命中率**，不是布尔完成。 */
+  | { kind: 'episode' }
   | { kind: 'clear'; enemyIds: number[] }
   | { kind: 'carve'; cells: number[] }
 
@@ -69,6 +74,18 @@ export interface ScenarioMeta {
   success: ScenarioSuccess
   /** 人类逐拍位置（25×25 格，每 4 拍一个），用于对照成败轨迹。 */
   humanPath: number[]
+  /** shoot 类：人类自己这一枪在同一个窗口内有没有打中（对比基线，不是判据）。 */
+  humanHit?: boolean
+  /** shoot 长片段：快照拍 → 火线通了那一拍的偏移（判分窗口起点）。 */
+  shootAt?: number
+  /** shoot 长片段：人类在这段里开了几枪 / 击中几次（对比基线）。 */
+  humanShots?: number
+  humanHits?: number
+  /** 其中狂暴宣泄弹幕（不吃 `nextFireInterval`）的枪数。 */
+  humanFrenzy?: number
+  /** 其中射线先遇到敌人的瞄准枪；以及它们命中的次数。 */
+  humanAimed?: number
+  humanAimedHits?: number
   note?: string
 }
 
@@ -162,9 +179,75 @@ export function describeSuccess(s: ScenarioSuccess): string {
       return `item ${s.powerUpId}`
     case 'enemy_hit':
       return `hit enemy ${s.enemyId}`
+    case 'hit_any':
+      return 'hit any enemy'
+    case 'episode':
+      return 'shoot episode'
     case 'clear':
       return `clear ${s.enemyIds.join(',')}`
     case 'carve':
       return `carve ${s.cells.join(',')}`
   }
+}
+
+/**
+ * 一发子弹的归类（2026-12-10 用户口径）：**打砖算 carve，火线通了打到敌人才算 shoot**。
+ * 从子弹出生点沿 dir 走，**只有先撞砖才算 carve**；先撞敌车也好、打到钢/水/基地或飞出边界也好，
+ * 都是 shoot（shoot 不要求命中，用户 2026-12-10 口径：主要看站定，允许 ≤半格的微小位移）。
+ *
+ * 两侧（人类录像与执行器 rollout）都用这同一个函数分类，保证「开枪数」同口径。
+ */
+/**
+ * 这一枪的射线上，砖/边界之前有没有敌车（= 真的瞄了一辆车，而不是打向空地/钢/基地）。
+ * 与 `classifyShot` 同一扫描口径；用于把 shoot 枪拆成「瞄准枪」与「空放枪」。
+ */
+export function rayHitsEnemy(
+  world: World,
+  bx: number,
+  by: number,
+  dir: 'up' | 'down' | 'left' | 'right',
+): boolean {
+  const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+  const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  let x = bx
+  let y = by
+  const step = 4
+  for (let i = 0; i < 26 * (CELL / step); i++) {
+    x += dvx * step
+    y += dvy * step
+    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return false
+    for (const t of world.allTanks) {
+      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+      if (x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) return true
+    }
+    if (world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)] === 'brick') return false
+  }
+  return false
+}
+
+export function classifyShot(
+  world: World,
+  bx: number,
+  by: number,
+  dir: 'up' | 'down' | 'left' | 'right',
+): 'shoot' | 'carve' {
+  const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+  const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  let x = bx
+  let y = by
+  const step = 4
+  for (let i = 0; i < 26 * (CELL / step); i++) {
+    x += dvx * step
+    y += dvy * step
+    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return 'shoot'
+    for (const t of world.allTanks) {
+      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+      if (x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) return 'shoot'
+    }
+    const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
+    if (tile === 'brick') return 'carve'
+    // 钢/水/基地不是砖：打到它们也是一次 shoot（shoot 不要求命中，只看站定开枪）。
+    void tile
+  }
+  return 'shoot'
 }

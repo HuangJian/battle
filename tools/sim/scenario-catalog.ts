@@ -50,12 +50,17 @@ import {
   type ScenarioGoal,
   type ScenarioMeta,
   type ScenarioSuccess,
+  classifyShot,
+  rayHitsEnemy,
 } from './scenario-common'
 
 const GRID = 26
 const MAX_BUDGET = 1500
-/** shoot 场景在「T + 弹道飞行」之外多给的余量（拍）：执行器可能先微调位置再开火。 */
-const SHOOT_MARGIN = 10
+// shoot 长片段（2026-12-10 用户口径，最终版）：
+//   · **不设长度上限**；起点是「火线通了」的第一枪，终点是**位移 ≥ 半格（8px）**那一刻；
+//   · 位移 < 8px 视为没动（按键肌肉抖动），仍属同一个 shoot 场景；
+//   · 位移 ≥ 8px = 火线位置变了 ⇒ **新的 shoot 场景**（旧段收尾、锚点重设）；
+//   · 打砖的枪归 carve，不算 shoot，也不推进场景状态。
 
 // ------------------------------------------------------------------ args
 
@@ -140,6 +145,18 @@ interface Candidate {
   enemyIds?: number[]
   cell26s?: number[]
   distance?: number
+  /** shoot：人类自己在同一窗口内有没有打中（对比基线）。 */
+  humanHit?: boolean
+  /** shoot 长片段：从快照拍到「火线通了」的偏移（判分窗口起点）。 */
+  shootAt?: number
+  /** shoot 长片段：人类这一段开了几枪 / 击中几次。 */
+  humanShots?: number
+  humanHits?: number
+  /** 其中来自狂暴宣泄弹幕（`frenzyTimer>0`，不受 `nextFireInterval` 管）的枪数。 */
+  humanFrenzy?: number
+  /** 其中射线先遇到敌人的「瞄准枪」；以及它们命中的次数（与执行器同口径）。 */
+  humanAimed?: number
+  humanAimedHits?: number
   note?: string
 }
 
@@ -151,8 +168,9 @@ function tierForHunt(n: number): string {
   return `n0${n}`
 }
 
-function tierForShoot(t: number): string {
-  return `t${String(t).padStart(3, '0')}`
+/** shoot 长片段按「人类这一段开了几枪」分档：1 / 2 / ≥3。 */
+function tierForEpisode(shots: number): string {
+  return shots >= 3 ? 's3plus' : shots === 2 ? 's2' : 's1'
 }
 
 function tierForNav(d: number): string {
@@ -193,6 +211,31 @@ function collectCandidates(
     bulletId: number
   }
   const hits: Hit[] = []
+  /** 子弹 id → 开火拍（player）。shoot 片段按**开火拍**回退，且命中/打空都要建场景。 */
+  const playerFireTick = new Map<number, number>()
+  /** shoot 长片段检测（2026-12-10 用户口径）：站定 → 开火 → 离开位置。 */
+  let ep: { start: number; shots: number[]; end: number; stillAt: number; carveAt: number } | null =
+    null
+  /** 射击位锚点（像素）。用户口径：位移 < 半格（8px）算没动；≥ 半格就是**新的 shoot 场景**。 */
+  let anchorX = Number.NaN
+  let anchorY = Number.NaN
+  let anchorTick = -1
+  const episodes: {
+    start: number
+    end: number
+    shots: number[]
+    stillAt: number
+    carveAt: number
+  }[] = []
+  /** 当前站定区间里第一发拆墙子弹的拍（-1 = 没有）。 */
+  let carveMark = -1
+  /** 子弹 id → 归类（shoot / carve / none）。片段只数 shoot 枪。 */
+  const shotClass = new Map<number, 'shoot' | 'carve' | 'none'>()
+  /** 子弹 id → 是否狂暴宣泄弹幕（`lastFire` 该拍没变 ⇒ 不是 `tryFire` 打出来的）。 */
+  const frenzyFired = new Map<number, boolean>()
+  /** 子弹 id → 射线先遇到敌人（= 瞄准枪，与执行器 `rayHitsEnemy` 同口径）。 */
+  const shotAimed = new Map<number, boolean>()
+  let prevLastFire = Number.NaN
   let huntStart: number | null = null
   let huntIds: number[] | null = null
   let huntTier = ''
@@ -209,12 +252,73 @@ function collectCandidates(
     sim.tick()
     input.advance()
     const p = world.player
+    // 狂暴宣泄弹幕不受 `nextFireInterval` 管，`tryFire` 也不会更新 `lastFire`。
+    // 所以「这一拍玩家 `lastFire` 没变却出了玩家子弹」就是 frenzy 枪。
+    const frenzyTick =
+      !!p &&
+      ((p.frenzyTimer ?? 0) > 0 ||
+        (p.frenzyShotsLeft ?? 0) > 0 ||
+        (Number.isFinite(prevLastFire) && p.lastFire === prevLastFire))
+    prevLastFire = p?.lastFire ?? Number.NaN
     const pc26 = playerCell26()
     if (t < aliveAt.length) aliveAt[t] = p && p.alive ? 1 : 0
+    // 射击位检测（用户 2026-12-10 口径）：以「锚点像素」为准——
+    //   · 位移 < 半格（8px）⇒ 视作没动（按键肌肉抖动），同一个 shoot 场景；
+    //   · 位移 ≥ 半格 ⇒ 火线位置变了，**这是一个新的 shoot 场景**：旧段收尾、锚点重设。
+    if (p && p.alive) {
+      if (!Number.isFinite(anchorX)) {
+        anchorX = p.x
+        anchorY = p.y
+        anchorTick = t
+      }
+      if (Math.abs(p.x - anchorX) >= 8 || Math.abs(p.y - anchorY) >= 8) {
+        if (ep) {
+          episodes.push(ep)
+          ep = null
+        }
+        anchorX = p.x
+        anchorY = p.y
+        anchorTick = t
+        carveMark = -1
+      }
+    } else {
+      if (ep) {
+        episodes.push(ep)
+        ep = null
+      }
+      anchorX = Number.NaN
+      anchorY = Number.NaN
+      anchorTick = -1
+      carveMark = -1
+    }
 
     for (const ev of world.consumeEvents()) {
-      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) bulletFireTick.set(ev.bullet.id, t)
-      else if (
+      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
+        bulletFireTick.set(ev.bullet.id, t)
+        playerFireTick.set(ev.bullet.id, t)
+        const cls = classifyShot(world, ev.bullet.x, ev.bullet.y, ev.bullet.dir)
+        shotClass.set(ev.bullet.id, cls)
+        frenzyFired.set(ev.bullet.id, frenzyTick)
+        shotAimed.set(ev.bullet.id, rayHitsEnemy(world, ev.bullet.x, ev.bullet.y, ev.bullet.dir))
+        // 只有「火线通了、够得到敌人」的那一枪才开启 shoot 片段；打砖的枪归 carve，不开启。
+        // 有拆墙 ⇒ 快照回退到「拆墙那一发后 10 拍」；否则用站定起点。
+        if (anchorTick >= 0 && cls === 'carve' && ep === null) {
+          carveMark = t
+        }
+        if (anchorTick >= 0 && cls === 'shoot') {
+          if (!ep) {
+            ep = {
+              start: t,
+              shots: [],
+              end: t,
+              stillAt: anchorTick,
+              carveAt: carveMark >= 0 ? carveMark + 10 : anchorTick,
+            }
+          }
+          ep.shots.push(ev.bullet.id)
+          ep.end = t
+        }
+      } else if (
         ev.type === 'enemy_hit' &&
         ev.bulletId !== undefined &&
         bulletFireTick.has(ev.bulletId)
@@ -405,26 +509,50 @@ function collectCandidates(
   // （`nextFireInterval` ≈ 800ms ≈ 49 拍，远大于 T=12），执行器在预算内**一枪都发不出**
   // （x121·12k：t012 失败局 150/170 是 fired=0）。改为回到开火拍前 T 拍：那时冷却刚好
   // 走完，执行器有同样的开火机会，判据「新弹命中同一敌人」才有意义。
-  for (const h of hits) {
-    const fireTick = bulletFireTick.get(h.bulletId)
-    if (fireTick === undefined) continue
-    const travel = h.tick - fireTick
-    if (travel <= 0) continue
-    for (const T of [12, 30, 90]) {
-      const start = fireTick - T
-      if (start < 0) continue
-      out.push({
-        cls: 'shoot',
-        tier: tierForShoot(T),
-        game: game.game,
-        stage: game.stage,
-        startTick: start,
-        endTick: h.tick,
-        budget: T + travel + SHOOT_MARGIN,
-        enemyId: h.enemyId,
-        note: `pre-roll ${T} + travel ${travel}`,
-      })
-    }
+  if (ep) {
+    episodes.push(ep)
+    ep = null
+  }
+  const hitOf = new Map<number, Hit>()
+  for (const h of hits) hitOf.set(h.bulletId, h)
+  for (const e of episodes) {
+    // 不截断：整段就是预算（用户 2026-12-10 口径）。
+    const len = e.end - e.start + 1
+    if (len < 12 || e.shots.length === 0) continue
+    // 人类这一段：开了几枪 / 击中几次。**只数窗口内的开火**（片段可能被 600 拍上限截断，
+    // 不截会让人类按 3000 拍的战绩对比执行器 600 拍的战绩）。命中按 bulletId 全量对账。
+    const endTick = e.start + len - 1
+    const windowShots = e.shots.filter((id) => (playerFireTick.get(id) ?? -1) <= endTick)
+    const humanShots = windowShots.filter((id) => shotClass.get(id) === 'shoot').length
+    const humanHits = windowShots.filter((id) => hitOf.has(id)).length
+    const humanFrenzy = windowShots.filter(
+      (id) => shotClass.get(id) === 'shoot' && frenzyFired.get(id) === true,
+    ).length
+    const humanAimed = windowShots.filter(
+      (id) => shotClass.get(id) === 'shoot' && shotAimed.get(id) === true,
+    ).length
+    const humanAimedHits = windowShots.filter(
+      (id) => shotClass.get(id) === 'shoot' && shotAimed.get(id) === true && hitOf.has(id),
+    ).length
+    out.push({
+      cls: 'shoot',
+      tier: tierForEpisode(humanShots),
+      game: game.game,
+      stage: game.stage,
+      // 快照拍 = 站定起点；判分窗口 = [shootAt, 段末]，执行器与人类同窗口。
+      startTick: Math.min(e.carveAt, e.start),
+      shootAt: e.start - Math.min(e.carveAt, e.start),
+      endTick,
+      budget: e.end - Math.min(e.carveAt, e.start) + 1,
+      humanShots,
+      humanHits,
+      humanFrenzy,
+      humanAimed,
+      humanAimedHits,
+      note: `${len} 拍 · 人类 ${humanShots} 枪 ${humanHits} 中${
+        humanFrenzy > 0 ? `（frenzy ${humanFrenzy}）` : ''
+      }`,
+    })
   }
 
   // 同 (cls, start, target) 去重；起点拍玩家必须在场（否则执行器接管时没有坦克）。
@@ -487,13 +615,14 @@ function buildAndWrite(
     success = { kind: 'pickup', powerUpId: pu.id }
     note = `dist ${c.distance ?? '?'} cells`
   } else if (c.cls === 'shoot') {
-    const e = world.allTanks.find((t) => t.id === c.enemyId && t.alive)
-    if (!e) return null
-    goals.push(entityGoal(world, e, GOAL_SHOOT))
-    success = { kind: 'enemy_hit', enemyId: e.id }
-    // 快照里的在飞玩家弹会白送命中：清掉，逼执行器自己开火。
-    snap.bullets = snap.bullets.filter((b) => !b.isPlayer)
-    note = c.note ?? `pre-roll ${c.budget}`
+    // 片段里人类可能对着不同方向开火 ⇒ 给**全部活敌**都挂 SHOOT 目标（近的先），
+    // 执行器打谁、什么时候转向由它自己决定；判据只看「这段里打中几次」。
+    const alive = aliveEnemies(world)
+    if (alive.length === 0) return null
+    for (const e of alive) goals.push(entityGoal(world, e, GOAL_SHOOT))
+    success = { kind: 'episode' }
+    // 保留在途玩家子弹：执行器要根据 world 数据预判「这发弹会拆掉挡路的砖，火线将打开」。
+    note = c.note
   } else if (c.cls === 'hunt') {
     const alive = aliveEnemies(world).filter((e) => (c.enemyIds ?? []).includes(e.id))
     if (alive.length === 0) return null
@@ -568,6 +697,17 @@ function buildAndWrite(
     goals,
     success: success!,
     humanPath,
+    ...(c.cls === 'shoot'
+      ? {
+          shootAt: c.shootAt ?? 0,
+          humanShots: c.humanShots ?? 0,
+          humanHits: c.humanHits ?? 0,
+          humanFrenzy: c.humanFrenzy ?? 0,
+          humanAimed: c.humanAimed ?? 0,
+          humanAimedHits: c.humanAimedHits ?? 0,
+          ...(c.humanHit === undefined ? {} : { humanHit: c.humanHit }),
+        }
+      : {}),
     ...(note ? { note } : {}),
   }
   const file: ScenarioFile = { version: SCENARIO_VERSION, meta, world: snap }

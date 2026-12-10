@@ -205,6 +205,18 @@ export class World {
    */
   bulletSeq: number
 
+  // --- 开火口径诊断（2026-12-10）：只在引擎内部计数，不进快照 ---
+  /** 玩家想过开火的拍数（`tryFire` 被调用）。 */
+  fireAttempts = 0
+  /** 其中被冷却挡掉的。 */
+  fireBlockedCooldown = 0
+  /** 其中因为「本拍换向被拒」被取消的（玩家专属）。 */
+  fireBlockedTurn = 0
+  /** 其中被弹数上限挡掉的。 */
+  fireBlockedCap = 0
+  /** 真正打出子弹的。 */
+  fireDone = 0
+
   /**
    * Per-World monotonic birth-order counter. Incremented in createTank for
    * every enemy tank; the value is stamped onto `aiState.spawnSeq`. Command
