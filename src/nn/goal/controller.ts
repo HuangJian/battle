@@ -49,12 +49,17 @@ import {
   CROSS_WAIT_MAX_TICKS,
   FROZEN_SAFE_PX,
   LEAD_MIN_PROB,
+  OPFIRE_MAX_CELLS,
   SHOOT_NEXT_LEAD_KEEP,
   SHOOT_NEXT_LEAD_TAKE,
   SHOOT_TURN_ADVANTAGE,
   STANCE_HOLD_NEAR,
   STANCE_REFRESH_TICKS,
   TURN_HOLD_TICKS,
+  TURNFIRE_COOLDOWN_TICKS,
+  TURNFIRE_HOLD_TICKS,
+  TURNFIRE_MIN_PATH_CELLS,
+  TURNFIRE_MIN_PROB,
 } from './tuning'
 import {
   baseInLine,
@@ -62,10 +67,17 @@ import {
   isBrick,
   pixelStepBlocked,
   stepStatus,
-  tankBlocksStep,
+  tankBlockingStep,
   tankCell,
 } from './grid'
-import { enemyFacing, fireReady, hitFaceScore, interceptTickAt, pickStance } from './aim'
+import {
+  enemyFacing,
+  fireReady,
+  hitFaceScore,
+  interceptTickAt,
+  pickStance,
+  shotSolution,
+} from './aim'
 import { chooseAim } from './pathing'
 import { carvePlan, slideAlongWall } from './motion'
 import { blindShotScore, leadProbability, looseShotDir, muzzleOf, shootClassAt } from './lead'
@@ -74,8 +86,11 @@ import {
   CANONICAL_ORDER,
   GOAL_ATTACK,
   GOAL_CARVE,
+  GOAL_DEFEND,
   GOAL_HUNT,
+  GOAL_NAVIGATE,
   GOAL_NONE,
+  GOAL_PICKUP,
   GOAL_SHOOT,
   emptyStats,
   type GoalControllerOptions,
@@ -106,6 +121,18 @@ export class GoalController implements InputLike {
   private readonly leadMinProb: number
   /** 横穿时机模型：预测敌人穿过当前射线，提前持火到交会拍再开。 */
   private readonly crossWait: boolean
+  /** 转向开火（用户 2026-12-10）：侧/背面值得打时转头开枪，冷却后转回原路。 */
+  private readonly turnFire: boolean
+  private readonly turnFireMinProb: number
+
+  /** 正在保持的侧/背朝向；`null` = 未在转头。 */
+  private turnFireDir: Direction | null = null
+  private turnFireTicks = 0
+  private turnFireCooldown = 0
+  /** 本次转头是否已经开出那一发（「打完整发就收」用）。 */
+  private turnFireFired = false
+  /** true = 打完整发立刻回原路径方向（引擎在冷却内自动 halt）；false = 保持到冷却满。 */
+  private readonly turnFireRelease: boolean
 
   goals: GoalTokenLike[] = []
   goalIdx = 0
@@ -173,6 +200,11 @@ export class GoalController implements InputLike {
     this.shootMinScore = Math.max(0, opts.shootMinScore ?? BLIND_MIN_PROB)
     this.leadMinProb = Math.max(0, Math.min(1, opts.leadMinProb ?? LEAD_MIN_PROB))
     this.crossWait = opts.crossWait !== false
+    // 缺省开（用户 2026-12-10 口径「pickup 路上顺手开火」）；`turnFire:false` 为配对旧臂。
+    this.turnFire = opts.turnFire !== false
+    this.turnFireMinProb = Math.max(0, Math.min(1, opts.turnFireMinProb ?? TURNFIRE_MIN_PROB))
+    // 缺省「保持侧/背朝向满转向冷却再转回」（用户口径原文）；`true` = 打完即收的 A/B 臂。
+    this.turnFireRelease = opts.turnFireRelease === true
   }
 
   // ------------------------------------------------------------------ 注入
@@ -189,6 +221,10 @@ export class GoalController implements InputLike {
     this.dirty = true
     this.goalsFrame = this.world.frame
     this.lastMatchFrame = -1
+    // 新目标集：正在进行的转头立即作废（朝向由新目标的路径重新决定）。
+    this.turnFireDir = null
+    this.turnFireTicks = 0
+    this.turnFireFired = false
     resolveGoal(this)
   }
 
@@ -247,6 +283,10 @@ export class GoalController implements InputLike {
     this.stanceEnemyCol = -1
     this.stanceEnemyRow = -1
     this.stanceEnemyDir = 'up'
+    this.turnFireDir = null
+    this.turnFireTicks = 0
+    this.turnFireFired = false
+    this.turnFireCooldown = 0
     this.stuck = 0
     this.depth = 0
     this.dirty = true
@@ -296,9 +336,14 @@ export class GoalController implements InputLike {
     }
     if (!this.goalCell) {
       this.stats.silentNoGoal += 1
+      // 没有可执行目标：转头状态没有意义（朝向由 HOLD 决定）。
+      this.turnFireDir = null
+      this.turnFireTicks = 0
+      this.turnFireFired = false
       this.applyDodge(player)
       return
     }
+    if (this.turnFireCooldown > 0) this.turnFireCooldown -= 1
     if (this.depth > 4) return
     // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ SHOOT 完成 / HUNT 记命中但继续打。
     checkHit(this)
@@ -340,6 +385,9 @@ export class GoalController implements InputLike {
    */
   private applyDodge(player: Tank): void {
     if (!this.dodge) return
+    // 转向开火期间不闪避：dodge 会覆盖 moveDir，把坦克带离刚转过去的火线
+    // （同 SHOOT 站定不闪避的理由）。生存压力由「少触发」与冷却间隔兜。
+    if (this.turnFireDir) return
     // SHOOT 是站定对枪：dodge 会把车带离火线后回不来（g54 1271 拍只开 5 枪，人类 21 枪）。
     // 799 段 A/B：--no-dodge 1,738→1,766 中、通过 604→612，且两臂 0 死亡；只对 SHOOT 关，
     // HUNT/PICKUP/NAVIGATE 仍保留保命。
@@ -357,6 +405,200 @@ export class GoalController implements InputLike {
     // 同时强制重规划（偏离路径后旧首步不可信）。
     this.heldDir = d.dir
     this.heldTicks = TURN_HOLD_TICKS
+    this.replanTimer = 0
+  }
+
+  /**
+   * 顺路开火（2026-12-10 用户口径「人类在捡道具路上会顺手打敌人」）：
+   * **不改向、不停步**，只要当前朝向的射线上有敌车就顺手开一枪。
+   *
+   * 实测（`tools/sim/pickup-gap.ts`，550 个 pickup 场景，配对双臂）：人类 396 发瞄敌枪里
+   * 229 发（58%）开火方向 == 移动方向（顺路打的），执行器只有 85 发且全部来自「被挡才打」，
+   * 命中 103 vs 人类 477。空间目标（PICKUP/NAVIGATE/DEFEND）此前**没有任何主动开火**。
+   *
+   * 判据用 `blindShotScore`（砖挡则 0、敌必须在射线前方、距离衰减），门槛与 SHOOT 的空放门同源。
+   */
+  private opportunisticFire(player: Tank): boolean {
+    const dir = player.dir
+    if (baseInLine(this.world, player, dir)) return false
+    const m = muzzleOf(player, dir)
+    if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') return false
+    const min = Math.max(0.02, this.shootMinScore)
+    const vertical = dir === 'up' || dir === 'down'
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      // 必须**真的在射线上**：`blindShotScore` 是盲射分，横向偏 5 格也给正分
+      // （SHOOT 用它是有意为之）。顺路开火只补「擦着中线」的那一枪 —— 偏 >0.75 格打不中，
+      // 实测放宽到盲射口径会多打 276 发空枪（瞄敌 197 发 / 总 608 发）。
+      const off = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
+      if (off > CELL * 0.75) continue
+      // 纵向也必须有上限：`blindShotScore` 只看横向偏移，正前方 20 格的敌人也是满分，
+      // 顺路去打等于白送（还会加速敌人刷新队列）。只打**近处**的。
+      const ecx = e.x + e.w / 2
+      const ecy = e.y + e.h / 2
+      const fwd = vertical
+        ? dir === 'down'
+          ? ecy - pcy
+          : pcy - ecy
+        : dir === 'right'
+          ? ecx - pcx
+          : pcx - ecx
+      if (fwd <= 0 || fwd > OPFIRE_MAX_CELLS * CELL) continue
+      // 正的横/纵衰减分：远距离靠分数自然淘汰，`min` 是唯一门槛（无硬距离上限）。
+      if (blindShotScore(this.world, player, e, dir) >= min) return true
+    }
+    // 火线上没有敌人时：预判 —— 敌人正朝射线移动、子弹飞行时间内会 crossed 进来就提前开一枪。
+    // 复用 shoot 的 `futureLeadScore`（interceptTickAt + leadProbability + 转向墙检查），
+    // 只作用于当前朝向、不改 `moveDir`；门槛同 shoot 的 `leadMinProb`。
+    if (this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0) return true
+    return false
+  }
+
+  /** 空间目标：顺路/转向开火只对这些目标生效（SHOOT/HUNT 站定对枪、CARVE 拆墙另算）。 */
+  private spatialGoal(type: number): boolean {
+    return type === GOAL_PICKUP || type === GOAL_NAVIGATE || type === GOAL_DEFEND
+  }
+
+  /** 场上存活、已落地的敌人（转向开火不考虑生成中的：子弹穿过去、打不死的对手不值得回头）。 */
+  private liveEnemies(): Tank[] {
+    const out: Tank[] = []
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) out.push(t)
+    }
+    return out
+  }
+
+  /**
+   * 侧/背方向的最佳命中概率（`aim.shotSolution` 口径，与 SHOOT 的选解一致）。
+   * 距离/横向门与顺路开火同口径：≤ `OPFIRE_MAX_CELLS` 格、横向 ≤0.75 格 —— 这是
+   * 「值得为它偏离路线」的代价上限。
+   */
+  private sideShotProb(player: Tank, enemies: Tank[], dir: Direction): number {
+    return this.sideShotBest(player, enemies, dir).prob
+  }
+
+  /**
+   * 同 `sideShotProb`，额外返回贡献最大概率的那个敌人的**纵向距离**（px）——
+   * 触发门好区分「贴身威胁（值得为它打断收尾）」与「远处机会球（路短就别回头）」。
+   */
+  private sideShotBest(
+    player: Tank,
+    enemies: Tank[],
+    dir: Direction,
+  ): { prob: number; dist: number } {
+    const bv = player.bulletSpeed
+    if (!(bv > 0)) return { prob: 0, dist: Infinity }
+    const vertical = dir === 'up' || dir === 'down'
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    let best = 0
+    let bestDist = Infinity
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]!
+      const ecx = e.x + e.w / 2
+      const ecy = e.y + e.h / 2
+      const fwd = vertical
+        ? dir === 'down'
+          ? ecy - pcy
+          : pcy - ecy
+        : dir === 'right'
+          ? ecx - pcx
+          : pcx - ecx
+      if (fwd <= 0 || fwd > OPFIRE_MAX_CELLS * CELL) continue
+      const off = vertical ? Math.abs(pcx - ecx) : Math.abs(pcy - ecy)
+      if (off > CELL * 0.75) continue
+      const s = shotSolution(this.world, pcx, pcy, bv, e, dir)
+      if (s && s.prob > best) {
+        best = s.prob
+        bestDist = fwd
+      }
+    }
+    return { prob: best, dist: bestDist }
+  }
+
+  /**
+   * 触发转向开火：**本拍开火就绪** + 侧/背最佳概率过门 + 这一转会被引擎接受
+   * （`turnWillCommit`；冷却内的转头会被回退并 halt，只会白耗一拍）。
+   * 前向不在内 —— 那是 `opportunisticFire` 的事。
+   */
+  private beginTurnFire(player: Tank, pathDir: Direction): boolean {
+    if (this.turnFireCooldown > 0) return false
+    if (!fireReady(this.world, player)) return false
+    // 收尾段不回头：剩几格时 13 拍的代价占比最大（1× 预算下直接 timeout）。
+    if (this.path.length < TURNFIRE_MIN_PATH_CELLS) return false
+    // 正前方不是「自由通行」时（贴墙/拆砖/被敌车堵住）更不需要回头：此时每一拍前进都金贵，
+    // 而且阻挡逻辑本身就会沿路径方向开火。g96 类长走廊堵车就是被这一发拖掉的。
+    if (stepStatus(this.world, player, pathDir) !== 'free') return false
+    if (tankBlockingStep(this.world, player, pathDir)) return false
+    const facing = player.dir
+    const enemies = this.liveEnemies()
+    let bestDir: Direction | null = null
+    let bestProb = 0
+    let bestDist = Infinity
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (dir === facing) continue
+      if (baseInLine(this.world, player, dir)) continue
+      const m = muzzleOf(player, dir)
+      if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') continue
+      if (!turnWillCommit(this.world, player, dir)) continue
+      const s = this.sideShotBest(player, enemies, dir)
+      if (s.prob > bestProb) {
+        bestProb = s.prob
+        bestDist = s.dist
+        bestDir = dir
+      }
+    }
+    if (!bestDir || bestProb < this.turnFireMinProb) return false
+    // 收尾段不回头，除非是贴身威胁（≤2 格）：13 拍的代价在路短时占比最大。
+    const minPath = bestDist <= 2 * CELL ? 0 : TURNFIRE_MIN_PATH_CELLS
+    if (this.path.length < minPath) return false
+    this.turnFireDir = bestDir
+    this.turnFireTicks = TURNFIRE_HOLD_TICKS
+    this.turnFireFired = false
+    this.stats.turnFires += 1
+    return true
+  }
+
+  /**
+   * 转头状态：保持侧/背朝向；射线仍过门才开火（敌人可能已溜走）。
+   * 期满（≥ 转向冷却）后清空并强制重规划 —— 下一拍 `drive()` 会请求原路径方向，
+   * 若引擎冷却还没完就 halt 到冷却结束，等于「等 cooldown 结束后再转回」。
+   */
+  private holdTurnFire(player: Tank): void {
+    const dir = this.turnFireDir!
+    this.forceMove(dir)
+    if (
+      !baseInLine(this.world, player, dir) &&
+      shootClassAt(this.world, muzzleOf(player, dir).x, muzzleOf(player, dir).y, dir) === 'shoot' &&
+      this.sideShotProb(player, this.liveEnemies(), dir) >= this.turnFireMinProb
+    ) {
+      this.firing = true
+      this.turnFireFired = true
+    }
+    // 打完即收：立刻回到路径方向。引擎在转向冷却内会拒绝这次换向并把坦克 halt
+    // （`SimulationCombat.applyTurnCooldown`），直到冷却结束才真的转回 —— 正好是
+    // 「等转向 cooldown 结束后再转回」，而侧移只剩这一两拍的几像素。
+    if (this.turnFireRelease && this.turnFireFired) {
+      this.endTurnFire()
+      return
+    }
+    this.turnFireTicks -= 1
+    if (this.turnFireTicks <= 0) this.endTurnFire()
+  }
+
+  /** 结束转头：清空朝向状态、进冷却、强制重规划（偏离路径后旧首步不可信）。 */
+  private endTurnFire(): void {
+    this.turnFireDir = null
+    this.turnFireTicks = 0
+    this.turnFireFired = false
+    this.turnFireCooldown = TURNFIRE_COOLDOWN_TICKS
     this.replanTimer = 0
   }
 
@@ -582,6 +824,21 @@ export class GoalController implements InputLike {
       return
     }
 
+    // 转向开火（用户 2026-12-10「pickup 路上顺手开火」②）：空间目标行进途中，
+    // 侧面/背面火线出现大概率命中的敌人 ⇒ 转头开枪；保持到转向冷却结束再转回原方向。
+    // 只对 PICKUP/NAVIGATE/DEFEND 生效（SHOOT/HUNT/CARVE 各有自己的开火与走位逻辑）。
+    if (this.turnFireDir) {
+      if (!this.spatialGoal(this.goals[this.goalIdx]?.type ?? GOAL_NONE) || this.carveCell) {
+        // 目标换了/进拆墙：立即作废，且不进冷却（不是「打了一发」）。
+        this.turnFireDir = null
+        this.turnFireTicks = 0
+        this.turnFireFired = false
+      } else {
+        this.holdTurnFire(player)
+        return
+      }
+    }
+
     // CARVE 语义：目标格是砖 ⇒ A* 只能导到它旁边；到位后对着砖开火，砖破了自然进得去。
     if (this.carveCell) {
       const c = this.carveCell
@@ -664,10 +921,43 @@ export class GoalController implements InputLike {
 
     const dir = this.path[0]!
 
+    // 转向开火触发（侧/背面）：只在空间目标跟随路径时评估；进入状态后本拍立即保持朝向。
+    if (this.turnFire && this.spatialGoal(goalType) && !this.carveCell) {
+      if (this.beginTurnFire(player, dir)) {
+        this.holdTurnFire(player)
+        return
+      }
+    }
+
+    // 顺路开火：空间目标（PICKUP / NAVIGATE / DEFEND）在走向目标的路上，朝向线上有敌就顺手打。
+    // 只置 `firing`，**不碰 moveDir** —— 走位逻辑一行不变，所以不会引入振荡。
+    if (
+      !this.carveCell &&
+      goalType !== GOAL_SHOOT &&
+      goalType !== GOAL_HUNT &&
+      goalType !== GOAL_ATTACK &&
+      this.opportunisticFire(player)
+    ) {
+      this.firing = true
+    }
+
     // ⓪ 下一步被敌车占住：先开火清路，**继续**走原来的摆位/滑墙逻辑（不要站定等死）。
     //    CARVE 实测旧行为白等 30+ 拍；站定又会让 PICKUP 丢掉绕行机会。
-    if (tankBlocksStep(world, player, dir) && !baseInLine(world, player, dir)) {
-      this.firing = true
+    //
+    //    例外：挡路的是**生成动画中的敌人**（`spawnTimer > 0`）—— 子弹穿过去（无敌）、身体照样
+    //    阻挡移动 ⇒ 开火和顶进都是白费。此时原地等它落地（最长 ~60 拍），落地后按活敌处理
+    //    （开火 + 继续顶/滑）。旧版把它当「没有阻挡」（`tankBlocksStep` 跳过 spawnTimer>0），
+    //    于是顶着空转整段预算（g67-k05：304/304 拍卡死，113 拍是生成中）。
+    const blocker = tankBlockingStep(world, player, dir)
+    if (blocker) {
+      if (blocker.spawnTimer > 0) {
+        this.setMove(null)
+        return
+      }
+      // 空间目标与攻击目标都**顶住打**：实测「绕行」在 550 个 pickup 场景里掉 1.5pp
+      // （99.1%→97.6%，振荡 0→6）—— 绕行改变格位、触发重规划，得不偿失。
+      // g67 类「350HP 装甲车打不完预算」是代价问题，不是走位问题。
+      if (!baseInLine(world, player, dir)) this.firing = true
     }
 
     // ① 摆位 / 贴墙：先问「这一步的新足迹全空吗」，而不是「格中心可通行吗」。
@@ -677,7 +967,12 @@ export class GoalController implements InputLike {
       // 优先沿路径方向微移：整格探测的 16px 会提前看到 3 列/行外的障碍，但下一个像素是空的
       // （g46-k05：x=111 向左整格碰 col5，向左 2px 仍 free；旧逻辑按「目标在右」反向右移 ⇒
       // 在 x=111..124 之间永久振荡）。脏路走到墙/对齐后自然停，下一拍重规划。
-      if (!pixelStepBlocked(world, player, dir)) {
+      //
+      // 2026-12-10（pickup 配对差距）：探针距离必须等于**本拍真实位移** `player.speed`。
+      // 旧值固定 2px 在「差 0.3px 就换格」的 2 格走廊里会探过界（223.67 → 225.67 压到第 3 列），
+      // 误判为堵 ⇒ 原地冻结；实测 550 个 pickup 场景完成率 97.5%→98.4%（k10 +5 局），
+      // shoot 逐位不变（`DECISIONS §2026-12-10-pixel-probe-equals-step`）。
+      if (!pixelStepBlocked(world, player, dir, Math.max(0.5, player.speed))) {
         this.setMove(dir)
         this.replanTimer = 0
         return

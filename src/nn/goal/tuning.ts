@@ -68,3 +68,30 @@ export const A1_MISMATCH_PATIENCE = 3
 // 0.02 门开 1,441 发空放（35% 命中）+ 长提前量 ⇒ 1,721 中（人类 1,871）。
 // 见 DECISIONS §2026-12-10-hit-parity-tail-and-gate 与 reports §25。
 export const BLIND_MIN_PROB = 0.02
+
+/**
+ * 顺路开火的最大纵向距离（格）。空间目标（PICKUP/NAVIGATE/DEFEND）走向目标时，
+ * 只打这个距离内的敌人 —— `blindShotScore` 只看横向偏移，正前方 20 格也是满分，
+ * 打远敌等于白送。2026-12-10 用户要求「去掉距离限制」，实测 26 格无上限：
+ * pickup k10 179→177、总完成 547→546，比 4 格差；故保留 4 格（+ 预判开火补远处机会）。
+ */
+export const OPFIRE_MAX_CELLS = 4
+
+// ---- 2026-12-10 转向开火（侧/背面顺路射击）----
+/**
+ * 侧/背面值得转头的最低命中概率（`aim.shotSolution` 口径）。
+ * 0.5 = 「敌人静止且在射线上」（prob 1）或「短提前量解」（prob 1）才转头；
+ * 长提前量要概率更高才值得偏离路径。
+ */
+export const TURNFIRE_MIN_PROB = 0.5
+/** 转头后保持朝向的拍数：≥ turnCooldownMs/TICK_MS（hard 200ms ≈ 12），
+ *  保证「转回原方向」这一下一定过冷却（用户口径：等转向 cooldown 结束后再转回）。 */
+export const TURNFIRE_HOLD_TICKS = 13
+/** 两次转头之间的最小间隔（拍）。偏小会在多敌路段反复回头（振荡），偏大会丢掉机会。 */
+export const TURNFIRE_COOLDOWN_TICKS = 30
+/**
+ * 触发转向开火所需的**剩余路径长度下限**（格）。收尾段（剩几格）时间最紧，
+ * 一次 13 拍的回头足以把 1× 预算的场景拖成 timeout；路还长时代价占比小得多。
+ * 0 = 不看路径长度。
+ */
+export const TURNFIRE_MIN_PATH_CELLS = 6

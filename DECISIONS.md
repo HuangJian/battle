@@ -15502,3 +15502,218 @@ up 方向过射是表象，不是全局方向偏差（全局 up 38.3% vs left 37
 - SHOOT dodge 关：**56 次命中**（2 / 54），damage 5,106；
 - **关 dodge 少中 33 枪**（−6 致死/星盾、−27 非致死、−2,490 伤害）；22 段更少、2 段更多、775 段相同。
 - 两臂均 0 死亡；此前“0 死亡”不等于“0 受击”，本计量补齐该口径。
+
+## §2026-12-10-pixel-probe-equals-step（微移探针距离 = 本拍真实位移；pickup +7 局）
+
+**发现**（`tools/sim/pickup-gap.ts` 配对双臂，550 个 pickup 场景）：`drive()` 的「整格探测判 hard ⇒
+先用 `pixelStepBlocked` 探微移」这一步把探针距离写死 **2px**，而坦克每拍真实位移是 `player.speed`
+（≈1.0–1.2px）。在「差 0.3px 就换格」的 2 格走廊里，2px 探针会探过界（x=223.67 → 探到 225.67，
+足迹压住第 3 列）⇒ 误判为堵 ⇒ 原地冻结、`unreachable` 弹槽、重注入后再冻。
+
+**改动**：`src/nn/goal/controller.ts:680`
+`pixelStepBlocked(world, player, dir)` → `pixelStepBlocked(world, player, dir, Math.max(0.5, player.speed))`。
+只改这一处调用；`grid.ts` 的默认 2px 保留（`motion.ts` 的两处滑墙调用未动，未测量不动）。
+
+**A/B**（`scenario-run` 全 5 类 / `tmp/scenarios-x121d` / 2,023 场景 / `--budget-mult 1`）：
+
+| class/tier | 基线 | 修复 | Δ |
+|---|---:|---:|---:|
+| pickup k03 / k05 / k07 / k10 | 53 / 146 / 103 / 162 | 53 / 147 / 104 / 167 | 0 / +1 / +1 / **+5** |
+| navigate d-near | 135 | 136 | +1 |
+| hunt n01 / n02 / n03 | 9 / 10 / 18 | 9 / 11 / 16 | 0 / +1 / **−2** |
+| carve m01 / m03 / m06 | 284 / 39 / 6 | 284 / 39 / 6 | 0 |
+| shoot s2 / s3plus | 260 / 352 | 260 / 352 | **0（逐位不变）** |
+
+逐场景翻转 9 胜 2 负（净 +7）；pickup 完成率 97.5% → **98.4%**（14 → 9 例失败）。
+
+**代价**：hunt n03 −2 局（n=85、该档基线 18.8%）。判为可接受：本改动是语义修正（探针距离应当等于
+实际位移），不是为 pickup 特调；hunt n03 若后续回升，优先复查这一条。
+
+**否决**：① 只把 `chooseAim` 的 `ignoreWater` 打开让船期跨水（规划器放行、运动层 `stepStatus` 仍判
+水面为 hard ⇒ 变成「有路走不动」，实测 0 例改善）；② 调 `replanEvery`（振荡与重规划周期无关：
+`replanEvery=30` 与 `1000` 的反转次数相同）。
+
+**证据**：`tools/sim/pickup-gap.ts`、`reports/pickup-gap-20261210.md`、
+`tmp/scn-ab-base` vs `tmp/scn-ab-patched`、`tmp/pickup-gap-final`；`bun run check` 绿（2943 pass）。
+
+## §2026-12-10-turnfire-rejected-and-lead-fire（转头并 hold 证伪；预判开火采纳；距离上限保留 4 格）
+
+**用户要求三条**：① 去掉顺路开火的距离限制；② 火线上没敌人时加预判开火（参考 shoot）；
+③ 先做「转头并 hold，打完转回原方向」——用户认为「这样不会换格」。
+
+### ③ 转头并 hold：证伪，未采纳
+
+引擎 v3 输入契约确实有 `hold=1 + move=d` = 转向但不前进（`SimulationPlayer.ts:94`），
+GoalController 此前 `usesHoldFire3()` 恒 false。实现临时切 v3（`fireTurn` 状态 + `isHolding()`），
+转向敌人 → 打 → 转回原路径。
+
+**A/B（全 5 类 / 2,023 场景 / 1× 预算）**：
+
+| 臂 | pickup k10 | pickup k07 | navigate | hunt n01 |
+|---|---:|---:|---:|---:|
+| 无转头（对照） | **175** | 105 | 136 | 8 |
+| v3 hold 13 拍 + 每冷却转 | 108 | 88 | 89 | 7 |
+| hold 4 拍 | 141 | 100 | 126 | 6 |
+| hold 1 拍 | 142 | 100 | 126 | 6 |
+| 每目标限 1 次 + hold 1 拍 | 151 | 100 | 130 | 6 |
+| 不 hold（转头后照常走） | 150 | 101 | 128 | — |
+| 转回时不 replan | 142 | 100 | 126 | — |
+
+**最好一档仍亏 11–15pp**，且各档亏损不随 hold 拍数单调变化 ⇒ 不是停步本身，
+而是**任何「偏离路径去开火」都会打断路径进度与 `tankBlocksStep` 顶住清路的逻辑**。
+用户「不会换格」的前提在引擎里不成立：`getMoveDirection()=null` 只能停步，不能「转头不动还保留路径」。
+**全部撤回**，不留开关。
+
+### ① 去距离限制：证伪，保留 4 格
+
+`blindShotScore` 只按横向偏移衰减，正前方 20 格敌人仍给满分 0.35。
+26 格无上限 vs 4 格：pickup k10 **177 vs 179**、总完成 **546 vs 547**、瞄敌 207 vs 163。
+加纵向软衰减 `exp(-fwd/(12*CELL))` 后读数不变 ⇒ 问题在「远敌本身不值得打」，不在门槛形状。
+**保留 `OPFIRE_MAX_CELLS = 4`**（哨兵值，非真正上限语义）。
+
+### ② 预判开火：采纳
+
+在 `opportunisticFire()` 末尾加 `futureLeadScore(player, tanks, dir, 0) > 0` —— 复用 shoot 的
+`interceptTickAt + leadProbability`，敌人横穿当前射线且子弹飞行时间内可达就提前开一枪；
+**不改 `moveDir`**，门槛同 shoot 的 `leadMinProb`。
+
+**A/B**：4 格无预判 → 4 格 + 预判：瞄敌 132→**163**、命中 152→**192**、开枪 266→337、
+完成 547 不变、接触 1.17→**1.13**。全类回归 pickup k10 175→**179**、k05 146→**149**，
+其余 11 个 class/tier 逐位不变，shoot 命中数不变。
+
+**证据**：`tmp/pickup-gap-{turn,turn3,turn4,nolimit,lead,final3}`、
+`tmp/scn-ab-{turn,turn-h1,turn-h4,turn-once,turn-move,nolimit,lead}`；
+`bun run check` 绿（2943 pass）、`bun run build` 绿。
+
+## §2026-12-10-goal-perp-snap-and-blockers（走不到三类修复：垂直轴 snap 同口径 / 生成中敌人等待 / 船期水面）
+
+**背景**：`reports/pickup-gap-20261210.md` 的配对双臂计量显示 pickup 剩 9 例「走不到」，
+归成三类。三类都已 A/B 并落地。
+
+### ① 垂直轴 snap 同口径（主修复）
+
+引擎 `SimulationCombat.updateMovement` 在 `attemptMove` 前会把**垂直于行进轴**的坐标
+`snap(tank.x|y, CELL)` 到 16 的倍数，再按 snap 后的矩形判地形。执行器的 `stepStatus` /
+`pixelStepBlocked` 没建模这一步 ⇒ 「差 1px 未对齐」被误判成不可走。
+
+取证 g61-k07：x=97.05 时向上整格探测压到第 3 列水 ⇒ 判 hard ⇒ `slideAlongWall` 滑回
+⇒ 换格失败 ⇒ 重规划又向右（15 次反转、换格 18 次但净位移 0；`replanEvery=30` 与 `1000` 反转数相同）。
+而引擎会先把 x 收成 96 再走 —— **人类同局 x=96.00 直接拐上**。
+
+**改动**：`src/nn/goal/grid.ts` 新增 `snapPerp()`；`stepStatus` / `pixelStepBlocked` 算足迹前先 snap 垂直轴。
+pickup **98.4% → 99.1%**，`oscillation` **3 → 0**，k07 达 100%。
+
+**否决**：在 `drive()` 里加「对齐微步」分支（按最近对齐位微移）——条件太宽，凡 `step==='hard'`
+就横移会改格位触发重规划，pickup 掉到 **88.7%**（振荡 54 例）。snap 口径修好后不再需要它。
+
+### ② 生成中敌人：等它落地
+
+`tankBlocksStep` 原来 `continue` 掉 `spawnTimer > 0` 的敌人，但引擎 `tankHitsTank` 明确让
+生成中的坦克照样阻挡移动（`SimulationCombat` 注释："spawning tanks DO block movement"）。
+执行器因此把它当「没有阻挡」，顶着空转整段预算（g67-k05：304/304 拍卡死，其中 113 拍是生成中）。
+
+**改动**：新增 `tankBlockingStep()`（返回挡路坦克，含生成中）；生成中 ⇒ `setMove(null)` 原地等
+（≤60 拍，落地后按活敌处理：开火 + 顶住）。`spawnBlocked` 均值 **1.8 → 0.2 拍**。
+
+### ③ 船期水面
+
+引擎 `rectHitsTerrain(x,y,w,h, ignoreWater = canTankTraverseWater(tank))` 允许船期（`boatTimer > 0`）
+压水面；执行器三处足迹判定把水一律当硬障碍 ⇒ 起点在水上时规划器判「起点非法」⇒ `unreachable`
+原地不动（g86/g90：`boatTimer` 4433/3533 ms、`rectHitsTerrain=true`、path=0 全程）。
+
+**改动**：`grid.ts` 新增 `blocksTank(tile, canBoat)`，`stepStatus` / `stepFreeAt` / `pixelStepBlocked`
+都认 `boatTimer`；`pathing.chooseAim` 的 `findPath` 同步传 `ignoreWater`。
+**必须两边一起改**：只改规划器 = 「有路走不动」，实测 0 例改善（运动层仍拒绝水面）。
+`start_in_terrain` 2 → **0**。
+
+### 合并 A/B（`scenario-run` 全 5 类 / `tmp/scenarios-x121d` / 2,023 场景 / `--budget-mult 1`）
+
+| class/tier | 基线 | 修复后 | Δ |
+|---|---:|---:|---:|
+| pickup k03 / k05 / k07 / k10 | 53 / 146 / 103 / 162 | 55 / 146 / 105 / 173 | +2 / 0 / +2 / **+11** |
+| navigate d-near | 135 | 136 | +1 |
+| hunt n01 / n02 / n03 | 9 / 10 / 18 | 8 / 11 / 19 | −1 / +1 / +1 |
+| carve m01 / m03 / m06 | 284 / 39 / 6 | 285 / 39 / 6 | +1 / 0 / 0 |
+| shoot s2 / s3plus | 260 / 352 | 260 / 352 | **0（逐位不变）** |
+
+逐场景翻转 **22 胜 4 负**（净 +18）；pickup 合计 464 → **479（+15）**；
+`pickup-gap` 口径 99.1% → **99.5%**（1.5× 判据线 97.1%）。
+
+**否决**：挡路就绕行（`slideAlongWall`）—— pickup 99.1%→97.6%、振荡 0→6，得不偿失；
+保留「顶住打」（g67 类 350HP 装甲车打不完预算属代价问题，不是走位错误）。
+
+**证据**：`tmp/scn-ab-base` / `-patched` / `-snap` / `-final`、`tmp/pickup-gap-{snap,spawn,boat2,final2}`；
+报告 `reports/pickup-gap-20261210.md §6`；`bun run check` 绿（2943 pass）、`bun run build` 绿。
+
+## §2026-12-10-opportunistic-fire-on-spatial-goals（空间目标顺路开火：补上人类 58% 的「边走边打」）
+
+**用户口径**：「人类在捡道具路上会顺利开枪打敌人，执行器会吗？能模仿吗？」
+
+**配对双臂实测**（`tools/sim/pickup-gap.ts`，550 个 pickup 场景，同快照 exec vs 人类回放）：
+
+| | 开枪 | 瞄敌枪 | 顺路（开火方向=移动方向） | 改向 | 命中 |
+|---|---:|---:|---:|---:|---:|
+| 执行器（修复前） | 220 | 85 | 85 | **0** | 103 |
+| 人类 | 880 | 396 | 229 | 167 | 477 |
+
+⇒ 执行器**改向开枪 0 发**；空间目标（PICKUP/NAVIGATE/DEFEND）此前没有任何主动开火，
+85 发瞄敌枪全来自「被挡才打」。人类 58% 的瞄敌枪是顺路开的。
+
+**实现**：`controller.ts` 新增 `opportunisticFire(player)` —— 在走向目标的路上，
+若**当前朝向**射线上 3 格内有敌车（横向 ≤0.75 格、`shootClassAt==='shoot'`、不朝基地、
+`blindShotScore ≥ BLIND_MIN_PROB`）就置 `firing=true`。**不碰 `moveDir`**，走位一行不变。
+阈值 `OPFIRE_MAX_CELLS = 3`（`goal/tuning.ts`）。
+
+**扫描**（550 pickup / 4× 预算，瞄敌枪 / 命中 / 完成）：
+
+| 档 | 瞄敌 | 命中 | 完成 |
+|---|---:|---:|---:|
+| 基线（无主动开火） | 85 | 103 | 547 |
+| 3 格（选定） | 119 | 141 | 546 |
+| 5 格 | 151 | 164 | 545 |
+| 无上限 | 195 | 169 | 544 |
+
+`blindShotScore` 只看横向偏移，正前方 20 格也是满分 ⇒ 无上限会多打 276 发空枪、完成 −3。
+
+**全类 A/B**（`scenario-run` / 2,023 场景 / `--budget-mult 1`）：pickup k10 **173→175**，
+其余 12 个 class/tier **逐位不变**；逐场景 **2 胜 0 负**，shoot 命中数不变。
+4× 口径的完成 −1 与接触 1.20→1.21 都在噪声内（全样本仅 9 次接触）。
+
+**不采纳**：改向开火（人类 167 发 / 42%）—— 要改 `moveDir`，会改格位、触发重规划，
+上一轮「挡路就绕行」已实测同类改动 −1.5pp / 振荡 0→6。留作 Stage 2/3 的目标，
+若那时需要更贴近人类行为分布再单独做。
+
+**证据**：`tmp/pickup-gap-{aim,opfire,opfire2,op3b}`、`tmp/scn-ab-{final,opfire}`；
+`bun run check` 绿（2943 pass）、`bun run build` 绿。
+
+## §2026-12-10-turnfire-route-pickup（空间目标转向开火：侧/背有机会就转头，冷却后转回原路）
+
+**用户口径**：「pickup 路上顺手开火」② —— 行进路上侧面/背面有敌人（或即将进入那条火线）、
+计算后大概率命中就转向开火；**等转向 cooldown 结束后再转回原来方向继续捡道具**。
+①（前向火线 + 预判）已在 §2026-12-10-opportunistic-fire-on-spatial-goals /
+`-turnfire-rejected-and-lead-fire` 落地，本条只做 ②。
+
+**与上一轮证伪的区别**：上轮「转头并 hold」用 v3 `hold=1`（转向不前进），实测 k10 −11pp ——
+引擎里没有「转向不前进还保留路径」这回事。本轮改成**允许转向移动**：请求侧/背方向 ⇒
+引擎接受转向并开始蹭过去；保持满 `TURNFIRE_HOLD_TICKS=13` 拍（≥ 冷却 12 拍）后请求回原路径
+方向并强制重规划。转向期间 **跳过 dodge**（dodge 会覆盖 `moveDir`，把坦克带离刚转过去的火线）。
+
+**触发条件**（全部 AND）：空间目标（PICKUP/NAVIGATE/DEFEND）· `fireReady` · 该方向
+`turnWillCommit`（冷却内的转向会被回退 + halt，白耗一拍）· `baseInLine`/`shootClassAt` 通 ·
+侧/背最佳命中概率 ≥ `TURNFIRE_MIN_PROB=0.5`（`aim.shotSolution` 口径，距离 ≤4 格、横向 ≤0.75 格）·
+**剩余路径 ≥6 格**（贴身 ≤2 格的威胁例外）· 正前方 `stepStatus==='free'` 且未被敌车挡住。
+收尾段（剩几格）时间最紧，一次 13 拍的回头足以把 1× 预算的场景拖成 timeout。
+
+**A/B**（`scenario-run` / 2,023 场景 / `--budget-mult 1.5`）：**逐档逐位不变**（1747/2023，
+carve/hunt/navigate/shoot 全 0 差）；`--budget-mult 1` 下 pickup k10 179→175（−4），其余不变。
+`pickup-gap`（550 场景 / 4× 预算，配对双臂）：完成 **547 不变**，开枪 337→345、
+瞄敌 163→**170**、命中 192→**199**、击杀 70→71；`stats.turnFires` 10 次；受击 4,714→4,928。
+
+**A/B 否决/保留**：`--turn-fire-release`（打完即收，靠引擎 halt 等冷却；同闸同门）
+完成 546 vs 547、受击 5,014 vs 4,928 ⇒ **默认走「保持满冷却」**（也是用户口径原文）。
+路径闸 0/4 分别 1.5× −3/−1 ⇒ 定 **6**。`TURNFIRE_MIN_PROB` 0.5→0.8 读数不变
+（机会球本来就集中在 prob≈1 档）。
+
+**证据**：`tmp/pg-base-r2` / `-pg-nofire` / `-pg-ship-hold`、`tmp/scn-tf-off` / `-scn15-off`
+/ `-scn15-hold` / `-scn1-hold`；报告 `reports/pickup-turnfire-20261210.md`；
+`bun run check` 绿（2942 pass；2 fail 是本机无 `sh` 的既存环境失败）、`bun run build` 绿。

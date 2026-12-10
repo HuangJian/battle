@@ -11,8 +11,17 @@ import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { isPassable } from '../../utils/grid-search'
 import { DIR_VECTORS } from '../../utils/direction'
-import { AIM_DIRS, AIM_HORIZON_TICKS, AIM_SUBSTEPS, OPPOSITE } from './tuning'
+import {
+  AIM_DIRS,
+  AIM_HORIZON_TICKS,
+  AIM_PREDICT_MAX_TICKS,
+  AIM_SUBSTEPS,
+  FROZEN_SAFE_PX,
+  LEAD_MIN_PROB,
+  OPPOSITE,
+} from './tuning'
 import { tankCell } from './grid'
+import { leadProbability } from './lead'
 
 /**
  * 从 (px,py) 以弹速 bv 朝 dir 发射，敌人按当前 vx/vy 匀速外推；返回命中时刻（tick），
@@ -104,6 +113,40 @@ export function hitFaceScore(player: Tank, enemy: Tank, dir: Direction): number 
     return perp >= CELL / 2 ? 1 : 0
   }
   return 2 // 侧击
+}
+
+/**
+ * 单发命中解（2026-12-10）：把 `tryDirectFire` 的选解口径抽成纯函数，供转向开火 /
+ * 顺路开火复用。返回 `null` = 这一方向对这辆敌人没有可打的解。
+ *
+ * 口径与 `controller.tryDirectFire` 完全一致：
+ *   · 「当面命中」（冻结解）只有在敌人位移 ≤ `FROZEN_SAFE_PX` 时才安全 ⇒ prob 1；
+ *   · 匀速外推解 ≤ `AIM_PREDICT_MAX_TICKS` ⇒ prob 1，更长用 `leadProbability`（低于
+ *     `LEAD_MIN_PROB` 直接判无解）；
+ *   · 只有冻结解、没有匀速解 ⇒ 保守 prob 0.3（敌人会走出命中框）。
+ */
+export function shotSolution(
+  world: World,
+  px: number,
+  py: number,
+  bv: number,
+  enemy: Tank,
+  dir: Direction,
+): { tick: number; prob: number; straight: boolean } | null {
+  if (!(bv > 0)) return null
+  const frozen = interceptTickAt(world, px, py, bv, enemy, dir, true)
+  const live = interceptTickAt(world, px, py, bv, enemy, dir, false)
+  const speed = Math.hypot(enemy.vx, enemy.vy)
+  if (frozen >= 0 && speed * frozen <= FROZEN_SAFE_PX) {
+    return { tick: frozen, prob: 1, straight: true }
+  }
+  if (live >= 0) {
+    const prob = live <= AIM_PREDICT_MAX_TICKS ? 1 : leadProbability(world, enemy, live)
+    if (live > AIM_PREDICT_MAX_TICKS && prob < LEAD_MIN_PROB) return null
+    return { tick: live, prob, straight: false }
+  }
+  if (frozen >= 0) return { tick: frozen, prob: 0.3, straight: false }
+  return null
 }
 
 /** 敌人当前朝向（优先用实际速度，静止时用 dir）。 */

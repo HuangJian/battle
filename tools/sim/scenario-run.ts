@@ -49,6 +49,10 @@ interface Args {
   leadMin: number
   /** 横穿时机模型开关（默认关；A/B 用）。 */
   crossWait: boolean
+  /** 转向开火（侧/背面顺路射击）开关，A/B 用。 */
+  turnFire: boolean
+  /** 转向开火 A/B 臂：打完即收（默认保持侧/背朝向满冷却再转回）。 */
+  turnFireRelease: boolean
   trace: number
   quiet: boolean
   worker: boolean
@@ -98,6 +102,9 @@ function parseArgs(argv: string[]): Args {
       return Number.isFinite(v) && v >= 0 && v <= 1 ? v : LEAD_MIN_PROB
     })(),
     crossWait: !argv.includes('--cross-wait') || argv[argv.indexOf('--cross-wait') + 1] !== '0',
+    // 缺省开（执行器缺省即开）；`--no-turn-fire` = 配对旧臂。
+    turnFire: !argv.includes('--no-turn-fire'),
+    turnFireRelease: argv.includes('--turn-fire-release'),
     // 执行器预算上限（安全帽）；1.5× 下人类预算封顶 1500 ⇒ 2250，留余量到 3000。
     maxBudget: Math.floor(num(argv, '--max-budget', 3000)),
     trace: Math.floor(num(argv, '--trace', 0)),
@@ -347,6 +354,8 @@ function runOne(file: string, args: Args, root: string): Result {
       shootMinScore: args.shootMin,
       leadMinProb: args.leadMin,
       crossWait: args.crossWait,
+      turnFire: args.turnFire,
+      turnFireRelease: args.turnFireRelease,
     })
     const sim = new Simulation(world, ctl)
     const goals = meta.goals
@@ -677,6 +686,8 @@ async function parentMain(): Promise<void> {
       '--trace',
       String(args.trace),
     ]
+    if (!args.turnFire) cmd.push('--no-turn-fire')
+    if (args.turnFireRelease) cmd.push('--turn-fire-release')
     if (!args.dodge) cmd.push('--no-dodge')
     const proc = Bun.spawn({
       cmd,

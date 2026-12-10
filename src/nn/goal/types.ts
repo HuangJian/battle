@@ -56,6 +56,20 @@ export interface GoalControllerOptions {
   leadMinProb?: number
   /** 横穿时机模型（缺省 true；`false` 为旧臂）：预测敌人穿过当前射线，提前 ≤ `CROSS_WAIT_MAX_TICKS` 持火等待。 */
   crossWait?: boolean
+  /**
+   * 转向开火（2026-12-10 用户口径，缺省 false = 旧臂）：空间目标行进途中，
+   * 侧面/背面火线出现大概率命中的敌人（或即将进入火线）时，转头开枪，
+   * 保持到转向冷却结束再转回原方向继续该路目标。
+   */
+  turnFire?: boolean
+  /** 转向开火的最低命中概率门（缺省 `tuning.TURNFIRE_MIN_PROB`）。 */
+  turnFireMinProb?: number
+  /**
+   * 打完即收（A/B 臂，缺省 false）：侧/背一发出膛就请求回原路径方向，
+   * 引擎在转向冷却内会把坦克 halt 到冷却结束 —— 漂移只有这一两拍的几像素。
+   * 缺省 `false` = 保持侧/背朝向满 `TURNFIRE_HOLD_TICKS` 拍再转回（用户口径原文）。
+   */
+  turnFireRelease?: boolean
 }
 
 export interface GoalControllerStats {
@@ -104,6 +118,8 @@ export interface GoalControllerStats {
   readyTicks: number
   /** 横穿时机模型：为等交会点而主动持火的拍数。 */
   crossWaits: number
+  /** 转向开火：侧面/背面转头射击的触发次数（不计入弹槽不变式）。 */
+  turnFires: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -134,5 +150,6 @@ export function emptyStats(): GoalControllerStats {
     firingTicks: 0,
     readyTicks: 0,
     crossWaits: 0,
+    turnFires: 0,
   }
 }

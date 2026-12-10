@@ -35,6 +35,35 @@ export function isBrick(world: World, row: number, col: number): boolean {
 }
 
 /**
+ * 地形是否挡坦克。船期（`boatTimer > 0`）可以压水面 —— 与引擎
+ * `rectHitsTerrain(x, y, w, h, ignoreWater = canTankTraverseWater(tank))` 同口径。
+ * 不认船期会让「起点就在水上」的片段直接判不可达（2026-12-10 pickup g86/g90：2/550）。
+ */
+function blocksTank(tile: string, canBoat: boolean): boolean {
+  if (tile === 'steel' || tile === 'base') return true
+  return tile === 'water' && !canBoat
+}
+
+/** 与引擎 `SimulationCombat` 的 `snap(v, CELL)` 同式（四舍五入到 16 的倍数）。 */
+function snapCell(v: number): number {
+  return Math.round(v / CELL) * CELL
+}
+
+/**
+ * 引擎在尝试移动前会把**垂直于行进轴**的坐标 snap 到 16 的倍数
+ * （`SimulationCombat.updateMovement`：`if (axis === 'x') tank.y = snap(tank.y, CELL) else tank.x = snap(tank.x, CELL)`），
+ * 再按 snap 后的矩形做地形判定。
+ *
+ * 执行器的足迹判定必须同口径 —— 否则「差 1px 没对齐」会被误判成不可走：
+ * g61-k07 实测 x=97.05 时向上整格探测压到第 3 列水 ⇒ 判 hard ⇒ 原地振荡 15 次，
+ * 而引擎会先把 x 收成 96 再走，那一步其实是通的（人类同局 x=96.00 直接拐上）。
+ */
+function snapPerp(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): { x: number; y: number } {
+  const vertical = dir === 'up' || dir === 'down'
+  return vertical ? { x: snapCell(player.x), y: player.y } : { x: player.x, y: snapCell(player.y) }
+}
+
+/**
  * 朝 dir 迈一步后，2×2 足迹是否会压到硬障碍（钢/水/基地/越界）。
  * 返回 `brick` = 可以靠开火凿开；`free` = 直接可走；`hard` = 这一步物理不成立。
  */
@@ -45,8 +74,10 @@ export function stepStatus(
 ): 'free' | 'brick' | 'hard' {
   const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  const nx = player.x + dc * CELL
-  const ny = player.y + dr * CELL
+  const s = snapPerp(player, dir)
+  const canBoat = (player.boatTimer ?? 0) > 0
+  const nx = s.x + dc * CELL
+  const ny = s.y + dr * CELL
   const c0 = Math.floor(nx / CELL)
   const c1 = Math.floor((nx + player.w - 1) / CELL)
   const r0 = Math.floor(ny / CELL)
@@ -56,7 +87,7 @@ export function stepStatus(
     for (let c = c0; c <= c1; c++) {
       if (r < 0 || r >= 26 || c < 0 || c >= 26) return 'hard'
       const tile = world.tileMap.grid[r]![c]!
-      if (tile === 'steel' || tile === 'water' || tile === 'base') return 'hard'
+      if (blocksTank(tile, canBoat)) return 'hard'
       if (tile === 'brick') brick = true
     }
   }
@@ -73,6 +104,7 @@ export function stepFreeAt(
 ): boolean {
   const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  const canBoat = (player.boatTimer ?? 0) > 0
   const nx = x + dc * CELL
   const ny = y + dr * CELL
   const c0 = Math.floor(nx / CELL)
@@ -83,7 +115,7 @@ export function stepFreeAt(
     for (let c = c0; c <= c1; c++) {
       if (r < 0 || r >= 26 || c < 0 || c >= 26) return false
       const tile = world.tileMap.grid[r]![c]!
-      if (tile === 'steel' || tile === 'water' || tile === 'base') return false
+      if (blocksTank(tile, canBoat)) return false
     }
   }
   return true
@@ -98,8 +130,10 @@ export function pixelStepBlocked(
 ): boolean {
   const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  const nx = player.x + dc * px
-  const ny = player.y + dr * px
+  const s = snapPerp(player, dir)
+  const canBoat = (player.boatTimer ?? 0) > 0
+  const nx = s.x + dc * px
+  const ny = s.y + dr * px
   const c0 = Math.floor(nx / CELL)
   const c1 = Math.floor((nx + player.w - 1) / CELL)
   const r0 = Math.floor(ny / CELL)
@@ -108,7 +142,7 @@ export function pixelStepBlocked(
     for (let c = c0; c <= c1; c++) {
       if (r < 0 || r >= 26 || c < 0 || c >= 26) return true
       const tile = world.tileMap.grid[r]![c]!
-      if (tile === 'steel' || tile === 'water' || tile === 'base') return true
+      if (blocksTank(tile, canBoat)) return true
     }
   }
   return false
@@ -197,11 +231,17 @@ export function baseInLine(
 }
 
 /** 下一步的 2×2 足迹是否与一辆存活敌车重叠（被顶住的直接原因）。 */
-export function tankBlocksStep(
+/**
+ * 下一步（整格）被哪辆敌车占住 —— **包含 `spawnTimer > 0` 的生成动画中敌人**。
+ * 引擎的 `tankHitsTank` 明确让生成中的坦克照样阻挡移动（`SimulationCombat` 注释：
+ * "spawning tanks DO block movement"），所以执行器必须看得见它，否则会一直顶着空转
+ * （2026-12-10 pickup g67-k05：304/304 拍被挡，其中 113 拍是生成中的敌人）。
+ */
+export function tankBlockingStep(
   world: World,
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
-): boolean {
+): Tank | null {
   const cell = tankCell(player)
   const v = DIR_VECTORS[dir]
   const nx = (cell.col + v.dx) * CELL
@@ -209,10 +249,19 @@ export function tankBlocksStep(
   const w = player.w
   const h = player.h
   for (const t of world.allTanks) {
-    if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
-    if (!(nx + w <= t.x || t.x + t.w <= nx || ny + h <= t.y || t.y + t.h <= ny)) return true
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    if (!(nx + w <= t.x || t.x + t.w <= nx || ny + h <= t.y || t.y + t.h <= ny)) return t
   }
-  return false
+  return null
+}
+
+export function tankBlocksStep(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+): boolean {
+  const t = tankBlockingStep(world, player, dir)
+  return t !== null && t.spawnTimer <= 0
 }
 
 /**

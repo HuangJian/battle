@@ -94,10 +94,13 @@ export function chooseAim(
   brick: boolean,
   cellGoal: boolean,
 ): Direction[] | null {
+  // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径，否则
+  // 「规划器有路、运动层拒绝」= 原地空转（2026-12-10 实测只改规划器 0 例改善）。
+  const boat = (world.player?.boatTimer ?? 0) > 0
   // 实体目标：先只算「到敌人格」这一条，可达就用它（与旧行为一致）；
   // 不可达才进下面的邻域回退，避免把「弹槽」当成唯一出路。
   if (!brick && !cellGoal) {
-    const direct = findPath(world.tileMap, from, to, { breakBrick: true })
+    const direct = findPath(world.tileMap, from, to, { breakBrick: true, ignoreWater: boat })
     if (direct) return direct
   }
   const cands: Cell[] = brick
@@ -133,7 +136,7 @@ export function chooseAim(
   let bestScore = Infinity
   for (const aim of cands) {
     if (aim.col < 0 || aim.row < 0 || aim.col >= N || aim.row >= N) continue
-    const path = findPath(world.tileMap, from, aim, { breakBrick: true })
+    const path = findPath(world.tileMap, from, aim, { breakBrick: true, ignoreWater: boat })
     if (!path) continue
     let turns = 0
     let prev = dir0
