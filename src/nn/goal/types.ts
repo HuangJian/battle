@@ -136,6 +136,12 @@ export interface GoalControllerOptions {
    */
   laneWait?: boolean
   /**
+   * 掩体停顿（缺省 false，A/B 用，R13）：该站定时若当前 2×2 足迹在任何敌车视线里，
+   * 先走一步到「没有任何敌车看得见、不在任何枪口射线上、落点无弹」的邻格再站；
+   * 找不到掩体就照原样站定（不白绕路）。
+   */
+  coverStop?: boolean
+  /**
    * 定时火线定价（缺省 false，A/B 用）：A* 只对「我到达时敌人正好在开枪窗口里」的火线格
    * 加罚；敌人刚开过枪时火线免费 ⇒ 跨线自然排进安全窗口。
    */
@@ -150,6 +156,13 @@ export interface GoalControllerOptions {
    * A* 偏向走得稍长但一路能开火的路线。`false` = 配对旧臂（纯最短路）。
    */
   fireRoute?: boolean
+  /**
+   * 路线层掩体（缺省 false，A/B 用，R13）：给「没有任何敌车看得见」的格子记负代价，
+   * A* 偏向墙后的路线；玩家枪在冷却时折扣更重（0.45 vs 0.2）。
+   */
+  coverRoute?: boolean
+  /** 路线层掩体的冷却中折扣（缺省 `COVER_ROUTE_BONUS_COOLING`；剂量扫描用，就绪折扣减半）。 */
+  coverRouteBonus?: number
   /**
    * 「结合道具倒计时」（缺省 true）：目标道具不是马上消失时，放开战斗节奏
    * （转向开火路径闸放宽、允许站定射击），换命中；快消失时照旧抢时间。
@@ -216,6 +229,8 @@ export interface GoalControllerStats {
   laneSteps: number
   /** 进火线前等安全窗口：停拍的次数。 */
   laneWaits: number
+  /** 为站定而先走进掩体的一步次数（`coverStop`）。 */
+  coverSteps: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -250,5 +265,6 @@ export function emptyStats(): GoalControllerStats {
     stepHolds: 0,
     laneSteps: 0,
     laneWaits: 0,
+    coverSteps: 0,
   }
 }

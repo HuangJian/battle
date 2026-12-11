@@ -58,6 +58,19 @@ export interface PathConstraints {
   bonusCosts?: Float64Array
 
   /**
+   * 2026-12-11（R13 路线层掩体）：per-cell **掩体收益**，索引同上。A* 步代价按 `-cover`
+   * 扣减（须 < 1）。让路线偏向「敌人看不见的格」（墙后/掩体后），冷却中折扣更重。
+   */
+  coverCosts?: Float64Array
+
+  /**
+   * 启发式缩放（缺省 1）。`bonusCosts` / `coverCosts` 让步代价降到 1-b，而 Manhattan
+   * 启发式仍按 1/步估 ⇒ h 高估剩余代价、A* 不再最优（会错过多走两格但全程掩体的路线）。
+   * 调用方传入 `1 - max(折扣)`（夹在 ≥0.1），只有用到折扣图的路径规划才受影响。
+   */
+  heuristicScale?: number
+
+  /**
    * §187: When set, the 2×2-block tank footprint at this cell is treated as
    * impassable AND indestructible (blocks even in breakBrick mode). Used by
    * the guard and P2 brains to route A* around the player tank — prevents
@@ -453,6 +466,9 @@ export function findPath(
     const threatCosts = constraints?.threatCosts
     // 2026-12-10: optional per-cell fire-opportunity bonus (subtracted from step cost).
     const bonusCosts = constraints?.bonusCosts
+    // 2026-12-11: optional per-cell cover bonus (subtracted from step cost).
+    const coverCosts = constraints?.coverCosts
+    const hScale = Math.min(1, Math.max(0.1, constraints?.heuristicScale ?? 1))
     // §nav-cost 3.2: optional per-cell base ring extra cost (brick edges only).
     const baseRingCosts = constraints?.baseRingCosts
     // §nav-cost 3.3: fire stop cost for brick edges.
@@ -551,7 +567,7 @@ export function findPath(
       _pfArriveTick[startKey] = 0
       _pfCooldownExpiry[startKey] = fireCooldownTicks
     }
-    pfPush(manhattan(from.col, from.row, toCol, toRow), firstSeq[startKey], startKey)
+    pfPush(hScale * manhattan(from.col, from.row, toCol, toRow), firstSeq[startKey], startKey)
 
     // Two specialized hot loops: the common case (breakBrick=false) inlines a
     // constant stepCost=1 and skips the brick-footprint scan, saving 4
@@ -606,7 +622,8 @@ export function findPath(
             1 +
             tankC +
             (threatCosts ? threatCosts[nk] : 0) -
-            (bonusCosts ? bonusCosts[nk] : 0)
+            (bonusCosts ? bonusCosts[nk] : 0) -
+            (coverCosts ? coverCosts[nk] : 0)
           // `fresh` == the old `gScore[nk] === Infinity` case: a cell never
           // relaxed this call always accepts the first relaxation.
           const fresh = st < g2
@@ -618,7 +635,7 @@ export function findPath(
             cameFrom[nk] = currentKey
             cameDir[nk] = s
             gScore[nk] = tentativeG
-            pfPush(tentativeG + manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
+            pfPush(tentativeG + hScale * manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
           }
         }
       }
@@ -725,7 +742,8 @@ export function findPath(
             cost +
             tankC2 +
             (threatCosts ? threatCosts[nk] : 0) -
-            (bonusCosts ? bonusCosts[nk] : 0)
+            (bonusCosts ? bonusCosts[nk] : 0) -
+            (coverCosts ? coverCosts[nk] : 0)
           // `fresh` == the old `gScore[nk] === Infinity` case (see the
           // breakBrick=false branch).
           const fresh = st < g2
@@ -753,7 +771,7 @@ export function findPath(
             cameFrom[nk] = currentKey
             cameDir[nk] = s
             gScore[nk] = tentativeG
-            pfPush(tentativeG + manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
+            pfPush(tentativeG + hScale * manhattan(nc, nr, toCol, toRow), firstSeq[nk], nk)
           }
         }
       }

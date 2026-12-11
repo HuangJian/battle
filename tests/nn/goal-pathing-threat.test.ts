@@ -55,4 +55,23 @@ describe('chooseAim 成本数组尺寸（GRID=26）', () => {
     expect(safe).not.toBeNull()
     expect(safe!.length).toBeGreaterThan(4)
   })
+
+  it('676 长度的掩体收益必须生效：多走两格换墙后路线（R13 路线层）', () => {
+    const world = makeWorld()
+    const from = { col: 5, row: 5 }
+    const to = { col: 5, row: 1 }
+    const plain = chooseAim(world, from, to, false, true, null, null, null)
+    expect(plain).not.toBeNull()
+    expect(plain!.length).toBe(4)
+
+    // 直路（col 5）没有掩体；西侧 col 3/4 整条记掩体收益。
+    const cover = new Float64Array(GRID * GRID)
+    for (let r = 1; r <= 5; r++) {
+      cover[r * GRID + 3] = 0.45
+      cover[r * GRID + 4] = 0.45
+    }
+    const hidden = chooseAim(world, from, to, false, true, null, null, cover)
+    expect(hidden).not.toBeNull()
+    expect(hidden!.length).toBeGreaterThan(4)
+  })
 })

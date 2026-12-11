@@ -257,6 +257,84 @@ export function anyEnemySeesPlayer(world: World, player: Tank): boolean {
   return false
 }
 
+/** 2×2 足迹的四格（越界丢弃；与 `goal/grid.tankCell` 的左上角口径一致）。 */
+export function footprintCells(cell: Cell): Cell[] {
+  const out: Cell[] = [cell]
+  if (cell.col + 1 < GRID) out.push({ col: cell.col + 1, row: cell.row })
+  if (cell.row + 1 < GRID) out.push({ col: cell.col, row: cell.row + 1 })
+  if (cell.col + 1 < GRID && cell.row + 1 < GRID) out.push({ col: cell.col + 1, row: cell.row + 1 })
+  return out
+}
+
+/**
+ * 敌车 `e` 是否看得见 2×2 足迹 `cell`（任一格中心无砖/钢/基地遮挡）。
+ * 用**足迹**而不是中心格：坦克 32×32，子弹擦到任一角都算命中，只查中心会
+ * 把「半个车身露在墙角外」误判成掩体后。
+ */
+export function enemySeesCell(world: World, e: Tank, cell: Cell): boolean {
+  const ec = {
+    col: Math.floor((e.x + e.w / 2) / CELL),
+    row: Math.floor((e.y + e.h / 2) / CELL),
+  }
+  const cells = footprintCells(cell)
+  for (let i = 0; i < cells.length; i++) {
+    if (!lineBlocked(world, ec, cells[i]!)) return true
+  }
+  return false
+}
+
+/**
+ * 路线层掩体的每格折扣（A* 步代价单位，值域 `[0, 1)`——必须小于 1，否则步代价会 ≤ 0）。
+ * 冷却中折扣更重：这时「站在墙后」真的能省下一次挨打，而枪已就绪时站在墙后反而挡自己。
+ */
+export const COVER_ROUTE_BONUS_COOLING = 0.45
+export const COVER_ROUTE_BONUS_READY = 0.2
+
+/**
+ * 每格掩体收益（`row*GRID+col`，与 `pathfind` 同约定）：**没有任何敌车看得见**的格记正收益，
+ * 冷却中 `COVER_ROUTE_BONUS_COOLING`、枪已就绪 `COVER_ROUTE_BONUS_READY`。
+ *
+ * 与 `buildThreatCosts` 互补：威胁图是「别撞上已经瞄着我的东西」，掩体图是「提前走到
+ * 敌人打不到我的位置」——后者才是人类「慢 + 站在安全处」的选路版本（R13）。
+ * 纯函数、无 RNG；每格 O(敌数×LOS)，只在重规划时算一次（controller 按拍缓存）。
+ */
+export function buildCoverBonus(
+  world: World,
+  cooling = COVER_ROUTE_BONUS_COOLING,
+  ready = COVER_ROUTE_BONUS_READY,
+): Float64Array {
+  const buf = new Float64Array(GRID * GRID)
+  const p = world.player
+  if (!p || !p.alive) return buf
+  let enemies = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (e.alive && e.allegiance === 'enemy' && e.spawnTimer <= 0) enemies += 1
+  }
+  if (enemies === 0) return buf
+  const iv = p.nextFireInterval ?? 0
+  const since = world.frame * TICK_MS - (p.lastFire ?? -9999)
+  const bonus = iv > 0 && since < iv ? cooling : ready
+  for (let row = 0; row < GRID; row++) {
+    for (let col = 0; col < GRID; col++) {
+      if (!anyEnemySeesCell(world, { col, row })) buf[row * GRID + col] = bonus
+    }
+  }
+  return buf
+}
+
+/** 是否有**任何**敌车看得见该 2×2 足迹（「停在掩体后」的唯一判据）。 */
+export function anyEnemySeesCell(world: World, cell: Cell): boolean {
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (enemySeesCell(world, e, cell)) return true
+  }
+  return false
+}
+
 /**
  * `cell` 是否处在**指定敌人**的当前炮口射线内（未开的枪）。逐格检查直到被墙挡。
  * 单独导出给「进火线前等安全窗口」用：需要知道是哪一辆车、它还有几拍开枪。

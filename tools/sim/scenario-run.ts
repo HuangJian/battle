@@ -58,6 +58,10 @@ interface Args {
   threatAvoid: boolean
   /** 选路偏向交火（缺省开；`--no-fire-route` = 纯最短路）。 */
   fireRoute: boolean
+  /** 路线层掩体（A/B 用；缺省关，R13）。 */
+  coverRoute: boolean
+  /** 掩体折扣的冷却中剂量（0 = 用 tuning 缺省）。 */
+  coverBonus: number
   /** 火线格罚上限（tuning 缺省 1.2；扫描用）。 */
   lanePenalty: number
   /** 火线投影长度（格；tuning 缺省 14）。 */
@@ -86,6 +90,8 @@ interface Args {
   laneStep: boolean
   /** 进火线前等安全窗口（A/B 用；缺省关）。 */
   laneWait: boolean
+  /** 掩体停顿（A/B 用；缺省关，R13）。 */
+  coverStop: boolean
   /** 定时火线定价（A/B 用；缺省关）。 */
   laneTiming: boolean
   /** 清路优先（A/B 用；缺省关）。 */
@@ -148,6 +154,8 @@ function parseArgs(argv: string[]): Args {
     turnFireRelease: argv.includes('--turn-fire-release'),
     threatAvoid: !argv.includes('--no-threat'),
     fireRoute: !argv.includes('--no-fire-route'),
+    coverRoute: argv.includes('--cover-route'),
+    coverBonus: num(argv, '--cover-bonus', 0),
     lanePenalty: num(argv, '--lane-penalty', THREAT_LANE_PENALTY),
     laneCells: Math.max(1, Math.floor(num(argv, '--lane-cells', THREAT_LANE_MAX_CELLS))),
     threatHold: argv.includes('--threat-hold'),
@@ -162,6 +170,7 @@ function parseArgs(argv: string[]): Args {
     fireStepToward: !argv.includes('--fire-step-back'),
     laneStep: argv.includes('--lane-step'),
     laneWait: argv.includes('--lane-wait'),
+    coverStop: argv.includes('--cover-stop'),
     laneTiming: argv.includes('--lane-timing'),
     routeClear: argv.includes('--route-clear'),
     opfireLateral: num(argv, '--opfire-lateral', 0),
@@ -419,6 +428,8 @@ function runOne(file: string, args: Args, root: string): Result {
       turnFireRelease: args.turnFireRelease,
       threatAvoid: args.threatAvoid,
       fireRoute: args.fireRoute,
+      coverRoute: args.coverRoute,
+      coverRouteBonus: args.coverBonus > 0 ? args.coverBonus : undefined,
       threatLanePenalty: args.lanePenalty,
       threatLaneCells: args.laneCells,
       threatHold: args.threatHold,
@@ -433,6 +444,7 @@ function runOne(file: string, args: Args, root: string): Result {
       fireStepToward: args.fireStepToward,
       laneStep: args.laneStep,
       laneWait: args.laneWait,
+      coverStop: args.coverStop,
       laneTiming: args.laneTiming,
       routeClear: args.routeClear,
       opfireLateral: args.opfireLateral > 0 ? args.opfireLateral : undefined,
@@ -784,6 +796,9 @@ async function parentMain(): Promise<void> {
     if (!args.fireStepToward) cmd.push('--fire-step-back')
     if (args.laneStep) cmd.push('--lane-step')
     if (args.laneWait) cmd.push('--lane-wait')
+    if (args.coverStop) cmd.push('--cover-stop')
+    if (args.coverRoute) cmd.push('--cover-route')
+    if (args.coverBonus > 0) cmd.push('--cover-bonus', String(args.coverBonus))
     if (args.laneTiming) cmd.push('--lane-timing')
     if (args.routeClear) cmd.push('--route-clear')
     if (args.opfireLateral > 0) cmd.push('--opfire-lateral', String(args.opfireLateral))

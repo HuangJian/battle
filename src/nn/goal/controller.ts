@@ -44,6 +44,7 @@ import { turnWillCommit } from '../../utils/turn-gate'
 import {
   AIM_DIRS,
   AIM_HORIZON_TICKS,
+  COVER_MAX_STEPS,
   AIM_PREDICT_MAX_TICKS,
   BLIND_MIN_PROB,
   CROSS_WAIT_MAX_TICKS,
@@ -97,8 +98,11 @@ import {
 } from './aim'
 import { chooseAim } from './pathing'
 import {
+  anyEnemySeesCell,
   anyEnemySeesPlayer,
+  buildCoverBonus,
   buildThreatCosts,
+  COVER_ROUTE_BONUS_COOLING,
   enemyLaneCovers,
   inEnemyLane,
   threatAt,
@@ -174,6 +178,11 @@ export class GoalController implements InputLike {
   /** 选路偏向交火（fire-route.ts）：每格「站这儿能顺路打」的收益图。 */
   private readonly fireRoute: boolean
   private bonusCache: Float64Array | null = null
+  /** 路线层掩体（threat.ts 的 `buildCoverBonus`，R13）：每格「敌人看不见」的收益图。 */
+  private readonly coverRoute: boolean
+  /** 冷却中的掩体折扣（剂量扫描用；就绪时减半）。 */
+  private readonly coverRouteBonus: number
+  private coverCache: Float64Array | null = null
   /**
    * 「结合道具倒计时」（用户 2026-12-10）：道具不是马上消失时，就不必急急忙忙赶路 ——
    * 允许用更战斗化的节奏（转向开火放宽、站定射击）来换命中；快消失时照旧抢时间。
@@ -231,6 +240,8 @@ export class GoalController implements InputLike {
   /** 进火线前等安全窗口（缺省关，A/B 用）。 */
   private readonly laneWait: boolean
   private laneWaitRun = 0
+  /** 掩体停顿（缺省关，A/B 用，R13）：站定前先走一步到「没有敌车看见」的邻格。 */
+  private readonly coverStop: boolean
   /** 定时火线定价（缺省关，A/B 用）。 */
   private readonly laneTiming: boolean
   /** 清路优先（缺省关，A/B 用）。 */
@@ -322,6 +333,11 @@ export class GoalController implements InputLike {
     // 缺省开（2026-12-11 修掉 `chooseAim` 的尺寸 bug 后首次真正生效：pickup 受击 −11%、命中 +8%，
     // 全类面板 1761→1763）。`--no-fire-route` 为配对旧臂。
     this.fireRoute = opts.fireRoute !== false
+    this.coverRoute = opts.coverRoute === true
+    this.coverRouteBonus = Math.max(
+      0,
+      Math.min(0.9, opts.coverRouteBonus ?? COVER_ROUTE_BONUS_COOLING),
+    )
     this.slackCombat = opts.slackCombat !== false
     // 实测在 pickup 目录上零触发（能「隔砖打」的横向对齐太罕见，且不少遮挡是 forest
     // 而非 brick）⇒ 缺省关，留 `--breach-fire` A/B。
@@ -343,6 +359,7 @@ export class GoalController implements InputLike {
     this.fireStepToward = opts.fireStepToward !== false
     this.laneStep = opts.laneStep === true
     this.laneWait = opts.laneWait === true
+    this.coverStop = opts.coverStop === true
     this.laneTiming = opts.laneTiming === true
     this.routeClear = opts.routeClear === true
   }
@@ -670,6 +687,62 @@ export class GoalController implements InputLike {
       if (!anyEnemySeesPlayer(this.world, player)) return true
     }
     return false
+  }
+
+  /**
+   * 掩体停顿（R13）：站定之前先问「有没有敌人的枪口正对着我」。
+   *
+   * 「看不见」= **不在任何敌方枪口射线上**（引擎口径：敌人只会沿炮口轴开火，
+   * 砖/钢/基地挡住就结束）。LOS 模型（`anyEnemySeesCell`）不是硬门，而是**偏好项**：
+   * 同样跑出火线的邻格里，优先选连视线都不通的（墙角 = 敌人转过来也要先挪）。
+   * 实测依据（`tmp/cover-probe{2}.ts`，550 pickup）：按 LOS 定义「看不见」是**不可达**的 ——
+   * 站定拍（正前敌 ≤5 格 + 冷却中）里一步内有掩体 0 拍、两步内全语料只 5 拍；
+   * 而「不在任何枪口射线上」的邻格有 6,054 拍 ⇒ 动作只能用引擎口径才可用。
+   *
+   * 找到就走**这一步**（最多 `COVER_MAX_STEPS` 步，下一步再判），从掩体里重新判断；
+   * 找不到返回 null ⇒ 照原样站定，不白绕路。
+   */
+  private coverStepDir(player: Tank): Direction | null {
+    const cur = tankCell(player)
+    if (!this.laneCoversFootprint(cur)) return null
+    const goal = this.goalCell
+    const curDist = goal ? Math.abs(cur.col - goal.col) + Math.abs(cur.row - goal.row) : 0
+    let best: Direction | null = null
+    let bestScore = Infinity
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const d = AIM_DIRS[i]!
+      // 允许「倒退」：墙角/凹槽常在身后，且只在「已在火线上」时才调用。
+      if (stepStatus(this.world, player, d) !== 'free') continue
+      const v = DIR_VECTORS[d]
+      for (let k = 1; k <= COVER_MAX_STEPS; k++) {
+        const cell = { col: cur.col + v.dx * k, row: cur.row + v.dy * k }
+        if (cell.col < 0 || cell.row < 0 || cell.col >= N || cell.row >= N) break
+        // 第 2 步的可走性：按同样 2×2 矩形在目标位置判地形（第 1 步已由 stepStatus 判过）。
+        if (k > 1) {
+          const boat = (player.boatTimer ?? 0) > 0
+          const rx = player.x + v.dx * (k - 1) * CELL
+          const ry = player.y + v.dy * (k - 1) * CELL
+          if (
+            this.world.rectHitsTerrain(rx + v.dx * CELL, ry + v.dy * CELL, player.w, player.h, boat)
+          )
+            break
+        }
+        const dist = goal ? Math.abs(cell.col - goal.col) + Math.abs(cell.row - goal.row) : 0
+        if (goal && dist > curDist + k) continue
+        // 硬门：落点足迹不在任何敌方枪口射线上（否则站定 = 送命中）。
+        if (this.laneCoversFootprint(cell)) continue
+        if (threatAt(this.world, cell, cur) >= THREAT_BULLET_PENALTY) continue
+        // 偏好：连视线都不通的位置（+1000），其次才看远近。
+        const score = (anyEnemySeesCell(this.world, cell) ? 1000 : 0) + dist
+        if (score < bestScore) {
+          bestScore = score
+          best = d
+        }
+        break
+      }
+    }
+    if (best !== null) this.stats.coverSteps += 1
+    return best
   }
 
   /**
@@ -1508,30 +1581,35 @@ export class GoalController implements InputLike {
       // 只剩两个条件：不朝基地（见 `forwardEnemyLane`）与「还在冷却」。
       // `cdLeft === 0` 不进站定：那一枪交给 `opportunisticFire` 边走边打（停住反而白丢一拍）。
       // `HOLD_FIRE_MAX_TICKS` 仅作安全阀（最多停这么久），不再参与触发门槛。
-      if (this.holdFireRun > 0) {
-        const waitOk = cdLeft <= HOLD_FIRE_MAX_TICKS
-        const roomOk = hfOpen ? true : this.holdFireRun < HOLD_FIRE_MAX_TICKS
-        if (lane !== null && cdLeft > 0 && !unsafe && waitOk && roomOk && !lowSlack) {
-          this.holdFireRun += 1
-          this.setMove(null)
-          return
-        }
-        this.holdFireRun = 0
-      } else if (
+      const waitOk = cdLeft <= HOLD_FIRE_MAX_TICKS
+      const roomOk = hfOpen ? true : this.holdFireRun < HOLD_FIRE_MAX_TICKS
+      const wouldHold =
         lane !== null &&
         cdLeft > 0 &&
         !unsafe &&
-        cdLeft <= HOLD_FIRE_MAX_TICKS &&
-        (hfOpen ||
-          (this.path.length >= HOLD_FIRE_MIN_PATH_CELLS &&
-            this.itemSlackTicks() > SLACK_COMBAT_TICKS))
-      ) {
-        this.holdFireRun = 1
+        !lowSlack &&
+        (this.holdFireRun > 0
+          ? waitOk && roomOk
+          : cdLeft <= HOLD_FIRE_MAX_TICKS &&
+            (hfOpen ||
+              (this.path.length >= HOLD_FIRE_MIN_PATH_CELLS &&
+                this.itemSlackTicks() > SLACK_COMBAT_TICKS)))
+      // 掩体停顿（R13）：要站定时，若自己正站在敌人视线里，先走一步到掩体再站
+      // （找不到掩体就照旧站定）。只改本拍的一步，下一拍照常重新判断。
+      const cover = wouldHold && this.coverStop ? this.coverStepDir(player) : null
+      if (cover !== null) {
+        this.holdFireRun = 0
+        dir = cover
+      } else if (wouldHold) {
+        this.holdFireRun = this.holdFireRun > 0 ? this.holdFireRun + 1 : 1
         this.setMove(null)
         return
+      } else {
+        this.holdFireRun = 0
       }
+    } else {
+      this.holdFireRun = 0
     }
-    this.holdFireRun = 0
 
     // 进火线前等安全窗口（laneWait）：下一步要跨进近处敌方枪口射线、而那辆车**马上要开枪**
     // （cd ≤ LANE_WAIT_CD_MAX）⇒ 先在原地等它把这一枪打出去，再跨（人类在路口等一拍）。
@@ -1926,6 +2004,10 @@ export class GoalController implements InputLike {
       // 沿途开火收益（fire-route）：实测在 pickup 目录上改变路线顺序但**所有指标零变化**
       // （走廊把最短路锁死）。保留为设施，缺省关；`--fire-route` 打开。
       this.bonusCache = this.fireRoute ? buildFireBonus(this.world) : null
+      // 路线层掩体（R13）：只算一次/拍；`coverRoute` 关时保持 null（逐字节旧行为）。
+      this.coverCache = this.coverRoute
+        ? buildCoverBonus(this.world, this.coverRouteBonus, this.coverRouteBonus * 0.5)
+        : null
       this.threatFrame = this.world.frame
     }
     const plan = chooseAim(
@@ -1936,6 +2018,7 @@ export class GoalController implements InputLike {
       cellGoal,
       this.threatAvoid ? this.threatCache : null,
       this.fireRoute ? this.bonusCache : null,
+      this.coverRoute ? this.coverCache : null,
     )
     if (!plan) {
       this.stats.unreachable += 1

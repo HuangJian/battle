@@ -10,6 +10,7 @@ import {
   A1_DRIFT_AGE_MAX,
   A1_DRIFT_MAX,
   A1_DRIFT_TICKS_PER_CELL,
+  COVER_ROUTE_SCORE_K,
   FIRE_ROUTE_SCORE_K,
   N,
   TURN_COST_CELLS,
@@ -88,6 +89,13 @@ export function driftBudget(frame: number, goalsFrame: number, lastMatchFrame: n
  * 不改 `findPath` 本身：它是 God AI 共用的，改代价会动 God 行为（新纪元三件套）。
  * 砖目标仍用 `neighborOf` 的 8 个候选（±1/±2 格），只把「第一个可达」换成「分最低的」。
  */
+/** 成本图的最大值（用于启发式缩放；数组长度 676，扫描代价可忽略）。 */
+function maxOf(a: Float64Array): number {
+  let m = 0
+  for (let i = 0; i < a.length; i++) if (a[i]! > m) m = a[i]!
+  return m
+}
+
 /** 路径沿途的开火收益总和（用于候选排序；与 `buildFireBonus` 同索引约定）。 */
 function pathBonus(bonus: Float64Array, from: Cell, path: Direction[]): number {
   let col = from.col
@@ -115,6 +123,7 @@ export function chooseAim(
   cellGoal: boolean,
   threat?: Float64Array | null,
   bonus?: Float64Array | null,
+  cover?: Float64Array | null,
 ): Direction[] | null {
   // 威胁成本（threat.ts）：把「会和敌弹/枪口同时到」的格子加价，A* 自己绕。
   // 尺寸按 `GRID*GRID`（26×26）校验，与生产者（`threat.ts` / `fire-route.ts`）和
@@ -124,6 +133,16 @@ export function chooseAim(
   const threatCosts = threat && threat.length === GRID * GRID ? threat : undefined
   // 开火收益（fire-route.ts）：让路线偏向「沿途能顺路打」的位置。
   const bonusCosts = bonus && bonus.length === GRID * GRID ? bonus : undefined
+  // 掩体收益（threat.ts 的 `buildCoverBonus`）：路线偏向敌人看不见的格（R13 路线层）。
+  const coverCosts = cover && cover.length === GRID * GRID ? cover : undefined
+  // 折扣图的步代价 < 1，Manhattan 启发式会高估剩余代价（A* 不再最优，会错过多走两格但
+  // 全程掩体的路线）⇒ 按最大折扣缩 h。只有掩体图在场时才缩：fire-route 的 `bonusCosts`
+  // 也是折扣图，但实测「可采纳 h」反而更差（550/4×：受击 2,306→2,506、命中 255→253；
+  // 干脆关掉 fire-route 是 2,492/239）—— 它的净收益来自**只翻等长路的平局**。
+  // 见 DECISIONS §2026-12-11-heuristic-admissibility-audit；要动先跑那三臂。
+  const heuristicScale = coverCosts
+    ? Math.max(0.25, 1 - maxOf(coverCosts) - (bonusCosts ? maxOf(bonusCosts) : 0))
+    : 1
   // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径，否则
   // 「规划器有路、运动层拒绝」= 原地空转（2026-12-10 实测只改规划器 0 例改善）。
   const boat = (world.player?.boatTimer ?? 0) > 0
@@ -135,6 +154,8 @@ export function chooseAim(
       ignoreWater: boat,
       threatCosts,
       bonusCosts,
+      coverCosts,
+      heuristicScale,
     })
     if (direct) return direct
   }
@@ -176,6 +197,8 @@ export function chooseAim(
       ignoreWater: boat,
       threatCosts,
       bonusCosts,
+      coverCosts,
+      heuristicScale,
     })
     if (!path) continue
     let turns = 0
@@ -188,7 +211,10 @@ export function chooseAim(
     // A* 内部已按 -bonus 计价，这里再把 bonus 加进候选评分，否则 `path.length` 会把
     // A* 的偏好在最后一步抹掉（实测：只改 A* 内部 ⇒ 逐档零变化）。
     const bs = bonusCosts ? pathBonus(bonusCosts, from, path) : 0
-    const score = path.length + TURN_COST_CELLS * turns - FIRE_ROUTE_SCORE_K * bs
+    // 掩体收益也要进候选评分：否则 `path.length` 会把 A* 选出的「稍长但藏得住」的路线抹掉。
+    const cs = coverCosts ? pathBonus(coverCosts, from, path) : 0
+    const score =
+      path.length + TURN_COST_CELLS * turns - FIRE_ROUTE_SCORE_K * bs - COVER_ROUTE_SCORE_K * cs
     if (score < bestScore) {
       bestScore = score
       best = path

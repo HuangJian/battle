@@ -95,6 +95,8 @@ interface Args {
   laneStep: boolean
   /** 进火线前等安全窗口（A/B 用；缺省关）。 */
   laneWait: boolean
+  /** 掩体停顿（A/B 用；缺省关，R13）。 */
+  coverStop: boolean
   /** 定时火线定价（A/B 用；缺省关）。 */
   laneTiming: boolean
   /** 清路优先（A/B 用；缺省关）。 */
@@ -105,6 +107,10 @@ interface Args {
   threatWindow: number
   /** 选路偏向交火（A/B 用；缺省开）。 */
   fireRoute: boolean
+  /** 路线层掩体（A/B 用；缺省关，R13）。 */
+  coverRoute: boolean
+  /** 掩体折扣的冷却中剂量（0 = 用 tuning 缺省）。 */
+  coverBonus: number
   /** 结合道具倒计时放开战斗节奏（A/B 用；缺省开）。 */
   slackCombat: boolean
   /** 隔砖开火（A/B 用；缺省关）。 */
@@ -177,11 +183,14 @@ function parseArgs(argv: string[]): Args {
     fireStepToward: !argv.includes('--fire-step-back'),
     laneStep: argv.includes('--lane-step'),
     laneWait: argv.includes('--lane-wait'),
+    coverStop: argv.includes('--cover-stop'),
     laneTiming: argv.includes('--lane-timing'),
     routeClear: argv.includes('--route-clear'),
     opfireLateral: num(argv, '--opfire-lateral', 0),
     threatWindow: num(argv, '--threat-window', 0),
     fireRoute: !argv.includes('--no-fire-route'),
+    coverRoute: argv.includes('--cover-route'),
+    coverBonus: num(argv, '--cover-bonus', 0),
     slackCombat: !argv.includes('--no-slack-combat'),
     breachFire: argv.includes('--breach-fire'),
     trace: argv.includes('--trace'),
@@ -551,6 +560,7 @@ interface Row {
     stepHolds: number
     laneSteps: number
     laneWaits: number
+    coverSteps: number
   }
   trace?: { t: number; pc: number; gc: number; d: number }[]
 }
@@ -598,11 +608,14 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     fireStepToward: args.fireStepToward,
     laneStep: args.laneStep,
     laneWait: args.laneWait,
+    coverStop: args.coverStop,
     laneTiming: args.laneTiming,
     routeClear: args.routeClear,
     opfireLateral: args.opfireLateral > 0 ? args.opfireLateral : undefined,
     threatStepWindow: args.threatWindow > 0 ? args.threatWindow : undefined,
     fireRoute: args.fireRoute,
+    coverRoute: args.coverRoute,
+    coverRouteBonus: args.coverBonus > 0 ? args.coverBonus : undefined,
     slackCombat: args.slackCombat,
     breachFire: args.breachFire,
   })
@@ -678,6 +691,7 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
       stepHolds: ctl.stats.stepHolds - c0.stepHolds,
       laneSteps: ctl.stats.laneSteps - c0.laneSteps,
       laneWaits: ctl.stats.laneWaits - c0.laneWaits,
+      coverSteps: ctl.stats.coverSteps - c0.coverSteps,
     },
     ...(trace && trace.length ? { trace } : {}),
   }
@@ -977,6 +991,9 @@ async function parentMain(): Promise<void> {
     if (!args.fireStepToward) cmd.push('--fire-step-back')
     if (args.laneStep) cmd.push('--lane-step')
     if (args.laneWait) cmd.push('--lane-wait')
+    if (args.coverStop) cmd.push('--cover-stop')
+    if (args.coverRoute) cmd.push('--cover-route')
+    if (args.coverBonus > 0) cmd.push('--cover-bonus', String(args.coverBonus))
     if (args.laneTiming) cmd.push('--lane-timing')
     if (args.routeClear) cmd.push('--route-clear')
     if (args.opfireLateral > 0) cmd.push('--opfire-lateral', String(args.opfireLateral))
