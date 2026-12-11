@@ -546,7 +546,8 @@ function runOne(file: string, args: Args, root: string): Result {
       else if (success.kind === 'episode') ok = hitIds.size > 0
       else if (success.kind === 'carve')
         ok = success.cells.every((c) => world.tileMap.grid[(c / 25) | 0]![c % 25] !== 'brick')
-      else if (success.kind === 'clear') ok = success.enemyIds.every((id) => !enemyAlive(id))
+      else if (success.kind === 'clear' || success.kind === 'kill')
+        ok = success.enemyIds.every((id) => !enemyAlive(id))
       if (ok) {
         base.ok = true
         base.fail = ''

@@ -27,11 +27,12 @@ import {
 
 export const SCENARIO_VERSION = 1
 
-export type ScenarioClass = 'pickup' | 'hunt' | 'shoot' | 'navigate' | 'carve'
+export type ScenarioClass = 'pickup' | 'hunt' | 'hunt1' | 'shoot' | 'navigate' | 'carve'
 
 export const SCENARIO_CLASSES: readonly ScenarioClass[] = [
   'pickup',
   'hunt',
+  'hunt1',
   'shoot',
   'navigate',
   'carve',
@@ -56,6 +57,8 @@ export type ScenarioSuccess =
   /** shoot 长片段（站定开枪到离开位置）：判据是**命中数 / 命中率**，不是布尔完成。 */
   | { kind: 'episode' }
   | { kind: 'clear'; enemyIds: number[] }
+  /** 单目标猎杀（hunt1）：只要求**指定那一辆**死亡；其余敌车是环境，不算任务目标。 */
+  | { kind: 'kill'; enemyIds: number[] }
   | { kind: 'carve'; cells: number[] }
 
 export interface ScenarioMeta {
@@ -98,6 +101,7 @@ export interface ScenarioFile {
 export const GOAL_BY_CLASS: Record<ScenarioClass, number> = {
   pickup: GOAL_PICKUP,
   hunt: GOAL_HUNT,
+  hunt1: GOAL_HUNT,
   shoot: GOAL_SHOOT,
   navigate: GOAL_NAVIGATE,
   carve: GOAL_CARVE,
@@ -185,6 +189,8 @@ export function describeSuccess(s: ScenarioSuccess): string {
       return 'shoot episode'
     case 'clear':
       return `clear ${s.enemyIds.join(',')}`
+    case 'kill':
+      return `kill ${s.enemyIds.join(',')}`
     case 'carve':
       return `carve ${s.cells.join(',')}`
   }

@@ -179,6 +179,8 @@ export function entityGoal(world: World, enemy: Tank, type: number): GoalTokenLi
     slot: enemySlot(world, enemy),
     cell: v >= 0 ? v : Math.min(VERTEX_N * VERTEX_N - 1, row * VERTEX_N + col),
     matchKey: matchKeyOf(enemy.aiState?.level, !!enemy.bonus, col, row),
+    // 同进程内稳定身份：`huntRelaxMatch` 的宽松匹配只在这些目标里退化（单目标场景不抓错人）。
+    trackId: enemy.id,
   }
 }
 

@@ -4,6 +4,8 @@
  * 五类场景，各按人类实际完成的事件切段；每段存一拍世界快照（含 RNG），执行器从该拍接管：
  *   · pickup   ：道具进入玩家 K 格（3/5/7/10）→ 人类拾取；成功 = 该道具消失；
  *   · hunt     ：最后 N 个敌人（1/2/3，全部已刷出）→ 人类清场；成功 = N 个目标全死；
+ *   · hunt1    ：**非终局单目标猎杀**——任意阶段「玩家击杀某敌车」前 B 拍（60/120/240）接管，
+ *               目标 = 那一辆；成功 = 该目标死亡（用户 2026-12-11：「终局清场之外的其它单 HUNT 场景」）；
  *   · shoot    ：人类子弹命中敌人前 T 拍（12/30/90）；成功 = 新开火的弹命中同一条敌人；
  *   · navigate ：人类纯走位（整段不开火）抵达目标格；成功 = 2×2 足迹覆盖；
  *   · carve    ：人类连续开墙 M 块（1/3/6）；成功 = 这些格不再有砖。
@@ -168,6 +170,9 @@ function tierForHunt(n: number): string {
   return `n0${n}`
 }
 
+/** hunt1（非终局单目标猎杀）的回合预算档：击杀前 B 拍接管。 */
+const HUNT1_BUDGETS = [60, 120, 240] as const
+
 /** shoot 长片段按「人类这一段开了几枪」分档：1 / 2 / ≥3。 */
 function tierForEpisode(shots: number): string {
   return shots >= 3 ? 's3plus' : shots === 2 ? 's2' : 's1'
@@ -324,6 +329,27 @@ function collectCandidates(
         bulletFireTick.has(ev.bulletId)
       ) {
         if (hits.length < 8000) hits.push({ tick: t, enemyId: ev.targetId, bulletId: ev.bulletId })
+      } else if (
+        ev.type === 'tank_destroyed' &&
+        ev.by === 'player' &&
+        ev.tank.allegiance === 'enemy'
+      ) {
+        // hunt1（非终局单目标猎杀）：以「玩家击杀该敌车」为完成事件，回退 B 拍建段。
+        for (const B of HUNT1_BUDGETS) {
+          const start = t - B
+          if (start < 0) continue
+          out.push({
+            cls: 'hunt1',
+            tier: `b${B}`,
+            game: game.game,
+            stage: game.stage,
+            startTick: start,
+            endTick: t,
+            budget: B,
+            enemyIds: [ev.tank.id],
+            note: `kill #${ev.tank.id} within ${B}`,
+          })
+        }
       }
     }
 
@@ -633,6 +659,16 @@ function buildAndWrite(
     success = { kind: 'clear', enemyIds: alive.map((e) => e.id) }
     if (alive.length !== (c.enemyIds ?? []).length) tier = tierForHunt(alive.length)
     note = `${alive.length} enemies left`
+  } else if (c.cls === 'hunt1') {
+    // 非终局单目标猎杀：只挂**指定那一辆**（其余敌车仍在场上，是环境的一部分）。
+    const id = (c.enemyIds ?? [])[0]
+    const tank = id === undefined ? undefined : world.allTanks.find((e) => e.id === id)
+    if (!tank || !tank.alive || tank.spawnTimer > 0) return null
+    const pl = world.player
+    if (!pl || !pl.alive) return null
+    goals.push(entityGoal(world, tank, GOAL_HUNT))
+    success = { kind: 'kill', enemyIds: [tank.id] }
+    note = c.note ?? `kill #${tank.id}`
   } else if (c.cls === 'navigate') {
     const cell26 = (c.cell26s ?? [])[0]
     if (cell26 === undefined) return null
