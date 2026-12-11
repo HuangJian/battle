@@ -21,9 +21,11 @@
  *   · **冻结道具 P1**（捡到 = `freezeTimer += 20s`；人类冰期段长 p90 1,720 拍）；
  *   · **near 3**：敌在 10 格内先打，但脚边 ≤3 格道具有优先权（普查：敌 5–6 + 道具 ≤2 时人类 73% 先捡）；
  *   · **后期（剩余 ≤25%）拾取优先**（交战半径 0、拾取半径 14）：人类晚期拾取 2.60/千拍 vs 交战 3.90/千拍。
- *   配对读数（对同一批片段的人类续播，含调度器的 `stallAbandonTicks=120`）：击杀 452 vs 426、
- *   命中 1,241 vs 1,137、拾取 179 vs 191、耗时 103.6k vs 105.8k 拍、冰期受击 0.08 vs 0.01 /千拍。
- *   三项残余复查（冻结道具刷出数 / mid 半径 / 顶车死锁）见 `reports/freeze-executor-20261211.md §5.1`。
+ *   配对读数（含调度器的 `stallAbandonTicks=120` 与控制器 `fireAdvance`）：
+ *   x121 83 段 击杀 456 vs 426 / 命中 1,254 vs 1,137 / 拾取 181 vs 191 / 103.4k vs 105.8k 拍；
+ *   x185 127 段 击杀 697 vs 696 / 命中 1,940 vs 1,894 / 拾取 282 vs 289 / 166.9k vs 169.1k 拍。
+ *   `mode:'score'`（纯 A* 距离打分 + 密度/火线/boom 折扣）是对照臂：两套语料上都低于本缺省
+ *   （x185：659/1,839/240），**不作缺省**；依据见 `DECISIONS §2026-12-12-freeze-score-vs-fixed`。
  */
 import {
   BASE_POS,
@@ -34,16 +36,22 @@ import {
   TICK_MS,
 } from '../../constants'
 import type { World } from '../../game/World'
-import type { Tank } from '../../types'
+import type { PowerUp, Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
+import { findPath } from '../../utils/pathfind'
 import { GOAL_HUNT, GOAL_NAVIGATE, GOAL_PICKUP, type GoalTokenLike } from './types'
-import { centerCell, enemiesByDistance } from './grid'
+import { centerCell, enemiesByDistance, tankCell } from './grid'
+import { pickStance } from './aim'
 import { laneAhead } from './seal'
 import { ROUTE_TICKS_PER_CELL } from './tuning'
 import { matchKeyOf } from '../goal-set'
 
 export type FreezePhase = 'early' | 'mid' | 'late'
 export type FreezeReason = 'base' | 'engage' | 'pickup' | 'reposition' | 'none'
+
+/** 合并缺省后的选项（除 `skipEnemyIds` 外全部必填）。 */
+type FreezeOpts = Required<Omit<FreezePolicyOptions, 'skipEnemyIds'>> &
+  Pick<FreezePolicyOptions, 'skipEnemyIds'>
 
 export interface FreezePolicyOptions {
   /** 基地威胁半径（格）：`laneAhead ∈ {base, ring}` 且敌车离基地 ≤ 它 ⇒ P0。缺省 12（defend 族同口径）。 */
@@ -56,16 +64,51 @@ export interface FreezePolicyOptions {
   pickupCells?: number
   /**
    * 优先级模式（A/B 用）：
-   *   · `near`（缺省）：敌在交战半径内先打，但脚边 ≤`pickupNearCells` 格道具有优先权；
-   *   · `combat`：敌方优先（旧缺省臂）；
-   *   · `underfoot`：道具 ≤2 格先捡（脚边），其余同 combat；
-   *   · `item`：道具 ≤ 拾取半径就先捡（拾取优先臂）。
+   *   · `score`（缺省，2026-12-12 用户口径）：**没有固定优先级** —— 敌人/道具一起按 A* 路线长度打分，
+   *     距离接近（≤`densityToleranceCells`）时选「敌人+道具更密集」的方向；
+   *     中/后期给基地威胁与 freeze/fence/bomb 加距离折扣；boom 与 bonus 车有掉落权衡；
+   *   · `near` / `combat` / `underfoot` / `item`：旧固定优先级臂（保留复现）。
    */
-  mode?: 'combat' | 'underfoot' | 'item' | 'near'
+  mode?: 'score' | 'combat' | 'underfoot' | 'item' | 'near'
   /** `near` 模式的拾取半径（格）。缺省 3。 */
   pickupNearCells?: number
   /** 中期（25–66%）专用的脚边拾取半径（格）；缺省 = `pickupNearCells`（3）。 */
   midPickupNearCells?: number
+  /** `score` 模式：两个候选的路线长度差 ≤ 它时，改选「周围敌人+道具更多」的那个（格）。缺省 2。 */
+  densityToleranceCells?: number
+  /** `score` 模式：密度统计半径（格）。缺省 3。 */
+  densityRadiusCells?: number
+  /** `score` 模式：中/后期给基地威胁敌人的路线折扣（格）。缺省 6。 */
+  baseThreatBonusCells?: number
+  /** `score` 模式：中/后期给 freeze/fence/bomb 道具的路线折扣（格）。缺省 3。 */
+  specialItemBonusCells?: number
+  /** `score` 模式：后期给**所有**道具的路线折扣（格）。缺省 0（A/B 用）。 */
+  lateItemBonusCells?: number
+  /**
+   * `score` 模式：候选落在玩家当前朝向的射线走廊（横向 ≤1 格）时的路线折扣（格）。
+   * 用户 2026-12-12「开火打击目标时沿火线向下一个敌人/道具靠近」的选目标版。缺省 0（A/B 用）。
+   */
+  lineBonusCells?: number
+  /**
+   * `score` 模式：敌人路线长度的折扣（格）。语义是「火线覆盖 ≈ 在目标外 2–5 格就能打」，
+   * 路线到敌人格会高估击杀成本。缺省 0（A/B 用）。
+   */
+  enemyLenDiscountCells?: number
+  /** `score` 模式：冻结道具的路线折扣（格，全期；捡到 = +20s 零风险）。缺省 2。 */
+  freezeItemBonusCells?: number
+  /**
+   * `score` 模式：后期（剩余 ≤25%）只把**这个格距内**的敌人纳入候选（0 = 不限；
+   * 基地威胁不受限）。缺省 0 = 现状（A/B 臂用）—— 2026-12-12 数据分析显示
+   * score 的拾取缺口集中在冰后/晚期：晚期仍在按 A* 打分挑近敌打，而缺省臂把
+   * 晚期交战半径压到 0 后专心扫道具。>0 时给「晚期先扫货」一个硬闸。
+   */
+  lateEnemyMaxCells?: number
+  /**
+   * `score` 模式：boom 与精英怪（bonus 车）的掉落权衡（格）。若最近 bonus 车的路线长度
+   * ≤（boom 路线长度 + 该值），先点杀它拿掉落、再回来捡 boom；否则直接 boom 清场
+   * （boom 击杀不掉道具）。缺省 2。
+   */
+  boomEliteMarginCells?: number
   /** 后期阈值（归一化剩余）。缺省 0.25（plan §4.2 用户先验）。 */
   lateRem?: number
   /** 早期阈值。缺省 0.66。 */
@@ -126,6 +169,16 @@ const DEFAULTS = {
   freezeItemFirst: true,
   itemUrgencyTicks: 0,
   onRoutePickupCells: 0,
+  densityToleranceCells: 2,
+  densityRadiusCells: 3,
+  baseThreatBonusCells: 6,
+  specialItemBonusCells: 3,
+  freezeItemBonusCells: 2,
+  lateEnemyMaxCells: 0,
+  lateItemBonusCells: 0,
+  lineBonusCells: 2,
+  enemyLenDiscountCells: 0,
+  boomEliteMarginCells: 2,
 }
 
 /** 归一化剩余（>1 表示叠加，按 1 处理；阶段只看剩余比例）。 */
@@ -144,6 +197,194 @@ export function freezePhaseOf(rem: number, opts: FreezePolicyOptions = {}): Free
 
 const cellDist = (a: { col: number; row: number }, b: { col: number; row: number }): number =>
   Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
+
+/** 冰期候选道具（含剩余寿命与路线余量）。 */
+interface FreezeItem {
+  pu: PowerUp
+  d: number
+  type: string
+  c: { col: number; row: number }
+  /** 剩余寿命 − 路线耗时（拍）；<0 = 按最慢速度已赶不上（与控制器 `itemSlackTicks()` 同口径）。 */
+  slack: number
+}
+
+/** 路线长度「不可达」哨兵（A* 无解）；任何真实长度都远小于它。 */
+const ROUTE_UNREACHABLE = 999
+
+/**
+ * A* 路线长度（格）：与执行器同一份 `findPath`（砖可凿、船期可压水）。
+ * 用户 2026-12-12 口径：冰期候选按 **A* 距离** 比较，不是曼哈顿/直线。
+ * 25×25 顶点域：中心格 25 要夹到 24。
+ */
+function routeLen(
+  world: World,
+  from: { col: number; row: number },
+  to: { col: number; row: number },
+): number {
+  const clamp = (v: number): number => Math.max(0, Math.min(GRID - 2, v))
+  const a = { col: clamp(from.col), row: clamp(from.row) }
+  const b = { col: clamp(to.col), row: clamp(to.row) }
+  if (a.col === b.col && a.row === b.row) return 0
+  const boat = (world.player?.boatTimer ?? 0) > 0
+  const p = findPath(world.tileMap, a, b, { breakBrick: true, ignoreWater: boat })
+  return p ? p.length : ROUTE_UNREACHABLE
+}
+
+/** 候选格周围的「敌人 + 道具」密度（曼哈顿半径内计数；候选自身计 1）。 */
+function densityAt(
+  c: { col: number; row: number },
+  enemies: readonly Tank[],
+  items: readonly FreezeItem[],
+  radius: number,
+): number {
+  let n = 0
+  for (let i = 0; i < enemies.length; i++) {
+    if (cellDist(c, centerCell(enemies[i]!)) <= radius) n += 1
+  }
+  for (let i = 0; i < items.length; i++) {
+    if (cellDist(c, items[i]!.c) <= radius) n += 1
+  }
+  return n
+}
+
+/** 击杀该敌人还需要几发（`ceil(hp / 玩家每发伤害)`；满血 armor 4 发就是这么来的）。 */
+function shotsToKill(player: Tank, e: Tank): number {
+  return Math.max(1, Math.ceil(e.hp / Math.max(1, player.damage)))
+}
+
+/** 击杀耗时折算成「格」（拍 / `ROUTE_TICKS_PER_CELL`），与绕路代价相加。 */
+function killCostCells(player: Tank, e: Tank): number {
+  const cd = Math.max(1, Math.round((player.nextFireInterval ?? 0) / TICK_MS))
+  return (shotsToKill(player, e) * cd) / ROUTE_TICKS_PER_CELL
+}
+
+/**
+ * 走到「能火线覆盖该敌人」的站位的 A* 距离（用户 2026-12-12：不是走到敌人格的 A* 距离）。
+ * `pickStance` 的 1..5 格站位就是「有射击面」的位置；找不到/不可达才退到敌人格。
+ * **坐标口径**：`findPath` 是 2×2 坦克的**左上角**格（`tankCell`），不是中心格；
+ * 用中心格会整体偏一格，窄处大量误判不可达（2026-12-12 修）。
+ */
+function coverLen(world: World, player: Tank, from: { col: number; row: number }, e: Tank): number {
+  const st = pickStance(world, player, e, false, true, null, false)
+  if (st.cell) {
+    const l = routeLen(world, from, st.cell)
+    if (l < ROUTE_UNREACHABLE) return l
+  }
+  return routeLen(world, from, tankCell(e))
+}
+
+/** 固定优先级的 HUNT 选靶：最近邻 ±2 格内，优先「在火线走廊上 → 还需几发最少 → 最近」。 */
+function pickHuntTarget(
+  player: Tank,
+  pc: { col: number; row: number },
+  enemies: readonly Tank[],
+): Tank | null {
+  if (enemies.length === 0) return null
+  let nearest = Infinity
+  for (let i = 0; i < enemies.length; i++) {
+    const d = cellDist(pc, centerCell(enemies[i]!))
+    if (d < nearest) nearest = d
+  }
+  let best: Tank | null = null
+  let bestLine = false
+  let bestShots = Infinity
+  let bestD = Infinity
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i]!
+    const c = centerCell(e)
+    const d = cellDist(pc, c)
+    if (d > nearest + 2) continue
+    const line = onFacingLine(player, pc, c)
+    const s = shotsToKill(player, e)
+    const better =
+      !best || (line !== bestLine ? line : s < bestShots || (s === bestShots && d < bestD))
+    if (better) {
+      best = e
+      bestLine = line
+      bestShots = s
+      bestD = d
+    }
+  }
+  return best ?? enemies[0]!
+}
+
+/** 固定优先级的道具选靶：最近 ±2 格内优先「在火线走廊上」的那个（开火后沿火线顺路捡）。 */
+function pickItemTarget(
+  player: Tank,
+  pc: { col: number; row: number },
+  items: readonly FreezeItem[],
+): FreezeItem | null {
+  if (items.length === 0) return null
+  let nearest = Infinity
+  for (let i = 0; i < items.length; i++) {
+    const d = items[i]!.d
+    if (d < nearest) nearest = d
+  }
+  let best: FreezeItem | null = null
+  let bestLine = false
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!
+    if (it.d > nearest + 2) continue
+    const line = onFacingLine(player, pc, it.c)
+    if (!best || (line && !bestLine) || (line === bestLine && it.d < best.d)) {
+      best = it
+      bestLine = line
+    }
+  }
+  return best ?? items[0]!
+}
+
+/**
+ * 冰期「冷却期顺路」：返回玩家**朝向上**（横向 ≤1 格）且 A* 可达的最近道具（≤ `maxCells` 格，缺省 4）。
+ * 调度器在 HUNT 开火冷却时用它 `setDetour`：保持火线覆盖的同时向下一件道具移动
+ * （用户 2026-12-12）。没有合格道具 ⇒ null（不改变主线）。
+ */
+export function freezeCooldownItem(
+  world: World,
+  maxCells = 4,
+): { cell: number; itemId: number } | null {
+  const p = world.player
+  if (!p || !p.alive || world.freezeTimer <= 0) return null
+  const pc = centerCell(p)
+  const from = tankCell(p)
+  let best: { cell: number; itemId: number; len: number } | null = null
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const c = {
+      col: Math.floor((pu.x + pu.w / 2) / CELL),
+      row: Math.floor((pu.y + pu.h / 2) / CELL),
+    }
+    if (!onFacingLine(p, pc, c)) continue
+    const g = pickupGoal(world, pu)
+    if (!g || g.cell === undefined) continue
+    const vc = { col: g.cell % (GRID - 1), row: Math.floor(g.cell / (GRID - 1)) }
+    const len = routeLen(world, from, vc)
+    if (len >= ROUTE_UNREACHABLE || len > maxCells) continue
+    if (!best || len < best.len) best = { cell: g.cell, itemId: pu.id, len }
+  }
+  return best ? { cell: best.cell, itemId: best.itemId } : null
+}
+
+/** 候选是否落在玩家当前朝向的射线走廊里（横向 ≤1 格，且在前方）。 */
+function onFacingLine(
+  player: Tank,
+  pc: { col: number; row: number },
+  c: { col: number; row: number },
+): boolean {
+  const dx = c.col - pc.col
+  const dy = c.row - pc.row
+  if (player.dir === 'up') return dy < 0 && Math.abs(dx) <= 1
+  if (player.dir === 'down') return dy > 0 && Math.abs(dx) <= 1
+  if (player.dir === 'left') return dx < 0 && Math.abs(dy) <= 1
+  return dx > 0 && Math.abs(dy) <= 1
+}
+
+function goalSig(goal: GoalTokenLike): string {
+  return goal.trackId !== undefined
+    ? `${goal.type}:e${goal.trackId}`
+    : `${goal.type}:c${goal.cell ?? -1}`
+}
 
 /** 26 网格中心格 → 25×25 顶点（2×2 左上角）；砖可凿（`breakBrick`），钢/水/基地不可站。 */
 export function vertexForCell(world: World, col: number, row: number): number {
@@ -184,6 +425,158 @@ function pickupGoal(
   return { type: GOAL_PICKUP, targetKind: 1, cell: v }
 }
 
+interface ScoreCand {
+  kind: 'enemy' | 'item'
+  /** A* 路线长度（格）。 */
+  len: number
+  /** 排序分 = 路线长度 − 折扣项。 */
+  score: number
+  dense: number
+  id: number
+  goal: GoalTokenLike
+  enemy?: Tank
+  item?: FreezeItem
+  baseThreat: boolean
+}
+
+/**
+ * `score` 模式（用户 2026-12-12 口径）：**不设固定优先级**，敌人/道具一起按 A* 路线长度打分：
+ *   · 距离接近（≤ `densityToleranceCells`）时选「周围敌人+道具更密集」的方向；
+ *   · 中/后期给「威胁基地的敌人」与 freeze/fence/bomb 道具加路线折扣；
+ *   · boom 击杀不掉道具 ⇒ 最近 bonus 车只比 boom 多绕 ≤ `boomEliteMarginCells` 格时先点杀它。
+ */
+function planScoreGoals(
+  world: World,
+  o: FreezeOpts,
+  phase: FreezePhase,
+  player: Tank,
+  pc: { col: number; row: number },
+  enemies: readonly Tank[],
+  items: readonly FreezeItem[],
+): FreezePlan {
+  const baseCell = { col: BASE_POS.col, row: BASE_POS.row }
+  const midLate = phase !== 'early'
+  const from = tankCell(player) // findPath 口径：2×2 坦克左上角
+  const cands: ScoreCand[] = []
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i]!
+    const ec = centerCell(e)
+    const lane = laneAhead(world, e)
+    const baseThreat =
+      (lane === 'base' || lane === 'ring') && cellDist(ec, baseCell) <= o.baseThreatCells
+    // 后期硬闸（A/B）：远离玩家且不威胁基地的敌人不进候选 ⇒ 晚期专心扫道具（同缺省臂
+    // `lateEngageCells=0` 的效果；基地威胁照旧优先）。
+    if (
+      phase === 'late' &&
+      o.lateEnemyMaxCells > 0 &&
+      !baseThreat &&
+      cellDist(pc, ec) > o.lateEnemyMaxCells
+    )
+      continue
+    // 打击成本 = 走到「能火线覆盖它」的站位 + 击杀耗时（剩余 HP / 每发伤害 × 冷却）。
+    const len = coverLen(world, player, from, e) + killCostCells(player, e)
+    // 火线站位与敌人格都不可达 ⇒ 不参与打分（同道具：防「选中 → 失败 → 再选中」热循环）。
+    if (len >= ROUTE_UNREACHABLE) continue
+    let score = len
+    if (baseThreat && midLate) score -= o.baseThreatBonusCells
+    if (o.lineBonusCells > 0 && onFacingLine(player, pc, ec)) score -= o.lineBonusCells
+    if (o.enemyLenDiscountCells > 0) score -= o.enemyLenDiscountCells
+    cands.push({
+      kind: 'enemy',
+      len,
+      score,
+      dense: 0,
+      id: e.id,
+      goal: huntGoal(world, e),
+      enemy: e,
+      baseThreat,
+    })
+  }
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!
+    if (it.slack <= 0) continue
+    const g = pickupGoal(world, it.pu)
+    if (!g) continue
+    // 路线长度按**可站的拾取顶点**算（`pickupGoal` 可能把中心格挪到左上/上方一格；
+    // 按中心格算会在贴墙/边角处把可达道具误判为不可达）。
+    const vc = { col: (g.cell ?? 0) % (GRID - 1), row: Math.floor((g.cell ?? 0) / (GRID - 1)) }
+    const len = routeLen(world, from, vc)
+    // 走不到的道具不参与打分：否则会「选中 → A* 失败 → 弹槽 → 下一拍又选中」死循环
+    // （2026-12-12 实测 score 臂注入次数是缺省的 1.2–4 倍，最差片段 65 次注入 / 0 开枪）。
+    if (len >= ROUTE_UNREACHABLE) continue
+    let score = len
+    if (it.type === 'freeze') score -= o.freezeItemBonusCells
+    if (midLate && (it.type === 'freeze' || it.type === 'fence' || it.type === 'bomb')) {
+      score -= o.specialItemBonusCells
+    }
+    if (phase === 'late') score -= o.lateItemBonusCells
+    if (o.lineBonusCells > 0 && onFacingLine(player, pc, it.c)) score -= o.lineBonusCells
+    cands.push({
+      kind: 'item',
+      len,
+      score,
+      dense: 0,
+      id: it.pu.id,
+      goal: g,
+      item: it,
+      baseThreat: false,
+    })
+  }
+
+  if (cands.length === 0) {
+    const v = vertexForCell(world, BASE_POS.col, BASE_POS.row)
+    const goals: GoalTokenLike[] = v >= 0 ? [{ type: GOAL_NAVIGATE, targetKind: 1, cell: v }] : []
+    return {
+      phase,
+      reason: goals.length > 0 ? 'reposition' : 'none',
+      goals,
+      signature: goals.map(goalSig).join('|'),
+    }
+  }
+
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i]!
+    const cell = c.kind === 'enemy' ? centerCell(c.enemy!) : c.item!.c
+    c.dense = densityAt(cell, enemies, items, o.densityRadiusCells)
+  }
+  cands.sort((a, b) => a.score - b.score || b.dense - a.dense || a.id - b.id)
+  // 密度只在「距离接近」的候选之间作裁决（用户：多个目标 A* 距离差不多时，朝更密集的方向走）。
+  const ref = cands[0]!.score
+  let best = cands[0]!
+  for (let i = 1; i < cands.length; i++) {
+    const c = cands[i]!
+    if (c.score > ref + o.densityToleranceCells) break
+    if (c.dense > best.dense) best = c
+  }
+
+  // 冻结道具硬优先（与固定优先级 P1 同口径）：捡到 = +20s，允许它压过普通交战（基地威胁除外）。
+  // 2026-12-12 实测：score 臂不给硬优先时每窗口漏 2–4 个冻结道具（过期）。
+  if (!(best.kind === 'enemy' && best.baseThreat && midLate)) {
+    let freezeCand: ScoreCand | null = null
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i]!
+      if (c.kind !== 'item' || c.item!.type !== 'freeze') continue
+      if (!freezeCand || c.len < freezeCand.len) freezeCand = c
+    }
+    if (freezeCand) best = freezeCand
+  }
+
+  // boom 权衡：boom 击杀不掉道具 ⇒ 最近 bonus 车只比 boom 多绕 ≤N 格就先点杀它拿掉落。
+  if (best.kind === 'item' && best.item!.type === 'bomb') {
+    let carrier: ScoreCand | null = null
+    for (let i = 0; i < cands.length; i++) {
+      const c = cands[i]!
+      if (c.kind !== 'enemy' || !c.enemy!.bonus) continue
+      if (!carrier || c.len < carrier.len) carrier = c
+    }
+    if (carrier && carrier.len <= best.len + o.boomEliteMarginCells) best = carrier
+  }
+
+  const reason: FreezeReason =
+    best.kind === 'enemy' ? (best.baseThreat && midLate ? 'base' : 'engage') : 'pickup'
+  return { phase, reason, goals: [best.goal], signature: goalSig(best.goal) }
+}
+
 /**
  * 冰期目标编排（纯函数，只读世界）。
  *
@@ -192,7 +585,7 @@ function pickupGoal(
  * （defend1 的 dispatch(all) 教训：中途换人 85.4% vs 不换 91.2%）。
  */
 export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): FreezePlan {
-  const o = { ...DEFAULTS, ...opts }
+  const o: FreezeOpts = { ...DEFAULTS, ...opts }
   const rem = freezeRemaining(world)
   const phase = freezePhaseOf(rem, o)
   const player = world.player
@@ -207,14 +600,7 @@ export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): F
   const dists = enemies.map((e) => cellDist(pc, centerCell(e)))
 
   // 道具（存活、未过期由世界自己管；按到玩家中心格距离升序）
-  const items: Array<{
-    pu: (typeof world.powerUps)[number]
-    d: number
-    type: string
-    c: { col: number; row: number }
-    /** 剩余寿命 − 路线耗时（拍）；<0 = 按最慢速度已赶不上（与控制器 `itemSlackTicks()` 同口径）。 */
-    slack: number
-  }> = []
+  const items: FreezeItem[] = []
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
     if (!pu.alive) continue
@@ -228,9 +614,16 @@ export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): F
   }
   items.sort((a, b) => a.d - b.d || a.pu.id - b.pu.id)
 
+  // score 模式：敌人/道具统一按 A* 距离打分（用户 2026-12-12 口径），下面固定优先级只服务旧 A/B 臂。
+  if (o.mode === 'score') return planScoreGoals(world, o, phase, player, pc, enemies, items)
+
   const engageCells = phase === 'late' ? o.lateEngageCells : o.engageCells
   const dE = dists.length > 0 ? dists[0]! : -1
-  const dI = items.length > 0 ? items[0]!.d : -1
+  // 固定优先级的选靶（2026-12-12）：最近邻 ±2 格内优先「火线走廊上 → 还需几发最少」。
+  const huntTarget = pickHuntTarget(player, pc, enemies)
+  const dHunt = huntTarget ? cellDist(pc, centerCell(huntTarget)) : -1
+  const itemTarget = pickItemTarget(player, pc, items)
+  const dI = itemTarget ? itemTarget.d : -1
 
   const goals: GoalTokenLike[] = []
   let reason: FreezeReason = 'none'
@@ -254,8 +647,36 @@ export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): F
     goals.push(huntGoal(world, threat))
     reason = 'base'
   } else {
-    const nearItem = items[0] ? pickupGoal(world, items[0].pu) : null
-    const huntFirst = enemies[0] ? huntGoal(world, enemies[0]) : null
+    const nearItem = itemTarget ? pickupGoal(world, itemTarget.pu) : null
+    const huntFirst = huntTarget ? huntGoal(world, huntTarget) : null
+    // boom × 精英怪（用户 2026-12-12）：boom 击杀**不掉道具** ⇒ 若最近 bonus 车只比 boom
+    // 多绕 ≤ `boomEliteMarginCells` 格，先点杀它拿掉落；否则按原链去捡 boom 清场。
+    let bombCarrier: GoalTokenLike | null = null
+    if (itemTarget?.type === 'bomb') {
+      const from = tankCell(player)
+      const bombGoal = pickupGoal(world, itemTarget.pu)
+      const bombLen = bombGoal
+        ? routeLen(world, from, {
+            col: (bombGoal.cell ?? 0) % (GRID - 1),
+            row: Math.floor((bombGoal.cell ?? 0) / (GRID - 1)),
+          })
+        : ROUTE_UNREACHABLE
+      let carrier: Tank | null = null
+      let carrierLen = ROUTE_UNREACHABLE
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i]!
+        if (!e.bonus) continue
+        const l = routeLen(world, from, tankCell(e))
+        if (l < carrierLen) {
+          carrierLen = l
+          carrier = e
+        }
+      }
+      if (carrier && carrierLen <= bombLen + o.boomEliteMarginCells)
+        bombCarrier = huntGoal(world, carrier)
+    }
+    const itemChoice = bombCarrier ?? nearItem
+    const itemReason: FreezeReason = bombCarrier ? 'engage' : 'pickup'
     // 冻结道具（最近、且按最慢路线也赶得上）：捡到 = +20s 零风险窗口。
     let freezeItem: (typeof items)[number] | null = null
     // 到期紧急道具：所有存活道具里 slack 最小的那个（不止冻结道具）。
@@ -289,21 +710,21 @@ export function planFreezeGoals(world: World, opts: FreezePolicyOptions = {}): F
     } else if (urgentGoal) {
       goals.push(urgentGoal)
       reason = 'pickup'
-    } else if (wantItemFirst && nearItem) {
-      goals.push(nearItem)
-      reason = 'pickup'
-    } else if (huntFirst && dE >= 0 && dE <= engageCells) {
+    } else if (wantItemFirst && itemChoice) {
+      goals.push(itemChoice)
+      reason = itemReason
+    } else if (huntFirst && dHunt >= 0 && dHunt <= engageCells) {
       goals.push(huntFirst)
       reason = 'engage'
-    } else if (nearItem && dI >= 0 && dI <= o.pickupCells) {
-      goals.push(nearItem)
-      reason = 'pickup'
+    } else if (itemChoice && dI >= 0 && dI <= o.pickupCells) {
+      goals.push(itemChoice)
+      reason = itemReason
     } else if (huntFirst) {
       goals.push(huntFirst)
       reason = 'engage'
-    } else if (nearItem) {
-      goals.push(nearItem)
-      reason = 'pickup'
+    } else if (itemChoice) {
+      goals.push(itemChoice)
+      reason = itemReason
     } else {
       // 无敌人无道具：回基地（后期「回安全位」的规则形态；不站开阔地）。
       const v = vertexForCell(world, BASE_POS.col, BASE_POS.row)

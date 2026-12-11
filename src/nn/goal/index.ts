@@ -5,6 +5,7 @@
  *   · 目标类型枚举与接口 → `types.ts`
  *   · `GoalController` 本体 → `controller.ts`
  *   · 冰期编排（FREEZE 是阶段不是目标）→ `freeze.ts`
+ *   · 冰期执行器调度层（相位切分：冰期 near / 解冻后 score）→ `dispatch.ts`
  * 内部模块（grid/aim/pathing/motion/tuning）不对外暴露实现选择，只导出本文件列出的符号。
  */
 export {
@@ -33,3 +34,4 @@ export {
   type FreezePolicyOptions,
   type FreezeReason,
 } from './freeze'
+export { GoalDispatcher, type FreezeMode, type GoalDispatcherOptions } from './dispatch'

@@ -318,6 +318,8 @@ export class GoalController implements InputLike {
   private readonly avoidTankBody: boolean
   /** HUNT 停滞放弃拍数（0 = 关）：见 `types.GoalControllerOptions.stallAbandonTicks`。 */
   private readonly stallAbandonTicks: number
+  /** 沿火线推进（A/B，缺省关）：见 `types.GoalControllerOptions.fireAdvance`。 */
+  private readonly fireAdvance: boolean
   /** 停滞看门狗状态（帧 / 命中数 / 上次所在格）。 */
   private stallFrame = -1
   private stallHits = 0
@@ -503,6 +505,7 @@ export class GoalController implements InputLike {
     this.routeClear = opts.routeClear === true
     this.avoidTankBody = opts.avoidTankBody === true
     this.stallAbandonTicks = Math.max(0, opts.stallAbandonTicks ?? 0)
+    this.fireAdvance = opts.fireAdvance === true
   }
 
   // ------------------------------------------------------------------ 注入
@@ -2354,9 +2357,22 @@ export class GoalController implements InputLike {
     const ready = fireReady(this.world, player)
     if (goalType === GOAL_HUNT && !ready) return false
     if (player.dir === bestDir) {
-      this.moveDir = null
-      this.heldDir = null
-      this.heldTicks = 0
+      // 沿火线推进（`fireAdvance`，A/B 缺省关）：这一枪的朝向就是路径首步 ⇒ 边走边打，
+      // 不原地停车（用户 2026-12-12：开火时沿火线向下一个敌人/道具靠近）。
+      if (
+        this.fireAdvance &&
+        goalType === GOAL_HUNT &&
+        this.path.length > 0 &&
+        this.path[0] === bestDir &&
+        stepStatus(this.world, player, bestDir) === 'free' &&
+        !tankBlockingStep(this.world, player, bestDir)
+      ) {
+        this.setMove(bestDir)
+      } else {
+        this.moveDir = null
+        this.heldDir = null
+        this.heldTicks = 0
+      }
     } else {
       this.forceMove(bestDir)
     }

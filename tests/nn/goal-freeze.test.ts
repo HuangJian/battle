@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { CELL, POWERUP_DURATION_MS } from '../../src/constants'
+import { BASE_POS } from '../../src/constants'
 import type { World } from '../../src/game/World'
 import { GoalController } from '../../src/nn/goal-controller'
 import { matchKeyOf } from '../../src/nn/goal-set'
@@ -190,6 +191,54 @@ describe('GoalController：顺路拾取的生命周期', () => {
     expect(ctl.detourItem).toBe(pu.id)
     ctl.setGoals([huntToken(w, enemy.id)])
     expect(ctl.detourItem).toBeNull()
+  })
+})
+
+describe('planFreezeGoals：score 模式（A* 距离打分）', () => {
+  it('道具 A* 更近 ⇒ 先捡；敌人更近 ⇒ 先打', () => {
+    const w = makeWorld()
+    placeEnemy(w, 6, 4, 'basic', 'down')
+    const near = makePowerUp(6, 9, 'star')
+    w.powerUps.push(near)
+    const plan = planFreezeGoals(w, {
+      mode: 'score',
+      freezeItemBonusCells: 0,
+      specialItemBonusCells: 0,
+    })
+    expect(plan.goals[0]!.type).toBe(GOAL_PICKUP)
+
+    near.alive = false
+    const far = makePowerUp(0, 0, 'star')
+    w.powerUps.push(far)
+    const plan2 = planFreezeGoals(w, {
+      mode: 'score',
+      freezeItemBonusCells: 0,
+      specialItemBonusCells: 0,
+    })
+    expect(plan2.goals[0]!.type).toBe(GOAL_HUNT)
+  })
+
+  it('固定优先级选靶：最近邻 ±2 内优先「一发可杀」的低血敌车（满血 armor 4 发让位）', () => {
+    const w = makeWorld()
+    const armor = placeEnemy(w, 6, 6, 'armor', 'down')
+    armor.hp = 400
+    const weak = placeEnemy(w, 6, 5, 'basic', 'down')
+    weak.hp = 10
+    const plan = planFreezeGoals(w, { mode: 'near' })
+    expect(plan.goals[0]!.type).toBe(GOAL_HUNT)
+    expect(plan.goals[0]!.trackId).toBe(weak.id)
+  })
+
+  it('中/后期给基地威胁敌人折扣：普通敌人更近也先清威胁', () => {
+    const w = makeWorld()
+    // 基地威胁：基地列正上方、朝下（laneAhead = base）
+    const threat = placeEnemy(w, BASE_POS.col, 20, 'basic', 'down')
+    // 另一个普通敌人贴脸（A* 更近）
+    placeEnemy(w, 6, 8, 'basic', 'down')
+    w.freezeTimer = POWERUP_DURATION_MS * 0.5 // mid
+    const plan = planFreezeGoals(w, { mode: 'score', baseThreatBonusCells: 20 })
+    expect(plan.reason).toBe('base')
+    expect(plan.goals[0]!.trackId).toBe(threat.id)
   })
 })
 

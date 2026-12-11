@@ -17,6 +17,7 @@
  *   · `fiu`        `fi` + 到期紧急道具插队（`--urgency`，缺省 60 拍）；
  *   · `itemI`      `item` + 冻结道具优先 + 到期紧急；
  *   · `label`      人类自己的标签集（oracle 目标流；量「执行器天花板」）；
+ *   · `s2n` / `n2s` 冰期/解冻相位切分（`score`↔`near`，两段各用一套编排器）；
  *   · `idle`       原地不动（反事实）。
  *
  * 用法：
@@ -34,7 +35,7 @@ import { STAGES } from '../../src/config/stages'
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
 import { GOAL_HUNT, GoalController, type GoalTokenLike } from '../../src/nn/goal-controller'
-import { planFreezeGoals, type FreezePolicyOptions } from '../../src/nn/goal/freeze'
+import { GoalDispatcher, type FreezeMode, type FreezePolicyOptions } from '../../src/nn/goal'
 import { ReplayInput } from '../../src/replay/ReplayInput'
 import { parseReplayFile } from '../../src/replay/file'
 import { cloneWorld, restoreWorld } from '../../src/snapshot/WorldSerializer'
@@ -73,6 +74,8 @@ interface Args {
   quiet: boolean
   /** 到期紧急度（拍），只被带 `I` 后缀的臂使用。 */
   urgency: number
+  /** 冷却期沿火线顺路捡（默认关，A/B 用）。 */
+  cooldownDetour: boolean
   policy: FreezePolicyOptions
   controller: Record<string, unknown>
 }
@@ -102,6 +105,7 @@ function parseArgs(argv: string[]): Args {
     trace: argv.includes('--trace'),
     quiet: argv.includes('--quiet'),
     urgency: num(argv, '--urgency', 60),
+    cooldownDetour: argv.includes('--cooldown-detour'),
     policy: (() => {
       // 只在显式给了 flag 时覆盖 —— 否则用 `goal/freeze.ts` 的缺省工作点（`def` 臂 = 缺省）。
       const p: FreezePolicyOptions = {}
@@ -123,6 +127,8 @@ function parseArgs(argv: string[]): Args {
       fireStep: !argv.includes('--no-fire-step'),
       turnFire: argv.includes('--turn-fire'),
       avoidTankBody: argv.includes('--avoid-tank-body'),
+      // 沿火线推进（缺省开，2026-12-12 用户口径；`--no-fire-advance` 回旧臂）。
+      fireAdvance: !argv.includes('--no-fire-advance'),
       // HUNT 停滞放弃（缺省 120 拍，2026-12-11 A/B：击杀 440→452、命中 1,220→1,241、拾取 173→179）；
       // `--stall-abandon 0` 回旧臂。
       stallAbandonTicks: num(argv, '--stall-abandon', 120),
@@ -504,48 +510,19 @@ function runPost(
 // ------------------------------------------------------------------ dispatcher
 
 /**
- * 「计划变了才重注入」的调度器（defend1 的 dispatch(tail) 教训：中途换人会把进度扔掉）。
- * 目标被弹槽但还活着（unreachable/invalid）⇒ 记入 skip 集，下一次换下一个。
+ * 调度器（「计划变了才重注入」/ 弹槽 skip / 相位切分 / 顺路拾取）已收进
+ * `src/nn/goal/dispatch.ts::GoalDispatcher`；跑台只负责臂的模式覆盖（见 `ARM_MODES`）。
  */
-class Dispatcher {
-  private lastSig = ''
-  private lastPrimary: number | undefined
-  private skip = new Set<number>()
-  injects = 0
 
-  constructor(private opts: FreezePolicyOptions) {}
-
-  tick(ctl: GoalController, world: World): void {
-    // 冰期结束后继续用同一编排器（phase=late）：若这里早退，冻结被提前打断的臂会在剩余预算里
-    // 纯 HOLD，把「冰期短」直接算成拾取/击杀缺口（口径不公）。
-    const exhausted = ctl.activeIndex >= ctl.goalCount
-    if (exhausted && this.lastPrimary !== undefined) {
-      const t = world.allTanks.find((x) => x.id === this.lastPrimary)
-      if (t && t.alive) this.skip.add(this.lastPrimary)
-      else this.skip.delete(this.lastPrimary)
-    }
-    const plan = planFreezeGoals(world, { ...this.opts, skipEnemyIds: this.skip })
-    const changed = plan.signature !== this.lastSig
-    if (plan.goals.length === 0) {
-      this.lastSig = plan.signature
-      this.lastPrimary = undefined
-      return
-    }
-    if (changed || exhausted) {
-      ctl.setGoals(plan.goals)
-      this.injects += 1
-      this.lastSig = plan.signature
-      this.lastPrimary = plan.goals[0]?.trackId
-    }
-    // 顺路拾取（并行）：没有在进行的顺路任务时才挂新的；控制器捡到/道具消失后自动清空。
-    if (ctl.detourItem === null && plan.detour) {
-      const n = GRID - 1
-      ctl.setDetour(
-        { col: plan.detour.cell % n, row: Math.floor(plan.detour.cell / n) },
-        plan.detour.itemId,
-      )
-    }
-  }
+/**
+ * 臂的冰期/解冻模式：`[冰期, 解冻后]`。不在表里的臂沿用自身 `mode`（两端相同），
+ * 保持 2026-12-11 的旧读数不变。两个相位切分方向各一臂（`n2s` = 采用的工作点）。
+ */
+const ARM_MODES: Record<string, [FreezeMode, FreezeMode]> = {
+  def: ['near', 'near'],
+  scoreArm: ['score', 'score'],
+  s2n: ['score', 'near'],
+  n2s: ['near', 'score'],
 }
 
 // ------------------------------------------------------------------ main
@@ -679,9 +656,55 @@ function main(): void {
         midPickupNearCells?: number
         pickupCells?: number
         lateEngageCells?: number
+        densityToleranceCells?: number
+        baseThreatBonusCells?: number
+        specialItemBonusCells?: number
+        freezeItemBonusCells?: number
+        lateEnemyMaxCells?: number
+        lateItemBonusCells?: number
+        lineBonusCells?: number
+        enemyLenDiscountCells?: number
+        boomEliteMarginCells?: number
       }
     > = {
       def: {},
+      scoreArm: { mode: 'score' },
+      // 冰期/解冻双策略（见 `PHASE_MODES`）。
+      s2n: {},
+      n2s: {},
+      scoreNoFz: { freezeItemBonusCells: 0 },
+      scoreFz8: { freezeItemBonusCells: 8 },
+      scoreFz12: { freezeItemBonusCells: 12 },
+      scoreL3: { lateItemBonusCells: 3 },
+      scoreL5: { lateItemBonusCells: 5 },
+      // 后期交战硬闸（`lateEnemyMaxCells`）：晚期只打 N 格内的敌人，其余时间扫道具。
+      scoreLate4: { lateEnemyMaxCells: 4 },
+      scoreLate6: { lateEnemyMaxCells: 6 },
+      scoreLate6L3: { lateEnemyMaxCells: 6, lateItemBonusCells: 3 },
+      scoreLine2: { lineBonusCells: 2 },
+      scoreL3Line2: { lateItemBonusCells: 3, lineBonusCells: 2 },
+      scoreAgg8: { lateItemBonusCells: 8, baseThreatBonusCells: 14, lineBonusCells: 2 },
+      scoreAgg12: { lateItemBonusCells: 12, baseThreatBonusCells: 18, lineBonusCells: 2 },
+      scoreE2: { enemyLenDiscountCells: 2, lineBonusCells: 2 },
+      scoreE3: { enemyLenDiscountCells: 3, lineBonusCells: 2 },
+      scoreAgg8E2: {
+        lateItemBonusCells: 8,
+        baseThreatBonusCells: 14,
+        lineBonusCells: 2,
+        enemyLenDiscountCells: 2,
+      },
+      scorePure: {
+        densityToleranceCells: 0,
+        lineBonusCells: 0,
+        enemyLenDiscountCells: 0,
+        freezeItemBonusCells: 0,
+        specialItemBonusCells: 0,
+        baseThreatBonusCells: 0,
+        lateItemBonusCells: 0,
+      },
+      scoreNoBase: { baseThreatBonusCells: 0 },
+      scoreTol0: { densityToleranceCells: 0 },
+      scoreNoSpecial: { specialItemBonusCells: 0 },
       // 历史臂：显式钉住当轮配置，缺省改值后仍能复现旧读数。
       freeze: { mode: 'combat', lateEngageCells: 8, pickupCells: 10 },
       underfoot: { mode: 'underfoot', lateEngageCells: 8, pickupCells: 10 },
@@ -788,7 +811,20 @@ function main(): void {
       if (!args.arms.has(arm)) continue
       const w = worldFromSnap(win.snap, win.stage)
       const ctl = new GoalController(w, args.controller as never)
-      const disp = new Dispatcher({ ...args.policy, ...ARM_POLICY[arm]! })
+      const pol: FreezePolicyOptions = { ...args.policy, ...ARM_POLICY[arm]! }
+      // `score*` 臂一律跑 score 编排器：早期只有 `scoreArm` 写了 `mode`，其余臂静默跑了缺省
+      // 固定优先级（2026-12-12 发现：scoreL3/scoreL5/scoreAgg8 的读数与 def 逐字节相同）。
+      if (arm.startsWith('score') && pol.mode === undefined) pol.mode = 'score'
+      // 相位切分：表里的臂显式给两端；其余臂两端同模式（保持旧读数）。
+      const modes = ARM_MODES[arm]
+      const freezeMode: FreezeMode = modes ? modes[0] : (pol.mode ?? 'near')
+      const thawMode: FreezeMode = modes ? modes[1] : freezeMode
+      const disp = new GoalDispatcher({
+        policy: pol,
+        freezeMode,
+        thawMode,
+        cooldownDetour: args.cooldownDetour,
+      })
       const sim = new Simulation(w, ctl)
       const res = runArm(
         w,

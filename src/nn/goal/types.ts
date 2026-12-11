@@ -318,6 +318,12 @@ export interface GoalControllerOptions {
    */
   avoidTankBody?: boolean
   /**
+   * 沿火线推进（A/B，缺省 false）：HUNT 开火且朝向已对准时，若路径首步就是这一枪的方向，
+   * 边走边打（不原地停车）。用户 2026-12-12：开火打击目标时沿火线向下一个敌人/道具靠近，
+   * 争取冰期收益最大化。
+   */
+  fireAdvance?: boolean
+  /**
    * 进度看门狗（拍，A/B，缺省 0 = 关）：HUNT/ATTACK 连续这么多拍既无命中、又没换格
    * ⇒ 判 unreachable 弹槽（`stats.unreachable` 同时计数）。用于「目标可走但打不到」的
    * 冰期顶车死锁；只在调用方显式开启时生效。
