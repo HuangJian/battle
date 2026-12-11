@@ -16283,3 +16283,121 @@ laneStep：85 次触发、受击 **+8.3%**（比带 bug 的 −1.8% 更差）⇒
 `fireStepToward`/`fire-route` 之前的版本，禁止与本表相减。
 **门禁**：`bun run check` 2,954 pass / 0 fail。
 **证据**：`tmp/pg-pt-{nohf,lw,sf,hfo}` · `tmp/pg-r13-final`；plan §3.1。
+## §2026-12-11-cover-stop-noise — 掩体模型落地；LOS「看不见」在站定拍上不可达（缺省关）
+
+**用户口径**（2026-12-11）：「按风险 R13 建掩体/可见性模型，让『停在敌人看不见的位置』成为
+可用动作，并重跑 plan §3.1 五臂。」
+
+**模型**：`threat.ts` 新增 `footprintCells` / `enemySeesCell(e, cell)` / `anyEnemySeesCell(cell)` ——
+2×2 足迹逐格 Bresenham LOS，砖/钢/基地遮挡（与 `enemySeesPlayer` 同一实现，口径从「中心点」
+升到「足迹任一角」）。**动作**：`GoalController.coverStop`（`--cover-stop`，缺省关）—— 交火站定
+要触发时，若足迹压在任一敌方枪口射线上，先走 1–2 步到「不在任何枪口射线上、落点无弹、不增加
+目标距离」（`COVER_MAX_STEPS=2`）的邻格；LOS 掩体作为同分优先项（+1000 分），找不到就照原样站定。
+
+**读数 ①（逐拍探针，550 pickup）**：「在火线上且被看见」27,336 拍；一步内有 LOS 掩体 383 拍
+（1.4%）、两步内 2,047 拍（7.5%）。只看**真要站定**的拍（正前敌 ≤5 格 + 射线可打 + 冷却中）：
+一步内 **0 拍**、两步内全语料 **5 拍** ⇒ LOS 定义的「停在看不见的位置」在语料里**不可达**
+（站定要求正前通视 ⇒ 附近处处被看见）。改用引擎口径（炮口射线）后动作才可用：6,054 个
+「不在任何射线」的邻格机会。
+
+**A/B（同版本 · 550 pickup · 4× 预算）**：
+
+| 臂 | 完成 | 拍 | 命中 | 击杀 | 受击 | cover 步 |
+|---|---:|---:|---:|---:|---:|---:|
+| 缺省 | 545 | 52,218 | 255 | 85 | 2,306 | 0 |
+| `--cover-stop` | 545 | 51,836 | 255 | 84 | 2,320 | 36 |
+
+**判决**：36 步、−382 拍（−0.7%）、命中不变、受击 **+14（+0.6%）**、击杀 −1 ⇒ **噪声级，收益方向
+不成立**，缺省关。理由：站定拍上的掩体只能靠**提前选路**（路线层）拿到；「站定前挪一步」要么
+没用（LOS 不可达），要么只是挪出 1 格宽火线（≈ `§2026-12-11-lane-step-rejected` 的 B 臂 −1.8%）。
+
+**补充臂（用时间换命中的最强档）**：`--hf-open --cover-stop` 969 步、68,484 拍、341 命中 /
+104 击杀 / **受击 4,908**（对比纯 `--hf-open` 345 / 103 / 5,208）⇒ 掩体把「多站」的代价压了
+5.8%，但命中 −4、完成 536→534，仍远离缺省的 2,306 ⇒ 交换率不成立。
+
+**保留**：`coverStop` 开关 + `stats.coverSteps`、`enemySeesCell` / `anyEnemySeesCell`、
+`COVER_MAX_STEPS`、`--cover-stop`（tools：`pickup-gap` / `scenario-run`）。R13 的剩余出口 =
+**路线层**（A* 提前选墙后格），届时仍须重跑 §3.1 五臂。
+
+**顺带修正**：plan §3.1 原表数字与所引目录不符（`tmp/pg-r13-final` 实为 52,218 拍 / 255 命中 /
+2,306 受击），本轮按目录重算并加注；缺省臂 exec 行与 `tmp/pg-r13-final` **0 差异**（R13 改动
+默认关，行为逐字节不变）。
+
+**门禁**：typecheck 绿 · `bun run check` **2,957 pass / 0 fail**（9 skip，2,966 tests / 313 files）。
+**证据**：`tmp/cover-r13c/{nohf,def,sf,lw,hfo,cover}` · `tmp/cover-probe.ts` / `tmp/cover-probe2.ts` ·
+`tmp/arm-sum.ts` · `tests/nn/goal-cover-stop.test.ts`。
+## §2026-12-11-cover-route-rejected — 路线层掩体：折扣把路线拖进墙边，受击 +12%（缺省关）
+
+**用户口径**（2026-12-11）：「在路线层做掩体：A* 对『敌人看不见的格』给折扣（冷却中更重），
+再重跑 plan §3.1 五臂。」
+
+**实现**：`threat.ts` 新增 `buildCoverBonus(world, cooling, ready)` —— 2×2 足迹对**任何**敌车
+都无 LOS 的格记折扣（缺省 0.45 冷却中 / 0.2 就绪，就绪折扣在 controller 里取一半）；
+`pathfind` 新增 `coverCosts`（步代价 `-cover`）与 `heuristicScale`（折扣图让步代价 < 1，
+Manhattan 启发式会高估剩余代价 ⇒ 调用方按 `1 − max(折扣)` 缩 h，否则 A* 会错过多走两格
+但全程掩体的路线）；`chooseAim` 新增 `cover` 参数、候选评分加 `COVER_ROUTE_SCORE_K × 路径掩体总和`
+（否则 `path.length` 会把 A* 的偏好抹掉）。开关：`GoalController.coverRoute` / `--cover-route`；
+剂量 `--cover-bonus N`（冷却中折扣，就绪折扣 = N/2）。
+
+**A/B（同版本 · 550 pickup · 4×）**：
+
+| 臂 | 完成 | 拍 | 命中 | 击杀 | 瞄枪 | 受击 |
+|---|---:|---:|---:|---:|---:|---:|
+| 缺省 | 545 | 52,217 | 255 | 85 | 231 | 2,306 |
+| `--cover-route`（0.45） | 545 | 52,246 | 251 | 83 | 230 | **2,592（+12.4%）** |
+| `--cover-route --cover-bonus 0.1` | 545 | 52,449 | 255 | 84 | 234 | **2,592** |
+| `--cover-route --cover-bonus 0.2` | 545 | 52,446 | 255 | 84 | 234 | **2,592** |
+| `--cover-route --cover-bonus 0.3` | 545 | 52,392 | 253 | 83 | 231 | **2,592** |
+| `--cover-route --cover-bonus 0.6` | 545 | 52,967 | 249 | 82 | 229 | 2,492（+8.1%） |
+| `--cover-route --cover-stop` | 545 | 52,347 | 251 | 82 | 230 | 2,506（+8.7%） |
+
+**判决**：0.1/0.2/0.3 读数完全相同（路线选择是离散开关）→ 掩体路线一旦生效就 **+12.4% 受击**，
+加剂量只把命中/时间再赔进去；与 `--cover-stop` 叠加也救不回来 ⇒ **路线层掩体不成立**，缺省关。
+**理由**：「敌人看不见」只是**当前**位置的真值 —— 敌人会转向、会移动；折扣把路线拉向墙边/死角，
+在那里的机动余地与出路都更差，挨打的不是视线，是**时间和位置**。与 `§2026-12-11-cover-stop-noise`
+合起来：R13 的「停在安全处」不是掩体模型能兑现的，真正兑现它的是「少停、少走火线」。
+
+**顺带修**：`pathing.pathBonus` 的索引步长用 `N=25`，而成本图按 `GRID=26` 铺（`row*26+col`）——
+读的是错位的格；改成 `GRID` 后缺省臂 550 场景里只有 1 局变（`pickup-g6-t2974-3_1_260_0`
+71→70 拍，指标不变）。保留修复（数组契约与 `chooseAim` 的尺寸校验同口径）。
+
+**保留**：`coverRoute` / `coverRouteBonus` 开关、`buildCoverBonus`、`PathConstraints.coverCosts` /
+`heuristicScale`、`--cover-route` / `--cover-bonus`（供其它关卡/体型复用）。所有掩体开关缺省关。
+
+**门禁**：typecheck 绿 · `bun run check` 绿 · `bun run build` 绿（见 memory 同日条目）。
+**证据**：`tmp/cover-r13d/{def,croute,cr0.1,cr0.2,cr0.3,cr0.6,crcs}` · `tests/nn/goal-pathing-threat.test.ts`
+（掩体折扣必须真的绕路）· `tests/nn/goal-cover-stop.test.ts`（`buildCoverBonus` 剂量表）。
+## §2026-12-11-heuristic-admissibility-audit — heat 不进 A*，威胁是加罚；开火折扣的「h 高估」是特性不是缺陷
+
+**用户口径**（2026-12-11）：「检查 heat 图/威胁图在 A* 里是否也有同样的启发式高估问题。」
+（起源：修 `--cover-route` 时发现折扣图让步代价 < 1，Manhattan 启发式高估剩余代价 ⇒ A* 不再
+最优，会错过多走两格但全程掩体的路线。）
+
+**结论一：heat 图不在 A* 里**。`goalHeatmap` 只被 `src/nn/goal-executor.ts` 用于**目标格**
+选择（`selectGoal` / top-K 可达性扫描），从不进 `findPath` 的代价函数 ⇒ 不存在高估；若将来把它
+接成 `bonusCosts` 才会继承这个折扣问题。
+
+**结论二：威胁图没有高估，且结构上不可能有**。`buildThreatCosts` 只产出 **≥0 的加罚**
+（`THREAT_BULLET_PENALTY=3`、火线罚 0 起的衰减），`pathfind` 里是 `1 + threat[..] - bonus[..]`；
+加罚只会抬高边代价，Manhattan 仍 ≤ 真实剩余代价（可采纳）。God 侧 `buildCarveCosts` /
+`buildDigCosts` 同为正罚（0 / baseColumnCost / 1e9）。`tests/nn/goal-pathing-threat.test.ts` 里
+「直路整条 +50 ⇒ 绕行」就是这条性质的正向证据：h 不变（=1）也照样绕。
+
+**结论三：开火折扣（`bonusCosts`）确有同样的高估，但把它「修好」更差**。三臂实测（550 pickup/4×）：
+
+| 臂 | 拍 | 命中 | 击杀 | 受击 |
+|---|---:|---:|---:|---:|
+| 缺省（折扣只当 tie-break，h=1） | 52,217 | 255 | 85 | **2,306** |
+| `--no-fire-route`（无折扣图） | 51,046 | 239 | 76 | 2,492（+8.1%） |
+| 折扣图 + 可采纳 h（h×0.5） | 51,700 | 253 | 84 | 2,506（+8.7%） |
+
+⇒ 开火路线的净收益来自它**只翻等长路的平局**：真让 A* 为「顺路打一炮」多走两格，赔的伤害
+（+8.7%）大于赚的命中（253 vs 255 仍不及缺省）。因此**不**给 `bonusCosts` 加 h 缩放，
+`heuristicScale` 只在 `coverCosts` 在场时生效（`§2026-12-11-cover-route-rejected`）。
+
+**代价**：缺省执行器的 A* 对开火折扣不是最优路径 —— 这是**实测选出来的工作点**，写在
+`pathing.chooseAim` 的注释里；谁要动它，先跑上面三臂（含 `--no-fire-route`）再说。
+
+**验证**：临时把 `heuristicScale` 推广到 `bonusCosts` 后跑出的读数见上；改回后 `def` 臂
+550 行 `exec` 与 `tmp/cover-r13d/def` **逐字节相同**。门禁：`bun run check` / `bun run build` 绿。
+**证据**：`tmp/cover-r13e/{def,def2,nofr}` · `tmp/cover-r13d/def`。
