@@ -16440,6 +16440,10 @@ Manhattan 启发式会高估剩余代价 ⇒ 调用方按 `1 − max(折扣)` �
 **两条语义修正**：① `huntAnyTarget` 在 `kill` 场景**自动关**（场上另有他车时「见谁打谁」浪费冷却/带偏：91.8% → 93.6%；而终局多目标清场仍靠它：n02 93.3 vs 73.3、n03 83.5 vs 75.3）。② `huntRelaxMatch` 收紧为「**只在携带 `trackId` 的任务目标集内**退化」（`GoalTokenLike` 新增 `trackId`，`entityGoal` 写入）——单目标场景不再抓错人；终局收益不变。
 **读数**：执行器 **93.6%** vs 人类 **99.6%**；但 **≤1× 仅 45.3%**（耗时中位 1.02、尾部慢）；受击 42,690 vs 15,600（~2.7×）；失败 = `timeout_slow` 39 · `tank_blocked` 18 · `oscillation` 13 · `frozen` 2。⇒ 中盘「限时击杀」比残局更难，卡死/振荡是主要失败形态（与终局的「基地被拆」不同）。证据 `tmp/scenarios-hunt1-x121`、`tmp/hg1-kill3{,-old}`。
 
+**hunt1 深挖（同日五轮）**：代表片段 `hunt1-g111-t1505`（b60）逐拍定位到**双重死锁**——玩家被目标 #191 贴身挡住时：① 挡路分支「顶住打」朝当前朝向（右）空放（240 拍 5 枪 0 中）；② `waitForBetterFace`（站位 2 格内、face 1>0）每拍成立，但站位被目标车身堵死 ⇒ 永远不开火（`blockedShots=0` 的静默返回）。人类在原地向上点射 2 发即击杀。
+**两个开关 A/B（均缺省关）**：`blockAim`（挡路敌车有射击解时不盲射、原地待命）、`faceWaitBreak`（`FACE_WAIT_BREAK_TICKS=10` 拍无位移就不再等更好面、就地开火）。g111 单场景：两 flag 同开 61 拍清场；但**全语料净中性**（93.6%→93.3%）——`tank_blocked` 18→1 的同时 `oscillation` 13→21、`timeout_slow` +9。
+**结论**：hunt1 失败面已很薄（73/1143）；主要缺口是 **≤1× 仅 45.3%（慢）** 与 **受击 ~2.7×**，不是完成率。要再进一步需「限时击杀效率」（选路/交火节奏），而非继续修边缘卡死。
+
 **残余差距**：① 受击仍 ~3×（移动暴露；多个便宜旋钮全被实测否决，需要「暴露感知选位/选路」级改动）；② n03 还有 11 例基地被拆（追猎耗时/绕路把基地让给残敌）；③ 个别「被落地敌车顶死」片段（g79）；④ 中盘 hunt1 的限时击杀（45.3% ≤1×）与卡死/振荡。
 
 **门禁**：typecheck 绿；`bun run check` 除两个既有 `sh` 环境用例外全绿（2958 pass）；`tests/nn/goal-controller.test.ts` 更新（真失配桶改钉 `huntRelaxMatch:false` 旧臂，新增宽松匹配用例）。**证据**：`tmp/hunt-gap-r3`（基线）· `tmp/hg-any-relax`（缺省新臂）· `tmp/hunt-tr-{g35,g23,g61,g55,g79,g110}` · 探针 `tmp/probe-hunt-stall.ts`、`tmp/engage-geometry.ts`。

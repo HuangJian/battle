@@ -109,6 +109,10 @@ interface Args {
   turnFireHunt: boolean
   /** HUNT 平行伴行（A/B，缺省关）。 */
   escort: boolean
+  /** 挡路敌车有射击解时不盲目顶射（A/B，缺省关）。 */
+  blockAim: boolean
+  /** 「等更好面」无进展上限（A/B，缺省关）。 */
+  faceWaitBreak: boolean
   /** 执行器目标排序（A/B，缺省 = 建目录的槽序）：nearest = 开局离玩家最近优先；hp = 残血优先；base = 离基地最近优先。 */
   orderNearest: boolean
   orderHp: boolean
@@ -214,6 +218,8 @@ function parseArgs(argv: string[]): Args {
     safeStance: argv.includes('--safe-stance'),
     turnFireHunt: argv.includes('--turn-fire-hunt'),
     escort: argv.includes('--escort'),
+    blockAim: argv.includes('--block-aim'),
+    faceWaitBreak: argv.includes('--face-wait-break'),
     orderNearest: argv.includes('--order-nearest'),
     orderHp: argv.includes('--order-hp'),
     orderBase: argv.includes('--order-base'),
@@ -624,6 +630,8 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     huntSafeStance: args.safeStance,
     turnFireHunt: args.turnFireHunt,
     huntEscort: args.escort,
+    blockAim: args.blockAim,
+    faceWaitBreak: args.faceWaitBreak,
   })
   ctl.setGoals(goals)
   const simE = new Simulation(wE, ctl)
@@ -1018,6 +1026,8 @@ async function parentMain(): Promise<void> {
     if (args.safeStance) cmd.push('--safe-stance')
     if (args.turnFireHunt) cmd.push('--turn-fire-hunt')
     if (args.escort) cmd.push('--escort')
+    if (args.blockAim) cmd.push('--block-aim')
+    if (args.faceWaitBreak) cmd.push('--face-wait-break')
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')

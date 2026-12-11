@@ -49,6 +49,13 @@ export const STANCE_REFRESH_TICKS = 10
 /** 站位面门调优：只有「正面→背/侧」或站位距离 ≤ 此值时，才为更好的命中面等待。 */
 export const STANCE_HOLD_NEAR = 2
 
+/**
+ * 「等更好命中面」的无进展上限（A/B，见 `GoalControllerOptions.faceWaitBreak`）：
+ * 连续这么多拍既没移动也没轮到开火 ⇒ 不再等站位，就地打当前解。
+ * 防的是「站位 2 格内但路径被目标车身堵死」的死锁（hunt1-g111：240 拍 0 枪）。
+ */
+export const FACE_WAIT_BREAK_TICKS = 10
+
 /** A1：中心格漂移容差（格）。超过就不认为是同一个目标。 */
 export const A1_DRIFT_MAX = 2
 /** A1：漂移窗口的时间放宽率（拍/格）：敌人最快 ~1.5px/拍 ⇒ 1 格 ≈ 11 拍，取 8 有余量。 */

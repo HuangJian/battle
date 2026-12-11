@@ -48,6 +48,7 @@ import {
   AIM_PREDICT_MAX_TICKS,
   BLIND_MIN_PROB,
   CROSS_WAIT_MAX_TICKS,
+  FACE_WAIT_BREAK_TICKS,
   FROZEN_SAFE_PX,
   HOLD_FIRE_MAX_TICKS,
   HOLD_FIRE_MIN_PATH_CELLS,
@@ -92,6 +93,7 @@ import {
 import {
   enemyFacing,
   fireReady,
+  hasShotSolution,
   hitFaceScore,
   interceptTickAt,
   pickStance,
@@ -155,6 +157,14 @@ export class GoalController implements InputLike {
   private readonly turnFireHunt: boolean
   /** HUNT 平行伴行（A/B，缺省关）：见 `types.GoalControllerOptions.huntEscort`。 */
   private readonly huntEscort: boolean
+  /** 挡路敌车有射击解时不盲目顶射（A/B，缺省关）：见 `types.GoalControllerOptions.blockAim`。 */
+  private readonly blockAim: boolean
+  /** 「等更好面」无进展上限（A/B，缺省关）：见 `types.GoalControllerOptions.faceWaitBreak`。 */
+  private readonly faceWaitBreak: boolean
+  /** 无进展等待计数（faceWaitBreak 用）。 */
+  private faceWaitRun = 0
+  private faceWaitX = 0
+  private faceWaitY = 0
   /** 最近一发是否为提前量射击（`lead.ts` 概率模型放行的）；命中后计入 `stats.leadHits`。 */
   leadPending = false
   private readonly dodge: boolean
@@ -333,6 +343,8 @@ export class GoalController implements InputLike {
     this.huntSafeStance = opts.huntSafeStance === true
     this.turnFireHunt = opts.turnFireHunt === true
     this.huntEscort = opts.huntEscort === true
+    this.blockAim = opts.blockAim === true
+    this.faceWaitBreak = opts.faceWaitBreak === true
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -1767,6 +1779,14 @@ export class GoalController implements InputLike {
       // 空间目标与攻击目标都**顶住打**：实测「绕行」在 550 个 pickup 场景里掉 1.5pp
       // （99.1%→97.6%，振荡 0→6）—— 绕行改变格位、触发重规划，得不偿失。
       // g67 类「350HP 装甲车打不完预算」是代价问题，不是走位问题。
+      //
+      // A/B（`blockAim`，缺省关）：挡路的是**已落地敌车且存在射击解**时不开火——
+      // 盲射当前朝向会空放（hunt1-g111：正确解在上方，执行器朝右连射 5 枪零命中、
+      // 240 拍原地卡死）。原地待命，交给 `tryDirectFire` 按冷却/站位正确开火。
+      if (this.blockAim && hasShotSolution(this.world, player, blocker)) {
+        this.setMove(null)
+        return
+      }
       if (!baseInLine(world, player, dir)) this.firing = true
     }
 
@@ -1938,7 +1958,26 @@ export class GoalController implements InputLike {
       // 整段预算都在走位、一枪不发；站位远时先打当前面，走到位再补背/侧击。
       const waitForBetterFace =
         stanceDist > 0 && stanceDist <= STANCE_HOLD_NEAR && this.stanceFace > bestScore
-      if (waitForBetterFace) return false
+      if (waitForBetterFace) {
+        // 「等更好面」死锁防护（A/B）：站位明明在脚边却到不了（被目标车身堵死）时，
+        // 连续 FACE_WAIT_BREAK_TICKS 拍无位移就不再等，就地打当前解。
+        if (this.faceWaitBreak) {
+          const movedPx = Math.abs(player.x - this.faceWaitX) + Math.abs(player.y - this.faceWaitY)
+          if (movedPx >= 1) this.faceWaitRun = 0
+          this.faceWaitX = player.x
+          this.faceWaitY = player.y
+          if (this.faceWaitRun < FACE_WAIT_BREAK_TICKS) {
+            this.faceWaitRun += 1
+            return false
+          }
+          this.stats.stepHolds += 1
+          // 落下去开火（不再 return）。
+        } else {
+          return false
+        }
+      } else {
+        this.faceWaitRun = 0
+      }
     }
 
     const ready = fireReady(this.world, player)

@@ -23,6 +23,7 @@ import {
 import { tankCell } from './grid'
 import { leadProbability } from './lead'
 import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
+import { baseInLine } from './grid'
 
 /** HUNT 站位「被敌方枪口射线覆盖」的罚分（A/B，见 `huntSafeStance`）。 */
 export const STANCE_THREAT_PENALTY = 30
@@ -331,4 +332,23 @@ export function stanceScore(
 /** 供 controller 遍历四向拦截解时复用（顺序固定 up/down/left/right）。 */
 export function aimDirs(): readonly Direction[] {
   return AIM_DIRS
+}
+
+/**
+ * 是否存在任一朝向的直接射击解（当面必中或提前量皆可）。
+ * 用于「被敌车贴身挡住」时判断：有解 ⇒ 不该盲目顶射当前朝向（hunt1-g111：
+ * 正确解在上方，执行器却一直朝右空放 5 枪），应原地待命交给 `tryDirectFire`。
+ */
+export function hasShotSolution(world: World, player: Tank, target: Tank): boolean {
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  for (const dir of AIM_DIRS) {
+    if (baseInLine(world, player, dir)) continue
+    if (
+      interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, true) >= 0 ||
+      interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, false) >= 0
+    )
+      return true
+  }
+  return false
 }

@@ -210,6 +210,18 @@ export interface GoalControllerOptions {
    */
   huntEscort?: boolean
   /**
+   * 「挡路敌车」有射击解时**不盲目顶射**（A/B 臂，缺省 false）：贴脸被目标挡住时，
+   * 盲开当前朝向会空放（hunt1-g111：解在上方却连射 5 枪向右、240 拍零命中）。
+   * 关掉时保持 pickup 验证过的「顶着打」（绕行/等冷却在 550 场景里掉完成率）。
+   */
+  blockAim?: boolean
+  /**
+   * 「等更好命中面」无进展上限（A/B 臂，缺省 false）：连续 `FACE_WAIT_BREAK_TICKS`
+   * 拍没移动时不再等站位、就地开火——防「站位在脚边但被目标车身堵死」的永久等待
+   * （hunt1-g111：240 拍零开枪）。
+   */
+  faceWaitBreak?: boolean
+  /**
    * HUNT 也允许「转向开火」（A/B 臂，缺省 false）：伴行/接近途中侧向火线出现好机会就转头打一枪，
    * 对应人类追杀连招的「错身侧击」那一步（原为空间目标专属）。
    */
