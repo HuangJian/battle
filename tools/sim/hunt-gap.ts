@@ -288,6 +288,9 @@ interface HuntMetrics {
   hitsTaken: number
   damageTaken: number
   damageEvents: number
+  /** 移动中（|v|>0.5px/拍）受到的 damage；其余为站立时受击。 */
+  dmgMoving: number
+  dmgStill: number
   aliveTicks: number
   pathCells: number
   stuckTicks: number
@@ -317,6 +320,8 @@ function emptyHunt(): HuntMetrics {
     hitsTaken: 0,
     damageTaken: 0,
     damageEvents: 0,
+    dmgMoving: 0,
+    dmgStill: 0,
     aliveTicks: 0,
     pathCells: 0,
     stuckTicks: 0,
@@ -383,6 +388,9 @@ function runArmHunt(
       else if (ev.type === 'player_damage') {
         m.damageTaken += ev.damage
         m.damageEvents += 1
+        const pv = world.player ? Math.hypot(world.player.vx, world.player.vy) : 0
+        if (pv > 0.5) m.dmgMoving += ev.damage
+        else m.dmgStill += ev.damage
       } else if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
         m.fired += 1
         firedNow = true
