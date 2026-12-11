@@ -21,6 +21,7 @@ import type { Cell } from '../../utils/grid-search'
 import type { Tank } from '../../types'
 import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from './tuning'
 import type { World } from '../../game/World'
+import { laneAhead } from './seal'
 
 /** 已飞敌弹的时间对齐窗口（拍）—— A* 每格成本用。 */
 export const THREAT_WINDOW_TICKS = 8
@@ -370,15 +371,28 @@ export function enemyLaneCovers(
 ): boolean {
   const v = DIR_VECTORS[e.dir]
   const m = muzzleOfTank(e)
-  for (let step = 1; step <= maxCells; step++) {
+  for (let step = 0; step <= maxCells; step++) {
     const fx = m.x + v.dx * step * CELL
     const fy = m.y + v.dy * step * CELL
     if (fx < 0 || fx >= GRID * CELL || fy < 0 || fy >= GRID * CELL) break
-    const col = Math.floor(fx / CELL)
-    const row = Math.floor(fy / CELL)
-    const terrain = world.tileMap.get(col, row)
-    if (terrain === 'brick' || terrain === 'steel' || terrain === 'base') break
-    if (col === cell.col && row === cell.row) return true
+    // 弹丸是 4px 宽、常跨格边界：只查 floor(fx/CELL) 会漏掉相邻格的砖/钢
+    // （与 `aim.interceptTickAt` 的修复同口径）。这里按矩形覆盖的所有格判定。
+    const c0 = Math.floor((fx - 2) / CELL)
+    const c1 = Math.floor((fx + 1.999) / CELL)
+    const r0 = Math.floor((fy - 2) / CELL)
+    const r1 = Math.floor((fy + 1.999) / CELL)
+    let blocked = false
+    let hit = false
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (rr < 0 || rr >= GRID || cc < 0 || cc >= GRID) return false
+        const terrain = world.tileMap.get(cc, rr)
+        if (terrain === 'brick' || terrain === 'steel' || terrain === 'base') blocked = true
+        if (cc === cell.col && rr === cell.row) hit = true
+      }
+    }
+    if (blocked) break
+    if (hit) return true
   }
   return false
 }
@@ -583,6 +597,41 @@ function axisBlocked(
  * `cell` 是否处在某个敌人的当前炮口射线内（未开的枪）——「别贴着别人枪口走」。
  * 只认**正前方**射线（敌人想打就得先转向，转向要时间），逐格检查直到被墙挡。
  */
+/**
+ * 炮口车道门（2026-12-11）：某个**即将开火**的敌车，其炮口射线会不会穿过候选落点的 2×2 足迹。
+ *
+ * 与 `threatAt` 的区别：`threatAt` 只看**已经在飞**的弹；这里看的是「弹还没出生、敌人马上要开火」。
+ * 逐弹归因（`DECISIONS §2026-12-11-aimed1-breakdown`）显示 exec 的 aimed=1 受击 74% 发生在移动中、
+ * 19% 是进线 1–5 拍就中弹，射手 80% 的目标是 `attackBase` —— 即玩家在选路时踩进了即将开火的车道。
+ *
+ * `readyTicks` = 离下一次开火 ≤ 该拍数才算「即将」；`maxCells` = 炮口射线最多扫几格（中途砖/钢挡住即止）。
+ */
+export function imminentMuzzleLane(
+  world: World,
+  cell: Cell,
+  readyTicks = 8,
+  maxCells = THREAT_LANE_MAX_CELLS,
+  allowBaseLane = false,
+): boolean {
+  const foot = footprintCells(cell)
+  const nowMs = world.frame * TICK_MS
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const left = e.aiState?.fireTimer ?? e.nextFireInterval ?? 0
+    const leftMs = e.aiState?.fireTimer !== undefined ? left : left - (nowMs - (e.lastFire ?? -1e9))
+    if (leftMs > readyTicks * TICK_MS) continue
+    // 用户口径（2026-12-11）：别用「环墙剩几格」这种全局代理量，要看**这辆车**的炮口
+    // 是否真的能打到基地、中间还有没有砖。若这条弹道已经裸奔（laneAhead === 'base'），
+    // 车身挡在这条线上是有价值的（人类会这么做），就不要把这个车道当危险格躲开。
+    if (allowBaseLane && laneAhead(world, e) === 'base') continue
+    for (let k = 0; k < foot.length; k++) {
+      if (enemyLaneCovers(world, e, foot[k]!, maxCells)) return true
+    }
+  }
+  return false
+}
+
 export function inEnemyLane(world: World, cell: Cell, maxCells = THREAT_LANE_MAX_CELLS): boolean {
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {

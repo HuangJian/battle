@@ -306,6 +306,30 @@ export interface GoalControllerOptions {
    * （`tmp/zero-hit-trace.ts` g17-991：68 拍 0 开枪、基地被拆）。
    */
   stanceHold?: number
+  /**
+   * 被敌车顶住且**四向都打不到它**时侧移绕开（缺省开，`false` 回退旧行为）。
+   * 依据：g68-t3852 旧行为 900 拍 19 发全打钢墙、命中 0、位置不动。
+   */
+  unblockStep?: boolean
+  /**
+   * 「等它进线」（缺省 false）：HUNT 此刻无射击解、但敌人再走几拍就会横穿**已有射击解**的
+   * 那条射线时，站住等它进线再打（复用 SHOOT 的 `crossWait` 判据），而不是推进贴身。
+   */
+  huntWait?: boolean
+  /**
+   * 炮口车道门（缺省 false）：候选落点若被「`fireTimer` 快到时」的敌车炮口射线覆盖，则不进。
+   * 与 `threatStep`（只看在飞弹）互补：这一条治「弹还没出生就踩进车道」。
+   */
+  muzzleGate?: boolean
+  /** 炮口车道门的开火窗口（拍，缺省 8）。 */
+  muzzleGateTicks?: number
+  /** 仅在环墙剩余 ≥N 格时启用炮口门（缺省 0 = 不限；用来避免削弱基地防守）。 */
+  muzzleGateMinRing?: number
+  /**
+   * 按**车道本身**判定是否允许挡弹（比 `muzzleGateMinRing` 更准）：某敌车炮口弹道已经裸奔直通基地
+   *（`laneAhead === 'base'`）时，不把它的车道当危险格 —— 让车身继续挡在那里。
+   */
+  muzzleGateAllowBaseLane?: boolean
   /** 站位滞后只在「离目标 ≤N 格」时生效（缺省 0 = 不限）。 */
   stanceHoldRange?: number
   /** 封路的「贴脸」门（缺省 0）：敌车离基地 ≤ 该格数才封路（只在真要进门时拿车身去换）。 */

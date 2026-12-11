@@ -4,7 +4,7 @@
  * 全部是纯函数（只读 `world.tileMap` / `world.frame` 与坦克矩形），不做决策、不改状态；
  * 「该不该开火」「站定还是接近」仍由 controller 裁决。
  */
-import { CELL, TICK_MS } from '../../constants'
+import { BULLET, CELL, TICK_MS } from '../../constants'
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
@@ -101,13 +101,29 @@ export function interceptTickAt(
     const ey = ey0 + evy * t
     if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
     if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
-    const col = Math.floor(x / CELL)
-    const row = Math.floor(y / CELL)
-    const tile = world.tileMap.grid[row]![col]!
-    if (tile === 'brick') {
-      const at = clearAt(col, row)
-      if (at < 0 || t < at) return -1
-    } else if (tile === 'steel' || tile === 'water' || tile === 'base') return -1
+    // ⚠ 弹丸是 **4px 的矩形**（`SimulationCombat.tryFire` 从炮口出生），不是一条格心射线：
+    // 它常跨在两格边界上（muzzle x = 坦克中心 − 2 = 16k+14 ⇒ 覆盖 [14,18)）。只查 `floor(x/CELL)`
+    // 那一格会把「相邻那格是钢/砖」判成通路 —— 实测 g68-t3852：执行器对着钢墙连打 19 发、
+    // 命中 0、原地站满 900 拍（人类同一段 6 发 6 中）。这里按弹丸矩形覆盖的格判定。
+    const c0 = Math.floor((x - BULLET / 2) / CELL)
+    const c1 = Math.floor((x + BULLET / 2 - 0.001) / CELL)
+    const r0 = Math.floor((y - BULLET / 2) / CELL)
+    const r1 = Math.floor((y + BULLET / 2 - 0.001) / CELL)
+    let blockedAt = -1
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) return -1
+        const tile = world.tileMap.grid[rr]![cc]!
+        if (tile === 'steel' || tile === 'water' || tile === 'base') return -1
+        if (tile === 'brick') {
+          const at = clearAt(cc, rr)
+          // 任一格砖还在飞来的子弹清掉之前就撞上 ⇒ 这一枪不成立。
+          if (at < 0 || t < at) return -1
+          if (blockedAt < 0 || at < blockedAt) blockedAt = at
+        }
+      }
+    }
+    void blockedAt
   }
   return -1
 }

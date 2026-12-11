@@ -62,6 +62,10 @@ interface Args {
   baseFlatFace: number
   stanceHold: number
   stanceHoldRange: number
+  entryGate: boolean
+  gateWindow: number
+  muzzleGate: boolean
+  muzzleTicks: number
   replays: string
   /** 执行器预算 = 人类预算 × mult（判据线仍按 1.5× 另行切片）。 */
   budgetMult: number
@@ -195,6 +199,10 @@ function parseArgs(argv: string[]): Args {
     baseFlatFace: Math.floor(num(argv, '--flat-face', 0)),
     stanceHold: Math.floor(num(argv, '--stance-hold', 0)),
     stanceHoldRange: Math.floor(num(argv, '--stance-range', 0)),
+    entryGate: argv.includes('--entry-gate'),
+    gateWindow: num(argv, '--gate-window', 0),
+    muzzleGate: argv.includes('--muzzle-gate'),
+    muzzleTicks: num(argv, '--muzzle-ticks', 12),
     replays: argv.includes('--replays')
       ? argv[argv.indexOf('--replays') + 1]!
       : 'nn-demo/human-classic35-hard-x121.ndjson',
@@ -659,7 +667,7 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     threatLanePenalty: args.lanePenalty,
     threatLaneCells: args.laneCells,
     threatHold: args.threatHold,
-    threatStep: args.threatStep,
+    threatStep: args.threatStep || args.entryGate,
     stopFire: args.stopFire,
     holdFire: args.holdFire,
     turnDefer: args.turnDefer,
@@ -674,7 +682,8 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     laneTiming: args.laneTiming,
     routeClear: args.routeClear,
     opfireLateral: args.opfireLateral > 0 ? args.opfireLateral : undefined,
-    threatStepWindow: args.threatWindow > 0 ? args.threatWindow : undefined,
+    threatStepWindow:
+      args.gateWindow > 0 ? args.gateWindow : args.threatWindow > 0 ? args.threatWindow : undefined,
     fireRoute: args.fireRoute,
     coverRoute: args.coverRoute,
     coverRouteBonus: args.coverBonus > 0 ? args.coverBonus : undefined,
@@ -686,7 +695,9 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     stanceHoldRange: args.stanceHoldRange,
     // `kill`（单目标猎杀）：只许打指定目标——场上有别的车时「见到谁打谁」会拖慢/带偏。
     huntAnyTarget: args.huntAnyTarget && !isKill,
-    threatStepHunt: args.threatStepHunt,
+    threatStepHunt: args.threatStepHunt || args.entryGate || args.muzzleGate,
+    muzzleGate: args.muzzleGate,
+    muzzleGateTicks: args.muzzleTicks,
     huntRelaxMatch: args.relaxMatch,
     huntSafeStance: args.safeStance,
     turnFireHunt: args.turnFireHunt,

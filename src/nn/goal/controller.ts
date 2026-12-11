@@ -108,6 +108,7 @@ import {
   buildThreatCosts,
   COVER_ROUTE_BONUS_COOLING,
   enemyLaneCovers,
+  imminentMuzzleLane,
   inEnemyLane,
   threatAt,
   THREAT_BULLET_PENALTY,
@@ -189,6 +190,12 @@ export class GoalController implements InputLike {
   private readonly baseSealRing: number
   private readonly baseFlatFace: number
   private readonly stanceHold: number
+  private readonly unblockStep: boolean
+  private readonly huntWait: boolean
+  private readonly muzzleGate: boolean
+  private readonly muzzleGateTicks: number
+  private readonly muzzleGateMinRing: number
+  private readonly muzzleGateAllowBaseLane: boolean
   private readonly stanceHoldRange: number
   private readonly baseSealNear: number
   private readonly baseSealMaxRun: number
@@ -403,6 +410,16 @@ export class GoalController implements InputLike {
     // 依据：defend1 全杀光 91.2→91.8%、基地被拆 6.4→5.8%；锚点 A 88.9→90.2%、9.0→8.2%；
     // hunt1 400 段逐字节不变。代价：damage +11%（defend1 15,792 vs 人类 15,526，仍在 1.5× 门内）。
     this.stanceHold = opts.stanceHold ?? 2
+    this.unblockStep = opts.unblockStep !== false
+    // 「等它进线」：HUNT 也允许 `crossWait`（敌人横穿我的射线时，站住等它进线再打）。
+    this.huntWait = opts.huntWait === true
+    // 缺省关（2026-12-11）：long-hunt damage −19% / 受击 −26% / 击杀 +0.1pp，
+    // defend1 全杀光 +0.8pp / 基地被拆 6.4→5.8%；但 hunt1 清场率 −1.5pp ⇒ 不能全局开。
+    // 环墙 <6 格时关掉（那时车身挡弹对基地有价值，全开会把 defend1 的基地被拆推到 6.9%）。
+    this.muzzleGate = opts.muzzleGate === true
+    this.muzzleGateTicks = opts.muzzleGateTicks ?? 12
+    this.muzzleGateMinRing = opts.muzzleGateMinRing ?? 6
+    this.muzzleGateAllowBaseLane = opts.muzzleGateAllowBaseLane === true
     this.stanceHoldRange = opts.stanceHoldRange ?? 8
     this.baseSealNear = opts.baseSealNear ?? 0
     this.baseSealMaxRun = opts.baseSealMaxRun ?? 0
@@ -1155,7 +1172,21 @@ export class GoalController implements InputLike {
     const threatened = (d: Direction): boolean => {
       const dest = destOf(d)
       if (dest.col < 0 || dest.col >= N || dest.row < 0 || dest.row >= N) return true
-      return threatAt(world, dest, cur, this.threatStepWindow) >= THREAT_BULLET_PENALTY
+      if (threatAt(world, dest, cur, this.threatStepWindow) >= THREAT_BULLET_PENALTY) return true
+      // 炮口车道门：敌车弹还没出生、但马上要沿着这条线开火 ⇒ 不把车身送进这条车道。
+      if (
+        this.muzzleGate &&
+        (this.muzzleGateMinRing <= 0 || ringBricksLeft(world) >= this.muzzleGateMinRing) &&
+        imminentMuzzleLane(
+          world,
+          dest,
+          this.muzzleGateTicks,
+          undefined,
+          this.muzzleGateAllowBaseLane,
+        )
+      )
+        return true
+      return false
     }
     if (!threatened(pref)) return pref
 
@@ -1379,6 +1410,31 @@ export class GoalController implements InputLike {
    * （`turnWillCommit`；冷却内的转头会被回退并 halt，只会白耗一拍）。
    * 前向不在内 —— 那是 `opportunisticFire` 的事。
    */
+  /**
+   * 被敌车顶住又打不到它时的侧移：取「垂直于当前期望方向」的两侧，
+   * 优先**离目标更近**的那一侧；要求能立刻走（地形自由 + 没车 + 转向冷却允许）。
+   */
+  private sidestepAround(player: Tank, dir: Direction): Direction | null {
+    const perp: [Direction, Direction] =
+      dir === 'up' || dir === 'down' ? ['left', 'right'] : ['up', 'down']
+    const goal = this.goalCell
+    const here = tankCell(player)
+    const distTo = (d: Direction): number => {
+      if (!goal) return 0
+      const v = DIR_VECTORS[d]
+      return Math.abs(here.col + v.dx - goal.col) + Math.abs(here.row + v.dy - goal.row)
+    }
+    const ok = (d: Direction): boolean =>
+      stepStatus(this.world, player, d) === 'free' &&
+      !tankBlockingStep(this.world, player, d) &&
+      turnWillCommit(this.world, player, d)
+    const a = ok(perp[0]) ? perp[0] : null
+    const b = ok(perp[1]) ? perp[1] : null
+    if (!a && !b) return null
+    if (a && b) return distTo(a) <= distTo(b) ? a : b
+    return a ?? b
+  }
+
   private beginTurnFire(player: Tank, pathDir: Direction): boolean {
     if (this.turnFireCooldown > 0) return false
     if (!fireReady(this.world, player)) return false
@@ -1972,6 +2028,17 @@ export class GoalController implements InputLike {
         this.setMove(null)
         return
       }
+      // 死锁分支（2026-12-11）：挡路车**四向都没有射击解**（典型：中间隔着钢墙，子弹打不到它）
+      // ⇒ 朝它开火只是把子弹打进墙里。实测 g68-t3852：900 拍 19 发全打钢墙、命中 0、原地不动，
+      // 而人类同段 6 发 6 中 268 拍收工。这里改成侧移绕开（只选「能立刻走、且不拉远目标」的一步）。
+      if (this.unblockStep && !hasShotSolution(this.world, player, blocker)) {
+        const side = this.sidestepAround(player, dir)
+        if (side) {
+          this.setMove(side)
+          this.replanTimer = 0
+          return
+        }
+      }
       if (!baseInLine(world, player, dir)) this.firing = true
     }
 
@@ -2095,7 +2162,12 @@ export class GoalController implements InputLike {
     if (!bestDir) {
       // 横穿时机：现在无解，但敌人 d 拍后会横穿当前射线，且 d 拍后这一枪真有解
       // ⇒ 主动持火，不把这一发换成低概率盲射。
-      if (goalType === GOAL_SHOOT && this.crossWait && fireReady(this.world, player)) {
+      // `huntWait`（2026-12-11）：把 SHOOT 的「横穿时机」借给 HUNT —— 此刻无解时，
+      // 若敌人再走几拍就会横穿**我已有射击解的那条射线**，就站住等它进线，而不是推进贴身。
+      // 与已被否决的 `laneWait` 区别：判据要求 `shootClassAt(muzzle) === 'shoot'`（线已经通），
+      // 且 `interceptTickAt(..., delay=d)` 证明「等 d 拍再打真有解」，不是笼统的「在开阔地等」。
+      const waitOk = goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && this.huntWait)
+      if (waitOk && this.crossWait && fireReady(this.world, player)) {
         const best = this.crossWaitBest(player, targets)
         if (best) {
           this.stats.crossWaits += 1
