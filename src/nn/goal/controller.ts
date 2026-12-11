@@ -81,6 +81,7 @@ import {
 } from './tuning'
 import {
   baseInLine,
+  centerCell,
   frontIsBrick,
   isBrick,
   pixelStepBlocked,
@@ -152,6 +153,8 @@ export class GoalController implements InputLike {
   private readonly huntSafeStance: boolean
   /** HUNT 也允许转向开火（A/B，缺省关）：见 `types.GoalControllerOptions.turnFireHunt`。 */
   private readonly turnFireHunt: boolean
+  /** HUNT 平行伴行（A/B，缺省关）：见 `types.GoalControllerOptions.huntEscort`。 */
+  private readonly huntEscort: boolean
   /** 最近一发是否为提前量射击（`lead.ts` 概率模型放行的）；命中后计入 `stats.leadHits`。 */
   leadPending = false
   private readonly dodge: boolean
@@ -329,6 +332,7 @@ export class GoalController implements InputLike {
     this.relaxMatch = opts.huntRelaxMatch !== false
     this.huntSafeStance = opts.huntSafeStance === true
     this.turnFireHunt = opts.turnFireHunt === true
+    this.huntEscort = opts.huntEscort === true
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -1078,6 +1082,22 @@ export class GoalController implements InputLike {
     return this.spatialGoal(goalType) || (this.turnFireHunt && goalType === GOAL_HUNT)
   }
 
+  /**
+   * HUNT「平行伴行」判定（A/B，见 `types.GoalControllerOptions.huntEscort`）：
+   * 玩家处于目标行进方向的**旁侧走廊**（横向 ≤2 格、纵向 −6..+2）⇒ 停走伴行，
+   * 由 `tryDirectFire` 按冷却节奏打侧击/背击。走廊外（被甩开/超前太多）才回追击。
+   */
+  private escortHold(player: Tank, enemy: Tank): boolean {
+    const ec = centerCell(enemy)
+    const pc = centerCell(player)
+    const u = DIR_VECTORS[enemy.dir]
+    const dx = pc.col - ec.col
+    const dy = pc.row - ec.row
+    const along = dx * u.dx + dy * u.dy
+    const perp = Math.abs(dx * u.dy - dy * u.dx)
+    return perp <= 2 && along >= -6 && along <= 2
+  }
+
   /** 场上存活、已落地的敌人（转向开火不考虑生成中的：子弹穿过去、打不死的对手不值得回头）。 */
   private liveEnemies(): Tank[] {
     const out: Tank[] = []
@@ -1512,6 +1532,16 @@ export class GoalController implements InputLike {
           this.firing = true
           this.stats.carves += 1
         }
+        return
+      }
+    }
+
+    // HUNT「平行伴行」（A/B，缺省关）：已在目标旁侧走廊 ⇒ 停走伴行，
+    // 开火交给上面的 `tryDirectFire`（冷却好、射线够到就打；人类连招的「并行→侧击/背击」）。
+    if (this.huntEscort && goalType === GOAL_HUNT) {
+      const tracked = this.world.allTanks.find((t) => t.id === this.trackedId)
+      if (tracked && tracked.alive && this.escortHold(player, tracked)) {
+        this.setMove(null)
         return
       }
     }

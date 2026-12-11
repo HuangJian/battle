@@ -103,6 +103,8 @@ interface Args {
   safeStance: boolean
   /** HUNT 也允许转向开火（A/B，缺省关）。 */
   turnFireHunt: boolean
+  /** HUNT 平行伴行（A/B，缺省关）。 */
+  escort: boolean
   /** 执行器目标排序（A/B，缺省 = 建目录的槽序）：nearest = 开局离玩家最近优先；hp = 残血优先；base = 离基地最近优先。 */
   orderNearest: boolean
   orderHp: boolean
@@ -205,6 +207,7 @@ function parseArgs(argv: string[]): Args {
     relaxMatch: !argv.includes('--no-relax-match'),
     safeStance: argv.includes('--safe-stance'),
     turnFireHunt: argv.includes('--turn-fire-hunt'),
+    escort: argv.includes('--escort'),
     orderNearest: argv.includes('--order-nearest'),
     orderHp: argv.includes('--order-hp'),
     orderBase: argv.includes('--order-base'),
@@ -611,6 +614,7 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     huntRelaxMatch: args.relaxMatch,
     huntSafeStance: args.safeStance,
     turnFireHunt: args.turnFireHunt,
+    huntEscort: args.escort,
   })
   ctl.setGoals(goals)
   const simE = new Simulation(wE, ctl)
@@ -999,6 +1003,7 @@ async function parentMain(): Promise<void> {
     if (!args.relaxMatch) cmd.push('--no-relax-match')
     if (args.safeStance) cmd.push('--safe-stance')
     if (args.turnFireHunt) cmd.push('--turn-fire-hunt')
+    if (args.escort) cmd.push('--escort')
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')

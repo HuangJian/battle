@@ -199,6 +199,12 @@ export interface GoalControllerOptions {
    */
   huntRelaxMatch?: boolean
   /**
+   * HUNT「平行伴行」（A/B 臂，缺省 false）：玩家已在目标旁侧走廊（横向 ≤2 格、纵向 −6..+2）
+   * 时**停走伴行**，靠 `tryDirectFire` 按冷却节奏打侧击/背击——对应人类追杀连招的
+   * 「保持平行车道并行，cooldown 好就转向侧击一下」与慢甲目标的处理。
+   */
+  huntEscort?: boolean
+  /**
    * HUNT 也允许「转向开火」（A/B 臂，缺省 false）：伴行/接近途中侧向火线出现好机会就转头打一枪，
    * 对应人类追杀连招的「错身侧击」那一步（原为空间目标专属）。
    */
