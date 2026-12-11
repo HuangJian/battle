@@ -244,6 +244,20 @@ export interface GoalControllerOptions {
    * 转向振荡多（ humans 站定/短移，我们围着敌人绕）。
    */
   huntSafeStance?: boolean
+  /**
+   * HUNT「横扫脱离弹道」（A/B 臂，缺省 false）：有敌方子弹沿轴线飞来、还有 ≥8 拍到达、
+   * 自己中心离弹道 < 26px（2×2 坦克要这么宽才真正出弹道）时，横移一步离开弹道。
+   *
+   * 依据（2026-12-11，`tmp/hunt-shot-probe2.ts`，1,143 段配对）：敌人按计时器沿自身朝向
+   * 开火、不瞄玩家 ⇒ 命中 = 开火那刻玩家压在炮口轴线上；弹道无遮挡时**人类只中 41%、
+   * 执行器中 72%**，差的就是飞行期（15–30 拍）的横移。`dodge-l0` 只在弹 3 格内触发、
+   * 且按 12px 判安全，实测追不上。
+   */
+  huntEvade?: boolean
+  /** `huntEvade` 的安全横向净空（px，玩家中心到弹道中线）；缺省 26（坦克半宽 16 + 弹 2 + 余量）。 */
+  huntEvadeClearance?: number
+  /** `huntEvade` 的最小剩余到达拍数；缺省 8（再近就来不及横移出弹道）。 */
+  huntEvadeMinTicks?: number
 }
 
 export interface GoalControllerStats {
@@ -302,6 +316,8 @@ export interface GoalControllerStats {
   laneWaits: number
   /** 为站定而先走进掩体的一步次数（`coverStop`）。 */
   coverSteps: number
+  /** 横扫脱离弹道（`huntEvade`）：横移改步的次数。 */
+  evades: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -337,5 +353,6 @@ export function emptyStats(): GoalControllerStats {
     laneSteps: 0,
     laneWaits: 0,
     coverSteps: 0,
+    evades: 0,
   }
 }

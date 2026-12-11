@@ -115,6 +115,9 @@ import {
   THREAT_STEP_LANE_CELLS,
   THREAT_STEP_MAX_HOLDS,
   THREAT_STEP_WINDOW_TICKS,
+  EVADE_CLEARANCE_PX,
+  EVADE_MIN_TICKS,
+  evadeDir,
 } from './threat'
 import { buildFireBonus } from './fire-route'
 import { carvePlan, slideAlongWall } from './motion'
@@ -165,6 +168,12 @@ export class GoalController implements InputLike {
   private readonly opfireHunt: boolean
   /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
   private readonly huntNearStance: boolean
+  /** HUNT 横扫脱离弹道（缺省开；`huntEvade:false` 为配对旧臂）：见 `types.GoalControllerOptions.huntEvade`。 */
+  private readonly huntEvade: boolean
+  /** 横扫的安全横向净空（px，剂量扫描用）。 */
+  private readonly huntEvadeClearance: number
+  /** 横扫要求的最小剩余到达拍数（早反应 vs 省时间，剂量扫描用）。 */
+  private readonly huntEvadeMinTicks: number
   /** 无进展等待计数（faceWaitBreak 用）。 */
   private faceWaitRun = 0
   private faceWaitX = 0
@@ -353,6 +362,12 @@ export class GoalController implements InputLike {
     // 缺省开（2026-12-11 限时击杀实测）：仅对单目标 HUNT 生效（见 chooseStance 的 soloHunt）。
     // `--no-near-stance` 为配对旧臂。
     this.huntNearStance = opts.huntNearStance !== false
+    // 缺省开（2026-12-11 实测，见 `types.GoalControllerOptions.huntEvade`）：
+    // hunt1 damage −15%（完成 −0.9pp）、终局 hunt damage −21%（完成不变、拍 −2.9%）。
+    // `huntEvade:false` 为配对旧臂。
+    this.huntEvade = opts.huntEvade !== false
+    this.huntEvadeClearance = Math.max(18, opts.huntEvadeClearance ?? EVADE_CLEARANCE_PX)
+    this.huntEvadeMinTicks = Math.max(2, opts.huntEvadeMinTicks ?? EVADE_MIN_TICKS)
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -585,7 +600,36 @@ export class GoalController implements InputLike {
     this.drive(player)
     if (this.firing) this.stats.firingTicks += 1
     if (fireReady(this.world, player)) this.stats.readyTicks += 1
+    this.applyEvade(player)
     this.applyDodge(player)
+  }
+
+  /**
+   * 横扫脱离弹道（`huntEvade`）：驱动算完后，若有一发敌方子弹正沿轴线飞来、还有足够拍数，
+   * 就横移一步离开弹道（几何与依据见 `threat.evadeDir`）。
+   *
+   * 三条自我约束：
+   *   · 本拍已经决定开火（`firing` / 转向开火 / 凿墙）⇒ 先打，不抢这一拍；
+   *   · 只覆盖 `moveDir`，不碰 stop/fire 的其它状态 —— 出手由 `tryDirectFire` 决定；
+   *   · 覆盖后握满 `TURN_HOLD_TICKS` 并强制重规划（与 dodge 同一套「离开路径」善后）。
+   */
+  private applyEvade(player: Tank): void {
+    if (!this.huntEvade) return
+    const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    if (type !== GOAL_HUNT) return
+    if (this.firing || this.turnFireDir || this.carveCell) return
+    const d = evadeDir(this.world, player, {
+      clearancePx: this.huntEvadeClearance,
+      minTicks: this.huntEvadeMinTicks,
+      canStep: (dir) =>
+        stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir),
+    })
+    if (!d) return
+    this.stats.evades += 1
+    this.moveDir = d
+    this.heldDir = d
+    this.heldTicks = TURN_HOLD_TICKS
+    this.replanTimer = 0
   }
 
   /**

@@ -117,6 +117,12 @@ interface Args {
   opfireHunt: boolean
   /** HUNT 近开火位（A/B，缺省关）。 */
   nearStance: boolean
+  /** HUNT 横扫脱离弹道（A/B，缺省开；`--no-hunt-evade` 关）。 */
+  evade: boolean
+  /** 横扫净空剂量（px，0 = 用缺省）。 */
+  evadeClearance: number
+  /** 横扫最小到达拍数剂量（0 = 用缺省）。 */
+  evadeMinTicks: number
   /** 执行器目标排序（A/B，缺省 = 建目录的槽序）：nearest = 开局离玩家最近优先；hp = 残血优先；base = 离基地最近优先。 */
   orderNearest: boolean
   orderHp: boolean
@@ -226,6 +232,10 @@ function parseArgs(argv: string[]): Args {
     faceWaitBreak: argv.includes('--face-wait-break'),
     opfireHunt: argv.includes('--opfire-hunt'),
     nearStance: !argv.includes('--no-near-stance'),
+    // 与控制器缺省一致（2026-12-11 起缺省开）：`--no-hunt-evade` 为配对旧臂。
+    evade: !argv.includes('--no-hunt-evade'),
+    evadeClearance: num(argv, '--evade-clearance', 0),
+    evadeMinTicks: num(argv, '--evade-min-ticks', 0),
     orderNearest: argv.includes('--order-nearest'),
     orderHp: argv.includes('--order-hp'),
     orderBase: argv.includes('--order-base'),
@@ -654,6 +664,9 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     faceWaitBreak: args.faceWaitBreak,
     opfireHunt: args.opfireHunt,
     huntNearStance: args.nearStance,
+    huntEvade: args.evade,
+    huntEvadeClearance: args.evadeClearance > 0 ? args.evadeClearance : undefined,
+    huntEvadeMinTicks: args.evadeMinTicks > 0 ? args.evadeMinTicks : undefined,
   })
   ctl.setGoals(goals)
   const simE = new Simulation(wE, ctl)
@@ -1055,6 +1068,9 @@ async function parentMain(): Promise<void> {
     if (args.faceWaitBreak) cmd.push('--face-wait-break')
     if (args.opfireHunt) cmd.push('--opfire-hunt')
     if (!args.nearStance) cmd.push('--no-near-stance')
+    if (!args.evade) cmd.push('--no-hunt-evade')
+    if (args.evadeClearance > 0) cmd.push('--evade-clearance', String(args.evadeClearance))
+    if (args.evadeMinTicks > 0) cmd.push('--evade-min-ticks', String(args.evadeMinTicks))
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')

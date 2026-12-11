@@ -15,7 +15,7 @@
  *
  * 纯函数、无 RNG、每拍一次 O(弹数×格 + 敌数×格)，只在重规划时算。
  */
-import { CELL, GRID, TICK_MS } from '../../constants'
+import { CELL, GRID, TICK_MS, type Direction } from '../../constants'
 import { DIR_VECTORS } from '../../utils/direction'
 import type { Cell } from '../../utils/grid-search'
 import type { Tank } from '../../types'
@@ -54,6 +54,20 @@ export const THREAT_LANE_MAX_CELLS = 14
 export const THREAT_STEP_MAX_HOLDS = 16
 /** 动态门认的「敌射线」距离上限（格）：再远就算被照也不值得停步。 */
 export const THREAT_STEP_LANE_CELLS = 8
+
+// ---- 2026-12-11 横扫脱离弹道（`evadeDir` / `huntEvade`）----
+/**
+ * 安全横向净空（px，玩家中心到弹道中线）：坦克半宽 16 + 弹半宽 2 + 余量。
+ * 低于它就会被擦着打中（实测命中弹的轴线偏移正好落在 0–19px）。
+ * 剂量（hunt1 1,143 段配对，damage / 完成）：20 = 39,636 / 93.9% · 26 = 38,118 / 93.6% ·
+ * **32 = 35,486 / 93.4%** · 40 = 36,570 / 93.1% · 48 = 35,988 / 92.8%（基线 41,916 / 94.3%）。
+ * 32 之后饱和，取 32（= 一个车身宽，物理上真正出弹道）。
+ */
+export const EVADE_CLEARANCE_PX = 32
+/** 至少还剩这么多拍才值得横移（更近就来不及；玩家 ~1.7px/拍）。 */
+export const EVADE_MIN_TICKS = 8
+/** 只理会这么远以内的来袭弹（格）——更远的先撞墙/自己会散。 */
+export const EVADE_MAX_CELLS = 12
 
 /**
  * 计算本拍 A* 每格威胁成本（`row*GRID+col`，与 `pathfind` 内部 cellKey 同约定）。
@@ -356,6 +370,105 @@ export function enemyLaneCovers(
     const terrain = world.tileMap.get(col, row)
     if (terrain === 'brick' || terrain === 'steel' || terrain === 'base') break
     if (col === cell.col && row === cell.row) return true
+  }
+  return false
+}
+
+/**
+ * 「横扫脱离弹道」：有一发敌方子弹正沿轴线飞来、将在 ≥`minTicks` 拍后穿过玩家、
+ * 且玩家中心离这条弹道 < `clearancePx` 时，返回**离开弹道那一侧**的横移方向。
+ *
+ * 为什么需要它（2026-12-11 量出来，不是猜的；`tmp/hunt-shot-probe2.ts`，hunt1 1,143 段配对）：
+ *   · 敌人按计时器沿**自身朝向**开火，不瞄玩家 ⇒ 一发是否命中 = 开火那刻玩家是否压在炮口轴线上；
+ *   · 弹道无遮挡、开火时玩家在轴线 ±18px 内的弹：**人类中 41%，执行器中 72%**；
+ *     人类在子弹飞行的 15–30 拍里横移 1.5–3 格走出轴线，执行器一步不挪（`dodge-l0` 只在
+ *     子弹 3 格内、且按「中心离开 12px」判安全 —— 2×2 坦克要 ≥26px 才真正出弹道）。
+ *
+ * 物理约束（也是 `--lane-step` 单步版失败的原因）：坦克半宽 16px + 弹半宽 2px ⇒ 中心离轴线
+ * 至少要 ~26px（1.6 格）才不出命中框，缺省取 32px（一个车身宽，留余量）。所以触发时必须有
+ * **下一个整格**可走，且到达还剩足够拍数。
+ *
+ * 无分配（AGENTS §14.1）：只遍历 `world.bullets`，不建数组。
+ */
+export function evadeDir(
+  world: World,
+  player: Tank,
+  opts?: {
+    /** 安全横向净空（px，玩家中心到弹道中线）。 */
+    clearancePx?: number
+    /** 至少还剩这么多拍才值得横移（更近就来不及）。 */
+    minTicks?: number
+    /** 只关心这么远以内的弹（格）。 */
+    maxCells?: number
+    /** 候选方向过滤（引擎这一拍真的会执行吗）；缺省全许可。 */
+    canStep?: (dir: Direction) => boolean
+    /**
+     * 两侧都可走时的偏好分（越大越优先；缺省「离开弹道那一侧」优先）。
+     * 注意：执行器**不传**它 —— 试过「离目标更近的那侧优先」，hunt1 damage 反而回到 43,108
+     * （安全优先于路线）。入口留给其它场景复用。
+     */
+    score?: (dir: Direction) => number
+  },
+): Direction | null {
+  const clearance = opts?.clearancePx ?? EVADE_CLEARANCE_PX
+  const minTicks = opts?.minTicks ?? EVADE_MIN_TICKS
+  const maxCells = opts?.maxCells ?? EVADE_MAX_CELLS
+  const canStep = opts?.canStep
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const bullets = world.bullets
+  let bestArrival = Infinity
+  let bestDir: Direction | null = null
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i]!
+    if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    const v = DIR_VECTORS[b.dir]
+    const speed = b.speed > 0.1 ? b.speed : 1
+    const bcx = b.x + b.w / 2
+    const bcy = b.y + b.h / 2
+    const vertical = v.dx === 0
+    // 有符号横向偏移：> 0 ⇒ 玩家在弹道的正方向一侧（右 / 下）。
+    const off = vertical ? pcx - bcx : pcy - bcy
+    if (Math.abs(off) >= clearance) continue
+    const fwd = vertical ? (pcy - bcy) * v.dy : (pcx - bcx) * v.dx
+    if (fwd <= 0 || fwd > maxCells * CELL) continue
+    const arrival = fwd / speed
+    if (arrival < minTicks || arrival >= bestArrival) continue
+    // 弹道先撞墙 ⇒ 这发到不了我这里，不用躲。
+    if (axisBlocked(world, bcx, bcy, vertical ? 0 : v.dx, vertical ? v.dy : 0, fwd)) continue
+    const first: Direction = vertical ? (off > 0 ? 'right' : 'left') : off > 0 ? 'down' : 'up'
+    const second: Direction = vertical ? (off > 0 ? 'left' : 'right') : off > 0 ? 'up' : 'down'
+    const firstOk = !canStep || canStep(first)
+    const secondOk = canStep ? canStep(second) : true
+    let pick: Direction | null = null
+    if (firstOk && secondOk) {
+      const s1 = opts?.score ? opts.score(first) : 1
+      const s2 = opts?.score ? opts.score(second) : 0
+      pick = s2 > s1 ? second : first
+    } else if (firstOk) pick = first
+    else if (secondOk) pick = second
+    if (!pick) continue
+    bestDir = pick
+    bestArrival = arrival
+  }
+  return bestDir
+}
+
+/** 沿弹道 `fwd` px 内是否先撞到砖/钢/基地（子弹到不了玩家）。 */
+function axisBlocked(
+  world: World,
+  x0: number,
+  y0: number,
+  dx: number,
+  dy: number,
+  fwd: number,
+): boolean {
+  const steps = Math.ceil(fwd / 4)
+  for (let s = 1; s <= steps; s++) {
+    const px = x0 + dx * (s * 4)
+    const py = y0 + dy * (s * 4)
+    const t = world.tileMap.get(Math.floor(px / CELL), Math.floor(py / CELL))
+    if (t === 'brick' || t === 'steel' || t === 'base') return true
   }
   return false
 }
