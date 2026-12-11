@@ -279,6 +279,7 @@ describe('goal-controller v1', () => {
       slot: 1,
       cell: cellIndex(col, row),
       matchKey: matchKeyOf(enemy.aiState?.level, !!enemy.bonus, col, row),
+      trackId: enemy.id, // 与真实注入一致（entityGoal 会带；宽松匹配只在目标集内退化）
     }
   }
 
