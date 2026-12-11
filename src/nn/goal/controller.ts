@@ -146,6 +146,12 @@ export class GoalController implements InputLike {
   private readonly replanEvery: number
   private readonly horizonTicks: number
   readonly a1: boolean
+  /** HUNT 宽松匹配（A/B，缺省关）：见 `types.GoalControllerOptions.huntRelaxMatch`。 */
+  readonly relaxMatch: boolean
+  /** HUNT 站位避暴露（A/B，缺省关）：见 `types.GoalControllerOptions.huntSafeStance`。 */
+  private readonly huntSafeStance: boolean
+  /** HUNT 也允许转向开火（A/B，缺省关）：见 `types.GoalControllerOptions.turnFireHunt`。 */
+  private readonly turnFireHunt: boolean
   /** 最近一发是否为提前量射击（`lead.ts` 概率模型放行的）；命中后计入 `stats.leadHits`。 */
   leadPending = false
   private readonly dodge: boolean
@@ -190,6 +196,12 @@ export class GoalController implements InputLike {
   private readonly slackCombat: boolean
   /** 隔砖开火：射线上先撞砖、砖后有敌人 ⇒ 崩砖开线（人类顺路拆墙）。 */
   private readonly breachFire: boolean
+  /** HUNT 远程松射击（A/B，缺省关）：见 `types.GoalControllerOptions.huntLoose`。 */
+  private readonly huntLoose: boolean
+  /** HUNT 「见到谁好打就打谁」（A/B，缺省关）：见 `types.GoalControllerOptions.huntAnyTarget`。 */
+  private readonly huntAnyTarget: boolean
+  /** HUNT 也走提前规避一步（A/B，缺省关）：见 `types.GoalControllerOptions.threatStepHunt`。 */
+  private readonly threatStepHunt: boolean
   /** 动态威胁门：目的地格与敌弹时间对齐就停一拍（默认关，A/B 用）。 */
   private readonly threatHold: boolean
   private stepHoldRun = 0
@@ -312,6 +324,11 @@ export class GoalController implements InputLike {
     this.replanEvery = Math.max(1, opts.replanEvery ?? 30)
     this.horizonTicks = Math.max(0, opts.horizonTicks ?? 0)
     this.a1 = opts.a1 !== false
+    // 缺省开（2026-12-11 hunt 配对实测：清场 68.8%→85.7%，invalid 归零；只影响 HUNT/ATTACK）。
+    // `--no-relax-match` 为配对旧臂。
+    this.relaxMatch = opts.huntRelaxMatch !== false
+    this.huntSafeStance = opts.huntSafeStance === true
+    this.turnFireHunt = opts.turnFireHunt === true
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -342,6 +359,12 @@ export class GoalController implements InputLike {
     // 实测在 pickup 目录上零触发（能「隔砖打」的横向对齐太罕见，且不少遮挡是 forest
     // 而非 brick）⇒ 缺省关，留 `--breach-fire` A/B。
     this.breachFire = opts.breachFire === true
+    // 缺省关（A/B）：HUNT 远程松射击，见 `types.GoalControllerOptions.huntLoose`。
+    this.huntLoose = opts.huntLoose === true
+    // 缺省开（2026-12-11 hunt 配对实测：清场 45.5%→68.8%；只影响 GOAL_HUNT 分支）。
+    // `--no-hunt-any` 为配对旧臂。
+    this.huntAnyTarget = opts.huntAnyTarget !== false
+    this.threatStepHunt = opts.threatStepHunt === true
     this.stopFire = opts.stopFire === true
     // 缺省开（2026-12-11 实测：pickup-gap 命中 +12 / 受击 −9.6% / 面板 1745 不变）。
     this.holdFire = opts.holdFire !== false
@@ -1050,6 +1073,11 @@ export class GoalController implements InputLike {
     return type === GOAL_PICKUP || type === GOAL_NAVIGATE || type === GOAL_DEFEND
   }
 
+  /** 转向开火资格（A/B）：空间目标，或打开 `turnFireHunt` 时的 HUNT。 */
+  private turnFireEligible(goalType: number): boolean {
+    return this.spatialGoal(goalType) || (this.turnFireHunt && goalType === GOAL_HUNT)
+  }
+
   /** 场上存活、已落地的敌人（转向开火不考虑生成中的：子弹穿过去、打不死的对手不值得回头）。 */
   private liveEnemies(): Tank[] {
     const out: Tank[] = []
@@ -1444,7 +1472,7 @@ export class GoalController implements InputLike {
     // 侧面/背面火线出现大概率命中的敌人 ⇒ 转头开枪；保持到转向冷却结束再转回原方向。
     // 只对 PICKUP/NAVIGATE/DEFEND 生效（SHOOT/HUNT/CARVE 各有自己的开火与走位逻辑）。
     if (this.turnFireDir) {
-      if (!this.spatialGoal(this.goals[this.goalIdx]?.type ?? GOAL_NONE) || this.carveCell) {
+      if (!this.turnFireEligible(this.goals[this.goalIdx]?.type ?? GOAL_NONE) || this.carveCell) {
         // 目标换了/进拆墙：立即作废，且不进冷却（不是「打了一发」）。
         this.turnFireDir = null
         this.turnFireTicks = 0
@@ -1542,7 +1570,11 @@ export class GoalController implements InputLike {
     // 也把预算烧光）。用户口径：看到炮弹会落在前进位置就要提前绕开。
     // 只对空间目标（PICKUP/NAVIGATE/DEFEND）生效：HUNT/CARVE 的走位是它们各自的
     // 战术逻辑（拦截/凿墙），临时换步会打断节奏、烧完成率。
-    if (this.threatStep && this.spatialGoal(goalType)) dir = this.safeStep(player, dir)
+    if (
+      this.threatStep &&
+      (this.spatialGoal(goalType) || (this.threatStepHunt && goalType === GOAL_HUNT))
+    )
+      dir = this.safeStep(player, dir)
 
     // 一步横向脱离火线（laneStep）：本拍要迈进的新格在近处敌方枪口射线上 ⇒ 改走一个
     // 垂直方向（新格不在火线、不远离目标、落点安全）。只改一步，路径下一拍重规划接管。
@@ -1670,7 +1702,7 @@ export class GoalController implements InputLike {
     this.stepHoldRun = 0
 
     // 转向开火触发（侧/背面）：只在空间目标跟随路径时评估；进入状态后本拍立即保持朝向。
-    if (this.turnFire && this.spatialGoal(goalType) && !this.carveCell) {
+    if (this.turnFire && this.turnFireEligible(goalType) && !this.carveCell) {
       if (this.beginTurnFire(player, dir)) {
         this.holdTurnFire(player)
         return
@@ -1769,7 +1801,8 @@ export class GoalController implements InputLike {
     // （2026-12-10 长片段实测：只打跟踪目标时一段只发 1.4 枪，人类 6 枪）。HUNT 仍只打跟踪目标。
     const targets: Tank[] = []
     if (tracked && tracked.alive && tracked.spawnTimer <= 0) targets.push(tracked)
-    if (goalType === GOAL_SHOOT) {
+    // SHOOT「见到谁打谁」；HUNT 由 `huntAnyTarget` 开关控制（A/B，缺省只打跟踪目标）。
+    if (goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && this.huntAnyTarget)) {
       for (const t of this.world.allTanks) {
         if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
         if (tracked && t.id === tracked.id) continue
@@ -1844,8 +1877,8 @@ export class GoalController implements InputLike {
       }
       // 没有精确拦截解，但「差半格 + 射线通」⇒ 按人类对枪的方式先打一发（保守 p=0.3）。
       // 这条是 2026-12-10 shoot 长片段（站定到离开位置）暴露的：人类一段打 6 发，执行器只打 1.4 发，
-      // 命中数被开枪数卡死。只对 SHOOT 生效（HUNT 要省弹等站位）。
-      if (goalType === GOAL_SHOOT) {
+      // 命中数被开枪数卡死。SHOOT 缺省开；HUNT 由 `huntLoose` 开关控制（A/B，缺省关）。
+      if (goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && this.huntLoose)) {
         for (const enemy of targets) {
           const loose = looseShotDir(this.world, player, enemy)
           if (loose && !baseInLine(this.world, player, loose.dir)) {
@@ -1919,7 +1952,7 @@ export class GoalController implements InputLike {
       return this.stanceCell
     }
 
-    const picked = pickStance(this.world, player, enemy)
+    const picked = pickStance(this.world, player, enemy, this.huntSafeStance)
     this.stanceEnemyCol = ec
     this.stanceEnemyRow = er
     this.stanceEnemyDir = eDir

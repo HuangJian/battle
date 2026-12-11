@@ -173,6 +173,42 @@ export interface GoalControllerOptions {
    * 钢墙/基地挡住的不打。`false` = 配对旧臂（只在射线直通敌人时开火）。
    */
   breachFire?: boolean
+  /**
+   * HUNT 远程松射击（A/B 臂，缺省 false = 旧行为）：无精确拦截解时，只要「差半格 + 射线通」
+   * 就按低概率先打一发（与 SHOOT 的 `looseShotDir` 兜底同一条）。缺省关的理由是旧口径
+   * 「HUNT 要省弹等站位」；hunt 配对实测执行器干等时间过长（见 tools/sim/hunt-gap.ts）。
+   */
+  huntLoose?: boolean
+  /**
+   * HUNT 「见到谁好打就打谁」（缺省 true；`false` = 旧行为只打跟踪目标）：
+   * 直接开火对**所有**存活敌车求拦截解（与 SHOOT 同口径），完成判据不变
+   * （仍是跟踪目标死亡才弹槽）。hunt 配对实测：跟踪目标长期无解时执行器一枪不发
+   * （g61 探针 297 拍 blockedShots 218），人类则打一切进入火线的敌人；
+   * 缺省开后清场 45.5%→68.8%（tools/sim/hunt-gap.ts，112 场景）。
+   */
+  huntAnyTarget?: boolean
+  /**
+   * HUNT 也走「提前规避一步」（A/B 臂，缺省 false）：safeStep 此前只对空间目标生效
+   * （怕打断 HUNT 站位节奏）。hunt 配对实测受击仍 3× 人类，本开关单独验证。
+   */
+  threatStepHunt?: boolean
+  /**
+   * HUNT 宽松匹配（缺省 true；`false` = 旧行为）：排队目标因漂移预算/tier 变化 matchKey
+   * 失配时，退化为「最近存活敌车」，避免反复判 invalid 弹槽、原地打转。
+   * hunt-gap 实测：清场 68.8%→85.7%、invalid 计数归零（112 场景）。
+   */
+  huntRelaxMatch?: boolean
+  /**
+   * HUNT 也允许「转向开火」（A/B 臂，缺省 false）：伴行/接近途中侧向火线出现好机会就转头打一枪，
+   * 对应人类追杀连招的「错身侧击」那一步（原为空间目标专属）。
+   */
+  turnFireHunt?: boolean
+  /**
+   * HUNT 站位避开敌方射线（A/B 臂，缺省 false）：`pickStance` 候选评分减去
+   * 「被敌方枪口射线覆盖」的罚分。hunt 配对实测：清场率已接近人类，但受击仍 ~3×、
+   * 转向振荡多（ humans 站定/短移，我们围着敌人绕）。
+   */
+  huntSafeStance?: boolean
 }
 
 export interface GoalControllerStats {

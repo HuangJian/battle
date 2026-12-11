@@ -13,7 +13,7 @@ import type { Cell } from '../../utils/pathfind'
 import { unpackMatchKey } from '../goal-set'
 import { A1_MISMATCH_PATIENCE } from './tuning'
 import { centerCell, decodeCell26, tankCell } from './grid'
-import { cellOf, matchEntity, pickEntityAtSlot, driftBudget } from './pathing'
+import { cellOf, matchEntity, nearestEnemy, pickEntityAtSlot, driftBudget } from './pathing'
 import {
   GOAL_ATTACK,
   GOAL_HOLD,
@@ -29,6 +29,8 @@ export interface TrackingIO {
   readonly world: World
   /** A1 重锚开关（`GoalControllerOptions.a1`）。 */
   readonly a1: boolean
+  /** HUNT 宽松匹配（A/B，缺省关）：身份失配时退化为最近存活敌车，见 `pathing.nearestEnemy`。 */
+  readonly relaxMatch: boolean
   readonly stats: GoalControllerStats
 
   goals: GoalTokenLike[]
@@ -81,7 +83,7 @@ export function resolveGoal(io: TrackingIO): void {
     const entity = (g.targetKind ?? 1) === 2
     const key = unpackMatchKey(g.matchKey ?? 0)
     const seed = decodeCell26(key.cell26)
-    const pick = !entity
+    let pick = !entity
       ? null
       : g.matchKey === undefined
         ? pickEntityAtSlot(io.world, g.slot ?? 1)
@@ -91,6 +93,17 @@ export function resolveGoal(io: TrackingIO): void {
             seed,
             driftBudget(io.world.frame, io.goalsFrame, io.lastMatchFrame),
           )
+    // HUNT/ATTACK 宽松匹配（A/B）：身份失配（漂移超预算 / tier 变化）时退化为最近存活敌车。
+    // 「清场」语义下具体身份不重要；不兜底就会把排队目标判 invalid 弹槽、原地打转。
+    if (
+      !pick &&
+      entity &&
+      io.relaxMatch &&
+      (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) &&
+      seed.col >= 0
+    ) {
+      pick = nearestEnemy(io.world, seed)
+    }
     const cell = entity
       ? pick
         ? tankCell(pick)
@@ -166,12 +179,16 @@ export function reanchor(io: TrackingIO): boolean {
   if (!g || (g.targetKind ?? 1) !== 2 || !io.goalCell) return true
   const key = unpackMatchKey(g.matchKey ?? 0)
   const last = io.lastKnownCell ?? decodeCell26(key.cell26)
-  const best = matchEntity(
+  let best = matchEntity(
     io.world,
     key,
     last,
     driftBudget(io.world.frame, io.goalsFrame, io.lastMatchFrame),
   )
+  // HUNT/ATTACK 宽松匹配（A/B）：身份失配时退化为最近存活敌车（清场语义，身份不重要）。
+  if (!best && io.relaxMatch && (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) && last.col >= 0) {
+    best = nearestEnemy(io.world, last)
+  }
   if (!best) {
     io.stats.mismatches += 1
     io.mismatchStreak += 1

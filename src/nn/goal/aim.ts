@@ -22,6 +22,10 @@ import {
 } from './tuning'
 import { tankCell } from './grid'
 import { leadProbability } from './lead'
+import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
+
+/** HUNT 站位「被敌方枪口射线覆盖」的罚分（A/B，见 `huntSafeStance`）。 */
+export const STANCE_THREAT_PENALTY = 30
 
 /**
  * 从 (px,py) 以弹速 bv 朝 dir 发射，敌人按当前 vx/vy 匀速外推；返回命中时刻（tick），
@@ -184,6 +188,7 @@ export function pickStance(
   world: World,
   player: Tank,
   enemy: Tank,
+  avoidThreat = false,
 ): { cell: Cell | null; face: number } {
   const ec = (enemy.x / CELL) | 0
   const er = (enemy.y / CELL) | 0
@@ -202,7 +207,17 @@ export function pickStance(
 
   // 背击 / 正面对齐：沿敌朝向轴，距离 3..5。
   for (let dist = 3; dist <= 5; dist++) {
-    const back = stanceScore(world, player, enemy, ec - fx * dist, er - fy * dist, eDir, 3, pc)
+    const back = stanceScore(
+      world,
+      player,
+      enemy,
+      ec - fx * dist,
+      er - fy * dist,
+      eDir,
+      3,
+      pc,
+      avoidThreat,
+    )
     if (back > bestScore) {
       bestScore = back
       bestFace = 3
@@ -218,6 +233,7 @@ export function pickStance(
       OPPOSITE[eDir],
       0,
       pc,
+      avoidThreat,
     )
     if (front > bestScore) {
       bestScore = front
@@ -237,6 +253,7 @@ export function pickStance(
       vecToDir(rx, ry),
       2,
       pc,
+      avoidThreat,
     )
     if (left > bestScore) {
       bestScore = left
@@ -253,6 +270,7 @@ export function pickStance(
       vecToDir(-rx, -ry),
       2,
       pc,
+      avoidThreat,
     )
     if (right > bestScore) {
       bestScore = right
@@ -266,7 +284,7 @@ export function pickStance(
     for (const offset of [-1, 1]) {
       const col = ec + fx * dist + rx * offset
       const row = er + fy * dist + ry * offset
-      const s = stanceScore(world, player, enemy, col, row, OPPOSITE[eDir], 1, pc)
+      const s = stanceScore(world, player, enemy, col, row, OPPOSITE[eDir], 1, pc, avoidThreat)
       if (s > bestScore) {
         bestScore = s
         bestFace = 1
@@ -290,6 +308,7 @@ export function stanceScore(
   shotDir: Direction,
   face: number,
   pc: Cell,
+  avoidThreat = false,
 ): number {
   if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
   if (!isPassable(world.tileMap, col, row, false)) return -Infinity
@@ -302,7 +321,11 @@ export function stanceScore(
     shotDir,
   )
   if (t < 0) return -Infinity
-  return face * 100 - (Math.abs(col - pc.col) + Math.abs(row - pc.row))
+  let score = face * 100 - (Math.abs(col - pc.col) + Math.abs(row - pc.row))
+  // HUNT 站位避暴露（A/B）：候选格被敌方枪口射线覆盖就扣分。
+  if (avoidThreat && inEnemyLane(world, { col, row }, THREAT_STEP_LANE_CELLS))
+    score -= STANCE_THREAT_PENALTY
+  return score
 }
 
 /** 供 controller 遍历四向拦截解时复用（顺序固定 up/down/left/right）。 */

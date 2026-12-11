@@ -409,7 +409,9 @@ describe('goal-controller v1', () => {
     world.enemiesTotal = 999
     world.enemiesRemaining = 999
     const enemy = placeEnemy(world, 14, 4)
-    const controller = new GoalController(world, { replanEvery: 10 })
+    // `huntRelaxMatch` 缺省开（2026-12-11）：身份失配退化为最近存活敌车。
+    // 本例钉的是**配对旧臂**（显式关掉宽松匹配）的「真失配」语义。
+    const controller = new GoalController(world, { replanEvery: 10, huntRelaxMatch: false })
     const sim = new Simulation(world, controller)
     const goal = huntGoal(enemy)
     // 故意把 tier 改成 enemy 不可能匹配的值（敌人活着，但 matchKey 对不上）
@@ -423,6 +425,28 @@ describe('goal-controller v1', () => {
     expect(s.invalid).toBe(1)
     expect(s.targetGone).toBe(0)
     expect(s.switches).toBe(s.completed + s.expired + s.unreachable + s.invalid + s.targetGone)
+  })
+
+  it('②f2 HUNT 宽松匹配：matchKey 失配但敌车尚在 ⇒ 退化最近敌车，不判 invalid', () => {
+    // 2026-12-11 hunt 配对实测：排队目标常因漂移预算/tier 变化被反复判 invalid
+    // （invalid 计数以千计、干等 500+ 拍）⇒ HUNT/ATTACK 退化为「最近存活敌车」。
+    const world = makeWorld()
+    world.enemiesTotal = 999
+    world.enemiesRemaining = 999
+    const enemy = placeEnemy(world, 14, 4)
+    const controller = new GoalController(world, { replanEvery: 10 }) // 缺省 relax 开
+    const sim = new Simulation(world, controller)
+    const goal = huntGoal(enemy)
+    const key = goal.matchKey ?? 0
+    controller.setGoals([{ ...goal, matchKey: (key & ~7) | 7 }])
+    for (let i = 0; i < 5; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    const s = controller.stats
+    expect(s.invalid).toBe(0)
+    expect(s.mismatches).toBe(0) // 每拍都兜底成功
+    expect(controller.trackedId).toBe(enemy.id)
   })
 
   it('②h SHOOT：有拦截解 ⇒ 开火；命中才完成（不要求击杀/到达）', () => {

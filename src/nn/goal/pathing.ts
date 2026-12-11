@@ -72,6 +72,28 @@ export function matchEntity(
 }
 
 /**
+ * HUNT 宽松匹配（A/B，见 `types.GoalControllerOptions.huntRelaxMatch`）：
+ * matchKey 身份失配时退化成「离参考格最近的存活敌车」（忽略 tier/bonus）。
+ * 理由：HUNT 的完成语义是「清场」，具体是哪一辆不重要；而排队目标常因漂移预算
+ * （封顶 12 格）或 tier 变化被反复判 invalid ⇒ 执行器原地打转（hunt-gap 实测
+ * invalid 计数以千计、干等拍 500+）。
+ */
+export function nearestEnemy(world: World, from: Cell): Tank | null {
+  let best: Tank | null = null
+  let bestDist = Infinity
+  for (const t of world.allTanks) {
+    if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+    const c = centerCell(t)
+    const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
+    if (d < bestDist || (d === bestDist && best !== null && t.id < best.id)) {
+      best = t
+      bestDist = d
+    }
+  }
+  return best
+}
+
+/**
  * A1 漂移预算（格）：基准 `A1_DRIFT_MAX` + 距上次确认的拍数 / `A1_DRIFT_TICKS_PER_CELL`，
  * 封顶 `A1_DRIFT_AGE_MAX`。敌人最快约 1.5px/拍 ⇒ 1 格 ≈ 11 拍；用 8 拍/格留余量。
  */
