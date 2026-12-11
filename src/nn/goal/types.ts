@@ -258,6 +258,24 @@ export interface GoalControllerOptions {
   huntEvadeClearance?: number
   /** `huntEvade` 的最小剩余到达拍数；缺省 8（再近就来不及横移出弹道）。 */
   huntEvadeMinTicks?: number
+  /**
+   * HUNT「枪口即将开火」预判（A/B 臂，缺省 false）：没有在飞敌弹时，若某辆存活敌车的冷却
+   * 剩余 ≤6 拍且玩家正压在它炮口轴线上（≤8 格、弹道无遮挡），也横移出轴线。
+   *
+   * 依据（hunt-gap「目标全死即停」口径，`tmp/parked-attrib.ts` + `tmp/hunt-shot-probe2.ts`）：
+   * 执行器 421 次受击里 378（90%）发生在**移动中**，「停着挨打」只占 7% ⇒ 缺口是走在/走进
+   * 敌人轴线上；近距（≤8 格）开火后 15–30 拍就到，等子弹出来再挪已经晚了。
+   */
+  huntEvadeMuzzle?: boolean
+  /** 枪口预判的就绪窗口（拍）；缺省 6，0 = 只躲「现在就能开火」的枪口。 */
+  huntEvadeMuzzleReady?: number
+  /** 枪口预判复躲冷却（拍）；缺省 12。 */
+  huntEvadeMuzzleCd?: number
+  /**
+   * 枪口预判的走位门（缺省 `'along'`）：`'any'` 任何走位都躲、`'along'` 只躲沿炮口轴走、
+   * `'stand'` 只躲站定。横穿轴线的暴露只有一两拍，横移无收益；站定的横移没有路线成本。
+   */
+  huntEvadeMuzzleMode?: 'any' | 'along' | 'stand'
 }
 
 export interface GoalControllerStats {
@@ -316,8 +334,10 @@ export interface GoalControllerStats {
   laneWaits: number
   /** 为站定而先走进掩体的一步次数（`coverStop`）。 */
   coverSteps: number
-  /** 横扫脱离弹道（`huntEvade`）：横移改步的次数。 */
+  /** 横扫脱离弹道（`huntEvade`）：横移改步的次数（在飞敌弹触发）。 */
   evades: number
+  /** 枪口预判（`huntEvadeMuzzle`）：横移改步的次数（敌方即将开火触发）。 */
+  muzzleEvades: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -354,5 +374,6 @@ export function emptyStats(): GoalControllerStats {
     laneWaits: 0,
     coverSteps: 0,
     evades: 0,
+    muzzleEvades: 0,
   }
 }

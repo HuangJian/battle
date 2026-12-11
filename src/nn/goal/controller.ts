@@ -117,7 +117,10 @@ import {
   THREAT_STEP_WINDOW_TICKS,
   EVADE_CLEARANCE_PX,
   EVADE_MIN_TICKS,
+  EVADE_MUZZLE_CD,
+  EVADE_MUZZLE_READY_TICKS,
   evadeDir,
+  readyMuzzleDir,
 } from './threat'
 import { buildFireBonus } from './fire-route'
 import { carvePlan, slideAlongWall } from './motion'
@@ -172,6 +175,14 @@ export class GoalController implements InputLike {
   private readonly huntEvade: boolean
   /** 横扫的安全横向净空（px，剂量扫描用）。 */
   private readonly huntEvadeClearance: number
+  /** 枪口预判（A/B，缺省关）：见 `types.GoalControllerOptions.huntEvadeMuzzle`。 */
+  private readonly huntEvadeMuzzle: boolean
+  /** 枪口预判的就绪窗口（拍）与复躲冷却（拍）。 */
+  private readonly huntEvadeMuzzleReady: number
+  private readonly huntEvadeMuzzleCd: number
+  private readonly huntEvadeMuzzleMode: 'any' | 'along' | 'stand'
+  /** 枪口预判的下次可用拍（`world.frame` 口径）。 */
+  private muzzleEvadeAt = -1
   /** 横扫要求的最小剩余到达拍数（早反应 vs 省时间，剂量扫描用）。 */
   private readonly huntEvadeMinTicks: number
   /** 无进展等待计数（faceWaitBreak 用）。 */
@@ -368,6 +379,10 @@ export class GoalController implements InputLike {
     this.huntEvade = opts.huntEvade !== false
     this.huntEvadeClearance = Math.max(18, opts.huntEvadeClearance ?? EVADE_CLEARANCE_PX)
     this.huntEvadeMinTicks = Math.max(2, opts.huntEvadeMinTicks ?? EVADE_MIN_TICKS)
+    this.huntEvadeMuzzle = opts.huntEvadeMuzzle === true
+    this.huntEvadeMuzzleReady = Math.max(0, opts.huntEvadeMuzzleReady ?? EVADE_MUZZLE_READY_TICKS)
+    this.huntEvadeMuzzleCd = Math.max(0, opts.huntEvadeMuzzleCd ?? EVADE_MUZZLE_CD)
+    this.huntEvadeMuzzleMode = opts.huntEvadeMuzzleMode ?? 'along'
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -609,21 +624,40 @@ export class GoalController implements InputLike {
    * 就横移一步离开弹道（几何与依据见 `threat.evadeDir`）。
    *
    * 三条自我约束：
-   *   · 本拍已经决定开火（`firing` / 转向开火 / 凿墙）⇒ 先打，不抢这一拍；
+   *   · 本拍已经决定开火（`firing` / 转向开火 / 凿墙）⇒ 先打，不抢这一拍。
+   *     （已知代价：贴着堵路车身的**盲射**也会置 `firing`，那种死锁里不会横扫 —— 单独
+   *     把门收窄到「有射击解的对射」实测净 −1.6% damage/+0.2pp 完成率 = 噪音级，未采纳。）
    *   · 只覆盖 `moveDir`，不碰 stop/fire 的其它状态 —— 出手由 `tryDirectFire` 决定；
    *   · 覆盖后握满 `TURN_HOLD_TICKS` 并强制重规划（与 dodge 同一套「离开路径」善后）。
+   *
+   * 两级触发：① 已有在飞敌弹（`evadeDir`）；② 没有在飞弹、但某辆**快能开火**的敌车正对着我
+   * （`readyMuzzleDir`，A/B 缺省关）。后者要早 15–30 拍，治「子弹出来再挪已经晚了」。
    */
   private applyEvade(player: Tank): void {
     if (!this.huntEvade) return
     const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
     if (type !== GOAL_HUNT) return
     if (this.firing || this.turnFireDir || this.carveCell) return
-    const d = evadeDir(this.world, player, {
+    const canStep = (dir: Direction): boolean =>
+      stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir)
+    let d = evadeDir(this.world, player, {
       clearancePx: this.huntEvadeClearance,
       minTicks: this.huntEvadeMinTicks,
-      canStep: (dir) =>
-        stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir),
+      canStep,
     })
+    if (!d && this.huntEvadeMuzzle && this.world.frame >= this.muzzleEvadeAt) {
+      d = readyMuzzleDir(this.world, player, {
+        clearancePx: this.huntEvadeClearance,
+        readyTicks: this.huntEvadeMuzzleReady,
+        moveDir: this.moveDir,
+        moveMode: this.huntEvadeMuzzleMode,
+        canStep,
+      })
+      if (d) {
+        this.stats.muzzleEvades += 1
+        this.muzzleEvadeAt = this.world.frame + this.huntEvadeMuzzleCd
+      }
+    } else if (d) this.stats.evades += 1
     if (!d) return
     this.stats.evades += 1
     this.moveDir = d

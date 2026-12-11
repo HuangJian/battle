@@ -123,6 +123,14 @@ interface Args {
   evadeClearance: number
   /** 横扫最小到达拍数剂量（0 = 用缺省）。 */
   evadeMinTicks: number
+  /** 枪口预判（A/B，缺省关）。 */
+  evadeMuzzle: boolean
+  /** 枪口预判就绪窗口（拍，-1 = 用缺省）。 */
+  evadeMuzzleReady: number
+  /** 枪口预判复躲冷却（拍，-1 = 用缺省）。 */
+  evadeMuzzleCd: number
+  /** 枪口预判走位门（'' = 用缺省 along）。 */
+  evadeMuzzleMode: string
   /** 执行器目标排序（A/B，缺省 = 建目录的槽序）：nearest = 开局离玩家最近优先；hp = 残血优先；base = 离基地最近优先。 */
   orderNearest: boolean
   orderHp: boolean
@@ -139,6 +147,16 @@ function num(argv: string[], flag: string, dflt: number): number {
   if (i < 0) return dflt
   const v = Number(argv[i + 1])
   return Number.isFinite(v) && v >= 0 ? v : dflt
+}
+
+function str(argv: string[], flag: string, dflt: string): string {
+  const i = argv.indexOf(flag)
+  return i >= 0 ? (argv[i + 1] ?? dflt) : dflt
+}
+
+/** `--evade-muzzle-mode` 取值校验（未知值落回缺省）。 */
+function modeArg(v: string): 'any' | 'along' | 'stand' | undefined {
+  return v === 'any' || v === 'along' || v === 'stand' ? v : undefined
 }
 
 function boolFlag(argv: string[], flag: string, dflt: boolean): boolean {
@@ -236,6 +254,10 @@ function parseArgs(argv: string[]): Args {
     evade: !argv.includes('--no-hunt-evade'),
     evadeClearance: num(argv, '--evade-clearance', 0),
     evadeMinTicks: num(argv, '--evade-min-ticks', 0),
+    evadeMuzzle: argv.includes('--evade-muzzle'),
+    evadeMuzzleReady: num(argv, '--evade-muzzle-ready', -1),
+    evadeMuzzleCd: num(argv, '--evade-muzzle-cd', -1),
+    evadeMuzzleMode: str(argv, '--evade-muzzle-mode', ''),
     orderNearest: argv.includes('--order-nearest'),
     orderHp: argv.includes('--order-hp'),
     orderBase: argv.includes('--order-base'),
@@ -667,6 +689,10 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     huntEvade: args.evade,
     huntEvadeClearance: args.evadeClearance > 0 ? args.evadeClearance : undefined,
     huntEvadeMinTicks: args.evadeMinTicks > 0 ? args.evadeMinTicks : undefined,
+    huntEvadeMuzzle: args.evadeMuzzle,
+    huntEvadeMuzzleReady: args.evadeMuzzleReady >= 0 ? args.evadeMuzzleReady : undefined,
+    huntEvadeMuzzleCd: args.evadeMuzzleCd >= 0 ? args.evadeMuzzleCd : undefined,
+    huntEvadeMuzzleMode: modeArg(args.evadeMuzzleMode),
   })
   ctl.setGoals(goals)
   const simE = new Simulation(wE, ctl)
@@ -1071,6 +1097,10 @@ async function parentMain(): Promise<void> {
     if (!args.evade) cmd.push('--no-hunt-evade')
     if (args.evadeClearance > 0) cmd.push('--evade-clearance', String(args.evadeClearance))
     if (args.evadeMinTicks > 0) cmd.push('--evade-min-ticks', String(args.evadeMinTicks))
+    if (args.evadeMuzzle) cmd.push('--evade-muzzle')
+    if (args.evadeMuzzleReady >= 0) cmd.push('--evade-muzzle-ready', String(args.evadeMuzzleReady))
+    if (args.evadeMuzzleCd >= 0) cmd.push('--evade-muzzle-cd', String(args.evadeMuzzleCd))
+    if (args.evadeMuzzleMode !== '') cmd.push('--evade-muzzle-mode', args.evadeMuzzleMode)
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')

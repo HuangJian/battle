@@ -20,6 +20,8 @@ import { CELL, GRID } from '../../src/constants'
 import type { StageData } from '../../src/types'
 import { evadeDir } from '../../src/nn/goal/threat'
 import { canStep } from '../../src/ai/perception'
+import { placeEnemy } from '../helpers'
+import { readyMuzzleDir } from '../../src/nn/goal/threat'
 
 function arena(): StageData {
   const tiles: string[] = []
@@ -144,5 +146,78 @@ describe('evadeDir — 横扫脱离弹道', () => {
       pierce: 0,
     } as never)
     expect(evadeDir(world, world.player!, opts)).toBe(null)
+  })
+})
+
+/**
+ * 「枪口即将开火」预判（`huntEvadeMuzzle`，2026-12-11 追加）。
+ *
+ * 量出来的口径（`tmp/parked-attrib.ts` + `tmp/hunt-shot-probe2.ts`，按 hunt-gap 的
+ * 「目标全死即停」口径复算）：执行器 90% 的受击发生在**移动中**（378/421），
+ * 停在轴线上只占 7%。所以预判的目标不是「别站住」，而是「别在敌人可开火时走进/走在它的轴线上」。
+ */
+describe('readyMuzzleDir — 枪口即将开火的预判', () => {
+  function withEnemy(dir: 'up' | 'down' | 'left' | 'right', ready: boolean): World {
+    const world = makeWorld()
+    // 玩家在 (10,12)；敌车放 (8,12) 对齐行。
+    const e = placeEnemy(world, 8, 12, 'basic', dir)
+    e.spawnTimer = 0
+    e.nextFireInterval = 800
+    // lastFire 用拍数换算：ready ⇒ 已经过了整个间隔；否则只过了 100ms。
+    e.lastFire = world.frame * (1000 / 60) - (ready ? 800 : 100)
+    return world
+  }
+
+  it('① 敌车就绪且玩家在它轴线前方 ⇒ 返回横移方向', () => {
+    const world = withEnemy('right', true)
+    const d = readyMuzzleDir(world, world.player!, { clearancePx: 32 })
+    expect(d === 'up' || d === 'down').toBe(true)
+  })
+
+  it('② 敌车刚开过火（冷却还早）⇒ 不触发', () => {
+    const world = withEnemy('right', false)
+    expect(readyMuzzleDir(world, world.player!, { clearancePx: 32 })).toBe(null)
+  })
+
+  it('③ 玩家不在轴线上 ⇒ 不触发', () => {
+    const world = withEnemy('up', true)
+    // 敌车朝上，玩家在它右侧同一行 ⇒ 不在弹道上。
+    expect(readyMuzzleDir(world, world.player!, { clearancePx: 32 })).toBe(null)
+  })
+
+  it('④ 弹道被砖挡住 ⇒ 不触发', () => {
+    const world = withEnemy('right', true)
+    // 敌车 (8,12) 朝右、玩家在 (10,12)：枪口轴线在 y=13 行、x∈[10,11] 列；在那条线上砌一块砖。
+    world.tileMap.set(10, 13, 'brick')
+    expect(readyMuzzleDir(world, world.player!, { clearancePx: 32 })).toBe(null)
+  })
+
+  it('⑥ 正在横穿轴线（与炮口轴垂直）⇒ 不触发', () => {
+    const world = withEnemy('right', true)
+    // 敌车朝右（横轴），玩家打算上下走 ⇒ 只是穿过扫描线，横移没有收益。
+    expect(readyMuzzleDir(world, world.player!, { clearancePx: 32, moveDir: 'up' })).toBe(null)
+  })
+
+  it('⑦ 正沿轴线走（与炮口轴平行）⇒ 触发', () => {
+    const world = makeWorld()
+    const e = placeEnemy(world, 8, 12, 'basic', 'down')
+    e.nextFireInterval = 800
+    e.lastFire = world.frame * (1000 / 60) - 800
+    // 玩家在敌车正下方 (8,14)（同列、朝下 ⇒ 在它的扫描线上）。
+    world.player!.x = 8 * CELL
+    world.player!.y = 14 * CELL
+    const d = readyMuzzleDir(world, world.player!, { clearancePx: 32, moveDir: 'down' })
+    expect(d === 'left' || d === 'right').toBe(true)
+  })
+
+  it('⑤ 太远（> maxCells）⇒ 不触发', () => {
+    const world = makeWorld()
+    const e = placeEnemy(world, 8, 12, 'basic', 'right')
+    e.nextFireInterval = 800
+    e.lastFire = world.frame * (1000 / 60) - 800
+    // 玩家挪到 14 格处（> maxCells=8）。
+    world.player!.x = 22 * CELL
+    world.player!.y = 12 * CELL
+    expect(readyMuzzleDir(world, world.player!, { clearancePx: 32, maxCells: 8 })).toBe(null)
   })
 })

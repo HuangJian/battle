@@ -68,6 +68,15 @@ export const EVADE_CLEARANCE_PX = 32
 export const EVADE_MIN_TICKS = 8
 /** 只理会这么远以内的来袭弹（格）——更远的先撞墙/自己会散。 */
 export const EVADE_MAX_CELLS = 12
+/**
+ * 枪口预判（`readyMuzzleDir`）的距离上限（格）：再远的枪口，敌人开火后我方还有足够时间反应；
+ * 近处（≤8 格）开火后 15–30 拍就到，等子弹出来再挪已经晚了。
+ */
+export const EVADE_MUZZLE_CELLS = 8
+/** 枪口预判只对「还剩这么多拍就能开火」的敌车触发（缺省 6 ≈ 半个冷却窗口）。 */
+export const EVADE_MUZZLE_READY_TICKS = 6
+/** 枪口预判的复躲冷却（拍）：刚横移过就不再连续触发，防止与路径来回拉扯。 */
+export const EVADE_MUZZLE_CD = 12
 
 /**
  * 计算本拍 A* 每格威胁成本（`row*GRID+col`，与 `pathfind` 内部 cellKey 同约定）。
@@ -436,22 +445,119 @@ export function evadeDir(
     if (arrival < minTicks || arrival >= bestArrival) continue
     // 弹道先撞墙 ⇒ 这发到不了我这里，不用躲。
     if (axisBlocked(world, bcx, bcy, vertical ? 0 : v.dx, vertical ? v.dy : 0, fwd)) continue
-    const first: Direction = vertical ? (off > 0 ? 'right' : 'left') : off > 0 ? 'down' : 'up'
-    const second: Direction = vertical ? (off > 0 ? 'left' : 'right') : off > 0 ? 'up' : 'down'
-    const firstOk = !canStep || canStep(first)
-    const secondOk = canStep ? canStep(second) : true
-    let pick: Direction | null = null
-    if (firstOk && secondOk) {
-      const s1 = opts?.score ? opts.score(first) : 1
-      const s2 = opts?.score ? opts.score(second) : 0
-      pick = s2 > s1 ? second : first
-    } else if (firstOk) pick = first
-    else if (secondOk) pick = second
+    const pick = offAxisStep(vertical, off, canStep, opts?.score)
     if (!pick) continue
     bestDir = pick
     bestArrival = arrival
   }
   return bestDir
+}
+
+/**
+ * 「枪口即将开火」预判：某辆存活敌车**现在就快能开火**（冷却剩余 ≤ `readyTicks`），而玩家正压在
+ * 它的炮口轴线上（±`clearancePx`、前方 ≤`maxCells` 格、弹道无遮挡）⇒ 返回离开轴线那一侧的
+ * 横移方向。比 `evadeDir` 早 15–30 拍，用来对付「子弹出来再挪已经晚了」的近距枪口。
+ *
+ * 为什么要预判（按 hunt-gap「目标全死即停」口径复算，`tmp/parked-attrib.ts` + `hunt-shot-probe2.ts`）：
+ * 执行器 421 次受击里 **378（90%）发生在移动中**，其中「停着挨打」只占 7% ⇒ 缺口是
+ * **走在/走进敌人轴线上**，而不是站着不动。敌人按 `fireTimer` 开火、`shouldFireInDir` 只在玩家
+ * 落在该朝向扫描线上时放行，所以「它在轴线前方 + 它快能开火」就是下一次受击的前兆。
+ */
+export function readyMuzzleDir(
+  world: World,
+  player: Tank,
+  opts?: {
+    /** 安全横向净空（px，玩家中心到枪口轴线）。 */
+    clearancePx?: number
+    /** 只关心这么近的枪口（格）。 */
+    maxCells?: number
+    /** 冷却剩余 ≤ 这么多拍才躲（0 = 现在就能开火）。 */
+    readyTicks?: number
+    /**
+     * 本拍打算走的方向（null = 站定）。给了就只对「沿该轴线走 / 站定」触发：
+     * 敌人只在玩家落在扫描线上时开火，**横穿**轴线只是一两拍的事、横移毫无收益；
+     * 真正危险的是**沿着**轴线走（长时间留在扫描线上）。
+     */
+    moveDir?: Direction | null
+    /** 走位模式：任何（缺省）· 只沿轴 · 只站定（见 `moveDir`）。 */
+    moveMode?: 'any' | 'along' | 'stand'
+    /** 候选方向过滤（引擎这一拍真的会执行吗）；缺省全许可。 */
+    canStep?: (dir: Direction) => boolean
+    /** 两侧都可走时的偏好分（越大越优先；缺省「离开轴线那一侧」优先）。 */
+    score?: (dir: Direction) => number
+  },
+): Direction | null {
+  const clearance = opts?.clearancePx ?? EVADE_CLEARANCE_PX
+  const maxCells = opts?.maxCells ?? EVADE_MUZZLE_CELLS
+  const readyTicks = opts?.readyTicks ?? EVADE_MUZZLE_READY_TICKS
+  const canStep = opts?.canStep
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const tanks = world.allTanks
+  let bestLeft = Infinity
+  let bestDir: Direction | null = null
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const left = fireReadyInTicks(world, e)
+    if (left > readyTicks || left >= bestLeft) continue
+    const v = DIR_VECTORS[e.dir]
+    const m = muzzleOfTank(e)
+    const vertical = v.dx === 0
+    const mode = opts?.moveMode ?? 'along'
+    const md = opts?.moveDir ?? null
+    if (mode === 'stand') {
+      if (md !== null) continue
+    } else if (mode === 'along') {
+      if (md !== null) {
+        const along = md === 'up' || md === 'down' ? vertical : !vertical
+        if (!along) continue
+      }
+    }
+    const off = vertical ? pcx - m.x : pcy - m.y
+    if (Math.abs(off) >= clearance) continue
+    const fwd = vertical ? (pcy - m.y) * v.dy : (pcx - m.x) * v.dx
+    if (fwd <= 0 || fwd > maxCells * CELL) continue
+    if (axisBlocked(world, m.x, m.y, v.dx, v.dy, fwd)) continue
+    const pick = offAxisStep(vertical, off, canStep, opts?.score)
+    if (!pick) continue
+    bestDir = pick
+    bestLeft = left
+  }
+  return bestDir
+}
+
+/** 离下一次能开火还有几拍（0 = 现在就能打；无冷却视为 0）。 */
+function fireReadyInTicks(world: World, t: Tank): number {
+  const iv = t.nextFireInterval ?? 0
+  if (!(iv > 0)) return 0
+  const since = world.frame * TICK_MS - (t.lastFire ?? -9999)
+  if (since >= iv) return 0
+  return Math.ceil((iv - since) / TICK_MS)
+}
+
+/**
+ * 「离开轴线那一侧」的选择：`off` 有符号（> 0 ⇒ 玩家在轴的正方向一侧）。
+ * 两侧都走得了时按 `score` 择优（缺省优先离开轴线那一侧）。
+ */
+function offAxisStep(
+  vertical: boolean,
+  off: number,
+  canStep: ((dir: Direction) => boolean) | undefined,
+  score: ((dir: Direction) => number) | undefined,
+): Direction | null {
+  const first: Direction = vertical ? (off > 0 ? 'right' : 'left') : off > 0 ? 'down' : 'up'
+  const second: Direction = vertical ? (off > 0 ? 'left' : 'right') : off > 0 ? 'up' : 'down'
+  const firstOk = !canStep || canStep(first)
+  const secondOk = canStep ? canStep(second) : true
+  if (firstOk && secondOk) {
+    const s1 = score ? score(first) : 1
+    const s2 = score ? score(second) : 0
+    return s2 > s1 ? second : first
+  }
+  if (firstOk) return first
+  if (secondOk) return second
+  return null
 }
 
 /** 沿弹道 `fwd` px 内是否先撞到砖/钢/基地（子弹到不了玩家）。 */
