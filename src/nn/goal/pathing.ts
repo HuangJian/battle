@@ -78,11 +78,16 @@ export function matchEntity(
  * （封顶 12 格）或 tier 变化被反复判 invalid ⇒ 执行器原地打转（hunt-gap 实测
  * invalid 计数以千计、干等拍 500+）。
  */
-export function nearestEnemy(world: World, from: Cell): Tank | null {
+export function nearestEnemy(
+  world: World,
+  from: Cell,
+  allowedIds?: ReadonlySet<number>,
+): Tank | null {
   let best: Tank | null = null
   let bestDist = Infinity
   for (const t of world.allTanks) {
     if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+    if (allowedIds && !allowedIds.has(t.id)) continue // 只在任务目标集内退化（单目标场景不抓错人）
     const c = centerCell(t)
     const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
     if (d < bestDist || (d === bestDist && best !== null && t.id < best.id)) {

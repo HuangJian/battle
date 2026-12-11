@@ -37,6 +37,11 @@ export interface GoalTokenLike {
   slot?: number // 实体槽（1..4 敌槽，按像素距离排序；只在注入时判身份）
   /** A1：`packMatchKey(tier, bonus, cell26)`；没有 ⇒ 退化成「注入时冻结格」。 */
   matchKey?: number
+  /**
+   * 目标集身份（同进程内稳定）：`huntRelaxMatch` 的「宽松匹配」只允许退化到
+   * **携带 trackId 的本任务目标**（避免单目标场景抓错人）。缺省无 ⇒ 不退化。
+   */
+  trackId?: number
 }
 
 export interface GoalControllerOptions {

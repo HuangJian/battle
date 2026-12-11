@@ -66,6 +66,13 @@ export interface TrackingIO {
   chooseStance(player: Tank, enemy: Tank): Cell | null
 }
 
+/** 本任务目标集的 trackId（`huntRelaxMatch` 只允许退化到这些车，单目标场景不抓错人）。 */
+function goalTrackIds(goals: readonly GoalTokenLike[]): Set<number> {
+  const s = new Set<number>()
+  for (const g of goals) if (g.trackId !== undefined) s.add(g.trackId)
+  return s
+}
+
 /**
  * 解析当前槽：把 `goals[goalIdx]` 变成可驾驶的格（实体目标走 matchKey 重锚）。
  * 解析不出格 ⇒ 记 unreachable 并跳到下一个槽；全部弹完 ⇒ `goalCell = null`（HOLD）。
@@ -102,7 +109,8 @@ export function resolveGoal(io: TrackingIO): void {
       (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) &&
       seed.col >= 0
     ) {
-      pick = nearestEnemy(io.world, seed)
+      const allowed = goalTrackIds(io.goals)
+      if (allowed.size > 0) pick = nearestEnemy(io.world, seed, allowed)
     }
     const cell = entity
       ? pick
@@ -187,7 +195,8 @@ export function reanchor(io: TrackingIO): boolean {
   )
   // HUNT/ATTACK 宽松匹配（A/B）：身份失配时退化为最近存活敌车（清场语义，身份不重要）。
   if (!best && io.relaxMatch && (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) && last.col >= 0) {
-    best = nearestEnemy(io.world, last)
+    const allowed = goalTrackIds(io.goals)
+    if (allowed.size > 0) best = nearestEnemy(io.world, last, allowed)
   }
   if (!best) {
     io.stats.mismatches += 1
