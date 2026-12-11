@@ -16401,3 +16401,27 @@ Manhattan 启发式会高估剩余代价 ⇒ 调用方按 `1 − max(折扣)` �
 **验证**：临时把 `heuristicScale` 推广到 `bonusCosts` 后跑出的读数见上；改回后 `def` 臂
 550 行 `exec` 与 `tmp/cover-r13d/def` **逐字节相同**。门禁：`bun run check` / `bun run build` 绿。
 **证据**：`tmp/cover-r13e/{def,def2,nofr}` · `tmp/cover-r13d/def`。
+
+## §2026-12-11-hunt-parity-push — hunt 配对计量：两大短板「只打跟踪目标」「排队目标失配弹槽」（缺省修）
+
+**用户口径**（2026-12-11）：「pickup 和 shoot 已经基本对齐人类，接下来打磨 hunt……先使用单目标 hunt 的所有人类录像片段，比较执行器 vs 人类……努力打磨执行器，让其能达到接近人类的表现。」
+
+**工具**：新增 `tools/sim/hunt-gap.ts` —— 与 `pickup-gap` 同构的**配对双臂**（同一拍快照：exec = `GoalController` 接管；human = `ReplayInput` 续播），指标含清场/拍数、开枪/瞄准/命中/击杀、受击（致死+非致死）、走格/卡住/反转、最长未开火拍、结局（基地被拆/命数/振荡）。自检：人类臂逐场景复现 `humanBudget`（106/108 精确，余为 1500 截断/人类中途致死）。
+
+**口径修正（重要）**：建目录的 `meta.success.enemyIds` 只含**已落地**目标（`aliveEnemies` 排除 `spawnTimer>0`），而每个 hunt 片段几乎都有一辆「落地中」的敌车 ⇒ **106/112 场景漏计**，`budget` 虚高、清场判据提前。本工具两条臂统一改为**快照处全部敌车**（= 建目录 `alive.length===0` 语义）。此修正本身让 n03 执行器清场从 60% 降到 36.5%（判据变难，人类臂同步）。
+
+**基线读数（修正口径 + 旧执行器，112 场景）**：清场 **45.5%** vs 人类 94.6%；受击 1.01 vs 0.28 /千拍；damage 9,408 vs 2,712；失败 = `state_end` 42（其中 **40 基地被拆**）· 振荡 14 · 致死 3；n03 最长未开火均值 **520 拍**。
+
+**机制一：HUNT 只打「跟踪的那一辆」**。`tryDirectFire` 对 HUNT 仅用 `trackedId` 求拦截解；跟踪目标长期无解时**一枪不发**（g61 探针：297 拍 `blockedShots`=218、基地被拆）。人类则打一切进入火线的敌人。
+**修法**：`huntAnyTarget`（缺省开）—— HUNT 直接开火对**所有**存活敌车求解（与 SHOOT 同口径），完成判据不变。**45.5% → 68.8%**（n03 36.5→62.4，致死 3→1）。
+
+**机制二：排队目标被反复判 invalid**。A1 `matchEntity` 身份匹配（tier/bonus + 漂移预算封顶 12 格）对「几十拍后才轮到的第 2/3 目标」频繁失配，`A1_MISMATCH_PATIENCE=3` 一拍容忍 ⇒ 逐目标弹槽、原地打转（全语料 `invalid` 计数**数千**；g55 探针：目标全部弹空后 `activeGoal=undefined` 冻结；干等 500–1700 拍）。
+**修法**：`huntRelaxMatch`（缺省开）—— HUNT/ATTACK 身份失配时退化为**最近存活敌车**（清场语义下身份不重要）。**68.8% → 85.7%**，`invalid` 归零；n01 91.7% · n02 93.3% · n03 83.5%（vs 人类 91.7/100/94.1）。
+
+**人类连招几何对照**（临时脚本 `tmp/engage-geometry.ts`，25 个 n02/n03 片段、全部「射线够到敌」的枪）：人类 **侧面 72% / 背面 13.5% / 并行 72%**；执行器 **侧面 67% / 背面 22.6% / 并行 67%**。⇒ 「错身侧击 + 平行车道伴行 + 背击」的现有机械（`pickStance` 背/侧候选 + `tryDirectFire` 全向拦截 + `turnDefer`）**已复现主要几何**，剩余差距不在这儿。
+
+**否决的实验（全部保留开关、缺省关）**：`huntLoose`（远程松射击，≈0 触发）· 目标排序 `nearest`/`hp`/`base`（≤+3.6pp 且干等变长）· `threatStepHunt`（受击略降但完成率降）· `huntSafeStance`（站位避火线，中性）· `--dodge`（更差，符合 pickup 旧结论）· 动态 `baseFirst`（与基地同列优先，83.0% 负收益）。
+
+**残余差距**：① 受击仍 ~3×（移动暴露；多个便宜旋钮全被实测否决，需要「暴露感知选位/选路」级改动）；② n03 还有 11 例基地被拆（追猎耗时/绕路把基地让给残敌）；③ 个别「被落地敌车顶死」片段（g79）。
+
+**门禁**：typecheck 绿；`bun run check` 除两个既有 `sh` 环境用例外全绿（2958 pass）；`tests/nn/goal-controller.test.ts` 更新（真失配桶改钉 `huntRelaxMatch:false` 旧臂，新增宽松匹配用例）。**证据**：`tmp/hunt-gap-r3`（基线）· `tmp/hg-any-relax`（缺省新臂）· `tmp/hunt-tr-{g35,g23,g61,g55,g79,g110}` · 探针 `tmp/probe-hunt-stall.ts`、`tmp/engage-geometry.ts`。
