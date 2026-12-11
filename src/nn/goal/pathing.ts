@@ -100,7 +100,9 @@ function pathBonus(bonus: Float64Array, from: Cell, path: Direction[]): number {
     else if (d === 'up') row -= 1
     else row += 1
     if (col < 0 || col >= N || row < 0 || row >= N) break
-    sum += bonus[row * N + col] ?? 0
+    // 索引必须是 `row*GRID+col`：生产者（`fire-route.ts` / `threat.ts`）按 26×26 铺，
+    // 用 25 作步长会读到错位的格（2026-12-11 修；与 `chooseAim` 的尺寸校验同口径）。
+    sum += bonus[row * GRID + col] ?? 0
   }
   return sum
 }
