@@ -53,6 +53,10 @@ interface Args {
   out: string
   workers: number
   tiers: Set<string> | null
+  /** 场景类别（缺省 hunt+hunt1；hunt=终局清场，hunt1=非终局单目标猎杀）。 */
+  classes: Set<string> | null
+  /** 严格模式：目标集 = enemyIds 原样（hunt1 需要；hunt 缺省会并入快照处全部敌车）。 */
+  strictTargets: boolean
   only: string | null
   limit: number
   replays: string
@@ -149,6 +153,8 @@ function parseArgs(argv: string[]): Args {
     out: argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/hunt-gap',
     workers: Math.floor(num(argv, '--workers', 8)),
     tiers: csv('--tier') ? new Set(csv('--tier')!) : null,
+    classes: csv('--class') ? new Set(csv('--class')!) : null,
+    strictTargets: argv.includes('--strict-targets'),
     only: argv.includes('--only') ? argv[argv.indexOf('--only') + 1]! : null,
     limit: Math.floor(num(argv, '--limit', 0)),
     replays: argv.includes('--replays')
@@ -522,7 +528,9 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
   const tier = rel[1] ?? '?'
   const sc: ScenarioFile = readScenario(file)
   const meta = sc.meta
-  if (meta.success.kind !== 'clear') return null
+  // `clear` = 终局清场（全部目标死）；`kill` = 单目标猎杀（只指定那一辆，hunt1）。
+  if (meta.success.kind !== 'clear' && meta.success.kind !== 'kill') return null
+  const isKill = meta.success.kind === 'kill'
   const enemyIds = meta.success.enemyIds
   const humanBudget = meta.budget
   const budget = Math.min(Math.round(humanBudget * args.budgetMult), args.maxBudget)
@@ -531,12 +539,12 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
   // 目标集修正：快照处所有敌车（含 `spawnTimer>0` 的落地中坦克）。建目录的
   // `aliveEnemies` 排除生成中 ⇒ 106/112 场景漏掉一辆正在落地的车，
   // 导致「清场」判据提前、人类预算虚高。两条臂用同一目标集。
-  const targetIds = [
-    ...new Set([
-      ...enemyIds,
-      ...world0.allTanks.filter((t) => t.alive && t.allegiance === 'enemy').map((t) => t.id),
-    ]),
-  ]
+  // `kill`（hunt1）严格按 enemyIds：其余敌车是环境，不是任务目标。
+  const strict = args.strictTargets || isKill
+  const extraIds = strict
+    ? []
+    : world0.allTanks.filter((t) => t.alive && t.allegiance === 'enemy').map((t) => t.id)
+  const targetIds = [...new Set([...enemyIds, ...extraIds])]
   const extraTargets = targetIds.length - enemyIds.length
   const goalTanks = world0.allTanks.filter((t) => targetIds.includes(t.id))
   // 基地格（eagle）位置：扫 grid 找 'base'（26 网格坐标，供排序/基地防御用）。
@@ -609,7 +617,8 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     slackCombat: args.slackCombat,
     breachFire: args.breachFire,
     huntLoose: args.huntLoose,
-    huntAnyTarget: args.huntAnyTarget,
+    // `kill`（单目标猎杀）：只许打指定目标——场上有别的车时「见到谁打谁」会拖慢/带偏。
+    huntAnyTarget: args.huntAnyTarget && !isKill,
     threatStepHunt: args.threatStepHunt,
     huntRelaxMatch: args.relaxMatch,
     huntSafeStance: args.safeStance,
@@ -747,7 +756,10 @@ function walkFiles(root: string): string[] {
 }
 
 function pickFiles(root: string, args: Args): string[] {
-  let files = walkFiles(root).filter((p) => relative(root, p).split(/[\\/]/)[0] === 'hunt')
+  const classes = args.classes ?? new Set(['hunt', 'hunt1'])
+  let files = walkFiles(root).filter((p) =>
+    classes.has(relative(root, p).split(/[\\/]/)[0] as string),
+  )
   if (args.tiers) {
     files = files.filter((p) => args.tiers!.has(relative(root, p).split(/[\\/]/)[1] ?? '?'))
   }
@@ -958,6 +970,8 @@ async function parentMain(): Promise<void> {
       args.catalog,
       '--replays',
       args.replays,
+      ...(args.classes ? ['--class', [...args.classes].join(',')] : []),
+      ...(args.strictTargets ? ['--strict-targets'] : []),
       '--budget-mult',
       String(args.budgetMult),
       '--max-budget',
