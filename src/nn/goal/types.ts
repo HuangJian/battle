@@ -70,6 +70,96 @@ export interface GoalControllerOptions {
    * 缺省 `false` = 保持侧/背朝向满 `TURNFIRE_HOLD_TICKS` 拍再转回（用户口径原文）。
    */
   turnFireRelease?: boolean
+  /**
+   * 威胁感知 A*（缺省 true）：把「会和敌弹/枪口同时到达」的格子加代价绕行，
+   * 让受击从「走进火线再靠 dodge 硬扛」变成「路线本身就避开」。
+   */
+  threatAvoid?: boolean
+  /**
+   * 敌方炮口射线在 A* 里的格罚上限（缺省 `tuning` 的 `THREAT_LANE_PENALTY=1.2`）。
+   * 逐拍对齐 2026-12-11：受击差的根因是「走进火线的次数」，扫描用（缺省不变）。
+   */
+  threatLanePenalty?: number
+  /** 敌方炮口射线的投影长度（格，缺省 14）。 */
+  threatLaneCells?: number
+  /**
+   * 每拍「下一步是否迈出去」的动态威胁门（缺省 false = 旧臂）：目的地格若与敌弹
+   * 时间对齐就停一拍。与 `threatAvoid` 的独立开关，便于配对 A/B。
+   */
+  threatHold?: boolean
+  /**
+   * 提前规避（缺省 true）：下一步落点若与敌弹时间对齐 ⇒ 换一步走（仍朝目标、落点安全），
+   * 而不是停住或撞上去。`false` = 配对旧臂（直走）。
+   */
+  threatStep?: boolean
+  /**
+   * 站定射击（A/B 臂，缺省 false）：就绪 + 朝向射线可打时停一拍再开火，
+   * 复刻人类「约 30% 时间站着打」的节奏。
+   */
+  stopFire?: boolean
+  /**
+   * 交火站定（缺省 true，`false` = 配对旧臂）：正前方射线上有敌人、这一发还在冷却、且道具还早
+   * ⇒ 停 ≤`HOLD_FIRE_MAX_TICKS` 拍等这一枪。与 `stopFire`（只停 1 拍）不同：这是跨拍状态。
+   */
+  holdFire?: boolean
+  /** 交火站定的安全闸（缺省 false，A/B 用）：被敌弹/敌方枪口覆盖的位置不站，站定时变危险即退出。 */
+  holdFireSafe?: boolean
+  /** 站定期间道具余量不足即退出（缺省 false，A/B 用）。 */
+  holdFireSlackExit?: boolean
+  /** 「只留不朝基地 + 冷却」档（缺省 false，A/B 用）：放开其余限制，用于验证安全闸。 */
+  holdFireOpen?: boolean
+  /**
+   * 顺路开火的横向容差（格，缺省 `OPFIRE_LATERAL_CELLS`，A/B 用）。
+   * 只作用于「行进的当前朝向」那一枪，不碰交火站定与选位开火。
+   */
+  opfireLateral?: number
+  /** 「落点与敌弹时间对齐」的判定窗口（拍，缺省 `THREAT_STEP_WINDOW_TICKS`，A/B 用）。 */
+  threatStepWindow?: number
+  /** 选位开火（缺省 true，`false` = 配对旧臂）：当前朝向打不到、邻格能打到时先走那一格。 */
+  fireStep?: boolean
+  /**
+   * 选位开火的路线保护（缺省 true，仅 `fireStep` 开启时生效）：只允许「不倒退、且不比当前格
+   * 离目标更远」的邻格。逐拍对齐发现旧版会为开一枪往回/往外走一步，路线被打乱是
+   * pickup 完成率下降的主因。`false` = 旧版四方向任选（配对臂）。
+   */
+  fireStepToward?: boolean
+  /** 转向预判（缺省 true，`false` = 配对旧臂）：换向冷却未过时先沿已提交方向继续走，别把整拍送给 halt。 */
+  turnDefer?: boolean
+  /**
+   * 一步横向脱离火线（缺省 false，A/B 用）：本拍要迈进的新格落在近处敌方枪口射线上时，
+   * 改走一个垂直方向（新格不在任何火线、不远离目标、落点安全）。
+   */
+  laneStep?: boolean
+  /**
+   * 进火线前等安全窗口（缺省 false，A/B 用）：下一步要跨进近处敌方枪口射线、而那辆车
+   * 马上要开枪（cd ≤ 8）时，先在原地等它把这一枪打出去（最多 12 拍），再跨。
+   */
+  laneWait?: boolean
+  /**
+   * 定时火线定价（缺省 false，A/B 用）：A* 只对「我到达时敌人正好在开枪窗口里」的火线格
+   * 加罚；敌人刚开过枪时火线免费 ⇒ 跨线自然排进安全窗口。
+   */
+  laneTiming?: boolean
+  /**
+   * 清路优先（缺省 false，A/B 用）：转向开火在多个可打目标里**优先选挡在路径上的那辆**
+   * （评分 ×1.6），先把挡路的清掉，少被迫穿它的火线。
+   */
+  routeClear?: boolean
+  /**
+   * 选路偏向交火（缺省 true）：给「站该格就能顺路打」的格子记负代价，
+   * A* 偏向走得稍长但一路能开火的路线。`false` = 配对旧臂（纯最短路）。
+   */
+  fireRoute?: boolean
+  /**
+   * 「结合道具倒计时」（缺省 true）：目标道具不是马上消失时，放开战斗节奏
+   * （转向开火路径闸放宽、允许站定射击），换命中；快消失时照旧抢时间。
+   */
+  slackCombat?: boolean
+  /**
+   * 隔砖开火（缺省 true）：射线先撞砖但砖后有敌人 ⇒ 先崩砖开线。
+   * 钢墙/基地挡住的不打。`false` = 配对旧臂（只在射线直通敌人时开火）。
+   */
+  breachFire?: boolean
 }
 
 export interface GoalControllerStats {
@@ -120,6 +210,12 @@ export interface GoalControllerStats {
   crossWaits: number
   /** 转向开火：侧面/背面转头射击的触发次数（不计入弹槽不变式）。 */
   turnFires: number
+  /** 动态威胁门：因「目的地与敌弹时间对齐」而停拍的次数。 */
+  stepHolds: number
+  /** 一步横向脱离火线：改步的次数。 */
+  laneSteps: number
+  /** 进火线前等安全窗口：停拍的次数。 */
+  laneWaits: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -151,5 +247,8 @@ export function emptyStats(): GoalControllerStats {
     readyTicks: 0,
     crossWaits: 0,
     turnFires: 0,
+    stepHolds: 0,
+    laneSteps: 0,
+    laneWaits: 0,
   }
 }

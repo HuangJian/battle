@@ -1,7 +1,7 @@
 /**
  * pathing.ts — 目标解析与路径规划：A1 实体匹配（matchKey + 时间漂移）、目标 → 格、A* 选站。
  */
-import type { Direction } from '../../constants'
+import { GRID, type Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { findPath, type Cell } from '../../utils/pathfind'
@@ -10,6 +10,7 @@ import {
   A1_DRIFT_AGE_MAX,
   A1_DRIFT_MAX,
   A1_DRIFT_TICKS_PER_CELL,
+  FIRE_ROUTE_SCORE_K,
   N,
   TURN_COST_CELLS,
 } from './tuning'
@@ -87,20 +88,52 @@ export function driftBudget(frame: number, goalsFrame: number, lastMatchFrame: n
  * 不改 `findPath` 本身：它是 God AI 共用的，改代价会动 God 行为（新纪元三件套）。
  * 砖目标仍用 `neighborOf` 的 8 个候选（±1/±2 格），只把「第一个可达」换成「分最低的」。
  */
+/** 路径沿途的开火收益总和（用于候选排序；与 `buildFireBonus` 同索引约定）。 */
+function pathBonus(bonus: Float64Array, from: Cell, path: Direction[]): number {
+  let col = from.col
+  let row = from.row
+  let sum = 0
+  for (let i = 0; i < path.length; i++) {
+    const d = path[i]!
+    if (d === 'left') col -= 1
+    else if (d === 'right') col += 1
+    else if (d === 'up') row -= 1
+    else row += 1
+    if (col < 0 || col >= N || row < 0 || row >= N) break
+    sum += bonus[row * N + col] ?? 0
+  }
+  return sum
+}
+
 export function chooseAim(
   world: World,
   from: Cell,
   to: Cell,
   brick: boolean,
   cellGoal: boolean,
+  threat?: Float64Array | null,
+  bonus?: Float64Array | null,
 ): Direction[] | null {
+  // 威胁成本（threat.ts）：把「会和敌弹/枪口同时到」的格子加价，A* 自己绕。
+  // 尺寸按 `GRID*GRID`（26×26）校验，与生产者（`threat.ts` / `fire-route.ts`）和
+  // `pathfind` 的 `row*GRID+col` 索引同口径。旧版用 25×25 ⇒ 两个数组全部被丢弃，
+  // `threatAvoid` / `fireRoute` 一直是空转（2026-12-11 修复，回归测试见
+  // `tests/nn/goal-pathing-threat.test.ts`）。
+  const threatCosts = threat && threat.length === GRID * GRID ? threat : undefined
+  // 开火收益（fire-route.ts）：让路线偏向「沿途能顺路打」的位置。
+  const bonusCosts = bonus && bonus.length === GRID * GRID ? bonus : undefined
   // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径，否则
   // 「规划器有路、运动层拒绝」= 原地空转（2026-12-10 实测只改规划器 0 例改善）。
   const boat = (world.player?.boatTimer ?? 0) > 0
   // 实体目标：先只算「到敌人格」这一条，可达就用它（与旧行为一致）；
   // 不可达才进下面的邻域回退，避免把「弹槽」当成唯一出路。
   if (!brick && !cellGoal) {
-    const direct = findPath(world.tileMap, from, to, { breakBrick: true, ignoreWater: boat })
+    const direct = findPath(world.tileMap, from, to, {
+      breakBrick: true,
+      ignoreWater: boat,
+      threatCosts,
+      bonusCosts,
+    })
     if (direct) return direct
   }
   const cands: Cell[] = brick
@@ -136,7 +169,12 @@ export function chooseAim(
   let bestScore = Infinity
   for (const aim of cands) {
     if (aim.col < 0 || aim.row < 0 || aim.col >= N || aim.row >= N) continue
-    const path = findPath(world.tileMap, from, aim, { breakBrick: true, ignoreWater: boat })
+    const path = findPath(world.tileMap, from, aim, {
+      breakBrick: true,
+      ignoreWater: boat,
+      threatCosts,
+      bonusCosts,
+    })
     if (!path) continue
     let turns = 0
     let prev = dir0
@@ -144,7 +182,11 @@ export function chooseAim(
       if (prev !== null && d !== prev) turns += 1
       prev = d
     }
-    const score = path.length + TURN_COST_CELLS * turns
+    // 选路偏好（用户 2026-12-10）：同长度/同转向的候选里，优先「沿途能顺路打」的那条。
+    // A* 内部已按 -bonus 计价，这里再把 bonus 加进候选评分，否则 `path.length` 会把
+    // A* 的偏好在最后一步抹掉（实测：只改 A* 内部 ⇒ 逐档零变化）。
+    const bs = bonusCosts ? pathBonus(bonusCosts, from, path) : 0
+    const score = path.length + TURN_COST_CELLS * turns - FIRE_ROUTE_SCORE_K * bs
     if (score < bestScore) {
       bestScore = score
       best = path

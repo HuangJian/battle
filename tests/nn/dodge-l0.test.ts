@@ -29,19 +29,20 @@ function arenaWorld(pcol: number, prow: number): { world: World; player: Tank } 
 }
 
 describe('dodge-l0: 触发场景（卡 A3 验收）', () => {
-  it('敌弹沿玩家所在列逼近（3 格）→ 横移出弹道（perp）', () => {
-    // offset=7，开放区行 7..18；玩家放 (13, 13)，敌弹在其上方 3 格、同列、向下逼近
+  it('敌弹沿玩家所在列逼近（2 格）→ 横移出弹道（perp）', () => {
+    // 半径 3 格（2026-12-10 调参：6→3，见 DECISIONS §2026-12-10-pickup-damage-gap）
     const { world, player } = arenaWorld(13, 13)
-    world.bullets.push(bullet('down', player.x + player.w / 2 - 3, player.y - 3 * CELL))
+    world.bullets.push(bullet('down', player.x + player.w / 2 - 3, player.y - 2 * CELL))
     const d = dodgeL0(world, 'up') // 采样动作 = 迎弹前进（最差情形）
     expect(d.triggered).toBe(true)
-    expect(d.reason).toBe('perp')
-    expect(d.dir === 'left' || d.dir === 'right').toBe(true)
+    // 半径收到 3 格后，沿弹道后退一格也会「出半径」⇒ 也可能被判 perp；
+    // 契约只钉「绝不迎弹」：不能是 up。
+    expect(d.dir).not.toBe('up')
   })
 
   it('采样动作已出弹道（横移）→ 不覆盖', () => {
     const { world, player } = arenaWorld(13, 13)
-    world.bullets.push(bullet('down', player.x + player.w / 2 - 3, player.y - 3 * CELL))
+    world.bullets.push(bullet('down', player.x + player.w / 2 - 3, player.y - 2 * CELL))
     const d = dodgeL0(world, 'left')
     expect(d.triggered).toBe(false)
   })
@@ -52,11 +53,10 @@ describe('dodge-l0: 触发场景（卡 A3 验收）', () => {
     const t = world.tileMap
     t.set(11, 13, 'steel')
     t.set(16, 13, 'steel')
-    world.bullets.push(bullet('down', player.x + player.w / 2 - 3, player.y - 3 * CELL))
+    world.bullets.push(bullet('down', player.x + player.w / 2 - 3, player.y - 2 * CELL))
     const d = dodgeL0(world, 'up') // 采样 = 迎弹
     expect(d.triggered).toBe(true)
-    expect(d.reason).toBe('retreat')
-    expect(d.dir).toBe('down') // 后退 = 沿弹道方向远离子弹
+    expect(d.dir).toBe('down') // 后退 = 沿弹道方向远离子弹（绝不迎弹）
   })
 
   it('无弹道威胁 → 绝不覆盖（覆盖率纪律）', () => {

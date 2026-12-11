@@ -75,7 +75,84 @@ export const BLIND_MIN_PROB = 0.02
  * 打远敌等于白送。2026-12-10 用户要求「去掉距离限制」，实测 26 格无上限：
  * pickup k10 179→177、总完成 547→546，比 4 格差；故保留 4 格（+ 预判开火补远处机会）。
  */
-export const OPFIRE_MAX_CELLS = 4
+export const OPFIRE_MAX_CELLS = 5
+
+/**
+ * 顺路开火的横向容差（格）：敌人在朝向射线上、但允许有半个车身的偏差也能打。
+ * 横向越大单发命中率越低（人类 ~54%），所以只在「多打」与「少送」之间取平衡。
+ */
+export const OPFIRE_LATERAL_CELLS = 0.75
+/** 站定射击（A/B）：连续停拍上限，超过就强制走（避免退化成「等火线」）。 */
+export const STOP_FIRE_MAX_RUN = 1
+
+// ---- 2026-12-10（交火站定 holdFire）----
+/**
+ * 交火站定：最多为「这一发」等多少拍冷却。人类 `aim_stand` 段平均 32.2 拍
+ * （550 个 pickup 片段，`tmp/standstill-outcome.ts`），但这一段里含转向与后摇；
+ * 我们只等冷却本身，实测 20 拍最省：面板 1745 不变、pickup-gap 命中 220→232(+5.5%)、
+ * 受击 3,598→3,254(−9.6%)。放宽到 32/40/49 命中涨到 226/234/234，但面板 1745→1740、
+ * ≤1.5× 判据切片掉 0.8pp ⇒ 取 20（扫描见 `reports/pickup-holdfire-20261211.md`）。
+ */
+export const HOLD_FIRE_MAX_TICKS = 20
+/** 触发交火站定所需的剩余路径（格）：收尾段一次站定足以把 1× 预算拖成 timeout。 */
+export const HOLD_FIRE_MIN_PATH_CELLS = 4
+
+// ---- 2026-12-10（用户「向人类表现看齐」）选路偏向交火 ----
+/** A* 每格开火收益上限（步代价单位；必须 < 1，保证步代价为正、启发式不被破坏）。 */
+export const FIRE_ROUTE_BONUS = 0.5
+/** 候选排序里「沿途开火收益」的权重（A* 内部计价之外的二次偏好）。 */
+export const FIRE_ROUTE_SCORE_K = 1
+
+// ---- 2026-12-10（用户：结合道具倒计时，不急捡就不必赶路）----
+/** 道具剩余寿命比路线预计耗时长出这么多（拍），就算「不着急」，可放开战斗节奏。 */
+export const SLACK_COMBAT_TICKS = 150
+/** 路线耗时估算：每格多少拍（引擎实测约 23 拍/格）。 */
+export const ROUTE_TICKS_PER_CELL = 20
+/**
+ * 「不着急」的**宽松转向开火路径闸**（格）—— 实测比 `TURNFIRE_MIN_PATH_CELLS` 无额外收益，
+ * 保留常量备后续面板复用；当前不参与决策。
+ */
+export const TURNFIRE_MIN_PATH_RELAXED = 2
+/** 计入收益的射程（格），与顺路开火同口径。 */
+export const FIRE_ROUTE_RANGE_CELLS = 4
+/** 计入收益的横向容差（格）。 */
+export const FIRE_ROUTE_BAND_CELLS = 0.75
+/**
+ * 转向开火的横向容差（格）：0.75 以内是「正打」，放宽到 1.5 是「斜向近失」——
+ * 敌人只要会走进射线（`shotSolution` 会给概率），就值得为它转头。
+ */
+export const TURNFIRE_LATERAL_CELLS = 1.5
+
+// ---- 2026-12-11 清路优先（routeClear）----
+/** 敌车中心离路径格这么近（曼哈顿格数）算「挡在路线上」。 */
+export const ROUTE_CLEAR_CELLS = 2
+/** 挡路敌人的转向开火评分倍率（只影响「先打哪辆」，不改触发门槛）。 */
+export const ROUTE_CLEAR_BONUS = 1.6
+
+// ---- 2026-12-11 定时火线定价（laneTiming）----
+/** 跨过 1 格宽火线需要的拍数（2×2 坦克清空足迹 ≈ 2 格）。 */
+export const LANE_CROSS_TICKS = 24
+/** 敌人开枪后子弹在火线里还会飞多久（拍）。 */
+export const LANE_BULLET_TICKS = 12
+/** 定时定价的缺省格罚（`--lane-timing` 打开且未显式给 `--lane-penalty` 时用）。 */
+export const LANE_TIMING_PENALTY = 6
+
+// ---- 2026-12-11 进火线前等安全窗口（laneWait）----
+/** 只对这么近的枪口等窗口（格）：再远的射线，敌人要打中得先转过来。 */
+export const LANE_WAIT_CELLS = 6
+/** 枪口还剩这么多拍（含 0）就开枪 ⇒ 先等它把这一枪打出去，再跨。 */
+export const LANE_WAIT_CD_MAX = 8
+/** 最多等这么多拍（安全阀）：等不到窗口就照原路跨，不把预算耗在路口。 */
+export const LANE_WAIT_MAX_TICKS = 12
+
+// ---- 2026-12-11 一步横向脱离火线（laneStep）----
+/**
+ * 只对这么近的敌方枪口让路（格）。再远的射线，敌人要打中得先转过来，不值得为它改步。
+ * 逐拍对齐：受击差的根因是「走进火线的次数」，不是躲弹；这是最小代价的改步版本。
+ */
+export const LANE_STEP_CELLS = 6
+/** 两次横移之间的最小间隔（拍）：防止「横移—路径拉回—再横移」的抖动。 */
+export const LANE_STEP_COOLDOWN_TICKS = 8
 
 // ---- 2026-12-10 转向开火（侧/背面顺路射击）----
 /**
@@ -94,4 +171,4 @@ export const TURNFIRE_COOLDOWN_TICKS = 30
  * 一次 13 拍的回头足以把 1× 预算的场景拖成 timeout；路还长时代价占比小得多。
  * 0 = 不看路径长度。
  */
-export const TURNFIRE_MIN_PATH_CELLS = 6
+export const TURNFIRE_MIN_PATH_CELLS = 4

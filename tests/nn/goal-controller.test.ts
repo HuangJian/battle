@@ -13,8 +13,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
-import { clearArena, placeEnemy, seedWorld } from '../helpers'
-import { CELL, GRID } from '../../src/constants'
+import { clearArena, placeEnemy, positionPlayer, seedWorld } from '../helpers'
+import { CELL, GRID, TICK_MS } from '../../src/constants'
 import type { Bullet, StageData, Tank } from '../../src/types'
 import {
   GoalController,
@@ -74,7 +74,7 @@ function run(
   world: World,
   goals: GoalTokenLike[],
   ticks: number,
-  opts: { replanEvery?: number; horizonTicks?: number } = {},
+  opts: { replanEvery?: number; horizonTicks?: number; laneWait?: boolean } = {},
 ): { trace: Trace[]; controller: GoalController } {
   const controller = new GoalController(world, opts)
   const sim = new Simulation(world, controller)
@@ -112,6 +112,35 @@ describe('goal-controller v1', () => {
     expect(trace.some((x) => x.fire)).toBe(true)
     // 不硬顶：开火期间不要求它穿过敌车（敌车血量/冷却不在本测范围）
     expect(trace.every((x) => x.col <= 3 || x.fire)).toBe(true)
+  })
+
+  it('⑥ laneWait：只在掩体后等窗口（看得见就不等）', () => {
+    // 看得见：敌车在 (7,22) 朝上（32×32 ⇒ 枪口在 col 8），玩家在 (7,20) 右跨的新格
+    // (8,20)/(8,21) 压在射线上，但视线无遮挡 ⇒ 不等（停下来 = 送它转身瞄准）。
+    const goals = [{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(20, 20) }]
+    const seen = makeWorld()
+    positionPlayer(seen, 7, 20, 'right')
+    const e = placeEnemy(seen, 7, 22, 'basic', 'up')
+    e.nextFireInterval = 800
+    e.lastFire = seen.frame * TICK_MS - (800 - 3 * TICK_MS) // 还剩 3 拍开枪
+    const a = run(seen, goals, 1, { laneWait: true })
+    expect(a.trace[0]!.dir).toBe('right')
+    expect(a.controller.stats.laneWaits).toBe(0)
+
+    // 看不见：敌车在 (6,24) 朝上（枪口 col 7），玩家在 (8,20) 左跨的新格 (7,20)/(7,21)
+    // 压在射线上；(8,22) 的砖挡住斜向视线但不挡 col 7 的射线 ⇒ 允许等。
+    const hidden = makeWorld()
+    positionPlayer(hidden, 8, 20, 'left')
+    hidden.tileMap.set(8, 22, 'brick')
+    const e2 = placeEnemy(hidden, 6, 24, 'basic', 'up')
+    e2.nextFireInterval = 800
+    e2.lastFire = hidden.frame * TICK_MS - (800 - 3 * TICK_MS)
+    const b = run(hidden, [{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(2, 20) }], 1, {
+      laneWait: true,
+    })
+    expect(b.trace[0]!.dir).toBe(null)
+    // `getMoveDirection()` 会再触发一次 refresh（懒求值），计数按「拍」不按「次」⇒ ≥1。
+    expect(b.controller.stats.laneWaits).toBeGreaterThanOrEqual(1)
   })
 
   it('② canonical 优先级：DEFEND 压过 NAVIGATE，且弹槽后切下一个', () => {
@@ -484,7 +513,8 @@ describe('goal-controller v1', () => {
 
   it('④a G1 dodge：弹道内改判横移（perp）并计数', () => {
     const world = makeWorld()
-    const controller = new GoalController(world, { replanEvery: 30 })
+    // 2026-12-11 起 dodge 缺省关（逐拍对齐：开启时受击反而高），这里显式打开测机制本身。
+    const controller = new GoalController(world, { replanEvery: 30, dodge: true })
     const sim = new Simulation(world, controller)
     controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(3, 14) }])
     // 先沿路走 15 拍：转向冷却（hard 200ms ≈ 12 拍）过期后横移才会被引擎接受。
@@ -492,7 +522,7 @@ describe('goal-controller v1', () => {
       sim.tick()
       controller.endFrame()
     }
-    enemyBulletAbove(world, -3)
+    enemyBulletAbove(world, -2)
     sim.tick()
     controller.endFrame()
     const d = controller.getMoveDirection()
@@ -509,8 +539,8 @@ describe('goal-controller v1', () => {
     p.dir = 'up'
     p.prevMoveDir = 'up'
     p.lastTurnMs = 0 // 本拍仍在冷却窗口内
-    enemyBulletAbove(world, -3)
-    const controller = new GoalController(world, { replanEvery: 30 })
+    enemyBulletAbove(world, -2)
+    const controller = new GoalController(world, { replanEvery: 30, dodge: true })
     const sim = new Simulation(world, controller)
     controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(3, 14) }])
     sim.tick()
@@ -519,6 +549,21 @@ describe('goal-controller v1', () => {
     expect(controller.stats.dodges).toBe(0)
     const d = controller.getMoveDirection()
     expect(d === 'up' || d === null).toBe(true)
+  })
+
+  it('④d dodge 缺省关（2026-12-11 默认翻转）：同一夹具下不触发', () => {
+    const world = makeWorld()
+    const controller = new GoalController(world, { replanEvery: 30 })
+    const sim = new Simulation(world, controller)
+    controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(3, 14) }])
+    for (let i = 0; i < 15; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    enemyBulletAbove(world, -2)
+    sim.tick()
+    controller.endFrame()
+    expect(controller.stats.dodges).toBe(0)
   })
 
   it('④c G1 路径消费：偏离上一格不丢步，立即重规划', () => {
@@ -542,6 +587,28 @@ describe('goal-controller v1', () => {
     controller.endFrame()
     expect(controller.stats.replans).toBe(2) // 偏离 ⇒ 立即重算
     expect(controller.plannedSteps).toBe(steps + 1) // 从 (2,20) 重新出发，不是旧路径少一步
+  })
+
+  it('⑤ 交火站定：正前方有敌 + 这一发还在冷却 ⇒ 停步等；关开关照常走', () => {
+    // 注意：不要 `endFrame()` 之后再读 —— 那会让 `getMoveDirection()` 重算一次
+    // （第二拍冷却已是 48，站定条件不再成立），读到的就不是本拍真正发出去的值。
+    const mk = (holdFire: boolean): { dir: string | null; fire: boolean } => {
+      const world = makeWorld()
+      const p = world.player!
+      // 冷却 250ms（15 拍）且刚开过火 ⇒ `cdLeft = 15 ≤ HOLD_FIRE_MAX_TICKS`。
+      p.nextFireInterval = 250
+      p.lastFire = 0
+      placeEnemy(world, 7, 20) // 正前方 3 格，与玩家同一行（横向偏差 0）
+      const controller = new GoalController(world, { replanEvery: 30, holdFire })
+      const sim = new Simulation(world, controller)
+      controller.setGoals([{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(22, 20) }])
+      sim.tick()
+      return { dir: controller.getMoveDirection(), fire: controller.isFiring() }
+    }
+    const on = mk(true)
+    expect(on.dir).toBe(null) // 站定：等这一发的冷却，不迈这一步
+    const off = mk(false)
+    expect(off.dir).not.toBe(null) // 缺省行为不变（旧路径照常走）
   })
 
   it('④ 源码不依赖 God 链（无 ai/god、无 GodAIInput）', () => {

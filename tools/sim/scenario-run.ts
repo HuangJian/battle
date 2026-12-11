@@ -15,6 +15,7 @@ import { CELL } from '../../src/constants'
 import { Simulation } from '../../src/game/Simulation'
 import { GoalController, GOAL_SHOOT, type GoalTokenLike } from '../../src/nn/goal-controller'
 import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/nn/goal/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/nn/goal/threat'
 import {
   cell25Of,
   classifyShot,
@@ -53,6 +54,46 @@ interface Args {
   turnFire: boolean
   /** 转向开火 A/B 臂：打完即收（默认保持侧/背朝向满冷却再转回）。 */
   turnFireRelease: boolean
+  /** 威胁感知 A* 开关（A/B 用；缺省开）。 */
+  threatAvoid: boolean
+  /** 选路偏向交火（缺省开；`--no-fire-route` = 纯最短路）。 */
+  fireRoute: boolean
+  /** 火线格罚上限（tuning 缺省 1.2；扫描用）。 */
+  lanePenalty: number
+  /** 火线投影长度（格；tuning 缺省 14）。 */
+  laneCells: number
+  /** 动态威胁门（A/B 用；缺省关）。 */
+  threatHold: boolean
+  /** 提前规避（A/B 用；缺省开）：落点有炮弹就换一步走。 */
+  threatStep: boolean
+  /** 站定射击（A/B 用；缺省关）。 */
+  stopFire: boolean
+  /** 交火站定（缺省开；`--no-hold-fire` 为配对旧臂）。 */
+  holdFire: boolean
+  /** 转向预判（缺省开；`--no-turn-defer` 为配对旧臂）。 */
+  turnDefer: boolean
+  /** 站定安全闸（A/B 用；缺省关）。 */
+  holdFireSafe: boolean
+  /** 站定余量退出（A/B 用；缺省关）。 */
+  holdFireSlackExit: boolean
+  /** 开放档（A/B 用；缺省关）。 */
+  holdFireOpen: boolean
+  /** 选位开火（缺省开；`--no-fire-step` = 配对旧臂）。 */
+  fireStep: boolean
+  /** 选位开火的路线保护（缺省开；`--fire-step-back` = 旧版四方向任选）。 */
+  fireStepToward: boolean
+  /** 一步横向脱离火线（A/B 用；缺省关）。 */
+  laneStep: boolean
+  /** 进火线前等安全窗口（A/B 用；缺省关）。 */
+  laneWait: boolean
+  /** 定时火线定价（A/B 用；缺省关）。 */
+  laneTiming: boolean
+  /** 清路优先（A/B 用；缺省关）。 */
+  routeClear: boolean
+  /** 顺路开火的横向容差（格；0 = 用 tuning 缺省）。 */
+  opfireLateral: number
+  /** 提前规避的敌弹时间窗口（拍；0 = 用 tuning 缺省）。 */
+  threatWindow: number
   trace: number
   quiet: boolean
   worker: boolean
@@ -84,7 +125,7 @@ function parseArgs(argv: string[]): Args {
     })(),
     tiers: csv('--tier') ? new Set(csv('--tier')!) : null,
     limit: Math.floor(num(argv, '--limit', 0)),
-    dodge: !argv.includes('--no-dodge'),
+    dodge: argv.includes('--dodge'),
     replanEvery: Math.max(1, Math.floor(num(argv, '--replan', 30))),
     budgetMult: (() => {
       const i = argv.indexOf('--budget-mult')
@@ -105,6 +146,26 @@ function parseArgs(argv: string[]): Args {
     // 缺省开（执行器缺省即开）；`--no-turn-fire` = 配对旧臂。
     turnFire: !argv.includes('--no-turn-fire'),
     turnFireRelease: argv.includes('--turn-fire-release'),
+    threatAvoid: !argv.includes('--no-threat'),
+    fireRoute: !argv.includes('--no-fire-route'),
+    lanePenalty: num(argv, '--lane-penalty', THREAT_LANE_PENALTY),
+    laneCells: Math.max(1, Math.floor(num(argv, '--lane-cells', THREAT_LANE_MAX_CELLS))),
+    threatHold: argv.includes('--threat-hold'),
+    threatStep: !argv.includes('--no-threat-step'),
+    stopFire: argv.includes('--stop-fire'),
+    holdFire: !argv.includes('--no-hold-fire'),
+    turnDefer: !argv.includes('--no-turn-defer'),
+    holdFireSafe: argv.includes('--hf-safe'),
+    holdFireSlackExit: argv.includes('--hf-slack-exit'),
+    holdFireOpen: argv.includes('--hf-open'),
+    fireStep: !argv.includes('--no-fire-step'),
+    fireStepToward: !argv.includes('--fire-step-back'),
+    laneStep: argv.includes('--lane-step'),
+    laneWait: argv.includes('--lane-wait'),
+    laneTiming: argv.includes('--lane-timing'),
+    routeClear: argv.includes('--route-clear'),
+    opfireLateral: num(argv, '--opfire-lateral', 0),
+    threatWindow: num(argv, '--threat-window', 0),
     // 执行器预算上限（安全帽）；1.5× 下人类预算封顶 1500 ⇒ 2250，留余量到 3000。
     maxBudget: Math.floor(num(argv, '--max-budget', 3000)),
     trace: Math.floor(num(argv, '--trace', 0)),
@@ -356,6 +417,26 @@ function runOne(file: string, args: Args, root: string): Result {
       crossWait: args.crossWait,
       turnFire: args.turnFire,
       turnFireRelease: args.turnFireRelease,
+      threatAvoid: args.threatAvoid,
+      fireRoute: args.fireRoute,
+      threatLanePenalty: args.lanePenalty,
+      threatLaneCells: args.laneCells,
+      threatHold: args.threatHold,
+      threatStep: args.threatStep,
+      stopFire: args.stopFire,
+      holdFire: args.holdFire,
+      turnDefer: args.turnDefer,
+      holdFireSafe: args.holdFireSafe,
+      holdFireSlackExit: args.holdFireSlackExit,
+      holdFireOpen: args.holdFireOpen,
+      fireStep: args.fireStep,
+      fireStepToward: args.fireStepToward,
+      laneStep: args.laneStep,
+      laneWait: args.laneWait,
+      laneTiming: args.laneTiming,
+      routeClear: args.routeClear,
+      opfireLateral: args.opfireLateral > 0 ? args.opfireLateral : undefined,
+      threatStepWindow: args.threatWindow > 0 ? args.threatWindow : undefined,
     })
     const sim = new Simulation(world, ctl)
     const goals = meta.goals
@@ -688,7 +769,26 @@ async function parentMain(): Promise<void> {
     ]
     if (!args.turnFire) cmd.push('--no-turn-fire')
     if (args.turnFireRelease) cmd.push('--turn-fire-release')
-    if (!args.dodge) cmd.push('--no-dodge')
+    if (!args.threatAvoid) cmd.push('--no-threat')
+    if (!args.fireRoute) cmd.push('--no-fire-route')
+    cmd.push('--lane-penalty', String(args.lanePenalty), '--lane-cells', String(args.laneCells))
+    if (args.threatHold) cmd.push('--threat-hold')
+    if (!args.threatStep) cmd.push('--no-threat-step')
+    if (args.stopFire) cmd.push('--stop-fire')
+    if (!args.holdFire) cmd.push('--no-hold-fire')
+    if (!args.turnDefer) cmd.push('--no-turn-defer')
+    if (args.holdFireSafe) cmd.push('--hf-safe')
+    if (args.holdFireSlackExit) cmd.push('--hf-slack-exit')
+    if (args.holdFireOpen) cmd.push('--hf-open')
+    if (!args.fireStep) cmd.push('--no-fire-step')
+    if (!args.fireStepToward) cmd.push('--fire-step-back')
+    if (args.laneStep) cmd.push('--lane-step')
+    if (args.laneWait) cmd.push('--lane-wait')
+    if (args.laneTiming) cmd.push('--lane-timing')
+    if (args.routeClear) cmd.push('--route-clear')
+    if (args.opfireLateral > 0) cmd.push('--opfire-lateral', String(args.opfireLateral))
+    if (args.threatWindow > 0) cmd.push('--threat-window', String(args.threatWindow))
+    if (args.dodge) cmd.push('--dodge')
     const proc = Bun.spawn({
       cmd,
       stdin: 'pipe',

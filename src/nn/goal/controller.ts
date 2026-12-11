@@ -33,7 +33,7 @@
  * **A1 实体重锚（2026-12-08 + 2026-12-10 时间漂移）**：entity 目标不靠持久 tank id —— 每拍用
  * `matchKey` 的 tier/bonus + 中心格漂移 ≤ `driftBudget()` 在存活敌人里找回同一个。
  */
-import { CELL, TICK_MS, type Direction } from '../../constants'
+import { CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS, type Direction } from '../../constants'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
@@ -48,13 +48,30 @@ import {
   BLIND_MIN_PROB,
   CROSS_WAIT_MAX_TICKS,
   FROZEN_SAFE_PX,
+  HOLD_FIRE_MAX_TICKS,
+  HOLD_FIRE_MIN_PATH_CELLS,
+  LANE_STEP_CELLS,
+  LANE_STEP_COOLDOWN_TICKS,
+  LANE_TIMING_PENALTY,
+  ROUTE_CLEAR_BONUS,
+  ROUTE_CLEAR_CELLS,
+  LANE_WAIT_CELLS,
+  LANE_WAIT_CD_MAX,
+  LANE_WAIT_MAX_TICKS,
   LEAD_MIN_PROB,
+  N,
+  OPPOSITE,
+  OPFIRE_LATERAL_CELLS,
   OPFIRE_MAX_CELLS,
+  TURNFIRE_LATERAL_CELLS,
   SHOOT_NEXT_LEAD_KEEP,
   SHOOT_NEXT_LEAD_TAKE,
   SHOOT_TURN_ADVANTAGE,
   STANCE_HOLD_NEAR,
+  ROUTE_TICKS_PER_CELL,
+  SLACK_COMBAT_TICKS,
   STANCE_REFRESH_TICKS,
+  STOP_FIRE_MAX_RUN,
   TURN_HOLD_TICKS,
   TURNFIRE_COOLDOWN_TICKS,
   TURNFIRE_HOLD_TICKS,
@@ -79,6 +96,20 @@ import {
   shotSolution,
 } from './aim'
 import { chooseAim } from './pathing'
+import {
+  anyEnemySeesPlayer,
+  buildThreatCosts,
+  enemyLaneCovers,
+  inEnemyLane,
+  threatAt,
+  THREAT_BULLET_PENALTY,
+  THREAT_LANE_MAX_CELLS,
+  THREAT_LANE_PENALTY,
+  THREAT_STEP_LANE_CELLS,
+  THREAT_STEP_MAX_HOLDS,
+  THREAT_STEP_WINDOW_TICKS,
+} from './threat'
+import { buildFireBonus } from './fire-route'
 import { carvePlan, slideAlongWall } from './motion'
 import { blindShotScore, leadProbability, looseShotDir, muzzleOf, shootClassAt } from './lead'
 import { advanceGoal, checkHit, completeGoal, reanchor, resolveGoal } from './tracking'
@@ -133,6 +164,81 @@ export class GoalController implements InputLike {
   private turnFireFired = false
   /** true = 打完整发立刻回原路径方向（引擎在冷却内自动 halt）；false = 保持到冷却满。 */
   private readonly turnFireRelease: boolean
+  /** 威胁感知 A*（threat.ts）：把「会和敌弹/枪口同时到」的格子加价绕行。 */
+  private readonly threatAvoid: boolean
+  /** 火线格罚强度 / 投影长度（缺省 = `tuning` 常量；A/B 扫描用）。 */
+  private readonly threatLanePenalty: number
+  private readonly threatLaneCells: number
+  private threatCache: Float64Array | null = null
+  private threatFrame = -1
+  /** 选路偏向交火（fire-route.ts）：每格「站这儿能顺路打」的收益图。 */
+  private readonly fireRoute: boolean
+  private bonusCache: Float64Array | null = null
+  /**
+   * 「结合道具倒计时」（用户 2026-12-10）：道具不是马上消失时，就不必急急忙忙赶路 ——
+   * 允许用更战斗化的节奏（转向开火放宽、站定射击）来换命中；快消失时照旧抢时间。
+   */
+  private readonly slackCombat: boolean
+  /** 隔砖开火：射线上先撞砖、砖后有敌人 ⇒ 崩砖开线（人类顺路拆墙）。 */
+  private readonly breachFire: boolean
+  /** 动态威胁门：目的地格与敌弹时间对齐就停一拍（默认关，A/B 用）。 */
+  private readonly threatHold: boolean
+  private stepHoldRun = 0
+  /**
+   * 提前规避（默认开）：下一步落点若与敌弹时间对齐 ⇒ **换一步走**（选仍朝目标、
+   * 且落点安全的可行方向），而不是停住或撞上去。用户口径 2026-12-10。
+   */
+  private readonly threatStep: boolean
+  /**
+   * 站定射击（A/B 臂，缺省关）：就绪 + 朝向射线可打时停一拍开火 —— 复刻人类
+   * 「约 30% 时间站着打、静止时瞄准弹 4.0/千拍」的节奏。连续停有上限。
+   */
+  private readonly stopFire: boolean
+  private stopRun = 0
+  /**
+   * 交火站定（A/B 臂，缺省关）：正前方射线上有敌人时停 ≤`HOLD_FIRE_MAX_TICKS` 拍打完。
+   * 与 `stopFire` 的区别是**跨拍状态**（1 拍 vs 32 拍），复刻人类 `aim_stand` 段。
+   */
+  private readonly holdFire: boolean
+  private holdFireRun = 0
+  /**
+   * 转向预判（缺省开，`false` = 配对旧臂）：引擎拒绝换向时会把 `moving` 清零 ⇒ 整拍原地。
+   * 这里在发方向前先看 `turnCooldownMs`，还没过就继续沿**已提交**方向走一拍，
+   * 别把这一拍送给 halt（`blocked` 归因里 `turn` 一项执行器 8.6‰ vs 人类 2.3‰）。
+   */
+  private readonly turnDefer: boolean
+  /**
+   * 交火站定的安全闸（A/B 臂，缺省关）：站定位置若已被敌弹/敌方枪口覆盖就不站，
+   * 站定中变危险也立刻退出。用户 2026-12-11「减少受击（提前预判敌人炮弹和火线）」。
+   */
+  private readonly holdFireSafe: boolean
+  /** 站定期间道具余量不足就退出（恢复拾取成功率；同样是退出条件，不是触发限制）。 */
+  private readonly holdFireSlackExit: boolean
+  /**
+   * 交火站定「只留不朝基地 + 还在冷却」档（A/B 臂，缺省关）：放开横向/距离/射线、
+   * 路径闸、倒计时闸与 20 拍上限。用户 2026-12-11 口径原样，用于验证安全闸能否兜住。
+   */
+  private readonly holdFireOpen: boolean
+  /**
+   * 选位开火（缺省开）：当前朝向打不到、但相邻一格能打到时就先走那一格
+   * （不停车）。人类在 pickup 路上就是这么做的 —— 挪到能打的位置，而不是站着等。
+   */
+  private readonly fireStep: boolean
+  private readonly fireStepToward: boolean
+  /** 一步横向脱离火线（缺省关，A/B 用）。 */
+  private readonly laneStep: boolean
+  private laneStepCd = 0
+  /** 进火线前等安全窗口（缺省关，A/B 用）。 */
+  private readonly laneWait: boolean
+  private laneWaitRun = 0
+  /** 定时火线定价（缺省关，A/B 用）。 */
+  private readonly laneTiming: boolean
+  /** 清路优先（缺省关，A/B 用）。 */
+  private readonly routeClear: boolean
+  /** 顺路开火的横向容差（格）。 */
+  private readonly opfireLateral: number
+  /** 提前规避的敌弹时间窗口（拍）。 */
+  private readonly threatStepWindow: number
 
   goals: GoalTokenLike[] = []
   goalIdx = 0
@@ -195,7 +301,9 @@ export class GoalController implements InputLike {
     this.replanEvery = Math.max(1, opts.replanEvery ?? 30)
     this.horizonTicks = Math.max(0, opts.horizonTicks ?? 0)
     this.a1 = opts.a1 !== false
-    this.dodge = opts.dodge !== false
+    // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
+    // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
+    this.dodge = opts.dodge === true
     this.dodgeShoot = opts.dodgeShoot === true
     this.shootMinScore = Math.max(0, opts.shootMinScore ?? BLIND_MIN_PROB)
     this.leadMinProb = Math.max(0, Math.min(1, opts.leadMinProb ?? LEAD_MIN_PROB))
@@ -205,6 +313,38 @@ export class GoalController implements InputLike {
     this.turnFireMinProb = Math.max(0, Math.min(1, opts.turnFireMinProb ?? TURNFIRE_MIN_PROB))
     // 缺省「保持侧/背朝向满转向冷却再转回」（用户口径原文）；`true` = 打完即收的 A/B 臂。
     this.turnFireRelease = opts.turnFireRelease === true
+    // 威胁感知 A*：缺省开；`threatAvoid:false` = 配对旧臂（纯地形 A*）。
+    this.threatAvoid = opts.threatAvoid !== false
+    this.threatLanePenalty = Math.max(0, opts.threatLanePenalty ?? THREAT_LANE_PENALTY)
+    this.threatLaneCells = Math.max(1, Math.floor(opts.threatLaneCells ?? THREAT_LANE_MAX_CELLS))
+    this.threatHold = opts.threatHold === true
+    this.threatStep = opts.threatStep !== false
+    // 缺省开（2026-12-11 修掉 `chooseAim` 的尺寸 bug 后首次真正生效：pickup 受击 −11%、命中 +8%，
+    // 全类面板 1761→1763）。`--no-fire-route` 为配对旧臂。
+    this.fireRoute = opts.fireRoute !== false
+    this.slackCombat = opts.slackCombat !== false
+    // 实测在 pickup 目录上零触发（能「隔砖打」的横向对齐太罕见，且不少遮挡是 forest
+    // 而非 brick）⇒ 缺省关，留 `--breach-fire` A/B。
+    this.breachFire = opts.breachFire === true
+    this.stopFire = opts.stopFire === true
+    // 缺省开（2026-12-11 实测：pickup-gap 命中 +12 / 受击 −9.6% / 面板 1745 不变）。
+    this.holdFire = opts.holdFire !== false
+    // 缺省开（2026-12-11：全类面板 1745→1760、`≤人类` 984→1007）。
+    this.turnDefer = opts.turnDefer !== false
+    this.holdFireSafe = opts.holdFireSafe === true
+    this.holdFireSlackExit = opts.holdFireSlackExit === true
+    this.holdFireOpen = opts.holdFireOpen === true
+    // 缺省开（2026-12-11：pickup 完成 547 不变、命中 +3%、受击 −21%、全类面板 1761 vs 1760）。
+    // `fireStepToward` 的路线保护是它从「−27 面板」变成「持平」的关键。
+    this.opfireLateral = Math.max(0.1, opts.opfireLateral ?? OPFIRE_LATERAL_CELLS)
+    this.threatStepWindow = Math.max(0, opts.threatStepWindow ?? THREAT_STEP_WINDOW_TICKS)
+    this.fireStep = opts.fireStep !== false
+    // 缺省 true：只走「不倒退、不远离目标」的邻格（路线保护，配 `fireStep` 用）。
+    this.fireStepToward = opts.fireStepToward !== false
+    this.laneStep = opts.laneStep === true
+    this.laneWait = opts.laneWait === true
+    this.laneTiming = opts.laneTiming === true
+    this.routeClear = opts.routeClear === true
   }
 
   // ------------------------------------------------------------------ 注入
@@ -225,6 +365,9 @@ export class GoalController implements InputLike {
     this.turnFireDir = null
     this.turnFireTicks = 0
     this.turnFireFired = false
+    this.holdFireRun = 0
+    this.laneStepCd = 0
+    this.laneWaitRun = 0
     resolveGoal(this)
   }
 
@@ -287,6 +430,7 @@ export class GoalController implements InputLike {
     this.turnFireTicks = 0
     this.turnFireFired = false
     this.turnFireCooldown = 0
+    this.holdFireRun = 0
     this.stuck = 0
     this.depth = 0
     this.dirty = true
@@ -315,6 +459,7 @@ export class GoalController implements InputLike {
   /** 每拍收尾：把决策标记为「下一拍待算」（惰性计算，同拍多次读取只算一次）。 */
   endFrame(): void {
     this.dirty = true
+    if (this.laneStepCd > 0) this.laneStepCd -= 1
   }
 
   /** 仲裁 → 重规划 → 跟随 → 开火裁决（每拍一次）。 */
@@ -422,7 +567,11 @@ export class GoalController implements InputLike {
     const dir = player.dir
     if (baseInLine(this.world, player, dir)) return false
     const m = muzzleOf(player, dir)
-    if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') return false
+    const lane = shootClassAt(this.world, m.x, m.y, dir)
+    if (lane !== 'shoot') {
+      // 射线被砖挡住但砖后有敌人 ⇒ 先崩砖开线（人类「顺路拆墙」）。钢墙/基地不打。
+      return this.breachFire && this.breachWorthwhile(player, dir)
+    }
     const min = Math.max(0.02, this.shootMinScore)
     const vertical = dir === 'up' || dir === 'down'
     const pcx = player.x + player.w / 2
@@ -435,7 +584,7 @@ export class GoalController implements InputLike {
       // （SHOOT 用它是有意为之）。顺路开火只补「擦着中线」的那一枪 —— 偏 >0.75 格打不中，
       // 实测放宽到盲射口径会多打 276 发空枪（瞄敌 197 发 / 总 608 发）。
       const off = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
-      if (off > CELL * 0.75) continue
+      if (off > CELL * this.opfireLateral) continue
       // 纵向也必须有上限：`blindShotScore` 只看横向偏移，正前方 20 格的敌人也是满分，
       // 顺路去打等于白送（还会加速敌人刷新队列）。只打**近处**的。
       const ecx = e.x + e.w / 2
@@ -456,6 +605,371 @@ export class GoalController implements InputLike {
     // 只作用于当前朝向、不改 `moveDir`；门槛同 shoot 的 `leadMinProb`。
     if (this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0) return true
     return false
+  }
+
+  /**
+   * 从 `cell`（左上角顶点）出发，当前朝向四方向中有没有敌人落在能打的位置。
+   * 与 `opportunisticFire` 同口径：≤`OPFIRE_MAX_CELLS` 格、横向 ≤`OPFIRE_LATERAL_CELLS`、
+   * 射线不被砖挡、不朝基地。
+   */
+  private cellCanShoot(cell: Cell, from: Direction | null): boolean {
+    const hfOpen = this.holdFireOpen
+    const world = this.world
+    const px = (cell.col + 0.5) * CELL
+    const py = (cell.row + 0.5) * CELL
+    const tanks = world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      const ecx = e.x + e.w / 2
+      const ecy = e.y + e.h / 2
+      const dx = ecx - px
+      const dy = ecy - py
+      const vertical = Math.abs(dy) >= Math.abs(dx)
+      const dir: Direction = vertical ? (dy > 0 ? 'down' : 'up') : dx > 0 ? 'right' : 'left'
+      if (from !== null && dir !== from) continue
+      const fwd = Math.abs(vertical ? dy : dx)
+      const off = Math.abs(vertical ? dx : dy)
+      if (fwd <= 0) continue
+      if (!hfOpen && fwd > OPFIRE_MAX_CELLS * CELL) continue
+      if (!hfOpen && off > CELL * OPFIRE_LATERAL_CELLS) continue
+      if (baseInLine(world, { x: px - 16, y: py - 16 } as Tank, dir)) continue
+      const mz = muzzleOf({ x: px - 16, y: py - 16, w: 32, h: 32 } as Tank, dir)
+      if (shootClassAt(world, mz.x, mz.y, dir) !== 'shoot') continue
+      return true
+    }
+    return false
+  }
+
+  /**
+   * 进火线前等窗口：`dir` 这一步新进入的两格被某辆近处敌车枪口覆盖、且它 cd ≤ 8 拍
+   * （马上要开枪）⇒ true（本拍停住等）。已经等满 `LANE_WAIT_MAX_TICKS` 就不再等。
+   */
+  private laneGate(player: Tank, dir: Direction): boolean {
+    if (this.laneWaitRun >= LANE_WAIT_MAX_TICKS) return false
+    const cur = tankCell(player)
+    const v = DIR_VECTORS[dir]
+    const dest = { col: cur.col + v.dx, row: cur.row + v.dy }
+    if (dest.col < 0 || dest.row < 0 || dest.col >= N || dest.row >= N) return false
+    const vertical = dir === 'up' || dir === 'down'
+    const a = dest
+    const b = vertical ? { col: dest.col + 1, row: dest.row } : { col: dest.col, row: dest.row + 1 }
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      if (
+        !enemyLaneCovers(this.world, e, a, LANE_WAIT_CELLS) &&
+        !enemyLaneCovers(this.world, e, b, LANE_WAIT_CELLS)
+      ) {
+        continue
+      }
+      if (this.fireCooldownLeftTicks(e) > LANE_WAIT_CD_MAX) continue
+      // 只在**没有任何敌车看得见我**时等：看得见时停下来 = 送它 10+ 拍转身瞄准。
+      // 只检查挡路那辆不够（逐拍实测 171 个等待拍全在另一辆车的视线里）。
+      if (!anyEnemySeesPlayer(this.world, player)) return true
+    }
+    return false
+  }
+
+  /**
+   * 一步横向脱离火线：`pref` 这一步**新进入的两格**（坦克 2×2 的前缘）落在近处敌方枪口
+   * 射线上时，返回一个垂直方向 —— 新进入格不在任何火线、落点不被敌弹覆盖、且不比当前格
+   * 离目标更远。没有合格方向就返回 null（照原路走，不硬绕）。
+   *
+   * 只认「新进入的前缘」而不是整个 2×2 足迹：坦克宽 2 格，在 1 格宽的走廊里横移一步
+   * 仍会压住原列，按足迹判会永远不合格（等于关掉机制）。
+   */
+  private laneStepDir(player: Tank, pref: Direction): Direction | null {
+    if (this.laneStepCd > 0) return null
+    const cur = tankCell(player)
+    const v = DIR_VECTORS[pref]
+    const dest = { col: cur.col + v.dx, row: cur.row + v.dy }
+    // 只做「脱离」：当前 2×2 足迹已经压在火线上才触发。只是「要迈进去」时不改步 ——
+    // 实测那会把坦克横移到相邻列（足迹仍压着原火线），受击反而 +10%。
+    if (!this.laneCoversFootprint(cur)) return null
+    if (!this.laneCoversLeading(dest, pref)) return null
+    const goal = this.goalCell
+    const curDist = goal ? Math.abs(cur.col - goal.col) + Math.abs(cur.row - goal.row) : 0
+    const limit = curDist + 1
+    const perp: Direction[] = pref === 'up' || pref === 'down' ? ['left', 'right'] : ['up', 'down']
+    let best: Direction | null = null
+    let bestDist = Infinity
+    for (let i = 0; i < perp.length; i++) {
+      const d = perp[i]!
+      if (stepStatus(this.world, player, d) !== 'free') continue
+      const w = DIR_VECTORS[d]
+      const cell = { col: cur.col + w.dx, row: cur.row + w.dy }
+      if (cell.col < 0 || cell.row < 0 || cell.col >= N || cell.row >= N) continue
+      if (this.laneCoversLeading(cell, d)) continue
+      if (threatAt(this.world, cell, cur) >= THREAT_BULLET_PENALTY) continue
+      const dist = goal ? Math.abs(cell.col - goal.col) + Math.abs(cell.row - goal.row) : 0
+      if (goal && dist > limit) continue
+      if (dist < bestDist) {
+        bestDist = dist
+        best = d
+      }
+    }
+    if (best !== null) {
+      this.laneStepCd = LANE_STEP_COOLDOWN_TICKS
+      this.stats.laneSteps += 1
+    }
+    return best
+  }
+
+  /** 当前 2×2 足迹是否已经压在近处敌方枪口射线上。 */
+  private laneCoversFootprint(cell: Cell): boolean {
+    return (
+      inEnemyLane(this.world, cell, LANE_STEP_CELLS) ||
+      inEnemyLane(this.world, { col: cell.col + 1, row: cell.row }, LANE_STEP_CELLS) ||
+      inEnemyLane(this.world, { col: cell.col, row: cell.row + 1 }, LANE_STEP_CELLS) ||
+      inEnemyLane(this.world, { col: cell.col + 1, row: cell.row + 1 }, LANE_STEP_CELLS)
+    )
+  }
+
+  /**
+   * 从 `cell`（目的地左上角）朝 `dir` 迈进时**新进入的两格**是否在近处敌方枪口射线上。
+   * 竖走新进入的是目的地那一行（两列），横走是新进入的那一列（两行）。
+   */
+  private laneCoversLeading(cell: Cell, dir: Direction): boolean {
+    const vertical = dir === 'up' || dir === 'down'
+    const a = { col: cell.col, row: cell.row }
+    const b = vertical ? { col: cell.col + 1, row: cell.row } : { col: cell.col, row: cell.row + 1 }
+    return (
+      inEnemyLane(this.world, a, LANE_STEP_CELLS) || inEnemyLane(this.world, b, LANE_STEP_CELLS)
+    )
+  }
+
+  /**
+   * 选位开火：当前朝向打不到、邻格能打到 ⇒ 返回该方向。
+   * 只走**一步**，且要求该步可走、落点安全（`threatAt` + `inEnemyLane`）。
+   *
+   * **路线保护（`fireStepToward`，缺省开）**：旧版四方向任选，包括「倒退」「横向远离目标」，
+   * 实测这是 pickup 完成率 −4 局 / 全类面板 −27 的主因（逐拍对齐 2026-12-11）。
+   * 现在只接受「不倒退 + 曼哈顿距离不增加」的邻格；有目标格才判距离。
+   */
+  private fireStepDir(player: Tank, pref: Direction): Direction | null {
+    if (this.forwardEnemyLane(player) !== null) return null
+    const cur = tankCell(player)
+    const goal = this.goalCell
+    const curDist = goal ? Math.abs(cur.col - goal.col) + Math.abs(cur.row - goal.row) : 0
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const d = AIM_DIRS[i]!
+      if (d === pref) continue
+      if (this.fireStepToward && d === OPPOSITE[pref]) continue
+      if (stepStatus(this.world, player, d) !== 'free') continue
+      const v = DIR_VECTORS[d]
+      const cell = { col: cur.col + v.dx, row: cur.row + v.dy }
+      if (cell.col < 0 || cell.row < 0 || cell.col >= N || cell.row >= N) continue
+      if (this.fireStepToward && goal) {
+        const newDist = Math.abs(cell.col - goal.col) + Math.abs(cell.row - goal.row)
+        if (newDist > curDist) continue
+      }
+      if (threatAt(this.world, cell, cur) >= THREAT_BULLET_PENALTY) continue
+      if (inEnemyLane(this.world, cell, THREAT_STEP_LANE_CELLS)) continue
+      if (this.cellCanShoot(cell, d)) return d
+    }
+    return null
+  }
+
+  /**
+   * 站定位置是否已经在挨打的位置：① 有敌弹会在同一拍到达当前 2x2 足迹；
+   * ② 敌方枪口射线正覆盖当前格。两者都复用 threat.ts 的既有口径，不新增建模。
+   */
+  private holdFireUnsafe(player: Tank): boolean {
+    const cur = tankCell(player)
+    if (threatAt(this.world, cur, cur) >= THREAT_BULLET_PENALTY) return true
+    return inEnemyLane(this.world, cur, THREAT_STEP_LANE_CELLS)
+  }
+
+  /**
+   * 距离下一发可开火还有几拍（0 = 现在就能打）。`fireReady` 是二值门，而站定需要
+   * 「还要等多久」这个连续量才决定停不停（hard 玩家冷却 ≈ 49 拍，一段站定 32 拍 < 49）。
+   */
+  private fireCooldownLeftTicks(player: Tank): number {
+    const iv = player.nextFireInterval ?? 0
+    if (!(iv > 0)) return 0
+    const since = this.world.frame * TICK_MS - (player.lastFire ?? -9999)
+    if (since >= iv) return 0
+    return Math.ceil((iv - since) / TICK_MS)
+  }
+
+  /**
+   * 当前朝向**前方**（任意距离 / 任意横向 / 不看遮挡）的最近敌人。交火站定只问两件事：
+   * 「不朝基地」和「这一发还在冷却」（用户 2026-12-11 口径：不要加那么多限制）。
+   *
+   * 旧版按 `opportunisticFire` 口径卡了 ≤5 格、横向 ≤0.75 格、射线不被砖挡 + 剩余路径 ≥4 格
+   * + `itemSlackTicks() > 150` —— 五个限制叠起来，550 场景只多打 12 发。这里只留
+   * `baseInLine`（不许朝自家基地）与 `cdLeft > 0`（还在冷却），其余全交给实测。
+   */
+  private forwardEnemyLane(player: Tank): Tank | null {
+    const dir = player.dir
+    if (baseInLine(this.world, player, dir)) return null
+    const hfOpen = this.holdFireOpen
+    if (!hfOpen) {
+      const mz = muzzleOf(player, dir)
+      if (shootClassAt(this.world, mz.x, mz.y, dir) !== 'shoot') return null
+    }
+    const vertical = dir === 'up' || dir === 'down'
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    let best: Tank | null = null
+    let bestFwd = Infinity
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      if (!hfOpen) {
+        const off = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
+        if (off > CELL * OPFIRE_LATERAL_CELLS) continue
+      }
+      const ecx = e.x + e.w / 2
+      const ecy = e.y + e.h / 2
+      const fwd = vertical
+        ? dir === 'down'
+          ? ecy - pcy
+          : pcy - ecy
+        : dir === 'right'
+          ? ecx - pcx
+          : pcx - ecx
+      if (fwd <= 0) continue
+      if (!hfOpen && fwd > OPFIRE_MAX_CELLS * CELL) continue
+      if (fwd < bestFwd) {
+        bestFwd = fwd
+        best = e
+      }
+    }
+    return best
+  }
+
+  /**
+   * 提前规避：`pref` 的落点若与敌弹时间对齐，返回一个**仍然朝目标**且「落点安全 +
+   * 本拍走得动」的方向；没有更好的就原样返回（宁可直走也不停步 —— 停步会被同一发
+   * 子弹追上，还把预算烧光）。用户口径 2026-12-10：看到炮弹会落在前进位置就要提前绕开。
+   */
+  private safeStep(player: Tank, pref: Direction): Direction {
+    const world = this.world
+    const cur = tankCell(player)
+    const destOf = (d: Direction): Cell => {
+      const v = DIR_VECTORS[d]
+      return { col: cur.col + v.dx, row: cur.row + v.dy }
+    }
+    const threatened = (d: Direction): boolean => {
+      const dest = destOf(d)
+      if (dest.col < 0 || dest.col >= N || dest.row < 0 || dest.row >= N) return true
+      return threatAt(world, dest, cur, this.threatStepWindow) >= THREAT_BULLET_PENALTY
+    }
+    if (!threatened(pref)) return pref
+
+    // 先排「主要目标方位」的方向（少绕路），其余补位。
+    const goal = this.goalCell
+    const dc = goal ? goal.col - cur.col : 0
+    const dr = goal ? goal.row - cur.row : 0
+    const order: Direction[] = []
+    if (Math.abs(dc) >= Math.abs(dr)) {
+      if (dc > 0) order.push('right')
+      else if (dc < 0) order.push('left')
+      if (dr > 0) order.push('down')
+      else if (dr < 0) order.push('up')
+    } else {
+      if (dr > 0) order.push('down')
+      else if (dr < 0) order.push('up')
+      if (dc > 0) order.push('right')
+      else if (dc < 0) order.push('left')
+    }
+    for (const d of AIM_DIRS) if (!order.includes(d)) order.push(d)
+
+    for (const d of order) {
+      if (d === pref) continue
+      if (threatened(d)) continue
+      if (stepStatus(world, player, d) !== 'free') continue
+      return d
+    }
+    return pref
+  }
+
+  /**
+   * 隔砖开火（人类「顺路拆墙开火线」）：朝向前方有敌人，但射线先撞砖 —— 崩掉那块砖
+   * 就能打通射线。只认「整条走廊最多全是砖/空、且至少有一块砖」的情形；
+   * 钢墙/基地挡住的不打（浪费弹槽）。
+   */
+  private breachWorthwhile(player: Tank, dir: Direction): boolean {
+    const w = this.world
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const v = DIR_VECTORS[dir]
+    const vertical = dir === 'up' || dir === 'down'
+    const maxPx = (OPFIRE_MAX_CELLS + 1) * CELL
+    const enemies = this.liveEnemies()
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]!
+      const ecx = e.x + e.w / 2
+      const ecy = e.y + e.h / 2
+      const fwd = vertical
+        ? dir === 'down'
+          ? ecy - pcy
+          : pcy - ecy
+        : dir === 'right'
+          ? ecx - pcx
+          : pcx - ecx
+      const off = vertical ? Math.abs(ecx - pcx) : Math.abs(ecy - pcy)
+      // 崩砖开线容许更宽的横向（砖墙有厚度，子弹擦着墙角也能穿）
+      if (fwd <= 0 || fwd > maxPx || off > CELL * TURNFIRE_LATERAL_CELLS) continue
+      // 沿射线每 4px 采样一次（子弹口径量级），统计遮挡
+      let bricks = 0
+      let bad = false
+      const steps = Math.max(1, Math.ceil(fwd / 4))
+      for (let s = 1; s <= steps; s++) {
+        const t = (s / steps) * fwd
+        const px = pcx + v.dx * t
+        const py = pcy + v.dy * t
+        if (px < 0 || px >= GRID * CELL || py < 0 || py >= GRID * CELL) {
+          bad = true
+          break
+        }
+        const ter = w.tileMap.get(Math.floor(px / CELL), Math.floor(py / CELL))
+        if (ter === 'brick') bricks += 1
+        else if (ter === 'steel' || ter === 'base') {
+          bad = true
+          break
+        }
+      }
+      if (!bad && bricks > 0) return true
+    }
+    return false
+  }
+
+  /**
+   * 「不着急」判定（用户 2026-12-10：结合道具倒计时）：当前目标道具的剩余寿命，比
+   * 「沿现有路线开过去」的预计耗时多出一大截 ⇒ 放开战斗节奏（转向开火放宽 + 站定射击），
+   * 换命中与击杀；快消失时照旧抢时间。
+   * 拿不到剩余寿命（非 PICKUP / 目标格上没有存活道具）⇒ 不放宽。
+   */
+  /**
+   * 道具余量（拍）= 剩余寿命 − 沿现有路线开过去的预计耗时。
+   * `+Infinity` = 拿不到（非 PICKUP / 目标格附近没有存活道具）⇒ 不放宽也不催。
+   */
+  private itemSlackTicks(): number {
+    const g = this.goals[this.goalIdx]
+    if (!g || g.type !== GOAL_PICKUP) return Number.POSITIVE_INFINITY
+    const c = this.goalCell
+    if (!c) return Number.POSITIVE_INFINITY
+    // 道具像素位置不一定落在目标格正中心（可能偏半格），按**最近的存活道具**认，容差 2 格。
+    let bestDist = Number.POSITIVE_INFINITY
+    let lifeMs = 0
+    for (let i = 0; i < this.world.powerUps.length; i++) {
+      const pu = this.world.powerUps[i]!
+      if (!pu.alive) continue
+      const pc = tankCell(pu as unknown as Tank)
+      const d = Math.abs(pc.col - c.col) + Math.abs(pc.row - c.row)
+      if (d < bestDist) {
+        bestDist = d
+        lifeMs = pu.lifeTimer
+      }
+    }
+    if (bestDist > 2) return Number.POSITIVE_INFINITY
+    const lifeTicks = Math.max(0, (POWERUP_TIMEOUT_MS - lifeMs) / TICK_MS)
+    return lifeTicks - this.path.length * ROUTE_TICKS_PER_CELL
   }
 
   /** 空间目标：顺路/转向开火只对这些目标生效（SHOOT/HUNT 站定对枪、CARVE 拆墙另算）。 */
@@ -487,18 +1001,34 @@ export class GoalController implements InputLike {
    * 同 `sideShotProb`，额外返回贡献最大概率的那个敌人的**纵向距离**（px）——
    * 触发门好区分「贴身威胁（值得为它打断收尾）」与「远处机会球（路短就别回头）」。
    */
+  /** 敌车中心是否离当前路径 ≤ `ROUTE_CLEAR_CELLS` 格（「正挡在路上」）。 */
+  private onRoute(player: Tank, e: Tank): boolean {
+    const ec = tankCell(e)
+    let col = Math.floor(player.x / CELL)
+    let row = Math.floor(player.y / CELL)
+    const path = this.path
+    for (let i = 0; i < path.length; i++) {
+      const v = DIR_VECTORS[path[i]!]
+      col += v.dx
+      row += v.dy
+      if (Math.abs(col - ec.col) + Math.abs(row - ec.row) <= ROUTE_CLEAR_CELLS) return true
+    }
+    return false
+  }
+
   private sideShotBest(
     player: Tank,
     enemies: Tank[],
     dir: Direction,
-  ): { prob: number; dist: number } {
+  ): { prob: number; dist: number; score: number } {
     const bv = player.bulletSpeed
-    if (!(bv > 0)) return { prob: 0, dist: Infinity }
+    if (!(bv > 0)) return { prob: 0, dist: Infinity, score: 0 }
     const vertical = dir === 'up' || dir === 'down'
     const pcx = player.x + player.w / 2
     const pcy = player.y + player.h / 2
     let best = 0
     let bestDist = Infinity
+    let bestScore = 0
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i]!
       const ecx = e.x + e.w / 2
@@ -512,14 +1042,17 @@ export class GoalController implements InputLike {
           : pcx - ecx
       if (fwd <= 0 || fwd > OPFIRE_MAX_CELLS * CELL) continue
       const off = vertical ? Math.abs(pcx - ecx) : Math.abs(pcy - ecy)
-      if (off > CELL * 0.75) continue
+      if (off > CELL * TURNFIRE_LATERAL_CELLS) continue
       const s = shotSolution(this.world, pcx, pcy, bv, e, dir)
-      if (s && s.prob > best) {
+      if (!s || !(s.prob > 0)) continue
+      const score = this.routeClear && this.onRoute(player, e) ? s.prob * ROUTE_CLEAR_BONUS : s.prob
+      if (score > bestScore) {
         best = s.prob
         bestDist = fwd
+        bestScore = score
       }
     }
-    return { prob: best, dist: bestDist }
+    return { prob: best, dist: bestDist, score: bestScore }
   }
 
   /**
@@ -540,6 +1073,7 @@ export class GoalController implements InputLike {
     const enemies = this.liveEnemies()
     let bestDir: Direction | null = null
     let bestProb = 0
+    let bestScore = 0
     let bestDist = Infinity
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
@@ -549,14 +1083,23 @@ export class GoalController implements InputLike {
       if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') continue
       if (!turnWillCommit(this.world, player, dir)) continue
       const s = this.sideShotBest(player, enemies, dir)
-      if (s.prob > bestProb) {
+      // 比分数（挡路目标有倍率），门槛仍用真实命中概率。
+      if (s.score > bestScore) {
+        bestScore = s.score
         bestProb = s.prob
         bestDist = s.dist
         bestDir = dir
       }
     }
     if (!bestDir || bestProb < this.turnFireMinProb) return false
+    // 「结合道具倒计时」（用户 2026-12-10）：道具快消失（余量 ≤ 阈值）时**全速赶路**，
+    // 不回头、不站定；道具还早时这里不干预（不急捡 ≠ 必须赶路）。
+    if (this.slackCombat) {
+      const slack = this.itemSlackTicks()
+      if (Number.isFinite(slack) && slack <= SLACK_COMBAT_TICKS) return false
+    }
     // 收尾段不回头，除非是贴身威胁（≤2 格）：13 拍的代价在路短时占比最大。
+    // （`TURNFIRE_MIN_PATH_RELAXED` 实测无收益，不用；宽松只用于「不着急」的余量判定。）
     const minPath = bestDist <= 2 * CELL ? 0 : TURNFIRE_MIN_PATH_CELLS
     if (this.path.length < minPath) return false
     this.turnFireDir = bestDir
@@ -919,7 +1462,134 @@ export class GoalController implements InputLike {
     }
     if (this.path.length === 0) return
 
-    const dir = this.path[0]!
+    let dir = this.path[0]!
+
+    // 提前规避（threat.ts）：先算出本拍真正要迈的方向 —— 路径首步的落点若与敌弹时间
+    // 对齐，就换成「仍朝目标、落点安全」的可行方向；**不停步**（停步会被子弹追上来，
+    // 也把预算烧光）。用户口径：看到炮弹会落在前进位置就要提前绕开。
+    // 只对空间目标（PICKUP/NAVIGATE/DEFEND）生效：HUNT/CARVE 的走位是它们各自的
+    // 战术逻辑（拦截/凿墙），临时换步会打断节奏、烧完成率。
+    if (this.threatStep && this.spatialGoal(goalType)) dir = this.safeStep(player, dir)
+
+    // 一步横向脱离火线（laneStep）：本拍要迈进的新格在近处敌方枪口射线上 ⇒ 改走一个
+    // 垂直方向（新格不在火线、不远离目标、落点安全）。只改一步，路径下一拍重规划接管。
+    if (this.laneStep && this.spatialGoal(goalType) && !this.carveCell && !this.turnFireDir) {
+      const alt = this.laneStepDir(player, dir)
+      if (alt !== null) dir = alt
+    }
+
+    // 选位开火（fireStep）：当前朝向打不到、邻格能打到 ⇒ 先走那一格（1 步微调，不停车）。
+    if (
+      this.fireStep &&
+      this.spatialGoal(goalType) &&
+      !this.carveCell &&
+      !this.turnFireDir &&
+      this.itemSlackTicks() > SLACK_COMBAT_TICKS
+    ) {
+      const alt = this.fireStepDir(player, dir)
+      if (alt !== null) dir = alt
+    }
+
+    // 交火站定（holdFire）：人类看到正前方敌人会停下来把这一段打完（550 片段实测
+    // `aim_stand` 段平均 32.2 拍、段后 60 拍命中密度是移动拍的 4.5×），我们此前只在
+    // **被挡**时被动开火。
+    //
+    // 第一版要求「触发时就绪」，结果 550 场景零触发 —— hard 玩家冷却 810ms ≈ 49 拍，
+    // 而执行器整段平均只有 90 拍，`fireReady` 在前 49 拍恒 false（`tmp/probe-holdfire.ts`：
+    // lane 7.7% 拍、ready 0/653）。人类 `aim_stand` 平均 32 拍 < 冷却 49 拍，
+    // 说明**一段站定就是等这一枪**。所以触发用「再等 ≤HOLD_FIRE_MAX_TICKS 拍就能打」
+    // （`cdLeft`），不看当前是否已就绪；打出这一枪即收，不长站。
+    if (this.holdFire && this.spatialGoal(goalType) && !this.carveCell && !this.turnFireDir) {
+      const lane = this.forwardEnemyLane(player)
+      const cdLeft = this.fireCooldownLeftTicks(player)
+      const hfOpen = this.holdFireOpen
+      const unsafe = this.holdFireSafe && this.holdFireUnsafe(player)
+      const lowSlack = this.holdFireSlackExit && this.itemSlackTicks() <= SLACK_COMBAT_TICKS
+      // 只剩两个条件：不朝基地（见 `forwardEnemyLane`）与「还在冷却」。
+      // `cdLeft === 0` 不进站定：那一枪交给 `opportunisticFire` 边走边打（停住反而白丢一拍）。
+      // `HOLD_FIRE_MAX_TICKS` 仅作安全阀（最多停这么久），不再参与触发门槛。
+      if (this.holdFireRun > 0) {
+        const waitOk = cdLeft <= HOLD_FIRE_MAX_TICKS
+        const roomOk = hfOpen ? true : this.holdFireRun < HOLD_FIRE_MAX_TICKS
+        if (lane !== null && cdLeft > 0 && !unsafe && waitOk && roomOk && !lowSlack) {
+          this.holdFireRun += 1
+          this.setMove(null)
+          return
+        }
+        this.holdFireRun = 0
+      } else if (
+        lane !== null &&
+        cdLeft > 0 &&
+        !unsafe &&
+        cdLeft <= HOLD_FIRE_MAX_TICKS &&
+        (hfOpen ||
+          (this.path.length >= HOLD_FIRE_MIN_PATH_CELLS &&
+            this.itemSlackTicks() > SLACK_COMBAT_TICKS))
+      ) {
+        this.holdFireRun = 1
+        this.setMove(null)
+        return
+      }
+    }
+    this.holdFireRun = 0
+
+    // 进火线前等安全窗口（laneWait）：下一步要跨进近处敌方枪口射线、而那辆车**马上要开枪**
+    // （cd ≤ LANE_WAIT_CD_MAX）⇒ 先在原地等它把这一枪打出去，再跨（人类在路口等一拍）。
+    // 等不到窗口就照原路跨（`LANE_WAIT_MAX_TICKS` 安全阀），不把预算耗在路口。
+    if (
+      this.laneWait &&
+      this.spatialGoal(goalType) &&
+      !this.carveCell &&
+      !this.turnFireDir &&
+      this.laneGate(player, dir)
+    ) {
+      this.laneWaitRun += 1
+      this.stats.laneWaits += 1
+      this.setMove(null)
+      if (this.opportunisticFire(player)) this.firing = true
+      return
+    }
+    this.laneWaitRun = 0
+
+    // 站定射击（A/B 臂）：就绪且朝向射线可打 ⇒ 停一拍开火，把「移动中一闪而过的对齐」
+    // 变成稳定窗口（人类约 30% 拍在站立射击）。连续停有上限，避免被当成新的「等火线」。
+    if (
+      this.stopFire &&
+      this.spatialGoal(goalType) &&
+      !this.carveCell &&
+      this.stopRun < STOP_FIRE_MAX_RUN
+    ) {
+      if (fireReady(this.world, player) && this.opportunisticFire(player)) {
+        this.setMove(null)
+        this.firing = true
+        this.stopRun += 1
+        return
+      }
+    }
+    this.stopRun = 0
+
+    // 动态威胁门（threat.ts）：这一步**目的地**若与敌弹时间对齐就停一拍 —— 人类在
+    // 火线上是「等一下再走」，不是走出去再闪。连续停有上限，超了就强制走。
+    if (this.threatHold && this.stepHoldRun < THREAT_STEP_MAX_HOLDS) {
+      const cur = tankCell(player)
+      const v = DIR_VECTORS[dir]
+      const dc = cur.col + v.dx
+      const dr = cur.row + v.dy
+      if (
+        dc >= 0 &&
+        dc < N &&
+        dr >= 0 &&
+        dr < N &&
+        (threatAt(this.world, { col: dc, row: dr }, cur) >= THREAT_BULLET_PENALTY ||
+          inEnemyLane(this.world, { col: dc, row: dr }, THREAT_STEP_LANE_CELLS))
+      ) {
+        this.stats.stepHolds += 1
+        this.stepHoldRun += 1
+        this.setMove(null)
+        return
+      }
+    }
+    this.stepHoldRun = 0
 
     // 转向开火触发（侧/背面）：只在空间目标跟随路径时评估；进入状态后本拍立即保持朝向。
     if (this.turnFire && this.spatialGoal(goalType) && !this.carveCell) {
@@ -1194,6 +1864,7 @@ export class GoalController implements InputLike {
    * `TURN_HOLD_TICKS` 拍，之后再换（等于人类玩家的操作精度）。
    */
   setMove(dir: Direction | null): void {
+    if (dir !== null && this.turnDefer) dir = this.deferTurn(dir)
     if (dir === null) {
       this.moveDir = null
       this.heldDir = null
@@ -1213,6 +1884,23 @@ export class GoalController implements InputLike {
     this.moveDir = dir
   }
 
+  /**
+   * 引擎换向冷却未过 ⇒ 不要请求换向：`SimulationCombat.applyTurnCooldown` 会回退朝向
+   * 并把 `moving` 清零（整拍原地），这一拍本来可以沿旧方向继续走。
+   * 返回「本拍实际能走的方向」。
+   */
+  private deferTurn(dir: Direction): Direction {
+    const p = this.world.player
+    if (!p) return dir
+    const cd = this.world.rules?.turnCooldownMs ?? 0
+    if (cd <= 0) return dir
+    const committed = p.prevMoveDir ?? p.dir
+    if (dir === committed) return dir
+    const now = this.world.frame * TICK_MS
+    if (now - (p.lastTurnMs ?? -1e9) < cd) return committed
+    return dir
+  }
+
   // ------------------------------------------------------------------ 规划
 
   private replan(from: Cell, to: Cell): void {
@@ -1220,7 +1908,35 @@ export class GoalController implements InputLike {
     const isBrickGoal = isBrick(this.world, to.row, to.col)
     this.carveCell = isBrickGoal ? to : null
     const cellGoal = (this.goals[this.goalIdx]?.targetKind ?? 1) === 1
-    const plan = chooseAim(this.world, from, to, isBrickGoal, cellGoal)
+    // 威胁成本 / 开火收益都按拍缓存：本拍内多次选站（砖目标 8 候选）共用一份。
+    if (this.threatFrame !== this.world.frame) {
+      if (this.threatAvoid) {
+        this.threatCache = buildThreatCosts(
+          this.world,
+          from,
+          this.threatLanePenalty > 0
+            ? this.threatLanePenalty
+            : this.laneTiming
+              ? LANE_TIMING_PENALTY
+              : 0,
+          this.threatLaneCells,
+          this.laneTiming,
+        )
+      }
+      // 沿途开火收益（fire-route）：实测在 pickup 目录上改变路线顺序但**所有指标零变化**
+      // （走廊把最短路锁死）。保留为设施，缺省关；`--fire-route` 打开。
+      this.bonusCache = this.fireRoute ? buildFireBonus(this.world) : null
+      this.threatFrame = this.world.frame
+    }
+    const plan = chooseAim(
+      this.world,
+      from,
+      to,
+      isBrickGoal,
+      cellGoal,
+      this.threatAvoid ? this.threatCache : null,
+      this.fireRoute ? this.bonusCache : null,
+    )
     if (!plan) {
       this.stats.unreachable += 1
       this.stats.switches += 1

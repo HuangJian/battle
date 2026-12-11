@@ -51,6 +51,13 @@ export interface PathConstraints {
   threatCosts?: Float64Array
 
   /**
+   * 2026-12-10（用户「向人类表现看齐」）：per-cell **开火收益**，索引同 threatCosts。
+   * A* 步代价按 `-bonus` 扣减（取值须 < 1，保证步代价仍为正、启发式不被破坏太多）。
+   * 让路线「偏向沿途能交火的位置」，复刻人类「顺路打」的选路偏好。
+   */
+  bonusCosts?: Float64Array
+
+  /**
    * §187: When set, the 2×2-block tank footprint at this cell is treated as
    * impassable AND indestructible (blocks even in breakBrick mode). Used by
    * the guard and P2 brains to route A* around the player tank — prevents
@@ -444,6 +451,8 @@ export function findPath(
     const breakBrick = constraints?.breakBrick ?? false
     // §69: optional per-cell threat costs. When provided, added to step cost.
     const threatCosts = constraints?.threatCosts
+    // 2026-12-10: optional per-cell fire-opportunity bonus (subtracted from step cost).
+    const bonusCosts = constraints?.bonusCosts
     // §nav-cost 3.2: optional per-cell base ring extra cost (brick edges only).
     const baseRingCosts = constraints?.baseRingCosts
     // §nav-cost 3.3: fire stop cost for brick edges.
@@ -592,7 +601,12 @@ export function findPath(
           // stepCost=1 in this branch (breakBrick=false). §69: add threat cost.
           const tankC =
             enemyCellCost > 0 && enemyCells ? enemyCostAt(enemyCells, nc, nr, enemyCellCost) : 0
-          const tentativeG = gCur + 1 + tankC + (threatCosts ? threatCosts[nk] : 0)
+          const tentativeG =
+            gCur +
+            1 +
+            tankC +
+            (threatCosts ? threatCosts[nk] : 0) -
+            (bonusCosts ? bonusCosts[nk] : 0)
           // `fresh` == the old `gScore[nk] === Infinity` case: a cell never
           // relaxed this call always accepts the first relaxation.
           const fresh = st < g2
@@ -706,7 +720,12 @@ export function findPath(
           // §69: add threat cost.
           const tankC2 =
             enemyCellCost > 0 && enemyCells ? enemyCostAt(enemyCells, nc, nr, enemyCellCost) : 0
-          const tentativeG = gCur + cost + tankC2 + (threatCosts ? threatCosts[nk] : 0)
+          const tentativeG =
+            gCur +
+            cost +
+            tankC2 +
+            (threatCosts ? threatCosts[nk] : 0) -
+            (bonusCosts ? bonusCosts[nk] : 0)
           // `fresh` == the old `gScore[nk] === Infinity` case (see the
           // breakBrick=false branch).
           const fresh = st < g2

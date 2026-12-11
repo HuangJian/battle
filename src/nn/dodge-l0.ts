@@ -28,7 +28,7 @@ import { canStep } from '../ai/perception'
 import type { World } from '../game/World'
 
 /** 触发半径：6 格内有来袭敌方子弹才考虑覆盖（之外交给策略学）。 */
-const DODGE_RADIUS = 6 * CELL
+const DODGE_RADIUS = 3 * CELL
 /** 对齐带宽（与 simulation-runner 的 countIncomingThreats 同款：±0.75 格）。 */
 const ALIGN_BAND = CELL * 0.75
 
