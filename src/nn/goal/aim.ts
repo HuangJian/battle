@@ -29,6 +29,13 @@ import { baseInLine } from './grid'
 export const STANCE_THREAT_PENALTY = 30
 
 /**
+ * 封路站位的基础加分（`baseSeal`，2026-12-11）：基地裸奔时，「站到敌车→基地的弹道上」
+ * 应该压过「绕到敌人背后打」（face=3 只有 +300），因为基地被打穿是终局。
+ * 候选格本身的距离惩罚照常参与评分，所以近的封路格优先。
+ */
+export const SEAL_STANCE_BONUS = 420
+
+/**
  * 从 (px,py) 以弹速 bv 朝 dir 发射，敌人按当前 vx/vy 匀速外推；返回命中时刻（tick），
  * 无解/先撞墙 = -1。子步长 0.5 tick，避免高速子弹穿透 2×2 敌身。
  *
@@ -191,6 +198,8 @@ export function pickStance(
   enemy: Tank,
   avoidThreat = false,
   near = false,
+  seal: readonly Cell[] | null = null,
+  flatFace = false,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
@@ -200,6 +209,10 @@ export function pickStance(
   const eDir = enemyFacing(enemy)
 
   const pc = tankCell(player)
+  // `flatFace`（基地吃紧时）：把「命中面」权重清零 —— 只按距离选，不绕到背后。
+  // 依据：g69-69-t3082 人类在敌车正列 5 格外直接开火（1 发击杀），执行器绕背后，
+  // 基地在 61 拍被拆（`tools/sim/defend-gap.ts --trace`）。
+  const FW = flatFace ? 0 : 1
   const forward = DIR_VECTORS[eDir]
   const fx = forward.dx
   const fy = forward.dy
@@ -219,7 +232,7 @@ export function pickStance(
       ec - fx * dist,
       er - fy * dist,
       eDir,
-      3,
+      3 * FW,
       pc,
       avoidThreat,
     )
@@ -256,7 +269,7 @@ export function pickStance(
       ec - rx * dist,
       er - ry * dist,
       vecToDir(rx, ry),
-      2,
+      2 * FW,
       pc,
       avoidThreat,
     )
@@ -273,7 +286,7 @@ export function pickStance(
       ec + rx * dist,
       er + ry * dist,
       vecToDir(-rx, -ry),
-      2,
+      2 * FW,
       pc,
       avoidThreat,
     )
@@ -289,12 +302,35 @@ export function pickStance(
     for (const offset of [-1, 1]) {
       const col = ec + fx * dist + rx * offset
       const row = er + fy * dist + ry * offset
-      const s = stanceScore(world, player, enemy, col, row, OPPOSITE[eDir], 1, pc, avoidThreat)
+      const s = stanceScore(world, player, enemy, col, row, OPPOSITE[eDir], 1 * FW, pc, avoidThreat)
       if (s > bestScore) {
         bestScore = s
         bestFace = 1
         bestCol = col
         bestRow = row
+      }
+    }
+  }
+
+  // 封路候选（`seal.ts::sealPlate`）：2×2 足迹盖住敌车→基地弹道的格，加分后参与同一轮择优。
+  // 只在基地裸奔（中途没有环墙砖）时由调用方给出；基地还能挡一发时不该拿车身去换。
+  if (seal && seal.length) {
+    const ecx = enemy.x + enemy.w / 2
+    const ecy = enemy.y + enemy.h / 2
+    for (let i = 0; i < seal.length; i++) {
+      const c = seal[i]!
+      const dxs = ecx - (c.col * CELL + CELL)
+      const dys = ecy - (c.row * CELL + CELL)
+      const shotDir: Direction =
+        Math.abs(dxs) > Math.abs(dys) ? (dxs > 0 ? 'right' : 'left') : dys > 0 ? 'down' : 'up'
+      const s2 = stanceScore(world, player, enemy, c.col, c.row, shotDir, 0, pc, avoidThreat)
+      if (s2 === -Infinity) continue
+      const boosted = s2 + SEAL_STANCE_BONUS
+      if (boosted > bestScore) {
+        bestScore = boosted
+        bestFace = 0
+        bestCol = c.col
+        bestRow = c.row
       }
     }
   }

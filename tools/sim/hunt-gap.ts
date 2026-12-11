@@ -59,6 +59,9 @@ interface Args {
   strictTargets: boolean
   only: string | null
   limit: number
+  baseFlatFace: number
+  stanceHold: number
+  stanceHoldRange: number
   replays: string
   /** 执行器预算 = 人类预算 × mult（判据线仍按 1.5× 另行切片）。 */
   budgetMult: number
@@ -189,6 +192,9 @@ function parseArgs(argv: string[]): Args {
     strictTargets: argv.includes('--strict-targets'),
     only: argv.includes('--only') ? argv[argv.indexOf('--only') + 1]! : null,
     limit: Math.floor(num(argv, '--limit', 0)),
+    baseFlatFace: Math.floor(num(argv, '--flat-face', 0)),
+    stanceHold: Math.floor(num(argv, '--stance-hold', 0)),
+    stanceHoldRange: Math.floor(num(argv, '--stance-range', 0)),
     replays: argv.includes('--replays')
       ? argv[argv.indexOf('--replays') + 1]!
       : 'nn-demo/human-classic35-hard-x121.ndjson',
@@ -675,6 +681,9 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     slackCombat: args.slackCombat,
     breachFire: args.breachFire,
     huntLoose: args.huntLoose,
+    baseFlatFace: args.baseFlatFace,
+    stanceHold: args.stanceHold,
+    stanceHoldRange: args.stanceHoldRange,
     // `kill`（单目标猎杀）：只许打指定目标——场上有别的车时「见到谁打谁」会拖慢/带偏。
     huntAnyTarget: args.huntAnyTarget && !isKill,
     threatStepHunt: args.threatStepHunt,

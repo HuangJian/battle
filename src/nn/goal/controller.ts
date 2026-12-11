@@ -100,6 +100,7 @@ import {
   shotSolution,
 } from './aim'
 import { chooseAim } from './pathing'
+import { acuteSealTarget, ringBricksLeft, sealPlate, sealsLane } from './seal'
 import {
   anyEnemySeesCell,
   anyEnemySeesPlayer,
@@ -181,6 +182,16 @@ export class GoalController implements InputLike {
   private readonly huntEvadeMuzzleReady: number
   private readonly huntEvadeMuzzleCd: number
   private readonly huntEvadeMuzzleMode: 'any' | 'along' | 'stand'
+  /** 基地裸奔时用车身封弹道（defend1，缺省关）。 */
+  private readonly baseSeal: boolean
+  private readonly baseSealStance: boolean
+  private readonly baseSealCells: number
+  private readonly baseSealRing: number
+  private readonly baseFlatFace: number
+  private readonly stanceHold: number
+  private readonly stanceHoldRange: number
+  private readonly baseSealNear: number
+  private readonly baseSealMaxRun: number
   /** 枪口预判的下次可用拍（`world.frame` 口径）。 */
   private muzzleEvadeAt = -1
   /** 横扫要求的最小剩余到达拍数（早反应 vs 省时间，剂量扫描用）。 */
@@ -383,6 +394,18 @@ export class GoalController implements InputLike {
     this.huntEvadeMuzzleReady = Math.max(0, opts.huntEvadeMuzzleReady ?? EVADE_MUZZLE_READY_TICKS)
     this.huntEvadeMuzzleCd = Math.max(0, opts.huntEvadeMuzzleCd ?? EVADE_MUZZLE_CD)
     this.huntEvadeMuzzleMode = opts.huntEvadeMuzzleMode ?? 'along'
+    this.baseSeal = opts.baseSeal === true
+    this.baseSealStance = opts.baseSealStance === true
+    this.baseSealCells = opts.baseSealCells ?? 6
+    this.baseSealRing = opts.baseSealRing ?? 0
+    this.baseFlatFace = opts.baseFlatFace ?? 0
+    // 缺省开（2026-12-11）：站位滞后 2 格 / 只在离目标 ≤8 格时生效。
+    // 依据：defend1 全杀光 91.2→91.8%、基地被拆 6.4→5.8%；锚点 A 88.9→90.2%、9.0→8.2%；
+    // hunt1 400 段逐字节不变。代价：damage +11%（defend1 15,792 vs 人类 15,526，仍在 1.5× 门内）。
+    this.stanceHold = opts.stanceHold ?? 2
+    this.stanceHoldRange = opts.stanceHoldRange ?? 8
+    this.baseSealNear = opts.baseSealNear ?? 0
+    this.baseSealMaxRun = opts.baseSealMaxRun ?? 0
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -613,10 +636,87 @@ export class GoalController implements InputLike {
       }
     }
     this.drive(player)
+    this.applyBaseSeal(player)
     if (this.firing) this.stats.firingTicks += 1
     if (fireReady(this.world, player)) this.stats.readyTicks += 1
     this.applyEvade(player)
     this.applyDodge(player)
+  }
+
+  /** 铁墙（fence）是否在效期：生效时环墙是钢、不需要肉身挡弹（人类挡弹拍里铁墙 0%）。 */
+  private fenceActive(): boolean {
+    const e = this.world.fenceExpireFrame
+    return e !== undefined && e > this.world.frame
+  }
+
+  /**
+   * 基地裸奔封路（`baseSeal`，defend1 族）：驱动算完后，如果某辆敌车的炮口弹道**中途没有
+   * 环墙砖**就直通基地（`seal.laneAhead === 'base'`），把这一步改成「往那条弹道上挪」——
+   * 用 2x2 车身吃掉那一发。已经在弹道上就停住守位（不追、不绕）。
+   *
+   * 为什么用**移动覆盖**而不是只改 HUNT 站位：站位只影响「找位置开火」，一旦本拍已经能开火，
+   * `drive -> tryDirectFire` 会直接停住开枪，车永远到不了弹道（实测封路拍 6→8、基地被拆只降
+   * 1.1pp）。进攻不会消失：覆盖只改 `moveDir`，`firing` 仍由 `drive` 决定。
+   *
+   * 自我约束：① 只在裸奔时触发（还能挡一发时不拿车身去换）；② 只贪心走「离封路格更近且能
+   * 立刻走」的一步，走不了就交回正常驾驶（不用 A*，避免和追击路线打架）；③ 封路格不许压砖。
+   */
+  private applyBaseSeal(player: Tank): void {
+    if (!this.baseSeal) return
+    if (this.world.state !== 'playing') return
+    if (this.fenceActive()) return
+    if (this.turnFireDir) return
+    // 环墙 ≤ baseSealRing 格时提前封路（一发就能打穿的临界状态，不等洞出现）。
+    const early = this.baseSealRing > 0 && ringBricksLeft(this.world) <= this.baseSealRing
+    const enemy = acuteSealTarget(this.world, this.baseSealCells + 4, early, this.baseSealNear)
+    if (!enemy) return
+    if (sealsLane(this.world, player, enemy)) {
+      // 已经在弹道上：停住守位（不追出去），朝向交给开火层。
+      this.setMove(null)
+      this.stats.sealHolds += 1
+      return
+    }
+    const plate = sealPlate(this.world, enemy, this.baseSealCells, early)
+    if (!plate.length) return
+    const pc = tankCell(player)
+    // 先挑「离我最近」的封路格（同距离优先离基地近的，即数组靠前的）。
+    let target = plate[0]!
+    let bestD = Math.abs(target.col - pc.col) + Math.abs(target.row - pc.row)
+    for (let i = 1; i < plate.length; i++) {
+      const c = plate[i]!
+      const d = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+      if (d < bestD) {
+        bestD = d
+        target = c
+      }
+    }
+    // 只在「本来就在附近」时才跨位（人类挡弹拍 37.7% 在基地 3 格内、34.4% 离敌车 4 格内；
+    // 跑 4–5 格去当盾 = 路上挨打，实测更差）。`baseSealMaxRun` = 0 表示不限。
+    if (this.baseSealMaxRun > 0 && bestD > this.baseSealMaxRun) return
+    if (bestD === 0) {
+      this.stats.sealHolds += 1
+      return
+    }
+    // 贪心一步：能立刻走、且让到 target 的曼哈顿距离变小。
+    const dc = target.col - pc.col
+    const dr = target.row - pc.row
+    const cand: Array<'up' | 'down' | 'left' | 'right'> = []
+    if (Math.abs(dr) >= Math.abs(dc)) {
+      cand.push(dr > 0 ? 'down' : 'up', dc > 0 ? 'right' : 'left')
+    } else {
+      cand.push(dc > 0 ? 'right' : 'left', dr > 0 ? 'down' : 'up')
+    }
+    for (let i = 0; i < cand.length; i++) {
+      const dir = cand[i]!
+      if (dr === 0 && (dir === 'up' || dir === 'down')) continue
+      if (dc === 0 && (dir === 'left' || dir === 'right')) continue
+      if (stepStatus(this.world, player, dir) !== 'free') continue
+      if (!turnWillCommit(this.world, player, dir)) continue
+      this.setMove(dir)
+      this.stats.sealSteps += 1
+      this.replanTimer = 0
+      return
+    }
   }
 
   /**
@@ -2096,12 +2196,23 @@ export class GoalController implements InputLike {
     const er = (enemy.y / CELL) | 0
     const eDir = enemyFacing(enemy)
     this.stanceTick += 1
+    // 站位滞后（`stanceHold`，缺省 0 = 旧行为：敌车换格就重选）：
+    // 敌车在移动 ⇒ `ec/er` 每拍都变 ⇒ 旧判据等于**每拍重选站位**，目标格跟着敌人滑，
+    // 路径每拍重启；配合「同方向至少握 TURN_HOLD_TICKS 拍」的转向闸，坦克会在 2×2 区域里
+    // 绕圈而不是推进（实测 g17-991：68 拍内只换 4 步、0 开枪、基地被拆）。
+    // 这里改成「敌车漂移 ≤ stanceHold 格就沿用旧站位」，给路径一个能走完的窗口。
+    const drift = Math.abs(ec - this.stanceEnemyCol) + Math.abs(er - this.stanceEnemyRow)
     if (
       this.stanceCell &&
-      ec === this.stanceEnemyCol &&
-      er === this.stanceEnemyRow &&
       eDir === this.stanceEnemyDir &&
-      this.stanceTick < STANCE_REFRESH_TICKS
+      (this.stanceHold > 0 &&
+      (this.stanceHoldRange <= 0 ||
+        Math.abs(ec - Math.floor(player.x / CELL)) + Math.abs(er - Math.floor(player.y / CELL)) <=
+          this.stanceHoldRange)
+        ? drift <= this.stanceHold && this.stanceTick < STANCE_REFRESH_TICKS * 3
+        : ec === this.stanceEnemyCol &&
+          er === this.stanceEnemyRow &&
+          this.stanceTick < STANCE_REFRESH_TICKS)
     ) {
       return this.stanceCell
     }
@@ -2113,7 +2224,36 @@ export class GoalController implements InputLike {
       for (const g of this.goals) if (g.type === GOAL_HUNT) huntGoals += 1
       soloHunt = huntGoals <= 1
     }
-    const picked = pickStance(this.world, player, enemy, this.huntSafeStance, soloHunt)
+    // 基地裸奔（敌车弹道上没有任何环墙砖）⇒ 把封路格并进候选：用车身挡那一发。
+    let plate: Cell[] | null = null
+    if ((this.baseSeal || this.baseSealStance) && !this.fenceActive()) {
+      const p2 = sealPlate(this.world, enemy, this.baseSealCells)
+      if (p2.length) plate = p2
+    }
+    // 基地吃紧（环墙 ≤ baseFlatFace 格）⇒ 命中面权重清零：优先「马上能打的那一枪」。
+    // 依据（`tools/sim/defend-gap.ts --trace`，g69-69-t3082）：人类在敌车正列 5 格外一发击杀，
+    // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
+    const flatFace = this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace
+    // ⚠ 试过「守家半径」在**站位层**限制候选：无效 —— `pickStance` 返回 null 时会回退成
+    // 「直接追敌人格」，比任何站位都离家更远（5/6/8 格三档读数逐字节相同）。真要守家只能在
+    // **目标选择层**（少追/不追远处目标），那是 Stage 2 的语义，不是站位旋钮。
+    const picked = pickStance(
+      this.world,
+      player,
+      enemy,
+      this.huntSafeStance,
+      soloHunt,
+      plate,
+      flatFace,
+    )
+    if (plate && picked.cell) {
+      for (let i = 0; i < plate.length; i++) {
+        if (plate[i]!.col === picked.cell.col && plate[i]!.row === picked.cell.row) {
+          this.stats.seals += 1
+          break
+        }
+      }
+    }
     this.stanceEnemyCol = ec
     this.stanceEnemyRow = er
     this.stanceEnemyDir = eDir

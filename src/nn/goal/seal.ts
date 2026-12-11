@@ -1,0 +1,233 @@
+/**
+ * seal.ts — 基地裸奔时的「封路站位」几何（defend1 族，2026-12-11）。
+ *
+ * 为什么需要它（实测，`reports/base-defense-20261211.md` + `tools/sim/defend-gap.ts`）：
+ *   · 执行器（HUNT 锁目标）在全杀光率上已经压过人类（89.6% vs 86.3%）、墙损也更少，
+ *     但**丢基地 8.0% vs 人类 3.1%**，在「环墙只剩 4–5 格」的场景里是 16–21% vs 6.9%。
+ *   · 逐拍对账（g17-17-t1316，stage 5）：环墙上边已破两格，敌人沿炮口列直射基地；人类把车身
+ *     停在 (12,17) —— **2×2 车身压住那条弹道**，那一发打进车身而不是基地；执行器停在 (11,17)
+ *     （col 11 的车身 x∈[176,208] 盖不到 x≈222 的弹道），基地 73 拍被拆。
+ *   · 全量：人类封路拍 12/段、挡弹 80 发；执行器 6 拍 / 48 发。
+ *
+ * ⚠ 口径坑（第一版写错过一次）：**弹道不是沿格心走的**。`SimulationCombat.tryFire` 的弹丸
+ * 出生点是 `tank.x + w/2 - BULLET/2 + v.dx*(w/2)`，即 4px 宽的弹丸**跨在格边界上**
+ * （例：x=222 → 同时压 col 13 与 col 14）。所以判定必须按**弹丸矩形扫过的格**来算，
+ * 按 `floor((x+w/2)/CELL)` 取单列会漏判（把「已破洞」看成「还有砖」，机制直接空转）。
+ *
+ * 本模块只算几何，不做决策。
+ */
+import { BASE_POS, BULLET, CELL, DIR_VECTORS, GRID } from '../../constants'
+import type { World } from '../../game/World'
+import type { Tank } from '../../types'
+import type { Cell } from '../../utils/grid-search'
+import { isPassable } from '../../utils/grid-search'
+
+/**
+ * 环墙格（`BASE_POS` 2×2 的上/左/右三边，共 8 格；底边出界）。
+ * 与 `src/game/SimulationPowerUps.ts::baseRingPositions` 同口径（那边是私有的，不导出）。
+ */
+export function isRingCell(col: number, row: number): boolean {
+  const bc = BASE_POS.col
+  const br = BASE_POS.row
+  if (row === br - 1 && col >= bc - 1 && col <= bc + 2) return true
+  if (col === bc - 1 && (row === br || row === br + 1)) return true
+  return col === bc + 2 && (row === br || row === br + 1)
+}
+
+export type LaneHit = 'base' | 'ring' | 'wall' | 'none'
+
+/** 弹丸出生点（与 `SimulationCombat.tryFire` 逐字一致）。 */
+export function bulletStart(t: Tank): { x: number; y: number } {
+  const v = DIR_VECTORS[t.dir]
+  return {
+    x: t.x + t.w / 2 - BULLET / 2 + v.dx * (t.w / 2),
+    y: t.y + t.h / 2 - BULLET / 2 + v.dy * (t.h / 2),
+  }
+}
+
+const hitRank = (h: LaneHit): number => (h === 'base' ? 3 : h === 'ring' ? 2 : h === 'wall' ? 1 : 0)
+
+/**
+ * 这一发炮（沿当前朝向）先撞到什么。按**弹丸矩形**扫格：
+ *   · 同一行/列里只要有砖/钢 ⇒ 被挡住（`'ring'` = 环墙砖、`'wall'` = 别的墙）；
+ *   · 没有任何砖而撞到基地格 ⇒ `'base'`（**裸奔**，一发就能拆家）；
+ *   · 走到界外什么都没撞到 ⇒ `'none'`。
+ */
+export function laneAhead(world: World, enemy: Tank): LaneHit {
+  const v = DIR_VECTORS[enemy.dir]
+  if (v.dx === 0 && v.dy === 0) return 'none'
+  const s = bulletStart(enemy)
+  const grid = world.tileMap.grid
+  // 副轴上弹丸覆盖的格（4px 宽，可能跨两格）。
+  const across: number[] = []
+  if (v.dy !== 0) {
+    const r0 = Math.floor(s.y / CELL)
+    const r1 = Math.floor((s.y + BULLET - 1) / CELL)
+    for (let r = r0; r <= r1; r++) across.push(r)
+  } else {
+    const c0 = Math.floor(s.x / CELL)
+    const c1 = Math.floor((s.x + BULLET - 1) / CELL)
+    for (let c = c0; c <= c1; c++) across.push(c)
+  }
+  let verdict: LaneHit = 'none'
+  if (v.dy !== 0) {
+    let row = Math.floor(s.y / CELL) + v.dy
+    const col0 = Math.floor(s.x / CELL)
+    const col1 = Math.floor((s.x + BULLET - 1) / CELL)
+    for (let k = 0; k < 40 && row >= 0 && row < GRID; k++, row += v.dy) {
+      let blocked: LaneHit = 'none'
+      let base = false
+      for (let c = col0; c <= col1; c++) {
+        if (c < 0 || c >= GRID) continue
+        const tt = grid[row]![c]!
+        if (tt === 'brick' || tt === 'steel') blocked = isRingCell(c, row) ? 'ring' : 'wall'
+        else if (tt === 'base') base = true
+      }
+      if (blocked !== 'none') {
+        if (hitRank(blocked) > hitRank(verdict)) verdict = blocked
+        break
+      }
+      if (base) return 'base'
+    }
+    return verdict
+  }
+  let col = Math.floor(s.x / CELL) + v.dx
+  const row0 = Math.floor(s.y / CELL)
+  const row1 = Math.floor((s.y + BULLET - 1) / CELL)
+  for (let k = 0; k < 40 && col >= 0 && col < GRID; k++, col += v.dx) {
+    let blocked: LaneHit = 'none'
+    let base = false
+    for (const r of across.length ? [row0, row1] : [row0]) {
+      if (r < 0 || r >= GRID) continue
+      const tt = grid[r]![col]!
+      if (tt === 'brick' || tt === 'steel') blocked = isRingCell(col, r) ? 'ring' : 'wall'
+      else if (tt === 'base') base = true
+    }
+    if (blocked !== 'none') {
+      if (hitRank(blocked) > hitRank(verdict)) verdict = blocked
+      break
+    }
+    if (base) return 'base'
+  }
+  return verdict
+}
+
+/**
+ * 封路站位候选：2×2 足迹**盖住弹丸经过的副轴范围**、且落在敌车与基地之间的格。
+ *
+ * 候选列的来源是弹丸矩形（`bulletStart` 的 x/y ± BULLET），不是格心：坦克左上角 col 必须满足
+ * `col*CELL ≤ bulletEnd` 且 `col*CELL + 2*CELL ≥ bulletStart`，即
+ * `col ∈ [⌈(bx−32)/16⌉, ⌊(bx+4−1)/16⌋]`，取其中能站的两三格。
+ *
+ * 只处理「裸奔」方向（`laneAhead === 'base'`）—— 还能被砖挡住时不需要肉盾。
+ * 返回顺序：**离基地由近到远**（靠近基地的格先封住通道入口）。
+ */
+export function sealPlate(world: World, enemy: Tank, maxCells = 6, allowRing = false): Cell[] {
+  const lane = laneAhead(world, enemy)
+  if (lane !== 'base' && !(allowRing && lane === 'ring')) return []
+  const v = DIR_VECTORS[enemy.dir]
+  if (v.dx === 0 && v.dy === 0) return []
+  const s = bulletStart(enemy)
+  const eCol = Math.floor((enemy.x + enemy.w / 2) / CELL)
+  const eRow = Math.floor((enemy.y + enemy.h / 2) / CELL)
+
+  const out: Cell[] = []
+  const push = (col: number, row: number) => {
+    if (col < 0 || row < 0 || col + 1 >= GRID || row + 1 >= GRID) return
+    if (!isPassable(world.tileMap, col, row, false)) return
+    // 足迹不能压环墙砖（别为了挡一发顺手把自家墙拆了）。
+    for (let dr = 0; dr <= 1; dr++) {
+      for (let dc = 0; dc <= 1; dc++) if (isRingCell(col + dc, row + dr)) return
+    }
+    for (const c of out) if (c.col === col && c.row === row) return
+    out.push({ col, row })
+  }
+
+  if (v.dy !== 0) {
+    // 垂直弹道：坦克左上角 col 让 [col*16, col*16+32] 与 [bx, bx+BULLET) 相交。
+    const lo = Math.ceil((s.x - 2 * CELL) / CELL)
+    const hi = Math.floor((s.x + BULLET - 1) / CELL)
+    const cols: number[] = []
+    for (let c = lo; c <= hi; c++) cols.push(c)
+    for (let k = 1; k <= maxCells; k++) {
+      const row = v.dy > 0 ? BASE_POS.row - k : BASE_POS.row + 2 + (k - 1)
+      if (v.dy > 0 && row <= eRow) break
+      if (v.dy < 0 && row >= eRow) break
+      for (const col of cols) push(col, row)
+    }
+  } else {
+    const lo = Math.ceil((s.y - 2 * CELL) / CELL)
+    const hi = Math.floor((s.y + BULLET - 1) / CELL)
+    const rows: number[] = []
+    for (let r = lo; r <= hi; r++) rows.push(r)
+    for (let k = 1; k <= maxCells; k++) {
+      const col = v.dx > 0 ? BASE_POS.col - k : BASE_POS.col + 2 + (k - 1)
+      if (v.dx > 0 && col <= eCol) break
+      if (v.dx < 0 && col >= eCol) break
+      for (const row of rows) push(col, row)
+    }
+  }
+  return out
+}
+
+/** 玩家 2×2 足迹是否压在「敌车→基地」的裸奔弹道上（诊断口径，与 `runWindow` 的封路拍一致）。 */
+export function sealsLane(world: World, player: Tank, enemy: Tank): boolean {
+  if (laneAhead(world, enemy) !== 'base') return false
+  const s = bulletStart(enemy)
+  const v = DIR_VECTORS[enemy.dir] as { dx: number; dy: number }
+  const px = player.x
+  const py = player.y
+  const pw = player.w
+  const ph = player.h
+  if (v.dy !== 0) {
+    const overlap = px <= s.x + BULLET - 1 && px + pw >= s.x
+    const along = v.dy > 0 ? py >= enemy.y + enemy.h : py + ph <= enemy.y
+    return overlap && along
+  }
+  const overlap = py <= s.y + BULLET - 1 && py + ph >= s.y
+  const along = v.dx > 0 ? px >= enemy.x + enemy.w : px + pw <= enemy.x
+  return overlap && along
+}
+
+/**
+ * 最紧急的「裸奔」威胁：`laneAhead === 'base'` 且离基地最近的敌车。
+ * `maxDist` 之外的不算（远车还要先走过来，先把眼前这辆挡住）。
+ */
+export function acuteSealTarget(
+  world: World,
+  maxDist = 10,
+  allowRing = false,
+  minDist = 0,
+): Tank | null {
+  const tanks = world.allTanks
+  let best: Tank | null = null
+  let bestDist = Infinity
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    const lane = laneAhead(world, t)
+    if (lane !== 'base' && !(allowRing && lane === 'ring')) continue
+    const d =
+      Math.abs(Math.floor((t.x + t.w / 2) / CELL) - BASE_POS.col) +
+      Math.abs(Math.floor((t.y + t.h / 2) / CELL) - BASE_POS.row)
+    if (d > maxDist || d < minDist) continue
+    if (d < bestDist) {
+      bestDist = d
+      best = t
+    }
+  }
+  return best
+}
+
+/** 环墙上还剩几格砖/钢（0..8）。用于「环墙快打穿 ⇒ 提前封路」的门。 */
+export function ringBricksLeft(world: World): number {
+  let n = 0
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      if (!isRingCell(c, r)) continue
+      const t = world.tileMap.grid[r]![c]!
+      if (t === 'brick' || t === 'steel') n += 1
+    }
+  }
+  return n
+}

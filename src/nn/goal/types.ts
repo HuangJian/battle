@@ -276,6 +276,42 @@ export interface GoalControllerOptions {
    * `'stand'` 只躲站定。横穿轴线的暴露只有一两拍，横移无收益；站定的横移没有路线成本。
    */
   huntEvadeMuzzleMode?: 'any' | 'along' | 'stand'
+  /**
+   * 基地封路站位（defend1 族，缺省 **false**，2026-12-11）：某辆敌车的朝向射线中途**没有环墙砖**
+   * 就撞到基地（基地裸奔、下一发就能拆家）时，把「站到这条弹道上的格」加入 HUNT 站位候选，
+   * 并给 `SEAL_STANCE_BONUS` 的加分 —— 即用 2×2 车身替基地挡那一发。
+   *
+   * 依据：执行器全杀光率已超人类（89.6% vs 86.3%），唯一落后的是丢基地（8.0% vs 3.1%）；
+   * 逐拍对账显示人类在这类场景靠**车身压弹道**救场（`seal.ts` 头注释有 g17-17-t1316 的现场）。
+   */
+  baseSeal?: boolean
+  /**
+   * 只把封路格并进 **HUNT 站位候选**、不做移动覆盖（缺省 false）。人类普查
+   * （`tmp/human-seal-census.ts`）显示挡弹拍 81.9% 本来就能打到那辆车、37.7% 就在基地 3 格内
+   * ⇒ 挡弹是「站在能开火的位置」的副产品，不是专门跑去当盾。
+   */
+  baseSealStance?: boolean
+  /** 封路候选离基地的最大格数（缺省 6）。 */
+  baseSealCells?: number
+  /** 环墙剩余 ≤ 该格数时**提前**封路（缺省 0 = 只在弹道真裸奔时封）。 */
+  baseSealRing?: number
+  /**
+   * 环墙剩余 ≤ 该格数时把 HUNT 站位的**命中面权重清零**（缺省 0 = 关）：不再为了「打背后」
+   * 绕路，只按「离我最近的射击位」选站。见 `controller.applyBaseSeal` 注释里的逐拍依据。
+   */
+  baseFlatFace?: number
+  /**
+   * HUNT 站位滞后（缺省 0 = 旧行为）：敌车漂移 ≤ N 格时沿用旧站位，不每拍重选。
+   * 旧行为在敌车移动时等于「每拍重选」，目标格跟着滑、路径每拍重启，坦克会绕圈
+   * （`tmp/zero-hit-trace.ts` g17-991：68 拍 0 开枪、基地被拆）。
+   */
+  stanceHold?: number
+  /** 站位滞后只在「离目标 ≤N 格」时生效（缺省 0 = 不限）。 */
+  stanceHoldRange?: number
+  /** 封路的「贴脸」门（缺省 0）：敌车离基地 ≤ 该格数才封路（只在真要进门时拿车身去换）。 */
+  baseSealNear?: number
+  /** 封路最多跨几格（缺省 0 = 不限）：只在「本来就在附近」时才挪位挡弹。 */
+  baseSealMaxRun?: number
 }
 
 export interface GoalControllerStats {
@@ -338,6 +374,12 @@ export interface GoalControllerStats {
   evades: number
   /** 枪口预判（`huntEvadeMuzzle`）：横移改步的次数（敌方即将开火触发）。 */
   muzzleEvades: number
+  /** 封路站位（`baseSeal`）：选中的站位落在「裸奔弹道」上的次数。 */
+  seals: number
+  /** 封路覆盖：为封路改步的次数。 */
+  sealSteps: number
+  /** 封路覆盖：已经在弹道上、停住守位的拍数。 */
+  sealHolds: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -375,5 +417,8 @@ export function emptyStats(): GoalControllerStats {
     coverSteps: 0,
     evades: 0,
     muzzleEvades: 0,
+    seals: 0,
+    sealSteps: 0,
+    sealHolds: 0,
   }
 }
