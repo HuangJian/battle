@@ -237,15 +237,24 @@ export function baseInLine(
  * "spawning tanks DO block movement"），所以执行器必须看得见它，否则会一直顶着空转
  * （2026-12-10 pickup g67-k05：304/304 拍被挡，其中 113 拍是生成中的敌人）。
  */
+/**
+ * 朝 dir 迈一步后**被哪辆敌车挡住**（无 = null）。
+ *
+ * 足迹口径必须与引擎 `updateMovement` 同式：先把垂直轴 `snap` 到 16 的倍数，
+ * 再按**像素矩形**判叠（与 `stepStatus` 共用 `snapPerp`）。
+ * 旧版用 `tankCell × CELL`（floor 对齐的 32×32 盒）当前缀矩形 —— 坦克在半格之间时
+ * 盒会整体偏高/偏一格，把**斜后方一辆并不挡路的敌车**判成挡路 ⇒ `sidestepAround`
+ * 反复侧移、路径又把它拉回来（g110-3257：1200 拍净位移 0、0 杀）。
+ */
 export function tankBlockingStep(
   world: World,
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
 ): Tank | null {
-  const cell = tankCell(player)
+  const s = snapPerp(player, dir)
   const v = DIR_VECTORS[dir]
-  const nx = (cell.col + v.dx) * CELL
-  const ny = (cell.row + v.dy) * CELL
+  const nx = s.x + v.dx * CELL
+  const ny = s.y + v.dy * CELL
   const w = player.w
   const h = player.h
   for (const t of world.allTanks) {

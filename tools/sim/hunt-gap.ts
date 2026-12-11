@@ -72,6 +72,8 @@ interface Args {
   maxBudget: number
   dodge: boolean
   replanEvery: number
+  /** HUNT 停滞放弃拍数（0 = 关；A/B 用）。 */
+  stallAbandon: number
   shootMin: number
   leadMin: number
   crossWait: boolean
@@ -214,6 +216,7 @@ function parseArgs(argv: string[]): Args {
     maxBudget: Math.floor(num(argv, '--max-budget', 3000)),
     dodge: argv.includes('--dodge'),
     replanEvery: Math.max(1, Math.floor(num(argv, '--replan', 30))),
+    stallAbandon: Math.floor(num(argv, '--stall-abandon', 0)),
     shootMin: (() => {
       const i = argv.indexOf('--shoot-min')
       const v = i >= 0 ? Number(argv[i + 1]) : BLIND_MIN_PROB
@@ -657,6 +660,7 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
   const wE = worldFromScenario(sc)
   const ctl = new GoalController(wE, {
     replanEvery: args.replanEvery,
+    stallAbandonTicks: args.stallAbandon,
     dodge: args.dodge,
     shootMinScore: args.shootMin,
     leadMinProb: args.leadMin,

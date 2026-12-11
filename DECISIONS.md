@@ -16964,3 +16964,63 @@ damage **55,358（−4.8%）**、受击 **139（−10.3%）**；window=12 更省
 且 `laneAhead` 只看当前朝向（射手开火后会转）。**叠加**才是最终配置：
 `--muzzle-gate --threat-step-hunt --muzzle-min-ring 6 --lane-aware`（缺省关）。
 证据：`tmp/dg-lane0/1` · `tmp/dg-laneX` · `tmp/lh-lane1/2.json` · `tests/nn/goal-muzzle-gate.test.ts`。
+
+## §2026-12-11-freeze-phase-policy — FREEZE 阶段优先级定值：基地威胁 > 冻结道具 > 脚边 3 格 > 交战（late 半径 0）> 拾取；缺省工作点接管人类 90.6% 拾取、击杀/命中反超
+
+**背景**：FREEZE 是阶段不是目标（plan §4.2 G-5）。用户要求先按人类录像定「前/中/后期 + 敌距」
+的 pickup/shoot/hunt/defend 优先级，再做执行器。
+
+**普查**（`tools/sim/freeze-census.ts`，x121 · 83 段 / 97,002 冻结拍）：冰期交战 66–81% 拍
+（平静期 75%，但每千拍击杀 1.6–1.9×）；**晚期拾取 2.60/千拍为全期最高**、DEFEND 22→11%；
+敌 ≤10 格交战 85–96%，11+ 才让位拾取（30–55%）；敌 5–6 + 道具 ≤2 时 73% 先捡；起点仅 43%
+段有敌 ≤8 格。数据表与二分表见 `reports/freeze-executor-20261211.md §2`。
+
+**定值**（`src/nn/goal/freeze.ts` 缺省）：P0 基地威胁（`laneAhead∈{base,ring}` ≤12 格）→
+P1 **冻结道具**（`freezeTimer += 20s`，人类段长 p90 1,720 拍系此机制）→ P2 脚边 ≤3 格道具
+（`mode:'near'`）→ P3 交战 ≤10 格（**late 半径 0**）→ P4 道具 ≤14 格 → P5 最近敌 → P6/P7 兜底。
+副槽 2 槽（canonical 序）；`setDetour` 顺路拾取为 A/B 设施（实测零收益，缺省关）。
+
+**配对读数**（83 段同快照同预算，`tmp/fg-final`/`tmp/fg-ab`）：human 426 杀 / 1,137 中 / 191 拾取 /
+105,848 拍；`late0w`（缺省）440 / 1,220 / **173** / 103,133 拍 / 命中率 87.2%（human 78.6%）。
+分段（每千拍）：early 4.37/11.75/1.62 vs human 4.15/10.98/1.74；mid 4.94/13.76/1.31 vs 4.50/12.16/1.55；
+late 3.95/10.88/2.15 vs 3.90/9.92/2.60。
+
+**否决**（同族读数）：`itemUrgencyTicks=60`（击杀 −24）· `detour2/4`（零收益）· 全道具优先
+（拾取 164 < 173）· late 交战半径 2/3/4（拾取 168–172）。**残余**：冰期 −6.5%（冻结道具 15 vs 20）、
+mid 拾取 −15%、g68/g113 冰面寻路卡死（与策略无关）。回归 1,656 场景面板逐档相同或 +1。
+单测 `tests/nn/goal-freeze.test.ts`。
+
+## §2026-12-11-blocker-rect-geometry — `tankBlockingStep` 按像素矩形判挡路（半格时旧版把斜后方敌车判成挡路，g110-3257 冰期 1,200 拍 0 位移 0 杀）
+
+**现象**：冰期 g110-3257，坦克停在 y=79.3（半格），下一格「向右」探测用 `tankCell×CELL` 的
+32×32 盒（y=64..96）⇒ 斜后方 y=45.6..77.6 的敌车被算作挡路；`sidestepAround` 每拍侧移、
+路径又把它拉回 ⇒ 1,200 拍净位移 0、0 杀（人类 7 杀）。同一形态在 g98/g113 复现。
+
+**修法**：`grid.tankBlockingStep` 改用 `snapPerp`（引擎 `updateMovement` 的垂直轴 snap）+ 玩家
+真实 `x/y` 的 32×32 矩形，与 `stepStatus` 同口径。单测 `tests/nn/goal-blocker-geometry.test.ts`
+（3 例：半格斜后方不挡 / 真占格会挡 / 生成中敌车挡车身）。
+
+**读数**：g110 由 0 杀 → 8 杀；freeze 面板击杀 446→449、命中 +9；1,656 场景回归逐档相同或 +1
+（`tmp/sr-base.log` HEAD vs `tmp/sr-blockerfix.log`）。
+
+## §2026-12-11-freeze-residuals — 冰期三项残余：冻结道具过期 0（差的是刷出数）· mid 半径只改顺序 · 顶车死锁用 `stallAbandonTicks=120` 回收（`avoidTankBody` 否决）
+
+**① 冰期时长 −6.5% 不是拾取问题**：新增冰道具账（`freeze-gap` 的 `freezeSpawned/Expired/均距`）：
+人类窗口内刷出 **16** 个冻结道具、捡 20（含窗口前存量）、过期 **0**；执行器 fi 13 / 16 / **0**、
+late0w 12 / 15 / **0**。⇒ **刷出来就捡得到**，差额来自 `bonus` 车掉落类型走 `world.rng`、
+击杀时序分叉后的类型序列分叉。没有执行器杠杆，只能靠把冰期拉长（P1 已做）。
+
+**② mid 拾取 −12% 不是半径问题**：`midPickupNearCells` 4/5/6 A/B：拾取 169/171/170（基线 173）、
+击杀 444/446/447（基线 440），mid 拾取率 1.31→1.33/千拍 —— **只改先后顺序，不增总量**；
+差额是冰期总时长（人类多 4 个冻结道具）的投影。缺省保持 3。
+
+**③ g68/g113 顶车死锁**：根因 A* 不把坦克当障碍 + 水袋 + 冻结在**半格坐标**（x=0.4）的敌车 2×2
+车体压住唯一出口（`tankBlockingStep` 像素矩形真实重叠 0.4px）；船期一过三向变 hard，坦克
+每 13 拍轮转方向、净位移 0。
+- `avoidTankBody`（A* 车体 +40，`TANK_BODY_PENALTY`）：击杀 440→**404**、拾取 173→165 ⇒ **否决**，
+  留开关（绕开敌人 = 少开火机会）。
+- `stallAbandonTicks=120`（HUNT/ATTACK 120 拍无命中且未离开锚点 3 格 ⇒ 判 unreachable 弹槽）：
+  击杀 440→**452**、命中 1,220→**1,241**、拾取 173→**179**；hunt1 1,143 场景逐字节不变 ⇒
+  **采用（冻结调度器缺省 120；控制器缺省 0 = 不影响其它调用方）**。
+  两段本身仍 0 杀（物理夹死，属寻路层）。单测 `tests/nn/goal-freeze.test.ts`；读数 `tmp/fg-fzitem` ·
+  `tmp/fg-mid` · `tmp/fg-body` · `tmp/fg-stall` · `tmp/hg-stall0/120`。

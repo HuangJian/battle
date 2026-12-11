@@ -106,8 +106,7 @@ export const HOLD_FIRE_MIN_PATH_CELLS = 4
 
 // ---- 2026-12-10（用户「向人类表现看齐」）选路偏向交火 ----
 /** A* 每格开火收益上限（步代价单位；必须 < 1，保证步代价为正、启发式不被破坏）。 */
-export const FIRE_ROUTE_BONUS = 0.5
-/** 候选排序里「沿途开火收益」的权重（A* 内部计价之外的二次偏好）。 */
+export const FIRE_ROUTE_BONUS = 0.5 /** 候选排序里「沿途开火收益」的权重（A* 内部计价之外的二次偏好）。 */
 export const FIRE_ROUTE_SCORE_K = 1
 
 // ---- 2026-12-10（用户：结合道具倒计时，不急捡就不必赶路）----
@@ -189,3 +188,12 @@ export const TURNFIRE_COOLDOWN_TICKS = 30
  * 0 = 不看路径长度。
  */
 export const TURNFIRE_MIN_PATH_CELLS = 4
+
+// ---- 2026-12-11 路线避开敌车车体（`avoidTankBody`，A/B 缺省关）----
+/**
+ * A* 成本图里「敌车 2×2 车体」的附加代价（格）。A* 本身不看坦克，路径会直接穿过敌车；
+ * 冰期 g68/g113 实测：坦克顶着唯一出口的敌车来回摆 1,200 拍、0 杀。加价后 A* 要么绕路、
+ * 要么判不可达（快速弹槽换下一个目标），不再原地顶车。
+ * 40 ≈ 半张图的最短路，足够让 A* 宁愿多走几格。
+ */
+export const TANK_BODY_PENALTY = 40

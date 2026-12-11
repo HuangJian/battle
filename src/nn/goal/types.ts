@@ -312,6 +312,18 @@ export interface GoalControllerOptions {
    */
   unblockStep?: boolean
   /**
+   * 路线避开敌车车体（A/B，缺省 false）：A* 成本图给存活敌车的 2×2 车体加
+   * `TANK_BODY_PENALTY`。A* 本身不看坦克，路径会直接穿过敌车（冰期 g68/g113：
+   * 顶着唯一出口的敌车来回摆 1,200 拍、0 杀）。只对 HUNT/ATTACK 生效。
+   */
+  avoidTankBody?: boolean
+  /**
+   * 进度看门狗（拍，A/B，缺省 0 = 关）：HUNT/ATTACK 连续这么多拍既无命中、又没换格
+   * ⇒ 判 unreachable 弹槽（`stats.unreachable` 同时计数）。用于「目标可走但打不到」的
+   * 冰期顶车死锁；只在调用方显式开启时生效。
+   */
+  stallAbandonTicks?: number
+  /**
    * 「等它进线」（缺省 false）：HUNT 此刻无射击解、但敌人再走几拍就会横穿**已有射击解**的
    * 那条射线时，站住等它进线再打（复用 SHOOT 的 `crossWait` 判据），而不是推进贴身。
    */

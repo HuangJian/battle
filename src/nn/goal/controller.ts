@@ -74,6 +74,7 @@ import {
   SLACK_COMBAT_TICKS,
   STANCE_REFRESH_TICKS,
   STOP_FIRE_MAX_RUN,
+  TANK_BODY_PENALTY,
   TURN_HOLD_TICKS,
   TURNFIRE_COOLDOWN_TICKS,
   TURNFIRE_HOLD_TICKS,
@@ -313,6 +314,18 @@ export class GoalController implements InputLike {
   private readonly laneTiming: boolean
   /** 清路优先（缺省关，A/B 用）。 */
   private readonly routeClear: boolean
+  /** 路线避开敌车车体（缺省关，A/B 用）：见 `types.GoalControllerOptions.avoidTankBody`。 */
+  private readonly avoidTankBody: boolean
+  /** HUNT 停滞放弃拍数（0 = 关）：见 `types.GoalControllerOptions.stallAbandonTicks`。 */
+  private readonly stallAbandonTicks: number
+  /** 停滞看门狗状态（帧 / 命中数 / 上次所在格）。 */
+  private stallFrame = -1
+  private stallHits = 0
+  private stallCell: Cell | null = null
+  /** A* 车体代价图（按帧缓存；`avoidTankBody` 关时保持 null）。 */
+  private bodyCache: Float64Array | null = null
+  private bodyFrame = -1
+  private mergedCache: Float64Array | null = null
   /** 顺路开火的横向容差（格）。 */
   private readonly opfireLateral: number
   /** 提前规避的敌弹时间窗口（拍）。 */
@@ -338,6 +351,15 @@ export class GoalController implements InputLike {
   private watchCarves = 0
   /** 目标格本身是砖（CARVE 语义）：A* 只能导到它旁边，到位后由本层对着砖开火。 */
   carveCell: Cell | null = null
+
+  /**
+   * **顺路拾取（并行载具，2026-12-11）**：主目标执行期间临时把 A* 目的地换成道具格，
+   * 捡到 / 道具消失 / 目的地不可达后自动回到主线（`goalCell` 语义不变）。
+   * 只由调度器（`goal/freeze.ts` 的 `detour`）设置；缺省 null ⇒ 逐字节旧行为。
+   */
+  detourCell: Cell | null = null
+  /** 正在顺路捡的道具 id（消失即结束顺路）；`null` = 没有顺路任务。 */
+  detourItemId: number | null = null
 
   /** A1 跟踪状态：当前跟踪的敌人 id、上次确认的中心格、连续失配拍数。 */
   trackedId: number | null = null
@@ -479,6 +501,8 @@ export class GoalController implements InputLike {
     this.coverStop = opts.coverStop === true
     this.laneTiming = opts.laneTiming === true
     this.routeClear = opts.routeClear === true
+    this.avoidTankBody = opts.avoidTankBody === true
+    this.stallAbandonTicks = Math.max(0, opts.stallAbandonTicks ?? 0)
   }
 
   // ------------------------------------------------------------------ 注入
@@ -502,6 +526,9 @@ export class GoalController implements InputLike {
     this.holdFireRun = 0
     this.laneStepCd = 0
     this.laneWaitRun = 0
+    this.detourCell = null
+    this.detourItemId = null
+    this.stallFrame = -1
     resolveGoal(this)
   }
 
@@ -567,6 +594,11 @@ export class GoalController implements InputLike {
     this.holdFireRun = 0
     this.stuck = 0
     this.depth = 0
+    this.detourCell = null
+    this.detourItemId = null
+    this.stallFrame = -1
+    this.stallHits = 0
+    this.stallCell = null
     this.dirty = true
   }
 
@@ -632,6 +664,10 @@ export class GoalController implements InputLike {
     }
     // A1：实体目标每拍重锚（可能当场弹槽 ⇒ 本拍不再驱动）。
     if (this.a1 && !reanchor(this)) return
+    // 顺路拾取：道具没了 / 已到 ⇒ 结束并回到主线（下一拍重规划）。
+    this.updateDetour(player)
+    // 停滞看门狗（A/B，缺省关）：见 `stallAbandonTicks`。
+    if (this.stallAbandonTicks > 0 && this.stallCheck(player)) return
 
     // 进展看门狗：来回振荡时「每拍都有 moveDir」但一格没进（旧的 stuck 计数抓不到）。
     const here = tankCell(player)
@@ -658,6 +694,77 @@ export class GoalController implements InputLike {
     if (fireReady(this.world, player)) this.stats.readyTicks += 1
     this.applyEvade(player)
     this.applyDodge(player)
+  }
+
+  /** 停滞看门狗：HUNT/ATTACK 在 `stallAbandonTicks` 拍内既无命中、也没离开过锚点 3 格 ⇒ 判不可达。 */
+  private stallCheck(player: Tank): boolean {
+    const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    if (type !== GOAL_HUNT && type !== GOAL_ATTACK) {
+      this.stallFrame = -1
+      return false
+    }
+    const here = tankCell(player)
+    const hits = this.stats.hits
+    const escaped =
+      !this.stallCell ||
+      Math.abs(here.col - this.stallCell.col) + Math.abs(here.row - this.stallCell.row) >= 3
+    if (this.stallFrame < 0 || hits > this.stallHits || escaped) {
+      this.stallFrame = this.world.frame
+      this.stallHits = hits
+      this.stallCell = here
+      return false
+    }
+    if (this.world.frame - this.stallFrame < this.stallAbandonTicks) return false
+    this.stallFrame = -1
+    this.stats.unreachable += 1
+    this.stats.switches += 1
+    advanceGoal(this)
+    return true
+  }
+
+  /** 顺路拾取：道具没了 / 已到 ⇒ 结束并回到主线（下一拍重规划）。 */
+  private updateDetour(player: Tank): void {
+    const c = this.detourCell
+    if (!c) return
+    if (this.detourItemId !== null) {
+      const pus = this.world.powerUps
+      let alive = false
+      for (let i = 0; i < pus.length; i++) {
+        const pu = pus[i]!
+        if (pu.alive && pu.id === this.detourItemId) {
+          alive = true
+          break
+        }
+      }
+      if (!alive) {
+        this.setDetour(null)
+        return
+      }
+    }
+    const here = tankCell(player)
+    if (c.col >= here.col && c.col <= here.col + 1 && c.row >= here.row && c.row <= here.row + 1) {
+      this.setDetour(null)
+    }
+  }
+
+  /**
+   * 设置 / 清除顺路拾取目的地（`null` = 回到主线）。重复设同一格不清空路径；
+   * 换格或清除都会让下一次 `drive` 重规划。
+   */
+  setDetour(cell: Cell | null, itemId: number | null = null): void {
+    const same =
+      !!cell &&
+      !!this.detourCell &&
+      cell.col === this.detourCell.col &&
+      cell.row === this.detourCell.row
+    this.detourCell = cell
+    this.detourItemId = cell ? itemId : null
+    if (!same) this.replanTimer = 0
+  }
+
+  /** 诊断：正在顺路捡的道具 id（没有 = null）。 */
+  get detourItem(): number | null {
+    return this.detourItemId
   }
 
   /** 铁墙（fence）是否在效期：生效时环墙是钢、不需要肉身挡弹（人类挡弹拍里铁墙 0%）。 */
@@ -1839,7 +1946,14 @@ export class GoalController implements InputLike {
       this.plannedRevision !== revision ||
       this.replanTimer <= 0
     if (mustReplan) {
-      this.replan(cell, goal)
+      const detour = this.detourCell
+      const ok = this.replan(cell, detour ?? goal, detour !== null)
+      if (!ok) {
+        // 顺路目的地不可达：丢掉这次顺路，本拍不走（下一拍按主线重规划），不动主线目标。
+        this.setDetour(null)
+        this.path = []
+        return
+      }
       this.plannedGoalSeq = this.goalSeq
       this.plannedRevision = revision
       this.replanTimer = this.replanEvery
@@ -2387,7 +2501,38 @@ export class GoalController implements InputLike {
 
   // ------------------------------------------------------------------ 规划
 
-  private replan(from: Cell, to: Cell): void {
+  /**
+   * 车体代价图（`avoidTankBody`）：把存活敌车的 2×2 车体按 `TANK_BODY_PENALTY` 叠进 A* 成本。
+   * 按帧缓存；与威胁成本合并到同一张图（`chooseAim` 只有一个威胁成本入口）。
+   */
+  private mergeBodyCosts(base: Float64Array | null): Float64Array {
+    if (!this.bodyCache) this.bodyCache = new Float64Array(GRID * GRID)
+    const body = this.bodyCache
+    if (this.bodyFrame !== this.world.frame) {
+      body.fill(0)
+      const tanks = this.world.allTanks
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+        const c = tankCell(t)
+        for (let dr = 0; dr < 2; dr++) {
+          for (let dc = 0; dc < 2; dc++) {
+            const col = c.col + dc
+            const row = c.row + dr
+            if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
+            body[row * GRID + col] = TANK_BODY_PENALTY
+          }
+        }
+      }
+      this.bodyFrame = this.world.frame
+    }
+    if (!this.mergedCache) this.mergedCache = new Float64Array(GRID * GRID)
+    const m = this.mergedCache
+    for (let i = 0; i < m.length; i++) m[i] = (base ? base[i]! : 0) + body[i]!
+    return m
+  }
+
+  private replan(from: Cell, to: Cell, detour = false): boolean {
     this.stats.replans += 1
     const isBrickGoal = isBrick(this.world, to.row, to.col)
     this.carveCell = isBrickGoal ? to : null
@@ -2416,23 +2561,31 @@ export class GoalController implements InputLike {
         : null
       this.threatFrame = this.world.frame
     }
+    const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    let threatCosts = this.threatAvoid ? this.threatCache : null
+    if (this.avoidTankBody && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
+      threatCosts = this.mergeBodyCosts(threatCosts)
+    }
     const plan = chooseAim(
       this.world,
       from,
       to,
       isBrickGoal,
       cellGoal,
-      this.threatAvoid ? this.threatCache : null,
+      threatCosts,
       this.fireRoute ? this.bonusCache : null,
       this.coverRoute ? this.coverCache : null,
     )
     if (!plan) {
+      // 顺路拾取失败：不弹槽、不计 unreachable（它只是「顺手」），交给调用方清掉 detour。
+      if (detour) return false
       this.stats.unreachable += 1
       this.stats.switches += 1
       this.path = []
       advanceGoal(this)
-      return
+      return true
     }
     this.path = plan
+    return true
   }
 }
