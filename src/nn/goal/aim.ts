@@ -190,7 +190,11 @@ export function pickStance(
   player: Tank,
   enemy: Tank,
   avoidThreat = false,
+  near = false,
 ): { cell: Cell | null; face: number } {
+  // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
+  // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
+  const MIN_DIST = near ? 1 : 3
   const ec = (enemy.x / CELL) | 0
   const er = (enemy.y / CELL) | 0
   const eDir = enemyFacing(enemy)
@@ -206,8 +210,8 @@ export function pickStance(
   let bestScore = -Infinity
   let bestFace = 0
 
-  // 背击 / 正面对齐：沿敌朝向轴，距离 3..5。
-  for (let dist = 3; dist <= 5; dist++) {
+  // 背击 / 正面对齐：沿敌朝向轴，距离 3..5（`near` 时 1..5）。
+  for (let dist = MIN_DIST; dist <= 5; dist++) {
     const back = stanceScore(
       world,
       player,
@@ -243,8 +247,8 @@ export function pickStance(
       bestRow = er + fy * dist
     }
   }
-  // 侧击：垂直轴两侧，距离 3..4。
-  for (let dist = 3; dist <= 4; dist++) {
+  // 侧击：垂直轴两侧，距离 3..4（`near` 时 1..4）。
+  for (let dist = MIN_DIST; dist <= 4; dist++) {
     const left = stanceScore(
       world,
       player,
@@ -280,8 +284,8 @@ export function pickStance(
       bestRow = er + ry * dist
     }
   }
-  // 正面错开 1 格（半身位），距离 3..4。
-  for (let dist = 3; dist <= 4; dist++) {
+  // 正面错开 1 格（半身位），距离 3..4（`near` 时 1..4）。
+  for (let dist = MIN_DIST; dist <= 4; dist++) {
     for (const offset of [-1, 1]) {
       const col = ec + fx * dist + rx * offset
       const row = er + fy * dist + ry * offset

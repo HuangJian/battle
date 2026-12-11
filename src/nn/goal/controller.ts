@@ -161,6 +161,10 @@ export class GoalController implements InputLike {
   private readonly blockAim: boolean
   /** 「等更好面」无进展上限（A/B，缺省关）：见 `types.GoalControllerOptions.faceWaitBreak`。 */
   private readonly faceWaitBreak: boolean
+  /** HUNT 顺路开火（A/B，缺省关）：见 `types.GoalControllerOptions.opfireHunt`。 */
+  private readonly opfireHunt: boolean
+  /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
+  private readonly huntNearStance: boolean
   /** 无进展等待计数（faceWaitBreak 用）。 */
   private faceWaitRun = 0
   private faceWaitX = 0
@@ -345,6 +349,10 @@ export class GoalController implements InputLike {
     this.huntEscort = opts.huntEscort === true
     this.blockAim = opts.blockAim === true
     this.faceWaitBreak = opts.faceWaitBreak === true
+    this.opfireHunt = opts.opfireHunt === true
+    // 缺省开（2026-12-11 限时击杀实测）：仅对单目标 HUNT 生效（见 chooseStance 的 soloHunt）。
+    // `--no-near-stance` 为配对旧臂。
+    this.huntNearStance = opts.huntNearStance !== false
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge === true
@@ -1753,13 +1761,12 @@ export class GoalController implements InputLike {
 
     // 顺路开火：空间目标（PICKUP / NAVIGATE / DEFEND）在走向目标的路上，朝向线上有敌就顺手打。
     // 只置 `firing`，**不碰 moveDir** —— 走位逻辑一行不变，所以不会引入振荡。
-    if (
-      !this.carveCell &&
+    // HUNT 顺路开火（A/B，缺省关）：见 `types.GoalControllerOptions.opfireHunt`。
+    const opfireOk =
       goalType !== GOAL_SHOOT &&
-      goalType !== GOAL_HUNT &&
       goalType !== GOAL_ATTACK &&
-      this.opportunisticFire(player)
-    ) {
+      (goalType !== GOAL_HUNT || this.opfireHunt)
+    if (!this.carveCell && opfireOk && this.opportunisticFire(player)) {
       this.firing = true
     }
 
@@ -2021,7 +2028,14 @@ export class GoalController implements InputLike {
       return this.stanceCell
     }
 
-    const picked = pickStance(this.world, player, enemy, this.huntSafeStance)
+    // 「近开火位」只用于**单目标猎杀**（solo）：多目标清场贴脸=暴露，保持 3..5 格纪律。
+    let soloHunt = false
+    if (this.huntNearStance) {
+      let huntGoals = 0
+      for (const g of this.goals) if (g.type === GOAL_HUNT) huntGoals += 1
+      soloHunt = huntGoals <= 1
+    }
+    const picked = pickStance(this.world, player, enemy, this.huntSafeStance, soloHunt)
     this.stanceEnemyCol = ec
     this.stanceEnemyRow = er
     this.stanceEnemyDir = eDir

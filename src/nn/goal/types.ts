@@ -222,6 +222,18 @@ export interface GoalControllerOptions {
    */
   faceWaitBreak?: boolean
   /**
+   * HUNT 也「顺路开火」（A/B 臂，缺省 false）：沿当前朝向射线有敌就顺手打一枪
+   * （空间目标原有能力）。中盘限时击杀实测：执行器 63% 的拍「无拦截解」且几乎不动，
+   * 需要利用赶路途中的火线。只置 firing、不碰 moveDir，走位逻辑不变。
+   */
+  opfireHunt?: boolean
+  /**
+   * HUNT「近开火位」（缺省 true；仅**单目标**任务生效）：站位候选距离 3..5 放宽到 1..5。
+   * 限时击杀实测：追移动敌人的 3-5 格站位环耗时巨大（绕行+目标移动 ⇒ 追不上）；
+   * hunt1 +0.7pp、≤1× +2.6pp。多目标清场贴脸=暴露（终局 n03 -7pp），故 solo 限定。
+   */
+  huntNearStance?: boolean
+  /**
    * HUNT 也允许「转向开火」（A/B 臂，缺省 false）：伴行/接近途中侧向火线出现好机会就转头打一枪，
    * 对应人类追杀连招的「错身侧击」那一步（原为空间目标专属）。
    */

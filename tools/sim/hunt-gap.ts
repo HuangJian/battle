@@ -113,6 +113,10 @@ interface Args {
   blockAim: boolean
   /** 「等更好面」无进展上限（A/B，缺省关）。 */
   faceWaitBreak: boolean
+  /** HUNT 顺路开火（A/B，缺省关）。 */
+  opfireHunt: boolean
+  /** HUNT 近开火位（A/B，缺省关）。 */
+  nearStance: boolean
   /** 执行器目标排序（A/B，缺省 = 建目录的槽序）：nearest = 开局离玩家最近优先；hp = 残血优先；base = 离基地最近优先。 */
   orderNearest: boolean
   orderHp: boolean
@@ -220,6 +224,8 @@ function parseArgs(argv: string[]): Args {
     escort: argv.includes('--escort'),
     blockAim: argv.includes('--block-aim'),
     faceWaitBreak: argv.includes('--face-wait-break'),
+    opfireHunt: argv.includes('--opfire-hunt'),
+    nearStance: !argv.includes('--no-near-stance'),
     orderNearest: argv.includes('--order-nearest'),
     orderHp: argv.includes('--order-hp'),
     orderBase: argv.includes('--order-base'),
@@ -524,6 +530,12 @@ interface Row {
     laneSteps: number
     laneWaits: number
     coverSteps: number
+    /** 无拦截解的拍数（「看得见但打不了」）。 */
+    blockedShots: number
+    /** 冷却好且未开火的拍数（节奏浪费的指纹）。 */
+    readyTicks: number
+    /** 实际开枪拍。 */
+    firingTicks: number
   }
   traceExec?: TraceRow[]
   traceHuman?: TraceRow[]
@@ -632,6 +644,8 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     huntEscort: args.escort,
     blockAim: args.blockAim,
     faceWaitBreak: args.faceWaitBreak,
+    opfireHunt: args.opfireHunt,
+    huntNearStance: args.nearStance,
   })
   ctl.setGoals(goals)
   const simE = new Simulation(wE, ctl)
@@ -728,6 +742,9 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
       laneSteps: ctl.stats.laneSteps - c0.laneSteps,
       laneWaits: ctl.stats.laneWaits - c0.laneWaits,
       coverSteps: ctl.stats.coverSteps - c0.coverSteps,
+      blockedShots: ctl.stats.blockedShots - c0.blockedShots,
+      readyTicks: ctl.stats.readyTicks - c0.readyTicks,
+      firingTicks: ctl.stats.firingTicks - c0.firingTicks,
     },
     ...(traceExec && traceExec.length ? { traceExec } : {}),
     ...(traceHuman && traceHuman.length ? { traceHuman } : {}),
@@ -1028,6 +1045,8 @@ async function parentMain(): Promise<void> {
     if (args.escort) cmd.push('--escort')
     if (args.blockAim) cmd.push('--block-aim')
     if (args.faceWaitBreak) cmd.push('--face-wait-break')
+    if (args.opfireHunt) cmd.push('--opfire-hunt')
+    if (!args.nearStance) cmd.push('--no-near-stance')
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')
