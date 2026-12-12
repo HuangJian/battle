@@ -1,0 +1,202 @@
+/**
+ * auto-goal-game.ts — 纯规则目标识别（`src/nn/goal/auto-goal.ts`）的**整局面板**。
+ *
+ * 与 `auto-goal-base.ts` 的区别：不从危险段快照起跑，而是从**人类录像的开局世界**起跑
+ * （`replay.initialSnapshot`：20 个敌人全部还在刷怪队列里），一直打到 `stageclear` / 基地被拆 /
+ * 玩家阵亡 / 预算用尽。目标每 `--every` 拍（缺省 12）由 `inferGoals(world)` 重算，
+ * 其余全部交给规则执行器（`GoalController`）。
+ *
+ * 并行（用户 2026-12-12）：`WorkerPool` 常驻 worker，按局分发 —— 不再逐局冷启动
+ * （`tools/lib/worker-pool.ts`，缺省 = 物理核 − 1；`--jobs` 覆盖）。
+ *
+ * 读数（每局一行）：
+ *   · `win` = `stageclear`（20 敌人清完且基地还在）；`baseDead` / `dead` / `timeout` 分开记；
+ *   · 同局人类臂（原始录像输入）的结局，作为同世界对照；
+ *   · `firstKill`（第一次击杀拍）、`ticks`、`shots`、`defInj`、`baseHp`；
+ *   · `openGoal`（开局第一条目标类型）——用来核对「开局目标」是否生效。
+ *
+ * 用法：
+ *   bun tools/sim/human-replay/auto-goal-game.ts --limit 24
+ *   bun tools/sim/human-replay/auto-goal-game.ts --open --jobs 8
+ *   bun tools/sim/human-replay/auto-goal-game.ts --trace 6 --trace-every 40
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { defaultWorkerCount, WorkerPool } from '../../lib/worker-pool'
+import { parseReplayFile } from '../../../src/replay/file'
+import { runGameTask, type GameRow, type GameTask } from './auto-goal-game-run'
+
+interface Args {
+  replays: string
+  limit: number
+  ticks: number
+  every: number
+  jobs: number
+  quiet: boolean
+  out: string
+  pickup: boolean
+  pickupRadius: number
+  pickupFirstRadius: number
+  shoot: boolean
+  shootHold: boolean
+  shootMode: 'spot' | 'enemy'
+  open: boolean
+  openingWindow: number
+  baseFallback: boolean
+  iceCommit: boolean
+  defendLos: boolean
+  stick: number
+  nearBaseDist: number
+  closeRadius: number
+  closeBaseSlack: number
+  defendDist: number
+  ringDanger: number
+  trace: number
+  traceEvery: number
+}
+
+function argNum(argv: string[], flag: string, dflt: number): number {
+  const i = argv.indexOf(flag)
+  if (i < 0) return dflt
+  const v = Number(argv[i + 1])
+  return Number.isFinite(v) ? v : dflt
+}
+
+function parseArgs(argv: string[]): Args {
+  return {
+    replays: argv.includes('--replays')
+      ? argv[argv.indexOf('--replays') + 1]!
+      : 'nn-demo/human-classic35-hard-x185.ndjson',
+    limit: Math.floor(argNum(argv, '--limit', 0)),
+    ticks: Math.floor(argNum(argv, '--ticks', 12000)),
+    every: Math.max(1, Math.floor(argNum(argv, '--every', 12))),
+    jobs: Math.max(1, Math.floor(argNum(argv, '--jobs', defaultWorkerCount()))),
+    quiet: argv.includes('--quiet'),
+    out: argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/auto-goal-game',
+    pickup: !argv.includes('--no-pickup'),
+    pickupRadius: Math.floor(argNum(argv, '--pickup-radius', 8)),
+    pickupFirstRadius: Math.floor(argNum(argv, '--pickup-first-radius', 6)),
+    shoot: argv.includes('--shoot'),
+    shootHold: argv.includes('--shoot-hold'),
+    shootMode: argv.includes('--shoot-enemy') ? 'enemy' : 'spot',
+    open: argv.includes('--open'),
+    openingWindow: Math.floor(argNum(argv, '--opening-window', 900)),
+    baseFallback: !argv.includes('--no-base-fallback'),
+    iceCommit: !argv.includes('--no-ice-commit'),
+    defendLos: !argv.includes('--no-defend-los'),
+    stick: argNum(argv, '--stick', 0),
+    nearBaseDist: Math.floor(argNum(argv, '--near-base', 16)),
+    closeRadius: Math.floor(argNum(argv, '--close-radius', 5)),
+    closeBaseSlack: argNum(argv, '--close-slack', 0),
+    defendDist: Math.floor(argNum(argv, '--defend-dist', 8)),
+    ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
+    trace: Math.floor(argNum(argv, '--trace', -1)),
+    traceEvery: Math.max(1, Math.floor(argNum(argv, '--trace-every', 24))),
+  }
+}
+
+const args = parseArgs(process.argv.slice(2))
+const lines = readFileSync(args.replays, 'utf8')
+  .split(/\r?\n/)
+  .filter((l) => l.trim())
+const picked: { game: number; line: string }[] = []
+for (let g = 0; g < lines.length; g++) {
+  if (args.limit > 0 && picked.length >= args.limit) break
+  const parsed = parseReplayFile(lines[g]!)
+  if ('error' in parsed) continue
+  if (args.trace >= 0 && g !== args.trace) continue
+  picked.push({ game: g, line: lines[g]! })
+}
+
+const tasks: GameTask[] = picked.map((p, id) => ({
+  id,
+  game: p.game,
+  line: p.line,
+  every: args.every,
+  ticks: args.ticks,
+  pickupRadius: args.pickup ? args.pickupRadius : 0,
+  pickupFirstRadius: args.pickupFirstRadius,
+  shoot: args.shoot,
+  shootMode: args.shootMode,
+  shootHold: args.shootHold,
+  opening: args.open,
+  openingWindow: args.openingWindow,
+  baseFallback: args.baseFallback,
+  iceCommit: args.iceCommit,
+  defendLos: args.defendLos,
+  stick: args.stick,
+  nearBaseDist: args.nearBaseDist,
+  closeRadius: args.closeRadius,
+  closeBaseSlack: args.closeBaseSlack,
+  defendDist: args.defendDist,
+  ringDanger: args.ringDanger,
+  traceEvery: args.trace >= 0 ? args.traceEvery : 0,
+}))
+
+let rows: GameRow[]
+if (args.trace >= 0) {
+  rows = tasks.map((t) => runGameTask(t))
+} else {
+  const pool = new WorkerPool<GameTask, GameRow>(
+    new URL('./auto-goal-game-worker.ts', import.meta.url).href,
+    args.jobs,
+    'auto-goal-game',
+  )
+  rows = await pool
+    .runBatch(tasks, (done) => {
+      if (!args.quiet && (done % 20 === 0 || done === tasks.length)) {
+        process.stderr.write(`  ${done}/${tasks.length}\n`)
+      }
+    })
+    .finally(() => pool.terminate())
+}
+
+mkdirSync(args.out, { recursive: true })
+writeFileSync(
+  join(args.out, 'rows.ndjson'),
+  rows.map((r) => JSON.stringify({ ...r, trace: undefined })).join('\n') + '\n',
+  'utf8',
+)
+for (const r of rows) if (r.trace.length > 0) console.log(r.trace.join('\n'))
+const wins = rows.filter((r) => r.win)
+const baseDead = rows.filter((r) => r.baseDead)
+const dead = rows.filter((r) => r.dead)
+const timeouts = rows.filter((r) => !r.win && !r.baseDead && !r.dead)
+const p50 = (xs: number[]): number => {
+  if (xs.length === 0) return 0
+  const s = xs.slice().sort((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.round(0.5 * (s.length - 1)))]!
+}
+const rate = (n: number): string => `${((100 * n) / Math.max(1, rows.length)).toFixed(1)}%`
+console.log(
+  `\n# 纯规则目标 · 整局：${rows.length} 局 · 胜利 ${wins.length}（${rate(wins.length)}）· 基地被拆 ${baseDead.length} · 玩家阵亡 ${dead.length} · 超时 ${timeouts.length}`,
+)
+console.log(
+  `# 人类同世界对照：胜利 ${rows.filter((r) => r.humanWin).length} · 基地被拆 ${rows.filter((r) => r.humanBaseDead).length}`,
+)
+console.log(
+  `# 首次击杀 p50 拍 ${p50(rows.map((r) => r.firstKill).filter((x) => x > 0))} · 局时 p50 ${p50(rows.map((r) => r.ticks))} · 击杀 p50 ${p50(rows.map((r) => r.kills))}`,
+)
+const byOpen = new Map<string, { n: number; win: number }>()
+for (const r of rows) {
+  const o = byOpen.get(r.openGoal) ?? { n: 0, win: 0 }
+  o.n += 1
+  if (r.win) o.win += 1
+  byOpen.set(r.openGoal, o)
+}
+console.log(
+  `# 开局目标：${[...byOpen.entries()].map(([g, o]) => `${g} ${o.win}/${o.n}`).join(' · ')}`,
+)
+const losses = rows.filter((r) => r.baseDead)
+if (losses.length > 0) {
+  console.log(
+    `# 基地被拆现场（n=${losses.length}）：首击 p50 拍 ${p50(losses.map((r) => r.firstBaseHit).filter((x) => x >= 0))} · 被拆拍 ${p50(losses.map((r) => r.lossTick).filter((x) => x >= 0))} · 玩家 dBase p50 ${p50(losses.map((r) => r.lossPlayerD).filter((x) => x >= 0))} · 8 格内活敌 p50 ${p50(losses.map((r) => r.lossNear).filter((x) => x >= 0))} · 距上次 DEF p50 拍 ${p50(losses.map((r) => r.lossDefAge).filter((x) => x >= 0))}`,
+  )
+}
+console.log('| 局 | 关 | 结局 | 拍 | 击杀 | 首发击杀 | 注入 | DEF | 开局目标 |')
+console.log('|---:|---:|---|---:|---:|---:|---:|---:|---|')
+for (const r of rows) {
+  console.log(
+    `| ${r.game} | ${r.stage} | ${r.win ? 'WIN' : r.baseDead ? 'BASE' : r.dead ? 'DEAD' : r.endState} | ${r.ticks} | ${r.kills} | ${r.firstKill} | ${r.injects} | ${r.defInj} | ${r.openGoal} |`,
+  )
+}

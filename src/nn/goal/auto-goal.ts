@@ -57,6 +57,17 @@
  *
  * 2026-12-12 追加 `mergeBaseThreat`：**保留外部目标集与顺序**，只把「能直射基地/裸奔弹道」
  * 的那辆车提到队首（174 段换批 7 段的下一步，见 `reports/hunt-align2-20261212.md §15.7`）。
+ *
+ * v16（2026-12-12，**整局面板** `tools/sim/human-replay/auto-goal-game.ts`）：从人类录像的
+ * 开局世界起跑 185 局，旧缺省 84 胜（45.4%）/ 66 拆家；三条规则改动后 **122 胜（65.9%）/ 45 拆**：
+ *   · `nearBaseDist` 12→**16**（「先打眼前这辆」只在 16 格内没有敌车时生效）：107 胜 / 44 拆。
+ *     病因见 trace g6：玩家在 (10,8) 追 4 格外的游荡车，而 d13 的车正压下来拆家；
+ *     整局面板的基地被拆现场：玩家 dBase p50 = 6，8 格内活敌 p50 = 1（几乎都是「差一步」）。
+ *   · `ringDanger` 6→**2**（环墙门只留急救）：低档 0–2 都在 115–117 胜的平台，8 档崩到 13 胜。
+ *   · `defendLos` 缺省**开**（守位必须能打到威胁）：单开 97 胜；与上两条合并 122 胜 / 45 拆。
+ * 对照臂（同面板 185 局）：`--open` 109、`--stick 1` 110、`--every 8` 92、`--shoot` 19、
+ * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
+ * `opening`（开局哨位）与 `stick`（目标粘滞）保留为选项，实测中性/负 ⇒ 缺省关。
  */
 import { BASE_POS, CELL, type Direction } from '../../constants'
 import type { World } from '../../game/World'
@@ -80,9 +91,12 @@ import {
 } from './types'
 
 export interface AutoGoalOptions {
-  /** 基地危急门：环墙剩余砖 ≤ 该值就给 DEFEND 守位（缺省 6，与兜底的剂量一致）。 */
+  /**
+   * 基地危急门：环墙剩余砖 ≤ 该值就给 DEFEND 守位（缺省 **2**；整局面板：0–2 同平台 115–117 胜，
+   * 6 = 107、8 = 13）。环墙门是「急救」，不是「常态守家」。
+   */
   ringDanger?: number
-  /** 「已贴家」门：主威胁离基地 ≤ 该值就给 DEFEND 守位（缺省 8）。 */
+  /** 「已贴家」门：主威胁离基地 ≤ 该值就给 DEFEND 守位（缺省 8；整局面板 10 / 6 都更差）。 */
   defendDist?: number
   /** 主威胁的搜索半径（格）：更远的车不参与主目标（缺省 40 = 全场；g143 的 720 dBase=28）。 */
   huntRadius?: number
@@ -118,7 +132,51 @@ export interface AutoGoalOptions {
    * 有一条「从站的位置往北打到地图最北端」的通路（敌人从北边下来时会在这条线上暴露）。
    */
   shootOpening?: number
+  /**
+   * 开局目标（缺省 **false**，`--open` 为实验臂）：场上没有活敌（首车还在出生保护 / 全部清完等刷新）
+   * 时给一条 `NAVIGATE` 到「中场上方的哨位」，而不是空目标集（执行器原地 HOLD）。
+   *
+   * 依据（`tools/sim/human-replay` 的人类开局读数，x185 前 40 局）：人类每局都立刻北上——
+   * t=360 平均 (col 7.4, row 16.4)、t=720 (7.2, 15.9)，即 `dBase≈13` 的基地带；
+   * 首车活体出现在 t≈60 拍、首次击杀 p50 = 625 拍。哨位 = 基地带（`dBase` 9–17）+ 朝北有长射界
+   * （敌人从北边下来）+ BFS 可达，按「|dBase−13| → 步数 → 同列」排序。
+   */
+  opening?: boolean
+  /** 开局窗口（拍，缺省 900）：只在 `world.frame` 小于它时给开局哨位，避免中局清完刷新时把玩家拉离基地。 */
+  openingWindow?: number
+  /**
+   * 守位必须**能从那里打到威胁**（缺省 **true**；`defendLos:false` 为旧口径臂）：`defendCell` 在基地带
+   * （基地上方 2–5 行、威胁列 ±2 / 基地列 ±1）里挑一格，要求静态弹道能命中威胁；
+   * 找不到才退回旧口径（威胁同侧、基地上方 2–4 行）。
+   *
+   * 依据：整局 trace 里 `DEFEND@4,22` 对威胁 `#767@11,25`——守位在基地另一侧，到了也打不到，
+   * 基地照样挨一发（`tmp/agg-base-185` 的 g7）。
+   */
+  defendLos?: boolean
+  /**
+   * 目标粘滞（评分余量，缺省 0 = 关）：上一份目标集里的主 HUNT 目标仍然存活、仍在上限内，
+   * 且它的威胁分不差于本拍最优超过该余量时，**继续打它**（不因 ±1 分的噪声换人）。
+   * 换人会清空执行器路径（`setGoals` 重置 path），整局 trace 里超时局 DEF 注入 109–228 次。
+   */
+  stick?: number
+  /** 上一份目标集（粘滞用；缺省 null = 不粘滞）。只读，调用方持有状态。 */
+  prev?: readonly GoalTokenLike[]
+  /** 「基地附近」门（格，缺省 12）：没有敌人该距离内时，允许先打玩家身边 5 格内的车（g143 口径）。 */
+  nearBaseDist?: number
+  /** g143「先打眼前这辆」的半径（格，缺省 5）。 */
+  closeRadius?: number
+  /**
+   * 「先打眼前这辆」的基地距离余量（格，缺省 0 = 关）：眼前这辆只有在不比主威胁更远离基地
+   * 「超过 slack」时才抢占。防止为了打身边一辆游荡车，放弃一辆正在压向基地的车。
+   */
+  closeBaseSlack?: number
 }
+
+/** 开局哨位的基地带与可达上限（人类开局读数：dBase p50 13、走 12–13 格）。 */
+const OPEN_DBASE_MIN = 9
+const OPEN_DBASE_MAX = 17
+const OPEN_DBASE_TARGET = 13
+const OPEN_WALK_CAP = 18
 
 /** 中心格曼哈顿距离。 */
 function dBaseOf(t: Tank): number {
@@ -493,6 +551,48 @@ function nearestPickup(world: World, player: Tank, radius: number): PickupTarget
   return best
 }
 
+/**
+ * 能从「基地带」里的这一格静态打到这辆威胁吗（四向任一）。用于选守位：守位到了打不到人＝白跑。
+ * 只读、零 RNG；候选格数量被调用方限制在 ~20 个。
+ */
+function canHitFromCell(world: World, player: Tank, col: number, row: number, t: Tank): boolean {
+  return cellCanHit(world, player, col, row, t)
+}
+
+/**
+ * 守位（`defendLos` 臂）：在基地上方 2–5 行、威胁列 ±2 / 基地列 ±1 的可站格里，挑
+ * **静态能打到威胁**、离玩家最近（曼哈顿）、列尽量对齐威胁的那一格。找不到 ⇒ null。
+ */
+function defendCellLos(
+  world: World,
+  player: Tank,
+  threat: Tank,
+): { col: number; row: number } | null {
+  const pc = centerCell(player)
+  const tc = centerCell(threat)
+  const cols: number[] = [BASE_POS.col]
+  for (let dc = 1; dc <= 2; dc++) {
+    cols.push(tc.col - dc, tc.col + dc)
+    cols.push(BASE_POS.col - dc, BASE_POS.col + dc)
+  }
+  let best: { col: number; row: number } | null = null
+  let bestScore = Infinity
+  for (let row = BASE_POS.row - 2; row >= BASE_POS.row - 5; row--) {
+    if (row < 1) continue
+    for (const col of cols) {
+      if (col < 1 || col > 23) continue
+      if (!isPassable(world.tileMap, col, row, false)) continue
+      if (!canHitFromCell(world, player, col, row, threat)) continue
+      const score = Math.abs(col - pc.col) + Math.abs(row - pc.row) + 2 * Math.abs(col - tc.col)
+      if (score < bestScore) {
+        bestScore = score
+        best = { col, row }
+      }
+    }
+  }
+  return best
+}
+
 /** 基地守位：优先封「威胁→基地」的裸奔弹道，否则取威胁同侧、基地上方 2–4 行的可站格。 */
 function defendCell(world: World, threat: Tank): { col: number; row: number } | null {
   const lane = laneAhead(world, threat)
@@ -595,10 +695,53 @@ export function mergeBaseThreat(
  * 纯规则目标识别：主 HUNT（最逼近基地的车） + 可选的 DEFEND 守位 + 可选的顺路 PICKUP。
  * 无存活敌人 ⇒ `[]`（清场/等刷新）；HOLD 由执行器处理。
  */
+/**
+ * 开局哨位：基地带（`dBase` 9–17）内、BFS 可达、朝北有一条打到地图最北端的通路（敌人从北边下来）
+ * 的格子。排序 = |dBase−13| → 步数 → 同列（人类开局基本是「正上方走上去」）。
+ * 找不到 ⇒ -1（调用方退回空目标集）。只读、零 RNG。
+ */
+function pickOpeningCell(world: World, player: Tank): number {
+  const pc = centerCell(player)
+  const walk = walkDistField(world.tileMap, tankCell(player), OPEN_WALK_CAP)
+  let best = -1
+  let bestBaseGap = Infinity
+  let bestSteps = Infinity
+  let bestColGap = Infinity
+  for (let row = 2; row <= 22; row++) {
+    if (row > pc.row - 3) continue
+    for (let col = 1; col <= 23; col++) {
+      const dBaseCell = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
+      if (dBaseCell < OPEN_DBASE_MIN || dBaseCell > OPEN_DBASE_MAX) continue
+      const steps = walk[row * 25 + col]!
+      if (steps < 0) continue
+      if (!isPassable(world.tileMap, col, row, false)) continue
+      if (!northLaneClear(world, col, row)) continue
+      const baseGap = Math.abs(dBaseCell - OPEN_DBASE_TARGET)
+      const colGap = Math.abs(col - pc.col)
+      const better =
+        baseGap !== bestBaseGap
+          ? baseGap < bestBaseGap
+          : steps !== bestSteps
+            ? steps < bestSteps
+            : colGap < bestColGap
+      if (!better) continue
+      bestBaseGap = baseGap
+      bestSteps = steps
+      bestColGap = colGap
+      best = row * 25 + col
+    }
+  }
+  return best
+}
+
 export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
-  const ringDanger = opts.ringDanger ?? 6
+  const ringDanger = opts.ringDanger ?? 2
   const defendDist = opts.defendDist ?? 8
   const huntRadius = opts.huntRadius ?? 40
+  const nearBaseDist = opts.nearBaseDist ?? 16
+  const closeRadius = opts.closeRadius ?? 5
+  const defendLos = opts.defendLos !== false
+  const stick = opts.stick ?? 0
   const pickupRadius = opts.pickupRadius ?? 8
   const pickupFirstRadius = opts.pickupFirstRadius ?? 6
   const shoot = opts.shoot === true
@@ -613,7 +756,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-    if (dBaseOf(t) <= 12) {
+    if (dBaseOf(t) <= nearBaseDist) {
       nearBase = true
       break
     }
@@ -629,27 +772,54 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
       const c = centerCell(t)
       const d = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
       // 5 格内（g143：720 中心距玩家 4 格，人类 k=0 就打它）。
-      if (d <= 5 && d < closeD) {
+      if (d <= closeRadius && d < closeD) {
         closeD = d
         close = t
       }
     }
   }
-  let best: Tank | null = close
-  let bestScore = close ? -Infinity : Infinity
-  if (!best) {
-    for (let i = 0; i < tanks.length; i++) {
-      const t = tanks[i]!
-      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-      if (dBaseOf(t) > huntRadius) continue
-      const score = threatScore(world, t, player)
-      if (score < bestScore) {
-        bestScore = score
-        best = t
-      }
+  // 主威胁（评分最优）总是算：眼前这辆要不要抢占由 `closeBaseSlack` 决定。
+  let bestThreat: Tank | null = null
+  let bestThreatScore = Infinity
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (dBaseOf(t) > huntRadius) continue
+    const score = threatScore(world, t, player)
+    if (score < bestThreatScore) {
+      bestThreatScore = score
+      bestThreat = t
     }
   }
-  if (!best) return []
+  const closeSlack = opts.closeBaseSlack ?? 0
+  let best: Tank | null = bestThreat
+  if (close) {
+    if (closeSlack <= 0) best = close
+    else if (!bestThreat || dBaseOf(close) <= dBaseOf(bestThreat) + closeSlack) best = close
+  }
+  // 目标粘滞（`stick`）：上一份目标集的主 HUNT 目标还能打就继续打，避免 ±1 分噪声换人
+  // （换人 = `setGoals` 清路径；整局超时局的 DEF 注入量是胜局的 10 倍）。
+  if (best && stick > 0 && opts.prev) {
+    const prevHunt = opts.prev.find(
+      (g) => g.type === GOAL_HUNT && g.trackId !== undefined && g.trackId !== best!.id,
+    )
+    const prevTank =
+      prevHunt?.trackId === undefined
+        ? null
+        : (tanks.find((t) => t.id === prevHunt.trackId && t.alive && t.spawnTimer <= 0) ?? null)
+    if (prevTank && prevTank.allegiance === 'enemy' && dBaseOf(prevTank) <= huntRadius) {
+      const prevScore = threatScore(world, prevTank, player)
+      if (prevScore <= threatScore(world, best, player) + stick) best = prevTank
+    }
+  }
+  if (!best) {
+    // 开局 / 等刷新：没有活敌。人类不会站在出生点——立刻北上到基地带（见 `opening` 的读数）。
+    if (opts.opening === true && player && world.frame <= (opts.openingWindow ?? 900)) {
+      const cell = pickOpeningCell(world, player)
+      if (cell >= 0) return [{ type: GOAL_NAVIGATE, targetKind: 1, slot: 0, cell }]
+    }
+    return []
+  }
   const c = centerCell(best)
   const goals: GoalTokenLike[] = []
   const lane = laneAhead(world, best)
@@ -660,7 +830,8 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     lane === 'base' ||
     lane === 'ring'
   ) {
-    const cell = defendCell(world, best)
+    const cell =
+      (defendLos && player ? defendCellLos(world, player, best) : null) ?? defendCell(world, best)
     if (cell) {
       defend = {
         type: GOAL_DEFEND,

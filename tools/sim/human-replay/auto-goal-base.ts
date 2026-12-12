@@ -61,6 +61,11 @@ interface Args {
   out: string
   baseFallback: boolean
   iceCommit: boolean
+  /** v16 缺省（与整局面板一致）；flag 可退回旧口径做对照。 */
+  ringDanger: number
+  defendDist: number
+  nearBaseDist: number
+  defendLos: boolean
 }
 
 function argNum(argv: string[], flag: string, dflt: number): number {
@@ -102,6 +107,10 @@ function parseArgs(argv: string[]): Args {
     out: argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/auto-goal-base',
     baseFallback: !argv.includes('--no-base-fallback'),
     iceCommit: !argv.includes('--no-ice-commit'),
+    ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
+    defendDist: Math.floor(argNum(argv, '--defend-dist', 8)),
+    nearBaseDist: Math.floor(argNum(argv, '--near-base', 16)),
+    defendLos: !argv.includes('--no-defend-los'),
   }
 }
 
@@ -291,6 +300,10 @@ for (const f of files) {
       shoot: args.shoot,
       shootMode: args.shootMode,
       shootHold: args.shootHold,
+      ringDanger: args.ringDanger,
+      defendDist: args.defendDist,
+      nearBaseDist: args.nearBaseDist,
+      defendLos: args.defendLos,
     })
     // `--keep-order`：外部队列（去掉已死目标）只做基地威胁提队首；否则用纯规则目标集。
     const liveExternal = args.keepOrder

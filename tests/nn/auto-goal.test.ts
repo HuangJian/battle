@@ -9,7 +9,9 @@
  *      freeze/bomb/fence ⇒ PICKUP 先于 DEFEND（priority=1），其它类型 DEFEND 先；
  *   ⑤ SHOOT（v11 用户口径）：**无距离限制**，打「第一个进入火线的敌人」；多个近乎同时进入
  *      火线时按价值选（基地威胁 > 能掉落道具 > 残血 > 其它）；对枪无优势（power 车 /
- *      目标炮口压着玩家 / ≥2 个炮口对着玩家）或有 DEFEND 守位 ⇒ HUNT。
+ *      目标炮口压着玩家 / ≥2 个炮口对着玩家）或有 DEFEND 守位 ⇒ HUNT；
+ *   ⑥ 整局面板（v16）：缺省 `nearBaseDist=16`（眼前这辆不抢正在压向基地的车）、`ringDanger=2`
+ *      （环墙门只留急救）、`defendLos` 缺省开（守位必须打得到威胁）；开局哨位 `opening` 缺省关。
  * 另断言纯函数不改世界（AGENTS §2.1：执行器/目标层只读 World）。
  */
 import { describe, expect, it } from 'bun:test'
@@ -432,5 +434,84 @@ describe('auto-goal 纯规则目标识别', () => {
       tanks: w.allTanks.map((t) => `${t.id}:${t.x},${t.y}`).join('|'),
     }
     expect(after).toEqual(before)
+  })
+
+  it('缺省 nearBaseDist=16：不为了眼前这辆放弃正在压向基地的车', () => {
+    const w = makeWorld()
+    w.player!.x = 10 * CELL
+    w.player!.y = 8 * CELL // 中心 (11,9)
+    const nearPlayer = placeEnemy(w, 10, 4, 'basic', 'right') // 中心 (11,5) dBase 20，距玩家 4
+    const nearBase = placeEnemy(w, 8, 12, 'basic', 'right') // 中心 (9,13) dBase 14，距玩家 6
+    const huntOf = (opts: Parameters<typeof inferGoals>[1]) =>
+      inferGoals(w, { ringDanger: -1, defendDist: -1, ...opts }).find((g) => g.type === GOAL_HUNT)!
+    // 缺省：14 在「基地附近」门内 ⇒ 主目标 = 离基地最近那辆。
+    expect(huntOf(undefined).trackId).toBe(nearBase.id)
+    // 旧口径（12）：两辆都在门外 ⇒ 先打眼前这辆。
+    expect(huntOf({ nearBaseDist: 12 }).trackId).toBe(nearPlayer.id)
+  })
+
+  it('缺省 ringDanger=2：环墙没砖是急救门（给 DEFEND），关掉只剩 HUNT', () => {
+    const w = makeWorld()
+    placeEnemy(w, 1, 2, 'basic', 'right') // dBase 31，不贴家
+    expect(inferGoals(w, { defendDist: -1 }).map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT])
+    expect(inferGoals(w, { defendDist: -1, ringDanger: -1 }).map((g) => g.type)).toEqual([
+      GOAL_HUNT,
+    ])
+  })
+
+  it('缺省 defendLos：守位在基地带里，且站在那儿真能打到威胁', () => {
+    const w = makeWorld()
+    placeEnemy(w, 4, 16, 'basic', 'right') // 中心 (5,17) dBase 14
+    const goals = inferGoals(w, { defendDist: -1 })
+    const def = goals.find((g) => g.type === GOAL_DEFEND)!
+    const col = def.cell! % 25
+    const row = Math.floor(def.cell! / 25)
+    expect(row >= 19 && row <= 22).toBe(true)
+    expect(Math.abs(col - 5) <= 2 || Math.abs(col - 12) <= 2).toBe(true)
+    // 线的几何：格中心与敌车 2×2 车身同列（或同行）⇒ 静态能打中；空场地无遮挡。
+    const e = w.allTanks.find((t) => t.allegiance === 'enemy' && t.alive)!
+    const cx = col * CELL + CELL / 2
+    const cy = row * CELL + CELL / 2
+    const alignedX = cx >= e.x && cx <= e.x + e.w
+    const alignedY = cy >= e.y && cy <= e.y + e.h
+    expect(alignedX || alignedY).toBe(true)
+  })
+
+  it('开局哨位（opening）：无活敌 ⇒ NAVIGATE 到基地带（朝北有通路），缺省关', () => {
+    const w = makeWorld()
+    const spawning = placeEnemy(w, 20, 1, 'basic', 'right')
+    spawning.spawnTimer = 500 // 首车还在出生保护 ⇒ 没有「活敌」
+    w.frame = 100
+    expect(inferGoals(w)).toEqual([]) // 缺省关：保持 HOLD
+    const goals = inferGoals(w, { opening: true })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_NAVIGATE])
+    const cell = goals[0]!.cell!
+    const col = cell % 25
+    const row = Math.floor(cell / 25)
+    const dBase = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
+    expect(dBase >= 9 && dBase <= 17).toBe(true)
+    expect(row).toBeLessThanOrEqual(18) // 玩家中心 row 21，至少上移 3 行
+    // 朝北一条通路（敌人从北边下来）：空场地恒真，这里断言没有砖挡住。
+    for (let r = row - 1; r >= 0; r--) {
+      expect(w.tileMap.grid[r]![col] === 'brick').toBe(false)
+    }
+  })
+
+  it('closeBaseSlack：眼前这辆不能比主威胁远离基地太多', () => {
+    const w = makeWorld()
+    w.player!.x = 10 * CELL
+    w.player!.y = 8 * CELL
+    const nearPlayer = placeEnemy(w, 10, 4, 'basic', 'right') // dBase 20，距玩家 4
+    placeEnemy(w, 8, 12, 'basic', 'right') // dBase 14，距玩家 6
+    const huntOf = (slack: number) =>
+      inferGoals(w, {
+        ringDanger: -1,
+        defendDist: -1,
+        nearBaseDist: 12,
+        closeBaseSlack: slack,
+      }).find((g) => g.type === GOAL_HUNT)!
+    // 20 − 14 = 6：余量 6 时抢，余量 4 时不抢。
+    expect(huntOf(6).trackId).toBe(nearPlayer.id)
+    expect(huntOf(4).trackId).not.toBe(nearPlayer.id)
   })
 })
