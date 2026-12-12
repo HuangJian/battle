@@ -58,6 +58,8 @@ export interface GameLabels {
   enemy: Int32Array
   /** G3：实体标签的 `packMatchKey`（SHOOT/HUNT；0 = 无）。 */
   match: Int32Array
+  /** 玩家中心格（`row*GRID+col`；`0xffff` = 未知）。SHOOT 位置目标的对齐用。 */
+  player: Uint16Array
 }
 
 /** `labels.ndjson` 的一行（只取本工具用到的字段）。 */

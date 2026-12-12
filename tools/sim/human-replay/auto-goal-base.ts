@@ -10,9 +10,11 @@
  *   bun tools/sim/human-replay/auto-goal-base.ts --danger-only
  *   bun tools/sim/human-replay/auto-goal-base.ts --danger-only --no-base-fallback --no-ice-commit
  *   bun tools/sim/human-replay/auto-goal-base.ts --danger --keep-order   # 外部目标顺序 + 只插基地威胁
+ *   bun tools/sim/human-replay/auto-goal-base.ts --danger --shoot        # v11 SHOOT 站定实验臂
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { BASE_POS, GRID } from '../../../src/constants'
 import { Simulation } from '../../../src/game/Simulation'
 import { GoalController } from '../../../src/nn/goal-controller'
 import { inferGoals, mergeBaseThreat } from '../../../src/nn/goal/auto-goal'
@@ -25,7 +27,7 @@ import { unpackFrames } from '../../../src/replay/pack'
 import type { Replay } from '../../../src/replay/types'
 import { readScenario, worldFromScenario } from './scenario-common'
 import type { GameLabels } from './goal-human-map'
-import { emptyGameLabels, ingestLabelsFile, labelsAt } from './goal-human-floor'
+import { emptyGameLabels, ingestLabelsFile, labelsAt, playerCellAt } from './goal-human-floor'
 
 const DECIDE_EVERY = 12
 import { entityGoal, enemySlot } from './goal-human-map'
@@ -45,6 +47,12 @@ interface Args {
   pickupRadius: number
   /** 高价值道具先于 DEFEND 的近距离门（格，缺省 6）。 */
   pickupFirstRadius: number
+  /** v11 SHOOT 站定实验臂（缺省关；`--shoot` 打开；无距离限制，目标随时切换）。 */
+  shoot: boolean
+  /** SHOOT 没目标时观察/转移狙击位（缺省关 = 退回 HUNT；`--shoot-hold` 打开）。 */
+  shootHold: boolean
+  /** SHOOT 目标形态（缺省 `spot` = 狙击位；`--shoot-enemy` = 旧 v11 的敌车目标）。 */
+  shootMode: 'spot' | 'enemy'
   dangerFile: string
   limit: number
   ticks: number
@@ -80,6 +88,10 @@ function parseArgs(argv: string[]): Args {
     pickup: !argv.includes('--no-pickup'),
     pickupRadius: Math.floor(argNum(argv, '--pickup-radius', 8)),
     pickupFirstRadius: Math.floor(argNum(argv, '--pickup-first-radius', 6)),
+    shoot: argv.includes('--shoot'),
+    shootHold: argv.includes('--shoot-hold'),
+    shootMode: argv.includes('--shoot-enemy') ? 'enemy' : 'spot',
+
     dangerFile: argv.includes('--danger-file')
       ? argv[argv.indexOf('--danger-file') + 1]!
       : join(import.meta.dir, 'base-danger.json'),
@@ -177,8 +189,16 @@ interface Row {
   typeHit: number
   typeTotal: number
   defGiven: number
+  /** 人类 SHOOT 采样：自动 SHOOT 的目标格是否在 2 格内。 */
+  shootHit: number
+  shootTotal: number
+  /** 站点对齐（v13 空间目标）：SHOOT 格在人类玩家身边 2 格内的采样数 / 总数。 */
+  spotHit: number
+  spotTotal: number
   /** 基地威胁被提到队首的注入次数（`--keep-order` 诊断）。 */
   promotes: number
+  /** 含 SHOOT 站定目标的注入次数。 */
+  shootGiven: number
   baseBy: string
   endState: string
   /** 玩家拾取的道具（`type@tick,`，诊断用）。 */
@@ -222,6 +242,10 @@ if (!args.quiet) console.log(`loading labels (${gamesNeeded.size} games)…`)
 ingestLabelsFile(join(args.labels, 'labels.ndjson'), byGame)
 
 const rows: Row[] = []
+// 狙击位特征（跨段聚合；人类对照见 shoot-stance.ts）。
+const allSpotNear: number[] = []
+const allSpotBase: number[] = []
+let allSpotAlignNear = 0
 for (const f of files) {
   const sc = readScenario(f)
   const meta = sc.meta
@@ -251,7 +275,12 @@ for (const f of files) {
   let typeHit = 0
   let typeTotal = 0
   let defGiven = 0
+  let shootHit = 0
+  let shootTotal = 0
+  let spotHit = 0
+  let spotTotal = 0
   let promotes = 0
+  let shootGiven = 0
   let baseBy = ''
   let picks = ''
   let k = 0
@@ -259,6 +288,9 @@ for (const f of files) {
     const auto = inferGoals(w, {
       pickupRadius: args.pickup ? args.pickupRadius : 0,
       pickupFirstRadius: args.pickupFirstRadius,
+      shoot: args.shoot,
+      shootMode: args.shootMode,
+      shootHold: args.shootHold,
     })
     // `--keep-order`：外部队列（去掉已死目标）只做基地威胁提队首；否则用纯规则目标集。
     const liveExternal = args.keepOrder
@@ -289,6 +321,7 @@ for (const f of files) {
         lastDecision = k
         lastSig = sig
         if (goals.some((g) => g.type === 1)) defGiven += 1
+        if (goals.some((g) => g.type === 7)) shootGiven += 1
       }
     }
     // 对齐采样：人类标签主目标（HUNT 优先，其次 SHOOT）的位置 vs 自动主目标位置。
@@ -296,8 +329,64 @@ for (const f of files) {
       const labels = labelsAt(gl, meta.startTick + k)
       const humanHunt = labels.find((l) => l.type === 7) ?? labels.find((l) => l.type === 6)
       const humanDef = labels.find((l) => l.type === 3)
+      const humanShoot = labels.find((l) => l.type === 6)
       const autoHunt = auto.find((g) => g.type === 8)
+      const autoShoot = auto.find((g) => g.type === 7)
       const autoDef = auto.find((g) => g.type === 1)
+      // 站点对齐（v13：SHOOT 目标是狙击位）：人类该拍在站定开火 ⇒ 我们的 SHOOT 格是否就在
+      // 人类玩家身边 2 格内。空间目标的 SHOOT 没有 trackId，目标对齐指标对它们不适用。
+      if (
+        humanShoot &&
+        autoShoot &&
+        autoShoot.trackId === undefined &&
+        autoShoot.cell !== undefined
+      ) {
+        const hp = playerCellAt(gl, meta.startTick + k)
+        if (hp) {
+          spotTotal += 1
+          const col = autoShoot.cell % GRID
+          const row = (autoShoot.cell / GRID) | 0
+          if (Math.abs(col - hp.col) + Math.abs(row - hp.row) <= 2) spotHit += 1
+        }
+      }
+      // 我们的狙击位特征（对照 shoot-stance.ts 的人类读数）。
+      if (autoShoot && autoShoot.trackId === undefined && autoShoot.cell !== undefined) {
+        const col = autoShoot.cell % GRID
+        const row = (autoShoot.cell / GRID) | 0
+        let nearC = -1
+        let nearR = -1
+        let nearD = Infinity
+        for (const t of w.allTanks) {
+          if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+          const c = centerCell(t)
+          const dd = Math.abs(c.col - col) + Math.abs(c.row - row)
+          if (dd < nearD) {
+            nearD = dd
+            nearC = c.col
+            nearR = c.row
+          }
+        }
+        if (nearC >= 0) {
+          allSpotNear.push(nearD)
+          if (nearC === col || nearR === row) allSpotAlignNear += 1
+          allSpotBase.push(Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row))
+        }
+      }
+      if (humanShoot) {
+        shootTotal += 1
+        if (autoShoot && autoShoot.trackId !== undefined) {
+          const t = w.allTanks.find((x) => x.id === autoShoot.trackId && x.alive)
+          if (t) {
+            const c = centerCell(t)
+            if (
+              Math.abs(c.col - humanShoot.targetCol) + Math.abs(c.row - humanShoot.targetRow) <=
+              2
+            ) {
+              shootHit += 1
+            }
+          }
+        }
+      }
       if (humanHunt) {
         typeTotal += 1
         if (autoHunt) typeHit += 1
@@ -363,7 +452,12 @@ for (const f of files) {
     typeHit,
     typeTotal,
     defGiven,
+    shootHit,
+    shootTotal,
+    spotHit,
+    spotTotal,
     promotes,
+    shootGiven,
     baseBy,
     endState: w.state,
     picks,
@@ -382,8 +476,24 @@ const hit = rows.reduce((s, r) => s + r.alignHit, 0)
 const tot = rows.reduce((s, r) => s + r.alignTotal, 0)
 const thit = rows.reduce((s, r) => s + r.typeHit, 0)
 const ttot = rows.reduce((s, r) => s + r.typeTotal, 0)
+const shit = rows.reduce((s, r) => s + r.shootHit, 0)
+const stot = rows.reduce((s, r) => s + r.shootTotal, 0)
+const spothit = rows.reduce((s, r) => s + r.spotHit, 0)
+const spottot = rows.reduce((s, r) => s + r.spotTotal, 0)
+const p50 = (xs: number[]): number => {
+  if (xs.length === 0) return 0
+  const s = xs.slice().sort((a, b) => a - b)
+  return s[Math.min(s.length - 1, Math.round(0.5 * (s.length - 1)))]!
+}
+if (allSpotNear.length > 0) {
+  // 人类对照（shoot-stance.ts）：开局段离最近敌 p50 10 / 对齐最近敌 51.7% / dBase 13；
+  // HUNT→SHOOT 切换段：p50 7 / 69.7% / 12。
+  console.log(
+    `\n# 我们狙击位的特征（n=${allSpotNear.length}）：离最近敌 p50 ${p50(allSpotNear)} · 对齐最近敌 ${((100 * allSpotAlignNear) / allSpotNear.length).toFixed(1)}% · dBase p50 ${p50(allSpotBase)}`,
+  )
+}
 console.log(
-  `\n# 纯规则目标识别：${rows.length} 段 · 清场 ${cleared.length}（${((100 * cleared.length) / Math.max(1, rows.length)).toFixed(1)}%）· 基地被拆 ${baseDead.length} · 类型对齐 ${thit}/${ttot}（${((100 * thit) / Math.max(1, ttot)).toFixed(1)}%）· 位置对齐 ${hit}/${tot}（${((100 * hit) / Math.max(1, tot)).toFixed(1)}%）`,
+  `\n# 纯规则目标识别：${rows.length} 段 · 清场 ${cleared.length}（${((100 * cleared.length) / Math.max(1, rows.length)).toFixed(1)}%）· 基地被拆 ${baseDead.length} · 类型对齐 ${thit}/${ttot}（${((100 * thit) / Math.max(1, ttot)).toFixed(1)}%）· 位置对齐 ${hit}/${tot}（${((100 * hit) / Math.max(1, tot)).toFixed(1)}%）· SHOOT 对齐 ${shit}/${stot}（${((100 * shit) / Math.max(1, stot)).toFixed(1)}%）· 站点对齐 ${spothit}/${spottot}（${((100 * spothit) / Math.max(1, spottot)).toFixed(1)}%）`,
 )
 console.log(
   '| 段 | 拍 | 结局 | 注入 | 提队首 | DEF 给过 | 类型 | 位置 |\n|---|---:|---|---:|---:|---:|---|---|',

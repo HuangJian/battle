@@ -1208,7 +1208,13 @@ export class GoalController implements InputLike {
     // SHOOT 是站定对枪：dodge 会把车带离火线后回不来（g54 1271 拍只开 5 枪，人类 21 枪）。
     // 799 段 A/B：--no-dodge 1,738→1,766 中、通过 604→612，且两臂 0 死亡；只对 SHOOT 关，
     // HUNT/PICKUP/NAVIGATE 仍保留保命。
-    if (this.goals[this.goalIdx]?.type === GOAL_SHOOT && !this.dodgeShoot) return
+    //
+    // v13：SHOOT 可能是**空间目标**（狙击位）。那时只有「已经站到位」才不闪避——走开换位的路上
+    // 要保命（用户口径：「没优势就走开」）；实体目标的 SHOOT（旧臂）行为不变。
+    if (!this.dodgeShoot && this.goals[this.goalIdx]?.type === GOAL_SHOOT) {
+      const kind = this.goals[this.goalIdx]?.targetKind ?? 1
+      if (kind === 2 || this.standingAtGoal(player)) return
+    }
     const d = dodgeL0(this.world, this.moveDir, {
       allowed: (dir) => turnWillCommit(this.world, player, dir),
     })
@@ -1223,6 +1229,14 @@ export class GoalController implements InputLike {
     this.heldDir = d.dir
     this.heldTicks = TURN_HOLD_TICKS
     this.replanTimer = 0
+  }
+
+  /** 玩家 2×2 足迹是否已覆盖当前驾驶目标格（空间目标的「已到位」口径）。 */
+  private standingAtGoal(player: Tank): boolean {
+    const goal = this.goalCell
+    if (!goal) return false
+    const c = tankCell(player)
+    return goal.col >= c.col && goal.col <= c.col + 1 && goal.row >= c.row && goal.row <= c.row + 1
   }
 
   /**

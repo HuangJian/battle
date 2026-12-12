@@ -139,7 +139,15 @@ export function emptyGameLabels(ticks: number): GameLabels {
     cells: new Uint16Array(ticks * 8),
     enemy: new Int32Array(ticks * 8),
     match: new Int32Array(ticks * 8),
+    player: new Uint16Array(ticks).fill(0xffff),
   }
+}
+
+/** 玩家中心格（26 网格）；未知 ⇒ null。 */
+export function playerCellAt(gl: GameLabels, tick: number): { col: number; row: number } | null {
+  const v = gl.player[tick]
+  if (v === undefined || v === 0xffff) return null
+  return { col: v % GRID, row: (v / GRID) | 0 }
 }
 
 export function ingestLabelsFile(path: string, byGame: Map<number, GameLabels>): void {
@@ -165,6 +173,7 @@ export function ingestLabelsFile(path: string, byGame: Map<number, GameLabels>):
         typeof mkRaw === 'number' ? mkRaw : typeof mkRaw === 'string' ? Number(mkRaw) || 0 : 0
     }
     gl.mask[o.tick] = mask
+    if (o.player) gl.player[o.tick] = o.player.row * GRID + o.player.col
   }
 }
 

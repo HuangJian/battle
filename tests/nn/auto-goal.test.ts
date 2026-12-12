@@ -1,12 +1,15 @@
 /**
  * auto-goal.test.ts — 纯规则目标识别（`src/nn/goal/auto-goal.ts`）的契约测试。
  *
- * 钉三件事：
+ * 钉这几件事：
  *   ① 无敌人 ⇒ 空目标集（清场/等刷新，HOLD 由执行器负责）；
  *   ② 基地裸奔弹道上的车 ⇒ `[DEFEND, HUNT]`，HUNT 的 trackId 就是这辆车；
  *   ③ 多车时选**离基地最近**的那辆（人类口径），而不是离玩家最近的；
  *   ④ 顺路拾取：最近道具 ≤8 格 ⇒ PICKUP 排在 HUNT 前；远道具 / 关闭选项不给；
- *      freeze/bomb/fence ⇒ PICKUP 先于 DEFEND（priority=1），其它类型 DEFEND 先。
+ *      freeze/bomb/fence ⇒ PICKUP 先于 DEFEND（priority=1），其它类型 DEFEND 先；
+ *   ⑤ SHOOT（v11 用户口径）：**无距离限制**，打「第一个进入火线的敌人」；多个近乎同时进入
+ *      火线时按价值选（基地威胁 > 能掉落道具 > 残血 > 其它）；对枪无优势（power 车 /
+ *      目标炮口压着玩家 / ≥2 个炮口对着玩家）或有 DEFEND 守位 ⇒ HUNT。
  * 另断言纯函数不改世界（AGENTS §2.1：执行器/目标层只读 World）。
  */
 import { describe, expect, it } from 'bun:test'
@@ -15,7 +18,13 @@ import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/nn/goal/auto-goal'
 import { GoalController } from '../../src/nn/goal-controller'
-import { GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP } from '../../src/nn/goal/types'
+import {
+  GOAL_DEFEND,
+  GOAL_HUNT,
+  GOAL_NAVIGATE,
+  GOAL_PICKUP,
+  GOAL_SHOOT,
+} from '../../src/nn/goal/types'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 
 function arena(): StageData {
@@ -76,6 +85,193 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(goals[0]!.type).toBe(GOAL_DEFEND)
     expect(goals[1]!.type).toBe(GOAL_HUNT)
     expect(goals[1]!.trackId).toBe(enemy.id)
+  })
+
+  it('SHOOT（缺省 spot 模式）：目标是狙击位，不绑具体敌人', () => {
+    const w = makeWorld()
+    // 玩家 (3,20) 正上方 6 格、朝右游荡（炮口不压玩家）
+    placeEnemy(w, 3, 14, 'basic', 'right')
+    const goals = inferGoals(w, { ringDanger: -1, shoot: true })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    expect(goals[0]!.targetKind).toBe(1) // 空间目标 = 格
+    expect(goals[0]!.trackId).toBeUndefined()
+    expect(goals[0]!.matchKey).toBeUndefined()
+    // 狙击位必须与敌车同行或同列（敌车中心格 col 4 / row 15）
+    const cell = goals[0]!.cell!
+    const col = cell % 25
+    const row = Math.floor(cell / 25)
+    expect(col === 4 || row === 15).toBe(true)
+  })
+
+  it('SHOOT（spot）：敌人不在火线上也给位，站点在它的行列上', () => {
+    const w = makeWorld()
+    placeEnemy(w, 10, 14, 'basic', 'right') // 不在玩家火线上（不同行列）
+    const goals = inferGoals(w, { ringDanger: -1, defendDist: -1, shoot: true })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    const cell = goals[0]!.cell!
+    const col = cell % 25
+    const row = Math.floor(cell / 25)
+    // 敌车中心格 row 15（col 由 2×2 车身决定）；站点在玩家搜索半径（12 格）内
+    expect(col === 10 || col === 11 || row === 15).toBe(true)
+    // 位置由基地带主导（dBase 6–20），不再受「玩家身边 12 格」限制
+    const dBase = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
+    expect(dBase >= 6 && dBase <= 20).toBe(true)
+  })
+
+  it('SHOOT（spot）：开局段要求朝北的长射界（能打到地图最北端）', () => {
+    const w = makeWorld()
+    placeEnemy(w, 10, 14, 'basic', 'right')
+    // 把北边大部分列封成砖，只留 col 10 一直通到 row 0
+    for (let row = 0; row < 14; row++) {
+      for (let col = 1; col <= 23; col++) {
+        if (col !== 10) w.tileMap.grid[row]![col] = 'brick'
+      }
+    }
+    const goals = inferGoals(w, { ringDanger: -1, defendDist: -1, shoot: true })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    const cell = goals[0]!.cell!
+    expect(cell % 25).toBe(10) // 开放列
+  })
+
+  it('SHOOT（enemy 臂）：目标 = 火线上第一个进入的敌人', () => {
+    const w = makeWorld()
+    const far = placeEnemy(w, 3, 6, 'basic', 'right') // 14 格 ⇒ 命中拍大
+    const near = placeEnemy(w, 3, 16, 'basic', 'right') // 4 格 ⇒ 命中拍小
+    const goals = inferGoals(w, { ringDanger: -1, shoot: true, shootMode: 'enemy' })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    expect(goals[0]!.targetKind).toBe(2)
+    expect(goals[0]!.trackId).toBe(near.id)
+    expect(goals[0]!.trackId).not.toBe(far.id)
+  })
+
+  it('SHOOT（enemy 臂）：近乎同时进线 ⇒ 能掉落道具 / 残血优先', () => {
+    const w = makeWorld()
+    w.player!.y = 10 * CELL
+    placeEnemy(w, 3, 4, 'basic', 'left')
+    const bonus = placeEnemy(w, 8, 10, 'basic', 'up')
+    bonus.bonus = true
+    let goals = inferGoals(w, { ringDanger: -1, shoot: true, shootMode: 'enemy' })
+    expect(goals[0]!.trackId).toBe(bonus.id)
+    const w2 = makeWorld()
+    w2.player!.y = 10 * CELL
+    placeEnemy(w2, 3, 4, 'basic', 'left')
+    const weak = placeEnemy(w2, 8, 10, 'basic', 'up')
+    weak.hp = 90
+    goals = inferGoals(w2, { ringDanger: -1, shoot: true, shootMode: 'enemy' })
+    expect(goals[0]!.trackId).toBe(weak.id)
+  })
+
+  it('SHOOT（enemy 臂）：没有距离限制——贴身与全场最远都给 SHOOT', () => {
+    const near = makeWorld()
+    placeEnemy(near, 3, 18, 'basic', 'right') // 2 格
+    expect(
+      inferGoals(near, { ringDanger: -1, shoot: true, shootMode: 'enemy' }).map((g) => g.type),
+    ).toEqual([GOAL_SHOOT])
+    const far = makeWorld()
+    placeEnemy(far, 3, 1, 'basic', 'right') // 19 格
+    expect(
+      inferGoals(far, { ringDanger: -1, shoot: true, shootMode: 'enemy' }).map((g) => g.type),
+    ).toEqual([GOAL_SHOOT])
+  })
+
+  it('SHOOT：目标炮口压着玩家（无对枪优势）⇒ 换安全狙击位，不站原地', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'down') // 朝下 = 玩家在它的火线上
+    const goals = inferGoals(w, { ringDanger: -1, shoot: true })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    // 新位置不是玩家当前格（当前格被压着）
+    expect(goals[0]!.cell).not.toBe(21 * 25 + 4)
+  })
+
+  it('SHOOT：多个敌人炮口朝向玩家 ⇒ HUNT', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right')
+    // 左、右各一辆，炮口都顺着玩家所在行 ⇒ 两个炮口对着玩家
+    placeEnemy(w, 1, 20, 'basic', 'right')
+    placeEnemy(w, 8, 20, 'basic', 'left')
+    // 离线最近的那辆 dBase=8 会额外给 DEFEND（本用例只测「不给 SHOOT」）
+    expect(
+      inferGoals(w, { ringDanger: -1, defendDist: -1, shoot: true }).map((g) => g.type),
+    ).toEqual([GOAL_HUNT])
+  })
+
+  it('SHOOT：power 敌人（对枪无优势）⇒ 不站原地，换安全位', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'power', 'right')
+    const goals = inferGoals(w, { ringDanger: -1, shoot: true })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    expect(goals[0]!.cell).not.toBe(21 * 25 + 4)
+  })
+
+  it('SHOOT：有 DEFEND 守位（非 defend 场景才用 SHOOT）⇒ HUNT', () => {
+    const w = makeWorld()
+    // 目标在 (12,12) 朝下：不压玩家火线，但 dBase 12 ≤ defendDist ⇒ 给守位
+    placeEnemy(w, BASE_POS.col, 12, 'basic', 'down')
+    w.player!.x = BASE_POS.col * CELL
+    w.player!.y = 18 * CELL
+    expect(inferGoals(w, { shoot: true }).map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT])
+  })
+
+  it('SHOOT（enemy 臂）：没目标（缺省）⇒ 退回 HUNT 追近', () => {
+    const w = makeWorld()
+    placeEnemy(w, 10, 14, 'basic', 'right')
+    expect(
+      inferGoals(w, {
+        ringDanger: -1,
+        defendDist: -1,
+        shoot: true,
+        shootMode: 'enemy',
+      }).map((g) => g.type),
+    ).toEqual([GOAL_HUNT])
+  })
+
+  it('SHOOT（enemy 臂）：没目标 + `shootHold` ⇒ 转移狙击位 / 原地等', () => {
+    const w = makeWorld()
+    // 玩家 (3,20)；敌车在 (10,14) 朝右：不同行不同列（不在火线）
+    placeEnemy(w, 10, 14, 'basic', 'right')
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootMode: 'enemy',
+      shootHold: true,
+    })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_NAVIGATE])
+    const cell = goals[0]!.cell!
+    const col = cell % 25
+    const row = Math.floor(cell / 25)
+    expect(col === 10 || col === 11 || row === 15).toBe(true)
+    // 位置由基地带主导（dBase 6–20），不再受「玩家身边 12 格」限制
+    const dBase = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
+    expect(dBase >= 6 && dBase <= 20).toBe(true)
+    // 远处敌人（整个 6 格邻域都不同行/列）⇒ NAVIGATE 自身格（原地观察）
+    const w2 = makeWorld()
+    placeEnemy(w2, 24, 1, 'basic', 'right')
+    const goals2 = inferGoals(w2, {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootMode: 'enemy',
+      shootHold: true,
+    })
+    expect(goals2.map((g) => g.type)).toEqual([GOAL_NAVIGATE])
+    expect(goals2[0]!.cell).toBe(21 * 25 + 4)
+  })
+
+  it('SHOOT：关掉选项 / 没有可站的安全位 ⇒ 退回 HUNT', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right')
+    expect(inferGoals(w, { ringDanger: -1 }).map((g) => g.type)).toEqual([GOAL_HUNT])
+    // 把玩家周围的同行/同列候选格全塞满砖 ⇒ 没有狙击位
+    for (let row = 14; row <= 23; row++) {
+      w.tileMap.grid[row]![3] = 'brick'
+      w.tileMap.grid[row]![4] = 'brick'
+      w.tileMap.grid[row]![5] = 'brick'
+    }
+    for (let col = 1; col <= 10; col++) {
+      w.tileMap.grid[15]![col] = 'brick'
+    }
+    expect(inferGoals(w, { ringDanger: -1, shoot: true }).map((g) => g.type)).toEqual([GOAL_HUNT])
   })
 
   it('多车时选离基地最近的那辆（人类口径）', () => {
@@ -230,7 +426,7 @@ describe('auto-goal 纯规则目标识别', () => {
       grid: w.tileMap.grid.map((r) => r.join('')).join('\n'),
       tanks: w.allTanks.map((t) => `${t.id}:${t.x},${t.y}`).join('|'),
     }
-    inferGoals(w)
+    inferGoals(w, { shoot: true })
     const after = {
       grid: w.tileMap.grid.map((r) => r.join('')).join('\n'),
       tanks: w.allTanks.map((t) => `${t.id}:${t.x},${t.y}`).join('|'),
