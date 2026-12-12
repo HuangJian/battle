@@ -24,7 +24,7 @@ import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
 import { cloneWorld, restoreWorld } from '../../../src/snapshot/WorldSerializer'
 import type { WorldSnapshot } from '../../../src/snapshot/types'
-import { GoalController, type GoalTokenLike } from '../../../src/nn/goal-controller'
+import { GoalController, type GoalTokenLike } from '../../../src/ai/rule'
 import type { GameLabels } from './goal-human-map'
 import { resolveEntityByMatchKey } from './goal-human-map'
 import {

@@ -28,13 +28,7 @@ import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
 import { cloneWorld } from '../../../src/snapshot/WorldSerializer'
 import type { WorldSnapshot } from '../../../src/snapshot/types'
-import {
-  GOAL_CARVE,
-  GOAL_HUNT,
-  GOAL_SHOOT,
-  GOAL_NAVIGATE,
-  GOAL_PICKUP,
-} from '../../../src/nn/goal-controller'
+import { GOAL_CARVE, GOAL_HUNT, GOAL_SHOOT, GOAL_NAVIGATE, GOAL_PICKUP } from '../../../src/ai/rule'
 import { entityGoal, goalSignature, mapCell26ToVertex, V2 } from './goal-human-map'
 import { emptyGameLabels, ingestLabelsFile, setupWorld, type GameInput } from './goal-human-floor'
 import type { GameLabels } from './goal-human-map'

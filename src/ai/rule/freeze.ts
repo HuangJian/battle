@@ -44,7 +44,7 @@ import { centerCell, enemiesByDistance, tankCell } from './grid'
 import { pickStance } from './aim'
 import { laneAhead } from './seal'
 import { ROUTE_TICKS_PER_CELL } from './tuning'
-import { matchKeyOf } from '../goal-set'
+import { matchKeyOf } from './goal-set'
 
 export type FreezePhase = 'early' | 'mid' | 'late'
 export type FreezeReason = 'base' | 'engage' | 'pickup' | 'reposition' | 'none'

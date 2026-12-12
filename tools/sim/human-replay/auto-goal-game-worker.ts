@@ -20,6 +20,8 @@ self.onmessage = (event: MessageEvent<GameTask>) => {
       baseDead: false,
       dead: false,
       endState: `error: ${e instanceof Error ? e.message : String(e)}`,
+      playerDeaths: 0,
+      humanDeaths: 0,
       ticks: 0,
       kills: 0,
       shots: 0,

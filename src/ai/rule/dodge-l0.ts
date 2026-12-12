@@ -9,7 +9,7 @@
  *
  * **白名单（§3.5 F1 裁定，硬边界）**：只准用 `src/ai/perception.ts` 基元
  * （canStep）+ World 只读；**禁止** `ThreatAssessor` 及任何读 `_enemies` /
- * `_threatCache` 的函数；本模块不 import GodAIInput（tests/nn/dodge-l0.test.ts
+ * `_threatCache` 的函数；本模块不 import GodAIInput（tests/ai/rule/dodge-l0.test.ts
  * 有源码扫描哨兵）。无需 `scanAheadImpl`——canStep + 弹道几何已够。
  *
  * 规则（一句话，§3.5 A3④：L0 优先于任何路径约束，保命 > 沿路走）：
@@ -22,10 +22,10 @@
  * （logits 现成，取对应下标）⇒ PPO 的 ratio 对覆盖步良定义（导出器实现）。
  */
 
-import { CELL } from '../constants'
-import type { Direction } from '../constants'
-import { canStep } from '../ai/perception'
-import type { World } from '../game/World'
+import { CELL } from '../../constants'
+import type { Direction } from '../../constants'
+import { canStep } from '../perception'
+import type { World } from '../../game/World'
 
 /** 触发半径：6 格内有来袭敌方子弹才考虑覆盖（之外交给策略学）。 */
 const DODGE_RADIUS = 3 * CELL

@@ -39,8 +39,8 @@ import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
-import { dodgeL0 } from '../dodge-l0'
-import { matchKeyOf } from '../goal-set'
+import { dodgeL0 } from './dodge-l0'
+import { matchKeyOf } from './goal-set'
 import { isPassable } from '../../utils/grid-search'
 import { turnWillCommit } from '../../utils/turn-gate'
 import {
@@ -3433,7 +3433,7 @@ export class GoalController implements InputLike {
     //    标签口径认得出威胁，但「识别后换站位目标」全局是负的 ⇒ 回退。
     // ⇒ g125 的真缺口是「打不死」（855 从 hp45 到补掉最后一发用了 97 拍），与 defend1 族
     //    残余诊断「27/29 目标仍存活、15/29 一发没打中」同属追击/瞄准质量问题。
-    // ⚠ 2026-12-12 13:13 按用户要求改用 v2 标签 DEFEND 判据（`src/nn/goal/defend-threat.ts`：
+    // ⚠ 2026-12-12 13:13 按用户要求改用 v2 标签 DEFEND 判据（`src/ai/rule/defend-threat.ts`：
     // 可直射位 + `not_aligned && d<=6` 兜底），实测终局 90.8→90.2%、基地被拆 9→11 ⇒ 回退。
     // 逐拍验证（`tmp/chk-g125-label.ts`）：即使用标签口径，g125 的 1084 在 430 拍里命中
     // `isDefendThreat` **0 拍** —— t=180/240 `aligned` 但不在可直射位；t=300+ `not_aligned`

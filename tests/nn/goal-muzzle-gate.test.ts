@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'bun:test'
 import { CELL, GRID, TICK_MS } from '../../src/constants'
 import { World } from '../../src/game/World'
-import { imminentMuzzleLane } from '../../src/nn/goal/threat'
+import { imminentMuzzleLane } from '../../src/ai/rule/threat'
 import type { StageData } from '../../src/types'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 

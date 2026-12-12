@@ -26,11 +26,11 @@ import {
   GOAL_NAVIGATE,
   GOAL_PICKUP,
   type GoalTokenLike,
-} from '../../src/nn/goal-controller'
+} from '../../src/ai/rule'
 import { findPath } from '../../src/utils/pathfind'
 import { isPassable } from '../../src/utils/grid-search'
 import { ObsEncoder } from '../../src/nn/obs-encoder'
-import { GOAL_SLOTS, matchKeyOf } from '../../src/nn/goal-set'
+import { GOAL_SLOTS, matchKeyOf } from '../../src/ai/rule/goal-set'
 import { PolicyV6Input } from '../../src/nn/policy-v6-input'
 import {
   createHitMeter,

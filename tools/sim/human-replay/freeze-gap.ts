@@ -34,8 +34,8 @@ import { DEFAULT_RULES, RULES } from '../../../src/config/rules'
 import { STAGES } from '../../../src/config/stages'
 import { World } from '../../../src/game/World'
 import { Simulation } from '../../../src/game/Simulation'
-import { GOAL_HUNT, GoalController, type GoalTokenLike } from '../../../src/nn/goal-controller'
-import { GoalDispatcher, type FreezeMode, type FreezePolicyOptions } from '../../../src/nn/goal'
+import { GOAL_HUNT, GoalController, type GoalTokenLike } from '../../../src/ai/rule'
+import { GoalDispatcher, type FreezeMode, type FreezePolicyOptions } from '../../../src/ai/rule'
 import { ReplayInput } from '../../../src/replay/ReplayInput'
 import { parseReplayFile } from '../../../src/replay/file'
 import { cloneWorld, restoreWorld } from '../../../src/snapshot/WorldSerializer'
@@ -511,7 +511,7 @@ function runPost(
 
 /**
  * 调度器（「计划变了才重注入」/ 弹槽 skip / 相位切分 / 顺路拾取）已收进
- * `src/nn/goal/dispatch.ts::GoalDispatcher`；跑台只负责臂的模式覆盖（见 `ARM_MODES`）。
+ * `src/ai/rule/dispatch.ts::GoalDispatcher`；跑台只负责臂的模式覆盖（见 `ARM_MODES`）。
  */
 
 /**

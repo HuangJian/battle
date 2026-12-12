@@ -1,5 +1,5 @@
 /**
- * auto-goal.test.ts — 纯规则目标识别（`src/nn/goal/auto-goal.ts`）的契约测试。
+ * auto-goal.test.ts — 纯规则目标识别（`src/ai/rule/auto-goal.ts`）的契约测试。
  *
  * 钉这几件事：
  *   ① 无敌人 ⇒ 空目标集（清场/等刷新，HOLD 由执行器负责）；
@@ -18,15 +18,15 @@ import { describe, expect, it } from 'bun:test'
 import { BASE_POS, CELL, GRID } from '../../src/constants'
 import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
-import { inferGoals, mergeBaseThreat } from '../../src/nn/goal/auto-goal'
-import { GoalController } from '../../src/nn/goal-controller'
+import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
+import { GoalController } from '../../src/ai/rule'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
   GOAL_NAVIGATE,
   GOAL_PICKUP,
   GOAL_SHOOT,
-} from '../../src/nn/goal/types'
+} from '../../src/ai/rule/types'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 
 function arena(): StageData {
@@ -495,6 +495,21 @@ describe('auto-goal 纯规则目标识别', () => {
     for (let r = row - 1; r >= 0; r--) {
       expect(w.tileMap.grid[r]![col] === 'brick').toBe(false)
     }
+  })
+
+  it('multiHunt：多车压家时按威胁分追加 HUNT 槽（主目标死后直接接下一辆）', () => {
+    const w = makeWorld()
+    const a = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down') // 裸奔 dBase 6
+    const b = placeEnemy(w, 3, 12, 'basic', 'right') // 中心 (4,13) dBase 19
+    const c = placeEnemy(w, 20, 2, 'basic', 'right') // 中心 (21,3) dBase 30
+    const ids = (multiHunt: number, band = 0) =>
+      inferGoals(w, { ringDanger: -1, defendDist: -1, multiHunt, multiHuntBand: band })
+        .filter((g) => g.type === GOAL_HUNT)
+        .map((g) => g.trackId)
+    expect(ids(0)).toEqual([a.id]) // 缺省：单目标
+    expect(ids(2)).toEqual([a.id, b.id, c.id]) // 危险 > 次危险 > 远车
+    expect(ids(2, 12)).toEqual([a.id]) // 带内只有 1 辆 ⇒ 不追加
+    expect(ids(2, 20)).toEqual([a.id, b.id]) // 带内 2 辆 ⇒ 追加 1 辆
   })
 
   it('closeBaseSlack：眼前这辆不能比主威胁远离基地太多', () => {

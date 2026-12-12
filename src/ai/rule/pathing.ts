@@ -5,7 +5,7 @@ import { GRID, type Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { findPath, type Cell } from '../../utils/pathfind'
-import { tierBits } from '../goal-set'
+import { tierBits } from './goal-set'
 import {
   A1_DRIFT_AGE_MAX,
   A1_DRIFT_MAX,

@@ -85,7 +85,7 @@ import { serializeReplayFile } from '../../src/replay/file'
 import { computeCodeHash } from '../../sampler/codehash-files'
 import { evaluateCorridor } from '../../src/nn/opening-corridor'
 import { computePlayer2SpawnCol } from '../../src/utils/helpers'
-import { dodgeL0 } from '../../src/nn/dodge-l0'
+import { dodgeL0 } from '../../src/ai/rule/dodge-l0'
 import {
   DANGER_HP_THRESHOLD,
   DMG_FIRST_WINDOW_TICKS,

@@ -812,7 +812,7 @@ T4 的 `DEFEND_CAND`（候选格集合每拍都可能变）是最可疑的一个
   `p1c_v2_goal_action{,_paddle}.py`；测试 `tests/nn/goal-corpus-stream.test.ts`、
   `nn-training/tests/probes/test_p1c_goal_cond.py`。
 - **下一步**：x117 全量 stream + ≥2ep；把 goal token 接进 P1d 预测服务/`goal-floor`
-  的 oracle-goal 闭环；再判 S2 门。`src/nn/goal-policy.ts` 仍「未建」，不在本卡。
+  的 oracle-goal 闭环；再判 S2 门。`src/ai/rule-policy.ts` 仍「未建」，不在本卡。
   P1d `load_model` 对 `goal_cond` 权重已 fail-closed（避免把新头当旧模型静默加载）。
 
 ## §245 S1 6,000 拍三臂复跑：0 胜不是 horizon，63–66/70 死于战斗（2026-12-09）
@@ -857,7 +857,7 @@ T4 的 `DEFEND_CAND`（候选格集合每拍都可能变）是最可疑的一个
 - **归因**：① DAgger 把 hold 压到 0.5% ⇒ `hold+fire` 凿墙行为被删；② 自身状态 fire 8.9%
   vs 人类 48.1%，但 DAgger2 ep6 离线 fire 准确率 95.0%（CARVE 89.7%）、hold 96.2%
   ⇒ 离线拟合不是瓶颈，自身状态分布/近邻标签代理才是；③ action head 不接外部 goal token
-  （`action_goal` 只是 32 维自预测摘要，`src/nn/goal-policy.ts` 未建）；④ 单槽执行：
+  （`action_goal` 只是 32 维自预测摘要，`src/ai/rule-policy.ts` 未建）；④ 单槽执行：
   `slotInjected=[17931,6786,450,0]` vs `slotCompleted=[1974,234,0,0]`。
 - **时间抽象**：闭环全部 `decideEvery=10`，语料导出 `K=10`（`export-observations.ts`）；
   §3.4 的低层是逐拍。K=10 下 `hold=1`=原地 10 拍，凿墙/躲弹是稀有类 ⇒ hold/fire 合取失败的放大器。
@@ -1137,7 +1137,7 @@ T4 的 `DEFEND_CAND`（候选格集合每拍都可能变）是最可疑的一个
   `(type,kind,cell,slot)` 续用同一目标；完成率分母改用「新目标数」。
 - **修正上一条 §234 的预测臂读数**：那条臂无敌人，模型热图退化为恒指 cell 0（集合恒 1、cell 恒 0），
   「100%」= 走到地图左上角。带敌人后 1.9 个目标、格子随局面变，但首目标完成只有 14.7%。
-- 落点：`nn-training/probes/p1d_predict_server.py`（多目标 + `heat_margin` 诊断）、`src/nn/goal-controller.ts`
+- 落点：`nn-training/probes/p1d_predict_server.py`（多目标 + `heat_margin` 诊断）、`src/ai/rule/index.ts`
   （弹槽计数/`activeGoal`/敌槽按像素距离对齐）、`tools/sim/goal-floor.ts`、`tests/nn/goal-controller.test.ts`、
   `docs/nn/p2-executor.md §3c`、`DECISIONS §2026-12-08-p2-multigoal-loop`。
 

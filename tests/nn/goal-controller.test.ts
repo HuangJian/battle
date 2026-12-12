@@ -24,8 +24,8 @@ import {
   GOAL_PICKUP,
   GOAL_SHOOT,
   type GoalTokenLike,
-} from '../../src/nn/goal-controller'
-import { matchKeyOf } from '../../src/nn/goal-set'
+} from '../../src/ai/rule'
+import { matchKeyOf } from '../../src/ai/rule/goal-set'
 
 const N = 25
 
@@ -638,7 +638,7 @@ describe('goal-controller v1', () => {
 
   it('④ 源码不依赖 God 链（无 ai/god、无 GodAIInput）', () => {
     const src = readFileSync(
-      join(import.meta.dir, '..', '..', 'src', 'nn', 'goal-controller.ts'),
+      join(import.meta.dir, '..', '..', 'src', 'ai', 'rule', 'controller.ts'),
       'utf8',
     )
     // 只判 import 与调用面：注释里为了解释「为什么不用旧版」会提到这些名字。

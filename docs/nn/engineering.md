@@ -20277,7 +20277,7 @@ v8 提交只改了 TS 导出器 + `reward_library.py`，两处 Python 行构造�
 `dmgFirst600`(44)；**只加观测、不进任何现存公式**；`METRICS_DIM 41→45` · `METRICS_VERSION 7→8`。
 
 **口径冻结（改动 = 改实验，须另立决策）**：`threatTicks` = 累计「在敌方弹道/炮口线上」的 tick
-—— 同轴 ±0.75 格 + ≤6 格 +（弹：逼近 / 车：炮口朝玩家）；常数与 `src/nn/dodge-l0.ts` 同值，
+—— 同轴 ±0.75 格 + ≤6 格 +（弹：逼近 / 车：炮口朝玩家）；常数与 `src/ai/rule/dodge-l0.ts` 同值，
 **不判墙体遮挡**（c20 阶梯关是全空场，audit §7.3；用于其它地形前必须重估）。
 `dangerTicks` 阈值 0.4 与 `goal-mask.ts` 的撤退阈值同源；`dmgFirst600` 窗 = `tick < 600`，
 `player_damage` 事件本就不含致死一击（`SimulationCombat.ts:604-609`）。
@@ -21193,7 +21193,7 @@ export-eval-game, ...）有没有 bug 或者可以优化的空间"。方法：3 
 热图对 py 期望 max&#124;Δ&#124; = **1.245e+1**，而 engage 头 7.6e-6 正常。
 
 **影响面**（生产必踩——`goal_net.py` 默认 `--h 64 --d 8`）：`export-eval-game.ts`（policy=goal 的
-评估）、`export-goal-rollout.ts`、`export-counterfactual-goals.ts`、`src/nn/goal-executor.ts`。
+评估）、`export-goal-rollout.ts`、`export-counterfactual-goals.ts`、`src/ai/rule-executor.ts`。
 
 **为何一直没被发现（结构性教训）**：TS 侧有**两套等价卷积实现**（TS 手写 / wasm），而 golden 是
 **按档位分工**覆盖的——`goal-golden.json` 是 `h=16/d=2` 瘦身档（注释自陈"主干不触发 wasm"），

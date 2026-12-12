@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { World } from '../../src/game/World'
-import { dodgeL0 } from '../../src/nn/dodge-l0'
+import { dodgeL0 } from '../../src/ai/rule/dodge-l0'
 import { makeArena } from '../../src/nn/arena-ladder'
 import { CELL, type Direction } from '../../src/constants'
 import type { Tank } from '../../src/types'
@@ -88,7 +88,7 @@ interface DodgeLike {
 
 describe('dodge-l0: 白名单哨兵（§3.5 F1 硬边界）', () => {
   it('模块源码（剥离注释后）不 import GodAIInput / ThreatAssessor / god 链', () => {
-    const raw = readFileSync(join(import.meta.dir, '../../src/nn/dodge-l0.ts'), 'utf8')
+    const raw = readFileSync(join(import.meta.dir, '../../src/ai/rule/dodge-l0.ts'), 'utf8')
     // 剥离块注释 + 行注释，只扫代码——注释里的白名单说明不算引用。
     const src = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
     expect(src).not.toMatch(/GodAIInput/)
@@ -96,8 +96,9 @@ describe('dodge-l0: 白名单哨兵（§3.5 F1 硬边界）', () => {
     expect(src).not.toMatch(/think\(/)
     expect(src).not.toMatch(/_lastBranch/)
     expect(src).not.toMatch(/_enemies|_threatCache|_scanCache/)
-    // 只准 import perception 基元（canStep）——ai/ 下的其它模块一律不准
-    const aiImports = [...src.matchAll(/from '(\.\.\/ai\/[^']+)'/g)].map((m) => m[1])
-    expect(aiImports).toEqual(['../ai/perception'])
+    // 只准 import perception 基元（canStep）——除它以外任何相对 import 都不准
+    // （2026-12-12 模块从 src/nn/ 迁到 src/ai/rule/，同目录层级少一层）
+    const aiImports = [...src.matchAll(/from '(\.\.\/(?!\.)[^']+)'/g)].map((m) => m[1])
+    expect(aiImports).toEqual(['../perception'])
   })
 })

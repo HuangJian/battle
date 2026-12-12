@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'bun:test'
 import { BASE_POS, CELL, GRID } from '../../src/constants'
 import type { World } from '../../src/game/World'
-import { pickStance } from '../../src/nn/goal/aim'
+import { pickStance } from '../../src/ai/rule/aim'
 import {
   acuteSealTarget,
   isRingCell,
@@ -21,7 +21,7 @@ import {
   ringBricksLeft,
   sealPlate,
   sealsLane,
-} from '../../src/nn/goal/seal'
+} from '../../src/ai/rule/seal'
 import type { StageData } from '../../src/types'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 

@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'bun:test'
 import { CELL } from '../../src/constants'
 import type { World } from '../../src/game/World'
-import { baseInLine, tankBlockingStep, tankBlocksStep } from '../../src/nn/goal/grid'
+import { baseInLine, tankBlockingStep, tankBlocksStep } from '../../src/ai/rule/grid'
 import { clearArena, makeEmptyStage, placeEnemy, seedWorld } from '../helpers'
 
 function makeWorld(): World {

@@ -101,7 +101,7 @@ const GOAL_SLOTS = 4
 const GOAL_FEAT_DIM = 8
 /**
  * 外部 goal 的优先级：先防守/开火，再凿墙/拾取/巡航/冰冻。
- * 与 `src/nn/goal-set.ts` 的 canonical 顺序一致（FREEZE 是 v2 标签，排在最后）。
+ * 与 `src/ai/rule/goal-set.ts` 的 canonical 顺序一致（FREEZE 是 v2 标签，排在最后）。
  */
 const GOAL_PRIORITY = [3, 6, 7, 5, 1, 2, 4]
 

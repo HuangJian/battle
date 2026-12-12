@@ -12,8 +12,8 @@ import { Simulation } from '../../src/game/Simulation'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 import { CELL, GRID, TICK_MS } from '../../src/constants'
 import type { StageData } from '../../src/types'
-import { GoalController, GOAL_NAVIGATE } from '../../src/nn/goal-controller'
-import { anyEnemySeesCell, buildCoverBonus, enemySeesCell } from '../../src/nn/goal/threat'
+import { GoalController, GOAL_NAVIGATE } from '../../src/ai/rule'
+import { anyEnemySeesCell, buildCoverBonus, enemySeesCell } from '../../src/ai/rule/threat'
 
 const N = 25
 

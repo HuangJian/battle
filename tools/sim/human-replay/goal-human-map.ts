@@ -3,7 +3,7 @@
  *
  * 标签产物：`tools/nn/export-goal-labels-v2.ts`（v2.9，7 类 / 逐 tick / 26×26 格）。
  * 执行器契约：`GoalToken.cell` 是 **25×25 合法 2×2 左上角顶点（0..624）**；实体目标要
- * `matchKey = tier | bonus | cell26`（`src/nn/goal-set.ts`）。
+ * `matchKey = tier | bonus | cell26`（`src/ai/rule/goal-set.ts`）。
  *
  * 三个已知断层（plan/executor-first-curriculum §2-G3 / gemini P0-2）：
  *   ① 26×26 → 25×25：标签首行实测 `row=25`，直接 `row*25+col` 会静默错行 / 越界；
@@ -17,7 +17,7 @@ import type { TileMap } from '../../../src/game/TileMap'
 import type { World } from '../../../src/game/World'
 import type { Tank } from '../../../src/types'
 import { isPassable } from '../../../src/utils/grid-search'
-import { matchKeyOf, tierBits, unpackMatchKey } from '../../../src/nn/goal-set'
+import { matchKeyOf, tierBits, unpackMatchKey } from '../../../src/ai/rule/goal-set'
 import {
   GOAL_CARVE,
   GOAL_DEFEND,
@@ -26,7 +26,7 @@ import {
   GOAL_PICKUP,
   GOAL_SHOOT,
   type GoalTokenLike,
-} from '../../../src/nn/goal-controller'
+} from '../../../src/ai/rule'
 
 /** 标签 v2 类型（`export-goal-labels-v2.ts::V2_TYPE`）。 */
 export const V2 = {

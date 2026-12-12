@@ -48,7 +48,7 @@ import { restoreWorld } from '../../src/snapshot/WorldSerializer'
 import { isPassable } from '../../src/utils/grid-search'
 import { RING_CELLS } from '../../src/utils/base-ring'
 import { writeNpy } from '../../src/nn/npy'
-import { matchKeyOf } from '../../src/nn/goal-set'
+import { matchKeyOf } from '../../src/ai/rule/goal-set'
 import type { Tank } from '../../src/types'
 import type { TileMap } from '../../src/game/TileMap'
 

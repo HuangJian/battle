@@ -1,7 +1,7 @@
 /**
  * pickup-switch.ts — 人类录像的「道具掉落 → 拾取」切换分析（2026-12-12）。
  *
- * 目的：找出人类从 SHOOT/HUNT 切到 PICKUP 的规律，供 `src/nn/goal/auto-goal.ts` 扩展。
+ * 目的：找出人类从 SHOOT/HUNT 切到 PICKUP 的规律，供 `src/ai/rule/auto-goal.ts` 扩展。
  *
  * 口径：
  *   · 逐局重放人类录像（`ReplayInput`），每拍快照活道具 → 掉落拍 = 首次出现拍；
@@ -23,7 +23,7 @@ import { ReplayInput } from '../../../src/replay/ReplayInput'
 import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
 import type { Replay } from '../../../src/replay/types'
-import { ringBricksLeft } from '../../../src/nn/goal/seal'
+import { ringBricksLeft } from '../../../src/ai/rule/seal'
 import { setupWorld } from './goal-human-floor'
 
 const GRID = 26

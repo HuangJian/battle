@@ -15,7 +15,7 @@ import { Simulation } from '../../src/game/Simulation'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 import { CELL, GRID, type Direction } from '../../src/constants'
 import type { StageData, TankKind } from '../../src/types'
-import { GoalController, GOAL_PICKUP } from '../../src/nn/goal-controller'
+import { GoalController, GOAL_PICKUP } from '../../src/ai/rule'
 
 function arena(): StageData {
   const tiles: string[] = []

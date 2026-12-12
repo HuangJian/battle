@@ -3,7 +3,7 @@
  *
  * 目的（用户 2026-12-11 口径）：FREEZE 不是目标而是阶段 —— 冰期要「消除隐患（defend）/
  * 扩大战果（hunt·shoot）/ 拾取道具（pickup）」。本工具先量人类在这三段里**到底先做哪件事**，
- * 供 `src/nn/goal/freeze.ts` 的优先级表定值，不做任何判定。
+ * 供 `src/ai/rule/freeze.ts` 的优先级表定值，不做任何判定。
  *
  * 口径：
  *   · 冻结 = `world.freezeTimer > 0`（`POWERUP_DURATION_MS=20000` ⇒ 1200 拍；`+=` 可叠加）。

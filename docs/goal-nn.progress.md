@@ -897,7 +897,7 @@ trunk×0.1 / move+fire 头×0.01 / value×0.1（正齐次性，测一次按比�
   dagger arena 冒烟（`tmp/dagger-smoke/dagger_s1000_seed0`）、`--max-ticks 1200` 已钉、
   CPU 校准（`tmp/cpu-calibration.log`，`--stages 1000 --seeds 0-3 --iters 5 --workers 8`）。
 - **A2**：`src/nn/rl-reward-toy.ts` 已接入 `export-rl-rollout.ts:60`。
-- **A3**：`src/nn/dodge-l0.ts` 已接入 `:62/:542`；**F1 白名单合规**（只 import `perception.canStep`
+- **A3**：`src/ai/rule/dodge-l0.ts` 已接入 `:62/:542`；**F1 白名单合规**（只 import `perception.canStep`
   与常量，无 `GodAIInput`/`ThreatAssessor`）；**F3 记账合规**（覆盖步落盘 executed 动作 +
   `logProbAt(...)` 重算的 logp，`l0` 与 `god` 两臂都有）。
 - **A8a**：`reports/goal-headroom-a8a.{json,md}`（含可区分性冒烟 114/120 不同 + 保真度声明）。
@@ -1152,10 +1152,10 @@ m1-eval，适用的提取为公共能力、两边复用。
 
 | 卡 | 交付 | 验收 |
 |---|---|---|
-| T7 | `nn-training/goal_net.py`（GoalNet：goal_conv 1×1 on bufA + engage 137→2 + value 137→1）；`src/nn/infer.ts` `goalForward()` + `buildGoalModelFromJson`；`src/nn/goal-inject.ts` §8.1.1 语义表 | `tests/nn/goal-infer.test.ts`：goal/engage/value 三头 TS/Py 一致（热图 1e-3 / 标量 1e-4）；inject 语义 + 保留维恒 0 断言 |
-| T8-min | `src/nn/goal-contract.ts`：E1/E3/E5/E4 定序评估 + travelEst≤T 校验 + 默认 premise（baseIntact/playerOperable/stageInProgress + 归因 label） | `tests/nn/goal-contract.test.ts`：三谓词触发/不误触发、E3 动态占位不触发（§6.6 防抖）、E4/E5 边界、E3>E1 定序 |
+| T7 | `nn-training/goal_net.py`（GoalNet：goal_conv 1×1 on bufA + engage 137→2 + value 137→1）；`src/nn/infer.ts` `goalForward()` + `buildGoalModelFromJson`；`src/ai/rule-inject.ts` §8.1.1 语义表 | `tests/nn/goal-infer.test.ts`：goal/engage/value 三头 TS/Py 一致（热图 1e-3 / 标量 1e-4）；inject 语义 + 保留维恒 0 断言 |
+| T8-min | `src/ai/rule-contract.ts`：E1/E3/E5/E4 定序评估 + travelEst≤T 校验 + 默认 premise（baseIntact/playerOperable/stageInProgress + 归因 label） | `tests/nn/goal-contract.test.ts`：三谓词触发/不误触发、E3 动态占位不触发（§6.6 防抖）、E4/E5 边界、E3>E1 定序 |
 | T3 子件 | `src/ai/goal/reach-mask.ts`：ReachMasker 池化 Dijkstra（k 砖代价字典序、51 越界格硬遮、revision+start 备忘、零堆分配）+ `selectGoal` 平局取低索引 | `tests/nn/reach-mask.test.ts`：findPath 交叉验证（k=0 ⟺ walk / k<∞ ⟺ carve）、确定性、GC 断言（1000 次 <1KB）、平局防漂移 |
-| T8.5 | `src/nn/goal-executor.ts`（L0 dodge 硬约束借 god reflex `_lastBranch==='dodge'`、L1 argmax+top-K 可满足、L2 路径跟随 walk→carve、L3 FireControl + 凿墙开火、有序回退、重选冷却防抖）+ `--policy goal` 全链接线（sim-worker/simulation-runner/export-eval-game/m1-eval dist 白名单/sampler-agent kind=goal） | `tests/nn/goal-executor.test.ts`：同 seed 双跑逐字节一致、E4 心跳间隔= promiseTicks、E3 事件 3 tick 内触发、reset 清态；m1-eval 6 局冒烟出同构报告 |
+| T8.5 | `src/ai/rule-executor.ts`（L0 dodge 硬约束借 god reflex `_lastBranch==='dodge'`、L1 argmax+top-K 可满足、L2 路径跟随 walk→carve、L3 FireControl + 凿墙开火、有序回退、重选冷却防抖）+ `--policy goal` 全链接线（sim-worker/simulation-runner/export-eval-game/m1-eval dist 白名单/sampler-agent kind=goal） | `tests/nn/goal-executor.test.ts`：同 seed 双跑逐字节一致、E4 心跳间隔= promiseTicks、E3 事件 3 tick 内触发、reset 清态；m1-eval 6 局冒烟出同构报告 |
 
 ### 实现期新决策（偏离/澄清手册，均已在代码注释标记）
 

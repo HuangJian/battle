@@ -1,5 +1,5 @@
 /**
- * auto-goal-game.ts — 纯规则目标识别（`src/nn/goal/auto-goal.ts`）的**整局面板**。
+ * auto-goal-game.ts — Rule AI（`src/ai/rule/`）的**整局面板**。
  *
  * 与 `auto-goal-base.ts` 的区别：不从危险段快照起跑，而是从**人类录像的开局世界**起跑
  * （`replay.initialSnapshot`：20 个敌人全部还在刷怪队列里），一直打到 `stageclear` / 基地被拆 /
@@ -51,6 +51,12 @@ interface Args {
   closeBaseSlack: number
   defendDist: number
   ringDanger: number
+  multiHunt: number
+  multiHuntBand: number
+  baseShooterFirst: boolean
+  defendCover: boolean
+  stanceMax: number
+  dodge: boolean
   trace: number
   traceEvery: number
 }
@@ -90,6 +96,12 @@ function parseArgs(argv: string[]): Args {
     closeBaseSlack: argNum(argv, '--close-slack', 0),
     defendDist: Math.floor(argNum(argv, '--defend-dist', 8)),
     ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
+    multiHunt: Math.floor(argNum(argv, '--multi-hunt', 0)),
+    multiHuntBand: Math.floor(argNum(argv, '--multi-hunt-band', 0)),
+    baseShooterFirst: argv.includes('--base-shooter-first'),
+    defendCover: argv.includes('--defend-cover'),
+    stanceMax: Math.floor(argNum(argv, '--stance-max', 0)),
+    dodge: argv.includes('--dodge'),
     trace: Math.floor(argNum(argv, '--trace', -1)),
     traceEvery: Math.max(1, Math.floor(argNum(argv, '--trace-every', 24))),
   }
@@ -130,6 +142,12 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   closeBaseSlack: args.closeBaseSlack,
   defendDist: args.defendDist,
   ringDanger: args.ringDanger,
+  multiHunt: args.multiHunt,
+  multiHuntBand: args.multiHuntBand,
+  baseShooterFirst: args.baseShooterFirst,
+  defendCover: args.defendCover,
+  stanceMax: args.stanceMax,
+  dodge: args.dodge,
   traceEvery: args.trace >= 0 ? args.traceEvery : 0,
 }))
 
@@ -169,7 +187,7 @@ const p50 = (xs: number[]): number => {
 }
 const rate = (n: number): string => `${((100 * n) / Math.max(1, rows.length)).toFixed(1)}%`
 console.log(
-  `\n# 纯规则目标 · 整局：${rows.length} 局 · 胜利 ${wins.length}（${rate(wins.length)}）· 基地被拆 ${baseDead.length} · 玩家阵亡 ${dead.length} · 超时 ${timeouts.length}`,
+  `\n# Rule AI · 整局：${rows.length} 局 · 胜利 ${wins.length}（${rate(wins.length)}）· 基地被拆 ${baseDead.length} · 命尽 ${dead.length}（阵亡 ${rows.reduce((a, r) => a + r.playerDeaths, 0)} 次）· 超时 ${timeouts.length}`,
 )
 console.log(
   `# 人类同世界对照：胜利 ${rows.filter((r) => r.humanWin).length} · 基地被拆 ${rows.filter((r) => r.humanBaseDead).length}`,

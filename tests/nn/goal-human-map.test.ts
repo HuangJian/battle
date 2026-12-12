@@ -11,8 +11,8 @@ import { describe, expect, it } from 'bun:test'
 import { World } from '../../src/game/World'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 import { CELL, GRID } from '../../src/constants'
-import { GOAL_PICKUP, GOAL_SHOOT } from '../../src/nn/goal-controller'
-import { matchKeyOf, unpackMatchKey } from '../../src/nn/goal-set'
+import { GOAL_PICKUP, GOAL_SHOOT } from '../../src/ai/rule'
+import { matchKeyOf, unpackMatchKey } from '../../src/ai/rule/goal-set'
 import {
   V2,
   buildGoalsFromLabels,

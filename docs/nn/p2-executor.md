@@ -5,7 +5,7 @@
 
 ## 0. 代码布局（2026-12-10 拆分，行为零变更）
 
-`src/nn/goal-controller.ts` 曾是 1,580 行的单体文件，按模块拆到 `src/nn/goal/`；
+`src/ai/rule/index.ts` 曾是 1,580 行的单体文件，按模块拆到 `src/ai/rule/`；
 原路径保留为 15 行兼容层（`export * from './goal/index'`），9 处调用点不用改。
 
 | 文件 | 行数 | 职责 |
@@ -24,7 +24,7 @@
 拆分验证：`bun tools/sim/scenario-run.ts --catalog tmp/scenarios-x121b` 的 2,404 个场景
 `results.ndjson` 与拆分前**逐行一致**（0 差异），单测 31 pass。
 
-## 1. 为什么不用旧的 `src/nn/goal-executor.ts`
+## 1. 为什么不用旧的 `src/ai/rule-executor.ts`
 
 旧的（T8.5，`plan/Goal-Space-Policy-Rebuild.md §7`）是**浅尝辄止**的实现，与当前目标有四处硬冲突：
 
@@ -167,7 +167,7 @@ export class GoalController implements InputLike {
 
 ## 6. 落点与命令
 
-- 实现：`src/nn/goal-controller.ts`；单测 `tests/nn/goal-controller.test.ts`
+- 实现：`src/ai/rule/index.ts`；单测 `tests/nn/goal-controller.test.ts`
 - 地板面板：`tools/sim/goal-floor.ts` → `tmp/p2/floor.json` + `tmp/p2/floor.md`
 - 复跑：`bun tools/sim/goal-floor.ts --stages 35 --seeds 2 --ticks 1200`
 - C8 复合误差注入（本地，无敌人，68 局/臂）：

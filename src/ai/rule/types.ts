@@ -1,7 +1,7 @@
 /**
  * types.ts — `GoalController` 的目标/选项/统计类型与 goal type 枚举。
  *
- * 拆分自 `src/nn/goal-controller.ts`（2026-12-10，1580 行 → 模块化）。枚举值是与
+ * 拆分自 `src/ai/rule.ts`（2026-12-10，1580 行 → 模块化）。枚举值是与
  * `goal-set.ts` / 标签口径 / P1d 模型输出共用的对外契约，**数值不可改**。
  */
 

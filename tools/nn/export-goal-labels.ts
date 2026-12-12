@@ -34,7 +34,7 @@ import {
   legalVertexIndex,
   packMatchKey,
   type GoalToken,
-} from '../../src/nn/goal-set'
+} from '../../src/ai/rule/goal-set'
 import type { PowerUpType, Tank } from '../../src/types'
 
 const DEFAULT_FILE = resolve(import.meta.dir, '../../nn-demo/human-classic35-hard-x80.ndjson')

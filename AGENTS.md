@@ -40,6 +40,7 @@ plan 与 MANIFEST 冲突 ⇒ MANIFEST 赢，先记进 DECISIONS 再动手。`doc
 
 ## 3. Repository Map
 
+- **两个 AI**：**Rule AI** = `src/ai/rule/`（规则目标层 `auto-goal.ts` + 执行器 `controller.ts`，见 `docs/rule-ai.md`）· **God AI** = `src/ai/god/`；两者并列、互不 import。
 - **分层**：`src/game/` 仿真（`World` 唯一写者）· `src/presentation/` 只读渲染/UI · `src/config/` 数据行 · `tests/` 镜像关注点
   （目录树与支撑层 → details §3）。
 - **canvas 只画战场**（416×416，DPR 走 offscreen）；HUD/菜单/浮层是 HTML/CSS，不得搬回 canvas。**坦克精灵朝上**（渲染按方向旋转）；`genId()` 是实体 ID 唯一来源。

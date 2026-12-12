@@ -410,7 +410,10 @@ describe('danger-metrics：独立重实现对账 + 纯函数', () => {
 
   it('口径常数与 dodge-l0 未漂移（源码哨兵）', () => {
     // L0 保底层与 metrics 列共享同一反应半径/带宽；任一侧改动必须同步（改这里=改口径）。
-    const src = readFileSync(join(import.meta.dir, '..', '..', 'src', 'nn', 'dodge-l0.ts'), 'utf8')
+    const src = readFileSync(
+      join(import.meta.dir, '..', '..', 'src', 'ai', 'rule', 'dodge-l0.ts'),
+      'utf8',
+    )
     expect(src).toContain('const DODGE_RADIUS = 3 * CELL')
     expect(src).toContain('const ALIGN_BAND = CELL * 0.75')
   })

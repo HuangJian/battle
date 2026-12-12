@@ -6,12 +6,12 @@
  * 无跨局共享状态（AGENTS §2.2/§2.3）⇒ 并行与串行结果一致（唯一差别是进程级 id 计数）。
  */
 import { Simulation } from '../../../src/game/Simulation'
-import { GoalController } from '../../../src/nn/goal-controller'
-import { inferGoals } from '../../../src/nn/goal/auto-goal'
-import { centerCell } from '../../../src/nn/goal/grid'
-import type { GoalTokenLike } from '../../../src/nn/goal/types'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/nn/goal/threat'
+import { GoalController } from '../../../src/ai/rule'
+import { inferGoals } from '../../../src/ai/rule/auto-goal'
+import { centerCell } from '../../../src/ai/rule/grid'
+import type { GoalTokenLike } from '../../../src/ai/rule/types'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/ai/rule/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/ai/rule/threat'
 import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
 import { ReplayInput } from '../../../src/replay/ReplayInput'
@@ -41,6 +41,14 @@ export interface GameTask {
   closeBaseSlack: number
   defendDist: number
   ringDanger: number
+  multiHunt: number
+  multiHuntBand: number
+  baseShooterFirst: boolean
+  defendCover: boolean
+  /** HUNT 站位距离上限（0 = 执行器旧行为 5/4 格）；A/B 用。 */
+  stanceMax: number
+  /** G1 保命层（缺省关；`--dodge` 打开）。 */
+  dodge: boolean
   /** 逐拍打印（只在串行 CLI 里用；worker 恒为 -1）。 */
   traceEvery: number
 }
@@ -53,6 +61,10 @@ export interface GameRow {
   baseDead: boolean
   dead: boolean
   endState: string
+  /** 玩家阵亡次数（命数递减次数；gameover 局的命数即本值 + 剩余）。 */
+  playerDeaths: number
+  /** 人类臂玩家阵亡次数（同世界对照）。 */
+  humanDeaths: number
   ticks: number
   kills: number
   shots: number
@@ -90,7 +102,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
   return new GoalController(w, {
     replanEvery: 30,
     stallAbandonTicks: 0,
-    dodge: false,
+    dodge: task.dodge,
     shootMinScore: BLIND_MIN_PROB,
     leadMinProb: LEAD_MIN_PROB,
     crossWait: true,
@@ -134,11 +146,47 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     faceWaitBreak: false,
     opfireHunt: false,
     huntNearStance: true,
+    huntStanceMax: task.stanceMax,
     huntSoloTune: true,
     huntEvade: true,
     huntBaseFallback: task.baseFallback,
     huntIceCommit: task.iceCommit,
   })
+}
+
+/** 面板缺省（与 `auto-goal-game.ts` 的 parseArgs 缺省一致）：分析工具按它构造任务，
+ *  否则 `stanceMax` / `pickupRadius` 等缺字段会让同局跑出不同结局。 */
+export function defaultGameTask(game: number, line: string, id = 0): GameTask {
+  return {
+    id,
+    game,
+    line,
+    every: 12,
+    ticks: 12000,
+    pickupRadius: 8,
+    pickupFirstRadius: 6,
+    shoot: false,
+    shootHold: false,
+    shootMode: 'spot',
+    opening: false,
+    openingWindow: 900,
+    baseFallback: true,
+    iceCommit: true,
+    defendLos: true,
+    stick: 0,
+    nearBaseDist: 16,
+    closeRadius: 5,
+    closeBaseSlack: 0,
+    defendDist: 8,
+    ringDanger: 2,
+    multiHunt: 0,
+    multiHuntBand: 0,
+    baseShooterFirst: false,
+    defendCover: false,
+    stanceMax: 0,
+    dodge: false,
+    traceEvery: 0,
+  }
 }
 
 export function runGameTask(task: GameTask): GameRow {
@@ -151,6 +199,7 @@ export function runGameTask(task: GameTask): GameRow {
   let humanWin = false
   let humanBaseDead = false
   let humanTicks = 0
+  let humanDeaths = 0
   const humanTrace: { col: number; row: number; hp: number }[] = []
   {
     const hw = setupWorld(replay)
@@ -160,7 +209,9 @@ export function runGameTask(task: GameTask): GameRow {
     for (humanTicks = 0; humanTicks < budget; humanTicks++) {
       hsim.tick()
       hi.advance()
-      hw.consumeEvents()
+      for (const ev of hw.consumeEvents()) {
+        if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') humanDeaths += 1
+      }
       if (task.traceEvery > 0) {
         const p = hw.player
         humanTrace.push({
@@ -184,6 +235,7 @@ export function runGameTask(task: GameTask): GameRow {
   let lastSig = ''
   let lastDecision = -1000
   let lastDefTick = -1
+  let playerDeaths = 0
   let openGoal = '-'
   let firstKill = -1
   let firstBaseHit = -1
@@ -211,6 +263,10 @@ export function runGameTask(task: GameTask): GameRow {
         closeBaseSlack: task.closeBaseSlack,
         defendDist: task.defendDist,
         ringDanger: task.ringDanger,
+        multiHunt: task.multiHunt,
+        multiHuntBand: task.multiHuntBand,
+        baseShooterFirst: task.baseShooterFirst,
+        defendCover: task.defendCover,
         prev: prevGoals,
       })
       const sig = goals
@@ -267,6 +323,9 @@ export function runGameTask(task: GameTask): GameRow {
     ctl.endFrame()
     if (firstBaseHit < 0 && w.baseHp < hpBefore) firstBaseHit = k
     for (const ev of w.consumeEvents()) {
+      if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') {
+        playerDeaths += 1
+      }
       if (
         firstKill < 0 &&
         ev.type === 'tank_destroyed' &&
@@ -298,6 +357,8 @@ export function runGameTask(task: GameTask): GameRow {
     baseDead: w.tileMap.isBaseDestroyed(),
     dead: !w.player?.alive,
     endState: w.state,
+    playerDeaths,
+    humanDeaths,
     ticks: k,
     kills: total - w.enemiesRemaining,
     shots: ctl.stats.shots,

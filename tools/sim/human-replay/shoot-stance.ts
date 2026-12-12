@@ -2,7 +2,7 @@
  * shoot-stance.ts — 人类录像的 SHOOT 站位分析（2026-12-12）。
  *
  * 目的：找出人类「站定对枪」的站位规律（距离 / 同排同列 / 相对基地 / 目标类型），
- * 供 `src/nn/goal/auto-goal.ts` 决定何时给 SHOOT（站定）而不是 HUNT（追击）。
+ * 供 `src/ai/rule/auto-goal.ts` 决定何时给 SHOOT（站定）而不是 HUNT（追击）。
  *
  * 口径（与 `export-goal-labels-v2.ts` 同源）：
  *   · SHOOT 标签 = 玩家像素停留 ≥60 拍、期间开火、至少一发非拆墙；
@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BASE_POS, CELL } from '../../../src/constants'
 import { Simulation } from '../../../src/game/Simulation'
-import { ringBricksLeft } from '../../../src/nn/goal/seal'
+import { ringBricksLeft } from '../../../src/ai/rule/seal'
 import { ReplayInput } from '../../../src/replay/ReplayInput'
 import { parseReplayFile } from '../../../src/replay/file'
 import type { Replay } from '../../../src/replay/types'

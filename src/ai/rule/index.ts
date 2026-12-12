@@ -1,9 +1,13 @@
 /**
- * index.ts — `src/nn/goal/` 的对外门面（2026-12-10 从 `goal-controller.ts` 拆出）。
+ * index.ts — **Rule AI**（`src/ai/rule/`）的对外门面。
  *
- * 调用方应该一直 import `src/nn/goal-controller.ts`（兼容层）或本文件；两者导出完全一致：
+ * Rule AI = 规则目标层 + 执行器，与 `src/ai/god/`（God AI）并列：God AI 是搜索/评分类的
+ * 专家系统，Rule AI 是「看懂局面 → 定一个有具体格子的目标 → 执行到目标」的两段式。
+ * 目录与职责见 `docs/rule-ai.md`。
+ *
  *   · 目标类型枚举与接口 → `types.ts`
- *   · `GoalController` 本体 → `controller.ts`
+ *   · 上层目标识别（读 World，出 GoalTokenLike[]）→ `auto-goal.ts`
+ *   · `GoalController` 本体（执行器）→ `controller.ts`
  *   · 冰期编排（FREEZE 是阶段不是目标）→ `freeze.ts`
  *   · 冰期执行器调度层（相位切分：冰期 near / 解冻后 score）→ `dispatch.ts`
  * 内部模块（grid/aim/pathing/motion/tuning）不对外暴露实现选择，只导出本文件列出的符号。

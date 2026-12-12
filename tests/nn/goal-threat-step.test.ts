@@ -12,7 +12,7 @@ import { Simulation } from '../../src/game/Simulation'
 import { clearArena, seedWorld } from '../helpers'
 import { CELL, GRID } from '../../src/constants'
 import type { StageData } from '../../src/types'
-import { GoalController, GOAL_NAVIGATE } from '../../src/nn/goal-controller'
+import { GoalController, GOAL_NAVIGATE } from '../../src/ai/rule'
 
 function arena(): StageData {
   const tiles: string[] = []

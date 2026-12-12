@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { CELL } from '../../../src/constants'
 import { Simulation } from '../../../src/game/Simulation'
-import { GoalController } from '../../../src/nn/goal-controller'
+import { GoalController } from '../../../src/ai/rule'
 import { ReplayInput } from '../../../src/replay/ReplayInput'
 import { parseReplayFile } from '../../../src/replay/file'
 import { readScenario, worldFromScenario } from './scenario-common'

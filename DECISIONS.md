@@ -12756,7 +12756,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
      参数/代码快照；用 65.43% full-detail 作 current baseline，不伪造 66% 的败因拆分。
      旧 75.43% 时代的 86–89% 基地被拆**不直接沿用**。
 - **产物**：`tmp/goal-labels/`（manifest/report/goals.jsonl/grouped npy/loss-attribution）、
-  `tmp/spatial-goal-prereg.v1.json`、`src/nn/goal-set.ts`、`tools/nn/export-goal-labels.ts`、
+  `tmp/spatial-goal-prereg.v1.json`、`src/ai/rule-set.ts`、`tools/nn/export-goal-labels.ts`、
   `tools/nn/aggregate-loss-attribution.ts`、`tests/nn/goal-set.test.ts`。
 - **门**：G0 绿；P1 可在用户审查后开工。
 - **违反后果**：终端/metadata 混用会把 1 局败局写成胜局；unknown pickup 当负样本会污染 P1；
@@ -13295,7 +13295,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 
 - **决定**：按用户 2026-12-07 指令，canonical 槽序把 PICKUP 放到 ATTACK 之前；
   完整序 = DEFEND > PICKUP > ATTACK > CARVE > NAVIGATE > HOLD > NONE。
-- **落点**：`src/nn/goal-set.ts` 的 `CANONICAL_RANK` 改为 `[6,0,2,1,3,4,5]`；
+- **落点**：`src/ai/rule-set.ts` 的 `CANONICAL_RANK` 改为 `[6,0,2,1,3,4,5]`；
   `tests/nn/goal-set.test.ts` 断言同步；`plan/spatial-goal-set-policy.plan.md`
   的 §0.4/§3.3.2/§5.2c 等已替换。
 - **注意**：这是 P0/P3 GoalToken 的 canonical 槽序，不是 v2 labels 的 display order
@@ -13616,7 +13616,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   heat 退化到恒指 cell 0（集合恒 1、cell 恒 0），所以 §3b 的「预测 100%」是「走到地图左上角」，已作废。
 - **边界**：v1 仍无躲弹、无 A1 重锚、低槽不做顺路预移动；因此 δ90 的实体臂在追过期格子（漂移 74.7%），
   这两个数不能当「执行器能力上限」。
-- **落点**：`nn-training/probes/p1d_predict_server.py`、`src/nn/goal-controller.ts`、`tools/sim/goal-floor.ts`、
+- **落点**：`nn-training/probes/p1d_predict_server.py`、`src/ai/rule/index.ts`、`tools/sim/goal-floor.ts`、
   `tests/nn/goal-controller.test.ts`、`docs/nn/p2-executor.md §3c`、`docs/nn/experiments.md §235`。
 
 
@@ -13693,7 +13693,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **边界**：SHOOT/HUNT 的行为仍是规则 v1（没有躲弹/走位）；首目标 0/204 与 21% 的差距主要是
   「目标被 30 拍重注入顶掉 + v1 战斗能力」，不是类型映射。GoalToken 新增类型属于 schema 扩展，
   P3 若用 4-slot/RL 需按新 enum 重新生成/校验（见 plan §4.3）。
-- **落点**：`src/nn/goal-set.ts`、`src/nn/goal-controller.ts`、`tools/sim/goal-floor.ts`、
+- **落点**：`src/ai/rule-set.ts`、`src/ai/rule/index.ts`、`tools/sim/goal-floor.ts`、
   `nn-training/probes/p1d_predict_server.py`、`tests/nn/goal-{set,controller}.test.ts`、
   `nn-training/tests/probes/test_p1d_predict_select.py`、`docs/nn/p2-executor.md`、
   `docs/nn/experiments.md §236`、`plan/spatial-goal-set-policy.plan.md §3.3/§4.3/§5.3`。
@@ -13741,7 +13741,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   ④ SHOOT 开火即完成（打空也算）；⑤ 现阶段就做残血/威胁度目标选择（缺观测与预注册）。
 - **边界**：拦截是短视界匀速外推，敌人撞墙/转向后会重算；HUNT 站位每 10 拍/敌人换格重算，
   额外 A* 只发生在目标变化时；v1 仍无躲弹。首目标仍可能被 30 拍重注入顶掉。
-- **落点**：`src/nn/goal-controller.ts`、`tools/sim/goal-floor.ts`、`tests/nn/goal-controller.test.ts`、
+- **落点**：`src/ai/rule/index.ts`、`tools/sim/goal-floor.ts`、`tests/nn/goal-controller.test.ts`、
   `docs/nn/p2-executor.md §3/§3b/§5`、`docs/nn/experiments.md §236`、
   `plan/spatial-goal-set-policy.plan.md §3.3.5/§5.3`。
 
@@ -13770,7 +13770,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   ③ 继续调站位面/开火门来补 TTL 的损失（已在 `§2026-12-08-shoot-hunt-intercept-stance-hit` 收口）。
 - **边界**：TTL 只在决策点结算（semi-MDP，中途不改集合）；v1 仍无躲弹；`tmp/p2-ttl-120` 是旧记账产物
   （分母虚高），不作结论。
-- **落点**：`tools/sim/goal-floor.ts`、`src/nn/goal-controller.ts`、`tests/nn/goal-controller.test.ts`、
+- **落点**：`tools/sim/goal-floor.ts`、`src/ai/rule/index.ts`、`tests/nn/goal-controller.test.ts`、
   `docs/nn/experiments.md §237`、`docs/nn/p2-executor.md §3b/§4`、`plan/spatial-goal-set-policy.plan.md §5.3 D5b`。
 
 ## §2026-12-08-human-corpus-x117（人类语料升到 x117；x104 读数不跨语料相减）
@@ -13992,7 +13992,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   coverage 40–44 格、闭环 fire 8.9%；规则解码层把击杀拉到 1.87/局却不抬 coverage。
 - **诊断**：① 现「低层」是 **K=10 动作块**（`tools/replay/export-observations.ts: const K=10`），
   `hold=1` 被解释成原地 10 拍，凿墙/躲弹学不到；② `P1cNet.action_goal` 只把 32 维自预测摘要
-  接进 action head，不是外部 GoalToken，`src/nn/goal-policy.ts` 未建；③ 7/35 关不凿墙只有
+  接进 action head，不是外部 GoalToken，`src/ai/rule-policy.ts` 未建；③ 7/35 关不凿墙只有
   4–45 格（stage 33=4），`coverage≥100` 验收门物理不可达；2,400 拍 < 人类均值 6,131 拍。
 - **决定**：① 低层改 **K=1 逐拍**、目标每 10 拍更新（plan D18）；② action head 接
   **外部 goal token**（type + Δcell/slot + remaining，plan D16）；③ 验收改按关归一化
@@ -14018,7 +14018,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
 - **被否决**：继续用 `action_goal` 32 维自预测摘要；只做单 token（丢掉多目标）；跨改动续用旧
   K=10 语料冒充 S2；用 2 局离线 act 当 S2 门。
 - **边界**：oracle-goal 闭环 completion/不可达/pocket escape **未跑**；P1d 预测服务/`goal-floor`
-  尚未接 goal token（`load_model` 对 `goal_cond` 权重 fail-closed）；`src/nn/goal-policy.ts`
+  尚未接 goal token（`load_model` 对 `goal_cond` 权重 fail-closed）；`src/ai/rule-policy.ts`
   仍「未建」。S2 门未过，不得写成已交付。
 - **落点**：`docs/nn/experiments.md §246`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
   代码 `tools/nn/export-goal-corpus-v2.ts`、`nn-training/probes/p1c_common.py`、
@@ -14040,7 +14040,7 @@ P0-3 第九刀：`remote/download.py` 的三个解析器（`_resolve_blob` 9 参
   用 `GOAL_NAVIGATE=5/GOAL_CARVE=4` 执行器枚举冒充 token 类号（语料是 2=NAVIGATE、5=CARVE）；
   用 2 局烟测权重判 S2 门或写「goal 条件无用」。
 - **边界**：S2 门**未判**，20.6% 只是接线烟测；正式判决要 x117 全量 stream 权重。带敌人臂
-  600 拍无战斗，不能当存活读数；`src/nn/goal-policy.ts` 仍「未建」。
+  600 拍无战斗，不能当存活读数；`src/ai/rule-policy.ts` 仍「未建」。
 - **落点**：`docs/nn/experiments.md §247`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
   代码 `nn-training/probes/p1d_predict_server.py`、`tools/sim/goal-floor.ts`；
   测试 `nn-training/tests/probes/test_p1d_goal_cond.py`；读数 `tmp/p2-s2-oracle-*`。
@@ -14468,7 +14468,7 @@ oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 
 5. **Stage 2 拆 2a/2b**：核实「现成采集器」不成立——`export-goal-rollout.ts` 驱动的是旧
    `GoalExecutor` + 9 维 `GOAL_INJECT`（不是 `GoalController`）；`MODE_PROFILES["goal"]` 是
    `enabled=False/paddle_supported=False`；`worker/ppo/goal.py` 只是 676 路热图头；
-   `goal_paddle.py` 与 `src/nn/goal-policy.ts` 均不存在；`export-rl-rollout.ts` 零 goal token。
+   `goal_paddle.py` 与 `src/ai/rule-policy.ts` 均不存在；`export-rl-rollout.ts` 零 goal token。
    ⇒ 2a（基建 3–6 天）+ 2b（训练 3–5 天）分开立项，**2a 未完成不开 2b**。
 6. **D3 的 §0.3 豁免（记录并加护栏）**：允许 Stage 2 先 torch 单腿 **screening**，
    但 **screening 不算交付**；Paddle 双生 + 逐字节 parity + GPU 双卡是 2a 收尾硬项，
@@ -14486,7 +14486,7 @@ oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 
 **证据**：`plan/executor-first-curriculum.plan.md` v2（§0/§2/§3/§4.1/§10/§12）；
 `plan/executor-first.review-ink.md`；代码核实点：`tools/sim/export-goal-rollout.ts:37-47`、
 `nn-training/biz/course_modes.py:309-316`、`nn-training/worker/ppo/`（无 goal_paddle.py）、
-`tools/sim/goal-floor.ts:2028-2075`、`src/nn/goal-controller.ts:45-70`（无 GOAL_FREEZE）。
+`tools/sim/goal-floor.ts:2028-2075`、`src/ai/rule/index.ts:45-70`（无 GOAL_FREEZE）。
 
 ## §2026-12-10-d3-exemption-revoked（用户撤销 torch 单腿 screening）
 
@@ -14600,7 +14600,7 @@ v2 的 R2 已是「(type × stage) 定性归档」，与 §3 一致；archetype 
 **证据**：`plan/executor-first-curriculum.plan.md` v4 §0/§2/§3/§4/§5/§6/§8/§12.3；
 `plan/executor-first.review-gemini.md`；复核命令：`tmp/opening-bc-artifacts/weights.json` arch kind、
 `nn-demo/human-classic35-hard-x121.ndjson` 逐局 `totalTicks`、`tmp/goal-labels-v2-x117/labels.ndjson` 首行、
-`src/nn/goal-controller.ts:404-408`、`src/nn/intent-rl-reward.ts:79-100`。
+`src/ai/rule/index.ts:404-408`、`src/nn/intent-rl-reward.ts:79-100`。
 
 ## §2026-12-10-freeze-multislot-correction（用户 09:12 修正：冰期副目标要学习、20 秒、多目标 ⇒ G-3 翻案）
 
@@ -14634,7 +14634,7 @@ v2 的 R2 已是「(type × stage) 定性归档」，与 §3 一致；archetype 
 **范围**：只做 `plan/executor-first-curriculum.plan.md` v5 §2 的 Stage 0（零训练），不改 Stage 1 判据、
 不碰 Stage 2/3。Stage 0 交付的是**量具 + 读数**；Stage 1 是否达门另判。
 
-**G1 躲弹接线**（`src/nn/goal-controller.ts`）：
+**G1 躲弹接线**（`src/ai/rule/index.ts`）：
 - `DodgeOptions.allowed` 过滤冷却窗内方向；`turnWillCommit` 保证 `turnCooldownMs≈12 拍` 内不请求转向。
 - **偏离 plan 字面**：dodge 覆盖后把 `heldDir` 设为 dodge 方向并握满 `TURN_HOLD_TICKS`，而非 plan 写的
   `heldDir=null`。置 null 会在下一拍立刻请求回路径方向，被引擎冷却整条回退并置 `moving=false`，
@@ -14869,7 +14869,7 @@ footprint 的差异，不在本次对齐修复范围内。
 3. `entityGoal.cell` 改 25×25 顶点（旧版写 `row*26+col`，越界错行）。
 4. 目录加 `--fresh` 与 source 戳（旧目录串档：manifest 写档 212 vs 磁盘 1195）。
 
-**执行器行为变更**（`src/nn/goal-controller.ts`）：
+**执行器行为变更**（`src/ai/rule/index.ts`）：
 1. **HUNT/ATTACK = 击杀才完成**（SHOOT 仍是命中即完成）。旧版统一按命中 ⇒ 清场片段里每个敌人挨一枪就换目标，
    3 敌段 1052 拍只发 5 弹。
 2. **A1 漂移预算时间化**：`2 + 距上次确认拍数 / 8`，封顶 12 格。旧版固定 ±2 ⇒ 排队几十拍才轮到的目标必判
@@ -14923,7 +14923,7 @@ footprint 的差异，不在本次对齐修复范围内。
 1–2 秒。任何「多打一枪试试」都以一次真实机会换一次祈祷；基准的「≤10 拍 + 当面优先」已经是这套
 动作空间的局部最优。
 
-**裁定**：七臂全部撤回，**本轮代码零变更**（`src/nn/goal-controller.ts` 与 `b245c3a6` 逐字节一致）。
+**裁定**：七臂全部撤回，**本轮代码零变更**（`src/ai/rule/index.ts` 与 `b245c3a6` 逐字节一致）。
 shoot 的 30% 缺口归因为**无火线时的信息不足**（人类知道敌人撞墙后往哪拐，执行器只有 10 拍内的
 匀速外推），下一轮走**前向模型**（克隆敌人 AI 的确定性轨迹解拦截），而不是继续调门限。
 
@@ -14938,7 +14938,7 @@ shoot 的 30% 缺口归因为**无火线时的信息不足**（人类知道敌�
 **用户裁定**（2026-12-10）：「每拍克隆敌人状态跑它自己的 AI」= 作弊，禁止；可以做的是
 **按敌人「撞墙/到路口会拐弯」的设置估算拐弯概率**，从而算出可能命中的提前开火时机。
 
-**落点**：新模块 `src/nn/goal/lead.ts`（150 行，纯函数、零 RNG）：
+**落点**：新模块 `src/ai/rule/lead.ts`（150 行，纯函数、零 RNG）：
 `rerollWindowTicks`（按 tier 取重掷周期的**残值**）· `straightRunTicks`（直行到撞墙的拍数，硬上界）·
 `keepDirWeight`（重掷时又抽回原方向的概率 = `rules.classicDirWeights` 在 open dirs 上的归一权重）·
 `leadProbability = keep ^ (tHit / 平均残值)`。接入 `tryDirectFire`：短提前量（≤10 拍）照旧放行，
@@ -14961,7 +14961,7 @@ shoot 的 30% 缺口归因为**无火线时的信息不足**（人类知道敌�
 本轮结论都没用它们；已改 `{ ...ctl.stats }`）。新增标定字段 `leadShots/leadHits/leadProbSum`。
 
 **证据**：`docs/nn/p2-executor.md §4b`；`tmp/measure-turn-interval.ts`；
-`tmp/scenario-report-{thr2-0.9,thr2-0.99,thr1,b31}`；`src/nn/goal/lead.ts`。
+`tmp/scenario-report-{thr2-0.9,thr2-0.99,thr1,b31}`；`src/ai/rule/lead.ts`。
 
 ## §2026-12-10-shoot-hitrate-parity（shoot 片段扩到「人类打空」，判据改命中率）
 
@@ -15129,7 +15129,7 @@ s2 49.1 vs 71.7、s3plus 82.4 vs 54.2。
 执行器打这种枪会把整段命中率拖到 45–57%。在「命中率≥人类」约束下，下一步只能提高**有精确解的
 开火机会**（敌人变向的多假设拦截），不能靠多打低质弹。
 
-**证据**：`reports/...§14`；`src/nn/goal/lead.ts::blindShotScore`；`src/nn/goal/controller.ts::drive`；
+**证据**：`reports/...§14`；`src/ai/rule/lead.ts::blindShotScore`；`src/ai/rule/controller.ts::drive`；
 `tmp/scenario-report-blind*`。
 
 ## §2026-12-10-hitrate-distribution（人类命中率更正 + 命中数差距的正确读法）
@@ -15268,7 +15268,7 @@ firing 拍占比 98.4%、无 shoot 方向拍 1245；人类 3114/1871(60.1%)。
 **结论**：命中数天花板在瞄准模型（低分方向的命中能力），不在开火数；
 下一步=敌人变向多假设拦截，继续加枪只会再压命中率。
 
-**证据**：`reports/...§21`；`tmp/scenario-report-{best,facing,nolimit2}`；`src/nn/goal/lead.ts::muzzleOf/shootClassAt`。
+**证据**：`reports/...§21`；`tmp/scenario-report-{best,facing,nolimit2}`；`src/ai/rule/lead.ts::muzzleOf/shootClassAt`。
 
 ## §2026-12-10-brick-gap-ownership（「人类为什么不撞砖」取证：那 1209 拍人类也没开枪）
 
@@ -15510,7 +15510,7 @@ up 方向过射是表象，不是全局方向偏差（全局 up 38.3% vs left 37
 （≈1.0–1.2px）。在「差 0.3px 就换格」的 2 格走廊里，2px 探针会探过界（x=223.67 → 探到 225.67，
 足迹压住第 3 列）⇒ 误判为堵 ⇒ 原地冻结、`unreachable` 弹槽、重注入后再冻。
 
-**改动**：`src/nn/goal/controller.ts:680`
+**改动**：`src/ai/rule/controller.ts:680`
 `pixelStepBlocked(world, player, dir)` → `pixelStepBlocked(world, player, dir, Math.max(0.5, player.speed))`。
 只改这一处调用；`grid.ts` 的默认 2px 保留（`motion.ts` 的两处滑墙调用未动，未测量不动）。
 
@@ -15600,7 +15600,7 @@ GoalController 此前 `usesHoldFire3()` 恒 false。实现临时切 v3（`fireTu
 ⇒ 换格失败 ⇒ 重规划又向右（15 次反转、换格 18 次但净位移 0；`replanEvery=30` 与 `1000` 反转数相同）。
 而引擎会先把 x 收成 96 再走 —— **人类同局 x=96.00 直接拐上**。
 
-**改动**：`src/nn/goal/grid.ts` 新增 `snapPerp()`；`stepStatus` / `pixelStepBlocked` 算足迹前先 snap 垂直轴。
+**改动**：`src/ai/rule/grid.ts` 新增 `snapPerp()`；`stepStatus` / `pixelStepBlocked` 算足迹前先 snap 垂直轴。
 pickup **98.4% → 99.1%**，`oscillation` **3 → 0**，k07 达 100%。
 
 **否决**：在 `drive()` 里加「对齐微步」分支（按最近对齐位微移）——条件太宽，凡 `step==='hard'`
@@ -16373,7 +16373,7 @@ Manhattan 启发式会高估剩余代价 ⇒ 调用方按 `1 − max(折扣)` �
 （起源：修 `--cover-route` 时发现折扣图让步代价 < 1，Manhattan 启发式高估剩余代价 ⇒ A* 不再
 最优，会错过多走两格但全程掩体的路线。）
 
-**结论一：heat 图不在 A* 里**。`goalHeatmap` 只被 `src/nn/goal-executor.ts` 用于**目标格**
+**结论一：heat 图不在 A* 里**。`goalHeatmap` 只被 `src/ai/rule-executor.ts` 用于**目标格**
 选择（`selectGoal` / top-K 可达性扫描），从不进 `findPath` 的代价函数 ⇒ 不存在高估；若将来把它
 接成 `bonusCosts` 才会继承这个折扣问题。
 
@@ -16975,7 +16975,7 @@ damage **55,358（−4.8%）**、受击 **139（−10.3%）**；window=12 更省
 敌 ≤10 格交战 85–96%，11+ 才让位拾取（30–55%）；敌 5–6 + 道具 ≤2 时 73% 先捡；起点仅 43%
 段有敌 ≤8 格。数据表与二分表见 `reports/freeze-executor-20261211.md §2`。
 
-**定值**（`src/nn/goal/freeze.ts` 缺省）：P0 基地威胁（`laneAhead∈{base,ring}` ≤12 格）→
+**定值**（`src/ai/rule/freeze.ts` 缺省）：P0 基地威胁（`laneAhead∈{base,ring}` ≤12 格）→
 P1 **冻结道具**（`freezeTimer += 20s`，人类段长 p90 1,720 拍系此机制）→ P2 脚边 ≤3 格道具
 （`mode:'near'`）→ P3 交战 ≤10 格（**late 半径 0**）→ P4 道具 ≤14 格 → P5 最近敌 → P6/P7 兜底。
 副槽 2 槽（canonical 序）；`setDetour` 顺路拾取为 A/B 设施（实测零收益，缺省关）。
@@ -17141,7 +17141,7 @@ A/B 臂。`lateEnemyMaxCells` 作为 A/B 开关保留（缺省 0 = 不限）。
 **裁决**：执行器冰期保持缺省固定优先级，**解冻后切 score**；不在 `planFreezeGoals` 内硬编码
 （相位切分是调度器职责），未来接线时按此实现。`s2n` 作为反事实臂保留。
 
-**接入（2026-12-12 同日）**：调度层从跑台收进 `src/nn/goal/dispatch.ts::GoalDispatcher`
+**接入（2026-12-12 同日）**：调度层从跑台收进 `src/ai/rule/dispatch.ts::GoalDispatcher`
 （`freezeMode` 缺省 near、`thawMode` 缺省 `'score'`；`thawMode:null` 可退回不切；
 `lastSig`/`skip`/`injects` **按模式各持一份**，与配对口径一致）。跑台
 `tools/sim/human-replay/freeze-gap.ts` 改为直接使用它（臂表 `ARM_MODES` 只做模式覆盖，`def` 显式
@@ -17502,7 +17502,7 @@ damage +0.5%）—— 因为 `evadeDir` 的触发面没扩大，只放宽了「�
 物理原因是敌车撞到边界后停下/转向（敌 AI 行为预测，不是弹道解）。此前「赌低命中率」的说法不准确，
 准确说法是「赌它撞墙」。
 
-**v6（撞墙即停的预测轨迹）同轮补测并否决**：新增 `src/nn/goal/predict.ts`
+**v6（撞墙即停的预测轨迹）同轮补测并否决**：新增 `src/ai/rule/predict.ts`
 （`predictEnemyPath` 敌车沿 dir 直线前进、撞 brick/steel/water/base 或越界即停；不预测撞墙后转向。
 `earliestHitAlongPath` 子弹逐拍推进 vs 预测轨迹矩形相交，水不挡弹）+ `pickStanceByPath`（原地 + 8 邻域，
 比最早真实命中拍，敌方炮口覆盖的格 −25 拍）。hunt1 **87.3%** / 181.2 拍 / osc 52 / timeout 63（基线 96.3% / 150.3 / 16 / 9）。
@@ -17686,7 +17686,7 @@ B 标签层补 DEFEND 标签（Stage 2 目标头输出副槽）。**待用户拍
 
 ### 补充（13:13 用户裁定「使用 DEFEND 打标签的逻辑」，13:20 实测后回退）
 
-按裁定新建 `src/nn/goal/defend-threat.ts`，与 `export-goal-labels-v2.ts` 的 DEFEND 判据同构
+按裁定新建 `src/ai/rule/defend-threat.ts`，与 `export-goal-labels-v2.ts` 的 DEFEND 判据同构
 （可直射基地/活环墙格 + `not_aligned && d<=6` 兜底），替换 `stanceBaseThreat` 的 `laneAhead`。
 实测：① `tmp/chk-g125-label.ts` 逐拍验证 1084 在 **430 拍里命中标签 DEFEND 判据 0 拍**
 （t=180/240 aligned 但不在可直射位；t=300+ not_aligned 但距基地 >6，失守时还在 11 格外）；
@@ -17854,7 +17854,7 @@ hunt1 1129 段 95.0%→94.9%、基地被拆 7→7、damage/kills 不变（边际
 **触发（用户裁定）**：「不进 NN 训练，目标识别仍然使用纯规则表达」——做一个按地图态势自动产出
 目标的模块，先支撑危险段 9 段与人类目标对齐。
 
-**交付**：`src/nn/goal/auto-goal.ts::inferGoals(world)`（纯函数、零 RNG、只读 World、目标数 ≤2）·
+**交付**：`src/ai/rule/auto-goal.ts::inferGoals(world)`（纯函数、零 RNG、只读 World、目标数 ≤2）·
 `tools/sim/human-replay/auto-goal-base.ts`（9/174 段地板 + 与人类标签的类型/位置对齐）·
 `tests/nn/auto-goal.test.ts`（空场 / 裸奔车道 → [DEFEND,HUNT] / 选离基地最近 / 不改世界）·
 `cellShootsBase` 从 controller 抽到 `base-threat.ts`（执行器与目标层共用同一几何）。
@@ -18018,7 +18018,7 @@ SHOOT 目标对齐仅 7.2%（自动目标=最逼近基地，人类=最近敌 93%
 
 ## §2026-12-12-auto-goal-fullgame — 整局面板（人类开局 185 局）：45.4%→65.9% 胜利；`nearBaseDist=16` / `ringDanger=2` / `defendLos` 缺省开
 
-**触发（用户任务）**：扩展/优化 `src/nn/goal/auto-goal.ts`——从游戏开局就设目标、随态势及时切换、
+**触发（用户任务）**：扩展/优化 `src/ai/rule/auto-goal.ts`——从游戏开局就设目标、随态势及时切换、
 驱动规则执行器尽量多赢；起点 = 人类录像的开局世界，比较规则目标与人类目标的后续表现。
 
 **交付**
@@ -18066,3 +18066,106 @@ SHOOT 目标对齐仅 7.2%（自动目标=最逼近基地，人类=最近敌 93%
 
 **裁决**：三项缺省改动交付；`opening`/`stick`/`closeBaseSlack`/`shoot`/`defendLos:false` 保留为对照臂。
 人类同世界 175/185 能赢、规则臂 122 ⇒ 剩余缺口在目标层（多威胁同时压家的排序）与执行层（回防速度）。
+
+## §2026-12-12-auto-goal-multithreat — 多辆敌车同时压家：多槽 / 架炮优先 / 守位覆盖三变体全负，缺省保持单目标
+
+**触发（用户）**：上一节的下一步——「多辆敌车同时压家」的目标排序。
+
+**实现（全部缺省关，A/B 臂）**
+· `multiHunt` / `multiHuntBand`：按威胁分追加 HUNT 槽，主目标死后执行器直接接下一辆（不等 12 拍注入）；
+  band 同时是触发门（带内 ≥2 辆才追加）与过滤门（只收 `dBase ≤ band` 的车）。
+· `baseShooterFirst`：任何现在能直射基地（`cellShootsBase`）的车当主目标，不管评分。
+· `defendCover`：守位在基地带里按「能打到的压家车数量」优先（平局取离玩家近、再取离基地近）。
+· tests +1（multiHunt 顺序与带门），35 条绿。
+
+**读数（x185，基线 122 胜 / 45 拆 / 11 阵亡 / 7 超时）**
+
+| 臂 | 胜利 | 基地被拆 | 阵亡 | 超时 |
+|---|---:|---:|---:|---:|
+| `multiHunt=1` | 104 | 57 | 18 | 6 |
+| `multiHunt=2` | 115 | 52 | 15 | 3 |
+| `multiHunt=2` + band16 | 120 | 51 | **6** | 8 |
+| `multiHunt=2` + band12 | 111 | 49 | 17 | 8 |
+| `multiHunt=3` + band16 | 118 | 51 | 7 | 9 |
+| `baseShooterFirst` | 120 | 47 | 11 | 7 |
+| `defendCover` | 109 | 58 | 13 | 5 |
+| `baseShooterFirst` + `defendCover` | 108 | 60 | 12 | 5 |
+| `defendCover` + `multiHunt=2` band16 | 95 | 71 | 12 | 7 |
+
+**裁决**：全负，缺省关。现有 `threatScore` 已经把「离基地近 / 裸奔 / 能直射 / 贴身」排好；再改排序或加槽
+会打断执行器路径（提前换人 = `setGoals` 清路径）。`multiHunt=3` 超时 9（基线 7）、首杀不变 ⇒ 槽多了只是多换人；
+`defendCover` 把玩家钉在基地带，反而少杀（击杀 p50 仍 20，但拆家 58）。
+
+**下一步**：不再调排序，先修执行层的回防速度——拆家局现场玩家 `dBase` p50 8、8 格内活敌 p50 1。
+
+## §2026-12-12-auto-goal-death-analysis — 阵亡局对比：我们离最近敌 4 格、58% 被炮口指着；四个修法全负
+
+**触发（用户）**：用阵亡局的 world 对比人类与「目标 + 执行」，找出上层目标与底层执行的缺陷（人类基本不阵亡）。
+
+**工具**：`tools/sim/human-replay/auto-goal-death-cmp.ts`（读整局面板 rows 里的 dead 局；人类臂与规则臂逐拍双跑，
+阵亡拍冻结上一拍上下文；输出 `deaths.ndjson` + `death-cmp.md`，人类同拍对照）。
+
+**命中重数（面板口径，`playerDeaths` / `humanDeaths` 新列）**：185 局里我方阵亡 **238 次（142 局）**，人类臂 **56 次（50 局）**；
+命尽局 11（每局 3–4 次阵亡，共 34 次），同 11 局人类臂只阵亡 5 次且 11 局全胜（185 局里人类从未命尽）。
+早期记的「19 次阵亡」来自分析臂重跑——它只复现了 11 局里的 6 局（任务缺字段），已作废。
+
+**读数（11 个命尽局的阵亡现场）**
+- 目标分布：HUNT 14 · DEFEND 1 · PICKUP 2 · HOLD 2（样本为 19 次现场，跨 6 个可复现局）。
+- 最近敌距 p50：我们 **4 格**，人类同拍 **10 格**；6 格内活敌 p50：**1 vs 0**。
+- 被敌车炮口指着：**57.9% vs 5.3%**；致命弹 ETA p50 = **1 拍**（≤6 拍 78.9%）；杀手 ≤6 格 47.4%。
+- 阵亡拍在开火：36.8% vs 人类 57.9%；人类同拍在移动 63.2%。
+
+**缺陷**
+1. 上层：HUNT 只给「敌车格」，没有交战距离/掩体概念；执行器近距站桩（≤5 格）把玩家送进炮口。
+2. 上层：目标槽弹空后不重注入（签名不变）⇒ HOLD；2 次死在 HOLD，敌车从 d8–d10 走过来。
+3. 下层：致命弹 1 拍才到，反应式闪避来不及；58% 的死亡身上有炮口指着（进线发生在前一拍）。
+
+**修法实测（全部负，不进缺省）**：槽位弹空重注入 120 胜 / 12 阵亡 / 6 超时（基线 122 / 11 / 7）；
+`stanceMax` 6 / 8 / 10 = 116 / 106 / 106；`--dodge` 112 / 14 阵亡。
+⇒ 简单加距离、加闪避、勤注入都亏击杀；下一步试「HUNT 的交战位」——目标层给一个能打到威胁、
+且不在它炮口线上的邻域格（不是敌车格），并先修「弹空重注入」的窄版本（只对实体 HUNT 生效）。
+
+## §2026-12-12-rule-ai-naming — 命名「Rule AI」并收拢到 `src/ai/rule/`
+
+**触发（用户）**：给「规则目标 + 执行器」起正式名 **Rule AI**，与 God AI 并列；先修订目录结构与文档措辞。
+
+**命名**：Rule AI = 上层规则目标层（`auto-goal.ts`）+ 下层执行器（`controller.ts`）。文档/提交/面板标题统一写
+「Rule AI」；不再用「规则目标+执行」「纯规则目标」「规则臂」。人类臂直接写「人类」。
+
+**目录**：`src/nn/goal/*`（19 个文件）、`src/nn/goal-controller.ts`、`src/nn/goal-set.ts`、`src/nn/dodge-l0.ts` 整体迁到 **`src/ai/rule/`**（21 文件），与 `src/ai/god/`
+（God AI）并列；不留兼容层（`src/nn/goal-controller.ts` 删除，调用方改 import `src/ai/rule`）。`src/nn/` 只剩
+策略网络与训练侧（obs / 动作空间 / 掩码 / goal 语料导出）。`tests/nn/goal-*.test.ts` 名字保留（测的是执行器契约）。
+
+**为什么不留 shim**：shim 会让两套入口长期并存，下一次「该 import 哪个」重新变成口口相传的隐性知识；33 个调用方
+一次性改写由 typecheck 兜底，比留兼容层便宜。
+
+**文档**：新增 `docs/rule-ai.md`（名称、两层数据流、文件职责表、运行方式、命名规则）；AGENTS §3 仓库地图加一行；
+旧文档里的 `src/nn/goal` 路径全部改到新位置。
+
+**连带**：`src/ai/` 不许 import `src/nn/`（`tests/nn-import-boundary.test.ts`）⇒ `goal-set.ts` / `dodge-l0.ts` 一并搬入；三个源码哨兵测试的路径常量与白名单正则（`../perception`）同步更新，语义不变。
+
+**验证**：typecheck 绿；`bun run check` 3042 过（1 个环境性 node-upgrade 失败，与本改动无关）；`bun run build` 绿；
+整局面板读数与迁移前逐项相同（122 胜 / 45 拆 / 11 命尽 / 7 超时），说明纯路径搬迁未改行为。
+
+## §2026-12-12-rule-ai-split-auto-goal — `auto-goal.ts` 1083 行拆成 7 个模块（纯搬迁）
+
+**触发（用户）**：拆分 `auto-goal.ts`，把具体模块拆到独立文件。
+
+**结构**（都在 `src/ai/rule/`，`inferGoals` 仍是唯一入口，路径不变）：
+
+| 文件 | 职责 |
+|---|---|
+| `auto-goal.ts`（1083 → 418 行） | 选项契约 + `inferGoals` 编排 + 重导出 `mergeBaseThreat`/`baseThreatTank` |
+| `goal-threat-score.ts` | `threatScore`（离基地近 / 裸奔 / 能直射 / 贴身 / 残血） |
+| `goal-defend.ts` | `defendCellLos` / `defendCoverCell` / `defendCell` |
+| `goal-pickup.ts` | `nearestPickup` + `PICKUP_FIRST_TYPES` |
+| `goal-shoot.ts` | `shootTickAt`/`shootValue`/`duelAdvantage`/`pickShootTarget`/`pickSnipeSpot`/`duelBlocked`/`anyInLine` |
+| `goal-opening.ts` | `pickOpeningCell` |
+| `goal-base-alert.ts` | `baseThreatTank` + `mergeBaseThreat` |
+| `goal-geom.ts` | `dBaseOf` / `northLaneClear` / `cellCanHit` / `SHOOT_DIRS` |
+
+**约束**：外部 import 路径不变（`inferGoals`、`mergeBaseThreat` 仍从 `auto-goal` 取）；几何只有一份
+（`dBaseOf`/`cellCanHit` 在 `goal-geom.ts`，`cellShootsBase` 仍只来自 `base-threat.ts`，拆出来的文件不许各自实现）。
+
+**验证**：typecheck / oxlint / build 绿；`tests/nn/auto-goal.test.ts` 35 条绿；`bun run check` 3042 过（1 个环境性
+node-upgrade 失败）；整局面板 122 胜 / 45 拆 / 命尽 11 / 超时 7，与拆分前逐项相同（纯搬迁，零行为变化）。

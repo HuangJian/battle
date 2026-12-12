@@ -1,0 +1,30 @@
+/**
+ * goal-threat-score.ts — 主威胁打分（从 `auto-goal.ts` 拆出，2026-12-12）。
+ *
+ * v8：**离基地距离**为主（人类口径：先打压过来的车），叠三个强信号：
+ * `lane='base'`（裸奔）/ 当前直射基地 / 已进入 8 格；贴身（≤3 格）的车再降一档。
+ * 分越小越优先。纯函数、只读。
+ */
+import type { World } from '../../game/World'
+import type { Tank } from '../../types'
+import { cellShootsBase } from './base-threat'
+import { dBaseOf } from './goal-geom'
+import { centerCell } from './grid'
+import { laneAhead } from './seal'
+
+export function threatScore(world: World, t: Tank, player: Tank | null): number {
+  const c = centerCell(t)
+  const dBase = dBaseOf(t)
+  let score = dBase
+  const lane = laneAhead(world, t)
+  if (lane === 'base') score -= 8
+  else if (lane === 'ring') score -= 3
+  if (cellShootsBase(world, c.col, c.row)) score -= 6
+  if (dBase <= 8) score -= 6
+  if (player) {
+    const pc = centerCell(player)
+    if (Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row) <= 3) score -= 6
+  }
+  if (t.hp <= 150) score -= 2
+  return score
+}

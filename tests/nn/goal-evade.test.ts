@@ -18,10 +18,10 @@ import { World } from '../../src/game/World'
 import { clearArena, seedWorld } from '../helpers'
 import { CELL, GRID } from '../../src/constants'
 import type { StageData } from '../../src/types'
-import { evadeDir } from '../../src/nn/goal/threat'
+import { evadeDir } from '../../src/ai/rule/threat'
 import { canStep } from '../../src/ai/perception'
 import { placeEnemy } from '../helpers'
-import { readyMuzzleDir } from '../../src/nn/goal/threat'
+import { readyMuzzleDir } from '../../src/ai/rule/threat'
 
 function arena(): StageData {
   const tiles: string[] = []

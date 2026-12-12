@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'bun:test'
 import { CELL, GRID } from '../../src/constants'
 import { World } from '../../src/game/World'
-import { GoalController } from '../../src/nn/goal-controller'
+import { GoalController } from '../../src/ai/rule'
 import type { StageData } from '../../src/types'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 

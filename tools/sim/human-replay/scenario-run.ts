@@ -13,9 +13,9 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join, relative } from 'node:path'
 import { CELL } from '../../../src/constants'
 import { Simulation } from '../../../src/game/Simulation'
-import { GoalController, GOAL_SHOOT, type GoalTokenLike } from '../../../src/nn/goal-controller'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/nn/goal/threat'
+import { GoalController, GOAL_SHOOT, type GoalTokenLike } from '../../../src/ai/rule'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/ai/rule/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/ai/rule/threat'
 import {
   cell25Of,
   classifyShot,

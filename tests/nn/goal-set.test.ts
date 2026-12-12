@@ -8,7 +8,7 @@ import {
   packMatchKey,
   unpackMatchKey,
   type GoalToken,
-} from '../../src/nn/goal-set'
+} from '../../src/ai/rule/goal-set'
 
 function token(partial: Partial<GoalToken>): GoalToken {
   return {

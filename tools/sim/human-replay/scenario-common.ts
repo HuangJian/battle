@@ -17,13 +17,7 @@ import { DEFAULT_RULES, RULES } from '../../../src/config/rules'
 import { restoreWorld } from '../../../src/snapshot/WorldSerializer'
 import type { WorldSnapshot } from '../../../src/snapshot/types'
 import type { Tank } from '../../../src/types'
-import {
-  GOAL_CARVE,
-  GOAL_HUNT,
-  GOAL_NAVIGATE,
-  GOAL_PICKUP,
-  GOAL_SHOOT,
-} from '../../../src/nn/goal-controller'
+import { GOAL_CARVE, GOAL_HUNT, GOAL_NAVIGATE, GOAL_PICKUP, GOAL_SHOOT } from '../../../src/ai/rule'
 
 export const SCENARIO_VERSION = 1
 

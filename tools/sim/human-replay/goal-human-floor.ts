@@ -34,7 +34,7 @@ import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
 import { restoreWorld } from '../../../src/snapshot/WorldSerializer'
 import type { Replay } from '../../../src/replay/types'
-import { canonicalRank, type GoalType } from '../../../src/nn/goal-set'
+import { canonicalRank, type GoalType } from '../../../src/ai/rule/goal-set'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
@@ -42,7 +42,7 @@ import {
   GOAL_SHOOT,
   GoalController,
   type GoalTokenLike,
-} from '../../../src/nn/goal-controller'
+} from '../../../src/ai/rule'
 import {
   buildGoalsFromLabels,
   goalSignature,

@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { POWERUP_DURATION_MS } from '../../src/constants'
-import { GoalController, GoalDispatcher } from '../../src/nn/goal'
+import { GoalController, GoalDispatcher } from '../../src/ai/rule'
 import type { World } from '../../src/game/World'
 import { clearArena, makeEmptyStage, placeEnemy, seedWorld } from '../helpers'
 

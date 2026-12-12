@@ -1,5 +1,5 @@
 /**
- * auto-goal-base.ts — **纯规则目标识别**（`src/nn/goal/auto-goal.ts`）的地板面板。
+ * auto-goal-base.ts — **纯规则目标识别**（`src/ai/rule/auto-goal.ts`）的地板面板。
  *
  * 与 `human-goal-base.ts` 的区别：目标不再来自人类标签，而是每 12 拍由 `inferGoals(world)`
  * 从**执行器自己的世界**算出来（主 HUNT = 最逼近基地的车 + 可选 DEFEND 守位）。
@@ -16,12 +16,12 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import { join, relative } from 'node:path'
 import { BASE_POS, GRID } from '../../../src/constants'
 import { Simulation } from '../../../src/game/Simulation'
-import { GoalController } from '../../../src/nn/goal-controller'
-import { inferGoals, mergeBaseThreat } from '../../../src/nn/goal/auto-goal'
-import { centerCell } from '../../../src/nn/goal/grid'
-import { GOAL_HUNT, type GoalTokenLike } from '../../../src/nn/goal/types'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/nn/goal/threat'
+import { GoalController } from '../../../src/ai/rule'
+import { inferGoals, mergeBaseThreat } from '../../../src/ai/rule/auto-goal'
+import { centerCell } from '../../../src/ai/rule/grid'
+import { GOAL_HUNT, type GoalTokenLike } from '../../../src/ai/rule/types'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/ai/rule/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/ai/rule/threat'
 import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
 import type { Replay } from '../../../src/replay/types'

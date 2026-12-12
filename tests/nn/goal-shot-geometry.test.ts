@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'bun:test'
 import { CELL, GRID } from '../../src/constants'
 import { World } from '../../src/game/World'
-import { interceptTickAt } from '../../src/nn/goal/aim'
+import { interceptTickAt } from '../../src/ai/rule/aim'
 import type { StageData } from '../../src/types'
 import { clearArena, placeEnemy, seedWorld } from '../helpers'
 
