@@ -26,6 +26,10 @@
  *   bun tools/sim/eval-course-ckpt.ts --course p1-onset --no-dist --weights a.json  # 纯本机（Python 本机槽）
  *   bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/ladder-c06.jsonc \
  *       --weights a.json --policy nn-goal --goal-source god   # 本机 worker（无分布式）
+ *   bun tools/sim/eval-course-ckpt.ts --course classic35 --policy rule --games 2100 \
+ *       --jobs 8 --out tmp/rule-x60.jsonl                      # Rule AI：本机常驻池
+ *   bun tools/sim/eval-course-ckpt.ts --course classic35 --policy god --local-pool \
+ *       --games 2100 --jobs 8 --out tmp/god-x60.jsonl          # God AI：同一池口径对照
  *
  * Output: one JSON row per game (JSONL) to --out; human summary to stderr.
  * 运行目录（spec / Python 账本 eval_log.jsonl / 本机局 workdir）= `<out>.run/`。
@@ -33,13 +37,13 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
 import { dirname, resolve } from 'path'
 import { spawnSync } from 'node:child_process'
-import { splitRoundRobin, defaultWorkerCount } from '../lib/worker-pool'
+import { splitRoundRobin, defaultWorkerCount, WorkerPool } from '../lib/worker-pool'
 import { flag } from '../lib/cli'
 import { consumesTargetMode, courseIntentTarget, evalSpecFingerprint } from './eval-spec'
 import { computeCodeHash } from '../../sampler/codehash-files'
 import { requestNodeUpgrades, resolveUpgradeBranch, upgradeLogLines } from '../lib/node-upgrade'
 import { configLocalSlots, pickDistLocal, type LocalSlotsFromConfig } from '../lib/dist-node-gate'
-import type { EvalCourseRow, EvalCourseWorkerPayload } from './eval-course-ckpt-worker'
+import type { EvalCourseRow, EvalCourseWorkerPayload, EvalJob } from './eval-course-ckpt-worker'
 import type { OptionTelemetry } from '../../src/nn/hier-option-executor'
 
 const REPO_ROOT_WORKER = new URL('./eval-course-ckpt-worker.ts', import.meta.url).href
@@ -68,10 +72,13 @@ export const EVAL_POLICIES = [
   // E1 天花板探针（2026-12-03 接回统一入口；原先只能走已删的 m1-eval）：
   // oracle 选意图 + 白名单委派，`--oracle-no-filter` 是同路径的「不委派」诊断臂。
   'intent-oracle',
+  // Rule AI（2026-12-12）：规则目标层 + 执行器，整局面板同口径。与 nn-goal 一样是
+  // TS 独有路径（未进 agent 协议），且**固定走本机常驻 bun worker 池**（见 main 的分支）。
+  'rule',
 ] as const
 export type EvalPolicy = (typeof EVAL_POLICIES)[number]
-/** 无需权重文件的 policy（God 规则教师 / goal+God 导航的基线臂）。 */
-export const NO_WEIGHT_POLICIES: ReadonlySet<string> = new Set(['god'])
+/** 无需权重文件的 policy（God 规则教师 / Rule AI / goal+God 导航的基线臂）。 */
+export const NO_WEIGHT_POLICIES: ReadonlySet<string> = new Set(['god', 'rule'])
 
 interface CourseJson {
   stages?: Array<Record<string, unknown> & { name?: string }>
@@ -847,6 +854,94 @@ async function runLocalWorkerChunks(
   return settled.flatMap((r) => r.results).sort((a, b) => a.id - b.id)
 }
 
+// ---------------- rule / --local-pool：本机常驻 bun worker 池（无分布式） ----------------
+
+/** 常驻池分片任务：payload + 分片 id（worker 原样回带，池按它重排）。 */
+interface PoolChunk extends EvalCourseWorkerPayload {
+  id: number
+}
+
+interface PoolChunkResult {
+  id: number
+  results: EvalCourseRow[]
+  error?: string
+}
+
+interface PoolEnv {
+  difficulty: string
+  maxTicks: number
+  lives: number
+  level: number
+}
+
+/**
+ * 本机**常驻** worker 池跑批（用户 2026-12-12：「8 并发，bun 进程池避免冷启动」）。
+ *
+ * 与 nn-goal 的 `runLocalWorkerChunks`（每片一个短命 worker）的区别只在进程生命周期：
+ * Rule AI / God AI 的模块图不小，2100 局规模下逐局冷启动的占比被放大。这里 N 个 worker
+ * 建一次、分片逐个领取（分片数 = workers × 4，让小片先跑完的 worker 立刻领下一片），
+ * 结果按分片 id 经 `WorkerPool` 重排回 batch 顺序。
+ *
+ * game→(stage,seed) 映射与 Python `_stage_plan` / `runLocalWorkerChunks` 逐字相同：
+ * `stageLocal = g % n`，`seed = seed0 + g // n`。
+ */
+async function runLocalPoolChunks(
+  weights: Array<{ path: string; label: string }>,
+  games: number,
+  seed0: number,
+  stages: Array<{ name: string; json: string }>,
+  env: PoolEnv,
+  policy: string,
+  workers: number,
+): Promise<EvalCourseRow[]> {
+  const jobs: EvalJob[] = []
+  for (let g = 0; g < games; g++) {
+    jobs.push({
+      id: g,
+      stageLocal: g % stages.length,
+      seed: seed0 + Math.floor(g / stages.length),
+    })
+  }
+  const out: EvalCourseRow[] = []
+  for (let wi = 0; wi < weights.length; wi++) {
+    // 分片数 > worker 数：先跑完的 worker 立刻领下一片，避免最后一片拖尾。
+    const sliceCount = Math.min(jobs.length, Math.max(workers, workers * 4))
+    const slices = splitRoundRobin(jobs, sliceCount)
+    const tasks: PoolChunk[] = []
+    slices.forEach((slice, i) => {
+      if (slice.length === 0) return
+      tasks.push({
+        id: i,
+        weightsPath: weights[wi]!.path,
+        label: weights[wi]!.label,
+        policy,
+        difficulty: env.difficulty,
+        maxTicks: env.maxTicks,
+        lives: env.lives,
+        level: env.level,
+        stages,
+        jobs: slice,
+      })
+    })
+    const pool = new WorkerPool<PoolChunk, PoolChunkResult>(
+      REPO_ROOT_WORKER,
+      workers,
+      'eval-course-worker',
+    )
+    let settled: PoolChunkResult[]
+    try {
+      settled = await pool.runBatch(tasks)
+    } finally {
+      pool.terminate()
+    }
+    for (const r of settled) {
+      if (r.error) throw new Error(r.error)
+      out.push(...r.results)
+    }
+  }
+  return out.sort((a, b) => a.id - b.id)
+}
+
 async function main(): Promise<void> {
   const courseArg = arg('course')
   if (!courseArg) {
@@ -945,7 +1040,7 @@ async function main(): Promise<void> {
     process.exit(2)
   }
   const weights = NO_WEIGHT_POLICIES.has(policy)
-    ? [{ path: '', label: 'god' }]
+    ? [{ path: '', label: policy }]
     : weightPaths.map(parseWeightSpec)
   const games = parseRangeInt(arg('games'), 100)
   const seed0 = parseRangeInt(arg('seed0'), 0)
@@ -1035,7 +1130,41 @@ async function main(): Promise<void> {
   /** 仅作 A/B 归因臂：`--opening-all` 让"已连通"的关也接管（缺省条件接管）。 */
   const iterId = arg('iter-id') ?? `evalcourse-${Date.now()}`
   const windowSec = parseRangeInt(arg('window-sec'), 86400)
+  // 本机常驻池并发（--jobs，缺省 = 物理核 − 1；用户要求 8 并发时显式传 `--jobs 8`）。
+  const poolJobs = Math.max(1, parseRangeInt(arg('jobs'), defaultWorkerCount()))
   const t0 = Date.now()
+
+  // ---- rule：本机常驻 bun worker 池（Rule AI 未进 agent 协议；固定本机）----
+  // `--local-pool` 让 god 也走同一条池（与 rule 同进程口径做 A/B，避免 Python 逐局冷启动）。
+  if (policy === 'rule' || (policy === 'god' && flag('local-pool'))) {
+    const stagePayloads = stages.map((s) => ({ name: s.name ?? 'custom', json: JSON.stringify(s) }))
+    process.stderr.write(
+      `[eval-course-ckpt] course=${coursePath} stages=${stages.length} games/weights=${games} ` +
+        `policy=${policy} weights=${weights.length} local-pool jobs=${poolJobs} iterId=${iterId}\n`,
+    )
+    const rows = await runLocalPoolChunks(
+      weights,
+      games,
+      seed0,
+      stagePayloads,
+      {
+        difficulty: env.difficulty,
+        maxTicks: env.maxTicks,
+        lives: env.lives,
+        level: env.level,
+      },
+      policy,
+      poolJobs,
+    )
+    if (outPath) {
+      mkdirSync(dirname(outPath), { recursive: true })
+      writeFileSync(outPath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    } else {
+      for (const r of rows) console.log(JSON.stringify(r))
+    }
+    summarize(rows, outPath, t0, false)
+    return
+  }
 
   // ---- nn-goal：本机 worker 路径（GOAL_* 未进 agent 协议，无法经 Python 引擎分发）----
   if (policy === 'nn-goal') {
@@ -1150,7 +1279,7 @@ async function main(): Promise<void> {
   }
   const rows = readRows(spec.out)
   summarize(rows, outPath ?? spec.out, t0, Boolean(spec.distCfgPath))
-  const expected = games * (policy === 'god' ? 1 : weights.length)
+  const expected = games * (NO_WEIGHT_POLICIES.has(policy) ? 1 : weights.length)
   if (rows.length !== expected) {
     console.error(
       `[eval-course-ckpt] incomplete rows ${rows.length}/${expected}（节点忙/不可达时属预期）— exit 1`,

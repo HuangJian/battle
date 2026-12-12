@@ -32,6 +32,9 @@
  *       --stage 7 --seed 860001 --difficulty hard --max-ticks 12000 \
  *       --wver <sha> [--node-label self] --out <gameDir>
  *       [--replay <dir>]   # 可选：整局输入录制成 <dir>/<canonical>.replay（评估语义零变化）
+ *
+ * Policy（--policy）：nn / nn-goal / god / goal[-god] / intent-exec / hier-option[-residual]
+ *   / option-low / intent-oracle / **rule**（Rule AI 目标层 + 执行器，无权重，面板同口径）。
  */
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
@@ -87,6 +90,11 @@ import {
 import { featuresEngine } from '../../src/nn/conv/conv'
 import { GoalExecutor } from '../../src/nn/goal-executor'
 import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
+import { GoalController } from '../../src/ai/rule/controller'
+import { inferGoals } from '../../src/ai/rule/auto-goal'
+import type { GoalTokenLike } from '../../src/ai/rule/types'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/ai/rule/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/ai/rule/threat'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
 import { IntentOracleProbe } from '../../src/nn/intent-oracle-probe'
@@ -537,6 +545,108 @@ export function isStopTick(ai: InputLike): boolean {
  */
 export function isFireTick(ai: InputLike): boolean {
   return ai.isFiring()
+}
+
+// ============================================================
+// Rule AI（--policy rule）：整局目标层 + 执行器
+// ============================================================
+
+/**
+ * Rule AI 目标重算周期（拍）。与整局面板 `auto-goal-game.ts` 的缺省 `--every 12` 同口径。
+ */
+export const RULE_EVERY = 12
+
+/**
+ * 面板缺省的 Rule AI 执行器配置（`tools/sim/human-replay/auto-goal-game-run.ts::makeCtl`
+ * 的交付版默认值，非 A/B 臂）。改这里前先对照该文件——两处漂移会让「面板读数」与
+ * 「eval 读数」不可比。
+ *
+ * 说明：`baseFallback` / `iceCommit` 是执行器的基地兜底/冰期编排开关，缺省开；
+ * `dodge` / `shootIdleClose` / `stanceMax` 缺省关（A/B 实测负）。
+ */
+export function buildRuleController(world: World): GoalController {
+  return new GoalController(world, {
+    replanEvery: 30,
+    stallAbandonTicks: 0,
+    dodge: false,
+    shootMinScore: BLIND_MIN_PROB,
+    shootIdleClose: 0,
+    leadMinProb: LEAD_MIN_PROB,
+    crossWait: true,
+    turnFire: true,
+    turnFireRelease: false,
+    threatAvoid: true,
+    threatLanePenalty: THREAT_LANE_PENALTY,
+    threatLaneCells: THREAT_LANE_MAX_CELLS,
+    threatHold: false,
+    threatStep: true,
+    stopFire: false,
+    holdFire: true,
+    turnDefer: true,
+    holdFireSafe: false,
+    holdFireSlackExit: false,
+    holdFireOpen: false,
+    fireStep: true,
+    fireStepToward: true,
+    laneStep: false,
+    laneWait: false,
+    coverStop: false,
+    laneTiming: false,
+    routeClear: false,
+    fireRoute: true,
+    coverRoute: false,
+    slackCombat: true,
+    breachFire: false,
+    huntLoose: false,
+    baseFlatFace: 0,
+    stanceHold: 0,
+    stanceHoldRange: 0,
+    huntAnyTarget: true,
+    threatStepHunt: false,
+    muzzleGate: false,
+    muzzleGateTicks: 12,
+    huntRelaxMatch: true,
+    huntSafeStance: false,
+    turnFireHunt: false,
+    huntEscort: false,
+    blockAim: false,
+    faceWaitBreak: false,
+    opfireHunt: false,
+    huntNearStance: true,
+    huntStanceMax: 0,
+    huntSoloTune: true,
+    huntEvade: true,
+    huntBaseFallback: true,
+    huntIceCommit: true,
+  })
+}
+
+/**
+ * 面板缺省的目标层参数（`auto-goal-game.ts` 的 parseArgs 缺省 = 当前交付版）：
+ * 顺路拾取开（8/6/16/6）、SHOOT 关、开局哨位关、守位 LOS 开、`nearBaseDist` 16、
+ * `closeBonus` 6、`defendDist` 8、`ringDanger` 2、`stick` 0。
+ */
+export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
+  return {
+    pickupRadius: 8,
+    pickupFirstRadius: 6,
+    pickupWide: 16,
+    pickupDetour: 6,
+    shoot: false,
+    defendLos: true,
+    nearBaseDist: 16,
+    closeRadius: 5,
+    closeBonus: 6,
+    defendDist: 8,
+    ringDanger: 2,
+    stick: 0,
+    opening: false,
+  }
+}
+
+/** 目标集签名（类型 + 目标 id/格 + priority）——用于「签名不变不重注入」。 */
+function ruleGoalSignature(goals: readonly GoalTokenLike[]): string {
+  return goals.map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`).join('|')
 }
 
 /** 掩码 argmax：并列取最小索引（确定性）；全掩码时与 sampleCat 同退化为末位。 */
@@ -1538,6 +1648,8 @@ export function runEvalOne(
   // RNG 派生与 simulation-runner.runSimulation 逐字节一致（seed ^ 0x9e3779b9），
   // 远程局与本地局结果可对账。
   const isGod = policy === 'god'
+  // Rule AI（2026-12-12）：目标层 inferGoals + 执行器 GoalController，整局面板同口径。
+  const isRule = policy === 'rule'
   // goal 层测试（goal-nn-action 1a）：frozen StudentNet + 外部目标硬掩码。
   const isGoalMasked = policy === 'nn-goal'
   const model =
@@ -1558,6 +1670,8 @@ export function runEvalOne(
     | GodAIInput
     | IntentOracleProbe
     | null = null
+  /** Rule AI 执行器（仅 policy='rule' 非 null）；目标层注入在循环里按 RULE_EVERY 拍做。 */
+  let ruleCtl: GoalController | null = null
   // 承诺粒度覆盖：0/缺省 ⇒ undefined ⇒ 执行器默认（30），旧调用逐字节不变。
   const replanEvery = replanTicks > 0 ? replanTicks : undefined
   // God 参数覆盖（只装非默认项；空对象 ⇒ 不传 godParams ⇒ 旧路径逐字节不变）。
@@ -1664,6 +1778,8 @@ export function runEvalOne(
       noFilter: oracleNoFilter,
       fixedIntent: oracleFixedIntent ? (oracleFixedIntent as IntentId) : undefined,
     })
+  } else if (isRule) {
+    ruleCtl = buildRuleController(world)
   }
   // goal 层测试：nn-goal 的转向器（外部目标源 = GOAL_SOURCE env，缺省 'god'）。
   // GOAL_BIAS > 0 ⇒ 1b-posthoc 软偏置（logits += β·align），否则 1a 硬掩码。
@@ -1686,7 +1802,7 @@ export function runEvalOne(
   // opening 接管态提前声明：ai 需要按运行期状态决定用谁的动作（wrapper 闭包读它们）。
   let openingCtrl: OpeningController | null = null
   let openingDone = false
-  const baseAi = (exec ?? scripted) as InputLike
+  const baseAi = (ruleCtl ?? exec ?? scripted) as InputLike
   // 方案 A 的「卡住」判据：玩家连续零位移拍数（上一拍结束时的值，wrapper 在 tick 前读）。
   // 名字避开已有的 `stuckStreak`（那个按「格」变化判，语义不同）。
   let openingStuckStreak = 0
@@ -1896,6 +2012,10 @@ export function runEvalOne(
   let prevCell = { col: -1, row: -1 }
 
   let t = 0
+  // Rule AI 目标注入状态（仅 policy='rule' 使用）：与整局面板同口径——每 RULE_EVERY 拍
+  // 重算 inferGoals，签名不变不重注入；基地兜底激活时也不注入（面板 `!ctl.baseFallbackActive`）。
+  let ruleLastDecision = -RULE_EVERY
+  let ruleLastSig = ''
   let outcome: SimOutcome = 'max_ticks'
   let lossDetail: 'base_destroyed' | 'lives_exhausted' | undefined
   // 新纪元死刑通道（plan §2 #9/P1-2 方案 a）：决策动作直方图 + 物理 idle 计数 + stop 段长。
@@ -2383,6 +2503,19 @@ export function runEvalOne(
             `[export-eval-game] OPENING HARD CONSTRAINT FAIL: ring=${openingReport.baseRingBreach} central=${openingReport.centralBreachCells}`,
           )
         }
+      }
+    }
+
+    // Rule AI：目标层按 RULE_EVERY 拍重算并注入执行器（面板 `auto-goal-game-run.ts`
+    // 的同口径：签名不变不重注入；`baseFallbackActive` 期间不抢方向盘）。只在
+    // sim.tick() **之前**做——inferGoals 读的是本拍决策时的世界。
+    if (ruleCtl !== null && t - ruleLastDecision >= RULE_EVERY) {
+      const goals = inferGoals(world, ruleGoalOptions())
+      const sig = ruleGoalSignature(goals)
+      if (goals.length > 0 && !ruleCtl.baseFallbackActive && (sig !== ruleLastSig || t === 0)) {
+        ruleCtl.setGoals(goals)
+        ruleLastDecision = t
+        ruleLastSig = sig
       }
     }
 
@@ -3528,6 +3661,8 @@ export function main(argv: string[]): void {
     // E1 天花板探针（2026-12-03 接回统一入口）：oracle 选意图 + 白名单委派执行，
     // 无 NN 权重。此前只能走已删除的 m1-eval ⇒ §P′-1 之后无法复测。
     'intent-oracle',
+    // Rule AI（2026-12-12）：规则目标层 + 执行器，整局面板同口径；无 NN 权重。
+    'rule',
   ] as const
   if (!(KNOWN_EVAL_POLICIES as readonly string[]).includes(policy)) {
     console.error(
