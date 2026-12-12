@@ -212,6 +212,12 @@ export function pickStanceByPath(
     extra?: { col: number; row: number } | null
     /** 外部锁定的预测轨迹（缺省自己算）。锁定是为了避免「我一动、敌人就转向」的自激抖动。 */
     path?: readonly PathPoint[]
+    /** 候选半径（缺省 1 = 9 邻域；2 = 25 邻域）。 */
+    radius?: number
+    /** 走到候选格后允许**等多少拍再开火**（缺省 0 = 只算落地即打）。 */
+    waitAtDest?: number
+    /** 额外把「敌人 `pathAt` 拍后的预测位置」周围 3×3 纳入候选（0 = 关）。 */
+    pathAt?: number
   },
 ): { cell: { col: number; row: number }; eta: number } | null {
   const speed = player.speed > 0 ? player.speed : 1
@@ -244,7 +250,10 @@ export function pickStanceByPath(
       // ⚠ 子弹从**炮口**出生（引擎 `tryFire`：中心 − BULLET/2 + dir·半格），不是坦克中心。
       // 用中心当起点会整整差 16px —— 远距命中会被系统性判成「差 1px 打不到」。
       const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir, playerBulletSize)
-      // 「原地」允许等到目标走进子弹的列再开火（人就是这么打的）；移动过去的格只算落地即打。
+      // 「原地」允许等到目标走进子弹的列再开火（人就是这么打的）；移动过去的格默认只算落地即打。
+      // `waitAtDest`（A/B）：允许在目的地等——「走到敌人前方等它进线」必须能表达，否则
+      // 只能选「现在能打」的格 ⇒ 永远在追尾巴（玩家 1px/拍 < 敌车 1.5px/拍）。
+      const wait = isHere ? maxWait : Math.max(0, opts?.waitAtDest ?? 0)
       const t = earliestHitAlongPath(
         world,
         m.x,
@@ -255,7 +264,7 @@ export function pickStanceByPath(
         enemy.w,
         enemy.h,
         playerBulletSize,
-        isHere ? maxWait : 0,
+        wait,
       )
       if (t >= 0 && (bestT < 0 || t < bestT)) bestT = t
     }
@@ -272,8 +281,16 @@ export function pickStanceByPath(
     }
   }
 
-  for (let dc = -1; dc <= 1; dc++) {
-    for (let dr = -1; dr <= 1; dr++) consider(pc.col + dc, pc.row + dr)
+  const radius = Math.max(1, Math.min(3, opts?.radius ?? 1))
+  for (let dc = -radius; dc <= radius; dc++) {
+    for (let dr = -radius; dr <= radius; dr++) consider(pc.col + dc, pc.row + dr)
+  }
+  if (opts?.pathAt && opts.pathAt < path.length) {
+    // 「敌人 20 拍后会在哪」周围 3×3：拦截点只取一个（贪心），避免把整条轨迹铺成候选。
+    const p = path[opts.pathAt]!
+    const c = Math.floor(p.x / CELL)
+    const r = Math.floor(p.y / CELL)
+    for (let dc = -1; dc <= 1; dc++) for (let dr = -1; dr <= 1; dr++) consider(c + dc, r + dr)
   }
   if (opts?.extra) consider(opts.extra.col, opts.extra.row)
   if (bestCol < 0) return null

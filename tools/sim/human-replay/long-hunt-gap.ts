@@ -708,6 +708,7 @@ for (let g = 0; g < raw.length; g++) {
               ? true
               : undefined,
           huntFireWorth: process.argv.includes('--fire-worth'),
+          muzzleAim: process.argv.includes('--muzzle-aim'),
           huntMultiCoverW: (() => {
             const i = process.argv.indexOf('--multi-cover-w')
             return i >= 0 ? Number(process.argv[i + 1]) : undefined

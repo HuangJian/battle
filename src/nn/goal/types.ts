@@ -345,11 +345,171 @@ export interface GoalControllerOptions {
   /** 每权重分的覆盖加分（缺省 `HUNT_MULTI_COVER_W`=12）。 */
   huntMultiCoverW?: number
   /**
+   * 基地前瞻威胁（A/B，缺省 false）：用**敌人预测前进轨迹**判断它会不会进入
+   * 「能直射基地格」的位置（`cellShootsBase`：沿 4 向扫到 `base`，砖/钢挡、水不挡），
+   * 命中则把站位目标换成它（只换站位，不改 `goals` / `trackedId`）。
+   *
+   * 与 `huntMultiCover` 的 `laneAhead ∈ {base,ring}` 区别：`laneAhead` 只看**当前朝向**，
+   * 敌人转身/横移时漏判；本判据看「按现在速度再走 N 拍会不会架到基地射界上」。
+   * 依据（2026-12-12 x185 终局 9 段基地被拆逐拍对照）：人类全部在敌人贴到基地前 3–6 格
+   * 用火线打死；exec 在 `g164` 追北边的 897 时，876 从 (5,21) 走到 (7,25) 一枪拆家。
+   */
+  huntBaseAhead?: boolean
+  /** 预测拍数（缺省 `HUNT_BASE_AHEAD_TICKS`=48）。 */
+  huntBaseAheadTicks?: number
+  /** 离基地的格距上限（缺省 `HUNT_BASE_THREAT_MAX_CELLS`=12）。 */
+  huntBaseAheadCells?: number
+  /**
+   * 基地前瞻威胁的**开火锁定**（A/B，缺省 false）：存在前瞻威胁时，`tryDirectFire`
+   * 只考虑它（不然还是按 face/tick 挑别的车）。依据同 `huntBaseAhead`。
+   */
+  huntBaseAheadLock?: boolean
+  /**
+   * 站位粘滞（A/B，缺省 false）：上一拍选定的站位**现在仍能打中同一目标**（从站位格中心
+   * 对四向求拦截解、目标离站位 ≤12 格）时，继续用它，不因敌人挪了一格就重选。
+   *
+   * 依据（2026-12-12 终局 9 段逐拍）：`g97` 玩家在 (10,22) 想下到 (5,24)，敌人沿 row 24
+   * 右移一格、站位跟着移一格 ⇒ `reanchor` 每拍清 `replanTimer`，A* 首步在 left/down 间切，
+   * 转向闸（13 拍）把车钉在环墙上 20+ 拍；人类在同一局面站住打或一次绕到位。
+   * 与 `huntStanceLock` 的区别：锁 24 拍不看可用性（实测 damage +10.9%）；这里每拍验证
+   * 「还能打」⇒ 不能打就立刻重选。
+   */
+  huntStanceStick?: boolean
+  /**
+   * 命中面 ETA 闸（A/B，缺省 false）：`tryDirectFire` 里「为更好的命中面走 1–3 格」的等待
+   * 必须不晚于**现在这一枪的命中拍**（`stanceDist × 每格拍数 ≤ bestTick + 4`）。
+   *
+   * 依据（2026-12-12 终局 8 段逐拍）：玩家 1px/拍，走 2 格 ≈ 32 拍，比一发 7 格外的子弹
+   * （26 拍）还慢；旧口径只看「站位在 3 格内且面更好」就原地不打，走过去的路上目标已换位。
+   * `g171` 因此 58 拍有解却没开一枪；`g125` 因此走进基地右侧死角被打死。
+   */
+  huntFaceEta?: boolean
+  /**
+   * HUNT 开火前的转向提交检查（A/B，缺省 false）：`player.dir !== bestDir` 且
+   * `turnWillCommit` 为 false 时，只请求转向、不开火。
+   *
+   * 依据（2026-12-12 g125 逐拍）：引擎在「本拍请求的转向被拒」时会回退朝向并取消开火
+   * （`SimulationCombat.applyTurnCooldown`），而 `tryDirectFire` 的 `forceMove(bestDir)`
+   * 绕过方向保持闸 ⇒ 23 拍里 9 拍 `firing=1` 却零子弹（g97 1 拍）。SHOOT 分支已有此检查。
+   */
+  huntTurnGate?: boolean
+  /**
+   * 贴脸无射界侧移（A/B，缺省 false）：连续 `noSolRun>=8` 且当前目标离基地 ≤8 格时，
+   * 在相邻格里找「挪过去任一方向能打到它」的格，先挪一格。
+   *
+   * 依据（2026-12-12 g97/g129/g138）：最近 3–4 格却有 80–95 拍四向全 -1（自家环墙/基地挡），
+   * 执行器在墙边反复贴墙/朝砖开火，不换一条火线。
+   */
+  huntNoLosStep?: boolean
+  /**
+   * 基地威胁兜底（**缺省开**；`false` 为 A/B 关断）：当前目标远离基地（或没有目标）、而有一辆车
+   * 已经贴到基地射界（`cellShootsBase` / `laneAhead ∈ {base,ring}` / ≤3 格 / 前瞻 12 拍内会进）
+   * 时，把它作为 HUNT 目标插到队首。
+   *
+   * 依据（2026-12-12 人类目标回放臂 g129/g138）：这两段在人类目标流下仍丢基地——g138 标签空档时
+   * `trk=-/st=-` 干等，565 从 (2,24) 走到 (4,24) 拆家；g129 标签一直咬 921（远离基地），855 在
+   * (5,24) 拆家。不是「贴脸无射界」，是**目标流没覆盖 exec 世界的基地威胁**。
+   * 启用条件（2026-12-12 调校，`tmp/ab/fb-*` 矩阵）：目标数 ≤2（稀疏目标集）· 环墙 ≤10 ·
+   * tracked 距基地 >14（只打断「远离基地」的任务）· 前瞻半径 12。3–4 目标快照集放宽实测
+   * 每版都新增基地被拆（g29/g177/g76/g89/g151/g24）⇒ 上限保持 2。
+   */
+  huntBaseFallback?: boolean
+  /** 兜底触发的敌车离基地格距上限（缺省 8）。 */
+  huntBaseFallbackDist?: number
+  /** 兜底只在目标数 ≤ 该值时生效（缺省 2：目标层主+副槽；快照式 3–4 目标不插队）。 */
+  huntBaseFallbackMaxGoals?: number
+  /**
+   * 3–4 目标快照集的**实验**上限（缺省 2 = 关闭放宽）：> `huntBaseFallbackMaxGoals` 时改走
+   * 严格判据（只救「已经能直射基地」或 ≤3 格的车，不做前瞻预测）。
+   * 实测（2026-12-12）：`wide=4` 的非严格/严格两版都新增基地被拆（g29/g177/g24 与
+   * g76/g89/g151），g129 反而救不了 ⇒ 缺省不放宽，保留作未来目标层的实验位。
+   */
+  huntBaseFallbackWideGoals?: number
+  /**
+   * 放宽到 3–4 目标时是否改用**严格判据**（缺省 true）：只救「已经能直射基地」或 ≤3 格的车。
+   * 只在 `huntBaseFallbackWideGoals > huntBaseFallbackMaxGoals` 时才有意义。
+   */
+  huntBaseFallbackStrict?: boolean
+  /**
+   * 兜底的环墙门：剩余环墙砖 ≤ 该值才插队（缺省 **6**）。
+   * 剂量（2026-12-12）：6 = 9 段人类目标 8 清场/0 拆 · hunt1 95.5%/基地 8；
+   * 10 = 7 清场/0 拆 · hunt1 95.1%；4 = g138 928 BASE（太紧）⇒ 取 6。
+   */
+  huntBaseFallbackRing?: number
+  /** 兜底的「当前目标已在基地附近」门：tracked 距基地 ≤ 该值就不插队（缺省 14）。 */
+  huntBaseFallbackTrackedDist?: number
+  /**
+   * 绕基地换侧（A/B，缺省 false）：威胁和玩家在基地两侧（水平）、威胁在逼近基地时，
+   * 站位改为「威胁同侧、基地上方 3–6 格、威胁列 ±2」，先把车换到能打的一侧。
+   * 只在目标数 ≤2 时启用（同 `huntBaseFallback`）。依据：g129 人类目标臂里玩家在东侧，
+   * 855 在西侧拆家，玩家沿 row 20–22 绕但 180+ 拍被环墙卡住（noSol=178）。
+   */
+  huntSideSwitch?: boolean
+  /**
+   * 冰面横向提交（**缺省开**；`false` 为 A/B 关断；门 = `baseFallbackActive`，与 `huntBaseFallback`
+   * 同开才生效）：冰上想横向走而车身正被垂直滑行带着走时，连续按提交方向直到到达目标列/被挡
+   * （最多 `HUNT_ICE_COMMIT_TICKS` 拍），不做垂向纠偏（人类「按住左等滑停」）。
+   * 依据（2026-12-12 g129）：引擎轴锁要求 `|vx|>=|vy|` 才换轴，`vy` 按
+   * `ICE_DECEL_TRACTION=0.05` 衰减、`vx` 单拍上限 `≈0.37` ⇒ 需连续按横向 ~20 拍；
+   * 执行器每 12 拍因漂一行改按 `up` 纠偏，vy 重新拉满，永远差 1–2 拍（x 170+ 拍不动）。
+   * 无门版 174 面板新增 g139/g108 两段基地被拆（`tmp/ab/ice`）；门=换侧版对 g129 无效
+   * （换侧站位在北侧 row 21，横穿后打不到 row 24 的拆家车）。
+   */
+  huntIceCommit?: boolean
+  /** 危险门控：环墙剩余砖 ≤ 该值（缺省 2）且目标离基地 ≤ `huntDangerDist` 才启用上面两个修复。 */
+  huntDangerRing?: number
+  /** 危险门控：目标离基地的格距上限（缺省 3）。 */
+  huntDangerDist?: number
+  /**
+   * 站位可达性（A/B，缺省 false）：`pickStance` 的候选距离改用**可走 BFS 步数**
+   * （`aim.walkDistField`，砖/钢/水/基地挡），超过 `huntWalkCap` 或不可达的候选软拒绝。
+   *
+   * 依据（2026-12-12 终局 9 段逐拍）：`g97` 玩家 (10,22) 选到 (5,24)——曼哈顿 7、
+   * 实际要绕过基地环墙；`g171` 站在 (14,15) 隔着环墙朝 7 格外的车开火；`g33` 走 20+ 格
+   * 去一个永远到不了的站位。人类在同一局面都在 3–6 格、一条通的火线上打完。
+   */
+  huntWalkStance?: boolean
+  /** 可走步数上限（缺省 12）：超过即视为「现在去不到」。 */
+  huntWalkCap?: number
+  /**
+   * 拦截站位（A/B，缺省 false）：用 `pickStanceByPath` 在「玩家 9 邻域 + 敌人 24 拍后位置
+   * 的 3×3」里选「走得到、且落地后等 ≤`huntInterceptWait` 拍真能打中」的格。
+   *
+   * 与 `huntStancePath` 的区别：旧版对「移动过去的格」只算落地即打（`waitAtDest=0`），
+   * 于是「站到敌人前方等它进线」永远选不到，只剩「现在就能打」= 追尾巴。玩家 1px/拍 <
+   * 装甲/快车 1–1.5px/拍 ⇒ 追不上。人类录像里全是「提前 2–3 格站住等」。
+   */
+  huntIntercept?: boolean
+  /** 落地后允许等待的拍数（缺省 40）。 */
+  huntInterceptWait?: number
+  /**
    * 开火目标按「残血一发就死 / 正在打基地」加权（A/B，缺省 false）：排序主键从「命中概率」
    * 改为「命中概率 × 目标价值」。依据：`hunt-g143-t5084` exec hits 5 kills 0（三辆厚血车各挨
    * 105、一辆没死），人类 hits 4 kills 1 ⇒ 不是打不动，是火力分散。
    */
   huntFireWorth?: boolean
+  /**
+   * `tryDirectFire` 的四方向拦截计算用 **炮口** 口径（与引擎 `tryFire` 一致；A/B，缺省 false）。
+   *
+   * 依据（2026-12-12 逐帧 `hunt-g125-t6745`）：855（fast，唯一基地威胁）被打到 hp45 后
+   * 97 拍补不掉最后一发。逐拍对比中心/炮口口径：t=289–373 玩家 (16,23) 朝右，
+   * `interceptTickAt(中心)=3.5`（假解，中心射线擦过 2×2 车体）、
+   * `interceptTickAt(炮口)=-1`（真值：炮口射线被砖挡住）。`predict.ts` 已修过同样的 16px 炮口差，
+   * 但 `tryDirectFire` 仍在用中心 ⇒ 一直朝不存在的解开火。
+   */
+  muzzleAim?: boolean
+  /**
+   * `tryDirectFire` 的命中判定按**弹丸矩形**（A/B，缺省 false）：引擎 `bulletHitsTank` 是
+   * 4×4 子弹 vs 32×32 车身的 AABB，旧模型用「子弹中心点落进车身」，把擦着 1–2px 的真解
+   * 判成无解。只放宽命中框，**不动出生点与地形口径**（整条链路换引擎口径实测全档为负）。
+   */
+  aimBox?: boolean
+  /**
+   * 基地威胁目标锁定（A/B，缺省 false）：`tryDirectFire` 的射击目标集里，若当前 tracked 敌车
+   * 满足 DEFEND 标签口径（`isDefendThreat`），就**只打它**、不切去打其它不威胁基地的车，
+   * 直到它死。用户 2026-12-12 口径：一直在威胁基地的敌人要一直朝它开火，打死为止。
+   */
+  baseThreatLock?: boolean
   /**
    * HUNT 站位时间锁（A/B，缺省 false）：选定站位格后 `HUNT_STANCE_LOCK_TICKS`（24）拍内不重选，
    * 除非目标换了或连续 8 拍无射击解。

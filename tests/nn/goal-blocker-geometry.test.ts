@@ -6,8 +6,9 @@
  * 路径又把它拉回 ⇒ 1200 拍净位移 0、0 杀。修法：与 `stepStatus` 共用 `snapPerp`（像素矩形）。
  */
 import { describe, expect, it } from 'bun:test'
+import { CELL } from '../../src/constants'
 import type { World } from '../../src/game/World'
-import { tankBlockingStep, tankBlocksStep } from '../../src/nn/goal/grid'
+import { baseInLine, tankBlockingStep, tankBlocksStep } from '../../src/nn/goal/grid'
 import { clearArena, makeEmptyStage, placeEnemy, seedWorld } from '../helpers'
 
 function makeWorld(): World {
@@ -45,6 +46,17 @@ describe('tankBlockingStep：像素矩形（含垂直轴 snap）', () => {
     e.y = 80
     expect(tankBlockingStep(w, p, 'right')).toBe(e)
     expect(tankBlocksStep(w, p, 'right')).toBe(true)
+  })
+
+  it('baseInLine：横向火线的弹丸矩形先撞基地（顶格行≠弹道行）', () => {
+    // 玩家顶格 (7,23)、中心 y=381..386 跨 row 23/24；基地在 row 24。
+    // 旧版只扫顶格那一行（row 23）⇒ 判成"不朝基地"，玩家自己把家打掉（g22/g80）。
+    const w = makeWorld()
+    const p = w.player!
+    p.x = 7 * CELL
+    p.y = 23 * CELL
+    expect(baseInLine(w, p, 'right')).toBe(true)
+    expect(baseInLine(w, p, 'up')).toBe(false)
   })
 
   it('生成中的敌车也算阻挡（车身挡路），但 `tankBlocksStep` 明确排除', () => {

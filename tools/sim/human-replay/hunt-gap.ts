@@ -121,7 +121,51 @@ interface Args {
   multiCover: boolean
   multiCoverOff: boolean
   multiCoverW: number
+  /** 基地前瞻威胁（`huntBaseAhead`）：预测前进方向会不会架到基地射界。 */
+  baseAhead: boolean
+  baseAheadLock: boolean
+  baseAheadTicks: number
+  baseAheadCells: number
+  /** 站位粘滞（A/B）：上一拍站位仍能打中同一目标就继续用。 */
+  stanceStick: boolean
+  /** 命中面 ETA 闸（A/B）：为更好命中面走位的耗时不得超过现在这一枪的命中拍。 */
+  faceEta: boolean
+  /** HUNT 开火前转向提交检查（A/B）。 */
+  turnGate: boolean
+  /** 贴脸无射界侧移（A/B）。 */
+  noLosStep: boolean
+  /** 基地威胁兜底（A/B）。 */
+  baseFallback: boolean
+  /** 兜底门：目标数上限 / 环墙砖上限 / tracked 距基地格距 / 严格判据的目标数上限。 */
+  fallbackGoals: number
+  fallbackWide: number
+  fallbackStrict: boolean
+  fallbackRing: number
+  fallbackTracked: number
+  /** 绕基地换侧（A/B）。 */
+  sideSwitch: boolean
+  /** 冰面横向提交（A/B）。 */
+  iceCommit: boolean
+  /** 危险门控（环墙砖上限 / 目标离基地格距）。 */
+  dangerRing: number
+  dangerDist: number
+  /** 站位可达性（A/B）：候选距离用可走 BFS 步数。 */
+  walkStance: boolean
+  walkCap: number
+  /** 拦截站位（A/B）：走到敌人未来位置等它进线。 */
+  intercept: boolean
+  interceptWait: number
+  /** 目标重注入口径（A/B）：true = 目标全部弹完才重注入（旧口径 = HOLD 期间每拍重注入）。 */
+  refillConsumed: boolean
+  /** 目标顺序用**人类臂的击杀顺序**（诊断：分离「排序」与「执行」两层缺口）。 */
+  orderHuman: boolean
+  /** 危险段回归集（`base-danger.json`）：只跑固定段，新增基地被拆 ⇒ 退出码 1。 */
+  danger: boolean
+  dangerFile: string
   fireWorth: boolean
+  muzzleAim: boolean
+  aimBox: boolean
+  baseLock: boolean
   evadeMuzzleToward: boolean
   evadeMuzzleMinDist: number
   evadeMuzzleCells: number
@@ -171,6 +215,8 @@ interface Args {
   /** 动态基地防御：每拍把「与基地同列」的敌车提到目标队首（A/B，缺省关；实测负收益）。 */
   baseFirst: boolean
   trace: boolean
+  /** `--trace-enemies`：逐拍额外记录全部敌车几何（只用于单段诊断）。 */
+  traceEnemies: boolean
   quiet: boolean
   worker: boolean
 }
@@ -304,7 +350,38 @@ function parseArgs(argv: string[]): Args {
     multiCover: argv.includes('--multi-cover'),
     multiCoverOff: argv.includes('--no-multi-cover'),
     multiCoverW: num(argv, '--multi-cover-w', 0),
+    baseAhead: argv.includes('--base-ahead'),
+    baseAheadLock: argv.includes('--base-ahead-lock'),
+    baseAheadTicks: num(argv, '--base-ahead-ticks', 0),
+    baseAheadCells: num(argv, '--base-ahead-cells', 0),
+    stanceStick: argv.includes('--stance-stick'),
+    faceEta: argv.includes('--face-eta'),
+    turnGate: argv.includes('--turn-gate'),
+    noLosStep: argv.includes('--no-los-step'),
+    baseFallback: !argv.includes('--no-base-fallback'),
+    fallbackGoals: num(argv, '--fallback-goals', 2),
+    fallbackWide: num(argv, '--fallback-wide', 2),
+    fallbackStrict: !argv.includes('--no-fallback-strict'),
+    fallbackRing: num(argv, '--fallback-ring', 6),
+    fallbackTracked: num(argv, '--fallback-tracked', 14),
+    sideSwitch: argv.includes('--side-switch'),
+    iceCommit: !argv.includes('--no-ice-commit'),
+    dangerRing: num(argv, '--danger-ring', 2),
+    dangerDist: num(argv, '--danger-dist', 3),
+    walkStance: argv.includes('--walk-stance'),
+    walkCap: num(argv, '--walk-cap', 12),
+    intercept: argv.includes('--intercept'),
+    interceptWait: num(argv, '--intercept-wait', 40),
+    refillConsumed: argv.includes('--refill-consumed'),
+    orderHuman: argv.includes('--order-human'),
+    danger: argv.includes('--danger'),
+    dangerFile: argv.includes('--danger-file')
+      ? argv[argv.indexOf('--danger-file') + 1]!
+      : join(import.meta.dir, 'base-danger.json'),
     fireWorth: argv.includes('--fire-worth'),
+    muzzleAim: argv.includes('--muzzle-aim'),
+    aimBox: argv.includes('--aim-box'),
+    baseLock: argv.includes('--base-lock'),
     evadeMuzzleToward: argv.includes('--evade-toward'),
     evadeMuzzleMinDist: num(argv, '--evade-min-dist', 0),
     evadeMuzzleCells: num(argv, '--evade-cells', 0),
@@ -328,6 +405,7 @@ function parseArgs(argv: string[]): Args {
     orderBase: argv.includes('--order-base'),
     baseFirst: argv.includes('--base-first'),
     trace: argv.includes('--trace'),
+    traceEnemies: argv.includes('--trace-enemies'),
     quiet: argv.includes('--quiet'),
     worker: argv.includes('--worker'),
   }
@@ -397,6 +475,10 @@ interface HuntMetrics {
   /** 过程中离最近存活目标的曼哈顿格数最小值；结束时该值（无存活目标 = 0）。 */
   minTgtDist: number
   endTgtDist: number
+  /** 诊断：基地被拆时 `base_destroyed.by`（TankKind）。 */
+  baseBy?: string
+  /** 击杀顺序（敌 id，按发生先后）——`--order-human` 的排序依据。 */
+  killOrder?: number[]
 }
 
 function emptyHunt(): HuntMetrics {
@@ -439,6 +521,17 @@ interface TraceRow {
   fired: number
   hits: number
   dmg: number
+  /** `--trace-enemies`：本拍全部存活敌车的几何（诊断「谁在哪拆家」）。 */
+  en?: { id: number; kind: string; c: number; dir: string; hp: number; spawn: number }[]
+  /** 本拍事件（诊断用）：BASE/PHIT/PDMG/EHIT/KILL/FIRE。 */
+  ev?: string[]
+  /** 基地 8 环墙剩余砖数（诊断用）。 */
+  ring?: number
+  /** 执行器目标层状态（`--trace`，仅 exec 臂）：目标数 / tracked / 兜底生效 / 站位格。 */
+  gc?: number
+  trk?: number | null
+  fb?: boolean
+  st?: number
 }
 
 /**
@@ -453,8 +546,10 @@ function runArmHunt(
   afterTick: () => void,
   drive?: { dir: () => string | null; refill?: () => boolean },
   trace?: TraceRow[],
+  traceEnemies = false,
 ): HuntMetrics {
   const m = emptyHunt()
+  m.killOrder = []
   const playerBullets = new Set<number>()
   let prevCell = playerCell(world)
   let lastSignX = 0
@@ -479,18 +574,26 @@ function runArmHunt(
     afterTick()
     const evs = world.consumeEvents()
     let firedNow = false
+    const evNow: string[] = []
     for (let i = 0; i < evs.length; i++) {
       const ev = evs[i]!
-      if (ev.type === 'player_hit') m.hitsTaken += 1
-      else if (ev.type === 'player_damage') {
+      if (ev.type === 'base_destroyed') {
+        m.baseBy = ev.by
+        evNow.push(`BASE:${ev.by}`)
+      } else if (ev.type === 'player_hit') {
+        m.hitsTaken += 1
+        evNow.push('PHIT')
+      } else if (ev.type === 'player_damage') {
         m.damageTaken += ev.damage
         m.damageEvents += 1
+        evNow.push(`PDMG${ev.damage}`)
         const pv = world.player ? Math.hypot(world.player.vx, world.player.vy) : 0
         if (pv > 0.5) m.dmgMoving += ev.damage
         else m.dmgStill += ev.damage
       } else if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
         m.fired += 1
         firedNow = true
+        evNow.push(`FIRE:${ev.bullet.dir}`)
         playerBullets.add(ev.bullet.id)
         if (rayHitsEnemy(world, ev.bullet.x, ev.bullet.y, ev.bullet.dir)) {
           m.aimed += 1
@@ -502,12 +605,15 @@ function runArmHunt(
         playerBullets.has(ev.bulletId)
       ) {
         m.hitsLanded += 1
+        evNow.push(`EHIT:${ev.targetId}`)
       } else if (
         ev.type === 'tank_destroyed' &&
         ev.by === 'player' &&
         ev.tank.allegiance === 'enemy'
       ) {
         m.kills += 1
+        m.killOrder.push(ev.tank.id)
+        evNow.push(`KILL:${ev.tank.id}`)
       }
     }
     // 目标全死 ⇒ 完成
@@ -535,6 +641,34 @@ function runArmHunt(
         fired: m.fired,
         hits: m.hitsLanded,
         dmg: m.damageTaken,
+        ev: evNow,
+      }
+      const bp = world.tileMap.getBasePos()
+      if (bp) {
+        const bc = (bp.x / CELL) | 0
+        const br = (bp.y / CELL) | 0
+        let ring = 0
+        for (let c = bc - 1; c <= bc + 2; c++) {
+          if (world.tileMap.grid[br - 1]?.[c] === 'brick') ring += 1
+          if (c === bc - 1 || c === bc + 2) {
+            if (world.tileMap.grid[br]?.[c] === 'brick') ring += 1
+            if (world.tileMap.grid[br + 1]?.[c] === 'brick') ring += 1
+          }
+        }
+        row.ring = ring
+      }
+      // 执行器目标层状态（ReplayInput 没有这些字段 ⇒ 人类臂自动跳过）。
+      const ci = sim.input as unknown as {
+        trackedId?: number | null
+        goals?: unknown[]
+        baseFallbackActive?: boolean
+        stanceCell?: { col: number; row: number } | null
+      }
+      if (ci && 'baseFallbackActive' in ci) {
+        row.gc = ci.goals?.length ?? 0
+        row.trk = ci.trackedId ?? null
+        row.fb = ci.baseFallbackActive
+        row.st = ci.stanceCell ? ci.stanceCell.col + 25 * ci.stanceCell.row : -1
       }
       for (const id of targetIds) {
         const t = world.allTanks.find((x) => x.id === id)
@@ -544,6 +678,20 @@ function runArmHunt(
           hp: t ? t.hp : 0,
           alive: !!t && t.alive,
         })
+      }
+      if (traceEnemies) {
+        row.en = []
+        for (const t of world.allTanks) {
+          if (!t.alive || t.allegiance !== 'enemy') continue
+          row.en.push({
+            id: t.id,
+            kind: t.kind,
+            c: cell25Of(t.x, t.y, t.w, t.h),
+            dir: t.dir,
+            hp: t.hp,
+            spawn: t.spawnTimer,
+          })
+        }
       }
       trace.push(row)
     }
@@ -686,6 +834,24 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     }
   }
   // A/B：目标顺序。缺省 = 槽序（建目录口径）；nearest = 开局离玩家最近优先；hp = 残血优先。
+  // `orderHuman`（诊断）：用人类臂在**同一快照/同一预算**下的击杀顺序 —— 分离「排序」与「执行」。
+  if (args.orderHuman) {
+    const replayPre = replays.get(meta.game)
+    if (replayPre) {
+      const wPre = worldFromScenario(sc)
+      const inPre = new ReplayInput(replayPre.frames)
+      inPre.seekTo(meta.startTick + 1)
+      const simPre = new Simulation(wPre, inPre)
+      simPre.input2 = inPre.input2 ?? null
+      const pre = runArmHunt(wPre, simPre, budget, targetIds, () => inPre.advance())
+      const order = pre.killOrder ?? []
+      const rank = (t: Tank): number => {
+        const i = order.indexOf(t.id)
+        return i < 0 ? 1000 : i
+      }
+      goalTanks.sort((a, b) => rank(a) - rank(b))
+    }
+  }
   if (args.orderHp) goalTanks.sort((a, b) => a.hp - b.hp)
   if (args.orderBase && baseCol >= 0) {
     // 离基地最近的敌人先打（人类先清家门口的）。
@@ -703,7 +869,7 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
   }
   const goals = goalTanks.map((t) => entityGoal(world0, t, GOAL_HUNT))
   // 槽序只是建目录的整理口径；控制器按数组顺序处理，A/B 排序时保持上面的顺序。
-  if (!args.orderNearest && !args.orderHp && !args.orderBase)
+  if (!args.orderNearest && !args.orderHp && !args.orderBase && !args.orderHuman)
     goals.sort((a, b) => (a.slot ?? 9) - (b.slot ?? 9))
 
   // ---- exec 臂
@@ -785,7 +951,32 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     huntStanceLock: args.huntStanceLock,
     huntMultiCover: args.multiCoverOff ? false : args.multiCover ? true : undefined,
     huntMultiCoverW: args.multiCoverW > 0 ? args.multiCoverW : undefined,
+    huntBaseAhead: args.baseAhead,
+    huntBaseAheadLock: args.baseAheadLock,
+    huntBaseAheadTicks: args.baseAheadTicks > 0 ? args.baseAheadTicks : undefined,
+    huntBaseAheadCells: args.baseAheadCells > 0 ? args.baseAheadCells : undefined,
+    huntStanceStick: args.stanceStick,
+    huntFaceEta: args.faceEta,
+    huntTurnGate: args.turnGate,
+    huntNoLosStep: args.noLosStep,
+    huntBaseFallback: args.baseFallback,
+    huntBaseFallbackMaxGoals: args.fallbackGoals,
+    huntBaseFallbackWideGoals: args.fallbackWide,
+    huntBaseFallbackStrict: args.fallbackStrict,
+    huntBaseFallbackRing: args.fallbackRing,
+    huntBaseFallbackTrackedDist: args.fallbackTracked,
+    huntSideSwitch: args.sideSwitch,
+    huntIceCommit: args.iceCommit,
+    huntDangerRing: args.dangerRing,
+    huntDangerDist: args.dangerDist,
+    huntWalkStance: args.walkStance,
+    huntWalkCap: args.walkCap,
+    huntIntercept: args.intercept,
+    huntInterceptWait: args.interceptWait,
     huntFireWorth: args.fireWorth,
+    muzzleAim: args.muzzleAim,
+    aimBox: args.aimBox,
+    baseThreatLock: args.baseLock,
     huntEvadeMuzzleToward: args.evadeMuzzleToward,
     huntEvadeMuzzleMinDist: args.evadeMuzzleMinDist > 0 ? args.evadeMuzzleMinDist : undefined,
     huntEvadeMuzzleCells: args.evadeMuzzleCells > 0 ? args.evadeMuzzleCells : undefined,
@@ -834,12 +1025,19 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
           const t = wE.allTanks.find((x) => x.id === id)
           return !!t && t.alive
         })
-        if (!aliveLeft || ctl.activeGoal) return false
+        if (!aliveLeft) return false
+        // 两种注入口径（A/B）：
+        //   · `hold`（旧口径）= `!activeGoal`（没有可执行格就重注入）—— HOLD 期间每拍 setGoals，
+        //     会把 path/replanTimer/holdFireRun/turnFire 每拍清掉；
+        //   · `consumed` = 目标全部弹完才重注入。
+        const exhausted = ctl.activeIndex >= ctl.goalCount
+        if (args.refillConsumed ? !exhausted : ctl.activeGoal) return false
         ctl.setGoals(goals)
         return true
       },
     },
     traceExec,
+    args.traceEnemies,
   )
 
   // ---- human 臂（同一快照 + 人类输入续播）
@@ -860,6 +1058,7 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
       () => input.advance(),
       { dir: () => input.getMoveDirection() },
       traceHuman,
+      args.traceEnemies,
     )
   }
 
@@ -910,6 +1109,19 @@ function loadReplays(path: string): Map<number, Replay> {
     out.set(g, parsed.replay)
   }
   return out
+}
+
+interface DangerSet {
+  version: number
+  baseline?: { execBaseDead?: number; humanBaseDead?: number; execCleared?: number }
+  execBaseDeadIds: string[]
+}
+
+let DANGER: DangerSet | null = null
+function dangerSet(file: string): DangerSet {
+  if (DANGER) return DANGER
+  DANGER = JSON.parse(readFileSync(file, 'utf8')) as DangerSet
+  return DANGER
 }
 
 function walkFiles(root: string): string[] {
@@ -1225,7 +1437,34 @@ async function parentMain(): Promise<void> {
     if (args.multiCover) cmd.push('--multi-cover')
     if (args.multiCoverOff) cmd.push('--no-multi-cover')
     if (args.multiCoverW > 0) cmd.push('--multi-cover-w', String(args.multiCoverW))
+    if (args.baseAhead) cmd.push('--base-ahead')
+    if (args.baseAheadLock) cmd.push('--base-ahead-lock')
+    if (args.baseAheadTicks > 0) cmd.push('--base-ahead-ticks', String(args.baseAheadTicks))
+    if (args.baseAheadCells > 0) cmd.push('--base-ahead-cells', String(args.baseAheadCells))
+    if (args.stanceStick) cmd.push('--stance-stick')
+    if (args.faceEta) cmd.push('--face-eta')
+    if (args.turnGate) cmd.push('--turn-gate')
+    if (args.noLosStep) cmd.push('--no-los-step')
+    if (!args.baseFallback) cmd.push('--no-base-fallback')
+    if (args.fallbackGoals !== 2) cmd.push('--fallback-goals', String(args.fallbackGoals))
+    if (args.fallbackWide !== 2) cmd.push('--fallback-wide', String(args.fallbackWide))
+    if (!args.fallbackStrict) cmd.push('--no-fallback-strict')
+    if (args.fallbackRing !== 6) cmd.push('--fallback-ring', String(args.fallbackRing))
+    if (args.fallbackTracked !== 14) cmd.push('--fallback-tracked', String(args.fallbackTracked))
+    if (args.sideSwitch) cmd.push('--side-switch')
+    if (!args.iceCommit) cmd.push('--no-ice-commit')
+    if (args.dangerRing !== 2) cmd.push('--danger-ring', String(args.dangerRing))
+    if (args.dangerDist !== 3) cmd.push('--danger-dist', String(args.dangerDist))
+    if (args.walkStance) cmd.push('--walk-stance')
+    if (args.walkCap !== 12) cmd.push('--walk-cap', String(args.walkCap))
+    if (args.intercept) cmd.push('--intercept')
+    if (args.interceptWait !== 40) cmd.push('--intercept-wait', String(args.interceptWait))
+    if (args.refillConsumed) cmd.push('--refill-consumed')
+    if (args.orderHuman) cmd.push('--order-human')
     if (args.fireWorth) cmd.push('--fire-worth')
+    if (args.muzzleAim) cmd.push('--muzzle-aim')
+    if (args.aimBox) cmd.push('--aim-box')
+    if (args.baseLock) cmd.push('--base-lock')
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')
@@ -1238,6 +1477,7 @@ async function parentMain(): Promise<void> {
     if (args.gateWindow > 0) cmd.push('--gate-window', String(args.gateWindow))
     if (args.muzzleTicks !== 12) cmd.push('--muzzle-ticks', String(args.muzzleTicks))
     if (args.trace) cmd.push('--trace')
+    if (args.traceEnemies) cmd.push('--trace-enemies')
     if (args.only) cmd.push('--only', args.only)
     const proc = Bun.spawn({
       cmd,
@@ -1473,6 +1713,39 @@ async function parentMain(): Promise<void> {
   if (errors.length) {
     console.log(`\n${errors.length} 个场景报错（前 5）：`)
     for (const e of errors.slice(0, 5)) console.log('  ' + e)
+  }
+
+  // ---- 危险段回归集（`--danger`）：棘轮 —— 跑完整目录，实际「基地被拆」必须是固定集合的子集。
+  // 只跑固定段只能证明「这 9 段还会死」，抓不到「救 9 段、新死 7 段」的换批（实测 `--no-hunt-evade`），
+  // 所以门禁必须覆盖完整目录。
+  if (args.danger) {
+    const d = dangerSet(args.dangerFile)
+    const pinned = new Set(d.execBaseDeadIds)
+    const got = rows.filter((r) => r.exec.baseDead).map((r) => r.id)
+    const extra = got.filter((id) => !pinned.has(id))
+    const humanDead = rows.filter((r) => r.human.baseDead).map((r) => r.id)
+    const missing = [...pinned].filter((id) => !rows.some((r) => r.id === id))
+    const short = (id: string): string => id.slice(5, 16)
+    console.log('\n## 危险段回归（基地被拆）')
+    console.log(
+      `- 集合 ${d.execBaseDeadIds.length} 段（基线：执行器 ${d.baseline?.execBaseDead ?? '?'} 段、人类 ${d.baseline?.humanBaseDead ?? '?'} 段）`,
+    )
+    console.log(`- 本次执行器基地被拆 ${got.length} 段：${got.map(short).join(' · ') || '—'}`)
+    console.log(
+      `- 本次人类臂基地被拆 ${humanDead.length} 段：${humanDead.map(short).join(' · ') || '—'}`,
+    )
+    if (missing.length) {
+      console.log(
+        `✗ 集合里有 ${missing.length} 段没跑到（目录/回放缺失）：${missing.map(short).join(' · ')}`,
+      )
+      process.exitCode = 1
+    }
+    if (extra.length) {
+      console.log(`✗ 新增基地被拆 ${extra.length} 段：${extra.map(short).join(' · ')}`)
+      process.exitCode = 1
+    } else {
+      console.log('✓ 无新增基地被拆（棘轮通过）')
+    }
   }
 }
 

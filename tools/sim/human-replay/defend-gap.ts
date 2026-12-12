@@ -497,6 +497,9 @@ interface Args {
   muzzleTicks: number
   muzzleMinRing: number
   muzzleLaneAware: boolean
+  noMultiCover: boolean
+  noEvadeMuzzle: boolean
+  muzzleAim: boolean
   stanceHoldRange: number
   baseSealNear: number
   baseSealMaxRun: number
@@ -533,6 +536,9 @@ function parseArgs(argv: string[]): Args {
     muzzleTicks: num('--muzzle-ticks', 12),
     muzzleMinRing: num('--muzzle-min-ring', 6),
     muzzleLaneAware: argv.includes('--lane-aware'),
+    noMultiCover: argv.includes('--no-multi-cover'),
+    noEvadeMuzzle: argv.includes('--no-evade-muzzle'),
+    muzzleAim: argv.includes('--muzzle-aim'),
     baseSealNear: num('--seal-near', 0),
     baseSealMaxRun: num('--seal-run', 0),
   }
@@ -713,6 +719,9 @@ for (let g = 0; g < raw.length; g++) {
           muzzleGateMinRing: args.muzzleMinRing,
           muzzleGateAllowBaseLane: args.muzzleLaneAware,
           threatStepWindow: args.gateWindow > 0 ? args.gateWindow : undefined,
+          huntMultiCover: args.noMultiCover ? false : undefined,
+          huntEvadeMuzzle: args.noEvadeMuzzle ? false : undefined,
+          muzzleAim: args.muzzleAim,
         })
         const order = [...ids].sort(
           (a, b) =>
@@ -762,6 +771,9 @@ for (let g = 0; g < raw.length; g++) {
           muzzleGateMinRing: args.muzzleMinRing,
           muzzleGateAllowBaseLane: args.muzzleLaneAware,
           threatStepWindow: args.gateWindow > 0 ? args.gateWindow : undefined,
+          huntMultiCover: args.noMultiCover ? false : undefined,
+          huntEvadeMuzzle: args.noEvadeMuzzle ? false : undefined,
+          muzzleAim: args.muzzleAim,
         })
         const threatsNow = (w: World): number[] => {
           const list: Tank[] = []

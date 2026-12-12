@@ -16,6 +16,8 @@
     "perf:sim": "bun tools/perf/sim-bench.ts",
     "perf:render": "bun tools/perf/render-bench-all.ts",
     "perf:pixdiff": "bun tools/perf/pixdiff.ts",
+    "danger:check": "bun tools/sim/human-replay/hunt-gap.ts --danger --catalog tmp/scenarios-x185 --class hunt --replays nn-demo/human-classic35-hard-x185.ndjson --workers 8 --out tmp/danger-regression --quiet",
+    "goal:base": "bun tools/sim/human-replay/human-goal-base.ts --danger-only --out tmp/human-goal-base",
     "gen-levels": "bun tools/level/level-gen.ts",
     "sim-levels": "bun tools/sim/batch-sim.ts",
     "ai-calibrate": "bun tools/eval/ai-calibrate.ts",

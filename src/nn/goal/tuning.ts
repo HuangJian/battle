@@ -220,6 +220,16 @@ export const HUNT_MULTI_COVER_W = 12
 export const HUNT_MULTI_COVER_MAX_CELLS = 12
 /** 站位换「基地威胁目标」的距离上限（格）：只在它真的逼近基地时才放弃当前目标。 */
 export const HUNT_BASE_THREAT_MAX_CELLS = 12
+/** 基地前瞻威胁的预测拍数：按当前速度走这么多拍仍没架到基地射界 ⇒ 不算威胁。 */
+export const HUNT_BASE_AHEAD_TICKS = 48
+/**
+ * 冰面横向提交（`huntIceCommit`）的最长拍数：提交后按同一方向连按，直到到达目标列/被挡。
+ * 引擎轴锁下起步要 ~21 拍才翻轴（`vy` 按 `ICE_DECEL_TRACTION=0.05` 衰减、`vx` 单拍上限
+ * `ICE_ACCEL_TRACTION×speed`）；之后跨 10 格（160px）约 160 拍 ⇒ 上限 180。
+ */
+export const HUNT_ICE_COMMIT_TICKS = 180
+/** 冰面提交的最小垂直滑行速度（px/拍）：低于它算已停稳，不提交（同 God `iceGlideMinSpeed`）。 */
+export const HUNT_ICE_COMMIT_MIN_VEL = 0.3
 /** 覆盖目标缓存的重建间隔（拍）：敌车每拍都在动，太旧会选到废位。 */
 export const HUNT_MULTI_COVER_REFRESH = 10
 

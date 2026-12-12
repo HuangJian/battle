@@ -7,6 +7,7 @@
 import { BULLET, CELL, TICK_MS } from '../../constants'
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
+import type { TileMap } from '../../game/TileMap'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { isPassable } from '../../utils/grid-search'
@@ -52,6 +53,13 @@ export function interceptTickAt(
   dir: Direction,
   frozen = false,
   delay = 0,
+  /**
+   * A/B `aimBox`（缺省 false）：命中判定按**弹丸矩形**（4px）与敌车矩形相交，而不是
+   * 「弹丸中心点落进敌车矩形」。引擎 `bulletHitsTank` 是 AABB（子弹 4×4 vs 车身 32×32），
+   * 点判定会把「擦着车身 1–2px」的真解系统性判成无解（人类 80% 瞄准命中率里就有这种擦边枪）。
+   * 只放宽命中框、**不动出生点与地形口径** —— 整条链路换引擎口径（`muzzleAim`）实测全档为负。
+   */
+  box = false,
 ): number {
   if (!(bv > 0)) return -1
   const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
@@ -100,7 +108,11 @@ export function interceptTickAt(
     y += dvy * bv * dt
     const ex = ex0 + evx * t
     const ey = ey0 + evy * t
-    if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
+    if (box) {
+      const half = BULLET / 2
+      if (x + half >= ex && x - half <= ex + enemy.w && y + half >= ey && y - half <= ey + enemy.h)
+        return t
+    } else if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
     if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
     // ⚠ 弹丸是 **4px 的矩形**（`SimulationCombat.tryFire` 从炮口出生），不是一条格心射线：
     // 它常跨在两格边界上（muzzle x = 坦克中心 − 2 = 16k+14 ⇒ 覆盖 [14,18)）。只查 `floor(x/CELL)`
@@ -122,6 +134,100 @@ export function interceptTickAt(
         if (tile === 'brick') {
           const at = clearAt(cc, rr)
           // 任一格砖还在飞来的子弹清掉之前就撞上 ⇒ 这一枪不成立。
+          if (at < 0 || t < at) return -1
+          if (blockedAt < 0 || at < blockedAt) blockedAt = at
+        }
+      }
+    }
+    void blockedAt
+  }
+  return -1
+}
+
+/**
+ * 引擎口径的弹道拦截（2026-12-12）：与 `SimulationCombat.tryFire` / `bulletHitsTank` /
+ * `bulletHitsTerrain` **逐字同口径**，用于修 `interceptTickAt` 的两处系统性偏差：
+ *
+ * ① 起点：`tryFire` 的弹丸出生点是**左上角** `muzzleOf(player,dir)`（= 中心−BULLET/2+前缘）；
+ *    旧 `interceptTickAt` 调用方传的是玩家**中心**，差半个车身。
+ * ② 命中：引擎用 `aabb(bullet.x, bullet.y, BULLET, BULLET, tank.x, tank.y, w, h)`（矩形相交，
+ *    比"中心点落进敌人矩形"宽 BULLET/2=2px）；旧版是点判定。
+ * ③ 地形：引擎按弹丸矩形 `[x, x+BULLET)` 覆盖的格判 brick/steel/base（水不挡弹），旧版按
+ *    中心±BULLET/2 —— 对左上角口径会多扫左边一格，同样错。
+ *
+ * 返回命中时刻（tick），无解 / 先撞墙 = -1。子步长仍 0.5 tick。
+ */
+export function interceptTickEngine(
+  world: World,
+  px: number,
+  py: number,
+  bv: number,
+  enemy: Tank,
+  dir: Direction,
+  frozen = false,
+  delay = 0,
+): number {
+  if (!(bv > 0)) return -1
+  const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+  const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  const ex0 = enemy.x + enemy.vx * delay
+  const ey0 = enemy.y + enemy.vy * delay
+  const evx = frozen ? 0 : enemy.vx
+  const evy = frozen ? 0 : enemy.vy
+  // 在途玩家子弹的拆砖时刻（与 interceptTickAt 同口径，仍以格为单位）。
+  const clears = world.bullets.filter((b) => b.isPlayer && b.alive)
+  const clearAt = (col: number, row: number): number => {
+    let best = -1
+    for (let i = 0; i < clears.length; i++) {
+      const b = clears[i]!
+      const vx = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
+      const vy = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
+      let x = b.x
+      let y = b.y
+      for (let k = 1; k <= AIM_HORIZON_TICKS; k++) {
+        x += vx * b.speed
+        y += vy * b.speed
+        if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) break
+        const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
+        if (tile === 'brick') {
+          if (
+            Math.floor(x / CELL) === col &&
+            Math.floor(y / CELL) === row &&
+            (best < 0 || k < best)
+          )
+            best = k
+          break
+        }
+        if (tile !== 'empty') break
+      }
+    }
+    return best
+  }
+  const dt = 1 / AIM_SUBSTEPS
+  let x = px // 弹丸左上角，与引擎 tryFire 的 bx/by 一致
+  let y = py
+  for (let k = 1; k <= AIM_HORIZON_TICKS * AIM_SUBSTEPS; k++) {
+    const t = k * dt
+    x += dvx * bv * dt
+    y += dvy * bv * dt
+    const ex = ex0 + evx * t
+    const ey = ey0 + evy * t
+    // 引擎 `bulletHitsTank` 的 aabb（严格不等号，逐字一致）。
+    if (x < ex + enemy.w && x + BULLET > ex && y < ey + enemy.h && y + BULLET > ey) return t
+    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
+    // 引擎 `bulletHitsTerrain`：按弹丸矩形覆盖格，左上角口径。
+    const c0 = Math.floor(x / CELL)
+    const c1 = Math.floor((x + BULLET - 0.001) / CELL)
+    const r0 = Math.floor(y / CELL)
+    const r1 = Math.floor((y + BULLET - 0.001) / CELL)
+    let blockedAt = -1
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) return -1
+        const tile = world.tileMap.grid[rr]![cc]!
+        if (tile === 'steel' || tile === 'base') return -1
+        if (tile === 'brick') {
+          const at = clearAt(cc, rr)
           if (at < 0 || t < at) return -1
           if (blockedAt < 0 || at < blockedAt) blockedAt = at
         }
@@ -241,6 +347,12 @@ export function pickStance(
    * 所以不会为了覆盖别的车而放弃当前目标。
    */
   coverFn: ((col: number, row: number) => number) | null = null,
+  /**
+   * 站位可达性（`huntWalkStance`）：候选格距离改用**可走 BFS 步数**（`walkDistField`），
+   * 超过 `walkCap` 或不可达的候选加压倒性罚分（软拒绝，全部不可达时退回旧口径）。
+   */
+  walkStance = false,
+  walkCap = 12,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
@@ -252,6 +364,7 @@ export function pickStance(
   const eDir = enemyFacing(enemy)
 
   const pc = tankCell(player)
+  const walk = walkStance ? walkDistField(world.tileMap, pc, walkCap + 4) : null
   // `flatFace`（基地吃紧时）：把「命中面」权重清零 —— 只按距离选，不绕到背后。
   // 依据：g69-69-t3082 人类在敌车正列 5 格外直接开火（1 发击杀），执行器绕背后，
   // 基地在 61 拍被拆（`tools/sim/human-replay/defend-gap.ts --trace`）。
@@ -290,6 +403,8 @@ export function pickStance(
       faceScale,
       distWeight,
       coverFn ? coverFn(ec - fx * dist, er - fy * dist) : 0,
+      walk,
+      walkCap,
     )
     if (back > bestScore) {
       bestScore = back
@@ -310,6 +425,8 @@ export function pickStance(
       faceScale,
       distWeight,
       coverFn ? coverFn(ec + fx * dist, er + fy * dist) : 0,
+      walk,
+      walkCap,
     )
     if (front > bestScore) {
       bestScore = front
@@ -333,6 +450,8 @@ export function pickStance(
       faceScale,
       distWeight,
       coverFn ? coverFn(ec - rx * dist, er - ry * dist) : 0,
+      walk,
+      walkCap,
     )
     if (left > bestScore) {
       bestScore = left
@@ -353,6 +472,8 @@ export function pickStance(
       faceScale,
       distWeight,
       coverFn ? coverFn(ec + rx * dist, er + ry * dist) : 0,
+      walk,
+      walkCap,
     )
     if (right > bestScore) {
       bestScore = right
@@ -379,6 +500,8 @@ export function pickStance(
         faceScale,
         distWeight,
         coverFn ? coverFn(col, row) : 0,
+        walk,
+        walkCap,
       )
       if (s > bestScore) {
         bestScore = s
@@ -413,6 +536,8 @@ export function pickStance(
         undefined,
         undefined,
         coverFn ? coverFn(c.col, c.row) : 0,
+        walk,
+        walkCap,
       )
       if (s2 === -Infinity) continue
       const boosted = s2 + SEAL_STANCE_BONUS
@@ -583,6 +708,12 @@ export function stanceScore(
   distWeight = 1,
   /** 多目标火线覆盖加分（候选格能覆盖的其它威胁敌人，见 controller.coverAt）。 */
   coverBonus = 0,
+  /**
+   * 可走距离场（`walkDistField`；`null` = 旧行为按曼哈顿）。候选格不可达/超出 `walkCap`
+   * 时加一个压倒性罚分，但**不是硬拒绝**：全部候选都不可达时仍能退回旧口径选一个。
+   */
+  walk: Int16Array | null = null,
+  walkCap = 12,
 ): number {
   if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
   if (!isPassable(world.tileMap, col, row, false)) return -Infinity
@@ -595,8 +726,15 @@ export function stanceScore(
     shotDir,
   )
   if (t < 0) return -Infinity
-  let score =
-    face * faceScale - distWeight * (Math.abs(col - pc.col) + Math.abs(row - pc.row)) + coverBonus
+  let dist = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+  let unreachable = false
+  if (walk) {
+    const wd = walk[row * 25 + col]!
+    if (wd < 0 || wd > walkCap) unreachable = true
+    else dist = wd
+  }
+  let score = face * faceScale - distWeight * dist + coverBonus
+  if (unreachable) score -= 10000
   // HUNT 站位避暴露（A/B）：候选格被敌方枪口射线覆盖就扣分。
   if (avoidThreat && inEnemyLane(world, { col, row }, THREAT_STEP_LANE_CELLS))
     score -= STANCE_THREAT_PENALTY
@@ -606,6 +744,40 @@ export function stanceScore(
 /** 供 controller 遍历四向拦截解时复用（顺序固定 up/down/left/right）。 */
 export function aimDirs(): readonly Direction[] {
   return AIM_DIRS
+}
+
+/**
+ * 可走距离场（4 邻域 BFS，`isPassable` 同口径：砖/钢/水/基地挡）—— 站位可达性用。
+ *
+ * 为什么不用曼哈顿：`pickStance` 的候选环绕着敌人，基地/环墙会把「曼哈顿 3 格」变成
+ * 「实际 15 格绕行」。`hunt-g97/g171/g33` 的 exec 都在「曼哈顿近、实际要绕基地一圈」的
+ * 站位上磨到基地被拆。返回 `-1` = 超出 `limit` 或不可达。
+ */
+export function walkDistField(tileMap: TileMap, from: Cell, limit: number): Int16Array {
+  const n = 25
+  const out = new Int16Array(n * n).fill(-1)
+  if (from.col < 0 || from.col >= n || from.row < 0 || from.row >= n) return out
+  const q: number[] = [from.row * n + from.col]
+  out[q[0]!] = 0
+  for (let head = 0; head < q.length; head++) {
+    const idx = q[head]!
+    const d = out[idx]!
+    if (d >= limit) continue
+    const c = idx % n
+    const r = (idx / n) | 0
+    for (let k = 0; k < AIM_DIRS.length; k++) {
+      const v = DIR_VECTORS[AIM_DIRS[k]!]
+      const nc = c + v.dx
+      const nr = r + v.dy
+      if (nc < 0 || nr < 0 || nc >= n || nr >= n) continue
+      const ni = nr * n + nc
+      if (out[ni] >= 0) continue
+      if (!isPassable(tileMap, nc, nr, false)) continue
+      out[ni] = d + 1
+      q.push(ni)
+    }
+  }
+  return out
 }
 
 /**

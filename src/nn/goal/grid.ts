@@ -4,7 +4,7 @@
  * 2×2 足迹的判法一律按**像素矩形**而不是「格中心 ±1」：移动轴上是非对齐的
  * （x=176.9 实占 176.9..208.9，横跨 3 列），按格子判会漏掉第三列 ⇒ 顶墙却算 free。
  */
-import { CELL } from '../../constants'
+import { BULLET, CELL, GRID } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
@@ -200,32 +200,79 @@ export function frontIsBrick(
   return false
 }
 
-/** 朝 dir 的射线先命中自家基地 ⇒ 不开火（硬约束；v1 的开火面几乎打不响，属纵深防御）。 */
+/**
+ * 朝 dir 的射线先命中自家基地 ⇒ 不开火（硬约束；v1 的开火面几乎打不响，属纵深防御）。
+ *
+ * 2026-12-12 修几何：按**弹丸矩形**（`bulletStart`，6px 宽）扫格，而不是顶格那一行/列。
+ * 玩家顶格 (7,23)、朝右时子弹中心 y=381..386 跨 row 23/24，基地在 row 24 —— 旧版只扫
+ * row 23 判成「不朝基地」，于是自己把家打掉（auto-goal 174 段 g22/g80 的 `BASE(player)`）。
+ */
 export function baseInLine(
   world: World,
   player: Tank,
   dir: 'up' | 'down' | 'left' | 'right',
 ): boolean {
-  const cell = tankCell(player)
-  const dr = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  const dc = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
-  // 子弹从 2×2 足迹的中缝出发
-  let r = cell.row + dr
-  let c = cell.col + dc
+  const v = DIR_VECTORS[dir]
+  if (v.dx === 0 && v.dy === 0) return false
+  const bx = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
+  const by = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  const grid = world.tileMap.grid
   const tanks = world.allTanks
-  for (let guard = 0; guard < 26; guard++) {
-    if (r < 0 || r >= 26 || c < 0 || c >= 26) return false
-    const t = world.tileMap.grid[r]![c]!
-    if (t === 'base') return true
-    if (t === 'steel' || t === 'water' || t === 'brick') return false // 墙先挡住
+  if (v.dy !== 0) {
+    const c0 = Math.floor(bx / CELL)
+    const c1 = Math.floor((bx + BULLET - 1) / CELL)
+    let row = Math.floor(by / CELL) + v.dy
+    for (let guard = 0; guard < GRID; guard++, row += v.dy) {
+      if (row < 0 || row >= GRID) return false
+      let wall = false
+      for (let c = c0; c <= c1; c++) {
+        if (c < 0 || c >= GRID) continue
+        const t = grid[row]![c]!
+        if (t === 'base') return true
+        if (t === 'brick' || t === 'steel' || t === 'water') wall = true
+      }
+      if (wall) return false // 墙先挡住
+      const y0 = row * CELL
+      for (let i = 0; i < tanks.length; i++) {
+        const tank = tanks[i]!
+        if (!tank.alive || tank.id === player.id) continue
+        // 车身与弹丸矩形重叠 ⇒ 子弹打车身，基地安全。
+        if (
+          tank.x < bx + BULLET &&
+          bx < tank.x + tank.w &&
+          tank.y < y0 + CELL &&
+          y0 < tank.y + tank.h
+        )
+          return false
+      }
+    }
+    return false
+  }
+  const r0 = Math.floor(by / CELL)
+  const r1 = Math.floor((by + BULLET - 1) / CELL)
+  let col = Math.floor(bx / CELL) + v.dx
+  for (let guard = 0; guard < GRID; guard++, col += v.dx) {
+    if (col < 0 || col >= GRID) return false
+    let wall = false
+    for (let r = r0; r <= r1; r++) {
+      if (r < 0 || r >= GRID) continue
+      const t = grid[r]![col]!
+      if (t === 'base') return true
+      if (t === 'brick' || t === 'steel' || t === 'water') wall = true
+    }
+    if (wall) return false
+    const x0 = col * CELL
     for (let i = 0; i < tanks.length; i++) {
       const tank = tanks[i]!
       if (!tank.alive || tank.id === player.id) continue
-      const tc = tankCell(tank)
-      if (tc.row === r && tc.col === c) return false
+      if (
+        tank.x < x0 + CELL &&
+        x0 < tank.x + tank.w &&
+        tank.y < by + BULLET &&
+        by < tank.y + tank.h
+      )
+        return false
     }
-    r += dr
-    c += dc
   }
   return false
 }
