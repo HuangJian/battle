@@ -35,6 +35,20 @@ export interface GameTask {
   shoot: boolean
   shootMode: 'spot' | 'enemy'
   shootHold: boolean
+  /** SHOOT 附带同目标 HUNT 副槽（A/B；缺省关）。 */
+  shootWithHunt: boolean
+  /** SHOOT 距离上限（格；0 = 不限）。 */
+  shootMaxDist: number
+  /** 只在玩家已经站定时给 SHOOT。 */
+  shootStillOnly: boolean
+  /** SHOOT 只打主目标（否则退回 HUNT）。 */
+  shootOnlyPrimary: boolean
+  /** SHOOT 的命中时长上限（拍；0 = 不限）。 */
+  shootMaxHitTicks: number
+  /** SHOOT 起始拍（`world.frame` 小于它时不给 SHOOT）。 */
+  shootAfterTick: number
+  /** SHOOT 时玩家离基地的最大格距（0 = 不限）。 */
+  shootPlayerMaxBase: number
   opening: boolean
   openingWindow: number
   baseFallback: boolean
@@ -203,9 +217,16 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     pickupFirstRadius: 6,
     pickupWide: 16,
     pickupDetour: 6,
-    shoot: false,
+    shoot: true,
     shootHold: false,
-    shootMode: 'spot',
+    shootMode: 'enemy',
+    shootWithHunt: true,
+    shootMaxDist: 0,
+    shootStillOnly: false,
+    shootOnlyPrimary: false,
+    shootMaxHitTicks: 12,
+    shootAfterTick: 600,
+    shootPlayerMaxBase: 0,
     opening: false,
     openingWindow: 900,
     baseFallback: true,
@@ -242,6 +263,13 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shoot: task.shoot,
     shootMode: task.shootMode,
     shootHold: task.shootHold,
+    shootWithHunt: task.shootWithHunt,
+    shootMaxDist: task.shootMaxDist,
+    shootStillOnly: task.shootStillOnly,
+    shootOnlyPrimary: task.shootOnlyPrimary,
+    shootMaxHitTicks: task.shootMaxHitTicks,
+    shootAfterTick: task.shootAfterTick,
+    shootPlayerMaxBase: task.shootPlayerMaxBase,
     opening: task.opening,
     openingWindow: task.openingWindow,
     defendLos: task.defendLos,

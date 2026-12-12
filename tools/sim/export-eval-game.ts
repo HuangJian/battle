@@ -623,8 +623,8 @@ export function buildRuleController(world: World): GoalController {
 
 /**
  * 面板缺省的目标层参数（`auto-goal-game.ts` 的 parseArgs 缺省 = 当前交付版）：
- * 顺路拾取开（8/6/16/6）、SHOOT 关、开局哨位关、守位 LOS 开、`nearBaseDist` 16、
- * `closeBonus` 6、`defendDist` 8、`ringDanger` 2、`stick` 0。
+ * 顺路拾取开（8/6/16/6）、**SHOOT 开**（开局 600 拍后、敌车目标 + 同目标 HUNT 副槽、命中 ≤12 拍）、
+ * 开局哨位关、守位 LOS 开、`nearBaseDist` 16、`closeBonus` 6、`defendDist` 8、`ringDanger` 2、`stick` 0。
  */
 export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
   return {
@@ -632,7 +632,11 @@ export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
     pickupFirstRadius: 6,
     pickupWide: 16,
     pickupDetour: 6,
-    shoot: false,
+    shoot: true,
+    shootMode: 'enemy',
+    shootWithHunt: true,
+    shootMaxHitTicks: 12,
+    shootAfterTick: 600,
     defendLos: true,
     nearBaseDist: 16,
     closeRadius: 5,

@@ -42,6 +42,13 @@ interface Args {
   shoot: boolean
   shootHold: boolean
   shootMode: 'spot' | 'enemy'
+  shootWithHunt: boolean
+  shootMaxDist: number
+  shootStillOnly: boolean
+  shootOnlyPrimary: boolean
+  shootMaxHitTicks: number
+  shootAfterTick: number
+  shootPlayerMaxBase: number
   open: boolean
   openingWindow: number
   baseFallback: boolean
@@ -91,9 +98,16 @@ function parseArgs(argv: string[]): Args {
     pickupFirstRadius: Math.floor(argNum(argv, '--pickup-first-radius', 6)),
     pickupWide: Math.floor(argNum(argv, '--pickup-wide', 16)),
     pickupDetour: Math.floor(argNum(argv, '--pickup-detour', 6)),
-    shoot: argv.includes('--shoot'),
+    shoot: !argv.includes('--no-shoot'),
     shootHold: argv.includes('--shoot-hold'),
-    shootMode: argv.includes('--shoot-enemy') ? 'enemy' : 'spot',
+    shootMode: argv.includes('--shoot-spot') ? 'spot' : 'enemy',
+    shootWithHunt: !argv.includes('--no-shoot-with-hunt'),
+    shootMaxDist: Math.floor(argNum(argv, '--shoot-max-dist', 0)),
+    shootStillOnly: argv.includes('--shoot-still-only'),
+    shootOnlyPrimary: argv.includes('--shoot-only-primary'),
+    shootMaxHitTicks: Math.floor(argNum(argv, '--shoot-max-hit-ticks', 12)),
+    shootAfterTick: Math.floor(argNum(argv, '--shoot-after', 600)),
+    shootPlayerMaxBase: Math.floor(argNum(argv, '--shoot-player-max-base', 0)),
     open: argv.includes('--open'),
     openingWindow: Math.floor(argNum(argv, '--opening-window', 900)),
     baseFallback: !argv.includes('--no-base-fallback'),
@@ -146,6 +160,13 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   pickupDetour: args.pickupDetour,
   shoot: args.shoot,
   shootMode: args.shootMode,
+  shootWithHunt: args.shootWithHunt,
+  shootMaxDist: args.shootMaxDist,
+  shootStillOnly: args.shootStillOnly,
+  shootOnlyPrimary: args.shootOnlyPrimary,
+  shootMaxHitTicks: args.shootMaxHitTicks,
+  shootAfterTick: args.shootAfterTick,
+  shootPlayerMaxBase: args.shootPlayerMaxBase,
   shootHold: args.shootHold,
   opening: args.open,
   openingWindow: args.openingWindow,

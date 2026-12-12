@@ -81,7 +81,9 @@ export function duelAdvantage(
     if (o === player || !o.alive || o.allegiance !== 'enemy' || (o.spawnTimer ?? 0) > 0) continue
     if (enemyLaneCovers(world, o, pc)) muzzles += 1
   }
-  return muzzles < 2
+  // 0 个炮口指着我才站定（人类 SHOOT 站位 87–96% 不在任何敌车炮口射线上；允许 1 个炮口
+  // 的「互射」在整局面板上实测掉胜率：站定挨打的代价 > 多打一枪）。
+  return muzzles === 0
 }
 
 /**

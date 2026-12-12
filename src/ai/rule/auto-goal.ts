@@ -39,7 +39,15 @@ import { dBaseOf } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import { PICKUP_FIRST_TYPES, nearestPickup, nearestPickupOnWay } from './goal-pickup'
 import { matchKeyOf } from './goal-set'
-import { anyInLine, duelBlocked, pcCell, pickShootTarget, pickSnipeSpot } from './goal-shoot'
+import {
+  anyInLine,
+  duelAdvantage,
+  duelBlocked,
+  pcCell,
+  pickShootTarget,
+  pickSnipeSpot,
+  shootTickAt,
+} from './goal-shoot'
 import { threatScore } from './goal-threat-score'
 import { centerCell } from './grid'
 import { laneAhead, ringBricksLeft } from './seal'
@@ -79,17 +87,49 @@ export interface AutoGoalOptions {
    */
   pickupFirstRadius?: number
   /**
-   * SHOOT 站定（A/B，缺省 **false=关**）：非 defend 场景下，站定开火打「当前火线上最该打的那辆车」
-   * （无距离限制；目标随时切换）。实测 v10/v10.1 均低于基线，不能缺省开。
+   * SHOOT 站定（**面板/评估缺省开**，`--no-shoot` 关；API 缺省仍 false）：非 defend 场景下，
+   * 站定开火打「当前火线上最该打的那辆车」。2026-12-12 晚重测：`enemy` 目标 + 同目标 HUNT 副槽 +
+   * 命中 ≤12 拍 + 开局 600 拍后启用 ⇒ 整局面板 118 胜（无 SHOOT 125；28 翻转进 / 35 翻转出，
+   * McNemar p≈0.38，统计上与基线不可分）；「人类首个 SHOOT 起接管」151 局 84→**104** 胜。
    */
   shoot?: boolean
   /**
-   * SHOOT 目标形态（用户 2026-12-12 口径）：
-   *   · `'spot'`（缺省）——**目标 = 狙击位**（空间目标）：站到安全、看得到最多敌人的位置，
+   * SHOOT 目标形态（面板缺省 `'enemy'`）：
+   *   · `'enemy'`——目标 = 火线上第一个进入的敌人（带同目标 HUNT 副槽时命中后继续追）。
+   *   · `'spot'`——**目标 = 狙击位**（空间目标）：站到安全、看得到最多敌人的位置，
    *     敌人进火线就开火，打到就是赚到；不绑定具体敌人。
-   *   · `'enemy'`（旧 A/B）——目标 = 火线上第一个进入的敌人（v11）。
    */
   shootMode?: 'spot' | 'enemy'
+  /**
+   * SHOOT 同时挂一个同目标的 HUNT 副槽（**面板/评估缺省开**；API 缺省 false）：SHOOT 的完成判据是
+   * **命中**（打中就弹槽），弹槽后到下一次注入（≤12 拍）之间执行器没有目标 ⇒ HOLD。挂 HUNT 副槽后
+   * 命中即自动接着追同一辆车，压力不断档（整局面板 73→106 胜）。
+   */
+  shootWithHunt?: boolean
+  /**
+   * SHOOT 目标的距离上限（格，缺省 0 = 不限）：超过上限的目标不站定（退回 HUNT）。
+   * 人类 SHOOT 段离最近敌 p50 7–10 格；远距站定会停住推进。
+   */
+  shootMaxDist?: number
+  /**
+   * 只在「已经站定」时给 SHOOT（缺省 false）：玩家仍有速度（|vx|+|vy| > 0.05）就继续 HUNT。
+   * 依据：人类 SHOOT 标签的定义就是同格停留 ≥60 拍；边走边停的 SHOOT 在整局面板掉胜率。
+   */
+  shootStillOnly?: boolean
+  /**
+   * SHOOT 只打主目标（缺省 false）：`pickShootTarget` 选出的车必须就是本拍主威胁，
+   * 否则退回 HUNT。避免「站定打 A、主目标 B 压家」的注意力分裂。
+   */
+  shootOnlyPrimary?: boolean
+  /**
+   * SHOOT 的「几拍内能命中」上限（API 缺省 0 = 不限；**面板/评估缺省 12**）：`shootTickAt` 超过
+   * 该值就不站定（退回 HUNT）。远距解只是「猜敌人直线走」，站定的收益低、代价高（面板 106→116 胜）。
+   */
+  shootMaxHitTicks?: number
+  /** SHOOT 的起始拍（API 缺省 0；**面板/评估缺省 600**）：`world.frame` 小于它时不给 SHOOT。 */
+  shootAfterTick?: number
+  /** SHOOT 时玩家离基地的最大格距（缺省 0 = 不限；`--shoot-player-max-base 16` 是整局面板更好的臂）。 */
+  shootPlayerMaxBase?: number
   /**
    * SHOOT 没目标时**原地观察 / 转移狙击位**（缺省 false = 退回 HUNT 追近）。
    * 面板实测（174 段）105 清场 / 12 拆（不开启时 136 / 6、基线 137 / 7）——终局里「不追」
@@ -450,10 +490,75 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   // 「开火冷却就绪后第一个进入火线的敌人」；多个敌人在不同方向**近乎同时**进入火线时，
   // 按价值选：最可能威胁基地 > 能掉落道具 > 残血 > 其它。
   // 只在非 defend 场景站定（站定会放弃追击；基地有车能拆家必须继续 HUNT）。
-  if (shoot && player && !defend && baseThreatTank(world) === null) {
+  let shootBaseOk = true
+  if (player && (opts.shootPlayerMaxBase ?? 0) > 0) {
+    const pc0 = centerCell(player)
+    shootBaseOk = Math.abs(pc0.col - 12) + Math.abs(pc0.row - 24) <= (opts.shootPlayerMaxBase ?? 0)
+  }
+  if (
+    shoot &&
+    player &&
+    !defend &&
+    shootBaseOk &&
+    world.frame >= (opts.shootAfterTick ?? 0) &&
+    baseThreatTank(world) === null
+  ) {
     if (shootMode === 'enemy') {
+      // SHOOT 粘滞：上一份目标集里的 SHOOT 目标还能打、还对枪有优势 ⇒ 继续打它，
+      // 不因「站定条件」每拍重算而反复进出集合（每次进出都会 `setGoals` 清路径：
+      // 整局面板 shoot 臂注入 15k→23k，胜率 125→106）。
+      const prevShoot = opts.prev?.find((g) => g.type === GOAL_SHOOT && g.trackId !== undefined)
+      if (prevShoot) {
+        const t = tanks.find(
+          (x) => x.id === prevShoot.trackId && x.alive && (x.spawnTimer ?? 0) <= 0,
+        )
+        if (
+          t &&
+          t.allegiance === 'enemy' &&
+          shootTickAt(world, player, t) >= 0 &&
+          duelAdvantage(world, player, t, tanks) &&
+          (opts.shootOnlyPrimary !== true || t.id === best.id)
+        ) {
+          const sc = centerCell(t)
+          goals.push({
+            type: GOAL_SHOOT,
+            targetKind: 2,
+            slot: 1,
+            cell: Math.min(24, sc.col) + 25 * Math.min(24, sc.row),
+            matchKey: matchKeyOf(t.aiState?.level, !!t.bonus, sc.col, sc.row),
+            trackId: t.id,
+          })
+          if (opts.shootWithHunt === true) {
+            goals.push({
+              type: GOAL_HUNT,
+              targetKind: 2,
+              slot: 2,
+              cell: Math.min(24, sc.col) + 25 * Math.min(24, sc.row),
+              matchKey: matchKeyOf(t.aiState?.level, !!t.bonus, sc.col, sc.row),
+              trackId: t.id,
+            })
+          }
+          return goals
+        }
+      }
       // A/B 臂（v11）：目标 = 火线上第一个进入的敌人。
-      const pick = pickShootTarget(world, player, tanks)
+      const pick0 = pickShootTarget(world, player, tanks)
+      const maxD = opts.shootMaxDist ?? 0
+      let pick = pick0
+      if (pick && maxD > 0) {
+        const pc0 = centerCell(player)
+        const tc0 = centerCell(pick)
+        if (Math.abs(tc0.col - pc0.col) + Math.abs(tc0.row - pc0.row) > maxD) pick = null
+      }
+      if (pick && opts.shootStillOnly === true) {
+        if (Math.abs(player.vx) + Math.abs(player.vy) > 0.05) pick = null
+      }
+      if (pick && opts.shootOnlyPrimary === true && pick.id !== best.id) pick = null
+      const maxHit = opts.shootMaxHitTicks ?? 0
+      if (pick && maxHit > 0) {
+        const hit = shootTickAt(world, player, pick)
+        if (hit < 0 || hit > maxHit) pick = null
+      }
       if (pick) {
         const sc = centerCell(pick)
         goals.push({
@@ -464,6 +569,17 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
           matchKey: matchKeyOf(pick.aiState?.level, !!pick.bonus, sc.col, sc.row),
           trackId: pick.id,
         })
+        // 副槽 HUNT（`shootWithHunt`）：SHOOT 命中即完成，弹槽后由它接着追同一辆，不等下一次注入。
+        if (opts.shootWithHunt === true) {
+          goals.push({
+            type: GOAL_HUNT,
+            targetKind: 2,
+            slot: 2,
+            cell: Math.min(24, sc.col) + 25 * Math.min(24, sc.row),
+            matchKey: matchKeyOf(pick.aiState?.level, !!pick.bonus, sc.col, sc.row),
+            trackId: pick.id,
+          })
+        }
         return goals
       }
       // 火线上有车、但对枪无优势（power / 被反压 / 多炮口）⇒ 切 HUNT（用户口径）；
