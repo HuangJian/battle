@@ -157,7 +157,7 @@ Stage 3b NN 执行层训练（冻结目标头；**关闭 dodge-l0**）
 
 > 用户 2026-12-11 裁定：**接受当前工作点**，把「速度 vs 总量」曲线写进 Stage 1 结论。
 
-**曲线（同一代码版本 · 550 个 pickup 片段 · 4× 预算 · `tools/sim/pickup-gap.ts` 配对双臂）**
+**曲线（同一代码版本 · 550 个 pickup 片段 · 4× 预算 · `tools/sim/human-replay/pickup-gap.ts` 配对双臂）**
 
 > 2026-12-11 复审：原表数字与所引目录（`tmp/pg-r13-final` / `tmp/pg-pt-*`）不符（本文复核
 > `tmp/pg-r13-final` = 52,218 拍 / 255 命中 / 2,306 受击）。下表是按目录重算的同版本读数
@@ -497,11 +497,16 @@ torch PPO · 课程解冻 · Paddle 双生 +
 
 > 用户追加口径：把录像里「只有单个目标且人类真的完成」的片段拆出来，重放到片段起点让执行器接管，
 > 从易到难打磨。**这是 §3 Stage 1 的取样基础设施**，不替代 §3 的判据面板（`panel-x121`）。
+>
+> **工具归属**：本阶段及后续「人类录像打标签 / 对齐」的全部脚本统一放 `tools/sim/human-replay/`
+> （scenario-catalog/run/common、goal-human-floor/map、human-goal-replay、pickup/hunt/defend/freeze-gap、
+> freeze-census、fire-gap-segments、long-hunt-gap、transit-gap + 覆盖/取证探针），见
+> `DECISIONS §2026-12-12-human-replay-tools-subdir`。
 
-- **目录**：`tools/sim/scenario-catalog.ts` — 五类 × 三档（pickup K=3/5/7/10 · hunt N=1/2/3 ·
+- **目录**：`tools/sim/human-replay/scenario-catalog.ts` — 五类 × 三档（pickup K=3/5/7/10 · hunt N=1/2/3 ·
   shoot T=12/30/90 · navigate 距离档 · carve M=1/3/6），每段一拍 `WorldSnapshot` + 目标集 + 成功判据 +
   人类预算；`--fresh` 只清本工具产物，manifest 带 source 戳。121 局 × 12,000 拍 ⇒ 2404 个场景。
-- **跑台**：`tools/sim/scenario-run.ts` — 父进程分片 + K 个**常驻** bun worker（无逐场景冷启动）；
+- **跑台**：`tools/sim/human-replay/scenario-run.ts` — 父进程分片 + K 个**常驻** bun worker（无逐场景冷启动）；
   逐快照 `restoreWorld` → 注入单目标 → `GoalController` 接管 → 判成败；`--compare <prev>` 直接出 `Δrate`。
 - **已修的口径 bug**（详见 `DECISIONS §2026-12-10-scenario-executor-r1`）：shoot 按开火拍（不是命中拍）回退、
   快照起点必须玩家在场、`entityGoal.cell` 用 25 网格、人类轨迹覆盖到片段结束拍。
@@ -545,7 +550,7 @@ torch PPO · 课程解冻 · Paddle 双生 +
   g54（−15）是站位上被打死重生，g55（−16）人类 20/21 发是狂暴弹幕；下一步是站位生存/威胁选靶，
   不是距离、密度或换向权重（`DECISIONS §2026-12-10-shoot-no-dodge`）。
 - **PICKUP 差距计量（2026-12-10 追加，用户口径「先算差距再打磨」）**：新增
-  `tools/sim/pickup-gap.ts`——同一拍快照起跑**配对双臂**（`GoalController` vs `ReplayInput` 续播人类输入），
+  `tools/sim/human-replay/pickup-gap.ts`——同一拍快照起跑**配对双臂**（`GoalController` vs `ReplayInput` 续播人类输入），
   自检「人类臂完成拍 == 目录人类预算」550/550 逐拍相等。
   **修判据 bug**：旧 `scenario-run` 的 pickup 判据是「道具消失」，而 `POWERUP_TIMEOUT_MS=20000` 会过期消失
   ⇒ 4× 预算下虚高 7 局（k10 99.1% vs 真实 96.8%）；改为「消失那一拍玩家足迹与道具矩形相交」。
@@ -673,7 +678,7 @@ torch PPO · 课程解冻 · Paddle 双生 +
   **结论**：三目标要同时成立，只能提高瞄准质量（更少时间打同样的枪），不是靠停或绕
   （报告 §9；`DECISIONS §2026-12-11-fire-step-safe-gate`）。
 
-- **逐拍对齐 → 两个缺省改动（2026-12-11，零训练）**：新增 `tools/sim/fire-gap-segments.ts`
+- **逐拍对齐 → 两个缺省改动（2026-12-11，零训练）**：新增 `tools/sim/human-replay/fire-gap-segments.ts`
   （同一快照双 World 逐拍锁步；人类 vs 执行器各 46,871 对齐拍、550 个 pickup 片段），按 40 拍窗口
   排「命中差 + 受击差」找最悬殊片段。**结论**：开火数/命中率/等时命中密度都不落后（瞄准枪
   3.52 vs 3.46 /千拍、每瞄准枪命中 1.152 vs 1.093）；**唯一结构性落后是移动中受击 2.0×**
@@ -738,7 +743,7 @@ torch PPO · 课程解冻 · Paddle 双生 +
   （`DECISIONS §2026-12-11-lane-entry-attribution`；报告 §13）
 
 - **HUNT 配对打磨（2026-12-11，零训练；用户「pickup/shoot 已对齐，接下来打磨 hunt」）**：新增
-  `tools/sim/hunt-gap.ts` 配对双臂（exec `GoalController` vs human `ReplayInput`，112 个 hunt 片段，
+  `tools/sim/human-replay/hunt-gap.ts` 配对双臂（exec `GoalController` vs human `ReplayInput`，112 个 hunt 片段，
   自检人类臂复现预算 106/108）。**口径修正**：建目录 `enemyIds` 只含已落地目标，106/112 场景漏掉
   一辆「落地中」敌车 ⇒ 判据与预算改为「快照处全部敌车」（= 建目录清场语义）。基线（旧执行器）：
   清场 **45.5%** vs 人类 94.6%、受击 1.01 vs 0.28/千拍、失败 42 例 `state_end`（40 基地被拆）。
@@ -827,7 +832,7 @@ torch PPO · 课程解冻 · Paddle 双生 +
 
 **步骤**
 
-1. 把探针固化：`tools/sim/defend-gap.ts`（读 `base-threat-anchor` 的 onset 定义，四臂、同快照同窗口），
+1. 把探针固化：`tools/sim/human-replay/defend-gap.ts`（读 `base-threat-anchor` 的 onset 定义，四臂、同快照同窗口），
    `scenario-catalog.ts` 增 `defend1` 类（供 `scenario-run` 复用与 Stage 2 采样）。
 2. 跑 `exec-single` vs `exec-dispatch`：先回答「重选是否比锁死更能保住基地」，这是本轮唯一的新鲜读数。
 3. 失败归因（按 `failure_class`）：`被别的车拆` / `目标太远来不及` / `冷却不够（armor 4 发）` /
@@ -838,7 +843,7 @@ torch PPO · 课程解冻 · Paddle 双生 +
 
 #### §14.1 执行结果（2026-12-11 当日，零训练）
 
-工具 `tools/sim/defend-gap.ts`（四臂：human / single / dispatch / idle，同快照、窗口 900 拍、
+工具 `tools/sim/human-replay/defend-gap.ts`（四臂：human / single / dispatch / idle，同快照、窗口 900 拍、
 锚点半径 12 格）。**452 段 / 93 局**。判据（族内）：全杀光 ≥80% · 基地被拆 ≤ 人类 · 环墙墙损 ≤ 人类。
 
 | 臂 | 全杀光 | 击杀 p50 | 目标拆墙 | 敌墙损 | 自拆墙 | **基地被拆** | damage | 死亡 |
@@ -888,7 +893,7 @@ A/B：锚点 A 击杀 88.9→**90.2%**、基地被拆 9.0→**8.2%**、墙损 74
 defend1 持平；hunt1 400 段逐字节不变；**未测** hunt 终局族（现有面板不可用）。
 残余：差集 4/15 是「追不到（≥6 格）」= 路线问题。见 `DECISIONS §2026-12-11-stance-hold`。
 
-### 14.3 长时段多目标 hunt（2026-12-11，`tmp/long-hunt-gap.ts`）
+### 14.3 长时段多目标 hunt（2026-12-11，`tools/sim/human-replay/long-hunt-gap.ts`）
 
 段定义：人类击杀序列 ≤180 拍归段、段内 ≥2 杀且换过目标；起点 = 首杀前 120 拍；
 目标集 = 段内被杀的那几辆；窗口 ≥900 拍。x121 共 **381 段**（2 杀 285 / 3 杀 64 / 4 杀 22 / 5 杀 8）。
@@ -917,7 +922,7 @@ defend1 工作点 91.2% / 基地 6.4% 不变。
 > 报告 `reports/freeze-executor-20261211.md`；决策 `DECISIONS §2026-12-11-freeze-phase-policy`
 > / `§2026-12-11-blocker-rect-geometry`；读数 `tmp/freeze-census-x121` · `tmp/fg-final` · `tmp/fg-ab`。
 
-**人类普查**（`tools/sim/freeze-census.ts`，83 段 / 97,002 冻结拍）：冰期是交战窗口（交战 66–81% 拍），
+**人类普查**（`tools/sim/human-replay/freeze-census.ts`，83 段 / 97,002 冻结拍）：冰期是交战窗口（交战 66–81% 拍），
 **晚期拾取率 2.60/千拍（全期最高）**、DEFEND 率 22→11% 随剩余递减；敌 ≤10 格时交战率 85–96%，
 敌 11+ 才让位给拾取（30–55%）；敌 5–6 + 道具 ≤2 时 73% 先捡；起点只有 43% 段有敌 ≤8 格。
 
@@ -981,3 +986,45 @@ late 交战半径 2/3/4（拾取 168–172）· mid 脚边半径 4/5/6（拾取 
 mid 拾取 1.37 vs 1.55（冰期总时长的投影）· g68/g113 仍 0 杀（水袋 + 冻结在半格的车体夹死，
 时间成本已由 stall 120 回收）。回归：1,656 场景面板逐档相同或 +1（`tmp/sr-base.log` vs
 `tmp/sr-blockerfix.log`）；hunt1 1,143 场景加 stall 120 逐字节不变（`tmp/hg-stall0` vs `tmp/hg-stall120`）。
+
+### 14.5 x185 全量复测 + NAVIGATE 族宽口径（扩展转场段）（2026-12-12，零训练）
+
+> 用户口径：以最新扩充的 `nn-demo/human-classic35-hard-x185.ndjson`（185 局 / 1,138,686 拍）重新验证校准；
+> 指标悬殊处逐帧归因；最后把未对齐场景归纳成目标族，使 **>90% 拍数完成对齐**。
+> 报告 `reports/executor-x185-20261212.md`；决策 `DECISIONS §2026-12-12-x185-executor-calibration` /
+> `§2026-12-12-transit-family-coverage` / `§2026-12-12-hunt-gap-gate-forwarding`。
+
+**① 五族复测（同代码对照，无回归）**
+
+| 族 | 人类 | exec x185 | exec x121 基线 |
+|---|---:|---:|---:|
+| pickup 865 段 完成 / ≤1× | 99.9% | 99.2% / 86.4% | 99.3% / 86.5% |
+| hunt 终局 174 段 清场 | 96.6% | 87.9%（n03 84.8%） | 84.8% |
+| hunt1 1,129 段 清场 / damage | 99.6% / 8,160 | 95.0% / 22,902（2.8×） | 93.6% |
+| long-hunt 1,711 段 击杀 / damage | 73.4% / 34,766 | 71.3% / 90,146（2.6×） | 70.8% / 46,598 |
+| shoot s2 / s3plus ok@1.5× | — | 69.1% / 93.8% | 69.7% / 92.3% |
+| defend1 590 段 全杀光 / 基地被拆 | 87.1% / 3.1% | 91.2% / 6.3% | 91.2% / 6.4% |
+| freeze 127 段 n2s 杀/中/捡 | 696/1,894/289 | **720/1,986/293** | 同 |
+
+**② 逐帧归因（典型片段）**：shoot s2 失败 123/398 全 timeout，失败集 exec 116 枪 **0 中** vs 人类 246 枪 107 中
+（`shoot-g45-t792`：`shootAt=34` 后站定每 ~51 拍打远距遮挡目标）；hunt1 `hunt1-g94-t2854`（damage 372 vs 0）
+人类站定找安全射线、exec 持续机动吃弹；defend1 37/37 基地被拆段**目标全部存活**、平均命中 0.9 发
+（幸存段 1.9）⇒ 缺口=远距瞄准 / 站位选择 / 追击质量，均属 Stage 2，规则层已到边际。
+
+**③ 迭代实验**：`--muzzle-gate` 修复转发后重测（详见 DECISIONS）——hunt1 受击 −22%、damage −19%，
+但清场 −0.8pp、振荡 21→30；defend1 damage −10.7% 而基地被拆不变 ⇒ **仍缺省关**。
+
+**④ 未覆盖拍归纳 → 标签口径修正（v2.9 → v2.10，用户裁定）**：旧口径未覆盖的持续移动段经复核就是 NAVIGATE
+（72.5% 整段无 NAVIGATE 标签、执行器两侧读数无差异 ⇒ 不单开目标族）。据此改 `export-goal-labels-v2.ts`：
+(a) **开火位移兜底**——无任何 CARVE/SHOOT/HUNT 的开火拍按最近子弹归 CARVE/HUNT（覆盖率 97.9%→99.7%）；
+(b) **NAVIGATE 段级化**——连续未开火、长度 ≥20、未位移占比 <30%、HUNT 优先（拍数 83,182→162,740）；
+(c) **HUNT 跨段合并**——两段相隔 ≤70 且间隔满足**整段三选一**（没开过火 / 没位移过 / 期间有破墙）⇒ 并成一段；
+合并拍目标取**该拍实时最近的活敌**（敌人会动、可能多个，不固定格子；无活敌才退化用后一段目标格）。
+
+**⑤ 覆盖终算（严格标签口径，`tools/sim/human-replay/coverage-x185.ts` @ v2.10）**：A（5 族）**84.7%** +
+N（NAVIGATE/CARVE）**10.8%** = **95.5%**（>90% 达标），空标签 10.5%→4.5%；执行器五族面板逐字节不变。
+`tools/sim/human-replay/transit-gap.ts` 降为可选量测工具（v2.10 后不再必需）。
+
+**⑥ 下一轮**：defend 基地存活需「谁在打基地就先打谁」的连续重选 + 主/副槽并发（§3 双目标载体）；
+shoot 远距遮挡瞄准、hunt 远距安全站位 → Stage 2 的瞄准/走位质量；残量 U（4.5%，静止/收尾）若要把口径推到 ~99%
+再单开「开局/复活/过关过渡」族。
