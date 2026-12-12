@@ -65,6 +65,7 @@ interface Args {
   shootIdleClose: number
   trace: number
   traceEvery: number
+  probeEvery: number
 }
 
 function argNum(argv: string[], flag: string, dflt: number): number {
@@ -116,6 +117,7 @@ function parseArgs(argv: string[]): Args {
     shootIdleClose: Math.floor(argNum(argv, '--shoot-idle-close', 0)),
     trace: Math.floor(argNum(argv, '--trace', -1)),
     traceEvery: Math.max(1, Math.floor(argNum(argv, '--trace-every', 24))),
+    probeEvery: Math.max(0, Math.floor(argNum(argv, '--probe-every', 0))),
   }
 }
 
@@ -167,6 +169,7 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   dodge: args.dodge,
   shootIdleClose: args.shootIdleClose,
   traceEvery: args.trace >= 0 ? args.traceEvery : 0,
+  probeEvery: args.probeEvery,
 }))
 
 let rows: GameRow[]

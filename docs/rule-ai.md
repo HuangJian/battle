@@ -78,6 +78,34 @@ bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
 当前读数（x185，人类录像开局起跑）：**125 胜 / 185（67.6%）**，基地被拆 46，玩家命尽 9（阵亡 226 次），超时 5。
 对照：人类同世界 175 胜。
 
+## 基准：人类目标 vs 自我规划（2026-12-12 校准）
+
+「重放人类目标」= `tools/sim/human-replay/human-goal-base.ts`（**危险段快照**起跑，人类标签每 12 拍注入）。
+同口径三块面板（当前代码）：
+
+| 面板 | 人类目标臂 | Rule AI 自我规划 |
+|---|---|---|
+| 9 段危险集（`human-goal-base` / `auto-goal-base --danger-only`） | 8/9 清场、基地被拆 0 | **9/9 清场、基地被拆 0** |
+| 174 段危险集（`--danger`） | 92/174 清场、基地被拆 27 | **159/174 清场、基地被拆 10** |
+| 整局 185 局（同名开局世界） | 人类原始输入 **175/185**；人类标签注入 **0/185**；目标 oracle **108/185** | **125/185** |
+
+整局版 = `human-goal-game.ts`：从开局世界起跑，人类标签按 game 切片后由 `WorkerPool` 并行注入，
+执行器与 `auto-goal-game.ts` 同参。标签臂 **0/185** —— 标签来自人类世界，执行器世界一分叉
+`matchKey` 就指向不存在的车/另一辆车，目标层被拖死；**人类标签不能当整局上限**。
+`--goal-mode oracle` 只借人类的目标选择（主 HUNT 换成人类在打的那辆车），108/185 < 125/185
+⇒ 人类的目标选择对这套执行器更差，**整局缺口不在「选谁」**。
+
+整局配对读数（同拍、同开局世界）：k=2400 击杀 6.6 vs 人类 6.5、场上活敌 3.7 vs 3.8，
+但基地 HP **91 vs 118**、玩家 HP **140 vs 183** ⇒ 差距在**挨打**（防守/走位），不在击杀效率。
+
+```bash
+# 整局「人类目标回放」臂（三种口径；oracle = 只借人类目标选择）
+bun tools/sim/human-replay/human-goal-game.ts --goal-mode all|combat|primary|oracle
+# 整局诊断采样（probes / humanProbes / baseHits）
+bun tools/sim/human-replay/auto-goal-game.ts --probe-every 240
+```
+
+
 ## 命名规则
 
 - 文档与提交信息：**Rule AI**（不写「规则 AI」「规则目标+执行」）。

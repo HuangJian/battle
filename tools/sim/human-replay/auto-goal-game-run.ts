@@ -9,6 +9,8 @@ import { Simulation } from '../../../src/game/Simulation'
 import { GoalController } from '../../../src/ai/rule'
 import { inferGoals } from '../../../src/ai/rule/auto-goal'
 import { centerCell } from '../../../src/ai/rule/grid'
+import { cellShootsBase } from '../../../src/ai/rule/base-threat'
+import { laneAhead } from '../../../src/ai/rule/seal'
 import type { GoalTokenLike } from '../../../src/ai/rule/types'
 import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/ai/rule/tuning'
 import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/ai/rule/threat'
@@ -60,6 +62,21 @@ export interface GameTask {
   shootIdleClose: number
   /** 逐拍打印（只在串行 CLI 里用；worker 恒为 -1）。 */
   traceEvery: number
+  /** 采样间隔（拍；0 = 不采样）。只用于败因分析，不参与决策。 */
+  probeEvery?: number
+}
+
+export interface GameProbe {
+  k: number
+  baseHp: number
+  kills: number
+  /** 场上活着且已出场的敌车数。 */
+  alive: number
+  /** 玩家中心离基地的曼哈顿格距（-1 = 无玩家）。 */
+  playerD: number
+  playerHp: number
+  /** 该拍是否处于冻结期（freezeTimer > 0）。 */
+  frozen: boolean
 }
 
 export interface GameRow {
@@ -97,6 +114,12 @@ export interface GameRow {
   lossDefAge: number
   /** 逐拍轨迹（只有 `traceEvery > 0` 时非空）。 */
   trace: string[]
+  /** 分区间采样（只有 `probeEvery > 0` 时非空）。 */
+  probes?: GameProbe[]
+  /** 人类臂的同拍采样（同 `probes` 口径）。 */
+  humanProbes?: GameProbe[]
+  /** 基地掉血现场（只有 `probeEvery > 0` 时非空）：当时的目标与「能直射基地」的车。 */
+  baseHits?: string[]
 }
 
 export const TYPE_NAMES: Record<number, string> = {
@@ -205,6 +228,36 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     dodge: false,
     shootIdleClose: 0,
     traceEvery: 0,
+    probeEvery: 0,
+  }
+}
+
+/** 任务 → `inferGoals` 参数（CLI / worker / 诊断工具共用同一份，防两处漂移）。 */
+export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] {
+  return {
+    pickupRadius: task.pickupRadius,
+    pickupFirstRadius: task.pickupFirstRadius,
+    pickupWide: task.pickupWide,
+    pickupDetour: task.pickupDetour,
+    shoot: task.shoot,
+    shootMode: task.shootMode,
+    shootHold: task.shootHold,
+    opening: task.opening,
+    openingWindow: task.openingWindow,
+    defendLos: task.defendLos,
+    stick: task.stick,
+    nearBaseDist: task.nearBaseDist,
+    closeRadius: task.closeRadius,
+    closeBaseSlack: task.closeBaseSlack,
+    closeBonus: task.closeBonus,
+    nearestWhenSafe: task.nearestWhenSafe,
+    lowHpRetreat: task.lowHpRetreat,
+    defendDist: task.defendDist,
+    ringDanger: task.ringDanger,
+    multiHunt: task.multiHunt,
+    multiHuntBand: task.multiHuntBand,
+    baseShooterFirst: task.baseShooterFirst,
+    defendCover: task.defendCover,
   }
 }
 
@@ -220,6 +273,8 @@ export function runGameTask(task: GameTask): GameRow {
   let humanTicks = 0
   let humanDeaths = 0
   const humanTrace: { col: number; row: number; hp: number }[] = []
+  const humanProbes: GameProbe[] = []
+  const probeEvery = task.probeEvery ?? 0
   {
     const hw = setupWorld(replay)
     const hi = new ReplayInput(replay.frames)
@@ -230,6 +285,22 @@ export function runGameTask(task: GameTask): GameRow {
       hi.advance()
       for (const ev of hw.consumeEvents()) {
         if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') humanDeaths += 1
+      }
+      if (probeEvery > 0 && humanTicks > 0 && humanTicks % probeEvery === 0) {
+        let alive = 0
+        for (const t of hw.allTanks) {
+          if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) alive += 1
+        }
+        const p = hw.player
+        humanProbes.push({
+          k: humanTicks,
+          baseHp: hw.baseHp,
+          kills: hw.enemiesTotal - hw.enemiesRemaining,
+          alive,
+          playerD: p ? Math.abs(centerCell(p).col - 12) + Math.abs(centerCell(p).row - 24) : -1,
+          playerHp: p?.hp ?? -1,
+          frozen: hw.freezeTimer > 0,
+        })
       }
       if (task.traceEvery > 0) {
         const p = hw.player
@@ -264,35 +335,12 @@ export function runGameTask(task: GameTask): GameRow {
   let lossDefAge = -1
   let prevGoals: GoalTokenLike[] = []
   const trace: string[] = []
+  const probes: GameProbe[] = []
+  const baseHits: string[] = []
   let k = 0
   for (k = 1; k <= budget; k++) {
     if (k === 1 || k - lastDecision >= task.every) {
-      const goals = inferGoals(w, {
-        pickupRadius: task.pickupRadius,
-        pickupFirstRadius: task.pickupFirstRadius,
-        pickupWide: task.pickupWide,
-        pickupDetour: task.pickupDetour,
-        shoot: task.shoot,
-        shootMode: task.shootMode,
-        shootHold: task.shootHold,
-        opening: task.opening,
-        openingWindow: task.openingWindow,
-        defendLos: task.defendLos,
-        stick: task.stick,
-        nearBaseDist: task.nearBaseDist,
-        closeRadius: task.closeRadius,
-        closeBaseSlack: task.closeBaseSlack,
-        closeBonus: task.closeBonus,
-        nearestWhenSafe: task.nearestWhenSafe,
-        lowHpRetreat: task.lowHpRetreat,
-        defendDist: task.defendDist,
-        ringDanger: task.ringDanger,
-        multiHunt: task.multiHunt,
-        multiHuntBand: task.multiHuntBand,
-        baseShooterFirst: task.baseShooterFirst,
-        defendCover: task.defendCover,
-        prev: prevGoals,
-      })
+      const goals = inferGoals(w, { ...goalOptionsOf(task), prev: prevGoals })
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
         .join('|')
@@ -346,6 +394,24 @@ export function runGameTask(task: GameTask): GameRow {
     sim.tick()
     ctl.endFrame()
     if (firstBaseHit < 0 && w.baseHp < hpBefore) firstBaseHit = k
+    if (probeEvery > 0 && w.baseHp < hpBefore) {
+      const act = ctl.activeGoal
+      const shooters: string[] = []
+      for (const t of w.allTanks) {
+        if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+        const c = centerCell(t)
+        const d = Math.abs(c.col - 12) + Math.abs(c.row - 24)
+        const lane = laneAhead(w, t)
+        if (cellShootsBase(w, c.col, c.row) || lane === 'base' || lane === 'ring') {
+          shooters.push(
+            `#${t.id}@${c.col},${c.row}(d${d},${lane}${cellShootsBase(w, c.col, c.row) ? ',aim' : ''})`,
+          )
+        }
+      }
+      baseHits.push(
+        `k=${k} act=${act ? `${TYPE_NAMES[act.type] ?? act.type}:${act.trackId ?? act.cell ?? '-'}` : 'HOLD'} shooters=[${shooters.join(' ')}]`,
+      )
+    }
     for (const ev of w.consumeEvents()) {
       if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') {
         playerDeaths += 1
@@ -370,6 +436,22 @@ export function runGameTask(task: GameTask): GameRow {
         lossNear = near
         lossDefAge = lastDefTick < 0 ? -1 : k - lastDefTick
       }
+    }
+    if (probeEvery > 0 && k % probeEvery === 0) {
+      let alive = 0
+      for (const t of w.allTanks) {
+        if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) alive += 1
+      }
+      const p = w.player
+      probes.push({
+        k,
+        baseHp: w.baseHp,
+        kills: total - w.enemiesRemaining,
+        alive,
+        playerD: p ? Math.abs(centerCell(p).col - 12) + Math.abs(centerCell(p).row - 24) : -1,
+        playerHp: p?.hp ?? -1,
+        frozen: w.freezeTimer > 0,
+      })
     }
     if (w.state !== 'playing') break
   }
@@ -402,5 +484,8 @@ export function runGameTask(task: GameTask): GameRow {
     lossNear,
     lossDefAge,
     trace,
+    ...(probes.length > 0 ? { probes } : {}),
+    ...(humanProbes.length > 0 ? { humanProbes } : {}),
+    ...(baseHits.length > 0 ? { baseHits } : {}),
   }
 }
