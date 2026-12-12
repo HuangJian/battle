@@ -37,6 +37,8 @@ interface Args {
   pickup: boolean
   pickupRadius: number
   pickupFirstRadius: number
+  pickupWide: number
+  pickupDetour: number
   shoot: boolean
   shootHold: boolean
   shootMode: 'spot' | 'enemy'
@@ -49,6 +51,9 @@ interface Args {
   nearBaseDist: number
   closeRadius: number
   closeBaseSlack: number
+  closeBonus: number
+  nearestWhenSafe: boolean
+  lowHpRetreat: number
   defendDist: number
   ringDanger: number
   multiHunt: number
@@ -57,6 +62,7 @@ interface Args {
   defendCover: boolean
   stanceMax: number
   dodge: boolean
+  shootIdleClose: number
   trace: number
   traceEvery: number
 }
@@ -82,6 +88,8 @@ function parseArgs(argv: string[]): Args {
     pickup: !argv.includes('--no-pickup'),
     pickupRadius: Math.floor(argNum(argv, '--pickup-radius', 8)),
     pickupFirstRadius: Math.floor(argNum(argv, '--pickup-first-radius', 6)),
+    pickupWide: Math.floor(argNum(argv, '--pickup-wide', 16)),
+    pickupDetour: Math.floor(argNum(argv, '--pickup-detour', 6)),
     shoot: argv.includes('--shoot'),
     shootHold: argv.includes('--shoot-hold'),
     shootMode: argv.includes('--shoot-enemy') ? 'enemy' : 'spot',
@@ -94,6 +102,9 @@ function parseArgs(argv: string[]): Args {
     nearBaseDist: Math.floor(argNum(argv, '--near-base', 16)),
     closeRadius: Math.floor(argNum(argv, '--close-radius', 5)),
     closeBaseSlack: argNum(argv, '--close-slack', 0),
+    closeBonus: Math.floor(argNum(argv, '--close-bonus', 6)),
+    nearestWhenSafe: argv.includes('--nearest-safe'),
+    lowHpRetreat: Math.floor(argNum(argv, '--low-hp', 0)),
     defendDist: Math.floor(argNum(argv, '--defend-dist', 8)),
     ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
     multiHunt: Math.floor(argNum(argv, '--multi-hunt', 0)),
@@ -102,6 +113,7 @@ function parseArgs(argv: string[]): Args {
     defendCover: argv.includes('--defend-cover'),
     stanceMax: Math.floor(argNum(argv, '--stance-max', 0)),
     dodge: argv.includes('--dodge'),
+    shootIdleClose: Math.floor(argNum(argv, '--shoot-idle-close', 0)),
     trace: Math.floor(argNum(argv, '--trace', -1)),
     traceEvery: Math.max(1, Math.floor(argNum(argv, '--trace-every', 24))),
   }
@@ -128,6 +140,8 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   ticks: args.ticks,
   pickupRadius: args.pickup ? args.pickupRadius : 0,
   pickupFirstRadius: args.pickupFirstRadius,
+  pickupWide: args.pickupWide,
+  pickupDetour: args.pickupDetour,
   shoot: args.shoot,
   shootMode: args.shootMode,
   shootHold: args.shootHold,
@@ -140,6 +154,9 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   nearBaseDist: args.nearBaseDist,
   closeRadius: args.closeRadius,
   closeBaseSlack: args.closeBaseSlack,
+  closeBonus: args.closeBonus,
+  nearestWhenSafe: args.nearestWhenSafe,
+  lowHpRetreat: args.lowHpRetreat,
   defendDist: args.defendDist,
   ringDanger: args.ringDanger,
   multiHunt: args.multiHunt,
@@ -148,6 +165,7 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   defendCover: args.defendCover,
   stanceMax: args.stanceMax,
   dodge: args.dodge,
+  shootIdleClose: args.shootIdleClose,
   traceEvery: args.trace >= 0 ? args.traceEvery : 0,
 }))
 
@@ -193,6 +211,13 @@ console.log(
   `# 人类同世界对照：胜利 ${rows.filter((r) => r.humanWin).length} · 基地被拆 ${rows.filter((r) => r.humanBaseDead).length}`,
 )
 console.log(
+  `# SHOOT 执行：总拍数 ${rows.reduce((a, r) => a + r.shootTicks, 0)} · 原地空转 ${rows.reduce((a, r) => a + r.shootIdle, 0)}（${(
+    (100 * rows.reduce((a, r) => a + r.shootIdle, 0)) /
+    Math.max(
+      1,
+      rows.reduce((a, r) => a + r.shootTicks, 0),
+    )
+  ).toFixed(1)}%）`,
   `# 首次击杀 p50 拍 ${p50(rows.map((r) => r.firstKill).filter((x) => x > 0))} · 局时 p50 ${p50(rows.map((r) => r.ticks))} · 击杀 p50 ${p50(rows.map((r) => r.kills))}`,
 )
 const byOpen = new Map<string, { n: number; win: number }>()

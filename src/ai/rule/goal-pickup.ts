@@ -29,6 +29,42 @@ export interface PickupTarget {
  * 最近的可拾取道具：玩家中心格到道具格曼哈顿 ≤ `radius`（平局取小 id）。
  * 只读、零 RNG；道具格必须能站 2×2 车身（`vertexForCell`）。
  */
+/**
+ * 顺路拾取：半径更大（`radius`），但要求**绕路代价** ≤ `maxDetour`（曼哈顿多走的格数）。
+ * 依据（同世界对比，命尽局）：人类有目标标签的拍里 22% 在捡道具，我们的 8 格半径漏掉大半；
+ * 直接放大半径（10 格 = 90 胜）会为了道具离开基地，所以只收「去目标路上顺手」的。
+ */
+export function nearestPickupOnWay(
+  world: World,
+  player: Tank,
+  radius: number,
+  dest: { col: number; row: number },
+  maxDetour: number,
+): PickupTarget | null {
+  if (radius <= 0 || maxDetour <= 0) return null
+  const pc = centerCell(player)
+  const direct = Math.abs(dest.col - pc.col) + Math.abs(dest.row - pc.row)
+  let best: PickupTarget | null = null
+  let bestD = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+    if (d > radius) continue
+    const rest = Math.abs(dest.col - col) + Math.abs(dest.row - row)
+    if (d + rest - direct > maxDetour) continue
+    if (d < bestD) {
+      const v = vertexForCell(world, col, row)
+      if (v < 0) continue
+      bestD = d
+      best = { cell: v, type: pu.type, d }
+    }
+  }
+  return best
+}
+
 export function nearestPickup(world: World, player: Tank, radius: number): PickupTarget | null {
   if (radius <= 0) return null
   const pc = centerCell(player)

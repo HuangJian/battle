@@ -63,6 +63,12 @@ export interface GoalControllerOptions {
   dodgeShoot?: boolean
   /** SHOOT 空放枪门（缺省 `tuning.BLIND_MIN_PROB`；0 = 关）：无精确解时得分低于它就不开火。 */
   shootMinScore?: number
+  /**
+   * SHOOT 空转 N 拍后向最近敌车靠拢（拍数；缺省 0 = 关，站死）。A/B 开关。
+   * 依据（2026-12-12 整局面板）：`--shoot` 局里 SHOOT 目标执行 344k 拍、其中 38% 原地空转、
+   * 超时 49 局——站住等敌人进火线，敌人走开后就自己和基地一起被放干。
+   */
+  shootIdleClose?: number
   /** 长提前量放行门（缺省 `tuning.LEAD_MIN_PROB` = 1）：`leadProbability` 低于它就不打。 */
   leadMinProb?: number
   /** 横穿时机模型（缺省 true；`false` 为旧臂）：预测敌人穿过当前射线，提前 ≤ `CROSS_WAIT_MAX_TICKS` 持火等待。 */
@@ -786,6 +792,10 @@ export interface GoalControllerStats {
   huntLaneHolds: number
   /** HUNT 站位时间锁（`huntStanceLock`）：命中锁定的拍数。 */
   stanceLocks: number
+  /** 诊断：SHOOT 目标在执行的拍数（站位等待 + 开火）。 */
+  shootTicks: number
+  /** 诊断：其中「没有可打方向、原地停住」的拍数。 */
+  shootIdleTicks: number
 }
 
 /** 空统计块（构造与 `reset()` 用同一份，别在别处手抄字段）。 */
@@ -832,5 +842,7 @@ export function emptyStats(): GoalControllerStats {
     alignSteps: 0,
     huntLaneHolds: 0,
     stanceLocks: 0,
+    shootTicks: 0,
+    shootIdleTicks: 0,
   }
 }

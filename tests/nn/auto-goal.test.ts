@@ -358,6 +358,20 @@ describe('auto-goal 纯规则目标识别', () => {
     ])
   })
 
+  it('顺路拾取：宽 16 格内、绕路 ≤6 才捡', () => {
+    const w = makeWorld()
+    // 主目标 (1,1)：玩家在基地带，去那儿的直线上放一个 12 格外的道具 ⇒ 该捡。
+    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeItem(w, 7, 17)
+    let goals = inferGoals(w, { ringDanger: -1 })
+    expect(goals.map((g) => g.type)).toContain(GOAL_PICKUP)
+    // 同样远、但绕路 16 格的道具 ⇒ 不捡（会为了它离开基地）。
+    w.powerUps.length = 0
+    placeItem(w, 20, 23)
+    goals = inferGoals(w, { ringDanger: -1 })
+    expect(goals.map((g) => g.type)).not.toContain(GOAL_PICKUP)
+  })
+
   it('多个道具取离玩家最近的（平局取小 id）', () => {
     const w = makeWorld()
     placeEnemy(w, 1, 1, 'basic', 'down')

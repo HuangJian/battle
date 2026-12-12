@@ -12,7 +12,7 @@ import { dBaseOf } from './goal-geom'
 import { centerCell } from './grid'
 import { laneAhead } from './seal'
 
-export function threatScore(world: World, t: Tank, player: Tank | null): number {
+export function threatScore(world: World, t: Tank, player: Tank | null, closeBonus = 6): number {
   const c = centerCell(t)
   const dBase = dBaseOf(t)
   let score = dBase
@@ -23,7 +23,9 @@ export function threatScore(world: World, t: Tank, player: Tank | null): number 
   if (dBase <= 8) score -= 6
   if (player) {
     const pc = centerCell(player)
-    if (Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row) <= 3) score -= 6
+    if (closeBonus > 0 && Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row) <= 3) {
+      score -= closeBonus
+    }
   }
   if (t.hp <= 150) score -= 2
   return score

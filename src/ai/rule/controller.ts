@@ -348,6 +348,10 @@ export class GoalController implements InputLike {
   private readonly dodgeShoot: boolean
   /** SHOOT 空放枪门：无精确解时 `blindShotScore` 低于它就不开火（0 = 关，保持旧行为）。 */
   private readonly shootMinScore: number
+  /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
+  private readonly shootIdleClose: number
+  /** 连续空转拍数。 */
+  private shootIdleRun = 0
   /** 长提前量放行门（`leadProbability` 下限）。 */
   private readonly leadMinProb: number
   /** 横穿时机模型：预测敌人穿过当前射线，提前持火到交会拍再开。 */
@@ -648,6 +652,7 @@ export class GoalController implements InputLike {
     this.dodge = opts.dodge === true
     this.dodgeShoot = opts.dodgeShoot === true
     this.shootMinScore = Math.max(0, opts.shootMinScore ?? BLIND_MIN_PROB)
+    this.shootIdleClose = Math.max(0, opts.shootIdleClose ?? 0)
     this.leadMinProb = Math.max(0, Math.min(1, opts.leadMinProb ?? LEAD_MIN_PROB))
     this.crossWait = opts.crossWait !== false
     // 缺省开（用户 2026-12-10 口径「pickup 路上顺手开火」）；`turnFire:false` 为配对旧臂。
@@ -2382,6 +2387,7 @@ export class GoalController implements InputLike {
     // 所以只有「朝向已经对」的那一发能真正打出去；朝向不对的拍只转向、不开火。
     // 诊断：就绪+firing 却没发出子弹 ~1,012 拍，全部是这类被取消的枪。
     if (goalType === GOAL_SHOOT) {
+      this.stats.shootTicks += 1
       const enemies = this.world.allTanks.filter(
         (t) => t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0,
       )
@@ -2430,6 +2436,7 @@ export class GoalController implements InputLike {
         bestScore >= facingScore * turnAdvantage
       if (facingEligible && !betterElsewhere) {
         this.setMove(null)
+        this.shootIdleRun = 0
         this.firing = true
         return
       }
@@ -2438,6 +2445,29 @@ export class GoalController implements InputLike {
         return
       }
       this.stats.silentNoLane += 1
+      this.stats.shootIdleTicks += 1
+      // 空转 N 拍后靠拢（2026-12-12 A/B，缺省关）：站死等敌人进线 = 把基地让出去。
+      if (this.shootIdleClose > 0 && enemies.length > 0) {
+        this.shootIdleRun += 1
+        if (this.shootIdleRun >= this.shootIdleClose) {
+          let near = enemies[0]!
+          let nd = Infinity
+          for (let i = 0; i < enemies.length; i++) {
+            const e = enemies[i]!
+            const d = Math.abs(e.x - player.x) + Math.abs(e.y - player.y)
+            if (d < nd) {
+              nd = d
+              near = e
+            }
+          }
+          const dx = near.x + near.w / 2 - (player.x + player.w / 2)
+          const dy = near.y + near.h / 2 - (player.y + player.h / 2)
+          const pref: Direction =
+            Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up'
+          this.setMove(this.safeStep(player, pref))
+          return
+        }
+      }
       // 2026-12-10 站位 A/B：窗口内换位持续负收益（无预算 1,677 / 24 拍 1,614 / 延迟 1,643
       // vs 原地 1,724），故恢复原地 HOLD。四向转向仍保留（上面 AIM_DIRS 循环）。
       this.setMove(null)

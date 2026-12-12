@@ -37,7 +37,7 @@ import { baseThreatTank } from './goal-base-alert'
 import { defendCell, defendCellLos, defendCoverCell } from './goal-defend'
 import { dBaseOf } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
-import { PICKUP_FIRST_TYPES, nearestPickup } from './goal-pickup'
+import { PICKUP_FIRST_TYPES, nearestPickup, nearestPickupOnWay } from './goal-pickup'
 import { matchKeyOf } from './goal-set'
 import { anyInLine, duelBlocked, pcCell, pickShootTarget, pickSnipeSpot } from './goal-shoot'
 import { threatScore } from './goal-threat-score'
@@ -64,6 +64,15 @@ export interface AutoGoalOptions {
   huntRadius?: number
   /** 顺路拾取半径（格，缺省 8；0 = 关）：最近存活道具在半径内时给 PICKUP。 */
   pickupRadius?: number
+  /**
+   * 宽半径（格，缺省 **16**；≤ `pickupRadius` = 关）：「去 HUNT 目标路上」的道具，只要绕路 ≤ `pickupDetour` 也捡。
+   * 依据：同世界对比里人类 22% 的标签拍在捡道具，我们 8 格半径漏掉大半；直接放大半径
+   * （10 格 = 90 胜）会离基地太远 ⇒ 用绕路上限而不是纯半径。
+   */
+  pickupWide?: number
+  /** 顺路拾取的绕路上限（格，缺省 **6**）：`d(Player,PU) + d(PU,目标) − d(Player,目标)`。
+   *  整局面板：宽 16 / 绕 6 = 125 胜（基线 122）、命尽 9（基线 11）、阵亡 226（基线 238）；绕 8 反而 117。 */
+  pickupDetour?: number
   /**
    * 「近距离」优先门（格，缺省 6）：freeze/bomb/fence 在 ≤ 该距离时 `priority=1`（先于 DEFEND）；
    * 6–`pickupRadius` 之间仍捡，但排在 DEFEND 后。
@@ -116,6 +125,25 @@ export interface AutoGoalOptions {
   /** g143「先打眼前这辆」的半径（格，缺省 5）。 */
   closeRadius?: number
   /**
+   * 基地无压力时先打「离玩家最近」的敌车（缺省 **false**，A/B 用）。
+   * 依据（同世界对比，命尽局）：人类只有 64.3% 的拍在打「离基地最近」的那辆，我们 85.2%；
+   * 双方都在打、但目标不同时 3446 拍里人类选的车离基地更远（p50 5 格）。
+   * 「无压力」= 没有任何活敌满足：dBase ≤ 8 / 裸奔弹道 / 能直射基地 / 紧贴环墙。
+   */
+  nearestWhenSafe?: boolean
+  /**
+   * 残血退回基地侧（HP ≤ 该值，缺省 0 = 关）：玩家残血且 5 格内还有活敌时，先给一个
+   * 「能打到威胁的基地侧格」当 NAVIGATE，而不是继续贴身 HUNT。
+   * 依据：整局面板 185 局我们阵亡 226 次（人类 56 次），阵亡现场 74% 在 HUNT、最近敌 p50 4 格。
+   */
+  lowHpRetreat?: number
+  /**
+   * 威胁打分里「贴身（≤3 格）」的加分（缺省 **6**；0 = 不看玩家距离）。
+   * 同世界对比（命尽局）：双方都在打时目标一致 74.4%，分歧的 3842 拍里 3446 拍人类打的车 dBase 更小
+   * （p50 差 5 格）——即我们有时因为「离玩家近」选了更远的车。用 0 / 3 做 A/B。
+   */
+  closeBonus?: number
+  /**
    * 「先打眼前这辆」的基地距离余量（格，缺省 0 = 关）：眼前这辆只有在不比主威胁更远离基地
    * 「超过 slack」时才抢占。防止为了打身边一辆游荡车，放弃一辆正在压向基地的车。
    */
@@ -152,6 +180,8 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const huntRadius = opts.huntRadius ?? 40
   const nearBaseDist = opts.nearBaseDist ?? 16
   const closeRadius = opts.closeRadius ?? 5
+  const closeBonus = opts.closeBonus ?? 6
+  const lowHpRetreat = opts.lowHpRetreat ?? 0
   const defendLos = opts.defendLos !== false
   const stick = opts.stick ?? 0
   const multiHunt = Math.max(0, opts.multiHunt ?? 0)
@@ -159,6 +189,9 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const baseShooterFirst = opts.baseShooterFirst === true
   const defendCover = opts.defendCover === true
   const pickupRadius = opts.pickupRadius ?? 8
+  // `pickupRadius: 0` = 拾取全关（含顺路）；否则宽半径缺省 16。
+  const pickupWide = pickupRadius <= 0 ? 0 : (opts.pickupWide ?? 16)
+  const pickupDetour = opts.pickupDetour ?? 6
   const pickupFirstRadius = opts.pickupFirstRadius ?? 6
   const shoot = opts.shoot === true
   const shootMode = opts.shootMode ?? 'spot'
@@ -201,10 +234,46 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
     if (dBaseOf(t) > huntRadius) continue
-    const score = threatScore(world, t, player)
+    const score = threatScore(world, t, player, closeBonus)
     if (score < bestThreatScore) {
       bestThreatScore = score
       bestThreat = t
+    }
+  }
+  // 基地无压力时先打最近的（用户对比读数：人类不总是盯基地最近的那辆）。
+  if (opts.nearestWhenSafe === true && player && !close) {
+    let pressured = false
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+      const tc = centerCell(t)
+      const lane = laneAhead(world, t)
+      if (
+        dBaseOf(t) <= 8 ||
+        lane === 'base' ||
+        lane === 'ring' ||
+        cellShootsBase(world, tc.col, tc.row)
+      ) {
+        pressured = true
+        break
+      }
+    }
+    if (!pressured) {
+      const pc = centerCell(player)
+      let near: Tank | null = null
+      let nearD = Infinity
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (dBaseOf(t) > huntRadius) continue
+        const tc = centerCell(t)
+        const d = Math.abs(tc.col - pc.col) + Math.abs(tc.row - pc.row)
+        if (d < nearD) {
+          nearD = d
+          near = t
+        }
+      }
+      if (near) bestThreat = near
     }
   }
   const closeSlack = opts.closeBaseSlack ?? 0
@@ -242,8 +311,8 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
         ? null
         : (tanks.find((t) => t.id === prevHunt.trackId && t.alive && t.spawnTimer <= 0) ?? null)
     if (prevTank && prevTank.allegiance === 'enemy' && dBaseOf(prevTank) <= huntRadius) {
-      const prevScore = threatScore(world, prevTank, player)
-      if (prevScore <= threatScore(world, best, player) + stick) best = prevTank
+      const prevScore = threatScore(world, prevTank, player, closeBonus)
+      if (prevScore <= threatScore(world, best, player, closeBonus) + stick) best = prevTank
     }
   }
   if (!best) {
@@ -281,11 +350,39 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   }
   let pickup: GoalTokenLike | null = null
   if (player) {
-    const target = nearestPickup(world, player, pickupRadius)
+    // 先看半径内的；没有则看「去目标路上顺手」的（宽半径 + 绕路上限）。
+    const target =
+      nearestPickup(world, player, pickupRadius) ??
+      (pickupWide > pickupRadius
+        ? nearestPickupOnWay(world, player, pickupWide, { col: c.col, row: c.row }, pickupDetour)
+        : null)
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
       // 用户口径：freeze / bomb / fence 且距离不远 ⇒ PICKUP 先于 DEFEND。
       if (PICKUP_FIRST_TYPES.has(target.type) && target.d <= pickupFirstRadius) pickup.priority = 1
+    }
+  }
+  // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
+  if (lowHpRetreat > 0 && player && player.hp <= lowHpRetreat) {
+    const pc = centerCell(player)
+    let near = Infinity
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+      const tc = centerCell(t)
+      const d = Math.abs(tc.col - pc.col) + Math.abs(tc.row - pc.row)
+      if (d < near) near = d
+    }
+    if (near <= 5) {
+      const cell = defendCellLos(world, player, best) ?? defendCell(world, best)
+      if (cell) {
+        goals.unshift({
+          type: GOAL_NAVIGATE,
+          targetKind: 1,
+          slot: 0,
+          cell: Math.min(24, cell.col) + 25 * Math.min(24, cell.row),
+        })
+      }
     }
   }
   if (pickup && pickup.priority === 1) goals.push(pickup)
@@ -326,7 +423,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
           let dup = false
           for (let k = 0; k < picked.length; k++) if (picked[k] === t) dup = true
           if (dup) continue
-          const s = threatScore(world, t, player)
+          const s = threatScore(world, t, player, closeBonus)
           if (s < pickScore) {
             pickScore = s
             pick = t

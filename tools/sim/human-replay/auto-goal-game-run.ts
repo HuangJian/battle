@@ -27,6 +27,9 @@ export interface GameTask {
   ticks: number
   pickupRadius: number
   pickupFirstRadius: number
+  /** 顺路拾取的宽半径（0 = 关）与绕路上限。 */
+  pickupWide: number
+  pickupDetour: number
   shoot: boolean
   shootMode: 'spot' | 'enemy'
   shootHold: boolean
@@ -39,6 +42,10 @@ export interface GameTask {
   nearBaseDist: number
   closeRadius: number
   closeBaseSlack: number
+  /** 威胁打分里「贴身（≤3 格）」的加分；0 = 不看玩家距离。 */
+  closeBonus: number
+  nearestWhenSafe: boolean
+  lowHpRetreat: number
   defendDist: number
   ringDanger: number
   multiHunt: number
@@ -49,6 +56,8 @@ export interface GameTask {
   stanceMax: number
   /** G1 保命层（缺省关；`--dodge` 打开）。 */
   dodge: boolean
+  /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
+  shootIdleClose: number
   /** 逐拍打印（只在串行 CLI 里用；worker 恒为 -1）。 */
   traceEvery: number
 }
@@ -61,6 +70,9 @@ export interface GameRow {
   baseDead: boolean
   dead: boolean
   endState: string
+  /** SHOOT 目标在执行的拍数 / 其中原地空转的拍数（诊断用）。 */
+  shootTicks: number
+  shootIdle: number
   /** 玩家阵亡次数（命数递减次数；gameover 局的命数即本值 + 剩余）。 */
   playerDeaths: number
   /** 人类臂玩家阵亡次数（同世界对照）。 */
@@ -104,6 +116,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     stallAbandonTicks: 0,
     dodge: task.dodge,
     shootMinScore: BLIND_MIN_PROB,
+    shootIdleClose: task.shootIdleClose,
     leadMinProb: LEAD_MIN_PROB,
     crossWait: true,
     turnFire: true,
@@ -165,6 +178,8 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     ticks: 12000,
     pickupRadius: 8,
     pickupFirstRadius: 6,
+    pickupWide: 16,
+    pickupDetour: 6,
     shoot: false,
     shootHold: false,
     shootMode: 'spot',
@@ -177,6 +192,9 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     nearBaseDist: 16,
     closeRadius: 5,
     closeBaseSlack: 0,
+    closeBonus: 6,
+    nearestWhenSafe: false,
+    lowHpRetreat: 0,
     defendDist: 8,
     ringDanger: 2,
     multiHunt: 0,
@@ -185,6 +203,7 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     defendCover: false,
     stanceMax: 0,
     dodge: false,
+    shootIdleClose: 0,
     traceEvery: 0,
   }
 }
@@ -251,6 +270,8 @@ export function runGameTask(task: GameTask): GameRow {
       const goals = inferGoals(w, {
         pickupRadius: task.pickupRadius,
         pickupFirstRadius: task.pickupFirstRadius,
+        pickupWide: task.pickupWide,
+        pickupDetour: task.pickupDetour,
         shoot: task.shoot,
         shootMode: task.shootMode,
         shootHold: task.shootHold,
@@ -261,6 +282,9 @@ export function runGameTask(task: GameTask): GameRow {
         nearBaseDist: task.nearBaseDist,
         closeRadius: task.closeRadius,
         closeBaseSlack: task.closeBaseSlack,
+        closeBonus: task.closeBonus,
+        nearestWhenSafe: task.nearestWhenSafe,
+        lowHpRetreat: task.lowHpRetreat,
         defendDist: task.defendDist,
         ringDanger: task.ringDanger,
         multiHunt: task.multiHunt,
@@ -359,6 +383,8 @@ export function runGameTask(task: GameTask): GameRow {
     endState: w.state,
     playerDeaths,
     humanDeaths,
+    shootTicks: ctl.stats.shootTicks,
+    shootIdle: ctl.stats.shootIdleTicks,
     ticks: k,
     kills: total - w.enemiesRemaining,
     shots: ctl.stats.shots,
