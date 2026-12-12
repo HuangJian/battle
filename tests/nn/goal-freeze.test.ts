@@ -2,7 +2,7 @@
  * goal-freeze.test.ts — 冰期目标编排（`planFreezeGoals`）与「顺路拾取」契约（2026-12-11）。
  *
  * 口径：FREEZE 是**阶段**不是目标（plan §4.2 G-5）。冰期优先级由人类录像普查
- * （`tools/sim/freeze-census.ts`，83 段 / 97k 冻结拍）定值：
+ * （`tools/sim/human-replay/freeze-census.ts`，83 段 / 97k 冻结拍）定值：
  *   · 基地威胁（冰后一发拆家）> 冻结道具（捡到 +20s 零风险）> 交战（≤engageCells）＞ 拾取；
  *   · 「顺路拾取」只挂 `detour`（临时目的地），不占目标槽、不重置追击状态。
  */

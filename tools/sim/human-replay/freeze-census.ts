@@ -16,19 +16,19 @@
  *     ④ 冻结起点后首次击杀/拾取/命中/受击的延迟。
  *
  * 用法：
- *   bun tools/sim/freeze-census.ts
- *   bun tools/sim/freeze-census.ts --limit 20 --out tmp/freeze-census-20
- *   bun tools/sim/freeze-census.ts --replays nn-demo/human-classic35-hard-x135.ndjson --labels tmp/goal-labels-v2-x135
+ *   bun tools/sim/human-replay/freeze-census.ts
+ *   bun tools/sim/human-replay/freeze-census.ts --limit 20 --out tmp/freeze-census-20
+ *   bun tools/sim/human-replay/freeze-census.ts --replays nn-demo/human-classic35-hard-x135.ndjson --labels tmp/goal-labels-v2-x135
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASE_POS, CELL, GRID, POWERUP_DURATION_MS, TICK_MS } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import type { World } from '../../src/game/World'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import type { Replay } from '../../src/replay/types'
-import type { Tank } from '../../src/types'
+import { BASE_POS, CELL, GRID, POWERUP_DURATION_MS, TICK_MS } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import type { World } from '../../../src/game/World'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import type { Replay } from '../../../src/replay/types'
+import type { Tank } from '../../../src/types'
 import {
   emptyGameLabels,
   ingestLabelsFile,

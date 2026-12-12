@@ -9,21 +9,21 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { CELL } from '../../src/constants'
-import { World } from '../../src/game/World'
-import { STAGES } from '../../src/config/stages'
-import { DIFFICULTIES } from '../../src/config/difficulty'
-import { DEFAULT_RULES, RULES } from '../../src/config/rules'
-import { restoreWorld } from '../../src/snapshot/WorldSerializer'
-import type { WorldSnapshot } from '../../src/snapshot/types'
-import type { Tank } from '../../src/types'
+import { CELL } from '../../../src/constants'
+import { World } from '../../../src/game/World'
+import { STAGES } from '../../../src/config/stages'
+import { DIFFICULTIES } from '../../../src/config/difficulty'
+import { DEFAULT_RULES, RULES } from '../../../src/config/rules'
+import { restoreWorld } from '../../../src/snapshot/WorldSerializer'
+import type { WorldSnapshot } from '../../../src/snapshot/types'
+import type { Tank } from '../../../src/types'
 import {
   GOAL_CARVE,
   GOAL_HUNT,
   GOAL_NAVIGATE,
   GOAL_PICKUP,
   GOAL_SHOOT,
-} from '../../src/nn/goal-controller'
+} from '../../../src/nn/goal-controller'
 
 export const SCENARIO_VERSION = 1
 

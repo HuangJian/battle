@@ -20,7 +20,7 @@ import {
   goalSignature,
   mapCell26ToVertex,
   type GoalLabel,
-} from '../../tools/sim/goal-human-map'
+} from '../../tools/sim/human-replay/goal-human-map'
 
 function arena(): World {
   const world = seedWorld(19)

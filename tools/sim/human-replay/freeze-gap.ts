@@ -21,27 +21,27 @@
  *   · `idle`       原地不动（反事实）。
  *
  * 用法：
- *   bun tools/sim/freeze-gap.ts --out tmp/freeze-gap
- *   bun tools/sim/freeze-gap.ts --arms human,hunt,freeze --limit 20
- *   bun tools/sim/freeze-gap.ts --arms freeze,item --post 300
- *   bun tools/sim/freeze-gap.ts --trace --only g12-2063        # 逐 8 拍一行
+ *   bun tools/sim/human-replay/freeze-gap.ts --out tmp/freeze-gap
+ *   bun tools/sim/human-replay/freeze-gap.ts --arms human,hunt,freeze --limit 20
+ *   bun tools/sim/human-replay/freeze-gap.ts --arms freeze,item --post 300
+ *   bun tools/sim/human-replay/freeze-gap.ts --trace --only g12-2063        # 逐 8 拍一行
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CELL, GRID, POWERUP_DURATION_MS } from '../../src/constants'
-import { DIFFICULTIES } from '../../src/config/difficulty'
-import { DEFAULT_RULES, RULES } from '../../src/config/rules'
-import { STAGES } from '../../src/config/stages'
-import { World } from '../../src/game/World'
-import { Simulation } from '../../src/game/Simulation'
-import { GOAL_HUNT, GoalController, type GoalTokenLike } from '../../src/nn/goal-controller'
-import { GoalDispatcher, type FreezeMode, type FreezePolicyOptions } from '../../src/nn/goal'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import { cloneWorld, restoreWorld } from '../../src/snapshot/WorldSerializer'
-import type { Replay } from '../../src/replay/types'
-import type { WorldSnapshot } from '../../src/snapshot/types'
-import type { Tank } from '../../src/types'
+import { CELL, GRID, POWERUP_DURATION_MS } from '../../../src/constants'
+import { DIFFICULTIES } from '../../../src/config/difficulty'
+import { DEFAULT_RULES, RULES } from '../../../src/config/rules'
+import { STAGES } from '../../../src/config/stages'
+import { World } from '../../../src/game/World'
+import { Simulation } from '../../../src/game/Simulation'
+import { GOAL_HUNT, GoalController, type GoalTokenLike } from '../../../src/nn/goal-controller'
+import { GoalDispatcher, type FreezeMode, type FreezePolicyOptions } from '../../../src/nn/goal'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import { cloneWorld, restoreWorld } from '../../../src/snapshot/WorldSerializer'
+import type { Replay } from '../../../src/replay/types'
+import type { WorldSnapshot } from '../../../src/snapshot/types'
+import type { Tank } from '../../../src/types'
 import { buildGoalsFromLabels, type GameLabels } from './goal-human-map'
 import {
   emptyGameLabels,

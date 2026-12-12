@@ -926,7 +926,7 @@ export class GoalController implements InputLike {
    * 顺路开火（2026-12-10 用户口径「人类在捡道具路上会顺手打敌人」）：
    * **不改向、不停步**，只要当前朝向的射线上有敌车就顺手开一枪。
    *
-   * 实测（`tools/sim/pickup-gap.ts`，550 个 pickup 场景，配对双臂）：人类 396 发瞄敌枪里
+   * 实测（`tools/sim/human-replay/pickup-gap.ts`，550 个 pickup 场景，配对双臂）：人类 396 发瞄敌枪里
    * 229 发（58%）开火方向 == 移动方向（顺路打的），执行器只有 85 发且全部来自「被挡才打」，
    * 命中 103 vs 人类 477。空间目标（PICKUP/NAVIGATE/DEFEND）此前**没有任何主动开火**。
    *
@@ -2433,7 +2433,7 @@ export class GoalController implements InputLike {
       if (p2.length) plate = p2
     }
     // 基地吃紧（环墙 ≤ baseFlatFace 格）⇒ 命中面权重清零：优先「马上能打的那一枪」。
-    // 依据（`tools/sim/defend-gap.ts --trace`，g69-69-t3082）：人类在敌车正列 5 格外一发击杀，
+    // 依据（`tools/sim/human-replay/defend-gap.ts --trace`，g69-69-t3082）：人类在敌车正列 5 格外一发击杀，
     // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
     const flatFace = this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace
     // ⚠ 试过「守家半径」在**站位层**限制候选：无效 —— `pickStance` 返回 null 时会回退成

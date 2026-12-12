@@ -12,25 +12,25 @@
  * 与人类打平，但窗口内基地被拆的 12 次里 **0 次**凶手是目标车 —— 全是后到的别的车。
  *
  * 用法：
- *   bun tools/sim/defend-gap.ts --out tmp/defend-gap
- *   bun tools/sim/defend-gap.ts --refresh 12 --arms human,single,dispatch,idle --only g12
- *   bun tools/sim/defend-gap.ts --trace --only g12-...        # 逐 8 拍打一行
+ *   bun tools/sim/human-replay/defend-gap.ts --out tmp/defend-gap
+ *   bun tools/sim/human-replay/defend-gap.ts --refresh 12 --arms human,single,dispatch,idle --only g12
+ *   bun tools/sim/human-replay/defend-gap.ts --trace --only g12-...        # 逐 8 拍打一行
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BASE_POS, CELL, GRID } from '../../src/constants'
-import { DIFFICULTIES } from '../../src/config/difficulty'
-import { DEFAULT_RULES, RULES } from '../../src/config/rules'
-import { STAGES } from '../../src/config/stages'
-import { World } from '../../src/game/World'
-import { Simulation } from '../../src/game/Simulation'
-import { GOAL_HUNT, GoalController } from '../../src/nn/goal-controller'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import { cloneWorld, restoreWorld } from '../../src/snapshot/WorldSerializer'
-import type { Replay } from '../../src/replay/types'
-import type { WorldSnapshot } from '../../src/snapshot/types'
-import type { Tank } from '../../src/types'
+import { BASE_POS, CELL, GRID } from '../../../src/constants'
+import { DIFFICULTIES } from '../../../src/config/difficulty'
+import { DEFAULT_RULES, RULES } from '../../../src/config/rules'
+import { STAGES } from '../../../src/config/stages'
+import { World } from '../../../src/game/World'
+import { Simulation } from '../../../src/game/Simulation'
+import { GOAL_HUNT, GoalController } from '../../../src/nn/goal-controller'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import { cloneWorld, restoreWorld } from '../../../src/snapshot/WorldSerializer'
+import type { Replay } from '../../../src/replay/types'
+import type { WorldSnapshot } from '../../../src/snapshot/types'
+import type { Tank } from '../../../src/types'
 import { setupWorld } from './goal-human-floor'
 import { entityGoal } from './goal-human-map'
 

@@ -12,12 +12,12 @@
  *   ③ `FREEZE` 是阶段（`freezeTimer > 0` 的 10 秒清场期），空标签是标签噪声（11% 拍）——
  *      两者都**沿用上一有效目标集**，不清空成 HOLD。
  */
-import { CELL } from '../../src/constants'
-import type { TileMap } from '../../src/game/TileMap'
-import type { World } from '../../src/game/World'
-import type { Tank } from '../../src/types'
-import { isPassable } from '../../src/utils/grid-search'
-import { matchKeyOf, tierBits, unpackMatchKey } from '../../src/nn/goal-set'
+import { CELL } from '../../../src/constants'
+import type { TileMap } from '../../../src/game/TileMap'
+import type { World } from '../../../src/game/World'
+import type { Tank } from '../../../src/types'
+import { isPassable } from '../../../src/utils/grid-search'
+import { matchKeyOf, tierBits, unpackMatchKey } from '../../../src/nn/goal-set'
 import {
   GOAL_CARVE,
   GOAL_DEFEND,
@@ -26,7 +26,7 @@ import {
   GOAL_PICKUP,
   GOAL_SHOOT,
   type GoalTokenLike,
-} from '../../src/nn/goal-controller'
+} from '../../../src/nn/goal-controller'
 
 /** 标签 v2 类型（`export-goal-labels-v2.ts::V2_TYPE`）。 */
 export const V2 = {

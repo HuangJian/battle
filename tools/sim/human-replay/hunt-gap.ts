@@ -19,22 +19,22 @@
  * 击杀、受击（致死 `player_hit` + 非致死 `damageTaken`）、走格/卡住/反转。
  *
  * 用法：
- *   bun tools/sim/hunt-gap.ts --catalog tmp/scenarios-x121d --workers 8 --out tmp/hunt-gap
- *   bun tools/sim/hunt-gap.ts --tier n01 --trace --out tmp/hunt-gap-n01
- *   bun tools/sim/hunt-gap.ts --only g68-... --trace
+ *   bun tools/sim/human-replay/hunt-gap.ts --catalog tmp/scenarios-x121d --workers 8 --out tmp/hunt-gap
+ *   bun tools/sim/human-replay/hunt-gap.ts --tier n01 --trace --out tmp/hunt-gap-n01
+ *   bun tools/sim/human-replay/hunt-gap.ts --only g68-... --trace
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CELL } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import { GOAL_HUNT, GoalController } from '../../src/nn/goal-controller'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/nn/goal/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/nn/goal/threat'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import type { Replay } from '../../src/replay/types'
-import type { Tank } from '../../src/types'
-import type { World } from '../../src/game/World'
+import { CELL } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import { GOAL_HUNT, GoalController } from '../../../src/nn/goal-controller'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/nn/goal/threat'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import type { Replay } from '../../../src/replay/types'
+import type { Tank } from '../../../src/types'
+import type { World } from '../../../src/game/World'
 import {
   cell25Of,
   rayHitsEnemy,
@@ -1130,6 +1130,12 @@ async function parentMain(): Promise<void> {
     if (args.orderBase) cmd.push('--order-base')
     if (args.baseFirst) cmd.push('--base-first')
     if (args.dodge) cmd.push('--dodge')
+    // 门控开关必须转发给 worker，否则父进程的 `--entry-gate/--muzzle-gate` 静默失效
+    // （2026-12-12 在 x185 上发现：两臂逐字节相同）。
+    if (args.entryGate) cmd.push('--entry-gate')
+    if (args.muzzleGate) cmd.push('--muzzle-gate')
+    if (args.gateWindow > 0) cmd.push('--gate-window', String(args.gateWindow))
+    if (args.muzzleTicks !== 12) cmd.push('--muzzle-ticks', String(args.muzzleTicks))
     if (args.trace) cmd.push('--trace')
     if (args.only) cmd.push('--only', args.only)
     const proc = Bun.spawn({

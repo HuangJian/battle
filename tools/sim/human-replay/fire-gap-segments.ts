@@ -16,21 +16,21 @@
  *     （`enemy_hit` 且 bulletId 属于玩家）；`taken` = `player_hit` + `player_damage`。
  *
  * 用法：
- *   bun tools/sim/fire-gap-segments.ts --catalog tmp/scenarios-x121d --workers 8 \
+ *   bun tools/sim/human-replay/fire-gap-segments.ts --catalog tmp/scenarios-x121d --workers 8 \
  *     --out tmp/fire-gap --top 12
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CELL } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import type { World } from '../../src/game/World'
-import { GoalController } from '../../src/nn/goal-controller'
-import { enemySeesPlayer } from '../../src/nn/goal/threat'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/nn/goal/tuning'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import type { Replay } from '../../src/replay/types'
-import type { Tank } from '../../src/types'
+import { CELL } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import type { World } from '../../../src/game/World'
+import { GoalController } from '../../../src/nn/goal-controller'
+import { enemySeesPlayer } from '../../../src/nn/goal/threat'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import type { Replay } from '../../../src/replay/types'
+import type { Tank } from '../../../src/types'
 import {
   classifyShot,
   rayHitsEnemy,

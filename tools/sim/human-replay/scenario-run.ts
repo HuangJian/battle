@@ -5,17 +5,17 @@
  * worker 输出每场景一行 JSON。报告按 class × tier 汇总成功率/失败原因/完成拍数。
  *
  * 用法：
- *   bun tools/sim/scenario-run.ts --catalog tmp/scenarios-x121 --workers 8 --dodge
- *   bun tools/sim/scenario-run.ts --catalog tmp/scenarios-x121 --class pickup --tier k05 --trace 5
- *   bun tools/sim/scenario-run.ts --catalog tmp/scenarios-x121 --limit 50 --workers 4
+ *   bun tools/sim/human-replay/scenario-run.ts --catalog tmp/scenarios-x121 --workers 8 --dodge
+ *   bun tools/sim/human-replay/scenario-run.ts --catalog tmp/scenarios-x121 --class pickup --tier k05 --trace 5
+ *   bun tools/sim/human-replay/scenario-run.ts --catalog tmp/scenarios-x121 --limit 50 --workers 4
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CELL } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import { GoalController, GOAL_SHOOT, type GoalTokenLike } from '../../src/nn/goal-controller'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/nn/goal/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/nn/goal/threat'
+import { CELL } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import { GoalController, GOAL_SHOOT, type GoalTokenLike } from '../../../src/nn/goal-controller'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/nn/goal/threat'
 import {
   cell25Of,
   classifyShot,

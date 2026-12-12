@@ -14,27 +14,27 @@
  * 快照按 `<out>/<class>/<tier>/<id>.json.gz` 分类。
  *
  * 用法：
- *   bun tools/sim/scenario-catalog.ts --replays nn-demo/human-classic35-hard-x121.ndjson \
+ *   bun tools/sim/human-replay/scenario-catalog.ts --replays nn-demo/human-classic35-hard-x121.ndjson \
  *     --labels tmp/goal-labels-v2-x121 --ticks 2000 --out tmp/scenarios-x121 --cap 400
  */
 import { mkdirSync, readFileSync, readdirSync, unlinkSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CELL } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import type { World } from '../../src/game/World'
-import { withFrozenIdCounterForDiagnostics } from '../../src/game/ids'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import { unpackFrames } from '../../src/replay/pack'
-import { cloneWorld } from '../../src/snapshot/WorldSerializer'
-import type { WorldSnapshot } from '../../src/snapshot/types'
+import { CELL } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import type { World } from '../../../src/game/World'
+import { withFrozenIdCounterForDiagnostics } from '../../../src/game/ids'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import { unpackFrames } from '../../../src/replay/pack'
+import { cloneWorld } from '../../../src/snapshot/WorldSerializer'
+import type { WorldSnapshot } from '../../../src/snapshot/types'
 import {
   GOAL_CARVE,
   GOAL_HUNT,
   GOAL_SHOOT,
   GOAL_NAVIGATE,
   GOAL_PICKUP,
-} from '../../src/nn/goal-controller'
+} from '../../../src/nn/goal-controller'
 import { entityGoal, goalSignature, mapCell26ToVertex, V2 } from './goal-human-map'
 import { emptyGameLabels, ingestLabelsFile, setupWorld, type GameInput } from './goal-human-floor'
 import type { GameLabels } from './goal-human-map'

@@ -1,7 +1,7 @@
 /**
  * dispatch.ts — 冰期执行器的调度层（Stage 1.2，`tests/nn/goal-dispatch.test.ts`）。
  *
- * 职责（与跑台 `tools/sim/freeze-gap.ts` 同一份实现，跑台只做臂参数覆盖）：
+ * 职责（与跑台 `tools/sim/human-replay/freeze-gap.ts` 同一份实现，跑台只做臂参数覆盖）：
  *   · 逐拍取 `planFreezeGoals` 的计划，**签名变了才重注入**（defend1 的 dispatch(tail) 教训：
  *     中途换人会把进度扔掉）；
  *   · 目标槽被弹空但目标还活着（unreachable/invalid）⇒ 记进 `skip` 集，下一次换下一个；

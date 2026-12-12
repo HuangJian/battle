@@ -227,7 +227,7 @@ export function pickStance(
   const pc = tankCell(player)
   // `flatFace`（基地吃紧时）：把「命中面」权重清零 —— 只按距离选，不绕到背后。
   // 依据：g69-69-t3082 人类在敌车正列 5 格外直接开火（1 发击杀），执行器绕背后，
-  // 基地在 61 拍被拆（`tools/sim/defend-gap.ts --trace`）。
+  // 基地在 61 拍被拆（`tools/sim/human-replay/defend-gap.ts --trace`）。
   const FW = flatFace ? 0 : 1
   const forward = DIR_VECTORS[eDir]
   const fx = forward.dx

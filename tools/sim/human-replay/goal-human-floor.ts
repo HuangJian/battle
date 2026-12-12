@@ -15,26 +15,26 @@
  *   · 判门/读数统计：按局配对 → 由下游汇总脚本做；本工具只产逐局结果 + 聚合。
  *
  * 用法：
- *   bun tools/sim/goal-human-floor.ts --labels tmp/goal-labels-v2-x121 \
+ *   bun tools/sim/human-replay/goal-human-floor.ts --labels tmp/goal-labels-v2-x121 \
  *     --replays nn-demo/human-classic35-hard-x121.ndjson --arm controller --out tmp/goal-human-x121
- *   bun tools/sim/goal-human-floor.ts --arm both --stages 0,4,11,23,33 --ticks 2000 --limit 5
- *   bun tools/sim/goal-human-floor.ts --arm controller --no-dodge --out tmp/goal-human-nododge
+ *   bun tools/sim/human-replay/goal-human-floor.ts --arm both --stages 0,4,11,23,33 --ticks 2000 --limit 5
+ *   bun tools/sim/human-replay/goal-human-floor.ts --arm controller --no-dodge --out tmp/goal-human-nododge
  */
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CELL } from '../../src/constants'
-import { DIFFICULTIES } from '../../src/config/difficulty'
-import { RULES, DEFAULT_RULES } from '../../src/config/rules'
-import { STAGES } from '../../src/config/stages'
-import { World } from '../../src/game/World'
-import { Simulation } from '../../src/game/Simulation'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import { unpackFrames } from '../../src/replay/pack'
-import { restoreWorld } from '../../src/snapshot/WorldSerializer'
-import type { Replay } from '../../src/replay/types'
-import { canonicalRank, type GoalType } from '../../src/nn/goal-set'
+import { CELL } from '../../../src/constants'
+import { DIFFICULTIES } from '../../../src/config/difficulty'
+import { RULES, DEFAULT_RULES } from '../../../src/config/rules'
+import { STAGES } from '../../../src/config/stages'
+import { World } from '../../../src/game/World'
+import { Simulation } from '../../../src/game/Simulation'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import { unpackFrames } from '../../../src/replay/pack'
+import { restoreWorld } from '../../../src/snapshot/WorldSerializer'
+import type { Replay } from '../../../src/replay/types'
+import { canonicalRank, type GoalType } from '../../../src/nn/goal-set'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
@@ -42,7 +42,7 @@ import {
   GOAL_SHOOT,
   GoalController,
   type GoalTokenLike,
-} from '../../src/nn/goal-controller'
+} from '../../../src/nn/goal-controller'
 import {
   buildGoalsFromLabels,
   goalSignature,
@@ -57,7 +57,7 @@ import {
   mergeHitMeters,
   meterAliveTick,
   type HitMeter,
-} from './hit-meter'
+} from '../hit-meter'
 
 const N = 25
 const GRID = 26

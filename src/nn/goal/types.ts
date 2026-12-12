@@ -181,7 +181,7 @@ export interface GoalControllerOptions {
   /**
    * HUNT 远程松射击（A/B 臂，缺省 false = 旧行为）：无精确拦截解时，只要「差半格 + 射线通」
    * 就按低概率先打一发（与 SHOOT 的 `looseShotDir` 兜底同一条）。缺省关的理由是旧口径
-   * 「HUNT 要省弹等站位」；hunt 配对实测执行器干等时间过长（见 tools/sim/hunt-gap.ts）。
+   * 「HUNT 要省弹等站位」；hunt 配对实测执行器干等时间过长（见 tools/sim/human-replay/hunt-gap.ts）。
    */
   huntLoose?: boolean
   /**
@@ -189,7 +189,7 @@ export interface GoalControllerOptions {
    * 直接开火对**所有**存活敌车求拦截解（与 SHOOT 同口径），完成判据不变
    * （仍是跟踪目标死亡才弹槽）。hunt 配对实测：跟踪目标长期无解时执行器一枪不发
    * （g61 探针 297 拍 blockedShots 218），人类则打一切进入火线的敌人；
-   * 缺省开后清场 45.5%→68.8%（tools/sim/hunt-gap.ts，112 场景）。
+   * 缺省开后清场 45.5%→68.8%（tools/sim/human-replay/hunt-gap.ts，112 场景）。
    */
   huntAnyTarget?: boolean
   /**

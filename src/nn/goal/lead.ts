@@ -334,7 +334,7 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
 
 /**
  * 从 (bx,by) 沿 dir 打出这一发，会被判 `shoot` 还是 `carve`（与
- * `tools/sim/scenario-common.ts::classifyShot` **同序同口径**）：
+ * `tools/sim/human-replay/scenario-common.ts::classifyShot` **同序同口径**）：
  * 先够到敌车 ⇒ shoot；先撞砖 ⇒ carve；打到钢/水/基地/出界 ⇒ 仍是 shoot。
  * 子弹出生点是引擎的炮口位置（`SimulationCombat`：artonx 前缘中心）。
  */

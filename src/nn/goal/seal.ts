@@ -1,7 +1,7 @@
 /**
  * seal.ts — 基地裸奔时的「封路站位」几何（defend1 族，2026-12-11）。
  *
- * 为什么需要它（实测，`reports/base-defense-20261211.md` + `tools/sim/defend-gap.ts`）：
+ * 为什么需要它（实测，`reports/base-defense-20261211.md` + `tools/sim/human-replay/defend-gap.ts`）：
  *   · 执行器（HUNT 锁目标）在全杀光率上已经压过人类（89.6% vs 86.3%）、墙损也更少，
  *     但**丢基地 8.0% vs 人类 3.1%**，在「环墙只剩 4–5 格」的场景里是 16–21% vs 6.9%。
  *   · 逐拍对账（g17-17-t1316，stage 5）：环墙上边已破两格，敌人沿炮口列直射基地；人类把车身

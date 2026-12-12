@@ -17,22 +17,22 @@
  *      走格数、最近接近距离、失败时离目标多远。
  *
  * 用法：
- *   bun tools/sim/pickup-gap.ts --catalog tmp/scenarios-x121d --workers 8 --out tmp/pickup-gap
- *   bun tools/sim/pickup-gap.ts --catalog tmp/scenarios-x121d --tier k10 --limit 5 --trace
+ *   bun tools/sim/human-replay/pickup-gap.ts --catalog tmp/scenarios-x121d --workers 8 --out tmp/pickup-gap
+ *   bun tools/sim/human-replay/pickup-gap.ts --catalog tmp/scenarios-x121d --tier k10 --limit 5 --trace
  */
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { CELL, POWERUP_TIMEOUT_MS, TICK_MS } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import { GoalController } from '../../src/nn/goal-controller'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/nn/goal/tuning'
-import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/nn/goal/threat'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import type { Replay } from '../../src/replay/types'
-import type { Tank } from '../../src/types'
-import { findPath } from '../../src/utils/pathfind'
-import type { World } from '../../src/game/World'
+import { CELL, POWERUP_TIMEOUT_MS, TICK_MS } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import { GoalController } from '../../../src/nn/goal-controller'
+import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/nn/goal/tuning'
+import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/nn/goal/threat'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import type { Replay } from '../../../src/replay/types'
+import type { Tank } from '../../../src/types'
+import { findPath } from '../../../src/utils/pathfind'
+import type { World } from '../../../src/game/World'
 import {
   cell25Of,
   rayHitsEnemy,

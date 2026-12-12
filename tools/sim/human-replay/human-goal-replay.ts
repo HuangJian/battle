@@ -10,21 +10,21 @@
  * 人类臂完成判据与 matchKey 重锚；本工具只负责**抽取已完成片段 + 单目标重放**。
  *
  * 用法：
- *   bun tools/sim/human-goal-replay.ts --labels tmp/goal-labels-v2-x121 \
+ *   bun tools/sim/human-replay/human-goal-replay.ts --labels tmp/goal-labels-v2-x121 \
  *     --replays nn-demo/human-classic35-hard-x121.ndjson --ticks 2000 \
  *     --per-type 120 --out tmp/hgr-2k --trace 3
- *   bun tools/sim/human-goal-replay.ts --ticks 12000 --per-type 150 --out tmp/hgr-12k
+ *   bun tools/sim/human-replay/human-goal-replay.ts --ticks 12000 --per-type 150 --out tmp/hgr-12k
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CELL } from '../../src/constants'
-import { Simulation } from '../../src/game/Simulation'
-import { ReplayInput } from '../../src/replay/ReplayInput'
-import { parseReplayFile } from '../../src/replay/file'
-import { unpackFrames } from '../../src/replay/pack'
-import { cloneWorld, restoreWorld } from '../../src/snapshot/WorldSerializer'
-import type { WorldSnapshot } from '../../src/snapshot/types'
-import { GoalController, type GoalTokenLike } from '../../src/nn/goal-controller'
+import { CELL } from '../../../src/constants'
+import { Simulation } from '../../../src/game/Simulation'
+import { ReplayInput } from '../../../src/replay/ReplayInput'
+import { parseReplayFile } from '../../../src/replay/file'
+import { unpackFrames } from '../../../src/replay/pack'
+import { cloneWorld, restoreWorld } from '../../../src/snapshot/WorldSerializer'
+import type { WorldSnapshot } from '../../../src/snapshot/types'
+import { GoalController, type GoalTokenLike } from '../../../src/nn/goal-controller'
 import type { GameLabels } from './goal-human-map'
 import { resolveEntityByMatchKey } from './goal-human-map'
 import {
