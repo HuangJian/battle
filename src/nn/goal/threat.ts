@@ -485,6 +485,8 @@ export function readyMuzzleDir(
     clearancePx?: number
     /** 只关心这么近的枪口（格）。 */
     maxCells?: number
+    /** 只关心这么远的枪口（格）：贴脸（≤3 格）躲不掉、也不该躲，先打完这一枪。 */
+    minCells?: number
     /** 冷却剩余 ≤ 这么多拍才躲（0 = 现在就能开火）。 */
     readyTicks?: number
     /**
@@ -503,6 +505,7 @@ export function readyMuzzleDir(
 ): Direction | null {
   const clearance = opts?.clearancePx ?? EVADE_CLEARANCE_PX
   const maxCells = opts?.maxCells ?? EVADE_MUZZLE_CELLS
+  const minCells = opts?.minCells ?? 0
   const readyTicks = opts?.readyTicks ?? EVADE_MUZZLE_READY_TICKS
   const canStep = opts?.canStep
   const pcx = player.x + player.w / 2
@@ -532,6 +535,7 @@ export function readyMuzzleDir(
     if (Math.abs(off) >= clearance) continue
     const fwd = vertical ? (pcy - m.y) * v.dy : (pcx - m.x) * v.dx
     if (fwd <= 0 || fwd > maxCells * CELL) continue
+    if (minCells > 0 && fwd < minCells * CELL) continue
     if (axisBlocked(world, m.x, m.y, v.dx, v.dy, fwd)) continue
     const pick = offAxisStep(vertical, off, canStep, opts?.score)
     if (!pick) continue

@@ -108,6 +108,29 @@ interface Args {
   huntLoose: boolean
   /** HUNT 「见到谁好打就打谁」（A/B，缺省关）。 */
   huntAnyTarget: boolean
+  huntHoldAim: boolean
+  huntLocalCover: boolean
+  huntSoloTune: boolean
+  baseRescue: boolean
+  lowHp: boolean
+  stanceEta: boolean
+  stancePath: boolean
+  pixelAlign: boolean
+  huntLaneGate: boolean
+  huntStanceLock: boolean
+  multiCover: boolean
+  multiCoverOff: boolean
+  multiCoverW: number
+  fireWorth: boolean
+  evadeMuzzleToward: boolean
+  evadeMuzzleMinDist: number
+  evadeMuzzleCells: number
+  evadeMuzzleHold: number
+  huntWait: boolean
+  crossWaitMax: number
+  huntFaceWeight: number
+  huntStanceMax: number
+  huntStanceDist: number
   /** HUNT 也走提前规避一步（A/B，缺省关）。 */
   threatStepHunt: boolean
   /** HUNT 宽松匹配（A/B，缺省关）。 */
@@ -134,6 +157,7 @@ interface Args {
   evadeMinTicks: number
   /** 枪口预判（A/B，缺省关）。 */
   evadeMuzzle: boolean
+  evadeMuzzleOff: boolean
   /** 枪口预判就绪窗口（拍，-1 = 用缺省）。 */
   evadeMuzzleReady: number
   /** 枪口预判复躲冷却（拍，-1 = 用缺省）。 */
@@ -267,11 +291,35 @@ function parseArgs(argv: string[]): Args {
     faceWaitBreak: argv.includes('--face-wait-break'),
     opfireHunt: argv.includes('--opfire-hunt'),
     nearStance: !argv.includes('--no-near-stance'),
+    huntHoldAim: argv.includes('--hunt-hold-aim'),
+    huntLocalCover: argv.includes('--local-cover'),
+    huntSoloTune: !argv.includes('--no-solo-tune'),
+    baseRescue: argv.includes('--base-rescue'),
+    lowHp: argv.includes('--evade-low-hp'),
+    stanceEta: argv.includes('--stance-eta'),
+    stancePath: argv.includes('--stance-path'),
+    pixelAlign: !argv.includes('--no-hunt-align'),
+    huntLaneGate: argv.includes('--hunt-lane-gate'),
+    huntStanceLock: argv.includes('--stance-lock'),
+    multiCover: argv.includes('--multi-cover'),
+    multiCoverOff: argv.includes('--no-multi-cover'),
+    multiCoverW: num(argv, '--multi-cover-w', 0),
+    fireWorth: argv.includes('--fire-worth'),
+    evadeMuzzleToward: argv.includes('--evade-toward'),
+    evadeMuzzleMinDist: num(argv, '--evade-min-dist', 0),
+    evadeMuzzleCells: num(argv, '--evade-cells', 0),
+    evadeMuzzleHold: num(argv, '--evade-hold', 0),
+    huntWait: argv.includes('--hunt-wait'),
+    crossWaitMax: num(argv, '--cross-wait-max', 12),
+    huntFaceWeight: num(argv, '--face-weight', 100),
+    huntStanceMax: Math.max(0, Math.floor(num(argv, '--stance-max', 0))),
+    huntStanceDist: num(argv, '--stance-dist', 1),
     // 与控制器缺省一致（2026-12-11 起缺省开）：`--no-hunt-evade` 为配对旧臂。
     evade: !argv.includes('--no-hunt-evade'),
     evadeClearance: num(argv, '--evade-clearance', 0),
     evadeMinTicks: num(argv, '--evade-min-ticks', 0),
     evadeMuzzle: argv.includes('--evade-muzzle'),
+    evadeMuzzleOff: argv.includes('--no-evade-muzzle'),
     evadeMuzzleReady: num(argv, '--evade-muzzle-ready', -1),
     evadeMuzzleCd: num(argv, '--evade-muzzle-cd', -1),
     evadeMuzzleMode: str(argv, '--evade-muzzle-mode', ''),
@@ -593,6 +641,8 @@ interface Row {
     readyTicks: number
     /** 实际开枪拍。 */
     firingTicks: number
+    huntLaneHolds?: number
+    stanceLocks?: number
   }
   traceExec?: TraceRow[]
   traceHuman?: TraceRow[]
@@ -710,13 +760,36 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     faceWaitBreak: args.faceWaitBreak,
     opfireHunt: args.opfireHunt,
     huntNearStance: args.nearStance,
+    huntHoldAim: args.huntHoldAim,
+    huntLocalCover: args.huntLocalCover,
+    huntSoloTune: args.huntSoloTune,
+    baseRescue: args.baseRescue,
+    huntEvadeLowHp: args.lowHp,
+    huntStanceEta: args.stanceEta,
+    huntStancePath: args.stancePath,
+    huntPixelAlign: args.pixelAlign,
+    huntWait: args.huntWait,
+    crossWaitMax: args.crossWaitMax,
+    huntFaceWeight: args.huntFaceWeight,
+    huntStanceMax: args.huntStanceMax,
+    huntStanceDist: args.huntStanceDist,
     huntEvade: args.evade,
     huntEvadeClearance: args.evadeClearance > 0 ? args.evadeClearance : undefined,
     huntEvadeMinTicks: args.evadeMinTicks > 0 ? args.evadeMinTicks : undefined,
-    huntEvadeMuzzle: args.evadeMuzzle,
+    // 与控制器缺省一致（2026-12-12 起缺省开）：`--no-evade-muzzle` 为配对旧臂。
+    huntEvadeMuzzle: args.evadeMuzzleOff ? false : args.evadeMuzzle ? true : undefined,
     huntEvadeMuzzleReady: args.evadeMuzzleReady >= 0 ? args.evadeMuzzleReady : undefined,
     huntEvadeMuzzleCd: args.evadeMuzzleCd >= 0 ? args.evadeMuzzleCd : undefined,
     huntEvadeMuzzleMode: modeArg(args.evadeMuzzleMode),
+    huntLaneGate: args.huntLaneGate,
+    huntStanceLock: args.huntStanceLock,
+    huntMultiCover: args.multiCoverOff ? false : args.multiCover ? true : undefined,
+    huntMultiCoverW: args.multiCoverW > 0 ? args.multiCoverW : undefined,
+    huntFireWorth: args.fireWorth,
+    huntEvadeMuzzleToward: args.evadeMuzzleToward,
+    huntEvadeMuzzleMinDist: args.evadeMuzzleMinDist > 0 ? args.evadeMuzzleMinDist : undefined,
+    huntEvadeMuzzleCells: args.evadeMuzzleCells > 0 ? args.evadeMuzzleCells : undefined,
+    huntEvadeMuzzleHold: args.evadeMuzzleHold > 0 ? args.evadeMuzzleHold : undefined,
   })
   ctl.setGoals(goals)
   const simE = new Simulation(wE, ctl)
@@ -816,6 +889,8 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
       blockedShots: ctl.stats.blockedShots - c0.blockedShots,
       readyTicks: ctl.stats.readyTicks - c0.readyTicks,
       firingTicks: ctl.stats.firingTicks - c0.firingTicks,
+      huntLaneHolds: ctl.stats.huntLaneHolds - c0.huntLaneHolds,
+      stanceLocks: ctl.stats.stanceLocks - c0.stanceLocks,
     },
     ...(traceExec && traceExec.length ? { traceExec } : {}),
     ...(traceHuman && traceHuman.length ? { traceHuman } : {}),
@@ -1118,13 +1193,39 @@ async function parentMain(): Promise<void> {
     if (args.faceWaitBreak) cmd.push('--face-wait-break')
     if (args.opfireHunt) cmd.push('--opfire-hunt')
     if (!args.nearStance) cmd.push('--no-near-stance')
+    if (args.huntHoldAim) cmd.push('--hunt-hold-aim')
+    if (args.huntLocalCover) cmd.push('--local-cover')
+    if (!args.huntSoloTune) cmd.push('--no-solo-tune')
+    if (args.baseRescue) cmd.push('--base-rescue')
+    if (args.lowHp) cmd.push('--evade-low-hp')
+    if (args.stanceEta) cmd.push('--stance-eta')
+    if (args.stancePath) cmd.push('--stance-path')
+    if (!args.pixelAlign) cmd.push('--no-hunt-align')
+    if (args.huntWait) cmd.push('--hunt-wait')
+    if (args.crossWaitMax !== 12) cmd.push('--cross-wait-max', String(args.crossWaitMax))
+    if (args.huntFaceWeight !== 100) cmd.push('--face-weight', String(args.huntFaceWeight))
+    if (args.huntStanceMax > 0) cmd.push('--stance-max', String(args.huntStanceMax))
+    if (args.huntStanceDist !== 1) cmd.push('--stance-dist', String(args.huntStanceDist))
+    // ⚠ 2026-12-12 第三次踩到「父进程不转发 ⇒ 开关静默空转」：stance-hold/range 一直没转发。
+    if (args.stanceHold > 0) cmd.push('--stance-hold', String(args.stanceHold))
+    if (args.stanceHoldRange > 0) cmd.push('--stance-range', String(args.stanceHoldRange))
     if (!args.evade) cmd.push('--no-hunt-evade')
     if (args.evadeClearance > 0) cmd.push('--evade-clearance', String(args.evadeClearance))
     if (args.evadeMinTicks > 0) cmd.push('--evade-min-ticks', String(args.evadeMinTicks))
     if (args.evadeMuzzle) cmd.push('--evade-muzzle')
+    if (args.evadeMuzzleToward) cmd.push('--evade-toward')
+    if (args.evadeMuzzleMinDist > 0) cmd.push('--evade-min-dist', String(args.evadeMuzzleMinDist))
+    if (args.evadeMuzzleCells > 0) cmd.push('--evade-cells', String(args.evadeMuzzleCells))
+    if (args.evadeMuzzleHold > 0) cmd.push('--evade-hold', String(args.evadeMuzzleHold))
     if (args.evadeMuzzleReady >= 0) cmd.push('--evade-muzzle-ready', String(args.evadeMuzzleReady))
     if (args.evadeMuzzleCd >= 0) cmd.push('--evade-muzzle-cd', String(args.evadeMuzzleCd))
     if (args.evadeMuzzleMode !== '') cmd.push('--evade-muzzle-mode', args.evadeMuzzleMode)
+    if (args.huntLaneGate) cmd.push('--hunt-lane-gate')
+    if (args.huntStanceLock) cmd.push('--stance-lock')
+    if (args.multiCover) cmd.push('--multi-cover')
+    if (args.multiCoverOff) cmd.push('--no-multi-cover')
+    if (args.multiCoverW > 0) cmd.push('--multi-cover-w', String(args.multiCoverW))
+    if (args.fireWorth) cmd.push('--fire-worth')
     if (args.orderNearest) cmd.push('--order-nearest')
     if (args.orderHp) cmd.push('--order-hp')
     if (args.orderBase) cmd.push('--order-base')

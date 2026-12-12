@@ -46,6 +46,16 @@ export const OPPOSITE: Record<Direction, Direction> = {
 }
 /** HUNT 站位重算间隔（拍）；敌人格/朝向变化时立即重算。 */
 export const STANCE_REFRESH_TICKS = 10
+
+/** HUNT 像素对齐的最大连续拍数（贴墙仍无解就停手，交给弹槽/换位）。 */
+export const ALIGN_MAX_TICKS = 16
+
+/**
+ * ETA 站位：路程上限（拍）。
+ * ⚠ 不要收得太小：目标在 16 格外时，「目标周围的环」全部超出上限 ⇒ 无候选 ⇒ 回退「追敌人格」
+ * （2026-12-12 首版 90 拍：hunt1 完成率 96.3%→87.9%、拍 +19%）。
+ */
+export const ETA_MAX_TICKS = 420
 /** 站位面门调优：只有「正面→背/侧」或站位距离 ≤ 此值时，才为更好的命中面等待。 */
 export const STANCE_HOLD_NEAR = 2
 
@@ -150,6 +160,68 @@ export const LANE_WAIT_CELLS = 6
 export const LANE_WAIT_CD_MAX = 8
 /** 最多等这么多拍（安全阀）：等不到窗口就照原路跨，不把预算耗在路口。 */
 export const LANE_WAIT_MAX_TICKS = 12
+
+// ---- 2026-12-12 HUNT 进线时机门（huntLaneGate）----
+/**
+ * 只对这么近的枪口等窗口（格）。逐弹归因（long-hunt 1,126 段配对）：执行器受击 61.6% 发生在
+ * 移动中、其中 23% 是「进线 ≤2 拍就中弹」，射手 79% 是 `attackBase` ⇒ 是「跨进枪口那一刻」被打。
+ */
+export const HUNT_LANE_GATE_CELLS = 8
+/** 枪口还剩这么多拍（含 0）就开枪 ⇒ 先停一拍等它打出去（半个 hard 冷却 ≈ 25 拍的一半）。 */
+export const HUNT_LANE_GATE_READY = 6
+/** 连续停的上限（安全阀）：等不到窗口就照原路跨，避免被一发给钉死在原地。 */
+export const HUNT_LANE_GATE_MAX = 10
+
+// ---- 2026-12-12 HUNT 站位时间锁（huntStanceLock）----
+/**
+ * 选定站位格后锁定多少拍不再重选。
+ *
+ * 依据（2026-12-12 逐帧 `hunt1-g94-t2854`）：执行器 `stanceCell` 在 0,9→0,10→0,14→0,3→0,4→0,5→
+ * 0,6→0,8→0,10 之间跳（每 10 拍重选 + 目标每格漂移就重算），180 拍里走了 30+ 格、3 中、多次受击；
+ * 人类在 (4.0,16.6) 一步不动 180 拍、5 枪 5 中 0 受击。hunt1 全语料跨格里程 exec 10,700 vs
+ * 人类 5,023（2.13×）、移动拍占比 73.4% vs 53.5%（long-hunt 逐拍）。24 拍 ≈ 半次 hard 冷却。
+ */
+export const HUNT_STANCE_LOCK_TICKS = 24
+/**
+ * 锁定期间「连续无射击解」的提前解锁阈值 —— **实测不启用**：HUNT 冷却期（~49 拍）里
+ * `noSolRun` 本来就会涨到 8+（冷却中每拍都算「无解」），拿它当解锁条件等于锁不生效
+ * （2026-12-12：24 拍锁在 240 拍片段里命中 0 次，去掉后 230 次）。留常量给后续「按站位格
+ * 是否可打」而不是「本拍有没有解」的正确判据。
+ */
+export const HUNT_STANCE_LOCK_UNLOCK_NOSOL = 8
+
+/**
+ * 枪口预判躲弹后「握住该方向」的拍数（缺省 4）：只够引擎接受这次转向，随后立刻回原路径。
+ * 旧口径用 `TURN_HOLD_TICKS`(13) 且强制重规划 ⇒ 每次躲弹绕 13 拍，hunt1 25 段由完成变超时
+ * （`hunt1-g36-t4315` 114→480 拍、0 伤害）。
+ */
+export const HUNT_MUZZLE_HOLD_TICKS = 4
+
+/**
+ * 枪口预判躲弹的复躲冷却（拍，缺省 45 ≈ 一次 hard 冷却）。
+ *
+ * 剂量扫描（2026-12-12 x185 hunt1 1,129 段配对，`--evade-muzzle --evade-muzzle-mode any`）：
+ *   cd=12 → 清场 94.5% / damage 17,746 / 受击 1.24 / 振荡 33
+ *   cd=30 → 95.5% / 17,114 / 1.25 / 24
+ *   **cd=45 → 95.9% / 17,456 / 1.30 / 19**（基线 96.3% / 18,712 / 1.39 / 16）
+ * 冷却越长，躲弹越少 ⇒ 完成率回到基线，但 damage 收益也变小。45 是「几乎免费」的甜点：
+ * hunt1 −0.4pp、终局 **+0.6pp**、long-hunt 击杀持平/全清 +0.4pp，而 damage −5~8.5%、受击 −6~25%。
+ * 更激进的 cd=12 能再降受击 ~5%，代价是完成率 −1.3~1.8pp（`DECISIONS §2026-12-12-hunt-muzzle-evade`）。
+ */
+export const HUNT_MUZZLE_CD_DEFAULT = 45
+
+// ---- 2026-12-12 多目标火线覆盖（huntMultiCover）----
+/**
+ * 「能覆盖另一辆敌车」的每权重分。与 `faceScale` 同尺度：solo 档命中面 3×8=24，
+ * 多目标档 3×100=300。12 = 每辆普通威胁≈半个命中面（solo）/ 威胁基地(权重 5)=60。
+ */
+export const HUNT_MULTI_COVER_W = 12
+/** 超过这个格距的敌车不参与覆盖评分（为远车换位不值）。 */
+export const HUNT_MULTI_COVER_MAX_CELLS = 12
+/** 站位换「基地威胁目标」的距离上限（格）：只在它真的逼近基地时才放弃当前目标。 */
+export const HUNT_BASE_THREAT_MAX_CELLS = 12
+/** 覆盖目标缓存的重建间隔（拍）：敌车每拍都在动，太旧会选到废位。 */
+export const HUNT_MULTI_COVER_REFRESH = 10
 
 /** 候选排序里「沿途掩体收益」的权重（与 A* 内部计价并联，防止 `path.length` 把偏好抹掉）。 */
 export const COVER_ROUTE_SCORE_K = 1

@@ -111,7 +111,8 @@ function hitsTerrain(world: World, x: number, y: number, w: number, h: number): 
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
       const tile = world.tileMap.grid[r]![c]!
-      if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') return true
+      // 水不挡子弹（引擎 `TileMap.blocksBullet`）。
+      if (tile === 'brick' || tile === 'steel' || tile === 'base') return true
     }
   }
   return false
@@ -169,7 +170,8 @@ export function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direct
     }
     if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return false
     const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
-    if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') return false
+    // 水不挡子弹（引擎 `TileMap.blocksBullet`）。
+    if (tile === 'brick' || tile === 'steel' || tile === 'base') return false
   }
   return false
 }

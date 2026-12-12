@@ -33,7 +33,7 @@
  * **A1 实体重锚（2026-12-08 + 2026-12-10 时间漂移）**：entity 目标不靠持久 tank id —— 每拍用
  * `matchKey` 的 tier/bonus + 中心格漂移 ≤ `driftBudget()` 在存活敌人里找回同一个。
  */
-import { CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS, type Direction } from '../../constants'
+import { BASE_POS, CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS, type Direction } from '../../constants'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
@@ -60,6 +60,16 @@ import {
   LANE_WAIT_CELLS,
   LANE_WAIT_CD_MAX,
   LANE_WAIT_MAX_TICKS,
+  HUNT_LANE_GATE_CELLS,
+  HUNT_LANE_GATE_MAX,
+  HUNT_LANE_GATE_READY,
+  HUNT_STANCE_LOCK_TICKS,
+  HUNT_MUZZLE_HOLD_TICKS,
+  HUNT_MUZZLE_CD_DEFAULT,
+  HUNT_MULTI_COVER_W,
+  HUNT_MULTI_COVER_MAX_CELLS,
+  HUNT_MULTI_COVER_REFRESH,
+  HUNT_BASE_THREAT_MAX_CELLS,
   LEAD_MIN_PROB,
   N,
   OPPOSITE,
@@ -70,6 +80,7 @@ import {
   SHOOT_NEXT_LEAD_TAKE,
   SHOOT_TURN_ADVANTAGE,
   STANCE_HOLD_NEAR,
+  ALIGN_MAX_TICKS,
   ROUTE_TICKS_PER_CELL,
   SLACK_COMBAT_TICKS,
   STANCE_REFRESH_TICKS,
@@ -98,13 +109,16 @@ import {
   hitFaceScore,
   interceptTickAt,
   pickStance,
+  pickStanceEta,
   shotSolution,
 } from './aim'
 import { chooseAim } from './pathing'
-import { acuteSealTarget, ringBricksLeft, sealPlate, sealsLane } from './seal'
+import { pickStanceByPath, predictEnemyPath, type PathPoint } from './predict'
+import { acuteSealTarget, laneAhead, ringBricksLeft, sealPlate, sealsLane } from './seal'
 import {
   anyEnemySeesCell,
   anyEnemySeesPlayer,
+  footprintCells,
   buildCoverBonus,
   buildThreatCosts,
   COVER_ROUTE_BONUS_COOLING,
@@ -120,8 +134,8 @@ import {
   THREAT_STEP_WINDOW_TICKS,
   EVADE_CLEARANCE_PX,
   EVADE_MIN_TICKS,
-  EVADE_MUZZLE_CD,
   EVADE_MUZZLE_READY_TICKS,
+  EVADE_MUZZLE_CELLS,
   evadeDir,
   readyMuzzleDir,
 } from './threat'
@@ -174,6 +188,51 @@ export class GoalController implements InputLike {
   private readonly opfireHunt: boolean
   /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
   private readonly huntNearStance: boolean
+  /** HUNT 冷却期「已对准就站定等这一枪」（A/B 臂，缺省 false）。 */
+  private readonly huntHoldAim: boolean
+  /** HUNT 站位评分里命中面每级的分值（缺省 100 = 命中面绝对优先）。 */
+  private readonly huntFaceWeight: number
+  /** HUNT 站位候选距离上限（0 = 旧行为 5/4）。 */
+  private readonly huntStanceMax: number
+  /** HUNT 站位评分里每格距离的扣分（缺省 1）。 */
+  private readonly huntStanceDist: number
+  /** HUNT「火线覆盖」局部搜索（A/B 臂，缺省 false）。 */
+  private readonly huntLocalCover: boolean
+  /** HUNT 单目标自动档（A/B 臂，缺省 false）：见 `types.GoalControllerOptions.huntSoloTune`。 */
+  private readonly huntSoloTune: boolean
+  /** 基地急救（A/B 臂，缺省 false）。 */
+  private readonly baseRescue: boolean
+  private baseRescueCd = 0
+  /** HUNT 像素对齐（缺省 true）。 */
+  private readonly huntPixelAlign: boolean
+  /** HUNT「原地守线」候选（缺省 true）。 */
+  private readonly huntHoldCell: boolean
+  /** 残血保命优先（A/B，缺省 false）：闪避可覆盖开火。 */
+  private readonly huntEvadeLowHp: boolean
+  /** HUNT 走位 ETA 评分（A/B，缺省 false）：见 `types.GoalControllerOptions.huntStanceEta`。 */
+  private readonly huntStanceEta: boolean
+  /** HUNT 走位「预测轨迹 + 最早命中」（A/B，缺省 false）。 */
+  private readonly huntStancePath: boolean
+  /** 预测轨迹缓存（每 `PATH_CACHE_TICKS` 拍重建一次）：见 `pickStanceByPath` 的 `path` 参数。 */
+  private pathCache: PathPoint[] | null = null
+  private pathCacheFrame = -999
+  private pathCacheEnemy = -1
+  /** 连续「无射击解」的拍数（`tryDirectFire` 里 blockedShots 增长时累加）。 */
+  private noSolRun = 0
+  /** HUNT 进线时机门（A/B，缺省 false）：见 `types.GoalControllerOptions.huntLaneGate`。 */
+  private readonly huntLaneGate: boolean
+  /** 进线时机门连续停的拍数（上限 `HUNT_LANE_GATE_MAX`）。 */
+  private huntLaneHoldRun = 0
+  /** HUNT 站位时间锁（A/B，缺省 false）：见 `types.GoalControllerOptions.huntStanceLock`。 */
+  private readonly huntStanceLock: boolean
+  /** 时间锁到期拍（`world.frame` 口径）与锁住的目标 id。 */
+  private stanceLockUntil = -1
+  private stanceLockEnemy = -1
+  /** 连续对齐微移的拍数（上限 `ALIGN_MAX_TICKS`，防贴墙后无限顶）。 */
+  private alignRun = 0
+  /** 本帧「只有一辆 HUNT 目标」的缓存（-1 = 未算）。 */
+  private soloHuntFrame = -1
+  private soloHuntCached = false
   /** HUNT 横扫脱离弹道（缺省开；`huntEvade:false` 为配对旧臂）：见 `types.GoalControllerOptions.huntEvade`。 */
   private readonly huntEvade: boolean
   /** 横扫的安全横向净空（px，剂量扫描用）。 */
@@ -184,6 +243,25 @@ export class GoalController implements InputLike {
   private readonly huntEvadeMuzzleReady: number
   private readonly huntEvadeMuzzleCd: number
   private readonly huntEvadeMuzzleMode: 'any' | 'along' | 'stand'
+  /** 躲弹方向偏好「更靠近站位格」（A/B，缺省 false）。 */
+  private readonly huntEvadeMuzzleToward: boolean
+  /** 枪口预判的最小距离（格，0 = 不设下限）：贴脸不躲，先打完这一枪。 */
+  private readonly huntEvadeMuzzleMinDist: number
+  /** 枪口预判的最大距离（格，缺省 `EVADE_MUZZLE_CELLS`=8）。 */
+  private readonly huntEvadeMuzzleCells: number
+  /** 枪口预判躲弹后握住方向的拍数（缺省 `HUNT_MUZZLE_HOLD_TICKS`=4）。 */
+  private readonly huntEvadeMuzzleHold: number
+  /** 多目标火线覆盖（A/B，缺省 false）：见 `types.GoalControllerOptions.huntMultiCover`。 */
+  private readonly huntMultiCover: boolean
+  private readonly huntMultiCoverW: number
+  /** 开火目标按「残血一发死 / 正在打基地」加权（A/B，缺省 false）。 */
+  private readonly huntFireWorth: boolean
+  /** 覆盖目标缓存（每 `HUNT_MULTI_COVER_REFRESH` 拍重建一次，避免每拍扫全场）。 */
+  private coverTargets: { tank: Tank; weight: number }[] = []
+  private coverFrame = -999999
+  /** 站位用的「基地威胁」目标（只换站位目标，不改 trackedId / goals 顺序）。 */
+  private baseThreat: Tank | null = null
+  private baseThreatFrame = -999999
   /** 基地裸奔时用车身封弹道（defend1，缺省关）。 */
   private readonly baseSeal: boolean
   private readonly baseSealStance: boolean
@@ -193,6 +271,8 @@ export class GoalController implements InputLike {
   private readonly stanceHold: number
   private readonly unblockStep: boolean
   private readonly huntWait: boolean
+  /** 「横穿时机」等待上限（拍；缺省 `CROSS_WAIT_MAX_TICKS`）。 */
+  private readonly crossWaitMax: number
   private readonly muzzleGate: boolean
   private readonly muzzleGateTicks: number
   private readonly muzzleGateMinRing: number
@@ -415,16 +495,48 @@ export class GoalController implements InputLike {
     // 缺省开（2026-12-11 限时击杀实测）：仅对单目标 HUNT 生效（见 chooseStance 的 soloHunt）。
     // `--no-near-stance` 为配对旧臂。
     this.huntNearStance = opts.huntNearStance !== false
+    // A/B 臂，缺省关（见 `types.GoalControllerOptions.huntHoldAim`）。
+    this.huntHoldAim = opts.huntHoldAim === true
+    this.huntFaceWeight = Math.max(0, opts.huntFaceWeight ?? 100)
+    this.huntStanceMax = Math.max(0, opts.huntStanceMax ?? 0)
+    this.huntStanceDist = Math.max(0, opts.huntStanceDist ?? 1)
+    this.huntLocalCover = opts.huntLocalCover === true
+    // 缺省开（2026-12-12 用户拍板，见 `types.GoalControllerOptions.huntSoloTune`）：
+    // 单目标 hunt 实测 damage −5.5% / 受击 −7.5% / ≤1× +1.8pp，多目标按门控回落到旧行为。
+    // `huntSoloTune:false` 为配对旧臂。
+    this.huntSoloTune = opts.huntSoloTune !== false
+    this.baseRescue = opts.baseRescue === true
+    // 缺省开（2026-12-12，见 `types.GoalControllerOptions.huntPixelAlign`）。
+    this.huntPixelAlign = opts.huntPixelAlign !== false
+    // 缺省**关**（2026-12-12 实测两档都崩：放宽到 140 拍时 hunt1 59.5%、收紧到 24 拍仍 93.2%）。
+    // 「目标轨迹会经过我的列」≠「那时我打得到」，规则层的有解判据与之冲突。
+    this.huntHoldCell = opts.huntHoldCell === true
+    this.huntLaneGate = opts.huntLaneGate === true
+    this.huntStanceLock = opts.huntStanceLock === true
+    this.huntEvadeLowHp = opts.huntEvadeLowHp === true
+    // 缺省关（2026-12-12 实测四版全负：纯 ETA 87.4/87.9、加 keep 闸 83.7、加 sustain 85.1，
+    // 基线 96.3%）。ETA 是「单发最早命中」瞬时量，目标一动就换最优格 ⇒ oscillation 16→68~76。
+    // 保留实现作为诊断设施与 Stage 2 特征原型。
+    this.huntStanceEta = opts.huntStanceEta === true
+    this.huntStancePath = opts.huntStancePath === true
     // 缺省开（2026-12-11 实测，见 `types.GoalControllerOptions.huntEvade`）：
     // hunt1 damage −15%（完成 −0.9pp）、终局 hunt damage −21%（完成不变、拍 −2.9%）。
     // `huntEvade:false` 为配对旧臂。
     this.huntEvade = opts.huntEvade !== false
     this.huntEvadeClearance = Math.max(18, opts.huntEvadeClearance ?? EVADE_CLEARANCE_PX)
     this.huntEvadeMinTicks = Math.max(2, opts.huntEvadeMinTicks ?? EVADE_MIN_TICKS)
-    this.huntEvadeMuzzle = opts.huntEvadeMuzzle === true
+    // 缺省开（2026-12-12，见 `types.GoalControllerOptions.huntEvadeMuzzle`）。
+    this.huntEvadeMuzzle = opts.huntEvadeMuzzle !== false
     this.huntEvadeMuzzleReady = Math.max(0, opts.huntEvadeMuzzleReady ?? EVADE_MUZZLE_READY_TICKS)
-    this.huntEvadeMuzzleCd = Math.max(0, opts.huntEvadeMuzzleCd ?? EVADE_MUZZLE_CD)
-    this.huntEvadeMuzzleMode = opts.huntEvadeMuzzleMode ?? 'along'
+    this.huntEvadeMuzzleCd = Math.max(0, opts.huntEvadeMuzzleCd ?? HUNT_MUZZLE_CD_DEFAULT)
+    this.huntEvadeMuzzleMode = opts.huntEvadeMuzzleMode ?? 'any'
+    this.huntEvadeMuzzleToward = opts.huntEvadeMuzzleToward === true
+    this.huntEvadeMuzzleMinDist = Math.max(0, opts.huntEvadeMuzzleMinDist ?? 0)
+    this.huntEvadeMuzzleCells = Math.max(1, opts.huntEvadeMuzzleCells ?? EVADE_MUZZLE_CELLS)
+    this.huntEvadeMuzzleHold = Math.max(1, opts.huntEvadeMuzzleHold ?? HUNT_MUZZLE_HOLD_TICKS)
+    this.huntMultiCover = opts.huntMultiCover !== false
+    this.huntMultiCoverW = Math.max(0, opts.huntMultiCoverW ?? HUNT_MULTI_COVER_W)
+    this.huntFireWorth = opts.huntFireWorth === true
     this.baseSeal = opts.baseSeal === true
     this.baseSealStance = opts.baseSealStance === true
     this.baseSealCells = opts.baseSealCells ?? 6
@@ -437,6 +549,7 @@ export class GoalController implements InputLike {
     this.unblockStep = opts.unblockStep !== false
     // 「等它进线」：HUNT 也允许 `crossWait`（敌人横穿我的射线时，站住等它进线再打）。
     this.huntWait = opts.huntWait === true
+    this.crossWaitMax = Math.max(1, opts.crossWaitMax ?? CROSS_WAIT_MAX_TICKS)
     // 缺省关（2026-12-11）：long-hunt damage −19% / 受击 −26% / 击杀 +0.1pp，
     // defend1 全杀光 +0.8pp / 基地被拆 6.4→5.8%；但 hunt1 清场率 −1.5pp ⇒ 不能全局开。
     // 环墙 <6 格时关掉（那时车身挡弹对基地有价值，全开会把 defend1 的基地被拆推到 6.9%）。
@@ -629,6 +742,7 @@ export class GoalController implements InputLike {
   endFrame(): void {
     this.dirty = true
     if (this.laneStepCd > 0) this.laneStepCd -= 1
+    if (this.baseRescueCd > 0) this.baseRescueCd -= 1
   }
 
   /** 仲裁 → 重规划 → 跟随 → 开火裁决（每拍一次）。 */
@@ -665,6 +779,8 @@ export class GoalController implements InputLike {
       this.applyDodge(player)
       return
     }
+    // 基地急救（`baseRescue`）：有敌车已经贴到基地且朝向指向它 ⇒ 插到队首先打它。
+    this.maybeRescueBase()
     // A1：实体目标每拍重锚（可能当场弹槽 ⇒ 本拍不再驱动）。
     if (this.a1 && !reanchor(this)) return
     // 顺路拾取：道具没了 / 已到 ⇒ 结束并回到主线（下一拍重规划）。
@@ -864,7 +980,9 @@ export class GoalController implements InputLike {
     if (!this.huntEvade) return
     const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
     if (type !== GOAL_HUNT) return
-    if (this.firing || this.turnFireDir || this.carveCell) return
+    // 残血保命：允许为躲弹放弃本拍开火（缺省行为是「已决定开火就让路」，等于不为躲弹丢枪）。
+    const lowHp = this.huntEvadeLowHp && player.hp <= player.maxHp * 0.5
+    if (!lowHp && (this.firing || this.turnFireDir || this.carveCell)) return
     const canStep = (dir: Direction): boolean =>
       stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir)
     let d = evadeDir(this.world, player, {
@@ -878,11 +996,31 @@ export class GoalController implements InputLike {
         readyTicks: this.huntEvadeMuzzleReady,
         moveDir: this.moveDir,
         moveMode: this.huntEvadeMuzzleMode,
+        minCells: this.huntEvadeMuzzleMinDist,
+        maxCells: this.huntEvadeMuzzleCells,
         canStep,
+        // 两侧都能走时选**更靠近站位格**的那侧：躲弹不该把车带离目标（绕远 = 段变长 = 更多暴露）。
+        score: this.huntEvadeMuzzleToward
+          ? (dir: Direction): number => {
+              const g = this.goalCell
+              if (!g) return 0
+              const c = tankCell(player)
+              const v = DIR_VECTORS[dir]
+              return -(Math.abs(c.col + v.dx - g.col) + Math.abs(c.row + v.dy - g.row))
+            }
+          : undefined,
       })
       if (d) {
         this.stats.muzzleEvades += 1
         this.muzzleEvadeAt = this.world.frame + this.huntEvadeMuzzleCd
+        // 枪口预判是「提前半步横移」，不是「改道」：只握 `HUNT_MUZZLE_HOLD_TICKS` 拍就回原路径，
+        // 且**不**强制重规划。旧口径按 `TURN_HOLD_TICKS`(13) + `replanTimer=0` 处理 ⇒ 每次躲弹
+        // 绕 13 拍 + 重建路径，hunt1 有 25 段从「60–150 拍完成」变成 240/480 拍超时
+        // （`hunt1-g36-t4315` 114→480、dirFlips 0→33，全程 0 伤害 ⇒ 纯绕路成本）。
+        this.moveDir = d
+        this.heldDir = d
+        this.heldTicks = this.huntEvadeMuzzleHold
+        return
       }
     } else if (d) this.stats.evades += 1
     if (!d) return
@@ -1014,6 +1152,68 @@ export class GoalController implements InputLike {
    * 进火线前等窗口：`dir` 这一步新进入的两格被某辆近处敌车枪口覆盖、且它 cd ≤ 8 拍
    * （马上要开枪）⇒ true（本拍停住等）。已经等满 `LANE_WAIT_MAX_TICKS` 就不再等。
    */
+  /**
+   * HUNT 进线时机门（`huntLaneGate`，A/B 臂，缺省 false）：本拍要跨进的**新前缘**落在某辆
+   * 「马上要开火」的敌车炮口轴线上，而**我当前足迹不在任何这种轴线上**时，先停一拍。
+   *
+   * 与 `laneGate`（spatialGoal 专用）的区别：① 判的是「新进入的两格」而不是整个落点足迹
+   * （2 格宽的坦克在 1 格走廊里横移仍压原列，按足迹判永远拦）；② 要求「原地安全」——
+   * 已经站在火线上时停下来只会白挨一发；③ 只停一拍不改方向，所以不会像 `safeStep` 那样
+   * 把路径拽偏（`--muzzle-gate` 清场 −0.8pp / 振荡 21→30 就是改方向改出来的）。
+   */
+  private huntLaneHold(player: Tank, dir: Direction): boolean {
+    if (this.huntLaneHoldRun >= HUNT_LANE_GATE_MAX) return false
+    const cur = tankCell(player)
+    const v = DIR_VECTORS[dir]
+    const vertical = dir === 'up' || dir === 'down'
+    // 2×2 足迹朝 `dir` 迈一格后**新进入**的两格。
+    const edge: Cell[] = vertical
+      ? [
+          { col: cur.col, row: cur.row + (v.dy > 0 ? 2 : -1) },
+          { col: cur.col + 1, row: cur.row + (v.dy > 0 ? 2 : -1) },
+        ]
+      : [
+          { col: cur.col + (v.dx > 0 ? 2 : -1), row: cur.row },
+          { col: cur.col + (v.dx > 0 ? 2 : -1), row: cur.row + 1 },
+        ]
+    // 判据是**暴露车辆数增加**，不是「当前是否暴露」：沿一条已有的火线往前走时前缘与足迹
+    // 同时暴露（同一辆车），停下来毫无收益（逐拍实测 hunt1-g94：edge 暴露 7 拍 = 足迹暴露 7 拍，
+    // 按「原地安全」判据一次都不触发）。真正要拦的是**横穿进另一辆车的火线**。
+    const edgeN = this.imminentLaneCount(edge, HUNT_LANE_GATE_READY, HUNT_LANE_GATE_CELLS)
+    if (edgeN === 0) return false
+    const curN = this.imminentLaneCount(
+      footprintCells(cur),
+      HUNT_LANE_GATE_READY,
+      HUNT_LANE_GATE_CELLS,
+    )
+    return edgeN > curN
+  }
+
+  /** 给定格集合落在多少辆「cd ≤ readyTicks 的敌车」炮口轴线上（`maxCells` 格内，按车去重）。 */
+  private imminentLaneCount(cells: Cell[], readyTicks: number, maxCells: number): number {
+    const now = this.world.frame * TICK_MS
+    const tanks = this.world.allTanks
+    let n = 0
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      const iv = e.nextFireInterval ?? 0
+      const cd = iv > 0 ? Math.max(0, Math.ceil((iv - (now - (e.lastFire ?? -1e9))) / TICK_MS)) : 0
+      if (cd > readyTicks) continue
+      let hit = false
+      for (let k = 0; k < cells.length; k++) {
+        const c = cells[k]!
+        if (c.col < 0 || c.row < 0 || c.col >= N || c.row >= N) continue
+        if (enemyLaneCovers(this.world, e, c, maxCells)) {
+          hit = true
+          break
+        }
+      }
+      if (hit) n += 1
+    }
+    return n
+  }
+
   private laneGate(player: Tank, dir: Direction): boolean {
     if (this.laneWaitRun >= LANE_WAIT_MAX_TICKS) return false
     const cur = tankCell(player)
@@ -1411,6 +1611,122 @@ export class GoalController implements InputLike {
     return lifeTicks - this.path.length * ROUTE_TICKS_PER_CELL
   }
 
+  /**
+   * 基地急救（`baseRescue`）：HUNT 期间把「已经贴到基地、且朝向指着基地」的敌车插到队首。
+   *
+   * 三条自我约束：① 只重排**已有目标集**里的车（不引入新目标，避免和 Stage 2 的调度语义打架）；
+   * ② 目标不是「被跟踪的那辆」才动，插完给 90 拍冷却（防止两辆同时威胁时来回抖）；
+   * ③ 只在 HUNT 槽上生效（SHOOT/DEFEND 有自己的语义）。
+   */
+  private maybeRescueBase(): void {
+    if (!this.baseRescue || this.baseRescueCd > 0) return
+    const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    if (type !== GOAL_HUNT) return
+    // 只在环墙已经吃紧时才救（否则「贴到基地 4 格」几乎是常态，插队会打乱清场节奏）。
+    if (ringBricksLeft(this.world) > 10) return
+    let threat: Tank | null = null
+    let threatGoal: GoalTokenLike | null = null
+    let bestDist = Infinity
+    for (let i = 0; i < this.goals.length; i++) {
+      const g = this.goals[i]!
+      if (g.type !== GOAL_HUNT || g.trackId === undefined) continue
+      const t = this.world.allTanks.find((x) => x.id === g.trackId)
+      if (!t || !t.alive || t.spawnTimer > 0) continue
+      const c = centerCell(t)
+      const dB = Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)
+      if (dB > 3) continue
+      const v = DIR_VECTORS[t.dir]
+      const toCol = Math.sign(BASE_POS.col - c.col)
+      const toRow = Math.sign(BASE_POS.row - c.row)
+      const facingBase = (v.dx !== 0 && v.dx === toCol) || (v.dy !== 0 && v.dy === toRow)
+      if (!facingBase) continue
+      if (dB < bestDist) {
+        bestDist = dB
+        threat = t
+        threatGoal = g
+      }
+    }
+    if (!threat || !threatGoal || this.trackedId === threat.id) return
+    const rest = this.goals.filter((g) => g !== threatGoal)
+    this.setGoals([threatGoal, ...rest], this.ticksLeft)
+    this.baseRescueCd = 90
+    this.stats.baseRescues += 1
+  }
+
+  /**
+   * 「原地守线」候选（`huntHoldCell`）：玩家当前格值多少分（同一把尺子 = `face * faceScale`）。
+   *
+   * 三档：
+   *   · **现在就能打** ⇒ 满档 `3 * faceScale`（等同背击价值，但路程为 0 ⇒ 实际最强）；
+   *   · **目标 d 拍后会横穿我某条射线**（`crossWaitFor`，上限 `HOLD_MAX_TICKS`）⇒
+   *     `3 * faceScale * (1 − d / HOLD_MAX_TICKS)` 线性递减；
+   *   · 打不到也等不到 ⇒ 0（不参与，回落到原来的「追目标周围站位」）。
+   *
+   * 依据见 `types.GoalControllerOptions.huntHoldCell`（g58/g94 人类一步未动）。
+   */
+  private holdCandidate(
+    player: Tank,
+    enemy: Tank,
+    faceScale: number,
+  ): { cell: { col: number; row: number }; score: number } | null {
+    const full = 3 * faceScale
+    if (hasShotSolution(this.world, player, enemy)) {
+      return { cell: tankCell(player), score: full }
+    }
+    // 「目标 d 拍后会与我同列/同行」——**只判车体几何，不做弹道预测**。
+    // 弹道模型（`crossWaitFor`）在 15 格外的横向目标上会判「不可能」（子弹飞 60 拍、
+    // 目标 28 拍后就出线），但人类照样站住打，因为敌人进列之后是可以打中的
+    // （`hunt1-g58-t854`：人类在 col 2 等 120 拍，目标走到 col 1 时一枪）。判据错在
+    // 「要求提前量正好」，人类要的只是「它进我的列」。
+    // ⚠ 只有「很快会进列」才值得守：判据放宽到 140 拍时，全量 hunt1 完成率从 95.0% 崩到
+    // **59.5%**（大量场景站住等一个 100 拍后才经过的目标，而那时也未必打得到）。
+    const HOLD_WAIT_TICKS = 24
+    const d = this.holdIncomingTicks(player, enemy)
+    if (d <= 0 || d > HOLD_WAIT_TICKS) return null
+    const score = full * 0.6 * (1 - d / HOLD_WAIT_TICKS)
+    if (score <= 0) return null
+    return { cell: tankCell(player), score }
+  }
+
+  /**
+   * 目标沿当前速度前进，多少拍后其车体会与我的 2×2 车体**同列或同行**（= 可开火）。
+   * 返回 0 = 不会来（静止/背向）；> 0 = 进入重叠的拍数（已重叠算 1）。
+   */
+  private holdIncomingTicks(player: Tank, enemy: Tank): number {
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const ecx = enemy.x + enemy.w / 2
+    const ecy = enemy.y + enemy.h / 2
+    const halfX = (player.w + enemy.w) / 2
+    const halfY = (player.h + enemy.h) / 2
+    const enter = (c: number, v: number, target: number, half: number): number => {
+      if (Math.abs(v) < 0.05) return Math.abs(c - target) <= half ? 1 : 0
+      // |c + v·t − target| ≤ half ⇒ t ∈ [(target−half−c)/v, (target+half−c)/v]
+      const t1 = (target - half - c) / v
+      const t2 = (target + half - c) / v
+      const lo = Math.min(t1, t2)
+      const hi = Math.max(t1, t2)
+      if (hi < 0) return 0
+      return lo <= 0 ? 1 : lo
+    }
+    const tx = enter(ecx, enemy.vx, pcx, halfX)
+    const ty = enter(ecy, enemy.vy, pcy, halfY)
+    const vals = [tx, ty].filter((v) => v > 0)
+    if (vals.length === 0) return 0
+    return Math.min(...vals)
+  }
+
+  /** 本帧「HUNT 目标只有一辆」（`huntSoloTune` 的门控键，逐帧缓存）。 */
+  private soloHuntActive(): boolean {
+    if (!this.huntSoloTune) return false
+    if (this.soloHuntFrame === this.world.frame) return this.soloHuntCached
+    let hunt = 0
+    for (let i = 0; i < this.goals.length; i++) if (this.goals[i]!.type === GOAL_HUNT) hunt += 1
+    this.soloHuntFrame = this.world.frame
+    this.soloHuntCached = hunt <= 1
+    return this.soloHuntCached
+  }
+
   /** 空间目标：顺路/转向开火只对这些目标生效（SHOOT/HUNT 站定对枪、CARVE 拆墙另算）。 */
   private spatialGoal(type: number): boolean {
     return type === GOAL_PICKUP || type === GOAL_NAVIGATE || type === GOAL_DEFEND
@@ -1691,7 +2007,7 @@ export class GoalController implements InputLike {
    * `interceptTickAt(..., delay)` 验证「等 d 拍再打」真有解，再用 `leadProbability`
    * 排除「敌人先撞墙」的假交会点。**不推进 World、不模拟 AI**，只读当前位置/速度/地形。
    */
-  private crossWaitFor(player: Tank, enemies: Tank[], dir: Direction): number {
+  private crossWaitFor(player: Tank, enemies: Tank[], dir: Direction, limit = -1): number {
     const m = muzzleOf(player, dir)
     if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') return 0
     const bv = player.bulletSpeed
@@ -1715,7 +2031,13 @@ export class GoalController implements InputLike {
       const tB = (rayPerp - (enemyPerp + halfPerp)) / perpV
       const tEnter = Math.min(tA, tB)
       // 进入拍可以很远：真正要等的是 `d = tEnter − 弹飞行`，只要等待 ≤ MAX 就值得。
-      if (!(tEnter > 0 && tEnter <= CROSS_WAIT_MAX_TICKS + 80)) continue
+      const waitSpan =
+        limit > 0
+          ? limit
+          : this.soloHuntActive()
+            ? Math.max(this.crossWaitMax, 80)
+            : this.crossWaitMax
+      if (!(tEnter > 0 && tEnter <= waitSpan + 80)) continue
       const enemyAlong = vertical ? enemy.y + enemy.h / 2 : enemy.x + enemy.w / 2
       const halfAlong = (vertical ? enemy.h : enemy.w) / 2
       // 子弹到达的是矩形近边，不是中心。
@@ -1724,7 +2046,13 @@ export class GoalController implements InputLike {
       if (!(dist > 0)) continue
       const d = tEnter - dist / bv
       // 不到一拍就正常开火；太远不值得站住等。
-      if (!(d >= 0.75 && d <= CROSS_WAIT_MAX_TICKS)) continue
+      const waitMax =
+        limit > 0
+          ? limit
+          : this.soloHuntActive()
+            ? Math.max(this.crossWaitMax, 80)
+            : this.crossWaitMax
+      if (!(d >= 0.75 && d <= waitMax)) continue
       const dd = Math.max(1, Math.round(d))
       if (best > 0 && dd >= best) continue
       const hit = interceptTickAt(this.world, pcx, pcy, bv, enemy, dir, false, dd)
@@ -1852,6 +2180,67 @@ export class GoalController implements InputLike {
       return
     }
 
+    // HUNT 像素对齐（`huntPixelAlign`）：连续无射击解时，把炮口挪到「能打通的那一列/行」。
+    // 两种目标：① 站位格已被 2×2 覆盖但像素偏差 > 4px（`hunt-g7-t4624`：覆盖 (0,5)、
+    // 停在 x=29.8px、炮口落进 col 1 的墙里）；② `pickStance` 全线无解（stanceCell 为空或
+    // 退化成敌人格）⇒ 直接按**目标的列/行**对齐（人类贴左墙 x=0 向上打）。
+    // 上限 `ALIGN_MAX_TICKS` 拍，避免贴墙后仍无解时无限顶墙。
+    // 只对「基本静止」的目标对齐：移动目标要的是追击，钉住对齐会让它跑掉
+    // （2026-12-12 实测：hunt1 有 4 段从 114 拍完成变成 480 拍超时，目标全是快车）。
+    const alignTarget =
+      this.trackedId !== null ? this.world.allTanks.find((t) => t.id === this.trackedId) : undefined
+    const alignTargetStill = !alignTarget || Math.hypot(alignTarget.vx, alignTarget.vy) <= 0.3
+    if (this.huntPixelAlign && alignTargetStill && goalType === GOAL_HUNT && this.noSolRun >= 6) {
+      if (this.alignRun < ALIGN_MAX_TICKS) {
+        const st = this.stanceCell
+        const c0 = Math.floor(player.x / CELL)
+        const c1 = Math.floor((player.x + player.w - 1) / CELL)
+        const r0 = Math.floor(player.y / CELL)
+        const r1 = Math.floor((player.y + player.h - 1) / CELL)
+        const covered = !!st && st.col >= c0 && st.col <= c1 && st.row >= r0 && st.row <= r1
+        const tracked =
+          this.trackedId !== null
+            ? this.world.allTanks.find((t) => t.id === this.trackedId)
+            : undefined
+        const aimCell = covered
+          ? st
+          : st === null && tracked && tracked.alive
+            ? centerCell(tracked)
+            : null
+        if (aimCell) {
+          const dx = aimCell.col * CELL - player.x
+          const dy = aimCell.row * CELL - player.y
+          const dir: Direction | null =
+            Math.abs(dx) > 4
+              ? dx > 0
+                ? 'right'
+                : 'left'
+              : Math.abs(dy) > 4
+                ? dy > 0
+                  ? 'down'
+                  : 'up'
+                : null
+          // 「按目标列/行对齐」这条必须先证明「对齐之后真能打通」——否则它会把正常绕路的车
+          // 拽去顶墙（首版实测：hunt1 有 4 段从「114 拍完成」变成「480 拍超时」，damage 全是 0）。
+          // 两条分支都要求「对齐后真能打通」：只按「已覆盖」就强制对齐会把正常追击的车钉住
+          // （2026-12-12 实测：hunt1 有 4 段从 114 拍完成变成 480 拍超时）。
+          const verify = !tracked || !dir || this.alignedShotExists(player, tracked, dir)
+          // ⚠ 这里必须用**像素级**判定：`stepStatus` 是整格（32px）探测，
+          // x=28.8 向左一步会被判 hard（整格到 −3.2 越界），而引擎实际是 1px/拍移动，
+          // 那一小段完全合法 —— 这正是 `hunt-g7-t4624` 里「对齐被自己的整格探测挡掉」的死因。
+          if (dir && verify && !pixelStepBlocked(this.world, player, dir)) {
+            this.setMove(dir)
+            this.stats.alignSteps += 1
+            this.alignRun += 1
+            return
+          }
+        }
+      }
+      this.alignRun = 0
+    } else if (this.noSolRun === 0) {
+      this.alignRun = 0
+    }
+
     // 转向开火（用户 2026-12-10「pickup 路上顺手开火」②）：空间目标行进途中，
     // 侧面/背面火线出现大概率命中的敌人 ⇒ 转头开枪；保持到转向冷却结束再转回原方向。
     // 只对 PICKUP/NAVIGATE/DEFEND 生效（SHOOT/HUNT/CARVE 各有自己的开火与走位逻辑）。
@@ -1896,6 +2285,20 @@ export class GoalController implements InputLike {
           this.firing = true
           this.stats.carves += 1
         }
+        return
+      }
+    }
+
+    // HUNT「火线覆盖」局部搜索（`huntLocalCover`，A/B 缺省关）：只在「停 / 四向 1 格」里
+    // 挑「下一发更有价值」的动作，不向目标/站位长距离移动。五向都覆盖不到才回退原逻辑。
+    if (this.huntLocalCover && goalType === GOAL_HUNT && !this.carveCell && !this.turnFireDir) {
+      const act = this.localCoverAction(player)
+      if (act === 'stay') {
+        this.setMove(null)
+        return
+      }
+      if (act) {
+        this.setMove(act)
         return
       }
     }
@@ -1965,6 +2368,19 @@ export class GoalController implements InputLike {
     if (this.path.length === 0) return
 
     let dir = this.path[0]!
+
+    // HUNT 进线时机门（`huntLaneGate`）：下一步的新前缘在「马上要开火」的敌车轴线上、而原地
+    // 安全 ⇒ 停一拍等它把这一枪打出去。只停不改向（改向会把路径拽偏，见 `huntLaneHold`）。
+    if (this.huntLaneGate && goalType === GOAL_HUNT && !this.carveCell && !this.turnFireDir) {
+      if (this.huntLaneHold(player, dir)) {
+        this.huntLaneHoldRun += 1
+        this.stats.huntLaneHolds += 1
+        this.setMove(null)
+        if (this.opportunisticFire(player)) this.firing = true
+        return
+      }
+    }
+    this.huntLaneHoldRun = 0
 
     // 提前规避（threat.ts）：先算出本拍真正要迈的方向 —— 路径首步的落点若与敌弹时间
     // 对齐，就换成「仍朝目标、落点安全」的可行方向；**不停步**（停步会被子弹追上来，
@@ -2215,6 +2631,7 @@ export class GoalController implements InputLike {
     let bestScore = -1
     let bestTick = Infinity
     let bestProb = 0
+    let bestRank = 0
     let bestStraight = false
     // SHOOT 是「见到谁打谁」：站定对枪时人类会朝任何进入火线的敌车开火，不局限于当前跟踪的那辆
     // （2026-12-10 长片段实测：只打跟踪目标时一段只发 1.4 枪，人类 6 枪）。HUNT 仍只打跟踪目标。
@@ -2262,12 +2679,24 @@ export class GoalController implements InputLike {
           continue
         }
         const face = hitFaceScore(player, enemy, dir)
-        // 主键：估算命中概率；次键：命中面；三键：更早命中。
+        // 用户 2026-12-12 口径「残血一发就死 / 正威胁基地优先级更高」：目标价值乘进命中概率。
+        // 旧口径只按 prob/face/tick 排序 ⇒ 在同一段里把三辆厚血车各打掉 105 血、一辆都没杀死
+        // （`hunt-g143-t5084` exec hits 5 kills 0，人类 hits 4 kills 1）。
+        const worth = this.huntFireWorth
+          ? (enemy.hp <= player.damage ? 2 : 1) +
+            (() => {
+              const lane = laneAhead(this.world, enemy)
+              return lane === 'base' || lane === 'ring' ? 2 : 0
+            })()
+          : 1
+        const rank = prob * worth
+        // 主键：估算命中概率 × 目标价值；次键：命中面；三键：更早命中。
         if (
-          prob > bestProb ||
-          (prob === bestProb && face > bestScore) ||
-          (prob === bestProb && face === bestScore && tick < bestTick)
+          rank > bestRank ||
+          (rank === bestRank && face > bestScore) ||
+          (rank === bestRank && face === bestScore && tick < bestTick)
         ) {
+          bestRank = rank
           bestStraight = straight
           bestProb = prob
           bestScore = face
@@ -2283,7 +2712,9 @@ export class GoalController implements InputLike {
       // 若敌人再走几拍就会横穿**我已有射击解的那条射线**，就站住等它进线，而不是推进贴身。
       // 与已被否决的 `laneWait` 区别：判据要求 `shootClassAt(muzzle) === 'shoot'`（线已经通），
       // 且 `interceptTickAt(..., delay=d)` 证明「等 d 拍再打真有解」，不是笼统的「在开阔地等」。
-      const waitOk = goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && this.huntWait)
+      const waitOk =
+        goalType === GOAL_SHOOT ||
+        (goalType === GOAL_HUNT && (this.huntWait || this.soloHuntActive()))
       if (waitOk && this.crossWait && fireReady(this.world, player)) {
         const best = this.crossWaitBest(player, targets)
         if (best) {
@@ -2317,6 +2748,7 @@ export class GoalController implements InputLike {
       }
       if (!bestDir) {
         this.stats.blockedShots += 1
+        this.noSolRun += 1
         return false
       }
     }
@@ -2354,8 +2786,20 @@ export class GoalController implements InputLike {
       }
     }
 
+    this.noSolRun = 0
     const ready = fireReady(this.world, player)
-    if (goalType === GOAL_HUNT && !ready) return false
+    if (goalType === GOAL_HUNT && !ready) {
+      // 冷却期「已对准就站定等这一枪」（`huntHoldAim`，A/B 缺省关）：`bestDir` 已通过命中概率/
+      // 站位筛选 ⇒ 这一枪迟早打得出；当前朝向也已对准 ⇒ 站定，比继续跑位少挨打
+      // （x185 hunt1 逐拍：两臂距离分布相同，差异全在移动占比 78% vs 50%）。
+      if (this.huntHoldAim && bestDir && player.dir === bestDir) {
+        this.moveDir = null
+        this.heldDir = null
+        this.heldTicks = 0
+        return true
+      }
+      return false
+    }
     if (player.dir === bestDir) {
       // 沿火线推进（`fireAdvance`，A/B 缺省关）：这一枪的朝向就是路径首步 ⇒ 边走边打，
       // 不原地停车（用户 2026-12-12：开火时沿火线向下一个敌人/道具靠近）。
@@ -2393,11 +2837,125 @@ export class GoalController implements InputLike {
    * HUNT 站位（带缓存）：敌人格/朝向不变时复用 ≤ `STANCE_REFRESH_TICKS` 拍。
    * 候选枚举与评分在 `aim.pickStance`；这里只管时序。找不到可打中的站位 ⇒ null（回退追敌人格）。
    */
+  /**
+   * 多目标火线覆盖（`huntMultiCover`）：`pickStance` 的候选**先**必须通过「能打当前目标」，
+   * 再在这些候选之间按「还能覆盖多少辆其它威胁敌人」加分。
+   *
+   * 权重（用户 2026-12-12 口径「威胁基地 / 残血一发就死 / 数量」）：
+   *   · 正在打基地（`laneAhead === 'base'`）+4 —— 终局 12/174 基地被拆都属这类；
+   *   · 残血（一发就死）+2；
+   *   · 其它 +1。超过 `HUNT_MULTI_COVER_MAX_CELLS` 格的不算（为远车换位不值）。
+   *
+   * 用 `interceptTickAt` 而不是「玩家-敌人同一行/列」：后者会被砖挡住还以为能打。
+   * 每 `HUNT_MULTI_COVER_REFRESH` 拍重建候选，但 `coverAt` 仍逐格算（候选格已被当前目标筛过，
+   * 数量有限；`reanchor` 每拍调用 `chooseStance`，故缓存放在目标侧）。
+   */
+  private updateCoverTargets(player: Tank): void {
+    if (this.world.frame - this.coverFrame < HUNT_MULTI_COVER_REFRESH) return
+    this.coverFrame = this.world.frame
+    this.coverTargets.length = 0
+    const maxPx = HUNT_MULTI_COVER_MAX_CELLS * CELL
+    for (let i = 0; i < this.world.allTanks.length; i++) {
+      const e = this.world.allTanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      if (e.id === this.trackedId) continue
+      if (Math.abs(e.x - player.x) > maxPx || Math.abs(e.y - player.y) > maxPx) continue
+      let w = 1
+      // ⚠ `laneAhead === 'base'` 只在环墙已破时才成立 —— 那时已经来不及了。
+      // 敌车沿基地列/行推进、先啃环墙（`ring`）就是威胁，必须同等对待。
+      // 2026-12-12 逐帧 `hunt-g143-t5084`：652 在 (12,0..7) 朝下走向基地 (12,24)，
+      // 一路都是 `ring`，旧判据一个威胁都认不出来。
+      const lane = laneAhead(this.world, e)
+      if (lane === 'base' || lane === 'ring') w += 4
+      if (e.hp <= player.damage) w += 2
+      this.coverTargets.push({ tank: e, weight: w })
+    }
+  }
+
+  /** 候选格 `(col,row)` 对其它威胁敌人的覆盖分。 */
+  private coverAt(col: number, row: number, player: Tank): number {
+    if (this.coverTargets.length === 0) return 0
+    const px = col * CELL + CELL
+    const py = row * CELL + CELL
+    let score = 0
+    for (let i = 0; i < this.coverTargets.length; i++) {
+      const t = this.coverTargets[i]!
+      for (let d = 0; d < AIM_DIRS.length; d++) {
+        const dir = AIM_DIRS[d]!
+        if (baseInLine(this.world, player, dir)) continue
+        if (interceptTickAt(this.world, px, py, player.bulletSpeed, t.tank, dir) >= 0) {
+          score += t.weight * this.huntMultiCoverW
+          break
+        }
+      }
+    }
+    return score
+  }
+
+  /**
+   * 站位专用的「基地威胁」目标：敌车正沿基地列/行推进（`laneAhead ∈ {base,ring}`）、
+   * 离基地 ≤ `HUNT_MULTI_COVER_MAX_CELLS`×2 格，而当前跟踪目标不在那条车道上 ⇒ 把站位目标
+   * 换成它。与 `baseRescue` 的区别：**不改 goals 顺序 / trackedId**（那会重置跟踪、实测 −3pp），
+   * 只让站位走到它的火线上，`tryDirectFire` 的 `huntAnyTarget` 自然会开火。
+   *
+   * 依据（`hunt-g143-t5084`）：652 从 (12,0) 朝下走到基地 (12,24)，全程 `lane=ring`；
+   * 人类放弃左上角的 705、走到 (10,6)→(11,12) 站在 652 路径前方。旧口径下 exec 站位只为
+   * 705 服务，三辆厚血车各挨 105 血、一辆都没杀死（hits 5 kills 0）。
+   */
+  private stanceBaseThreat(): Tank | null {
+    if (this.world.frame - this.baseThreatFrame < HUNT_MULTI_COVER_REFRESH * 2) {
+      return this.baseThreat && this.baseThreat.alive ? this.baseThreat : null
+    }
+    this.baseThreatFrame = this.world.frame
+    this.baseThreat = null
+    const bp = this.world.tileMap.getBasePos()
+    if (!bp) return null
+    const bc = (bp.x / CELL) | 0
+    const br = (bp.y / CELL) | 0
+    const tracked =
+      this.trackedId === null ? undefined : this.world.allTanks.find((t) => t.id === this.trackedId)
+    const trackedLane = tracked && tracked.alive ? laneAhead(this.world, tracked) : 'none'
+    if (trackedLane === 'base' || trackedLane === 'ring') return null
+    let bestD = Infinity
+    for (let i = 0; i < this.world.allTanks.length; i++) {
+      const e = this.world.allTanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      const lane = laneAhead(this.world, e)
+      if (lane !== 'base' && lane !== 'ring') continue
+      const ec = (e.x / CELL) | 0
+      const er = (e.y / CELL) | 0
+      const d = Math.abs(ec - bc) + Math.abs(er - br)
+      if (d <= bestD && d <= HUNT_BASE_THREAT_MAX_CELLS) {
+        bestD = d
+        this.baseThreat = e
+      }
+    }
+    return this.baseThreat
+  }
+
   chooseStance(player: Tank, enemy: Tank): Cell | null {
+    // 站位目标可临时换成「正在逼近基地」的敌车（只换站位，不动 goals / trackedId）。
+    // 目标数门控：终局清场段 125/174 有 4 个目标，long-hunt 只有 ~13% ⇒ 在 4+ 目标时开，
+    // 把「换站位目标」的副作用（long-hunt −1.1pp）限制在真正该救家的清场段。
+    if (this.huntMultiCover && this.goals.length >= 4) {
+      const threat = this.stanceBaseThreat()
+      if (threat) enemy = threat
+    }
     const ec = (enemy.x / CELL) | 0
     const er = (enemy.y / CELL) | 0
     const eDir = enemyFacing(enemy)
     this.stanceTick += 1
+    // 站位时间锁（`huntStanceLock`）：选定后 `HUNT_STANCE_LOCK_TICKS` 拍内不重选，除非目标换了
+    // 或连续 `HUNT_STANCE_LOCK_UNLOCK_NOSOL` 拍无射击解（站位真的废了）。
+    if (
+      this.huntStanceLock &&
+      this.stanceCell &&
+      this.stanceLockEnemy === enemy.id &&
+      this.world.frame < this.stanceLockUntil
+    ) {
+      this.stats.stanceLocks += 1
+      return this.stanceCell
+    }
     // 站位滞后（`stanceHold`，缺省 0 = 旧行为：敌车换格就重选）：
     // 敌车在移动 ⇒ `ec/er` 每拍都变 ⇒ 旧判据等于**每拍重选站位**，目标格跟着敌人滑，
     // 路径每拍重启；配合「同方向至少握 TURN_HOLD_TICKS 拍」的转向闸，坦克会在 2×2 区域里
@@ -2439,15 +2997,90 @@ export class GoalController implements InputLike {
     // ⚠ 试过「守家半径」在**站位层**限制候选：无效 —— `pickStance` 返回 null 时会回退成
     // 「直接追敌人格」，比任何站位都离家更远（5/6/8 格三档读数逐字节相同）。真要守家只能在
     // **目标选择层**（少追/不追远处目标），那是 Stage 2 的语义，不是站位旋钮。
-    const picked = pickStance(
-      this.world,
-      player,
-      enemy,
-      this.huntSafeStance,
-      soloHunt,
-      plate,
-      flatFace,
-    )
+    // ETA 优先；没有任何 ETA 候选（远距/全被挡）就回退旧评分——不能返回 null，
+    // 那会让 `resolveGoal` 退回「追敌人格」（比任何站位都更远）。
+    // 「预测轨迹 + 最早命中」优先（用户 2026-12-12 口径）：停 vs 移动一格，比谁更早能真打中，
+    // 并避开敌方炮口轴线；没有任何时机就回退旧评分（继续追）。
+    // 预测轨迹锁定 20 拍：敌车会追玩家，「我一动它就转向」⇒ 每拍重算会让预测与决策自激抖动。
+    const PATH_CACHE_TICKS = 20
+    if (
+      !this.pathCache ||
+      this.pathCacheEnemy !== enemy.id ||
+      this.world.frame - this.pathCacheFrame >= PATH_CACHE_TICKS
+    ) {
+      this.pathCache = predictEnemyPath(enemy, 175, this.world)
+      this.pathCacheFrame = this.world.frame
+      this.pathCacheEnemy = enemy.id
+    }
+    // 「追」的候选格也用同一把 ETA 尺子：否则 9 邻域无解就回退旧评分 ⇒ 一停一追抖动。
+    let oldPick: { cell: { col: number; row: number } | null } | null = null
+    if (this.huntStancePath) {
+      oldPick = pickStance(
+        this.world,
+        player,
+        enemy,
+        this.huntSafeStance,
+        soloHunt,
+        plate,
+        flatFace,
+        this.soloHuntActive() ? 8 : this.huntFaceWeight,
+        this.huntStanceMax,
+        this.huntStanceDist,
+        null,
+        this.huntMultiCover ? (col: number, row: number) => this.coverAt(col, row, player) : null,
+      )
+    }
+    const pathPick = this.huntStancePath
+      ? pickStanceByPath(this.world, player, enemy, {
+          path: this.pathCache,
+          extra: oldPick?.cell ?? null,
+        })
+      : null
+    if (pathPick) {
+      this.stanceEnemyCol = ec
+      this.stanceEnemyRow = er
+      this.stanceEnemyDir = eDir
+      this.stanceTick = 0
+      this.stanceCell = pathPick.cell
+      this.stanceFace = 0
+      this.stanceLockEnemy = enemy.id
+      this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+      return pathPick.cell
+    }
+    const etaPick = this.huntStanceEta
+      ? pickStanceEta(this.world, player, enemy, {
+          // 用户口径：只比「停 vs 移动一两格」——**不选目标周围环**（那是「追」）。
+          // 候选 = 原地 + 8 邻域。
+          radius: 0,
+          localRadius: 1,
+          faceWeight: 0.5,
+          keep: this.stanceCell,
+        })
+      : null
+    const picked =
+      etaPick && etaPick.cell
+        ? etaPick
+        : pickStance(
+            this.world,
+            player,
+            enemy,
+            this.huntSafeStance,
+            soloHunt,
+            plate,
+            flatFace,
+            this.soloHuntActive() ? 8 : this.huntFaceWeight,
+            this.huntStanceMax,
+            this.huntStanceDist,
+            this.huntHoldCell
+              ? this.holdCandidate(player, enemy, this.soloHuntActive() ? 8 : this.huntFaceWeight)
+              : null,
+            this.huntMultiCover
+              ? (col: number, row: number) => {
+                  this.updateCoverTargets(player)
+                  return this.coverAt(col, row, player)
+                }
+              : null,
+          )
     if (plate && picked.cell) {
       for (let i = 0; i < plate.length; i++) {
         if (plate[i]!.col === picked.cell.col && plate[i]!.row === picked.cell.row) {
@@ -2462,7 +3095,156 @@ export class GoalController implements InputLike {
     this.stanceTick = 0
     this.stanceCell = picked.cell
     this.stanceFace = picked.face
+    if (picked.cell) {
+      this.stanceLockEnemy = enemy.id
+      this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    }
     return picked.cell
+  }
+
+  /**
+   * 对齐验证：把「沿 dir 对齐到列/行边界」之后的虚拟位置，对 4 个方向试一次拦截解。
+   * 只服务「按目标列/行对齐」这条激进分支（站位格分支已由 `pickStance` 保证能打）。
+   */
+  private alignedShotExists(player: Tank, target: Tank, dir: Direction): boolean {
+    const col = Math.floor(player.x / CELL)
+    const row = Math.floor(player.y / CELL)
+    const nx = dir === 'left' ? col * CELL : dir === 'right' ? (col + 1) * CELL : player.x
+    const ny = dir === 'up' ? row * CELL : dir === 'down' ? (row + 1) * CELL : player.y
+    const pcx0 = nx + player.w / 2
+    const pcy0 = ny + player.h / 2
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const d = AIM_DIRS[i]!
+      if (baseInLine(this.world, player, d)) continue
+      if (interceptTickAt(this.world, pcx0, pcy0, player.bulletSpeed, target, d, false) >= 0)
+        return true
+    }
+    return false
+  }
+
+  /**
+   * 「这条火线还能维持几拍」：目标沿当前横向速度走出我射线（±半车宽 + 2px）需要多久。
+   * 超过 `cap` 一律按 cap 记（目标静止/朝轴线走 ⇒ 长期可用）。
+   */
+  private coverHoldTicks(px: number, py: number, enemy: Tank, dir: Direction): number {
+    const cap = 40
+    const vertical = dir === 'up' || dir === 'down'
+    const myPerp = vertical ? px + this.world.player!.w / 2 : py + this.world.player!.h / 2
+    const ePerp = vertical ? enemy.x + enemy.w / 2 : enemy.y + enemy.h / 2
+    const perpV = vertical ? enemy.vx : enemy.vy
+    const half = (vertical ? enemy.w : enemy.h) / 2 + 2
+    const off = ePerp - myPerp
+    if (Math.abs(off) >= half) return 0
+    // 只有「正在往离开射线的方向走」才有时限；朝轴线走/静止 ⇒ 按 cap。
+    if (perpV === 0 || Math.sign(perpV) === -Math.sign(off)) return cap
+    const ticks = (half - Math.abs(off)) / Math.abs(perpV)
+    return Math.max(1, Math.min(cap, ticks))
+  }
+
+  /**
+   * HUNT「火线覆盖」局部搜索（`huntLocalCover`）：在「停 / 四向 1 格」里挑火线价值最高的动作。
+   *
+   * 评分（用户 2026-12-12 口径）：
+   *   每覆盖一辆敌车 +COVER_W；残血（一发就死）再 +LOW_HP_W；正威胁基地再 +BASE_THREAT_W；
+   *   最早命中拍扣 tick*TICK_W（打得更快更好）；离基地每格扣 BASE_DIST_W（保持覆盖时向基地靠）；
+   *   迈一步扣 STEP_W（能停就停，抑制机动）。
+   *
+   * 返回 'stay'（停最好）· 方向（迈一格最好）· null（五向都覆盖不到 ⇒ 交回原逻辑追）。
+   */
+  private localCoverAction(player: Tank): Direction | 'stay' | null {
+    const COVER_W = 100
+    const LOW_HP_W = 60
+    const BASE_THREAT_W = 80
+    const TICK_W = 2
+    const BASE_DIST_W = 2
+    const STEP_W = 8
+    const LOCAL_COVER_MIN_PROB = 0.55
+    const HOLD_W = 60
+    const HOLD_CAP = 40
+    // 只有「这一拍真能开火」时，翻盖/微移才决定产出；冷却期停住等于白站
+    // （`huntHoldAim` 实测：受击只 −4%，拍 +2.3%、≤1× −9pp）。
+    if (!fireReady(this.world, player)) return null
+    const world = this.world
+    const enemies: Tank[] = []
+    for (let i = 0; i < world.allTanks.length; i++) {
+      const t = world.allTanks[i]!
+      if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) enemies.push(t)
+    }
+    if (enemies.length === 0) return null
+    const shotDamage = player.damage > 0 ? player.damage : 1
+    const evalAt = (px: number, py: number): { cover: number; score: number } => {
+      let cover = 0
+      let bestTick = Infinity
+      let score = 0
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i]!
+        const ec = Math.floor((e.x + e.w / 2) / CELL)
+        const er = Math.floor((e.y + e.h / 2) / CELL)
+        let hitTick = -1
+        let hitProb = 0
+        let holdTicks = 0
+        for (let d = 0; d < AIM_DIRS.length; d++) {
+          const dir = AIM_DIRS[d]!
+          if (baseInLine(world, player, dir)) continue
+          // 与 `tryDirectFire` 同口径：`shotSolution` 自带「冻结解安全距离 / 提前量概率」门。
+          // 只按 `interceptTickAt` 判会让「低概率盲射」也算覆盖 ⇒ 站在那儿不开枪（首版实测
+          // 清场 −3.9pp、受击 +5.6%）。
+          const sol = shotSolution(
+            world,
+            px + player.w / 2,
+            py + player.h / 2,
+            player.bulletSpeed,
+            e,
+            dir,
+          )
+          if (!sol || sol.prob < LOCAL_COVER_MIN_PROB) continue
+          if (hitTick < 0 || sol.tick < hitTick) {
+            hitTick = sol.tick
+            hitProb = sol.prob
+            holdTicks = this.coverHoldTicks(px, py, e, dir)
+          }
+        }
+        if (hitTick < 0) continue
+        cover += 1
+        // 「这条火线还能维持几拍」：目标沿当前横向速度走出我射线所需拍数。
+        // 没有它，「有解」就等于「值得停」——首三版实测停下来白站（命中 −15%）。
+        score += COVER_W * hitProb + HOLD_W * (Math.min(holdTicks, HOLD_CAP) / HOLD_CAP) * hitProb
+        if (e.hp <= shotDamage) score += LOW_HP_W
+        const bd = Math.abs(ec - BASE_POS.col) + Math.abs(er - BASE_POS.row)
+        if (bd <= 5) score += BASE_THREAT_W
+        if (hitTick < bestTick) bestTick = hitTick
+      }
+      if (cover === 0) return { cover: 0, score: -Infinity }
+      score -= Math.max(0, bestTick) * TICK_W
+      const pc = Math.floor((px + player.w / 2) / CELL)
+      const pr = Math.floor((py + player.h / 2) / CELL)
+      score -= (Math.abs(pc - BASE_POS.col) + Math.abs(pr - BASE_POS.row)) * BASE_DIST_W
+      return { cover, score }
+    }
+
+    const here = evalAt(player.x, player.y)
+    let bestAct: Direction | 'stay' | null = here.cover > 0 ? 'stay' : null
+    let bestScore = here.score
+    for (let d = 0; d < AIM_DIRS.length; d++) {
+      const dir = AIM_DIRS[d]!
+      if (stepStatus(world, player, dir) !== 'free') continue
+      const v = DIR_VECTORS[dir]
+      const vertical = dir === 'up' || dir === 'down'
+      // 引擎在迈步前把垂直轴 snap 到 16 的倍数（与 stepStatus 同口径）。
+      const nx = vertical ? Math.round(player.x / CELL) * CELL : player.x + v.dx * CELL
+      const ny = vertical ? player.y + v.dy * CELL : Math.round(player.y / CELL) * CELL
+      const r = evalAt(nx, ny)
+      if (r.cover === 0) continue
+      const sc = r.score - STEP_W
+      if (sc > bestScore) {
+        bestScore = sc
+        bestAct = dir
+      }
+    }
+    if (bestAct === null) return null
+    this.stats.localCoverPicks += 1
+    if (bestAct === 'stay') this.stats.localCoverStill += 1
+    return bestAct
   }
 
   /** 直接朝 dir 转向/移动一拍（绕过方向保持闸；只用于开火）。 */

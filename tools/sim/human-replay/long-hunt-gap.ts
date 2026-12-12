@@ -18,7 +18,7 @@
  * 用法：bun tools/sim/human-replay/long-hunt-gap.ts --out tmp/long-hunt3.json
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import { CELL, DIR_VECTORS, GRID } from '../../../src/constants'
+import { CELL, DIR_VECTORS, GRID, TICK_MS } from '../../../src/constants'
 import { DIFFICULTIES } from '../../../src/config/difficulty'
 import { DEFAULT_RULES, RULES } from '../../../src/config/rules'
 import { STAGES } from '../../../src/config/stages'
@@ -134,6 +134,11 @@ interface HitDetail {
   facingShooter: number
   /** 到被命中为止，玩家在这辆车的炮口轴线上**连续**待了多少拍。 */
   exposure: number
+  /**
+   * 开火那一刻玩家的移动方向相对射手：1 = **朝射手**走（走进它的枪口）、
+   * -1 = 背离、0 = 横向/静止。用上一拍速度与「玩家→射手」单位向量点积判。
+   */
+  toward: number
 }
 
 interface ArmMetric {
@@ -153,6 +158,13 @@ interface ArmMetric {
   waits: number
   shotsStill: number
   hitsStill: number
+  /**
+   * 「危险暴露」拍数（2026-12-12 归因用）：玩家 2×2 足迹压在**某辆敌车（该车冷却 ≤6 拍，
+   * 即马上要开火）**的炮口轴线上。分移动/静止 —— 受击逐弹归因显示 exec 61.6% 的受击发生在
+   * 移动中、且 23% 是「进线 ≤2 拍就中弹」，这一项直接量化「我在移动时走进别人的枪口」。
+   */
+  expMove: number
+  expStill: number
   hitsDetail?: HitDetail[]
 }
 
@@ -173,6 +185,8 @@ const emptyArm = (): ArmMetric => ({
   waits: 0,
   shotsStill: 0,
   hitsStill: 0,
+  expMove: 0,
+  expStill: 0,
 })
 
 /** 生成序号：本遍内按首次出现顺序编号（跨遍稳定；id 不稳定）。 */
@@ -356,6 +370,8 @@ function runArm(
   let firedNow = 0
   let hitsNow = 0
   let lastPlayerShotK = -999
+  let prevVx = 0
+  let prevVy = 0
 
   /** 受击逐弹归因：谁打的、开火时是否瞄着我、我在动还是站、从哪个方位来。 */
   const recordHit = (bulletId: number | undefined, now: number): void => {
@@ -393,6 +409,19 @@ function runArm(
     if (front) bearing = 0
     else if (back) bearing = 2
     const shooter = world.allTanks.find((x) => x.id === rec.id)
+    // 开火那一刻的移动方向 vs 射手方位（用上一拍速度：本拍已被结算改写过）。
+    let toward = 0
+    if (prevVx * prevVx + prevVy * prevVy > 0.25) {
+      const shx = rec.x + 2
+      const shy = rec.y + 2
+      const dx = shx - px
+      const dy = shy - py
+      const len = Math.hypot(dx, dy) || 1
+      const dot = (prevVx * dx + prevVy * dy) / len
+      const sp = Math.hypot(prevVx, prevVy)
+      if (dot > sp * 0.5) toward = 1
+      else if (dot < -sp * 0.5) toward = -1
+    }
     const moving = Math.hypot(p2.vx ?? 0, p2.vy ?? 0) > 0.5 ? 1 : 0
     const dist =
       Math.abs(Math.floor(rec.x / CELL) - Math.floor(px / CELL)) +
@@ -412,6 +441,7 @@ function runArm(
       movingAtFire: rec.mover,
       facingShooter: rec.facing,
       exposure: lineRun.get(rec.id) ?? 0,
+      toward,
     })
   }
   for (let k = 1; k <= budget; k++) {
@@ -498,6 +528,7 @@ function runArm(
     }
     const p = world.player
     if (p && p.alive) {
+      const pMoving = Math.hypot(p.vx ?? 0, p.vy ?? 0) > 0.5
       // 每个敌人：玩家 2×2 足迹是否压在它的炮口轴线上（在敌车前方）
       for (const e2 of world.allTanks) {
         if (e2.allegiance !== 'enemy' || !e2.alive) continue
@@ -509,6 +540,16 @@ function runArm(
         const along = vv.dx !== 0 ? (p.x - e2.x) * vv.dx : (p.y - e2.y) * vv.dy
         const on = perp <= p.h / 2 + 2 && along > 0
         lineRun.set(e2.id, on ? (lineRun.get(e2.id) ?? 0) + 1 : 0)
+        // 危险暴露：这辆车马上要开火（冷却 ≤6 拍），而我在它的轴线上。
+        if (on) {
+          const iv = e2.nextFireInterval ?? 0
+          const since = world.frame * TICK_MS - (e2.lastFire ?? -1e9)
+          const cd = iv > 0 ? Math.max(0, Math.ceil((iv - since) / TICK_MS)) : 0
+          if (cd <= 6) {
+            if (pMoving) m.expMove += 1
+            else m.expStill += 1
+          }
+        }
       }
       const c = cellOf(p.x, p.y)
       if (prevCell >= 0 && c !== prevCell) m.moves += 1
@@ -550,6 +591,11 @@ function runArm(
       prevBlk = ctl2.stats ? ctl2.stats.blockedShots : prevBlk
       firedNow = 0
       hitsNow = 0
+    }
+    {
+      const pv = world.player
+      prevVx = pv && pv.alive ? (pv.vx ?? 0) : 0
+      prevVy = pv && pv.alive ? (pv.vy ?? 0) : 0
     }
     m.ticks = k
     m.hitTargets = hitTargets.size
@@ -635,6 +681,8 @@ for (let g = 0; g < raw.length; g++) {
         const ctl = new GoalController(wE, {
           unblockStep: !process.argv.includes('--no-unblock'),
           huntWait: process.argv.includes('--hunt-wait'),
+          crossWaitMax: num(process.argv, '--cross-wait-max', 12),
+          huntFaceWeight: num(process.argv, '--face-weight', 100),
           huntNearStance: process.argv.includes('--near') ? true : undefined,
           huntSafeStance: process.argv.includes('--safe-stance') ? true : undefined,
           threatAvoid: process.argv.includes('--threat-avoid') ? true : undefined,
@@ -652,6 +700,37 @@ for (let g = 0; g < raw.length; g++) {
           muzzleGateTicks: num(process.argv, '--muzzle-ticks', 12),
           muzzleGateMinRing: num(process.argv, '--muzzle-min-ring', 6),
           muzzleGateAllowBaseLane: process.argv.includes('--lane-aware'),
+          huntLaneGate: process.argv.includes('--hunt-lane-gate'),
+          huntStanceLock: process.argv.includes('--stance-lock'),
+          huntMultiCover: process.argv.includes('--no-multi-cover')
+            ? false
+            : process.argv.includes('--multi-cover')
+              ? true
+              : undefined,
+          huntFireWorth: process.argv.includes('--fire-worth'),
+          huntMultiCoverW: (() => {
+            const i = process.argv.indexOf('--multi-cover-w')
+            return i >= 0 ? Number(process.argv[i + 1]) : undefined
+          })(),
+          huntEvadeMuzzle: process.argv.includes('--no-evade-muzzle')
+            ? false
+            : process.argv.includes('--evade-muzzle')
+              ? true
+              : undefined,
+          huntEvadeMuzzleToward: process.argv.includes('--evade-toward'),
+          huntEvadeMuzzleCd: (() => {
+            const i = process.argv.indexOf('--evade-muzzle-cd')
+            return i >= 0 ? Number(process.argv[i + 1]) : undefined
+          })(),
+          huntEvadeMuzzleMode: (() => {
+            const i = process.argv.indexOf('--evade-muzzle-mode')
+            const v = i >= 0 ? process.argv[i + 1] : undefined
+            return v === 'any' || v === 'along' || v === 'stand' ? v : undefined
+          })(),
+          huntEvadeMuzzleReady: (() => {
+            const i = process.argv.indexOf('--evade-muzzle-ready')
+            return i >= 0 ? Number(process.argv[i + 1]) : undefined
+          })(),
           coverRoute: process.argv.includes('--cover-route') ? true : undefined,
         })
         const goals = resolved

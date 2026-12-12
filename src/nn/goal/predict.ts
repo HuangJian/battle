@@ -1,0 +1,281 @@
+/**
+ * predict.ts — 敌车未来位置预测 + 「沿预测轨迹的最早命中拍」（2026-12-12）。
+ *
+ * 口径依据（引擎只读推理，不改 World）：
+ *   · 敌车沿 `dir` 以 `speed` px/拍 直线前进（观察：无遮挡时不转向）；
+ *   · 撞到不可通行格（brick/steel/water/base 或越界）就**停在原地**（g58 的 10 号车到 col 0 停住、方向不变）；
+ *   · 我们**不预测撞墙后的转向**（那由敌 AI 决定，不可算），只用「撞墙即停」这一条。
+ *
+ * 用途：站位决策要回答「站这儿/走一两格，什么时候能真正打中」，而不是「按匀速外推算出一个
+ * 飞行期就作废的解」（`hunt1-g58-t854`：frozen 57.5 拍 vs 目标 65px 位移）。
+ */
+import { CELL } from '../../constants'
+import type { Direction } from '../../constants'
+import { DIR_VECTORS } from '../../utils/direction'
+import { BULLET } from '../../constants'
+import { inEnemyLane } from './threat'
+import type { Cell } from '../../utils/pathfind'
+import type { World } from '../../game/World'
+import type { Tank } from '../../types'
+
+const GRID = 26
+const AIM_DIRS4: readonly Direction[] = ['up', 'down', 'left', 'right']
+
+const tankCellOf = (t: Tank): Cell => ({ col: (t.x / CELL) | 0, row: (t.y / CELL) | 0 })
+
+/** 候选格是否在基地列/行且朝基地方向（与 `grid.baseInLine` 同语义的格版本）。 */
+function baseInLineCell(world: World, col: number, row: number, dir: Direction): boolean {
+  const bp = world.tileMap.getBasePos()
+  if (!bp) return false
+  const b = { col: (bp.x / CELL) | 0, row: (bp.y / CELL) | 0 }
+  if ((dir === 'up' || dir === 'down') && col !== b.col && col !== b.col + 1) return false
+  if ((dir === 'left' || dir === 'right') && row !== b.row && row !== b.row + 1) return false
+  const v = DIR_VECTORS[dir]
+  if (v.dy < 0 && dir === 'up' && row < b.row) return true
+  if (v.dy > 0 && dir === 'down' && row > b.row) return true
+  if (v.dx < 0 && dir === 'left' && col < b.col) return true
+  if (v.dx > 0 && dir === 'right' && col > b.col) return true
+  return false
+}
+
+/** 2×2 足迹在该位置是否能站（与 `TileMap.blocksTank` 同口径：brick/steel/water/base 挡）。 */
+function footprintBlocked(world: World, x: number, y: number, w: number, h: number): boolean {
+  const c0 = Math.floor(x / CELL)
+  const r0 = Math.floor(y / CELL)
+  const c1 = Math.floor((x + w - 1) / CELL)
+  const r1 = Math.floor((y + h - 1) / CELL)
+  if (c0 < 0 || r0 < 0 || c1 >= GRID || r1 >= GRID) return true
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const tile = world.tileMap.grid[r]![c]!
+      if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') return true
+    }
+  }
+  return false
+}
+
+export interface PathPoint {
+  x: number
+  y: number
+}
+
+/**
+ * 敌人未来 `ticks` 拍的位置序列（第 0 项 = 当前）。撞墙后停在原地（后续项重复上一个可站位置）。
+ */
+export function predictEnemyPath(enemy: Tank, ticks: number, world: World): PathPoint[] {
+  const out: PathPoint[] = [{ x: enemy.x, y: enemy.y }]
+  const v = DIR_VECTORS[enemy.dir]
+  // ⚠ 必须用**实际速度分量** `vx/vy`，不能用 `speed × dir`：两者差 10–14%（速度抖动），
+  // 100+ 拍累积 15px 以上 —— `hunt1-g58-t854`：实测 t=66 发射、t=120 命中时敌车在 x=19.4，
+  // 用 `speed` 预测会在 t≈117 就算它停在 x=0，整段「等它进列」的解全被判无解。
+  const stepX = Math.abs(enemy.vx) > 0.05 ? enemy.vx : v.dx * (enemy.speed || 1)
+  const stepY = Math.abs(enemy.vy) > 0.05 ? enemy.vy : v.dy * (enemy.speed || 1)
+  let x = enemy.x
+  let y = enemy.y
+  let stopped = false
+  for (let i = 1; i <= ticks; i++) {
+    if (!stopped) {
+      const nx = x + stepX
+      const ny = y + stepY
+      if (footprintBlocked(world, nx, ny, enemy.w, enemy.h)) {
+        // 撞墙**不再假装它停在墙边**：AI 每拍重选方向，撞砖后会转向（只有撞地图边界才真停）。
+        // 按「停住」继续外推会造出 80 拍的假等待 —— 那正是「等一个永远不来的时机」的根因。
+        stopped = true
+        break
+      }
+      x = nx
+      y = ny
+    }
+    if (stopped) break
+    out.push({ x, y })
+  }
+  return out
+}
+
+/**
+ * 从 `(px,py)`（炮口口径会由调用方给）朝 `dir` 开火，沿敌人预测轨迹求**最早真实命中拍**。
+ *
+ * 与 `interceptTickAt` 的区别：子弹位置按「每拍 bv px」推进，敌人位置读预测轨迹（含撞墙停住），
+ * 而不是匀速外推；中途按子弹矩形判定 brick/steel/base 阻挡（水不挡弹）。
+ */
+export function earliestHitAlongPath(
+  world: World,
+  px: number,
+  py: number,
+  bv: number,
+  dir: Direction,
+  path: readonly PathPoint[],
+  enemyW: number,
+  enemyH: number,
+  bulletSize: number,
+  /**
+   * 允许「**等 d 拍再开火**」的上限（拍，缺省 0 = 只算现在开火）。
+   * 这一维是必须的：`hunt1-g58-t854` 人类在 t=70 才开火（目标当时在 col 4.6），
+   * 子弹飞 50 拍，到达时目标正好走进子弹的列。只算「现在开火」会把这种解判成无解。
+   */
+  maxWait = 0,
+  /** 等待步长（拍，缺省 4；纯为了省算力）。 */
+  waitStep = 4,
+): number {
+  if (!(bv > 0) || path.length === 0) return -1
+  const v = DIR_VECTORS[dir]
+  const half = bulletSize / 2
+  let best = -1
+  for (let fireAt = 0; fireAt <= Math.max(0, maxWait); fireAt += fireAt === 0 ? 1 : waitStep) {
+    for (let t = 1; fireAt + t < path.length; t++) {
+      const e = path[fireAt + t]!
+      const bx = px + v.dx * bv * t
+      const by = py + v.dy * bv * t
+      if (bx < -half || by < -half || bx > GRID * CELL + half || by > GRID * CELL + half) break
+      // 本拍子弹矩形覆盖的格：撞 brick/steel/base 就作废（水不挡子弹）
+      const c0 = Math.floor((bx - half) / CELL)
+      const c1 = Math.floor((bx + half - 0.001) / CELL)
+      const r0 = Math.floor((by - half) / CELL)
+      const r1 = Math.floor((by + half - 0.001) / CELL)
+      let blocked = false
+      for (let r = r0; r <= r1 && !blocked; r++) {
+        for (let c = c0; c <= c1; c++) {
+          if (r < 0 || r >= GRID || c < 0 || c >= GRID) {
+            blocked = true
+            break
+          }
+          const tile = world.tileMap.grid[r]![c]!
+          if (tile === 'steel' || tile === 'base' || tile === 'brick') {
+            blocked = true
+            break
+          }
+        }
+      }
+      if (blocked) break
+      // 命中判定：子弹矩形 ∩ 敌人矩形
+      if (
+        bx + half >= e.x &&
+        bx - half <= e.x + enemyW &&
+        by + half >= e.y &&
+        by - half <= e.y + enemyH
+      ) {
+        const eta = fireAt + t
+        if (best < 0 || eta < best) best = eta
+        break // 这一发已是最早，换更晚的开火拍没有意义（fireAt 递增）
+      }
+    }
+    if (best >= 0 && fireAt === 0) return best
+  }
+  return best
+}
+
+/** 引擎口径的炮口位置（`SimulationCombat.tryFire`：`center − BULLET/2 + dir·(w/2)`）。 */
+export function muzzlePoint(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dir: Direction,
+  bulletSize: number,
+): { x: number; y: number } {
+  const v = DIR_VECTORS[dir]
+  const cx = x + w / 2
+  const cy = y + h / 2
+  return {
+    x: cx - bulletSize / 2 + v.dx * (w / 2),
+    y: cy - bulletSize / 2 + v.dy * (h / 2),
+  }
+}
+
+/**
+ * 「停 vs 移动一两格」的站位决策（用户口径 2026-12-12）：
+ *
+ * 对这一发**打不中的枪直接放弃**，转而算：
+ *   · 留在原地要等多少拍才有能打中的时机；
+ *   · 向 8 邻域移动一格（约 16 拍路程）后，能不能更早拿到命中时机；
+ *   · 并且尽量选「不在敌方炮口轴线上」的格（`inEnemyLane`，避免拿命换输出）。
+ * 所有时机都用**敌人撞墙即停**的预测轨迹算（`predictEnemyPath`），不是匀速外推。
+ */
+export function pickStanceByPath(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  opts?: {
+    /** 每格路程折算拍数（缺省按玩家速度算）。 */
+    ticksPerCell?: number
+    /** 预测轨迹长度（拍，缺省 90）。 */
+    horizon?: number
+    /** 路程上限（拍，缺省 60 = 约 4 格）。 */
+    maxArrive?: number
+    /** 被敌方炮口覆盖的惩罚（拍，缺省 25）。 */
+    lanePenalty?: number
+    /** 「原地」允许等多少拍再开火（缺省 80）。 */
+    maxWait?: number
+    /** eta 上限（拍，缺省 80）：超过就不值得等（目标可能永远不进来）。 */
+    etaCap?: number
+    /** 额外候选（旧评分选出的「追」目标格）：放进**同一把 ETA 尺子**比较，避免两套尺度来回切。 */
+    extra?: { col: number; row: number } | null
+    /** 外部锁定的预测轨迹（缺省自己算）。锁定是为了避免「我一动、敌人就转向」的自激抖动。 */
+    path?: readonly PathPoint[]
+  },
+): { cell: { col: number; row: number }; eta: number } | null {
+  const speed = player.speed > 0 ? player.speed : 1
+  const ticksPerCell = opts?.ticksPerCell ?? Math.max(4, CELL / speed)
+  const horizon = Math.max(20, opts?.horizon ?? 175)
+  const maxArrive = Math.max(1, opts?.maxArrive ?? 60)
+  const lanePenalty = opts?.lanePenalty ?? 25
+  // 「原地等 d 拍再开火」的上限。预测轨迹默认 175 拍 = 等 80 拍 + 子弹飞 95 拍。
+  const maxWait = Math.max(0, opts?.maxWait ?? 80)
+  const etaCap = Math.max(1, opts?.etaCap ?? 30)
+  const playerBulletSize = BULLET
+  const pc = tankCellOf(player)
+  const path = opts?.path ?? predictEnemyPath(enemy, horizon, world)
+
+  let bestCol = -1
+  let bestRow = -1
+  let bestEta = Infinity
+  let bestScore = -Infinity
+  const consider = (col: number, row: number): void => {
+    if (col < 0 || col >= 25 || row < 0 || row >= 25) return
+    if (footprintBlocked(world, col * CELL, row * CELL, player.w, player.h)) return
+    const arrive = (Math.abs(col - pc.col) + Math.abs(row - pc.row)) * ticksPerCell
+    if (arrive > maxArrive || arrive >= path.length) return
+    const isHere = col === pc.col && row === pc.row
+    const sub = path.slice(arrive)
+    let bestT = -1
+    for (let i = 0; i < AIM_DIRS4.length; i++) {
+      const dir = AIM_DIRS4[i]!
+      if (baseInLineCell(world, col, row, dir)) continue
+      // ⚠ 子弹从**炮口**出生（引擎 `tryFire`：中心 − BULLET/2 + dir·半格），不是坦克中心。
+      // 用中心当起点会整整差 16px —— 远距命中会被系统性判成「差 1px 打不到」。
+      const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir, playerBulletSize)
+      // 「原地」允许等到目标走进子弹的列再开火（人就是这么打的）；移动过去的格只算落地即打。
+      const t = earliestHitAlongPath(
+        world,
+        m.x,
+        m.y,
+        player.bulletSpeed,
+        dir,
+        sub,
+        enemy.w,
+        enemy.h,
+        playerBulletSize,
+        isHere ? maxWait : 0,
+      )
+      if (t >= 0 && (bestT < 0 || t < bestT)) bestT = t
+    }
+    if (bestT < 0) return
+    const eta = arrive + bestT
+    if (eta > etaCap) return
+    const seen = inEnemyLane(world, { col, row }, 6)
+    const score = -eta - (seen ? lanePenalty : 0)
+    if (score > bestScore) {
+      bestScore = score
+      bestEta = eta
+      bestCol = col
+      bestRow = row
+    }
+  }
+
+  for (let dc = -1; dc <= 1; dc++) {
+    for (let dr = -1; dr <= 1; dr++) consider(pc.col + dc, pc.row + dr)
+  }
+  if (opts?.extra) consider(opts.extra.col, opts.extra.row)
+  if (bestCol < 0) return null
+  return { cell: { col: bestCol, row: bestRow }, eta: bestEta }
+}

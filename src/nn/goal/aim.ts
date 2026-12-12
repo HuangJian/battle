@@ -23,6 +23,7 @@ import {
 import { tankCell } from './grid'
 import { leadProbability } from './lead'
 import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
+import { ETA_MAX_TICKS } from './tuning'
 import { baseInLine } from './grid'
 
 /** HUNT 站位「被敌方枪口射线覆盖」的罚分（A/B，见 `huntSafeStance`）。 */
@@ -114,7 +115,10 @@ export function interceptTickAt(
       for (let cc = c0; cc <= c1; cc++) {
         if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) return -1
         const tile = world.tileMap.grid[rr]![cc]!
-        if (tile === 'steel' || tile === 'water' || tile === 'base') return -1
+        // ⚠ 只有 brick/steel/base 挡子弹（引擎 `TileMap.blocksBullet`）；**水不挡弹**。
+        // 旧版把 water 也算挡弹，系统性高估「无解」——`hunt1-g58-t854` 人类在 col 2 朝上打
+        // 15 格外的目标，执行器判 -1，实际是子弹矩形（中心−3，跨 col 2-3）扫到 col 3 的水。
+        if (tile === 'steel' || tile === 'base') return -1
         if (tile === 'brick') {
           const at = clearAt(cc, rr)
           // 任一格砖还在飞来的子弹清掉之前就撞上 ⇒ 这一枪不成立。
@@ -216,10 +220,33 @@ export function pickStance(
   near = false,
   seal: readonly Cell[] | null = null,
   flatFace = false,
+  /** 命中面权重的「每级分值」（缺省 100）：`face * scale - 曼哈顿距离`。
+   * 100 = 绕 100 格换一次背击也值 ⇒ 实际等于「命中面绝对优先」；0 = 只按距离选最近可打格。
+   * A/B（2026-12-12）：人类在正列 5–9 格外直接开火，执行器为「背击 +300」绕远路。 */
+  faceScale = 100,
+  /** 站位候选的距离上限（缺省 5 = 旧行为；0 = 缺省）。 */
+  maxDist = 0,
+  /** 曼哈顿距离每格的扣分（缺省 1 = 旧行为；「命中面 100 = 100 格」等于忽略路程）。 */
+  distWeight = 1,
+  /**
+   * 「原地守线」候选（`huntHoldCell`）：玩家当前格 + 它值多少分（已换算到同一把尺子，
+   * 即「等效用 `face * faceScale` 表达」）。`null` / 0 = 不参与。
+   * 为什么要在候选集里加它：目标在 16 格外时，玩家所在格离目标 18 格，永远进不了
+   * 「目标周围 5 格」的候选环 ⇒ 执行器只能「跑过去」，而人类是站住等目标走进自己的列。
+   */
+  hold: { cell: Cell; score: number } | null = null,
+  /**
+   * 多目标火线覆盖（`huntMultiCover`）：给每个候选格打一个「还能覆盖多少其它威胁敌人」的分。
+   * 只允许在**已经能打当前目标**的候选之间择优（stanceScore 先过 interceptTickAt），
+   * 所以不会为了覆盖别的车而放弃当前目标。
+   */
+  coverFn: ((col: number, row: number) => number) | null = null,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
   const MIN_DIST = near ? 1 : 3
+  const AXIAL_MAX = maxDist > 0 ? Math.max(MIN_DIST, maxDist) : 5
+  const LATERAL_MAX = maxDist > 0 ? Math.max(MIN_DIST, maxDist - 1) : 4
   const ec = (enemy.x / CELL) | 0
   const er = (enemy.y / CELL) | 0
   const eDir = enemyFacing(enemy)
@@ -238,9 +265,18 @@ export function pickStance(
   let bestRow = -1
   let bestScore = -Infinity
   let bestFace = 0
+  // 原地守线：玩家当前格作为一等候选（分数由调用方按「现在能打 / 目标 d 拍后进线」折算）。
+  if (hold && hold.score > 0) {
+    if (isPassable(world.tileMap, hold.cell.col, hold.cell.row, false)) {
+      bestCol = hold.cell.col
+      bestRow = hold.cell.row
+      bestScore = hold.score
+      bestFace = 3
+    }
+  }
 
   // 背击 / 正面对齐：沿敌朝向轴，距离 3..5（`near` 时 1..5）。
-  for (let dist = MIN_DIST; dist <= 5; dist++) {
+  for (let dist = MIN_DIST; dist <= AXIAL_MAX; dist++) {
     const back = stanceScore(
       world,
       player,
@@ -251,6 +287,9 @@ export function pickStance(
       3 * FW,
       pc,
       avoidThreat,
+      faceScale,
+      distWeight,
+      coverFn ? coverFn(ec - fx * dist, er - fy * dist) : 0,
     )
     if (back > bestScore) {
       bestScore = back
@@ -268,6 +307,9 @@ export function pickStance(
       0,
       pc,
       avoidThreat,
+      faceScale,
+      distWeight,
+      coverFn ? coverFn(ec + fx * dist, er + fy * dist) : 0,
     )
     if (front > bestScore) {
       bestScore = front
@@ -277,7 +319,7 @@ export function pickStance(
     }
   }
   // 侧击：垂直轴两侧，距离 3..4（`near` 时 1..4）。
-  for (let dist = MIN_DIST; dist <= 4; dist++) {
+  for (let dist = MIN_DIST; dist <= LATERAL_MAX; dist++) {
     const left = stanceScore(
       world,
       player,
@@ -288,6 +330,9 @@ export function pickStance(
       2 * FW,
       pc,
       avoidThreat,
+      faceScale,
+      distWeight,
+      coverFn ? coverFn(ec - rx * dist, er - ry * dist) : 0,
     )
     if (left > bestScore) {
       bestScore = left
@@ -305,6 +350,9 @@ export function pickStance(
       2 * FW,
       pc,
       avoidThreat,
+      faceScale,
+      distWeight,
+      coverFn ? coverFn(ec + rx * dist, er + ry * dist) : 0,
     )
     if (right > bestScore) {
       bestScore = right
@@ -314,11 +362,24 @@ export function pickStance(
     }
   }
   // 正面错开 1 格（半身位），距离 3..4（`near` 时 1..4）。
-  for (let dist = MIN_DIST; dist <= 4; dist++) {
+  for (let dist = MIN_DIST; dist <= LATERAL_MAX; dist++) {
     for (const offset of [-1, 1]) {
       const col = ec + fx * dist + rx * offset
       const row = er + fy * dist + ry * offset
-      const s = stanceScore(world, player, enemy, col, row, OPPOSITE[eDir], 1 * FW, pc, avoidThreat)
+      const s = stanceScore(
+        world,
+        player,
+        enemy,
+        col,
+        row,
+        OPPOSITE[eDir],
+        1 * FW,
+        pc,
+        avoidThreat,
+        faceScale,
+        distWeight,
+        coverFn ? coverFn(col, row) : 0,
+      )
       if (s > bestScore) {
         bestScore = s
         bestFace = 1
@@ -339,7 +400,20 @@ export function pickStance(
       const dys = ecy - (c.row * CELL + CELL)
       const shotDir: Direction =
         Math.abs(dxs) > Math.abs(dys) ? (dxs > 0 ? 'right' : 'left') : dys > 0 ? 'down' : 'up'
-      const s2 = stanceScore(world, player, enemy, c.col, c.row, shotDir, 0, pc, avoidThreat)
+      const s2 = stanceScore(
+        world,
+        player,
+        enemy,
+        c.col,
+        c.row,
+        shotDir,
+        0,
+        pc,
+        avoidThreat,
+        undefined,
+        undefined,
+        coverFn ? coverFn(c.col, c.row) : 0,
+      )
       if (s2 === -Infinity) continue
       const boosted = s2 + SEAL_STANCE_BONUS
       if (boosted > bestScore) {
@@ -355,6 +429,145 @@ export function pickStance(
   return { cell, face: cell ? bestFace : 0 }
 }
 
+/**
+ * ETA 版站位（2026-12-12，用户口径）：评分 = **最早精确命中拍** `到达 + 弹飞行`，
+ * 不再用「命中面 × 100 − 曼哈顿距离」。
+ *
+ * 为什么换：旧评分里一次背击值 100 格路程，执行器会为背击穿越半张地图
+ * （`hunt1-g58-t854`：人类原地不动 120 拍、等目标走进自己的列；执行器走 31 格）。
+ * ETA 把「走过去要几拍」与「到了之后几拍能打中」放在同一把尺子上——
+ * 站定的 ETA 就是 `0 + 飞行拍`，跑到别处是 `路程拍 + 飞行拍`，谁小选谁。
+ *
+ * 候选集 = 目标周围环（轴向 1..radius / 侧向 1..radius−1 / 正面错开）
+ *        + **玩家周围 localRadius 格**（让「就地能打」真正进入候选）。
+ * 目标按 `delay = 到达拍数` 先走（`interceptTickAt` 的 delay 语义）⇒ ETA 是「我到位后开火」的真值。
+ */
+export function pickStanceEta(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  opts?: {
+    /** 目标环候选上限（格，缺省 5）。 */
+    radius?: number
+    /** 玩家周围候选半径（格，缺省 4）。 */
+    localRadius?: number
+    /** 每格路程折算拍数（缺省按玩家速度算）。 */
+    ticksPerCell?: number
+    /** 命中面 tie-break 权重（缺省 0.5，只在 ETA 接近时起作用）。 */
+    faceWeight?: number
+    /** 当前站位（沿用它能打折 = 抑制「每拍换一格」的抖动）。 */
+    keep?: Cell | null
+    /** 沿用当前站位的折扣（拍，缺省 12）。 */
+    keepBonus?: number
+  },
+): { cell: Cell | null; face: number; eta: number } {
+  const radius = Math.max(1, opts?.radius ?? 5)
+  const localRadius = Math.max(0, opts?.localRadius ?? 4)
+  const speed = player.speed > 0 ? player.speed : 1
+  const ticksPerCell = opts?.ticksPerCell ?? Math.max(4, CELL / speed)
+  const faceWeight = opts?.faceWeight ?? 0.5
+  const keep = opts?.keep ?? null
+  const keepBonus = opts?.keepBonus ?? 12
+  const FROZEN_PENALTY_TICKS = 6
+  /** 「持续可打」一维的权重（拍）：1.0 的 sustain 折 40 拍，约等于 2.5 格路程。 */
+  const SUSTAIN_WEIGHT = 40
+  const pc = tankCell(player)
+  const bv = player.bulletSpeed
+  const ec = (enemy.x / CELL) | 0
+  const er = (enemy.y / CELL) | 0
+  const eDir = enemyFacing(enemy)
+  const forward = DIR_VECTORS[eDir]
+  const fx = forward.dx
+  const fy = forward.dy
+  const rx = -fy
+  const ry = fx
+
+  let bestCol = -1
+  let bestRow = -1
+  let bestFace = 0
+  let bestEta = Infinity
+  let bestScore = -Infinity
+  const consider = (col: number, row: number): void => {
+    if (col < 0 || col >= 25 || row < 0 || row >= 25) return
+    if (!isPassable(world.tileMap, col, row, false)) return
+    const arrive = (Math.abs(col - pc.col) + Math.abs(row - pc.row)) * ticksPerCell
+    if (arrive > ETA_MAX_TICKS) return
+    const cx = col * CELL + player.w / 2
+    const cy = row * CELL + player.h / 2
+    let bestT = -1
+    let dirBest: Direction | null = null
+    let pen = 0
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (baseInLine(world, player, dir)) continue
+      // 目标先走 arrive 拍（我走过去的这段时间它也在动），再算「那一拍开火」的精确解。
+      const live = interceptTickAt(world, cx, cy, bv, enemy, dir, false, arrive)
+      // 远距横移目标常常「匀速解不存在、当面解存在」—— 人类就是朝它当前方向打
+      // （`hunt1-g58-t854`：live=-1 / frozen=57.5，人类照样一枪命中）。冻结解加小惩罚。
+      const frozen = live < 0 ? interceptTickAt(world, cx, cy, bv, enemy, dir, true, arrive) : -1
+      const t = live >= 0 ? live : frozen >= 0 ? frozen + FROZEN_PENALTY_TICKS : -1
+      if (t >= 0 && (bestT < 0 || t < bestT)) {
+        bestT = t
+        dirBest = dir
+        pen = live < 0 ? FROZEN_PENALTY_TICKS : 0
+      }
+    }
+    if (bestT < 0 || !dirBest) return
+    void pen
+    const eta = arrive + bestT
+    const face = hitFaceScore(player, enemy, dirBest)
+    // 「持续可打」：到位后未来 40 拍里，有多少个时点仍然存在命中解（每 8 拍取一个）。
+    // 只有「第一发最早」会被目标的移动碾掉 —— 站位每拍重算 ⇒ 抖动 + 走不到实处
+    // （2026-12-12 纯 ETA 版实测：hunt1 96.3%→83.7%、oscillation 16→76）。
+    // 真正要的是「站这儿能持续输出多少」，所以把 sustain 与 arrive 放在一起权衡。
+    let okSamples = 0
+    for (let extra = 0; extra <= 40; extra += 8) {
+      const d = arrive + extra
+      let solved = false
+      for (let i = 0; i < AIM_DIRS.length && !solved; i++) {
+        const dir = AIM_DIRS[i]!
+        if (baseInLine(world, player, dir)) continue
+        if (interceptTickAt(world, cx, cy, bv, enemy, dir, false, d) >= 0) solved = true
+        else if (interceptTickAt(world, cx, cy, bv, enemy, dir, true, d) >= 0) solved = true
+      }
+      if (solved) okSamples += 1
+    }
+    const sustain = okSamples / 6
+    const keeps = !!keep && keep.col === col && keep.row === row
+    const score =
+      -arrive - eta * 0.2 + sustain * SUSTAIN_WEIGHT + face * faceWeight + (keeps ? keepBonus : 0)
+    if (score > bestScore) {
+      bestScore = score
+      bestEta = eta
+      bestFace = face
+      bestCol = col
+      bestRow = row
+    }
+  }
+
+  // 目标周围环（与旧候选集同口径，但用 ETA 评分）
+  for (let dist = 1; dist <= radius; dist++) {
+    consider(ec - fx * dist, er - fy * dist)
+    consider(ec + fx * dist, er + fy * dist)
+    consider(ec - rx * dist, er - ry * dist)
+    consider(ec + rx * dist, er + ry * dist)
+    for (const offset of [-1, 1]) {
+      consider(ec + fx * dist + rx * offset, er + fy * dist + ry * offset)
+    }
+  }
+  // 玩家周围（「就地能打」必须进候选；旧评分永远选不到这类格）
+  for (let dc = -localRadius; dc <= localRadius; dc++) {
+    for (let dr = -localRadius; dr <= localRadius; dr++) {
+      if (dc === 0 && dr === 0) continue
+      consider(pc.col + dc, pc.row + dr)
+    }
+  }
+  consider(pc.col, pc.row)
+
+  if (bestCol < 0) return { cell: null, face: 0, eta: Infinity }
+  return { cell: { col: bestCol, row: bestRow }, face: bestFace, eta: bestEta }
+}
+
 /** 候选站位评分：不可站/打不中 ⇒ -Infinity；否则 命中面*100 - 到玩家距离。 */
 export function stanceScore(
   world: World,
@@ -366,6 +579,10 @@ export function stanceScore(
   face: number,
   pc: Cell,
   avoidThreat = false,
+  faceScale = 100,
+  distWeight = 1,
+  /** 多目标火线覆盖加分（候选格能覆盖的其它威胁敌人，见 controller.coverAt）。 */
+  coverBonus = 0,
 ): number {
   if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
   if (!isPassable(world.tileMap, col, row, false)) return -Infinity
@@ -378,7 +595,8 @@ export function stanceScore(
     shotDir,
   )
   if (t < 0) return -Infinity
-  let score = face * 100 - (Math.abs(col - pc.col) + Math.abs(row - pc.row))
+  let score =
+    face * faceScale - distWeight * (Math.abs(col - pc.col) + Math.abs(row - pc.row)) + coverBonus
   // HUNT 站位避暴露（A/B）：候选格被敌方枪口射线覆盖就扣分。
   if (avoidThreat && inEnemyLane(world, { col, row }, THREAT_STEP_LANE_CELLS))
     score -= STANCE_THREAT_PENALTY
