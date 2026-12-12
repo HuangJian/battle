@@ -39,6 +39,12 @@ interface Args {
   dangerOnly: boolean
   /** 保留快照目标集与槽序，只把基地威胁提到队首（§15.7 下一步）。 */
   keepOrder: boolean
+  /** 顺路拾取规则（缺省开；`--no-pickup` 对照臂）。 */
+  pickup: boolean
+  /** 顺路拾取半径（格，缺省 8；0 = 关）。 */
+  pickupRadius: number
+  /** 高价值道具先于 DEFEND 的近距离门（格，缺省 6）。 */
+  pickupFirstRadius: number
   dangerFile: string
   limit: number
   ticks: number
@@ -71,6 +77,9 @@ function parseArgs(argv: string[]): Args {
     danger: argv.includes('--danger'),
     dangerOnly: argv.includes('--danger-only'),
     keepOrder: argv.includes('--keep-order'),
+    pickup: !argv.includes('--no-pickup'),
+    pickupRadius: Math.floor(argNum(argv, '--pickup-radius', 8)),
+    pickupFirstRadius: Math.floor(argNum(argv, '--pickup-first-radius', 6)),
     dangerFile: argv.includes('--danger-file')
       ? argv[argv.indexOf('--danger-file') + 1]!
       : join(import.meta.dir, 'base-danger.json'),
@@ -172,6 +181,8 @@ interface Row {
   promotes: number
   baseBy: string
   endState: string
+  /** 玩家拾取的道具（`type@tick,`，诊断用）。 */
+  picks: string
 }
 
 const args = parseArgs(process.argv.slice(2))
@@ -242,9 +253,13 @@ for (const f of files) {
   let defGiven = 0
   let promotes = 0
   let baseBy = ''
+  let picks = ''
   let k = 0
   for (k = 1; k <= budget; k++) {
-    const auto = inferGoals(w)
+    const auto = inferGoals(w, {
+      pickupRadius: args.pickup ? args.pickupRadius : 0,
+      pickupFirstRadius: args.pickupFirstRadius,
+    })
     // `--keep-order`：外部队列（去掉已死目标）只做基地威胁提队首；否则用纯规则目标集。
     const liveExternal = args.keepOrder
       ? external.filter((g) => {
@@ -253,7 +268,9 @@ for (const f of files) {
         })
       : []
     const goals = args.keepOrder ? mergeBaseThreat(w, liveExternal) : auto
-    const sig = goals.map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}`).join('|')
+    const sig = goals
+      .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
+      .join('|')
     if (
       goals.length > 0 &&
       (lastDecision < 0 || sig !== lastSig || k - lastDecision >= DECIDE_EVERY)
@@ -301,7 +318,12 @@ for (const f of files) {
     sim.tick()
     ctl.endFrame()
     const evs = w.consumeEvents()
-    for (const ev of evs) if (ev.type === 'base_destroyed') baseBy = ev.by
+    for (const ev of evs) {
+      if (ev.type === 'base_destroyed') baseBy = ev.by
+      else if (ev.type === 'powerup_collected' && ev.by === 'player') {
+        picks += `${ev.powerUp}@${k},`
+      }
+    }
     if (args.trace && k % 24 === 0) {
       const p = w.player
       const pc = p ? centerCell(p) : null
@@ -344,6 +366,7 @@ for (const f of files) {
     promotes,
     baseBy,
     endState: w.state,
+    picks,
   })
 }
 

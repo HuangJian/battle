@@ -709,7 +709,11 @@ export class GoalController implements InputLike {
   setGoals(goals: GoalTokenLike[], remainingTicks = 0): void {
     this.goals =
       goals.length > 1
-        ? goals.slice().sort((a, b) => rankOf(a.type) - rankOf(b.type))
+        ? goals
+            .slice()
+            .sort(
+              (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || rankOf(a.type) - rankOf(b.type),
+            )
         : goals.slice()
     this.goalIdx = 0
     this.ticksLeft = this.horizonTicks > 0 ? this.horizonTicks : remainingTicks

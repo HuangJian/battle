@@ -42,6 +42,12 @@ export interface GoalTokenLike {
    * **携带 trackId 的本任务目标**（避免单目标场景抓错人）。缺省无 ⇒ 不退化。
    */
   trackId?: number
+  /**
+   * 目标集内排序权重（越大越先执行；缺省 0 = 按 canonical 序）。
+   * 只给规则层做条件优先级用（如近处 freeze/bomb/fence 的 PICKUP 先于 DEFEND）；
+   * 模型/标签目标不填 ⇒ 行为与旧版逐字节一致。
+   */
+  priority?: number
 }
 
 export interface GoalControllerOptions {

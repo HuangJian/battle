@@ -14,20 +14,27 @@
  *   · 车贴到裸奔弹道上（`laneAhead==='base'`）时，守位取 `sealPlate` 的第一格（车身压弹道）。
  *
  * 契约：零 RNG、只读 `World`、不改任何状态；调用方按决策节拍（缺省 12 拍）重新注入。
- * 目标数 ≤2（主 HUNT + 守位 DEFEND），与执行器的稀疏目标集工作点一致。
+ * 目标数 ≤3（主 HUNT + 守位 DEFEND + 顺路 PICKUP），与执行器的稀疏目标集工作点一致。
+ *
+ * v9（2026-12-12）：新增**顺路拾取**——最近道具在 `pickupRadius`（缺省 8 格）内时给 PICKUP。
+ * 依据：1019 个非冰冻期掉落里人类拾取 85.9%；掉落→首个 PICKUP 标签的距离 p50=6 / p75=9；
+ * 80.7% 的切换发生在 HUNT/SHOOT 标签仍活跃时（人类会从 4 格外的目标身边转身拿道具）。
+ * v9.1（用户 2026-12-12）：**freeze/bomb/fence 在近处时 PICKUP 先于 DEFEND**（`priority=1`），
+ * 其余类型 / 远处仍 DEFEND > PICKUP。近处 = `pickupFirstRadius`（缺省 6 = 人类切换距离 p50）。
  *
  * 2026-12-12 追加 `mergeBaseThreat`：**保留外部目标集与顺序**，只把「能直射基地/裸奔弹道」
  * 的那辆车提到队首（174 段换批 7 段的下一步，见 `reports/hunt-align2-20261212.md §15.7`）。
  */
-import { BASE_POS } from '../../constants'
+import { BASE_POS, CELL } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
 import { matchKeyOf } from '../goal-set'
 import { centerCell } from './grid'
+import { vertexForCell } from './freeze'
 import { laneAhead, ringBricksLeft, sealPlate } from './seal'
 import { cellShootsBase } from './base-threat'
-import { GOAL_DEFEND, GOAL_HUNT, type GoalTokenLike } from './types'
+import { GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP, type GoalTokenLike } from './types'
 
 export interface AutoGoalOptions {
   /** 基地危急门：环墙剩余砖 ≤ 该值就给 DEFEND 守位（缺省 6，与兜底的剂量一致）。 */
@@ -36,6 +43,13 @@ export interface AutoGoalOptions {
   defendDist?: number
   /** 主威胁的搜索半径（格）：更远的车不参与主目标（缺省 40 = 全场；g143 的 720 dBase=28）。 */
   huntRadius?: number
+  /** 顺路拾取半径（格，缺省 8；0 = 关）：最近存活道具在半径内时给 PICKUP。 */
+  pickupRadius?: number
+  /**
+   * 「近距离」优先门（格，缺省 6）：freeze/bomb/fence 在 ≤ 该距离时 `priority=1`（先于 DEFEND）；
+   * 6–`pickupRadius` 之间仍捡，但排在 DEFEND 后。
+   */
+  pickupFirstRadius?: number
 }
 
 /** 中心格曼哈顿距离。 */
@@ -63,6 +77,45 @@ function threatScore(world: World, t: Tank, player: Tank | null): number {
   }
   if (t.hp <= 150) score -= 2
   return score
+}
+
+/** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
+const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
+
+interface PickupTarget {
+  /** 25×25 顶点（`vertexForCell`）。 */
+  cell: number
+  type: string
+  /** 玩家中心格→道具格曼哈顿距离。 */
+  d: number
+}
+
+/**
+ * 最近的可拾取道具：玩家中心格到道具格曼哈顿 ≤ `radius`（平局取小 id）。
+ * 只读、零 RNG；道具格必须能站 2×2 车身（`vertexForCell`）。
+ */
+function nearestPickup(world: World, player: Tank, radius: number): PickupTarget | null {
+  if (radius <= 0) return null
+  const pc = centerCell(player)
+  let bestId = -1
+  let best: PickupTarget | null = null
+  let bestD = radius + 1
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+    if (d > radius) continue
+    if (d > bestD) continue
+    if (d === bestD && bestId >= 0 && pu.id > bestId) continue
+    const v = vertexForCell(world, col, row)
+    if (v < 0) continue
+    bestD = d
+    bestId = pu.id
+    best = { cell: v, type: pu.type, d }
+  }
+  return best
 }
 
 /** 基地守位：优先封「威胁→基地」的裸奔弹道，否则取威胁同侧、基地上方 2–4 行的可站格。 */
@@ -164,13 +217,15 @@ export function mergeBaseThreat(
 }
 
 /**
- * 纯规则目标识别：主 HUNT（最逼近基地的车） + 可选的 DEFEND 守位。
+ * 纯规则目标识别：主 HUNT（最逼近基地的车） + 可选的 DEFEND 守位 + 可选的顺路 PICKUP。
  * 无存活敌人 ⇒ `[]`（清场/等刷新）；HOLD 由执行器处理。
  */
 export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
   const ringDanger = opts.ringDanger ?? 6
   const defendDist = opts.defendDist ?? 8
   const huntRadius = opts.huntRadius ?? 40
+  const pickupRadius = opts.pickupRadius ?? 8
+  const pickupFirstRadius = opts.pickupFirstRadius ?? 6
   const tanks = world.allTanks
   const player = world.player && world.player.alive ? world.player : null
   // 基地附近有没有车：有 ⇒ 按「离基地」排；没有 ⇒ 允许「先清身边 3 格内的车」
@@ -219,6 +274,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const c = centerCell(best)
   const goals: GoalTokenLike[] = []
   const lane = laneAhead(world, best)
+  let defend: GoalTokenLike | null = null
   if (
     ringBricksLeft(world) <= ringDanger ||
     dBaseOf(best) <= defendDist ||
@@ -227,14 +283,26 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   ) {
     const cell = defendCell(world, best)
     if (cell) {
-      goals.push({
+      defend = {
         type: GOAL_DEFEND,
         targetKind: 1,
         cell: Math.min(24, cell.col) + 25 * Math.min(24, cell.row),
         slot: 0,
-      })
+      }
     }
   }
+  let pickup: GoalTokenLike | null = null
+  if (player) {
+    const target = nearestPickup(world, player, pickupRadius)
+    if (target) {
+      pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
+      // 用户口径：freeze / bomb / fence 且距离不远 ⇒ PICKUP 先于 DEFEND。
+      if (PICKUP_FIRST_TYPES.has(target.type) && target.d <= pickupFirstRadius) pickup.priority = 1
+    }
+  }
+  if (pickup && pickup.priority === 1) goals.push(pickup)
+  if (defend) goals.push(defend)
+  if (pickup && pickup.priority !== 1) goals.push(pickup)
   goals.push({
     type: GOAL_HUNT,
     targetKind: 2,
