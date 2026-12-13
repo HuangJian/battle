@@ -100,6 +100,16 @@ export interface GameTask {
   shootQuietHold?: boolean
   /** 自选重入（缺省 false = 2026-12-13 面板缺省；A/B 用 `--shoot-reentry` 打开）。 */
   shootReentry?: boolean
+  /** 段尾小挪（格；0 = 关）。 */
+  shootEntryNoLine?: boolean
+  shootEntryPick?: boolean
+  shootEntryWalk?: number
+  shootHop?: number
+  shootHopTicks?: number
+  shootHopMargin?: number
+  shootHopMinShootTicks?: number
+  /** 空闲转向开放走廊（缺省关）。 */
+  shootIdleFace?: boolean
   /** 逐拍打印（只在串行 CLI 里用；worker 恒为 -1）。 */
   traceEvery: number
   /** 采样间隔（拍；0 = 不采样）。只用于败因分析，不参与决策。 */
@@ -182,6 +192,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     shootIdleClose: task.shootIdleClose,
     shootCarve: task.shootCarve === true,
     shootSpray: task.shootSpray === true,
+    shootIdleFace: task.shootIdleFace === true,
     leadMinProb: LEAD_MIN_PROB,
     crossWait: true,
     turnFire: true,
@@ -268,6 +279,8 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootSpray: false,
     shootQuietHold: false,
     shootReentry: true,
+    shootHop: 0,
+    shootIdleFace: false,
     opening: false,
     openingWindow: 900,
     baseFallback: true,
@@ -282,8 +295,8 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     lowHpRetreat: 0,
     defendDist: 8,
     ringDanger: 2,
-    multiHunt: 0,
-    multiHuntBand: 0,
+    multiHunt: 2,
+    multiHuntBand: 6,
     baseShooterFirst: false,
     defendCover: false,
     stanceMax: 0,
@@ -322,6 +335,13 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootDuel: task.shootDuel === true,
     shootQuietHold: task.shootQuietHold === true,
     shootReentry: task.shootReentry === true,
+    shootEntryNoLine: task.shootEntryNoLine === true,
+    shootEntryPick: task.shootEntryPick === true,
+    shootEntryWalk: task.shootEntryWalk ?? 5,
+    shootHop: task.shootHop ?? 0,
+    shootHopTicks: task.shootHopTicks ?? 240,
+    shootHopMargin: task.shootHopMargin ?? 0.5,
+    shootHopMinShootTicks: task.shootHopMinShootTicks ?? 90,
     opening: task.opening,
     openingWindow: task.openingWindow,
     defendLos: task.defendLos,
@@ -419,7 +439,8 @@ export function runGameTask(task: GameTask): GameRow {
   const baseHits: string[] = []
   let k = 0
   for (k = 1; k <= budget; k++) {
-    if (k === 1 || k - lastDecision >= task.every) {
+    const wantReplan = ctl.consumeReplan()
+    if (k === 1 || k - lastDecision >= task.every || wantReplan) {
       const goals = inferGoals(w, { ...goalOptionsOf(task), prev: prevGoals })
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)

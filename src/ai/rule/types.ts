@@ -55,6 +55,12 @@ export interface GoalTokenLike {
    * 由调用方原样回传（`opts.prev`），目标层据此维持跨注入的状态（不引入新状态源）。
    */
   untilFrame?: number
+  /**
+   * **目标层元数据（执行器忽略）**：这一段 `NAVIGATE` 是**狙击位小挪**——段尾预期不足时在
+   * `shootHop` 格内换一个更值得站的位；到达后目标层直接按「已据守」续 SHOOT。
+   * 依据：人类相邻 SHOOT 段换位格距 p50 4 格、段尾去向 NAV 20.2%（x202 201 局）。
+   */
+  stanceHop?: boolean
 }
 
 export interface GoalControllerOptions {
@@ -90,6 +96,12 @@ export interface GoalControllerOptions {
    * 执行器 3.8 发、命中率与人类相同（42%），开枪数被「必须算得出拦截解」卡死。
    */
   shootSpray?: boolean
+  /**
+   * **空闲转向开放走廊**（A/B，缺省 false）：没有射击解、朝向那条车道还被砖挡着时，
+   * 转到一条通行车道（优先「带里有敌车」，其次通路最长，并列朝北优先），而不是站着朝墙。
+   * 依据：首段 140 拍阻塞里 30.7%（38.9 拍/局）是「车道通但朝向被砖挡」（`classifyBlocked`）。
+   */
+  shootIdleFace?: boolean
   /** 长提前量放行门（缺省 `tuning.LEAD_MIN_PROB` = 1）：`leadProbability` 低于它就不打。 */
   leadMinProb?: number
   /** 横穿时机模型（缺省 true；`false` 为旧臂）：预测敌人穿过当前射线，提前 ≤ `CROSS_WAIT_MAX_TICKS` 持火等待。 */
@@ -762,6 +774,19 @@ export interface GoalControllerStats {
   /** 跟踪目标被命中的次数（hp 下降/非致命命中计数上升；不是完成判据——击杀才弹槽）。 */
   hits: number
   blockedShots: number
+  /** `blockedShots` 的归因（2026-12-13，只统计「这一拍为什么没有射击解」）：
+   *  · `noLane`：四向都不通（砖/钢/基地挡），连凿砖都够不着（`carve` 车道里也没敌车）；
+   *  · `carve`：没有通的车道，但某一向只隔砖、砖后车道里有敌车（该凿火线）；
+   *  · `noTarget`：有通的车道，但没有任何敌车落在这条车道带里；
+   *  · `noSolution`：有通的车道、也有敌车在带里，但算不出拦截解（人类会直接压枪，这是对齐缺口）；
+   *  · `baseBound`：四向都被「朝基地」排除（炮口对基地的方向永不开火）。 */
+  blockedNoLane: number
+  blockedCarve: number
+  blockedNoTarget: number
+  /** `blockedNoTarget` 的子集：朝向那条车道被砖挡（压枪想压也压不出去，得先转向）。 */
+  blockedNoTargetFacingBlocked: number
+  blockedNoSolution: number
+  blockedBaseBound: number
   /** 按 `lead.ts` 概率模型**提前量**开火的次数（不含当面命中 / 冻结目标）。 */
   leadShots: number
   /** 其中真正命中的次数（标定用：命中率 vs 估算概率）。 */
@@ -777,6 +802,8 @@ export interface GoalControllerStats {
   silentNoGoal: number
   /** 诊断：走到裁决但 SHOOT 没有开火（没有无砖方向）。 */
   silentNoLane: number
+  /** 空闲转向开放走廊（`shootIdleFace`）实际转向的次数。 */
+  idleFaces: number
   /** 诊断：firing 置起的拍数 / 冷却就绪拍数。 */
   firingTicks: number
   readyTicks: number
@@ -836,6 +863,12 @@ export function emptyStats(): GoalControllerStats {
     shots: 0,
     hits: 0,
     blockedShots: 0,
+    blockedNoLane: 0,
+    blockedCarve: 0,
+    blockedNoTarget: 0,
+    blockedNoTargetFacingBlocked: 0,
+    blockedNoSolution: 0,
+    blockedBaseBound: 0,
     leadShots: 0,
     leadHits: 0,
     leadProbSum: 0,
@@ -844,6 +877,7 @@ export function emptyStats(): GoalControllerStats {
     dodgeRetreat: 0,
     silentNoGoal: 0,
     silentNoLane: 0,
+    idleFaces: 0,
     firingTicks: 0,
     readyTicks: 0,
     crossWaits: 0,

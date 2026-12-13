@@ -511,6 +511,33 @@ describe('goal-controller v1', () => {
     expect(run(false)).toBe(false)
   })
 
+  it('②l SHOOT 空闲转向（shootIdleFace）：朝向被砖挡、别处通透 ⇒ 转向那条走廊', () => {
+    const run = (face: boolean): { dir: string; faces: number } => {
+      const world = makeWorld()
+      world.enemiesTotal = 999
+      world.enemiesRemaining = 999
+      const p = world.player!
+      p.dir = 'up'
+      p.lastFire = -9999
+      for (let c = 3; c <= 4; c++) world.tileMap.grid[18]![c] = 'brick'
+      placeEnemy(world, 3, 4, 'basic', 'right') // 远在另一头，带不进任何「现在能打」
+      const controller = new GoalController(world, { replanEvery: 10, shootIdleFace: face })
+      const sim = new Simulation(world, controller)
+      controller.setGoals([{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 }])
+      for (let i = 0; i < 4; i++) {
+        sim.tick()
+        controller.endFrame()
+      }
+      return { dir: p.dir, faces: controller.stats.idleFaces }
+    }
+    const on = run(true)
+    expect(on.dir).toBe('right') // 右侧通路最长（19 格）
+    expect(on.faces).toBeGreaterThan(0)
+    const off = run(false)
+    expect(off.dir).toBe('up') // 关掉就继续朝墙站
+    expect(off.faces).toBe(0)
+  })
+
   it('②i HUNT：背击站位 ⇒ 开火但目标保留；击杀后才完成', () => {
     const world = makeWorld()
     world.enemiesTotal = 999

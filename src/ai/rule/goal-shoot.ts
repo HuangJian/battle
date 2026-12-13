@@ -370,6 +370,135 @@ export function expectAtCell(
 }
 
 /**
+ * **段尾小挪的候选位：按「收益率」比较，不是按格子数拍脑袋**（用户口径 2026-12-13）。
+ *
+ * 人类实测（x202 201 局，`tmp/human-stance-move.ts`）：段结束后 100% 会动，首次换格 p50 **6 拍**，
+ * 位移 p50 **3 格** / p90 8 / p95 11，**78% 边走边开火**；下一段站位距旧位 p50 4 / p90 12。
+ * 所以「≤4 格」是拍脑袋——真正的约束是**时间预算**：走过去 t1 拍不开火，t1 太长就不值。
+ *
+ * 收益率口径（用户要求的两项比较）：
+ *   · 原地站满 `T` 拍：`stayYield = expectAtCell(A, T)`（含「现在就能打」的 1.0 权重）；
+ *   · 走过去再打：`moveYield = expectAtCell(B, T − t1)`，`t1 = 走格数 × 每格拍数`
+ *     （每格拍数 = `CELL / player.speed`，与执行器 `walkTicks` 同口径）。
+ * 只有 `moveYield ≥ stayYield + margin` 且 `t1 ≤ T − minShootTicks`（到地方至少还能打 1.5 秒）才挪；
+ * 并列取 t1 更小的。**不设固定半径**：`maxD` 只用来截 BFS，真正的门是时间预算。
+ */
+export function pickHopCellEV(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  fromCell: number,
+  maxD: number,
+  maxBase: number,
+  T: number,
+  stayYield: number,
+  margin: number,
+  minShootTicks: number,
+): number {
+  const fc = fromCell % 25
+  const fr = (fromCell / 25) | 0
+  if (fc < 0 || fr < 0 || fc >= 25 || fr >= 25) return -1
+  const ticksPerCell = CELL / Math.max(0.5, player.speed)
+  const dist = walkDistField(world.tileMap, { col: fc, row: fr }, maxD)
+  let best = -1
+  let bestYield = -1
+  let bestT1 = Infinity
+  for (let r = 0; r < 25; r++) {
+    for (let c = 0; c < 25; c++) {
+      const d = dist[r * 25 + c]!
+      if (d < 1 || d > maxD) continue
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      if (Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row) > maxBase) continue
+      const t1 = d * ticksPerCell
+      if (t1 > T - minShootTicks) continue
+      const cell = { col: c, row: r }
+      let covered = false
+      for (let i = 0; i < tanks.length; i++) {
+        const e = tanks[i]!
+        if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+        if (enemyLaneCovers(world, e, cell)) {
+          covered = true
+          break
+        }
+      }
+      if (covered) continue
+      const moveYield = expectAtCell(world, player, tanks, c, r, T - t1)
+      // 必须**严格**更好，且新位真有仗打（0 > 0 不算收益，否则空旷局会在空格之间瞎挪）。
+      if (moveYield <= 0 || moveYield <= stayYield + margin) continue
+      if (moveYield > bestYield || (moveYield === bestYield && t1 < bestT1)) {
+        bestYield = moveYield
+        bestT1 = t1
+        best = r * 25 + c
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * **选位器**（用户口径 2026-12-13「按人类特征设计一个优秀的选位器」）。
+ *
+ * 人类开段读数（`tmp/human-shoot-start.ts`，80 局首段）：起点基地最近敌 dBase p50 20、12 格内 0 台；
+ * 玩家 dBase p50 **12**（p10–p90 ≈ 7–18）；**开段那一刻 92% 的车道上没有车**，但
+ * `expectAtCell(240)` 中位 **2** —— 人在**预占来路**；人类格在「周围 6 格最优」51.3%、差 1 的 43.6%。
+ *
+ * 口径：
+ *   · 只在**玩家附近**选（`maxWalk` 格，人类段尾位移 p50 3 / p90 9，取 4–6），不远征；
+ *   · 基地带 `dBase ∈ [6, maxBase]`（人类 p10–p90），且**不被任何敌车炮口压着**；
+ *   · 至少有一条可用车道（`laneUse` 非空：通，或只隔 ≤4 格砖可凿）；
+ *   · 分数 = `expectAtCell(horizon)`（未来进火线的车数，含「只在外侧」的漏斗与凿砖折半）
+ *     + `0.25 × 可用车道数`（同样预期下，多一条车道更抗绕）；
+ *   · 只有分数 ≥ `minScore` 才返回；并列取路更短、格号更小的（确定性）。
+ */
+export function pickStanceCell(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  maxWalk: number,
+  maxBase: number,
+  horizon: number,
+  minScore: number,
+): number {
+  const from = tankCell(player)
+  const walk = walkDistField(world.tileMap, from, Math.max(1, maxWalk))
+  let best = -1
+  let bestScore = -1
+  let bestSteps = Infinity
+  for (let r = 0; r < 25; r++) {
+    for (let c = 0; c < 25; c++) {
+      const steps = walk[r * 25 + c]!
+      if (steps < 0 || steps > maxWalk) continue
+      const db = Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)
+      if (db < 6 || db > maxBase) continue
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      let lanes = 0
+      for (let d = 0; d < SHOOT_DIRS.length; d++) {
+        if (laneUse(world, c, r, SHOOT_DIRS[d]!) !== null) lanes += 1
+      }
+      if (lanes === 0) continue
+      let covered = false
+      for (let i = 0; i < tanks.length; i++) {
+        const e = tanks[i]!
+        if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+        if (enemyLaneCovers(world, e, { col: c, row: r })) {
+          covered = true
+          break
+        }
+      }
+      if (covered) continue
+      const score = expectAtCell(world, player, tanks, c, r, horizon) + 0.25 * lanes
+      if (score < minScore) continue
+      if (score > bestScore || (score === bestScore && steps < bestSteps)) {
+        bestScore = score
+        bestSteps = steps
+        best = r * 25 + c
+      }
+    }
+  }
+  return best
+}
+
+/**
  * 人类狙击位的读数（185 局 1705 段，2026-12-12）——站位选择的模仿目标：
  *   · **开局第一个 SHOOT 段**（180 局）：离最近敌 p25 6 / p50 10 / p75 15；与最近敌同行/同列 51.7%；
  *     同行/列敌车数 ≥2 只有 6.7%；dBase p50 13；不在敌车炮口射线 96.1%；起点对齐 39.4%；

@@ -60,6 +60,8 @@ interface Args {
   shootDuel: boolean
   shootQuietHold: boolean
   shootReentry: boolean
+  shootHop: number
+  shootIdleFace: boolean
   shootCarve: boolean
   shootSpray: boolean
   open: boolean
@@ -131,6 +133,8 @@ function parseArgs(argv: string[]): Args {
     shootQuietBase: Math.floor(argNum(argv, '--shoot-quiet-base', 12)),
     shootDuel: argv.includes('--shoot-duel'),
     shootReentry: !argv.includes('--no-shoot-reentry'),
+    shootHop: Math.floor(argNum(argv, '--shoot-hop', 0)),
+    shootIdleFace: argv.includes('--shoot-idle-face'),
     shootQuietHold: argv.includes('--shoot-quiet-hold'),
     shootCarve: argv.includes('--shoot-carve'),
     shootSpray: argv.includes('--shoot-spray'),
@@ -203,6 +207,8 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   shootQuietBase: args.shootQuietBase,
   shootDuel: args.shootDuel,
   shootReentry: args.shootReentry,
+  shootHop: args.shootHop,
+  shootIdleFace: args.shootIdleFace,
   shootQuietHold: args.shootQuietHold,
   shootCarve: args.shootCarve,
   shootSpray: args.shootSpray,

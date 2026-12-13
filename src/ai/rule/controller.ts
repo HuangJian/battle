@@ -352,6 +352,7 @@ export class GoalController implements InputLike {
   private readonly shootIdleClose: number
   private readonly shootCarve: boolean
   private readonly shootSpray: boolean
+  private readonly shootIdleFace: boolean
   /** 连续空转拍数。 */
   private shootIdleRun = 0
   /** 长提前量放行门（`leadProbability` 下限）。 */
@@ -537,6 +538,8 @@ export class GoalController implements InputLike {
   private dirty = true
 
   readonly stats: GoalControllerStats = emptyStats()
+  /** 弹槽置位（`tracking.advanceGoal`）；注入方 `consumeReplan()` 取走。 */
+  replanPending = false
 
   constructor(world: World, opts: GoalControllerOptions = {}) {
     this.world = world
@@ -657,6 +660,7 @@ export class GoalController implements InputLike {
     this.shootIdleClose = Math.max(0, opts.shootIdleClose ?? 0)
     this.shootCarve = opts.shootCarve === true
     this.shootSpray = opts.shootSpray === true
+    this.shootIdleFace = opts.shootIdleFace === true
     this.leadMinProb = Math.max(0, Math.min(1, opts.leadMinProb ?? LEAD_MIN_PROB))
     this.crossWait = opts.crossWait !== false
     // 缺省开（用户 2026-12-10 口径「pickup 路上顺手开火」）；`turnFire:false` 为配对旧臂。
@@ -825,6 +829,13 @@ export class GoalController implements InputLike {
   }
 
   // ------------------------------------------------------------------ InputLike
+
+  /** 取走「立刻重规划」请求（击杀 / targetGone / invalid / unreachable）。 */
+  consumeReplan(): boolean {
+    if (!this.replanPending) return false
+    this.replanPending = false
+    return true
+  }
 
   getMoveDirection(): Direction | null {
     if (this.dirty) this.refresh()
@@ -2471,6 +2482,15 @@ export class GoalController implements InputLike {
           return
         }
       }
+      // 空闲转向开放走廊（A/B 2026-12-13）：没有射击解、朝向还被砖挡着 ⇒ 转到一条通的车道。
+      if (this.shootIdleFace) {
+        const idleDir = this.openLaneDir(player, enemies)
+        if (idleDir && idleDir !== facing) {
+          this.stats.idleFaces += 1
+          this.setMove(idleDir)
+          return
+        }
+      }
       this.stats.silentNoLane += 1
       this.stats.shootIdleTicks += 1
       // 空转 N 拍后靠拢（2026-12-12 A/B，缺省关）：站死等敌人进线 = 把基地让出去。
@@ -3132,6 +3152,7 @@ export class GoalController implements InputLike {
       }
       if (!bestDir) {
         this.stats.blockedShots += 1
+        this.classifyBlocked(player, targets)
         this.noSolRun += 1
         return false
       }
@@ -3273,6 +3294,110 @@ export class GoalController implements InputLike {
    * SHOOT 清火线：四向里「第一块打不穿的是砖、且砖后面这条车道有敌车」的方向。
    * 车道按 2×2 足迹判：纵向看敌车中心行与我相差 ≤1（含我的两行），横向同理；距离 2–14 格。
    */
+  /** 这一向的 2 格宽车道带里、`maxAlong` 以内有没有敌车。 */
+  private laneHasEnemy(
+    player: Tank,
+    dir: Direction,
+    enemies: readonly Tank[],
+    maxAlong = 16,
+  ): boolean {
+    const pc = centerCell(player)
+    const v = DIR_VECTORS[dir]
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]!
+      const ec = centerCell(e)
+      const dc = ec.col - pc.col
+      const dr = ec.row - pc.row
+      const along = v.dx !== 0 ? dc * v.dx : dr * v.dy
+      const across = v.dx !== 0 ? dr : dc
+      if (along < 1 || along > maxAlong) continue
+      if (across < -1 || across > 1) continue
+      return true
+    }
+    return false
+  }
+
+  /**
+   * `blockedShots` 归因（2026-12-13）：这一拍为什么没有射击解。
+   * 五桶口径见 `GoalControllerStats.blockedNoLane` 注释；只做统计，不影响行为。
+   */
+  private classifyBlocked(player: Tank, enemies: readonly Tank[]): void {
+    let clear = 0
+    let carve = 0
+    let enemyInClear = false
+    let enemyInCarve = false
+    let baseBound = 0
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (baseInLine(this.world, player, dir)) {
+        baseBound += 1
+        continue
+      }
+      const m = muzzleOf(player, dir)
+      if (shootClassAt(this.world, m.x, m.y, dir) === 'shoot') {
+        clear += 1
+        if (!enemyInClear && this.laneHasEnemy(player, dir, enemies)) enemyInClear = true
+      } else {
+        carve += 1
+        if (!enemyInCarve && this.laneHasEnemy(player, dir, enemies)) enemyInCarve = true
+      }
+    }
+    if (clear > 0) {
+      if (enemyInClear) this.stats.blockedNoSolution += 1
+      else {
+        this.stats.blockedNoTarget += 1
+        const fm = muzzleOf(player, player.dir)
+        if (shootClassAt(this.world, fm.x, fm.y, player.dir) !== 'shoot')
+          this.stats.blockedNoTargetFacingBlocked += 1
+      }
+      return
+    }
+    if (baseBound === AIM_DIRS.length) {
+      this.stats.blockedBaseBound += 1
+      return
+    }
+    if (carve > 0 && enemyInCarve) this.stats.blockedCarve += 1
+    else this.stats.blockedNoLane += 1
+  }
+
+  /**
+   * 空闲时该朝哪条通行车道：优先「通的车道 + 带里有敌车」，否则通路最长的那一向；
+   * 并列按 `AIM_DIRS` 顺序（朝北优先——人类 SHOOT 段 80.5% 朝北）。
+   */
+  private openLaneDir(player: Tank, enemies: readonly Tank[]): Direction | null {
+    let best: Direction | null = null
+    let bestScore = -1
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (baseInLine(this.world, player, dir)) continue
+      const m = muzzleOf(player, dir)
+      if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') continue
+      const score =
+        (this.laneHasEnemy(player, dir, enemies) ? 1000 : 0) + this.clearRun(player, dir)
+      if (score > bestScore) {
+        bestScore = score
+        best = dir
+      }
+    }
+    return best
+  }
+
+  /** 从车身沿 `dir` 还能走几格（砖/钢/基地挡）。 */
+  private clearRun(player: Tank, dir: Direction): number {
+    const v = DIR_VECTORS[dir]
+    const tc = tankCell(player)
+    let n = 0
+    for (let k = 2; k <= 24; k++) {
+      const c = tc.col + v.dx * k
+      const r = tc.row + v.dy * k
+      if (c < 0 || r < 0 || c >= GRID || r >= GRID) break
+      const t = this.world.tileMap.grid[r]![c]!
+      if (t === 'brick' || t === 'steel' || t === 'base') break
+      n += 1
+    }
+    return n
+  }
+
   private carveLaneDir(player: Tank, enemies: readonly Tank[]): Direction | null {
     const pc = centerCell(player)
     for (let i = 0; i < AIM_DIRS.length; i++) {

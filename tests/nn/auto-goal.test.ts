@@ -19,7 +19,7 @@ import { BASE_POS, CELL, GRID } from '../../src/constants'
 import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
-import { expectAtCell } from '../../src/ai/rule/goal-shoot'
+import { expectAtCell, pickHopCellEV } from '../../src/ai/rule/goal-shoot'
 import { GoalController } from '../../src/ai/rule'
 import {
   GOAL_DEFEND,
@@ -263,6 +263,43 @@ describe('auto-goal 纯规则目标识别', () => {
       prev: holdPrev(),
     })
     expect(goals.map((g) => g.type)).toEqual([GOAL_HUNT])
+  })
+
+  it('SHOOT 小挪在路上（stanceHop）：prev 的 NAVIGATE 位还没到 ⇒ 原样续发，不重挑', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right')
+    // 上一段小挪的目标位在正上方 4 格（还没走到）
+    const prev = [{ type: GOAL_NAVIGATE, targetKind: 1, cell: 3 + 25 * 16, stanceHop: true }]
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootHop: 12,
+      shootReentry: false,
+      prev,
+    })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_NAVIGATE])
+    expect(goals[0]!.cell).toBe(3 + 25 * 16)
+    expect(goals[0]!.stanceHop).toBe(true)
+  })
+
+  it('pickHopCellEV：时间预算内、基地带内、不被炮口压着，且收益率严格更高才给格子', () => {
+    const w = makeWorld()
+    placeEnemy(w, 20, 18, 'basic', 'right') // 在 row 18 的车：我这条 row 20 的线离它 2 格
+    const p = w.player!
+    // 手给 stay=0（模拟「当前位没仗打」）⇒ 邻居 row 18 应被选中
+    const cell = pickHopCellEV(w, p, w.allTanks, 3 + 25 * 20, 4, 16, 240, 0, 0, 60)
+    expect(cell).toBeGreaterThanOrEqual(0)
+    const c = cell % 25
+    const r = (cell / 25) | 0
+    expect(Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)).toBeLessThanOrEqual(16)
+    // 没有敌车 ⇒ 收益率恒 0 ⇒ 不挪
+    const empty = makeWorld()
+    expect(
+      pickHopCellEV(empty, empty.player!, empty.allTanks, 3 + 25 * 20, 4, 16, 240, 0, 0, 60),
+    ).toBe(-1)
+    // 时间预算不够（T 太小）⇒ 不挪
+    expect(pickHopCellEV(w, p, w.allTanks, 3 + 25 * 20, 4, 16, 40, 0, 0, 90)).toBe(-1)
   })
 
   it('SHOOT 自选重入（shootReentry=false，面板缺省）：没站在位上就不自己开新段', () => {

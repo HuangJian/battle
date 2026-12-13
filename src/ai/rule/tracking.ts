@@ -41,6 +41,12 @@ export interface TrackingIO {
   carveCell: Cell | null
   /** 重规划倒计时：重锚/弹槽都要立刻失效。 */
   replanTimer: number
+  /**
+   * 立刻重规划请求（用户口径 2026-12-13：HUNT 目标被击杀 / 不再有威胁基地的敌人 ⇒ 当场重规划，
+   * 不等 12 拍决策周期）。`advanceGoal`（击杀 / targetGone / invalid / unreachable）置位，
+   * 注入方用 `consumeReplan()` 取走并立刻重跑 `inferGoals`。
+   */
+  replanPending: boolean
   /** 上一拍所在格（路径消费口径）；弹槽时清空。 */
   lastCell: Cell | null
 
@@ -149,7 +155,12 @@ export function resolveGoal(io: TrackingIO): void {
 
 /** 弹槽：清空一切「当前目标」状态，再解析下一个槽。 */
 export function advanceGoal(io: TrackingIO): void {
+  // 只有**实体目标**（HUNT/SHOOT/ATTACK，`targetKind=2`）弹槽才要求立刻重规划：
+  // 击杀 / 目标消失 / 失配 / 不可达都是「这辆车没了」；空间目标（NAVIGATE/CARVE/PICKUP 到达）
+  // 弹槽不改变战场态势，重规划只会白白清路径。
+  const done = io.goals[io.goalIdx]
   io.goalIdx += 1
+  if (done && done.targetKind === 2) io.replanPending = true
   io.carveCell = null
   io.path = []
   io.replanTimer = 0

@@ -45,6 +45,8 @@ import {
   duelBlocked,
   expectAtCell,
   pcCell,
+  pickHopCellEV,
+  pickStanceCell,
   pickShootTarget,
   pickSnipeSpot,
   shootTickAt,
@@ -91,6 +93,11 @@ export interface AutoGoalOptions {
    * （10 格 = 90 胜）会离基地太远 ⇒ 用绕路上限而不是纯半径。
    */
   pickupWide?: number
+  /**
+   * 规则 4 的「基地撑得住」门（格，缺省 **12**）：有敌车进到基地该距离内就不算安全，
+   * 高价值道具只在 `pickupFirstRadius` 内优先。用户口径 2026-12-13（HUNT 切换规则 4）。
+   */
+  pickupQuietBase?: number
   /** 顺路拾取的绕路上限（格，缺省 **6**）：`d(Player,PU) + d(PU,目标) − d(Player,目标)`。
    *  整局面板：宽 16 / 绕 6 = 125 胜（基线 122）、命尽 9（基线 11）、阵亡 226（基线 238）；绕 8 反而 117。 */
   pickupDetour?: number
@@ -225,6 +232,34 @@ export interface AutoGoalOptions {
    */
   shootReentry?: boolean
   /**
+   * **段尾小挪**（格数，0 = 关；接管臂缺省 4）：一段 SHOOT 没仗打时不直接交给 HUNT，
+   * 先在 `shootHop` 格（曼哈顿）内挑一个「未来 4 秒进火线车数 ≥ `shootExpectMin`、不被炮口压着、
+   * 在基地带内」的相邻位，`NAVIGATE`（`stanceHop`）过去；到了就按「已据守」续段。
+   * 依据（x202 201 局）：人类相邻 SHOOT 段换位格距 p50 **4 格**（同格 22.8%）、段尾 NAV 20.2%；
+   * 规则层原本 0% 走 NAV。**只挪不远征**：超出 `shootHop` 一律交给 HUNT（远征实测基地被拆翻倍）。
+   */
+  /**
+   * **开段不要求「现在就能打中」**（A/B，缺省 false）：人类开段时 92% 的车道上并没有车，
+   * 但 expect240 中位是 **2**（`tmp/human-shoot-start.ts` 80 局）——他们在**预占来路**，
+   * 不是等车进线才站。打开后只用 `expect ≥ shootExpectMin` + 基地带 + 安静门。
+   */
+  shootEntryNoLine?: boolean
+  /**
+   * **开段选位器**（用户口径 2026-12-13）：开段时不是「站在脚下这一格」，而是在 `shootEntryWalk` 格内
+   * 按人类特征挑一个**预占来路**的位（`pickStanceCell`：基地带 + 不被炮口压 + 有可用车道 +
+   * `expect` 最高）。挑不到就回 HUNT。
+   */
+  shootEntryPick?: boolean
+  /** 选位器的搜索半径（格，缺省 5；人类段尾位移 p50 3 / p90 9）。 */
+  shootEntryWalk?: number
+  shootHop?: number
+  /** 小挪的评估窗口（拍，缺省 240）：站满 `T` 与「走 t1 再打 T−t1」比较收益率。 */
+  shootHopTicks?: number
+  /** 小挪的收益率门槛（缺省 0.5）：`moveYield ≥ stayYield + margin` 才挪。 */
+  shootHopMargin?: number
+  /** 到新位后至少还要能打的拍数（缺省 90）。 */
+  shootHopMinShootTicks?: number
+  /**
    * 开局窗口（拍，缺省 1200 ≈ 人类开局 SHOOT 段起始拍 p75 509 的两倍余量）：这段时间的狙击位必须
    * 有一条「从站的位置往北打到地图最北端」的通路（敌人从北边下来时会在这条线上暴露）。
    */
@@ -321,6 +356,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const pickupWide = pickupRadius <= 0 ? 0 : (opts.pickupWide ?? 16)
   const pickupDetour = opts.pickupDetour ?? 6
   const pickupFirstRadius = opts.pickupFirstRadius ?? 6
+  const pickupQuietBase = opts.pickupQuietBase ?? 12
   const shoot = opts.shoot === true
   const shootMode = opts.shootMode ?? 'spot'
   const shootHold = opts.shootHold === true
@@ -335,8 +371,18 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const shootDuel = opts.shootDuel === true
   const shootQuietHold = opts.shootQuietHold === true
   const shootReentry = opts.shootReentry !== false
+  const shootEntryNoLine = opts.shootEntryNoLine === true
+  const shootEntryPick = opts.shootEntryPick === true
+  const shootEntryWalk = Math.max(1, Math.floor(opts.shootEntryWalk ?? 5))
+  const shootHop = Math.max(0, Math.floor(opts.shootHop ?? 0))
+  const shootHopTicks = Math.max(60, Math.floor(opts.shootHopTicks ?? 240))
+  const shootHopMargin = Math.max(0, opts.shootHopMargin ?? 0.5)
+  const shootHopMinShootTicks = Math.max(0, Math.floor(opts.shootHopMinShootTicks ?? 90))
   const shootOpening = opts.shootOpening ?? 1200
   const tanks = world.allTanks
+  /** 上一份目标集里的「小挪」NAVIGATE（`stanceHop`）：正在走向/已到达备用狙击位。 */
+  const prevHopGoal = opts.prev?.find((g) => g.type === GOAL_NAVIGATE && g.stanceHop === true)
+
   const player = world.player && world.player.alive ? world.player : null
   // 基地附近有没有车：有 ⇒ 按「离基地」排；没有 ⇒ 允许「先清身边 3 格内的车」
   // （g143：三辆车 dBase 24/36/30，人类先打 (6,0) 的 720）。
@@ -497,8 +543,25 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
         : null)
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
-      // 用户口径：freeze / bomb / fence 且距离不远 ⇒ PICKUP 先于 DEFEND。
-      if (PICKUP_FIRST_TYPES.has(target.type) && target.d <= pickupFirstRadius) pickup.priority = 1
+      // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
+      //   · freeze / bomb / fence = 极高价值：近处（≤`pickupFirstRadius`）照旧先拿；**基地撑得住**
+      //     （没有车进到 `pickupQuietBase` 以内、`baseThreatTank === null`）时放宽到 `pickupWide`；
+      //   · 其它道具：不置 1 ⇒ 与 HUNT 并存（执行器先顺路拿，再回 HUNT）。
+      if (PICKUP_FIRST_TYPES.has(target.type)) {
+        let baseSafe = baseThreatTank(world) === null
+        if (baseSafe) {
+          for (let i = 0; i < tanks.length; i++) {
+            const t = tanks[i]!
+            if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+            if (dBaseOf(t) <= pickupQuietBase) {
+              baseSafe = false
+              break
+            }
+          }
+        }
+        if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
+          pickup.priority = 1
+      }
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
@@ -546,7 +609,9 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     // `prev` 里的 SHOOT 可以是**实体目标**（接管时原样注入人类目标集、或旧 enemy 口径）：
     // 只要它还在，就说明「此刻正在据守」，位 = 玩家脚下这一格（SHOOT 是位置，不是敌人）。
     const prevShoot = opts.prev?.find((g) => g.type === GOAL_SHOOT)
-    if (prevShoot) {
+    if (prevHopGoal && (prevHopGoal.cell ?? -1) >= 0 && !prevShoot) {
+      spotCell = prevHopGoal.cell!
+    } else if (prevShoot) {
       spotCell =
         (prevShoot.targetKind ?? 1) === 1 && (prevShoot.cell ?? -1) >= 0
           ? prevShoot.cell!
@@ -719,13 +784,45 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
           })
           return goals
         }
-      } else if (shootReentry) {
+      } else if (shootEntryPick && cooldownUntil <= world.frame) {
+        // 选位器（人类口径）：在附近按「预占来路」挑；已经在位就别动（路 0 格也算候选）。
+        const spot = pickStanceCell(
+          world,
+          player,
+          tanks,
+          shootEntryWalk,
+          shootStandMaxBase,
+          shootHoldHorizon,
+          shootExpectMin,
+        )
+        if (spot >= 0 && coversCell(spot, tc.col, tc.row)) {
+          // 选的位就在脚下 ⇒ 直接开段（发 NAVIGATE 会被执行器当「已到达」弹掉，反复空转）。
+          goals.push({
+            type: GOAL_SHOOT,
+            targetKind: 1,
+            slot: 0,
+            cell: spot,
+            untilFrame: world.frame + shootHorizon,
+          })
+          return goals
+        }
+        if (spot >= 0) {
+          goals.push({
+            type: GOAL_NAVIGATE,
+            targetKind: 1,
+            slot: 0,
+            cell: spot,
+            stanceHop: true,
+          })
+          return goals
+        }
+      } else if (shootReentry && cooldownUntil <= world.frame) {
         const expectHere = expectAtCell(world, player, tanks, tc.col, tc.row, shootHorizon)
         // 开新的一段 SHOOT 额外要求「现在就能打到一辆」+ 在基地带内：只在预期上站住（还没人进火线）
         // 实测会被游荡敌车绕过去拆家（185 局：基地被拆 99 vs 48）。
         if (
           expectHere >= shootExpectMin &&
-          anyInLine(world, player, tanks) &&
+          (shootEntryNoLine || anyInLine(world, player, tanks)) &&
           dBaseOf(player) <= shootStandMaxBase
         ) {
           goals.push({
@@ -735,6 +832,47 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
             cell: pcIdx,
             untilFrame: world.frame + shootHorizon,
           })
+          return goals
+        }
+      }
+      // ④' **段尾小挪**（人类那一档）：按「收益率」比较原地站 T 拍 vs 走 t1 拍再打 T−t1 拍。
+      //     人类实测：段尾 99.5% 会换格、位移 p50 3 格 / p90 9 / p95 13、**走动期间射速 1.84/百拍
+      //     ≈ 站定 1.88**（边走边打）。所以小挪发的是 **SHOOT(新位)** 而不是 NAVIGATE：
+      //     `shootTravel` 让执行器走过去，`turnFire` 保证路上照样开火。
+      //     还在路上（prev SHOOT 的位 ≠ 我脚下）⇒ 原样续发，不每 12 拍重挑。
+      if (shootHop > 0 && spotCell >= 0) {
+        if (prevHopGoal && !covered) {
+          goals.push({
+            type: GOAL_NAVIGATE,
+            targetKind: 1,
+            slot: 0,
+            cell: spotCell,
+            stanceHop: true,
+          })
+          return goals
+        }
+        const stayYield = expectAtCell(
+          world,
+          player,
+          tanks,
+          spotCell % 25,
+          (spotCell / 25) | 0,
+          shootHopTicks,
+        )
+        const hop = pickHopCellEV(
+          world,
+          player,
+          tanks,
+          spotCell,
+          shootHop,
+          shootStandMaxBase,
+          shootHopTicks,
+          stayYield,
+          shootHopMargin,
+          shootHopMinShootTicks,
+        )
+        if (hop >= 0 && hop !== spotCell) {
+          goals.push({ type: GOAL_NAVIGATE, targetKind: 1, slot: 0, cell: hop, stanceHop: true })
           return goals
         }
       }
