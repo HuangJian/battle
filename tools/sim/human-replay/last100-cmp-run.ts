@@ -586,6 +586,9 @@ export function runLast100(task: Last100Task): Last100Row | null {
   // 会把它当成「没站过」，**接管 12 拍后即丢**（x202：人类站满 100 拍的 SHOOT 局被切成 HUNT）。
   let prevGoals: GoalTokenLike[] = injectGoals
   let lastDefendFrame = -1
+  /** 上一次玩家真的打出子弹的拍（`world.fireDone` 增长时更新）：SHOOT 续约的 stale 门。 */
+  let lastShotFrame = w.frame
+  let fireDoneSeen = w.fireDone
   let agreeSet = 0
   let agreePrimary = 0
   let cmpTicks = 0
@@ -618,12 +621,17 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let k = 0
   for (k = 1; k <= budget; k++) {
     const t = start + k
+    if (w.fireDone > fireDoneSeen) {
+      fireDoneSeen = w.fireDone
+      lastShotFrame = w.frame
+    }
     const wantReplan = ctl.consumeReplan()
     if (k > 1 && (wantReplan || k - lastDecision >= every)) {
       const goals = inferGoals(w, {
         ...goalOptionsOf(gameTask),
         prev: prevGoals,
         lastDefendFrame,
+        lastShotFrame,
       })
       for (let gi = 0; gi < goals.length; gi++) {
         const g = goals[gi]!

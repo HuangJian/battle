@@ -98,6 +98,7 @@ import {
   BASE_ALERT_TICKS,
   BASE_ALERT_DIST,
   BASE_ALERT_STANCE,
+  DEFEND_FAR_WALK,
   TURN_HOLD_TICKS,
   TURNFIRE_COOLDOWN_TICKS,
   TURNFIRE_HOLD_TICKS,
@@ -219,6 +220,10 @@ export class GoalController implements InputLike {
   private readonly opfireHunt: boolean
   /** 顺路开火的纵向距离上限（格，`opfireMaxCells`）。 */
   private readonly opfireMaxCells: number
+  /** HUNT 压走廊（A/B，缺省关）。 */
+  private readonly huntSpray: boolean
+  /** DEFEND 远距封弹道回退（A/B，缺省关）。 */
+  private readonly defendFarFallback: boolean
   /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
   private readonly huntNearStance: boolean
   /** HUNT 冷却期「已对准就站定等这一枪」（A/B 臂，缺省 false）。 */
@@ -805,6 +810,8 @@ export class GoalController implements InputLike {
     // （斜向近失的空枪变多）。倒数 100 拍面板持平（HUNT 开火拍 31.5%→32.4%）。
     this.opfireLateral = Math.max(0.1, opts.opfireLateral ?? 1.0)
     this.opfireMaxCells = Math.max(1, opts.opfireMaxCells ?? OPFIRE_MAX_CELLS)
+    this.huntSpray = opts.huntSpray === true
+    this.defendFarFallback = opts.defendFarFallback === true
     this.threatStepWindow = Math.max(0, opts.threatStepWindow ?? THREAT_STEP_WINDOW_TICKS)
     this.fireStep = opts.fireStep !== false
     // 缺省 true：只走「不倒退、不远离目标」的邻格（路线保护，配 `fireStep` 用）。
@@ -1450,6 +1457,17 @@ export class GoalController implements InputLike {
     if (this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0) {
       this.opfireFired = true
       return true
+    }
+    // HUNT 压走廊（`huntSpray`，A/B，缺省关 —— **实测否决**）：朝向车道通、枪已就绪 ⇒
+    // 带内没有敌车也扣扳机。提出时以为「人类开火拍 42.9% = 就绪即打」，A/B 否证：
+    // 开火拍只 24.9%→27.5%，子弹 +54%、空枪（未命中）174→950、击敌率 74.5%→45.9%、
+    // 胜 194→192 —— 那个 42.9% 是**按住扳机**的电平读数（见 `types.ts` 注释）。
+    if (this.huntSpray && this.world.state === 'playing' && fireReady(this.world, player)) {
+      const g = this.goals[this.goalIdx]
+      if (g && g.type === GOAL_HUNT) {
+        this.opfireFired = true
+        return true
+      }
     }
     return false
   }
@@ -4586,7 +4604,7 @@ export class GoalController implements InputLike {
     if (this.currentGoalDefend()) {
       // 告急窗口内放宽守位半径（见 `BASE_ALERT_STANCE`）：底行游走的敌车，能封/能打的位常在第 5–7 格。
       const alertNow = this.baseAlertOn && this.world.frame < this.baseAlertUntil
-      const post = player
+      let post = player
         ? defendStanceCell(
             this.world,
             player,
@@ -4594,6 +4612,12 @@ export class GoalController implements InputLike {
             alertNow ? this.baseAlertStance : this.defendStanceWalk,
           )
         : null
+      // 近半径找不到守位 ⇒ 远半径再找一次（`defendFarFallback`，A/B，缺省关）。
+      // 近处有守位时优先级不变；远回退实测（末 500 拍）胜/拆 194/8 不变、mean +56、同窗胜 −3
+      // （见 `tuning.DEFEND_FAR_WALK`），只作为「判据时机/竞速」这条线的配对臂。
+      if (!post && this.defendFarFallback && player) {
+        post = defendStanceCell(this.world, player, enemy, DEFEND_FAR_WALK)
+      }
       if (post) finalCell = post
     }
     this.stanceEnemyCol = ec

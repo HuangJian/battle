@@ -316,6 +316,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     defendTargetHold: process.env.RULE_DEF_TARGET_HOLD === '1',
     huntFocusBias: Number(process.env.RULE_HUNT_FOCUS ?? 0),
     defendStanceWalk: Number(process.env.RULE_DEF_WALK ?? 4),
+    defendFarFallback: process.env.RULE_DEF_FAR === '1',
     huntSideSwitch: process.env.RULE_SIDE_SWITCH === '1',
     baseRescue: process.env.RULE_BASE_RESCUE === '1',
     threatStepHunt: false,
@@ -330,6 +331,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     opfireHunt: process.env.RULE_OPFIRE_HUNT !== '0',
     opfireLateral: Number(process.env.RULE_OPFIRE_LATERAL ?? 1),
     opfireMaxCells: Number(process.env.RULE_OPFIRE_MAX ?? 5),
+    huntSpray: process.env.RULE_HUNT_SPRAY === '1',
     huntNearStance: true,
     huntStanceMax: task.stanceMax,
     huntSoloTune: true,
@@ -463,6 +465,10 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootHopTicks: task.shootHopTicks ?? 240,
     shootHopMargin: task.shootHopMargin ?? 0.5,
     shootHopMinShootTicks: task.shootHopMinShootTicks ?? 90,
+    // SHOOT 段「多久没开过枪 ⇒ 不再续约」（缺省 **180** = 3 秒；`RULE_SHOOT_STALE=0` 关）。
+    // 依据见 `AutoGoalOptions.shootStaleTicks`：g77 最后一辆游走时 SHOOT 钉 1694 拍只开 1 发 →
+    // 738 拍；末 500 拍唯一「输人类赢」g178 由拆转胜。调用方每拍传 `lastShotFrame`。
+    shootStaleTicks: Number(process.env.RULE_SHOOT_STALE ?? 180),
     opening: task.opening,
     openingWindow: task.openingWindow,
     defendLos: task.defendLos,
@@ -557,6 +563,9 @@ export function runGameTask(task: GameTask): GameRow {
   let prevGoals: GoalTokenLike[] = []
   /** 上次目标集里带 DEFEND / defend 的拍（供 `inferGoals` 开「防守刚结束」窗口）。 */
   let lastDefendFrame = -1
+  /** 上一次玩家**真的打出子弹**的拍（`world.fireDone` 增长时更新）：SHOOT 续约的 stale 门。 */
+  let lastShotFrame = w.frame
+  let fireDoneSeen = w.fireDone
   const trace: string[] = []
   const probes: GameProbe[] = []
   const baseHits: string[] = []
@@ -564,12 +573,17 @@ export function runGameTask(task: GameTask): GameRow {
   let holdRun = 0
   let k = 0
   for (k = 1; k <= budget; k++) {
+    if (w.fireDone > fireDoneSeen) {
+      fireDoneSeen = w.fireDone
+      lastShotFrame = w.frame
+    }
     const wantReplan = ctl.consumeReplan()
     if (k === 1 || k - lastDecision >= task.every || wantReplan) {
       const goals = inferGoals(w, {
         ...goalOptionsOf(task),
         prev: prevGoals,
         lastDefendFrame,
+        lastShotFrame,
       })
       for (let gi = 0; gi < goals.length; gi++) {
         const g = goals[gi]!

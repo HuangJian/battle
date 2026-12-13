@@ -317,6 +317,20 @@ export interface AutoGoalOptions {
    * 用它开「防守刚结束 2–3 秒」的窗口；`prev` 只活一次重规划，盖不住这么长。
    */
   lastDefendFrame?: number
+  /**
+   * SHOOT 段「多久没开过枪 ⇒ 不再续约」（拍，缺省 0 = 关；面板缺省 **180**，`RULE_SHOOT_STALE=0` 关）。
+   *
+   * 续约判据原本只有 `expectAtCell`（未来 `shootHoldHorizon` 拍里还有车会进火线），**不看自己
+   * 有没有真的在开枪** —— 敌车在远端横向游走时「预期」一直为正，规则就钉在狙击位不动。
+   * 实测（末 500 拍 x202 · g77）：最后一辆在顶行游走，规则从接管起钉在 (2,14) 1694 拍只开 **1 发**，
+   * 人类同窗 HUNT 251 拍把它打死。传了 `lastShotFrame` 且超过该阈值 ⇒ 本拍不续 SHOOT，
+   * 落到 HUNT 去追（与注释里「④ 长时间没有开火机会 ⇒ 换位」对应）。
+   * 剂量（末 500 拍）：120 = 194/8（g178 仍拆）· **150 = 195/7（g178 转胜 654 拍）** ·
+   * 180 = 195/7 · 240 = 194/8 ⇒ 取 180（3 秒整，避开 150/180 的窄窗；见 DECISIONS）。
+   */
+  shootStaleTicks?: number
+  /** 玩家上一次**真的打出子弹**的拍（`world.fireDone` 增长时更新；缺省 `-1` = 未跟踪）。 */
+  lastShotFrame?: number
   /** 「基地附近」门（格，缺省 16）：没有敌人该距离内时，允许先打玩家身边 5 格内的车（g143 口径）。 */
   nearBaseDist?: number
   /** g143「先打眼前这辆」的半径（格，缺省 5）。 */
@@ -886,14 +900,21 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             ? interceptHitsAt(world, player, tanks, spotCell) > 0
             : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
         if (keep) {
-          goals.push({
-            type: GOAL_SHOOT,
-            targetKind: 1,
-            slot: 0,
-            cell: spotCell,
-            untilFrame: world.frame + shootHorizon,
-          })
-          return goals
+          // 「长时间没有开火机会 ⇒ 换位」：只有预期不够才算结束是不够的，还要看这一段**有没有
+          // 真的开出枪**（`shootStaleTicks`，缺省 0 = 关；见 `AutoGoalOptions`）。
+          const stale = opts.shootStaleTicks ?? 0
+          const lastShot = opts.lastShotFrame ?? -1
+          const fired = stale <= 0 || lastShot < 0 || world.frame - lastShot <= stale
+          if (fired) {
+            goals.push({
+              type: GOAL_SHOOT,
+              targetKind: 1,
+              slot: 0,
+              cell: spotCell,
+              untilFrame: world.frame + shootHorizon,
+            })
+            return goals
+          }
         }
       } else if (shootIntercept && cooldownUntil <= world.frame) {
         const spot = pickInterceptSpot(world, player, tanks, shootEntryWalk, shootStandMaxBase, 16)
