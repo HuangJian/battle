@@ -87,6 +87,14 @@ interface Agg {
   hpDmg: number
   shots: number
   fticks: number
+  hits: number
+  hitDmg: number
+  bshots: number
+  mticks: number
+  nst: number
+  rst: number
+  nearSum: number
+  near: number
   dBase: number
 }
 function agg(phases: Phase[]): Agg[] {
@@ -103,6 +111,14 @@ function agg(phases: Phase[]): Agg[] {
         hpDmg: 0,
         shots: 0,
         fticks: 0,
+        hits: 0,
+        hitDmg: 0,
+        bshots: 0,
+        mticks: 0,
+        nst: 0,
+        rst: 0,
+        nearSum: 0,
+        near: 0,
         dBase: 0,
       }
       by.set(p.sig, a)
@@ -114,10 +130,20 @@ function agg(phases: Phase[]): Agg[] {
     a.hpDmg += p.hpDmg
     a.shots += p.shots
     a.fticks += p.fticks
+    a.hits += p.hits
+    a.hitDmg += p.hitDmg
+    a.bshots += p.bshots
+    a.mticks += p.mticks
+    a.nst += p.nst
+    a.rst += p.rst
+    a.nearSum += p.near * p.ticks
     a.dBase += p.dBase * p.ticks
   }
   const list = [...by.values()]
-  for (const a of list) a.dBase /= Math.max(1, a.ticks)
+  for (const a of list) {
+    a.dBase /= Math.max(1, a.ticks)
+    a.near = a.nearSum / Math.max(1, a.ticks)
+  }
   return list.sort((a, b) => b.ticks - a.ticks)
 }
 function primaryOf(sig: string): string {
@@ -140,6 +166,14 @@ function primaryAgg(phases: Phase[]): Map<string, Agg> {
           hpDmg: 0,
           shots: 0,
           fticks: 0,
+          hits: 0,
+          hitDmg: 0,
+          bshots: 0,
+          mticks: 0,
+          nst: 0,
+          rst: 0,
+          nearSum: 0,
+          near: 0,
           dBase: 0,
         },
         dSum: 0,
@@ -153,11 +187,19 @@ function primaryAgg(phases: Phase[]): Map<string, Agg> {
     e.a.hpDmg += p.hpDmg
     e.a.shots += p.shots
     e.a.fticks += p.fticks
+    e.a.hits += p.hits
+    e.a.hitDmg += p.hitDmg
+    e.a.bshots += p.bshots
+    e.a.mticks += p.mticks
+    e.a.nst += p.nst
+    e.a.rst += p.rst
+    e.a.nearSum += p.near * p.ticks
     e.dSum += p.dBase * p.ticks
   }
   const outMap = new Map<string, Agg>()
   for (const [k, e] of by) {
     e.a.dBase = e.dSum / Math.max(1, e.a.ticks)
+    e.a.near = e.a.nearSum / Math.max(1, e.a.ticks)
     outMap.set(k, e.a)
   }
   return outMap
@@ -282,15 +324,17 @@ L.push('')
 L.push('## 主目标：拍占比与效率（阶段合并）')
 L.push('')
 L.push(
-  '| 主目标 | 人类段数 | 规则段数 | 人类拍占比 | 规则拍占比 | 人类击杀/百拍 | 规则击杀/百拍 | 人类基地掉血/百拍 | 规则基地掉血/百拍 | 人类玩家掉血/百拍 | 规则玩家掉血/百拍 | 人类开火拍% | 规则开火拍% |',
+  '| 主目标 | 人类段数 | 规则段数 | 人类拍占比 | 规则拍占比 | 人类击杀/百拍 | 规则击杀/百拍 | 人类基地掉血/百拍 | 规则基地掉血/百拍 | 人类玩家掉血/百拍 | 规则玩家掉血/百拍 | 人类开火拍% | 规则开火拍% | 人类移动拍% | 规则移动拍% | 人类射击/百拍 | 规则射击/百拍 | 人类命中率% | 规则命中率% | 人类有效命中% | 规则有效命中% |',
 )
-L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
+L.push(
+  '|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
+)
 const primKeys = [...new Set([...hPrim.keys(), ...rPrim.keys()])]
 for (const key of primKeys) {
   const h = hPrim.get(key)
   const r = rPrim.get(key)
   L.push(
-    `| ${key} | ${h?.segs ?? 0} | ${r?.segs ?? 0} | ${pct(h?.ticks ?? 0, hTotal)} | ${pct(r?.ticks ?? 0, rTotal)} | ${h && h.ticks ? f2((100 * h.kills) / h.ticks) : '—'} | ${r && r.ticks ? f2((100 * r.kills) / r.ticks) : '—'} | ${h && h.ticks ? f2((100 * h.baseDmg) / h.ticks) : '—'} | ${r && r.ticks ? f2((100 * r.baseDmg) / r.ticks) : '—'} | ${h && h.ticks ? f2((100 * h.hpDmg) / h.ticks) : '—'} | ${r && r.ticks ? f2((100 * r.hpDmg) / r.ticks) : '—'} | ${h ? pct(h.fticks, h.ticks) : '—'} | ${r ? pct(r.fticks, r.ticks) : '—'} |`,
+    `| ${key} | ${h?.segs ?? 0} | ${r?.segs ?? 0} | ${pct(h?.ticks ?? 0, hTotal)} | ${pct(r?.ticks ?? 0, rTotal)} | ${h && h.ticks ? f2((100 * h.kills) / h.ticks) : '—'} | ${r && r.ticks ? f2((100 * r.kills) / r.ticks) : '—'} | ${h && h.ticks ? f2((100 * h.baseDmg) / h.ticks) : '—'} | ${r && r.ticks ? f2((100 * r.baseDmg) / r.ticks) : '—'} | ${h && h.ticks ? f2((100 * h.hpDmg) / h.ticks) : '—'} | ${r && r.ticks ? f2((100 * r.hpDmg) / r.ticks) : '—'} | ${h ? pct(h.fticks, h.ticks) : '—'} | ${r ? pct(r.fticks, r.ticks) : '—'} | ${h ? pct(h.mticks, h.ticks) : '—'} | ${r ? pct(r.mticks, r.ticks) : '—'} | ${h && h.ticks ? f1((100 * h.shots) / h.ticks) : '—'} | ${r && r.ticks ? f1((100 * r.shots) / r.ticks) : '—'} | ${h && h.shots ? f1((100 * h.hits) / h.shots) : '—'} | ${r && r.shots ? f1((100 * r.hits) / r.shots) : '—'} | ${h && h.shots - h.bshots > 0 ? f1((100 * h.hits) / (h.shots - h.bshots)) : '—'} | ${r && r.shots - r.bshots > 0 ? f1((100 * r.hits) / (r.shots - r.bshots)) : '—'} |`,
   )
 }
 L.push('')
@@ -299,12 +343,12 @@ function sigTable(title: string, a: Agg[], total: number): void {
   L.push(`### ${title}`)
   L.push('')
   L.push(
-    '| 目标集 | 段数 | 总拍 | 均拍/段 | 击杀/段 | 基地掉血/段 | 玩家掉血/段 | 开火拍% | 均 dBase |',
+    '| 目标集 | 段数 | 总拍 | 均拍/段 | 击杀/段 | 基地掉血/段 | 玩家掉血/段 | 开火拍% | 射击/百拍 | 命中/百拍 | 伤害/百拍 | 砖弹/百拍 | 移动拍% | 无解拍% | 就绪拍% | 均最近敌 | 均 dBase |',
   )
-  L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+  L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
   for (const x of a.slice(0, 10)) {
     L.push(
-      `| ${x.sig} | ${x.segs} | ${x.ticks}（${pct(x.ticks, total)}） | ${f1(x.ticks / Math.max(1, x.segs))} | ${f2(x.kills / Math.max(1, x.segs))} | ${f2(x.baseDmg / Math.max(1, x.segs))} | ${f2(x.hpDmg / Math.max(1, x.segs))} | ${pct(x.fticks, x.ticks)} | ${f1(x.dBase)} |`,
+      `| ${x.sig} | ${x.segs} | ${x.ticks}（${pct(x.ticks, total)}） | ${f1(x.ticks / Math.max(1, x.segs))} | ${f2(x.kills / Math.max(1, x.segs))} | ${f2(x.baseDmg / Math.max(1, x.segs))} | ${f2(x.hpDmg / Math.max(1, x.segs))} | ${pct(x.fticks, x.ticks)} | ${f1((100 * x.shots) / Math.max(1, x.ticks))} | ${f1((100 * x.hits) / Math.max(1, x.ticks))} | ${f1((100 * x.hitDmg) / Math.max(1, x.ticks))} | ${f1((100 * x.bshots) / Math.max(1, x.ticks))} | ${pct(x.mticks, x.ticks)} | ${pct(x.nst, x.ticks)} | ${pct(x.rst, x.ticks)} | ${f1(x.near)} | ${f1(x.dBase)} |`,
     )
   }
   L.push('')

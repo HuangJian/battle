@@ -194,6 +194,15 @@ export class GoalController implements InputLike {
   readonly relaxMatch: boolean
   /** HUNT 站位避暴露（A/B，缺省关）：见 `types.GoalControllerOptions.huntSafeStance`。 */
   private readonly huntSafeStance: boolean
+  /** 补刀优先权重（A/B，0 = 关）：见 `types.GoalControllerOptions.huntFinishW`。 */
+  private readonly huntFinishW: number
+  /** DEFEND 段专用站位粘滞 / 时间锁（A/B，缺省关）：见 `types.GoalControllerOptions`。 */
+  private readonly defendStanceStick: boolean
+  private readonly defendStanceLock: boolean
+  /** 同目标射击偏置（A/B，0 = 关）。 */
+  private readonly huntFocusBias: number
+  /** DEFEND 守位半径（格，缺省 4）。 */
+  private readonly defendStanceWalk: number
   /** HUNT 平行伴行（A/B，缺省关）：见 `types.GoalControllerOptions.huntEscort`。 */
   private readonly huntEscort: boolean
   /** 挡路敌车有射击解时不盲目顶射（A/B，缺省关）：见 `types.GoalControllerOptions.blockAim`。 */
@@ -202,6 +211,8 @@ export class GoalController implements InputLike {
   private readonly faceWaitBreak: boolean
   /** HUNT 顺路开火（缺省开，2026-12-13）：见 `types.GoalControllerOptions.opfireHunt`。 */
   private readonly opfireHunt: boolean
+  /** 顺路开火的纵向距离上限（格，`opfireMaxCells`）。 */
+  private readonly opfireMaxCells: number
   /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
   private readonly huntNearStance: boolean
   /** HUNT 冷却期「已对准就站定等这一枪」（A/B 臂，缺省 false）。 */
@@ -600,6 +611,11 @@ export class GoalController implements InputLike {
     // `--no-relax-match` 为配对旧臂。
     this.relaxMatch = opts.huntRelaxMatch !== false
     this.huntSafeStance = opts.huntSafeStance === true
+    this.huntFinishW = Math.max(0, opts.huntFinishW ?? 0)
+    this.defendStanceStick = opts.defendStanceStick === true
+    this.defendStanceLock = opts.defendStanceLock === true
+    this.huntFocusBias = Math.max(0, opts.huntFocusBias ?? 0)
+    this.defendStanceWalk = Math.max(1, opts.defendStanceWalk ?? 4)
     this.huntEscort = opts.huntEscort === true
     this.blockAim = opts.blockAim === true
     this.faceWaitBreak = opts.faceWaitBreak === true
@@ -779,6 +795,7 @@ export class GoalController implements InputLike {
     // 整局 185 局：0.75→1.0 **126→129 胜、拆 40→39**；再放宽 1.25/1.5 掉到 125/122
     // （斜向近失的空枪变多）。倒数 100 拍面板持平（HUNT 开火拍 31.5%→32.4%）。
     this.opfireLateral = Math.max(0.1, opts.opfireLateral ?? 1.0)
+    this.opfireMaxCells = Math.max(1, opts.opfireMaxCells ?? OPFIRE_MAX_CELLS)
     this.threatStepWindow = Math.max(0, opts.threatStepWindow ?? THREAT_STEP_WINDOW_TICKS)
     this.fireStep = opts.fireStep !== false
     // 缺省 true：只走「不倒退、不远离目标」的邻格（路线保护，配 `fireStep` 用）。
@@ -1393,7 +1410,7 @@ export class GoalController implements InputLike {
         : dir === 'right'
           ? ecx - pcx
           : pcx - ecx
-      if (fwd <= 0 || fwd > OPFIRE_MAX_CELLS * CELL) continue
+      if (fwd <= 0 || fwd > this.opfireMaxCells * CELL) continue
       // 正的横/纵衰减分：远距离靠分数自然淘汰，`min` 是唯一门槛（无硬距离上限）。
       if (blindShotScore(this.world, player, e, dir) >= min) {
         this.opfireFired = true
@@ -3358,8 +3375,10 @@ export class GoalController implements InputLike {
               const lane = laneAhead(this.world, enemy)
               return lane === 'base' || lane === 'ring' ? 2 : 0
             })()
-          : 1
-        const rank = prob * worth
+          : this.huntFinishW > 1 && enemy.hp <= player.damage
+            ? this.huntFinishW
+            : 1
+        const rank = prob * worth * (enemy.id === this.trackedId ? 1 + this.huntFocusBias : 1)
         // 主键：估算命中概率 × 目标价值；次键：命中面；三键：更早命中。
         if (
           rank > bestRank ||
@@ -4286,7 +4305,12 @@ export class GoalController implements InputLike {
     }
     // 站位粘滞（`huntStanceStick`）：上一拍站位现在仍能打中同一目标 ⇒ 继续用，不因敌人挪一格重选。
     // 每拍验证「还能打」；不能打立即落到下面的正常重选。
-    if (this.huntStanceStick && this.stanceCell && this.stanceLockEnemy === enemy.id) {
+    // `defendStanceStick`（A/B）：只对 DEFEND 段开（HUNT 段实测大盘负）。
+    if (
+      (this.huntStanceStick || (this.defendStanceStick && this.currentGoalDefend())) &&
+      this.stanceCell &&
+      this.stanceLockEnemy === enemy.id
+    ) {
       const st = this.stanceCell
       const dEnemy = Math.abs(st.col - ec) + Math.abs(st.row - er)
       if (dEnemy <= 12) {
@@ -4306,7 +4330,7 @@ export class GoalController implements InputLike {
     // 站位时间锁（`huntStanceLock`）：选定后 `HUNT_STANCE_LOCK_TICKS` 拍内不重选，除非目标换了
     // 或连续 `HUNT_STANCE_LOCK_UNLOCK_NOSOL` 拍无射击解（站位真的废了）。
     if (
-      this.huntStanceLock &&
+      (this.huntStanceLock || (this.defendStanceLock && this.currentGoalDefend())) &&
       this.stanceCell &&
       this.stanceLockEnemy === enemy.id &&
       this.world.frame < this.stanceLockUntil
@@ -4478,7 +4502,12 @@ export class GoalController implements InputLike {
       // 告急窗口内放宽守位半径（见 `BASE_ALERT_STANCE`）：底行游走的敌车，能封/能打的位常在第 5–7 格。
       const alertNow = this.baseAlertOn && this.world.frame < this.baseAlertUntil
       const post = player
-        ? defendStanceCell(this.world, player, enemy, alertNow ? this.baseAlertStance : 4)
+        ? defendStanceCell(
+            this.world,
+            player,
+            enemy,
+            alertNow ? this.baseAlertStance : this.defendStanceWalk,
+          )
         : null
       if (post) finalCell = post
     }

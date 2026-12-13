@@ -19146,3 +19146,56 @@ DEFEND/HUNT 插到队首，并限制追击距离）」。
 倒数 100 拍 202 局也是 **SHOOT 26 段 / 45.8 拍 / 0.46 击杀 / 93.6% 开火拍 —— 逐项不变**。
 ⇒ 压力门只拦新段修好之后，SHOOT 退段由 DEFEND/基地威胁这类**硬条件**驱动，hold 旋钮不绑定；
 「多坚持一个冷却」在当前代码里没有落点。第 3 项不改，等 DEFEND 段本身的对齐（另开任务）。
+
+## §2026-12-13-rule-ai-exec-defense-probe — 防守产出 / 击杀转化：30 臂执行器旋钮全否证；缺口在目标构成
+
+**用户（逐字）**：「按建议动执行器，优化防守产出和击杀转化」。
+
+**量测补全**（`last100-cmp`，两臂同口径）：每段新增 `射击/百拍`（`bullet_fired` 事件）、
+`命中率%`（`enemy_hit`/射击）、`砖弹/百拍`（`terrain_destroyed by player` 按 `bulletId` 去重）、
+移动拍%、无解拍%（`blockedNoSolution`）、就绪拍%（`readyTicks`）、均最近敌距（无活敌拍不计）。
+
+**配对读数（x202 前 100 拍，DEFEND+HUNT 段）**：
+
+| 指标 | 人类 | 规则 |
+|---|---:|---:|
+| 射击 / 百拍 | 1.7 | 1.6 |
+| 命中率 | 88% | 75% |
+| 伤害 / 百拍 | 153.2 | 127.5 |
+| 每命中伤害 | 102 | 106 |
+| 击杀 / 段（≈65 拍） | 0.74 | 0.44 |
+| 伤害 / 杀 | **135** | **181** |
+| 移动拍% | 82.6% | 92.8% |
+| 无解拍% | — | 9.8% |
+
+⇒ 开火量与单发伤害**都已对齐**；缺口是 ① 命中率低 13pp（提前量枪多）、② 伤害/杀高 46
+（血打散在厚血车/多辆车上）。砖弹两臂都 <0.2 发/百拍 ⇒ 不是打砖稀释命中率。
+
+**A/B（x185，全部同面板；胜 / 拆）**：
+
+| 机制 | 取值 | 胜 / 拆 |
+|---|---|---:|
+| 基线（当前缺省） | — | **129 / 39** |
+| `huntHoldAim` | on | 100 / 66 |
+| `huntFireWorth` | on | 121 / 46 |
+| `huntFaceEta` / `huntTurnGate` | on | 122 / 47 · 127 / 41 |
+| `huntBaseAheadLock` / `huntLoose` | on | 120 / 50 · 114 / 48 |
+| `baseThreatLock` / `huntAnyTarget=false` | on / off | 120 / 48 · 93 / 64 |
+| `huntFinishW`（1.3 / 1.5 / 2.0） | 3 档 | 123 / 45（逐项相同） |
+| `huntFocusBias`（0.1 / 0.2 / 0.35） | 3 档 | 121 / 119 / 119 |
+| `opfireMaxCells`（8 / 12 / 20） | 3 档 | 123 / 114 / 112 |
+| `leadMinProb`（0.9 / 0.95） | 2 档 | 121 / 104 |
+| `defendStanceStick` / `defendStanceLock` | on | 127 / 42 · 111 / 57 |
+| `defendStanceWalk`（3 / 5 / 6） | 3 档 | 118 / 122 / 117 |
+| `baseSeal` / `baseSealStance` | on | 119 / 55 · 126 / 41 |
+| `breachFire` | on | 120 / 47 |
+| `huntSideSwitch` / `baseRescue` | on | 128 / 39 · 127 / 41 |
+| `shootDuel` | on | **130 / 39**（1 进 0 出，倒数 100 拍逐项不变） |
+
+**结论**：防守段瓶颈不是开火量/走位/站位半径/压枪距离/补刀权重 —— 30 臂全部 ≤ 基线。
+`shootDuel` +1 局（噪声级）**不设缺省**，留作 `--shoot-duel`。
+要再动只能动**目标构成**（同一段里我们打到厚血车、人类打到弱车），属于目标层/语料问题，
+执行器侧不再加旋钮。新增 A/B 选项全部缺省关：`huntFinishW` / `huntFocusBias` /
+`defendStanceStick` / `defendStanceLock` / `defendStanceWalk` / `opfireMaxCells`
+（面板 `RULE_HUNT_FINISH_W` / `RULE_HUNT_FOCUS` / `RULE_DEF_STICK` / `RULE_DEF_LOCK` /
+`RULE_DEF_WALK` / `RULE_OPFIRE_MAX` 复现）。

@@ -494,6 +494,63 @@ DEFEND/HUNT 插到队首，并限制追击距离）」。
 `--shoot-quiet-base 10` 在整局与倒数 100 拍都**逐项不变** ⇒ 压力门修好之后，SHOOT 退段由
 DEFEND/基地威胁（硬条件）驱动，不是 hold 旋钮；第 3 项以「无绑定旋钮」结案，不改。
 
+#### 2026-12-13 防守产出 / 击杀转化：执行器旋钮全表否证（缺口在目标构成，不在开火量）
+
+**用户口径**：「按建议动执行器，优化防守产出和击杀转化」。
+
+**量测补全**（`last100-cmp` 新列，两臂同口径）：每段记 `射击/百拍`（`bullet_fired` 事件）、
+`命中率%`（`enemy_hit` / 射击）、`有效命中%`（剔除打砖弹）、`砖弹/百拍`（`terrain_destroyed by player`
+按 `bulletId` 去重）、移动拍%、无解拍%（`blockedNoSolution`）、就绪拍%（`readyTicks`）、
+均最近敌距（无活敌拍不计入）。
+
+**配对读数（x202 前 100 拍，DEFEND+HUNT 段）**：
+
+| 指标 | 人类 | 规则 |
+|---|---:|---:|
+| 射击 / 百拍 | 1.7 | 1.6 |
+| 命中率 | 88% | 75% |
+| 伤害 / 百拍 | 153.2 | 127.5 |
+| 每命中伤害 | 102 | 106 |
+| 击杀 / 段（≈65 拍） | 0.74 | 0.44 |
+| 伤害 / 杀 | **135** | **181** |
+| 移动拍% | 82.6% | 92.8% |
+| 无解拍% | — | 9.8% |
+
+⇒ **开火量与单发伤害都已对齐**（1.6 vs 1.7 发/百拍、每命中 ~100 伤害）；缺口是
+① 命中率低 13pp（我们的提前量枪多）、② **伤害/杀高 46**（把血打散在厚血车/多辆车上）。
+砖弹两臂都 <0.2 发/百拍 ⇒ 不是「打砖稀释命中率」。HUNT 段同型：射击 1.6 vs 1.9、命中率 85% vs 95%。
+
+**A/B（x185，全部同面板；只列胜 / 拆）**：
+
+| 机制 | 取值 | 胜 / 拆 |
+|---|---|---:|
+| 基线（当前缺省） | — | **129 / 39** |
+| `huntHoldAim`（冷却期站定等枪） | on | 100 / 66 |
+| `huntFireWorth`（残血 + 基地车道加权） | on | 121 / 46 |
+| `huntFaceEta` | on | 122 / 47 |
+| `huntTurnGate` | on | 127 / 41 |
+| `huntBaseAheadLock` | on | 120 / 50 |
+| `huntLoose`（差半格压枪） | on | 114 / 48 |
+| `baseThreatLock`（锁基地威胁直到死） | on | 120 / 48 |
+| `huntAnyTarget=false`（只打 tracked） | off | 93 / 64 |
+| `huntFinishW`（补刀权重 1.3/1.5/2.0） | 3 档 | 123 / 45（三档逐项相同） |
+| `huntFocusBias`（同目标软偏置 0.1/0.2/0.35） | 3 档 | 121 / 119 / 119 |
+| `opfireMaxCells`（压远走廊 8/12/20） | 3 档 | 123 / 114 / 112 |
+| `leadMinProb`（少打低概率提前量 0.9/0.95） | 2 档 | 121 / 104 |
+| `defendStanceStick` / `defendStanceLock` | on | 127 / 42 · 111 / 57 |
+| `defendStanceWalk`（守位半径 3/5/6） | 3 档 | 118 / 122 / 117 |
+| `baseSeal` / `baseSealStance` | on | 119 / 55 · 126 / 41 |
+| `breachFire`（顺路崩砖） | on | 120 / 47 |
+| `huntSideSwitch` / `baseRescue` | on | 128 / 39 · 127 / 41 |
+| `shootDuel`（对枪豁免单炮口） | on | **130 / 39**（1 进 0 出，倒数 100 拍逐项不变；噪声级，不设缺省） |
+
+**结论（写给下一次）**：防守段的瓶颈不是「开火少」「走位多」「站位半径」「压枪距离」「补刀权重」——
+上述 30 臂全部 ≤ 基线。要动只能动**目标构成**（为什么同一段里我们打到厚血车而人类打到弱车），
+那是目标层/语料问题，不是执行器旋钮。`shootDuel` 留作 A/B（+1 局不设缺省）。
+新旋钮全部缺省关：`huntFinishW` / `huntFocusBias` / `defendStanceStick` / `defendStanceLock` /
+`defendStanceWalk` / `opfireMaxCells`，面板用 `RULE_HUNT_FINISH_W` / `RULE_HUNT_FOCUS` /
+`RULE_DEF_STICK` / `RULE_DEF_LOCK` / `RULE_DEF_WALK` / `RULE_OPFIRE_MAX` 复现。
+
 
 ## 基准：人类目标 vs 自我规划（2026-12-12 校准）
 

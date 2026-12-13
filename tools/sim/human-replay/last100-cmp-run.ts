@@ -71,6 +71,19 @@ export interface Phase {
   shots: number
   /** 本段真正按住开火的拍数（人类 = 输入 fire；规则 = `stats.firingTicks`）。 */
   fticks: number
+  /** 本段「想动」的拍数（人类 = 有移动输入；规则 = `player.moving`）。 */
+  mticks: number
+  /** 本段敌车被命中的次数 / 伤害（`enemy_hit` 事件，两臂同口径）。 */
+  hits: number
+  hitDmg: number
+  /** 本段打砖的**子弹数**（`terrain_destroyed` by player，按 bulletId 去重）。 */
+  bshots: number
+  /** 本段「有敌但算不出射击解」的拍数（规则 = `blockedNoSolution` 增量；人类无此口径 = 0）。 */
+  nst: number
+  /** 本段枪口就绪的拍数（规则 = `readyTicks` 增量；人类无此口径 = 0）。 */
+  rst: number
+  /** 本段离最近活敌的曼哈顿格距（均值）。 */
+  near: number
   dBase: number
 }
 
@@ -272,6 +285,8 @@ class PhaseRec {
   list: Phase[] = []
   private cur: Phase | null = null
   private dSum = 0
+  private nearSum = 0
+  private nearN = 0
   add(
     sig: string,
     d: {
@@ -280,13 +295,38 @@ class PhaseRec {
       hpDmg: number
       shots: number
       fticks: number
+      mticks: number
+      hits: number
+      hitDmg: number
+      bshots: number
+      nst: number
+      rst: number
+      near: number
       dBase: number
     },
   ): void {
     if (!this.cur || this.cur.sig !== sig) {
-      this.cur = { sig, ticks: 0, kills: 0, baseDmg: 0, hpDmg: 0, shots: 0, fticks: 0, dBase: 0 }
+      this.cur = {
+        sig,
+        ticks: 0,
+        kills: 0,
+        baseDmg: 0,
+        hpDmg: 0,
+        shots: 0,
+        fticks: 0,
+        mticks: 0,
+        hits: 0,
+        hitDmg: 0,
+        bshots: 0,
+        nst: 0,
+        rst: 0,
+        near: 0,
+        dBase: 0,
+      }
       this.list.push(this.cur)
       this.dSum = 0
+      this.nearSum = 0
+      this.nearN = 0
     }
     this.cur.ticks += 1
     this.cur.kills += d.kills
@@ -294,8 +334,20 @@ class PhaseRec {
     this.cur.hpDmg += d.hpDmg
     this.cur.shots += d.shots
     this.cur.fticks += d.fticks
+    this.cur.mticks += d.mticks
+    this.cur.hits += d.hits
+    this.cur.hitDmg += d.hitDmg
+    this.cur.bshots += d.bshots
+    this.cur.nst += d.nst
+    this.cur.rst += d.rst
     this.dSum += d.dBase
+    // 无活敌的拍（near=999）不进均值：否则「等刷新」的段会把平均距离拉到几十格。
+    if (d.near < 999) {
+      this.nearSum += d.near
+      this.nearN += 1
+    }
     this.cur.dBase = this.dSum / this.cur.ticks
+    this.cur.near = this.nearN > 0 ? this.nearSum / this.nearN : 999
   }
 }
 
@@ -315,6 +367,22 @@ function aliveEnemies(world: World): number {
     if (t.alive && t.allegiance === 'enemy' && (t.spawnTimer ?? 0) <= 0) n += 1
   }
   return n
+}
+
+/** 玩家到最近活敌的曼哈顿格距（无活敌 = 999）。 */
+function nearestEnemyDist(world: World): number {
+  const p = world.player
+  if (!p) return 999
+  const pc = { col: Math.floor((p.x + p.w / 2) / 16), row: Math.floor((p.y + p.h / 2) / 16) }
+  let best = 999
+  for (const t of world.allTanks) {
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    const c = Math.floor((t.x + t.w / 2) / 16)
+    const r = Math.floor((t.y + t.h / 2) / 16)
+    const d = Math.abs(c - pc.col) + Math.abs(r - pc.row)
+    if (d < best) best = d
+  }
+  return best
 }
 
 export function runLast100(task: Last100Task): Last100Row | null {
@@ -355,6 +423,20 @@ export function runLast100(task: Last100Task): Last100Row | null {
     const hMove = hi.getMoveDirection()
     const hFire = hi.isFiring()
     hsim.tick()
+    let hShotsTick = 0
+    let hHitsTick = 0
+    let hDmgTick = 0
+    const hBrickIds = new Set<number>()
+    for (const ev of hw.consumeEvents()) {
+      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) hShotsTick += 1
+      if (ev.type === 'enemy_hit') {
+        hHitsTick += 1
+        hDmgTick += ev.damage
+      }
+      if (ev.type === 'terrain_destroyed' && ev.by === 'player' && ev.bulletId !== undefined) {
+        hBrickIds.add(ev.bulletId)
+      }
+    }
     hi.advance()
     if (hTicks === start) {
       aliveAtStart = aliveEnemies(hw)
@@ -382,8 +464,15 @@ export function runLast100(task: Last100Task): Last100Row | null {
         kills: killed - hPrevKilled,
         baseDmg: hPrevBase - hw.baseHp,
         hpDmg: hPrevHp - (p?.hp ?? 0),
-        shots: 0,
+        shots: hShotsTick,
         fticks: hFire ? 1 : 0,
+        mticks: hMove ? 1 : 0,
+        hits: hHitsTick,
+        hitDmg: hDmgTick,
+        bshots: hBrickIds.size,
+        nst: 0,
+        rst: 0,
+        near: nearestEnemyDist(hw),
         dBase: d,
       })
       hPrevKilled = killed
@@ -399,7 +488,6 @@ export function runLast100(task: Last100Task): Last100Row | null {
         `H k=${hTicks - start} p=${hw.player ? cellText(hw.player) : '-'} dir=${hw.player?.dir ?? '?'} mv=${hMove ?? '-'} fire=${hFire ? 1 : 0} hp=${hw.player?.hp ?? 0} base=${hw.baseHp} kill=${hw.enemiesTotal - hw.enemiesRemaining} goal=${labels.sigs[hTicks] ?? 'HOLD'} tgt=${labels.targetIds[hTicks] ?? -1} E=[${enemies}] q=${hw.enemiesRemaining}`,
       )
     }
-    hw.consumeEvents()
     if (hw.state !== 'playing') break
   }
   if (!snap) return null
@@ -463,7 +551,6 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let rPrevKilled = rKilled
   let rPrevBase = w.baseHp
   let rPrevHp = w.player?.hp ?? 0
-  let rPrevShots = ctl.stats.shots
   let rPrevFireTicks = ctl.stats.firingTicks
   let rEndedAtHumanEnd = false
   const rPhases = new PhaseRec()
@@ -519,7 +606,19 @@ export function runLast100(task: Last100Task): Last100Row | null {
     }
     sim.tick()
     ctl.endFrame()
+    let rShotsTick = 0
+    let rHitsTick = 0
+    let rDmgTick = 0
+    const rBrickIds = new Set<number>()
     for (const ev of w.consumeEvents()) {
+      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) rShotsTick += 1
+      if (ev.type === 'enemy_hit') {
+        rHitsTick += 1
+        rDmgTick += ev.damage
+      }
+      if (ev.type === 'terrain_destroyed' && ev.by === 'player' && ev.bulletId !== undefined) {
+        rBrickIds.add(ev.bulletId)
+      }
       if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') rDeaths += 1
     }
     if (ctl.activeGoal?.type === GOAL_SHOOT) rShootTicks += 1
@@ -539,8 +638,15 @@ export function runLast100(task: Last100Task): Last100Row | null {
       kills: killed - rPrevKilled,
       baseDmg: rPrevBase - w.baseHp,
       hpDmg: rPrevHp - (p?.hp ?? 0),
-      shots: ctl.stats.shots - rPrevShots,
+      shots: rShotsTick,
       fticks: ctl.stats.firingTicks - rPrevFireTicks,
+      mticks: p?.moving ? 1 : 0,
+      hits: rHitsTick,
+      hitDmg: rDmgTick,
+      bshots: rBrickIds.size,
+      nst: ctl.stats.blockedNoSolution - sPrev.blockedNoSolution > 0 ? 1 : 0,
+      rst: ctl.stats.readyTicks - sPrev.readyTicks > 0 ? 1 : 0,
+      near: nearestEnemyDist(w),
       dBase: d,
     }
     rPhases.add(ruleSig, delta)
@@ -554,7 +660,6 @@ export function runLast100(task: Last100Task): Last100Row | null {
     rPrevKilled = killed
     rPrevBase = w.baseHp
     rPrevHp = p?.hp ?? 0
-    rPrevShots = ctl.stats.shots
     rPrevFireTicks = ctl.stats.firingTicks
     if (task.trace === true && k <= hEndTicks + 120) {
       const enemies = w.allTanks

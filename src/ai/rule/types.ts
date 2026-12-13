@@ -281,6 +281,12 @@ export interface GoalControllerOptions {
    * 只作用于「行进的当前朝向」那一枪，不碰交火站定与选位开火。
    */
   opfireLateral?: number
+  /**
+   * 顺路开火的纵向距离上限（格，缺省 `OPFIRE_MAX_CELLS`=5）。
+   * 人类在走廊里**持续压枪**（SHOOT 段 40% 的枪车道里此刻没车；HUNT 开火拍 45.5%），
+   * 不是「算得出拦截解才打」。A/B 用 `RULE_OPFIRE_MAX` 放宽，验证「压走廊」是否值。
+   */
+  opfireMaxCells?: number
   /** 「落点与敌弹时间对齐」的判定窗口（拍，缺省 `THREAT_STEP_WINDOW_TICKS`，A/B 用）。 */
   threatStepWindow?: number
   /** 选位开火（缺省 true，`false` = 配对旧臂）：当前朝向打不到、邻格能打到时先走那一格。 */
@@ -761,6 +767,31 @@ export interface GoalControllerOptions {
    * 转向振荡多（ humans 站定/短移，我们围着敌人绕）。
    */
   huntSafeStance?: boolean
+  /**
+   * 补刀优先的**权重**（A/B，缺省 0 = 关）：HUNT/DEFEND 选枪时，`hp ≤ player.damage`
+   * （一发就死）的车命中概率乘这个值。依据（x202 倒数 100 拍）：DEFEND+HUNT 段人类
+   * 82.6% 移动、45.7% 开火、0.74 杀/段，规则 92.8% / 36.6% / 0.44；同段伤害/杀
+   * 人类 135、规则 181 —— 缺口是「把血打散在厚血车上」，不是「打得少」。
+   * 2.0 实测整局 −6 胜（压过基地威胁），需要更软的权重。
+   */
+  huntFinishW?: number
+  /**
+   * DEFEND 段专用的站位粘滞 / 时间锁（A/B，缺省 false）：
+   * `defendStanceStick` = 上一拍站位仍能打中同一威胁就继续用；`defendStanceLock` = 24 拍内
+   * 不重选（除非换目标或无解 8 拍）。全局版（`huntStanceStick` / `huntStanceLock`）实测负收益，
+   * 但 DEFEND 段移动 92.8% vs 人类 82.6% 且击杀转化只有一半 ⇒ 只在该段试。
+   */
+  defendStanceStick?: boolean
+  defendStanceLock?: boolean
+  /**
+   * 同目标射击偏置（A/B，缺省 0 = 关）：`tryDirectFire` 选枪时，**当前 tracked 敌车**的
+   * 命中概率乘以 `1 + bias`（其它车不变）。依据（x202 倒数 100 拍 DEFEND+HUNT）：双方射击
+   * 1.6 vs 1.7 发/百拍、命中率 75% vs 88%，但伤害/杀 规则 181 vs 人类 135 —— 我们把血
+   * 打散在多辆厚血车上。硬锁（`baseThreatLock` / `huntBaseAheadLock`）实测负，这里只做软偏置。
+   */
+  huntFocusBias?: number
+  /** DEFEND 段守位半径（格，缺省 4；告急窗口用 `baseAlertStance`）。A/B 用 `RULE_DEF_WALK`。 */
+  defendStanceWalk?: number
   /**
    * HUNT「横扫脱离弹道」（A/B 臂，缺省 false）：有敌方子弹沿轴线飞来、还有 ≥8 拍到达、
    * 自己中心离弹道 < 26px（2×2 坦克要这么宽才真正出弹道）时，横移一步离开弹道。
