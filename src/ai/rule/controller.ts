@@ -194,11 +194,17 @@ export class GoalController implements InputLike {
   readonly relaxMatch: boolean
   /** HUNT 站位避暴露（A/B，缺省关）：见 `types.GoalControllerOptions.huntSafeStance`。 */
   private readonly huntSafeStance: boolean
-  /** 补刀优先权重（A/B，0 = 关）：见 `types.GoalControllerOptions.huntFinishW`。 */
+  /** HUNT 补刀优先权重（A/B，0 = 关）。 */
   private readonly huntFinishW: number
+  /** 严格模型无解时的引擎 AABB 兜底枪（A/B，缺省关）。 */
+  private readonly fireBox: boolean
+  /** 提前量预测位置的可站立校验（缺省开，A/B 用 `leadReachCheck`）。 */
+  private readonly leadReachCheck: boolean
   /** DEFEND 段专用站位粘滞 / 时间锁（A/B，缺省关）：见 `types.GoalControllerOptions`。 */
   private readonly defendStanceStick: boolean
   private readonly defendStanceLock: boolean
+  /** DEFEND 段执行目标锁定（A/B，缺省关）。 */
+  private readonly defendTargetHold: boolean
   /** 同目标射击偏置（A/B，0 = 关）。 */
   private readonly huntFocusBias: number
   /** DEFEND 守位半径（格，缺省 4）。 */
@@ -612,8 +618,11 @@ export class GoalController implements InputLike {
     this.relaxMatch = opts.huntRelaxMatch !== false
     this.huntSafeStance = opts.huntSafeStance === true
     this.huntFinishW = Math.max(0, opts.huntFinishW ?? 0)
+    this.fireBox = opts.fireBox === true
+    this.leadReachCheck = opts.leadReachCheck !== false
     this.defendStanceStick = opts.defendStanceStick === true
     this.defendStanceLock = opts.defendStanceLock === true
+    this.defendTargetHold = opts.defendTargetHold === true
     this.huntFocusBias = Math.max(0, opts.huntFocusBias ?? 0)
     this.defendStanceWalk = Math.max(1, opts.defendStanceWalk ?? 4)
     this.huntEscort = opts.huntEscort === true
@@ -813,6 +822,12 @@ export class GoalController implements InputLike {
   // ------------------------------------------------------------------ 注入
 
   setGoals(goals: GoalTokenLike[], remainingTicks = 0): void {
+    // DEFEND 段目标锁定（`defendTargetHold`，A/B）：当前正在执行的 defend HUNT 目标若仍在
+    // 新集合里且仍存活，就**保持执行它**，不跟着威胁分排序在每个注入周期换人。
+    // 依据（x185 g35）：底行两辆（150/250HP）同时压家，目标集 [HUNT#978, HUNT#1261] 每 12–60 拍
+    // 翻转一次，玩家在 (12,22) 左右来回摆位、120 拍内两边各打不掉，基地 120→0。
+    const prevActive = this.goals[this.goalIdx]
+    const prevTracked = this.trackedId
     this.goals =
       goals.length > 1
         ? goals
@@ -821,7 +836,19 @@ export class GoalController implements InputLike {
               (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || rankOf(a.type) - rankOf(b.type),
             )
         : goals.slice()
-    this.goalIdx = 0
+    let holdIdx = -1
+    if (
+      this.defendTargetHold &&
+      this.world.frame >= this.baseFallbackAt &&
+      prevActive?.type === GOAL_HUNT &&
+      prevActive.defend === true &&
+      prevTracked !== null
+    ) {
+      holdIdx = this.goals.findIndex(
+        (g) => g.type === GOAL_HUNT && g.defend === true && g.trackId === prevTracked,
+      )
+    }
+    this.goalIdx = holdIdx >= 0 ? holdIdx : 0
     this.ticksLeft = this.horizonTicks > 0 ? this.horizonTicks : remainingTicks
     this.path = []
     this.replanTimer = 0
@@ -3325,6 +3352,10 @@ export class GoalController implements InputLike {
           straight = true
           prob = 1
         } else if (live >= 0) {
+          // **预测位置必须真站得住**（2026-12-13，x202 末 300 拍 g46）：敌人被顶行边界/墙顶住、
+          // 匀速外推会给出一个「穿过墙」的未来位置；模型据此开火 ⇒ 176 发全空、9432 拍超时。
+          // 命中时刻的 2×2 足迹落在砖/钢/水/基地上 ⇒ 这个提前量解不成立。
+          if (this.leadReachCheck && this.footprintBlocked(enemy, live)) continue
           tick = live
           // 短提前量（≤ `AIM_PREDICT_MAX_TICKS`）一律放行；长提前量用敌人转向设置估概率。
           prob = live <= AIM_PREDICT_MAX_TICKS ? 1 : leadProbability(this.world, enemy, live)
@@ -3391,6 +3422,39 @@ export class GoalController implements InputLike {
           bestScore = face
           bestTick = tick
           bestDir = dir
+        }
+      }
+    }
+    // 引擎 AABB 兜底枪（`fireBox`，A/B 缺省关）：严格模型（弹丸中心点）会漏掉「中心差 1–2px、
+    // 4px 弹丸其实擦中」的**当面枪**。只在四向全线无严格解时补一轮，且**只收冻结解**
+    // （敌人飞行期位移 ≤ `FROZEN_SAFE_PX`）：放宽提前量枪的命中框会多打预测空枪、还会让车
+    // 不再校正火线（整局 121 胜）。站位/对齐/选点仍用严格模型，所以不改变「去哪站」。
+    if (!bestDir && this.fireBox) {
+      outer: for (let ti = 0; ti < targets.length; ti++) {
+        const enemy = targets[ti]!
+        const eSpeed = Math.hypot(enemy.vx, enemy.vy)
+        for (let i = 0; i < AIM_DIRS.length; i++) {
+          const dir = AIM_DIRS[i]!
+          if (baseInLine(this.world, player, dir)) continue
+          const fz = interceptTickAt(
+            this.world,
+            pcx,
+            pcy,
+            player.bulletSpeed,
+            enemy,
+            dir,
+            true,
+            0,
+            true,
+          )
+          if (fz >= 0 && eSpeed * fz <= FROZEN_SAFE_PX) {
+            bestDir = dir
+            bestStraight = true
+            bestProb = 1
+            bestScore = 0
+            bestTick = fz
+            break outer
+          }
         }
       }
     }
@@ -3914,6 +3978,27 @@ export class GoalController implements InputLike {
     }
     if (carve > 0 && enemyInCarve) this.stats.blockedCarve += 1
     else this.stats.blockedNoLane += 1
+  }
+
+  /**
+   * 敌人在 `t` 拍后的 2×2 足迹是否压在**不可站**地形上（砖/钢/水/基地，与 `TileMap.blocksTank`
+   * 同口径；越界按钢算）。纯读、零 RNG。用于否证「穿过墙的提前量」：外推位置站不住 ⇒ 那一枪
+   * 在物理上不可能成立（g46：顶行被边界顶住的最后一辆，177 发 1 中）。
+   */
+  private footprintBlocked(enemy: Tank, t: number): boolean {
+    const nx = enemy.x + enemy.vx * t
+    const ny = enemy.y + enemy.vy * t
+    const c0 = Math.floor(nx / CELL)
+    const c1 = Math.floor((nx + enemy.w - 1) / CELL)
+    const r0 = Math.floor(ny / CELL)
+    const r1 = Math.floor((ny + enemy.h - 1) / CELL)
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const tile = this.world.tileMap.get(c, r)
+        if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') return true
+      }
+    }
+    return false
   }
 
   /**

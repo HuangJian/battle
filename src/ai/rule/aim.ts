@@ -161,12 +161,11 @@ export function interceptTickAt(
     y += dvy * bv * dt
     const ex = ex0 + evx * t
     const ey = ey0 + evy * t
-    if (box) {
-      const half = BULLET / 2
-      if (x + half >= ex && x - half <= ex + enemy.w && y + half >= ey && y - half <= ey + enemy.h)
-        return t
-    } else if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
     if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
+    // ⚠ 顺序必须与引擎一致：`updateBullets` 先 `bulletHitsTerrain` 再 `bulletHitsTank`。
+    // 旧版先判坦克命中 ⇒ 「6px 弹带擦到敌车下沿 3px、但同一拍弹带压在下一行墙/砖上」会被
+    // 判成有解；实际子弹先被地形吃掉（x202 末 300 拍 g46：玩家 y=16 朝左、敌车在行 0–1、
+    // 弹带 y=29–35 压到行 2 的墙，177 发只中 2 发、9432 拍超时）。
     // ⚠ 弹丸是 **4px 的矩形**（`SimulationCombat.tryFire` 从炮口出生），不是一条格心射线：
     // 它常跨在两格边界上（muzzle x = 坦克中心 − 2 = 16k+14 ⇒ 覆盖 [14,18)）。只查 `floor(x/CELL)`
     // 那一格会把「相邻那格是钢/砖」判成通路 —— 实测 g68-t3852：执行器对着钢墙连打 19 发、
@@ -193,6 +192,12 @@ export function interceptTickAt(
       }
     }
     void blockedAt
+    // 地形带通过之后才轮到坦克命中（与引擎的碰撞顺序一致）。
+    if (box) {
+      const half = BULLET / 2
+      if (x + half >= ex && x - half <= ex + enemy.w && y + half >= ey && y - half <= ey + enemy.h)
+        return t
+    } else if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
   }
   return -1
 }

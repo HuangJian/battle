@@ -12,7 +12,7 @@ import { centerCell } from '../../../src/ai/rule/grid'
 import { cellShootsBase } from '../../../src/ai/rule/base-threat'
 import { laneAhead } from '../../../src/ai/rule/seal'
 import type { GoalTokenLike } from '../../../src/ai/rule/types'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../../src/ai/rule/tuning'
+import { BLIND_MIN_PROB, HOLD_REINJECT_TICKS, LEAD_MIN_PROB } from '../../../src/ai/rule/tuning'
 import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../../src/ai/rule/threat'
 import { parseReplayFile } from '../../../src/replay/file'
 import { unpackFrames } from '../../../src/replay/pack'
@@ -262,7 +262,9 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     routeMaxFlight: task.routeMaxFlight,
     shootRouteFace: task.shootRouteFace === true,
     muzzleAim: task.muzzleAim === true,
-    aimBox: task.aimBox === true,
+    aimBox: task.aimBox === true || process.env.RULE_AIM_BOX === '1',
+    fireBox: process.env.RULE_FIRE_BOX === '1',
+    leadReachCheck: process.env.RULE_LEAD_REACH !== '0',
     leadMinProb: Number(process.env.RULE_LEAD_MIN ?? LEAD_MIN_PROB),
     crossWait: task.crossWait !== false,
     turnFire: true,
@@ -311,6 +313,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     baseSealStance: process.env.RULE_BASE_SEAL_STANCE === '1',
     defendStanceStick: process.env.RULE_DEF_STICK === '1',
     defendStanceLock: process.env.RULE_DEF_LOCK === '1',
+    defendTargetHold: process.env.RULE_DEF_TARGET_HOLD === '1',
     huntFocusBias: Number(process.env.RULE_HUNT_FOCUS ?? 0),
     defendStanceWalk: Number(process.env.RULE_DEF_WALK ?? 4),
     huntSideSwitch: process.env.RULE_SIDE_SWITCH === '1',
@@ -557,6 +560,8 @@ export function runGameTask(task: GameTask): GameRow {
   const trace: string[] = []
   const probes: GameProbe[] = []
   const baseHits: string[] = []
+  /** 连续「目标层有目标、执行器却无目标可执行」的拍数：冻结恢复用（见 `HOLD_REINJECT_TICKS`）。 */
+  let holdRun = 0
   let k = 0
   for (k = 1; k <= budget; k++) {
     const wantReplan = ctl.consumeReplan()
@@ -576,7 +581,10 @@ export function runGameTask(task: GameTask): GameRow {
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
         .join('|')
-      if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || k === 1)) {
+      // 冻结恢复：执行器弹空/不可达后，目标层如果一直给出同一签名，旧口径会永久 HOLD
+      // （x202 g46：最后一辆 9431 拍追到超时）。连续 24 拍无可执行目标 ⇒ 同签名也重注入一次。
+      const frozen = holdRun >= HOLD_REINJECT_TICKS
+      if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || k === 1 || frozen)) {
         if (openGoal === '-') {
           openGoal = goals.map((g) => TYPE_NAMES[g.type] ?? String(g.type)).join('+')
         }
@@ -588,6 +596,7 @@ export function runGameTask(task: GameTask): GameRow {
         injects += 1
         lastDecision = k
         lastSig = sig
+        holdRun = 0
       }
       // `prev` 每次都更新（不是只在注入时）：SHOOT 的承诺期 `untilFrame` 靠它续约，
       // 冷却/换位也靠它跨决策保留。签名门只管「要不要 `setGoals` 清路径」。
@@ -627,6 +636,7 @@ export function runGameTask(task: GameTask): GameRow {
     const hpBefore = w.baseHp
     sim.tick()
     ctl.endFrame()
+    holdRun = ctl.activeGoal === null ? holdRun + 1 : 0
     if (firstBaseHit < 0 && w.baseHp < hpBefore) firstBaseHit = k
     if (probeEvery > 0 && w.baseHp < hpBefore) {
       const act = ctl.activeGoal

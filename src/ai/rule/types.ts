@@ -696,6 +696,22 @@ export interface GoalControllerOptions {
    */
   aimBox?: boolean
   /**
+   * 严格模型无解时的「引擎 AABB 兜底枪」（A/B，缺省 false）：`tryDirectFire` 的第一轮扫描
+   * 仍然用中心点模型（站位/对齐/选点也全部不变）；只有当**四向全线无严格解**时，再用
+   * 弹丸矩形（引擎 `bulletHitsTank` 口径）补一轮，命中即开火。
+   * 依据（x202 末 300 拍 g46）：最后一辆在斜上一格，玩家停在「中心 y=32、敌身 y∈[0,32)」
+   * 的像素位上 —— 中心点模型判无解、引擎 4px 弹丸其实擦中；结果 176 发全打墙、9432 拍超时。
+   * 全局 `aimBox` 能修 g46 但整局 129→107 胜（边缘解让车不再校正火线）⇒ 只把它当**兜底枪**。
+   */
+  fireBox?: boolean
+  /**
+   * 提前量预测位置的可站立校验（**缺省开**，`false` 为 A/B 旧臂）：`tryDirectFire` 用匀速外推
+   * 得到命中时刻 `t` 后，要求敌人 2×2 足迹在 `x+vx·t, y+vy·t` 处不落在砖/钢/水/基地上。
+   * 依据（x202 末 300 拍 g46）：顶行最后一辆被边界顶住，外推位置穿过墙，模型据此朝上开枪，
+   * 177 发只有 1 中、9432 拍超时。墙体外的「未来位置」是模型幻觉，不是可打的提前量。
+   */
+  leadReachCheck?: boolean
+  /**
    * 基地威胁目标锁定（A/B，缺省 false）：`tryDirectFire` 的射击目标集里，若当前 tracked 敌车
    * 满足 DEFEND 标签口径（`isDefendThreat`），就**只打它**、不切去打其它不威胁基地的车，
    * 直到它死。用户 2026-12-12 口径：一直在威胁基地的敌人要一直朝它开火，打死为止。
@@ -783,6 +799,14 @@ export interface GoalControllerOptions {
    */
   defendStanceStick?: boolean
   defendStanceLock?: boolean
+  /**
+   * DEFEND 段**执行目标锁定**（A/B，缺省 false）：当前正在打的 defend HUNT 目标若仍在
+   * 新目标集里且存活，注入后继续执行它，不跟随每 12 拍的威胁分排序换人。
+   * 依据（x185 g35）：底行两辆 150/250HP 同时压家，目标在 #978/#1261 之间反复翻转，
+   * 玩家在 (12,22) 左右摆位、120 拍内两边都没打死，基地 120→0。
+   * 与 `baseThreatLock`（只影响开火）不同：这里只锁定**执行顺序**，开火仍打所有有解目标。
+   */
+  defendTargetHold?: boolean
   /**
    * 同目标射击偏置（A/B，缺省 0 = 关）：`tryDirectFire` 选枪时，**当前 tracked 敌车**的
    * 命中概率乘以 `1 + bias`（其它车不变）。依据（x202 倒数 100 拍 DEFEND+HUNT）：双方射击

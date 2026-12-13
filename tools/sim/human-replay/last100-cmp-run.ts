@@ -20,6 +20,7 @@ import {
   type GoalTokenLike,
 } from '../../../src/ai/rule'
 import { inferGoals } from '../../../src/ai/rule/auto-goal'
+import { HOLD_REINJECT_TICKS } from '../../../src/ai/rule/tuning'
 import {
   frontIsBrick,
   isBrick,
@@ -127,6 +128,14 @@ export interface Last100Row {
   rEndedAtHumanEnd: boolean
   hPhases: Phase[]
   rPhases: Phase[]
+  /** 按敌种：命中次数 / 伤害 / 击杀（`enemy_hit.targetKind` 与 `tank_destroyed.tank.kind`，两臂同口径）。 */
+  hKinds: Record<string, { hits: number; dmg: number; kills: number }>
+  rKinds: Record<string, { hits: number; dmg: number; kills: number }>
+  /** 玩家子弹去向：击敌 / 打砖 / 对消 / 未命中（存活到窗口结束或出界）。 */
+  hFate: { fired: number; hit: number; brick: number; cancel: number; expire: number }
+  rFate: { fired: number; hit: number; brick: number; cancel: number; expire: number }
+  /** 规则臂发射方向计数（诊断：转向拍开火方向）。 */
+  rDirs: Record<string, number>
   /** 逐 tick 目标集一致率（只在人类标签有值的拍上比较）。 */
   agreeSet: number
   agreePrimary: number
@@ -418,6 +427,21 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let injectGoals: GoalTokenLike[] = []
   let hTicks = 0
   const hPhases = new PhaseRec()
+  const hKinds: Record<string, { hits: number; dmg: number; kills: number }> = {}
+  const hFate = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
+  /** 在飞的玩家弹 id（只统计窗口内发射的，用于「未命中」归因）。 */
+  const hLive = new Set<number>()
+  const bumpKind = (
+    m: Record<string, { hits: number; dmg: number; kills: number }>,
+    kind: string,
+  ): { hits: number; dmg: number; kills: number } => {
+    let e = m[kind]
+    if (!e) {
+      e = { hits: 0, dmg: 0, kills: 0 }
+      m[kind] = e
+    }
+    return e
+  }
   const trace: string[] = []
   for (hTicks = 1; hTicks <= budget; hTicks++) {
     const hMove = hi.getMoveDirection()
@@ -428,13 +452,38 @@ export function runLast100(task: Last100Task): Last100Row | null {
     let hDmgTick = 0
     const hBrickIds = new Set<number>()
     for (const ev of hw.consumeEvents()) {
-      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) hShotsTick += 1
+      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
+        hShotsTick += 1
+        if (hTicks >= start) {
+          hFate.fired += 1
+          hLive.add(ev.bullet.id)
+        }
+      }
       if (ev.type === 'enemy_hit') {
         hHitsTick += 1
         hDmgTick += ev.damage
+        if (hTicks >= start) {
+          const k = bumpKind(hKinds, ev.targetKind)
+          k.hits += 1
+          k.dmg += ev.damage
+          if (hLive.delete(ev.bulletId)) hFate.hit += 1
+        }
+      }
+      if (
+        hTicks >= start &&
+        ev.type === 'tank_destroyed' &&
+        ev.by === 'player' &&
+        ev.tank.allegiance === 'enemy'
+      ) {
+        bumpKind(hKinds, ev.tank.kind).kills += 1
       }
       if (ev.type === 'terrain_destroyed' && ev.by === 'player' && ev.bulletId !== undefined) {
         hBrickIds.add(ev.bulletId)
+        if (hLive.delete(ev.bulletId)) hFate.brick += 1
+      }
+      if (ev.type === 'bullet_cancelled') {
+        if (hLive.delete(ev.aId)) hFate.cancel += 1
+        if (hLive.delete(ev.bId)) hFate.cancel += 1
       }
     }
     hi.advance()
@@ -554,12 +603,18 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let rPrevFireTicks = ctl.stats.firingTicks
   let rEndedAtHumanEnd = false
   const rPhases = new PhaseRec()
+  const rKinds: Record<string, { hits: number; dmg: number; kills: number }> = {}
+  const rFate = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
+  const rDirs: Record<string, number> = {}
+  const rLive = new Set<number>()
   const rPhasesH = new PhaseRec()
   let rKillsH = 0
   let rBaseHpAtHumanEnd = w.baseHp
   let rHpAtHumanEnd = w.player?.hp ?? 0
   let rStateAtHumanEnd = 'playing'
   const baseHp0 = w.baseHp
+  /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
+  let holdRun = 0
   let k = 0
   for (k = 1; k <= budget; k++) {
     const t = start + k
@@ -580,11 +635,13 @@ export function runLast100(task: Last100Task): Last100Row | null {
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
         .join('|')
-      if (goals.length > 0 && !ctl.baseFallbackActive && sig !== lastSig) {
+      const frozen = holdRun >= HOLD_REINJECT_TICKS
+      if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || frozen)) {
         ctl.setGoals(goals)
         rInjects += 1
         lastDecision = k
         lastSig = sig
+        holdRun = 0
       } else if (goals.length === 0) {
         lastSig = sig
       }
@@ -606,18 +663,36 @@ export function runLast100(task: Last100Task): Last100Row | null {
     }
     sim.tick()
     ctl.endFrame()
+    holdRun = ctl.activeGoal === null ? holdRun + 1 : 0
     let rShotsTick = 0
     let rHitsTick = 0
     let rDmgTick = 0
     const rBrickIds = new Set<number>()
     for (const ev of w.consumeEvents()) {
-      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) rShotsTick += 1
+      if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
+        rShotsTick += 1
+        rFate.fired += 1
+        rLive.add(ev.bullet.id)
+        rDirs[ev.bullet.dir] = (rDirs[ev.bullet.dir] ?? 0) + 1
+      }
       if (ev.type === 'enemy_hit') {
         rHitsTick += 1
         rDmgTick += ev.damage
+        const k = bumpKind(rKinds, ev.targetKind)
+        k.hits += 1
+        k.dmg += ev.damage
+        if (rLive.delete(ev.bulletId)) rFate.hit += 1
+      }
+      if (ev.type === 'tank_destroyed' && ev.by === 'player' && ev.tank.allegiance === 'enemy') {
+        bumpKind(rKinds, ev.tank.kind).kills += 1
       }
       if (ev.type === 'terrain_destroyed' && ev.by === 'player' && ev.bulletId !== undefined) {
         rBrickIds.add(ev.bulletId)
+        if (rLive.delete(ev.bulletId)) rFate.brick += 1
+      }
+      if (ev.type === 'bullet_cancelled') {
+        if (rLive.delete(ev.aId)) rFate.cancel += 1
+        if (rLive.delete(ev.bId)) rFate.cancel += 1
       }
       if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') rDeaths += 1
     }
@@ -661,10 +736,12 @@ export function runLast100(task: Last100Task): Last100Row | null {
     rPrevBase = w.baseHp
     rPrevHp = p?.hp ?? 0
     rPrevFireTicks = ctl.stats.firingTicks
-    if (task.trace === true && k <= hEndTicks + 120) {
+    // `TRACE_ALL=1`：把规则臂的逐拍轨迹放到全程（默认只到人类终局 +120 拍）。
+    // 末 300 拍的「最后一辆追到超时」类慢局必须看尾巴，默认窗口看不到。
+    if (task.trace === true && (k <= hEndTicks + 120 || process.env.TRACE_ALL === '1')) {
       const enemies = w.allTanks
         .filter((t) => t.alive && t.allegiance === 'enemy' && (t.spawnTimer ?? 0) <= 0)
-        .map((t) => `${t.id}@${cellText(t)}/${t.dir}/${t.hp}`)
+        .map((t) => `${t.id}@${cellText(t)}[${t.x.toFixed(1)},${t.y.toFixed(1)}]/${t.dir}/${t.hp}`)
         .join(' ')
       const gc = ctl.activeGoalCell
       const s = ctl.stats
@@ -685,7 +762,10 @@ export function runLast100(task: Last100Task): Last100Row | null {
         ` xy=${p ? `${p.x.toFixed(1)},${p.y.toFixed(1)}` : '-'} mv=${md ?? '-'} f=${ctl.firing ? 1 : 0} st3=${st3} fr=${fr}` +
         ` pth=${dbg.path.slice(0, 3).join('')}/${dbg.path.length} pt=${dbg.replanTimer} stk=${dbg.stuck}` +
         ` cv=${cv ? `${cv.col},${cv.row}${isBrick(w, cv.row, cv.col) ? '*' : ''}` : '-'}` +
-        ` dt=${dt ? `${dt.col},${dt.row}` : '-'}`
+        ` dt=${dt ? `${dt.col},${dt.row}` : '-'}` +
+        ` g=${ctl.goalCount}/${ctl.activeIndex} trk=${ctl.trackedEnemyId ?? '-'}` +
+        ` gl=${ctl.goals.map((g) => `${g.type}:${g.targetKind ?? 1}:${g.trackId ?? '-'}:${g.matchKey ?? '-'}`).join(',')}` +
+        ` sw=${ctl.stats.switches} inv=${ctl.stats.invalid} tg=${ctl.stats.targetGone} unr=${ctl.stats.unreachable}`
       if (p && DUMP.has(k)) {
         const dirs = ['up', 'down', 'left', 'right'] as const
         const cc = tankCell(p)
@@ -787,6 +867,11 @@ export function runLast100(task: Last100Task): Last100Row | null {
     rStateAtHumanEnd,
     hPhases: hPhases.list,
     rPhases: rPhases.list,
+    hKinds,
+    rKinds,
+    hFate: { ...hFate, expire: hLive.size },
+    rFate: { ...rFate, expire: rLive.size },
+    rDirs,
     rPhasesH: rPhasesH.list,
     agreeSet,
     agreePrimary,

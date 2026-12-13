@@ -93,7 +93,7 @@ import { GodAIInput, DEFAULT_GOD_AI_PARAMS } from '../../src/ai/GodAIInput'
 import { GoalController } from '../../src/ai/rule/controller'
 import { inferGoals } from '../../src/ai/rule/auto-goal'
 import type { GoalTokenLike } from '../../src/ai/rule/types'
-import { BLIND_MIN_PROB, LEAD_MIN_PROB } from '../../src/ai/rule/tuning'
+import { BLIND_MIN_PROB, HOLD_REINJECT_TICKS, LEAD_MIN_PROB } from '../../src/ai/rule/tuning'
 import { THREAT_LANE_MAX_CELLS, THREAT_LANE_PENALTY } from '../../src/ai/rule/threat'
 import type { InputLike } from '../../src/game/Input'
 import { IntentExecutor } from '../../src/nn/intent-executor'
@@ -2019,6 +2019,8 @@ export function runEvalOne(
   // 重算 inferGoals，签名不变不重注入；基地兜底激活时也不注入（面板 `!ctl.baseFallbackActive`）。
   let ruleLastDecision = -RULE_EVERY
   let ruleLastSig = ''
+  /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
+  let ruleHoldRun = 0
   let outcome: SimOutcome = 'max_ticks'
   let lossDetail: 'base_destroyed' | 'lives_exhausted' | undefined
   // 新纪元死刑通道（plan §2 #9/P1-2 方案 a）：决策动作直方图 + 物理 idle 计数 + stop 段长。
@@ -2515,14 +2517,21 @@ export function runEvalOne(
     if (ruleCtl !== null && t - ruleLastDecision >= RULE_EVERY) {
       const goals = inferGoals(world, ruleGoalOptions())
       const sig = ruleGoalSignature(goals)
-      if (goals.length > 0 && !ruleCtl.baseFallbackActive && (sig !== ruleLastSig || t === 0)) {
+      const frozen = ruleHoldRun >= HOLD_REINJECT_TICKS
+      if (
+        goals.length > 0 &&
+        !ruleCtl.baseFallbackActive &&
+        (sig !== ruleLastSig || t === 0 || frozen)
+      ) {
         ruleCtl.setGoals(goals)
         ruleLastDecision = t
         ruleLastSig = sig
+        ruleHoldRun = 0
       }
     }
 
     sim.tick()
+    ruleHoldRun = ruleCtl !== null && ruleCtl.activeGoal === null ? ruleHoldRun + 1 : 0
     // 方案 A：维护「连续零位移」拍数（与 idleTicks 同判据：活着且 !moving）。
     {
       const pl = world.player

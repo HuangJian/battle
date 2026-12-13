@@ -358,6 +358,79 @@ L.push('')
 sigTable('人类', hAgg, hTotal)
 sigTable('规则', rAgg, rTotal)
 
+// 敌种归因：同一批敌车、同一窗口，两臂各自把伤害/击杀花在哪种车上。
+const kindSum = (
+  key: 'hKinds' | 'rKinds',
+): Map<string, { hits: number; dmg: number; kills: number }> => {
+  const m = new Map<string, { hits: number; dmg: number; kills: number }>()
+  for (const r of rows) {
+    const src = r[key]
+    if (!src) continue
+    for (const [k, v] of Object.entries(src)) {
+      let e = m.get(k)
+      if (!e) {
+        e = { hits: 0, dmg: 0, kills: 0 }
+        m.set(k, e)
+      }
+      e.hits += v.hits
+      e.dmg += v.dmg
+      e.kills += v.kills
+    }
+  }
+  return m
+}
+const hKind = kindSum('hKinds')
+const rKind = kindSum('rKinds')
+const kindKeys = [...new Set([...hKind.keys(), ...rKind.keys()])].sort()
+if (kindKeys.length > 0) {
+  L.push('## 敌种归因（命中 / 伤害 / 击杀）')
+  L.push('')
+  L.push(
+    '| 敌种 | 人类命中 | 人类伤害 | 人类击杀 | 人类伤害/杀 | 规则命中 | 规则伤害 | 规则击杀 | 规则伤害/杀 |',
+  )
+  L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|')
+  for (const k of kindKeys) {
+    const h = hKind.get(k) ?? { hits: 0, dmg: 0, kills: 0 }
+    const r = rKind.get(k) ?? { hits: 0, dmg: 0, kills: 0 }
+    L.push(
+      `| ${k} | ${h.hits} | ${h.dmg} | ${h.kills} | ${h.kills ? f1(h.dmg / h.kills) : '—'} | ${r.hits} | ${r.dmg} | ${r.kills} | ${r.kills ? f1(r.dmg / r.kills) : '—'} |`,
+    )
+  }
+  L.push('')
+}
+// 子弹去向（同窗口、两臂同口径）：击敌 / 打砖 / 与敌弹对消 / 未命中。
+const fateSum = (
+  key: 'hFate' | 'rFate',
+): { fired: number; hit: number; brick: number; cancel: number; expire: number } => {
+  const out = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
+  for (const r of rows) {
+    const f = r[key]
+    if (!f) continue
+    out.fired += f.fired
+    out.hit += f.hit
+    out.brick += f.brick
+    out.cancel += f.cancel
+    out.expire += f.expire
+  }
+  return out
+}
+const hFate = fateSum('hFate')
+const rFate = fateSum('rFate')
+if (hFate.fired + rFate.fired > 0) {
+  L.push('## 子弹去向（窗口内发射）')
+  L.push('')
+  L.push('| 臂 | 发射 | 击敌 | 打砖 | 对消 | 未命中 | 击敌率% | 击敌+对消% |')
+  L.push('|---|---:|---:|---:|---:|---:|---:|---:|')
+  for (const [name, f] of [
+    ['人类', hFate],
+    ['规则', rFate],
+  ] as const) {
+    L.push(
+      `| ${name} | ${f.fired} | ${f.hit} | ${f.brick} | ${f.cancel} | ${f.expire} | ${f.fired ? f1((100 * f.hit) / f.fired) : '—'} | ${f.fired ? f1((100 * (f.hit + f.cancel)) / f.fired) : '—'} |`,
+    )
+  }
+  L.push('')
+}
 L.push('## 切换（相邻阶段，top 12）')
 L.push('')
 L.push('| 人类 | 次数 | 规则 | 次数 |')
