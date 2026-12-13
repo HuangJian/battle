@@ -607,7 +607,6 @@ export function buildRuleController(world: World): GoalController {
     muzzleGateTicks: 12,
     huntRelaxMatch: true,
     huntSafeStance: false,
-    turnFireHunt: false,
     huntEscort: false,
     blockAim: false,
     faceWaitBreak: false,

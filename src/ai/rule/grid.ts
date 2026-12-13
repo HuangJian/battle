@@ -201,6 +201,49 @@ export function frontIsBrick(
 }
 
 /**
+ * 朝 dir 开火时子弹覆盖的「前缘」几何（像素口径，与引擎 `SimulationCombat.updateFire` 同式）。
+ *
+ * 2026-12-13（x202 g18）：拆砖旧版按整数格推「中线 = cell.row+1」，但引擎子弹只有 6px、
+ * 从车身前缘射出（`by = y + h/2 - BULLET/2`）：车停在 y=272 时子弹覆盖 row 17 与 row 18
+ * 两行 ⇒ 一发就能打掉 (5,17)，旧版却判「中线（row 18）没有砖」去横移。横移 1px 又翻格坐标
+ * ⇒ A* 换出反向首步 ⇒ 路径与凿墙互拉 200+ 拍 0 发。
+ */
+export interface FireFront {
+  /** 竖走（上/下）时子弹沿列飞。 */
+  vertical: boolean
+  /** 前缘那一行/列（子弹进入的第一格）。 */
+  front: number
+  /** 垂直轴上子弹覆盖的首格。 */
+  band0: number
+  /** 垂直轴上子弹覆盖的末格（6px 可能跨两格）。 */
+  band1: number
+}
+
+export function fireFront(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): FireFront {
+  const v = DIR_VECTORS[dir]
+  if (v.dy !== 0) {
+    const bx = player.x + player.w / 2 - BULLET / 2
+    return {
+      vertical: true,
+      front:
+        v.dy > 0
+          ? Math.floor((player.y + player.h - 1) / CELL) + 1
+          : Math.floor(player.y / CELL) - 1,
+      band0: Math.floor(bx / CELL),
+      band1: Math.floor((bx + BULLET - 1) / CELL),
+    }
+  }
+  const by = player.y + player.h / 2 - BULLET / 2
+  return {
+    vertical: false,
+    front:
+      v.dx > 0 ? Math.floor((player.x + player.w - 1) / CELL) + 1 : Math.floor(player.x / CELL) - 1,
+    band0: Math.floor(by / CELL),
+    band1: Math.floor((by + BULLET - 1) / CELL),
+  }
+}
+
+/**
  * 朝 dir 的射线先命中自家基地 ⇒ 不开火（硬约束；v1 的开火面几乎打不响，属纵深防御）。
  *
  * 2026-12-12 修几何：按**弹丸矩形**（`bulletStart`，6px 宽）扫格，而不是顶格那一行/列。

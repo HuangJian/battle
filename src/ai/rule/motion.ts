@@ -10,7 +10,7 @@ import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
-import { baseInLine, isBrick, pixelStepBlocked, stepFreeAt, stepStatus } from './grid'
+import { baseInLine, fireFront, isBrick, pixelStepBlocked, stepFreeAt, stepStatus } from './grid'
 
 /** `carvePlan` / `slideAlongWall` 需要读写的那一小撮状态（`GoalController` 直接当 io 传进来）。 */
 export interface MotionIO {
@@ -24,10 +24,27 @@ export interface MotionIO {
 }
 
 /**
- * 前缘有砖：子弹只覆盖中线那一列，所以要「打一列 → 横移一格 → 打另一列」。
+ * 前缘有砖：「打中线 / 横移一格 / 交给上层」三选一。
+ *
+ * 2026-12-13（x202 g18）：旧版假设「子弹只走中线那一列/行」（`cell.row + 1`），所以当砖在
+ * 车身前缘的**另一格**时一律横移。但引擎子弹是 6px、从车身前缘射出（`by = y + h/2 - BULLET/2`），
+ * 车停在 y=272 时子弹覆盖 row 17 **和** row 18 两行 ⇒ 那一发本来就能打掉砖。
+ * 后果实测（g18）：判成「打不到」→ 横移 1px → 格坐标翻转 → 路径层换出反向首步 →
+ * 两边互拉 200+ 拍、0 发（人类同段 3 杀）。这里在「决定横移」之前先问一句
+ * `fireFront`：带内有砖就直接开火。
+ *
+ * `bandFire`：只给空间目标（PICKUP/NAVIGATE/DEFEND）开。HUNT/SHOOT 交火中用枪口冷却凿墙
+ * 是负收益（整局面板 A/B：无差别开放会多丢基地）。
+ *
  * 返回 true = 本拍已定（开火或横移），不要再按原方向移动。
  */
-export function carvePlan(io: MotionIO, player: Tank, cell: Cell, dir: Direction): boolean {
+export function carvePlan(
+  io: MotionIO,
+  player: Tank,
+  cell: Cell,
+  dir: Direction,
+  bandFire: boolean,
+): boolean {
   const world = io.world
   const vertical = dir === 'up' || dir === 'down'
   const front = vertical ? (dir === 'down' ? cell.row + 2 : cell.row - 1) : 0
@@ -44,18 +61,24 @@ export function carvePlan(io: MotionIO, player: Tank, cell: Cell, dir: Direction
     : isBrick(world, centerRow, frontCol)
   if (!brickA && !brickB) return false
 
-  if (centerBrick && !baseInLine(world, player, dir)) {
+  if (centerBrick) {
+    if (baseInLine(world, player, dir)) return false // 中线是砖但会打到基地 ⇒ 交给上层判死
     io.setMove(dir)
     io.firing = true
     io.stats.carves += 1
     return true
   }
-  if (centerBrick) return false // 中线是砖但会打到基地 ⇒ 交给上层判死
+
+  // 新增（2026-12-13）：中线没砖，但 6px 子弹带覆盖到了前缘那块砖 ⇒ 直接打。
+  if (bandFire && bandCoversBrick(world, player, dir)) {
+    if (baseInLine(world, player, dir)) return false
+    io.setMove(dir)
+    io.firing = true
+    io.stats.carves += 1
+    return true
+  }
 
   // 中线已空、另一列还是砖：横移一格，让中线覆盖那一列
-  const otherBrickCol = brickA && !vertical ? cell.col : cell.col
-  const slide: Direction = vertical ? (brickA ? 'left' : 'right') : brickB ? 'down' : 'up'
-  // 竖走时：只有左列是砖就左移（中线右移一格 → 覆盖左列）；反之右移
   const target: Direction = vertical
     ? isBrick(world, front, cell.col)
       ? 'left'
@@ -63,8 +86,6 @@ export function carvePlan(io: MotionIO, player: Tank, cell: Cell, dir: Direction
     : isBrick(world, cell.row, frontCol)
       ? 'up'
       : 'down'
-  void otherBrickCol
-  void slide
   if (stepStatus(world, player, target) === 'free') {
     io.setMove(target)
     return true
@@ -74,6 +95,17 @@ export function carvePlan(io: MotionIO, player: Tank, cell: Cell, dir: Direction
   io.firing = true
   io.stats.carves += 1
   return true
+}
+
+/** 子弹带（6px）是否盖住了前缘那一线上的砖（`fireFront` 的像素口径）。 */
+function bandCoversBrick(world: World, player: Tank, dir: Direction): boolean {
+  const f = fireFront(player, dir)
+  if (f.vertical) {
+    for (let s = f.band0; s <= f.band1; s++) if (isBrick(world, f.front, s)) return true
+    return false
+  }
+  for (let s = f.band0; s <= f.band1; s++) if (isBrick(world, s, f.front)) return true
+  return false
 }
 
 /** 前面摆不下：沿墙滑一格（垂直于期望方向、且新足迹全空、且不远离目标）。 */

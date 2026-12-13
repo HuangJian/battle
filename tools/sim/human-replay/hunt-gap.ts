@@ -181,8 +181,6 @@ interface Args {
   relaxMatch: boolean
   /** HUNT 站位避暴露（A/B，缺省关）。 */
   safeStance: boolean
-  /** HUNT 也允许转向开火（A/B，缺省关）。 */
-  turnFireHunt: boolean
   /** HUNT 平行伴行（A/B，缺省关）。 */
   escort: boolean
   /** 挡路敌车有射击解时不盲目顶射（A/B，缺省关）。 */
@@ -331,7 +329,6 @@ function parseArgs(argv: string[]): Args {
     threatStepHunt: argv.includes('--threat-step-hunt'),
     relaxMatch: !argv.includes('--no-relax-match'),
     safeStance: argv.includes('--safe-stance'),
-    turnFireHunt: argv.includes('--turn-fire-hunt'),
     escort: argv.includes('--escort'),
     blockAim: argv.includes('--block-aim'),
     faceWaitBreak: argv.includes('--face-wait-break'),
@@ -920,7 +917,6 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     muzzleGateTicks: args.muzzleTicks,
     huntRelaxMatch: args.relaxMatch,
     huntSafeStance: args.safeStance,
-    turnFireHunt: args.turnFireHunt,
     huntEscort: args.escort,
     blockAim: args.blockAim,
     faceWaitBreak: args.faceWaitBreak,
@@ -1399,7 +1395,6 @@ async function parentMain(): Promise<void> {
     if (args.threatStepHunt) cmd.push('--threat-step-hunt')
     if (!args.relaxMatch) cmd.push('--no-relax-match')
     if (args.safeStance) cmd.push('--safe-stance')
-    if (args.turnFireHunt) cmd.push('--turn-fire-hunt')
     if (args.escort) cmd.push('--escort')
     if (args.blockAim) cmd.push('--block-aim')
     if (args.faceWaitBreak) cmd.push('--face-wait-break')

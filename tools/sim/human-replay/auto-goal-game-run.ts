@@ -193,6 +193,8 @@ export interface GameRow {
   ticks: number
   kills: number
   shots: number
+  /** 拆砖开火次数（诊断：火线口径改动的直接读数）。 */
+  carves: number
   firstKill: number
   injects: number
   defInj: number
@@ -289,24 +291,31 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     breachFire: false,
     huntLoose: false,
     baseFlatFace: 0,
-    stanceHold: 0,
-    stanceHoldRange: 0,
+    stanceHold: Number(process.env.RULE_STANCE_HOLD ?? 0),
+    stanceHoldRange: Number(process.env.RULE_STANCE_HOLD_RANGE ?? 0),
+    huntStanceStick: process.env.RULE_STANCE_STICK === '1',
+    huntStanceLock: process.env.RULE_STANCE_LOCK === '1',
     huntAnyTarget: true,
     threatStepHunt: false,
     muzzleGate: false,
     muzzleGateTicks: 12,
     huntRelaxMatch: true,
     huntSafeStance: false,
-    turnFireHunt: false,
+    // A/B 开关（dev only）：HUNT 段的顺路开火。面板缺省开（见 DOCS）。
     huntEscort: false,
     blockAim: false,
     faceWaitBreak: false,
-    opfireHunt: false,
+    opfireHunt: process.env.RULE_OPFIRE_HUNT !== '0',
+    opfireLateral: Number(process.env.RULE_OPFIRE_LATERAL ?? 1),
     huntNearStance: true,
     huntStanceMax: task.stanceMax,
     huntSoloTune: true,
     huntEvade: true,
     huntBaseFallback: task.baseFallback,
+    baseAlert: process.env.RULE_BASE_ALERT !== '0',
+    baseAlertStance: Number(process.env.RULE_BASE_ALERT_STANCE ?? 6),
+    baseAlertTicks: Number(process.env.RULE_BASE_ALERT_TICKS ?? 120),
+    baseAlertDist: Number(process.env.RULE_BASE_ALERT_DIST ?? 10),
     huntIceCommit: task.iceCommit,
   })
 }
@@ -675,6 +684,7 @@ export function runGameTask(task: GameTask): GameRow {
     ticks: k,
     kills: total - w.enemiesRemaining,
     shots: ctl.stats.shots,
+    carves: ctl.stats.carves,
     firstKill,
     injects,
     defInj,

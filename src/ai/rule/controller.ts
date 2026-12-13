@@ -78,6 +78,7 @@ import {
   LEAD_MIN_PROB,
   N,
   OPPOSITE,
+  BRICK_ROUTE_COST,
   OPFIRE_LATERAL_CELLS,
   OPFIRE_MAX_CELLS,
   TURNFIRE_LATERAL_CELLS,
@@ -94,6 +95,9 @@ import {
   STANCE_REFRESH_TICKS,
   STOP_FIRE_MAX_RUN,
   TANK_BODY_PENALTY,
+  BASE_ALERT_TICKS,
+  BASE_ALERT_DIST,
+  BASE_ALERT_STANCE,
   TURN_HOLD_TICKS,
   TURNFIRE_COOLDOWN_TICKS,
   TURNFIRE_HOLD_TICKS,
@@ -190,15 +194,13 @@ export class GoalController implements InputLike {
   readonly relaxMatch: boolean
   /** HUNT 站位避暴露（A/B，缺省关）：见 `types.GoalControllerOptions.huntSafeStance`。 */
   private readonly huntSafeStance: boolean
-  /** HUNT 也允许转向开火（A/B，缺省关）：见 `types.GoalControllerOptions.turnFireHunt`。 */
-  private readonly turnFireHunt: boolean
   /** HUNT 平行伴行（A/B，缺省关）：见 `types.GoalControllerOptions.huntEscort`。 */
   private readonly huntEscort: boolean
   /** 挡路敌车有射击解时不盲目顶射（A/B，缺省关）：见 `types.GoalControllerOptions.blockAim`。 */
   private readonly blockAim: boolean
   /** 「等更好面」无进展上限（A/B，缺省关）：见 `types.GoalControllerOptions.faceWaitBreak`。 */
   private readonly faceWaitBreak: boolean
-  /** HUNT 顺路开火（A/B，缺省关）：见 `types.GoalControllerOptions.opfireHunt`。 */
+  /** HUNT 顺路开火（缺省开，2026-12-13）：见 `types.GoalControllerOptions.opfireHunt`。 */
   private readonly opfireHunt: boolean
   /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
   private readonly huntNearStance: boolean
@@ -306,6 +308,13 @@ export class GoalController implements InputLike {
   private readonly huntBaseFallbackRing: number
   private readonly huntBaseFallbackTrackedDist: number
   private baseFallbackAt = -999999
+  /** 基地挨打⇒回防窗口（见 `BASE_ALERT_TICKS`）。`baseHpSeen` = 上一拍看到的血量。 */
+  private readonly baseAlertOn: boolean
+  private readonly baseAlertStance: number
+  private readonly baseAlertTicks: number
+  private readonly baseAlertDist: number
+  private baseAlertUntil = -1
+  private baseHpSeen = -1
   /** 绕基地换侧（`huntSideSwitch`）：威胁在基地另一侧时，先到威胁同侧的上方布位。 */
   private readonly huntSideSwitch: boolean
   private sideSwitchCell: Cell | null = null
@@ -562,6 +571,13 @@ export class GoalController implements InputLike {
 
   /** 本拍是否开火。`motion.ts` 会置 true。 */
   firing = false
+  /**
+   * 本拍的开火是不是「顺路打」造成的（`opportunisticFire`）。
+   * 躲弹层（`applyEvade`）旧口径是「已决定开火就让路」，那个假设只对「有拦截解的定点射击」成立；
+   * 顺路开火不改向、不停步，没有理由为它放弃躲弹（2026-12-13 整局面板：HUNT 顺路开火
+   * 阵亡 226→239 就来自这里）。
+   */
+  private opfireFired = false
 
   /** 方向保持闸：同一方向至少 `TURN_HOLD_TICKS` 拍（见 `setMove`）。 */
   private heldDir: Direction | null = null
@@ -584,11 +600,10 @@ export class GoalController implements InputLike {
     // `--no-relax-match` 为配对旧臂。
     this.relaxMatch = opts.huntRelaxMatch !== false
     this.huntSafeStance = opts.huntSafeStance === true
-    this.turnFireHunt = opts.turnFireHunt === true
     this.huntEscort = opts.huntEscort === true
     this.blockAim = opts.blockAim === true
     this.faceWaitBreak = opts.faceWaitBreak === true
-    this.opfireHunt = opts.opfireHunt === true
+    this.opfireHunt = opts.opfireHunt !== false
     // 缺省开（2026-12-11 限时击杀实测）：仅对单目标 HUNT 生效（见 chooseStance 的 soloHunt）。
     // `--no-near-stance` 为配对旧臂。
     this.huntNearStance = opts.huntNearStance !== false
@@ -651,6 +666,10 @@ export class GoalController implements InputLike {
     this.huntBaseFallbackStrict = opts.huntBaseFallbackStrict !== false
     this.huntBaseFallbackRing = Math.max(0, opts.huntBaseFallbackRing ?? 6)
     this.huntBaseFallbackTrackedDist = Math.max(1, opts.huntBaseFallbackTrackedDist ?? 14)
+    this.baseAlertOn = opts.baseAlert !== false
+    this.baseAlertStance = Math.max(1, opts.baseAlertStance ?? BASE_ALERT_STANCE)
+    this.baseAlertTicks = Math.max(1, opts.baseAlertTicks ?? BASE_ALERT_TICKS)
+    this.baseAlertDist = Math.max(1, opts.baseAlertDist ?? BASE_ALERT_DIST)
     this.huntSideSwitch = opts.huntSideSwitch === true
     this.huntIceCommit = opts.huntIceCommit !== false
     this.huntDangerRing = Math.max(0, opts.huntDangerRing ?? 2)
@@ -756,7 +775,10 @@ export class GoalController implements InputLike {
     this.holdFireOpen = opts.holdFireOpen === true
     // 缺省开（2026-12-11：pickup 完成 547 不变、命中 +3%、受击 −21%、全类面板 1761 vs 1760）。
     // `fireStepToward` 的路线保护是它从「−27 面板」变成「持平」的关键。
-    this.opfireLateral = Math.max(0.1, opts.opfireLateral ?? OPFIRE_LATERAL_CELLS)
+    // 1.0 = 「敌人车体边缘刚好压到弹道」的几何极限（敌方 2 格宽、我方子弹 6px）。
+    // 整局 185 局：0.75→1.0 **126→129 胜、拆 40→39**；再放宽 1.25/1.5 掉到 125/122
+    // （斜向近失的空枪变多）。倒数 100 拍面板持平（HUNT 开火拍 31.5%→32.4%）。
+    this.opfireLateral = Math.max(0.1, opts.opfireLateral ?? 1.0)
     this.threatStepWindow = Math.max(0, opts.threatStepWindow ?? THREAT_STEP_WINDOW_TICKS)
     this.fireStep = opts.fireStep !== false
     // 缺省 true：只走「不倒退、不远离目标」的邻格（路线保护，配 `fireStep` 用）。
@@ -932,9 +954,11 @@ export class GoalController implements InputLike {
     this.dirty = false
     this.moveDir = null
     this.firing = false
+    this.opfireFired = false
     if (this.world.state !== 'playing') return
     const player = this.world.player
     if (!player || !player.alive) return
+    this.updateBaseAlert()
 
     if (this.ticksLeft > 0) {
       this.ticksLeft -= 1
@@ -1171,7 +1195,9 @@ export class GoalController implements InputLike {
     if (type !== GOAL_HUNT) return
     // 残血保命：允许为躲弹放弃本拍开火（缺省行为是「已决定开火就让路」，等于不为躲弹丢枪）。
     const lowHp = this.huntEvadeLowHp && player.hp <= player.maxHp * 0.5
-    if (!lowHp && (this.firing || this.turnFireDir || this.carveCell)) return
+    // 顺路开火（`opfireFired`）不算「已决定开火」：它不改向也不停步，没理由为它放弃躲弹。
+    const firingCommit = this.firing && !this.opfireFired
+    if (!lowHp && (firingCommit || this.turnFireDir || this.carveCell)) return
     const canStep = (dir: Direction): boolean =>
       stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir)
     let d = evadeDir(this.world, player, {
@@ -1369,12 +1395,18 @@ export class GoalController implements InputLike {
           : pcx - ecx
       if (fwd <= 0 || fwd > OPFIRE_MAX_CELLS * CELL) continue
       // 正的横/纵衰减分：远距离靠分数自然淘汰，`min` 是唯一门槛（无硬距离上限）。
-      if (blindShotScore(this.world, player, e, dir) >= min) return true
+      if (blindShotScore(this.world, player, e, dir) >= min) {
+        this.opfireFired = true
+        return true
+      }
     }
     // 火线上没有敌人时：预判 —— 敌人正朝射线移动、子弹飞行时间内会 crossed 进来就提前开一枪。
     // 复用 shoot 的 `futureLeadScore`（interceptTickAt + leadProbability + 转向墙检查），
     // 只作用于当前朝向、不改 `moveDir`；门槛同 shoot 的 `leadMinProb`。
-    if (this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0) return true
+    if (this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0) {
+      this.opfireFired = true
+      return true
+    }
     return false
   }
 
@@ -1895,38 +1927,73 @@ export class GoalController implements InputLike {
     return this.world.frame < this.baseFallbackAt
   }
 
+  /**
+   * 基地挨打 ⇒ 打开回防窗口（`BASE_ALERT_TICKS`）。
+   *
+   * 只看 `world.baseHp` 的变化（纯读，零 RNG）；新关卡把血量回满不会误触。
+   * 回防判据本身在 `maybeBaseFallback` 里用 `alert` 放宽。
+   */
+  private updateBaseAlert(): void {
+    if (!this.baseAlertOn) return
+    const hp = this.world.baseHp
+    if (this.baseHpSeen < 0) {
+      this.baseHpSeen = hp
+      return
+    }
+    if (hp < this.baseHpSeen) {
+      this.baseHpSeen = hp
+      this.baseAlertUntil = this.world.frame + this.baseAlertTicks
+    }
+  }
+
   private maybeBaseFallback(): void {
     if (!this.huntBaseFallback) return
     if (this.world.frame < this.baseFallbackAt) return
-    // 只给**稀疏目标集**（目标层主+副槽 = 1–2 个）用前瞻判据；快照式 3–4 目标走**严格判据**
-    // （只救「已经能直射基地」或 ≤3 格的车）。放宽到 4 目标却在 g29 用前瞻判据实测会插队
-    // 955（7 格、朝下但隔环墙）⇒ 玩家被 938 挡在 (10,21) 400 拍、基地被 1040 拆。
-    if (this.goals.length > this.huntBaseFallbackWideGoals) return
-    const strict = this.huntBaseFallbackStrict && this.goals.length > this.huntBaseFallbackMaxGoals
     const bp = this.world.tileMap.getBasePos()
     if (!bp) return
-    if (ringBricksLeft(this.world) > this.huntBaseFallbackRing) return
     const bc = (bp.x / CELL) | 0
     const br = (bp.y / CELL) | 0
+    /** 基地刚挨打：放宽下面四个门（目标数 / 严格判据 / 环墙 / 半径与朝向）。 */
+    const alert = this.baseAlertOn && this.world.frame < this.baseAlertUntil
+    // 只给**稀疏目标集**（主+副槽 1–2 个）用前瞻判据；快照式 3–4 目标走**严格判据**。
+    // 放宽到 4 目标却用前瞻判据实测会插队 955（g29：7 格、朝下但隔环墙）⇒ 玩家被 938 挡在 (10,21)
+    // 400 拍、基地被 1040 拆。所以这两道门只对「前瞻」判据生效。
+    if (!alert && this.goals.length > this.huntBaseFallbackWideGoals) return
+    const strict =
+      !alert && this.huntBaseFallbackStrict && this.goals.length > this.huntBaseFallbackMaxGoals
+    if (!alert && ringBricksLeft(this.world) > this.huntBaseFallbackRing) return
     // 先用「预测前进方向会架到基地射界」的前瞻威胁（`baseAheadThreat`，覆盖 g129 的 855：
     // 它沿 col 16 南下，离基地 12 格时还没进入 base 行，但预测轨迹会进）。
     // 半径**不放大**（旧版硬编码 16）：g29 的 955 在 16 格外的预测路径上，插队后玩家被三车
     // 围在 (15,20) 到死（`tmp/ab/trace-g29b`）⇒ 用 `huntBaseAheadCells`（缺省 12）。
-    let threat: Tank | null = strict
-      ? null
-      : this.baseAheadThreat(Math.max(this.huntBaseAheadCells, this.huntBaseFallbackDist))
+    const radius = alert
+      ? Math.max(this.baseAlertDist, this.huntBaseFallbackDist)
+      : this.huntBaseFallbackDist
+    let threat: Tank | null = null
     let best = Infinity
-    if (threat) {
-      const c = centerCell(threat)
-      best = Math.abs(c.col - bc) + Math.abs(c.row - br)
-    } else {
+    if (!strict) {
+      threat = this.baseAheadThreat(Math.max(this.huntBaseAheadCells, radius))
+      if (threat) {
+        const c = centerCell(threat)
+        best = Math.abs(c.col - bc) + Math.abs(c.row - br)
+      }
+    }
+    if (!threat) {
       for (let i = 0; i < this.world.allTanks.length; i++) {
         const e = this.world.allTanks[i]!
         if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
         const ec = (e.x / CELL) | 0
         const er = (e.y / CELL) | 0
         const d = Math.abs(ec - bc) + Math.abs(er - br)
-        if (d > this.huntBaseFallbackDist) continue
+        if (d > radius) continue
+        if (alert) {
+          // 挨打窗口：只要求「离基地够近」，不再要求它此刻朝基地（预警时间 1150 拍，早一拍叫回来更值）。
+          if (d < best) {
+            best = d
+            threat = e
+          }
+          continue
+        }
         const shoots = this.cellShootsBase(ec, er)
         if (strict) {
           // 严格判据：必须「当前就能直射基地」，或已经贴到 ≤3 格。
@@ -2078,11 +2145,6 @@ export class GoalController implements InputLike {
   /** 空间目标：顺路/转向开火只对这些目标生效（SHOOT/HUNT 站定对枪、CARVE 拆墙另算）。 */
   private spatialGoal(type: number): boolean {
     return type === GOAL_PICKUP || type === GOAL_NAVIGATE || type === GOAL_DEFEND
-  }
-
-  /** 转向开火资格（A/B）：空间目标，或打开 `turnFireHunt` 时的 HUNT。 */
-  private turnFireEligible(goalType: number): boolean {
-    return this.spatialGoal(goalType) || (this.turnFireHunt && goalType === GOAL_HUNT)
   }
 
   /**
@@ -2759,7 +2821,7 @@ export class GoalController implements InputLike {
     // 侧面/背面火线出现大概率命中的敌人 ⇒ 转头开枪；保持到转向冷却结束再转回原方向。
     // 只对 PICKUP/NAVIGATE/DEFEND 生效（SHOOT/HUNT/CARVE 各有自己的开火与走位逻辑）。
     if (this.turnFireDir) {
-      if (!this.turnFireEligible(this.goals[this.goalIdx]?.type ?? GOAL_NONE) || this.carveCell) {
+      if (!this.spatialGoal(this.goals[this.goalIdx]?.type ?? GOAL_NONE) || this.carveCell) {
         // 目标换了/进拆墙：立即作废，且不进冷却（不是「打了一发」）。
         this.turnFireDir = null
         this.turnFireTicks = 0
@@ -3033,7 +3095,7 @@ export class GoalController implements InputLike {
     this.stepHoldRun = 0
 
     // 转向开火触发（侧/背面）：只在空间目标跟随路径时评估；进入状态后本拍立即保持朝向。
-    if (this.turnFire && this.turnFireEligible(goalType) && !this.carveCell) {
+    if (this.turnFire && this.spatialGoal(goalType) && !this.carveCell) {
       if (this.beginTurnFire(player, dir)) {
         this.holdTurnFire(player)
         return
@@ -3042,7 +3104,7 @@ export class GoalController implements InputLike {
 
     // 顺路开火：空间目标（PICKUP / NAVIGATE / DEFEND）在走向目标的路上，朝向线上有敌就顺手打。
     // 只置 `firing`，**不碰 moveDir** —— 走位逻辑一行不变，所以不会引入振荡。
-    // HUNT 顺路开火（A/B，缺省关）：见 `types.GoalControllerOptions.opfireHunt`。
+    // HUNT 顺路开火（缺省开）：见 `types.GoalControllerOptions.opfireHunt`。
     const opfireOk =
       goalType !== GOAL_SHOOT &&
       goalType !== GOAL_ATTACK &&
@@ -3115,7 +3177,9 @@ export class GoalController implements InputLike {
     // ② 砖块连通：要清的是**整条 2 格宽的前缘**，而子弹只走中线那一列 ⇒
     //    「先打中线，再横移一格打另一列，然后进格」（2026-12-08 实测：不清另一列会永远顶着）。
     if (step === 'brick') {
-      if (carvePlan(this, player, cell, dir)) return
+      // `bandFire`：只给空间目标（PICKUP/NAVIGATE/DEFEND）用 6px 子弹带凿墙；
+      // HUNT/SHOOT 交火中拿枪口冷却去凿墙是负收益（见 `motion.carvePlan` 注释）。
+      if (carvePlan(this, player, cell, dir, this.spatialGoal(goalType))) return
     }
 
     this.setMove(dir)
@@ -4411,7 +4475,11 @@ export class GoalController implements InputLike {
     // 基地带格（`defendStanceCell`）。找不到就保留原站位，不强行换。
     let finalCell = picked.cell
     if (this.currentGoalDefend()) {
-      const post = player ? defendStanceCell(this.world, player, enemy, 4) : null
+      // 告急窗口内放宽守位半径（见 `BASE_ALERT_STANCE`）：底行游走的敌车，能封/能打的位常在第 5–7 格。
+      const alertNow = this.baseAlertOn && this.world.frame < this.baseAlertUntil
+      const post = player
+        ? defendStanceCell(this.world, player, enemy, alertNow ? this.baseAlertStance : 4)
+        : null
       if (post) finalCell = post
     }
     this.stanceEnemyCol = ec
@@ -4698,6 +4766,7 @@ export class GoalController implements InputLike {
       threatCosts,
       this.fireRoute ? this.bonusCache : null,
       this.coverRoute ? this.coverCache : null,
+      BRICK_ROUTE_COST,
     )
     if (!plan) {
       // 顺路拾取失败：不弹槽、不计 unreachable（它只是「顺手」），交给调用方清掉 detour。

@@ -81,6 +81,17 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(inferGoals(w)).toEqual([])
   })
 
+  it('清场后的 bonus window：场上还剩道具 ⇒ PICKUP（捡完立刻 stageclear）', () => {
+    const w = makeWorld()
+    w.enemiesRemaining = 0
+    w.pickupWindowEntered = true
+    placeItem(w, 18, 3, 9101, 'star') // 远离玩家、超出普通拾取半径
+    const goals = inferGoals(w)
+    expect(goals.map((g) => g.type)).toEqual([GOAL_PICKUP])
+    expect(goals[0]!.targetKind).toBe(1)
+    expect(goals[0]!.cell).toBeGreaterThanOrEqual(0)
+  })
+
   it('expectAtCell：数「走进我的火线要走几格」（BFS），被封死的车不算', () => {
     const w = makeWorld()
     const p = w.player!
@@ -114,6 +125,28 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(goals[0]!.type).toBe(GOAL_DEFEND)
     expect(goals[1]!.type).toBe(GOAL_HUNT)
     expect(goals[1]!.trackId).toBe(enemy.id)
+  })
+
+  it('基地压力门只拦开新段：已有 SHOOT 位不被远车压力掐断', () => {
+    const w = makeWorld()
+    // 两辆远车把压力推到 0.2 以上（一辆在玩家外侧列、一辆朝基地走），但没有一辆压家。
+    placeEnemy(w, 4, 8, 'basic', 'up')
+    placeEnemy(w, 0, 2, 'basic', 'right')
+    const p = w.player!
+    const cell = p.x / CELL + 25 * (p.y / CELL)
+    const opts = {
+      shoot: true,
+      shootStand: true,
+      shootPressureMax: 0.2,
+      shootPressureBand: 40,
+      shootAfterTick: 0,
+      shootEndgameOff: 0,
+      shootQuietBase: 12,
+      shootStandMaxBase: 16,
+    }
+    expect(inferGoals(w, opts).map((g) => g.type)).not.toContain(GOAL_SHOOT)
+    const goals = inferGoals(w, { ...opts, prev: [{ type: GOAL_SHOOT, targetKind: 1, cell }] })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
   })
 
   it('SHOOT（缺省 spot 模式）：目标是狙击位，不绑具体敌人', () => {

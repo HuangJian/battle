@@ -27,6 +27,7 @@ self.onmessage = (event: MessageEvent<GameTask>) => {
       ticks: 0,
       kills: 0,
       shots: 0,
+      carves: 0,
       firstKill: -1,
       injects: 0,
       defInj: 0,

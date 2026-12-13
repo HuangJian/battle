@@ -385,11 +385,33 @@ export interface GoalControllerOptions {
    */
   faceWaitBreak?: boolean
   /**
-   * HUNT 也「顺路开火」（A/B 臂，缺省 false）：沿当前朝向射线有敌就顺手打一枪
-   * （空间目标原有能力）。中盘限时击杀实测：执行器 63% 的拍「无拦截解」且几乎不动，
-   * 需要利用赶路途中的火线。只置 firing、不碰 moveDir，走位逻辑不变。
+   * HUNT 也「顺路开火」（**缺省开**，2026-12-13）：沿当前朝向射线有敌就顺手打一枪
+   * （空间目标原有能力）。只置 firing、不碰 moveDir，走位逻辑不变。
+   *
+   * 倒数 100 拍面板：人类 HUNT 段 45.5% 的拍在开火，执行器只有 16.5% ⇒ 击杀/百拍 0.59 vs 1.23。
+   * 打开后 fire 拍 31.5%、击杀 0.57（面板持平），但**整局 185 局 120→122 胜、拆家 50→44**
+   * —— 前提是同时修掉「顺路开火 ⇒ 不躲弹」的旧耦合（见 `controller.applyEvade`）。
+   * 只开这一项不修躲弹：整局 120→112。
    */
   opfireHunt?: boolean
+  /**
+   * 基地挨打 ⇒ 开 `BASE_ALERT_TICKS` 拍的回防窗口（**缺省开**，2026-12-13）。
+   * 窗口内 `maybeBaseFallback` 放宽四个门：目标数、严格判据、环墙格数、威胁半径（`BASE_ALERT_DIST`）。
+   * 依据：整局拆家 44 局（人类 10），拆家前玩家离基地 p50 仅 7 格、距上次 DEFEND 49 拍。
+   * 剂量：窗口 120 拍 + 告急守位 6 格 ⇒ 整局 **122→126 胜、拆 44→40**（4 进 0 出）；
+   * 倒数 100 拍面板逐项不变（那 100 拍里基地基本不掉血）。
+   * 另试并否决：「不等掉血、已经能打到基地就插队」整局 119 胜 / 拆 50 ⇒ 不要加回来。
+   */
+  baseAlert?: boolean
+  /**
+   * 回防窗口内的 DEFEND 站位半径（格，缺省 `BASE_ALERT_STANCE`=6；非窗口内固定 4）。
+   * 见 `tuning.BASE_ALERT_STANCE` 的依据；A/B 用 `RULE_BASE_ALERT_STANCE` 覆盖。
+   */
+  baseAlertStance?: number
+  /** 回防窗口长度（拍，缺省 `BASE_ALERT_TICKS`=240）：每次基地掉血重新计时。 */
+  baseAlertTicks?: number
+  /** 回防窗口内的「算威胁」半径（格，缺省 `BASE_ALERT_DIST`=10）。 */
+  baseAlertDist?: number
   /**
    * HUNT「近开火位」（缺省 true；仅**单目标**任务生效）：站位候选距离 3..5 放宽到 1..5。
    * 限时击杀实测：追移动敌人的 3-5 格站位环耗时巨大（绕行+目标移动 ⇒ 追不上）；
@@ -733,11 +755,6 @@ export interface GoalControllerOptions {
    * 477 拍 95% 无解），而人类在脚边 6–9 格朝上等到进线、120 拍一枪击杀。
    */
   huntStanceDist?: number
-  /**
-   * HUNT 也允许「转向开火」（A/B 臂，缺省 false）：伴行/接近途中侧向火线出现好机会就转头打一枪，
-   * 对应人类追杀连招的「错身侧击」那一步（原为空间目标专属）。
-   */
-  turnFireHunt?: boolean
   /**
    * HUNT 站位避开敌方射线（A/B 臂，缺省 false）：`pickStance` 候选评分减去
    * 「被敌方枪口射线覆盖」的罚分。hunt 配对实测：清场率已接近人类，但受击仍 ~3×、

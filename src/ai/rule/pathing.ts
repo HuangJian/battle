@@ -151,6 +151,7 @@ export function chooseAim(
   threat?: Float64Array | null,
   bonus?: Float64Array | null,
   cover?: Float64Array | null,
+  brickCost?: number,
 ): Direction[] | null {
   // 威胁成本（threat.ts）：把「会和敌弹/枪口同时到」的格子加价，A* 自己绕。
   // 尺寸按 `GRID*GRID`（26×26）校验，与生产者（`threat.ts` / `fire-route.ts`）和
@@ -183,6 +184,7 @@ export function chooseAim(
       bonusCosts,
       coverCosts,
       heuristicScale,
+      brickCost,
     })
     if (direct) return direct
   }
@@ -226,6 +228,7 @@ export function chooseAim(
       bonusCosts,
       coverCosts,
       heuristicScale,
+      brickCost,
     })
     if (!path) continue
     let turns = 0

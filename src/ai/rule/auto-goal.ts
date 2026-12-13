@@ -403,16 +403,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const pickupDetour = opts.pickupDetour ?? 6
   const pickupFirstRadius = opts.pickupFirstRadius ?? 6
   const pickupQuietBase = opts.pickupQuietBase ?? 12
-  // **基地压力门**：用户口径「SHOOT 的前提是基地无威胁」。判据必须是基地受压程度，
-  // 不是剩余敌人数。放在最前面，让所有 SHOOT 发射路径（含 prevShoot 粘滞早退）都过这一门。
   let shoot = opts.shoot === true
   const pressureMax = opts.shootPressureMax ?? 0
   const pressureBand = opts.shootPressureBand ?? 16
-  if (shoot && pressureMax > 0) {
-    if (basePressure(world, world.allTanks, pressureBand) > pressureMax) {
-      shoot = false
-    }
-  }
   const shootMode = opts.shootMode ?? 'spot'
   const shootHold = opts.shootHold === true
   const shootStand = opts.shootStand === true
@@ -442,6 +435,23 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const prevHopGoal = opts.prev?.find((g) => g.type === GOAL_NAVIGATE && g.stanceHop === true)
 
   const player = world.player && world.player.alive ? world.player : null
+  // **基地压力门**：用户口径「SHOOT 的前提是基地无威胁」。判据是基地受压程度，不是剩余敌人数。
+  // **只拦「开新段」**：已经在位上（prev 的 SHOOT 覆盖玩家）时不看这一门——SHOOT 的结束条件
+  // 已有四条（`defendThreats` / `baseThreatTank` / 炮口 / 基地安静门），压力计分带内的远车
+  // （x202 g19：两辆在 dBase 22–23、无人压家，压力 0.87）不该把人类站满 100 拍的段掐断。
+  if (shoot && pressureMax > 0 && basePressure(world, world.allTanks, pressureBand) > pressureMax) {
+    const prevShootGate = opts.prev?.find((g) => g.type === GOAL_SHOOT)
+    let holding = false
+    if (shootStand && player && prevShootGate) {
+      const pc0 = tankCell(player)
+      const gateCell =
+        (prevShootGate.targetKind ?? 1) === 1 && (prevShootGate.cell ?? -1) >= 0
+          ? prevShootGate.cell!
+          : pc0.col + 25 * pc0.row
+      holding = coversCell(gateCell, pc0.col, pc0.row)
+    }
+    if (!holding) shoot = false
+  }
   // DEFEND（用户口径 2026-12-13）：基地处于威胁中的片段 ⇒ **所有**威胁车按威胁分排队。
   // 集合判据与语料标签同源（`defend-threat.ts` 四条规则的并集），执行由 HUNT 承担。
   const defendList: Tank[] = defendThreats(world)
@@ -552,7 +562,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   }
   // 目标粘滞（`stick`）：上一份目标集的主 HUNT 目标还能打就继续打，避免 ±1 分噪声换人
   // （换人 = `setGoals` 清路径；整局超时局的 DEF 注入量是胜局的 10 倍）。
-  if (best && stick > 0 && opts.prev) {
+  // **只在基地安全时生效**（2026-12-13）：不设门时 stick=2/4/999 整局 121/118/92 胜、
+  // 拆家 53/51/68 —— 「粘住远处目标」会让基地没人管；人类的口径是「目标不变」但**基地威胁优先**。
+  if (best && stick > 0 && opts.prev && !nearBase) {
     const prevHunt = opts.prev.find(
       (g) => g.type === GOAL_HUNT && g.trackId !== undefined && g.trackId !== best!.id,
     )
@@ -568,6 +580,14 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // 有基地威胁 ⇒ 主目标固定为威胁分最高的那辆（不再被 close / stick 抢走）。
   if (defending) best = defendList[0]!
   if (!best) {
+    // **清场后的 bonus window**（`pickupWindowEntered`）：场上还有道具时游戏保持 `playing`，
+    // 人类会把剩下的道具捡完 —— 全部捡完立刻 `stageclear`；目标层返回 [] 只能原地等满
+    // 601 拍窗口。x202 倒数 100 拍（202 局）：规则臂 HOLD 占 27.9% 的拍、61 局；同窗胜场
+    // 91 vs 人类 191，慢的局几乎全是这段等待。bonus 期没有敌人，拾取不看「顺路」半径。
+    if (player && world.enemiesRemaining <= 0 && world.pickupWindowEntered) {
+      const pu = nearestPickup(world, player, 999)
+      if (pu) return [{ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: pu.cell }]
+    }
     // 开局 / 等刷新：没有活敌。人类不会站在出生点——立刻北上到基地带（见 `opening` 的读数）。
     if (opts.opening === true && player && world.frame <= (opts.openingWindow ?? 900)) {
       const cell = pickOpeningCell(world, player)
