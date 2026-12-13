@@ -10,8 +10,9 @@
  *   ⑤ SHOOT（v11 用户口径）：**无距离限制**，打「第一个进入火线的敌人」；多个近乎同时进入
  *      火线时按价值选（基地威胁 > 能掉落道具 > 残血 > 其它）；对枪无优势（power 车 /
  *      目标炮口压着玩家 / ≥2 个炮口对着玩家）或有 DEFEND 守位 ⇒ HUNT；
- *   ⑥ 整局面板（v16）：缺省 `nearBaseDist=16`（眼前这辆不抢正在压向基地的车）、`ringDanger=2`
- *      （环墙门只留急救）、`defendLos` 缺省开（守位必须打得到威胁）；开局哨位 `opening` 缺省关。
+ *   ⑥ DEFEND 新口径（2026-12-13）：四条判据的并集（见 `defend-threat.ts`），没有环墙急救门；
+ *      目标集 = 无格标记 + 每个威胁一个带 `defend` 的 HUNT；守位由 `defendStanceCell` 约束。
+ *      整局面板缺省 `nearBaseDist=16`；开局哨位 `opening` 缺省关。
  * 另断言纯函数不改世界（AGENTS §2.1：执行器/目标层只读 World）。
  */
 import { describe, expect, it } from 'bun:test'
@@ -19,6 +20,7 @@ import { BASE_POS, CELL, GRID } from '../../src/constants'
 import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
+import { defendStanceCell } from '../../src/ai/rule/goal-defend'
 import { expectAtCell, pickHopCellEV } from '../../src/ai/rule/goal-shoot'
 import { GoalController } from '../../src/ai/rule'
 import {
@@ -216,10 +218,10 @@ describe('auto-goal 纯规则目标识别', () => {
     // 左、右各一辆，炮口都顺着玩家所在行 ⇒ 两个炮口对着玩家
     placeEnemy(w, 1, 20, 'basic', 'right')
     placeEnemy(w, 8, 20, 'basic', 'left')
-    // 离线最近的那辆 dBase=8 会额外给 DEFEND（本用例只测「不给 SHOOT」）
-    expect(
-      inferGoals(w, { ringDanger: -1, defendDist: -1, shoot: true }).map((g) => g.type),
-    ).toEqual([GOAL_HUNT])
+    // 右侧那辆 A* 距环墙 6 ⇒ 新口径下同时是 DEFEND 威胁；本用例只测「不给 SHOOT」。
+    const types = inferGoals(w, { shoot: true }).map((g) => g.type)
+    expect(types).not.toContain(GOAL_SHOOT)
+    expect(types).toContain(GOAL_HUNT)
   })
 
   it('SHOOT：power 敌人（对枪无优势）⇒ 不站原地，换安全位', () => {
@@ -576,31 +578,26 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(huntOf({ nearBaseDist: 12 }).trackId).toBe(nearPlayer.id)
   })
 
-  it('缺省 ringDanger=2：环墙没砖是急救门（给 DEFEND），关掉只剩 HUNT', () => {
+  it('新口径：环墙空了但车离得远 ⇒ 不切 DEFEND（不再有环墙急救门）', () => {
     const w = makeWorld()
-    placeEnemy(w, 1, 2, 'basic', 'right') // dBase 31，不贴家
-    expect(inferGoals(w, { defendDist: -1 }).map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT])
-    expect(inferGoals(w, { defendDist: -1, ringDanger: -1 }).map((g) => g.type)).toEqual([
-      GOAL_HUNT,
-    ])
+    placeEnemy(w, 1, 2, 'basic', 'right') // 中心 (2,3) dBase 31，不在四条判据内
+    expect(inferGoals(w).map((g) => g.type)).toEqual([GOAL_HUNT])
   })
 
-  it('缺省 defendLos：守位在基地带里，且站在那儿真能打到威胁', () => {
+  it('defendStanceCell：守位在基地带里，且不比威胁更远离基地', () => {
     const w = makeWorld()
-    placeEnemy(w, 4, 16, 'basic', 'right') // 中心 (5,17) dBase 14
-    const goals = inferGoals(w, { defendDist: -1 })
-    const def = goals.find((g) => g.type === GOAL_DEFEND)!
-    const col = def.cell! % 25
-    const row = Math.floor(def.cell! / 25)
-    expect(row >= 19 && row <= 22).toBe(true)
-    expect(Math.abs(col - 5) <= 2 || Math.abs(col - 12) <= 2).toBe(true)
-    // 线的几何：格中心与敌车 2×2 车身同列（或同行）⇒ 静态能打中；空场地无遮挡。
-    const e = w.allTanks.find((t) => t.allegiance === 'enemy' && t.alive)!
-    const cx = col * CELL + CELL / 2
-    const cy = row * CELL + CELL / 2
-    const alignedX = cx >= e.x && cx <= e.x + e.w
-    const alignedY = cy >= e.y && cy <= e.y + e.h
-    expect(alignedX || alignedY).toBe(true)
+    // 玩家在 (9,20)：守位要在 8 步步行范围内（太远 = 到了基地已被拆，g154 的教训）。
+    w.player!.x = 9 * CELL
+    w.player!.y = 20 * CELL
+    const e = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'basic', 'down') // dBase 6
+    const post = defendStanceCell(w, w.player!, e)
+    expect(post).not.toBeNull()
+    if (!post) return
+    const dPost = Math.abs(post.col - BASE_POS.col) + Math.abs(post.row - BASE_POS.row)
+    const ec = { col: Math.floor(e.x / CELL), row: Math.floor(e.y / CELL) }
+    const dEnemy = Math.abs(ec.col - BASE_POS.col) + Math.abs(ec.row - BASE_POS.row)
+    expect(dPost).toBeLessThanOrEqual(dEnemy)
+    expect(dPost).toBeLessThanOrEqual(8) // 基地带内
   })
 
   it('开局哨位（opening）：无活敌 ⇒ NAVIGATE 到基地带（朝北有通路），缺省关', () => {
@@ -623,19 +620,22 @@ describe('auto-goal 纯规则目标识别', () => {
     }
   })
 
-  it('multiHunt：多车压家时按威胁分追加 HUNT 槽（主目标死后直接接下一辆）', () => {
+  it('DEFEND 目标集：所有威胁都排 HUNT（带 defend），非威胁不排', () => {
     const w = makeWorld()
-    const a = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down') // 裸奔 dBase 6
-    const b = placeEnemy(w, 3, 12, 'basic', 'right') // 中心 (4,13) dBase 19
-    const c = placeEnemy(w, 20, 2, 'basic', 'right') // 中心 (21,3) dBase 30
-    const ids = (multiHunt: number, band = 0) =>
-      inferGoals(w, { ringDanger: -1, defendDist: -1, multiHunt, multiHuntBand: band })
-        .filter((g) => g.type === GOAL_HUNT)
-        .map((g) => g.trackId)
-    expect(ids(0)).toEqual([a.id]) // 缺省：单目标
-    expect(ids(2)).toEqual([a.id, b.id, c.id]) // 危险 > 次危险 > 远车
-    expect(ids(2, 12)).toEqual([a.id]) // 带内只有 1 辆 ⇒ 不追加
-    expect(ids(2, 20)).toEqual([a.id, b.id]) // 带内 2 辆 ⇒ 追加 1 辆
+    const a = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'basic', 'down') // dBase 6
+    const b = placeEnemy(w, BASE_POS.col - 1, BASE_POS.row - 3, 'basic', 'right') // dBase 4
+    const c = placeEnemy(w, BASE_POS.col + 2, BASE_POS.row - 3, 'basic', 'left') // dBase 4
+    const far = placeEnemy(w, 20, 2, 'basic', 'right') // dBase 30，不在四条判据内
+    const goals = inferGoals(w)
+    const def = goals.find((g) => g.type === GOAL_DEFEND)!
+    expect(def.targetKind).toBe(0) // 无格标记：不是可驾驶的空间目标
+    expect(def.cell).toBe(-1)
+    const hunts = goals.filter((g) => g.type === GOAL_HUNT)
+    expect(hunts.length).toBe(3)
+    expect(hunts.every((g) => g.defend === true)).toBe(true)
+    expect(hunts.map((g) => g.slot)).toEqual([1, 2, 3])
+    expect(hunts.map((g) => g.trackId).sort()).toEqual([a.id, b.id, c.id].sort())
+    expect(hunts.some((g) => g.trackId === far.id)).toBe(false)
   })
 
   it('closeBaseSlack：眼前这辆不能比主威胁远离基地太多', () => {

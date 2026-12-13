@@ -8,12 +8,13 @@
  *
  * 纯函数、只读 `World`、零 RNG。
  */
-import { BASE_POS } from '../../constants'
+import { BASE_POS, GRID } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
+import { walkDistField } from './aim'
 import { cellCanHit, dBaseOf } from './goal-geom'
-import { centerCell } from './grid'
+import { centerCell, tankCell } from './grid'
 import { laneAhead, sealPlate } from './seal'
 
 /**
@@ -99,6 +100,53 @@ export function defendCoverCell(
         bestHits = hits
         bestDist = dist
         bestBase = dBaseCell
+        best = { col, row }
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * DEFEND 模式的 HUNT 站位（用户口径 2026-12-13）：在基地带里挑一格，满足
+ *   ① 2×2 能站；② 从那里**现在就能打到威胁**（`cellCanHit`）；
+ *   ③ **不比威胁更远离基地**（不许绕到敌人背后去）。
+ * 平局取离玩家最近，再取离基地近。找不到 ⇒ null（调用方保留原站位，不强行换）。
+ *
+ * 为什么不用 `defendCellLos`：那个只扫基地上方 2–5 行，侧面的威胁会返回 null；
+ * 这里按「基地带 ±8 格」扫，且用 dBase 比较代替固定的上方行。
+ */
+export function defendStanceCell(
+  world: World,
+  player: Tank,
+  threat: Tank,
+): { col: number; row: number } | null {
+  const pc = centerCell(player)
+  const tc = centerCell(threat)
+  const td = Math.abs(tc.col - BASE_POS.col) + Math.abs(tc.row - BASE_POS.row)
+  // 只考虑**现在走得到**的位：威胁已经贴到环墙时，基地另一侧的「能打到的位」要走 15+ 格，
+  // 到了基地已经被拆（g154：post 在环墙另一侧，玩家卡在 (9,23) 走不过去）。
+  const walk = walkDistField(world.tileMap, tankCell(player), 8)
+  const r0 = Math.max(1, BASE_POS.row - 8)
+  const r1 = Math.min(GRID - 2, BASE_POS.row)
+  const c0 = Math.max(1, BASE_POS.col - 8)
+  const c1 = Math.min(GRID - 2, BASE_POS.col + 8)
+  let best: { col: number; row: number } | null = null
+  let bestScore = Infinity
+  for (let row = r0; row <= r1; row++) {
+    for (let col = c0; col <= c1; col++) {
+      const d = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
+      if (d > td) continue
+      // 不许选到威胁自己的 2×2 车身上（`cellCanHit` 同格恒真，g154 选出了 post=敌车格）。
+      if (Math.abs(col - tc.col) <= 1 && Math.abs(row - tc.row) <= 1) continue
+      const pd = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+      if (pd > 14) continue
+      if (walk[row * 25 + col]! < 0) continue
+      if (!isPassable(world.tileMap, col, row, false)) continue
+      if (!cellCanHit(world, player, col, row, threat)) continue
+      const score = pd + 0.5 * d
+      if (score < bestScore) {
+        bestScore = score
         best = { col, row }
       }
     }

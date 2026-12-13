@@ -126,6 +126,8 @@ import { pickStanceByPath, predictEnemyPath, type PathPoint } from './predict'
 import { acuteSealTarget, laneAhead, ringBricksLeft, sealPlate, sealsLane } from './seal'
 import { cellShootsBase as cellShootsBaseAt } from './base-threat'
 import { isDefendThreat } from './defend-threat'
+import { defendStanceCell } from './goal-defend'
+
 import {
   anyEnemySeesCell,
   anyEnemySeesPlayer,
@@ -1956,6 +1958,9 @@ export class GoalController implements InputLike {
       cell: Math.min(24, c.col) + 25 * Math.min(24, c.row),
       matchKey: matchKeyOf(threat.aiState?.level, !!threat.bonus, c.col, c.row),
       trackId: threat.id,
+      // 兜底必须**抢在 SHOOT 前面**：rankOf(SHOOT) < rankOf(HUNT)，同 priority 时 SHOOT 先执行，
+      // 实测基地在 SHOOT 段里被拆（g154：set=[SHOOT,HUNT,HUNT]，基地 70→0）。
+      priority: 1,
     }
     this.baseFallbackAt = this.world.frame + 120
     this.setGoals([goal, ...this.goals])
@@ -4172,6 +4177,12 @@ export class GoalController implements InputLike {
     return null
   }
 
+  /** 当前槽是不是 DEFEND 模式的 HUNT（目标集带 DEFEND 标记 ⇒ HUNT 带 `defend`）。 */
+  private currentGoalDefend(): boolean {
+    const g = this.goals[this.goalIdx]
+    return g !== undefined && g.type === GOAL_HUNT && g.defend === true
+  }
+
   chooseStance(player: Tank, enemy: Tank): Cell | null {
     // 站位目标可临时换成「正在逼近基地」的敌车（只换站位，不动 goals / trackedId）。
     // `baseFlatFace > 0` 是 defend1 族的工作点信号：那族的目标本身就是基地威胁，换站位等于
@@ -4396,17 +4407,24 @@ export class GoalController implements InputLike {
         }
       }
     }
+    // DEFEND 模式的 HUNT（用户口径 2026-12-13）：站位改成「能打到它、且不比它更远离基地」的
+    // 基地带格（`defendStanceCell`）。找不到就保留原站位，不强行换。
+    let finalCell = picked.cell
+    if (this.currentGoalDefend()) {
+      const post = player ? defendStanceCell(this.world, player, enemy) : null
+      if (post) finalCell = post
+    }
     this.stanceEnemyCol = ec
     this.stanceEnemyRow = er
     this.stanceEnemyDir = eDir
     this.stanceTick = 0
-    this.stanceCell = picked.cell
+    this.stanceCell = finalCell
     this.stanceFace = picked.face
-    if (picked.cell) {
+    if (finalCell) {
       this.stanceLockEnemy = enemy.id
       this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
     }
-    return picked.cell
+    return finalCell
   }
 
   /**

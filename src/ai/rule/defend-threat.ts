@@ -1,18 +1,24 @@
 /**
- * defend-threat.ts — 与 `export-goal-labels-v2.ts` 的 DEFEND 标签**同一口径**的基地威胁判定。
+ * defend-threat.ts — 「这辆敌车正在威胁基地」的**唯一判定**（2026-12-13 用户口径）。
  *
- * 背景（2026-12-12 用户裁定）：`defend-gap.ts::isBaseThreat` 的旧锚点 C 要求 `aimedAtBase`
- * （炮口射线先撞 base/环墙砖），比标签脚本窄，会漏掉「不在基地列/行但正在逼近」的车。
- * 用户要求「使用 DEFEND 打标签的逻辑」——这里把 v2 labeler 的判定抽成共享纯函数：
+ * 定义：DEFEND 表征「基地处于威胁中的片段」，**没有目标格**。所有正在威胁基地的敌车都是
+ * defend target，按威胁分排序。四条判据（并集）：
  *
- *   ① `firingMap`：从 4 个基地格 + 当前仍是砖/钢的 8 个环墙格出发，沿 4 方向扫描到首个遮挡，
- *      沿途空格都是「可直射基地/环墙的站位」；敌车**站在**其中（或相邻一格）即 DEFEND；
- *   ② 兜底 `not_aligned && dist(敌车, base) <= 6`：炮口没对准基地但已经贴近基地的车也算。
+ *   c1/c2 `onFiringPosition` —— 站在能直射基地或环墙的格上，或它 4 邻格里有这种格；
+ *   c3    A* 走格数 ≤ `DEFEND_ASTAR_RADIUS`（从环墙出发的多源 BFS，不穿砖/钢/水）；
+ *   c4    沿当前朝向，到基地/环墙之间**正好隔 2 块砖**（钢 ⇒ 永不可能）。
  *
- * 与 labeler 的差异：本模块只判「这一拍 Greedy 是否该把敌车当基地威胁」，不生成 label 落格
- * 与 `defendCandidates`（那是语料格式，保持 labeler 独占）。
+ * 与旧版的差别（旧版 = 语料 v2 标签口径 + 12 格半径门）：
+ *   · 去掉「曼哈顿 ≤6 且 not_aligned」兜底，换成 A* 判据（路径距离，不受墙外绕路欺骗）；
+ *   · 去掉 12 格半径门——语料标签本来就没有这道门（实测标签 24.1% vs 带门 12.1%）；
+ *   · 新增 c4（「再打两块墙就能直射」的前瞻情形）。
+ *
+ * 口径限制：c4 走**格心射线**，不是 `seal.ts` 的 4px 弹丸带；跨格边界会差一格。
+ *
+ * 缓存：`firingMap` / BFS 距离场都只依赖地形，按 `TileMap.revision` 精确失效（§127 同一约定），
+ * 所以单次调用（执行器的 `baseThreatLock`）也不会重复建图。
  */
-import { BASE_POS, GRID, type Direction } from '../../constants'
+import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../constants'
 import { RING_CELLS } from '../../utils/base-ring'
 import type { TileMap } from '../../game/TileMap'
 import type { Tank } from '../../types'
@@ -22,18 +28,10 @@ export interface CellXY {
   row: number
 }
 
-export const DEFEND_THREAT_RADIUS = 12
-/** `not_aligned` 兜底的近距离阈值（与 v2 标签一致）。 */
-export const DEFEND_NOT_ALIGNED_RADIUS = 6
-/** 兜底扫描时的最大射线长度（与 labeler 一致）。 */
-const RAY_MAX = 40
+/** c3 的 A* 半径（格，走格数）。 */
+export const DEFEND_ASTAR_RADIUS = 6
 
-const BASE_CELLS: ReadonlyArray<CellXY> = [
-  { col: BASE_POS.col, row: BASE_POS.row },
-  { col: BASE_POS.col + 1, row: BASE_POS.row },
-  { col: BASE_POS.col, row: BASE_POS.row + 1 },
-  { col: BASE_POS.col + 1, row: BASE_POS.row + 1 },
-]
+const N = GRID * GRID
 
 const DIRS: ReadonlyArray<{ dc: number; dr: number }> = [
   { dc: 0, dr: -1 },
@@ -42,16 +40,18 @@ const DIRS: ReadonlyArray<{ dc: number; dr: number }> = [
   { dc: 1, dr: 0 },
 ]
 
+const PASSABLE = new Set(['empty', 'grass', 'ice'])
+
 export function cellOfTank(t: Tank): CellXY {
-  return { col: Math.floor(t.x / GRID_CELL), row: Math.floor(t.y / GRID_CELL) }
+  return { col: Math.floor(t.x / CELL), row: Math.floor(t.y / CELL) }
 }
 
-// `GRID` 是格数；`CELL` 才是像素宽。避免把两者混用。
-import { CELL as GRID_CELL } from '../../constants'
+// ------------------------------------------------------------------ 地形缓存
 
-function manhattan(a: CellXY, b: CellXY): number {
-  return Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
-}
+let cacheTiles: TileMap | null = null
+let cacheRev = -1
+let cacheFiring: Map<number, CellXY> = new Map()
+let cacheField: Int16Array = new Int16Array(N).fill(-1)
 
 /** 当前仍是砖/钢、可作为射击目标的环墙格。 */
 function liveRingTargets(tm: TileMap): CellXY[] {
@@ -69,7 +69,13 @@ function liveRingTargets(tm: TileMap): CellXY[] {
  * 与 v2 标签 `computeFiringPositions` 逐行同构。
  */
 export function computeFiringPositions(tm: TileMap): Map<number, CellXY> {
-  const targets: CellXY[] = [...BASE_CELLS, ...liveRingTargets(tm)]
+  const targets: CellXY[] = [
+    { col: BASE_POS.col, row: BASE_POS.row },
+    { col: BASE_POS.col + 1, row: BASE_POS.row },
+    { col: BASE_POS.col, row: BASE_POS.row + 1 },
+    { col: BASE_POS.col + 1, row: BASE_POS.row + 1 },
+    ...liveRingTargets(tm),
+  ]
   const map = new Map<number, CellXY>()
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i]!
@@ -90,7 +96,64 @@ export function computeFiringPositions(tm: TileMap): Map<number, CellXY> {
   return map
 }
 
-/** 敌车是否「站/贴」在可直射基地的格位上（v2 标签 `defendHits` 的 score 0/1）。 */
+/**
+ * 从环墙格出发的多源 BFS（dist 0 = 环墙），只走坦克能站的格。
+ * 只展开到 `DEFEND_ASTAR_RADIUS + 1`，更远的一律记 99（判据用不到）。
+ */
+export function buildDefendField(tm: TileMap): Int16Array {
+  const field = new Int16Array(N).fill(-1)
+  const queue = new Int32Array(N)
+  let head = 0
+  let tail = 0
+  for (let i = 0; i < RING_CELLS.length; i++) {
+    const c = RING_CELLS[i]!
+    const idx = c.row * GRID + c.col
+    if (field[idx] !== -1) continue
+    field[idx] = 0
+    queue[tail++] = idx
+  }
+  const grid = tm.grid
+  const cap = DEFEND_ASTAR_RADIUS + 1
+  while (head < tail) {
+    const idx = queue[head++]!
+    const d = field[idx]!
+    if (d >= cap) continue
+    const col = idx % GRID
+    const row = (idx / GRID) | 0
+    for (let k = 0; k < DIRS.length; k++) {
+      const nc = col + DIRS[k]!.dc
+      const nr = row + DIRS[k]!.dr
+      if (nc < 0 || nc >= GRID || nr < 0 || nr >= GRID) continue
+      const ni = nr * GRID + nc
+      if (field[ni] !== -1) continue
+      if (!PASSABLE.has(grid[nr]![nc]!)) continue
+      field[ni] = d + 1
+      queue[tail++] = ni
+    }
+  }
+  return field
+}
+
+function ensureCache(tm: TileMap): void {
+  if (cacheTiles === tm && cacheRev === tm.revision) return
+  cacheFiring = computeFiringPositions(tm)
+  cacheField = buildDefendField(tm)
+  cacheTiles = tm
+  cacheRev = tm.revision
+}
+
+/** 地形相关的缓存（测试/工具可显式预热；不预热就按 `revision` 惰性建）。 */
+export function defendTerrainCache(tm: TileMap): {
+  firing: Map<number, CellXY>
+  field: Int16Array
+} {
+  ensureCache(tm)
+  return { firing: cacheFiring, field: cacheField }
+}
+
+// ------------------------------------------------------------------ 四条判据
+
+/** 敌车是否「站/贴」在可直射基地的格位上（c1 + c2）。 */
 export function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): boolean {
   if (firing.has(enemy.row * GRID + enemy.col)) return true
   for (let d = 0; d < DIRS.length; d++) {
@@ -104,11 +167,82 @@ export function onFiringPosition(enemy: CellXY, firing: Map<number, CellXY>): bo
 }
 
 /**
+ * 沿当前朝向，到基地/环墙之间隔了几块砖（c4 的度量）。
+ *   0 = 已经是直射位（射线直接撞到基地/环墙）；2 = 再打两块砖才通；99 = 钢/出界/不通。
+ */
+export function bricksAhead(tm: TileMap, t: Tank): number {
+  const v = DIR_VECTORS[t.dir]
+  if (v.dx === 0 && v.dy === 0) return 99
+  const grid = tm.grid
+  const c = cellOfTank(t)
+  let col = c.col + v.dx
+  let row = c.row + v.dy
+  let bricks = 0
+  for (let k = 0; k < 40; k++) {
+    if (col < 0 || col >= GRID || row < 0 || row >= GRID) return 99
+    const tile = grid[row]![col]!
+    if (tile === 'base') return bricks
+    if (tile === 'steel') return 99
+    if (tile === 'brick') {
+      // 环墙砖本身就是直射目标：到它为止，砖数就是答案。
+      for (let i = 0; i < RING_CELLS.length; i++) {
+        const r = RING_CELLS[i]!
+        if (r.col === col && r.row === row) return bricks
+      }
+      bricks += 1
+      if (bricks > 8) return 99
+    }
+    col += v.dx
+    row += v.dy
+  }
+  return 99
+}
+
+/**
+ * 单辆敌车是否满足 DEFEND 判据。
+ * `firing` / `field` 可由调用方预算（批处理便宜）；缺省走按地形 revision 的缓存。
+ */
+export function isDefendThreat(
+  world: { tileMap: TileMap },
+  t: Tank,
+  firing?: Map<number, CellXY>,
+  field?: Int16Array,
+): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  const tm = world.tileMap
+  if (!firing || !field) ensureCache(tm)
+  const f = firing ?? cacheFiring
+  const p = field ?? cacheField
+  const c = cellOfTank(t)
+  if (onFiringPosition(c, f)) return true
+  const d = p[c.row * GRID + c.col] ?? -1
+  if (d >= 0 && d <= DEFEND_ASTAR_RADIUS) return true
+  return bricksAhead(tm, t) === 2
+}
+
+/** 当前所有满足 DEFEND 判据的敌车（每拍最多建一次图）。 */
+export function defendThreats(world: { tileMap: TileMap; allTanks: readonly Tank[] }): Tank[] {
+  const { firing, field } = defendTerrainCache(world.tileMap)
+  const out: Tank[] = []
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (isDefendThreat(world, t, firing, field)) out.push(t)
+  }
+  return out
+}
+
+/**
  * v2 标签的 `threatCase`：敌车是否与任一基地格/活环墙格同行或同列。
- * 不同行同列 ⇒ `'not_aligned'`（触发 ≤6 格兜底）。
+ * 不同行同列 ⇒ `'not_aligned'`。保留给探针/语料对照，不再是 DEFEND 判据。
  */
 export function threatCase(enemy: CellXY, tm: TileMap): 'aligned' | 'not_aligned' {
-  const targets: CellXY[] = [...BASE_CELLS, ...liveRingTargets(tm)]
+  const targets: CellXY[] = [
+    { col: BASE_POS.col, row: BASE_POS.row },
+    { col: BASE_POS.col + 1, row: BASE_POS.row },
+    { col: BASE_POS.col, row: BASE_POS.row + 1 },
+    { col: BASE_POS.col + 1, row: BASE_POS.row + 1 },
+    ...liveRingTargets(tm),
+  ]
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i]!
     if (enemy.row !== t.row && enemy.col !== t.col) continue
@@ -117,39 +251,5 @@ export function threatCase(enemy: CellXY, tm: TileMap): 'aligned' | 'not_aligned
   return 'not_aligned'
 }
 
-/**
- * 单辆敌车是否满足 DEFEND 标签的基地威胁判据。
- * `radius` 缺省 12（= v2 `THREAT_RADIUS`），`firing` 可由 `computeFiringPositions` 预计算复用。
- */
-export function isDefendThreat(
-  world: { tileMap: TileMap },
-  t: Tank,
-  firing: Map<number, CellXY> = computeFiringPositions(world.tileMap),
-  radius = DEFEND_THREAT_RADIUS,
-): boolean {
-  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
-  const c = cellOfTank(t)
-  const d = manhattan(c, BASE_POS)
-  if (d > radius) return false
-  if (onFiringPosition(c, firing)) return true
-  // 兜底：炮口没对准基地，但已贴到基地 6 格内（v2 标签「不在任何直射线、但距基地 ≤6 格」）。
-  return d <= DEFEND_NOT_ALIGNED_RADIUS && threatCase(c, world.tileMap) === 'not_aligned'
-}
-
-/** 当前所有满足 DEFEND 标签判据的敌车（每拍最多扫一次 firingMap）。 */
-export function defendThreats(
-  world: { tileMap: TileMap; allTanks: readonly Tank[] },
-  radius = DEFEND_THREAT_RADIUS,
-): Tank[] {
-  const firing = computeFiringPositions(world.tileMap)
-  const out: Tank[] = []
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
-    if (isDefendThreat(world, t, firing, radius)) out.push(t)
-  }
-  return out
-}
-
-/** `Direction` 仅为与 labeler 的 dirs 数组同型保留（当前四向扫描用 DIRS 字面量）。 */
+/** `Direction` 仅为与旧导出同型保留。 */
 export type DefendDir = Direction
-void RAY_MAX

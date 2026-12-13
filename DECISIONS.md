@@ -18704,3 +18704,60 @@ HUNT 被挤得越狠。**缺省关**，保留旋钮。
 
 **下一步**：败局仍集中在 DEFEND 站位不可达（`(9,24)` 与走位背离威胁）。下一个杠杆是
 DEFEND 目标格的**可达性 + 面向威胁**校验，不是继续调 SHOOT 开火门。
+
+## §2026-12-13-rule-ai-defend-marker — DEFEND 改成状态标记 + 全威胁 HUNT 队列；四条切换规则
+
+**触发（用户，逐字）**：「重新定义 rule ai 的 defend goal：defend 用于表征基地处于威胁中的游戏片段；
+所有正在威胁基地的敌人都是 defend target，根据它们的威胁程度排优先级；defend 没有 target 格子；
+defend 期间必须叠加 hunt goal……人类录像打 defend 标签的规则，也是 rule ai 应该切换到 defend goal 的规则」。
+
+**定义（落 `docs/rule-ai.md §DEFEND 定位`）**：DEFEND = 状态标记（`targetKind:0`、无 cell），不是可驾驶的
+空间目标。同一目标集里为每辆威胁车出一个 HUNT（`defend:true`），按威胁分排序，最多 4 槽。执行器
+`resolveGoal` 跳过无格 DEFEND；HUNT 站位改用 `goal-defend.ts::defendStanceCell`（能打到威胁 + 不比威胁更远离基地）。
+
+**四条切换规则（`defend-threat.ts::isDefendThreat` 唯一实现，并集）**：c1/c2 直射位或它 4 邻格
+（`onFiringPosition`）；c3 A* 走格数 ≤6（环墙多源 BFS，不穿砖/钢/水）；c4 当前朝向到基地/环墙正好隔
+2 块砖（钢 ⇒ 永假）。去掉旧版的「曼哈顿 ≤6 且 not_aligned」兜底与 12 格半径门。
+
+**离线探针（`tools/sim/human-replay/defend-rule-probe.ts`，185 局 / 110 万有敌拍）**：并集 **25.6%**；
+语料 v2 口径 24.1%；带 12 格半径的旧 `isDefendThreat` **12.1%**。只有新规则开 1.5pp、只有旧口径开 0.005pp
+⇒ 新规则是语料标签的**严格超集**，主差量是**去掉半径门**。c4 独占 3,357 拍（0.30%）⇒ 经典关几乎不触发。
+c3 A*≤6 每拍 0.111 vs 曼哈顿≤6 0.065 ⇒ A* 在这里**更宽**（BFS 以环墙为 0，贴墙站是 1）。
+
+**区分度**：DEFEND=on 时人类炮口对着威胁车 24.1%、off 8.3%；炮口+开火 20.0% vs 6.9%；基地掉血 74 拍里
+94.6% 有 DEFEND。威胁车基地距离 p50 11 / p90 23 格 ⇒ 标签本来就包含远车。
+
+**权重拟合（kill 标签 = 下一辆杀谁，300 拍窗口）**：base-only top-1 **71.4%**（随机 47.7%），全部 10 因子
+86.1%；`-dPlayer` AUC 0.781、`掉血比例` 0.715、`-dBase 曼哈顿` 0.674。⇒ 基地因子有信号但只解释约 45% 的
+可解释部分，人类主要是「离我近 + 补刀」。v1 因此**不改排序公式**，沿用 `threatScore`；拟合系数有共线性翻号
+（A* −0.26、几发拆基地 −0.12），不写进代码。
+
+**被否决的备选**：① DEFEND 带实体目标、执行器当 HUNT 跑（省槽，但 set head 失去 DEFEND 类）；
+② 只执行威胁分第一辆（多槽实测 112/115 vs 122，§2026-12-13-rule-ai-multihunt-band）。用户拍板：标记 + 独立 HUNT、全部排队。
+
+**语料未动**：labeler 仍是 v2（与新并集差 1.5pp）。改标签器 = `labelVersion` 升版 + 重导 + DEFEND target 门
+重算，按 §15.5 另开实验；本轮只改规则层。
+
+## §2026-12-13-rule-ai-last-shoot-phase-cmp — 最后一段 SHOOT 接管的逐阶段对照；兜底抢不过 SHOOT 已修
+
+**场景（用户，逐字）**：「从 x202 人类录像集中的最后一个 shoot 片段开始时刻用 rule ai 接管，注入当时的人类
+goal，跑仿真直至终局。比较 rule 接管 vs human 重放 在各个阶段的 goal 设定与切换，以及各个 goal 阶段的游戏
+指标表现……迭代优化直至对齐甚至超越人类」。工具 `tools/sim/human-replay/last-shoot-cmp{,-run,-worker}.ts`
+（201 局，逐 tick 记两臂目标集签名 + 每阶段拍/击杀/基地掉血/玩家掉血/dBase）。
+
+**基线**：人类 **191（95.0%）** vs 规则 **181（90.0%）**；基地被拆 10 vs 20；翻转 14:4（McNemar p≈0.031）。
+击杀 3.5 vs 3.4、HUNT 段基地掉血 0.08 vs 0.06 ⇒ **差距全在 DEFEND 的基地保护**：
+DEFEND 每 100 拍基地掉血 **1.56 vs 6.18**，而规则击杀更多（0.38 vs 0.22）。
+
+**已修（机制性，测试覆盖）**：
+· `maybeBaseFallback` 的兜底 HUNT 与 SHOOT 同 priority 时被 canonical rank 压在后面 ⇒ 基地在 SHOOT 段
+  被拆（g154：`set=[SHOOT,HUNT,HUNT]`、fb=1、基地 70→0）。兜底 HUNT 加 `priority: 1`。
+· `defendStanceCell` 会选到威胁自己的 2×2 格（同格 `cellCanHit` 恒真）和环墙另一侧 15+ 步的位（玩家卡死
+  在 (9,23)）⇒ 排除车身 + `walkDistField` 8 步可达上限。
+
+**被否决的变体**（胜/基地被拆/ DEFEND 掉血每百拍）：旧 `defendCellLos` 守位 180/20/5.48；不覆盖守位
+181/20/6.68；`stallAbandonTicks=90` 171/23/6.03（6 超时）⇒ **守位选格不是杠杆**，不要再调同一处。
+
+**结论**：击杀/HUNT/PICKUP 已对齐；**未对齐的是 DEFEND 封弹道与多威胁轮换**。下一步按此顺序：
+① 守位换成「威胁→基地」弹道格（车身挡弹）；② 主 HUNT 按「谁先开火」而不仅是威胁分轮换；
+③ DEFEND 段内限制长转场（≤3 格微调）。**HOLD 16.8% 是 601 拍的 stage-clear 尾巴**，不是发呆，不改。

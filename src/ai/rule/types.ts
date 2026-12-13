@@ -61,6 +61,12 @@ export interface GoalTokenLike {
    * 依据：人类相邻 SHOOT 段换位格距 p50 4 格、段尾去向 NAV 20.2%（x202 201 局）。
    */
   stanceHop?: boolean
+  /**
+   * **DEFEND 模式的 HUNT**（用户口径 2026-12-13）：目标集里有 DEFEND 标记时，为每个威胁车
+   * 出的 HUNT 都带它。执行器据此把站位限制在「能打到它、且不比它更远离基地」的格子上
+   * （`goal-defend.ts::defendStanceCell`）。缺省无 ⇒ 行为与旧版逐字节一致。
+   */
+  defend?: boolean
 }
 
 export interface GoalControllerOptions {

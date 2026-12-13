@@ -18,7 +18,7 @@ God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选
 | `index.ts` | 对外门面：目标枚举、`GoalController`、冰期编排、调度层 |
 | `auto-goal.ts` | **上层目标层编排器**：`inferGoals(world, opts) → GoalTokenLike[]`（选主威胁 → 守位 → 拾取 → 多槽 → SHOOT） |
 | `goal-threat-score.ts` | 主威胁打分：离基地近 / 裸奔弹道 / 能直射基地 / 贴身 / 残血 |
-| `goal-defend.ts` | 守位三种口径：能打到威胁（缺省）/ 覆盖多威胁 / 旧口径兜底 |
+| `goal-defend.ts` | DEFEND 模式的 HUNT 站位（`defendStanceCell`）+ 旧守位口径（`lowHpRetreat` 仍用） |
 | `goal-pickup.ts` | 顺路拾取（8 格内最近道具；16 格内且绕路 ≤ 6 格的也捡；freeze/bomb/fence 近处优先） |
 | `goal-shoot.ts` | 站定狙击与狙击位（`shootMode='spot'/'enemy'`、对枪优势、价值排序） |
 | `goal-opening.ts` | 开局哨位（`opening` 臂，缺省关） |
@@ -26,7 +26,7 @@ God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选
 | `goal-geom.ts` | 共用几何：基地距离、朝北长射界、从某格能否命中 |
 | `types.ts` | 目标枚举 `GOAL_*`、`GoalTokenLike`、`GoalControllerOptions`、统计 |
 | `controller.ts` | **下层执行器**：`GoalController` 本体（槽序仲裁、弹槽、看门狗、重锚、开火/走路） |
-| `defend-threat.ts` / `base-threat.ts` / `seal.ts` | 守位与基地威胁的几何（上层用；`controller.ts` 共用同一套口径） |
+| `defend-threat.ts` / `base-threat.ts` / `seal.ts` | DEFEND 四条判据的唯一实现 + 基地威胁/封路几何（上层与执行器共用） |
 | `threat.ts` | 威胁评分、炮口覆盖、压家判定 |
 | `tracking.ts` / `predict.ts` / `lead.ts` | 目标跟踪与射击预判 |
 | `freeze.ts` / `dispatch.ts` | 冰期（`world.freezeTimer > 0`）的阶段编排与执行器调度 |
@@ -105,6 +105,32 @@ HUNT 期间切换 goal / target 的五种情形（实现见 `auto-goal.ts` + `tr
 「立刻重规划」的实现：`TrackingIO.replanPending` 由 `advanceGoal`（击杀 / targetGone / invalid / unreachable）
 置位，注入循环每拍检查 `ctl.consumeReplan()`，命中就当场重跑 `inferGoals`，不再等 `every=12`。
 
+### DEFEND 定位（用户口径 2026-12-13）— 状态标记，不是目标格
+
+> DEFEND 表征**基地处于威胁中的游戏片段**。它**没有目标格**；所有正在威胁基地的敌车都是 defend target，
+> 按威胁程度排优先级。DEFEND 期间**必须叠加 HUNT**，由 HUNT 指引底层执行。
+
+**切换规则（`defend-threat.ts::isDefendThreat`，与标签同源的唯一实现）**：
+
+| # | 判据 | 实现 |
+|---|---|---|
+| c1/c2 | 站在能直射基地/环墙的格上，或 4 邻格里有这种格 | `onFiringPosition` |
+| c3 | A* 走格数 ≤ 6（环墙为 0，不穿砖/钢/水） | `buildDefendField` 多源 BFS |
+| c4 | 当前朝向到基地/环墙**正好隔 2 块砖** | `bricksAhead`（钢 ⇒ 永假） |
+
+四条是**并集**。旧版的「曼哈顿 ≤6 且 `not_aligned`」兜底与 12 格半径门都已去掉
+（语料标签本来就没半径门：并集 25.6% vs 24.1% vs 带门 12.1%，185 局）。
+
+**目标集形态**：一个 `DEFEND`（`targetKind:0`、`cell:-1`）+ 每辆威胁车一个 `HUNT`（`defend:true`），
+按 `threatScore` 排序，最多 4 槽。执行器 `resolveGoal` 跳过无格 DEFEND；HUNT 的站位由
+`defendStanceCell` 限制为「现在能打到它、且不比它更远离基地」的基地带格。
+
+**威胁分**：v1 沿用 `threatScore`（离基地近 / 裸奔 / 能直射 / 贴身）。候选因子与拟合读数见
+`DECISIONS §2026-12-13-rule-ai-defend-marker`：基地因子能解释约 45% 的人类选择，其余是「离玩家近 + 补刀」。
+
+**口径限制**：c4 走格心射线，不是 4px 弹丸带；语料标签仍是 v2（与并集差 1.5pp），改标签器需要
+`labelVersion` 升版 + 重导，另开实验。
+
 ### SHOOT 定位（用户口径 2026-12-13）— 狙击**位置**，不是打击目标
 
 > SHOOT 是在**安全位置**、**基地无威胁**时对**游荡敌人**的远程狙击。**没有特定的打击目标**：哪个敌人进入
@@ -114,7 +140,7 @@ HUNT 期间切换 goal / target 的五种情形（实现见 `auto-goal.ts` + `tr
 
 | # | 触发 | 转向 | 规则层判据 |
 |---|---|---|---|
-| 1 | 有敌人即将打基地 | **DEFEND + HUNT** | `baseThreatTank`（能直射基地 / 裸奔弹道 `laneAhead==='base'` / `dBase ≤ 6`）或守位目标成立 |
+| 1 | 有敌人即将打基地 | **DEFEND + HUNT** | `defendThreats` 非空（四条并集，见 `§DEFEND 定位`）或 `baseThreatTank` 成立 |
 | 2 | 玩家被敌人火线覆盖、无对枪优势 | **HUNT**（闪避保命） | `enemyLaneCovers(敌, 玩家格)` 命中 ⇒ 不站 |
 | 3 | 有高价值道具掉落且在安全前提下可达 | **PICKUP** | `PICKUP_FIRST_TYPES`（freeze/bomb/fence）在半径内且道具格不被炮口覆盖 |
 | 4 | 敌人多数聚集到远方角落、当前狙击位将长时间没有目标 | **HUNT 转场**（朝最逼近基地的那辆 / 敌人聚集处去），到位后有人进火线就开新的一段 SHOOT | `expectAtCell`（未来 `shootHorizon` 拍**走进本位火线**的敌车数）< `shootExpectMin` ⇒ 立刻转场；**不是「发呆 N 拍」计时** |
@@ -352,6 +378,21 @@ token 的 `untilFrame` 上（目标层时序元数据，执行器忽略）。
   缺省 `shootPressureMax=0.2` / `band=40`：整局 199 局 **105 → 127 胜（52.8%→63.8%）**、
   残局 **178 → 183 胜**（与人类 189 统计上不可区分，翻转 4:10）。窄带 band=16 无效。
 - `shootEndgameOff`（剩余敌人数门）已否决、退回 0；回退压力门用 `--shoot-pressure 0`。
+
+#### 最后一段 SHOOT 接管的逐阶段对照（2026-12-13）
+
+工具 `tools/sim/human-replay/last-shoot-cmp.ts`：每局最后一段 SHOOT 段首接管，逐 tick 记两臂的
+目标集签名与每阶段指标。201 局：人类 **191（95.0%）** vs 规则 **181（90.0%）**，基地被拆 10 vs 20，
+翻转 14:4（p≈0.031）。**击杀/HUNT/PICKUP 已对齐**（3.4 vs 3.5 击杀、HUNT 段基地掉血 0.06 vs 0.08）；
+**差距全在 DEFEND**：每 100 拍基地掉血 **6.18 vs 1.56**，而规则击杀更多（0.38 vs 0.22）⇒
+规则用基地血换击杀、人类用站位封弹道。
+
+已修的机制缺陷：① 基地兜底 HUNT 被 canonical rank 压在 SHOOT 后（`priority:1` 后修复）；
+② `defendStanceCell` 会选到威胁车身格 / 环墙另一侧 15+ 步的位（排除 2×2 + 8 步可达上限）。
+守位选格不是杠杆（旧 `defendCellLos`、不覆盖、`stallAbandonTicks=90` 都 171–181）；
+下一步是「威胁→基地」弹道格、多威胁按「谁先开火」轮换、DEFEND 段内 ≤3 格微调。
+读数与逐阶段表：`reports/last-shoot-takeover-phase-cmp-20261213.md`。
+HOLD 16.8% 是清场后 601 拍的 stage-clear 尾巴，不是发呆。
 
 
 ## 基准：人类目标 vs 自我规划（2026-12-12 校准）

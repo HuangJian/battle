@@ -33,8 +33,9 @@
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
+import { defendThreats } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
-import { defendCell, defendCellLos, defendCoverCell } from './goal-defend'
+import { defendCell, defendCellLos } from './goal-defend'
 import { dBaseOf } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import { PICKUP_FIRST_TYPES, nearestPickup, nearestPickupOnWay } from './goal-pickup'
@@ -57,7 +58,7 @@ import {
 } from './goal-shoot'
 import { threatScore } from './goal-threat-score'
 import { centerCell, tankCell } from './grid'
-import { laneAhead, ringBricksLeft } from './seal'
+import { laneAhead } from './seal'
 import { enemyLaneCovers } from './threat'
 import {
   GOAL_DEFEND,
@@ -366,19 +367,15 @@ export interface AutoGoalOptions {
  * + 可选的多 HUNT 槽 + 可选的 SHOOT。无存活敌人 ⇒ `[]`（清场/等刷新）；HOLD 由执行器处理。
  */
 export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
-  const ringDanger = opts.ringDanger ?? 2
-  const defendDist = opts.defendDist ?? 8
   const huntRadius = opts.huntRadius ?? 40
   const nearBaseDist = opts.nearBaseDist ?? 16
   const closeRadius = opts.closeRadius ?? 5
   const closeBonus = opts.closeBonus ?? 6
   const lowHpRetreat = opts.lowHpRetreat ?? 0
-  const defendLos = opts.defendLos !== false
   const stick = opts.stick ?? 0
   const multiHunt = Math.max(0, opts.multiHunt ?? 0)
   const multiHuntBand = opts.multiHuntBand ?? 0
   const baseShooterFirst = opts.baseShooterFirst === true
-  const defendCover = opts.defendCover === true
   const pickupRadius = opts.pickupRadius ?? 8
   // `pickupRadius: 0` = 拾取全关（含顺路）；否则宽半径缺省 16。
   const pickupWide = pickupRadius <= 0 ? 0 : (opts.pickupWide ?? 16)
@@ -424,6 +421,13 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const prevHopGoal = opts.prev?.find((g) => g.type === GOAL_NAVIGATE && g.stanceHop === true)
 
   const player = world.player && world.player.alive ? world.player : null
+  // DEFEND（用户口径 2026-12-13）：基地处于威胁中的片段 ⇒ **所有**威胁车按威胁分排队。
+  // 集合判据与语料标签同源（`defend-threat.ts` 四条规则的并集），执行由 HUNT 承担。
+  const defendList: Tank[] = defendThreats(world)
+  defendList.sort(
+    (a, b) => threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
+  )
+  const defending = defendList.length > 0
   // 基地附近有没有车：有 ⇒ 按「离基地」排；没有 ⇒ 允许「先清身边 3 格内的车」
   // （g143：三辆车 dBase 24/36/30，人类先打 (6,0) 的 720）。
   let nearBase = false
@@ -540,6 +544,8 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
       if (prevScore <= threatScore(world, best, player, closeBonus) + stick) best = prevTank
     }
   }
+  // 有基地威胁 ⇒ 主目标固定为威胁分最高的那辆（不再被 close / stick 抢走）。
+  if (defending) best = defendList[0]!
   if (!best) {
     // 开局 / 等刷新：没有活敌。人类不会站在出生点——立刻北上到基地带（见 `opening` 的读数）。
     if (opts.opening === true && player && world.frame <= (opts.openingWindow ?? 900)) {
@@ -550,29 +556,10 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   }
   const c = centerCell(best)
   const goals: GoalTokenLike[] = []
-  const lane = laneAhead(world, best)
-  let defend: GoalTokenLike | null = null
-  if (
-    ringBricksLeft(world) <= ringDanger ||
-    dBaseOf(best) <= defendDist ||
-    lane === 'base' ||
-    lane === 'ring'
-  ) {
-    const covered =
-      defendCover && player ? defendCoverCell(world, player, tanks, huntRadius, best) : null
-    const cell =
-      covered ??
-      (defendLos && player ? defendCellLos(world, player, best) : null) ??
-      defendCell(world, best)
-    if (cell) {
-      defend = {
-        type: GOAL_DEFEND,
-        targetKind: 1,
-        cell: Math.min(24, cell.col) + 25 * Math.min(24, cell.row),
-        slot: 0,
-      }
-    }
-  }
+  // DEFEND 是**状态标记**（无目标格）：只表示基地受威胁，执行交给同集的 HUNT。
+  const defend: GoalTokenLike | null = defending
+    ? { type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 }
+    : null
   let pickup: GoalTokenLike | null = null
   if (player) {
     // 先看半径内的；没有则看「去目标路上顺手」的（宽半径 + 绕路上限）。
@@ -638,6 +625,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     matchKey: matchKeyOf(best.aiState?.level, !!best.bonus, c.col, c.row),
     trackId: best.id,
   }
+  if (defending) hunt.defend = true
   // SHOOT = 狙击位置（用户口径 2026-12-13）：状态只写在目标 token 的 `untilFrame` 上，由调用方回传。
   //   · SHOOT 的 `cell` = 正在据守的位；换位判据不是「发呆多少拍」，而是 `expectAtCell`
   //     （未来 `shootHorizon` 拍会有多少敌车进这条行/列）。
@@ -691,7 +679,23 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   // 下一辆，不用等 12 拍的下一份目标集。候选按威胁分（离基地近 / 裸奔 / 能直射 / 贴身）排，
   // 只在 `multiHuntBand` 门内（0 = 不限）追加。
   const extraHunts: GoalTokenLike[] = []
-  if (multiHunt > 0) {
+  if (defending) {
+    // 所有威胁都排队（执行器 4 槽上限）：主目标 + 最多 3 个副目标，顺序 = 威胁分。
+    const cap = Math.min(3, defendList.length - 1)
+    for (let i = 0; i < cap; i++) {
+      const t = defendList[i + 1]!
+      const tc = centerCell(t)
+      extraHunts.push({
+        type: GOAL_HUNT,
+        targetKind: 2,
+        slot: 2 + i,
+        cell: Math.min(24, tc.col) + 25 * Math.min(24, tc.row),
+        matchKey: matchKeyOf(t.aiState?.level, !!t.bonus, tc.col, tc.row),
+        trackId: t.id,
+        defend: true,
+      })
+    }
+  } else if (multiHunt > 0) {
     let inBand = 0
     for (let i = 0; i < tanks.length; i++) {
       const t = tanks[i]!

@@ -16,6 +16,7 @@ import { centerCell, decodeCell26, tankCell } from './grid'
 import { cellOf, matchEntity, nearestEnemy, pickEntityAtSlot, driftBudget } from './pathing'
 import {
   GOAL_ATTACK,
+  GOAL_DEFEND,
   GOAL_HOLD,
   GOAL_HUNT,
   GOAL_NONE,
@@ -88,6 +89,11 @@ export function resolveGoal(io: TrackingIO): void {
   while (io.goalIdx < io.goals.length) {
     const g = io.goals[io.goalIdx]
     if (!g || g.type === GOAL_NONE || g.type === GOAL_HOLD) break
+    // DEFEND 是无目标格的**状态标记**（基地受威胁）：不驱动，直接跳到同集的 HUNT。
+    if (g.type === GOAL_DEFEND && (g.targetKind ?? 1) !== 1) {
+      io.goalIdx += 1
+      continue
+    }
     // A1：实体目标初始化跟踪。
     // **有 matchKey 就以它为身份锚，不信槽序** —— 槽序只是「模型输出 → 执行器」的约定点，
     // 两者之间隔了一拍，相邻敌人的排序可能已翻转（实测失配就是这么来的，不是敌人换了 tier）。
