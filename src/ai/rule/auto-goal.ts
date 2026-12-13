@@ -43,14 +43,17 @@ import {
   anyInLine,
   duelAdvantage,
   duelBlocked,
+  expectAtCell,
   pcCell,
   pickShootTarget,
   pickSnipeSpot,
   shootTickAt,
+  uncoveredMuzzles,
 } from './goal-shoot'
 import { threatScore } from './goal-threat-score'
-import { centerCell } from './grid'
+import { centerCell, tankCell } from './grid'
 import { laneAhead, ringBricksLeft } from './seal'
+import { enemyLaneCovers } from './threat'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
@@ -59,6 +62,16 @@ import {
   GOAL_SHOOT,
   type GoalTokenLike,
 } from './types'
+
+/**
+ * 25×25 顶点格是否落在玩家 2×2 足迹（左上角 `col,row`）里——与执行器的到达判据同口径。
+ */
+function coversCell(cell: number, col: number, row: number): boolean {
+  if (cell < 0) return false
+  const c = cell % 25
+  const r = (cell / 25) | 0
+  return c >= col && c <= col + 1 && r >= row && r <= row + 1
+}
 
 export interface AutoGoalOptions {
   /**
@@ -136,6 +149,81 @@ export interface AutoGoalOptions {
    * 就是放基地被打，所以缺省关，只作 A/B。
    */
   shootHold?: boolean
+  /**
+   * **SHOOT = 狙击位置**（用户口径 2026-12-13；面板缺省开，`--no-shoot-stand` 关）。
+   *
+   * SHOOT 是在**安全位置**、**基地无威胁**时对**游荡敌人**的远程狙击：**没有特定的打击目标**，哪个敌人
+   * 进入火线能打到就打它（打到就是赚到）。目标是**据守的格**（`targetKind:1`），不是某个敌人，
+   * **命中/击杀都不会结束它**。结束只有四种变化（见 `docs/rule-ai.md §SHOOT 定位`）：
+   *   ① 敌人即将打基地 ⇒ DEFEND + HUNT（`baseThreatTank` / 守位目标）；
+   *   ② 玩家被敌人火线覆盖、无对枪优势 ⇒ HUNT 闪避（`enemyLaneCovers`）；
+   *   ③ 高价值道具（freeze/bomb/fence）在安全前提下可达 ⇒ PICKUP；
+   *   ④ 当前位长时间没有开火机会（承诺期 `shootIdleHold` 不续约）⇒ NAVIGATE/CARVE 换新聚集点。
+   *
+   * 依据（`tmp/human-shoot-cond.ts`，60 局人类录像）：SHOOT 拍 **98.8% 静止**、段长 p50 125 拍、
+   * 段内「无火线」最长游程 p50 37 拍、占整局 31.5%；旧实现（追着敌人打 + 命中即弹槽）SHOOT
+   * 只占 10.5%、段长 p50 28 拍。
+   */
+  shootStand?: boolean
+  /**
+   * 换位判据用的**未来窗口**（拍，缺省 **40**）：`expectAtCell` 估计未来这么多拍里会有多少敌车
+   * **走进这一格的火线**（BFS 走格数 ÷ 16 拍/格；只隔 `maxCarve` 格砖的火线格按 0.5 折算）。
+   * **不看「发呆了多少拍」**（用户口径 2026-12-13）。
+   */
+  shootHorizon?: number
+  /**
+   * **开段**的预期下限（缺省 **0.6**）：新站一个位时，未来 `shootHorizon` 拍进火线的车数低于它就是
+   * 「这个位没仗打」⇒ 不站（继续 HUNT）。
+   */
+  shootExpectMin?: number
+  /**
+   * **据守**的预期下限（缺省 **0.5**，滞回的下沿）：已经在位上时用更长的窗口 `shootHoldHorizon`
+   * 和更低的门，只有「这个位接下来 4 秒真的不会有车进火线」才换位。
+   * 依据（40 局人类录像，`tmp/human-shoot-cond.ts`）：人类 SHOOT 拍在 240 拍窗口下预期 p10 **2**、
+   * ≥0.5 占 99.4%；**段内最小**只有 1.8% 降到 0 —— 人类会站在「120 拍窗口暂时没车」的低谷里，
+   * 但不会站在「240 拍都没车」的死位。用同一个 120 拍门续约会把这些低谷误判成转场（段长 p50 36 vs 人类 300）。
+   */
+  shootHoldMin?: number
+  /** 据守判据的窗口（拍，缺省 **240**）：与 `shootHoldMin` 配对使用。 */
+  shootHoldHorizon?: number
+  /** 一段狙击结束后的冷却（拍，缺省 60）：冷却期内不再进入 SHOOT（换位/闪避后先 HUNT 一段）。 */
+  shootCooldown?: number
+  /**
+   * 狙击位的基地距离上限（格，缺省 **16**）：只在基地带内据守。
+   * 人类 SHOOT 的 `dBase` 分布：≤14 占 53.8%、≤16 占 66.4%、≤20 占 81.2%。
+   * 整局面板 A/B（60 局，长据守策略）：上限 20 = 25 胜 / 基地被拆 21；**16 = 36 胜 / 17**
+   * （无 SHOOT 站定基线 34）。远于 16 格的狙击位回防太慢，站得再久也不划算。
+   */
+  shootStandMaxBase?: number
+  /**
+   * **基地安静门**（格，缺省 **12**）：有任何敌车进到基地 `dBase ≤` 该值以内 ⇒ 这一段不站定，交给
+   * HUNT/DEFEND。没有这条门时整局面板 SHOOT 占 25%、基地被拆 99（`--no-shoot` 46）——站定会放敌人过去。
+   */
+  shootQuietBase?: number
+  /**
+   * **对枪放行**（缺省关，A/B）：狙击位上正对着我的那辆敌车，如果这一拍我也能打中它
+   * （`shootTickAt >= 0`），两发炮弹会正面对撞——这是对枪，不是挨打，不因此撤位。
+   * 只数「我打不到」的炮口（含 power 车）。依据：人类 SHOOT 拍 6.9% 被炮口压着仍站
+   * （`tmp/human-shoot-struct.ts` 201 局）；接管早退里 MUZZLE 占 51/183。
+   */
+  shootDuel?: boolean
+  /**
+   * **据守时不查基地安静门**（缺省关，A/B）：已经站在位上时，敌车进到基地 12 格内不再强制
+   * 撤位——外层 `baseThreatTank` 门（能直射基地 / 裸奔弹道 / dBase ≤ 6）仍然生效。
+   * 依据：人类 SHOOT 拍只 7.9% 有敌车进 12 格内，但接管早退里 NOQUIET 系占 65/183。
+   */
+  shootQuietHold?: boolean
+  /**
+   * **自选重入**（缺省 true = 旧行为；面板缺省改成 **false**，A/B 用 `--shoot-reentry` 打开）：
+   * 允许目标层在「没站在位上」时自己挑一个当前格开新的一段 SHOOT。
+   *
+   * 为什么缺省关（2026-12-13，x202）：接管臂 183 局 —— 关掉 84→114 胜（McNemar χ²=10.3, p=0.001）、
+   * 基地被拆 61→48；整局面板 60 局 36→42 胜、基地被拆 17→14、阵亡 81→62。
+   * 三个更严的门（expect 1.5 / 2.0、quiet 8、冷却 24）读数单调：**SHOOT 拍越多胜率越低**
+   * （0 拍 42 胜 → 12.3k 拍 39 → 13.1k 拍 37 → 14.5k 拍 36）—— 自选站位是当前最大负资产，
+   * 站位选择器（哪一格值 200 拍）还没做出来之前不该自己站。**人类给的那段照打**（接管注入）。
+   */
+  shootReentry?: boolean
   /**
    * 开局窗口（拍，缺省 1200 ≈ 人类开局 SHOOT 段起始拍 p75 509 的两倍余量）：这段时间的狙击位必须
    * 有一条「从站的位置往北打到地图最北端」的通路（敌人从北边下来时会在这条线上暴露）。
@@ -236,6 +324,17 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const shoot = opts.shoot === true
   const shootMode = opts.shootMode ?? 'spot'
   const shootHold = opts.shootHold === true
+  const shootStand = opts.shootStand === true
+  const shootHorizon = Math.max(4, opts.shootHorizon ?? 40)
+  const shootExpectMin = Math.max(0, opts.shootExpectMin ?? 0.6)
+  const shootHoldMin = Math.max(0, opts.shootHoldMin ?? 0.5)
+  const shootHoldHorizon = Math.max(4, opts.shootHoldHorizon ?? 240)
+  const shootCooldown = Math.max(0, opts.shootCooldown ?? 60)
+  const shootStandMaxBase = Math.max(0, opts.shootStandMaxBase ?? 16)
+  const shootQuietBase = Math.max(0, opts.shootQuietBase ?? 12)
+  const shootDuel = opts.shootDuel === true
+  const shootQuietHold = opts.shootQuietHold === true
+  const shootReentry = opts.shootReentry !== false
   const shootOpening = opts.shootOpening ?? 1200
   const tanks = world.allTanks
   const player = world.player && world.player.alive ? world.player : null
@@ -436,6 +535,53 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     matchKey: matchKeyOf(best.aiState?.level, !!best.bonus, c.col, c.row),
     trackId: best.id,
   }
+  // SHOOT = 狙击位置（用户口径 2026-12-13）：状态只写在目标 token 的 `untilFrame` 上，由调用方回传。
+  //   · SHOOT 的 `cell` = 正在据守的位；换位判据不是「发呆多少拍」，而是 `expectAtCell`
+  //     （未来 `shootHorizon` 拍会有多少敌车进这条行/列）。
+  let spotCell = -1
+  let spotMuzzled = false
+  let cooldownUntil = 0
+  if (shootStand && shoot && player) {
+    const tc0 = tankCell(player)
+    // `prev` 里的 SHOOT 可以是**实体目标**（接管时原样注入人类目标集、或旧 enemy 口径）：
+    // 只要它还在，就说明「此刻正在据守」，位 = 玩家脚下这一格（SHOOT 是位置，不是敌人）。
+    const prevShoot = opts.prev?.find((g) => g.type === GOAL_SHOOT)
+    if (prevShoot) {
+      spotCell =
+        (prevShoot.targetKind ?? 1) === 1 && (prevShoot.cell ?? -1) >= 0
+          ? prevShoot.cell!
+          : tc0.col + 25 * tc0.row
+    }
+    // 对枪优势检查**每拍都做**（进入时也要查：进入时不查 = 对着敌车炮口站定，实测阵亡翻倍）。
+    // 用户口径（2026-12-13）：「被敌人火线覆盖、**无对枪优势**」才撤。人类 SHOOT 拍 88.3% 不在
+    // 任何敌车炮口射线上（只有 11.7% 在）——放行「1 个炮口互射」实测整局面板掉胜率（60 局：
+    // 36 → 29），站定挨打的代价 > 多打一枪，所以仍按「有任何炮口压着就撤」。
+    if (shootDuel) {
+      spotMuzzled = uncoveredMuzzles(world, player, tanks) > 0
+    } else {
+      spotMuzzled = false
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (enemyLaneCovers(world, t, centerCell(player))) {
+          spotMuzzled = true
+          break
+        }
+      }
+    }
+    // 变化 ①/② 或「离开了位」⇒ 这一段结束：记冷却（冷却只写在 HUNT 的 `untilFrame` 上）。
+    if (prevShoot && (spotMuzzled || !coversCell(spotCell, tc0.col, tc0.row))) {
+      cooldownUntil = world.frame + shootCooldown
+    }
+    // 转场会被 `prevNav` 覆盖；冷却由 HUNT token 跨决策携带。
+    for (let i = 0; opts.prev && i < opts.prev.length; i++) {
+      const g = opts.prev[i]!
+      if (g.type === GOAL_HUNT && (g.untilFrame ?? 0) > cooldownUntil) {
+        cooldownUntil = g.untilFrame ?? 0
+      }
+    }
+    if (cooldownUntil > world.frame) hunt.untilFrame = cooldownUntil
+  }
   // 多目标 HUNT（用户 2026-12-12：「多辆敌车同时压家」的目标排序）：主目标死后执行器直接弹到
   // 下一辆，不用等 12 拍的下一份目标集。候选按威胁分（离基地近 / 裸奔 / 能直射 / 贴身）排，
   // 只在 `multiHuntBand` 门内（0 = 不限）追加。
@@ -503,6 +649,102 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     world.frame >= (opts.shootAfterTick ?? 0) &&
     baseThreatTank(world) === null
   ) {
+    if (shootStand) {
+      // SHOOT = 狙击位置（用户口径 2026-12-13，见 `docs/rule-ai.md §SHOOT 定位`）。
+      // 目标 = 一个**格**（基地带内、长射界、对枪安全、真能打中一枪），站住不动由执行器 SHOOT
+      // 分支扫四向开火；**没有特定打击目标**，谁进火线打谁，**命中/击杀都不结束它**。
+      // 结束只有四种变化：① 基地威胁（外层 `!defend && baseThreatTank===null` 门）
+      // ② 被炮口覆盖 ③ 高价值道具 ④ 长时间没有开火机会（承诺期不续约 ⇒ 换位）。
+      // ③：高价值道具（freeze/bomb/fence）在安全前提下可达 ⇒ 这一段先让 PICKUP 走。
+      let pickupSafe = false
+      if (pickup && pickup.priority === 1 && pickup.cell !== undefined) {
+        const pcol = pickup.cell % 25
+        const prow = (pickup.cell / 25) | 0
+        pickupSafe = true
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
+          if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+          if (enemyLaneCovers(world, t, { col: pcol, row: prow })) {
+            pickupSafe = false
+            break
+          }
+        }
+      }
+      if (spotMuzzled || pickupSafe) {
+        // ② 被敌人火线覆盖（无对枪优势）/ ③ 高价值道具 ⇒ 撤出狙击位
+        goals.push(hunt)
+        for (const g of extraHunts) goals.push(g)
+        return goals
+      }
+      // SHOOT = 狙击位（用户口径 2026-12-13）：站住，由执行器 SHOOT 分支扫四向开火。
+      //   · 继续据守的条件 = **这一格未来还有敌车会走进火线**（`expectAtCell`），不是「站了多少拍」；
+      //     掉到 `shootHoldMin` 以下立刻转场（变化 ④）。
+      //   · **基地安静**门：有任何敌车进到基地 `shootQuietBase` 格内 ⇒ 不站定（去 HUNT/DEFEND）。
+      //     整局面板实测：没有这条门时 SHOOT 占 25%、基地被拆 99（无 shoot 46）——站定会放敌人过去。
+      const tcOwn = tankCell(player)
+      const coveredOwn = spotCell >= 0 && coversCell(spotCell, tcOwn.col, tcOwn.row)
+      let baseQuiet = true
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (dBaseOf(t) <= shootQuietBase) {
+          baseQuiet = false
+          break
+        }
+      }
+      if (!baseQuiet && !(shootQuietHold && coveredOwn)) {
+        goals.push(hunt)
+        for (const g of extraHunts) goals.push(g)
+        return goals
+      }
+      const tc = tankCell(player)
+      const pcIdx = tc.col + 25 * tc.row
+      const covered = spotCell >= 0 && coversCell(spotCell, tc.col, tc.row)
+      // **两档判据**（用户口径「低于一定值就转场」；阈值由人类录像标定）：
+      //   · 据守中（covered）= 这个位**接下来 4 秒**还有没有车会进火线（`shootHoldHorizon` / `shootHoldMin`）；
+      //   · 新开一段 = 短窗口 `shootHorizon` 内真的够热闹（`shootExpectMin`）+ 现在就能打到一辆 + 在基地带内。
+      // 只用一个窗口会让「短暂的 2 秒低谷」被误判成转场（接管首段 p50 36 vs 人类 300）。
+      if (covered) {
+        const holdCol = spotCell % 25
+        const holdRow = (spotCell / 25) | 0
+        if (
+          expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
+        ) {
+          goals.push({
+            type: GOAL_SHOOT,
+            targetKind: 1,
+            slot: 0,
+            cell: spotCell,
+            untilFrame: world.frame + shootHorizon,
+          })
+          return goals
+        }
+      } else if (shootReentry) {
+        const expectHere = expectAtCell(world, player, tanks, tc.col, tc.row, shootHorizon)
+        // 开新的一段 SHOOT 额外要求「现在就能打到一辆」+ 在基地带内：只在预期上站住（还没人进火线）
+        // 实测会被游荡敌车绕过去拆家（185 局：基地被拆 99 vs 48）。
+        if (
+          expectHere >= shootExpectMin &&
+          anyInLine(world, player, tanks) &&
+          dBaseOf(player) <= shootStandMaxBase
+        ) {
+          goals.push({
+            type: GOAL_SHOOT,
+            targetKind: 1,
+            slot: 0,
+            cell: pcIdx,
+            untilFrame: world.frame + shootHorizon,
+          })
+          return goals
+        }
+      }
+      // 预期不够 ⇒ **转场交给 HUNT**：它朝「最逼近基地的那辆」走，天然就是往敌人聚集处去；
+      // 到了新位置只要有人进火线（`anyInLine`）就自动开新的一段 SHOOT。
+      // （不要在这里自己挑「远处狙击位」：整局面板实测站到自选位 = 击杀 p50 掉到 10、基地被拆翻倍。）
+      goals.push(hunt)
+      for (const g of extraHunts) goals.push(g)
+      return goals
+    }
     if (shootMode === 'enemy') {
       // SHOOT 粘滞：上一份目标集里的 SHOOT 目标还能打、还对枪有优势 ⇒ 继续打它，
       // 不因「站定条件」每拍重算而反复进出集合（每次进出都会 `setGoals` 清路径：
@@ -569,7 +811,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
           matchKey: matchKeyOf(pick.aiState?.level, !!pick.bonus, sc.col, sc.row),
           trackId: pick.id,
         })
-        // 副槽 HUNT（`shootWithHunt`）：SHOOT 命中即完成，弹槽后由它接着追同一辆，不等下一次注入。
+        // 副槽 HUNT（`shootWithHunt`）：SHOOT 击杀后弹槽，由它接着追下一辆（不必等下一次注入）。
         if (opts.shootWithHunt === true) {
           goals.push({
             type: GOAL_HUNT,

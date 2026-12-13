@@ -350,6 +350,8 @@ export class GoalController implements InputLike {
   private readonly shootMinScore: number
   /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
   private readonly shootIdleClose: number
+  private readonly shootCarve: boolean
+  private readonly shootSpray: boolean
   /** 连续空转拍数。 */
   private shootIdleRun = 0
   /** 长提前量放行门（`leadProbability` 下限）。 */
@@ -653,6 +655,8 @@ export class GoalController implements InputLike {
     this.dodgeShoot = opts.dodgeShoot === true
     this.shootMinScore = Math.max(0, opts.shootMinScore ?? BLIND_MIN_PROB)
     this.shootIdleClose = Math.max(0, opts.shootIdleClose ?? 0)
+    this.shootCarve = opts.shootCarve === true
+    this.shootSpray = opts.shootSpray === true
     this.leadMinProb = Math.max(0, Math.min(1, opts.leadMinProb ?? LEAD_MIN_PROB))
     this.crossWait = opts.crossWait !== false
     // 缺省开（用户 2026-12-10 口径「pickup 路上顺手开火」）；`turnFire:false` 为配对旧臂。
@@ -875,7 +879,7 @@ export class GoalController implements InputLike {
     }
     if (this.turnFireCooldown > 0) this.turnFireCooldown -= 1
     if (this.depth > 4) return
-    // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ SHOOT 完成 / HUNT 记命中但继续打。
+    // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ 记命中；击杀才弹槽（SHOOT 与 HUNT 同口径）。
     checkHit(this)
     if (!this.goalCell) {
       this.applyDodge(player)
@@ -2352,7 +2356,7 @@ export class GoalController implements InputLike {
     }
 
     // 目标已进入 2×2 足迹 ⇒ 完成，弹槽（弹槽后立刻用新目标重算）。
-    // SHOOT/HUNT/ATTACK 是实体攻击目标：到达站位/敌人格不算完成，命中（或击杀）才算。
+    // SHOOT/HUNT/ATTACK 是实体攻击目标：到达站位/敌人格不算完成，击杀才算（SHOOT 2026-12-12 起）。
     if (
       goalType !== GOAL_SHOOT &&
       goalType !== GOAL_HUNT &&
@@ -2374,7 +2378,7 @@ export class GoalController implements InputLike {
       return
     }
 
-    // SHOOT/HUNT 在射线上时直接开火；SHOOT 命中即完成，HUNT 打完继续追（打到自己击杀为止）。
+    // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
     if (this.tryDirectFire(player, goalType)) return
     // 贴脸无射界（`huntNoLosStep`）：连续无解且目标是近家威胁 ⇒ 找相邻一格有射界就挪。
     if (goalType === GOAL_HUNT && this.huntNoLosStep && this.noSolRun >= 8) {
@@ -2443,6 +2447,29 @@ export class GoalController implements InputLike {
       if (bestDir && bestDir !== facing) {
         this.setMove(bestDir)
         return
+      }
+      // SHOOT 压制射击（A/B 2026-12-13）：车道通、车在车道带里 ⇒ 不等精确解，按冷却开火。
+      if (this.shootSpray && !baseInLine(this.world, player, facing)) {
+        const fm2 = muzzleOf(player, facing)
+        if (shootClassAt(this.world, fm2.x, fm2.y, facing) === 'shoot') {
+          this.setMove(null)
+          this.firing = true
+          return
+        }
+      }
+      // SHOOT 清火线（用户口径 2026-12-13）：四向都没有射击解、但某一向只隔砖、砖后这条
+      // 车道里有敌车 ⇒ 先凿开。人类首个 SHOOT 段 68.9 拍照样带 CARVE 标签。
+      if (this.shootCarve) {
+        const cd = this.carveLaneDir(player, enemies)
+        if (cd) {
+          if (cd === facing) {
+            this.setMove(null)
+            this.firing = true
+            return
+          }
+          this.setMove(cd)
+          return
+        }
       }
       this.stats.silentNoLane += 1
       this.stats.shootIdleTicks += 1
@@ -3240,6 +3267,33 @@ export class GoalController implements InputLike {
       }
     }
     return true
+  }
+
+  /**
+   * SHOOT 清火线：四向里「第一块打不穿的是砖、且砖后面这条车道有敌车」的方向。
+   * 车道按 2×2 足迹判：纵向看敌车中心行与我相差 ≤1（含我的两行），横向同理；距离 2–14 格。
+   */
+  private carveLaneDir(player: Tank, enemies: readonly Tank[]): Direction | null {
+    const pc = centerCell(player)
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (baseInLine(this.world, player, dir)) continue
+      const m = muzzleOf(player, dir)
+      if (shootClassAt(this.world, m.x, m.y, dir) !== 'carve') continue
+      const v = DIR_VECTORS[dir]
+      for (let j = 0; j < enemies.length; j++) {
+        const e = enemies[j]!
+        const ec = centerCell(e)
+        const dc = ec.col - pc.col
+        const dr = ec.row - pc.row
+        const along = v.dx !== 0 ? dc * v.dx : dr * v.dy
+        const across = v.dx !== 0 ? dr : dc
+        if (along < 2 || along > 14) continue
+        if (across < -1 || across > 1) continue
+        return dir
+      }
+    }
+    return null
   }
 
   /**

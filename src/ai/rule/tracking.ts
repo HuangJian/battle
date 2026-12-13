@@ -19,7 +19,6 @@ import {
   GOAL_HOLD,
   GOAL_HUNT,
   GOAL_NONE,
-  GOAL_SHOOT,
   type GoalControllerStats,
   type GoalTokenLike,
 } from './types'
@@ -242,12 +241,11 @@ export function reanchor(io: TrackingIO): boolean {
 /**
  * 命中判定：跟踪目标 hp 下降 / 非致命命中计数上升 ⇒ `stats.hits++`。
  *
- * **完成判据（2026-12-10 修正）**：
- *   · `SHOOT` = **命中即完成**（打一枪，与 P1d 的「打击敌人」语义一致）；
- *   · `HUNT`/`ATTACK` = **击杀才完成**。旧版把 HUNT 也按命中弹槽 ⇒ 人类「清场」片段里
- *     执行器打完一枪就换目标，N 个敌人各挨一枪，永远清不了场（x121 HUNT 场景实测：
- *     3 敌段 1052 拍只发 5 弹、命中 1 次就弹槽）。
- *   目标被消灭（不再在场上/`alive=false`）由 `targetGone` 兜底计数。
+ * **完成判据（2026-12-13 用户口径）**：
+ *   · `SHOOT` = **狙击位置**，不是打击目标 ⇒ **命中不完成、击杀也不完成**。结束只由目标层决定
+ *     （`auto-goal.ts` 的四种变化：基地威胁 / 被炮口覆盖 / 高价值道具 / 长时间没有目标）。
+ *   · `HUNT`/`ATTACK` = **击杀才完成**（2026-12-10 修正：旧版按命中弹槽 ⇒ 清不了场）。
+ *   目标被消灭（不再在场上/`alive=false`）由 `targetGone` 兜底计数（实体 SHOOT 的旧臂仍走这里）。
  */
 export function checkHit(io: TrackingIO): void {
   if (io.trackedId === null) return
@@ -268,6 +266,5 @@ export function checkHit(io: TrackingIO): void {
     io.stats.leadHits += 1
     io.leadPending = false
   }
-  if (type === GOAL_SHOOT) completeGoal(io)
-  else if ((type === GOAL_HUNT || type === GOAL_ATTACK) && enemy.hp <= 0) completeGoal(io)
+  if ((type === GOAL_HUNT || type === GOAL_ATTACK) && enemy.hp <= 0) completeGoal(io)
 }

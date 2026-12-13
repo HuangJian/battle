@@ -48,6 +48,13 @@ export interface GoalTokenLike {
    * 模型/标签目标不填 ⇒ 行为与旧版逐字节一致。
    */
   priority?: number
+  /**
+   * **目标层的时序元数据（执行器忽略）**：承诺/冷却到期拍（`world.frame` 口径）。
+   *   · 出现在 SHOOT 上 = 站定射击的承诺期（`shootStand`）：到期前即使暂时没有火线也继续站；
+   *   · 出现在非 SHOOT 上 = SHOOT 冷却期：到期前不再进入站定。
+   * 由调用方原样回传（`opts.prev`），目标层据此维持跨注入的状态（不引入新状态源）。
+   */
+  untilFrame?: number
 }
 
 export interface GoalControllerOptions {
@@ -69,6 +76,20 @@ export interface GoalControllerOptions {
    * 超时 49 局——站住等敌人进火线，敌人走开后就自己和基地一起被放干。
    */
   shootIdleClose?: number
+  /**
+   * **SHOOT 清火线**（A/B，缺省 false）：四向都打不通、但某一向只隔砖、且砖后面这条车道里
+   * 有敌车 ⇒ 先朝砖打一发凿开（人类口径：首个 SHOOT 段 68.9 拍照样带 CARVE 标签，
+   * `tmp/human-shoot-struct.ts` x202 201 局；用户 2026-12-13「开段可能要持续开枪清出火线」）。
+   */
+  shootCarve?: boolean
+  /**
+   * **SHOOT 压制射击**（A/B，缺省 false）：朝向对着一条**通的车道**时，不等精确拦截解，
+   * 按冷却持续开火（占住这条走廊）。
+   * 依据（`tmp/human-shoot-struct.ts` x202 201 局）：人类首个 SHOOT 段 6.3 发、其中 84% 出膛时
+   * 车道是通的、只有 40% 车道带里此刻有车 —— 人类不是「有解才打」，是持续压住走廊；
+   * 执行器 3.8 发、命中率与人类相同（42%），开枪数被「必须算得出拦截解」卡死。
+   */
+  shootSpray?: boolean
   /** 长提前量放行门（缺省 `tuning.LEAD_MIN_PROB` = 1）：`leadProbability` 低于它就不打。 */
   leadMinProb?: number
   /** 横穿时机模型（缺省 true；`false` 为旧臂）：预测敌人穿过当前射线，提前 ≤ `CROSS_WAIT_MAX_TICKS` 持火等待。 */
@@ -738,7 +759,7 @@ export interface GoalControllerStats {
   carves: number
   /** SHOOT/HUNT 真正开火的次数（不计入弹槽不变式）。 */
   shots: number
-  /** 跟踪目标被命中的次数（hp 下降/非致命命中计数上升；现阶段 SHOOT/HUNT 的完成判据）。 */
+  /** 跟踪目标被命中的次数（hp 下降/非致命命中计数上升；不是完成判据——击杀才弹槽）。 */
   hits: number
   blockedShots: number
   /** 按 `lead.ts` 概率模型**提前量**开火的次数（不含当面命中 / 冻结目标）。 */

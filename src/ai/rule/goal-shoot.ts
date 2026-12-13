@@ -10,9 +10,10 @@
  *
  * 纯函数、只读 `World`、零 RNG。所有数值 A/B 记录见 `DECISIONS.md §2026-12-12-auto-goal`。
  */
-import { BASE_POS, CELL } from '../../constants'
+import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
+import { isPassable } from '../../utils/grid-search'
 import { interceptTickAt, walkDistField } from './aim'
 import { cellShootsBase } from './base-threat'
 import { vertexForCell } from './freeze'
@@ -159,6 +160,15 @@ export function anyInLine(world: World, player: Tank, tanks: readonly Tank[]): b
  *   · **可以在敌车火线上**（用户更正）：不再把「在炮口射线上」当硬过滤，改用对枪优势判断——
  *     0 个炮口对着我 = 安全；1 个且那辆车不是 power、我也能从这格打它 = 互射，可以站；≥2 个 = 不站。
  */
+/**
+ * 敌车走一格要多少拍：3.75 格/秒 ÷ 60 拍/秒 ⇒ 16 拍/格（`config/speed.ts` 的 balanced 敌车）。
+ * `expectAtCell` 的 `horizon` 是拍，BFS 出来的是格，用这个常量换算。
+ */
+const SHOOT_WALK_TICKS_PER_CELL = 16
+
+/** BFS 的格数（坦克左上角位置 0..24：2×2 足迹要 col+1 < GRID）。 */
+const LANE_BFS_N = 25
+
 const SPOT_BAND_MIN = 6
 const SPOT_BAND_MAX = 20
 const SPOT_NEAR_MIN = 4
@@ -192,6 +202,171 @@ function duelOkAtCell(
   if (muzzles > 1) return false
   if (!covering || covering.kind === 'power') return false
   return cellCanHit(world, player, col, row, covering)
+}
+
+/**
+ * 一条行/列的可用性（用户口径 2026-12-13「shoot 开始阶段可能要持续开枪清出火线」）：
+ *   · `null` = 打不通（钢/基地挡，或砖太远不值得凿）；
+ *   · `{ carve: true, cell }` = 只隔着一格**砖**（`cell` 是那块砖的 25×25 顶点）⇒ 先凿开就能打；
+ *   · `{ carve: false }` = 一路打到底（水/草/冰不挡弹）。
+ * `maxCarve` = 允许凿的距离上限（格）。
+ */
+export interface LaneUse {
+  carve: boolean
+  cell: number
+}
+
+export function laneUse(
+  world: World,
+  col: number,
+  row: number,
+  dir: Direction,
+  maxCarve = 4,
+): LaneUse | null {
+  const v = DIR_VECTORS[dir]
+  if (v.dx === 0 && v.dy === 0) return null
+  let c = col
+  let r = row
+  for (let k = 1; k <= 24; k++) {
+    c += v.dx
+    r += v.dy
+    if (c < 0 || r < 0 || c >= GRID || r >= GRID) return null
+    const tile = world.tileMap.grid[r]![c]!
+    if (tile === 'steel' || tile === 'base') return null
+    if (tile === 'brick') {
+      if (k > maxCarve) return null
+      if (c > 24 || r > 24) return null
+      return { carve: true, cell: r * 25 + c }
+    }
+  }
+  return { carve: false, cell: -1 }
+}
+
+/**
+ * **我的火线格**（用户口径 2026-12-13）：从我这一格起，四个方向直射能打到的**坦克左上角格**。
+ *   · 钢/基地 ⇒ 那个方向到此为止（子弹打不穿，敌车站在那里也不在我的火线上）；
+ *   · 砖 ⇒ 只隔 `maxCarve` 格内可凿（`allowCarve`），凿开后那一侧仍是我的火线，权重 **0.5**
+ *     （开段要先花几发出手，见 `docs/rule-ai.md §SHOOT 定位`）；
+ *   · 自身格权重 1（贴脸车）。
+ * 返回多源 BFS 的 `dist`（敌车走到最近火线格要走几格，-1 = 走不到）与每格权重 `w`。
+ */
+function laneWalkDist(
+  world: World,
+  col: number,
+  row: number,
+  allowCarve: boolean,
+  maxCarve: number,
+): { dist: Int16Array; w: Float32Array } {
+  const n = LANE_BFS_N
+  const dist = new Int16Array(n * n).fill(-1)
+  const w = new Float32Array(n * n)
+  const q: number[] = []
+  const seed = (c: number, r: number, weight: number): void => {
+    if (c < 0 || r < 0 || c >= n || r >= n) return
+    const i = r * n + c
+    if (dist[i] === 0) {
+      if (weight > w[i]!) w[i] = weight
+      return
+    }
+    dist[i] = 0
+    w[i] = weight
+    q.push(i)
+  }
+  seed(col, row, 1)
+  const grid = world.tileMap.grid
+  for (let d = 0; d < SHOOT_DIRS.length; d++) {
+    const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+    let carved = false
+    for (let k = 1; k <= 24; k++) {
+      const c = col + v.dx * k
+      const r = row + v.dy * k
+      if (c < 0 || r < 0 || c >= GRID || r >= GRID) break
+      const tile = grid[r]![c]!
+      if (tile === 'steel' || tile === 'base') break
+      if (tile === 'brick') {
+        if (!allowCarve || k > maxCarve) break
+        carved = true
+      }
+      seed(c, r, carved ? 0.5 : 1)
+    }
+  }
+  // 多源 BFS：敌车按 4 邻域走，砖/钢/水/基地挡（与 `isPassable` 的坦克足迹同口径）。
+  for (let head = 0; head < q.length; head++) {
+    const idx = q[head]!
+    const d = dist[idx]!
+    const c = idx % n
+    const r = (idx / n) | 0
+    for (let k = 0; k < 4; k++) {
+      const v = DIR_VECTORS[SHOOT_DIRS[k]!]
+      const nc = c + v.dx
+      const nr = r + v.dy
+      if (nc < 0 || nr < 0 || nc >= n || nr >= n) continue
+      const ni = nr * n + nc
+      if (dist[ni] >= 0) continue
+      if (!isPassable(world.tileMap, nc, nr, false)) continue
+      dist[ni] = d + 1
+      w[ni] = w[idx]!
+      q.push(ni)
+    }
+  }
+  return { dist, w }
+}
+
+/**
+ * **未来 `horizon` 拍这一格的火线会进多少敌车**（用户口径 2026-12-13：换位要看预期，不是发呆计时）。
+ *
+ * 口径（用户两次纠正后的版本）：
+ *   · **不数直线距离，数敌车「走进我的火线」要走的格数**：`laneWalkDist` 的多源 BFS 从我的
+ *     火线格出发，砖/钢/水都按敌车的实际路径算（曼哈顿距离会把「隔一堵钢墙的 3 格」算成能来）；
+ *   · 走 ≤ `horizon` 拍（÷ `SHOOT_WALK_TICKS_PER_CELL` 拍/格）能进火线 = 计 1 辆；只隔着砖的
+ *     火线格按 **0.5** 折算（开段要先凿开）；
+ *   · 现在就能打中（`interceptTickAt` 有解）= 1.0（量的是「马上能开火」的机会，不是距离）；
+ *   · **只数还在我外侧的车**（用户 2026-12-13 更正：「『之间』就相当于已经绕过了我」）：一辆车如果
+ *     已经比我更靠近基地，它是在往里打，应该走 DEFEND/HUNT，不会再「走进我的火线」让我狙击——
+ *     把它算进预期会让 AI 对着一个正在拆家的方向站桩。
+ * 「超过窗口才到」的车不计：换位判据是「这个位接下来还有没有仗打」，不是「整局还有没有车」。
+ */
+export function expectAtCell(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  col: number,
+  row: number,
+  horizon = 40,
+  allowCarve = true,
+): number {
+  const px = col * CELL + CELL / 2
+  const py = row * CELL + CELL / 2
+  const bv = player.bulletSpeed
+  const { dist, w } = laneWalkDist(world, col, row, allowCarve, 4)
+  const maxCells = Math.floor(horizon / SHOOT_WALK_TICKS_PER_CELL)
+  const pd = dBaseOf(player)
+  let score = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    // 现在就能打中：满权。
+    let hitNow = false
+    for (let k = 0; k < SHOOT_DIRS.length; k++) {
+      if (interceptTickAt(world, px, py, bv, t, SHOOT_DIRS[k]!, true) >= 0) {
+        hitNow = true
+        break
+      }
+    }
+    if (hitNow) {
+      score += 1
+      continue
+    }
+    // 已经绕过我（比我更靠近基地）：那一辆归 DEFEND/HUNT，不算「会进我火线」。
+    if (dBaseOf(t) < pd) continue
+    const tc = tankCell(t)
+    if (tc.col < 0 || tc.row < 0 || tc.col >= LANE_BFS_N || tc.row >= LANE_BFS_N) continue
+    const idx = tc.row * LANE_BFS_N + tc.col
+    const d = dist[idx]!
+    if (d < 0 || d > maxCells) continue
+    score += w[idx]!
+  }
+  return score
 }
 
 /**
@@ -307,4 +482,33 @@ export function pickSnipeSpot(
     }
   }
   return null
+}
+
+/**
+ * **压着我的炮口里，有几门我当场回不了击**（用户口径 2026-12-13「对枪」）。
+ *
+ * 旧的 `duelAdvantage` 要求「0 个炮口对着我」才站——但在狙击位上，正对着我的那辆敌车
+ * 往往正是我要打的那辆：两发炮弹在中间对撞（引擎里子弹相撞互消），这不是挨打，**是对枪**。
+ * 人类的 SHOOT 段里就有 6.9% 的拍被炮口压着（`tmp/human-shoot-struct.ts`，201 局）。
+ * 所以这里只数「我这一拍打不到它」的炮口（含 power 车：一炮破墙/连穿，不能对枪）。
+ *
+ * 与 `duelAdvantage` 的关系：`uncoveredMuzzles() === 0` 时才对枪有优势；`shootDuel` 关时
+ * 仍按旧的「任何炮口压着就撤」。
+ */
+export function uncoveredMuzzles(world: World, player: Tank, tanks: readonly Tank[]): number {
+  const pc = centerCell(player)
+  let n = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (!enemyLaneCovers(world, t, pc)) continue
+    // power 车不打（A/B 2026-12-13：把它算成对枪，接管臂 75→66 胜、命尽 20→27）。
+    if (t.kind === 'power') {
+      n += 1
+      continue
+    }
+    if (shootTickAt(world, player, t) >= 0) continue
+    n += 1
+  }
+  return n
 }

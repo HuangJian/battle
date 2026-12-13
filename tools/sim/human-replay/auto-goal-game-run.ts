@@ -49,6 +49,21 @@ export interface GameTask {
   shootAfterTick: number
   /** SHOOT 时玩家离基地的最大格距（0 = 不限）。 */
   shootPlayerMaxBase: number
+  /** SHOOT 站定射击（目标 = 玩家当前格 + 承诺期；A/B，缺省关）。 */
+  shootStand: boolean
+  /** 换位判据的未来窗口（拍）：估计未来这么多拍会有多少敌车进入当前位的火线。 */
+  shootHorizon: number
+  /** 预期下限：低于它就转场。 */
+  shootExpectMin: number
+  /** 据守判据的预期下限（滞回下沿）与窗口（拍）。 */
+  shootHoldMin: number
+  shootHoldHorizon: number
+  /** 一段站定结束后的冷却（拍）。 */
+  shootCooldown: number
+  /** 站定位置的基地距离上限（格）。 */
+  shootStandMaxBase: number
+  /** 基地安静门（格）：有敌车进到基地 dBase ≤ 该值以内就不站定。 */
+  shootQuietBase: number
   opening: boolean
   openingWindow: number
   baseFallback: boolean
@@ -74,6 +89,17 @@ export interface GameTask {
   dodge: boolean
   /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
   shootIdleClose: number
+  /** 执行器空放枪门覆盖（缺省 = `BLIND_MIN_PROB`；0 = 允许盲射）。 */
+  shootMinScore?: number
+  /** SHOOT 清火线（缺省关；见 `GoalControllerOptions.shootCarve`）。 */
+  shootCarve?: boolean
+  /** SHOOT 压制射击（缺省关；见 `GoalControllerOptions.shootSpray`）。 */
+  shootSpray?: boolean
+  /** 对枪放行 / 据守不查安静门（缺省关；见 `AutoGoalOptions`）。 */
+  shootDuel?: boolean
+  shootQuietHold?: boolean
+  /** 自选重入（缺省 false = 2026-12-13 面板缺省；A/B 用 `--shoot-reentry` 打开）。 */
+  shootReentry?: boolean
   /** 逐拍打印（只在串行 CLI 里用；worker 恒为 -1）。 */
   traceEvery: number
   /** 采样间隔（拍；0 = 不采样）。只用于败因分析，不参与决策。 */
@@ -152,8 +178,10 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     replanEvery: 30,
     stallAbandonTicks: 0,
     dodge: task.dodge,
-    shootMinScore: BLIND_MIN_PROB,
+    shootMinScore: task.shootMinScore ?? BLIND_MIN_PROB,
     shootIdleClose: task.shootIdleClose,
+    shootCarve: task.shootCarve === true,
+    shootSpray: task.shootSpray === true,
     leadMinProb: LEAD_MIN_PROB,
     crossWait: true,
     turnFire: true,
@@ -227,6 +255,19 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootMaxHitTicks: 12,
     shootAfterTick: 600,
     shootPlayerMaxBase: 0,
+    shootStand: true,
+    shootHorizon: 120,
+    shootExpectMin: 0.9,
+    shootHoldMin: 0.5,
+    shootHoldHorizon: 240,
+    shootCooldown: 120,
+    shootStandMaxBase: 16,
+    shootQuietBase: 12,
+    shootDuel: false,
+    shootCarve: false,
+    shootSpray: false,
+    shootQuietHold: false,
+    shootReentry: true,
     opening: false,
     openingWindow: 900,
     baseFallback: true,
@@ -270,6 +311,17 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootMaxHitTicks: task.shootMaxHitTicks,
     shootAfterTick: task.shootAfterTick,
     shootPlayerMaxBase: task.shootPlayerMaxBase,
+    shootStand: task.shootStand,
+    shootHorizon: task.shootHorizon,
+    shootExpectMin: task.shootExpectMin,
+    shootHoldMin: task.shootHoldMin,
+    shootHoldHorizon: task.shootHoldHorizon,
+    shootCooldown: task.shootCooldown,
+    shootStandMaxBase: task.shootStandMaxBase,
+    shootQuietBase: task.shootQuietBase,
+    shootDuel: task.shootDuel === true,
+    shootQuietHold: task.shootQuietHold === true,
+    shootReentry: task.shootReentry === true,
     opening: task.opening,
     openingWindow: task.openingWindow,
     defendLos: task.defendLos,
@@ -381,11 +433,13 @@ export function runGameTask(task: GameTask): GameRow {
           lastDefTick = k
         }
         ctl.setGoals(goals)
-        prevGoals = goals.slice()
         injects += 1
         lastDecision = k
         lastSig = sig
       }
+      // `prev` 每次都更新（不是只在注入时）：SHOOT 的承诺期 `untilFrame` 靠它续约，
+      // 冷却/换位也靠它跨决策保留。签名门只管「要不要 `setGoals` 清路径」。
+      prevGoals = goals
     }
     if (task.traceEvery > 0 && k % task.traceEvery === 0) {
       const p = w.player

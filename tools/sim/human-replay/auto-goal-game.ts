@@ -49,6 +49,19 @@ interface Args {
   shootMaxHitTicks: number
   shootAfterTick: number
   shootPlayerMaxBase: number
+  shootStand: boolean
+  shootHorizon: number
+  shootExpectMin: number
+  shootHoldMin: number
+  shootHoldHorizon: number
+  shootCooldown: number
+  shootStandMaxBase: number
+  shootQuietBase: number
+  shootDuel: boolean
+  shootQuietHold: boolean
+  shootReentry: boolean
+  shootCarve: boolean
+  shootSpray: boolean
   open: boolean
   openingWindow: number
   baseFallback: boolean
@@ -108,6 +121,19 @@ function parseArgs(argv: string[]): Args {
     shootMaxHitTicks: Math.floor(argNum(argv, '--shoot-max-hit-ticks', 12)),
     shootAfterTick: Math.floor(argNum(argv, '--shoot-after', 600)),
     shootPlayerMaxBase: Math.floor(argNum(argv, '--shoot-player-max-base', 0)),
+    shootStand: !argv.includes('--no-shoot-stand'),
+    shootHorizon: Math.floor(argNum(argv, '--shoot-horizon', 120)),
+    shootExpectMin: argNum(argv, '--shoot-expect-min', 0.9),
+    shootHoldMin: argNum(argv, '--shoot-hold-min', 0.5),
+    shootHoldHorizon: Math.floor(argNum(argv, '--shoot-hold-horizon', 240)),
+    shootCooldown: Math.floor(argNum(argv, '--shoot-cooldown', 120)),
+    shootStandMaxBase: Math.floor(argNum(argv, '--shoot-stand-max-base', 16)),
+    shootQuietBase: Math.floor(argNum(argv, '--shoot-quiet-base', 12)),
+    shootDuel: argv.includes('--shoot-duel'),
+    shootReentry: !argv.includes('--no-shoot-reentry'),
+    shootQuietHold: argv.includes('--shoot-quiet-hold'),
+    shootCarve: argv.includes('--shoot-carve'),
+    shootSpray: argv.includes('--shoot-spray'),
     open: argv.includes('--open'),
     openingWindow: Math.floor(argNum(argv, '--opening-window', 900)),
     baseFallback: !argv.includes('--no-base-fallback'),
@@ -167,6 +193,19 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   shootMaxHitTicks: args.shootMaxHitTicks,
   shootAfterTick: args.shootAfterTick,
   shootPlayerMaxBase: args.shootPlayerMaxBase,
+  shootStand: args.shootStand,
+  shootHorizon: args.shootHorizon,
+  shootExpectMin: args.shootExpectMin,
+  shootHoldMin: args.shootHoldMin,
+  shootHoldHorizon: args.shootHoldHorizon,
+  shootCooldown: args.shootCooldown,
+  shootStandMaxBase: args.shootStandMaxBase,
+  shootQuietBase: args.shootQuietBase,
+  shootDuel: args.shootDuel,
+  shootReentry: args.shootReentry,
+  shootQuietHold: args.shootQuietHold,
+  shootCarve: args.shootCarve,
+  shootSpray: args.shootSpray,
   shootHold: args.shootHold,
   opening: args.open,
   openingWindow: args.openingWindow,

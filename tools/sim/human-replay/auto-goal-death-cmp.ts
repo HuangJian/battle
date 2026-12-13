@@ -277,10 +277,11 @@ for (const game of deadGames) {
         .join('|')
       if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || k === 1)) {
         ctl.setGoals(goals)
-        prevGoals = goals.slice()
         lastDecision = k
         lastSig = sig
       }
+      // `prev` 每次决策都更新：SHOOT 承诺期（`untilFrame`）续约与冷却靠它跨决策保留。
+      prevGoals = goals
     }
     const ctx = snapshot(w, ctl.activeGoal, k, ctl.getMoveDirection() !== null, ctl.isFiring())
     const livesBefore = w.lives

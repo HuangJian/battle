@@ -19,6 +19,7 @@ import { BASE_POS, CELL, GRID } from '../../src/constants'
 import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
+import { expectAtCell } from '../../src/ai/rule/goal-shoot'
 import { GoalController } from '../../src/ai/rule'
 import {
   GOAL_DEFEND,
@@ -76,6 +77,30 @@ describe('auto-goal 纯规则目标识别', () => {
   it('无敌人 ⇒ 空目标集', () => {
     const w = makeWorld()
     expect(inferGoals(w)).toEqual([])
+  })
+
+  it('expectAtCell：数「走进我的火线要走几格」（BFS），被封死的车不算', () => {
+    const w = makeWorld()
+    const p = w.player!
+    // 玩家 (3,20)、孤车 (8,8)：横着 5 格进我的列；120 拍 ≈ 7 格 ⇒ 算 1 辆。
+    placeEnemy(w, 8, 8)
+    expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(1)
+    // 把敌车用钢墙围死（人走不过来，子弹也打不穿）⇒ 不计。
+    for (let k = 6; k <= 10; k++) {
+      w.tileMap.grid[6]![k] = 'steel'
+      w.tileMap.grid[10]![k] = 'steel'
+      w.tileMap.grid[k]![6] = 'steel'
+      w.tileMap.grid[k]![10] = 'steel'
+    }
+    expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(0)
+  })
+
+  it('expectAtCell：已经绕过我（比我更靠近基地）的车不算「会进我火线」', () => {
+    const w = makeWorld()
+    const p = w.player!
+    // 玩家 (3,20) dBase 13；敌车 (16,22) dBase 6 —— 已经在我和基地之间。
+    placeEnemy(w, 16, 22)
+    expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(0)
   })
 
   it('基地裸奔弹道上的车 ⇒ [DEFEND, HUNT]，HUNT 指向这辆车', () => {
@@ -203,6 +228,56 @@ describe('auto-goal 纯规则目标识别', () => {
     const goals = inferGoals(w, { ringDanger: -1, shoot: true })
     expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
     expect(goals[0]!.cell).not.toBe(21 * 25 + 4)
+  })
+
+  // ---- 2026-12-13 x202 接管对齐：对枪 / 自选重入 / 清火线 ----
+  /** 玩家 (3,20) 正在据守这一格（`prev` 里的 SHOOT 位置目标）。 */
+  const holdPrev = (): { type: number; targetKind: number; cell: number }[] => [
+    { type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 },
+  ]
+
+  it('SHOOT 对枪（shootDuel）：炮口压着我的车我也能打中它 ⇒ 继续据守', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'down') // 朝下 = 压着我的格；同列 ⇒ 我这一拍也能打中它
+    const off = inferGoals(w, { ringDanger: -1, shoot: true, shootStand: true, prev: holdPrev() })
+    expect(off.map((g) => g.type)).toEqual([GOAL_HUNT]) // 旧口径：任何炮口压着就撤
+    const on = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      prev: holdPrev(),
+    })
+    expect(on.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    expect(on[0]!.cell).toBe(3 + 25 * 20) // 还是这一格
+  })
+
+  it('SHOOT 对枪：power 车不算对枪（弹能穿砖，站定就是挨打）⇒ 撤', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'power', 'down')
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      prev: holdPrev(),
+    })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_HUNT])
+  })
+
+  it('SHOOT 自选重入（shootReentry=false，面板缺省）：没站在位上就不自己开新段', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right') // 火线上有车、也不压我
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootReentry: false,
+    })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_HUNT])
+    // 旧口径（缺省 true）会自己站一段
+    const old = inferGoals(w, { ringDanger: -1, shoot: true, shootStand: true })
+    expect(old.map((g) => g.type)).toEqual([GOAL_SHOOT])
   })
 
   it('SHOOT：有 DEFEND 守位（非 defend 场景才用 SHOOT）⇒ HUNT', () => {

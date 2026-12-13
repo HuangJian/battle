@@ -450,7 +450,7 @@ describe('goal-controller v1', () => {
     expect(controller.trackedId).toBe(enemy.id)
   })
 
-  it('②h SHOOT：有拦截解 ⇒ 开火；命中才完成（不要求击杀/到达）', () => {
+  it('②h SHOOT：有拦截解 ⇒ 开火；命中/击杀都**不**弹槽（SHOOT 是位置，不是目标）', () => {
     const world = makeWorld()
     world.enemiesTotal = 999
     world.enemiesRemaining = 999
@@ -465,13 +465,50 @@ describe('goal-controller v1', () => {
     }
     expect(controller.stats.shots).toBe(1)
     expect(controller.stats.completed).toBe(0) // 子弹还在飞，命中前不算完成
-    enemy.hp -= 1 // 模拟命中（现阶段 hit is enough）
+    enemy.hp = 1 // 命中但没死（basic 有 2 HP）
+    enemy.hitCount = (enemy.hitCount ?? 0) + 1
     sim.tick()
     controller.endFrame()
     expect(controller.stats.hits).toBe(1)
-    expect(controller.stats.completed).toBe(1)
+    // 2026-12-13 用户口径：SHOOT 是**狙击位置**，不是打击目标 ⇒ 命中不弹槽、击杀也不弹槽。
+    expect(controller.stats.completed).toBe(0)
+    expect(controller.activeGoal?.type).toBe(GOAL_SHOOT)
+    enemy.hp = 0
+    enemy.alive = false
+    // 目标被消灭 ⇒ A1 连续失配 `A1_MISMATCH_PATIENCE` 拍后按 targetGone 弹槽（不是命中/击杀弹槽）。
+    for (let i = 0; i < 5; i++) {
+      sim.tick()
+      controller.endFrame()
+    }
+    expect(controller.stats.completed).toBe(0)
+    expect(controller.stats.targetGone).toBe(1)
     expect(controller.activeGoal).toBe(null)
     expect((world.player!.x / CELL) | 0).toBe(3) // 没有追到敌人格
+  })
+
+  it('②k SHOOT 清火线（shootCarve）：正前方只隔砖、砖后有敌 ⇒ 朝砖开火；关掉则砖不动', () => {
+    const run = (carve: boolean): boolean => {
+      const world = makeWorld()
+      world.enemiesTotal = 999
+      world.enemiesRemaining = 999
+      const p = world.player!
+      p.dir = 'up'
+      p.lastFire = -9999
+      // 玩家 (3,20) 正上方 row 18 两列砖（一发 4px 弹同时覆盖 3/4 两格）；砖后 (3,12) 有辆朝右的车
+      for (let c = 3; c <= 4; c++) world.tileMap.grid[18]![c] = 'brick'
+      placeEnemy(world, 3, 12, 'basic', 'right')
+      const controller = new GoalController(world, { replanEvery: 10, shootCarve: carve })
+      const sim = new Simulation(world, controller)
+      controller.setGoals([{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 }])
+      for (let i = 0; i < 16; i++) {
+        sim.tick()
+        controller.endFrame()
+      }
+      // 砖被打掉 = 凿开了火线（`stats.shots` 只记 `tryDirectFire` 的枪，这里看世界）
+      return world.tileMap.grid[18]![3] !== 'brick'
+    }
+    expect(run(true)).toBe(true)
+    expect(run(false)).toBe(false)
   })
 
   it('②i HUNT：背击站位 ⇒ 开火但目标保留；击杀后才完成', () => {
