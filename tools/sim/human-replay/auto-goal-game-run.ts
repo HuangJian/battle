@@ -158,6 +158,8 @@ export interface GameTask {
   traceEvery: number
   /** 采样间隔（拍；0 = 不采样）。只用于败因分析，不参与决策。 */
   probeEvery?: number
+  /** 跳过同世界人类对照臂（只跑规则臂）。仅分析/ profile 工具用；缺省 false = 面板口径。 */
+  skipHumanArm?: boolean
 }
 
 export interface GameProbe {
@@ -462,7 +464,7 @@ export function runGameTask(task: GameTask): GameRow {
   const humanTrace: { col: number; row: number; hp: number }[] = []
   const humanProbes: GameProbe[] = []
   const probeEvery = task.probeEvery ?? 0
-  {
+  if (!task.skipHumanArm) {
     const hw = setupWorld(replay)
     const hi = new ReplayInput(replay.frames)
     const hsim = new Simulation(hw, hi)

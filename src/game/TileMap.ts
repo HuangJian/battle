@@ -192,9 +192,20 @@ export class TileMap {
   }
 
   /** True if the current stage has any water. Water is static during a stage,
-   *  so this is cached at loadStage/snapshot-restore (rebuildBaseCache). */
+   * so this is cached at loadStage/snapshot-restore (rebuildBaseCache). */
   hasWater(): boolean {
     return this.waterPresent
+  }
+
+  /**
+   * Cached base cells (O(1); empty when the stage has no base).
+   *
+   * 用途：`ai/rule/grid.ts::baseInLine` 的**可达性预判** —— 「射线朝 dir 根本够不到任何
+   * 基地格」时直接返回 false，避免逐行扫 26 格 × 全部坦克。只做**必要条件**剪枝，
+   * 命中候选仍走原逐行扫描，结果逐字节不变。
+   */
+  baseCellList(): readonly { c: number; r: number }[] {
+    return this.baseCells
   }
 
   /** Check if terrain blocks tank movement */

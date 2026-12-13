@@ -70,12 +70,65 @@ export function interceptTickAt(
   const ey0 = enemy.y + enemy.vy * delay
   const evx = frozen ? 0 : enemy.vx
   const evy = frozen ? 0 : enemy.vy
-  // 在途玩家子弹的「拆砖时刻」：这些砖会在未来某一拍被清掉，火线随之打开。
-  // 只读 world.bullets（`lead.ts` 的预判口径），不模拟 AI。
-  const clears = world.bullets.filter((b) => b.isPlayer && b.alive)
+  // 横向否证（纯解析，结果逐字节不变）：弹丸沿单轴飞行 ⇒ 横向坐标**恒定**。
+  // 命中要求那一拍的横向坐标落进敌车横向跨度；敌车跨度随时间线性移动，其在
+  // [0, AIM_HORIZON_TICKS] 上的可达区间可解析算出 —— 落在这个区间之外必无解，
+  // 直接返回 -1，省掉整条 240 步扫描（实测大多数候选方向属于此类）。
+  if (dvx === 0) {
+    const eLo = Math.min(ex0, ex0 + evx * AIM_HORIZON_TICKS)
+    const eHi = Math.max(ex0, ex0 + evx * AIM_HORIZON_TICKS)
+    if (box) {
+      const half = BULLET / 2
+      if (px < eLo - half || px > eHi + half + enemy.w) return -1
+    } else if (px < eLo || px > eHi + enemy.w) return -1
+  } else {
+    const eLo = Math.min(ey0, ey0 + evy * AIM_HORIZON_TICKS)
+    const eHi = Math.max(ey0, ey0 + evy * AIM_HORIZON_TICKS)
+    if (box) {
+      const half = BULLET / 2
+      if (py < eLo - half || py > eHi + half + enemy.h) return -1
+    } else if (py < eLo || py > eHi + enemy.h) return -1
+  }
+  // 沿轴否证（同一套解析，结果不变）：弹丸在地图内能走到的区间 × 敌车沿轴跨度，
+  // 若两个区间不相交，任何一拍都不可能命中。tMax 取「视界」与「出界拍」的较小者。
+  if (dvx === 0) {
+    const tMax =
+      dvy < 0
+        ? Math.min(AIM_HORIZON_TICKS, py / bv)
+        : Math.min(AIM_HORIZON_TICKS, (26 * CELL - py) / bv)
+    if (tMax <= 0) return -1
+    const bLo = dvy < 0 ? py - bv * tMax : py
+    const bHi = dvy < 0 ? py : py + bv * tMax
+    const eLo = Math.min(ey0, ey0 + evy * tMax)
+    const eHi = Math.max(ey0, ey0 + evy * tMax)
+    if (box) {
+      const half = BULLET / 2
+      if (bLo - half > eHi + enemy.h || bHi + half < eLo) return -1
+    } else if (bLo > eHi + enemy.h || bHi < eLo) return -1
+  } else {
+    const tMax =
+      dvx < 0
+        ? Math.min(AIM_HORIZON_TICKS, px / bv)
+        : Math.min(AIM_HORIZON_TICKS, (26 * CELL - px) / bv)
+    if (tMax <= 0) return -1
+    const bLo = dvx < 0 ? px - bv * tMax : px
+    const bHi = dvx < 0 ? px : px + bv * tMax
+    const eLo = Math.min(ex0, ex0 + evx * tMax)
+    const eHi = Math.max(ex0, ex0 + evx * tMax)
+    if (box) {
+      const half = BULLET / 2
+      if (bLo - half > eHi + enemy.w || bHi + half < eLo) return -1
+    } else if (bLo > eHi + enemy.w || bHi < eLo) return -1
+  }
+  const grid = world.tileMap.grid
+  const bullets = world.bullets
+  // 在途玩家子弹的「拆砖时刻」（原 `clearAt` 内联，去掉逐调用的 `.filter()` 数组分配）：
+  // 这些砖会在未来某一拍被清掉，火线随之打开。只读 world.bullets，不模拟 AI。
   const clearAt = (col: number, row: number): number => {
     let best = -1
-    for (const b of clears) {
+    for (let bi = 0; bi < bullets.length; bi++) {
+      const b = bullets[bi]!
+      if (!b.isPlayer || !b.alive) continue
       const vx = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
       const vy = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
       let x = b.x
@@ -84,7 +137,7 @@ export function interceptTickAt(
         x += vx * b.speed
         y += vy * b.speed
         if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) break
-        const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
+        const tile = grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
         if (tile === 'brick') {
           if (
             Math.floor(x / CELL) === col &&
@@ -126,7 +179,7 @@ export function interceptTickAt(
     for (let rr = r0; rr <= r1; rr++) {
       for (let cc = c0; cc <= c1; cc++) {
         if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) return -1
-        const tile = world.tileMap.grid[rr]![cc]!
+        const tile = grid[rr]![cc]!
         // ⚠ 只有 brick/steel/base 挡子弹（引擎 `TileMap.blocksBullet`）；**水不挡弹**。
         // 旧版把 water 也算挡弹，系统性高估「无解」——`hunt1-g58-t854` 人类在 col 2 朝上打
         // 15 格外的目标，执行器判 -1，实际是子弹矩形（中心−3，跨 col 2-3）扫到 col 3 的水。

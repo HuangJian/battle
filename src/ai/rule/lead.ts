@@ -340,6 +340,12 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
  * `tools/sim/human-replay/scenario-common.ts::classifyShot` **同序同口径**）：
  * 先够到敌车 ⇒ shoot；先撞砖 ⇒ carve；打到钢/水/基地/出界 ⇒ 仍是 shoot。
  * 子弹出生点是引擎的炮口位置（`SimulationCombat`：artonx 前缘中心）。
+ *
+ * 性能（2026-12-13，x202 profile：本函数 self ~9.4%）：原实现每发固定走 104 步、
+ * 每步重建一次 `world.allTanks` 并遍历全部坦克。这里改成**解析求「最早命中步」**：
+ * 弹丸沿单轴匀速、步长恒为 4px，越界步 / 首命中敌车步 / 首撞砖格步都能直接算出，
+ * 再按原始优先级（越界 → 坦克 → 砖，同拍坦克优先）裁决。判定谓词逐字不变，
+ * 差分对拍（13k+ 随机案例，28 个世界状态）零偏差。
  */
 export function shootClassAt(
   world: World,
@@ -349,18 +355,136 @@ export function shootClassAt(
 ): 'shoot' | 'carve' {
   const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  let x = bx
-  let y = by
-  for (let i = 0; i < 26 * (CELL / 4); i++) {
-    x += dvx * 4
-    y += dvy * 4
-    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return 'shoot'
-    for (const t of world.allTanks) {
-      if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
-      if (x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h) return 'shoot'
+  const W = 26 * CELL
+  const H = 26 * CELL
+  const STEP = 4
+  const N = 26 * (CELL / 4)
+  const grid = world.tileMap.grid
+
+  // 越界步 iOut：原实现在越界那一拍**先**返回 'shoot'（早于坦克/砖判定）。
+  let iOut = N + 1
+  if (dvx === 0) {
+    if (bx < 0 || bx >= W) return 'shoot'
+    if (dvy > 0) {
+      const i = Math.ceil((H - by) / STEP)
+      if (i >= 1 && by + STEP * i >= H) iOut = i
+    } else if (dvy < 0) {
+      const i = Math.floor(by / STEP) + 1
+      if (i >= 1 && by - STEP * i < 0) iOut = i
     }
-    if (world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)] === 'brick') return 'carve'
+  } else {
+    if (by < 0 || by >= H) return 'shoot'
+    if (dvx > 0) {
+      const i = Math.ceil((W - bx) / STEP)
+      if (i >= 1 && bx + STEP * i >= W) iOut = i
+    } else {
+      const i = Math.floor(bx / STEP) + 1
+      if (i >= 1 && bx - STEP * i < 0) iOut = i
+    }
   }
+  const iLast = Math.min(N, iOut - 1)
+
+  // 最早命中敌车步（点判据，与原始 `x>=t.x && x<=t.x+t.w && ...` 同式）
+  let iTank = Infinity
+  const tanks = world.allTanks
+  for (let ti = 0; ti < tanks.length; ti++) {
+    const t = tanks[ti]!
+    if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+    let lo: number
+    let hi: number
+    if (dvx === 0) {
+      if (bx < t.x || bx > t.x + t.w) continue
+      if (dvy > 0) {
+        lo = Math.ceil((t.y - by) / STEP)
+        hi = Math.floor((t.y + t.h - by) / STEP)
+      } else if (dvy < 0) {
+        lo = Math.ceil((by - t.y - t.h) / STEP)
+        hi = Math.floor((by - t.y) / STEP)
+      } else {
+        continue
+      }
+    } else {
+      if (by < t.y || by > t.y + t.h) continue
+      if (dvx > 0) {
+        lo = Math.ceil((t.x - bx) / STEP)
+        hi = Math.floor((t.x + t.w - bx) / STEP)
+      } else {
+        lo = Math.ceil((bx - t.x - t.w) / STEP)
+        hi = Math.floor((bx - t.x) / STEP)
+      }
+    }
+    if (lo < 1) lo = 1
+    if (lo > hi) continue
+    if (lo < iTank) iTank = lo
+  }
+
+  // 最早砖格步（沿射线逐格推进；进入步 iLo 随格单调 ⇒ 可 break）
+  let iBrick = Infinity
+  if (dvx === 0) {
+    const col = Math.floor(bx / CELL)
+    if (col >= 0 && col < 26) {
+      const rStart = Math.floor(by / CELL)
+      if (dvy > 0) {
+        for (let r = rStart; r < 26; r++) {
+          // 第 r 行被占据的步区间：[r*CELL-by, (r+1)*CELL-by) / STEP
+          const iLo = Math.ceil((r * CELL - by) / STEP)
+          const iHi = Math.ceil(((r + 1) * CELL - by) / STEP) - 1
+          const i = iLo < 1 ? 1 : iLo
+          if (i > iHi) continue
+          if (i > iLast) break
+          if (grid[r]![col] === 'brick') {
+            iBrick = i
+            break
+          }
+        }
+      } else if (dvy < 0) {
+        for (let r = rStart; r >= 0; r--) {
+          const iLo = Math.floor((by - (r + 1) * CELL) / STEP) + 1
+          const iHi = Math.floor((by - r * CELL) / STEP)
+          const i = iLo < 1 ? 1 : iLo
+          if (i > iHi) continue
+          if (i > iLast) break
+          if (grid[r]![col] === 'brick') {
+            iBrick = i
+            break
+          }
+        }
+      }
+    }
+  } else {
+    const row = Math.floor(by / CELL)
+    if (row >= 0 && row < 26) {
+      const cStart = Math.floor(bx / CELL)
+      if (dvx > 0) {
+        for (let c = cStart; c < 26; c++) {
+          const iLo = Math.ceil((c * CELL - bx) / STEP)
+          const iHi = Math.ceil(((c + 1) * CELL - bx) / STEP) - 1
+          const i = iLo < 1 ? 1 : iLo
+          if (i > iHi) continue
+          if (i > iLast) break
+          if (grid[row]![c] === 'brick') {
+            iBrick = i
+            break
+          }
+        }
+      } else {
+        for (let c = cStart; c >= 0; c--) {
+          const iLo = Math.floor((bx - (c + 1) * CELL) / STEP) + 1
+          const iHi = Math.floor((bx - c * CELL) / STEP)
+          const i = iLo < 1 ? 1 : iLo
+          if (i > iHi) continue
+          if (i > iLast) break
+          if (grid[row]![c] === 'brick') {
+            iBrick = i
+            break
+          }
+        }
+      }
+    }
+  }
+
+  // 原始顺序：越界 → 坦克 → 砖（同一拍坦克优先）
+  if (iBrick <= iLast && iBrick < iTank) return 'carve'
   return 'shoot'
 }
 

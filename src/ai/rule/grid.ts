@@ -216,6 +216,31 @@ export function baseInLine(
   if (v.dx === 0 && v.dy === 0) return false
   const bx = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
   const by = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  // 可达性预判（必要条件剪枝，结果不变）：弹丸沿单轴飞行，只有**垂直轴坐标恒定**。
+  // 原实现：纵射线（v.dy≠0）在最内层扫列 c0..c1；横射线（v.dx≠0）在最内层扫行 r0..r1。
+  // 因此一个基地格 (c,r) 要被扫到，必须落在那组垂直轴区间内、且处在射线**前方**
+  // （原循环从起始格 +/-1 起走，绝不回看）。以下只做否证 —— 命中候选仍走原逐格扫描。
+  const baseCells = world.tileMap.baseCellList()
+  if (baseCells.length > 0) {
+    const startCol = Math.floor(bx / CELL)
+    const startRow = Math.floor(by / CELL)
+    let maybe = false
+    for (let i = 0; i < baseCells.length; i++) {
+      const c = baseCells[i]!
+      if (v.dy !== 0) {
+        // 纵射线：列必须落在弹丸矩形覆盖的 c0..c1，行必须严格在起点之前
+        if (c.c < Math.floor(bx / CELL) || c.c > Math.floor((bx + BULLET - 1) / CELL)) continue
+        if (v.dy < 0 ? c.r >= startRow : c.r <= startRow) continue
+      } else {
+        // 横射线：行必须落在 r0..r1，列必须严格在起点之前
+        if (c.r < startRow || c.r > Math.floor((by + BULLET - 1) / CELL)) continue
+        if (v.dx < 0 ? c.c >= startCol : c.c <= startCol) continue
+      }
+      maybe = true
+      break
+    }
+    if (!maybe) return false
+  }
   const grid = world.tileMap.grid
   const tanks = world.allTanks
   if (v.dy !== 0) {
