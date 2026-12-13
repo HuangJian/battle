@@ -41,12 +41,15 @@ import { PICKUP_FIRST_TYPES, nearestPickup, nearestPickupOnWay } from './goal-pi
 import { matchKeyOf } from './goal-set'
 import {
   anyInLine,
+  basePressure,
   duelAdvantage,
   duelBlocked,
   expectAtCell,
   pcCell,
   pickHopCellEV,
   pickStanceCell,
+  pickInterceptSpot,
+  interceptHitsAt,
   pickShootTarget,
   pickSnipeSpot,
   shootTickAt,
@@ -148,6 +151,21 @@ export interface AutoGoalOptions {
   shootMaxHitTicks?: number
   /** SHOOT 的起始拍（API 缺省 0；**面板/评估缺省 600**）：`world.frame` 小于它时不给 SHOOT。 */
   shootAfterTick?: number
+  /**
+   * **残局关 SHOOT**（敌人剩余 ≤ 该值时不再自选新 SHOOT 段；缺省 0 = 关）。
+   *
+   * 依据（x202 · 199 局 · 最后一段 SHOOT 接管到终局）：残局里自选新站定段把胜率从
+   * 183/199 压到 178/199，基地被拆 15→19；段数不是问题，**站定时长**是——敌人压家时
+   * 站着不动等于把基地让出去。接管那一段仍然照打，只是之后不再重开。
+   */
+  shootEndgameOff?: number
+  /**
+   * **基地压力门**（API 缺省 0 = 关；**面板/评估缺省 0.2**）：`basePressure` 超过该值就不开新 SHOOT 段。
+   * 用户口径：SHOOT 的前提是「基地无威胁」，判据应是基地受压程度，不是剩余敌人数。
+   */
+  shootPressureMax?: number
+  /** 基地压力计分带（格；API 缺省 16，面板/评估缺省 **40** = 全图）。 */
+  shootPressureBand?: number
   /** SHOOT 时玩家离基地的最大格距（缺省 0 = 不限；`--shoot-player-max-base 16` 是整局面板更好的臂）。 */
   shootPlayerMaxBase?: number
   /**
@@ -214,6 +232,8 @@ export interface AutoGoalOptions {
    * （`tmp/human-shoot-struct.ts` 201 局）；接管早退里 MUZZLE 占 51/183。
    */
   shootDuel?: boolean
+  /** 对枪只放行「正对着」的那辆（斜向炮口一律撤位；A/B）。 */
+  shootDuelAligned?: boolean
   /**
    * **据守时不查基地安静门**（缺省关，A/B）：已经站在位上时，敌车进到基地 12 格内不再强制
    * 撤位——外层 `baseThreatTank` 门（能直射基地 / 裸奔弹道 / dBase ≤ 6）仍然生效。
@@ -250,6 +270,14 @@ export interface AutoGoalOptions {
    * `expect` 最高）。挑不到就回 HUNT。
    */
   shootEntryPick?: boolean
+  /**
+   * **拦截位口径**（用户口径 2026-12-13「按敌人→基地走廊选位」）：开段和续段都用几何判据
+   * 而不是「预期分」——开段挑「站在外侧来车的走廊上、这条车道我能打穿」的格（`pickInterceptSpot`），
+   * 续段只问「走廊里还有没有朝基地走的外侧车」（`interceptHitsAt > 0`）。
+   */
+  shootIntercept?: boolean
+  /** 续段也用「走廊里还有没有车」判据（缺省 false = 仍用 `expect`）。 */
+  shootInterceptHold?: boolean
   /** 选位器的搜索半径（格，缺省 5；人类段尾位移 p50 3 / p90 9）。 */
   shootEntryWalk?: number
   shootHop?: number
@@ -357,7 +385,16 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const pickupDetour = opts.pickupDetour ?? 6
   const pickupFirstRadius = opts.pickupFirstRadius ?? 6
   const pickupQuietBase = opts.pickupQuietBase ?? 12
-  const shoot = opts.shoot === true
+  // **基地压力门**：用户口径「SHOOT 的前提是基地无威胁」。判据必须是基地受压程度，
+  // 不是剩余敌人数。放在最前面，让所有 SHOOT 发射路径（含 prevShoot 粘滞早退）都过这一门。
+  let shoot = opts.shoot === true
+  const pressureMax = opts.shootPressureMax ?? 0
+  const pressureBand = opts.shootPressureBand ?? 16
+  if (shoot && pressureMax > 0) {
+    if (basePressure(world, world.allTanks, pressureBand) > pressureMax) {
+      shoot = false
+    }
+  }
   const shootMode = opts.shootMode ?? 'spot'
   const shootHold = opts.shootHold === true
   const shootStand = opts.shootStand === true
@@ -369,10 +406,13 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   const shootStandMaxBase = Math.max(0, opts.shootStandMaxBase ?? 16)
   const shootQuietBase = Math.max(0, opts.shootQuietBase ?? 12)
   const shootDuel = opts.shootDuel === true
+  const shootDuelAligned = opts.shootDuelAligned === true
   const shootQuietHold = opts.shootQuietHold === true
   const shootReentry = opts.shootReentry !== false
   const shootEntryNoLine = opts.shootEntryNoLine === true
   const shootEntryPick = opts.shootEntryPick === true
+  const shootIntercept = opts.shootIntercept === true
+  const shootInterceptHold = opts.shootInterceptHold === true
   const shootEntryWalk = Math.max(1, Math.floor(opts.shootEntryWalk ?? 5))
   const shootHop = Math.max(0, Math.floor(opts.shootHop ?? 0))
   const shootHopTicks = Math.max(60, Math.floor(opts.shootHopTicks ?? 240))
@@ -622,7 +662,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     // 任何敌车炮口射线上（只有 11.7% 在）——放行「1 个炮口互射」实测整局面板掉胜率（60 局：
     // 36 → 29），站定挨打的代价 > 多打一枪，所以仍按「有任何炮口压着就撤」。
     if (shootDuel) {
-      spotMuzzled = uncoveredMuzzles(world, player, tanks) > 0
+      spotMuzzled = uncoveredMuzzles(world, player, tanks, shootDuelAligned) > 0
     } else {
       spotMuzzled = false
       for (let i = 0; i < tanks.length; i++) {
@@ -712,6 +752,7 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     !defend &&
     shootBaseOk &&
     world.frame >= (opts.shootAfterTick ?? 0) &&
+    world.enemiesRemaining > (opts.shootEndgameOff ?? 0) &&
     baseThreatTank(world) === null
   ) {
     if (shootStand) {
@@ -772,15 +813,39 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
       if (covered) {
         const holdCol = spotCell % 25
         const holdRow = (spotCell / 25) | 0
-        if (
-          expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
-        ) {
+        const keep =
+          shootIntercept && shootInterceptHold
+            ? interceptHitsAt(world, player, tanks, spotCell) > 0
+            : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
+        if (keep) {
           goals.push({
             type: GOAL_SHOOT,
             targetKind: 1,
             slot: 0,
             cell: spotCell,
             untilFrame: world.frame + shootHorizon,
+          })
+          return goals
+        }
+      } else if (shootIntercept && cooldownUntil <= world.frame) {
+        const spot = pickInterceptSpot(world, player, tanks, shootEntryWalk, shootStandMaxBase, 16)
+        if (spot && coversCell(spot.cell, tc.col, tc.row)) {
+          goals.push({
+            type: GOAL_SHOOT,
+            targetKind: 1,
+            slot: 0,
+            cell: spot.cell,
+            untilFrame: world.frame + shootHorizon,
+          })
+          return goals
+        }
+        if (spot) {
+          goals.push({
+            type: GOAL_NAVIGATE,
+            targetKind: 1,
+            slot: 0,
+            cell: spot.cell,
+            stanceHop: true,
           })
           return goals
         }

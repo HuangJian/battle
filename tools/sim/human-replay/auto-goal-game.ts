@@ -48,6 +48,10 @@ interface Args {
   shootOnlyPrimary: boolean
   shootMaxHitTicks: number
   shootAfterTick: number
+  /** 残局关 SHOOT（剩余敌人数判据，已否决，缺省 0）。 */
+  shootEndgameOff?: number
+  shootPressureMax: number
+  shootPressureBand: number
   shootPlayerMaxBase: number
   shootStand: boolean
   shootHorizon: number
@@ -60,8 +64,24 @@ interface Args {
   shootDuel: boolean
   shootQuietHold: boolean
   shootReentry: boolean
+  shootEntryNoLine: boolean
+  shootIntercept: boolean
+  shootInterceptHold: boolean
+  shootSprayAim: boolean
+  shootFireMaxCells: number
+  shootFireTiming: boolean
+  shootFireStable: number
+  shootFireGate: boolean
+  shootPreFireEntry: boolean
   shootHop: number
   shootIdleFace: boolean
+  muzzleAim: boolean
+  shootAlignPx: boolean
+  shootRoutePredict: boolean
+  shootRouteFace: boolean
+  shootLooseCells: number
+  shootSolutionOnly: boolean
+  shootSprayNear: number
   shootCarve: boolean
   shootSpray: boolean
   open: boolean
@@ -122,6 +142,9 @@ function parseArgs(argv: string[]): Args {
     shootOnlyPrimary: argv.includes('--shoot-only-primary'),
     shootMaxHitTicks: Math.floor(argNum(argv, '--shoot-max-hit-ticks', 12)),
     shootAfterTick: Math.floor(argNum(argv, '--shoot-after', 600)),
+    shootEndgameOff: Math.floor(argNum(argv, '--endgame-off', 0)),
+    shootPressureMax: argNum(argv, '--shoot-pressure', 0.2),
+    shootPressureBand: Math.floor(argNum(argv, '--pressure-band', 40)),
     shootPlayerMaxBase: Math.floor(argNum(argv, '--shoot-player-max-base', 0)),
     shootStand: !argv.includes('--no-shoot-stand'),
     shootHorizon: Math.floor(argNum(argv, '--shoot-horizon', 120)),
@@ -133,8 +156,24 @@ function parseArgs(argv: string[]): Args {
     shootQuietBase: Math.floor(argNum(argv, '--shoot-quiet-base', 12)),
     shootDuel: argv.includes('--shoot-duel'),
     shootReentry: !argv.includes('--no-shoot-reentry'),
+    shootEntryNoLine: argv.includes('--shoot-entry-no-line'),
+    shootIntercept: argv.includes('--shoot-intercept'),
+    shootInterceptHold: argv.includes('--shoot-intercept-hold'),
+    shootSprayAim: argv.includes('--shoot-spray-aim'),
+    shootFireMaxCells: Math.floor(argNum(argv, '--shoot-fire-max', 0)),
+    shootFireTiming: argv.includes('--shoot-fire-timing'),
+    shootFireStable: Math.floor(argNum(argv, '--shoot-fire-stable', 0)),
+    shootFireGate: argv.includes('--shoot-fire-gate'),
+    shootPreFireEntry: argv.includes('--shoot-pre-fire'),
     shootHop: Math.floor(argNum(argv, '--shoot-hop', 0)),
     shootIdleFace: argv.includes('--shoot-idle-face'),
+    muzzleAim: argv.includes('--muzzle-aim'),
+    shootAlignPx: argv.includes('--shoot-align-px'),
+    shootRoutePredict: argv.includes('--shoot-route-predict'),
+    shootRouteFace: argv.includes('--shoot-route-face'),
+    shootLooseCells: argNum(argv, '--shoot-loose-cells', 1),
+    shootSolutionOnly: argv.includes('--shoot-solution-only'),
+    shootSprayNear: Math.floor(argNum(argv, '--shoot-spray-near', 0)),
     shootQuietHold: argv.includes('--shoot-quiet-hold'),
     shootCarve: argv.includes('--shoot-carve'),
     shootSpray: argv.includes('--shoot-spray'),
@@ -196,6 +235,9 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   shootOnlyPrimary: args.shootOnlyPrimary,
   shootMaxHitTicks: args.shootMaxHitTicks,
   shootAfterTick: args.shootAfterTick,
+  shootEndgameOff: args.shootEndgameOff,
+  shootPressureMax: args.shootPressureMax,
+  shootPressureBand: args.shootPressureBand,
   shootPlayerMaxBase: args.shootPlayerMaxBase,
   shootStand: args.shootStand,
   shootHorizon: args.shootHorizon,
@@ -207,8 +249,24 @@ const tasks: GameTask[] = picked.map((p, id) => ({
   shootQuietBase: args.shootQuietBase,
   shootDuel: args.shootDuel,
   shootReentry: args.shootReentry,
+  shootEntryNoLine: args.shootEntryNoLine,
+  shootIntercept: args.shootIntercept,
+  shootInterceptHold: args.shootInterceptHold,
+  shootSprayAim: args.shootSprayAim,
+  shootFireMaxCells: args.shootFireMaxCells,
+  shootFireTiming: args.shootFireTiming,
+  shootFireStable: args.shootFireStable,
+  shootFireGate: args.shootFireGate,
+  shootPreFireEntry: args.shootPreFireEntry,
   shootHop: args.shootHop,
   shootIdleFace: args.shootIdleFace,
+  muzzleAim: args.muzzleAim,
+  shootAlignPx: args.shootAlignPx,
+  shootRoutePredict: args.shootRoutePredict,
+  shootRouteFace: args.shootRouteFace,
+  shootLooseCells: args.shootLooseCells,
+  shootSolutionOnly: args.shootSolutionOnly,
+  shootSprayNear: args.shootSprayNear,
   shootQuietHold: args.shootQuietHold,
   shootCarve: args.shootCarve,
   shootSpray: args.shootSpray,

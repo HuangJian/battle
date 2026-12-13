@@ -47,6 +47,10 @@ export interface GameTask {
   shootMaxHitTicks: number
   /** SHOOT 起始拍（`world.frame` 小于它时不给 SHOOT）。 */
   shootAfterTick: number
+  /** 残局关 SHOOT（剩余敌人 ≤ 该值），缺省 14。 */
+  shootEndgameOff?: number
+  shootPressureMax?: number
+  shootPressureBand?: number
   /** SHOOT 时玩家离基地的最大格距（0 = 不限）。 */
   shootPlayerMaxBase: number
   /** SHOOT 站定射击（目标 = 玩家当前格 + 承诺期；A/B，缺省关）。 */
@@ -87,6 +91,10 @@ export interface GameTask {
   stanceMax: number
   /** G1 保命层（缺省关；`--dodge` 打开）。 */
   dodge: boolean
+  /** SHOOT 也走 dodge（A/B；缺省关 = 站定不闪）。 */
+  dodgeShoot?: boolean
+  /** 对枪只放行正对着的那辆（A/B）。 */
+  shootDuelAligned?: boolean
   /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
   shootIdleClose: number
   /** 执行器空放枪门覆盖（缺省 = `BLIND_MIN_PROB`；0 = 允许盲射）。 */
@@ -103,6 +111,18 @@ export interface GameTask {
   /** 段尾小挪（格；0 = 关）。 */
   shootEntryNoLine?: boolean
   shootEntryPick?: boolean
+  shootIntercept?: boolean
+  shootInterceptHold?: boolean
+  shootSprayAim?: boolean
+  shootSprayLead?: number
+  shootFireMaxCells?: number
+  shootFireTiming?: boolean
+  shootFireStable?: number
+  shootFireGate?: boolean
+  shootPreFireEntry?: boolean
+  shootSprayNorthOnly?: boolean
+  shootFireGateCells?: number
+  shootFireGateTicks?: number
   shootEntryWalk?: number
   shootHop?: number
   shootHopTicks?: number
@@ -110,6 +130,30 @@ export interface GameTask {
   shootHopMinShootTicks?: number
   /** 空闲转向开放走廊（缺省关）。 */
   shootIdleFace?: boolean
+  /** 只从有解路径开火（关盲射/压制/松射三条兜底）。 */
+  shootSolutionOnly?: boolean
+  /** 寻路预射（按敌方 aiState 目标复刻贪心路线）。 */
+  shootRoutePredict?: boolean
+  routeMaxFlight?: number
+  shootRouteFace?: boolean
+  /** SHOOT 站位像素对齐。 */
+  shootAlignPx?: boolean
+  /** 松射横向容差（格，缺省 1）。 */
+  shootLooseCells?: number
+  /** SHOOT 松射兜底（缺省 true）。 */
+  shootLoose?: boolean
+  /** 朝最近威胁压枪（无解时转向最贴的敌车车道）。 */
+  shootAimNearest?: boolean
+  /** 压制射击的邻近门（格；0 = 关）。 */
+  shootSprayNear?: number
+  /** 长提前量放行门（缺省 `LEAD_MIN_PROB`）。 */
+  leadMinProb?: number
+  /** 横穿时机持火（缺省 true）。 */
+  crossWait?: boolean
+  /** 引擎口径瞄准：弹丸出生点 = 炮口（`muzzleOf`），不是车心。 */
+  muzzleAim?: boolean
+  /** AABB 命中判定（引擎口径，而不是中心点进矩形）。 */
+  aimBox?: boolean
   /** 逐拍打印（只在串行 CLI 里用；worker 恒为 -1）。 */
   traceEvery: number
   /** 采样间隔（拍；0 = 不采样）。只用于败因分析，不参与决策。 */
@@ -188,13 +232,35 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     replanEvery: 30,
     stallAbandonTicks: 0,
     dodge: task.dodge,
+    dodgeShoot: task.dodgeShoot === true,
     shootMinScore: task.shootMinScore ?? BLIND_MIN_PROB,
     shootIdleClose: task.shootIdleClose,
     shootCarve: task.shootCarve === true,
     shootSpray: task.shootSpray === true,
+    shootSprayAim: task.shootSprayAim === true,
+    shootFireMaxCells: task.shootFireMaxCells ?? 0,
+    shootFireTiming: task.shootFireTiming === true,
+    shootFireStable: task.shootFireStable ?? 0,
+    shootFireGate: task.shootFireGate === true,
+    shootPreFireEntry: task.shootPreFireEntry === true,
+    shootSprayNorthOnly: task.shootSprayNorthOnly === true,
+    shootFireGateCells: task.shootFireGateCells ?? 0,
+    shootFireGateTicks: task.shootFireGateTicks ?? 0,
+    shootSprayLead: task.shootSprayLead ?? 8,
     shootIdleFace: task.shootIdleFace === true,
-    leadMinProb: LEAD_MIN_PROB,
-    crossWait: true,
+    shootSolutionOnly: task.shootSolutionOnly === true,
+    shootSprayNear: task.shootSprayNear ?? 0,
+    shootAimNearest: task.shootAimNearest === true,
+    shootLoose: task.shootLoose !== false,
+    shootLooseCells: task.shootLooseCells ?? 1,
+    shootAlignPx: task.shootAlignPx === true,
+    shootRoutePredict: task.shootRoutePredict === true,
+    routeMaxFlight: task.routeMaxFlight,
+    shootRouteFace: task.shootRouteFace === true,
+    muzzleAim: task.muzzleAim === true,
+    aimBox: task.aimBox === true,
+    leadMinProb: task.leadMinProb ?? LEAD_MIN_PROB,
+    crossWait: task.crossWait !== false,
     turnFire: true,
     turnFireRelease: false,
     threatAvoid: true,
@@ -265,6 +331,9 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootOnlyPrimary: false,
     shootMaxHitTicks: 12,
     shootAfterTick: 600,
+    shootEndgameOff: 0,
+    shootPressureMax: 0.2,
+    shootPressureBand: 40,
     shootPlayerMaxBase: 0,
     shootStand: true,
     shootHorizon: 120,
@@ -279,8 +348,20 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootSpray: false,
     shootQuietHold: false,
     shootReentry: true,
+    shootEntryNoLine: false,
     shootHop: 0,
     shootIdleFace: false,
+    shootSolutionOnly: false,
+    shootSprayNear: 0,
+    shootAimNearest: false,
+    shootLoose: true,
+    shootLooseCells: 1,
+    shootAlignPx: false,
+    shootRoutePredict: false,
+    leadMinProb: undefined,
+    crossWait: true,
+    muzzleAim: false,
+    aimBox: false,
     opening: false,
     openingWindow: 900,
     baseFallback: true,
@@ -323,6 +404,9 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootOnlyPrimary: task.shootOnlyPrimary,
     shootMaxHitTicks: task.shootMaxHitTicks,
     shootAfterTick: task.shootAfterTick,
+    shootEndgameOff: task.shootEndgameOff ?? 0,
+    shootPressureMax: task.shootPressureMax ?? 0.2,
+    shootPressureBand: task.shootPressureBand ?? 40,
     shootPlayerMaxBase: task.shootPlayerMaxBase,
     shootStand: task.shootStand,
     shootHorizon: task.shootHorizon,
@@ -333,10 +417,13 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootStandMaxBase: task.shootStandMaxBase,
     shootQuietBase: task.shootQuietBase,
     shootDuel: task.shootDuel === true,
+    shootDuelAligned: task.shootDuelAligned === true,
     shootQuietHold: task.shootQuietHold === true,
     shootReentry: task.shootReentry === true,
     shootEntryNoLine: task.shootEntryNoLine === true,
     shootEntryPick: task.shootEntryPick === true,
+    shootIntercept: task.shootIntercept === true,
+    shootInterceptHold: task.shootInterceptHold === true,
     shootEntryWalk: task.shootEntryWalk ?? 5,
     shootHop: task.shootHop ?? 0,
     shootHopTicks: task.shootHopTicks ?? 240,

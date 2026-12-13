@@ -27,6 +27,18 @@ export const FROZEN_SAFE_PX = CELL / 2
 // 长提前量放行门：1 = 只打敌人物理上无法转向的枪；0.8 = 接受模型判定 80% 可转的提前量。
 // 799 窗 A/B：1→1,701 中 / 589 成；0.8→1,721 中 / 599 成（命中率 57.7%→58.5%）。
 export const LEAD_MIN_PROB = 0.8
+/**
+ * **寻路预射的命中折价**（`shootRoutePredict`）：按敌方 `aiState.targetX/Y` 复刻它的贪心路线，
+ * 再用这条路线算拦截解。路线的形状是准的，但敌方有 `routeNoise` / `CORRIDOR_ESCAPE_CHANCE`
+ * 两处随机（它可能不按最优走）⇒ 用这个概率折价，排序上永远让位于「匀速直线有解」的枪。
+ */
+export const ROUTE_SHOT_PROB = 0.55
+/** 寻路预射最多往前推几格（16 拍/格）。预测准确率随距离衰减（实测 1–4 步 59%、5–8 步 31%、
+ *  9–16 步 12%），所以只用来打**近**的交会点。 */
+export const ROUTE_PREDICT_STEPS = 16
+/** 寻路预射只打「飞行 ≤ 这么多拍」的枪（预测误差随提前量线性放大）。 */
+export const ROUTE_MAX_FLIGHT_TICKS = 12
+
 /** SHOOT 转向优势：另一方向盲射分 ≥ 当前朝向 × 此值就先转再打（人类会为明显更好的火线转头）。 */
 export const SHOOT_TURN_ADVANTAGE = 1.2
 /** 下一发仍有另一方向的预判解时，转向门槛乘数（先打当前，下一发再打它）。 */

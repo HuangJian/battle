@@ -184,6 +184,7 @@ export function looseShotDir(
   world: World,
   player: Tank,
   enemy: Tank,
+  maxGapCells = 1,
 ): { dir: Direction; prob: number } | null {
   const pcx = player.x + player.w / 2
   const pcy = player.y + player.h / 2
@@ -192,7 +193,7 @@ export function looseShotDir(
   const vertical = Math.abs(ecy - pcy) >= Math.abs(ecx - pcx)
   const dir: Direction = vertical ? (ecy > pcy ? 'down' : 'up') : ecx > pcx ? 'right' : 'left'
   const gap = vertical ? Math.abs(pcx - ecx) : Math.abs(pcy - ecy)
-  if (gap > CELL) return null
+  if (gap > maxGapCells * CELL) return null
   if (!laneClearTo(world, player, enemy, dir)) return null
   return { dir, prob: 0.2 }
 }

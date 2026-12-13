@@ -10,6 +10,7 @@
  *
  * 纯函数、只读 `World`、零 RNG。所有数值 A/B 记录见 `DECISIONS.md §2026-12-12-auto-goal`。
  */
+import { shootClassAt } from './lead'
 import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
@@ -21,6 +22,40 @@ import { baseInLine, centerCell, tankCell } from './grid'
 import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneClear } from './goal-geom'
 import { laneAhead } from './seal'
 import { enemyLaneCovers } from './threat'
+
+/**
+ * **基地受威胁压力**（`shootPressureMax` 的判据）：不再用「还剩几辆车」这种代理变量，
+ * 直接量「基地现在有多危险」——只看会威胁基地的车：
+ *
+ *   · `dBase ≤ band` 才计分，权重随距离线性衰减（1 at 1 格 → 1/band at band 格）；
+ *   · **已经架到基地射界**（`cellShootsBase` / `laneAhead==='base'`）×3 —— 这一辆随时能拆家；
+ *   · 其余车按「朝基地走」×1.5 / 「背离基地」×0.4 区分意图。
+ *
+ * 用户口径（2026-12-13）：SHOOT 是「基地无威胁、安全位置上的远程狙击」；该不该开段要看
+ * 基地压力，不是看剩余敌人数（20 辆时也可能没人压家，3 辆时也可能一辆已经在基地射界）。
+ * 纯函数、只读 World、零 RNG。
+ */
+export function basePressure(world: World, tanks: readonly Tank[], band = 16): number {
+  const b = Math.max(1, band)
+  let score = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    const d = dBaseOf(t)
+    if (d < 1 || d > b) continue
+    let w = (b - d + 1) / b
+    const c = centerCell(t)
+    if (cellShootsBase(world, c.col, c.row) || laneAhead(world, t) === 'base') {
+      w *= 3
+    } else {
+      const v = DIR_VECTORS[t.dir]
+      const toward = v.dx * (BASE_POS.col - c.col) + v.dy * (BASE_POS.row - c.row)
+      w *= toward > 0 ? 1.5 : 0.4
+    }
+    score += w
+  }
+  return score
+}
 
 /**
  * SHOOT「近乎同时进入火线」的窗口（拍）：比最早那一辆晚 ≤ 该值的候选算同时，
@@ -499,6 +534,124 @@ export function pickStanceCell(
 }
 
 /**
+ * **拦截位**（用户口径 2026-12-13「按敌人→基地走廊选位」）：不选「预期最高的格」，
+ * 选**站在敌车回基地的走廊上、且这条走廊我能打穿**的格。
+ *
+ * 判据（全部是几何，不是打分玄学）：
+ *   · 候选格在玩家 `maxWalk` 步内、2×2 可站、`dBase ∈ [6, maxBase]`、不在任何敌车炮口射线上；
+ *   · 对四个方向各看一次「车道是否可用」（`laneUse` 非空：通，或只隔 ≤4 格砖）；
+ *   · 车道带（2 格宽、2–16 格远）里数**朝基地走的外侧敌车**（`dBase(敌) > dBase(格)`）；
+ *   · 分 = Σ (1 + (16 − 距离)/16) × (1 通 / 0.6 隔砖)；**至少要有一辆**，否则不算拦截位。
+ * 返回 `{ cell, hits }`；`hits` = 覆盖到的外侧来车数（供出段判据用）。
+ */
+export interface InterceptSpot {
+  cell: number
+  hits: number
+}
+
+export function pickInterceptSpot(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  maxWalk: number,
+  maxBase: number,
+  maxEnemyDist = 16,
+  outerOnly = false,
+): InterceptSpot | null {
+  const from = tankCell(player)
+  const walk = walkDistField(world.tileMap, from, Math.max(1, maxWalk))
+  let best: InterceptSpot | null = null
+  let bestScore = 0
+  let bestWalk = Infinity
+  for (let r = 0; r < 25; r++) {
+    for (let c = 0; c < 25; c++) {
+      const steps = walk[r * 25 + c]!
+      if (steps < 0 || steps > maxWalk) continue
+      const dbCell = Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)
+      if (dbCell < 6 || dbCell > maxBase) continue
+      if (!isPassable(world.tileMap, c, r, false)) continue
+      let muzzled = false
+      for (let i = 0; i < tanks.length; i++) {
+        const e = tanks[i]!
+        if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+        if (enemyLaneCovers(world, e, { col: c, row: r })) {
+          muzzled = true
+          break
+        }
+      }
+      if (muzzled) continue
+      let score = 0
+      let hits = 0
+      for (let d = 0; d < SHOOT_DIRS.length; d++) {
+        const dir = SHOOT_DIRS[d]!
+        // 用 `shootClassAt`（通 / 只隔砖）而不是 `laneUse`（只认 4 格内的单砖）：
+        // 人类站的走廊很多是「隔一排砖」的，`laneUse` 会把它们全判成不可用。
+        const cls = shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir)
+        const v = DIR_VECTORS[dir]
+        // 通的车道远优于「隔砖」：人类站的位 56% 拍有车在带里、且枪能直接打过去。
+        const weight = cls === 'carve' ? 0.2 : 1
+        for (let i = 0; i < tanks.length; i++) {
+          const e = tanks[i]!
+          if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+          const ec = centerCell(e)
+          const along = v.dx !== 0 ? (ec.col - c) * v.dx : (ec.row - r) * v.dy
+          const across = v.dx !== 0 ? ec.row - r : ec.col - c
+          if (along < 4 || along > maxEnemyDist) continue
+          if (across < -1 || across > 1) continue
+          // 「外侧」车（比我更远离基地）权重大：拦截位的本质是**站在敌人回基地的走廊上**；
+          // 已经绕过我的车只给 0.3（打了也救不了基地）。`outerOnly` 保留成硬过滤做 A/B。
+          const outer = dBaseOf(e) > dbCell
+          if (outerOnly && !outer) continue
+          // 距离 4–12 格最值钱（人类开段时最近敌 p50 ~10），更近/更远都衰减。
+          const band = along >= 4 && along <= 12 ? 1 : 0.5
+          score += (1 + (maxEnemyDist - along) / maxEnemyDist) * weight * band * (outer ? 1 : 0.3)
+          hits += 1
+        }
+      }
+      if (hits === 0) continue
+      if (score > bestScore || (score === bestScore && steps < bestWalk)) {
+        bestScore = score
+        bestWalk = steps
+        best = { cell: r * 25 + c, hits }
+      }
+    }
+  }
+  return best
+}
+
+/** 当前位置「外侧来车覆盖数」（出段判据：走廊空了就走）。 */
+export function interceptHitsAt(
+  world: World,
+  _player: Tank,
+  tanks: readonly Tank[],
+  cell: number,
+  maxEnemyDist = 16,
+  outerOnly = false,
+): number {
+  const c = cell % 25
+  const r = (cell / 25) | 0
+  const dbCell = Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row)
+  let hits = 0
+  for (let d = 0; d < SHOOT_DIRS.length; d++) {
+    const dir = SHOOT_DIRS[d]!
+    shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir)
+    const v = DIR_VECTORS[dir]
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+      const ec = centerCell(e)
+      const along = v.dx !== 0 ? (ec.col - c) * v.dx : (ec.row - r) * v.dy
+      const across = v.dx !== 0 ? ec.row - r : ec.col - c
+      if (along < 2 || along > maxEnemyDist) continue
+      if (across < -1 || across > 1) continue
+      if (outerOnly && dBaseOf(e) <= dbCell) continue
+      hits += 1
+    }
+  }
+  return hits
+}
+
+/**
  * 人类狙击位的读数（185 局 1705 段，2026-12-12）——站位选择的模仿目标：
  *   · **开局第一个 SHOOT 段**（180 局）：离最近敌 p25 6 / p50 10 / p75 15；与最近敌同行/同列 51.7%；
  *     同行/列敌车数 ≥2 只有 6.7%；dBase p50 13；不在敌车炮口射线 96.1%；起点对齐 39.4%；
@@ -624,8 +777,15 @@ export function pickSnipeSpot(
  * 与 `duelAdvantage` 的关系：`uncoveredMuzzles() === 0` 时才对枪有优势；`shootDuel` 关时
  * 仍按旧的「任何炮口压着就撤」。
  */
-export function uncoveredMuzzles(world: World, player: Tank, tanks: readonly Tank[]): number {
+export function uncoveredMuzzles(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  alignedOnly = false,
+): number {
   const pc = centerCell(player)
+  const tc = tankCell(player)
+  const v = DIR_VECTORS[player.dir]
   let n = 0
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
@@ -636,7 +796,14 @@ export function uncoveredMuzzles(world: World, player: Tank, tanks: readonly Tan
       n += 1
       continue
     }
-    if (shootTickAt(world, player, t) >= 0) continue
+    if (shootTickAt(world, player, t) >= 0) {
+      if (!alignedOnly) continue
+      // 只有「正对着我的朝向」才算对枪：斜向的炮口我的弹不会和它对撞，站定就是白挨。
+      const ec = centerCell(t)
+      const along = v.dx !== 0 ? (ec.col - tc.col) * v.dx : (ec.row - tc.row) * v.dy
+      const across = v.dx !== 0 ? ec.row - tc.row : ec.col - tc.col
+      if (along >= 1 && across >= -1 && across <= 1) continue
+    }
     n += 1
   }
   return n
