@@ -35,7 +35,7 @@ import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
 import { defendThreats } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
-import { defendCell, defendCellLos } from './goal-defend'
+import { defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
 import { dBaseOf } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import { PICKUP_FIRST_TYPES, nearestPickup, nearestPickupOnWay } from './goal-pickup'
@@ -312,6 +312,11 @@ export interface AutoGoalOptions {
   stick?: number
   /** 上一份目标集（粘滞用；缺省 null = 不粘滞）。只读，调用方持有状态。 */
   prev?: readonly GoalTokenLike[]
+  /**
+   * 上一次 DEFEND 生效的拍（缺省 `-1` = 从未防守）。由调用方逐拍维护（返回目标集里带 DEFEND/defend 的拍）。
+   * 用它开「防守刚结束 2–3 秒」的窗口；`prev` 只活一次重规划，盖不住这么长。
+   */
+  lastDefendFrame?: number
   /** 「基地附近」门（格，缺省 16）：没有敌人该距离内时，允许先打玩家身边 5 格内的车（g143 口径）。 */
   nearBaseDist?: number
   /** g143「先打眼前这辆」的半径（格，缺省 5）。 */
@@ -367,6 +372,22 @@ export interface AutoGoalOptions {
  * + 可选的多 HUNT 槽 + 可选的 SHOOT。无存活敌人 ⇒ `[]`（清场/等刷新）；HOLD 由执行器处理。
  */
 export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
+  const goals = inferGoalsInner(world, opts)
+  // 用户口径（2026-12-13）：**SHOOT 与 HUNT 互斥**——同一拍不能既站定打又追车。
+  // 人类标签同拍两者并存的只有 0.4%（4,683/1.24M 拍），规则里只有 `shootWithHunt`
+  // 与 HUNT 兜底两条路会带出并存；这里统一在出口去重（SHOOT 赢，HUNT 全部删除）。
+  let hasShoot = false
+  for (let i = 0; i < goals.length; i++) if (goals[i]!.type === GOAL_SHOOT) hasShoot = true
+  if (!hasShoot) return goals
+  const kept: GoalTokenLike[] = []
+  for (let i = 0; i < goals.length; i++) {
+    const g = goals[i]!
+    if (g.type !== GOAL_HUNT) kept.push(g)
+  }
+  return kept.length > 0 ? kept : goals
+}
+
+function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
   const huntRadius = opts.huntRadius ?? 40
   const nearBaseDist = opts.nearBaseDist ?? 16
   const closeRadius = opts.closeRadius ?? 5
@@ -626,6 +647,29 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     trackId: best.id,
   }
   if (defending) hunt.defend = true
+  // **防守刚结束的 SHOOT vs HUNT**（用户口径 2026-12-13）：用显式 `lastDefendFrame` 开 180 拍（±3s）窗口，
+  // 不靠 `prev`（只活一次重规划）。先找附近 ≤4 格「现在就有直线」的格，再比收益（站位 vs 原地追）。
+  const lastDef = opts.lastDefendFrame ?? -1
+  if (
+    lastDef >= 0 &&
+    world.frame - lastDef <= 180 &&
+    shoot &&
+    shootStand &&
+    player &&
+    !defending &&
+    shootTickAt(world, player, best) >= 0
+  ) {
+    const spot = nearbyShootCell(world, player, best, 4)
+    if (spot) {
+      const here0 = tankCell(player)
+      const expectSpot = expectAtCell(world, player, tanks, spot.col, spot.row, shootHorizon)
+      const expectHere = expectAtCell(world, player, tanks, here0.col, here0.row, shootHorizon)
+      if (expectSpot >= expectHere) {
+        goals.push({ type: GOAL_SHOOT, targetKind: 1, slot: 0, cell: spot.col + 25 * spot.row })
+        return goals
+      }
+    }
+  }
   // SHOOT = 狙击位置（用户口径 2026-12-13）：状态只写在目标 token 的 `untilFrame` 上，由调用方回传。
   //   · SHOOT 的 `cell` = 正在据守的位；换位判据不是「发呆多少拍」，而是 `expectAtCell`
   //     （未来 `shootHorizon` 拍会有多少敌车进这条行/列）。

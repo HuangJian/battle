@@ -521,6 +521,8 @@ export function runGameTask(task: GameTask): GameRow {
   let lossNear = -1
   let lossDefAge = -1
   let prevGoals: GoalTokenLike[] = []
+  /** 上次目标集里带 DEFEND / defend 的拍（供 `inferGoals` 开「防守刚结束」窗口）。 */
+  let lastDefendFrame = -1
   const trace: string[] = []
   const probes: GameProbe[] = []
   const baseHits: string[] = []
@@ -528,7 +530,18 @@ export function runGameTask(task: GameTask): GameRow {
   for (k = 1; k <= budget; k++) {
     const wantReplan = ctl.consumeReplan()
     if (k === 1 || k - lastDecision >= task.every || wantReplan) {
-      const goals = inferGoals(w, { ...goalOptionsOf(task), prev: prevGoals })
+      const goals = inferGoals(w, {
+        ...goalOptionsOf(task),
+        prev: prevGoals,
+        lastDefendFrame,
+      })
+      for (let gi = 0; gi < goals.length; gi++) {
+        const g = goals[gi]!
+        if (g.defend === true || g.type === 1) {
+          lastDefendFrame = w.frame
+          break
+        }
+      }
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
         .join('|')

@@ -4411,7 +4411,7 @@ export class GoalController implements InputLike {
     // 基地带格（`defendStanceCell`）。找不到就保留原站位，不强行换。
     let finalCell = picked.cell
     if (this.currentGoalDefend()) {
-      const post = player ? defendStanceCell(this.world, player, enemy) : null
+      const post = player ? defendStanceCell(this.world, player, enemy, 4) : null
       if (post) finalCell = post
     }
     this.stanceEnemyCol = ec

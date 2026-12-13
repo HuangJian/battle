@@ -23,6 +23,7 @@ const argNum = (flag: string, dflt: number): number => {
 }
 const jobs = Math.max(1, Math.floor(argNum('--jobs', defaultWorkerCount())))
 const games = Math.max(1, Math.floor(argNum('--games', 202)))
+const segBack = Math.max(0, Math.floor(argNum('--seg-back', 0)))
 const outDir = argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/last-shoot-cmp'
 const LABELS = argv.includes('--labels')
   ? argv[argv.indexOf('--labels') + 1]!
@@ -40,6 +41,7 @@ const over: Record<string, number | boolean> = {
 if (argv.includes('--every')) every = argNum('--every', 12)
 if (argv.includes('--base-shooter-first')) over.baseShooterFirst = true
 if (argv.includes('--no-shoot')) over.shoot = false
+if (argv.includes('--no-shoot-with-hunt')) over.shootWithHunt = false
 if (argv.includes('--endgame-off')) over.shootEndgameOff = argNum('--endgame-off', 10)
 if (argv.includes('--shoot-pressure')) over.shootPressureMax = argNum('--shoot-pressure', 1)
 if (argv.includes('--no-base-fallback')) over.baseFallback = false
@@ -60,6 +62,7 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
     labelsFile: join(LABELS, `${g}.ndjson`),
     over,
     every,
+    segBack,
   })
 }
 
@@ -177,7 +180,9 @@ const agreeSet = rows.reduce((s, r) => s + r.agreeSet, 0)
 const agreePrim = rows.reduce((s, r) => s + r.agreePrimary, 0)
 
 const L: string[] = []
-L.push(`# 最后一段 SHOOT 段首接管 → 终局（${n} 局 · x202）`)
+L.push(
+  `# ${segBack === 0 ? '最后一段' : `倒数第 ${segBack + 1} 段`} SHOOT 段首接管 → 终局（${n} 局 · x202）`,
+)
 L.push('')
 L.push(
   `- 接管时：活敌 ${f1(mean(rows.map((r) => r.aliveAtStart)))} · 未刷出 ${f1(mean(rows.map((r) => r.enemiesLeftAtStart)))} · 基地血 ${mean(rows.map((r) => r.baseHpAtStart)).toFixed(0)} · 玩家血 ${mean(rows.map((r) => r.playerHpAtStart)).toFixed(0)}`,

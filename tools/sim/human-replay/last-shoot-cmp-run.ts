@@ -11,7 +11,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { Simulation } from '../../../src/game/Simulation'
-import { GOAL_SHOOT, type GoalController } from '../../../src/ai/rule'
+import { GOAL_DEFEND, GOAL_SHOOT, type GoalController } from '../../../src/ai/rule'
 import { inferGoals } from '../../../src/ai/rule/auto-goal'
 import { tankCell } from '../../../src/ai/rule/grid'
 import type { GoalTokenLike } from '../../../src/ai/rule/types'
@@ -32,6 +32,8 @@ export interface CmpTask {
   labelsFile: string
   over?: Record<string, number | boolean>
   every?: number
+  /** 从倒数第几段 SHOOT 接管（0 = 最后一段，1 = 倒数第二段）。 */
+  segBack?: number
 }
 
 export interface Phase {
@@ -169,7 +171,9 @@ export function runCmp(task: CmpTask): CmpRow | null {
   const frames = unpackFrames(replay.frames)?.p1.length ?? 0
   const segs = shootSegmentsOf(task.labelsFile, frames - 80)
   if (segs.length === 0) return null
-  const seg = segs[segs.length - 1]!
+  const segIdx = segs.length - 1 - (task.segBack ?? 0)
+  if (segIdx < 0) return null
+  const seg = segs[segIdx]!
   const budget = frames + 2400
   const hSigs = loadHumanSigs(task.labelsFile)
 
@@ -250,6 +254,8 @@ export function runCmp(task: CmpTask): CmpRow | null {
   let lastSig = ''
   let lastDecision = -1000
   let prevGoals: GoalTokenLike[] = []
+  /** 上次目标集里带 DEFEND / defend 的拍（供 `inferGoals` 开「防守刚结束」窗口）。 */
+  let lastDefendFrame = -1
   let rExitAtStart = '-'
   let rShootTicks = 0
   let rDBaseSum = 0
@@ -287,7 +293,18 @@ export function runCmp(task: CmpTask): CmpRow | null {
           lastSig = `shoot:${cell}`
         }
       } else {
-        goals = inferGoals(w, { ...goalOptionsOf(gameTask), prev: prevGoals })
+        goals = inferGoals(w, {
+          ...goalOptionsOf(gameTask),
+          prev: prevGoals,
+          lastDefendFrame,
+        })
+        for (let gi = 0; gi < goals.length; gi++) {
+          const g = goals[gi]!
+          if (g.defend === true || g.type === GOAL_DEFEND) {
+            lastDefendFrame = w.frame
+            break
+          }
+        }
         const sig = goals
           .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
           .join('|')

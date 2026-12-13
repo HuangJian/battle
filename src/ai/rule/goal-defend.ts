@@ -15,7 +15,7 @@ import { isPassable } from '../../utils/grid-search'
 import { walkDistField } from './aim'
 import { cellCanHit, dBaseOf } from './goal-geom'
 import { centerCell, tankCell } from './grid'
-import { laneAhead, sealPlate } from './seal'
+import { laneAhead, ringBricksLeft, sealPlate } from './seal'
 
 /**
  * 守位（`defendLos` 臂）：在基地上方 2–5 行、威胁列 ±2 / 基地列 ±1 的可站格里，挑
@@ -108,25 +108,41 @@ export function defendCoverCell(
 }
 
 /**
- * DEFEND 模式的 HUNT 站位（用户口径 2026-12-13）：在基地带里挑一格，满足
- *   ① 2×2 能站；② 从那里**现在就能打到威胁**（`cellCanHit`）；
- *   ③ **不比威胁更远离基地**（不许绕到敌人背后去）。
- * 平局取离玩家最近，再取离基地近。找不到 ⇒ null（调用方保留原站位，不强行换）。
- *
- * 为什么不用 `defendCellLos`：那个只扫基地上方 2–5 行，侧面的威胁会返回 null；
- * 这里按「基地带 ±8 格」扫，且用 dBase 比较代替固定的上方行。
+ * DEFEND 模式的 HUNT 站位（用户口径 2026-12-13；2026-12-14 加封弹道）：
+ *   ① **先封裸奔弹道**：`laneAhead === 'base'` 时取 `sealPlate` 的格（车身挡弹比「能打到它」直接）；
+ *   ② 否则在基地带里挑「现在就能打到威胁、且不比威胁更远离基地」的格；
+ *   ③ 只做 **≤maxWalk 格微调**（缺省 3），禁止 DEFEND 段内长转场。
+ * 排除威胁自己的 2×2 车身（同格 `cellCanHit` 恒真）。找不到 ⇒ null（调用方保留/原地）。
  */
 export function defendStanceCell(
   world: World,
   player: Tank,
   threat: Tank,
+  maxWalk = 8,
 ): { col: number; row: number } | null {
   const pc = centerCell(player)
   const tc = centerCell(threat)
   const td = Math.abs(tc.col - BASE_POS.col) + Math.abs(tc.row - BASE_POS.row)
-  // 只考虑**现在走得到**的位：威胁已经贴到环墙时，基地另一侧的「能打到的位」要走 15+ 格，
-  // 到了基地已经被拆（g154：post 在环墙另一侧，玩家卡在 (9,23) 走不过去）。
-  const walk = walkDistField(world.tileMap, tankCell(player), 8)
+  const walk = walkDistField(world.tileMap, tankCell(player), maxWalk)
+  const near = (col: number, row: number): boolean =>
+    Math.abs(col - pc.col) + Math.abs(row - pc.row) <= maxWalk && walk[row * 25 + col]! >= 0
+  const awayFromThreat = (col: number, row: number): boolean =>
+    Math.abs(col - tc.col) > 1 || Math.abs(row - tc.row) > 1
+  // ① 弹道格：裸奔（base）必封；环墙（ring）只在**环墙只剩 ≤3 块**时封（早期封 ring 车道
+  // 实测整局 -6 胜：把车从真正的基地弹道拉走）。`sealPlate` 已排除环墙砖与不可站。
+  const plates = sealPlate(world, threat, maxWalk, ringBricksLeft(world) <= 3)
+  let block: { col: number; row: number } | null = null
+  let blockPd = Infinity
+  for (let i = 0; i < plates.length; i++) {
+    const c = plates[i]!
+    if (!near(c.col, c.row) || !awayFromThreat(c.col, c.row)) continue
+    const pd = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+    if (pd < blockPd) {
+      blockPd = pd
+      block = c
+    }
+  }
+  if (block) return block
   const r0 = Math.max(1, BASE_POS.row - 8)
   const r1 = Math.min(GRID - 2, BASE_POS.row)
   const c0 = Math.max(1, BASE_POS.col - 8)
@@ -137,10 +153,9 @@ export function defendStanceCell(
     for (let col = c0; col <= c1; col++) {
       const d = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
       if (d > td) continue
-      // 不许选到威胁自己的 2×2 车身上（`cellCanHit` 同格恒真，g154 选出了 post=敌车格）。
-      if (Math.abs(col - tc.col) <= 1 && Math.abs(row - tc.row) <= 1) continue
+      if (!awayFromThreat(col, row)) continue
       const pd = Math.abs(col - pc.col) + Math.abs(row - pc.row)
-      if (pd > 14) continue
+      if (pd > maxWalk) continue
       if (walk[row * 25 + col]! < 0) continue
       if (!isPassable(world.tileMap, col, row, false)) continue
       if (!cellCanHit(world, player, col, row, threat)) continue
@@ -149,6 +164,37 @@ export function defendStanceCell(
         bestScore = score
         best = { col, row }
       }
+    }
+  }
+  return best
+}
+
+/**
+ * 附近狙击位（用户口径 2026-12-13）：玩家周围 ≤maxWalk 格里，找「现在就能直线打到 target」的格。
+ * 不靠未来的进线预测，只要此刻有射线；最近者优先。
+ */
+export function nearbyShootCell(
+  world: World,
+  player: Tank,
+  target: Tank,
+  maxWalk = 4,
+): { col: number; row: number } | null {
+  const pc = tankCell(player)
+  const walk = walkDistField(world.tileMap, pc, maxWalk)
+  let best: { col: number; row: number } | null = null
+  let bestD = Infinity
+  for (let dr = -maxWalk; dr <= maxWalk; dr++) {
+    for (let dc = -maxWalk; dc <= maxWalk; dc++) {
+      const d = Math.abs(dc) + Math.abs(dr)
+      if (d > maxWalk || d >= bestD) continue
+      const col = pc.col + dc
+      const row = pc.row + dr
+      if (col < 1 || col > GRID - 2 || row < 1 || row > GRID - 2) continue
+      if (walk[row * 25 + col]! < 0) continue
+      if (!isPassable(world.tileMap, col, row, false)) continue
+      if (!cellCanHit(world, player, col, row, target)) continue
+      best = { col, row }
+      bestD = d
     }
   }
   return best
