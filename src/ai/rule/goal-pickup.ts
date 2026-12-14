@@ -80,6 +80,11 @@ export interface PickupChoice {
   lowRadius?: number
   /** 中价值类型（frenzy/star/tank 等）；只在非 DEFEND 时传入。 */
   mediumTypes?: ReadonlySet<string>
+  /**
+   * 当前是否 DEFEND（用户口径「中价值只在非 DEFEND」）。为真时**近半径不得顺捡中价值**：
+   * 否则 `mediumTypes=NO_PICKUPS` 只关掉中价值自己的分支，兜底 `d<=near` 仍会把它收走。
+   */
+  defending?: boolean
   /** 中价值的半径（格）与绕路上限。 */
   mediumRadius?: number
   mediumDetour?: number
@@ -116,6 +121,16 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
     const high = o.highTypes.has(pu.type)
+    // **基地濒危时不为道具离开守位**（g178 2026-12-14）：DEFEND 期且 `baseHp ≤
+    // RULE_PICKUP_CRIT_BASE`（缺省 10）时，低/中价值的近半径顺捡全部无效——g178 基地
+    // 只剩 6 血，规则仍切去 5 格外拿 `tank`，基地归零。高价值（炸弹/EMP/冻结）仍可捡。
+    // 门刻意窄（只卡濒危）：整档禁 DEFEND 期的中价值在整局面板上 −4 胜。
+    if (process.env.RULE_PICKUP_TIER_GATE !== '0' && o.defending) {
+      const critBase = Number(process.env.RULE_PICKUP_CRIT_BASE ?? '10')
+      if ((world.baseHp ?? 999) <= critBase) {
+        if (LOW_VALUE_PICKUPS.has(pu.type) || MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
+      }
+    }
     // 可走距离上限只拦**非高价值**：炸弹/EMP/冻结值得多走几步（高价值不拦）。
     if (walk && o.maxWalk && !high) {
       const wd = walk[row * 25 + col]!

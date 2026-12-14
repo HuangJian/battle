@@ -874,3 +874,11 @@ TRACE_ALL=1 bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 1 --tai
 
 ## 命名规则
 
+
+### 末 1000 拍对齐 · g178 拾取门控（2026-12-14）
+
+`bestPickup` 的兜底 `d <= near` 会越过档位门：DEFEND 期 `mediumTypes=NO_PICKUPS` 只关掉
+中价值自己的分支，近半径仍把它收走（g178 基地 6 血还去 5 格外捡 `tank`）。已加窄门
+`o.defending && baseHp <= 10` ⇒ 低/中价值不可顺捡（高价值仍可）。两面板逐局与基线 0 差异
+（窗口 196 / 整局 135·拆 34）；g178 行为修正但仍告负（接管瞬间已是死局）。
+更宽的门（整档禁 DEFEND 期中价值、或低+中一起禁）都会掉整局胜场，已记进 DECISIONS。

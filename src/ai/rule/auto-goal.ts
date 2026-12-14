@@ -753,6 +753,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             lowRadius: 4,
             // 中价值（frenzy/star/tank 等）：非 DEFEND 时 10 格内、绕路 ≤3 才捡（用户口径 2026-12-14）。
             mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS,
+            // DEFEND 期连「近半径顺捡」也关掉（见 goal-pickup 的门控说明，g178）。
+            defending,
             mediumRadius: 10,
             mediumDetour: 3,
             // 可走距离上限（A/B：12 格只拦非高价值 → PICKUP 23%→22.2%，但胜 194→193，收益不抵；保持关）。
