@@ -41,6 +41,9 @@ import { pickOpeningCell } from './goal-opening'
 import {
   HIGH_VALUE_PICKUPS,
   HIGH_VALUE_PICKUPS_ALERT,
+  LOW_VALUE_PICKUPS,
+  MEDIUM_VALUE_PICKUPS,
+  NO_PICKUPS,
   PICKUP_FIRST_TYPES,
   bestPickup,
   nearestPickup,
@@ -706,6 +709,15 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             highRadius: baseSafe ? pickupWide : pickupFirstRadius,
             // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
             highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
+            // 低价值（boat/repair/mine）：基地安全时 4 格内顺路才捡；受威胁不捡。
+            lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS,
+            lowRadius: 4,
+            // 中价值（frenzy/star/tank 等）：非 DEFEND 时 10 格内、绕路 ≤3 才捡（用户口径 2026-12-14）。
+            mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS,
+            mediumRadius: 10,
+            mediumDetour: 3,
+            // 可走距离上限（A/B：12 格只拦非高价值 → PICKUP 23%→22.2%，但胜 194→193，收益不抵；保持关）。
+            maxWalk: 0,
           })
         : (nearestPickup(world, player, pickupRadius) ??
           (pickupWide > pickupRadius

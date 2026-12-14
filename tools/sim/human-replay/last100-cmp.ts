@@ -286,6 +286,17 @@ L.push(
   `| 超时 | ${rows.filter((r) => !r.hWin && !r.hBaseDead && !r.hDead).length} | ${rows.filter((r) => !r.rWin && !r.rBaseDead && !r.rDead).length} |`,
 )
 L.push(
+  `| PICKUP 拍占比（到清场；人类=700 窗口） | ${pct(
+    rows.reduce(
+      (a, r) =>
+        a + r.hPhases.filter((p) => p.sig.includes('PICKUP')).reduce((x, p) => x + p.ticks, 0),
+      0,
+    ),
+    rows.reduce((a, r) => a + r.hTicks, 0),
+  )} | ${pct(
+    rows.reduce((a, r) => a + r.rPrePickup, 0),
+    rows.reduce((a, r) => a + Math.max(1, r.rPreClear), 0),
+  )} |`,
   `| 终局拍（mean；人类 = 接管后） | ${mean(rows.map((r) => r.hTicks)).toFixed(0)} | ${mean(rows.map((r) => r.rTicks)).toFixed(0)} |`,
 )
 L.push(

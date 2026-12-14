@@ -11,8 +11,9 @@
 import { CELL } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
+import { walkDistField } from './aim'
 import { vertexForCell } from './freeze'
-import { centerCell } from './grid'
+import { centerCell, tankCell } from './grid'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -29,6 +30,29 @@ export const HIGH_VALUE_PICKUPS: ReadonlySet<string> = new Set(['bomb', 'emp', '
  * 基地**受威胁**时的高价值集（用户口径 2026-12-14）：`fence` 也按高价值计分——它直接给基地
  * 加墙，基地受压时的价值与炸弹/EMP/冻结同级。基地安静时不加：不值得为一道墙离开守位。
  */
+/**
+ * 低价值道具（用户口径 2026-12-14）：`boat` / `repair` / `mine` 只在**基地安全**、且**3–4 格内**
+ * 顺路才捡；也不因为捡它们提前打断 SHOOT（由目标层在 SHOOT 在场时丢掉 PICKUP）。
+ */
+export const LOW_VALUE_PICKUPS: ReadonlySet<string> = new Set(['boat', 'repair', 'mine', 'decoy'])
+
+/**
+ * 中价值（用户口径 2026-12-14）：`frenzy/guard/rewind/sacrifice/shield/star/tank`。
+ * **非 DEFEND**（基地安全）且安全可达时优先捡；否则不管（不穿火线去拿）。
+ */
+export const MEDIUM_VALUE_PICKUPS: ReadonlySet<string> = new Set([
+  'frenzy',
+  'guard',
+  'rewind',
+  'sacrifice',
+  'shield',
+  'star',
+  'tank',
+])
+
+/** 空集合（“不捡低价值”分支用，避免每拍 new Set）。 */
+export const NO_PICKUPS: ReadonlySet<string> = new Set()
+
 export const HIGH_VALUE_PICKUPS_ALERT: ReadonlySet<string> = new Set([
   'bomb',
   'emp',
@@ -50,6 +74,17 @@ export interface PickupChoice {
   highRadius: number
   /** 计为高价值的类型：基地安静 = `HIGH_VALUE_PICKUPS`；基地受威胁 = `HIGH_VALUE_PICKUPS_ALERT`。 */
   highTypes: ReadonlySet<string>
+  /** 低价值类型（boat/repair/mine）；只按 `lowRadius` 捡。缺省 = 无。 */
+  lowTypes?: ReadonlySet<string>
+  /** 低价值的半径（格，缺省 0 = 不捡）。 */
+  lowRadius?: number
+  /** 中价值类型（frenzy/star/tank 等）；只在非 DEFEND 时传入。 */
+  mediumTypes?: ReadonlySet<string>
+  /** 中价值的半径（格）与绕路上限。 */
+  mediumRadius?: number
+  mediumDetour?: number
+  /** 可走距离上限（格，缺省 12 = 关；>0 时按真实 BFS 距离过滤，避开“直线近、实际要绕 20 格”）。 */
+  maxWalk?: number
 }
 
 /**
@@ -67,6 +102,8 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
   if (o.near <= 0 && o.highRadius <= 0 && o.far <= 0) return null
   const pc = centerCell(player)
   const direct = Math.abs(o.dest.col - pc.col) + Math.abs(o.dest.row - pc.row)
+  // 真实可走距离（g158 清场后要走 20 格去捡 mine）：直线距离骗人时在这里拦住。
+  const walk = o.maxWalk ? walkDistField(world.tileMap, tankCell(player), o.maxWalk + 4) : null
   let best: PickupTarget | null = null
   let bestScore = Infinity
   let bestD = Infinity
@@ -79,7 +116,28 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
     const high = o.highTypes.has(pu.type)
-    let ok = d <= o.near || (high && d <= o.highRadius)
+    // 可走距离上限只拦**非高价值**：炸弹/EMP/冻结值得多走几步（高价值不拦）。
+    if (walk && o.maxWalk && !high) {
+      const wd = walk[row * 25 + col]!
+      if (wd < 0 || wd > o.maxWalk) continue
+    }
+    // 低价值：不参与常规近半径/绕路，只在自己 3–4 格里。
+    if (o.lowTypes && o.lowTypes.has(pu.type)) {
+      const lr = o.lowRadius ?? 0
+      if (lr <= 0 || d > lr) continue
+      // “顺路”只算绕路 ≤2 格（g40：放宽到“4 格内”会为它拐出去，丢一局）。
+      const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
+      if (o.maxDetour <= 0 || d + rest - direct > 2) continue
+    }
+    // 中价值：非 DEFEND 且安全可达（半径 + 绕路）才参与；否则直接忽略（不穿火线）。
+    const med = o.mediumTypes !== undefined && o.mediumTypes.has(pu.type)
+    if (med) {
+      const mr = o.mediumRadius ?? 0
+      if (mr <= 0 || d > mr) continue
+      const restM = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
+      if (o.maxDetour <= 0 || d + restM - direct > (o.mediumDetour ?? 3)) continue
+    }
+    let ok = d <= o.near || (high && d <= o.highRadius) || med
     if (!ok && o.maxDetour > 0 && o.far > o.near) {
       const rest = Math.abs(o.dest.col - col) + Math.abs(o.dest.row - row)
       ok = d <= o.far && d + rest - direct <= o.maxDetour

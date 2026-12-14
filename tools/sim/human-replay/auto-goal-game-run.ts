@@ -235,6 +235,8 @@ export function makeCtl(w: World, task: GameTask): GoalController {
   return new GoalController(w, {
     replanEvery: 30,
     stallAbandonTicks: 0,
+    // 「拦在敌人和基地之间」站位加分（A/B）：`RULE_BLOCK=12` 开，缺省 0 关。
+    huntBlockBase: Number(process.env.RULE_BLOCK ?? 0),
     dodge: task.dodge,
     dodgeShoot: task.dodgeShoot === true,
     shootMinScore: task.shootMinScore ?? BLIND_MIN_PROB,
@@ -551,6 +553,8 @@ export function runGameTask(task: GameTask): GameRow {
   }
   // --- 规则目标臂。
   const w = setupWorld(replay)
+  // 规则臂预算（用户口径 2026-12-14）：人类**没赢**的局放宽到「剩余敌人数 × 300 拍」；人类赢了的局维持原预算。
+  const ruleBudget = humanWin ? budget : Math.max(budget, 300 * w.enemiesRemaining)
   const total = w.enemiesTotal
   const ctl = makeCtl(w, task)
   const sim = new Simulation(w, ctl)
@@ -579,7 +583,7 @@ export function runGameTask(task: GameTask): GameRow {
   /** 连续「目标层有目标、执行器却无目标可执行」的拍数：冻结恢复用（见 `HOLD_REINJECT_TICKS`）。 */
   let holdRun = 0
   let k = 0
-  for (k = 1; k <= budget; k++) {
+  for (k = 1; k <= ruleBudget; k++) {
     if (w.fireDone > fireDoneSeen) {
       fireDoneSeen = w.fireDone
       lastShotFrame = w.frame

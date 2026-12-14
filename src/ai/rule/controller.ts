@@ -352,6 +352,8 @@ export class GoalController implements InputLike {
   /** 站位可达性（`huntWalkStance`）：候选距离用可走 BFS 步数，绕不过去的格软拒绝。 */
   private readonly huntWalkStance: boolean
   private readonly huntWalkCap: number
+  /** 拦在敌人和基地之间的站位加分（`aim.pickStance` 的 `blockBase`；0 = 关）。 */
+  private readonly huntBlockBase: number
   /** 拦截站位（`huntIntercept`）：走到敌人未来位置附近等它进线，而不是追它当前所在环。 */
   private readonly huntIntercept: boolean
   private readonly huntInterceptWait: number
@@ -592,6 +594,8 @@ export class GoalController implements InputLike {
   stanceEnemyDir: Direction = 'up'
 
   private moveDir: Direction | null = null
+  /** 诊断：本拍 moveDir 的写入者（drive/dodge/align/seal/step），trace 用。 */
+  moveSrc = ''
 
   /** 本拍是否开火。`motion.ts` 会置 true。 */
   firing = false
@@ -709,6 +713,7 @@ export class GoalController implements InputLike {
     this.huntDangerDist = Math.max(1, opts.huntDangerDist ?? 3)
     this.huntWalkStance = opts.huntWalkStance === true
     this.huntWalkCap = Math.max(1, opts.huntWalkCap ?? 12)
+    this.huntBlockBase = Math.max(0, opts.huntBlockBase ?? 0)
     this.huntIntercept = opts.huntIntercept === true
     this.huntInterceptWait = Math.max(0, opts.huntInterceptWait ?? 40)
     this.huntFireWorth = opts.huntFireWorth === true
@@ -1007,6 +1012,7 @@ export class GoalController implements InputLike {
   private refresh(): void {
     this.dirty = false
     this.moveDir = null
+    this.moveSrc = ''
     this.firing = false
     this.opfireFired = false
     if (this.world.state !== 'playing') return
@@ -1070,6 +1076,34 @@ export class GoalController implements InputLike {
       }
     }
     this.drive(player)
+    // 反步护栏（g106 k=200–220）：路径首步是 down、输出却是 up/left 时，停一拍等下一拍重规划。
+    // 对齐/换向的微移只能朝路径方向，否则就是「一格往返、基地没人管」。
+    if (this.moveSrc === 'drive' && this.moveDir !== null && this.path.length > 0) {
+      const opp: Record<Direction, Direction> = {
+        up: 'down',
+        down: 'up',
+        left: 'right',
+        right: 'left',
+      }
+      // 只拦**相反方向**。垂直首步 + 横移的“反方向对齐”实测得更差（胜 193→189、拆 8→13），
+      // 那些横移大多是换列的合法微移；不改。
+      // 只在反步会把车带**离目标格更远**时停；像素级对齐（远近不变）放行。
+      // 依据：g158 最后 548 拍停 102 拍（护栏前 24），其中一部分只是对齐微移。
+      if (opp[this.path[0]!] === this.moveDir) {
+        const gc = this.stanceCell ?? this.goalCell
+        if (!gc) this.moveDir = null
+        else {
+          const c0 = Math.floor(player.x / CELL)
+          const r0 = Math.floor(player.y / CELL)
+          const md = this.moveDir
+          const dc = md === 'left' ? -1 : md === 'right' ? 1 : 0
+          const dr = md === 'up' ? -1 : md === 'down' ? 1 : 0
+          const before = Math.abs(gc.col - c0) + Math.abs(gc.row - r0)
+          const after = Math.abs(gc.col - (c0 + dc)) + Math.abs(gc.row - (r0 + dr))
+          if (after > before) this.moveDir = null
+        }
+      }
+    }
     this.applyBaseSeal(player)
     if (this.firing) this.stats.firingTicks += 1
     if (fireReady(this.world, player)) this.stats.readyTicks += 1
@@ -1287,6 +1321,7 @@ export class GoalController implements InputLike {
         // 绕 13 拍 + 重建路径，hunt1 有 25 段从「60–150 拍完成」变成 240/480 拍超时
         // （`hunt1-g36-t4315` 114→480、dirFlips 0→33，全程 0 伤害 ⇒ 纯绕路成本）。
         this.moveDir = d
+        this.moveSrc = 'dodge'
         this.heldDir = d
         this.heldTicks = this.huntEvadeMuzzleHold
         return
@@ -2541,6 +2576,7 @@ export class GoalController implements InputLike {
   }
 
   private drive(player: Tank): void {
+    this.moveSrc = 'drive'
     const world = this.world
     const goal = this.goalCell
     if (!goal) return
@@ -2922,6 +2958,7 @@ export class GoalController implements InputLike {
           : null
       if (alignedDir) {
         this.moveDir = alignedDir
+        this.moveSrc = 'align'
         if (isBrick(world, c.row, c.col) && !baseInLine(world, player, alignedDir)) {
           this.firing = true
           this.stats.carves += 1
@@ -4606,6 +4643,7 @@ export class GoalController implements InputLike {
               : null,
             this.huntWalkStance,
             this.huntWalkCap,
+            this.huntBlockBase,
           )
     if (plate && picked.cell) {
       for (let i = 0; i < plate.length; i++) {
@@ -4797,6 +4835,7 @@ export class GoalController implements InputLike {
 
   /** 直接朝 dir 转向/移动一拍（绕过方向保持闸；只用于开火）。 */
   private forceMove(dir: Direction): void {
+    this.moveSrc = 'force'
     this.moveDir = dir
     this.heldDir = dir
     this.heldTicks = TURN_HOLD_TICKS
@@ -4808,6 +4847,7 @@ export class GoalController implements InputLike {
    * `TURN_HOLD_TICKS` 拍，之后再换（等于人类玩家的操作精度）。
    */
   setMove(dir: Direction | null): void {
+    if (dir !== null) this.moveSrc = this.moveSrc || 'step'
     if (dir !== null && this.turnDefer) dir = this.deferTurn(dir)
     if (dir === null) {
       this.moveDir = null

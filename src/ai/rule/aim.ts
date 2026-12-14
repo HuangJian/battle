@@ -4,7 +4,7 @@
  * 全部是纯函数（只读 `world.tileMap` / `world.frame` 与坦克矩形），不做决策、不改状态；
  * 「该不该开火」「站定还是接近」仍由 controller 裁决。
  */
-import { BULLET, CELL, TICK_MS } from '../../constants'
+import { BASE_POS, BULLET, CELL, TICK_MS } from '../../constants'
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { TileMap } from '../../game/TileMap'
@@ -411,6 +411,11 @@ export function pickStance(
    */
   walkStance = false,
   walkCap = 12,
+  /**
+   * 「拦在敌人和基地之间」加分（A/B `RULE_BLOCK`；0 = 关）：候选格离基地**比敌人更近**时加这么多分。
+   * 依据：g104/g158 清场时纯追远车，基地被打穿；用户口径 2026-12-14。
+   */
+  blockBase = 0,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
@@ -463,6 +468,7 @@ export function pickStance(
       coverFn ? coverFn(ec - fx * dist, er - fy * dist) : 0,
       walk,
       walkCap,
+      blockBase,
     )
     if (back > bestScore) {
       bestScore = back
@@ -485,6 +491,7 @@ export function pickStance(
       coverFn ? coverFn(ec + fx * dist, er + fy * dist) : 0,
       walk,
       walkCap,
+      blockBase,
     )
     if (front > bestScore) {
       bestScore = front
@@ -510,6 +517,7 @@ export function pickStance(
       coverFn ? coverFn(ec - rx * dist, er - ry * dist) : 0,
       walk,
       walkCap,
+      blockBase,
     )
     if (left > bestScore) {
       bestScore = left
@@ -532,6 +540,7 @@ export function pickStance(
       coverFn ? coverFn(ec + rx * dist, er + ry * dist) : 0,
       walk,
       walkCap,
+      blockBase,
     )
     if (right > bestScore) {
       bestScore = right
@@ -560,6 +569,7 @@ export function pickStance(
         coverFn ? coverFn(col, row) : 0,
         walk,
         walkCap,
+        blockBase,
       )
       if (s > bestScore) {
         bestScore = s
@@ -596,6 +606,7 @@ export function pickStance(
         coverFn ? coverFn(c.col, c.row) : 0,
         walk,
         walkCap,
+        blockBase,
       )
       if (s2 === -Infinity) continue
       const boosted = s2 + SEAL_STANCE_BONUS
@@ -772,6 +783,8 @@ export function stanceScore(
    */
   walk: Int16Array | null = null,
   walkCap = 12,
+  /** 「拦在敌人和基地之间」加分（0 = 关）：候选格离基地比敌人更近时加。 */
+  baseBonus = 0,
 ): number {
   if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
   if (!isPassable(world.tileMap, col, row, false)) return -Infinity
@@ -792,6 +805,14 @@ export function stanceScore(
     else dist = wd
   }
   let score = face * faceScale - distWeight * dist + coverBonus
+  // 「拦在敌人和基地之间」：候选格比敌人更靠近基地（同一张 2×2 足迹口径）。
+  if (baseBonus > 0) {
+    const dbCell = Math.abs(col + 1 - BASE_POS.col) + Math.abs(row + 1 - BASE_POS.row)
+    const ecx = (enemy.x / CELL) | 0
+    const ecy = (enemy.y / CELL) | 0
+    const dbEnemy = Math.abs(ecx + 1 - BASE_POS.col) + Math.abs(ecy + 1 - BASE_POS.row)
+    if (dbCell < dbEnemy) score += baseBonus
+  }
   if (unreachable) score -= 10000
   // HUNT 站位避暴露（A/B）：候选格被敌方枪口射线覆盖就扣分。
   if (avoidThreat && inEnemyLane(world, { col, row }, THREAT_STEP_LANE_CELLS))

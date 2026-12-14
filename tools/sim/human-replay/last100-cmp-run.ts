@@ -16,6 +16,7 @@ import type { World } from '../../../src/game/World'
 import type { Tank } from '../../../src/types'
 import {
   GOAL_DEFEND,
+  GOAL_PICKUP,
   GOAL_SHOOT,
   type GoalController,
   type GoalTokenLike,
@@ -132,6 +133,11 @@ export interface Last100Row {
   rDead: boolean
   rEndState: string
   rTicks: number
+  /** 首次清场（敌人归零）的拍；-1 = 没清场。 */
+  rClearK: number
+  /** 到清场为止的总拍 / 其中 PICKUP 拍（与人类 700 拍窗口同口径）。 */
+  rPreClear: number
+  rPrePickup: number
   rKills: number
   rBaseHp: number
   rHp: number
@@ -855,6 +861,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
     injectedActive = ctl.activeGoal ? (TYPE_NAMES[ctl.activeGoal.type] ?? '?') : 'HOLD'
   }
   let ruleSig = injectGoals.length > 0 ? goalsSig(injectGoals) : 'HOLD'
+  /** 诊断：最近一次 replan 算出的目标集签名（`!` = 真的 setGoals 了）。 */
+  let lastNewSig = ''
   let lastSig = ''
   let lastDecision = 1
   let firstSwitchK = -1
@@ -904,7 +912,22 @@ export function runLast100(task: Last100Task): Last100Row | null {
   /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
   let holdRun = 0
   let k = 0
-  for (k = 1; k <= budget; k++) {
+  // 规则臂预算（用户口径 2026-12-14）：人类**没赢**的局放宽到「剩余敌人数 × 300 拍」；人类赢了的局同预算。
+  const ruleBudget = hWin ? budget : Math.max(budget, 300 * w.enemiesRemaining)
+  // 清场后的 bonus window 不算「战斗预算」：敌人早没了、但要走去捡剩下的道具
+  // （g158：20 敌全灭、基地 120，最后 20 步走到 mine 超时）。敌人归零时宽限 900 拍。
+  let ruleLimit = ruleBudget
+  // 到清场为止的 PICKUP 占比（清场后的 bonus window 不算战斗期，与人类 700 拍窗口同比）。
+  let preClearTicks = 0
+  let prePickupTicks = 0
+  let clearK = -1
+  let pickupOn = false
+  // 拾取限时（A/B）：同一道具追超过 150 拍就丢 PICKUP token。依据：规则 PICKUP 段均 290 拍、
+  // 0 杀；人类同窗 73–124 拍。
+  let puCell = -1
+  let puSince = 0
+  for (k = 1; k <= ruleLimit; k++) {
+    if (k === ruleBudget && w.enemiesRemaining <= 0) ruleLimit = ruleBudget + 900
     const t = start + k
     if (k === 1) {
       // 接管时已经在场的道具不算「窗口内掉落」（与人类臂同口径）。
@@ -919,12 +942,28 @@ export function runLast100(task: Last100Task): Last100Row | null {
     }
     const wantReplan = ctl.consumeReplan()
     if (k > 1 && (wantReplan || k - lastDecision >= every)) {
-      const goals = inferGoals(w, {
+      const raw = inferGoals(w, {
         ...goalOptionsOf(gameTask),
         prev: prevGoals,
         lastDefendFrame,
         lastShotFrame,
       })
+      let goals = raw
+      {
+        const pg = raw.find((g) => g.type === GOAL_PICKUP)
+        if (!pg) puCell = -1
+        else {
+          const cell = pg.cell ?? -1
+          if (cell !== puCell) {
+            puCell = cell
+            puSince = w.frame
+          } else if (w.frame - puSince > 150) {
+            const cut = raw.filter((g) => g.type !== GOAL_PICKUP)
+            if (cut.length > 0) goals = cut
+            puCell = -1
+          }
+        }
+      }
       for (let gi = 0; gi < goals.length; gi++) {
         const g = goals[gi]!
         if (g.defend === true || g.type === GOAL_DEFEND) {
@@ -932,18 +971,40 @@ export function runLast100(task: Last100Task): Last100Row | null {
           break
         }
       }
+      pickupOn = goals.some((g) => g.type === GOAL_PICKUP)
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
         .join('|')
       const frozen = holdRun >= HOLD_REINJECT_TICKS
       if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || frozen)) {
         ctl.setGoals(goals)
+        {
+          const p0 = w.player
+          const pc0 = p0
+            ? {
+                col: Math.floor((p0.x + p0.w / 2) / 16),
+                row: Math.floor((p0.y + p0.h / 2) / 16),
+              }
+            : null
+          const items = w.powerUps
+            .filter((pu) => pu.alive)
+            .map((pu) => {
+              const col = Math.floor((pu.x + pu.w / 2) / 16)
+              const row = Math.floor((pu.y + pu.h / 2) / 16)
+              const d = pc0 ? Math.abs(col - pc0.col) + Math.abs(row - pc0.row) : -1
+              return `${pu.type}@${col},${row}:${d}`
+            })
+            .join(' ')
+          lastNewSig = `${sig} r=${gameTask.pickupRadius} [${items}] !`
+        }
         rInjects += 1
         lastDecision = k
         lastSig = sig
         holdRun = 0
       } else if (goals.length === 0) {
         lastSig = sig
+      } else {
+        lastNewSig = sig
       }
       if (wantReplan) rReplans += 1
       const types = [...new Set(goals.map((g) => g.type))].sort((a, b) => a - b)
@@ -1056,6 +1117,11 @@ export function runLast100(task: Last100Task): Last100Row | null {
       dBase: d,
     }
     rPhases.add(ruleSig, delta)
+    if (clearK < 0) {
+      preClearTicks += 1
+      if (pickupOn) prePickupTicks += 1
+      if (w.enemiesRemaining <= 0) clearK = k
+    }
     if (k <= hEndTicks) rPhasesH.add(ruleSig, delta)
     if (k === hEndTicks) {
       rKillsH = enemiesLeftAtStart - w.enemiesRemaining
@@ -1078,6 +1144,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
       const s = ctl.stats
       const dbg = ctl as unknown as {
         moveDir: string | null
+        moveSrc: string
+        stanceCell: { col: number; row: number } | null
         carveCell: { col: number; row: number } | null
         detourCell: { col: number; row: number } | null
         path: string[]
@@ -1090,12 +1158,19 @@ export function runLast100(task: Last100Task): Last100Row | null {
       const cv = dbg.carveCell
       const dt = dbg.detourCell
       const extra =
-        ` xy=${p ? `${p.x.toFixed(1)},${p.y.toFixed(1)}` : '-'} mv=${md ?? '-'} f=${ctl.firing ? 1 : 0} st3=${st3} fr=${fr}` +
+        ` xy=${p ? `${p.x.toFixed(1)},${p.y.toFixed(1)}` : '-'} mv=${md ?? '-'} src=${dbg.moveSrc || '-'} stc=${dbg.stanceCell ? `${dbg.stanceCell.col},${dbg.stanceCell.row}` : '-'} f=${ctl.firing ? 1 : 0} st3=${st3} fr=${fr}` +
         ` pth=${dbg.path.slice(0, 3).join('')}/${dbg.path.length} pt=${dbg.replanTimer} stk=${dbg.stuck}` +
         ` cv=${cv ? `${cv.col},${cv.row}${isBrick(w, cv.row, cv.col) ? '*' : ''}` : '-'}` +
         ` dt=${dt ? `${dt.col},${dt.row}` : '-'}` +
         ` g=${ctl.goalCount}/${ctl.activeIndex} trk=${ctl.trackedEnemyId ?? '-'}` +
-        ` gl=${ctl.goals.map((g) => `${g.type}:${g.targetKind ?? 1}:${g.trackId ?? '-'}:${g.matchKey ?? '-'}`).join(',')}` +
+        ` gl=${ctl.goals.map((g) => `${g.type}:${g.targetKind ?? 1}:${g.trackId ?? g.cell ?? '-'}:${g.matchKey ?? '-'}`).join(',')} new=${lastNewSig}` +
+        ` PU=${w.powerUps
+          .filter((pu) => pu.alive)
+          .map(
+            (pu) =>
+              `${pu.type}@${Math.floor((pu.x + pu.w / 2) / 16)},${Math.floor((pu.y + pu.h / 2) / 16)}`,
+          )
+          .join(' ')}` +
         ` sw=${ctl.stats.switches} inv=${ctl.stats.invalid} tg=${ctl.stats.targetGone} unr=${ctl.stats.unreachable}`
       if (p && DUMP.has(k)) {
         const dirs = ['up', 'down', 'left', 'right'] as const
@@ -1187,6 +1262,9 @@ export function runLast100(task: Last100Task): Last100Row | null {
     rDead: !w.player?.alive,
     rEndState: w.state as string,
     rTicks: k,
+    rClearK: clearK,
+    rPreClear: preClearTicks,
+    rPrePickup: prePickupTicks,
     rKills: enemiesLeftAtStart - w.enemiesRemaining,
     rBaseHp: w.baseHp,
     rHp: w.player?.hp ?? 0,
