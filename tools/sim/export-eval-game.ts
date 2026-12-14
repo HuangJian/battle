@@ -598,6 +598,8 @@ export function buildRuleController(world: World): GoalController {
     slackCombat: true,
     breachFire: false,
     huntLoose: false,
+    // 站位粘滞（缺省开，细化版）：与 `auto-goal-game-run.ts::makeCtl` 同步。
+    huntStanceStick: true,
     baseFlatFace: 0,
     stanceHold: 0,
     stanceHoldRange: 0,
@@ -644,12 +646,19 @@ export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
     ringDanger: 2,
     stick: 0,
     opening: false,
+    // 残血回防（与面板 `defaultGameTask` 同步）。
+    lowHpRetreat: 75,
   }
 }
 
 /** 目标集签名（类型 + 目标 id/格 + priority）——用于「签名不变不重注入」。 */
 function ruleGoalSignature(goals: readonly GoalTokenLike[]): string {
-  return goals.map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`).join('|')
+  return goals
+    .map(
+      (g) =>
+        `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}:${g.defend === true ? 'D' : '-'}`,
+    )
+    .join('|')
 }
 
 /** 掩码 argmax：并列取最小索引（确定性）；全掩码时与 sampleCat 同退化为末位。 */

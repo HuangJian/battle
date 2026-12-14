@@ -26,6 +26,10 @@ const tail = Math.max(1, Math.floor(argNum('--tail', 100)))
 const every = Math.max(1, Math.floor(argNum('--every', 12)))
 const outDir = argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/last100'
 const traceGame = argv.includes('--trace-game') ? argNum('--trace-game', -1) : -1
+const lowHp = argNum('--low-hp', 0)
+const replayOut = argv.includes('--replay-out')
+  ? argv[argv.indexOf('--replay-out') + 1]!
+  : undefined
 const LABELS = argv.includes('--labels')
   ? argv[argv.indexOf('--labels') + 1]!
   : 'tmp/human-goal-labels-x202'
@@ -36,8 +40,13 @@ const lines = readFileSync(REPLAYS, 'utf8')
   .split(/\r?\n/)
   .filter((l) => l.trim())
 const tasks: Last100Task[] = []
+// **逐拍对比必须用 `--every 12`（缺省）**：`every` 不是 trace 粒度，而是规则臂的**目标重算间隔**
+// （`last100-cmp-run.ts` 的 `k - lastDecision >= every`）—— 改成 6 会改轨迹本身：
+// g61 面板（every=12）2453 拍 WIN，every=6 变 1801 拍 WIN。`TRACE_KEEP_ALL=1` 保留面板执行序
+// （照常跑完全部局、只对目标局出 trace），排查跨局模块级缓存影响时用。
+const keepAll = process.env.TRACE_KEEP_ALL === '1'
 for (let g = 0; g < Math.min(games, lines.length); g++) {
-  if (traceGame >= 0 && g !== traceGame) continue
+  if (traceGame >= 0 && g !== traceGame && !keepAll) continue
   const parsed = parseReplayFile(lines[g]!)
   if ('error' in parsed) continue
   tasks.push({
@@ -47,7 +56,9 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
     labelsFile: join(LABELS, `${g}.ndjson`),
     tail,
     every,
-    trace: traceGame >= 0,
+    trace: traceGame >= 0 && g === traceGame,
+    over: lowHp > 0 ? { lowHpRetreat: lowHp } : undefined,
+    replayOut: tasks.length === 0 ? replayOut : undefined,
   })
 }
 

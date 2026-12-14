@@ -296,7 +296,10 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     baseFlatFace: 0,
     stanceHold: Number(process.env.RULE_STANCE_HOLD ?? 0),
     stanceHoldRange: Number(process.env.RULE_STANCE_HOLD_RANGE ?? 0),
-    huntStanceStick: process.env.RULE_STANCE_STICK === '1',
+    // 站位粘滞（2026-12-14 缺省开，细化版）：贴着位 / 敌车贴身时沿用上一拍站位；DEFEND 段照旧
+    // 走守位。`RULE_STANCE_STICK=0` 回旧臂。实测（x202）：整局 116→130、拆 45→37；倒数 1000 拍
+    // 187→191（=人类），见 `DECISIONS §rule-ai-stance-stick-lowhp`。
+    huntStanceStick: process.env.RULE_STANCE_STICK !== '0',
     huntStanceLock: process.env.RULE_STANCE_LOCK === '1',
     huntAnyTarget: process.env.RULE_HUNT_ANY !== '0',
     // A/B（dev only）：防守产出 / 击杀转化的执行器旋钮（缺省全关，见 DOCS）。
@@ -305,6 +308,9 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     huntFaceEta: process.env.RULE_HUNT_FACEETA === '1',
     huntTurnGate: process.env.RULE_HUNT_TURNGATE === '1',
     huntBaseAheadLock: process.env.RULE_HUNT_BASE_LOCK === '1',
+    // 基地前瞻威胁（2026-12-14 缺省开）：只在「场上没有能直射基地的车」时接管站位，
+    // 且玩家已在基地带（row≥18）。`RULE_BASE_AHEAD=0` 回旧臂。
+    huntBaseAhead: process.env.RULE_BASE_AHEAD !== '0',
     huntLoose: process.env.RULE_HUNT_LOOSE === '1',
     huntFinishW: Number(process.env.RULE_HUNT_FINISH_W ?? 0),
     huntWoundW: Number(process.env.RULE_HUNT_WOUND ?? 0),
@@ -412,7 +418,9 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     closeBaseSlack: 0,
     closeBonus: 6,
     nearestWhenSafe: false,
-    lowHpRetreat: 0,
+    // 残血回防（2026-12-14 缺省 75）：hp ≤75 且 5 格内有敌车 ⇒ 先退到能打到威胁的基地侧格。
+    // 与站位粘滞一起把整局从 116 拉到 130；单开只有 115（见 DECISIONS）。
+    lowHpRetreat: 75,
     defendDist: 8,
     ringDanger: 2,
     multiHunt: 2,
@@ -440,6 +448,8 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     pickupValueBonus: Number(process.env.RULE_PICKUP_VALUE ?? 4),
     // 残血收口的站位权重（A/B，缺省 0 = 关；见 `AutoGoalOptions.woundedTargetW`）。
     woundedTargetW: Number(process.env.RULE_WOUND_TARGET ?? 0),
+    // 提前拦截门的玩家行下限（剂量扫描：`RULE_APPROACH_ROW`；缺省 18 = 已采纳的窄门）。
+    approachMinRow: Number(process.env.RULE_APPROACH_ROW ?? 18),
     shoot: task.shoot,
     shootMode: task.shootMode,
     shootHold: task.shootHold,
@@ -609,7 +619,13 @@ export function runGameTask(task: GameTask): GameRow {
       // 冻结恢复：执行器弹空/不可达后，目标层如果一直给出同一签名，旧口径会永久 HOLD
       // （x202 g46：最后一辆 9431 拍追到超时）。连续 24 拍无可执行目标 ⇒ 同签名也重注入一次。
       const frozen = holdRun >= HOLD_REINJECT_TICKS
-      if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || k === 1 || frozen)) {
+      // 兜底窗口内也要能恢复：`RULE_FALLBACK_HOLD` 拍无可执行目标 ⇒ 允许注入（A/B 剂量）。
+      const looseRun = holdRun >= Number(process.env.RULE_FALLBACK_HOLD ?? HOLD_REINJECT_TICKS)
+      if (
+        goals.length > 0 &&
+        (!ctl.baseFallbackActive || looseRun) &&
+        (sig !== lastSig || k === 1 || frozen)
+      ) {
         if (openGoal === '-') {
           openGoal = goals.map((g) => TYPE_NAMES[g.type] ?? String(g.type)).join('+')
         }
@@ -649,11 +665,11 @@ export function runGameTask(task: GameTask): GameRow {
         .map((t) => {
           const c = Math.floor((t.x + t.w / 2) / 16)
           const r = Math.floor((t.y + t.h / 2) / 16)
-          return `${t.id}@${c},${r}(d${Math.abs(c - 12) + Math.abs(r - 24)},hp${t.hp})`
+          return `${t.id}@${c},${r}(d${Math.abs(c - 12) + Math.abs(r - 24)},hp${t.hp},${laneAhead(w, t)}${cellShootsBase(w, c, r) ? ',aim' : ''})`
         })
         .join(' ')
       trace.push(
-        `k=${k} p=${pc} hp=${w.baseHp} act=${
+        `k=${k} p=${pc} hp=${w.player?.hp ?? 0} base=${w.baseHp} act=${
           act ? `${TYPE_NAMES[act.type] ?? act.type}:${act.trackId ?? act.cell ?? '-'}` : 'HOLD'
         } goals=[${gs}] human=${h ? `${h.col},${h.row}/hp${h.hp}` : '-'} E=${en}`,
       )

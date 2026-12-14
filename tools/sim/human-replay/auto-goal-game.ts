@@ -188,7 +188,7 @@ function parseArgs(argv: string[]): Args {
     closeBaseSlack: argNum(argv, '--close-slack', 0),
     closeBonus: Math.floor(argNum(argv, '--close-bonus', 6)),
     nearestWhenSafe: argv.includes('--nearest-safe'),
-    lowHpRetreat: Math.floor(argNum(argv, '--low-hp', 0)),
+    lowHpRetreat: Math.floor(argNum(argv, '--low-hp', 75)),
     defendDist: Math.floor(argNum(argv, '--defend-dist', 8)),
     ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
     multiHunt: Math.floor(argNum(argv, '--multi-hunt', 0)),

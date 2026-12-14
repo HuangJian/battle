@@ -10,7 +10,7 @@
  *     `inferGoals` 的输出类型集合），签名变化即阶段，记每阶段拍数 / 击杀 / 基地掉血 / 玩家掉血 /
  *     开火（规则臂）/ 玩家离基地距离。
  */
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { Simulation } from '../../../src/game/Simulation'
 import type { World } from '../../../src/game/World'
 import type { Tank } from '../../../src/types'
@@ -22,6 +22,11 @@ import {
   type GoalTokenLike,
 } from '../../../src/ai/rule'
 import { inferGoals } from '../../../src/ai/rule/auto-goal'
+import { basePressure } from '../../../src/ai/rule/goal-shoot'
+import { muzzleOf } from '../../../src/ai/rule/lead'
+import { shootClassAt } from '../../../src/ai/rule/lead'
+import { laneAhead } from '../../../src/ai/rule/seal'
+import { cellShootsBase } from '../../../src/ai/rule/base-threat'
 import { HOLD_REINJECT_TICKS } from '../../../src/ai/rule/tuning'
 import { interceptTickAt } from '../../../src/ai/rule/aim'
 import {
@@ -53,6 +58,9 @@ import {
 } from './auto-goal-game-run'
 import { buildGoalsFromLabels, V2_TO_GOAL, type GoalLabel } from './goal-human-map'
 import { setupWorld } from './goal-human-floor'
+import { InputRecorder } from '../../../src/replay/InputRecorder'
+import { TICK_MS } from '../../../src/constants'
+import { serializeReplayFile } from '../../../src/replay/file'
 
 export interface Last100Task {
   id: number
@@ -64,6 +72,8 @@ export interface Last100Task {
   over?: Record<string, number | boolean>
   /** 只对这一局收逐拍轨迹。 */
   trace?: boolean
+  /** 把规则臂从接管点起的输入录制成本游戏 .replay 文件。 */
+  replayOut?: string
 }
 
 export interface Phase {
@@ -152,6 +162,9 @@ export interface Last100Row {
   rEndedAtHumanEnd: boolean
   hPhases: Phase[]
   rPhases: Phase[]
+  /** TEMP(行直方图诊断)：两臂玩家所在行（26 行）× 拍数，接管窗口内。 */
+  hRows?: number[]
+  rRows?: number[]
   /** 按敌种：命中次数 / 伤害 / 击杀（`enemy_hit.targetKind` 与 `tank_destroyed.tank.kind`，两臂同口径）。 */
   hKinds: Record<string, { hits: number; dmg: number; kills: number }>
   rKinds: Record<string, { hits: number; dmg: number; kills: number }>
@@ -687,6 +700,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
     return e
   }
   const trace: string[] = []
+  const hRow: number[] = Array.from({ length: 26 }, () => 0)
   /** 最后一个**真的推进过**的拍：`for` 结束后 `hTicks = budget+1`，不能拿它算窗口。 */
   let hLast = start
   for (hTicks = 1; hTicks <= budget; hTicks++) {
@@ -696,6 +710,10 @@ export function runLast100(task: Last100Task): Last100Row | null {
     // 所以「拾取时的活敌数」必须取本拍推进**之前**的值。
     const hAliveBefore = aliveEnemies(hw)
     hsim.tick()
+    if (hTicks > start && hw.player?.alive) {
+      const hr = tankCell(hw.player).row
+      if (hr >= 0 && hr < 26) hRow[hr]! += 1
+    }
     let hShotsTick = 0
     let hHitsTick = 0
     let hDmgTick = 0
@@ -912,7 +930,10 @@ export function runLast100(task: Last100Task): Last100Row | null {
   /** 连续「目标层有目标、执行器无目标」拍数：冻结恢复（见 `HOLD_REINJECT_TICKS`）。 */
   let holdRun = 0
   let k = 0
+  const rRow: number[] = Array.from({ length: 26 }, () => 0)
   // 规则臂预算（用户口径 2026-12-14）：人类**没赢**的局放宽到「剩余敌人数 × 300 拍」；人类赢了的局同预算。
+  const recorder = task.replayOut ? new InputRecorder() : null
+  if (recorder) recorder.startNew(w)
   const ruleBudget = hWin ? budget : Math.max(budget, 300 * w.enemiesRemaining)
   // 清场后的 bonus window 不算「战斗预算」：敌人早没了、但要走去捡剩下的道具
   // （g158：20 敌全灭、基地 120，最后 20 步走到 mine 超时）。敌人归零时宽限 900 拍。
@@ -973,10 +994,19 @@ export function runLast100(task: Last100Task): Last100Row | null {
       }
       pickupOn = goals.some((g) => g.type === GOAL_PICKUP)
       const sig = goals
-        .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
+        .map(
+          (g) =>
+            `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}:${g.defend === true ? 'D' : '-'}`,
+        )
         .join('|')
       const frozen = holdRun >= HOLD_REINJECT_TICKS
-      if (goals.length > 0 && !ctl.baseFallbackActive && (sig !== lastSig || frozen)) {
+      // 兜底窗口内也要能恢复：`RULE_FALLBACK_HOLD` 拍无可执行目标 ⇒ 允许注入（A/B 剂量）。
+      const frozenLoose = holdRun >= Number(process.env.RULE_FALLBACK_HOLD ?? HOLD_REINJECT_TICKS)
+      if (
+        goals.length > 0 &&
+        (!ctl.baseFallbackActive || frozenLoose) &&
+        (sig !== lastSig || frozen)
+      ) {
         ctl.setGoals(goals)
         {
           const p0 = w.player
@@ -1025,6 +1055,12 @@ export function runLast100(task: Last100Task): Last100Row | null {
     // 同人类臂：拾取事件在道具结算之后，活敌数取推进前的值。
     const rAliveBefore = aliveEnemies(w)
     sim.tick()
+    if (w.player?.alive) {
+      const rw2 = tankCell(w.player).row
+      if (rw2 >= 0 && rw2 < 26) rRow[rw2]! += 1
+    }
+    // 录制采样点：sim.tick() 之后、endFrame() 之前（与 simulation-runner 同口径）。
+    if (recorder) recorder.recordFrame(ctl, null)
     ctl.endFrame()
     holdRun = ctl.activeGoal === null ? holdRun + 1 : 0
     let rShotsTick = 0
@@ -1222,13 +1258,107 @@ export function runLast100(task: Last100Task): Last100Row | null {
           `  fp breakBrick=${fp1 ? `${fp1.length}:${fp1.slice(0, 4).join('')} first=${st1}` : 'null'}` +
             ` walk=${fp2 ? `${fp2.length}:${fp2.slice(0, 4).join('')}` : 'null'}`,
         )
+        {
+          const lanes = w.allTanks
+            .filter((t) => t.alive && t.allegiance === 'enemy' && (t.spawnTimer ?? 0) <= 0)
+            .map((t) => {
+              const tc = cellText(t)
+              const [c, r] = tc.split(',').map(Number) as [number, number]
+              return `${t.id}@${tc} lane=${laneAhead(w, t)} csb=${cellShootsBase(w, c, r) ? 1 : 0}`
+            })
+            .join(' | ')
+          rows.push(`  lanes ${lanes}`)
+        }
+        // 开火门诊断：`bulletCap` 模式下「在飞弹」会永久占住弹槽；`fireReady` 只看冷却。
+        const live = w.bullets.filter((b) => b.alive)
+        rows.push(
+          `  fire iv=${p.nextFireInterval ?? 0} last=${p.lastFire ?? 0} level=${p.level ?? 0}` +
+            ` model=${w.rules.fireModel} cap=${w.rules.maxBullets[p.kind] ?? 1}` +
+            ` live=${live.length} [${live.map((b) => `${b.ownerId === p.id ? 'P' : 'E'}@${b.x.toFixed(0)},${b.y.toFixed(0)}/${b.dir}/${b.speed}`).join(' ')}]`,
+        )
+        {
+          const tr = w.allTanks.find((t) => t.id === ctl.trackedEnemyId)
+          const pcx = p.x + p.w / 2
+          const pcy = p.y + p.h / 2
+          const aim = (['up', 'down', 'left', 'right'] as const)
+            .map((d) => {
+              if (!tr) return `${d}:-`
+              const mz = muzzleOf(p, d)
+              const t = interceptTickAt(w, mz.x, mz.y, p.bulletSpeed, tr, d, true)
+              const t2 = interceptTickAt(w, pcx, pcy, p.bulletSpeed, tr, d, true)
+              return `${d}:${t}/${t2}`
+            })
+            .join(',')
+          const col = Math.floor(pcx / 16)
+          const colTiles: string[] = []
+          for (let r = Math.floor(pcy / 16); r < 26; r++)
+            colTiles.push(`${r}:${w.tileMap.grid[r]![col]}`)
+          rows.push(
+            `  aim center=${pcx.toFixed(0)},${pcy.toFixed(0)} trk=${tr ? `${Math.floor((tr.x + tr.w / 2) / 16)},${Math.floor((tr.y + tr.h / 2) / 16)}` : '-'} ${aim}` +
+              ` col${col}=[${colTiles.join(' ')}]` +
+              (tr
+                ? ` kind=${tr.kind} hp=${tr.hp} vx=${tr.vx.toFixed(2)} vy=${tr.vy.toFixed(2)} st=${tr.spawnTimer}` +
+                  ` clsD=${shootClassAt(w, muzzleOf(p, 'down').x, muzzleOf(p, 'down').y, 'down')}`
+                : ''),
+          )
+        }
         trace.push(...rows)
       }
       trace.push(
-        `R k=${k} p=${p ? cellText(p) : '-'} dir=${p?.dir ?? '?'} hp=${p?.hp ?? 0} base=${w.baseHp} kill=${killed} goal=${ruleSig} act=${ctl.activeGoal ? (TYPE_NAMES[ctl.activeGoal.type] ?? '?') : 'HOLD'}:${ctl.activeGoal?.trackId ?? -1} cell=${gc ? `${gc.col},${gc.row}` : '-'}${extra} shots=${s.shots}(+${s.shots - sPrev.shots}) bs=+${s.blockedShots - sPrev.blockedShots} bns=+${s.blockedNoSolution - sPrev.blockedNoSolution} bnl=+${s.blockedNoLane - sPrev.blockedNoLane} sng=+${s.silentNoGoal - sPrev.silentNoGoal} rdy=+${s.readyTicks - sPrev.readyTicks} st=+${s.shootTicks - sPrev.shootTicks} E=[${enemies}] q=${w.enemiesRemaining}`,
+        `R k=${k} p=${p ? cellText(p) : '-'} dir=${p?.dir ?? '?'} hp=${p?.hp ?? 0} base=${w.baseHp} bp=${basePressure(w, w.allTanks, 40).toFixed(2)} kill=${killed} goal=${ruleSig} act=${ctl.activeGoal ? (TYPE_NAMES[ctl.activeGoal.type] ?? '?') : 'HOLD'}:${ctl.activeGoal?.trackId ?? -1} cell=${gc ? `${gc.col},${gc.row}` : '-'}${extra} shots=${s.shots}(+${s.shots - sPrev.shots}) bs=+${s.blockedShots - sPrev.blockedShots} bns=+${s.blockedNoSolution - sPrev.blockedNoSolution} bnl=+${s.blockedNoLane - sPrev.blockedNoLane} sng=+${s.silentNoGoal - sPrev.silentNoGoal} rdy=+${s.readyTicks - sPrev.readyTicks} st=+${s.shootTicks - sPrev.shootTicks} E=[${enemies}] q=${w.enemiesRemaining}`,
       )
     }
     if ((w.state as string) !== 'playing') break
+  }
+  if (recorder && task.replayOut) {
+    const rec = recorder.finalize()
+    if (rec) {
+      const meta = replay.metadata
+      writeFileSync(
+        task.replayOut,
+        serializeReplayFile({
+          source: 'sim',
+          seed: replay.seed,
+          sim: {
+            seed: replay.seed,
+            difficulty: meta?.difficulty ?? 'hard',
+            stageIndex: meta?.stage ?? 0,
+            stageName: meta?.stageName ?? '',
+            outcome: w.state,
+            status:
+              (w.state as string) === 'stageclear'
+                ? 'clear'
+                : (w.state as string) === 'gameover'
+                  ? w.tileMap.isBaseDestroyed()
+                    ? 'base'
+                    : 'died'
+                  : 'timeout',
+            maxTicks: budget,
+          },
+          finalState: {
+            score: w.score,
+            lives: w.lives,
+            killCount: w.killCount,
+            ticks: rec.tickCount,
+          },
+          initialSnapshot: rec.snapshot,
+          frames: rec.frames,
+          totalTicks: rec.tickCount,
+          metadata: {
+            stage: meta?.stage ?? 0,
+            stageName: meta?.stageName ?? '',
+            difficulty: meta?.difficulty ?? 'hard',
+            lives: w.lives,
+            playerLevel: w.playerLevel,
+            score: w.score,
+            killCount: w.killCount,
+            enemiesTotal: w.enemiesTotal,
+            playTimeMs: rec.tickCount * TICK_MS,
+          },
+          tickHashes: rec.tickHashes,
+        }),
+      )
+    }
   }
   rEndedAtHumanEnd = (w.state as string) !== 'playing' && k <= hEndTicks
   if (k < hEndTicks) {
@@ -1276,6 +1406,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
     rStateAtHumanEnd,
     hPhases: hPhases.list,
     rPhases: rPhases.list,
+    hRows: hRow,
+    rRows: rRow,
     hKinds,
     rKinds,
     hFate: { ...hFate, expire: hLive.size },

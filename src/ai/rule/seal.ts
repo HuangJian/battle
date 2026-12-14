@@ -113,6 +113,40 @@ export function laneAhead(world: World, enemy: Tank): LaneHit {
 }
 
 /**
+ * 2×2 足迹（左上格 `col,row`）是否压在「敌车→基地」的裸奔弹道上 —— 与 `sealPlate` **同几何**
+ * （同一 `bulletStart` / 弹丸 4px 副轴跨度 / 敌车与基地之间的主轴门 / 环墙豁免）。
+ *
+ * `sealPlate` 由「离基地第 k 格」枚举候选；这里反过来判**一个给定格**是否在那条走廊里。
+ * 差异点：候选枚举按敌车**中心**列截止，而弹丸从车身**边缘**出生 —— 敌车开过之后，
+ * 中心列以西的那一格可能已经在弹丸起点背后（g154：守位 (17,23) 对底行左行的 468，
+ * 能蹭到但挡不住）。守位选择用它判「这个封路位还封不封路」。
+ */
+export function sealsLaneAt(world: World, col: number, row: number, enemy: Tank): boolean {
+  if (laneAhead(world, enemy) !== 'base') return false
+  const v = DIR_VECTORS[enemy.dir]
+  if (v.dx === 0 && v.dy === 0) return false
+  if (col < 0 || row < 0 || col + 1 >= GRID || row + 1 >= GRID) return false
+  for (let dr = 0; dr <= 1; dr++) {
+    for (let dc = 0; dc <= 1; dc++) if (isRingCell(col + dc, row + dr)) return false
+  }
+  if (!isPassable(world.tileMap, col, row, false)) return false
+  const s = bulletStart(enemy)
+  const x0 = col * CELL
+  const y0 = row * CELL
+  // 副轴：足迹必须与弹丸的 4px 跨度相交（同 `sealPlate` 的候选区间）。
+  // 主轴：足迹要**伸到弹丸出生点**（弹丸从车身边缘出生，不是中心）：包含出生点的足迹也算封路，
+  // 但整块落在出生点背后的就不算 —— 这就是 `sealPlate` 按中心列枚举时漏掉的那段。
+  if (v.dy !== 0) {
+    if (x0 > s.x + BULLET - 1 || x0 + 2 * CELL - 1 < s.x) return false
+    if (v.dy > 0) return row < BASE_POS.row && y0 + 2 * CELL - 1 >= s.y
+    return row >= BASE_POS.row + 2 && y0 <= s.y
+  }
+  if (y0 > s.y + BULLET - 1 || y0 + 2 * CELL - 1 < s.y) return false
+  if (v.dx > 0) return col < BASE_POS.col && x0 + 2 * CELL - 1 >= s.x
+  return col >= BASE_POS.col + 2 && x0 <= s.x
+}
+
+/**
  * 封路站位候选：2×2 足迹**盖住弹丸经过的副轴范围**、且落在敌车与基地之间的格。
  *
  * 候选列的来源是弹丸矩形（`bulletStart` 的 x/y ± BULLET），不是格心：坦克左上角 col 必须满足

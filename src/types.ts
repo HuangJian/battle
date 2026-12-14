@@ -178,6 +178,13 @@ export interface Tank extends Entity {
   /** True for a Decoy tank (诱饵). Decoys move toward enemies but never fire.
    *  Lives on the World via allies[].isDecoy for snapshot safety. */
   isDecoy?: boolean
+  /** Absolute `world.frame` when this enemy's gun last pointed east/west.
+   *  Input of the Rule-AI bottom-row threat rule c5 (`bottomRowLaneThreat`):
+   *  a bottom-row enemy that pointed along the row in the last
+   *  `BOTTOM_ROW_RECENT_TICKS` ticks still counts as a base threat after it
+   *  turns away. Written by SimulationEnemies only (One-Author); a plain
+   *  number, so it is snapshot-safe via the generic tank clone. */
+  lastHorizFrame?: number
 
   // --- Per-tank frenzy state (Lie-Back-Win-Mode Q9: God unaffected by human frenzy) ---
   /** Active 狂暴宣泄 barrage ms remaining (0 = inactive). Only used by human player tanks. */

@@ -6,7 +6,10 @@
  *
  *   c1/c2 `onFiringPosition` —— 站在能直射基地或环墙的格上，或它 4 邻格里有这种格；
  *   c3    A* 走格数 ≤ `DEFEND_ASTAR_RADIUS`（从环墙出发的多源 BFS，不穿砖/钢/水）；
- *   c4    沿当前朝向，到基地/环墙之间**正好隔 2 块砖**（钢 ⇒ 永不可能）。
+ *   c4    沿当前朝向，到基地/环墙之间**正好隔 2 块砖**（钢 ⇒ 永不可能）；
+ *   c5    `bottomRowLaneThreat`（用户口径 2026-12-14）—— 底行、炮口朝东/西、与基地/环墙
+ *         之间**没有钢**（砖不算：砖能打掉）⇒ 沿当前朝向能打进基地/环墙。
+ *         用途：底行游走的车在环墙还在时就提前进 DEFEND，不等它把墙打穿。
  *
  * 与旧版的差别（旧版 = 语料 v2 标签口径 + 12 格半径门）：
  *   · 去掉「曼哈顿 ≤6 且 not_aligned」兜底，换成 A* 判据（路径距离，不受墙外绕路欺骗）；
@@ -19,7 +22,8 @@
  * 所以单次调用（执行器的 `baseThreatLock`）也不会重复建图。
  */
 import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../constants'
-import { RING_CELLS } from '../../utils/base-ring'
+import { isBaseRingCell, RING_CELLS } from '../../utils/base-ring'
+import { ringBricksLeft } from './seal'
 import type { TileMap } from '../../game/TileMap'
 import type { Tank } from '../../types'
 
@@ -199,11 +203,160 @@ export function bricksAhead(tm: TileMap, t: Tank): number {
 }
 
 /**
+ * c5（用户口径 2026-12-14）：底行、炮口朝东/西、与基地/环墙之间没有**钢**。
+ * 沿炮口方向看子弹实际走的那一行：钢 ⇒ 隔离（永远打不通）；碰到 base 或环墙格 ⇒ 是威胁；
+ * 砖直接跳过（一发就能打掉，且环墙砖本身也在目标表里）。
+ */
+/** 「最近 100 拍内炮口朝东/西」的窗口（拍 = 1/60 s）。 */
+export const BOTTOM_ROW_RECENT_TICKS = 100
+
+/** 从 `col` 沿 `step`（±1）在 `row` 上扫到基地/环墙；中间有钢 ⇒ 假。 */
+function laneReachesBase(tm: TileMap, col: number, row: number, step: number): boolean {
+  for (let x = col + step; x >= 0 && x < GRID; x += step) {
+    const tile = tm.get(x, row)
+    if (tile === 'steel') return false // 钢隔离 ⇒ 永远威胁不到
+    if (tile === 'base') return true
+    if (isBaseRingCell(x, row)) return true // 环墙（砖/空都算：它已经能打到这面墙）
+  }
+  return false
+}
+
+/**
+ * c5（用户口径 2026-12-14）：底行、炮口朝东/西、与基地/环墙之间没有**钢**。
+ * 沿炮口方向看子弹实际走的那一行：钢 ⇒ 隔离（永远打不通）；碰到 base 或环墙格 ⇒ 是威胁；
+ * 砖直接跳过（一发就能打掉，且环墙砖本身也在目标表里）。
+ * 炮口现在不朝东/西，但 `lastHorizFrame` 在 `BOTTOM_ROW_RECENT_TICKS` 拍内
+ * （用户口径：底行敌人即使现在转开了，之前 100 拍有过就能随时转回来）⇒ 两个水平方向都算。
+ */
+export function bottomRowLaneThreat(tm: TileMap, t: Tank, frame?: number): boolean {
+  const c = cellOfTank(t)
+  if (c.row < GRID - 2) return false // 车身必须压到最底两行
+  // 弹丸从车心出生（4px 宽）：判定用它实际走的那一行，不用车身左上角。
+  const laneRow = Math.floor((t.y + t.h / 2 - 2) / CELL)
+  if (laneRow < GRID - 2) return false
+  const v = DIR_VECTORS[t.dir]
+  if (v.dx !== 0) return laneReachesBase(tm, c.col, laneRow, v.dx)
+  const last = t.lastHorizFrame
+  if (frame === undefined || last === undefined) return false
+  if (frame - last > BOTTOM_ROW_RECENT_TICKS) return false
+  return laneReachesBase(tm, c.col, laneRow, -1) || laneReachesBase(tm, c.col, laneRow, 1)
+}
+
+/**
+ * 「沿当前方向直行到头可抵达直射位」的前瞻威胁（用户口径 2026-12-14）：
+ * 敌车朝下、它那一列一路开到底行无钢、且底行朝基地方向能直达 base/环墙 ⇒ 它终将站上直射位。
+ * 与 `bottomRowLaneThreat` 的区别：那一条要求车已经在底行，这一条在它还在北边时就预警。
+ * 单一来源：目标层优先级（auto-goal）与站位层截击位（controller）共用。
+ */
+export function downLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): boolean {
+  const v = DIR_VECTORS[t.dir]
+  if (v.dy <= 0) return false
+  const col = Math.floor(t.x / CELL)
+  const row = Math.floor(t.y / CELL)
+  const bottom = BASE_POS.row
+  if (row >= bottom || col < 0 || col > GRID - 2) return false
+  const tm = world.tileMap
+  for (let r = row + 1; r <= bottom; r++) {
+    if (tm.get(col, r) === 'steel') return false
+  }
+  const step = BASE_POS.col >= col ? 1 : -1
+  for (let c = col + step; c >= 0 && c < GRID; c += step) {
+    const tile = tm.get(c, bottom)
+    if (tile === 'steel') return false
+    if (tile === 'base' || isBaseRingCell(c, bottom)) return true
+  }
+  return false
+}
+
+/** 拦截几何：与玩家横向至少差这么多列（贴着走就不是「拦截」而是「追车」）。 */
+export const EDGE_INTERCEPT_COL_GAP = 5
+/** 拦截几何：车已经压到基地行上方这么多行以内才值得提前转场（再远就白跑）。 */
+export const EDGE_INTERCEPT_ROW_GAP = 8
+
+/**
+ * **拦截剂量门**（用户口径 2026-12-14，已采纳）：方向判据不缩窄（任何能南下到底的方向都要防），
+ * 只保留两道剂量门 —— ① 环墙剩 ≤4 块砖 ② 基地 hp ≤50。`RULE_EDGE_INTERCEPT=0` 整体关，
+ * `RULE_EDGE_RING=0` / `RULE_EDGE_HP=0` 单独关（复现「全量」臂用）。
+ * 目标层（DEFEND 标记）与站位层（截击位）**必须同门**：标记开、截击位关 = 玩家被拉回基地带
+ * 干等（g154 拆家 1415→2300 的机制）。
+ */
+export function edgeGateOpen(world: { tileMap: TileMap; baseHp?: number }): boolean {
+  if (process.env.RULE_EDGE_INTERCEPT === '0') return false
+  if (process.env.RULE_EDGE_RING !== '0' && ringBricksLeft(world as never) > 4) return false
+  if (process.env.RULE_EDGE_HP !== '0' && (world.baseHp ?? 0) > 50) return false
+  return true
+}
+
+/**
+ * **拦截几何**（用户口径 2026-12-14）：这辆车是「直行到头可抵达直射位」的贴边南下车，
+ * 且此刻在基地带上方 8 行以内、与玩家横向差 ≥5 列（值得横移去截，而不是原地追）。
+ * 纯几何、不看 env —— 剂量门用 `edgeGateOpen`。
+ */
+export function edgeInterceptThreat(world: { tileMap: TileMap }, player: Tank, t: Tank): boolean {
+  if (t.dir !== 'down' || !downLaneFiringThreat(world, t)) return false
+  const ec = Math.floor(t.x / CELL)
+  const er = Math.floor(t.y / CELL)
+  const pc = cellOfTank(player)
+  if (Math.abs(ec - pc.col) < EDGE_INTERCEPT_COL_GAP) return false
+  if (er > BASE_POS.row - EDGE_INTERCEPT_ROW_GAP) return false
+  return true
+}
+
+/** 提前拦截的「玩家已在基地带」门（行）：与人类 g154 的拦截位置（row 18–20）对齐。 */
+export const APPROACH_MIN_PLAYER_ROW = 18
+
+/**
+ * 「正朝基地列横移」的车：不在底行（c5 管那里）、行在基地带、炮口向着基地那一侧、
+ * 横向 ≤10 列，且它那一行能一路开到基地带。
+ * 依据 x202 g154：人类在 row 18–20 就把它打死（k=380 kill 13→14），规则等它下到底行才认。
+ */
+export function approachingBaseColumn(tm: TileMap, t: Tank, maxCols = 10): boolean {
+  const v = DIR_VECTORS[t.dir]
+  if (v.dx === 0) return false
+  const c = cellOfTank(t)
+  if (c.row < BASE_POS.row - 6 || c.row >= BASE_POS.row - 1) return false
+  const dx = BASE_POS.col - c.col
+  if (dx === 0 || Math.sign(dx) !== v.dx) return false
+  if (Math.abs(dx) > maxCols) return false
+  for (let col = c.col + v.dx; col !== BASE_POS.col; col += v.dx) {
+    if (!PASSABLE.has(tm.get(col, c.row))) return false
+  }
+  return true
+}
+
+/** 找最值得提前拦的车（横向距离近优先，其次离基地近）。无则 null。 */
+export function approachColumnTank(
+  world: {
+    tileMap: TileMap
+    allTanks: readonly Tank[]
+  },
+  maxCols = 10,
+): Tank | null {
+  let best: Tank | null = null
+  let bestDc = Infinity
+  let bestDb = Infinity
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (!approachingBaseColumn(world.tileMap, t, maxCols)) continue
+    const dc = Math.abs(cellOfTank(t).col - BASE_POS.col)
+    const db =
+      Math.abs(cellOfTank(t).col - BASE_POS.col) + Math.abs(cellOfTank(t).row - BASE_POS.row)
+    if (dc < bestDc || (dc === bestDc && db < bestDb)) {
+      bestDc = dc
+      bestDb = db
+      best = t
+    }
+  }
+  return best
+}
+
+/**
  * 单辆敌车是否满足 DEFEND 判据。
  * `firing` / `field` 可由调用方预算（批处理便宜）；缺省走按地形 revision 的缓存。
  */
 export function isDefendThreat(
-  world: { tileMap: TileMap },
+  world: { tileMap: TileMap; frame?: number },
   t: Tank,
   firing?: Map<number, CellXY>,
   field?: Int16Array,
@@ -217,11 +370,16 @@ export function isDefendThreat(
   if (onFiringPosition(c, f)) return true
   const d = p[c.row * GRID + c.col] ?? -1
   if (d >= 0 && d <= DEFEND_ASTAR_RADIUS) return true
-  return bricksAhead(tm, t) === 2
+  if (bricksAhead(tm, t) === 2) return true
+  return bottomRowLaneThreat(tm, t, world.frame)
 }
 
 /** 当前所有满足 DEFEND 判据的敌车（每拍最多建一次图）。 */
-export function defendThreats(world: { tileMap: TileMap; allTanks: readonly Tank[] }): Tank[] {
+export function defendThreats(world: {
+  tileMap: TileMap
+  allTanks: readonly Tank[]
+  frame?: number
+}): Tank[] {
   const { firing, field } = defendTerrainCache(world.tileMap)
   const out: Tank[] = []
   for (let i = 0; i < world.allTanks.length; i++) {

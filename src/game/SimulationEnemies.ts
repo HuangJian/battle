@@ -557,6 +557,17 @@ export class EnemiesSystem {
     // decoy — turns to face it and fires whenever the shot is clear. Runs
     // after the tactical AI so it can override the aim for close decoys.
     this.updateDecoyEngagement()
+    // Stamp 「这一拍炮口朝东/西」 after every aim source has run, so the Rule-AI
+    // c5 rule (`bottomRowLaneThreat`) can treat a bottom-row enemy that pointed
+    // along the row recently as a base threat. Called here, before movement;
+    // `updateGuards` may aim again, but the 100-frame window absorbs that.
+    const tanks = this.d.world.tanks
+    const frame = this.d.world.frame
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (t.alive && t.dir === 'left') t.lastHorizFrame = frame
+      else if (t.alive && t.dir === 'right') t.lastHorizFrame = frame
+    }
   }
 
   /**

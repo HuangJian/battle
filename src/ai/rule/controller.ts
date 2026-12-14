@@ -34,6 +34,7 @@
  * `matchKey` 的 tier/bonus + 中心格漂移 ≤ `driftBudget()` 在存活敌人里找回同一个。
  */
 import { BASE_POS, CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS, type Direction } from '../../constants'
+import { basePressure } from './goal-shoot'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
@@ -125,13 +126,20 @@ import {
   pickStance,
   pickStanceEta,
   shotSolution,
+  walkDistField,
 } from './aim'
 import { chooseAim } from './pathing'
 import { pickStanceByPath, predictEnemyPath, type PathPoint } from './predict'
 import { acuteSealTarget, laneAhead, ringBricksLeft, sealPlate, sealsLane } from './seal'
 import { cellShootsBase as cellShootsBaseAt } from './base-threat'
-import { isDefendThreat } from './defend-threat'
-import { defendStanceCell } from './goal-defend'
+import {
+  downLaneFiringThreat,
+  edgeGateOpen,
+  edgeInterceptThreat,
+  isDefendThreat,
+} from './defend-threat'
+import { defendCell, defendStanceCell } from './goal-defend'
+import { dBaseOf } from './goal-geom'
 
 import {
   anyEnemySeesCell,
@@ -1913,6 +1921,14 @@ export class GoalController implements InputLike {
       else if (dc < 0) order.push('left')
     }
     for (const d of AIM_DIRS) if (!order.includes(d)) order.push(d)
+    // 躲弹优先**侧移**、最后才后撤：后撤那一步会被 refresh 的反步护栏判成「倒着走」清成停步
+    // （契约 tests/nn/goal-threat-step「换方向，而非停住」）。侧移同样离开落点，且不把路径拉远。
+    const rev = OPPOSITE[pref]
+    const ri = order.indexOf(rev)
+    if (ri >= 0) {
+      order.splice(ri, 1)
+      order.push(rev)
+    }
 
     for (const d of order) {
       if (d === pref) continue
@@ -2129,6 +2145,27 @@ export class GoalController implements InputLike {
       // 实测基地在 SHOOT 段里被拆（g154：set=[SHOOT,HUNT,HUNT]，基地 70→0）。
       priority: 1,
     }
+    // **守家兜底要带 DEFEND 语义**：目标集里本来就有 DEFEND（注入的 DEFEND+NAVIGATE 等）且这辆车
+    // **此刻真的在打基地**（裸奔弹道 / 已架在能直射基地的格上）时，这支 HUNT 是「封弹道」HUNT，
+    // 站位必须走 `defendStanceCell`（封弹道 / 基地带 + 能打到威胁）。
+    // 只按「集里有 DEFEND」判会过度收窄：g0/g10/g121/g125（倒数 1000 拍接管）里威胁只是逼近基地、
+    // 还没架好，通用追车站位能先手打死；换成守位反而把车从击杀位拉走，基地掉得更快。
+    // g154（倒数 1000 拍接管）是真案例：玩家站在底行敌车**北侧**追，敌车沿底行直射基地，
+    // 70 → 0 只用 60 拍（人类同窗原地挡住并反杀）。
+    let setDefend = false
+    for (let i = 0; i < this.goals.length; i++) {
+      if (this.goals[i]!.type === GOAL_DEFEND) {
+        setDefend = true
+        break
+      }
+    }
+    if (
+      setDefend &&
+      (laneAhead(this.world, threat) === 'base' ||
+        this.cellShootsBase((threat.x / CELL) | 0, (threat.y / CELL) | 0))
+    ) {
+      goal.defend = true
+    }
     this.baseFallbackAt = this.world.frame + 120
     this.setGoals([goal, ...this.goals])
   }
@@ -2232,6 +2269,100 @@ export class GoalController implements InputLike {
   }
 
   /** 本帧「HUNT 目标只有一辆」（`huntSoloTune` 的门控键，逐帧缓存）。 */
+  /** 「直行到头可抵达直射位」判据见 `defend-threat.ts::downLaneFiringThreat`（目标层/站位层单一来源）。 */
+
+  /**
+   * **拦截承诺**（用户口径 2026-12-14）：一旦判定「拦截某辆贴边南下车」，记住它的 id；
+   * 在它存活且仍满足 `edgeInterceptThreat` 期间，即使 `tracked` 临时切到别的车，也保持拦截位。
+   * 解除条件只有两个：目标死 / 判据不再成立（含它已开到底行、或已转开）。
+   *
+   * **实测（x185 整局）**：记忆半单独 −2 胜（135→133），且没有修好 g26/g138 ——
+   * g26 首个分叉 k=4896 时玩家 **hp=191 满血**，两臂只差 1 格（`p=11,21` vs `p=12,22`），
+   * 所以「残血被流弹收掉」这条推断在 g26 上不成立，真正原因是 1 格差异沿确定性仿真放大 3000+ 拍。
+   * 因此记忆半**缺省关**（`RULE_EDGE_HOLD=1` 开），只有「发现」半进默认工作点。
+   */
+  private edgeCommitId: number | null = null
+
+  private edgeInterceptCell(player: Tank, enemy: Tank): Cell | null {
+    // 门与目标层**同一个**（`edgeGateOpen` + `edgeInterceptThreat`）：标记 / 截击位同开同关。
+    if (!edgeGateOpen(this.world)) return null
+    if (process.env.RULE_EDGE_PHP === '1' && (player.hp ?? 0) <= 100) return null
+    // 两个正交开关（用户口径的两半，分开剂量）：
+    //   `RULE_EDGE_HOLD`     记住已判定的 id，tracked 切换时仍保持拦截位（承诺的「记忆」半）。
+    //   `RULE_EDGE_DISCOVER` tracked 不合格时主动找「全场最贴基地的合格车」并接它（「发现」半）。
+    // 剂量（2026-12-14 x185 整局）：只发现 135 胜 / 拆 34；加记忆 134 / 35；只记忆 133 / 36；
+    // 都不开 133 / 35。**记忆半（用户口径的「承诺」）实测 −1**，因此缺省关、`RULE_EDGE_HOLD=1` 开。
+    const holdOn = process.env.RULE_EDGE_HOLD === '1'
+    const discoverOn = process.env.RULE_EDGE_DISCOVER !== '0'
+    if (!holdOn) this.edgeCommitId = null
+    // 先看承诺是否仍有效。
+    let target: Tank | null = null
+    if (holdOn && this.edgeCommitId !== null) {
+      const prev = this.world.allTanks.find((t) => t.id === this.edgeCommitId)
+      if (prev && prev.alive && edgeInterceptThreat(this.world, player, prev)) target = prev
+      else this.edgeCommitId = null
+    }
+    // 当前 tracked 合格就接它。
+    if (!target && edgeInterceptThreat(this.world, player, enemy)) target = enemy
+    if (!target && discoverOn) {
+      // **发现条款的前置门**：已经有车在直射基地时不再「新发现」一辆远处车 —— 那是拿当下的
+      // 基地血换未来的拦截（g61 k=1473：base 34 血、1025 正在打，承诺臂把 stc 从 15,24 拉到
+      // 0,24 横跨 9 列，~1000 拍后基地被拆）。已建立的承诺不受此门影响（只拦「新发现」）。
+      if (process.env.RULE_EDGE_NODISCOVER === '1' && this.baseShooterNow()) return null
+      let bestD = Infinity
+      for (let i = 0; i < this.world.allTanks.length; i++) {
+        const t = this.world.allTanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (!edgeInterceptThreat(this.world, player, t)) continue
+        const d = dBaseOf(t)
+        if (d < bestD) {
+          bestD = d
+          target = t
+        }
+      }
+    }
+    if (!target) return null
+    // **解除条款：别的车已经在打基地**（用户口径「基地受威胁优先」）。承诺是「提前拦未来威胁」，
+    // 不是「放着现在正在拆家的车不管」。被承诺的那辆自己成了直射手时不算（它已被判据放掉）。
+    if (process.env.RULE_EDGE_RELEASE === '1' && this.baseShooterNow()) {
+      const tc = centerCell(target)
+      const selfShooting =
+        laneAhead(this.world, target) === 'base' || this.cellShootsBase(tc.col, tc.row)
+      if (!selfShooting) {
+        this.edgeCommitId = null
+        return null
+      }
+    }
+    if (holdOn) this.edgeCommitId = target.id
+    const ec = Math.floor(target.x / CELL)
+    const er = Math.floor(target.y / CELL)
+    const pc = tankCell(player)
+    const row = Math.max(pc.row, er + 4)
+    if (row < 1 || row > GRID - 2) return null
+    if (!isPassable(this.world.tileMap, ec, row, false)) return null
+    const walk = walkDistField(this.world.tileMap, pc, 24)
+    const dWalk = walk[row * GRID + ec]!
+    if (dWalk < 0) return null
+    // **拦截竞速门**（用户口径 2026-12-14）：拦得住才拦。玩家走到截击位的格数必须不大于
+    // 敌车再往下走到底行的格数（+ slack）。否则「去拦一辆还在 row≤16 的车」= 把玩家从基地
+    // 抽走十几格，路上基地就没了 —— g61 k=1473 的首个分叉正是这个：基线 `stc=15,24`（就地封弹道），
+    // 承诺臂 `stc=0,24`（横跨 9 列去拦 col0 的车），基地 34 血在 ~1000 拍里被拆光。
+    if (process.env.RULE_EDGE_RACE === '1') {
+      const slack = Number(process.env.RULE_EDGE_RACE_SLACK ?? 2)
+      if (dWalk > BASE_POS.row - er + slack) {
+        this.edgeCommitId = null
+        return null
+      }
+    }
+    return { col: ec, row }
+  }
+
+  private faceScaleFor(player: Tank, enemy: Tank): number {
+    void enemy
+    void player
+    return this.soloHuntActive() ? 8 : this.huntFaceWeight
+  }
+
   private soloHuntActive(): boolean {
     if (!this.huntSoloTune) return false
     if (this.soloHuntFrame === this.world.frame) return this.soloHuntCached
@@ -3043,7 +3174,25 @@ export class GoalController implements InputLike {
       this.replanTimer = this.replanEvery
       this.lastCell = cell
     }
-    if (this.path.length === 0) return
+    if (this.path.length === 0) {
+      if (
+        (goalType === GOAL_HUNT || goalType === GOAL_SHOOT) &&
+        this.noSolRun >= 6 &&
+        process.env.RULE_UNLOCK !== '0'
+      ) {
+        const tr =
+          this.trackedId === null
+            ? undefined
+            : this.world.allTanks.find((t) => t.id === this.trackedId)
+        const calm = basePressure(this.world, this.world.allTanks, 40) < 1
+        const step = calm ? this.unlockStep(player, tr) : null
+        if (step) {
+          this.setMove(step)
+          return
+        }
+      }
+      return
+    }
 
     let dir = this.path[0]!
 
@@ -4251,6 +4400,18 @@ export class GoalController implements InputLike {
    *
    * 实现与纯规则目标层共用 `base-threat.ts::cellShootsBase`（单一来源）。
    */
+  /** 场上有没有**此刻就能打到基地**的车（`laneAhead==='base'` / 已架在射界）。 */
+  private baseShooterNow(): boolean {
+    for (let i = 0; i < this.world.allTanks.length; i++) {
+      const t = this.world.allTanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+      if (laneAhead(this.world, t) === 'base') return true
+      const c = centerCell(t)
+      if (this.cellShootsBase(c.col, c.row)) return true
+    }
+    return false
+  }
+
   private cellShootsBase(col: number, row: number): boolean {
     return cellShootsBaseAt(this.world, col, row)
   }
@@ -4433,7 +4594,22 @@ export class GoalController implements InputLike {
     if (this.baseFlatFace <= 0) {
       // 前瞻威胁优先（`huntBaseAhead`）：按敌车速度预测它会不会架到基地射界。
       // 比 `stanceBaseThreat` 的当前朝向判据早，且能抓住「沿基地行横移、炮口不朝基地」的车。
-      const ahead = this.huntBaseAhead ? this.baseAheadThreat() : null
+      // **正在打的优先，将要打的让路**：场上已有能直射基地的车时，前瞻威胁不再抢站位目标。
+      const candidate =
+        this.huntBaseAhead && !this.baseShooterNow() && tankCell(player).row >= 18
+          ? this.baseAheadThreat()
+          : null
+      // **只拦「ahead 恰好是那辆贴边南下车、而 target 锁着别的 DEFEND 车」这一种**：
+      // 其他前瞻威胁照常接管站位（huntBaseAhead 的核心场景不受影响）。
+      const edgeStealsStance =
+        candidate !== null &&
+        process.env.RULE_EDGE_INTERCEPT === '1' &&
+        process.env.RULE_EDGE_RING === '1' &&
+        process.env.RULE_EDGE_HP === '1' &&
+        this.currentGoalDefend() &&
+        candidate.id !== this.trackedId &&
+        downLaneFiringThreat(this.world, candidate)
+      const ahead = edgeStealsStance ? null : candidate
       if (ahead) {
         enemy = ahead
       } else if (this.huntMultiCover && this.goals.length >= 4) {
@@ -4470,7 +4646,14 @@ export class GoalController implements InputLike {
     ) {
       const st = this.stanceCell
       const dEnemy = Math.abs(st.col - ec) + Math.abs(st.row - er)
-      if (dEnemy <= 12) {
+      // **粘滞位的弹道安全门**：只排「下一拍就会挨实弹」的位（`threatAt`），不排「在敌车火线带里」
+      // ——后者几乎对所有守位都成立，会把粘滞变成每拍重选（整局 120→87 的反例）。
+      const stUnderFire = threatAt(this.world, st, tankCell(player)) >= THREAT_BULLET_PENALTY
+      // **只在「贴着位」或「敌车贴身」时粘**（2026-12-14 细化）：远程锁定几拍前选的格会把路径
+      // 锁死（整局 W→输 的样本），但贴身火并时来回重选站位就是挨枪的主因（g61 的 460 拍 0 发）。
+      const pcNow = tankCell(player)
+      const dStance = Math.abs(st.col - pcNow.col) + Math.abs(st.row - pcNow.row)
+      if (dEnemy <= 12 && !stUnderFire && (dStance <= 2 || dEnemy <= 3)) {
         const scx = st.col * CELL + CELL
         const scy = st.row * CELL + CELL
         for (let i = 0; i < AIM_DIRS.length; i++) {
@@ -4562,7 +4745,7 @@ export class GoalController implements InputLike {
         soloHunt,
         plate,
         flatFace,
-        this.soloHuntActive() ? 8 : this.huntFaceWeight,
+        this.faceScaleFor(player, enemy),
         this.huntStanceMax,
         this.huntStanceDist,
         null,
@@ -4629,11 +4812,11 @@ export class GoalController implements InputLike {
             soloHunt,
             plate,
             flatFace,
-            this.soloHuntActive() ? 8 : this.huntFaceWeight,
+            this.faceScaleFor(player, enemy),
             this.huntStanceMax,
             this.huntStanceDist,
             this.huntHoldCell
-              ? this.holdCandidate(player, enemy, this.soloHuntActive() ? 8 : this.huntFaceWeight)
+              ? this.holdCandidate(player, enemy, this.faceScaleFor(player, enemy))
               : null,
             this.huntMultiCover
               ? (col: number, row: number) => {
@@ -4673,8 +4856,20 @@ export class GoalController implements InputLike {
       if (!post && this.defendFarFallback && player) {
         post = defendStanceCell(this.world, player, enemy, DEFEND_FAR_WALK)
       }
+      // 旧口径兜底（`defendCell`：封裸奔弹道，否则威胁同侧、基地上方 2–4 行）：`defendStanceCell`
+      // 的「不比威胁更远离基地」门在威胁已贴家（td ≤ 4）时几乎无解，返回 null ⇒ 落到通用追车
+      // 站位（站到敌车北侧，基地在它炮口下）。只在 8 格内可用时兜底，不做长转场。
+      if (!post && player) {
+        const alt = defendCell(this.world, enemy)
+        if (alt) {
+          const wf = walkDistField(this.world.tileMap, tankCell(player), DEFEND_FAR_WALK)
+          if (wf[alt.row * GRID + alt.col]! >= 0) post = alt
+        }
+      }
       if (post) finalCell = post
     }
+    const edge = this.edgeInterceptCell(player, enemy)
+    if (edge) finalCell = edge
     this.stanceEnemyCol = ec
     this.stanceEnemyRow = er
     this.stanceEnemyDir = eDir
@@ -4916,6 +5111,68 @@ export class GoalController implements InputLike {
     const m = this.mergedCache
     for (let i = 0; i < m.length; i++) m[i] = (base ? base[i]! : 0) + body[i]!
     return m
+  }
+
+  /**
+   * **1px 解锁步**（2026-12-14，g111）：到站判据是 2×2 覆盖，车身可停在格点前 ≤15px；
+   * 炮口在 `左上+16`、弹丸 6px，擦到旁边砖 1–5px 就四向全无解（站桩 215 拍 0 发）。
+   * 只在「目标 ≤6 格且当前无解」时，逐方向试**挪 1px 之后**是否真有解；有才走这一步。
+   * 一旦有解立刻停 ⇒ 每条命最多 15 步，不会持续抖动。
+   */
+  /** 该朝向的炮口 6px 弹丸是否贴着砖/钢（1–5px 重叠）——擦边枪的精确签名。 */
+  private muzzleClipDir(player: Tank, dir: Direction): boolean {
+    const m = muzzleOf(player, dir)
+    const xs = [m.x, m.x + 5]
+    const ys = [m.y, m.y + 5]
+    for (let a = 0; a < 2; a++) {
+      for (let b = 0; b < 2; b++) {
+        const c = Math.floor(xs[a]! / CELL)
+        const r = Math.floor(ys[b]! / CELL)
+        if (c < 0 || c >= GRID || r < 0 || r >= GRID) return true
+        const t = this.world.tileMap.grid[r]![c]
+        if (t === 'brick' || t === 'steel') return true
+      }
+    }
+    return false
+  }
+
+  private unlockStep(player: Tank, tracked: Tank | undefined): Direction | null {
+    if (!tracked || !tracked.alive) return null
+    const tc = centerCell(tracked)
+    const pc = centerCell(player)
+    const dc = tc.col - pc.col
+    const dr = tc.row - pc.row
+    if (Math.abs(dc) + Math.abs(dr) > 6) return null
+    // **只修「同列/同行差 1px」**（g111）：目标在正下/正上方（列差 ≤1）⇒ 只横挪 1px、只认上/下解；
+    // 目标在正左/右（行差 ≤1）⇒ 只纵挪、只认左/右解。斜向/追击不碰（全向版 35 局翻转、净 −7）。
+    let steps: readonly Direction[] = []
+    let aims: readonly Direction[] = []
+    if (Math.abs(dc) <= 1) {
+      steps = ['left', 'right']
+      aims = ['up', 'down']
+    } else if (Math.abs(dr) <= 1) {
+      steps = ['up', 'down']
+      aims = ['left', 'right']
+    } else {
+      return null
+    }
+    for (let i = 0; i < steps.length; i++) {
+      const d = steps[i]!
+      if (pixelStepBlocked(this.world, player, d)) continue
+      // 只走**整格判定也 free** 的那 1px：整格是 hard 的「解锁」会把车塞进墙边（g176 k=169 起分叉）。
+      if (stepStatus(this.world, player, d) !== 'free') continue
+      const v = DIR_VECTORS[d]
+      const ghost = { x: player.x + v.dx, y: player.y + v.dy, w: player.w, h: player.h } as Tank
+      for (let a = 0; a < aims.length; a++) {
+        const ad = aims[a]!
+        // **必须是「炮口 6px 弹丸擦砖」这一种**：远处有墙/无射界不该靠挪 1px 解决。
+        if (!this.muzzleClipDir(player, ad)) continue
+        const m = muzzleOf(ghost, ad)
+        if (interceptTickAt(this.world, m.x, m.y, player.bulletSpeed, tracked, ad, true) >= 0)
+          return d
+      }
+    }
+    return null
   }
 
   private replan(from: Cell, to: Cell, detour = false): boolean {

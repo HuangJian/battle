@@ -33,7 +33,12 @@
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
-import { defendThreats } from './defend-threat'
+import {
+  APPROACH_MIN_PLAYER_ROW,
+  approachColumnTank,
+  defendThreats,
+  downLaneFiringThreat,
+} from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
 import { defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
 import { dBaseOf } from './goal-geom'
@@ -278,6 +283,12 @@ export interface AutoGoalOptions {
    * （`tmp/human-shoot-struct.ts` 201 局）；接管早退里 MUZZLE 占 51/183。
    */
   shootDuel?: boolean
+  /**
+   * 提前拦截门（2026-12-14）的玩家行下限（缺省 18）。玩家 row ≥ 它且没有任何 DEFEND 威胁时，
+   * 「正朝基地列横移」的车提前进 DEFEND+HUNT。人类在 g154 是 row 18–20 就把它打死。
+   * 剂量扫描：越小 ⇒ 触发面越宽（c6 全开 = 126 胜），越大 ⇒ 越窄。
+   */
+  approachMinRow?: number
   /** 对枪只放行「正对着」的那辆（斜向炮口一律撤位；A/B）。 */
   shootDuelAligned?: boolean
   /**
@@ -476,6 +487,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const shootCooldown = Math.max(0, opts.shootCooldown ?? 60)
   const shootStandMaxBase = Math.max(0, opts.shootStandMaxBase ?? 16)
   const shootQuietBase = Math.max(0, opts.shootQuietBase ?? 12)
+  /** 提前拦截门的「玩家已在基地带」行下限（剂量扫描用；缺省 `APPROACH_MIN_PLAYER_ROW`）。 */
+  const approachRow = opts.approachMinRow ?? APPROACH_MIN_PLAYER_ROW
   const shootDuel = opts.shootDuel === true
   const shootDuelAligned = opts.shootDuelAligned === true
   const shootQuietHold = opts.shootQuietHold === true
@@ -515,6 +528,15 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // DEFEND（用户口径 2026-12-13）：基地处于威胁中的片段 ⇒ **所有**威胁车按威胁分排队。
   // 集合判据与语料标签同源（`defend-threat.ts` 四条规则的并集），执行由 HUNT 承担。
   const defendList: Tank[] = defendThreats(world)
+  // 提前拦截（用户纪律 2026-12-14）：**当前没有任何 DEFEND 威胁、且玩家已在基地带**时，
+  // 把「正朝基地列横移」的车提前当成威胁。依据 x202 g154：人类在 row 18–20 中就把它打死
+  // （k=380 kill 13→14），而规则等它下到底行（row 23+）才认，接触时只剩 ~2 个开火槽。
+  // 三道门同时成立才生效（c6 全开时整局 126）：① 无现有 DEFEND ② 玩家 row ≥ 18
+  // ③ 车在基地带的同一行车道上朝基地列开。
+  if (!shoot && defendList.length === 0 && player && tankCell(player).row >= approachRow) {
+    const early = approachColumnTank(world)
+    if (early) defendList.push(early)
+  }
   defendList.sort(
     (a, b) => threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
   )
@@ -653,6 +675,23 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   }
   // 有基地威胁 ⇒ 主目标固定为威胁分最高的那辆（不再被 close / stick 抢走）。
   if (defending) best = defendList[0]!
+  // **南下可直射车最高 HUNT 优先级**（用户口径，独立臂 RULE_HUNT_SOUTH_PRI=1）：
+  // g154 真凶 926 从 col0 南下、到底行朝右打基地；c5 只在它压到底行才认出，太晚。
+  // 提前让 downLaneFiringThreat=true 的车拿最高 HUNT 优先级；hunt+defend 叠加的车仍可盖过。
+  if (process.env.RULE_HUNT_SOUTH_PRI === '1') {
+    let south: typeof best = null
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+      if (!downLaneFiringThreat(world, t)) continue
+      if (
+        !south ||
+        threatScore(world, t, player, closeBonus) < threatScore(world, south, player, closeBonus)
+      )
+        south = t
+    }
+    if (south && (!defending || defendList[0]!.id === south.id)) best = south
+  }
   if (!best) {
     // **清场后的 bonus window**（`pickupWindowEntered`）：场上还有道具时游戏保持 `playing`，
     // 人类会把剩下的道具捡完 —— 全部捡完立刻 `stageclear`；目标层返回 [] 只能原地等满

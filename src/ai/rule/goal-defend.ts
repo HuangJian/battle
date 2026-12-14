@@ -8,14 +8,15 @@
  *
  * 纯函数、只读 `World`、零 RNG。
  */
-import { BASE_POS, GRID } from '../../constants'
+import { BASE_POS, CELL, DIR_VECTORS, GRID } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
 import { walkDistField } from './aim'
 import { cellCanHit, dBaseOf } from './goal-geom'
+import { threatAt, THREAT_BULLET_PENALTY } from './threat'
 import { centerCell, tankCell } from './grid'
-import { laneAhead, ringBricksLeft, sealPlate } from './seal'
+import { laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from './seal'
 
 /**
  * 守位（`defendLos` 臂）：在基地上方 2–5 行、威胁列 ±2 / 基地列 ±1 的可站格里，挑
@@ -108,6 +109,20 @@ export function defendCoverCell(
 }
 
 /**
+ * 格中心是否落在敌车车身轴上：敌车横向射击 ⇒ 与它同车身行；纵向射击 ⇒ 同车身列。
+ * 站在敌车弹道上时，轴上的格能**直着打到它**，离一格的对角位只能蹭角（g154：
+ * (17,23) 对底行左行的 468，`cellCanHit` 为真但 84 拍只开 3 枪、0 伤害）。
+ */
+function onThreatAxis(threat: Tank, col: number, row: number): boolean {
+  const v = DIR_VECTORS[threat.dir]
+  const c = col * CELL + CELL / 2
+  const r = row * CELL + CELL / 2
+  if (v.dy !== 0) return c >= threat.x && c <= threat.x + threat.w - 1
+  if (v.dx !== 0) return r >= threat.y && r <= threat.y + threat.h - 1
+  return false
+}
+
+/**
  * DEFEND 模式的 HUNT 站位（用户口径 2026-12-13；2026-12-14 加封弹道）：
  *   ① **先封裸奔弹道**：`laneAhead === 'base'` 时取 `sealPlate` 的格（车身挡弹比「能打到它」直接）；
  *   ② 否则在基地带里挑「现在就能打到威胁、且不比威胁更远离基地」的格；
@@ -131,17 +146,29 @@ export function defendStanceCell(
   // ① 弹道格：裸奔（base）必封；环墙（ring）只在**环墙只剩 ≤3 块**时封（早期封 ring 车道
   // 实测整局 -6 胜：把车从真正的基地弹道拉走）。`sealPlate` 已排除环墙砖与不可站。
   const plates = sealPlate(world, threat, maxWalk, ringBricksLeft(world) <= 3)
-  let block: { col: number; row: number } | null = null
-  let blockPd = Infinity
+  let axisCell: { col: number; row: number } | null = null
+  let axisPd = Infinity
+  let plainCell: { col: number; row: number } | null = null
+  let plainPd = Infinity
   for (let i = 0; i < plates.length; i++) {
     const c = plates[i]!
     if (!near(c.col, c.row) || !awayFromThreat(c.col, c.row)) continue
     const pd = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
-    if (pd < blockPd) {
-      blockPd = pd
-      block = c
+    if (onThreatAxis(threat, c.col, c.row)) {
+      if (pd < axisPd) {
+        axisPd = pd
+        axisCell = c
+      }
+    } else if (pd < plainPd) {
+      plainPd = pd
+      plainCell = c
     }
   }
+  // 只在「最近的角落位已经堵不住这一发」时才换轴线位：敌车开过之后，中心列以西的封路格
+  // 会落到弹丸起点的**背后**（g154：(17,23) 粘住 84 拍只开 3 枪、0 伤害）。最近格还封得住
+  // 时不换 —— 中途多走 1 格去站敌车行，整局少胜 3 局（x185 g18/131/138/163/173）。
+  const plainBlock = plainCell ? sealsLaneAt(world, plainCell.col, plainCell.row, threat) : false
+  const block = axisCell && !plainBlock ? axisCell : (plainCell ?? axisCell)
   if (block) return block
   const r0 = Math.max(1, BASE_POS.row - 8)
   const r1 = Math.min(GRID - 2, BASE_POS.row)
@@ -149,6 +176,20 @@ export function defendStanceCell(
   const c1 = Math.min(GRID - 2, BASE_POS.col + 8)
   let best: { col: number; row: number } | null = null
   let bestScore = Infinity
+  // **当前格也是候选**（A/B `RULE_DEF_HOLDNOW`）：已经能打到这个威胁、且不在它身上时，
+  // 站着打（pd=0）与「走进基地带」按同一把尺子比（g154：人站 row 19–20 能打，规则下到 row 23–25）。
+  if (
+    Number(process.env.RULE_DEF_HOLDNOW ?? 0) > 0 &&
+    awayFromThreat(pc.col, pc.row) &&
+    // **站着不挨打才站**：当前格在下一拍实弹上就不站（整局 23 局转输里，DEAD 全是站桩吃弹）。
+    threatAt(world, pc, pc) < THREAT_BULLET_PENALTY &&
+    cellCanHit(world, player, pc.col, pc.row, threat) &&
+    isPassable(world.tileMap, pc.col, pc.row, false)
+  ) {
+    const dNow = Math.abs(pc.col - BASE_POS.col) + Math.abs(pc.row - BASE_POS.row)
+    best = { col: pc.col, row: pc.row }
+    bestScore = 0.5 * dNow
+  }
   for (let row = r0; row <= r1; row++) {
     for (let col = c0; col <= c1; col++) {
       const d = Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
