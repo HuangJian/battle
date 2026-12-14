@@ -355,7 +355,7 @@ export class PowerUpSystem {
         w._needsCleanup = true
         this.applyPowerUp(pu.type, p1)
         w.score += w.rules.itemScore
-        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player' })
+        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player', id: pu.id })
         continue
       }
       // Check player2 pickup (Lie-Back-Win-Mode §3.1)
@@ -365,7 +365,7 @@ export class PowerUpSystem {
         w._needsCleanup = true
         this.applyPowerUp(pu.type, p2)
         w.score2 += w.rules.itemScore
-        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player' })
+        w.pushEvent({ type: 'powerup_collected', powerUp: pu.type, by: 'player', id: pu.id })
       }
     }
   }

@@ -38,7 +38,14 @@ import { baseThreatTank } from './goal-base-alert'
 import { defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
 import { dBaseOf } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
-import { PICKUP_FIRST_TYPES, nearestPickup, nearestPickupOnWay } from './goal-pickup'
+import {
+  HIGH_VALUE_PICKUPS,
+  HIGH_VALUE_PICKUPS_ALERT,
+  PICKUP_FIRST_TYPES,
+  bestPickup,
+  nearestPickup,
+  nearestPickupOnWay,
+} from './goal-pickup'
 import { matchKeyOf } from './goal-set'
 import {
   anyInLine,
@@ -79,6 +86,17 @@ function coversCell(cell: number, col: number, row: number): boolean {
   return c >= col && c <= col + 1 && r >= row && r <= row + 1
 }
 
+/**
+ * `woundedTargetW` 的折扣量（0 = 不调）。**选目标与粘滞比较必须共用它**：粘滞块用原始
+ * `threatScore` 时，加权刚选出的残血车会被立刻拉回上一份目标（旋钮失效）。
+ */
+function woundDiscount(t: Tank, player: Tank | null, on: boolean, w: number): number {
+  if (!on || !player) return 0
+  const hitsLeft = Math.ceil(t.hp / Math.max(1, player.damage))
+  if (hitsLeft > 2) return 0
+  return w * (hitsLeft <= 1 ? 2 : 1)
+}
+
 export interface AutoGoalOptions {
   /**
    * 基地危急门：环墙剩余砖 ≤ 该值就给 DEFEND 守位（缺省 **2**；整局面板：0–2 同平台 115–117 胜，
@@ -89,7 +107,10 @@ export interface AutoGoalOptions {
   defendDist?: number
   /** 主威胁的搜索半径（格）：更远的车不参与主目标（缺省 40 = 全场；g143 的 720 dBase=28）。 */
   huntRadius?: number
-  /** 顺路拾取半径（格，缺省 8；0 = 关）：最近存活道具在半径内时给 PICKUP。 */
+  /**
+   * 顺路拾取半径（格，缺省 8；**0 = 战斗期拾取全关**，含顺路与价值优先两条分支）：
+   * 最近存活道具在半径内时给 PICKUP。清场后的 bonus 窗口（无活敌）不受它约束。
+   */
   pickupRadius?: number
   /**
    * 宽半径（格，缺省 **16**；≤ `pickupRadius` = 关）：「去 HUNT 目标路上」的道具，只要绕路 ≤ `pickupDetour` 也捡。
@@ -110,6 +131,27 @@ export interface AutoGoalOptions {
    * 6–`pickupRadius` 之间仍捡，但排在 DEFEND 后。
    */
   pickupFirstRadius?: number
+  /**
+   * 价值优先拾取的距离折扣（格，缺省 **0 = 关**；A/B 用 `RULE_PICKUP_VALUE`）。
+   *
+   * 旧选择只取「最近的那一个」：近处有星/地雷时，远处的炸弹根本不会进入候选。
+   * 依据（末 500 拍 x202，同窗）：人类拾取 bomb 37 / emp 24 / freeze 21，规则 20 / 16 / 12；
+   * 人类同窗击杀里 **18.7%（78/417）是非子弹击杀**（炸弹），而最差的 26 局里 54/70 的
+   * 击杀差就是这类非子弹击杀。打开后：炸弹/EMP/冻结的距离按 `d − bonus` 计分，
+   * 基地安静时高价值道具的候选半径放宽到 `pickupWide`。**基地受威胁时 `fence` 也算高价值**
+   * （用户口径 2026-12-14：它直接给基地加墙）。见 `goal-pickup.ts::bestPickup`。
+   */
+  pickupValueBonus?: number
+  /**
+   * 残血收口的**站位目标**权重（A/B，缺省 **0 = 关 —— 实测否决，勿开**；`RULE_WOUND_TARGET`）：
+   * 基地无威胁时，≤2 发即死的车在 `threatScore` 上减去 `W`（差 1 发再翻倍），让站位先去能打它的格。
+   *
+   * 为什么放在站位层：开火层同权重（`huntWoundW`）实测无效（段均长 1.88→1.89、胜 196→195）
+   * —— 残血车常常不在当拍火线上，先得站过去。
+   * 实测（末 500 拍）：W=3 胜 195 / 拆 7、W=6 胜 193 / 拆 9（基线 196/6）；段均长只 1.88→1.91、
+   * 单发段 48.3%→46.5% ⇒ 收口方向能微调行为，但**净负**：为残血车改站位的代价高于多打两发。
+   */
+  woundedTargetW?: number
   /**
    * SHOOT 站定（**面板/评估缺省开**，`--no-shoot` 关；API 缺省仍 false）：非 defend 场景下，
    * 站定开火打「当前火线上最该打的那辆车」。2026-12-12 晚重测：`enemy` 目标 + 同目标 HUNT 副槽 +
@@ -417,6 +459,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const pickupDetour = opts.pickupDetour ?? 6
   const pickupFirstRadius = opts.pickupFirstRadius ?? 6
   const pickupQuietBase = opts.pickupQuietBase ?? 12
+  const pickupValueBonus = Math.max(0, opts.pickupValueBonus ?? 0)
   let shoot = opts.shoot === true
   const pressureMax = opts.shootPressureMax ?? 0
   const pressureBand = opts.shootPressureBand ?? 16
@@ -502,13 +545,21 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     }
   }
   // 主威胁（评分最优）总是算：眼前这辆要不要抢占由 `closeBaseSlack` 决定。
+  // 残血收口（A/B `woundedTargetW`，缺省 0 = 关）：**站位目标**转向 ≤2 发即死的车。
+  // 依据：开火层加权（`huntWoundW`）实测无效（段均长 1.88→1.89、胜 196→195）——残血车
+  // 通常不在当拍火线上，必须**先站过去**；命中落空证据：本窗命中里落在「窗口内没死」的车上的
+  // 比例 规则 121/714 vs 人类 34/846。
+  const woundedTargetW = Math.max(0, opts.woundedTargetW ?? 0)
+  const woundedOk = woundedTargetW > 0 && !defending && baseThreatTank(world) === null
   let bestThreat: Tank | null = null
   let bestThreatScore = Infinity
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
     if (dBaseOf(t) > huntRadius) continue
-    const score = threatScore(world, t, player, closeBonus)
+    const score =
+      threatScore(world, t, player, closeBonus) -
+      woundDiscount(t, player, woundedOk, woundedTargetW)
     if (score < bestThreatScore) {
       bestThreatScore = score
       bestThreat = t
@@ -587,8 +638,14 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         ? null
         : (tanks.find((t) => t.id === prevHunt.trackId && t.alive && t.spawnTimer <= 0) ?? null)
     if (prevTank && prevTank.allegiance === 'enemy' && dBaseOf(prevTank) <= huntRadius) {
-      const prevScore = threatScore(world, prevTank, player, closeBonus)
-      if (prevScore <= threatScore(world, best, player, closeBonus) + stick) best = prevTank
+      // 与选目标同口径的加权分：否则 `woundedTargetW` 刚选出的残血车会被本块立刻拉回。
+      const prevScore =
+        threatScore(world, prevTank, player, closeBonus) -
+        woundDiscount(prevTank, player, woundedOk, woundedTargetW)
+      const bestScore =
+        threatScore(world, best, player, closeBonus) -
+        woundDiscount(best, player, woundedOk, woundedTargetW)
+      if (prevScore <= bestScore + stick) best = prevTank
     }
   }
   // 有基地威胁 ⇒ 主目标固定为威胁分最高的那辆（不再被 close / stick 抢走）。
@@ -616,31 +673,57 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     ? { type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 }
     : null
   let pickup: GoalTokenLike | null = null
-  if (player) {
+  // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
+  // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
+  // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
+  if (player && pickupRadius > 0) {
+    // 基地安静（「高价值道具优先 / 放宽半径」的前提）：
+    // 没有车进到 `pickupQuietBase` 以内，且 `baseThreatTank === null`。
+    let baseSafe = baseThreatTank(world) === null
+    if (baseSafe) {
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (dBaseOf(t) <= pickupQuietBase) {
+          baseSafe = false
+          break
+        }
+      }
+    }
     // 先看半径内的；没有则看「去目标路上顺手」的（宽半径 + 绕路上限）。
+    // 价值优先（`pickupValueBonus`）：炸弹/EMP/冻结折算掉 `valueBonus` 格距离，
+    // 「近处一颗星 vs 6 格外一个炸弹」会去拿炸弹（人类同窗炸弹拾取 37 vs 规则 20）。
+    // 剂量饱和（2026-12-14）：折扣 4/8/12/16 与高价值半径 16/24 扫下来，炸弹拾取恒为 24 ——
+    // 剩余缺口是**掉落供应**（掉落 = 击杀产物：人类同窗 24 个炸弹掉落 vs 规则 15），不是选择。
     const target =
-      nearestPickup(world, player, pickupRadius) ??
-      (pickupWide > pickupRadius
-        ? nearestPickupOnWay(world, player, pickupWide, { col: c.col, row: c.row }, pickupDetour)
-        : null)
+      pickupValueBonus > 0
+        ? bestPickup(world, player, {
+            near: pickupRadius,
+            far: pickupWide,
+            dest: { col: c.col, row: c.row },
+            maxDetour: pickupDetour,
+            valueBonus: pickupValueBonus,
+            highRadius: baseSafe ? pickupWide : pickupFirstRadius,
+            // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
+            highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
+          })
+        : (nearestPickup(world, player, pickupRadius) ??
+          (pickupWide > pickupRadius
+            ? nearestPickupOnWay(
+                world,
+                player,
+                pickupWide,
+                { col: c.col, row: c.row },
+                pickupDetour,
+              )
+            : null))
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
       // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
       //   · freeze / bomb / fence = 极高价值：近处（≤`pickupFirstRadius`）照旧先拿；**基地撑得住**
-      //     （没有车进到 `pickupQuietBase` 以内、`baseThreatTank === null`）时放宽到 `pickupWide`；
+      //     时放宽到 `pickupWide`；
       //   · 其它道具：不置 1 ⇒ 与 HUNT 并存（执行器先顺路拿，再回 HUNT）。
       if (PICKUP_FIRST_TYPES.has(target.type)) {
-        let baseSafe = baseThreatTank(world) === null
-        if (baseSafe) {
-          for (let i = 0; i < tanks.length; i++) {
-            const t = tanks[i]!
-            if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-            if (dBaseOf(t) <= pickupQuietBase) {
-              baseSafe = false
-              break
-            }
-          }
-        }
         if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
           pickup.priority = 1
       }

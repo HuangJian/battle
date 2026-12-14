@@ -197,6 +197,8 @@ export class GoalController implements InputLike {
   private readonly huntSafeStance: boolean
   /** HUNT 补刀优先权重（A/B，0 = 关）。 */
   private readonly huntFinishW: number
+  /** 残血收口（≤2 发即死加权，A/B，0 = 关）：见 `types.GoalControllerOptions.huntWoundW`。 */
+  private readonly huntWoundW: number
   /** 严格模型无解时的引擎 AABB 兜底枪（A/B，缺省关）。 */
   private readonly fireBox: boolean
   /** 提前量预测位置的可站立校验（缺省开，A/B 用 `leadReachCheck`）。 */
@@ -623,6 +625,7 @@ export class GoalController implements InputLike {
     this.relaxMatch = opts.huntRelaxMatch !== false
     this.huntSafeStance = opts.huntSafeStance === true
     this.huntFinishW = Math.max(0, opts.huntFinishW ?? 0)
+    this.huntWoundW = Math.max(0, opts.huntWoundW ?? 0)
     this.fireBox = opts.fireBox === true
     this.leadReachCheck = opts.leadReachCheck !== false
     this.defendStanceStick = opts.defendStanceStick === true
@@ -3427,7 +3430,21 @@ export class GoalController implements InputLike {
           : this.huntFinishW > 1 && enemy.hp <= player.damage
             ? this.huntFinishW
             : 1
-        const rank = prob * worth * (enemy.id === this.trackedId ? 1 + this.huntFocusBias : 1)
+        // 残血收口（A/B `huntWoundW`，缺省 0 = 关）：**≤2 发即死**的车加权 —— 同一段里
+        // 我们 bang-bang 换车的证据（末 500 拍 x202，同窗）：命中段均长 1.88 vs 人类 2.23、
+        // 单发段 48.3% vs 32.7%、回打旧目标 6.0% vs 2.5%、命中/杀 2.77 vs 2.50。
+        // 与 `huntFinishW`（只加「一发即死」）不同：这里把「还差两发」的车也优先，避免半途跳车。
+        const hitsLeft = Math.ceil(enemy.hp / Math.max(1, player.damage))
+        const wound =
+          this.huntWoundW > 0
+            ? hitsLeft <= 1
+              ? 1 + this.huntWoundW
+              : hitsLeft <= 2
+                ? 1 + this.huntWoundW / 2
+                : 1
+            : 1
+        const rank =
+          prob * worth * wound * (enemy.id === this.trackedId ? 1 + this.huntFocusBias : 1)
         // 主键：估算命中概率 × 目标价值；次键：命中面；三键：更早命中。
         if (
           rank > bestRank ||

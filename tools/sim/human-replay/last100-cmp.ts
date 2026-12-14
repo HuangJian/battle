@@ -431,6 +431,158 @@ if (hFate.fired + rFate.fired > 0) {
   }
   L.push('')
 }
+// 道具拾取（窗口内）：两臂同口径。炸弹击杀不走 `tank_destroyed(by=player)`，所以
+// 「人类同窗击杀 − 子弹击杀」的差就是炸弹（+其它非子弹）击杀，单列出来看转化归因。
+// **分子分母同口径**：拾取列只数「窗口内掉落且被吃掉」；接管时已在场的库存单列一列
+// （库存没有对应的掉落分母，混进去会让拾取/掉落 > 1，不能读成选择转化率）。
+const pickSum = (
+  key: 'hPickups' | 'rPickups' | 'hPickStock' | 'rPickStock' | 'hSpawns' | 'rSpawns',
+): Map<string, number> => {
+  const m = new Map<string, number>()
+  for (const r of rows) {
+    const p = r[key]
+    if (!p) continue
+    for (const [t, n] of Object.entries(p)) m.set(t, (m.get(t) ?? 0) + n)
+  }
+  return m
+}
+const hPickAll = pickSum('hPickups')
+const rPickAll = pickSum('rPickups')
+const hStock = pickSum('hPickStock')
+const rStock = pickSum('rPickStock')
+const hSpawn = pickSum('hSpawns')
+const rSpawn = pickSum('rSpawns')
+/** 掉落来源的拾取 = 总拾取 − 库存拾取（同一 id 只会进一个桶）。 */
+const dropOnly = (all: Map<string, number>, stock: Map<string, number>): Map<string, number> => {
+  const m = new Map<string, number>()
+  for (const [t, n] of all) m.set(t, Math.max(0, n - (stock.get(t) ?? 0)))
+  return m
+}
+const hPick = dropOnly(hPickAll, hStock)
+const rPick = dropOnly(rPickAll, rStock)
+if (hPickAll.size + rPickAll.size > 0) {
+  const types = [
+    ...new Set([...hPickAll.keys(), ...rPickAll.keys(), ...hSpawn.keys(), ...rSpawn.keys()]),
+  ].sort()
+  L.push('## 道具（窗口内掉落 / 拾取）')
+  L.push('')
+  L.push('| 道具 | 人类掉落 | 人类拾取 | 人类·库存 | 规则掉落 | 规则拾取 | 规则·库存 |')
+  L.push('|---|---:|---:|---:|---:|---:|---:|')
+  for (const t of types) {
+    L.push(
+      `| ${t} | ${hSpawn.get(t) ?? 0} | ${hPick.get(t) ?? 0} | ${hStock.get(t) ?? 0} | ${rSpawn.get(t) ?? 0} | ${rPick.get(t) ?? 0} | ${rStock.get(t) ?? 0} |`,
+    )
+  }
+  let hBullet = 0
+  for (const r of rows) for (const v of Object.values(r.hKinds ?? {})) hBullet += v.kills
+  const hAll = rows.reduce((a, r) => a + r.hKills, 0)
+  L.push(
+    `| **非子弹击杀**（同窗击杀 − 子弹击杀） | **${hAll - hBullet}** / ${hAll} | — | — | — | — | — |`,
+  )
+  const hvN = (m: Map<string, number>) =>
+    (m.get('bomb') ?? 0) + (m.get('emp') ?? 0) + (m.get('freeze') ?? 0)
+  // 活敌均值用**全部**拾取（库存也是主动选择），与转化率表分开读。
+  const hn = hvN(hPickAll)
+  const rn = hvN(rPickAll)
+  const hE = rows.reduce((a, r) => a + (r.hPickupEnemies ?? 0), 0)
+  const rE = rows.reduce((a, r) => a + (r.rPickupEnemies ?? 0), 0)
+  L.push(
+    `| 高价值拾取时活敌均值（bomb/emp/freeze，含库存） | — | ${hn ? f1(hE / hn) : '—'} | — | — | ${rn ? f1(rE / rn) : '—'} | — |`,
+  )
+  const hWinTicks = rows.reduce((a, r) => a + r.hTicks, 0)
+  const rWinTicks = rows.reduce((a, r) => a + Math.min(r.rTicks, r.hTicks), 0)
+  L.push('')
+  L.push(
+    `窗口拍数合计：人类 **${hWinTicks}** / 规则 **${rWinTicks}**（规则提前终局的局窗口更短 ⇒ 跨臂绝对数不是同暴露量；看比率）。`,
+  )
+  L.push('')
+}
+// 命中目标序列：同一辆车连续命中 vs 换车。用来判断「伤害打散」是**开火选目标**造成的，
+// 还是**接敌/站位**造成的（段长很短 = 一枪一换；回打旧目标高 = 在多辆车之间来回打）。
+const seqSum = (key: 'hHitSeq' | 'rHitSeq') => {
+  const a = { hits: 0, runs: 0, single: 0, reentry: 0, kills: 0, hitsAtKillSum: 0, hitsAtKillN: 0 }
+  for (const r of rows) {
+    const s = r[key]
+    if (!s) continue
+    a.hits += s.hits
+    a.runs += s.runs
+    a.single += s.single
+    a.reentry += s.reentry
+    a.kills += s.kills
+    a.hitsAtKillSum += s.hitsAtKillSum
+    a.hitsAtKillN += s.hitsAtKillN
+  }
+  return a
+}
+const hSeqS = seqSum('hHitSeq')
+const rSeqS = seqSum('rHitSeq')
+if (hSeqS.hits + rSeqS.hits > 0) {
+  L.push('## 命中目标序列（同一辆车连续命中 vs 换车）')
+  L.push('')
+  L.push('| 臂 | 命中 | 段数 | 均段长 | 单发段% | 回打旧目标% | 命中/击杀 | 击杀前命中均值 |')
+  L.push('|---|---:|---:|---:|---:|---:|---:|---:|')
+  for (const [name, s] of [
+    ['人类', hSeqS],
+    ['规则', rSeqS],
+  ] as const) {
+    L.push(
+      `| ${name} | ${s.hits} | ${s.runs} | ${s.runs ? f2(s.hits / s.runs) : '—'} | ${s.runs ? f1((100 * s.single) / s.runs) : '—'} | ${s.hits ? f1((100 * s.reentry) / s.hits) : '—'} | ${s.kills ? f2(s.hits / s.kills) : '—'} | ${s.hitsAtKillN ? f1(s.hitsAtKillSum / s.hitsAtKillN) : '—'} |`,
+    )
+  }
+  L.push('')
+}
+L.push('## 接敌段火线保持率（每拍 4 向里现在能打中目标的向数）')
+L.push('')
+const engSum = (key: 'hEng' | 'rEng') => {
+  const a = {
+    ticks: 0,
+    line: 0,
+    zero: 0,
+    lostMove: 0,
+    lostStill: 0,
+    enemyTurn: 0,
+    alignedBlocked: 0,
+    dirChanges: 0,
+    dirReversals: 0,
+    dirs: [0, 0, 0, 0, 0],
+  }
+  for (const r of rows) {
+    const e = r[key]
+    if (!e) continue
+    a.ticks += e.ticks
+    a.line += e.line
+    a.zero += e.zero
+    a.lostMove += e.lostMove
+    a.lostStill += e.lostStill
+    a.enemyTurn += e.enemyTurn
+    a.alignedBlocked += e.alignedBlocked
+    a.dirChanges += e.dirChanges ?? 0
+    a.dirReversals += e.dirReversals ?? 0
+    for (let i = 0; i < 5; i++) a.dirs[i] += e.dirs[i] ?? 0
+  }
+  return a
+}
+const hEngS = engSum('hEng')
+const rEngS = engSum('rEng')
+if (hEngS.ticks + rEngS.ticks > 0) {
+  L.push(
+    '| 臂 | 接敌拍 | 有线% | 丢线% | 丢线·玩家移动% | 丢线·原地% | 丢线·敌转向% | 对齐但被地形挡% | 移动中换向% | 其中反向% | 平均可打向数 |',
+  )
+  L.push('|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|')
+  for (const [name, e] of [
+    ['人类', hEngS],
+    ['规则', rEngS],
+  ] as const) {
+    const pct = (x: number, d: number) => (d > 0 ? f1((100 * x) / d) : '—')
+    const meanDirs = e.ticks
+      ? f2((e.dirs[1] + 2 * e.dirs[2] + 3 * e.dirs[3] + 4 * e.dirs[4]) / e.ticks)
+      : '—'
+    L.push(
+      `| ${name} | ${e.ticks} | ${pct(e.line, e.ticks)} | ${pct(e.zero, e.ticks)} | ${pct(e.lostMove, e.zero)} | ${pct(e.lostStill, e.zero)} | ${pct(e.enemyTurn, e.zero)} | ${pct(e.alignedBlocked, e.zero)} | ${pct(e.dirChanges, e.ticks)} | ${pct(e.dirReversals, e.dirChanges)} | ${meanDirs} |`,
+    )
+  }
+  L.push('')
+}
 L.push('## 切换（相邻阶段，top 12）')
 L.push('')
 L.push('| 人类 | 次数 | 规则 | 次数 |')

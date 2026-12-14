@@ -807,6 +807,17 @@ export interface GoalControllerOptions {
    */
   huntFinishW?: number
   /**
+   * 残血收口权重（A/B，缺省 0 = 关 —— **实测否决，勿开**；`RULE_HUNT_WOUND`）：`tryDirectFire`
+   * 选枪时（HUNT / SHOOT / ATTACK 共用，**不只** HUNT/DEFEND），**≤2 发即死** 的车命中概率乘
+   * `1 + W`（还差 1 发）或 `1 + W/2`（还差 2 发）。
+   *
+   * 依据（末 500 拍 x202，同窗命中目标序列）：段均长 1.88 vs 人类 2.23、单发段 48.3% vs 32.7%、
+   * 回打旧目标 6.0% vs 2.5%、命中/杀 2.77 vs 2.50 —— 看上去是「打到一半换车」。
+   * 实测 W=0.5/1.0：段均长 1.88→1.89（几乎不动）、胜 196→195、拆 6→7 ⇒ **换车不是打分造成的**，
+   * 是残血车不在当拍火线上。站位层版本（`woundedTargetW`）同样否证。
+   */
+  huntWoundW?: number
+  /**
    * DEFEND 段专用的站位粘滞 / 时间锁（A/B，缺省 false）：
    * `defendStanceStick` = 上一拍站位仍能打中同一威胁就继续用；`defendStanceLock` = 24 拍内
    * 不重选（除非换目标或无解 8 拍）。全局版（`huntStanceStick` / `huntStanceLock`）实测负收益，

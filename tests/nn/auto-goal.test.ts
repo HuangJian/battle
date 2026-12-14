@@ -20,6 +20,7 @@ import { BASE_POS, CELL, GRID } from '../../src/constants'
 import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
+import { HIGH_VALUE_PICKUPS, bestPickup } from '../../src/ai/rule/goal-pickup'
 import { defendStanceCell } from '../../src/ai/rule/goal-defend'
 import { expectAtCell, pickHopCellEV } from '../../src/ai/rule/goal-shoot'
 import { GoalController } from '../../src/ai/rule'
@@ -527,6 +528,110 @@ describe('auto-goal 纯规则目标识别', () => {
     const pickup = inferGoals(w).find((g) => g.type === GOAL_PICKUP)!
     expect(pickup.cell).toBe(20 * 25 + 4)
     expect(near.alive).toBe(true)
+  })
+
+  it('价值优先拾取：近处的星 vs 5 格外的炸弹 ⇒ 炸弹（pickupValueBonus 4）', () => {
+    const w = makeWorld()
+    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeItem(w, 5, 20, 9002, 'star')
+    placeItem(w, 8, 20, 9003, 'bomb')
+    const off = inferGoals(w, { ringDanger: -1 }).find((g) => g.type === GOAL_PICKUP)!
+    expect(off.cell).toBe(20 * 25 + 5)
+    const on = inferGoals(w, { ringDanger: -1, pickupValueBonus: 4 }).find(
+      (g) => g.type === GOAL_PICKUP,
+    )!
+    expect(on.cell).toBe(20 * 25 + 8)
+  })
+
+  it('pickupRadius:0 + pickupValueBonus>0 ⇒ 不给 PICKUP（基地不安静也不回退高价值半径）', () => {
+    const w = makeWorld()
+    // 基地不安静：旧实现把 highRadius 回退到 pickupFirstRadius(6)，2 格内的炸弹会被捡。
+    placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    placeItem(w, 5, 20, 9002, 'bomb')
+    const types = inferGoals(w, { ringDanger: -1, pickupRadius: 0, pickupValueBonus: 4 }).map(
+      (g) => g.type,
+    )
+    expect(types).not.toContain(GOAL_PICKUP)
+  })
+
+  it('高价值半径：基地受威胁时只用 pickupFirstRadius，基地安静才放宽到 pickupWide', () => {
+    const w = makeWorld()
+    placeItem(w, 13, 20, 9002, 'bomb') // 玩家 (3,20) 中心 ⇒ 10 格
+    placeEnemy(w, 1, 1, 'basic', 'down') // 远车：基地安静时仍有主目标
+    const threat = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    const opts = {
+      ringDanger: -1,
+      pickupRadius: 4,
+      pickupWide: 16,
+      pickupDetour: 0,
+      pickupValueBonus: 4,
+    }
+    expect(inferGoals(w, opts).map((g) => g.type)).not.toContain(GOAL_PICKUP)
+    threat.alive = false // 基地安静 ⇒ 高价值候选半径 = pickupWide
+    expect(inferGoals(w, opts).map((g) => g.type)).toContain(GOAL_PICKUP)
+  })
+
+  it('基地受威胁时 fence 按高价值计分（基地安静时不）', () => {
+    // 受威胁：星 2 格（2 分）vs fence 5 格（5−4=1 分）⇒ fence。
+    const w = makeWorld()
+    placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    placeItem(w, 5, 20, 9002, 'star')
+    placeItem(w, 8, 20, 9003, 'fence')
+    const threat = inferGoals(w, { ringDanger: -1, pickupValueBonus: 4 }).find(
+      (g) => g.type === GOAL_PICKUP,
+    )!
+    expect(threat.cell).toBe(20 * 25 + 8)
+    // 安静：fence 不进高价值集 ⇒ 取更近的星。
+    const calm = makeWorld()
+    placeEnemy(calm, 1, 1, 'basic', 'down')
+    placeItem(calm, 5, 20, 9002, 'star')
+    placeItem(calm, 8, 20, 9003, 'fence')
+    const safe = inferGoals(calm, { ringDanger: -1, pickupValueBonus: 4 }).find(
+      (g) => g.type === GOAL_PICKUP,
+    )!
+    expect(safe.cell).toBe(20 * 25 + 5)
+  })
+
+  it('价值优先拾取：折扣平局 ⇒ 高价值先拿', () => {
+    const w = makeWorld()
+    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeItem(w, 7, 20, 9002, 'star') // 4 格 ⇒ 4 分
+    placeItem(w, 11, 20, 9003, 'emp') // 8 格 ⇒ 8−4 = 4 分
+    const pickup = inferGoals(w, { ringDanger: -1, pickupValueBonus: 4 }).find(
+      (g) => g.type === GOAL_PICKUP,
+    )!
+    expect(pickup.cell).toBe(20 * 25 + 11)
+  })
+
+  it('bestPickup：maxDetour 0 与 nearestPickupOnWay 同义（顺路完全不捡）', () => {
+    const w = makeWorld()
+    const p = w.player!
+    placeItem(w, 10, 20, 9002, 'bomb') // 玩家 (3,20) → (13,20) 的最短路径上
+    const base = {
+      near: 4,
+      far: 16,
+      dest: { col: 13, row: 20 },
+      valueBonus: 4,
+      highRadius: 0,
+      highTypes: HIGH_VALUE_PICKUPS,
+    }
+    expect(bestPickup(w, p, { ...base, maxDetour: 0 })).toBeNull()
+    expect(bestPickup(w, p, { ...base, maxDetour: 6 })?.cell).toBe(20 * 25 + 10)
+  })
+
+  it('woundedTargetW：粘滞比较用加权分，不把刚选的残血车拉回', () => {
+    const w = makeWorld()
+    const near = placeEnemy(w, 3, 12, 'basic', 'down') // 离基地更近、非残血
+    near.hp = 1000
+    const hurt = placeEnemy(w, 1, 1, 'basic', 'down')
+    hurt.hp = 1
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      woundedTargetW: 10,
+      stick: 4,
+      prev: [{ type: GOAL_HUNT, targetKind: 2, slot: 0, trackId: near.id }],
+    })
+    expect(goals.find((g) => g.type === GOAL_HUNT)!.trackId).toBe(hurt.id)
   })
 
   it('mergeBaseThreat：没有基地威胁 ⇒ 外部顺序原样返回', () => {

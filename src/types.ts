@@ -6,13 +6,7 @@ import type { AIState } from './ai/types'
 // ============================================================
 
 export type GameState =
-  | 'menu'
-  | 'playing'
-  | 'paused'
-  | 'stageclear'
-  | 'gameover'
-  | 'victory'
-  | 'recovery'
+  'menu' | 'playing' | 'paused' | 'stageclear' | 'gameover' | 'victory' | 'recovery'
 
 export type TerrainType = 'empty' | 'brick' | 'steel' | 'water' | 'forest' | 'ice' | 'base'
 
@@ -305,7 +299,14 @@ export type GameEvent =
       byId?: number
     }
   | { type: 'bullet_fired'; bullet: Bullet }
-  | { type: 'powerup_collected'; powerUp: PowerUpType; by: 'player' }
+  | {
+      type: 'powerup_collected'
+      powerUp: PowerUpType
+      by: 'player'
+      /** 被吃掉的道具 id（additive 只读观测，2026-12-14）。工具靠它区分「窗口内掉落的道具」
+       *  与「接管时已在场的库存」——两者混在一个计数里会让拾取/掉落比失去同口径。 */
+      id?: number
+    }
   | { type: 'base_destroyed'; by: TankKind }
   | { type: 'stage_clear'; stage: number }
   /** 玩家被击中（致死命中，或 3★ 星盾消耗——两者都由本事件记一笔）。

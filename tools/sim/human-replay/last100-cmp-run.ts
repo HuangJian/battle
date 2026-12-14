@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs'
 import { Simulation } from '../../../src/game/Simulation'
 import type { World } from '../../../src/game/World'
+import type { Tank } from '../../../src/types'
 import {
   GOAL_DEFEND,
   GOAL_SHOOT,
@@ -21,6 +22,7 @@ import {
 } from '../../../src/ai/rule'
 import { inferGoals } from '../../../src/ai/rule/auto-goal'
 import { HOLD_REINJECT_TICKS } from '../../../src/ai/rule/tuning'
+import { interceptTickAt } from '../../../src/ai/rule/aim'
 import {
   frontIsBrick,
   isBrick,
@@ -88,6 +90,22 @@ export interface Phase {
   dBase: number
 }
 
+/** 命中目标序列（「同一辆车连续命中 vs 换车」）：两臂同口径，只统计玩家子弹的 `enemy_hit`。 */
+export interface HitSeqRow {
+  hits: number
+  /** 连续同目标「段」数（一次换车 = 新段）。 */
+  runs: number
+  /** 长度 1 的段数（打一枪就换车）。 */
+  single: number
+  /** 命中一辆**之前打过**的车（打散指标：不是新目标，也不是上一发那辆）。 */
+  reentry: number
+  /** 玩家子弹击杀数（`tank_destroyed(by=player)`，不含炸弹）。 */
+  kills: number
+  /** 每辆被击杀车在窗口内挨的命中数之和 / 计数（平均要几枪才杀）。 */
+  hitsAtKillSum: number
+  hitsAtKillN: number
+}
+
 export interface Last100Row {
   game: number
   frames: number
@@ -134,6 +152,25 @@ export interface Last100Row {
   /** 玩家子弹去向：击敌 / 打砖 / 对消 / 未命中（存活到窗口结束或出界）。 */
   hFate: { fired: number; hit: number; brick: number; cancel: number; expire: number }
   rFate: { fired: number; hit: number; brick: number; cancel: number; expire: number }
+  /** 窗口内拾取的道具（按类型计数，**含接管时已在场的库存**；两臂同口径）。 */
+  hPickups: Record<string, number>
+  rPickups: Record<string, number>
+  /** 其中「接管时已在场」的库存拾取：`hPickups − hPickStock` = 窗口内掉落且被吃掉。 */
+  hPickStock: Record<string, number>
+  rPickStock: Record<string, number>
+  /** 拾取那一刻的活敌数之和（除以拾取数 = 平均「几个敌人时去拿道具」）。 */
+  hPickupEnemies: number
+  rPickupEnemies: number
+  /** 窗口内**掉落**的道具（按类型；拾取 = 供应 × 选择，用来分离「没得捡」与「不去捡」）。
+   *  同拍掉落即被吃的道具用拾取事件补记（扫描时已 `alive=false`，看不到）。 */
+  hSpawns: Record<string, number>
+  rSpawns: Record<string, number>
+  /** 命中目标序列（同目标连击 / 换车），见 `HitSeqRow`。 */
+  hHitSeq: HitSeqRow
+  rHitSeq: HitSeqRow
+  /** 接敌段火线保持率，见 `EngRow`。 */
+  hEng: EngRow
+  rEng: EngRow
   /** 规则臂发射方向计数（诊断：转向拍开火方向）。 */
   rDirs: Record<string, number>
   /** 逐 tick 目标集一致率（只在人类标签有值的拍上比较）。 */
@@ -152,6 +189,9 @@ export interface Last100Row {
   rFirstBaseHit: number
   trace?: string[]
 }
+
+/** 「值不值得绕路」诊断用的高价值道具（与 `goal-pickup.ts::HIGH_VALUE_PICKUPS` 同集）。 */
+const HV_PICKUPS = new Set(['bomb', 'emp', 'freeze'])
 
 export function sigOfTypes(types: number[]): string {
   if (types.length === 0) return 'HOLD'
@@ -378,6 +418,195 @@ function aliveEnemies(world: World): number {
   return n
 }
 
+/** 命中序列的累加器（`HitSeqRow` + 内部游标）。 */
+interface HitSeqState extends HitSeqRow {
+  last: number
+  runLen: number
+  hitsOn: Map<number, number>
+}
+
+function newHitSeq(): HitSeqState {
+  return {
+    hits: 0,
+    runs: 0,
+    single: 0,
+    reentry: 0,
+    kills: 0,
+    hitsAtKillSum: 0,
+    hitsAtKillN: 0,
+    last: -1,
+    runLen: 0,
+    hitsOn: new Map(),
+  }
+}
+
+function hitSeqHit(s: HitSeqState, id: number): void {
+  if (id !== s.last) {
+    if (s.runLen === 1) s.single += 1
+    s.runs += 1
+    s.runLen = 0
+    // 「打散」：换到的这辆车之前已经被打过（不是新目标、也不是上一发那辆）。
+    if ((s.hitsOn.get(id) ?? 0) > 0) s.reentry += 1
+  }
+  s.last = id
+  s.runLen += 1
+  s.hits += 1
+  s.hitsOn.set(id, (s.hitsOn.get(id) ?? 0) + 1)
+}
+
+function hitSeqKill(s: HitSeqState, id: number): void {
+  s.kills += 1
+  s.hitsAtKillSum += s.hitsOn.get(id) ?? 0
+  s.hitsAtKillN += 1
+}
+
+/** 收尾：把最后一段也算进 `single`，并去掉内部游标。 */
+function hitSeqOut(s: HitSeqState): HitSeqRow {
+  if (s.runLen === 1) s.single += 1
+  const { last: _l, runLen: _r, hitsOn: _h, ...rest } = s
+  return rest
+}
+
+/**
+ * 接敌段火线保持率：每拍数「4 向里有几个方向**现在**能打中当前目标」（冻结解，与执行器
+ * `tryDirectFire` 同口径）。用来区分丢线是**站位抖动**（玩家这一拍挪了格）还是**敌车转向**。
+ * 「接敌」= 最近 120 拍还命中过的那辆车（`lastHit`），它死了/超时就结束。
+ */
+export interface EngRow {
+  ticks: number
+  /** 有 ≥1 个可打方向的拍数。 */
+  line: number
+  /** 0 向可打的拍数（丢线）。 */
+  zero: number
+  /** 丢线且玩家这一拍挪了格。 */
+  lostMove: number
+  /** 丢线且玩家原地不动。 */
+  lostStill: number
+  /** 丢线且敌车朝向变了（可与玩家移动重叠）。 */
+  enemyTurn: number
+  /** 丢线但几何上仍与敌车同行/同列（±2px）⇒ 被地形挡。 */
+  alignedBlocked: number
+  /** 接敌段里「这一拍在动」且朝向变了的次数（站位抖动指标）。 */
+  dirChanges: number
+  /** 其中 180° 反向（来回摆）。 */
+  dirReversals: number
+  /** `dirs=0..4` 的拍数分布。 */
+  dirs: [number, number, number, number, number]
+}
+
+const OPPOSITE_DIR: Record<string, string> = {
+  up: 'down',
+  down: 'up',
+  left: 'right',
+  right: 'left',
+}
+
+interface EngState extends EngRow {
+  target: number
+  lastHit: number
+  prevX: number
+  prevY: number
+  prevEnemyDir: string
+  prevPlayerDir: string
+}
+
+function newEng(): EngState {
+  return {
+    ticks: 0,
+    line: 0,
+    zero: 0,
+    lostMove: 0,
+    lostStill: 0,
+    enemyTurn: 0,
+    alignedBlocked: 0,
+    dirChanges: 0,
+    dirReversals: 0,
+    dirs: [0, 0, 0, 0, 0],
+    target: -1,
+    lastHit: -999,
+    prevX: NaN,
+    prevY: NaN,
+    prevEnemyDir: '',
+    prevPlayerDir: '',
+  }
+}
+
+const ENG_DIRS = ['up', 'down', 'left', 'right'] as const
+
+/** 每拍采样一次（只读）。`tick` 用窗口相对拍（与 `lastHit` 同口径）。 */
+function engObserve(s: EngState, world: World, tick: number): void {
+  const p = world.player
+  if (!p || s.target < 0) return
+  let enemy: Tank | null = null
+  for (const t of world.allTanks) {
+    if (t.id === s.target && t.alive && t.allegiance === 'enemy' && (t.spawnTimer ?? 0) <= 0) {
+      enemy = t
+      break
+    }
+  }
+  if (!enemy || tick - s.lastHit > 120) {
+    s.target = -1
+    // 清基准：旧目标留下的位置/朝向不能带到下一次接敌——否则首拍几乎必然被
+    // 误记为「在动」，还可能多计换向与敌转向（换目标越频繁偏差越大）。
+    s.prevX = NaN
+    s.prevY = NaN
+    s.prevEnemyDir = ''
+    s.prevPlayerDir = ''
+    return
+  }
+  const pcx = p.x + p.w / 2
+  const pcy = p.y + p.h / 2
+  let n = 0
+  for (const dir of ENG_DIRS) {
+    if (interceptTickAt(world, pcx, pcy, p.bulletSpeed, enemy, dir, true) >= 0) n += 1
+  }
+  if (Number.isNaN(s.prevX)) {
+    s.prevX = p.x
+    s.prevY = p.y
+    s.prevEnemyDir = enemy.dir
+    s.prevPlayerDir = p.dir
+    return
+  }
+  // 「这一拍在动」用**像素位移**判定：坦克 1.1px/拍，格坐标 ~15 拍才变一次。
+  const moved = Math.abs(p.x - s.prevX) > 0.01 || Math.abs(p.y - s.prevY) > 0.01
+  const turned = enemy.dir !== s.prevEnemyDir
+  if (moved && s.prevPlayerDir !== '' && p.dir !== s.prevPlayerDir) {
+    s.dirChanges += 1
+    if (OPPOSITE_DIR[s.prevPlayerDir] === p.dir) s.dirReversals += 1
+  }
+  s.prevPlayerDir = p.dir
+  s.ticks += 1
+  s.dirs[n] += 1
+  if (n > 0) s.line += 1
+  else {
+    s.zero += 1
+    if (moved) s.lostMove += 1
+    else s.lostStill += 1
+    if (turned) s.enemyTurn += 1
+    const ecx = enemy.x + enemy.w / 2
+    const ecy = enemy.y + enemy.h / 2
+    if (Math.abs(pcx - ecx) <= enemy.w / 2 + 2 || Math.abs(pcy - ecy) <= enemy.h / 2 + 2) {
+      s.alignedBlocked += 1
+    }
+  }
+  s.prevX = p.x
+  s.prevY = p.y
+  s.prevEnemyDir = enemy.dir
+}
+
+function engOut(s: EngState): EngRow {
+  const {
+    target: _t,
+    lastHit: _l,
+    prevX: _x,
+    prevY: _y,
+    prevEnemyDir: _d,
+    prevPlayerDir: _p,
+    ...rest
+  } = s
+  return rest
+}
+
 /** 玩家到最近活敌的曼哈顿格距（无活敌 = 999）。 */
 function nearestEnemyDist(world: World): number {
   const p = world.player
@@ -429,6 +658,15 @@ export function runLast100(task: Last100Task): Last100Row | null {
   const hPhases = new PhaseRec()
   const hKinds: Record<string, { hits: number; dmg: number; kills: number }> = {}
   const hFate = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
+  const hSeq = newHitSeq()
+  const hEng = newEng()
+  const hPickups: Record<string, number> = {}
+  const hPickStock: Record<string, number> = {}
+  let hPickupEnemies = 0
+  const hSpawns: Record<string, number> = {}
+  const hSpawnSeen = new Set<number>()
+  /** 接管时已在场的道具 id：拾取时用来拆「库存」与「窗口内掉落」。 */
+  const hInitIds = new Set<number>()
   /** 在飞的玩家弹 id（只统计窗口内发射的，用于「未命中」归因）。 */
   const hLive = new Set<number>()
   const bumpKind = (
@@ -443,9 +681,14 @@ export function runLast100(task: Last100Task): Last100Row | null {
     return e
   }
   const trace: string[] = []
+  /** 最后一个**真的推进过**的拍：`for` 结束后 `hTicks = budget+1`，不能拿它算窗口。 */
+  let hLast = start
   for (hTicks = 1; hTicks <= budget; hTicks++) {
     const hMove = hi.getMoveDirection()
     const hFire = hi.isFiring()
+    // 拾取事件在引擎里是「先结算道具、再发事件」（炸弹会先把敌人杀光），
+    // 所以「拾取时的活敌数」必须取本拍推进**之前**的值。
+    const hAliveBefore = aliveEnemies(hw)
     hsim.tick()
     let hShotsTick = 0
     let hHitsTick = 0
@@ -454,7 +697,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
     for (const ev of hw.consumeEvents()) {
       if (ev.type === 'bullet_fired' && ev.bullet.isPlayer) {
         hShotsTick += 1
-        if (hTicks >= start) {
+        if (hTicks > start) {
           hFate.fired += 1
           hLive.add(ev.bullet.id)
         }
@@ -462,20 +705,24 @@ export function runLast100(task: Last100Task): Last100Row | null {
       if (ev.type === 'enemy_hit') {
         hHitsTick += 1
         hDmgTick += ev.damage
-        if (hTicks >= start) {
+        if (hTicks > start) {
           const k = bumpKind(hKinds, ev.targetKind)
           k.hits += 1
           k.dmg += ev.damage
+          hitSeqHit(hSeq, ev.targetId)
+          hEng.target = ev.targetId
+          hEng.lastHit = hTicks - start
           if (hLive.delete(ev.bulletId)) hFate.hit += 1
         }
       }
       if (
-        hTicks >= start &&
+        hTicks > start &&
         ev.type === 'tank_destroyed' &&
         ev.by === 'player' &&
         ev.tank.allegiance === 'enemy'
       ) {
         bumpKind(hKinds, ev.tank.kind).kills += 1
+        hitSeqKill(hSeq, ev.tank.id)
       }
       if (ev.type === 'terrain_destroyed' && ev.by === 'player' && ev.bulletId !== undefined) {
         hBrickIds.add(ev.bulletId)
@@ -485,9 +732,28 @@ export function runLast100(task: Last100Task): Last100Row | null {
         if (hLive.delete(ev.aId)) hFate.cancel += 1
         if (hLive.delete(ev.bId)) hFate.cancel += 1
       }
+      if (hTicks > start && ev.type === 'powerup_collected') {
+        const id = ev.id
+        const stock = id !== undefined && hInitIds.has(id)
+        // 同拍掉落即被吃：扫描时已 alive=false ⇒ 供应侧漏计。用拾取事件的 id 补记。
+        if (id !== undefined && !stock && !hSpawnSeen.has(id)) {
+          hSpawnSeen.add(id)
+          hSpawns[ev.powerUp] = (hSpawns[ev.powerUp] ?? 0) + 1
+        }
+        const bucket = stock ? hPickStock : hPickups
+        bucket[ev.powerUp] = (bucket[ev.powerUp] ?? 0) + 1
+        // 「值不值得绕路」的依据：**高价值道具**（炸弹/EMP/冻结）拾取时的活敌数
+        // （取本拍推进前的值：炸弹会先把敌人杀光再发事件）。
+        if (HV_PICKUPS.has(ev.powerUp)) hPickupEnemies += hAliveBefore
+      }
     }
     hi.advance()
     if (hTicks === start) {
+      // 窗口开始时已经在场的道具不算「窗口内掉落」：先登记 id（库存拾取单独计）。
+      for (const pu of hw.powerUps) {
+        hSpawnSeen.add(pu.id)
+        hInitIds.add(pu.id)
+      }
       aliveAtStart = aliveEnemies(hw)
       enemiesLeftAtStart = hw.enemiesRemaining
       baseHpAtStart = hw.baseHp
@@ -502,7 +768,14 @@ export function runLast100(task: Last100Task): Last100Row | null {
       hPrevBase = hw.baseHp
       hPrevHp = hw.player?.hp ?? 0
     }
-    if (hTicks >= start) {
+    // 窗口内新掉落的道具（掉落 = 击杀产物，用来分离「没得捡」与「不去捡」）。
+    for (const pu of hw.powerUps) {
+      if (!pu.alive || hSpawnSeen.has(pu.id)) continue
+      hSpawnSeen.add(pu.id)
+      if (hTicks > start) hSpawns[pu.type] = (hSpawns[pu.type] ?? 0) + 1
+    }
+    if (hTicks > start) {
+      engObserve(hEng, hw, hTicks - start)
       const p = hw.player
       const d = playerDBase(hw)
       hDBaseSum += d
@@ -528,7 +801,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
       hPrevBase = hw.baseHp
       hPrevHp = p?.hp ?? 0
     }
-    if (task.trace === true && hTicks >= start) {
+    if (task.trace === true && hTicks > start) {
       const enemies = hw.allTanks
         .filter((t) => t.alive && t.allegiance === 'enemy' && (t.spawnTimer ?? 0) <= 0)
         .map((t) => `${t.id}@${cellText(t)}`)
@@ -537,13 +810,16 @@ export function runLast100(task: Last100Task): Last100Row | null {
         `H k=${hTicks - start} p=${hw.player ? cellText(hw.player) : '-'} dir=${hw.player?.dir ?? '?'} mv=${hMove ?? '-'} fire=${hFire ? 1 : 0} hp=${hw.player?.hp ?? 0} base=${hw.baseHp} kill=${hw.enemiesTotal - hw.enemiesRemaining} goal=${labels.sigs[hTicks] ?? 'HOLD'} tgt=${labels.targetIds[hTicks] ?? -1} E=[${enemies}] q=${hw.enemiesRemaining}`,
       )
     }
+    hLast = hTicks
     if (hw.state !== 'playing') break
   }
   if (!snap) return null
   const hWin = (hw.state as string) === 'stageclear'
   const hBaseDead = hw.tileMap.isBaseDestroyed()
   const hDead = !hw.player?.alive
-  const hEndTicks = hTicks - start
+  // 人类窗口 = **[start+1, hLast]**。`hTicks === start` 那一拍的输入是接管的**上一拍**，
+  // 快照已经包含它；把它计入会让人类臂比规则臂多一拍（边界错位）。
+  const hEndTicks = hLast - start
   const hKills = enemiesLeftAtStart - hw.enemiesRemaining
   const hBaseHpEnd = hw.baseHp
   const hHpEnd = hw.player?.hp ?? 0
@@ -608,6 +884,15 @@ export function runLast100(task: Last100Task): Last100Row | null {
   const rPhases = new PhaseRec()
   const rKinds: Record<string, { hits: number; dmg: number; kills: number }> = {}
   const rFate = { fired: 0, hit: 0, brick: 0, cancel: 0, expire: 0 }
+  const rSeq = newHitSeq()
+  const rEng = newEng()
+  const rPickups: Record<string, number> = {}
+  const rPickStock: Record<string, number> = {}
+  let rPickupEnemies = 0
+  const rSpawns: Record<string, number> = {}
+  const rSpawnSeen = new Set<number>()
+  /** 接管快照里已在场的道具 id（与人类臂同口径）。 */
+  const rInitIds = new Set<number>()
   const rDirs: Record<string, number> = {}
   const rLive = new Set<number>()
   const rPhasesH = new PhaseRec()
@@ -621,6 +906,13 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let k = 0
   for (k = 1; k <= budget; k++) {
     const t = start + k
+    if (k === 1) {
+      // 接管时已经在场的道具不算「窗口内掉落」（与人类臂同口径）。
+      for (const pu of w.powerUps) {
+        rSpawnSeen.add(pu.id)
+        rInitIds.add(pu.id)
+      }
+    }
     if (w.fireDone > fireDoneSeen) {
       fireDoneSeen = w.fireDone
       lastShotFrame = w.frame
@@ -669,6 +961,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
       readyTicks: ctl.stats.readyTicks,
       shootTicks: ctl.stats.shootTicks,
     }
+    // 同人类臂：拾取事件在道具结算之后，活敌数取推进前的值。
+    const rAliveBefore = aliveEnemies(w)
     sim.tick()
     ctl.endFrame()
     holdRun = ctl.activeGoal === null ? holdRun + 1 : 0
@@ -686,13 +980,19 @@ export function runLast100(task: Last100Task): Last100Row | null {
       if (ev.type === 'enemy_hit') {
         rHitsTick += 1
         rDmgTick += ev.damage
-        const k = bumpKind(rKinds, ev.targetKind)
-        k.hits += 1
-        k.dmg += ev.damage
+        const kk = bumpKind(rKinds, ev.targetKind)
+        kk.hits += 1
+        kk.dmg += ev.damage
+        if (k <= hEndTicks) {
+          hitSeqHit(rSeq, ev.targetId)
+          rEng.target = ev.targetId
+          rEng.lastHit = k
+        }
         if (rLive.delete(ev.bulletId)) rFate.hit += 1
       }
       if (ev.type === 'tank_destroyed' && ev.by === 'player' && ev.tank.allegiance === 'enemy') {
         bumpKind(rKinds, ev.tank.kind).kills += 1
+        if (k <= hEndTicks) hitSeqKill(rSeq, ev.tank.id)
       }
       if (ev.type === 'terrain_destroyed' && ev.by === 'player' && ev.bulletId !== undefined) {
         rBrickIds.add(ev.bulletId)
@@ -703,7 +1003,30 @@ export function runLast100(task: Last100Task): Last100Row | null {
         if (rLive.delete(ev.bId)) rFate.cancel += 1
       }
       if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') rDeaths += 1
+      // 拾取只统计到人类窗口结束（同窗口径；之后的收尾阶段不算转化）。
+      if (ev.type === 'powerup_collected' && k <= hEndTicks) {
+        const id = ev.id
+        const stock = id !== undefined && rInitIds.has(id)
+        // 同拍掉落即被吃：与人类臂同口径补记供应。
+        if (id !== undefined && !stock && !rSpawnSeen.has(id)) {
+          rSpawnSeen.add(id)
+          rSpawns[ev.powerUp] = (rSpawns[ev.powerUp] ?? 0) + 1
+        }
+        const bucket = stock ? rPickStock : rPickups
+        bucket[ev.powerUp] = (bucket[ev.powerUp] ?? 0) + 1
+        if (HV_PICKUPS.has(ev.powerUp)) rPickupEnemies += rAliveBefore
+      }
     }
+    // 窗口内新掉落的道具：本拍推进**之后**扫描（与人类臂同一位置）。k 对应绝对拍 start+k，
+    // 所以 k=1..hEndTicks 与人类臂 [start+1, hLast] 逐拍对齐。
+    if (k <= hEndTicks) {
+      for (const pu of w.powerUps) {
+        if (!pu.alive || rSpawnSeen.has(pu.id)) continue
+        rSpawnSeen.add(pu.id)
+        rSpawns[pu.type] = (rSpawns[pu.type] ?? 0) + 1
+      }
+    }
+    if (k <= hEndTicks) engObserve(rEng, w, k)
     if (ctl.activeGoal?.type === GOAL_SHOOT) rShootTicks += 1
     const p = w.player
     const d = playerDBase(w)
@@ -879,6 +1202,18 @@ export function runLast100(task: Last100Task): Last100Row | null {
     rKinds,
     hFate: { ...hFate, expire: hLive.size },
     rFate: { ...rFate, expire: rLive.size },
+    hPickups,
+    rPickups,
+    hPickStock,
+    rPickStock,
+    hPickupEnemies,
+    rPickupEnemies,
+    hSpawns,
+    rSpawns,
+    hHitSeq: hitSeqOut(hSeq),
+    rHitSeq: hitSeqOut(rSeq),
+    hEng: engOut(hEng),
+    rEng: engOut(rEng),
     rDirs,
     rPhasesH: rPhasesH.list,
     agreeSet,

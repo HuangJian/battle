@@ -305,6 +305,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     huntBaseAheadLock: process.env.RULE_HUNT_BASE_LOCK === '1',
     huntLoose: process.env.RULE_HUNT_LOOSE === '1',
     huntFinishW: Number(process.env.RULE_HUNT_FINISH_W ?? 0),
+    huntWoundW: Number(process.env.RULE_HUNT_WOUND ?? 0),
     huntIntercept: process.env.RULE_HUNT_INTERCEPT === '1',
     huntHoldCell: process.env.RULE_HUNT_HOLDCELL === '1',
     huntWalkStance: process.env.RULE_HUNT_WALKSTANCE === '1',
@@ -431,6 +432,12 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     pickupFirstRadius: task.pickupFirstRadius,
     pickupWide: task.pickupWide,
     pickupDetour: task.pickupDetour,
+    // 价值优先拾取（炸弹/EMP/冻结折算距离；缺省 **4** 格，`RULE_PICKUP_VALUE=0` 关）。
+    // 依据见 `AutoGoalOptions.pickupValueBonus`：人类同窗炸弹 37 vs 规则 20、非子弹击杀 78/417；
+    // 整局 x185 130→**137 胜**、拆 38→33、阵亡 218→209；末 500 拍 195→196 胜。
+    pickupValueBonus: Number(process.env.RULE_PICKUP_VALUE ?? 4),
+    // 残血收口的站位权重（A/B，缺省 0 = 关；见 `AutoGoalOptions.woundedTargetW`）。
+    woundedTargetW: Number(process.env.RULE_WOUND_TARGET ?? 0),
     shoot: task.shoot,
     shootMode: task.shootMode,
     shootHold: task.shootHold,
