@@ -121,6 +121,28 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
     const high = o.highTypes.has(pu.type)
+    // **DEFEND 期的低价值也不得靠近半径绕过节门**（g61 2026-12-14）：低价值自己的分支
+    // 要求 `d ≤ 4 且绕路 ≤ 2`，但兜底 `d <= near(8)` 会把它重新放行；g61 在基地 77 血、
+    // 1025 走廊装甲压下时，仍去 6 格外拿 `repair@9,3`，被拖走后基地归零。DEFEND 期把
+    // 低价值按它自己的 4 格 / 绕路 ≤2 口径收口（≤4 格的顺手捡仍允许，避免误伤 g154 那类
+    // 贴身的 `repair`）。
+    if (
+      process.env.RULE_PICKUP_TIER_GATE !== '0' &&
+      o.defending &&
+      LOW_VALUE_PICKUPS.has(pu.type) &&
+      !HIGH_VALUE_PICKUPS.has(pu.type)
+    ) {
+      // 口径 = 「不离开基地带」：**又远又偏**才不捡——离基地 >8 格且离玩家 >5 格。
+      // g61 的 `repair@9,3`：离基地 24 / 离玩家 6 ⇒ 拦；g40 的 `mine@7,25`：离基地 6 /
+      // 离玩家 5 ⇒ 放（它是守家时顺手的雷，拦了会掉胜）。
+      const bp = world.tileMap.getBasePos()
+      // 只在**基地已受损**时收口：满血基地的守家期仍按旧口径（整局面板实测满血期收口会掉胜）。
+      if (bp && d > 5 && world.baseHp < world.baseMaxHp) {
+        const bc = Math.floor(bp.x / CELL)
+        const br = Math.floor(bp.y / CELL)
+        if (Math.abs(col - bc) + Math.abs(row - br) > 8) continue
+      }
+    }
     // **基地濒危时不为道具离开守位**（g178 2026-12-14）：DEFEND 期且 `baseHp ≤
     // RULE_PICKUP_CRIT_BASE`（缺省 10）时，低/中价值的近半径顺捡全部无效——g178 基地
     // 只剩 6 血，规则仍切去 5 格外拿 `tank`，基地归零。高价值（炸弹/EMP/冻结）仍可捡。

@@ -18,16 +18,36 @@ import { bestPickup, HIGH_VALUE_PICKUPS, NO_PICKUPS } from '../src/ai/rule/goal-
 function arena(): StageData {
   const tiles: string[] = []
   for (let r = 0; r < GRID; r++) tiles.push('.'.repeat(GRID))
+  // 标准基地格（2x2，cols 12-13 / rows 24-25）
+  for (const [c, r] of [
+    [12, 24],
+    [13, 24],
+    [12, 25],
+    [13, 25],
+  ] as const) {
+    tiles[r] = tiles[r]!.slice(0, c) + 'E' + tiles[r]!.slice(c + 1)
+  }
   return { id: 9911, name: 'pickup gate arena', tiles, enemies: ['basic'] }
 }
 
-function makeWorld(baseHp: number) {
+function makeWorld(baseHp: number, col = 10, row = 10) {
   const world = seedWorld(7)
   world.state = 'playing'
   world.loadStageData(arena(), 0)
   clearArena(world)
+  // `clearArena` 只清地形不改基地缓存；重新摆基地格并重建缓存。
+  for (const [c, r] of [
+    [12, 24],
+    [13, 24],
+    [12, 25],
+    [13, 25],
+  ] as const) {
+    world.tileMap.set(c, r, 'base')
+  }
+  ;(world.tileMap as unknown as { rebuildBaseCache: () => void }).rebuildBaseCache()
+  world.baseMaxHp = 120
   world.baseHp = baseHp
-  positionPlayer(world, 10, 10, 'up')
+  positionPlayer(world, col, row, 'up')
   return world
 }
 
@@ -76,5 +96,43 @@ describe('DEFEND 期拾取门控（g178）', () => {
     w.powerUps.push(makePowerUp(15, 10, 'tank'))
     const got = bestPickup(w, w.player!, { ...OPTS, defending: false })
     expect(got?.type).toBe('tank')
+  })
+})
+
+describe('DEFEND 期低价值「不离开基地带」（g61）', () => {
+  // g61：基地 77/120 已受损，规则仍去 6 格外拿 `repair@9,3`（离基地 24 格），
+  // 被拖走后基地被 1025 装甲打穿。门 = DEFEND + 基地已受损 + d>5 + 离基地 >8。
+  it('基地已受损 + DEFEND：又远又偏的 repair 不捡', () => {
+    const w = makeWorld(77, 10, 10)
+    w.powerUps.push(makePowerUp(16, 10, 'repair')) // d=6；离基地 |16-12|+|10-24|=18
+    expect(bestPickup(w, w.player!, { ...OPTS })).toBeNull()
+  })
+
+  it('基地满血 + DEFEND：同位置照旧可捡（满血期收口实测掉整局胜）', () => {
+    const w = makeWorld(120, 10, 10)
+    w.powerUps.push(makePowerUp(16, 10, 'repair'))
+    const got = bestPickup(w, w.player!, { ...OPTS })
+    expect(got?.type).toBe('repair')
+  })
+
+  it('基地已受损 + DEFEND：贴身（d≤5）的低价值仍捡', () => {
+    const w = makeWorld(77, 10, 10)
+    w.powerUps.push(makePowerUp(13, 10, 'mine')) // d=3
+    const got = bestPickup(w, w.player!, { ...OPTS })
+    expect(got?.type).toBe('mine')
+  })
+
+  it('基地已受损 + DEFEND：离基地 ≤8 格的远道具仍捡（守家顺手）', () => {
+    const w = makeWorld(77, 10, 24)
+    w.powerUps.push(makePowerUp(16, 24, 'mine')) // d=6；离基地 4
+    const got = bestPickup(w, w.player!, { ...OPTS })
+    expect(got?.type).toBe('mine')
+  })
+
+  it('基地已受损 + 非 DEFEND：照旧可捡（门只看 DEFEND）', () => {
+    const w = makeWorld(77, 10, 10)
+    w.powerUps.push(makePowerUp(16, 10, 'repair'))
+    const got = bestPickup(w, w.player!, { ...OPTS, defending: false })
+    expect(got?.type).toBe('repair')
   })
 })

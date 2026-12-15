@@ -833,6 +833,30 @@ export function runLast100(task: Last100Task): Last100Row | null {
       trace.push(
         `H k=${hTicks - start} p=${hw.player ? cellText(hw.player) : '-'} dir=${hw.player?.dir ?? '?'} mv=${hMove ?? '-'} fire=${hFire ? 1 : 0} hp=${hw.player?.hp ?? 0} base=${hw.baseHp} kill=${hw.enemiesTotal - hw.enemiesRemaining} goal=${labels.sigs[hTicks] ?? 'HOLD'} tgt=${labels.targetIds[hTicks] ?? -1} E=[${enemies}] q=${hw.enemiesRemaining}`,
       )
+      if (process.env.TRACE_BULLETS === '1') {
+        const bp = hw.tileMap.getBasePos()
+        if (bp) {
+          const bc = Math.floor(bp.x / 16)
+          const br = Math.floor(bp.y / 16)
+          const cellOf = (e: { x: number; y: number }) =>
+            `${Math.floor(e.x / 16)},${Math.floor(e.y / 16)}`
+          const eb = hw.bullets
+            .filter(
+              (b) =>
+                b.alive &&
+                !b.isPlayer &&
+                Math.abs(Math.floor(b.x / 16) - bc) <= 2 &&
+                Math.abs(Math.floor(b.y / 16) - br) <= 2,
+            )
+            .map((b) => `E${b.id}[o${b.ownerId}]@${cellOf(b)}`)
+            .join(' ')
+          const pb = hw.bullets
+            .filter((b) => b.alive && b.isPlayer)
+            .map((b) => `P${b.id}@${cellOf(b)}`)
+            .join(' ')
+          trace.push(`  B k=${hTicks - start} base@${bc},${br} enemy=[${eb}] player=[${pb}]`)
+        }
+      }
     }
     hLast = hTicks
     if (hw.state !== 'playing') break
@@ -1077,6 +1101,12 @@ export function runLast100(task: Last100Task): Last100Row | null {
       if (ev.type === 'enemy_hit') {
         rHitsTick += 1
         rDmgTick += ev.damage
+        // `TRACE_HITS=1`：把每次玩家命中按敌 id 记进轨迹（诊断「打的是不是该打的」）。
+        if (process.env.TRACE_HITS === '1' && task.trace) {
+          trace.push(
+            `HIT k=${k} id=${ev.targetId} kind=${ev.targetKind} dmg=${ev.damage} p=${w.player ? cellText(w.player) : '-'} dir=${w.player?.dir ?? '?'}`,
+          )
+        }
         const kk = bumpKind(rKinds, ev.targetKind)
         kk.hits += 1
         kk.dmg += ev.damage
@@ -1307,6 +1337,32 @@ export function runLast100(task: Last100Task): Last100Row | null {
       trace.push(
         `R k=${k} p=${p ? cellText(p) : '-'} dir=${p?.dir ?? '?'} hp=${p?.hp ?? 0} base=${w.baseHp} bp=${basePressure(w, w.allTanks, 40).toFixed(2)} kill=${killed} goal=${ruleSig} act=${ctl.activeGoal ? (TYPE_NAMES[ctl.activeGoal.type] ?? '?') : 'HOLD'}:${ctl.activeGoal?.trackId ?? -1} cell=${gc ? `${gc.col},${gc.row}` : '-'}${extra} shots=${s.shots}(+${s.shots - sPrev.shots}) bs=+${s.blockedShots - sPrev.blockedShots} bns=+${s.blockedNoSolution - sPrev.blockedNoSolution} bnl=+${s.blockedNoLane - sPrev.blockedNoLane} sng=+${s.silentNoGoal - sPrev.silentNoGoal} rdy=+${s.readyTicks - sPrev.readyTicks} st=+${s.shootTicks - sPrev.shootTicks} E=[${enemies}] q=${w.enemiesRemaining}`,
       )
+      // `TRACE_BULLETS=1`：把「在飞子弹」按格打出来（敌弹只打基地带附近），用来回答
+      // 「这一口基地血是谁打的」。默认关，只在单局诊断时用。
+      if (process.env.TRACE_BULLETS === '1') {
+        const bp = w.tileMap.getBasePos()
+        if (bp) {
+          const bc = Math.floor(bp.x / 16)
+          const br = Math.floor(bp.y / 16)
+          const cellOf = (e: { x: number; y: number }) =>
+            `${Math.floor(e.x / 16)},${Math.floor(e.y / 16)}`
+          const eb = w.bullets
+            .filter(
+              (b) =>
+                b.alive &&
+                !b.isPlayer &&
+                Math.abs(Math.floor(b.x / 16) - bc) <= 2 &&
+                Math.abs(Math.floor(b.y / 16) - br) <= 2,
+            )
+            .map((b) => `E${b.id}[o${b.ownerId}]@${cellOf(b)}`)
+            .join(' ')
+          const pb = w.bullets
+            .filter((b) => b.alive && b.isPlayer)
+            .map((b) => `P${b.id}@${cellOf(b)}`)
+            .join(' ')
+          trace.push(`  B k=${k} base@${bc},${br} enemy=[${eb}] player=[${pb}]`)
+        }
+      }
     }
     if ((w.state as string) !== 'playing') break
   }

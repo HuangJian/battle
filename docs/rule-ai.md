@@ -68,6 +68,13 @@ bun tools/sim/human-replay/auto-goal-death-cmp.ts --out tmp/death-cmp
 # Rule AI 接管人类录像最后 500 拍，与人类表现对齐
 bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --tail 500 --out tmp/last500
 
+# 导出 Rule AI 接管人类录像 g61 最后 1000 拍录像，供用户分析 Rule AI 的问题，优化对齐策略
+bun tools/sim/human-replay/last100-cmp.ts \
+  --games 202 --jobs 1 --tail 1000 \
+  --out tmp/replays \
+  --trace-game 61 \
+  --replay-out reports/replays/g61-rule.replay
+
 # 关卡 × seed 整局评估（本机常驻 bun worker 池；--policy god --local-pool 为同口径对照臂）
 bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
     --policy rule --games 2100 --seed0 1 --jobs 8 --out tmp/rule-hard-x60.jsonl
@@ -882,3 +889,18 @@ TRACE_ALL=1 bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 1 --tai
 `o.defending && baseHp <= 10` ⇒ 低/中价值不可顺捡（高价值仍可）。两面板逐局与基线 0 差异
 （窗口 196 / 整局 135·拆 34）；g178 行为修正但仍告负（接管瞬间已是死局）。
 更宽的门（整档禁 DEFEND 期中价值、或低+中一起禁）都会掉整局胜场，已记进 DECISIONS。
+
+### 末 1000 拍对齐 · g61 低价值拾取门（2026-12-14）
+
+g61 的败因是一次 DEFEND 期拾取：基地已 77/120、走廊装甲在场，规则仍去 6 格外拿
+`repair@9,3`（离基地 24 格），被拖走后基地归零。已加「DEFEND + 基地已受损 + d>5 +
+离基地 >8 ⇒ 低价值不捡」窄门。窗口 196→**197**（worse 只剩 {160,178}），整局面板
+**逐局 0 差异**（135 胜 / 拆 34 / 命尽 14）。更宽的门都实测掉整局胜场，记录见 DECISIONS。
+
+诊断工具：`TRACE_BULLETS=1` 可在 last100 轨迹里逐拍打印基地带附近的在飞子弹与归属。
+
+### g160 诊断（2026-12-14，未收）
+
+`TRACE_HITS` 逐拍归属证实：规则 10 次命中全落在贴身小车，**652 全程满血**；玩家被新生车顶在
+顶部口袋 (4–9,1–7) 卡死 ~350 拍。看门狗式「放弃当前目标」（`stallAbandonTicks`）能救这局
+（窗口 197→198），但整局面板 135→120，已否决，详见 DECISIONS §rule-ai-g160-stall-probe。
