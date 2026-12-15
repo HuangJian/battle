@@ -36,12 +36,14 @@ import { cellShootsBase } from './base-threat'
 import {
   APPROACH_MIN_PLAYER_ROW,
   approachColumnTank,
+  approachingBaseColumn,
+  bottomRowLaneThreat,
   defendThreats,
   downLaneFiringThreat,
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
 import { defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
-import { dBaseOf } from './goal-geom'
+import { dBaseOf, northLaneClear } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
   HIGH_VALUE_PICKUPS,
@@ -68,6 +70,7 @@ import {
   interceptHitsAt,
   pickShootTarget,
   pickSnipeSpot,
+  predictCoverageAt,
   shootTickAt,
   uncoveredMuzzles,
 } from './goal-shoot'
@@ -92,6 +95,19 @@ function coversCell(cell: number, col: number, row: number): boolean {
   const c = cell % 25
   const r = (cell / 25) | 0
   return c >= col && c <= col + 1 && r >= row && r <= row + 1
+}
+
+/** 玩家到最近活敌的曼哈顿**格距**（无活敌 = 999）。 */
+function nearestEnemyDist(world: World, player: Tank): number {
+  const pc = centerCell(player)
+  let best = 999
+  for (const t of world.allTanks) {
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    const c = centerCell(t)
+    const d = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+    if (d < best) best = d
+  }
+  return best
 }
 
 /**
@@ -200,7 +216,7 @@ export interface AutoGoalOptions {
    * 该值就不站定（退回 HUNT）。远距解只是「猜敌人直线走」，站定的收益低、代价高（面板 106→116 胜）。
    */
   shootMaxHitTicks?: number
-  /** SHOOT 的起始拍（API 缺省 0；**面板/评估缺省 600**）：`world.frame` 小于它时不给 SHOOT。 */
+  /** SHOOT 的起始拍（缺省 0 = 立即可用）：`world.frame` 小于它时不给 SHOOT。 */
   shootAfterTick?: number
   /**
    * **残局关 SHOOT**（敌人剩余 ≤ 该值时不再自选新 SHOOT 段；缺省 0 = 关）。
@@ -210,8 +226,31 @@ export interface AutoGoalOptions {
    * 站着不动等于把基地让出去。接管那一段仍然照打，只是之后不再重开。
    */
   shootEndgameOff?: number
+  /** 仅禁止残局**新开/再入** SHOOT（剩余敌 ≤ N；已据守段不受影响）。 */
+  shootEntryEndgameOff?: number
   /**
-   * **基地压力门**（API 缺省 0 = 关；**面板/评估缺省 0.2**）：`basePressure` 超过该值就不开新 SHOOT 段。
+   * **剩余敌上限门**（缺省 0 = 关）：仅当 `world.enemiesRemaining <= N` 才允许 SHOOT。
+   * 用于把对齐臂的 SHOOT 限制在中后盘：全局从头接管时开局 20 辆敌车，若早期就开 SHOOT 站桩
+   * 会丢节奏（x202 整局面板 111 vs 默认 147）；last1000 起始剩余敌 p50 7 / p90 11。
+   */
+  shootEntryMaxRemaining?: number
+  /**
+   * **最少击杀门**（缺省 0 = 关）：仅当本局已击杀数 `enemiesTotal - enemiesRemaining >= N` 才允许 SHOOT。
+   * 与 `shootEntryMaxRemaining` 同类（把 SHOOT 限制到中后盘，跨关卡总敌数无关），用于全局从头接管时
+   * 不在开局 0 击杀就站桩丢节奏（last1000 起始已击杀 p50 ≈13，take 长段也在中后盘）。
+   */
+  shootEntryMinKills?: number
+  /** 新开/再入 SHOOT 的最低玩家血量（玩家 hp < N 时不新开；已据守段不受影响）。 */
+  shootEntryMinHp?: number
+  /**
+   * **DEFEND 刚结束窗口（`lastDefendFrame` 后 180 拍）开 SHOOT 的最低玩家血量**（缺省 0 = 关，
+   * 与 `shootEntryMinHp` 独立）：该窗口的 `postDef` 分支在 picker 之前直接给 SHOOT，绕过了
+   * `shootEntryMinHp`。x202 last1000 g158（hp 7 时从该窗口进 SHOOT 空转 36 拍）加门后胜，
+   * 但接管面板 g44/g109 同门回退（13→11/14）⇒ 单独开成 opt-in 供 A/B 与窄化。
+   */
+  shootPostDefMinHp?: number
+  /**
+   * **基地压力门**（API 缺省 0 = 关；面板/评估缺省 **0**，旧基线 0.2）：`basePressure` 超过该值就不开新 SHOOT 段。
    * 用户口径：SHOOT 的前提是「基地无威胁」，判据应是基地受压程度，不是剩余敌人数。
    */
   shootPressureMax?: number
@@ -262,13 +301,16 @@ export interface AutoGoalOptions {
   shootHoldMin?: number
   /** 据守判据的窗口（拍，缺省 **240**）：与 `shootHoldMin` 配对使用。 */
   shootHoldHorizon?: number
-  /** 一段狙击结束后的冷却（拍，缺省 60）：冷却期内不再进入 SHOOT（换位/闪避后先 HUNT 一段）。 */
+  /** 一段狙击结束后的冷却（拍，API 缺省 60；**面板/评估缺省 120**）：冷却期内不再进入 SHOOT（任何退出口都写，见 `exitShoot`）。 */
   shootCooldown?: number
   /**
-   * 狙击位的基地距离上限（格，缺省 **16**）：只在基地带内据守。
+   * 狙击位的基地距离上限（格，API 缺省 **16**；**面板/评估缺省 40**）：只在基地带内据守。
    * 人类 SHOOT 的 `dBase` 分布：≤14 占 53.8%、≤16 占 66.4%、≤20 占 81.2%。
    * 整局面板 A/B（60 局，长据守策略）：上限 20 = 25 胜 / 基地被拆 21；**16 = 36 胜 / 17**
    * （无 SHOOT 站定基线 34）。远于 16 格的狙击位回防太慢，站得再久也不划算。
+   * **长 SHOOT 段接管面板（x202）推翻 16**：40 把「进 SHOOT 太晚」的 delta p50 从 149 → 29、
+   * 召回 30% → 38%；继续放宽（配合 shootAfterTick 0 / nearGuard 0 / cooldown 30）到delta p50 16、
+   * 召回 69%，SHOOT 拍伤害/拍仍高于人类。见 docs/rule-ai.md §长 SHOOT 段接管面板。
    */
   shootStandMaxBase?: number
   /**
@@ -276,6 +318,23 @@ export interface AutoGoalOptions {
    * HUNT/DEFEND。没有这条门时整局面板 SHOOT 占 25%、基地被拆 99（`--no-shoot` 46）——站定会放敌人过去。
    */
   shootQuietBase?: number
+  /**
+   * **开段清场半径**（格，0 = 关，缺省 0）：开新 SHOOT 段要求场上没有敌车 `dBase ≤ N`
+   * （仅拦入口，不拦已据守段）。A/B：last1000 的对手常在 dBase 14–20 时进入 HUNT 追车，
+   * 对齐臂（picker）却因 `defendThreats` 尚空改去占狙位（g121 k277：dBase14 的车 826 后致拆家）。
+   */
+  shootEntryClearBase?: number
+  /**
+   * **开段防守时态门**（拍，0 = 关，缺省 0）：刚有 DEFEND 段结束的 N 拍内，不允许 picker/reentry
+   * **新开** SHOOT 段（已据守段不受影响）。针对 A3 g121 k277：DEFEND+HUNT 刚结束一拍就切
+   * NAVIGATE/SHOOT，放走 dBase14 的 826 后拆家；用 `lastDefendFrame` 的时态而不是静态 dBase。
+   */
+  shootEntryDefendHold?: number
+  /** 首次开段状态门：无近期 SHOOT 时要求满血满家且无近敌；再入段（window 内有 SHOOT）放行。 */
+  shootEntryFreshGate?: boolean
+  shootEntryFreshWindow?: number
+  /** 上一次规则目标集含 SHOOT 的拍（由调用方回传）。 */
+  lastShootFrame?: number
   /**
    * **对枪放行**（缺省关，A/B）：狙击位上正对着我的那辆敌车，如果这一拍我也能打中它
    * （`shootTickAt >= 0`），两发炮弹会正面对撞——这是对枪，不是挨打，不因此撤位。
@@ -291,12 +350,6 @@ export interface AutoGoalOptions {
   approachMinRow?: number
   /** 对枪只放行「正对着」的那辆（斜向炮口一律撤位；A/B）。 */
   shootDuelAligned?: boolean
-  /**
-   * **据守时不查基地安静门**（缺省关，A/B）：已经站在位上时，敌车进到基地 12 格内不再强制
-   * 撤位——外层 `baseThreatTank` 门（能直射基地 / 裸奔弹道 / dBase ≤ 6）仍然生效。
-   * 依据：人类 SHOOT 拍只 7.9% 有敌车进 12 格内，但接管早退里 NOQUIET 系占 65/183。
-   */
-  shootQuietHold?: boolean
   /**
    * **自选重入**（缺省 true = 旧行为；面板缺省改成 **false**，A/B 用 `--shoot-reentry` 打开）：
    * 允许目标层在「没站在位上」时自己挑一个当前格开新的一段 SHOOT。
@@ -322,11 +375,132 @@ export interface AutoGoalOptions {
    */
   shootEntryNoLine?: boolean
   /**
+   * **开段预期窗口**（拍；缺省 = `shootHorizon`）：`shootReentry` 用 `expectAtCell` 判「现在开段值不值」。
+   * 只约束开新段（不改变续段 `shootHoldHorizon`）：240 拍（15 格）下 `expect≥0.9` 在任意非 SHOOT
+   * 拍上 81% 成立，开段门形同虚设；整局 g61 k=360 因此钉死在远角 2000+ 拍。
+   */
+  shootEntryHorizon?: number
+  /**
+   * **自选开段要求朝北长射界**（缺省 false）：人类长 SHOOT 段所在格 82.2% `northLaneClear`，
+   * 非 SHOOT 拍只有 62.4%。规则自选开段用「当前格」时经常停在朝北被砖堵死的格（g61 k=360
+   * 在 (11,15)，北向 0 射界，站 2000+ 拍只空放），人类同拍在 (15,14)（朝北通）。
+   */
+  shootEntryNorthClear?: boolean
+  /** 自选开段要求最近活敌 ≤ 该格距（0 = 关）。人类 SHOOT 进入拍最近敌 p50=6、p90=14。 */
+  shootEntryNearMax?: number
+  /**
+   * **单段最长承诺**（拍；0 = 关）：一段 SHOOT 最长持续这么多拍就强制交回 HUNT（并进 `shootCooldown`
+   * 冷却）。人类平均 SHOOT 段约 192 拍（`tmp/analyze-shoot-exit.ts`，1880 段）——长窗口里人类是
+   * 短段反复续，不是一次 2000 拍的承诺；规则旧行为一旦进 SHOOT 可以钉死整局。
+   */
+  shootMaxTicks?: number
+  /**
+   * **非防御主动出场：短窗预期枯竭**（拍；缺省 **120**，0 = 关）。x202 人类 SHOOT 真实出场 77% 不是 DEFEND：
+   * 下一目标 HUNT/NAV/PICKUP/FREEZE，出场拍几乎 100% 开始按方向键移动；此时 `expect240<0.5` 仅
+   * 2–11%、`expect60<0.5` 34–60%（hold 对照 29%）。打开后在无当前火线且 `expect(horizon) < min`
+   * 时立即退 SHOOT 交回 HUNT；x202 整局（gate0.5）：关 134 → 120/0.9 **136**，与 preBase24 同开 **139**。
+   */
+  shootExitDrainHorizon?: number
+  /** 短窗枯竭阈值（缺省 **0.9**，配合 `shootExitDrainHorizon`）。 */
+  shootExitDrainMin?: number
+  /**
+   * **基地前置预警**（格；缺省 **24**，0 = 关）：x202 DEFEND 混合出场拍 `defendThreats` 在中心格对齐前只覆盖
+   * 46%（中心格对齐后 100%，但全局换中心格整局 129→112、`gate0.5` 134→119，已否决，保留左上角口径）；
+   * 对真实出场（77%）也晚了中位 205 拍。敌车 `dBase ≤ N` 且朝基地/环墙有进攻几何
+   * （`downLaneFiringThreat` / `laneAhead base|ring` / 直射基地 / 横移进基地列 / 底行威胁）即提前退 SHOOT 回 HUNT。
+   */
+  shootExitPreBase?: number
+  /**
+   * **贴身护栏**（格，0 = 关；缺省 0）：最近活敌与该格距 ≤ N 时不**开** SHOOT、也不**续** SHOOT
+   * （交回 HUNT 打/走）。依据：x202 长 SHOOT 段（≥1000 拍）里人类 97.8% 的拍最近敌 > 2 格、
+   * 91.6% > 3 格——人类不把「站定」用在贴脸位；压力门放开后 g15 k=1024 就出现「在 2 格外的
+   * 满血敌车旁站定」的分叉。只约束站定，不约束 HUNT/SHOOT 以外的行为。
+   */
+  shootNearGuard?: number
+  /**
    * **开段选位器**（用户口径 2026-12-13）：开段时不是「站在脚下这一格」，而是在 `shootEntryWalk` 格内
    * 按人类特征挑一个**预占来路**的位（`pickStanceCell`：基地带 + 不被炮口压 + 有可用车道 +
    * `expect` 最高）。挑不到就回 HUNT。
    */
+  /** 开段选位器的玩家行上限（格；缺省 24=不限；设 23 表示不在基地底行起 SHOOT）。 */
+  shootEntryMaxRow?: number
   shootEntryPick?: boolean
+  /**
+   * **选位命中脚下时直接开 SHOOT**（缺省 false，A/B）：旧路径一律先发 NAVIGATE(stanceHop)，
+   * 即便 `pickStanceCell` 返回的就是玩家当前格，也要等下一次 replan（6/12 拍）才真正进 SHOOT，
+   * 整局里白白让出交火窗口。
+   */
+  shootEntryDirect?: boolean
+  /**
+   * **选位器开段必须有当前火线**（缺省 false，A/B）：`shootEntryPick` 分支不要求「现在就能打到一辆」，
+   * 开局敌车还在上方、玩家在底部时也会选一个脚下格起 SHOOT，把推进节奏换成原地站桩
+   * （x202 从头整局接管 111 vs 默认 147：g193 k=74/98 每 24 拍有 12 拍 HOLD/SHOOT 空转）。
+   * 打开后仅在 `anyInLine(world, player, tanks)` 时才允许 picker 开段（与 `shootReentry` 同口径）。
+   */
+  shootPickNeedLine?: boolean
+  /**
+   * **选位器开段的最小预期**（拍窗 `shootHorizon` 内进火线的敌车数；缺省 0 = 关）：
+   * `pickStanceCell` 返回的格若 `expectAtCell < N` 就不开段（退回 HUNT/后续分支）。
+   * 用于挡住「开局敌车还在上方、玩家在底部也选个脚下格起 SHOOT 站桩」的无效开段，
+   * 而不靠 `shootAfterTick`/`shootPressureMax` 这类会误伤长 SHOOT 接管的粗门。
+   */
+  shootPickMinExpect?: number
+  /**
+   * **对齐参数仅在「接管人类目标集」上下文生效**（缺省 false，A/B）：true 时若 `takeover !== true`
+   * （即从开局自跑、没有外部人类目标注入），把对齐臂最影响全局的 4 个旋钮回落到面板默认：
+   * `shootPressureMax=0.2` / `shootAfterTick=600` / `shootStandMaxBase=16` / `shootEntryPick=false`。
+   *
+   * 依据（x202 · 202 局从头整局接管）：对齐臂 pd50 全开 111 vs 默认 147（gained 27 / lost 63）。
+   * 单字段消融：4 个旋钮单独加入默认臂全部 147，但 `shootPressureMax:0` 单开 −19、
+   * `shootAfterTick:0` 单开 −19、`standMaxBase:40` −4，两者同时 111。根因是**同一状态冲突**：
+   * 长 SHOOT 接管（g27 t0=357 / base=120 / 剩敌 20）与从头开局早期完全同态，人类在该处选择
+   * SHOOT，而规则自选 SHOOT 会把推进节奏换成站桩（baseDead 39）。因此对齐放宽只在接管面板
+   * （t0 注入了人类目标集）启用；从开局自跑回落默认口径，胜率 147 不回退。
+   */
+  shootAlignTakeoverOnly?: boolean
+  /** 本次运行是否处于「接管人类目标集」上下文（由 takeover 面板 runner 置 true；缺省 false）。 */
+  takeover?: boolean
+  /** 几何选位器的最低头寸分（缺省 0.2；新选位公式见 `pickStanceCell`）。 */
+  shootPickMinScore?: number
+  /** 几何选位器的每步移动成本（缺省 1.6；越大越不愿离开当前格）。 */
+  shootPickStepW?: number
+  /** 几何选位器朝北长射界权重（缺省 1.0）。 */
+  shootPickNorthW?: number
+  /** 几何选位器离基地距离权重（缺省 0.8；正=偏向离基地更远/更靠上）。 */
+  shootPickBaseW?: number
+  /**
+   * 几何选位器车头朝向邻格加分（缺省 **0**；旧 1.5）。
+   * 2026-12-15 修复：车头邻格加分与 `nearW` 压过了火线指标（openLanes 0.15 /
+   * fireArea 0.045 / eCov 0.1），导致在差 1–2 格的段里选到火线更差的邻格；
+   * 现在不再给车头邻格无条件加分。
+   */
+  shootPickForwardW?: number
+  /** 几何选位器靠近最近敌车加分（缺省 1.2；旧 1.8）。 */
+  shootPickNearW?: number
+  /** 几何选位器“当前已有无遮挡直射火线的敌车数”权重（缺省 **2.0**）。 */
+  shootPickNowW?: number
+  /** 几何选位器四向可用车道数（`laneUse`，可凿 ≤4 格内一砖）权重（缺省 **0.8**）。 */
+  shootPickLaneW?: number
+  /** 选位器预测火线硬门（`maxHitW < gateW` 淘汰；缺省 **0.5** = 当前同线；0.2 允许 1 格前瞻但整局掉胜）。 */
+  shootPickGateW?: number
+  /** 预测命中在选位打分里的附加权重（缺省 **1**；0 = 只用当前直射 nowHits，旧 134 胜口径）。 */
+  shootPickFutureW?: number
+  /** 选位器最多允许的敌方炮口覆盖数（0=旧严格；1=允许 1 个对枪/忽略 power 检查；99=忽略炮口过滤）。 */
+  shootPickMuzzleAllow?: number
+  /**
+   * **据守续约同样用预测火线**（缺省 false，A/B）：`shootEntryPick` 选的是未来可达火线的格，
+   * 但旧续约只认 `anyInLine`（当前就有解），导致「选到未来格 → NAVIGATE → 下一拍 hasLine=false
+   * 续不上 → 永远进不了 SHOOT」的断层；打开后 predicted maxHitW ≥ `shootPickGateW` 也可续。
+   */
+  shootKeepPredict?: boolean
+  /**
+   * **选位先占当前格**（缺省 **false**，A/B）：`pickStanceCell` 若当前脚下格本身是合格候选
+   * （可通过、基地带内、分数 ≥ `shootPickMinScore`、不被炮口压），就直接选它，不再挪到
+   * 相邻格。快照口径评估（x202 · 380 个人类切入快照）可把同格从 19.2% 提到 **95.5%**；
+   * 但 back=20 闭环面板会把首次落点同格从 45.5% 压到 26.8%（时机略升），用户选择
+   * back=20 后缺省关；要复现快照口径 >90% 可显式设 true 或跑 `shoot-stance-eval.ts`。
+   */
+  shootPickStay?: boolean
   /**
    * **拦截位口径**（用户口径 2026-12-13「按敌人→基地走廊选位」）：开段和续段都用几何判据
    * 而不是「预期分」——开段挑「站在外侧来车的走廊上、这条车道我能打穿」的格（`pickInterceptSpot`），
@@ -385,8 +559,23 @@ export interface AutoGoalOptions {
    * 180 = 195/7 · 240 = 194/8 ⇒ 取 180（3 秒整，避开 150/180 的窄窗；见 DECISIONS）。
    */
   shootStaleTicks?: number
+  /**
+   * 「剩余敌车数 ≤ 该值才启用 `shootStaleTicks`」（缺省 **1**）。
+   *
+   * 长面板口径（x202 ≥1000 拍段接管）：多车窗口里人类 SHOOT 段本来就包含「等车进火线」的
+   * 空窗，时间门会把对齐人类时长的大段切成碎段（180 全量：召回 71.1% · 最长 472 · 区间 8.9；
+   * 关掉：74.1% · 516.8 · 5.0）。但 g77「最后一辆远端游走、钉在位上 1694 拍只开 1 发」
+   * 仍需兜住。**2026-12-15 整局修复**：残局限定（旧缺省 1）让多车期钉死成为最大败因（g61
+   * 2182 拍 SHOOT 1631 拍空转）⇒ 缺省改回 **999 = 全局启用**；人类长 SHOOT 拍 gap>180 仅 0.9%，
+   * 长面板召回只从 74.3→72.8。见 DECISIONS §rule-ai-shoot-persistent-fix。
+   */
+  shootStaleMaxEnemies?: number
   /** 玩家上一次**真的打出子弹**的拍（`world.fireDone` 增长时更新；缺省 `-1` = 未跟踪）。 */
   lastShotFrame?: number
+  /** 玩家上一次**命中敌车**的拍（`enemy_hit` 事件；缺省 `-1` = 未跟踪）。 */
+  lastHitFrame?: number
+  /** stale 门按「上次命中」而非「上次开火」计（缺省 false）：盲射/空枪不重置计时。 */
+  shootStaleByHit?: boolean
   /** 「基地附近」门（格，缺省 16）：没有敌人该距离内时，允许先打玩家身边 5 格内的车（g143 口径）。 */
   nearBaseDist?: number
   /** g143「先打眼前这辆」的半径（格，缺省 5）。 */
@@ -475,7 +664,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const pickupQuietBase = opts.pickupQuietBase ?? 12
   const pickupValueBonus = Math.max(0, opts.pickupValueBonus ?? 0)
   let shoot = opts.shoot === true
-  const pressureMax = opts.shootPressureMax ?? 0
+  // 对齐臂参数仅在接管上下文（t0 注入人类目标集，runner 置 `takeover:true`）生效；
+  // 非接管（从开局自跑）整体回落旧面板默认口径（pressure 0.2 / after 600 / stand 16 / picker 关等）。
+  const alignFallback = opts.shootAlignTakeoverOnly === true && opts.takeover !== true
+  const pressureMax = alignFallback ? 0.2 : (opts.shootPressureMax ?? 0)
+  const shootAfterTick = alignFallback ? 600 : (opts.shootAfterTick ?? 0)
+  const shootEndgameOff = alignFallback ? 0 : (opts.shootEndgameOff ?? 0)
+  const shootStaleTicks = alignFallback ? 0 : (opts.shootStaleTicks ?? 0)
   const pressureBand = opts.shootPressureBand ?? 16
   const shootMode = opts.shootMode ?? 'spot'
   const shootHold = opts.shootHold === true
@@ -485,16 +680,49 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const shootHoldMin = Math.max(0, opts.shootHoldMin ?? 0.5)
   const shootHoldHorizon = Math.max(4, opts.shootHoldHorizon ?? 240)
   const shootCooldown = Math.max(0, opts.shootCooldown ?? 60)
-  const shootStandMaxBase = Math.max(0, opts.shootStandMaxBase ?? 16)
+  const shootStandMaxBase = Math.max(0, alignFallback ? 16 : (opts.shootStandMaxBase ?? 16))
   const shootQuietBase = Math.max(0, opts.shootQuietBase ?? 12)
+  const shootEntryClearBase = Math.max(0, Math.floor(opts.shootEntryClearBase ?? 0))
+  const shootEntryDefendHold = Math.max(0, Math.floor(opts.shootEntryDefendHold ?? 0))
+  const shootEntryFreshGate = opts.shootEntryFreshGate === true
+  const shootEntryEndgameOff = Math.max(0, Math.floor(opts.shootEntryEndgameOff ?? 0))
+  const shootEntryMinHp = Math.max(0, alignFallback ? 0 : (opts.shootEntryMinHp ?? 0))
+  const shootPostDefMinHp = Math.max(0, alignFallback ? 0 : (opts.shootPostDefMinHp ?? 0))
+  const shootEntryFreshWindow = Math.max(0, Math.floor(opts.shootEntryFreshWindow ?? 600))
+  const shootNearGuard = Math.max(0, Math.floor(opts.shootNearGuard ?? 0))
   /** 提前拦截门的「玩家已在基地带」行下限（剂量扫描用；缺省 `APPROACH_MIN_PLAYER_ROW`）。 */
   const approachRow = opts.approachMinRow ?? APPROACH_MIN_PLAYER_ROW
   const shootDuel = opts.shootDuel === true
   const shootDuelAligned = opts.shootDuelAligned === true
-  const shootQuietHold = opts.shootQuietHold === true
   const shootReentry = opts.shootReentry !== false
   const shootEntryNoLine = opts.shootEntryNoLine === true
-  const shootEntryPick = opts.shootEntryPick === true
+  const shootEntryHorizon = Math.max(4, opts.shootEntryHorizon ?? shootHorizon)
+  const shootEntryNearMax = Math.max(0, Math.floor(opts.shootEntryNearMax ?? 0))
+  const shootMaxTicks = Math.max(0, Math.floor(opts.shootMaxTicks ?? 0))
+  const shootExitDrainHorizon = Math.max(0, Math.floor(opts.shootExitDrainHorizon ?? 0))
+  const shootExitDrainMin = opts.shootExitDrainMin ?? 0.5
+  const shootExitPreBase = Math.max(0, Math.floor(alignFallback ? 0 : (opts.shootExitPreBase ?? 0)))
+  const shootEntryMaxRow = Math.max(
+    0,
+    Math.min(24, Math.floor(alignFallback ? 24 : (opts.shootEntryMaxRow ?? 24))),
+  )
+  const shootEntryPick = !alignFallback && opts.shootEntryPick === true
+  const shootEntryDirect = opts.shootEntryDirect === true
+  const shootPickNeedLine = opts.shootPickNeedLine === true
+  const shootPickMinExpect = Math.max(0, opts.shootPickMinExpect ?? 0)
+  const shootPickMinScore = opts.shootPickMinScore ?? 0.2
+  const shootPickStepW = alignFallback ? 1.6 : (opts.shootPickStepW ?? 1.6)
+  const shootPickNorthW = opts.shootPickNorthW ?? 1.0
+  const shootPickBaseW = alignFallback ? 0.8 : (opts.shootPickBaseW ?? 0.8)
+  const shootPickForwardW = opts.shootPickForwardW ?? 0
+  const shootPickNearW = alignFallback ? 1.2 : (opts.shootPickNearW ?? 1.2)
+  const shootPickNowW = opts.shootPickNowW ?? 2.0
+  const shootPickLaneW = opts.shootPickLaneW ?? 0.8
+  const shootPickGateW = alignFallback ? 0.5 : (opts.shootPickGateW ?? 0.5)
+  const shootPickFutureW = opts.shootPickFutureW ?? 1
+  const shootPickMuzzleAllow = Math.max(0, Math.floor(opts.shootPickMuzzleAllow ?? 0))
+  const shootKeepPredict = opts.shootKeepPredict === true
+  const shootPickStay = opts.shootPickStay === true
   const shootIntercept = opts.shootIntercept === true
   const shootInterceptHold = opts.shootInterceptHold === true
   const shootEntryWalk = Math.max(1, Math.floor(opts.shootEntryWalk ?? 5))
@@ -820,6 +1048,18 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // **防守刚结束的 SHOOT vs HUNT**（用户口径 2026-12-13）：用显式 `lastDefendFrame` 开 180 拍（±3s）窗口，
   // 不靠 `prev`（只活一次重规划）。先找附近 ≤4 格「现在就有直线」的格，再比收益（站位 vs 原地追）。
   const lastDef = opts.lastDefendFrame ?? -1
+  const lastShootFrame = opts.lastShootFrame ?? -1
+  let postDefBaseQuiet = true
+  if (player) {
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+      if (dBaseOf(t) <= shootQuietBase) {
+        postDefBaseQuiet = false
+        break
+      }
+    }
+  }
   if (
     lastDef >= 0 &&
     world.frame - lastDef <= 180 &&
@@ -827,6 +1067,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     shootStand &&
     player &&
     !defending &&
+    !(shootPostDefMinHp > 0 && player.hp < shootPostDefMinHp) &&
+    baseThreatTank(world) === null &&
+    postDefBaseQuiet &&
     shootTickAt(world, player, best) >= 0
   ) {
     const spot = nearbyShootCell(world, player, best, 4)
@@ -969,8 +1212,12 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     player &&
     !defend &&
     shootBaseOk &&
-    world.frame >= (opts.shootAfterTick ?? 0) &&
-    world.enemiesRemaining > (opts.shootEndgameOff ?? 0) &&
+    world.frame >= shootAfterTick &&
+    world.enemiesRemaining > shootEndgameOff &&
+    ((opts.shootEntryMaxRemaining ?? 0) <= 0 ||
+      world.enemiesRemaining <= (opts.shootEntryMaxRemaining ?? 0)) &&
+    ((opts.shootEntryMinKills ?? 0) <= 0 ||
+      world.enemiesTotal - world.enemiesRemaining >= (opts.shootEntryMinKills ?? 0)) &&
     baseThreatTank(world) === null
   ) {
     if (shootStand) {
@@ -994,8 +1241,19 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           }
         }
       }
-      if (spotMuzzled || pickupSafe) {
-        // ② 被敌人火线覆盖（无对枪优势）/ ③ 高价值道具 ⇒ 撤出狙击位
+      // **退出一段 SHOOT 的任何路径都进冷却**：此前 `cooldownUntil` 只在「被炮口压着 / 离开位」时写，
+      // 预期低 / 时间门 stale / 基地安静等退出不写 ⇒ 下一拍 `prev` 里没有冷却，reentry 立刻重开同一段。
+      // 整局实测：g61 退出后 30–60 拍又钉回同一格，退化成功率被这个抖动吃掉。
+      const exitShoot = (): void => {
+        if (opts.prev?.some((g) => g.type === GOAL_SHOOT) && shootCooldown > 0) {
+          const until = world.frame + shootCooldown
+          if ((hunt.untilFrame ?? 0) < until) hunt.untilFrame = until
+        }
+      }
+      const nearBlock = shootNearGuard > 0 && nearestEnemyDist(world, player) <= shootNearGuard
+      if (nearBlock || spotMuzzled || pickupSafe) {
+        // 贴身敌车 / 被敌人火线覆盖（无对枪优势）/ 高价值道具 ⇒ 撤出狙击位
+        exitShoot()
         goals.push(hunt)
         for (const g of extraHunts) goals.push(g)
         return goals
@@ -1005,8 +1263,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       //     掉到 `shootHoldMin` 以下立刻转场（变化 ④）。
       //   · **基地安静**门：有任何敌车进到基地 `shootQuietBase` 格内 ⇒ 不站定（去 HUNT/DEFEND）。
       //     整局面板实测：没有这条门时 SHOOT 占 25%、基地被拆 99（无 shoot 46）——站定会放敌人过去。
-      const tcOwn = tankCell(player)
-      const coveredOwn = spotCell >= 0 && coversCell(spotCell, tcOwn.col, tcOwn.row)
       let baseQuiet = true
       for (let i = 0; i < tanks.length; i++) {
         const t = tanks[i]!
@@ -1016,7 +1272,10 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           break
         }
       }
-      if (!baseQuiet && !(shootQuietHold && coveredOwn)) {
+      // 基地受压（敌车进入基地 `shootQuietBase` 格内）⇒ 立即退出 SHOOT 段并交回 DEFEND/HUNT；
+      // 外层的 `!defend` / `baseThreatTank` 门同样在 DEFEND 段一出现就拦住 SHOOT，不设豁免。
+      if (!baseQuiet) {
+        exitShoot()
         goals.push(hunt)
         for (const g of extraHunts) goals.push(g)
         return goals
@@ -1024,35 +1283,137 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       const tc = tankCell(player)
       const pcIdx = tc.col + 25 * tc.row
       const covered = spotCell >= 0 && coversCell(spotCell, tc.col, tc.row)
+      let staleExit = false
       // **两档判据**（用户口径「低于一定值就转场」；阈值由人类录像标定）：
       //   · 据守中（covered）= 这个位**接下来 4 秒**还有没有车会进火线（`shootHoldHorizon` / `shootHoldMin`）；
       //   · 新开一段 = 短窗口 `shootHorizon` 内真的够热闹（`shootExpectMin`）+ 现在就能打到一辆 + 在基地带内。
       // 只用一个窗口会让「短暂的 2 秒低谷」被误判成转场（接管首段 p50 36 vs 人类 300）。
+      const prevShootTok = opts.prev?.find((g) => g.type === GOAL_SHOOT)
+      // 当前火线上有可命中敌车：交火中不因 max/stale 计时误伤本段（用户口径 2026-12-15）。
+      const hasLine = anyInLine(world, player, tanks)
+      const holdCol = spotCell >= 0 ? spotCell % 25 : tc.col
+      const holdRow = spotCell >= 0 ? (spotCell / 25) | 0 : tc.row
+      // `shootKeepPredict`（A/B）：预测火线达标也算「有仗打」（与选位器硬门同口径），
+      // 否则选位器选出的未来格在「当前无解」的等待拍会被 stale/60 拍上限立刻切掉。
+      const predOk =
+        shootKeepPredict &&
+        predictCoverageAt(world, player, tanks, holdCol, holdRow, 0).maxHitW >= shootPickGateW
+      const onLine = hasLine || predOk
+      // 非防御主动出场①：基地前置预警（dBase≤N + 有进攻几何）⇒ 提前交回 HUNT，不等 defendThreats。
+      if (shootExitPreBase > 0) {
+        let preThreat = false
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
+          if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+          if (dBaseOf(t) > shootExitPreBase) continue
+          const ec = centerCell(t)
+          const lane = laneAhead(world, t)
+          if (
+            downLaneFiringThreat(world, t) ||
+            lane === 'base' ||
+            lane === 'ring' ||
+            cellShootsBase(world, ec.col, ec.row) ||
+            approachingBaseColumn(world.tileMap, t) ||
+            bottomRowLaneThreat(world.tileMap, t, world.frame)
+          ) {
+            preThreat = true
+            break
+          }
+        }
+        if (preThreat) {
+          exitShoot()
+          goals.push(hunt)
+          for (const g of extraHunts) goals.push(g)
+          return goals
+        }
+      }
+      // 非防御主动出场②：短窗预期枯竭且当前无火线 ⇒ 主动退 SHOOT 去 HUNT（不等 expect240 枯竭）。
+      if (
+        shootExitDrainHorizon > 0 &&
+        !onLine &&
+        expectAtCell(world, player, tanks, holdCol, holdRow, shootExitDrainHorizon) <
+          shootExitDrainMin
+      ) {
+        exitShoot()
+        goals.push(hunt)
+        for (const g of extraHunts) goals.push(g)
+        return goals
+      }
+      const capHit =
+        !onLine &&
+        shootMaxTicks > 0 &&
+        prevShootTok !== undefined &&
+        (prevShootTok.untilFrame ?? Infinity) <= world.frame
+      const recentDefend =
+        shootEntryDefendHold > 0 && lastDef >= 0 && world.frame - lastDef <= shootEntryDefendHold
+      // 首次开段状态画像（x202 长 SHOOT 14 段起手：base120 / 满血 / c16=0）：只在「无近期 SHOOT」时要求，
+      // 再入段（距上次 SHOOT ≤ window）直接放行，避免拦掉长窗口中段被防守打断后的二次开段。
+      const freshEntry =
+        shootEntryFreshGate &&
+        !(lastShootFrame >= 0 && world.frame - lastShootFrame <= shootEntryFreshWindow)
+      const endgameEntryBlocked =
+        shootEntryEndgameOff > 0 && world.enemiesRemaining <= shootEntryEndgameOff
+      const lowHpEntryBlocked =
+        shootEntryMinHp > 0 && player !== null && player.hp < shootEntryMinHp
+      let freshBlocked = false
+      if (freshEntry && player) {
+        if (world.baseHp < 120) freshBlocked = true
+        else if (shootEntryClearBase > 0) {
+          for (let i = 0; i < tanks.length; i++) {
+            const t = tanks[i]!
+            if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+            if (dBaseOf(t) <= shootEntryClearBase) {
+              freshBlocked = true
+              break
+            }
+          }
+        }
+      }
       if (covered) {
-        const holdCol = spotCell % 25
-        const holdRow = (spotCell / 25) | 0
+        const interceptHold = shootIntercept && shootInterceptHold
+        const expectOk = interceptHold
+          ? interceptHitsAt(world, player, tanks, spotCell) > 0
+          : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
+        // 选位器发来 stanceHop 且已到位（prev 是 NAVIGATE 不是 SHOOT）也算「据守中」，
+        // 否则「picker 选未来格 → 到位后 hasLine=false → keepWhy 失效 → 退 HUNT → 下拍再
+        // NAVIGATE」会永远进不了 SHOOT（x202 last1000 g61/g121：HUNT:12/NAVIGATE:12 无限交替）。
+        const fromStanceHop =
+          prevShootTok !== undefined || (prevHopGoal !== undefined && prevHopGoal.cell === spotCell)
+        const keepWhy = onLine || (fromStanceHop && expectOk)
         const keep =
-          shootIntercept && shootInterceptHold
-            ? interceptHitsAt(world, player, tanks, spotCell) > 0
-            : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
+          !capHit && (prevShootTok !== undefined || cooldownUntil <= world.frame) && keepWhy
         if (keep) {
           // 「长时间没有开火机会 ⇒ 换位」：只有预期不够才算结束是不够的，还要看这一段**有没有
           // 真的开出枪**（`shootStaleTicks`，缺省 0 = 关；见 `AutoGoalOptions`）。
-          const stale = opts.shootStaleTicks ?? 0
-          const lastShot = opts.lastShotFrame ?? -1
-          const fired = stale <= 0 || lastShot < 0 || world.frame - lastShot <= stale
+          const stale = shootStaleTicks
+          const lastShot =
+            opts.shootStaleByHit === true ? (opts.lastHitFrame ?? -1) : (opts.lastShotFrame ?? -1)
+          // 时间门缺省全局启用（999）；人类长 SHOOT 拍 gap>180 仅 0.9%（见选项注释）。
+          const staleActive = world.enemiesRemaining <= (opts.shootStaleMaxEnemies ?? 999)
+          const fired =
+            onLine || !staleActive || stale <= 0 || lastShot < 0 || world.frame - lastShot <= stale
           if (fired) {
             goals.push({
               type: GOAL_SHOOT,
               targetKind: 1,
               slot: 0,
               cell: spotCell,
-              untilFrame: world.frame + shootHorizon,
+              untilFrame:
+                prevShootTok?.untilFrame ??
+                world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
             })
             return goals
           }
+          staleExit = true
         }
-      } else if (shootIntercept && cooldownUntil <= world.frame) {
+      } else if (
+        !recentDefend &&
+        !freshBlocked &&
+        !endgameEntryBlocked &&
+        !lowHpEntryBlocked &&
+        shootIntercept &&
+        cooldownUntil <= world.frame
+      ) {
         const spot = pickInterceptSpot(world, player, tanks, shootEntryWalk, shootStandMaxBase, 16)
         if (spot && coversCell(spot.cell, tc.col, tc.row)) {
           goals.push({
@@ -1060,7 +1421,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             targetKind: 1,
             slot: 0,
             cell: spot.cell,
-            untilFrame: world.frame + shootHorizon,
+            untilFrame: world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
           })
           return goals
         }
@@ -1074,29 +1435,71 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           })
           return goals
         }
-      } else if (shootEntryPick && cooldownUntil <= world.frame) {
-        // 选位器（人类口径）：在附近按「预占来路」挑；已经在位就别动（路 0 格也算候选）。
-        const spot = pickStanceCell(
-          world,
-          player,
-          tanks,
-          shootEntryWalk,
-          shootStandMaxBase,
-          shootHoldHorizon,
-          shootExpectMin,
-        )
-        if (spot >= 0 && coversCell(spot, tc.col, tc.row)) {
-          // 选的位就在脚下 ⇒ 直接开段（发 NAVIGATE 会被执行器当「已到达」弹掉，反复空转）。
-          goals.push({
-            type: GOAL_SHOOT,
-            targetKind: 1,
-            slot: 0,
-            cell: spot,
-            untilFrame: world.frame + shootHorizon,
-          })
-          return goals
+      } else if (
+        !recentDefend &&
+        !freshBlocked &&
+        !endgameEntryBlocked &&
+        !lowHpEntryBlocked &&
+        shootEntryPick &&
+        (!shootPickNeedLine || anyInLine(world, player, tanks)) &&
+        tc.row <= shootEntryMaxRow &&
+        cooldownUntil <= world.frame
+      ) {
+        // 几何选位器：按出生点/敌分布重心/火线覆盖/安全性与步数挑最佳据守格。
+        let baseBusyEntry = false
+        const entryClearBase = Math.max(shootQuietBase, shootEntryClearBase)
+        if (entryClearBase > 0) {
+          for (let i = 0; i < tanks.length; i++) {
+            const e = tanks[i]!
+            if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+            if (dBaseOf(e) <= entryClearBase) {
+              baseBusyEntry = true
+              break
+            }
+          }
         }
+        const spot0 = baseBusyEntry
+          ? -1
+          : pickStanceCell(
+              world,
+              player,
+              tanks,
+              shootEntryWalk,
+              shootStandMaxBase,
+              shootHoldHorizon,
+              shootPickMinScore,
+              shootPickStepW,
+              shootPickNorthW,
+              shootPickBaseW,
+              shootPickForwardW,
+              shootPickNearW,
+              shootPickStay,
+              shootPickNowW,
+              shootPickLaneW,
+              shootPickGateW,
+              shootPickFutureW,
+              shootPickMuzzleAllow,
+            )
+        const spot =
+          spot0 >= 0 &&
+          shootPickMinExpect > 0 &&
+          expectAtCell(world, player, tanks, spot0 % 25, (spot0 / 25) | 0, shootHorizon) <
+            shootPickMinExpect
+            ? -1
+            : spot0
         if (spot >= 0) {
+          // 选中的就是脚下格 ⇒ 可直接开段（可选）；否则先走到位，由下一次 replan 的 covered 分支
+          // 确认站定格后再开 SHOOT（对齐人类先站位后切入的切换节奏，避免接管后 1 拍早切）。
+          if (shootEntryDirect && coversCell(spot, tc.col, tc.row)) {
+            goals.push({
+              type: GOAL_SHOOT,
+              targetKind: 1,
+              slot: 0,
+              cell: spot,
+              untilFrame: world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
+            })
+            return goals
+          }
           goals.push({
             type: GOAL_NAVIGATE,
             targetKind: 1,
@@ -1106,13 +1509,22 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           })
           return goals
         }
-      } else if (shootReentry && cooldownUntil <= world.frame) {
-        const expectHere = expectAtCell(world, player, tanks, tc.col, tc.row, shootHorizon)
+      } else if (
+        !recentDefend &&
+        !freshBlocked &&
+        !endgameEntryBlocked &&
+        !lowHpEntryBlocked &&
+        shootReentry &&
+        cooldownUntil <= world.frame
+      ) {
+        const expectHere = expectAtCell(world, player, tanks, tc.col, tc.row, shootEntryHorizon)
         // 开新的一段 SHOOT 额外要求「现在就能打到一辆」+ 在基地带内：只在预期上站住（还没人进火线）
         // 实测会被游荡敌车绕过去拆家（185 局：基地被拆 99 vs 48）。
         if (
           expectHere >= shootExpectMin &&
           (shootEntryNoLine || anyInLine(world, player, tanks)) &&
+          (opts.shootEntryNorthClear !== true || northLaneClear(world, tc.col, tc.row)) &&
+          (shootEntryNearMax <= 0 || nearestEnemyDist(world, player) <= shootEntryNearMax) &&
           dBaseOf(player) <= shootStandMaxBase
         ) {
           goals.push({
@@ -1120,7 +1532,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             targetKind: 1,
             slot: 0,
             cell: pcIdx,
-            untilFrame: world.frame + shootHorizon,
+            untilFrame: world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
           })
           return goals
         }
@@ -1169,6 +1581,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       // 预期不够 ⇒ **转场交给 HUNT**：它朝「最逼近基地的那辆」走，天然就是往敌人聚集处去；
       // 到了新位置只要有人进火线（`anyInLine`）就自动开新的一段 SHOOT。
       // （不要在这里自己挑「远处狙击位」：整局面板实测站到自选位 = 击杀 p50 掉到 10、基地被拆翻倍。）
+      if (staleExit || capHit) exitShoot()
       goals.push(hunt)
       for (const g of extraHunts) goals.push(g)
       return goals

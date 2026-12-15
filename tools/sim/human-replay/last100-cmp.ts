@@ -27,6 +27,8 @@ const every = Math.max(1, Math.floor(argNum('--every', 12)))
 const outDir = argv.includes('--out') ? argv[argv.indexOf('--out') + 1]! : 'tmp/last100'
 const traceGame = argv.includes('--trace-game') ? argNum('--trace-game', -1) : -1
 const lowHp = argNum('--low-hp', 0)
+const overRaw = argv.includes('--over') ? argv[argv.indexOf('--over') + 1] : undefined
+const over = overRaw ? (JSON.parse(overRaw) as Record<string, number | boolean>) : undefined
 const replayOut = argv.includes('--replay-out')
   ? argv[argv.indexOf('--replay-out') + 1]!
   : undefined
@@ -57,7 +59,7 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
     tail,
     every,
     trace: traceGame >= 0 && g === traceGame,
-    over: lowHp > 0 ? { lowHpRetreat: lowHp } : undefined,
+    over: over ?? (lowHp > 0 ? { lowHpRetreat: lowHp } : undefined),
     replayOut: tasks.length === 0 ? replayOut : undefined,
   })
 }

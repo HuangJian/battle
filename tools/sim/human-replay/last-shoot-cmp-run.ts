@@ -248,6 +248,8 @@ export function runCmp(task: CmpTask): CmpRow | null {
   const gameTask = defaultGameTask(task.game, task.line)
   gameTask.ticks = budget
   if (task.over) Object.assign(gameTask, task.over)
+  // 接管面板：段首注入人类 SHOOT ⇒ 对齐参数（`shootAlignTakeoverOnly`）在此上下文生效。
+  gameTask.takeover = true
   if (task.every) gameTask.every = task.every
   const ctl: GoalController = makeCtl(w, gameTask)
   const sim = new Simulation(w, ctl)

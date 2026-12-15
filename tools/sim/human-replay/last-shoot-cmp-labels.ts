@@ -18,6 +18,15 @@ export function shootSegmentsOf(
     if (!m) continue
     const t = Number(m[1])
     if (t > maxTick) break
+    // 人类标签严格互斥：同一拍同时有 DEFEND 与 SHOOT 时，去掉 SHOOT。
+    if (line.includes('"type":3')) {
+      try {
+        const o = JSON.parse(line) as { labels?: Array<{ type?: number }> }
+        if (o.labels?.some((l) => l.type === 3)) continue
+      } catch {
+        continue
+      }
+    }
     ticks.push(t)
   }
   const out: { start: number; end: number }[] = []

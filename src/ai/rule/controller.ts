@@ -851,14 +851,20 @@ export class GoalController implements InputLike {
     // 翻转一次，玩家在 (12,22) 左右来回摆位、120 拍内两边各打不掉，基地 120→0。
     const prevActive = this.goals[this.goalIdx]
     const prevTracked = this.trackedId
+    // 基地受压进入 DEFEND 段 ⇒ 自动退出 SHOOT 段：即使外部集合同时带了 SHOOT 与 DEFEND，
+    // 也移除 SHOOT，避免执行器在守家时继续站桩狙击。
+    const nextGoals =
+      goals.length > 1 && goals.some((g) => g.type === GOAL_DEFEND)
+        ? goals.filter((g) => g.type !== GOAL_SHOOT)
+        : goals
     this.goals =
-      goals.length > 1
-        ? goals
+      nextGoals.length > 1
+        ? nextGoals
             .slice()
             .sort(
               (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || rankOf(a.type) - rankOf(b.type),
             )
-        : goals.slice()
+        : nextGoals.slice()
     let holdIdx = -1
     if (
       this.defendTargetHold &&

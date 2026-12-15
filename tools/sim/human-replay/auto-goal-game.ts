@@ -61,10 +61,29 @@ interface Args {
   shootCooldown: number
   shootStandMaxBase: number
   shootQuietBase: number
+  shootEntryClearBase: number
+  shootEntryDefendHold: number
+  shootNearGuard: number
   shootDuel: boolean
-  shootQuietHold: boolean
+  /** SHOOT 段时间门（拍；0 = 关）与其启用敌数上限（缺省 1 = 只兜残局）。 */
+  shootStaleTicks: number
+  shootStaleMaxEnemies: number
+  shootStaleByHit: boolean
   shootReentry: boolean
   shootEntryNoLine: boolean
+  shootPickGateW: number
+  shootPickFutureW: number
+  shootPickStay: boolean
+  shootEntryDirect: boolean
+  shootKeepPredict: boolean
+  shootEntryPick: boolean
+  shootEntryHorizon: number
+  shootEntryNorthClear: boolean
+  shootEntryNearMax: number
+  shootMaxTicks: number
+  shootExitDrainHorizon: number
+  shootExitDrainMin: number
+  shootExitPreBase: number
   shootIntercept: boolean
   shootInterceptHold: boolean
   shootSprayAim: boolean
@@ -141,22 +160,41 @@ function parseArgs(argv: string[]): Args {
     shootStillOnly: argv.includes('--shoot-still-only'),
     shootOnlyPrimary: argv.includes('--shoot-only-primary'),
     shootMaxHitTicks: Math.floor(argNum(argv, '--shoot-max-hit-ticks', 12)),
-    shootAfterTick: Math.floor(argNum(argv, '--shoot-after', 600)),
-    shootEndgameOff: Math.floor(argNum(argv, '--endgame-off', 0)),
-    shootPressureMax: argNum(argv, '--shoot-pressure', 0.2),
+    shootAfterTick: Math.floor(argNum(argv, '--shoot-after', 0)),
+    shootEndgameOff: Math.floor(argNum(argv, '--endgame-off', 4)),
+    shootPressureMax: argNum(argv, '--shoot-pressure', 0),
     shootPressureBand: Math.floor(argNum(argv, '--pressure-band', 40)),
     shootPlayerMaxBase: Math.floor(argNum(argv, '--shoot-player-max-base', 0)),
     shootStand: !argv.includes('--no-shoot-stand'),
+    // 以下缺省 = `defaultGameTask`（对齐臂 pd50 + shootAlignTakeoverOnly 现为默认，见 DECISIONS
+    // §2026-12-15-rule-ai-shoot-align-takeover-gate）：从开局自跑（takeover=false）由目标层
+    // 自动回落旧口径（pressure 0.2 / after 600 / standMax 16 / picker 关），接管面板用对齐参数。
     shootHorizon: Math.floor(argNum(argv, '--shoot-horizon', 120)),
     shootExpectMin: argNum(argv, '--shoot-expect-min', 0.9),
     shootHoldMin: argNum(argv, '--shoot-hold-min', 0.5),
     shootHoldHorizon: Math.floor(argNum(argv, '--shoot-hold-horizon', 240)),
     shootCooldown: Math.floor(argNum(argv, '--shoot-cooldown', 120)),
-    shootStandMaxBase: Math.floor(argNum(argv, '--shoot-stand-max-base', 16)),
+    shootStandMaxBase: Math.floor(argNum(argv, '--shoot-stand-max-base', 40)),
     shootQuietBase: Math.floor(argNum(argv, '--shoot-quiet-base', 12)),
+    shootEntryClearBase: Math.floor(argNum(argv, '--shoot-entry-clear-base', 0)),
+    shootEntryDefendHold: Math.floor(argNum(argv, '--shoot-entry-defend-hold', 0)),
+    shootNearGuard: Math.floor(argNum(argv, '--shoot-near-guard', 0)),
     shootDuel: argv.includes('--shoot-duel'),
     shootReentry: !argv.includes('--no-shoot-reentry'),
     shootEntryNoLine: argv.includes('--shoot-entry-no-line'),
+    shootEntryPick: !argv.includes('--no-shoot-entry-pick'),
+    shootPickGateW: argNum(argv, '--shoot-pick-gate', 0),
+    shootPickFutureW: argNum(argv, '--shoot-pick-future', 1),
+    shootPickStay: argv.includes('--shoot-pick-stay'),
+    shootEntryDirect: argv.includes('--shoot-entry-direct'),
+    shootKeepPredict: argv.includes('--shoot-keep-predict'),
+    shootEntryHorizon: Math.floor(argNum(argv, '--shoot-entry-horizon', 240)),
+    shootEntryNorthClear: argv.includes('--shoot-entry-north-clear'),
+    shootEntryNearMax: Math.floor(argNum(argv, '--shoot-entry-near-max', 0)),
+    shootMaxTicks: Math.floor(argNum(argv, '--shoot-max-ticks', 0)),
+    shootExitDrainHorizon: Math.floor(argNum(argv, '--shoot-exit-drain-horizon', 0)),
+    shootExitDrainMin: argNum(argv, '--shoot-exit-drain-min', 0.5),
+    shootExitPreBase: Math.floor(argNum(argv, '--shoot-exit-pre-base', 20)),
     shootIntercept: argv.includes('--shoot-intercept'),
     shootInterceptHold: argv.includes('--shoot-intercept-hold'),
     shootSprayAim: argv.includes('--shoot-spray-aim'),
@@ -174,7 +212,9 @@ function parseArgs(argv: string[]): Args {
     shootLooseCells: argNum(argv, '--shoot-loose-cells', 1),
     shootSolutionOnly: argv.includes('--shoot-solution-only'),
     shootSprayNear: Math.floor(argNum(argv, '--shoot-spray-near', 0)),
-    shootQuietHold: argv.includes('--shoot-quiet-hold'),
+    shootStaleTicks: Math.floor(argNum(argv, '--shoot-stale', 60)),
+    shootStaleMaxEnemies: Math.floor(argNum(argv, '--shoot-stale-max-enemies', 999)),
+    shootStaleByHit: argv.includes('--shoot-stale-by-hit'),
     shootCarve: argv.includes('--shoot-carve'),
     shootSpray: argv.includes('--shoot-spray'),
     open: argv.includes('--open'),
@@ -205,6 +245,10 @@ function parseArgs(argv: string[]): Args {
 }
 
 const args = parseArgs(process.argv.slice(2))
+const overRaw = process.argv.includes('--over')
+  ? process.argv[process.argv.indexOf('--over') + 1]
+  : undefined
+const over = overRaw ? (JSON.parse(overRaw) as Record<string, number | boolean>) : undefined
 const lines = readFileSync(args.replays, 'utf8')
   .split(/\r?\n/)
   .filter((l) => l.trim())
@@ -217,84 +261,104 @@ for (let g = 0; g < lines.length; g++) {
   picked.push({ game: g, line: lines[g]! })
 }
 
-const tasks: GameTask[] = picked.map((p, id) => ({
-  id,
-  game: p.game,
-  line: p.line,
-  every: args.every,
-  ticks: args.ticks,
-  pickupRadius: args.pickup ? args.pickupRadius : 0,
-  pickupFirstRadius: args.pickupFirstRadius,
-  pickupWide: args.pickupWide,
-  pickupDetour: args.pickupDetour,
-  shoot: args.shoot,
-  shootMode: args.shootMode,
-  shootWithHunt: args.shootWithHunt,
-  shootMaxDist: args.shootMaxDist,
-  shootStillOnly: args.shootStillOnly,
-  shootOnlyPrimary: args.shootOnlyPrimary,
-  shootMaxHitTicks: args.shootMaxHitTicks,
-  shootAfterTick: args.shootAfterTick,
-  shootEndgameOff: args.shootEndgameOff,
-  shootPressureMax: args.shootPressureMax,
-  shootPressureBand: args.shootPressureBand,
-  shootPlayerMaxBase: args.shootPlayerMaxBase,
-  shootStand: args.shootStand,
-  shootHorizon: args.shootHorizon,
-  shootExpectMin: args.shootExpectMin,
-  shootHoldMin: args.shootHoldMin,
-  shootHoldHorizon: args.shootHoldHorizon,
-  shootCooldown: args.shootCooldown,
-  shootStandMaxBase: args.shootStandMaxBase,
-  shootQuietBase: args.shootQuietBase,
-  shootDuel: args.shootDuel,
-  shootReentry: args.shootReentry,
-  shootEntryNoLine: args.shootEntryNoLine,
-  shootIntercept: args.shootIntercept,
-  shootInterceptHold: args.shootInterceptHold,
-  shootSprayAim: args.shootSprayAim,
-  shootFireMaxCells: args.shootFireMaxCells,
-  shootFireTiming: args.shootFireTiming,
-  shootFireStable: args.shootFireStable,
-  shootFireGate: args.shootFireGate,
-  shootPreFireEntry: args.shootPreFireEntry,
-  shootHop: args.shootHop,
-  shootIdleFace: args.shootIdleFace,
-  muzzleAim: args.muzzleAim,
-  shootAlignPx: args.shootAlignPx,
-  shootRoutePredict: args.shootRoutePredict,
-  shootRouteFace: args.shootRouteFace,
-  shootLooseCells: args.shootLooseCells,
-  shootSolutionOnly: args.shootSolutionOnly,
-  shootSprayNear: args.shootSprayNear,
-  shootQuietHold: args.shootQuietHold,
-  shootCarve: args.shootCarve,
-  shootSpray: args.shootSpray,
-  shootHold: args.shootHold,
-  opening: args.open,
-  openingWindow: args.openingWindow,
-  baseFallback: args.baseFallback,
-  iceCommit: args.iceCommit,
-  defendLos: args.defendLos,
-  stick: args.stick,
-  nearBaseDist: args.nearBaseDist,
-  closeRadius: args.closeRadius,
-  closeBaseSlack: args.closeBaseSlack,
-  closeBonus: args.closeBonus,
-  nearestWhenSafe: args.nearestWhenSafe,
-  lowHpRetreat: args.lowHpRetreat,
-  defendDist: args.defendDist,
-  ringDanger: args.ringDanger,
-  multiHunt: args.multiHunt,
-  multiHuntBand: args.multiHuntBand,
-  baseShooterFirst: args.baseShooterFirst,
-  defendCover: args.defendCover,
-  stanceMax: args.stanceMax,
-  dodge: args.dodge,
-  shootIdleClose: args.shootIdleClose,
-  traceEvery: args.trace >= 0 ? args.traceEvery : 0,
-  probeEvery: args.probeEvery,
-}))
+const tasks: GameTask[] = picked
+  .map((p, id) => ({
+    id,
+    game: p.game,
+    line: p.line,
+    every: args.every,
+    ticks: args.ticks,
+    pickupRadius: args.pickup ? args.pickupRadius : 0,
+    pickupFirstRadius: args.pickupFirstRadius,
+    pickupWide: args.pickupWide,
+    pickupDetour: args.pickupDetour,
+    shoot: args.shoot,
+    shootMode: args.shootMode,
+    shootWithHunt: args.shootWithHunt,
+    shootMaxDist: args.shootMaxDist,
+    shootStillOnly: args.shootStillOnly,
+    shootOnlyPrimary: args.shootOnlyPrimary,
+    shootMaxHitTicks: args.shootMaxHitTicks,
+    shootAfterTick: args.shootAfterTick,
+    shootEndgameOff: args.shootEndgameOff,
+    shootPressureMax: args.shootPressureMax,
+    shootPressureBand: args.shootPressureBand,
+    shootPlayerMaxBase: args.shootPlayerMaxBase,
+    shootStand: args.shootStand,
+    shootHorizon: args.shootHorizon,
+    shootExpectMin: args.shootExpectMin,
+    shootHoldMin: args.shootHoldMin,
+    shootHoldHorizon: args.shootHoldHorizon,
+    shootCooldown: args.shootCooldown,
+    shootStandMaxBase: args.shootStandMaxBase,
+    shootQuietBase: args.shootQuietBase,
+    shootEntryClearBase: args.shootEntryClearBase,
+    shootEntryDefendHold: args.shootEntryDefendHold,
+    shootNearGuard: args.shootNearGuard,
+    shootDuel: args.shootDuel,
+    shootReentry: args.shootReentry,
+    shootEntryNoLine: args.shootEntryNoLine,
+    shootEntryPick: args.shootEntryPick,
+    shootPickGateW: args.shootPickGateW,
+    shootPickFutureW: args.shootPickFutureW,
+    shootPickStay: args.shootPickStay,
+    shootEntryDirect: args.shootEntryDirect,
+    shootKeepPredict: args.shootKeepPredict,
+    shootEntryHorizon: args.shootEntryHorizon,
+    shootEntryNorthClear: args.shootEntryNorthClear,
+    shootEntryNearMax: args.shootEntryNearMax,
+    shootMaxTicks: args.shootMaxTicks,
+    shootExitDrainHorizon: args.shootExitDrainHorizon,
+    shootExitDrainMin: args.shootExitDrainMin,
+    shootExitPreBase: args.shootExitPreBase,
+    shootIntercept: args.shootIntercept,
+    shootInterceptHold: args.shootInterceptHold,
+    shootSprayAim: args.shootSprayAim,
+    shootFireMaxCells: args.shootFireMaxCells,
+    shootFireTiming: args.shootFireTiming,
+    shootFireStable: args.shootFireStable,
+    shootFireGate: args.shootFireGate,
+    shootPreFireEntry: args.shootPreFireEntry,
+    shootHop: args.shootHop,
+    shootIdleFace: args.shootIdleFace,
+    muzzleAim: args.muzzleAim,
+    shootAlignPx: args.shootAlignPx,
+    shootRoutePredict: args.shootRoutePredict,
+    shootRouteFace: args.shootRouteFace,
+    shootLooseCells: args.shootLooseCells,
+    shootSolutionOnly: args.shootSolutionOnly,
+    shootSprayNear: args.shootSprayNear,
+    shootStaleTicks: args.shootStaleTicks,
+    shootStaleMaxEnemies: args.shootStaleMaxEnemies,
+    shootStaleByHit: args.shootStaleByHit,
+    shootCarve: args.shootCarve,
+    shootSpray: args.shootSpray,
+    shootHold: args.shootHold,
+    opening: args.open,
+    openingWindow: args.openingWindow,
+    baseFallback: args.baseFallback,
+    iceCommit: args.iceCommit,
+    defendLos: args.defendLos,
+    stick: args.stick,
+    nearBaseDist: args.nearBaseDist,
+    closeRadius: args.closeRadius,
+    closeBaseSlack: args.closeBaseSlack,
+    closeBonus: args.closeBonus,
+    nearestWhenSafe: args.nearestWhenSafe,
+    lowHpRetreat: args.lowHpRetreat,
+    defendDist: args.defendDist,
+    ringDanger: args.ringDanger,
+    multiHunt: args.multiHunt,
+    multiHuntBand: args.multiHuntBand,
+    baseShooterFirst: args.baseShooterFirst,
+    defendCover: args.defendCover,
+    stanceMax: args.stanceMax,
+    dodge: args.dodge,
+    shootIdleClose: args.shootIdleClose,
+    traceEvery: args.trace >= 0 ? args.traceEvery : 0,
+    probeEvery: args.probeEvery,
+  }))
+  .map((t) => (over ? Object.assign(t, over) : t))
 
 let rows: GameRow[]
 if (args.trace >= 0) {

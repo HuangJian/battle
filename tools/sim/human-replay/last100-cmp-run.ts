@@ -879,6 +879,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
   const gameTask: GameTask = defaultGameTask(task.game, task.line)
   gameTask.ticks = budget
   if (task.over) Object.assign(gameTask, task.over)
+  // 接管面板：t0 注入了人类目标集 ⇒ 对齐参数（`shootAlignTakeoverOnly`）在此上下文生效。
+  gameTask.takeover = true
   if (task.every) gameTask.every = task.every
   const every = gameTask.every
   const ctl: GoalController = makeCtl(w, gameTask)
@@ -912,6 +914,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
   // 会把它当成「没站过」，**接管 12 拍后即丢**（x202：人类站满 100 拍的 SHOOT 局被切成 HUNT）。
   let prevGoals: GoalTokenLike[] = injectGoals
   let lastDefendFrame = -1
+  let lastShootFrame = -1
   /** 上一次玩家真的打出子弹的拍（`world.fireDone` 增长时更新）：SHOOT 续约的 stale 门。 */
   let lastShotFrame = w.frame
   let fireDoneSeen = w.fireDone
@@ -991,6 +994,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
         ...goalOptionsOf(gameTask),
         prev: prevGoals,
         lastDefendFrame,
+        lastShootFrame,
         lastShotFrame,
       })
       let goals = raw
@@ -1016,6 +1020,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
           break
         }
       }
+      if (goals.some((g) => g.type === GOAL_SHOOT)) lastShootFrame = w.frame
       pickupOn = goals.some((g) => g.type === GOAL_PICKUP)
       const sig = goals
         .map(

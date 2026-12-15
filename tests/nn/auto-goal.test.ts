@@ -22,7 +22,7 @@ import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
 import { HIGH_VALUE_PICKUPS, bestPickup } from '../../src/ai/rule/goal-pickup'
 import { defendStanceCell } from '../../src/ai/rule/goal-defend'
-import { expectAtCell, pickHopCellEV } from '../../src/ai/rule/goal-shoot'
+import { expectAtCell, pickHopCellEV, pickStanceCell } from '../../src/ai/rule/goal-shoot'
 import { GoalController } from '../../src/ai/rule'
 import {
   GOAL_DEFEND,
@@ -282,10 +282,70 @@ describe('auto-goal 纯规则目标识别', () => {
       shoot: true,
       shootStand: true,
       shootDuel: true,
+      shootExitPreBase: 0,
+      shootExitDrainHorizon: 0,
       prev: holdPrev(),
     })
     expect(on.map((g) => g.type)).toEqual([GOAL_SHOOT])
     expect(on[0]!.cell).toBe(3 + 25 * 20) // 还是这一格
+  })
+
+  it('SHOOT 非防御出场①：敌车进 dBase≤24 且朝基地南下 ⇒ 提前退 SHOOT 回 HUNT', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'down') // 朝下、col3 一路通底行并横转到基地 ⇒ downLaneFiringThreat
+    const pre = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootExitPreBase: 24,
+      shootExitDrainHorizon: 0,
+      prev: holdPrev(),
+    })
+    expect(pre.map((g) => g.type)).toEqual([GOAL_HUNT])
+    const off = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootExitPreBase: 0,
+      shootExitDrainHorizon: 0,
+      prev: holdPrev(),
+    })
+    expect(off.map((g) => g.type)).toEqual([GOAL_SHOOT])
+  })
+
+  it('SHOOT 非防御出场②：无当前火线且短窗 expect<0.9 ⇒ 主动退 SHOOT 回 HUNT', () => {
+    const w = makeWorld()
+    placeEnemy(w, 24, 1, 'basic', 'up') // 不在玩家当前火线且很远
+    w.frame = 1000
+    const drain = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootExitDrainHorizon: 120,
+      shootExitDrainMin: 0.9,
+      shootExitPreBase: 0,
+      shootHoldMin: 0,
+      shootStaleTicks: 0,
+      lastShotFrame: 990,
+      prev: holdPrev(),
+    })
+    expect(drain.map((g) => g.type)).toEqual([GOAL_HUNT])
+    const off = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootExitDrainHorizon: 0,
+      shootExitPreBase: 0,
+      shootHoldMin: 0,
+      shootStaleTicks: 0,
+      lastShotFrame: 990,
+      prev: holdPrev(),
+    })
+    expect(off.map((g) => g.type)).toEqual([GOAL_SHOOT])
   })
 
   it('SHOOT 对枪：power 车不算对枪（弹能穿砖，站定就是挨打）⇒ 撤', () => {
@@ -353,6 +413,89 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(old.map((g) => g.type)).toEqual([GOAL_SHOOT])
   })
 
+  it('SHOOT 单段承诺上限（shootMaxTicks）：无当前火线到期交回 HUNT；交火中不因计时退出', () => {
+    const w = makeWorld()
+    placeEnemy(w, 8, 8, 'basic', 'up') // 当前火线无车，但未来会走进火线
+    const active = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootMaxTicks: 240,
+      shootCooldown: 120,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: 9999 }],
+    })
+    expect(active.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    expect(active[0]!.untilFrame).toBe(9999) // 续约不改段尾承诺期
+    const expired = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootMaxTicks: 240,
+      shootCooldown: 120,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: w.frame }],
+    })
+    expect(expired.map((g) => g.type)).toEqual([GOAL_HUNT])
+    expect(expired[0]!.untilFrame).toBe(w.frame + 120) // 退出口也进冷却（此前只有 muzzled/离位才有）
+
+    const combat = makeWorld()
+    placeEnemy(combat, 3, 14, 'basic', 'right') // 当前就能直射
+    const held = inferGoals(combat, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootMaxTicks: 240,
+      shootCooldown: 120,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: combat.frame }],
+    })
+    expect(held.map((g) => g.type)).toEqual([GOAL_SHOOT])
+  })
+
+  it('SHOOT 时间门（shootStaleTicks）：无当前火线才退出；交火中不因 stale 退出', () => {
+    const w = makeWorld()
+    placeEnemy(w, 8, 8, 'basic', 'up')
+    placeEnemy(w, 10, 2, 'basic', 'up')
+    w.frame = 1000
+    const stale = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootStaleTicks: 180,
+      shootStaleMaxEnemies: 999,
+      lastShotFrame: 500,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 }],
+    })
+    expect(stale.map((g) => g.type)).toEqual([GOAL_HUNT])
+    const fresh = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootStaleTicks: 180,
+      shootStaleMaxEnemies: 999,
+      lastShotFrame: 990,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 }],
+    })
+    expect(fresh.map((g) => g.type)).toEqual([GOAL_SHOOT])
+    const combat = makeWorld()
+    placeEnemy(combat, 3, 14, 'basic', 'right')
+    combat.frame = 1000
+    const held = inferGoals(combat, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootStaleTicks: 180,
+      shootStaleMaxEnemies: 999,
+      lastShotFrame: 500,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 }],
+    })
+    expect(held.map((g) => g.type)).toEqual([GOAL_SHOOT])
+  })
+
   it('SHOOT：有 DEFEND 守位（非 defend 场景才用 SHOOT）⇒ HUNT', () => {
     const w = makeWorld()
     // 目标在 (12,12) 朝下：不压玩家火线，但 dBase 12 ≤ defendDist ⇒ 给守位
@@ -360,6 +503,187 @@ describe('auto-goal 纯规则目标识别', () => {
     w.player!.x = BASE_POS.col * CELL
     w.player!.y = 18 * CELL
     expect(inferGoals(w, { shoot: true }).map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT])
+  })
+
+  it('SHOOT 与 DEFEND 严格互斥：基地受压进入 DEFEND 时已激活的 SHOOT 段也自动退出', () => {
+    const w = makeWorld()
+    placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootEntryPick: true,
+      shootEntryNoLine: true,
+      shootEntryWalk: 1,
+      shootPickStepW: 1.4,
+      shootPickNorthW: 0.7,
+      shootPickBaseW: 1.5,
+      shootPickForwardW: 1.5,
+      shootPickNearW: 2.5,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: 9999 }],
+    })
+    const types = goals.map((g) => g.type)
+    expect(types).not.toContain(GOAL_SHOOT)
+    expect(types).toContain(GOAL_DEFEND)
+    expect(types).toContain(GOAL_HUNT)
+  })
+
+  it('SHOOT：基地安静门失守（敌车进基地 12 格内）立即退出并挂冷却，无 quietHold 豁免', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right')
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootQuietBase: 30,
+      shootCooldown: 120,
+      prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: 9999 }],
+    })
+    expect(goals.map((g) => g.type)).toEqual([GOAL_HUNT])
+    expect(goals[0]!.untilFrame).toBe(w.frame + 120)
+  })
+
+  it('SHOOT：DEFEND 结束的 180 拍窗口同样受基地安静门/基地威胁门约束', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right') // 当前火线可打，但 dBase 19：拿 shootQuietBase 30 模拟基地受压
+    const goals = inferGoals(w, {
+      ringDanger: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootQuietBase: 30,
+      lastDefendFrame: w.frame - 10,
+    })
+    expect(goals.map((g) => g.type)).not.toContain(GOAL_SHOOT)
+    expect(goals.map((g) => g.type)).toContain(GOAL_HUNT)
+  })
+
+  it('pickStanceCell：几何选位器按车头/朝北/近敌挑一步内安全格，且确定性', () => {
+    const w = makeWorld()
+    placeEnemy(w, 3, 14, 'basic', 'right') // 与玩家同列朝右，玩家朝上
+    const p = w.player!
+    const pick = () => pickStanceCell(w, p, w.allTanks, 1, 40, 240, 0.2, 1.4, 0.7, 1.5, 1.5, 2.5)
+    const cell = pick()
+    expect(cell).toBe(3 + 25 * 19) // 前进一步（朝上）且更近敌车
+    expect(pick()).toBe(cell) // 同世界同参数逐位一致
+    // 候选格确定性：玩家格仍在可站集合内但被移动成本/权重判低。
+    expect(pick()).not.toBe(3 + 25 * 20)
+    // `preferCurrent`：当前格本身合格时先占当前格，不为了邻格分差多走一步。
+    const stay = pickStanceCell(w, p, w.allTanks, 1, 40, 240, 0.2, 1.4, 0.7, 1.5, 1.5, 2.5, true)
+    expect(stay).toBe(3 + 25 * 20)
+    // 新权重（nowW>0）硬门：没有当前直射火线的候选格全部拒绝。
+    const noLine = makeWorld()
+    placeEnemy(noLine, 8, 8, 'basic', 'up')
+    expect(
+      pickStanceCell(
+        noLine,
+        noLine.player!,
+        noLine.allTanks,
+        1,
+        16,
+        240,
+        0.2,
+        1.6,
+        1.0,
+        0.8,
+        0,
+        1.2,
+        false,
+        2.0,
+        0.8,
+      ),
+    ).toBe(-1)
+  })
+
+  it('pickStanceCell：预测火线覆盖按 N 拍后敌车可达站位（当前不同线也能选中未来火线）', () => {
+    const w = makeWorld()
+    // 敌车 (8,18) 与玩家 (3,20) 及一步内候选格都不同行/列；
+    // 但走到 (3,19)（1 步 ≈15 拍）+ 子弹飞 5 格 ≈19 拍 = 34 拍内，
+    // 敌车只需 1 格（≈16 拍）就能下到第 19 行进入火线。
+    placeEnemy(w, 8, 18, 'basic', 'left')
+    const cell = pickStanceCell(
+      w,
+      w.player!,
+      w.allTanks,
+      1,
+      16,
+      240,
+      0.2,
+      1.6,
+      1.0,
+      0.8,
+      0,
+      1.2,
+      false,
+      2.0,
+      0.8,
+    )
+    expect(cell).toBe(3 + 25 * 19)
+  })
+
+  it('pickStanceCell：火线畅通项压过车头邻格（旧权重选离列一步、新权重选当前能直射的格）', () => {
+    const w = makeWorld()
+    // 敌车左上角在 (1,0)（2×2 车体占 col1–2）：玩家 (3,20) 朝上时，旧权重因车头邻格加分选
+    // (3,19)（列 3，当前打不到 col1–2 的敌车），新权重以 nowHits 为主选 (2,20)（列 2 当前直射）。
+    placeEnemy(w, 1, 0, 'basic', 'up')
+    const p = w.player!
+    const oldPick = pickStanceCell(
+      w,
+      p,
+      w.allTanks,
+      1,
+      40,
+      240,
+      0.2,
+      1.6,
+      1.0,
+      0.8,
+      1.5,
+      1.8,
+      false,
+      0,
+      0,
+    )
+    expect(oldPick).toBe(3 + 25 * 19)
+    const newPick = pickStanceCell(
+      w,
+      p,
+      w.allTanks,
+      1,
+      40,
+      240,
+      0.2,
+      1.6,
+      1.0,
+      0.8,
+      0,
+      1.2,
+      false,
+      2.0,
+      0.4,
+    )
+    expect(newPick).toBe(2 + 25 * 20)
+    // 即使保留旧车头/近敌权重，nowHits 足够大也能压过车头邻格。
+    const nowWins = pickStanceCell(
+      w,
+      p,
+      w.allTanks,
+      1,
+      40,
+      240,
+      0.2,
+      1.6,
+      1.0,
+      0.8,
+      1.5,
+      1.8,
+      false,
+      2.0,
+      0.4,
+    )
+    expect(nowWins).toBe(2 + 25 * 20)
   })
 
   it('SHOOT（enemy 臂）：没目标（缺省）⇒ 退回 HUNT 追近', () => {
@@ -492,6 +816,17 @@ describe('auto-goal 纯规则目标识别', () => {
       { type: GOAL_PICKUP, targetKind: 1, cell: 20 * 25 + 5, priority: 1 },
     ])
     expect(ctl.activeGoal?.type).toBe(GOAL_PICKUP)
+  })
+
+  it('GoalController：集合含 DEFEND 时自动移除 SHOOT 段', () => {
+    const w = makeWorld()
+    const ctl = new GoalController(w)
+    ctl.setGoals([
+      { type: GOAL_DEFEND, targetKind: 0, cell: -1 },
+      { type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20 },
+    ])
+    expect(ctl.activeGoal?.type).not.toBe(GOAL_SHOOT)
+    expect(ctl.activeGoal).toBeNull()
   })
 
   it('远道具不给 PICKUP；pickupRadius:0 关闭顺路拾取', () => {
@@ -774,6 +1109,186 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(hunts.map((g) => g.slot)).toEqual([1, 2, 3])
     expect(hunts.map((g) => g.trackId).sort()).toEqual([a.id, b.id, c.id].sort())
     expect(hunts.some((g) => g.trackId === far.id)).toBe(false)
+  })
+
+  it('shootEntryMinHp / shootEntryMaxRow：低血或玩家行超限时不新开 SHOOT（picker 入口）', () => {
+    const pickerOpts = {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootEntryPick: true,
+      shootEntryWalk: 1,
+      shootReentry: false,
+      shootPickGateW: 0,
+      shootPickBaseW: 0,
+      shootPickNearW: 0,
+      shootPickStepW: 2.5,
+      shootPickNowW: 2.0,
+      shootPickLaneW: 0.8,
+      shootPickForwardW: 0,
+      shootPickNorthW: 1.0,
+      shootPickMinScore: 0.2,
+      shootExpectMin: 0.5,
+    }
+    const pickerFired = (goals: ReturnType<typeof inferGoals>): boolean =>
+      goals.some((g) => g.type === GOAL_SHOOT || g.type === GOAL_NAVIGATE)
+    // 满血、row 20 ⇒ picker 正常给出 SHOOT/NAVIGATE（非 HUNT 兜底）
+    const ok = makeWorld()
+    placeEnemy(ok, 3, 10, 'basic', 'up')
+    ok.player!.hp = 263
+    expect(pickerFired(inferGoals(ok, { ...pickerOpts, shootEntryMinHp: 200 }))).toBe(true)
+    // 残血（hp 63 < 200）⇒ 不开新段，退回 HUNT
+    const lowHp = makeWorld()
+    placeEnemy(lowHp, 3, 10, 'basic', 'up')
+    lowHp.player!.hp = 63
+    const lowHpGoals = inferGoals(lowHp, { ...pickerOpts, shootEntryMinHp: 200 })
+    expect(lowHpGoals.map((g) => g.type)).toEqual([GOAL_HUNT])
+    // 玩家在 row 24 > shootEntryMaxRow 23 ⇒ 不开新段
+    const lowRow = makeWorld()
+    lowRow.player!.y = 24 * CELL
+    placeEnemy(lowRow, 3, 10, 'basic', 'up')
+    lowRow.player!.hp = 263
+    expect(inferGoals(lowRow, { ...pickerOpts, shootEntryMaxRow: 23 }).map((g) => g.type)).toEqual([
+      GOAL_HUNT,
+    ])
+    expect(pickerFired(inferGoals(lowRow, { ...pickerOpts, shootEntryMaxRow: 24 }))).toBe(true)
+  })
+
+  it('shootPostDefMinHp：DEFEND 结束窗口内低血不新开 SHOOT，血量够才开', () => {
+    const baseOpts = {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootReentry: false,
+      shootPostDefMinHp: 50,
+      lastDefendFrame: 0,
+    }
+    const w = makeWorld()
+    w.frame = 10
+    placeEnemy(w, 3, 10, 'basic', 'up') // 同列可直射；dBase 23 > shootQuietBase
+    w.player!.hp = 263
+    expect(inferGoals(w, { ...baseOpts, lastDefendFrame: 0 }).map((g) => g.type)).toEqual([
+      GOAL_SHOOT,
+    ])
+    const low = makeWorld()
+    low.frame = 10
+    placeEnemy(low, 3, 10, 'basic', 'up')
+    low.player!.hp = 7
+    const lowGoals = inferGoals(low, { ...baseOpts, lastDefendFrame: 0 })
+    expect(lowGoals.map((g) => g.type)).toEqual([GOAL_HUNT])
+  })
+
+  it('shootEntryMaxRemaining / shootEntryMinKills：按剩余敌 / 已击杀限制新开 SHOOT', () => {
+    const opts = {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootReentry: true,
+    }
+    const mk = () => {
+      const w = makeWorld()
+      w.frame = 100
+      w.enemiesTotal = 20
+      w.enemiesRemaining = 8 // 已击杀 12
+      placeEnemy(w, 3, 10, 'basic', 'up')
+      w.player!.hp = 263
+      return w
+    }
+    const types = (o: Record<string, number>) =>
+      inferGoals(mk(), { ...opts, ...o }).map((g) => g.type)
+    expect(types({ shootEntryMaxRemaining: 10 })).toEqual([GOAL_SHOOT])
+    expect(types({ shootEntryMaxRemaining: 6 })).toEqual([GOAL_HUNT])
+    expect(types({ shootEntryMinKills: 12 })).toEqual([GOAL_SHOOT])
+    expect(types({ shootEntryMinKills: 13 })).toEqual([GOAL_HUNT])
+  })
+
+  it('shootPickNeedLine：picker 入口要求当前有火线（否则不空开 SHOOT 段）', () => {
+    const pickerOpts = {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootEntryPick: true,
+      shootEntryWalk: 5,
+      shootReentry: false,
+      shootPickGateW: 0,
+      shootPickBaseW: 0,
+      shootPickNearW: 0,
+      shootPickStepW: 2.5,
+    }
+    const fired = (goals: ReturnType<typeof inferGoals>): boolean =>
+      goals.some((g) => g.type === GOAL_SHOOT || g.type === GOAL_NAVIGATE)
+    // 敌车在左上角、玩家在左下角且不同列 ⇒ 当前无火线；picker 仍可能给 NAVIGATE
+    const w = makeWorld()
+    w.player!.hp = 263
+    placeEnemy(w, 18, 4, 'basic', 'right')
+    expect(fired(inferGoals(w, { ...pickerOpts, shootPickNeedLine: false }))).toBe(true)
+    expect(fired(inferGoals(w, { ...pickerOpts, shootPickNeedLine: true }))).toBe(false)
+  })
+
+  it('shootPickMinExpect：选位格未来预期不足时不开段', () => {
+    const pickerOpts = {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootEntryPick: true,
+      shootEntryWalk: 1,
+      shootReentry: false,
+      shootPickGateW: 0,
+      shootPickBaseW: 0,
+      shootPickNearW: 0,
+      shootPickStepW: 2.5,
+    }
+    const fired = (goals: ReturnType<typeof inferGoals>): boolean =>
+      goals.some((g) => g.type === GOAL_SHOOT || g.type === GOAL_NAVIGATE)
+    const w = makeWorld()
+    w.player!.hp = 263
+    placeEnemy(w, 3, 10, 'basic', 'up')
+    expect(fired(inferGoals(w, { ...pickerOpts, shootPickMinExpect: 0 }))).toBe(true)
+    expect(fired(inferGoals(w, { ...pickerOpts, shootPickMinExpect: 99 }))).toBe(false)
+  })
+
+  it('shootAlignTakeoverOnly：非接管上下文（从开局自跑）回落默认门，接管上下文保留对齐参数', () => {
+    const alignOpts = {
+      ringDanger: -1,
+      defendDist: -1,
+      shoot: true,
+      shootStand: true,
+      shootDuel: true,
+      shootEntryPick: true,
+      shootEntryWalk: 1,
+      shootReentry: false,
+      shootPickGateW: 0,
+      shootPickBaseW: 0,
+      shootPickNearW: 0,
+      shootPickStepW: 2.5,
+      shootPressureMax: 0,
+      shootAfterTick: 0,
+      shootStandMaxBase: 40,
+      shootAlignTakeoverOnly: true,
+    }
+    const mk = () => {
+      const w = makeWorld()
+      w.frame = 100 // < 默认 shootAfterTick 600
+      w.player!.hp = 263
+      placeEnemy(w, 3, 10, 'basic', 'up')
+      return w
+    }
+    const fired = (goals: ReturnType<typeof inferGoals>): boolean =>
+      goals.some((g) => g.type === GOAL_SHOOT || g.type === GOAL_NAVIGATE)
+    // 接管上下文（takeover=true）⇒ 对齐参数生效（frame 100 也允许开段）
+    expect(fired(inferGoals(mk(), { ...alignOpts, takeover: true }))).toBe(true)
+    // 非接管上下文 ⇒ 回落 shootAfterTick=600 / picker 关 ⇒ 本拍不开 SHOOT
+    expect(fired(inferGoals(mk(), { ...alignOpts, takeover: false }))).toBe(false)
   })
 
   it('closeBaseSlack：眼前这辆不能比主威胁远离基地太多', () => {

@@ -56,8 +56,13 @@ World ──► inferGoals(world, opts) ──► GoalTokenLike[] ──► Goal
 ## 怎么跑
 
 ```bash
-# 185 局整局面板（缺省配置 = 当前交付版）
-bun tools/sim/human-replay/auto-goal-game.ts --out tmp/agg-x
+# 202 局整局面板（缺省配置 = 当前交付版）
+bun tools/sim/human-replay/auto-goal-game.ts \
+  --replays nn-demo/human-classic35-hard-x202.ndjson --jobs 8 --out tmp/agg-rule-x202
+
+# 从长 SHOOT 段前 15 拍接管，跑到关卡终局（x202 胜率口径；分母 = 有 ≥1000 拍长段的局）
+bun tools/sim/human-replay/long-shoot-cmp.ts \
+  --games 202 --jobs 8 --min-len 1000 --back 15 --until-end --first-only --tail 2400 --out tmp/ls-win
 
 # 单局逐拍打印
 bun tools/sim/human-replay/auto-goal-game.ts --trace 52
@@ -247,6 +252,7 @@ token 的 `untilFrame` 上（目标层时序元数据，执行器忽略）。
 **站得越多，HUNT 被挤掉越多，基地越危险**（基地被拆 60–85 vs 39）。
 ⇒ 选位器保留为 `--shoot-entry-pick`（缺省关）；真正的杠杆是**段内转化**（4.57 发/0.38 杀 vs 6.59/0.81），
 不是入口频率或位置微调。
+（2026-12-15 更新：几何选位器取代此版并设为交付缺省，见下节「≥200 拍 / 提前 20 拍对齐」。）
 
 #### 人类什么时候、站哪开 SHOOT（x202 · `tmp/human-shoot-start.ts`）
 
@@ -616,7 +622,9 @@ DEFEND/基地威胁（硬条件）驱动，不是 hold 旋钮；第 3 项以「�
   预期恒为正 ⇒ 钉在狙击位不动（g77：1694 拍只开 1 发）。现在「超过 180 拍没打出子弹 ⇒ 不续
   SHOOT，落 HUNT 追」。剂量（末 500 拍）：120 = 194/8 · **150 = 195/7** · **180 = 195/7** ·
   240 = 194/8；g178 由拆 787 → **胜 654**，g77 1694→**738**；整局 x185 逐字段不变，
-  末 300 拍 192/10 不变、mean 392→388。
+  末 300 拍 192/10 不变、mean 392→388。**时间门限定残局**（`shootStaleMaxEnemies`，缺省 1）：
+  只在剩 ≤1 辆时启用 —— 全量 180 会把长面板多车窗口的「等车进火线」空窗切碎（召回 71.1%→74.1%、
+  最长连续 472→516.8、区间 8.9→5.0），限定后与 `RULE_SHOOT_STALE=0` 在 x202 上逐位一致，g77 仍兜住。
 
 #### 同窗转化率（2026-12-14）：炸弹/EMP/冻结的价值优先拾取（整局 130→137 胜）
 
@@ -657,6 +665,298 @@ mean **879 vs 700**（人类窗口内就赢只有 99/202）；PICKUP 占 24.2% v
 每 12 拍闪一次，`setGoals` 清路径，HUNT 与 PICKUP 方向相反 ⇒ **原地振荡 340 拍**。半径 +1 格滞回
 能消掉翻转（-22 次）并把 mean 降到 868，但净负 1 胜（g62 胜→拆）⇒ **不采用，已回滚**，见
 `DECISIONS §2026-12-14-rule-ai-tail700`。
+
+## 长 SHOOT 段接管面板（2026-12-15）— 切换准确率 + SHOOT 期杀伤/基地压力
+
+用户口径：**只裁决两条** —— ①从其它 goal 向 SHOOT 切换的准确率；②SHOOT 延续期间的杀伤与基地压力。
+整局胜负暂不作为裁决依据（放宽门必然换整局读数，不再回撤）。
+
+```bash
+# 交付版 = 当前缺省（无需 --over）：≥200 拍 SHOOT 段 · 提前 20 拍接管 · 注入 t0 人类目标集 · 跑到段尾
+bun tools/sim/human-replay/long-shoot-cmp.ts --jobs 8 --out tmp/ls-default-new
+# A/B 用 --over '<JSON>'（键 = GameTask/inferGoals 同名字段）；--trace-game/--trace-seg/--replay-out 导出接管录像
+```
+
+读数（25 段 · 24 局 · x202；精确率全部 100%，即规则从不早于人类进 SHOOT）：
+
+| 臂 | delta p50 | \|delta\|≤10 | 召回 | 持续比 | 最长连续 | SHOOT 拍伤害/拍 | SHOOT 拍基地掉血 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 人类 | — | — | — | — | 1606 | 0.8 | 0 |
+| 旧缺省（afterTick 600/maxBase 16/nearGuard 3…） | 149 | 37.5% | 30.0% | 0.3 | — | 2.6 | 0 |
+| A（afterTick 0） | 33 | 41.7% | 34.4% | — | — | — | — |
+| B（+maxBase 40） | 29 | 44% | 37.9% | — | 212 | 2.2 | 0 |
+| C（+cooldown 30 / nearGuard 0） | 16 | 48% | 47.7–48% | — | 289 | — | — |
+| D（ng0+cd30） | — | — | 56.1% | 0.6 | 303 | — | — |
+| E（+quietHold） | 16 | 48% | 57.0% | 0.6 | 313 | 1.4 | 0 |
+| **F（E+shootHoldDefend 全量）** | **16** | **48%** | **69.1%** | **0.7** | **406** | **1.1** | **0** |
+| G（F+威胁必须可射击） | 16 | 48% | 58.0% | 0.6 | — | 1.3 | 0 |
+| H（F+expectMin 0.5） | 3 | 52% | 59.9% | 0.6 | — | — | — |
+| v3（F + every 6 / horizon 240 / cooldown 0 / duel，时间门仍全量） | 1.0 | 60.0% | 71.1% | 0.7 | 472 | 1.0 | 0 |
+| I（back=10，v3 + 时间门限定残局 `shootStaleMaxEnemies=1`） | 1.0 | 60.0% | 74.1% | 0.8 | 516.8 | 0.9 | 0 |
+| **I′ = 当前缺省（back=15，其余同 I）** | **1.0** | **60.0%** | **74.3%** | **0.8** | **529.7** | **0.8** | **0** |
+
+结论与代价：切换时机差 p50 **149 → 16 → 1.0**、召回 **30% → 69% → 71% → 74.1%**、
+最长连续 **→ 406 → 472 → 516.8 拍**；SHOOT 拍伤害/拍始终 ≥ 人类（0.8），SHOOT 拍基地掉血恒 0。
+接管口径从段前 10 拍改为 **15 拍**后（用户 2026-12-15 指令）：召回 74.1% → **74.3%**、
+最长连续 516.8 → **529.7**、持续比 ≥0.8 占比 56% → **60%**，切换指标全面微升；
+但 SHOOT 期效率回落——每 SHOOT 拍伤害 0.9 → **0.8**（追平人类）、窗口击杀 93 → **78**、
+命中率 44.6% → **36.9%**、整窗基地掉血 151 → **158**（仍全部落在非 SHOOT 拍）。
+back=10 时差距已从「打不准」转成「SHOOT 覆盖不足 + 非 SHOOT 拍的效率」；back=15 把
+多出的 5 拍预热花在了非 SHOOT 目标上，覆盖率涨、单次交火质量降。精确率各轮都是 100%
+（规则从不早于人类进 SHOOT）；接管时人类还不是 SHOOT 的 23 段**全部**进入（p50 2.0、
+|delta|≤10 56.5%），长尾 7 段 >100 拍（g137 seg0 **446**、g136 236、g81 237、g167 143…）。
+
+两轮改动：①F → v3 —— 面板 replan 节拍 `every` 12→6、`shootHorizon` 120→240、`shootCooldown`
+30→0、`shootDuel` true；②v3 → I —— `shootStaleTicks` 180 加 `shootStaleMaxEnemies=1`：时间门只在
+剩 ≤1 辆时启用（多车窗口的「等车进火线」空窗不该被 3 秒无开火切碎；x202 上与关掉该门逐位一致，
+g77 仍需兜住）。代价是每 SHOOT 拍伤害 1.0 → 0.9（仍 > 人类 0.8）、整窗基地掉血 108 → 151。
+
+**否证记录（勿重走）**：`shootSpray` / `shootAimNearest` / `shootCarve` / `shootIdleFace` /
+`shootIdleClose` 五个执行器旋钮在 E/F 两档上全部无改善（召回 52–58%、击杀 93–101）；
+`shootExpectMin` 0.5/0.7 会掉召回（0.9 保持）；`shootHoldDefend` 加「威胁可射击」收窄无效（G）。
+退出归因（SHOOT→非 SHOOT，按当拍世界状态回溯）：back=10（I）共 **112** 次 —— other 55 ·
+defend 31 · holdExpectLow 13 · baseBusy 10 · muzzled 3；back=15（I′，当前缺省）共 **101** 次 ——
+other 60 · defend 26 · holdExpectLow 7 · baseBusy 7 · muzzled 1（E 臂旧口径 fallbackHunt ~2900 /
+pickupSafe ~609 / muzzled ~442 / baseBusy ~239 与其不可直接比）。窗口内 activeGoal（I′）：
+SHOOT 74.3% · HUNT 13.1% · HOLD 9.5% · PICKUP 3.1%。
+长尾个案：g137 seg0 迟到 **449** 拍（back=15 口径 446；人类 CARVE+SHOOT，规则在底行 HUNT 巡到
+`expect≥0.9` 的格；trace 里前 448 拍 `exp=0.00 line=0`、第 459 拍 exp 才跳 1.00）源于
+「人类 SHOOT 姿态 ≠ 我方 expect 热度」的语义错配，不是门太严——降 expectMin 反而更差（H/I），
+`shootCarve` 也已在 E/F 否证。g167 seg0（持续比 0.32）的迟到与低覆盖主要是注入节流
+（目标签名不变时 HOLD ≥24 拍才重注入）的机制性空转，窗口基地掉血全部落在这些非 SHOOT 期。
+报告口径：`rEnterLag === -1` 才是「没进过 SHOOT」，负 lag = 接管 lead-in 期已切入（属「≤0」桶）；
+早期分桶表用 `>=0` 把 13 段负 lag 误计成「没进过」，已修正（修正后 25/25 全进、非 SHOOT 前置 23/23）。
+
+### 整局副作用复测（2026-12-15，用户要求）
+
+`auto-goal-game.ts`（整局面板）的 CLI 缺省此前停在**旧档**（`shootHorizon 120` / `cooldown 120` /
+`duel` 关 / `standMaxBase 16` / `shootAfterTick 600` / `pressure 0.2` / `quietHold`、`entryNoLine`、
+`holdDefend` 关），与 `defaultGameTask`（= 长面板交付值）不一致，「缺省 = 当前交付版」不成立。
+已把 CLI 缺省同步到交付值（新增 `--no-shoot-hold-defend`；`--shoot-quiet-hold` / `--shoot-entry-no-line`
+改反选；`--shoot-after` 0、`--shoot-pressure` 0、`--shoot-stand-max-base` 40）。同步后 x202 从头接管：
+
+| 臂（x202 · 202 局） | 胜 | 基地被拆 | 命尽 | 打到预算 | 击杀 p50 |
+|---|---:|---:|---:|---:|---:|
+| **当前缺省（四开关全开 + 新 SHOOT 值）** | **15（7.4%）** | 102 | 14 | 71 | 10 |
+| 旧 CLI 缺省（复现） | **147（72.8%）** | 39 | 14 | 2 | 20 |
+
+归因（各 202 局，同语料）：四个交付开关**全关** 127（62.9%）· 只开 `shootReentry` 87（43.1%）·
+`reentry+entryNoLine` 46 · `reentry+quietHold` 76 · 三开（无 `holdDefend`）36 · 四开 15 ——
+**崩塌是多开关交互**，`shootReentry` 是必要条件；历史整局基准 129–137/185（69.7–74%）。
+即交付版 SHOOT 组在**接管面板**两条口径上达标，但**不能直接当整局缺省**；整局口径仍按用户指示
+暂不裁决，读数存档于 `tmp/agg-rule-x202*`。
+
+详见 `DECISIONS §2026-12-15-rule-ai-shoot-delivery-v2`（前身：`§2026-12-15-rule-ai-shoot-holddefend`）。
+
+### 从长 SHOOT 段前 15 拍接管 · x202 胜率（2026-12-15，用户要求）
+
+口径：x202 中**每局第一条 ≥1000 拍人类 SHOOT 段**前 `back=15` 拍接管（t0 = start−15），注入 t0 的人类
+目标集后由规则臂自主跑到关卡终局；分母 = 有长段的 **24 局**（其余 178 局无接管点）。超帧余量
+`+2400`（与整局面板 `frames+2400` 同口径）；记 `clear/base/died/timeout`。
+
+| 臂（24 局 · 同批游戏） | 通关 | 基地被拆 | 阵亡 | 未到终局 | 人类同局对照 |
+|---|---:|---:|---:|---:|---:|
+| **段前 15 拍接管（every=6，交付缺省）** | **7（29.2%）** | 9 | 1 | 7 | 24（100%） |
+| 段前 15 拍接管（every=12 对照） | 7（29.2%） | 9 | 3 | 5 | 24（100%） |
+| 从头接管（t=0，当前缺省，整局面板同局） | 3 | 12 | 2 | 7 | 24（100%） |
+
+要点：①「段前 15 拍」比「从头接管」在同一批 24 局上通关多（7 vs 3），但距人类 24/24 仍远；
+② 负场里**基地被拆 9** 是主因（多为残局不守家，剩敌 2–15 不等），未到终局 7 局终局时剩敌
+1–9 辆（真僵持/清不完，非预算假象——超帧 +2400 后仍如此）；③ every 6→12 通关数不变，结构与代价
+在阵亡/超时之间挪动；④ 本口径只回答「接管后能不能赢」，不改变「交付 SHOOT 组不可直接当整局缺省」
+的结论（整局 15/202 = 7.4%）。
+
+
+### 2026-12-15 整局修复：退出口冷却 / 全局 stale / 单段 240 拍承诺（DECISIONS §rule-ai-shoot-persistent-fix）
+
+症状：交付组 x202 整局 15/202、长段前 15 拍接管到终局 7/24。逐拍分叉首拍 = **g61 k=360**：
+规则在 (11,15)（朝北被砖堵死）自选开 SHOOT，人类同拍在 (15,14)（朝北通、车在线）；规则随后
+2182 拍 SHOOT 中 1631 拍空转、只杀 2 辆。三层原因：多车时 `shootStaleMaxEnemies=1` 关掉了
+no-fire 时间门；`exitShoot` 之前只在 muzzled/离位写冷却，stale/基地安静/expect 低退出后 30–60 拍
+立刻重入；`shootHoldDefend`/`shootQuietHold` 让站定无视 DEFEND/基地 12 格安静门。
+
+修复（缺省同步两面板）：
+- `exitShoot()` 覆盖所有退出口并写 `shootCooldown`（缺省 **120**）；新增 `shootMaxTicks` 缺省 **240**
+  （人类 SHOOT 平均段长 ~192 拍，1880 段；一段到期交回 HUNT 并进冷却）；
+- `shootStaleMaxEnemies` 缺省改 **999**（全局；人类长 SHOOT 拍 gap>180 仅 0.9%）；
+- `shootHoldDefend`/`shootQuietHold` 缺省改 **false**；新增 A/B 旋钮 `shootEntryHorizon`
+  （缺省 240）、`shootEntryNorthClear`/`shootEntryNearMax`/`shootStaleByHit`（缺省关）。
+
+读数（x202，同语料）：
+
+| 臂 | 整局胜（/202） | 基地被拆 | 超时 | 击杀 p50 | 长面板 delta p50 | 召回 | 最长连续 | SHOOT 拍伤害/拍 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 交付版（旧缺省） | 15 | 102 | 71 | 10 | 1.0 | 74.3% | 529.7 | 0.8 |
+| **新缺省（240 拍承诺 + cd120 + 全局 stale + 关两门）** | **103（51.0%）** | 68 | 10 | 20 | **1.0** | **37.6%** | 187.4 | **2.3** |
+| 旧无 SHOOT 基线 | 147 | 39 | 2 | 20 | — | — | — | — |
+
+残差（未解决，已记 DECISIONS）：新缺省距旧基线仍差 44 胜；长段召回 74.3→37.6 是单段 240 + 冷却的
+直接代价。扫描确认当前 Pareto 前沿上无「>130 胜且召回 >50%」的配置（延长 `shootMaxTicks` 或保留
+quietHold 换召回即掉胜场）；下一步需改 SHOOT 执行器（站定期的对枪/走位/收家）或从录像学习人类
+SHOOT 退出时机，不能再靠放宽粘滞门换召回。
+
+### 2026-12-15 基准改 ≥200 拍 / 提前 20 拍 + 几何选位器 + 严格互斥
+
+用户新口径：以 **≥200 拍**人类 SHOOT 段为基准、**提前 20 拍**接管；切换时机 ±20 拍内即可，
+但据守位置要求尽量精确同格；选位必须由出生点/敌人重心/火线覆盖/安全性实时计算，不得记忆人类格。
+
+- **基准口径**：`long-shoot-cmp.ts` 缺省改 `--min-len 200 --back 20`；有效段 380（369–371 有 delta）。
+- **严格互斥（用户口径）**：人类标签同拍同时含 DEFEND(type 3) 与 SHOOT(type 6) ⇒ 去掉 SHOOT
+  （`shootSegmentsOf` / `loadLabels` 双处过滤）；规则层移除 `shootHoldDefend`/`shootEntryDefend`，
+  SHOOT 永不在 DEFEND/基地威胁期间产生。
+- **选位器**：`goal-shoot.ts::pickStanceCell` 按出生点距离场、敌分布重心、四向火线覆盖、安全性
+  与移动成本选格；加车头朝向邻格/靠近最近敌/离基地距离/朝北长射界权重。人为 `shootPickUpW` 无增益已否决。
+- **交付缺省**（`defaultGameTask` + `goalOptionsOf`）：`shootEntryPick:true` · `shootEntryWalk:1` ·
+  `shootPickStepW:1.6` · `shootPickNorthW:1.0` · `shootPickBaseW:0.8` · `shootPickForwardW:1.5` ·
+  `shootPickNearW:1.8` · `shootPickBeatsPickup:true` · `shootQuietHold:true` · `shootMaxTicks:0` ·
+  `shootStaleTicks:0`；`shootMemory` 全链路已删（被否决）。
+- **2026-12-15 全量人类 SHOOT 站位校准**（非神经网络；纯规则权重网格搜索）：取 x202 全部有效
+  SHOOT 段（排除 DEFEND+SHOOT 混合拍，2001 段 / 293,719 SHOOT 拍 / 2142 个唯一人类站位），
+  在接管后第一次重规划的真实规则世界（`t0+6`）提取候选格特征，目标 = 人类该段实际据守格；
+  偶数局训练 / 奇数局留出，按占用拍数加权 + 长段起点平衡，固定特征权重定为
+  `openLanes 0.15 · spawnCov 0.05 · cenAlign 0.05 · eCov 0.10 · fireArea 0.045 ·
+  muz −2.5 · closeRisk −0.35`（可调项见上）。离线留出集：全部站位 top1 40.05%→**41.46%**、
+  长段起点 top1 57.96%→**59.87%**、长段 top2 80.25%→**83.44%**。
+  硬条件 `dBase≥6` 改为只保留 `dBase≤maxBase`：原条件直接排除了 6.4% 人类站位（137/2142）与
+  6.6% 段首（133/2001），放宽后覆盖 92.3% 人类站位（1978/2142）。
+
+无 `--over` 实测（x202 · ≥200 拍 · back=20；注意：此读数在 `shootPickStay` 加入前；新口径 back=200 见下一节）：
+
+| 口径 | 修正后基线 | 新缺省 |
+|---|---:|---:|
+| delta p50 | −13.0 | **−3.0** |
+| \|delta\|≤10 | 15.4% | **87.0%** |
+| 早于人类 <−10 | 66.6% | **0.0%** |
+| 精确率 / 召回 | 100% / 51.6% | **100% / 66.9%** |
+| 首次进 SHOOT 落点同格 / ≤1 格 | 27.0% / 77.9% | **45.5% / 77.8%** |
+| 双方同拍 SHOOT 同格 / ≤1 格 | 21.3% / 55.4% | **42.7% / 66.2%** |
+
+位置同格率仍未到 100%：校准后离线约 1/6 的长段起点在首个候选集内仍选到邻格而非人类格；
+剩余误差主要在「人类留原地/向上」与规则车头朝向/近敌选择不一致（约 1 格内 77.8%）。
+接管后胜率按用户指示本轮不裁决、未重测。
+
+### 2026-12-15 提前 200 拍接管验收实测 + 选位先占当前格（DECISIONS §2026-12-15-rule-ai-shoot-align-200-user）
+
+用户新期望：①人类 SHOOT 段前 **200 ticks** 接管，规则在人类切入 **±20 ticks** 内切 SHOOT；②规则选取的据守位置与人类选位同格率 **>90%**。先实测拆清两条口径：
+
+| 口径 | 读数 |
+|---|---:|
+| 闭环 back=200（x202 380 段，`--back 200`）delta | p50 −114.0 · \|delta\|≤20 **32.7%** · 早切 65.7% |
+| 闭环 back=200 首次落点同格 / ≤1 格 | **7.7%** / 14.9% |
+| 闭环 back=200 oracle（每 replan 注入人类目标流，40 局/60 段）时机 ±20 | **100%**（标签直接给） |
+| 同 oracle 的落点同格 / ≤1 格 | 仅 **11.7%** / 23.3%（p50 3 格） |
+| 人类自己 start−200 位置 vs 段首站位同格 / ≤1 | 9.5% / 17.4% |
+| 闭环 back=200 且 \|delta\|≤20 的段落点同格 | 16.3% |
+| **选位器快照口径**：人在 SHOOT 切入拍调用 `pickStanceCell` 同格（旧权重） | 19.2%（≤1 98.2%） |
+| **选位器快照口径** + `shootPickStay`（先占当前合格格） | **95.5%**（363/380，≤1 98.2%，无解 7） |
+
+结论：闭环 back=200 下两条期望均**未达成且上界不足**——oracle 直接喂人类目标流，时机 100% 但 200 拍后位置同格只有 11.7%；且 SHOOT 标签是「同一格静止≥60 拍 + 开火」的事后标签，规则在段首无法从当前 World 因果预知这一停会成为 SHOOT。具备 >90% 的是**选位器在人类切入快照上的口径**：`pickStanceCell` 新增 `preferCurrent`（经 `shootPickStay`，当时缺省开；用户改选 back=20 后缺省关，见下一节）——当前脚下格合格时直接选它，不再为邻格分差多走一步；旧调用签名缺省 false 不变。`tools/sim/human-replay/shoot-stance-eval.ts` 固化该评估。
+
+```bash
+# back=200 闭环面板（显式 --back 200；缺省已按用户选择改 20，报告含 |delta|<=20）
+bun tools/sim/human-replay/long-shoot-cmp.ts --jobs 8 --back 200 --out tmp/ls200
+# 选位器在人类 SHOOT 切入快照上的同格率（同时打印 no-stay / stay）
+bun tools/sim/human-replay/shoot-stance-eval.ts --games 202
+```
+
+负臂（未采纳）：`shootEntryStill`（站定+近 30 拍开火+expect 才开段）闭环 back=200 无改善（±10 30.8%、同格 8.4%）；开环人类世界 `inferGoals` 可把 ±20 从 13.8%→50.3%、同格 3.8%→51.0%，仍不足 90%；关 `shootEntryPick`/收紧 `shootExpectMin`/`shootEntryNearMax`/`shootEntryNorthClear` 等闭环 ±20 均停在 ~40% 档、位置 ≤1 <35%。
+
+### 2026-12-15 用户选择缩短提前接管：缺省改 back=20 + `shootPickStay` 缺省回 false（DECISIONS §2026-12-15-rule-ai-shoot-back20）
+
+用户选择方案 (b)「缩短提前接管拍数（如 back=20）」。`long-shoot-cmp.ts` 缺省 `--back` 200→**20**；`shootPickStay` 缺省 true→**false**（back=20 闭环下开着会掉同格；快照口径 95.5% 保留为显式选项/评估工具）。
+
+全量 x202 · 380 段 · back=20 实测：
+
+| 口径 | 缺省（`shootPickStay:false`） | `shootPickStay:true` | 人类 |
+|---|---:|---:|---:|
+| \|delta\|≤10 | 87.0% | 90.0% | — |
+| \|delta\|≤20 | **88.9%** | **91.9%** | — |
+| 早于人类 <−10 | 0.0% | 0.0% | — |
+| 精确率 / 召回 | 100% / 66.9% | 100% / 75.9% | — |
+| 最长连续 SHOOT 拍（mean） | 235.1 | 270.7 | 426.7 |
+| 首次落点同格 / ≤1 / ≤2 格 | **45.5%** / 77.8% / 91.3% | 26.8% / 78.9% / 93.8% | — |
+| 双方同拍 SHOOT 同格 / ≤1 格 | **42.7%** / 66.2% | 25.8% / 70.9% | — |
+
+back 对照（x202 · 80 局 · `shootPickStay:false`；仅作曲线参考）：back10 ±20 88.7% / 同格 43.3% / ≤1 88.0%；back15 ±20 87.3% / 同格 48.7% / ≤1 83.3%；back20 ±20 88.9% / 同格 45.5% / ≤1 77.8%；back30 ±20 94.0% / 同格 30.0% / ≤1 73.3%（但 \|delta\|≤10 仅 38.0%、早切 53.3%）；back200 ±20 32.7% / 同格 7.7%。
+
+**代价（必须一起看）**：
+- **不是规则推断变强了**：back=200→20 的指标上升主要因为只提前 20 拍，世界发散小；面板在 t0 注入人类目标集，提前 20 拍 ≈ 0.33 秒（60 FPS）的接管余量，实际部署里只剩 20 拍来识别/决策，留给规则自主推理的时间很短；也来不及从远处走到据守格。
+- **两条验收仍只有一条擦边达标**：\|delta\|≤20 88.9%（缺省；`shootPickStay:true` 才 91.9%），**位置同格仍只有 45.5%**，远低于用户期望的 >90%；≤2 格 91.3% 不是同格，不能当 >90% 同格。
+- **缺省在时机 vs 位置间的取舍**：`shootPickStay:true` 用同格 −18.7pp（45.5→26.8）换 ±20 +3.0pp（88.9→91.9）与召回 +9.0pp（66.9→75.9）；因位置缺口最大且两项时机都 ~90%，缺省关掉它保同格。
+- **时长仍短**：召回 66.9%、最长连续 235.1 拍 vs 人类 426.7；需要保留完整 SHOOT 段时仍不够。
+
+```bash
+# 新缺省 back=20 闭环面板
+bun tools/sim/human-replay/long-shoot-cmp.ts --jobs 8 --out tmp/ls20
+# 旧 back=20 口径（若想显式开选位原地）：追加 --over '{"shootPickStay":true}'
+```
+
+### 2026-12-15 选位器火线畅通/覆盖修复（DECISIONS §2026-12-15-rule-ai-shoot-fireline-fix）
+
+根因：旧选位打分里车头邻格 `forwardW=1.5` 与靠近敌车 `nearW=1.8` 远大于火线项（`openLanes 0.15 · eCov 0.1 · fireArea 0.045`），且公式没有「当前无遮挡直射敌车数」与「四向可用车道数」——差 1–2 格段里规则常为了车头/近敌挪到火线更差的邻格。
+
+修复（缺省同步 `auto-goal.ts` / `defaultGameTask` / `goalOptionsOf` / `shoot-stance-eval.ts`）：
+- 新增 `nowHits`（四向严格无砖/钢/基地直射到敌车格数量）权重 `shootPickNowW=2.0`；
+- 新增 `usableDirs`（`laneUse(...,4) !== null` 的方向数）权重 `shootPickLaneW=0.8`；
+- `shootPickForwardW` **1.5→0**、`shootPickNearW` **1.8→1.2**；
+- 确定性测试：敌车 (2,0)、玩家 (3,20) 朝上，旧权重选 (3,19)（打不到列 2），新权重选 (2,20)（当前直射）。
+
+同快照火线对比（人类 start，≤2 格段；旧 337 行 / 新 341 行）：
+
+| 指标 | 旧规则 vs 人类 | 修复后规则 vs 人类 |
+|---|---:|---:|
+| 四向通火线 `openLanes`（胜/负） | 2.10 vs 2.08（33/22） | **2.10 vs 2.07（35/25）** |
+| 可用车道 `dirsUsable`（胜/负） | 0.58 vs 0.65（23/41） | **0.67 vs 0.65（36/27）** |
+| 火线面积 `fireArea`（胜/负） | 31.13 vs 31.06（57/65） | **31.41 vs 30.95（68/59）** |
+| 敌覆盖 `eCov`（胜/负） | 1.13 vs 1.16（44/40） | 1.14 vs 1.16（46/39） |
+| 当前直射敌车 `nowClear` | 21.1% vs 22.6% | 21.7% vs 22.6% |
+| 240 拍预期 `ex240` | 2.31 vs 2.38 | 2.33 vs 2.41 |
+| 动态可命中 `nowShoot` | 36.8% vs 39.2% | 36.7% vs 39.3% |
+
+全量面板（x202 · 380 段 · back=20 新缺省）：`|δ|≤10` 86.4% / `|δ|≤20` **90.0%** / 召回 67.7% / 最长连续 237.2；首次落点同格 **43.4%**（旧 45.5，−2.1pp）/ ≤1 78.9%（旧 77.8）/ ≤2 92.4%（旧 91.3）；同拍同格 40.1%（旧 42.7）。仍未完全高于人类：动态命中 `nowShoot`、`ex240` 均值、`eCov` 均值略低；回旧权重用 `--over '{"shootPickForwardW":1.5,"shootPickNearW":1.8,"shootPickNowW":0,"shootPickLaneW":0}'`。
+
+### 2026-12-15 SHOOT 切出契约收紧（DECISIONS §2026-12-15-rule-ai-shoot-exit-contract）
+
+按 `§SHOOT 定位` 的切出表逐条对账并收紧实现与缺省：
+
+- **前提 0（基地安静）**：删除 `shootQuietHold` 全链路参数；任何敌车 `dBase ≤ shootQuietBase`（12）⇒ **立即** `exitShoot()` 写冷却并回 HUNT/DEFEND，不再因已站在位上而豁免。
+- **变化 1（DEFEND）**：`inferGoals` 的 `!defend && baseThreatTank===null` 门保留；`GoalController.setGoals` 在目标集合含 DEFEND 时再过滤掉 SHOOT，外部注入/历史集合也不能在守家时执行 SHOOT。
+- **变化 3（高价值 PICKUP）**：删除 `shootPickBeatsPickup`；安全可达的 freeze/bomb/fence 必先切 PICKUP。
+- **变化 4（expect 低转场）**：删除 `keepWhy` 的 `stanceCellScoreAt ≥ shootPickMinScore` 回退；`expectAtCell(hold)` 低于 `shootHoldMin` 即转场，不再用选位分数续段。
+- 测试：新增「已激活 SHOOT 在基地受压进入 DEFEND 时自动退出」「基地安静门失守立即退出并挂冷却」；`tests/nn/auto-goal.test.ts` 58 pass、`bun run build` 通过。
+
+### 2026-12-15 SHOOT 质量优先窄门（DECISIONS §2026-12-15-rule-ai-shoot-quality-gate）
+
+用户口径：SHOOT 是胜率上 80% 的关键，**不能关**；用窄门把 SHOOT 从「空站」改成「有当前火线才打」：
+
+- `pickStanceCell`（新权重 `nowW > 0`）：候选格 `nowHits === 0` 直接淘汰（只在当前有可直射火线的格里选）；旧权重 `nowW=0` 保留原口径。
+- 进入/续段：`shootEntryNoLine` 缺省 **false**（重入要求当前 `anyInLine`）；`covered` 分支有当前火线（`anyInLine`）时继续打，且 **不因** `shootMaxTicks`/`shootStaleTicks` 计时退出；无当前火线时最多等 60 拍（缺省 `shootMaxTicks=60`、`shootStaleTicks=60`）；`pickStanceCell` 新开段必须有当前火线，不能只靠未来 `expectAtCell`。
+- 位置范围：`shootStandMaxBase` 缺省 40→**16**；`shootEntryPick=true` 保留几何选位器。
+- DEFEND 结束的 180 拍 SHOOT 窗口补上 `baseThreatTank===null` 与基地安静门（任意敌车 `dBase ≤ shootQuietBase` 不放行）；修复 g33 k=3010 base=34 时仍开 SHOOT 的空档。
+
+202 局消融（当前代码，x202 从头接管）：
+
+| 配置 | 胜 / 202 | 基地被拆 | 命尽 | 超时 | SHOOT 总拍 | 空转 |
+|---|---:|---:|---:|---:|---:|---:|
+| 切出契约后缺省（`entryNoLine=true`, max/stale 0, standMax 40） | 52（25.7%） | 77 | 24 | 49 | 375,114 | 52.4% |
+| 初版窄门（`entryNoLine=false`, max 240/stale 180, standMax 16, picker 硬门） | 118（58.4%） | 56 | 22 | 6 | 30,687 | 25.3% |
+| 再加 DEFEND 后窗口基地安静门 | 128（63.4%） | 52 | 20 | 2 | 27,860 | 24.7% |
+| **最终缺省（再把无当前线宽限改 60/60）** | **134（66.3%）** | 47 | 18 | 3 | 10,756 | 20.5% |
+| 自选开段关（`--no-shoot-entry-pick --no-shoot-reentry`，60/60） | 132（65.3%） | 43 | 23 | 4 | 7,278 | 24.3% |
+| `--no-shoot` 诊断基线 | 147（72.8%） | 39 | 14 | 2 | 0 | — |
+
+结论：切出+窄门把 52→**134**（+82 胜），SHOOT 总拍从 375k 降到 10.7k、空转 20.5%，但离 147 无 SHOOT 基线仍差 13 胜、距 80%（≥162）差 28 胜。剩余差距在：无 SHOOT 时 HUNT 会主动追击；当前 SHOOT 仍只是「站定打当前线」，没有提供比 HUNT 更高的击杀/控线收益（`--no-shoot` 能到 147）。下一步应改 SHOOT 执行层的输出（移动/预判/连杀）或让 SHOOT 与 HUNT 共用追车定位，而不是继续加停留门。
+
+### 2026-12-15 选位器预测火线覆盖（DECISIONS §2026-12-15-rule-ai-shoot-predict-line）
+
+用户指出当前直射判据不科学（敌车会走，走过去+子弹飞行期间早已离位）；改成 N 拍后敌车可达站位：
+
+- `StanceContext.enemyWalk` 为每辆敌车预计算 `walkDistField`（BFS，砖/钢/水挡）；
+- 候选格四向无遮挡火线逐格 `k`：`travel = steps·CELL/player.speed + k·CELL/player.bulletSpeed`，敌车走 `ed` 格耗时 `ed·CELL/enemy.speed`；仅耗时 ≤ travel 的可达格计分；
+- 每车取最高权重：当前同线(ed=0)=1，需走 `ed` 格=`1/(1+4·ed)`；求和为 `futureHits`，硬门 `maxHitW < 0.2` 淘汰（当前同线或差 1 格可达）；`nowW=0` 旧口径不变；
+- 新用例「当前不同线、1 格可走进未来火线也能选中」；`tests/nn/auto-goal.test.ts` 61 pass、`bun run build` 通过。
+
+x202 整局阈值扫描（旧当前直射硬门 134）：任意 >0 →109（拆59/命尽24/超时10）· ≥0.1 →113 · **≥0.2 缺省 →123（60.9%，拆57/命尽16/超时6，SHOOT 11,647 拍 / 空转 21.9%）** · ≥0.5 →131。预测放宽会多开「敌车还没进线」的 SHOOT；0.2 保留 1 格前瞻，代价 −11 胜。
 
 ## 基准：人类目标 vs 自我规划（2026-12-12 校准）
 
@@ -904,3 +1204,38 @@ g61 的败因是一次 DEFEND 期拾取：基地已 77/120、走廊装甲在场�
 `TRACE_HITS` 逐拍归属证实：规则 10 次命中全落在贴身小车，**652 全程满血**；玩家被新生车顶在
 顶部口袋 (4–9,1–7) 卡死 ~350 拍。看门狗式「放弃当前目标」（`stallAbandonTicks`）能救这局
 （窗口 197→198），但整局面板 135→120，已否决，详见 DECISIONS §rule-ai-g160-stall-probe。
+
+### 2026-12-15 SHOOT 出场条件分析与非防御出场门（DECISIONS §rule-ai-shoot-exit-drain-prewarn）
+
+x202 有效 SHOOT 段 1767 次出场（严格互斥）：
+- **77.1% 真实出场**（原始 SHOOT 消失）：出场拍人类 93–100% 开始按方向键移动（段内 hold 仅 5.6%），下一目标 HUNT 32.8% / NAVIGATE 13.5% / FREEZE 13.8% / HOLD 9.4% / PICKUP 6.2%；此时 `defendThreats>0` 仅 3.7%、`baseThreatTank` 0.1%、最近敌 dBase 中位 20；`expect240<0.5` 2–11%、`expect60<0.5` 34–60%。靠 #1 DEFEND 门抓不到，且等它成立中位晚 205 拍（900 拍内不成立 52%）。
+- **22.9% DEFEND 混合出场**（`DEFEND+SHOOT` 严格互斥切出）：玩家几乎不动（4.2%）、仍开火（84.2%）；最近敌 dBase 中位 15，dBase≤16 占 58%。
+- **中心格 vs 左上角**：把规则 `cellOfTank` 换中心格后 label DEFEND⇒规则 0%（原 17.4%）、混合出场 defendN 100%（原 46.2%），但整局 129→112 / gate0.5 134→119（守位几何按左上角标定）；**否决全局改缺省**，仅保留结论供离线分析。
+- **新缺省（gate0.5）**：`shootExitDrainHorizon=120 / DrainMin=0.9`（无火线 + 短窗 expect<0.9 主动退）+ `shootExitPreBase=24`（dBase≤24 + 进攻几何前置预警）。整局 134→**139/202（68.8%）**（拆 37 / 命尽 23 / 超时 3 / 击杀 p50 20）；但长面板召回 8.3%→**5.3%**、delta p50 44——出场门缩短了 SHOOT 段长，和召回目标仍冲突；距 80%（162）差 23 胜。
+- **2026-12-15 21:15 基线纠正（DECISIONS §rule-ai-shoot-restore-legacy-defaults）**：验收门槛是 HEAD 4afce2d5 的 `last100-cmp --tail 1000` **197/202**（不是从头 147）；上述 drain/pre/gate0.5 缺省已撤回为 opt-in，`defaultGameTask`/CLI 恢复旧 SHOOT 缺省后 `last1000=197/202`、从头 147。对齐优先臂读数（长面板召回 35% / 接管 11/14 / last1000 188；stanceHop 续接臂召回 54% / last174）仍以 last1000 回退为代价，硬门②未达，继续改执行/选位。
+
+### 2026-12-15 长 SHOOT 对齐臂 pd50（opt-in；last1000 197 不回退 / 接管 13/14）
+
+`--over` preset（不改缺省；默认 `last1000=197/202`、从头 `147/202` 保持）：
+
+```json
+{"shootEntryPick":true,"shootPressureMax":0,"shootAfterTick":0,"shootStandMaxBase":40,"shootExitPreBase":20,"shootEndgameOff":4,"shootPickGateW":0,"shootStaleTicks":60,"shootPickBaseW":0,"shootPickNearW":0,"shootPickStepW":2.5,"shootEntryMinHp":200,"shootEntryMaxRow":23,"shootPostDefMinHp":50}
+```
+
+- 读数：`last100-cmp --tail 1000` **197/202**（losses 110,147,160,165,178）；`long-shoot-cmp --min-len 1000 --back 15 --until-end --first-only` **13/14**（仅 g188 阵亡；默认 12/14）；`--min-len 200 --back 20` 380 段：δ p50 −7、|δ|≤10 76.6%、精确率 100%、召回 **21.6%**（默认 1.9%）、落点同格 24.6% / ≤1 71.1%、同拍同格 19.6% / ≤1 57.1%。
+- 三个新 opt-in 门：`shootEntryMinHp`（picker 入口最低血）、`shootEntryMaxRow`（picker 入口行上限）、`shootPostDefMinHp`（DEFEND 后 180 拍 postDef 窗口最低血，独立于前者）。
+- 消融：`shootEntryMinHp` 是 last1000 承重门（=0 ⇒ last1000 191、g188 通关）；`shootPostDefMinHp=50` 保 g158（=0 ⇒ last1000 196）；`stale120` 11/14+196、`endgameOff2` 12/14+192、`dodge` 12/14+194 均否决。
+- 未解决：take 差 g188（hp 门挡住低血重入 SHOOT，v2 无门时 hp7 重入通关但 last1000 191）；g160/g178 未翻胜；长段持续比低（<0.25 占 64.3%，平均 313 vs 人类 1597 拍），已定位到冰面滑出据守格（`covered=0` 反复换格/退出）与 HUNT 追车，需改执行。详见 DECISIONS §2026-12-15-rule-ai-shoot-align-arm-pd50。
+
+### 2026-12-15 对齐臂全局从头接管补齐（`shootAlignTakeoverOnly`：111→147）
+
+- 现象：pd50 全开在 x202 **从头整局接管**只有 111/202（默认 147）；消融定位到 4 个承重旋钮 `shootPressureMax:0` / `shootAfterTick:0` / `shootStandMaxBase:40` / `shootEntryPick:true`（其余旋钮单开均 147）。长 SHOOT 接管与从头开局早期**完全同态**（g27 t0=357 / base=120 / 剩敌 20 / preSig CARVE+SHOOT），人类在该处选 SHOOT、规则自选 SHOOT 却丢节奏，状态门无法区分。
+- 决定：新增 opt-in `shootAlignTakeoverOnly`（进对齐臂 preset）+ 上下文 `takeover`（`long-shoot-cmp-run` / `last100-cmp-run` 在 t0 注入人类目标集 ⇒ 置 true；`auto-goal-game` 自跑为 false）。非接管上下文时 4 个承重旋钮回落面板默认（0.2 / 600 / 16 / false），其余中性旋钮保留。
+- 新对齐臂 preset：
+  `{"shootEntryPick":true,"shootPressureMax":0,"shootAfterTick":0,"shootStandMaxBase":40,"shootExitPreBase":20,"shootEndgameOff":4,"shootPickGateW":0,"shootStaleTicks":60,"shootPickBaseW":0,"shootPickNearW":0,"shootPickStepW":2.5,"shootEntryMinHp":200,"shootEntryMaxRow":23,"shootPostDefMinHp":50,"shootAlignTakeoverOnly":true}`
+- 读数（x202）：从头整局接管 **147/202**（= 默认；原 111）；last1000 **197/202**；长 SHOOT 接管 **13/14**；380 段对齐面板召回 **21.6%**、δ p50 **−7**、落点同格 24.6% / ≤1 71.1%（与 pd50 一致）。默认口径复核 147 / 197 不变。详见 DECISIONS §2026-12-15-rule-ai-shoot-align-takeover-gate。
+
+### 2026-12-15 对齐臂设为默认（用户裁定）
+
+- 默认值更新：`defaultGameTask` / `goalOptionsOf` / `auto-goal-game.ts` / `human-goal-game.ts` / `export-eval-game.ts::ruleGoalOptions` 的 SHOOT 缺省全部 = 对齐臂 preset + `shootAlignTakeoverOnly:true`；`alignFallback` 回落全部对齐旋钮到旧默认，从开局自跑与旧默认逐项一致。
+- 新默认口径（无 `--over`）：`auto-goal-game` 从头 **147/202** · `last100-cmp --tail 1000` **197/202** · 长 SHOOT 接管 **13/14** · 380 段召回 **21.6%** / δ p50 **−7** / 同格 24.6% / ≤1 71.1%。

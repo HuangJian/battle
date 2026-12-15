@@ -68,6 +68,21 @@ export interface GameTask {
   shootStandMaxBase: number
   /** 基地安静门（格）：有敌车进到基地 dBase ≤ 该值以内就不站定。 */
   shootQuietBase: number
+  /** 开段清场半径（0=关；见 `AutoGoalOptions.shootEntryClearBase`）。 */
+  shootEntryClearBase?: number
+  /** 开段防守时态门（0=关；见 `AutoGoalOptions.shootEntryDefendHold`）。 */
+  shootEntryDefendHold?: number
+  shootEntryFreshGate?: boolean
+  shootEntryFreshWindow?: number
+  shootPickMuzzleAllow?: number
+  shootEntryEndgameOff?: number
+  shootEntryMaxRemaining?: number
+  shootEntryMinKills?: number
+  shootEntryMinHp?: number
+  shootPostDefMinHp?: number
+  shootEntryMaxRow?: number
+  /** 贴身护栏：最近活敌 ≤ N 格时不站定（0 = 关）。 */
+  shootNearGuard: number
   opening: boolean
   openingWindow: number
   baseFallback: boolean
@@ -105,12 +120,59 @@ export interface GameTask {
   shootSpray?: boolean
   /** 对枪放行 / 据守不查安静门（缺省关；见 `AutoGoalOptions`）。 */
   shootDuel?: boolean
-  shootQuietHold?: boolean
   /** 自选重入（缺省 false = 2026-12-13 面板缺省；A/B 用 `--shoot-reentry` 打开）。 */
   shootReentry?: boolean
   /** 段尾小挪（格；0 = 关）。 */
   shootEntryNoLine?: boolean
+  /** 开段预期窗口（拍；缺省 = shootHorizon）。 */
+  shootEntryHorizon?: number
+  /** 自选开段要求朝北长射界（缺省 false）。 */
+  shootEntryNorthClear?: boolean
+  /** 自选开段要求最近活敌 ≤ 该格距（0 = 关）。 */
+  shootEntryNearMax?: number
+  /** 单段 SHOOT 最长承诺（拍；0 = 关）。 */
+  shootMaxTicks?: number
+  /** 非防御主动出场①：短窗预期枯竭（0=关；见 `AutoGoalOptions.shootExitDrainHorizon`）。 */
+  shootExitDrainHorizon?: number
+  shootExitDrainMin?: number
+  /** 基地前置预警 dBase 格（0=关）。 */
+  shootExitPreBase?: number
   shootEntryPick?: boolean
+  /** 几何选位器最低分（缺省 0.2；见 `AutoGoalOptions.shootPickMinScore`）。 */
+  shootPickMinScore?: number
+  /** 几何选位器每步移动成本（缺省 0.9）。 */
+  shootPickStepW?: number
+  /** 几何选位器朝北长射界权重（缺省 0.25）。 */
+  shootPickNorthW?: number
+  /** 几何选位器离基地距离权重（缺省 0）。 */
+  shootPickBaseW?: number
+  /** 几何选位器车头朝向邻格加分（缺省 0）。 */
+  shootPickForwardW?: number
+  /** 几何选位器靠近最近敌车加分。 */
+  shootPickNearW?: number
+  /** 几何选位器当前直射火线敌车数权重。 */
+  shootPickNowW?: number
+  /** 几何选位器四向可用车道数权重。 */
+  shootPickLaneW?: number
+  /** 预测火线硬门阈值（缺省 0.2；见 `AutoGoalOptions.shootPickGateW`）。 */
+  shootPickGateW?: number
+  /** 预测命中在选位打分里的附加权重（缺省 1；0 = 只用 nowHits）。 */
+  shootPickFutureW?: number
+  /** 续约也认预测火线（缺省 false；见 `AutoGoalOptions.shootKeepPredict`）。 */
+  shootKeepPredict?: boolean
+  /** 选位命中脚下时直接开 SHOOT（缺省 false；见 `AutoGoalOptions.shootEntryDirect`）。 */
+  shootEntryDirect?: boolean
+  /** 选位器开段必须有当前火线（缺省 false；见 `AutoGoalOptions.shootPickNeedLine`）。 */
+  shootPickNeedLine?: boolean
+  /** 选位器开段的最小预期（缺省 0 = 关；见 `AutoGoalOptions.shootPickMinExpect`）。 */
+  shootPickMinExpect?: number
+  /** 对齐参数仅在接管上下文生效（缺省 false；见 `AutoGoalOptions.shootAlignTakeoverOnly`）。 */
+  shootAlignTakeoverOnly?: boolean
+  /** 本次运行处于接管人类目标集上下文（takeover 面板 runner 置 true；缺省 false）。 */
+  takeover?: boolean
+  /** 几何选位器 SHOOT 压过高价值 PICKUP。 */
+  /** 选位先占当前合格格（缺省 false；见 `AutoGoalOptions.shootPickStay`）。 */
+  shootPickStay?: boolean
   shootIntercept?: boolean
   shootInterceptHold?: boolean
   shootSprayAim?: boolean
@@ -128,6 +190,12 @@ export interface GameTask {
   shootHopTicks?: number
   shootHopMargin?: number
   shootHopMinShootTicks?: number
+  /** SHOOT 段「多久没开过枪 ⇒ 不再续约」；0 = 关。缺省取 env `RULE_SHOOT_STALE`（180）。 */
+  shootStaleTicks?: number
+  /** 时间门只在剩 ≤ 该值时启用（缺省 1：只兜残局最后一辆，不切多车窗口的空窗）。 */
+  shootStaleMaxEnemies?: number
+  /** stale 门按「上次命中」计（缺省 false）。 */
+  shootStaleByHit?: boolean
   /** 空闲转向开放走廊（缺省关）。 */
   shootIdleFace?: boolean
   /** 只从有解路径开火（关盲射/压制/松射三条兜底）。 */
@@ -375,25 +443,65 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootStillOnly: false,
     shootOnlyPrimary: false,
     shootMaxHitTicks: 12,
-    shootAfterTick: 600,
-    shootEndgameOff: 0,
-    shootPressureMax: 0.2,
+    // 对齐臂（pd50 + shootAlignTakeoverOnly）现为默认：接管上下文用对齐参数，
+    // 从开局自跑（takeover=false）自动回落旧默认口径（147/202 不回退）。
+    shootAfterTick: 0,
+    shootEndgameOff: 4,
+    // 长 SHOOT 段接管面板（x202，≥1000 拍、提前 10 拍接管）选出的交付值：把「进 SHOOT 太晚」
+    // 的 delta p50 从 149 拍压到 16 拍，召回 30% → 69%；SHOOT 拍伤害/拍 1.1 > 人类 0.8，
+    // SHOOT 拍基地掉血 0。见 docs/rule-ai.md §长 SHOOT 段接管面板 与 DECISIONS
+    // §2026-12-15-rule-ai-shoot-holddefend。
+    shootPressureMax: 0,
     shootPressureBand: 40,
     shootPlayerMaxBase: 0,
     shootStand: true,
+    // 第二轮（同日）：replan 节拍 every 12→6、shootHorizon 120→240、shootCooldown 30→0、
+    // shootDuel true —— delta p50 16→1、|delta|≤10 48%→60%、召回 69%→71.1%、最长连续 406→472；
+    // SHOOT 拍基地掉血仍 0。见 docs/rule-ai.md §长 SHOOT 段接管面板 与 DECISIONS
+    // §2026-12-15-rule-ai-shoot-holddefend。
     shootHorizon: 120,
     shootExpectMin: 0.9,
     shootHoldMin: 0.5,
     shootHoldHorizon: 240,
     shootCooldown: 120,
-    shootStandMaxBase: 16,
+    shootStandMaxBase: 40,
     shootQuietBase: 12,
+    shootNearGuard: 0,
     shootDuel: false,
     shootCarve: false,
     shootSpray: false,
-    shootQuietHold: false,
+    // 2026-12-15 用户口径「SHOOT 是 80% 关键、不能关」：保留 SHOOT，但只在
+    // 当前有火线目标时开段；无当前线最多再等 60 拍（max/stale 60），交火中不因计时退出。
     shootReentry: true,
     shootEntryNoLine: false,
+    shootEntryPick: true,
+    shootEntryMinHp: 200,
+    shootEntryMaxRow: 23,
+    shootPostDefMinHp: 50,
+    shootEntryMaxRemaining: 0,
+    shootEntryMinKills: 0,
+    shootAlignTakeoverOnly: true,
+    takeover: false,
+    shootEntryWalk: 1,
+    shootEntryHorizon: 240,
+    shootMaxTicks: 0,
+    shootExitDrainHorizon: 0,
+    shootExitDrainMin: 0.5,
+    shootExitPreBase: 20,
+    shootPickMinScore: 0.2,
+    shootPickStepW: 2.5,
+    shootPickNorthW: 1.0,
+    shootPickBaseW: 0,
+    shootPickForwardW: 0,
+    shootPickNearW: 0,
+    shootPickNowW: 2.0,
+    shootPickLaneW: 0.8,
+    shootPickGateW: 0,
+    shootPickFutureW: 1,
+    shootKeepPredict: false,
+    shootEntryDirect: false,
+    shootPickStay: false,
+    shootStaleTicks: 60,
     shootHop: 0,
     shootIdleFace: false,
     shootSolutionOnly: false,
@@ -459,8 +567,8 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootOnlyPrimary: task.shootOnlyPrimary,
     shootMaxHitTicks: task.shootMaxHitTicks,
     shootAfterTick: task.shootAfterTick,
-    shootEndgameOff: task.shootEndgameOff ?? 0,
-    shootPressureMax: task.shootPressureMax ?? 0.2,
+    shootEndgameOff: task.shootEndgameOff ?? 4,
+    shootPressureMax: task.shootPressureMax ?? 0,
     shootPressureBand: task.shootPressureBand ?? 40,
     shootPlayerMaxBase: task.shootPlayerMaxBase,
     shootStand: task.shootStand,
@@ -469,17 +577,52 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootHoldMin: task.shootHoldMin,
     shootHoldHorizon: task.shootHoldHorizon,
     shootCooldown: task.shootCooldown,
-    shootStandMaxBase: task.shootStandMaxBase,
+    shootStandMaxBase: task.shootStandMaxBase ?? 40,
     shootQuietBase: task.shootQuietBase,
+    shootEntryClearBase: task.shootEntryClearBase ?? 0,
+    shootEntryDefendHold: task.shootEntryDefendHold ?? 0,
+    shootEntryFreshGate: task.shootEntryFreshGate === true,
+    shootEntryFreshWindow: task.shootEntryFreshWindow ?? 600,
+    shootPickMuzzleAllow: task.shootPickMuzzleAllow ?? 0,
+    shootEntryEndgameOff: task.shootEntryEndgameOff ?? 0,
+    shootEntryMaxRemaining: task.shootEntryMaxRemaining ?? 0,
+    shootEntryMinKills: task.shootEntryMinKills ?? 0,
+    shootEntryMinHp: task.shootEntryMinHp ?? 200,
+    shootPostDefMinHp: task.shootPostDefMinHp ?? 50,
+    shootEntryMaxRow: task.shootEntryMaxRow ?? 23,
+    shootNearGuard: task.shootNearGuard ?? 0,
     shootDuel: task.shootDuel === true,
     shootDuelAligned: task.shootDuelAligned === true,
-    shootQuietHold: task.shootQuietHold === true,
-    shootReentry: task.shootReentry === true,
+    shootReentry: task.shootReentry !== false,
     shootEntryNoLine: task.shootEntryNoLine === true,
-    shootEntryPick: task.shootEntryPick === true,
+    shootEntryHorizon: task.shootEntryHorizon,
+    shootEntryNorthClear: task.shootEntryNorthClear === true,
+    shootEntryNearMax: task.shootEntryNearMax ?? 0,
+    shootMaxTicks: task.shootMaxTicks ?? 0,
+    shootExitDrainHorizon: task.shootExitDrainHorizon ?? 0,
+    shootExitDrainMin: task.shootExitDrainMin ?? 0.5,
+    shootExitPreBase: task.shootExitPreBase ?? 20,
+    shootEntryPick: task.shootEntryPick !== false,
+    shootPickMinScore: task.shootPickMinScore ?? 0.2,
+    shootPickStepW: task.shootPickStepW ?? 2.5,
+    shootPickNorthW: task.shootPickNorthW ?? 1.0,
+    shootPickBaseW: task.shootPickBaseW ?? 0,
+    shootPickForwardW: task.shootPickForwardW ?? 0,
+    shootPickNearW: task.shootPickNearW ?? 0,
+    shootPickNowW: task.shootPickNowW ?? 2.0,
+    shootPickLaneW: task.shootPickLaneW ?? 0.8,
+    shootPickGateW: task.shootPickGateW ?? 0,
+    shootPickFutureW: task.shootPickFutureW ?? 1,
+    shootKeepPredict: task.shootKeepPredict === true,
+    shootEntryDirect: task.shootEntryDirect === true,
+    shootPickNeedLine: task.shootPickNeedLine === true,
+    shootPickMinExpect: task.shootPickMinExpect ?? 0,
+    shootAlignTakeoverOnly: task.shootAlignTakeoverOnly !== false,
+    takeover: task.takeover === true,
+    shootPickStay: task.shootPickStay === true,
     shootIntercept: task.shootIntercept === true,
     shootInterceptHold: task.shootInterceptHold === true,
-    shootEntryWalk: task.shootEntryWalk ?? 5,
+    shootEntryWalk: task.shootEntryWalk ?? 1,
     shootHop: task.shootHop ?? 0,
     shootHopTicks: task.shootHopTicks ?? 240,
     shootHopMargin: task.shootHopMargin ?? 0.5,
@@ -487,7 +630,9 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     // SHOOT 段「多久没开过枪 ⇒ 不再续约」（缺省 **180** = 3 秒；`RULE_SHOOT_STALE=0` 关）。
     // 依据见 `AutoGoalOptions.shootStaleTicks`：g77 最后一辆游走时 SHOOT 钉 1694 拍只开 1 发 →
     // 738 拍；末 500 拍唯一「输人类赢」g178 由拆转胜。调用方每拍传 `lastShotFrame`。
-    shootStaleTicks: Number(process.env.RULE_SHOOT_STALE ?? 180),
+    shootStaleTicks: task.shootStaleTicks ?? Number(process.env.RULE_SHOOT_STALE ?? 60),
+    shootStaleMaxEnemies: task.shootStaleMaxEnemies ?? 999,
+    shootStaleByHit: task.shootStaleByHit === true,
     opening: task.opening,
     openingWindow: task.openingWindow,
     defendLos: task.defendLos,
@@ -584,8 +729,10 @@ export function runGameTask(task: GameTask): GameRow {
   let prevGoals: GoalTokenLike[] = []
   /** 上次目标集里带 DEFEND / defend 的拍（供 `inferGoals` 开「防守刚结束」窗口）。 */
   let lastDefendFrame = -1
+  let lastShootFrame = -1
   /** 上一次玩家**真的打出子弹**的拍（`world.fireDone` 增长时更新）：SHOOT 续约的 stale 门。 */
   let lastShotFrame = w.frame
+  let lastHitFrame = w.frame
   let fireDoneSeen = w.fireDone
   const trace: string[] = []
   const probes: GameProbe[] = []
@@ -604,7 +751,9 @@ export function runGameTask(task: GameTask): GameRow {
         ...goalOptionsOf(task),
         prev: prevGoals,
         lastDefendFrame,
+        lastShootFrame,
         lastShotFrame,
+        lastHitFrame,
       })
       for (let gi = 0; gi < goals.length; gi++) {
         const g = goals[gi]!
@@ -613,6 +762,7 @@ export function runGameTask(task: GameTask): GameRow {
           break
         }
       }
+      if (goals.some((g) => g.type === 7)) lastShootFrame = w.frame
       const sig = goals
         .map((g) => `${g.type}:${g.trackId ?? g.cell ?? '?'}:${g.priority ?? 0}`)
         .join('|')
@@ -698,6 +848,7 @@ export function runGameTask(task: GameTask): GameRow {
       )
     }
     for (const ev of w.consumeEvents()) {
+      if (ev.type === 'enemy_hit') lastHitFrame = w.frame
       if (ev.type === 'tank_destroyed' && ev.tank.isPlayer && ev.by === 'enemy') {
         playerDeaths += 1
       }
