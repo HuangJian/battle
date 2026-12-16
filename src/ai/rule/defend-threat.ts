@@ -281,9 +281,8 @@ export const EDGE_INTERCEPT_ROW_GAP = 8
  * 干等（g154 拆家 1415→2300 的机制）。
  */
 export function edgeGateOpen(world: { tileMap: TileMap; baseHp?: number }): boolean {
-  if (process.env.RULE_EDGE_INTERCEPT === '0') return false
-  if (process.env.RULE_EDGE_RING !== '0' && ringBricksLeft(world as never) > 4) return false
-  if (process.env.RULE_EDGE_HP !== '0' && (world.baseHp ?? 0) > 50) return false
+  if (ringBricksLeft(world as never) > 4) return false
+  if ((world.baseHp ?? 0) > 50) return false
   return true
 }
 

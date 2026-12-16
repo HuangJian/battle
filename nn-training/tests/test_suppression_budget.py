@@ -55,7 +55,12 @@ def _scan() -> dict[str, dict[str, int]]:
     counts: dict[str, dict[str, int]] = {NOQA_F401: {}, TYPE_IGNORE: {}}
     for p in _iter_py():
         rel = p.relative_to(ROOT).as_posix()
-        src = p.read_text(encoding="utf-8", errors="replace")
+        try:
+            src = p.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            # e2e 用例会在 probes/ 下创建并删除临时 `.py`；并行 worker 可能在 rglob 之后、
+            # read_text 之前把它删掉。文件已不存在 ⇒ 本轮没有可数的抑制符，跳过即可。
+            continue
         # 快速前置过滤：没有这两个子串的文件不可能含目标注释（全仓 tokenize 一遍 ~5s，
         # 超过 conftest 的单用例 5s 警告阈值）。过滤只跳过“必然为 0”的文件，不改变计数。
         # 2026-11-20：`type:` 太宽（几乎每个类型注释都带它）⇒ 换成与 `_count_src` 同形的
@@ -171,3 +176,17 @@ def test_scan_sees_the_known_surface() -> None:
         for rel in (*baseline[NOQA_F401], *baseline[TYPE_IGNORE])
         for part in rel.split("/")
     )
+
+
+def test_scan_ignores_file_deleted_between_iteration_and_read() -> None:
+    """回归：`rglob` 之后、读文件之前 e2e 清掉 probes/ 临时文件 ⇒ 不能让全量门禁崩。"""
+    vanished = ROOT / "probes" / "_scan_race_missing_probe.py"
+    assert not vanished.exists()
+    original = globals()["_iter_py"]
+    globals()["_iter_py"] = lambda: [vanished]
+    _scan.cache_clear()
+    try:
+        assert _scan() == {NOQA_F401: {}, TYPE_IGNORE: {}}
+    finally:
+        globals()["_iter_py"] = original
+        _scan.cache_clear()

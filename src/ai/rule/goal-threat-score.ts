@@ -8,6 +8,7 @@
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
+import { bottomRowLaneThreat } from './defend-threat'
 import { dBaseOf } from './goal-geom'
 import { centerCell } from './grid'
 import { laneAhead } from './seal'
@@ -20,6 +21,8 @@ export function threatScore(world: World, t: Tank, player: Tank | null, closeBon
   if (lane === 'base') score -= 8
   else if (lane === 'ring') score -= 3
   if (cellShootsBase(world, c.col, c.row)) score -= 6
+  // 底行贴家横向威胁优先（人类口径）：只对离基地 ≤9 格的底行车道车加权，避免为远处底行车抽走守位。
+  if (dBase <= 9 && bottomRowLaneThreat(world.tileMap, t, world.frame)) score -= 4
   if (dBase <= 8) score -= 6
   if (player) {
     const pc = centerCell(player)

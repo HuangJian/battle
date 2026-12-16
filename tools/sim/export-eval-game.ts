@@ -652,6 +652,7 @@ export function ruleGoalOptions(): Parameters<typeof inferGoals>[1] {
     shootPickNearW: 0,
     shootPickStepW: 2.5,
     shootStaleTicks: 60,
+    shootStaleByHit: true,
     shootAlignTakeoverOnly: true,
     defendLos: true,
     nearBaseDist: 16,

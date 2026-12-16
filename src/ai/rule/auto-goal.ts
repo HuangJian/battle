@@ -960,6 +960,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         }
       }
     }
+    // 基地受威胁时高价值半径收回 `pickupFirstRadius`（6 格）：4–6 格内的高价值道具
+    // 仍可先于 DEFEND（PICKUP priority=1），更远的不值得离开守位。
+    const highRadiusNow = baseSafe ? pickupWide : pickupFirstRadius
     // 先看半径内的；没有则看「去目标路上顺手」的（宽半径 + 绕路上限）。
     // 价值优先（`pickupValueBonus`）：炸弹/EMP/冻结折算掉 `valueBonus` 格距离，
     // 「近处一颗星 vs 6 格外一个炸弹」会去拿炸弹（人类同窗炸弹拾取 37 vs 规则 20）。
@@ -973,7 +976,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             dest: { col: c.col, row: c.row },
             maxDetour: pickupDetour,
             valueBonus: pickupValueBonus,
-            highRadius: baseSafe ? pickupWide : pickupFirstRadius,
+            highRadius: highRadiusNow,
             // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
             highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
             // 低价值（boat/repair/mine）：基地安全时 4 格内顺路才捡；受威胁不捡。

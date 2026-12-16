@@ -34,7 +34,7 @@
  * `matchKey` 的 tier/bonus + 中心格漂移 ≤ `driftBudget()` 在存活敌人里找回同一个。
  */
 import { BASE_POS, CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS, type Direction } from '../../constants'
-import { basePressure } from './goal-shoot'
+import { basePressure, duelAdvantage } from './goal-shoot'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
@@ -133,7 +133,7 @@ import { pickStanceByPath, predictEnemyPath, type PathPoint } from './predict'
 import { acuteSealTarget, laneAhead, ringBricksLeft, sealPlate, sealsLane } from './seal'
 import { cellShootsBase as cellShootsBaseAt } from './base-threat'
 import {
-  downLaneFiringThreat,
+  bottomRowLaneThreat,
   edgeGateOpen,
   edgeInterceptThreat,
   isDefendThreat,
@@ -479,6 +479,10 @@ export class GoalController implements InputLike {
   /** 动态威胁门：目的地格与敌弹时间对齐就停一拍（默认关，A/B 用）。 */
   private readonly threatHold: boolean
   private stepHoldRun = 0
+  private lastPx = -1
+  private lastPy = -1
+  /** 连续「有移动请求但像素未动」的拍数（重叠锁死检测）。 */
+  private motionStall = 0
   /**
    * 提前规避（默认开）：下一步落点若与敌弹时间对齐 ⇒ **换一步走**（选仍朝目标、
    * 且落点安全的可行方向），而不是停住或撞上去。用户口径 2026-12-10。
@@ -1000,8 +1004,132 @@ export class GoalController implements InputLike {
     return false
   }
 
-  wasItemPressed(): boolean {
+  private pressGuard = false
+  private pressFrenzy = false
+
+  wasItemPressed(kind?: 'guard' | 'frenzy' | 'rewind'): boolean {
+    if (kind === 'guard') return this.pressGuard
+    if (kind === 'frenzy') return this.pressFrenzy
     return false
+  }
+
+  /**
+   * 超道具（F5 天降神兵 / F6 狂暴宣泄）。
+   *
+   * 口径（用户 2026-12-16）：
+   *   · GUARD：有敌人**正在基地另一边直射基地/环墙**，且玩家来不及回防到位（走到守位 > 8 格）
+   *     时按 F5；已有守卫存活时不叠（叠加会多刷 2 个敌人）。
+   *   · FRENZY：玩家某个朝向的火线上有 **≥2 个敌人，且这些敌人全都在直击基地/环墙** 时按 F6；
+   *     残血且该方向无对枪优势时，即使只有 1 个能直击基地/环墙的敌人也放。
+   *     狂暴宣泄只能沿当前朝向喷，所以先转向、面向后下一拍再按；**绝不朝自家基地开火**。
+   */
+  private updateSuperItems(player: Tank): void {
+    this.pressGuard = false
+    this.pressFrenzy = false
+    const w = this.world
+    const baseShooter = (e: Tank): boolean => {
+      const lane = laneAhead(w, e)
+      if (lane === 'base' || lane === 'ring') return true
+      const c = centerCell(e)
+      if (this.cellShootsBase(c.col, c.row)) return true
+      return bottomRowLaneThreat(w.tileMap, e, w.frame)
+    }
+    if (w.guardStock > 0) {
+      let allyAlive = false
+      for (let i = 0; i < w.allies.length; i++) {
+        const a = w.allies[i]!
+        if (a.alive && !a.isDecoy) {
+          allyAlive = true
+          break
+        }
+      }
+      if (!allyAlive) {
+        const pcc = centerCell(player)
+        const sideOf = (col: number): number =>
+          col < BASE_POS.col ? -1 : col > BASE_POS.col + 1 ? 1 : 0
+        const pSide = sideOf(pcc.col)
+        const walk = walkDistField(w.tileMap, tankCell(player), 24)
+        for (let i = 0; i < w.allTanks.length; i++) {
+          const e = w.allTanks[i]!
+          if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+          if (!baseShooter(e)) continue
+          const ecc = centerCell(e)
+          const eSide = sideOf(ecc.col)
+          if (pSide === 0 || eSide === 0 || pSide === eSide) continue
+          const dc = defendCell(w, e)
+          const d =
+            dc && dc.col >= 0 && dc.row >= 0 && dc.col < GRID && dc.row < GRID
+              ? walk[dc.row * GRID + dc.col]!
+              : -1
+          if (d < 0 || d > 8) {
+            this.pressGuard = true
+            break
+          }
+        }
+      }
+    }
+    if (w.frenzyStock > 0 && (player.frenzyTimer ?? 0) <= 0 && player.spawnTimer <= 0) {
+      const dirs: Direction[] = ['up', 'down', 'left', 'right']
+      let chosen: Direction | null = null
+      for (const dir of dirs) {
+        // 先判自己这一枪会不会打到自家基地（子弹沿该方向直奔基地/环墙开口）——会打就绝不放。
+        if (baseInLine(w, player, dir)) continue
+        const m = muzzleOf(player, dir)
+        if (shootClassAt(w, m.x, m.y, dir) !== 'shoot') continue
+        const v = DIR_VECTORS[dir]
+        const bx = m.x + 2
+        const by = m.y + 2
+        const onLine: Tank[] = []
+        for (let i = 0; i < w.allTanks.length; i++) {
+          const e = w.allTanks[i]!
+          if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+          const ex = e.x + e.w / 2
+          const ey = e.y + e.h / 2
+          if ((ex - bx) * v.dx + (ey - by) * v.dy <= 0) continue
+          if (v.dx !== 0) {
+            if (!(e.y < m.y + 4 && e.y + e.h > m.y)) continue
+          } else {
+            if (!(e.x < m.x + 4 && e.x + e.w > m.x)) continue
+          }
+          onLine.push(e)
+        }
+        const lowHp = player.maxHp > 0 && player.hp <= player.maxHp * 0.5
+        if (onLine.length < 2) {
+          // 残血且该方向无对枪优势：即使只有 1 个能直击基地/环墙的敌人也放狂暴宣泄。
+          if (!(lowHp && onLine.length === 1)) continue
+          const e = onLine[0]!
+          if (!baseShooter(e) || duelAdvantage(w, player, e, w.allTanks)) continue
+        }
+        let baseCount = 0
+        for (let i = 0; i < onLine.length; i++) if (baseShooter(onLine[i]!)) baseCount++
+        if (baseCount < 2) {
+          let loneOk = false
+          if (lowHp) {
+            for (let i = 0; i < onLine.length; i++) {
+              const e = onLine[i]!
+              if (baseShooter(e) && !duelAdvantage(w, player, e, w.allTanks)) {
+                loneOk = true
+                break
+              }
+            }
+          }
+          if (!loneOk) continue
+        }
+        if (baseCount !== onLine.length) continue
+        chosen = dir
+        break
+      }
+      if (chosen) {
+        if (player.dir === chosen) {
+          this.moveDir = null
+          this.moveSrc = 'super'
+          this.pressFrenzy = true
+        } else {
+          this.moveDir = chosen
+          this.moveSrc = 'super'
+        }
+      }
+    }
   }
 
   /** 每拍收尾：把决策标记为「下一拍待算」（惰性计算，同拍多次读取只算一次）。 */
@@ -1090,6 +1218,7 @@ export class GoalController implements InputLike {
       }
     }
     this.drive(player)
+    this.updateSuperItems(player)
     // 反步护栏（g106 k=200–220）：路径首步是 down、输出却是 up/left 时，停一拍等下一拍重规划。
     // 对齐/换向的微移只能朝路径方向，否则就是「一格往返、基地没人管」。
     if (this.moveSrc === 'drive' && this.moveDir !== null && this.path.length > 0) {
@@ -1124,6 +1253,11 @@ export class GoalController implements InputLike {
     this.applyEvade(player)
     this.applyIceCommit(player)
     this.applyDodge(player)
+    const movedPx = Math.abs(player.x - this.lastPx) + Math.abs(player.y - this.lastPy)
+    if (this.lastPx < 0 || movedPx > 0.05) this.motionStall = 0
+    else if (this.moveDir !== null) this.motionStall += 1
+    this.lastPx = player.x
+    this.lastPy = player.y
   }
 
   /** 停滞看门狗：HUNT/ATTACK 在 `stallAbandonTicks` 拍内既无命中、也没离开过锚点 3 格 ⇒ 判不可达。 */
@@ -2070,6 +2204,24 @@ export class GoalController implements InputLike {
 
   private maybeBaseFallback(): void {
     if (!this.huntBaseFallback) return
+    // 高价值道具（freeze/bomb/fence）已在 6 格内：取消基地兜底 120 拍锁，让目标层 PICKUP 接管。
+    {
+      const pl = this.world.player
+      if (pl && pl.alive) {
+        const pcc = tankCell(pl)
+        for (let i = 0; i < this.world.powerUps.length; i++) {
+          const pu = this.world.powerUps[i]!
+          if (!pu.alive) continue
+          if (pu.type !== 'freeze' && pu.type !== 'bomb' && pu.type !== 'fence') continue
+          const col = Math.floor((pu.x + pu.w / 2) / CELL)
+          const row = Math.floor((pu.y + pu.h / 2) / CELL)
+          if (Math.abs(col - pcc.col) + Math.abs(row - pcc.row) <= 6) {
+            this.baseFallbackAt = -999999
+            return
+          }
+        }
+      }
+    }
     if (this.world.frame < this.baseFallbackAt) return
     const bp = this.world.tileMap.getBasePos()
     if (!bp) return
@@ -2287,34 +2439,17 @@ export class GoalController implements InputLike {
    * 所以「残血被流弹收掉」这条推断在 g26 上不成立，真正原因是 1 格差异沿确定性仿真放大 3000+ 拍。
    * 因此记忆半**缺省关**（`RULE_EDGE_HOLD=1` 开），只有「发现」半进默认工作点。
    */
-  private edgeCommitId: number | null = null
-
   private edgeInterceptCell(player: Tank, enemy: Tank): Cell | null {
     // 门与目标层**同一个**（`edgeGateOpen` + `edgeInterceptThreat`）：标记 / 截击位同开同关。
     if (!edgeGateOpen(this.world)) return null
-    if (process.env.RULE_EDGE_PHP === '1' && (player.hp ?? 0) <= 100) return null
-    // 两个正交开关（用户口径的两半，分开剂量）：
-    //   `RULE_EDGE_HOLD`     记住已判定的 id，tracked 切换时仍保持拦截位（承诺的「记忆」半）。
-    //   `RULE_EDGE_DISCOVER` tracked 不合格时主动找「全场最贴基地的合格车」并接它（「发现」半）。
-    // 剂量（2026-12-14 x185 整局）：只发现 135 胜 / 拆 34；加记忆 134 / 35；只记忆 133 / 36；
-    // 都不开 133 / 35。**记忆半（用户口径的「承诺」）实测 −1**，因此缺省关、`RULE_EDGE_HOLD=1` 开。
-    const holdOn = process.env.RULE_EDGE_HOLD === '1'
-    const discoverOn = process.env.RULE_EDGE_DISCOVER !== '0'
-    if (!holdOn) this.edgeCommitId = null
-    // 先看承诺是否仍有效。
     let target: Tank | null = null
-    if (holdOn && this.edgeCommitId !== null) {
-      const prev = this.world.allTanks.find((t) => t.id === this.edgeCommitId)
-      if (prev && prev.alive && edgeInterceptThreat(this.world, player, prev)) target = prev
-      else this.edgeCommitId = null
-    }
-    // 当前 tracked 合格就接它。
-    if (!target && edgeInterceptThreat(this.world, player, enemy)) target = enemy
-    if (!target && discoverOn) {
-      // **发现条款的前置门**：已经有车在直射基地时不再「新发现」一辆远处车 —— 那是拿当下的
-      // 基地血换未来的拦截（g61 k=1473：base 34 血、1025 正在打，承诺臂把 stc 从 15,24 拉到
-      // 0,24 横跨 9 列，~1000 拍后基地被拆）。已建立的承诺不受此门影响（只拦「新发现」）。
-      if (process.env.RULE_EDGE_NODISCOVER === '1' && this.baseShooterNow()) return null
+    // 当前 tracked 合格就接它；否则找「全场最贴基地的合格车」。
+    if (edgeInterceptThreat(this.world, player, enemy)) target = enemy
+    if (!target) {
+      // 一手能收的跟踪目标优先于「发现」远处预威胁：g106 k=293 玩家正上方压着底行
+      // 残血车 841（35 HP，一发即死），DEFEND 注入后却去截右侧 (25,11) 的下行车，
+      // 站位跳到 (24,20)，26 拍后基地被拆（人类先把 841 收掉再转）。
+      if (enemy.alive && enemy.hp <= player.damage) return null
       let bestD = Infinity
       for (let i = 0; i < this.world.allTanks.length; i++) {
         const t = this.world.allTanks[i]!
@@ -2328,18 +2463,6 @@ export class GoalController implements InputLike {
       }
     }
     if (!target) return null
-    // **解除条款：别的车已经在打基地**（用户口径「基地受威胁优先」）。承诺是「提前拦未来威胁」，
-    // 不是「放着现在正在拆家的车不管」。被承诺的那辆自己成了直射手时不算（它已被判据放掉）。
-    if (process.env.RULE_EDGE_RELEASE === '1' && this.baseShooterNow()) {
-      const tc = centerCell(target)
-      const selfShooting =
-        laneAhead(this.world, target) === 'base' || this.cellShootsBase(tc.col, tc.row)
-      if (!selfShooting) {
-        this.edgeCommitId = null
-        return null
-      }
-    }
-    if (holdOn) this.edgeCommitId = target.id
     const ec = Math.floor(target.x / CELL)
     const er = Math.floor(target.y / CELL)
     const pc = tankCell(player)
@@ -2349,17 +2472,6 @@ export class GoalController implements InputLike {
     const walk = walkDistField(this.world.tileMap, pc, 24)
     const dWalk = walk[row * GRID + ec]!
     if (dWalk < 0) return null
-    // **拦截竞速门**（用户口径 2026-12-14）：拦得住才拦。玩家走到截击位的格数必须不大于
-    // 敌车再往下走到底行的格数（+ slack）。否则「去拦一辆还在 row≤16 的车」= 把玩家从基地
-    // 抽走十几格，路上基地就没了 —— g61 k=1473 的首个分叉正是这个：基线 `stc=15,24`（就地封弹道），
-    // 承诺臂 `stc=0,24`（横跨 9 列去拦 col0 的车），基地 34 血在 ~1000 拍里被拆光。
-    if (process.env.RULE_EDGE_RACE === '1') {
-      const slack = Number(process.env.RULE_EDGE_RACE_SLACK ?? 2)
-      if (dWalk > BASE_POS.row - er + slack) {
-        this.edgeCommitId = null
-        return null
-      }
-    }
     return { col: ec, row }
   }
 
@@ -2665,6 +2777,25 @@ export class GoalController implements InputLike {
     const pcy = player.y + player.h / 2
     const rayPerp = vertical ? pcx : pcy
     const muzzleAlong = vertical ? m.y : m.x
+    const trk =
+      this.trackedId === null ? undefined : this.world.allTanks.find((t) => t.id === this.trackedId)
+    // 底行/基地区廊的横向威胁：防御期禁 solo 长等（80 拍 crossWait），但**一枪可收的残血目标**
+    // 保留长等（等它横穿射线那一发）。依据：x202 尾 1500 g170/g159 等；g91 尾 1000 等。
+    const laneSuppress =
+      trk !== undefined &&
+      trk.alive &&
+      this.currentGoalDefend() &&
+      (trk.dir === 'left' || trk.dir === 'right') &&
+      (() => {
+        const lane = laneAhead(this.world, trk)
+        return (
+          lane === 'base' ||
+          lane === 'ring' ||
+          bottomRowLaneThreat(this.world.tileMap, trk, this.world.frame)
+        )
+      })()
+    const keepWound = trk !== undefined && trk.alive && trk.hp <= player.damage
+    const soloLong = this.soloHuntActive() && (!laneSuppress || keepWound)
     let best = 0
     for (const enemy of enemies) {
       if (!enemy.alive || enemy.allegiance !== 'enemy' || enemy.spawnTimer > 0) continue
@@ -2678,13 +2809,10 @@ export class GoalController implements InputLike {
       const tB = (rayPerp - (enemyPerp + halfPerp)) / perpV
       const tEnter = Math.min(tA, tB)
       // 进入拍可以很远：真正要等的是 `d = tEnter − 弹飞行`，只要等待 ≤ MAX 就值得。
+      const soloMax = 80
       const waitSpan =
-        limit > 0
-          ? limit
-          : this.soloHuntActive()
-            ? Math.max(this.crossWaitMax, 80)
-            : this.crossWaitMax
-      if (!(tEnter > 0 && tEnter <= waitSpan + 80)) continue
+        limit > 0 ? limit : soloLong ? Math.max(this.crossWaitMax, soloMax) : this.crossWaitMax
+      if (!(tEnter > 0 && tEnter <= waitSpan + soloMax)) continue
       const enemyAlong = vertical ? enemy.y + enemy.h / 2 : enemy.x + enemy.w / 2
       const halfAlong = (vertical ? enemy.h : enemy.w) / 2
       // 子弹到达的是矩形近边，不是中心。
@@ -2694,11 +2822,7 @@ export class GoalController implements InputLike {
       const d = tEnter - dist / bv
       // 不到一拍就正常开火；太远不值得站住等。
       const waitMax =
-        limit > 0
-          ? limit
-          : this.soloHuntActive()
-            ? Math.max(this.crossWaitMax, 80)
-            : this.crossWaitMax
+        limit > 0 ? limit : soloLong ? Math.max(this.crossWaitMax, soloMax) : this.crossWaitMax
       if (!(d >= 0.75 && d <= waitMax)) continue
       const dd = Math.max(1, Math.round(d))
       if (best > 0 && dd >= best) continue
@@ -3398,6 +3522,41 @@ export class GoalController implements InputLike {
       // ⇒ 朝它开火只是把子弹打进墙里。实测 g68-t3852：900 拍 19 发全打钢墙、命中 0、原地不动，
       // 而人类同段 6 发 6 中 268 拍收工。这里改成侧移绕开（只选「能立刻走、且不拉远目标」的一步）。
       if (this.unblockStep && !hasShotSolution(this.world, player, blocker)) {
+        // 被敌车顶死/卡角（点模型差 1–2px 判无解）⇒ 用引擎 AABB 弹丸框补一枪，打掉挡路车。
+        if (goalType === GOAL_HUNT && blocker.id === this.trackedId && this.motionStall >= 120) {
+          // 仅「真的已经 AABB 相交且连续多拍有移动请求却像素未动」才补枪，
+          // 普通被挡（差一格）保持原逻辑。
+          const ov =
+            player.x < blocker.x + blocker.w - 0.5 &&
+            player.x + player.w > blocker.x + 0.5 &&
+            player.y < blocker.y + blocker.h - 0.5 &&
+            player.y + player.h > blocker.y + 0.5
+          if (ov) {
+            const bx = player.x + player.w / 2
+            const by = player.y + player.h / 2
+            for (let ai = 0; ai < AIM_DIRS.length; ai++) {
+              const d = AIM_DIRS[ai]!
+              if (baseInLine(this.world, player, d)) continue
+              if (
+                interceptTickAt(
+                  this.world,
+                  bx,
+                  by,
+                  player.bulletSpeed,
+                  blocker,
+                  d,
+                  true,
+                  0,
+                  true,
+                ) >= 0
+              ) {
+                this.forceMove(d)
+                this.firing = true
+                return
+              }
+            }
+          }
+        }
         const side = this.sidestepAround(player, dir)
         if (side) {
           this.setMove(side)
@@ -3434,9 +3593,10 @@ export class GoalController implements InputLike {
     // ② 砖块连通：要清的是**整条 2 格宽的前缘**，而子弹只走中线那一列 ⇒
     //    「先打中线，再横移一格打另一列，然后进格」（2026-12-08 实测：不清另一列会永远顶着）。
     if (step === 'brick') {
-      // `bandFire`：只给空间目标（PICKUP/NAVIGATE/DEFEND）用 6px 子弹带凿墙；
-      // HUNT/SHOOT 交火中拿枪口冷却去凿墙是负收益（见 `motion.carvePlan` 注释）。
-      if (carvePlan(this, player, cell, dir, this.spatialGoal(goalType))) return
+      // `bandFire`：空间目标 + HUNT 的**路径砖步**用 6px 子弹带清前缘；
+      // 只有 `step === 'brick'` 才会走到这里（不是正常交火中乱凿），HUNT 学人类用拆墙开道。
+      if (carvePlan(this, player, cell, dir, this.spatialGoal(goalType) || goalType === GOAL_HUNT))
+        return
     }
 
     this.setMove(dir)
@@ -4605,17 +4765,7 @@ export class GoalController implements InputLike {
         this.huntBaseAhead && !this.baseShooterNow() && tankCell(player).row >= 18
           ? this.baseAheadThreat()
           : null
-      // **只拦「ahead 恰好是那辆贴边南下车、而 target 锁着别的 DEFEND 车」这一种**：
-      // 其他前瞻威胁照常接管站位（huntBaseAhead 的核心场景不受影响）。
-      const edgeStealsStance =
-        candidate !== null &&
-        process.env.RULE_EDGE_INTERCEPT === '1' &&
-        process.env.RULE_EDGE_RING === '1' &&
-        process.env.RULE_EDGE_HP === '1' &&
-        this.currentGoalDefend() &&
-        candidate.id !== this.trackedId &&
-        downLaneFiringThreat(this.world, candidate)
-      const ahead = edgeStealsStance ? null : candidate
+      const ahead = candidate
       if (ahead) {
         enemy = ahead
       } else if (this.huntMultiCover && this.goals.length >= 4) {

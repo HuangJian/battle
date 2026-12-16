@@ -214,7 +214,7 @@ function parseArgs(argv: string[]): Args {
     shootSprayNear: Math.floor(argNum(argv, '--shoot-spray-near', 0)),
     shootStaleTicks: Math.floor(argNum(argv, '--shoot-stale', 60)),
     shootStaleMaxEnemies: Math.floor(argNum(argv, '--shoot-stale-max-enemies', 999)),
-    shootStaleByHit: argv.includes('--shoot-stale-by-hit'),
+    shootStaleByHit: !argv.includes('--no-shoot-stale-by-hit'),
     shootCarve: argv.includes('--shoot-carve'),
     shootSpray: argv.includes('--shoot-spray'),
     open: argv.includes('--open'),

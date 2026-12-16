@@ -502,6 +502,7 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootEntryDirect: false,
     shootPickStay: false,
     shootStaleTicks: 60,
+    shootStaleByHit: true,
     shootHop: 0,
     shootIdleFace: false,
     shootSolutionOnly: false,
@@ -632,7 +633,7 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     // 738 拍；末 500 拍唯一「输人类赢」g178 由拆转胜。调用方每拍传 `lastShotFrame`。
     shootStaleTicks: task.shootStaleTicks ?? Number(process.env.RULE_SHOOT_STALE ?? 60),
     shootStaleMaxEnemies: task.shootStaleMaxEnemies ?? 999,
-    shootStaleByHit: task.shootStaleByHit === true,
+    shootStaleByHit: task.shootStaleByHit !== false,
     opening: task.opening,
     openingWindow: task.openingWindow,
     defendLos: task.defendLos,

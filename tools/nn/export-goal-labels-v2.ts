@@ -8,8 +8,11 @@
  *   DEFEND   防守：敌人处于基地威胁区，玩家持续接近该敌或向其开火
  *   FREEZE   冰冻清场：freezeTimer>0 期间的所有 ticks
  *   CARVE    清墙：被玩家子弹破坏的砖/钢，回溯到开火拍
- *   SHOOT    狙击：同一格停留 >=60 拍、期间开火、至少一次非拆墙开火
+ *   SHOOT    狙击：同一格停留 >=60 拍、期间开火、至少一次非拆墙开火（与 DEFEND 同拍时归 HUNT）
  *   HUNT     缠斗：未拆墙/钢的玩家炮弹，回溯到开火拍，且不属于 SHOOT；
+ *             DEFEND 同拍的 SHOOT 是标签错误，统一改写为 DEFEND+HUNT（用户口径 2026-12-16）；
+ *             DEFEND 必须配一个指向威胁敌人的 HUNT（用户口径 2026-12-16，v2.12），
+ *             不再产出裸 DEFEND+NAVIGATE；
  *            两段 HUNT 相隔 <=70 拍、间隔「整段没开火 ∨ 整段没位移 ∨ 期间有破墙」⇒ 合并为一段；
  *            合并拍的目标 = **该拍实时最近的活敌**（敌人会动、可能多个，不固定格子）
  *
@@ -54,7 +57,7 @@ import type { TileMap } from '../../src/game/TileMap'
 
 const DEFAULT_FILE = resolve(import.meta.dir, '../../nn-demo/human-classic35-hard-x104.ndjson')
 const DEFAULT_OUT = 'tmp/goal-labels-v2'
-const LABEL_VERSION = 'v2.10'
+const LABEL_VERSION = 'v2.12'
 const K_DECISION = 10
 /** NAVIGATE：连续未开火段的最短长度（拍）。 */
 const NAV_MIN_TICKS = 20
@@ -105,10 +108,46 @@ interface PowerUpSnap extends Cell {
   id: number
 }
 
-interface Label {
+export interface Label {
   type: number
   target: Cell
   meta: Record<string, number | string | boolean>
+}
+
+/**
+ * 修正打标错误（用户口径 2026-12-16）：同一拍已有 DEFEND 与 SHOOT ⇒ 守家开火归 HUNT。
+ * 已有 HUNT 只删 SHOOT；没有 HUNT 则把 SHOOT 改写成 HUNT（保留目标与 meta）。
+ */
+export function fixDefendShootLabels(byType: Map<number, Label>): void {
+  if (!byType.has(V2_TYPE.DEFEND) || !byType.has(V2_TYPE.SHOOT)) return
+  const shoot = byType.get(V2_TYPE.SHOOT)!
+  if (!byType.has(V2_TYPE.HUNT)) byType.set(V2_TYPE.HUNT, { ...shoot, type: V2_TYPE.HUNT })
+  byType.delete(V2_TYPE.SHOOT)
+}
+
+/**
+ * 修 DEFEND 缺 HUNT 的打标错误（用户口径 2026-12-16）：DEFEND 必须对应一个威胁基地的敌人，
+ * 并配上以该敌人为目标的 HUNT。旧版会产出裸 `DEFEND+NAVIGATE`；这里在去重后补 HUNT，
+ * 无威胁敌人则删除 DEFEND。
+ */
+export function fixDefendThreatLabels(
+  byType: Map<number, Label>,
+  threat: { id: number; col: number; row: number; level: string; bonus: boolean } | null,
+): void {
+  if (!byType.has(V2_TYPE.DEFEND)) return
+  if (!threat) {
+    byType.delete(V2_TYPE.DEFEND)
+    return
+  }
+  byType.set(V2_TYPE.HUNT, {
+    type: V2_TYPE.HUNT,
+    target: { col: threat.col, row: threat.row },
+    meta: {
+      targetEnemyId: threat.id,
+      matchKey: matchKeyOf(threat.level, threat.bonus, threat.col, threat.row),
+      defend: true,
+    },
+  })
 }
 
 interface PickupEvent {
@@ -591,6 +630,8 @@ interface RunState {
   bulletCellsByTick: Cell[][]
   defendRaw: number[]
   defendCandidatesRaw: number[][]
+  /** 每个 DEFEND tick 的威胁敌人 id；-1 = 无。 */
+  defendEnemyRaw: number[]
   threatTicks: number
   threatCase: string[]
 }
@@ -673,6 +714,7 @@ function runGame(text: string, game: number): GameResult | null {
     bulletCellsByTick: Array.from({ length: cap }, () => []),
     defendRaw: Array.from({ length: cap }, () => -1),
     defendCandidatesRaw: Array.from({ length: cap }, () => []),
+    defendEnemyRaw: Array.from({ length: cap }, () => -1),
     threatTicks: 0,
     threatCase: Array.from({ length: cap }, () => ''),
   }
@@ -718,6 +760,7 @@ function runGame(text: string, game: number): GameResult | null {
       const cands: number[] = []
       const seen = new Set<number>()
       let primary = -1
+      let primaryEnemyId = -1
       for (const hit of hits) {
         const cells =
           hit.score === 0
@@ -727,6 +770,10 @@ function runGame(text: string, game: number): GameResult | null {
         if (primary < 0) {
           const mid = interceptMidpoint(hit.enemy, hit.target, world.tileMap)
           primary = mid.row * GRID + mid.col
+          const snap = rs.enemyTicks[t].find(
+            (e) => e.col === hit.enemy.col && e.row === hit.enemy.row,
+          )
+          primaryEnemyId = snap?.id ?? -1
         }
         for (const c of list) {
           const idx = c.row * GRID + c.col
@@ -738,6 +785,7 @@ function runGame(text: string, game: number): GameResult | null {
       if (primary >= 0 && cands.length > 0) {
         rs.defendRaw[t] = primary
         rs.defendCandidatesRaw[t] = cands.slice(0, 64)
+        rs.defendEnemyRaw[t] = primaryEnemyId
         rs.threatTicks++
       }
     }
@@ -753,6 +801,7 @@ function runGame(text: string, game: number): GameResult | null {
       const list = cells.length > 0 ? cells : [{ col: nearestThreat.col, row: nearestThreat.row }]
       rs.defendRaw[t] = list[0].row * GRID + list[0].col
       rs.defendCandidatesRaw[t] = list.map((c) => c.row * GRID + c.col).slice(0, 64)
+      rs.defendEnemyRaw[t] = nearestThreat.id
       rs.threatTicks++
     }
 
@@ -1428,6 +1477,13 @@ function runGame(text: string, game: number): GameResult | null {
       const dl = Math.abs(l.target.col - pc.col) + Math.abs(l.target.row - pc.row)
       if (dl < dp) byType.set(l.type, l)
     }
+    // DEFEND 与 SHOOT 同拍是标签错误（用户口径 2026-12-16）：守家时开火打的是当前威胁，
+    // 归 HUNT；已有 HUNT 则只删 SHOOT，没有则把 SHOOT 改写成 HUNT（保留原目标/命中元数据）。
+    fixDefendShootLabels(byType)
+    // DEFEND 必须配一个指向威胁敌人的 HUNT（用户口径 2026-12-16）：消除裸 DEFEND+NAVIGATE。
+    const defId = rs.defendEnemyRaw[i] ?? -1
+    const defThreat = defId >= 0 ? (rs.enemyTicks[i]?.find((e) => e.id === defId) ?? null) : null
+    fixDefendThreatLabels(byType, defThreat)
     const out = [...byType.values()]
     out.sort((a, b) => (DISPLAY_RANK.get(a.type) ?? 99) - (DISPLAY_RANK.get(b.type) ?? 99))
     labels[i] = out
@@ -2056,4 +2112,4 @@ function main(): void {
   console.log(md.join('\n'))
 }
 
-main()
+if (import.meta.main) main()

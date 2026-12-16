@@ -20464,3 +20464,47 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - 默认口径回归复核：从头 **147/202**、last1000 **197/202**。
 - **违反后果**：把 `shootAlignTakeoverOnly` 从 preset 去掉 ⇒ 从头接管掉回 111（或若同时改回 pressure0.2/after600 则 take 掉到 12 且 lc 风险）；把 `takeover` 误置为 true 于 `auto-goal-game` ⇒ 对齐参数在自跑局生效、从头回退到 111–141；把 `shootAlignTakeoverOnly` 写进默认缺省不影响默认口径（takeover=false 且默认旋钮即默认），但不要在默认臂里置 `takeover=true`。
 - **22:00 增（用户裁定：对齐臂设为默认）**：`defaultGameTask` / `goalOptionsOf` / `auto-goal-game.ts` / `human-goal-game.ts` / `export-eval-game.ts::ruleGoalOptions` 缺省全部改为对齐臂 preset 值并带 `shootAlignTakeoverOnly:true`（`shootAfterTick 0 · shootEndgameOff 4 · shootPressureMax 0 · shootStandMaxBase 40 · shootExitPreBase 20 · shootEntryPick true · shootEntryMinHp 200 · shootEntryMaxRow 23 · shootPostDefMinHp 50 · shootPickGateW 0 · shootPickBaseW 0 · shootPickNearW 0 · shootPickStepW 2.5 · shootStaleTicks 60`）；`alignFallback` 现回落**全部**对齐旋钮到旧默认（pressure 0.2 / after 600 / stand 16 / entryPick false / exitPreBase 0 / endgameOff 0 / stale 0 / pickGate 0.5 / pickBase 0.8 / pickNear 1.2 / pickStep 1.6 / entryMinHp 0 / entryMaxRow 24 / postDefMinHp 0），非接管行为与旧默认逐项一致；`last-shoot-cmp-run.ts` 同步置 `takeover=true`。**新默认口径（无 `--over`）复核**：`auto-goal-game --replays x202` **147/202**、`last100-cmp --tail 1000` **197/202**、`long-shoot-cmp --min-len 1000 --back 15 --until-end --first-only` **13/14**、`--min-len 200 --back 20` 召回 21.6% / δ p50 −7 / 同格 24.6% / ≤1 71.1%。
+
+## §2026-12-16-rule-ai-defend-shoot-label-and-faceeta-wound-rejected（DEFEND+SHOOT → DEFEND+HUNT；faceEta+wound 统一面板否决）
+
+- **标签错误修正（用户口径）**：`tools/nn/export-goal-labels-v2.ts` v2.11 去重后处理同拍的 DEFEND+SHOOT：已有 HUNT 只删 SHOOT，无 HUNT 则把 SHOOT 改写成 HUNT（保留目标与 meta）。逻辑抽为 `fixDefendShootLabels` 并加 `if (import.meta.main)`；x202 202 局重生成并切分到 `tmp/human-goal-labels-x202` 后 `DEFEND+SHOOT` tick 68355（159 局）→ **0**。测试：`tests/nn/goal-labels-v2.test.ts` 3 条；`tests/nn/long-shoot-labels.test.ts` 旧口径（去 SHOOT）保留不动。
+- **决定**：只保留标签修正 v2.11；`auto-goal-game-run.ts::makeCtl` 的 `huntFaceEta` / `huntWoundW` 恢复统一缺省 `false/0`（opt-in A/B），controller 行为回滚到基线。**不做按面板/窗口/上下文的默认分流**（用户明确禁止用开关/参数应对不同接管场景）；曾试的 `task.takeover && tail>=1500` 作用域化已撤销。
+- **读数（x202 · 倒数 1500 拍接管 · 201 有效局）**：修正标签干净基线 `tmp/last1500-nlbase` **182** 胜（拆 16 / 阵亡 2 / 超时 1，ticks 351403）；`faceEta` 单开 184、`wound=1` 单开 183、两者同开 **187/201**（拆 12 / 阵亡 2 / 超时 0，ticks 330690，击杀 1217，末血 19384）；同窗人类 **191** 胜。翻转（fw vs 基线）：赚 `22,40,62,104,107,128,159,164`，亏 `24,42,153`。
+- **统一三口径读数（无任何面板门，x202）**：基线 **尾 1500 182/201 · 尾 1000 197/202 · 整局从头 147/202**（拆 16/5/39，阵亡 2/0/14）；同开 `faceEta+wound=1`：**187/195/131**（整局亏 41、赚 25，阵亡 14→25）；`faceEta` 单开：**184/193/133**；`wound=1` 单开：**183/198/139**（wound 0.5 同 183/198/139）；仅 DEFEND 目标状态生效：**184/195/135**；wound 只给跟踪目标：**182/196/135**；faceEta 只放行“已同向且路径首步同向”的免费枪：**182/197/147**（零增益）。
+- **根因（逐拍分叉）**：① `faceEta` 跳过“走位换更好命中面”的等待后，`tryDirectFire` 在非空路径上 `forceMove(bestDir)`，转向/开火把车拉离站位路径：g121 尾 1000 k543 新臂朝右短枪 1 发后横移（旧臂继续向下走位），826 早 5 拍死但站位/路线漂移，基地最终 790 拆（旧臂 1563 胜）；g154 k17 早 1 拍开枪相位漂移，k468 首次位移分叉后基地 814 拆（旧臂 1671 胜）。限定“免费枪（已朝 bestDir 且路径首步同向）”后永几乎不触发（结果=基线）⇒ 收益必须靠打断站位换取，整局长程必亏。② `wound` 改动开火 rank 优先级：g175 k392 跟踪车 2 为 3 发死（hp250），2 发死的 1001（hp200）被 1.5× 加权抢走开火，旧臂 k392 打中 2（250→145）、wound 臂到 k415 才打中 1001，整局阵亡 14→21（face+wound 14→25）；即使只给跟踪目标或只在 DEFEND 加权，仍重排“眼下最该打谁”，整局 135。
+- **最终统一校验（回滚后无任何面板开关）**：尾 1500 **182/201**（拆 16 / 亡 2 / 超时 0）、尾 1000 **197/202**（拆 5 / 亡 0）、整局从头 **147/202**（拆 39 / 亡 14），三口径全部 = 旧基线无退化；`g170`/`g193` 接管录像已导出 `reports/replays/g170-takeover-fw.replay`、`g193-takeover-fw.replay`（对应 face+wound 下 1500 口径）。
+- **否决（tail1500 同标签面板；除 faceEta+wound 外全部未留默认）**：`edgeGate` 软件化 180、注入 DEFEND 归一 179（旧标签三开 179）、`defTargetHold` 177/179、`defStick` 182、`defLock` 181、`defendTargetHoldTicks` 24/48/96 = 181/178/178、`stanceHold=2` 178/179/178、`holdAim=1` 169、`aimBox=1` 175、`huntLoose=1` 184、`safeStance=1` 179、`baseThreatLock=1` 180、`huntAny=0` 175、`crossWait=false` 184、`opfireHunt=0` 182、`stanceStick=0` 178、`sideSwitch=1` 185、`huntBaseLock=1` 183、`baseAhead=0` 186、`woundedTargetW=0.5` 186、`pickupValue=0/8` 180/185、`baseAlertStance=8` 185、`baseRescue=1` 182、`baseSeal=1` 181、`finishW=2` 180、`focus=0.5/1` 182、`huntTurnGate`（与 faceEta 无叠加）、标签重生成前 `faceEta` 184 / `wound` 183 / 旧 `enable` 组合 187。
+- **违反后果**：把 labeler 改回保留 DEFEND+SHOOT 会继续污染注入分布；把 `huntFaceEta`/`huntWoundW` 设为统一默认会破坏全局整局（147→131–139）与尾 1000（197→193–195）；再引入按 `tail`/面板切换默认违背用户“统一参数/开关”要求。
+
+## §2026-12-16-rule-ai-x202-polish-hunt-bandfire-kept-gates-rejected（保留 HUNT 路径拆墙；基地保护门/拦截关全部未采纳）
+
+- **保留（机制正确、三口径零退化）**：`controller.ts::drive` 的 `step==='brick'` 对 `GOAL_HUNT` 也开 `carvePlan(..., bandFire)` 6px 子弹带清前缘 —— HUNT 路径砖步学人类用拆墙开道；只作用于路径砖步，不改交火中的开火决策。x202：**尾1500 182/201 · 尾1000 195/202 · 整局 147/202**（= 基线，无退化）。
+- **同源改动的另两半未采纳（整局退化）**：① HUNT 路线「不拆墙绕路 vs 允许拆墙」按 `BRICK_ROUTE_COST` 比成本（`pathing.chooseAim(allowBreak)`）⇒ 182/195/**139**（整局 −8）；② `defendStanceCell` 改「基地半径 8 + 走路上限 12」（替代离玩家 maxWalk 4/6）⇒ 整局 **142**（叠加 ① 132）。均已从工作区撤掉，只保留 ① 的 HUNT 路径拆墙半。
+- **基地保护门（`RULE_CW_GATE`，缺省 0 = 旧口径）**：单目标 80 拍 `crossWait` 长等期间，玩家会原地持火等敌车横穿射线。g170 逐拍：k=383–447 玩家在 (16,22) 去封路格 (16,24) 的路上被长等钉住 64 拍，底行敌 551 对基地直射，base 120→56→0。实现门 1–8（基地带 / baseShooterNow / DEFEND / laneAhead=base / 封路格 `sealsLaneAt`）并测三口径（基线 182/195/147）：1=184/192/138 · 2=182/196/140 · 3=183/192/— · 4=182/196/140 · 5=182/196/140 · 6/7=184/195/145 · 8=183/194/146。**全部整局阵亡 14→15~19，未改缺省**；开关留在代码里（缺省 0）。
+- **贴边拦截（`edgeInterceptCell` 发现半）**：g106 k=293 定位到 `edge=24,20`：DEFEND+HUNT 正追 (4,23) 的压家车，发现条款把站位拉到 (24,20) 截 (24,10) 的远车，26 拍后底行横移车拆家（base 20→0）。加 `RULE_EDGE_DEFGATE=1`（DEFEND 时不新发现）⇒ 149/181/195（整局 +2、尾1500 −1）；`RULE_EDGE_INTERCEPT=0` ⇒ **150**/181/194；`RULE_EDGE_RACE=1` ⇒ 145；`RULE_EDGE_NODISCOVER=1` ⇒ 145。均未改缺省。
+- **其它同轮否决（整局 x202）**：`RULE_HUNT_LOOSE=1` 140（阵亡 22）· `RULE_DEF_HOLDNOW=1` 131（阵亡 28）· DEFEND 禁发现+原地候选 132。`goal-defend.ts` 的 `BASE_W` 权重实验已清理（缺省 0.5 本就等于旧口径）。
+- **尾1000 残余输局机制**：g41/g178 在 DEFEND+HUNT 段玩家在基地带内 1 格来回摆（`bs=+1` 无解、`mv` 反复 up/down）耗尽基地血；g160 从 (12,13) 追远处目标时基地被拆。属站位/路径抖动与目标优先级，下一步从「DEFEND 段无解拍不换向抖动」入手。
+- **验证**：`bun run check` 绿（3124 pass / 0 fail）；标签 v2.11/v2.12 测试 8 pass。
+
+## §2026-12-16-rule-ai-x202-tail1500-final-polish（尾 1500 追平人类；保留六项机制，实验开关全清）
+
+- **验收读数（x202，202 局，同口径 A/B）**：尾 1500 **Rule 191/201 = 人类 191/201**（拆 10 vs 9 · 阵亡 0 vs 1）；尾 1000 **Rule 195/202 vs 人类 191/202**（拆 6 vs 11）；整局从头 **147/202**（拆 38 · 命尽 15 · 阵亡 282 · 超时 2）。三口径零退化；`bunx tsc --noEmit -p tsconfig.json` 绿。
+- **保留机制 ①超道具默认启用**：`controller.ts::updateSuperItems` 不再受 `RULE_SUPER` 控。GUARD = 库存 >0 · 无存活 ally guard · 敌在基地另一侧直击基地/环墙 · 玩家到守位 >8 格；FRENZY = 先排除 `baseInLine`（绝不打自家基地），火线 ≥2 个基地威胁敌才按，残血（≤50% maxHp）且 `duelAdvantage=false` 时单敌也可放，朝向不对先转下一拍再按。尾 1500 实测 guard 7 次 / frenzy 0 次，规则完整落地。
+- **保留机制 ②基地兜底让位高价值道具**：`maybeBaseFallback` 中 `freeze/bomb/fence` 进 6 格 ⇒ 清 `baseFallbackAt`，目标层 PICKUP(priority=1) 接管；`auto-goal` 基地受威胁时高价值半径收回到 6 格（8–9 格版本整局 145–146，否决）。
+- **保留机制 ③底行横车**：`goal-threat-score` 对 `dBase≤9 && bottomRowLaneThreat` 的 HUNT 目标 −4 分；`crossWaitFor` 在 DEFEND 且 tracked 为横向基地/环墙廊道威胁时禁 solo 80 拍长等，残血 `hp≤player.damage` 一枪可收时保留（g170/g159/g178，g91 尾 1000 回退由窄门规避）。
+- **保留机制 ④重叠脱困**：`motionStall≥120` + tracked HUNT blocker 与玩家 AABB 真重叠才用盒判定补一枪（g164 两张车差 2.2px 互锁）；短阈值误伤普通挡路，未采纳。
+- **保留机制 ⑤SHOOT stale 按命中**：`shootStaleByHit` 成默认（tools/sim 三处同步），`goalOptionsOf` 用 `!== false` 兜旧任务对象；空转按上次命中而非上次开火算。
+- **保留机制 ⑥边线拦截简化**：`edgeInterceptCell` 去掉 hold/discover/race/release 等 8 个实验开关，只留「tracked 合格则截，否则全场最贴基地的合格车」；`defend-threat::edgeGateOpen` 回到原默认门（环墙 ≤4 且基地 ≤50）。
+- **否决（三口径或机制不足）**：目标粘滞 `RULE_TARGET_STICK`（181/180/173）· `RULE_DEF_STICK` · `RULE_DEF_ORDER_STICK` · `RULE_DEF_ANY` broad（g151/g173 目标分叉）· `RULE_CW_DEF_MAX=12`（尾 1500 改善但全局 139）· `RULE_PICK_*` 中/低价值绕路族 · `cellCanHit` 中心改 2×2 中心（全局 129）· DEFEND geometry fix（全局 130）· 扩大 frenzy 触发面。
+- **回归**：新增 `tests/nn/rule-ai-x202-polish.test.ts` 8 条，钉 GUARD 双侧/友军抑制 · FRENZY 双敌/自伤基地否决/残血单敌 · 高价值 6 格取消兜底 · DEFEND 底行长等抑制 · `shootStaleByHit` 默认。
+- **违反后果**：恢复任一 env 开关或把 FRENZY 改回朝基地可放，会重新引入自拆家与目标抖动；把高价值半径放回 8–9 或全量禁 solo 长等会让整局从 147 掉到 139–146。
+
+## §2026-12-16-rule-ai-x202-edge-wound-intercept（贴边拦截不得抢走一枪可收的跟踪目标）
+
+- **逐拍依据**：g106 原臂 k=293 注入 DEFEND 后 `edgeInterceptCell` 的「发现」半把站位从跟踪目标 841（底行 35 HP，玩家正上方已能开火）跳到 (24,20) 去截右侧 (25,11) 的下行车，26 拍后基地 20→0；人类先把 841 收掉再转。
+- **保留改动**：`controller.ts::edgeInterceptCell` 的发现分支前置门 `enemy.alive && enemy.hp <= player.damage ⇒ return null`。只挡「换目标去发现」，不挡当前 tracked 已合格的贴边拦截；无开关、无面板分流。
+- **三口径（x202，改前 → 改后）**：尾 1500 **191 → 193/201**（拆 10→7；人类 191）；尾 1000 **195 → 195/202**（拆 6 不变）；整局从头 **147 → 147/202**（拆 38→37、阵亡 282→285、超时 2→1）。胜率零退化，尾窗超过人类 2 局；整局阵亡 +3 随确定性分叉波动，基地损伤下降。
+- **A/B 局级**：修好 g21（双输局转胜）、g178（人类胜/规则输转胜），无新增输局。尾 1500 剩余输局 20/22/106/142/154/157/165/188。
+- **否决的相邻机制**：先试「已有贴家底行横车（≤8 格）⇒ 禁发现」→ 尾 1500 191、尾 1000 194、整局 147，且 g106 未修（841 当时 dir=down，`bottomRowLaneThreat` 不认）⇒ 已撤回；保留的是更直接的「一枪可收优先」。
+- **g106 残余（未修，非回退）**：伤口门后 k=305–328 玩家在 (5,21) 连续 24 拍 `pth=/0`、`f=0`，底行残血 841 横move到 col6 才在 k=329 改站位 (9,23) 开火（射线已偏）；逐拍档 `tmp/trace-g106-wound/trace.txt`。下一步查「DEFEND 期站位锁定 + 空路径 0 枪」的解锁条件，不动目标层。
+- **回归**：`tests/nn/rule-ai-x202-polish.test.ts` 增 1 条 A/B（同一夹具：健康目标站位 col≈24、残血目标留在 col≈5），共 9 条。
