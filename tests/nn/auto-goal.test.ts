@@ -50,6 +50,9 @@ function makeWorld(): World {
   world.player!.shieldTimer = 0
   world.player!.x = 3 * CELL
   world.player!.y = 20 * CELL
+  // 与 hard 难度 / g36 接管点同口径：DEFEND 期拾取门要求基地已受损。
+  world.baseMaxHp = 120
+  world.baseHp = 70
   return world
 }
 
@@ -255,6 +258,7 @@ describe('auto-goal 纯规则目标识别', () => {
   it('SHOOT：目标炮口压着玩家（无对枪优势）⇒ 换安全狙击位，不站原地', () => {
     const w = makeWorld()
     placeEnemy(w, 3, 14, 'basic', 'down') // 朝下 = 玩家在它的火线上
+    w.tileMap.grid[23]![3] = 'steel' // 底行被钢挡住 ⇒ 不算南下转直击威胁（本用例只测选位）
     const goals = inferGoals(w, { ringDanger: -1, shoot: true })
     expect(goals.map((g) => g.type)).toEqual([GOAL_SHOOT])
     // 新位置不是玩家当前格（当前格被压着）
@@ -290,6 +294,7 @@ describe('auto-goal 纯规则目标识别', () => {
   it('SHOOT 对枪（shootDuel）：炮口压着我的车我也能打中它 ⇒ 继续据守', () => {
     const w = makeWorld()
     placeEnemy(w, 3, 14, 'basic', 'down') // 朝下 = 压着我的格；同列 ⇒ 我这一拍也能打中它
+    w.tileMap.grid[23]![3] = 'steel' // 底行钢挡 ⇒ 非南下直击威胁
     const off = inferGoals(w, { ringDanger: -1, shoot: true, shootStand: true, prev: holdPrev() })
     expect(off.map((g) => g.type)).toEqual([GOAL_HUNT]) // 旧口径：任何炮口压着就撤
     const on = inferGoals(w, {
@@ -305,9 +310,10 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(on[0]!.cell).toBe(3 + 25 * 20) // 还是这一格
   })
 
-  it('SHOOT 非防御出场①：敌车进 dBase≤24 且朝基地南下 ⇒ 提前退 SHOOT 回 HUNT', () => {
+  it('SHOOT 非防御出场①：敌车进 dBase≤24 且朝基地横移 ⇒ 提前退 SHOOT 回 HUNT', () => {
     const w = makeWorld()
-    placeEnemy(w, 3, 14, 'basic', 'down') // 朝下、col3 一路通底行并横转到基地 ⇒ downLaneFiringThreat
+    // (2,18) 朝右：approachingBaseColumn 几何（dBase 14 > shootQuietBase 12，不走 baseQuiet 门）
+    placeEnemy(w, 2, 18, 'basic', 'right')
     const pre = inferGoals(w, {
       ringDanger: -1,
       shoot: true,
@@ -774,7 +780,7 @@ describe('auto-goal 纯规则目标识别', () => {
 
   it('顺路道具：≤8 格 ⇒ PICKUP，排在 HUNT 前，格 = 道具顶点', () => {
     const w = makeWorld()
-    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeEnemy(w, 1, 1, 'basic', 'up')
     placeItem(w, 5, 20)
     // 空场地无环砖 ⇒ 关掉环墙门（本用例只测拾取），否则会额外给 DEFEND。
     const goals = inferGoals(w, { ringDanger: -1 })
@@ -785,12 +791,12 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(goals[0]!.priority).toBeUndefined()
   })
 
-  it('顺路道具：守位优先（DEFEND → PICKUP → HUNT）', () => {
+  it('DEFEND 期中价值道具不捡（守位优先：DEFEND → HUNT）', () => {
     const w = makeWorld()
     placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
     placeItem(w, 5, 20)
     const goals = inferGoals(w)
-    expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_PICKUP, GOAL_HUNT])
+    expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT])
   })
 
   it('freeze/bomb/fence 在半径内 ⇒ PICKUP 先于 DEFEND（priority=1）', () => {
@@ -804,22 +810,21 @@ describe('auto-goal 纯规则目标识别', () => {
     }
   })
 
-  it('freeze 在 6–8 格 ⇒ 仍 DEFEND > PICKUP（近距离门 6）', () => {
+  it('DEFEND 期 freeze 在 6–12 格且安全可达 ⇒ PICKUP priority=1 先于 DEFEND（新口径 12 格）', () => {
     const w = makeWorld()
     placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
     placeItem(w, 10, 20, 9004, 'freeze') // 玩家 (3,20) ⇒ 7 格
     const goals = inferGoals(w)
-    expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_PICKUP, GOAL_HUNT])
-    expect(goals[1]!.priority).toBeUndefined()
+    expect(goals.map((g) => g.type)).toEqual([GOAL_PICKUP, GOAL_DEFEND, GOAL_HUNT])
+    expect(goals[0]!.priority).toBe(1)
   })
 
-  it('其它类型仍 DEFEND > PICKUP（无 priority）', () => {
+  it('DEFEND 期中价值（star）不捡 ⇒ 只剩 DEFEND + HUNT', () => {
     const w = makeWorld()
     placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
     placeItem(w, 5, 20, 9004, 'star')
     const goals = inferGoals(w)
-    expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_PICKUP, GOAL_HUNT])
-    expect(goals[1]!.priority).toBeUndefined()
+    expect(goals.map((g) => g.type)).toEqual([GOAL_DEFEND, GOAL_HUNT])
   })
 
   it('GoalController：priority 让 PICKUP 先于 DEFEND 执行', () => {
@@ -845,7 +850,7 @@ describe('auto-goal 纯规则目标识别', () => {
 
   it('远道具不给 PICKUP；pickupRadius:0 关闭顺路拾取', () => {
     const w = makeWorld()
-    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeEnemy(w, 1, 1, 'basic', 'up')
     placeItem(w, 20, 1)
     expect(inferGoals(w, { ringDanger: -1 }).map((g) => g.type)).toEqual([GOAL_HUNT])
     w.powerUps.length = 0
@@ -858,7 +863,7 @@ describe('auto-goal 纯规则目标识别', () => {
   it('顺路拾取：宽 16 格内、绕路 ≤6 才捡', () => {
     const w = makeWorld()
     // 主目标 (1,1)：玩家在基地带，去那儿的直线上放一个 12 格外的道具 ⇒ 该捡。
-    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeEnemy(w, 1, 1, 'basic', 'up')
     placeItem(w, 7, 17)
     let goals = inferGoals(w, { ringDanger: -1 })
     expect(goals.map((g) => g.type)).toContain(GOAL_PICKUP)
@@ -871,7 +876,7 @@ describe('auto-goal 纯规则目标识别', () => {
 
   it('多个道具取离玩家最近的（平局取小 id）', () => {
     const w = makeWorld()
-    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeEnemy(w, 1, 1, 'basic', 'up')
     const near = placeItem(w, 4, 20, 9002)
     placeItem(w, 9, 20, 9003)
     const pickup = inferGoals(w).find((g) => g.type === GOAL_PICKUP)!
@@ -881,7 +886,7 @@ describe('auto-goal 纯规则目标识别', () => {
 
   it('价值优先拾取：近处的星 vs 5 格外的炸弹 ⇒ 炸弹（pickupValueBonus 4）', () => {
     const w = makeWorld()
-    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeEnemy(w, 1, 1, 'basic', 'up')
     placeItem(w, 5, 20, 9002, 'star')
     placeItem(w, 8, 20, 9003, 'bomb')
     const off = inferGoals(w, { ringDanger: -1 }).find((g) => g.type === GOAL_PICKUP)!
@@ -903,10 +908,10 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(types).not.toContain(GOAL_PICKUP)
   })
 
-  it('高价值半径：基地受威胁时只用 pickupFirstRadius，基地安静才放宽到 pickupWide', () => {
+  it('DEFEND 期 ≤12 格高防守价值道具可捡（g36 新口径，不受 pickupFirstRadius 限制）', () => {
     const w = makeWorld()
     placeItem(w, 13, 20, 9002, 'bomb') // 玩家 (3,20) 中心 ⇒ 10 格
-    placeEnemy(w, 1, 1, 'basic', 'down') // 远车：基地安静时仍有主目标
+    placeEnemy(w, 1, 1, 'basic', 'up') // 远车：基地安静时仍有主目标
     const threat = placeEnemy(w, BASE_POS.col, BASE_POS.row - 6, 'fast', 'down')
     const opts = {
       ringDanger: -1,
@@ -915,8 +920,10 @@ describe('auto-goal 纯规则目标识别', () => {
       pickupDetour: 0,
       pickupValueBonus: 4,
     }
-    expect(inferGoals(w, opts).map((g) => g.type)).not.toContain(GOAL_PICKUP)
-    threat.alive = false // 基地安静 ⇒ 高价值候选半径 = pickupWide
+    const defended = inferGoals(w, opts)
+    expect(defended.map((g) => g.type)).toContain(GOAL_PICKUP)
+    expect(defended[0]!.priority).toBe(1)
+    threat.alive = false // 基地安静 ⇒ 常规高价值半径仍可捡
     expect(inferGoals(w, opts).map((g) => g.type)).toContain(GOAL_PICKUP)
   })
 
@@ -932,7 +939,7 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(threat.cell).toBe(20 * 25 + 8)
     // 安静：fence 不进高价值集 ⇒ 取更近的星。
     const calm = makeWorld()
-    placeEnemy(calm, 1, 1, 'basic', 'down')
+    placeEnemy(calm, 1, 1, 'basic', 'up')
     placeItem(calm, 5, 20, 9002, 'star')
     placeItem(calm, 8, 20, 9003, 'fence')
     const safe = inferGoals(calm, { ringDanger: -1, pickupValueBonus: 4 }).find(
@@ -943,7 +950,7 @@ describe('auto-goal 纯规则目标识别', () => {
 
   it('价值优先拾取：折扣平局 ⇒ 高价值先拿', () => {
     const w = makeWorld()
-    placeEnemy(w, 1, 1, 'basic', 'down')
+    placeEnemy(w, 1, 1, 'basic', 'up')
     placeItem(w, 7, 20, 9002, 'star') // 4 格 ⇒ 4 分
     placeItem(w, 11, 20, 9003, 'emp') // 8 格 ⇒ 8−4 = 4 分
     const pickup = inferGoals(w, { ringDanger: -1, pickupValueBonus: 4 }).find(
@@ -1400,7 +1407,7 @@ describe('auto-goal 纯规则目标识别', () => {
     const mk = (type: PowerUp['type'], col: number, row: number): World => {
       const w = makeWorld()
       w.enemiesRemaining = 3
-      placeEnemy(w, 10, 20) // 主目标中心 (11,21)；玩家中心 (4,21) ⇒ 直线 7 格
+      placeEnemy(w, 18, 20, 'basic', 'right') // 主目标中心 (19,21)；玩家中心 (4,21) ⇒ 直线 15 格（远离基地，非 DEFEND）
       placeItem(w, col, row, 9001, type)
       return w
     }

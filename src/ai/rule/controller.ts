@@ -113,6 +113,8 @@ import {
   frontIsBrick,
   isBrick,
   isShielded,
+  ownBaseBlocked,
+  tankLaneCoversCell,
   pixelStepBlocked,
   stepStatus,
   tankBlockingStep,
@@ -618,6 +620,8 @@ export class GoalController implements InputLike {
   stanceEnemyCol = -1
   stanceEnemyRow = -1
   stanceEnemyDir: Direction = 'up'
+  /** 上一拍「原地守位」返回的格：出现其它更紧急基地威胁时清掉该格的 stance 缓存。 */
+  private holdStanceCell: Cell | null = null
 
   private moveDir: Direction | null = null
   /** 诊断：本拍 moveDir 的写入者（drive/dodge/align/seal/step），trace 用。 */
@@ -1280,7 +1284,9 @@ export class GoalController implements InputLike {
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
       const fireDir = this.moveDir ?? player.dir
-      if (baseInLine(this.world, player, fireDir)) this.firing = false
+      if (baseInLine(this.world, player, fireDir) || ownBaseBlocked(this.world, player, fireDir)) {
+        this.firing = false
+      }
     }
     if (this.firing) this.stats.firingTicks += 1
     if (fireReady(this.world, player)) this.stats.readyTicks += 1
@@ -4956,6 +4962,66 @@ export class GoalController implements InputLike {
     return dy > 0 ? 'down' : 'up'
   }
 
+  /**
+   * 「该 HUNT 目标不需要换行」（用户口径 2026-12-17，g36 0:01）：
+   *   ① 玩家与目标刚好错开半行/半格（当前弹丸只擦到目标边缘）且当前实际位置能打中、
+   *      开火不撞自家基地/环墙；
+   *   ② 预测未来 60 拍目标敌车的位置，其 6px 弹丸带全程被地形（环墙）挡住打不到玩家；
+   *   ③ 场上没有**其它**更紧急的基地威胁（别的车已能直射基地/环墙或底行横向威胁）——
+   *      有的话交回常规站位/目标层处理，不能硬性原地守。
+   * 返回当前格只作用于「当前 HUNT 目标不换行」；闪避/其它目标仍由各自逻辑独立覆盖。
+   */
+  private holdDefendShotCell(
+    player: Tank,
+    enemy: Tank,
+  ): { cell: Cell; miss: null } | { cell: null; miss: 'other' | 'nohit' | 'exposed' } {
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy' || t.id === enemy.id || (t.spawnTimer ?? 0) > 0) {
+        continue
+      }
+      const tc = centerCell(t)
+      if (
+        laneAhead(this.world, t) === 'base' ||
+        laneAhead(this.world, t) === 'ring' ||
+        cellShootsBaseAt(this.world, tc.col, tc.row) ||
+        bottomRowLaneThreat(this.world.tileMap, t, this.world.frame)
+      ) {
+        return { cell: null, miss: 'other' }
+      }
+    }
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const ecx = enemy.x + enemy.w / 2
+    const ecy = enemy.y + enemy.h / 2
+    let canHit = false
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (baseOrRingInLine(this.world, player, dir)) continue
+      if (interceptTickAt(this.world, pcx, pcy, player.bulletSpeed, enemy, dir) < 0) continue
+      // 错开半行/半格：弹丸只擦目标边缘（横向/纵向偏移 > 半格）；正中对枪仍走常规站位。
+      const lat = dir === 'left' || dir === 'right' ? Math.abs(pcy - ecy) : Math.abs(pcx - ecx)
+      if (lat > CELL / 2) {
+        canHit = true
+        break
+      }
+    }
+    if (!canHit) return { cell: null, miss: 'nohit' }
+    // 预测未来 60 拍敌车位置：6px 弹丸带全程被地形挡住才算安全（不是只看此刻）。
+    const path = predictEnemyPath(enemy, 60, this.world)
+    const foot = footprintCells(centerCell(player))
+    for (let i = 0; i < path.length; i++) {
+      const p = path[i]!
+      for (let j = 0; j < foot.length; j++) {
+        if (tankLaneCoversCell(this.world, p.x, p.y, enemy.w, enemy.h, enemy.dir, foot[j]!)) {
+          return { cell: null, miss: 'exposed' }
+        }
+      }
+    }
+    return { cell: tankCell(player), miss: null }
+  }
+
   chooseStance(player: Tank, enemy: Tank): Cell | null {
     // 站位目标可临时换成「正在逼近基地」的敌车（只换站位，不动 goals / trackedId）。
     // `baseFlatFace > 0` 是 defend1 族的工作点信号：那族的目标本身就是基地威胁，换站位等于
@@ -4978,6 +5044,46 @@ export class GoalController implements InputLike {
         const threat = this.stanceBaseThreat()
         if (threat) enemy = threat
       }
+    }
+    // DEFEND HUNT：当前实际站位与目标错开半行/半格能安全命中、且预测敌火被地形挡住
+    // ⇒ 对该目标不需要换行（g36 0:01 自毁环墙）。不硬性保持：仅当上一拍正是由本分支
+    // 返回的守位格、且本拍出现其它更紧急基地威胁时，才立刻清掉该格的 stance 缓存；
+    // 几何/暴露失效沿用 24 拍站位锁，避免条件逐拍抖动（600 局 A/B：全量清 422 /
+    // 安全失效也清 421 / 仅 other 清 433）。
+    if (this.currentGoalDefend()) {
+      const hold = this.holdDefendShotCell(player, enemy)
+      if (hold.cell) {
+        this.holdStanceCell = hold.cell
+        this.stanceEnemyCol = (enemy.x / CELL) | 0
+        this.stanceEnemyRow = (enemy.y / CELL) | 0
+        this.stanceEnemyDir = enemyFacing(enemy)
+        this.stanceTick = 0
+        this.stanceCell = hold.cell
+        this.stanceFace = 0
+        this.stanceLockEnemy = enemy.id
+        this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+        return hold.cell
+      }
+      if (this.holdStanceCell) {
+        const h = this.holdStanceCell
+        // 仅「出现其它更紧急基地威胁」时立刻清掉守位缓存；因几何/暴露失效则沿用 24 拍站位锁，
+        // 避免条件逐拍抖动把守位格清空（600 局 A/B：全量清 422 / 安全失效清 421 / 仅 other 433）。
+        const stale =
+          this.stanceCell && this.stanceCell.col === h.col && this.stanceCell.row === h.row
+        if (hold.miss === 'other' && stale) {
+          this.stanceCell = null
+          this.stanceTick = 0
+          this.stanceLockEnemy = -1
+          this.stanceLockUntil = -1
+          this.stanceEnemyCol = -1
+          this.stanceEnemyRow = -1
+          this.holdStanceCell = null
+        } else if (!stale) {
+          this.holdStanceCell = null
+        }
+      }
+    } else {
+      this.holdStanceCell = null
     }
     const ec = (enemy.x / CELL) | 0
     const er = (enemy.y / CELL) | 0

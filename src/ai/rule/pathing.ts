@@ -16,6 +16,7 @@ import {
   TURN_COST_CELLS,
 } from './tuning'
 import { centerCell, enemiesByDistance, tankCell } from './grid'
+import { RING_CELLS } from '../../utils/base-ring'
 import type { GoalTokenLike } from './types'
 
 /** 按敌槽（1..4，像素距离排序）取敌人；槽越界/无敌人 ⇒ null。 */
@@ -179,6 +180,14 @@ export function chooseAim(
   // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径，否则
   // 「规划器有路、运动层拒绝」= 原地空转（2026-12-10 实测只改规划器 0 例改善）。
   const boat = (world.player?.boatTimer ?? 0) > 0
+  // 自家环墙砖不可拆：A* 可以拆普通砖，但不能把「穿过基地环墙」当捷径（g36 收尾凿墙
+  // 把 (12,23) 打掉）。只列仍活着的环墙砖：已空的环墙缺口照常可通行。
+  const ringBricks: Cell[] = []
+  for (let i = 0; i < RING_CELLS.length; i++) {
+    const c = RING_CELLS[i]!
+    if (world.tileMap.get(c.col, c.row) === 'brick') ringBricks.push(c)
+  }
+  const hardBlockedCells = ringBricks.length > 0 ? ringBricks : undefined
   // 实体目标：先只算「到敌人格」这一条，可达就用它（与旧行为一致）；
   // 不可达才进下面的邻域回退，避免把「弹槽」当成唯一出路。
   if (!brick && !cellGoal) {
@@ -190,6 +199,7 @@ export function chooseAim(
       coverCosts,
       heuristicScale,
       brickCost,
+      hardBlockedCells,
     })
     if (direct) return direct
   }
@@ -234,6 +244,7 @@ export function chooseAim(
       coverCosts,
       heuristicScale,
       brickCost,
+      hardBlockedCells,
     })
     if (!path) continue
     let turns = 0

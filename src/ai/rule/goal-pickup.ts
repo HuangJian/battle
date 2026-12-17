@@ -8,13 +8,13 @@
  *
  * 纯函数、只读 `World`、零 RNG。
  */
-import { CELL } from '../../constants'
+import { CELL, TICK_MS } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { walkDistField } from './aim'
 import { vertexForCell } from './freeze'
-import { centerCell, tankCell } from './grid'
-import { enemyLaneCovers } from './threat'
+import { centerCell, tankCell, tankLaneCoversCell } from './grid'
+import { predictEnemyPath } from './predict'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -50,6 +50,13 @@ export const MEDIUM_VALUE_PICKUPS: ReadonlySet<string> = new Set([
   'star',
   'tank',
 ])
+
+/**
+ * DEFEND 期允许捡的「高防守价值」道具（用户口径 2026-12-17，g36 0:04）：
+ * 冻结/炸弹/铁墙/EMP —— 守家时直接改变攻防态势。其它（星/盾/坦克/加速等）在 DEFEND 期
+ * 一律不捡，避免玩家离开守位去 6 格外拿 star、放走 5–6 格外的压家敌车。
+ */
+export const DEFEND_VALUE_PICKUPS: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence', 'emp'])
 
 /** 空集合（“不捡低价值”分支用，避免每拍 new Set）。 */
 export const NO_PICKUPS: ReadonlySet<string> = new Set()
@@ -220,23 +227,83 @@ export interface PickupTarget {
   d: number
 }
 
-/** 该格是否处在任一存活敌车的当前炮口射线上（安全可达判据之一）。 */
-function cellInEnemyLane(world: World, col: number, row: number): boolean {
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const e = world.allTanks[i]!
-    if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
-    if (enemyLaneCovers(world, e, { col, row })) return true
-  }
-  return false
+/**
+ * 敌人未来轨迹缓存：按当前朝向/速度直线外推（撞墙停在原地），出生闪烁期内的车在落地前不能开火。
+ * 用于「到达每一格时」的时间对齐火线覆盖判断（用户口径 2026-12-17：此刻的敌人火线不一定是
+ * 经过时的火线，需要预测路线上到达每一格时所有敌人的可能火线覆盖程度）。
+ */
+interface EnemyFuture {
+  e: Tank
+  path: ReadonlyArray<{ x: number; y: number }>
+  spawnTicks: number
 }
 
-/** 从目标顶点沿 `walkDistField` 最短路回推，路径每格（不含玩家起点）都不在敌人火线内。 */
-function pathSafeToPickup(world: World, walk: Int16Array, col: number, row: number): boolean {
+function enemyFutures(world: World, horizonTicks: number): EnemyFuture[] {
+  const out: EnemyFuture[] = []
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy') continue
+    const spawnTicks = Math.ceil((e.spawnTimer ?? 0) / TICK_MS)
+    if (spawnTicks > horizonTicks) continue
+    out.push({ e, path: predictEnemyPath(e, horizonTicks + 1, world), spawnTicks })
+  }
+  return out
+}
+
+/** `tick` 拍时有多少辆敌车（按预测位置+当前朝向的 6px 弹丸带）能覆盖该 2×2 足迹。 */
+function futureLaneCoverage(
+  world: World,
+  futures: readonly EnemyFuture[],
+  col: number,
+  row: number,
+  tick: number,
+): number {
+  let count = 0
+  for (let i = 0; i < futures.length; i++) {
+    const f = futures[i]!
+    if (tick < f.spawnTicks) continue
+    const idx = Math.max(0, Math.min(f.path.length - 1, tick - f.spawnTicks))
+    const p = f.path[idx]!
+    let hit = false
+    for (let dr = 0; dr <= 1 && !hit; dr++) {
+      for (let dc = 0; dc <= 1; dc++) {
+        if (
+          tankLaneCoversCell(world, p.x, p.y, f.e.w, f.e.h, f.e.dir, {
+            col: col + dc,
+            row: row + dr,
+          })
+        ) {
+          hit = true
+          break
+        }
+      }
+    }
+    if (hit) count += 1
+  }
+  return count
+}
+
+/**
+ * 从目标顶点沿 `walkDistField` 最短路回推，检查**到达每一格的那一拍**所有敌车预测位置
+ * 的可能火线覆盖程度（不含玩家起点）：任何一格被覆盖 ⇒ 不安全。
+ */
+function pathSafeToPickup(
+  world: World,
+  player: Tank,
+  walk: Int16Array,
+  col: number,
+  row: number,
+): boolean {
   let c = col
   let r = row
   let dist = walk[r * 25 + c]!
   if (dist < 0) return false
-  if (cellInEnemyLane(world, c, r)) return false
+  const speed = player.speed > 0.5 ? player.speed : 1
+  const ticksPerCell = CELL / speed
+  const horizon = Math.ceil(dist * ticksPerCell) + 2
+  const futures = enemyFutures(world, horizon)
+  if (futures.length === 0) return true
+  if (futureLaneCoverage(world, futures, c, r, Math.ceil(dist * ticksPerCell)) > 0) return false
   while (dist > 0) {
     let nc = -1
     let nr = -1
@@ -254,7 +321,10 @@ function pathSafeToPickup(world: World, walk: Int16Array, col: number, row: numb
       nr = r + 1
     }
     if (nc < 0) return false
-    if (dist > 1 && cellInEnemyLane(world, nc, nr)) return false
+    if (dist > 1) {
+      const arrive = Math.ceil((dist - 1) * ticksPerCell)
+      if (futureLaneCoverage(world, futures, nc, nr, arrive) > 0) return false
+    }
     c = nc
     r = nr
     dist -= 1
@@ -274,13 +344,51 @@ export function safeValuePickup(
   radius: number,
   walkMax: number,
 ): PickupTarget | null {
+  return safePickupOfTypes(
+    world,
+    player,
+    (t) => HIGH_VALUE_PICKUPS.has(t) || MEDIUM_VALUE_PICKUPS.has(t),
+    (t) => HIGH_VALUE_PICKUPS.has(t),
+    radius,
+    walkMax,
+  )
+}
+
+/**
+ * **DEFEND 期的安全高防守价值拾取**（用户口径 2026-12-17，g36 0:04）：
+ * 只在 `DEFEND_VALUE_PICKUPS`（freeze / bomb / fence / emp）里选，距离 ≤ `radius`（缺省 12 格）、
+ * 真实走格距离 ≤ `walkMax`、最短路全程不在敌人炮口射线上。其它道具 DEFEND 期一律不捡。
+ */
+export function safeDefendPickup(
+  world: World,
+  player: Tank,
+  radius = 12,
+  walkMax = 12,
+): PickupTarget | null {
+  return safePickupOfTypes(
+    world,
+    player,
+    (t) => DEFEND_VALUE_PICKUPS.has(t),
+    (t) => DEFEND_VALUE_PICKUPS.has(t),
+    radius,
+    walkMax,
+  )
+}
+
+function safePickupOfTypes(
+  world: World,
+  player: Tank,
+  wanted: (type: string) => boolean,
+  high: (type: string) => boolean,
+  radius: number,
+  walkMax: number,
+): PickupTarget | null {
   if (radius <= 0) return null
   const pc = centerCell(player)
   let any = false
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
-    if (!pu.alive) continue
-    if (!HIGH_VALUE_PICKUPS.has(pu.type) && !MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
+    if (!pu.alive || !wanted(pu.type)) continue
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     if (Math.abs(col - pc.col) + Math.abs(row - pc.row) <= radius) {
@@ -297,9 +405,8 @@ export function safeValuePickup(
   let bestId = Infinity
   for (let i = 0; i < world.powerUps.length; i++) {
     const pu = world.powerUps[i]!
-    if (!pu.alive) continue
-    const high = HIGH_VALUE_PICKUPS.has(pu.type)
-    if (!high && !MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
+    if (!pu.alive || !wanted(pu.type)) continue
+    const isHigh = high(pu.type)
     const col = Math.floor((pu.x + pu.w / 2) / CELL)
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
@@ -310,11 +417,11 @@ export function safeValuePickup(
     const vr = (v / 25) | 0
     const wd = walk[vr * 25 + vc]!
     if (wd < 0 || wd > maxWalk) continue
-    if (!pathSafeToPickup(world, walk, vc, vr)) continue
-    const better = d < bestD || (d === bestD && (high !== bestHigh ? high : pu.id < bestId))
+    if (!pathSafeToPickup(world, player, walk, vc, vr)) continue
+    const better = d < bestD || (d === bestD && (isHigh !== bestHigh ? isHigh : pu.id < bestId))
     if (!better) continue
     bestD = d
-    bestHigh = high
+    bestHigh = isHigh
     bestId = pu.id
     best = { cell: v, type: pu.type, d }
   }

@@ -198,14 +198,14 @@ describe('goal-controller v1', () => {
     p.x = 11 * CELL
     p.y = 20 * CELL
     p.dir = 'down'
-    // 两列都砌砖：坦克 2 格宽、正面朝下时子弹走的是中列（col 12），
+    // 两列都砌砖（row 22，基地环墙上方非环墙砖）：坦克 2 格宽、正面朝下时子弹走中列，
     // 只砌 col 11 的话子弹根本不碰那块砖（实测：控制器会正确地拒绝开火）。
-    world.tileMap.grid[23]![11] = 'brick'
-    world.tileMap.grid[23]![12] = 'brick'
+    world.tileMap.grid[22]![11] = 'brick'
+    world.tileMap.grid[22]![12] = 'brick'
     const baseHp0 = world.baseHp
     const { trace } = run(
       world,
-      [{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(11, 23) }],
+      [{ type: GOAL_NAVIGATE, targetKind: 1, cell: cellIndex(11, 22) }],
       400,
     )
     expect(trace.some((x) => x.fire)).toBe(true) // 确实凿过砖

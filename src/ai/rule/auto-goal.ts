@@ -30,7 +30,7 @@
  * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
  * 全部选项的逐条实测见 `DECISIONS.md §2026-12-12-auto-goal-*`。
  */
-import { CELL } from '../../constants'
+import { BASE_POS, CELL } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
@@ -59,7 +59,9 @@ import {
   bestPickup,
   nearestPickup,
   nearestPickupOnWay,
+  safeDefendPickup,
   safeValuePickup,
+  type PickupTarget,
 } from './goal-pickup'
 import { matchKeyOf } from './goal-set'
 import {
@@ -1004,6 +1006,30 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     (a, b) => threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
   )
   const defending = defendList.length > 0
+  // 用户口径 2026-12-17（g36 0:15）：场上有「南下转直击」敌车（任意列，含出生闪烁期）时
+  // 视为紧迫防守：不开 SHOOT 站定、不捡非高防守价值道具，转 HUNT 提前移动拦截。
+  // 紧迫南下威胁：downLaneFiringThreat 且（southLanePriorityThreat 或 基地列走廊 ±5/±6）。
+  // 只按任意列 downLaneFiringThreat 会把「地图最北端任意一辆朝下车」都当紧迫威胁（600 局 −17）。
+  const southUrgent = (t: Tank): boolean => {
+    if (!downLaneFiringThreat(world, t)) return false
+    if (southLanePriorityThreat(world, t)) return true
+    const cc = Math.floor((t.x + t.w / 2) / CELL)
+    return cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6
+  }
+  // 只在基地已受损（未满血且 ≤70）时启用：无门槛会把满血基地局的南下威胁也一律拉去拦截/禁 SHOOT，
+  // 600 局 A/B 实测 433→415（−18）；与 g36 接管点（baseHp=70/120）一致。
+  // `baseHp < baseMaxHp` 同时排除测试/经典模式里 1/1 的满血基底。
+  let southDirectThreat = false
+  if (world.baseHp <= 70 && world.baseHp < world.baseMaxHp) {
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.allegiance !== 'enemy') continue
+      if (southUrgent(t)) {
+        southDirectThreat = true
+        break
+      }
+    }
+  }
   /** 底行横车/南下前驱 leash（目标层）：基地受损 + 玩家在基地带附近 + 前驱出现时，
    * 不追 dBase≥18 的远车（改为基地带守位 NAVIGATE）。 */
   const baseLeash = baseLeashReady && bottomPrecursor
@@ -1171,6 +1197,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       bottomRowLaneThreat(world.tileMap, best, world.frame) ||
       southLanePriorityThreat(world, best)
     if (!defending && !bestThreatensBase) {
+      // 原口径（g0/g19）：southLanePriorityThreat 优先。
       let south: Tank | null = null
       for (let i = 0; i < tanks.length; i++) {
         const t = tanks[i]!
@@ -1183,6 +1210,22 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           south = t
       }
       if (south) best = south
+      else {
+        // 新增兜底（g36 0:15）：基地走廊 ±5/±6 的南下直击车也提前 HUNT 拦截。
+        let loose: Tank | null = null
+        let looseScore = Infinity
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
+          if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+          if (!southUrgent(t)) continue
+          const score = threatScore(world, t, player, closeBonus)
+          if (score < looseScore) {
+            looseScore = score
+            loose = t
+          }
+        }
+        if (loose) best = loose
+      }
     }
   }
   // 基地带 leash（目标层，用户口径 2026-12-16）：前驱出现 + 基地受损 + 玩家在基地带附近时，
@@ -1249,52 +1292,61 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 「近处一颗星 vs 6 格外一个炸弹」会去拿炸弹（人类同窗炸弹拾取 37 vs 规则 20）。
     // 剂量饱和（2026-12-14）：折扣 4/8/12/16 与高价值半径 16/24 扫下来，炸弹拾取恒为 24 ——
     // 剩余缺口是**掉落供应**（掉落 = 击杀产物：人类同窗 24 个炸弹掉落 vs 规则 15），不是选择。
-    let target =
-      pickupValueBonus > 0
-        ? bestPickup(world, player, {
-            near: pickupRadius,
-            far: pickupWide,
-            dest: { col: c.col, row: c.row },
-            maxDetour: pickupDetour,
-            valueBonus: pickupValueBonus,
-            highRadius: highRadiusNow,
-            // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
-            highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
-            // 低价值（boat/repair/mine）：基地安全时 4 格内顺路才捡；受威胁不捡。
-            lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS,
-            lowRadius: 4,
-            // 中价值（frenzy/star/tank 等）：非 DEFEND 时 10 格内、绕路 ≤3 才捡（用户口径 2026-12-14）。
-            mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS,
-            // DEFEND 期连「近半径顺捡」也关掉（见 goal-pickup 的门控说明，g178）。
-            defending,
-            mediumRadius: 10,
-            mediumDetour: 3,
-            // 可走距离上限（A/B：12 格只拦非高价值 → PICKUP 23%→22.2%，但胜 194→193，收益不抵；保持关）。
-            maxWalk: 0,
-          })
-        : (nearestPickup(world, player, pickupRadius) ??
-          (pickupWide > pickupRadius
-            ? nearestPickupOnWay(
-                world,
-                player,
-                pickupWide,
-                { col: c.col, row: c.row },
-                pickupDetour,
-              )
-            : null))
-    // 用户口径 2026-12-17（g13 0:04，player 有 shield、基地无威胁、star 在左边却不捡）：
-    // 无 DEFEND 时，距离不远（≤10 格，沿用中价值半径）且安全可达的高/中价值道具应捡尽捡，
-    // 不被「去 HUNT 目标顺路」的绕路门挡住，也不被 SHOOT 站定忽略（priority=1 让 SHOOT 退出）。
+    let target: PickupTarget | null
     let safeValue = false
-    if (!defending) {
-      const safe = safeValuePickup(world, player, 10, 12)
-      if (safe) {
-        const targetIsValue =
-          target !== null &&
-          (HIGH_VALUE_PICKUPS.has(target.type) || MEDIUM_VALUE_PICKUPS.has(target.type))
-        if (!target || !targetIsValue) {
-          target = safe
-          safeValue = true
+    const defendPick = (defending && world.baseHp < world.baseMaxHp) || southDirectThreat
+    if (defendPick) {
+      // 用户口径 2026-12-17（g36 0:04）：DEFEND（及有南下转直击敌车的紧迫防守）期只捡
+      // 安全可达且 ≤12 格的高防守价值道具（freeze / bomb / fence / emp）；星/盾/坦克等
+      // 中价值与非高价值一律不捡，避免离开守位去捡 star、放走压家/南下敌车。
+      target = safeDefendPickup(world, player, 12, 12)
+    } else {
+      target =
+        pickupValueBonus > 0
+          ? bestPickup(world, player, {
+              near: pickupRadius,
+              far: pickupWide,
+              dest: { col: c.col, row: c.row },
+              maxDetour: pickupDetour,
+              valueBonus: pickupValueBonus,
+              highRadius: highRadiusNow,
+              // 基地受威胁 ⇒ fence 也算高价值（用户口径 2026-12-14）。
+              highTypes: baseSafe ? HIGH_VALUE_PICKUPS : HIGH_VALUE_PICKUPS_ALERT,
+              // 低价值（boat/repair/mine）：基地安全时 4 格内顺路才捡；受威胁不捡。
+              lowTypes: baseSafe ? LOW_VALUE_PICKUPS : NO_PICKUPS,
+              lowRadius: 4,
+              // 中价值（frenzy/star/tank 等）：非 DEFEND 时 10 格内、绕路 ≤3 才捡（用户口径 2026-12-14）。
+              mediumTypes: baseSafe && !defending ? MEDIUM_VALUE_PICKUPS : NO_PICKUPS,
+              // DEFEND 期连「近半径顺捡」也关掉（见 goal-pickup 的门控说明，g178）。
+              defending,
+              mediumRadius: 10,
+              mediumDetour: 3,
+              // 可走距离上限（A/B：12 格只拦非高价值 → PICKUP 23%→22.2%，但胜 194→193，收益不抵；保持关）。
+              maxWalk: 0,
+            })
+          : (nearestPickup(world, player, pickupRadius) ??
+            (pickupWide > pickupRadius
+              ? nearestPickupOnWay(
+                  world,
+                  player,
+                  pickupWide,
+                  { col: c.col, row: c.row },
+                  pickupDetour,
+                )
+              : null))
+      // 用户口径 2026-12-17（g13 0:04，player 有 shield、基地无威胁、star 在左边却不捡）：
+      // 无 DEFEND 时，距离不远（≤10 格，沿用中价值半径）且安全可达的高/中价值道具应捡尽捡，
+      // 不被「去 HUNT 目标顺路」的绕路门挡住，也不被 SHOOT 站定忽略（priority=1 让 SHOOT 退出）。
+      if (!defending) {
+        const safe = safeValuePickup(world, player, 10, 12)
+        if (safe) {
+          const targetIsValue =
+            target !== null &&
+            (HIGH_VALUE_PICKUPS.has(target.type) || MEDIUM_VALUE_PICKUPS.has(target.type))
+          if (!target || !targetIsValue) {
+            target = safe
+            safeValue = true
+          }
         }
       }
     }
@@ -1308,7 +1360,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
           pickup.priority = 1
       }
-      if (safeValue) pickup.priority = 1
+      if (safeValue || defendPick) pickup.priority = 1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
@@ -1376,6 +1428,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     !defending &&
     !(shootPostDefMinHp > 0 && player.hp < shootPostDefMinHp) &&
     baseThreatTank(world) === null &&
+    !southDirectThreat &&
     postDefBaseQuiet &&
     shootTickAt(world, player, best) >= 0
   ) {
@@ -1531,7 +1584,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       world.enemiesRemaining <= (opts.shootEntryMaxRemaining ?? 0)) &&
     ((opts.shootEntryMinKills ?? 0) <= 0 ||
       world.enemiesTotal - world.enemiesRemaining >= (opts.shootEntryMinKills ?? 0)) &&
-    baseThreatTank(world) === null
+    baseThreatTank(world) === null &&
+    !southDirectThreat
   ) {
     if (shootStand) {
       // SHOOT = 狙击位置（用户口径 2026-12-13，见 `docs/rule-ai.md §SHOOT 定位`）。

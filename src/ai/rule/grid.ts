@@ -356,6 +356,101 @@ export function baseInLine(
 }
 
 /**
+ * 朝 dir 的弹道是否会先打中自家基地或环墙砖（在任何敌车之前）。
+ * 与 `baseInLine` 的区别：① 环墙砖平时也保护（不只冰期）；② 按 6px 弹丸带逐拍扫描，
+ * 撞到敌车（或普通砖/钢）就先停 ⇒ 不算自伤（先打敌车 / 墙吸收）。
+ * 用途：开火硬门（g36 0:01 下移一行自毁环墙、收尾凿墙穿基地环）。
+ */
+export function ownBaseBlocked(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+): boolean {
+  const v = DIR_VECTORS[dir]
+  if (v.dx === 0 && v.dy === 0) return false
+  const bx0 = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
+  const by0 = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  const grid = world.tileMap.grid
+  const tanks = world.allTanks
+  let x = bx0
+  let y = by0
+  for (let step = 0; step < 200; step++) {
+    x += v.dx * 4
+    y += v.dy * 4
+    if (x < 0 || x >= GRID * CELL || y < 0 || y >= GRID * CELL) return false
+    const c0 = Math.floor(x / CELL)
+    const c1 = Math.floor((x + BULLET - 0.001) / CELL)
+    const r0 = Math.floor(y / CELL)
+    const r1 = Math.floor((y + BULLET - 0.001) / CELL)
+    let wall = false
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (rr < 0 || rr >= GRID || cc < 0 || cc >= GRID) return false
+        const t = grid[rr]![cc]!
+        if (t === 'base') return true
+        if (t === 'brick' && isBaseRingCell(cc, rr)) return true
+        // 水不挡弹（引擎 TileMap.blocksBullet）。
+        if (t === 'brick' || t === 'steel') wall = true
+      }
+    }
+    if (wall) return false
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t.id === player.id || t.allegiance !== 'enemy') continue
+      if ((t.spawnTimer ?? 0) > 0) continue
+      if (x < t.x + t.w && x + BULLET > t.x && y < t.y + t.h && y + BULLET > t.y) return false
+    }
+  }
+  return false
+}
+
+/**
+ * 一辆位于 (x,y)、朝向 dir 的坦克（任意一方）沿自身朝向的 6px 弹丸带，是否会打到 `cell`
+ * （在撞到砖/钢/基地之前）。与 `threat.enemyLaneCovers` 的区别：按引擎 6px 弹丸矩形扫格，
+ * 不再用 ±2px 的窄带（旧版会把跨在 row 22/23 边界、实际被 row 23 环墙挡住的弹道判成覆盖）。
+ * 用途：拾取路线的时间预测安全门、DEFEND 原地守位的“敌火被地形挡住”判据。
+ */
+export function tankLaneCoversCell(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dir: 'up' | 'down' | 'left' | 'right',
+  cell: Cell,
+  maxCells = 24,
+): boolean {
+  const v = DIR_VECTORS[dir]
+  if (v.dx === 0 && v.dy === 0) return false
+  let bx = x + w / 2 - BULLET / 2 + v.dx * (w / 2)
+  let by = y + h / 2 - BULLET / 2 + v.dy * (h / 2)
+  const grid = world.tileMap.grid
+  const steps = Math.ceil((maxCells * CELL) / 4)
+  for (let i = 0; i <= steps; i++) {
+    if (i > 0) {
+      bx += v.dx * 4
+      by += v.dy * 4
+    }
+    if (bx + BULLET <= 0 || by + BULLET <= 0 || bx >= GRID * CELL || by >= GRID * CELL) return false
+    const c0 = Math.max(0, Math.floor(bx / CELL))
+    const c1 = Math.min(GRID - 1, Math.floor((bx + BULLET - 0.001) / CELL))
+    const r0 = Math.max(0, Math.floor(by / CELL))
+    const r1 = Math.min(GRID - 1, Math.floor((by + BULLET - 0.001) / CELL))
+    let hitCell = false
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (cc === cell.col && rr === cell.row) hitCell = true
+        const t = grid[rr]![cc]!
+        // 水不挡弹（引擎 TileMap.blocksBullet）。
+        if (t === 'brick' || t === 'steel' || t === 'base') return false
+      }
+    }
+    if (hitCell) return true
+  }
+  return false
+}
+
+/**
  * 朝 dir 的弹道是否击中自家基地或环墙砖（地形口径，**忽略坦克遮挡**）。
  *
  * 给 FRENZY 的「绝不朝自家基地/环墙开火」门用：狂暴宣泄连发多颗子弹，先打掉挡路的敌车后
