@@ -38,7 +38,7 @@ import { basePressure, duelAdvantage } from './goal-shoot'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
-import type { Cell } from '../../utils/pathfind'
+import { findPath, type Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
 import { dodgeL0 } from './dodge-l0'
 import { matchKeyOf } from './goal-set'
@@ -2957,6 +2957,15 @@ export class GoalController implements InputLike {
 
     // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
     if (this.tryDirectFire(player, goalType)) return
+    // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
+    // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
+    if (this.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
+      const tr =
+        this.trackedId === null
+          ? undefined
+          : this.world.allTanks.find((t) => t.id === this.trackedId && t.alive)
+      if (tr && this.freezeDrive(player, tr)) return
+    }
     // 贴脸无射界（`huntNoLosStep`）：连续无解且目标是近家威胁 ⇒ 找相邻一格有射界就挪。
     if (goalType === GOAL_HUNT && this.huntNoLosStep && this.noSolRun >= 8) {
       if (this.noLosStepTowardThreat(player)) return
@@ -3400,6 +3409,38 @@ export class GoalController implements InputLike {
 
     let dir = this.path[0]!
 
+    // 冰冻期转向 snap 对齐（用户口径 2026-12-17 g20 0:05）：A* 的格坐标是 floor(x/CELL)，
+    // 但引擎在转向拍把垂直轴 snap 到 16 倍数。刚进新格不足半格就拐弯会被 snap 回上一列/行
+    // （g20 k=312：左行 0.6px 就转南 → snap 回砖列、朝砖开火浪费冷却）。先沿旧轴多走半格对齐。
+    if (this.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
+      if (dir === 'up' || dir === 'down') {
+        const snapCol = Math.floor((Math.round(player.x / CELL) * CELL) / CELL)
+        if (snapCol !== cell.col) {
+          const ad: Direction = snapCol > cell.col ? 'left' : 'right'
+          // 只在 snap 会把车拽回「刚离开的那格」（逆着当前行进方向）时继续多走半格对齐。
+          if (
+            ad === player.dir &&
+            !pixelStepBlocked(this.world, player, ad, Math.max(0.5, player.speed))
+          ) {
+            this.setMove(ad)
+            return
+          }
+        }
+      } else {
+        const snapRow = Math.floor((Math.round(player.y / CELL) * CELL) / CELL)
+        if (snapRow !== cell.row) {
+          const ad: Direction = snapRow > cell.row ? 'up' : 'down'
+          if (
+            ad === player.dir &&
+            !pixelStepBlocked(this.world, player, ad, Math.max(0.5, player.speed))
+          ) {
+            this.setMove(ad)
+            return
+          }
+        }
+      }
+    }
+
     // HUNT 进线时机门（`huntLaneGate`）：下一步的新前缘在「马上要开火」的敌车轴线上、而原地
     // 安全 ⇒ 停一拍等它把这一枪打出去。只停不改向（改向会把路径拽偏，见 `huntLaneHold`）。
     if (this.huntLaneGate && goalType === GOAL_HUNT && !this.carveCell && !this.turnFireDir) {
@@ -3788,6 +3829,14 @@ export class GoalController implements InputLike {
         if (baseInLine(this.world, player, dir)) continue
         if (forwardOnly && dir !== travelDir) continue
         if (noTurn && dir !== player.dir) continue
+        // 冰期转向拍引擎会把垂直轴 snap 到 16 倍数（SimulationCombat.updateMovement）：
+        // 用 snap 后的炮位判命中，避免「原地算有解、一转向被 snap 进砖列」浪费冷却。
+        let ax = pcx
+        let ay = pcy
+        if (this.world.freezeTimer > 0) {
+          if (dir === 'up' || dir === 'down') ax = Math.round(player.x / CELL) * CELL + player.w / 2
+          else ay = Math.round(player.y / CELL) * CELL + player.h / 2
+        }
         // 「当面命中」优先（2026-12-10）：把敌人当**静止**目标模拟一遍，能中就说明这一枪
         // 不依赖敌人保持匀速。旧版只按匀速外推解选方向，实测大量「往敌人侧面打空」
         // （敌人正好撞墙反弹 / 只差 1 格没进火线），x121·12k 的 164 次单发失败几乎全是这类。
@@ -3807,8 +3856,8 @@ export class GoalController implements InputLike {
             )
           : interceptTickAt(
               this.world,
-              pcx,
-              pcy,
+              ax,
+              ay,
               player.bulletSpeed,
               enemy,
               dir,
@@ -3828,8 +3877,8 @@ export class GoalController implements InputLike {
             )
           : interceptTickAt(
               this.world,
-              pcx,
-              pcy,
+              ax,
+              ay,
               player.bulletSpeed,
               enemy,
               dir,
@@ -5026,7 +5075,207 @@ export class GoalController implements InputLike {
     return { cell: tankCell(player), miss: null }
   }
 
+  /** 冰期炮口几何：给定坦克左上角位置，返回能命中冻住敌人的朝向与命中拍（含 6px 弹带地形）。 */
+  private freezeShotFrom(
+    x: number,
+    y: number,
+    player: Tank,
+    enemy: Tank,
+    onlyDir?: Direction,
+  ): { dir: Direction; tick: number } | null {
+    if (!(player.bulletSpeed > 0)) return null
+    const bx = x + player.w / 2
+    const by = y + player.h / 2
+    const probe = { x, y, w: player.w, h: player.h } as Tank
+    let best: { dir: Direction; tick: number } | null = null
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      if (onlyDir && dir !== onlyDir) continue
+      if (baseInLine(this.world, probe, dir)) continue
+      const tick = interceptTickAt(
+        this.world,
+        bx,
+        by,
+        player.bulletSpeed,
+        enemy,
+        dir,
+        true,
+        0,
+        this.aimBox,
+      )
+      if (tick >= 0 && (!best || tick < best.tick)) best = { dir, tick }
+    }
+    return best
+  }
+
+  /** 冰期当前位置（含转向 snap）能打到目标敌人的朝向。 */
+  private freezeShotDir(player: Tank, enemy: Tank): { dir: Direction; tick: number } | null {
+    let best: { dir: Direction; tick: number } | null = null
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const dir = AIM_DIRS[i]!
+      const vertical = dir === 'up' || dir === 'down'
+      const sx = vertical ? Math.round(player.x / CELL) * CELL : player.x
+      const sy = vertical ? player.y : Math.round(player.y / CELL) * CELL
+      const shot = this.freezeShotFrom(sx, sy, player, enemy, dir)
+      if (shot && (!best || shot.tick < best.tick)) best = shot
+    }
+    return best
+  }
+
+  /**
+   * 冰期 HUNT 站位（用户口径 2026-12-17 g20 二次回放）：
+   *   · 当前能打到目标 ⇒ 不换位（返回当前格）；
+   *   · 否则忽略背击/侧击/错开半格优先级，取「步行可达、不用开墙、最早火线覆盖」的落点。
+   */
+  private freezeStanceCell(player: Tank, enemy: Tank): Cell | null {
+    if (this.freezeShotDir(player, enemy)) return tankCell(player)
+    const ec = (enemy.x / CELL) | 0
+    const er = (enemy.y / CELL) | 0
+    if (
+      this.stanceCell &&
+      this.stanceLockEnemy === enemy.id &&
+      this.stanceEnemyCol === ec &&
+      this.stanceEnemyRow === er &&
+      this.freezeShotFrom(this.stanceCell.col * CELL, this.stanceCell.row * CELL, player, enemy)
+    ) {
+      return this.stanceCell
+    }
+    const pc = tankCell(player)
+    const walk = walkDistField(this.world.tileMap, pc, 24)
+    const ticksPerCell = Math.max(1, CELL / Math.max(0.5, player.speed > 0 ? player.speed : 1))
+    const half = this.aimBox ? 2 : 0
+    let bestCell: Cell | null = null
+    let bestScore = Infinity
+    const seen = new Uint8Array(25 * 25)
+    const consider = (col: number, row: number): void => {
+      if (col < 0 || row < 0 || col >= 25 || row >= 25) return
+      const idx = row * 25 + col
+      if (seen[idx]) return
+      seen[idx] = 1
+      if (!isPassable(this.world.tileMap, col, row, false)) return
+      const d = walk[idx]!
+      if (d < 0 || d > 24) return
+      const shot = this.freezeShotFrom(col * CELL, row * CELL, player, enemy)
+      if (!shot) return
+      const score = d * ticksPerCell + shot.tick
+      if (score < bestScore) {
+        bestScore = score
+        bestCell = { col, row }
+      }
+    }
+    for (let col = 0; col < 25; col++) {
+      const cx = col * CELL + player.w / 2
+      if (cx < enemy.x - half || cx > enemy.x + enemy.w + half) continue
+      for (let row = 0; row < 25; row++) consider(col, row)
+    }
+    for (let row = 0; row < 25; row++) {
+      const cy = row * CELL + player.h / 2
+      if (cy < enemy.y - half || cy > enemy.y + enemy.h + half) continue
+      for (let col = 0; col < 25; col++) consider(col, row)
+    }
+    return bestCell
+  }
+
+  /** 冰期：朝 dir 迈一格是否缩短到当前目标 / 队列后续目标（敌人或道具）的距离。 */
+  private freezeStepShrinks(player: Tank, dir: Direction, enemy: Tank): boolean {
+    const pc = centerCell(player)
+    const v = DIR_VECTORS[dir]
+    const nx = pc.col + v.dx
+    const ny = pc.row + v.dy
+    if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) return false
+    const shrinks = (c: Cell): boolean =>
+      Math.abs(c.col - nx) + Math.abs(c.row - ny) <
+      Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+    if (shrinks(centerCell(enemy))) return true
+    for (let i = this.goalIdx + 1; i < this.goals.length; i++) {
+      const g = this.goals[i]!
+      if (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) {
+        const id = g.trackId
+        if (id !== undefined) {
+          const t = this.world.allTanks.find((x) => x.id === id && x.alive)
+          if (t && shrinks(centerCell(t))) return true
+        }
+      } else if (g.type === GOAL_PICKUP && g.cell !== undefined && g.cell >= 0) {
+        const c = { col: g.cell % 25, row: Math.floor(g.cell / 25) }
+        if (shrinks(c)) return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * 冰期 HUNT 驾驶：能打到目标就不换位；例外 = 沿炮口方向（始终朝向目标）前进一格且
+   * 距离目标/下一目标/道具缩短。返回 true = 已决定本拍动作（含原地不动）。
+   */
+  private freezeDrive(player: Tank, enemy: Tank): boolean {
+    const shot = this.freezeShotDir(player, enemy)
+    if (shot) {
+      const dir = shot.dir
+      const stepOk =
+        !pixelStepBlocked(this.world, player, dir, Math.max(0.5, player.speed)) &&
+        !tankBlockingStep(this.world, player, dir)
+      if (stepOk && this.freezeStepShrinks(player, dir, enemy)) {
+        this.forceMove(dir)
+        return true
+      }
+      if (player.dir !== dir) {
+        this.forceMove(dir)
+        return true
+      }
+      this.setMove(null)
+      return true
+    }
+    // 路径到格但像素未对齐站位（转向 snap 会把炮口压到砖）：继续对齐到站位左上角。
+    const stance = this.stanceCell
+    if (!stance) return false
+    const dx = stance.col * CELL - player.x
+    const dy = stance.row * CELL - player.y
+    if (Math.abs(dx) >= CELL || Math.abs(dy) >= CELL) return false
+    if (Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5) return false
+    let dir: Direction
+    if (Math.abs(dx) >= Math.abs(dy)) dir = dx < 0 ? 'left' : 'right'
+    else dir = dy < 0 ? 'up' : 'down'
+    const blocked = (d: Direction): boolean =>
+      pixelStepBlocked(this.world, player, d, Math.max(0.5, player.speed)) ||
+      tankBlockingStep(this.world, player, d) !== null
+    if (blocked(dir)) {
+      const alt: Direction | null =
+        Math.abs(dx) >= Math.abs(dy)
+          ? dy < -0.5
+            ? 'up'
+            : dy > 0.5
+              ? 'down'
+              : null
+          : dx < -0.5
+            ? 'left'
+            : dx > 0.5
+              ? 'right'
+              : null
+      if (!alt || blocked(alt)) return false
+      dir = alt
+    }
+    this.setMove(dir)
+    return true
+  }
+
   chooseStance(player: Tank, enemy: Tank): Cell | null {
+    // 冰冻期：零风险窗口，直接走冰期炮位规则（不换位/最早火线、无背侧优先级）。
+    if (this.world.freezeTimer > 0) {
+      const fr = this.freezeStanceCell(player, enemy)
+      if (fr) {
+        const ec = (enemy.x / CELL) | 0
+        const er = (enemy.y / CELL) | 0
+        this.stanceEnemyCol = ec
+        this.stanceEnemyRow = er
+        this.stanceEnemyDir = enemyFacing(enemy)
+        this.stanceTick = 0
+        this.stanceCell = fr
+        this.stanceFace = 0
+        this.stanceLockEnemy = enemy.id
+        this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+        return fr
+      }
+    }
     // 站位目标可临时换成「正在逼近基地」的敌车（只换站位，不动 goals / trackedId）。
     // `baseFlatFace > 0` 是 defend1 族的工作点信号：那族的目标本身就是基地威胁，换站位等于
     // 放掉正在拆家的车（实测基地被拆 8.8%→11.3%）⇒ 整族关掉。
@@ -5753,7 +6002,7 @@ export class GoalController implements InputLike {
     if (this.avoidTankBody && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
       threatCosts = this.mergeBodyCosts(threatCosts)
     }
-    const plan = chooseAim(
+    let plan = chooseAim(
       this.world,
       from,
       to,
@@ -5764,6 +6013,32 @@ export class GoalController implements InputLike {
       this.coverRoute ? this.coverCache : null,
       BRICK_ROUTE_COST,
     )
+    // 冰期 HUNT（用户口径 2026-12-17 g20 0:05）：路线要开墙时，若存在耗时相差 ≤2 格的
+    // 无砖路线，优先走无砖路线（省下开火冷却，火线也更快打开）。
+    if (
+      plan &&
+      this.world.freezeTimer > 0 &&
+      (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) &&
+      !isBrickGoal
+    ) {
+      let cc = from.col
+      let cr = from.row
+      let usesBrick = false
+      for (let i = 0; i < plan.length; i++) {
+        const dv = DIR_VECTORS[plan[i]!]
+        cc += dv.dx
+        cr += dv.dy
+        if (this.world.tileMap.get(cc, cr) === 'brick') {
+          usesBrick = true
+          break
+        }
+      }
+      if (usesBrick) {
+        const boat = (this.world.player?.boatTimer ?? 0) > 0
+        const noBrick = findPath(this.world.tileMap, from, to, { ignoreWater: boat })
+        if (noBrick && noBrick.length <= plan.length + 2) plan = noBrick
+      }
+    }
     if (!plan) {
       // 顺路拾取失败：不弹槽、不计 unreachable（它只是「顺手」），交给调用方清掉 detour。
       if (detour) return false

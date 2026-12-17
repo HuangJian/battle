@@ -20730,3 +20730,18 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g20 接管复验（replay initialSnapshot 起跑，`last100` 口径与 `export-eval` 口径两套均测）：改前基地被拆（1387–1397 拍），改后 **WIN 1625–1627 拍、基地 34、20 杀**；不再在拦截格站桩，远端 freeze 道具被捡并延续冻结。
   - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-freeze2.jsonl`）：**1490/2100** vs 改前 1473（**+17，无回退**；中间臂 1493）；击杀 36625 vs 36531、命中 90290 vs 90038、开火 127031 vs 127585、平均拍 4946 vs 4972；分关胜场无系统性下滑（最差 −2，+1~+3 居多）。
   - 测试：新增 `tests/nn/rule-ai-freeze-plan.test.ts` 6 条（冰期预测静止 / 远端 freeze PICKUP priority=1 与过期门 / 敌车三层优先级 / 相近耗时优先沿途道具路线 / 冰期赶路转头打其它敌 / 顺路道具挂主目标前）；相关 3 文件 88 pass。`bun run build` 绿；`bun run check` 3184 pass / 9 skip / 2 环境失败（`course-lint-gate` 因本机 PATH 无 `sh`，与改动无关）。
+## §2026-12-17-rule-ai-g20-freeze-line-movement（g20 新回放冰冻期：能打不打就驻位 + 最快火线站位 + 转弯对齐/无砖路线）
+
+- **用户口径**（`reports/replays/g20-t2000-rule-takeoff.replay` 新导出，0:05 / 0:07 / 0:22）：
+  ① 0:22 已能横向打击目标却离开后抵近射击 ⇒ 冰期能打到目标就不换位；例外 = 移到下一格时炮口始终朝向目标敌人且与下一目标敌人/道具距离缩短；
+  ② 0:07 追下一个目标一直向北、火线未立即覆盖 ⇒ 冰期不区分背击/侧击/错开半格开火位优先级，赶路优先走尽快火线覆盖的路线（先西一格再转北即可立即开火）；
+  ③ 0:05 转弯开火打砖浪费冷却 ⇒ 多向西半格再转南火线立即可覆盖；规划比较多条路线，耗时相当优先无开墙路线。
+- **根因**：① 冰期 `chooseStance` 仍按背/侧击挑新站位（目标 3392 时挑到 (4,0)），`tryDirectFire` 冷却中返回 false 后 drive 沿路径离开火线绕行；② `pickStance` 脸优先级选 (2,8)、A* 先北行，玩家列 4 中轴 x80 打不到 x≤74 的 3324，首枪比可行路线晚 ~120 拍；③ 路径在刚跨入 col4（x79.4）就消费 left→转 down，引擎转向拍 `snapPerp` 把 x 吸回 80（砖列）导致 `carvePlan` 朝砖开火；`tryDirectFire` 又按未 snap 中心点判有解。
+- **决定（全部只在 `freezeTimer > 0` 的 HUNT/ATTACK 生效）**：
+  - `controller.ts` 新增 `freezeShotFrom / freezeShotDir`（逐方向按引擎转向 snap 后的炮位判弹带地形）、`freezeStanceCell`（当前能打返回当前格；否则 `walkDistField` 仅走可通行无砖格，在敌人横/纵带对齐格中取 `步行拍×格拍 + 命中拍` 最小，忽略脸优先级，按敌位缓存）、`freezeDrive`（能打则驻位；仅允许沿炮口方向前进一格且距离当前目标/后续 HUNT/PICKUP 目标缩短；路径到格但像素未对齐时继续对齐站位左上角）。
+  - `tryDirectFire` 冰期用转向 snap 后炮位判 frozen/live 解；`drive` 冰期转向 snap 会把车吸回刚离开格时（仅 `alignDir===player.dir`）继续沿原轴多走半格对齐；`replan` 冰期 HUNT 若路线穿砖且无砖路线长度 ≤ 原路线+2 则改走无砖路线。
+  - 否决备选：对齐门最初无条件拦截 `snapCol!==cell.col`，在开阔地向右移动中会被误判拉回导致左右振荡（g20 接管 3085 拍）；收紧为仅逆当前行进方向触发后消失。
+- **效果检验**：
+  - g20 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 20`）：**WIN 1382 拍 / 开火 20 / 8 杀** vs 改前 1527 拍 / 开火 37 / 8 杀（−145 拍、少 17 发）；0:05 首枪 k=312 命中（改前 312 朝砖开火）、0:07 切靶后首枪 k=409（改前 528）、3300 击杀 369（改前 420）、3324 击杀 558（改前 677）。
+  - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-freeze3.jsonl`）：**1491/2100** vs 1490（+1，无回退）；击杀 36633 vs 36625、命中 90328 vs 90290、开火 128527 vs 127031、平均拍 4925 vs 4946。
+  - 测试：新增 `tests/nn/rule-ai-freeze-line.test.ts` 3 条（能打不换位并持续输出 / 忽略背侧优先选最近火线格 / 先对齐再转南不朝砖开火）；相关 3 文件 88 pass；`bun run build` 绿；`bun run check` 3187 pass / 9 skip / 2 条环境失败（`course-lint-gate` 本机 PATH 无 `sh`）。
