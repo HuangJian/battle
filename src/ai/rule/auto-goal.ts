@@ -30,7 +30,7 @@
  * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
  * 全部选项的逐条实测见 `DECISIONS.md §2026-12-12-auto-goal-*`。
  */
-import { BASE_POS, CELL } from '../../constants'
+import { CELL } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
@@ -43,6 +43,7 @@ import {
   bottomRowPrecursor,
   defendThreats,
   downLaneFiringThreat,
+  southLanePriorityThreat,
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
 import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
@@ -89,14 +90,6 @@ import {
   GOAL_SHOOT,
   type GoalTokenLike,
 } from './types'
-
-/** 南下直射车纳入「主 HUNT 优先」前的剂量门（与 `bottomRowPrecursor` 同口径）：太北的车不抢近处目标。 */
-function southLanePriorityThreat(world: World, t: Tank): boolean {
-  if (!downLaneFiringThreat(world, t)) return false
-  if (dBaseOf(t) <= 16) return true
-  const cc = centerCell(t).col
-  return cc >= BASE_POS.col - 4 && cc <= BASE_POS.col + 4
-}
 
 /** 终局期门槛：剩余敌车数（含正在出生的，`world.enemiesRemaining`）≤ 该值即进入终局收尾。 */
 const ENDGAME_ENEMIES = 3
@@ -812,8 +805,18 @@ function orderedEnemies(
   ordered.sort((a, b) => {
     const ad = distToPlayer(a)
     const bd = distToPlayer(b)
-    const aDef = defendingNow.some((e) => e.id === a.id) ? 0 : 1
-    const bDef = defendingNow.some((e) => e.id === b.id) ? 0 : 1
+    // 基地安全优先级：0 = DEFEND 威胁车；1 = 南下直射威胁（可直达底行打基地/环墙）；
+    // 2 = 其它无基地威胁目标。南下威胁必须压过贴身/静态分更低的无威胁车（g0 k=306）。
+    const aDef = defendingNow.some((e) => e.id === a.id)
+      ? 0
+      : southLanePriorityThreat(world, a)
+        ? 1
+        : 2
+    const bDef = defendingNow.some((e) => e.id === b.id)
+      ? 0
+      : southLanePriorityThreat(world, b)
+        ? 1
+        : 2
     if (aDef !== bDef) return aDef - bDef
     // 与普通层同口径：基地附近有车（nearBase）时不启用「贴身 5 格优先」，仍按基地威胁分。
     const aClose = !nearBase && ad <= closeR ? 0 : 1

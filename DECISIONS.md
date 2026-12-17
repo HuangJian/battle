@@ -20665,3 +20665,16 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - 否决臂 2（全 DEFEND 赶路仅禁转头/保留顺路，`tmp/rule-hard-x60-forwardonly.jsonl`）：**1357/2100（−22）**；范围仍过宽，w2l 局均击杀 12.3 vs 20.1。
   - 交付臂（仅底行威胁南下回防）：**1381/2100（+2）**；同关 Bastion（stageId 19）**30→33/60（+3）**；总击杀 36017→35979、开火 129521→129766、命中 89359→89394（基本持平）；翻转 254 局（w2l 126 / l2w 128，含确定性时序蝴蝶效应，净 +2 属噪声级但无系统性回退）。g19 快照复验：k=160–330 无回头，首次朝上转向在 k=333（已接近守位），基地保持 120，2791 拍清关（21 杀）。
 - **测试**：`tests/nn/rule-ai-g19-fixes.test.ts` 新增问题4（DEFEND 南下赶路中上方非威胁敌车有解时不转向 up、不发射 up 子弹、继续南移）；旧代码先红后绿。`bun run check` 绿；`bun run build` 绿；`bun tools/check-decisions.ts` ok。
+## §2026-12-17-rule-ai-g0-south-hunt-intercept-fastest-path（g0 最右南下车主 HUNT + 位置/速度拦截格 + 前向顺手开火）
+
+- **用户口径**：`reports/replays/g0-t2000-rule-takeoff.replay`；任意列的南下直射威胁车必须是最高优先 HUNT（不限终局/冰冻期），且不得乱加 `defend`；追击时按双方位置/速度计算最佳拦截位置，再走最快且最多顺手打到敌人的路径；仅当前向火线预判可能命中时开火，绝不转头开火。
+- **根因**：旧 `orderedEnemies` 只看基地威胁/贴身/威胁分，g0 k=305 的 965 从 col25 中心行 11 南下时被贴身/无威胁目标压过；只修优先级时 g0 仍 661 拍输。
+- **决定（保留）**：
+  - `defend-threat.ts::southLanePriorityThreat`（移到共享层，`SOUTH_LANE_MIN_ROW=10`）：任意列 `downLaneFiringThreat` 且 `dBase<=16` / 基地 ±4 列走廊 / 中心行 ≥10；不新增 `defend`，DEFEND 仍只由现有 `defendThreats` / `isDefendThreat` 判定。
+  - `auto-goal.ts::orderedEnemies`：0=DEFEND 威胁车 / 1=南下优先车 / 2=其它；主 HUNT 优先复用同一判据（普通期/终局期/冰冻期），测试夹具 `woundedTargetW` 的 `near` 改朝上以保持原语义。
+  - `predict.ts::southLaneInterceptCell`：按敌车当前位置/速度预测轨迹（含到底行后沿基地侧横行）、玩家 `walkDistField` BFS 到达拍，`earliestHitAlongPath` 按到达拍偏移选真实命中；得分 `hit + arrive`（最快路径优先），每 24 拍缓存；仅在基地受损 `baseHp<=70` 且未进 DEFEND 时启用。前往路径沿用 `chooseAim` 的 A* + 默认 `fireRoute` 沿途开火收益，移动中 `opportunisticFire` 做前向预判开火。
+  - `controller.ts::tryDirectFire`：`southNoTurn`（HUNT + tracked 为南下优先车 + 中心格距 ≥`SOUTH_CHASE_MIN_DIST=20`）下，非 tracked、非 DEFEND 威胁车只允许 `dir === player.dir`（含 `fireBox`/loose），禁止转向打其它车；tracked 与基地威胁仍可转向。
+- **g0 复验**：`rWin=true`、1389 拍、4 杀、首掉血 -1、基地 70/70；k≥305 无转向开火（shots 均与上一拍朝向一致），拦截格随敌车南下从底行右侧改算到基地左侧拦截位。
+- **classic35 2100 局**（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-south-intercept.jsonl`）：**1421/2100**（基线 1420，+1；同口径优先级-only 1429）；击杀 36072、开火 128244、命中 89471、平均 140.2s，`EXIT:0`。350 首样本 248/350（优先级-only 247/350）。
+- **否决/回退与机制**：固定去 `bottomRowInterceptCell` 的旧全局恢复臂 843/2100（范围过宽，已废弃）；全局只锁南下跟踪目标开火 1347/2100（−82，停火过多）；追击完全禁 `tryDirectFire` 掉到 843/2100；拦截求解不加 `baseHp<=70` 门 240/350（截停正常满血局）；用 `dist>=20` gate 拦截求解 g0 丢拦截位并在 679 拍输。
+- **测试**：`tests/nn/rule-ai-g0-south-hunt.test.ts` 6 条（终局/普通期优先、剂量门、任意列、拦截格可达且非敌当前格、追击不转头只前向开火）+ `tests/nn/auto-goal.test.ts` 夹具语义保留。`bun tools/check-decisions.ts` ok。

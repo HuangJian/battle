@@ -273,6 +273,29 @@ export function downLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): bool
 }
 
 /**
+ * 南下车进入主 HUNT 优先的最低中心行（g0 k=306 的 965 在中心行 11 转南下，
+ * 任意列都算；低于该行的最北端朝下车仍不抢主目标）。
+ */
+export const SOUTH_LANE_MIN_ROW = 10
+
+/** 追击判定：中心格距 ≥ 该值才按「追击南下敌车」禁转向打其它非基地威胁；更近按贴身交战。 */
+export const SOUTH_CHASE_MIN_DIST = 20
+
+/**
+ * 南下直射车纳入「主 HUNT 优先」前的剂量门：近基地 / 基地走廊 / 已进下半区（任意列）。
+ * 目标层（auto-goal）与执行层（controller 锁定开火）共用，避免两套口径。
+ */
+export function southLanePriorityThreat(world: { tileMap: TileMap }, t: Tank): boolean {
+  if (!downLaneFiringThreat(world, t)) return false
+  const cc = Math.floor((t.x + t.w / 2) / CELL)
+  const cr = Math.floor((t.y + t.h / 2) / CELL)
+  const dBase = Math.abs(cc - BASE_POS.col) + Math.abs(cr - BASE_POS.row)
+  if (dBase <= 16) return true
+  if (cc >= BASE_POS.col - 4 && cc <= BASE_POS.col + 4) return true
+  return cr >= SOUTH_LANE_MIN_ROW
+}
+
+/**
  * 底行横车 / 南下直射「前驱」（用户口径 2026-12-16）：比 c5（已经压在底行）早一步的预警。
  * 只要满足任一：已在底行且横向弹道可达基地/环墙（`bottomRowLaneThreat`），或
  * 朝下且该列一路到底后横向可打进基地/环墙（`downLaneFiringThreat`）。

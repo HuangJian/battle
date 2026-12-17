@@ -131,7 +131,12 @@ import {
   walkDistField,
 } from './aim'
 import { chooseAim } from './pathing'
-import { pickStanceByPath, predictEnemyPath, type PathPoint } from './predict'
+import {
+  pickStanceByPath,
+  predictEnemyPath,
+  southLaneInterceptCell,
+  type PathPoint,
+} from './predict'
 import { acuteSealTarget, laneAhead, ringBricksLeft, sealPlate, sealsLane } from './seal'
 import { cellShootsBase as cellShootsBaseAt } from './base-threat'
 import {
@@ -139,6 +144,8 @@ import {
   edgeGateOpen,
   edgeInterceptThreat,
   isDefendThreat,
+  southLanePriorityThreat,
+  SOUTH_CHASE_MIN_DIST,
 } from './defend-threat'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from './goal-defend'
 import { dBaseOf } from './goal-geom'
@@ -267,6 +274,10 @@ export class GoalController implements InputLike {
   private pathCache: PathPoint[] | null = null
   private pathCacheFrame = -999
   private pathCacheEnemy = -1
+  /** 南下直射威胁的拦截格缓存（每 24 拍按最新位置/速度重算一次）。 */
+  private southInterceptFrame = -999
+  private southInterceptEnemy = -1
+  private southInterceptCell: Cell | null = null
   /** 连续「无射击解」的拍数（`tryDirectFire` 里 blockedShots 增长时累加）。 */
   private noSolRun = 0
   /** HUNT 进线时机门（A/B，缺省 false）：见 `types.GoalControllerOptions.huntLaneGate`。 */
@@ -3677,6 +3688,18 @@ export class GoalController implements InputLike {
       goalType === GOAL_HUNT &&
       tracked &&
       isDefendThreat(this.world, tracked)
+    // 追击南下直射威胁期间「绝不转头开火」：非跟踪/非基地威胁车只允许沿当前炮口朝向
+    // 前向开火（预判解仍走完整误差/提前量模型），禁止为它转向。
+    const southNoTurn =
+      goalType === GOAL_HUNT &&
+      tracked !== undefined &&
+      tracked.alive &&
+      southLanePriorityThreat(this.world, tracked) &&
+      this.playerEnemyDist(player, tracked) >= SOUTH_CHASE_MIN_DIST
+    const noTurnEnemy = (enemy: Tank): boolean =>
+      southNoTurn &&
+      (tracked === undefined || enemy.id !== tracked.id) &&
+      !isDefendThreat(this.world, enemy)
     // 基地前瞻威胁锁定（`huntBaseAheadLock`）：有车快架到基地射界 ⇒ 这一枪只考虑它。
     // 不然还会按 face/tick 挑别的车（g125 里 855 残血 45 时 exec 转头去打下降中的 1084）。
     const aheadThreat =
@@ -3707,10 +3730,12 @@ export class GoalController implements InputLike {
     for (const enemy of targets) {
       const forwardOnly =
         defendTravel && (!tracked || enemy.id !== tracked.id) && !isDefendThreat(this.world, enemy)
+      const noTurn = noTurnEnemy(enemy)
       for (let i = 0; i < AIM_DIRS.length; i++) {
         const dir = AIM_DIRS[i]!
         if (baseInLine(this.world, player, dir)) continue
         if (forwardOnly && dir !== travelDir) continue
+        if (noTurn && dir !== player.dir) continue
         // 「当面命中」优先（2026-12-10）：把敌人当**静止**目标模拟一遍，能中就说明这一枪
         // 不依赖敌人保持匀速。旧版只按匀速外推解选方向，实测大量「往敌人侧面打空」
         // （敌人正好撞墙反弹 / 只差 1 格没进火线），x121·12k 的 164 次单发失败几乎全是这类。
@@ -3880,10 +3905,12 @@ export class GoalController implements InputLike {
           defendTravel &&
           (!tracked || enemy.id !== tracked.id) &&
           !isDefendThreat(this.world, enemy)
+        const noTurn = noTurnEnemy(enemy)
         for (let i = 0; i < AIM_DIRS.length; i++) {
           const dir = AIM_DIRS[i]!
           if (baseInLine(this.world, player, dir)) continue
           if (forwardOnly && dir !== travelDir) continue
+          if (noTurn && dir !== player.dir) continue
           const fz = interceptTickAt(
             this.world,
             pcx,
@@ -3960,6 +3987,7 @@ export class GoalController implements InputLike {
           if (
             loose &&
             (!forwardOnly || loose.dir === travelDir) &&
+            !(noTurnEnemy(enemy) && loose.dir !== player.dir) &&
             !baseInLine(this.world, player, loose.dir)
           ) {
             bestDir = loose.dir
@@ -4829,6 +4857,13 @@ export class GoalController implements InputLike {
     return null
   }
 
+  /** 玩家与敌车中心格的曼哈顿距离（格）。 */
+  private playerEnemyDist(player: Tank, enemy: Tank): number {
+    const pc = centerCell(player)
+    const ec = centerCell(enemy)
+    return Math.abs(pc.col - ec.col) + Math.abs(pc.row - ec.row)
+  }
+
   /** 当前槽是不是 DEFEND 模式的 HUNT（目标集带 DEFEND 标记 ⇒ HUNT 带 `defend`）。 */
   private currentGoalDefend(): boolean {
     const g = this.goals[this.goalIdx]
@@ -4905,6 +4940,38 @@ export class GoalController implements InputLike {
     const er = (enemy.y / CELL) | 0
     const eDir = enemyFacing(enemy)
     this.stanceTick += 1
+    // 基地受损且南下直射威胁是主 HUNT（尚未进 DEFEND）⇒ 按双方位置/速度预测轨迹求
+    // 最佳拦截格；前往路径交给 replan（A* + fireRoute 沿途开火收益）走最快且最易
+    // 顺手打到敌人的路线，途中由 opportunisticFire 只做前向预判开火。
+    if (
+      this.world.baseHp <= 70 &&
+      !this.currentGoalDefend() &&
+      southLanePriorityThreat(this.world, enemy)
+    ) {
+      if (
+        this.southInterceptEnemy !== enemy.id ||
+        this.world.frame - this.southInterceptFrame >= 24
+      ) {
+        this.southInterceptCell = southLaneInterceptCell(this.world, player, enemy)
+        this.southInterceptEnemy = enemy.id
+        this.southInterceptFrame = this.world.frame
+      }
+      const block = this.southInterceptCell
+      if (block) {
+        this.stanceEnemyCol = ec
+        this.stanceEnemyRow = er
+        this.stanceEnemyDir = eDir
+        this.stanceTick = 0
+        this.stanceCell = block
+        this.stanceFace = 0
+        this.stanceLockEnemy = enemy.id
+        this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+        return block
+      }
+    } else {
+      this.southInterceptCell = null
+      this.southInterceptEnemy = -1
+    }
     // 无 fence 且底行横向车威胁基地（含当前朝远离基地一侧、随时可回头）：优先潜入底行，
     // 用 2×2 足迹封住弹丸行（用户口径 2026-12-17，g19 k=1320）。必须排在站位粘滞/锁之前：
     // 旧守位缓存会把玩家钉在基地上方格，永远下不到底行。

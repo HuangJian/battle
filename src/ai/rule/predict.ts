@@ -13,6 +13,7 @@ import { CELL } from '../../constants'
 import type { Direction } from '../../constants'
 import { DIR_VECTORS } from '../../utils/direction'
 import { BULLET } from '../../constants'
+import { walkDistField } from './aim'
 import { inEnemyLane } from './threat'
 import type { Cell } from '../../utils/pathfind'
 import type { World } from '../../game/World'
@@ -116,14 +117,16 @@ export function earliestHitAlongPath(
   maxWait = 0,
   /** 等待步长（拍，缺省 4；纯为了省算力）。 */
   waitStep = 4,
+  /** 从预测轨迹的哪一拍开始算（缺省 0；拦截站位用玩家到达拍做偏移，避免每格复制 slice）。 */
+  startIndex = 0,
 ): number {
   if (!(bv > 0) || path.length === 0) return -1
   const v = DIR_VECTORS[dir]
   const half = bulletSize / 2
   let best = -1
   for (let fireAt = 0; fireAt <= Math.max(0, maxWait); fireAt += fireAt === 0 ? 1 : waitStep) {
-    for (let t = 1; fireAt + t < path.length; t++) {
-      const e = path[fireAt + t]!
+    for (let t = 1; startIndex + fireAt + t < path.length; t++) {
+      const e = path[startIndex + fireAt + t]!
       const bx = px + v.dx * bv * t
       const by = py + v.dy * bv * t
       if (bx < -half || by < -half || bx > GRID * CELL + half || by > GRID * CELL + half) break
@@ -180,6 +183,105 @@ export function muzzlePoint(
     x: cx - bulletSize / 2 + v.dx * (w / 2),
     y: cy - bulletSize / 2 + v.dy * (h / 2),
   }
+}
+
+/**
+ * 南下直射威胁的最佳拦截格（用户口径 2026-12-17）：按双方当前位置与速度预测敌车轨迹
+ * （沿当前方向直行到底；撞底行后按基地所在侧沿底行横行预测），再用玩家实测速度 BFS
+ * 找「到达后可最早真实命中」的格子；同命中拍优先路程短。返回坦克左上角格。
+ */
+export function southLaneInterceptCell(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  opts?: { horizon?: number; maxWalk?: number; waitAtDest?: number },
+): Cell | null {
+  const horizon = Math.max(40, opts?.horizon ?? 240)
+  const maxWalk = Math.max(4, opts?.maxWalk ?? 24)
+  const wait = Math.max(0, opts?.waitAtDest ?? 96)
+  const raw = predictEnemyPath(enemy, horizon, world)
+  if (raw.length === 0) return null
+  const path = raw.slice()
+  // 南下到底行后，按基地一侧补上沿底行的预测段（g0：右上角南下到底行再左行拆家）。
+  if (enemy.dir === 'down' && path.length < horizon) {
+    const last = path[path.length - 1]!
+    const bottomY = (GRID - 2) * CELL
+    if (last.y >= bottomY - CELL / 2) {
+      const bp = world.tileMap.getBasePos()
+      const goLeft = bp ? last.x + enemy.w / 2 > bp.x : true
+      const sp = Math.hypot(enemy.vx, enemy.vy) || enemy.speed || 1
+      let x = last.x
+      const y = last.y
+      while (path.length < horizon) {
+        const nx = x + (goLeft ? -sp : sp)
+        if (footprintBlocked(world, nx, y, enemy.w, enemy.h)) break
+        x = nx
+        path.push({ x, y })
+      }
+    }
+  }
+  const pc = tankCellOf(player)
+  const walk = walkDistField(world.tileMap, pc, maxWalk)
+  const ticksPerCell = Math.max(2, CELL / Math.max(0.5, player.speed > 0 ? player.speed : 1))
+  // 轨迹经过的行/列预筛：只对同弹道行（横射）或同弹道列（竖射）的候选格算命中。
+  const rowOk = new Uint8Array(25)
+  const colOk = new Uint8Array(25)
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i]!
+    const r0 = Math.max(0, Math.floor((p.y - 12) / CELL))
+    const r1 = Math.min(24, Math.floor((p.y + enemy.h + 12) / CELL))
+    for (let r = r0; r <= r1; r++) rowOk[r] = 1
+    const c0 = Math.max(0, Math.floor((p.x - 12) / CELL))
+    const c1 = Math.min(24, Math.floor((p.x + enemy.w + 12) / CELL))
+    for (let c = c0; c <= c1; c++) colOk[c] = 1
+  }
+  let bestCell: Cell | null = null
+  let bestScore = Infinity
+  let bestArrive = Infinity
+  const eCell = tankCellOf(enemy)
+  for (let row = 0; row <= 24; row++) {
+    for (let col = 0; col <= 24; col++) {
+      if (!rowOk[row] && !colOk[col]) continue
+      const d = walk[row * 25 + col]!
+      if (d < 0) continue
+      if (Math.abs(col - eCell.col) <= 1 && Math.abs(row - eCell.row) <= 1) continue
+      if (footprintBlocked(world, col * CELL, row * CELL, player.w, player.h)) continue
+      const arrive = Math.ceil(d * ticksPerCell)
+      if (arrive >= path.length - 1) continue
+      let hit = -1
+      for (let i = 0; i < AIM_DIRS4.length; i++) {
+        const dir = AIM_DIRS4[i]!
+        if ((dir === 'left' || dir === 'right') && !rowOk[row]) continue
+        if ((dir === 'up' || dir === 'down') && !colOk[col]) continue
+        if (baseInLineCell(world, col, row, dir)) continue
+        const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir, BULLET)
+        const t = earliestHitAlongPath(
+          world,
+          m.x,
+          m.y,
+          player.bulletSpeed,
+          dir,
+          path,
+          enemy.w,
+          enemy.h,
+          BULLET,
+          wait,
+          4,
+          arrive,
+        )
+        if (t >= 0 && (hit < 0 || arrive + t < hit)) hit = arrive + t
+      }
+      if (hit < 0) continue
+      // 最快路径优先：得分 = 最早命中拍 + 到达拍，避免为了早几拍命中横穿整张图。
+      const score = hit + 1.0 * arrive
+      if (score < bestScore || (score === bestScore && arrive < bestArrive)) {
+        bestScore = score
+        bestArrive = arrive
+        bestCell = { col, row }
+      }
+    }
+  }
+  return bestCell
 }
 
 /**
