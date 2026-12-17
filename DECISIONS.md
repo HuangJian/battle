@@ -20678,3 +20678,21 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
 - **classic35 2100 局**（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-south-intercept.jsonl`）：**1421/2100**（基线 1420，+1；同口径优先级-only 1429）；击杀 36072、开火 128244、命中 89471、平均 140.2s，`EXIT:0`。350 首样本 248/350（优先级-only 247/350）。
 - **否决/回退与机制**：固定去 `bottomRowInterceptCell` 的旧全局恢复臂 843/2100（范围过宽，已废弃）；全局只锁南下跟踪目标开火 1347/2100（−82，停火过多）；追击完全禁 `tryDirectFire` 掉到 843/2100；拦截求解不加 `baseHp<=70` 门 240/350（截停正常满血局）；用 `dist>=20` gate 拦截求解 g0 丢拦截位并在 679 拍输。
 - **测试**：`tests/nn/rule-ai-g0-south-hunt.test.ts` 6 条（终局/普通期优先、剂量门、任意列、拦截格可达且非敌当前格、追击不转头只前向开火）+ `tests/nn/auto-goal.test.ts` 夹具语义保留。`bun tools/check-decisions.ts` ok。
+## §2026-12-17-rule-ai-g13-bottom-walls-safe-pickup（g13 录像两个问题：底行多墙不设 DEFEND + 无 DEFEND 安全捡高/中价值道具）
+
+- **用户口径**（`reports/replays/g13-t2000-rule-takeoff.replay`）：
+  - 问题1（0:12）：玩家南行拦截底行敌车，却放过中间南下潜底转直射的敌人，基地被破。底行敌车与基地之间仍有几道墙挡着，不应设 `defend`；南行潜底转直射车 HUNT 优先于其它无基地威胁目标。
+  - 问题2（0:04）：玩家有 shield、基地无威胁、左边有 star，却不捡、坐看超时。无 DEFEND 时，距离不远且安全可达的高/中价值道具应捡尽捡。
+- **根因**：
+  - ① g13 k=730 的底行横车 1753 与基地之间隔着两块砖，旧 `laneReachesBase` 跳过所有砖直接命中环墙；且 c4 `bricksAhead===2` 单独把它标成 DEFEND，`defending` 覆盖主目标，把玩家拉去底行拦截，放过中间南下直射的 1908。
+  - ② k=240 玩家进 SHOOT 站定；star@3,21 距玩家 10 格，旧 medium 拾取要求「去 HUNT 目标顺路（绕路≤3）」被拒；`priority=1` 只给 freeze/bomb/fence，SHOOT 只在高价值安全时退出；2100 eval 路径 `pickupValueBonus=0` 走 `nearestPickup(8)`，同样够不到 10 格。
+- **决定（保留）**：
+  - `defend-threat.ts::laneReachesBase`：中间非环墙砖 >1 ⇒ 返回 false（1 块砖仍算，保留既有单测语义与 1 砖可迅速打通的口径）。
+  - `defend-threat.ts::isDefendThreat`：底行横向车（`dx!=0 && c.row >= GRID-2`）不再用 c4 判定（c4 由 c5 接管），纵向车仍保留 c4。
+  - `goal-pickup.ts::safeValuePickup(world, player, radius=10, walkMax=12)`：无 DEFEND 时在曼哈顿 ≤10 格内找高价值（bomb/emp/freeze）或中价值（star/shield/tank等）道具；要求真实 BFS 可走距离 ≤12，且最短路（不含玩家起点）每格不在任一存活敌车当前炮口射线上；取最近（同距高价值优先）。
+  - `auto-goal.ts`：`!defending` 时若 `safeValuePickup` 命中且当前 target 为空或非高/中价值，改用该目标并设 `priority=1`（PICKUP 排在 HUNT/SHOOT 前；SHOOT 分支因 `pickupSafe` 退出站定）。原有 bestPickup / 中价值绕路门未改动。
+- **效果检验**：
+  - g13 接管复验（`last100-cmp --games 14 --tail 2000 --trace-game 13`）：改前 875 拍基地被拆（k=730 DEFEND 拉走玩家）；改后 **WIN 2012 拍、击杀 20、基地 34**；k=240 目标 `PICKUP star@3,21` 并实际领取，0:12 不再为底行多墙车加 DEFEND。
+  - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl`）：**1438/2100** vs 修改前 **1421/2100（+17）**；kills 36141 vs 36072、shots 128428 vs 128244、hits 89307 vs 89471、avgTicks 5015、gameover 661。胜率无回退，无需收紧。
+  - g0 回归复验：新代码仍胜（k=1370、基地 70、击杀 20）。
+- **测试**：新增 `tests/nn/rule-ai-g13-fixes.test.ts` 3 条（双砖底行不 DEFEND + 南下主 HUNT；无 DEFEND 10 格 star PICKUP priority=1；火线覆盖不捡）；相关 5 文件 97 pass；`bun run build` 绿（oxlint 0 warnings / tsc 0 errors / vite built）。

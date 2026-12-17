@@ -59,6 +59,7 @@ import {
   bestPickup,
   nearestPickup,
   nearestPickupOnWay,
+  safeValuePickup,
 } from './goal-pickup'
 import { matchKeyOf } from './goal-set'
 import {
@@ -1248,7 +1249,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 「近处一颗星 vs 6 格外一个炸弹」会去拿炸弹（人类同窗炸弹拾取 37 vs 规则 20）。
     // 剂量饱和（2026-12-14）：折扣 4/8/12/16 与高价值半径 16/24 扫下来，炸弹拾取恒为 24 ——
     // 剩余缺口是**掉落供应**（掉落 = 击杀产物：人类同窗 24 个炸弹掉落 vs 规则 15），不是选择。
-    const target =
+    let target =
       pickupValueBonus > 0
         ? bestPickup(world, player, {
             near: pickupRadius,
@@ -1281,6 +1282,22 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
                 pickupDetour,
               )
             : null))
+    // 用户口径 2026-12-17（g13 0:04，player 有 shield、基地无威胁、star 在左边却不捡）：
+    // 无 DEFEND 时，距离不远（≤10 格，沿用中价值半径）且安全可达的高/中价值道具应捡尽捡，
+    // 不被「去 HUNT 目标顺路」的绕路门挡住，也不被 SHOOT 站定忽略（priority=1 让 SHOOT 退出）。
+    let safeValue = false
+    if (!defending) {
+      const safe = safeValuePickup(world, player, 10, 12)
+      if (safe) {
+        const targetIsValue =
+          target !== null &&
+          (HIGH_VALUE_PICKUPS.has(target.type) || MEDIUM_VALUE_PICKUPS.has(target.type))
+        if (!target || !targetIsValue) {
+          target = safe
+          safeValue = true
+        }
+      }
+    }
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
       // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
@@ -1291,6 +1308,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
           pickup.priority = 1
       }
+      if (safeValue) pickup.priority = 1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。

@@ -210,13 +210,22 @@ export function bricksAhead(tm: TileMap, t: Tank): number {
 /** 「最近 100 拍内炮口朝东/西」的窗口（拍 = 1/60 s）。 */
 export const BOTTOM_ROW_RECENT_TICKS = 100
 
-/** 从 `col` 沿 `step`（±1）在 `row` 上扫到基地/环墙；中间有钢 ⇒ 假。 */
+/**
+ * 从 `col` 沿 `step`（±1）在 `row` 上扫到基地/环墙；中间有钢 ⇒ 假。
+ * 中间隔着**多块砖**（>1，环墙砖本身不算）⇒ 假（g13：底行右侧 1753 与基地之间仍有砖墙，
+ * 不是「下一发就能打到家」，不该把它当 DEFEND 威胁把玩家从南下拦截位拉走）。
+ */
 function laneReachesBase(tm: TileMap, col: number, row: number, step: number): boolean {
+  let bricks = 0
   for (let x = col + step; x >= 0 && x < GRID; x += step) {
     const tile = tm.get(x, row)
     if (tile === 'steel') return false // 钢隔离 ⇒ 永远威胁不到
     if (tile === 'base') return true
     if (isBaseRingCell(x, row)) return true // 环墙（砖/空都算：它已经能打到这面墙）
+    if (tile === 'brick') {
+      bricks += 1
+      if (bricks > 1) return false
+    }
   }
   return false
 }
@@ -423,7 +432,11 @@ export function isDefendThreat(
   if (onFiringPosition(c, f)) return true
   const d = p[c.row * GRID + c.col] ?? -1
   if (d >= 0 && d <= DEFEND_ASTAR_RADIUS) return true
-  if (bricksAhead(tm, t) === 2) return true
+  // 底行横向车的 c4 与 c5 重叠：c4 把「隔着两块砖」当成就差两发（c5 已按 ≤1 块砖收口），
+  // g13 k=730 的 1753 在底行右侧、与基地之间还有 2 块砖，c4 单独触发把玩家拉去拦截，
+  // 放过了中间南下的 1908。底行横车交给 c5 判定；纵向车仍保留 c4。
+  const horizontal = DIR_VECTORS[t.dir].dx !== 0
+  if (!(horizontal && c.row >= GRID - 2) && bricksAhead(tm, t) === 2) return true
   return bottomRowLaneThreat(tm, t, world.frame)
 }
 

@@ -14,6 +14,7 @@ import type { Tank } from '../../types'
 import { walkDistField } from './aim'
 import { vertexForCell } from './freeze'
 import { centerCell, tankCell } from './grid'
+import { enemyLaneCovers } from './threat'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -217,6 +218,107 @@ export interface PickupTarget {
   type: string
   /** 玩家中心格→道具格曼哈顿距离。 */
   d: number
+}
+
+/** 该格是否处在任一存活敌车的当前炮口射线上（安全可达判据之一）。 */
+function cellInEnemyLane(world: World, col: number, row: number): boolean {
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+    if (enemyLaneCovers(world, e, { col, row })) return true
+  }
+  return false
+}
+
+/** 从目标顶点沿 `walkDistField` 最短路回推，路径每格（不含玩家起点）都不在敌人火线内。 */
+function pathSafeToPickup(world: World, walk: Int16Array, col: number, row: number): boolean {
+  let c = col
+  let r = row
+  let dist = walk[r * 25 + c]!
+  if (dist < 0) return false
+  if (cellInEnemyLane(world, c, r)) return false
+  while (dist > 0) {
+    let nc = -1
+    let nr = -1
+    if (c > 0 && walk[r * 25 + (c - 1)] === dist - 1) {
+      nc = c - 1
+      nr = r
+    } else if (c < 24 && walk[r * 25 + (c + 1)] === dist - 1) {
+      nc = c + 1
+      nr = r
+    } else if (r > 0 && walk[(r - 1) * 25 + c] === dist - 1) {
+      nc = c
+      nr = r - 1
+    } else if (r < 24 && walk[(r + 1) * 25 + c] === dist - 1) {
+      nc = c
+      nr = r + 1
+    }
+    if (nc < 0) return false
+    if (dist > 1 && cellInEnemyLane(world, nc, nr)) return false
+    c = nc
+    r = nr
+    dist -= 1
+  }
+  return true
+}
+
+/**
+ * **无 DEFEND 时的安全价值拾取**（用户口径 2026-12-17，g13 0:04）：高/中价值道具
+ * （`HIGH_VALUE_PICKUPS` / `MEDIUM_VALUE_PICKUPS`）在 `radius` 的曼哈顿距离内、真实可走距离
+ * 不超过 `walkMax`、且最短路全程不在敌人炮口射线上 ⇒ 取最近的一个（同距高价值优先）。
+ * 不要求「顺路去 HUNT 目标」（旧 medium 分支的绕路 ≤3 会漏掉 g13 的 star@3,21）。
+ */
+export function safeValuePickup(
+  world: World,
+  player: Tank,
+  radius: number,
+  walkMax: number,
+): PickupTarget | null {
+  if (radius <= 0) return null
+  const pc = centerCell(player)
+  let any = false
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    if (!HIGH_VALUE_PICKUPS.has(pu.type) && !MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    if (Math.abs(col - pc.col) + Math.abs(row - pc.row) <= radius) {
+      any = true
+      break
+    }
+  }
+  if (!any) return null
+  const maxWalk = Math.max(1, walkMax)
+  const walk = walkDistField(world.tileMap, tankCell(player), maxWalk + 1)
+  let best: PickupTarget | null = null
+  let bestD = Infinity
+  let bestHigh = false
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const high = HIGH_VALUE_PICKUPS.has(pu.type)
+    if (!high && !MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+    if (d > radius) continue
+    const v = vertexForCell(world, col, row)
+    if (v < 0) continue
+    const vc = v % 25
+    const vr = (v / 25) | 0
+    const wd = walk[vr * 25 + vc]!
+    if (wd < 0 || wd > maxWalk) continue
+    if (!pathSafeToPickup(world, walk, vc, vr)) continue
+    const better = d < bestD || (d === bestD && (high !== bestHigh ? high : pu.id < bestId))
+    if (!better) continue
+    bestD = d
+    bestHigh = high
+    bestId = pu.id
+    best = { cell: v, type: pu.type, d }
+  }
+  return best
 }
 
 /**
