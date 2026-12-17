@@ -9,7 +9,7 @@
  * 用途：站位决策要回答「站这儿/走一两格，什么时候能真正打中」，而不是「按匀速外推算出一个
  * 飞行期就作废的解」（`hunt1-g58-t854`：frozen 57.5 拍 vs 目标 65px 位移）。
  */
-import { CELL } from '../../constants'
+import { CELL, TICK_MS } from '../../constants'
 import type { Direction } from '../../constants'
 import { DIR_VECTORS } from '../../utils/direction'
 import { BULLET } from '../../constants'
@@ -65,6 +65,14 @@ export interface PathPoint {
  */
 export function predictEnemyPath(enemy: Tank, ticks: number, world: World): PathPoint[] {
   const out: PathPoint[] = [{ x: enemy.x, y: enemy.y }]
+  // 冰冻期敌车静止：预测轨迹在冻结剩余拍数内原地不动（否则拦截站位会等一个「解冻后才会
+  // 走进火线」的时机 —— g20 冰冻期玩家在 (8,8) 站桩 300+ 拍，基地被 thaw 后拆掉）。
+  const frozenTicks =
+    enemy.allegiance === 'enemy' && world.freezeTimer > 0
+      ? Math.min(ticks, Math.floor(world.freezeTimer / TICK_MS))
+      : 0
+  for (let i = 1; i <= frozenTicks; i++) out.push({ x: enemy.x, y: enemy.y })
+  if (frozenTicks >= ticks) return out
   const v = DIR_VECTORS[enemy.dir]
   // ⚠ 必须用**实际速度分量** `vx/vy`，不能用 `speed × dir`：两者差 10–14%（速度抖动），
   // 100+ 拍累积 15px 以上 —— `hunt1-g58-t854`：实测 t=66 发射、t=120 命中时敌车在 x=19.4，
@@ -74,7 +82,7 @@ export function predictEnemyPath(enemy: Tank, ticks: number, world: World): Path
   let x = enemy.x
   let y = enemy.y
   let stopped = false
-  for (let i = 1; i <= ticks; i++) {
+  for (let i = 1; i <= ticks - frozenTicks; i++) {
     if (!stopped) {
       const nx = x + stepX
       const ny = y + stepY

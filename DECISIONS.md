@@ -20718,3 +20718,15 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - x202 尾 2000 面板：**175/201 → 181/201**（+6）。
   - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-fix1.jsonl`）：**1440/2100** vs 改前 1438（+2，无回退）；击杀 36319 vs 36141、开火 129284 vs 128428、命中 89443 vs 89307、平均拍 5020.1 vs 5014.6、gameover 660 vs 662；逐局翻转 355 得 / 353 失（混沌系统，净 +2 噪声级，无系统性回退）。
 - **测试**：新增 `tests/nn/rule-ai-g3-fixes.test.ts` 6 条（钢墙 6px 弹丸带 blocked/shoot/carve、SHOOT 不朝钢墙开火、贴基地 blocker 不得沿旧朝向开火、SHOOT 无盾躲弹/有盾不躲、NAVIGATE 有盾直走、护盾 HUNT 贴近交换伤害）；`bun run check` 3171 pass / 0 fail。
+## §2026-12-17-rule-ai-g20-freeze-plan-route-stance（g20 冰冻期：新 freeze 道具去捡 + 杀敌分层 + 沿路拾取 + 冰冻预测静止）
+
+- **用户口径**（`reports/replays/g20-t2000-rule-takeoff.replay`）：① 0:17 新的 freeze 道具出现，player 没去捡（应赶去捡让 freeze 延期；赶路期间顺便打其它敌人/捡身边道具；多条耗时差不多路线优先能捡最多道具的）；② freeze 期间 player 多次发呆、没有优先击杀下半区敌人，freeze 到期后该敌人迅速拆基地（杀敌优先级：威胁基地敌车 > 下半区敌车 > 其它）。
+- **根因**：① 冰期目标层只保留普通层 PICKUP（半径 8/16、DEFEND 期 `defendPick` 12 格），远处新 freeze 道具永远进不了候选；② `controller.chooseStance` 的南下拦截分支用 `predictEnemyPath`，而该函数在 `freezeTimer>0` 时仍按 `dir*speed` 预测敌车前进 ⇒ 站点选成解冻后才会进火线的拦截格（g20 的 (8,8)/(8,2)/(8,0)），玩家原地站桩等 240 拍看门狗弹槽，解冻后底行敌车拆家；③ `orderedEnemies` 没有显式「下半区」层级，且普通 `southNoTurn`/`defendTravel` 在冰期仍禁转头打其它冻住敌人。
+- **决定（保留，全部只在 `freezeTimer > 0` 生效）**：
+  - `predict.ts::predictEnemyPath`：冰期敌车轨迹在剩余冻结拍数内原地不动，之后从原位继续外推。
+  - `controller.ts::chooseStance` 冰期跳过 `southLaneInterceptCell` 分支；`tryDirectFire` 的 `southNoTurn` / `defendTravel` 禁止转头门在冰期关闭（赶路时可转头顺手打其它冻住敌车）。
+  - `auto-goal.ts`：`inferGoals` 冰冻期分支移到终局期之前；`freezeGoals` 新增冰期路线规划——A* 可达且 `route×ROUTE_TICKS_PER_CELL ≤ 生命拍` 的 freeze 道具设 `PICKUP priority=1`；按主目标路线额外绕路 ≤2 格的道具挂主目标前 `priority=1`；`orderedFreezeEnemies` 先按 0=威胁基地（DEFEND/南下优先/直射基地/dBase≤6/lane=base）> 1=下半区（中心行 ≥13）> 2=其它，同层按 A* 路线耗时，耗时相差 ≤2 格时优先沿途足迹能踩到更多道具的路线，再比威胁分/id。
+- **效果检验**：
+  - g20 接管复验（replay initialSnapshot 起跑，`last100` 口径与 `export-eval` 口径两套均测）：改前基地被拆（1387–1397 拍），改后 **WIN 1625–1627 拍、基地 34、20 杀**；不再在拦截格站桩，远端 freeze 道具被捡并延续冻结。
+  - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-freeze2.jsonl`）：**1490/2100** vs 改前 1473（**+17，无回退**；中间臂 1493）；击杀 36625 vs 36531、命中 90290 vs 90038、开火 127031 vs 127585、平均拍 4946 vs 4972；分关胜场无系统性下滑（最差 −2，+1~+3 居多）。
+  - 测试：新增 `tests/nn/rule-ai-freeze-plan.test.ts` 6 条（冰期预测静止 / 远端 freeze PICKUP priority=1 与过期门 / 敌车三层优先级 / 相近耗时优先沿途道具路线 / 冰期赶路转头打其它敌 / 顺路道具挂主目标前）；相关 3 文件 88 pass。`bun run build` 绿；`bun run check` 3184 pass / 9 skip / 2 环境失败（`course-lint-gate` 因本机 PATH 无 `sh`，与改动无关）。

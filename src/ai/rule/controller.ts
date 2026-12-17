@@ -3740,6 +3740,8 @@ export class GoalController implements InputLike {
     // 前向开火（预判解仍走完整误差/提前量模型），禁止为它转向。
     const southNoTurn =
       goalType === GOAL_HUNT &&
+      // 冰冻期敌人不动、无时间压力：赶路去高优先级目标期间允许转头顺手击杀其它冻住的车。
+      this.world.freezeTimer <= 0 &&
       tracked !== undefined &&
       tracked.alive &&
       southLanePriorityThreat(this.world, tracked) &&
@@ -3760,7 +3762,9 @@ export class GoalController implements InputLike {
     // 回防路上 `huntAnyTarget` 会把北/侧方无威胁敌车也塞进 targets，玩家于是掉头停步打它
     // （k=190/239/287 三次回头），回防被拖慢、基地/环墙接连挨打。
     // 只禁“转头”且只限底行威胁的南下赶路：全 DEFEND 范围全禁 -54 胜、仅禁转头 -22 胜。
-    const defendTravel = this.defendingBottomRowTravel(player, tracked?.alive ? tracked : undefined)
+    const defendTravel =
+      this.world.freezeTimer <= 0 &&
+      this.defendingBottomRowTravel(player, tracked?.alive ? tracked : undefined)
     const travelDir = defendTravel ? this.travelDirOf(player) : null
     // SHOOT「见到谁打谁」；HUNT 由 `huntAnyTarget` 开关控制（A/B，缺省只打跟踪目标）。
     if (
@@ -5094,6 +5098,7 @@ export class GoalController implements InputLike {
     // 顺手打到敌人的路线，途中由 opportunisticFire 只做前向预判开火。
     if (
       this.world.baseHp <= 70 &&
+      this.world.freezeTimer <= 0 &&
       !this.currentGoalDefend() &&
       southLanePriorityThreat(this.world, enemy)
     ) {

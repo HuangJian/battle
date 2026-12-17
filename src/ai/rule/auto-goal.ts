@@ -30,9 +30,18 @@
  * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
  * 全部选项的逐条实测见 `DECISIONS.md §2026-12-12-auto-goal-*`。
  */
-import { BASE_POS, CELL } from '../../constants'
+import {
+  BASE_POS,
+  CELL,
+  DIR_VECTORS,
+  GRID,
+  POWERUP_TIMEOUT_MS,
+  TICK_MS,
+  type Direction,
+} from '../../constants'
 import type { World } from '../../game/World'
-import type { Tank } from '../../types'
+import type { PowerUp, Tank } from '../../types'
+import { findPath } from '../../utils/pathfind'
 import { cellShootsBase } from './base-threat'
 import { vertexForCell } from './freeze'
 import {
@@ -83,6 +92,7 @@ import {
 } from './goal-shoot'
 import { threatScore } from './goal-threat-score'
 import { centerCell, isShielded, tankCell } from './grid'
+import { ROUTE_TICKS_PER_CELL } from './tuning'
 import { laneAhead } from './seal'
 import { enemyLaneCovers } from './threat'
 import {
@@ -673,15 +683,15 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     }
     out = kept.length > 0 ? kept : goals
   }
+  // 冰冻期（用户口径 2026-12-17）：所有存活敌车都挂 HUNT target，不设 SHOOT / NAVIGATE goal。
+  // 冰期零风险：优先去捡新的 freeze 道具（+20s）、按「基地威胁 > 下半区 > 其它」排序杀敌、
+  // 顺路捡沿途道具。放在终局期之前：剩 ≤3 辆时若仍在冰期，同样适用（不再只留严格顺路道具）。
+  if (world.freezeTimer > 0) return freezeGoals(world, opts, out)
   // 终局期（用户口径 2026-12-17）：剩余敌 ≤3（含正在出生的）时不再站定狙击或绕路跑位，
   // 所有存活敌车都挂 HUNT target 游猎击杀，且不放行 SHOOT / NAVIGATE goal。
   if (world.enemiesRemaining > 0 && world.enemiesRemaining <= ENDGAME_ENEMIES) {
     return endgameGoals(world, opts, out)
   }
-  // 冰冻期（用户口径 2026-12-17）：所有存活敌车都挂 HUNT target，不设 SHOOT / NAVIGATE goal。
-  // 仅保留普通目标层算出的 PICKUP（EMP / freeze 等道具在冰期是免费的窗口延长/清场，g182 就是
-  // 没捡 EMP 翻负）；HUNT 顺序沿用上一份目标集，避免每 12 拍重排换靶。
-  if (world.freezeTimer > 0) return freezeGoals(world, opts, out)
   return out
 }
 
@@ -749,6 +759,14 @@ function pickupStrictlyOnWay(
   return via <= direct
 }
 
+/**
+ * 冰冻期（`world.freezeTimer > 0`）：敌车不动、不开枪，是零风险窗口。
+ * 用户口径（2026-12-17 g20 回放）：
+ *   · 新的 freeze 道具出现 ⇒ 赶去捡（+20s，只要可达且能在过期前走到）；
+ *   · 持续击杀敌人，优先级：威胁基地敌车 > 下半区敌车 > 其它；
+ *   · 去高优先级目标的路上顺路捡道具；多条耗时相差不多的路线，优先选沿途能捡到更多道具的。
+ * 纯函数、只读 World；`normal` 只用来保留普通目标层算出的 PICKUP（EMP/bomb 等在冰期免费）。
+ */
 function freezeGoals(
   world: World,
   opts: AutoGoalOptions,
@@ -764,13 +782,293 @@ function freezeGoals(
     return keep
   }
   const defendingNow = defendThreats(world)
-  const ordered = orderedEnemies(world, opts, player, defendingNow)
+  const from = tankCell(player)
+  const items = collectFreezeItems(world, player)
+  const ordered = orderedFreezeEnemies(world, opts, player, defendingNow, items)
+  // 冰期道具优先：捡到 = `freezeTimer += 20s`。只在 A* 可达且按保守速度能在过期前走到时选。
+  const freezeItem = pickFreezeItem(from, items)
+  let dest: { col: number; row: number } | null = null
+  let primaryItemId = -1
+  if (freezeItem) {
+    dest = { col: freezeItem.vcol, row: freezeItem.vrow }
+    primaryItemId = freezeItem.pu.id
+  } else if (ordered.length > 0) {
+    const ec = tankCell(ordered[0]!)
+    dest = {
+      col: Math.max(0, Math.min(GRID - 2, ec.col)),
+      row: Math.max(0, Math.min(GRID - 2, ec.row)),
+    }
+  }
+  const onWay = dest ? pickOnWayItem(world, from, items, dest, primaryItemId) : null
+
   const keep: GoalTokenLike[] = []
+  const seen = new Set<number>()
+  const pushPickup = (g: GoalTokenLike): void => {
+    if (g.type !== GOAL_PICKUP || g.cell === undefined || seen.has(g.cell)) return
+    seen.add(g.cell)
+    keep.push(g)
+  }
+  // 顺路道具先走（同一 priority 下 controller 按输入顺序稳定排序：先捡顺路的、再去主目标）。
+  if (onWay)
+    pushPickup({ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: onWay.cell, priority: 1 })
+  if (freezeItem) {
+    pushPickup({ type: GOAL_PICKUP, targetKind: 1, slot: 0, cell: freezeItem.cell, priority: 1 })
+  }
   for (let i = 0; i < normal.length; i++) {
     const g = normal[i]!
-    if (g.type === GOAL_PICKUP) keep.push(g)
+    if (g.type === GOAL_PICKUP) pushPickup(g)
   }
   return huntAllGoals(defendingNow, ordered, keep)
+}
+
+/** 冰冻期敌车优先级：0 = 威胁基地 / 1 = 下半区 / 2 = 其它。 */
+const FREEZE_LOWER_HALF_ROW = Math.ceil(GRID / 2)
+/** 冰冻期路线耗时相差 ≤ 该格数时，优先选「沿途能捡到更多道具」的路线。 */
+const FREEZE_ROUTE_TIE_CELLS = 2
+/** 去主目标路上允许的顺路道具额外绕路（格）。 */
+const FREEZE_ONWAY_DETOUR_CELLS = 2
+/** A* 不可达哨兵（真实路线长度远小于它）。 */
+const FREEZE_ROUTE_UNREACHABLE = 999
+
+interface FreezeItemInfo {
+  pu: PowerUp
+  /** 道具中心格（26 格域，用于足迹/路线判定）。 */
+  col: number
+  row: number
+  /** 可站拾取顶点（25 顶点域，`GoalTokenLike.cell` 同口径）。 */
+  cell: number
+  vcol: number
+  vrow: number
+  route: number
+  path: Direction[] | null
+  /** 剩余寿命（拍）。 */
+  lifeTicks: number
+}
+
+interface FreezeEnemyRank {
+  tank: Tank
+  tier: number
+  route: number
+  itemsAlong: number
+  threat: number
+  id: number
+}
+
+function freezePath(
+  world: World,
+  from: { col: number; row: number },
+  to: { col: number; row: number },
+): Direction[] | null {
+  const clamp = (v: number): number => Math.max(0, Math.min(GRID - 2, v))
+  const a = { col: clamp(from.col), row: clamp(from.row) }
+  const b = { col: clamp(to.col), row: clamp(to.row) }
+  if (a.col === b.col && a.row === b.row) return []
+  const boat = (world.player?.boatTimer ?? 0) > 0
+  return findPath(world.tileMap, a, b, { breakBrick: true, ignoreWater: boat })
+}
+
+/** 沿路线 2×2 足迹会踩到的活道具数量（不含 `excludeId`）。 */
+function freezeItemsOnPath(
+  from: { col: number; row: number },
+  path: readonly Direction[],
+  items: readonly FreezeItemInfo[],
+  excludeId: number,
+): number {
+  let col = Math.max(0, Math.min(GRID - 2, from.col))
+  let row = Math.max(0, Math.min(GRID - 2, from.row))
+  const seen = new Set<number>()
+  const visit = (): void => {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!
+      if (it.pu.id === excludeId || seen.has(it.pu.id)) continue
+      if ((it.col === col || it.col === col + 1) && (it.row === row || it.row === row + 1)) {
+        seen.add(it.pu.id)
+      }
+    }
+  }
+  visit()
+  for (let i = 0; i < path.length; i++) {
+    const v = DIR_VECTORS[path[i]!]
+    col += v.dx
+    row += v.dy
+    visit()
+  }
+  return seen.size
+}
+
+function collectFreezeItems(world: World, player: Tank): FreezeItemInfo[] {
+  const from = tankCell(player)
+  const out: FreezeItemInfo[] = []
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    const cell = vertexForCell(world, col, row)
+    if (cell < 0) continue
+    const vcol = cell % 25
+    const vrow = Math.floor(cell / 25)
+    const path = freezePath(world, from, { col: vcol, row: vrow })
+    out.push({
+      pu,
+      col,
+      row,
+      cell,
+      vcol,
+      vrow,
+      route: path ? path.length : FREEZE_ROUTE_UNREACHABLE,
+      path,
+      lifeTicks: Math.max(0, (POWERUP_TIMEOUT_MS - pu.lifeTimer) / TICK_MS),
+    })
+  }
+  return out
+}
+
+/** 选一个冰期道具：可达且能在过期前走到；多条耗时相差不多时优先沿途道具更多的路线。 */
+function pickFreezeItem(
+  from: { col: number; row: number },
+  items: readonly FreezeItemInfo[],
+): FreezeItemInfo | null {
+  const cands: Array<{ it: FreezeItemInfo; along: number }> = []
+  let minRoute = Infinity
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!
+    if (it.pu.type !== 'freeze' || !it.path) continue
+    if (it.route * ROUTE_TICKS_PER_CELL > it.lifeTicks) continue
+    cands.push({ it, along: freezeItemsOnPath(from, it.path, items, it.pu.id) })
+    if (it.route < minRoute) minRoute = it.route
+  }
+  let best: FreezeItemInfo | null = null
+  let bestAlong = -1
+  for (let i = 0; i < cands.length; i++) {
+    const { it, along } = cands[i]!
+    if (it.route > minRoute + FREEZE_ROUTE_TIE_CELLS) continue
+    if (
+      !best ||
+      along > bestAlong ||
+      (along === bestAlong &&
+        (it.route < best.route || (it.route === best.route && it.pu.id < best.pu.id)))
+    ) {
+      best = it
+      bestAlong = along
+    }
+  }
+  return best
+}
+
+/** 顺路道具：去主目标（`dest`）的路上额外绕路 ≤ 阈值；同绕路取路线短者。 */
+function pickOnWayItem(
+  world: World,
+  from: { col: number; row: number },
+  items: readonly FreezeItemInfo[],
+  dest: { col: number; row: number },
+  excludeId: number,
+): FreezeItemInfo | null {
+  if (items.length === 0) return null
+  const directPath = freezePath(world, from, dest)
+  if (!directPath) return null
+  const direct = directPath.length
+  let best: FreezeItemInfo | null = null
+  let bestExtra = Infinity
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!
+    if (it.pu.id === excludeId || !it.path) continue
+    if (it.route * ROUTE_TICKS_PER_CELL > it.lifeTicks) continue
+    const rest = freezePath(world, { col: it.vcol, row: it.vrow }, dest)
+    if (!rest) continue
+    const extra = it.route + rest.length - direct
+    if (extra > FREEZE_ONWAY_DETOUR_CELLS) continue
+    if (
+      !best ||
+      extra < bestExtra ||
+      (extra === bestExtra &&
+        (it.route < best.route || (it.route === best.route && it.pu.id < best.pu.id)))
+    ) {
+      best = it
+      bestExtra = extra
+    }
+  }
+  return best
+}
+
+/** 冰冻期敌车分层：基地威胁 > 下半区 > 其它。 */
+function freezeEnemyTier(world: World, t: Tank, defendIds: ReadonlySet<number>): number {
+  if (defendIds.has(t.id)) return 0
+  const c = centerCell(t)
+  if (dBaseOf(t) <= 6) return 0
+  if (laneAhead(world, t) === 'base') return 0
+  if (cellShootsBase(world, c.col, c.row)) return 0
+  if (southLanePriorityThreat(world, t)) return 0
+  if (c.row >= FREEZE_LOWER_HALF_ROW) return 1
+  return 2
+}
+
+/**
+ * 冰冻期全敌排序：先按优先级分层，同层内以 A* 路线耗时为主；耗时相差 ≤ 容差时
+ * 优先选沿途能捡到更多道具的路线，再比威胁分 / id 保持确定性。
+ */
+function orderedFreezeEnemies(
+  world: World,
+  opts: AutoGoalOptions,
+  player: Tank,
+  defendingNow: Tank[],
+  items: readonly FreezeItemInfo[],
+): Tank[] {
+  const from = tankCell(player)
+  const defendIds = new Set<number>()
+  for (let i = 0; i < defendingNow.length; i++) defendIds.add(defendingNow[i]!.id)
+  const closeBonus = opts.closeBonus ?? 6
+  const ranks: FreezeEnemyRank[] = []
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    const path = freezePath(world, from, tankCell(t))
+    ranks.push({
+      tank: t,
+      tier: freezeEnemyTier(world, t, defendIds),
+      route: path ? path.length : FREEZE_ROUTE_UNREACHABLE,
+      itemsAlong: path ? freezeItemsOnPath(from, path, items, -1) : 0,
+      threat: threatScore(world, t, player, closeBonus),
+      id: t.id,
+    })
+  }
+  const out: Tank[] = []
+  for (let tier = 0; tier <= 2; tier++) {
+    const pool: FreezeEnemyRank[] = []
+    for (let i = 0; i < ranks.length; i++) if (ranks[i]!.tier === tier) pool.push(ranks[i]!)
+    while (pool.length > 0) {
+      let minRoute = Infinity
+      for (let i = 0; i < pool.length; i++) {
+        if (pool[i]!.route < minRoute) minRoute = pool[i]!.route
+      }
+      let best = 0
+      for (let i = 1; i < pool.length; i++) {
+        const a = pool[i]!
+        if (a.route > minRoute + FREEZE_ROUTE_TIE_CELLS) continue
+        const b = pool[best]!
+        if (b.route > minRoute + FREEZE_ROUTE_TIE_CELLS) {
+          best = i
+          continue
+        }
+        if (a.itemsAlong !== b.itemsAlong) {
+          if (a.itemsAlong > b.itemsAlong) best = i
+          continue
+        }
+        if (a.route !== b.route) {
+          if (a.route < b.route) best = i
+          continue
+        }
+        if (a.threat !== b.threat) {
+          if (a.threat < b.threat) best = i
+          continue
+        }
+        if (a.id < b.id) best = i
+      }
+      out.push(pool[best]!.tank)
+      pool.splice(best, 1)
+    }
+  }
+  return out
 }
 
 /** 冰冻期 / 终局期的敌车排序（稳定，避免每 12 拍重排换靶振荡）。 */
