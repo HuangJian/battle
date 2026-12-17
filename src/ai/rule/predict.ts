@@ -263,10 +263,13 @@ export function southLaneInterceptCell(
         if ((dir === 'up' || dir === 'down') && !colOk[col]) continue
         if (baseInLineCell(world, col, row, dir)) continue
         const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir, BULLET)
+        // muzzlePoint 给的是子弹左上角；earliestHitAlongPath 的 (px,py) 是**子弹中心**
+        // （地形/命中均按 px±BULLET/2 判定）。少加这半颗子弹会把 4px 弹带整体左/上偏 2px，
+        // 把弹带压到钢墙的站位误判成可开火（g13 0:06：站 (11,10) 向下被 col12 钢挡死）。
         const t = earliestHitAlongPath(
           world,
-          m.x,
-          m.y,
+          m.x + BULLET / 2,
+          m.y + BULLET / 2,
           player.bulletSpeed,
           dir,
           path,
@@ -366,8 +369,8 @@ export function pickStanceByPath(
       const wait = isHere ? maxWait : Math.max(0, opts?.waitAtDest ?? 0)
       const t = earliestHitAlongPath(
         world,
-        m.x,
-        m.y,
+        m.x + playerBulletSize / 2,
+        m.y + playerBulletSize / 2,
         player.bulletSpeed,
         dir,
         sub,

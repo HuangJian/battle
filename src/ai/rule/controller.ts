@@ -148,7 +148,6 @@ import {
   edgeInterceptThreat,
   isDefendThreat,
   southLanePriorityThreat,
-  downLaneFiringThreat,
   SOUTH_CHASE_MIN_DIST,
 } from './defend-threat'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from './goal-defend'
@@ -3224,7 +3223,15 @@ export class GoalController implements InputLike {
     // （2026-12-12 实测：hunt1 有 4 段从 114 拍完成变成 480 拍超时，目标全是快车）。
     const alignTarget =
       this.trackedId !== null ? this.world.allTanks.find((t) => t.id === this.trackedId) : undefined
-    const alignTargetStill = !alignTarget || Math.hypot(alignTarget.vx, alignTarget.vy) <= 0.3
+    const alignTargetStill =
+      !alignTarget ||
+      Math.hypot(alignTarget.vx, alignTarget.vy) <= 0.3 ||
+      // 基地残血 + 南下直击威胁：即使敌车在动，也要把炮口对齐到能开火的那一列/行（g13 0:06：
+      // 停在格右边 1px、弹带压着钢墙打不到，只能看着它南下拆家）。
+      (this.world.baseHp > 0 &&
+        this.world.baseHp <= 70 &&
+        alignTarget.alive &&
+        southLanePriorityThreat(this.world, alignTarget))
     if (this.huntPixelAlign && alignTargetStill && goalType === GOAL_HUNT && this.noSolRun >= 6) {
       if (this.alignRun < ALIGN_MAX_TICKS) {
         const st = this.stanceCell
@@ -5383,12 +5390,14 @@ export class GoalController implements InputLike {
       this.world.baseHp > 0 &&
       this.world.baseHp <= 70 &&
       this.world.freezeTimer <= 0 &&
-      !this.shielded(player) &&
       !this.fenceActive() &&
-      downLaneFiringThreat(this.world, enemy)
+      southLanePriorityThreat(this.world, enemy)
     ) {
       const block = bottomRowInterceptCell(this.world, player, enemy)
-      if (block && block.row >= GRID - 2) {
+      const enemyRow = (enemy.y / CELL) | 0
+      // 底行封弹道格（g106）或玩家在敌车北侧时取其追击/基地带截击格（g13 立即追击）；
+      // 其它情形不抢原 southLaneInterceptCell 的预测拦截逻辑。
+      if (block && (block.row >= GRID - 2 || tankCell(player).row < enemyRow)) {
         this.stanceEnemyCol = ec
         this.stanceEnemyRow = er
         this.stanceEnemyDir = eDir
@@ -5409,6 +5418,9 @@ export class GoalController implements InputLike {
       this.world.baseHp <= 70 &&
       this.world.freezeTimer <= 0 &&
       !this.currentGoalDefend() &&
+      // 玩家在敌车北侧（上方）时不下静态拦截格（会停在远程等它送进火线）：正常站位逻辑
+      // 会追着它南下并在抵近底行前开火击杀（g13 0:06 用户口径「应立即追击」）。
+      !(tankCell(player).row < ((enemy.y / CELL) | 0)) &&
       southLanePriorityThreat(this.world, enemy)
     ) {
       if (

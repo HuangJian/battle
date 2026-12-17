@@ -1505,20 +1505,30 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       )
         south = t
     }
-    // 用户口径 2026-12-17（g106 0:05）：基地残血时，「南下转直击」车比远处 DEFEND 标记车
-    // 更逼近基地（dBase 更小且当前 best 远在 dBase≥18）⇒ 抢回主 HUNT，避免北上追新出生车
-    // 放走它下底行拆家；若当前 best 已在拆家/贴家（威胁基地或 dBase<18）则保持原优先。
-    const lowBaseSouthLead =
-      defending &&
-      world.baseHp > 0 &&
-      world.baseHp <= 70 &&
-      world.baseHp < world.baseMaxHp &&
-      south !== null &&
-      dBaseOf(best) >= 18 &&
-      dBaseOf(south) < dBaseOf(best)
-    if (!bestThreatensBase && (!defending || lowBaseSouthLead)) {
-      // 原口径（g0/g19）：southLanePriorityThreat 优先。
-      if (south) best = south
+    // 用户口径 2026-12-17（g106 0:05 / g13 0:06）：基地残血时，若当前 DEFEND 主目标远在
+    // dBase≥18（如出生位贴可射击列的远车），更逼近基地的活敌（dBase 更小，含已转向/被击中
+    // 正在贴家附近的南下转直击车）应夺回主 HUNT，不能追远车放走眼前的拆家威胁。
+    const lowBase = world.baseHp > 0 && world.baseHp <= 70 && world.baseHp < world.baseMaxHp
+    let nearLead: Tank | null = null
+    if (defending && lowBase && dBaseOf(best) >= 18) {
+      let nearScore = Infinity
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (dBaseOf(t) >= dBaseOf(best)) continue
+        // 只夺回「真南下直击」或已压到基地近旁（dBase≤12）的威胁，避免把其它中等距离目标拉进来。
+        if (!southLanePriorityThreat(world, t) && dBaseOf(t) > 12) continue
+        const score = threatScore(world, t, player, closeBonus)
+        if (score < nearScore) {
+          nearScore = score
+          nearLead = t
+        }
+      }
+    }
+    if (!bestThreatensBase && (!defending || nearLead !== null)) {
+      // 原口径（g0/g19）：southLanePriorityThreat 优先；DEFEND 低血则夺回更近的目标。
+      if (defending && nearLead) best = nearLead
+      else if (south) best = south
       else if (!defending) {
         // 新增兜底（g36 0:15）：基地走廊 ±5/±6 的南下直击车也提前 HUNT 拦截。
         let loose: Tank | null = null

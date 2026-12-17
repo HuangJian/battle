@@ -20760,3 +20760,15 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g106 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 106`）：0:03 k151 转向 down 的开火被取消（改前该发向下打空）；0:05 k282–k464 目标锁定 16105（远处 16390 不再抢靶），玩家停在底行 cell (7,24)/封弹道格等 16105 到位并在 k464 开火命中；原局 base 于 538 拍被 16105 拆至 0，改后该波守住 base=20 至后续 1650 拍被另一辆 16290 摸底行拆家（时长 +1112、击杀 1→3）。
   - classic35 2100 局（`tmp/rule-hard-x60-g106.jsonl`）：**1499/2100** vs 1491（+8，无总体回退）；击杀 36741 vs 36633、命中 90552 vs 90328、开火 126728 vs 128527、平均拍 4956 vs 4925。
   - 测试：新增 `tests/nn/rule-ai-g106-fixes.test.ts` 2 条（转向空枪/钢取消；残血底行封弹道驻扎 + 南下候选夺回主 HUNT）；相关 5 文件 93 pass；`bun run build` 绿；`bun run check` 3189 pass / 9 skip / 2 条环境失败（`course-lint-gate` 本机 PATH 无 `sh`）。
+## §2026-12-17-rule-ai-g13-south-chase-muzzle-center（g13 新回放：残血低血立即追击南下转直击敌车 + 拦截格弹带中心纠偏）
+
+- **用户口径**（`reports/replays/g13-t2000-rule-takeoff.replay`）：0:06 一辆「南下转直击」敌车从地图中部南下，player 停在远程向北开火，最后敌车摸底行击毁基地 ⇒ player 应立即追击该敌车，在其抵近底行前击杀。
+- **根因**：① `predict.ts` 中 `southLaneInterceptCell` / `pickStanceByPath` 把 `muzzlePoint`（引擎炮口=子弹**左上角**）直接传给 `earliestHitAlongPath`（按子弹**中心**判地形/命中），弹带整体左/上偏 2px；g13 站在 cell(11,10) 向下弹带实际压 col12 钢墙被判成可开火，player 停在远程无解位；② `huntPixelAlign` 只对齐静止目标，移动中的南下威胁进格右缘后不继续像素对齐，且 `huntAnyTarget` 让它转头打 1753/1878 等非基地威胁；③ 残血+downLane 站位分支只认 `downLaneFiringThreat` 且要求落点 `row>=GRID-2` 且屏蔽带盾玩家，g13 带盾且落点 base band row17 不触发，回落到静态拦截格；④ 交火后敌车被打转向、`dBase` 已很小却被远处 DEFEND 标记车（dBase≥18）抢走主 HUNT。
+- **决定（窄门）**：
+  - `predict.ts`：两处 `earliestHitAlongPath` 传 `m.x + BULLET/2, m.y + BULLET/2`（真实弹带中心）。
+  - `controller.ts`：`huntPixelAlign` 允许 `alignTargetStill || (baseHp∈(0,70] && southLanePriorityThreat)`（移动南下威胁也像素对齐）；低血+`southLanePriorityThreat` 分支改取 `bottomRowInterceptCell`，仅在「落点 row≥GRID-2（底行封弹道格）或玩家在敌车北侧（追击）」时返回（去掉 shielded 屏蔽）；删除南侧静态拦截分支中玩家在敌车北侧的触发（改为正常追击）。
+  - `auto-goal.ts`：DEFEND 低血且 best `dBase≥18` 时，夺回更近（dBase 更小）且满足 `southLanePriorityThreat || dBase≤12` 的活敌为 HUNT；不满足则保持原 DEFEND 优先。
+- **效果检验**：
+  - g13 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 13`）：改前 gameover 705 拍 / base0 / 0 杀；改后 **WIN 866 拍 / base34 / 7 杀 / 15 发**；1848 在 row16-17 中部（抵近底行 row24 前）被击毁；带盾 hp5 也主动南下追击。
+  - classic35 2100 局（`tmp/rule-hard-x60-g13b.jsonl`）：**1502/2100** vs 1499（+3，无回退）；击杀 36738 vs 36741、命中 90728 vs 90552、开火 126893 vs 126728、平均拍 4951 vs 4956。
+  - 测试：新增 `tests/nn/rule-ai-g13-chase.test.ts` 2 条（弹带中心不选 (11,10) 钢墙位；残血带盾南下追击落点低于敌车）；原 `rule-ai-g13-fixes.test.ts` 3 条保留；相关 6 文件 95 pass；`bun run build` 绿；`bun run check` 3191 pass / 9 skip / 2 条环境失败（`course-lint-gate` 本机 PATH 无 `sh`）。
