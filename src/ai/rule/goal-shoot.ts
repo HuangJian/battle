@@ -40,7 +40,8 @@ export function basePressure(world: World, tanks: readonly Tank[], band = 16): n
   let score = 0
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
-    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    // 出生闪烁期同样计入基地压力：出生位已能直射基地的车落地就是威胁（与 DEFEND 同口径）。
+    if (!t.alive || t.allegiance !== 'enemy') continue
     const d = dBaseOf(t)
     if (d < 1 || d > b) continue
     let w = (b - d + 1) / b
@@ -392,6 +393,9 @@ export function expectAtCell(
       score += 1
       continue
     }
+    // 冰冻期敌人原地不动：不在当前火线上的车不会「走进火线」（g151/g185 冰期 SHOOT 站桩
+    // 289/277 拍 0 枪就是把这批静止车算成了未来进线）。
+    if (world.freezeTimer > 0) continue
     // 已经绕过我（比我更靠近基地）：那一辆归 DEFEND/HUNT，不算「会进我火线」。
     if (dBaseOf(t) < pd) continue
     const tc = tankCell(t)

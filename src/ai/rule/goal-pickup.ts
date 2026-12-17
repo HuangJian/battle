@@ -153,6 +153,19 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
         if (LOW_VALUE_PICKUPS.has(pu.type) || MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
       }
     }
+    // **基地残血（≤50）的 DEFEND 期：中价值不离开守位**（2026-12-16）——只允许 d≤4 的脚边顺手，
+    // 且必须是「朝基地/守位方向」的道具；背着基地往外跑（g13 去 5 格外 star@3,21，基地被底行
+    // 45血车拆掉）才拦。满血/半血时不拦（g35/g99/g120/g191 的顺手 star/shield/tank 是赢局组成）。
+    if (o.defending && world.baseHp <= 50 && d > 4 && MEDIUM_VALUE_PICKUPS.has(pu.type)) {
+      const bp = world.tileMap.getBasePos()
+      if (bp) {
+        const bc = Math.floor(bp.x / CELL)
+        const br = Math.floor(bp.y / CELL)
+        const dPuBase = Math.abs(col - bc) + Math.abs(row - br)
+        const dPBase = Math.abs(pc.col - bc) + Math.abs(pc.row - br)
+        if (dPuBase > dPBase) continue
+      }
+    }
     // 可走距离上限只拦**非高价值**：炸弹/EMP/冻结值得多走几步（高价值不拦）。
     if (walk && o.maxWalk && !high) {
       const wd = walk[row * 25 + col]!

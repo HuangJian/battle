@@ -303,8 +303,10 @@ export function makeCtl(w: World, task: GameTask): GoalController {
   return new GoalController(w, {
     replanEvery: 30,
     stallAbandonTicks: 0,
-    // 「拦在敌人和基地之间」站位加分（A/B）：`RULE_BLOCK=12` 开，缺省 0 关。
-    huntBlockBase: Number(process.env.RULE_BLOCK ?? 0),
+    // 「拦在敌人和基地之间」站位加分（2026-12-16 缺省 **9**，仅 `controller.currentGoalDefend()`
+    // 生效：DEFEND 兜底站位选到敌车背侧/远侧会把基地让开（x202 尾2000 +11/−9）；非 DEFEND 的
+    // 追车需要绕侧/背命中面，全局加分 block12 −5 胜。`RULE_BLOCK=0` 回旧臂。
+    huntBlockBase: Number(process.env.RULE_BLOCK ?? 9),
     dodge: task.dodge,
     dodgeShoot: task.dodgeShoot === true,
     shootMinScore: task.shootMinScore ?? BLIND_MIN_PROB,
@@ -475,7 +477,10 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootReentry: true,
     shootEntryNoLine: false,
     shootEntryPick: true,
-    shootEntryMinHp: 200,
+    // 低血 SHOOT 入口门改 0（2026-12-16，x202 尾2000 准入臂）：尾部接管段低血局人类大量 SHOOT，
+    // 200 门把 SHOOT 全掐掉（g18/31/63/81/100/104/116/186 翻负）；放开后净 +3 胜。
+    // 注：尾1500 / 全球从头接管回归待后续处理（用户口径：先对齐尾2000）。
+    shootEntryMinHp: 0,
     shootEntryMaxRow: 23,
     shootPostDefMinHp: 50,
     shootEntryMaxRemaining: 0,
@@ -501,7 +506,7 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootKeepPredict: false,
     shootEntryDirect: false,
     shootPickStay: false,
-    shootStaleTicks: 60,
+    shootStaleTicks: 300,
     shootStaleByHit: true,
     shootHop: 0,
     shootIdleFace: false,
@@ -534,7 +539,9 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     ringDanger: 2,
     multiHunt: 2,
     multiHuntBand: 6,
-    baseShooterFirst: false,
+    // 多车压家时先掐「当前已可直射基地」的那辆（2026-12-16 缺省开，只作用于 DEFEND 队列）：
+    // 原先写在 `defending` 覆盖之前 ⇒ 防御段永不生效；移入队列后尾2000 +2/−1（g188/g196）。
+    baseShooterFirst: true,
     defendCover: false,
     stanceMax: 0,
     dodge: false,
@@ -588,7 +595,7 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootEntryEndgameOff: task.shootEntryEndgameOff ?? 0,
     shootEntryMaxRemaining: task.shootEntryMaxRemaining ?? 0,
     shootEntryMinKills: task.shootEntryMinKills ?? 0,
-    shootEntryMinHp: task.shootEntryMinHp ?? 200,
+    shootEntryMinHp: task.shootEntryMinHp ?? 0,
     shootPostDefMinHp: task.shootPostDefMinHp ?? 50,
     shootEntryMaxRow: task.shootEntryMaxRow ?? 23,
     shootNearGuard: task.shootNearGuard ?? 0,
@@ -628,10 +635,10 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootHopTicks: task.shootHopTicks ?? 240,
     shootHopMargin: task.shootHopMargin ?? 0.5,
     shootHopMinShootTicks: task.shootHopMinShootTicks ?? 90,
-    // SHOOT 段「多久没开过枪 ⇒ 不再续约」（缺省 **180** = 3 秒；`RULE_SHOOT_STALE=0` 关）。
-    // 依据见 `AutoGoalOptions.shootStaleTicks`：g77 最后一辆游走时 SHOOT 钉 1694 拍只开 1 发 →
-    // 738 拍；末 500 拍唯一「输人类赢」g178 由拆转胜。调用方每拍传 `lastShotFrame`。
-    shootStaleTicks: task.shootStaleTicks ?? Number(process.env.RULE_SHOOT_STALE ?? 60),
+    // SHOOT 段「多久没开过枪/命中 ⇒ 不再续约」（`RULE_SHOOT_STALE=0` 关；调用方每拍传 `lastShotFrame`，
+    // 尾窗 runner 另传 `lastHitFrame`）。缺省 300 拍：x202 人类 SHOOT 无命中段 p50=101 / p75=146 / p90=247，
+    // 60 过早腰斩（尾1500 193→183），300 ≥ p90 可清掉 g164 式 765 拍空转又不误伤人类式长段。
+    shootStaleTicks: task.shootStaleTicks ?? Number(process.env.RULE_SHOOT_STALE ?? 300),
     shootStaleMaxEnemies: task.shootStaleMaxEnemies ?? 999,
     shootStaleByHit: task.shootStaleByHit !== false,
     opening: task.opening,
@@ -650,6 +657,7 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     multiHuntBand: task.multiHuntBand,
     baseShooterFirst: task.baseShooterFirst,
     defendCover: task.defendCover,
+    baseLeash: process.env.RULE_LEASH !== '0',
   }
 }
 

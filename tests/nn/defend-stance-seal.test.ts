@@ -57,4 +57,13 @@ describe('DEFEND 封路格', () => {
     expect(sealsLaneAt(w, 9, 23, e)).toBe(true)
     expect(defendStanceCell(w, w.player!, e, 4)).toEqual({ col: 9, row: 23 })
   })
+
+  it('非重叠且更靠近基地的右侧邻接封路格可入选（旧 centerCell 口径会误排除）', () => {
+    const w = makeWorld()
+    // 敌车 tankCell=(8,24)（centerCell=(9,25)）；候选 (10,24) 在旧 3×3 排除里，但 2×2 不重叠且
+    // 比威胁更靠近基地（dBase 2 < 4）⇒ 收敛口径放行；按 pd + 0.5d 它优于 (11,24)。
+    positionPlayer(w, 9, 21, 'down')
+    const e = placeEnemy(w, 8, 24, 'basic', 'right')
+    expect(defendStanceCell(w, w.player!, e, 4)).toEqual({ col: 10, row: 24 })
+  })
 })

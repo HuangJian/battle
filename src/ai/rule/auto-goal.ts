@@ -38,11 +38,12 @@ import {
   approachColumnTank,
   approachingBaseColumn,
   bottomRowLaneThreat,
+  bottomRowPrecursor,
   defendThreats,
   downLaneFiringThreat,
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
-import { defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
+import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
 import { dBaseOf, northLaneClear } from './goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
@@ -624,6 +625,12 @@ export interface AutoGoalOptions {
    * 整局面板实测 109 胜 ⇒ 缺省关。
    */
   defendCover?: boolean
+  /**
+   * 底行横车/南下前驱 leash（缺省 **true**；`RULE_LEASH=0` 回旧臂）：基地受损（≤60% 上限）+
+   * 玩家在基地带内（dBase≤10）+ 前驱出现时，HUNT 不追 dBase≥18 的远目标（改为 NAVIGATE 到
+   * 基地带守位/拦截格，保留同拍 PICKUP/DEFEND 槽）。
+   */
+  baseLeash?: boolean
 }
 
 /**
@@ -637,13 +644,103 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
   // 与 HUNT 兜底两条路会带出并存；这里统一在出口去重（SHOOT 赢，HUNT 全部删除）。
   let hasShoot = false
   for (let i = 0; i < goals.length; i++) if (goals[i]!.type === GOAL_SHOOT) hasShoot = true
-  if (!hasShoot) return goals
-  const kept: GoalTokenLike[] = []
-  for (let i = 0; i < goals.length; i++) {
-    const g = goals[i]!
-    if (g.type !== GOAL_HUNT) kept.push(g)
+  let out = goals
+  if (hasShoot) {
+    const kept: GoalTokenLike[] = []
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i]!
+      if (g.type !== GOAL_HUNT) kept.push(g)
+    }
+    out = kept.length > 0 ? kept : goals
   }
-  return kept.length > 0 ? kept : goals
+  // 冰冻期（用户口径 2026-12-17）：所有存活敌车都挂 HUNT target，不设 SHOOT / NAVIGATE goal。
+  // 仅保留普通目标层算出的 PICKUP（EMP / freeze 等道具在冰期是免费的窗口延长/清场，g182 就是
+  // 没捡 EMP 翻负）；HUNT 顺序沿用上一份目标集，避免每 12 拍重排换靶。
+  if (world.freezeTimer > 0) return freezeGoals(world, opts, out)
+  return out
+}
+
+function freezeGoals(
+  world: World,
+  opts: AutoGoalOptions,
+  normal: GoalTokenLike[],
+): GoalTokenLike[] {
+  const player = world.player
+  if (!player || !player.alive) {
+    const keep: GoalTokenLike[] = []
+    for (let i = 0; i < normal.length; i++) {
+      const g = normal[i]!
+      if (g.type === GOAL_PICKUP) keep.push(g)
+    }
+    return keep
+  }
+  const enemies: Tank[] = []
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (t.alive && t.allegiance === 'enemy') enemies.push(t)
+  }
+  const out: GoalTokenLike[] = []
+  const defendingNow = defendThreats(world)
+  if (defendingNow.length > 0) {
+    out.push({ type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 })
+  }
+  for (let i = 0; i < normal.length; i++) {
+    const g = normal[i]!
+    if (g.type === GOAL_PICKUP) out.push(g)
+  }
+  if (enemies.length === 0) return out
+  const ordered: Tank[] = []
+  // 排序（冻结期每拍重算也不抖）：
+  //   ① 玩家 5 格内的贴身车优先（普通层的 close 规则；g194 走近 879 后要先打它）；
+  //   ② 其余按静态威胁分（离基地近 / 直射 / 残血；g185/g109/g160-t1500 先掐最危险的车），
+  //      同分再按离玩家近。
+  const pc = centerCell(player)
+  const closeR = opts.closeRadius ?? 5
+  const distToPlayer = (t: Tank): number => {
+    const c = centerCell(t)
+    return Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
+  }
+  const nearBaseDist = opts.nearBaseDist ?? 16
+  let nearBase = false
+  for (let i = 0; i < enemies.length; i++) {
+    if (dBaseOf(enemies[i]!) <= nearBaseDist) {
+      nearBase = true
+      break
+    }
+  }
+  ordered.push(...enemies)
+  ordered.sort((a, b) => {
+    const ad = distToPlayer(a)
+    const bd = distToPlayer(b)
+    const aDef = defendingNow.some((e) => e.id === a.id) ? 0 : 1
+    const bDef = defendingNow.some((e) => e.id === b.id) ? 0 : 1
+    if (aDef !== bDef) return aDef - bDef
+    // 与普通层同口径：基地附近有车（nearBase）时不启用「贴身 5 格优先」，仍按基地威胁分。
+    const aClose = !nearBase && ad <= closeR ? 0 : 1
+    const bClose = !nearBase && bd <= closeR ? 0 : 1
+    if (aClose !== bClose) return aClose - bClose
+    if (aClose === 0) {
+      return (
+        ad - bd || threatScore(world, a, null, 0) - threatScore(world, b, null, 0) || a.id - b.id
+      )
+    }
+    return threatScore(world, a, null, 0) - threatScore(world, b, null, 0) || a.id - b.id
+  })
+  for (let i = 0; i < ordered.length; i++) {
+    const t = ordered[i]!
+    const tc = centerCell(t)
+    const isDef = defendingNow.some((e) => e.id === t.id)
+    out.push({
+      type: GOAL_HUNT,
+      targetKind: 2,
+      slot: i + 1,
+      cell: Math.min(24, tc.col) + 25 * Math.min(24, tc.row),
+      matchKey: matchKeyOf(t.aiState?.level, !!t.bonus, tc.col, tc.row),
+      trackId: t.id,
+      ...(isDef ? { defend: true } : {}),
+    })
+  }
+  return out
 }
 
 function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLike[] {
@@ -656,6 +753,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   const multiHunt = Math.max(0, opts.multiHunt ?? 0)
   const multiHuntBand = opts.multiHuntBand ?? 0
   const baseShooterFirst = opts.baseShooterFirst === true
+  const baseLeashOn = opts.baseLeash !== false
   const pickupRadius = opts.pickupRadius ?? 8
   // `pickupRadius: 0` = 拾取全关（含顺路）；否则宽半径缺省 16。
   const pickupWide = pickupRadius <= 0 ? 0 : (opts.pickupWide ?? 16)
@@ -756,6 +854,25 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // DEFEND（用户口径 2026-12-13）：基地处于威胁中的片段 ⇒ **所有**威胁车按威胁分排队。
   // 集合判据与语料标签同源（`defend-threat.ts` 四条规则的并集），执行由 HUNT 承担。
   const defendList: Tank[] = defendThreats(world)
+  // 底行横车 / 南下直射前驱 leash 的剂量门（用户口径 2026-12-16，目标层实现）：
+  // 只在基地已受损（≤60% 上限）且玩家在基地带附近时启用。基地满血时主动出击把南下车杀在
+  // 半路是赢局（x202 g14：base120 追到 row7 杀掉 1428 获胜）；受损后（g0/g36/g106/g194 都从
+  // base70 起）才需要守基地带。
+  const baseLeashReady =
+    baseLeashOn &&
+    world.baseHp > 0 &&
+    world.baseHp * 100 <= world.baseMaxHp * 60 &&
+    player !== null &&
+    dBaseOf(player) <= 10
+  let bottomPrecursor = false
+  if (baseLeashReady) {
+    for (let i = 0; i < tanks.length; i++) {
+      if (bottomRowPrecursor(world, tanks[i]!)) {
+        bottomPrecursor = true
+        break
+      }
+    }
+  }
   // 提前拦截（用户纪律 2026-12-14）：**当前没有任何 DEFEND 威胁、且玩家已在基地带**时，
   // 把「正朝基地列横移」的车提前当成威胁。依据 x202 g154：人类在 row 18–20 中就把它打死
   // （k=380 kill 13→14），而规则等它下到底行（row 23+）才认，接触时只剩 ~2 个开火槽。
@@ -769,6 +886,9 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     (a, b) => threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
   )
   const defending = defendList.length > 0
+  /** 底行横车/南下前驱 leash（目标层）：基地受损 + 玩家在基地带附近 + 前驱出现时，
+   * 不追 dBase≥18 的远车（改为基地带守位 NAVIGATE）。 */
+  const baseLeash = baseLeashReady && bottomPrecursor
   // 基地附近有没有车：有 ⇒ 按「离基地」排；没有 ⇒ 允许「先清身边 3 格内的车」
   // （g143：三辆车 dBase 24/36/30，人类先打 (6,0) 的 720）。
   let nearBase = false
@@ -902,7 +1022,24 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     }
   }
   // 有基地威胁 ⇒ 主目标固定为威胁分最高的那辆（不再被 close / stick 抢走）。
-  if (defending) best = defendList[0]!
+  if (defending) {
+    best = defendList[0]!
+    // `baseShooterFirst`（多车压家时先掐「当前已架好可直射基地」的那辆）此前写在 `defending`
+    // 覆盖之前 ⇒ 防守段永不生效。这里在防御目标队列里再按「现在能直射基地」优先一次。
+    if (baseShooterFirst) {
+      for (let i = 0; i < defendList.length; i++) {
+        const t = defendList[i]!
+        // 只把基地 12 格内的直射位车提到队首；更远角上的「可取直射位」车（g160 的 652 dBase 24）
+        // 抢队首会把守家车拉去远角，基地反被近车拆。
+        if (dBaseOf(t) > 12) continue
+        const tc = centerCell(t)
+        if (cellShootsBase(world, tc.col, tc.row)) {
+          best = t
+          break
+        }
+      }
+    }
+  }
   // **南下可直射车最高 HUNT 优先级**（用户口径，独立臂 RULE_HUNT_SOUTH_PRI=1）：
   // g154 真凶 926 从 col0 南下、到底行朝右打基地；c5 只在它压到底行才认出，太晚。
   // 提前让 downLaneFiringThreat=true 的车拿最高 HUNT 优先级；hunt+defend 叠加的车仍可盖过。
@@ -919,6 +1056,22 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         south = t
     }
     if (south && (!defending || defendList[0]!.id === south.id)) best = south
+  }
+  // 基地带 leash（目标层，用户口径 2026-12-16）：前驱出现 + 基地受损 + 玩家在基地带附近时，
+  // 目标离基地太远（dBase≥18）就不再追出去（g0 追 965 横跨全图 / g194 追 636、874 北上），
+  // 改为 NAVIGATE 到带内守位/拦截格（同拍仍保留 PICKUP/DEFEND，不吞掉高价值道具）。
+  let leashHold = -1
+  if (baseLeash && player && best && bottomRowPrecursor(world, best) && dBaseOf(best) >= 18) {
+    const hold = bottomRowInterceptCell(world, player, best)
+    // 冰冻期敌人不动：若守位格已被玩家 2×2 足迹覆盖，执行器会立刻 completeGoal 弹空槽 ⇒
+    // 每次 replan 都重发同一个已覆盖 NAVIGATE = 整段 12–24 拍 HOLD 无限循环（g165 站桩 1200 拍）。
+    // 仅冰冻期跳过（平时敌人会动、下拍目标格/守位会变，改它会造成大范围时序翻转）。
+    const holdCovered =
+      hold !== null &&
+      coversCell(hold.col + 25 * hold.row, tankCell(player).col, tankCell(player).row)
+    if (hold && !(world.freezeTimer > 0 && holdCovered)) {
+      leashHold = hold.col + 25 * hold.row
+    }
   }
   if (!best) {
     // **清场后的 bonus window**（`pickupWindowEntered`）：场上还有道具时游戏保持 `playing`，
@@ -1039,6 +1192,11 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   if (pickup && pickup.priority === 1) goals.push(pickup)
   if (defend) goals.push(defend)
   if (pickup && pickup.priority !== 1) goals.push(pickup)
+  // leash 生效：用基地带守位 NAVIGATE 取代远目标 HUNT（保留同拍 PICKUP/DEFEND 槽）。
+  if (leashHold >= 0) {
+    goals.push({ type: GOAL_NAVIGATE, targetKind: 1, slot: 1, cell: leashHold })
+    return goals
+  }
   const hunt: GoalTokenLike = {
     type: GOAL_HUNT,
     targetKind: 2,
@@ -1145,7 +1303,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     for (let i = 0; i < cap; i++) {
       const t = defendList[i + 1]!
       const tc = centerCell(t)
-      extraHunts.push({
+      const tok: GoalTokenLike = {
         type: GOAL_HUNT,
         targetKind: 2,
         slot: 2 + i,
@@ -1153,7 +1311,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         matchKey: matchKeyOf(t.aiState?.level, !!t.bonus, tc.col, tc.row),
         trackId: t.id,
         defend: true,
-      })
+      }
+      extraHunts.push(tok)
     }
   } else if (multiHunt > 0) {
     let inBand = 0
@@ -1270,7 +1429,20 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       for (let i = 0; i < tanks.length; i++) {
         const t = tanks[i]!
         if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-        if (dBaseOf(t) <= shootQuietBase) {
+        if (dBaseOf(t) > shootQuietBase) continue
+        const db = dBaseOf(t)
+        const ec = centerCell(t)
+        // 只把「真的在/即将打基地（或已贴到家）」的车当威胁；单纯路过基地 12 格内的车
+        // （g115：764 沿 row13 向左横穿，dBase=12）不该把 SHOOT 段掐掉（人类同拍仍站定射击）。
+        if (
+          db <= 6 ||
+          laneAhead(world, t) === 'base' ||
+          laneAhead(world, t) === 'ring' ||
+          cellShootsBase(world, ec.col, ec.row) ||
+          downLaneFiringThreat(world, t) ||
+          approachingBaseColumn(world.tileMap, t) ||
+          bottomRowLaneThreat(world.tileMap, t, world.frame)
+        ) {
           baseQuiet = false
           break
         }

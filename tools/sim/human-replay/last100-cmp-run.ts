@@ -917,6 +917,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
   let lastShootFrame = -1
   /** 上一次玩家真的打出子弹的拍（`world.fireDone` 增长时更新）：SHOOT 续约的 stale 门。 */
   let lastShotFrame = w.frame
+  /** 上一次玩家命中敌车的拍（`enemy_hit` 事件）：`shootStaleByHit` 的 stale 门。与 auto-goal-game-run 同口径。 */
+  let lastHitFrame = w.frame
   let fireDoneSeen = w.fireDone
   let agreeSet = 0
   let agreePrimary = 0
@@ -996,6 +998,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
         lastDefendFrame,
         lastShootFrame,
         lastShotFrame,
+        lastHitFrame,
       })
       let goals = raw
       {
@@ -1104,6 +1107,7 @@ export function runLast100(task: Last100Task): Last100Row | null {
         rDirs[ev.bullet.dir] = (rDirs[ev.bullet.dir] ?? 0) + 1
       }
       if (ev.type === 'enemy_hit') {
+        lastHitFrame = w.frame
         rHitsTick += 1
         rDmgTick += ev.damage
         // `TRACE_HITS=1`：把每次玩家命中按敌 id 记进轨迹（诊断「打的是不是该打的」）。

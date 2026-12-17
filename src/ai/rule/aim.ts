@@ -345,6 +345,28 @@ export function shotSolution(
   return null
 }
 
+/**
+ * 敌人出生无敌还剩几拍（`spawnTimer` 毫秒 → 拍，向上取整；0 = 已落地可被命中）。
+ * 引擎每拍顺序是 `updateSpawnTimers → 玩家开火 → updateBullets`，所以第 n 拍命中的子弹
+ * 只要 n ≥ 该值，命中时 `spawnTimer` 已 ≤ 0，能造成伤害。
+ */
+export function spawnInvulnTicks(enemy: Tank): number {
+  const ms = enemy.spawnTimer ?? 0
+  return ms > 0 ? Math.ceil(ms / TICK_MS) : 0
+}
+
+/**
+ * 命中时刻 `hitTick`（拍，从当前拍开火算起）是否落在出生无敌结束之后。
+ * 子弹在开火当拍就会移动并结算（引擎同拍 updateBullets），所以 hitTick ≤ 1 落在第 1 拍；
+ * 第 n 拍命中 ⇔ ceil(hitTick) = n。条件等价于 `hitTick > spawnInvulnTicks(enemy) - 1`。
+ */
+export function hitAfterSpawnInvuln(enemy: Tank, hitTick: number): boolean {
+  const inv = spawnInvulnTicks(enemy)
+  if (inv <= 0) return true
+  if (!(hitTick >= 0)) return false
+  return hitTick > inv - 1
+}
+
 /** 敌人当前朝向（优先用实际速度，静止时用 dir）。 */
 export function enemyFacing(enemy: Tank): Direction {
   if (enemy.vx > 0.01) return 'right'

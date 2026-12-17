@@ -110,6 +110,7 @@ export function resolveGoal(io: TrackingIO): void {
             key,
             seed,
             driftBudget(io.world.frame, io.goalsFrame, io.lastMatchFrame),
+            g.trackId,
           )
     // HUNT/ATTACK 宽松匹配（A/B）：身份失配（漂移超预算 / tier 变化）时退化为最近存活敌车。
     // 「清场」语义下具体身份不重要；不兜底就会把排队目标判 invalid 弹槽、原地打转。
@@ -208,6 +209,7 @@ export function reanchor(io: TrackingIO): boolean {
     key,
     last,
     driftBudget(io.world.frame, io.goalsFrame, io.lastMatchFrame),
+    g.trackId,
   )
   // HUNT/ATTACK 宽松匹配（A/B）：身份失配时退化为最近存活敌车（清场语义，身份不重要）。
   if (!best && io.relaxMatch && (g.type === GOAL_HUNT || g.type === GOAL_ATTACK) && last.col >= 0) {

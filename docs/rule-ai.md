@@ -74,11 +74,12 @@ bun tools/sim/human-replay/auto-goal-death-cmp.ts --out tmp/death-cmp
 bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --tail 500 --out tmp/last500
 
 # 导出 Rule AI 接管人类录像 g61 最后 1000 拍录像，供用户分析 Rule AI 的问题，优化对齐策略
+export GAME_ID=165 && \
+export TAIL=2000 && \
 bun tools/sim/human-replay/last100-cmp.ts \
-  --games 202 --jobs 1 --tail 1000 \
-  --out tmp/replays \
-  --trace-game 61 \
-  --replay-out reports/replays/g61-rule.replay
+  --games 202 --jobs 1 --tail $TAIL \
+  --out tmp/replays --trace-game $GAME_ID \
+  --replay-out "reports/replays/g${GAME_ID}-t${TAIL}-rule-takeoff.replay"
 
 # 关卡 × seed 整局评估（本机常驻 bun worker 池；--policy god --local-pool 为同口径对照臂）
 bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
@@ -1239,3 +1240,18 @@ x202 有效 SHOOT 段 1767 次出场（严格互斥）：
 
 - 默认值更新：`defaultGameTask` / `goalOptionsOf` / `auto-goal-game.ts` / `human-goal-game.ts` / `export-eval-game.ts::ruleGoalOptions` 的 SHOOT 缺省全部 = 对齐臂 preset + `shootAlignTakeoverOnly:true`；`alignFallback` 回落全部对齐旋钮到旧默认，从开局自跑与旧默认逐项一致。
 - 新默认口径（无 `--over`）：`auto-goal-game` 从头 **147/202** · `last100-cmp --tail 1000` **197/202** · 长 SHOOT 接管 **13/14** · 380 段召回 **21.6%** / δ p50 **−7** / 同格 24.6% / ≤1 71.1%。
+
+### 2026-12-17 出生闪烁期基地威胁与开火时机（g14 拆→胜；DECISIONS §2026-12-17-rule-ai-spawn-blinking-base-threat-and-fire-timing）
+
+- **问题（g14-t1500-rule-takeoff）**：bonus armor 在 col12 出生位（中心 13,1）直射基地；旧目标层/执行器所有循环都 `spawnTimer > 0` 跳过，直到落地才认，基地 120→0（拆 362 拍）。
+- **实现**：`isDefendThreat` 闪烁期只要出生位中心格 `cellShootsBase` 即为 DEFEND 威胁（立即 DEFEND+HUNT）；`baseThreatTank` / `basePressure` / `bottomRowPrecursor` 同步纳入；`pathing.matchEntity` 用 `spawnId` 只匹配目标集明确指向的闪烁期车；`aim.spawnInvulnTicks / hitAfterSpawnInvuln` + `controller.tryDirectFire` 要求命中拍落在无敌结束之后（车心口径扣半个车身飞行拍数，loose 松枪跳过闪烁期）。
+- **读数（x202）**：g14 **拆 362 → 胜 1358（基地 77）**；尾 1500 **186→187/201**（仅 +g14，无新负）；尾 2000 **190→188/201**（新负 g160/g165）；整局从头 **147→147/202**。否决「闪烁期按完整 DEFEND 判据含环墙位」：整局 140/202（−7），只保留直射基地窄门。
+- **测试**：`tests/nn/spawn-base-threat.test.ts` 4 条（闪烁期直射基地进 DEFEND+HUNT / 非威胁出生位排除 / 无敌拍边界 / 执行器首枪必命中不提前打空气）。
+
+### 2026-12-17 冰冻期全 HUNT + 闪烁期完整 DEFEND 判据默认（g160/g165 修复；DECISIONS §2026-12-17-rule-ai-freeze-all-hunt-and-spawn-full-defend）
+
+- **冰冻期目标层**：`auto-goal.ts::inferGoals` 在 `world.freezeTimer > 0` 时返回所有存活敌车（含闪烁期）的 `HUNT` token，不输出 `SHOOT`/`NAVIGATE`；保留 `PICKUP`（EMP/freeze）与 `DEFEND` 标记。顺序固定：基地威胁 → 贴身 ≤5 格（`nearBase` 时关闭）→ 静态威胁分 → id，避免 12 拍重排换靶。
+- **环墙与守位**：`grid.ts::baseInLine` 冰期把活环墙砖视同基地格；`auto-goal.ts` 冰期不再发已被足迹覆盖的 leash `NAVIGATE`。
+- **闪烁期判据**：`defend-threat.ts::isDefendThreat` 对 `spawnTimer > 0` 走完整 DEFEND 判据（含环墙射击位），删除窄 `cellShootsBase` 分支。
+- **读数（x202）**：严格全 HUNT + 窄判据：尾 2000 **191/201**（+151 +160 +165，0 负）· 尾 1500 **187/201**（0 翻转）· 整局 **144/202**；完整 DEFEND 判据（默认）：尾 2000 **192/201**（+111，0 负，超人类 191）· 尾 1500 **187/201**（+35 -127）· 整局 **139/202**。整局负翻转后续单独立项。
+- **测试**：`spawn-base-threat.test.ts` +1（环墙射击位出生车）；`auto-goal.test.ts` +1（冰期全 HUNT / 无 SHOOT、NAVIGATE / 保留 PICKUP）。

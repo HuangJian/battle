@@ -120,6 +120,7 @@ import {
   enemyFacing,
   fireReady,
   hasShotSolution,
+  hitAfterSpawnInvuln,
   hitFaceScore,
   interceptTickAt,
   interceptTickEngine,
@@ -3305,15 +3306,15 @@ export class GoalController implements InputLike {
       this.lastCell = cell
     }
     if (this.path.length === 0) {
+      const tr =
+        this.trackedId === null
+          ? undefined
+          : this.world.allTanks.find((t) => t.id === this.trackedId)
       if (
         (goalType === GOAL_HUNT || goalType === GOAL_SHOOT) &&
         this.noSolRun >= 6 &&
         process.env.RULE_UNLOCK !== '0'
       ) {
-        const tr =
-          this.trackedId === null
-            ? undefined
-            : this.world.allTanks.find((t) => t.id === this.trackedId)
         const calm = basePressure(this.world, this.world.allTanks, 40) < 1
         const step = calm ? this.unlockStep(player, tr) : null
         if (step) {
@@ -3631,7 +3632,9 @@ export class GoalController implements InputLike {
     // SHOOT 是「见到谁打谁」：站定对枪时人类会朝任何进入火线的敌车开火，不局限于当前跟踪的那辆
     // （2026-12-10 长片段实测：只打跟踪目标时一段只发 1.4 枪，人类 6 枪）。HUNT 仍只打跟踪目标。
     const targets: Tank[] = []
-    if (tracked && tracked.alive && tracked.spawnTimer <= 0) targets.push(tracked)
+    // 出生闪烁期也可锁定：DEFEND/HUNT 在出生位威胁基地时立即指向它；开火时刻由下面的
+    // `hitAfterSpawnInvuln` 门控制（子弹到达时必须已落地，否则被无敌吞掉）。
+    if (tracked && tracked.alive) targets.push(tracked)
     // 用户 13:37 口径：tracked 是基地威胁 ⇒ 一直朝它开火直到死，不切去打别的车
     // （`hunt-g125` 里 855 残血 45 后 97 拍里 exec 朝别处开了 2 枪，就是被别的车抢走了解）。
     const lockedBaseThreat =
@@ -3720,6 +3723,7 @@ export class GoalController implements InputLike {
         let tick = -1
         let straight = false
         let prob = 0
+        let muzzleStart = this.muzzleAim
         if (frozenSafe) {
           tick = frozen
           straight = true
@@ -3744,10 +3748,18 @@ export class GoalController implements InputLike {
           const pt = this.routeShotTick(player, enemy, dir)
           if (pt < 0 || pt > this.routeMaxFlight) continue
           tick = pt
+          muzzleStart = true
           prob = ROUTE_SHOT_PROB
         } else {
           continue
         }
+        // 出生无敌门：命中时刻必须落在 spawnTimer 结束之后（太早开火 = 子弹在无敌期穿过）。
+        // 非炮口口径的 `tick` 从车心起算，比真实炮口多飞半个车身 ⇒ 保守减掉这段飞行拍数，
+        // 宁可晚 1 拍也不让子弹落在无敌期里。
+        const gateTick = muzzleStart
+          ? tick
+          : tick - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed)
+        if (!hitAfterSpawnInvuln(enemy, gateTick)) continue
         // 转向稳定门：距离 ≥5 格且它刚转过向 ⇒ 匀速外推不可信，跳过（等它走稳）。
         if (this.shootFireStable > 0 && !frozenSafe && goalType === GOAL_SHOOT) {
           const vS = DIR_VECTORS[dir]
@@ -3834,7 +3846,8 @@ export class GoalController implements InputLike {
             0,
             true,
           )
-          if (fz >= 0 && eSpeed * fz <= FROZEN_SAFE_PX) {
+          const fzGate = fz - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed)
+          if (fz >= 0 && eSpeed * fz <= FROZEN_SAFE_PX && hitAfterSpawnInvuln(enemy, fzGate)) {
             bestDir = dir
             bestStraight = true
             bestProb = 1
@@ -3882,6 +3895,8 @@ export class GoalController implements InputLike {
         (goalType === GOAL_HUNT && this.huntLoose)
       ) {
         for (const enemy of targets) {
+          // 出生无敌期不打「差半格」的松枪：没有精确命中拍可校验，等落地后再打。
+          if ((enemy.spawnTimer ?? 0) > 0) continue
           const loose = looseShotDir(this.world, player, enemy, this.shootLooseCells)
           if (loose && !baseInLine(this.world, player, loose.dir)) {
             bestDir = loose.dir
@@ -3969,7 +3984,14 @@ export class GoalController implements InputLike {
             targets[ti]!,
             player.dir,
           )
-          if (!sol) continue
+          if (
+            !sol ||
+            !hitAfterSpawnInvuln(
+              targets[ti]!,
+              sol.tick - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed),
+            )
+          )
+            continue
           if (altTick < 0 || sol.tick < altTick) {
             altTick = sol.tick
             altProb = sol.prob
@@ -4871,7 +4893,9 @@ export class GoalController implements InputLike {
     // 基地吃紧（环墙 ≤ baseFlatFace 格）⇒ 命中面权重清零：优先「马上能打的那一枪」。
     // 依据（`tools/sim/human-replay/defend-gap.ts --trace`，g69-69-t3082）：人类在敌车正列 5 格外一发击杀，
     // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
-    const flatFace = this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace
+    const flatFace =
+      (this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace) ||
+      this.currentGoalDefend()
     // ⚠ 试过「守家半径」在**站位层**限制候选：无效 —— `pickStance` 返回 null 时会回退成
     // 「直接追敌人格」，比任何站位都离家更远（5/6/8 格三档读数逐字节相同）。真要守家只能在
     // **目标选择层**（少追/不追远处目标），那是 Stage 2 的语义，不是站位旋钮。
@@ -4982,7 +5006,11 @@ export class GoalController implements InputLike {
               : null,
             this.huntWalkStance,
             this.huntWalkCap,
-            this.huntBlockBase,
+            // 「拦在敌人与基地之间」只在 DEFEND 段生效（2026-12-16）：非 DEFEND 的 HUNT 追车
+            // 需要绕侧/背命中面，全局加分整局（block12 −5 胜、block4 同分不同翻转）；
+            // DEFEND 的兜底站位（defendStanceCell 无解时）若选到敌车背侧/远侧，玩家会越过基地被拆
+            // （g5/g24/g61/g117/g146/g148/g160/g194 等 11 局翻转）。
+            this.currentGoalDefend() ? this.huntBlockBase : 0,
           )
     if (plate && picked.cell) {
       for (let i = 0; i < plate.length; i++) {
@@ -5007,8 +5035,6 @@ export class GoalController implements InputLike {
           )
         : null
       // 近半径找不到守位 ⇒ 远半径再找一次（`defendFarFallback`，A/B，缺省关）。
-      // 近处有守位时优先级不变；远回退实测（末 500 拍）胜/拆 194/8 不变、mean +56、同窗胜 −3
-      // （见 `tuning.DEFEND_FAR_WALK`），只作为「判据时机/竞速」这条线的配对臂。
       if (!post && this.defendFarFallback && player) {
         post = defendStanceCell(this.world, player, enemy, DEFEND_FAR_WALK)
       }

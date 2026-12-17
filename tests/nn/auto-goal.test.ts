@@ -21,7 +21,7 @@ import type { World } from '../../src/game/World'
 import type { PowerUp, StageData } from '../../src/types'
 import { inferGoals, mergeBaseThreat } from '../../src/ai/rule/auto-goal'
 import { HIGH_VALUE_PICKUPS, bestPickup } from '../../src/ai/rule/goal-pickup'
-import { defendStanceCell } from '../../src/ai/rule/goal-defend'
+import { bottomRowInterceptCell, defendStanceCell } from '../../src/ai/rule/goal-defend'
 import { expectAtCell, pickHopCellEV, pickStanceCell } from '../../src/ai/rule/goal-shoot'
 import { GoalController } from '../../src/ai/rule'
 import {
@@ -115,6 +115,21 @@ describe('auto-goal 纯规则目标识别', () => {
     // 玩家 (3,20) dBase 13；敌车 (16,22) dBase 6 —— 已经在我和基地之间。
     placeEnemy(w, 16, 22)
     expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(0)
+  })
+
+  it('expectAtCell：冰冻期静止车不算「会进我火线」；现在已在火线上的仍算', () => {
+    const w = makeWorld()
+    const p = w.player!
+    // 敌车 (8,8) 不在玩家当前火线上：平时 BFS 5 格 ⇒ 1；冰冻期不会走过来 ⇒ 0。
+    placeEnemy(w, 8, 8)
+    expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(1)
+    w.freezeTimer = 5000
+    expect(expectAtCell(w, p, w.allTanks, 3, 20, 120)).toBe(0)
+    // 已在同一列射线上的冰期敌车：hitNow 为真 ⇒ 仍计 1（SHOOT 可继续打它）。
+    const w2 = makeWorld()
+    placeEnemy(w2, 3, 8)
+    w2.freezeTimer = 5000
+    expect(expectAtCell(w2, w2.player!, w2.allTanks, 3, 20, 120)).toBe(1)
   })
 
   it('基地裸奔弹道上的车 ⇒ [DEFEND, HUNT]，HUNT 指向这辆车', () => {
@@ -529,9 +544,9 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(types).toContain(GOAL_HUNT)
   })
 
-  it('SHOOT：基地安静门失守（敌车进基地 12 格内）立即退出并挂冷却，无 quietHold 豁免', () => {
+  it('SHOOT：基地安静门按几何威胁判 —— 路过基地 12 格内但不威胁基地的敌车不掐 SHOOT 段', () => {
     const w = makeWorld()
-    placeEnemy(w, 3, 14, 'basic', 'right')
+    placeEnemy(w, 3, 14, 'basic', 'right') // 只是在基地 12 格内横穿，不朝基地来
     const goals = inferGoals(w, {
       ringDanger: -1,
       shoot: true,
@@ -541,13 +556,12 @@ describe('auto-goal 纯规则目标识别', () => {
       shootCooldown: 120,
       prev: [{ type: GOAL_SHOOT, targetKind: 1, cell: 3 + 25 * 20, untilFrame: 9999 }],
     })
-    expect(goals.map((g) => g.type)).toEqual([GOAL_HUNT])
-    expect(goals[0]!.untilFrame).toBe(w.frame + 120)
+    expect(goals.map((g) => g.type)).toContain(GOAL_SHOOT)
   })
 
   it('SHOOT：DEFEND 结束的 180 拍窗口同样受基地安静门/基地威胁门约束', () => {
     const w = makeWorld()
-    placeEnemy(w, 3, 14, 'basic', 'right') // 当前火线可打，但 dBase 19：拿 shootQuietBase 30 模拟基地受压
+    placeEnemy(w, 3, 24, 'basic', 'right') // 底行朝右可打到基地：按几何威胁触发基地安静门
     const goals = inferGoals(w, {
       ringDanger: -1,
       shoot: true,
@@ -1307,5 +1321,83 @@ describe('auto-goal 纯规则目标识别', () => {
     // 20 − 14 = 6：余量 6 时抢，余量 4 时不抢。
     expect(huntOf(6).trackId).toBe(nearPlayer.id)
     expect(huntOf(4).trackId).not.toBe(nearPlayer.id)
+  })
+
+  it('基地带 leash：基地受损 + 玩家在带内 + 远前驱 ⇒ NAVIGATE 守位（不追出去）', () => {
+    const w = makeWorld()
+    w.baseMaxHp = 120
+    w.baseHp = 70
+    w.player!.x = 10 * CELL
+    w.player!.y = 20 * CELL
+    // 基地列南下前驱：远处（dBase 22）但底行可横向打基地。
+    placeEnemy(w, BASE_POS.col, 2, 'basic', 'down')
+    const goals = inferGoals(w, { ringDanger: -1 })
+    expect(goals.some((g) => g.type === GOAL_NAVIGATE)).toBe(true)
+    expect(goals.some((g) => g.type === GOAL_HUNT)).toBe(false)
+    const nav = goals.find((g) => g.type === GOAL_NAVIGATE)!
+    const col = nav.cell! % 25
+    const row = (nav.cell! / 25) | 0
+    expect(col).toBeGreaterThanOrEqual(5)
+    expect(col).toBeLessThanOrEqual(17)
+    expect(row).toBeGreaterThanOrEqual(17)
+    expect(row).toBeLessThanOrEqual(24)
+  })
+
+  it('基地带 leash 剂量门：基地满血或玩家不在带内 ⇒ 仍 HUNT 追出去', () => {
+    const full = makeWorld()
+    full.baseMaxHp = 120
+    full.baseHp = 120
+    full.player!.x = 10 * CELL
+    full.player!.y = 20 * CELL
+    const e1 = placeEnemy(full, BASE_POS.col, 2, 'basic', 'down')
+    const g1 = inferGoals(full, { ringDanger: -1 })
+    expect(g1.some((g) => g.type === GOAL_HUNT)).toBe(true)
+    expect(g1.some((g) => g.type === GOAL_NAVIGATE)).toBe(false)
+    expect(g1.find((g) => g.type === GOAL_HUNT)!.trackId).toBe(e1.id)
+
+    const far = makeWorld()
+    far.baseMaxHp = 120
+    far.baseHp = 70
+    far.player!.x = 2 * CELL
+    far.player!.y = 8 * CELL
+    placeEnemy(far, BASE_POS.col, 2, 'basic', 'down')
+    const g2 = inferGoals(far, { ringDanger: -1 })
+    expect(g2.some((g) => g.type === GOAL_HUNT)).toBe(true)
+    expect(g2.some((g) => g.type === GOAL_NAVIGATE)).toBe(false)
+  })
+
+  it('bottomRowInterceptCell：底行横车在威胁与环墙之间、真实弹丸行 row24 选拦截格', () => {
+    const w = makeWorld()
+    w.player!.x = 10 * CELL
+    w.player!.y = 20 * CELL
+    const threat = placeEnemy(w, 2, 24, 'basic', 'right')
+    const cell = bottomRowInterceptCell(w, w.player!, threat)!
+    expect(cell).not.toBeNull()
+    expect(cell.row).toBe(24)
+    expect(cell.col).toBeGreaterThanOrEqual(4)
+    expect(cell.col).toBeLessThanOrEqual(9)
+  })
+
+  it('冰冻期：所有存活敌车都挂 HUNT（含闪烁期），不设 SHOOT/NAVIGATE，保留 PICKUP', () => {
+    const w = makeWorld()
+    w.freezeTimer = 5000
+    const e1 = placeEnemy(w, 20, 3, 'basic', 'left')
+    e1.spawnTimer = 500 // 出生闪烁期也纳入全 HUNT 目标
+    const e2 = placeEnemy(w, 8, 8, 'basic', 'down')
+    const e3 = placeEnemy(w, 15, 15, 'basic', 'up')
+    placeItem(w, 3, 20, 9001, 'emp')
+    const goals = inferGoals(w, {
+      shoot: true,
+      shootStand: true,
+      pickupRadius: 8,
+    })
+    expect(goals.some((g) => g.type === GOAL_SHOOT)).toBe(false)
+    expect(goals.some((g) => g.type === GOAL_NAVIGATE)).toBe(false)
+    expect(goals.some((g) => g.type === GOAL_PICKUP)).toBe(true)
+    const ids = goals
+      .filter((g) => g.type === GOAL_HUNT)
+      .map((g) => g.trackId)
+      .sort((a, b) => (a ?? 0) - (b ?? 0))
+    expect(ids).toEqual([e1.id, e2.id, e3.id].sort((a, b) => a - b))
   })
 })

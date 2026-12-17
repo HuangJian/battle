@@ -16,7 +16,109 @@ import { walkDistField } from './aim'
 import { cellCanHit, dBaseOf } from './goal-geom'
 import { threatAt, THREAT_BULLET_PENALTY } from './threat'
 import { centerCell, tankCell } from './grid'
-import { laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from './seal'
+import { bottomRowLaneThreat, downLaneFiringThreat } from './defend-threat'
+import { isRingCell, laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from './seal'
+
+/**
+ * 基地带（用户口径 2026-12-16）：底行横车/南下前驱出现时，HUNT/PICKUP 不得把玩家拉出这条带。
+ * 坐标是**坦克足迹左上角**（中心格口径 col6–18 / row18–25）。
+ */
+export const LEASH_COL_MIN = 5
+export const LEASH_COL_MAX = 17
+export const LEASH_ROW_MIN = 17
+export const LEASH_ROW_MAX = 24
+
+function footprintTouchesRing(col: number, row: number): boolean {
+  for (let dr = 0; dr <= 1; dr++) {
+    for (let dc = 0; dc <= 1; dc++) if (isRingCell(col + dc, row + dr)) return true
+  }
+  return false
+}
+
+/**
+ * 底行横车/南下前驱的**专属拦截位**（用户口径 2026-12-16）：
+ *   ① 若威胁是底行横车（或终将到底行横向打基地的南下前驱），在「威胁 → 环墙/基地」之间选
+ *      2×2 足迹盖住**真实弹丸行**（贴底时即 row24+25）的格，BFS 25×25 可达；
+ *   ② 无封路格时退化为基地带内的同排可开火格（能打到威胁优先），否则选带内最近可达格
+ *      （保证 leash 生效时玩家留在/回到基地带，不回落通用追车）。
+ * 返回坦克左上角坐标；带内没有可达格 ⇒ null。
+ */
+export function bottomRowInterceptCell(
+  world: World,
+  player: Tank,
+  threat: Tank,
+  maxWalk = 12,
+): { col: number; row: number } | null {
+  const tm = world.tileMap
+  const pc = tankCell(player)
+  const eCell = tankCell(threat)
+  const ec = centerCell(threat)
+  const walk = walkDistField(tm, pc, maxWalk)
+  const usable = (col: number, row: number, field: Int16Array): boolean => {
+    if (col < 0 || row < 0 || col + 1 >= GRID || row + 1 >= GRID) return false
+    // 不与威胁的 2×2 足迹重叠。
+    if (Math.abs(col - eCell.col) <= 1 && Math.abs(row - eCell.row) <= 1) return false
+    if (footprintTouchesRing(col, row)) return false
+    if (!isPassable(tm, col, row, false)) return false
+    return field[row * 25 + col]! >= 0
+  }
+  // ① 封路拦截格：底行横车（含最近 100 拍横过）或南下直射前驱。
+  const horizontal = bottomRowLaneThreat(tm, threat, world.frame)
+  if (horizontal || downLaneFiringThreat(world, threat)) {
+    let side = 0
+    let coverRow = BASE_POS.row
+    if (horizontal) {
+      // 与 `bottomRowLaneThreat` 同口径的弹丸行（车心 - 2px）。
+      const laneRow = Math.floor((threat.y + threat.h / 2 - 2) / CELL)
+      coverRow = Math.max(0, Math.min(GRID - 2, laneRow))
+      const v = DIR_VECTORS[threat.dir]
+      if (v.dx !== 0) side = v.dx > 0 ? -1 : 1
+      else side = ec.col < BASE_POS.col ? -1 : ec.col > BASE_POS.col + 1 ? 1 : 0
+    } else {
+      side = ec.col < BASE_POS.col ? -1 : ec.col > BASE_POS.col + 1 ? 1 : 0
+    }
+    if (side !== 0) {
+      // 威胁在左（-1）：候选在威胁右侧、环墙左墙(col 11)之外；在右（1）：环墙右墙(col 14)之外、威胁左侧。
+      const lo = side < 0 ? eCell.col + 2 : BASE_POS.col + 3
+      const hi = side < 0 ? BASE_POS.col - 3 : eCell.col - 2
+      let best: { col: number; row: number } | null = null
+      let bestScore = Infinity
+      for (let col = lo; col <= hi; col++) {
+        if (!usable(col, coverRow, walk)) continue
+        const wd = walk[coverRow * 25 + col]!
+        const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(coverRow + 1 - BASE_POS.row)
+        const score = wd + 0.5 * dBase
+        if (score < bestScore) {
+          bestScore = score
+          best = { col, row: coverRow }
+        }
+      }
+      if (best) return best
+    }
+  }
+  // ② 退化：基地带内可开火格（能打到威胁优先），否则带内最近可达格（留在/回到基地带）。
+  const pickInBand = (field: Int16Array): { col: number; row: number } | null => {
+    let best: { col: number; row: number } | null = null
+    let bestScore = Infinity
+    for (let row = LEASH_ROW_MIN; row <= LEASH_ROW_MAX; row++) {
+      for (let col = LEASH_COL_MIN; col <= LEASH_COL_MAX; col++) {
+        if (!usable(col, row, field)) continue
+        const wd = field[row * 25 + col]!
+        const hit = cellCanHit(world, player, col, row, threat) ? 0 : 1000
+        const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(row + 1 - BASE_POS.row)
+        const score = hit + wd + 0.5 * dBase
+        if (score < bestScore) {
+          bestScore = score
+          best = { col, row }
+        }
+      }
+    }
+    return best
+  }
+  const near = pickInBand(walk)
+  if (near) return near
+  return pickInBand(walkDistField(tm, pc, 24))
+}
 
 /**
  * 守位（`defendLos` 臂）：在基地上方 2–5 行、威胁列 ±2 / 基地列 ±1 的可站格里，挑
@@ -141,8 +243,25 @@ export function defendStanceCell(
   const walk = walkDistField(world.tileMap, tankCell(player), maxWalk)
   const near = (col: number, row: number): boolean =>
     Math.abs(col - pc.col) + Math.abs(row - pc.row) <= maxWalk && walk[row * 25 + col]! >= 0
-  const awayFromThreat = (col: number, row: number): boolean =>
-    Math.abs(col - tc.col) > 1 || Math.abs(row - tc.row) > 1
+  // 候选守位排除口径（2026-12-16 收敛）：
+  //   · 旧口径拿候选比威胁 `centerCell`（≈ 左上+1）排除 3×3：放行了左上重叠格，却把右侧/下方
+  //     邻接但不重叠的封路格排除（例：威胁 tankCell=(9,24)、候选=(11,24)，玩家夹在敌车与基地
+  //     之间挡弹；g106 底行右行车 87 拍拆家）。
+  //   · 纯 `tankCell` 足迹重叠口径（几何精确）x202：尾2000 +3、整局 −4（143 vs 147）、尾1500 −1。
+  //     整局里若干局依赖旧口径的贴身位；几何精确版反而把候选推远。
+  //   · 收敛 = 旧口径 ∪（**非重叠** 且 严格比威胁更靠近基地的右下邻接格）：既保留旧口径的
+  //     贴身守位（整局 147），又放行威胁→基地之间的封路格。三口径：尾2000 189 / 尾1500 186 /
+  //     整局 147（旧 188/186/147；纯新 191/185/143）。
+  const threatCell = tankCell(threat)
+  const dBaseAt = (col: number, row: number): number =>
+    Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)
+  const threatBaseD = dBaseAt(tc.col, tc.row)
+  const awayFromThreat = (col: number, row: number): boolean => {
+    const legacyAway = Math.abs(col - tc.col) > 1 || Math.abs(row - tc.row) > 1
+    if (legacyAway) return true
+    const overlaps = Math.abs(col - threatCell.col) <= 1 && Math.abs(row - threatCell.row) <= 1
+    return !overlaps && dBaseAt(col, row) < threatBaseD
+  }
   // ① 弹道格：裸奔（base）必封；环墙（ring）只在**环墙只剩 ≤3 块**时封（早期封 ring 车道
   // 实测整局 -6 胜：把车从真正的基地弹道拉走）。`sealPlate` 已排除环墙砖与不可站。
   const plates = sealPlate(world, threat, maxWalk, ringBricksLeft(world) <= 3)

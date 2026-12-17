@@ -52,13 +52,18 @@ export function matchEntity(
   key: { tier: number; bonus: boolean; cell26: number },
   from: Cell,
   maxDrift: number,
+  /** 允许匹配的出生闪烁期目标 id（缺省 undefined = 不匹配任何闪烁期敌车）。 */
+  spawnId?: number,
 ): Tank | null {
   let best: Tank | null = null
   let bestDist = Infinity
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
-    if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+    // 出生闪烁期只有目标集明确指向的那辆可被锁定（DEFEND/HUNT 在出生位威胁基地时）；
+    // 其余闪烁期敌车仍不可当作普通 HUNT 目标（否则 token 失配会误抓刚出生的车）。
+    if (!t.alive || t.allegiance !== 'enemy') continue
+    if (t.spawnTimer > 0 && t.id !== spawnId) continue
     if (tierBits(t.aiState?.level) !== key.tier || !!t.bonus !== key.bonus) continue
     const c = centerCell(t)
     const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
@@ -86,7 +91,7 @@ export function nearestEnemy(
   let best: Tank | null = null
   let bestDist = Infinity
   for (const t of world.allTanks) {
-    if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+    if (!t.alive || t.allegiance !== 'enemy') continue
     if (allowedIds && !allowedIds.has(t.id)) continue // 只在任务目标集内退化（单目标场景不抓错人）
     const c = centerCell(t)
     const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)

@@ -233,7 +233,7 @@ function parseArgs(argv: string[]): Args {
     ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
     multiHunt: Math.floor(argNum(argv, '--multi-hunt', 0)),
     multiHuntBand: Math.floor(argNum(argv, '--multi-hunt-band', 0)),
-    baseShooterFirst: argv.includes('--base-shooter-first'),
+    baseShooterFirst: !argv.includes('--no-base-shooter-first'),
     defendCover: argv.includes('--defend-cover'),
     stanceMax: Math.floor(argNum(argv, '--stance-max', 0)),
     dodge: argv.includes('--dodge'),

@@ -5,6 +5,8 @@
  *   · `baseThreatTank` —— 现在就能直射基地 / 已在裸奔弹道 / 已贴到 `nearBase` 格内的敌车里
  *     `dBase` 最小的一辆。「能直射」就是现在——子弹不走砖的捷径，距离远近不改变「下一发就能拆家」，
  *     所以不加半径门（与兜底的**前瞻**判据不同）。
+ *     **出生闪烁期（`spawnTimer > 0`）也算**：出生位在基地弹道/直射格上时，落地即可拆家
+ *     （x202 g14 的 spawn 直射；目标层/执行器与 `defend-threat.ts::isDefendThreat` 同口径）。
  *   · `mergeBaseThreat` —— 保留外部目标集与顺序，只把基地威胁的车提到队首；不删除、不重排其余目标。
  *     外部集合没有覆盖这辆车（快照之后刷新的）⇒ 插一个 HUNT 队首。
  *     **实测否决（2026-12-12）**：外部槽序本身不是人类口径 ⇒ 只作 `--keep-order` 对照臂。
@@ -31,7 +33,7 @@ export function baseThreatTank(world: World, opts: BaseThreatOptions = {}): Tank
   let bestD = Infinity
   for (let i = 0; i < world.allTanks.length; i++) {
     const t = world.allTanks[i]!
-    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (!t.alive || t.allegiance !== 'enemy') continue
     const c = centerCell(t)
     const d = Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)
     const urgent =

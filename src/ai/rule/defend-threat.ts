@@ -268,6 +268,27 @@ export function downLaneFiringThreat(world: { tileMap: TileMap }, t: Tank): bool
   return false
 }
 
+/**
+ * 底行横车 / 南下直射「前驱」（用户口径 2026-12-16）：比 c5（已经压在底行）早一步的预警。
+ * 只要满足任一：已在底行且横向弹道可达基地/环墙（`bottomRowLaneThreat`），或
+ * 朝下且该列一路到底后横向可打进基地/环墙（`downLaneFiringThreat`）。
+ * 目标层用它做基地带 leash：基地受损且玩家在基地带附近时，不再追 dBase≥18 的远目标
+ * （改为 NAVIGATE 到基地带守位/拦截格）。
+ */
+export function bottomRowPrecursor(world: { tileMap: TileMap; frame?: number }, t: Tank): boolean {
+  // 出生闪烁期同样算前驱：车已在出生位、朝向/弹道已经指向基地时，等落地再预警就晚了。
+  if (!t.alive || t.allegiance !== 'enemy') return false
+  if (bottomRowLaneThreat(world.tileMap, t, world.frame)) return true
+  if (!downLaneFiringThreat(world, t)) return false
+  // 剂量门（避免「地图最北端任意一辆朝下的车」就把整局钉成 DEFEND）：只有已经接近基地
+  // （dBase ≤ 16）或正走基地列走廊（中心列 8–16，走到头就是基地/环墙正面）的南下直射车算前驱。
+  const cc = Math.floor((t.x + t.w / 2) / CELL)
+  const cr = Math.floor((t.y + t.h / 2) / CELL)
+  const dBase = Math.abs(cc - BASE_POS.col) + Math.abs(cr - BASE_POS.row)
+  if (dBase <= 16) return true
+  return cc >= BASE_POS.col - 4 && cc <= BASE_POS.col + 4
+}
+
 /** 拦截几何：与玩家横向至少差这么多列（贴着走就不是「拦截」而是「追车」）。 */
 export const EDGE_INTERCEPT_COL_GAP = 5
 /** 拦截几何：车已经压到基地行上方这么多行以内才值得提前转场（再远就白跑）。 */
@@ -353,6 +374,12 @@ export function approachColumnTank(
 /**
  * 单辆敌车是否满足 DEFEND 判据。
  * `firing` / `field` 可由调用方预算（批处理便宜）；缺省走按地形 revision 的缓存。
+ *
+ * **出生闪烁期（`spawnTimer > 0`）同样走完整 DEFEND 判据**（含环墙射击位 / A* / c4 / c5）：
+ * 出生位本身若已站在可直射基地/环墙的格位上（或满足其余威胁判据），它落地后第一枪就能拆家
+ * —— 不能等无敌结束才进 DEFEND/HUNT（x202 g14：g14 的 bonus armor 在 col12 出生位直射基地，
+ * 旧口径等 60 拍无敌结束才认，期间玩家去追了别的车，基地 120→0；窄口径只看 `cellShootsBase`
+ * 会漏掉能打环墙的出生位，x202 g111 因此翻正）。
  */
 export function isDefendThreat(
   world: { tileMap: TileMap; frame?: number },
@@ -360,7 +387,7 @@ export function isDefendThreat(
   firing?: Map<number, CellXY>,
   field?: Int16Array,
 ): boolean {
-  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  if (!t.alive || t.allegiance !== 'enemy') return false
   const tm = world.tileMap
   if (!firing || !field) ensureCache(tm)
   const f = firing ?? cacheFiring

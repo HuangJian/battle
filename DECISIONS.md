@@ -20508,3 +20508,96 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
 - **否决的相邻机制**：先试「已有贴家底行横车（≤8 格）⇒ 禁发现」→ 尾 1500 191、尾 1000 194、整局 147，且 g106 未修（841 当时 dir=down，`bottomRowLaneThreat` 不认）⇒ 已撤回；保留的是更直接的「一枪可收优先」。
 - **g106 残余（未修，非回退）**：伤口门后 k=305–328 玩家在 (5,21) 连续 24 拍 `pth=/0`、`f=0`，底行残血 841 横move到 col6 才在 k=329 改站位 (9,23) 开火（射线已偏）；逐拍档 `tmp/trace-g106-wound/trace.txt`。下一步查「DEFEND 期站位锁定 + 空路径 0 枪」的解锁条件，不动目标层。
 - **回归**：`tests/nn/rule-ai-x202-polish.test.ts` 增 1 条 A/B（同一夹具：健康目标站位 col≈24、残血目标留在 col≈5），共 9 条。
+
+## §2026-12-16-rule-ai-tail2000-align-180-to-189（尾 2000 对齐：174 → 189/201，人类 191）
+
+- **口径**：用户要求先对齐尾 2000（`last100-cmp --games 202 --tail 2000`），尾 1500 / 全局回归随后再处理。基线（HEAD）174/201 → 现默认参数 **189/201**（rLostHumanWon 9、rWonHumanLost 7、baseDead 10、dead 2）。
+- **保留改动**（均在 `src/ai/rule/**` 与 runner 缺省）：
+  - `last100-cmp-run.ts` 传 `lastHitFrame`（与 `auto-goal-game-run` 同口径），`shootStaleTicks` 60→**300**（x202 人类 SHOOT 无命中段 p50=101/p75=146/p90=247）。
+  - `controller.ts`：DEFEND 期命中面权重清零（`flatFace || currentGoalDefend()`）；`huntBlockBase` 仅 `currentGoalDefend()` 生效，缺省 **9**（`RULE_BLOCK` 可关）；`defendStanceCell` 远回退不变。
+  - `goal-defend.ts::defendStanceCell`：`awayFromThreat` 改按 `tankCell(threat)` 左顶点判 2×2 重叠（旧版拿候选顶点比 `centerCell`≈+1,+1，把邻接但不重叠的合法封路格误排除）。
+  - `goal-pickup.ts::bestPickup`：DEFEND 且基地 hp ≤50 时，中价值道具 `d>4` 且更远离基地才拦（g13）。
+  - `auto-goal.ts`：`baseShooterFirst` 移入 `defending` 覆盖之后并限 `dBase ≤ 12`（原写在覆盖前 ⇒ 防守段永不生效；g188/g196 翻正、g160 不丢）；SHOOT `baseQuiet` 改按几何威胁（db≤6 / lane base|ring / cellShootsBase / downLaneFiringThreat / approachingBaseColumn / bottomRowLaneThreat），路过基地 12 格内的横穿车不再掐 SHOOT 段（对应 2 条单测同步更新）。
+  - 缺省：`shootEntryMinHp` 200→**0**、`baseShooterFirst` false→**true**、`shootStaleTicks` 300、`huntBlockBase` 9。
+- **否决/回退的实验**：低血 SHOOT stale=90（180，−12 翻负 g18/40/44/60/83/88/104/116/140/186/188/195）；`shootEntryMinHp=0` 且带当前火线放行（185，−6/+4）；`defendStanceCell` 的 `pc` 改 `tankCell`（180，−10/+3）；`walk[row*25+col]` 索引修正（177，−13/+3）；`huntBlockBase` 全局 12/4（−5/0）、DEFEND 内按方向门控（178）；`downLaneFiringThreat` 威胁分 −5（182，−7/+6）；DEFEND 期 `PICKUP priority=-1` 压到 HUNT 后（175，−11/+3）；`baseShooterFirst` 按 firingNow/底行几何（182，−7/+1）；`dodge=true`（185）；`RULE_HUNT_SOUTH_PRI=1`（180，−12/+4）；守位 plate 独立远半径 12（172，−19/+2）；`defendFarFallback` 全开（173）/ 仅 baseHp≤50（181，−3/+1）/ 仅裸奔或底行（180）。
+- **尾 1500 现状**：默认参数 `last100-cmp --tail 1500` = **185/201**（此前 193，因 `shootEntryMinHp=0` / `baseShooterFirst` / `huntBlockBase` 等新缺省回退），按用户口径留待尾 2000 对齐（189→≥191）后处理；全局从头接管亦待复测。
+- **剩余 9 个尾 2000 输局**：0,24,36,106,111,117,151,185,194（g0/g36/g106/g194 底行横车/站位；g24/g117/g151/g185 低血 SHOOT 副作用；g111 SHOOT 站定被横车打死）。
+- **底行横车专属拦截位 `bottomRowInterceptCell` 三轮实验均否决（已回退）**：设计=在威胁与基地之间选足迹盖住 row24+25 弹道、BFS≤12 可达的格（含 downLane 前驱）。读数（对 189 基线）：直接覆盖 `defendStanceCell` **185（−7/+3，g117/147/194 翻正）**；加竞速门 `playerTicks ≤ threatTicks+40` **180（−12/+3）**；仅 `defendStanceCell` 为 null 时兜底（仍带竞速门）**181（−9/+1）**；只修 `wf` 索引为 25 **178（−15/+4）**；仅 base 车道启用修索引的 `defendCell` **183（−7/+1）**。结论：拦截位本身只修到 g194，g0/g36/g106 的主因是**早期漂移/拾取/追远车离开基地带**（到 DEFEND 时段人已在 6–15 格外，再好的守位也来不及），而强插守位会与 `defendStanceCell` 既有站位/目标节奏冲突造成 ±10 局重排。下一步必须动**目标层早期 leash**（底行前驱出现即限制离带）而非只改站位层。
+
+## §2026-12-16-rule-ai-bottom-row-target-leash（底行前驱目标层 leash 落地：尾 2000 191/201 = 人类）
+
+- **决定（保留）**：底行横车/南下前驱的**目标层 leash**，而非提前强制 DEFEND 或改写守位评分：
+  - `defend-threat.ts::bottomRowPrecursor` = `bottomRowLaneThreat` OR（`downLaneFiringThreat` 且 `dBase≤16` 或中心列 8–16 基地走廊）——避免地图最北端任意朝下车都把整局钉成 DEFEND。
+  - `goal-defend.ts::bottomRowInterceptCell(world, player, threat, maxWalk=12)`：底行/南下前驱时在威胁与环墙/基地之间选 2×2 足迹盖住真实弹丸行（贴底即 row24+25）的格（25-stride BFS 可达，优先可达+近基地）；无封路格退化为基地带内可开火格（能打威胁优先）/最近可达格。**仅作为目标层 NAVIGATE 的目标格与后续兜底，不直接覆盖 `defendStanceCell` 结果**。
+  - `auto-goal.ts`：剂量门 = 基地受损（`baseHp ≤ 60% baseMaxHp`）+ 玩家在基地带内（`dBaseOf(player) ≤ 10`）+ 存在前驱；当主目标 `best` 自己是前驱且 `dBase(best) ≥ 18` 时，用 `NAVIGATE(intercept/hold cell)` 取代远目标 HUNT，**同拍保留 PICKUP/DEFEND 槽**（不吞高价值道具）。`RULE_LEASH=0` 可关；`goalOptionsOf` 传 `baseLeash`。`tests/nn/auto-goal.test.ts` 新增 3 条（leash 触发/剂量门/拦截位几何），141 pass。
+- **三口径读数（x202）**：尾 2000 **191/201 = 人类 191/201**（pre-hold 189 → hold 净 +2：+165,+194，0 新负；相对 HEAD 174：+21/−4，baseDead 23→8、dead 4→2）；尾 1500 **185/201**（= pre-hold 185；HEAD 193）；全局从头 **143/202**（= pre-hold 143；HEAD 147）。新策略对尾1500/全局零退化，但这两口径的既有回退（尾1500 −8、全局 −4）仍待后续处理。
+- **否决的相邻实现（机制）**：
+  - 前驱提前进 DEFEND 队列（改 `defendList`）：185/189（−5/+1：g18/21/142/152/196）。机制：把远处南下前驱标成 `defend` 会把玩家交给 `defendStanceCell`/flatFace，放掉正在赢的追击（g21 k=1174 追 597 到 (0,18) 是赢局；g121 等同理）。
+  - 全局/后置站位 clamp（`chooseStance` 包装器覆盖带外格）：170（−23/+4）；改回仅守位层解不出时用拦截位：187（−2 g107/121）；仅 `bottomRowLaneThreat` 触发：188（−1 g83）；修 `wf` 25-stride：181（−9/+1）。机制：既有 `defendStanceCell` 解出的格（哪怕 col<5，如 g83 (3,24)）已是好守位，差 1 格就翻盘。
+  - PICKUP 带外过滤：单独 189 中性（+185/−18），且 g186 因丢 `tank@4,19` 翻负；g142 又必须放行 EMP，最终**不保留**（hold 的净收益不依赖它）。
+  - 相关权衡证据（留给尾1500/全局修复）：`flatFace` 对 DEFEND 生效是尾2000 关键（关掉尾2000 178/189、全局138；但尾1500 189）；`awayFromThreat` 改 `tankCell(threat)` 足迹判：尾2000 191/全局143，改回旧口径尾2000 188/全局147/尾1500 186（plate-only 全局147、尾2000 187/尾1500 186）。
+- **违反后果**：恢复前驱→DEFEND 队列或把拦截位强插为 `defendStanceCell` 覆盖会重新引入 ±10 局重排与胜利追击丢失；全局一律 leash（无 `baseHp≤60%`/玩家带内/目标前驱三道剂量门）会重演 170 与全局 −5。
+
+## §2026-12-16-rule-ai-defend-footprint-hybrid（DEFEND 守位足迹口径收敛：全局 143→147 回到 HEAD）
+
+- **决定（保留）**：`goal-defend.ts::defendStanceCell` 的候选排除口径收敛为：
+  **旧 `centerCell` 3×3 口径 ∪（非重叠 且 严格比威胁 `centerCell` 更靠近基地的右下邻接格）**。
+  · 保留旧口径的「贴身守位」行为（整局从头 7 局依赖它翻正；纯 `tankCell` 几何精确口径整局 143→147 回退）；
+  · 同时放行旧口径误排除的「威胁→基地之间」非重叠封路格（威胁 tankCell=(8,24) 时 (10,24)，旧口径会排除）。
+  · 无任何面板/窗口开关；`tests/nn/defend-stance-seal.test.ts` 新增 1 条钉住该格。
+- **三口径读数（x202，202 局，同种子 A/B）**：
+  · 纯 `tankCell` 足迹口径（本轮前工作区）：尾 2000 **191/201** · 尾 1500 **185/201** · 整局 **143/202**；
+  · 旧 `centerCell` 口径：尾 2000 188 · 尾 1500 186 · 整局 147；
+  · **收敛混合（交付）**：尾 2000 **189/201** · 尾 1500 **186/201** · 整局 **147/202**（= HEAD 147；较本轮前 +4 全局 / +1 尾1500 / −2 尾2000）。
+- **否决的相邻口径（均已回退，不在代码里留开关）**：
+  · 像素矩形判重叠：尾 2000 187 / 尾 1500 184 / 整局 143；并集排除 142；按底行/距离条件放行重叠格 143–144。
+  · `flatFace` 状态门（保留 DEFEND flatFace 为缺省）：仅 `ringBricksLeft≤7` 尾2000 187/尾1500 188/整局139；仅 `baseShooterNow` 178/188/133；DEFEND faceWeight 8 → 175/187/140、2 → 188/187/136、0.5/route 等均未同时优于三口径。
+  · 关 flatFace（原 HEAD）：尾2000 178/尾1500 189/整局138；加 `huntBlockBase=24` 175/187/146；DEFEND 禁 solo 长 crossWait 尾2000 180/尾1500 185/整局151（有全局收益但尾2000 崩）。`defendStanceWalk=6` 183/183/140；`defendFarFallback` 174/183/139；`defendStanceLock` 尾1500 184；`huntSafeStance`/tracked lane penalty 均伤全局（135–141）与尾2000（187–188）。
+- **违反后果**：把口径改回纯 `tankCell` 会丢整局 4 局（g20/38/69/105/162/165/186 类贴身守位）；改回纯旧 `centerCell` 会把尾2000 191→188（g19/35/110）；用面板/window 分流违背用户「统一参数/开关」要求。
+
+## §2026-12-17-rule-ai-freeze-expect-and-loss-digest（x202 负局逐局：冰期静止车不算「会进火线」；尾2000 189→190）
+
+- **逐局依据**（`last100-cmp --trace-game` + `TRACE_ALL=1`，负局逐拍）：
+  - 尾 2000 负局 `0,19,24,36,106,111,117,151,185`；尾 1500 负局 `14,35,81,91,106,134,142,151,153,154,188`。
+  - **g185**：`HUNT:194 | SHOOT:277(0发0中) | HUNT:120 | SHOOT:254(6发0中)` —— 尾窗开局处于冰冻期（`world.freezeTimer>0`，敌车在 top 边静止 400+ 拍），`SHOOT` 的 `expectAtCell` 把静止车按 BFS 距离算成「未来会走进火线」⇒ 站在 (16,14) 空等 277 拍、再朝空列盲射 254 拍，最后 base 50→0。同类 `SHOOT` 空转还见 g151（`SHOOT:289(6发0中)` 两段）、g188、g24。
+  - **g14**：防御段被 `crossWait` 单目标 80 拍长等钉在 (9,13)（1380 沿 col13 南下直射 base）120→0；**g0/g19/g36/g106/g142/g154/g91/g151**：底行横车/站位瓶颈与目标抖动，见下方否决臂。
+- **决定（保留）**：`goal-shoot.ts::expectAtCell` 在 `world.freezeTimer > 0` 时，未 `hitNow` 的敌车不计入未来进线（静止车不会走进火线）；已在当前火线上的仍计 `hitNow=1`（不打断有仗打的 SHOOT）。统一状态条件，无面板/窗口分流。
+- **三口径（x202，A/B）**：尾 2000 **189→190/201**（仅 +g185，0 新负）；尾 1500 **186→186/201**（零翻转）；整局从头 **147→147/202**。首负基地拆 10→9。
+- **否决臂（均已回退，不在代码里留开关）**：
+  · 冰冻期整段改用 `planFreezeGoals`：186/184（−4 尾2000 g21/g109/g126/g140，+g185）——整段接管会抢走正常 DEFEND/PICKUP 节奏；冰冻期整段关 SHOOT：189/185（+g151/g185，−g169/g174/g119）。
+  · `expectAtCell` 修复前测的相邻臂：picker covered 直接 SHOOT / `shootEntryDirect`：177~179/186（同一类早进 SHOOT 的时序重排）；`shootStaleTicks=150`：183/181；`huntLoose`：184/180；`huntTurnGate`：187/186；`lowHpRetreat` NAVIGATE priority=1：187/178；crossWait solo 上限 24：176/187（尾1500 +g14/g35/g40/g81/g134 但尾2000 崩）；DEFEND 长等窄抑制：184/188（−g96/g107/g122/g146/g148）；当前可直射 base 车抑制：189/184；`shootMinScore=0.1`：184/184；base≤50 关 SHOOT：185/185；低价值拾取基地半径 8→6：189/186（g134 未翻仅 g196 掉）；`unlockStep` 去 calm 门：189/186。
+- **验证**：`tests/nn/auto-goal.test.ts` 新增 1 条（冰期静止车不算进线、hitNow 仍算）；`bunx tsc --noEmit -p tsconfig.json` 绿；`bun run build` 绿；auto-goal 73 pass。
+
+
+## §2026-12-17-rule-ai-spawn-blinking-base-threat-and-fire-timing（出生闪烁期基地威胁 + 开火命中时机；g14 拆→胜）
+
+- **逐局依据（g14-t1500-rule-takeoff）**：stage 20 Checkers，k=58 在 col12 出生位刷出 bonus armor（中心格 13,1，列 13 直通基地）；旧 `isDefendThreat` / `baseThreatTank` / `basePressure` / `bottomRowPrecursor` 全部跳过 `spawnTimer > 0`，直到 k=120 无敌结束才把它算作 `DEFEND+HUNT HUNT:1380`，期间玩家去追 960；该车 k=164 起对基地开火，k=248/304/362 基地 120→77→34→0（规则拆家 362 拍，0 胜）。
+- **决定（保留）**：
+  - `defend-threat.ts::isDefendThreat`：出生闪烁期（`spawnTimer > 0`）不再直接跳过；若**出生位本身就能直射基地**（中心格 `cellShootsBase`）即视为基地威胁（不把只能打环墙/隔砖的出生位算进来，见否决臂）。
+  - `goal-base-alert.ts::baseThreatTank`、`goal-shoot.ts::basePressure`、`defend-threat.ts::bottomRowPrecursor` 同步放行闪烁期敌车；目标层 `inferGoals` 因此立即产出 `DEFEND + HUNT(trackId=该车, defend=true)`。
+  - `pathing.ts::matchEntity` 增加 `spawnId` 参数（`tracking.ts` 传 `g.trackId`）：闪烁期敌车只允许被目标集明确指向的那辆匹配，避免普通 HUNT token 失配时误抓刚出生的车；`nearestEnemy` 不再跳过闪烁期（仍受 allowedIds 限制）。
+  - `aim.ts::spawnInvulnTicks / hitAfterSpawnInvuln`：按引擎顺序（每拍先 `updateSpawnTimers` 再 `updateBullets`）要求**命中拍** ≥ 无敌结束拍；`controller.ts::tryDirectFire` 纳入 tracked 闪烁期目标但拒绝太早的枪（车心起算口径保守扣 `(w/2+2)/bv` 拍），`fireBox`/`huntTurnGate` 兜底枪同步加门，`loose` 松枪在闪烁期跳过。
+- **读数（x202，202 局，同口径 A/B）**：g14 **拆 362 → 胜 1358（基地 77/120，击杀 20）**；尾 1500 **186→187/201**（仅 +g14，无新负；基线负局 14 修复，35 仍负）；尾 2000 **190→188/201**（新负 g160/g165，均为出生位直射基地在闪烁期提前进入 DEFEND/HUNT 后轨迹重排）；整局从头 **147→147/202**（baseDead 35 / dead 18 / timeout 0）。`bun run check` 3142 pass / 10 skip / 0 fail；`bun run build` 绿。
+- **否决的相邻机制（已回退，不在代码里留开关）**：
+  - 闪烁期用完整 `isDefendThreat` 判据（含能打环墙的 firing position / c4）：尾 1500 187（+g14/g35，−g127）、尾 2000 189（+g111，−g160/g165）、**整局从头 140/202（−7）** —— 每波在 col12 出生位能打环墙的闪烁期敌车都把目标层钉进 DEFEND，全局代价过大。
+  - 仅去掉 `bottomRowPrecursor` 放行：尾 2000 188（丢 g194）；仅去掉 `baseThreatTank` 放行：两口径同现实现（无净效应）；仅去掉 `basePressure` 放行：两口径同现实现（无净效应）。
+  - 去掉 `matchEntity` 的 `spawnId` 门（允许任意闪烁期车被 token 匹配）：两口径无差异，但保留窄门以防 token 失配误抓新生车。
+- **违反后果**：把闪烁期直射基地的车重新排除出 `isDefendThreat` 会回到 g14 拆家；把「能打环墙的出生位」也算作闪烁期威胁会重演整局 −7 与 g127 负局；移除开火命中时机门会让子弹在出生无敌期穿过（首枪浪费、无法在落地瞬间命中）。
+
+## §2026-12-17-rule-ai-freeze-all-hunt-and-spawn-full-defend（冰冻期全 HUNT + 闪烁期完整 DEFEND 判据默认）
+
+- **用户口径**：g160/g165 暴露冰冻期站桩/打环墙；改为「冰冻期所有存活敌车都挂 HUNT target，不设 SHOOT / NAVIGATE goal」；确认后坚持「闪烁期按完整 DEFEND 判据（含环墙射击位）」并设为默认；严格全 HUNT 的整局负翻转留作后续单独立项。
+- **决定（保留）**：
+  - `auto-goal.ts::inferGoals` 出口：`world.freezeTimer > 0` 时 `freezeGoals` 返回所有存活敌车（含 `spawnTimer>0`）的 `HUNT` token；保留普通目标层的 `PICKUP`（EMP/freeze 等，g182 冰期捡 EMP 翻正）与 `DEFEND` 状态标记；不输出 `SHOOT` / `NAVIGATE`。排序 = 基地威胁（`defendThreats`）→ 玩家 5 格内贴身车（`nearBase` 时关闭，与普通层 close 同口径）→ 静态 `threatScore(world,t,null,0)` → `id`；HUNT 顺序稳定避免 12 拍重排换靶振荡。
+  - `auto-goal.ts` leash 守位：冰冻期 `bottomRowInterceptCell` 若已被玩家 2×2 足迹覆盖则不再发该 NAVIGATE（避免 replan 后立刻弹槽 → HOLD 无限循环）。
+  - `grid.ts::baseInLine`：冰冻期把活环墙砖视同基地格（不朝自家环墙开火，g160 冰期勿打 `ring(13,23)`）。
+  - `defend-threat.ts::isDefendThreat`：出生闪烁期（`spawnTimer > 0`）直接走完整 DEFEND 判据（`onFiringPosition` / A* / c4 / c5，含环墙射击位），移除只认 `cellShootsBase` 的窄分支与临时开关。
+- **三口径读数（x202，同种子 A/B）**：
+  - 旧窄判据基线：尾 2000 **188/201**（人类 191）· 尾 1500 **187/201** · 整局 **147/202**。
+  - 严格全 HUNT + 窄 spawn 判据：尾 2000 **191/201**（`+151 +160 +165`，0 负翻转，= 人类）· 尾 1500 **187/201**（0 翻转）· 整局 **144/202**（`+3 +14`，`-69 -87 -115 -131 -150`；整局负翻转立项另处理）。
+  - 严格全 HUNT + **完整 DEFEND 判据（交付默认）**：尾 2000 **192/201**（相对窄 `+111`，0 负翻转，超人类 191）· 尾 1500 **187/201**（`+35 -127`，净 0）· 整局 **139/202**（相对窄 `+35 +40 +54 +108 +112 +131`、`-36 -39 -42 -91 -100 -101 -146 -147 -172 -194 -197`）。
+- **否决/回退的实验**：
+  - 控制器冻结期像素对齐（`freezeAlignStep`）+ 自动冻结期 covered-NAVIGATE 跳过：g160/g165 单局转胜，但尾 2000 翻转成 `187/201`（`+151 +160 +165`、`-33 -81 -95 -174`），不满足零倒退；已移除控制器侧补齐逻辑。
+  - 全 HUNT 顺序实验（最近/离基地/静态威胁/动态 threatScore/普通层优先等）：尾 2000 与整局均出现不同负翻转，最终用「基地威胁→贴身 close→静态威胁→id」同时拿到尾 2000 0 负翻转 +3 与尾 1500 零翻转。
+- **测试**：`tests/nn/spawn-base-threat.test.ts` 新增 1 条（覆盖环墙射击位出生车：`cellShootsBase=false` 仍进 DEFEND/HUNT）；`tests/nn/auto-goal.test.ts` 新增 1 条（冰冻期所有存活敌车含闪烁期均 HUNT、无 SHOOT/NAVIGATE、保留 PICKUP、无重复）；共 79 pass（auto-goal + spawn-base-threat）。
+- **违反后果**：冰冻期若继续按普通层发 SHOOT/NAVIGATE，会回到 g160/g165 站桩；只保留直射基地窄门会丢 g111（尾 2000 192→191）；按玩家位置动态重排冻结 HUNT 顺序会在 g144 冻结车之间振荡。

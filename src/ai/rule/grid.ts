@@ -9,6 +9,7 @@ import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
+import { isBaseRingCell } from '../../utils/base-ring'
 
 /** 坦克左上角所在格（top-left 口径，与 `utils/pathfind` 的 `Cell` 一致）。 */
 export function tankCell(t: Tank): Cell {
@@ -296,7 +297,10 @@ export function baseInLine(
       for (let c = c0; c <= c1; c++) {
         if (c < 0 || c >= GRID) continue
         const t = grid[row]![c]!
-        if (t === 'base') return true
+        // 冰冻期把活环墙砖与基地格同等保护：子弹先撞地形后撞坦克，朝自己环墙开火=替敌人拆门
+        // （g160 冰期站桩朝下打掉 ring(13,23)）。只在冰期启用，避免平时改写既有射线时序。
+        if (t === 'base' || (world.freezeTimer > 0 && t === 'brick' && isBaseRingCell(c, row)))
+          return true
         if (t === 'brick' || t === 'steel' || t === 'water') wall = true
       }
       if (wall) return false // 墙先挡住
@@ -325,7 +329,8 @@ export function baseInLine(
     for (let r = r0; r <= r1; r++) {
       if (r < 0 || r >= GRID) continue
       const t = grid[r]![col]!
-      if (t === 'base') return true
+      if (t === 'base' || (world.freezeTimer > 0 && t === 'brick' && isBaseRingCell(col, r)))
+        return true
       if (t === 'brick' || t === 'steel' || t === 'water') wall = true
     }
     if (wall) return false
