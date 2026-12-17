@@ -20745,3 +20745,18 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g20 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 20`）：**WIN 1382 拍 / 开火 20 / 8 杀** vs 改前 1527 拍 / 开火 37 / 8 杀（−145 拍、少 17 发）；0:05 首枪 k=312 命中（改前 312 朝砖开火）、0:07 切靶后首枪 k=409（改前 528）、3300 击杀 369（改前 420）、3324 击杀 558（改前 677）。
   - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-freeze3.jsonl`）：**1491/2100** vs 1490（+1，无回退）；击杀 36633 vs 36625、命中 90328 vs 90290、开火 128527 vs 127031、平均拍 4925 vs 4946。
   - 测试：新增 `tests/nn/rule-ai-freeze-line.test.ts` 3 条（能打不换位并持续输出 / 忽略背侧优先选最近火线格 / 先对齐再转南不朝砖开火）；相关 3 文件 88 pass；`bun run build` 绿；`bun run check` 3187 pass / 9 skip / 2 条环境失败（`course-lint-gate` 本机 PATH 无 `sh`）。
+## §2026-12-17-rule-ai-g106-turn-shot-gate-and-bottom-camp（g106 回放：转向空枪取消 + 残血底行封弹道驻扎）
+
+- **用户口径**（`reports/replays/g106-t2000-rule-takeoff.replay`）：
+  ① 0:03 player 转向开了一枪被钢/墙挡或打空 ⇒ 转向开火前先算该炮弹发出后能否击中目标，不能则取消该动作；
+  ② 0:05 基地残血时一辆「南下转直击」敌车从中部南下，player 却向北移动、该车摸底行拆家 ⇒ 基地残血时对付南下转直击敌车应优先驻扎底行等它到位，对消/阻挡底行敌车炮弹。
+- **根因**：① `drive` 用 `frontIsBrick` 按 2×2 足迹判前砖（g106 k151 x146→右缘 2px 擦 col11 环墙砖）就直接 `firing=true`，但实际炮口中心 x162 向下打空；同时该拍 `setMove(down)` 把朝向从 left 转成 down，开火判定/子弹方向错位；② 0:05 新出生 16390 因邻接 col11 可射击列进 `defendList`（c2 onFiringPosition）， `auto-goal` 的 `defending` 覆盖把更近的南下直击 16105（dBase20 vs 24）挤掉；`chooseStance` 的 `southLaneInterceptCell` 分支要求 `!currentGoalDefend()`，低血+down-lane 未锁底行封弹道格，玩家北上追远车。
+- **决定（用户口径，窄门）**：
+  - `controller.ts::refresh` 开火硬门追加：当 `moveDir !== player.dir`（转向拍）、非 carveCell 且 `committedShotCanHit(player, fireDir)` 为假、且实际炮口 `shootClassAt !== 'carve'` ⇒ `firing=false` 取消动作；`committedShotCanHit` 用 live/frozen 两口径 `interceptTickAt` 覆盖全部活敌（含 4px 弹带地形/钢）。
+  - `auto-goal.ts`：`defending` 时若 `0 < baseHp <= 70 && baseHp < baseMaxHp`、存在 `southLanePriorityThreat` 候选、当前 best `dBase>=18` 且该南下候选 `dBase < best.dBase`、且 best 不直接威胁基地 ⇒ 主 HUNT 改判南下候选（避免远处出生 DEFEND 车偷靶）。
+  - `controller.ts::chooseStance`：`baseHp>0 && <=70 && !freeze && !shielded && !fenceActive && downLaneFiringThreat(enemy)` 时先取 `bottomRowInterceptCell`（缺省 maxWalk 12），仅当落点 `row >= GRID-2`（真正底行封弹道格）才返回；否则交回原逻辑。
+  - 否决备选：把新分支 `bottomRowInterceptCell` 的 maxWalk 放宽到 24，g106 接管 1650→1058 拍更早失守（远距离守位格选到被环墙/另一路拆家），保持 12。
+- **效果检验**：
+  - g106 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 106`）：0:03 k151 转向 down 的开火被取消（改前该发向下打空）；0:05 k282–k464 目标锁定 16105（远处 16390 不再抢靶），玩家停在底行 cell (7,24)/封弹道格等 16105 到位并在 k464 开火命中；原局 base 于 538 拍被 16105 拆至 0，改后该波守住 base=20 至后续 1650 拍被另一辆 16290 摸底行拆家（时长 +1112、击杀 1→3）。
+  - classic35 2100 局（`tmp/rule-hard-x60-g106.jsonl`）：**1499/2100** vs 1491（+8，无总体回退）；击杀 36741 vs 36633、命中 90552 vs 90328、开火 126728 vs 128527、平均拍 4956 vs 4925。
+  - 测试：新增 `tests/nn/rule-ai-g106-fixes.test.ts` 2 条（转向空枪/钢取消；残血底行封弹道驻扎 + 南下候选夺回主 HUNT）；相关 5 文件 93 pass；`bun run build` 绿；`bun run check` 3189 pass / 9 skip / 2 条环境失败（`course-lint-gate` 本机 PATH 无 `sh`）。

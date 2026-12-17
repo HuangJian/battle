@@ -148,6 +148,7 @@ import {
   edgeInterceptThreat,
   isDefendThreat,
   southLanePriorityThreat,
+  downLaneFiringThreat,
   SOUTH_CHASE_MIN_DIST,
 } from './defend-threat'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from './goal-defend'
@@ -1286,6 +1287,19 @@ export class GoalController implements InputLike {
       const fireDir = this.moveDir ?? player.dir
       if (baseInLine(this.world, player, fireDir) || ownBaseBlocked(this.world, player, fireDir)) {
         this.firing = false
+      } else if (
+        // 用户口径 2026-12-17 g106 0:03：转向开火前先算这一发沿实际提交朝向能不能命中目标；
+        // 不能就取消（旧版可能按旧朝向判定开火，转向后炮弹打到墙/空地，白耗冷却）。
+        this.moveDir !== null &&
+        this.moveDir !== player.dir &&
+        !this.carveCell &&
+        !this.committedShotCanHit(player, fireDir)
+      ) {
+        // 仅保留「实际弹道前方是砖」的拆墙枪；钢铁/空地/打不到敌人的转向枪一律取消。
+        const mz = muzzleOf(player, fireDir)
+        if (shootClassAt(this.world, mz.x, mz.y, fireDir) !== 'carve') {
+          this.firing = false
+        }
       }
     }
     if (this.firing) this.stats.firingTicks += 1
@@ -5075,6 +5089,26 @@ export class GoalController implements InputLike {
     return { cell: tankCell(player), miss: null }
   }
 
+  /** 本拍沿 `dir` 开出的炮弹（从当前车心/炮口）是否能命中任一活敌（含 4px 弹带地形）。 */
+  private committedShotCanHit(player: Tank, dir: Direction): boolean {
+    if (!(player.bulletSpeed > 0)) return false
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+      if (
+        interceptTickAt(this.world, pcx, pcy, player.bulletSpeed, e, dir, false, 0, this.aimBox) >=
+          0 ||
+        interceptTickAt(this.world, pcx, pcy, player.bulletSpeed, e, dir, true, 0, this.aimBox) >= 0
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
   /** 冰期炮口几何：给定坦克左上角位置，返回能命中冻住敌人的朝向与命中拍（含 6px 弹带地形）。 */
   private freezeShotFrom(
     x: number,
@@ -5342,6 +5376,32 @@ export class GoalController implements InputLike {
     const er = (enemy.y / CELL) | 0
     const eDir = enemyFacing(enemy)
     this.stanceTick += 1
+    // 基地残血 + 目标正在「南下转直击」（用户口径 2026-12-17 g106 0:05）：优先驻扎底行
+    // 封弹道格等它到位（对消/阻挡底行横射炮弹），不北上追远车。`bottomRowInterceptCell`
+    // 只在威胁位于基地左侧/右侧时给出最底两行的封路格；退化时交回后续逻辑。
+    if (
+      this.world.baseHp > 0 &&
+      this.world.baseHp <= 70 &&
+      this.world.freezeTimer <= 0 &&
+      !this.shielded(player) &&
+      !this.fenceActive() &&
+      downLaneFiringThreat(this.world, enemy)
+    ) {
+      const block = bottomRowInterceptCell(this.world, player, enemy)
+      if (block && block.row >= GRID - 2) {
+        this.stanceEnemyCol = ec
+        this.stanceEnemyRow = er
+        this.stanceEnemyDir = eDir
+        this.stanceTick = 0
+        this.stanceCell = block
+        this.stanceFace = 0
+        this.stanceLockEnemy = enemy.id
+        this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+        this.southInterceptCell = null
+        this.southInterceptEnemy = -1
+        return block
+      }
+    }
     // 基地受损且南下直射威胁是主 HUNT（尚未进 DEFEND）⇒ 按双方位置/速度预测轨迹求
     // 最佳拦截格；前往路径交给 replan（A* + fireRoute 沿途开火收益）走最快且最易
     // 顺手打到敌人的路线，途中由 opportunisticFire 只做前向预判开火。
