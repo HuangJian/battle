@@ -11,6 +11,11 @@ import type { Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
 import { isBaseRingCell } from '../../utils/base-ring'
 
+/** 玩家是否处于护盾期（`shieldTimer` 毫秒；>0 时敌方子弹被弹开、不掉血）。 */
+export function isShielded(t: Tank | null | undefined): boolean {
+  return !!t && (t.shieldTimer ?? 0) > 0
+}
+
 /** 坦克左上角所在格（top-left 口径，与 `utils/pathfind` 的 `Cell` 一致）。 */
 export function tankCell(t: Tank): Cell {
   return { col: (t.x / CELL) | 0, row: (t.y / CELL) | 0 }

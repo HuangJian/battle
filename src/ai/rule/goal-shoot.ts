@@ -18,7 +18,7 @@ import { isPassable } from '../../utils/grid-search'
 import { interceptTickAt, walkDistField } from './aim'
 import { cellShootsBase } from './base-threat'
 import { vertexForCell } from './freeze'
-import { baseInLine, centerCell, tankCell } from './grid'
+import { baseInLine, centerCell, isShielded, tankCell } from './grid'
 import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneClear } from './goal-geom'
 import { laneAhead } from './seal'
 import { enemyLaneCovers } from './threat'
@@ -109,6 +109,8 @@ export function duelAdvantage(
   t: Tank,
   tanks: readonly Tank[],
 ): boolean {
+  // 护盾期（用户口径 2026-12-17）：子弹打不穿盾，不需要躲敌人火线 —— 可以站定交换伤害。
+  if (isShielded(player)) return true
   if (t.kind === 'power') return false
   const pc = centerCell(player)
   if (enemyLaneCovers(world, t, pc)) return false
@@ -224,6 +226,8 @@ function duelOkAtCell(
   row: number,
   tanks: readonly Tank[],
 ): boolean {
+  // 护盾期不需要躲炮口火线（子弹被盾弹开）。
+  if (isShielded(player)) return true
   const cell = { col, row }
   let muzzles = 0
   let covering: Tank | null = null
@@ -765,7 +769,7 @@ function stanceCandidateScore(
     }
     if (dmin < 8) eCov += (8 - dmin) / 8
     const e = ctx.enemyRefs[i]!
-    if (enemyLaneCovers(world, e, { col, row })) {
+    if (!isShielded(player) && enemyLaneCovers(world, e, { col, row })) {
       muz += 1
       covering = e
     }
@@ -965,12 +969,14 @@ export function pickInterceptSpot(
       if (dbCell < 6 || dbCell > maxBase) continue
       if (!isPassable(world.tileMap, c, r, false)) continue
       let muzzled = false
-      for (let i = 0; i < tanks.length; i++) {
-        const e = tanks[i]!
-        if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
-        if (enemyLaneCovers(world, e, { col: c, row: r })) {
-          muzzled = true
-          break
+      if (!isShielded(player)) {
+        for (let i = 0; i < tanks.length; i++) {
+          const e = tanks[i]!
+          if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+          if (enemyLaneCovers(world, e, { col: c, row: r })) {
+            muzzled = true
+            break
+          }
         }
       }
       if (muzzled) continue
@@ -978,9 +984,11 @@ export function pickInterceptSpot(
       let hits = 0
       for (let d = 0; d < SHOOT_DIRS.length; d++) {
         const dir = SHOOT_DIRS[d]!
-        // 用 `shootClassAt`（通 / 只隔砖）而不是 `laneUse`（只认 4 格内的单砖）：
+        // 用 `shootClassAt`（通 / 只隔砖 / 被钢挡）而不是 `laneUse`（只认 4 格内的单砖）：
         // 人类站的走廊很多是「隔一排砖」的，`laneUse` 会把它们全判成不可用。
         const cls = shootClassAt(world, c * CELL + CELL / 2, r * CELL + CELL / 2, dir)
+        // 被钢/基地挡死的方向不算火线（g3 0:15：钢墙后打不到人）。
+        if (cls === 'blocked') continue
         const v = DIR_VECTORS[dir]
         // 通的车道远优于「隔砖」：人类站的位 56% 拍有车在带里、且枪能直接打过去。
         const weight = cls === 'carve' ? 0.2 : 1

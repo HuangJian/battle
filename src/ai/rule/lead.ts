@@ -20,7 +20,7 @@
  * 这套估算只读 `world.rules` / `aiState.level` / 坦克与地形，**零 RNG、零 AI 前向推演**，
  * 与 `docs/nn/p2-executor.md §4` 的「不做 forward model」口径一致。
  */
-import { CELL, TICK_MS } from '../../constants'
+import { BULLET, CELL, TICK_MS } from '../../constants'
 import { NONE_TURN_JITTER_MS, NONE_TURN_MIN_MS, TACTICAL_INTERVAL_MS } from '../../ai/config'
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
@@ -135,16 +135,23 @@ export function leadProbability(world: World, enemy: Tank, tHit: number): number
 }
 
 /**
- * 射线从玩家中心沿 dir 出发，到「敌人所在带」之前是否没有砖/钢/水/基地。
- * 用于「差半格也先打一枪」的判据（人类站定对枪时会朝大致方向连打，不要求精确拦截解）。
+ * 弹丸带（6px 矩形）从炮口沿 dir 飞向敌人，到「敌人所在带」之前**最先撞到的地形**。
+ * 口径与引擎 `SimulationCombat.bulletHitsTerrain` 一致：按 6px 矩形覆盖的所有格判，
+ * 水不挡弹；越界按阻挡处理（旧 `laneClearTo` 同样返回 false）。
+ * 返回 null = 一路无遮挡。
+ *
+ * 2026-12-17（g3 0:15）：旧版只看玩家中心那一条像素射线，且 `shootClassAt` 只查单列、
+ * 只认砖 ⇒ 玩家贴着钢墙边缘朝北连打 11 发（弹带 3px 压在钢墙上）、被错开半身位的敌车打死。
  */
-export function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direction): boolean {
-  const bv = player.bulletSpeed
-  if (!(bv > 0)) return false
+function firstFireBandBlock(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  dir: Direction,
+): { kind: 'brick' | 'steel' | 'base'; col: number; row: number } | null {
   const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  let x = player.x + player.w / 2
-  let y = player.y + player.h / 2
+  const m = muzzleOf(player, dir)
   const limit =
     dir === 'up'
       ? enemy.y - CELL
@@ -153,10 +160,12 @@ export function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direct
         : dir === 'left'
           ? enemy.x - CELL
           : enemy.x + enemy.w + CELL
-  const step = 4
+  const grid = world.tileMap.grid
+  let x = m.x
+  let y = m.y
   for (let i = 0; i < 400; i++) {
-    x += dvx * step
-    y += dvy * step
+    x += dvx * 4
+    y += dvy * 4
     if (
       dir === 'up'
         ? y <= limit
@@ -166,14 +175,39 @@ export function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direct
             ? x <= limit
             : x >= limit
     ) {
-      return true
+      return null
     }
-    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return false
-    const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
-    // 水不挡子弹（引擎 `TileMap.blocksBullet`）。
-    if (tile === 'brick' || tile === 'steel' || tile === 'base') return false
+    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) {
+      return { kind: 'steel', col: -1, row: -1 }
+    }
+    const c0 = Math.floor(x / CELL)
+    const c1 = Math.floor((x + BULLET - 0.001) / CELL)
+    const r0 = Math.floor(y / CELL)
+    const r1 = Math.floor((y + BULLET - 0.001) / CELL)
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) {
+          return { kind: 'steel', col: -1, row: -1 }
+        }
+        const tile = grid[rr]![cc]!
+        // 水不挡子弹（引擎 `TileMap.blocksBullet`）。
+        if (tile === 'brick' || tile === 'steel' || tile === 'base') {
+          return { kind: tile, col: cc, row: rr }
+        }
+      }
+    }
   }
-  return false
+  return null
+}
+
+/**
+ * 射线从炮口沿 dir 出发，到「敌人所在带」之前是否没有砖/钢/基地（6px 弹丸带口径）。
+ * 用于「差半格也先打一枪」的判据（人类站定对枪时会朝大致方向连打，不要求精确拦截解）。
+ */
+export function laneClearTo(world: World, player: Tank, enemy: Tank, dir: Direction): boolean {
+  const bv = player.bulletSpeed
+  if (!(bv > 0)) return false
+  return firstFireBandBlock(world, player, enemy, dir) === null
 }
 
 /**
@@ -198,62 +232,32 @@ export function looseShotDir(
   return { dir, prob: 0.2 }
 }
 
-/** 从玩家中心沿 dir 到「敌人所在带」是否先撞砖（在途玩家弹会拆掉的砖不算）。 */
-function rayHasBrick(world: World, player: Tank, enemy: Tank, dir: Direction): boolean {
-  const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
-  const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  const limit =
-    dir === 'up'
-      ? enemy.y - CELL
-      : dir === 'down'
-        ? enemy.y + enemy.h + CELL
-        : dir === 'left'
-          ? enemy.x - CELL
-          : enemy.x + enemy.w + CELL
-  let x = player.x + player.w / 2
-  let y = player.y + player.h / 2
-  for (let i = 0; i < 400; i++) {
-    x += dvx * 4
-    y += dvy * 4
-    if (
-      dir === 'up'
-        ? y <= limit
-        : dir === 'down'
-          ? y >= limit
-          : dir === 'left'
-            ? x <= limit
-            : x >= limit
-    ) {
-      return false
-    }
-    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return false
-    const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
-    if (tile === 'brick') {
-      // 有在途玩家弹会打碎它 ⇒ 可等，不算挡死
-      for (const b of world.bullets) {
-        if (!b.isPlayer) continue
-        const bvx = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
-        const bvy = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
-        let bx = b.x
-        let by = b.y
-        for (let k = 0; k < 120; k++) {
-          bx += bvx * b.speed
-          by += bvy * b.speed
-          if (
-            Math.floor(bx / CELL) === Math.floor(x / CELL) &&
-            Math.floor(by / CELL) === Math.floor(y / CELL)
-          ) {
-            return false
-          }
-          const tile = world.tileMap.grid[Math.floor(by / CELL)]?.[Math.floor(bx / CELL)]
-          if (tile === 'brick' || tile === undefined) break
-          if (tile !== 'empty') break
-        }
+/**
+ * 从炮口沿 dir 到「敌人所在带」是否先撞墙（砖在途可拆不算；钢/基地/越界一律挡死）。
+ * 2026-12-17（g3 0:15）：旧版只查砖、只扫玩家中心那一条像素线 ⇒ 贴着钢墙的盲射一直开火。
+ */
+function rayBlocked(world: World, player: Tank, enemy: Tank, dir: Direction): boolean {
+  const hit = firstFireBandBlock(world, player, enemy, dir)
+  if (!hit) return false
+  if (hit.kind !== 'brick') return true
+  // 砖：有在途玩家弹会打碎它 ⇒ 可等，不算挡死
+  for (const b of world.bullets) {
+    if (!b.isPlayer) continue
+    const bvx = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
+    const bvy = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
+    let bx = b.x
+    let by = b.y
+    for (let k = 0; k < 120; k++) {
+      bx += bvx * b.speed
+      by += bvy * b.speed
+      if (Math.floor(bx / CELL) === hit.col && Math.floor(by / CELL) === hit.row) {
+        return false
       }
-      return true
+      const tile = world.tileMap.grid[Math.floor(by / CELL)]?.[Math.floor(bx / CELL)]
+      if (tile === 'brick' || tile === undefined || tile !== 'empty') break
     }
   }
-  return false
+  return true
 }
 
 /**
@@ -264,10 +268,10 @@ function rayHasBrick(world: World, player: Tank, enemy: Tank, dir: Direction): b
  * （冷却 48 拍），所以只打得分过门的那一发。
  */
 export function blindShotScore(world: World, player: Tank, enemy: Tank, dir: Direction): number {
-  // 只有**砖**会让这一枪变成 carve（用户口径：shoot 不要求命中，打到钢/水/基地仍算 shoot）。
-  // 旧版用 `laneClearTo` 把钢/水/基地/越界都当「火线不通」⇒ 那些枪直接不发
-  // （g55/g56 整段 0 枪就是这个原因）。这里只挡砖。
-  if (rayHasBrick(world, player, enemy, dir)) return 0
+  // 火线被砖（可拆的等）、钢墙或自家基地挡死 ⇒ 这一枪打不到人，盲射分 0。
+  // 2026-12-17（用户口径 0:15）：向敌人开火前必须先判断会不会被钢墙挡住；
+  // 旧版只挡砖（把「打到钢/基地仍算 shoot」的分类口径当成了开火口径）⇒ 对着钢墙连射 11 发。
+  if (rayBlocked(world, player, enemy, dir)) return 0
   const vertical = dir === 'up' || dir === 'down'
   const pcx = player.x + player.w / 2
   const pcy = player.y + player.h / 2
@@ -336,23 +340,20 @@ export function rayBrickFreeToEdge(world: World, player: Tank, dir: Direction): 
 }
 
 /**
- * 从 (bx,by) 沿 dir 打出这一发，会被判 `shoot` 还是 `carve`（与
- * `tools/sim/human-replay/scenario-common.ts::classifyShot` **同序同口径**）：
- * 先够到敌车 ⇒ shoot；先撞砖 ⇒ carve；打到钢/水/基地/出界 ⇒ 仍是 shoot。
- * 子弹出生点是引擎的炮口位置（`SimulationCombat`：artonx 前缘中心）。
+ * 从 (bx,by) 沿 dir 打出这一发，会被判 `shoot` / `carve` / `blocked`：
+ *   · 先够到敌车 ⇒ `shoot`；
+ *   · 先撞砖 ⇒ `carve`（砖可拆）；
+ *   · 先撞钢/基地 ⇒ `blocked`（打不穿；2026-12-17 用户口径 g3 0:15：钢墙挡住却开火）。
+ * 判定按 **6px 弹丸带**（引擎 `bulletHitsTerrain` 的矩形覆盖格），不是单列像素线：
+ * 玩家停在格边时弹丸跨两格，旧版只看 `floor(bx/CELL)` 那一列会把相邻格的钢墙判成通路。
+ * 出界仍算 `shoot`（与 `classifyShot` 同口径）。
  *
- * 性能（2026-12-13，x202 profile：本函数 self ~9.4%）：原实现每发固定走 104 步、
- * 每步重建一次 `world.allTanks` 并遍历全部坦克。这里改成**解析求「最早命中步」**：
- * 弹丸沿单轴匀速、步长恒为 4px，越界步 / 首命中敌车步 / 首撞砖格步都能直接算出，
- * 再按原始优先级（越界 → 坦克 → 砖，同拍坦克优先）裁决。判定谓词逐字不变，
- * 差分对拍（13k+ 随机案例，28 个世界状态）零偏差。
+ * 性能（2026-12-13，x202 profile：本函数 self ~9.4%）：沿轴解析求「最早命中步」，
+ * 每行/列只查弹丸带覆盖的 1–2 格；不重建 `world.allTanks`。
  */
-export function shootClassAt(
-  world: World,
-  bx: number,
-  by: number,
-  dir: Direction,
-): 'shoot' | 'carve' {
+export type ShotClass = 'shoot' | 'carve' | 'blocked'
+
+export function shootClassAt(world: World, bx: number, by: number, dir: Direction): ShotClass {
   const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
   const W = 26 * CELL
@@ -360,6 +361,12 @@ export function shootClassAt(
   const STEP = 4
   const N = 26 * (CELL / 4)
   const grid = world.tileMap.grid
+
+  // 弹丸带（6px 矩形）的横向覆盖格（与引擎 bulletHitsTerrain 同口径）。
+  const cLo = Math.max(0, Math.floor(bx / CELL))
+  const cHi = Math.min(25, Math.floor((bx + BULLET - 0.001) / CELL))
+  const rLo = Math.max(0, Math.floor(by / CELL))
+  const rHi = Math.min(25, Math.floor((by + BULLET - 0.001) / CELL))
 
   // 越界步 iOut：原实现在越界那一拍**先**返回 'shoot'（早于坦克/砖判定）。
   let iOut = N + 1
@@ -384,7 +391,7 @@ export function shootClassAt(
   }
   const iLast = Math.min(N, iOut - 1)
 
-  // 最早命中敌车步（点判据，与原始 `x>=t.x && x<=t.x+t.w && ...` 同式）
+  // 最早命中敌车步（横向按弹丸带判重叠，纵向沿轴区间与旧口径一致）
   let iTank = Infinity
   const tanks = world.allTanks
   for (let ti = 0; ti < tanks.length; ti++) {
@@ -393,7 +400,7 @@ export function shootClassAt(
     let lo: number
     let hi: number
     if (dvx === 0) {
-      if (bx < t.x || bx > t.x + t.w) continue
+      if (bx + BULLET <= t.x || bx >= t.x + t.w) continue
       if (dvy > 0) {
         lo = Math.ceil((t.y - by) / STEP)
         hi = Math.floor((t.y + t.h - by) / STEP)
@@ -404,7 +411,7 @@ export function shootClassAt(
         continue
       }
     } else {
-      if (by < t.y || by > t.y + t.h) continue
+      if (by + BULLET <= t.y || by >= t.y + t.h) continue
       if (dvx > 0) {
         lo = Math.ceil((t.x - bx) / STEP)
         hi = Math.floor((t.x + t.w - bx) / STEP)
@@ -418,73 +425,71 @@ export function shootClassAt(
     if (lo < iTank) iTank = lo
   }
 
-  // 最早砖格步（沿射线逐格推进；进入步 iLo 随格单调 ⇒ 可 break）
-  let iBrick = Infinity
+  // 最早墙体步（砖/钢/基地）：沿射线逐行/列推进，弹丸带覆盖的格全查；
+  // 行/列进入步随方向单调 ⇒ 首次命中即最早，找到即停。
+  let iWall = Infinity
+  let wallBlocked = false
   if (dvx === 0) {
-    const col = Math.floor(bx / CELL)
-    if (col >= 0 && col < 26) {
-      const rStart = Math.floor(by / CELL)
-      if (dvy > 0) {
-        for (let r = rStart; r < 26; r++) {
-          // 第 r 行被占据的步区间：[r*CELL-by, (r+1)*CELL-by) / STEP
-          const iLo = Math.ceil((r * CELL - by) / STEP)
-          const iHi = Math.ceil(((r + 1) * CELL - by) / STEP) - 1
-          const i = iLo < 1 ? 1 : iLo
-          if (i > iHi) continue
-          if (i > iLast) break
-          if (grid[r]![col] === 'brick') {
-            iBrick = i
-            break
-          }
-        }
-      } else if (dvy < 0) {
-        for (let r = rStart; r >= 0; r--) {
-          const iLo = Math.floor((by - (r + 1) * CELL) / STEP) + 1
-          const iHi = Math.floor((by - r * CELL) / STEP)
-          const i = iLo < 1 ? 1 : iLo
-          if (i > iHi) continue
-          if (i > iLast) break
-          if (grid[r]![col] === 'brick') {
-            iBrick = i
-            break
-          }
-        }
+    const rStart = dvy > 0 ? rLo : rHi
+    const rEnd = dvy > 0 ? 25 : 0
+    for (let r = rStart; dvy > 0 ? r <= rEnd : r >= rEnd; r += dvy > 0 ? 1 : -1) {
+      const iLo =
+        dvy > 0
+          ? Math.floor((r * CELL - BULLET - by) / STEP) + 1
+          : Math.floor((by - (r + 1) * CELL) / STEP) + 1
+      const iHi =
+        dvy > 0
+          ? Math.ceil(((r + 1) * CELL - by) / STEP) - 1
+          : Math.ceil((by + BULLET - r * CELL) / STEP) - 1
+      const i = iLo < 1 ? 1 : iLo
+      if (i > iHi) continue
+      if (i > iLast) break
+      let steel = false
+      let brick = false
+      for (let c = cLo; c <= cHi; c++) {
+        const tile = grid[r]![c]!
+        if (tile === 'steel' || tile === 'base') steel = true
+        else if (tile === 'brick') brick = true
+      }
+      if (steel || brick) {
+        iWall = i
+        wallBlocked = steel
+        break
       }
     }
   } else {
-    const row = Math.floor(by / CELL)
-    if (row >= 0 && row < 26) {
-      const cStart = Math.floor(bx / CELL)
-      if (dvx > 0) {
-        for (let c = cStart; c < 26; c++) {
-          const iLo = Math.ceil((c * CELL - bx) / STEP)
-          const iHi = Math.ceil(((c + 1) * CELL - bx) / STEP) - 1
-          const i = iLo < 1 ? 1 : iLo
-          if (i > iHi) continue
-          if (i > iLast) break
-          if (grid[row]![c] === 'brick') {
-            iBrick = i
-            break
-          }
-        }
-      } else {
-        for (let c = cStart; c >= 0; c--) {
-          const iLo = Math.floor((bx - (c + 1) * CELL) / STEP) + 1
-          const iHi = Math.floor((bx - c * CELL) / STEP)
-          const i = iLo < 1 ? 1 : iLo
-          if (i > iHi) continue
-          if (i > iLast) break
-          if (grid[row]![c] === 'brick') {
-            iBrick = i
-            break
-          }
-        }
+    const cStart = dvx > 0 ? cLo : cHi
+    const cEnd = dvx > 0 ? 25 : 0
+    for (let c = cStart; dvx > 0 ? c <= cEnd : c >= cEnd; c += dvx > 0 ? 1 : -1) {
+      const iLo =
+        dvx > 0
+          ? Math.floor((c * CELL - BULLET - bx) / STEP) + 1
+          : Math.floor((bx - (c + 1) * CELL) / STEP) + 1
+      const iHi =
+        dvx > 0
+          ? Math.ceil(((c + 1) * CELL - bx) / STEP) - 1
+          : Math.ceil((bx + BULLET - c * CELL) / STEP) - 1
+      const i = iLo < 1 ? 1 : iLo
+      if (i > iHi) continue
+      if (i > iLast) break
+      let steel = false
+      let brick = false
+      for (let r = rLo; r <= rHi; r++) {
+        const tile = grid[r]![c]!
+        if (tile === 'steel' || tile === 'base') steel = true
+        else if (tile === 'brick') brick = true
+      }
+      if (steel || brick) {
+        iWall = i
+        wallBlocked = steel
+        break
       }
     }
   }
 
-  // 原始顺序：越界 → 坦克 → 砖（同一拍坦克优先）
-  if (iBrick <= iLast && iBrick < iTank) return 'carve'
+  if (iWall <= iLast && (wallBlocked ? iWall <= iTank : iWall < iTank)) {
+    return wallBlocked ? 'blocked' : 'carve'
+  }
   return 'shoot'
 }
 

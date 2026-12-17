@@ -20696,3 +20696,25 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl`）：**1438/2100** vs 修改前 **1421/2100（+17）**；kills 36141 vs 36072、shots 128428 vs 128244、hits 89307 vs 89471、avgTicks 5015、gameover 661。胜率无回退，无需收紧。
   - g0 回归复验：新代码仍胜（k=1370、基地 70、击杀 20）。
 - **测试**：新增 `tests/nn/rule-ai-g13-fixes.test.ts` 3 条（双砖底行不 DEFEND + 南下主 HUNT；无 DEFEND 10 格 star PICKUP priority=1；火线覆盖不捡）；相关 5 文件 97 pass；`bun run build` 绿（oxlint 0 warnings / tsc 0 errors / vite built）。
+## §2026-12-17-rule-ai-g3-shield-steel-base-fire（g3 录像三个问题：护盾不躲弹/交换伤害 + 禁向基地开火 + 钢墙挡线不开火）
+
+- **用户口径**（`reports/replays/g3-t2000-rule-takeoff.replay`）：
+  - 问题1（0:47）：player 有 shield 却为躲敌人火线龟缩，被敌人逼近拆家。方案：有 shield 时不 dodge，并与敌人错开一格交换伤害。
+  - 问题2（0:41）：player 自己打了基地一下。方案：严禁向基地开火；预判开火先算会不会先被基地阻挡。
+  - 问题3（0:15）：player 向北开火被钢墙挡住，暴露半个身位被错开半个身位的敌车打死。方案：向敌人开火先判断会不会被钢墙挡住；提前躲避敌人炮弹。
+- **根因**：
+  - ① `controller.ts::applyEvade/applyDodge/safeStep/replan` 与 `auto-goal` 的 SHOOT 炮口门全部不看 `shieldTimer`；DEFEND 期 `chooseStance` 被 `defendStanceCell`/`bottomRowInterceptCell` 的封路格拉走，持盾也缩在基地侧。
+  - ② `drive()` 的 blocker 开火分支用路径首步 `dir`（up）判 `baseInLine`，而 `setMove` 的转向延迟使本拍实际提交朝向仍是旧朝向 left ⇒ 子弹沿 left 打掉基地 50 血；其余开火出口没有按实际子弹方向兜底。
+  - ③ `lead.ts::shootClassAt` 只查单列（`floor(bx/CELL)`）且只认砖；`blindShotScore`/`laneClearTo` 只看中心像素线、忽略钢/基地 ⇒ SHOOT 站定把钢墙后的敌人当可打目标，对钢墙连打 11 发。
+  - ④ 附带：`InputRecorder.recordFrame(ctl)` 调 `ctl.getMoveDirection()/isFiring()` 会在玩家死亡/复活拍（Simulation 不读输入）触发额外 `refresh()`，带 `--replay-out` 的接管轨迹与面板分叉（g3 录像模式 k=1054 后分叉：面板胜、导出录像拆家）。
+- **决定（保留）**：
+  - `grid.ts::isShielded`；`controller.ts` 护盾期跳过 `applyDodge`/`applyEvade`/`safeStep` 威胁绕步/A* `buildThreatCosts`/粘滞位 `stUnderFire`；`chooseStance` 护盾期 `near=true`+`flatFace=true` 且不走 `bottomRowInterceptCell`/`defendStanceCell`（贴近到错开一格的站位交换伤害）；HUNT 松枪门对护盾开放；`auto-goal` 护盾期不因炮口覆盖撤 SHOOT、不触发 `lowHpRetreat`；`goal-shoot` 的 `duelAdvantage`/`duelOkAtCell`/`stanceCandidateScore`/`pickInterceptSpot` 护盾期忽略炮口。
+  - `controller.ts` 硬门：refresh 末尾按本拍实际开火方向（`moveDir ?? player.dir`）再判 `baseInLine`，命中则清 `firing`；blocker 分支改用实际提交方向。
+  - `lead.ts`：`shootClassAt` 返回 `'shoot'|'carve'|'blocked'`（6px 弹丸带扫砖/钢/基地）；`firstFireBandBlock` 统一 `laneClearTo`/`rayBlocked`（`blindShotScore` 遇钢/基地/砖返回 0）；`muzzleOf` 未动。
+  - `controller.ts::applyEvade` 扩展到 SHOOT 站定（来袭弹/枪口预判均触发，躲弹时清 firing）。
+  - `InputRecorder` 优先调用 `peekMoveDirection/peekFiring`（`GoalController` 新增，不触发 refresh）。
+- **效果检验**：
+  - g3 接管复验（`last100-cmp --games 202 --tail 2000 --trace-game 3`）：改前（录像）基地被拆 3350 拍；改后面板 **WIN 2796 拍、基地 120、20 杀**（0:15 不再朝钢墙开火、无自伤基地）；导出 replay 与面板一致且 `verify-replay` OK。
+  - x202 尾 2000 面板：**175/201 → 181/201**（+6）。
+  - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-x60-fix1.jsonl`）：**1440/2100** vs 改前 1438（+2，无回退）；击杀 36319 vs 36141、开火 129284 vs 128428、命中 89443 vs 89307、平均拍 5020.1 vs 5014.6、gameover 660 vs 662；逐局翻转 355 得 / 353 失（混沌系统，净 +2 噪声级，无系统性回退）。
+- **测试**：新增 `tests/nn/rule-ai-g3-fixes.test.ts` 6 条（钢墙 6px 弹丸带 blocked/shoot/carve、SHOOT 不朝钢墙开火、贴基地 blocker 不得沿旧朝向开火、SHOOT 无盾躲弹/有盾不躲、NAVIGATE 有盾直走、护盾 HUNT 贴近交换伤害）；`bun run check` 3171 pass / 0 fail。

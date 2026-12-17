@@ -80,7 +80,7 @@ import {
   uncoveredMuzzles,
 } from './goal-shoot'
 import { threatScore } from './goal-threat-score'
-import { centerCell, tankCell } from './grid'
+import { centerCell, isShielded, tankCell } from './grid'
 import { laneAhead } from './seal'
 import { enemyLaneCovers } from './threat'
 import {
@@ -1312,7 +1312,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
-  if (lowHpRetreat > 0 && player && player.hp <= lowHpRetreat) {
+  // 护盾期子弹打不穿盾 ⇒ 不需要残血后撤。
+  if (lowHpRetreat > 0 && player && player.hp <= lowHpRetreat && !isShielded(player)) {
     const pc = centerCell(player)
     let near = Infinity
     for (let i = 0; i < tanks.length; i++) {
@@ -1413,15 +1414,20 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 任何敌车炮口射线上（只有 11.7% 在）——放行「1 个炮口互射」实测整局面板掉胜率（60 局：
     // 36 → 29），站定挨打的代价 > 多打一枪，所以仍按「有任何炮口压着就撤」。
     if (shootDuel) {
-      spotMuzzled = uncoveredMuzzles(world, player, tanks, shootDuelAligned) > 0
+      spotMuzzled = isShielded(player)
+        ? false
+        : uncoveredMuzzles(world, player, tanks, shootDuelAligned) > 0
     } else {
       spotMuzzled = false
-      for (let i = 0; i < tanks.length; i++) {
-        const t = tanks[i]!
-        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-        if (enemyLaneCovers(world, t, centerCell(player))) {
-          spotMuzzled = true
-          break
+      // 护盾期子弹打不穿盾 ⇒ 不需要因炮口覆盖撤出 SHOOT（用户口径 2026-12-17：不需要 dodge）。
+      if (!isShielded(player)) {
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
+          if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+          if (enemyLaneCovers(world, t, centerCell(player))) {
+            spotMuzzled = true
+            break
+          }
         }
       }
     }

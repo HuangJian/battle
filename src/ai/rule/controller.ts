@@ -112,6 +112,7 @@ import {
   centerCell,
   frontIsBrick,
   isBrick,
+  isShielded,
   pixelStepBlocked,
   stepStatus,
   tankBlockingStep,
@@ -1013,6 +1014,20 @@ export class GoalController implements InputLike {
     return this.firing
   }
 
+  /**
+   * 记录器/观测用：读取本拍**已经发出**的输入，不触发新的决策。
+   * `InputRecorder.recordFrame` 若直接调 `getMoveDirection()`，会在玩家死亡/出生护盾等
+   * Simulation 不读输入的拍里触发一次提前 `refresh()`（改变统计与 heldDir/冷却时序，
+   * 2026-12-17 实测 g3 录像模式与面板在 k=1054 后分叉：面板胜、录像拆家）。
+   */
+  peekMoveDirection(): Direction | null {
+    return this.moveDir
+  }
+
+  peekFiring(): boolean {
+    return this.firing
+  }
+
   usesHoldFire3(): boolean {
     return false
   }
@@ -1258,11 +1273,17 @@ export class GoalController implements InputLike {
       }
     }
     this.applyBaseSeal(player)
-    if (this.firing) this.stats.firingTicks += 1
-    if (fireReady(this.world, player)) this.stats.readyTicks += 1
     this.applyEvade(player)
     this.applyIceCommit(player)
     this.applyDodge(player)
+    // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
+    // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
+    if (this.firing) {
+      const fireDir = this.moveDir ?? player.dir
+      if (baseInLine(this.world, player, fireDir)) this.firing = false
+    }
+    if (this.firing) this.stats.firingTicks += 1
+    if (fireReady(this.world, player)) this.stats.readyTicks += 1
     const movedPx = Math.abs(player.x - this.lastPx) + Math.abs(player.y - this.lastPy)
     if (this.lastPx < 0 || movedPx > 0.05) this.motionStall = 0
     else if (this.moveDir !== null) this.motionStall += 1
@@ -1433,17 +1454,23 @@ export class GoalController implements InputLike {
    */
   private applyEvade(player: Tank): void {
     if (!this.huntEvade) return
+    // 护盾期不需要躲弹（用户口径 2026-12-17：player 有 shield 时不需要 dodge）。
+    if (this.shielded(player)) return
     // 用户口径：「除 defend 为残血基地挡枪外，要尽量避免被击中」。`baseFlatFace > 0` 是
     // defend1 族的工作点信号，这一族车身压在弹道上就是防线，横移躲弹等于把基地让开
     // （2026-12-12 defend-gap 工作点：开躲弹后基地被拆 8.8%→9.1~10.0%）。
     if (this.baseFlatFace > 0) return
     const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
-    if (type !== GOAL_HUNT) return
+    // SHOOT 站定也会被敌弹打中（g3 0:15：站桩朝钢墙开火、被错开半身位的敌车打死）：
+    // 炮弹飞来时同样横移躲开（用户口径 2026-12-17「要提前躲避敌人的炮弹」）。
+    const isShoot = type === GOAL_SHOOT
+    if (type !== GOAL_HUNT && !isShoot) return
     // 残血保命：允许为躲弹放弃本拍开火（缺省行为是「已决定开火就让路」，等于不为躲弹丢枪）。
     const lowHp = this.huntEvadeLowHp && player.hp <= player.maxHp * 0.5
     // 顺路开火（`opfireFired`）不算「已决定开火」：它不改向也不停步，没理由为它放弃躲弹。
     const firingCommit = this.firing && !this.opfireFired
-    if (!lowHp && (firingCommit || this.turnFireDir || this.carveCell)) return
+    if (!lowHp && (this.turnFireDir || this.carveCell)) return
+    if (!lowHp && firingCommit && !isShoot) return
     const canStep = (dir: Direction): boolean =>
       stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir)
     let d = evadeDir(this.world, player, {
@@ -1474,6 +1501,8 @@ export class GoalController implements InputLike {
       if (d) {
         this.stats.muzzleEvades += 1
         this.muzzleEvadeAt = this.world.frame + this.huntEvadeMuzzleCd
+        // SHOOT 站定：躲弹时收回这一枪，避免转向后朝侧面空放（冷却留给回位后那一发）。
+        if (isShoot) this.firing = false
         // 枪口预判是「提前半步横移」，不是「改道」：只握 `HUNT_MUZZLE_HOLD_TICKS` 拍就回原路径，
         // 且**不**强制重规划。旧口径按 `TURN_HOLD_TICKS`(13) + `replanTimer=0` 处理 ⇒ 每次躲弹
         // 绕 13 拍 + 重建路径，hunt1 有 25 段从「60–150 拍完成」变成 240/480 拍超时
@@ -1487,6 +1516,7 @@ export class GoalController implements InputLike {
     } else if (d) this.stats.evades += 1
     if (!d) return
     this.stats.evades += 1
+    if (isShoot) this.firing = false
     this.moveDir = d
     this.heldDir = d
     this.heldTicks = TURN_HOLD_TICKS
@@ -1554,12 +1584,18 @@ export class GoalController implements InputLike {
     )
   }
 
+  /** 玩家是否处于护盾期（子弹被弹开 ⇒ 无需躲弹/避火线，可站定交换伤害）。 */
+  private shielded(player: Tank | null | undefined): boolean {
+    return isShielded(player)
+  }
+
   /**
    * G1：路径动作算完后套保命层。只在 dodge-l0 判定「严格更安全」时覆盖；
    * 转向是否会被引擎接受由 `turnWillCommit` 过滤（冷却内只允许继续沿已接受方向走）。
    */
   private applyDodge(player: Tank): void {
     if (!this.dodge) return
+    if (this.shielded(player)) return
     // 转向开火期间不闪避：dodge 会覆盖 moveDir，把坦克带离刚转过去的火线
     // （同 SHOOT 站定不闪避的理由）。生存压力由「少触发」与冷却间隔兜。
     if (this.turnFireDir) return
@@ -2039,6 +2075,8 @@ export class GoalController implements InputLike {
    * 子弹追上，还把预算烧光）。用户口径 2026-12-10：看到炮弹会落在前进位置就要提前绕开。
    */
   private safeStep(player: Tank, pref: Direction): Direction {
+    // 护盾期不需要躲火线/敌弹（用户口径 2026-12-17）：直接走计划方向。
+    if (this.shielded(player)) return pref
     const world = this.world
     const cur = tankCell(player)
     const destOf = (d: Direction): Cell => {
@@ -3594,7 +3632,11 @@ export class GoalController implements InputLike {
           return
         }
       }
-      if (!baseInLine(world, player, dir)) this.firing = true
+      // 开火方向是**本拍实际提交的方向**（`setMove` 的转向延迟会把 dir 退回旧朝向）：
+      // g3 0:41 玩家朝左（紧邻基地），路径首步 up 被挡车触发这一枪，但 `dir` 是 up、
+      // `moveDir` 仍是 left ⇒ 子弹沿 left 打出、自己把基地打掉 50 血。
+      const fireDir = this.moveDir ?? player.dir
+      if (!baseInLine(world, player, fireDir)) this.firing = true
     }
 
     // ① 摆位 / 贴墙：先问「这一步的新足迹全空吗」，而不是「格中心可通行吗」。
@@ -3974,7 +4016,7 @@ export class GoalController implements InputLike {
       // 命中数被开枪数卡死。SHOOT 缺省开；HUNT 由 `huntLoose` 开关控制（A/B，缺省关）。
       if (
         (goalType === GOAL_SHOOT && this.shootLoose) ||
-        (goalType === GOAL_HUNT && this.huntLoose)
+        (goalType === GOAL_HUNT && (this.huntLoose || this.shielded(player)))
       ) {
         for (const enemy of targets) {
           // 出生无敌期不打「差半格」的松枪：没有精确命中拍可校验，等落地后再打。
@@ -4454,10 +4496,11 @@ export class GoalController implements InputLike {
         continue
       }
       const m = muzzleOf(player, dir)
-      if (shootClassAt(this.world, m.x, m.y, dir) === 'shoot') {
+      const cls = shootClassAt(this.world, m.x, m.y, dir)
+      if (cls === 'shoot') {
         clear += 1
         if (!enemyInClear && this.laneHasEnemy(player, dir, enemies)) enemyInClear = true
-      } else {
+      } else if (cls === 'carve') {
         carve += 1
         if (!enemyInCarve && this.laneHasEnemy(player, dir, enemies)) enemyInCarve = true
       }
@@ -4977,6 +5020,7 @@ export class GoalController implements InputLike {
     // 旧守位缓存会把玩家钉在基地上方格，永远下不到底行。
     if (
       this.currentGoalDefend() &&
+      !this.shielded(player) &&
       !this.fenceActive() &&
       bottomRowLaneThreat(this.world.tileMap, enemy, this.world.frame)
     ) {
@@ -5022,7 +5066,10 @@ export class GoalController implements InputLike {
       const dEnemy = Math.abs(st.col - ec) + Math.abs(st.row - er)
       // **粘滞位的弹道安全门**：只排「下一拍就会挨实弹」的位（`threatAt`），不排「在敌车火线带里」
       // ——后者几乎对所有守位都成立，会把粘滞变成每拍重选（整局 120→87 的反例）。
-      const stUnderFire = threatAt(this.world, st, tankCell(player)) >= THREAT_BULLET_PENALTY
+      // 护盾期子弹打不穿盾 ⇒ 不需要因实弹重选站位。
+      const stUnderFire =
+        !this.shielded(player) &&
+        threatAt(this.world, st, tankCell(player)) >= THREAT_BULLET_PENALTY
       // **只在「贴着位」或「敌车贴身」时粘**（2026-12-14 细化）：远程锁定几拍前选的格会把路径
       // 锁死（整局 W→输 的样本），但贴身火并时来回重选站位就是挨枪的主因（g61 的 460 拍 0 发）。
       const pcNow = tankCell(player)
@@ -5074,12 +5121,15 @@ export class GoalController implements InputLike {
     }
 
     // 「近开火位」只用于**单目标猎杀**（solo）：多目标清场贴脸=暴露，保持 3..5 格纪律。
+    // 护盾期（用户口径 2026-12-17）：不需要 dodge/躲火线，主动贴近到错开一格的近位交换伤害。
     let soloHunt = false
     if (this.huntNearStance) {
       let huntGoals = 0
       for (const g of this.goals) if (g.type === GOAL_HUNT) huntGoals += 1
       soloHunt = huntGoals <= 1
     }
+    if (this.shielded(player)) soloHunt = true
+    const avoidThreat = this.huntSafeStance && !this.shielded(player)
     // 基地裸奔（敌车弹道上没有任何环墙砖）⇒ 把封路格并进候选：用车身挡那一发。
     let plate: Cell[] | null = null
     if ((this.baseSeal || this.baseSealStance) && !this.fenceActive()) {
@@ -5091,7 +5141,8 @@ export class GoalController implements InputLike {
     // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
     const flatFace =
       (this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace) ||
-      this.currentGoalDefend()
+      this.currentGoalDefend() ||
+      this.shielded(player)
     // ⚠ 试过「守家半径」在**站位层**限制候选：无效 —— `pickStance` 返回 null 时会回退成
     // 「直接追敌人格」，比任何站位都离家更远（5/6/8 格三档读数逐字节相同）。真要守家只能在
     // **目标选择层**（少追/不追远处目标），那是 Stage 2 的语义，不是站位旋钮。
@@ -5117,7 +5168,7 @@ export class GoalController implements InputLike {
         this.world,
         player,
         enemy,
-        this.huntSafeStance,
+        avoidThreat,
         soloHunt,
         plate,
         flatFace,
@@ -5184,7 +5235,7 @@ export class GoalController implements InputLike {
             this.world,
             player,
             enemy,
-            this.huntSafeStance,
+            avoidThreat,
             soloHunt,
             plate,
             flatFace,
@@ -5219,7 +5270,9 @@ export class GoalController implements InputLike {
     // DEFEND 模式的 HUNT（用户口径 2026-12-13）：站位改成「能打到它、且不比它更远离基地」的
     // 基地带格（`defendStanceCell`）。找不到就保留原站位，不强行换。
     let finalCell = picked.cell
-    if (this.currentGoalDefend()) {
+    // 护盾期不走被动封路/守位格（g3 0:47：持盾却缩在基地左侧封路格、被逼近拆家）：
+    // 用上面的激进站位（贴近到错开一格、能打到敌人的格）交换伤害。
+    if (this.currentGoalDefend() && !this.shielded(player)) {
       // 告急窗口内放宽守位半径（见 `BASE_ALERT_STANCE`）：底行游走的敌车，能封/能打的位常在第 5–7 格。
       const alertNow = this.baseAlertOn && this.world.frame < this.baseAlertUntil
       let post = player
@@ -5560,7 +5613,8 @@ export class GoalController implements InputLike {
     const cellGoal = (this.goals[this.goalIdx]?.targetKind ?? 1) === 1
     // 威胁成本 / 开火收益都按拍缓存：本拍内多次选站（砖目标 8 候选）共用一份。
     if (this.threatFrame !== this.world.frame) {
-      if (this.threatAvoid) {
+      // 护盾期不把敌弹/敌火线当威胁（子弹被盾弹开）：A* 直接走最短路去交换伤害。
+      if (this.threatAvoid && !this.shielded(this.world.player)) {
         this.threatCache = buildThreatCosts(
           this.world,
           from,
@@ -5583,7 +5637,8 @@ export class GoalController implements InputLike {
       this.threatFrame = this.world.frame
     }
     const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
-    let threatCosts = this.threatAvoid ? this.threatCache : null
+    let threatCosts =
+      this.threatAvoid && !this.shielded(this.world.player) ? this.threatCache : null
     if (this.avoidTankBody && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
       threatCosts = this.mergeBodyCosts(threatCosts)
     }
