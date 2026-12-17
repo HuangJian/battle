@@ -108,6 +108,7 @@ import {
 } from './tuning'
 import {
   baseInLine,
+  baseOrRingInLine,
   centerCell,
   frontIsBrick,
   isBrick,
@@ -139,7 +140,7 @@ import {
   edgeInterceptThreat,
   isDefendThreat,
 } from './defend-threat'
-import { defendCell, defendStanceCell } from './goal-defend'
+import { bottomRowInterceptCell, defendCell, defendStanceCell } from './goal-defend'
 import { dBaseOf } from './goal-geom'
 
 import {
@@ -1021,8 +1022,8 @@ export class GoalController implements InputLike {
    *   · GUARD：有敌人**正在基地另一边直射基地/环墙**，且玩家来不及回防到位（走到守位 > 8 格）
    *     时按 F5；已有守卫存活时不叠（叠加会多刷 2 个敌人）。
    *   · FRENZY：玩家某个朝向的火线上有 **≥2 个敌人，且这些敌人全都在直击基地/环墙** 时按 F6；
-   *     残血且该方向无对枪优势时，即使只有 1 个能直击基地/环墙的敌人也放。
-   *     狂暴宣泄只能沿当前朝向喷，所以先转向、面向后下一拍再按；**绝不朝自家基地开火**。
+   *     残血且该方向无对枪优势时，只有 1 个能**直击基地**（仅打环墙不算）且开火频率不低于玩家的敌人也放。
+   *     狂暴宣泄只能沿当前朝向喷，所以先转向、面向后下一拍再按；**绝不朝自家基地/环墙开火**（连发会穿过后面的挡路车）。
    */
   private updateSuperItems(player: Tank): void {
     this.pressGuard = false
@@ -1034,6 +1035,12 @@ export class GoalController implements InputLike {
       const c = centerCell(e)
       if (this.cellShootsBase(c.col, c.row)) return true
       return bottomRowLaneThreat(w.tileMap, e, w.frame)
+    }
+    /** 能直击基地（仅打环墙不算）：格心任一方向直通基地，或当前弹道直达基地。 */
+    const baseHitter = (e: Tank): boolean => {
+      if (laneAhead(w, e) === 'base') return true
+      const c = centerCell(e)
+      return this.cellShootsBase(c.col, c.row)
     }
     if (w.guardStock > 0) {
       let allyAlive = false
@@ -1073,8 +1080,8 @@ export class GoalController implements InputLike {
       const dirs: Direction[] = ['up', 'down', 'left', 'right']
       let chosen: Direction | null = null
       for (const dir of dirs) {
-        // 先判自己这一枪会不会打到自家基地（子弹沿该方向直奔基地/环墙开口）——会打就绝不放。
-        if (baseInLine(w, player, dir)) continue
+        // 先判自己这一枪会不会打到自家基地/环墙（连发子弹会穿过被击杀的挡路车）——会打就绝不放。
+        if (baseOrRingInLine(w, player, dir)) continue
         const m = muzzleOf(player, dir)
         if (shootClassAt(w, m.x, m.y, dir) !== 'shoot') continue
         const v = DIR_VECTORS[dir]
@@ -1095,28 +1102,19 @@ export class GoalController implements InputLike {
           onLine.push(e)
         }
         const lowHp = player.maxHp > 0 && player.hp <= player.maxHp * 0.5
-        if (onLine.length < 2) {
-          // 残血且该方向无对枪优势：即使只有 1 个能直击基地/环墙的敌人也放狂暴宣泄。
-          if (!(lowHp && onLine.length === 1)) continue
+        if (onLine.length === 1) {
+          // 残血单敌例外：仅打环墙/打不到基地的车不算；开火频率低于玩家（玩家有对枪优势）也不算。
+          if (!lowHp) continue
           const e = onLine[0]!
-          if (!baseShooter(e) || duelAdvantage(w, player, e, w.allTanks)) continue
+          if (!baseShooter(e) || !baseHitter(e)) continue
+          if (duelAdvantage(w, player, e, w.allTanks)) continue
+          if (e.fireCooldown > player.fireCooldown) continue
+        } else {
+          if (onLine.length < 2) continue
+          let baseCount = 0
+          for (let i = 0; i < onLine.length; i++) if (baseShooter(onLine[i]!)) baseCount++
+          if (baseCount !== onLine.length) continue
         }
-        let baseCount = 0
-        for (let i = 0; i < onLine.length; i++) if (baseShooter(onLine[i]!)) baseCount++
-        if (baseCount < 2) {
-          let loneOk = false
-          if (lowHp) {
-            for (let i = 0; i < onLine.length; i++) {
-              const e = onLine[i]!
-              if (baseShooter(e) && !duelAdvantage(w, player, e, w.allTanks)) {
-                loneOk = true
-                break
-              }
-            }
-          }
-          if (!loneOk) continue
-        }
-        if (baseCount !== onLine.length) continue
         chosen = dir
         break
       }
@@ -1972,6 +1970,18 @@ export class GoalController implements InputLike {
    * + `itemSlackTicks() > 150` —— 五个限制叠起来，550 场景只多打 12 发。这里只留
    * `baseInLine`（不许朝自家基地）与 `cdLeft > 0`（还在冷却），其余全交给实测。
    */
+  /** 指定朝向上是否存在可命中的敌车（不设 OPFIRE 距离门；只用于判定误触发的开火是否有效）。 */
+  private shotAlongHasEnemy(player: Tank, dir: Direction): boolean {
+    const m = muzzleOf(player, dir)
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      if (interceptTickAt(this.world, m.x, m.y, player.bulletSpeed, e, dir, false) >= 0) return true
+    }
+    return false
+  }
+
   private forwardEnemyLane(player: Tank): Tank | null {
     const dir = player.dir
     if (baseInLine(this.world, player, dir)) return null
@@ -2631,7 +2641,11 @@ export class GoalController implements InputLike {
     if (stepStatus(this.world, player, pathDir) !== 'free') return false
     if (tankBlockingStep(this.world, player, pathDir)) return false
     const facing = player.dir
-    const enemies = this.liveEnemies()
+    const live = this.liveEnemies()
+    // DEFEND 赶路期间不为无基地威胁的敌人转头（与 tryDirectFire 同口径）。
+    const enemies = this.defendingOnTheWay(player)
+      ? live.filter((e) => isDefendThreat(this.world, e))
+      : live
     let bestDir: Direction | null = null
     let bestProb = 0
     let bestScore = 0
@@ -2678,10 +2692,14 @@ export class GoalController implements InputLike {
   private holdTurnFire(player: Tank): void {
     const dir = this.turnFireDir!
     this.forceMove(dir)
+    const live = this.liveEnemies()
+    const enemies = this.defendingOnTheWay(player)
+      ? live.filter((e) => isDefendThreat(this.world, e))
+      : live
     if (
       !baseInLine(this.world, player, dir) &&
       shootClassAt(this.world, muzzleOf(player, dir).x, muzzleOf(player, dir).y, dir) === 'shoot' &&
-      this.sideShotProb(player, this.liveEnemies(), dir) >= this.turnFireMinProb
+      this.sideShotProb(player, enemies, dir) >= this.turnFireMinProb
     ) {
       this.firing = true
       this.turnFireFired = true
@@ -3601,7 +3619,24 @@ export class GoalController implements InputLike {
     }
 
     this.setMove(dir)
-    if (frontIsBrick(world, player, dir) && !baseInLine(world, player, dir)) {
+    // path 的 dir 与 setMove 实际提交方向不一致（转向冷却/方向保持闸退回旧朝向）时，
+    // 不能按 dir 的 frontIsBrick 开火：子弹会沿旧朝向飞出（g19 k=1831 左向打钢墙）。
+    // 旧朝向自己前缘也有砖（且不在基地弹道）时才允许顺手凿砖。
+    const committed = this.moveDir
+    if (
+      frontIsBrick(world, player, dir) &&
+      !baseInLine(world, player, dir) &&
+      (committed === dir ||
+        (committed !== null &&
+          !baseInLine(world, player, committed) &&
+          (this.shotAlongHasEnemy(player, committed) ||
+            shootClassAt(
+              world,
+              muzzleOf(player, committed).x,
+              muzzleOf(player, committed).y,
+              committed,
+            ) === 'carve')))
+    ) {
       this.firing = true
       this.stats.carves += 1
     }
@@ -3650,6 +3685,12 @@ export class GoalController implements InputLike {
       targets.length = 0
       targets.push(aheadThreat)
     }
+    // DEFEND 南下回防底行威胁期间不为无基地威胁的敌人转头（用户 2026-12-17，g19 回放）：
+    // 回防路上 `huntAnyTarget` 会把北/侧方无威胁敌车也塞进 targets，玩家于是掉头停步打它
+    // （k=190/239/287 三次回头），回防被拖慢、基地/环墙接连挨打。
+    // 只禁“转头”且只限底行威胁的南下赶路：全 DEFEND 范围全禁 -54 胜、仅禁转头 -22 胜。
+    const defendTravel = this.defendingBottomRowTravel(player, tracked?.alive ? tracked : undefined)
+    const travelDir = defendTravel ? this.travelDirOf(player) : null
     // SHOOT「见到谁打谁」；HUNT 由 `huntAnyTarget` 开关控制（A/B，缺省只打跟踪目标）。
     if (
       !aheadThreat &&
@@ -3664,9 +3705,12 @@ export class GoalController implements InputLike {
     }
     if (targets.length === 0) return false
     for (const enemy of targets) {
+      const forwardOnly =
+        defendTravel && (!tracked || enemy.id !== tracked.id) && !isDefendThreat(this.world, enemy)
       for (let i = 0; i < AIM_DIRS.length; i++) {
         const dir = AIM_DIRS[i]!
         if (baseInLine(this.world, player, dir)) continue
+        if (forwardOnly && dir !== travelDir) continue
         // 「当面命中」优先（2026-12-10）：把敌人当**静止**目标模拟一遍，能中就说明这一枪
         // 不依赖敌人保持匀速。旧版只按匀速外推解选方向，实测大量「往敌人侧面打空」
         // （敌人正好撞墙反弹 / 只差 1 格没进火线），x121·12k 的 164 次单发失败几乎全是这类。
@@ -3832,9 +3876,14 @@ export class GoalController implements InputLike {
       outer: for (let ti = 0; ti < targets.length; ti++) {
         const enemy = targets[ti]!
         const eSpeed = Math.hypot(enemy.vx, enemy.vy)
+        const forwardOnly =
+          defendTravel &&
+          (!tracked || enemy.id !== tracked.id) &&
+          !isDefendThreat(this.world, enemy)
         for (let i = 0; i < AIM_DIRS.length; i++) {
           const dir = AIM_DIRS[i]!
           if (baseInLine(this.world, player, dir)) continue
+          if (forwardOnly && dir !== travelDir) continue
           const fz = interceptTickAt(
             this.world,
             pcx,
@@ -3873,7 +3922,13 @@ export class GoalController implements InputLike {
         goalType === GOAL_SHOOT ||
         (goalType === GOAL_HUNT && (this.huntWait || this.soloHuntActive()))
       if (waitOk && this.crossWait && fireReady(this.world, player)) {
-        const best = this.crossWaitBest(player, targets)
+        const waitTargets = defendTravel
+          ? targets.filter(
+              (t) =>
+                (tracked !== undefined && t.id === tracked.id) || isDefendThreat(this.world, t),
+            )
+          : targets
+        const best = this.crossWaitBest(player, waitTargets)
         if (best) {
           this.stats.crossWaits += 1
           if (best.dir !== player.dir) {
@@ -3897,8 +3952,16 @@ export class GoalController implements InputLike {
         for (const enemy of targets) {
           // 出生无敌期不打「差半格」的松枪：没有精确命中拍可校验，等落地后再打。
           if ((enemy.spawnTimer ?? 0) > 0) continue
+          const forwardOnly =
+            defendTravel &&
+            (!tracked || enemy.id !== tracked.id) &&
+            !isDefendThreat(this.world, enemy)
           const loose = looseShotDir(this.world, player, enemy, this.shootLooseCells)
-          if (loose && !baseInLine(this.world, player, loose.dir)) {
+          if (
+            loose &&
+            (!forwardOnly || loose.dir === travelDir) &&
+            !baseInLine(this.world, player, loose.dir)
+          ) {
             bestDir = loose.dir
             bestStraight = false
             bestProb = loose.prob
@@ -4772,6 +4835,49 @@ export class GoalController implements InputLike {
     return g !== undefined && g.type === GOAL_HUNT && g.defend === true
   }
 
+  /** 是否处于 DEFEND 段（当前 HUNT 带 defend 或目标集含 DEFEND 标记）。 */
+  private inDefendPeriod(): boolean {
+    if (this.currentGoalDefend()) return true
+    for (let i = 0; i < this.goals.length; i++) {
+      if (this.goals[i]!.type === GOAL_DEFEND) return true
+    }
+    return false
+  }
+
+  /** DEFEND 赶路期间：守家中且还没走到当前目标格/守位（`standingAtGoal` 为“已到位”口径）。 */
+  private defendingOnTheWay(player: Tank): boolean {
+    return this.inDefendPeriod() && !this.standingAtGoal(player)
+  }
+
+  /**
+   * DEFEND 南下回防底行威胁（g19 场景）：当前守家 HUNT、尚未到位、玩家在守位北侧、
+   * 跟踪目标是底行横向威胁（底行弹道能直达基地/环墙）。
+   */
+  private defendingBottomRowTravel(player: Tank, tracked: Tank | undefined): boolean {
+    if (!this.currentGoalDefend() || this.standingAtGoal(player)) return false
+    const goal = this.goalCell
+    if (!goal) return false
+    if (centerCell(player).row >= goal.row) return false
+    return (
+      tracked !== undefined &&
+      tracked.alive &&
+      bottomRowLaneThreat(this.world.tileMap, tracked, this.world.frame)
+    )
+  }
+
+  /** 当前赶路方向：优先路径首步；还没算出路径时取目标格主轴方向。 */
+  private travelDirOf(player: Tank): Direction | null {
+    if (this.path.length > 0) return this.path[0]!
+    const goal = this.goalCell
+    if (!goal) return null
+    const pc = centerCell(player)
+    const dx = goal.col - pc.col
+    const dy = goal.row - pc.row
+    if (dx === 0 && dy === 0) return null
+    if (Math.abs(dx) >= Math.abs(dy)) return dx > 0 ? 'right' : 'left'
+    return dy > 0 ? 'down' : 'up'
+  }
+
   chooseStance(player: Tank, enemy: Tank): Cell | null {
     // 站位目标可临时换成「正在逼近基地」的敌车（只换站位，不动 goals / trackedId）。
     // `baseFlatFace > 0` 是 defend1 族的工作点信号：那族的目标本身就是基地威胁，换站位等于
@@ -4799,6 +4905,29 @@ export class GoalController implements InputLike {
     const er = (enemy.y / CELL) | 0
     const eDir = enemyFacing(enemy)
     this.stanceTick += 1
+    // 无 fence 且底行横向车威胁基地（含当前朝远离基地一侧、随时可回头）：优先潜入底行，
+    // 用 2×2 足迹封住弹丸行（用户口径 2026-12-17，g19 k=1320）。必须排在站位粘滞/锁之前：
+    // 旧守位缓存会把玩家钉在基地上方格，永远下不到底行。
+    if (
+      this.currentGoalDefend() &&
+      !this.fenceActive() &&
+      bottomRowLaneThreat(this.world.tileMap, enemy, this.world.frame)
+    ) {
+      const block = bottomRowInterceptCell(this.world, player, enemy)
+      // 只有真拿到「最底两行」的封弹道格才强制潜入；退化到基地带内的普通格时交回原守位逻辑，
+      // 避免把原本能直射威胁的守位换成更差的带内格。
+      if (block && block.row >= GRID - 2) {
+        this.stanceEnemyCol = ec
+        this.stanceEnemyRow = er
+        this.stanceEnemyDir = eDir
+        this.stanceTick = 0
+        this.stanceCell = block
+        this.stanceFace = 0
+        this.stanceLockEnemy = enemy.id
+        this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+        return block
+      }
+    }
     // 绕基地换侧（`huntSideSwitch`）：威胁在基地另一侧 ⇒ 先到威胁同侧的上方布位，不追尾巴。
     const sideCell = this.sideSwitchTarget(player, enemy)
     // 换侧不适用时清掉缓存：`huntIceCommit` 用它当门（只在「需要横穿基地换侧」时才提交冰面横走）。

@@ -235,7 +235,11 @@ export function bottomRowLaneThreat(tm: TileMap, t: Tank, frame?: number): boole
   const laneRow = Math.floor((t.y + t.h / 2 - 2) / CELL)
   if (laneRow < GRID - 2) return false
   const v = DIR_VECTORS[t.dir]
-  if (v.dx !== 0) return laneReachesBase(tm, c.col, laneRow, v.dx)
+  if (v.dx !== 0) {
+    // 底行横向车随时可以回头（用户口径 2026-12-17，g19 k=1320）：左右两个方向都算，
+    // 只要某一侧无钢可直达基地/环墙，它就是基地威胁（与「最近 100 拍横过」同一口径）。
+    return laneReachesBase(tm, c.col, laneRow, -1) || laneReachesBase(tm, c.col, laneRow, 1)
+  }
   const last = t.lastHorizFrame
   if (frame === undefined || last === undefined) return false
   if (frame - last > BOTTOM_ROW_RECENT_TICKS) return false

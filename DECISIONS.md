@@ -20601,3 +20601,67 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - 全 HUNT 顺序实验（最近/离基地/静态威胁/动态 threatScore/普通层优先等）：尾 2000 与整局均出现不同负翻转，最终用「基地威胁→贴身 close→静态威胁→id」同时拿到尾 2000 0 负翻转 +3 与尾 1500 零翻转。
 - **测试**：`tests/nn/spawn-base-threat.test.ts` 新增 1 条（覆盖环墙射击位出生车：`cellShootsBase=false` 仍进 DEFEND/HUNT）；`tests/nn/auto-goal.test.ts` 新增 1 条（冰冻期所有存活敌车含闪烁期均 HUNT、无 SHOOT/NAVIGATE、保留 PICKUP、无重复）；共 79 pass（auto-goal + spawn-base-threat）。
 - **违反后果**：冰冻期若继续按普通层发 SHOOT/NAVIGATE，会回到 g160/g165 站桩；只保留直射基地窄门会丢 g111（尾 2000 192→191）；按玩家位置动态重排冻结 HUNT 顺序会在 g144 冻结车之间振荡。
+
+## §2026-12-17-rule-ai-endgame-all-hunt-and-onway-pickup（终局期全敌 HUNT + 指定道具只捡严格顺路）
+
+- **用户口径**：收尾清场期间玩家跑去远端捡中低价值道具，被中场敌人摸近导致基地失守。
+  - 终局阶段（剩余敌人数 ≤3，含正在出生的）去掉 SHOOT 与 NAVIGATE goal，全部存活敌车列入 HUNT target 游猎击杀；
+  - 同一阶段 `boat` / `decoy` / `mine` / `repair` / `shield` 只有严格顺路（HUNT 路上会经过）才捡，不绕路。
+- **决定（保留）**：
+  - `auto-goal.ts::inferGoals` 出口：`world.enemiesRemaining`（含正在出生的闪烁车）在 `1..3` 时走 `endgameGoals`；复用冰冻期的全敌 HUNT 构造（`orderedEnemies` + `huntAllGoals`，顺序 = 基地威胁 → 贴身 5 格 → 静态 `threatScore` → id），保留 DEFEND 状态标记与普通层的 PICKUP 候选；不输出 SHOOT / NAVIGATE。
+  - 终局期 `pickupStrictlyOnWay`：`ENDGAME_ONWAY_PICKUPS` 里的五种道具以「玩家中心格→道具→主 HUNT 目标中心格的曼哈顿距离 ≤ 玩家→主目标直达距离」为严格顺路判据，不满足则丢弃该 PICKUP；清单外道具（bomb/emp/freeze/star 等）照常。无主目标时不捡这五种。
+  - 冰冻期分支保留在终局分支之后（终局 + 冰冻同时成立时以终局口径为准）。
+- **验证**：`tests/nn/auto-goal.test.ts` 新增 2 条（终局全 HUNT/无 SHOOT/NAV；五种道具绕路不捡、顺路捡、star 绕路照捡），auto-goal 76 pass；`bun run build` 绿。未跑 x202 面板 A/B（本轮无可用面板读数）。
+
+## §2026-12-17-rule-ai-frenzy-no-lowhp-solo（FRENZY 去掉残血单敌例外）
+
+- **用户口径**：g127-t1500-rule-takeoff 录像 0:09 玩家放了 frenzy，不符合规则；补充规则为「玩家某方向火线上有 ≥2 个敌人，且这几个敌人都处在直击基地/环墙时，使用库存 frenzy」。
+- **排查**：重放该录像，第 578 拍（约 9.63s，世界帧 4354）录到 frenzy 位。玩家位于 (10,4) 朝下，血量 105/263（≤50% maxHp）；朝下火线上仅 1 辆敌车 id 636（基地右侧通道，`laneAhead='ring'`，`baseShooter=true`）；触发的是 `updateSuperItems` 的「残血 + 无对枪优势 ⇒ 单个基地威胁敌也放」分支。
+- **决定**：移除残血单敌例外（两段 `lowHp` 分支全部删除）；FRENZY 只保留严格口径：某方向 `baseInLine=false`、可射击、火线非闪烁敌车数 ≥2 且全部满足 `baseShooter(e)`（`laneAhead` base/ring、`cellShootsBase`、`bottomRowLaneThreat`）才按，否则不按。`duelAdvantage` import 随之移除。
+- **测试**：`tests/nn/rule-ai-x202-polish.test.ts` 第 ④ 条改为「残血 + 单个基地威胁敌 ⇒ 不按」；`tests/nn/rule-ai-x202-polish.test.ts` + `tests/nn/auto-goal.test.ts` 85 pass；`bun run build` 绿。
+
+## §2026-12-17-rule-ai-frenzy-lone-enemy-gates（恢复残血单敌例外 + 直击基地/火力两道门；取代上一条全删口径）
+
+- **用户修正**：「残血且无对枪优势时，单敌也放」规则保留；g127 第 578 拍不应触发的原因是 ① 该敌 636（armor）朝下只打得到环墙（`laneAhead='ring'`、`cellShootsBase=false`），打不到基地；② 该敌开火频率 0.90× 低于玩家 1.05×（fireCooldown 963ms vs 825ms），玩家有对枪优势（当时 `duelAdvantage=false` 只因另一辆 646 的炮口压着玩家）。
+- **决定**：`controller.ts::updateSuperItems` 恢复单敌分支（`lowHp && 火线仅 1 辆`）；在原有 `baseShooter && !duelAdvantage` 上增加两道门：
+  - `baseHitter(e)`：`laneAhead(w,e)==='base'` 或 `cellShootsBase(c.col,c.row)`（只打环墙不算）；
+  - `e.fireCooldown <= player.fireCooldown`：敌开火频率低于玩家（间隔更长）⇒ 玩家有对枪优势 ⇒ 不放。
+  - 多敌分支不变：仍需 ≥2 辆且全部 `baseShooter`（直击基地/环墙）。
+- **测试**：`tests/nn/rule-ai-x202-polish.test.ts` 恢复第 ④ 条单敌 power 正例，并新增环墙单敌不按、armor（0.90×）单敌不按两条；11 pass；`bun run build` 绿。未重导录像验证（逻辑以单测钉住）。
+
+## §2026-12-17-rule-ai-frenzy-no-own-base-or-ring（FRENZY 方向不得击中自家基地/环墙）
+
+- **用户口径**：player 使用 frenzy 不能自己击中基地/环墙。
+- **发现**：原 `updateSuperItems` 只用 `baseInLine` 判方向；① 它只在 `freezeTimer > 0` 时把环墙砖等同基地；② 它遇到挡路坦克就返回 false（子弹先打车会停），但 frenzy 连发多颗，打掉挡路车后后续子弹仍会命中后面的基地/环墙。
+- **决定**：新增 `grid.ts::baseOrRingInLine(world, player, dir)`：与 `baseInLine` 同一弹丸矩形几何，但**忽略坦克遮挡**，扫描路径上（在普通墙/钢/水之前）是否碰到 `base` 或环墙砖（`isBaseRingCell && brick`），不受冰冻期限制；`updateSuperItems` 选方向改用 `baseOrRingInLine`。原 `baseInLine` 其它调用点不动。
+- **测试**：`tests/nn/rule-ai-x202-polish.test.ts` 新增「弹道会击中自家环墙（先有敌车挡着）⇒ 不按」；另因新门更严，改写 ② 多敌与 ④ 单敌正例的夹具（玩家右向射线不经过基地/环墙，敌车位于基地列/环墙列）。12 pass；`bun run build` 绿。
+
+## §2026-12-17-rule-ai-g19-invalid-fire-bottom-intercept-south-hunt（g19 录像三个问题：转向冷却误开火 / 底行横车拦截 / 南下直射车 HUNT 优先）
+
+- **用户口径**（`reports/replays/g19-t2000-rule-takeoff.replay`）：① 0:30 左侧无敌车却向左开一枪打钢铁；② 0:22 底行右侧敌车随时回头直击基地、无 fence 时应优先潜入底行封/消炮弹；③ 0:15 最右侧敌车开始南下可直达底行直击环墙，应列入 HUNT 且优先于无基地威胁目标。
+- **决定（保留）**：
+  - `controller.ts`：`setMove(dir)` 实际提交方向（`moveDir`，受转向冷却/方向保持闸退回旧朝向）与路径 `dir` 不一致时，不能按 `frontIsBrick(dir)` 触发开火；只有在提交方向自身有可命中敌车（`shotAlongHasEnemy`）或弹道首个地形是砖（`shootClassAt === 'carve'`）时才允许沿旧朝向顺手开火/凿砖。修复 k=1831 左向打钢墙。
+  - `defend-threat.ts::bottomRowLaneThreat`：底行横向车（`v.dx != 0`）不看当前朝向，左右任一侧 `laneReachesBase` 成立即威胁（对应「随时回头」）。
+  - `goal-defend.ts::bottomRowInterceptCell`：`side` 改按威胁相对基地列位置（`ec.col < BASE_POS.col ? -1 : > BASE_POS.col+1 ? 1 : 0`），修基地右侧右行车候选区间为空。
+  - `controller.ts::chooseStance`：`currentGoalDefend() && !fenceActive() && bottomRowLaneThreat` 且 `bottomRowInterceptCell` 返回最底两行封弹道格（`row >= GRID-2`）时，早于站位粘滞/锁返回该格；退化为基地带普通格时交回原守位逻辑。
+  - `auto-goal.ts`：主 HUNT 优先选南下直射车（`downLaneFiringThreat`），但套与 `bottomRowPrecursor` 同口径剂量门（`dBaseOf <= 16` 或中心列在基地±4 走廊），且已有 DEFEND 或当前 best 自身威胁基地时不抢主目标。
+- **否决/回退与机制**：
+  - 问题1 用 `forceMove(dir)` 强转开火：尾2000 188→172（−16）；机制：改变所有砖前转向拍的运动/开火时序（不止误触发拍）。改为仅抑制「提交方向无敌人且射线首撞非砖」的无效开火后回到 185；再加 `shootClassAt==='carve'` 放行远砖顺手凿墙到 185（相对旧 188 −3 为确定性时序重排）。
+  - 问题3 不加剂量门直接用全部 `downLaneFiringThreat`：尾2000 178（−7）；机制：地图北部朝下远车抢走近处 HUNT；加 `dBase<=16/基地走廊` 门后 183（相对同基线 −2）。
+  - 问题2 早退在退化到基地带普通格时也覆盖原守位：尾2000 182（相对同基线 −3）；限定必须拿到 `row>=GRID-2` 封弹道格后 186（相对同基线 +1）。
+  - 终局期保留普通层 `defend` 标记：尾2000 与关闭相同（172 baseline），已删除；`tests/nn/early-intercept.test.ts` 夹具改 `enemiesRemaining=10` 走普通目标层以继续覆盖 early-intercept 语义。
+- **验证**：新增 `tests/nn/rule-ai-g19-fixes.test.ts` 5 条全过；`bun test tests/nn/rule-ai-g19-fixes.test.ts tests/nn/auto-goal.test.ts tests/nn/early-intercept.test.ts tests/nn/rule-ai-x202-polish.test.ts` 98 pass；`bun run check` 3155 pass / 9 skip / 0 fail；`bun run build` 绿（oxlint 0 warnings、tsc 0 errors、vite built）。x202 面板（相对上一工作区 尾2000 188/尾1500 186）：尾2000 **186/201**、尾1500 **185/201**（−2/−1，确定性时序重排；无机制性回退臂残留）。
+
+## §2026-12-17-rule-ai-defend-travel-no-turn-nonthreat（DEFEND 南下回防底行威胁：赶路不为非基地威胁转头）
+
+- **用户口径**（`reports/replays/g19-t2000-rule-takeoff.replay` 0:03）：DEFEND 时期玩家南下回防底行敌人，途中不停回头开火打对基地无威胁的敌人（677/665/688），回防被拖慢、基地/环墙接连被打中；要求赶路期间不转头打击无威胁敌人。
+- **根因**：DEFEND HUNT 的 `tryDirectFire` 在 `huntAnyTarget=true` 时把场上全部敌车塞进 `targets`；k=190/239/287 选中北面 677（k=194 677 位于玩家正上方并给出提前量解），`forceMove(up)` 掉头停步多拍。`turnFire` 只对空间目标生效，不是本次根因，仍加同样过滤。
+- **决定（保留）**：
+  - `controller.ts::tryDirectFire` 新增 `defendingBottomRowTravel(player, tracked)`：当前槽 DEFEND HUNT + 尚未 `standingAtGoal` 覆盖守位 + 玩家中心行在目标格北侧 + tracked 满足 `bottomRowLaneThreat`。生效时非基地威胁额外目标只允许沿当前赶路方向（`travelDirOf`：路径首步，否则目标格主轴方向）开火，禁止转头打其它方向；crossWait 只保留 tracked 与 base threat；`fireBox`/loose 同步方向门。
+  - `beginTurnFire` / `holdTurnFire`：DEFEND 赶路期间（`defendingOnTheWay` = DEFEND 段且未到位）侧/背转向开火候选只留 base threat（`isDefendThreat`）。
+  - 新增辅助 `inDefendPeriod` / `defendingOnTheWay` / `travelDirOf` / `defendingBottomRowTravel`。
+- **classic35 2100 局读数**（用户指定命令 `bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 1 --jobs 8 --out tmp/rule-hard-x60.jsonl`；该命令 rule 分支固定本机池，provenance `local=2100`；改前基线 `tmp/rule-hard-x60-baseline.jsonl` **1379/2100**）：
+  - 否决臂 1（DEFEND 赶路全禁打非威胁，`tmp/rule-hard-x60-allblock.jsonl`）：**1325/2100（−54）**；机制：DEFEND 段普遍较长，全禁使被翻转败局局均击杀 12.2 vs 原 20.0、开火 15949 vs 21324，输出被砍过多。
+  - 否决臂 2（全 DEFEND 赶路仅禁转头/保留顺路，`tmp/rule-hard-x60-forwardonly.jsonl`）：**1357/2100（−22）**；范围仍过宽，w2l 局均击杀 12.3 vs 20.1。
+  - 交付臂（仅底行威胁南下回防）：**1381/2100（+2）**；同关 Bastion（stageId 19）**30→33/60（+3）**；总击杀 36017→35979、开火 129521→129766、命中 89359→89394（基本持平）；翻转 254 局（w2l 126 / l2w 128，含确定性时序蝴蝶效应，净 +2 属噪声级但无系统性回退）。g19 快照复验：k=160–330 无回头，首次朝上转向在 k=333（已接近守位），基地保持 120，2791 拍清关（21 杀）。
+- **测试**：`tests/nn/rule-ai-g19-fixes.test.ts` 新增问题4（DEFEND 南下赶路中上方非威胁敌车有解时不转向 up、不发射 up 子弹、继续南移）；旧代码先红后绿。`bun run check` 绿；`bun run build` 绿；`bun tools/check-decisions.ts` ok。

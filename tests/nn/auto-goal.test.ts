@@ -970,6 +970,7 @@ describe('auto-goal 纯规则目标识别', () => {
 
   it('woundedTargetW：粘滞比较用加权分，不把刚选的残血车拉回', () => {
     const w = makeWorld()
+    w.enemiesRemaining = 10 // 非终局期：走普通目标层（终局期全 HUNT 排序不套 woundedTargetW）
     const near = placeEnemy(w, 3, 12, 'basic', 'down') // 离基地更近、非残血
     near.hp = 1000
     const hurt = placeEnemy(w, 1, 1, 'basic', 'down')
@@ -1376,6 +1377,53 @@ describe('auto-goal 纯规则目标识别', () => {
     expect(cell.row).toBe(24)
     expect(cell.col).toBeGreaterThanOrEqual(4)
     expect(cell.col).toBeLessThanOrEqual(9)
+  })
+
+  it('终局期（剩余敌 ≤3）：所有存活敌车（含闪烁期）都挂 HUNT，不设 SHOOT/NAVIGATE', () => {
+    const w = makeWorld()
+    w.enemiesRemaining = 3
+    const e1 = placeEnemy(w, 20, 3, 'basic', 'left')
+    e1.spawnTimer = 500
+    const e2 = placeEnemy(w, 8, 8, 'basic', 'down')
+    const e3 = placeEnemy(w, 15, 15, 'basic', 'up')
+    const goals = inferGoals(w, { shoot: true, shootStand: true, ringDanger: -1 })
+    expect(goals.some((g) => g.type === GOAL_SHOOT)).toBe(false)
+    expect(goals.some((g) => g.type === GOAL_NAVIGATE)).toBe(false)
+    const ids = goals
+      .filter((g) => g.type === GOAL_HUNT)
+      .map((g) => g.trackId)
+      .sort((a, b) => (a ?? 0) - (b ?? 0))
+    expect(ids).toEqual([e1.id, e2.id, e3.id].sort((a, b) => a - b))
+  })
+
+  it('终局期：boat/decoy/mine/repair/shield 只在严格顺路时拾取，其它道具照常', () => {
+    const mk = (type: PowerUp['type'], col: number, row: number): World => {
+      const w = makeWorld()
+      w.enemiesRemaining = 3
+      placeEnemy(w, 10, 20) // 主目标中心 (11,21)；玩家中心 (4,21) ⇒ 直线 7 格
+      placeItem(w, col, row, 9001, type)
+      return w
+    }
+    for (const type of ['boat', 'decoy', 'mine', 'repair', 'shield'] as const) {
+      // 绕路（不在玩家→主目标的直线上）⇒ 不捡
+      expect(
+        inferGoals(mk(type, 7, 18))
+          .map((g) => g.type)
+          .includes(GOAL_PICKUP),
+      ).toBe(false)
+      // 严格顺路（同一行上，玩家→道具→目标 距离 = 直达距离）⇒ 捡
+      expect(
+        inferGoals(mk(type, 7, 21))
+          .map((g) => g.type)
+          .includes(GOAL_PICKUP),
+      ).toBe(true)
+    }
+    // 清单外的道具绕路仍照常捡
+    expect(
+      inferGoals(mk('star', 7, 18))
+        .map((g) => g.type)
+        .includes(GOAL_PICKUP),
+    ).toBe(true)
   })
 
   it('冰冻期：所有存活敌车都挂 HUNT（含闪烁期），不设 SHOOT/NAVIGATE，保留 PICKUP', () => {

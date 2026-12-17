@@ -29,8 +29,8 @@ function makeWorld(): World {
   world.spawnQueue = []
   world.tanks = []
   world.enemiesSpawned = 0
-  world.enemiesTotal = 1
-  world.enemiesRemaining = 1
+  world.enemiesTotal = 10
+  world.enemiesRemaining = 10 // 非终局期：测普通目标层的提前拦截
   const p = world.player!
   p.spawnTimer = 0
   p.shieldTimer = 0

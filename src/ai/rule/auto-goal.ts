@@ -30,9 +30,11 @@
  * `--no-pickup` 72、`--defend-dist 10` 114 / 6 117、`--pickup-radius 6` 113 / 10 90。
  * 全部选项的逐条实测见 `DECISIONS.md §2026-12-12-auto-goal-*`。
  */
+import { BASE_POS, CELL } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { cellShootsBase } from './base-threat'
+import { vertexForCell } from './freeze'
 import {
   APPROACH_MIN_PLAYER_ROW,
   approachColumnTank,
@@ -87,6 +89,28 @@ import {
   GOAL_SHOOT,
   type GoalTokenLike,
 } from './types'
+
+/** 南下直射车纳入「主 HUNT 优先」前的剂量门（与 `bottomRowPrecursor` 同口径）：太北的车不抢近处目标。 */
+function southLanePriorityThreat(world: World, t: Tank): boolean {
+  if (!downLaneFiringThreat(world, t)) return false
+  if (dBaseOf(t) <= 16) return true
+  const cc = centerCell(t).col
+  return cc >= BASE_POS.col - 4 && cc <= BASE_POS.col + 4
+}
+
+/** 终局期门槛：剩余敌车数（含正在出生的，`world.enemiesRemaining`）≤ 该值即进入终局收尾。 */
+const ENDGAME_ENEMIES = 3
+/**
+ * 终局期也不绕路捡的道具（用户口径 2026-12-17）：`boat` / `decoy` / `mine` / `repair` / `shield`。
+ * 只有严格顺路（去主 HUNT 目标的路上经过，绕路 = 0 格）才捡；其余道具照常。
+ */
+const ENDGAME_ONWAY_PICKUPS: ReadonlySet<string> = new Set([
+  'boat',
+  'decoy',
+  'mine',
+  'repair',
+  'shield',
+])
 
 /**
  * 25×25 顶点格是否落在玩家 2×2 足迹（左上角 `col,row`）里——与执行器的到达判据同口径。
@@ -653,11 +677,80 @@ export function inferGoals(world: World, opts: AutoGoalOptions = {}): GoalTokenL
     }
     out = kept.length > 0 ? kept : goals
   }
+  // 终局期（用户口径 2026-12-17）：剩余敌 ≤3（含正在出生的）时不再站定狙击或绕路跑位，
+  // 所有存活敌车都挂 HUNT target 游猎击杀，且不放行 SHOOT / NAVIGATE goal。
+  if (world.enemiesRemaining > 0 && world.enemiesRemaining <= ENDGAME_ENEMIES) {
+    return endgameGoals(world, opts, out)
+  }
   // 冰冻期（用户口径 2026-12-17）：所有存活敌车都挂 HUNT target，不设 SHOOT / NAVIGATE goal。
   // 仅保留普通目标层算出的 PICKUP（EMP / freeze 等道具在冰期是免费的窗口延长/清场，g182 就是
   // 没捡 EMP 翻负）；HUNT 顺序沿用上一份目标集，避免每 12 拍重排换靶。
   if (world.freezeTimer > 0) return freezeGoals(world, opts, out)
   return out
+}
+
+/** 终局期：全敌 HUNT，只保留严格顺路的指定道具拾取。 */
+function endgameGoals(
+  world: World,
+  opts: AutoGoalOptions,
+  normal: GoalTokenLike[],
+): GoalTokenLike[] {
+  const player = world.player
+  if (!player || !player.alive) {
+    const keep: GoalTokenLike[] = []
+    for (let i = 0; i < normal.length; i++) {
+      const g = normal[i]!
+      if (g.type === GOAL_PICKUP) keep.push(g)
+    }
+    return keep
+  }
+  const defendingNow = defendThreats(world)
+  const ordered = orderedEnemies(world, opts, player, defendingNow)
+  const primary = ordered.length > 0 ? ordered[0]! : null
+  const keep: GoalTokenLike[] = []
+  for (let i = 0; i < normal.length; i++) {
+    const g = normal[i]!
+    if (g.type !== GOAL_PICKUP) continue
+    if (pickupStrictlyOnWay(world, player, g, primary)) keep.push(g)
+  }
+  return huntAllGoals(defendingNow, ordered, keep)
+}
+
+/**
+ * 终局期道具门：`ENDGAME_ONWAY_PICKUPS` 里的道具只有在**严格顺路**（玩家→道具→主 HUNT 目标
+ * 的曼哈顿距离等于玩家→主目标的直达距离）时才保留；其余类型照常保留。
+ */
+function pickupStrictlyOnWay(
+  world: World,
+  player: Tank,
+  pickup: GoalTokenLike,
+  primary: Tank | null,
+): boolean {
+  let type: string | null = null
+  let col = 0
+  let row = 0
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const pc0 = Math.floor((pu.x + pu.w / 2) / CELL)
+    const pr0 = Math.floor((pu.y + pu.h / 2) / CELL)
+    if (vertexForCell(world, pc0, pr0) !== pickup.cell) continue
+    type = pu.type
+    col = pc0
+    row = pr0
+    break
+  }
+  if (type === null || !ENDGAME_ONWAY_PICKUPS.has(type)) return true
+  if (!primary) return false
+  const pc = centerCell(player)
+  const tc = centerCell(primary)
+  const direct = Math.abs(tc.col - pc.col) + Math.abs(tc.row - pc.row)
+  const via =
+    Math.abs(col - pc.col) +
+    Math.abs(row - pc.row) +
+    Math.abs(tc.col - col) +
+    Math.abs(tc.row - row)
+  return via <= direct
 }
 
 function freezeGoals(
@@ -674,21 +767,28 @@ function freezeGoals(
     }
     return keep
   }
+  const defendingNow = defendThreats(world)
+  const ordered = orderedEnemies(world, opts, player, defendingNow)
+  const keep: GoalTokenLike[] = []
+  for (let i = 0; i < normal.length; i++) {
+    const g = normal[i]!
+    if (g.type === GOAL_PICKUP) keep.push(g)
+  }
+  return huntAllGoals(defendingNow, ordered, keep)
+}
+
+/** 冰冻期 / 终局期的敌车排序（稳定，避免每 12 拍重排换靶振荡）。 */
+function orderedEnemies(
+  world: World,
+  opts: AutoGoalOptions,
+  player: Tank,
+  defendingNow: Tank[],
+): Tank[] {
   const enemies: Tank[] = []
   for (let i = 0; i < world.allTanks.length; i++) {
     const t = world.allTanks[i]!
     if (t.alive && t.allegiance === 'enemy') enemies.push(t)
   }
-  const out: GoalTokenLike[] = []
-  const defendingNow = defendThreats(world)
-  if (defendingNow.length > 0) {
-    out.push({ type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 })
-  }
-  for (let i = 0; i < normal.length; i++) {
-    const g = normal[i]!
-    if (g.type === GOAL_PICKUP) out.push(g)
-  }
-  if (enemies.length === 0) return out
   const ordered: Tank[] = []
   // 排序（冻结期每拍重算也不抖）：
   //   ① 玩家 5 格内的贴身车优先（普通层的 close 规则；g194 走近 879 后要先打它）；
@@ -726,6 +826,20 @@ function freezeGoals(
     }
     return threatScore(world, a, null, 0) - threatScore(world, b, null, 0) || a.id - b.id
   })
+  return ordered
+}
+
+/** 全敌 HUNT 目标集：DEFEND 状态标记 + 保留项（PICKUP）+ 每辆敌车一个 HUNT token。 */
+function huntAllGoals(
+  defendingNow: Tank[],
+  ordered: Tank[],
+  keep: GoalTokenLike[],
+): GoalTokenLike[] {
+  const out: GoalTokenLike[] = []
+  if (defendingNow.length > 0) {
+    out.push({ type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 })
+  }
+  for (let i = 0; i < keep.length; i++) out.push(keep[i]!)
   for (let i = 0; i < ordered.length; i++) {
     const t = ordered[i]!
     const tc = centerCell(t)
@@ -1040,22 +1154,32 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       }
     }
   }
-  // **南下可直射车最高 HUNT 优先级**（用户口径，独立臂 RULE_HUNT_SOUTH_PRI=1）：
-  // g154 真凶 926 从 col0 南下、到底行朝右打基地；c5 只在它压到底行才认出，太晚。
-  // 提前让 downLaneFiringThreat=true 的车拿最高 HUNT 优先级；hunt+defend 叠加的车仍可盖过。
-  if (process.env.RULE_HUNT_SOUTH_PRI === '1') {
-    let south: typeof best = null
-    for (let i = 0; i < tanks.length; i++) {
-      const t = tanks[i]!
-      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-      if (!downLaneFiringThreat(world, t)) continue
-      if (
-        !south ||
-        threatScore(world, t, player, closeBonus) < threatScore(world, south, player, closeBonus)
-      )
-        south = t
+  // **南下可直射车最高 HUNT 优先级**（用户口径 2026-12-17，g19 k=900）：
+  // 敌车一开始南下、且该列一路到底行无钢、底行可直射基地/环墙（`downLaneFiringThreat`）时，
+  // 它就该是主 HUNT，压过没有基地威胁的其它 HUNT target（如 k=900 的 801 分更低但无威胁）。
+  // 门：已有 DEFEND 威胁、或当前 best 本身就在威胁基地（lane base/ring、直射基地格、底行横向车）
+  // 时不抢主目标 —— 否则会重演 g154 的 468：正在拆家的车没带 defend 标记，被远处南下车盖过。
+  if (best) {
+    const bestThreatensBase =
+      laneAhead(world, best) === 'base' ||
+      laneAhead(world, best) === 'ring' ||
+      cellShootsBase(world, centerCell(best).col, centerCell(best).row) ||
+      bottomRowLaneThreat(world.tileMap, best, world.frame) ||
+      southLanePriorityThreat(world, best)
+    if (!defending && !bestThreatensBase) {
+      let south: Tank | null = null
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (!southLanePriorityThreat(world, t)) continue
+        if (
+          !south ||
+          threatScore(world, t, player, closeBonus) < threatScore(world, south, player, closeBonus)
+        )
+          south = t
+      }
+      if (south) best = south
     }
-    if (south && (!defending || defendList[0]!.id === south.id)) best = south
   }
   // 基地带 leash（目标层，用户口径 2026-12-16）：前驱出现 + 基地受损 + 玩家在基地带附近时，
   // 目标离基地太远（dBase≥18）就不再追出去（g0 追 965 横跨全图 / g194 追 636、874 北上），

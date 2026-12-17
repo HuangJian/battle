@@ -4,8 +4,8 @@
  * 钉六件事：
  *   ① GUARD：基地另一侧 + 来不及回防 ⇒ 按；已有友军守卫 ⇒ 不叠；
  *   ② FRENZY：火线 ≥2 个基地威胁敌 ⇒ 按（朝向不对先转，下一拍再按）；
- *   ③ FRENZY：会打到自家基地 ⇒ 绝不按；
- *   ④ FRENZY：残血 + 无对枪优势 ⇒ 单个基地威胁敌也按；
+ *   ③ FRENZY：会打到自家基地/环墙（含被敌车挡住后面的弹道）⇒ 绝不按；
+ *   ④ FRENZY：残血 + 无对枪优势 ⇒ 单个直击基地敌也按；仅打环墙或敌火力更低 ⇒ 不按；
  *   ⑤ 高价值道具 6 格内取消基地兜底 120 拍锁；
  *   ⑥ DEFEND 底行横车禁 solo 80 拍 crossWait，残血一枪可收时保留。
  */
@@ -93,9 +93,10 @@ describe('x202 polish — super items', () => {
 
   it('FRENZY：火线 2 个直击基地/环墙车 ⇒ 按；朝向不对先转向，不按', () => {
     const w = makeWorld()
-    positionPlayer(w, 5, 24, 'up') // 底行，先朝上
-    placeEnemy(w, 8, 24, 'basic', 'right') // 右行到基地/环墙
-    placeEnemy(w, 10, 24, 'basic', 'right')
+    positionPlayer(w, 5, 20, 'up') // 先朝上，面向右火线上的两辆基地威胁车
+    w.tileMap.grid[23]![11] = 'brick' // 环墙砖：右侧车朝下打环墙
+    placeEnemy(w, 10, 20, 'basic', 'down') // 只打环墙
+    placeEnemy(w, 11, 20, 'basic', 'down') // 直击基地列
     w.frenzyStock = 1
     const ctl = new GoalController(w)
     const first = superItems(w, ctl)
@@ -117,18 +118,56 @@ describe('x202 polish — super items', () => {
     expect(superItems(w, ctl).frenzy).toBe(false)
   })
 
-  it('FRENZY：残血且该方向无对枪优势 ⇒ 单个基地威胁敌也按', () => {
+  it('FRENZY：弹道会击中自家环墙（即使先有敌车挡着）⇒ 绝不按', () => {
     const w = makeWorld()
-    positionPlayer(w, 5, 24, 'right')
+    positionPlayer(w, 0, 24, 'right')
+    placeEnemy(w, 4, 24, 'basic', 'right')
+    placeEnemy(w, 8, 24, 'basic', 'right')
+    // 环墙左列两块砖：敌方只打得到环墙，玩家朝右的连发同样会命中环墙。
+    w.tileMap.grid[24]![11] = 'brick'
+    w.tileMap.grid[25]![11] = 'brick'
+    w.frenzyStock = 1
+    const ctl = new GoalController(w)
+    expect(superItems(w, ctl).frenzy).toBe(false)
+  })
+
+  it('FRENZY：残血且该方向无对枪优势 ⇒ 单个直击基地敌也按', () => {
+    const w = makeWorld()
+    positionPlayer(w, 5, 20, 'right')
     w.player!.hp = Math.floor(w.player!.maxHp * 0.5)
-    // power 车 = 明确「无对枪优势」；朝右直行能打到基地/环墙。
-    placeEnemy(w, 8, 24, 'power', 'right')
+    // power 车 = 明确「无对枪优势」且开火频率高于玩家；在基地列上直击基地，但玩家右向弹道不经过基地/环墙。
+    placeEnemy(w, 11, 20, 'power', 'down')
     w.frenzyStock = 1
     const ctl = new GoalController(w)
     expect(superItems(w, ctl).frenzy).toBe(true)
 
     // 满血时同一场景不放（残血门）。
     w.player!.hp = w.player!.maxHp
+    expect(superItems(w, ctl).frenzy).toBe(false)
+  })
+
+  it('FRENZY：残血单敌只打得到环墙、打不到基地 ⇒ 不按', () => {
+    const w = makeWorld()
+    positionPlayer(w, 10, 4, 'down')
+    // 环墙格 (11,23) 的砖挡住基地：敌车沿该列只能打到环墙。
+    w.tileMap.grid[23]![11] = 'brick'
+    placeEnemy(w, 10, 6, 'power', 'down')
+    w.player!.hp = Math.floor(w.player!.maxHp * 0.5)
+    w.frenzyStock = 1
+    const ctl = new GoalController(w)
+    expect(superItems(w, ctl).frenzy).toBe(false)
+  })
+
+  it('FRENZY：残血单敌但开火频率低于玩家（玩家有对枪优势）⇒ 不按', () => {
+    const w = makeWorld()
+    positionPlayer(w, 5, 24, 'right')
+    w.player!.hp = Math.floor(w.player!.maxHp * 0.5)
+    // armor 0.90× 比玩家 1.05× 慢；朝右直行能打到基地。
+    placeEnemy(w, 8, 24, 'armor', 'right')
+    // 另一辆炮口压着玩家：让 duelAdvantage=false，隔离火力（开火频率）门。
+    placeEnemy(w, 3, 24, 'basic', 'right')
+    w.frenzyStock = 1
+    const ctl = new GoalController(w)
     expect(superItems(w, ctl).frenzy).toBe(false)
   })
 })

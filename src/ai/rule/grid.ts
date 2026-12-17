@@ -350,6 +350,57 @@ export function baseInLine(
   return false
 }
 
+/**
+ * 朝 dir 的弹道是否击中自家基地或环墙砖（地形口径，**忽略坦克遮挡**）。
+ *
+ * 给 FRENZY 的「绝不朝自家基地/环墙开火」门用：狂暴宣泄连发多颗子弹，先打掉挡路的敌车后
+ * 后续子弹仍会命中原弹道上的基地/环墙，所以不能像 `baseInLine` 那样被拦路坦克豁免；
+ * 也不受 `freezeTimer` 限制（平时同样保护环墙）。
+ */
+export function baseOrRingInLine(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+): boolean {
+  const v = DIR_VECTORS[dir]
+  if (v.dx === 0 && v.dy === 0) return false
+  const bx = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
+  const by = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  const grid = world.tileMap.grid
+  if (v.dy !== 0) {
+    const c0 = Math.floor(bx / CELL)
+    const c1 = Math.floor((bx + BULLET - 1) / CELL)
+    let row = Math.floor(by / CELL) + v.dy
+    for (let guard = 0; guard < GRID; guard++, row += v.dy) {
+      if (row < 0 || row >= GRID) return false
+      let wall = false
+      for (let c = c0; c <= c1; c++) {
+        if (c < 0 || c >= GRID) continue
+        const t = grid[row]![c]!
+        if (t === 'base' || (t === 'brick' && isBaseRingCell(c, row))) return true
+        if (t === 'brick' || t === 'steel' || t === 'water') wall = true
+      }
+      if (wall) return false
+    }
+    return false
+  }
+  const r0 = Math.floor(by / CELL)
+  const r1 = Math.floor((by + BULLET - 1) / CELL)
+  let col = Math.floor(bx / CELL) + v.dx
+  for (let guard = 0; guard < GRID; guard++, col += v.dx) {
+    if (col < 0 || col >= GRID) return false
+    let wall = false
+    for (let r = r0; r <= r1; r++) {
+      if (r < 0 || r >= GRID) continue
+      const t = grid[r]![col]!
+      if (t === 'base' || (t === 'brick' && isBaseRingCell(col, r))) return true
+      if (t === 'brick' || t === 'steel' || t === 'water') wall = true
+    }
+    if (wall) return false
+  }
+  return false
+}
+
 /** 下一步的 2×2 足迹是否与一辆存活敌车重叠（被顶住的直接原因）。 */
 /**
  * 下一步（整格）被哪辆敌车占住 —— **包含 `spawnTimer > 0` 的生成动画中敌人**。
