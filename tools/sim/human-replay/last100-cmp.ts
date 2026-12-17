@@ -4,6 +4,21 @@
  * 用法：
  *   bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --out tmp/last100
  *
+ * 批量导出「接管转负」局的规则臂录像（--replay-out 给**目录**时启用）：
+ *   bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --tail 2000 \
+ *     --out tmp/replays --replay-out reports/replays [--replay-filter worse]
+ *   命中的局导出为 `reports/replays/g<game>-t<tail>-rule-takeoff.replay`，
+ *   筛选口径缺省 `worse`（人类赢、规则没赢），可选 `better` / `all`。
+ *
+ * 单局导出（精确路径，需配 `--trace-game`）：
+ *   GAME_ID=165 TAIL=2000 bun tools/sim/human-replay/last100-cmp.ts \
+ *     --games 202 --jobs 1 --tail $TAIL --out tmp/replays --trace-game $GAME_ID \
+ *     --replay-out reports/replays/g165-t$TAIL-rule-takeoff.replay
+ *
+ * 人类臂产物缓存：录像确定 ⇒ 同一 (line, labels, tail) 的人类臂读数恒定，首次运行后落盘
+ * `tmp/last100-human-cache/<game>.json`（含接管点快照），二次运行直接复用、跳过人类臂仿真；
+ * `--human-cache <dir>` 换目录，`--no-human-cache` 关闭。trace 诊断不随缓存复用。
+ *
  * 产出 `rows.ndjson` + `report.md`，并打印摘要。逐阶段读数（拍 / 击杀 / 基地掉血 / 玩家掉血 /
  * 开火 / dBase）按目标集签名汇总；两臂的阶段序列、切换计数与逐 tick 一致率同表。
  */
@@ -11,7 +26,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defaultWorkerCount, WorkerPool } from '../../lib/worker-pool'
 import { parseReplayFile } from '../../../src/replay/file'
-import type { Last100Row, Last100Task, Phase } from './last100-cmp-run'
+import type { Last100Row, Last100Task, Phase, ReplayFilter } from './last100-cmp-run'
 
 const argv = process.argv.slice(2)
 const argNum = (flag: string, dflt: number): number => {
@@ -32,9 +47,28 @@ const over = overRaw ? (JSON.parse(overRaw) as Record<string, number | boolean>)
 const replayOut = argv.includes('--replay-out')
   ? argv[argv.indexOf('--replay-out') + 1]!
   : undefined
+// --replay-out 以 `.replay` 结尾 = 单文件模式（精确路径，配 `--trace-game`）；
+// 否则视为目录 = 批量导出模式（命中局自动命名 `g<game>-t<tail>-rule-takeoff.replay`）。
+let replayMode: 'file' | 'dir' | undefined
+if (!replayOut) replayMode = undefined
+else if (replayOut.endsWith('.replay')) replayMode = 'file'
+else replayMode = 'dir'
+// 批量导出的结局筛选：worse=人类赢规则没赢（接管转负，缺省）· better=规则赢人类没赢 · all。
+const filterRaw = argv.includes('--replay-filter')
+  ? argv[argv.indexOf('--replay-filter') + 1]!
+  : 'worse'
+const replayFilter: ReplayFilter =
+  filterRaw === 'better' || filterRaw === 'all' ? filterRaw : 'worse'
 const LABELS = argv.includes('--labels')
   ? argv[argv.indexOf('--labels') + 1]!
   : 'tmp/human-goal-labels-x202'
+// 人类臂产物缓存目录：录像确定 ⇒ 同 (line, labels, tail) 的人类臂读数恒定，二次运行直接复用。
+// `--no-human-cache` 关闭；缺省 tmp/last100-human-cache。
+const HUMAN_CACHE = argv.includes('--no-human-cache')
+  ? undefined
+  : argv.includes('--human-cache')
+    ? argv[argv.indexOf('--human-cache') + 1]!
+    : 'tmp/last100-human-cache'
 const REPLAYS =
   argv.find((a) => a.endsWith('.ndjson')) ?? 'nn-demo/human-classic35-hard-x202.ndjson'
 
@@ -60,7 +94,14 @@ for (let g = 0; g < Math.min(games, lines.length); g++) {
     every,
     trace: traceGame >= 0 && g === traceGame,
     over: over ?? (lowHp > 0 ? { lowHpRetreat: lowHp } : undefined),
-    replayOut: tasks.length === 0 ? replayOut : undefined,
+    // 单文件模式只导出目标局（未指定 --trace-game 时退回旧行为 = 第一个任务）。
+    replayOut:
+      replayMode === 'file' && (g === traceGame || (traceGame < 0 && tasks.length === 0))
+        ? replayOut
+        : undefined,
+    replayDir: replayMode === 'dir' ? replayOut : undefined,
+    replayFilter,
+    humanCacheDir: HUMAN_CACHE,
   })
 }
 
@@ -242,6 +283,10 @@ const hW = rows.filter((r) => r.hWin).length
 const rW = rows.filter((r) => r.rWin).length
 const better = rows.filter((r) => r.rWin && !r.hWin)
 const worse = rows.filter((r) => !r.rWin && r.hWin)
+/** 本批实际导出了录像的局（单文件或批量模式，由 worker 决定并回传路径）。 */
+const exported = rows.filter((r) => r.replayFile)
+/** 人类臂产物命中缓存的局数（跳过人类臂仿真）。 */
+const cacheHits = rows.filter((r) => r.hCached).length
 const hPhases = rows.flatMap((r) => r.hPhases)
 // 阶段表用**同一时间窗**（前 `tail` 拍）；规则多打的终局尾巴单列在结局表里。
 const rPhases = rows.flatMap((r) => r.rPhasesH)
@@ -282,6 +327,11 @@ L.push(
     .slice(0, 8)
     .map(([k, v]) => `${k} ${v}`)
     .join(' · ')}`,
+)
+L.push(
+  HUMAN_CACHE
+    ? `- 人类臂缓存：命中 **${cacheHits}/${n}**（\`${HUMAN_CACHE}\`）`
+    : '- 人类臂缓存：关闭',
 )
 L.push('')
 L.push('## 结局')
@@ -635,6 +685,28 @@ for (const r of worse.slice(0, 25)) {
   )
 }
 L.push('')
+if (replayMode === 'dir') {
+  const filterText =
+    replayFilter === 'worse'
+      ? '人类赢、规则没赢（接管转负）'
+      : replayFilter === 'better'
+        ? '规则赢、人类没赢'
+        : '全部'
+  L.push('## 导出录像（规则接管）')
+  L.push('')
+  L.push(
+    `- 目录 \`${replayOut}\` · 筛选 \`${replayFilter}\`（${filterText}）· 导出 **${exported.length}/${n}** 局`,
+  )
+  L.push('')
+  L.push('| game | 人类结局（拍） | 规则结局（拍） | 文件 |')
+  L.push('|---:|---|---|---|')
+  for (const r of exported.slice(0, 50)) {
+    L.push(
+      `| ${r.game} | 赢 ${r.hTicks} | ${r.rWin ? '赢' : r.rBaseDead ? '拆' : r.rDead ? '亡' : '超时'} ${r.rTicks} | ${r.replayFile ?? ''} |`,
+    )
+  }
+  L.push('')
+}
 L.push('## 双方都输的局（人类 0 胜 · 规则 0 胜）')
 L.push('')
 L.push(
@@ -679,6 +751,35 @@ L.push('')
 const text = L.join('\n')
 writeFileSync(join(outDir, 'report.md'), text + '\n', 'utf8')
 console.log(text)
+if (exported.length > 0) {
+  // 导出清单（game / 两臂结局 / 文件），便于脚本化取用。
+  writeFileSync(
+    join(outDir, 'exported-replays.ndjson'),
+    exported
+      .map((r) =>
+        JSON.stringify({
+          game: r.game,
+          tail,
+          hWin: r.hWin,
+          hTicks: r.hTicks,
+          rWin: r.rWin,
+          rEndState: r.rEndState,
+          rTicks: r.rTicks,
+          replayFile: r.replayFile,
+        }),
+      )
+      .join('\n') + '\n',
+    'utf8',
+  )
+}
+if (replayMode === 'dir') {
+  console.log(
+    `[replay-export] filter=${replayFilter} exported=${exported.length}/${n} dir=${replayOut}`,
+  )
+}
+console.log(
+  `[human-arm-cache] hit=${cacheHits}/${n}${HUMAN_CACHE ? ` dir=${HUMAN_CACHE}` : ' (off)'}`,
+)
 if (traceGame >= 0) {
   const tr = rows[0]?.trace ?? []
   writeFileSync(join(outDir, 'trace.txt'), tr.join('\n') + '\n', 'utf8')

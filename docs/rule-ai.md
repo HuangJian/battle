@@ -74,12 +74,18 @@ bun tools/sim/human-replay/auto-goal-death-cmp.ts --out tmp/death-cmp
 bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 8 --tail 500 --out tmp/last500
 
 # 导出 Rule AI 接管人类录像 g61 最后 1000 拍录像，供用户分析 Rule AI 的问题，优化对齐策略
-export GAME_ID=165 && \
-export TAIL=2000 && \
+export GAME_ID=61 && \
+export TAIL=1000 && \
 bun tools/sim/human-replay/last100-cmp.ts \
   --games 202 --jobs 1 --tail $TAIL \
   --out tmp/replays --trace-game $GAME_ID \
   --replay-out "reports/replays/g${GAME_ID}-t${TAIL}-rule-takeoff.replay"
+
+# 导出 Rule AI 接管人类录像最后 2000 拍，人类能赢但是 Rule AI 告负的录像，供用户分析 Rule AI 的问题，优化对齐策略
+bun tools/sim/human-replay/last100-cmp.ts \
+  --games 202 --jobs 8 --tail 2000 --replay-filter worse \
+  --out tmp/last100 \
+  --replay-out reports/replays
 
 # 关卡 × seed 整局评估（本机常驻 bun worker 池；--policy god --local-pool 为同口径对照臂）
 bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
