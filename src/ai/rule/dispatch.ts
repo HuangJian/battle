@@ -20,7 +20,8 @@ import { GRID } from '../../constants'
 import type { World } from '../../game/World'
 import { fireReady } from './aim'
 import type { GoalController } from './controller'
-import { freezeCooldownItem, planFreezeGoals, type FreezePolicyOptions } from './freeze'
+import { freezeCooldownItem, type FreezePolicyOptions } from './freeze'
+import { planGoals } from './goals/goal-planner'
 import { GOAL_HUNT } from './types'
 
 export type FreezeMode = NonNullable<FreezePolicyOptions['mode']>
@@ -75,7 +76,14 @@ export class GoalDispatcher {
       if (t && t.alive) st.skip.add(id)
       else st.skip.delete(id)
     }
-    const plan = planFreezeGoals(world, { ...this.policy, mode, skipEnemyIds: st.skip })
+    const plan = planGoals(
+      world,
+      {},
+      {
+        planner: 'singlePrimary',
+        freezePolicy: { ...this.policy, mode, skipEnemyIds: st.skip },
+      },
+    )
     const changed = plan.signature !== st.lastSig
     if (plan.goals.length === 0) {
       st.lastSig = plan.signature

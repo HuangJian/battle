@@ -3,116 +3,17 @@
  */
 import { GRID, type Direction } from '../../constants'
 import type { World } from '../../game/World'
-import type { Tank } from '../../types'
 import { findPath, type Cell } from '../../utils/pathfind'
-import { tierBits } from './goal-set'
-import {
-  A1_DRIFT_AGE_MAX,
-  A1_DRIFT_MAX,
-  A1_DRIFT_TICKS_PER_CELL,
-  COVER_ROUTE_SCORE_K,
-  FIRE_ROUTE_SCORE_K,
-  N,
-  TURN_COST_CELLS,
-} from './tuning'
-import { centerCell, enemiesByDistance, tankCell } from './grid'
+import { COVER_ROUTE_SCORE_K, FIRE_ROUTE_SCORE_K, N, TURN_COST_CELLS } from './tuning'
 import { RING_CELLS } from '../../utils/base-ring'
-import type { GoalTokenLike } from './types'
 
-/** 按敌槽（1..4，像素距离排序）取敌人；槽越界/无敌人 ⇒ null。 */
-export function pickEntityAtSlot(world: World, slot: number): Tank | null {
-  const player = world.player
-  if (!player) return null
-  const enemies = enemiesByDistance(world, player)
-  if (enemies.length === 0) return null
-  const idx = Math.min(enemies.length - 1, Math.max(1, slot) - 1)
-  return enemies[idx] ?? null
-}
-
-/** 目标 → 格（top-left 口径，与 `utils/pathfind` 的 `Cell` 一致）。 */
-export function cellOf(world: World, g: GoalTokenLike): Cell | null {
-  const kind = g.targetKind ?? 1
-  if (kind === 1) {
-    const cell = g.cell ?? -1
-    if (cell < 0 || cell >= N * N) return null
-    return { col: cell % N, row: (cell / N) | 0 }
-  }
-  const pick = pickEntityAtSlot(world, g.slot ?? 1)
-  return pick ? tankCell(pick) : null
-}
-
-/**
- * A1 身份匹配：存活敌人里 tier/bonus 与 `key` 相等、中心格离 `from` 曼哈顿 ≤ `maxDrift`，
- * 取最近者（平局取小 id）。零 RNG、每拍一次线性扫描（≤ 敌人上限）。
- *
- * `maxDrift` 由调用方给（`driftBudget()`）：matchKey 的 cell26 是打包拍的位置，目标排队越久
- * 越旧（HUNT 多敌时第 2、第 3 个目标常隔几十拍才轮到）⇒ 固定 ±2 会当场判 invalid。
- */
-export function matchEntity(
-  world: World,
-  key: { tier: number; bonus: boolean; cell26: number },
-  from: Cell,
-  maxDrift: number,
-  /** 允许匹配的出生闪烁期目标 id（缺省 undefined = 不匹配任何闪烁期敌车）。 */
-  spawnId?: number,
-): Tank | null {
-  let best: Tank | null = null
-  let bestDist = Infinity
-  const tanks = world.allTanks
-  for (let i = 0; i < tanks.length; i++) {
-    const t = tanks[i]!
-    // 出生闪烁期只有目标集明确指向的那辆可被锁定（DEFEND/HUNT 在出生位威胁基地时）；
-    // 其余闪烁期敌车仍不可当作普通 HUNT 目标（否则 token 失配会误抓刚出生的车）。
-    if (!t.alive || t.allegiance !== 'enemy') continue
-    if (t.spawnTimer > 0 && t.id !== spawnId) continue
-    if (tierBits(t.aiState?.level) !== key.tier || !!t.bonus !== key.bonus) continue
-    const c = centerCell(t)
-    const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
-    if (d > maxDrift) continue
-    if (d < bestDist || (d === bestDist && best !== null && t.id < best.id)) {
-      best = t
-      bestDist = d
-    }
-  }
-  return best
-}
-
-/**
- * HUNT 宽松匹配（A/B，见 `types.GoalControllerOptions.huntRelaxMatch`）：
- * matchKey 身份失配时退化成「离参考格最近的存活敌车」（忽略 tier/bonus）。
- * 理由：HUNT 的完成语义是「清场」，具体是哪一辆不重要；而排队目标常因漂移预算
- * （封顶 12 格）或 tier 变化被反复判 invalid ⇒ 执行器原地打转（hunt-gap 实测
- * invalid 计数以千计、干等拍 500+）。
- */
-export function nearestEnemy(
-  world: World,
-  from: Cell,
-  allowedIds?: ReadonlySet<number>,
-): Tank | null {
-  let best: Tank | null = null
-  let bestDist = Infinity
-  for (const t of world.allTanks) {
-    if (!t.alive || t.allegiance !== 'enemy') continue
-    if (allowedIds && !allowedIds.has(t.id)) continue // 只在任务目标集内退化（单目标场景不抓错人）
-    const c = centerCell(t)
-    const d = Math.abs(c.col - from.col) + Math.abs(c.row - from.row)
-    if (d < bestDist || (d === bestDist && best !== null && t.id < best.id)) {
-      best = t
-      bestDist = d
-    }
-  }
-  return best
-}
-
-/**
- * A1 漂移预算（格）：基准 `A1_DRIFT_MAX` + 距上次确认的拍数 / `A1_DRIFT_TICKS_PER_CELL`，
- * 封顶 `A1_DRIFT_AGE_MAX`。敌人最快约 1.5px/拍 ⇒ 1 格 ≈ 11 拍；用 8 拍/格留余量。
- */
-export function driftBudget(frame: number, goalsFrame: number, lastMatchFrame: number): number {
-  const anchor = lastMatchFrame >= 0 ? lastMatchFrame : goalsFrame
-  const age = Math.max(0, frame - anchor)
-  return Math.min(A1_DRIFT_AGE_MAX, A1_DRIFT_MAX + Math.floor(age / A1_DRIFT_TICKS_PER_CELL))
-}
+export {
+  pickEntityAtSlot,
+  cellOf,
+  matchEntity,
+  nearestEnemy,
+  driftBudget,
+} from './goals/goal-identity'
 
 /**
  * 目标站位选择（2026-12-10）：同一个目标常有 4 个「2×2 足迹覆盖它」的左上角。

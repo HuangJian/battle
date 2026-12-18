@@ -18,13 +18,12 @@ import { join, relative, posix } from 'node:path'
  * 与 ALLOWLIST_COUNT 并在计划里记一行。
  */
 
-const ALLOWLIST_COUNT = 5
+const ALLOWLIST_COUNT = 4
 
 /** 当前基线违规（file:rule 形式）。只减不增（P0 11 → P1 5 → P3 1 → P6 0）。 */
 const ALLOWLIST: readonly string[] = [
-  'findPath:auto-goal.ts',
   'findPath:controller.ts',
-  'findPath:freeze.ts',
+  'findPath:goals/freeze-goals.ts',
   'findPath:pathing.ts',
   'moveDir:controller.ts',
 ]
