@@ -45,98 +45,16 @@ import { pickStance } from './aim'
 import { laneAhead } from './seal'
 import { ROUTE_TICKS_PER_CELL } from './tuning'
 import { matchKeyOf } from './goal-set'
+import type { FreezePhase, FreezeReason } from './contracts/goal'
+import type { FreezePolicyOptions } from './contracts/options'
 
-export type FreezePhase = 'early' | 'mid' | 'late'
-export type FreezeReason = 'base' | 'engage' | 'pickup' | 'reposition' | 'none'
+export type { FreezePhase, FreezeReason } from './contracts/goal'
 
 /** 合并缺省后的选项（除 `skipEnemyIds` 外全部必填）。 */
 type FreezeOpts = Required<Omit<FreezePolicyOptions, 'skipEnemyIds'>> &
   Pick<FreezePolicyOptions, 'skipEnemyIds'>
 
-export interface FreezePolicyOptions {
-  /** 基地威胁半径（格）：`laneAhead ∈ {base, ring}` 且敌车离基地 ≤ 它 ⇒ P0。缺省 12（defend 族同口径）。 */
-  baseThreatCells?: number
-  /** 交战半径：最近敌 ≤ 它 ⇒ 交战优先。缺省 10。 */
-  engageCells?: number
-  /** 后期交战半径。缺省 **0**（普查：人类晚期只在 ≤6 格仍交战，且整体转向拾取/回位）。 */
-  lateEngageCells?: number
-  /** 拾取半径（格）。缺省 **14**（后期拾取优先；早期/中期只在没有 10 格内敌人时用作兜底）。 */
-  pickupCells?: number
-  /**
-   * 优先级模式（A/B 用）：
-   *   · `score`（缺省，2026-12-12 用户口径）：**没有固定优先级** —— 敌人/道具一起按 A* 路线长度打分，
-   *     距离接近（≤`densityToleranceCells`）时选「敌人+道具更密集」的方向；
-   *     中/后期给基地威胁与 freeze/fence/bomb 加距离折扣；boom 与 bonus 车有掉落权衡；
-   *   · `near` / `combat` / `underfoot` / `item`：旧固定优先级臂（保留复现）。
-   */
-  mode?: 'score' | 'combat' | 'underfoot' | 'item' | 'near'
-  /** `near` 模式的拾取半径（格）。缺省 3。 */
-  pickupNearCells?: number
-  /** 中期（25–66%）专用的脚边拾取半径（格）；缺省 = `pickupNearCells`（3）。 */
-  midPickupNearCells?: number
-  /** `score` 模式：两个候选的路线长度差 ≤ 它时，改选「周围敌人+道具更多」的那个（格）。缺省 2。 */
-  densityToleranceCells?: number
-  /** `score` 模式：密度统计半径（格）。缺省 3。 */
-  densityRadiusCells?: number
-  /** `score` 模式：中/后期给基地威胁敌人的路线折扣（格）。缺省 6。 */
-  baseThreatBonusCells?: number
-  /** `score` 模式：中/后期给 freeze/fence/bomb 道具的路线折扣（格）。缺省 3。 */
-  specialItemBonusCells?: number
-  /** `score` 模式：后期给**所有**道具的路线折扣（格）。缺省 0（A/B 用）。 */
-  lateItemBonusCells?: number
-  /**
-   * `score` 模式：候选落在玩家当前朝向的射线走廊（横向 ≤1 格）时的路线折扣（格）。
-   * 用户 2026-12-12「开火打击目标时沿火线向下一个敌人/道具靠近」的选目标版。缺省 0（A/B 用）。
-   */
-  lineBonusCells?: number
-  /**
-   * `score` 模式：敌人路线长度的折扣（格）。语义是「火线覆盖 ≈ 在目标外 2–5 格就能打」，
-   * 路线到敌人格会高估击杀成本。缺省 0（A/B 用）。
-   */
-  enemyLenDiscountCells?: number
-  /** `score` 模式：冻结道具的路线折扣（格，全期；捡到 = +20s 零风险）。缺省 2。 */
-  freezeItemBonusCells?: number
-  /**
-   * `score` 模式：后期（剩余 ≤25%）只把**这个格距内**的敌人纳入候选（0 = 不限；
-   * 基地威胁不受限）。缺省 0 = 现状（A/B 臂用）—— 2026-12-12 数据分析显示
-   * score 的拾取缺口集中在冰后/晚期：晚期仍在按 A* 打分挑近敌打，而缺省臂把
-   * 晚期交战半径压到 0 后专心扫道具。>0 时给「晚期先扫货」一个硬闸。
-   */
-  lateEnemyMaxCells?: number
-  /**
-   * `score` 模式：boom 与精英怪（bonus 车）的掉落权衡（格）。若最近 bonus 车的路线长度
-   * ≤（boom 路线长度 + 该值），先点杀它拿掉落、再回来捡 boom；否则直接 boom 清场
-   * （boom 击杀不掉道具）。缺省 2。
-   */
-  boomEliteMarginCells?: number
-  /** 后期阈值（归一化剩余）。缺省 0.25（plan §4.2 用户先验）。 */
-  lateRem?: number
-  /** 早期阈值。缺省 0.66。 */
-  earlyRem?: number
-  /** 副目标：主目标为 HUNT 时，脚边道具（≤ 该格数）挂第二槽。缺省 2，0 = 关。 */
-  secondaryPickupCells?: number
-  /** 副目标：主目标为 PICKUP 时，近敌（≤ 该格数）挂第二槽。缺省 6，0 = 关。 */
-  secondaryHuntCells?: number
-  /**
-   * **冻结道具优先**（2026-12-11 普查追加）：冰期捡到 `freeze` 道具 = `freezeTimer += 20s`，
-   * 是人类冰期比执行器长的唯一来源（人类冻结段 p90 1,720 拍 vs 执行器 1,199 拍）。
-   * 缺省 **true**（配对 A/B：击杀 433→449、命中 1,175→1,249、拾取 127→151、冰拍 +2.4k）。
-   */
-  freezeItemFirst?: boolean
-  /**
-   * 道具到期紧急度（拍）：`剩余寿命 − 路线耗时 ≤ 该值` 的道具插队拾取（不止冻结道具）。
-   * 缺省 0 = 关。`ROUTE_TICKS_PER_CELL` 与控制器 `itemSlackTicks()` 同口径。
-   */
-  itemUrgencyTicks?: number
-  /**
-   * **顺路拾取**（并行载体，0 = 关）：主目标是 HUNT 时，若某道具满足
-   * `(玩家→道具)+(道具→目标) − (玩家→目标) ≤ N`，把它并进目标集。控制器按 canonical 序
-   * 把 PICKUP 排在 HUNT 前 ⇒ 先顺手捡、再回到目标，不打断主线（副槽完成率单独报）。
-   */
-  onRoutePickupCells?: number
-  /** 跳过这些敌车 id（调度器用来跳过已判不可达的目标；只影响实体目标的候选）。 */
-  skipEnemyIds?: ReadonlySet<number>
-}
+export type { FreezePolicyOptions } from './contracts/options'
 
 export interface FreezePlan {
   phase: FreezePhase

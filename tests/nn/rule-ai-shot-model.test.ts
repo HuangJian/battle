@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { BULLET, CELL, GRID } from '../../src/constants'
 import type { Direction } from '../../src/constants'
 import type { StageData, Tank } from '../../src/types'
@@ -381,7 +381,17 @@ describe('shot-model：炮口/命中盒/地形口径', () => {
 
 describe('防回退：单一预测核心', () => {
   const dir = join(import.meta.dir, '../../src/ai/rule')
-  const files = readdirSync(dir).filter((f) => f.endsWith('.ts'))
+  // 递归扫描子目录（plan/rule-ai-module-refactor.plan.md G3）：P6 归位后
+  // 实现在 core/ 等子目录，只扫顶层会静默漏检。
+  const walk = (d: string, out: string[] = []): string[] => {
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      const full = join(d, ent.name)
+      if (ent.isDirectory()) walk(full, out)
+      else if (ent.name.endsWith('.ts')) out.push(full)
+    }
+    return out
+  }
+  const files = walk(dir).map((full) => ({ full, rel: relative(dir, full).split('\\').join('/') }))
 
   it('src/ai/rule 不再出现旧预测 API / 死开关', () => {
     const banned = [
@@ -392,19 +402,19 @@ describe('防回退：单一预测核心', () => {
       'aimBox',
       'fireBox',
     ]
-    for (const f of files) {
-      const src = readFileSync(join(dir, f), 'utf8')
+    for (const { full, rel } of files) {
+      const src = readFileSync(full, 'utf8')
       for (const b of banned) {
-        expect(src.includes(b), `${f} 仍含 ${b}`).toBe(false)
+        expect(src.includes(b), `${rel} 仍含 ${b}`).toBe(false)
       }
     }
   })
 
   it('炮口出生点公式只在 shot-model.ts 定义', () => {
-    for (const f of files) {
-      if (f === 'shot-model.ts') continue
-      const src = readFileSync(join(dir, f), 'utf8')
-      expect(src.includes('- BULLET / 2 +'), `${f} 手写出生点公式`).toBe(false)
+    for (const { full, rel } of files) {
+      if (rel === 'core/shot-model.ts' || rel === 'shot-model.ts') continue
+      const src = readFileSync(full, 'utf8')
+      expect(src.includes('- BULLET / 2 +'), `${rel} 手写出生点公式`).toBe(false)
     }
   })
 })

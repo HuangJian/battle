@@ -49,7 +49,8 @@ import type { Tank } from '../../types'
 import { findPath, type Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
 import { dodgeL0 } from './dodge-l0'
-import { matchKeyOf } from './goal-set'
+import { canonicalRank, matchKeyOf } from './goal-set'
+import { resolveRuleEnv } from './contracts/options'
 import { isPassable } from '../../utils/grid-search'
 import { turnWillCommit } from '../../utils/turn-gate'
 import {
@@ -203,7 +204,6 @@ import { blindShotScore, leadProbability, looseShotDir, muzzleOf, shootClassAt }
 import { predictRoute, routePosAt, type RoutePoint } from '../route-predict'
 import { advanceGoal, checkHit, completeGoal, reanchor, resolveGoal } from './tracking'
 import {
-  CANONICAL_ORDER,
   GOAL_ATTACK,
   GOAL_CARVE,
   GOAL_DEFEND,
@@ -220,16 +220,13 @@ import {
 
 export type { GoalControllerOptions, GoalControllerStats, GoalTokenLike }
 
-function rankOf(type: number): number {
-  const i = CANONICAL_ORDER.indexOf(type)
-  return i < 0 ? CANONICAL_ORDER.length : i
-}
-
 export class GoalController implements InputLike {
   /** 只读世界引用（AGENTS §2.1：执行器不改 World）；`motion.ts` 通过 `MotionIO` 读它。 */
   readonly world: World
   private readonly replanEvery: number
   private readonly horizonTicks: number
+  private readonly unlockEnabled: boolean
+  private readonly envDefHoldNow: boolean
   readonly a1: boolean
   /** HUNT 宽松匹配（A/B，缺省关）：见 `types.GoalControllerOptions.huntRelaxMatch`。 */
   readonly relaxMatch: boolean
@@ -671,6 +668,9 @@ export class GoalController implements InputLike {
 
   constructor(world: World, opts: GoalControllerOptions = {}) {
     this.world = world
+    const ruleEnv = resolveRuleEnv()
+    this.unlockEnabled = ruleEnv.unlock
+    this.envDefHoldNow = ruleEnv.defHoldNow
     this.replanEvery = Math.max(1, opts.replanEvery ?? 30)
     this.horizonTicks = Math.max(0, opts.horizonTicks ?? 0)
     this.a1 = opts.a1 !== false
@@ -903,7 +903,9 @@ export class GoalController implements InputLike {
         ? nextGoals
             .slice()
             .sort(
-              (a, b) => (b.priority ?? 0) - (a.priority ?? 0) || rankOf(a.type) - rankOf(b.type),
+              (a, b) =>
+                (b.priority ?? 0) - (a.priority ?? 0) ||
+                canonicalRank(a.type) - canonicalRank(b.type),
             )
         : nextGoals.slice()
     let holdIdx = -1
@@ -1563,7 +1565,7 @@ export class GoalController implements InputLike {
   }
 
   /**
-   * 冰面横向提交（`huntIceCommit`，A/B 缺省关）：见 `types.GoalControllerOptions.huntIceCommit`。
+   * 冰面横向提交（`huntIceCommit`，缺省开：`false` 为 A/B 关断）：见 `types.GoalControllerOptions.huntIceCommit`。
    *
    * 引擎轴锁（`SimulationCombat.integrateVelocity`）在冰上要求 `|vx| >= |vy|` 才换轴；
    * 满速滑行时 `vy` 按 `ICE_DECEL_TRACTION=0.05` 衰减、`vx` 单拍只涨 `ICE_ACCEL_TRACTION×speed`，
@@ -2432,7 +2434,7 @@ export class GoalController implements InputLike {
       cell: Math.min(24, c.col) + 25 * Math.min(24, c.row),
       matchKey: matchKeyOf(threat.aiState?.level, !!threat.bonus, c.col, c.row),
       trackId: threat.id,
-      // 兜底必须**抢在 SHOOT 前面**：rankOf(SHOOT) < rankOf(HUNT)，同 priority 时 SHOOT 先执行，
+      // 兜底必须**抢在 SHOOT 前面**：canonicalRank(SHOOT) < canonicalRank(HUNT)，同 priority 时 SHOOT 先执行，
       // 实测基地在 SHOOT 段里被拆（g154：set=[SHOOT,HUNT,HUNT]，基地 70→0）。
       priority: 1,
     }
@@ -3533,7 +3535,7 @@ export class GoalController implements InputLike {
       if (
         (goalType === GOAL_HUNT || goalType === GOAL_SHOOT) &&
         this.noSolRun >= 6 &&
-        process.env.RULE_UNLOCK !== '0'
+        this.unlockEnabled
       ) {
         const calm = basePressure(this.world, this.world.allTanks, 40) < 1
         const step = calm ? this.unlockStep(player, tr) : null
@@ -5960,11 +5962,12 @@ export class GoalController implements InputLike {
             player,
             enemy,
             alertNow ? this.baseAlertStance : this.defendStanceWalk,
+            this.envDefHoldNow,
           )
         : null
       // 近半径找不到守位 ⇒ 远半径再找一次（`defendFarFallback`，A/B，缺省关）。
       if (!post && this.defendFarFallback && player) {
-        post = defendStanceCell(this.world, player, enemy, DEFEND_FAR_WALK)
+        post = defendStanceCell(this.world, player, enemy, DEFEND_FAR_WALK, this.envDefHoldNow)
       }
       // 旧口径兜底（`defendCell`：封裸奔弹道，否则威胁同侧、基地上方 2–4 行）：`defendStanceCell`
       // 的「不比威胁更远离基地」门在威胁已贴家（td ≤ 4）时几乎无解，返回 null ⇒ 落到通用追车

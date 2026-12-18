@@ -15,6 +15,7 @@ import { walkDistField } from './aim'
 import { vertexForCell } from './freeze'
 import { centerCell, tankCell, tankLaneCoversCell } from './grid'
 import { predictEnemyPath } from './predict'
+import { resolveRuleEnv } from './contracts/options'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -98,6 +99,10 @@ export interface PickupChoice {
   mediumDetour?: number
   /** 可走距离上限（格，缺省 12 = 关；>0 时按真实 BFS 距离过滤，避开“直线近、实际要绕 20 格”）。 */
   maxWalk?: number
+  /** 规则环境门（缺省 `resolveRuleEnv().pickupTierGate`：`RULE_PICKUP_TIER_GATE !== '0'`）。 */
+  tierGate?: boolean
+  /** 基地濒危阈值（缺省 `resolveRuleEnv().pickupCritBase`：`RULE_PICKUP_CRIT_BASE ?? 10`）。 */
+  critBase?: number
 }
 
 /**
@@ -113,6 +118,8 @@ export interface PickupChoice {
 export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupTarget | null {
   // 全关（`pickupRadius: 0`）时不再有任何候选：防御性早退，调用方门之外的第二道保险。
   if (o.near <= 0 && o.highRadius <= 0 && o.far <= 0) return null
+  const tierGate = o.tierGate ?? resolveRuleEnv().pickupTierGate
+  const critBase = o.critBase ?? resolveRuleEnv().pickupCritBase
   const pc = centerCell(player)
   const direct = Math.abs(o.dest.col - pc.col) + Math.abs(o.dest.row - pc.row)
   // 真实可走距离（g158 清场后要走 20 格去捡 mine）：直线距离骗人时在这里拦住。
@@ -135,7 +142,7 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
     // 低价值按它自己的 4 格 / 绕路 ≤2 口径收口（≤4 格的顺手捡仍允许，避免误伤 g154 那类
     // 贴身的 `repair`）。
     if (
-      process.env.RULE_PICKUP_TIER_GATE !== '0' &&
+      tierGate &&
       o.defending &&
       LOW_VALUE_PICKUPS.has(pu.type) &&
       !HIGH_VALUE_PICKUPS.has(pu.type)
@@ -155,8 +162,7 @@ export function bestPickup(world: World, player: Tank, o: PickupChoice): PickupT
     // RULE_PICKUP_CRIT_BASE`（缺省 10）时，低/中价值的近半径顺捡全部无效——g178 基地
     // 只剩 6 血，规则仍切去 5 格外拿 `tank`，基地归零。高价值（炸弹/EMP/冻结）仍可捡。
     // 门刻意窄（只卡濒危）：整档禁 DEFEND 期的中价值在整局面板上 −4 胜。
-    if (process.env.RULE_PICKUP_TIER_GATE !== '0' && o.defending) {
-      const critBase = Number(process.env.RULE_PICKUP_CRIT_BASE ?? '10')
+    if (tierGate && o.defending) {
       if ((world.baseHp ?? 999) <= critBase) {
         if (LOW_VALUE_PICKUPS.has(pu.type) || MEDIUM_VALUE_PICKUPS.has(pu.type)) continue
       }

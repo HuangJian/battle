@@ -18,6 +18,7 @@ import { threatAt, THREAT_BULLET_PENALTY } from './threat'
 import { centerCell, tankCell } from './grid'
 import { bottomRowLaneThreat, downLaneFiringThreat } from './defend-threat'
 import { isRingCell, laneAhead, ringBricksLeft, sealPlate, sealsLaneAt } from './seal'
+import { resolveRuleEnv } from './contracts/options'
 
 /**
  * 基地带（用户口径 2026-12-16）：底行横车/南下前驱出现时，HUNT/PICKUP 不得把玩家拉出这条带。
@@ -234,6 +235,7 @@ export function defendStanceCell(
   player: Tank,
   threat: Tank,
   maxWalk = 8,
+  holdNow = resolveRuleEnv().defHoldNow,
 ): { col: number; row: number } | null {
   const pc = centerCell(player)
   const tc = centerCell(threat)
@@ -296,7 +298,7 @@ export function defendStanceCell(
   // **当前格也是候选**（A/B `RULE_DEF_HOLDNOW`）：已经能打到这个威胁、且不在它身上时，
   // 站着打（pd=0）与「走进基地带」按同一把尺子比（g154：人站 row 19–20 能打，规则下到 row 23–25）。
   if (
-    Number(process.env.RULE_DEF_HOLDNOW ?? 0) > 0 &&
+    holdNow &&
     awayFromThreat(pc.col, pc.row) &&
     // **站着不挨打才站**：当前格在下一拍实弹上就不站（整局 23 局转输里，DEAD 全是站桩吃弹）。
     threatAt(world, pc, pc) < THREAT_BULLET_PENALTY &&

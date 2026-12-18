@@ -1,0 +1,76 @@
+/**
+ * contracts/goal.ts — Goal 计划与冰期契约（plan/rule-ai-module-refactor.plan.md §3.2 / P1）。
+ *
+ * 类型只住这里：GoalTokenLike / GoalMode / GoalPlan / GoalPlanInput / FreezePhase / FreezeReason。
+ * 根 `types.ts` / `freeze.ts` 保留兼容重导出。
+ */
+import type { FreezePolicyOptions } from './options'
+
+export interface GoalTokenLike {
+  type: number
+  targetKind?: number // 0 none / 1 cell / 2 entity
+  cell?: number // 0..624 (25×25)
+  slot?: number // 实体槽（1..4 敌槽，按像素距离排序；只在注入时判身份）
+  /** A1：`packMatchKey(tier, bonus, cell26)`；没有 ⇒ 退化成「注入时冻结格」。 */
+  matchKey?: number
+  /**
+   * 目标集身份（同进程内稳定）：`huntRelaxMatch` 的「宽松匹配」只允许退化到
+   * **携带 trackId 的本任务目标**（避免单目标场景抓错人）。缺省无 ⇒ 不退化。
+   */
+  trackId?: number
+  /**
+   * 目标集内排序权重（越大越先执行；缺省 0 = 按 canonical 序）。
+   * 只给规则层做条件优先级用（如近处 freeze/bomb/fence 的 PICKUP 先于 DEFEND）；
+   * 模型/标签目标不填 ⇒ 行为与旧版逐字节一致。
+   */
+  priority?: number
+  /**
+   * **目标层的时序元数据（执行器忽略）**：承诺/冷却到期拍（`world.frame` 口径）。
+   *   · 出现在 SHOOT 上 = 站定射击的承诺期（`shootStand`）：到期前即使暂时没有火线也继续站；
+   *   · 出现在非 SHOOT 上 = SHOOT 冷却期：到期前不再进入站定。
+   * 由调用方原样回传（`opts.prev`），目标层据此维持跨注入的状态（不引入新状态源）。
+   */
+  untilFrame?: number
+  /**
+   * **目标层元数据（执行器忽略）**：这一段 `NAVIGATE` 是**狙击位小挪**——段尾预期不足时在
+   * `shootHop` 格内换一个更值得站的位；到达后目标层直接按「已据守」续 SHOOT。
+   * 依据：人类相邻 SHOOT 段换位格距 p50 4 格、段尾去向 NAV 20.2%（x202 201 局）。
+   */
+  stanceHop?: boolean
+  /**
+   * **DEFEND 模式的 HUNT**（用户口径 2026-12-13）：目标集里有 DEFEND 标记时，为每个威胁车
+   * 出的 HUNT 都带它。执行器据此把站位限制在「能打到它、且不比它更远离基地」的格子上
+   * （`goal-defend.ts::defendStanceCell`）。缺省无 ⇒ 行为与旧版逐字节一致。
+   */
+  defend?: boolean
+}
+
+export type FreezePhase = 'early' | 'mid' | 'late'
+export type FreezeReason = 'base' | 'engage' | 'pickup' | 'reposition' | 'none'
+
+export type GoalMode = 'normal' | 'freeze' | 'endgame'
+
+/** `planGoals` 的输出（P2 落地；P1 先固化契约）。 */
+export interface GoalPlan {
+  mode: GoalMode
+  /** 已排序/去重/互斥。 */
+  goals: GoalTokenLike[]
+  signature: string
+  reason: FreezeReason | string
+  /** 冰期兼容字段（GoalDispatcher 需要）：phase / detour 原样保留。 */
+  phase?: FreezePhase
+  detour?: { cell: number; itemId: number }
+}
+
+export interface GoalPlanInput {
+  prev?: readonly GoalTokenLike[]
+  /**
+   * `auto`（缺省）：按 world.freezeTimer / 终局推断 normal/freeze/endgame；
+   * `allHunt`：冰期全 HUNT（inferGoals freeze 分支显式传）；
+   * `singlePrimary`：planFreezeGoals 兼容（GoalDispatcher / freeze-gap，含 thaw 期），
+   * 必须配合 freezePolicy.mode，不得凭 freezeTimer 推断。
+   */
+  planner?: 'auto' | 'allHunt' | 'singlePrimary'
+  freezePolicy?: FreezePolicyOptions
+  skipEnemyIds?: ReadonlySet<number>
+}

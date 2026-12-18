@@ -9,7 +9,7 @@
  *      God 只做评估锚点，执行器不得回退到 God）。
  */
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { World } from '../../src/game/World'
 import { Simulation } from '../../src/game/Simulation'
@@ -701,15 +701,25 @@ describe('goal-controller v1', () => {
   })
 
   it('④ 源码不依赖 God 链（无 ai/god、无 GodAIInput）', () => {
-    const src = readFileSync(
-      join(import.meta.dir, '..', '..', 'src', 'ai', 'rule', 'controller.ts'),
-      'utf8',
-    )
-    // 只判 import 与调用面：注释里为了解释「为什么不用旧版」会提到这些名字。
-    expect(/from\s+'[^']*ai\/god/.test(src)).toBe(false)
-    expect(/GodAIInput/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''))).toBe(
-      false,
-    )
-    expect(src.includes('Math.random')).toBe(false)
+    // 递归扫描 src/ai/rule/**/*.ts（plan/rule-ai-module-refactor.plan.md G3）：P6 归位后
+    // 实现住 exec/ 等子目录，只读顶层 controller.ts 会静默漏检。dodge-l0 有独立白名单测试。
+    const dir = join(import.meta.dir, '..', '..', 'src', 'ai', 'rule')
+    const walk = (d: string, out: string[] = []): string[] => {
+      for (const ent of readdirSync(d, { withFileTypes: true })) {
+        const full = join(d, ent.name)
+        if (ent.isDirectory()) walk(full, out)
+        else if (ent.name.endsWith('.ts')) out.push(full)
+      }
+      return out
+    }
+    for (const full of walk(dir)) {
+      if (full.endsWith('dodge-l0.ts')) continue
+      const src = readFileSync(full, 'utf8')
+      // 只判 import 与调用面：注释里为了解释「为什么不用旧版」会提到这些名字。
+      expect(/from\s+'[^']*ai\/god/.test(src), `${full} import ai/god`).toBe(false)
+      const stripped = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+      expect(/\bGodAIInput\b/.test(stripped), `${full} 含 GodAIInput`).toBe(false)
+      expect(src.includes('Math.random'), `${full} 含 Math.random`).toBe(false)
+    }
   })
 })
