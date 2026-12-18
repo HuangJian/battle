@@ -14,7 +14,7 @@ import { downLaneFiringThreat, southLanePriorityThreat } from '../../src/ai/rule
 import { GOAL_HUNT, GoalController } from '../../src/ai/rule'
 import { Simulation } from '../../src/game/Simulation'
 import { southLaneInterceptCell } from '../../src/ai/rule/predict'
-import { walkDistField } from '../../src/ai/rule/aim'
+import { walkDistField } from '../../src/ai/rule/core/distance-field'
 import { tankCell } from '../../src/ai/rule/grid'
 
 function arena(): StageData {

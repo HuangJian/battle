@@ -15,7 +15,7 @@ import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../constan
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
-import { walkDistField } from './aim'
+import { walkDistField } from './core/distance-field'
 import { predictHitTickAt } from './shot-model'
 import { cellShootsBase } from './base-threat'
 import { vertexForCell } from './freeze'

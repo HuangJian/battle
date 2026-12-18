@@ -40,10 +40,10 @@ import {
 import type { World } from '../../../game/World'
 import type { PowerUp, Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
-import { findPath } from '../../../utils/pathfind'
 import { GOAL_DEFEND, GOAL_HUNT, GOAL_NAVIGATE, GOAL_PICKUP, type GoalTokenLike } from '../types'
 import { centerCell, enemiesByDistance, tankCell } from '../grid'
 import { pickStance } from '../aim'
+import { freezePath, routeLen, ROUTE_UNREACHABLE } from '../nav/navigation'
 import { laneAhead } from '../seal'
 import { ROUTE_TICKS_PER_CELL } from '../tuning'
 import { matchKeyOf } from '../goal-set'
@@ -104,28 +104,6 @@ interface FreezeItem {
   c: { col: number; row: number }
   /** 剩余寿命 − 路线耗时（拍）；<0 = 按最慢速度已赶不上（与控制器 `itemSlackTicks()` 同口径）。 */
   slack: number
-}
-
-/** 路线长度「不可达」哨兵（A* 无解）；任何真实长度都远小于它。 */
-const ROUTE_UNREACHABLE = 999
-
-/**
- * A* 路线长度（格）：与执行器同一份 `findPath`（砖可凿、船期可压水）。
- * 用户 2026-12-12 口径：冰期候选按 **A* 距离** 比较，不是曼哈顿/直线。
- * 25×25 顶点域：中心格 25 要夹到 24。
- */
-function routeLen(
-  world: World,
-  from: { col: number; row: number },
-  to: { col: number; row: number },
-): number {
-  const clamp = (v: number): number => Math.max(0, Math.min(GRID - 2, v))
-  const a = { col: clamp(from.col), row: clamp(from.row) }
-  const b = { col: clamp(to.col), row: clamp(to.row) }
-  if (a.col === b.col && a.row === b.row) return 0
-  const boat = (world.player?.boatTimer ?? 0) > 0
-  const p = findPath(world.tileMap, a, b, { breakBrick: true, ignoreWater: boat })
-  return p ? p.length : ROUTE_UNREACHABLE
 }
 
 /** 候选格周围的「敌人 + 道具」密度（曼哈顿半径内计数；候选自身计 1）。 */
@@ -706,19 +684,6 @@ interface FreezeEnemyRank {
   itemsAlong: number
   threat: number
   id: number
-}
-
-function freezePath(
-  world: World,
-  from: { col: number; row: number },
-  to: { col: number; row: number },
-): Direction[] | null {
-  const clamp = (v: number): number => Math.max(0, Math.min(GRID - 2, v))
-  const a = { col: clamp(from.col), row: clamp(from.row) }
-  const b = { col: clamp(to.col), row: clamp(to.row) }
-  if (a.col === b.col && a.row === b.row) return []
-  const boat = (world.player?.boatTimer ?? 0) > 0
-  return findPath(world.tileMap, a, b, { breakBrick: true, ignoreWater: boat })
 }
 
 function freezeItemsOnPath(

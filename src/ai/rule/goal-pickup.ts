@@ -11,7 +11,7 @@
 import { CELL, TICK_MS } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
-import { walkDistField } from './aim'
+import { walkDistField } from './core/distance-field'
 import { vertexForCell } from './freeze'
 import { centerCell, tankCell, tankLaneCoversCell } from './grid'
 import { predictEnemyPath } from './predict'

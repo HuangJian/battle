@@ -46,7 +46,7 @@ import { basePressure, duelAdvantage } from './goal-shoot'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
-import { findPath, type Cell } from '../../utils/pathfind'
+import type { Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
 import { dodgeL0 } from './dodge-l0'
 import { matchKeyOf } from './goal-set'
@@ -67,7 +67,6 @@ import {
   LANE_STEP_CELLS,
   LANE_STEP_COOLDOWN_TICKS,
   ENDGAME_ENEMIES,
-  LANE_TIMING_PENALTY,
   ROUTE_CLEAR_BONUS,
   ROUTE_CLEAR_CELLS,
   LANE_WAIT_CELLS,
@@ -89,7 +88,6 @@ import {
   LEAD_MIN_PROB,
   N,
   OPPOSITE,
-  BRICK_ROUTE_COST,
   OPFIRE_LATERAL_CELLS,
   OPFIRE_MAX_CELLS,
   TURNFIRE_LATERAL_CELLS,
@@ -105,7 +103,6 @@ import {
   SLACK_COMBAT_TICKS,
   STANCE_REFRESH_TICKS,
   STOP_FIRE_MAX_RUN,
-  TANK_BODY_PENALTY,
   BASE_ALERT_TICKS,
   BASE_ALERT_DIST,
   BASE_ALERT_STANCE,
@@ -143,8 +140,8 @@ import {
   pickStanceEta,
   shotSolution,
   shotSolutionAt,
-  walkDistField,
 } from './aim'
+import { walkDistField } from './core/distance-field'
 import {
   nextShotSpeed,
   predictHitTick,
@@ -152,7 +149,7 @@ import {
   shotSpawnAtX,
   shotSpawnAtY,
 } from './shot-model'
-import { chooseAim } from './pathing'
+import { Navigation } from './nav/navigation'
 import {
   pickStanceByPath,
   predictEnemyPath,
@@ -176,9 +173,6 @@ import {
   anyEnemySeesCell,
   anyEnemySeesPlayer,
   footprintCells,
-  buildCoverBonus,
-  buildThreatCosts,
-  COVER_ROUTE_BONUS_COOLING,
   enemyLaneCovers,
   imminentMuzzleLane,
   inEnemyLane,
@@ -186,8 +180,6 @@ import {
   stepWouldBeHit,
   cellWouldBeHit,
   THREAT_BULLET_PENALTY,
-  THREAT_LANE_MAX_CELLS,
-  THREAT_LANE_PENALTY,
   THREAT_STEP_LANE_CELLS,
   THREAT_STEP_MAX_HOLDS,
   THREAT_STEP_WINDOW_TICKS,
@@ -198,7 +190,6 @@ import {
   evadeDir,
   readyMuzzleDir,
 } from './threat'
-import { buildFireBonus } from './fire-route'
 import { carvePlan, slideAlongWall } from './motion'
 import { blindShotScore, leadProbability, looseShotDir, muzzleOf, shootClassAt } from './lead'
 import { predictRoute, routePosAt, type RoutePoint } from '../route-predict'
@@ -482,21 +473,8 @@ export class GoalController implements InputLike {
   private turnFireFired = false
   /** true = 打完整发立刻回原路径方向（引擎在冷却内自动 halt）；false = 保持到冷却满。 */
   private readonly turnFireRelease: boolean
-  /** 威胁感知 A*（threat.ts）：把「会和敌弹/枪口同时到」的格子加价绕行。 */
-  private readonly threatAvoid: boolean
-  /** 火线格罚强度 / 投影长度（缺省 = `tuning` 常量；A/B 扫描用）。 */
-  private readonly threatLanePenalty: number
-  private readonly threatLaneCells: number
-  private threatCache: Float64Array | null = null
-  private threatFrame = -1
-  /** 选路偏向交火（fire-route.ts）：每格「站这儿能顺路打」的收益图。 */
-  private readonly fireRoute: boolean
-  private bonusCache: Float64Array | null = null
-  /** 路线层掩体（threat.ts 的 `buildCoverBonus`，R13）：每格「敌人看不见」的收益图。 */
-  private readonly coverRoute: boolean
-  /** 冷却中的掩体折扣（剂量扫描用；就绪时减半）。 */
-  private readonly coverRouteBonus: number
-  private coverCache: Float64Array | null = null
+  /** 寻路状态（成本组装/缓存/replan；plan P3 迁入 nav/navigation.ts）。 */
+  private readonly navigation: Navigation
   /**
    * 「结合道具倒计时」（用户 2026-12-10）：道具不是马上消失时，就不必急急忙忙赶路 ——
    * 允许用更战斗化的节奏（转向开火放宽、站定射击）来换命中；快消失时照旧抢时间。
@@ -566,12 +544,8 @@ export class GoalController implements InputLike {
   private laneWaitRun = 0
   /** 掩体停顿（缺省关，A/B 用，R13）：站定前先走一步到「没有敌车看见」的邻格。 */
   private readonly coverStop: boolean
-  /** 定时火线定价（缺省关，A/B 用）。 */
-  private readonly laneTiming: boolean
   /** 清路优先（缺省关，A/B 用）。 */
   private readonly routeClear: boolean
-  /** 路线避开敌车车体（缺省关，A/B 用）：见 `types.GoalControllerOptions.avoidTankBody`。 */
-  private readonly avoidTankBody: boolean
   /** HUNT 停滞放弃拍数（0 = 关）：见 `types.GoalControllerOptions.stallAbandonTicks`。 */
   private readonly stallAbandonTicks: number
   /** 沿火线推进（A/B，缺省关）：见 `types.GoalControllerOptions.fireAdvance`。 */
@@ -580,10 +554,6 @@ export class GoalController implements InputLike {
   private stallFrame = -1
   private stallHits = 0
   private stallCell: Cell | null = null
-  /** A* 车体代价图（按帧缓存；`avoidTankBody` 关时保持 null）。 */
-  private bodyCache: Float64Array | null = null
-  private bodyFrame = -1
-  private mergedCache: Float64Array | null = null
   /** 顺路开火的横向容差（格）。 */
   private readonly opfireLateral: number
   /** 提前规避的敌弹时间窗口（拍）。 */
@@ -914,20 +884,10 @@ export class GoalController implements InputLike {
     this.turnFireMinProb = Math.max(0, Math.min(1, opts.turnFireMinProb ?? TURNFIRE_MIN_PROB))
     // 缺省「保持侧/背朝向满转向冷却再转回」（用户口径原文）；`true` = 打完即收的 A/B 臂。
     this.turnFireRelease = opts.turnFireRelease ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.turnFireRelease
-    // 威胁感知 A*：缺省开；`threatAvoid:false` = 配对旧臂（纯地形 A*）。
-    this.threatAvoid = opts.threatAvoid ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatAvoid
-    this.threatLanePenalty = Math.max(0, opts.threatLanePenalty ?? THREAT_LANE_PENALTY)
-    this.threatLaneCells = Math.max(1, Math.floor(opts.threatLaneCells ?? THREAT_LANE_MAX_CELLS))
+    // 寻路成本组装/缓存全部归 nav/navigation（P3）；选项归一化保持原口径。
+    this.navigation = new Navigation(opts)
     this.threatHold = opts.threatHold ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatHold
     this.threatStep = opts.threatStep ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatStep
-    // 缺省开（2026-12-11 修掉 `chooseAim` 的尺寸 bug 后首次真正生效：pickup 受击 −11%、命中 +8%，
-    // 全类面板 1761→1763）。`--no-fire-route` 为配对旧臂。
-    this.fireRoute = opts.fireRoute ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.fireRoute
-    this.coverRoute = opts.coverRoute ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.coverRoute
-    this.coverRouteBonus = Math.max(
-      0,
-      Math.min(0.9, opts.coverRouteBonus ?? COVER_ROUTE_BONUS_COOLING),
-    )
     this.slackCombat = opts.slackCombat ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.slackCombat
     // 实测在 pickup 目录上零触发（能「隔砖打」的横向对齐太罕见，且不少遮挡是 forest
     // 而非 brick）⇒ 缺省关，留 `--breach-fire` A/B。
@@ -967,9 +927,7 @@ export class GoalController implements InputLike {
     this.laneStep = opts.laneStep ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.laneStep
     this.laneWait = opts.laneWait ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.laneWait
     this.coverStop = opts.coverStop ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.coverStop
-    this.laneTiming = opts.laneTiming ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.laneTiming
     this.routeClear = opts.routeClear ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.routeClear
-    this.avoidTankBody = opts.avoidTankBody ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.avoidTankBody
     this.stallAbandonTicks = Math.max(
       0,
       opts.stallAbandonTicks ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.stallAbandonTicks,
@@ -6264,37 +6222,6 @@ export class GoalController implements InputLike {
   // ------------------------------------------------------------------ 规划
 
   /**
-   * 车体代价图（`avoidTankBody`）：把存活敌车的 2×2 车体按 `TANK_BODY_PENALTY` 叠进 A* 成本。
-   * 按帧缓存；与威胁成本合并到同一张图（`chooseAim` 只有一个威胁成本入口）。
-   */
-  private mergeBodyCosts(base: Float64Array | null): Float64Array {
-    if (!this.bodyCache) this.bodyCache = new Float64Array(GRID * GRID)
-    const body = this.bodyCache
-    if (this.bodyFrame !== this.world.frame) {
-      body.fill(0)
-      const tanks = this.world.allTanks
-      for (let i = 0; i < tanks.length; i++) {
-        const t = tanks[i]!
-        if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
-        const c = tankCell(t)
-        for (let dr = 0; dr < 2; dr++) {
-          for (let dc = 0; dc < 2; dc++) {
-            const col = c.col + dc
-            const row = c.row + dr
-            if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
-            body[row * GRID + col] = TANK_BODY_PENALTY
-          }
-        }
-      }
-      this.bodyFrame = this.world.frame
-    }
-    if (!this.mergedCache) this.mergedCache = new Float64Array(GRID * GRID)
-    const m = this.mergedCache
-    for (let i = 0; i < m.length; i++) m[i] = (base ? base[i]! : 0) + body[i]!
-    return m
-  }
-
-  /**
    * **1px 解锁步**（2026-12-14，g111）：到站判据是 2×2 覆盖，车身可停在格点前 ≤15px；
    * 炮口在 `左上+16`、弹丸 6px，擦到旁边砖 1–5px 就四向全无解（站桩 215 拍 0 发）。
    * 只在「目标 ≤6 格且当前无解」时，逐方向试**挪 1px 之后**是否真有解；有才走这一步。
@@ -6356,77 +6283,16 @@ export class GoalController implements InputLike {
 
   private replan(from: Cell, to: Cell, detour = false): boolean {
     this.stats.replans += 1
-    const isBrickGoal = isBrick(this.world, to.row, to.col)
-    this.carveCell = isBrickGoal ? to : null
-    const cellGoal = (this.goals[this.goalIdx]?.targetKind ?? 1) === 1
-    // 威胁成本 / 开火收益都按拍缓存：本拍内多次选站（砖目标 8 候选）共用一份。
-    if (this.threatFrame !== this.world.frame) {
-      // 护盾期不把敌弹/敌火线当威胁（子弹被盾弹开）：A* 直接走最短路去交换伤害。
-      if (this.threatAvoid && !this.shielded(this.world.player)) {
-        this.threatCache = buildThreatCosts(
-          this.world,
-          from,
-          this.threatLanePenalty > 0
-            ? this.threatLanePenalty
-            : this.laneTiming
-              ? LANE_TIMING_PENALTY
-              : 0,
-          this.threatLaneCells,
-          this.laneTiming,
-        )
-      }
-      // 沿途开火收益（fire-route）：实测在 pickup 目录上改变路线顺序但**所有指标零变化**
-      // （走廊把最短路锁死）。保留为设施，缺省关；`--fire-route` 打开。
-      this.bonusCache = this.fireRoute ? buildFireBonus(this.world) : null
-      // 路线层掩体（R13）：只算一次/拍；`coverRoute` 关时保持 null（逐字节旧行为）。
-      this.coverCache = this.coverRoute
-        ? buildCoverBonus(this.world, this.coverRouteBonus, this.coverRouteBonus * 0.5)
-        : null
-      this.threatFrame = this.world.frame
-    }
-    const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
-    let threatCosts =
-      this.threatAvoid && !this.shielded(this.world.player) ? this.threatCache : null
-    if (this.avoidTankBody && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
-      threatCosts = this.mergeBodyCosts(threatCosts)
-    }
-    let plan = chooseAim(
-      this.world,
+    const outcome = this.navigation.replan(this.world, {
       from,
       to,
-      isBrickGoal,
-      cellGoal,
-      threatCosts,
-      this.fireRoute ? this.bonusCache : null,
-      this.coverRoute ? this.coverCache : null,
-      BRICK_ROUTE_COST,
-    )
-    // 冰期 HUNT（用户口径 2026-12-17 g20 0:05）：路线要开墙时，若存在耗时相差 ≤2 格的
-    // 无砖路线，优先走无砖路线（省下开火冷却，火线也更快打开）。
-    if (
-      plan &&
-      this.world.freezeTimer > 0 &&
-      (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) &&
-      !isBrickGoal
-    ) {
-      let cc = from.col
-      let cr = from.row
-      let usesBrick = false
-      for (let i = 0; i < plan.length; i++) {
-        const dv = DIR_VECTORS[plan[i]!]
-        cc += dv.dx
-        cr += dv.dy
-        if (this.world.tileMap.get(cc, cr) === 'brick') {
-          usesBrick = true
-          break
-        }
-      }
-      if (usesBrick) {
-        const boat = (this.world.player?.boatTimer ?? 0) > 0
-        const noBrick = findPath(this.world.tileMap, from, to, { ignoreWater: boat })
-        if (noBrick && noBrick.length <= plan.length + 2) plan = noBrick
-      }
-    }
+      detour,
+      cellGoal: (this.goals[this.goalIdx]?.targetKind ?? 1) === 1,
+      goalType: this.goals[this.goalIdx]?.type ?? GOAL_NONE,
+      shielded: this.shielded(this.world.player),
+    })
+    this.carveCell = outcome.isBrick ? to : null
+    const plan = outcome.path
     if (!plan) {
       // 顺路拾取失败：不弹槽、不计 unreachable（它只是「顺手」），交给调用方清掉 detour。
       if (detour) return false

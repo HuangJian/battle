@@ -1,0 +1,519 @@
+/**
+ * navigation.ts — Rule AI 寻路唯一入口（plan/rule-ai-module-refactor.plan.md P3 D13–D16）。
+ *
+ * 全 `src/ai/rule` 只有本文件 import/call `findPath`；其余模块只通过这里的
+ * `chooseAim` / `planPath` / `routeLen` / `freezePath` / `Navigation.replan` 取路径。
+ *   · 成本组装：threatCosts / coverBonus / fireBonus / avoidTankBody（按 world.frame + 地形 revision 缓存）
+ *   · chooseAim 的候选评分抽成 `PathScorer`，默认 `defaultPathScorer` 公式与候选顺序保持现状
+ *   · 冰期无砖回退（`noBrick`）收口在 `Navigation.replan`
+ */
+import { GRID, type Direction } from '../../../constants'
+import type { World } from '../../../game/World'
+import { findPath, type PathConstraints } from '../../../utils/pathfind'
+import type { Cell } from '../../../utils/grid-search'
+import { DIR_VECTORS } from '../../../utils/direction'
+import { RING_CELLS } from '../../../utils/base-ring'
+import {
+  BRICK_ROUTE_COST,
+  COVER_ROUTE_SCORE_K,
+  FIRE_ROUTE_SCORE_K,
+  LANE_TIMING_PENALTY,
+  N,
+  TANK_BODY_PENALTY,
+  TURN_COST_CELLS,
+} from '../tuning'
+import {
+  buildCoverBonus,
+  buildThreatCosts,
+  COVER_ROUTE_BONUS_COOLING,
+  THREAT_LANE_MAX_CELLS,
+  THREAT_LANE_PENALTY,
+} from '../threat'
+import { buildFireBonus } from '../fire-route'
+import { isBrick, tankCell } from '../grid'
+import { GOAL_ATTACK, GOAL_HUNT } from '../types'
+import { DEFAULT_GOAL_CONTROLLER_OPTIONS } from '../contracts/options'
+
+/** 路线长度「不可达」哨兵（与 goals/freeze-goals 既有口径一致）。 */
+export const ROUTE_UNREACHABLE = 999
+
+// ------------------------------------------------------------------ PathScorer
+
+/** 候选取评上下文（与 `chooseAim` 的候选循环只读共享）。 */
+export interface PathScorerContext {
+  from: Cell
+  /** 玩家当前朝向（算换向数用；`null` = 不把首步算作换向）。 */
+  dir0: Direction | null
+  bonusCosts?: Float64Array
+  coverCosts?: Float64Array
+}
+
+/** 候选路径评分器（越小越优）。默认实现保持原 `chooseAim` 评分公式。 */
+export interface PathScorer {
+  score(path: readonly Direction[], ctx: PathScorerContext): number
+}
+
+/** 路径沿途某项收益图之和（与生产者的 `row*GRID+col` 索引同口径）。 */
+function pathBonus(bonus: Float64Array, from: Cell, path: readonly Direction[]): number {
+  let col = from.col
+  let row = from.row
+  let sum = 0
+  for (let i = 0; i < path.length; i++) {
+    const d = path[i]!
+    if (d === 'left') col -= 1
+    else if (d === 'right') col += 1
+    else if (d === 'up') row -= 1
+    else row += 1
+    if (col < 0 || col >= N || row < 0 || row >= N) break
+    // 索引必须是 `row*GRID+col`：生产者（`fire-route.ts` / `threat.ts`）按 26×26 铺，
+    // 用 25 作步长会读到错位的格（2026-12-11 修；与 `chooseAim` 的尺寸校验同口径）。
+    sum += bonus[row * GRID + col] ?? 0
+  }
+  return sum
+}
+
+/** 默认候选评分：长度 + 换向数×TURN_COST_CELLS − 沿途开火/掩体收益（与原 `chooseAim` 逐位一致）。 */
+export const defaultPathScorer: PathScorer = {
+  score(path: readonly Direction[], ctx: PathScorerContext): number {
+    let turns = 0
+    let prev = ctx.dir0
+    for (let i = 0; i < path.length; i++) {
+      const d = path[i]!
+      if (prev !== null && d !== prev) turns += 1
+      prev = d
+    }
+    // 选路偏好（用户 2026-12-10）：同长度/同转向的候选里，优先「沿途能顺路打」的那条。
+    // A* 内部已按 -bonus 计价，这里再把 bonus 加进候选评分，否则 `path.length` 会把
+    // A* 的偏好在最后一步抹掉（实测：只改 A* 内部 ⇒ 逐档零变化）。
+    const bs = ctx.bonusCosts ? pathBonus(ctx.bonusCosts, ctx.from, path) : 0
+    // 掩体收益也要进候选评分：否则 `path.length` 会把 A* 选出的「稍长但藏得住」的路线抹掉。
+    const cs = ctx.coverCosts ? pathBonus(ctx.coverCosts, ctx.from, path) : 0
+    return (
+      path.length + TURN_COST_CELLS * turns - FIRE_ROUTE_SCORE_K * bs - COVER_ROUTE_SCORE_K * cs
+    )
+  },
+}
+
+/** 成本图的最大值（用于启发式缩放；数组长度 676，扫描代价可忽略）。 */
+function maxOf(a: Float64Array): number {
+  let m = 0
+  for (let i = 0; i < a.length; i++) if (a[i]! > m) m = a[i]!
+  return m
+}
+
+function validCost(a: Float64Array | null | undefined): Float64Array | undefined {
+  return a && a.length === GRID * GRID ? a : undefined
+}
+
+/** 自家环墙仍活着的砖（不可把「穿过基地环墙」当捷径）。 */
+function ringBricksOf(world: World): Cell[] | undefined {
+  const ringBricks: Cell[] = []
+  for (let i = 0; i < RING_CELLS.length; i++) {
+    const c = RING_CELLS[i]!
+    if (world.tileMap.get(c.col, c.row) === 'brick') ringBricks.push(c)
+  }
+  return ringBricks.length > 0 ? ringBricks : undefined
+}
+
+function findPathOptions(
+  world: World,
+  threat: Float64Array | null | undefined,
+  bonus: Float64Array | null | undefined,
+  cover: Float64Array | null | undefined,
+  brickCost?: number,
+): PathConstraints {
+  // 尺寸按 `GRID*GRID`（26×26）校验，与生产者（`threat.ts` / `fire-route.ts`）和
+  // `pathfind` 的 `row*GRID+col` 索引同口径。旧版用 25×25 ⇒ 两个数组全部被丢弃。
+  const threatCosts = validCost(threat)
+  const bonusCosts = validCost(bonus)
+  const coverCosts = validCost(cover)
+  // 折扣图的步代价 < 1，Manhattan 启发式会高估剩余代价 ⇒ 按最大折扣缩 h。只有掩体图
+  // 在场时才缩（依据见 DECISIONS §2026-12-11-heuristic-admissibility-audit）。
+  const heuristicScale = coverCosts
+    ? Math.max(0.25, 1 - maxOf(coverCosts) - (bonusCosts ? maxOf(bonusCosts) : 0))
+    : 1
+  // 船期可压水面：规划器与足迹判定（`grid.blocksTank`）必须同口径。
+  const boat = (world.player?.boatTimer ?? 0) > 0
+  return {
+    breakBrick: true,
+    ignoreWater: boat,
+    threatCosts,
+    bonusCosts,
+    coverCosts,
+    heuristicScale,
+    brickCost,
+    hardBlockedCells: ringBricksOf(world),
+  }
+}
+
+// ------------------------------------------------------------------ chooseAim
+
+/**
+ * 目标站位/路径选择（原 `pathing.ts`，P3 迁入 nav）。
+ *
+ * 同一个目标常有多个可达站位的候选；在候选路径里按 `scorer` 取最优（默认 `defaultPathScorer`）。
+ * 候选枚举顺序与严格 `<` 比较保持现状 ⇒ 默认顺序与结果不变。
+ */
+export function chooseAim(
+  world: World,
+  from: Cell,
+  to: Cell,
+  brick: boolean,
+  cellGoal: boolean,
+  threat?: Float64Array | null,
+  bonus?: Float64Array | null,
+  cover?: Float64Array | null,
+  brickCost?: number,
+  scorer: PathScorer = defaultPathScorer,
+): Direction[] | null {
+  const opts = findPathOptions(world, threat, bonus, cover, brickCost)
+  const bonusCosts = opts.bonusCosts
+  const coverCosts = opts.coverCosts
+  // 实体目标：先只算「到敌人格」这一条，可达就用它（与旧行为一致）；
+  // 不可达才进下面的邻域回退，避免把「弹槽」当成唯一出路。
+  if (!brick && !cellGoal) {
+    const direct = findPath(world.tileMap, from, to, opts)
+    if (direct) return direct
+  }
+  const cands: Cell[] = brick
+    ? [
+        { col: to.col, row: to.row - 2 },
+        { col: to.col - 2, row: to.row },
+        { col: to.col + 2, row: to.row },
+        { col: to.col, row: to.row + 2 },
+        { col: to.col, row: to.row - 1 },
+        { col: to.col - 1, row: to.row },
+        { col: to.col + 1, row: to.row },
+        { col: to.col, row: to.row + 1 },
+      ]
+    : !cellGoal
+      ? // 实体目标：**敌人所在格优先**（能被 A* 命中就用它，别再挑「更顺路」的邻格）。
+        [
+          to,
+          { col: to.col - 1, row: to.row },
+          { col: to.col + 1, row: to.row },
+          { col: to.col, row: to.row - 1 },
+          { col: to.col, row: to.row + 1 },
+        ]
+      : [
+          to,
+          { col: to.col - 1, row: to.row },
+          { col: to.col, row: to.row - 1 },
+          { col: to.col - 1, row: to.row - 1 },
+        ]
+  const dir0 = world.player?.dir ?? null
+  const scoreCtx: PathScorerContext = { from, dir0, bonusCosts, coverCosts }
+  let best: Direction[] | null = null
+  let bestScore = Infinity
+  for (const aim of cands) {
+    if (aim.col < 0 || aim.row < 0 || aim.col >= N || aim.row >= N) continue
+    const path = findPath(world.tileMap, from, aim, opts)
+    if (!path) continue
+    const score = scorer.score(path, scoreCtx)
+    if (score < bestScore) {
+      bestScore = score
+      best = path
+    }
+  }
+  return best
+}
+
+// ------------------------------------------------------------------ planPath / routeLen
+
+export interface PathRequest {
+  from: Cell
+  to: Cell
+  /**
+   * normal = 执行器口径（可凿砖、船期可压水、不夹边，可带 ctx 成本图）；
+   * freeze = 冰期路线口径（坐标夹到 24 顶点，只 breakBrick+boat）；
+   * noBrick = 不可凿砖（冰期顺路无砖回退用，只 ignoreWater）。
+   */
+  mode: 'normal' | 'freeze' | 'noBrick'
+  avoidTankBody?: boolean
+}
+
+export interface PathResult {
+  path: Direction[]
+  /** 步数；不可达 = `Infinity`（同格可达 = 0）。 */
+  cost: number
+  /** 是否经过回退（单次 `planPath` 恒 false；`Navigation.replan` 的 noBrick 回退会置 true）。 */
+  usedFallback: boolean
+}
+
+export interface NavContext {
+  threatCosts?: Float64Array | null
+  bonusCosts?: Float64Array | null
+  coverCosts?: Float64Array | null
+  brickCost?: number
+  scorer?: PathScorer
+}
+
+function clampVertex(v: { col: number; row: number }): Cell {
+  return {
+    col: Math.max(0, Math.min(GRID - 2, v.col)),
+    row: Math.max(0, Math.min(GRID - 2, v.row)),
+  }
+}
+
+/** 独立（无缓存）车体代价叠加：`planPath(avoidTankBody)` 与测试用。 */
+function withBodyCosts(world: World, base: Float64Array | null): Float64Array {
+  const body = new Float64Array(GRID * GRID)
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+    const c = tankCell(t)
+    for (let dr = 0; dr < 2; dr++) {
+      for (let dc = 0; dc < 2; dc++) {
+        const col = c.col + dc
+        const row = c.row + dr
+        if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
+        body[row * GRID + col] = TANK_BODY_PENALTY
+      }
+    }
+  }
+  const m = new Float64Array(GRID * GRID)
+  for (let i = 0; i < m.length; i++) m[i] = (base ? base[i]! : 0) + body[i]!
+  return m
+}
+
+/**
+ * 单次路径查询（不选站位）；三种口径各自保持原调用点语义。
+ * 不可达时 `cost = Infinity`、`path = []`。
+ */
+export function planPath(world: World, req: PathRequest, ctx: NavContext = {}): PathResult {
+  const boat = (world.player?.boatTimer ?? 0) > 0
+  if (req.mode === 'freeze') {
+    const a = clampVertex(req.from)
+    const b = clampVertex(req.to)
+    if (a.col === b.col && a.row === b.row) return { path: [], cost: 0, usedFallback: false }
+    const p = findPath(world.tileMap, a, b, { breakBrick: true, ignoreWater: boat })
+    return p
+      ? { path: p, cost: p.length, usedFallback: false }
+      : { path: [], cost: Infinity, usedFallback: false }
+  }
+  if (req.mode === 'noBrick') {
+    const p = findPath(world.tileMap, req.from, req.to, { ignoreWater: boat })
+    return p
+      ? { path: p, cost: p.length, usedFallback: false }
+      : { path: [], cost: Infinity, usedFallback: false }
+  }
+  // normal
+  const baseThreat = validCost(ctx.threatCosts) ?? null
+  const threatCosts = req.avoidTankBody ? withBodyCosts(world, baseThreat) : baseThreat
+  const opts = findPathOptions(world, threatCosts, ctx.bonusCosts, ctx.coverCosts, ctx.brickCost)
+  const p = findPath(world.tileMap, req.from, req.to, opts)
+  return p
+    ? { path: p, cost: p.length, usedFallback: false }
+    : { path: [], cost: Infinity, usedFallback: false }
+}
+
+/** 冰期路线长度（格）：夹顶点、砖可凿、船期可压水；不可达 = `ROUTE_UNREACHABLE`。 */
+export function routeLen(
+  world: World,
+  from: { col: number; row: number },
+  to: { col: number; row: number },
+): number {
+  const r = planPath(world, { from, to, mode: 'freeze' })
+  return r.cost === Infinity ? ROUTE_UNREACHABLE : r.cost
+}
+
+/** 冰期路线（方向序列）：夹顶点、砖可凿、船期可压水；同格 = `[]`，不可达 = `null`。 */
+export function freezePath(
+  world: World,
+  from: { col: number; row: number },
+  to: { col: number; row: number },
+): Direction[] | null {
+  const r = planPath(world, { from, to, mode: 'freeze' })
+  return r.cost === Infinity ? null : r.path
+}
+
+// ------------------------------------------------------------------ Navigation（成本组装 + 缓存 + replan）
+
+export interface NavigationOptions {
+  threatAvoid?: boolean
+  threatLanePenalty?: number
+  threatLaneCells?: number
+  laneTiming?: boolean
+  fireRoute?: boolean
+  coverRoute?: boolean
+  coverRouteBonus?: number
+  avoidTankBody?: boolean
+}
+
+export interface ReplanRequest {
+  from: Cell
+  to: Cell
+  detour?: boolean
+  cellGoal: boolean
+  goalType: number
+  shielded: boolean
+}
+
+export interface ReplanOutcome {
+  isBrick: boolean
+  path: Direction[] | null
+  usedFallback: boolean
+}
+
+/**
+ * 每个 controller 一份的寻路状态（成本缓存按 `world.frame` + `tileMap.revision` 失效）；
+ * 非单例（AGENTS §2.2：派生缓存随控制器实例走）。
+ */
+export class Navigation {
+  private readonly threatAvoid: boolean
+  private readonly threatLanePenalty: number
+  private readonly threatLaneCells: number
+  private readonly laneTiming: boolean
+  private readonly fireRoute: boolean
+  private readonly coverRoute: boolean
+  private readonly coverRouteBonus: number
+  private readonly avoidTankBody: boolean
+
+  private threatCache: Float64Array | null = null
+  private bonusCache: Float64Array | null = null
+  private coverCache: Float64Array | null = null
+  private cacheFrame = -1
+  private cacheRevision = -1
+  private bodyCache: Float64Array | null = null
+  private mergedCache: Float64Array | null = null
+  private bodyFrame = -1
+  private bodyRevision = -1
+
+  /** 缓存重建计数（诊断/测试用；不影响路径）。 */
+  readonly cacheCounts = { threat: 0, bonus: 0, cover: 0, body: 0 }
+
+  constructor(opts: NavigationOptions = {}) {
+    this.threatAvoid = opts.threatAvoid ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.threatAvoid
+    this.threatLanePenalty = Math.max(0, opts.threatLanePenalty ?? THREAT_LANE_PENALTY)
+    this.threatLaneCells = Math.max(1, Math.floor(opts.threatLaneCells ?? THREAT_LANE_MAX_CELLS))
+    this.laneTiming = opts.laneTiming ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.laneTiming
+    this.fireRoute = opts.fireRoute ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.fireRoute
+    this.coverRoute = opts.coverRoute ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.coverRoute
+    this.coverRouteBonus = Math.max(
+      0,
+      Math.min(0.9, opts.coverRouteBonus ?? COVER_ROUTE_BONUS_COOLING),
+    )
+    this.avoidTankBody = opts.avoidTankBody ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.avoidTankBody
+  }
+
+  /** 成本图按 `world.frame` + 地形 revision 缓存（与原 controller 按拍缓存同语义，额外挂地形 revision）。 */
+  private refreshCosts(world: World, from: Cell, shielded: boolean): void {
+    const frame = world.frame
+    const revision = world.tileMap.revision
+    if (this.cacheFrame === frame && this.cacheRevision === revision) return
+    // 护盾期不把敌弹/敌火线当威胁（子弹被盾弹开）：A* 直接走最短路去交换伤害。
+    if (this.threatAvoid && !shielded) {
+      this.threatCache = buildThreatCosts(
+        world,
+        from,
+        this.threatLanePenalty > 0
+          ? this.threatLanePenalty
+          : this.laneTiming
+            ? LANE_TIMING_PENALTY
+            : 0,
+        this.threatLaneCells,
+        this.laneTiming,
+      )
+      this.cacheCounts.threat += 1
+    }
+    // 沿途开火收益（fire-route）：缺省关；`--fire-route` 打开。
+    this.bonusCache = this.fireRoute ? buildFireBonus(world) : null
+    if (this.fireRoute) this.cacheCounts.bonus += 1
+    // 路线层掩体（R13）：只算一次/拍；`coverRoute` 关时保持 null（逐字节旧行为）。
+    this.coverCache = this.coverRoute
+      ? buildCoverBonus(world, this.coverRouteBonus, this.coverRouteBonus * 0.5)
+      : null
+    if (this.coverRoute) this.cacheCounts.cover += 1
+    this.cacheFrame = frame
+    this.cacheRevision = revision
+  }
+
+  /** 车体代价图（`avoidTankBody`）：把存活敌车 2×2 车体按 `TANK_BODY_PENALTY` 叠进 A* 成本。 */
+  private mergeBodyCosts(world: World, base: Float64Array | null): Float64Array {
+    if (!this.bodyCache) this.bodyCache = new Float64Array(GRID * GRID)
+    const body = this.bodyCache
+    const frame = world.frame
+    const revision = world.tileMap.revision
+    if (this.bodyFrame !== frame || this.bodyRevision !== revision) {
+      body.fill(0)
+      const tanks = world.allTanks
+      for (let i = 0; i < tanks.length; i++) {
+        const t = tanks[i]!
+        if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
+        const c = tankCell(t)
+        for (let dr = 0; dr < 2; dr++) {
+          for (let dc = 0; dc < 2; dc++) {
+            const col = c.col + dc
+            const row = c.row + dr
+            if (col < 0 || row < 0 || col >= GRID || row >= GRID) continue
+            body[row * GRID + col] = TANK_BODY_PENALTY
+          }
+        }
+      }
+      this.bodyFrame = frame
+      this.bodyRevision = revision
+      this.cacheCounts.body += 1
+    }
+    if (!this.mergedCache) this.mergedCache = new Float64Array(GRID * GRID)
+    const m = this.mergedCache
+    for (let i = 0; i < m.length; i++) m[i] = (base ? base[i]! : 0) + body[i]!
+    return m
+  }
+
+  /**
+   * 重规划一次：成本组装（威胁/开火/掩体/车体）→ `chooseAim` → 冰期无砖回退。
+   * 不写 controller 状态：返回 `path`（null = 不可达）与 `isBrick`（controller 设 carveCell）。
+   */
+  replan(world: World, req: ReplanRequest): ReplanOutcome {
+    const from = req.from
+    const to = req.to
+    const isBrickGoal = isBrick(world, to.row, to.col)
+    this.refreshCosts(world, from, req.shielded)
+    let threatCosts = this.threatAvoid && !req.shielded ? this.threatCache : null
+    if (this.avoidTankBody && (req.goalType === GOAL_HUNT || req.goalType === GOAL_ATTACK)) {
+      threatCosts = this.mergeBodyCosts(world, threatCosts)
+    }
+    let plan = chooseAim(
+      world,
+      from,
+      to,
+      isBrickGoal,
+      req.cellGoal,
+      threatCosts,
+      this.fireRoute ? this.bonusCache : null,
+      this.coverRoute ? this.coverCache : null,
+      BRICK_ROUTE_COST,
+    )
+    let usedFallback = false
+    // 冰期 HUNT（用户口径 2026-12-17 g20 0:05）：路线要开墙时，若存在耗时相差 ≤2 格的
+    // 无砖路线，优先走无砖路线（省下开火冷却，火线也更快打开）。
+    if (
+      plan &&
+      world.freezeTimer > 0 &&
+      (req.goalType === GOAL_HUNT || req.goalType === GOAL_ATTACK) &&
+      !isBrickGoal
+    ) {
+      let cc = from.col
+      let cr = from.row
+      let usesBrick = false
+      for (let i = 0; i < plan.length; i++) {
+        const dv = DIR_VECTORS[plan[i]!]
+        cc += dv.dx
+        cr += dv.dy
+        if (world.tileMap.get(cc, cr) === 'brick') {
+          usesBrick = true
+          break
+        }
+      }
+      if (usesBrick) {
+        const noBrick = planPath(world, { from, to, mode: 'noBrick' })
+        if (noBrick.cost !== Infinity && noBrick.path.length <= plan.length + 2) {
+          plan = noBrick.path
+          usedFallback = true
+        }
+      }
+    }
+    return { isBrick: isBrickGoal, path: plan, usedFallback }
+  }
+}

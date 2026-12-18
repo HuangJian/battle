@@ -7,13 +7,13 @@
 import { BASE_POS, CELL, TICK_MS } from '../../constants'
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
-import type { TileMap } from '../../game/TileMap'
+import { DIR_VECTORS } from '../../utils/direction'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { isPassable } from '../../utils/grid-search'
-import { DIR_VECTORS } from '../../utils/direction'
 import { AIM_DIRS, AIM_PREDICT_MAX_TICKS, FROZEN_SAFE_PX, LEAD_MIN_PROB, OPPOSITE } from './tuning'
 import { tankCell } from './grid'
+import { walkDistField } from './core/distance-field'
 import { leadProbability } from './lead'
 import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
 import { ETA_MAX_TICKS } from './tuning'
@@ -676,40 +676,6 @@ export function stanceScore(
 /** 供 controller 遍历四向拦截解时复用（顺序固定 up/down/left/right）。 */
 export function aimDirs(): readonly Direction[] {
   return AIM_DIRS
-}
-
-/**
- * 可走距离场（4 邻域 BFS，`isPassable` 同口径：砖/钢/水/基地挡）—— 站位可达性用。
- *
- * 为什么不用曼哈顿：`pickStance` 的候选环绕着敌人，基地/环墙会把「曼哈顿 3 格」变成
- * 「实际 15 格绕行」。`hunt-g97/g171/g33` 的 exec 都在「曼哈顿近、实际要绕基地一圈」的
- * 站位上磨到基地被拆。返回 `-1` = 超出 `limit` 或不可达。
- */
-export function walkDistField(tileMap: TileMap, from: Cell, limit: number): Int16Array {
-  const n = 25
-  const out = new Int16Array(n * n).fill(-1)
-  if (from.col < 0 || from.col >= n || from.row < 0 || from.row >= n) return out
-  const q: number[] = [from.row * n + from.col]
-  out[q[0]!] = 0
-  for (let head = 0; head < q.length; head++) {
-    const idx = q[head]!
-    const d = out[idx]!
-    if (d >= limit) continue
-    const c = idx % n
-    const r = (idx / n) | 0
-    for (let k = 0; k < AIM_DIRS.length; k++) {
-      const v = DIR_VECTORS[AIM_DIRS[k]!]
-      const nc = c + v.dx
-      const nr = r + v.dy
-      if (nc < 0 || nr < 0 || nc >= n || nr >= n) continue
-      const ni = nr * n + nc
-      if (out[ni] >= 0) continue
-      if (!isPassable(tileMap, nc, nr, false)) continue
-      out[ni] = d + 1
-      q.push(ni)
-    }
-  }
-  return out
 }
 
 /**

@@ -13,7 +13,7 @@ import { BASE_POS } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
-import { walkDistField } from './aim'
+import { walkDistField } from './core/distance-field'
 import { northLaneClear } from './goal-geom'
 import { centerCell, tankCell } from './grid'
 
