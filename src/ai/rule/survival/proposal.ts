@@ -1,0 +1,223 @@
+/**
+ * survival/proposal.ts — 绿色共享契约（类型/常量/proposal 池），避免 survival.ts ↔ layers 循环。
+ */
+import type { Direction } from '../../../constants'
+import type { Cell } from '../../../utils/grid-search'
+
+export type SurvivalSource = 'base-seal' | 'evade' | 'ice-commit' | 'dodge' | 'corner-overlap'
+export type MoveSrc = '' | 'step' | 'align' | 'dodge' | 'force' | 'super' | 'drive'
+
+export const SURVIVAL_PRIORITY: Readonly<Record<SurvivalSource, number>> = {
+  'base-seal': 10,
+  evade: 20,
+  'ice-commit': 30,
+  dodge: 40,
+  'corner-overlap': 50,
+}
+
+export const SURVIVAL_ORDER: readonly SurvivalSource[] = [
+  'base-seal',
+  'evade',
+  'ice-commit',
+  'dodge',
+  'corner-overlap',
+]
+
+export const SURVIVAL_REASON = {
+  SEAL_HOLD: 1,
+  SEAL_STEP: 2,
+  EVADE: 3,
+  MUZZLE_EVADE: 4,
+  DODGE_PERP: 5,
+  DODGE_RETREAT: 6,
+  ICE_COMMIT: 7,
+  CORNER_OVERLAP: 8,
+  CORNER_GATE_AWAY: 9,
+  CORNER_GATE_STOP: 10,
+} as const
+
+export interface MoveProposal {
+  source: SurvivalSource
+  triggered: boolean
+  dir: Direction | null
+  priority: number
+  gate: 'hold' | 'force'
+  holdTicks: number
+  replan: boolean
+  cancelFire: boolean
+  moveSrc?: MoveSrc
+  applyHoldGate?: boolean
+  clearHeld?: boolean
+  heldDir?: Direction | null
+  reasonCode?: number
+  reason?: string
+}
+
+export interface SurvivalDecision {
+  moveDir: Direction | null
+  source: SurvivalSource | 'base'
+  moveSrc: MoveSrc
+  heldDir: Direction | null
+  heldTicks: number
+  replan: boolean
+  cancelFire: boolean
+  gate: 'hold' | 'force' | 'base'
+  holdTicks: number
+  applyHoldGate: boolean
+  clearHeld: boolean
+  heldDirOverride?: Direction | null
+  force?: boolean
+  reasonCode?: number
+  reason?: string
+}
+
+/** drive 只产出草稿 BaseMove，不调用 setMove/forceMove 写 heldDir/heldTicks。 */
+export interface BaseMove {
+  dir: Direction | null
+  moveSrc: MoveSrc
+  /** setMove 请求（需要执行器套 deferTurn + 方向保持闸） */
+  applyHoldGate?: boolean
+  /** drive 内 forceMove 请求（绕过保持闸，写 heldDir=dir, heldTicks=TURN_HOLD_TICKS） */
+  force?: boolean
+}
+
+export interface SurvivalState {
+  iceCommitDir: Direction | null
+  iceCommitUntil: number
+  muzzleEvadeAt: number
+  heldDir: Direction | null
+  heldTicks: number
+}
+
+export function emptySurvivalState(): SurvivalState {
+  return {
+    iceCommitDir: null,
+    iceCommitUntil: -1,
+    muzzleEvadeAt: -1,
+    heldDir: null,
+    heldTicks: 0,
+  }
+}
+
+export interface SurvivalConfig {
+  baseSeal: boolean
+  baseSealCells: number
+  baseSealRing: number
+  baseSealNear: number
+  baseSealMaxRun: number
+  huntEvade: boolean
+  huntEvadeLowHp: boolean
+  huntEvadeClearance: number
+  huntEvadeMinTicks: number
+  huntEvadeMuzzle: boolean
+  huntEvadeMuzzleReady: number
+  huntEvadeMuzzleCd: number
+  huntEvadeMuzzleMode: 'any' | 'along' | 'stand'
+  huntEvadeMuzzleToward: boolean
+  huntEvadeMuzzleMinDist: number
+  huntEvadeMuzzleCells: number
+  huntEvadeMuzzleHold: number
+  huntIceCommit: boolean
+  dodge: boolean
+  dodgeShoot: boolean
+  baseFlatFace: number
+}
+
+export interface SurvivalContext {
+  /** 子集执行：两条 !goalCell 早退只跑 ['dodge']；缺省全层。 */
+  stages?: readonly SurvivalSource[]
+  firing: boolean
+  opfireFired: boolean
+  turnFireDir: Direction | null
+  carveCell: Cell | null
+  goalCell: Cell | null
+  stanceCell: Cell | null
+  goalType: number
+  goalTargetKind: number
+  standingAtGoal: boolean
+  baseFallbackActive: boolean
+  fenceActive: boolean
+  config: SurvivalConfig
+  state: SurvivalState
+}
+
+export function resetProposalSlot(
+  out: MoveProposal[],
+  index: number,
+  source: SurvivalSource,
+): MoveProposal {
+  const out2 = out[index] ?? {
+    source,
+    triggered: false,
+    dir: null,
+    priority: SURVIVAL_PRIORITY[source],
+    gate: 'force',
+    holdTicks: 0,
+    replan: false,
+    cancelFire: false,
+  }
+  out2.source = source
+  out2.triggered = false
+  out2.dir = null
+  out2.priority = SURVIVAL_PRIORITY[source]
+  out2.gate = source === 'base-seal' ? 'hold' : 'force'
+  out2.holdTicks = 0
+  out2.replan = false
+  out2.cancelFire = false
+  out2.moveSrc = undefined
+  out2.applyHoldGate = false
+  out2.clearHeld = false
+  out2.heldDir = undefined
+  out2.reasonCode = 0
+  out2.reason = undefined
+  out[index] = out2
+  return out2
+}
+
+/** 纯投票：高 priority 胜（同分后定义者胜）；cancelFire 取所有 triggered 的 OR。 */
+export function voteProposals(
+  proposals: readonly MoveProposal[],
+  baseMove: BaseMove,
+  state: SurvivalState,
+): SurvivalDecision {
+  let cancelFire = false
+  let winner: MoveProposal | null = null
+  for (let i = 0; i < proposals.length; i++) {
+    const p = proposals[i]!
+    if (!p.triggered) continue
+    if (p.cancelFire) cancelFire = true
+    if (!winner || p.priority >= winner.priority) winner = p
+  }
+  if (!winner) {
+    return {
+      moveDir: baseMove.dir,
+      source: 'base',
+      moveSrc: baseMove.moveSrc,
+      heldDir: state.heldDir,
+      heldTicks: state.heldTicks,
+      replan: false,
+      cancelFire,
+      gate: 'base',
+      holdTicks: 0,
+      applyHoldGate: baseMove.applyHoldGate === true,
+      clearHeld: false,
+      force: baseMove.force === true || baseMove.moveSrc === 'force',
+    }
+  }
+  return {
+    moveDir: winner.dir,
+    source: winner.source,
+    moveSrc: winner.moveSrc ?? baseMove.moveSrc,
+    heldDir: state.heldDir,
+    heldTicks: state.heldTicks,
+    replan: winner.replan,
+    cancelFire,
+    gate: winner.gate,
+    holdTicks: winner.holdTicks,
+    applyHoldGate: winner.gate === 'hold' && winner.dir !== null,
+    clearHeld: winner.clearHeld === true || (winner.gate === 'hold' && winner.dir === null),
+    heldDirOverride: winner.heldDir,
+    reasonCode: winner.reasonCode,
+    reason: winner.reason,
+  }
+}

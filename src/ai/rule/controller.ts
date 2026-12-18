@@ -48,7 +48,6 @@ import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
-import { dodgeL0 } from './dodge-l0'
 import { matchKeyOf } from './goal-set'
 import { DEFAULT_GOAL_CONTROLLER_OPTIONS, resolveRuleEnv } from './contracts/options'
 import { turnWillCommit } from '../../utils/turn-gate'
@@ -78,8 +77,6 @@ import {
   HUNT_MULTI_COVER_W,
   HUNT_BASE_THREAT_MAX_CELLS,
   HUNT_BASE_AHEAD_TICKS,
-  HUNT_ICE_COMMIT_TICKS,
-  HUNT_ICE_COMMIT_MIN_VEL,
   LEAD_MIN_PROB,
   N,
   OPPOSITE,
@@ -117,7 +114,6 @@ import {
   overlappingTank,
   pixelStepBlocked,
   snappedOverlapTank,
-  snappedStepOverlapTank,
   stepStatus,
   tankBlockingStep,
   tankCell,
@@ -145,7 +141,21 @@ import {
 } from './shot-model'
 import { Navigation } from './nav/navigation'
 import { StanceSelector } from './exec/stance-selector'
-import { acuteSealTarget, laneAhead, ringBricksLeft, sealPlate, sealsLane } from './seal'
+import {
+  applyHoldGate as applyHoldGateRule,
+  arbitrateSurvival,
+  emptySurvivalState,
+  SURVIVAL_REASON,
+  type BaseMove,
+  type MoveProposal,
+  type MoveSrc,
+  type SurvivalConfig,
+  type SurvivalContext,
+  type SurvivalDecision,
+  type SurvivalState,
+} from './survival/survival'
+import { cornerAwayDir } from './survival/corner-unlock'
+import { laneAhead, ringBricksLeft } from './seal'
 import { cellShootsBase as cellShootsBaseAt } from './base-threat'
 import {
   bottomRowLaneThreat,
@@ -171,8 +181,6 @@ import {
   EVADE_MIN_TICKS,
   EVADE_MUZZLE_READY_TICKS,
   EVADE_MUZZLE_CELLS,
-  evadeDir,
-  readyMuzzleDir,
 } from './threat'
 import { carvePlan, slideAlongWall } from './motion'
 import { blindShotScore, leadProbability, looseShotDir, muzzleOf, shootClassAt } from './lead'
@@ -343,8 +351,6 @@ export class GoalController implements InputLike {
   private readonly huntSideSwitch: boolean
   /** 冰面横向提交（`huntIceCommit`）：提交后按同一方向连按，直到轴翻转或到时。 */
   private readonly huntIceCommit: boolean
-  private iceCommitDir: Direction | null = null
-  private iceCommitUntil = -1
   /** 危险门控：环墙剩余砖数 ≤ 该值 且 目标离基地 ≤ `huntDangerDist` 才启用上面两个修复。 */
   private readonly huntDangerRing: number
   private readonly huntDangerDist: number
@@ -375,7 +381,6 @@ export class GoalController implements InputLike {
   private readonly baseSealNear: number
   private readonly baseSealMaxRun: number
   /** 枪口预判的下次可用拍（`world.frame` 口径）。 */
-  private muzzleEvadeAt = -1
   /** 横扫要求的最小剩余到达拍数（早反应 vs 省时间，剂量扫描用）。 */
   private readonly huntEvadeMinTicks: number
   /** 无进展等待计数（faceWaitBreak 用）。 */
@@ -617,9 +622,42 @@ export class GoalController implements InputLike {
     this.stanceSelector.state.stanceLockUntil = v
   }
 
-  private moveDir: Direction | null = null
+  private committedMoveDir: Direction | null = null
+  private committedMoveSrc: MoveSrc = ''
+  /** drive 草稿阶段：moveDir/moveSrc 读写都落在 draft 上；仲裁后由执行器单点提交。 */
+  private driving = false
+  private draftDir: Direction | null = null
+  private draftPreview: Direction | null = null
+  private draftMoveSrc: MoveSrc = ''
+  private draftApplyHoldGate = false
+  private draftGateActive = false
+  private draftGateDir: Direction | null = null
+  private draftOverridden = false
+  private get moveDir(): Direction | null {
+    return this.driving ? this.draftPreview : this.committedMoveDir
+  }
+  private set moveDir(v: Direction | null) {
+    if (this.driving) {
+      this.draftDir = v
+      this.draftPreview = v
+      this.draftApplyHoldGate = false
+      if (this.draftGateActive) this.draftOverridden = true
+    } else {
+      this.committedMoveDir = v
+    }
+  }
   /** 诊断：本拍 moveDir 的写入者（drive/dodge/align/seal/step），trace 用。 */
-  moveSrc = ''
+  get moveSrc(): MoveSrc {
+    return this.driving ? this.draftMoveSrc : this.committedMoveSrc
+  }
+  set moveSrc(v: MoveSrc) {
+    if (this.driving) this.draftMoveSrc = v
+    else this.committedMoveSrc = v
+  }
+  private readonly survivalState: SurvivalState = emptySurvivalState()
+  private readonly survivalProposals: MoveProposal[] = []
+  private readonly survivalConfig: SurvivalConfig
+  private readonly survivalCtx: SurvivalContext
 
   /** 本拍是否开火。`motion.ts` 会置 true。 */
   firing = false
@@ -630,10 +668,6 @@ export class GoalController implements InputLike {
    * 阵亡 226→239 就来自这里）。
    */
   private opfireFired = false
-
-  /** 方向保持闸：同一方向至少 `TURN_HOLD_TICKS` 拍（见 `setMove`）。 */
-  private heldDir: Direction | null = null
-  private heldTicks = 0
 
   private stuck = 0
   private depth = 0
@@ -992,6 +1026,44 @@ export class GoalController implements InputLike {
         stanceHoldRange: this.stanceHoldRange,
       },
     })
+    this.survivalConfig = {
+      baseSeal: this.baseSeal,
+      baseSealCells: this.baseSealCells,
+      baseSealRing: this.baseSealRing,
+      baseSealNear: this.baseSealNear,
+      baseSealMaxRun: this.baseSealMaxRun,
+      huntEvade: this.huntEvade,
+      huntEvadeLowHp: this.huntEvadeLowHp,
+      huntEvadeClearance: this.huntEvadeClearance,
+      huntEvadeMinTicks: this.huntEvadeMinTicks,
+      huntEvadeMuzzle: this.huntEvadeMuzzle,
+      huntEvadeMuzzleReady: this.huntEvadeMuzzleReady,
+      huntEvadeMuzzleCd: this.huntEvadeMuzzleCd,
+      huntEvadeMuzzleMode: this.huntEvadeMuzzleMode,
+      huntEvadeMuzzleToward: this.huntEvadeMuzzleToward,
+      huntEvadeMuzzleMinDist: this.huntEvadeMuzzleMinDist,
+      huntEvadeMuzzleCells: this.huntEvadeMuzzleCells,
+      huntEvadeMuzzleHold: this.huntEvadeMuzzleHold,
+      huntIceCommit: this.huntIceCommit,
+      dodge: this.dodge,
+      dodgeShoot: this.dodgeShoot,
+      baseFlatFace: this.baseFlatFace,
+    }
+    this.survivalCtx = {
+      firing: false,
+      opfireFired: false,
+      turnFireDir: null,
+      carveCell: null,
+      goalCell: null,
+      stanceCell: null,
+      goalType: GOAL_NONE,
+      goalTargetKind: 1,
+      standingAtGoal: false,
+      baseFallbackActive: false,
+      fenceActive: false,
+      config: this.survivalConfig,
+      state: this.survivalState,
+    }
   }
 
   // ------------------------------------------------------------------ 注入
@@ -1041,8 +1113,8 @@ export class GoalController implements InputLike {
     this.moveDir = null
     this.firing = false
     this.replanTimer = 0
-    this.heldDir = null
-    this.heldTicks = 0
+    this.survivalState.heldDir = null
+    this.survivalState.heldTicks = 0
     this.trackedId = null
     this.lastKnownCell = null
     this.mismatchStreak = 0
@@ -1064,8 +1136,8 @@ export class GoalController implements InputLike {
     this.stallCell = null
     this.stanceSelector.reset()
     this.baseFallbackAt = -999999
-    this.iceCommitDir = null
-    this.iceCommitUntil = -1
+    this.survivalState.iceCommitDir = null
+    this.survivalState.iceCommitUntil = -1
     this.dirty = true
   }
 
@@ -1252,8 +1324,13 @@ export class GoalController implements InputLike {
   /** 仲裁 → 重规划 → 跟随 → 开火裁决（每拍一次）。 */
   private refresh(): void {
     this.dirty = false
+    this.driving = false
     this.moveDir = null
     this.moveSrc = ''
+    this.draftGateActive = false
+    this.draftGateDir = null
+    this.draftOverridden = false
+    this.draftApplyHoldGate = false
     this.firing = false
     this.opfireFired = false
     if (this.world.state !== 'playing') return
@@ -1275,7 +1352,7 @@ export class GoalController implements InputLike {
       this.turnFireDir = null
       this.turnFireTicks = 0
       this.turnFireFired = false
-      this.applyDodge(player)
+      this.runDodgeOnly(player)
       return
     }
     if (this.turnFireCooldown > 0) this.turnFireCooldown -= 1
@@ -1283,7 +1360,7 @@ export class GoalController implements InputLike {
     // 命中判定：跟踪目标 hp 下降/命中计数上升 ⇒ 记命中；击杀才弹槽（SHOOT 与 HUNT 同口径）。
     checkHit(this)
     if (!this.goalCell) {
-      this.applyDodge(player)
+      this.runDodgeOnly(player)
       return
     }
     // 基地急救（`baseRescue`）：有敌车已经贴到基地且朝向指向它 ⇒ 插到队首先打它。
@@ -1320,7 +1397,7 @@ export class GoalController implements InputLike {
     this.updateSuperItems(player)
     // 反步护栏（g106 k=200–220）：路径首步是 down、输出却是 up/left 时，停一拍等下一拍重规划。
     // 对齐/换向的微移只能朝路径方向，否则就是「一格往返、基地没人管」。
-    if (this.moveSrc === 'drive' && this.moveDir !== null && this.path.length > 0) {
+    if (this.draftMoveSrc === 'drive' && this.draftDir !== null && this.path.length > 0) {
       const opp: Record<Direction, Direction> = {
         up: 'down',
         down: 'up',
@@ -1346,11 +1423,25 @@ export class GoalController implements InputLike {
         }
       }
     }
-    this.applyBaseSeal(player)
-    this.applyEvade(player)
-    this.applyIceCommit(player)
-    this.applyDodge(player)
-    this.applyCornerUnlock(player)
+    const baseMove = this.currentBaseMove()
+    this.driving = false
+    const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    const ctx = this.survivalCtx
+    ctx.stages = undefined
+    ctx.firing = this.firing
+    ctx.opfireFired = this.opfireFired
+    ctx.turnFireDir = this.turnFireDir
+    ctx.carveCell = this.carveCell
+    ctx.goalCell = this.goalCell
+    ctx.stanceCell = this.stanceCell
+    ctx.goalType = goalType
+    ctx.goalTargetKind = this.goals[this.goalIdx]?.targetKind ?? 1
+    ctx.standingAtGoal = this.standingAtGoal(player)
+    ctx.baseFallbackActive = this.baseFallbackActive
+    ctx.fenceActive = this.fenceActive()
+    const decision = arbitrateSurvival(this.world, player, baseMove, ctx, this.survivalProposals)
+    this.applySnappedGate(player, decision)
+    this.commitSurvival(decision)
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
@@ -1470,63 +1561,6 @@ export class GoalController implements InputLike {
    * 自我约束：① 只在裸奔时触发（还能挡一发时不拿车身去换）；② 只贪心走「离封路格更近且能
    * 立刻走」的一步，走不了就交回正常驾驶（不用 A*，避免和追击路线打架）；③ 封路格不许压砖。
    */
-  private applyBaseSeal(player: Tank): void {
-    if (!this.baseSeal) return
-    if (this.world.state !== 'playing') return
-    if (this.fenceActive()) return
-    if (this.turnFireDir) return
-    // 环墙 ≤ baseSealRing 格时提前封路（一发就能打穿的临界状态，不等洞出现）。
-    const early = this.baseSealRing > 0 && ringBricksLeft(this.world) <= this.baseSealRing
-    const enemy = acuteSealTarget(this.world, this.baseSealCells + 4, early, this.baseSealNear)
-    if (!enemy) return
-    if (sealsLane(this.world, player, enemy)) {
-      // 已经在弹道上：停住守位（不追出去），朝向交给开火层。
-      this.setMove(null)
-      this.stats.sealHolds += 1
-      return
-    }
-    const plate = sealPlate(this.world, enemy, this.baseSealCells, early)
-    if (!plate.length) return
-    const pc = tankCell(player)
-    // 先挑「离我最近」的封路格（同距离优先离基地近的，即数组靠前的）。
-    let target = plate[0]!
-    let bestD = Math.abs(target.col - pc.col) + Math.abs(target.row - pc.row)
-    for (let i = 1; i < plate.length; i++) {
-      const c = plate[i]!
-      const d = Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row)
-      if (d < bestD) {
-        bestD = d
-        target = c
-      }
-    }
-    // 只在「本来就在附近」时才跨位（人类挡弹拍 37.7% 在基地 3 格内、34.4% 离敌车 4 格内；
-    // 跑 4–5 格去当盾 = 路上挨打，实测更差）。`baseSealMaxRun` = 0 表示不限。
-    if (this.baseSealMaxRun > 0 && bestD > this.baseSealMaxRun) return
-    if (bestD === 0) {
-      this.stats.sealHolds += 1
-      return
-    }
-    // 贪心一步：能立刻走、且让到 target 的曼哈顿距离变小。
-    const dc = target.col - pc.col
-    const dr = target.row - pc.row
-    const cand: Array<'up' | 'down' | 'left' | 'right'> = []
-    if (Math.abs(dr) >= Math.abs(dc)) {
-      cand.push(dr > 0 ? 'down' : 'up', dc > 0 ? 'right' : 'left')
-    } else {
-      cand.push(dc > 0 ? 'right' : 'left', dr > 0 ? 'down' : 'up')
-    }
-    for (let i = 0; i < cand.length; i++) {
-      const dir = cand[i]!
-      if (dr === 0 && (dir === 'up' || dir === 'down')) continue
-      if (dc === 0 && (dir === 'left' || dir === 'right')) continue
-      if (stepStatus(this.world, player, dir) !== 'free') continue
-      if (!turnWillCommit(this.world, player, dir)) continue
-      this.setMove(dir)
-      this.stats.sealSteps += 1
-      this.replanTimer = 0
-      return
-    }
-  }
 
   /**
    * 横扫脱离弹道（`huntEvade`）：驱动算完后，若有一发敌方子弹正沿轴线飞来、还有足够拍数，
@@ -1542,76 +1576,6 @@ export class GoalController implements InputLike {
    * 两级触发：① 已有在飞敌弹（`evadeDir`）；② 没有在飞弹、但某辆**快能开火**的敌车正对着我
    * （`readyMuzzleDir`，A/B 缺省关）。后者要早 15–30 拍，治「子弹出来再挪已经晚了」。
    */
-  private applyEvade(player: Tank): void {
-    if (!this.huntEvade) return
-    // 护盾期不需要躲弹（用户口径 2026-12-17：player 有 shield 时不需要 dodge）。
-    if (this.shielded(player)) return
-    // 用户口径：「除 defend 为残血基地挡枪外，要尽量避免被击中」。`baseFlatFace > 0` 是
-    // defend1 族的工作点信号，这一族车身压在弹道上就是防线，横移躲弹等于把基地让开
-    // （2026-12-12 defend-gap 工作点：开躲弹后基地被拆 8.8%→9.1~10.0%）。
-    if (this.baseFlatFace > 0) return
-    const type = this.goals[this.goalIdx]?.type ?? GOAL_NONE
-    // SHOOT 站定也会被敌弹打中（g3 0:15：站桩朝钢墙开火、被错开半身位的敌车打死）：
-    // 炮弹飞来时同样横移躲开（用户口径 2026-12-17「要提前躲避敌人的炮弹」）。
-    const isShoot = type === GOAL_SHOOT
-    if (type !== GOAL_HUNT && !isShoot) return
-    // 残血保命：允许为躲弹放弃本拍开火（缺省行为是「已决定开火就让路」，等于不为躲弹丢枪）。
-    const lowHp = this.huntEvadeLowHp && player.hp <= player.maxHp * 0.5
-    // 顺路开火（`opfireFired`）不算「已决定开火」：它不改向也不停步，没理由为它放弃躲弹。
-    const firingCommit = this.firing && !this.opfireFired
-    if (!lowHp && (this.turnFireDir || this.carveCell)) return
-    if (!lowHp && firingCommit && !isShoot) return
-    const canStep = (dir: Direction): boolean =>
-      stepStatus(this.world, player, dir) === 'free' && turnWillCommit(this.world, player, dir)
-    let d = evadeDir(this.world, player, {
-      clearancePx: this.huntEvadeClearance,
-      minTicks: this.huntEvadeMinTicks,
-      canStep,
-    })
-    if (!d && this.huntEvadeMuzzle && this.world.frame >= this.muzzleEvadeAt) {
-      d = readyMuzzleDir(this.world, player, {
-        clearancePx: this.huntEvadeClearance,
-        readyTicks: this.huntEvadeMuzzleReady,
-        moveDir: this.moveDir,
-        moveMode: this.huntEvadeMuzzleMode,
-        minCells: this.huntEvadeMuzzleMinDist,
-        maxCells: this.huntEvadeMuzzleCells,
-        canStep,
-        // 两侧都能走时选**更靠近站位格**的那侧：躲弹不该把车带离目标（绕远 = 段变长 = 更多暴露）。
-        score: this.huntEvadeMuzzleToward
-          ? (dir: Direction): number => {
-              const g = this.goalCell
-              if (!g) return 0
-              const c = tankCell(player)
-              const v = DIR_VECTORS[dir]
-              return -(Math.abs(c.col + v.dx - g.col) + Math.abs(c.row + v.dy - g.row))
-            }
-          : undefined,
-      })
-      if (d) {
-        this.stats.muzzleEvades += 1
-        this.muzzleEvadeAt = this.world.frame + this.huntEvadeMuzzleCd
-        // SHOOT 站定：躲弹时收回这一枪，避免转向后朝侧面空放（冷却留给回位后那一发）。
-        if (isShoot) this.firing = false
-        // 枪口预判是「提前半步横移」，不是「改道」：只握 `HUNT_MUZZLE_HOLD_TICKS` 拍就回原路径，
-        // 且**不**强制重规划。旧口径按 `TURN_HOLD_TICKS`(13) + `replanTimer=0` 处理 ⇒ 每次躲弹
-        // 绕 13 拍 + 重建路径，hunt1 有 25 段从「60–150 拍完成」变成 240/480 拍超时
-        // （`hunt1-g36-t4315` 114→480、dirFlips 0→33，全程 0 伤害 ⇒ 纯绕路成本）。
-        this.moveDir = d
-        this.moveSrc = 'dodge'
-        this.heldDir = d
-        this.heldTicks = this.huntEvadeMuzzleHold
-        return
-      }
-    } else if (d) this.stats.evades += 1
-    if (!d) return
-    this.stats.evades += 1
-    if (isShoot) this.firing = false
-    this.moveDir = d
-    this.heldDir = d
-    this.heldTicks = TURN_HOLD_TICKS
-    this.replanTimer = 0
-  }
 
   /**
    * 冰面横向提交（`huntIceCommit`，缺省开：`false` 为 A/B 关断）：见 `types.GoalControllerOptions.huntIceCommit`。
@@ -1621,58 +1585,8 @@ export class GoalController implements InputLike {
    * 需连续按横向 ~21 拍。规则层每 12 拍会因漂一行做垂向纠偏，正好在轴翻转前一拍把 `vy` 重新
    * 拉满（g129 实测：x 170+ 拍不动）⇒ 这里提交一个方向，最多 `HUNT_ICE_COMMIT_TICKS` 拍不换向。
    */
-  private applyIceCommit(player: Tank): void {
-    // 只在「基地威胁兜底」生效期间提交冰面横走（`huntBaseFallback` 同门）：普通冰面导航也提交的话，
-    // 174 面板实测新增 g139/g108 两段基地被拆（tmp/ab/ice）。换侧门（sideSwitchCell）实测同样
-    // 救不了 g129（换侧站位在北侧 row 21，横穿后打不到 row 24 的拆家车）⇒ 门用兜底目标。
-    if (!this.huntIceCommit || !this.baseFallbackActive) {
-      this.iceCommitDir = null
-      this.iceCommitUntil = -1
-      return
-    }
-    const f = this.world.frame
-    const d = this.iceCommitDir
-    if (d) {
-      const goal = this.stanceCell ?? this.goalCell
-      const pc = Math.floor(player.x / CELL)
-      const pr = Math.floor(player.y / CELL)
-      const arrived = goal
-        ? d === 'left'
-          ? pc - goal.col <= 1
-          : d === 'right'
-            ? goal.col - pc <= 1
-            : d === 'up'
-              ? pr - goal.row <= 1
-              : goal.row - pr <= 1
-        : true
-      // 到列 / 前方被挡（交给滑墙绕行）/ 到时 ⇒ 交回常规逻辑。
-      if (arrived || f >= this.iceCommitUntil || pixelStepBlocked(this.world, player, d, 0.5)) {
-        this.iceCommitDir = null
-        this.iceCommitUntil = -1
-      } else {
-        this.moveDir = d
-        return
-      }
-    }
-    if (!this.moveDir || !this.onIce(player)) return
-    const want = this.moveDir
-    // 只在「想走的方向」与滑行方向**垂直**、且滑行明显未停时提交；同向/静止不干预。
-    const lateral = want === 'left' || want === 'right'
-    const perpVel = lateral ? Math.abs(player.vy) : Math.abs(player.vx)
-    if (perpVel < HUNT_ICE_COMMIT_MIN_VEL) return
-    this.iceCommitDir = want
-    this.iceCommitUntil = f + HUNT_ICE_COMMIT_TICKS
-  }
 
   /** 坦克中心格是否冰面（与引擎 `integrateVelocity` 同一取样口径）。 */
-  private onIce(player: Tank): boolean {
-    return (
-      this.world.tileMap.get(
-        Math.floor((player.x + CELL) / CELL),
-        Math.floor((player.y + CELL) / CELL),
-      ) === 'ice'
-    )
-  }
 
   /** 玩家是否处于护盾期（子弹被弹开 ⇒ 无需躲弹/避火线，可站定交换伤害）。 */
   private shielded(player: Tank | null | undefined): boolean {
@@ -1683,37 +1597,6 @@ export class GoalController implements InputLike {
    * G1：路径动作算完后套保命层。只在 dodge-l0 判定「严格更安全」时覆盖；
    * 转向是否会被引擎接受由 `turnWillCommit` 过滤（冷却内只允许继续沿已接受方向走）。
    */
-  private applyDodge(player: Tank): void {
-    if (!this.dodge) return
-    if (this.shielded(player)) return
-    // 转向开火期间不闪避：dodge 会覆盖 moveDir，把坦克带离刚转过去的火线
-    // （同 SHOOT 站定不闪避的理由）。生存压力由「少触发」与冷却间隔兜。
-    if (this.turnFireDir) return
-    // SHOOT 是站定对枪：dodge 会把车带离火线后回不来（g54 1271 拍只开 5 枪，人类 21 枪）。
-    // 799 段 A/B：--no-dodge 1,738→1,766 中、通过 604→612，且两臂 0 死亡；只对 SHOOT 关，
-    // HUNT/PICKUP/NAVIGATE 仍保留保命。
-    //
-    // v13：SHOOT 可能是**空间目标**（狙击位）。那时只有「已经站到位」才不闪避——走开换位的路上
-    // 要保命（用户口径：「没优势就走开」）；实体目标的 SHOOT（旧臂）行为不变。
-    if (!this.dodgeShoot && this.goals[this.goalIdx]?.type === GOAL_SHOOT) {
-      const kind = this.goals[this.goalIdx]?.targetKind ?? 1
-      if (kind === 2 || this.standingAtGoal(player)) return
-    }
-    const d = dodgeL0(this.world, this.moveDir, {
-      allowed: (dir) => turnWillCommit(this.world, player, dir),
-    })
-    if (!d.triggered || !d.dir) return
-    this.stats.dodges += 1
-    if (d.reason === 'perp') this.stats.dodgePerp += 1
-    else this.stats.dodgeRetreat += 1
-    this.moveDir = d.dir
-    // 覆盖不是路径的一步：把 dodge 方向当成一个已承诺方向握住（否则下一拍 setMove 会立刻
-    // 请求回到路径方向，引擎在转向冷却里把它整条回退 + `moving=false`，坦克就停在弹道里），
-    // 同时强制重规划（偏离路径后旧首步不可信）。
-    this.heldDir = d.dir
-    this.heldTicks = TURN_HOLD_TICKS
-    this.replanTimer = 0
-  }
 
   /** 玩家 2×2 足迹是否已覆盖当前驾驶目标格（空间目标的「已到位」口径）。 */
   private standingAtGoal(player: Tank): boolean {
@@ -2599,33 +2482,6 @@ export class GoalController implements InputLike {
    * 边角互卡脱离方向：优先请求方向的反方向，其次选离致卡敌车更远的可行方向
    * （地形可走、转向会生效、不因垂直轴 snap 撞进坦克）。返回 null = 无可走方向。
    */
-  private cornerAwayDir(player: Tank, hazard: Tank, alreadyOverlapping: boolean): Direction | null {
-    const pcx = player.x + player.w / 2
-    const pcy = player.y + player.h / 2
-    const ax = pcx - (hazard.x + hazard.w / 2)
-    const ay = pcy - (hazard.y + hazard.h / 2)
-    const step = Math.max(0.5, player.speed)
-    const opp = this.moveDir ? OPPOSITE[this.moveDir] : null
-    let best: Direction | null = null
-    let bestScore = -Infinity
-    for (const dir of AIM_DIRS) {
-      if (!turnWillCommit(this.world, player, dir)) continue
-      if (pixelStepBlocked(this.world, player, dir, step)) continue
-      if (!alreadyOverlapping) {
-        if (snappedOverlapTank(this.world, player, dir)) continue
-        if (snappedStepOverlapTank(this.world, player, dir, step)) continue
-      }
-      const v = DIR_VECTORS[dir]
-      const away = v.dx * ax + v.dy * ay
-      if (!(away > 0)) continue
-      const score = (dir === opp ? 1_000_000 : 0) + away
-      if (score > bestScore) {
-        bestScore = score
-        best = dir
-      }
-    }
-    return best
-  }
 
   /**
    * 特殊处理 player 与敌车边角互卡：
@@ -2633,31 +2489,6 @@ export class GoalController implements InputLike {
    *     改向远离/反方向移动，避免引擎先 snap 再拒走造成的永久 AABB 重叠死锁；
    *   · 已经重叠 ⇒ 向远离敌车方向退出（给引擎一个脱离请求）。
    */
-  private applyCornerUnlock(player: Tank): void {
-    const overlap = overlappingTank(this.world, player)
-    if (overlap) {
-      const away = this.cornerAwayDir(player, overlap, true)
-      if (away) {
-        this.forceMove(away)
-        this.replanTimer = 0
-      }
-      return
-    }
-    const md = this.moveDir
-    if (md === null) return
-    const hazard = snappedOverlapTank(this.world, player, md)
-    if (!hazard) return
-    const away = this.cornerAwayDir(player, hazard, false)
-    if (away) {
-      this.forceMove(away)
-      this.replanTimer = 0
-    } else {
-      this.moveDir = null
-      this.heldDir = null
-      this.heldTicks = 0
-      this.firing = false
-    }
-  }
 
   /**
    * 被敌车顶住又打不到它时的侧移：取「垂直于当前期望方向」的两侧，
@@ -2912,7 +2743,179 @@ export class GoalController implements InputLike {
     return best
   }
 
-  private drive(player: Tank): void {
+  /** drive 只产出 BaseMove 草稿（moveDir/moveSrc 写入均落 draft，不碰已提交状态）。 */
+  private currentBaseMove(): BaseMove {
+    return {
+      dir: this.draftPreview,
+      moveSrc: this.draftMoveSrc,
+      applyHoldGate: this.draftApplyHoldGate,
+      force: this.draftMoveSrc === 'force' && !this.draftApplyHoldGate,
+    }
+  }
+
+  private drive(player: Tank): BaseMove {
+    if (!this.driving) {
+      this.driving = true
+      this.draftDir = null
+      this.draftPreview = null
+      this.draftMoveSrc = 'drive'
+      this.draftApplyHoldGate = false
+      this.draftGateActive = false
+      this.draftGateDir = null
+      this.draftOverridden = false
+    }
+    this.driveImpl(player)
+    return this.currentBaseMove()
+  }
+
+  /** 两条 !goalCell 早退：baseMove={dir:null,moveSrc:''}，只跑 dodge 层。 */
+  private runDodgeOnly(player: Tank): void {
+    const ctx = this.survivalCtx
+    ctx.stages = ['dodge']
+    ctx.firing = this.firing
+    ctx.opfireFired = this.opfireFired
+    ctx.turnFireDir = this.turnFireDir
+    ctx.carveCell = this.carveCell
+    ctx.goalCell = null
+    ctx.stanceCell = this.stanceCell
+    ctx.goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    ctx.goalTargetKind = this.goals[this.goalIdx]?.targetKind ?? 1
+    ctx.standingAtGoal = false
+    ctx.baseFallbackActive = this.baseFallbackActive
+    ctx.fenceActive = this.fenceActive()
+    const decision = arbitrateSurvival(
+      this.world,
+      player,
+      { dir: null, moveSrc: '' },
+      ctx,
+      this.survivalProposals,
+    )
+    ctx.stages = undefined
+    this.commitSurvival(decision)
+  }
+
+  /** 仲裁后物理安全门（D3 A）：snappedOverlapTank 对临时赢家方向检查，命中修正/刹停。 */
+  private applySnappedGate(player: Tank, decision: SurvivalDecision): void {
+    if (decision.moveDir === null) return
+    if (overlappingTank(this.world, player)) return
+    const hazard = snappedOverlapTank(this.world, player, decision.moveDir)
+    if (!hazard) return
+    const away = cornerAwayDir(this.world, player, hazard, false, decision.moveDir)
+    if (away) {
+      decision.moveDir = away
+      decision.gate = 'force'
+      decision.moveSrc = 'force'
+      decision.heldDirOverride = away
+      decision.holdTicks = TURN_HOLD_TICKS
+      decision.replan = true
+      decision.clearHeld = false
+      decision.applyHoldGate = false
+      decision.force = false
+      decision.reasonCode = SURVIVAL_REASON.CORNER_GATE_AWAY
+    } else {
+      decision.moveDir = null
+      decision.gate = 'force'
+      decision.heldDirOverride = null
+      decision.holdTicks = 0
+      decision.replan = false
+      decision.clearHeld = true
+      decision.cancelFire = true
+      decision.applyHoldGate = false
+      decision.force = false
+      decision.reasonCode = SURVIVAL_REASON.CORNER_GATE_STOP
+    }
+  }
+
+  /** 执行器唯一提交点：moveDir/moveSrc/heldDir/heldTicks/replanTimer/firing/stats。 */
+  private commitSurvival(decision: SurvivalDecision): void {
+    const st = this.survivalState
+    let dir = decision.moveDir
+    let moveSrc: MoveSrc = decision.moveSrc
+    // 1) drive 草稿的 setMove 闸先落盘（等价旧 refresh：drive 的 setMove 先于 survival 层执行）。
+    const driveGate = this.draftGateActive
+    let driveGated: Direction | null = null
+    if (driveGate) {
+      driveGated = applyHoldGateRule(
+        this.world,
+        this.world.player!,
+        this.draftGateDir,
+        st,
+        this.turnDefer,
+        (d) => this.deferTurn(d),
+        TURN_HOLD_TICKS,
+      )
+    }
+    // 2) survival 赢家按其 gate 语义提交。
+    if (decision.gate === 'hold') {
+      if (decision.moveDir !== null) moveSrc = moveSrc || 'step'
+      dir = applyHoldGateRule(
+        this.world,
+        this.world.player!,
+        decision.moveDir,
+        st,
+        this.turnDefer,
+        (d) => this.deferTurn(d),
+        TURN_HOLD_TICKS,
+      )
+    } else if (decision.gate === 'force') {
+      const preserveIceHeld =
+        decision.source === 'ice-commit' &&
+        decision.heldDirOverride === undefined &&
+        !decision.clearHeld
+      if (!preserveIceHeld) {
+        if (decision.clearHeld || decision.moveDir === null) {
+          st.heldDir = decision.heldDirOverride !== undefined ? decision.heldDirOverride : null
+          st.heldTicks = 0
+        } else {
+          st.heldDir =
+            decision.heldDirOverride !== undefined ? decision.heldDirOverride : decision.moveDir
+          st.heldTicks = decision.holdTicks > 0 ? decision.holdTicks : TURN_HOLD_TICKS
+        }
+      }
+    } else if (driveGate) {
+      dir = this.draftOverridden ? decision.moveDir : driveGated
+      if (!this.draftOverridden && this.draftGateDir !== null) moveSrc = moveSrc || 'step'
+    } else if (decision.force) {
+      st.heldDir = decision.moveDir
+      st.heldTicks = TURN_HOLD_TICKS
+    } else if (decision.applyHoldGate) {
+      if (decision.moveDir !== null) moveSrc = moveSrc || 'step'
+      dir = applyHoldGateRule(
+        this.world,
+        this.world.player!,
+        decision.moveDir,
+        st,
+        this.turnDefer,
+        (d) => this.deferTurn(d),
+        TURN_HOLD_TICKS,
+      )
+    }
+    if (decision.clearHeld && decision.gate !== 'hold') {
+      st.heldDir = null
+      st.heldTicks = 0
+    }
+    this.committedMoveDir = dir
+    this.committedMoveSrc = moveSrc
+    // stats 映射（按所有 proposal 的 reasonCode；旧层即使被覆盖也计数）。
+    for (let i = 0; i < this.survivalProposals.length; i++) {
+      const rc = this.survivalProposals[i]!.reasonCode
+      if (rc === SURVIVAL_REASON.SEAL_HOLD) this.stats.sealHolds += 1
+      else if (rc === SURVIVAL_REASON.SEAL_STEP) this.stats.sealSteps += 1
+      else if (rc === SURVIVAL_REASON.EVADE) this.stats.evades += 1
+      else if (rc === SURVIVAL_REASON.MUZZLE_EVADE) this.stats.muzzleEvades += 1
+      else if (rc === SURVIVAL_REASON.DODGE_PERP) {
+        this.stats.dodges += 1
+        this.stats.dodgePerp += 1
+      } else if (rc === SURVIVAL_REASON.DODGE_RETREAT) {
+        this.stats.dodges += 1
+        this.stats.dodgeRetreat += 1
+      }
+    }
+    if (decision.replan) this.replanTimer = 0
+    if (decision.cancelFire) this.firing = false
+  }
+
+  private driveImpl(player: Tank): void {
     this.moveSrc = 'drive'
     const world = this.world
     const goal = this.goalCell
@@ -4079,8 +4082,8 @@ export class GoalController implements InputLike {
             return true
           }
           this.moveDir = null
-          this.heldDir = null
-          this.heldTicks = 0
+          this.survivalState.heldDir = null
+          this.survivalState.heldTicks = 0
           this.firing = false
           return true
         }
@@ -4221,8 +4224,8 @@ export class GoalController implements InputLike {
       // （x185 hunt1 逐拍：两臂距离分布相同，差异全在移动占比 78% vs 50%）。
       if (this.huntHoldAim && bestDir && player.dir === bestDir) {
         this.moveDir = null
-        this.heldDir = null
-        this.heldTicks = 0
+        this.survivalState.heldDir = null
+        this.survivalState.heldTicks = 0
         return true
       }
       return false
@@ -4241,8 +4244,8 @@ export class GoalController implements InputLike {
         this.setMove(bestDir)
       } else {
         this.moveDir = null
-        this.heldDir = null
-        this.heldTicks = 0
+        this.survivalState.heldDir = null
+        this.survivalState.heldTicks = 0
       }
     } else {
       this.forceMove(bestDir)
@@ -5086,12 +5089,22 @@ export class GoalController implements InputLike {
     return bestAct
   }
 
-  /** 直接朝 dir 转向/移动一拍（绕过方向保持闸；只用于开火）。 */
+  /** 直接朝 dir 转向/移动一拍（绕过方向保持闸；只用于开火/紧急脱离）。 */
   private forceMove(dir: Direction): void {
-    this.moveSrc = 'force'
-    this.moveDir = dir
-    this.heldDir = dir
-    this.heldTicks = TURN_HOLD_TICKS
+    if (this.driving) {
+      this.moveSrc = 'force'
+      this.draftDir = dir
+      this.draftPreview = dir
+      this.draftApplyHoldGate = false
+      this.draftGateActive = false
+      this.draftGateDir = null
+      this.draftOverridden = false
+      return
+    }
+    this.committedMoveSrc = 'force'
+    this.committedMoveDir = dir
+    this.survivalState.heldDir = dir
+    this.survivalState.heldTicks = TURN_HOLD_TICKS
   }
 
   /**
@@ -5100,25 +5113,47 @@ export class GoalController implements InputLike {
    * `TURN_HOLD_TICKS` 拍，之后再换（等于人类玩家的操作精度）。
    */
   setMove(dir: Direction | null): void {
-    if (dir !== null) this.moveSrc = this.moveSrc || 'step'
-    if (dir !== null && this.turnDefer) dir = this.deferTurn(dir)
-    if (dir === null) {
-      this.moveDir = null
-      this.heldDir = null
-      this.heldTicks = 0
+    if (this.driving) {
+      if (dir !== null) {
+        this.draftMoveSrc = (this.draftMoveSrc || 'step') as MoveSrc
+        this.draftDir = dir
+        this.draftApplyHoldGate = true
+        this.draftGateActive = true
+        this.draftGateDir = dir
+        this.draftOverridden = false
+        let pdir: Direction | null = dir
+        if (this.turnDefer) pdir = this.deferTurn(pdir)
+        if (
+          pdir !== null &&
+          this.survivalState.heldDir !== null &&
+          this.survivalState.heldDir !== pdir &&
+          this.survivalState.heldTicks < TURN_HOLD_TICKS
+        ) {
+          pdir = this.survivalState.heldDir
+        }
+        this.draftPreview = pdir
+      } else {
+        this.draftDir = null
+        this.draftPreview = null
+        this.draftApplyHoldGate = true
+        this.draftGateActive = true
+        this.draftGateDir = null
+        this.draftOverridden = false
+      }
       return
     }
-    if (this.heldDir !== null && this.heldDir !== dir && this.heldTicks < TURN_HOLD_TICKS) {
-      this.moveDir = this.heldDir
-      this.heldTicks += 1
-      return
-    }
-    if (this.heldDir !== dir) {
-      this.heldDir = dir
-      this.heldTicks = 0
-    }
-    this.heldTicks += 1
-    this.moveDir = dir
+    // 非草稿阶段（兼容直接调用）：按执行器 gate='hold' 口径提交。
+    if (dir !== null) this.committedMoveSrc = (this.committedMoveSrc || 'step') as MoveSrc
+    const out = applyHoldGateRule(
+      this.world,
+      this.world.player!,
+      dir,
+      this.survivalState,
+      this.turnDefer,
+      (d) => this.deferTurn(d),
+      TURN_HOLD_TICKS,
+    )
+    this.committedMoveDir = out
   }
 
   /**
