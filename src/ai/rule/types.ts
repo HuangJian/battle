@@ -76,6 +76,17 @@ export interface GoalControllerOptions {
   horizonTicks?: number
   /** A1 实体重锚（缺省 true）。`false` = 旧行为（目标格冻结），只用于 A/B。 */
   a1?: boolean
+  /**
+   * 终局侧翼优先（缺省 true，2026-12-18 g35 录像）：清场阶段（剩余敌 ≤3）且目标
+   * 没有直射基地时，优先背击/侧击站位并避开敌方子弹可命中的位置；护盾/冰冻期例外。
+   * `false` = 配对旧臂。
+   */
+  endgameFlank?: boolean
+  /**
+   * 安全切入检查（缺省 true，2026-12-18 g35 录像）：按地图炮弹方向/速度过滤会命中的
+   * 站位格/迈步方向；`false` = 配对旧臂。
+   */
+  safeEntry?: boolean
   /** G1 保命层（缺省 true）。`false` = 配对零点的「无 dodge」臂。 */
   dodge?: boolean
   /** A/B：SHOOT 也走 dodge（旧臂）。缺省 false = SHOOT 站定不闪避。 */

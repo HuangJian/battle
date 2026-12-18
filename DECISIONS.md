@@ -20772,3 +20772,20 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g13 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 13`）：改前 gameover 705 拍 / base0 / 0 杀；改后 **WIN 866 拍 / base34 / 7 杀 / 15 发**；1848 在 row16-17 中部（抵近底行 row24 前）被击毁；带盾 hp5 也主动南下追击。
   - classic35 2100 局（`tmp/rule-hard-x60-g13b.jsonl`）：**1502/2100** vs 1499（+3，无回退）；击杀 36738 vs 36741、命中 90728 vs 90552、开火 126893 vs 126728、平均拍 4951 vs 4956。
   - 测试：新增 `tests/nn/rule-ai-g13-chase.test.ts` 2 条（弹带中心不选 (11,10) 钢墙位；残血带盾南下追击落点低于敌车）；原 `rule-ai-g13-fixes.test.ts` 3 条保留；相关 6 文件 95 pass；`bun run build` 绿；`bun run check` 3191 pass / 9 skip / 2 条环境失败（`course-lint-gate` 本机 PATH 无 `sh`）。
+## §2026-12-18-rule-ai-g35-endgame-flank-safe-entry（g35 录像：清场侧翼优先 + 炮弹安全切入）
+
+- **用户口径**（`reports/replays/g35-t2000-rule-takeoff.replay`，0:28 剩最后一辆敌车时 player 正面交战单挑失败）：
+  ① 清场阶段（剩余敌车 ≤3）若目标敌车没有直射基地，则优先寻路背击/侧击并保证安全；护盾/冰冻生效期间例外；
+  ② 其它非 DEFEND 阶段选择正面交战时，按地图上炮弹方向与速度计算安全切入时机，会被击中就不进入敌人火线，改找背击/侧击机会。
+- **根因**：g35 末段敌车沿 row17 向左移动（未直射基地），但目标被 `defendThreats` 标成 `defend:true` ⇒ `chooseStance` 先走 `holdDefendShotCell`/`defendStanceCell`/`finalCell` 守位覆盖，`flatFace` 又把命中面权重清零，玩家停在正面 (9,16)/(10,16) 硬吃敌弹（hp 263→163→63→-37）；`pickStance` 与 `drive` 也没有按炮弹方向/速度过滤“此时迈入会中弹”的格/步。
+- **决定（保留）**：
+  - `threat.ts` 新增 `stepWouldBeHit` / `cellWouldBeHit`：按地图上在飞敌弹（`b.dir`/`b.speed`）与敌车下一发（`fireReadyInTicks`+`e.dir`/`e.bulletSpeed`+炮口位置，冰冻/EMP 期跳过）逐拍推进 AABB 与地形遮挡，判断玩家迈步或到位停留窗口内是否被命中（零分配，AGENTS §14）。
+  - `aim.ts::pickStance` / `stanceScore` 新增可选 `avoidCell` 过滤（`null` = 旧行为）；重选只在首选格危险时触发一次，避免每候选调用开销。
+  - `controller.ts`：新增 `endgameFlank`（缺省 true）与 `safeEntry`（缺省 true）选项；`endgameFlankActive` = 剩余敌 ≤3（`tuning.ENDGAME_ENEMIES`）且目标 `laneAhead !== 'base'`、`cellShootsBase=false`、非护盾/非冰冻。激活时屏蔽 DEFEND 守位/stick/lock 的正面粘滞、`flatFace=false`、`faceScale=max(huntFaceWeight,100)`、`avoidThreat=true`、`nearPick=false`（避免 1 格背击格与敌车车身重叠）。护盾/冰冻不激活。
+  - 站位格用 `stanceCellUnsafe`（`cellWouldBeHit` + 到位拍）检查；`drive` 在 HUNT 非 DEFEND 的正面位（`stanceFace≤1`）或终局侧翼时对 `stepWouldBeHit(dir)` 设门：危险时用 `pickSafeEntryDir` 选可转向、可走且不被击中的侧移/后撤方向，否则短暂停住（≤24 拍防死锁）。
+  - 否决备选：全局把 `huntSafeStance` 打开（改动范围过大，非正面/守位阶段一起变）；对每个候选格都跑危险预测（开销大且无必要）。
+- **效果检验**：
+  - g35 接管（`bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 1 --tail 2000 --out tmp/g35-new --trace-game 35`）：改前 `rWin:false,rTicks:1788,rDead:true,rKills:8`；改后 **`rWin:true,rTicks:1832,rDead:false,rKills:9,rHp:263`**（基地 120，末段全程未再中弹）。
+  - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl`）：**1530/2100** vs 修改前 **1502/2100（+28，无回退，无需收紧）**；击杀 36898 vs 36738、开火 126873 vs 128527、命中 91260 vs 90728、平均拍 4951 vs 4951。
+  - 分离 A/B（同命令同 seed，临时开关已移除）：关 `endgameFlank` 1496/2100、关 `safeEntry` 1501/2100，两处需同时启用才有 +28。
+- **测试**：新增 `tests/nn/rule-ai-g35-fixes.test.ts` 4 条（终局 DEFEND 标记仍选背/侧位、关闭开关回落正面位、护盾/冰冻例外、按方向/速度判 `cellWouldBeHit`/`stepWouldBeHit` 及冰冻期豁免）；`bun run build` 绿（oxlint 0 warnings / tsc 0 errors / vite built）；`bun run freeze:check` 绿；`bun run check` 3189 pass / 16 skip / 1 条环境失败（`node-upgrade.test.ts` 的 Windows venv python 读不到 `/tmp` 临时配置，与改动无关）。

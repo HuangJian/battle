@@ -57,6 +57,7 @@ import {
   HOLD_FIRE_MIN_PATH_CELLS,
   LANE_STEP_CELLS,
   LANE_STEP_COOLDOWN_TICKS,
+  ENDGAME_ENEMIES,
   LANE_TIMING_PENALTY,
   ROUTE_CLEAR_BONUS,
   ROUTE_CLEAR_CELLS,
@@ -164,6 +165,8 @@ import {
   imminentMuzzleLane,
   inEnemyLane,
   threatAt,
+  stepWouldBeHit,
+  cellWouldBeHit,
   THREAT_BULLET_PENALTY,
   THREAT_LANE_MAX_CELLS,
   THREAT_LANE_PENALTY,
@@ -215,6 +218,12 @@ export class GoalController implements InputLike {
   readonly relaxMatch: boolean
   /** HUNT 站位避暴露（A/B，缺省关）：见 `types.GoalControllerOptions.huntSafeStance`。 */
   private readonly huntSafeStance: boolean
+  /** 终局侧翼优先（缺省 true，2026-12-18 g35 录像）：见 `GoalControllerOptions.endgameFlank`。 */
+  private readonly endgameFlank: boolean
+  /** 安全切入检查（缺省 true）：见 `GoalControllerOptions.safeEntry`。 */
+  private readonly safeEntry: boolean
+  /** 安全切入门连续停拍数（上限后放行，避免被打死也走不动）。 */
+  private safeEntryHoldRun = 0
   /** HUNT 补刀优先权重（A/B，0 = 关）。 */
   private readonly huntFinishW: number
   /** 残血收口（≤2 发即死加权，A/B，0 = 关）：见 `types.GoalControllerOptions.huntWoundW`。 */
@@ -658,6 +667,8 @@ export class GoalController implements InputLike {
     // `--no-relax-match` 为配对旧臂。
     this.relaxMatch = opts.huntRelaxMatch !== false
     this.huntSafeStance = opts.huntSafeStance === true
+    this.endgameFlank = opts.endgameFlank !== false
+    this.safeEntry = opts.safeEntry !== false
     this.huntFinishW = Math.max(0, opts.huntFinishW ?? 0)
     this.huntWoundW = Math.max(0, opts.huntWoundW ?? 0)
     this.fireBox = opts.fireBox === true
@@ -2093,6 +2104,37 @@ export class GoalController implements InputLike {
    * 本拍走得动」的方向；没有更好的就原样返回（宁可直走也不停步 —— 停步会被同一发
    * 子弹追上，还把预算烧光）。用户口径 2026-12-10：看到炮弹会落在前进位置就要提前绕开。
    */
+  /**
+   * 安全切入的替代方向（2026-12-18 g35 录像）：优先侧移，其次后撤；要求本拍可转向、
+   * 新格可走、且沿该方向迈一步不被炮弹击中。无安全方向返回 null（由调用方短暂停住）。
+   */
+  private pickSafeEntryDir(player: Tank, pref: Direction, goal: Cell): Direction | null {
+    const world = this.world
+    const cur = tankCell(player)
+    const p1: Direction = pref === 'up' || pref === 'down' ? 'left' : 'up'
+    const p2: Direction = pref === 'up' || pref === 'down' ? 'right' : 'down'
+    const rev = OPPOSITE[pref]
+    const cands: Direction[] = [p1, p2, rev]
+    let best: Direction | null = null
+    let bestScore = -Infinity
+    const curDist = Math.abs(goal.col - cur.col) + Math.abs(goal.row - cur.row)
+    for (let i = 0; i < cands.length; i++) {
+      const d = cands[i]!
+      if (d === pref) continue
+      if (stepStatus(world, player, d) !== 'free') continue
+      if (!turnWillCommit(world, player, d)) continue
+      if (stepWouldBeHit(world, player, d)) continue
+      const v = DIR_VECTORS[d]
+      const nextDist = Math.abs(goal.col - (cur.col + v.dx)) + Math.abs(goal.row - (cur.row + v.dy))
+      const score = (curDist - nextDist) * 10 - (d === rev ? 4 : 0)
+      if (score > bestScore) {
+        bestScore = score
+        best = d
+      }
+    }
+    return best
+  }
+
   private safeStep(player: Tank, pref: Direction): Direction {
     // 护盾期不需要躲火线/敌弹（用户口径 2026-12-17）：直接走计划方向。
     if (this.shielded(player)) return pref
@@ -3491,6 +3533,47 @@ export class GoalController implements InputLike {
     if (this.laneStep && this.spatialGoal(goalType) && !this.carveCell && !this.turnFireDir) {
       const alt = this.laneStepDir(player, dir)
       if (alt !== null) dir = alt
+    }
+
+    // 安全切入（2026-12-18 g35 录像）：非 DEFEND 阶段（含终局侧翼）按地图上炮弹方向/速度
+    // 检查这一步的轨迹；会被击中就不进火线，改走安全方向，无安全方向则短暂停住。
+    let tracked: Tank | undefined
+    if (this.trackedId !== null) {
+      const ts = world.allTanks
+      for (let i = 0; i < ts.length; i++) {
+        if (ts[i]!.id === this.trackedId) {
+          tracked = ts[i]
+          break
+        }
+      }
+    }
+    const safetyMove =
+      this.safeEntry &&
+      goalType === GOAL_HUNT &&
+      !this.carveCell &&
+      !this.turnFireDir &&
+      !this.shielded(player) &&
+      world.freezeTimer <= 0 &&
+      (this.endgameFlankActive(player, tracked) ||
+        (!this.inDefendPeriod() && tracked !== undefined && this.stanceFace <= 1))
+    if (safetyMove) {
+      if (stepWouldBeHit(world, player, dir)) {
+        this.safeEntryHoldRun += 1
+        const alt = this.pickSafeEntryDir(player, dir, goal)
+        if (alt !== null) {
+          dir = alt
+          this.replanTimer = 0
+          this.safeEntryHoldRun = 0
+        } else if (this.safeEntryHoldRun <= 24) {
+          this.setMove(null)
+          if (this.opportunisticFire(player)) this.firing = true
+          return
+        } else {
+          this.safeEntryHoldRun = 0
+        }
+      } else {
+        this.safeEntryHoldRun = 0
+      }
     }
 
     // 选位开火（fireStep）：当前朝向打不到、邻格能打到 ⇒ 先走那一格（1 步微调，不停车）。
@@ -4993,6 +5076,60 @@ export class GoalController implements InputLike {
     return g !== undefined && g.type === GOAL_HUNT && g.defend === true
   }
 
+  /**
+   * 终局侧翼优先（2026-12-18 g35 录像）：清场阶段（剩余敌 ≤ ENDGAME_ENEMIES）且目标
+   * 未直射基地、非护盾/冰冻期 ⇒ 返回 true。
+   */
+  private endgameFlankActive(player: Tank, enemy: Tank | null | undefined): boolean {
+    if (!this.endgameFlank) return false
+    const w = this.world
+    if (w.enemiesRemaining <= 0 || w.enemiesRemaining > ENDGAME_ENEMIES) return false
+    if (w.freezeTimer > 0 || this.shielded(player)) return false
+    if (!enemy || !enemy.alive) return false
+    if (laneAhead(w, enemy) === 'base') return false
+    const ec = (enemy.x / CELL) | 0
+    const er = (enemy.y / CELL) | 0
+    if (this.cellShootsBase(ec, er)) return false
+    return true
+  }
+
+  /** 从站位格射向目标的命中面（3 背 / 2 侧 / 1 正面错开 / 0 正面对齐）。 */
+  private stanceHitFace(cell: Cell, enemy: Tank): number {
+    const sx = cell.col * CELL + CELL
+    const sy = cell.row * CELL + CELL
+    const ex = enemy.x + enemy.w / 2
+    const ey = enemy.y + enemy.h / 2
+    const dx = ex - sx
+    const dy = ey - sy
+    const dir: Direction =
+      Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up'
+    const eDir = enemyFacing(enemy)
+    if (dir === eDir) return 3
+    if (dir === OPPOSITE[eDir]) {
+      const perp = eDir === 'up' || eDir === 'down' ? Math.abs(sx - ex) : Math.abs(sy - ey)
+      return perp >= CELL / 2 ? 1 : 0
+    }
+    return 2
+  }
+
+  /** 到位拍数（用于安全切入检查）。 */
+  private stanceArriveTicks(player: Tank, cell: Cell): number {
+    const pc = tankCell(player)
+    const dist = Math.abs(cell.col - pc.col) + Math.abs(cell.row - pc.row)
+    return Math.min(120, Math.round((dist * CELL) / Math.max(0.5, player.speed)))
+  }
+
+  /** 到位后是否会在这段时间被敌方子弹（已有 + 敌车下一发）命中。 */
+  private stanceCellUnsafe(player: Tank, cell: Cell): boolean {
+    return cellWouldBeHit(
+      this.world,
+      player,
+      cell.col,
+      cell.row,
+      this.stanceArriveTicks(player, cell),
+    )
+  }
+
   /** 是否处于 DEFEND 段（当前 HUNT 带 defend 或目标集含 DEFEND 标记）。 */
   private inDefendPeriod(): boolean {
     if (this.currentGoalDefend()) return true
@@ -5317,6 +5454,16 @@ export class GoalController implements InputLike {
         return fr
       }
     }
+    // 终局侧翼优先（2026-12-18，g35 录像）：清场阶段（剩余敌 ≤3）目标未直射基地、
+    // 且非护盾/冰冻期 ⇒ 强制背/侧击站位并启用炮弹安全切入检查，屏蔽 DEFEND 守位覆盖。
+    const flank = this.endgameFlankActive(player, enemy)
+    const safety =
+      this.safeEntry &&
+      !this.shielded(player) &&
+      this.world.freezeTimer <= 0 &&
+      (flank || !this.inDefendPeriod())
+    const flankStickOk =
+      !flank || (this.stanceCell ? this.stanceHitFace(this.stanceCell, enemy) >= 2 : false)
     // 站位目标可临时换成「正在逼近基地」的敌车（只换站位，不动 goals / trackedId）。
     // `baseFlatFace > 0` 是 defend1 族的工作点信号：那族的目标本身就是基地威胁，换站位等于
     // 放掉正在拆家的车（实测基地被拆 8.8%→11.3%）⇒ 整族关掉。
@@ -5344,7 +5491,7 @@ export class GoalController implements InputLike {
     // 返回的守位格、且本拍出现其它更紧急基地威胁时，才立刻清掉该格的 stance 缓存；
     // 几何/暴露失效沿用 24 拍站位锁，避免条件逐拍抖动（600 局 A/B：全量清 422 /
     // 安全失效也清 421 / 仅 other 清 433）。
-    if (this.currentGoalDefend()) {
+    if (!flank && this.currentGoalDefend()) {
       const hold = this.holdDefendShotCell(player, enemy)
       if (hold.cell) {
         this.holdStanceCell = hold.cell
@@ -5451,6 +5598,7 @@ export class GoalController implements InputLike {
     // 用 2×2 足迹封住弹丸行（用户口径 2026-12-17，g19 k=1320）。必须排在站位粘滞/锁之前：
     // 旧守位缓存会把玩家钉在基地上方格，永远下不到底行。
     if (
+      !flank &&
       this.currentGoalDefend() &&
       !this.shielded(player) &&
       !this.fenceActive() &&
@@ -5472,7 +5620,7 @@ export class GoalController implements InputLike {
       }
     }
     // 绕基地换侧（`huntSideSwitch`）：威胁在基地另一侧 ⇒ 先到威胁同侧的上方布位，不追尾巴。
-    const sideCell = this.sideSwitchTarget(player, enemy)
+    const sideCell = flank ? null : this.sideSwitchTarget(player, enemy)
     // 换侧不适用时清掉缓存：`huntIceCommit` 用它当门（只在「需要横穿基地换侧」时才提交冰面横走）。
     if (!sideCell) this.sideSwitchCell = null
     if (sideCell) {
@@ -5492,9 +5640,12 @@ export class GoalController implements InputLike {
     if (
       (this.huntStanceStick || (this.defendStanceStick && this.currentGoalDefend())) &&
       this.stanceCell &&
-      this.stanceLockEnemy === enemy.id
+      this.stanceLockEnemy === enemy.id &&
+      flankStickOk
     ) {
       const st = this.stanceCell
+      const stHazard =
+        safety && (flank || this.stanceFace <= 1) && this.stanceCellUnsafe(player, st)
       const dEnemy = Math.abs(st.col - ec) + Math.abs(st.row - er)
       // **粘滞位的弹道安全门**：只排「下一拍就会挨实弹」的位（`threatAt`），不排「在敌车火线带里」
       // ——后者几乎对所有守位都成立，会把粘滞变成每拍重选（整局 120→87 的反例）。
@@ -5506,7 +5657,7 @@ export class GoalController implements InputLike {
       // 锁死（整局 W→输 的样本），但贴身火并时来回重选站位就是挨枪的主因（g61 的 460 拍 0 发）。
       const pcNow = tankCell(player)
       const dStance = Math.abs(st.col - pcNow.col) + Math.abs(st.row - pcNow.row)
-      if (dEnemy <= 12 && !stUnderFire && (dStance <= 2 || dEnemy <= 3)) {
+      if (dEnemy <= 12 && !stUnderFire && !stHazard && (dStance <= 2 || dEnemy <= 3)) {
         const scx = st.col * CELL + CELL
         const scy = st.row * CELL + CELL
         for (let i = 0; i < AIM_DIRS.length; i++) {
@@ -5526,7 +5677,9 @@ export class GoalController implements InputLike {
       (this.huntStanceLock || (this.defendStanceLock && this.currentGoalDefend())) &&
       this.stanceCell &&
       this.stanceLockEnemy === enemy.id &&
-      this.world.frame < this.stanceLockUntil
+      this.world.frame < this.stanceLockUntil &&
+      flankStickOk &&
+      !(safety && (flank || this.stanceFace <= 1) && this.stanceCellUnsafe(player, this.stanceCell))
     ) {
       this.stats.stanceLocks += 1
       return this.stanceCell
@@ -5539,6 +5692,12 @@ export class GoalController implements InputLike {
     const drift = Math.abs(ec - this.stanceEnemyCol) + Math.abs(er - this.stanceEnemyRow)
     if (
       this.stanceCell &&
+      flankStickOk &&
+      !(
+        safety &&
+        (flank || this.stanceFace <= 1) &&
+        this.stanceCellUnsafe(player, this.stanceCell)
+      ) &&
       eDir === this.stanceEnemyDir &&
       (this.stanceHold > 0 &&
       (this.stanceHoldRange <= 0 ||
@@ -5561,7 +5720,9 @@ export class GoalController implements InputLike {
       soloHunt = huntGoals <= 1
     }
     if (this.shielded(player)) soloHunt = true
-    const avoidThreat = this.huntSafeStance && !this.shielded(player)
+    // 终局侧翼：保持 3..5 格（不取贴脸 1 格，否则背击格会与敌车车身重叠）。
+    const nearPick = flank ? false : soloHunt
+    const avoidThreat = (this.huntSafeStance || flank) && !this.shielded(player)
     // 基地裸奔（敌车弹道上没有任何环墙砖）⇒ 把封路格并进候选：用车身挡那一发。
     let plate: Cell[] | null = null
     if ((this.baseSeal || this.baseSealStance) && !this.fenceActive()) {
@@ -5571,10 +5732,12 @@ export class GoalController implements InputLike {
     // 基地吃紧（环墙 ≤ baseFlatFace 格）⇒ 命中面权重清零：优先「马上能打的那一枪」。
     // 依据（`tools/sim/human-replay/defend-gap.ts --trace`，g69-69-t3082）：人类在敌车正列 5 格外一发击杀，
     // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
-    const flatFace =
-      (this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace) ||
-      this.currentGoalDefend() ||
-      this.shielded(player)
+    const flatFace = flank
+      ? false
+      : (this.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.baseFlatFace) ||
+        this.currentGoalDefend() ||
+        this.shielded(player)
+    const faceScale = flank ? Math.max(this.huntFaceWeight, 100) : this.faceScaleFor(player, enemy)
     // ⚠ 试过「守家半径」在**站位层**限制候选：无效 —— `pickStance` 返回 null 时会回退成
     // 「直接追敌人格」，比任何站位都离家更远（5/6/8 格三档读数逐字节相同）。真要守家只能在
     // **目标选择层**（少追/不追远处目标），那是 Stage 2 的语义，不是站位旋钮。
@@ -5595,23 +5758,23 @@ export class GoalController implements InputLike {
     }
     // 「追」的候选格也用同一把 ETA 尺子：否则 9 邻域无解就回退旧评分 ⇒ 一停一追抖动。
     let oldPick: { cell: { col: number; row: number } | null } | null = null
-    if (this.huntStancePath) {
+    if (this.huntStancePath && !flank) {
       oldPick = pickStance(
         this.world,
         player,
         enemy,
         avoidThreat,
-        soloHunt,
+        nearPick,
         plate,
         flatFace,
-        this.faceScaleFor(player, enemy),
+        faceScale,
         this.huntStanceMax,
         this.huntStanceDist,
         null,
       )
     }
     const interceptPick =
-      this.huntIntercept && !this.huntStancePath
+      this.huntIntercept && !this.huntStancePath && !flank
         ? pickStanceByPath(this.world, player, enemy, {
             path: this.pathCache,
             radius: 1,
@@ -5633,12 +5796,13 @@ export class GoalController implements InputLike {
       this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
       return interceptPick.cell
     }
-    const pathPick = this.huntStancePath
-      ? pickStanceByPath(this.world, player, enemy, {
-          path: this.pathCache,
-          extra: oldPick?.cell ?? null,
-        })
-      : null
+    const pathPick =
+      this.huntStancePath && !flank
+        ? pickStanceByPath(this.world, player, enemy, {
+            path: this.pathCache,
+            extra: oldPick?.cell ?? null,
+          })
+        : null
     if (pathPick) {
       this.stanceEnemyCol = ec
       this.stanceEnemyRow = er
@@ -5650,17 +5814,27 @@ export class GoalController implements InputLike {
       this.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
       return pathPick.cell
     }
-    const etaPick = this.huntStanceEta
-      ? pickStanceEta(this.world, player, enemy, {
-          // 用户口径：只比「停 vs 移动一两格」——**不选目标周围环**（那是「追」）。
-          // 候选 = 原地 + 8 邻域。
-          radius: 0,
-          localRadius: 1,
-          faceWeight: 0.5,
-          keep: this.stanceCell,
-        })
+    const etaPick =
+      this.huntStanceEta && !flank
+        ? pickStanceEta(this.world, player, enemy, {
+            // 用户口径：只比「停 vs 移动一两格」——**不选目标周围环**（那是「追」）。
+            // 候选 = 原地 + 8 邻域。
+            radius: 0,
+            localRadius: 1,
+            faceWeight: 0.5,
+            keep: this.stanceCell,
+          })
+        : null
+    const coverFn = this.huntMultiCover
+      ? (col: number, row: number) => {
+          this.updateCoverTargets(player)
+          return this.coverAt(col, row, player)
+        }
       : null
-    const picked =
+    const holdCand =
+      this.huntHoldCell && !flank ? this.holdCandidate(player, enemy, faceScale) : null
+    const blockBase = this.currentGoalDefend() ? this.huntBlockBase : 0
+    let picked =
       etaPick && etaPick.cell
         ? etaPick
         : pickStance(
@@ -5668,29 +5842,50 @@ export class GoalController implements InputLike {
             player,
             enemy,
             avoidThreat,
-            soloHunt,
+            nearPick,
             plate,
             flatFace,
-            this.faceScaleFor(player, enemy),
+            faceScale,
             this.huntStanceMax,
             this.huntStanceDist,
-            this.huntHoldCell
-              ? this.holdCandidate(player, enemy, this.faceScaleFor(player, enemy))
-              : null,
-            this.huntMultiCover
-              ? (col: number, row: number) => {
-                  this.updateCoverTargets(player)
-                  return this.coverAt(col, row, player)
-                }
-              : null,
+            holdCand,
+            coverFn,
             this.huntWalkStance,
             this.huntWalkCap,
             // 「拦在敌人与基地之间」只在 DEFEND 段生效（2026-12-16）：非 DEFEND 的 HUNT 追车
             // 需要绕侧/背命中面，全局加分整局（block12 −5 胜、block4 同分不同翻转）；
             // DEFEND 的兜底站位（defendStanceCell 无解时）若选到敌车背侧/远侧，玩家会越过基地被拆
             // （g5/g24/g61/g117/g146/g148/g160/g194 等 11 局翻转）。
-            this.currentGoalDefend() ? this.huntBlockBase : 0,
+            blockBase,
           )
+    // 安全切入：按地图上炮弹方向/速度检查站位格，会被打中就重选避弹格。
+    // 非终局只在「选了正面位」时启用（侧/背位不因路过炮弹改选）。
+    if (
+      safety &&
+      picked.cell &&
+      (flank || picked.face <= 1) &&
+      this.stanceCellUnsafe(player, picked.cell)
+    ) {
+      const safePick = pickStance(
+        this.world,
+        player,
+        enemy,
+        avoidThreat,
+        nearPick,
+        plate,
+        flatFace,
+        faceScale,
+        this.huntStanceMax,
+        this.huntStanceDist,
+        null,
+        coverFn,
+        this.huntWalkStance,
+        this.huntWalkCap,
+        blockBase,
+        (col: number, row: number) => this.stanceCellUnsafe(player, { col, row }),
+      )
+      if (safePick.cell) picked = safePick
+    }
     if (plate && picked.cell) {
       for (let i = 0; i < plate.length; i++) {
         if (plate[i]!.col === picked.cell.col && plate[i]!.row === picked.cell.row) {
@@ -5704,7 +5899,7 @@ export class GoalController implements InputLike {
     let finalCell = picked.cell
     // 护盾期不走被动封路/守位格（g3 0:47：持盾却缩在基地左侧封路格、被逼近拆家）：
     // 用上面的激进站位（贴近到错开一格、能打到敌人的格）交换伤害。
-    if (this.currentGoalDefend() && !this.shielded(player)) {
+    if (!flank && this.currentGoalDefend() && !this.shielded(player)) {
       // 告急窗口内放宽守位半径（见 `BASE_ALERT_STANCE`）：底行游走的敌车，能封/能打的位常在第 5–7 格。
       const alertNow = this.baseAlertOn && this.world.frame < this.baseAlertUntil
       let post = player
@@ -5731,8 +5926,17 @@ export class GoalController implements InputLike {
       }
       if (post) finalCell = post
     }
-    const edge = this.edgeInterceptCell(player, enemy)
+    const edge = flank ? null : this.edgeInterceptCell(player, enemy)
     if (edge) finalCell = edge
+    // 安全切入兜底（非 flank 时守位/边拦截覆盖后的最终格也检查一次）。
+    if (
+      safety &&
+      finalCell &&
+      (flank || this.stanceFace <= 1) &&
+      this.stanceCellUnsafe(player, finalCell)
+    ) {
+      if (picked.cell && !this.stanceCellUnsafe(player, picked.cell)) finalCell = picked.cell
+    }
     this.stanceEnemyCol = ec
     this.stanceEnemyRow = er
     this.stanceEnemyDir = eDir

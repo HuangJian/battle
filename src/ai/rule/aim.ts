@@ -438,6 +438,11 @@ export function pickStance(
    * 依据：g104/g158 清场时纯追远车，基地被打穿；用户口径 2026-12-14。
    */
   blockBase = 0,
+  /**
+   * 安全过滤（2026-12-18，g35 录像）：返回 true 的候选格直接排除（不选作站位）。
+   * 由调用方按「炮弹方向/速度会不会打中到位后的玩家」构造；`null` = 不过滤（旧行为）。
+   */
+  avoidCell: ((col: number, row: number) => boolean) | null = null,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
@@ -465,7 +470,10 @@ export function pickStance(
   let bestFace = 0
   // 原地守线：玩家当前格作为一等候选（分数由调用方按「现在能打 / 目标 d 拍后进线」折算）。
   if (hold && hold.score > 0) {
-    if (isPassable(world.tileMap, hold.cell.col, hold.cell.row, false)) {
+    if (
+      isPassable(world.tileMap, hold.cell.col, hold.cell.row, false) &&
+      !(avoidCell && avoidCell(hold.cell.col, hold.cell.row))
+    ) {
       bestCol = hold.cell.col
       bestRow = hold.cell.row
       bestScore = hold.score
@@ -491,6 +499,7 @@ export function pickStance(
       walk,
       walkCap,
       blockBase,
+      avoidCell ? avoidCell(ec - fx * dist, er - fy * dist) : false,
     )
     if (back > bestScore) {
       bestScore = back
@@ -514,6 +523,7 @@ export function pickStance(
       walk,
       walkCap,
       blockBase,
+      avoidCell ? avoidCell(ec + fx * dist, er + fy * dist) : false,
     )
     if (front > bestScore) {
       bestScore = front
@@ -540,6 +550,7 @@ export function pickStance(
       walk,
       walkCap,
       blockBase,
+      avoidCell ? avoidCell(ec - rx * dist, er - ry * dist) : false,
     )
     if (left > bestScore) {
       bestScore = left
@@ -563,6 +574,7 @@ export function pickStance(
       walk,
       walkCap,
       blockBase,
+      avoidCell ? avoidCell(ec + rx * dist, er + ry * dist) : false,
     )
     if (right > bestScore) {
       bestScore = right
@@ -592,6 +604,7 @@ export function pickStance(
         walk,
         walkCap,
         blockBase,
+        avoidCell ? avoidCell(col, row) : false,
       )
       if (s > bestScore) {
         bestScore = s
@@ -629,6 +642,7 @@ export function pickStance(
         walk,
         walkCap,
         blockBase,
+        avoidCell ? avoidCell(c.col, c.row) : false,
       )
       if (s2 === -Infinity) continue
       const boosted = s2 + SEAL_STANCE_BONUS
@@ -807,7 +821,10 @@ export function stanceScore(
   walkCap = 12,
   /** 「拦在敌人和基地之间」加分（0 = 关）：候选格离基地比敌人更近时加。 */
   baseBonus = 0,
+  /** 安全过滤（见 `pickStance`）：true = 直接排除。 */
+  avoid = false,
 ): number {
+  if (avoid) return -Infinity
   if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
   if (!isPassable(world.tileMap, col, row, false)) return -Infinity
   const t = interceptTickAt(

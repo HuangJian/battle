@@ -15,7 +15,7 @@
  *
  * 纯函数、无 RNG、每拍一次 O(弹数×格 + 敌数×格)，只在重规划时算。
  */
-import { CELL, GRID, TICK_MS, type Direction } from '../../constants'
+import { BULLET, CELL, GRID, TICK_MS, type Direction } from '../../constants'
 import { DIR_VECTORS } from '../../utils/direction'
 import type { Cell } from '../../utils/grid-search'
 import type { Tank } from '../../types'
@@ -34,6 +34,155 @@ export const THREAT_STEP_WINDOW_TICKS = 5
 export const THREAT_BULLET_PENALTY = 3
 /** 弹道投影长度（格）。 */
 export const THREAT_BULLET_MAX_CELLS = 24
+
+/**
+ * 炮弹方向/速度的安全切入检查（2026-12-18，g35 录像）：
+ *   · 已在飞的敌弹按 `b.dir` / `b.speed` 逐拍推进，看它是否会撞上玩家
+ *     （沿 `dir` 迈一步、或到位后停留）；
+ *   · 敌车下一发按 `e.dir` / `e.bulletSpeed` + 冷却剩余拍模拟，命中同样算危险。
+ * 只读 World、零分配（AGENTS §14.1），只在决策/迈步前调用。
+ */
+function terrainBlocksBullet(world: World, bx: number, by: number): boolean {
+  const c = Math.floor(bx / CELL)
+  const r = Math.floor(by / CELL)
+  if (c < 0 || r < 0 || c >= GRID || r >= GRID) return true
+  const t = world.tileMap.get(c, r)
+  return t === 'brick' || t === 'steel' || t === 'base'
+}
+
+/** 子弹（左上角 bx,by，边 BULLET）是否与坦克盒重叠。 */
+function bulletOverlapsTank(
+  bx: number,
+  by: number,
+  px: number,
+  py: number,
+  pw: number,
+  ph: number,
+): boolean {
+  return bx < px + pw && bx + BULLET > px && by < py + ph && by + BULLET > py
+}
+
+/** 沿给定轨迹与敌方子弹（已有 + 敌车下一发）判定 [fromTick,toTick] 内是否会被命中。 */
+function simulatedHit(
+  world: World,
+  player: Tank,
+  startX: number,
+  startY: number,
+  moveDx: number,
+  moveDy: number,
+  maxMovePx: number,
+  fromTick: number,
+  toTick: number,
+  horizon: number,
+  bulletCountBefore: number,
+): boolean {
+  const speed = player.speed > 0.1 ? player.speed : 1
+  // ① 已经在飞的敌方子弹：按各自方向/速度推进。
+  const bullets = world.bullets
+  for (let i = 0; i < bulletCountBefore; i++) {
+    const b = bullets[i]!
+    if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    const v = DIR_VECTORS[b.dir]
+    const bs = b.speed > 0.1 ? b.speed : 1
+    let bx = b.x
+    let by = b.y
+    for (let t = 1; t <= horizon; t++) {
+      bx += v.dx * bs
+      by += v.dy * bs
+      if (terrainBlocksBullet(world, bx, by)) break
+      if (t < fromTick || t > toTick) continue
+      const moved = Math.min(maxMovePx, t * speed)
+      if (
+        bulletOverlapsTank(
+          bx,
+          by,
+          startX + moveDx * moved,
+          startY + moveDy * moved,
+          player.w,
+          player.h,
+        )
+      ) {
+        return true
+      }
+    }
+  }
+  // ② 敌车下一发（冰冻 / EMP 期间不能开火）。
+  if (world.freezeTimer > 0 || world.empTimer > 0) return false
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const cd = fireReadyInTicks(world, e)
+    if (cd > toTick || cd > horizon - 1) continue
+    const v = DIR_VECTORS[e.dir]
+    const bs = e.bulletSpeed > 0.1 ? e.bulletSpeed : 4
+    // 与引擎 tryFire 同口径：炮口前沿 + 子弹左上角偏移。
+    let bx = e.x + e.w / 2 - BULLET / 2 + v.dx * (e.w / 2)
+    let by = e.y + e.h / 2 - BULLET / 2 + v.dy * (e.h / 2)
+    for (let t = cd; t <= horizon; t++) {
+      if (t > cd) {
+        bx += v.dx * bs
+        by += v.dy * bs
+      }
+      if (terrainBlocksBullet(world, bx, by)) break
+      if (t < fromTick || t > toTick) continue
+      const moved = Math.min(maxMovePx, Math.max(0, t) * speed)
+      if (
+        bulletOverlapsTank(
+          bx,
+          by,
+          startX + moveDx * moved,
+          startY + moveDy * moved,
+          player.w,
+          player.h,
+        )
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+/**
+ * 这一步会不会被击中：玩家沿 `dir` 迈出一步（最多一格）时，按地图上敌方子弹的
+ * 方向与速度、以及敌车下一发（同向/同速）判断是否会被命中。
+ */
+export function stepWouldBeHit(world: World, player: Tank, dir: Direction, horizon = 28): boolean {
+  const v = DIR_VECTORS[dir]
+  const bulletCount = world.bullets.length
+  return simulatedHit(
+    world,
+    player,
+    player.x,
+    player.y,
+    v.dx,
+    v.dy,
+    CELL,
+    1,
+    horizon,
+    horizon,
+    bulletCount,
+  )
+}
+
+/**
+ * 玩家在 `arriveTicks` 拍后到位并停留 `dwellTicks` 拍时，是否会在这段时间内被
+ * 敌方子弹（已有 + 敌车下一发）命中。用于站位候选的安全过滤。
+ */
+export function cellWouldBeHit(
+  world: World,
+  player: Tank,
+  col: number,
+  row: number,
+  arriveTicks: number,
+  dwellTicks = 12,
+): boolean {
+  const from = Math.max(1, Math.round(arriveTicks))
+  const to = from + Math.max(1, dwellTicks)
+  const bulletCount = world.bullets.length
+  return simulatedHit(world, player, col * CELL, row * CELL, 0, 0, 0, from, to, to, bulletCount)
+}
 
 /**
  * 敌方射线（未开的枪）的格罚上限。

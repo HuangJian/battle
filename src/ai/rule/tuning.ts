@@ -9,6 +9,9 @@ import { CELL, type Direction } from '../../constants'
 /** 25×25 顶点网格（`GoalToken.cell` 的域）。 */
 export const N = 25
 
+/** 清场/终局门槛：剩余敌车（含正在出生的）≤ 该值即进入终局期（与 `auto-goal.ts` 同值）。 */
+export const ENDGAME_ENEMIES = 3
+
 /** 方向最短持有拍数：> turnCooldownMs/TICK_MS（hard 的 200ms ≈ 12 拍）。 */
 export const TURN_HOLD_TICKS = 13
 
