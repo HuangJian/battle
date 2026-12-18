@@ -60,16 +60,21 @@ export function interceptTickAt(
    * 只放宽命中框、**不动出生点与地形口径** —— 整条链路换引擎口径（`muzzleAim`）实测全档为负。
    */
   box = false,
+  /** 可选的敌车速度覆盖（默认用 `enemy.vx/vy`；g87 门用朝向×速度兜底）。 */
+  vxOverride?: number,
+  vyOverride?: number,
 ): number {
   if (!(bv > 0)) return -1
   const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
   const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  const enemyVx = vxOverride ?? enemy.vx
+  const enemyVy = vyOverride ?? enemy.vy
   // delay：敌人先按当前速度走 delay 拍，再作为「开火时刻」的起始位置。
   // 横穿时机模型用它在不推进 World 的情况下验证「等到第 d 拍再打」是否真有解。
-  const ex0 = enemy.x + enemy.vx * delay
-  const ey0 = enemy.y + enemy.vy * delay
-  const evx = frozen ? 0 : enemy.vx
-  const evy = frozen ? 0 : enemy.vy
+  const ex0 = enemy.x + enemyVx * delay
+  const ey0 = enemy.y + enemyVy * delay
+  const evx = frozen ? 0 : enemyVx
+  const evy = frozen ? 0 : enemyVy
   // 横向否证（纯解析，结果逐字节不变）：弹丸沿单轴飞行 ⇒ 横向坐标**恒定**。
   // 命中要求那一拍的横向坐标落进敌车横向跨度；敌车跨度随时间线性移动，其在
   // [0, AIM_HORIZON_TICKS] 上的可达区间可解析算出 —— 落在这个区间之外必无解，

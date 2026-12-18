@@ -20789,3 +20789,16 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl`）：**1530/2100** vs 修改前 **1502/2100（+28，无回退，无需收紧）**；击杀 36898 vs 36738、开火 126873 vs 128527、命中 91260 vs 90728、平均拍 4951 vs 4951。
   - 分离 A/B（同命令同 seed，临时开关已移除）：关 `endgameFlank` 1496/2100、关 `safeEntry` 1501/2100，两处需同时启用才有 +28。
 - **测试**：新增 `tests/nn/rule-ai-g35-fixes.test.ts` 4 条（终局 DEFEND 标记仍选背/侧位、关闭开关回落正面位、护盾/冰冻例外、按方向/速度判 `cellWouldBeHit`/`stepWouldBeHit` 及冰冻期豁免）；`bun run build` 绿（oxlint 0 warnings / tsc 0 errors / vite built）；`bun run freeze:check` 绿；`bun run check` 3189 pass / 16 skip / 1 条环境失败（`node-upgrade.test.ts` 的 Windows venv python 读不到 `/tmp` 临时配置，与改动无关）。
+## §2026-12-18-rule-ai-g87-dodged-shot-base-gate（g87 录像：目标会闪避且炮弹通基地/环墙时禁火）
+
+- **用户口径**（`reports/replays/g87-t2000-rule-takeoff.replay`，0:17）：player 向敌车开火，敌车移动后炮弹击毁基地。方案：开火前按目标敌车朝向/速度 + 我方炮弹速度计算能否击中；可能被目标闪避时，若炮弹继续前进会击中基地/环墙，则严禁开火。
+- **根因**：k=1044 玩家 (185,272) 面向右、目标 13764 在 (200.9,352) 向右移动 0.9px/拍；`tryDirectFire` 的 `else if (frozen >= 0)` 分支：静止解存在但目标位移超出 `FROZEN_SAFE_PX`，匀速拦截解 `live < 0`（目标会闪避），仍按 prob=0.3 向 down 开火；`baseInLine` 因目标车身挡在弹道前方返回 false，但炮弹实际越过移动后的目标，沿 col12 向下命中基地（k=1063 base 27→0）。
+- **决定（保留）**：
+  - `aim.ts::interceptTickAt` 末尾新增可选 `vxOverride/vyOverride`（默认不变），供开火门用「朝向×速度」兜底。
+  - `controller.ts` 新增 `dodgedShotHitsBase(player, dir, enemy?)`：先查 `baseOrRingInLine`（炮弹带忽略车身，判断继续飞是否打到基地/环墙）；再按目标实际速度（vx/vy≈0 且 `moving` 用 `dir×speed`）模拟 `interceptTickAt(frozen=false)`；有匀速解=能击中，否则=可能被闪避。`enemy` 省略时检查所有存活敌车，任一能命中即放行。
+  - `tryDirectFire`：运动解计算改用有效速度 `evx/evy`（与门同口径）；`frozen` 兜底、`shootRoutePredict`、松枪、转向兜底、`fireBox` 外的转向替代解均加门；`opportunisticFire`（盲射/未来提前量）、`holdTurnFire`、blocker 兜底枪、`drive` 被挡开火也复用同一门。砖块凿墙不动。
+  - 否决备选：仅靠 `baseInLine`（把敌车车身当挡箭牌，漏掉移动后闪避）；全局禁用 frozen 兜底（会误伤不朝向基地的补枪）。
+- **效果检验**：
+  - g87 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --out tmp/g87-new --trace-game 87`）：改前 `rWin:false,rTicks:1063,rDead:false,rKills:3,rBaseHp:0`；改后 **`rWin:true,rTicks:2858,rDead:false,rKills:8,rBaseHp:27,rHp:135`**（基地只在 k=1009 掉到 27，0:17 不再有 player 炮弹入基地）。
+  - classic35 2100 局（同 seed0 43895720，`tmp/rule-hard-g87.jsonl`）：**1528/2100** vs 上一提交 1530（**−2，噪声级，无实质回退**）；击杀 36817 vs 36898、开火 126632 vs 126873、命中 91031 vs 91260、平均拍 4936 vs 4951。
+- **测试**：新增 `tests/nn/rule-ai-g87-fixes.test.ts` 3 条（会闪避+弹道通基地禁火；仅用 moving+dir/speed 也禁火；弹道不经基地时仍允许开火）；`bun run build` 绿；`bun run freeze:check` 绿。

@@ -1709,6 +1709,7 @@ export class GoalController implements InputLike {
       if (fwd <= 0 || fwd > this.opfireMaxCells * CELL) continue
       // 正的横/纵衰减分：远距离靠分数自然淘汰，`min` 是唯一门槛（无硬距离上限）。
       if (blindShotScore(this.world, player, e, dir) >= min) {
+        if (this.dodgedShotHitsBase(player, dir, e)) continue
         this.opfireFired = true
         return true
       }
@@ -1716,7 +1717,10 @@ export class GoalController implements InputLike {
     // 火线上没有敌人时：预判 —— 敌人正朝射线移动、子弹飞行时间内会 crossed 进来就提前开一枪。
     // 复用 shoot 的 `futureLeadScore`（interceptTickAt + leadProbability + 转向墙检查），
     // 只作用于当前朝向、不改 `moveDir`；门槛同 shoot 的 `leadMinProb`。
-    if (this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0) {
+    if (
+      this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0 &&
+      !this.dodgedShotHitsBase(player, dir)
+    ) {
       this.opfireFired = true
       return true
     }
@@ -2809,7 +2813,8 @@ export class GoalController implements InputLike {
     if (
       !baseInLine(this.world, player, dir) &&
       shootClassAt(this.world, muzzleOf(player, dir).x, muzzleOf(player, dir).y, dir) === 'shoot' &&
-      this.sideShotProb(player, enemies, dir) >= this.turnFireMinProb
+      this.sideShotProb(player, enemies, dir) >= this.turnFireMinProb &&
+      !this.dodgedShotHitsBase(player, dir)
     ) {
       this.firing = true
       this.turnFireFired = true
@@ -3767,7 +3772,8 @@ export class GoalController implements InputLike {
                   true,
                   0,
                   true,
-                ) >= 0
+                ) >= 0 &&
+                !this.dodgedShotHitsBase(player, d, blocker)
               ) {
                 this.forceMove(d)
                 this.firing = true
@@ -3787,7 +3793,8 @@ export class GoalController implements InputLike {
       // g3 0:41 玩家朝左（紧邻基地），路径首步 up 被挡车触发这一枪，但 `dir` 是 up、
       // `moveDir` 仍是 left ⇒ 子弹沿 left 打出、自己把基地打掉 50 血。
       const fireDir = this.moveDir ?? player.dir
-      if (!baseInLine(world, player, fireDir)) this.firing = true
+      if (!baseInLine(world, player, fireDir) && !this.dodgedShotHitsBase(player, fireDir))
+        this.firing = true
     }
 
     // ① 摆位 / 贴墙：先问「这一步的新足迹全空吗」，而不是「格中心可通行吗」。
@@ -3855,6 +3862,41 @@ export class GoalController implements InputLike {
    * · ATTACK（P0 legacy）：按 HUNT。
    * 命中由 `checkHit` 结算。
    */
+  /**
+   * 目标会闪避这一枪，且炮弹继续沿 dir 会击中基地/环墙 ⇒ 严禁开火（2026-12-18 g87 0:17）。
+   * 先按目标当前朝向/速度（`moving` 且 vx/vy≈0 时用 dir×speed 兜底）与我方炮弹速度模拟
+   * 匀速拦截：有解 ⇒ 能击中。无解（目标按当前速度会走离弹道）且 `baseOrRingInLine` 显示
+   * 炮弹继续飞会先撞基地/环墙 ⇒ true。`enemy` 省略时检查所有存活敌车：任一能击中即 false。
+   */
+  private dodgedShotHitsBase(player: Tank, dir: Direction, enemy?: Tank): boolean {
+    if (!baseOrRingInLine(this.world, player, dir)) return false
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const bv = player.bulletSpeed
+    const misses = (e: Tank): boolean => {
+      if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) return true
+      let evx = e.vx
+      let evy = e.vy
+      if (Math.hypot(evx, evy) < 0.05) {
+        if (e.moving) {
+          const v = DIR_VECTORS[e.dir]
+          evx = v.dx * e.speed
+          evy = v.dy * e.speed
+        } else {
+          // 静止目标：静止解存在即能命中。
+          return interceptTickAt(this.world, pcx, pcy, bv, e, dir, true) < 0
+        }
+      }
+      return interceptTickAt(this.world, pcx, pcy, bv, e, dir, false, 0, false, evx, evy) < 0
+    }
+    if (enemy) return misses(enemy)
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      if (!misses(tanks[i]!)) return false
+    }
+    return true
+  }
+
   private tryDirectFire(player: Tank, goalType: number): boolean {
     if (goalType !== GOAL_SHOOT && goalType !== GOAL_HUNT && goalType !== GOAL_ATTACK) return false
     const tracked =
@@ -3925,6 +3967,15 @@ export class GoalController implements InputLike {
     }
     if (targets.length === 0) return false
     for (const enemy of targets) {
+      // 目标速度：优先 vx/vy；引擎未写速度但 moving 时用朝向×速度兜底（g87 口径）。
+      let evx = enemy.vx
+      let evy = enemy.vy
+      if (Math.hypot(evx, evy) < 0.05 && enemy.moving) {
+        const ev = DIR_VECTORS[enemy.dir]
+        evx = ev.dx * enemy.speed
+        evy = ev.dy * enemy.speed
+      }
+      const eSpeed = Math.hypot(evx, evy)
       const forwardOnly =
         defendTravel && (!tracked || enemy.id !== tracked.id) && !isDefendThreat(this.world, enemy)
       const noTurn = noTurnEnemy(enemy)
@@ -3989,10 +4040,12 @@ export class GoalController implements InputLike {
               false,
               0,
               this.aimBox,
+              evx,
+              evy,
             )
         // 「当面命中」只有敌人位移 ≤ FROZEN_SAFE_PX 时才安全：子弹飞到前敌人已走出命中框时，
         // 冻结解会打空（人类 80.1% 的瞄准命中率靠的是提前量）。
-        const speed = Math.hypot(enemy.vx, enemy.vy)
+        const speed = eSpeed
         const frozenSafe = frozen >= 0 && speed * frozen <= FROZEN_SAFE_PX
         let tick = -1
         let straight = false
@@ -4012,10 +4065,12 @@ export class GoalController implements InputLike {
           prob = live <= AIM_PREDICT_MAX_TICKS ? 1 : leadProbability(this.world, enemy, live)
           if (live > AIM_PREDICT_MAX_TICKS && prob < this.leadMinProb) continue
         } else if (frozen >= 0) {
+          if (this.dodgedShotHitsBase(player, dir, enemy)) continue
           // 敌人会走出冻结框、又没有匀速解：仍按当面打（低概率），不白丢这一拍。
           tick = frozen
           prob = 0.3
         } else if (this.shootRoutePredict) {
+          if (this.dodgedShotHitsBase(player, dir, enemy)) continue
           // **寻路预射**：匀速直线完全无解时，按敌方自己的贪心路线算「它拐进我火线那一拍」。
           // 这是 x202 里「模型无解」那 3,867 发（命中 13.9%，人类同几何 30.2%）的补丁：
           // 人类打的是「这辆车会拐进来」，不是「它现在在哪」。
@@ -4193,7 +4248,8 @@ export class GoalController implements InputLike {
             loose &&
             (!forwardOnly || loose.dir === travelDir) &&
             !(noTurnEnemy(enemy) && loose.dir !== player.dir) &&
-            !baseInLine(this.world, player, loose.dir)
+            !baseInLine(this.world, player, loose.dir) &&
+            !this.dodgedShotHitsBase(player, loose.dir, enemy)
           ) {
             bestDir = loose.dir
             bestStraight = false
@@ -4282,6 +4338,7 @@ export class GoalController implements InputLike {
           )
           if (
             !sol ||
+            this.dodgedShotHitsBase(player, player.dir, targets[ti]!) ||
             !hitAfterSpawnInvuln(
               targets[ti]!,
               sol.tick - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed),
