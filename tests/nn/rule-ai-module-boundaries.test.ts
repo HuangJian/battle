@@ -18,10 +18,10 @@ import { join, relative, posix } from 'node:path'
  * 与 ALLOWLIST_COUNT 并在计划里记一行。
  */
 
-const ALLOWLIST_COUNT = 1
+const ALLOWLIST_COUNT = 0
 
 /** 当前基线违规（file:rule 形式）。只减不增（P0 11 → P1 5 → P2 4 → P3 1 → P6 0）。 */
-const ALLOWLIST: readonly string[] = ['moveDir:controller.ts']
+const ALLOWLIST: readonly string[] = []
 
 const RULE_DIR = join(import.meta.dir, '..', '..', 'src', 'ai', 'rule')
 

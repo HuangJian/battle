@@ -1,3 +1,14 @@
+import { cellShootsBase } from '../base-threat'
+import { shotSolutionAt } from '../aim'
+import { turnWillCommit } from '../../../utils/turn-gate'
+import { stepStatus } from '../grid'
+import { DIR_VECTORS } from '../../../utils/direction'
+import { GOAL_NAVIGATE } from '../types'
+import { GOAL_PICKUP } from '../types'
+import { cellShootsBase as cellShootsBaseAt } from '../base-threat'
+import { GOAL_DEFEND } from '../types'
+import { endgameFlankActive as endgameFlankActiveOf } from '../predict/stance-eval'
+import type { GoalController } from './controller'
 /**
  * exec/stance-selector.ts — 唯一运行期站位选择入口（plan P4；D12/D31）。
  *
@@ -28,7 +39,6 @@ import {
   type PathPoint,
 } from '../predict'
 import { predictHitTick, predictHitTickAt } from '../shot-model'
-import { cellShootsBase } from '../base-threat'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goal-defend'
 import {
   bottomRowLaneThreat,
@@ -1233,4 +1243,178 @@ export class StanceSelector {
     }
     return this.done(finalCell)
   }
+}
+
+export function currentGoalDefend(ctl: GoalController): boolean {
+  const g = ctl.goals[ctl.goalIdx]
+  return g !== undefined && g.type === GOAL_HUNT && g.defend === true
+}
+
+/**
+ * 终局侧翼优先（2026-12-18 g35 录像）：清场阶段（剩余敌 ≤ ENDGAME_ENEMIES）且目标
+ * 未直射基地、非护盾/冰冻期 ⇒ 返回 true。
+ */
+export function controllerEndgameFlankActive(
+  ctl: GoalController,
+  player: Tank,
+  enemy: Tank | null | undefined,
+): boolean {
+  return endgameFlankActiveOf(ctl.world, player, enemy, ctl.endgameFlank)
+}
+
+export function inDefendPeriod(ctl: GoalController): boolean {
+  if (ctl.currentGoalDefend()) return true
+  for (let i = 0; i < ctl.goals.length; i++) {
+    if (ctl.goals[i]!.type === GOAL_DEFEND) return true
+  }
+  return false
+}
+
+export function defendingOnTheWay(ctl: GoalController, player: Tank): boolean {
+  return ctl.inDefendPeriod() && !ctl.standingAtGoal(player)
+}
+
+/**
+ * DEFEND 南下回防底行威胁（g19 场景）：当前守家 HUNT、尚未到位、玩家在守位北侧、
+ * 跟踪目标是底行横向威胁（底行弹道能直达基地/环墙）。
+ */
+export function defendingBottomRowTravel(
+  ctl: GoalController,
+  player: Tank,
+  tracked: Tank | undefined,
+): boolean {
+  if (!ctl.currentGoalDefend() || ctl.standingAtGoal(player)) return false
+  const goal = ctl.goalCell
+  if (!goal) return false
+  if (centerCell(player).row >= goal.row) return false
+  return (
+    tracked !== undefined &&
+    tracked.alive &&
+    bottomRowLaneThreat(ctl.world.tileMap, tracked, ctl.world.frame)
+  )
+}
+
+export function travelDirOf(ctl: GoalController, player: Tank): Direction | null {
+  if (ctl.path.length > 0) return ctl.path[0]!
+  const goal = ctl.goalCell
+  if (!goal) return null
+  const pc = centerCell(player)
+  const dx = goal.col - pc.col
+  const dy = goal.row - pc.row
+  if (dx === 0 && dy === 0) return null
+  if (Math.abs(dx) >= Math.abs(dy)) return dx > 0 ? 'right' : 'left'
+  return dy > 0 ? 'down' : 'up'
+}
+
+export function playerEnemyDist(_ctl: GoalController, player: Tank, enemy: Tank): number {
+  const pc = centerCell(player)
+  const ec = centerCell(enemy)
+  return Math.abs(pc.col - ec.col) + Math.abs(pc.row - ec.row)
+}
+
+/**
+ * 基地前瞻威胁（`huntBaseAhead`）：按敌车当前速度再走 `huntBaseAheadTicks` 拍（撞墙即停，
+ * `predictEnemyPath`），任一时刻站上「直射基地」的格、且离基地 ≤ `HUNT_BASE_THREAT_MAX_CELLS`
+ * ⇒ 判为威胁，取离基地最近的一辆。
+ *
+ * 与 `stanceBaseThreat`（`laneAhead ∈ {base,ring}`）的关系：那条看**当前朝向**，会被
+ * 「沿基地行横移 / 转身」绕过；这条看**未来射界**。每 20 拍重建一次（与覆盖缓存同频）。
+ */
+export function baseAheadThreat(ctl: GoalController, cells = ctl.huntBaseAheadCells): Tank | null {
+  return ctl.stanceSelector.baseAheadThreat(cells)
+}
+
+export function controllerCellShootsBase(ctl: GoalController, col: number, row: number): boolean {
+  return cellShootsBaseAt(ctl.world, col, row)
+}
+
+export function soloHuntActive(ctl: GoalController): boolean {
+  if (!ctl.huntSoloTune) return false
+  if (ctl.soloHuntFrame === ctl.world.frame) return ctl.soloHuntCached
+  let hunt = 0
+  for (let i = 0; i < ctl.goals.length; i++) if (ctl.goals[i]!.type === GOAL_HUNT) hunt += 1
+  ctl.soloHuntFrame = ctl.world.frame
+  ctl.soloHuntCached = hunt <= 1
+  return ctl.soloHuntCached
+}
+
+export function spatialGoal(_ctl: GoalController, type: number): boolean {
+  return type === GOAL_PICKUP || type === GOAL_NAVIGATE || type === GOAL_DEFEND
+}
+
+/**
+ * HUNT「平行伴行」判定（A/B，见 `types.GoalControllerOptions.huntEscort`）：
+ * 玩家处于目标行进方向的**旁侧走廊**（横向 ≤2 格、纵向 −6..+2）⇒ 停走伴行，
+ * 由 `tryDirectFire` 按冷却节奏打侧击/背击。走廊外（被甩开/超前太多）才回追击。
+ */
+export function escortHold(_ctl: GoalController, player: Tank, enemy: Tank): boolean {
+  const ec = centerCell(enemy)
+  const pc = centerCell(player)
+  const u = DIR_VECTORS[enemy.dir]
+  const dx = pc.col - ec.col
+  const dy = pc.row - ec.row
+  const along = dx * u.dx + dy * u.dy
+  const perp = Math.abs(dx * u.dy - dy * u.dx)
+  return perp <= 2 && along >= -6 && along <= 2
+}
+
+export function liveEnemies(ctl: GoalController): Tank[] {
+  const out: Tank[] = []
+  const tanks = ctl.world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) out.push(t)
+  }
+  return out
+}
+
+/**
+ * 危险门控（窄门控版）：环墙剩余砖 ≤ `huntDangerRing` 且目标离基地 ≤ `huntDangerDist`
+ * 才启用 `huntTurnGate` / `huntNoLosStep`。目的：只在「基地马上要没」的最后时刻改行为，
+ * 避免全局换批（实测无限门控时 8 段里修 1 段、新增 3–7 段）。
+ */
+export function baseCritical(ctl: GoalController, tracked: Tank | undefined): boolean {
+  if (!tracked) return false
+  const bp = ctl.world.tileMap.getBasePos()
+  if (!bp) return false
+  const bc = (bp.x / CELL) | 0
+  const br = (bp.y / CELL) | 0
+  const ec = (tracked.x / CELL) | 0
+  const er = (tracked.y / CELL) | 0
+  if (Math.abs(ec - bc) + Math.abs(er - br) > ctl.huntDangerDist) return false
+  return ringBricksLeft(ctl.world) <= ctl.huntDangerRing
+}
+
+export function noLosStepTowardThreat(ctl: GoalController, player: Tank): boolean {
+  const tracked =
+    ctl.trackedId === null ? undefined : ctl.world.allTanks.find((t) => t.id === ctl.trackedId)
+  if (!tracked || !tracked.alive) return false
+  if (!ctl.baseCritical(tracked)) return false
+  const pc = tankCell(player)
+  for (let i = 0; i < AIM_DIRS.length; i++) {
+    const dir = AIM_DIRS[i]!
+    if (stepStatus(ctl.world, player, dir) !== 'free') continue
+    if (!turnWillCommit(ctl.world, player, dir)) continue
+    const v = DIR_VECTORS[dir]
+    const nx = (pc.col + v.dx) * CELL
+    const ny = (pc.row + v.dy) * CELL
+    for (let j = 0; j < AIM_DIRS.length; j++) {
+      const sol = shotSolutionAt(
+        ctl.world,
+        nx,
+        ny,
+        player.w,
+        player.h,
+        player.bulletSpeed,
+        tracked,
+        AIM_DIRS[j]!,
+      )
+      if (sol && sol.tick <= 20) {
+        ctl.setMove(dir)
+        ctl.replanTimer = 0
+        return true
+      }
+    }
+  }
+  return false
 }
