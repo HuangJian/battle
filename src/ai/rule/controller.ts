@@ -33,7 +33,15 @@
  * **A1 实体重锚（2026-12-08 + 2026-12-10 时间漂移）**：entity 目标不靠持久 tank id —— 每拍用
  * `matchKey` 的 tier/bonus + 中心格漂移 ≤ `driftBudget()` 在存活敌人里找回同一个。
  */
-import { BASE_POS, CELL, GRID, POWERUP_TIMEOUT_MS, TICK_MS, type Direction } from '../../constants'
+import {
+  BASE_POS,
+  BULLET,
+  CELL,
+  GRID,
+  POWERUP_TIMEOUT_MS,
+  TICK_MS,
+  type Direction,
+} from '../../constants'
 import { basePressure, duelAdvantage } from './goal-shoot'
 import type { InputLike } from '../../game/Input'
 import type { World } from '../../game/World'
@@ -130,14 +138,19 @@ import {
   hasShotSolution,
   hitAfterSpawnInvuln,
   hitFaceScore,
-  interceptTickAt,
-  interceptTickEngine,
   pickStance,
   pickStanceEta,
   shotSolution,
-  TURN_MUZZLE_GATE_TICKS,
+  shotSolutionAt,
   walkDistField,
 } from './aim'
+import {
+  nextShotSpeed,
+  predictHitTick,
+  predictHitTickAt,
+  shotSpawnAtX,
+  shotSpawnAtY,
+} from './shot-model'
 import { chooseAim } from './pathing'
 import {
   pickStanceByPath,
@@ -232,8 +245,6 @@ export class GoalController implements InputLike {
   private readonly huntFinishW: number
   /** 残血收口（≤2 发即死加权，A/B，0 = 关）：见 `types.GoalControllerOptions.huntWoundW`。 */
   private readonly huntWoundW: number
-  /** 严格模型无解时的引擎 AABB 兜底枪（A/B，缺省关）。 */
-  private readonly fireBox: boolean
   /** 提前量预测位置的可站立校验（缺省开，A/B 用 `leadReachCheck`）。 */
   private readonly leadReachCheck: boolean
   /** DEFEND 段专用站位粘滞 / 时间锁（A/B，缺省关）：见 `types.GoalControllerOptions`。 */
@@ -333,10 +344,6 @@ export class GoalController implements InputLike {
   private readonly huntMultiCoverW: number
   /** 开火目标按「残血一发死 / 正在打基地」加权（A/B，缺省 false）。 */
   private readonly huntFireWorth: boolean
-  /** `tryDirectFire` 用炮口口径算拦截解（A/B，缺省 false）。 */
-  private readonly muzzleAim: boolean
-  /** `tryDirectFire` 命中判定按弹丸矩形（A/B，缺省 false；见 `interceptTickAt` 的 `box`）。 */
-  private readonly aimBox: boolean
   /** 基地威胁目标锁定（A/B，缺省 false）：tracked 是基地威胁时只打它。 */
   private readonly baseThreatLock: boolean
   /** 覆盖目标缓存（每 `HUNT_MULTI_COVER_REFRESH` 拍重建一次，避免每拍扫全场）。 */
@@ -457,7 +464,7 @@ export class GoalController implements InputLike {
     number,
     { cell: number; tx: number; ty: number; path: RoutePoint[] }
   >()
-  /** `interceptTickAt` 的合成目标（复用对象，避免每拍分配）。 */
+  /** 寻路预射的合成目标（复用对象，避免每拍分配）。 */
   private ghost: Tank | null = null
   /** 连续空转拍数。 */
   private shootIdleRun = 0
@@ -675,7 +682,6 @@ export class GoalController implements InputLike {
     this.safeEntry = opts.safeEntry !== false
     this.huntFinishW = Math.max(0, opts.huntFinishW ?? 0)
     this.huntWoundW = Math.max(0, opts.huntWoundW ?? 0)
-    this.fireBox = opts.fireBox === true
     this.leadReachCheck = opts.leadReachCheck !== false
     this.defendStanceStick = opts.defendStanceStick === true
     this.defendStanceLock = opts.defendStanceLock === true
@@ -762,8 +768,6 @@ export class GoalController implements InputLike {
     this.huntIntercept = opts.huntIntercept === true
     this.huntInterceptWait = Math.max(0, opts.huntInterceptWait ?? 40)
     this.huntFireWorth = opts.huntFireWorth === true
-    this.muzzleAim = opts.muzzleAim === true
-    this.aimBox = opts.aimBox === true
     this.baseThreatLock = opts.baseThreatLock === true
     this.baseSeal = opts.baseSeal === true
     this.baseSealStance = opts.baseSealStance === true
@@ -1720,7 +1724,7 @@ export class GoalController implements InputLike {
       }
     }
     // 火线上没有敌人时：预判 —— 敌人正朝射线移动、子弹飞行时间内会 crossed 进来就提前开一枪。
-    // 复用 shoot 的 `futureLeadScore`（interceptTickAt + leadProbability + 转向墙检查），
+    // 复用 shoot 的 `futureLeadScore`（`shot-model` + leadProbability + 转向墙检查），
     // 只作用于当前朝向、不改 `moveDir`；门槛同 shoot 的 `leadMinProb`。
     if (
       this.futureLeadScore(player, this.world.allTanks, dir, 0) > 0 &&
@@ -2058,12 +2062,11 @@ export class GoalController implements InputLike {
    */
   /** 指定朝向上是否存在可命中的敌车（不设 OPFIRE 距离门；只用于判定误触发的开火是否有效）。 */
   private shotAlongHasEnemy(player: Tank, dir: Direction): boolean {
-    const m = muzzleOf(player, dir)
     const tanks = this.world.allTanks
     for (let i = 0; i < tanks.length; i++) {
       const e = tanks[i]!
       if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
-      if (interceptTickAt(this.world, m.x, m.y, player.bulletSpeed, e, dir, false) >= 0) return true
+      if (predictHitTick(this.world, player, player.bulletSpeed, e, dir, false) >= 0) return true
     }
     return false
   }
@@ -2686,15 +2689,11 @@ export class GoalController implements InputLike {
     enemies: Tank[],
     dir: Direction,
   ): { prob: number; dist: number; score: number } {
-    const bv = player.bulletSpeed
+    const bv = nextShotSpeed(this.world, player)
     if (!(bv > 0)) return { prob: 0, dist: Infinity, score: 0 }
     const vertical = dir === 'up' || dir === 'down'
     const pcx = player.x + player.w / 2
     const pcy = player.y + player.h / 2
-    // g93：转向开火前用转弯后炮口位置再校验一次移动目标拦截解（仅贴脸解；含弹带地形）。
-    const mv = DIR_VECTORS[dir]
-    const mx = pcx + mv.dx * (player.w / 2)
-    const my = pcy + mv.dy * (player.h / 2)
     let best = 0
     let bestDist = Infinity
     let bestScore = 0
@@ -2712,14 +2711,8 @@ export class GoalController implements InputLike {
       if (fwd <= 0 || fwd > OPFIRE_MAX_CELLS * CELL) continue
       const off = vertical ? Math.abs(pcx - ecx) : Math.abs(pcy - ecy)
       if (off > CELL * TURNFIRE_LATERAL_CELLS) continue
-      const s = shotSolution(this.world, pcx, pcy, bv, e, dir)
+      const s = shotSolution(this.world, player, bv, e, dir)
       if (!s || !(s.prob > 0)) continue
-      if (
-        s.tick <= TURN_MUZZLE_GATE_TICKS &&
-        interceptTickAt(this.world, mx, my, bv, e, dir, true) < 0 &&
-        interceptTickAt(this.world, mx, my, bv, e, dir, false) < 0
-      )
-        continue
       const score = this.routeClear && this.onRoute(player, e) ? s.prob * ROUTE_CLEAR_BONUS : s.prob
       if (score > bestScore) {
         best = s.prob
@@ -2935,8 +2928,6 @@ export class GoalController implements InputLike {
   private futureLeadScore(player: Tank, enemies: Tank[], dir: Direction, delay: number): number {
     const m = muzzleOf(player, dir)
     if (shootClassAt(this.world, m.x, m.y, dir) !== 'shoot') return 0
-    const pcx = player.x + player.w / 2
-    const pcy = player.y + player.h / 2
     const bv = player.bulletSpeed
     if (!(bv > 0)) return 0
     let best = 0
@@ -2945,11 +2936,11 @@ export class GoalController implements InputLike {
       const speed = Math.hypot(enemy.vx, enemy.vy)
       if (speed <= 0.05) {
         // 静止目标：delay 后位置不变，只验证冻结解。
-        if (interceptTickAt(this.world, pcx, pcy, bv, enemy, dir, true, delay) >= 0)
+        if (predictHitTick(this.world, player, bv, enemy, dir, true, delay) >= 0)
           best = Math.max(best, 0.5)
         continue
       }
-      const hit = interceptTickAt(this.world, pcx, pcy, bv, enemy, dir, false, delay)
+      const hit = predictHitTick(this.world, player, bv, enemy, dir, false, delay)
       if (hit < 0) continue
       const total = delay + hit
       if (total > AIM_HORIZON_TICKS) continue
@@ -2976,7 +2967,7 @@ export class GoalController implements InputLike {
    *
    * 解析算 `tEnter`（近边到射线的垂直距离 / 横向速度），减去子弹从炮口飞到近边的 `tFly`；
    * 若 `0.75 ≤ tEnter−tFly ≤ CROSS_WAIT_MAX_TICKS`，就返回应等的拍数。用一次
-   * `interceptTickAt(..., delay)` 验证「等 d 拍再打」真有解，再用 `leadProbability`
+   * `shot-model`（delay）验证「等 d 拍再打」真有解，再用 `leadProbability`
    * 排除「敌人先撞墙」的假交会点。**不推进 World、不模拟 AI**，只读当前位置/速度/地形。
    */
   private crossWaitFor(player: Tank, enemies: Tank[], dir: Direction, limit = -1): number {
@@ -3039,7 +3030,7 @@ export class GoalController implements InputLike {
       if (!(d >= 0.75 && d <= waitMax)) continue
       const dd = Math.max(1, Math.round(d))
       if (best > 0 && dd >= best) continue
-      const hit = interceptTickAt(this.world, pcx, pcy, bv, enemy, dir, false, dd)
+      const hit = predictHitTick(this.world, player, bv, enemy, dir, false, dd)
       if (hit < 0) continue
       const total = dd + hit
       if (total > AIM_HORIZON_TICKS) continue
@@ -3835,23 +3826,11 @@ export class GoalController implements InputLike {
             player.y < blocker.y + blocker.h - 0.5 &&
             player.y + player.h > blocker.y + 0.5
           if (ov) {
-            const bx = player.x + player.w / 2
-            const by = player.y + player.h / 2
             for (let ai = 0; ai < AIM_DIRS.length; ai++) {
               const d = AIM_DIRS[ai]!
               if (baseInLine(this.world, player, d)) continue
               if (
-                interceptTickAt(
-                  this.world,
-                  bx,
-                  by,
-                  player.bulletSpeed,
-                  blocker,
-                  d,
-                  true,
-                  0,
-                  true,
-                ) >= 0 &&
+                predictHitTick(this.world, player, player.bulletSpeed, blocker, d, true) >= 0 &&
                 !this.dodgedShotHitsBase(player, d, blocker)
               ) {
                 this.forceMove(d)
@@ -3949,9 +3928,7 @@ export class GoalController implements InputLike {
    */
   private dodgedShotHitsBase(player: Tank, dir: Direction, enemy?: Tank): boolean {
     if (!baseOrRingInLine(this.world, player, dir)) return false
-    const pcx = player.x + player.w / 2
-    const pcy = player.y + player.h / 2
-    const bv = player.bulletSpeed
+    const bv = nextShotSpeed(this.world, player)
     const misses = (e: Tank): boolean => {
       if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) return true
       let evx = e.vx
@@ -3963,10 +3940,10 @@ export class GoalController implements InputLike {
           evy = v.dy * e.speed
         } else {
           // 静止目标：静止解存在即能命中。
-          return interceptTickAt(this.world, pcx, pcy, bv, e, dir, true) < 0
+          return predictHitTick(this.world, player, bv, e, dir, true) < 0
         }
       }
-      return interceptTickAt(this.world, pcx, pcy, bv, e, dir, false, 0, false, evx, evy) < 0
+      return predictHitTick(this.world, player, bv, e, dir, false, 0, evx, evy) < 0
     }
     if (enemy) return misses(enemy)
     const tanks = this.world.allTanks
@@ -3981,8 +3958,7 @@ export class GoalController implements InputLike {
     const tracked =
       this.trackedId === null ? undefined : this.world.allTanks.find((t) => t.id === this.trackedId)
 
-    const pcx = player.x + player.w / 2
-    const pcy = player.y + player.h / 2
+    const bv = nextShotSpeed(this.world, player)
     let bestDir: Direction | null = null
     let bestScore = -1
     let bestTick = Infinity
@@ -4064,100 +4040,40 @@ export class GoalController implements InputLike {
         if (forwardOnly && dir !== travelDir) continue
         if (noTurn && dir !== player.dir) continue
         // 冰期转向拍引擎会把垂直轴 snap 到 16 倍数（SimulationCombat.updateMovement）：
-        // 用 snap 后的炮位判命中，避免「原地算有解、一转向被 snap 进砖列」浪费冷却。
-        let ax = pcx
-        let ay = pcy
+        // 用 snap 后的假想车体位置判命中，避免「原地算有解、一转向被 snap 进砖列」浪费冷却。
+        let sx = player.x
+        let sy = player.y
         if (this.world.freezeTimer > 0) {
-          if (dir === 'up' || dir === 'down') ax = Math.round(player.x / CELL) * CELL + player.w / 2
-          else ay = Math.round(player.y / CELL) * CELL + player.h / 2
+          if (dir === 'up' || dir === 'down') sx = Math.round(player.x / CELL) * CELL
+          else sy = Math.round(player.y / CELL) * CELL
         }
-        // 「当面命中」优先（2026-12-10）：把敌人当**静止**目标模拟一遍，能中就说明这一枪
-        // 不依赖敌人保持匀速。旧版只按匀速外推解选方向，实测大量「往敌人侧面打空」
-        // （敌人正好撞墙反弹 / 只差 1 格没进火线），x121·12k 的 164 次单发失败几乎全是这类。
-        // `muzzleAim`：整条链路换引擎口径 —— 弹丸出生点 = `muzzleOf`（左上角）、
-        // 命中判定 = AABB（不是中心点进矩形）、地形 = 弹丸矩形覆盖格。
-        // 仅换出生点不换判据会同时砍掉真解（`hunt-g125-t6745` 实测全档为负）。
-        const muzzle = muzzleOf(player, dir)
-        const frozen = this.muzzleAim
-          ? interceptTickEngine(
-              this.world,
-              muzzle.x,
-              muzzle.y,
-              player.bulletSpeed,
-              enemy,
-              dir,
-              true,
-            )
-          : interceptTickAt(
-              this.world,
-              ax,
-              ay,
-              player.bulletSpeed,
-              enemy,
-              dir,
-              true,
-              0,
-              this.aimBox,
-            )
-        const live = this.muzzleAim
-          ? interceptTickEngine(
-              this.world,
-              muzzle.x,
-              muzzle.y,
-              player.bulletSpeed,
-              enemy,
-              dir,
-              false,
-            )
-          : interceptTickAt(
-              this.world,
-              ax,
-              ay,
-              player.bulletSpeed,
-              enemy,
-              dir,
-              false,
-              0,
-              this.aimBox,
-              evx,
-              evy,
-            )
-        // g93：转弯开火前，贴脸解（≤ TURN_MUZZLE_GATE_TICKS 拍）用转弯后炮口位置
-        // （真实出生点 = 车体前缘中心）校验这一发能否命中；通过后仍保留原车体中心口径的
-        // tick/prob 排序，避免改变既有转向火力时序。全距离门实测 −41 胜，故只收紧到贴脸解。
-        if (dir !== player.dir) {
-          const cTick = frozen >= 0 && live >= 0 ? Math.min(frozen, live) : Math.max(frozen, live)
-          if (cTick >= 0 && cTick <= TURN_MUZZLE_GATE_TICKS) {
-            const tv = DIR_VECTORS[dir]
-            const mpx = pcx + tv.dx * (player.w / 2)
-            const mpy = pcy + tv.dy * (player.h / 2)
-            const mFrozen = interceptTickAt(
-              this.world,
-              mpx,
-              mpy,
-              player.bulletSpeed,
-              enemy,
-              dir,
-              true,
-              0,
-              this.aimBox,
-            )
-            const mLive = interceptTickAt(
-              this.world,
-              mpx,
-              mpy,
-              player.bulletSpeed,
-              enemy,
-              dir,
-              false,
-              0,
-              this.aimBox,
-              evx,
-              evy,
-            )
-            if (mFrozen < 0 && mLive < 0) continue
-          }
-        }
+        // 统一弹道模型（`shot-model`）：真实炮口出生点 + 6px 弹丸 AABB + 先地形后坦克。
+        // 冻结解（把敌人当静止目标）优先；否则匀速外推解。
+        const frozen = predictHitTickAt(
+          this.world,
+          sx,
+          sy,
+          player.w,
+          player.h,
+          bv,
+          enemy,
+          dir,
+          true,
+        )
+        const live = predictHitTickAt(
+          this.world,
+          sx,
+          sy,
+          player.w,
+          player.h,
+          bv,
+          enemy,
+          dir,
+          false,
+          0,
+          evx,
+          evy,
+        )
         // 「当面命中」只有敌人位移 ≤ FROZEN_SAFE_PX 时才安全：子弹飞到前敌人已走出命中框时，
         // 冻结解会打空（人类 80.1% 的瞄准命中率靠的是提前量）。
         const speed = eSpeed
@@ -4165,7 +4081,6 @@ export class GoalController implements InputLike {
         let tick = -1
         let straight = false
         let prob = 0
-        let muzzleStart = this.muzzleAim
         if (frozenSafe) {
           tick = frozen
           straight = true
@@ -4192,18 +4107,13 @@ export class GoalController implements InputLike {
           const pt = this.routeShotTick(player, enemy, dir)
           if (pt < 0 || pt > this.routeMaxFlight) continue
           tick = pt
-          muzzleStart = true
           prob = ROUTE_SHOT_PROB
         } else {
           continue
         }
         // 出生无敌门：命中时刻必须落在 spawnTimer 结束之后（太早开火 = 子弹在无敌期穿过）。
-        // 非炮口口径的 `tick` 从车心起算，比真实炮口多飞半个车身 ⇒ 保守减掉这段飞行拍数，
-        // 宁可晚 1 拍也不让子弹落在无敌期里。
-        const gateTick = muzzleStart
-          ? tick
-          : tick - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed)
-        if (!hitAfterSpawnInvuln(enemy, gateTick)) continue
+        // `tick` 从真实炮口出生点起算，直接与无敌剩余拍数比较。
+        if (!hitAfterSpawnInvuln(enemy, tick)) continue
         // 转向稳定门：距离 ≥5 格且它刚转过向 ⇒ 匀速外推不可信，跳过（等它走稳）。
         if (this.shootFireStable > 0 && !frozenSafe && goalType === GOAL_SHOOT) {
           const vS = DIR_VECTORS[dir]
@@ -4268,47 +4178,6 @@ export class GoalController implements InputLike {
         }
       }
     }
-    // 引擎 AABB 兜底枪（`fireBox`，A/B 缺省关）：严格模型（弹丸中心点）会漏掉「中心差 1–2px、
-    // 4px 弹丸其实擦中」的**当面枪**。只在四向全线无严格解时补一轮，且**只收冻结解**
-    // （敌人飞行期位移 ≤ `FROZEN_SAFE_PX`）：放宽提前量枪的命中框会多打预测空枪、还会让车
-    // 不再校正火线（整局 121 胜）。站位/对齐/选点仍用严格模型，所以不改变「去哪站」。
-    if (!bestDir && this.fireBox) {
-      outer: for (let ti = 0; ti < targets.length; ti++) {
-        const enemy = targets[ti]!
-        const eSpeed = Math.hypot(enemy.vx, enemy.vy)
-        const forwardOnly =
-          defendTravel &&
-          (!tracked || enemy.id !== tracked.id) &&
-          !isDefendThreat(this.world, enemy)
-        const noTurn = noTurnEnemy(enemy)
-        for (let i = 0; i < AIM_DIRS.length; i++) {
-          const dir = AIM_DIRS[i]!
-          if (baseInLine(this.world, player, dir)) continue
-          if (forwardOnly && dir !== travelDir) continue
-          if (noTurn && dir !== player.dir) continue
-          const fz = interceptTickAt(
-            this.world,
-            pcx,
-            pcy,
-            player.bulletSpeed,
-            enemy,
-            dir,
-            true,
-            0,
-            true,
-          )
-          const fzGate = fz - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed)
-          if (fz >= 0 && eSpeed * fz <= FROZEN_SAFE_PX && hitAfterSpawnInvuln(enemy, fzGate)) {
-            bestDir = dir
-            bestStraight = true
-            bestProb = 1
-            bestScore = 0
-            bestTick = fz
-            break outer
-          }
-        }
-      }
-    }
     if (bestDir && goalType === GOAL_SHOOT && this.shootFireMaxCells > 0) {
       const cells = (bestTick * player.bulletSpeed) / CELL
       if (cells > this.shootFireMaxCells) bestDir = null
@@ -4319,7 +4188,7 @@ export class GoalController implements InputLike {
       // `huntWait`（2026-12-11）：把 SHOOT 的「横穿时机」借给 HUNT —— 此刻无解时，
       // 若敌人再走几拍就会横穿**我已有射击解的那条射线**，就站住等它进线，而不是推进贴身。
       // 与已被否决的 `laneWait` 区别：判据要求 `shootClassAt(muzzle) === 'shoot'`（线已经通），
-      // 且 `interceptTickAt(..., delay=d)` 证明「等 d 拍再打真有解」，不是笼统的「在开阔地等」。
+      // 且 `shot-model`（delay=d）证明「等 d 拍再打真有解」，不是笼统的「在开阔地等」。
       const waitOk =
         goalType === GOAL_SHOOT ||
         (goalType === GOAL_HUNT && (this.huntWait || this.soloHuntActive()))
@@ -4445,19 +4314,15 @@ export class GoalController implements InputLike {
         for (let ti = 0; ti < targets.length; ti++) {
           const sol = shotSolution(
             this.world,
-            pcx,
-            pcy,
-            player.bulletSpeed,
+            player,
+            nextShotSpeed(this.world, player),
             targets[ti]!,
             player.dir,
           )
           if (
             !sol ||
             this.dodgedShotHitsBase(player, player.dir, targets[ti]!) ||
-            !hitAfterSpawnInvuln(
-              targets[ti]!,
-              sol.tick - (player.w / 2 + 2) / Math.max(0.5, player.bulletSpeed),
-            )
+            !hitAfterSpawnInvuln(targets[ti]!, sol.tick)
           )
             continue
           if (altTick < 0 || sol.tick < altTick) {
@@ -4642,20 +4507,21 @@ export class GoalController implements InputLike {
    * 算「这一枪能不能在它拐进我火线的那一拍到达」。
    *
    * 做法：先用「到它当前中心」的直线飞行拍取路线上的位置，再拿这个位置当合成目标交给
-   * `interceptTickAt`（地形/弹速口径完全复用），用返回的拍迭代两次（不动点）。
+   * `shot-model`（地形/弹速口径完全复用），用返回的拍迭代两次（不动点）。
    * 迭代不收敛 / 路线出界 ⇒ -1（不猜）。
    */
   private routeShotTick(player: Tank, enemy: Tank, dir: Direction): number {
     const path = this.routeOf(enemy)
     if (path.length === 0) return -1
-    const m = muzzleOf(player, dir)
+    const sx = shotSpawnAtX(player.x, player.w, dir) + BULLET / 2
+    const sy = shotSpawnAtY(player.y, player.h, dir) + BULLET / 2
     const bv = player.bulletSpeed
     if (!(bv > 0)) return -1
     if (!this.ghost) this.ghost = { ...enemy }
     const g = this.ghost
     g.w = enemy.w
     g.h = enemy.h
-    let t = Math.hypot(enemy.x + enemy.w / 2 - m.x, enemy.y + enemy.h / 2 - m.y) / bv
+    let t = Math.hypot(enemy.x + enemy.w / 2 - sx, enemy.y + enemy.h / 2 - sy) / bv
     for (let i = 0; i < 3; i++) {
       const p = routePosAt(path, t)
       if (!p) return -1
@@ -4663,7 +4529,7 @@ export class GoalController implements InputLike {
       g.y = p.y - enemy.h / 2
       g.vx = p.vx
       g.vy = p.vy
-      const hit = interceptTickAt(this.world, m.x, m.y, bv, g, dir, false)
+      const hit = predictHitTick(this.world, player, bv, g, dir, false)
       if (hit < 0) return -1
       if (Math.abs(hit - t) <= 1.5) return hit
       t = hit
@@ -4774,17 +4640,7 @@ export class GoalController implements InputLike {
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i]!
       if (!approaching(e, DIR_VECTORS[dir])) continue
-      const tick = interceptTickAt(
-        this.world,
-        player.x + player.w / 2,
-        player.y + player.h / 2,
-        player.bulletSpeed,
-        e,
-        dir,
-        false,
-        0,
-        this.aimBox,
-      )
+      const tick = predictHitTick(this.world, player, player.bulletSpeed, e, dir, false)
       if (tick >= 0 && (this.shootFireGateTicks <= 0 || tick <= this.shootFireGateTicks))
         return true
     }
@@ -4975,10 +4831,19 @@ export class GoalController implements InputLike {
       if (stepStatus(this.world, player, dir) !== 'free') continue
       if (!turnWillCommit(this.world, player, dir)) continue
       const v = DIR_VECTORS[dir]
-      const nx = (pc.col + v.dx) * CELL + CELL
-      const ny = (pc.row + v.dy) * CELL + CELL
+      const nx = (pc.col + v.dx) * CELL
+      const ny = (pc.row + v.dy) * CELL
       for (let j = 0; j < AIM_DIRS.length; j++) {
-        const sol = shotSolution(this.world, nx, ny, player.bulletSpeed, tracked, AIM_DIRS[j]!)
+        const sol = shotSolutionAt(
+          this.world,
+          nx,
+          ny,
+          player.w,
+          player.h,
+          player.bulletSpeed,
+          tracked,
+          AIM_DIRS[j]!,
+        )
         if (sol && sol.tick <= 20) {
           this.setMove(dir)
           this.replanTimer = 0
@@ -5002,7 +4867,7 @@ export class GoalController implements InputLike {
    *   · 残血（一发就死）+2；
    *   · 其它 +1。超过 `HUNT_MULTI_COVER_MAX_CELLS` 格的不算（为远车换位不值）。
    *
-   * 用 `interceptTickAt` 而不是「玩家-敌人同一行/列」：后者会被砖挡住还以为能打。
+   * 用 `shot-model` 而不是「玩家-敌人同一行/列」：后者会被砖挡住还以为能打。
    * 每 `HUNT_MULTI_COVER_REFRESH` 拍重建候选，但 `coverAt` 仍逐格算（候选格已被当前目标筛过，
    * 数量有限；`reanchor` 每拍调用 `chooseStance`，故缓存放在目标侧）。
    */
@@ -5031,15 +4896,25 @@ export class GoalController implements InputLike {
   /** 候选格 `(col,row)` 对其它威胁敌人的覆盖分。 */
   private coverAt(col: number, row: number, player: Tank): number {
     if (this.coverTargets.length === 0) return 0
-    const px = col * CELL + CELL
-    const py = row * CELL + CELL
     let score = 0
     for (let i = 0; i < this.coverTargets.length; i++) {
       const t = this.coverTargets[i]!
       for (let d = 0; d < AIM_DIRS.length; d++) {
         const dir = AIM_DIRS[d]!
         if (baseInLine(this.world, player, dir)) continue
-        if (interceptTickAt(this.world, px, py, player.bulletSpeed, t.tank, dir) >= 0) {
+        if (
+          predictHitTickAt(
+            this.world,
+            col * CELL,
+            row * CELL,
+            player.w,
+            player.h,
+            player.bulletSpeed,
+            t.tank,
+            dir,
+            false,
+          ) >= 0
+        ) {
           score += t.weight * this.huntMultiCoverW
           break
         }
@@ -5382,7 +5257,7 @@ export class GoalController implements InputLike {
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
       if (baseOrRingInLine(this.world, player, dir)) continue
-      if (interceptTickAt(this.world, pcx, pcy, player.bulletSpeed, enemy, dir) < 0) continue
+      if (predictHitTick(this.world, player, player.bulletSpeed, enemy, dir, false) < 0) continue
       // 错开半行/半格：弹丸只擦目标边缘（横向/纵向偏移 > 半格）；正中对枪仍走常规站位。
       const lat = dir === 'left' || dir === 'right' ? Math.abs(pcy - ecy) : Math.abs(pcx - ecx)
       if (lat > CELL / 2) {
@@ -5405,47 +5280,16 @@ export class GoalController implements InputLike {
     return { cell: tankCell(player), miss: null }
   }
 
-  /** 本拍沿 `dir` 开出的炮弹是否能命中任一活敌；贴脸解再验转弯后炮口出生点。 */
+  /** 本拍沿 `dir` 开出的炮弹是否能命中任一活敌（统一弹道模型，含真实炮口出生点）。 */
   private committedShotCanHit(player: Tank, dir: Direction): boolean {
     if (!(player.bulletSpeed > 0)) return false
-    const pcx = player.x + player.w / 2
-    const pcy = player.y + player.h / 2
-    const mv = DIR_VECTORS[dir]
-    const mx = pcx + mv.dx * (player.w / 2)
-    const my = pcy + mv.dy * (player.h / 2)
     const tanks = this.world.allTanks
     for (let i = 0; i < tanks.length; i++) {
       const e = tanks[i]!
       if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
-      const cFrozen = interceptTickAt(
-        this.world,
-        pcx,
-        pcy,
-        player.bulletSpeed,
-        e,
-        dir,
-        true,
-        0,
-        this.aimBox,
-      )
-      const cLive = interceptTickAt(
-        this.world,
-        pcx,
-        pcy,
-        player.bulletSpeed,
-        e,
-        dir,
-        false,
-        0,
-        this.aimBox,
-      )
-      if (cFrozen < 0 && cLive < 0) continue
-      const cTick = cFrozen >= 0 && cLive >= 0 ? Math.min(cFrozen, cLive) : Math.max(cFrozen, cLive)
-      if (cTick > TURN_MUZZLE_GATE_TICKS) return true
       if (
-        interceptTickAt(this.world, mx, my, player.bulletSpeed, e, dir, false, 0, this.aimBox) >=
-          0 ||
-        interceptTickAt(this.world, mx, my, player.bulletSpeed, e, dir, true, 0, this.aimBox) >= 0
+        predictHitTick(this.world, player, player.bulletSpeed, e, dir, true) >= 0 ||
+        predictHitTick(this.world, player, player.bulletSpeed, e, dir, false) >= 0
       ) {
         return true
       }
@@ -5462,24 +5306,22 @@ export class GoalController implements InputLike {
     onlyDir?: Direction,
   ): { dir: Direction; tick: number } | null {
     if (!(player.bulletSpeed > 0)) return null
-    const bx = x + player.w / 2
-    const by = y + player.h / 2
     const probe = { x, y, w: player.w, h: player.h } as Tank
     let best: { dir: Direction; tick: number } | null = null
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const dir = AIM_DIRS[i]!
       if (onlyDir && dir !== onlyDir) continue
       if (baseInLine(this.world, probe, dir)) continue
-      const tick = interceptTickAt(
+      const tick = predictHitTickAt(
         this.world,
-        bx,
-        by,
+        x,
+        y,
+        player.w,
+        player.h,
         player.bulletSpeed,
         enemy,
         dir,
         true,
-        0,
-        this.aimBox,
       )
       if (tick >= 0 && (!best || tick < best.tick)) best = { dir, tick }
     }
@@ -5521,7 +5363,7 @@ export class GoalController implements InputLike {
     const pc = tankCell(player)
     const walk = walkDistField(this.world.tileMap, pc, 24)
     const ticksPerCell = Math.max(1, CELL / Math.max(0.5, player.speed > 0 ? player.speed : 1))
-    const half = this.aimBox ? 2 : 0
+    const half = BULLET / 2
     let bestCell: Cell | null = null
     let bestScore = Infinity
     const seen = new Uint8Array(25 * 25)
@@ -5858,10 +5700,20 @@ export class GoalController implements InputLike {
       const pcNow = tankCell(player)
       const dStance = Math.abs(st.col - pcNow.col) + Math.abs(st.row - pcNow.row)
       if (dEnemy <= 12 && !stUnderFire && !stHazard && (dStance <= 2 || dEnemy <= 3)) {
-        const scx = st.col * CELL + CELL
-        const scy = st.row * CELL + CELL
         for (let i = 0; i < AIM_DIRS.length; i++) {
-          if (interceptTickAt(this.world, scx, scy, player.bulletSpeed, enemy, AIM_DIRS[i]!) >= 0) {
+          if (
+            predictHitTickAt(
+              this.world,
+              st.col * CELL,
+              st.row * CELL,
+              player.w,
+              player.h,
+              player.bulletSpeed,
+              enemy,
+              AIM_DIRS[i]!,
+              false,
+            ) >= 0
+          ) {
             this.stanceEnemyCol = ec
             this.stanceEnemyRow = er
             this.stanceEnemyDir = eDir
@@ -6159,12 +6011,22 @@ export class GoalController implements InputLike {
     const row = Math.floor(player.y / CELL)
     const nx = dir === 'left' ? col * CELL : dir === 'right' ? (col + 1) * CELL : player.x
     const ny = dir === 'up' ? row * CELL : dir === 'down' ? (row + 1) * CELL : player.y
-    const pcx0 = nx + player.w / 2
-    const pcy0 = ny + player.h / 2
     for (let i = 0; i < AIM_DIRS.length; i++) {
       const d = AIM_DIRS[i]!
       if (baseInLine(this.world, player, d)) continue
-      if (interceptTickAt(this.world, pcx0, pcy0, player.bulletSpeed, target, d, false) >= 0)
+      if (
+        predictHitTickAt(
+          this.world,
+          nx,
+          ny,
+          player.w,
+          player.h,
+          player.bulletSpeed,
+          target,
+          d,
+          false,
+        ) >= 0
+      )
         return true
     }
     return false
@@ -6235,16 +6097,9 @@ export class GoalController implements InputLike {
           const dir = AIM_DIRS[d]!
           if (baseInLine(world, player, dir)) continue
           // 与 `tryDirectFire` 同口径：`shotSolution` 自带「冻结解安全距离 / 提前量概率」门。
-          // 只按 `interceptTickAt` 判会让「低概率盲射」也算覆盖 ⇒ 站在那儿不开枪（首版实测
+          // 只按 `shot-model` 判会让「低概率盲射」也算覆盖 ⇒ 站在那儿不开枪（首版实测
           // 清场 −3.9pp、受击 +5.6%）。
-          const sol = shotSolution(
-            world,
-            px + player.w / 2,
-            py + player.h / 2,
-            player.bulletSpeed,
-            e,
-            dir,
-          )
+          const sol = shotSolutionAt(world, px, py, player.w, player.h, player.bulletSpeed, e, dir)
           if (!sol || sol.prob < LOCAL_COVER_MIN_PROB) continue
           if (hitTick < 0 || sol.tick < hitTick) {
             hitTick = sol.tick
@@ -6434,9 +6289,7 @@ export class GoalController implements InputLike {
         const ad = aims[a]!
         // **必须是「炮口 6px 弹丸擦砖」这一种**：远处有墙/无射界不该靠挪 1px 解决。
         if (!this.muzzleClipDir(player, ad)) continue
-        const m = muzzleOf(ghost, ad)
-        if (interceptTickAt(this.world, m.x, m.y, player.bulletSpeed, tracked, ad, true) >= 0)
-          return d
+        if (predictHitTick(this.world, ghost, player.bulletSpeed, tracked, ad, true) >= 0) return d
       }
     }
     return null

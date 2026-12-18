@@ -10,13 +10,14 @@
  *   · 全量：人类封路拍 12/段、挡弹 80 发；执行器 6 拍 / 48 发。
  *
  * ⚠ 口径坑（第一版写错过一次）：**弹道不是沿格心走的**。`SimulationCombat.tryFire` 的弹丸
- * 出生点是 `tank.x + w/2 - BULLET/2 + v.dx*(w/2)`，即 4px 宽的弹丸**跨在格边界上**
+ * 出生点是 `tank.x + w/2 - BULLET/2 + v.dx*(w/2)`，即 6px 宽的弹丸**跨在格边界上**
  * （例：x=222 → 同时压 col 13 与 col 14）。所以判定必须按**弹丸矩形扫过的格**来算，
  * 按 `floor((x+w/2)/CELL)` 取单列会漏判（把「已破洞」看成「还有砖」，机制直接空转）。
  *
  * 本模块只算几何，不做决策。
  */
 import { BASE_POS, BULLET, CELL, DIR_VECTORS, GRID } from '../../constants'
+import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/grid-search'
@@ -36,12 +37,11 @@ export function isRingCell(col: number, row: number): boolean {
 
 export type LaneHit = 'base' | 'ring' | 'wall' | 'none'
 
-/** 弹丸出生点（与 `SimulationCombat.tryFire` 逐字一致）。 */
+/** 弹丸出生点（左上角；与 `shot-model.shotSpawnAt*` 同一公式）。 */
 export function bulletStart(t: Tank): { x: number; y: number } {
-  const v = DIR_VECTORS[t.dir]
   return {
-    x: t.x + t.w / 2 - BULLET / 2 + v.dx * (t.w / 2),
-    y: t.y + t.h / 2 - BULLET / 2 + v.dy * (t.h / 2),
+    x: shotSpawnAtX(t.x, t.w, t.dir),
+    y: shotSpawnAtY(t.y, t.h, t.dir),
   }
 }
 

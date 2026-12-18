@@ -9,6 +9,7 @@ import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { DIR_VECTORS } from '../../utils/direction'
+import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import { isBaseRingCell } from '../../utils/base-ring'
 
 /** 玩家是否处于护盾期（`shieldTimer` 毫秒；>0 时敌方子弹被弹开、不掉血）。 */
@@ -228,7 +229,7 @@ export interface FireFront {
 export function fireFront(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): FireFront {
   const v = DIR_VECTORS[dir]
   if (v.dy !== 0) {
-    const bx = player.x + player.w / 2 - BULLET / 2
+    const bx = shotSpawnAtX(player.x, player.w, dir)
     return {
       vertical: true,
       front:
@@ -239,7 +240,7 @@ export function fireFront(player: Tank, dir: 'up' | 'down' | 'left' | 'right'): 
       band1: Math.floor((bx + BULLET - 1) / CELL),
     }
   }
-  const by = player.y + player.h / 2 - BULLET / 2
+  const by = shotSpawnAtY(player.y, player.h, dir)
   return {
     vertical: false,
     front:
@@ -263,8 +264,8 @@ export function baseInLine(
 ): boolean {
   const v = DIR_VECTORS[dir]
   if (v.dx === 0 && v.dy === 0) return false
-  const bx = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
-  const by = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  const bx = shotSpawnAtX(player.x, player.w, dir)
+  const by = shotSpawnAtY(player.y, player.h, dir)
   // 可达性预判（必要条件剪枝，结果不变）：弹丸沿单轴飞行，只有**垂直轴坐标恒定**。
   // 原实现：纵射线（v.dy≠0）在最内层扫列 c0..c1；横射线（v.dx≠0）在最内层扫行 r0..r1。
   // 因此一个基地格 (c,r) 要被扫到，必须落在那组垂直轴区间内、且处在射线**前方**
@@ -368,8 +369,8 @@ export function ownBaseBlocked(
 ): boolean {
   const v = DIR_VECTORS[dir]
   if (v.dx === 0 && v.dy === 0) return false
-  const bx0 = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
-  const by0 = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  const bx0 = shotSpawnAtX(player.x, player.w, dir)
+  const by0 = shotSpawnAtY(player.y, player.h, dir)
   const grid = world.tileMap.grid
   const tanks = world.allTanks
   let x = bx0
@@ -422,8 +423,8 @@ export function tankLaneCoversCell(
 ): boolean {
   const v = DIR_VECTORS[dir]
   if (v.dx === 0 && v.dy === 0) return false
-  let bx = x + w / 2 - BULLET / 2 + v.dx * (w / 2)
-  let by = y + h / 2 - BULLET / 2 + v.dy * (h / 2)
+  let bx = shotSpawnAtX(x, w, dir)
+  let by = shotSpawnAtY(y, h, dir)
   const grid = world.tileMap.grid
   const steps = Math.ceil((maxCells * CELL) / 4)
   for (let i = 0; i <= steps; i++) {
@@ -464,8 +465,8 @@ export function baseOrRingInLine(
 ): boolean {
   const v = DIR_VECTORS[dir]
   if (v.dx === 0 && v.dy === 0) return false
-  const bx = player.x + player.w / 2 - BULLET / 2 + v.dx * (player.w / 2)
-  const by = player.y + player.h / 2 - BULLET / 2 + v.dy * (player.h / 2)
+  const bx = shotSpawnAtX(player.x, player.w, dir)
+  const by = shotSpawnAtY(player.y, player.h, dir)
   const grid = world.tileMap.grid
   if (v.dy !== 0) {
     const c0 = Math.floor(bx / CELL)

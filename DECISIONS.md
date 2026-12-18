@@ -20815,3 +20815,17 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g93 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 93`）：改前 `rWin:false,rTicks:2626,rBaseHp:0`；改后 **`rWin:true,rTicks:2637,rKills:6,rBaseHp:120,rHp:163`**（k=920 不再向右 snap 进死锁，反向脱离后拿下）。
   - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-g93-close.jsonl`）：**1527/2100** vs 改前 1528（**−1，噪声级**；翻转 119/118 对称），击杀 36821 vs 36817、命中 91077 vs 91031、开火 127394 vs 126632、平均拍 4967 vs 4936。
 - **测试**：新增 `tests/nn/rule-ai-g93-fixes.test.ts` 3 条（炮口压钢 hasShotSolution=false / 已互卡不向钢墙开火且反向脱离 / 转向将 snap 进敌车边角时改向反方向）；相关 5 文件全绿。
+
+## §2026-12-18-rule-ai-shot-model-unified（Rule AI 开火命中预测统一：单一 shot-model 核心）
+
+- **用户口径**：处理评审意见后自主开发/测试/审查；把 Rule AI 所有「这一枪能不能打中 / 会不会被地形挡住」的预测收敛为与引擎 `tryFire` + `updateBullets` 同口径的单一纯函数核心，预测与策略分层，删除 `TURN_MUZZLE_GATE_TICKS` 经验窄门；不改任务侧（命数/敌数/关卡/难度）。
+- **根因**：预测入口口径分裂——多数入口传车体中心（引擎从炮口前缘出生，沿射向差 16px）；`lead.ts::muzzleOf` 硬编码 `-2`（`BULLET/2=3`）；`interceptTickAt` 点命中 vs 引擎 6px AABB；`interceptTickEngine` 先坦克后地形（与引擎相反）；预测用基速而引擎按 `bulletSeq/frame` 抖动 ±5%；`grid.ts`/`seal.ts`/`threat.ts` 另有多份出生点公式。g93 互卡几何下中心解命中但真实炮口弹带压钢。
+- **决定（保留）**：
+  - 新增 `src/ai/rule/shot-model.ts` 为唯一物理核心：`shotSpawnAtX/Y`（与 `SimulationCombat.tryFire` 逐字一致）、`nextShotSpeed`（`spawnBulletSpeedPxPerTick` 同源 `world.bulletSeq/frame`）、逐拍离散（dt=1）、越界 `> FIELD`、地形先于坦克、`x+w-1` 格覆盖、钢/基地必停、水不挡、砖 `clearTick` 看在途玩家弹、严格 AABB；`predictShot*` / `evaluateShot` 只填 `ShotTrace` / `ShotEvaluation`，不含策略阈值。
+  - 策略层保留在 `aim.ts` / `controller.ts`：`shotSolution` 保留 `FROZEN_SAFE_PX` / `AIM_PREDICT_MAX_TICKS` / `LEAD_MIN_PROB` / prob 0.3；`hasShotSolution` 语义 = 任一方向存在冻结或匀速命中解；本拍开火决策用 `nextShotSpeed`，站位/未来预测用基速 `tank.bulletSpeed`。
+  - 删除 `interceptTickAt` / `interceptTickEngine` / `TURN_MUZZLE_GATE_TICKS` / `muzzleAim` / `aimBox` / `fireBox`；`lead.ts::muzzleOf` 重导出 `shot-model.muzzleOf`；`grid.ts` / `seal.ts` / `threat.ts` / `predict.ts` 的重复出生点公式统一调用 `shotSpawnAt*`；`predict.ts::earliestHitAlongPath` 地形带/命中盒对齐引擎。
+  - 否决备选：保留 `TURN_MUZZLE_GATE_TICKS` 按距离调参（临时止血，非统一模型）；只改 `-2→-3`（仍留中心/点命中/顺序分裂）；直接全局打开旧 `muzzleAim`/`aimBox`（历史 A/B 整链 90.8→85.6%、`aimBox=1` 175，因旧实现口径仍分裂）。
+- **效果检验**：
+  - g93 接管（`last100-cmp --games 202 --jobs 8 --tail 2000 --trace-game 93`）：`rWin:true, rTicks:1031, rKills:6, rBaseHp:120, rHp:263`（`tmp/g93-refactor/rows.ndjson`）。
+  - classic35 2100 局（`--seed0 43895720 --jobs 12`，`tmp/rule-hard-refactor.jsonl`）：**1606/2100** vs 改前窄修 1527（**+79**）、历史基线 1528（**+78**）；逐局翻转 +397/−318；击杀 37623 vs 36821、命中 92463 vs 91077、开火 123906 vs 127394、平均拍 4774 vs 4967、玩家受伤 801732 vs 816538。
+- **测试**：新增 `tests/nn/rule-ai-shot-model.test.ts` 13 条（四向/移动目标 parity、`nextShotSpeed` 与 `tryFire` 逐位一致、炮口压钢、6px 擦边、先地形后坦克、水/砖、`clearAt`、`evaluateShot`、假想站位、防回退：旧 API/死开关与出生点公式唯一性）；迁移 `goal-shot-geometry.test.ts` / `rule-ai-g36-fixes.test.ts`；相关 7 文件 36 条全绿；`bun run check` 3216 pass / 9 skip / 0 fail；`bun run build` 绿；`bun run freeze:check` 绿。

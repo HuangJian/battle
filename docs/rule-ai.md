@@ -31,6 +31,7 @@ God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选
 | `tracking.ts` / `predict.ts` / `lead.ts` | 目标跟踪与射击预判 |
 | `freeze.ts` / `dispatch.ts` | 冰期（`world.freezeTimer > 0`）的阶段编排与执行器调度 |
 | `grid.ts` / `pathing.ts` / `motion.ts` / `aim.ts` / `fire-route.ts` | 几何闸门、A* 选站、微观动作、拦截射击、开火路线 |
+| `shot-model.ts` | **开火命中预测唯一物理核心**：真实炮口出生点、精确本拍弹速、逐拍离散、6px AABB、先地形后坦克；策略阈值留在 `aim.ts` / `controller.ts` |
 | `tuning.ts` | 全部魔法数（改数值先看这里） |
 | `goal-set.ts` | 目标槽契约与 `matchKey` 编解码（NN 语料与执行器共用） |
 | `dodge-l0.ts` | L0 保命层（弹道逼近时改判移动；缺省关，`--dodge` 打开） |
@@ -384,7 +385,7 @@ token 的 `untilFrame` 上（目标层时序元数据，执行器忽略）。
   `--muzzle-aim` 29、`muzzle-aim+loose` 25。机制：我方弹在飞会和敌弹对消（3.8%）并逼敌车改步 ⇒
   **少 1.3 发/段换来命中率 46%→72%，整局少 5–10 胜**。
 - **收进代码的旋钮**（全缺省关）：`shootSolutionOnly` · `shootSprayNear` · `shootLooseCells` · `shootAimNearest` ·
-  `shootAlignPx` · `muzzleAim`/`aimBox`/`leadMinProb`/`crossWait` 接线。
+  `shootAlignPx` · `muzzleAim`/`aimBox`/`leadMinProb`/`crossWait` 接线（`muzzleAim`/`aimBox` 已于 2026-12-18 统一模型重构删除）。
 - **口径纪律**：段级命中不能当选型指标（段级最好的 1.87 整局最差之一）；`shootFireGate` 的 `approaching` 硬门
   建立在 bug ③ 的错读数上，别再当依据。
 - **下一步**：① 开段前选位（段首摆到人类那格 = +0.46 命中/段，段内挪已被否决）；
@@ -585,7 +586,7 @@ DEFEND/基地威胁（硬条件）驱动，不是 hold 旋钮；第 3 项以「�
 
 三条通用修复（都不是收尾特判）：
 
-1. **弹道模型改成引擎碰撞顺序**（`aim.ts::interceptTickAt`）：越界 → **地形带** → 坦克命中
+1. **弹道模型改成引擎碰撞顺序**（`aim.ts::interceptTickAt`；2026-12-18 起并入 `shot-model.ts`）：越界 → **地形带** → 坦克命中
    （与 `updateBullets` 同序）。旧版先判坦克 ⇒ 「6px 弹带擦到敌车下沿 3px、同一拍弹带压在
    下一行墙/砖」被判有解；引擎先被地形吃掉。g46 的 177 发 1 中、9432 拍超时即此类。
    修后 g46 **354 拍清场**，末 300 拍 **超时 2→0、mean 481→392**。
@@ -604,7 +605,7 @@ DEFEND/基地威胁（硬条件）驱动，不是 hold 旋钮；第 3 项以「�
 命中率 72.8% vs 70.4%、基地掉血/段 4.43 vs 5.68）；**HUNT 仍是主差距**（拍占比 47.7% vs 33.3%、
 击杀/百拍 0.33 vs 0.63、命中率 71.6% vs 79.5%），SHOOT 段只有人类 1/3（4.1% vs 11.2%）。
 `fireBox`（严格模型无解时的冻结 AABB 兜底枪）留 A/B：整局 127 / 末 300 拍 193 / 末 100 拍 191，
-净不划算，缺省关。
+净不划算，缺省关（2026-12-18 统一模型后已删除）。
 
 #### 末 500 拍接管（2026-12-13）：长尾归因 + g178 输局 + 「开火拍%」是按住扳机的读数
 
@@ -1110,6 +1111,9 @@ HUNT 341 死后，执行器把槽全弹空（`act=HOLD`、`sng=+1`、`shots=0`�
 > 四处判定起点一次性统一到 `muzzleOf` **188/105**（`§rule-ai-muzzle-unified`，整局 −30）。
 > 机制：真实停靠偏格点 0–15px，**格中心判定实际是对停靠不确定性的容错**，不是 bug；
 > 精确炮口起点落在车身外、会被相邻砖把真解判掉。整条路线全负且机制明确，不要再切。
+>
+> 2026-12-18 统一模型重构重新审视了这条路线：不是只把中心换成炮口，而是把出生点、精确弹速、
+> 6px AABB、地形顺序、砖清除全部对齐引擎；结果见「开火命中预测统一」一节。
 
 ### 贴边南下拦截：采纳「发现半」、弃用「记忆半」（2026-12-14）
 
@@ -1185,6 +1189,18 @@ bun tmp/diff-full.ts tmp/auto-goal-base tmp/auto-goal-X
 TRACE_ALL=1 bun tools/sim/human-replay/last100-cmp.ts --games 202 --jobs 1 --tail 1000 \
   --out tmp/gN --trace-game N
 ```
+
+## 开火命中预测统一（2026-12-18）
+
+> 计划：`plan/rule-ai-hit-model-refactor.plan.md` · 审计：`docs/rule-ai-hit-model-audit.md` · 决策：`DECISIONS.md §2026-12-18-rule-ai-shot-model-unified`
+
+- **单一核心**：`src/ai/rule/shot-model.ts` 是 Rule AI 唯一的开火命中预测物理核心。所有入口只传坦克/假想坦克位置（左上角 + w/h），不再传「弹丸中心」；出生点公式 `shotSpawnAtX/Y` 与引擎 `SimulationCombat.tryFire` 逐字一致（`- BULLET/2 + dir*(w/2)`，`BULLET=6`）。
+- **引擎同口径**：逐拍离散（dt=1）、真实本拍弹速 `nextShotSpeed(world, shooter)`（`spawnBulletSpeedPxPerTick` 同源 `bulletSeq/frame`）、越界 `> FIELD`、地形先于坦克、`x+w-1` 格覆盖、钢/基地必停、水不挡、砖 `clearTick` 看在途玩家弹、命中用严格 AABB。
+- **预测与策略分层**：`predictShot*` / `evaluateShot` 只填 `ShotTrace` / `ShotEvaluation`（frozenTick / liveTick / outcome / block），不含阈值；`shotSolution` 保留 `FROZEN_SAFE_PX` / `AIM_PREDICT_MAX_TICKS` / `LEAD_MIN_PROB` / prob 0.3 等策略判决；`hasShotSolution` 语义 = 「任一方向存在冻结或匀速命中解」。
+- **删除的旧口径**：`interceptTickAt`、`interceptTickEngine`、`TURN_MUZZLE_GATE_TICKS`、`muzzleAim` / `aimBox` / `fireBox` 选项与分支；`lead.ts::muzzleOf` 改为重导出 `shot-model.muzzleOf`（修正 `-2` 偏移）；`threat.ts::muzzleOfTank`、`predict.ts::muzzlePoint`、`grid.ts` / `seal.ts` / `threat.ts` 的重复出生点公式统一调用 `shotSpawnAt*`；`predict.ts::earliestHitAlongPath` 地形带/命中盒对齐引擎。
+- **速度口径**：本拍开火决策（`tryDirectFire` / `sideShotBest` / `holdTurnFire` / `dodgedShotHitsBase`）用 `nextShotSpeed`；站位/未来预测用基速 `tank.bulletSpeed`。
+- **防回退测试**：`tests/nn/rule-ai-shot-model.test.ts` 13 条（引擎 parity、炮口压钢、6px 擦边、先地形后坦克、水/砖、clearAt、evaluateShot、假想站位、旧 API/死开关与出生点公式唯一性）。
+- **验证**：g93 接管 `rWin:true`（`rTicks:1031`、`rKills:6`、`rBaseHp:120`、`rHp:263`）；classic35 2100 局（`--seed0 43895720`，`tmp/rule-hard-refactor.jsonl`）**1606/2100** vs 改前窄修 1527（+79）、历史基线 1528（+78）；击杀 37623 vs 36821、命中 92463 vs 91077、开火 123906 vs 127394、平均拍 4774 vs 4967。
 
 ## 命名规则
 

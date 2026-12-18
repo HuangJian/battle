@@ -22,6 +22,7 @@ import type { Tank } from '../../types'
 import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from './tuning'
 import type { World } from '../../game/World'
 import { laneAhead } from './seal'
+import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 
 /** 已飞敌弹的时间对齐窗口（拍）—— A* 每格成本用。 */
 export const THREAT_WINDOW_TICKS = 8
@@ -116,9 +117,9 @@ function simulatedHit(
     if (cd > toTick || cd > horizon - 1) continue
     const v = DIR_VECTORS[e.dir]
     const bs = e.bulletSpeed > 0.1 ? e.bulletSpeed : 4
-    // 与引擎 tryFire 同口径：炮口前沿 + 子弹左上角偏移。
-    let bx = e.x + e.w / 2 - BULLET / 2 + v.dx * (e.w / 2)
-    let by = e.y + e.h / 2 - BULLET / 2 + v.dy * (e.h / 2)
+    // 与引擎 tryFire 同口径：真实炮口出生点（左上角）。
+    let bx = shotSpawnAtX(e.x, e.w, e.dir)
+    let by = shotSpawnAtY(e.y, e.h, e.dir)
     for (let t = cd; t <= horizon; t++) {
       if (t > cd) {
         bx += v.dx * bs
@@ -524,12 +525,11 @@ export function enemyLaneCovers(
     const fx = m.x + v.dx * step * CELL
     const fy = m.y + v.dy * step * CELL
     if (fx < 0 || fx >= GRID * CELL || fy < 0 || fy >= GRID * CELL) break
-    // 弹丸是 4px 宽、常跨格边界：只查 floor(fx/CELL) 会漏掉相邻格的砖/钢
-    // （与 `aim.interceptTickAt` 的修复同口径）。这里按矩形覆盖的所有格判定。
-    const c0 = Math.floor((fx - 2) / CELL)
-    const c1 = Math.floor((fx + 1.999) / CELL)
-    const r0 = Math.floor((fy - 2) / CELL)
-    const r1 = Math.floor((fy + 1.999) / CELL)
+    // 弹丸 6px 矩形常跨格边界：按矩形覆盖的所有格判定（与 `shot-model` 同口径）。
+    const c0 = Math.floor((fx - BULLET / 2) / CELL)
+    const c1 = Math.floor((fx + BULLET / 2 - 0.001) / CELL)
+    const r0 = Math.floor((fy - BULLET / 2) / CELL)
+    const r1 = Math.floor((fy + BULLET / 2 - 0.001) / CELL)
     let blocked = false
     let hit = false
     for (let rr = r0; rr <= r1; rr++) {
@@ -795,7 +795,10 @@ export function inEnemyLane(world: World, cell: Cell, maxCells = THREAT_LANE_MAX
   return false
 }
 
-/** 坦克炮口（与 `aim.muzzleOf` 同口径，避免反向依赖）。 */
+/**
+ * 敌方炮口**弹丸中心**（与 `shot-model.shotSpawn` 同源：先取引擎出生点左上角，
+ * 再 +BULLET/2 转成中心；调用方都按中心使用它）。
+ */
 function muzzleOfTank(t: {
   x: number
   y: number
@@ -806,16 +809,8 @@ function muzzleOfTank(t: {
   x: number
   y: number
 } {
-  const cx = t.x + t.w / 2
-  const cy = t.y + t.h / 2
-  switch (t.dir) {
-    case 'up':
-      return { x: cx, y: cy - t.h / 2 - 2 }
-    case 'down':
-      return { x: cx, y: cy + t.h / 2 + 2 }
-    case 'left':
-      return { x: cx - t.w / 2 - 2, y: cy }
-    default:
-      return { x: cx + t.w / 2 + 2, y: cy }
+  return {
+    x: shotSpawnAtX(t.x, t.w, t.dir) + BULLET / 2,
+    y: shotSpawnAtY(t.y, t.h, t.dir) + BULLET / 2,
   }
 }

@@ -7,7 +7,7 @@
 import { BASE_POS, CELL, type Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
-import { interceptTickAt } from './aim'
+import { predictHitTickAt } from './shot-model'
 import { centerCell } from './grid'
 
 /** SHOOT 四向（顺序不影响结果：取最早命中拍）。 */
@@ -30,10 +30,20 @@ export function northLaneClear(world: World, col: number, row: number): boolean 
 
 /** 从格中心能否打到这辆敌车（当面判定，不靠提前量）。 */
 export function cellCanHit(world: World, player: Tank, col: number, row: number, t: Tank): boolean {
-  const px = col * CELL + CELL / 2
-  const py = row * CELL + CELL / 2
   for (let k = 0; k < SHOOT_DIRS.length; k++) {
-    if (interceptTickAt(world, px, py, player.bulletSpeed, t, SHOOT_DIRS[k]!, true) >= 0) {
+    if (
+      predictHitTickAt(
+        world,
+        col * CELL,
+        row * CELL,
+        player.w,
+        player.h,
+        player.bulletSpeed,
+        t,
+        SHOOT_DIRS[k]!,
+        true,
+      ) >= 0
+    ) {
       return true
     }
   }

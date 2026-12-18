@@ -970,8 +970,6 @@ function runOne(file: string, root: string, args: Args, replays: Map<number, Rep
     huntIntercept: args.intercept,
     huntInterceptWait: args.interceptWait,
     huntFireWorth: args.fireWorth,
-    muzzleAim: args.muzzleAim,
-    aimBox: args.aimBox,
     baseThreatLock: args.baseLock,
     huntEvadeMuzzleToward: args.evadeMuzzleToward,
     huntEvadeMuzzleMinDist: args.evadeMuzzleMinDist > 0 ? args.evadeMuzzleMinDist : undefined,

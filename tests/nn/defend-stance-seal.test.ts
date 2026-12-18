@@ -64,6 +64,9 @@ describe('DEFEND 封路格', () => {
     // 比威胁更靠近基地（dBase 2 < 4）⇒ 收敛口径放行；按 pd + 0.5d 它优于 (11,24)。
     positionPlayer(w, 9, 21, 'down')
     const e = placeEnemy(w, 8, 24, 'basic', 'right')
+    // 统一弹道模型（真实炮口 + 6px AABB）下 (10,23) 也能打到敌车顶缘；封住它，
+    // 继续验证右侧邻接封路格 (10,24) 不被旧 centerCell 口径误排除。
+    w.tileMap.grid[23]![11] = 'steel'
     expect(defendStanceCell(w, w.player!, e, 4)).toEqual({ col: 10, row: 24 })
   })
 })

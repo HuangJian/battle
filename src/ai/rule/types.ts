@@ -514,7 +514,7 @@ export interface GoalControllerOptions {
    * 且连续无射击解时，朝站位格迈半步、把炮口挪进正确的那一列/行。
    *
    * 依据（2026-12-12 逐帧，`hunt-g7-t4624`）：目标在 col 0，执行器停在 x=29.8px 的 2×2 覆盖位
-   * （覆盖 col 0、炮口却落在 col 1），col 1 上方有砖 ⇒ 四方向 `interceptTickAt` 全 -1，
+   * （覆盖 col 0、炮口却落在 col 1），col 1 上方有砖 ⇒ 四方向 `shot-model` 全 -1，
    * 但站位判定是「覆盖格」⇒ 认为已到位，`path` 空、`moveDir` 空，**930 拍站死、0 枪**
    * （`aligned=0`）。人类在同一目标上走到 x=0 贴墙、4 枪击杀。
    * 判据必须是像素：`pickStance` 评估的是「格中心能打」，落点却可以是格内任意像素。
@@ -556,7 +556,7 @@ export interface GoalControllerOptions {
    * 旧的 `pickStance` 只看当前目标，看不到「非当前目标正在逼近基地」。
    *
    * 权重：威胁基地（`laneAhead === 'base'`）+4、残血一发就死 +2、其它 +1；
-   * 用 `interceptTickAt` 判真能打（砖挡不算），不是同行同列几何。
+   * 用 `shot-model` 判真能打（砖挡不算），不是同行同列几何。
    */
   huntMultiCover?: boolean
   /** 每权重分的覆盖加分（缺省 `HUNT_MULTI_COVER_W`=12）。 */
@@ -712,31 +712,6 @@ export interface GoalControllerOptions {
    * 105、一辆没死），人类 hits 4 kills 1 ⇒ 不是打不动，是火力分散。
    */
   huntFireWorth?: boolean
-  /**
-   * `tryDirectFire` 的四方向拦截计算用 **炮口** 口径（与引擎 `tryFire` 一致；A/B，缺省 false）。
-   *
-   * 依据（2026-12-12 逐帧 `hunt-g125-t6745`）：855（fast，唯一基地威胁）被打到 hp45 后
-   * 97 拍补不掉最后一发。逐拍对比中心/炮口口径：t=289–373 玩家 (16,23) 朝右，
-   * `interceptTickAt(中心)=3.5`（假解，中心射线擦过 2×2 车体）、
-   * `interceptTickAt(炮口)=-1`（真值：炮口射线被砖挡住）。`predict.ts` 已修过同样的 16px 炮口差，
-   * 但 `tryDirectFire` 仍在用中心 ⇒ 一直朝不存在的解开火。
-   */
-  muzzleAim?: boolean
-  /**
-   * `tryDirectFire` 的命中判定按**弹丸矩形**（A/B，缺省 false）：引擎 `bulletHitsTank` 是
-   * 4×4 子弹 vs 32×32 车身的 AABB，旧模型用「子弹中心点落进车身」，把擦着 1–2px 的真解
-   * 判成无解。只放宽命中框，**不动出生点与地形口径**（整条链路换引擎口径实测全档为负）。
-   */
-  aimBox?: boolean
-  /**
-   * 严格模型无解时的「引擎 AABB 兜底枪」（A/B，缺省 false）：`tryDirectFire` 的第一轮扫描
-   * 仍然用中心点模型（站位/对齐/选点也全部不变）；只有当**四向全线无严格解**时，再用
-   * 弹丸矩形（引擎 `bulletHitsTank` 口径）补一轮，命中即开火。
-   * 依据（x202 末 300 拍 g46）：最后一辆在斜上一格，玩家停在「中心 y=32、敌身 y∈[0,32)」
-   * 的像素位上 —— 中心点模型判无解、引擎 4px 弹丸其实擦中；结果 176 发全打墙、9432 拍超时。
-   * 全局 `aimBox` 能修 g46 但整局 129→107 胜（边缘解让车不再校正火线）⇒ 只把它当**兜底枪**。
-   */
-  fireBox?: boolean
   /**
    * 提前量预测位置的可站立校验（**缺省开**，`false` 为 A/B 旧臂）：`tryDirectFire` 用匀速外推
    * 得到命中时刻 `t` 后，要求敌人 2×2 足迹在 `x+vx·t, y+vy·t` 处不落在砖/钢/水/基地上。

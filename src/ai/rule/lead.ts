@@ -25,8 +25,10 @@ import { NONE_TURN_JITTER_MS, NONE_TURN_MIN_MS, TACTICAL_INTERVAL_MS } from '../
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
-import { DIR_VECTORS } from '../../utils/direction'
 import { stepFreeAt } from './grid'
+import { muzzleOf } from './shot-model'
+
+export { muzzleOf }
 
 const DIRS: readonly Direction[] = ['up', 'down', 'left', 'right']
 
@@ -491,13 +493,4 @@ export function shootClassAt(world: World, bx: number, by: number, dir: Directio
     return wallBlocked ? 'blocked' : 'carve'
   }
   return 'shoot'
-}
-
-/** 引擎炮口出生点（`SimulationCombat.spawnBullet`：车身前缘中心，子弹 4px）。 */
-export function muzzleOf(player: Tank, dir: Direction): { x: number; y: number } {
-  const v = DIR_VECTORS[dir]
-  return {
-    x: player.x + player.w / 2 - 2 + v.dx * (player.w / 2),
-    y: player.y + player.h / 2 - 2 + v.dy * (player.h / 2),
-  }
 }

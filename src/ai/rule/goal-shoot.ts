@@ -15,7 +15,8 @@ import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../constan
 import type { World } from '../../game/World'
 import type { Tank } from '../../types'
 import { isPassable } from '../../utils/grid-search'
-import { interceptTickAt, walkDistField } from './aim'
+import { walkDistField } from './aim'
+import { predictHitTickAt } from './shot-model'
 import { cellShootsBase } from './base-threat'
 import { vertexForCell } from './freeze'
 import { baseInLine, centerCell, isShielded, tankCell } from './grid'
@@ -72,17 +73,25 @@ export function pcCell(player: Tank): number {
 
 /**
  * 这一辆现在是否在玩家的火线上、几拍后命中（无距离限制）。无解 / 先撞墙 ⇒ -1。
- * 用 `interceptTickAt` 的动目标口径（敌人按当前速度外推），不是「格对齐」几何。
+ * 用 `shot-model` 的动目标口径（敌人按当前速度外推），不是「格对齐」几何。
  */
 export function shootTickAt(world: World, player: Tank, t: Tank): number {
-  const px = player.x + player.w / 2
-  const py = player.y + player.h / 2
   let best = -1
   for (let i = 0; i < SHOOT_DIRS.length; i++) {
     const dir = SHOOT_DIRS[i]!
     // 朝基地的那一枪不在这条规则里（拆家是 HUNT/DEFEND 的事）。
     if (baseInLine(world, player, dir)) continue
-    const tick = interceptTickAt(world, px, py, player.bulletSpeed, t, dir, false)
+    const tick = predictHitTickAt(
+      world,
+      player.x,
+      player.y,
+      player.w,
+      player.h,
+      player.bulletSpeed,
+      t,
+      dir,
+      false,
+    )
     if (tick < 0) continue
     if (best < 0 || tick < best) best = tick
   }
@@ -360,7 +369,7 @@ function laneWalkDist(
  *     火线格出发，砖/钢/水都按敌车的实际路径算（曼哈顿距离会把「隔一堵钢墙的 3 格」算成能来）；
  *   · 走 ≤ `horizon` 拍（÷ `SHOOT_WALK_TICKS_PER_CELL` 拍/格）能进火线 = 计 1 辆；只隔着砖的
  *     火线格按 **0.5** 折算（开段要先凿开）；
- *   · 现在就能打中（`interceptTickAt` 有解）= 1.0（量的是「马上能开火」的机会，不是距离）；
+ *   · 现在就能打中（`shot-model` 有解）= 1.0（量的是「马上能开火」的机会，不是距离）；
  *   · **只数还在我外侧的车**（用户 2026-12-13 更正：「『之间』就相当于已经绕过了我」）：一辆车如果
  *     已经比我更靠近基地，它是在往里打，应该走 DEFEND/HUNT，不会再「走进我的火线」让我狙击——
  *     把它算进预期会让 AI 对着一个正在拆家的方向站桩。
@@ -375,8 +384,6 @@ export function expectAtCell(
   horizon = 40,
   allowCarve = true,
 ): number {
-  const px = col * CELL + CELL / 2
-  const py = row * CELL + CELL / 2
   const bv = player.bulletSpeed
   const { dist, w } = laneWalkDist(world, col, row, allowCarve, 4)
   const maxCells = Math.floor(horizon / SHOOT_WALK_TICKS_PER_CELL)
@@ -388,7 +395,19 @@ export function expectAtCell(
     // 现在就能打中：满权。
     let hitNow = false
     for (let k = 0; k < SHOOT_DIRS.length; k++) {
-      if (interceptTickAt(world, px, py, bv, t, SHOOT_DIRS[k]!, true) >= 0) {
+      if (
+        predictHitTickAt(
+          world,
+          col * CELL,
+          row * CELL,
+          player.w,
+          player.h,
+          bv,
+          t,
+          SHOOT_DIRS[k]!,
+          true,
+        ) >= 0
+      ) {
         hitNow = true
         break
       }
@@ -1152,15 +1171,25 @@ export function pickSnipeSpot(
   }
   if (bestCell < 0) return null
   // 验证：这个位真的能打到至少一辆车（否则是个看着好、实际上被墙堵死的位）。
-  const px = bestCol * CELL + CELL / 2
-  const py = bestRow * CELL + CELL / 2
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
     const c = centerCell(t)
     if (c.col !== bestCol && c.row !== bestRow) continue
     for (let k = 0; k < SHOOT_DIRS.length; k++) {
-      if (interceptTickAt(world, px, py, bv, t, SHOOT_DIRS[k]!, true) >= 0) {
+      if (
+        predictHitTickAt(
+          world,
+          bestCol * CELL,
+          bestRow * CELL,
+          player.w,
+          player.h,
+          bv,
+          t,
+          SHOOT_DIRS[k]!,
+          true,
+        ) >= 0
+      ) {
         return { cell: bestCell, hits: bestHits }
       }
     }

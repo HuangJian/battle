@@ -721,7 +721,6 @@ for (let g = 0; g < raw.length; g++) {
           threatStepWindow: args.gateWindow > 0 ? args.gateWindow : undefined,
           huntMultiCover: args.noMultiCover ? false : undefined,
           huntEvadeMuzzle: args.noEvadeMuzzle ? false : undefined,
-          muzzleAim: args.muzzleAim,
         })
         const order = [...ids].sort(
           (a, b) =>
@@ -773,7 +772,6 @@ for (let g = 0; g < raw.length; g++) {
           threatStepWindow: args.gateWindow > 0 ? args.gateWindow : undefined,
           huntMultiCover: args.noMultiCover ? false : undefined,
           huntEvadeMuzzle: args.noEvadeMuzzle ? false : undefined,
-          muzzleAim: args.muzzleAim,
         })
         const threatsNow = (w: World): number[] => {
           const list: Tank[] = []

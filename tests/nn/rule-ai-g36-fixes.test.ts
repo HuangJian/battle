@@ -18,7 +18,7 @@ import { GoalController } from '../../src/ai/rule'
 import { GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP, GOAL_SHOOT } from '../../src/ai/rule/types'
 import { matchKeyOf } from '../../src/ai/rule/goal-set'
 import { centerCell, ownBaseBlocked, tankCell, tankLaneCoversCell } from '../../src/ai/rule/grid'
-import { interceptTickAt } from '../../src/ai/rule/aim'
+import { predictHitTick } from '../../src/ai/rule/shot-model'
 import { downLaneFiringThreat } from '../../src/ai/rule/defend-threat'
 import { safeDefendPickup } from '../../src/ai/rule/goal-pickup'
 import { chooseAim } from '../../src/ai/rule/pathing'
@@ -159,22 +159,10 @@ describe('g36 ③ 错开半行原地输出 + 不自毁环墙', () => {
     enemy.vy = 0
     enemy.spawnTimer = 0
     // 当前格能打中敌车；弹道不撞环墙
-    expect(
-      interceptTickAt(w, p.x + p.w / 2, p.y + p.h / 2, p.bulletSpeed, enemy, 'right') >= 0,
-    ).toBe(true)
+    expect(predictHitTick(w, p, p.bulletSpeed, enemy, 'right', false) >= 0).toBe(true)
     expect(ownBaseBlocked(w, p, 'right')).toBe(false)
     // 敌车朝左的炮火被环墙（row 23）挡住打不到玩家
-    expect(
-      interceptTickAt(
-        w,
-        enemy.x + enemy.w / 2,
-        enemy.y + enemy.h / 2,
-        enemy.bulletSpeed,
-        p,
-        'left',
-        true,
-      ) >= 0,
-    ).toBe(false)
+    expect(predictHitTick(w, enemy, enemy.bulletSpeed, p, 'left', true) >= 0).toBe(false)
 
     const ctl = new GoalController(w, {})
     const ec = centerCell(enemy)

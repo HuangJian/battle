@@ -4,7 +4,7 @@
  * 全部是纯函数（只读 `world.tileMap` / `world.frame` 与坦克矩形），不做决策、不改状态；
  * 「该不该开火」「站定还是接近」仍由 controller 裁决。
  */
-import { BASE_POS, BULLET, CELL, TICK_MS } from '../../constants'
+import { BASE_POS, CELL, TICK_MS } from '../../constants'
 import type { Direction } from '../../constants'
 import type { World } from '../../game/World'
 import type { TileMap } from '../../game/TileMap'
@@ -12,23 +12,13 @@ import type { Tank } from '../../types'
 import type { Cell } from '../../utils/pathfind'
 import { isPassable } from '../../utils/grid-search'
 import { DIR_VECTORS } from '../../utils/direction'
-import {
-  AIM_DIRS,
-  AIM_HORIZON_TICKS,
-  AIM_PREDICT_MAX_TICKS,
-  AIM_SUBSTEPS,
-  FROZEN_SAFE_PX,
-  LEAD_MIN_PROB,
-  OPPOSITE,
-} from './tuning'
+import { AIM_DIRS, AIM_PREDICT_MAX_TICKS, FROZEN_SAFE_PX, LEAD_MIN_PROB, OPPOSITE } from './tuning'
 import { tankCell } from './grid'
 import { leadProbability } from './lead'
 import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
 import { ETA_MAX_TICKS } from './tuning'
 import { baseInLine } from './grid'
-
-/** g93 转弯炮口门只对贴脸解生效（车体中心解 ≤ 此拍数；全距离门实测 −41 胜）。 */
-export const TURN_MUZZLE_GATE_TICKS = 8
+import { createShotEvaluation, evaluateShot, predictHitTick, predictHitTickAt } from './shot-model'
 
 /** HUNT 站位「被敌方枪口射线覆盖」的罚分（A/B，见 `huntSafeStance`）。 */
 export const STANCE_THREAT_PENALTY = 30
@@ -39,270 +29,6 @@ export const STANCE_THREAT_PENALTY = 30
  * 候选格本身的距离惩罚照常参与评分，所以近的封路格优先。
  */
 export const SEAL_STANCE_BONUS = 420
-
-/**
- * 从 (px,py) 以弹速 bv 朝 dir 发射，敌人按当前 vx/vy 匀速外推；返回命中时刻（tick），
- * 无解/先撞墙 = -1。子步长 0.5 tick，避免高速子弹穿透 2×2 敌身。
- *
- * `frozen = true` 把敌人当静止目标（只验证「这一枪当下是否打得到」），用于区分
- * 「当面必中」与「靠预测才中」——后者受敌人转向/撞墙影响极大。
- */
-export function interceptTickAt(
-  world: World,
-  px: number,
-  py: number,
-  bv: number,
-  enemy: Tank,
-  dir: Direction,
-  frozen = false,
-  delay = 0,
-  /**
-   * A/B `aimBox`（缺省 false）：命中判定按**弹丸矩形**（4px）与敌车矩形相交，而不是
-   * 「弹丸中心点落进敌车矩形」。引擎 `bulletHitsTank` 是 AABB（子弹 4×4 vs 车身 32×32），
-   * 点判定会把「擦着车身 1–2px」的真解系统性判成无解（人类 80% 瞄准命中率里就有这种擦边枪）。
-   * 只放宽命中框、**不动出生点与地形口径** —— 整条链路换引擎口径（`muzzleAim`）实测全档为负。
-   */
-  box = false,
-  /** 可选的敌车速度覆盖（默认用 `enemy.vx/vy`；g87 门用朝向×速度兜底）。 */
-  vxOverride?: number,
-  vyOverride?: number,
-): number {
-  if (!(bv > 0)) return -1
-  const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
-  const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  const enemyVx = vxOverride ?? enemy.vx
-  const enemyVy = vyOverride ?? enemy.vy
-  // delay：敌人先按当前速度走 delay 拍，再作为「开火时刻」的起始位置。
-  // 横穿时机模型用它在不推进 World 的情况下验证「等到第 d 拍再打」是否真有解。
-  const ex0 = enemy.x + enemyVx * delay
-  const ey0 = enemy.y + enemyVy * delay
-  const evx = frozen ? 0 : enemyVx
-  const evy = frozen ? 0 : enemyVy
-  // 横向否证（纯解析，结果逐字节不变）：弹丸沿单轴飞行 ⇒ 横向坐标**恒定**。
-  // 命中要求那一拍的横向坐标落进敌车横向跨度；敌车跨度随时间线性移动，其在
-  // [0, AIM_HORIZON_TICKS] 上的可达区间可解析算出 —— 落在这个区间之外必无解，
-  // 直接返回 -1，省掉整条 240 步扫描（实测大多数候选方向属于此类）。
-  if (dvx === 0) {
-    const eLo = Math.min(ex0, ex0 + evx * AIM_HORIZON_TICKS)
-    const eHi = Math.max(ex0, ex0 + evx * AIM_HORIZON_TICKS)
-    if (box) {
-      const half = BULLET / 2
-      if (px < eLo - half || px > eHi + half + enemy.w) return -1
-    } else if (px < eLo || px > eHi + enemy.w) return -1
-  } else {
-    const eLo = Math.min(ey0, ey0 + evy * AIM_HORIZON_TICKS)
-    const eHi = Math.max(ey0, ey0 + evy * AIM_HORIZON_TICKS)
-    if (box) {
-      const half = BULLET / 2
-      if (py < eLo - half || py > eHi + half + enemy.h) return -1
-    } else if (py < eLo || py > eHi + enemy.h) return -1
-  }
-  // 沿轴否证（同一套解析，结果不变）：弹丸在地图内能走到的区间 × 敌车沿轴跨度，
-  // 若两个区间不相交，任何一拍都不可能命中。tMax 取「视界」与「出界拍」的较小者。
-  if (dvx === 0) {
-    const tMax =
-      dvy < 0
-        ? Math.min(AIM_HORIZON_TICKS, py / bv)
-        : Math.min(AIM_HORIZON_TICKS, (26 * CELL - py) / bv)
-    if (tMax <= 0) return -1
-    const bLo = dvy < 0 ? py - bv * tMax : py
-    const bHi = dvy < 0 ? py : py + bv * tMax
-    const eLo = Math.min(ey0, ey0 + evy * tMax)
-    const eHi = Math.max(ey0, ey0 + evy * tMax)
-    if (box) {
-      const half = BULLET / 2
-      if (bLo - half > eHi + enemy.h || bHi + half < eLo) return -1
-    } else if (bLo > eHi + enemy.h || bHi < eLo) return -1
-  } else {
-    const tMax =
-      dvx < 0
-        ? Math.min(AIM_HORIZON_TICKS, px / bv)
-        : Math.min(AIM_HORIZON_TICKS, (26 * CELL - px) / bv)
-    if (tMax <= 0) return -1
-    const bLo = dvx < 0 ? px - bv * tMax : px
-    const bHi = dvx < 0 ? px : px + bv * tMax
-    const eLo = Math.min(ex0, ex0 + evx * tMax)
-    const eHi = Math.max(ex0, ex0 + evx * tMax)
-    if (box) {
-      const half = BULLET / 2
-      if (bLo - half > eHi + enemy.w || bHi + half < eLo) return -1
-    } else if (bLo > eHi + enemy.w || bHi < eLo) return -1
-  }
-  const grid = world.tileMap.grid
-  const bullets = world.bullets
-  // 在途玩家子弹的「拆砖时刻」（原 `clearAt` 内联，去掉逐调用的 `.filter()` 数组分配）：
-  // 这些砖会在未来某一拍被清掉，火线随之打开。只读 world.bullets，不模拟 AI。
-  const clearAt = (col: number, row: number): number => {
-    let best = -1
-    for (let bi = 0; bi < bullets.length; bi++) {
-      const b = bullets[bi]!
-      if (!b.isPlayer || !b.alive) continue
-      const vx = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
-      const vy = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
-      let x = b.x
-      let y = b.y
-      for (let k = 1; k <= AIM_HORIZON_TICKS; k++) {
-        x += vx * b.speed
-        y += vy * b.speed
-        if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) break
-        const tile = grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
-        if (tile === 'brick') {
-          if (
-            Math.floor(x / CELL) === col &&
-            Math.floor(y / CELL) === row &&
-            (best < 0 || k < best)
-          )
-            best = k
-          break
-        }
-        if (tile !== 'empty') break
-      }
-    }
-    return best
-  }
-  const dt = 1 / AIM_SUBSTEPS
-  let x = px
-  let y = py
-  for (let k = 1; k <= AIM_HORIZON_TICKS * AIM_SUBSTEPS; k++) {
-    const t = k * dt
-    x += dvx * bv * dt
-    y += dvy * bv * dt
-    const ex = ex0 + evx * t
-    const ey = ey0 + evy * t
-    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
-    // ⚠ 顺序必须与引擎一致：`updateBullets` 先 `bulletHitsTerrain` 再 `bulletHitsTank`。
-    // 旧版先判坦克命中 ⇒ 「6px 弹带擦到敌车下沿 3px、但同一拍弹带压在下一行墙/砖上」会被
-    // 判成有解；实际子弹先被地形吃掉（x202 末 300 拍 g46：玩家 y=16 朝左、敌车在行 0–1、
-    // 弹带 y=29–35 压到行 2 的墙，177 发只中 2 发、9432 拍超时）。
-    // ⚠ 弹丸是 **4px 的矩形**（`SimulationCombat.tryFire` 从炮口出生），不是一条格心射线：
-    // 它常跨在两格边界上（muzzle x = 坦克中心 − 2 = 16k+14 ⇒ 覆盖 [14,18)）。只查 `floor(x/CELL)`
-    // 那一格会把「相邻那格是钢/砖」判成通路 —— 实测 g68-t3852：执行器对着钢墙连打 19 发、
-    // 命中 0、原地站满 900 拍（人类同一段 6 发 6 中）。这里按弹丸矩形覆盖的格判定。
-    const c0 = Math.floor((x - BULLET / 2) / CELL)
-    const c1 = Math.floor((x + BULLET / 2 - 0.001) / CELL)
-    const r0 = Math.floor((y - BULLET / 2) / CELL)
-    const r1 = Math.floor((y + BULLET / 2 - 0.001) / CELL)
-    let blockedAt = -1
-    for (let rr = r0; rr <= r1; rr++) {
-      for (let cc = c0; cc <= c1; cc++) {
-        if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) return -1
-        const tile = grid[rr]![cc]!
-        // ⚠ 只有 brick/steel/base 挡子弹（引擎 `TileMap.blocksBullet`）；**水不挡弹**。
-        // 旧版把 water 也算挡弹，系统性高估「无解」——`hunt1-g58-t854` 人类在 col 2 朝上打
-        // 15 格外的目标，执行器判 -1，实际是子弹矩形（中心−3，跨 col 2-3）扫到 col 3 的水。
-        if (tile === 'steel' || tile === 'base') return -1
-        if (tile === 'brick') {
-          const at = clearAt(cc, rr)
-          // 任一格砖还在飞来的子弹清掉之前就撞上 ⇒ 这一枪不成立。
-          if (at < 0 || t < at) return -1
-          if (blockedAt < 0 || at < blockedAt) blockedAt = at
-        }
-      }
-    }
-    void blockedAt
-    // 地形带通过之后才轮到坦克命中（与引擎的碰撞顺序一致）。
-    if (box) {
-      const half = BULLET / 2
-      if (x + half >= ex && x - half <= ex + enemy.w && y + half >= ey && y - half <= ey + enemy.h)
-        return t
-    } else if (x >= ex && x <= ex + enemy.w && y >= ey && y <= ey + enemy.h) return t
-  }
-  return -1
-}
-
-/**
- * 引擎口径的弹道拦截（2026-12-12）：与 `SimulationCombat.tryFire` / `bulletHitsTank` /
- * `bulletHitsTerrain` **逐字同口径**，用于修 `interceptTickAt` 的两处系统性偏差：
- *
- * ① 起点：`tryFire` 的弹丸出生点是**左上角** `muzzleOf(player,dir)`（= 中心−BULLET/2+前缘）；
- *    旧 `interceptTickAt` 调用方传的是玩家**中心**，差半个车身。
- * ② 命中：引擎用 `aabb(bullet.x, bullet.y, BULLET, BULLET, tank.x, tank.y, w, h)`（矩形相交，
- *    比"中心点落进敌人矩形"宽 BULLET/2=2px）；旧版是点判定。
- * ③ 地形：引擎按弹丸矩形 `[x, x+BULLET)` 覆盖的格判 brick/steel/base（水不挡弹），旧版按
- *    中心±BULLET/2 —— 对左上角口径会多扫左边一格，同样错。
- *
- * 返回命中时刻（tick），无解 / 先撞墙 = -1。子步长仍 0.5 tick。
- */
-export function interceptTickEngine(
-  world: World,
-  px: number,
-  py: number,
-  bv: number,
-  enemy: Tank,
-  dir: Direction,
-  frozen = false,
-  delay = 0,
-): number {
-  if (!(bv > 0)) return -1
-  const dvx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
-  const dvy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
-  const ex0 = enemy.x + enemy.vx * delay
-  const ey0 = enemy.y + enemy.vy * delay
-  const evx = frozen ? 0 : enemy.vx
-  const evy = frozen ? 0 : enemy.vy
-  // 在途玩家子弹的拆砖时刻（与 interceptTickAt 同口径，仍以格为单位）。
-  const clears = world.bullets.filter((b) => b.isPlayer && b.alive)
-  const clearAt = (col: number, row: number): number => {
-    let best = -1
-    for (let i = 0; i < clears.length; i++) {
-      const b = clears[i]!
-      const vx = b.dir === 'left' ? -1 : b.dir === 'right' ? 1 : 0
-      const vy = b.dir === 'up' ? -1 : b.dir === 'down' ? 1 : 0
-      let x = b.x
-      let y = b.y
-      for (let k = 1; k <= AIM_HORIZON_TICKS; k++) {
-        x += vx * b.speed
-        y += vy * b.speed
-        if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) break
-        const tile = world.tileMap.grid[Math.floor(y / CELL)]![Math.floor(x / CELL)]!
-        if (tile === 'brick') {
-          if (
-            Math.floor(x / CELL) === col &&
-            Math.floor(y / CELL) === row &&
-            (best < 0 || k < best)
-          )
-            best = k
-          break
-        }
-        if (tile !== 'empty') break
-      }
-    }
-    return best
-  }
-  const dt = 1 / AIM_SUBSTEPS
-  let x = px // 弹丸左上角，与引擎 tryFire 的 bx/by 一致
-  let y = py
-  for (let k = 1; k <= AIM_HORIZON_TICKS * AIM_SUBSTEPS; k++) {
-    const t = k * dt
-    x += dvx * bv * dt
-    y += dvy * bv * dt
-    const ex = ex0 + evx * t
-    const ey = ey0 + evy * t
-    // 引擎 `bulletHitsTank` 的 aabb（严格不等号，逐字一致）。
-    if (x < ex + enemy.w && x + BULLET > ex && y < ey + enemy.h && y + BULLET > ey) return t
-    if (x < 0 || x >= 26 * CELL || y < 0 || y >= 26 * CELL) return -1
-    // 引擎 `bulletHitsTerrain`：按弹丸矩形覆盖格，左上角口径。
-    const c0 = Math.floor(x / CELL)
-    const c1 = Math.floor((x + BULLET - 0.001) / CELL)
-    const r0 = Math.floor(y / CELL)
-    const r1 = Math.floor((y + BULLET - 0.001) / CELL)
-    let blockedAt = -1
-    for (let rr = r0; rr <= r1; rr++) {
-      for (let cc = c0; cc <= c1; cc++) {
-        if (rr < 0 || rr >= 26 || cc < 0 || cc >= 26) return -1
-        const tile = world.tileMap.grid[rr]![cc]!
-        if (tile === 'steel' || tile === 'base') return -1
-        if (tile === 'brick') {
-          const at = clearAt(cc, rr)
-          if (at < 0 || t < at) return -1
-          if (blockedAt < 0 || at < blockedAt) blockedAt = at
-        }
-      }
-    }
-    void blockedAt
-  }
-  return -1
-}
 
 /** 命中面：背击 3 > 侧击 2 > 正面错开半格 1 > 正面对齐 0。 */
 export function hitFaceScore(player: Tank, enemy: Tank, dir: Direction): number {
@@ -320,26 +46,29 @@ export function hitFaceScore(player: Tank, enemy: Tank, dir: Direction): number 
 }
 
 /**
- * 单发命中解（2026-12-10）：把 `tryDirectFire` 的选解口径抽成纯函数，供转向开火 /
- * 顺路开火复用。返回 `null` = 这一方向对这辆敌人没有可打的解。
+ * 单发命中解（2026-12-10；2026-12-18 起统一走 `shot-model`）。
  *
- * 口径与 `controller.tryDirectFire` 完全一致：
+ * 几何/地形/命中全部由 `evaluateShot` 按「真实炮口出生点 + 6px 弹丸 AABB + 先地形后坦克」算；
+ * 本函数只做**策略判决**（返回 null = 这一方向对这辆敌人没有值得打的解）：
  *   · 「当面命中」（冻结解）只有在敌人位移 ≤ `FROZEN_SAFE_PX` 时才安全 ⇒ prob 1；
  *   · 匀速外推解 ≤ `AIM_PREDICT_MAX_TICKS` ⇒ prob 1，更长用 `leadProbability`（低于
  *     `LEAD_MIN_PROB` 直接判无解）；
  *   · 只有冻结解、没有匀速解 ⇒ 保守 prob 0.3（敌人会走出命中框）。
+ *
+ * `shooter` 是坦克或假想站位（左上角 + w/h）；`bv` 由调用方决定（本拍开火用
+ * `nextShotSpeed`，未来/站位预测用基速 `tank.bulletSpeed`）。
  */
 export function shotSolution(
   world: World,
-  px: number,
-  py: number,
+  shooter: { x: number; y: number; w: number; h: number },
   bv: number,
   enemy: Tank,
   dir: Direction,
 ): { tick: number; prob: number; straight: boolean } | null {
   if (!(bv > 0)) return null
-  const frozen = interceptTickAt(world, px, py, bv, enemy, dir, true)
-  const live = interceptTickAt(world, px, py, bv, enemy, dir, false)
+  evaluateShot(world, shooter, bv, enemy, dir, solEval)
+  const frozen = solEval.frozenTick
+  const live = solEval.liveTick
   const speed = Math.hypot(enemy.vx, enemy.vy)
   if (frozen >= 0 && speed * frozen <= FROZEN_SAFE_PX) {
     return { tick: frozen, prob: 1, straight: true }
@@ -351,6 +80,27 @@ export function shotSolution(
   }
   if (frozen >= 0) return { tick: frozen, prob: 0.3, straight: false }
   return null
+}
+
+const solEval = createShotEvaluation()
+const solShooter = { x: 0, y: 0, w: 0, h: 0 }
+
+/** 假想站位（候选格左上角）版 `shotSolution`：复用模块级对象，不分配。 */
+export function shotSolutionAt(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  bv: number,
+  enemy: Tank,
+  dir: Direction,
+): { tick: number; prob: number; straight: boolean } | null {
+  solShooter.x = x
+  solShooter.y = y
+  solShooter.w = w
+  solShooter.h = h
+  return shotSolution(world, solShooter, bv, enemy, dir)
 }
 
 /**
@@ -431,7 +181,7 @@ export function pickStance(
   hold: { cell: Cell; score: number } | null = null,
   /**
    * 多目标火线覆盖（`huntMultiCover`）：给每个候选格打一个「还能覆盖多少其它威胁敌人」的分。
-   * 只允许在**已经能打当前目标**的候选之间择优（stanceScore 先过 interceptTickAt），
+   * 只允许在**已经能打当前目标**的候选之间择优（stanceScore 先过 `shot-model`），
    * 所以不会为了覆盖别的车而放弃当前目标。
    */
   coverFn: ((col: number, row: number) => number) | null = null,
@@ -678,7 +428,7 @@ export function pickStance(
  *
  * 候选集 = 目标周围环（轴向 1..radius / 侧向 1..radius−1 / 正面错开）
  *        + **玩家周围 localRadius 格**（让「就地能打」真正进入候选）。
- * 目标按 `delay = 到达拍数` 先走（`interceptTickAt` 的 delay 语义）⇒ ETA 是「我到位后开火」的真值。
+ * 目标按 `delay = 到达拍数` 先走（`shot-model` 的 delay 语义）⇒ ETA 是「我到位后开火」的真值。
  */
 export function pickStanceEta(
   world: World,
@@ -739,10 +489,35 @@ export function pickStanceEta(
       const dir = AIM_DIRS[i]!
       if (baseInLine(world, player, dir)) continue
       // 目标先走 arrive 拍（我走过去的这段时间它也在动），再算「那一拍开火」的精确解。
-      const live = interceptTickAt(world, cx, cy, bv, enemy, dir, false, arrive)
+      const live = predictHitTickAt(
+        world,
+        cx - player.w / 2,
+        cy - player.h / 2,
+        player.w,
+        player.h,
+        bv,
+        enemy,
+        dir,
+        false,
+        arrive,
+      )
       // 远距横移目标常常「匀速解不存在、当面解存在」—— 人类就是朝它当前方向打
       // （`hunt1-g58-t854`：live=-1 / frozen=57.5，人类照样一枪命中）。冻结解加小惩罚。
-      const frozen = live < 0 ? interceptTickAt(world, cx, cy, bv, enemy, dir, true, arrive) : -1
+      const frozen =
+        live < 0
+          ? predictHitTickAt(
+              world,
+              cx - player.w / 2,
+              cy - player.h / 2,
+              player.w,
+              player.h,
+              bv,
+              enemy,
+              dir,
+              true,
+              arrive,
+            )
+          : -1
       const t = live >= 0 ? live : frozen >= 0 ? frozen + FROZEN_PENALTY_TICKS : -1
       if (t >= 0 && (bestT < 0 || t < bestT)) {
         bestT = t
@@ -765,8 +540,36 @@ export function pickStanceEta(
       for (let i = 0; i < AIM_DIRS.length && !solved; i++) {
         const dir = AIM_DIRS[i]!
         if (baseInLine(world, player, dir)) continue
-        if (interceptTickAt(world, cx, cy, bv, enemy, dir, false, d) >= 0) solved = true
-        else if (interceptTickAt(world, cx, cy, bv, enemy, dir, true, d) >= 0) solved = true
+        if (
+          predictHitTickAt(
+            world,
+            cx - player.w / 2,
+            cy - player.h / 2,
+            player.w,
+            player.h,
+            bv,
+            enemy,
+            dir,
+            false,
+            d,
+          ) >= 0
+        )
+          solved = true
+        else if (
+          predictHitTickAt(
+            world,
+            cx - player.w / 2,
+            cy - player.h / 2,
+            player.w,
+            player.h,
+            bv,
+            enemy,
+            dir,
+            true,
+            d,
+          ) >= 0
+        )
+          solved = true
       }
       if (solved) okSamples += 1
     }
@@ -835,13 +638,16 @@ export function stanceScore(
   if (avoid) return -Infinity
   if (col < 0 || col >= 25 || row < 0 || row >= 25) return -Infinity
   if (!isPassable(world.tileMap, col, row, false)) return -Infinity
-  const t = interceptTickAt(
+  const t = predictHitTickAt(
     world,
-    col * CELL + CELL,
-    row * CELL + CELL,
+    col * CELL,
+    row * CELL,
+    player.w,
+    player.h,
     player.bulletSpeed,
     enemy,
     shotDir,
+    false,
   )
   if (t < 0) return -Infinity
   let dist = Math.abs(col - pc.col) + Math.abs(row - pc.row)
@@ -907,31 +713,17 @@ export function walkDistField(tileMap: TileMap, from: Cell, limit: number): Int1
 }
 
 /**
- * 是否存在任一朝向的直接射击解（当面必中或提前量皆可）。
- * 用于「被敌车贴身挡住」时判断：有解 ⇒ 不该盲目顶射当前朝向（hunt1-g111：
- * 正确解在上方，执行器却一直朝右空放 5 枪），应原地待命交给 `tryDirectFire`。
+ * 是否存在任一朝向的直接射击解（冻结解或匀速解，按统一核心的真实炮口/6px 弹丸口径）。
+ * 语义只回答「此刻这一发从真实炮口出发，至少有一个方向在模型里能命中」；不承载概率/站位策略。
+ * 需要「可靠解」的调用方请用 `shotSolution` 的 prob 或 `FROZEN_SAFE_PX` 自行判断。
  */
 export function hasShotSolution(world: World, player: Tank, target: Tank): boolean {
-  const pcx = player.x + player.w / 2
-  const pcy = player.y + player.h / 2
-  for (const dir of AIM_DIRS) {
+  const bv = player.bulletSpeed
+  for (let i = 0; i < AIM_DIRS.length; i++) {
+    const dir = AIM_DIRS[i]!
     if (baseInLine(world, player, dir)) continue
-    const frozen = interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, true)
-    const live = interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, false)
-    if (frozen < 0 && live < 0) continue
-    // g93：近距离（≤ TURN_MUZZLE_GATE_TICKS 拍）用转弯后炮口位置再算一遍
-    // （真实出生点 = 车体前缘中心）；车体中心能中但炮口压钢/打不中 ⇒ 不是有效解。
-    // 2100 局 A/B：全距离拦截门过宽（−41 胜），收紧为仅贴脸解。
-    const cTick = frozen >= 0 && live >= 0 ? Math.min(frozen, live) : Math.max(frozen, live)
-    if (cTick > TURN_MUZZLE_GATE_TICKS) return true
-    const v = DIR_VECTORS[dir]
-    const mx = pcx + v.dx * (player.w / 2)
-    const my = pcy + v.dy * (player.h / 2)
-    if (
-      interceptTickAt(world, mx, my, player.bulletSpeed, target, dir, true) >= 0 ||
-      interceptTickAt(world, mx, my, player.bulletSpeed, target, dir, false) >= 0
-    )
-      return true
+    if (predictHitTick(world, player, bv, target, dir, true) >= 0) return true
+    if (predictHitTick(world, player, bv, target, dir, false) >= 0) return true
   }
   return false
 }

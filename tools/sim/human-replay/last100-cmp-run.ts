@@ -30,7 +30,7 @@ import { shootClassAt } from '../../../src/ai/rule/lead'
 import { laneAhead } from '../../../src/ai/rule/seal'
 import { cellShootsBase } from '../../../src/ai/rule/base-threat'
 import { HOLD_REINJECT_TICKS } from '../../../src/ai/rule/tuning'
-import { interceptTickAt } from '../../../src/ai/rule/aim'
+import { predictHitTick } from '../../../src/ai/rule/shot-model'
 import {
   frontIsBrick,
   isBrick,
@@ -643,7 +643,7 @@ function engObserve(s: EngState, world: World, tick: number): void {
   const pcy = p.y + p.h / 2
   let n = 0
   for (const dir of ENG_DIRS) {
-    if (interceptTickAt(world, pcx, pcy, p.bulletSpeed, enemy, dir, true) >= 0) n += 1
+    if (predictHitTick(world, p, p.bulletSpeed, enemy, dir, true) >= 0) n += 1
   }
   if (Number.isNaN(s.prevX)) {
     s.prevX = p.x
@@ -1482,10 +1482,8 @@ export function runLast100(task: Last100Task): Last100Row | null {
           const aim = (['up', 'down', 'left', 'right'] as const)
             .map((d) => {
               if (!tr) return `${d}:-`
-              const mz = muzzleOf(p, d)
-              const t = interceptTickAt(w, mz.x, mz.y, p.bulletSpeed, tr, d, true)
-              const t2 = interceptTickAt(w, pcx, pcy, p.bulletSpeed, tr, d, true)
-              return `${d}:${t}/${t2}`
+              const t = predictHitTick(w, p, p.bulletSpeed, tr, d, true)
+              return `${d}:${t}`
             })
             .join(',')
           const col = Math.floor(pcx / 16)

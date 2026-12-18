@@ -14,6 +14,7 @@ import type { Direction } from '../../constants'
 import { DIR_VECTORS } from '../../utils/direction'
 import { BULLET } from '../../constants'
 import { walkDistField } from './aim'
+import { shotSpawnAtX, shotSpawnAtY } from './shot-model'
 import { inEnemyLane } from './threat'
 import type { Cell } from '../../utils/pathfind'
 import type { World } from '../../game/World'
@@ -104,7 +105,7 @@ export function predictEnemyPath(enemy: Tank, ticks: number, world: World): Path
 /**
  * 从 `(px,py)`（炮口口径会由调用方给）朝 `dir` 开火，沿敌人预测轨迹求**最早真实命中拍**。
  *
- * 与 `interceptTickAt` 的区别：子弹位置按「每拍 bv px」推进，敌人位置读预测轨迹（含撞墙停住），
+ * 与 `shot-model` 的区别：子弹位置按「每拍 bv px」推进，敌人位置读预测轨迹（含撞墙停住），
  * 而不是匀速外推；中途按子弹矩形判定 brick/steel/base 阻挡（水不挡弹）。
  */
 export function earliestHitAlongPath(
@@ -140,9 +141,9 @@ export function earliestHitAlongPath(
       if (bx < -half || by < -half || bx > GRID * CELL + half || by > GRID * CELL + half) break
       // 本拍子弹矩形覆盖的格：撞 brick/steel/base 就作废（水不挡子弹）
       const c0 = Math.floor((bx - half) / CELL)
-      const c1 = Math.floor((bx + half - 0.001) / CELL)
+      const c1 = Math.floor((bx - half + bulletSize - 1) / CELL)
       const r0 = Math.floor((by - half) / CELL)
-      const r1 = Math.floor((by + half - 0.001) / CELL)
+      const r1 = Math.floor((by - half + bulletSize - 1) / CELL)
       let blocked = false
       for (let r = r0; r <= r1 && !blocked; r++) {
         for (let c = c0; c <= c1; c++) {
@@ -160,10 +161,10 @@ export function earliestHitAlongPath(
       if (blocked) break
       // 命中判定：子弹矩形 ∩ 敌人矩形
       if (
-        bx + half >= e.x &&
-        bx - half <= e.x + enemyW &&
-        by + half >= e.y &&
-        by - half <= e.y + enemyH
+        bx - half < e.x + enemyW &&
+        bx + half > e.x &&
+        by - half < e.y + enemyH &&
+        by + half > e.y
       ) {
         const eta = fireAt + t
         if (best < 0 || eta < best) best = eta
@@ -175,21 +176,17 @@ export function earliestHitAlongPath(
   return best
 }
 
-/** 引擎口径的炮口位置（`SimulationCombat.tryFire`：`center − BULLET/2 + dir·(w/2)`）。 */
+/** 引擎口径的炮口位置（左上角；与 `shot-model.shotSpawnAt*` 同一公式）。 */
 export function muzzlePoint(
   x: number,
   y: number,
   w: number,
   h: number,
   dir: Direction,
-  bulletSize: number,
 ): { x: number; y: number } {
-  const v = DIR_VECTORS[dir]
-  const cx = x + w / 2
-  const cy = y + h / 2
   return {
-    x: cx - bulletSize / 2 + v.dx * (w / 2),
-    y: cy - bulletSize / 2 + v.dy * (h / 2),
+    x: shotSpawnAtX(x, w, dir),
+    y: shotSpawnAtY(y, h, dir),
   }
 }
 
@@ -262,7 +259,7 @@ export function southLaneInterceptCell(
         if ((dir === 'left' || dir === 'right') && !rowOk[row]) continue
         if ((dir === 'up' || dir === 'down') && !colOk[col]) continue
         if (baseInLineCell(world, col, row, dir)) continue
-        const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir, BULLET)
+        const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir)
         // muzzlePoint 给的是子弹左上角；earliestHitAlongPath 的 (px,py) 是**子弹中心**
         // （地形/命中均按 px±BULLET/2 判定）。少加这半颗子弹会把 4px 弹带整体左/上偏 2px，
         // 把弹带压到钢墙的站位误判成可开火（g13 0:06：站 (11,10) 向下被 col12 钢挡死）。
@@ -362,7 +359,7 @@ export function pickStanceByPath(
       if (baseInLineCell(world, col, row, dir)) continue
       // ⚠ 子弹从**炮口**出生（引擎 `tryFire`：中心 − BULLET/2 + dir·半格），不是坦克中心。
       // 用中心当起点会整整差 16px —— 远距命中会被系统性判成「差 1px 打不到」。
-      const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir, playerBulletSize)
+      const m = muzzlePoint(col * CELL, row * CELL, player.w, player.h, dir)
       // 「原地」允许等到目标走进子弹的列再开火（人就是这么打的）；移动过去的格默认只算落地即打。
       // `waitAtDest`（A/B）：允许在目的地等——「走到敌人前方等它进线」必须能表达，否则
       // 只能选「现在能打」的格 ⇒ 永远在追尾巴（玩家 1px/拍 < 敌车 1.5px/拍）。
