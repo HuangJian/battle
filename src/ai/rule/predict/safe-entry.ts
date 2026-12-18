@@ -10,16 +10,16 @@ import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { turnWillCommit } from '../../../utils/turn-gate'
-import { AIM_DIRS, N, OPPOSITE } from '../tuning'
-import { stepStatus, tankCell } from '../grid'
-import { ringBricksLeft } from '../seal'
+import { AIM_DIRS, N, OPPOSITE } from '../contracts/tuning'
+import { stepStatus, tankCell } from '../core/grid'
+import { ringBricksLeft } from '../core/seal'
 import {
   cellWouldBeHit,
   imminentMuzzleLane,
   stepWouldBeHit,
   threatAt,
   THREAT_BULLET_PENALTY,
-} from '../threat'
+} from './threat'
 
 /**
  * 安全切入的替代方向（2026-12-18 g35 录像）：优先侧移，其次后撤；要求本拍可转向、
@@ -62,7 +62,6 @@ export interface SafeStepContext {
   muzzleGate: boolean
   muzzleGateMinRing: number
   muzzleGateTicks: number
-  muzzleGateAllowBaseLane: boolean
   shielded: boolean
 }
 
@@ -88,7 +87,7 @@ export function safeStep(
     if (
       ctx.muzzleGate &&
       (ctx.muzzleGateMinRing <= 0 || ringBricksLeft(world) >= ctx.muzzleGateMinRing) &&
-      imminentMuzzleLane(world, dest, ctx.muzzleGateTicks, undefined, ctx.muzzleGateAllowBaseLane)
+      imminentMuzzleLane(world, dest, ctx.muzzleGateTicks, undefined)
     )
       return true
     return false

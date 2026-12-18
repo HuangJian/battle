@@ -1,36 +1,36 @@
 import { Navigation } from '../nav/navigation'
-import { type GoalControllerOptions } from '../types'
-import { type GoalControllerStats } from '../types'
+import { type GoalControllerOptions } from '../contracts/types'
+import { type GoalControllerStats } from '../contracts/types'
 import { type Direction } from '../../../constants'
-import { type GoalTokenLike } from '../types'
+import { type GoalTokenLike } from '../contracts/types'
 import { type RoutePoint } from '../../route-predict'
 import { DEFAULT_GOAL_CONTROLLER_OPTIONS } from '../contracts/options'
 import { resolveRuleEnv } from '../contracts/options'
-import { GOAL_NONE } from '../types'
-import { THREAT_STEP_WINDOW_TICKS } from '../threat'
-import { EVADE_MUZZLE_CELLS } from '../threat'
-import { EVADE_MUZZLE_READY_TICKS } from '../threat'
-import { EVADE_MIN_TICKS } from '../threat'
-import { EVADE_CLEARANCE_PX } from '../threat'
-import { emptyStats } from '../types'
-import { StanceSelector } from '../exec/stance-selector'
+import { GOAL_NONE } from '../contracts/types'
+import { THREAT_STEP_WINDOW_TICKS } from '../predict/threat'
+import { EVADE_MUZZLE_CELLS } from '../predict/threat'
+import { EVADE_MUZZLE_READY_TICKS } from '../predict/threat'
+import { EVADE_MIN_TICKS } from '../predict/threat'
+import { EVADE_CLEARANCE_PX } from '../predict/threat'
+import { emptyStats } from '../contracts/types'
+import { StanceSelector } from './stance-selector'
 import type { Cell } from '../../../utils/pathfind'
 import type { World } from '../../../game/World'
-import { OPFIRE_MAX_CELLS } from '../tuning'
-import { TURNFIRE_MIN_PROB } from '../tuning'
-import { LEAD_MIN_PROB } from '../tuning'
-import { ROUTE_MAX_FLIGHT_TICKS } from '../tuning'
-import { BLIND_MIN_PROB } from '../tuning'
-import { CROSS_WAIT_MAX_TICKS } from '../tuning'
-import { BASE_ALERT_DIST } from '../tuning'
-import { BASE_ALERT_TICKS } from '../tuning'
-import { BASE_ALERT_STANCE } from '../tuning'
-import { HUNT_BASE_THREAT_MAX_CELLS } from '../tuning'
-import { HUNT_BASE_AHEAD_TICKS } from '../tuning'
-import { HUNT_MULTI_COVER_W } from '../tuning'
-import { HUNT_MUZZLE_HOLD_TICKS } from '../tuning'
-import { HUNT_MUZZLE_CD_DEFAULT } from '../tuning'
-import { GoalRuntime } from '../exec/goal-runtime'
+import { OPFIRE_MAX_CELLS } from '../contracts/tuning'
+import { TURNFIRE_MIN_PROB } from '../contracts/tuning'
+import { LEAD_MIN_PROB } from '../contracts/tuning'
+import { ROUTE_MAX_FLIGHT_TICKS } from '../contracts/tuning'
+import { BLIND_MIN_PROB } from '../contracts/tuning'
+import { CROSS_WAIT_MAX_TICKS } from '../contracts/tuning'
+import { BASE_ALERT_DIST } from '../contracts/tuning'
+import { BASE_ALERT_TICKS } from '../contracts/tuning'
+import { BASE_ALERT_STANCE } from '../contracts/tuning'
+import { HUNT_BASE_THREAT_MAX_CELLS } from '../contracts/tuning'
+import { HUNT_BASE_AHEAD_TICKS } from '../contracts/tuning'
+import { HUNT_MULTI_COVER_W } from '../contracts/tuning'
+import { HUNT_MUZZLE_HOLD_TICKS } from '../contracts/tuning'
+import { HUNT_MUZZLE_CD_DEFAULT } from '../contracts/tuning'
+import { GoalRuntime } from './goal-runtime'
 /**
  * controller.ts — **P2 的 goal-conditioned controller（确定性、无 God 兜底）**。
  *
@@ -99,9 +99,6 @@ export class ControllerState {
   readonly huntWoundW: number
   /** 提前量预测位置的可站立校验（缺省开，A/B 用 `leadReachCheck`）。 */
   readonly leadReachCheck: boolean
-  /** DEFEND 段专用站位粘滞 / 时间锁（A/B，缺省关）：见 `types.GoalControllerOptions`。 */
-  readonly defendStanceStick: boolean
-  readonly defendStanceLock: boolean
   /** 目标集注入与 override（规范化 / defendTargetHold / 冷却归 runtime，P2）。 */
   readonly goalRuntime: GoalRuntime
   /** 同目标射击偏置（A/B，0 = 关）。 */
@@ -118,22 +115,14 @@ export class ControllerState {
   readonly opfireHunt: boolean
   /** 顺路开火的纵向距离上限（格，`opfireMaxCells`）。 */
   readonly opfireMaxCells: number
-  /** HUNT 压走廊（A/B，缺省关）。 */
-  readonly huntSpray: boolean
-  /** DEFEND 远距封弹道回退（A/B，缺省关）。 */
-  readonly defendFarFallback: boolean
   /** HUNT 近开火位（A/B，缺省关）：见 `types.GoalControllerOptions.huntNearStance`。 */
   readonly huntNearStance: boolean
-  /** HUNT 冷却期「已对准就站定等这一枪」（A/B 臂，缺省 false）。 */
-  readonly huntHoldAim: boolean
   /** HUNT 站位评分里命中面每级的分值（缺省 100 = 命中面绝对优先）。 */
   readonly huntFaceWeight: number
   /** HUNT 站位候选距离上限（0 = 旧行为 5/4）。 */
   readonly huntStanceMax: number
   /** HUNT 站位评分里每格距离的扣分（缺省 1）。 */
   readonly huntStanceDist: number
-  /** HUNT「火线覆盖」局部搜索（A/B 臂，缺省 false）。 */
-  readonly huntLocalCover: boolean
   /** HUNT 单目标自动档（A/B 臂，缺省 false）：见 `types.GoalControllerOptions.huntSoloTune`。 */
   readonly huntSoloTune: boolean
   /** 基地急救（A/B 臂，缺省 false）。 */
@@ -141,22 +130,11 @@ export class ControllerState {
   baseRescueCd = 0
   /** HUNT 像素对齐（缺省 true）。 */
   readonly huntPixelAlign: boolean
-  /** HUNT「原地守线」候选（缺省 true）。 */
-  readonly huntHoldCell: boolean
-  /** 残血保命优先（A/B，缺省 false）：闪避可覆盖开火。 */
-  readonly huntEvadeLowHp: boolean
-  /** HUNT 走位 ETA 评分（A/B，缺省 false）：见 `types.GoalControllerOptions.huntStanceEta`。 */
-  readonly huntStanceEta: boolean
-  /** HUNT 走位「预测轨迹 + 最早命中」（A/B，缺省 false）。 */
-  readonly huntStancePath: boolean
   /** 站位选择/粘滞/锁定/缓存全部归 exec/stance-selector（P4）。 */
   readonly stanceSelector: StanceSelector
   /** 连续「无射击解」的拍数（`tryDirectFire` 里 blockedShots 增长时累加）。 */
   noSolRun = 0
-  /** HUNT 进线时机门（A/B，缺省 false）：见 `types.GoalControllerOptions.huntLaneGate`。 */
-  readonly huntLaneGate: boolean
   /** 进线时机门连续停的拍数（上限 `HUNT_LANE_GATE_MAX`）。 */
-  huntLaneHoldRun = 0
   /** HUNT 站位时间锁（A/B，缺省 false）：见 `types.GoalControllerOptions.huntStanceLock`。 */
   readonly huntStanceLock: boolean
   /** 连续对齐微移的拍数（上限 `ALIGN_MAX_TICKS`，防贴墙后无限顶）。 */
@@ -174,8 +152,6 @@ export class ControllerState {
   readonly huntEvadeMuzzleReady: number
   readonly huntEvadeMuzzleCd: number
   readonly huntEvadeMuzzleMode: 'any' | 'along' | 'stand'
-  /** 躲弹方向偏好「更靠近站位格」（A/B，缺省 false）。 */
-  readonly huntEvadeMuzzleToward: boolean
   /** 枪口预判的最小距离（格，0 = 不设下限）：贴脸不躲，先打完这一枪。 */
   readonly huntEvadeMuzzleMinDist: number
   /** 枪口预判的最大距离（格，缺省 `EVADE_MUZZLE_CELLS`=8）。 */
@@ -185,23 +161,12 @@ export class ControllerState {
   /** 多目标火线覆盖（A/B，缺省 false）：见 `types.GoalControllerOptions.huntMultiCover`。 */
   readonly huntMultiCover: boolean
   readonly huntMultiCoverW: number
-  /** 开火目标按「残血一发死 / 正在打基地」加权（A/B，缺省 false）。 */
-  readonly huntFireWorth: boolean
-  /** 基地威胁目标锁定（A/B，缺省 false）：tracked 是基地威胁时只打它。 */
-  readonly baseThreatLock: boolean
   /** 基地前瞻威胁（`huntBaseAhead`，A/B 缺省关）：预测前进方向会架到基地射界的敌车。 */
   readonly huntBaseAhead: boolean
   readonly huntBaseAheadTicks: number
-  readonly huntBaseAheadLock: boolean
   readonly huntBaseAheadCells: number
   /** 站位粘滞（`huntStanceStick`）：上一拍站位仍能打中同一目标就不重选。 */
   readonly huntStanceStick: boolean
-  /** 命中面 ETA 闸（`huntFaceEta`）：为「更好的命中面」走位的耗时必须不晚于现在这一枪的命中拍。 */
-  readonly huntFaceEta: boolean
-  /** HUNT 开火前的转向提交检查（`huntTurnGate`）：转向会被引擎拒绝时不发这一枪。 */
-  readonly huntTurnGate: boolean
-  /** 贴脸无射界侧移（`huntNoLosStep`）：近家威胁连续无解时，找相邻一格有射界就挪。 */
-  readonly huntNoLosStep: boolean
   /** 基地威胁兜底（`huntBaseFallback`）：无目标/目标远离基地时，把能直射基地的车插成 HUNT。 */
   readonly huntBaseFallback: boolean
   readonly huntBaseFallbackDist: number
@@ -218,36 +183,27 @@ export class ControllerState {
   readonly baseAlertDist: number
   baseAlertUntil = -1
   baseHpSeen = -1
-  /** 绕基地换侧（`huntSideSwitch`）：威胁在基地另一侧时，先到威胁同侧的上方布位。 */
-  readonly huntSideSwitch: boolean
   /** 冰面横向提交（`huntIceCommit`）：提交后按同一方向连按，直到轴翻转或到时。 */
   readonly huntIceCommit: boolean
   /** 危险门控：环墙剩余砖数 ≤ 该值 且 目标离基地 ≤ `huntDangerDist` 才启用上面两个修复。 */
   readonly huntDangerRing: number
   readonly huntDangerDist: number
-  /** 站位可达性（`huntWalkStance`）：候选距离用可走 BFS 步数，绕不过去的格软拒绝。 */
-  readonly huntWalkStance: boolean
   readonly huntWalkCap: number
   /** 拦在敌人和基地之间的站位加分（`aim.pickStance` 的 `blockBase`；0 = 关）。 */
   readonly huntBlockBase: number
-  /** 拦截站位（`huntIntercept`）：走到敌人未来位置附近等它进线，而不是追它当前所在环。 */
-  readonly huntIntercept: boolean
   readonly huntInterceptWait: number
   /** 基地裸奔时用车身封弹道（defend1，缺省关）。 */
   readonly baseSeal: boolean
-  readonly baseSealStance: boolean
   readonly baseSealCells: number
   readonly baseSealRing: number
   readonly baseFlatFace: number
   readonly stanceHold: number
   readonly unblockStep: boolean
-  readonly huntWait: boolean
   /** 「横穿时机」等待上限（拍；缺省 `CROSS_WAIT_MAX_TICKS`）。 */
   readonly crossWaitMax: number
   readonly muzzleGate: boolean
   readonly muzzleGateTicks: number
   readonly muzzleGateMinRing: number
-  readonly muzzleGateAllowBaseLane: boolean
   readonly stanceHoldRange: number
   readonly baseSealNear: number
   readonly baseSealMaxRun: number
@@ -261,35 +217,23 @@ export class ControllerState {
   /** 最近一发是否为提前量射击（`lead.ts` 概率模型放行的）；命中后计入 `stats.leadHits`。 */
   leadPending = false
   readonly dodge: boolean
-  readonly dodgeShoot: boolean
   /** SHOOT 空放枪门：无精确解时 `blindShotScore` 低于它就不开火（0 = 关，保持旧行为）。 */
   readonly shootMinScore: number
   /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
   readonly shootIdleClose: number
   readonly shootCarve: boolean
-  readonly shootSpray: boolean
-  readonly shootSprayAim: boolean
   readonly shootSprayLead: number
   readonly shootFireMaxCells: number
-  readonly shootFireTiming: boolean
   readonly shootFireStable: number
-  readonly shootFireGate: boolean
-  readonly shootPreFireEntry: boolean
-  readonly shootSprayNorthOnly: boolean
   readonly shootFireGateCells: number
   readonly shootFireGateTicks: number
   /** 每辆敌车最近一次转向拍（`shootFireStable` 用；键 = tank.id）。 */
   readonly enemyDirSince = new Map<number, { dir: Direction; since: number }>()
   readonly shootIdleFace: boolean
-  readonly shootSolutionOnly: boolean
   readonly shootSprayNear: number
-  readonly shootAimNearest: boolean
   readonly shootLoose: boolean
   readonly shootLooseCells: number
-  readonly shootAlignPx: boolean
-  readonly shootRoutePredict: boolean
   readonly routeMaxFlight: number
-  readonly shootRouteFace: boolean
   /** 敌方路线缓存：id → { 所在格, 目标点, 路径 }（纯派生，格/目标一变就重算）。 */
   readonly routeCache = new Map<
     number,
@@ -390,8 +334,6 @@ export class ControllerState {
   readonly routeClear: boolean
   /** HUNT 停滞放弃拍数（0 = 关）：见 `types.GoalControllerOptions.stallAbandonTicks`。 */
   readonly stallAbandonTicks: number
-  /** 沿火线推进（A/B，缺省关）：见 `types.GoalControllerOptions.fireAdvance`。 */
-  readonly fireAdvance: boolean
   /** 停滞看门狗状态（帧 / 命中数 / 上次所在格）。 */
   stallFrame = -1
   stallHits = 0
@@ -513,10 +455,6 @@ export class ControllerState {
     this.huntFinishW = Math.max(0, opts.huntFinishW ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntFinishW)
     this.huntWoundW = Math.max(0, opts.huntWoundW ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntWoundW)
     this.leadReachCheck = opts.leadReachCheck ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.leadReachCheck
-    this.defendStanceStick =
-      opts.defendStanceStick ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.defendStanceStick
-    this.defendStanceLock =
-      opts.defendStanceLock ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.defendStanceLock
     this.goalRuntime = new GoalRuntime({
       defendTargetHold: opts.defendTargetHold ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.defendTargetHold,
     })
@@ -535,8 +473,6 @@ export class ControllerState {
     // 缺省开（2026-12-11 限时击杀实测）：仅对单目标 HUNT 生效（见 chooseStance 的 soloHunt）。
     // `--no-near-stance` 为配对旧臂。
     this.huntNearStance = opts.huntNearStance ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntNearStance
-    // A/B 臂，缺省关（见 `types.GoalControllerOptions.huntHoldAim`）。
-    this.huntHoldAim = opts.huntHoldAim ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntHoldAim
     this.huntFaceWeight = Math.max(
       0,
       opts.huntFaceWeight ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntFaceWeight,
@@ -549,7 +485,6 @@ export class ControllerState {
       0,
       opts.huntStanceDist ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntStanceDist,
     )
-    this.huntLocalCover = opts.huntLocalCover ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntLocalCover
     // 缺省开（2026-12-12 用户拍板，见 `types.GoalControllerOptions.huntSoloTune`）：
     // 单目标 hunt 实测 damage −5.5% / 受击 −7.5% / ≤1× +1.8pp，多目标按门控回落到旧行为。
     // `huntSoloTune:false` 为配对旧臂。
@@ -557,17 +492,7 @@ export class ControllerState {
     this.baseRescue = opts.baseRescue ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseRescue
     // 缺省开（2026-12-12，见 `types.GoalControllerOptions.huntPixelAlign`）。
     this.huntPixelAlign = opts.huntPixelAlign ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntPixelAlign
-    // 缺省**关**（2026-12-12 实测两档都崩：放宽到 140 拍时 hunt1 59.5%、收紧到 24 拍仍 93.2%）。
-    // 「目标轨迹会经过我的列」≠「那时我打得到」，规则层的有解判据与之冲突。
-    this.huntHoldCell = opts.huntHoldCell ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntHoldCell
-    this.huntLaneGate = opts.huntLaneGate ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntLaneGate
     this.huntStanceLock = opts.huntStanceLock ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntStanceLock
-    this.huntEvadeLowHp = opts.huntEvadeLowHp ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntEvadeLowHp
-    // 缺省关（2026-12-12 实测四版全负：纯 ETA 87.4/87.9、加 keep 闸 83.7、加 sustain 85.1，
-    // 基线 96.3%）。ETA 是「单发最早命中」瞬时量，目标一动就换最优格 ⇒ oscillation 16→68~76。
-    // 保留实现作为诊断设施与 Stage 2 特征原型。
-    this.huntStanceEta = opts.huntStanceEta ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntStanceEta
-    this.huntStancePath = opts.huntStancePath ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntStancePath
     // 缺省开（2026-12-11 实测，见 `types.GoalControllerOptions.huntEvade`）：
     // hunt1 damage −15%（完成 −0.9pp）、终局 hunt damage −21%（完成不变、拍 −2.9%）。
     // `huntEvade:false` 为配对旧臂。
@@ -580,8 +505,6 @@ export class ControllerState {
     this.huntEvadeMuzzleCd = Math.max(0, opts.huntEvadeMuzzleCd ?? HUNT_MUZZLE_CD_DEFAULT)
     this.huntEvadeMuzzleMode =
       opts.huntEvadeMuzzleMode ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntEvadeMuzzleMode
-    this.huntEvadeMuzzleToward =
-      opts.huntEvadeMuzzleToward ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntEvadeMuzzleToward
     this.huntEvadeMuzzleMinDist = Math.max(
       0,
       opts.huntEvadeMuzzleMinDist ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntEvadeMuzzleMinDist,
@@ -592,13 +515,8 @@ export class ControllerState {
     this.huntMultiCoverW = Math.max(0, opts.huntMultiCoverW ?? HUNT_MULTI_COVER_W)
     this.huntBaseAhead = opts.huntBaseAhead ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntBaseAhead
     this.huntBaseAheadTicks = Math.max(1, opts.huntBaseAheadTicks ?? HUNT_BASE_AHEAD_TICKS)
-    this.huntBaseAheadLock =
-      opts.huntBaseAheadLock ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntBaseAheadLock
     this.huntBaseAheadCells = Math.max(1, opts.huntBaseAheadCells ?? HUNT_BASE_THREAT_MAX_CELLS)
     this.huntStanceStick = opts.huntStanceStick ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntStanceStick
-    this.huntFaceEta = opts.huntFaceEta ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntFaceEta
-    this.huntTurnGate = opts.huntTurnGate ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntTurnGate
-    this.huntNoLosStep = opts.huntNoLosStep ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntNoLosStep
     this.huntBaseFallback =
       opts.huntBaseFallback ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntBaseFallback
     this.huntBaseFallbackDist = Math.max(
@@ -628,7 +546,6 @@ export class ControllerState {
     this.baseAlertStance = Math.max(1, opts.baseAlertStance ?? BASE_ALERT_STANCE)
     this.baseAlertTicks = Math.max(1, opts.baseAlertTicks ?? BASE_ALERT_TICKS)
     this.baseAlertDist = Math.max(1, opts.baseAlertDist ?? BASE_ALERT_DIST)
-    this.huntSideSwitch = opts.huntSideSwitch ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntSideSwitch
     this.huntIceCommit = opts.huntIceCommit ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntIceCommit
     this.huntDangerRing = Math.max(
       0,
@@ -638,21 +555,16 @@ export class ControllerState {
       1,
       opts.huntDangerDist ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntDangerDist,
     )
-    this.huntWalkStance = opts.huntWalkStance ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntWalkStance
     this.huntWalkCap = Math.max(1, opts.huntWalkCap ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntWalkCap)
     this.huntBlockBase = Math.max(
       0,
       opts.huntBlockBase ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntBlockBase,
     )
-    this.huntIntercept = opts.huntIntercept ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntIntercept
     this.huntInterceptWait = Math.max(
       0,
       opts.huntInterceptWait ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntInterceptWait,
     )
-    this.huntFireWorth = opts.huntFireWorth ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntFireWorth
-    this.baseThreatLock = opts.baseThreatLock ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseThreatLock
     this.baseSeal = opts.baseSeal ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSeal
-    this.baseSealStance = opts.baseSealStance ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealStance
     this.baseSealCells = opts.baseSealCells ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealCells
     this.baseSealRing = opts.baseSealRing ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealRing
     this.baseFlatFace = opts.baseFlatFace ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseFlatFace
@@ -661,8 +573,6 @@ export class ControllerState {
     // hunt1 400 段逐字节不变。代价：damage +11%（defend1 15,792 vs 人类 15,526，仍在 1.5× 门内）。
     this.stanceHold = opts.stanceHold ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.stanceHold
     this.unblockStep = opts.unblockStep ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.unblockStep
-    // 「等它进线」：HUNT 也允许 `crossWait`（敌人横穿我的射线时，站住等它进线再打）。
-    this.huntWait = opts.huntWait ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntWait
     this.crossWaitMax = Math.max(1, opts.crossWaitMax ?? CROSS_WAIT_MAX_TICKS)
     // 缺省关（2026-12-11）：long-hunt damage −19% / 受击 −26% / 击杀 +0.1pp，
     // defend1 全杀光 +0.8pp / 基地被拆 6.4→5.8%；但 hunt1 清场率 −1.5pp ⇒ 不能全局开。
@@ -671,23 +581,18 @@ export class ControllerState {
     this.muzzleGateTicks = opts.muzzleGateTicks ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.muzzleGateTicks
     this.muzzleGateMinRing =
       opts.muzzleGateMinRing ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.muzzleGateMinRing
-    this.muzzleGateAllowBaseLane =
-      opts.muzzleGateAllowBaseLane ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.muzzleGateAllowBaseLane
     this.stanceHoldRange = opts.stanceHoldRange ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.stanceHoldRange
     this.baseSealNear = opts.baseSealNear ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealNear
     this.baseSealMaxRun = opts.baseSealMaxRun ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealMaxRun
     // 缺省关（2026-12-11 逐拍对齐：G1 kill-switch 触发 —— 开启时完成率不变、受击 −10% 的那一侧
     // 是**关掉**它；留 `--dodge` 作为配对臂 / 其它场景的保险）。
     this.dodge = opts.dodge ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.dodge
-    this.dodgeShoot = opts.dodgeShoot ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.dodgeShoot
     this.shootMinScore = Math.max(0, opts.shootMinScore ?? BLIND_MIN_PROB)
     this.shootIdleClose = Math.max(
       0,
       opts.shootIdleClose ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootIdleClose,
     )
     this.shootCarve = opts.shootCarve ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootCarve
-    this.shootSpray = opts.shootSpray ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootSpray
-    this.shootSprayAim = opts.shootSprayAim ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootSprayAim
     this.shootSprayLead = Math.max(
       0,
       Math.floor(opts.shootSprayLead ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootSprayLead),
@@ -696,16 +601,10 @@ export class ControllerState {
       0,
       opts.shootFireMaxCells ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootFireMaxCells,
     )
-    this.shootFireTiming = opts.shootFireTiming ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootFireTiming
     this.shootFireStable = Math.max(
       0,
       Math.floor(opts.shootFireStable ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootFireStable),
     )
-    this.shootFireGate = opts.shootFireGate ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootFireGate
-    this.shootPreFireEntry =
-      opts.shootPreFireEntry ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootPreFireEntry
-    this.shootSprayNorthOnly =
-      opts.shootSprayNorthOnly ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootSprayNorthOnly
     // 0 = 不设限（人类 19 格照样命中，距离门本身是错的口径）
     this.shootFireGateCells = Math.max(
       0,
@@ -716,23 +615,16 @@ export class ControllerState {
       Math.floor(opts.shootFireGateTicks ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootFireGateTicks),
     )
     this.shootIdleFace = opts.shootIdleFace ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootIdleFace
-    this.shootSolutionOnly =
-      opts.shootSolutionOnly ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootSolutionOnly
     this.shootSprayNear = Math.max(
       0,
       Math.floor(opts.shootSprayNear ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootSprayNear),
     )
-    this.shootAimNearest = opts.shootAimNearest ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootAimNearest
     this.shootLoose = opts.shootLoose ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootLoose
     this.shootLooseCells = Math.max(
       1,
       opts.shootLooseCells ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootLooseCells,
     )
-    this.shootAlignPx = opts.shootAlignPx ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootAlignPx
-    this.shootRoutePredict =
-      opts.shootRoutePredict ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootRoutePredict
     this.routeMaxFlight = Math.max(1, opts.routeMaxFlight ?? ROUTE_MAX_FLIGHT_TICKS)
-    this.shootRouteFace = opts.shootRouteFace ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.shootRouteFace
     this.leadMinProb = Math.max(0, Math.min(1, opts.leadMinProb ?? LEAD_MIN_PROB))
     this.crossWait = opts.crossWait ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.crossWait
     // 缺省开（用户 2026-12-10 口径「pickup 路上顺手开火」）；`turnFire:false` 为配对旧臂。
@@ -773,9 +665,6 @@ export class ControllerState {
       opts.opfireLateral ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.opfireLateral,
     )
     this.opfireMaxCells = Math.max(1, opts.opfireMaxCells ?? OPFIRE_MAX_CELLS)
-    this.huntSpray = opts.huntSpray ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntSpray
-    this.defendFarFallback =
-      opts.defendFarFallback ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.defendFarFallback
     this.threatStepWindow = Math.max(0, opts.threatStepWindow ?? THREAT_STEP_WINDOW_TICKS)
     this.fireStep = opts.fireStep ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.fireStep
     // 缺省 true：只走「不倒退、不远离目标」的邻格（路线保护，配 `fireStep` 用）。
@@ -788,7 +677,6 @@ export class ControllerState {
       0,
       opts.stallAbandonTicks ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.stallAbandonTicks,
     )
-    this.fireAdvance = opts.fireAdvance ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.fireAdvance
     this.stanceSelector = new StanceSelector({
       world,
       envDefHoldNow: this.envDefHoldNow,
@@ -807,18 +695,12 @@ export class ControllerState {
         huntSafeStance: this.huntSafeStance,
         endgameFlank: this.endgameFlank,
         safeEntry: this.safeEntry,
-        defendStanceStick: this.defendStanceStick,
-        defendStanceLock: this.defendStanceLock,
         defendStanceWalk: this.defendStanceWalk,
-        defendFarFallback: this.defendFarFallback,
         huntNearStance: this.huntNearStance,
         huntFaceWeight: this.huntFaceWeight,
         huntStanceMax: this.huntStanceMax,
         huntStanceDist: this.huntStanceDist,
-        huntHoldCell: this.huntHoldCell,
         huntStanceLock: this.huntStanceLock,
-        huntStanceEta: this.huntStanceEta,
-        huntStancePath: this.huntStancePath,
         huntMultiCover: this.huntMultiCover,
         huntMultiCoverW: this.huntMultiCoverW,
         huntBaseAhead: this.huntBaseAhead,
@@ -828,14 +710,10 @@ export class ControllerState {
         huntBaseFallbackMaxGoals: this.huntBaseFallbackMaxGoals,
         baseAlertOn: this.baseAlertOn,
         baseAlertStance: this.baseAlertStance,
-        huntSideSwitch: this.huntSideSwitch,
-        huntWalkStance: this.huntWalkStance,
         huntWalkCap: this.huntWalkCap,
         huntBlockBase: this.huntBlockBase,
-        huntIntercept: this.huntIntercept,
         huntInterceptWait: this.huntInterceptWait,
         baseSeal: this.baseSeal,
-        baseSealStance: this.baseSealStance,
         baseSealCells: this.baseSealCells,
         baseFlatFace: this.baseFlatFace,
         stanceHold: this.stanceHold,
@@ -849,20 +727,17 @@ export class ControllerState {
       baseSealNear: this.baseSealNear,
       baseSealMaxRun: this.baseSealMaxRun,
       huntEvade: this.huntEvade,
-      huntEvadeLowHp: this.huntEvadeLowHp,
       huntEvadeClearance: this.huntEvadeClearance,
       huntEvadeMinTicks: this.huntEvadeMinTicks,
       huntEvadeMuzzle: this.huntEvadeMuzzle,
       huntEvadeMuzzleReady: this.huntEvadeMuzzleReady,
       huntEvadeMuzzleCd: this.huntEvadeMuzzleCd,
       huntEvadeMuzzleMode: this.huntEvadeMuzzleMode,
-      huntEvadeMuzzleToward: this.huntEvadeMuzzleToward,
       huntEvadeMuzzleMinDist: this.huntEvadeMuzzleMinDist,
       huntEvadeMuzzleCells: this.huntEvadeMuzzleCells,
       huntEvadeMuzzleHold: this.huntEvadeMuzzleHold,
       huntIceCommit: this.huntIceCommit,
       dodge: this.dodge,
-      dodgeShoot: this.dodgeShoot,
       baseFlatFace: this.baseFlatFace,
     }
     this.survivalCtx = {

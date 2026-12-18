@@ -106,20 +106,17 @@ export interface SurvivalConfig {
   baseSealNear: number
   baseSealMaxRun: number
   huntEvade: boolean
-  huntEvadeLowHp: boolean
   huntEvadeClearance: number
   huntEvadeMinTicks: number
   huntEvadeMuzzle: boolean
   huntEvadeMuzzleReady: number
   huntEvadeMuzzleCd: number
   huntEvadeMuzzleMode: 'any' | 'along' | 'stand'
-  huntEvadeMuzzleToward: boolean
   huntEvadeMuzzleMinDist: number
   huntEvadeMuzzleCells: number
   huntEvadeMuzzleHold: number
   huntIceCommit: boolean
   dodge: boolean
-  dodgeShoot: boolean
   baseFlatFace: number
 }
 

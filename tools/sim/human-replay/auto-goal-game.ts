@@ -44,8 +44,6 @@ interface Args {
   shootMode: 'spot' | 'enemy'
   shootWithHunt: boolean
   shootMaxDist: number
-  shootStillOnly: boolean
-  shootOnlyPrimary: boolean
   shootMaxHitTicks: number
   shootAfterTick: number
   /** 残局关 SHOOT（剩余敌人数判据，已否决，缺省 0）。 */
@@ -73,9 +71,6 @@ interface Args {
   shootEntryNoLine: boolean
   shootPickGateW: number
   shootPickFutureW: number
-  shootPickStay: boolean
-  shootEntryDirect: boolean
-  shootKeepPredict: boolean
   shootEntryPick: boolean
   shootEntryHorizon: number
   shootEntryNorthClear: boolean
@@ -84,25 +79,14 @@ interface Args {
   shootExitDrainHorizon: number
   shootExitDrainMin: number
   shootExitPreBase: number
-  shootIntercept: boolean
-  shootInterceptHold: boolean
-  shootSprayAim: boolean
   shootFireMaxCells: number
-  shootFireTiming: boolean
   shootFireStable: number
-  shootFireGate: boolean
-  shootPreFireEntry: boolean
   shootHop: number
   shootIdleFace: boolean
   muzzleAim: boolean
-  shootAlignPx: boolean
-  shootRoutePredict: boolean
-  shootRouteFace: boolean
   shootLooseCells: number
-  shootSolutionOnly: boolean
   shootSprayNear: number
   shootCarve: boolean
-  shootSpray: boolean
   open: boolean
   openingWindow: number
   baseFallback: boolean
@@ -113,7 +97,6 @@ interface Args {
   closeRadius: number
   closeBaseSlack: number
   closeBonus: number
-  nearestWhenSafe: boolean
   lowHpRetreat: number
   defendDist: number
   ringDanger: number
@@ -157,8 +140,6 @@ function parseArgs(argv: string[]): Args {
     shootMode: argv.includes('--shoot-spot') ? 'spot' : 'enemy',
     shootWithHunt: !argv.includes('--no-shoot-with-hunt'),
     shootMaxDist: Math.floor(argNum(argv, '--shoot-max-dist', 0)),
-    shootStillOnly: argv.includes('--shoot-still-only'),
-    shootOnlyPrimary: argv.includes('--shoot-only-primary'),
     shootMaxHitTicks: Math.floor(argNum(argv, '--shoot-max-hit-ticks', 12)),
     shootAfterTick: Math.floor(argNum(argv, '--shoot-after', 0)),
     shootEndgameOff: Math.floor(argNum(argv, '--endgame-off', 4)),
@@ -185,9 +166,6 @@ function parseArgs(argv: string[]): Args {
     shootEntryPick: !argv.includes('--no-shoot-entry-pick'),
     shootPickGateW: argNum(argv, '--shoot-pick-gate', 0),
     shootPickFutureW: argNum(argv, '--shoot-pick-future', 1),
-    shootPickStay: argv.includes('--shoot-pick-stay'),
-    shootEntryDirect: argv.includes('--shoot-entry-direct'),
-    shootKeepPredict: argv.includes('--shoot-keep-predict'),
     shootEntryHorizon: Math.floor(argNum(argv, '--shoot-entry-horizon', 240)),
     shootEntryNorthClear: argv.includes('--shoot-entry-north-clear'),
     shootEntryNearMax: Math.floor(argNum(argv, '--shoot-entry-near-max', 0)),
@@ -195,28 +173,17 @@ function parseArgs(argv: string[]): Args {
     shootExitDrainHorizon: Math.floor(argNum(argv, '--shoot-exit-drain-horizon', 0)),
     shootExitDrainMin: argNum(argv, '--shoot-exit-drain-min', 0.5),
     shootExitPreBase: Math.floor(argNum(argv, '--shoot-exit-pre-base', 20)),
-    shootIntercept: argv.includes('--shoot-intercept'),
-    shootInterceptHold: argv.includes('--shoot-intercept-hold'),
-    shootSprayAim: argv.includes('--shoot-spray-aim'),
     shootFireMaxCells: Math.floor(argNum(argv, '--shoot-fire-max', 0)),
-    shootFireTiming: argv.includes('--shoot-fire-timing'),
     shootFireStable: Math.floor(argNum(argv, '--shoot-fire-stable', 0)),
-    shootFireGate: argv.includes('--shoot-fire-gate'),
-    shootPreFireEntry: argv.includes('--shoot-pre-fire'),
     shootHop: Math.floor(argNum(argv, '--shoot-hop', 0)),
     shootIdleFace: argv.includes('--shoot-idle-face'),
     muzzleAim: argv.includes('--muzzle-aim'),
-    shootAlignPx: argv.includes('--shoot-align-px'),
-    shootRoutePredict: argv.includes('--shoot-route-predict'),
-    shootRouteFace: argv.includes('--shoot-route-face'),
     shootLooseCells: argNum(argv, '--shoot-loose-cells', 1),
-    shootSolutionOnly: argv.includes('--shoot-solution-only'),
     shootSprayNear: Math.floor(argNum(argv, '--shoot-spray-near', 0)),
     shootStaleTicks: Math.floor(argNum(argv, '--shoot-stale', 60)),
     shootStaleMaxEnemies: Math.floor(argNum(argv, '--shoot-stale-max-enemies', 999)),
     shootStaleByHit: !argv.includes('--no-shoot-stale-by-hit'),
     shootCarve: argv.includes('--shoot-carve'),
-    shootSpray: argv.includes('--shoot-spray'),
     open: argv.includes('--open'),
     openingWindow: Math.floor(argNum(argv, '--opening-window', 900)),
     baseFallback: !argv.includes('--no-base-fallback'),
@@ -227,7 +194,6 @@ function parseArgs(argv: string[]): Args {
     closeRadius: Math.floor(argNum(argv, '--close-radius', 5)),
     closeBaseSlack: argNum(argv, '--close-slack', 0),
     closeBonus: Math.floor(argNum(argv, '--close-bonus', 6)),
-    nearestWhenSafe: argv.includes('--nearest-safe'),
     lowHpRetreat: Math.floor(argNum(argv, '--low-hp', 75)),
     defendDist: Math.floor(argNum(argv, '--defend-dist', 8)),
     ringDanger: Math.floor(argNum(argv, '--ring-danger', 2)),
@@ -276,8 +242,6 @@ const tasks: GameTask[] = picked
     shootMode: args.shootMode,
     shootWithHunt: args.shootWithHunt,
     shootMaxDist: args.shootMaxDist,
-    shootStillOnly: args.shootStillOnly,
-    shootOnlyPrimary: args.shootOnlyPrimary,
     shootMaxHitTicks: args.shootMaxHitTicks,
     shootAfterTick: args.shootAfterTick,
     shootEndgameOff: args.shootEndgameOff,
@@ -301,9 +265,6 @@ const tasks: GameTask[] = picked
     shootEntryPick: args.shootEntryPick,
     shootPickGateW: args.shootPickGateW,
     shootPickFutureW: args.shootPickFutureW,
-    shootPickStay: args.shootPickStay,
-    shootEntryDirect: args.shootEntryDirect,
-    shootKeepPredict: args.shootKeepPredict,
     shootEntryHorizon: args.shootEntryHorizon,
     shootEntryNorthClear: args.shootEntryNorthClear,
     shootEntryNearMax: args.shootEntryNearMax,
@@ -311,28 +272,17 @@ const tasks: GameTask[] = picked
     shootExitDrainHorizon: args.shootExitDrainHorizon,
     shootExitDrainMin: args.shootExitDrainMin,
     shootExitPreBase: args.shootExitPreBase,
-    shootIntercept: args.shootIntercept,
-    shootInterceptHold: args.shootInterceptHold,
-    shootSprayAim: args.shootSprayAim,
     shootFireMaxCells: args.shootFireMaxCells,
-    shootFireTiming: args.shootFireTiming,
     shootFireStable: args.shootFireStable,
-    shootFireGate: args.shootFireGate,
-    shootPreFireEntry: args.shootPreFireEntry,
     shootHop: args.shootHop,
     shootIdleFace: args.shootIdleFace,
     muzzleAim: args.muzzleAim,
-    shootAlignPx: args.shootAlignPx,
-    shootRoutePredict: args.shootRoutePredict,
-    shootRouteFace: args.shootRouteFace,
     shootLooseCells: args.shootLooseCells,
-    shootSolutionOnly: args.shootSolutionOnly,
     shootSprayNear: args.shootSprayNear,
     shootStaleTicks: args.shootStaleTicks,
     shootStaleMaxEnemies: args.shootStaleMaxEnemies,
     shootStaleByHit: args.shootStaleByHit,
     shootCarve: args.shootCarve,
-    shootSpray: args.shootSpray,
     shootHold: args.shootHold,
     opening: args.open,
     openingWindow: args.openingWindow,
@@ -344,7 +294,6 @@ const tasks: GameTask[] = picked
     closeRadius: args.closeRadius,
     closeBaseSlack: args.closeBaseSlack,
     closeBonus: args.closeBonus,
-    nearestWhenSafe: args.nearestWhenSafe,
     lowHpRetreat: args.lowHpRetreat,
     defendDist: args.defendDist,
     ringDanger: args.ringDanger,

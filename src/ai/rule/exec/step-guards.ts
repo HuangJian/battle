@@ -1,73 +1,32 @@
 import { type Direction } from '../../../constants'
 import { turnWillCommit } from '../../../utils/turn-gate'
-import { tankBlockingStep } from '../grid'
+import { tankBlockingStep } from '../core/grid'
 import { safeStep as safeStepOf } from '../predict/safe-entry'
 import { pickSafeEntryDir as pickSafeEntryDirOf } from '../predict/safe-entry'
-import { THREAT_STEP_LANE_CELLS } from '../threat'
-import { OPPOSITE } from '../tuning'
-import { LANE_STEP_CELLS } from '../tuning'
-import { inEnemyLane } from '../threat'
-import { LANE_STEP_COOLDOWN_TICKS } from '../tuning'
-import { anyEnemySeesCell } from '../threat'
-import { THREAT_BULLET_PENALTY } from '../threat'
-import { threatAt } from '../threat'
+import { THREAT_STEP_LANE_CELLS } from '../predict/threat'
+import { OPPOSITE } from '../contracts/tuning'
+import { LANE_STEP_CELLS } from '../contracts/tuning'
+import { inEnemyLane } from '../predict/threat'
+import { LANE_STEP_COOLDOWN_TICKS } from '../contracts/tuning'
+import { anyEnemySeesCell } from '../predict/threat'
+import { THREAT_BULLET_PENALTY } from '../predict/threat'
+import { threatAt } from '../predict/threat'
 import { CELL } from '../../../constants'
-import { COVER_MAX_STEPS } from '../tuning'
-import { stepStatus } from '../grid'
-import { AIM_DIRS } from '../tuning'
-import { anyEnemySeesPlayer } from '../threat'
-import { LANE_WAIT_CD_MAX } from '../tuning'
-import { LANE_WAIT_CELLS } from '../tuning'
-import { LANE_WAIT_MAX_TICKS } from '../tuning'
-import { enemyLaneCovers } from '../threat'
-import { N } from '../tuning'
+import { COVER_MAX_STEPS } from '../contracts/tuning'
+import { stepStatus } from '../core/grid'
+import { AIM_DIRS } from '../contracts/tuning'
+import { anyEnemySeesPlayer } from '../predict/threat'
+import { LANE_WAIT_CD_MAX } from '../contracts/tuning'
+import { LANE_WAIT_CELLS } from '../contracts/tuning'
+import { LANE_WAIT_MAX_TICKS } from '../contracts/tuning'
+import { enemyLaneCovers } from '../predict/threat'
+import { N } from '../contracts/tuning'
 import { TICK_MS } from '../../../constants'
-import { footprintCells } from '../threat'
-import { HUNT_LANE_GATE_CELLS } from '../tuning'
-import { HUNT_LANE_GATE_READY } from '../tuning'
 import type { Cell } from '../../../utils/pathfind'
 import { DIR_VECTORS } from '../../../utils/direction'
-import { tankCell } from '../grid'
-import { HUNT_LANE_GATE_MAX } from '../tuning'
+import { tankCell } from '../core/grid'
 import type { Tank } from '../../../types'
-import type { GoalController } from '../exec/controller'
-/**
- * HUNT 进线时机门（`huntLaneGate`，A/B 臂，缺省 false）：本拍要跨进的**新前缘**落在某辆
- * 「马上要开火」的敌车炮口轴线上，而**我当前足迹不在任何这种轴线上**时，先停一拍。
- *
- * 与 `laneGate`（spatialGoal 专用）的区别：① 判的是「新进入的两格」而不是整个落点足迹
- * （2 格宽的坦克在 1 格走廊里横移仍压原列，按足迹判永远拦）；② 要求「原地安全」——
- * 已经站在火线上时停下来只会白挨一发；③ 只停一拍不改方向，所以不会像 `safeStep` 那样
- * 把路径拽偏（`--muzzle-gate` 清场 −0.8pp / 振荡 21→30 就是改方向改出来的）。
- */
-export function huntLaneHold(ctl: GoalController, player: Tank, dir: Direction): boolean {
-  if (ctl.huntLaneHoldRun >= HUNT_LANE_GATE_MAX) return false
-  const cur = tankCell(player)
-  const v = DIR_VECTORS[dir]
-  const vertical = dir === 'up' || dir === 'down'
-  // 2×2 足迹朝 `dir` 迈一格后**新进入**的两格。
-  const edge: Cell[] = vertical
-    ? [
-        { col: cur.col, row: cur.row + (v.dy > 0 ? 2 : -1) },
-        { col: cur.col + 1, row: cur.row + (v.dy > 0 ? 2 : -1) },
-      ]
-    : [
-        { col: cur.col + (v.dx > 0 ? 2 : -1), row: cur.row },
-        { col: cur.col + (v.dx > 0 ? 2 : -1), row: cur.row + 1 },
-      ]
-  // 判据是**暴露车辆数增加**，不是「当前是否暴露」：沿一条已有的火线往前走时前缘与足迹
-  // 同时暴露（同一辆车），停下来毫无收益（逐拍实测 hunt1-g94：edge 暴露 7 拍 = 足迹暴露 7 拍，
-  // 按「原地安全」判据一次都不触发）。真正要拦的是**横穿进另一辆车的火线**。
-  const edgeN = ctl.imminentLaneCount(edge, HUNT_LANE_GATE_READY, HUNT_LANE_GATE_CELLS)
-  if (edgeN === 0) return false
-  const curN = ctl.imminentLaneCount(
-    footprintCells(cur),
-    HUNT_LANE_GATE_READY,
-    HUNT_LANE_GATE_CELLS,
-  )
-  return edgeN > curN
-}
-
+import type { GoalController } from './controller'
 export function imminentLaneCount(
   ctl: GoalController,
   cells: Cell[],
@@ -317,7 +276,6 @@ export function safeStep(ctl: GoalController, player: Tank, pref: Direction): Di
     muzzleGate: ctl.muzzleGate,
     muzzleGateMinRing: ctl.muzzleGateMinRing,
     muzzleGateTicks: ctl.muzzleGateTicks,
-    muzzleGateAllowBaseLane: ctl.muzzleGateAllowBaseLane,
     shielded: ctl.shielded(player),
   })
 }

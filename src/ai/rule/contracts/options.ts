@@ -160,12 +160,6 @@ export interface ExecutorOptions {
   huntBaseAheadCells?: number
 
   /**
-   * 基地前瞻威胁的**开火锁定**（A/B，缺省 false）：存在前瞻威胁时，`tryDirectFire`
-   * 只考虑它（不然还是按 face/tick 挑别的车）。依据同 `huntBaseAhead`。
-   */
-  huntBaseAheadLock?: boolean
-
-  /**
    * 站位粘滞（A/B，缺省 false）：上一拍选定的站位**现在仍能打中同一目标**（从站位格中心
    * 对四向求拦截解、目标离站位 ≤12 格）时，继续用它，不因敌人挪了一格就重选。
    *
@@ -230,13 +224,6 @@ export interface ExecutorOptions {
   huntBlockBase?: number
 
   /**
-   * 基地威胁目标锁定（A/B，缺省 false）：`tryDirectFire` 的射击目标集里，若当前 tracked 敌车
-   * 满足 DEFEND 标签口径（`isDefendThreat`），就**只打它**、不切去打其它不威胁基地的车，
-   * 直到它死。用户 2026-12-12 口径：一直在威胁基地的敌人要一直朝它开火，打死为止。
-   */
-  baseThreatLock?: boolean
-
-  /**
    * HUNT 站位时间锁（A/B，缺省 false）：选定站位格后 `HUNT_STANCE_LOCK_TICKS`（24）拍内不重选，
    * 除非目标换了或连续 8 拍无射击解。
    *
@@ -280,21 +267,11 @@ export interface ExecutorOptions {
   huntWoundW?: number
 
   /**
-   * DEFEND 段专用的站位粘滞 / 时间锁（A/B，缺省 false）：
-   * `defendStanceStick` = 上一拍站位仍能打中同一威胁就继续用；`defendStanceLock` = 24 拍内
-   * 不重选（除非换目标或无解 8 拍）。全局版（`huntStanceStick` / `huntStanceLock`）实测负收益，
-   * 但 DEFEND 段移动 92.8% vs 人类 82.6% 且击杀转化只有一半 ⇒ 只在该段试。
-   */
-  defendStanceStick?: boolean
-
-  defendStanceLock?: boolean
-
-  /**
    * DEFEND 段**执行目标锁定**（A/B，缺省 false）：当前正在打的 defend HUNT 目标若仍在
    * 新目标集里且存活，注入后继续执行它，不跟随每 12 拍的威胁分排序换人。
    * 依据（x185 g35）：底行两辆 150/250HP 同时压家，目标在 #978/#1261 之间反复翻转，
    * 玩家在 (12,22) 左右摆位、120 拍内两边都没打死，基地 120→0。
-   * 与 `baseThreatLock`（只影响开火）不同：这里只锁定**执行顺序**，开火仍打所有有解目标。
+   * 这里只锁定**执行顺序**，开火仍打所有有解目标。
    */
   defendTargetHold?: boolean
 
@@ -302,24 +279,9 @@ export interface ExecutorOptions {
    * 同目标射击偏置（A/B，缺省 0 = 关）：`tryDirectFire` 选枪时，**当前 tracked 敌车**的
    * 命中概率乘以 `1 + bias`（其它车不变）。依据（x202 倒数 100 拍 DEFEND+HUNT）：双方射击
    * 1.6 vs 1.7 发/百拍、命中率 75% vs 88%，但伤害/杀 规则 181 vs 人类 135 —— 我们把血
-   * 打散在多辆厚血车上。硬锁（`baseThreatLock` / `huntBaseAheadLock`）实测负，这里只做软偏置。
+   * 打散在多辆厚血车上，这里只做软偏置。
    */
   huntFocusBias?: number
-
-  /**
-   * DEFEND 远距封弹道回退（A/B，缺省 false —— 实测中性，勿开）：`defendStanceCell` 在 4/6 格内
-   * 找不到「能打到威胁且不比它更远离基地」的格时，退回**追敌人格**——实战里常追到敌车身后
-   * （x202 末 500 拍 g178：基地 6 血，敌车在 (3,24) 朝右打基地，玩家从 (2,19) 往 (2,24) 落，
-   * 站在了弹道后面，787 拍被拆）。打开后先用 12 格半径再找一次封弹道/守位格，找不到才追。
-   *
-   * 实测（末 500 拍，同面板）：胜/拆 194/8 不变，但终局拍 mean 627→683、同 500 拍胜 97→94、
-   * 换局 5 进 2 出（g21/g161 救回、g40/g61 丢掉，g61 从 1334 拍到 7626 拍）。
-   * g178 本身仍被拆：远回退确实把站位从「敌车身后」改成封弹道格 (5,23)，但**到不了**——
-   * DEFEND 判据是「基地威胁」（`defend-threat.ts` 四条并集），敌车在被墙挡住的左下角徘徊时
-   * 判据时有时无，玩家先跟着追（stance=追车格），等判据亮起时只剩 ~200 拍、距离 8-9 格，
-   * 输在「谁先到弹道格」的竞速上。⇒ 真正的杠杆在**判据时机/竞速**，不在守位半径。
-   */
-  defendFarFallback?: boolean
 
   /** DEFEND 段守位半径（格，缺省 4；告急窗口用 `baseAlertStance`）。A/B 用 `RULE_DEF_WALK`。 */
   defendStanceWalk?: number
@@ -350,24 +312,6 @@ export interface CombatOptions {
   shootCarve?: boolean
 
   /**
-   * **SHOOT 压制射击**（A/B，缺省 false）：朝向对着一条**通的车道**时，不等精确拦截解，
-   * 按冷却持续开火（占住这条走廊）。
-   * 依据（`tmp/human-shoot-struct.ts` x202 201 局）：人类首个 SHOOT 段 6.3 发、其中 84% 出膛时
-   * 车道是通的、只有 40% 车道带里此刻有车 —— 人类不是「有解才打」，是持续压住走廊；
-   * 执行器 3.8 发、命中率与人类相同（42%），开枪数被「必须算得出拦截解」卡死。
-   */
-  shootSpray?: boolean
-
-  /**
-   * **有提前量的压制**（A/B，缺省 false）：`shootSpray` 的改进版——空走廊不再无脑放，
-   * 只在「有敌车会在 `shootSprayLead` 拍内进入我这条车道」时开火（炮口对准入口）。
-   * 依据（`tmp/shoot-seg-takeover.ts --force-cell`，40 局）：强制站在人类那一格时，
-   * 规则 1148 发通车道的枪里 585 发（48%）打的是空走廊，命中率只有 **24.3%**；
-   * 而「开火瞬间车道带里有车」的 637 发命中 **61.2%**。人类整体 65%——他们打的是「入口」。
-   */
-  shootSprayAim?: boolean
-
-  /**
    * **站定射击的距离门**（格；0 = 关）：`SHOOT` 里只打「命中拍 × 弹速 ≤ 该格数」的枪。
    * 依据（`--force-cell` 40 局，按开火距离的命中率）：≤4 格 76.9% · 5–8 格 55.8% ·
    * 9–12 格 48.6% · **>12 格 28.3%**——长枪既打不中又吃掉 50 拍冷却。
@@ -375,38 +319,11 @@ export interface CombatOptions {
   shootFireMaxCells?: number
 
   /**
-   * **入口预射**（A/B，缺省 false）：空带开火只对「即将横穿进我车道」的车——
-   * 横向距离 2–5 格、正朝我车道走，且「它进带的拍」≈「子弹飞到那一列的拍」（±2）。
-   * 依据：人类 1286 发里 1225 发（95%）是空带预射，命中 66.9%；规则只有 19.5%。
-   */
-  shootPreFireEntry?: boolean
-
-  /** 压制射击只朝北（人类 SHOOT 拍 **80.5% 朝北**——敌车从北面下基地，这条是漏斗口）。 */
-  shootSprayNorthOnly?: boolean
-
-  /**
-   * **开火时机门**（A/B，缺省 false）：横穿/转身的敌车不提前量开火。
-   * 判据：不是「当面必中」（`frozenSafe`）、距离 > 4 格、且敌人速度主要**横向**于我的车道
-   * ⇒ 这一枪跳过（等它转成朝我/沿线走）。
-   * 依据：5–8 格命中只有 55.8%（人类 70%+），这一段是主力交火距离。
-   */
-  shootFireTiming?: boolean
-
-  /**
    * **转向稳定门**（拍；0 = 关）：`SHOOT` 里距离 ≥5 格的提前量开火，只打「最近一次转向
    * 距今 ≥ 该拍数」的敌车——AI 每几拍就换向，匀速外推对刚转向的目标误差最大。
    * 依据：同格同枪数下 5–8 格命中只有 55%（人类 70%+），方向门无效 ⇒ 差在「它稳不稳」。
    */
   shootFireStable?: number
-
-  /**
-   * **开火唯一出口门**（A/B，缺省 false）：`SHOOT` 的每一次开火都过 `fireGate` ——
-   * 只放行 ① 敌车**此刻**就在我这条车道带内、≤10 格、且射线通（不需要外推）；
-   * 或 ② 存在飞行 ≤10 拍的精确解（敌人来不及转向）。
-   * 依据（强制人类格 40 局）：538/1119 发空枪里 **421 发（38%）是「预测它会横穿、它转走了」**，
-   * 而 `--fire-max` / `--no-spray` / 稳定门都压不下来——因为那些枪不是从精确解路径打出去的。
-   */
-  shootFireGate?: boolean
 
   /** `fireGate` 的距离上限（格；**缺省 0 = 不设限**——人类在 19 格照样命中，距离门是错的）。 */
   shootFireGateCells?: number
@@ -425,19 +342,7 @@ export interface CombatOptions {
   shootIdleFace?: boolean
 
   /**
-   * **只从「有解」路径开火**（A/B，缺省 false）：SHOOT 里关掉盲射 / 压制 / 松射三条兜底，
-   * 只有 `tryDirectFire` 算出拦截解（或横穿持火）时才扣冷却。
-   *
-   * 依据（x202 · 1798 段 · 注入人类站位，`tmp/shoot-seg-takeover.ts --force-cell`）：按「模型预测
-   * 飞行拍」分桶，**有解的枪两臂几乎一样准**（≤6 拍 96.7% vs 人类 98.2%、13–20 拍 85.0% vs 85.0%），
-   * 差距全在「模型无解」的枪：人类 3,091 发命中 30.2%、规则 4,149 发命中 10.4%。而冷却（≈48 拍）
-   * 是硬预算（每段最多 ~4 发）⇒ 无解枪不只是白打，还把「有解那一拍」的冷却占掉了
-   * （规则有解枪只有 1.09 发/段，人类 1.91）。
-   */
-  shootSolutionOnly?: boolean
-
-  /**
-   * **压制射击的邻近门**（格；0 = 关）：`shootSpray` 的空走廊开火，只在「前方车道横向
+   * **压制射击的邻近门**（格；0 = 关）：空走廊开火只在「前方车道横向
    * `N` 格内真有敌车」时才放（敌车正往这条道拐/擦着走）。
    *
    * 依据（x202 · 1798 段 · 注入人类站位）：把空带枪按「最近敌车离弹道的横向距离」分桶，
@@ -446,14 +351,6 @@ export interface CombatOptions {
    * 这些枪不但白打，还占掉 ≈48 拍的冷却，把「真有解」的那一拍挤没了。
    */
   shootSprayNear?: number
-
-  /**
-   * **朝最近威胁压枪**（A/B，缺省 false）：没有精确解时，不再朝当前朝向的空走廊放，
-   * 而是**转到「最近敌车横向最贴」的那条通车车道**再开火（人类口径：空带枪 62% 打的是
-   * 横向 2–3 格、正往我这条道拐的车，命中 27.2%；规则 87% 打的是 9+ 格外的空道，命中 2.7%）。
-   * 判据只用几何：`along 1..20`、车道不先撞砖、不朝基地、横向距离最小。
-   */
-  shootAimNearest?: boolean
 
   /** SHOOT 的「松射」兜底（横向差 ≤1 格 + 射线通就按 p=0.2 打；缺省 true）。 */
   shootLoose?: boolean
@@ -465,33 +362,6 @@ export interface CombatOptions {
    * 于是退回「朝空走廊无脑放」（命中 2.7%）。
    */
   shootLooseCells?: number
-
-  /**
-   * **SHOOT 站位的像素级对齐**（A/B，缺省 false）：没有射击解的那一拍，朝站位格挪到
-   * 像素对齐（`|dx|>4px`）再站定。
-   *
-   * 依据（x202 · 1798 段 · 段首注入人类站位）：规则与人类的像素位置中位差 **30.7px**、
-   * 行/列中位错 **1 格**——`drive()` 只要目标格落进 2×2 足迹就不再走，而 SHOOT 分支更是
-   * 一到能开火就 `setMove(null)`。把车摆到人类那一格后同段命中 1.34 → 1.80/段。
-   */
-  shootAlignPx?: boolean
-
-  /**
-   * **寻路预射**（A/B，缺省 false）：匀速直线无解时，按敌方 `aiState.targetX/Y` 复刻它的
-   * 贪心路线（`src/ai/route-predict.ts`），算「它拐进我火线的那一拍」再开火。
-   *
-   * 依据（x202 · 1798 段）：按模型预测飞行拍分桶，两臂在**有解**的桶里已经持平
-   * （≤6 拍 98.3% vs 人类 98.2%、13–20 拍 82.9% vs 85.0%），唯一的洞是「模型无解」
-   * 那 3,867 发（13.9% vs 人类 30.2%）——人类打的是「这辆车会拐进我这条道」。
-   */
-  shootRoutePredict?: boolean
-
-  /**
-   * **预测车道摆炮口**（A/B，缺省 false）：没有射击解时，按敌方路线（`route-predict`）算出
-   * 「哪条车道最先会进车」，先把炮口转过去等——**不花冷却**。与 `shootRoutePredict`（赌一枪）
-   * 的分工见 `controller.routeLaneDir` 的注释。
-   */
-  shootRouteFace?: boolean
 
   /** 长提前量放行门（缺省 `tuning.LEAD_MIN_PROB` = 1）：`leadProbability` 低于它就不打。 */
   leadMinProb?: number
@@ -551,22 +421,6 @@ export interface CombatOptions {
   opfireMaxCells?: number
 
   /**
-   * HUNT 压走廊（A/B，缺省 false —— **实测否决，勿开**）：朝向车道通、枪已就绪时，
-   * **即使当前朝向带里没有敌车**也扣扳机。
-   *
-   * 提出依据（x202 末 500 拍）：HUNT 开火拍 24.9% vs 人类 42.9%，而规则的 `readyTicks`
-   * 恰是 42.9%，看上去是「就绪却没扣扳机」。
-   *
-   * 实测（末 500 拍，同面板）：开火拍 24.9%→27.5%，但**子弹 1379→2117 发、命中 1028→972、
-   * 击敌率 74.5%→45.9%、未命中（空枪）174→950**、胜 194→192、同 500 拍胜 97→88。
-   * ⇒ 那个 42.9% 是**按住扳机**的读数（`SimulationPlayer` 是电平触发：按住就按冷却连发），
-   * 人类每发枪摊 12.8 拍开火、规则摊 8.1 拍 —— 差的不是「算不算得出解」，是「有没有按住」。
-   * 真正该对齐的是**每次接敌的出手次数/命中率**（规则 1.3 发/百拍 · 80.2% vs 人类 1.5 · 77.4%），
-   * 不是开火拍数。留作配对臂，缺省关。
-   */
-  huntSpray?: boolean
-
-  /**
    * 隔砖开火（缺省 true）：射线先撞砖但砖后有敌人 ⇒ 先崩砖开线。
    * 钢墙/基地挡住的不打。`false` = 配对旧臂（只在射线直通敌人时开火）。
    */
@@ -613,71 +467,8 @@ export interface CombatOptions {
    */
   opfireHunt?: boolean
 
-  /**
-   * HUNT「冷却期对准就站定等这一枪」（A/B 臂，缺省 false）：`tryDirectFire` 已经算出可命中的
-   * 射击方向 `bestDir`、但枪还在冷却（`fireReady=false`）时，若当前朝向已对准，就**站定等待**
-   * 而不是继续跑位。
-   *
-   * 依据（2026-12-12 逐拍对齐，x185 hunt1 1,129 段配对）：两臂与最近敌车的**距离分布完全相同**
-   * （3–4 格 32% vs 33%、5–8 格 41% vs 40%），差别全在移动占比（exec 78% / human 50%）；
-   * 受击 287 vs 99（2.9×）。四象限（`tmp/probe-distance.ts`）：exec「有解+移动」占 32.2% ——
-   * 冷却 49 拍期间全在跑位，而人类是停在已对准的火线上等冷却。
-   * pickup 的同族机制 `holdFire`（缺省开）已实测受击 −9.6%、命中 +5.5%，但只对空间目标生效。
-   */
-  huntHoldAim?: boolean
-
-  /**
-   * HUNT 进线时机门（A/B，缺省 false）：本拍要跨进的**新前缘**落在「马上要开火」（冷却 ≤6 拍）
-   * 的敌车炮口轴线上、而**我当前足迹不在任何这种轴线上**时，先停一拍等它把这一枪打出去。
-   *
-   * 依据（2026-12-12 long-hunt 1,126 段配对，逐弹归因）：执行器受击 61.6% 发生在**移动中**
-   * （人类 46.5%），其中 23% 是「进线 ≤2 拍就中弹」（人类 11.5%）、射手 79% 是 `attackBase`；
-   * 「危险暴露拍」（站在 cd≤6 敌车轴线上）执行器移动中 6.4% vs 人类 4.1%。即缺口是**跨进枪口那一刻**。
-   *
-   * 与 `muzzleGate`（`safeStep` 里改方向）的区别：只停一拍不改向 ⇒ 不把路径拽偏
-   * （`--muzzle-gate` 实测清场 −0.8pp、振荡 21→30 就是改方向改出来的）。
-   */
-  huntLaneGate?: boolean
-
-  /**
-   * 命中面 ETA 闸（A/B，缺省 false）：`tryDirectFire` 里「为更好的命中面走 1–3 格」的等待
-   * 必须不晚于**现在这一枪的命中拍**（`stanceDist × 每格拍数 ≤ bestTick + 4`）。
-   *
-   * 依据（2026-12-12 终局 8 段逐拍）：玩家 1px/拍，走 2 格 ≈ 32 拍，比一发 7 格外的子弹
-   * （26 拍）还慢；旧口径只看「站位在 3 格内且面更好」就原地不打，走过去的路上目标已换位。
-   * `g171` 因此 58 拍有解却没开一枪；`g125` 因此走进基地右侧死角被打死。
-   */
-  huntFaceEta?: boolean
-
-  /**
-   * HUNT 开火前的转向提交检查（A/B，缺省 false）：`player.dir !== bestDir` 且
-   * `turnWillCommit` 为 false 时，只请求转向、不开火。
-   *
-   * 依据（2026-12-12 g125 逐拍）：引擎在「本拍请求的转向被拒」时会回退朝向并取消开火
-   * （`SimulationCombat.applyTurnCooldown`），而 `tryDirectFire` 的 `forceMove(bestDir)`
-   * 绕过方向保持闸 ⇒ 23 拍里 9 拍 `firing=1` 却零子弹（g97 1 拍）。SHOOT 分支已有此检查。
-   */
-  huntTurnGate?: boolean
-
-  /**
-   * 拦截站位（A/B，缺省 false）：用 `pickStanceByPath` 在「玩家 9 邻域 + 敌人 24 拍后位置
-   * 的 3×3」里选「走得到、且落地后等 ≤`huntInterceptWait` 拍真能打中」的格。
-   *
-   * 与 `huntStancePath` 的区别：旧版对「移动过去的格」只算落地即打（`waitAtDest=0`），
-   * 于是「站到敌人前方等它进线」永远选不到，只剩「现在就能打」= 追尾巴。玩家 1px/拍 <
-   * 装甲/快车 1–1.5px/拍 ⇒ 追不上。人类录像里全是「提前 2–3 格站住等」。
-   */
-  huntIntercept?: boolean
-
   /** 落地后允许等待的拍数（缺省 40）。 */
   huntInterceptWait?: number
-
-  /**
-   * 开火目标按「残血一发就死 / 正在打基地」加权（A/B，缺省 false）：排序主键从「命中概率」
-   * 改为「命中概率 × 目标价值」。依据：`hunt-g143-t5084` exec hits 5 kills 0（三辆厚血车各挨
-   * 105、一辆没死），人类 hits 4 kills 1 ⇒ 不是打不动，是火力分散。
-   */
-  huntFireWorth?: boolean
 
   /**
    * 提前量预测位置的可站立校验（**缺省开**，`false` 为 A/B 旧臂）：`tryDirectFire` 用匀速外推
@@ -686,26 +477,6 @@ export interface CombatOptions {
    * 177 发只有 1 中、9432 拍超时。墙体外的「未来位置」是模型幻觉，不是可打的提前量。
    */
   leadReachCheck?: boolean
-
-  /**
-   * HUNT「原地守线」候选（A/B，缺省 true）：把**玩家当前格**也作为站位候选参与评分。
-   *
-   * 依据（2026-12-12 逐帧，三个片段的共同点）：人类在 `hunt1-g58-t854` **一步未动**
-   * （t=1..144 全程 (2.0,16.0) 朝上，只在 t=120 目标从 col 4 走到 col 2 进入同一射击列时开一枪），
-   * `hunt1-g94-t2854` 同样站定 240 拍；而执行器从同一快照出发，为「目标周围 3–5 格的站位」
-   * 走了 31 / 19 格。**根因不是「不会等」，是 `pickStance` 的候选集里根本没有「原地」** ——
-   * 目标在 16 格外时，玩家所在格离目标 18 格，永远进不了「目标周围 5 格」的候选。
-   *
-   * 评分：现在能打 = `faceScale * 3`（等同背击）；目标会在 d 拍后横穿我某条射线 =
-   * `faceScale * 3 * (1 − d / HOLD_MAX_TICKS)`；打不到也等不到 = 0（不参与）。
-   */
-  huntHoldCell?: boolean
-
-  /**
-   * 「等它进线」（缺省 false）：HUNT 此刻无射击解、但敌人再走几拍就会横穿**已有射击解**的
-   * 那条射线时，站住等它进线再打（复用 SHOOT 的 `crossWait` 判据），而不是推进贴身。
-   */
-  huntWait?: boolean
 
   /**
    * 「横穿时机」的等待上限（拍，缺省 12 = 旧行为）。`crossWaitFor` 只在「敌人 d 拍后横穿我
@@ -822,24 +593,6 @@ export interface NavigationOptions {
   huntNearStance?: boolean
 
   /**
-   * HUNT「火线覆盖」局部搜索（A/B，缺省 false）：**不再向目标/站位移动**，每拍只在
-   * 「停住 / 四向各迈 1 格」这 5 个动作里挑一个，评分是「下一发的火线价值」：
-   *   · 覆盖的敌人数量（多目标优先）
-   *   · 其中「残血一发就死」「正威胁基地」的权重更高
-   *   · 最早命中拍（打得更快更好）
-   *   · 同一覆盖下离基地更近（留出回防余量）
-   *   · 微移本身扣分（能停就停）
-   * 五个动作都打不到任何敌人时才回退到原来的「追站位/追敌人」逻辑。
-   *
-   * 依据（2026-12-12 x185 逐拍，`tmp/probe-distance.ts` / `hunt-gap` rows）：两臂与最近
-   * 敌车的距离分布完全相同（3–4 格 32% vs 33%、5–8 格 41% vs 40%），差别全在**机动**——
-   * hunt1 跨格里程 exec 10,700 vs human 5,023（2.13×，每杀 9.1 格 vs 3.85 格）、换向 3.66×，
-   * 而开枪 0.98×、命中 0.92×；受击却是 2.9×（致死 44 vs 9）。人类是「站定等进线」，
-   * 执行器是「追着目标周围 3–5 格的站位跑」。
-   */
-  huntLocalCover?: boolean
-
-  /**
    * HUNT 像素对齐（A/B，缺省 true）：站位格已被 2×2 足迹覆盖、但**像素没对齐**（|Δ| > 4px）
    * 且连续无射击解时，朝站位格迈半步、把炮口挪进正确的那一列/行。
    *
@@ -851,62 +604,14 @@ export interface NavigationOptions {
    */
   huntPixelAlign?: boolean
 
-  /**
-   * 贴脸无射界侧移（A/B，缺省 false）：连续 `noSolRun>=8` 且当前目标离基地 ≤8 格时，
-   * 在相邻格里找「挪过去任一方向能打到它」的格，先挪一格。
-   *
-   * 依据（2026-12-12 g97/g129/g138）：最近 3–4 格却有 80–95 拍四向全 -1（自家环墙/基地挡），
-   * 执行器在墙边反复贴墙/朝砖开火，不换一条火线。
-   */
-  huntNoLosStep?: boolean
-
-  /**
-   * 绕基地换侧（A/B，缺省 false）：威胁和玩家在基地两侧（水平）、威胁在逼近基地时，
-   * 站位改为「威胁同侧、基地上方 3–6 格、威胁列 ±2」，先把车换到能打的一侧。
-   * 只在目标数 ≤2 时启用（同 `huntBaseFallback`）。依据：g129 人类目标臂里玩家在东侧，
-   * 855 在西侧拆家，玩家沿 row 20–22 绕但 180+ 拍被环墙卡住（noSol=178）。
-   */
-  huntSideSwitch?: boolean
-
-  /** 危险门控：环墙剩余砖 ≤ 该值（缺省 2）且目标离基地 ≤ `huntDangerDist` 才启用上面两个修复。 */
+  /** 危险门控：环墙剩余砖 ≤ 该值（缺省 2）且目标离基地 ≤ `huntDangerDist`（对应开关已按 D1 A 删除，数值项保留）。 */
   huntDangerRing?: number
 
   /** 危险门控：目标离基地的格距上限（缺省 3）。 */
   huntDangerDist?: number
 
-  /**
-   * 站位可达性（A/B，缺省 false）：`pickStance` 的候选距离改用**可走 BFS 步数**
-   * （`aim.walkDistField`，砖/钢/水/基地挡），超过 `huntWalkCap` 或不可达的候选软拒绝。
-   *
-   * 依据（2026-12-12 终局 9 段逐拍）：`g97` 玩家 (10,22) 选到 (5,24)——曼哈顿 7、
-   * 实际要绕过基地环墙；`g171` 站在 (14,15) 隔着环墙朝 7 格外的车开火；`g33` 走 20+ 格
-   * 去一个永远到不了的站位。人类在同一局面都在 3–6 格、一条通的火线上打完。
-   */
-  huntWalkStance?: boolean
-
   /** 可走步数上限（缺省 12）：超过即视为「现在去不到」。 */
   huntWalkCap?: number
-
-  /**
-   * HUNT 走位用 **ETA 评分**（A/B，缺省 false）：站位分 = `最早精确命中拍 = 到达拍 + 弹飞行拍`，
-   * 取代旧的 `命中面 × 100 − 曼哈顿距离`。
-   *
-   * 依据（2026-12-12 用户口径 + 逐帧）：旧评分里一次背击值 100 格路程 ⇒ 执行器为背击穿越半张地图
-   * （`hunt1-g58-t854` 走 31 格，人类原地不动 120 拍等目标进列）。ETA 把「走过去的拍数」与
-   * 「到位后几拍能打中」放在同一把尺子上，站定（到达 0 拍）与跑位能直接比。
-   * 候选集同时纳入「玩家周围 4 格」——旧候选只有目标周围 5 格环，**永远选不到「原地」**。
-   */
-  huntStanceEta?: boolean
-
-  /**
-   * HUNT 站位用「预测轨迹 + 最早命中」决策（A/B，缺省 false）：**放弃当前打不中的枪**，
-   * 改为在「停 / 8 邻域移动一格」之间比较「最早真实命中拍」，并给「被敌方炮口覆盖」的格加罚。
-   *
-   * 与 `huntStanceEta` 的区别：命中判定走 `predictEnemyPath`（**敌车撞墙即停**），不是匀速外推。
-   * 依据：`hunt1-g58-t854` 的 `frozen=57.5` 拍解在匀速模型下作废（目标位移 65px），但目标撞到
-   * 地图边界后**停在原地**，那一枪其实可算准。
-   */
-  huntStancePath?: boolean
 
   /**
    * HUNT 站位滞后（缺省 0 = 旧行为）：敌车漂移 ≤ N 格时沿用旧站位，不每拍重选。
@@ -927,13 +632,6 @@ export interface NavigationOptions {
    * 顶着唯一出口的敌车来回摆 1,200 拍、0 杀）。只对 HUNT/ATTACK 生效。
    */
   avoidTankBody?: boolean
-
-  /**
-   * 沿火线推进（A/B，缺省 false）：HUNT 开火且朝向已对准时，若路径首步就是这一枪的方向，
-   * 边走边打（不原地停车）。用户 2026-12-12：开火打击目标时沿火线向下一个敌人/道具靠近，
-   * 争取冰期收益最大化。
-   */
-  fireAdvance?: boolean
 
   /**
    * 进度看门狗（拍，A/B，缺省 0 = 关）：HUNT/ATTACK 连续这么多拍既无命中、又没换格
@@ -963,15 +661,6 @@ export interface SurvivalOptions {
   /** G1 保命层（**缺省 false**，按 controller 构造 `opts.dodge === true` 校正；`true` = 开，`false` = 配对零点的「无 dodge」臂）。 */
   dodge?: boolean
 
-  /** A/B：SHOOT 也走 dodge（旧臂）。缺省 false = SHOOT 站定不闪避。 */
-  dodgeShoot?: boolean
-
-  /**
-   * 躲弹方向偏好「更靠近站位格」（A/B，缺省 false）：`readyMuzzleDir` 两侧都能走时，
-   * 选让「到站位格的曼哈顿距离」更小的那侧，避免躲弹把车带离目标（绕远 = 段变长 = 更多暴露）。
-   */
-  huntEvadeMuzzleToward?: boolean
-
   /**
    * 枪口预判的最小距离（格，缺省 0 = 不设下限）：贴脸（≤3 格）的枪口躲不掉、也不该躲，
    * 先打完这一枪。依据（2026-12-12 hunt1 A/B）：`--evade-muzzle` 让 25 段从「60–150 拍完成」
@@ -996,16 +685,6 @@ export interface SurvivalOptions {
    * （换侧站位在北侧 row 21，横穿后打不到 row 24 的拆家车）。
    */
   huntIceCommit?: boolean
-
-  /**
-   * 残血保命优先（A/B，缺省 false）：HUNT 时若 `hp ≤ 50% maxHp`，闪避**可以覆盖开火**
-   * （正常路径里 `applyEvade` 遇到「本拍已决定开火」就直接让路，等于永远不为躲弹放弃一枪）。
-   *
-   * 用户口径（2026-12-12）：除 defend 为残血基地挡枪外，HUNT 要尽量避免被击中；
-   * 敌弹轨迹是确定性的（弹速 + 方向已知），能不能打中我是可算的，不需要概率模型。
-   * 依据：x185 受击仍 2.2×（hunt1 1.39 vs 0.64），致死几何与人类同分布、次数 4×。
-   */
-  huntEvadeLowHp?: boolean
 
   /**
    * HUNT 站位避开敌方射线（A/B 臂，缺省 false）：`pickStance` 候选评分减去
@@ -1063,13 +742,6 @@ export interface SurvivalOptions {
    */
   baseSeal?: boolean
 
-  /**
-   * 只把封路格并进 **HUNT 站位候选**、不做移动覆盖（缺省 false）。人类普查
-   * （`tmp/human-seal-census.ts`）显示挡弹拍 81.9% 本来就能打到那辆车、37.7% 就在基地 3 格内
-   * ⇒ 挡弹是「站在能开火的位置」的副产品，不是专门跑去当盾。
-   */
-  baseSealStance?: boolean
-
   /** 封路候选离基地的最大格数（缺省 6）。 */
   baseSealCells?: number
 
@@ -1087,12 +759,6 @@ export interface SurvivalOptions {
 
   /** 仅在环墙剩余 ≥N 格时启用炮口门（缺省 0 = 不限；用来避免削弱基地防守）。 */
   muzzleGateMinRing?: number
-
-  /**
-   * 按**车道本身**判定是否允许挡弹（比 `muzzleGateMinRing` 更准）：某敌车炮口弹道已经裸奔直通基地
-   *（`laneAhead === 'base'`）时，不把它的车道当危险格 —— 让车身继续挡在那里。
-   */
-  muzzleGateAllowBaseLane?: boolean
 
   /** 封路的「贴脸」门（缺省 0）：敌车离基地 ≤ 该格数才封路（只在真要进门时拿车身去换）。 */
   baseSealNear?: number
@@ -1199,18 +865,6 @@ export interface GoalOptions {
    * 人类 SHOOT 段离最近敌 p50 7–10 格；远距站定会停住推进。
    */
   shootMaxDist?: number
-
-  /**
-   * 只在「已经站定」时给 SHOOT（缺省 false）：玩家仍有速度（|vx|+|vy| > 0.05）就继续 HUNT。
-   * 依据：人类 SHOOT 标签的定义就是同格停留 ≥60 拍；边走边停的 SHOOT 在整局面板掉胜率。
-   */
-  shootStillOnly?: boolean
-
-  /**
-   * SHOOT 只打主目标（缺省 false）：`pickShootTarget` 选出的车必须就是本拍主威胁，
-   * 否则退回 HUNT。避免「站定打 A、主目标 B 压家」的注意力分裂。
-   */
-  shootOnlyPrimary?: boolean
 
   /**
    * SHOOT 的「几拍内能命中」上限（API 缺省 0 = 不限；**面板/评估缺省 12**）：`shootTickAt` 超过
@@ -1353,9 +1007,6 @@ export interface GoalOptions {
    */
   shootEntryDefendHold?: number
 
-  /** 首次开段状态门：无近期 SHOOT 时要求满血满家且无近敌；再入段（window 内有 SHOOT）放行。 */
-  shootEntryFreshGate?: boolean
-
   shootEntryFreshWindow?: number
 
   /** 上一次规则目标集含 SHOOT 的拍（由调用方回传）。 */
@@ -1375,9 +1026,6 @@ export interface GoalOptions {
    * 剂量扫描：越小 ⇒ 触发面越宽（c6 全开 = 126 胜），越大 ⇒ 越窄。
    */
   approachMinRow?: number
-
-  /** 对枪只放行「正对着」的那辆（斜向炮口一律撤位；A/B）。 */
-  shootDuelAligned?: boolean
 
   /**
    * **自选重入**（缺省 true = 旧行为；面板缺省改成 **false**，A/B 用 `--shoot-reentry` 打开）：
@@ -1467,13 +1115,6 @@ export interface GoalOptions {
   shootEntryPick?: boolean
 
   /**
-   * **选位命中脚下时直接开 SHOOT**（缺省 false，A/B）：旧路径一律先发 NAVIGATE(stanceHop)，
-   * 即便 `pickStanceCell` 返回的就是玩家当前格，也要等下一次 replan（6/12 拍）才真正进 SHOOT，
-   * 整局里白白让出交火窗口。
-   */
-  shootEntryDirect?: boolean
-
-  /**
    * **选位器开段必须有当前火线**（缺省 false，A/B）：`shootEntryPick` 分支不要求「现在就能打到一辆」，
    * 开局敌车还在上方、玩家在底部时也会选一个脚下格起 SHOOT，把推进节奏换成原地站桩
    * （x202 从头整局接管 111 vs 默认 147：g193 k=74/98 每 24 拍有 12 拍 HOLD/SHOOT 空转）。
@@ -1543,32 +1184,6 @@ export interface GoalOptions {
 
   /** 选位器最多允许的敌方炮口覆盖数（0=旧严格；1=允许 1 个对枪/忽略 power 检查；99=忽略炮口过滤）。 */
   shootPickMuzzleAllow?: number
-
-  /**
-   * **据守续约同样用预测火线**（缺省 false，A/B）：`shootEntryPick` 选的是未来可达火线的格，
-   * 但旧续约只认 `anyInLine`（当前就有解），导致「选到未来格 → NAVIGATE → 下一拍 hasLine=false
-   * 续不上 → 永远进不了 SHOOT」的断层；打开后 predicted maxHitW ≥ `shootPickGateW` 也可续。
-   */
-  shootKeepPredict?: boolean
-
-  /**
-   * **选位先占当前格**（缺省 **false**，A/B）：`pickStanceCell` 若当前脚下格本身是合格候选
-   * （可通过、基地带内、分数 ≥ `shootPickMinScore`、不被炮口压），就直接选它，不再挪到
-   * 相邻格。快照口径评估（x202 · 380 个人类切入快照）可把同格从 19.2% 提到 **95.5%**；
-   * 但 back=20 闭环面板会把首次落点同格从 45.5% 压到 26.8%（时机略升），用户选择
-   * back=20 后缺省关；要复现快照口径 >90% 可显式设 true 或跑 `shoot-stance-eval.ts`。
-   */
-  shootPickStay?: boolean
-
-  /**
-   * **拦截位口径**（用户口径 2026-12-13「按敌人→基地走廊选位」）：开段和续段都用几何判据
-   * 而不是「预期分」——开段挑「站在外侧来车的走廊上、这条车道我能打穿」的格（`pickInterceptSpot`），
-   * 续段只问「走廊里还有没有朝基地走的外侧车」（`interceptHitsAt > 0`）。
-   */
-  shootIntercept?: boolean
-
-  /** 续段也用「走廊里还有没有车」判据（缺省 false = 仍用 `expect`）。 */
-  shootInterceptHold?: boolean
 
   /** 选位器的搜索半径（格，缺省 5；人类段尾位移 p50 3 / p90 9）。 */
   shootEntryWalk?: number
@@ -1659,14 +1274,6 @@ export interface GoalOptions {
 
   /** g143「先打眼前这辆」的半径（格，缺省 5）。 */
   closeRadius?: number
-
-  /**
-   * 基地无压力时先打「离玩家最近」的敌车（缺省 **false**，A/B 用）。
-   * 依据（同世界对比，命尽局）：人类只有 64.3% 的拍在打「离基地最近」的那辆，我们 85.2%；
-   * 双方都在打、但目标不同时 3446 拍里人类选的车离基地更远（p50 5 格）。
-   * 「无压力」= 没有任何活敌满足：dBase ≤ 8 / 裸奔弹道 / 能直射基地 / 紧贴环墙。
-   */
-  nearestWhenSafe?: boolean
 
   /**
    * 残血退回基地侧（HP ≤ 该值，缺省 0 = 关）：玩家残血且 5 格内还有活敌时，先给一个
@@ -1846,23 +1453,16 @@ export const DEFAULT_GOAL_CONTROLLER_OPTIONS = {
   baseSealMaxRun: 0,
   baseSealNear: 0,
   baseSealRing: 0,
-  baseSealStance: false,
-  baseThreatLock: false,
   blockAim: false,
   breachFire: false,
   coverRoute: false,
   coverStop: false,
   crossWait: true,
-  defendFarFallback: false,
-  defendStanceLock: false,
-  defendStanceStick: false,
   defendStanceWalk: 4,
   defendTargetHold: false,
   dodge: false,
-  dodgeShoot: false,
   endgameFlank: true,
   faceWaitBreak: false,
-  fireAdvance: false,
   fireRoute: true,
   fireStep: true,
   fireStepToward: true,
@@ -1873,7 +1473,6 @@ export const DEFAULT_GOAL_CONTROLLER_OPTIONS = {
   horizonTicks: 0,
   huntAnyTarget: true,
   huntBaseAhead: false,
-  huntBaseAheadLock: false,
   huntBaseFallback: true,
   huntBaseFallbackDist: 8,
   huntBaseFallbackMaxGoals: 2,
@@ -1886,50 +1485,32 @@ export const DEFAULT_GOAL_CONTROLLER_OPTIONS = {
   huntDangerRing: 2,
   huntEscort: false,
   huntEvade: true,
-  huntEvadeLowHp: false,
   huntEvadeMuzzle: true,
   huntEvadeMuzzleMinDist: 0,
   huntEvadeMuzzleMode: 'any',
-  huntEvadeMuzzleToward: false,
-  huntFaceEta: false,
   huntFaceWeight: 100,
   huntFinishW: 0,
-  huntFireWorth: false,
   huntFocusBias: 0,
-  huntHoldAim: false,
-  huntHoldCell: false,
   huntIceCommit: true,
-  huntIntercept: false,
   huntInterceptWait: 40,
-  huntLaneGate: false,
-  huntLocalCover: false,
   huntLoose: false,
   huntMultiCover: true,
   huntNearStance: true,
-  huntNoLosStep: false,
   huntPixelAlign: true,
   huntRelaxMatch: true,
   huntSafeStance: false,
-  huntSideSwitch: false,
   huntSoloTune: true,
-  huntSpray: false,
   huntStanceDist: 1,
-  huntStanceEta: false,
   huntStanceLock: false,
   huntStanceMax: 0,
-  huntStancePath: false,
   huntStanceStick: false,
-  huntTurnGate: false,
-  huntWait: false,
   huntWalkCap: 12,
-  huntWalkStance: false,
   huntWoundW: 0,
   laneStep: false,
   laneTiming: false,
   laneWait: false,
   leadReachCheck: true,
   muzzleGate: false,
-  muzzleGateAllowBaseLane: false,
   muzzleGateMinRing: 6,
   muzzleGateTicks: 12,
   opfireHunt: true,
@@ -1937,28 +1518,17 @@ export const DEFAULT_GOAL_CONTROLLER_OPTIONS = {
   replanEvery: 30,
   routeClear: false,
   safeEntry: true,
-  shootAimNearest: false,
-  shootAlignPx: false,
   shootCarve: false,
-  shootFireGate: false,
   shootFireGateCells: 0,
   shootFireGateTicks: 0,
   shootFireMaxCells: 0,
   shootFireStable: 0,
-  shootFireTiming: false,
   shootIdleClose: 0,
   shootIdleFace: false,
   shootLoose: true,
   shootLooseCells: 1,
-  shootPreFireEntry: false,
-  shootRouteFace: false,
-  shootRoutePredict: false,
-  shootSolutionOnly: false,
-  shootSpray: false,
-  shootSprayAim: false,
   shootSprayLead: 8,
   shootSprayNear: 0,
-  shootSprayNorthOnly: false,
   slackCombat: true,
   stallAbandonTicks: 0,
   stanceHold: 2,
@@ -1988,7 +1558,6 @@ export const DEFAULT_GOAL_OPTIONS = {
   multiHunt: 0,
   multiHuntBand: 0,
   nearBaseDist: 16,
-  nearestWhenSafe: false,
   opening: false,
   openingWindow: 900,
   pickupDetour: 6,
@@ -2002,13 +1571,10 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootAlignTakeoverOnly: false,
   shootCooldown: 60,
   shootDuel: false,
-  shootDuelAligned: false,
   shootEndgameOff: 0,
   shootEntryClearBase: 0,
   shootEntryDefendHold: 0,
-  shootEntryDirect: false,
   shootEntryEndgameOff: 0,
-  shootEntryFreshGate: false,
   shootEntryFreshWindow: 600,
   shootEntryMaxRemaining: 0,
   shootEntryMaxRow: 24,
@@ -2031,15 +1597,11 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootHopMinShootTicks: 90,
   shootHopTicks: 240,
   shootHorizon: 40,
-  shootIntercept: false,
-  shootInterceptHold: false,
-  shootKeepPredict: false,
   shootMaxDist: 0,
   shootMaxHitTicks: 0,
   shootMaxTicks: 0,
   shootMode: 'spot',
   shootNearGuard: 0,
-  shootOnlyPrimary: false,
   shootOpening: 1200,
   shootPickBaseW: 0.8,
   shootPickForwardW: 0,
@@ -2053,7 +1615,6 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootPickNeedLine: false,
   shootPickNorthW: 1.0,
   shootPickNowW: 2.0,
-  shootPickStay: false,
   shootPickStepW: 1.6,
   shootPlayerMaxBase: 0,
   shootPostDefMinHp: 0,
@@ -2066,7 +1627,6 @@ export const DEFAULT_GOAL_OPTIONS = {
   shootStaleTicks: 0,
   shootStand: false,
   shootStandMaxBase: 16,
-  shootStillOnly: false,
   shootWithHunt: false,
   stick: 0,
   woundedTargetW: 0,

@@ -5,8 +5,8 @@
 import { CELL } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
-import { pixelStepBlocked } from '../grid'
-import { HUNT_ICE_COMMIT_MIN_VEL, HUNT_ICE_COMMIT_TICKS } from '../tuning'
+import { pixelStepBlocked } from '../core/grid'
+import { HUNT_ICE_COMMIT_MIN_VEL, HUNT_ICE_COMMIT_TICKS } from '../contracts/tuning'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
 function onIce(world: World, player: Tank): boolean {

@@ -33,7 +33,7 @@
 import { BASE_POS, CELL } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
-import { cellShootsBase } from '../base-threat'
+import { cellShootsBase } from '../core/base-threat'
 import {
   freezeAllHuntGoals,
   freezePhaseOf,
@@ -50,11 +50,11 @@ import {
   defendThreats,
   downLaneFiringThreat,
   southLanePriorityThreat,
-} from '../defend-threat'
-import { baseThreatTank } from '../goal-base-alert'
-import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from '../goal-defend'
-import { dBaseOf, northLaneClear } from '../goal-geom'
-import { pickOpeningCell } from '../goal-opening'
+} from './defend-threat'
+import { baseThreatTank } from './goal-base-alert'
+import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
+import { dBaseOf, northLaneClear } from '../core/goal-geom'
+import { pickOpeningCell } from './goal-opening'
 import {
   HIGH_VALUE_PICKUPS,
   HIGH_VALUE_PICKUPS_ALERT,
@@ -68,8 +68,8 @@ import {
   safeDefendPickup,
   safeValuePickup,
   type PickupTarget,
-} from '../goal-pickup'
-import { matchKeyOf } from '../goal-set'
+} from './goal-pickup'
+import { matchKeyOf } from '../contracts/goal-set'
 import {
   anyInLine,
   basePressure,
@@ -79,23 +79,20 @@ import {
   pcCell,
   pickHopCellEV,
   pickStanceCell,
-  pickInterceptSpot,
-  interceptHitsAt,
   pickShootTarget,
   pickSnipeSpot,
-  predictCoverageAt,
   shootTickAt,
   uncoveredMuzzles,
-} from '../goal-shoot'
-import { threatScore } from '../goal-threat-score'
-import { centerCell, isShielded, tankCell } from '../grid'
-import { laneAhead } from '../seal'
+} from './goal-shoot'
+import { threatScore } from './goal-threat-score'
+import { centerCell, isShielded, tankCell } from '../core/grid'
+import { laneAhead } from '../core/seal'
 import type { AutoGoalOptions } from '../contracts/options'
 import type { GoalPlan, GoalPlanInput } from '../contracts/goal'
 import { normalizeGoals } from './goal-normalize'
 import { rankTargets, type TargetCandidate } from './target-priority'
 import { DEFAULT_GOAL_OPTIONS, resolveRuleEnv } from '../contracts/options'
-import { enemyLaneCovers } from '../threat'
+import { enemyLaneCovers } from '../predict/threat'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
@@ -103,7 +100,7 @@ import {
   GOAL_PICKUP,
   GOAL_SHOOT,
   type GoalTokenLike,
-} from '../types'
+} from '../contracts/types'
 
 /** 终局期门槛：剩余敌车数（含正在出生的，`world.enemiesRemaining`）≤ 该值即进入终局收尾。 */
 const ENDGAME_ENEMIES = 3
@@ -435,7 +432,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     0,
     Math.floor(opts.shootEntryDefendHold ?? DEFAULT_GOAL_OPTIONS.shootEntryDefendHold),
   )
-  const shootEntryFreshGate = opts.shootEntryFreshGate ?? DEFAULT_GOAL_OPTIONS.shootEntryFreshGate
   const shootEntryEndgameOff = Math.max(
     0,
     Math.floor(opts.shootEntryEndgameOff ?? DEFAULT_GOAL_OPTIONS.shootEntryEndgameOff),
@@ -448,10 +444,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     0,
     alignFallback ? 0 : (opts.shootPostDefMinHp ?? DEFAULT_GOAL_OPTIONS.shootPostDefMinHp),
   )
-  const shootEntryFreshWindow = Math.max(
-    0,
-    Math.floor(opts.shootEntryFreshWindow ?? DEFAULT_GOAL_OPTIONS.shootEntryFreshWindow),
-  )
   const shootNearGuard = Math.max(
     0,
     Math.floor(opts.shootNearGuard ?? DEFAULT_GOAL_OPTIONS.shootNearGuard),
@@ -459,7 +451,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   /** 提前拦截门的「玩家已在基地带」行下限（剂量扫描用；缺省 `APPROACH_MIN_PLAYER_ROW`）。 */
   const approachRow = opts.approachMinRow ?? APPROACH_MIN_PLAYER_ROW
   const shootDuel = opts.shootDuel ?? DEFAULT_GOAL_OPTIONS.shootDuel
-  const shootDuelAligned = opts.shootDuelAligned ?? DEFAULT_GOAL_OPTIONS.shootDuelAligned
   const shootReentry = opts.shootReentry ?? DEFAULT_GOAL_OPTIONS.shootReentry
   const shootEntryNoLine = opts.shootEntryNoLine ?? DEFAULT_GOAL_OPTIONS.shootEntryNoLine
   const shootEntryHorizon = Math.max(4, opts.shootEntryHorizon ?? shootHorizon)
@@ -493,7 +484,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   )
   const shootEntryPick =
     !alignFallback && (opts.shootEntryPick ?? DEFAULT_GOAL_OPTIONS.shootEntryPick)
-  const shootEntryDirect = opts.shootEntryDirect ?? DEFAULT_GOAL_OPTIONS.shootEntryDirect
   const shootPickNeedLine = opts.shootPickNeedLine ?? DEFAULT_GOAL_OPTIONS.shootPickNeedLine
   const shootPickMinExpect = Math.max(
     0,
@@ -521,10 +511,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     0,
     Math.floor(opts.shootPickMuzzleAllow ?? DEFAULT_GOAL_OPTIONS.shootPickMuzzleAllow),
   )
-  const shootKeepPredict = opts.shootKeepPredict ?? DEFAULT_GOAL_OPTIONS.shootKeepPredict
-  const shootPickStay = opts.shootPickStay ?? DEFAULT_GOAL_OPTIONS.shootPickStay
-  const shootIntercept = opts.shootIntercept ?? DEFAULT_GOAL_OPTIONS.shootIntercept
-  const shootInterceptHold = opts.shootInterceptHold ?? DEFAULT_GOAL_OPTIONS.shootInterceptHold
   const shootEntryWalk = Math.max(
     1,
     Math.floor(opts.shootEntryWalk ?? DEFAULT_GOAL_OPTIONS.shootEntryWalk),
@@ -679,42 +665,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     candidates,
   )
   let best: Tank | null = candidates.length > 0 ? candidates[0]!.tank : null
-  // 基地无压力时先打最近的（保留旧 A/B 选项；nearestWhenSafe 默认关）。
-  if ((opts.nearestWhenSafe ?? DEFAULT_GOAL_OPTIONS.nearestWhenSafe) && player && !close) {
-    let pressured = false
-    for (let i = 0; i < tanks.length; i++) {
-      const t = tanks[i]!
-      if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-      const tc = centerCell(t)
-      const lane = laneAhead(world, t)
-      if (
-        dBaseOf(t) <= 8 ||
-        lane === 'base' ||
-        lane === 'ring' ||
-        cellShootsBase(world, tc.col, tc.row)
-      ) {
-        pressured = true
-        break
-      }
-    }
-    if (!pressured) {
-      const pc = centerCell(player)
-      let near: Tank | null = null
-      let nearD = Infinity
-      for (let i = 0; i < tanks.length; i++) {
-        const t = tanks[i]!
-        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-        if (dBaseOf(t) > huntRadius) continue
-        const tc = centerCell(t)
-        const d = Math.abs(tc.col - pc.col) + Math.abs(tc.row - pc.row)
-        if (d < nearD) {
-          nearD = d
-          near = t
-        }
-      }
-      if (near) best = near
-    }
-  }
   if (close && closeSlack > 0 && (!best || dBaseOf(close) <= dBaseOf(best) + closeSlack))
     best = close
   // 目标粘滞（`stick`，默认 0）：上一份主 HUNT 目标还能打就继续打（只在基地安全时生效）。
@@ -922,7 +872,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // **防守刚结束的 SHOOT vs HUNT**（用户口径 2026-12-13）：用显式 `lastDefendFrame` 开 180 拍（±3s）窗口，
   // 不靠 `prev`（只活一次重规划）。先找附近 ≤4 格「现在就有直线」的格，再比收益（站位 vs 原地追）。
   const lastDef = opts.lastDefendFrame ?? DEFAULT_GOAL_OPTIONS.lastDefendFrame
-  const lastShootFrame = opts.lastShootFrame ?? DEFAULT_GOAL_OPTIONS.lastShootFrame
   let postDefBaseQuiet = true
   if (player) {
     for (let i = 0; i < tanks.length; i++) {
@@ -982,9 +931,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 任何敌车炮口射线上（只有 11.7% 在）——放行「1 个炮口互射」实测整局面板掉胜率（60 局：
     // 36 → 29），站定挨打的代价 > 多打一枪，所以仍按「有任何炮口压着就撤」。
     if (shootDuel) {
-      spotMuzzled = isShielded(player)
-        ? false
-        : uncoveredMuzzles(world, player, tanks, shootDuelAligned) > 0
+      spotMuzzled = isShielded(player) ? false : uncoveredMuzzles(world, player, tanks, false) > 0
     } else {
       spotMuzzled = false
       // 护盾期子弹打不穿盾 ⇒ 不需要因炮口覆盖撤出 SHOOT（用户口径 2026-12-17：不需要 dodge）。
@@ -1192,12 +1139,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       const hasLine = anyInLine(world, player, tanks)
       const holdCol = spotCell >= 0 ? spotCell % 25 : tc.col
       const holdRow = spotCell >= 0 ? (spotCell / 25) | 0 : tc.row
-      // `shootKeepPredict`（A/B）：预测火线达标也算「有仗打」（与选位器硬门同口径），
-      // 否则选位器选出的未来格在「当前无解」的等待拍会被 stale/60 拍上限立刻切掉。
-      const predOk =
-        shootKeepPredict &&
-        predictCoverageAt(world, player, tanks, holdCol, holdRow, 0).maxHitW >= shootPickGateW
-      const onLine = hasLine || predOk
+      const onLine = hasLine
       // 非防御主动出场①：基地前置预警（dBase≤N + 有进攻几何）⇒ 提前交回 HUNT，不等 defendThreats。
       if (shootExitPreBase > 0) {
         let preThreat = false
@@ -1245,34 +1187,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         (prevShootTok.untilFrame ?? Infinity) <= world.frame
       const recentDefend =
         shootEntryDefendHold > 0 && lastDef >= 0 && world.frame - lastDef <= shootEntryDefendHold
-      // 首次开段状态画像（x202 长 SHOOT 14 段起手：base120 / 满血 / c16=0）：只在「无近期 SHOOT」时要求，
-      // 再入段（距上次 SHOOT ≤ window）直接放行，避免拦掉长窗口中段被防守打断后的二次开段。
-      const freshEntry =
-        shootEntryFreshGate &&
-        !(lastShootFrame >= 0 && world.frame - lastShootFrame <= shootEntryFreshWindow)
       const endgameEntryBlocked =
         shootEntryEndgameOff > 0 && world.enemiesRemaining <= shootEntryEndgameOff
       const lowHpEntryBlocked =
         shootEntryMinHp > 0 && player !== null && player.hp < shootEntryMinHp
-      let freshBlocked = false
-      if (freshEntry && player) {
-        if (world.baseHp < 120) freshBlocked = true
-        else if (shootEntryClearBase > 0) {
-          for (let i = 0; i < tanks.length; i++) {
-            const t = tanks[i]!
-            if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-            if (dBaseOf(t) <= shootEntryClearBase) {
-              freshBlocked = true
-              break
-            }
-          }
-        }
-      }
       if (covered) {
-        const interceptHold = shootIntercept && shootInterceptHold
-        const expectOk = interceptHold
-          ? interceptHitsAt(world, player, tanks, spotCell) > 0
-          : expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
+        const expectOk =
+          expectAtCell(world, player, tanks, holdCol, holdRow, shootHoldHorizon) >= shootHoldMin
         // 选位器发来 stanceHop 且已到位（prev 是 NAVIGATE 不是 SHOOT）也算「据守中」，
         // 否则「picker 选未来格 → 到位后 hasLine=false → keepWhy 失效 → 退 HUNT → 下拍再
         // NAVIGATE」会永远进不了 SHOOT（x202 last1000 g61/g121：HUNT:12/NAVIGATE:12 无限交替）。
@@ -1311,36 +1232,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         }
       } else if (
         !recentDefend &&
-        !freshBlocked &&
-        !endgameEntryBlocked &&
-        !lowHpEntryBlocked &&
-        shootIntercept &&
-        cooldownUntil <= world.frame
-      ) {
-        const spot = pickInterceptSpot(world, player, tanks, shootEntryWalk, shootStandMaxBase, 16)
-        if (spot && coversCell(spot.cell, tc.col, tc.row)) {
-          goals.push({
-            type: GOAL_SHOOT,
-            targetKind: 1,
-            slot: 0,
-            cell: spot.cell,
-            untilFrame: world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
-          })
-          return goals
-        }
-        if (spot) {
-          goals.push({
-            type: GOAL_NAVIGATE,
-            targetKind: 1,
-            slot: 0,
-            cell: spot.cell,
-            stanceHop: true,
-          })
-          return goals
-        }
-      } else if (
-        !recentDefend &&
-        !freshBlocked &&
         !endgameEntryBlocked &&
         !lowHpEntryBlocked &&
         shootEntryPick &&
@@ -1376,7 +1267,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
               shootPickBaseW,
               shootPickForwardW,
               shootPickNearW,
-              shootPickStay,
+              false,
               shootPickNowW,
               shootPickLaneW,
               shootPickGateW,
@@ -1391,18 +1282,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
             ? -1
             : spot0
         if (spot >= 0) {
-          // 选中的就是脚下格 ⇒ 可直接开段（可选）；否则先走到位，由下一次 replan 的 covered 分支
-          // 确认站定格后再开 SHOOT（对齐人类先站位后切入的切换节奏，避免接管后 1 拍早切）。
-          if (shootEntryDirect && coversCell(spot, tc.col, tc.row)) {
-            goals.push({
-              type: GOAL_SHOOT,
-              targetKind: 1,
-              slot: 0,
-              cell: spot,
-              untilFrame: world.frame + (shootMaxTicks > 0 ? shootMaxTicks : shootHorizon),
-            })
-            return goals
-          }
+          // 先走到位，由下一次 replan 的 covered 分支确认站定格后再开 SHOOT
+          // （对齐人类先站位后切入的切换节奏，避免接管后 1 拍早切）。
           goals.push({
             type: GOAL_NAVIGATE,
             targetKind: 1,
@@ -1414,7 +1295,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         }
       } else if (
         !recentDefend &&
-        !freshBlocked &&
         !endgameEntryBlocked &&
         !lowHpEntryBlocked &&
         shootReentry &&
@@ -1504,7 +1384,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           t.allegiance === 'enemy' &&
           shootTickAt(world, player, t) >= 0 &&
           duelAdvantage(world, player, t, tanks) &&
-          ((opts.shootOnlyPrimary ?? DEFAULT_GOAL_OPTIONS.shootOnlyPrimary) || t.id === best.id)
+          t.id === best.id
         ) {
           const sc = centerCell(t)
           goals.push({
@@ -1537,15 +1417,6 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         const tc0 = centerCell(pick)
         if (Math.abs(tc0.col - pc0.col) + Math.abs(tc0.row - pc0.row) > maxD) pick = null
       }
-      if (pick && (opts.shootStillOnly ?? DEFAULT_GOAL_OPTIONS.shootStillOnly)) {
-        if (Math.abs(player.vx) + Math.abs(player.vy) > 0.05) pick = null
-      }
-      if (
-        pick &&
-        (opts.shootOnlyPrimary ?? DEFAULT_GOAL_OPTIONS.shootOnlyPrimary) &&
-        pick.id !== best.id
-      )
-        pick = null
       const maxHit = opts.shootMaxHitTicks ?? DEFAULT_GOAL_OPTIONS.shootMaxHitTicks
       if (pick && maxHit > 0) {
         const hit = shootTickAt(world, player, pick)
@@ -1620,4 +1491,4 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   return goals
 }
 
-export { baseThreatTank, mergeBaseThreat, type BaseThreatOptions } from '../goal-base-alert'
+export { baseThreatTank, mergeBaseThreat, type BaseThreatOptions } from './goal-base-alert'

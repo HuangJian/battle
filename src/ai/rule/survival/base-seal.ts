@@ -5,9 +5,9 @@
 import type { Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
-import { ringBricksLeft } from '../seal'
-import { acuteSealTarget, sealPlate, sealsLane } from '../seal'
-import { stepStatus, tankCell } from '../grid'
+import { ringBricksLeft } from '../core/seal'
+import { acuteSealTarget, sealPlate, sealsLane } from '../core/seal'
+import { stepStatus, tankCell } from '../core/grid'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 

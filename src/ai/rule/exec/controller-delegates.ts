@@ -16,14 +16,6 @@ import {
   crossWaitFor as crossWaitForFn,
   dodgedShotHitsBase as dodgedShotHitsBaseFn,
   tryDirectFire as tryDirectFireFn,
-  preFireEntry as preFireEntryFn,
-  enemyEnteringSoon as enemyEnteringSoonFn,
-  nearestLaneDir as nearestLaneDirFn,
-  routeOf as routeOfFn,
-  routeShotTick as routeShotTickFn,
-  routeLaneDir as routeLaneDirFn,
-  nearLaneEnemy as nearLaneEnemyFn,
-  fireGate as fireGateFn,
   laneHasEnemy as laneHasEnemyFn,
   classifyBlocked as classifyBlockedFn,
   footprintBlocked as footprintBlockedFn,
@@ -33,8 +25,6 @@ import {
   breachWorthwhile as breachWorthwhileFn,
   committedShotCanHit as committedShotCanHitFn,
   alignedShotExists as alignedShotExistsFn,
-  coverHoldTicks as coverHoldTicksFn,
-  localCoverAction as localCoverActionFn,
 } from './fire-control.ts'
 import {
   drive as driveFn,
@@ -46,7 +36,6 @@ import {
   replan as replanFn,
 } from './drive.ts'
 import {
-  huntLaneHold as huntLaneHoldFn,
   imminentLaneCount as imminentLaneCountFn,
   laneGate as laneGateFn,
   coverStepDir as coverStepDirFn,
@@ -84,8 +73,6 @@ import {
   spatialGoal as spatialGoalFn,
   escortHold as escortHoldFn,
   liveEnemies as liveEnemiesFn,
-  baseCritical as baseCriticalFn,
-  noLosStepTowardThreat as noLosStepTowardThreatFn,
 } from './stance-selector.ts'
 import {
   updateSuperItems as updateSuperItemsFn,
@@ -95,7 +82,6 @@ import {
 import { type BaseMove } from '../survival/survival'
 import { ControllerState } from './controller-state'
 import { type Direction } from '../../../constants'
-import { type RoutePoint } from '../../route-predict'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/pathfind'
 
@@ -168,38 +154,6 @@ export class ControllerDelegates extends ControllerState {
     return tryDirectFireFn(this as unknown as GoalController, player, goalType)
   }
 
-  preFireEntry(player: Tank, dir: Direction, enemies: readonly Tank[]): boolean {
-    return preFireEntryFn(this as unknown as GoalController, player, dir, enemies)
-  }
-
-  enemyEnteringSoon(player: Tank, dir: Direction, enemies: readonly Tank[], lead: number): boolean {
-    return enemyEnteringSoonFn(this as unknown as GoalController, player, dir, enemies, lead)
-  }
-
-  nearestLaneDir(player: Tank, enemies: readonly Tank[]): Direction | null {
-    return nearestLaneDirFn(this as unknown as GoalController, player, enemies)
-  }
-
-  routeOf(enemy: Tank): RoutePoint[] {
-    return routeOfFn(this as unknown as GoalController, enemy)
-  }
-
-  routeShotTick(player: Tank, enemy: Tank, dir: Direction): number {
-    return routeShotTickFn(this as unknown as GoalController, player, enemy, dir)
-  }
-
-  routeLaneDir(player: Tank, enemies: readonly Tank[]): Direction | null {
-    return routeLaneDirFn(this as unknown as GoalController, player, enemies)
-  }
-
-  nearLaneEnemy(player: Tank, dir: Direction, enemies: readonly Tank[], cells: number): boolean {
-    return nearLaneEnemyFn(this as unknown as GoalController, player, dir, enemies, cells)
-  }
-
-  fireGate(player: Tank, dir: Direction, enemies: readonly Tank[]): boolean {
-    return fireGateFn(this as unknown as GoalController, player, dir, enemies)
-  }
-
   laneHasEnemy(player: Tank, dir: Direction, enemies: readonly Tank[], maxAlong = 16): boolean {
     return laneHasEnemyFn(this as unknown as GoalController, player, dir, enemies, maxAlong)
   }
@@ -236,14 +190,6 @@ export class ControllerDelegates extends ControllerState {
     return alignedShotExistsFn(this as unknown as GoalController, player, target, dir)
   }
 
-  coverHoldTicks(px: number, py: number, enemy: Tank, dir: Direction): number {
-    return coverHoldTicksFn(this as unknown as GoalController, px, py, enemy, dir)
-  }
-
-  localCoverAction(player: Tank): Direction | 'stay' | null {
-    return localCoverActionFn(this as unknown as GoalController, player)
-  }
-
   drive(player: Tank): BaseMove {
     return driveFn(this as unknown as GoalController, player)
   }
@@ -270,10 +216,6 @@ export class ControllerDelegates extends ControllerState {
 
   replan(from: Cell, to: Cell, detour = false): boolean {
     return replanFn(this as unknown as GoalController, from, to, detour)
-  }
-
-  huntLaneHold(player: Tank, dir: Direction): boolean {
-    return huntLaneHoldFn(this as unknown as GoalController, player, dir)
   }
 
   imminentLaneCount(cells: Cell[], readyTicks: number, maxCells: number): number {
@@ -406,14 +348,6 @@ export class ControllerDelegates extends ControllerState {
 
   liveEnemies(): Tank[] {
     return liveEnemiesFn(this as unknown as GoalController)
-  }
-
-  baseCritical(tracked: Tank | undefined): boolean {
-    return baseCriticalFn(this as unknown as GoalController, tracked)
-  }
-
-  noLosStepTowardThreat(player: Tank): boolean {
-    return noLosStepTowardThreatFn(this as unknown as GoalController, player)
   }
 
   updateSuperItems(player: Tank): void {

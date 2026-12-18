@@ -5,7 +5,7 @@
  * 有 DEFEND 且多目标删 SHOOT；同身份 token 去重。`GoalRuntime` 与 `goal-planner` 共用。
  */
 import { canonicalRank } from '../contracts/goal-set'
-import { GOAL_DEFEND, GOAL_HUNT, GOAL_SHOOT, type GoalTokenLike } from '../types'
+import { GOAL_DEFEND, GOAL_HUNT, GOAL_SHOOT, type GoalTokenLike } from '../contracts/types'
 
 export function normalizeGoals(goals: readonly GoalTokenLike[]): GoalTokenLike[] {
   let next: GoalTokenLike[] = goals.slice()

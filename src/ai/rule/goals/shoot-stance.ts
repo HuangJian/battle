@@ -10,12 +10,12 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
-import { vertexForCell } from '../freeze'
-import { centerCell, isShielded, tankCell } from '../grid'
-import { SHOOT_DIRS, dBaseOf, northLaneClear } from '../goal-geom'
-import { enemyLaneCovers } from '../threat'
-import { shootClassAt } from '../lead'
-import { predictHitTickAt } from '../shot-model'
+import { vertexForCell } from './freeze-goals'
+import { centerCell, isShielded, tankCell } from '../core/grid'
+import { SHOOT_DIRS, dBaseOf, northLaneClear } from '../core/goal-geom'
+import { enemyLaneCovers } from '../predict/threat'
+import { shootClassAt } from '../predict/lead'
+import { predictHitTickAt } from '../core/shot-model'
 import {
   buildStanceContext,
   duelOkAtCell,

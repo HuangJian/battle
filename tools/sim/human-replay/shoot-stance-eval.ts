@@ -5,7 +5,7 @@
  *   bun tools/sim/human-replay/shoot-stance-eval.ts --games 202
  *
  * 口径：对 x202 每条 ≥min-len 拍的人类 SHOOT 段，在段首 `start` 拍的真实世界快照上
- * 调用 `pickStanceCell`（默认权重 + `shootPickStay` 开/关各跑一遍），与人类按下的
+ * 调用 `pickStanceCell`（默认权重），与人类按下的
  * 据守格（= 段首玩家所在格）比较。注意：这是**选位器口径**，不是接管闭环的实际落点；
  * 闭环落点（`long-shoot-cmp.ts`）会因 200 拍世界发散而低得多，二者不可混用。
  */

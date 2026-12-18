@@ -8,7 +8,7 @@ import type { TileMap } from '../../../game/TileMap'
 import type { Cell } from '../../../utils/grid-search'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { isPassable } from '../../../utils/grid-search'
-import { AIM_DIRS } from '../tuning'
+import { AIM_DIRS } from '../contracts/tuning'
 
 /**
  * 可走距离场（4 邻域 BFS，`isPassable` 同口径：砖/钢/水/基地挡）—— 站位可达性用。

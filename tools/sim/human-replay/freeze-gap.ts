@@ -128,7 +128,6 @@ function parseArgs(argv: string[]): Args {
       turnFire: argv.includes('--turn-fire'),
       avoidTankBody: argv.includes('--avoid-tank-body'),
       // 沿火线推进（缺省开，2026-12-12 用户口径；`--no-fire-advance` 回旧臂）。
-      fireAdvance: !argv.includes('--no-fire-advance'),
       // HUNT 停滞放弃（缺省 120 拍，2026-12-11 A/B：击杀 440→452、命中 1,220→1,241、拾取 173→179）；
       // `--stall-abandon 0` 回旧臂。
       stallAbandonTicks: num(argv, '--stall-abandon', 120),

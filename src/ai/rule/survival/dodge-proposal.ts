@@ -5,10 +5,10 @@
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { turnWillCommit } from '../../../utils/turn-gate'
-import { isShielded } from '../grid'
+import { isShielded } from '../core/grid'
 import { dodgeL0 } from '../dodge-l0'
-import { GOAL_SHOOT } from '../types'
-import { TURN_HOLD_TICKS } from '../tuning'
+import { GOAL_SHOOT } from '../contracts/types'
+import { TURN_HOLD_TICKS } from '../contracts/tuning'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
 export function dodgeProposal(
@@ -21,7 +21,7 @@ export function dodgeProposal(
   if (!ctx.config.dodge) return
   if (isShielded(player)) return
   if (ctx.turnFireDir) return
-  if (!ctx.config.dodgeShoot && ctx.goalType === GOAL_SHOOT) {
+  if (ctx.goalType === GOAL_SHOOT) {
     if (ctx.goalTargetKind === 2 || ctx.standingAtGoal) return
   }
   const d = dodgeL0(world, baseMove.dir, {

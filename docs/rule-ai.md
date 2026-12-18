@@ -6,35 +6,34 @@
 ## 一句话
 
 Rule AI 读 `World`，先定一个**有具体格子**的目标（打谁 / 守哪 / 捡哪），再让 `GoalController` 把玩家开过去并执行。
-两段式：**上层目标层**（`auto-goal.ts`）与**下层执行器**（`controller.ts`）。它不训练、不搜索、不评估候选动作，
+两段式：**上层目标层**（实现 `goals/goal-planner.ts`，经根门面 `auto-goal.ts` 导出）与**下层执行器**
+（实现 `exec/controller.ts`，经根门面 `controller.ts` 导出）。它不训练、不搜索、不评估候选动作，
 只在当前局面选一个目标；所有决策都是可解释的规则。
 
 God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选一个。两者并列，互不 import（除只读的 `World` 契约）。
 
 ## 目录（`src/ai/rule/`）
 
-| 文件 | 职责 |
-|---|---|
-| `index.ts` | 对外门面：目标枚举、`GoalController`、冰期编排、调度层 |
-| `auto-goal.ts` | **上层目标层编排器**：`inferGoals(world, opts) → GoalTokenLike[]`（选主威胁 → 守位 → 拾取 → 多槽 → SHOOT） |
-| `goal-threat-score.ts` | 主威胁打分：离基地近 / 裸奔弹道 / 能直射基地 / 贴身 / 残血 |
-| `goal-defend.ts` | DEFEND 模式的 HUNT 站位（`defendStanceCell`）+ 旧守位口径（`lowHpRetreat` 仍用） |
-| `goal-pickup.ts` | 顺路拾取（8 格内最近道具；16 格内且绕路 ≤ 6 格的也捡；freeze/bomb/fence 近处优先；`pickupValueBonus` 价值优先，基地受威胁时 fence 也算高价值） |
-| `goal-shoot.ts` | 站定狙击与狙击位（`shootMode='spot'/'enemy'`、对枪优势、价值排序） |
-| `goal-opening.ts` | 开局哨位（`opening` 臂，缺省关） |
-| `goal-base-alert.ts` | 基地威胁识别与 `mergeBaseThreat`（把能拆家的车提前） |
-| `goal-geom.ts` | 共用几何：基地距离、朝北长射界、从某格能否命中 |
-| `types.ts` | 目标枚举 `GOAL_*`、`GoalTokenLike`、`GoalControllerOptions`、统计 |
-| `controller.ts` | **下层执行器**：`GoalController` 本体（槽序仲裁、弹槽、看门狗、重锚、开火/走路） |
-| `defend-threat.ts` / `base-threat.ts` / `seal.ts` | DEFEND 五条判据的唯一实现 + 基地威胁/封路几何（上层与执行器共用） |
-| `threat.ts` | 威胁评分、炮口覆盖、压家判定 |
-| `tracking.ts` / `predict.ts` / `lead.ts` | 目标跟踪与射击预判 |
-| `freeze.ts` / `dispatch.ts` | 冰期（`world.freezeTimer > 0`）的阶段编排与执行器调度 |
-| `grid.ts` / `pathing.ts` / `motion.ts` / `aim.ts` / `fire-route.ts` | 几何闸门、A* 选站、微观动作、拦截射击、开火路线 |
-| `shot-model.ts` | **开火命中预测唯一物理核心**：真实炮口出生点、精确本拍弹速、逐拍离散、6px AABB、先地形后坦克；策略阈值留在 `aim.ts` / `controller.ts` |
-| `tuning.ts` | 全部魔法数（改数值先看这里） |
-| `goal-set.ts` | 目标槽契约与 `matchKey` 编解码（NN 语料与执行器共用） |
-| `dodge-l0.ts` | L0 保命层（弹道逼近时改判移动；缺省关，`--dodge` 打开） |
+依赖单向：`contracts → core → predict → nav/survival → goals → exec`（边界由 `tests/nn/rule-ai-module-boundaries.test.ts` 钉住，allowlist = 0）。
+根路径保留兼容门面（旧 import 不变）；`dodge-l0.ts` 原位不动（独立 L0 闪避，只 import `../perception`）。
+
+| 目录 | 文件 | 职责 |
+|---|---|---|
+| 根门面 | `index.ts` | 对外门面：目标枚举、`GoalController`、冰期编排、调度层 |
+| | `auto-goal.ts` `freeze.ts` `controller.ts` `pathing.ts` `types.ts` `goal-set.ts` `goal-shoot.ts` `tuning.ts` `goal-*.ts` `aim.ts` `threat.ts` `predict.ts` `lead.ts` `grid.ts` `seal.ts` `shot-model.ts` `fire-route.ts` `motion.ts` `base-threat.ts` `defend-threat.ts` `dispatch.ts` `tracking.ts` | 兼容重导出（实现已归位到下列子目录） |
+| `contracts/` | `types.ts` `options.ts` `tuning.ts` `goal.ts` `goal-set.ts` | 目标枚举/契约、分组选项与默认值（`resolveRuleEnv()` 是唯一 `process.env` 读取点）、全部魔法数、canonical 序 |
+| `core/` | `grid.ts` `shot-model.ts` `seal.ts` `base-threat.ts` `goal-geom.ts` `distance-field.ts` | 纯几何/物理核心（`shot-model` 为开火命中预测唯一物理核心：真实炮口出生点、精确本拍弹速、逐拍离散、6px AABB、先地形后坦克） |
+| `predict/` | `threat.ts` `lead.ts` `predict.ts` `aim.ts` `fire-route.ts` `safe-entry.ts` `stance-eval.ts` | 敌人运动/命中解/威胁/安全切入/站位评估等纯预测 |
+| `nav/` | `navigation.ts` `pathing.ts` `motion.ts` | 唯一 `findPath` 调用点（`navigation.ts`）、路径成本/缓存/`chooseAim`/`replan`、微观动作 |
+| `survival/` | `survival.ts` `proposal.ts` `base-seal.ts` `evade.ts` `ice-commit.ts` `dodge-proposal.ts` `corner-unlock.ts` | 机动仲裁：独立 `MoveProposal` + 优先级投票、`cancelFire` OR、仲裁后物理安全门 |
+| `goals/` | `goal-planner.ts` `target-priority.ts` `freeze-goals.ts` `goal-shoot.ts` `shoot-stance.ts` `goal-pickup.ts` `goal-defend.ts` `defend-threat.ts` `goal-base-alert.ts` `goal-threat-score.ts` `goal-opening.ts` `goal-identity.ts` `goal-normalize.ts` | 上层目标编排（`planGoals` 唯一入口；`rankTargets` 单一 tier 总排序；选位器 `shoot-stance`） |
+| `exec/` | `controller.ts` `controller-state.ts` `controller-delegates.ts` `goal-runtime.ts` `stance-selector.ts` `fire-control.ts` `drive.ts` `step-guards.ts` `super-items.ts` `dispatch.ts` `tracking.ts` | 执行器 tick 管线/状态提交/兼容访问器 + 运行期策略（`exec/controller.ts ≤ 1000` 行） |
+| 根 | `dodge-l0.ts` | L0 保命层（弹道逼近时改判移动；缺省关，`--dodge` 打开） |
+
+选项：`contracts/options.ts` 按模块分组（`ExecutorOptions` / `CombatOptions` / `NavigationOptions` / `SurvivalOptions`
+聚合为 `GoalControllerOptions`，另有 `AutoGoalOptions` / `FreezePolicyOptions` 与各默认表）。
+D1 A/Q1 A 已物理删除 47 个退伍历史实验开关（清单与保留理由见 `DECISIONS.md` §2026-12-18-rule-ai-retired-options）；
+现役与有单测覆盖的开关保留。
 
 调用方 import 门面：`import { GoalController, inferGoals } from '../../ai/rule'`。
 （`src/nn/` 只剩策略网络与训练侧：obs / 动作空间 / 掩码 / goal 语料导出。2026-12-12 之前这套代码住在
@@ -43,15 +42,20 @@ God AI（`src/ai/god/`）走另一条路：生成候选动作 → 打分 → 选
 ## 数据流
 
 ```
-World ──► inferGoals(world, opts) ──► GoalTokenLike[] ──► GoalController.setGoals()
-                                                            │
-                                         每 tick: getMoveDirection() / isFiring()
-                                                            ▼
-                                                      Simulation（唯一的 World 写者）
+World ──► planGoals(world, opts)（inferGoals 适配器）──► GoalTokenLike[] ──► GoalController.setGoals()
+                                                                              │
+                                 每 tick: drive() 出 BaseMove 草稿 → arbitrateSurvival()（proposal 投票）
+                                 → 单点提交 moveDir/heldDir/moveSrc → getMoveDirection() / isFiring()
+                                                                              ▼
+                                                                        Simulation（唯一的 World 写者）
 ```
 
-- 上层每 `every` 拍（面板缺省 12）重算一次；签名不变不重注入。
+- 上层每 `every` 拍（面板缺省 12）重算一次；签名不变不重注入。`planGoals` 是 normal/freeze/endgame 唯一编排入口，
+  `rankTargets` 是普通目标排序/威胁分级的唯一入口（`base_now > defend > base_ahead(带门控) > south_lane > close > general`，
+  保留 `GoalTokenLike.priority` 最优先）。
 - 下层执行器按 canonical 槽序执行；目标失效会弹槽。全部弹空 = `HOLD`。
+- 机动：`survival/survival.ts::arbitrateSurvival` 是唯一 `moveDir` 仲裁入口；`drive` 只出 `BaseMove` 草稿，
+  `exec/controller.ts` 单点提交状态。
 - 上层与下层都不碰 `World` 以外的状态，随机只走 `world.rng`。
 
 ## 怎么跑

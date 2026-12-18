@@ -549,7 +549,7 @@ export function runLongShoot(task: LongShootTask): LongShootRow | null {
       }
       const muz =
         gameTask.shootDuel === true
-          ? uncoveredMuzzles(w, pl, tanksNow, gameTask.shootDuelAligned === true) > 0
+          ? uncoveredMuzzles(w, pl, tanksNow, false) > 0
           : tanksNow.some((t) => enemyLaneCovers(w, t, pcC))
       const quietBase = gameTask.shootQuietBase ?? 12
       const baseBusy = tanksNow.some((t) => dBaseOf(t) <= quietBase)
@@ -624,7 +624,7 @@ export function runLongShoot(task: LongShootTask): LongShootRow | null {
           bumpGate('outerPressure')
         const muzzled =
           gameTask.shootDuel === true
-            ? uncoveredMuzzles(w, plNow, tanksNow, gameTask.shootDuelAligned === true) > 0
+            ? uncoveredMuzzles(w, plNow, tanksNow, false) > 0
             : tanksNow.some((t) => enemyLaneCovers(w, t, pcC))
         if (muzzled) bumpGate('muzzled')
         if (tanksNow.some((t) => dBaseOf(t) <= (gameTask.shootQuietBase ?? 12)))

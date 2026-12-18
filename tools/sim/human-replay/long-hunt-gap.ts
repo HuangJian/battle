@@ -680,7 +680,6 @@ for (let g = 0; g < raw.length; g++) {
         const wE = worldFromSnap(snap, s.stage)
         const ctl = new GoalController(wE, {
           unblockStep: !process.argv.includes('--no-unblock'),
-          huntWait: process.argv.includes('--hunt-wait'),
           crossWaitMax: num(process.argv, '--cross-wait-max', 12),
           huntFaceWeight: num(process.argv, '--face-weight', 100),
           huntNearStance: process.argv.includes('--near') ? true : undefined,
@@ -699,15 +698,12 @@ for (let g = 0; g < raw.length; g++) {
           muzzleGate: process.argv.includes('--muzzle-gate'),
           muzzleGateTicks: num(process.argv, '--muzzle-ticks', 12),
           muzzleGateMinRing: num(process.argv, '--muzzle-min-ring', 6),
-          muzzleGateAllowBaseLane: process.argv.includes('--lane-aware'),
-          huntLaneGate: process.argv.includes('--hunt-lane-gate'),
           huntStanceLock: process.argv.includes('--stance-lock'),
           huntMultiCover: process.argv.includes('--no-multi-cover')
             ? false
             : process.argv.includes('--multi-cover')
               ? true
               : undefined,
-          huntFireWorth: process.argv.includes('--fire-worth'),
           huntMultiCoverW: (() => {
             const i = process.argv.indexOf('--multi-cover-w')
             return i >= 0 ? Number(process.argv[i + 1]) : undefined
@@ -717,7 +713,6 @@ for (let g = 0; g < raw.length; g++) {
             : process.argv.includes('--evade-muzzle')
               ? true
               : undefined,
-          huntEvadeMuzzleToward: process.argv.includes('--evade-toward'),
           huntEvadeMuzzleCd: (() => {
             const i = process.argv.indexOf('--evade-muzzle-cd')
             return i >= 0 ? Number(process.argv[i + 1]) : undefined

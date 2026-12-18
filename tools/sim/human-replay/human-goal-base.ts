@@ -164,7 +164,6 @@ function makeCtl(w: ReturnType<typeof worldFromScenario>): GoalController {
     huntBaseFallbackWideGoals: args.fallbackWide,
     huntBaseFallbackRing: args.fallbackRing,
     huntBaseFallbackTrackedDist: args.fallbackTracked,
-    huntSideSwitch: args.sideSwitch,
     huntIceCommit: args.iceCommit,
   })
 }

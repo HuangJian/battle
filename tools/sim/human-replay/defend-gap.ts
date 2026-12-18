@@ -486,7 +486,6 @@ interface Args {
   dispatchMode: string
   /** 单目标臂是否开「基地裸奔封路」（`baseSeal`）。 */
   baseSeal: boolean
-  baseSealStance: boolean
   baseSealCells: number
   baseSealRing: number
   baseFlatFace: number
@@ -524,7 +523,6 @@ function parseArgs(argv: string[]): Args {
     limit: num('--limit', 0),
     dispatchMode: get('--dispatch-mode') ?? 'all',
     baseSeal: argv.includes('--base-seal'),
-    baseSealStance: argv.includes('--seal-stance'),
     baseSealCells: num('--seal-cells', 6),
     baseSealRing: num('--seal-ring', 0),
     baseFlatFace: num('--flat-face', 0),
@@ -704,7 +702,6 @@ for (let g = 0; g < raw.length; g++) {
         const wE = worldFromSnap(snap, s.stage)
         const ctl = new GoalController(wE, {
           baseSeal: args.baseSeal,
-          baseSealStance: args.baseSealStance,
           baseSealCells: args.baseSealCells,
           baseSealRing: args.baseSealRing,
           baseFlatFace: args.baseFlatFace,
@@ -717,7 +714,6 @@ for (let g = 0; g < raw.length; g++) {
           muzzleGate: args.muzzleGate,
           muzzleGateTicks: args.muzzleTicks,
           muzzleGateMinRing: args.muzzleMinRing,
-          muzzleGateAllowBaseLane: args.muzzleLaneAware,
           threatStepWindow: args.gateWindow > 0 ? args.gateWindow : undefined,
           huntMultiCover: args.noMultiCover ? false : undefined,
           huntEvadeMuzzle: args.noEvadeMuzzle ? false : undefined,
@@ -755,7 +751,6 @@ for (let g = 0; g < raw.length; g++) {
         const wD = worldFromSnap(snap, s.stage)
         const ctl = new GoalController(wD, {
           baseSeal: args.baseSeal,
-          baseSealStance: args.baseSealStance,
           baseSealCells: args.baseSealCells,
           baseSealRing: args.baseSealRing,
           baseFlatFace: args.baseFlatFace,
@@ -768,7 +763,6 @@ for (let g = 0; g < raw.length; g++) {
           muzzleGate: args.muzzleGate,
           muzzleGateTicks: args.muzzleTicks,
           muzzleGateMinRing: args.muzzleMinRing,
-          muzzleGateAllowBaseLane: args.muzzleLaneAware,
           threatStepWindow: args.gateWindow > 0 ? args.gateWindow : undefined,
           huntMultiCover: args.noMultiCover ? false : undefined,
           huntEvadeMuzzle: args.noEvadeMuzzle ? false : undefined,

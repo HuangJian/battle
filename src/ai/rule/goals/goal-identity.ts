@@ -6,10 +6,10 @@
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/pathfind'
-import { N } from '../tuning'
-import { A1_DRIFT_AGE_MAX, A1_DRIFT_MAX, A1_DRIFT_TICKS_PER_CELL } from '../tuning'
-import { centerCell, enemiesByDistance, tankCell } from '../grid'
-import { tierBits } from '../goal-set'
+import { N } from '../contracts/tuning'
+import { A1_DRIFT_AGE_MAX, A1_DRIFT_MAX, A1_DRIFT_TICKS_PER_CELL } from '../contracts/tuning'
+import { centerCell, enemiesByDistance, tankCell } from '../core/grid'
+import { tierBits } from '../contracts/goal-set'
 import type { GoalTokenLike } from '../contracts/goal'
 
 /** 按敌槽（1..4，像素距离排序）取敌人；槽越界/无敌人 ⇒ null。 */

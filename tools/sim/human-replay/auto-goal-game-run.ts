@@ -40,9 +40,7 @@ export interface GameTask {
   /** SHOOT 距离上限（格；0 = 不限）。 */
   shootMaxDist: number
   /** 只在玩家已经站定时给 SHOOT。 */
-  shootStillOnly: boolean
   /** SHOOT 只打主目标（否则退回 HUNT）。 */
-  shootOnlyPrimary: boolean
   /** SHOOT 的命中时长上限（拍；0 = 不限）。 */
   shootMaxHitTicks: number
   /** SHOOT 起始拍（`world.frame` 小于它时不给 SHOOT）。 */
@@ -72,7 +70,6 @@ export interface GameTask {
   shootEntryClearBase?: number
   /** 开段防守时态门（0=关；见 `AutoGoalOptions.shootEntryDefendHold`）。 */
   shootEntryDefendHold?: number
-  shootEntryFreshGate?: boolean
   shootEntryFreshWindow?: number
   shootPickMuzzleAllow?: number
   shootEntryEndgameOff?: number
@@ -94,7 +91,6 @@ export interface GameTask {
   closeBaseSlack: number
   /** 威胁打分里「贴身（≤3 格）」的加分；0 = 不看玩家距离。 */
   closeBonus: number
-  nearestWhenSafe: boolean
   lowHpRetreat: number
   defendDist: number
   ringDanger: number
@@ -106,18 +102,12 @@ export interface GameTask {
   stanceMax: number
   /** G1 保命层（缺省关；`--dodge` 打开）。 */
   dodge: boolean
-  /** SHOOT 也走 dodge（A/B；缺省关 = 站定不闪）。 */
-  dodgeShoot?: boolean
-  /** 对枪只放行正对着的那辆（A/B）。 */
-  shootDuelAligned?: boolean
   /** SHOOT 空转 N 拍后靠拢（0 = 关）。 */
   shootIdleClose: number
   /** 执行器空放枪门覆盖（缺省 = `BLIND_MIN_PROB`；0 = 允许盲射）。 */
   shootMinScore?: number
   /** SHOOT 清火线（缺省关；见 `GoalControllerOptions.shootCarve`）。 */
   shootCarve?: boolean
-  /** SHOOT 压制射击（缺省关；见 `GoalControllerOptions.shootSpray`）。 */
-  shootSpray?: boolean
   /** 对枪放行 / 据守不查安静门（缺省关；见 `AutoGoalOptions`）。 */
   shootDuel?: boolean
   /** 自选重入（缺省 false = 2026-12-13 面板缺省；A/B 用 `--shoot-reentry` 打开）。 */
@@ -158,10 +148,6 @@ export interface GameTask {
   shootPickGateW?: number
   /** 预测命中在选位打分里的附加权重（缺省 1；0 = 只用 nowHits）。 */
   shootPickFutureW?: number
-  /** 续约也认预测火线（缺省 false；见 `AutoGoalOptions.shootKeepPredict`）。 */
-  shootKeepPredict?: boolean
-  /** 选位命中脚下时直接开 SHOOT（缺省 false；见 `AutoGoalOptions.shootEntryDirect`）。 */
-  shootEntryDirect?: boolean
   /** 选位器开段必须有当前火线（缺省 false；见 `AutoGoalOptions.shootPickNeedLine`）。 */
   shootPickNeedLine?: boolean
   /** 选位器开段的最小预期（缺省 0 = 关；见 `AutoGoalOptions.shootPickMinExpect`）。 */
@@ -171,18 +157,9 @@ export interface GameTask {
   /** 本次运行处于接管人类目标集上下文（takeover 面板 runner 置 true；缺省 false）。 */
   takeover?: boolean
   /** 几何选位器 SHOOT 压过高价值 PICKUP。 */
-  /** 选位先占当前合格格（缺省 false；见 `AutoGoalOptions.shootPickStay`）。 */
-  shootPickStay?: boolean
-  shootIntercept?: boolean
-  shootInterceptHold?: boolean
-  shootSprayAim?: boolean
   shootSprayLead?: number
   shootFireMaxCells?: number
-  shootFireTiming?: boolean
   shootFireStable?: number
-  shootFireGate?: boolean
-  shootPreFireEntry?: boolean
-  shootSprayNorthOnly?: boolean
   shootFireGateCells?: number
   shootFireGateTicks?: number
   shootEntryWalk?: number
@@ -199,19 +176,14 @@ export interface GameTask {
   /** 空闲转向开放走廊（缺省关）。 */
   shootIdleFace?: boolean
   /** 只从有解路径开火（关盲射/压制/松射三条兜底）。 */
-  shootSolutionOnly?: boolean
   /** 寻路预射（按敌方 aiState 目标复刻贪心路线）。 */
-  shootRoutePredict?: boolean
   routeMaxFlight?: number
-  shootRouteFace?: boolean
   /** SHOOT 站位像素对齐。 */
-  shootAlignPx?: boolean
   /** 松射横向容差（格，缺省 1）。 */
   shootLooseCells?: number
   /** SHOOT 松射兜底（缺省 true）。 */
   shootLoose?: boolean
   /** 朝最近威胁压枪（无解时转向最贴的敌车车道）。 */
-  shootAimNearest?: boolean
   /** 压制射击的邻近门（格；0 = 关）。 */
   shootSprayNear?: number
   /** 长提前量放行门（缺省 `LEAD_MIN_PROB`）。 */
@@ -308,31 +280,19 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     // 追车需要绕侧/背命中面，全局加分 block12 −5 胜。`RULE_BLOCK=0` 回旧臂。
     huntBlockBase: Number(process.env.RULE_BLOCK ?? 9),
     dodge: task.dodge,
-    dodgeShoot: task.dodgeShoot === true,
     shootMinScore: task.shootMinScore ?? BLIND_MIN_PROB,
     shootIdleClose: task.shootIdleClose,
     shootCarve: task.shootCarve === true,
-    shootSpray: task.shootSpray === true,
-    shootSprayAim: task.shootSprayAim === true,
     shootFireMaxCells: task.shootFireMaxCells ?? 0,
-    shootFireTiming: task.shootFireTiming === true,
     shootFireStable: task.shootFireStable ?? 0,
-    shootFireGate: task.shootFireGate === true,
-    shootPreFireEntry: task.shootPreFireEntry === true,
-    shootSprayNorthOnly: task.shootSprayNorthOnly === true,
     shootFireGateCells: task.shootFireGateCells ?? 0,
     shootFireGateTicks: task.shootFireGateTicks ?? 0,
     shootSprayLead: task.shootSprayLead ?? 8,
     shootIdleFace: task.shootIdleFace === true,
-    shootSolutionOnly: task.shootSolutionOnly === true,
     shootSprayNear: task.shootSprayNear ?? 0,
-    shootAimNearest: task.shootAimNearest === true,
     shootLoose: task.shootLoose !== false,
     shootLooseCells: task.shootLooseCells ?? 1,
-    shootAlignPx: task.shootAlignPx === true,
-    shootRoutePredict: task.shootRoutePredict === true,
     routeMaxFlight: task.routeMaxFlight,
-    shootRouteFace: task.shootRouteFace === true,
     leadReachCheck: process.env.RULE_LEAD_REACH !== '0',
     leadMinProb: Number(process.env.RULE_LEAD_MIN ?? LEAD_MIN_PROB),
     crossWait: task.crossWait !== false,
@@ -370,30 +330,16 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     huntStanceLock: process.env.RULE_STANCE_LOCK === '1',
     huntAnyTarget: process.env.RULE_HUNT_ANY !== '0',
     // A/B（dev only）：防守产出 / 击杀转化的执行器旋钮（缺省全关，见 DOCS）。
-    huntHoldAim: process.env.RULE_HUNT_HOLDAIM === '1',
-    huntFireWorth: process.env.RULE_HUNT_FIREWORTH === '1',
-    huntFaceEta: process.env.RULE_HUNT_FACEETA === '1',
-    huntTurnGate: process.env.RULE_HUNT_TURNGATE === '1',
-    huntBaseAheadLock: process.env.RULE_HUNT_BASE_LOCK === '1',
     // 基地前瞻威胁（2026-12-14 缺省开）：只在「场上没有能直射基地的车」时接管站位，
     // 且玩家已在基地带（row≥18）。`RULE_BASE_AHEAD=0` 回旧臂。
     huntBaseAhead: process.env.RULE_BASE_AHEAD !== '0',
     huntLoose: process.env.RULE_HUNT_LOOSE === '1',
     huntFinishW: Number(process.env.RULE_HUNT_FINISH_W ?? 0),
     huntWoundW: Number(process.env.RULE_HUNT_WOUND ?? 0),
-    huntIntercept: process.env.RULE_HUNT_INTERCEPT === '1',
-    huntHoldCell: process.env.RULE_HUNT_HOLDCELL === '1',
-    huntWalkStance: process.env.RULE_HUNT_WALKSTANCE === '1',
-    baseThreatLock: process.env.RULE_BASE_THREAT_LOCK === '1',
     baseSeal: process.env.RULE_BASE_SEAL === '1',
-    baseSealStance: process.env.RULE_BASE_SEAL_STANCE === '1',
-    defendStanceStick: process.env.RULE_DEF_STICK === '1',
-    defendStanceLock: process.env.RULE_DEF_LOCK === '1',
     defendTargetHold: process.env.RULE_DEF_TARGET_HOLD === '1',
     huntFocusBias: Number(process.env.RULE_HUNT_FOCUS ?? 0),
     defendStanceWalk: Number(process.env.RULE_DEF_WALK ?? 4),
-    defendFarFallback: process.env.RULE_DEF_FAR === '1',
-    huntSideSwitch: process.env.RULE_SIDE_SWITCH === '1',
     baseRescue: process.env.RULE_BASE_RESCUE === '1',
     threatStepHunt: false,
     muzzleGate: false,
@@ -407,7 +353,6 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     opfireHunt: process.env.RULE_OPFIRE_HUNT !== '0',
     opfireLateral: Number(process.env.RULE_OPFIRE_LATERAL ?? 1),
     opfireMaxCells: Number(process.env.RULE_OPFIRE_MAX ?? 5),
-    huntSpray: process.env.RULE_HUNT_SPRAY === '1',
     huntNearStance: true,
     huntStanceMax: task.stanceMax,
     huntSoloTune: true,
@@ -439,8 +384,6 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootMode: 'enemy',
     shootWithHunt: true,
     shootMaxDist: 0,
-    shootStillOnly: false,
-    shootOnlyPrimary: false,
     shootMaxHitTicks: 12,
     // 对齐臂（pd50 + shootAlignTakeoverOnly）现为默认：接管上下文用对齐参数，
     // 从开局自跑（takeover=false）自动回落旧默认口径（147/202 不回退）。
@@ -468,7 +411,6 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootNearGuard: 0,
     shootDuel: false,
     shootCarve: false,
-    shootSpray: false,
     // 2026-12-15 用户口径「SHOOT 是 80% 关键、不能关」：保留 SHOOT，但只在
     // 当前有火线目标时开段；无当前线最多再等 60 拍（max/stale 60），交火中不因计时退出。
     shootReentry: true,
@@ -500,20 +442,13 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     shootPickLaneW: 0.8,
     shootPickGateW: 0,
     shootPickFutureW: 1,
-    shootKeepPredict: false,
-    shootEntryDirect: false,
-    shootPickStay: false,
     shootStaleTicks: 300,
     shootStaleByHit: true,
     shootHop: 0,
     shootIdleFace: false,
-    shootSolutionOnly: false,
     shootSprayNear: 0,
-    shootAimNearest: false,
     shootLoose: true,
     shootLooseCells: 1,
-    shootAlignPx: false,
-    shootRoutePredict: false,
     leadMinProb: undefined,
     crossWait: true,
     muzzleAim: false,
@@ -528,7 +463,6 @@ export function defaultGameTask(game: number, line: string, id = 0): GameTask {
     closeRadius: 5,
     closeBaseSlack: 0,
     closeBonus: 6,
-    nearestWhenSafe: false,
     // 残血回防（2026-12-14 缺省 75）：hp ≤75 且 5 格内有敌车 ⇒ 先退到能打到威胁的基地侧格。
     // 与站位粘滞一起把整局从 116 拉到 130；单开只有 115（见 DECISIONS）。
     lowHpRetreat: 75,
@@ -568,8 +502,6 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootHold: task.shootHold,
     shootWithHunt: task.shootWithHunt,
     shootMaxDist: task.shootMaxDist,
-    shootStillOnly: task.shootStillOnly,
-    shootOnlyPrimary: task.shootOnlyPrimary,
     shootMaxHitTicks: task.shootMaxHitTicks,
     shootAfterTick: task.shootAfterTick,
     shootEndgameOff: task.shootEndgameOff ?? 4,
@@ -586,7 +518,6 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootQuietBase: task.shootQuietBase,
     shootEntryClearBase: task.shootEntryClearBase ?? 0,
     shootEntryDefendHold: task.shootEntryDefendHold ?? 0,
-    shootEntryFreshGate: task.shootEntryFreshGate === true,
     shootEntryFreshWindow: task.shootEntryFreshWindow ?? 600,
     shootPickMuzzleAllow: task.shootPickMuzzleAllow ?? 0,
     shootEntryEndgameOff: task.shootEntryEndgameOff ?? 0,
@@ -597,7 +528,6 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootEntryMaxRow: task.shootEntryMaxRow ?? 23,
     shootNearGuard: task.shootNearGuard ?? 0,
     shootDuel: task.shootDuel === true,
-    shootDuelAligned: task.shootDuelAligned === true,
     shootReentry: task.shootReentry !== false,
     shootEntryNoLine: task.shootEntryNoLine === true,
     shootEntryHorizon: task.shootEntryHorizon,
@@ -618,15 +548,10 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     shootPickLaneW: task.shootPickLaneW ?? 0.8,
     shootPickGateW: task.shootPickGateW ?? 0,
     shootPickFutureW: task.shootPickFutureW ?? 1,
-    shootKeepPredict: task.shootKeepPredict === true,
-    shootEntryDirect: task.shootEntryDirect === true,
     shootPickNeedLine: task.shootPickNeedLine === true,
     shootPickMinExpect: task.shootPickMinExpect ?? 0,
     shootAlignTakeoverOnly: task.shootAlignTakeoverOnly !== false,
     takeover: task.takeover === true,
-    shootPickStay: task.shootPickStay === true,
-    shootIntercept: task.shootIntercept === true,
-    shootInterceptHold: task.shootInterceptHold === true,
     shootEntryWalk: task.shootEntryWalk ?? 1,
     shootHop: task.shootHop ?? 0,
     shootHopTicks: task.shootHopTicks ?? 240,
@@ -646,7 +571,6 @@ export function goalOptionsOf(task: GameTask): Parameters<typeof inferGoals>[1] 
     closeRadius: task.closeRadius,
     closeBaseSlack: task.closeBaseSlack,
     closeBonus: task.closeBonus,
-    nearestWhenSafe: task.nearestWhenSafe,
     lowHpRetreat: task.lowHpRetreat,
     defendDist: task.defendDist,
     ringDanger: task.ringDanger,

@@ -1,51 +1,51 @@
-import { frontIsBrick } from '../grid'
-import { carvePlan } from '../motion'
-import { slideAlongWall } from '../motion'
-import { hasShotSolution } from '../aim'
-import { THREAT_STEP_LANE_CELLS } from '../threat'
-import { inEnemyLane } from '../threat'
-import { THREAT_BULLET_PENALTY } from '../threat'
-import { threatAt } from '../threat'
-import { N } from '../tuning'
-import { THREAT_STEP_MAX_HOLDS } from '../threat'
-import { fireReady } from '../aim'
-import { STOP_FIRE_MAX_RUN } from '../tuning'
-import { HOLD_FIRE_MIN_PATH_CELLS } from '../tuning'
-import { HOLD_FIRE_MAX_TICKS } from '../tuning'
-import { SLACK_COMBAT_TICKS } from '../tuning'
-import { stepWouldBeHit } from '../threat'
-import { basePressure } from '../goal-shoot'
-import { ALIGN_MAX_TICKS } from '../tuning'
-import { southLanePriorityThreat } from '../defend-threat'
-import { SHOOT_NEXT_LEAD_TAKE } from '../tuning'
-import { SHOOT_NEXT_LEAD_KEEP } from '../tuning'
-import { SHOOT_TURN_ADVANTAGE } from '../tuning'
+import { frontIsBrick } from '../core/grid'
+import { carvePlan } from '../nav/motion'
+import { slideAlongWall } from '../nav/motion'
+import { hasShotSolution } from '../predict/aim'
+import { THREAT_STEP_LANE_CELLS } from '../predict/threat'
+import { inEnemyLane } from '../predict/threat'
+import { THREAT_BULLET_PENALTY } from '../predict/threat'
+import { threatAt } from '../predict/threat'
+import { N } from '../contracts/tuning'
+import { THREAT_STEP_MAX_HOLDS } from '../predict/threat'
+import { fireReady } from '../predict/aim'
+import { STOP_FIRE_MAX_RUN } from '../contracts/tuning'
+import { HOLD_FIRE_MIN_PATH_CELLS } from '../contracts/tuning'
+import { HOLD_FIRE_MAX_TICKS } from '../contracts/tuning'
+import { SLACK_COMBAT_TICKS } from '../contracts/tuning'
+import { stepWouldBeHit } from '../predict/threat'
+import { basePressure } from '../goals/goal-shoot'
+import { ALIGN_MAX_TICKS } from '../contracts/tuning'
+import { southLanePriorityThreat } from '../goals/defend-threat'
+import { SHOOT_NEXT_LEAD_TAKE } from '../contracts/tuning'
+import { SHOOT_NEXT_LEAD_KEEP } from '../contracts/tuning'
+import { SHOOT_TURN_ADVANTAGE } from '../contracts/tuning'
 import { TICK_MS } from '../../../constants'
-import { AIM_DIRS } from '../tuning'
-import { shootClassAt } from '../lead'
-import { baseInLine } from '../grid'
-import { GOAL_SHOOT } from '../types'
-import { completeGoal } from '../tracking'
-import { isBrick } from '../grid'
-import { GOAL_CARVE } from '../types'
-import { tankCell } from '../grid'
+import { AIM_DIRS } from '../contracts/tuning'
+import { shootClassAt } from '../predict/lead'
+import { baseInLine } from '../core/grid'
+import { GOAL_SHOOT } from '../contracts/types'
+import { completeGoal } from './tracking'
+import { isBrick } from '../core/grid'
+import { GOAL_CARVE } from '../contracts/types'
+import { tankCell } from '../core/grid'
 import { type BaseMove } from '../survival/survival'
-import { advanceGoal } from '../tracking'
-import { GOAL_NONE } from '../types'
-import { predictHitTick } from '../shot-model'
-import { stepStatus } from '../grid'
-import { muzzleOf } from '../lead'
-import { GOAL_PICKUP } from '../types'
-import { GOAL_ATTACK } from '../types'
-import { GOAL_HUNT } from '../types'
+import { advanceGoal } from './tracking'
+import { GOAL_NONE } from '../contracts/types'
+import { predictHitTick } from '../core/shot-model'
+import { stepStatus } from '../core/grid'
+import { muzzleOf } from '../predict/lead'
+import { GOAL_PICKUP } from '../contracts/types'
+import { GOAL_ATTACK } from '../contracts/types'
+import { GOAL_HUNT } from '../contracts/types'
 import type { Cell } from '../../../utils/pathfind'
 import { GRID } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
-import { centerCell } from '../grid'
+import { centerCell } from '../core/grid'
 import { type Direction } from '../../../constants'
 import { CELL } from '../../../constants'
-import { tankBlockingStep } from '../grid'
-import { pixelStepBlocked } from '../grid'
+import { tankBlockingStep } from '../core/grid'
+import { pixelStepBlocked } from '../core/grid'
 import { freezeShotDir } from '../predict/stance-eval'
 import type { Tank } from '../../../types'
 import type { GoalController } from './controller'
@@ -288,10 +288,6 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         : ctl.world.allTanks.find((t) => t.id === ctl.trackedId && t.alive)
     if (tr && ctl.freezeDrive(player, tr)) return
   }
-  // 贴脸无射界（`huntNoLosStep`）：连续无解且目标是近家威胁 ⇒ 找相邻一格有射界就挪。
-  if (goalType === GOAL_HUNT && ctl.huntNoLosStep && ctl.noSolRun >= 8) {
-    if (ctl.noLosStepTowardThreat(player)) return
-  }
 
   // SHOOT：**人类能开的枪，执行器也开**（2026-12-10 用户裁定）。
   // 关键约束来自引擎：`SimulationCombat` 在「本拍请求的转向被拒」时会
@@ -326,9 +322,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       }
     }
     const facingEligible =
-      !ctl.shootSolutionOnly &&
-      canFireFacing &&
-      (ctl.shootMinScore <= 0 || facingScore >= ctl.shootMinScore)
+      canFireFacing && (ctl.shootMinScore <= 0 || facingScore >= ctl.shootMinScore)
     // 两发视野：冷却后另一方向还有预判解 ⇒ 下一发还能打它，当前不必为小优势转头；
     // 没有 ⇒ 下一发可能只剩盲射，更愿意现在把这一发用在更优方向。
     let nextLeadElsewhere = 0
@@ -348,95 +342,12 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     if (facingEligible && !betterElsewhere) {
       ctl.setMove(null)
       ctl.shootIdleRun = 0
-      ctl.firing = !ctl.shootFireGate || ctl.fireGate(player, facing, enemies)
+      ctl.firing = true
       return
-    }
-    // **预测车道**（`shootRouteFace`）：没有射击解时，把炮口摆到「敌方路线最先拐进来」的那条道。
-    // 放在 blind 转向之前——否则「随便哪个方向有车」会先把炮口拽走，预测永远轮不到。
-    if (ctl.shootRouteFace) {
-      const rd = ctl.routeLaneDir(player, enemies)
-      if (rd && rd !== facing) {
-        ctl.setMove(rd)
-        return
-      }
     }
     if (bestDir && bestDir !== facing) {
       ctl.setMove(bestDir)
       return
-    }
-    // 只从「有解」路径开火：转向/清火线/空闲转向仍然做，但**不再盲射兜底**。
-    // 例外：**入口预射**（`shootSprayAim + shootPreFireEntry`）是「有时机的枪」——
-    // 敌车 2–5 格横向、正朝我这条道拐，且它进带的拍 ≈ 弹飞到那一列的拍（±2），
-    // 人类空带枪 62% 就是这一类（命中 27%）。它与盲射的区别是**有交会拍验证**。
-    if (ctl.shootSolutionOnly) {
-      if (ctl.shootSprayAim && ctl.shootPreFireEntry && !baseInLine(ctl.world, player, facing)) {
-        const m0 = muzzleOf(player, facing)
-        if (
-          shootClassAt(ctl.world, m0.x, m0.y, facing) === 'shoot' &&
-          ctl.preFireEntry(player, facing, enemies)
-        ) {
-          ctl.setMove(null)
-          ctl.firing = !ctl.shootFireGate || ctl.fireGate(player, facing, enemies)
-          return
-        }
-      }
-      if (ctl.shootCarve) {
-        const cd0 = ctl.carveLaneDir(player, enemies)
-        if (cd0 && cd0 !== facing) {
-          ctl.setMove(cd0)
-          return
-        }
-      }
-      if (ctl.shootIdleFace) {
-        const idle0 = ctl.openLaneDir(player, enemies)
-        if (idle0 && idle0 !== facing) {
-          ctl.stats.idleFaces += 1
-          ctl.setMove(idle0)
-          return
-        }
-      }
-      ctl.stats.silentNoLane += 1
-      ctl.stats.shootIdleTicks += 1
-      ctl.setMove(null)
-      return
-    }
-    // **朝最近威胁压枪**（`shootAimNearest`）：没有精确解时，转到「最近敌车横向最贴」的
-    // 通车车道再放，而不是朝当前朝向的空走廊放。人类空带枪 62% 打的是横向 2–3 格的车。
-    if (ctl.shootAimNearest) {
-      const pick = ctl.nearestLaneDir(player, enemies)
-      if (pick) {
-        if (pick !== facing) {
-          ctl.setMove(pick)
-          return
-        }
-        ctl.setMove(null)
-        ctl.firing = !ctl.shootFireGate || ctl.fireGate(player, facing, enemies)
-        return
-      }
-    }
-    // SHOOT 压制射击（A/B 2026-12-13）：车道通、车在车道带里 ⇒ 不等精确解，按冷却开火。
-    if (
-      (ctl.shootSpray || ctl.shootSprayAim) &&
-      (!ctl.shootSprayNorthOnly || facing === 'up') &&
-      !baseInLine(ctl.world, player, facing)
-    ) {
-      const fm2 = muzzleOf(player, facing)
-      const clear = shootClassAt(ctl.world, fm2.x, fm2.y, facing) === 'shoot'
-      // `shootSprayAim`：空走廊只在「敌车 ≤ lead 拍内进我这条车道」时才放（打入口）。
-      const nearOk =
-        ctl.shootSprayNear <= 0 || ctl.nearLaneEnemy(player, facing, enemies, ctl.shootSprayNear)
-      const ready = ctl.shootSprayAim
-        ? clear &&
-          nearOk &&
-          (ctl.shootPreFireEntry
-            ? ctl.preFireEntry(player, facing, enemies)
-            : ctl.enemyEnteringSoon(player, facing, enemies, ctl.shootSprayLead))
-        : clear && nearOk
-      if (ready) {
-        ctl.setMove(null)
-        ctl.firing = !ctl.shootFireGate || ctl.fireGate(player, facing, enemies)
-        return
-      }
     }
     // SHOOT 清火线（用户口径 2026-12-13）：四向都没有射击解、但某一向只隔砖、砖后这条
     // 车道里有敌车 ⇒ 先凿开。人类首个 SHOOT 段 68.9 拍照样带 CARVE 标签。
@@ -445,7 +356,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       if (cd) {
         if (cd === facing) {
           ctl.setMove(null)
-          ctl.firing = !ctl.shootFireGate || ctl.fireGate(player, facing, enemies)
+          ctl.firing = true
           return
         }
         ctl.setMove(cd)
@@ -482,30 +393,6 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         const pref: Direction =
           Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up'
         ctl.setMove(ctl.safeStep(player, pref))
-        return
-      }
-    }
-    // **像素级对齐站位格**（`shootAlignPx`，A/B）：SHOOT 的「站位格」现在只当评分参考——
-    // 车停在「第一次能开火」的地方，`drive()` 从不走到格上。实测（x202 · 1798 段 · 段首
-    // 注入人类站位）规则与人类的像素位置中位差 **30.7px**、行/列中位错 **1 格**；把车摆到
-    // 人类那一格后，同一段命中 1.34 → **1.80**/段（击杀 0.46 → 0.59）。所以「站到位」本身
-    // 就是射击效率的一部分。这里只在**这一拍没有射击解**时挪（有解先打，不误战机）。
-    if (ctl.shootAlignPx && goal && !player.moving) {
-      const dx = goal.col * CELL - player.x
-      const dy = goal.row * CELL - player.y
-      const dir: Direction | null =
-        Math.abs(dx) > 4
-          ? dx > 0
-            ? 'right'
-            : 'left'
-          : Math.abs(dy) > 4
-            ? dy > 0
-              ? 'down'
-              : 'up'
-            : null
-      if (dir && !pixelStepBlocked(ctl.world, player, dir)) {
-        ctl.stats.alignSteps += 1
-        ctl.setMove(dir)
         return
       }
     }
@@ -631,20 +518,6 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     }
   }
 
-  // HUNT「火线覆盖」局部搜索（`huntLocalCover`，A/B 缺省关）：只在「停 / 四向 1 格」里
-  // 挑「下一发更有价值」的动作，不向目标/站位长距离移动。五向都覆盖不到才回退原逻辑。
-  if (ctl.huntLocalCover && goalType === GOAL_HUNT && !ctl.carveCell && !ctl.turnFireDir) {
-    const act = ctl.localCoverAction(player)
-    if (act === 'stay') {
-      ctl.setMove(null)
-      return
-    }
-    if (act) {
-      ctl.setMove(act)
-      return
-    }
-  }
-
   // HUNT「平行伴行」（A/B，缺省关）：已在目标旁侧走廊 ⇒ 停走伴行，
   // 开火交给上面的 `tryDirectFire`（冷却好、射线够到就打；人类连招的「并行→侧击/背击」）。
   if (ctl.huntEscort && goalType === GOAL_HUNT) {
@@ -758,19 +631,6 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       }
     }
   }
-
-  // HUNT 进线时机门（`huntLaneGate`）：下一步的新前缘在「马上要开火」的敌车轴线上、而原地
-  // 安全 ⇒ 停一拍等它把这一枪打出去。只停不改向（改向会把路径拽偏，见 `huntLaneHold`）。
-  if (ctl.huntLaneGate && goalType === GOAL_HUNT && !ctl.carveCell && !ctl.turnFireDir) {
-    if (ctl.huntLaneHold(player, dir)) {
-      ctl.huntLaneHoldRun += 1
-      ctl.stats.huntLaneHolds += 1
-      ctl.setMove(null)
-      if (ctl.opportunisticFire(player)) ctl.firing = true
-      return
-    }
-  }
-  ctl.huntLaneHoldRun = 0
 
   // 提前规避（threat.ts）：先算出本拍真正要迈的方向 —— 路径首步的落点若与敌弹时间
   // 对齐，就换成「仍朝目标、落点安全」的可行方向；**不停步**（停步会被子弹追上来，

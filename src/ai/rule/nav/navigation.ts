@@ -21,17 +21,17 @@ import {
   N,
   TANK_BODY_PENALTY,
   TURN_COST_CELLS,
-} from '../tuning'
+} from '../contracts/tuning'
 import {
   buildCoverBonus,
   buildThreatCosts,
   COVER_ROUTE_BONUS_COOLING,
   THREAT_LANE_MAX_CELLS,
   THREAT_LANE_PENALTY,
-} from '../threat'
-import { buildFireBonus } from '../fire-route'
-import { isBrick, tankCell } from '../grid'
-import { GOAL_ATTACK, GOAL_HUNT } from '../types'
+} from '../predict/threat'
+import { buildFireBonus } from '../predict/fire-route'
+import { isBrick, tankCell } from '../core/grid'
+import { GOAL_ATTACK, GOAL_HUNT } from '../contracts/types'
 import { DEFAULT_GOAL_CONTROLLER_OPTIONS } from '../contracts/options'
 
 /** 路线长度「不可达」哨兵（与 goals/freeze-goals 既有口径一致）。 */

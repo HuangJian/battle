@@ -12,8 +12,8 @@ import {
   snappedOverlapTank,
   snappedStepOverlapTank,
   overlappingTank,
-} from '../grid'
-import { AIM_DIRS, OPPOSITE, TURN_HOLD_TICKS } from '../tuning'
+} from '../core/grid'
+import { AIM_DIRS, OPPOSITE, TURN_HOLD_TICKS } from '../contracts/tuning'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
 /** 边角脱离方向（旧 controller.cornerAwayDir；oppDir 为参考方向，物理门传临时赢家）。 */

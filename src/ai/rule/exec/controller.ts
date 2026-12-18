@@ -7,19 +7,25 @@ import {
   SURVIVAL_REASON,
   arbitrateSurvival,
 } from '../survival/survival'
-import { TURN_HOLD_TICKS } from '../tuning'
-import { shootClassAt, muzzleOf } from '../lead'
-import { snappedOverlapTank, overlappingTank, ownBaseBlocked, baseInLine, tankCell } from '../grid'
+import { TURN_HOLD_TICKS } from '../contracts/tuning'
+import { shootClassAt, muzzleOf } from '../predict/lead'
+import {
+  snappedOverlapTank,
+  overlappingTank,
+  ownBaseBlocked,
+  baseInLine,
+  tankCell,
+} from '../core/grid'
 import { cornerAwayDir } from '../survival/corner-unlock'
-import { fireReady } from '../aim'
-import { advanceGoal, checkHit, reanchor } from '../tracking'
-import { type GoalRuntimeIO } from '../exec/goal-runtime'
+import { fireReady } from '../predict/aim'
+import { advanceGoal, checkHit, reanchor } from './tracking'
+import { type GoalRuntimeIO } from './goal-runtime'
 import {
   GOAL_NONE,
   type GoalControllerOptions,
   type GoalControllerStats,
   type GoalTokenLike,
-} from '../types'
+} from '../contracts/types'
 import type { InputLike } from '../../../game/Input'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
@@ -711,14 +717,6 @@ export class GoalController extends ControllerDelegates implements InputLike {
   /** 这一向的 2 格宽车道带里、`maxAlong` 以内有没有敌车。 */
 
   /** 从车身沿 `dir` 还能走几格（砖/钢/基地挡）。 */
-
-  /**
-   * 贴脸无射界侧移（`huntNoLosStep`）：连续无解、且当前目标是「近家威胁」（离基地 ≤8 格）时，
-   * 在四向相邻格里找**挪过去之后任一方向能打到它**的那一格，先挪一格（不换目标、不换站位）。
-   *
-   * 依据（2026-12-12 终局 8 段逐拍）：g97 最近 3 格却有 88 拍四向全 -1（朝下就是自家环墙）；
-   * g129 87 拍墙挡 + 17 拍射线先撞自家基地。执行器在环墙边反复贴墙/朝砖开火，不会换一条火线。
-   */
 
   /**
    * HUNT 站位（带缓存）：敌人格/朝向不变时复用 ≤ `STANCE_REFRESH_TICKS` 拍。

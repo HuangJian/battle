@@ -13,7 +13,7 @@
  *
  * 与 `TacticalIntelligence` 的关系（两处刻意不同，都是「去掉随机」）：
  *   · `routeNoise` / `CORRIDOR_ESCAPE_CHANCE` 不建模 —— 那是「它可能不按最优走」，
- *     由调用方用较低命中概率（`tuning.ROUTE_SHOT_PROB`）折价；
+ *     由调用方用较低命中概率折价；
  *   · `dirScore` 的**打分步长是 `CELL`（16px）**、可行性检查是 `TANK`（32px）——
  *     首版按 TANK 打分，准确率反而低于「一直朝前走」的基线（24% vs 44%），这里逐字复刻。
  */

@@ -1,60 +1,50 @@
 import { type Direction } from '../../../constants'
-import { type RoutePoint } from '../../route-predict'
-import { BASE_POS } from '../../../constants'
-import { shotSolutionAt } from '../aim'
 import { GRID } from '../../../constants'
-import { routePosAt } from '../../route-predict'
-import { shotSpawnAtY } from '../shot-model'
-import { BULLET } from '../../../constants'
-import { shotSpawnAtX } from '../shot-model'
-import { ROUTE_PREDICT_STEPS } from '../tuning'
-import { predictRoute } from '../../route-predict'
-import { FACE_WAIT_BREAK_TICKS } from '../tuning'
-import { STANCE_HOLD_NEAR } from '../tuning'
-import { looseShotDir } from '../lead'
-import { hitFaceScore } from '../aim'
-import { centerCell } from '../grid'
-import { hitAfterSpawnInvuln } from '../aim'
-import { ROUTE_SHOT_PROB } from '../tuning'
-import { FROZEN_SAFE_PX } from '../tuning'
-import { predictHitTickAt } from '../shot-model'
-import { SOUTH_CHASE_MIN_DIST } from '../defend-threat'
-import { southLanePriorityThreat } from '../defend-threat'
-import { GOAL_ATTACK } from '../types'
-import { GOAL_SHOOT } from '../types'
-import { baseOrRingInLine } from '../grid'
-import { bottomRowLaneThreat } from '../defend-threat'
-import { laneAhead } from '../seal'
-import { leadProbability } from '../lead'
-import { AIM_PREDICT_MAX_TICKS } from '../tuning'
-import { AIM_HORIZON_TICKS } from '../tuning'
-import { TURNFIRE_COOLDOWN_TICKS } from '../tuning'
-import { TURNFIRE_HOLD_TICKS } from '../tuning'
-import { SLACK_COMBAT_TICKS } from '../tuning'
+import { FACE_WAIT_BREAK_TICKS } from '../contracts/tuning'
+import { STANCE_HOLD_NEAR } from '../contracts/tuning'
+import { looseShotDir } from '../predict/lead'
+import { hitFaceScore } from '../predict/aim'
+import { centerCell } from '../core/grid'
+import { hitAfterSpawnInvuln } from '../predict/aim'
+import { FROZEN_SAFE_PX } from '../contracts/tuning'
+import { predictHitTickAt } from '../core/shot-model'
+import { SOUTH_CHASE_MIN_DIST } from '../goals/defend-threat'
+import { southLanePriorityThreat } from '../goals/defend-threat'
+import { GOAL_ATTACK } from '../contracts/types'
+import { GOAL_SHOOT } from '../contracts/types'
+import { baseOrRingInLine } from '../core/grid'
+import { bottomRowLaneThreat } from '../goals/defend-threat'
+import { laneAhead } from '../core/seal'
+import { leadProbability } from '../predict/lead'
+import { AIM_PREDICT_MAX_TICKS } from '../contracts/tuning'
+import { AIM_HORIZON_TICKS } from '../contracts/tuning'
+import { TURNFIRE_COOLDOWN_TICKS } from '../contracts/tuning'
+import { TURNFIRE_HOLD_TICKS } from '../contracts/tuning'
+import { SLACK_COMBAT_TICKS } from '../contracts/tuning'
 import { turnWillCommit } from '../../../utils/turn-gate'
-import { AIM_DIRS } from '../tuning'
-import { isDefendThreat } from '../defend-threat'
-import { tankBlockingStep } from '../grid'
-import { stepStatus } from '../grid'
-import { TURNFIRE_MIN_PATH_CELLS } from '../tuning'
-import { ROUTE_CLEAR_BONUS } from '../tuning'
-import { shotSolution } from '../aim'
-import { TURNFIRE_LATERAL_CELLS } from '../tuning'
-import { nextShotSpeed } from '../shot-model'
-import { ROUTE_CLEAR_CELLS } from '../tuning'
+import { AIM_DIRS } from '../contracts/tuning'
+import { isDefendThreat } from '../goals/defend-threat'
+import { tankBlockingStep } from '../core/grid'
+import { stepStatus } from '../core/grid'
+import { TURNFIRE_MIN_PATH_CELLS } from '../contracts/tuning'
+import { ROUTE_CLEAR_BONUS } from '../contracts/tuning'
+import { shotSolution } from '../predict/aim'
+import { TURNFIRE_LATERAL_CELLS } from '../contracts/tuning'
+import { nextShotSpeed } from '../core/shot-model'
+import { ROUTE_CLEAR_CELLS } from '../contracts/tuning'
 import { DIR_VECTORS } from '../../../utils/direction'
-import { tankCell } from '../grid'
-import { predictHitTick } from '../shot-model'
-import { OPFIRE_LATERAL_CELLS } from '../tuning'
-import { OPFIRE_MAX_CELLS } from '../tuning'
+import { tankCell } from '../core/grid'
+import { predictHitTick } from '../core/shot-model'
+import { OPFIRE_LATERAL_CELLS } from '../contracts/tuning'
+import { OPFIRE_MAX_CELLS } from '../contracts/tuning'
 import type { Cell } from '../../../utils/pathfind'
-import { GOAL_HUNT } from '../types'
-import { fireReady } from '../aim'
-import { blindShotScore } from '../lead'
+import { GOAL_HUNT } from '../contracts/types'
+import { fireReady } from '../predict/aim'
+import { blindShotScore } from '../predict/lead'
 import { CELL } from '../../../constants'
-import { shootClassAt } from '../lead'
-import { muzzleOf } from '../lead'
-import { baseInLine } from '../grid'
+import { shootClassAt } from '../predict/lead'
+import { muzzleOf } from '../predict/lead'
+import { baseInLine } from '../core/grid'
 import type { Tank } from '../../../types'
 import type { GoalController } from './controller'
 /**
@@ -117,17 +107,6 @@ export function opportunisticFire(ctl: GoalController, player: Tank): boolean {
   ) {
     ctl.opfireFired = true
     return true
-  }
-  // HUNT 压走廊（`huntSpray`，A/B，缺省关 —— **实测否决**）：朝向车道通、枪已就绪 ⇒
-  // 带内没有敌车也扣扳机。提出时以为「人类开火拍 42.9% = 就绪即打」，A/B 否证：
-  // 开火拍只 24.9%→27.5%，子弹 +54%、空枪（未命中）174→950、击敌率 74.5%→45.9%、
-  // 胜 194→192 —— 那个 42.9% 是**按住扳机**的电平读数（见 `types.ts` 注释）。
-  if (ctl.huntSpray && ctl.world.state === 'playing' && fireReady(ctl.world, player)) {
-    const g = ctl.goals[ctl.goalIdx]
-    if (g && g.type === GOAL_HUNT) {
-      ctl.opfireFired = true
-      return true
-    }
   }
   return false
 }
@@ -586,10 +565,6 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   // 出生闪烁期也可锁定：DEFEND/HUNT 在出生位威胁基地时立即指向它；开火时刻由下面的
   // `hitAfterSpawnInvuln` 门控制（子弹到达时必须已落地，否则被无敌吞掉）。
   if (tracked && tracked.alive) targets.push(tracked)
-  // 用户 13:37 口径：tracked 是基地威胁 ⇒ 一直朝它开火直到死，不切去打别的车
-  // （`hunt-g125` 里 855 残血 45 后 97 拍里 exec 朝别处开了 2 枪，就是被别的车抢走了解）。
-  const lockedBaseThreat =
-    ctl.baseThreatLock && goalType === GOAL_HUNT && tracked && isDefendThreat(ctl.world, tracked)
   // 追击南下直射威胁期间「绝不转头开火」：非跟踪/非基地威胁车只允许沿当前炮口朝向
   // 前向开火（预判解仍走完整误差/提前量模型），禁止为它转向。
   const southNoTurn =
@@ -604,13 +579,6 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     southNoTurn &&
     (tracked === undefined || enemy.id !== tracked.id) &&
     !isDefendThreat(ctl.world, enemy)
-  // 基地前瞻威胁锁定（`huntBaseAheadLock`）：有车快架到基地射界 ⇒ 这一枪只考虑它。
-  // 不然还会按 face/tick 挑别的车（g125 里 855 残血 45 时 exec 转头去打下降中的 1084）。
-  const aheadThreat = ctl.huntBaseAheadLock && goalType === GOAL_HUNT ? ctl.baseAheadThreat() : null
-  if (aheadThreat) {
-    targets.length = 0
-    targets.push(aheadThreat)
-  }
   // DEFEND 南下回防底行威胁期间不为无基地威胁的敌人转头（用户 2026-12-17，g19 回放）：
   // 回防路上 `huntAnyTarget` 会把北/侧方无威胁敌车也塞进 targets，玩家于是掉头停步打它
   // （k=190/239/287 三次回头），回防被拖慢、基地/环墙接连挨打。
@@ -620,11 +588,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     ctl.defendingBottomRowTravel(player, tracked?.alive ? tracked : undefined)
   const travelDir = defendTravel ? ctl.travelDirOf(player) : null
   // SHOOT「见到谁打谁」；HUNT 由 `huntAnyTarget` 开关控制（A/B，缺省只打跟踪目标）。
-  if (
-    !aheadThreat &&
-    !lockedBaseThreat &&
-    (goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && ctl.huntAnyTarget))
-  ) {
+  if (goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && ctl.huntAnyTarget)) {
     for (const t of ctl.world.allTanks) {
       if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0) continue
       if (tracked && t.id === tracked.id) continue
@@ -700,15 +664,6 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         // 敌人会走出冻结框、又没有匀速解：仍按当面打（低概率），不白丢这一拍。
         tick = frozen
         prob = 0.3
-      } else if (ctl.shootRoutePredict) {
-        if (ctl.dodgedShotHitsBase(player, dir, enemy)) continue
-        // **寻路预射**：匀速直线完全无解时，按敌方自己的贪心路线算「它拐进我火线那一拍」。
-        // 这是 x202 里「模型无解」那 3,867 发（命中 13.9%，人类同几何 30.2%）的补丁：
-        // 人类打的是「这辆车会拐进来」，不是「它现在在哪」。
-        const pt = ctl.routeShotTick(player, enemy, dir)
-        if (pt < 0 || pt > ctl.routeMaxFlight) continue
-        tick = pt
-        prob = ROUTE_SHOT_PROB
       } else {
         continue
       }
@@ -725,30 +680,11 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
         const stable = rec ? ctl.world.frame - rec.since : 999
         if (alongS >= 5 && stable < ctl.shootFireStable) continue
       }
-      // 开火时机门（A/B）：远距离 + 主要横向移动 + 不是当面必中 ⇒ 这一枪不打（等它转成沿线走）。
-      if (ctl.shootFireTiming && !frozenSafe) {
-        const v = DIR_VECTORS[dir]
-        const ec2 = centerCell(enemy)
-        const pc2 = centerCell(player)
-        const alongCells = Math.abs(v.dx !== 0 ? ec2.col - pc2.col : ec2.row - pc2.row)
-        // 要求「朝我这边走」（沿向速度指向我），不只是「不横穿」：远距离外推对
-        // 转身/背离的目标误差最大，5–8 格实测 53% vs 人类 70%+。
-        const alongVel = v.dx !== 0 ? enemy.vx * v.dx : enemy.vy * v.dy
-        if (alongCells > 4 && alongVel > -speed * 0.7) continue
-      }
       const face = hitFaceScore(player, enemy, dir)
       // 用户 2026-12-12 口径「残血一发就死 / 正威胁基地优先级更高」：目标价值乘进命中概率。
       // 旧口径只按 prob/face/tick 排序 ⇒ 在同一段里把三辆厚血车各打掉 105 血、一辆都没杀死
       // （`hunt-g143-t5084` exec hits 5 kills 0，人类 hits 4 kills 1）。
-      const worth = ctl.huntFireWorth
-        ? (enemy.hp <= player.damage ? 2 : 1) +
-          (() => {
-            const lane = laneAhead(ctl.world, enemy)
-            return lane === 'base' || lane === 'ring' ? 2 : 0
-          })()
-        : ctl.huntFinishW > 1 && enemy.hp <= player.damage
-          ? ctl.huntFinishW
-          : 1
+      const worth = ctl.huntFinishW > 1 && enemy.hp <= player.damage ? ctl.huntFinishW : 1
       // 残血收口（A/B `huntWoundW`，缺省 0 = 关）：**≤2 发即死**的车加权 —— 同一段里
       // 我们 bang-bang 换车的证据（末 500 拍 x202，同窗）：命中段均长 1.88 vs 人类 2.23、
       // 单发段 48.3% vs 32.7%、回打旧目标 6.0% vs 2.5%、命中/杀 2.77 vs 2.50。
@@ -785,12 +721,10 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   if (!bestDir) {
     // 横穿时机：现在无解，但敌人 d 拍后会横穿当前射线，且 d 拍后这一枪真有解
     // ⇒ 主动持火，不把这一发换成低概率盲射。
-    // `huntWait`（2026-12-11）：把 SHOOT 的「横穿时机」借给 HUNT —— 此刻无解时，
-    // 若敌人再走几拍就会横穿**我已有射击解的那条射线**，就站住等它进线，而不是推进贴身。
-    // 与已被否决的 `laneWait` 区别：判据要求 `shootClassAt(muzzle) === 'shoot'`（线已经通），
-    // 且 `shot-model`（delay=d）证明「等 d 拍再打真有解」，不是笼统的「在开阔地等」。
-    const waitOk =
-      goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && (ctl.huntWait || ctl.soloHuntActive()))
+    // SHOOT 与单目标 HUNT（`soloHuntActive`）走这条：若敌人再走几拍就会横穿**我已有射击解的
+    // 那条射线**，就站住等它进线，而不是推进贴身。与 `laneWait` 区别：判据要求
+    // `shootClassAt(muzzle) === 'shoot'`（线已经通），且 `shot-model`（delay=d）证明「等 d 拍再打真有解」。
+    const waitOk = goalType === GOAL_SHOOT || (goalType === GOAL_HUNT && ctl.soloHuntActive())
     if (waitOk && ctl.crossWait && fireReady(ctl.world, player)) {
       const waitTargets = defendTravel
         ? targets.filter(
@@ -856,16 +790,8 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     // 2026-12-10（人类完成片段回放）：只在「更好的命中面就在脚边」时才为站位放弃这一枪。
     // 旧口径对远距离也等站位（`bestScore<=1 && stanceFace>=2` 不看距离），实测 HUNT
     // 整段预算都在走位、一枪不发；站位远时先打当前面，走到位再补背/侧击。
-    const walkTicks = stanceDist * (CELL / Math.max(0.5, player.speed))
     const waitForBetterFace =
-      stanceDist > 0 &&
-      stanceDist <= STANCE_HOLD_NEAR &&
-      ctl.stanceFace > bestScore &&
-      // `huntFaceEta`（A/B）：现在这一枪是**短枪**（≤12 拍）而走位更慢时，先打这一枪。
-      // 只放行短枪 —— 裸版「有解就打」会把 26 拍追尾枪也放出去，实测基地被拆 9→12。
-      (!ctl.huntFaceEta ||
-        !Number.isFinite(bestTick) ||
-        !(bestTick <= 12 && walkTicks > bestTick + 4))
+      stanceDist > 0 && stanceDist <= STANCE_HOLD_NEAR && ctl.stanceFace > bestScore
     if (waitForBetterFace) {
       // 「等更好面」死锁防护（A/B）：站位明明在脚边却到不了（被目标车身堵死）时，
       // 连续 FACE_WAIT_BREAK_TICKS 拍无位移就不再等，就地打当前解。
@@ -894,79 +820,14 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
   // HUNT 的 `forceMove(bestDir)` 绕过了方向保持闸 ⇒ 23 拍里 9 拍 `firing=1` 却零子弹
   // （2026-12-12 g125 逐拍；g97 1 拍）。这里先确认转向能提交：不能提交就只请求转向
   // （走 `setMove` 的 deferTurn），把这一枪留到下一拍，不白吞。
-  if (
-    ctl.huntTurnGate &&
-    ctl.baseCritical(tracked) &&
-    player.dir !== bestDir &&
-    !turnWillCommit(ctl.world, player, bestDir)
-  ) {
-    // 当前朝向有解 ⇒ 打当前朝向（不转），把这一枪用掉；没解才只转向。
-    // `g125` t=326–331 正是这样：855 在右侧 5 格有 22 拍解，但 bestDir 是上方另一辆车，
-    // 转向冷却未过 ⇒ 旧口径 `firing=1` 零子弹，855 溜过去拆家。
-    let altTick = -1
-    let altProb = 0
-    if (!baseInLine(ctl.world, player, player.dir)) {
-      for (let ti = 0; ti < targets.length; ti++) {
-        const sol = shotSolution(
-          ctl.world,
-          player,
-          nextShotSpeed(ctl.world, player),
-          targets[ti]!,
-          player.dir,
-        )
-        if (
-          !sol ||
-          ctl.dodgedShotHitsBase(player, player.dir, targets[ti]!) ||
-          !hitAfterSpawnInvuln(targets[ti]!, sol.tick)
-        )
-          continue
-        if (altTick < 0 || sol.tick < altTick) {
-          altTick = sol.tick
-          altProb = sol.prob
-        }
-      }
-    }
-    if (altTick >= 0 && altProb > 0) {
-      bestDir = player.dir
-      bestTick = altTick
-      bestProb = altProb
-      bestStraight = false
-      bestScore = 0
-    } else {
-      ctl.setMove(bestDir)
-      return true
-    }
-  }
   const ready = fireReady(ctl.world, player)
   if (goalType === GOAL_HUNT && !ready) {
-    // 冷却期「已对准就站定等这一枪」（`huntHoldAim`，A/B 缺省关）：`bestDir` 已通过命中概率/
-    // 站位筛选 ⇒ 这一枪迟早打得出；当前朝向也已对准 ⇒ 站定，比继续跑位少挨打
-    // （x185 hunt1 逐拍：两臂距离分布相同，差异全在移动占比 78% vs 50%）。
-    if (ctl.huntHoldAim && bestDir && player.dir === bestDir) {
-      ctl.setDraftMoveDir(null)
-      ctl.survivalState.heldDir = null
-      ctl.survivalState.heldTicks = 0
-      return true
-    }
     return false
   }
   if (player.dir === bestDir) {
-    // 沿火线推进（`fireAdvance`，A/B 缺省关）：这一枪的朝向就是路径首步 ⇒ 边走边打，
-    // 不原地停车（用户 2026-12-12：开火时沿火线向下一个敌人/道具靠近）。
-    if (
-      ctl.fireAdvance &&
-      goalType === GOAL_HUNT &&
-      ctl.path.length > 0 &&
-      ctl.path[0] === bestDir &&
-      stepStatus(ctl.world, player, bestDir) === 'free' &&
-      !tankBlockingStep(ctl.world, player, bestDir)
-    ) {
-      ctl.setMove(bestDir)
-    } else {
-      ctl.setDraftMoveDir(null)
-      ctl.survivalState.heldDir = null
-      ctl.survivalState.heldTicks = 0
-    }
+    ctl.setDraftMoveDir(null)
+    ctl.survivalState.heldDir = null
+    ctl.survivalState.heldTicks = 0
   } else {
     ctl.forceMove(bestDir)
   }
@@ -981,284 +842,6 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     }
   }
   return true
-}
-
-/**
- * **入口预射**：敌车横向距离 2–5 格、正朝我车道走，且「进带拍 d」与
- * 「弹飞到该列拍 t」相差 ≤2 —— 子弹正好在它进口的瞬间到达。
- */
-export function preFireEntry(
-  _ctl: GoalController,
-  player: Tank,
-  dir: Direction,
-  enemies: readonly Tank[],
-): boolean {
-  const tc = tankCell(player)
-  const v = DIR_VECTORS[dir]
-  const bv = Math.max(0.5, player.bulletSpeed)
-  for (const e of enemies) {
-    const ec = Math.floor((e.x + e.w / 2) / 16)
-    const er = Math.floor((e.y + e.h / 2) / 16)
-    const along = v.dx !== 0 ? (ec - tc.col) * v.dx : (er - tc.row) * v.dy
-    const across = v.dx !== 0 ? er - tc.row : ec - tc.col
-    if (along < 3 || along > 16) continue
-    const av = Math.abs(v.dx !== 0 ? (e.vy ?? 0) : (e.vx ?? 0))
-    if (av < 0.2) continue
-    const dist = Math.abs(across) - 1
-    if (dist < 1 || dist > 5) continue
-    const toward = across * (v.dx !== 0 ? (e.vy ?? 0) : (e.vx ?? 0))
-    if (toward >= 0) continue
-    const enterTicks = (dist * CELL) / av
-    const travelTicks = (along * CELL) / bv
-    if (Math.abs(enterTicks - travelTicks) <= 2) return true
-  }
-  return false
-}
-
-/**
- * 敌车是否会在 `lead` 拍内**进入**我这条车道带（现在还不在带里，但正朝带里走）。
- * 用速度外推：沿向距离 `along` 是负的（在身后/侧后）或大于 1（在前面），
- * 逐拍推进 `lead` 次看它会不会落进 [-1, 1] 的横向带里。
- */
-export function enemyEnteringSoon(
-  _ctl: GoalController,
-  player: Tank,
-  dir: Direction,
-  enemies: readonly Tank[],
-  lead: number,
-): boolean {
-  if (lead <= 0) return false
-  const tc = tankCell(player)
-  const v = DIR_VECTORS[dir]
-  const bv = Math.max(0.5, player.bulletSpeed)
-  for (let i = 0; i < enemies.length; i++) {
-    const e = enemies[i]!
-    const ec0 = centerCell(e)
-    const along0 = v.dx !== 0 ? (ec0.col - tc.col) * v.dx : (ec0.row - tc.row) * v.dy
-    const across0 = v.dx !== 0 ? ec0.row - tc.row : ec0.col - tc.col
-    if (along0 < 1 || along0 > 16) continue
-    // 精确对位：找「它第一次进入我车道带」的拍 d，以及子弹飞到那一刻位置的拍 t，
-    // 只有 |d − t| ≤ 2 才开火（进带后 ≤2 拍内弹到）——「进带即开」会把枪全废在带口。
-    if (Math.abs(across0) > 3) continue
-    for (let d = 1; d <= lead; d++) {
-      const xx = e.x + (e.vx ?? 0) * d
-      const yy = e.y + (e.vy ?? 0) * d
-      const c2 = Math.floor((xx + e.w / 2) / CELL)
-      const r2 = Math.floor((yy + e.h / 2) / CELL)
-      const a2 = v.dx !== 0 ? (c2 - tc.col) * v.dx : (r2 - tc.row) * v.dy
-      const cr2 = v.dx !== 0 ? r2 - tc.row : c2 - tc.col
-      if (a2 < 1 || a2 > 16 || cr2 < -1 || cr2 > 1) continue
-      const travel = (a2 * CELL) / bv
-      if (Math.abs(d - travel) <= 2) return true
-      break
-    }
-  }
-  return false
-}
-
-/**
- * 四个方向里，「最近敌车横向最贴」且车道通（不先撞砖、不朝基地）的那个方向。
- * 只返回横向 ≤ 3 格（半个车宽 + 1 格）的方向；都够不着 ⇒ null。
- */
-export function nearestLaneDir(
-  ctl: GoalController,
-  player: Tank,
-  enemies: readonly Tank[],
-): Direction | null {
-  const pcx = player.x + player.w / 2
-  const pcy = player.y + player.h / 2
-  let bestDir: Direction | null = null
-  let bestLat = 3.5 * CELL
-  for (let i = 0; i < AIM_DIRS.length; i++) {
-    const dir = AIM_DIRS[i]!
-    if (baseInLine(ctl.world, player, dir)) continue
-    const m = muzzleOf(player, dir)
-    if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') continue
-    const v = DIR_VECTORS[dir]
-    for (let j = 0; j < enemies.length; j++) {
-      const e = enemies[j]!
-      const ecx = e.x + e.w / 2
-      const ecy = e.y + e.h / 2
-      const along = v.dx !== 0 ? (ecx - pcx) * v.dx : (ecy - pcy) * v.dy
-      if (along < 1 || along > 20 * CELL) continue
-      const lat = Math.abs(v.dx !== 0 ? ecy - pcy : ecx - pcx) - (v.dx !== 0 ? e.h : e.w) / 2
-      if (lat < bestLat) {
-        bestLat = lat
-        bestDir = dir
-      }
-    }
-  }
-  return bestDir
-}
-
-export function routeOf(ctl: GoalController, enemy: Tank): RoutePoint[] {
-  const cell = tankCell(enemy).col + 25 * tankCell(enemy).row
-  const tx = enemy.aiState ? enemy.aiState.targetX : -1
-  const ty = enemy.aiState ? enemy.aiState.targetY : -1
-  const hit = ctl.routeCache.get(enemy.id)
-  if (hit && hit.cell === cell && hit.tx === tx && hit.ty === ty) return hit.path
-  const path = predictRoute(ctl.world, enemy, ROUTE_PREDICT_STEPS)
-  ctl.routeCache.set(enemy.id, { cell, tx, ty, path })
-  return path
-}
-
-/**
- * **寻路预射**（`shootRoutePredict`）：匀速直线无解时，按敌方自己的路线（`route-predict`）
- * 算「这一枪能不能在它拐进我火线的那一拍到达」。
- *
- * 做法：先用「到它当前中心」的直线飞行拍取路线上的位置，再拿这个位置当合成目标交给
- * `shot-model`（地形/弹速口径完全复用），用返回的拍迭代两次（不动点）。
- * 迭代不收敛 / 路线出界 ⇒ -1（不猜）。
- */
-export function routeShotTick(
-  ctl: GoalController,
-  player: Tank,
-  enemy: Tank,
-  dir: Direction,
-): number {
-  const path = ctl.routeOf(enemy)
-  if (path.length === 0) return -1
-  const sx = shotSpawnAtX(player.x, player.w, dir) + BULLET / 2
-  const sy = shotSpawnAtY(player.y, player.h, dir) + BULLET / 2
-  const bv = player.bulletSpeed
-  if (!(bv > 0)) return -1
-  if (!ctl.ghost) ctl.ghost = { ...enemy }
-  const g = ctl.ghost
-  g.w = enemy.w
-  g.h = enemy.h
-  let t = Math.hypot(enemy.x + enemy.w / 2 - sx, enemy.y + enemy.h / 2 - sy) / bv
-  for (let i = 0; i < 3; i++) {
-    const p = routePosAt(path, t)
-    if (!p) return -1
-    g.x = p.x - enemy.w / 2
-    g.y = p.y - enemy.h / 2
-    g.vx = p.vx
-    g.vy = p.vy
-    const hit = predictHitTick(ctl.world, player, bv, g, dir, false)
-    if (hit < 0) return -1
-    if (Math.abs(hit - t) <= 1.5) return hit
-    t = hit
-  }
-  return -1
-}
-
-/**
- * **预测车道**（`shootRouteFace`）：按敌方路线算「哪条车道最先会进车」，用来在没有射击解时
- * 把炮口提前摆过去，而不是朝墙站着等。
- *
- * 与 `routeShotTick` 的分工：那个是「赌一枪」（要花冷却、命中率低，实测不划算），
- * 这个是**不花冷却的朝向选择**——车真进车道时直线解就成立，再按正常路径开火。
- */
-export function routeLaneDir(
-  ctl: GoalController,
-  player: Tank,
-  enemies: readonly Tank[],
-): Direction | null {
-  const tc = tankCell(player)
-  let best: Direction | null = null
-  let bestTick = Infinity
-  for (let i = 0; i < enemies.length; i++) {
-    const e = enemies[i]!
-    const path = ctl.routeOf(e)
-    if (path.length === 0) continue
-    for (let k = 0; k < path.length; k++) {
-      const p = path[k]!
-      const col = Math.floor(p.x / CELL)
-      const row = Math.floor(p.y / CELL)
-      // 这一格落在我哪条火线带里（±1 格 = 2×2 车身）
-      let dir: Direction | null = null
-      let dist = 0
-      if (Math.abs(row - tc.row) <= 1 && Math.abs(col - tc.col) > 1) {
-        dir = col > tc.col ? 'right' : 'left'
-        dist = Math.abs(col - tc.col)
-      } else if (Math.abs(col - tc.col) <= 1 && Math.abs(row - tc.row) > 1) {
-        dir = row > tc.row ? 'down' : 'up'
-        dist = Math.abs(row - tc.row)
-      }
-      if (!dir || dist < 2 || dist > 16) continue
-      if (baseInLine(ctl.world, player, dir)) continue
-      const m = muzzleOf(player, dir)
-      if (shootClassAt(ctl.world, m.x, m.y, dir) !== 'shoot') continue
-      if (p.tick < bestTick) {
-        bestTick = p.tick
-        best = dir
-      }
-      break // 这辆车的第一个交会点就是它
-    }
-  }
-  return best
-}
-
-/**
- * 前方车道的**横向** `cells` 格内有没有敌车（`shootSprayNear` 的判据）。
- * 与 `laneTargetAlong` 同口径：沿向 1–20 格、横向按车身半宽 + `cells` 格算。
- */
-export function nearLaneEnemy(
-  _ctl: GoalController,
-  player: Tank,
-  dir: Direction,
-  enemies: readonly Tank[],
-  cells: number,
-): boolean {
-  const v = DIR_VECTORS[dir]
-  const pcx = player.x + player.w / 2
-  const pcy = player.y + player.h / 2
-  const lim = cells * CELL
-  for (let i = 0; i < enemies.length; i++) {
-    const e = enemies[i]!
-    const ecx = e.x + e.w / 2
-    const ecy = e.y + e.h / 2
-    const along = v.dx !== 0 ? (ecx - pcx) * v.dx : (ecy - pcy) * v.dy
-    if (along < 1 || along > 20 * CELL) continue
-    const perp = Math.abs(v.dx !== 0 ? ecy - pcy : ecx - pcx)
-    const halfBody = (v.dx !== 0 ? e.h : e.w) / 2
-    if (perp - halfBody <= lim) return true
-  }
-  return false
-}
-
-/**
- * **开火唯一出口门**：① 敌车此刻就在带内、≤`shootFireGateCells` 格、射线通（不外推）；
- * 或 ② 飞行 ≤`shootFireGateTicks` 拍的解。阈值由人类录像定（开火距离 p90 15 / p95 17）。
- * 目的是掐掉「预测它会横穿、它转走了」那一类空枪（实测占空枪 78%）。
- */
-export function fireGate(
-  ctl: GoalController,
-  player: Tank,
-  dir: Direction,
-  enemies: readonly Tank[],
-): boolean {
-  if (baseInLine(ctl.world, player, dir)) return false
-  // 人类口径（x202）：1286 发里 **0 发** 打横穿 / 背离的车。所以带内的车也只在「迎面或静止」时开火。
-  const approaching = (e: Tank, v: { dx: number; dy: number }): boolean => {
-    const alongV = v.dx !== 0 ? (e.vx ?? 0) * v.dx : (e.vy ?? 0) * v.dy
-    const acrossV = v.dx !== 0 ? (e.vy ?? 0) : (e.vx ?? 0)
-    if (Math.hypot(e.vx ?? 0, e.vy ?? 0) < 0.1) return true
-    return alongV <= 0 && Math.abs(acrossV) <= Math.abs(alongV) * 1.5
-  }
-  const tc = tankCell(player)
-  const v = DIR_VECTORS[dir]
-  const m = muzzleOf(player, dir)
-  const clear = shootClassAt(ctl.world, m.x, m.y, dir) === 'shoot'
-  if (clear) {
-    for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i]!
-      const ec = centerCell(e)
-      const along = v.dx !== 0 ? (ec.col - tc.col) * v.dx : (ec.row - tc.row) * v.dy
-      const across = v.dx !== 0 ? ec.row - tc.row : ec.col - tc.col
-      const maxC = ctl.shootFireGateCells > 0 ? ctl.shootFireGateCells : 99
-      if (along >= 1 && along <= maxC && across >= -1 && across <= 1 && approaching(e, v))
-        return true
-    }
-  }
-  // ② 短飞行精确解（敌人 10 拍内来不及转向）
-  for (let i = 0; i < enemies.length; i++) {
-    const e = enemies[i]!
-    if (!approaching(e, DIR_VECTORS[dir])) continue
-    const tick = predictHitTick(ctl.world, player, player.bulletSpeed, e, dir, false)
-    if (tick >= 0 && (ctl.shootFireGateTicks <= 0 || tick <= ctl.shootFireGateTicks)) return true
-  }
-  return false
 }
 
 export function laneHasEnemy(
@@ -1516,128 +1099,4 @@ export function alignedShotExists(
       return true
   }
   return false
-}
-
-/**
- * 「这条火线还能维持几拍」：目标沿当前横向速度走出我射线（±半车宽 + 2px）需要多久。
- * 超过 `cap` 一律按 cap 记（目标静止/朝轴线走 ⇒ 长期可用）。
- */
-export function coverHoldTicks(
-  ctl: GoalController,
-  px: number,
-  py: number,
-  enemy: Tank,
-  dir: Direction,
-): number {
-  const cap = 40
-  const vertical = dir === 'up' || dir === 'down'
-  const myPerp = vertical ? px + ctl.world.player!.w / 2 : py + ctl.world.player!.h / 2
-  const ePerp = vertical ? enemy.x + enemy.w / 2 : enemy.y + enemy.h / 2
-  const perpV = vertical ? enemy.vx : enemy.vy
-  const half = (vertical ? enemy.w : enemy.h) / 2 + 2
-  const off = ePerp - myPerp
-  if (Math.abs(off) >= half) return 0
-  // 只有「正在往离开射线的方向走」才有时限；朝轴线走/静止 ⇒ 按 cap。
-  if (perpV === 0 || Math.sign(perpV) === -Math.sign(off)) return cap
-  const ticks = (half - Math.abs(off)) / Math.abs(perpV)
-  return Math.max(1, Math.min(cap, ticks))
-}
-
-/**
- * HUNT「火线覆盖」局部搜索（`huntLocalCover`）：在「停 / 四向 1 格」里挑火线价值最高的动作。
- *
- * 评分（用户 2026-12-12 口径）：
- *   每覆盖一辆敌车 +COVER_W；残血（一发就死）再 +LOW_HP_W；正威胁基地再 +BASE_THREAT_W；
- *   最早命中拍扣 tick*TICK_W（打得更快更好）；离基地每格扣 BASE_DIST_W（保持覆盖时向基地靠）；
- *   迈一步扣 STEP_W（能停就停，抑制机动）。
- *
- * 返回 'stay'（停最好）· 方向（迈一格最好）· null（五向都覆盖不到 ⇒ 交回原逻辑追）。
- */
-export function localCoverAction(ctl: GoalController, player: Tank): Direction | 'stay' | null {
-  const COVER_W = 100
-  const LOW_HP_W = 60
-  const BASE_THREAT_W = 80
-  const TICK_W = 2
-  const BASE_DIST_W = 2
-  const STEP_W = 8
-  const LOCAL_COVER_MIN_PROB = 0.55
-  const HOLD_W = 60
-  const HOLD_CAP = 40
-  // 只有「这一拍真能开火」时，翻盖/微移才决定产出；冷却期停住等于白站
-  // （`huntHoldAim` 实测：受击只 −4%，拍 +2.3%、≤1× −9pp）。
-  if (!fireReady(ctl.world, player)) return null
-  const world = ctl.world
-  const enemies: Tank[] = []
-  for (let i = 0; i < world.allTanks.length; i++) {
-    const t = world.allTanks[i]!
-    if (t.alive && t.allegiance === 'enemy' && t.spawnTimer <= 0) enemies.push(t)
-  }
-  if (enemies.length === 0) return null
-  const shotDamage = player.damage > 0 ? player.damage : 1
-  const evalAt = (px: number, py: number): { cover: number; score: number } => {
-    let cover = 0
-    let bestTick = Infinity
-    let score = 0
-    for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i]!
-      const ec = Math.floor((e.x + e.w / 2) / CELL)
-      const er = Math.floor((e.y + e.h / 2) / CELL)
-      let hitTick = -1
-      let hitProb = 0
-      let holdTicks = 0
-      for (let d = 0; d < AIM_DIRS.length; d++) {
-        const dir = AIM_DIRS[d]!
-        if (baseInLine(world, player, dir)) continue
-        // 与 `tryDirectFire` 同口径：`shotSolution` 自带「冻结解安全距离 / 提前量概率」门。
-        // 只按 `shot-model` 判会让「低概率盲射」也算覆盖 ⇒ 站在那儿不开枪（首版实测
-        // 清场 −3.9pp、受击 +5.6%）。
-        const sol = shotSolutionAt(world, px, py, player.w, player.h, player.bulletSpeed, e, dir)
-        if (!sol || sol.prob < LOCAL_COVER_MIN_PROB) continue
-        if (hitTick < 0 || sol.tick < hitTick) {
-          hitTick = sol.tick
-          hitProb = sol.prob
-          holdTicks = ctl.coverHoldTicks(px, py, e, dir)
-        }
-      }
-      if (hitTick < 0) continue
-      cover += 1
-      // 「这条火线还能维持几拍」：目标沿当前横向速度走出我射线所需拍数。
-      // 没有它，「有解」就等于「值得停」——首三版实测停下来白站（命中 −15%）。
-      score += COVER_W * hitProb + HOLD_W * (Math.min(holdTicks, HOLD_CAP) / HOLD_CAP) * hitProb
-      if (e.hp <= shotDamage) score += LOW_HP_W
-      const bd = Math.abs(ec - BASE_POS.col) + Math.abs(er - BASE_POS.row)
-      if (bd <= 5) score += BASE_THREAT_W
-      if (hitTick < bestTick) bestTick = hitTick
-    }
-    if (cover === 0) return { cover: 0, score: -Infinity }
-    score -= Math.max(0, bestTick) * TICK_W
-    const pc = Math.floor((px + player.w / 2) / CELL)
-    const pr = Math.floor((py + player.h / 2) / CELL)
-    score -= (Math.abs(pc - BASE_POS.col) + Math.abs(pr - BASE_POS.row)) * BASE_DIST_W
-    return { cover, score }
-  }
-
-  const here = evalAt(player.x, player.y)
-  let bestAct: Direction | 'stay' | null = here.cover > 0 ? 'stay' : null
-  let bestScore = here.score
-  for (let d = 0; d < AIM_DIRS.length; d++) {
-    const dir = AIM_DIRS[d]!
-    if (stepStatus(world, player, dir) !== 'free') continue
-    const v = DIR_VECTORS[dir]
-    const vertical = dir === 'up' || dir === 'down'
-    // 引擎在迈步前把垂直轴 snap 到 16 的倍数（与 stepStatus 同口径）。
-    const nx = vertical ? Math.round(player.x / CELL) * CELL : player.x + v.dx * CELL
-    const ny = vertical ? player.y + v.dy * CELL : Math.round(player.y / CELL) * CELL
-    const r = evalAt(nx, ny)
-    if (r.cover === 0) continue
-    const sc = r.score - STEP_W
-    if (sc > bestScore) {
-      bestScore = sc
-      bestAct = dir
-    }
-  }
-  if (bestAct === null) return null
-  ctl.stats.localCoverPicks += 1
-  if (bestAct === 'stay') ctl.stats.localCoverStill += 1
-  return bestAct
 }

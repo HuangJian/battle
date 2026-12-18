@@ -21,7 +21,7 @@
  *   · **冻结道具 P1**（捡到 = `freezeTimer += 20s`；人类冰期段长 p90 1,720 拍）；
  *   · **near 3**：敌在 10 格内先打，但脚边 ≤3 格道具有优先权（普查：敌 5–6 + 道具 ≤2 时人类 73% 先捡）；
  *   · **后期（剩余 ≤25%）拾取优先**（交战半径 0、拾取半径 14）：人类晚期拾取 2.60/千拍 vs 交战 3.90/千拍。
- *   配对读数（含调度器的 `stallAbandonTicks=120` 与控制器 `fireAdvance`）：
+ *   配对读数（含调度器的 `stallAbandonTicks=120`）：
  *   x121 83 段 击杀 456 vs 426 / 命中 1,254 vs 1,137 / 拾取 181 vs 191 / 103.4k vs 105.8k 拍；
  *   x185 127 段 击杀 697 vs 696 / 命中 1,940 vs 1,894 / 拾取 282 vs 289 / 166.9k vs 169.1k 拍。
  *   `mode:'score'`（纯 A* 距离打分 + 密度/火线/boom 折扣）是对照臂：两套语料上都低于本缺省
@@ -40,17 +40,23 @@ import {
 import type { World } from '../../../game/World'
 import type { PowerUp, Tank } from '../../../types'
 import { isPassable } from '../../../utils/grid-search'
-import { GOAL_DEFEND, GOAL_HUNT, GOAL_NAVIGATE, GOAL_PICKUP, type GoalTokenLike } from '../types'
-import { centerCell, enemiesByDistance, tankCell } from '../grid'
-import { pickStance } from '../aim'
+import {
+  GOAL_DEFEND,
+  GOAL_HUNT,
+  GOAL_NAVIGATE,
+  GOAL_PICKUP,
+  type GoalTokenLike,
+} from '../contracts/types'
+import { centerCell, enemiesByDistance, tankCell } from '../core/grid'
+import { pickStance } from '../predict/aim'
 import { freezePath, routeLen, ROUTE_UNREACHABLE } from '../nav/navigation'
-import { laneAhead } from '../seal'
-import { ROUTE_TICKS_PER_CELL } from '../tuning'
-import { matchKeyOf } from '../goal-set'
-import { cellShootsBase } from '../base-threat'
-import { defendThreats, southLanePriorityThreat } from '../defend-threat'
-import { dBaseOf } from '../goal-geom'
-import { threatScore } from '../goal-threat-score'
+import { laneAhead } from '../core/seal'
+import { ROUTE_TICKS_PER_CELL } from '../contracts/tuning'
+import { matchKeyOf } from '../contracts/goal-set'
+import { cellShootsBase } from '../core/base-threat'
+import { defendThreats, southLanePriorityThreat } from './defend-threat'
+import { dBaseOf } from '../core/goal-geom'
+import { threatScore } from './goal-threat-score'
 import type { FreezePhase, FreezeReason } from '../contracts/goal'
 import { DEFAULT_FREEZE_POLICY_OPTIONS, DEFAULT_GOAL_OPTIONS } from '../contracts/options'
 import type { FreezePolicyOptions, AutoGoalOptions } from '../contracts/options'

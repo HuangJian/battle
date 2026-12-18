@@ -35,7 +35,6 @@ let every = 12
 const over: Record<string, number | boolean> = {
   shootDuel: true,
   shootCarve: true,
-  shootSpray: true,
   shootIdleFace: true,
 }
 if (argv.includes('--every')) every = argNum('--every', 12)

@@ -1,7 +1,6 @@
 /**
- * auto-goal.ts — 兼容门面：目标层实现已迁入 `goals/goal-planner.ts`（plan P2）。
- * 外部 import 不变（`inferGoals` / `baseThreatTank` / `mergeBaseThreat`）。
+ * auto-goal.ts — 兼容门面（实现：`goals/goal-planner.ts` + `goals/goal-base-alert.ts`）。
  */
 export { inferGoals, planGoals } from './goals/goal-planner'
 export type { AutoGoalOptions } from './contracts/options'
-export { baseThreatTank, mergeBaseThreat, type BaseThreatOptions } from './goal-base-alert'
+export { baseThreatTank, mergeBaseThreat, type BaseThreatOptions } from './goals/goal-base-alert'
