@@ -1,0 +1,799 @@
+/**
+ * predict/stance-eval.ts — 站位选择共享的纯预测/评分原语（plan P4）。
+ *
+ * 被 `goals/shoot-stance.ts`（目标层选位器）与 `exec/stance-selector.ts`（运行期站位策略链）
+ * 共同 import；纯函数、只读 World、零 RNG、不依赖 goals/exec（避免 goals → exec 倒置）。
+ */
+import { BASE_POS, CELL, DIR_VECTORS, GRID, type Direction } from '../../../constants'
+import type { World } from '../../../game/World'
+import type { Tank } from '../../../types'
+import { isPassable } from '../../../utils/grid-search'
+import { walkDistField } from '../core/distance-field'
+import { predictHitTickAt } from '../shot-model'
+import { cellShootsBase } from '../base-threat'
+import { baseInLine, centerCell, isShielded, tankCell } from '../grid'
+import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneClear } from '../goal-geom'
+import { laneAhead } from '../seal'
+import { enemyLaneCovers } from '../threat'
+import { predictEnemyPath } from '../predict'
+import { AIM_DIRS, ENDGAME_ENEMIES, HUNT_BASE_THREAT_MAX_CELLS } from '../tuning'
+
+/**
+ * 这一辆现在是否在玩家的火线上、几拍后命中（无距离限制）。无解 / 先撞墙 ⇒ -1。
+ * 用 `shot-model` 的动目标口径（敌人按当前速度外推），不是「格对齐」几何。
+ */
+export function shootTickAt(world: World, player: Tank, t: Tank): number {
+  let best = -1
+  for (let i = 0; i < SHOOT_DIRS.length; i++) {
+    const dir = SHOOT_DIRS[i]!
+    // 朝基地的那一枪不在这条规则里（拆家是 HUNT/DEFEND 的事）。
+    if (baseInLine(world, player, dir)) continue
+    const tick = predictHitTickAt(
+      world,
+      player.x,
+      player.y,
+      player.w,
+      player.h,
+      player.bulletSpeed,
+      t,
+      dir,
+      false,
+    )
+    if (tick < 0) continue
+    if (best < 0 || tick < best) best = tick
+  }
+  return best
+}
+
+/**
+ * 敌车走一格要多少拍：3.75 格/秒 ÷ 60 拍/秒 ⇒ 16 拍/格（`config/speed.ts` 的 balanced 敌车）。
+ * `expectAtCell` 的 `horizon` 是拍，BFS 出来的是格，用这个常量换算。
+ */
+const SHOOT_WALK_TICKS_PER_CELL = 16
+
+/** BFS 的格数（坦克左上角位置 0..24：2×2 足迹要 col+1 < GRID）。 */
+const LANE_BFS_N = 25
+
+/**
+ * 站这一格的对枪优势（用户口径）：0 个炮口对着我 ⇒ 安全；1 个且不是 power、且我能从这格打它 ⇒
+ * 互射可接受；≥2 个 / power 车 / 打不到它 ⇒ 不站。
+ */
+export function duelOkAtCell(
+  world: World,
+  player: Tank,
+  col: number,
+  row: number,
+  tanks: readonly Tank[],
+): boolean {
+  // 护盾期不需要躲炮口火线（子弹被盾弹开）。
+  if (isShielded(player)) return true
+  const cell = { col, row }
+  let muzzles = 0
+  let covering: Tank | null = null
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (!enemyLaneCovers(world, t, cell)) continue
+    muzzles += 1
+    covering = t
+  }
+  if (muzzles === 0) return true
+  if (muzzles > 1) return false
+  if (!covering || covering.kind === 'power') return false
+  return cellCanHit(world, player, col, row, covering)
+}
+
+/**
+ * 一条行/列的可用性（用户口径 2026-12-13「shoot 开始阶段可能要持续开枪清出火线」）：
+ *   · `null` = 打不通（钢/基地挡，或砖太远不值得凿）；
+ *   · `{ carve: true, cell }` = 只隔着一格**砖**（`cell` 是那块砖的 25×25 顶点）⇒ 先凿开就能打；
+ *   · `{ carve: false }` = 一路打到底（水/草/冰不挡弹）。
+ * `maxCarve` = 允许凿的距离上限（格）。
+ */
+export interface LaneUse {
+  carve: boolean
+  cell: number
+}
+
+export function laneUse(
+  world: World,
+  col: number,
+  row: number,
+  dir: Direction,
+  maxCarve = 4,
+): LaneUse | null {
+  const v = DIR_VECTORS[dir]
+  if (v.dx === 0 && v.dy === 0) return null
+  let c = col
+  let r = row
+  for (let k = 1; k <= 24; k++) {
+    c += v.dx
+    r += v.dy
+    if (c < 0 || r < 0 || c >= GRID || r >= GRID) return null
+    const tile = world.tileMap.grid[r]![c]!
+    if (tile === 'steel' || tile === 'base') return null
+    if (tile === 'brick') {
+      if (k > maxCarve) return null
+      if (c > 24 || r > 24) return null
+      return { carve: true, cell: r * 25 + c }
+    }
+  }
+  return { carve: false, cell: -1 }
+}
+
+/**
+ * **我的火线格**（用户口径 2026-12-13）：从我这一格起，四个方向直射能打到的**坦克左上角格**。
+ *   · 钢/基地 ⇒ 那个方向到此为止（子弹打不穿，敌车站在那里也不在我的火线上）；
+ *   · 砖 ⇒ 只隔 `maxCarve` 格内可凿（`allowCarve`），凿开后那一侧仍是我的火线，权重 **0.5**
+ *     （开段要先花几发出手，见 `docs/rule-ai.md §SHOOT 定位`）；
+ *   · 自身格权重 1（贴脸车）。
+ * 返回多源 BFS 的 `dist`（敌车走到最近火线格要走几格，-1 = 走不到）与每格权重 `w`。
+ */
+function laneWalkDist(
+  world: World,
+  col: number,
+  row: number,
+  allowCarve: boolean,
+  maxCarve: number,
+): { dist: Int16Array; w: Float32Array } {
+  const n = LANE_BFS_N
+  const dist = new Int16Array(n * n).fill(-1)
+  const w = new Float32Array(n * n)
+  const q: number[] = []
+  const seed = (c: number, r: number, weight: number): void => {
+    if (c < 0 || r < 0 || c >= n || r >= n) return
+    const i = r * n + c
+    if (dist[i] === 0) {
+      if (weight > w[i]!) w[i] = weight
+      return
+    }
+    dist[i] = 0
+    w[i] = weight
+    q.push(i)
+  }
+  seed(col, row, 1)
+  const grid = world.tileMap.grid
+  for (let d = 0; d < SHOOT_DIRS.length; d++) {
+    const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+    let carved = false
+    for (let k = 1; k <= 24; k++) {
+      const c = col + v.dx * k
+      const r = row + v.dy * k
+      if (c < 0 || r < 0 || c >= GRID || r >= GRID) break
+      const tile = grid[r]![c]!
+      if (tile === 'steel' || tile === 'base') break
+      if (tile === 'brick') {
+        if (!allowCarve || k > maxCarve) break
+        carved = true
+      }
+      seed(c, r, carved ? 0.5 : 1)
+    }
+  }
+  // 多源 BFS：敌车按 4 邻域走，砖/钢/水/基地挡（与 `isPassable` 的坦克足迹同口径）。
+  for (let head = 0; head < q.length; head++) {
+    const idx = q[head]!
+    const d = dist[idx]!
+    const c = idx % n
+    const r = (idx / n) | 0
+    for (let k = 0; k < 4; k++) {
+      const v = DIR_VECTORS[SHOOT_DIRS[k]!]
+      const nc = c + v.dx
+      const nr = r + v.dy
+      if (nc < 0 || nr < 0 || nc >= n || nr >= n) continue
+      const ni = nr * n + nc
+      if (dist[ni] >= 0) continue
+      if (!isPassable(world.tileMap, nc, nr, false)) continue
+      dist[ni] = d + 1
+      w[ni] = w[idx]!
+      q.push(ni)
+    }
+  }
+  return { dist, w }
+}
+
+/**
+ * **未来 `horizon` 拍这一格的火线会进多少敌车**（用户口径 2026-12-13：换位要看预期，不是发呆计时）。
+ *
+ * 口径（用户两次纠正后的版本）：
+ *   · **不数直线距离，数敌车「走进我的火线」要走的格数**：`laneWalkDist` 的多源 BFS 从我的
+ *     火线格出发，砖/钢/水都按敌车的实际路径算（曼哈顿距离会把「隔一堵钢墙的 3 格」算成能来）；
+ *   · 走 ≤ `horizon` 拍（÷ `SHOOT_WALK_TICKS_PER_CELL` 拍/格）能进火线 = 计 1 辆；只隔着砖的
+ *     火线格按 **0.5** 折算（开段要先凿开）；
+ *   · 现在就能打中（`shot-model` 有解）= 1.0（量的是「马上能开火」的机会，不是距离）；
+ *   · **只数还在我外侧的车**（用户 2026-12-13 更正：「『之间』就相当于已经绕过了我」）：一辆车如果
+ *     已经比我更靠近基地，它是在往里打，应该走 DEFEND/HUNT，不会再「走进我的火线」让我狙击——
+ *     把它算进预期会让 AI 对着一个正在拆家的方向站桩。
+ * 「超过窗口才到」的车不计：换位判据是「这个位接下来还有没有仗打」，不是「整局还有没有车」。
+ */
+export function expectAtCell(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  col: number,
+  row: number,
+  horizon = 40,
+  allowCarve = true,
+): number {
+  const bv = player.bulletSpeed
+  const { dist, w } = laneWalkDist(world, col, row, allowCarve, 4)
+  const maxCells = Math.floor(horizon / SHOOT_WALK_TICKS_PER_CELL)
+  const pd = dBaseOf(player)
+  let score = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    // 现在就能打中：满权。
+    let hitNow = false
+    for (let k = 0; k < SHOOT_DIRS.length; k++) {
+      if (
+        predictHitTickAt(
+          world,
+          col * CELL,
+          row * CELL,
+          player.w,
+          player.h,
+          bv,
+          t,
+          SHOOT_DIRS[k]!,
+          true,
+        ) >= 0
+      ) {
+        hitNow = true
+        break
+      }
+    }
+    if (hitNow) {
+      score += 1
+      continue
+    }
+    // 冰冻期敌人原地不动：不在当前火线上的车不会「走进火线」（g151/g185 冰期 SHOOT 站桩
+    // 289/277 拍 0 枪就是把这批静止车算成了未来进线）。
+    if (world.freezeTimer > 0) continue
+    // 已经绕过我（比我更靠近基地）：那一辆归 DEFEND/HUNT，不算「会进我火线」。
+    if (dBaseOf(t) < pd) continue
+    const tc = tankCell(t)
+    if (tc.col < 0 || tc.row < 0 || tc.col >= LANE_BFS_N || tc.row >= LANE_BFS_N) continue
+    const idx = tc.row * LANE_BFS_N + tc.col
+    const d = dist[idx]!
+    if (d < 0 || d > maxCells) continue
+    score += w[idx]!
+  }
+  return score
+}
+
+/**
+ * **选位器**（用户口径 2026-12-15）：不看人类选的格，也不记忆上一段格；用当前世界几何
+ * 计算最佳据守格：
+ *   · 敌人出生点：火线沿着可走地图到各出生点的距离（`walkDistField`），靠近出生点/走廊加分；
+ *   · 敌人分布重心：火线到当前存活敌车分布重心 + 每辆敌车到火线的距离（越近越高）；
+ *   · 火线覆盖区域：四向射线（钢/基地挡、≤4 格砖可凿折半）的面积与开敞车道数；
+ *   · **预测火线覆盖（2026-12-15 修正）**：不再只看当前是否直射敌车（敌车会走，走过去再开火
+ *     子弹飞到时人可能已不在）。按「玩家走到候选格的拍数 + 子弹飞到该格的拍数」算 N ticks 后
+ *     敌车可达站位（BFS 走格），只有可达站位落在候选格无遮挡火线上才计分（`shootPickNowW`），
+ *     并随敌车需走的拍数衰减；四向可用车道数 `usableDirs`（`shootPickLaneW`）单独计分；
+ *   · 安全性：不允许 ≥2 个炮口压着 / power 压着，单炮口须能互射；近敌风险扣分；
+ *   · 移动成本：`walk` 步数扣分，避免舍近求远。
+ * 纯函数、只读 World、零 RNG；返回 25×25 顶点格号 `r*25+c`，无合格格返回 -1。
+ */
+export interface StanceContext {
+  enemyRefs: Tank[]
+  ex: Int16Array
+  ey: Int16Array
+  enemyWalk: Int16Array[]
+  nEnemy: number
+  cx: number
+  cy: number
+  spawnFields: Int16Array[]
+  mark: Uint32Array
+  light: Float32Array
+  stamp: number
+  seeds: number[]
+  stepW: number
+  northW: number
+  baseW: number
+  forwardW: number
+  nearW: number
+  nowW: number
+  laneW: number
+  gateW: number
+  futureW: number
+  muzAllow: number
+}
+
+export function buildStanceContext(
+  world: World,
+  tanks: readonly Tank[],
+  stepW = 1.6,
+  northW = 1.0,
+  baseW = 0.8,
+  forwardW = 1.5,
+  nearW = 1.8,
+  nowW = 0,
+  laneW = 0,
+  gateW = 0.2,
+  futureW = 1,
+  muzAllow = 0,
+): StanceContext {
+  const enemyRefs: Tank[] = []
+  const ex = new Int16Array(16)
+  const ey = new Int16Array(16)
+  const enemyWalk: Int16Array[] = []
+  let sx = 0
+  let sy = 0
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    const tc = tankCell(t)
+    const k = enemyRefs.length
+    if (k >= ex.length) break
+    enemyRefs.push(t)
+    ex[k] = tc.col
+    ey[k] = tc.row
+    enemyWalk.push(walkDistField(world.tileMap, tc, 24))
+    sx += tc.col
+    sy += tc.row
+  }
+  const spawnFields: Int16Array[] = []
+  const spawnCols: number[] = []
+  const spawnRows: number[] = []
+  const spawnPoints = world.enemySpawnPoints
+  for (let i = 0; i < spawnPoints.length; i++) {
+    const sp = spawnPoints[i]!
+    const c = Math.floor(sp.x / CELL)
+    const r = Math.floor(sp.y / CELL)
+    if (!isPassable(world.tileMap, c, r, false)) continue
+    spawnCols.push(c)
+    spawnRows.push(r)
+    spawnFields.push(walkDistField(world.tileMap, { col: c, row: r }, 24))
+  }
+  if (spawnCols.length === 0) {
+    // 出生点被地形挡时仍保留其位置（生成系统会跳过；候选评分给弱引导）。
+    for (let i = 0; i < spawnPoints.length; i++) {
+      const sp = spawnPoints[i]!
+      const c = Math.floor(sp.x / CELL)
+      const r = Math.floor(sp.y / CELL)
+      spawnCols.push(c)
+      spawnRows.push(r)
+      spawnFields.push(walkDistField(world.tileMap, { col: c, row: r }, 24))
+    }
+  }
+  let cx = BASE_POS.col
+  let cy = BASE_POS.row
+  if (enemyRefs.length > 0) {
+    cx = sx / enemyRefs.length
+    cy = sy / enemyRefs.length
+  } else if (spawnCols.length > 0) {
+    let tx = 0
+    let ty = 0
+    for (let i = 0; i < spawnCols.length; i++) {
+      tx += spawnCols[i]!
+      ty += spawnRows[i]!
+    }
+    cx = tx / spawnCols.length
+    cy = ty / spawnCols.length
+  }
+  return {
+    enemyRefs,
+    ex,
+    ey,
+    enemyWalk,
+    nEnemy: enemyRefs.length,
+    cx,
+    cy,
+    spawnFields,
+    mark: new Uint32Array(625),
+    light: new Float32Array(625),
+    stamp: 0,
+    seeds: [],
+    stepW,
+    northW,
+    baseW,
+    forwardW,
+    nearW,
+    nowW,
+    laneW,
+    gateW,
+    futureW,
+    muzAllow,
+  }
+}
+
+/**
+ * 预测火线覆盖（用户 2026-12-15）：按「玩家走 `steps` 格 + 子弹飞到射线第 k 格」的时间，
+ * 数敌车沿地图 BFS 在该时间内能否把 **2×2 车体** 挪到候选格四向无遮挡火线上。
+ *
+ * 车体占 2×2 格：敌车左上角落在 `(cc-1|cc, rr-1|rr)` 任一格时，车体都覆盖射线格 `(cc, rr)`。
+ * 旧实现只取 `field[cc,rr]`（要求左上角正踩射线格），把实际已同线/擦线的车多算 1–2 拍，
+ * 导致 `ed=1` 的权重从 1 掉到 0.2、`ed=2` 掉到 0.11，被硬门误杀（380 段人类切入快照上
+ * `pickStanceCell` 无解 199 段，而旧 `nowHits` 口径无解仅 7 段）。
+ *
+ * 权重：当前车体已压在线上（ed=0）为 1；需走 ed 格为 1 / (1 + 4·ed)。
+ */
+export function futureCoverageAt(
+  world: World,
+  player: Tank,
+  ctx: StanceContext,
+  col: number,
+  row: number,
+  steps: number,
+): { futureHits: number; maxHitW: number; nowHits: number } {
+  let futureHits = 0
+  let maxHitW = 0
+  let nowHits = 0
+  if (ctx.nEnemy === 0) return { futureHits, maxHitW, nowHits }
+  const grid = world.tileMap.grid
+  const blockedTile = (t: string): boolean => t === 'brick' || t === 'steel' || t === 'base'
+  const walkTicks = (steps * CELL) / Math.max(0.25, player.speed)
+  const bulletSpeed = Math.max(0.5, player.bulletSpeed)
+  for (let i = 0; i < ctx.nEnemy; i++) {
+    const field = ctx.enemyWalk[i]
+    if (!field) continue
+    const eTicksPerCell = CELL / Math.max(0.25, ctx.enemyRefs[i]!.speed)
+    let bestW = 0
+    for (let d = 0; d < SHOOT_DIRS.length; d++) {
+      const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+      for (let k = 1; k <= 24; k++) {
+        const cc = col + v.dx * k
+        const rr = row + v.dy * k
+        if (cc < 0 || rr < 0 || cc >= GRID || rr >= GRID) break
+        if (blockedTile(grid[rr]![cc]!)) break
+        // 敌车 2×2 车体覆盖射线格 (cc, rr)：左上角可以是 (cc|cc-1, rr|rr-1)。
+        let ed = 99
+        for (let dy = 0; dy >= -1; dy--) {
+          const tr = rr + dy
+          if (tr < 0 || tr >= 25) continue
+          for (let dx = 0; dx >= -1; dx--) {
+            const tc = cc + dx
+            if (tc < 0 || tc >= 25) continue
+            const f = field[tr * 25 + tc]!
+            if (f >= 0 && f < ed) ed = f
+          }
+        }
+        if (ed === 99) continue
+        const travel = walkTicks + (k * CELL) / bulletSpeed
+        if (ed * eTicksPerCell > travel) continue
+        const w = ed === 0 ? 1 : 1 / (1 + 4 * ed)
+        if (w > bestW) bestW = w
+      }
+    }
+    futureHits += bestW
+    if (bestW > maxHitW) maxHitW = bestW
+    if (bestW === 1) nowHits += 1
+  }
+  return { futureHits, maxHitW, nowHits }
+}
+
+/** 选位器之外（目标层续约 / 评估）复用同一预测口径：当前格（或走 `steps` 格后）的覆盖。 */
+export function predictCoverageAt(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  col: number,
+  row: number,
+  steps = 0,
+): { futureHits: number; maxHitW: number; nowHits: number } {
+  const ctx = buildStanceContext(world, tanks, 1.6, 1.0, 0.8, 0, 1.2, 2.0, 0, 0.2, 1)
+  return futureCoverageAt(world, player, ctx, col, row, steps)
+}
+
+/** 给单个候选格打分（ctx 复用 scratch；纯函数语义，只改 ctx 的临时数组）。 */
+export function stanceCandidateScore(
+  world: World,
+  player: Tank,
+  ctx: StanceContext,
+  col: number,
+  row: number,
+  steps: number,
+): number {
+  const mark = ctx.mark
+  const light = ctx.light
+  const seeds = ctx.seeds
+  ctx.stamp += 1
+  if (ctx.stamp >= 0x7fffffff) {
+    mark.fill(0)
+    ctx.stamp = 1
+  }
+  const stamp = ctx.stamp
+  seeds.length = 0
+  let fireArea = 0
+  const add = (cc: number, rr: number, w: number): void => {
+    const idx = rr * 25 + cc
+    if (mark[idx] !== stamp) {
+      mark[idx] = stamp
+      light[idx] = w
+      seeds.push(idx)
+      fireArea += w
+    } else if (w > light[idx]!) {
+      fireArea += w - light[idx]!
+      light[idx] = w
+    }
+  }
+  add(col, row, 1)
+  let openLanes = 0
+  const grid = world.tileMap.grid
+  for (let d = 0; d < SHOOT_DIRS.length; d++) {
+    const v = DIR_VECTORS[SHOOT_DIRS[d]!]
+    let carved = false
+    let laneOpen = true
+    for (let k = 1; k <= 24; k++) {
+      const cc = col + v.dx * k
+      const rr = row + v.dy * k
+      if (cc < 0 || rr < 0 || cc >= GRID || rr >= GRID) break
+      const tile = grid[rr]![cc]!
+      if (tile === 'steel' || tile === 'base') {
+        laneOpen = false
+        break
+      }
+      if (tile === 'brick') {
+        laneOpen = false
+        if (k > 4) break
+        carved = true
+      }
+      add(cc, rr, carved ? 0.5 : 1)
+    }
+    if (laneOpen) openLanes += 1
+  }
+  let eCov = 0
+  let near = 99
+  let muz = 0
+  let covering: Tank | null = null
+  for (let i = 0; i < ctx.nEnemy; i++) {
+    const ec = ctx.ex[i]!
+    const er = ctx.ey[i]!
+    const de = Math.abs(ec - col) + Math.abs(er - row)
+    if (de < near) near = de
+    let dmin = 99
+    for (let s = 0; s < seeds.length; s++) {
+      const si = seeds[s]!
+      const sc = si % 25
+      const sr = (si / 25) | 0
+      const dd = Math.abs(sc - ec) + Math.abs(sr - er)
+      if (dd < dmin) dmin = dd
+    }
+    if (dmin < 8) eCov += (8 - dmin) / 8
+    const e = ctx.enemyRefs[i]!
+    if (!isShielded(player) && enemyLaneCovers(world, e, { col, row })) {
+      muz += 1
+      covering = e
+    }
+  }
+  if (ctx.muzAllow === 0) {
+    if (muz > 1) return -Infinity
+    if (
+      muz === 1 &&
+      (!covering || covering.kind === 'power' || !cellCanHit(world, player, col, row, covering))
+    ) {
+      return -Infinity
+    }
+  } else if (muz > ctx.muzAllow) {
+    return -Infinity
+  }
+  let cenMin = 99
+  for (let s = 0; s < seeds.length; s++) {
+    const si = seeds[s]!
+    const sc = si % 25
+    const sr = (si / 25) | 0
+    const d = Math.abs(sc - ctx.cx) + Math.abs(sr - ctx.cy)
+    if (d < cenMin) cenMin = d
+  }
+  const cenAlign = 1 / (1 + cenMin)
+  let spawnCov = 0
+  for (let sp = 0; sp < ctx.spawnFields.length; sp++) {
+    const f = ctx.spawnFields[sp]!
+    let minD = 99
+    for (let s = 0; s < seeds.length; s++) {
+      const d = f[seeds[s]!]!
+      if (d >= 0 && d < minD) minD = d
+    }
+    if (minD <= 12) spawnCov += (13 - minD) / 13
+  }
+  // 预测火线覆盖（用户 2026-12-15 修正）：旧判据只看「现在」是否同行/同列无遮挡，
+  // 但玩家要走 `steps` 格、开火后子弹还要飞 k 格才到，敌车早就不在原格位了。
+  // 口径统一在 `futureCoverageAt`（含 2×2 车体占位修正），这里只做硬门与打分。
+  const { futureHits, maxHitW, nowHits } = futureCoverageAt(world, player, ctx, col, row, steps)
+  if (ctx.nowW > 0 && maxHitW < ctx.gateW) return -Infinity
+  let usableDirs = 0
+  if (ctx.laneW !== 0) {
+    for (let d = 0; d < SHOOT_DIRS.length; d++) {
+      if (laneUse(world, col, row, SHOOT_DIRS[d]!, 4) !== null) usableDirs += 1
+    }
+  }
+  const north = northLaneClear(world, col, row) ? 1 : 0
+  const closeRisk = near < 4 ? (4 - near) / (1 + eCov) : 0
+  let forward = 0
+  const pcNow = tankCell(player)
+  if (ctx.forwardW !== 0) {
+    const pv = DIR_VECTORS[player.dir]
+    if (col === pcNow.col + pv.dx && row === pcNow.row + pv.dy) forward = 1
+  }
+  let nearNow = 99
+  if (ctx.nearW !== 0) {
+    for (let i = 0; i < ctx.nEnemy; i++) {
+      const d = Math.abs(ctx.ex[i]! - pcNow.col) + Math.abs(ctx.ey[i]! - pcNow.row)
+      if (d < nearNow) nearNow = d
+    }
+  }
+  return (
+    0.15 * openLanes +
+    ctx.northW * north +
+    0.05 * spawnCov +
+    0.05 * cenAlign +
+    0.1 * eCov +
+    0.045 * fireArea +
+    ctx.baseW * (Math.abs(col - BASE_POS.col) + Math.abs(row - BASE_POS.row)) +
+    ctx.forwardW * forward +
+    ctx.nearW * (nearNow - near) -
+    ctx.stepW * steps -
+    2.5 * muz -
+    0.35 * closeRisk +
+    ctx.nowW * (nowHits + ctx.futureW * futureHits) +
+    ctx.laneW * usableDirs
+  )
+}
+
+/** 当前据守格的多因素分数（续段兜底：expect 低时仍按几何判断是否值得站）。 */
+export function stanceCellScoreAt(
+  world: World,
+  player: Tank,
+  tanks: readonly Tank[],
+  col: number,
+  row: number,
+): number {
+  if (col < 0 || row < 0 || col >= 25 || row >= 25) return -Infinity
+  if (!isPassable(world.tileMap, col, row, false)) return -Infinity
+  const ctx = buildStanceContext(world, tanks)
+  return stanceCandidateScore(world, player, ctx, col, row, 0)
+}
+
+/** 场上有没有**此刻就能打到基地**的车（`laneAhead==='base'` / 已架在射界）。 */
+export function baseShooterNow(world: World): boolean {
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+    if (laneAhead(world, t) === 'base') return true
+    const c = centerCell(t)
+    if (cellShootsBase(world, c.col, c.row)) return true
+  }
+  return false
+}
+
+/**
+ * 基地前瞻威胁（`huntBaseAhead` 纯几何部分）：按敌车当前速度再走 `ticks` 拍（撞墙即停），
+ * 任一时刻站上「直射基地」的格、且离基地 ≤ `cells` ⇒ 判为威胁，取离基地最近的一辆。
+ */
+export function findBaseAheadThreat(world: World, cells: number, ticks: number): Tank | null {
+  const bp = world.tileMap.getBasePos()
+  if (!bp) return null
+  const bc = (bp.x / CELL) | 0
+  const br = (bp.y / CELL) | 0
+  let best: Tank | null = null
+  let bestD = Infinity
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const ec = (e.x / CELL) | 0
+    const er = (e.y / CELL) | 0
+    const d0 = Math.abs(ec - bc) + Math.abs(er - br)
+    if (d0 > cells) continue
+    let threat = cellShootsBase(world, ec, er)
+    if (!threat) {
+      const path = predictEnemyPath(e, ticks, world)
+      for (let k = 1; k < path.length; k++) {
+        const p = path[k]!
+        const pc = (p.x / CELL) | 0
+        const pr = (p.y / CELL) | 0
+        if (Math.abs(pc - bc) + Math.abs(pr - br) > cells) continue
+        if (cellShootsBase(world, pc, pr)) {
+          threat = true
+          break
+        }
+      }
+    }
+    if (threat && d0 < bestD) {
+      bestD = d0
+      best = e
+    }
+  }
+  return best
+}
+
+/**
+ * 站位专用的「基地威胁」纯几何扫描：敌车正沿基地列/行推进（`laneAhead ∈ {base,ring}`）、
+ * 离基地 ≤ `HUNT_BASE_THREAT_MAX_CELLS`，且当前 tracked 目标不在 ≤12 格锚点内。
+ */
+export function findStanceBaseThreat(world: World, trackedId: number | null): Tank | null {
+  const bp = world.tileMap.getBasePos()
+  if (!bp) return null
+  const bc = (bp.x / CELL) | 0
+  const br = (bp.y / CELL) | 0
+  const tracked = trackedId === null ? undefined : world.allTanks.find((t) => t.id === trackedId)
+  if (tracked && tracked.alive && bp) {
+    const tc = (tracked.x / CELL) | 0
+    const tr = (tracked.y / CELL) | 0
+    if (Math.abs(tc - bc) + Math.abs(tr - br) <= 12) return null
+  }
+  let best: Tank | null = null
+  let bestD = Infinity
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const lane = laneAhead(world, e)
+    if (lane !== 'base' && lane !== 'ring') continue
+    const ec = (e.x / CELL) | 0
+    const er = (e.y / CELL) | 0
+    const d = Math.abs(ec - bc) + Math.abs(er - br)
+    if (d <= bestD && d <= HUNT_BASE_THREAT_MAX_CELLS) {
+      bestD = d
+      best = e
+    }
+  }
+  return best
+}
+
+/** 终局侧翼优先：清场阶段且目标未直射基地、非护盾/冰冻期。 */
+export function endgameFlankActive(
+  world: World,
+  player: Tank,
+  enemy: Tank | null | undefined,
+  enabled: boolean,
+): boolean {
+  if (!enabled) return false
+  if (world.enemiesRemaining <= 0 || world.enemiesRemaining > ENDGAME_ENEMIES) return false
+  if (world.freezeTimer > 0 || isShielded(player)) return false
+  if (!enemy || !enemy.alive) return false
+  if (laneAhead(world, enemy) === 'base') return false
+  const ec = (enemy.x / CELL) | 0
+  const er = (enemy.y / CELL) | 0
+  if (cellShootsBase(world, ec, er)) return false
+  return true
+}
+
+/** 冰期炮口几何：给定坦克左上角位置，返回能命中冻住敌人的朝向与命中拍（含 6px 弹带地形）。 */
+export function freezeShotFrom(
+  world: World,
+  x: number,
+  y: number,
+  player: Tank,
+  enemy: Tank,
+  onlyDir?: Direction,
+): { dir: Direction; tick: number } | null {
+  if (!(player.bulletSpeed > 0)) return null
+  const probe = { x, y, w: player.w, h: player.h } as Tank
+  let best: { dir: Direction; tick: number } | null = null
+  for (let i = 0; i < AIM_DIRS.length; i++) {
+    const dir = AIM_DIRS[i]!
+    if (onlyDir && dir !== onlyDir) continue
+    if (baseInLine(world, probe, dir)) continue
+    const tick = predictHitTickAt(
+      world,
+      x,
+      y,
+      player.w,
+      player.h,
+      player.bulletSpeed,
+      enemy,
+      dir,
+      true,
+    )
+    if (tick >= 0 && (!best || tick < best.tick)) best = { dir, tick }
+  }
+  return best
+}
+
+/** 冰期当前位置（含转向 snap）能打到目标敌人的朝向。 */
+export function freezeShotDir(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+): { dir: Direction; tick: number } | null {
+  let best: { dir: Direction; tick: number } | null = null
+  for (let i = 0; i < AIM_DIRS.length; i++) {
+    const dir = AIM_DIRS[i]!
+    const vertical = dir === 'up' || dir === 'down'
+    const sx = vertical ? Math.round(player.x / CELL) * CELL : player.x
+    const sy = vertical ? player.y : Math.round(player.y / CELL) * CELL
+    const shot = freezeShotFrom(world, sx, sy, player, enemy, dir)
+    if (shot && (!best || shot.tick < best.tick)) best = shot
+  }
+  return best
+}
