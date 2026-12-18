@@ -545,6 +545,62 @@ export function tankBlocksStep(
 }
 
 /**
+ * 给定矩形 (x,y,w,h) 与场上存活坦克的 AABB 相交检查。排除自身、尸体与诱饵；
+ * 口径与引擎 `SimulationCombat.tankHitsTank` 一致（生成中坦克也阻挡）。
+ */
+export function tankOverlapAt(
+  world: World,
+  self: Tank | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): Tank | null {
+  for (const t of world.allTanks) {
+    if (!t.alive || t === self || t.isDecoy) continue
+    if (x + w <= t.x || t.x + t.w <= x || y + h <= t.y || t.y + t.h <= y) continue
+    return t
+  }
+  return null
+}
+
+/**
+ * 当前玩家是否已经与一辆存活坦克 AABB 相交（边角互卡）。引擎 `tankHitsTank`
+ * 对任何仍相交的新位置都拒绝移动 ⇒ 一旦相交会永久锁死。
+ */
+export function overlappingTank(world: World, player: Tank): Tank | null {
+  return tankOverlapAt(world, player, player.x, player.y, player.w, player.h)
+}
+
+/**
+ * 本拍若朝 dir 移动，引擎 `updateMovement` 先把垂直轴坐标 snap 到 16 的倍数，
+ * 再判碰撞。返回 snap 后（尚未前进）就与坦克相交的那辆坦克 —— 非 null 表示
+ * 这一转向会把坦克 snap 进对方边角并造成永久互锁。
+ */
+export function snappedOverlapTank(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+): Tank | null {
+  const sx = dir === 'up' || dir === 'down' ? snapCell(player.x) : player.x
+  const sy = dir === 'up' || dir === 'down' ? player.y : snapCell(player.y)
+  return tankOverlapAt(world, player, sx, sy, player.w, player.h)
+}
+
+/** 朝 dir 走一步（含引擎垂直轴 snap）后是否会与坦克相交。 */
+export function snappedStepOverlapTank(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+  step: number,
+): Tank | null {
+  const sx = dir === 'up' || dir === 'down' ? snapCell(player.x) : player.x
+  const sy = dir === 'up' || dir === 'down' ? player.y : snapCell(player.y)
+  const v = DIR_VECTORS[dir]
+  return tankOverlapAt(world, player, sx + v.dx * step, sy + v.dy * step, player.w, player.h)
+}
+
+/**
  * 敌人按 obs 敌槽 1..4 的**同一口径**排序：与 `obs-encoder` 一致 —— 存活、`allegiance==='enemy'`、
  * `spawnTimer<=0`，按到玩家的**像素中心距离平方**升序，平局 id。
  * 之前按「曼哈顿格距离」排序，与编码器顺序会在斜向场景下错位 ⇒ 实体指针选错目标。

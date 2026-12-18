@@ -116,7 +116,10 @@ import {
   isShielded,
   ownBaseBlocked,
   tankLaneCoversCell,
+  overlappingTank,
   pixelStepBlocked,
+  snappedOverlapTank,
+  snappedStepOverlapTank,
   stepStatus,
   tankBlockingStep,
   tankCell,
@@ -132,6 +135,7 @@ import {
   pickStance,
   pickStanceEta,
   shotSolution,
+  TURN_MUZZLE_GATE_TICKS,
   walkDistField,
 } from './aim'
 import { chooseAim } from './pathing'
@@ -1291,6 +1295,7 @@ export class GoalController implements InputLike {
     this.applyEvade(player)
     this.applyIceCommit(player)
     this.applyDodge(player)
+    this.applyCornerUnlock(player)
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
@@ -2686,6 +2691,10 @@ export class GoalController implements InputLike {
     const vertical = dir === 'up' || dir === 'down'
     const pcx = player.x + player.w / 2
     const pcy = player.y + player.h / 2
+    // g93：转向开火前用转弯后炮口位置再校验一次移动目标拦截解（仅贴脸解；含弹带地形）。
+    const mv = DIR_VECTORS[dir]
+    const mx = pcx + mv.dx * (player.w / 2)
+    const my = pcy + mv.dy * (player.h / 2)
     let best = 0
     let bestDist = Infinity
     let bestScore = 0
@@ -2705,6 +2714,12 @@ export class GoalController implements InputLike {
       if (off > CELL * TURNFIRE_LATERAL_CELLS) continue
       const s = shotSolution(this.world, pcx, pcy, bv, e, dir)
       if (!s || !(s.prob > 0)) continue
+      if (
+        s.tick <= TURN_MUZZLE_GATE_TICKS &&
+        interceptTickAt(this.world, mx, my, bv, e, dir, true) < 0 &&
+        interceptTickAt(this.world, mx, my, bv, e, dir, false) < 0
+      )
+        continue
       const score = this.routeClear && this.onRoute(player, e) ? s.prob * ROUTE_CLEAR_BONUS : s.prob
       if (score > bestScore) {
         best = s.prob
@@ -2716,10 +2731,69 @@ export class GoalController implements InputLike {
   }
 
   /**
-   * 触发转向开火：**本拍开火就绪** + 侧/背最佳概率过门 + 这一转会被引擎接受
-   * （`turnWillCommit`；冷却内的转头会被回退并 halt，只会白耗一拍）。
-   * 前向不在内 —— 那是 `opportunisticFire` 的事。
+   * 边角互卡脱离方向：优先请求方向的反方向，其次选离致卡敌车更远的可行方向
+   * （地形可走、转向会生效、不因垂直轴 snap 撞进坦克）。返回 null = 无可走方向。
    */
+  private cornerAwayDir(player: Tank, hazard: Tank, alreadyOverlapping: boolean): Direction | null {
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const ax = pcx - (hazard.x + hazard.w / 2)
+    const ay = pcy - (hazard.y + hazard.h / 2)
+    const step = Math.max(0.5, player.speed)
+    const opp = this.moveDir ? OPPOSITE[this.moveDir] : null
+    let best: Direction | null = null
+    let bestScore = -Infinity
+    for (const dir of AIM_DIRS) {
+      if (!turnWillCommit(this.world, player, dir)) continue
+      if (pixelStepBlocked(this.world, player, dir, step)) continue
+      if (!alreadyOverlapping) {
+        if (snappedOverlapTank(this.world, player, dir)) continue
+        if (snappedStepOverlapTank(this.world, player, dir, step)) continue
+      }
+      const v = DIR_VECTORS[dir]
+      const away = v.dx * ax + v.dy * ay
+      if (!(away > 0)) continue
+      const score = (dir === opp ? 1_000_000 : 0) + away
+      if (score > bestScore) {
+        bestScore = score
+        best = dir
+      }
+    }
+    return best
+  }
+
+  /**
+   * 特殊处理 player 与敌车边角互卡：
+   *   · 未重叠但本拍移动的垂直轴 snap 会 snap 进敌车边角（g93 k=920）⇒ 取消这次转向，
+   *     改向远离/反方向移动，避免引擎先 snap 再拒走造成的永久 AABB 重叠死锁；
+   *   · 已经重叠 ⇒ 向远离敌车方向退出（给引擎一个脱离请求）。
+   */
+  private applyCornerUnlock(player: Tank): void {
+    const overlap = overlappingTank(this.world, player)
+    if (overlap) {
+      const away = this.cornerAwayDir(player, overlap, true)
+      if (away) {
+        this.forceMove(away)
+        this.replanTimer = 0
+      }
+      return
+    }
+    const md = this.moveDir
+    if (md === null) return
+    const hazard = snappedOverlapTank(this.world, player, md)
+    if (!hazard) return
+    const away = this.cornerAwayDir(player, hazard, false)
+    if (away) {
+      this.forceMove(away)
+      this.replanTimer = 0
+    } else {
+      this.moveDir = null
+      this.heldDir = null
+      this.heldTicks = 0
+      this.firing = false
+    }
+  }
+
   /**
    * 被敌车顶住又打不到它时的侧移：取「垂直于当前期望方向」的两侧，
    * 优先**离目标更近**的那一侧；要求能立刻走（地形自由 + 没车 + 转向冷却允许）。
@@ -2745,6 +2819,11 @@ export class GoalController implements InputLike {
     return a ?? b
   }
 
+  /**
+   * 触发转向开火：**本拍开火就绪** + 侧/背最佳概率过门 + 这一转会被引擎接受
+   * （`turnWillCommit`；冷却内的转头会被回退并 halt，只会白耗一拍）。
+   * 前向不在内 —— 那是 `opportunisticFire` 的事。
+   */
   private beginTurnFire(player: Tank, pathDir: Direction): boolean {
     if (this.turnFireCooldown > 0) return false
     if (!fireReady(this.world, player)) return false
@@ -4043,6 +4122,42 @@ export class GoalController implements InputLike {
               evx,
               evy,
             )
+        // g93：转弯开火前，贴脸解（≤ TURN_MUZZLE_GATE_TICKS 拍）用转弯后炮口位置
+        // （真实出生点 = 车体前缘中心）校验这一发能否命中；通过后仍保留原车体中心口径的
+        // tick/prob 排序，避免改变既有转向火力时序。全距离门实测 −41 胜，故只收紧到贴脸解。
+        if (dir !== player.dir) {
+          const cTick = frozen >= 0 && live >= 0 ? Math.min(frozen, live) : Math.max(frozen, live)
+          if (cTick >= 0 && cTick <= TURN_MUZZLE_GATE_TICKS) {
+            const tv = DIR_VECTORS[dir]
+            const mpx = pcx + tv.dx * (player.w / 2)
+            const mpy = pcy + tv.dy * (player.h / 2)
+            const mFrozen = interceptTickAt(
+              this.world,
+              mpx,
+              mpy,
+              player.bulletSpeed,
+              enemy,
+              dir,
+              true,
+              0,
+              this.aimBox,
+            )
+            const mLive = interceptTickAt(
+              this.world,
+              mpx,
+              mpy,
+              player.bulletSpeed,
+              enemy,
+              dir,
+              false,
+              0,
+              this.aimBox,
+              evx,
+              evy,
+            )
+            if (mFrozen < 0 && mLive < 0) continue
+          }
+        }
         // 「当面命中」只有敌人位移 ≤ FROZEN_SAFE_PX 时才安全：子弹飞到前敌人已走出命中框时，
         // 冻结解会打空（人类 80.1% 的瞄准命中率靠的是提前量）。
         const speed = eSpeed
@@ -5290,19 +5405,47 @@ export class GoalController implements InputLike {
     return { cell: tankCell(player), miss: null }
   }
 
-  /** 本拍沿 `dir` 开出的炮弹（从当前车心/炮口）是否能命中任一活敌（含 4px 弹带地形）。 */
+  /** 本拍沿 `dir` 开出的炮弹是否能命中任一活敌；贴脸解再验转弯后炮口出生点。 */
   private committedShotCanHit(player: Tank, dir: Direction): boolean {
     if (!(player.bulletSpeed > 0)) return false
     const pcx = player.x + player.w / 2
     const pcy = player.y + player.h / 2
+    const mv = DIR_VECTORS[dir]
+    const mx = pcx + mv.dx * (player.w / 2)
+    const my = pcy + mv.dy * (player.h / 2)
     const tanks = this.world.allTanks
     for (let i = 0; i < tanks.length; i++) {
       const e = tanks[i]!
       if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+      const cFrozen = interceptTickAt(
+        this.world,
+        pcx,
+        pcy,
+        player.bulletSpeed,
+        e,
+        dir,
+        true,
+        0,
+        this.aimBox,
+      )
+      const cLive = interceptTickAt(
+        this.world,
+        pcx,
+        pcy,
+        player.bulletSpeed,
+        e,
+        dir,
+        false,
+        0,
+        this.aimBox,
+      )
+      if (cFrozen < 0 && cLive < 0) continue
+      const cTick = cFrozen >= 0 && cLive >= 0 ? Math.min(cFrozen, cLive) : Math.max(cFrozen, cLive)
+      if (cTick > TURN_MUZZLE_GATE_TICKS) return true
       if (
-        interceptTickAt(this.world, pcx, pcy, player.bulletSpeed, e, dir, false, 0, this.aimBox) >=
+        interceptTickAt(this.world, mx, my, player.bulletSpeed, e, dir, false, 0, this.aimBox) >=
           0 ||
-        interceptTickAt(this.world, pcx, pcy, player.bulletSpeed, e, dir, true, 0, this.aimBox) >= 0
+        interceptTickAt(this.world, mx, my, player.bulletSpeed, e, dir, true, 0, this.aimBox) >= 0
       ) {
         return true
       }

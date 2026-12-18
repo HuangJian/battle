@@ -20802,3 +20802,16 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g87 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --out tmp/g87-new --trace-game 87`）：改前 `rWin:false,rTicks:1063,rDead:false,rKills:3,rBaseHp:0`；改后 **`rWin:true,rTicks:2858,rDead:false,rKills:8,rBaseHp:27,rHp:135`**（基地只在 k=1009 掉到 27，0:17 不再有 player 炮弹入基地）。
   - classic35 2100 局（同 seed0 43895720，`tmp/rule-hard-g87.jsonl`）：**1528/2100** vs 上一提交 1530（**−2，噪声级，无实质回退**）；击杀 36817 vs 36898、开火 126632 vs 126873、命中 91031 vs 91260、平均拍 4936 vs 4951。
 - **测试**：新增 `tests/nn/rule-ai-g87-fixes.test.ts` 3 条（会闪避+弹道通基地禁火；仅用 moving+dir/speed 也禁火；弹道不经基地时仍允许开火）；`bun run build` 绿；`bun run freeze:check` 绿。
+
+## §2026-12-18-rule-ai-g93-muzzle-turn-fire-corner-unlock（g93 回放：转弯炮口校验 + 边角互卡反向脱离）
+
+- **用户口径**（`reports/replays/g93-t2000-rule-takeoff.replay`，0:17）：player 与敌车边角互卡、多次转弯开火不中/打钢；转弯开火前用转弯后炮口位置算能否命中、会不会被钢挡住；边角互卡特殊处理，向反方向移动脱离。
+- **根因**：① 引擎 `tryFire` 从炮口出生（车体前缘中心 + dir×16），旧 AI 用玩家车体中心 `(pcx,pcy)` 求拦截解；g93 互卡几何下中心 down 解命中敌车右缘 2px，但炮口弹带已压 col6,row12 钢且引擎地形先于坦克结算；② 引擎 `updateMovement` 在碰撞判定前先把垂直轴 snap 到 16 倍数；g93 k=920 玩家 `y=154.9` 转向时 snap `y=160` 与敌车 12006 `(64,188.4)` AABB 重叠，引擎拒绝所有仍相交的移动步，永久互锁。
+- **决定（窄门）**：
+  - `aim.ts` 导出 `TURN_MUZZLE_GATE_TICKS = 8`；`hasShotSolution`、`controller.ts::tryDirectFire`（转向方向）、`sideShotBest`、`committedShotCanHit` 对车体中心解 ≤8 拍的贴脸解，用转弯后真实出生点 `(pcx+dir×16, pcy+dir×16)` 做 frozen/live `interceptTickAt` 校验（含炮口压钢/地形阻挡与命中）；通过后仍按原中心口径 tick/prob 排序。
+  - 收紧依据：2100 局 A/B 全距离炮口拦截门 1487/2100（−41 胜），全距离静态 `shootClassAt` 门 1507（−21）；收紧到仅贴脸解后 1527/2100（−1，噪声级，与 g87 −2 同级）且 g93 仍胜。
+  - `grid.ts` 新增 `tankOverlapAt` / `overlappingTank` / `snappedOverlapTank` / `snappedStepOverlapTank`（与引擎 AABB/垂直轴 snap 同口径）；`controller.ts::refresh` 在 `applyDodge` 后调用 `applyCornerUnlock`：已重叠时 `cornerAwayDir` 优先取请求方向的反方向，并要求离致卡敌车更远且不再次 snap 重叠；未重叠但本拍转向会 snap 进敌车时改向反方向/远离方向移动（无路则取消本拍转向与开火）。
+- **效果检验**：
+  - g93 接管（`last100-cmp --games 202 --jobs 1 --tail 2000 --trace-game 93`）：改前 `rWin:false,rTicks:2626,rBaseHp:0`；改后 **`rWin:true,rTicks:2637,rKills:6,rBaseHp:120,rHp:163`**（k=920 不再向右 snap 进死锁，反向脱离后拿下）。
+  - classic35 2100 局（`--games 2100 --seed0 43895720 --jobs 8`，`tmp/rule-hard-g93-close.jsonl`）：**1527/2100** vs 改前 1528（**−1，噪声级**；翻转 119/118 对称），击杀 36821 vs 36817、命中 91077 vs 91031、开火 127394 vs 126632、平均拍 4967 vs 4936。
+- **测试**：新增 `tests/nn/rule-ai-g93-fixes.test.ts` 3 条（炮口压钢 hasShotSolution=false / 已互卡不向钢墙开火且反向脱离 / 转向将 snap 进敌车边角时改向反方向）；相关 5 文件全绿。

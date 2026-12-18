@@ -27,6 +27,9 @@ import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
 import { ETA_MAX_TICKS } from './tuning'
 import { baseInLine } from './grid'
 
+/** g93 转弯炮口门只对贴脸解生效（车体中心解 ≤ 此拍数；全距离门实测 −41 胜）。 */
+export const TURN_MUZZLE_GATE_TICKS = 8
+
 /** HUNT 站位「被敌方枪口射线覆盖」的罚分（A/B，见 `huntSafeStance`）。 */
 export const STANCE_THREAT_PENALTY = 30
 
@@ -913,9 +916,20 @@ export function hasShotSolution(world: World, player: Tank, target: Tank): boole
   const pcy = player.y + player.h / 2
   for (const dir of AIM_DIRS) {
     if (baseInLine(world, player, dir)) continue
+    const frozen = interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, true)
+    const live = interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, false)
+    if (frozen < 0 && live < 0) continue
+    // g93：近距离（≤ TURN_MUZZLE_GATE_TICKS 拍）用转弯后炮口位置再算一遍
+    // （真实出生点 = 车体前缘中心）；车体中心能中但炮口压钢/打不中 ⇒ 不是有效解。
+    // 2100 局 A/B：全距离拦截门过宽（−41 胜），收紧为仅贴脸解。
+    const cTick = frozen >= 0 && live >= 0 ? Math.min(frozen, live) : Math.max(frozen, live)
+    if (cTick > TURN_MUZZLE_GATE_TICKS) return true
+    const v = DIR_VECTORS[dir]
+    const mx = pcx + v.dx * (player.w / 2)
+    const my = pcy + v.dy * (player.h / 2)
     if (
-      interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, true) >= 0 ||
-      interceptTickAt(world, pcx, pcy, player.bulletSpeed, target, dir, false) >= 0
+      interceptTickAt(world, mx, my, player.bulletSpeed, target, dir, true) >= 0 ||
+      interceptTickAt(world, mx, my, player.bulletSpeed, target, dir, false) >= 0
     )
       return true
   }
