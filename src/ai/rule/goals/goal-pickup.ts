@@ -363,6 +363,69 @@ export function safeValuePickup(
 }
 
 /**
+ * **SHOOT 期间的安全近距拾取**（用户口径 2026-12-19，g17 0:19）：
+ * 当前拍开火不是必中时，优先捡取 ≤`radius` 格（玩家中心到道具中心欧氏，≤4 格）
+ * 且安全可达（真实走格 ≤`walkMax`，最短路全程不在敌人炮口射线）的**任意**道具（含低价值）。
+ * 与 `safeValuePickup` 不同：不用中心格曼哈顿距离（g17 mine 中心格曼哈顿 5 格、实际仅 3.45 格），
+ * 并按道具实际 32×32 像素矩形枚举可重叠的 2×2 站位。
+ */
+export function safeShootPickup(
+  world: World,
+  player: Tank,
+  radius = 4,
+  walkMax = 4,
+): PickupTarget | null {
+  if (radius <= 0) return null
+  const maxPx = radius * CELL
+  const maxPx2 = maxPx * maxPx
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const tm = world.tileMap
+  const walk = walkDistField(tm, tankCell(player), Math.max(1, walkMax) + 1)
+  let best: PickupTarget | null = null
+  let bestWd = Infinity
+  let bestHigh = false
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive) continue
+    const dx = pu.x + pu.w / 2 - pcx
+    const dy = pu.y + pu.h / 2 - pcy
+    const dist2 = dx * dx + dy * dy
+    if (dist2 > maxPx2) continue
+    const high = HIGH_VALUE_PICKUPS.has(pu.type)
+    const cMin = Math.max(0, Math.floor(pu.x / CELL) - 1)
+    const cMax = Math.min(GRID - 2, Math.floor((pu.x + pu.w - 1) / CELL))
+    const rMin = Math.max(0, Math.floor(pu.y / CELL) - 1)
+    const rMax = Math.min(GRID - 2, Math.floor((pu.y + pu.h - 1) / CELL))
+    let foundCell = -1
+    let foundWd = Infinity
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        if (!(c * CELL < pu.x + pu.w && c * CELL + CELL * 2 > pu.x)) continue
+        if (!(r * CELL < pu.y + pu.h && r * CELL + CELL * 2 > pu.y)) continue
+        if (!isPassable(tm, c, r, false, true)) continue
+        const wd = walk[r * 25 + c]!
+        if (wd < 0 || wd > walkMax || wd > foundWd) continue
+        if (!pathSafeToPickup(world, player, walk, c, r)) continue
+        foundWd = wd
+        foundCell = r * 25 + c
+      }
+    }
+    if (foundCell < 0) continue
+    const d = Math.ceil(Math.sqrt(dist2) / CELL)
+    const better =
+      foundWd < bestWd || (foundWd === bestWd && (high !== bestHigh ? high : pu.id < bestId))
+    if (!better) continue
+    bestWd = foundWd
+    bestHigh = high
+    bestId = pu.id
+    best = { cell: foundCell, type: pu.type, d }
+  }
+  return best
+}
+
+/**
  * 基地残血一发即死 + 敌车正沿裸奔弹道直击基地 + 玩家 2×2 足迹挡在敌车与基地之间。
  * 这是 DEFEND 期“先拾取 ≤4 格高防守价值道具”的唯一例外（用户口径 2026-12-19，g13 0:07）：
  * 此刻先对枪/挡枪，不为道具离开弹道。

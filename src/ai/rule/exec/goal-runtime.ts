@@ -63,6 +63,7 @@ export class GoalRuntime {
     const prevTracked = io.trackedId
     const nextGoals = normalizeGoals(goals)
     io.goals = nextGoals
+    io.watchEpoch += 1
     let holdIdx = -1
     if (
       this.defendTargetHold &&

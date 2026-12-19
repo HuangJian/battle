@@ -32,6 +32,7 @@ import { enemyFacing, pickStance } from '../predict/aim'
 import { predictEnemyPath, southLaneInterceptCell } from '../predict/predict'
 import { predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/goal-defend'
+import { southApproachBlockCell, southBottomApproachThreat } from '../goals/south-lane'
 import {
   bottomRowLaneThreat,
   edgeGateOpen,
@@ -467,6 +468,16 @@ export class StanceSelector {
       !flank ||
       (this.state.stanceCell ? this.stanceHitFace(this.state.stanceCell, enemy) >= 2 : false)
     enemy = this.resolveStanceTarget(player, enemy)
+    // 南下转直击距底行 ≤4 格（用户口径 2026-12-19 g17）：不选背/侧击，立即去敌人底行
+    // 落位列与基地之间的封路格（满血基地也生效）。底行横车仍走后面的底行守位。
+    const approach = this.trySouthApproachBlock(
+      player,
+      enemy,
+      tankCell(enemy).col,
+      tankCell(enemy).row,
+      enemyFacing(enemy),
+    )
+    if (approach) return approach
     // 规则 4（用户口径）：非 DEFEND、非终局侧翼时，对单个非 power 敌车有火力优势 ⇒
     // 对齐行列对枪，不因「怕挨打」缩回基地或错开半格。
     const soloDuel =
@@ -540,6 +551,39 @@ export class StanceSelector {
       }
     }
     return enemy
+  }
+
+  /** 0b. 南下转直击距底行 ≤4 格 ⇒ 直接守敌人底行列与基地之间的底行封路格（g17）。 */
+  private trySouthApproachBlock(
+    player: Tank,
+    enemy: Tank,
+    ec: number,
+    er: number,
+    eDir: Direction,
+  ): StanceDecision | null {
+    if (
+      this.world.baseHp <= 0 ||
+      this.world.freezeTimer > 0 ||
+      this.deps.fenceActive() ||
+      !southBottomApproachThreat(this.world, enemy) ||
+      tankCell(enemy).row >= GRID - 2
+    ) {
+      return null
+    }
+    const block = southApproachBlockCell(this.world, player, enemy)
+    if (!block || block.row < GRID - 2) return null
+    this.state.stanceEnemyCol = ec
+    this.state.stanceEnemyRow = er
+    this.state.stanceEnemyDir = eDir
+    this.state.stanceTick = 0
+    this.state.stanceCell = block
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.southInterceptCell = null
+    this.state.southInterceptEnemy = -1
+    this.state.lastStrategy = 'south-approach-block'
+    return this.done(block)
   }
 
   /** 1. DEFEND 原地守位（错开半行/半格可安全命中且敌火被地形挡住 ⇒ 不换行；仅其它威胁时清缓存）。 */

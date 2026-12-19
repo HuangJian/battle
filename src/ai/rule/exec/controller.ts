@@ -20,6 +20,7 @@ import {
 } from '../core/grid'
 import { sealsLaneAt } from '../core/seal'
 import { planBaseIntercept } from '../core/base-intercept'
+import { southLaneShotWait } from '../goals/south-lane'
 import { existingBulletWouldHitStay, existingBulletWouldHitStep } from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { cornerAwayDir } from '../survival/corner-unlock'
@@ -292,6 +293,13 @@ export class GoalController extends ControllerDelegates implements InputLike {
     if (this.stallAbandonTicks > 0 && this.stallCheck(player)) return
 
     // 进展看门狗：来回振荡时「每拍都有 moveDir」但一格没进（旧的 stuck 计数抓不到）。
+    // 目标集/槽位切换 ⇒ 重新计时：旧目标的采样格不能跨目标沿用（g106 k=479 误弹 16105）。
+    if (this.watchGoalEpoch !== this.watchEpoch) {
+      this.watchGoalEpoch = this.watchEpoch
+      this.watchCell = null
+      this.watchTick = 0
+      this.watchCarves = this.stats.carves
+    }
     const here = tankCell(player)
     this.watchTick += 1
     if (this.watchTick >= 240) {
@@ -362,6 +370,14 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.commitSurvival(decision)
     this.applyExistingBulletGate(player, decision)
     const baseInterceptFire = this.applyBaseIntercept(player)
+    // 南下拦截面（用户口径 2026-12-19 g17）：玩家尚在赶往底行、列处于底行敌车与基地之间 ⇒
+    // 能算出对消拍就等到该拍再开火，否则持续开火压制。
+    const southLaneWait = southLaneShotWait(this.world, player)
+    if (southLaneWait > 0) {
+      this.firing = false
+    } else if (southLaneWait === 0) {
+      this.firing = true
+    }
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {

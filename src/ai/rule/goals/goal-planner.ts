@@ -67,6 +67,7 @@ import {
   nearestPickupOnWay,
   isCriticalBaseDuel,
   safeDefendPickup,
+  safeShootPickup,
   safeValuePickup,
   type PickupTarget,
 } from './goal-pickup'
@@ -1236,6 +1237,18 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
           const fired =
             onLine || !staleActive || stale <= 0 || lastShot < 0 || world.frame - lastShot <= stale
           if (fired) {
+            // SHOOT 期间当前拍开火不是必中 ⇒ 优先捡 ≤4 格安全可达道具（含低价值），
+            // 保留原 SHOOT 位：PICKUP 完成后执行器回到原位/就近继续 SHOOT。
+            const shootPickup = !hasLine ? safeShootPickup(world, player, 4, 4) : null
+            if (shootPickup) {
+              goals.push({
+                type: GOAL_PICKUP,
+                targetKind: 1,
+                slot: 0,
+                cell: shootPickup.cell,
+                priority: 1,
+              })
+            }
             goals.push({
               type: GOAL_SHOOT,
               targetKind: 1,
@@ -1492,6 +1505,18 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     // 一段 SHOOT，找不到安全位才切 HUNT。`pickSnipeSpot` 的候选本就不在任何炮口射线上。
     const spot = pickSnipeSpot(world, player, tanks, world.frame <= shootOpening)
     if (spot && (!duelBlocked(world, player, tanks) || spot.cell !== pcCell(player))) {
+      if (!anyInLine(world, player, tanks)) {
+        const shootPickup = safeShootPickup(world, player, 4, 4)
+        if (shootPickup) {
+          goals.push({
+            type: GOAL_PICKUP,
+            targetKind: 1,
+            slot: 0,
+            cell: shootPickup.cell,
+            priority: 1,
+          })
+        }
+      }
       goals.push({ type: GOAL_SHOOT, targetKind: 1, slot: 0, cell: spot.cell })
       return goals
     }

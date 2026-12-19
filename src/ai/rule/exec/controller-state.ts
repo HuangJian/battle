@@ -363,6 +363,10 @@ export class ControllerState {
   watchCell: Cell | null = null
   watchTick = 0
   watchCarves = 0
+  /** 目标集/槽位切换纪元：看门狗按它重新计时。 */
+  watchEpoch = 0
+  /** 上次重置看门狗时的 `watchEpoch`（目标集/槽位切换 ⇒ 重新计时）。 */
+  watchGoalEpoch = -1
   /** 目标格本身是砖（CARVE 语义）：A* 只能导到它旁边，到位后由本层对着砖开火。 */
   carveCell: Cell | null = null
 

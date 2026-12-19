@@ -93,6 +93,27 @@ export function bottomRowInterceptCell(
         }
       }
       if (best) return best
+      // ①b 环墙缺口：标准候选收窄到环墙外；环墙该侧已空且没有标准格时（g17 西侧
+      // col11,row24/25 已空），允许 footprint 贴空环墙格的封路位（col10,row24）。
+      const lo2 = side < 0 ? eCell.col + 2 : BASE_POS.col + 2
+      const hi2 = side < 0 ? BASE_POS.col - 2 : eCell.col - 2
+      let bestOpen: { col: number; row: number } | null = null
+      let bestOpenScore = Infinity
+      for (let col = lo2; col <= hi2; col++) {
+        const row = coverRow
+        if (col < 0 || col + 1 >= GRID || row + 1 >= GRID) continue
+        if (Math.abs(col - eCell.col) <= 1 && Math.abs(row - eCell.row) <= 1) continue
+        if (!isPassable(tm, col, row, false)) continue
+        const wd = walk[row * 25 + col]!
+        if (wd < 0) continue
+        const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(row + 1 - BASE_POS.row)
+        const score = wd + 0.5 * dBase
+        if (score < bestOpenScore) {
+          bestOpenScore = score
+          bestOpen = { col, row }
+        }
+      }
+      if (bestOpen) return bestOpen
     }
   }
   // ② 退化：基地带内可开火格（能打到威胁优先），否则带内最近可达格（留在/回到基地带）。

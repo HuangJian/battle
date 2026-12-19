@@ -44,6 +44,8 @@ export interface TrackingIO {
   goalCell: Cell | null
   path: Direction[]
   goalSeq: number
+  /** 目标集/槽位切换纪元：进展看门狗按它重新计时（跨目标窗口不得沿用旧采样）。 */
+  watchEpoch: number
   /** 目标格是砖时的凿墙指针（弹槽时清空）。 */
   carveCell: Cell | null
   /** 重规划倒计时：重锚/弹槽都要立刻失效。 */
@@ -173,6 +175,7 @@ export function advanceGoal(io: TrackingIO): void {
   // 弹槽不改变战场态势，重规划只会白白清路径。
   const done = io.goals[io.goalIdx]
   io.goalIdx += 1
+  io.watchEpoch += 1
   if (done && done.targetKind === 2) io.replanPending = true
   io.carveCell = null
   io.path = []
