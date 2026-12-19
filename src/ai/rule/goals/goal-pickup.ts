@@ -8,14 +8,16 @@
  *
  * 纯函数、只读 `World`、零 RNG。
  */
-import { CELL, TICK_MS } from '../../../constants'
+import { CELL, GRID, TICK_MS } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { vertexForCell } from './freeze-goals'
 import { centerCell, tankCell, tankLaneCoversCell } from '../core/grid'
+import { laneAhead, sealsLane } from '../core/seal'
 import { predictEnemyPath } from '../predict/predict'
 import { resolveRuleEnv } from '../contracts/options'
+import { isPassable } from '../../../utils/grid-search'
 
 /** 近距离时优先于 DEFEND 的道具类型（用户 2026-12-12 口径）。 */
 export const PICKUP_FIRST_TYPES: ReadonlySet<string> = new Set(['freeze', 'bomb', 'fence'])
@@ -361,9 +363,28 @@ export function safeValuePickup(
 }
 
 /**
+ * 基地残血一发即死 + 敌车正沿裸奔弹道直击基地 + 玩家 2×2 足迹挡在敌车与基地之间。
+ * 这是 DEFEND 期“先拾取 ≤4 格高防守价值道具”的唯一例外（用户口径 2026-12-19，g13 0:07）：
+ * 此刻先对枪/挡枪，不为道具离开弹道。
+ */
+export function isCriticalBaseDuel(world: World, player: Tank): boolean {
+  if (!player.alive || world.baseHp <= 0) return false
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
+    if (world.baseHp > Math.max(1, e.damage)) continue
+    if (laneAhead(world, e) !== 'base') continue
+    if (sealsLane(world, player, e)) return true
+  }
+  return false
+}
+
+/**
  * **DEFEND 期的安全高防守价值拾取**（用户口径 2026-12-17，g36 0:04）：
  * 只在 `DEFEND_VALUE_PICKUPS`（freeze / bomb / fence / emp）里选，距离 ≤ `radius`（缺省 12 格）、
  * 真实走格距离 ≤ `walkMax`、最短路全程不在敌人炮口射线上。其它道具 DEFEND 期一律不捡。
+ * 站位候选与 `vertexForCell` 同序（4 个象限都压住道具格）；首选格在敌火线上时改试其它候选，
+ * 避免“道具明明能从安全一侧捡，却因首选格被弹丸边缘擦到而放弃”（g13 0:07 两个 EMP）。
  */
 export function safeDefendPickup(
   world: World,
@@ -380,6 +401,14 @@ export function safeDefendPickup(
     walkMax,
   )
 }
+
+/** 与 `vertexForCell` 同序的 2×2 左上角候选偏移（4 个象限均与道具 32×32 重叠）。 */
+const PICKUP_VERTEX_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [-1, 0],
+  [0, -1],
+  [-1, -1],
+]
 
 function safePickupOfTypes(
   world: World,
@@ -417,13 +446,20 @@ function safePickupOfTypes(
     const row = Math.floor((pu.y + pu.h / 2) / CELL)
     const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
     if (d > radius) continue
-    const v = vertexForCell(world, col, row)
+    let v = -1
+    for (let vi = 0; vi < PICKUP_VERTEX_OFFSETS.length; vi++) {
+      const off = PICKUP_VERTEX_OFFSETS[vi]!
+      const vc = col + off[0]
+      const vr = row + off[1]
+      if (vc < 0 || vr < 0 || vc >= GRID - 1 || vr >= GRID - 1) continue
+      if (!isPassable(world.tileMap, vc, vr, false, true)) continue
+      const wd = walk[vr * 25 + vc]!
+      if (wd < 0 || wd > maxWalk) continue
+      if (!pathSafeToPickup(world, player, walk, vc, vr)) continue
+      v = vr * 25 + vc
+      break
+    }
     if (v < 0) continue
-    const vc = v % 25
-    const vr = (v / 25) | 0
-    const wd = walk[vr * 25 + vc]!
-    if (wd < 0 || wd > maxWalk) continue
-    if (!pathSafeToPickup(world, player, walk, vc, vr)) continue
     const better = d < bestD || (d === bestD && (isHigh !== bestHigh ? isHigh : pu.id < bestId))
     if (!better) continue
     bestD = d

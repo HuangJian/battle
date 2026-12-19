@@ -65,6 +65,7 @@ import {
   bestPickup,
   nearestPickup,
   nearestPickupOnWay,
+  isCriticalBaseDuel,
   safeDefendPickup,
   safeValuePickup,
   type PickupTarget,
@@ -730,10 +731,14 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     ? { type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 }
     : null
   let pickup: GoalTokenLike | null = null
+  // 用户口径 2026-12-19（g13 0:07）：DEFEND 期 ≤4 格内的 freeze/bomb/fence/EMP 安全可达时先拾取；
+  // **唯一例外** = 基地残血一发即死 + 敌车直击基地 + 玩家挡在敌车与基地之间对枪/挡枪。
+  // 例外成立时本拍不产生 PICKUP，让目标层继续守基地/对枪。
+  const criticalBaseDuel = player !== null && isCriticalBaseDuel(world, player)
   // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
   // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
   // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
-  if (player && pickupRadius > 0) {
+  if (player && pickupRadius > 0 && !criticalBaseDuel) {
     // 基地安静（「高价值道具优先 / 放宽半径」的前提）：
     // 没有车进到 `pickupQuietBase` 以内，且 `baseThreatTank === null`。
     let baseSafe = baseThreatTank(world) === null
@@ -759,7 +764,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     let target: PickupTarget | null
     let safeValue = false
     const defendPick = (defending && world.baseHp < world.baseMaxHp) || southDirectThreat
-    if (defendPick) {
+    // DEFEND 期（即使基地满血、旧分支不接管）：≤4 格内的安全高防守价值道具先拾取。
+    // 旧分支（基地受损/南下直击）保持 ≤12 格口径；满血仅对 ≤4 格新口径给出 priority=1，
+    // 找不到时继续走旧拾取分支，避免改变满血守家的既有行为。
+    const nearDefendPick = defending && !defendPick ? safeDefendPickup(world, player, 4, 4) : null
+    if (nearDefendPick) {
+      target = nearDefendPick
+    } else if (defendPick) {
       // 用户口径 2026-12-17（g36 0:04）：DEFEND（及有南下转直击敌车的紧迫防守）期只捡
       // 安全可达且 ≤12 格的高防守价值道具（freeze / bomb / fence / emp）；星/盾/坦克等
       // 中价值与非高价值一律不捡，避免离开守位去捡 star、放走压家/南下敌车。
@@ -826,7 +837,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
           pickup.priority = 1
       }
-      if (safeValue || defendPick) pickup.priority = 1
+      if (safeValue || defendPick || nearDefendPick) pickup.priority = 1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。

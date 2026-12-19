@@ -20872,3 +20872,15 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
   - g24 接管（`bun tmp/run-g24.ts 0 0 0`）：改前 `gameover k=3667 base=84 kills=19/20 lives=0`；改后 **`stageclear k=2348 base=84 kills=20/20 lives=1 playerAlive=true`**（转胜，时长缩短）。
   - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl`）：**1688/2100** vs 修改前 **1620/2100（+68）**；gameover 411 vs 480。
 - **测试**：新增 `tests/nn/rule-ai-g24-fixes.test.ts` 6 条（体积覆盖、在飞弹禁动/原地放行、base 例外、北退 DEFEND 移除+star 优先、单非 power 优势/power 回退、多炮口横向脱离）；`bun run check` 3256 pass / 16 skip / 0 fail；`bun run build` 绿；已对改动文件执行 `bun fmt`。
+
+## §2026-12-19-rule-ai-g13-defend-pickup（g13 录像：DEFEND 期就近高防守价值道具优先 + 残血挡枪例外）
+
+- **用户口径**（`reports/replays/g13-t2000-rule-takeoff.replay` 0:07）：player 两格外有两个高价值防守道具 EMP，却先掉头回去打 defend target；DEFEND 期间 ≤4 格内有 freeze/bomb/fence/EMP 且安全可达时应先拾取；唯一例外 = 基地残血一发即死 + 敌车直击基地 + player 正在该敌车与基地之间对枪/挡枪。
+- **根因**：`goal-pickup.ts::safePickupOfTypes` 只调用 `vertexForCell` 取第一个可站象限（g13 中 EMP 首选站位 (11,9) 的车体右缘被 1957 的 6px 弹带擦到），未尝试同一道具的其它 2×2 象限（(10,9) 路径安全），于是 `safeDefendPickup` 返回 null，目标层掉回 HUNT 守家目标；2100 基线为 1688/2100。
+- **决定（保留）**：
+  - `goal-pickup.ts`：新增 `isCriticalBaseDuel(world, player)`，逐辆存活敌车检查 `world.baseHp <= Math.max(1, e.damage)`（一发即死）+ `laneAhead(world,e)==='base'`（直击基地）+ `sealsLane(world,player,e)`（玩家足迹挡在敌车→基地弹道上）；`safePickupOfTypes` 按 `vertexForCell` 同序 4 个象限候选取首个“可站 + 真实走格 ≤maxWalk + 路径安全”的站位，保留首选安全时返回原 `vertexForCell` 的兼容行为。
+  - `goal-planner.ts`：`isCriticalBaseDuel` 成立时本拍不产生 PICKUP（唯一例外）；满血基地的 DEFEND 旧分支不接管时，用 `safeDefendPickup(world, player, 4, 4)` 仅给 ≤4 格高防守价值道具 priority=1，找不到则继续旧拾取分支；受损基地/南下直击的既有 `safeDefendPickup(12,12)` 与 priority=1 保留。
+- **效果检验**：
+  - g13 接管（`bun tmp/run-g13.ts 0 0 0`）：改前 `gameover k=711 base=0 kills=16/20 lives=3 playerAlive=true`；改后 **`stageclear k=1049 base=34 kills=20/20 lives=3 playerAlive=true`**（k=448/k=733 捡到两个 EMP）。
+  - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-g13-pickup.jsonl`）：**1691/2100** vs 修改前 **1688/2100（+3）**；gameover 408 vs 411。
+- **测试**：新增 `tests/nn/rule-ai-g13-pickup.test.ts` 6 条（首选站位的替代安全象限、DEFEND 安全 EMP priority=1、满血 DEFEND ≤4、残血直击挡枪例外、玩家不在弹道上仍拾取、基地非一发即死仍拾取）；`bun run check` 3262 pass / 16 skip / 0 fail；`bun run build` 绿；已对改动文件执行 `bun fmt`。
