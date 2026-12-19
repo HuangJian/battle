@@ -16,10 +16,129 @@ import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { bulletBaseImpactTicks } from '../core/base-intercept'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
-import { bottomRowLaneThreat, downLaneFiringThreat, hasOtherDefendThreat } from './defend-threat'
+import {
+  bottomRowLaneThreat,
+  downLaneFiringThreat,
+  hasOtherDefendThreat,
+  southLanePriorityThreat,
+} from './defend-threat'
 
 /** 距底行多少格以内触发「南下转直击」提前封路（用户口径 ≤4 格）。 */
 export const SOUTH_BOTTOM_WARN_ROWS = 4
+
+/** 距离底行（坦克左上角行到 row=GRID-2 的行数；已在底行/下方为 0）。 */
+export function southRowsToBottom(t: Tank): number {
+  const r = tankGridRow(t)
+  return r >= GRID - 2 ? 0 : GRID - 2 - r
+}
+
+/**
+ * 「南下转直击 / 底行直击位」的基地威胁（用户口径 2026-12-19 g5）。
+ * 南下直射用既有剂量门（`southLanePriorityThreat` 或基地列走廊 ±5/6），避免远在北端的
+ * 任意朝下车都触发回防；已在底行的横向直击位直接算威胁。
+ */
+export function southStrikeThreat(world: World, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy') return false
+  if (tankGridRow(t) < GRID - 2) {
+    if (!downLaneFiringThreat(world, t)) return false
+    if (southLanePriorityThreat(world, t)) return true
+    const cc = centerCol(t)
+    return cc >= BASE_POS.col - 5 && cc <= BASE_POS.col + 6
+  }
+  return bottomRowLaneThreat(world.tileMap, t, world.frame)
+}
+
+/** 最紧迫的南下/底行直击威胁（优先给定目标；否则取离底行最近的一辆）。纯查询、零分配。 */
+export function southStrikeTarget(world: World, preferred?: Tank | null): Tank | null {
+  if (preferred && southStrikeThreat(world, preferred)) return preferred
+  let best: Tank | null = null
+  let bestRows = 999
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t === preferred) continue
+    if (!southStrikeThreat(world, t)) continue
+    const r = southRowsToBottom(t)
+    if (r < bestRows) {
+      bestRows = r
+      best = t
+    }
+  }
+  return best
+}
+
+/**
+ * 用户口径 2026-12-19（g5 0:15）：玩家距底行 ≥ 目标敌车距底行的两倍 ⇒ 必须一路直行回防；
+ * 敌车已在底行而玩家尚未到底行（距底行 ≥ 0）同样成立。
+ */
+export function southDashCondition(player: Tank, threat: Tank): boolean {
+  const pd = southRowsToBottom(player)
+  if (pd <= 0) return false
+  const ed = southRowsToBottom(threat)
+  return ed === 0 || pd >= 2 * ed
+}
+
+/**
+ * 「立即回防」的剂量门：敌车已进入底行上方 `SOUTH_BOTTOM_WARN_ROWS` 格内，或玩家已被拉开
+ * ≥ 两倍底行距离（必须冲刺）。避免把地图中段任意朝下车都当成必须放弃进攻的回防目标。
+ */
+export function southReturnUrgent(player: Tank, threat: Tank): boolean {
+  const pd = southRowsToBottom(player)
+  if (pd <= 0) return false
+  const ed = southRowsToBottom(threat)
+  if (ed <= SOUTH_BOTTOM_WARN_ROWS) return true
+  return pd >= 2 * ed
+}
+
+/** 满足「立即回防」剂量门的最紧迫南下/底行直击威胁。纯查询、零分配。 */
+export function southUrgentStrikeTarget(
+  world: World,
+  player: Tank,
+  preferred?: Tank | null,
+): Tank | null {
+  if (preferred && southStrikeThreat(world, preferred) && southReturnUrgent(player, preferred)) {
+    return preferred
+  }
+  let best: Tank | null = null
+  let bestRows = 999
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t === preferred) continue
+    if (!southStrikeThreat(world, t)) continue
+    if (!southReturnUrgent(player, t)) continue
+    const r = southRowsToBottom(t)
+    if (r < bestRows) {
+      bestRows = r
+      best = t
+    }
+  }
+  return best
+}
+
+/** 必须一路直行回防（中间不转头打敌人 / 不绕路拾取）。只看当前跟踪的「目标敌车」：
+ *  - 只接管南下途中（距底行 >0）：玩家距底行 ≥ 2× 敌车距底行（g5 0:15：18 ≥ 2×9），
+ *    且没有其它 DEFEND 目标；
+ *  - 已在底行直击位的目标交给底行封路站位（`bottom-row-lane`）+ `defendTravel`，
+ *    这里不再全局禁开火（满池隔离：ed=0 接管会把低血守家局打成哑火）。
+ */
+export function southDashActive(world: World, player: Tank, preferred?: Tank | null): boolean {
+  if (!player.alive || southRowsToBottom(player) <= 0) return false
+  if (
+    !preferred ||
+    !preferred.alive ||
+    preferred.allegiance !== 'enemy' ||
+    !southStrikeThreat(world, preferred)
+  ) {
+    return false
+  }
+  // 还有其它 DEFEND 目标时优先守家（不为单一南下车放空其它基地威胁）。
+  if (hasOtherDefendThreat(world, preferred.id)) return false
+  const pd = southRowsToBottom(player)
+  const ed = southRowsToBottom(preferred)
+  if (ed === 0) return false
+  return southDashCondition(player, preferred) && (ed >= 2 || pd >= 4)
+}
 
 function tankGridCol(t: Tank): number {
   return Math.floor(t.x / CELL)
@@ -61,10 +180,33 @@ export function southApproachBlockCell(
   player: Tank,
   threat: Tank,
 ): { col: number; row: number } | null {
+  return southBlockCellCore(world, player, threat, SOUTH_BOTTOM_WARN_ROWS, false)
+}
+
+/**
+ * 南下转直击（尚在底行上方任意距离，用户口径 g5 0:15/0:20）的底行封路格：与
+ * `southApproachBlockCell` 同几何，但不设 ≤4 格距离门；评分优先靠近基地
+ * （`dBase * 2 + walk`），A* 路径随之走靠近基地的一侧。
+ */
+export function southRushBlockCell(
+  world: World,
+  player: Tank,
+  threat: Tank,
+): { col: number; row: number } | null {
+  return southBlockCellCore(world, player, threat, GRID, true)
+}
+
+function southBlockCellCore(
+  world: World,
+  player: Tank,
+  threat: Tank,
+  maxWarnRows: number,
+  preferBase: boolean,
+): { col: number; row: number } | null {
   if (!threat.alive || threat.allegiance !== 'enemy') return null
   const er = tankGridRow(threat)
   if (er >= GRID - 2) return null
-  if (BASE_POS.row - er > SOUTH_BOTTOM_WARN_ROWS) return null
+  if (BASE_POS.row - er > maxWarnRows) return null
   if (!downLaneFiringThreat(world, threat)) return null
   const ec = centerCol(threat)
   const side = ec < BASE_POS.col ? -1 : ec > BASE_POS.col + 1 ? 1 : 0
@@ -87,7 +229,8 @@ export function southApproachBlockCell(
       const wd = walk[row * 25 + col]!
       if (wd < 0) continue
       const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(row + 1 - BASE_POS.row)
-      const score = wd + 0.5 * dBase
+      // 用户口径 2026-12-19（g5）：回防封路位优先靠近基地的路线；旧 g17 分支保持原评分。
+      const score = preferBase ? dBase * 2 + wd : wd + 0.5 * dBase
       if (score < bestScore) {
         bestScore = score
         best = { col, row }

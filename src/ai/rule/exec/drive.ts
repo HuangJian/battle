@@ -242,6 +242,9 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   if (!goal) return
   const cell = tankCell(player)
   const goalType = ctl.goals[ctl.goalIdx]?.type ?? GOAL_NONE
+  // 南下回防「一路直行」（用户口径 2026-12-19 g5 0:15）：距底行 ≥ 敌车两倍时只跑底行封路位，
+  // 不为路过的敌人转头/停步开火（开火/转向交给到位后的正常守位逻辑）。只作用于追击目标。
+  const southDash = (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) && ctl.southDash(player)
 
   // CARVE：砖破了就算完成，不必再把车开进洞里（3 面墙的预算里这步每面浪费 ~10–20 拍）。
   if (goalType === GOAL_CARVE && !isBrick(world, goal.row, goal.col)) {
@@ -344,7 +347,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const landingDuelMove = landingActive && !atLanding
 
   // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
-  if (!landingDuelMove && ctl.tryDirectFire(player, goalType)) return
+  if (!landingDuelMove && !southDash && ctl.tryDirectFire(player, goalType)) return
   // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
   // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
   if (ctl.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
@@ -917,13 +920,28 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // 顺路开火：空间目标（PICKUP / NAVIGATE / DEFEND）在走向目标的路上，朝向线上有敌就顺手打。
   // 只置 `firing`，**不碰 moveDir** —— 走位逻辑一行不变，所以不会引入振荡。
   // HUNT 顺路开火（缺省开）：见 `types.GoalControllerOptions.opfireHunt`。
+  // 一路直行回防期（g5 0:15）：只允许沿当前行进方向顺路开火（不转头、不停步）；转向/站定开火
+  // 交给到位后的正常守位逻辑。这里用完整弹道模型补前向枪（比 opportunisticFire 覆盖面大），
+  // 避免「R 值满足就整段哑火」把池胜率打坏。
   const opfireOk =
     goalType !== GOAL_SHOOT &&
     goalType !== GOAL_ATTACK &&
     (goalType !== GOAL_HUNT || ctl.opfireHunt)
-  if (!landingDuelMove && !ctl.carveCell && opfireOk && ctl.opportunisticFire(player)) {
-    ctl.firing = true
-    ctl.fireAimDir = player.dir
+  if (!landingDuelMove && !ctl.carveCell) {
+    if (southDash) {
+      if (
+        player.dir === dir &&
+        !baseInLine(world, player, dir) &&
+        ctl.committedShotCanHit(player, dir) &&
+        !ctl.dodgedShotHitsBase(player, dir)
+      ) {
+        ctl.firing = true
+        ctl.fireAimDir = player.dir
+      }
+    } else if (opfireOk && ctl.opportunisticFire(player)) {
+      ctl.firing = true
+      ctl.fireAimDir = player.dir
+    }
   }
 
   // ⓪ 下一步被敌车占住：先开火清路，**继续**走原来的摆位/滑墙逻辑（不要站定等死）。

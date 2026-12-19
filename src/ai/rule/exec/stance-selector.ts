@@ -35,7 +35,12 @@ import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/g
 import {
   southApproachBlockCell,
   southBottomApproachThreat,
+  southDashActive,
+  southDashCondition,
   southLandingDuelCell,
+  southRowsToBottom,
+  southRushBlockCell,
+  southStrikeThreat,
 } from '../goals/south-lane'
 import {
   bottomRowLaneThreat,
@@ -531,6 +536,9 @@ export class StanceSelector {
     // 对齐它的行/列后对枪压制。
     const reverseDuel = this.tryDeadEndReverseDuel(player, trackedEnemy)
     if (reverseDuel) return reverseDuel
+    // 南下转直击/底行直击威胁：玩家尚未到底行 ⇒ 立即去靠近基地一侧的底行封路格（g5 0:15/0:20）。
+    const rushBlock = this.trySouthRushBlock(player, enemy)
+    if (rushBlock) return rushBlock
     // 南下转直击距底行 ≤4 格（用户口径 2026-12-19 g17）：不选背/侧击，立即去敌人底行
     // 落位列与基地之间的封路格（满血基地也生效）。底行横车仍走后面的底行守位。
     const approach = this.trySouthApproachBlock(
@@ -789,6 +797,42 @@ export class StanceSelector {
     return this.done(cell)
   }
 
+  /** 0b0. 当前追踪的是南下转直击敌车、玩家距底行 ≥ 2× 敌车距底行 ⇒ 立即去靠近基地的底行封路格（g5 0:15）。 */
+  private trySouthRushBlock(player: Tank, enemy: Tank): StanceDecision | null {
+    if (
+      this.world.baseHp <= 0 ||
+      this.world.freezeTimer > 0 ||
+      this.deps.fenceActive() ||
+      southRowsToBottom(player) <= 0
+    ) {
+      return null
+    }
+    // 只处理当前站位目标本身（不再扫描全场换别的车）——避免把正在处理的目标硬换成另一辆南下车。
+    if (!enemy || !enemy.alive || !southStrikeThreat(this.world, enemy)) return null
+    const threat = enemy
+    if (southRowsToBottom(threat) <= 0) return null
+    if (hasOtherDefendThreat(this.world, threat.id)) return null
+    // 只在「必须冲刺」的剂量门内接管站位（玩家距底行 ≥ 2× 敌车距底行）；敌车已近底行但玩家
+    // 还有余裕时交给既有守位/拦截链，避免把正在交火的玩家硬拉去底行。
+    if (!southDashCondition(player, threat)) return null
+    const block = southRushBlockCell(this.world, player, threat)
+    if (!block || block.row < GRID - 2) return null
+    const ec = (threat.x / CELL) | 0
+    const er = (threat.y / CELL) | 0
+    this.state.stanceEnemyCol = ec
+    this.state.stanceEnemyRow = er
+    this.state.stanceEnemyDir = enemyFacing(threat)
+    this.state.stanceTick = 0
+    this.state.stanceCell = block
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = threat.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.southInterceptCell = null
+    this.state.southInterceptEnemy = -1
+    this.state.lastStrategy = 'south-rush-block'
+    return this.done(block)
+  }
+
   /** 0b. 南下转直击距底行 ≤4 格 ⇒ 直接守敌人底行列与基地之间的底行封路格（g17）。 */
   private trySouthApproachBlock(
     player: Tank,
@@ -973,16 +1017,16 @@ export class StanceSelector {
     eDir: Direction,
   ): StanceDecision | null {
     // 无 fence 且底行横向车威胁基地（含当前朝远离基地一侧、随时可回头）：优先潜入底行，
-    // 用 2×2 足迹封住弹丸行（用户口径 2026-12-17，g19 k=1320）。必须排在站位粘滞/锁之前：
-    // 旧守位缓存会把玩家钉在基地上方格，永远下不到底行。
+    // 用 2×2 足迹封住弹丸行（用户口径 2026-12-17 g19；2026-12-19 g5 0:20：护盾期/远距离
+    // 同样必须继续赶到敌车与基地之间的封路格，并优先靠近基地一侧）。
+    // 必须排在站位粘滞/锁之前：旧守位缓存会把玩家钉在基地上方格，永远下不到底行。
     if (
       !flank &&
       this.deps.currentGoalDefend() &&
-      !this.deps.shielded(player) &&
       !this.deps.fenceActive() &&
       bottomRowLaneThreat(this.world.tileMap, enemy, this.world.frame)
     ) {
-      const block = bottomRowInterceptCell(this.world, player, enemy)
+      const block = bottomRowInterceptCell(this.world, player, enemy, 24, true)
       // 只有真拿到「最底两行」的封弹道格才强制潜入；退化到基地带内的普通格时交回原守位逻辑，
       // 避免把原本能直射威胁的守位换成更差的带内格。
       if (block && block.row >= GRID - 2) {
@@ -1344,6 +1388,22 @@ export function defendingBottomRowTravel(
     tracked.alive &&
     bottomRowLaneThreat(ctl.world.tileMap, tracked, ctl.world.frame)
   )
+}
+
+/** 南下回防「一路直行」模式（g5 0:15）：只按路径跑底行封路位，不为路过的敌人转头/停步开火。 */
+export function southDashTravel(ctl: GoalController, player: Tank): boolean {
+  let tracked: Tank | null = null
+  if (ctl.trackedId !== null) {
+    const tanks = ctl.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (t.id === ctl.trackedId && t.alive) {
+        tracked = t
+        break
+      }
+    }
+  }
+  return southDashActive(ctl.world, player, tracked)
 }
 
 export function travelDirOf(ctl: GoalController, player: Tank): Direction | null {

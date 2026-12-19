@@ -65,6 +65,7 @@ import {
   inDefendPeriod as inDefendPeriodFn,
   defendingOnTheWay as defendingOnTheWayFn,
   defendingBottomRowTravel as defendingBottomRowTravelFn,
+  southDashTravel as southDashTravelFn,
   travelDirOf as travelDirOfFn,
   playerEnemyDist as playerEnemyDistFn,
   baseAheadThreat as baseAheadThreatFn,
@@ -316,6 +317,10 @@ export class ControllerDelegates extends ControllerState {
 
   defendingBottomRowTravel(player: Tank, tracked: Tank | undefined): boolean {
     return defendingBottomRowTravelFn(this as unknown as GoalController, player, tracked)
+  }
+
+  southDash(player: Tank): boolean {
+    return southDashTravelFn(this as unknown as GoalController, player)
   }
 
   travelDirOf(player: Tank): Direction | null {

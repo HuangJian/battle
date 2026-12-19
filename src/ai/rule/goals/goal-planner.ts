@@ -53,6 +53,7 @@ import {
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
 import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
+import { southDashActive, southRowsToBottom, southUrgentStrikeTarget } from './south-lane'
 import { dBaseOf, northLaneClear } from '../core/goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
@@ -610,6 +611,17 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       }
     }
   }
+  // 用户口径 2026-12-19（g5 0:15/0:20）：有南下转直击 / 底行直击位敌车时立即回防 ——
+  // 满血基地也禁非防守向拾取与 SHOOT；玩家距底行 ≥ 敌车两倍时还必须一路直行（禁拾取绕路）。
+  const rushThreat = player ? southUrgentStrikeTarget(world, player, null) : null
+  const rushActive =
+    rushThreat !== null && player !== null && !defending && southRowsToBottom(player) > 0
+  const rushDash =
+    rushActive &&
+    player !== null &&
+    rushThreat !== null &&
+    southDashActive(world, player, rushThreat)
+  if (rushActive) southDirectThreat = true
   /** 底行横车/南下前驱 leash（目标层）：基地受损 + 玩家在基地带附近 + 前驱出现时，
    * 不追 dBase≥18 的远车（改为基地带守位 NAVIGATE）。 */
   const baseLeash = baseLeashReady && bottomPrecursor
@@ -739,7 +751,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
   // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
   // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
-  if (player && pickupRadius > 0 && !criticalBaseDuel) {
+  if (player && pickupRadius > 0 && !criticalBaseDuel && !rushDash) {
     // 基地安静（「高价值道具优先 / 放宽半径」的前提）：
     // 没有车进到 `pickupQuietBase` 以内，且 `baseThreatTank === null`。
     let baseSafe = baseThreatTank(world) === null

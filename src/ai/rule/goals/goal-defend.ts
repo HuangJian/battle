@@ -49,6 +49,7 @@ export function bottomRowInterceptCell(
   player: Tank,
   threat: Tank,
   maxWalk = 12,
+  preferBase = false,
 ): { col: number; row: number } | null {
   const tm = world.tileMap
   const pc = tankCell(player)
@@ -86,7 +87,8 @@ export function bottomRowInterceptCell(
         if (!usable(col, coverRow, walk)) continue
         const wd = walk[coverRow * 25 + col]!
         const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(coverRow + 1 - BASE_POS.row)
-        const score = wd + 0.5 * dBase
+        // 用户口径 2026-12-19（g5）：底行封路优先靠近基地的位/路线（仅回防封路开启；缺省旧口径）。
+        const score = preferBase ? wd + 2 * dBase : wd + 0.5 * dBase
         if (score < bestScore) {
           bestScore = score
           best = { col, row: coverRow }
@@ -107,7 +109,7 @@ export function bottomRowInterceptCell(
         const wd = walk[row * 25 + col]!
         if (wd < 0) continue
         const dBase = Math.abs(col + 1 - BASE_POS.col) + Math.abs(row + 1 - BASE_POS.row)
-        const score = wd + 0.5 * dBase
+        const score = preferBase ? wd + 2 * dBase : wd + 0.5 * dBase
         if (score < bestOpenScore) {
           bestOpenScore = score
           bestOpen = { col, row }
