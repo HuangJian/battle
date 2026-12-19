@@ -11,14 +11,41 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 const root = join(import.meta.dir, '..')
-const gate = join(root, 'tools/githook/course-lint-gate.sh')
+/** 门脚本与临时目录都按**仓库根相对的正斜杠路径**传：Git Bash 不认 Windows 反斜杠绝对路径。 */
+const GATE_REL = 'tools/githook/course-lint-gate.sh'
+
+/** 绝对路径 → 相对仓库根的 `/` 分隔路径；已是相对路径则只统一分隔符。 */
+function rel(p: string): string {
+  const abs = p.startsWith(root + sep) ? p.slice(root.length + 1) : p
+  return abs.split(sep).join('/')
+}
+
+/**
+ * 门脚本是 POSIX shell：优先 `sh`，Windows（本机常只有 Git Bash / WSL 的 `bash`）退回 `bash`。
+ * 两者都没有时行为用例跳过——接线用例（读 pre-commit / pygate 文本）不受影响。
+ */
+const SHELL: string | null = (() => {
+  for (const candidate of process.platform === 'win32' ? ['sh', 'bash'] : ['sh']) {
+    try {
+      const probe = Bun.spawnSync({
+        cmd: [candidate, '-c', 'exit 0'],
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
+      if (probe.exitCode === 0) return candidate
+    } catch {
+      // 该 shell 不存在（Windows 上 `sh` 缺失会抛 ENOENT），试下一个。
+    }
+  }
+  return null
+})()
 
 function runGate(staged: string, dir?: string) {
   return Bun.spawnSync({
-    cmd: ['sh', gate, staged, ...(dir ? [dir] : [])],
+    cmd: [SHELL ?? 'sh', GATE_REL, rel(staged), ...(dir ? [rel(dir)] : [])],
     cwd: root,
     stdout: 'pipe',
     stderr: 'pipe',
@@ -43,7 +70,7 @@ describe('course-lint gate 接线', () => {
 describe('course-lint gate 归因', () => {
   const base = join(root, 'tmp', `course-lint-gate-${process.pid}`)
 
-  it('staged 坏课程 ⇒ 拦；错误只在他人未暂存课程 ⇒ 放行并告警', () => {
+  it.skipIf(!SHELL)('staged 坏课程 ⇒ 拦；错误只在他人未暂存课程 ⇒ 放行并告警', () => {
     mkdirSync(base, { recursive: true })
     try {
       const dir = join(base, 'curricula')
@@ -69,7 +96,7 @@ describe('course-lint gate 归因', () => {
     }
   })
 
-  it('全量模式（`-`）任一课程 error ⇒ 红；无 staged 课程 ⇒ 直接跳过', () => {
+  it.skipIf(!SHELL)('全量模式（`-`）任一课程 error ⇒ 红；无 staged 课程 ⇒ 直接跳过', () => {
     mkdirSync(base, { recursive: true })
     try {
       const dir = join(base, 'curricula')

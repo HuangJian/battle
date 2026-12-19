@@ -14,7 +14,7 @@
 
 ## 1. 先建立三条基线（动手前）
 
-1. **读契约**：`MANIFEST.md` → `DECISIONS.md` → `docs/rule-ai.md` → `AGENTS.md`。
+1. **读契约**：`MANIFEST.md` → `DECISIONS.md` → `docs/rule-ai.md` + `docs/rule-ai-decisions.md` → `AGENTS.md`。
    特别确认当前版本的 Rule AI 分层：`core → predict → nav/survival → goals → exec`；只读 `World`，只有 `Simulation` 能写 `World`。
 2. **固定回放接管口径**：不要只重放整局，要复现“从该回放初始目标集接管”的同一入口（例如 g24 案例用 `tmp/run-g24.ts` 注入 `tmp/human-goal-labels-x202/24.ndjson` 的初始 labels 再接管）。
    - 记录改前精确结局：`END state=... k=... base=... kills=.../... lives=... playerAlive=...`。
@@ -149,7 +149,7 @@ bun tmp/run-g24.ts 0 0 0
    - 再跑全量 `bun run check`（本次 3256 pass / 16 skip / 0 fail）。
 2. **构建**：`bun run build`（oxlint + typecheck + vite build）必须绿；改动格式跑 `bun fmt --no-script <改动文件>`（不能只改截断的格式）。
 3. **记录**：
-   - 新决策按 `DECISIONS.md` 追加（用户口径 → 根因 → 决定/收紧依据 → 效果检验 → 测试）；
+   - Rule AI 行为决策**不再进 `DECISIONS.md`**（2026-12-19 用户裁定）：可测的落 `tests/nn/`；口径 / 禁令 / 验收基线 / 否决清单 / 诊断结论追加到 `docs/rule-ai-decisions.md`；纯 A/B 读数 / 调参进 `docs/*.progress.md` 或报告；
    - `.workbuddy/memory/YYYY-MM-DD.md` 追加一行事实与坑；
    - **不要 commit/push**，除非用户明确要求；未跟踪 `*.md` 不入库。
 4. **汇报要诚实**：只报告实际跑过的命令和观察到的结果；没跑过的（如其它设备 UI）明确说未验证。
@@ -168,7 +168,7 @@ bun tmp/run-g24.ts 0 0 0
 - [ ] 回放转胜（或至少不更早更差）
 - [ ] 满池 2100 不倒退；若倒退：按翻转局归因 → 单机制隔离 → 收紧触发条件 → 重跑回放 + 满池
 - [ ] `bun run check` 绿 + `bun run build` 绿 + `bun fmt` 过
-- [ ] 已写 `DECISIONS.md` 与 memory 日志；未 commit/push
+- [ ] 已按 Rule AI 归档规则落测试 / `docs/rule-ai-decisions.md` / progress，并写 memory 日志；未 commit/push
 
 ---
 
@@ -182,4 +182,4 @@ bun tmp/run-g24.ts 0 0 0
 | `src/ai/rule/exec/controller.ts` | 在飞弹移动硬门 + base 封路例外 |
 | `src/ai/rule/survival/evade.ts` | 按“站定/到位”触发规则4/5 改走位，避免打断行进 |
 | `tests/nn/rule-ai-g24-fixes.test.ts` | 5 类问题的确定性回归样例 |
-| `DECISIONS.md` `§2026-12-19-rule-ai-g24-takeoff-fixes` | 完整决定/效果/收紧依据 |
+| `docs/rule-ai-decisions.md` | Rule AI 用户口径 / 验收基线 / 否决清单 / 诊断结论的唯一归档（原 DECISIONS 条目已迁出） |

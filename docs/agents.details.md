@@ -789,6 +789,11 @@ visual/tunable value (color, timing, count, threshold).
 bugfix / UI 调整 / 运维清理 → **commit message only**（要防重犯处落成测试断言）;
 临时上下文 → `.workbuddy/memory/YYYY-MM-DD.md`。
 
+**Rule AI 例外（2026-12-19 用户裁定）**：`src/ai/rule/` 的行为决策一律不进 `DECISIONS.md`——可测的落 `tests/nn/`，
+口径 / 禁令 / 验收基线 / 否决清单 / 诊断结论收敛到 `docs/rule-ai-decisions.md`（含来源索引回溯原条目）。
+背景：Rule AI 时代 144 条成篇正文堆进 `DECISIONS.md`（~3,800 行），其中多数已被单测固化或本属实验读数，
+违反三问闸门第 ③ 问「能不能就近表达」。
+
 **三个真实踩过的坑（2026-09-11，远程 worker 热替换护栏那次）**：
 1. **把「记录」当默认动作** —— 代码注释 + 5 个测试断言已经把事情说全了，仍然开了条目；
    根因是本节旧标题写着 "…Record, Then Execute"，把闸门放在了标题之后。

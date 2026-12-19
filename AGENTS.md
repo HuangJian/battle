@@ -100,7 +100,7 @@ bun run dashboard     # 控制台 :8900（子项目门禁命令 → details §5.
 
 - **6.1 识别**：plan 没定的设计点 / 两种合理实现没挑 / plan 与 MANIFEST 冲突 / 未定的可调值。
 - **6.2 推导优先级**：MANIFEST → DECISIONS 先例 → 现有代码一致性 → FC 原作性 → plan 的理由。
-- **6.3 只记过三问的**（有被否决备选 · 未来会重犯 · 不能就近表达）；其余由注释 / 测试断言 / commit 承担（模板 → details §6.3）。
+- **6.3 只记过三问的**（有被否决备选 · 未来会重犯 · 不能就近表达）；其余由注释 / 测试断言 / commit 承担（模板 → details §6.3）。**Rule AI 例外**：行为决策一律不进 DECISIONS.md —— 可测的落 `tests/nn/`，口径/禁令/验收基线/否决清单进 `docs/rule-ai-decisions.md`。
 - **6.3b God-AI 行为改动 = 新纪元三件套**：新 DECISIONS 条目 + 60-seed 三难度基线（eval-suite v7，`hard` 为主）+ golden 更新；`hard` 上调参，≥60 seed 才下结论。
 - **6.4 Execute**：按决策实现；中途发现错了补一条带日期的说明再继续，绝不静默偏离。
 - **6.5 只有这四类才问人**：MANIFEST 禁的 One-Author 破例 · 新运行时依赖/构建工具 · plan 没想过的公开手感变化 · 删改既无测试覆盖又无审计文档的系统；其余自己定并执行。
