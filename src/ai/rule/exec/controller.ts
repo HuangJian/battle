@@ -19,7 +19,9 @@ import {
   tankCell,
 } from '../core/grid'
 import { sealsLaneAt } from '../core/seal'
+import { planBaseIntercept } from '../core/base-intercept'
 import { existingBulletWouldHitStay, existingBulletWouldHitStep } from '../predict/threat'
+import { turnWillCommit } from '../../../utils/turn-gate'
 import { cornerAwayDir } from '../survival/corner-unlock'
 import { fireReady } from '../predict/aim'
 import { advanceGoal, checkHit, reanchor } from './tracking'
@@ -359,6 +361,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.applySnappedGate(player, decision)
     this.commitSurvival(decision)
     this.applyExistingBulletGate(player, decision)
+    const baseInterceptFire = this.applyBaseIntercept(player)
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
@@ -368,6 +371,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       } else if (
         // 用户口径 2026-12-17 g106 0:03：转向开火前先算这一发沿实际提交朝向能不能命中目标；
         // 不能就取消（旧版可能按旧朝向判定开火，转向后炮弹打到墙/空地，白耗冷却）。
+        !baseInterceptFire &&
         this.moveDir !== null &&
         this.moveDir !== player.dir &&
         !this.carveCell &&
@@ -559,7 +563,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
   /** 两条 !goalCell 早退：baseMove={dir:null,moveSrc:''}，只跑 dodge 层。 */
   runDodgeOnly(player: Tank): void {
     const ctx = this.survivalCtx
-    ctx.stages = ['dodge']
+    ctx.stages = ['base-intercept', 'dodge']
     ctx.firing = this.firing
     ctx.opfireFired = this.opfireFired
     ctx.turnFireDir = this.turnFireDir
@@ -582,6 +586,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.stages = undefined
     this.commitSurvival(decision)
     this.applyExistingBulletGate(player, decision)
+    this.applyBaseIntercept(player)
   }
 
   /** 仲裁后物理安全门（D3 A）：snappedOverlapTank 对临时赢家方向检查，命中修正/刹停。 */
@@ -632,6 +637,29 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.committedMoveSrc = ''
     this.survivalState.heldDir = null
     this.survivalState.heldTicks = 0
+  }
+
+  /**
+   * 直击基地在飞弹的「转向 + 开枪对消」：
+   *   · `planBaseIntercept` 找到正在飞向基地、且玩家已与弹带对齐并在子弹前方的敌弹时，
+   *     把本拍朝向改为 `faceDir`（垂直于来袭弹带、朝来袭弹），冷却就绪就开火。
+   *     两个 6px 弹丸在同一弹带对向飞行 → 引擎 `bulletHitsBullet` 对消。
+   *   · 返回 true = 本拍开火属于拦截对消（`refresh` 的转向射击命中门不再取消它）。
+   *   · 不在弹带/不对齐/子弹已在身后 ⇒ 返回 false，不做额外动作。
+   */
+  private applyBaseIntercept(player: Tank): boolean {
+    if (!this.baseIntercept) return false
+    const plan = planBaseIntercept(this.world, player)
+    if (!plan || !plan.alignedNow || !plan.bulletAhead) return false
+    const face = plan.faceDir
+    // 只改朝向请求（legacy 输入下方向即朝向）；沿弹道朝来袭弹走也仍在压线范围内。
+    this.committedMoveDir = face
+    this.committedMoveSrc = 'force'
+    if (fireReady(this.world, player) && turnWillCommit(this.world, player, face)) {
+      this.firing = true
+      return true
+    }
+    return false
   }
 
   /** 这一步落点是否封住某辆敌车直射基地的裸奔弹道（规则 2 例外）。 */
@@ -724,6 +752,8 @@ export class GoalController extends ControllerDelegates implements InputLike {
       const rc = this.survivalProposals[i]!.reasonCode
       if (rc === SURVIVAL_REASON.SEAL_HOLD) this.stats.sealHolds += 1
       else if (rc === SURVIVAL_REASON.SEAL_STEP) this.stats.sealSteps += 1
+      else if (rc === SURVIVAL_REASON.BASE_INTERCEPT_STEP) this.stats.baseInterceptSteps += 1
+      else if (rc === SURVIVAL_REASON.BASE_INTERCEPT_HOLD) this.stats.baseInterceptHolds += 1
       else if (rc === SURVIVAL_REASON.EVADE) this.stats.evades += 1
       else if (rc === SURVIVAL_REASON.MUZZLE_EVADE) this.stats.muzzleEvades += 1
       else if (rc === SURVIVAL_REASON.DODGE_PERP) {

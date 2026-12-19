@@ -10,6 +10,7 @@ import type { Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { baseSealProposal } from './base-seal'
+import { baseInterceptProposal } from './base-intercept'
 import { evadeProposal } from './evade'
 import { iceCommitProposal } from './ice-commit'
 import { dodgeProposal } from './dodge-proposal'
@@ -40,6 +41,7 @@ export function arbitrateSurvival(
     const slot = resetProposalSlot(out, n, source)
     if (source === 'base-seal') baseSealProposal(slot, world, player, baseMove, ctx)
     else if (source === 'evade') evadeProposal(slot, world, player, baseMove, ctx)
+    else if (source === 'base-intercept') baseInterceptProposal(slot, world, player, baseMove, ctx)
     else if (source === 'ice-commit') iceCommitProposal(slot, world, player, baseMove, ctx)
     else if (source === 'dodge') dodgeProposal(slot, world, player, baseMove, ctx)
     else if (source === 'corner-overlap') cornerOverlapProposal(slot, world, player, baseMove, ctx)

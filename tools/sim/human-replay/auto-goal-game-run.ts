@@ -336,6 +336,7 @@ export function makeCtl(w: World, task: GameTask): GoalController {
     huntLoose: process.env.RULE_HUNT_LOOSE === '1',
     huntFinishW: Number(process.env.RULE_HUNT_FINISH_W ?? 0),
     huntWoundW: Number(process.env.RULE_HUNT_WOUND ?? 0),
+    baseIntercept: process.env.RULE_BASE_INTERCEPT !== '0',
     baseSeal: process.env.RULE_BASE_SEAL === '1',
     defendTargetHold: process.env.RULE_DEF_TARGET_HOLD === '1',
     huntFocusBias: Number(process.env.RULE_HUNT_FOCUS ?? 0),

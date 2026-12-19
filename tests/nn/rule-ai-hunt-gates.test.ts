@@ -75,6 +75,7 @@ function makeWorld(seed = 41): World {
 /** 用**当前缺省**解析值拼 SurvivalConfig（避免把历史缺省字面量抄进测试）。 */
 function survivalConfigFrom(ctl: GoalController): SurvivalConfig {
   return {
+    baseIntercept: ctl.baseIntercept,
     baseSeal: false,
     baseSealCells: 0,
     baseSealRing: 0,

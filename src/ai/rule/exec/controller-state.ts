@@ -192,6 +192,8 @@ export class ControllerState {
   /** 拦在敌人和基地之间的站位加分（`aim.pickStance` 的 `blockBase`；0 = 关）。 */
   readonly huntBlockBase: number
   readonly huntInterceptWait: number
+  /** 在飞直击基地弹拦截（缺省开）：移入弹道 / 开枪对消 / 车身硬扛。 */
+  readonly baseIntercept: boolean
   /** 基地裸奔时用车身封弹道（defend1，缺省关）。 */
   readonly baseSeal: boolean
   readonly baseSealCells: number
@@ -564,6 +566,7 @@ export class ControllerState {
       0,
       opts.huntInterceptWait ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.huntInterceptWait,
     )
+    this.baseIntercept = opts.baseIntercept ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseIntercept
     this.baseSeal = opts.baseSeal ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSeal
     this.baseSealCells = opts.baseSealCells ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealCells
     this.baseSealRing = opts.baseSealRing ?? DEFAULT_GOAL_CONTROLLER_OPTIONS.baseSealRing
@@ -721,6 +724,7 @@ export class ControllerState {
       },
     })
     this.survivalConfig = {
+      baseIntercept: this.baseIntercept,
       baseSeal: this.baseSeal,
       baseSealCells: this.baseSealCells,
       baseSealRing: this.baseSealRing,

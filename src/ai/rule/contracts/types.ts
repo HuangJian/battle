@@ -107,6 +107,10 @@ export interface GoalControllerStats {
   sealSteps: number
   /** 封路覆盖：已经在弹道上、停住守位的拍数。 */
   sealHolds: number
+  /** 直击基地在飞弹拦截：为拦截改步/走向拦截格的拍数。 */
+  baseInterceptSteps: number
+  /** 直击基地在飞弹拦截：已在弹道上原地保持/压线的拍数。 */
+  baseInterceptHolds: number
   /** 基地急救（`baseRescue`）：插队次数。 */
   baseRescues: number
   /** HUNT 像素对齐（`huntPixelAlign`）：对齐微移的次数。 */
@@ -164,6 +168,8 @@ export function emptyStats(): GoalControllerStats {
     seals: 0,
     sealSteps: 0,
     sealHolds: 0,
+    baseInterceptSteps: 0,
+    baseInterceptHolds: 0,
     baseRescues: 0,
     alignSteps: 0,
     stanceLocks: 0,

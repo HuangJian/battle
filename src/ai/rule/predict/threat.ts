@@ -22,6 +22,7 @@ import type { Tank } from '../../../types'
 import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from '../contracts/tuning'
 import type { World } from '../../../game/World'
 import { laneAhead } from '../core/seal'
+import { isBaseBoundBullet } from '../core/base-intercept'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
 
 /** 已飞敌弹的时间对齐窗口（拍）—— A* 每格成本用。 */
@@ -84,6 +85,8 @@ function simulatedHit(
   for (let i = 0; i < bulletCountBefore; i++) {
     const b = bullets[i]!
     if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    // 用户口径（2026-12-19）：直击基地的敌弹不躲闪/不提前规避（由 base-intercept 接管）。
+    if (isBaseBoundBullet(world, b)) continue
     const v = DIR_VECTORS[b.dir]
     const bs = b.speed > 0.1 ? b.speed : 1
     let bx = b.x
@@ -114,6 +117,8 @@ function simulatedHit(
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    // 炮口直指基地（弹道裸奔）⇒ 这发是给基地的，不提前规避。
+    if (laneAhead(world, e) === 'base') continue
     const cd = fireReadyInTicks(world, e)
     if (cd > toTick || cd > horizon - 1) continue
     const v = DIR_VECTORS[e.dir]
@@ -306,6 +311,7 @@ export function buildThreatCosts(
     const b = bullets[i]!
     if (!b.alive || b.isPlayer) continue
     if (b.allegiance !== 'enemy') continue
+    if (isBaseBoundBullet(world, b)) continue
     const v = DIR_VECTORS[b.dir]
     const speed = b.speed > 0.1 ? b.speed : 1
     const bcx = b.x + b.w / 2
@@ -337,6 +343,7 @@ export function buildThreatCosts(
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (laneAhead(world, e) === 'base') continue
     const v = DIR_VECTORS[e.dir]
     const m = muzzleOfTank(e)
     for (let step = 1; step <= laneCells; step++) {
@@ -393,6 +400,7 @@ export function threatAt(
   for (let i = 0; i < bullets.length; i++) {
     const b = bullets[i]!
     if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    if (isBaseBoundBullet(world, b)) continue
     const v = DIR_VECTORS[b.dir]
     const speed = b.speed > 0.1 ? b.speed : 1
     const bcx = b.x + b.w / 2
@@ -724,6 +732,7 @@ export function multiLaneEscapeDir(
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (laneAhead(world, e) === 'base') continue
     if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
     count += 1
     const v = DIR_VECTORS[e.dir]
@@ -790,6 +799,7 @@ export function duelAlignDir(
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (laneAhead(world, e) === 'base') continue
     if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
     count += 1
     cover = e
@@ -857,6 +867,7 @@ export function evadeDir(
   for (let i = 0; i < bullets.length; i++) {
     const b = bullets[i]!
     if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    if (isBaseBoundBullet(world, b)) continue
     const v = DIR_VECTORS[b.dir]
     const speed = b.speed > 0.1 ? b.speed : 1
     const bcx = b.x + b.w / 2
@@ -928,6 +939,8 @@ export function readyMuzzleDir(
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
     if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    // 炮口直射基地（裸奔弹道）⇒ 这发是给基地的，不提前规避。
+    if (laneAhead(world, e) === 'base') continue
     const left = fireReadyInTicks(world, e)
     if (left > readyTicks || left >= bestLeft) continue
     const v = DIR_VECTORS[e.dir]

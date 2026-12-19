@@ -4,7 +4,8 @@
 import type { Direction } from '../../../constants'
 import type { Cell } from '../../../utils/grid-search'
 
-export type SurvivalSource = 'base-seal' | 'evade' | 'ice-commit' | 'dodge' | 'corner-overlap'
+export type SurvivalSource =
+  'base-seal' | 'evade' | 'ice-commit' | 'dodge' | 'base-intercept' | 'corner-overlap'
 export type MoveSrc = '' | 'step' | 'align' | 'dodge' | 'force' | 'super' | 'drive'
 
 export const SURVIVAL_PRIORITY: Readonly<Record<SurvivalSource, number>> = {
@@ -12,6 +13,7 @@ export const SURVIVAL_PRIORITY: Readonly<Record<SurvivalSource, number>> = {
   evade: 20,
   'ice-commit': 30,
   dodge: 40,
+  'base-intercept': 45,
   'corner-overlap': 50,
 }
 
@@ -20,6 +22,7 @@ export const SURVIVAL_ORDER: readonly SurvivalSource[] = [
   'evade',
   'ice-commit',
   'dodge',
+  'base-intercept',
   'corner-overlap',
 ]
 
@@ -34,6 +37,8 @@ export const SURVIVAL_REASON = {
   CORNER_OVERLAP: 8,
   CORNER_GATE_AWAY: 9,
   CORNER_GATE_STOP: 10,
+  BASE_INTERCEPT_STEP: 11,
+  BASE_INTERCEPT_HOLD: 12,
 } as const
 
 export interface MoveProposal {
@@ -100,6 +105,8 @@ export function emptySurvivalState(): SurvivalState {
 }
 
 export interface SurvivalConfig {
+  /** 在飞直击基地弹拦截（缺省 true）：移入弹道 / 开枪对消 / 车身硬扛。 */
+  baseIntercept: boolean
   baseSeal: boolean
   baseSealCells: number
   baseSealRing: number
@@ -121,7 +128,7 @@ export interface SurvivalConfig {
 }
 
 export interface SurvivalContext {
-  /** 子集执行：两条 !goalCell 早退只跑 ['dodge']；缺省全层。 */
+  /** 子集执行：两条 !goalCell 早退跑 ['base-intercept', 'dodge']；缺省全层。 */
   stages?: readonly SurvivalSource[]
   firing: boolean
   opfireFired: boolean

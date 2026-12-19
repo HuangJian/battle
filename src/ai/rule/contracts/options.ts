@@ -646,6 +646,13 @@ export interface NavigationOptions {
 
 export interface SurvivalOptions {
   /**
+   * 在飞直击基地弹拦截（缺省 **true**，2026-12-19 g89 录像）：地形上会直击基地的敌弹
+   * 不得躲闪/提前规避；应提前移到弹道前方对齐开枪对消，来不及就用车身硬扛。
+   * `false` = 配对旧臂。
+   */
+  baseIntercept?: boolean
+
+  /**
    * 终局侧翼优先（缺省 true，2026-12-18 g35 录像）：清场阶段（剩余敌 ≤3）且目标
    * 没有直射基地时，优先背击/侧击站位并避开敌方子弹可命中的位置；护盾/冰冻期例外。
    * `false` = 配对旧臂。
@@ -1446,6 +1453,7 @@ export const DEFAULT_GOAL_CONTROLLER_OPTIONS = {
   a1: true,
   avoidTankBody: false,
   baseAlert: true,
+  baseIntercept: true,
   baseFlatFace: 0,
   baseRescue: false,
   baseSeal: false,

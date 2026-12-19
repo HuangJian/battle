@@ -87,7 +87,7 @@ export function safeStep(
     if (
       ctx.muzzleGate &&
       (ctx.muzzleGateMinRing <= 0 || ringBricksLeft(world) >= ctx.muzzleGateMinRing) &&
-      imminentMuzzleLane(world, dest, ctx.muzzleGateTicks, undefined)
+      imminentMuzzleLane(world, dest, ctx.muzzleGateTicks, undefined, true)
     )
       return true
     return false

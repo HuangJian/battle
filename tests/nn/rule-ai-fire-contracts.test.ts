@@ -301,6 +301,7 @@ describe('§60 HUNT 顺路开火与躲弹解耦', () => {
       }),
     )
     const config = {
+      baseIntercept: false,
       baseSeal: false,
       baseSealCells: 6,
       baseSealRing: 0,
