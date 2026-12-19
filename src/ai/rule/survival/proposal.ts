@@ -134,6 +134,8 @@ export interface SurvivalContext {
   standingAtGoal: boolean
   baseFallbackActive: boolean
   fenceActive: boolean
+  /** 当前是否处于 DEFEND 目标集/守位阶段（规则 1/4/5 只在非 DEFEND 时改写走位）。 */
+  defendPeriod?: boolean
   config: SurvivalConfig
   state: SurvivalState
 }

@@ -20852,3 +20852,23 @@ g178（倒数 1000 拍接管）：基地只剩 **6/120** 血，k≈656 规则在
 - **受影响 tools/tests 清单（12 文件，逐条改完）**：`tools/sim/human-replay/{auto-goal-game-run,auto-goal-game,defend-gap,freeze-gap,human-goal-base,human-goal-game,hunt-gap,last-shoot-cmp,long-hunt-gap,long-shoot-cmp-run,shoot-stance-eval}.ts`、`tests/nn/rule-ai-stance-selector.test.ts`。
 - **验证**：全仓 0 引用残留；`bun run check` 3256 pass / 10 skip / 0 fail；build/freeze:check 绿；70=56/70、350=272/350、2100=1620/2100 与 P6 第一段逐局/逐字节 0 差（行为保持）；g93 逐字节同基线。
 - **否决备选**：按「默认关」一锅端（会误删现役/单测覆盖开关）；做代表臂基线（Q4 C 不做）；删除数值伴随项或未复核选项（超出用户复核清单）。
+
+## §2026-12-19-rule-ai-g24-takeoff-fixes（g24 录像：火线体积/在飞弹/北退 DEFEND/单非 power 对枪/多炮口横向脱离）
+
+- **用户口径**（`reports/replays/g24-t2000-rule-takeoff.replay`）：
+  ① 非 DEFEND 避免站在敌方火线上（炮口/6px 弹丸按 2×2 足迹体积判定），有火力优势可对齐行列对枪，无优势提前规避；
+  ② 本拍移动若会被地图上已有敌弹击中则不动（唯一例外：帮基地挡弹）；
+  ③ DEFEND 目标与基地无交叉列、向北远离基地且路线前方 ≥4 格空时可暂时移除其 DEFEND 标识，无 DEFEND 目标时优先拾取高/中价值道具；
+  ④ 单个非 power 敌车 ⇒ 有火力优势，应站同一行/列对枪击杀；
+  ⑤ 站位避免同一行/列 ≥2 个敌车炮口覆盖；已进入则尽快横向脱离。
+- **决定（保留）**：
+  - `threat.ts`：新增 `enemyLaneCoversBox`（真实 6px 弹丸带 × 2×2 足迹 × 地形）、`laneCoverCountOnBox/Cell`、`singleNonPowerLaneCover(Tank)`、`multiLaneEscapeDir`、`duelAlignDir`、`existingBulletWouldHitStep/Stay`（`simulatedHit` 可关下一发）；`imminentMuzzleLane` 改 box；`inEnemyLane` 保持单格旧口径以免 `laneCoversFootprint` 重复扩张（修 `goal-cover-stop` 回归）。
+  - `controller.ts`：新增 `applyExistingBulletGate`（在飞弹会击中落点且原地不被击中时取消移动；放行 base-seal 与 `sealsLaneAt` 封基地弹道）。
+  - `defend-threat.ts`：`defendThreats` 过滤 `isRetreatingHarmlessDefendTarget`（`dir==='up'`、足迹两列与基地列无交叉、`row<BASE_POS.row`、上方 4 行两列均 PASSABLE）；`isDefendThreat` 本身不变。
+  - 规则 4：`stance-eval.ts::soloDuelAdvantage`（护盾或单个非 power 目标且当前炮口覆盖 ≤1 且为 0 或单非 power）驱动 `stance-selector` 的 `nearPick`/`avoidThreat`/`duelAlign`（`pickStance` 正面 aligned 权重 4）、`goal-planner` lowHpRetreat 豁免、`drive` safetyMove 豁免、`evade` 跳过单非 power 的 `readyMuzzleDir` 与 `duelAlignDir` 像素对齐；`goal-shoot.ts::duelAdvantage` 允许目标正是唯一压身非 power；`shot-stance`/`goal-shoot`/`goal-planner`/`stance-eval` 的覆盖判定改 box。
+  - `aim.ts::stanceScore`：`laneCoverCountOnBox` ≥2 直接 `-Infinity`（规则 5）；`avoidThreat` 时 ≥1 扣 `STANCE_THREAT_PENALTY`（规则 1）。
+  - 收紧（2100 A/B）：规则 4/5 改走位只在站定（`standingAtGoal || baseMove.dir === null`）触发，行进中不强制打断路线；`duelAlignDir` 仅 HUNT（SHOOT 留给原钢墙/火线门，修 g3 钢墙用例）；`goal-planner::spotMuzzled` else 分支恢复任意炮口覆盖即退出 SHOOT（保留 `shootDuel` 分支的 `uncoveredMuzzles`）。
+- **效果检验**：
+  - g24 接管（`bun tmp/run-g24.ts 0 0 0`）：改前 `gameover k=3667 base=84 kills=19/20 lives=0`；改后 **`stageclear k=2348 base=84 kills=20/20 lives=1 playerAlive=true`**（转胜，时长缩短）。
+  - classic35 2100 局（`bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl`）：**1688/2100** vs 修改前 **1620/2100（+68）**；gameover 411 vs 480。
+- **测试**：新增 `tests/nn/rule-ai-g24-fixes.test.ts` 6 条（体积覆盖、在飞弹禁动/原地放行、base 例外、北退 DEFEND 移除+star 优先、单非 power 优势/power 回退、多炮口横向脱离）；`bun run check` 3256 pass / 16 skip / 0 fail；`bun run build` 绿；已对改动文件执行 `bun fmt`。

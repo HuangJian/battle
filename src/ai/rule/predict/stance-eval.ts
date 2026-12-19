@@ -14,7 +14,7 @@ import { cellShootsBase } from '../core/base-threat'
 import { baseInLine, centerCell, isShielded, tankCell } from '../core/grid'
 import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneClear } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
-import { enemyLaneCovers } from './threat'
+import { enemyLaneCoversBox, laneCoverCountOnBox, singleNonPowerLaneCover } from './threat'
 import { predictEnemyPath } from './predict'
 import { AIM_DIRS, ENDGAME_ENEMIES, HUNT_BASE_THREAT_MAX_CELLS } from '../contracts/tuning'
 
@@ -67,13 +67,12 @@ export function duelOkAtCell(
 ): boolean {
   // 护盾期不需要躲炮口火线（子弹被盾弹开）。
   if (isShielded(player)) return true
-  const cell = { col, row }
   let muzzles = 0
   let covering: Tank | null = null
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-    if (!enemyLaneCovers(world, t, cell)) continue
+    if (!enemyLaneCoversBox(world, t, col * CELL, row * CELL, CELL * 2, CELL * 2)) continue
     muzzles += 1
     covering = t
   }
@@ -81,6 +80,24 @@ export function duelOkAtCell(
   if (muzzles > 1) return false
   if (!covering || covering.kind === 'power') return false
   return cellCanHit(world, player, col, row, covering)
+}
+
+/**
+ * 规则 4（用户口径）：玩家对除 power 外的单个敌车都有火力优势；
+ * 目标非 power 且玩家足迹当前最多被一个非 power 炮口覆盖（0 个或 1 个）⇒ 可对齐行/列对枪。
+ */
+export function soloDuelAdvantage(
+  world: World,
+  player: Tank,
+  target: Tank | null | undefined,
+): boolean {
+  if (isShielded(player)) return true
+  if (!target || !target.alive || target.allegiance !== 'enemy' || target.kind === 'power')
+    return false
+  const muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
+  if (muzzles === 0) return true
+  if (muzzles > 1) return false
+  return singleNonPowerLaneCover(world, player)
 }
 
 /**
@@ -552,7 +569,10 @@ export function stanceCandidateScore(
     }
     if (dmin < 8) eCov += (8 - dmin) / 8
     const e = ctx.enemyRefs[i]!
-    if (!isShielded(player) && enemyLaneCovers(world, e, { col, row })) {
+    if (
+      !isShielded(player) &&
+      enemyLaneCoversBox(world, e, col * CELL, row * CELL, CELL * 2, CELL * 2)
+    ) {
       muz += 1
       covering = e
     }

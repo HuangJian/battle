@@ -450,9 +450,31 @@ export function defendThreats(world: {
   const out: Tank[] = []
   for (let i = 0; i < world.allTanks.length; i++) {
     const t = world.allTanks[i]!
-    if (isDefendThreat(world, t, firing, field)) out.push(t)
+    if (isDefendThreat(world, t, firing, field) && !isRetreatingHarmlessDefendTarget(world, t))
+      out.push(t)
   }
   return out
+}
+
+/**
+ * 规则 3（用户口径）：DEFEND 目标与基地无交叉列、正向北远离基地、且其路线前方
+ * ≥4 格为空时，可暂时移除其 DEFEND 标识（去捡高/中价值道具，不再被拉回守位）。
+ * 只看 2×2 足迹两列与上方 4 行两列方格是否均可通行（PASSABLE）。
+ */
+export function isRetreatingHarmlessDefendTarget(world: { tileMap: TileMap }, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || t.dir !== 'up') return false
+  const c = cellOfTank(t)
+  // 与基地 2×2 占用列（BASE_POS.col..BASE_POS.col+1）无交叉。
+  if (c.col + 1 >= BASE_POS.col && c.col <= BASE_POS.col + 1) return false
+  if (c.row >= BASE_POS.row) return false
+  const tm = world.tileMap
+  for (let step = 1; step <= 4; step++) {
+    const r = c.row - step
+    if (r < 0) return false
+    if (!PASSABLE.has(tm.get(c.col, r))) return false
+    if (!PASSABLE.has(tm.get(c.col + 1, r))) return false
+  }
+  return true
 }
 
 /**

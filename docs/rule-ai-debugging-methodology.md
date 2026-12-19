@@ -1,0 +1,185 @@
+# Rule AI 调试优化方法论
+
+> **适用范围**：用户给出一段录制回放（如 `reports/replays/*.replay`）并指出几个问题时刻，要求修 Rule AI 且不能把整池胜率改坏。
+> **来源**：2026-12-19 对 `g24-t2000-rule-takeoff.replay` 的 5 个问题修复（回放 `gameover k=3667, 19/20` → `stageclear k=2348, 20/20`；2100 局 `1620` → `1688`）。
+> **读者**：接手 Rule AI 行为修复/调优的 agent。按下面流程走，不要跳步。
+
+---
+
+## 0. 一句话总纲
+
+> **回放是复现器，不是判决器。先用精确接管把单局症状变成可测的规则不变式；再用“回放转胜/延长 + 满池 2100 不倒退”双门验收。中间任何胜率回退，先找触发过宽的具体机制，再收紧条件，不要盲目回退全部改动。**
+
+---
+
+## 1. 先建立三条基线（动手前）
+
+1. **读契约**：`MANIFEST.md` → `DECISIONS.md` → `docs/rule-ai.md` → `AGENTS.md`。
+   特别确认当前版本的 Rule AI 分层：`core → predict → nav/survival → goals → exec`；只读 `World`，只有 `Simulation` 能写 `World`。
+2. **固定回放接管口径**：不要只重放整局，要复现“从该回放初始目标集接管”的同一入口（例如 g24 案例用 `tmp/run-g24.ts` 注入 `tmp/human-goal-labels-x202/24.ndjson` 的初始 labels 再接管）。
+   - 记录改前精确结局：`END state=... k=... base=... kills=.../... lives=... playerAlive=...`。
+   - 接管器可放 `tmp/`，但把命令、种子、注入方式写进记录；`tmp/` 会被清理，方法论不依赖脚本永久存在。
+   - 必要时用项目现成接管工具（`tools/sim/human-replay/last100-cmp.ts`、`last-shoot-cmp.ts`、`auto-goal-game-run.ts`）而不是自己改游戏规则。
+3. **锁定满池基线**：2100 局基线已存在时**不要重复跑**（如 `tmp/rule-hard-p6b-2100.jsonl`, 1620/2100）。保存口径：
+   ```bash
+   bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
+     --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl
+   ```
+   - 本仓库现行纪律：**判腿用满池**。短前缀/小批只可作为定位线索，不能写进验收结论。
+
+---
+
+## 2. 把“录像问题”翻译成机械不变式
+
+对每个问题时刻，逐项回答并写下来（不要先猜修复）：
+
+| 问题 | 要查的东西 |
+|---|---|
+| 什么时候 | tick / 秒（录像回放时间），当时 `state`、玩家 `goalType`、目标 id/kind、是否 DEFEND |
+| 双方几何 | 玩家/敌车坐标、`dir`、2×2 足迹左上角格、中心格 |
+| 弹道几何 | 炮口真实出生点、弹速方向、弹丸宽度（**6px**）、地形遮挡、是否跨格 |
+| 已有炮弹 | `world.bullets` 的位置/方向/速度/存活、将在哪拍穿过哪里 |
+| 规则链路 | 这个拍由哪个层决定：`goal-planner` / `stand` / `fire-control` / `drive` / `survival/evade` / `controller` 门 |
+
+**案例映射（g24）**：
+
+- 问题1（1:00 站炮口下方）：旧代码只看玩家中心格；6px 弹丸带只压在 2×2 车体边缘，中心格判不在线 → 要用“6px 弹丸矩形 × 2×2 足迹 × 地形”的 box 口径。
+- 问题2（0:37 已有炮弹还挪半格）：旧 `threat-step` 看的是“下一步/下一发”组合；要拆出“只看已在飞弹”的 `existingBulletWouldHitStep`，并且只有原地也中弹时才放行（否则禁止移动=等死）；基地封路例外。
+- 问题3（0:29 北退 DEFEND 拉人）：`defendThreats` 驱赶玩家守位；满足条件的“向北远离且与基地无交叉列、前方 ≥4 格空”的目标应暂时过滤。
+- 问题4（0:13 龟缩）：`lowHpRetreat` / `safeEntry` / 站位避火线让玩家不敢上前；对单个非 power 目标应允许对齐行/列对枪。
+- 问题5（0:04 同排多炮口）：站位评分未硬拒 ≥2 炮口；已入位后需要横向脱离到覆盖数更低的相邻格。
+
+**先写失败测试（AGENTS §7）**：在 `tests/` 按关注点建最小确定性用例（固定 seed、无 `Math.random()`/墙钟、独立几何构造）；并在未改代码上确认红。测试命名直接对应问题编号，便于回归追溯。
+
+---
+
+## 3. 最小改动与分层落位
+
+原则：**几何/预测进 `core` 或 `predict`，目标选择进 `goals`，走位仲裁进 `survival`/`exec`，控制门进 `controller`。** 不要在渲染/表现层补规则，不要把玩法状态写进模块变量。
+
+### 3.1 先建共享几何原语，再改调用点
+
+g24 新增/复用的纯函数（都在 `src/ai/rule/predict/threat.ts`）：
+
+- `enemyLaneCoversBox(world, e, x, y, w, h, maxCells)`：真实炮口 + 逐格推进 + 地形阻挡 + 6px 弹丸 AABB 与车体矩形相交。
+- `laneCoverCountOnBox` / `laneCoverCountOnCell`：按车去重的覆盖数。
+- `singleNonPowerLaneCover(Tank)`：只被一辆非 power 炮口覆盖。
+- `multiLaneEscapeDir`：已覆盖 ≥2 时找降低覆盖数的横向方向。
+- `duelAlignDir`：单非 power 覆盖时把车体沿垂直轴对齐到与敌车同一像素列/行。
+- `existingBulletWouldHitStep/Stay`：只看已有敌弹（`simulatedHit` 可关下一发）。
+
+**关键纪律**：新 box 几何不要直接改旧单格函数的语义。旧 `inEnemyLane` 被 `laneCoversFootprint` / `laneCoversLeading` 用于“逐格展开 2×2”，若把 `inEnemyLane` 改成 box 会二次扩张，误伤 `goal-cover-stop`。做法：
+
+- 保留 `inEnemyLane` 旧单格口径；
+- 需要足迹口径的调用点显式调 `enemyLaneCoversBox` / `laneCoverCountOnBox` / `laneCoverCountOnCell`；
+- 在函数注释写清口径与调用方，避免下一位 agent 再次改错。
+
+### 3.2 对每个改动问四个兼容问题
+
+1. **会不会改变无关分支？**
+   - 例：`goal-planner` 的 `spotMuzzled` else 分支恢复“任意炮口覆盖即退出 SHOOT”；只有 `shootDuel:true` 分支使用 `uncoveredMuzzles`。否则旧测试 `auto-goal.test.ts` 的 `shootDuel:false → GOAL_HUNT` 会红。
+2. **会不会抢已有优先级？**
+   - 例：`stance-selector.finalizeStance` 里 `edgeInterceptCell` 不能被 `soloDuel` 禁用；去掉 `|| soloDuel` 后 `rule-ai-x202-polish` 恢复。
+3. **触发条件是否过宽？**
+   - 例：规则4/5 改走位若在每一拍、包括行进中强制横移，会打断路线/开火节奏并掉胜率；最后收紧为**只在站定**（`ctx.standingAtGoal || baseMove.dir === null`）触发。
+   - 例：规则4 `duelAlignDir` 仅 HUNT，不碰 SHOOT（SHOOT 有自己的钢墙/火线门，g3 钢墙“不开火”用例要求）。
+4. **例外是否覆盖“等死”与基地优先？**
+   - 规则2：原地也会中弹时放行移动；`base-seal` 与落点封住裸奔基地弹道（`sealsLaneAt`）放行。
+   - 规则3：`isDefendThreat` 本身保持 true，只在 `defendThreats` 列表过滤，避免破坏其他依赖真值的判断。
+
+**热路径纪律（AGENTS §14）**：预测函数每 tick 调用，不能新建大量数组/对象；原语只读 `World`、返回原始值或复用简单结构。
+
+---
+
+## 4. 验证循环（双门）
+
+### 门 A：回放接管
+
+```bash
+bun tmp/run-g24.ts 0 0 0
+```
+
+- 合格：**转胜**；若不能转胜，至少**存活的射击拍数/时长增加**。
+- 若“更早 gameover + 更少击杀/更短时长” ⇒ 视为负向，必须检查触发条件是否过宽或改动是否错层。
+- 注意：新代码轨迹会与旧回放不同，不能拿旧时间点的逐拍对比当作新轨迹事实；只能比较总结局与统计。
+- 改完必须重跑一次回放，因为一个小 tightening（如 evade 范围）可能让结果从 `k=2348` 变成 `k=3295`，只要仍转胜且基线不倒退即可。
+
+### 门 B：满池 2100 局
+
+- 用同一 `--seed0 43895720 --games 2100`，输出到固定路径（如 `tmp/rule-hard-x60.jsonl`）。
+- 与基线做**逐局配对**比较：胜/负翻转数、`gameover`、`baseAlive`、玩家死亡、平均 ticks/kills/playerDamageTaken。
+- 验收：胜局数 ≥ 基线（例：`1688/2100` vs `1620/2100`）。
+- 耗时约 3 分钟，按 AGENTS 用后台跑；**跑的过程中不要改 `src/`**。否则 worker 加载的代码版本不一致，结果作废。
+
+---
+
+## 5. 胜率回退时怎么收紧（本次最重要经验）
+
+本次第一版全量曾掉到 `1586/2100`（基线 1620）。没有回滚所有修改，而是按机制隔离：
+
+1. **先按结果分类翻转局**：`win→lose` 里大多 `baseAlive=0`（基地被拆）还是玩家死亡？
+   - 本次多数是基地被拆 → 优先怀疑“平白减少守家/封路/打断防御”的改动，而不是“对枪不够激进”。
+2. **一次只隔离一类机制**（临时开关/短批配对诊断，只作定位；最终仍跑满池）：
+   - 规则2 在飞弹移动门：关掉后少 60+ 胜 ⇒ 必须保留，且它本身是大正收益。
+   - 规则4/5 的 evade 全时强制横移：只在站定触发后从 `542` 升到 `564`（700 局定位口径），且回放仍胜 ⇒ 保留收紧版。
+   - `lowHpRetreat` / `drive safetyMove` 的规则4豁免：若收得太后掉胜率（`520` vs `540`），说明“残血不退”对保住局面有价值，保留较宽版本并用规则4语义限定（非 power）。
+   - 规则3 过滤：只影响少量局（约 -2/700），但它是用户明确要求，保留。
+   - 规则4/5 的 `duelAlign` 正面权重、`avoidThreat` 默认开启：分别有正收益/可接受，不在无证据时删。
+3. **常见过宽触发点清单（以后优先检查这些）**：
+   - 每拍都触发的强制转向/横移（应限制在站定、到位、或真正受威胁的拍）；
+   - 全局关闭安全系统（`safeEntry`、sticky、`flatFace`、`faceScale`）的副作用；能去掉就去掉，g24 中 `safety`/`sticky`/`faceScale` 的放宽对回放并非必需；
+   - 把 `avoidThreat` / 多炮口拒绝应用到 DEFEND、护盾期、终局侧翼本应保留的例外；
+   - 把 SHOOT 的站位/开火逻辑混进 HUNT 规则（g3 钢墙用例）；
+   - 修改旧单格 API 导致调用方双重扩张（`goal-cover-stop`）；
+   - 抢走已有优先级（`edgeInterceptCell` 的 x202 用例）；
+   - 改了 `else` 兜底分支（`spotMuzzled` 的 auto-goal 用例）。
+4. **收紧的正确形状**：
+   - 只加“触发条件”，不改规则语义与输出结构；
+   - 优先用上下文门（`!defendPeriod`、`!flank`、`goalType === HUNT`、`atStance`、`singleNonPowerLaneCover`）；
+   - 例外显式化（base seal / 原地也不安全 / 护盾 / 冰冻）；
+   - 每收紧一次就重跑回放 + 相关单测；不要一次叠多个未验证变更。
+
+---
+
+## 6. 收尾门禁与记录
+
+1. **测试**：
+   - 新增回归测试（本次 `tests/nn/rule-ai-g24-fixes.test.ts` 6 条）；
+   - 必跑之前踩过的契约测试子集：`goal-cover-stop`、`rule-ai-x202-polish`、`auto-goal`、`rule-ai-g3-fixes`、`rule-ai-g24-fixes`；
+   - 再跑全量 `bun run check`（本次 3256 pass / 16 skip / 0 fail）。
+2. **构建**：`bun run build`（oxlint + typecheck + vite build）必须绿；改动格式跑 `bun fmt --no-script <改动文件>`（不能只改截断的格式）。
+3. **记录**：
+   - 新决策按 `DECISIONS.md` 追加（用户口径 → 根因 → 决定/收紧依据 → 效果检验 → 测试）；
+   - `.workbuddy/memory/YYYY-MM-DD.md` 追加一行事实与坑；
+   - **不要 commit/push**，除非用户明确要求；未跟踪 `*.md` 不入库。
+4. **汇报要诚实**：只报告实际跑过的命令和观察到的结果；没跑过的（如其它设备 UI）明确说未验证。
+
+---
+
+## 7. 可复制检查清单（给下一位 agent）
+
+- [ ] 已读 `MANIFEST / DECISIONS / docs/rule-ai.md / AGENTS`
+- [ ] 已固定回放接管器与改前 `END` 结果
+- [ ] 已确认满池 2100 基线文件与命令（不重复跑基线）
+- [ ] 每个问题时刻已写清：tick、goalType、坐标、炮口/弹丸 6px 几何、world.bullets
+- [ ] 已写确定性失败测试（先红）
+- [ ] 新几何在 `predict/threat.ts` 等纯层；旧单格 API 语义未被破坏
+- [ ] 四个兼容检查：无关分支 / 已有优先级 / 触发过宽 / 等死与基地例外
+- [ ] 回放转胜（或至少不更早更差）
+- [ ] 满池 2100 不倒退；若倒退：按翻转局归因 → 单机制隔离 → 收紧触发条件 → 重跑回放 + 满池
+- [ ] `bun run check` 绿 + `bun run build` 绿 + `bun fmt` 过
+- [ ] 已写 `DECISIONS.md` 与 memory 日志；未 commit/push
+
+---
+
+## 8. 本次 g24 的可复用文件索引
+
+| 文件 | 复用价值 |
+|---|---|
+| `src/ai/rule/predict/threat.ts` | 6px 弹丸 × 足迹 box 覆盖、在飞弹判定、多炮口脱离、单非 power 对枪探测 |
+| `src/ai/rule/goals/goal-planner.ts` | 目标层：低血回撤豁免、pickup 安全 box、SHOOT 炮口门 |
+| `src/ai/rule/goals/defend-threat.ts` | 北退无害 DEFEND 目标过滤（可复用于类似真假威胁判断） |
+| `src/ai/rule/exec/controller.ts` | 在飞弹移动硬门 + base 封路例外 |
+| `src/ai/rule/survival/evade.ts` | 按“站定/到位”触发规则4/5 改走位，避免打断行进 |
+| `tests/nn/rule-ai-g24-fixes.test.ts` | 5 类问题的确定性回归样例 |
+| `DECISIONS.md` `§2026-12-19-rule-ai-g24-takeoff-fixes` | 完整决定/效果/收紧依据 |

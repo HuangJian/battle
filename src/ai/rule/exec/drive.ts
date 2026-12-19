@@ -46,7 +46,7 @@ import { type Direction } from '../../../constants'
 import { CELL } from '../../../constants'
 import { tankBlockingStep } from '../core/grid'
 import { pixelStepBlocked } from '../core/grid'
-import { freezeShotDir } from '../predict/stance-eval'
+import { freezeShotDir, soloDuelAdvantage } from '../predict/stance-eval'
 import type { Tank } from '../../../types'
 import type { GoalController } from './controller'
 /**
@@ -670,7 +670,10 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     !ctl.shielded(player) &&
     world.freezeTimer <= 0 &&
     (ctl.endgameFlankActive(player, tracked) ||
-      (!ctl.inDefendPeriod() && tracked !== undefined && ctl.stanceFace <= 1))
+      (!ctl.inDefendPeriod() &&
+        tracked !== undefined &&
+        ctl.stanceFace <= 1 &&
+        !soloDuelAdvantage(world, player, tracked)))
   if (safetyMove) {
     if (stepWouldBeHit(world, player, dir)) {
       ctl.safeEntryHoldRun += 1

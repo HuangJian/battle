@@ -18,10 +18,10 @@ import {
   LEAD_MIN_PROB,
   OPPOSITE,
 } from '../contracts/tuning'
-import { tankCell } from '../core/grid'
+import { isShielded, tankCell } from '../core/grid'
 import { walkDistField } from '../core/distance-field'
 import { leadProbability } from './lead'
-import { inEnemyLane, THREAT_STEP_LANE_CELLS } from './threat'
+import { laneCoverCountOnBox, THREAT_STEP_LANE_CELLS } from './threat'
 import { ETA_MAX_TICKS } from '../contracts/tuning'
 import { baseInLine } from '../core/grid'
 import {
@@ -212,6 +212,8 @@ export function pickStance(
    * 由调用方按「炮弹方向/速度会不会打中到位后的玩家」构造；`null` = 不过滤（旧行为）。
    */
   avoidCell: ((col: number, row: number) => boolean) | null = null,
+  /** 规则 4：对枪时正面对齐得分高于侧击/错位，让「站到同一行/列」优先。 */
+  duelAlign = false,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
@@ -283,7 +285,7 @@ export function pickStance(
       ec + fx * dist,
       er + fy * dist,
       OPPOSITE[eDir],
-      0,
+      duelAlign ? 4 : 0,
       pc,
       avoidThreat,
       faceScale,
@@ -678,9 +680,13 @@ export function stanceScore(
     if (dbCell < dbEnemy) score += baseBonus
   }
   if (unreachable) score -= 10000
-  // HUNT 站位避暴露（A/B）：候选格被敌方枪口射线覆盖就扣分。
-  if (avoidThreat && inEnemyLane(world, { col, row }, THREAT_STEP_LANE_CELLS))
-    score -= STANCE_THREAT_PENALTY
+  // 规则 5：同一行/列多个敌车炮口覆盖的站位直接排除（护盾期例外）。
+  const lanes = isShielded(player)
+    ? 0
+    : laneCoverCountOnBox(world, col * CELL, row * CELL, CELL * 2, CELL * 2, THREAT_STEP_LANE_CELLS)
+  if (lanes >= 2) return -Infinity
+  // HUNT 站位避暴露（规则 1）：无对枪优势时不要站在敌方火线上。
+  if (avoidThreat && lanes >= 1) score -= STANCE_THREAT_PENALTY
   return score
 }
 

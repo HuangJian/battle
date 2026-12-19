@@ -1,4 +1,5 @@
 import { type Direction, TICK_MS, CELL } from '../../../constants'
+import { DIR_VECTORS } from '../../../utils/direction'
 import {
   type BaseMove,
   type MoveSrc,
@@ -14,8 +15,11 @@ import {
   overlappingTank,
   ownBaseBlocked,
   baseInLine,
+  isShielded,
   tankCell,
 } from '../core/grid'
+import { sealsLaneAt } from '../core/seal'
+import { existingBulletWouldHitStay, existingBulletWouldHitStep } from '../predict/threat'
 import { cornerAwayDir } from '../survival/corner-unlock'
 import { fireReady } from '../predict/aim'
 import { advanceGoal, checkHit, reanchor } from './tracking'
@@ -350,9 +354,11 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.standingAtGoal = this.standingAtGoal(player)
     ctx.baseFallbackActive = this.baseFallbackActive
     ctx.fenceActive = this.fenceActive()
+    ctx.defendPeriod = this.inDefendPeriod()
     const decision = arbitrateSurvival(this.world, player, baseMove, ctx, this.survivalProposals)
     this.applySnappedGate(player, decision)
     this.commitSurvival(decision)
+    this.applyExistingBulletGate(player, decision)
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
     if (this.firing) {
@@ -565,6 +571,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.standingAtGoal = false
     ctx.baseFallbackActive = this.baseFallbackActive
     ctx.fenceActive = this.fenceActive()
+    ctx.defendPeriod = this.inDefendPeriod()
     const decision = arbitrateSurvival(
       this.world,
       player,
@@ -574,6 +581,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     )
     ctx.stages = undefined
     this.commitSurvival(decision)
+    this.applyExistingBulletGate(player, decision)
   }
 
   /** 仲裁后物理安全门（D3 A）：snappedOverlapTank 对临时赢家方向检查，命中修正/刹停。 */
@@ -606,6 +614,39 @@ export class GoalController extends ControllerDelegates implements InputLike {
       decision.force = false
       decision.reasonCode = SURVIVAL_REASON.CORNER_GATE_STOP
     }
+  }
+
+  /**
+   * 规则 2（用户口径）：本拍最终移动若会被**地图上已有的敌方炮弹**击中，则取消移动；
+   * 唯一例外是帮基地挡炮弹（base-seal 封路 / 落点正好封住裸奔弹道）。
+   */
+  applyExistingBulletGate(player: Tank, decision: SurvivalDecision): void {
+    if (this.committedMoveDir === null) return
+    if (isShielded(player)) return
+    if (decision.source === 'base-seal' && decision.reasonCode === SURVIVAL_REASON.SEAL_STEP) return
+    if (this.moveBlocksBaseShot(player, this.committedMoveDir)) return
+    if (!existingBulletWouldHitStep(this.world, player, this.committedMoveDir)) return
+    // 原地不动也已经会被同一批在飞弹击中时，禁止移动只会等死（旧 threat-step 契约）；放行。
+    if (existingBulletWouldHitStay(this.world, player)) return
+    this.committedMoveDir = null
+    this.committedMoveSrc = ''
+    this.survivalState.heldDir = null
+    this.survivalState.heldTicks = 0
+  }
+
+  /** 这一步落点是否封住某辆敌车直射基地的裸奔弹道（规则 2 例外）。 */
+  private moveBlocksBaseShot(player: Tank, dir: Direction): boolean {
+    const v = DIR_VECTORS[dir]
+    const cur = tankCell(player)
+    const col = cur.col + v.dx
+    const row = cur.row + v.dy
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const e = tanks[i]!
+      if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+      if (sealsLaneAt(this.world, col, row, e)) return true
+    }
+    return false
   }
 
   /** 执行器唯一提交点：moveDir/moveSrc/heldDir/heldTicks/replanTimer/firing/stats。 */

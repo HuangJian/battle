@@ -11,7 +11,7 @@ import { cellShootsBase } from '../core/base-threat'
 import { centerCell, isShielded } from '../core/grid'
 import { dBaseOf } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
-import { enemyLaneCovers } from '../predict/threat'
+import { laneCoverCountOnBox, singleNonPowerLaneCoverTank } from '../predict/threat'
 import { shootTickAt } from '../predict/stance-eval'
 
 export { shootTickAt } from '../predict/stance-eval'
@@ -82,22 +82,18 @@ export function duelAdvantage(
   world: World,
   player: Tank,
   t: Tank,
-  tanks: readonly Tank[],
+  _tanks: readonly Tank[],
 ): boolean {
   // 护盾期（用户口径 2026-12-17）：子弹打不穿盾，不需要躲敌人火线 —— 可以站定交换伤害。
   if (isShielded(player)) return true
   if (t.kind === 'power') return false
-  const pc = centerCell(player)
-  if (enemyLaneCovers(world, t, pc)) return false
-  let muzzles = 0
-  for (let i = 0; i < tanks.length; i++) {
-    const o = tanks[i]!
-    if (o === player || !o.alive || o.allegiance !== 'enemy' || (o.spawnTimer ?? 0) > 0) continue
-    if (enemyLaneCovers(world, o, pc)) muzzles += 1
-  }
-  // 0 个炮口指着我才站定（人类 SHOOT 站位 87–96% 不在任何敌车炮口射线上；允许 1 个炮口
-  // 的「互射」在整局面板上实测掉胜率：站定挨打的代价 > 多打一枪）。
-  return muzzles === 0
+  const muzzles = laneCoverCountOnBox(world, player.x, player.y, player.w, player.h)
+  if (muzzles === 0) return true
+  // 规则 4：仅允许「压着我的正是当前目标、且它非 power」这一种单炮口对枪；
+  // 别的车压着我（或 ≥2 门炮口）仍不算优势（旧 A/B 放开全部单炮口掉胜率）。
+  if (muzzles > 1) return false
+  const covering = singleNonPowerLaneCoverTank(world, player)
+  return covering === t
 }
 
 /**

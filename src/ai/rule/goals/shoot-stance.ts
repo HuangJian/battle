@@ -13,7 +13,7 @@ import { walkDistField } from '../core/distance-field'
 import { vertexForCell } from './freeze-goals'
 import { centerCell, isShielded, tankCell } from '../core/grid'
 import { SHOOT_DIRS, dBaseOf, northLaneClear } from '../core/goal-geom'
-import { enemyLaneCovers } from '../predict/threat'
+import { enemyLaneCoversBox } from '../predict/threat'
 import { shootClassAt } from '../predict/lead'
 import { predictHitTickAt } from '../core/shot-model'
 import {
@@ -83,12 +83,11 @@ export function pickHopCellEV(
       if (Math.abs(c - BASE_POS.col) + Math.abs(r - BASE_POS.row) > maxBase) continue
       const t1 = d * ticksPerCell
       if (t1 > T - minShootTicks) continue
-      const cell = { col: c, row: r }
       let covered = false
       for (let i = 0; i < tanks.length; i++) {
         const e = tanks[i]!
         if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
-        if (enemyLaneCovers(world, e, cell)) {
+        if (enemyLaneCoversBox(world, e, c * CELL, r * CELL, CELL * 2, CELL * 2)) {
           covered = true
           break
         }
@@ -218,7 +217,7 @@ export function pickInterceptSpot(
         for (let i = 0; i < tanks.length; i++) {
           const e = tanks[i]!
           if (!e.alive || e.allegiance !== 'enemy' || (e.spawnTimer ?? 0) > 0) continue
-          if (enemyLaneCovers(world, e, { col: c, row: r })) {
+          if (enemyLaneCoversBox(world, e, c * CELL, r * CELL, CELL * 2, CELL * 2)) {
             muzzled = true
             break
           }
@@ -440,14 +439,13 @@ export function uncoveredMuzzles(
   tanks: readonly Tank[],
   alignedOnly = false,
 ): number {
-  const pc = centerCell(player)
   const tc = tankCell(player)
   const v = DIR_VECTORS[player.dir]
   let n = 0
   for (let i = 0; i < tanks.length; i++) {
     const t = tanks[i]!
     if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-    if (!enemyLaneCovers(world, t, pc)) continue
+    if (!enemyLaneCoversBox(world, t, player.x, player.y, player.w, player.h)) continue
     // power 车不打（A/B 2026-12-13：把它算成对枪，接管臂 75→66 胜、命尽 20→27）。
     if (t.kind === 'power') {
       n += 1

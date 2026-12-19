@@ -92,7 +92,8 @@ import type { GoalPlan, GoalPlanInput } from '../contracts/goal'
 import { normalizeGoals } from './goal-normalize'
 import { rankTargets, type TargetCandidate } from './target-priority'
 import { DEFAULT_GOAL_OPTIONS, resolveRuleEnv } from '../contracts/options'
-import { enemyLaneCovers } from '../predict/threat'
+import { enemyLaneCoversBox } from '../predict/threat'
+import { soloDuelAdvantage } from '../predict/stance-eval'
 import {
   GOAL_DEFEND,
   GOAL_HUNT,
@@ -830,7 +831,14 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
   // 护盾期子弹打不穿盾 ⇒ 不需要残血后撤。
-  if (lowHpRetreat > 0 && player && player.hp <= lowHpRetreat && !isShielded(player)) {
+  if (
+    lowHpRetreat > 0 &&
+    player &&
+    player.hp <= lowHpRetreat &&
+    !isShielded(player) &&
+    // 规则 4：对非 power 单个敌车有火力优势时留在前线对枪，不缩回基地。
+    !soloDuelAdvantage(world, player, best)
+  ) {
     const pc = centerCell(player)
     let near = Infinity
     for (let i = 0; i < tanks.length; i++) {
@@ -939,7 +947,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         for (let i = 0; i < tanks.length; i++) {
           const t = tanks[i]!
           if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-          if (enemyLaneCovers(world, t, centerCell(player))) {
+          if (enemyLaneCoversBox(world, t, player.x, player.y, player.w, player.h)) {
             spotMuzzled = true
             break
           }
@@ -1068,7 +1076,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         for (let i = 0; i < tanks.length; i++) {
           const t = tanks[i]!
           if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
-          if (enemyLaneCovers(world, t, { col: pcol, row: prow })) {
+          if (enemyLaneCoversBox(world, t, pcol * CELL, prow * CELL, CELL * 2, CELL * 2)) {
             pickupSafe = false
             break
           }

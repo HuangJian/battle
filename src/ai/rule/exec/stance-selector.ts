@@ -56,6 +56,7 @@ import {
   findStanceBaseThreat,
   freezeShotDir,
   freezeShotFrom,
+  soloDuelAdvantage,
 } from '../predict/stance-eval'
 import { GOAL_HUNT, type GoalControllerStats, type GoalTokenLike } from '../contracts/types'
 
@@ -466,6 +467,10 @@ export class StanceSelector {
       !flank ||
       (this.state.stanceCell ? this.stanceHitFace(this.state.stanceCell, enemy) >= 2 : false)
     enemy = this.resolveStanceTarget(player, enemy)
+    // 规则 4（用户口径）：非 DEFEND、非终局侧翼时，对单个非 power 敌车有火力优势 ⇒
+    // 对齐行列对枪，不因「怕挨打」缩回基地或错开半格。
+    const soloDuel =
+      !flank && !this.deps.inDefendPeriod() && soloDuelAdvantage(this.world, player, enemy)
     const hold = this.tryDefendHold(player, enemy, flank)
     if (hold) return hold
     const ec = (enemy.x / CELL) | 0
@@ -480,7 +485,7 @@ export class StanceSelector {
     if (lane) return lane
     const sticky = this.trySticky(player, enemy, flank, safety, flankStickOk, ec, er, eDir)
     if (sticky) return sticky
-    const g = this.pickGeneralStance(player, enemy, flank, safety)
+    const g = this.pickGeneralStance(player, enemy, flank, safety, soloDuel)
     if (g.early) return g.early
     return this.finalizeStance(player, enemy, flank, safety, ec, er, eDir, g.picked!)
   }
@@ -823,6 +828,7 @@ export class StanceSelector {
     enemy: Tank,
     flank: boolean,
     safety: boolean,
+    soloDuel = false,
   ): GeneralPick {
     // 「近开火位」只用于**单目标猎杀**（solo）：多目标清场贴脸=暴露，保持 3..5 格纪律。
     // 护盾期（用户口径 2026-12-17）：不需要 dodge/躲火线，主动贴近到错开一格的近位交换伤害。
@@ -834,8 +840,10 @@ export class StanceSelector {
     }
     if (this.deps.shielded(player)) soloHunt = true
     // 终局侧翼：保持 3..5 格（不取贴脸 1 格，否则背击格会与敌车车身重叠）。
-    const nearPick = flank ? false : soloHunt
-    const avoidThreat = (this.opts.huntSafeStance || flank) && !this.deps.shielded(player)
+    const nearPick = flank ? false : soloHunt || soloDuel
+    const avoidThreat =
+      !this.deps.shielded(player) &&
+      (this.opts.huntSafeStance || flank || (!this.deps.currentGoalDefend() && !soloDuel))
     // 基地裸奔（敌车弹道上没有任何环墙砖）⇒ 把封路格并进候选：用车身挡那一发。
     let plate: Cell[] | null = null
     if (this.opts.baseSeal && !this.deps.fenceActive()) {
@@ -847,9 +855,11 @@ export class StanceSelector {
     // 执行器去抢「背后命中面 +300」的站位，走过去的路正好把基地让开 ⇒ 61 拍被拆。
     const flatFace = flank
       ? false
-      : (this.opts.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.opts.baseFlatFace) ||
-        this.deps.currentGoalDefend() ||
-        this.deps.shielded(player)
+      : soloDuel
+        ? false
+        : (this.opts.baseFlatFace > 0 && ringBricksLeft(this.world) <= this.opts.baseFlatFace) ||
+          this.deps.currentGoalDefend() ||
+          this.deps.shielded(player)
     const faceScale = flank
       ? Math.max(this.opts.huntFaceWeight, 100)
       : this.faceScaleFor(player, enemy)
@@ -881,6 +891,8 @@ export class StanceSelector {
       // DEFEND 的兜底站位（defendStanceCell 无解时）若选到敌车背侧/远侧，玩家会越过基地被拆
       // （g5/g24/g61/g117/g146/g148/g160/g194 等 11 局翻转）。
       blockBase,
+      null,
+      soloDuel,
     )
     this.state.lastStrategy = 'pick-stance'
     // 安全切入：按地图上炮弹方向/速度检查站位格，会被打中就重选避弹格。
@@ -908,6 +920,7 @@ export class StanceSelector {
         this.opts.huntWalkCap,
         blockBase,
         (col: number, row: number) => this.stanceCellUnsafe(player, { col, row }),
+        soloDuel,
       )
       if (safePick.cell) {
         picked = safePick

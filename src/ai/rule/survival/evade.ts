@@ -6,7 +6,13 @@ import type { Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isShielded, stepStatus } from '../core/grid'
-import { evadeDir, readyMuzzleDir } from '../predict/threat'
+import {
+  duelAlignDir,
+  evadeDir,
+  multiLaneEscapeDir,
+  readyMuzzleDir,
+  singleNonPowerLaneCover,
+} from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
 import { GOAL_HUNT, GOAL_SHOOT } from '../contracts/types'
@@ -27,15 +33,55 @@ export function evadeProposal(
   if (ctx.goalType !== GOAL_HUNT && !isShoot) return
   const firingCommit = ctx.firing && !ctx.opfireFired
   if (ctx.turnFireDir || ctx.carveCell) return
-  if (firingCommit && !isShoot) return
   const canStep = (dir: Direction): boolean =>
     stepStatus(world, player, dir) === 'free' && turnWillCommit(world, player, dir)
+  // 规则 4/5 只在站定（守位/到位）时改写走位：行进中仍由站位选择避开火线，
+  // 避免每拍强制横移打断路线/开火节奏（A/B 实测全时触发掉胜率）。
+  const atStance = ctx.standingAtGoal || baseMove.dir === null
+  // 规则 5：已进入 ≥2 个炮口覆盖 ⇒ 横向脱离（垂直于炮口轴线，优先减少覆盖数）。
+  if (!ctx.defendPeriod && atStance) {
+    const multi = multiLaneEscapeDir(world, player, canStep)
+    if (multi) {
+      out.triggered = true
+      out.dir = multi
+      out.gate = 'force'
+      out.holdTicks = TURN_HOLD_TICKS
+      out.replan = true
+      out.cancelFire = isShoot
+      out.moveSrc = 'dodge'
+      out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
+      return
+    }
+    // 规则 4：单个非 power 敌车炮口覆盖时，先把车体对齐到同一像素列/行（对枪）；
+    // 已对齐时返回 null，保持站定对枪。只用于 HUNT（SHOOT 的钢墙/火线门由自身逻辑守卫）。
+    if (!isShoot) {
+      const align = duelAlignDir(world, player, canStep)
+      if (align) {
+        out.triggered = true
+        out.dir = align
+        out.gate = 'force'
+        out.holdTicks = TURN_HOLD_TICKS
+        out.replan = true
+        out.cancelFire = false
+        out.moveSrc = 'dodge'
+        out.reasonCode = SURVIVAL_REASON.MUZZLE_EVADE
+        return
+      }
+    }
+  }
+  if (firingCommit && !isShoot) return
   let d = evadeDir(world, player, {
     clearancePx: cfg.huntEvadeClearance,
     minTicks: cfg.huntEvadeMinTicks,
     canStep,
   })
-  if (!d && cfg.huntEvadeMuzzle && world.frame >= ctx.state.muzzleEvadeAt) {
+  // 规则 4：单辆非 power 对枪时，不因「快开火」而提前横向躲开其炮口（已有的在飞弹仍会躲）。
+  if (
+    !d &&
+    cfg.huntEvadeMuzzle &&
+    !(atStance && !isShoot && singleNonPowerLaneCover(world, player)) &&
+    world.frame >= ctx.state.muzzleEvadeAt
+  ) {
     d = readyMuzzleDir(world, player, {
       clearancePx: cfg.huntEvadeClearance,
       readyTicks: cfg.huntEvadeMuzzleReady,

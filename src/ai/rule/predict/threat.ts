@@ -76,6 +76,7 @@ function simulatedHit(
   toTick: number,
   horizon: number,
   bulletCountBefore: number,
+  includeNextShot = true,
 ): boolean {
   const speed = player.speed > 0.1 ? player.speed : 1
   // ① 已经在飞的敌方子弹：按各自方向/速度推进。
@@ -108,7 +109,7 @@ function simulatedHit(
     }
   }
   // ② 敌车下一发（冰冻 / EMP 期间不能开火）。
-  if (world.freezeTimer > 0 || world.empTimer > 0) return false
+  if (!includeNextShot || world.freezeTimer > 0 || world.empTimer > 0) return false
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
@@ -164,6 +165,54 @@ export function stepWouldBeHit(world: World, player: Tank, dir: Direction, horiz
     horizon,
     horizon,
     bulletCount,
+    true,
+  )
+}
+
+/**
+ * 这一步会不会被**地图上已有的敌方炮弹**击中（不看敌车下一发）。
+ * 规则 2：移动前先算已在飞的弹；会中就别迈这一步（帮基地挡弹的例外由调用方处理）。
+ */
+export function existingBulletWouldHitStep(
+  world: World,
+  player: Tank,
+  dir: Direction,
+  horizon = 28,
+): boolean {
+  const v = DIR_VECTORS[dir]
+  const bulletCount = world.bullets.length
+  return simulatedHit(
+    world,
+    player,
+    player.x,
+    player.y,
+    v.dx,
+    v.dy,
+    CELL,
+    1,
+    horizon,
+    horizon,
+    bulletCount,
+    false,
+  )
+}
+
+/** 原地不动是否也会被地图上已有的敌方炮弹击中（用于规则 2：原地也中弹时不禁止移动）。 */
+export function existingBulletWouldHitStay(world: World, player: Tank, horizon = 28): boolean {
+  const bulletCount = world.bullets.length
+  return simulatedHit(
+    world,
+    player,
+    player.x,
+    player.y,
+    0,
+    0,
+    0,
+    1,
+    horizon,
+    horizon,
+    bulletCount,
+    false,
   )
 }
 
@@ -547,6 +596,220 @@ export function enemyLaneCovers(
 }
 
 /**
+ * 敌车 `e` 的当前炮口射线（未开的枪）是否覆盖像素矩形 (x,y,w,h)。
+ * 按真实 6px 弹丸矩形逐格推进 + 地形阻挡，与引擎弹道同口径；修正单格
+ * `enemyLaneCovers` 漏判「半个车身压在弹道上」（g24 1:00：中心格不在线、左边缘被击毙）。
+ */
+export function enemyLaneCoversBox(
+  world: World,
+  e: { x: number; y: number; w: number; h: number; dir: 'up' | 'down' | 'left' | 'right' },
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): boolean {
+  const v = DIR_VECTORS[e.dir]
+  const m = muzzleOfTank(e)
+  for (let step = 0; step <= maxCells; step++) {
+    const bx = m.x + v.dx * step * CELL - BULLET / 2
+    const by = m.y + v.dy * step * CELL - BULLET / 2
+    if (bx < -BULLET || by < -BULLET || bx >= GRID * CELL || by >= GRID * CELL) break
+    const c0 = Math.floor(bx / CELL)
+    const c1 = Math.floor((bx + BULLET - 0.001) / CELL)
+    const r0 = Math.floor(by / CELL)
+    const r1 = Math.floor((by + BULLET - 0.001) / CELL)
+    let blocked = false
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        if (rr < 0 || rr >= GRID || cc < 0 || cc >= GRID) {
+          blocked = true
+          break
+        }
+        const terrain = world.tileMap.get(cc, rr)
+        if (terrain === 'brick' || terrain === 'steel' || terrain === 'base') {
+          blocked = true
+          break
+        }
+      }
+      if (blocked) break
+    }
+    if (blocked) break
+    if (bulletOverlapsTank(bx, by, x, y, w, h)) return true
+  }
+  return false
+}
+
+/** 像素矩形被多少辆存活敌车的炮口射线覆盖（按车去重，中性口径）。 */
+export function laneCoverCountOnBox(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): number {
+  let n = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (enemyLaneCoversBox(world, e, x, y, w, h, maxCells)) n += 1
+  }
+  return n
+}
+
+/** 2×2 足迹格（左上角格）被多少辆敌车炮口覆盖。 */
+export function laneCoverCountOnCell(
+  world: World,
+  cell: Cell,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): number {
+  return laneCoverCountOnBox(world, cell.col * CELL, cell.row * CELL, CELL * 2, CELL * 2, maxCells)
+}
+
+/** 玩家当前 2×2 足迹是否只被一辆非 power 敌车的炮口覆盖（规则 4：可对枪）。 */
+export function singleNonPowerLaneCover(
+  world: World,
+  player: Tank,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): boolean {
+  let count = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
+    if (e.kind === 'power') return false
+    count += 1
+    if (count > 1) return false
+  }
+  return count === 1
+}
+
+/** 只被一个非 power 炮口覆盖时返回那辆车；0 个 / ≥2 个 / power 覆盖返回 null。 */
+export function singleNonPowerLaneCoverTank(
+  world: World,
+  player: Tank,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): Tank | null {
+  let cover: Tank | null = null
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
+    if (cover || e.kind === 'power') return null
+    cover = e
+  }
+  return cover
+}
+
+/**
+ * 已进入 ≥2 个炮口覆盖时，找能**降低覆盖数**的横向脱离方向（垂直于炮口轴线）。
+ * 规则 5：同一行/列多个炮口朝向玩家 ⇒ 尽快横向离开，不继续沿轴线站着。
+ */
+export function multiLaneEscapeDir(
+  world: World,
+  player: Tank,
+  canStep?: (dir: Direction) => boolean,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): Direction | null {
+  let count = 0
+  let vertical = false
+  let horizontal = false
+  let axisSum = 0
+  let axisN = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
+    count += 1
+    const v = DIR_VECTORS[e.dir]
+    const m = muzzleOfTank(e)
+    if (v.dx === 0) {
+      vertical = true
+      axisSum += m.x
+    } else {
+      horizontal = true
+      axisSum += m.y
+    }
+    axisN += 1
+  }
+  if (count < 2) return null
+  const axis = axisN > 0 ? axisSum / axisN : 0
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  let best: Direction | null = null
+  let bestCount = count
+  let bestTie = -Infinity
+  const consider = (d: Direction): void => {
+    if (canStep && !canStep(d)) return
+    const v = DIR_VECTORS[d]
+    const nx = player.x + v.dx * CELL
+    const ny = player.y + v.dy * CELL
+    const c = laneCoverCountOnBox(world, nx, ny, player.w, player.h, maxCells)
+    const tie =
+      vertical && (d === 'left' || d === 'right')
+        ? v.dx * (pcx - axis)
+        : horizontal && (d === 'up' || d === 'down')
+          ? v.dy * (pcy - axis)
+          : 0
+    if (c < bestCount || (c === bestCount && c < count && tie > bestTie)) {
+      bestCount = c
+      bestTie = tie
+      best = d
+    }
+  }
+  if (vertical) {
+    consider('left')
+    consider('right')
+  }
+  if (horizontal) {
+    consider('up')
+    consider('down')
+  }
+  return best
+}
+
+/**
+ * 单辆非 power 敌车炮口覆盖玩家时，把车体沿垂直轴挪到与敌车**同一像素列/行**
+ * （弹丸轴线重合 → 对枪时两发对撞）；已对齐返回 null。
+ * 对齐方向被地形挡住时退而求其次：朝远离炮口轴线一侧脱离。
+ */
+export function duelAlignDir(
+  world: World,
+  player: Tank,
+  canStep?: (dir: Direction) => boolean,
+  maxCells = THREAT_LANE_MAX_CELLS,
+): Direction | null {
+  let cover: Tank | null = null
+  let count = 0
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h, maxCells)) continue
+    count += 1
+    cover = e
+    if (count > 1) return null
+  }
+  if (!cover || cover.kind === 'power') return null
+  const v = DIR_VECTORS[cover.dir]
+  const vertical = v.dx === 0
+  const cur = vertical ? player.x : player.y
+  const target = vertical ? cover.x : cover.y
+  const delta = target - cur
+  if (Math.abs(delta) <= 2) return null
+  const want: Direction = vertical ? (delta > 0 ? 'right' : 'left') : delta > 0 ? 'down' : 'up'
+  if (!canStep || canStep(want)) return want
+  const away: Direction = vertical ? (delta > 0 ? 'left' : 'right') : delta > 0 ? 'up' : 'down'
+  if (!canStep || canStep(away)) return away
+  return null
+}
+
+/**
  * 「横扫脱离弹道」：有一发敌方子弹正沿轴线飞来、将在 ≥`minTicks` 拍后穿过玩家、
  * 且玩家中心离这条弹道 < `clearancePx` 时，返回**离开弹道那一侧**的横移方向。
  *
@@ -766,7 +1029,6 @@ export function imminentMuzzleLane(
   maxCells = THREAT_LANE_MAX_CELLS,
   allowBaseLane = false,
 ): boolean {
-  const foot = footprintCells(cell)
   const nowMs = world.frame * TICK_MS
   for (let i = 0; i < world.allTanks.length; i++) {
     const e = world.allTanks[i]!
@@ -778,14 +1040,17 @@ export function imminentMuzzleLane(
     // 是否真的能打到基地、中间还有没有砖。若这条弹道已经裸奔（laneAhead === 'base'），
     // 车身挡在这条线上是有价值的（人类会这么做），就不要把这个车道当危险格躲开。
     if (allowBaseLane && laneAhead(world, e) === 'base') continue
-    for (let k = 0; k < foot.length; k++) {
-      if (enemyLaneCovers(world, e, foot[k]!, maxCells)) return true
-    }
+    if (
+      enemyLaneCoversBox(world, e, cell.col * CELL, cell.row * CELL, CELL * 2, CELL * 2, maxCells)
+    )
+      return true
   }
   return false
 }
 
 export function inEnemyLane(world: World, cell: Cell, maxCells = THREAT_LANE_MAX_CELLS): boolean {
+  // 保持单格口径（调用方 `laneCoversFootprint` / `laneCoversLeading` 已自行展开 2×2 足迹）；
+  // 需要足印口径的调用方用 `laneCoverCountOnCell` / `laneCoverCountOnBox`。
   const tanks = world.allTanks
   for (let i = 0; i < tanks.length; i++) {
     const e = tanks[i]!
