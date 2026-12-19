@@ -409,6 +409,8 @@ export class ControllerState {
 
   /** 本拍是否开火。`motion.ts` 会置 true。 */
   firing = false
+  /** 本拍开火瞄准的方向（drive/fire-control 写入；用于区分先打再转 / 先转再打）。 */
+  fireAimDir: Direction | null = null
   /**
    * 本拍的开火是不是「顺路打」造成的（`opportunisticFire`）。
    * 躲弹层（`applyEvade`）旧口径是「已决定开火就让路」，那个假设只对「有拦截解的定点射击」成立；

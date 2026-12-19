@@ -7,6 +7,7 @@ import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isShielded, stepStatus } from '../core/grid'
 import {
+  closeAlignedDuelEnemy,
   duelAlignDir,
   evadeDir,
   multiLaneEscapeDir,
@@ -31,6 +32,10 @@ export function evadeProposal(
   if (cfg.baseFlatFace > 0) return
   const isShoot = ctx.goalType === GOAL_SHOOT
   if (ctx.goalType !== GOAL_HUNT && !isShoot) return
+  // 底行对枪落点模式（g36 0:08）：按落点切入时机对枪，不做横向脱离/躲枪口。
+  if (ctx.landingDuel) return
+  // 近距行列对齐且被敌车炮口压着（g36 0:17 用户口径）：优先开火对枪，而非横向脱离。
+  if (!isShoot && closeAlignedDuelEnemy(world, player)) return
   const firingCommit = ctx.firing && !ctx.opfireFired
   if (ctx.turnFireDir || ctx.carveCell) return
   const canStep = (dir: Direction): boolean =>

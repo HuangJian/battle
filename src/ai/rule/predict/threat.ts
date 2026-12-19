@@ -1074,6 +1074,250 @@ export function inEnemyLane(world: World, cell: Cell, maxCells = THREAT_LANE_MAX
 }
 
 /**
+ * 近距行列对齐对枪判定（2026-12-19 g36 0:17 用户口径）：
+ *   · 敌车炮口正压着玩家 2×2 足迹（6px 弹带几何 `enemyLaneCoversBox`）；
+ *   · 玩家与敌车在垂直于炮口轴线方向对齐（中心偏移 < CELL/2，与 `hitFaceScore` 正面对齐同口径）；
+ *   · 两车车体间隙（曼哈顿，px）≤ 3 格；
+ *   · 敌车非 power。
+ * 满足 ⇒ 优先开火对枪，不横向脱离。返回最近的该敌车（没有 = null）。只读、零分配。
+ */
+export function closeAlignedDuelEnemy(world: World, player: Tank): Tank | null {
+  let best: Tank | null = null
+  let bestGap = Infinity
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0 || e.kind === 'power') continue
+    const v = DIR_VECTORS[e.dir]
+    const vertical = v.dx === 0
+    const perp = vertical ? Math.abs(pcx - (e.x + e.w / 2)) : Math.abs(pcy - (e.y + e.h / 2))
+    if (perp >= CELL / 2) continue
+    const gapX = Math.max(0, e.x - (player.x + player.w), player.x - (e.x + e.w))
+    const gapY = Math.max(0, e.y - (player.y + player.h), player.y - (e.y + e.h))
+    const gap = gapX + gapY
+    if (gap > 3 * CELL || gap >= bestGap) continue
+    if (!enemyLaneCoversBox(world, e, player.x, player.y, player.w, player.h)) continue
+    bestGap = gap
+    best = e
+  }
+  return best
+}
+
+/** 坦克 2×2 足迹在像素位置 (x,y) 是否压到阻挡地形（砖/钢/水/基地或出界）。 */
+function tankFootprintBlocked(world: World, x: number, y: number, w: number, h: number): boolean {
+  const c0 = Math.floor(x / CELL)
+  const c1 = Math.floor((x + w - 1) / CELL)
+  const r0 = Math.floor(y / CELL)
+  const r1 = Math.floor((y + h - 1) / CELL)
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      if (c < 0 || r < 0 || c >= GRID || r >= GRID) return true
+      const t = world.tileMap.grid[r]![c]!
+      if (t === 'brick' || t === 'steel' || t === 'water' || t === 'base') return true
+    }
+  }
+  return false
+}
+
+/**
+ * 敌车直行至死胡同预测（2026-12-19 g36 0:13 用户口径）：
+ * 敌车沿当前轴向前进，在 `maxTicks` 拍内会撞上地形，且停位在垂直轴的两个方向都被地形封死
+ * （只能原路退回）⇒ 返回它「大概率立即回头」后的方向（当前方向反向）；否则 null。
+ * 纯几何、只读 World、零分配。
+ */
+export function deadEndReverseDir(world: World, enemy: Tank, maxTicks = 24): Direction | null {
+  if (!enemy.alive || enemy.allegiance !== 'enemy') return null
+  let vx = enemy.vx
+  let vy = enemy.vy
+  if (Math.hypot(vx, vy) <= 0.05) {
+    if (!enemy.moving) return null
+    const d = DIR_VECTORS[enemy.dir]
+    vx = d.dx * enemy.speed
+    vy = d.dy * enemy.speed
+  }
+  if (Math.abs(vx) > 0.05 && Math.abs(vy) > 0.05) return null
+  if (Math.abs(vx) <= 0.05 && Math.abs(vy) <= 0.05) return null
+  const horizontal = Math.abs(vx) > Math.abs(vy)
+  const dir: Direction = horizontal ? (vx > 0 ? 'right' : 'left') : vy > 0 ? 'down' : 'up'
+  let x = enemy.x
+  let y = enemy.y
+  let blocked = false
+  for (let t = 0; t < maxTicks; t++) {
+    const nx = x + vx
+    const ny = y + vy
+    if (tankFootprintBlocked(world, nx, ny, enemy.w, enemy.h)) {
+      blocked = true
+      break
+    }
+    x = nx
+    y = ny
+  }
+  if (!blocked) return null
+  const ox = horizontal ? 0 : CELL
+  const oy = horizontal ? CELL : 0
+  const perpA = tankFootprintBlocked(world, x - ox, y - oy, enemy.w, enemy.h)
+  const perpB = tankFootprintBlocked(world, x + ox, y + oy, enemy.w, enemy.h)
+  if (!perpA || !perpB) return null
+  return dir === 'left' ? 'right' : dir === 'right' ? 'left' : dir === 'up' ? 'down' : 'up'
+}
+
+/**
+ * 对齐后的射击线路是否无阻挡（g36 0:13 死胡同回头对枪）：沿敌车所在行/列扫砖/钢/基地，
+ * 有阻挡时对齐后也开不出枪，不该触发锁位干站。纯几何、只读 World、零分配。
+ */
+export function alignedLaneClear(
+  world: World,
+  player: Tank,
+  enemy: Tank,
+  horizontal: boolean,
+): boolean {
+  const tm = world.tileMap
+  const grid = tm.grid
+  const blocks = (t: string): boolean => t === 'steel' || t === 'brick' || t === 'base'
+  if (horizontal) {
+    const cy = enemy.y + enemy.h / 2
+    const rLo = Math.floor((cy - 3) / CELL)
+    const rHi = Math.floor((cy + 3 - 0.001) / CELL)
+    const pcx = player.x + player.w / 2
+    const ecx = enemy.x + enemy.w / 2
+    const dir = ecx >= pcx ? 1 : -1
+    let x = pcx + dir * (player.w / 2)
+    const end = ecx - dir * (enemy.w / 2)
+    for (; dir > 0 ? x < end : x > end; x += dir * 4) {
+      const c = Math.floor(x / CELL)
+      if (c < 0 || c >= GRID) return false
+      for (let r = rLo; r <= rHi; r++) {
+        if (r < 0 || r >= GRID) return false
+        if (blocks(grid[r]![c]!)) return false
+      }
+    }
+    return true
+  }
+  const cx = enemy.x + enemy.w / 2
+  const cLo = Math.floor((cx - 3) / CELL)
+  const cHi = Math.floor((cx + 3 - 0.001) / CELL)
+  const pcy = player.y + player.h / 2
+  const ecy = enemy.y + enemy.h / 2
+  const dir = ecy >= pcy ? 1 : -1
+  let y = pcy + dir * (player.h / 2)
+  const end = ecy - dir * (enemy.h / 2)
+  for (; dir > 0 ? y < end : y > end; y += dir * 4) {
+    const r = Math.floor(y / CELL)
+    if (r < 0 || r >= GRID) return false
+    for (let c = cLo; c <= cHi; c++) {
+      if (c < 0 || c >= GRID) return false
+      if (blocks(grid[r]![c]!)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * 与敌车弹道「行/列对齐」的像素对齐方向（2026-12-19 g36 0:13 死胡同回头对枪）：
+ * 横向敌车对齐 y、纵向敌车对齐 x，容差 2px（与 `duelAlignDir` 同口径）。已对齐返回 null。
+ */
+export function laneAlignDir(player: Tank, enemy: Tank): Direction | null {
+  const v = DIR_VECTORS[enemy.dir]
+  const vertical = v.dx === 0
+  const cur = vertical ? player.x : player.y
+  const target = vertical ? enemy.x : enemy.y
+  const delta = target - cur
+  if (Math.abs(delta) <= 2) return null
+  return vertical ? (delta > 0 ? 'right' : 'left') : delta > 0 ? 'down' : 'up'
+}
+
+/** 静止矩形在 [fromTick, toTick] 内是否会被敌弹（已有在飞弹 + 敌车下一发）击中。 */
+function boxHitInWindow(
+  world: World,
+  boxX: number,
+  boxY: number,
+  w: number,
+  h: number,
+  fromTick: number,
+  toTick: number,
+  horizon: number,
+): boolean {
+  const bullets = world.bullets
+  for (let i = 0; i < bullets.length; i++) {
+    const b = bullets[i]!
+    if (!b.alive || b.isPlayer || b.allegiance !== 'enemy') continue
+    const v = DIR_VECTORS[b.dir]
+    const bs = b.speed > 0.1 ? b.speed : 1
+    let bx = b.x
+    let by = b.y
+    for (let t = 1; t <= horizon; t++) {
+      bx += v.dx * bs
+      by += v.dy * bs
+      if (terrainBlocksBullet(world, bx, by)) break
+      if (t < fromTick || t > toTick) continue
+      if (bulletOverlapsTank(bx, by, boxX, boxY, w, h)) return true
+    }
+  }
+  if (world.freezeTimer > 0 || world.empTimer > 0) return false
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    const cd = fireReadyInTicks(world, e)
+    if (cd > toTick || cd > horizon - 1) continue
+    const v = DIR_VECTORS[e.dir]
+    const bs = e.bulletSpeed > 0.1 ? e.bulletSpeed : 4
+    let bx = shotSpawnAtX(e.x, e.w, e.dir)
+    let by = shotSpawnAtY(e.y, e.h, e.dir)
+    for (let t = cd; t <= horizon; t++) {
+      if (t > cd) {
+        bx += v.dx * bs
+        by += v.dy * bs
+      }
+      if (terrainBlocksBullet(world, bx, by)) break
+      if (t < fromTick || t > toTick) continue
+      if (bulletOverlapsTank(bx, by, boxX, boxY, w, h)) return true
+    }
+  }
+  return false
+}
+
+/** 静止矩形在未来 `horizon` 拍（1..horizon）内是否会被敌弹击中。 */
+export function boxHitWithin(
+  world: World,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  horizon: number,
+): boolean {
+  if (horizon <= 0) return false
+  return boxHitInWindow(world, x, y, w, h, 1, horizon, horizon)
+}
+
+/**
+ * 切入落点前的「未来 10 拍安全拍」计算（2026-12-19 g36 0:08 用户口径）：
+ * 玩家在落点 `(cellCol, cellRow)` 的 2×2 足迹上，若在第 d 拍切入（d ∈ [0, horizon-1]），
+ * 从 d 起 `horizon` 拍内是否会被敌弹（已有在飞弹 + 敌车下一发）击中。
+ * 返回最早的安全切入延迟 d；若未来 horizon 拍内没有安全拍 ⇒ 返回 0（立即切入对枪）。
+ * 纯查询、零分配。
+ */
+export function landingEntrySafeDelay(
+  world: World,
+  player: Tank,
+  cellCol: number,
+  cellRow: number,
+  horizon = 10,
+): number {
+  const boxX = cellCol * CELL
+  const boxY = cellRow * CELL
+  const maxTick = 2 * horizon - 2
+  for (let d = 0; d < horizon; d++) {
+    if (!boxHitInWindow(world, boxX, boxY, player.w, player.h, d, d + horizon - 1, maxTick + 1)) {
+      return d
+    }
+  }
+  return 0
+}
+
+/**
  * 敌方炮口**弹丸中心**（与 `shot-model.shotSpawn` 同源：先取引擎出生点左上角，
  * 再 +BULLET/2 转成中心；调用方都按中心使用它）。
  */

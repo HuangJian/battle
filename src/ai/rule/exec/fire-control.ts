@@ -340,6 +340,7 @@ export function holdTurnFire(ctl: GoalController, player: Tank): void {
     !ctl.dodgedShotHitsBase(player, dir)
   ) {
     ctl.firing = true
+    ctl.fireAimDir = dir
     ctl.turnFireFired = true
   }
   // 打完即收：立刻回到路径方向。引擎在转向冷却内会拒绝这次换向并把坦克 halt
@@ -832,6 +833,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     ctl.forceMove(bestDir)
   }
   ctl.firing = true
+  ctl.fireAimDir = bestDir
   if (ready) {
     ctl.stats.shots += 1
     // 标定：任何「非当面命中（frozen 解）」都是提前量射击，记录其估算概率。

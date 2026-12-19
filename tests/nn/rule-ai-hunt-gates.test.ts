@@ -136,7 +136,8 @@ describe('idx22 huntEvadeMuzzle 缺省契约', () => {
 
   it('缺省触发：就绪枪口 + 正横穿轴线（mode any）⇒ force 躲弹，cd45/hold4/replan=false，冷却内不重复', () => {
     const world = makeWorld(41)
-    positionPlayer(world, 10, 12, 'up')
+    // 距敌车 4 格（> 3 格近距对枪门）：仍在其炮口横轴线上，走常规枪口躲弹分支。
+    positionPlayer(world, 14, 12, 'up')
     const e = placeEnemy(world, 8, 12, 'basic', 'right')
     e.nextFireInterval = 800
     // 已经过了整个间隔 ⇒ 现在就能开火。

@@ -143,6 +143,8 @@ export interface SurvivalContext {
   fenceActive: boolean
   /** 当前是否处于 DEFEND 目标集/守位阶段（规则 1/4/5 只在非 DEFEND 时改写走位）。 */
   defendPeriod?: boolean
+  /** 底行对枪落点模式（g36 0:08）：不横向脱离/不躲枪口，按落点切入时机对枪。 */
+  landingDuel?: boolean
   config: SurvivalConfig
   state: SurvivalState
 }

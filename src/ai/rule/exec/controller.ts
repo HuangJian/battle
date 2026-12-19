@@ -20,7 +20,7 @@ import {
 } from '../core/grid'
 import { sealsLaneAt } from '../core/seal'
 import { planBaseIntercept } from '../core/base-intercept'
-import { southLaneShotWait } from '../goals/south-lane'
+import { southLandingDuelCell, southLaneShotWait } from '../goals/south-lane'
 import { existingBulletWouldHitStay, existingBulletWouldHitStep } from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { cornerAwayDir } from '../survival/corner-unlock'
@@ -28,7 +28,10 @@ import { fireReady } from '../predict/aim'
 import { advanceGoal, checkHit, reanchor } from './tracking'
 import { type GoalRuntimeIO } from './goal-runtime'
 import {
+  GOAL_ATTACK,
+  GOAL_HUNT,
   GOAL_NONE,
+  GOAL_SHOOT,
   type GoalControllerOptions,
   type GoalControllerStats,
   type GoalTokenLike,
@@ -250,6 +253,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.draftOverridden = false
     this.draftApplyHoldGate = false
     this.firing = false
+    this.fireAimDir = null
     this.opfireFired = false
     if (this.world.state !== 'playing') return
     const player = this.world.player
@@ -348,9 +352,31 @@ export class GoalController extends ControllerDelegates implements InputLike {
         }
       }
     }
+    // 同拍既开火又转弯（用户口径 2026-12-19 g36 0:17）：按开火方向决定先后 ——
+    // 开火方向 == 当前朝向 ⇒ 先打再转（本拍原地沿当前朝向开火，下一拍再转）；
+    // 否则先转再打（以开火方向为准，不让路径方向/生存层把它拧到别的方向放空枪）。
+    if (this.firing && this.fireAimDir !== null) {
+      if (this.fireAimDir === player.dir) {
+        // 先打再转：只有本拍真能开出一发（冷却就绪）才原地开火并推迟转向；
+        // 冷却中只是按住扳机，不该为此放弃本拍的转向/走位。
+        if (
+          fireReady(this.world, player) &&
+          this.draftPreview !== null &&
+          this.draftPreview !== player.dir
+        ) {
+          this.setDraftMoveDir(null)
+        }
+      } else if (this.draftPreview !== this.fireAimDir) {
+        this.setDraftMoveDir(this.fireAimDir)
+      }
+    }
     const baseMove = this.currentBaseMove()
     this.driving = false
     const goalType = this.goals[this.goalIdx]?.type ?? GOAL_NONE
+    const trackedTank =
+      this.trackedId !== null
+        ? this.world.allTanks.find((t) => t.id === this.trackedId && t.alive)
+        : undefined
     const ctx = this.survivalCtx
     ctx.stages = undefined
     ctx.firing = this.firing
@@ -365,10 +391,23 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.baseFallbackActive = this.baseFallbackActive
     ctx.fenceActive = this.fenceActive()
     ctx.defendPeriod = this.inDefendPeriod()
+    const landingCell =
+      this.stanceSelector.state.lastStrategy === 'south-landing-duel' &&
+      trackedTank &&
+      (goalType === GOAL_HUNT || goalType === GOAL_ATTACK || goalType === GOAL_SHOOT)
+        ? southLandingDuelCell(this.world, player, trackedTank)
+        : -1
+    // LD 策略激活期间（底行 ≤3 格切入段）关闭闪避/脱离，避免把切入动作拧回横向抖动。
+    ctx.landingDuel = landingCell >= 0
     const decision = arbitrateSurvival(this.world, player, baseMove, ctx, this.survivalProposals)
     this.applySnappedGate(player, decision)
     this.commitSurvival(decision)
     this.applyExistingBulletGate(player, decision)
+    // 开火方向与最终提交方向不一致（被生存层改向）⇒ 取消这一枪，避免朝别的方向放空枪。
+    if (this.firing && this.fireAimDir !== null) {
+      const fd = this.moveDir ?? player.dir
+      if (fd !== this.fireAimDir) this.firing = false
+    }
     const baseInterceptFire = this.applyBaseIntercept(player)
     // 南下拦截面（用户口径 2026-12-19 g17）：玩家尚在赶往底行、列处于底行敌车与基地之间 ⇒
     // 能算出对消拍就等到该拍再开火，否则持续开火压制。
@@ -377,6 +416,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
       this.firing = false
     } else if (southLaneWait === 0) {
       this.firing = true
+      this.fireAimDir = this.moveDir ?? player.dir
     }
     // 硬门（用户口径 2026-12-17）：**严禁向自家基地开火**。按本拍子弹真正会飞的方向
     // （`moveDir` 为空 = 不转向，沿当前朝向 `player.dir`）再判一次基地弹道，堵住所有分支。
@@ -592,6 +632,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     ctx.baseFallbackActive = this.baseFallbackActive
     ctx.fenceActive = this.fenceActive()
     ctx.defendPeriod = this.inDefendPeriod()
+    ctx.landingDuel = false
     const decision = arbitrateSurvival(
       this.world,
       player,
@@ -673,6 +714,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.committedMoveSrc = 'force'
     if (fireReady(this.world, player) && turnWillCommit(this.world, player, face)) {
       this.firing = true
+      this.fireAimDir = face
       return true
     }
     return false

@@ -17,6 +17,9 @@ import { stepWouldBeHit } from '../predict/threat'
 import { basePressure } from '../goals/goal-shoot'
 import { ALIGN_MAX_TICKS } from '../contracts/tuning'
 import { southLanePriorityThreat } from '../goals/defend-threat'
+import { landingCellDist, southLandingDuelCell } from '../goals/south-lane'
+import { boxHitWithin, landingEntrySafeDelay, laneAlignDir } from '../predict/threat'
+import { turnWillCommit } from '../../../utils/turn-gate'
 import { SHOOT_NEXT_LEAD_TAKE } from '../contracts/tuning'
 import { SHOOT_NEXT_LEAD_KEEP } from '../contracts/tuning'
 import { SHOOT_TURN_ADVANTAGE } from '../contracts/tuning'
@@ -277,8 +280,71 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     return
   }
 
+  // 死胡同回头对枪（用户口径 2026-12-19 g36 0:13）：预测敌车撞墙立即回头 ⇒ 先像素对齐
+  // 它的行/列（对齐前不开火、不跟随路径），对齐后原地对枪压制。
+  const trackedTank =
+    ctl.trackedId !== null
+      ? world.allTanks.find((t) => t.id === ctl.trackedId && t.alive)
+      : undefined
+  if (ctl.stanceSelector.state.lastStrategy === 'dead-end-reverse-duel' && trackedTank) {
+    const ad = laneAlignDir(player, trackedTank)
+    if (ad) {
+      if (
+        turnWillCommit(world, player, ad) &&
+        !pixelStepBlocked(world, player, ad, Math.max(0.5, player.speed))
+      ) {
+        ctl.setMove(ad)
+        return
+      }
+      ctl.setMove(null)
+      return
+    }
+    if (ctl.tryDirectFire(player, goalType)) return
+    // 已对齐但当前无开火解 ⇒ 不原地干站，落回常规驾驶（追击/找角度/生存层照常）。
+  }
+  // 底行对枪落点（用户口径 2026-12-19 g36 0:08）：未到落点前不提前开火/不横向脱离；
+  // 到位后正常 tryDirectFire 向北对枪。
+  const landingCell =
+    ctl.stanceSelector.state.lastStrategy === 'south-landing-duel' &&
+    trackedTank &&
+    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK || goalType === GOAL_SHOOT)
+      ? southLandingDuelCell(world, player, trackedTank)
+      : -1
+  const landingCol = landingCell >= 0 ? landingCell % 25 : -1
+  const landingRow = landingCell >= 0 ? (landingCell / 25) | 0 : -1
+  const landingActive = landingCell >= 0
+  const landingDist = landingActive ? landingCellDist(player, landingCell) : 99
+  // 像素对齐落点格（2026-12-19）：`floor(x/16)` 判到位在从右向左进入时会在格右缘
+  // （差 ~14px）就停住，炮口与敌车列错位 ⇒ 对枪打空。到位后先贴齐格坐标再对枪。
+  if (landingActive && landingDist === 0) {
+    const lx = landingCol * CELL - player.x
+    const ly = landingRow * CELL - player.y
+    const ad: Direction | null =
+      Math.abs(lx) > 1
+        ? lx > 0
+          ? 'right'
+          : 'left'
+        : Math.abs(ly) > 1
+          ? ly > 0
+            ? 'down'
+            : 'up'
+          : null
+    if (
+      ad &&
+      turnWillCommit(world, player, ad) &&
+      !pixelStepBlocked(world, player, ad, Math.max(0.5, player.speed))
+    ) {
+      ctl.setMove(ad)
+      return
+    }
+  }
+  const atLanding = landingActive && landingDist === 0
+  // LD 策略只在玩家已在底行且距落点 ≤3 格时才选中（`southLandingDuelCell`），
+  // 整个短距离切入过程都不提前开火/不横向脱离，到位后再向北对枪。
+  const landingDuelMove = landingActive && !atLanding
+
   // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
-  if (ctl.tryDirectFire(player, goalType)) return
+  if (!landingDuelMove && ctl.tryDirectFire(player, goalType)) return
   // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
   // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
   if (ctl.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
@@ -343,6 +409,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       ctl.setMove(null)
       ctl.shootIdleRun = 0
       ctl.firing = true
+      ctl.fireAimDir = facing
       return
     }
     if (bestDir && bestDir !== facing) {
@@ -357,6 +424,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         if (cd === facing) {
           ctl.setMove(null)
           ctl.firing = true
+          ctl.fireAimDir = facing
           return
         }
         ctl.setMove(cd)
@@ -512,6 +580,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       ctl.moveSrc = 'align'
       if (isBrick(world, c.row, c.col) && !baseInLine(world, player, alignedDir)) {
         ctl.firing = true
+        ctl.fireAimDir = alignedDir
         ctl.stats.carves += 1
       }
       return
@@ -600,6 +669,23 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
 
   let dir = ctl.path[0]!
 
+  // 底行对枪落点切入时机（g36 0:08 用户口径）：下一步就要进入落点前，若未来 10 拍内存在
+  // 不会挨敌车击中的切入拍，就原地等到该拍再切入；10 拍内没有安全拍 ⇒ 立即切入对枪。
+  if (landingDuelMove) {
+    const lv = DIR_VECTORS[dir]
+    if (cell.col + lv.dx === landingCol && cell.row + lv.dy === landingRow) {
+      const safeDelay = landingEntrySafeDelay(world, player, landingCol, landingRow, 10)
+      // 只有当前站位在等待窗口内也安全时才延迟切入；原地会挨打 ⇒ 立即切入对枪。
+      if (
+        safeDelay > 0 &&
+        !boxHitWithin(world, player.x, player.y, player.w, player.h, safeDelay)
+      ) {
+        ctl.setMove(null)
+        return
+      }
+    }
+  }
+
   // 冰冻期转向 snap 对齐（用户口径 2026-12-17 g20 0:05）：A* 的格坐标是 floor(x/CELL)，
   // 但引擎在转向拍把垂直轴 snap 到 16 倍数。刚进新格不足半格就拐弯会被 snap 回上一列/行
   // （g20 k=312：左行 0.6px 就转南 → snap 回砖列、朝砖开火浪费冷却）。先沿旧轴多走半格对齐。
@@ -664,6 +750,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   }
   const safetyMove =
     ctl.safeEntry &&
+    !landingDuelMove &&
     goalType === GOAL_HUNT &&
     !ctl.carveCell &&
     !ctl.turnFireDir &&
@@ -684,7 +771,10 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         ctl.safeEntryHoldRun = 0
       } else if (ctl.safeEntryHoldRun <= 24) {
         ctl.setMove(null)
-        if (ctl.opportunisticFire(player)) ctl.firing = true
+        if (ctl.opportunisticFire(player)) {
+          ctl.firing = true
+          ctl.fireAimDir = player.dir
+        }
         return
       } else {
         ctl.safeEntryHoldRun = 0
@@ -767,7 +857,10 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     ctl.laneWaitRun += 1
     ctl.stats.laneWaits += 1
     ctl.setMove(null)
-    if (ctl.opportunisticFire(player)) ctl.firing = true
+    if (ctl.opportunisticFire(player)) {
+      ctl.firing = true
+      ctl.fireAimDir = player.dir
+    }
     return
   }
   ctl.laneWaitRun = 0
@@ -783,6 +876,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     if (fireReady(ctl.world, player) && ctl.opportunisticFire(player)) {
       ctl.setMove(null)
       ctl.firing = true
+      ctl.fireAimDir = player.dir
       ctl.stopRun += 1
       return
     }
@@ -827,8 +921,9 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     goalType !== GOAL_SHOOT &&
     goalType !== GOAL_ATTACK &&
     (goalType !== GOAL_HUNT || ctl.opfireHunt)
-  if (!ctl.carveCell && opfireOk && ctl.opportunisticFire(player)) {
+  if (!landingDuelMove && !ctl.carveCell && opfireOk && ctl.opportunisticFire(player)) {
     ctl.firing = true
+    ctl.fireAimDir = player.dir
   }
 
   // ⓪ 下一步被敌车占住：先开火清路，**继续**走原来的摆位/滑墙逻辑（不要站定等死）。
@@ -878,6 +973,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
             ) {
               ctl.forceMove(d)
               ctl.firing = true
+              ctl.fireAimDir = d
               return
             }
           }
@@ -890,12 +986,14 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
         return
       }
     }
-    // 开火方向是**本拍实际提交的方向**（`setMove` 的转向延迟会把 dir 退回旧朝向）：
+    // 挡路开火方向 = 路径步方向 `dir`（本拍要转向/前进的方向，挡路车就在那一侧）：
     // g3 0:41 玩家朝左（紧邻基地），路径首步 up 被挡车触发这一枪，但 `dir` 是 up、
-    // `moveDir` 仍是 left ⇒ 子弹沿 left 打出、自己把基地打掉 50 血。
-    const fireDir = ctl.moveDir ?? player.dir
-    if (!baseInLine(world, player, fireDir) && !ctl.dodgedShotHitsBase(player, fireDir))
+    // 旧朝向是 left ⇒ 必须按 dir 判基地弹道并按 dir 开火，不能沿旧朝向 left 打出打自家基地。
+    const fireDir = dir
+    if (!baseInLine(world, player, fireDir) && !ctl.dodgedShotHitsBase(player, fireDir)) {
       ctl.firing = true
+      ctl.fireAimDir = fireDir
+    }
   }
 
   // ① 摆位 / 贴墙：先问「这一步的新足迹全空吗」，而不是「格中心可通行吗」。
@@ -950,6 +1048,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
           ) === 'carve')))
   ) {
     ctl.firing = true
+    ctl.fireAimDir = committed
     ctl.stats.carves += 1
   }
 }

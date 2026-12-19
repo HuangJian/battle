@@ -21,6 +21,7 @@ export function dodgeProposal(
   if (!ctx.config.dodge) return
   if (isShielded(player)) return
   if (ctx.turnFireDir) return
+  if (ctx.landingDuel) return
   if (ctx.goalType === GOAL_SHOOT) {
     if (ctx.goalTargetKind === 2 || ctx.standingAtGoal) return
   }

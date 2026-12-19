@@ -10,7 +10,15 @@ import { describe, expect, it } from 'bun:test'
 import { CELL, GRID } from '../../src/constants'
 import type { StageData } from '../../src/types'
 import { World } from '../../src/game/World'
-import { clearArena, makePowerUp, placeEnemy, seedWorld } from '../helpers'
+import {
+  clearArena,
+  makeBullet,
+  makePowerUp,
+  placeEnemy,
+  positionPlayer,
+  seedWorld,
+} from '../helpers'
+import { Simulation } from '../../src/game/Simulation'
 import { RING_CELLS } from '../../src/utils/base-ring'
 import { vertexForCell } from '../../src/ai/rule/freeze'
 import { inferGoals } from '../../src/ai/rule/auto-goal'
@@ -19,7 +27,13 @@ import { GOAL_DEFEND, GOAL_HUNT, GOAL_PICKUP, GOAL_SHOOT } from '../../src/ai/ru
 import { matchKeyOf } from '../../src/ai/rule/goal-set'
 import { centerCell, ownBaseBlocked, tankCell, tankLaneCoversCell } from '../../src/ai/rule/grid'
 import { predictHitTick } from '../../src/ai/rule/shot-model'
-import { downLaneFiringThreat } from '../../src/ai/rule/defend-threat'
+import { downLaneFiringThreat, hasOtherDefendThreat } from '../../src/ai/rule/defend-threat'
+import {
+  closeAlignedDuelEnemy,
+  deadEndReverseDir,
+  landingEntrySafeDelay,
+} from '../../src/ai/rule/predict/threat'
+import { southLandingCell, southLandingDuelCell } from '../../src/ai/rule/goals/south-lane'
 import { safeDefendPickup } from '../../src/ai/rule/goal-pickup'
 import { chooseAim } from '../../src/ai/rule/pathing'
 import type { Cell } from '../../src/utils/pathfind'
@@ -290,5 +304,269 @@ describe('g36 ③ 错开半行原地输出 + 不自毁环墙', () => {
         }
       }
     }
+  })
+})
+
+describe('g36 ④ 0:17 近距行列对齐对枪 + 开火/转弯顺序', () => {
+  it('closeAlignedDuelEnemy：炮口压着玩家 + 行列对齐 + 间隙≤3格 ⇒ 命中；背向/错开半格/太远 ⇒ null', () => {
+    const w = makeWorld()
+    const p = w.player!
+    positionPlayer(w, 10, 16, 'up')
+    const e = placeEnemy(w, 13, 16, 'basic', 'left')
+    expect(closeAlignedDuelEnemy(w, p)).toBe(e)
+    e.dir = 'right'
+    expect(closeAlignedDuelEnemy(w, p)).toBeNull()
+    e.dir = 'left'
+    p.y = 256 + 8
+    expect(closeAlignedDuelEnemy(w, p)).toBeNull()
+    p.y = 256
+    e.x = 10 * CELL + 32 + 3 * CELL + 1
+    expect(closeAlignedDuelEnemy(w, p)).toBeNull()
+  })
+
+  it('近距对齐且被敌车炮口对着：优先转向开火对枪（right），不被横向脱离覆盖，子弹沿 right 打出', () => {
+    const w = makeWorld()
+    const p = w.player!
+    positionPlayer(w, 10, 16, 'up')
+    p.nextFireInterval = 400
+    p.lastFire = -9999
+    const e = placeEnemy(w, 13, 16, 'basic', 'left')
+    e.lastFire = -9999
+    const ctl = new GoalController(w, { replanEvery: 30 })
+    const ec = centerCell(e)
+    ctl.setGoals([
+      {
+        type: GOAL_HUNT,
+        targetKind: 2,
+        slot: 1,
+        cell: Math.min(24, ec.col) + 25 * Math.min(24, ec.row),
+        matchKey: matchKeyOf(e.aiState?.level, false, ec.col, ec.row),
+        trackId: e.id,
+      },
+    ])
+    const sim = new Simulation(w, ctl)
+    sim.tick()
+    ctl.endFrame()
+    expect(ctl.getMoveDirection()).toBe('right')
+    expect(ctl.isFiring()).toBe(true)
+    const pb = w.bullets.find((b) => b.alive && b.isPlayer)
+    expect(pb?.dir).toBe('right')
+  })
+})
+
+describe('g36 ⑤ 0:13 敌车直行至死胡同 ⇒ 预测回头、北移对齐行后对枪', () => {
+  function deadEndArena(w: World): void {
+    const tm = w.tileMap
+    for (const r of [21, 24]) {
+      for (const c of [2, 3]) tm.grid[r]![c] = 'steel'
+    }
+    for (const r of [22, 23]) {
+      tm.grid[r]![0] = 'steel'
+      tm.grid[r]![1] = 'steel'
+    }
+  }
+
+  it('deadEndReverseDir：直行撞墙且上下被封 ⇒ 预测回头方向；开阔地直行 ⇒ null', () => {
+    const w = makeWorld()
+    deadEndArena(w)
+    const e = placeEnemy(w, 2, 22, 'armor', 'left')
+    e.x = 34
+    e.y = 352
+    e.vx = -0.82
+    e.vy = 0
+    e.moving = true
+    expect(deadEndReverseDir(w, e, 6)).toBe('right')
+    const e2 = placeEnemy(w, 15, 22, 'armor', 'left')
+    e2.x = 15 * CELL
+    e2.y = 352
+    e2.vx = -0.82
+    e2.vy = 0
+    e2.moving = true
+    expect(deadEndReverseDir(w, e2, 6)).toBeNull()
+  })
+
+  it('敌车撞死胡同回头前：玩家先北移对齐其行（y=352），再对枪压制并击杀', () => {
+    const w = makeWorld()
+    deadEndArena(w)
+    const p = w.player!
+    p.x = 127
+    p.y = 368
+    p.dir = 'left'
+    p.hp = 200
+    p.nextFireInterval = 400
+    p.lastFire = -9999
+    const e = placeEnemy(w, 2, 22, 'armor', 'left')
+    e.x = 34
+    e.y = 352
+    e.vx = -0.82
+    e.vy = 0
+    e.moving = true
+    e.hp = 35
+    e.speed = 0.82
+    const ctl = new GoalController(w, { replanEvery: 30 })
+    const ec = centerCell(e)
+    ctl.setGoals([
+      // 0:13 发生在回防（DEFEND）语境：死胡同回头对枪只在 DEFEND 期触发。
+      { type: GOAL_DEFEND, targetKind: 0, slot: 0, cell: -1 },
+      {
+        type: GOAL_HUNT,
+        targetKind: 2,
+        slot: 1,
+        cell: Math.min(24, ec.col) + 25 * Math.min(24, ec.row),
+        matchKey: matchKeyOf(e.aiState?.level, false, ec.col, ec.row),
+        trackId: e.id,
+        defend: true,
+      },
+    ])
+    const sim = new Simulation(w, ctl)
+    let aligned = false
+    let firedLeft = false
+    for (let t = 0; t < 180 && w.state === 'playing'; t++) {
+      sim.tick()
+      ctl.endFrame()
+      w.consumeEvents()
+      if (Math.abs(p.y - e.y) <= 2) aligned = true
+      if (w.bullets.some((b) => b.alive && b.isPlayer && b.dir === 'left')) firedLeft = true
+      if (!e.alive) break
+    }
+    expect(aligned).toBe(true)
+    expect(firedLeft).toBe(true)
+    expect(e.alive).toBe(false)
+    expect(p.alive).toBe(true)
+  })
+})
+
+describe('g36 ⑥ 0:08 底行对枪落点与 10 拍安全切入时机', () => {
+  it('southLandingCell：南下转直击敌车到底行落点；非南下/非直击 ⇒ -1', () => {
+    const w = makeWorld()
+    const e = placeEnemy(w, 10, 16, 'armor', 'down')
+    e.vy = e.speed
+    e.vx = 0
+    expect(southLandingCell(w, e)).toBe(10 + 25 * (GRID - 2))
+    e.dir = 'left'
+    expect(southLandingCell(w, e)).toBe(-1)
+  })
+
+  it('southLandingDuelCell：玩家在底行且比敌车快进落点、无其它 defend target ⇒ 返回落点；否则 -1', () => {
+    const w = makeWorld()
+    const p = w.player!
+    p.x = 128
+    p.y = 368
+    const e = placeEnemy(w, 10, 16, 'armor', 'down')
+    e.vy = e.speed
+    e.vx = 0
+    expect(southLandingDuelCell(w, p, e)).toBe(10 + 25 * (GRID - 2))
+    // 玩家不在底行 ⇒ -1
+    p.y = 200
+    expect(southLandingDuelCell(w, p, e)).toBe(-1)
+    p.y = 368
+    // 有其它 defend target（底行朝基地方向的敌车）⇒ -1
+    const other = placeEnemy(w, 12, 22, 'fast', 'down')
+    other.vy = other.speed
+    expect(hasOtherDefendThreat(w, e.id)).toBe(true)
+    expect(southLandingDuelCell(w, p, e)).toBe(-1)
+    // 其它 defend target 移除 ⇒ 恢复
+    w.tanks = w.tanks.filter((t) => t !== other)
+    expect(southLandingDuelCell(w, p, e)).toBe(10 + 25 * (GRID - 2))
+  })
+
+  it('landingEntrySafeDelay：无威胁 ⇒ 0；在飞弹即将穿过落点 ⇒ 延迟到其离开后的安全拍', () => {
+    const w = makeWorld()
+    const p = w.player!
+    expect(landingEntrySafeDelay(w, p, 10, GRID - 2, 10)).toBe(0)
+    // 落点 (10,24) 足迹 x=160..192,y=384..416；在飞弹 y=390..396 向下，t=1..6 穿过落点
+    w.bullets.push(makeBullet({ x: 173, y: 390, dir: 'down', speed: 4, alive: true }))
+    const d = landingEntrySafeDelay(w, p, 10, GRID - 2, 10)
+    expect(d).toBeGreaterThan(0)
+    expect(d).toBeLessThanOrEqual(9)
+  })
+
+  it('底行对枪落点：仅在 south-intercept 持续抖动（≥24 拍且朝向翻转）后才接管', () => {
+    const w = makeWorld()
+    w.frame = 100
+    const p = w.player!
+    p.x = 128
+    p.y = 368
+    p.dir = 'right'
+    const e = placeEnemy(w, 10, 16, 'armor', 'down')
+    e.vy = e.speed
+    e.vx = 0
+    const ctl = new GoalController(w)
+    const st = (ctl as any).stanceSelector.state
+    // 非 south-intercept：不接管（走常规站位链）
+    ctl.chooseStance(p, e)
+    expect(st.lastStrategy).not.toBe('south-landing-duel')
+    // 抖动不足 24 拍：不接管
+    st.lastStrategy = 'south-intercept'
+    st.southInterceptSince = w.frame - 10
+    st.southInterceptDir = 'right'
+    st.southInterceptFlips = 1
+    ctl.chooseStance(p, e)
+    expect(st.lastStrategy).not.toBe('south-landing-duel')
+    // 原地干站、朝向未翻转：不接管
+    st.lastStrategy = 'south-intercept'
+    st.southInterceptSince = w.frame - 40
+    st.southInterceptDir = 'right'
+    st.southInterceptFlips = 0
+    ctl.chooseStance(p, e)
+    expect(st.lastStrategy).not.toBe('south-landing-duel')
+    // 持续抖动（≥24 拍 + 朝向翻转）：接管，落点 (10,24)
+    st.lastStrategy = 'south-intercept'
+    st.southInterceptSince = w.frame - 40
+    st.southInterceptDir = 'left'
+    st.southInterceptFlips = 0
+    const cell = ctl.chooseStance(p, e)
+    expect(st.lastStrategy).toBe('south-landing-duel')
+    expect(cell).toEqual({ col: 10, row: GRID - 2 })
+  })
+
+  it('底行对枪落点：玩家进入 (10,24) 并转向北对枪开火', () => {
+    const w = makeWorld()
+    const p = w.player!
+    p.x = 128
+    p.y = 368
+    p.dir = 'right'
+    p.hp = 163
+    p.nextFireInterval = 400
+    p.lastFire = -9999
+    const e = placeEnemy(w, 10, 16, 'armor', 'down')
+    e.vy = e.speed
+    e.vx = 0
+    e.hp = 35
+    // 敌车本段不还击：测试聚焦「进落点 → 转北对枪开火」，避免途中被火线弹反复压住。
+    e.nextFireInterval = 100000
+    const ctl = new GoalController(w, { replanEvery: 30 })
+    const ec = centerCell(e)
+    ctl.setGoals([
+      {
+        type: GOAL_HUNT,
+        targetKind: 2,
+        slot: 1,
+        cell: Math.min(24, ec.col) + 25 * Math.min(24, ec.row),
+        matchKey: matchKeyOf(e.aiState?.level, false, ec.col, ec.row),
+        trackId: e.id,
+      },
+    ])
+    // 抖动前置（g36 0:08）：玩家已在 south-intercept 底行来回横移 ≥24 拍且朝向翻转过。
+    const st = (ctl as any).stanceSelector.state
+    st.lastStrategy = 'south-intercept'
+    st.southInterceptSince = w.frame - 30
+    st.southInterceptDir = 'left'
+    st.southInterceptFlips = 1
+    const sim = new Simulation(w, ctl)
+    let reached = false
+    let firedUp = false
+    for (let t = 0; t < 180 && w.state === 'playing'; t++) {
+      sim.tick()
+      ctl.endFrame()
+      w.consumeEvents()
+      const tc = tankCell(p)
+      if (tc.col === 10 && tc.row === GRID - 2) reached = true
+      if (w.bullets.some((b) => b.alive && b.isPlayer && b.dir === 'up')) firedUp = true
+      if (!e.alive) break
+    }
+    expect(reached).toBe(true)
+    expect(firedUp).toBe(true)
+    expect(e.alive).toBe(false)
   })
 })

@@ -16,7 +16,7 @@ import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
 import { bulletBaseImpactTicks } from '../core/base-intercept'
 import { shotSpawnAtX, shotSpawnAtY } from '../core/shot-model'
-import { bottomRowLaneThreat, downLaneFiringThreat } from './defend-threat'
+import { bottomRowLaneThreat, downLaneFiringThreat, hasOtherDefendThreat } from './defend-threat'
 
 /** 距底行多少格以内触发「南下转直击」提前封路（用户口径 ≤4 格）。 */
 export const SOUTH_BOTTOM_WARN_ROWS = 4
@@ -196,4 +196,93 @@ export function southLaneShotWait(world: World, player: Tank): number {
   if (bestWait !== Infinity) return bestWait
   // 有在飞来袭弹但当前列/时机无法对消 ⇒ 持续压制。
   return 0
+}
+
+/** 玩家比敌车早到落点的最小拍数余量（避免「刚好同时到」时抢位失败）。 */
+const LANDING_DUEL_LEAD_TICKS = 4
+
+/**
+ * 南下转直击敌车的「底行落点」（2×2 足迹左上角顶点格，打包 `col + 25*row`）：
+ * 敌车朝下、`downLaneFiringThreat` 成立，且它那一列 2 格宽足迹一路到底行无阻挡。
+ * 不适用 / 不可达返回 -1。
+ */
+/** 玩家左上角格到落点格的曼哈顿距离（格）。 */
+export function landingCellDist(player: Tank, cell: number): number {
+  const lc = cell % 25
+  const lr = (cell / 25) | 0
+  const pc = Math.floor(player.x / CELL)
+  const pr = Math.floor(player.y / CELL)
+  return Math.abs(lc - pc) + Math.abs(lr - pr)
+}
+
+export function southLandingCell(world: World, t: Tank): number {
+  if (!t.alive || t.allegiance !== 'enemy' || t.spawnTimer > 0 || t.dir !== 'down') return -1
+  if (!downLaneFiringThreat(world, t)) return -1
+  const col = tankGridCol(t)
+  const row = tankGridRow(t)
+  const bottom = GRID - 2
+  if (row >= bottom || col < 0 || col + 1 >= GRID) return -1
+  const tm = world.tileMap
+  for (let r = row + 1; r <= bottom; r++) {
+    if (!isPassable(tm, col, r, false)) return -1
+  }
+  return col + 25 * bottom
+}
+
+/**
+ * 底行对枪落点判定（2026-12-19 g36 0:08 用户口径）：
+ * 有南下转直击敌车，且玩家**已经在底行**（中心行 ≥ GRID-2）、能比该敌车快进入它的底行落点、
+ * 且没有其它 defend target ⇒ 返回该落点（打包 `col + 25*row`）；否则 -1。
+ * 优先考察当前目标 `preferred`（HUNT 跟踪车），不满足再扫全场（取玩家最快到位的）。
+ * 纯查询、零分配。
+ */
+export function southLandingDuelCell(world: World, player: Tank, preferred: Tank | null): number {
+  if (world.state !== 'playing' || !player.alive) return -1
+  if (world.freezeTimer > 0) return -1
+  const pCenterRow = Math.floor((player.y + player.h / 2) / CELL)
+  if (pCenterRow < GRID - 2) return -1
+  const pSpeed = player.speed > 0.1 ? player.speed : 1
+  const pTicksOf = (cell: number): number => {
+    const lc = cell % 25
+    const lr = (cell / 25) | 0
+    return (Math.abs(lc * CELL - player.x) + Math.abs(lr * CELL - player.y)) / pSpeed
+  }
+  const qualifies = (e: Tank): number => {
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) return -1
+    if (e.kind === 'power') return -1
+    const cell = southLandingCell(world, e)
+    if (cell < 0) return -1
+    // 收紧（2026-12-19）：只处理玩家身边的落点（≤3 格），避免底行远处横穿整张图去对枪。
+    if (landingCellDist(player, cell) > 3) return -1
+    // 只在南下敌车已接近下半区（中心行 ≥ GRID-10）时才蹲落点；还在地图上半区的车
+    // 离底行尚远，提前蹲守会放空其它目标（满池隔离：远车蹲守是负收益主源）。
+    if (Math.floor((e.y + e.h / 2) / CELL) < GRID - 10) return -1
+    const lr = (cell / 25) | 0
+    const eSpeed = e.speed > 0.1 ? e.speed : 1
+    const eTicks = Math.max(0, lr * CELL - e.y) / eSpeed
+    if (!(pTicksOf(cell) + LANDING_DUEL_LEAD_TICKS < eTicks)) return -1
+    if (hasOtherDefendThreat(world, e.id)) return -1
+    return cell
+  }
+  if (preferred) {
+    // 收紧（2026-12-19）：只认当前 HUNT 追踪的南下敌车，不为「顺路扫到的」远处敌车
+    // 在底行蹲守（会放空主目标与其它威胁）。
+    const cell = qualifies(preferred)
+    return cell >= 0 ? cell : -1
+  }
+  let bestCell = -1
+  let bestTicks = Infinity
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t === preferred) continue
+    const cell = qualifies(t)
+    if (cell < 0) continue
+    const ticks = pTicksOf(cell)
+    if (ticks < bestTicks) {
+      bestTicks = ticks
+      bestCell = cell
+    }
+  }
+  return bestCell
 }

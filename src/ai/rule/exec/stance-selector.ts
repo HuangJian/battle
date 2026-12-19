@@ -32,19 +32,32 @@ import { enemyFacing, pickStance } from '../predict/aim'
 import { predictEnemyPath, southLaneInterceptCell } from '../predict/predict'
 import { predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/goal-defend'
-import { southApproachBlockCell, southBottomApproachThreat } from '../goals/south-lane'
+import {
+  southApproachBlockCell,
+  southBottomApproachThreat,
+  southLandingDuelCell,
+} from '../goals/south-lane'
 import {
   bottomRowLaneThreat,
   edgeGateOpen,
+  hasOtherDefendThreat,
   edgeInterceptThreat,
   southLanePriorityThreat,
 } from '../goals/defend-threat'
 import { laneAhead, ringBricksLeft, sealPlate } from '../core/seal'
-import { footprintCells, threatAt, THREAT_BULLET_PENALTY } from '../predict/threat'
+import {
+  alignedLaneClear,
+  deadEndReverseDir,
+  laneAlignDir,
+  footprintCells,
+  threatAt,
+  THREAT_BULLET_PENALTY,
+} from '../predict/threat'
 import {
   baseInLine,
   baseOrRingInLine,
   centerCell,
+  pixelStepBlocked,
   tankCell,
   tankLaneCoversCell,
 } from '../core/grid'
@@ -60,6 +73,13 @@ import {
   soloDuelAdvantage,
 } from '../predict/stance-eval'
 import { GOAL_HUNT, type GoalControllerStats, type GoalTokenLike } from '../contracts/types'
+
+/** 死胡同预测：敌车直行撞墙前多少拍内判定（g36 0:13）。 */
+const DEAD_END_REVERSE_TICKS = 6
+/** 底行对枪落点：玩家须已在 south-intercept 抖动至少这么多拍才接管（g36 0:08 来回抖动）。 */
+const LANDING_DITHER_MIN_TICKS = 24
+/** 底行对枪落点：抖动判定 = 观察到的玩家朝向翻转次数下限（原地干站不算抖动）。 */
+const LANDING_DITHER_MIN_FLIPS = 1
 
 export interface StanceState {
   stanceTick: number
@@ -81,6 +101,18 @@ export interface StanceState {
   baseThreatFrame: number
   baseAheadTank: Tank | null
   baseAheadFrame: number
+  /** 连续处于 south-intercept 的起始 frame（g36 0:08 抖动判定）。 */
+  southInterceptSince: number
+  /** south-intercept 期间观察到的玩家朝向（每拍采样）与翻转次数。 */
+  southInterceptDir: Direction | ''
+  southInterceptFlips: number
+  /** 死胡同回头对枪（g36 0:13）：锁定的敌车 id / 有效至 frame / 轴向。 */
+  reverseDuelEnemy: number
+  reverseDuelUntil: number
+  reverseDuelAxis: 'h' | 'v' | ''
+  /** 预测回头方向（触发时记录）与是否已观察到敌车回头。 */
+  reverseDuelToward: Direction | ''
+  reverseDuelReversed: boolean
 }
 
 export function emptyStanceState(): StanceState {
@@ -98,12 +130,20 @@ export function emptyStanceState(): StanceState {
     southInterceptFrame: -999,
     southInterceptEnemy: -1,
     southInterceptCell: null,
+    southInterceptSince: -1,
+    southInterceptDir: '',
+    southInterceptFlips: 0,
     coverTargets: [],
     coverFrame: -999999,
     baseThreat: null,
     baseThreatFrame: -999999,
     baseAheadTank: null,
     baseAheadFrame: -999999,
+    reverseDuelEnemy: -1,
+    reverseDuelUntil: -1,
+    reverseDuelAxis: '',
+    reverseDuelToward: '',
+    reverseDuelReversed: false,
   }
 }
 
@@ -452,6 +492,20 @@ export class StanceSelector {
    * → defendStanceCell 兜底 → 边拦截 → 安全切入兜底。命中策略写入 `state.lastStrategy`。
    */
   selectStance(player: Tank, enemy: Tank): StanceDecision {
+    // 记录 south-intercept 连续段起点与朝向翻转（g36 0:08）：只有持续抖动才允许 LD 接管。
+    if (this.state.lastStrategy === 'south-intercept') {
+      if (this.state.southInterceptSince < 0) this.state.southInterceptSince = this.world.frame
+      if (this.state.southInterceptDir === '') {
+        this.state.southInterceptDir = player.dir
+      } else if (this.state.southInterceptDir !== player.dir) {
+        this.state.southInterceptFlips += 1
+        this.state.southInterceptDir = player.dir
+      }
+    } else if (this.state.lastStrategy !== 'south-landing-duel') {
+      this.state.southInterceptSince = -1
+      this.state.southInterceptDir = ''
+      this.state.southInterceptFlips = 0
+    }
     const freeze = this.tryFreezeStance(player, enemy)
     if (freeze) return freeze
     // 终局侧翼优先（2026-12-18，g35 录像）：清场阶段（剩余敌 ≤3）目标未直射基地、
@@ -467,7 +521,16 @@ export class StanceSelector {
     const flankStickOk =
       !flank ||
       (this.state.stanceCell ? this.stanceHitFace(this.state.stanceCell, enemy) >= 2 : false)
+    const trackedEnemy = enemy
     enemy = this.resolveStanceTarget(player, enemy)
+    // 底行对枪落点（用户口径 2026-12-19 g36 0:08）：有南下转直击敌车 + 玩家已在底行 +
+    // 比敌车快进入其底行落点 + 没有其它 defend target ⇒ 去落点向北对枪。
+    const landing = this.trySouthLandingDuel(player, trackedEnemy)
+    if (landing) return landing
+    // 死胡同回头对枪（用户口径 2026-12-19 g36 0:13）：敌车直行至死胡同 ⇒ 预测回头，
+    // 对齐它的行/列后对枪压制。
+    const reverseDuel = this.tryDeadEndReverseDuel(player, trackedEnemy)
+    if (reverseDuel) return reverseDuel
     // 南下转直击距底行 ≤4 格（用户口径 2026-12-19 g17）：不选背/侧击，立即去敌人底行
     // 落位列与基地之间的封路格（满血基地也生效）。底行横车仍走后面的底行守位。
     const approach = this.trySouthApproachBlock(
@@ -551,6 +614,179 @@ export class StanceSelector {
       }
     }
     return enemy
+  }
+
+  /** 0a. 底行对枪落点（g36 0:08）：进入南下转直击敌车的底行落点，向北对枪。 */
+  private trySouthLandingDuel(player: Tank, enemy: Tank | null): StanceDecision | null {
+    // 只在「南下截击抖动」（south-intercept）时接管：该策略会在底行来回横移不敢进火线
+    // （g36 0:08）。其它策略（bottom-row-priority/sticky 等）本就在推进/守位，强行拉去落点
+    // 蹲守只会放空主目标（满池隔离：不加此门 LD-only 净 −5）。
+    const prev = this.state.lastStrategy
+    if (prev !== 'south-landing-duel') {
+      if (prev !== 'south-intercept') return null
+      const since = this.state.southInterceptSince
+      if (since < 0 || this.world.frame - since < LANDING_DITHER_MIN_TICKS) return null
+      if (this.state.southInterceptFlips < LANDING_DITHER_MIN_FLIPS) return null
+    }
+    const cell = southLandingDuelCell(this.world, player, enemy && enemy.alive ? enemy : null)
+    if (cell < 0) return null
+    const col = cell % 25
+    const row = (cell / 25) | 0
+    this.state.stanceEnemyCol = col
+    this.state.stanceEnemyRow = row
+    this.state.stanceEnemyDir = enemy && enemy.alive ? enemyFacing(enemy) : 'down'
+    this.state.stanceTick = 0
+    this.state.stanceCell = { col, row }
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy && enemy.alive ? enemy.id : -1
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.southInterceptCell = null
+    this.state.southInterceptEnemy = -1
+    this.state.lastStrategy = 'south-landing-duel'
+    return this.done({ col, row })
+  }
+
+  /** 0a2. 死胡同回头对枪（g36 0:13）：预测敌车撞墙立即回头 ⇒ 对齐其行/列对枪压制。 */
+  private tryDeadEndReverseDuel(player: Tank, enemy: Tank | null): StanceDecision | null {
+    if (!enemy || !enemy.alive || enemy.allegiance !== 'enemy' || (enemy.spawnTimer ?? 0) > 0) {
+      if (this.state.reverseDuelEnemy === (enemy ? enemy.id : -1)) {
+        this.state.reverseDuelEnemy = -1
+        this.state.reverseDuelUntil = -1
+        this.state.reverseDuelAxis = ''
+        this.state.reverseDuelToward = ''
+        this.state.reverseDuelReversed = false
+      }
+      return null
+    }
+    const clearLock = (): void => {
+      this.state.reverseDuelEnemy = -1
+      this.state.reverseDuelUntil = -1
+      this.state.reverseDuelAxis = ''
+      this.state.reverseDuelToward = ''
+      this.state.reverseDuelReversed = false
+    }
+    // 只在回防/守家语境（DEFEND）触发：普通 HUNT 追击时常规 sticky/站位链本就会
+    // 对齐追击并开火，强行锁位反而丢节奏（满池隔离：HUNT 触发是负收益主源）。
+    if (!this.deps.inDefendPeriod()) {
+      clearLock()
+      return null
+    }
+    // 还有其它 defend target 时不追死胡同回头（基地优先，避免为单车轮战放空守家）。
+    if (hasOtherDefendThreat(this.world, enemy.id)) {
+      clearLock()
+      return null
+    }
+    const frame = this.world.frame
+    const gapOf = (): number => {
+      const gapX = Math.max(0, enemy.x - (player.x + player.w), player.x - (enemy.x + enemy.w))
+      const gapY = Math.max(0, enemy.y - (player.y + player.h), player.y - (enemy.y + enemy.h))
+      return gapX + gapY
+    }
+    const axisNow: 'h' | 'v' =
+      Math.abs(enemy.vx) > Math.abs(enemy.vy)
+        ? 'h'
+        : Math.abs(enemy.vy) > Math.abs(enemy.vx)
+          ? 'v'
+          : enemy.dir === 'left' || enemy.dir === 'right'
+            ? 'h'
+            : 'v'
+    if (this.state.reverseDuelEnemy === enemy.id && frame <= this.state.reverseDuelUntil) {
+      const perp =
+        this.state.reverseDuelAxis === 'h'
+          ? Math.abs(player.y + player.h / 2 - (enemy.y + enemy.h / 2))
+          : Math.abs(player.x + player.w / 2 - (enemy.x + enemy.w / 2))
+      const lockAlign = laneAlignDir(player, enemy)
+      // 锁定延续条件：敌车尚未回头时保持；观察到回头后，只要仍沿回头方向开向玩家
+      // 就保持，掉头/横转/远离 / 对齐被挡 ⇒ 立即释放，不原地干等。
+      const toward = this.state.reverseDuelToward
+      if (toward !== '' && enemy.dir === toward) this.state.reverseDuelReversed = true
+      const headingBack = toward !== '' && enemy.dir === toward
+      const okPhase = this.state.reverseDuelReversed ? headingBack : true
+      if (
+        okPhase &&
+        alignedLaneClear(this.world, player, enemy, this.state.reverseDuelAxis === 'h') &&
+        this.state.reverseDuelAxis === axisNow &&
+        gapOf() <= 8 * CELL &&
+        perp <= 2 * CELL &&
+        !(lockAlign && pixelStepBlocked(this.world, player, lockAlign, Math.max(0.5, player.speed)))
+      ) {
+        return this.setReverseDuelStance(player, enemy, axisNow)
+      }
+      clearLock()
+    }
+    const rev = deadEndReverseDir(this.world, enemy, DEAD_END_REVERSE_TICKS)
+    if (!rev) return null
+    if (enemy.kind === 'power') return null
+    if (!soloDuelAdvantage(this.world, player, enemy)) return null
+    const horizontal = rev === 'left' || rev === 'right'
+    const pcx = player.x + player.w / 2
+    const pcy = player.y + player.h / 2
+    const ecx = enemy.x + enemy.w / 2
+    const ecy = enemy.y + enemy.h / 2
+    // 只伏击「迎面回头」的敌车：回头方向必须指向玩家一侧，否则不追。
+    if (
+      rev === 'left'
+        ? !(pcx < ecx)
+        : rev === 'right'
+          ? !(pcx > ecx)
+          : rev === 'up'
+            ? !(pcy < ecy)
+            : !(pcy > ecy)
+    ) {
+      return null
+    }
+    if (gapOf() > 5 * CELL) return null
+    // 已贴身（间隙 < 2 格）：常规 sticky/对枪就在打，再横移对齐只会丢节奏（满池隔离 stage23）。
+    if (gapOf() < 2 * CELL) return null
+    // 只处理守家近区：敌车远在上半场时不为单车轮战放空守家（满池隔离 stage30 顶行触发）。
+    if (tankCell(enemy).row < GRID - 10) return null
+    // 玩家必须正朝敌车方向（0:13 是「朝它开火后它回头」）：不朝它时常规追击/站位链本就会
+    // 转过去打，强行锁位改对齐反而丢节奏（满池隔离 stage16 触发）。
+    const dirToEnemy: Direction = horizontal
+      ? ecx >= pcx
+        ? 'right'
+        : 'left'
+      : ecy >= pcy
+        ? 'down'
+        : 'up'
+    if (player.dir !== dirToEnemy) return null
+    const perp = horizontal ? Math.abs(pcy - ecy) : Math.abs(pcx - ecx)
+    if (perp > CELL) return null
+    // 对齐所需的那一步被地形挡住 ⇒ 不触发（否则锁定期原地干站 120 拍）。
+    const align = laneAlignDir(player, enemy)
+    if (align && pixelStepBlocked(this.world, player, align, Math.max(0.5, player.speed))) {
+      return null
+    }
+    // 对齐后线路被砖/钢/基地挡住 ⇒ 触发也开不出枪，只会原地干站。
+    if (!alignedLaneClear(this.world, player, enemy, horizontal)) return null
+    this.state.reverseDuelEnemy = enemy.id
+    this.state.reverseDuelUntil = frame + 120
+    this.state.reverseDuelAxis = horizontal ? 'h' : 'v'
+    this.state.reverseDuelToward = rev
+    this.state.reverseDuelReversed = false
+    return this.setReverseDuelStance(player, enemy, horizontal ? 'h' : 'v')
+  }
+
+  private setReverseDuelStance(player: Tank, enemy: Tank, axis: 'h' | 'v'): StanceDecision {
+    const pc = tankCell(player)
+    let col = pc.col
+    let row = pc.row
+    if (axis === 'h') {
+      row = Math.max(0, Math.min(GRID - 2, Math.floor(enemy.y / CELL)))
+    } else {
+      col = Math.max(0, Math.min(GRID - 2, Math.floor(enemy.x / CELL)))
+    }
+    const cell = { col, row }
+    this.state.stanceEnemyCol = Math.floor(enemy.x / CELL)
+    this.state.stanceEnemyRow = Math.floor(enemy.y / CELL)
+    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.lastStrategy = 'dead-end-reverse-duel'
+    return this.done(cell)
   }
 
   /** 0b. 南下转直击距底行 ≤4 格 ⇒ 直接守敌人底行列与基地之间的底行封路格（g17）。 */
@@ -712,6 +948,11 @@ export class StanceSelector {
         this.state.stanceFace = 0
         this.state.stanceLockEnemy = enemy.id
         this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+        if (this.state.lastStrategy !== 'south-intercept') {
+          this.state.southInterceptSince = this.world.frame
+          this.state.southInterceptDir = player.dir
+          this.state.southInterceptFlips = 0
+        }
         this.state.lastStrategy = 'south-intercept'
         return this.done(block)
       }

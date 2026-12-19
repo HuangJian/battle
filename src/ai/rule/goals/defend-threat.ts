@@ -456,6 +456,21 @@ export function defendThreats(world: {
   return out
 }
 
+/** 除 `exceptId` 之外是否还有其它 defend target（不分配数组，逐车判据）。 */
+export function hasOtherDefendThreat(
+  world: { tileMap: TileMap; allTanks: readonly Tank[]; frame?: number },
+  exceptId: number,
+): boolean {
+  const { firing, field } = defendTerrainCache(world.tileMap)
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const t = world.allTanks[i]!
+    if (t.id === exceptId) continue
+    if (isDefendThreat(world, t, firing, field) && !isRetreatingHarmlessDefendTarget(world, t))
+      return true
+  }
+  return false
+}
+
 /**
  * 规则 3（用户口径）：DEFEND 目标与基地无交叉列、正向北远离基地、且其路线前方
  * ≥4 格为空时，可暂时移除其 DEFEND 标识（去捡高/中价值道具，不再被拉回守位）。

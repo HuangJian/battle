@@ -1281,3 +1281,10 @@ x202 有效 SHOOT 段 1767 次出场（严格互斥）：
 - **闪烁期判据**：`defend-threat.ts::isDefendThreat` 对 `spawnTimer > 0` 走完整 DEFEND 判据（含环墙射击位），删除窄 `cellShootsBase` 分支。
 - **读数（x202）**：严格全 HUNT + 窄判据：尾 2000 **191/201**（+151 +160 +165，0 负）· 尾 1500 **187/201**（0 翻转）· 整局 **144/202**；完整 DEFEND 判据（默认）：尾 2000 **192/201**（+111，0 负，超人类 191）· 尾 1500 **187/201**（+35 -127）· 整局 **139/202**。整局负翻转后续单独立项。
 - **测试**：`spawn-base-threat.test.ts` +1（环墙射击位出生车）；`auto-goal.test.ts` +1（冰期全 HUNT / 无 SHOOT、NAVIGATE / 保留 PICKUP）。
+
+### 2026-12-19 g36 三问题修复（开火/转弯顺序、死胡同回头、底行对枪落点）
+
+- **0:17 开火与转弯同拍**：`GoalController` 记录本拍开火瞄准方向 `fireAimDir`；同拍既有开火又转弯时，开火方向 == 当前朝向 ⇒ 先打再转（仅冷却就绪才原地开火并推迟转向），否则先转再打（以开火方向提交转向）；最终提交方向与开火方向不一致 ⇒ 取消这一枪。`predict/threat.ts::closeAlignedDuelEnemy`（垂直错位 < 半格、间隙 ≤3 格、敌车炮口覆盖玩家）命中时 `evadeProposal` / `dodgeProposal` 不做横向脱离，优先转向开火对枪。旧 `idx22 huntEvadeMuzzle` 单测几何改到 4 格（门外）以保留枪口躲弹契约。
+- **0:13 死胡同回头对枪**：`deadEndReverseDir`（直行 ≤6 拍撞墙且垂直两向被封 ⇒ 预测原路回头）+ `alignedLaneClear` + `laneAlignDir`；`StanceSelector.tryDeadEndReverseDuel` 仅在 DEFEND 期、无其它 defend target、间隙 2–5 格、敌车中心行 ≥ GRID−10、玩家正朝敌车、对齐线路无阻挡时锁定；`drive` 先像素对齐敌车行/列，再 `tryDirectFire`，对齐后无开火解则落回常规驾驶不干站。
+- **0:08 底行对枪落点**：`southLandingCell` / `southLandingDuelCell`（南下转直击、落点列一路可通行、玩家底行、`pTicks + 4 < eTicks`、无其它 defend target、落点距玩家 ≤3 格）。**触发条件收紧（满池隔离教训）**：① 站位策略是单一开关 —— `drive`/`controller` 的落点模式必须要求 `lastStrategy === 'south-landing-duel'`（旧版不看策略，`southLandingDuelCell` 成立即接管，把 `bottom-row-priority`/`sticky` 对局也拖去蹲点，LD-only 1736）；② 只在 `south-intercept` 持续抖动 ≥24 拍且玩家朝向翻转 ≥1 次后接管（真正 0:08「来回横移不敢进火线」；原地干站/刚进策略不接管）；③ 切入段（距落点 ≤3 格）不提前开火/不闪避，进入落点前按 `landingEntrySafeDelay` 未来 10 拍安全拍择时，到位像素对齐（`floor(x/16)` 到位会停在格右缘错位 ~14px）后向北对枪。
+- **验收**：三机制临时环境开关隔离后逐项跑 2100 局（基线全关 1741）：仅开火/转弯 1754（+13）· 仅死胡同 1743（+2，0 胜转负）· 仅底行落点 1742（+1，0 胜转负）· 全开 1754（+13）。g36 回放 `stageclear k=3153 base=70 kills=20/20 lives=3`。回归 `tests/nn/rule-ai-g36-fixes.test.ts` 18 条；`bun run check` / `bun run build` 绿。临时隔离开关已移除，逻辑固定启用。
