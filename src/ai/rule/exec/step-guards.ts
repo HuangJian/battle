@@ -1,6 +1,6 @@
 import { type Direction } from '../../../constants'
 import { turnWillCommit } from '../../../utils/turn-gate'
-import { tankBlockingStep } from '../core/grid'
+import { tankBlockingStep, allyBlockingStep } from '../core/grid'
 import { safeStep as safeStepOf } from '../predict/safe-entry'
 import { pickSafeEntryDir as pickSafeEntryDirOf } from '../predict/safe-entry'
 import { THREAT_STEP_LANE_CELLS } from '../predict/threat'
@@ -301,6 +301,7 @@ export function sidestepAround(
   const ok = (d: Direction): boolean =>
     stepStatus(ctl.world, player, d) === 'free' &&
     !tankBlockingStep(ctl.world, player, d) &&
+    !allyBlockingStep(ctl.world, player, d) &&
     turnWillCommit(ctl.world, player, d)
   const a = ok(perp[0]) ? perp[0] : null
   const b = ok(perp[1]) ? perp[1] : null

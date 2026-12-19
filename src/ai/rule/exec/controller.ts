@@ -16,10 +16,15 @@ import {
   ownBaseBlocked,
   baseInLine,
   isShielded,
+  stepStatus,
+  pixelStepBlocked,
   tankCell,
 } from '../core/grid'
+import { predictHitTick } from '../core/shot-model'
+import { AIM_DIRS } from '../contracts/tuning'
 import { sealsLaneAt } from '../core/seal'
 import { planBaseIntercept } from '../core/base-intercept'
+import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { southLandingDuelCell, southLaneShotWait } from '../goals/south-lane'
 import { existingBulletWouldHitStay, existingBulletWouldHitStep } from '../predict/threat'
 import { turnWillCommit } from '../../../utils/turn-gate'
@@ -76,6 +81,9 @@ import type { Cell } from '../../../utils/pathfind'
  * `matchKey` 的 tier/bonus + 中心格漂移 ≤ `driftBudget()` 在存活敌人里找回同一个。
  */
 export type { GoalControllerOptions, GoalControllerStats, GoalTokenLike }
+
+/** 贴边/被挡零进展自救阈值（拍）：有移动请求且方向下一像素被地形挡死、连续零位移这么多拍后改判。 */
+const ZERO_PROGRESS_TICKS = 24
 
 import { ControllerDelegates } from './controller-delegates'
 export class GoalController extends ControllerDelegates implements InputLike {
@@ -403,6 +411,12 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.applySnappedGate(player, decision)
     this.commitSurvival(decision)
     this.applyExistingBulletGate(player, decision)
+    // 玩家被在飞弹命中前的「横向切出 / 开枪对消」（g62 0:09）：切不出来就转向对消。
+    const playerInterceptFire = this.applyPlayerBulletIntercept(player)
+    // 边角互卡死锁（两车 AABB 相交、没有可分离步）⇒ 打死挡路车，别一直空推。
+    const overlapDeadlockFire = this.applyOverlapDeadlock(player)
+    // 贴边/被地形挡死的零进展自救（g62 0:29 画面：底边持续请求 down 直到结束）。
+    this.applyZeroProgressEscape(player)
     // 开火方向与最终提交方向不一致（被生存层改向）⇒ 取消这一枪，避免朝别的方向放空枪。
     if (this.firing && this.fireAimDir !== null) {
       const fd = this.moveDir ?? player.dir
@@ -432,6 +446,8 @@ export class GoalController extends ControllerDelegates implements InputLike {
         // 用户口径 2026-12-17 g106 0:03：转向开火前先算这一发沿实际提交朝向能不能命中目标；
         // 不能就取消（旧版可能按旧朝向判定开火，转向后炮弹打到墙/空地，白耗冷却）。
         !baseInterceptFire &&
+        !playerInterceptFire &&
+        !overlapDeadlockFire &&
         this.moveDir !== null &&
         this.moveDir !== player.dir &&
         !this.carveCell &&
@@ -447,8 +463,10 @@ export class GoalController extends ControllerDelegates implements InputLike {
     if (this.firing) this.stats.firingTicks += 1
     if (fireReady(this.world, player)) this.stats.readyTicks += 1
     const movedPx = Math.abs(player.x - this.lastPx) + Math.abs(player.y - this.lastPy)
-    if (this.lastPx < 0 || movedPx > 0.05) this.motionStall = 0
-    else if (this.moveDir !== null) this.motionStall += 1
+    if (this.lastPx < 0 || movedPx > 0.05) {
+      this.motionStall = 0
+      this.stallEscapes = 0
+    } else if (this.moveDir !== null) this.motionStall += 1
     this.lastPx = player.x
     this.lastPy = player.y
   }
@@ -719,6 +737,121 @@ export class GoalController extends ControllerDelegates implements InputLike {
     if (fireReady(this.world, player) && turnWillCommit(this.world, player, face)) {
       this.firing = true
       this.fireAimDir = face
+      return true
+    }
+    return false
+  }
+
+  /**
+   * 玩家被在飞弹命中的「开枪对消」（g62 0:09 用户口径）：
+   *   · `planPlayerBulletIntercept` 只在**横向切出来不及**时给出计划（来得及交给 evade 层）；
+   *   · 把本拍朝向改为来袭弹的反向（对向飞行才撞得上），冷却就绪且转向会提交就开火。
+   *   · 返回 true = 本拍开火属于拦截对消（转向射击命中门不再取消它）。
+   */
+  private applyPlayerBulletIntercept(player: Tank): boolean {
+    if (isShielded(player)) return false
+    const plan = planPlayerBulletIntercept(this.world, player)
+    if (!plan || plan.escape || plan.fireTick <= 0) return false
+    // 执行器已在做**这发弹的横向规避**（方向垂直于弹轴）⇒ 不抢方向盘（g3 ①：绕步优先）。
+    const bv = DIR_VECTORS[plan.bullet.dir]
+    const perpA: Direction = bv.dx === 0 ? 'left' : 'up'
+    const perpB: Direction = bv.dx === 0 ? 'right' : 'down'
+    if (this.committedMoveDir === perpA || this.committedMoveDir === perpB) return false
+    // 执行器已被「在飞弹门」刹停（本拍无可提交方向）时也不抢：那说明该方向正踩在另一发弹的
+    // 步点门上（g3 ①：枪未就绪时保持绕步，别先拧进弹道）。
+    if (this.committedMoveDir === null) return false
+    // 对消接管不得绕过「在飞弹门」：原地不会中弹、而朝对消方向迈一步会被命中 ⇒ 不接管。
+    // 原地也已中弹时移动无额外风险，放行。
+    if (
+      !existingBulletWouldHitStay(this.world, player) &&
+      existingBulletWouldHitStep(this.world, player, plan.faceDir)
+    ) {
+      return false
+    }
+    this.committedMoveDir = plan.faceDir
+    this.committedMoveSrc = 'force'
+    if (fireReady(this.world, player) && turnWillCommit(this.world, player, plan.faceDir)) {
+      this.firing = true
+      this.fireAimDir = plan.faceDir
+      return true
+    }
+    return false
+  }
+
+  /**
+   * 边角互卡死锁（g62 0:29）：两车 AABB 相交时引擎拒绝任何仍相交的移动 ⇒ 一旦重叠只能
+   * 「打死挡路车」脱身。这里检测：与某辆活敌车已经重叠，且**没有任何一步能分离**
+   * （含引擎垂直轴 snap + 真实步长），连续多拍空推后朝它开火。返回 true = 本拍开火属于
+   * 脱困枪（转向射击命中门不再取消它）。
+   */
+  private applyOverlapDeadlock(player: Tank): boolean {
+    const overlap = overlappingTank(this.world, player)
+    // 只打敌车：己方守卫（ally）不能打、也不该朝它开枪（g62 0:29 的挡路者其实是 own ally）。
+    if (!overlap || overlap.allegiance !== 'enemy' || overlap.spawnTimer > 0) return false
+    if (this.motionStall < 8) return false
+    // 有可分离步 ⇒ 不是死锁，交回正常走位。
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const d = AIM_DIRS[i]!
+      if (!turnWillCommit(this.world, player, d)) continue
+      if (stepStatus(this.world, player, d) !== 'free') continue
+      // 引擎每拍先 snap 垂直轴再走 speed px；这一步若不再相交，就能靠持续走动脱开。
+      const nx = player.x + DIR_VECTORS[d].dx * Math.max(0.5, player.speed)
+      const ny = player.y + DIR_VECTORS[d].dy * Math.max(0.5, player.speed)
+      if (!this.overlapsAnyTank(nx, ny, player)) return false
+    }
+    // 死锁：找一条能打到挡路车的朝向（同 HUNT 死胡同分支口径）。
+    for (let i = 0; i < AIM_DIRS.length; i++) {
+      const d = AIM_DIRS[i]!
+      if (!turnWillCommit(this.world, player, d)) continue
+      if (baseInLine(this.world, player, d)) continue
+      if (predictHitTick(this.world, player, player.bulletSpeed, overlap, d, true) < 0) continue
+      if (this.dodgedShotHitsBase(player, d, overlap)) continue
+      this.committedMoveDir = d
+      this.committedMoveSrc = 'force'
+      if (fireReady(this.world, player)) {
+        this.firing = true
+        this.fireAimDir = d
+        return true
+      }
+      return false
+    }
+    return false
+  }
+
+  /**
+   * 贴边/被挡零进展自救（g62 0:29 录像画面：玩家贴底边却持续输出 down、每拍零位移直到结束）。
+   * 有移动请求但连续 `ZERO_PROGRESS_TICKS` 拍像素未动，且该方向下一像素就被地形/边界挡住
+   * ⇒ 不再顶死：清方向 + 强制重规划；连续 3 次仍无进展 ⇒ 判当前目标不可达并弹槽。
+   */
+  applyZeroProgressEscape(player: Tank): void {
+    if (this.committedMoveDir === null) return
+    if (this.motionStall < ZERO_PROGRESS_TICKS) return
+    const d = this.committedMoveDir
+    if (!pixelStepBlocked(this.world, player, d, Math.max(0.5, player.speed))) return
+    this.committedMoveDir = null
+    this.committedMoveSrc = ''
+    this.survivalState.heldDir = null
+    this.survivalState.heldTicks = 0
+    this.firing = false
+    this.replanTimer = 0
+    this.motionStall = 0
+    this.stallEscapes += 1
+    if (this.stallEscapes >= 3) {
+      this.stallEscapes = 0
+      this.stats.unreachable += 1
+      this.stats.switches += 1
+      advanceGoal(this)
+      this.replanTimer = 0
+    }
+  }
+
+  /** 假设车盒在 (x,y) 是否与任一存活坦克相交（死锁判定用，零分配）。 */
+  private overlapsAnyTank(x: number, y: number, self: Tank): boolean {
+    const tanks = this.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (!t.alive || t === self || t.isDecoy) continue
+      if (x + self.w <= t.x || t.x + t.w <= x || y + self.h <= t.y || t.y + t.h <= y) continue
       return true
     }
     return false

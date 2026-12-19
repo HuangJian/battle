@@ -536,6 +536,35 @@ export function tankBlockingStep(
   return null
 }
 
+/**
+ * 朝 dir 迈一步后**被哪辆己方守卫（`allegiance='ally'`，天降神兵）挡住**（无 = null）。
+ *
+ * 为什么单独一条（g62 0:29 用户反馈）：
+ *   · 引擎 `tankHitsTank` 对**所有**存活坦克（含 ally）判碰撞，但 Rule AI 旧口径
+ *     `tankBlockingStep` 只看 `enemy` ⇒ 执行器把己方守卫当空气，一路顶到它身上；
+ *   · 引擎 `updateMovement` 在转向时先把垂直轴 `snap` 到 16 的倍数再判碰撞，且**拒绝移动时
+ *     不回滚 snap** ⇒ 贴着守卫时它一次转向就能 snap 进玩家车身（AABB 相交 6–8px），之后
+ *     双方任何移动都因「仍相交」被拒 ⇒ 永久互相卡死（录像里 player 周围没有敌车却一直发呆）。
+ *   · 所以己方守卫要按「不可打、不可顶」的障碍提前一格避让（含生成中的守卫；诱饵不挡路）。
+ */
+export function allyBlockingStep(
+  world: World,
+  player: Tank,
+  dir: 'up' | 'down' | 'left' | 'right',
+): Tank | null {
+  const s = snapPerp(player, dir)
+  const v = DIR_VECTORS[dir]
+  const nx = s.x + v.dx * CELL
+  const ny = s.y + v.dy * CELL
+  const w = player.w
+  const h = player.h
+  for (const t of world.allTanks) {
+    if (!t.alive || t.allegiance !== 'ally' || t.isDecoy) continue
+    if (!(nx + w <= t.x || t.x + t.w <= nx || ny + h <= t.y || t.y + t.h <= ny)) return t
+  }
+  return null
+}
+
 export function tankBlocksStep(
   world: World,
   player: Tank,

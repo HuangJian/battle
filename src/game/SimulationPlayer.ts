@@ -55,23 +55,27 @@ export class PlayerSystem {
       return
     }
 
+    // Movement
+    if (!input) return // no input source (God AI tank without input2)
+    // 先取方向/开火（GoalController 惰性 refresh 在此落定），再读道具键：道具键与方向必须出自
+    // **同一拍同一次 refresh**。旧顺序先 wasItemPressed 后 getMoveDirection ⇒ 道具键读到的是
+    // 上一拍 refresh 留下的值，而录制器 tick 后 peek 的是本拍值 ⇒ 回放把守卫/狂暴提前一拍
+    // 触发，世界从道具按下那拍起偏离（g62：guard 帧 1403，回放 tickHash 在 1400–1500 窗口失配）。
+    const dir = input.getMoveDirection()
+    const firing = input.isFiring()
+
     // --- Active super-item release (F5 天降神兵 / F6 狂暴宣泄) ---
     // Super items are human-only (God AI wasItemPressed returns false).
-    if (input && input.wasItemPressed('guard') && w.guardStock > 0) {
+    if (input.wasItemPressed('guard') && w.guardStock > 0) {
       this.d.enemies.activateGuard(p)
     }
-    if (input && input.wasItemPressed('frenzy') && w.frenzyStock > 0) {
+    if (input.wasItemPressed('frenzy') && w.frenzyStock > 0) {
       this.activateFrenzy(p)
     }
     // Rewind (时光宝盒): triggered by F7
-    if (input && input.wasItemPressed('rewind') && w.rewindStock > 0) {
+    if (input.wasItemPressed('rewind') && w.rewindStock > 0) {
       this.activateRewind(p)
     }
-
-    // Movement
-    if (!input) return // no input source (God AI tank without input2)
-    const dir = input.getMoveDirection()
-    const firing = input.isFiring()
 
     if (input.usesHoldFire3?.() === true) {
       // v3 action contract (NN only): hold = turn without advancing;

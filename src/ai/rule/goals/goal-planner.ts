@@ -1132,8 +1132,12 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         }
       }
       const nearBlock = shootNearGuard > 0 && nearestEnemyDist(world, player) <= shootNearGuard
-      if (nearBlock || spotMuzzled || pickupSafe) {
-        // 贴身敌车 / 被敌人火线覆盖（无对枪优势）/ 高价值道具 ⇒ 撤出狙击位
+      // 护盾期且当前火线无人 ⇒ 不新起/不续「站桩狙击」（g62 0:15：复活后顶着盾在
+      // 原位 SHOOT 站了 3 秒，盾一消就立刻转 HUNT）。盾是有限的，没靶时应用于推进，
+      // 不是用来发呆；有当前火线（hasLine）时照旧站定射击。
+      const shieldCamp = player !== null && isShielded(player) && !anyInLine(world, player, tanks)
+      if (nearBlock || spotMuzzled || pickupSafe || shieldCamp) {
+        // 贴身敌车 / 被敌人火线覆盖（无对枪优势）/ 高价值道具 / 护盾空站 ⇒ 撤出狙击位
         exitShoot()
         goals.push(hunt)
         for (const g of extraHunts) goals.push(g)

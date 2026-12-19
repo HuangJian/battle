@@ -48,6 +48,7 @@ import { centerCell } from '../core/grid'
 import { type Direction } from '../../../constants'
 import { CELL } from '../../../constants'
 import { tankBlockingStep } from '../core/grid'
+import { allyBlockingStep } from '../core/grid'
 import { pixelStepBlocked } from '../core/grid'
 import { freezeShotDir, soloDuelAdvantage } from '../predict/stance-eval'
 import type { Tank } from '../../../types'
@@ -86,7 +87,8 @@ export function freezeDrive(ctl: GoalController, player: Tank, enemy: Tank): boo
   else dir = dy < 0 ? 'up' : 'down'
   const blocked = (d: Direction): boolean =>
     pixelStepBlocked(ctl.world, player, d, Math.max(0.5, player.speed)) ||
-    tankBlockingStep(ctl.world, player, d) !== null
+    tankBlockingStep(ctl.world, player, d) !== null ||
+    allyBlockingStep(ctl.world, player, d) !== null
   if (blocked(dir)) {
     const alt: Direction | null =
       Math.abs(dx) >= Math.abs(dy)
@@ -959,6 +961,19 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       ctl.firing = true
       ctl.fireAimDir = player.dir
     }
+  }
+
+  // ⓪-a 下一步被己方守卫（ally）占住：不能开火、也不能顶 —— 引擎转向 snap 会把贴着的守卫
+  //     吸进玩家车身，双方再也动不了（g62 0:29）。提前一格侧移绕开；无侧路就原地等。
+  if (allyBlockingStep(world, player, dir)) {
+    const side = ctl.sidestepAround(player, dir)
+    if (side) {
+      ctl.setMove(side)
+      ctl.replanTimer = 0
+      return
+    }
+    ctl.setMove(null)
+    return
   }
 
   // ⓪ 下一步被敌车占住：先开火清路，**继续**走原来的摆位/滑墙逻辑（不要站定等死）。
