@@ -245,6 +245,10 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   // 南下回防「一路直行」（用户口径 2026-12-19 g5 0:15）：距底行 ≥ 敌车两倍时只跑底行封路位，
   // 不为路过的敌人转头/停步开火（开火/转向交给到位后的正常守位逻辑）。只作用于追击目标。
   const southDash = (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) && ctl.southDash(player)
+  // g11 0:26 入列追击：只打当前目标的前向枪，不转头打其它无威胁敌车（只在本策略下生效）。
+  const southChase =
+    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) &&
+    (ctl.stanceSelector.state.lastStrategy === 'south-column-chase' || ctl.southQuickChase(player))
 
   // CARVE：砖破了就算完成，不必再把车开进洞里（3 面墙的预算里这步每面浪费 ~10–20 拍）。
   if (goalType === GOAL_CARVE && !isBrick(world, goal.row, goal.col)) {
@@ -347,7 +351,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const landingDuelMove = landingActive && !atLanding
 
   // SHOOT/HUNT 在射线上时直接开火；两者都打到击杀才算完成（SHOOT 是持续射击，不是单发）。
-  if (!landingDuelMove && !southDash && ctl.tryDirectFire(player, goalType)) return
+  if (!landingDuelMove && !southDash && !southChase && ctl.tryDirectFire(player, goalType)) return
   // 冰冻期 HUNT（用户口径 2026-12-17 g20 二次回放）：当前能打到目标就不换位；
   // 例外 = 沿炮口方向（始终朝向目标）前进一格且距离目标/下一目标/道具缩短。
   if (ctl.world.freezeTimer > 0 && (goalType === GOAL_HUNT || goalType === GOAL_ATTACK)) {
@@ -928,13 +932,26 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     goalType !== GOAL_ATTACK &&
     (goalType !== GOAL_HUNT || ctl.opfireHunt)
   if (!landingDuelMove && !ctl.carveCell) {
-    if (southDash) {
-      if (
-        player.dir === dir &&
-        !baseInLine(world, player, dir) &&
-        ctl.committedShotCanHit(player, dir) &&
-        !ctl.dodgedShotHitsBase(player, dir)
-      ) {
+    if (southDash || southChase) {
+      let dashTarget: Tank | undefined
+      if (ctl.trackedId !== null) {
+        const tanks = world.allTanks
+        for (let i = 0; i < tanks.length; i++) {
+          const t = tanks[i]!
+          if (t.id === ctl.trackedId && t.alive) {
+            dashTarget = t
+            break
+          }
+        }
+      }
+      const canForward = southChase
+        ? !!dashTarget &&
+          ctl.forwardShotHitsTarget(player, dir, dashTarget) &&
+          !ctl.dodgedShotHitsBase(player, dir, dashTarget)
+        : !baseInLine(world, player, dir) &&
+          ctl.committedShotCanHit(player, dir) &&
+          !ctl.dodgedShotHitsBase(player, dir)
+      if (player.dir === dir && canForward) {
         ctl.firing = true
         ctl.fireAimDir = player.dir
       }

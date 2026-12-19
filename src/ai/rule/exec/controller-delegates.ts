@@ -25,6 +25,7 @@ import {
   breachWorthwhile as breachWorthwhileFn,
   committedShotCanHit as committedShotCanHitFn,
   alignedShotExists as alignedShotExistsFn,
+  forwardShotHitsTarget as forwardShotHitsTargetFn,
 } from './fire-control.ts'
 import {
   drive as driveFn,
@@ -66,6 +67,7 @@ import {
   defendingOnTheWay as defendingOnTheWayFn,
   defendingBottomRowTravel as defendingBottomRowTravelFn,
   southDashTravel as southDashTravelFn,
+  southQuickChaseTravel as southQuickChaseTravelFn,
   travelDirOf as travelDirOfFn,
   playerEnemyDist as playerEnemyDistFn,
   baseAheadThreat as baseAheadThreatFn,
@@ -185,6 +187,10 @@ export class ControllerDelegates extends ControllerState {
 
   committedShotCanHit(player: Tank, dir: Direction): boolean {
     return committedShotCanHitFn(this as unknown as GoalController, player, dir)
+  }
+
+  forwardShotHitsTarget(player: Tank, dir: Direction, enemy: Tank): boolean {
+    return forwardShotHitsTargetFn(this as unknown as GoalController, player, dir, enemy)
   }
 
   alignedShotExists(player: Tank, target: Tank, dir: Direction): boolean {
@@ -321,6 +327,10 @@ export class ControllerDelegates extends ControllerState {
 
   southDash(player: Tank): boolean {
     return southDashTravelFn(this as unknown as GoalController, player)
+  }
+
+  southQuickChase(player: Tank): boolean {
+    return southQuickChaseTravelFn(this as unknown as GoalController, player)
   }
 
   travelDirOf(player: Tank): Direction | null {

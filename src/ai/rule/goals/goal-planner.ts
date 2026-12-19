@@ -53,7 +53,13 @@ import {
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
 import { bottomRowInterceptCell, defendCell, defendCellLos, nearbyShootCell } from './goal-defend'
-import { southDashActive, southRowsToBottom, southUrgentStrikeTarget } from './south-lane'
+import {
+  southDashActive,
+  southQuickColumnEnemy,
+  southReturnWorthy,
+  southRowsToBottom,
+  southUrgentStrikeTarget,
+} from './south-lane'
 import { dBaseOf, northLaneClear } from '../core/goal-geom'
 import { pickOpeningCell } from './goal-opening'
 import {
@@ -622,6 +628,13 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     rushThreat !== null &&
     southDashActive(world, player, rushThreat)
   if (rushActive) southDirectThreat = true
+  // g11 0:26（基地受损 + 同场两辆南下转直击、玩家可迅速进入敌车所在列开火）：立即回防，不进 SHOOT/捡拾。
+  const quickTarget =
+    player !== null && !defending && world.baseHp < world.baseMaxHp
+      ? southQuickColumnEnemy(world, player, null)
+      : null
+  const quickReturn =
+    player !== null && quickTarget !== null && southReturnWorthy(world, player, quickTarget)
   /** 底行横车/南下前驱 leash（目标层）：基地受损 + 玩家在基地带附近 + 前驱出现时，
    * 不追 dBase≥18 的远车（改为基地带守位 NAVIGATE）。 */
   const baseLeash = baseLeashReady && bottomPrecursor
@@ -776,7 +789,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     const ruleEnv = resolveRuleEnv()
     let target: PickupTarget | null
     let safeValue = false
-    const defendPick = (defending && world.baseHp < world.baseMaxHp) || southDirectThreat
+    const defendPick =
+      (defending && world.baseHp < world.baseMaxHp) || southDirectThreat || quickReturn
     // DEFEND 期（即使基地满血、旧分支不接管）：≤4 格内的安全高防守价值道具先拾取。
     // 旧分支（基地受损/南下直击）保持 ≤12 格口径；满血仅对 ≤4 格新口径给出 priority=1，
     // 找不到时继续走旧拾取分支，避免改变满血守家的既有行为。
@@ -925,6 +939,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
     !(shootPostDefMinHp > 0 && player.hp < shootPostDefMinHp) &&
     baseThreatTank(world) === null &&
     !southDirectThreat &&
+    !quickReturn &&
     postDefBaseQuiet &&
     shootTickAt(world, player, best) >= 0
   ) {
@@ -1083,7 +1098,8 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       world.enemiesTotal - world.enemiesRemaining >=
         (opts.shootEntryMinKills ?? DEFAULT_GOAL_OPTIONS.shootEntryMinKills)) &&
     baseThreatTank(world) === null &&
-    !southDirectThreat
+    !southDirectThreat &&
+    !quickReturn
   ) {
     if (shootStand) {
       // SHOOT = 狙击位置（用户口径 2026-12-13，见 `docs/rule-ai.md §SHOOT 定位`）。

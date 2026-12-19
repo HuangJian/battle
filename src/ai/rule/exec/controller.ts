@@ -411,7 +411,11 @@ export class GoalController extends ControllerDelegates implements InputLike {
     const baseInterceptFire = this.applyBaseIntercept(player)
     // 南下拦截面（用户口径 2026-12-19 g17）：玩家尚在赶往底行、列处于底行敌车与基地之间 ⇒
     // 能算出对消拍就等到该拍再开火，否则持续开火压制。
-    const southLaneWait = southLaneShotWait(this.world, player)
+    // g11 入列追击期：开火只走对目标的前向枪，不在此处沿任意方向压制。
+    const fieldChase =
+      this.stanceSelector.state.lastStrategy === 'south-column-chase' ||
+      this.southQuickChase(player)
+    const southLaneWait = fieldChase ? -1 : southLaneShotWait(this.world, player)
     if (southLaneWait > 0) {
       this.firing = false
     } else if (southLaneWait === 0) {

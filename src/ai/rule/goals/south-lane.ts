@@ -78,6 +78,180 @@ export function southDashCondition(player: Tank, threat: Tank): boolean {
   return ed === 0 || pd >= 2 * ed
 }
 
+/** 两列（2×2 足迹）之间向下射线是否无砖/钢/基地阻挡（子弹走 enemy 两列）。 */
+function southColumnShotClear(world: World, col: number, fromRow: number, toRow: number): boolean {
+  if (col < 0 || col + 1 >= GRID) return false
+  const grid = world.tileMap.grid
+  const r1 = Math.min(GRID - 1, toRow + 1)
+  for (let r = fromRow; r <= r1; r++) {
+    for (let c = col; c <= col + 1; c++) {
+      const tile = grid[r]![c]!
+      if (tile === 'brick' || tile === 'steel' || tile === 'base') return false
+    }
+  }
+  return true
+}
+
+/**
+ * 用户口径 2026-12-19（g11 0:26）：玩家在「南下转直击」敌车侧后方，能否迅速进入其所在列
+ * 向其开火 —— 敌车在玩家下方 ≥2 行、横向格差 ≤2、横移足迹可通行、同列向下射线无阻挡。
+ */
+export function southCanChaseColumn(world: World, player: Tank, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy') return false
+  if (!southStrikeThreat(world, t)) return false
+  const pr = tankGridRow(player)
+  const pc = tankGridCol(player)
+  const er = tankGridRow(t)
+  const ec = tankGridCol(t)
+  if (er <= pr + 1) return false
+  // 「就在侧后方」：只处理纵向 3–8 格的近身追击（更远交给常规回防/守位）。
+  if (er - pr > 8) return false
+  if (southRowsToBottom(t) < 3) return false
+  if (Math.abs(ec - pc) > 2) return false
+  if (!southColumnShotClear(world, ec, pr, er)) return false
+  const tm = world.tileMap
+  const lo = Math.min(pc, ec)
+  const hi = Math.max(pc, ec) + 1
+  for (let r = pr; r <= pr + 1; r++) {
+    for (let c = lo; c <= hi; c++) {
+      if (c < 0 || c >= GRID || r < 0 || r >= GRID) return false
+      if (c >= pc && c <= pc + 1) continue
+      if (!isPassable(tm, c, r, false)) return false
+    }
+  }
+  return true
+}
+
+/** 「进入敌人所在列一边赶路一边打」的站位格：敌车列、其上方 2 行（随敌车下行推进）。 */
+export function southColumnChaseCell(
+  world: World,
+  player: Tank,
+  t: Tank,
+): { col: number; row: number } | null {
+  if (!southCanChaseColumn(world, player, t)) return null
+  const pr = tankGridRow(player)
+  const er = tankGridRow(t)
+  const ec = tankGridCol(t)
+  return { col: ec, row: Math.max(pr, Math.min(GRID - 2, er - 2)) }
+}
+
+/** 可快速进入列开火的优先南下敌车（优先给定目标；否则选横向格差最小的）。 */
+export function southQuickColumnEnemy(
+  world: World,
+  player: Tank,
+  preferred?: Tank | null,
+): Tank | null {
+  let best: Tank | null = null
+  let bestGap = 99
+  const tanks = world.allTanks
+  const pc = tankGridCol(player)
+  if (preferred && southCanChaseColumn(world, player, preferred)) {
+    best = preferred
+    bestGap = Math.abs(tankGridCol(preferred) - pc)
+  }
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t === preferred) continue
+    if (!southCanChaseColumn(world, player, t)) continue
+    const gap = Math.abs(tankGridCol(t) - pc)
+    if (gap < bestGap) {
+      bestGap = gap
+      best = t
+    }
+  }
+  return best
+}
+
+/** 是否还有另一辆（非自身）南下转直击威胁（g11 0:26「有两辆」同场南下）。 */
+function southHasPeerStrike(world: World, t: Tank): boolean {
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const u = tanks[i]!
+    if (u === t) continue
+    if (southStrikeThreat(world, u)) return true
+  }
+  return false
+}
+
+/** 是否属于「有南下转直击敌车 ⇒ 立即回防」的范围（g5 剂量门；基地受损 + 多辆南下威胁时含 g11 入列开火）。 */
+export function southReturnWorthy(world: World, player: Tank, t: Tank): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || !southStrikeThreat(world, t)) return false
+  if (!player.alive || southRowsToBottom(player) <= 0) return false
+  if (southReturnUrgent(player, t)) return true
+  if (world.baseHp >= world.baseMaxHp) return false
+  if (!southHasPeerStrike(world, t)) return false
+  return southCanChaseColumn(world, player, t)
+}
+
+/** g11 0:26 的入列追击模式：基地受损 + 多辆南下威胁 + 能迅速进入当前目标所在列开火。 */
+export function southQuickChaseActive(
+  world: World,
+  player: Tank,
+  preferred?: Tank | null,
+): boolean {
+  if (!preferred || !preferred.alive || preferred.allegiance !== 'enemy') return false
+  if (world.baseHp <= 0 || world.baseHp >= world.baseMaxHp) return false
+  if (world.freezeTimer > 0) return false
+  if (!player.alive || southRowsToBottom(player) <= 0) return false
+  // 只接管 g11 的「可入列开火」分支；g5 的冲刺距离比分支由 `southDashActive` 单独管。
+  if (southReturnUrgent(player, preferred)) return false
+  if (!southReturnWorthy(world, player, preferred)) return false
+  if (!southCanChaseColumn(world, player, preferred)) return false
+  return !hasOtherDefendThreat(world, preferred.id)
+}
+
+/** 最紧迫的需立即回防南下威胁（优先给定目标；否则离底行最近）。 */
+export function southReturnTarget(
+  world: World,
+  player: Tank,
+  preferred?: Tank | null,
+): Tank | null {
+  if (preferred && southReturnWorthy(world, player, preferred)) return preferred
+  let best: Tank | null = null
+  let bestRows = 999
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (t === preferred) continue
+    if (!southReturnWorthy(world, player, t)) continue
+    const r = southRowsToBottom(t)
+    if (r < bestRows) {
+      bestRows = r
+      best = t
+    }
+  }
+  return best
+}
+
+/**
+ * 回防封路格（扫描全部需回防的南下威胁）：g11 当前目标是 col10 时自身无夹缝格，但同场
+ * col8 的 armor 仍有「基地侧」封路格 (col10,row24)，取靠近基地的候选。
+ */
+export function southReturnBlockCell(
+  world: World,
+  player: Tank,
+  preferred?: Tank | null,
+): { col: number; row: number } | null {
+  let best: { col: number; row: number } | null = null
+  let bestScore = Infinity
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const t = tanks[i]!
+    if (!southReturnWorthy(world, player, t)) continue
+    if (southRowsToBottom(t) <= 0) continue
+    const cell = southRushBlockCell(world, player, t)
+    if (!cell) continue
+    const dBase = Math.abs(cell.col + 1 - BASE_POS.col) + Math.abs(cell.row + 1 - BASE_POS.row)
+    const pref = t === preferred ? -0.25 : 0
+    const score = dBase + pref
+    if (score < bestScore) {
+      bestScore = score
+      best = cell
+    }
+  }
+  return best
+}
+
 /**
  * 「立即回防」的剂量门：敌车已进入底行上方 `SOUTH_BOTTOM_WARN_ROWS` 格内，或玩家已被拉开
  * ≥ 两倍底行距离（必须冲刺）。避免把地图中段任意朝下车都当成必须放弃进攻的回防目标。

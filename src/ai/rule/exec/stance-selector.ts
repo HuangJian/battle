@@ -35,12 +35,16 @@ import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/g
 import {
   southApproachBlockCell,
   southBottomApproachThreat,
+  southCanChaseColumn,
+  southColumnChaseCell,
   southDashActive,
   southDashCondition,
   southLandingDuelCell,
+  southQuickChaseActive,
+  southReturnBlockCell,
+  southReturnWorthy,
   southRowsToBottom,
   southRushBlockCell,
-  southStrikeThreat,
 } from '../goals/south-lane'
 import {
   bottomRowLaneThreat,
@@ -536,6 +540,10 @@ export class StanceSelector {
     // 对齐它的行/列后对枪压制。
     const reverseDuel = this.tryDeadEndReverseDuel(player, trackedEnemy)
     if (reverseDuel) return reverseDuel
+    // g11 0:26：玩家在南下转直击敌车侧后方、能迅速进入其所在列开火，且基地侧封路位不在
+    // 该敌车同列（或没有夹缝封路格）⇒ 进入该列一边赶路一边向下打。
+    const chase = this.trySouthColumnChase(player, enemy)
+    if (chase) return chase
     // 南下转直击/底行直击威胁：玩家尚未到底行 ⇒ 立即去靠近基地一侧的底行封路格（g5 0:15/0:20）。
     const rushBlock = this.trySouthRushBlock(player, enemy)
     if (rushBlock) return rushBlock
@@ -797,7 +805,42 @@ export class StanceSelector {
     return this.done(cell)
   }
 
-  /** 0b0. 当前追踪的是南下转直击敌车、玩家距底行 ≥ 2× 敌车距底行 ⇒ 立即去靠近基地的底行封路格（g5 0:15）。 */
+  /** 0b00. g11 0:26：能迅速进入南下转直击敌车所在列 ⇒ 站到该列敌车上方 2 行，边赶路边向下开火。 */
+  private trySouthColumnChase(player: Tank, enemy: Tank): StanceDecision | null {
+    if (
+      this.world.baseHp <= 0 ||
+      this.world.freezeTimer > 0 ||
+      this.deps.fenceActive() ||
+      southRowsToBottom(player) <= 0
+    ) {
+      return null
+    }
+    if (!enemy || !enemy.alive || !southReturnWorthy(this.world, player, enemy)) return null
+    if (this.world.baseHp >= this.world.baseMaxHp) return null
+    if (!southCanChaseColumn(this.world, player, enemy)) return null
+    if (hasOtherDefendThreat(this.world, enemy.id)) return null
+    const cell = southColumnChaseCell(this.world, player, enemy)
+    if (!cell) return null
+    // 封路位已在敌车同列时走 `south-rush-block`（近基地封路格），只有跨列才需专门入列追击。
+    const block = southReturnBlockCell(this.world, player, enemy)
+    if (block && block.col === tankCell(enemy).col) return null
+    const ec = (enemy.x / CELL) | 0
+    const er = (enemy.y / CELL) | 0
+    this.state.stanceEnemyCol = ec
+    this.state.stanceEnemyRow = er
+    this.state.stanceEnemyDir = enemyFacing(enemy)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = enemy.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.southInterceptCell = null
+    this.state.southInterceptEnemy = -1
+    this.state.lastStrategy = 'south-column-chase'
+    return this.done(cell)
+  }
+
+  /** 0b0. 南下转直击立即回防：去全部需回防威胁中靠近基地的底行封路格（g5 0:15 / g11 0:26）。 */
   private trySouthRushBlock(player: Tank, enemy: Tank): StanceDecision | null {
     if (
       this.world.baseHp <= 0 ||
@@ -807,25 +850,29 @@ export class StanceSelector {
     ) {
       return null
     }
-    // 只处理当前站位目标本身（不再扫描全场换别的车）——避免把正在处理的目标硬换成另一辆南下车。
-    if (!enemy || !enemy.alive || !southStrikeThreat(this.world, enemy)) return null
-    const threat = enemy
-    if (southRowsToBottom(threat) <= 0) return null
-    if (hasOtherDefendThreat(this.world, threat.id)) return null
-    // 只在「必须冲刺」的剂量门内接管站位（玩家距底行 ≥ 2× 敌车距底行）；敌车已近底行但玩家
-    // 还有余裕时交给既有守位/拦截链，避免把正在交火的玩家硬拉去底行。
-    if (!southDashCondition(player, threat)) return null
-    const block = southRushBlockCell(this.world, player, threat)
+    if (!enemy || !enemy.alive) return null
+    if (!southReturnWorthy(this.world, player, enemy)) return null
+    // 保持 g5/g17 既有触发面（冲刺距离比）；基地受损的近身 g11 情形可扫同场威胁取封路格。
+    const dashCond = southDashCondition(player, enemy)
+    const quick =
+      !dashCond &&
+      this.world.baseHp < this.world.baseMaxHp &&
+      southCanChaseColumn(this.world, player, enemy)
+    if (!dashCond && !quick) return null
+    if (hasOtherDefendThreat(this.world, enemy.id)) return null
+    const block = quick
+      ? southReturnBlockCell(this.world, player, enemy)
+      : southRushBlockCell(this.world, player, enemy)
     if (!block || block.row < GRID - 2) return null
-    const ec = (threat.x / CELL) | 0
-    const er = (threat.y / CELL) | 0
+    const ec = (enemy.x / CELL) | 0
+    const er = (enemy.y / CELL) | 0
     this.state.stanceEnemyCol = ec
     this.state.stanceEnemyRow = er
-    this.state.stanceEnemyDir = enemyFacing(threat)
+    this.state.stanceEnemyDir = enemyFacing(enemy)
     this.state.stanceTick = 0
     this.state.stanceCell = block
     this.state.stanceFace = 0
-    this.state.stanceLockEnemy = threat.id
+    this.state.stanceLockEnemy = enemy.id
     this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
     this.state.southInterceptCell = null
     this.state.southInterceptEnemy = -1
@@ -1404,6 +1451,22 @@ export function southDashTravel(ctl: GoalController, player: Tank): boolean {
     }
   }
   return southDashActive(ctl.world, player, tracked)
+}
+
+/** g11 0:26 入列追击模式（基地受损 + 多辆南下威胁 + 可快速入列开火）：只打目标前向枪。 */
+export function southQuickChaseTravel(ctl: GoalController, player: Tank): boolean {
+  let tracked: Tank | null = null
+  if (ctl.trackedId !== null) {
+    const tanks = ctl.world.allTanks
+    for (let i = 0; i < tanks.length; i++) {
+      const t = tanks[i]!
+      if (t.id === ctl.trackedId && t.alive) {
+        tracked = t
+        break
+      }
+    }
+  }
+  return southQuickChaseActive(ctl.world, player, tracked)
 }
 
 export function travelDirOf(ctl: GoalController, player: Tank): Direction | null {

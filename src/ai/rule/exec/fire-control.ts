@@ -1069,6 +1069,25 @@ export function committedShotCanHit(ctl: GoalController, player: Tank, dir: Dire
 }
 
 /**
+ * 一路直行/入列追击期的前向枪：只对**指定目标**验证沿 `dir` 是否有射击解（不转头、不停步，
+ * 也不允许把这一发打给途中其它无威胁敌车 —— g11 0:26）。
+ */
+export function forwardShotHitsTarget(
+  ctl: GoalController,
+  player: Tank,
+  dir: Direction,
+  enemy: Tank,
+): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy' || (enemy.spawnTimer ?? 0) > 0) return false
+  if (!(player.bulletSpeed > 0)) return false
+  if (baseInLine(ctl.world, player, dir)) return false
+  return (
+    predictHitTick(ctl.world, player, player.bulletSpeed, enemy, dir, true) >= 0 ||
+    predictHitTick(ctl.world, player, player.bulletSpeed, enemy, dir, false) >= 0
+  )
+}
+
+/**
  * 对齐验证：把「沿 dir 对齐到列/行边界」之后的虚拟位置，对 4 个方向试一次拦截解。
  * 只服务「按目标列/行对齐」这条激进分支（站位格分支已由 `pickStance` 保证能打）。
  */
