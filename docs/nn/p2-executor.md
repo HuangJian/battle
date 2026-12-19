@@ -272,3 +272,102 @@ p=1 那批场景自身完成率 94%（116/123），故保留这一档。
   盲射 37.8% vs 38.6%、s3plus 56.4% vs 56.3%（持平）。64 段转向片段 231/154（66.7%）vs 人类
   261/168（64.4%），但少 30 枪、25 段零换向。玩家受击 56 枪（旧 dodge 臂 89）、0 死亡。
   **准度已追平，缺口是枪数与零换向；下一步站位生存/多目标选靶，不再调距离或密度。**
+
+<!-- cleanup-archive 2026-12-19 -->
+
+## §2026-12-08-p2-oracle-arrival-pass
+- **背景**：v1 执行器（§aa42efd9）早先地板 16.2% / 49.5%，一直未到 plan §5.3 的 oracle ≥80% 门。
+  复查 prereg 原文发现口径被错配：oracle 明确「**只用短前瞻**、确定性目标（到达格/拾取）」，
+  而面板取的是 30+ 格跨图目标。**纠正口径，不降门、不改阈值**。
+- **读数（真机）**：目标采样改为 **6–12 格** + 离边界 ≥2 格 + `isPassable` 可站立后——
+  - oracle 臂（不凿墙）：186 局，**completion 91.4%**、**不可达 8.6%** ⇒
+    两条门（≥80%、<10%）同时过。
+  - 凿墙压力臂（CARVE 按 plan 只作软参照）：204 局，completion 87.3%、不可达 12.7%。
+  - 长程压力（不进门）：远目标 65.6% / 51%，属长程规划独立题。
+- **决定**：① 把「短前瞻 oracle 到达臂过门」作为**阶段目标**提交；② 控制器本轮不动
+  （v1 的固定 13 拍保持闸仍是最佳，尝试过的 v2「进格决策一次」7.6%、sticky intent 20%、
+  「先对齐再走」1.4%/0% 全部更差，已回退）；③ 面板新增 `--goals-no-carve` 双臂，可按口径复跑。
+- **被否决**：把门从 80% 降到 50% 来「宣布过门」（错的是采样口径，不是门）；把长程压力臂
+  当 oracle 门（违反「短前瞻」原文）；继续堆 v2 重构（三轮实测更差，先记录原因再改）。
+- **未覆盖（不得声称完整 oracle 确认）**：「拾取」目标臂未测；预测臂（P1d 输出→GoalToken）未开始；
+  带敌人臂未跑。下一步按此顺序，每完成一个阶段目标再提交。
+- **落点**：`tools/sim/goal-floor.ts`、`docs/nn/p2-executor.md §3b`、
+  `reports/p2-executor-floor-20261208.md`（reports/ gitignore，本机）。
+
+## §2026-12-08-p2-three-arms-pass
+- **背景**：用户要求三件事一起做完再一起提交：① oracle 拾取臂；② 带敌人臂；③ P1d 预测接执行器。
+- **读数（186 局/臂）**：拾取 **100%**（注入道具、判真被吃掉）；带敌人 **91.4%**（9 局掉命，
+  完成率不掉）；预测 **100%**（云 job `678d3e4cc32fce8a` 的完整 P1d fold0 权重，torch/cuda-dp 328s）。
+  oracle 到达臂仍为 91.4% / 不可达 8.6%。预测目标的平均距离 **23.82 格**，非平凡目标（≥6 格）
+  completion 也 100% ⇒ 不是「模型只预测脚边」的假阳性。
+- **决定**：① 三件事做完一并提交，不再逐项提交（用户口径）；② 预测臂走「Python 常驻预测服务 +
+  TS 编码观测」的桥，不在 TS 重写 U-Net（几何对账由 parity 工具负责）；③ `--export-weights` 给双腿
+  都加，保证 job 被哪条腿领走都有权重产物；④ 面板加 `predDistMean` + 非平凡目标双护栏。
+- **被否决**：① 用本机 24 局×3ep 小模型的 93.5% 判门（目标平均仅 2.1 格，假阳性）；② 8 局×2ep
+  更小模型的 32.3% 判门（模型未训练够，不是机制问题）；③ 本机硬跑完整 fold0（7 分钟才 ep1，
+  超 10 分钟闸，已掐并转云）；④ 单独提交某一臂（用户明确要一起）。
+- **仍未覆盖（不得声称闭环全部确认）**：预测臂每次只注入一个目标（非多槽 set 仲裁）；A1 entity 重锚
+  未接；带敌人 + 预测的组合臂未跑。这三项是 P2 后续，不是本次已确认范围。
+- **落点**：`nn-training/probes/p1d_predict_server.py`、`probes/p1c_common.py --export-weights`、
+  `probes/p1c_v2_goal_action{,_paddle}.py`、`tools/sim/goal-floor.ts`、`docs/nn/p2-executor.md`、
+  `reports/p2-executor-floor-20261208.md`（gitignore）。
+
+## §2026-12-10-human-completed-goal-replay
+**做法**（`tools/sim/human-replay/human-goal-replay.ts`）：从人类 121 局里只抽**人类确实完成**（到达/命中/击杀）的
+目标片段；把注入拍的人类世界整包克隆（`cloneWorld`，含 `rngState`），只注入**这一个**目标，预算 =
+人类当时用掉的拍数（`settleTick - injectTick`），完成判据与人类臂逐字一致。关键严格化：实体目标只认
+**注入后开火**的子弹命中（按 `bullet_fired`→`enemy_hit.bulletId` 归因），快照里在飞的旧弹命中不算。
+
+**读数**（x121 × 2,000 拍；每类 ≤150，HUNT 复测 n=334）：DEFEND 93.3% · PICKUP 60.9% · CARVE 81.3% ·
+NAVIGATE 81.3% · SHOOT **33.6%**（n=125）· HUNT **26.9%**（n=334）。
+
+**三条结论**：
+1. **面板的 SHOOT 0.6% / HUNT 0.5% 主要是口径，不是能力**：同一执行器在目标被固定住的片段里能到
+   33.6% / 26.9%。面板里每个子弹标签的 `matchKey` 都带新的 `cell26` ⇒ `sameGoal` 判新目标 ⇒ 顶掉
+   （顶掉率 22.5%，A1 失效 7,974）；人类自己的顶掉率也有 74%。Stage 1 要修的是**目标身份**（按敌人
+   锚，不按子弹格）与**最小承诺**，不是继续加瞄准规则。
+2. **执行器会把「旧弹命中」当成自己完成**：`checkHit` 只看跟踪目标 hp/命中数，分不清弹是谁打的。
+   片段台上表现为目标被提前弹掉、后半段 HOLD；测试台按固定目标重新注入后 SHOOT 11.2% → 33.6%。
+   面板侧不修也不影响读数（12 拍后总会再注入），但**固定目标任务**必须重注入。
+3. **HUNT 站位**：只在「更好的命中面就在 ≤2 格」时才为站位放弃当前一枪（旧口径对远距离也等站位，
+   实测整段走位一枪不发）。n=150 时「完全取消站位、直接追」+2 球属噪声，已回退保留站位。
+   剩余 SHOOT/HUNT 超时局 49–63% 全程 0 发；人类侧很多完成是**边导航边顺手一枪**（标签按子弹生成），
+   单目标重放是下界，不是人类真实调度。
+
+**产物**：每片段同时记录人类逐拍轨迹（位置/朝向/开火）供对照；失败样本带执行器逐拍 trace
+（`--trace N`）。**证据**：`tmp/hgr-2k-line`（SHOOT/HUNT）、`tmp/hgr-chase400`（HUNT n=334）、
+`tmp/hgr-an`（人类路径对照）、`tmp/x121-ctl-v2`（面板 11.8% 复测）；`bun run check` 见交付记录。
+
+## §2026-12-10-scenario-catalog-and-pool
+**工具**（`tools/sim/`）：
+- `scenario-catalog.ts`：两遍扫描人类局。① 记候选（起点/预算/目标），② 重放到起点拍 `cloneWorld` +
+  `Bun.gzipSync` 写 `<out>/<class>/<tier>/<id>.json.gz`。场景 = 快照 + 目标集 + 成功判据 + 人类预算。
+  五类：pickup（道具进 K=3/5/7/10 格 → 拾到）· hunt（最后 N=1/2/3 敌 → 清场）· shoot（人类命中前
+  T=12/30/90 拍，清掉在飞玩家弹 → 新弹命中同敌）· navigate（整段不开火的走位 → 足迹到格）· carve
+  （连续开墙 M=1/3/6 → 这些格无砖）。
+- `scenario-run.ts`：父进程把文件轮询分片给 **K 个常驻 bun worker**（stdin 收任务、stdout 回一行 JSON，
+  不为每个场景冷启动），`windowsHide: true`；报告按 class×tier 出成功率/完成拍/失败原因。
+- `scenario-common.ts`：快照/World 重建、足迹判据、成功判据的共享契约。
+- **坑**：`genId()` 是进程级单调计数器，两遍扫描在同一进程里跑会让第 2 遍的实体 id 整体漂移（pickup 按
+  id 找不到道具、shoot 找不到敌人，1,557 候选只写出 480）。修法 = 每局重放包一层
+  `withFrozenIdCounterForDiagnostics`（只用于诊断克隆）。
+
+**基线**（x121，1,656 场景，8 workers ≈ 2s；dodge on，replan 30）：
+| class | tier | n | ok | rate |
+|---|---|---:|---:|---:|
+| pickup | k03/k05/k07/k10 | 7/39/22/27 | 7/28/17/18 | 100/71.8/77.3/66.7% |
+| navigate | d-near | 50 | 39 | 78.0% |
+| carve | m01/m03/m06 | 137/51/16 | 83/13/4 | 60.6/25.5/25.0% |
+| shoot | t012/t030/t090 | 400/400/395 | 173/137/181 | 43.3/34.3/45.8% |
+| hunt | n01/n02/n03 | 12/15/85 | 3/5/3 | 25.0/33.3/3.5% |
+
+**读出的问题（下一步的靶子）**：
+- pickup 剩余失败是「比人类慢几拍」：转弯闸门 + 绕 2×2 足迹，不是卡死；replan 12/20/30/45 结果逐字相同。
+- carve 的慢常常是**被敌车顶住**（g119 白等 30+ 拍）。已加最小规则：下一步 2×2 足迹被敌车占住 ⇒ 开火
+  清路（不站定、不绕路，`tests/nn/goal-controller.test.ts ⑤`）；成功率 ±0，n03 略升。
+- hunt n03 的 26/85 是 `state_end`（基地被拆）：注入集合只有 HUNT，执行器不管基地 ⇒ **Stage 2 的
+  DEFEND/HUNT 仲裁**问题，不是单目标执行器能修的。
+- shoot t012 失败是物理下界：清掉在飞弹后要在 12 拍内「开火 + 弹飞到命中」。
+- 多目标同类场景按**离玩家近的先**注入（carve/hunt），比按标签序稳（hunt n02 0→33.3%）。
+
+**用法**：`bun tools/sim/human-replay/scenario-catalog.ts --labels tmp/goal-labels-v2-x121 --ticks 2000 --classes pickup,shoot,navigate,carve --out tmp/scenarios-x121`；hunt 要 `--ticks 12000`。跑台：`bun tools/sim/human-replay/scenario-run.ts --catalog tmp/scenarios-x121 --workers 8 [--class pickup --trace 5]`。

@@ -136,3 +136,86 @@
 
 **如何查某条旧条目**：`DECISIONS.md` 里已无该条目；用 `git log -S '<条目 ID>' -- DECISIONS.md` 找到迁入前的提交，
 或按机制名在 `tests/nn/` 检索（测试名直接对应机制/问题编号）。
+
+<!-- cleanup-archive 2026-12-19 -->
+
+## §90
+
+## §178
+
+## §223
+
+## §2026-09-24-goalnn-halt-crash-vs-conservative
+x20 闪避系列的熔断分两类：① **崩溃类**（`mean < 6.19` / `timeout > 5%` / `kl` 连 3 轮 ≥ 0.075）走
+`gate-halt-mode=notify`（**只记录不自动停**）+ 人工盯盘；② **保守陷阱类**（`cellsVisited`/`move%`/`pass` ……
+
+—— 全文（背景 / 备选与否决 / 代价 / 回收条件）→ `docs/nn/engineering.md` §20「决策正文归档」· 锚 `### §2026-09-24-goalnn-halt-crash-vs-conservative`
+
+## §2026-12-10-executor-first-curriculum
+**裁定**：暂停 `spatial-goal-set-policy` 的 S4（执行层 PPO on 冻结 P1d 头），改走
+`plan/executor-first-curriculum.plan.md`（v1 待审查）：
+
+0. **前置缺口**：① `dodge-l0` 接进 `GoalController`（现在**零调用**，61/68 死的直接原因）；
+   ② 集合完成口径去 churn（顶掉单列，现 62% 目标被下次注入顶掉）；③ 人类目标回放器
+   （121 局 tick 级 goal 标签 → 决策点目标流 + 失配判定）。
+1. **Stage 1（规则，零训练）**：规则执行器在人类拆出的目标上对齐人类，产出**能力矩阵**
+   `{goal_type × stage_archetype} → completion / mean_time / survival / failure_class`。
+2. **Stage 2（PPO）**：规则执行器当环境训**目标头**（semi-MDP 承诺步 + `export-goal-rollout.ts`），
+   rollout 在「规则 / 加噪规则 / 早期 NN（6:3:1）」上随机化，防过拟合执行器怪癖。
+3. **Stage 3**：冻结 Stage 2 的目标头训 NN 执行层，主判 **≥ 规则执行器**（完成率/time-to-goal/
+   死亡 ≤0.5/局），过此才谈超越人类（人类只报数，不进 DoD，AGENTS §0.2）。
+
+**理由**（`docs/nn/experiments.md §264`，68 局 35×2×1×6000 带敌，同执行器只换目标来源）：
+oracle 可达格 **88.2% / 203 拍 / 死 6**；P1d 预测 **77.9% / 3,307 拍 / 死 61**；不可达 6.2–10.7%；
+62% 目标被顶掉；slot0 完成 9.9% / slot1 **3.2%** / slot2 0。⇒ **目标可达性不差（−10pp），
+差在「内容 + 时序」；死亡 61/68 是执行层的账**。故：单目标执行可规则化，长局存活与多目标整合不可；
+选择层当前**不可测**（churn 污染 + token 无代价/紧迫特征）。
+
+**被否决**：① 继续 S4（冻结 41% 头训执行，等于把 41% 天花板焊死）；
+② 直接开目标层 PPO 而不先修执行器与口径（奖励会被规则怪癖 hack，读数不可归因）；
+③ 再跑逐拍 BC / DAgger / head-split 变体（§263 已判死）。
+
+**证据**：`plan/executor-first-curriculum.plan.md`、`docs/nn/experiments.md §264`、
+`tmp/goal-{oracle-real,layer-real,layer-pe12,layer-pe120}/floor.json`。
+
+## §2026-12-10-executor-first-params
+**裁定**（接 `§2026-12-10-executor-first-curriculum`）：
+
+| # | 问题 | 决定 |
+|---|---|---|
+| Q1 | Stage 2 目标承诺步 | **事件触发**（goal_done / goal_invalid / powerup_spawn / player_hit / base_threat / idle_timeout=60）；加事件走新预注册 |
+| Q2 | Stage 2 是否动执行器 | **全冻结**，只做观测噪声/动作抖动；不引入改变能力上限的变体 |
+| Q3 | Stage 1「接近人类」门槛 | **完成率 ≥80% · 耗时 ≤1.5×人类 · 被击中数 ≤1.5×人类**；失配率只报不判 |
+| Q4 | Stage 3 用 God-AI 轨迹 | **完全不用**（无蒸馏、无数据增广、无奖励塑形） |
+| Q5 | dodge 覆盖记账 | AI 定（AGENTS §6.2）：**视为环境动态**——策略只对覆盖前动作负责，采样记 `dodgeOverride=1`，不丢样本、不做重要性修正 |
+
+**派生硬前置（G4 受击计量）**：Q3 的“被击中数”**当前不存在**——`Tank.hitCount` 是渲染装饰
+（`SimulationCombat.ts:653` `Math.min(...,4)` 封顶），真实伤害走事件总线
+（`player_hit` / `player_damage{damage}`）。必须在 Stage 0 增：面板侧计 `hitsTaken`/`damageTaken`
+（跨复活累计），人类侧用 `tickHashes` 校验的确定性重放数同一指标。Stage 0 由 1–2 天改 **2–3 天**。
+
+**风险记录**：Q2 全冻结 ⇒ 目标头过拟合规则执行器的不迁移风险上升（原计划用 6:3:1 执行器随机化缓解，
+现改为纯噪声扰动）。缓解押在 Stage 3 主判「NN 执行层 ≥ 规则执行层」——回退即停，不进 P4。
+
+**证据**：`plan/executor-first-curriculum.plan.md` v1.1 §10；`src/game/SimulationCombat.ts:648-653`；
+`src/types.ts:311-317`。
+
+## §2026-12-10-budget-1.5x-and-time-ratio
+**口径**（用户 2026-12-10）：执行器允许比人类慢，默认 `--budget-mult 1.5`（人类 20 拍 → 执行器 30 拍内
+完成算完成）。**耗时变化必须记录**：每个场景写 `humanBudget` / `doneTick` / `ratio=doneTick/humanBudget` /
+`withinHuman`（严格 ≤ 人类预算）。报告同时给 `ok@1x`、`≤人类%`、`mean ratio`、ratio 分桶
+（≤1 / 1–1.25 / 1.25–1.5 / >1.5）；`--budget-mult 1` 可回到严格口径。跑台上限 `--max-budget` 提到 3000
+（人类预算封顶 1500 ⇒ 1.5× = 2250）。
+
+**1.5× 基线**（x121，1,656 场景，8 workers ≈ 2s）：
+| class | tier | ok@1.5x | ok@1x | ≤人类% | mean ratio |
+|---|---|---:|---:|---:|---:|
+| pickup | k03/k05/k07/k10 | 100 / 87.2 / 81.8 / 81.5% | 100 / 82.1 / 81.8 / 77.8% | 100 / 94.1 / 100 / 95.5 | 0.32 / 0.60 / 0.58 / 0.75 |
+| navigate | d-near | 98.0% | 94.0% | 95.9 | 0.77 |
+| carve | m01/m03/m06 | 93.4 / 76.5 / 62.5% | 87.6 / 58.8 / 43.8% | 93.8 / 76.9 / 70.0 | 0.60 / 0.89 / 0.97 |
+| shoot | t012/t030/t090 | 49.5 / **53.8** / 60.0% | 43.3 / 39.5 / 51.4% | 87.4 / 73.5 / 85.7 | 0.83 / 0.96 / 0.70 |
+| hunt | n01/n02/n03 | 58.3 / 33.3 / 10.6% | 41.7 / 26.7 / 3.5% | 71.4 / 80.0 / 33.3 | 0.78 / 0.93 / 0.98 |
+
+**读法**：大多数成功局其实**不比人类慢**（mean ratio 0.6–0.97，`≤人类%` 73–100%）；1.5× 主要救回
+「预算卡死」的档：SHOOT t030 +14.3pp、t090 +8.6pp、CARVE m03 +17.7pp / m06 +18.7pp。
+HUNT n03 只 +7.1pp，且 `state_end` 24→42——预算变长 = 基地暴露更久，再次指向 DEFEND/HUNT 仲裁缺失。

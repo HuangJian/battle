@@ -1954,3 +1954,97 @@ cd dashboard && bun install && bun run typecheck && bun run test
 - [ ] A4 奖励归属、A5 搜索覆盖率 2–5%、A7 P2 35×2、A8 解冻判据是否认可。
 - [ ] P1 执行入口（本机 CPU 监督 vs 控制台/远端）与 P3 三件齐的交付边界是否认可。
 - [ ] 是否同意“训练期搜索、部署零搜索；P2 只判机制 + goal completion；P3 必加扁平/中间臂”。
+
+<!-- cleanup-archive 2026-12-19 -->
+
+## §2026-12-07-p1c-x104-v29-prereg
+- **背景**：action 有用性在 x89/v2.8 上 4ep +0.66pp / 6ep +2.46pp，但 5 折配对 CI LCB<0；
+  独立局太少（89 局，每折 ~18 局）是主要限制。人类录像已扩到 **104 局**
+  （`nn-demo/human-classic35-hard-x104.ndjson`；101 独立 seed），按 plan §5.2c Step 2
+  做新预注册实验。
+- **决定**：
+  1. 语料升 **v2.9**（7 类，IDLE 出 schema；`label_valid[8]`）：x104 / 223,257 samples；
+     IDLE 不再产生（DECISIONS §2026-12-07-idle-not-goal）。
+  2. 折：5 折按局 grouped、按关分层；**同 replay seed 强制同折**
+     （1796456524277×3、1796476005035×2）；`--split-seed 20261206`；
+     fold samples 44,755/44,550/42,627/45,113/46,212。
+  3. 训练 seed 20261206/20261207/20261208；F = flat；G6 = goal + `--action-goal` +
+     λ(type 0.2 / heat 0.1 / slot 0.1)、6 epochs、`--pair-rng`。
+  4. 聚合：每个 fold 内先对 3 个训练 seed 取平均，再对 5 fold 做配对 t 95% CI；
+     主判据不变（Δ exact ≥ +1pp 且 LCB > 0）。
+- **纪律**：新语料/新 seed = 新实验，不与 x89/v2.8 读数相减；不过不加 seed/折来救；
+  不过 ⇒ 按 plan §5.2c Step 4 停止 goal→action BC 线。P2 继续暂停。
+- **产物**：`tmp/goal-labels-v2-x104/`、`tmp/goal-corpus-v2-x104/`、
+  `tmp/p1c-x104-s{seed}/`、`tmp/p1c-action-pair-x104.{json,md}`、
+  `plan/spatial-goal-set-policy.plan.md §5.2c`。
+
+## §2026-12-07-p1d-set-metric-heat-weight
+- **背景**：交接复核发现 §227 的 target「长训退化」是 heat 权重混淆：x104 G6 用
+  `aux_heat_weight=0.1`，PICKUP hit 从 ep1 0.007–0.080 升到 ep6 0.091–0.366（不是退化）；
+  通过 target 门的 7 类确认跑用默认 1.0，ep1 已 0.267–0.278。另 set P/R 对 7 类全 tick
+  取格子，但 SHOOT/HUNT 只在 `shoot_spawn=1` 拍有 heat 监督 ⇒ 非 spawn 拍未定义格被计入。
+- **决定**：
+  1. P1c 不直接进入 4-slot/attention 重写；先做 **P1d-1** set 口径对齐（SHOOT/HUNT 只在
+     spawn 拍入集合，预测格用 slot-combined；其余类不变；门阈值仍 ≥40%）。
+  2. **P1d-2** 用 `aux_heat_weight=1.0`（type 0.2 / slot 0.1 不变）先 1 seed × 5 折诊断，
+     诊断通过后 3 seeds × 5 折确认；主判据同时要求 target/set 过门且 action Δ≥+1pp/LCB>0。
+  3. **P1d-3** 结构改造（4 slot queries + attention + per-slot type/target）仅在 P1d-2 后
+     set 仍 <40% 时启动；先 1 折 smoke。
+- **被否决**：直接按 §227 做结构重写（会把权重/口径问题带进新结构，无法归因）；
+  放宽 set 门（口径对齐不是降门，阈值仍 ≥40%）；按 action 读数回调 λ（违反预注册纪律）。
+- **落点**：`plan/spatial-goal-set-policy.plan.md §0.2/§5.2c Step 3/§5.6.6`、
+  `docs/nn/experiments.md §228`；P2 暂停不变。
+
+## §2026-12-08-p2-interface-and-gates
+- **背景**：2026-12-08 接手核对发现三处「文档与代码不同步」：① plan §3.3.4 / prereg 的 A2 写 4 槽自回归，
+  而这条结构正是 P1/P1b **未过门**那版；真正过门的是 P1c/P1d 的「7 类多标签 + 每类一张 heat + 敌槽指针」。
+  ② P2 执行器四臂已过地板门，但只有**单槽**、A1 未接、预测臂口径受限（每 30 拍换一个目标、无敌人、
+  踩到即结束）。③ 现有全部读数（P1d +1.81pp、P2 四臂）都来自**无记忆主干**，ConvGRU/Transformer 从未验证。
+- **决定（用户 2026-12-08 拍板）**：
+  - **D1 高层接口 = 多标签为主，4 槽自回归降为消融**。槽位由 canonical 序派生、不学；4 槽只在
+    「单独预注册 + 3 seed×5 折证明对多标签有增量」后才启用，不得直接进 P3。
+  - **D2 P2 必须补 BC-only 扁平臂**（35 关面板、同主干/同 human BC/无 goal 层），拿到读数才放行 P3。
+  - **D3 P3 第一版不上记忆**（无 ConvGRU / region-entity Transformer）；长时滞成瓶颈再单独立项。
+- **被否决**：① 照 §3.3.4 直接实现 4 槽自回归（把已否决结构再实现一遍，还要 2–3 天补门才知行不行）；
+  ② 跳过扁平臂直接进 P3（把能提前否证的实验推到几周后）；③ 扁平臂做 8 关分层省成本版
+  （n 小、±5pp 噪声，只能当哨兵）；④ P3 里开「有记忆/无记忆」两腿 A/B（训练成本翻倍，负增益等于白烧一半）。
+- **边界（不得声称）**：预测臂 100% **≠** 比 oracle 91.4% 强，**≠** 机制闭环完成；四臂只覆盖
+  「单槽 + 无敌人 + 短前瞻」。「4-slot 已可用」这个说法在任何文档里都不成立。
+- **落点**：`plan/spatial-goal-set-policy.plan.md`（v7：§0.2 状态板、§3.3.4、§4.5、§5.3、§5.4、§5.6.5、§5.6.6）、
+  `tmp/spatial-goal-prereg.v1.json`（就地 `version: 2`：新增 `humanCorpusX104` / `gates.G1_asRun` /
+  `A2` 重写 / `P2_asRun` / `flatArm` / `memory`，v1 原文保留在 `revisions`）。
+
+## §2026-12-08-human-corpus-x117
+- **事实**：`nn-demo/human-classic35-hard-x117.ndjson` = **x104 的严格超集**：117 局 / 114 独立 seed /
+  724,464 拍；x104 的 104 局一场不少，新增 13 局全部落在 stage 6/7/8（6: 1→6、7: 1→5、8: 1→5）。
+  比 x104 多 13 个独立 seed、+89,321 拍（+14%）；3 个重复 seed 沿用「同 seed 强制同折」规则。
+- **产物**（本地 TS 导出，各 ~20s）：`tmp/goal-labels-v2-x117`（v2.9，72,498 决策）与
+  `tmp/goal-corpus-v2-x117`（252,586 samples，比 x104 +13.1%）。
+- **分布核对**：标签边际与 x104 基本一致（DEFEND 26.2%→25.8%、SHOOT 28.2%→28.0%、
+  HUNT 46.7%→46.4%、CARVE 10.8%→10.0%），新增局没有引入分布跳变；35 关覆盖不变，
+  per-stage 上限 6/117 = 5.1%（≤10% C15 护栏）。
+- **决定**：x117 起为**新实验语料**（AGENTS §15.5）；x104 上的 P1c/P1d 读数只作历史，**不跨语料相减**；
+  任何续跑换新 `--out`。
+- **被否决**：① 把 x117 追加进 `tmp/goal-corpus-v2-x104` 续跑（旧 report 与语料不一致，指标无法归因）；
+  ② 因新增局只覆盖 3 个 stage 就把它们丢掉（seed 多样性比 stage 均衡更值钱，且分布无跳变）。
+- **边界**：x117 只解决「样本更多」，不解决观测/接口问题；P1d 的 set/target 门若要用 x117 重判，
+  属**新实验**（新 `--out` + 预注册），不得与 x104 的 §227/§232 读数混算。
+- **落点**：`plan/spatial-goal-set-policy.plan.md §2.2`、`tmp/spatial-goal-prereg.v1.json`（`humanCorpusX117`）。
+
+## §2026-12-09-spatial-goal-low-level-handoff
+- **背景**：P1d 目标头已过、P2 执行器地板 91.4%，但学到的低层两轮 DAgger 后仍 0 胜、
+  coverage 40–44 格、闭环 fire 8.9%；规则解码层把击杀拉到 1.87/局却不抬 coverage。
+- **诊断**：① 现「低层」是 **K=10 动作块**（`tools/replay/export-observations.ts: const K=10`），
+  `hold=1` 被解释成原地 10 拍，凿墙/躲弹学不到；② `P1cNet.action_goal` 只把 32 维自预测摘要
+  接进 action head，不是外部 GoalToken，`src/ai/rule-policy.ts` 未建；③ 7/35 关不凿墙只有
+  4–45 格（stage 33=4），`coverage≥100` 验收门物理不可达；2,400 拍 < 人类均值 6,131 拍。
+- **决定**：① 低层改 **K=1 逐拍**、目标每 10 拍更新（plan D18）；② action head 接
+  **外部 goal token**（type + Δcell/slot + remaining，plan D16）；③ 验收改按关归一化
+  coverage + escapedPocket + 6,000 拍（plan D15）；④ 不跑第 3 轮同配方 DAgger，优先
+  carve 解码/辅助信号（plan D17，不改 v6 动作位）。
+- **落点**：`plan/spatial-goal-set-policy.plan.md §5.3.7`（工作树，不入库）、
+  `docs/nn/experiments.md §244`、`docs/nn/p2-executor.md`。
+- **S1 复跑（2026-12-09）**：同 DAgger2 权重 35×2×6,000 拍，plain 0/70（63 死）、
+  rules 0/70（66 死）、rulesnav 0/70（64 死）；归一化 coverage 38.7/26.0/27.3%、
+  墙前开火 4.2/100/11.4% ⇒ 「0 胜」不是 horizon，低层死在战斗/存活；规则层只换到击杀，
+  不换覆盖率。落点 `tmp/p2-s1-*`、`docs/nn/experiments.md §245`。

@@ -166,6 +166,23 @@ def test_serve_path_without_range_stays_whole_file(tmp_path: Path) -> None:
     assert last["extra"] == {}
 
 
+def test_serve_path_unsatisfiable_range_falls_back_to_the_whole_file(tmp_path: Path) -> None:
+    """不可满足的 Range（起点 ≥ 文件长度）⇒ 回落整份 200，不 416、不带 Content-Range。
+
+    与 payload 同规（§2026-12-02-body-timeout-range-resume）：客户端截断重试没有
+    「从头再来」的分支，回 416 会被它当成瞬时失败去退避重试；回落整份才是可续语义。
+    """
+    p = tmp_path / "blob.bin"
+    body = bytes(range(256)) * 8
+    p.write_bytes(body)
+    h = _Handler(tmp_path, f"bytes={len(body)}-")
+    http_face_mod.HubHandler._serve_path(cast(Any, h), p, missing="no blob")
+    last = h.calls[-1]
+    assert last["status"] == 200, last
+    assert last["data"] == body
+    assert last["extra"] == {}
+
+
 def test_no_range_serves_the_whole_file(tmp_path: Path) -> None:
     """不带 Range ⇒ 逐字旧行为：整份 200 + 计满。"""
     d, body = _payload(tmp_path)

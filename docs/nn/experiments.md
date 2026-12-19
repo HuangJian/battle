@@ -12311,3 +12311,1025 @@ AUC(B/T)=0.319 ⇒ `ip` 的判别力**全来自分母**，罚它还顺带奖励"
 - 面板新增退化护栏；`--policy-flat` / `--policy-nudge` 已入 `tools/sim/goal-floor.ts`，
   v6 动作→InputLike 抽到 `src/nn/policy-v6-input.ts`。
 - 下一步：DAgger（on-policy 重标注）+ 同 corpus/split 的 P1d vs 扁臂对照（paddle 腿）。
+
+<!-- cleanup-archive 2026-12-19 -->
+
+## §2026-09-29-h4-nolane-open
+- **决定**：开 h4 平行双臂（h4-geo 去 explore／h4-nolane 加移动税，两臂公式只差一项）；
+  同 bc（h3-geo.it45，379114B，sha256 `3a5cba10…e8ac` 已验）＋同 `paired_rotate_seed=1790491796` ……
+
+—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/experiments.md` §33「决策正文归档」· 锚 `### §2026-09-29-h4-nolane-open`
+
+## §2026-09-30-h4-lane-wave1-verdict
+- **背景**：E0 判红「绕后奖」→ 机制归到穿越税（§2026-09-29-h4-nolane-open）→ F1 臂身份锁（训练 `ladder-c04`
+  （`count 4`/`max_ticks 3300`），评估 `ladder-c20-lives1`（`count 20`/`12900`）——两关 grid / enemy_spawns /……
+
+—— 全文（背景 / 备选与否决 / 证据 / 后果）→ `docs/nn/experiments.md` §33「决策正文归档」· 锚 `### §2026-09-30-h4-lane-wave1-verdict`
+
+## §2026-11-21-goalnn-bc-weight-exp-hotstart
+- **事故**：`g8-god-bc` 第一轮（lr 1e-4 / `weight_exponent` 默认 1.0）**20 epoch 全 0 胜**。诊断：
+  `ep1` 就已 0.14% 胜、`cellsVisited` 14（init 105）、2.2 杀（init 13）⇒ 不是"跑过头"，是**第一轮就废**。
+- **根因**（`worker/train/bc.py:_resolve_class_weights`）：`((_tot / (3 * max(1, count))) ** weight_exp)`。
+  本语料 `a_fire = [651, 0, 68]` —— 第 1 类**零样本**，`max(1,·)` 让权重 = (719/3)^1.0 ≈ **240×**，
+  而这项与 move 头共享主干 ⇒ 把特征带歪；hold（91:9）满额反频率加权也让 hold=1 从 9.8% 抬到 14.5%。
+  旁证：fire/hold 的 train acc（0.83 / 0.86）**双双低于多数类基线**（0.905 / 0.911）。
+- **决定**（用户口径"先做 1"）：课程改三处 —— `weight_exponent: 0.0`、`lr 1e-5`、`eval.every_epochs: 1`
+  （配合 `ckpt_every 1` 逐轮择优）。判据：**第一个跌破 44.29%（init）的 epoch 就停**；若全 60 轮都平，
+  说明单帧 obs 学不到有状态教师（per-state move acc 上限 ~0.61）⇒ 转"PPO + 教师 KL 辅助项"。
+- **未做**（留作 2）：`bc.py` 零样本类的权重钳制 + 失败用例（`max(1,·)` 是通用潜伏 bug，
+  任何"某类恰好没出现"的语料都会踩）。
+- **结构性上限**（记下来备查）：God-AI 的 path/camp/hunt-commit 是逐帧记忆，学生只看单帧
+  ⇒ 部分模仿可能比两个原策略都差，热起只能"轻推"，不能"覆盖"。
+
+## §2026-11-21-goalnn-bc-cold-v2
+- **背景**：热起 BC 两次都炸（`g8-god-bc` ep1 0.14%、`g8-god-bc2` ep1 9.14%，而后者权重只动 **0.58%**）
+  ⇒ 结论：BC 梯度与"保持 it120 策略"近乎正交。改走**冷启动**（仓库已验证：`bc-v6-train` 随机起 → 1950 局 win 53.85%）。
+- **语料重采**（不能复用 g8 的 580 局 DAgger）：冷启动时语料**就是初始策略本身**，DAgger 那批 51% 帧来自输局、
+  且标签打在学生状态上（God 复现 60.5%）⇒ 天生"被逼到墙角"。
+  新语料 = `export-godai-labels.ts --action-v6 --wins 0 --near-miss-times 1`：
+  **420 局 / 251,665 帧 / 2.9GB**，教师胜率 **65.5%**（275 胜 / 128 基毁 / 17 命尽），
+  标签 move 36/24/20/20%、fire class2 8.8%、hold=1 13.6%，`data_fp = b0c65590…`。
+- **三条取舍**：
+  ① `--wins 0` 保留 God 输局 = **真防守样本**（不做人造加权）；
+  ② `--near-miss-times 1`（**关掉默认 2**）：判据是「环墙掉一格 OR 敌距基地 4 格内」，实测 16–50% 帧命中，
+     2× 等于把大半个语料翻倍；
+  ③ `weight_exponent: 0.3`：0 学成永不开火；1.0 让 fire 的**零样本类**拿 240× 炸主干（g8 第一轮的根因）。
+- **判据**：BC win ≥35% + cells ≥90 + 无整局级长停 ⇒ 接 PPO；<30%/cells<80 ⇒ 转 PPO + `demo_bc_coef`。
+- **勘误**：此前在 `g8-god-bc` 课程头与对话里说"教师采集器只写 legacy 2 头" —— **不对**。
+  `collect-godai.ts` 是 legacy，但 **`export-godai-labels.ts` 早有 `--action-v6`**（还带 near-miss 加权与 returns）。
+  以后不要再据此排除教师语料。
+- **产物**：`nn-training/curricula/g9-def-bc-cold.bc.jsonc`、`tmp/g9-bc-cold-collect.sh`（35 job × 12 seed，P=12）。
+
+## §2026-11-21-goalnn-bc-cold-1m
+- **动机**：`g9-def-bc-cold` 初版语料只有 **420 局 / 251,665 帧**（`data_fp b0c65590…`）。用户问
+  "样本量偏少？再采 36 seeds 凑到 1M"，与 `bc-v6-train`（447k 帧 × 80 epoch = 35.8M 通过量，
+  最终 win 53.85%）对照，25 万帧确实偏薄 ⇒ 扩到 **seed 1-48**。
+- **读数**：**1680 局 / 1,020,123 决策帧 / 12 GB / 1680 shard**，教师胜率 **68.2%**
+  （1145 clear / 452 基毁 / 83 命尽），标签 move 36/24/20/20% · fire class2 8.8% · class1 0 · hold=1 13.6%，
+  `data_fp = 15f9bf6a1ec16b77489d584deb5e65306b2749c23ddc45f5e5b6d70e3d6458c0`（校验 32.2 s）。
+  采集 **1m14s**（`xargs -P 12`，35 job × 48 seed）。
+- **"帧"是决策帧不是 tick**：God 走 `godHoldK=10` ⇒ ≈607 样本/局（局均 5467 tick）。写报告时别混。
+- **★ 硬约束：BC 节点 ≥32 GB**。1.02M × 17×26×26 `u1` ≈ 11.7 GB obs + 0.4 GB scal，按 `bc-v6-train`
+  峰值 ≈2.4× 估 ⇒ **25–28 GB 峰值**。Kaggle（16 GB）**必 OOM**；只有 16 GB 时把语料裁到 seed 1-28
+  （≈600k 帧 / 7 GB 数组）。**这条决定"能上哪跑"，比配方更卡。**
+- **课程同步改**（`g9-def-bc-cold.bc.jsonc`）：`epochs 60 → 30`（1.02M×30 = 30.6M 通过量，
+  与 `bc-v6-train` 的 35.8M 同量级）；`eval.every_epochs 5` 不变 ⇒ **总 eval 次数从 12 降到 6**，
+  择优粒度变粗是可接受代价（真正的判读本来另跑 2000000001+ 面板，不靠这个 700 局混合读数）。
+- **`--near-miss-times 1` 复核**：末关 frac **14.95%**（早关 1-3 曾 50.6%）。默认 3× 会让早关语料翻倍以上，
+  且**冷启动不需要守家帧超采样**（随机权重没有"该多看守家"的先验）。
+- **不变的三条门**：(i) win ≥35% · (ii) cells ≥90 · (iii) 20 局抽查中 ≥100 决策长停段 <5 局。
+  过门才接 PPO；<30%/cells<80 转 `PPO + demo_bc_coef`。**`bc-v6-train` 就是死在 (iii)**。
+- **状态**：课程已建、`test_jsonc_courses_load` 绿、**未开课**（按课程名在控制台起）。
+
+## §2026-11-21-goalnn-bc-hotstart-dead
+- **面板钉死**：classic35 · 35 关 × seed 1-20 = 700 局（hard / 3 lives / 0★）。
+  **anchor 现场重跑**（`eval-course-ckpt.ts` 277.1 s）：`g7-def.it120` 胜 **40.57%** · kills 13.71/局 ·
+  k/千 2.46 · cells **113.9**。⚠ 44.29%（744 局，seed 2000000001-20）是**另一个池**，不得与本节相减。
+- **结果**：`g8-god-bc`（加权 1.0 / lr 1e-4，ep24 停）胜 **0.57% 最高 / 0.15% 均值**、cells 33.9–51.2；
+  `g8-god-bc2`（加权 0 / lr 1e-5，ep25 停）胜 **9.14%（ep1）**、此后单调下滑到 0.29%。
+- **★ 两轮的差别只是"塌到哪儿"**（多数类基线：move 0.3492 / fire **0.8989** / hold **0.9107**）：
+  加权 1.0 ⇒ fire **0.8234（低于基线 7.6pp，乱开火）**、hold 0.8610（低于 5.0pp）⇒ 主干被 240× 零样本类权重带歪；
+  加权 0 ⇒ fire **0.8987（= 基线 0.02pp，永不开火）**、hold 0.9234（高于 1.3pp）⇒ 头精确退化成常数预测。
+  ⇒ **"少开火"是这份语料的损失最优解，"开火"却是唯一能赢的动作。**
+- **val 反向**：两轮 val_loss 都从 ~2.6/3.4 降到 1.6（−38% / −53%），胜率同时从 40.57% → 0。
+  **BC 的 val/acc 与胜负在这条任务上系统性反相关**，禁止再用它择优（§47 的 BC 版）。
+- **结构结论**：教师"少开火但打得准"靠**有状态瞄准**（目标锁定 / 路径预判 / hunt-commit），单帧学生学得到
+  "少开火"的边际分布、学不到"何时开火"的条件 ⇒ 问题在不**单帧可观测性**，不在类别不均衡（两种加权都试过）。
+- **判据沉淀**：热起 BC 若第一轮就塌，**先看每个头相对多数类基线的符号** —— 全头 ≥ 基线仍塌 = 学的是"平均动作"；
+  任一头 < 基线 = 加权带歪主干。本组是后者。
+- **流程教训**：bc2 的预注册 (i)「第一个 eval <40% 立刻停」在 ep1 就触发（9.14% vs 40.57%），却被拖到 ep25。
+  **判据写在文件里不算数，要在动作上生效。**
+- **下一步**：只剩 ① `PPO + demo_bc_coef`；② 冷启动 `g9-def-bc-cold`（1.02M 决策帧）。**不要再调 BC 超参。**
+- **产物**：结课报告写回 `nn-training/curricula/g8-god-bc.bc.jsonc` / `g8-god-bc2.bc.jsonc`；
+  账本 `docs/nn/experiments.md` §155。
+
+## §2026-11-21-goalnn-bc-cold-dead-rl-handoff
+- **面板钉死**：classic35 · 35 关 × seed 1-20 = 700 局（hard / 3 lives / 0★）。BC 的 eval 与 anchor
+  **同池同 seed0** ⇒ 本轮读数可直接相减（前几轮要绕开 744 局池的 44.29%，本轮不用）。
+- **结果**：`g9-def-bc-cold`（1680 局 / 1.02M 决策帧、`weight_exponent 0.3`、`value_coef 0.0`、56 epoch）
+  700 局池胜率 **ep4 0.71% 最高 / ep56 0.14% 末态**，55 个 eval 点从未越过 1%。
+  同期 `train_loss 1.30→0.76`、`val_loss 1.11→0.78`、三头 acc 全升。**第三次出现"训练面健康、行为零"**。
+- **★ 纠错（方法层面，代价最高的一条）**：`arch_meta.build_ppo(weights_path)` **只按 arch 建模、不装载权重**
+  （函数体只有 `return model_cls(**read_arch_kwargs(path))`）。任何"用权重做探针"的脚本必须自己
+  `load_state_into(model, path)`；漏掉就是在测**随机初始化模型**，而 BN-free ConvMixer + GAP 的随机网
+  对任何输入都输出近似同一条 hidden ⇒ argmax 恒定，极易被误读成"策略退化成常数"。
+- **★ 新判据（可复用）**：**逐帧教师一致率不是胜率代理，符号可能反**。
+  同 1911 帧：ep56（胜 0.43%）move/fire/hold 一致率 **0.843/0.914/0.962**；
+  `def.it120`（胜 **40.57%**）只有 **0.557/0.816/0.910** —— 低 27pp。
+  ⇒ BC 侧的择优/判死**只能用同池胜率**，禁 acc / val_loss / 教师一致率（§47 与 §155 的第三次重复）。
+- **BC 侧的结论已封口**：off-policy 逐帧模仿学到"状态→方向"的局部映射（远高于先验基线 +40.7pp），
+  学不到闭环纠错（学生从未见过自己诱导出的状态）。**不要再调 BC 超参/语料规模/权重指数。**
+- **接力**：`nn-training/curricula/g9-def.jsonc` 已立 —— g7-def 逐字复用（reward 1688 项展开 / 71 params /
+  terminal 全同，已用 `load_course` 逐字段 diff 证明），只改 **`bc` → ep55** 与 **`kickstart_ref: false`**
+  （它是把 KL 拴在 `bc` 快照上的缰绳：g7-def 的 ref 是好策略、有益；此处 ref 是 0.43% 的解、有害）。
+  `iters 200 / max_hours 24`（判死点 it100），`breakers_off: true`（换管线起点首轮 KL 必爆表）。
+- **判据（预注册）**：it100 时 700 局池 ≥ **10%** 且 cellsVisited ≥ **60**（起点 28.8）；
+  **it20 rollout 胜率仍 <1% 且 cells <40 ⇒ 当日可判"BC 起点不值得磨"**（对照：g7-def 好起点 it1 即 0.268、it5 0.413）。
+- **账本**：`docs/nn/experiments.md` §156。
+
+## §2026-11-21-goalnn-demo-bank-defense-only
+- **用户裁定**：「为什么需要 70k 普通块？普通块的场景和语料，每一轮自己 rollout 就有了呀。」
+  ⇒ **对**，普通块删掉。三个更称职的承担者：① 自 rollout 是 on-policy 的普通状态、advantage 已在
+  那里做完信用分配；② `kickstart_ref` 的 KL 缰绳已包住"别忘掉起点行为"；③ 普通状态上加 CE 只是
+  让教师项与 advantage 抢梯度。教师样本只该花在 **rollout 采不到的状态**：学生很少走到"基地被压
+  而它在近处"，走到了也守不住 ⇒ 那里 advantage 全负、**没有正样本**，教师的动作是唯一正样本源。
+- **bank = `s38≥0.20 ∧ s17×39≤12 格 ∧ outcome=="stage_clear"` 全取 86,596 帧**（1.00 GB）。
+  不按动作筛（教师在该子集朝基地 53.5%/背离 46.5%，近抛硬币 ⇒ 筛出来只是"一半时候的选择"）；
+  排除 `base_destroyed` 局（压力子集里 27–30% 是教师防守失败的过程帧）。
+- **★ 系数 0.005，不是 0.05–0.1**：用户区间源自「CE≈1 对 value≈0.25」那把尺，它假定学生是**BC
+  策略**。本课起点是 RL 策略 + logits 过置信（std≈10 / absmax≈40）⇒ 实测 `demo_bc` 均值 **7.93**。
+  且 **loss 值不能用来标定**（CE 对 logits 梯度有界，值大 ≠ 梯度大）⇒ 改量**梯度范数**：
+  ‖g_demo‖ 3.72e3（128 帧）vs ‖g_ppo‖ 2.09e2（1024 帧）= 每样本 **143×**；coef 0.08 ⇒ **142.7%**（夺权）；
+  目标 5–10% ⇒ [0.003, 0.006]，取 **0.005（≈8.9%）**。it10 允许一次性提到 0.01。
+- **★ 顺带量化了 g7-def 的原始假设**（86,596 帧上 move argmax，基地 row 24 ⇒ down=朝基地）：
+  学生 up **51%** / down **17%**；教师 up 19% / down **37%**
+  ⇒ 基地被压且玩家在近处时**学生一半以上时间在往远离基地的方向推**。
+- **★ 纠一条我自己的跨池误用**：runner eval 用 seed 2000000001-20，BC 的 `bc_eval` 用 seed0=1，
+  两池不可相减。同池 g7-def：**it120 44.43% → it190 39.14% → it380 36.86%**
+  （k/千 2.65→2.40→2.18、胜局拍 6479→6838→7358、丢基地 49.6%→52.7%→57.7%）。
+  上一版把 "it0=40.57%"(seed0=1) 与 "it190 39.14%"(2000000001) 写在同一句，已改正。
+- **账本**：`docs/nn/experiments.md` §157（立课 + 三处代码修复 + 系数推导）与 §158（语料量化）。
+
+## §2026-11-21-goalnn-demo-bank-96seeds
+- **用户纠正**：「使用其它 seeds 补充采样呀！」—— 我上一版写"池子已基本取尽"是**错的**：
+  取尽的只是**这 48 个 seed**（1–48 / 1680 shard），不是这一筛选口径。放宽阈值（改状态定义）
+  与加 seed（同口径更密）是**两件事**，我把后者漏了。
+- **扩样**：`tmp/g9-demo-collect2.sh` 补 seed 49–96（参数与 g9-bc-cold 逐字相同，P=16），
+  **94 秒**跑完 ⇒ 3360 局 / 96 seeds / 35 关。防守候选 **86,596 → 175,113（2.02×）**，
+  npz 41.8 → **84.7 MB**，上设备 obs 1.00 → **2.01 GB**（uint8 常驻，16 GB 卡占 13%）。
+- **★ 为什么扩 seed 比抽更多帧更有价值**：同一局内帧强时序相关 ⇒ **有效样本量 ≈ 局数**。
+  贡献局数 **1008 → 2010**（`stage_clear` 且出现压力帧的局），教师项的聚类方差才真的减半；
+  帧数只是把同一批局算得更细。分布稳定性同时校验过：move 边缘逐项差 **<0.4pp**、
+  s38 均值 0.476 / 到基地 6.6 格 / 朝基地 53.5% 与 48-seed 版本一致 ⇒ **同分布更密，没换口径**。
+- **轮替结论反转**：每 iter 抽 12,288 帧（96 mb 步 × 128）⇒ 200 it **14.0 遍**（原 28.4）、
+  500 it **35.1 遍**（原 71.0）。⇒ ① 200 it 保持 `demo_per_mb 128` + `coef 0.005` **不动**；
+  ② 上一条"扩到 500 it 就把 per_mb 砍到 64"**作废**（那条是为了把 71 遍压回 28 遍；现在 500 it
+  只有 35.1 遍，而砍 per_mb 会让教师项梯度减半 ⇒ 得把 coef 抬到 0.010 重标定，不划算）。
+- **每关刻意不均衡**（按教师实际遇压次数分配）：s26 8.66% / s32 8.04% / s24 6.50% 最厚，
+  s34 **0.23%（401 帧 / 23 局）**最薄 —— s34 在 96 个 seed 里只有 23 局产生压力帧，
+  是"教师基本不允许基地被压"，不是采样不足；在此处人为加权 = 教一个教师身上不存在的先验。
+- **账本**：`docs/nn/experiments.md` §158 补三。课程：`nn-training/curricula/g9-demo.jsonc`。
+
+## §2026-12-02-p4c-option-low-lr3e5
+- **触发**：ent0 / ent0b 跑满 21 / 20 轮，rollout winRate 斜率 +0.20 / +0.09 pp/it（SE 0.21 /
+  0.23），G3 哨兵全负且从未触发 700 局升级；参数侧 `low_head` 0→0.88、主干 2.3% 说明头在动，
+  但每轮 KL ≈ 2e-6（target 0.02）⇒ 更新量太小，继续跑下去只是把熵磨到 0。
+- **决定**：新课程 `hier-option-low-lr3e5`，与 ent0 唯一差异 = `lr: 3e-5` + 新种子流
+  `paired_rotate_seed: 20261205`（20261202/03/04 已占用）+ 新 out/traj/backup（§15.5）；
+  α/epochs=4/mb=1024/γ/λ/ENT_COEF=0/seed_rotate=2/奖励/冻结上层/warmstart 逐字不动。
+  单变量对比：1e-5 是停滞端、1e-4 是 it1 崩坏端（§187），3e-5 取几何中点。
+- **被否决**：① 就地改 ent0 / ent0b 的 lr（违反 §15.5，且会把两条已完成腿的语料血缘搅混）；
+  ② 同时抬 epochs 或 mb（两变量，KL 上去了也分不清是谁的功劳）；③ 复用一个已占用的
+  seed 流（§15.1 闭环语料纪律）。
+- **观察窗**：KL 进 0.005–0.02；>0.05 立即停腿。判决仍为 700 局配对 vs v6-contract（LCB>0），
+  三腿不同种子流不得互比。
+- **验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
+  lr=3e-5 / seed=20261205 / reward 368 项 / terminal 4 项。
+
+## §2026-12-02-p4c-option-low-wall10
+- **触发**：option-low 的奖励公式里 `wWallKeep*baseWallIntact` 满额 208（26×8），是 `wWin`(80)
+  的 2.6 倍；实测 280 局 ticks p50=4018、kills mean=16.2、胜局 ticks p50=4596。怀疑守墙奖励把
+  「墙别破」排在「清场快」前面，压制击杀与耗时。
+- **决定**：新课程 `hier-option-low-wall10`，**唯一变量** `wWallKeep: 26 → 10`（满额 80，与 wWin
+  等权）。formula 串逐字不动（只动参数，reward_fn 结构不变）；lr 保持 1e-5，**刻意不与
+  lr3e5 的 3e-5 叠加**，两条并行腿各自单变量、互相正交；新种子流 `20261206` + 新路径（§15.5）。
+  `course_fp` 实测 `aec181ce…` ≠ ent0 `24efb128…`。
+- **被否决**：① 加 `wPace`/`wSpeed` 磨耗时——280 局里毁局 ticks p50=2886 比胜局 4596 更短，
+  配速项会给「快速送死」更高分（kills 10 仍能拿满），送死套利；wSpeed 是终端脉冲，§144/g6
+  已证稀疏终局下不可学。② 同时抬 wPickup（双变量）。③ 把 pickup 写成主门（违反「拾取只是
+  最低阶链路自检」）。
+- **预注册**：主判仍是 G3 700 局配对 LCB>0；次读数（ticks/kills/pickup/基毁率）只作探索性
+  并列，不作判决。人工停止：基毁率连续 2 点 >0.50 或 winRate 连续 2 点 <0.40 ⇒ 守墙必要，
+  停腿回填结论。
+- **验收**：`test_course_modes` + `test_course_openable` 19 pass；`load_course` 回读
+  wWallKeep=10 / lr=1e-5 / seed=20261206 / reward 368 项 / terminal 4 项。
+
+## §2026-12-06-p1b-heatmap-goal-head-fail
+- **口径**：`tmp/goal-labels/` 全量 49,083 decisions；5 折按局 grouped / 按关分层；2 epochs、
+  batch 256、约 200K 参数；U-Net 与 GAP 同 seed；target 改 26×26 高斯 heatmap（sigma 0.8、
+  pos_weight 5）+ slot-specific type 头；unknown/invalid 只 mask。预注册门见
+  `plan/spatial-goal-set-policy.plan.md` §5.2。
+- **结果（5 折均值）**：U-Net AP DEFEND/ATTACK/PICKUP/CARVE = 76.6/53.4/61.6/27.4（4/4 过门）；
+  top1 54.0%（门 <37.3%）；target hit@1 16.5%（门 ≥50%）；距离中位 3.8（门 ≤1）；
+  set P/R 14.5/9.5%（门 ≥50%）；exact2 0.16%（常量 4.31%）。GAP：AP 77.0/53.0/60.7/27.4；
+  top1 52.6%；hit@1 24.0%；距离 4.4；set P/R 19.8/13.3%；exact2 0.24%。
+  **两臂均不过门；U-Net 仍无定胜证据。**
+- **事后饱和诊断（非预注册门；前 2 折、6 epochs、U-Net）**：AP 升至 81.0/57.1/70.8/29.7；
+  hit@1 37.9%、距离中位 1.5、set P/R 25.6/18.1%、exact2 0.64%；**top1 仍 54.0% 不变**。
+  ⇒ target 定位欠训练（更多 epoch 可能接近 hit/距离门），但**槽位/类型赋值与集合输出是结构瓶颈**，
+  加 epoch 不会自动过门；exact2 仍低于常量基线。
+- **标签缺陷**：PICKUP 的 `cellOf(..., TANK=32)` 取 2×2 footprint 右下格，obs ch12 只标左上格；
+  3,941 个 PICKUP 中 84.5% 固定 (+1,+1) 偏移；ATTACK/CARVE 对齐 100%。
+  下一语料必须统一角点约定（改 extractor，不动 obs schema），并作为新实验重跑（§15.5）。
+- **决定**：**P1b 未过；P2 继续暂停，不烧 RL。** 不据此否决 goal-set 假设；下一步 P1c 需新 prereg：
+  ① 修 PICKUP 角点并重导标签；② per-slot 类型先验/校准 + Hungarian/set-prediction 仅消融；
+  ③ 目标指标拆分静态/实体目标与未来位置目标，新门重跑前预注册。
+- **产物**：`tmp/p1b/`、`tmp/p1b-gap/`、`tmp/p1b-sat/`；`nn-training/probes/p1b_goal_head.py`、
+  `nn-training/probes/p1b_gate.py`；`docs/nn/experiments.md §217`。
+- **违反后果**：把 6-epoch 诊断的 hit@1 上升当成 P1b 过门，会跳过槽位/集合瓶颈直接烧 RL；
+  继续用 PICKUP 的 (+1,+1) 标签评估 exact-cell，会把系统偏移误判成模型定位失败。
+
+## §2026-12-06-p1c-v2-probe-fail
+- **口径**：`tmp/goal-corpus-v2/`（x89，169,958 samples，`labelVersion=v2.4`）；
+  U-Net，3/5 折按样本量平衡、2 epochs、batch 256；Goal-aux vs Flat Human Action BC。
+- **结果**：action exact **0.8184 vs 0.8055（+1.29pp，3 折同向）**；AP 7/7 过
+  （PICKUP 0.620 / DEFEND 0.457 / NAV 0.861 / FREEZE 0.990 / CARVE 0.274 /
+  SHOOT 0.770 / HUNT 0.796；IDLE 0.519 只报）；target hit 0.122、dist 中位 4.0；
+  set P/R 0.070/0.107（门 0.40）⇒ **target/set fail**。
+- **判决**：**P1c 未过**；v2 标签有信号且 goal-aux 对动作有正增量，但空间 target/集合
+  在 2 epochs 下不可用。**不进 P2/P3，不烧 RL。**
+- **下一步候选**：① 2 折 × 6–8 epochs 饱和检查（P1b 曾 2ep 16.5%→6ep 37.9%）；
+  ② target 指标拆“静态/当前可观测”与“未来/回顾”，DEFEND 中点不按 hit 判；
+  ③ 若欠训练，再改 heat head 条件/容量。
+- **产物**：`tmp/p1c/report.json`、`nn-training/probes/p1c_v2_goal_action.py`、
+  `docs/nn/experiments.md §219`。
+- **违反后果**：把 +1.29pp 动作增量当成 goal-set 可交付，会跳过 target/set 失败直接进 P2；
+  用 2 epochs 的 target hit 否定标签假设，会重复 P1b 的“欠训练 vs 不可学”混淆。
+
+## §2026-12-07-idle-not-goal
+- **决定**：IDLE 不再是 goal 类型。P1c / 后续 goal 头用 **7 类**
+  （PICKUP/NAVIGATE/DEFEND/FREEZE/CARVE/SHOOT/HUNT）；“无目标”由全零 presence 表示。
+  本条取代 §2026-12-07-p1c-spawn-target-prereg 中“PICKUP/DEFEND/IDLE 逐 tick”的 IDLE 部分。
+- **理由**：IDLE 是残余类——只有该 tick 无其他任何标签，且不开火、不位移、无基地威胁
+  才给（`export-goal-labels-v2.ts` 的 `labels[i].length > 0 continue`）；target = 玩家
+  当前格，是自指而非可追求目标；执行层没有 IDLE 动作，hold 已由 action 头从人类动作学。
+  它可作为 state 诊断，但不进 goal 集合，也不该有 heat/target 门。
+- **执行**：`tmp/goal-corpus-v2` 的 `label_valid` / `label_cell` 第 8 列**暂时保留**
+  （诊断用）；P1c 只取 `[1:1+TYPE_DIM]`，TYPE_DIM=7。**不为它单独重导 89 shards**；
+  下一次因其他原因重导语料时升 v2.9，从 schema 去掉 IDLE。
+- **门**：target 门移除 IDLE；PICKUP/DEFEND 逐 tick、SHOOT/HUNT 开火帧口径不变；
+  AP/set/action 门不变。
+- **纪律（重要）**：本修订发生在看到 8 类确认折 IDLE target 15.5%（<40%）之后，
+  理由是定义冗余，**不是放宽门**。P1c 整体仍 fail（fold 3–4 set P/R 13.0/19.4%；
+  动作 Goal 0.8054 vs Flat 0.8072，−0.18pp），不得据此宣称 P1c 过。
+- **确认状态**：7 类 fold 3–4 已重跑（`tmp/p1c-spawn-confirm-7cls/`）：SHOOT **41.85%**
+  （门 ≥40）、HUNT **48.09%**（≥25）、中位 **1.0 / 0.5**（≤3）；PICKUP 48.3%、
+  DEFEND 59.6%；AP 7/7；set P/R **14.4/20.1%**；action **0.8021 vs Flat 0.8072**
+  （−0.51pp）。⇒ 开火帧 SHOOT/HUNT 的 target 门确认通过；PICKUP/DEFEND hit 过
+  （per-class 中位距离未单独落指标）；但 **P1c 整体仍 fail**。8 类同折读数
+  （SHOOT 41.6 / HUNT 48.4 / 中位 1.0、0.5）只作对照，不能替代 7 类确认。
+- **产物**：`nn-training/probes/p1c_v2_goal_action.py`、`tmp/p1c-spawn-confirm-7cls/`、
+  `plan/spatial-goal-set-policy.plan.md §5.2b`、`docs/nn/experiments.md §225`。
+
+## §2026-12-07-p1c-action-prereg
+- **背景**：P1c action 门在 7 类确认折为 0.8021 vs Flat 0.8072（−0.51pp）；差额全在
+  move（−0.54pp），fire/hold 持平。诊断：action head 只吃 ctx，goal 头是并行辅助头；
+  辅助损失未加权（goal 总 loss ~1.88 vs flat action ~0.64）；且两臂 sampler RNG 未配对。
+- **决定**：按新预注册做 4 臂复验（F Flat / W Goal-weighted / G Goal-conditioned /
+  D Goal-detached），5 折 × 4 epochs，固定 λ（type 0.2 / heat 0.1 / slot 0.1）、
+  `--pair-rng`、`--action-goal`。主臂 G；主判据 G vs F 均值 Δ exact ≥ +1pp 且
+  配对 95% CI LCB > 0；W 只作 secondary，D 只作诊断，不替换 G。
+- **纪律**：这是新实验，不改变 P1c 旧门与判决；λ 只按分项 loss 比例定，不按 action
+  读数调；失败则记录“action usefulness 未确认”，不放宽 +1pp，P2 继续暂停。
+- **结果（4 epochs，G vs F）**：F 0.8149；G 0.8214；Δ **+0.66pp**，配对 95% CI
+  [**−2.15, +3.46**] ⇒ 门 **fail**。逐折 −0.47 / −0.16 / −0.45 / **+4.69** / −0.33；
+  fold 3 的 ep3→ep4 单折跳升（0.8072→0.8467）驱动均值，去掉该折约 −0.35pp。
+  G 的 ep3→ep4 均值 +0.92pp ≥0.2pp ⇒ 触发预注册的 G/F 6-epoch 延长；W/D 继续跑。
+- **6-epoch 延长结果**：F 0.8147；G 0.8393；Δ **+2.46pp**，配对 95% CI
+  [**−1.28, +6.21**] ⇒ mean ≥+1pp 但 **LCB<0，门 fail**。逐折 +1.12/+1.51/−1.00/
+  +6.94/+3.75；前 4 个 epoch 与 4ep 运行逐折完全一致（干净续训）。+2.46pp 是
+  **未确认信号**，不放松 LCB>0；要确认需更多折/seed 的新预注册。
+- **W/D 4ep 消融**：W（只加权）0.8170，Δ **+0.21pp**，CI [−1.51, +1.94]；D（detach）
+  0.8149，Δ **0.00pp**，逐折逐指标与 Flat 完全一致（验证 detach/pair-rng 无旁路）。
+  机制：aux 梯度 only（W）≈0；无 aux 梯度、无通路（D）= Flat；正信号只能来自
+  **goal→action 通路**（G），但 5 折 CI 含 0 ⇒ action 有用性未确认，P1c 旧判决不变。
+- **产物**：`plan/spatial-goal-set-policy.plan.md §5.2b`、
+  `nn-training/probes/p1c_v2_goal_action.py`、`nn-training/probes/p1c_action_pair.py`、
+  `tmp/p1c-action-*/`、`docs/nn/experiments.md §226`。
+
+## §2026-12-07-p1c-x104-action-passed
+- **背景**：§2026-12-07-p1c-x104-v29-prereg 的三 seed 确认跑完（6/6 job exit 0，云机 cuda-dp）。
+- **结果**：fold 内 3-seed 平均后，`act_exact` flat 82.74 → goal 86.60，
+  **Δ +3.86pp，配对 95% CI [+2.45, +5.28]** ⇒ 预注册门（≥+1pp 且 LCB>0）**PASS**。
+  逐折 5/5 正（+3.31/+5.13/+4.91/+3.57/+2.40）；逐 seed +2.42/+4.53/+4.64，
+  15 个 fold×seed 中 14 正。move +4.00pp，fire/hold 持平。
+- **未过**（同一预注册的必报项）：PICKUP hit 12.7% / DEFEND hit 34.2%（≥40 门）、
+  set P/R 7.0/10.0%（≥40 门）。AP 7/7 与开火帧 SHOOT 41.2% / HUNT 51.2% 过。
+- **决定**：P1c 主判据过 ⇒ 走 §5.2c Step 4 的确认分支，进入**结构化 slots + set 头**；
+  **P1c 整体仍判 fail**（target PICKUP/DEFEND + set），P2 继续暂停到 set 过门。
+  不因 action 过门而把 set 门降级。
+- **机制解读**：heat/target 头在长训下退化（同语料 2ep PICKUP 0.483 → 6ep 0.13–0.18），
+  而 action 收益随训练增长 ⇒ 正信号来自 goal→action 通路（与 §2026-12-07-p1c-action-prereg 的
+  W/D 消融一致），target/set 需要结构性替换而不是加 epochs。
+- **代码一致性注**：云端 code.zip 与工作区逐字节一致；期间改动只有 `--workers` /
+  `--device cuda-dp` / CUDA 设备修复。两个 flat 提交于 `--workers` 之前，但已实测
+  `--workers 0` vs `2` 同折同 epoch **全指标逐位一致**，且 DataLoader `_base_seed` 无条件取自
+  `train_gen` ⇒ shuffle 序列不受 workers 影响、配对完好。
+- **产物**：`tmp/p1c-x104-s{seed}-{flat,goal}/`、`tmp/p1c-action-pair-x104-3seed.json`、
+  `tmp/p1c-wk{0,2}/`（workers 等价性）、`docs/nn/experiments.md §227`、
+  `plan/spatial-goal-set-policy.plan.md §5.2c Step 2 结果`。
+
+## §2026-12-08-p1d-confirmed-p2-open
+- **背景**：P1d core5 确认（3 seeds × 5 折 × 6ep，同 split）此前只有 set 两门过、action 门因
+  「flat 臂与 goal 臂被调度到不同腿」而记「未测到」。2026-12-08 00:40 用 paddle 腿把两条被污染的臂
+  重测成同腿配对（`3f847c3f54f76028` flat s20261207 / `29c798b0a3d2ced9` goal s20261208）。
+- **读数**：core5 **P 48.85% / R 54.81%**（15/15 折 ≥40%，最低 P 43.13%）；分科 `hit_PICKUP` /
+  `hit_DEFEND` 15/15 折 ≥40%（最低 52.97% / 46.44%）；action Δ(act_exact) 逐 seed **+2.43 / +2.29 / +0.72pp**
+  ⇒ 3-seed **+1.81pp，95% CI [+0.08, +3.55]**。
+- **决定**：
+  1. **P1 门绿 ⇒ P2 放行**（plan §5.3）。放行不改变任务侧口径，也不改任何旧门阈值。
+  2. **P1d-3（4-slot 结构改造）不启动**：其触发条件（core5 3 seeds 仍 <40%）不成立。
+  3. **配对纪律（新硬规）**：`goal` 与 `flat`（以及任何 A/B 臂）**必须同 backend、同卡数**；
+     跨腿配对会系统性压低 Δ 0.3–1.1pp（实测同臂 1.18→2.29、0.40→0.72），属测量污染而非能力差异。
+     调度层不保证这一点（claim 只看谁先到），所以**发配对实验前先让非目标腿的节点离线**、
+     用 `--out …-leg2` 这类可自证的名字区分，结果表必须标「腿/设备」。
+  4. **腿间差异登记**：同 seed 同 split 换腿，core5 P 差 ~3pp（20261208 torch 45.95% vs paddle 48.84%）、
+     act 差 ~0.3pp ⇒ set 侧读数不许跨腿横向比较，只许同腿对比或标腿。
+  5. P2 期 action 门降为护栏「同腿 Δ 不为负」；`+1pp 且 LCB>0` 只用于 P1 验收，不再当进门槛。
+- **被否决**：① 按 `+1.34pp / LCB −0.54` 判 P1d 失败（那是跨腿污染读数，不是能力）；② 加第 4 个
+  seed 把 LCB 顶过 0（预注册写「未确认即不加」，且已确认，加 seed 属挑读数）；③ 用 0.70 type 阈值
+  或调 λ 让 action 门更好看（test-set tuning）；④ 让调度层「配对亲和」自动解决（hub 只管派发，
+  不知道实验设计；能力在发布侧，不该下沉到 hub）。
+- **落点**：`plan/spatial-goal-set-policy.plan.md`（头部状态 + §5.2c 结论 + §5.3）、
+  `docs/nn/experiments.md §232/§233`、`tmp/analyze-p1d-flat-delta.py`（配对 Δ 脚本）。
+
+## §2026-12-08-c8-error-injection-envelope
+- **背景**：P2 步骤 5（C8 复合误差诊断）一直未做；P3 要训低层，需要一个「目标要多准才够」的量化门槛，
+  否则无法判断 P1d 的格级误差会不会直接吃掉完成率。
+- **决定**：
+  - **主判口径写死**：污染注入后，成功 = 玩家 2×2 足迹覆盖**原正确格**；「到达被污染的格」不计完成
+    （否则污染越狠分越高）。
+  - **容差包络作为 P3 门槛**：格级误差 0 格要求 ≥80%（现基线 88.2%）、±1 格 ≥70%、召回不许丢整集、
+    目标寿命 ≥300 拍。低层 BC 的 goal-conditioned 输入必须让执行器在 ±1 格内仍能完成（否则
+    P1d 的 heat argmax 误差会直接吞掉一半完成率）。
+- **读数**（68 局/臂，35 关 × 2 seed × 1 目标，3,000 拍，无敌人，零 RNG）：
+  | 臂 | 完成 | 均拍 |
+  |---|---:|---:|
+  | 基线 | 88.2% | 209 |
+  | 偏格 1 / 2 / 3 / 5 | 41.2 / 26.5 / 20.6 / 23.5% | 216–243 |
+  | 换类 DEFEND / CARVE | **88.2%（逐位相同）** | 209 |
+  | 空集 | 0% | — |
+  | 寿命 60 / 150 / 300 拍 | 0 / 42.6 / 85.3% | — / 164 / 201 |
+- **判读**：① 格级精度是硬约束（偏 1 格 −47pp，其中 41% 的「完成」还是路径经过真格）；
+  ② v1 对**空间目标**的 type 不敏感 ⇒ 空间类错免费，类错成本只在 SHOOT/HUNT/PICKUP 完成口径上；
+  ③ 召回比精度致命（空集 = 0%，执行器不会自己找事）；④ 目标寿命 150 拍腰斩、300 拍基本无损。
+  与 §2026-12-08-goal-ttl-negative 相容：TTL 输在抢执行时间，不是预算不足。
+- **被否决**：① 用「到达污染格」当完成（污染越狠分越高，方向反了）；② 用 3 目标/带敌人面板做 C8
+  （仲裁与死亡会混入误差信号）；③ 把 ±1 格容差直接放宽进执行器（那是改判定，不是诊断）。
+- **边界**：68 局单面板；无敌人；偏格 5 非单调（越界改左移 + 路径经过）；换类只测两种空间类，
+  SHOOT/HUNT ↔ 空间类混淆未测。
+- **落点**：`tools/sim/goal-floor.ts`（`--c8`/`--c8-arg`）、`docs/nn/experiments.md §238`、
+  `docs/nn/p2-executor.md §5`、`plan/spatial-goal-set-policy.plan.md §5.3 步骤 5`。
+
+## §2026-12-08-p3-low-bc-first-run
+- **背景**：P2 的机制项收口后（A1 ✅、C6 ✅、C8 ✅、调度层 TTL/cadence 两个负结果），瓶颈定位到
+  **命中转化与存活**（204 局 87 dead、840 命中、1.7 击杀/局；C8 显示目标正确时导航 88.2%）——
+  这是规则执行器学不会的部分，转 P3 步骤 1（低层 BC）。
+- **语料**：`tmp/goal-corpus-v2-x117`（v2.9，117 局 / 252,586 samples；`DECISIONS §2026-12-08-human-corpus-x117`）。
+- **job（6 个，均双后端 manifest `scripts.torch`+`scripts.paddle`，节点按自身 backend 选腿；`--restore-inplace`）**：
+  `7f5b00776531edf4` s20261206-flat、`33eb9dd6588b55ec` s20261206-goal、`82cee970267729c4` s20261207-flat、
+  `d8f2878b137a94af` s20261207-goal、`6caf8762362d2bd5` s20261208-flat、`b284651b289d60fd` s20261208-goal。
+  参数：`--folds 5 --epochs 2 --arms unet --pair-rng --split-seed 20261207 --export-weights …`。
+- **判据（预注册 `P3_lowBC_v1`）**：goal vs flat 的 action exact，同 fold 内先对 3 seed 平均再配对 t；
+  门 = Δ ≥ +1pp 且 95% CI LCB > 0；move/fire/hold 分项必报不设门；闭环面板本轮不做。
+- **边界**：flat 的 `0/70` idle 自锁是**基线失败模式**，不得当「goal 层无用」的否证；若本轮 flat 仍自锁，
+  单开 DAgger 预注册，不混在这轮改配方。weights 只导 fold0，闭环用前需确认 backend 与 TS 加载器一致。
+- **落点**：`tmp/spatial-goal-prereg.v1.json`（`P3_lowBC_v1`）、`plan/spatial-goal-set-policy.plan.md §5.4 步骤 1`。
+
+## §2026-12-08-p3-lowbc-verdict-fail
+- **预注册**：`P3_lowBC_v1`（x117 / 5 折 / **2 epochs** / 3 train seeds / dual backend / pair-rng），
+  门 = 同 fold 先对 3 seed 平均再配对 t，Δ act_exact ≥ **+1pp** 且 95% CI LCB > 0。
+- **结果（6 个 job 全部回传，cuda/torch 腿）**：Δ = **−0.41pp**（sd 0.18pp，**95% LCB −0.63pp**），
+  5 折全负、3 seed 全负；分项 move **−0.42pp**、fire −0.01pp、hold −0.05pp
+  ⇒ **差距全在移动头**，开火/转向持平。
+- **判**：预注册门 **FAIL（且方向为负）**。goal 条件在本预算下**没有**带来低层动作增益。
+- **不得过度解读**：此前「P1d +1.81pp」是 **6 epochs / x104** 的同腿配对；本轮是 **2 epochs / x117**。
+  epoch 与语料是唯一显著差异 ⇒ 先做**预注册的 6-epoch 敏感性对照**（同 split / 3 seed / 同门），
+  再决定是「改注入方式」还是「放弃 goal 条件低层」。**不据本轮宣布 goal 层无用。**
+- **附带确认（产物闸生效）**：本轮 6 个 job 全部带全路径产物清单，`artifacts` 三项齐全、
+  `artifacts_zip_b64` 有值 —— `§2026-12-08-artifact-silent-loss-guard` 的三道闸在真机验证有效。
+- **落点**：`docs/nn/experiments.md §240`、`tmp/p3-low-v2-s<seed>-<arm>/report.json`、
+  预注册 `tmp/spatial-goal-prereg.v1.json::P3_lowBC_v1`。
+
+## §2026-12-08-p3-lowbc-actiongoal-missing
+- **事实**：`P3_lowBC_v1`（2ep）与 `P3_lowBC_6ep_sensitivity_v1`（6ep）的 goal 臂 argv 里都**没有**
+  `--action-goal`。该模型的 `forward` 在缺省下算 `action = action_head(ctx)`，goal 特征只喂
+  type/heat/slot 三个辅助头 ⇒ **动作头从未看到目标**，这不是「goal 条件低层」的实验。
+- **证据（6ep，同一 GPU 腿）**：flat `0.8273 → 0.8617`（+3.44pp），goal `0.8232 → 0.8238`（+0.06pp），
+  Δ 由 2ep 的 −0.41pp 扩到 **−3.79pp**（逐折 −3.79 / −2.50 / +1.25 / −7.64 / −6.29pp）。
+  与「goal 臂只是多了辅助损失、动作通路完全相同」的预测一致：多训练只帮了 flat。
+- **判**：两条旧判定（2ep/6ep 的「goal 不如 flat」）**作废**，不得作为「goal 层无用」的证据；
+  它们现在只算「+aux loss（type/heat/slot）对动作精度的消融」，且该消融的结论是**负作用**。
+- **纠正**：新预注册 `P3_lowBC_6ep_actionGoal_v1`（goal 臂带 `--action-goal`，6ep/5 折/3 seed，
+  门与旧版相同：Δ ≥ +1pp 且 95% LCB > 0），job `4e78eebdbca9aa0e` / `5c843b6541fa2a10` / `755d7f62ab771a3b`。
+  另按用户要求取消了不再需要的 `33919141539ab945`（208-goal 无 AG，仍在排队）。
+- **教训（写进流程）**：提交训练 job 前必须核对 `--modes goal` 是否配 `--action-goal`；
+  只改 `--modes` 不会改动作头的输入通路。后续可加一条提交前自检（goal 臂缺 AG 直接拒绝发布）。
+- **落点**：`tmp/spatial-goal-prereg.v1.json::P3_lowBC_6ep_actionGoal_v1`、
+  `docs/nn/experiments.md §240`（待补：该条目的 6ep 段标注「配置错误，作废」）。
+
+## §2026-12-08-closed-loop-flips-action-exact
+- **实验**：用已训好的 6ep 权重直接跑闭环（`goal-floor.ts --policy-flat <weights>`，
+  35 关 × 2 seed = 70 局/臂，2400 拍，真关卡敌人）。四臂：flat206 / flat207 / goal+AG206 / goal(无AG)206。
+- **读数（逐拍 exact 更高的臂，闭环反而更差）**：
+
+| 臂 | 逐拍 act_exact | 胜 | 均击杀/局 | 均掉命/局 | 超时 |
+|---|---:|---:|---:|---:|---:|
+| flat 206 | **0.8617** | 0/70 | **0.14** | 0.57 | 49 |
+| flat 207 | 0.8423 | 0/70 | 0.04 | 0.60 | 49 |
+| goal+AG 206 | 0.8276 | 0/70 | **1.59** | **0.11** | 54 |
+| goal 206（无 AG） | 0.8238 | 0/70 | **1.61** | 0.14 | 56 |
+
+逐关看同样成立：stage1 目标臂 4.5–5.0 杀、flat 0–1.5；stage4 目标臂 2.5–4.5 杀、flat 0。
+- **判**：**逐拍 action exact 与闭环能力在这对模型上方向相反**（exact 高 3.4pp 的 flat，
+  击杀只有目标臂的 1/10，死亡是 4–5 倍）。⇒ 用 action exact 判 goal 层是**选错了指标**；
+  `P3_lowBC_v1` 及其 6ep 变体的「goal 不如 flat」只能读作「模仿精度不如」，不能读作「不会打」。
+- **仍未解决**：两臂都是 **0 胜**（70 局无一关通过），所以还不能用胜率判门。当前可用的机制量是
+  击杀/掉命/存活拍数；「能否过关」要等更强的低层（更多/更好的人类数据、DAgger、或提高容量）。
+- **决定**：① P3 的门从「action exact ≥ +1pp」改为「闭环机制指标（击杀/掉命/推进关数）显著优于 flat」，
+  胜率门等有臂能过关后再立；② action exact 降级为诊断量（只看趋势，不判门）；
+  ③ 后续任何「goal 层有用/无用」的结论必须以闭环为准。
+- **落点**：`tmp/p2-c9-6ep-{flat206,flat207,goalag206,goal206}/policy.json`、
+  `docs/nn/experiments.md §241`。
+
+## §2026-12-08-idle-lock-invalidates-closed-loop-comparison
+- **新证据（逐拍埋点，70 局/臂）**：两臂 **hold=1 的决策占比都是 100%**，覆盖格子数 = **1**，
+  卡住拍数 2221/2256（总 2400）。也就是说：**从第 0 拍起就没动过**，任何关卡都一样。
+- 两臂唯一差别是**开火占比**：goal 0.609 vs flat 0.047（13 倍）⇒ 击杀 1.59 vs 0.14 全部来自
+  「站着不动但开枪更勤」，**不是导航/策略更好**。nudge 120 拍后两臂都只走到 20 个格子又自锁
+  （卡住 1609/1652 拍，75%）。
+- **判**：§2026-12-08-closed-loop-flips-action-exact 的结论**作废**（把「站桩开火率」误读成
+  「goal 层行为更好」）。当前闭环面板**不能**用来判 goal 条件：它测的是自锁状态下的开火频率。
+- **真正的根因**：语料里 `hold=1` = 人类没移动；出生点人类在等，策略学会了「等」，且没有恢复数据
+  ⇒ 100% hold 自锁。这不是关卡难点，是**模仿学习的 idle attractor**，flat/goal 两臂同病。
+- **下一步（按代价）**：① 决策级统计 hold 与位置的关系（已埋点，可复用）；
+  ② 用 DAgger 采「执行器自走状态 + 人类/规则目标」的恢复数据，专治自锁；
+  ③ 在此之前，闭环任何「谁更强」的读数都必须先报 holdRate/coverage，否则无效。
+- **落点**：`tmp/p2-c9-hold-{flat206,goalag206}/policy.json`（含 holdRate/fireRate/coverage/stuckTicks）。
+
+## §2026-12-09-dagger-rounds-1-2
+- **语料口径**：轨迹覆盖率 97.9%（11,325/11,570 决策命中同关人类近邻）；纠正样本 7,482。
+- **第 1 轮**（只保留纠正样本，19.2% 混入，8× 复制，312,442 样本）：
+  act 0.8415；闭环 holdRate **0.5%**、coverage **44**、stuck 881、kills **0.43**、deaths 0.73。
+- **第 2 轮**（保留全部命中样本 + 纠正样本 ×3，27.8% 混入，350,056 样本）：
+  act 0.8206；闭环 holdRate 0.6%、coverage **40**、stuck 925、kills **0.23**、deaths 0.66。
+- **判**：两轮都**没有再改善**（第 2 轮击杀反而降），且都没过关（0 胜/70）。
+- **新诊断（关键）**：人类语料里 **fire 占 48.1% / 不开火 51.9%**，而策略在自身状态上只开火 **8.9%**（原始 flat 4.7%、
+  目标臂 60.9%）。凿墙 = `hold=1 + fire`，而第 1/2 轮把 hold 压到 ~0.5% ⇒ **永远不会凿墙** ⇒
+  覆盖率卡在 40 格（走不出被墙围住的区域），也就永远到不了「人类会开火」的状态 ⇒ 自洽的死循环。
+- **结论**：`hold` 与 `fire` 是两条独立轴（转向原地+开火 vs 前进），把它们当单一「动/不动」开关调，
+  必然一边修好一边坏。真正缺的是**「这一格该干什么」的目标通道**（或等价的解码规则）。
+- **待定三条路**：① 目标输入通道（架构改动，曾被否，但现有证据支持）；② 解码规则兜底
+  （墙在前→hold+fire 凿；敌人同轴→hold+fire；否则前进）；③ 第 3 轮 DAgger 专采「凿墙/瞄准」状态。
+- **落点**：`tmp/p3-dagger-flat/report.json`、`tmp/p3-dagger2-flat/report.json`、
+  `tmp/p2-dagger*-flat/policy.json`、`tmp/export-dagger-shard.py`（KEEP_ALL / CORR_WEIGHT 可调）。
+
+## §2026-12-09-s2-goal-cond-k1
+- **触发**：P3 低层旧 `P1cNet.action_goal` 只把模型自己 goal 头的 32 维摘要接进 action head，
+  不是外部 GoalToken；且低层实际是 K=10 动作块，`hold=1` 被解释成原地 10 拍（plan D16/D18）。
+- **决定**：S2 第一版 = **K=1 逐拍流式语料** + **外部 4 槽 goal token**（type embedding +
+  `dx/dy/dist/slot/kind/los/remaining/valid` 8 维，masked mean）+ `goal_cond` 动作头；
+  goal 每 10 拍从 P0 标签边界更新；v6 动作位不变；torch/Paddle 双生。
+- **证据**：2 局 / 13,083 拍；92.4–93.7% 的拍至少一个有效 token；2ep 1 折烟测
+  goal_cond 65.1% vs flat 69.4% act_exact（小样本，**不作能力结论**）；Paddle 参数名/形状 21/21、
+  同权重前向 `max|Δ|=3.7e-08`、argmax 100%、回读 100%。
+- **被否决**：继续用 `action_goal` 32 维自预测摘要；只做单 token（丢掉多目标）；跨改动续用旧
+  K=10 语料冒充 S2；用 2 局离线 act 当 S2 门。
+- **边界**：oracle-goal 闭环 completion/不可达/pocket escape **未跑**；P1d 预测服务/`goal-floor`
+  尚未接 goal token（`load_model` 对 `goal_cond` 权重 fail-closed）；`src/ai/rule-policy.ts`
+  仍「未建」。S2 门未过，不得写成已交付。
+- **落点**：`docs/nn/experiments.md §246`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
+  代码 `tools/nn/export-goal-corpus-v2.ts`、`nn-training/probes/p1c_common.py`、
+  `p1c_v2_goal_action{,_paddle}.py`；读数 `tmp/p2-s2-*`。
+
+## §2026-12-09-s2-oracle-goal-loop
+- **触发**：P1d 预测服务对 `goal_cond` 权重 fail-closed、`goal-floor` 无外部 token 入口，
+  S2 的 oracle-goal 门（completion ≥80% / 不可达 <10% / pocket escape ≥70%）无法执行。
+- **决定**：① P1d 只在 `mode=action` 下接受 `goal_type[4]/goal_feat[4][8]/goal_valid[4]`，
+  缺字段/形状/值域错响亮失败，`goal_cond` 权重走目标模式直接报错；② `goal-floor` 新增
+  `--policy-goal-cond` oracle 面板（K=1、token 每 10 拍重选）；③ oracle token 在路径第一块砖
+  远处发 NAVIGATE 到砖前站位格、贴脸才发 CARVE 指砖格；④ CARVE 的 `los` 固定 0、NAVIGATE
+  按几何算（2 局语料 CARVE 100% los=0、NAVIGATE 100% los=1）。
+- **证据**：2 局 / 13,083 拍 / 4ep 权重（act_exact 0.7970）；语料 NAVIGATE token action exact
+  226/230 = 98.3%；35×2×1×600 = 68 局闭环 completion **20.6%**（14/68）、超时 54、
+  pocket escape **0/14**、fire 0%；带敌人同面板 0 死 0 杀（600 拍太短，不作存活读数）。
+- **被否决**：固定 NAVIGATE token 穿墙（墙前停住）；把 CARVE 的 los 写成 1（分布外，模型当导航）；
+  用 `GOAL_NAVIGATE=5/GOAL_CARVE=4` 执行器枚举冒充 token 类号（语料是 2=NAVIGATE、5=CARVE）；
+  用 2 局烟测权重判 S2 门或写「goal 条件无用」。
+- **边界**：S2 门**未判**，20.6% 只是接线烟测；正式判决要 x117 全量 stream 权重。带敌人臂
+  600 拍无战斗，不能当存活读数；`src/ai/rule-policy.ts` 仍「未建」。
+- **落点**：`docs/nn/experiments.md §247`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
+  代码 `nn-training/probes/p1d_predict_server.py`、`tools/sim/goal-floor.ts`；
+  测试 `nn-training/tests/probes/test_p1d_goal_cond.py`；读数 `tmp/p2-s2-oracle-*`。
+- **更新（2026-12-09）**：P1d 与 `goal-floor` 的 token 入口已接，oracle 闭环已跑；
+  见 §2026-12-09-s2-oracle-goal-loop（本条边界中的「未跑/未接」已作废）。
+
+## §2026-12-09-oracle-frontier-carve
+- **触发**：§2026-12-09-s2-oracle-goal-loop 的 oracle 只取 A* 第一块砖、走到砖前一格就发 CARVE；
+  pocket 目标 0/14，且低层常在袋外很远的砖前停住。
+- **决定**：oracle 子目标改为 ① 不凿砖可达 ⇒ NAVIGATE；② 否则 BFS 当前可达坦克格，取足迹四向
+  紧贴、`canShootBrick` 可打的**边界砖**；③ 先 NAVIGATE 到该砖的可射击站位（2×2 停得下、
+  不凿砖可达），到位再 CARVE；④ 候选按站位 BFS 距离优先、同距按砖到目标距离（先出最近的袋口）；
+  ⑤ CARVE 90 拍砖还在 ⇒ 拉黑换砖，全黑名单才回 A* 路径。
+- **证据**：同 2 局/4ep 权重、35×2×1×600 = 68 局：completion **20.6%**、pocket **0/14** 不变；
+  CARVE 计划 363 次、拉黑 33 块。stage 7 在 (22,7) 对砖 (22,9) 连发 180 拍 CARVE，模型仍 fire=0、
+  不走站位。
+- **被否决**：继续在 oracle 侧加规则（会变成规则执行器读数，不能当 S2 能力）；只按目标距离选边界砖
+  （会选到袋外十几格的砖，低层走不到）；斜对砖直接 CARVE（打不中）；把 stance 路径允许 breakBrick
+  （会变成隐式递归/多砖规划，超出本卡）。
+- **边界**：规划正确但 pocket escape 无提升；S2 门仍未判。下一步是 x117 全量权重或 S4 PPO，
+  不是继续调 oracle 子目标。
+- **落点**：`docs/nn/experiments.md §248`、`plan/spatial-goal-set-policy.plan.md §5.3.7 G`；
+  代码 `tools/sim/goal-floor.ts`；读数 `tmp/p2-s2-oracle-35x2-frontier/`。
+
+## §2026-12-09-s3-prime-verdict-fail
+**裁定**：S3′ 第二发（`8137c48f2bd286b0`，x121 新语料 + `--head-split`）的门 **FAIL**，
+闭环对照（§258）同步确认；不进入 S4/P4，不动任务侧（AGENTS §0.2）。
+
+1. **离线**：`switch_exact` flat **0.0698** / goal **0.0432**（门 ≥60%），
+   `act_exact_split ≈ copy_exact`（0.726 ≈ 0.728 ⇒ 与零参数「复制上一拍」无差别）。
+   四桶 detect：`fire_on` 0.376/0.273（acc 仅 0.293/0.218）、`fire_off` **0.0015**、
+   `hold_on` **0.0099/0.0079**、`hold_off` 0.159/0.057。⇒ 开了火不会停、不会起原地转。
+2. **闭环**（35×2×6000 拍、决策间隔 12）：goal/flat 都 **0/70 胜**、coverage **1 格 / 1.8%**、
+   击杀 3.51/4.00、掉命 0.50/0.43 ⇒ 「站桩开火」而非「不会开火」。goal 层零收益甚至略负。
+3. **归因**：新采样把动作变更覆盖从 36.5% 补到 100%（§256），head-split 给了独立 switch 通道（§257），
+   但两者都没改 loss 的正负例权重：真实 switch 率 27%，plain CE + 0.5 阈值仍收敛到「全不切」。
+   §257 冒烟里的小样本塌缩不是假象，是全量行为。
+4. **下一步（须另开预注册，不得事后调）**：决定 switch 的 `pos_weight` / 阈值 / focal 三选一，
+   门写死为 `switch_exact ≥60%` + 四桶 detect 下限 + 闭环 coverage 相对 1 格的提升幅度；
+   跑通后才谈 S4。失配的 `fire_off`/`hold_on` 优先于 `fire_on`。
+
+**证据**：`docs/nn/experiments.md §257/§258/§259`；plan §5.3.7 B；
+产物 `tmp/_temp-jobs/records/8137c48f2bd286b0/artifacts/tmp/p3-s3b-x121-bc/report.json`、
+`tmp/p3-s3-{goal,flat}-panel/policy.json`。
+
+## §2026-12-09-s3-prime-switch-prereg-closed
+**裁定**：`plan/s3-prime-switch-supervision.prereg.v1.json` 的两臂 screening **全 FAIL**，
+按预注册 `decisionRule` **直接停**：不开 confirmation、不换阈值、不挑别的旋钮。预注册文件
+`status=CLOSED`，两臂结果与理由回填 `jobLedger`。不开 S4/P4，不动任务侧（AGENTS §0.2）。
+
+1. **A `pos_weight=2.68`**（jid `d5fb0ba708f07c60`，权重已回传）：`switch_exact` **0.3048**
+   （门 0.60 FAIL）、`act_exact_split−copy_exact = −0.13`（门 +0.05 FAIL）；
+   `fire_on` detect **0.829** / `hold_off` **0.744** 过线，但 `fire_off` 0.283 / `hold_on` 0.527 未过、
+   四桶 acc 全 <0.6。闭环 0/70、击杀 **1.07**（基线 4.00）、coverage 2.8% ⇒ 从「站桩开火」
+   退化成「乱切」，正是 §256 担心的「锁死翻成乱抖」。
+2. **B `focal γ=2`**（jid `4a4d76e9979788f8`，权重已回传）：`switch_exact` **0.0813**
+   （比基线仅 +1.1pp）、`act_exact_split−copy_exact = −0.004`；四桶 acc 几乎全零。
+   闭环 0/70、击杀 **0.00**、探索 10 格、coverage 6.8%、墙前开火 **0/7476** ⇒ 「只走不打」。
+3. **三臂对照（同一 35×2×6000 拍面板 / 决策间隔 12）**：plain CE = 1 格 / 4 杀（站桩开火）；
+   pos_weight = 3 格 / 1 杀（乱切）；focal = 10 格 / 0 杀（只走不打）。
+   **没有任何一档同时拿到「会走 + 会开火」** ⇒ 问题不是 loss 权重大小，而是 switch 头只学到
+   「切/不切」的统计偏好、**没学到「在什么局面下该切」**。
+4. **下一步**：S3′ III 另开预注册，变量从 loss 形状换成**状态→决策的因果信号**
+   （把 `fire_off` / `hold_on` 两个近乎零的桶单列成监督目标）；不得事后挑阈值或换旋钮。
+
+**附带修复（必要才能跑闭环）**：`p1d_predict_server.py` 原先不认 head-split 权重
+（`action_head` 10 维 vs 构造 9 维，`load_state_dict` 崩）；现按 `arch.head_split` 构造，
+并从请求 `prev_action` 取复制分支；`goal-floor` 的 Predictor 记录上次动作随请求带上。
+
+**证据**：`docs/nn/experiments.md §260/§261`；预注册文件 `jobLedger`/`closure`；
+`tmp/_temp-jobs/records/{d5fb0ba708f07c60,4a4d76e9979788f8}/artifacts/`；
+`tmp/s3prime-{pos,focal}-panel/policy.json`。
+
+## §2026-12-09-s3-prime-iii-verdict-fail
+**裁定**：`plan/s3-prime-iii-three-switch.prereg.v1.json` 的三开关 job
+`c979f38873abb9c8` **门 FAIL**，按预注册 `decisionRule` **停**；S3′ 三条路线（采样密度 /
+单开关 loss 权重 / 三开关结构）全 FAIL ⇒ **停止在 BC 上继续调**，转 S4 PPO 或另开
+「状态→决策因果信号」预注册。任务侧不动（AGENTS §0.2）。
+
+1. 三开关（9 动作 + 3 独立 switch，旋钮中性）离线真值：`sw_move_exact 0.596`（差 0.004）、
+   `sw_fire_exact 0.997`、`sw_hold_exact 0.922`；闭环与 focal 臂逐项相同：0/70 胜、
+   **击杀 0**、探索 10 格、coverage 6.8%、墙前开火 **0/7476** ⇒ 闭环门全 FAIL。
+2. 判读：瓶颈不在开关数量/权重，而在**非变更拍的动作头没监督**（9 路 CE 只在变更拍算，
+   `act_exact` 0.0034）⇒ 部署时 switch 不触发就复制旧动作、开火永远起不来。
+3. **指标 bug 已修**：`axis_switch_metrics` 的 `sw_*_detect` 原为 `mean(sigmoid 概率)`
+   未二值化，读数失真；已改为 `mean(prob>=0.5)` + 回归测试。本轮判决不以 detect 为依据。
+4. 权重已回传（`arch.three_switch=true`）；三开关推理端 `p1d_predict_server` 支持 12 维 +
+   per-axis 复制分支（已实现并实跑闭环）。
+
+**证据**：`docs/nn/experiments.md §262`；`tmp/_temp-jobs/records/c979f38873abb9c8/artifacts/`；
+`tmp/s3prime-iii-panel/policy.json`。
+
+## §2026-12-09-opening-bc-v2-verdict-fail
+**裁定**：`plan/opening-bc-v1.prereg.v2.json` 的 job `b336761ac1111c74` **离线两条硬门 +
+闭环四条全 FAIL**，按 `decisionRule` **停**：开局专门逐拍 BC 也不够 ⇒ 转 S4 PPO
+（用现有权重暖启 + 密集 goal reward + 存活），**不得**再在 BC 上加数据/加 epoch/换锁存写法。
+任务侧不动（AGENTS §0.2）。
+
+1. 语料 121 局 × 前 1200 拍 = 145,163 样本；离线 `act_exact` 0.81–0.86 vs `copy_exact`
+   0.966–0.969（**−10…−16pp**）⇒ 逐拍 CE 在锁存语料上仍输给「复制上一拍」。
+2. 门项差一个数量级：`bucket_hold_on_acc` 0.079–0.101（门 0.60）、`sw_move_exact`
+   0.191–0.207（门 0.60）、`bucket_fire_on_acc` 五折**恰好 0.000**。
+3. 闭环更差：0/70 胜、击杀 0.53、**探索 1 格**、归一化 coverage 1.9%、墙前开火 0/1283、
+   卡住拍 3702 ⇒ 只是在出生点站到死（对比 S3′ 各臂 coverage 10 格）。
+4. 判读：瓶颈不是监督密度（§256）、不是开关结构（§262）、不是开局语料，而是
+   **自状态分布 + 起步/开火的因果信号**——只能 on-policy 拿。稳态离线 0.90 的 move 准确率
+   在自状态上完全兑现不了，这条再次钉死「离线准确率不能当能力判据」（§A.5 的反向版）。
+
+**证据**：`docs/nn/experiments.md §263`；`tmp/opening-bc-artifacts/{report.json,weights.json}`；
+`tmp/opening-bc-panel/policy.json`；`tmp/_temp-jobs/remote-jobs/b336761ac1111c74/result/result.json`。
+
+## §2026-12-10-shoot-standstill-seven-arms
+**背景**：上一轮报告把 shoot 30% 缺口归因于「世界首拍即分叉（敌人 AI 追玩家）」。用户驳回：
+「shoot 时候 player 是站着不动的，不应该出现敌人 AI 追玩家 ⇒ 玩家的走位差异立刻改写敌人轨迹」。
+**逐局取证后用户成立**（`tmp/diag-shoot.ts`，120 个失败局）：
+
+| 读数 | 数值 |
+|---|---|
+| 人类在本段完全没换格 | **80/80** |
+| 当前执行器换过格 | **77/80** |
+| 快照首拍「当面可中」/「完全无火线」 | 7·9 / **70·68**（t030·t090） |
+
+⇒ 真因是**执行器自己挪位把火线挪没了**，不是世界分叉。站定臂上限（`tmp/exp-standstill.ts`）：
+同批失败局里「站着不动 + 有解就打」命中 **14/120**（提前量 ≤10）=**25/120**（不限提前量），
+当前执行器 **1/120**。
+
+**但七种落地方案全部净亏**（Δ vs 基准 80.0/69.9/68.2）：
+
+| # | 变体 | Δ(t012/t030/t090) |
+|---|---|---|
+| 1 | 站定（≤10 格，上限 90 拍）+ 提前量 120 | −5.8 / −13.3 / −11.8 pp |
+| 2 | 只放宽提前量到 120 | — / −2.5 / −3.4 pp |
+| 3 | 仅「敌人横向逼近火线」时等（带火线闸） | — / ±0.0 / −2.4 pp |
+| 4 | 逼近才等（去火线闸）+ 长提前量 + 敌人外推撞墙即停 | — / −3.0 / −7.6 pp |
+| 5 | 仅「A* 下一步横离火线」时等 | — / −0.5 / −1.0 pp |
+| 6 | 远距（≥8 格）站定 | −5.0 / −5.0 / −6.0 pp |
+| 7 | 正对敌人一侧前缘是砖就开火凿穿 | −0.8 / −0.3 / −3.1 pp |
+
+**机制**：hard 用 `fireModel='bulletCap'`（`src/config/rules.ts`）⇒ 一发打空的弹在飞行期间锁住再开火
+1–2 秒。任何「多打一枪试试」都以一次真实机会换一次祈祷；基准的「≤10 拍 + 当面优先」已经是这套
+动作空间的局部最优。
+
+**裁定**：七臂全部撤回，**本轮代码零变更**（`src/ai/rule/index.ts` 与 `b245c3a6` 逐字节一致）。
+shoot 的 30% 缺口归因为**无火线时的信息不足**（人类知道敌人撞墙后往哪拐，执行器只有 10 拍内的
+匀速外推），下一轮走**前向模型**（克隆敌人 AI 的确定性轨迹解拦截），而不是继续调门限。
+
+**被否决**：① 站定流（把「等」当默认策略）；② 长提前量「祈祷式开火」；③ 把失败归因于世界分叉
+（上一轮报告的写法，已被本轮数据推翻，报告 §7 已改写）。
+
+**证据**：`reports/scenario-executor-20261210.md §7`；`tmp/diag-shoot.ts`；`tmp/exp-standstill.ts`；
+`tmp/scenario-report-{b13,b14,b15,b16,b17,b18,b19,b20,b22,b23,b25}-shoot/report.json`。
+
+## §2026-12-10-shoot-hitrate-parity
+**用户裁定**（2026-12-10）：shoot 类要包含人类**没打中**的射击；规则执行器整体命中率
+与人类相当即可（人类站定命中率约一半）。
+
+**人类基线（实测，非估计）**：121 局 9710 次玩家开火，命中 5632 = **58.0%**；
+其中「开火拍站定」5462 次命中率 **55.0%**（用户猜的 ~50% 成立）。命中弹飞行拍数
+p50=8 / p90=38 / p95=50。
+
+**目录改造**：`scenario-catalog.ts` 的 shoot 片段改从**每次开火**建（不再只从 `enemy_hit`
+反推），`budget = T + 40`（窗口 40 拍覆盖 91% 的人类命中），`meta.humanHit` 记录人类同窗口
+是否命中；判据改 `hit_any`（打中任意敌人）。
+
+**读数**（1194 场景）：执行器 **56.0 / 57.0 / 72.3%**（t012/t030/t090），人类 **39.0 / 39.0 /
+45.4%**；1× 人类预算内执行器 49.3 / 47.0 / 58.9%。⇒ 三个档位全面超过人类，Shoot 一项不再欠账。
+
+**口径说明**：人类率低于全局 58% 是采样（每档 400）+ 40 拍窗口 + 快照起点需玩家在场三者
+叠加的结果；两侧用**同一批场景**，故为对等比较。
+
+**被否决**：① 继续沿用「只取人类命中片段 + 完成率」判据（把人类自己的失误当执行器欠账，
+门槛虚高）；② 打空片段里要求「必须命中同一辆敌车」（世界第一拍即分叉，无法判）；
+③ 只在 1.5× 预算上比较（默认 1.5×，但另报 1× 人类预算内的成绩，用来证明不是靠加时赢的）。
+
+**证据**：`reports/scenario-executor-20261210.md §8`；`tmp/measure-human-shoot.ts`；
+`tmp/measure-human-travel.ts`；`tmp/scenario-report-final2`。
+
+## §2026-12-10-shoot-episode
+**用户裁定**（2026-12-10）：shoot 配对场景改成「站定进入 shoot 状态 → 离开位置」的整段（期间可转身、
+可朝别的方向连打）；期望**总命中数高于人类、命中率不低于人类**。
+
+**片段口径**：逐拍检测站定（速度 0 且不换格），首枪进入 shoot 状态、起点取站定那一拍，离开位置即结束，
+上限 600 拍；快照注入**全部活敌**的 SHOOT 目标；人类侧只数同窗口内的开火/命中。档位按人类这一段
+开枪数分 `s1/s2/s3plus`。1194 段，人类合计 3365 枪 / 1906 中 = 56.6%。
+
+**读数**（1× 人类预算）：执行器 **675/922 = 73.2%**（s1 45.3 / s2 81.5 / s3plus 81.8），
+人类 **1906/3365 = 56.6%**。⇒ **命中率达标**（+16.6pp），**总命中数未达标**（675 < 1906）。
+根因是开枪数：人类 5.4 枪/段，执行器 0.9 枪/段；逐拍探针显示执行器几乎整段没有「精确拦截解」，
+人类则是照方向连打（子弹先破砖，下一发才有火线）。
+
+**三策略 A/B（同一批片段）**：只打精确解+站定 675/922=73.2%｜压制射击不限距 720/1840=39.1%｜
+压制限 6 格 681/1360=50.1%。⇒ 多打能加 6% 命中数但命中率跌破人类；**两条要求在当前动作空间
+不能同时满足**，瓶颈是有效开火机会密度。
+
+**处置**：保留「只打精确解 + 站定」（命中率先达标）；下一刀是给 SHOOT 加**小位移找火线**
+（不是追敌人格——已证伪），把 0.9 枪/段抬到 3–4 枪/段后按同口径复核。
+
+**被否决**：① 无解也无限距压制（命中率 39%，低于人类）；② 追敌人格（早前实测掉 2–3pp）；
+③ 用 1.5× 预算凑命中数（改成 1×，`ok@1x == ok`）。
+
+**证据**：`reports/scenario-executor-20261210.md §9`；`tmp/probe-ep.ts`；
+`tmp/scenario-report-{ep5,ep7,ep8,ep9,final-ep}`；`tools/sim/human-replay/scenario-catalog.ts`（片段检测）。
+
+## §2026-12-10-shoot-episode-v2
+**用户修正**（2026-12-10，接 `§2026-12-10-shoot-episode`）：① shoot 片段**不设 600 拍上限**；
+② **打砖的枪算 carve、不算 shoot**——砖清掉、火线通了之后才算进入 shoot 状态。
+
+**实现**：`scenario-common.ts::classifyShot`（人类录像与执行器 rollout 共用）：从子弹出生点沿方向
+步进，先撞砖 ⇒ carve、先撞敌车 ⇒ shoot、先撞钢/水/基地 ⇒ none。片段起点 = 站定区间内**第一发
+shoot 类子弹**，终点 = 离开位置，**不截断**。
+
+**读数**（423 段；s2 244 / s3plus 179；**s1 = 0**，实测没有「火线通了只打一枪」的站定片段）：
+
+| 档 | 执行器 | 人类 |
+|---|---|---|
+| s2 | 72/199 = 36.2% | 408/488 = **83.6%** |
+| s3plus | 155/185 = **83.8%** | 689/831 = 82.9% |
+| 合计 | 227/384 = 59.1% | 1097/1319 = 83.2% |
+
+**判决：两条要求都没达到**。命中率合计 59.1% < 83.2%（s3plus 打平，s2 崩）；命中数 227 < 1097，
+差在开枪数（人类 3.1 枪/段，执行器 1.0 枪/段）。s2 崩的机制：65 拍的短片段只够打一发，多半是
+`looseShotDir` 那种「差半格」球，打空即结束。
+
+**下一步**：让开火机会可累积——站定期内持续用小位移（≤2 格）在**同一射击位附近**找火线
+（不是追敌人格，已证伪），并把 `looseShotDir` 收紧为「火线通 + 敌人沿该轴移动」；目标 3–4 枪/段、
+命中率 ≥83%。
+
+**作废**：`§2026-12-10-shoot-episode` 的读数（600 拍截断 + 打砖计入 shoot）不再作数。
+
+**证据**：`reports/scenario-executor-20261210.md §10`；`tmp/scenario-report-ep10`；
+`tools/sim/human-replay/scenario-common.ts`（classifyShot）；`tools/sim/human-replay/scenario-catalog.ts`（片段检测）。
+
+## §2026-12-10-shoot-cadence-diag
+**用户裁定**：shoot **不要求命中**；只有「先撞砖」算 carve，撞钢/水/基地或出界仍是 shoot；
+判据核心是**站定**（允许 ≤半格微小位移）。执行器开枪数太少，**逐拍检查原因**。
+
+**实现**：`classifyShot` 只把 brick 判 carve；快照回退到站定起点、`meta.shootAt` 记录判分窗口偏移
+（避免 `lastFire` 正好是人类刚开的一枪造成的 48 拍假冷却）。
+
+**读数**（779 段）：执行器 412/608 = **67.8%**、人类 1299/1844 = **70.4%**；
+s2 49.1 vs 71.7、s3plus 82.4 vs 54.2。
+
+**逐拍诊断**（21 段 / 2543 拍）：无目标 2% · 无跟踪 2% · **无瞄准解 42%** · firing 标志 56% ·
+**冷却就绪仅 24%** · 决定开火=真发弹=31 拍 · **就绪+firing 但没发出 = 0（弹数上限不是原因）** ·
+移动指令仅 2%（站定已满足）。
+
+**三条原因（按影响排序）**：① 玩家 `nextFireInterval≈800ms≈48 拍`，s2 片段平均 81 拍
+⇒ 一段物理上最多两枪；② 616 个就绪拍里只有 31 拍有 `firing`，其余 585 拍（95%）因无瞄准解不开火；
+③ 弹数上限 0 次，排除。
+
+**压制射击 A/B**：开枪 608→1033、命中 412→441、命中率 67.8→42.7%（人类 70.4%）⇒ 撤回。
+
+**下一步**：能同时加开枪数与保住命中率的只有「≤半格的小位移找火线」（在射击位内微调，不是追敌人格），
+尚未实现。
+
+**证据**：`reports/scenario-executor-20261210.md §11`；`tmp/diag-shoot-cadence.ts`；
+`tmp/scenario-report-{ep14,ep15,final-ep2}`。
+
+**作废**：`§2026-12-10-shoot-episode-v2` 的读数（把钢/水/基地/出界判 none）不再作数。
+
+## §2026-12-10-shoot-gap-forensics
+**取证**：`tmp/forensic-shoot-gap.ts` 对 779 段逐拍对齐人类与执行器开火；总人类 3179 枪 / 执行器 1174 枪。
+最大差距：g86 82 vs 14（3960 拍）、g55 42 vs 0（2090 拍）、g56 38 vs 0（1902 拍）。
+人类在这些段里按冷却上限每 ~50 拍打一枪。
+
+**逐拍排除**：人类开火拍上执行器几乎全部冷却就绪（g55 42/42、g56 38/38）；目标丢失 0–7 拍；
+活敌数均值 3.6–4.0；移动 0 拍。⇒ 冷却 / 目标 / 敌人有无 / 走位都不是原因。
+
+**插桩决定性证据**（`tmp/dbg-one-episode.ts` 对 g55 前 300 拍）：
+`refresh=300, drive=300, reanchorFalse=0, noGoalCell=0, blockedShots=300, shots=0`
+—— 每拍都走到开火裁决，但四向都没有拦截解。
+
+**结论**：唯一原因是 `tryDirectFire` 的「必须有精确拦截解才开枪」门。人类 shoot 是盲目连打，
+执行器要求数学上必中 ⇒ 极端片段一枪不发。上一轮压制射击把命中数 412→441 但命中率 67.8→42.7%，
+说明缺的是「按概率决定要不要打这一发」的中间档（`lead.ts` 已有概率，尚未用于频控），未实现。
+
+**证据**：`reports/...§13`；`tmp/forensic-shoot-gap.ts`；`tmp/dbg-one-episode.ts`。
+
+## §2026-12-10-hitrate-distribution
+**更正**：此前用的「人类 1299/1844=70.4%」是陈旧 meta。当前 779 段真实基线为
+**人类 1844/3156 = 58.4%**（与 121 局全局实测 58.0% 吻合），执行器 574/687=83.6%（1.5× 预算）。
+
+**人类命中率是双峰分布**：>75% 桶 317 段/968 枪/98.3%；50–75% 桶 100 段/64.5%；
+25–50% 桶 259 段/41.3%；≤25% 桶 45 段/20.4%；0% 桶 58 段。
+⇒ 58.4% 来自「四成片段几乎百发百中」与「一批盲打片段低命中」的混合。
+g55/g56 这类「≥30 枪且 ≤30% 命中」只有 2 段、69 枪 = 人类总枪数 2.2%，不代表主体。
+
+**按命中数差距重排**：top10 中 8 段是「人类 100% 命中 12–22 枪、执行器只 1 枪」
+（g68 22 vs 1、g45 22 vs 1、g49 15 vs 1）——差距在执行器**开火次数**，不是准头。
+
+**未收敛**：本地探针 `tmp/probe-repeat.ts` 对 g68 前 400 拍能打 8 发（全 shoot 类），
+跑台对同场景整段只记 2 次 bullet_fired（1 次入窗）。两者时序需先对齐
+（`endFrame()` / `consumeEvents()` / 目标重注入）再重排命中数差距榜；
+在此之前不能把「1 枪」当控制器最终行为。
+
+**证据**：`reports/...§15`；`tmp/forensic-hit-gap.ts`；`tmp/probe-repeat.ts`；
+`tmp/scenario-report-{final-blind,recheck}`。
+
+**作废**：§12/§13/§14 里的「人类 1299/1844=70.4%」以本节 1844/3156=58.4% 替代。
+
+## §2026-12-10-episode-no-early-break
+**用户要求**：对齐跑台与探针每拍时序后重排命中数差距榜。
+
+**根因**：`scenario-run.ts` 主循环对 `episode` 也套用了通用「ok 为真即 break」，而 episode.ok=
+`hitIds.size>0` ⇒ 执行器**一命中就收工**；人类继续打 20 枪 ⇒ 榜单出现 g68「22 中 vs 1 枪」假差距。
+与 `endFrame/consumeEvents/目标重注入` 的先后无关。
+
+**修复**：episode 不提前 break、跑满 `budget`，段末回填 ok/doneTick/ratio。控制器行为不变。
+
+**修复前后（779 段 / 1×）**：423/621=68.1% → **857/1190=72.0%**；人类 **1844/3156=58.4%**。
+开枪与命中都翻倍；命中率高于人类 13.6pp，总命中数 857<1844 仍未达标。
+
+旧榜「100% 人类 vs 1 枪」8 段全部消失；剩余大头是低命中盲打片段（g55 42/13 vs 0、g86 80/25 vs 14/14），
+仅占人类总枪数 2.2%。
+
+**盲射门整段口径重扫**（旧扫描作废）：0.02→855/1553=55.1%；0.05→871/1489=58.5%；
+0.1→861/1359=63.4%；**0.2→857/1190=72.0%（现值）**。选 0.2 保留命中率余量。
+
+**证据**：`reports/...§16`；`tmp/scenario-report-{fullrun,full-0.02,full-0.05,full-0.1}`；
+`tmp/forensic-hit-gap.ts`；`tmp/probe-repeat.ts`。
+
+## §2026-12-10-blind-brick-only
+**改动**：`lead.blindShotScore` 原用 `laneClearTo`（钢/水/基地/越界都当火线不通）⇒ 盲射几乎不发；
+改为 `rayHasBrick`（只有砖挡，在途玩家弹会拆的砖除外），距离上限取消。用户口径：只有砖算 carve，
+打到钢/水/基地仍是 shoot。
+
+**读数（779 段 / 1×）**：旧 857/1190=72.0%；**只挡砖+门0.2 → 987/1513=65.2%（现值）**；
+门 0.05 → 1030/1927=53.5%（低于人类）；门 0.02 → 1021/2012=50.7%。
+人类 1844/3156=58.4%。⇒ 命中数 +15%，命中率仍高 6.8pp；再放宽即跌破人类。
+
+**剩余差距性质**：g55 探针显示人类 42 枪 13 中时敌人在 16–25 格外，执行器 258 个就绪拍里
+盲射得分中位 0 / p90 0.049 / >0.2 仅 2 拍 ⇒ 射线沿途有砖，而非冷却或距离门限。
+硬加盲射的上限约 1030 发，到不了人类 1844。
+
+**结论**：在「命中率≥人类」约束下，现值 987 发/65.2% 是实测最优；
+下一增量只能来自敌人变向的多假设拦截（提高有精确解的开火机会），未实现。
+
+**证据**：`reports/...§17`；`tmp/probe-blindscore.ts`；`tmp/scenario-report-{blindbrick,brick-0.05,brick-0.02}`。
+
+## §2026-12-10-fire-opportunity-audit
+**用户质问**：人类能开火的机会，执行器为什么不开火。
+
+**逐拍计数**（新增 `stats.firingTicks/readyTicks/silentNoLane`，已进 results）：
+现值（盲射门 0.2）firing 拍 69,233/142,366、就绪 43,800、shoot 类开火 1,513、命中 987（65.2%）；
+**去掉门限（每个就绪拍都打）** firing 140,415(98.6%)、就绪 3,284、开火 2,272、命中 981（43.2%）；
+再加「到边界无砖」选向 → 2,304/941/40.8%；人类 3,156/1,844(58.4%)。
+
+**判定**：执行器**能**开火且几乎每拍都想开；差距来自**归类**——没打中敌人、继续飞、先撞砖的弹
+按用户规则判 carve、不计入 shoot（约 1,000 发）。人类同拍能打出不撞砖的弹，靠的是 ≤半格微移
+（其像素位置让那条缝通），执行器站定则那条缝是砖。
+
+**上限**：几何不变时最优 987/65.2%；离人类 1,844 的差额一半是被判 carve 的弹、一半是长距盲射
+（g55 敌人 16–25 格）。
+
+**下一步**：① 复现 ≤半格微移（需用户改口径）；② 敌人变向多假设拦截。
+
+**证据**：`reports/...§18`；`tmp/scenario-report-{best,diag3,always,clear}`。
+
+## §2026-12-10-half-cell-scene
+**用户口径**：<半格位移在游戏里等于没动；正好半格是标准位移、火线移动了 ⇒ **新的 shoot 场景**。
+执行器**不学**微移。
+
+**落地**：`scenario-catalog.ts` 的射击位判定改为像素锚点——`|Δx|≥8px 或 |Δy|≥8px` 收尾旧段并重设锚点；
+<8px 视为未动；打砖的枪归 carve 不推进；仍不设长度上限。
+
+**读数**（799 段 / 1×）：执行器 975/1509=**64.6%**（s2 47.1 / s3plus 69.1）；
+人类 1871/3114=60.1%。命中率仍高 4.5pp；命中数 975 vs 1871、开枪 1509 vs 3114。
+
+**关键观察**：该规则**没有**抬高执行器开火数（1513→1509）——执行器从不微移，射线不动；
+人类 <8px 抖动才是「同一场景换缝」的来源。按用户口径「不学微移」，这部分机会不追。
+
+**证据**：`reports/...§19`；`tmp/scenario-report-half`；`tools/sim/human-replay/scenario-catalog.ts`。
+
+## §2026-12-10-jitter-evidence
+**用户要求**：给出「人类 <8px 抖动改变火线」的具体录像与那一秒。
+
+**取证**（`tmp/find-jitter-cases.ts`，799 段全扫，已排除枪口偏移与敌人判定顺序两类污染）：
+全库**仅 10 笔**——game 119（第 120 行）01:03/01:04 位移 1.4px；game 56（第 57 行）
+00:39–00:45 共 6 笔、位移 5.4px；game 20（第 21 行）00:56 位移 3.2px；
+game 38（第 39 行）01:01 位移 6.6px。
+
+**裁定**：上一轮「<8px 抖动换来约 1,000 发不撞砖机会」被实测证伪（10 发），撤回。
+
+**真缺口**（`tmp/audit-human-shots.ts`，3114 发人类 shoot 枪逐发审计）：exact 1487(47.8%)、
+blind>0.2 368(11.8%)、**lowScore(0~0.2) 1246(40.0%)**、brick 1、noEnemy 12。
+放行 lowScore：门 0.05→1927 枪/1030 中(53.5%)；门 0.01→2005/1027(51.2%)；
+现值 0.2→1513/987(65.2%)。人类 3114/1871(60.1%)。⇒ 命中天花板 ≈1030，需把 lowScore 里
+人类能中的那部分变成精确解 → 敌人变向多假设拦截。
+
+**证据**：`reports/...§20`；`tmp/find-jitter-cases.ts`；`tmp/audit-human-shots.ts`；
+`tmp/scenario-report-thr-{0.01,0.001}`。
+
+## §2026-12-10-no-fire-cap
+**用户裁定**：执行器本可达人类开火数，是门限设限，拆掉。
+
+**改动**：SHOOT 不再有 `BLIND_MIN_PROB` 门限；每个就绪拍只要存在「按 classifyShot 同口径判 shoot」
+的方向（用引擎炮口 `muzzleOf` 计算）就开火，方向取盲射得分最高；并排除「换向被拒会取消开火」的方向。
+
+**实测（799 段/1×）**：门限 0.2 → 1513 枪/987 中(65.2%)；**无门限 → 2323 枪/980 中(42.2%)**，
+firing 拍占比 98.4%、无 shoot 方向拍 1245；人类 3114/1871(60.1%)。
+
+**判定**：开火数能拉起来（+810），命中数不涨反降 ⇒ 门限不是命中数缺口的原因。
+剩余 800 发差距来自：1245 拍四向全砖 + 有效节奏 60.6 vs 45.2 拍/枪（引擎在换向被拒时取消开火）。
+
+**结论**：命中数天花板在瞄准模型（低分方向的命中能力），不在开火数；
+下一步=敌人变向多假设拦截，继续加枪只会再压命中率。
+
+**证据**：`reports/...§21`；`tmp/scenario-report-{best,facing,nolimit2}`；`src/ai/rule/lead.ts::muzzleOf/shootClassAt`。
+
+## §2026-12-10-brick-gap-ownership
+**问题**：执行器 1,209 拍四向全砖，人类的 800 发从哪来。
+
+**取证**（`tmp/why-human-clears.ts`）：1,209 个 silent 拍里，人类在同拍开火的只有 **26** 拍
+（25 判 shoot），位置差 p50 5.8px、p90 21.7px。⇒ **人类在那些拍基本也没打**，
+800 发不是「人类能清砖」造成的。
+
+**真实归属未定**：`tmp/probe-lost.ts` 在 6 个片段上量就绪拍，5/6 整段「就绪=0」，
+与跑台里确有开火的记录矛盾 ⇒ 探针的 ready 口径与 `fireReady` 不一致。
+**在对齐引擎口径前不再给 800 发归因**（上一轮把 1,000 发归因微移就是没对齐口径的错）。
+
+**下一步**：把计数埋进 `SimulationCombat.passesFireGate`（或 stats.fireAttempts/fireCancelled），
+在引擎内部统计「想开火→被谁拒」，再谈补 800 发。
+
+**证据**：`reports/...§22`；`tmp/why-human-clears.ts`；`tmp/probe-lost.ts`。
+
+## §2026-12-10-shoot-empty-shot-gate
+**用户方向**：开火数已对齐（`§2026-12-10-fire-gate-attribution`），下一步优化命中率。
+
+**先量成分**（`tools/sim/human-replay/scenario-common.ts::rayHitsEnemy`，与 `classifyShot` 同序；799 段 / 1×）：
+窗口内瞄准枪 1,003/2,323（43.2%）命中 652（65.0%）；空放枪 1,320 命中 217（16.4%）。
+窗口前瞄准 401 命中 338（84.3%）；空放 378 命中 117（31.0%）。⇒ **55% 的枪射线上没有敌人**，
+既拉低命中率，又占 48 拍冷却。
+
+**A/B**（`--shoot-min`，1×；旧窗口 / 对齐快照窗口）：
+
+| gate | 旧窗口枪/中/率 | 对齐枪/中/率 | 通过 |
+|---:|---|---|---:|
+| 0 | 2,323 / 869 / 37.4% | 3,102 / 1,324 / 42.7% | 425 |
+| 0.05 | 2,051 / 960 / 46.8% | 2,771 / 1,431 / 51.6% | 443 |
+| 0.1 | 1,834 / 969 / 52.8% | 2,496 / 1,427 / 57.2% | 449 |
+| **0.2** | **1,505 / 971 / 64.5%** | **2,015 / 1,391 / 69.0%** | **467** |
+| 0.3 | 1,425 / 942 / 66.1% | 1,890 / 1,335 / 70.6% | 457 |
+
+**裁定**：`tuning.BLIND_MIN_PROB = 0.2` 恢复为默认（`GoalController` 缺省；`--shoot-min 0` 复现无门臂）。
+1. 不是只缩分母：命中数也升（对齐 +67、旧窗口 +102），通过 +42 段；瞄准枪 1,404→1,549，
+   空放 1,698→466 ⇒ 释放的冷却被好枪用掉。
+2. 代价：枪数 −35%（对齐 3,102→2,015，低于人类 3,114）。按用户「先优化命中率」口径接受；
+   若下一轮要求恢复枪数，只能靠增加**瞄准机会**（走位/凿穿/提前量的多假设拦截），不是再放空枪。
+3. 这是对 `§2026-12-10-no-fire-cap`「拆掉门限」的**显式反转**：当时依据是「门限压开火数」，
+   现在对齐窗口显示空放枪同时压命中数与命中率；推翻的是默认值，不是「门限永不恢复」。
+4. 非 shoot 场景 0/1,224 变化（门只在 `GOAL_SHOOT` 的无精确解兜底分支）。
+
+**证据**：`tmp/scenario-report-aim-{0,0.05,0.1,0.2,0.3}` · `tmp/scenario-report-gate-default` ·
+`tmp/scenario-report-all-default` · `reports/scenario-executor-20261210.md §24`。
+
+## §2026-12-10-pickup-per-tick-aim-analysis
+**用户追问**：为什么人类能在保证完成率和安全的同时还有那么多开火和命中？要求认真逐拍比较。
+
+**方法**：550 pickup 场景双臂逐拍记录（移动/朝向/开火方向、4 格内敌人数、「朝向射线可打」、
+连续对齐窗口长度、瞄准弹发生在移动还是静止）。
+
+**读数**：总拍数 91,546 vs 52,216；移动拍占比 **69.4% vs 91.4%**；
+「朝向可打」拍占比 5.48% vs **6.43%（执行器更多）**；对齐窗口均长 25.9 vs **28.9 拍（执行器更长）**；
+开火/千拍 7.56 vs 4.00；**瞄准弹/千拍 3.24 vs 1.97**，其中移动拍 2.91 vs 2.14（1.36×）、
+**静止拍 4.00 vs 0.22（18×）**。
+
+**结论**：① 执行器「可打机会」不少于人类（朝向可打占比、对齐窗口长度都更高）—— 缺的不是机会；
+② 1.64× 的差距约 **2/3 来自站立时间**（人类 30.6% 拍静止、静止时 4.00 瞄准弹/千拍），
+1/3 来自移动中瞄准密度；③ 人类「又多又完成」是因为他们的节奏本来就慢（平均 166 拍 vs 89 拍），
+站定战斗是预算内的主动选择。
+
+**实验否决**：`--stop-fire`（就绪+朝向可打就停一拍开火，连续 ≤1）命中 +4、击杀 −2、受击 +172、
+面板 `@1.5×` −2 ⇒ **不翻默认**。停一拍造不出对齐；缺的是「为交火选站位/朝向」，不是「停」。
+
+**下一步候选**：A* 加「沿途可开火权重」（偏向有交火的路线）；转向开火扩到斜向近失
+（0.75–1.5 格）+ path≥4；或明确接受用完成率换命中。
+
+**证据**：`tmp/aim-compare` 脚本读数（报告 §7 全表）；`tmp/pg-stopfire`、`tmp/scn15-sf`；
+报告 `reports/pickup-damage-gap-20261210.md` §7。
+
+## §2026-12-09-opening-bc-v2-gate-rewrite
+**裁定**：`plan/opening-bc-v1.prereg.v1.json` 的离线门 `act_exact − copy_exact ≥ +0.10`
+**作废**，改为 `plan/opening-bc-v1.prereg.v2.json`：硬门 `bucket_hold_on_acc ≥ 0.60` +
+`sw_move_exact ≥ 0.60`；`act_exact / copy_exact` 降为报告项；闭环四条（coverage ≥10 格、
+归一化 coverage ≥0.10、击杀 ≥4.0、墙前开火 >0、权重回传）不动。v1 原文件改名
+`...prereg.v1.superseded.json` 保留审计痕迹，**未发过 job**。
+
+1. **v1 证据无效**：支撑 +22pp 的 `act_exact 0.368 vs copy 0.149` 跑在 `tmp/open1200-smoke`，
+   该语料**无 `prev_action/`**，`p1c_common.py:204-211` 填全零 ⇒ 「copy」实为
+   『永远预测 (0,0,0)』。核对：fold0 0.2033 = game01 全零占比、fold1 0.095 = game00 全零占比。
+2. **真实 copy 基线 0.97–0.99**（`tmp/open-wrap-smoke/corpus-open1200`，带 prev_action）：
+   开局方向段中位 11 个、最长连按中位 174 拍 ⇒ 动作锁存。同语料逐拍 CE 6 epoch 只有
+   0.4825 / 0.7808（最佳 0.8017），8 局 3 epoch 0.5229 / 0.7065 ⇒ 均低于 copy 19–50pp。
+   故 `+10pp` 需 `act_exact ≥1.07`，**门恒 FAIL**（发出去即预设结论）。
+3. **口径修正**：语料 `move` = v6 `move4`（未按键时填面朝方向），`hold=1` 才代表未按键。
+   旧表「move≠0 且 hold=0」= 按了非向上方向、漏掉「按上走」；「真跑」应读 `hold==0`：
+   121 局开局均值 **46.5%**（p10 22.8 / p50 48.2 / p90 68.4），方向对、数字来源错。
+4. **新门理由**：门只放在复制必错的转场拍上——hold off→on（站桩→起步）、move 换向拍，
+   copy 得分按定义 0 ⇒ 测的是本轮真正补的监督，不是锁存器送分题。
+
+**证据**：`plan/opening-bc-v1.prereg.v2.json` 的 `correction` 块；
+`tmp/open1200-honest/report.json`（6 epoch）、`tmp/opening-smoke8-out/report.json`（8 局 3 epoch）、
+`tmp/opening-stats2.py`（121 局按键率/段数/最长连按）。
+
+## §2026-12-07-p1c-spawn-target-prereg
+- **背景**：2026-12-06 的 P1c 预注册要求 SHOOT/HUNT 在全 tick 标签上 hit@1 ≥40%/25%。
+  §223/§224 诊断证明一发子弹的目标被摊到最长 74 拍 hold/pre 窗口，当前帧朝向/敌人
+  状态漂移：逐 tick 真槽物理上限 25.0%，开火帧 63.0%（hit）/ 41.0%（回退）。
+  继续用全 tick 口径会把“归因漂移”误判成“目标不可学”。
+- **修订（只动 SHOOT/HUNT target）**：
+  - 样本 = `shoot_spawn=1` 且该类型 `label_valid=1`；
+  - 预测格 = slot-combined：预测 enemy slot 的 `shoot_intercept` 解码格；无有效
+    slot/解码时回退 heat 格；
+  - 门 = SHOOT hit@1 ≥40%、HUNT ≥25%，中位距离 ≤3（每类开火帧样本上
+    slot-combined 预测格到标签格的曼哈顿距离中位数）；
+  - PICKUP/DEFEND/IDLE 仍逐 tick；AP/set/action 门不变。
+- **确认纪律**：fold 0–2 的 spawn 组合 41.5% 只作开发证据，**不直接宣称过门**；
+  用未参与诊断的 fold 3–4（2 折、2 epochs、goal-only、不调参）确认，通过才更新
+  P1c 的 target 判决。`nn-training/probes/p1c_v2_goal_action.py` 新增
+  `--fold-start` 与 `spawn_combined_hit1_SHOOT/HUNT` 指标。
+- **已知折扣**：开火帧回退 30.8% 低于出生帧审计 83.3%（pre-tick 枪口/基础弹速 vs
+  实际子弹抖动/出生状态）；可继续提高解码精度，但门不回退到逐 tick。
+- **产物**：`plan/spatial-goal-set-policy.plan.md §5.2b`、`docs/nn/experiments.md §224`。 
+- **违反后果**：用本次 41.5% 直接宣称 P1c 过门（未做 fold 3–4 确认）会把开发集
+  读数当确认；把其他类别也改成开火帧口径则是超范围改门。
