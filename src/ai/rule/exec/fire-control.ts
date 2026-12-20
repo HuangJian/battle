@@ -597,6 +597,7 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
     }
   }
   if (targets.length === 0) return false
+  const onIce = ctl.world.isTankOnIce(player)
   for (const enemy of targets) {
     // 目标速度：优先 vx/vy；引擎未写速度但 moving 时用朝向×速度兜底（g87 口径）。
     let evx = enemy.vx
@@ -617,9 +618,12 @@ export function tryDirectFire(ctl: GoalController, player: Tank, goalType: numbe
       if (noTurn && dir !== player.dir) continue
       // 冰期转向拍引擎会把垂直轴 snap 到 16 倍数（SimulationCombat.updateMovement）：
       // 用 snap 后的假想车体位置判命中，避免「原地算有解、一转向被 snap 进砖列」浪费冷却。
+      // g185 0:13（用户口径）：冰面上旧轴惯性仍在时，转向拍不会立刻 snap 垂直轴，且引擎
+      // 先开火（SimulationPlayer）再移动（updateMovement）——炮弹从当前实际像素位置射出；
+      // 必须按实际滑行位置判命中，否则会按 snap 假想位开出必空的幻影枪。
       let sx = player.x
       let sy = player.y
-      if (ctl.world.freezeTimer > 0) {
+      if (ctl.world.freezeTimer > 0 && !onIce) {
         if (dir === 'up' || dir === 'down') sx = Math.round(player.x / CELL) * CELL
         else sy = Math.round(player.y / CELL) * CELL
       }

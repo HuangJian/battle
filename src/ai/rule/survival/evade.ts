@@ -2,7 +2,7 @@
  * survival/evade.ts — 横扫脱离弹道 + 枪口预判（priority 20，gate='force'）。
  * 只读 baseMove（采样动作/预判偏好方向均取 baseMove.dir，不读前层输出）。
  */
-import type { Direction } from '../../../constants'
+import { TICK_MS, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { isShielded, stepStatus } from '../core/grid'
@@ -45,8 +45,12 @@ export function evadeProposal(
   // 规则 4/5 只在站定（守位/到位）时改写走位：行进中仍由站位选择避开火线，
   // 避免每拍强制横移打断路线/开火节奏（A/B 实测全时触发掉胜率）。
   const atStance = ctx.standingAtGoal || baseMove.dir === null
+  // g185 0:13（用户口径）：冰冻期剩余 ≥60 拍时敌人不能开火，不按敌人炮口朝向提前规避
+  // （规则 4 对齐 / 规则 5 脱离 / 枪口预判都只看炮口朝向；冰面上再躲只会把射击节奏
+  // 拧成上下抖动并烧掉转向冷却）；剩余 <60 拍仍保留预判以防解冻。
+  const freezeFarFromThaw = world.freezeTimer >= 60 * TICK_MS
   // 规则 5：已进入 ≥2 个炮口覆盖 ⇒ 横向脱离（垂直于炮口轴线，优先减少覆盖数）。
-  if (!ctx.defendPeriod && atStance) {
+  if (!ctx.defendPeriod && atStance && !freezeFarFromThaw) {
     const multi = multiLaneEscapeDir(world, player, canStep)
     if (multi) {
       out.triggered = true
@@ -99,6 +103,7 @@ export function evadeProposal(
   if (
     !d &&
     cfg.huntEvadeMuzzle &&
+    !freezeFarFromThaw &&
     !(atStance && !isShoot && singleNonPowerLaneCover(world, player)) &&
     world.frame >= ctx.state.muzzleEvadeAt
   ) {

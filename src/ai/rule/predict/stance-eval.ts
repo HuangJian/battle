@@ -930,11 +930,14 @@ export function freezeShotDir(
   enemy: Tank,
 ): { dir: Direction; tick: number } | null {
   let best: { dir: Direction; tick: number } | null = null
+  // g185 0:13（用户口径）：冰面移动中旧轴惯性未消，转向拍不会先 snap 垂直轴，
+  // 炮弹从当前实际像素位置射出；按实际位置判命中，不用 snap 假想位。
+  const onIce = world.isTankOnIce(player)
   for (let i = 0; i < AIM_DIRS.length; i++) {
     const dir = AIM_DIRS[i]!
     const vertical = dir === 'up' || dir === 'down'
-    const sx = vertical ? Math.round(player.x / CELL) * CELL : player.x
-    const sy = vertical ? player.y : Math.round(player.y / CELL) * CELL
+    const sx = vertical && !onIce ? Math.round(player.x / CELL) * CELL : player.x
+    const sy = !vertical && !onIce ? Math.round(player.y / CELL) * CELL : player.y
     const shot = freezeShotFrom(world, sx, sy, player, enemy, dir)
     if (shot && (!best || shot.tick < best.tick)) best = shot
   }

@@ -12,15 +12,18 @@
 
 ---
 
-## 1. 先建立三条基线（动手前）
+## 1. 先建立四条基线（动手前）
 
+0. **先读满池账本 `tmp/rule-ai-pool-history.md`**（2026-12-20 用户口径）：每次接到新的 Rule AI 优化任务，先读它了解**当前基线**（最近一次已提交版本的 2100 局胜局数/胜率与对应 jsonl 路径）和**过往进展**（各次 commit 的胜率变化、翻转数、已试过/否决的方向），用于设计本次优化与判断效果；不要只凭记忆或旧会话猜基线。
+   - 账本和结果 jsonl（`tmp/rule-hard-*.jsonl`）都放在 `tmp/`，**不进 git 仓库、随时可能被清理**。
+   - 若账本或基线 jsonl 已被清理：按第 3 条口径**重新跑一次 2100 局**（`--seed0 43895720 --games 2100`），把结果补记进 `tmp/rule-ai-pool-history.md` 并注明「重建基线」；不要拿短前缀/小批读数当基线。
 1. **读契约**：`MANIFEST.md` → `DECISIONS.md` → `docs/rule-ai.md` + `docs/rule-ai-decisions.md` → `AGENTS.md`。
    特别确认当前版本的 Rule AI 分层：`core → predict → nav/survival → goals → exec`；只读 `World`，只有 `Simulation` 能写 `World`。
 2. **固定回放接管口径**：不要只重放整局，要复现“从该回放初始目标集接管”的同一入口（例如 g24 案例用 `tmp/run-g24.ts` 注入 `tmp/human-goal-labels-x202/24.ndjson` 的初始 labels 再接管）。
    - 记录改前精确结局：`END state=... k=... base=... kills=.../... lives=... playerAlive=...`。
    - 接管器可放 `tmp/`，但把命令、种子、注入方式写进记录；`tmp/` 会被清理，方法论不依赖脚本永久存在。
    - 必要时用项目现成接管工具（`tools/sim/human-replay/last100-cmp.ts`、`last-shoot-cmp.ts`、`auto-goal-game-run.ts`）而不是自己改游戏规则。
-3. **锁定满池基线**：2100 局基线已存在时**不要重复跑**（如 `tmp/rule-hard-p6b-2100.jsonl`, 1620/2100）。保存口径：
+3. **锁定满池基线**：以 `tmp/rule-ai-pool-history.md` 里最近一条已提交记录为基线；基线 jsonl 存在时**不要重复跑**（若账本/jsonl 被清理，先按第 0 条重跑重建）。保存口径：
    ```bash
    bun tools/sim/eval-course-ckpt.ts --course nn-training/levels/classic35.jsonc \
      --policy rule --games 2100 --seed0 43895720 --jobs 8 --out tmp/rule-hard-x60.jsonl
@@ -152,13 +155,20 @@ bun tmp/run-g24.ts 0 0 0
    - Rule AI 行为决策**不再进 `DECISIONS.md`**（2026-12-19 用户裁定）：可测的落 `tests/nn/`；口径 / 禁令 / 验收基线 / 否决清单 / 诊断结论追加到 `docs/rule-ai-decisions.md`；纯 A/B 读数 / 调参进 `docs/*.progress.md` 或报告；
    - `.workbuddy/memory/YYYY-MM-DD.md` 追加一行事实与坑；
    - **不要 commit/push**，除非用户明确要求；未跟踪 `*.md` 不入库。
-4. **汇报要诚实**：只报告实际跑过的命令和观察到的结果；没跑过的（如其它设备 UI）明确说未验证。
+4. **更新满池账本（commit 时）**（2026-12-20 用户口径）：每次优化 Rule AI 并 **commit**（经用户明确同意后）时，在 `tmp/rule-ai-pool-history.md` 追加一条记录，至少包含：
+   - commit hash + 标题、日期；
+   - 本次 2100 局胜局数/胜率（`--seed0 43895720 --games 2100` 口径）；
+   - 相对上一基线的翻转数（WL / LW 与净胜局数）；
+   - 各局结果 jsonl 路径（如 `tmp/rule-hard-<tag>.jsonl`）。
+   - 账本和 jsonl 都放 `tmp/`、**不进 git 仓库、随时可能被清理**；若被清理，下次需要时重跑 2100 局仿真并补记（见 §1 第 0 条）。
+5. **汇报要诚实**：只报告实际跑过的命令和观察到的结果；没跑过的（如其它设备 UI）明确说未验证。
 
 ---
 
 ## 7. 可复制检查清单（给下一位 agent）
 
 - [ ] 已读 `MANIFEST / DECISIONS / docs/rule-ai.md / AGENTS`
+- [ ] 已读 `tmp/rule-ai-pool-history.md` 确认当前基线与过往进展（被清理则重跑 2100 局并补记）
 - [ ] 已固定回放接管器与改前 `END` 结果
 - [ ] 已确认满池 2100 基线文件与命令（不重复跑基线）
 - [ ] 每个问题时刻已写清：tick、goalType、坐标、炮口/弹丸 6px 几何、world.bullets
@@ -169,6 +179,7 @@ bun tmp/run-g24.ts 0 0 0
 - [ ] 满池 2100 不倒退；若倒退：按翻转局归因 → 单机制隔离 → 收紧触发条件 → 重跑回放 + 满池
 - [ ] `bun run check` 绿 + `bun run build` 绿 + `bun fmt` 过
 - [ ] 已按 Rule AI 归档规则落测试 / `docs/rule-ai-decisions.md` / progress，并写 memory 日志；未 commit/push
+- [ ] commit 时已在 `tmp/rule-ai-pool-history.md` 追加本次 2100 局胜率、翻转数与结果 jsonl 路径（tmp 不进 git）
 
 ---
 
