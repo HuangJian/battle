@@ -260,6 +260,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.draftGateDir = null
     this.draftOverridden = false
     this.draftApplyHoldGate = false
+    this.safeEntryStep = null
     this.firing = false
     this.fireAimDir = null
     this.opfireFired = false
@@ -334,7 +335,12 @@ export class GoalController extends ControllerDelegates implements InputLike {
     this.updateSuperItems(player)
     // 反步护栏（g106 k=200–220）：路径首步是 down、输出却是 up/left 时，停一拍等下一拍重规划。
     // 对齐/换向的微移只能朝路径方向，否则就是「一格往返、基地没人管」。
-    if (this.draftMoveSrc === 'drive' && this.draftDir !== null && this.path.length > 0) {
+    if (
+      this.safeEntryStep === null &&
+      this.draftMoveSrc === 'drive' &&
+      this.draftDir !== null &&
+      this.path.length > 0
+    ) {
       const opp: Record<Direction, Direction> = {
         up: 'down',
         down: 'up',

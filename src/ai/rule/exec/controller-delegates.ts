@@ -261,8 +261,13 @@ export class ControllerDelegates extends ControllerState {
     return fireCooldownLeftTicksFn(this as unknown as GoalController, player)
   }
 
-  pickSafeEntryDir(player: Tank, pref: Direction, goal: Cell): Direction | null {
-    return pickSafeEntryDirFn(this as unknown as GoalController, player, pref, goal)
+  pickSafeEntryDir(
+    player: Tank,
+    pref: Direction,
+    goal: Cell,
+    extraUnsafe?: (dir: Direction) => boolean,
+  ): Direction | null {
+    return pickSafeEntryDirFn(this as unknown as GoalController, player, pref, goal, extraUnsafe)
   }
 
   safeStep(player: Tank, pref: Direction): Direction {

@@ -15,8 +15,17 @@
  *
  * 纯函数、无 RNG、每拍一次 O(弹数×格 + 敌数×格)，只在重规划时算。
  */
-import { BULLET, CELL, GRID, TICK_MS, type Direction } from '../../../constants'
+import {
+  BULLET,
+  CELL,
+  GRID,
+  ICE_ACCEL_TRACTION,
+  ICE_DECEL_TRACTION,
+  TICK_MS,
+  type Direction,
+} from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
+import { snap } from '../../../utils/helpers'
 import type { Cell } from '../../../utils/grid-search'
 import type { Tank } from '../../../types'
 import { LANE_BULLET_TICKS, LANE_CROSS_TICKS } from '../contracts/tuning'
@@ -64,6 +73,96 @@ function bulletOverlapsTank(
   return bx < px + pw && bx + BULLET > px && by < py + ph && by + BULLET > py
 }
 
+/**
+ * 冰面轨迹预测 scratch（AGENTS §14.1 热路径不分配）：按引擎 `SimulationCombat` 的
+ * 速度积分（加速 0.35 / 减速 0.05）、轴锁、垂直轴 snap、地形阻挡逐拍外推玩家位置。
+ * 纯预测缓冲、不承载玩法状态；调用完立即消费，不跨拍保存。
+ */
+const TRACK_MAX = 256
+const TRACK_X = new Float64Array(TRACK_MAX)
+const TRACK_Y = new Float64Array(TRACK_MAX)
+
+function fillIceTrack(
+  world: World,
+  player: Tank,
+  wantDir: Direction | null,
+  horizon: number,
+): void {
+  let x = player.x
+  let y = player.y
+  let vx = player.vx
+  let vy = player.vy
+  const speed = player.speed > 0.1 ? player.speed : 1
+  const wv = wantDir !== null ? DIR_VECTORS[wantDir] : null
+  const wantX = wv ? wv.dx * speed : 0
+  const wantY = wv ? wv.dy * speed : 0
+  const canWater = !!(player.boatTimer && player.boatTimer > 0)
+  const field = GRID * CELL
+  TRACK_X[0] = x
+  TRACK_Y[0] = y
+  for (let t = 1; t <= horizon; t++) {
+    const ic = Math.floor((x + player.w / 2) / CELL)
+    const ir = Math.floor((y + player.h / 2) / CELL)
+    const onIce =
+      ic >= 0 && ir >= 0 && ic < GRID && ir < GRID && world.tileMap.grid[ir]![ic] === 'ice'
+    if (onIce) {
+      const tx = wantX === 0 ? ICE_DECEL_TRACTION : ICE_ACCEL_TRACTION
+      const ty = wantY === 0 ? ICE_DECEL_TRACTION : ICE_ACCEL_TRACTION
+      vx += (wantX - vx) * tx
+      vy += (wantY - vy) * ty
+      if (wantX === 0 && Math.abs(vx) < 0.02) vx = 0
+      if (wantY === 0 && Math.abs(vy) < 0.02) vy = 0
+    } else {
+      vx = wantX
+      vy = wantY
+    }
+    const axisX = Math.abs(vx) >= Math.abs(vy)
+    if (axisX) vy = 0
+    else vx = 0
+    if (vx !== 0 || vy !== 0) {
+      if (axisX) y = snap(y, CELL)
+      else x = snap(x, CELL)
+      const nx = x + vx
+      const ny = y + vy
+      if (nx < 0 || ny < 0 || nx + player.w > field || ny + player.h > field) {
+        if (axisX) {
+          x = vx < 0 ? 0 : field - player.w
+          vx = 0
+        } else {
+          y = vy < 0 ? 0 : field - player.h
+          vy = 0
+        }
+      } else if (world.rectHitsTerrain(nx, ny, player.w, player.h, canWater)) {
+        if (axisX) {
+          x = snap(x, CELL)
+          vx = 0
+        } else {
+          y = snap(y, CELL)
+          vy = 0
+        }
+      } else {
+        x = nx
+        y = ny
+      }
+    }
+    TRACK_X[t] = x
+    TRACK_Y[t] = y
+  }
+}
+
+/** 普通地面单步轨迹：与旧预测一致（沿 dir 线性最多一格）。 */
+function fillLinearTrack(player: Tank, dir: Direction, horizon: number): void {
+  const v = DIR_VECTORS[dir]
+  const speed = player.speed > 0.1 ? player.speed : 1
+  TRACK_X[0] = player.x
+  TRACK_Y[0] = player.y
+  for (let t = 1; t <= horizon; t++) {
+    const moved = Math.min(CELL, t * speed)
+    TRACK_X[t] = player.x + v.dx * moved
+    TRACK_Y[t] = player.y + v.dy * moved
+  }
+}
+
 /** 沿给定轨迹与敌方子弹（已有 + 敌车下一发）判定 [fromTick,toTick] 内是否会被命中。 */
 function simulatedHit(
   world: World,
@@ -78,8 +177,12 @@ function simulatedHit(
   horizon: number,
   bulletCountBefore: number,
   includeNextShot = true,
+  iceTrack = false,
+  iceDir: Direction | null = null,
 ): boolean {
   const speed = player.speed > 0.1 ? player.speed : 1
+  const trackHorizon = Math.min(horizon, TRACK_MAX - 1)
+  if (iceTrack) fillIceTrack(world, player, iceDir, trackHorizon)
   // ① 已经在飞的敌方子弹：按各自方向/速度推进。
   const bullets = world.bullets
   for (let i = 0; i < bulletCountBefore; i++) {
@@ -96,19 +199,18 @@ function simulatedHit(
       by += v.dy * bs
       if (terrainBlocksBullet(world, bx, by)) break
       if (t < fromTick || t > toTick) continue
-      const moved = Math.min(maxMovePx, t * speed)
-      if (
-        bulletOverlapsTank(
-          bx,
-          by,
-          startX + moveDx * moved,
-          startY + moveDy * moved,
-          player.w,
-          player.h,
-        )
-      ) {
-        return true
+      let px: number
+      let py: number
+      if (iceTrack) {
+        const ti = t <= trackHorizon ? t : trackHorizon
+        px = TRACK_X[ti]!
+        py = TRACK_Y[ti]!
+      } else {
+        const moved = Math.min(maxMovePx, t * speed)
+        px = startX + moveDx * moved
+        py = startY + moveDy * moved
       }
+      if (bulletOverlapsTank(bx, by, px, py, player.w, player.h)) return true
     }
   }
   // ② 敌车下一发（冰冻 / EMP 期间不能开火）。
@@ -133,19 +235,18 @@ function simulatedHit(
       }
       if (terrainBlocksBullet(world, bx, by)) break
       if (t < fromTick || t > toTick) continue
-      const moved = Math.min(maxMovePx, Math.max(0, t) * speed)
-      if (
-        bulletOverlapsTank(
-          bx,
-          by,
-          startX + moveDx * moved,
-          startY + moveDy * moved,
-          player.w,
-          player.h,
-        )
-      ) {
-        return true
+      let px: number
+      let py: number
+      if (iceTrack) {
+        const ti = t <= trackHorizon ? Math.max(0, t) : trackHorizon
+        px = TRACK_X[ti]!
+        py = TRACK_Y[ti]!
+      } else {
+        const moved = Math.min(maxMovePx, Math.max(0, t) * speed)
+        px = startX + moveDx * moved
+        py = startY + moveDy * moved
       }
+      if (bulletOverlapsTank(bx, by, px, py, player.w, player.h)) return true
     }
   }
   return false
@@ -158,6 +259,7 @@ function simulatedHit(
 export function stepWouldBeHit(world: World, player: Tank, dir: Direction, horizon = 28): boolean {
   const v = DIR_VECTORS[dir]
   const bulletCount = world.bullets.length
+  const ice = world.isTankOnIce(player)
   return simulatedHit(
     world,
     player,
@@ -171,7 +273,37 @@ export function stepWouldBeHit(world: World, player: Tank, dir: Direction, horiz
     horizon,
     bulletCount,
     true,
+    ice,
+    ice ? dir : null,
   )
+}
+
+/**
+ * 沿 `dir` 迈一步（冰面按真实惯性轨迹外推）时，是否会进入/停留在某辆敌车
+ * **当前炮口射线**（未开的枪）内。用于清场非 DEFEND 安全切场：即使敌车正在装填
+ * 冷却，也不把车身滑进它的前进火线。已在火线里时返回 false（允许脱离）。
+ */
+export function stepEntersEnemyFireLane(
+  world: World,
+  player: Tank,
+  dir: Direction,
+  horizon = 28,
+): boolean {
+  if (!player.alive) return false
+  if (laneCoverCountOnBox(world, player.x, player.y, player.w, player.h) > 0) return false
+  const h = Math.min(horizon, TRACK_MAX - 1)
+  if (world.isTankOnIce(player)) fillIceTrack(world, player, dir, h)
+  else fillLinearTrack(player, dir, h)
+  const tanks = world.allTanks
+  for (let i = 0; i < tanks.length; i++) {
+    const e = tanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy' || e.spawnTimer > 0) continue
+    if (laneAhead(world, e) === 'base') continue
+    for (let t = 1; t <= h; t++) {
+      if (enemyLaneCoversBox(world, e, TRACK_X[t]!, TRACK_Y[t]!, player.w, player.h)) return true
+    }
+  }
+  return false
 }
 
 /**
@@ -186,6 +318,7 @@ export function existingBulletWouldHitStep(
 ): boolean {
   const v = DIR_VECTORS[dir]
   const bulletCount = world.bullets.length
+  const ice = world.isTankOnIce(player)
   return simulatedHit(
     world,
     player,
@@ -199,12 +332,15 @@ export function existingBulletWouldHitStep(
     horizon,
     bulletCount,
     false,
+    ice,
+    ice ? dir : null,
   )
 }
 
 /** 原地不动是否也会被地图上已有的敌方炮弹击中（用于规则 2：原地也中弹时不禁止移动）。 */
 export function existingBulletWouldHitStay(world: World, player: Tank, horizon = 28): boolean {
   const bulletCount = world.bullets.length
+  const ice = world.isTankOnIce(player)
   return simulatedHit(
     world,
     player,
@@ -218,6 +354,8 @@ export function existingBulletWouldHitStay(world: World, player: Tank, horizon =
     horizon,
     bulletCount,
     false,
+    ice,
+    null,
   )
 }
 

@@ -93,6 +93,8 @@ export class ControllerState {
   readonly safeEntry: boolean
   /** 安全切入门连续停拍数（上限后放行，避免被打死也走不动）。 */
   safeEntryHoldRun = 0
+  /** 安全切入本拍改走的方向（反步护栏放行用，每拍 refresh 清空）。 */
+  safeEntryStep: Direction | null = null
   /** HUNT 补刀优先权重（A/B，0 = 关）。 */
   readonly huntFinishW: number
   /** 残血收口（≤2 发即死加权，A/B，0 = 关）：见 `types.GoalControllerOptions.huntWoundW`。 */

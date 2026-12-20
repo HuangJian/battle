@@ -13,7 +13,7 @@ import { STOP_FIRE_MAX_RUN } from '../contracts/tuning'
 import { HOLD_FIRE_MIN_PATH_CELLS } from '../contracts/tuning'
 import { HOLD_FIRE_MAX_TICKS } from '../contracts/tuning'
 import { SLACK_COMBAT_TICKS } from '../contracts/tuning'
-import { stepWouldBeHit } from '../predict/threat'
+import { stepEntersEnemyFireLane, stepWouldBeHit } from '../predict/threat'
 import { basePressure } from '../goals/goal-shoot'
 import { ALIGN_MAX_TICKS } from '../contracts/tuning'
 import { southLanePriorityThreat } from '../goals/defend-threat'
@@ -766,6 +766,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       }
     }
   }
+  const onIce = world.isTankOnIce(player)
   const safetyMove =
     ctl.safeEntry &&
     !landingDuelMove &&
@@ -778,13 +779,29 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
       (!ctl.inDefendPeriod() &&
         tracked !== undefined &&
         ctl.stanceFace <= 1 &&
+        !soloDuelAdvantage(world, player, tracked)) ||
+      // 非清场期（含 DEFEND / 多敌）的冰面移动同样考虑滑动惯性，按真实轨迹避弹/避火线；
+      // 非 DEFEND 单非 power 敌车沿用规则 4 的火力优势豁免（soloDuelAdvantage），不因冰面
+      // 跨拍绕行放弃对枪。
+      // 非清场 DEFEND（含多敌/强敌）冰面移动同样按真实轨迹避弹/避火线；非 DEFEND
+      // 侧/背站位保持既有战术路径（前方切入已由上一项覆盖），不因冰面推测火线打断追击。
+      (onIce &&
+        tracked !== undefined &&
+        ctl.inDefendPeriod() &&
         !soloDuelAdvantage(world, player, tracked)))
+  // 冰面（清场与非清场一视同仁）：敌车装填冷却中也别让滑行轨迹滑进它当前的前进火线
+  // （普通地面一步即可停/转，只有冰面惯性会让下一拍意外进入弹带）。
+  const iceLaneGuard = onIce && world.freezeTimer <= 0
+  const laneUnsafe = (d: Direction): boolean =>
+    iceLaneGuard && stepEntersEnemyFireLane(world, player, d)
   if (safetyMove) {
-    if (stepWouldBeHit(world, player, dir)) {
+    if (stepWouldBeHit(world, player, dir) || laneUnsafe(dir)) {
       ctl.safeEntryHoldRun += 1
-      const alt = ctl.pickSafeEntryDir(player, dir, goal)
+      const alt = ctl.pickSafeEntryDir(player, dir, goal, laneUnsafe)
       if (alt !== null) {
         dir = alt
+        // 仅冰面避险改向需要绕开反步护栏（旧轴惯性刹车/侧移）；非冰保持原反步护栏。
+        ctl.safeEntryStep = onIce ? alt : null
         ctl.replanTimer = 0
         ctl.safeEntryHoldRun = 0
       } else if (ctl.safeEntryHoldRun <= 24) {

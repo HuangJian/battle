@@ -214,6 +214,8 @@ export function pickStance(
   avoidCell: ((col: number, row: number) => boolean) | null = null,
   /** 规则 4：对枪时正面对齐得分高于侧击/错位，让「站到同一行/列」优先。 */
   duelAlign = false,
+  /** 清场非 DEFEND 且玩家在敌车前方近火线：跳过背击候选（避免横切正面），改选侧击。 */
+  skipBack = false,
 ): { cell: Cell | null; face: number } {
   // `near`（A/B，huntNearStance）：放宽到 1..5 —— 限时击杀要「尽快有射线」，
   // 贴脸格同样致命（命中面不差、距离惩罚小）。缺省 3..5 保持旧行为。
@@ -254,29 +256,31 @@ export function pickStance(
 
   // 背击 / 正面对齐：沿敌朝向轴，距离 3..5（`near` 时 1..5）。
   for (let dist = MIN_DIST; dist <= AXIAL_MAX; dist++) {
-    const back = stanceScore(
-      world,
-      player,
-      enemy,
-      ec - fx * dist,
-      er - fy * dist,
-      eDir,
-      3 * FW,
-      pc,
-      avoidThreat,
-      faceScale,
-      distWeight,
-      coverFn ? coverFn(ec - fx * dist, er - fy * dist) : 0,
-      walk,
-      walkCap,
-      blockBase,
-      avoidCell ? avoidCell(ec - fx * dist, er - fy * dist) : false,
-    )
-    if (back > bestScore) {
-      bestScore = back
-      bestFace = 3
-      bestCol = ec - fx * dist
-      bestRow = er - fy * dist
+    if (!skipBack) {
+      const back = stanceScore(
+        world,
+        player,
+        enemy,
+        ec - fx * dist,
+        er - fy * dist,
+        eDir,
+        3 * FW,
+        pc,
+        avoidThreat,
+        faceScale,
+        distWeight,
+        coverFn ? coverFn(ec - fx * dist, er - fy * dist) : 0,
+        walk,
+        walkCap,
+        blockBase,
+        avoidCell ? avoidCell(ec - fx * dist, er - fy * dist) : false,
+      )
+      if (back > bestScore) {
+        bestScore = back
+        bestFace = 3
+        bestCol = ec - fx * dist
+        bestRow = er - fy * dist
+      }
     }
     const front = stanceScore(
       world,

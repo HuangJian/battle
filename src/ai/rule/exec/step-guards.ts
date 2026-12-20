@@ -265,8 +265,9 @@ export function pickSafeEntryDir(
   player: Tank,
   pref: Direction,
   goal: Cell,
+  extraUnsafe?: (dir: Direction) => boolean,
 ): Direction | null {
-  return pickSafeEntryDirOf(ctl.world, player, pref, goal)
+  return pickSafeEntryDirOf(ctl.world, player, pref, goal, extraUnsafe)
 }
 
 export function safeStep(ctl: GoalController, player: Tank, pref: Direction): Direction {

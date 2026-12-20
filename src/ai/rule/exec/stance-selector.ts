@@ -79,6 +79,7 @@ import {
   blocksEnemyIntoBaseLine,
   endgameFlankActive,
   findBaseAheadThreat,
+  flankBackCrossesFireLane,
   findStanceBaseThreat,
   freezeShotDir,
   freezeShotFrom,
@@ -583,7 +584,15 @@ export class StanceSelector {
       (flank || !this.deps.inDefendPeriod())
     const flankStickOk =
       !flank ||
-      (this.state.stanceCell ? this.stanceHitFace(this.state.stanceCell, enemy) >= 2 : false)
+      (this.state.stanceCell
+        ? this.stanceHitFace(this.state.stanceCell, enemy) >= 2 &&
+          !(
+            !this.deps.inDefendPeriod() &&
+            this.stanceHitFace(this.state.stanceCell, enemy) === 3 &&
+            this.world.isTankOnIce(player) &&
+            flankBackCrossesFireLane(player, enemy)
+          )
+        : false)
     const trackedEnemy = enemy
     enemy = this.resolveStanceTarget(player, enemy)
     // 底行对枪落点（用户口径 2026-12-19 g36 0:08）：有南下转直击敌车 + 玩家已在底行 +
@@ -1353,6 +1362,11 @@ export class StanceSelector {
     if (this.deps.shielded(player)) soloHunt = true
     // 终局侧翼：保持 3..5 格（不取贴脸 1 格，否则背击格会与敌车车身重叠）。
     const nearPick = flank ? false : soloHunt || soloDuel
+    const skipBack =
+      flank &&
+      !this.deps.inDefendPeriod() &&
+      this.world.isTankOnIce(player) &&
+      flankBackCrossesFireLane(player, enemy)
     const avoidThreat =
       !this.deps.shielded(player) &&
       (this.opts.huntSafeStance || flank || (!this.deps.currentGoalDefend() && !soloDuel))
@@ -1405,6 +1419,7 @@ export class StanceSelector {
       blockBase,
       null,
       soloDuel,
+      skipBack,
     )
     this.state.lastStrategy = 'pick-stance'
     // 安全切入：按地图上炮弹方向/速度检查站位格，会被打中就重选避弹格。
@@ -1433,6 +1448,7 @@ export class StanceSelector {
         blockBase,
         (col: number, row: number) => this.stanceCellUnsafe(player, { col, row }),
         soloDuel,
+        skipBack,
       )
       if (safePick.cell) {
         picked = safePick
@@ -1478,6 +1494,7 @@ export class StanceSelector {
           blockBase,
           (col: number, row: number) => blocksEnemyIntoBaseLine(this.world, enemy, col, row),
           soloDuel,
+          skipBack,
         )
         if (altPick.cell) {
           picked = { cell: altPick.cell, face: altPick.face }

@@ -843,6 +843,36 @@ export function findStanceBaseThreat(world: World, trackedId: number | null): Ta
   return best
 }
 
+/**
+ * 清场非 DEFEND：玩家位于敌车前进方向一侧且靠近其火线轴线 ⇒ 去背击位要横切正面，
+ * 改选侧击位（g174：最后一辆 power 横穿中部时被“跟着敌人右移的背击格”牵着从
+ * 正面穿过弹带）。只拦横向偏移 ≤ 2.5 格的前方位置；横向已拉开或已在敌后不拦。
+ */
+export function flankBackCrossesFireLane(player: Tank, enemy: Tank): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy') return false
+  const eDir: Direction =
+    enemy.vx > 0.01
+      ? 'right'
+      : enemy.vx < -0.01
+        ? 'left'
+        : enemy.vy > 0.01
+          ? 'down'
+          : enemy.vy < -0.01
+            ? 'up'
+            : enemy.dir
+  const v = DIR_VECTORS[eDir]
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  const ecx = enemy.x + enemy.w / 2
+  const ecy = enemy.y + enemy.h / 2
+  const dx = pcx - ecx
+  const dy = pcy - ecy
+  const fwd = dx * v.dx + dy * v.dy
+  if (fwd <= 0) return false
+  const perp = Math.abs(dx * v.dy - dy * v.dx)
+  return perp <= 2.5 * CELL
+}
+
 /** 终局侧翼优先：清场阶段且目标未直射基地、非护盾/冰冻期。 */
 export function endgameFlankActive(
   world: World,

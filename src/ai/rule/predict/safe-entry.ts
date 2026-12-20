@@ -30,6 +30,7 @@ export function pickSafeEntryDir(
   player: Tank,
   pref: Direction,
   goal: Cell,
+  extraUnsafe?: (dir: Direction) => boolean,
 ): Direction | null {
   const cur = tankCell(player)
   const p1: Direction = pref === 'up' || pref === 'down' ? 'left' : 'up'
@@ -45,6 +46,7 @@ export function pickSafeEntryDir(
     if (stepStatus(world, player, d) !== 'free') continue
     if (!turnWillCommit(world, player, d)) continue
     if (stepWouldBeHit(world, player, d)) continue
+    if (extraUnsafe && extraUnsafe(d)) continue
     const v = DIR_VECTORS[d]
     const nextDist = Math.abs(goal.col - (cur.col + v.dx)) + Math.abs(goal.row - (cur.row + v.dy))
     const score = (curDist - nextDist) * 10 - (d === rev ? 4 : 0)
@@ -79,9 +81,13 @@ export function safeStep(
     const v = DIR_VECTORS[d]
     return { col: cur.col + v.dx, row: cur.row + v.dy }
   }
+  const onIce = world.isTankOnIce(player)
   const threatened = (d: Direction): boolean => {
     const dest = destOf(d)
     if (dest.col < 0 || dest.col >= N || dest.row < 0 || dest.row >= N) return true
+    // 冰面滑行惯性（用户口径 2026-12-20）：转向不会立刻改走向，必须按引擎轴锁 /
+    // 减速 / snap 的逐拍轨迹判断，而不是只看目的格。非清场/守家/空间目标的移动都适用。
+    if (onIce) return stepWouldBeHit(world, player, d)
     if (threatAt(world, dest, cur, ctx.threatStepWindow) >= THREAT_BULLET_PENALTY) return true
     // 炮口车道门：敌车弹还没出生、但马上要沿着这条线开火 ⇒ 不把车身送进这条车道。
     if (
