@@ -333,6 +333,12 @@ export class StanceSelector {
     // 当前 tracked 合格就接它；否则找「全场最贴基地的合格车」。
     if (edgeInterceptThreat(this.world, player, enemy)) target = enemy
     if (!target) {
+      // 活跃直击优先（用户口径 2026-12-20 g20 0:39）：tracked 自己正沿底行直射基地/环墙时，
+      // 不允许「发现远处预威胁」把站位拉到别的列——那会把玩家从真正拆家的车旁边拽走
+      // （g20：edge-intercept 选了 col20 的下行 armor，3489 沿底行打穿环墙拆家）。
+      // tracked 自身已是合格截击目标时不在此列（上面已 target=enemy）。
+      const lane = enemy.alive ? laneAhead(this.world, enemy) : 'none'
+      if (lane === 'base' || lane === 'ring') return null
       // 一手能收的跟踪目标优先于「发现」远处预威胁：g106 k=293 玩家正上方压着底行
       // 残血车 841（35 HP，一发即死），DEFEND 注入后却去截右侧 (25,11) 的下行车，
       // 站位跳到 (24,20)，26 拍后基地被拆（人类先把 841 收掉再转）。

@@ -72,6 +72,12 @@ export function freezeDrive(ctl: GoalController, player: Tank, enemy: Tank): boo
       ctl.forceMove(dir)
       return true
     }
+    // 对齐即停时把这一枪打出去（用户口径 2026-12-20 g20 0:05）：旧版只 `setMove(null)`，
+    // 整个冰期一枪不发，玩家站在目标列里原地发呆。`freezeShotDir` 已排除朝基地弹道。
+    if (fireReady(ctl.world, player)) {
+      ctl.firing = true
+      ctl.fireAimDir = dir
+    }
     ctl.setMove(null)
     return true
   }
