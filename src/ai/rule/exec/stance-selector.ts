@@ -921,6 +921,20 @@ export class StanceSelector {
     // 几何/暴露失效沿用 24 拍站位锁，避免条件逐拍抖动（600 局 A/B：全量清 422 /
     // 安全失效也清 421 / 仅 other 清 433）。
     if (!flank && this.deps.currentGoalDefend()) {
+      // g24 0:34：基地残血、追踪的正是「南下转直击」威胁、玩家还没到底行时，原地守位
+      // （`holdDefendShotCell` 三条件成立会返回玩家自身格 ⇒ standingAtGoal 空路径、
+      // 23 拍不动）等于把南下车放到基础行弹道。交回后面的 `tryBottomRowPriority`
+      // 封路/对消（用户口径：该时刻应立刻向南直冲底行）。
+      const wDef = this.world
+      if (
+        wDef.baseHp > 0 &&
+        wDef.baseHp <= 70 &&
+        southRowsToBottom(player) > 0 &&
+        southLanePriorityThreat(wDef, enemy)
+      ) {
+        this.state.holdStanceCell = null
+        return null
+      }
       const hold = this.holdDefendShotCell(player, enemy)
       if (hold.cell) {
         this.state.holdStanceCell = hold.cell

@@ -673,6 +673,18 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   }
   const closeSlack = opts.closeBaseSlack ?? DEFAULT_GOAL_OPTIONS.closeBaseSlack
   const aligned = opts as { huntBaseAhead?: boolean; baseFlatFace?: number; row?: number }
+  // nearLead 滞回（g24 0:34）：把上一份计划里的主 HUNT 目标 trackId 传下去，
+  // 让它在 dBase 跨阈值回落时保持第一（资格不符时 rankTargets 会自动忽略）。
+  let nearLeadStickyId: number | undefined
+  if (opts.prev) {
+    for (let i = 0; i < opts.prev.length; i++) {
+      const g = opts.prev[i]!
+      if (g.type === GOAL_HUNT && g.trackId !== undefined && g.trackId > 0) {
+        nearLeadStickyId = g.trackId
+        break
+      }
+    }
+  }
   const candidates: TargetCandidate[] = []
   rankTargets(
     world,
@@ -689,6 +701,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
       huntBaseAhead: aligned.huntBaseAhead === true,
       baseFlatFace: aligned.baseFlatFace,
       southUrgent,
+      nearLeadStickyId,
     },
     candidates,
   )

@@ -74,6 +74,13 @@ export interface TargetContext {
   baseNow?: boolean
   /** nearLead 规则（缺省启用；测试可关）。 */
   nearLead?: boolean
+  /**
+   * nearLead 滞回（g24 0:34）：上一拍被 nearLead 夺回主目标的 trackId。
+   * dBase 阈值（18）回落时不得立刻翻转回远目标，避免「先南再北再南」摇摆。
+   * 仍需满足原有资格：存活、未在出生闪烁、比当前 top 更近基地、且
+   * `southLanePriorityThreat` 或 d≤12。
+   */
+  nearLeadStickyId?: number
   /** loose 兜底（southUrgent，仅非 defending 准入）。 */
   southUrgent?: (t: Tank) => boolean
 }
@@ -275,23 +282,40 @@ export function rankTargets(
   }
   // nearLead（R1 完整规格）：defending + lowBase + dBase(best)>=18 + !bestThreatensBase 时，
   // 更接近基地的合格活敌夺回主目标（优先于其它 tier）。
+  // 滞回（g24 0:34）：`nearLeadStickyId` 是上一拍被夺回的目标 —— 远目标 dBase 从 18 以上
+  // 回落到 17 时旧逻辑立刻翻回远目标（玩家先南后北再南摇摆），这里让它保持第一。
   if (ctx.nearLead !== false && out.length > 0) {
     const top = out[0]!
     const lowBase = world.baseHp > 0 && world.baseHp <= 70 && world.baseHp < world.baseMaxHp
-    if (defending && lowBase && top.dBase >= 18 && !top.threatensBase) {
-      const bestD = top.dBase
-      let nearTank: Tank | null = null
-      let nearScore = Infinity
+    let stickyTank: Tank | null = null
+    if (ctx.nearLeadStickyId !== undefined) {
       for (let i = 0; i < world.allTanks.length; i++) {
         const t = world.allTanks[i]!
-        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+        if (t.id !== ctx.nearLeadStickyId) continue
+        if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) break
         const d = dBaseOf(t)
-        if (d >= bestD) continue
-        if (!southLanePriorityThreat(world, t) && d > 12) continue
-        const sc = threatScore(world, t, player, closeBonus)
-        if (sc < nearScore) {
-          nearScore = sc
-          nearTank = t
+        if (d >= top.dBase) break
+        if (!southLanePriorityThreat(world, t) && d > 12) break
+        stickyTank = t
+        break
+      }
+    }
+    if (defending && lowBase && !top.threatensBase && (top.dBase >= 18 || stickyTank !== null)) {
+      const bestD = top.dBase
+      let nearTank: Tank | null = stickyTank
+      let nearScore = stickyTank ? threatScore(world, stickyTank, player, closeBonus) : Infinity
+      if (stickyTank === null) {
+        for (let i = 0; i < world.allTanks.length; i++) {
+          const t = world.allTanks[i]!
+          if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) continue
+          const d = dBaseOf(t)
+          if (d >= bestD) continue
+          if (!southLanePriorityThreat(world, t) && d > 12) continue
+          const sc = threatScore(world, t, player, closeBonus)
+          if (sc < nearScore) {
+            nearScore = sc
+            nearTank = t
+          }
         }
       }
       if (nearTank) {
