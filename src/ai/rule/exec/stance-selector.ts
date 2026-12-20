@@ -34,6 +34,7 @@ import { predictHitTick, predictHitTickAt } from '../core/shot-model'
 import { bottomRowInterceptCell, defendCell, defendStanceCell } from '../goals/goal-defend'
 import {
   southApproachBlockCell,
+  southBackstabPlan,
   southBottomApproachThreat,
   southCanChaseColumn,
   southColumnChaseCell,
@@ -42,6 +43,7 @@ import {
   southLandingDuelCell,
   southQuickChaseActive,
   southReturnBlockCell,
+  southReturnUrgent,
   southReturnWorthy,
   southRowsToBottom,
   southRushBlockCell,
@@ -557,6 +559,9 @@ export class StanceSelector {
       enemyFacing(enemy),
     )
     if (approach) return approach
+    // g151 0:34（用户口径 2026-12-20）：并道背击可在敌车落位底行前击杀 ⇒ 优先于底行中间拦截。
+    const backstab = this.trySouthBackstab(player, enemy, trackedEnemy)
+    if (backstab) return backstab
     // 规则 4（用户口径）：非 DEFEND、非终局侧翼时，对单个非 power 敌车有火力优势 ⇒
     // 对齐行列对枪，不因「怕挨打」缩回基地或错开半格。
     const soloDuel =
@@ -817,6 +822,9 @@ export class StanceSelector {
     }
     if (!enemy || !enemy.alive || !southReturnWorthy(this.world, player, enemy)) return null
     if (this.world.baseHp >= this.world.baseMaxHp) return null
+    // 敌车已逼近底行（urgent）时入列追击让位底行封路/拦截（与 southQuickChaseActive 同门），
+    // 避免 0:37 已来不及背击却把回防玩家拉去 (6,18) 造成北-西-南摇摆。
+    if (southReturnUrgent(player, enemy)) return null
     if (!southCanChaseColumn(this.world, player, enemy)) return null
     if (hasOtherDefendThreat(this.world, enemy.id)) return null
     const cell = southColumnChaseCell(this.world, player, enemy)
@@ -840,6 +848,51 @@ export class StanceSelector {
     return this.done(cell)
   }
 
+  /**
+   * g151 0:34：并道到南下转直击敌车所在列，在其落位底行前持续背击击杀。
+   * 只有在 `southBackstabPlan` 算出可击杀路线时才接管，优先于底行中间拦截。
+   */
+  private trySouthBackstab(
+    player: Tank,
+    enemy: Tank | null,
+    tracked: Tank | null,
+  ): StanceDecision | null {
+    if (
+      this.world.baseHp <= 0 ||
+      this.world.freezeTimer > 0 ||
+      this.deps.fenceActive() ||
+      !player.alive ||
+      southRowsToBottom(player) <= 0
+    ) {
+      return null
+    }
+    let target: Tank | null = enemy && enemy.alive && enemy.allegiance === 'enemy' ? enemy : null
+    let plan = target ? southBackstabPlan(this.world, player, target) : null
+    if (!plan && tracked && tracked !== target && tracked.alive && tracked.allegiance === 'enemy') {
+      const alt = southBackstabPlan(this.world, player, tracked)
+      if (alt) {
+        plan = alt
+        target = tracked
+      }
+    }
+    if (!plan || !target) return null
+    const cell = { col: plan.guideCol, row: plan.guideRow }
+    const ec = (target.x / CELL) | 0
+    const er = (target.y / CELL) | 0
+    this.state.stanceEnemyCol = ec
+    this.state.stanceEnemyRow = er
+    this.state.stanceEnemyDir = enemyFacing(target)
+    this.state.stanceTick = 0
+    this.state.stanceCell = cell
+    this.state.stanceFace = 0
+    this.state.stanceLockEnemy = target.id
+    this.state.stanceLockUntil = this.world.frame + HUNT_STANCE_LOCK_TICKS
+    this.state.southInterceptCell = null
+    this.state.southInterceptEnemy = -1
+    this.state.lastStrategy = 'south-backstab'
+    return this.done(cell)
+  }
+
   /** 0b0. 南下转直击立即回防：去全部需回防威胁中靠近基地的底行封路格（g5 0:15 / g11 0:26）。 */
   private trySouthRushBlock(player: Tank, enemy: Tank): StanceDecision | null {
     if (
@@ -854,9 +907,11 @@ export class StanceSelector {
     if (!southReturnWorthy(this.world, player, enemy)) return null
     // 保持 g5/g17 既有触发面（冲刺距离比）；基地受损的近身 g11 情形可扫同场威胁取封路格。
     const dashCond = southDashCondition(player, enemy)
+    // 敌车已逼近底行（urgent）时由 g17 贴近底行封路格接管，避免与 rush-block 的基地侧候选格来回切换。
     const quick =
       !dashCond &&
       this.world.baseHp < this.world.baseMaxHp &&
+      !southReturnUrgent(player, enemy) &&
       southCanChaseColumn(this.world, player, enemy)
     if (!dashCond && !quick) return null
     if (hasOtherDefendThreat(this.world, enemy.id)) return null

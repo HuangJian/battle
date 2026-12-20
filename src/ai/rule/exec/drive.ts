@@ -251,6 +251,9 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
   const southChase =
     (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) &&
     (ctl.stanceSelector.state.lastStrategy === 'south-column-chase' || ctl.southQuickChase(player))
+  const southBackstab =
+    (goalType === GOAL_HUNT || goalType === GOAL_ATTACK) &&
+    ctl.stanceSelector.state.lastStrategy === 'south-backstab'
 
   // CARVE：砖破了就算完成，不必再把车开进洞里（3 面墙的预算里这步每面浪费 ~10–20 拍）。
   if (goalType === GOAL_CARVE && !isBrick(world, goal.row, goal.col)) {
@@ -933,7 +936,7 @@ export function driveImpl(ctl: GoalController, player: Tank): void {
     goalType !== GOAL_SHOOT &&
     goalType !== GOAL_ATTACK &&
     (goalType !== GOAL_HUNT || ctl.opfireHunt)
-  if (!landingDuelMove && !ctl.carveCell) {
+  if (!landingDuelMove && !ctl.carveCell && !southBackstab) {
     if (southDash || southChase) {
       let dashTarget: Tank | undefined
       if (ctl.trackedId !== null) {

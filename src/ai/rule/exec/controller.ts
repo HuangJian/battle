@@ -428,6 +428,7 @@ export class GoalController extends ControllerDelegates implements InputLike {
     // g11 入列追击期：开火只走对目标的前向枪，不在此处沿任意方向压制。
     const fieldChase =
       this.stanceSelector.state.lastStrategy === 'south-column-chase' ||
+      this.stanceSelector.state.lastStrategy === 'south-backstab' ||
       this.southQuickChase(player)
     const southLaneWait = fieldChase ? -1 : southLaneShotWait(this.world, player)
     if (southLaneWait > 0) {

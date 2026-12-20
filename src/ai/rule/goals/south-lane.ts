@@ -8,7 +8,7 @@
  *
  * 只读 World、纯函数、零 RNG、热路径零分配（不构造数组/对象）。
  */
-import { BASE_POS, BULLET, CELL, GRID } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID, TICK_MS } from '../../../constants'
 import { DIR_VECTORS } from '../../../utils/direction'
 import { isPassable } from '../../../utils/grid-search'
 import type { World } from '../../../game/World'
@@ -133,6 +133,377 @@ export function southColumnChaseCell(
   const er = tankGridRow(t)
   const ec = tankGridCol(t)
   return { col: ec, row: Math.max(pr, Math.min(GRID - 2, er - 2)) }
+}
+
+export interface SouthBackstabPlan {
+  col: number
+  row: number
+  ticks: number
+  /** 当前应去的路线路点（先错开/对齐等待，安全后再并入敌车列）。 */
+  guideCol: number
+  guideRow: number
+}
+
+interface BackstabRoute {
+  col: number
+  row: number
+  ticks: number
+  stageCol: number
+  stageRow: number
+  sideCol: number
+  sideRow: number
+}
+
+const BACKSTAB_EPS = 0.01
+
+function backstabHorizontalOverlap(ax: number, aw: number, bx: number, bw: number): boolean {
+  return ax < bx + bw - BACKSTAB_EPS && ax + aw > bx + BACKSTAB_EPS
+}
+
+/** 竖直赶路阶段（x 固定）是否会与向下行驶的敌车相撞。 */
+function backstabVerticalMoveHitsEnemy(
+  px: number,
+  py: number,
+  endY: number,
+  pW: number,
+  pH: number,
+  ps: number,
+  ex: number,
+  ey: number,
+  eW: number,
+  eH: number,
+  ev: number,
+): boolean {
+  if (!backstabHorizontalOverlap(px, pW, ex, eW)) return false
+  const tv = Math.abs(endY - py) / ps
+  if (tv <= 0) {
+    const diff = py - ey
+    return diff > -pH + BACKSTAB_EPS && diff < eH - BACKSTAB_EPS
+  }
+  const vy = endY >= py ? ps : -ps
+  const d0 = py - ey
+  const d1 = d0 + (vy - ev) * tv
+  const lo = Math.min(d0, d1)
+  const hi = Math.max(d0, d1)
+  return lo < eH - BACKSTAB_EPS && hi > -pH + BACKSTAB_EPS
+}
+
+/** 横向错开身位阶段（y 固定）是否会与向下行驶的敌车相撞。 */
+function backstabHorizontalMoveHitsEnemy(
+  px: number,
+  py: number,
+  endX: number,
+  pW: number,
+  pH: number,
+  ps: number,
+  ex: number,
+  ey: number,
+  eW: number,
+  eH: number,
+  ev: number,
+): boolean {
+  const t = Math.abs(endX - px) / ps
+  if (t <= 0) return false
+  // 竖直重叠区间：py - (ey + ev*t) ∈ (-pH, eH)。
+  const vLo = (py - ey - eH) / ev
+  const vHi = (py - ey + pH) / ev
+  // 水平重叠区间：px(t) - ex ∈ (-pW, eW)。
+  const d0 = px - ex
+  const dvx = (endX - px) / t
+  let hLo = -Infinity
+  let hHi = Infinity
+  if (Math.abs(dvx) < 1e-9) {
+    if (!(d0 > -pW + BACKSTAB_EPS && d0 < eW - BACKSTAB_EPS)) return false
+  } else {
+    const t1 = (-pW + BACKSTAB_EPS - d0) / dvx
+    const t2 = (eW - BACKSTAB_EPS - d0) / dvx
+    hLo = Math.min(t1, t2)
+    hHi = Math.max(t1, t2)
+  }
+  const lo = Math.max(0, vLo, hLo)
+  const hi = Math.min(t, vHi, hHi)
+  return hi > lo + 1e-6
+}
+
+function backstabTryOrigin(
+  world: World,
+  player: Tank,
+  threat: Tank,
+  ec: number,
+  eyNow: number,
+  startT: number,
+  ox: number,
+  oy: number,
+  ps: number,
+  ev: number,
+  bv: number,
+  hitsNeeded: number,
+  shotInterval: number,
+  readyTicks: number,
+  ticksToBottom: number,
+  erNow: number,
+): BackstabRoute | null {
+  const tm = world.tileMap
+  const pc = Math.floor(ox / CELL)
+  const pr = Math.floor(oy / CELL)
+  const endX = ec * CELL
+  const pW = player.w
+  const pH = player.h
+  const eW = threat.w
+  const eH = threat.h
+  const ex = threat.x
+  const th = Math.abs(endX - ox) / ps
+  let bestTicks = Infinity
+  let bestRow = -1
+  // row 最多 GRID-4：再往下 2×2 足迹已够不到「在敌车上方（北侧）」的条件。
+  for (let r = 0; r <= GRID - 4; r++) {
+    if (!isPassable(tm, ec, r, false)) continue
+    const vLo = Math.min(pr, r)
+    const vHi = Math.max(pr, r)
+    let ok = true
+    for (let rr = vLo; rr <= vHi; rr++) {
+      if (!isPassable(tm, pc, rr, false)) {
+        ok = false
+        break
+      }
+    }
+    if (!ok) continue
+    const hLo = Math.min(pc, ec)
+    const hHi = Math.max(pc, ec)
+    for (let cc = hLo; cc <= hHi; cc++) {
+      if (!isPassable(tm, cc, r, false)) {
+        ok = false
+        break
+      }
+    }
+    if (!ok) continue
+    const endY = r * CELL
+    const tv = Math.abs(endY - oy) / ps
+    if (backstabVerticalMoveHitsEnemy(ox, oy, endY, pW, pH, ps, ex, eyNow, eW, eH, ev)) {
+      continue
+    }
+    const needY = (r + 2) * CELL
+    const latStartY = eyNow + ev * tv
+    let wait = 0
+    if (pc !== ec) {
+      if (latStartY < needY - BACKSTAB_EPS) {
+        // 只有横向至少隔 2 列时才可在原地等敌车前行；隔 1 列等待会被敌车撞上。
+        if (Math.abs(pc - ec) < 2) continue
+        wait = (needY - latStartY) / ev
+      }
+    } else if (latStartY < needY - BACKSTAB_EPS) {
+      continue
+    }
+    const T = tv + wait + th
+    const arrEnemyY = eyNow + ev * T
+    if (arrEnemyY < needY - BACKSTAB_EPS) continue
+    // 玩家与敌车之间不能有砖/钢/基地挡弹（敌车下方已由 southLandingCell 保证）。
+    if (r <= erNow && !southColumnShotClear(world, ec, r, erNow)) continue
+    const gap0 = Math.max(0, arrEnemyY - needY)
+    const follow = Math.min(ps, ev)
+    const rel = bv - ev
+    let fireAbs = startT + T + readyTicks
+    let feasible = true
+    for (let hit = 0; hit < hitsNeeded; hit++) {
+      if (fireAbs >= ticksToBottom - 0.001) {
+        feasible = false
+        break
+      }
+      const gap = gap0 + Math.max(0, ev - follow) * (fireAbs - (startT + T))
+      const flight = Math.max(1, Math.ceil((gap + 2) / rel) + 1)
+      const hitAbs = fireAbs + flight
+      if (hitAbs >= ticksToBottom - 0.001) {
+        feasible = false
+        break
+      }
+      fireAbs += shotInterval
+    }
+    if (!feasible) continue
+    const totalTicks = startT + T
+    if (totalTicks < bestTicks) {
+      bestTicks = totalTicks
+      bestRow = r
+    }
+  }
+  if (bestRow < 0) return null
+  return {
+    col: ec,
+    row: bestRow,
+    ticks: bestTicks,
+    stageCol: pc,
+    stageRow: bestRow,
+    sideCol: -1,
+    sideRow: -1,
+  }
+}
+
+/**
+ * 用户口径 2026-12-20（g151 0:34）：对南下转直击敌车，计算并道到其车道后能否在
+ * 落位底行前持续背击击杀。枚举并道路线：原地等待敌车前行错开身位、玩家上/下错开
+ * 身位、或先横向错开再并道；分别计算赶路时间与开火间隔/剩余伤害/子弹飞行，取耗时
+ * 最少且能击杀的路线。纯查询、零 RNG；不可行/已被敌车挡住返回 null。
+ */
+export function southBackstabPlan(
+  world: World,
+  player: Tank,
+  threat: Tank,
+): SouthBackstabPlan | null {
+  if (world.state !== 'playing' || !player.alive) return null
+  if (world.freezeTimer > 0) return null
+  if (world.baseHp <= 0) return null
+  // 玩家已站上底行时交给底行封路/对枪逻辑（g36 底行对枪落点优先）。
+  if (Math.floor((player.y + player.h / 2) / CELL) >= GRID - 2) return null
+  if (!threat.alive || threat.allegiance !== 'enemy' || (threat.spawnTimer ?? 0) > 0) return null
+  const landing = southLandingCell(world, threat)
+  if (landing < 0) return null
+  if (!southStrikeThreat(world, threat)) return null
+  const ec = landing % 25
+  const pCellCol = Math.floor(player.x / CELL)
+  // 只处理近邻列（与 g11 入列追击同宽）：横向最多 2 列。
+  if (Math.abs(pCellCol - ec) > 2) return null
+  // 同列但玩家在敌车南侧（迎面）时不绕后，交给常规对枪/走位链；同列后方可直接跟车背击。
+  if (pCellCol === ec && player.y + player.h > threat.y + BACKSTAB_EPS) return null
+  const ey = threat.y
+  const ev = threat.speed > 0.05 ? threat.speed : 0
+  if (!(ev > 0.05)) return null
+  const bottomY = (GRID - 2) * CELL
+  if (ey >= bottomY - 0.5) return null
+  const ticksToBottom = (bottomY - ey) / ev
+  if (ticksToBottom <= 2) return null
+  const ps = player.speed > 0.05 ? player.speed : 1
+  const bv = player.bulletSpeed > 0.05 ? player.bulletSpeed : 1
+  if (!(bv > ev + 0.05)) return null
+  const dmg = player.damage > 0 ? player.damage : 1
+  const hitsNeeded = Math.max(1, Math.ceil(Math.max(1, threat.hp) / dmg))
+  const iv = player.nextFireInterval > 0 ? player.nextFireInterval : 0
+  const shotInterval = iv > 0 ? Math.max(1, Math.ceil(iv / TICK_MS)) : 1
+  const since = world.frame * TICK_MS - player.lastFire
+  const readyTicks = iv > 0 && since < iv ? Math.max(0, Math.ceil((iv - since) / TICK_MS)) : 0
+  const px = player.x
+  const py = player.y
+  const pc = Math.floor(px / CELL)
+  const pr = Math.floor(py / CELL)
+  let best = backstabTryOrigin(
+    world,
+    player,
+    threat,
+    ec,
+    ey,
+    0,
+    px,
+    py,
+    ps,
+    ev,
+    bv,
+    hitsNeeded,
+    shotInterval,
+    readyTicks,
+    ticksToBottom,
+    Math.floor(ey / CELL),
+  )
+  // 自行错开身位：先横移到敌车列 ±2 的安全列，再竖直赶路/并道（挡住时绕开）。
+  const tm = world.tileMap
+  for (let s = -1; s <= 1; s += 2) {
+    const c2 = ec + 2 * s
+    if (c2 < 0 || c2 + 1 >= GRID) continue
+    if (c2 === pc && Math.abs(px - c2 * CELL) < 0.01) continue
+    if (!isPassable(tm, c2, pr, false)) continue
+    const lo = Math.min(pc, c2)
+    const hi = Math.max(pc, c2)
+    let ok = true
+    for (let c = lo; c <= hi; c++) {
+      if (!isPassable(tm, c, pr, false)) {
+        ok = false
+        break
+      }
+    }
+    if (!ok) continue
+    const tx = c2 * CELL
+    const tSide = Math.abs(tx - px) / ps
+    if (
+      tSide > 0.001 &&
+      backstabHorizontalMoveHitsEnemy(
+        px,
+        py,
+        tx,
+        player.w,
+        player.h,
+        ps,
+        threat.x,
+        ey,
+        threat.w,
+        threat.h,
+        ev,
+      )
+    ) {
+      continue
+    }
+    const eySide = ey + ev * tSide
+    if (eySide >= bottomY - 0.5) continue
+    const plan = backstabTryOrigin(
+      world,
+      player,
+      threat,
+      ec,
+      eySide,
+      tSide,
+      tx,
+      py,
+      ps,
+      ev,
+      bv,
+      hitsNeeded,
+      shotInterval,
+      readyTicks,
+      ticksToBottom,
+      Math.floor(eySide / CELL),
+    )
+    if (plan && (!best || plan.ticks < best.ticks)) {
+      plan.sideCol = c2
+      plan.sideRow = pr
+      best = plan
+    }
+  }
+  if (!best) return null
+  // 引导格：按选中最优路线的阶段先走错开/对齐格，等到敌车前行到安全线后才并入敌车列。
+  const r = best.row
+  const safeBehind = threat.y >= (r + 2) * CELL - BACKSTAB_EPS
+  let guideCol = ec
+  let guideRow = r
+  if (pc === ec) {
+    // 已在敌车列且位于北侧后方：随敌车下行保持背击距离。
+    guideRow = Math.max(pr, Math.min(GRID - 2, Math.floor(threat.y / CELL) - 2))
+  } else if (
+    best.sideCol >= 0 &&
+    pc !== best.sideCol &&
+    !(
+      safeBehind &&
+      pr === r &&
+      pc >= Math.min(best.sideCol, ec) &&
+      pc <= Math.max(best.sideCol, ec)
+    )
+  ) {
+    // 先横向错开身位到安全列（仍停留当前行）。
+    guideCol = best.sideCol
+    guideRow = pr
+  } else if (
+    safeBehind &&
+    pr === r &&
+    pc >= Math.min(best.stageCol, ec) &&
+    pc <= Math.max(best.stageCol, ec)
+  ) {
+    guideCol = ec
+  } else {
+    guideCol = best.stageCol
+    guideRow = r
+  }
+  return {
+    col: best.col,
+    row: best.row,
+    ticks: best.ticks,
+    guideCol,
+    guideRow,
+  }
 }
 
 /** 可快速进入列开火的优先南下敌车（优先给定目标；否则选横向格差最小的）。 */
