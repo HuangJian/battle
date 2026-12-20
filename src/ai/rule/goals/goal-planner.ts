@@ -49,6 +49,7 @@ import {
   bottomRowPrecursor,
   defendThreats,
   downLaneFiringThreat,
+  isHorizontalBaseColumnPasser,
   southLanePriorityThreat,
 } from './defend-threat'
 import { baseThreatTank } from './goal-base-alert'
@@ -561,7 +562,17 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   }
   // DEFEND（用户口径 2026-12-13）：基地处于威胁中的片段 ⇒ **所有**威胁车按威胁分排队。
   // 集合判据与语料标签同源（`defend-threat.ts` 四条规则的并集），执行由 HUNT 承担。
-  const defendList: Tank[] = defendThreats(world)
+  const allDefendList: Tank[] = defendThreats(world)
+  // g100 0:27：基地列附近无障碍横穿的「路过车」不进入 DEFEND 目标队列（优先级降到 passer 层），
+  // 但只要场上仍有任何 DEFEND 威胁（含该车本身），DEFEND 状态标记/守家态保持成立。
+  // 被排除的车仍保留为普通 HUNT 副目标（无 defend 标记），只是排在真 DEFEND 副槽之后。
+  const passerList: Tank[] = []
+  const defendList: Tank[] = []
+  for (let i = 0; i < allDefendList.length; i++) {
+    const t = allDefendList[i]!
+    if (isHorizontalBaseColumnPasser(world, t)) passerList.push(t)
+    else defendList.push(t)
+  }
   // 底行横车 / 南下直射前驱 leash 的剂量门（用户口径 2026-12-16，目标层实现）：
   // 只在基地已受损（≤60% 上限）且玩家在基地带附近时启用。基地满血时主动出击把南下车杀在
   // 半路是赢局（x202 g14：base120 追到 row7 杀掉 1428 获胜）；受损后（g0/g36/g106/g194 都从
@@ -586,14 +597,14 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // （k=380 kill 13→14），而规则等它下到底行（row 23+）才认，接触时只剩 ~2 个开火槽。
   // 三道门同时成立才生效（c6 全开时整局 126）：① 无现有 DEFEND ② 玩家 row ≥ 18
   // ③ 车在基地带的同一行车道上朝基地列开。
-  if (!shoot && defendList.length === 0 && player && tankCell(player).row >= approachRow) {
+  if (!shoot && allDefendList.length === 0 && player && tankCell(player).row >= approachRow) {
     const early = approachColumnTank(world)
     if (early) defendList.push(early)
   }
   defendList.sort(
     (a, b) => threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
   )
-  const defending = defendList.length > 0
+  const defending = allDefendList.length > 0 || defendList.length > 0
   // 用户口径 2026-12-17（g36 0:15）：场上有「南下转直击」敌车（任意列，含出生闪烁期）时
   // 视为紧迫防守：不开 SHOOT 站定、不捡非高防守价值道具，转 HUNT 提前移动拦截。
   // 紧迫南下威胁：downLaneFiringThreat 且（southLanePriorityThreat 或 基地列走廊 ±5/±6）。
@@ -1055,6 +1066,26 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         defend: true,
       }
       extraHunts.push(tok)
+    }
+    // g100 0:27：横穿车不占 DEFEND 副槽，但仍作为低优先级普通 HUNT 副目标排队。
+    if (passerList.length > 0) {
+      passerList.sort(
+        (a, b) =>
+          threatScore(world, a, player, closeBonus) - threatScore(world, b, player, closeBonus),
+      )
+      for (let i = 0; i < passerList.length && extraHunts.length < 3; i++) {
+        const t = passerList[i]!
+        if (t === best) continue
+        const tc = centerCell(t)
+        extraHunts.push({
+          type: GOAL_HUNT,
+          targetKind: 2,
+          slot: 2 + extraHunts.length,
+          cell: Math.min(24, tc.col) + 25 * Math.min(24, tc.row),
+          matchKey: matchKeyOf(t.aiState?.level, !!t.bonus, tc.col, tc.row),
+          trackId: t.id,
+        })
+      }
     }
   } else if (multiHunt > 0) {
     let inBand = 0

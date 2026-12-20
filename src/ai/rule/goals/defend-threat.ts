@@ -440,6 +440,76 @@ export function isDefendThreat(
   return bottomRowLaneThreat(tm, t, world.frame)
 }
 
+/**
+ * g100 0:27（用户口径 2026-12-20）：基地列附近横向「路过」的敌车 ——
+ *   · 横向行驶（dir left/right）且中心列落在基地两列 ±2 内；
+ *   · 当前位置满足 DEFEND 威胁判据（如站在/贴着可直射基地/环墙的威胁列）；
+ *   · 沿当前横向行进方向到基地列窗口边缘的 2×2 足迹路线无砖/钢/水/基地阻挡
+ *     （没有障碍物会卡住它，它可能继续走到基地列转弯）；
+ *   · 不是底行 c5 横向威胁（底行横车直接打基地，永不排除）。
+ * 这类车只是横穿基地列附近，不该抢走真正「南下转直击」敌车的守家优先级：
+ * `defendThreats` / `hasOtherDefendThreat` 将其排除，`rankTargets` 把它压到 south_lane 之下。
+ */
+export function isHorizontalBaseColumnPasser(
+  world: {
+    tileMap: TileMap
+    frame?: number
+    allTanks: readonly Tank[]
+    baseHp?: number
+    baseMaxHp?: number
+  },
+  t: Tank,
+  firing?: Map<number, CellXY>,
+  field?: Int16Array,
+): boolean {
+  if (!t.alive || t.allegiance !== 'enemy' || (t.spawnTimer ?? 0) > 0) return false
+  const v = DIR_VECTORS[t.dir]
+  if (v.dx === 0) return false
+  const tm = world.tileMap
+  if (bottomRowLaneThreat(tm, t, world.frame)) return false
+  const tl = cellOfTank(t)
+  if (tl.row >= GRID - 2 || tl.row + 1 >= GRID) return false
+  const cc = Math.floor((t.x + t.w / 2) / CELL)
+  const cr = Math.floor((t.y + t.h / 2) / CELL)
+  const baseLo = BASE_POS.col - 1
+  const baseHi = BASE_POS.col + 2
+  if (cc < baseLo || cc > baseHi) return false
+  // 必须朝基地列方向行驶（尚未穿过基地列）：已经横穿过去、正在远离基地列的
+  // 横车不会「再回到基地所在列转弯」，不算路过威胁位（否则会误排真守家目标）。
+  const baseLeft = BASE_POS.col
+  const baseRight = BASE_POS.col + 1
+  if (v.dx > 0 && cc > baseRight) return false
+  if (v.dx < 0 && cc < baseLeft) return false
+  // 已贴近基地（环墙 A* 半径内）的横车是真威胁，不能按「路过」降级。
+  if (Math.abs(cc - BASE_POS.col) + Math.abs(cr - BASE_POS.row) <= DEFEND_ASTAR_RADIUS) {
+    return false
+  }
+  if (!firing || !field) ensureCache(tm)
+  const f = firing ?? cacheFiring
+  const p = field ?? cacheField
+  if (!isDefendThreat(world, t, f, p)) return false
+  // 2×2 足迹（中心列 = 左上列 + 1）从下一列扫到基地列窗口边缘：有砖/钢/水/基地 = 会被卡住。
+  const step = v.dx > 0 ? 1 : -1
+  const from = tl.col + step
+  const to = step > 0 ? baseHi - 1 : baseLo - 1
+  const grid = tm.grid
+  const row0 = tl.row
+  const row1 = tl.row + 1
+  for (let col = from; step > 0 ? col <= to : col >= to; col += step) {
+    if (col < 0 || col + 1 >= GRID) return false
+    for (let r = row0; r <= row1; r++) {
+      const row = grid[r]!
+      for (let c = col; c <= col + 1; c++) {
+        const tile = row[c]!
+        if (tile === 'brick' || tile === 'steel' || tile === 'water' || tile === 'base') {
+          return false
+        }
+      }
+    }
+  }
+  return true
+}
+
 /** 当前所有满足 DEFEND 判据的敌车（每拍最多建一次图）。 */
 export function defendThreats(world: {
   tileMap: TileMap

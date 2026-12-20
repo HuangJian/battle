@@ -14,9 +14,11 @@ import {
   readyMuzzleDir,
   singleNonPowerLaneCover,
 } from '../predict/threat'
+import { fireReady } from '../predict/aim'
 import { turnWillCommit } from '../../../utils/turn-gate'
 import { TURN_HOLD_TICKS } from '../contracts/tuning'
 import { GOAL_HUNT, GOAL_SHOOT } from '../contracts/types'
+import { planPlayerBulletIntercept } from '../core/bullet-intercept'
 import { type BaseMove, type MoveProposal, type SurvivalContext, SURVIVAL_REASON } from './proposal'
 
 export function evadeProposal(
@@ -80,6 +82,19 @@ export function evadeProposal(
     minTicks: cfg.huntEvadeMinTicks,
     canStep,
   })
+  // g100 0:31（用户口径 2026-12-20）：横向躲避已经来不及（命中前清不出弹丸
+  // 命中框）且开火对消也来不及（冷却未就绪 / 朝向转不过去 / 不同弹带）时，不要做
+  // 无效躲避动作，继续按目标走位追击。`planPlayerBulletIntercept` 只在
+  // 「会命中玩家且横向切不出来」时给计划。
+  if (d && ctx.goalType === GOAL_HUNT && !ctx.defendPeriod) {
+    const plan = planPlayerBulletIntercept(world, player)
+    if (plan && !plan.escape) {
+      const canCancel =
+        plan.fireTick > 0 && fireReady(world, player) && turnWillCommit(world, player, plan.faceDir)
+      // g100 0:31：横向切不出来且开火对消也来不及 ⇒ 无效躲避，继续走位追击目标。
+      if (!canCancel) d = null
+    }
+  }
   // 规则 4：单辆非 power 对枪时，不因「快开火」而提前横向躲开其炮口（已有的在飞弹仍会躲）。
   if (
     !d &&

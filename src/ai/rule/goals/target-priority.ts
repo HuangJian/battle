@@ -9,14 +9,19 @@ import { BASE_POS, CELL } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { cellShootsBase } from '../core/base-threat'
-import { bottomRowLaneThreat, southLanePriorityThreat } from './defend-threat'
+import {
+  bottomRowLaneThreat,
+  isHorizontalBaseColumnPasser,
+  southLanePriorityThreat,
+} from './defend-threat'
 import { dBaseOf } from '../core/goal-geom'
 import { centerCell, tankCell } from '../core/grid'
 import { predictEnemyPath } from '../predict/predict'
 import { laneAhead } from '../core/seal'
 import { threatScore } from './goal-threat-score'
 
-export type ThreatTier = 'base_now' | 'defend' | 'base_ahead' | 'south_lane' | 'close' | 'general'
+export type ThreatTier =
+  'base_now' | 'defend' | 'base_ahead' | 'south_lane' | 'passer' | 'close' | 'general'
 
 /** tier 从高到低（唯一顺序）。 */
 export const THREAT_TIER_ORDER: readonly ThreatTier[] = [
@@ -24,15 +29,17 @@ export const THREAT_TIER_ORDER: readonly ThreatTier[] = [
   'defend',
   'base_ahead',
   'south_lane',
+  'passer',
   'close',
   'general',
 ]
 
 export const THREAT_TIER_RANK: Readonly<Record<ThreatTier, number>> = {
-  base_now: 5,
-  defend: 4,
-  base_ahead: 3,
-  south_lane: 2,
+  base_now: 6,
+  defend: 5,
+  base_ahead: 4,
+  south_lane: 3,
+  passer: 2,
   close: 1,
   general: 0,
 }
@@ -166,8 +173,13 @@ export function rankTargets(
     if (!isDef && dBase > huntRadius) continue
     const c = centerCell(t)
     const dist = pc ? Math.abs(c.col - pc.col) + Math.abs(c.row - pc.row) : 0
+    // g100 0:27：基地列附近无障碍横穿的「路过车」不得压过南下转直击（south_lane），
+    // 但也不该掉到 unrelated 的 close/general 之下 ⇒ 单独 passer 层（south_lane 之下、close 之上）。
+    const passer = isHorizontalBaseColumnPasser(world, t)
     let tier: ThreatTier
-    if (ctx.baseNow !== false && baseShooterNow(world, t)) {
+    if (passer) {
+      tier = 'passer'
+    } else if (ctx.baseNow !== false && baseShooterNow(world, t)) {
       tier = 'base_now'
     } else if (isDef) {
       tier = 'defend'
