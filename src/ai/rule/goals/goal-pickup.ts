@@ -8,7 +8,7 @@
  *
  * 纯函数、只读 `World`、零 RNG。
  */
-import { CELL, GRID, TICK_MS } from '../../../constants'
+import { BASE_POS, CELL, GRID, TICK_MS } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import { walkDistField } from '../core/distance-field'
@@ -472,6 +472,107 @@ const PICKUP_VERTEX_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [0, -1],
   [-1, -1],
 ]
+
+/**
+ * 敌方最早可能击毁基地的拍数估算（g101 0:02 用户口径 2026-12-20）：
+ *   · 炮口已直击基地（`laneAhead === 'base'`）：首发子弹飞行 + 后续 `shots-1` 发装填；
+ *   · 已直击环墙/普通墙：加一发破墙弹；
+ *   · 其他：按中心格到基地的曼哈顿距离 / 敌车速度估走到位时间 + 首发飞行 + 装填。
+ * 纯只读、零 RNG、不分配（除 `laneAhead` 内部）。
+ */
+export function enemyBaseKillTicks(world: World): number {
+  if (world.baseHp <= 0) return 0
+  let soonest = Infinity
+  for (let i = 0; i < world.allTanks.length; i++) {
+    const e = world.allTanks[i]!
+    if (!e.alive || e.allegiance !== 'enemy') continue
+    const damage = Math.max(1, e.damage || 1)
+    let shots = Math.max(1, Math.ceil(world.baseHp / damage))
+    const fireTicks = Math.max(1, Math.ceil((e.nextFireInterval || 0) / TICK_MS))
+    const bulletSpeed = Math.max(0.5, e.bulletSpeed || 1)
+    const spawnTicks = Math.ceil((e.spawnTimer || 0) / TICK_MS)
+    const c = centerCell(e)
+    const lane = laneAhead(world, e)
+    const flightTicks = Math.max(
+      1,
+      Math.ceil(
+        ((Math.abs(c.col - (BASE_POS.col + 0.5)) + Math.abs(c.row - (BASE_POS.row + 0.5))) * CELL) /
+          bulletSpeed,
+      ),
+    )
+    let approachTicks = 0
+    if (lane === 'base') {
+      approachTicks = 0
+    } else if (lane === 'ring' || lane === 'wall') {
+      // 先打掉挡路的墙（环墙/砖）
+      shots += 1
+      approachTicks = 0
+    } else {
+      const speed = Math.max(0.3, e.speed || 1)
+      approachTicks = Math.ceil(
+        ((Math.abs(c.col - BASE_POS.col) + Math.abs(c.row - BASE_POS.row)) * CELL) / speed,
+      )
+    }
+    const eta = spawnTicks + approachTicks + flightTicks + (shots - 1) * fireTicks
+    if (eta < soonest) soonest = eta
+  }
+  return soonest
+}
+
+/** 高优先级（守家价值）道具在敌方拆家前可赶到的路线。 */
+export function highPriorityPickupBeforeBaseBreak(world: World, player: Tank): PickupTarget | null {
+  if (!player.alive) return null
+  const baseKill = enemyBaseKillTicks(world)
+  if (!Number.isFinite(baseKill) || baseKill <= 0) return null
+  let any = false
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (pu.alive && DEFEND_VALUE_PICKUPS.has(pu.type)) {
+      any = true
+      break
+    }
+  }
+  if (!any) return null
+  const maxWalk = GRID * 2
+  const walk = walkDistField(world.tileMap, tankCell(player), maxWalk)
+  const speed = player.speed > 0.2 ? player.speed : 1
+  const pc = centerCell(player)
+  let best: PickupTarget | null = null
+  let bestTicks = Infinity
+  let bestD = Infinity
+  let bestId = Infinity
+  for (let i = 0; i < world.powerUps.length; i++) {
+    const pu = world.powerUps[i]!
+    if (!pu.alive || !DEFEND_VALUE_PICKUPS.has(pu.type)) continue
+    const col = Math.floor((pu.x + pu.w / 2) / CELL)
+    const row = Math.floor((pu.y + pu.h / 2) / CELL)
+    let v = -1
+    let wd = Infinity
+    for (let vi = 0; vi < PICKUP_VERTEX_OFFSETS.length; vi++) {
+      const off = PICKUP_VERTEX_OFFSETS[vi]!
+      const vc = col + off[0]
+      const vr = row + off[1]
+      if (vc < 0 || vr < 0 || vc >= GRID - 1 || vr >= GRID - 1) continue
+      if (!isPassable(world.tileMap, vc, vr, false, true)) continue
+      const dWalk = walk[vr * 25 + vc]!
+      if (dWalk < 0 || dWalk >= wd) continue
+      wd = dWalk
+      v = vr * 25 + vc
+    }
+    if (v < 0) continue
+    const ticks = Math.ceil((wd * CELL) / speed)
+    if (ticks >= baseKill) continue
+    const d = Math.abs(col - pc.col) + Math.abs(row - pc.row)
+    const better =
+      ticks < bestTicks || (ticks === bestTicks && (d < bestD || (d === bestD && pu.id < bestId)))
+    if (!better) continue
+    bestTicks = ticks
+    bestD = d
+    bestId = pu.id
+    best = { cell: v, type: pu.type, d }
+  }
+  return best
+}
 
 function safePickupOfTypes(
   world: World,

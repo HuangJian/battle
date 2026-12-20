@@ -13,7 +13,7 @@ import type { GoalController } from './controller'
  * 冰期炮位、目标覆盖与状态缓存（`StanceState`）。纯读 World，不改 World；只通过 deps
  * 读取 controller 的目标/统计状态与少量共享谓词（goals/goalIdx/trackedId/fenceActive/...）。
  */
-import { BULLET, CELL, GRID, type Direction } from '../../../constants'
+import { BASE_POS, BULLET, CELL, GRID, type Direction } from '../../../constants'
 import type { World } from '../../../game/World'
 import type { Tank } from '../../../types'
 import type { Cell } from '../../../utils/grid-search'
@@ -76,6 +76,7 @@ import { dBaseOf } from '../core/goal-geom'
 import { stanceCellUnsafe } from '../predict/safe-entry'
 import {
   baseShooterNow,
+  blocksEnemyIntoBaseLine,
   endgameFlankActive,
   findBaseAheadThreat,
   findStanceBaseThreat,
@@ -213,6 +214,51 @@ interface GeneralPick {
   early?: StanceDecision
   picked?: { cell: Cell | null; face: number }
   plate?: Cell[] | null
+}
+
+/** g41 0:04：敌车是否横向朝基地列推进且已进入基地近区（仅这类才触发 pin-wait 预判）。 */
+function enemyPinGate(enemy: Tank): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy') return false
+  const vx = enemy.vx
+  const vy = enemy.vy
+  if (Math.abs(vx) <= 0.05 || Math.abs(vx) < Math.abs(vy)) return false
+  const ecc = Math.floor((enemy.x + enemy.w / 2) / CELL)
+  if (vx > 0 ? ecc >= BASE_POS.col : ecc <= BASE_POS.col + 1) return false
+  return dBaseOf(enemy) <= 10
+}
+
+/** g41 0:04：横向前行敌车是否正靠近基地列，且玩家在其前方近处可与它的行进线侧击。 */
+function canSideShotAdvancing(player: Tank, enemy: Tank): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy') return false
+  const vx = enemy.vx
+  const vy = enemy.vy
+  if (Math.abs(vx) <= 0.05 || Math.abs(vx) < Math.abs(vy)) return false
+  const ecc = Math.floor((enemy.x + enemy.w / 2) / CELL)
+  if (vx > 0 ? ecc >= BASE_POS.col : ecc <= BASE_POS.col + 1) return false
+  const ecx = enemy.x + enemy.w / 2
+  const pcx = player.x + player.w / 2
+  const gap = vx > 0 ? pcx - ecx : ecx - pcx
+  if (gap < -2 || gap > 6 * CELL) return false
+  const ecy = enemy.y + enemy.h / 2
+  const pcy = player.y + player.h / 2
+  return Math.abs(pcy - ecy) <= 3.5 * CELL
+}
+
+/** 敌车是否还沿其运动轴向朝玩家前行（尚未越过玩家）；用于 g41 pin-wait 的保持窗口。 */
+function enemyStillApproaching(player: Tank, enemy: Tank): boolean {
+  const vx = enemy.vx
+  const vy = enemy.vy
+  const pcx = player.x + player.w / 2
+  const pcy = player.y + player.h / 2
+  if (Math.abs(vx) > 0.05 && Math.abs(vx) >= Math.abs(vy)) {
+    const ecx = enemy.x + enemy.w / 2
+    return vx > 0 ? ecx <= pcx : ecx >= pcx
+  }
+  if (Math.abs(vy) > 0.05) {
+    const ecy = enemy.y + enemy.h / 2
+    return vy > 0 ? ecy <= pcy : ecy >= pcy
+  }
+  return false
 }
 
 export class StanceSelector {
@@ -1172,6 +1218,21 @@ export class StanceSelector {
     er: number,
     eDir: Direction,
   ): StanceDecision | null {
+    // g41 0:04：pin-wait 后放敌车继续前行——只要它还在同一轴向前行且尚未越过玩家，
+    // 就继续留在原位等侧击机会（不切去其它会把它顶在直击位的正面站位）。
+    if (
+      this.state.lastStrategy === 'pin-wait' &&
+      this.state.stanceCell &&
+      this.state.stanceLockEnemy === enemy.id &&
+      dBaseOf(enemy) <= 14 &&
+      enemyStillApproaching(player, enemy)
+    ) {
+      this.state.stanceEnemyCol = ec
+      this.state.stanceEnemyRow = er
+      this.state.stanceEnemyDir = eDir
+      this.state.stanceTick += 1
+      return this.done(this.state.stanceCell)
+    }
     // 站位粘滞（`huntStanceStick`）：上一拍站位现在仍能打中同一目标 ⇒ 继续用，不因敌人挪一格重选。
     // 每拍验证「还能打」；不能打立即落到下面的正常重选。
     if (
@@ -1370,6 +1431,51 @@ export class StanceSelector {
       if (safePick.cell) {
         picked = safePick
         this.state.lastStrategy = 'safe-entry'
+      }
+    }
+    // g41 0:04：玩家对齐目标前，先预判敌车被自己卡住的位置能否直击基地/环墙；
+    // 是直击位则不站这个位——留在原位等侧击机会；若原位本身也在直击位，
+    // 再找其它不会把敌车顶在直击位的位置对枪。
+    // 只在玩家与敌车已接近到能侧击（横向间距 ≤6 格、纵向重叠 ≤3.5 格）时介入：
+    // 距离尚远时「被顶到直击位」只是假想，强改站位反而拆掉正常对枪位。
+    if (
+      picked.cell &&
+      enemyPinGate(enemy) &&
+      canSideShotAdvancing(player, enemy) &&
+      blocksEnemyIntoBaseLine(this.world, enemy, picked.cell.col, picked.cell.row)
+    ) {
+      const pc = tankCell(player)
+      const curSafe =
+        isPassable(this.world.tileMap, pc.col, pc.row, false) &&
+        !blocksEnemyIntoBaseLine(this.world, enemy, pc.col, pc.row)
+      if (curSafe) {
+        // 已在可侧击的格位上：放敌车继续前行，原位等侧击机会。
+        picked = { cell: pc, face: 0 }
+        this.state.lastStrategy = 'pin-wait'
+      } else {
+        // 原位不能侧击：绕到其它不会把敌车顶在直击位的位置对枪。
+        const altPick = pickStance(
+          this.world,
+          player,
+          enemy,
+          avoidThreat,
+          nearPick,
+          plate,
+          flatFace,
+          faceScale,
+          this.opts.huntStanceMax,
+          this.opts.huntStanceDist,
+          null,
+          coverFn,
+          false,
+          this.opts.huntWalkCap,
+          blockBase,
+          (col: number, row: number) => blocksEnemyIntoBaseLine(this.world, enemy, col, row),
+          soloDuel,
+        )
+        if (altPick.cell) {
+          picked = { cell: altPick.cell, face: altPick.face }
+        }
       }
     }
     if (plate && picked.cell) {

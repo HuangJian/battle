@@ -11,6 +11,7 @@ import { isPassable } from '../../../utils/grid-search'
 import { walkDistField } from '../core/distance-field'
 import { predictHitTickAt } from '../core/shot-model'
 import { cellShootsBase } from '../core/base-threat'
+import { isRingCell } from '../core/seal'
 import { baseInLine, centerCell, isShielded, tankCell } from '../core/grid'
 import { SHOOT_DIRS, cellCanHit, dBaseOf, northLaneClear } from '../core/goal-geom'
 import { laneAhead } from '../core/seal'
@@ -715,6 +716,98 @@ export function findBaseAheadThreat(world: World, cells: number, ticks: number):
     }
   }
   return best
+}
+
+/**
+ * 以 `(col,row)` 为中心格的坦克能否沿任一方向直射基地或环墙砖（g41 0:04）。
+ * 口径同 `cellShootsBase`（中心格 + 四向首撞地形），但环墙砖也算直击位：
+ * 把横车顶在环墙列也会让它就地拆环墙。
+ */
+export function cellFiresBaseOrRing(world: World, col: number, row: number): boolean {
+  if (col < 0 || row < 0 || col >= GRID || row >= GRID) return false
+  const grid = world.tileMap.grid
+  for (let i = 0; i < AIM_DIRS.length; i++) {
+    const v = DIR_VECTORS[AIM_DIRS[i]!]
+    let c = col + v.dx
+    let r = row + v.dy
+    for (let step = 0; step < GRID; step++, c += v.dx, r += v.dy) {
+      if (c < 0 || c >= GRID || r < 0 || r >= GRID) break
+      const t = grid[r]![c]!
+      if (t === 'base') return true
+      if (t === 'brick') {
+        if (isRingCell(c, r)) return true
+        break
+      }
+      if (t === 'steel') break
+    }
+  }
+  return false
+}
+
+/**
+ * 玩家站到 `(cell.col,cell.row)` 会不会把正在前行的敌车顶在「直击基地/环墙」位（g41 0:04）。
+ *
+ * 只见证敌车当前速度方向（静止车不触发）：玩家 2×2 足迹与敌车横向/纵向重叠且在其前方时，
+ * 敌车会被挡在玩家车身前一格；算出那个被卡住的位置的中心格，再看它能否直射基地/环墙。
+ * 若是直击位，就不该选这个站位——应放敌车继续前行、原位等侧击或换不卡在直击位的格。
+ */
+export function blocksEnemyIntoBaseLine(
+  world: World,
+  enemy: Tank,
+  col: number,
+  row: number,
+): boolean {
+  if (!enemy.alive || enemy.allegiance !== 'enemy') return false
+  const speedX = enemy.vx
+  const speedY = enemy.vy
+  const horizontal = Math.abs(speedX) > 0.05 && Math.abs(speedX) >= Math.abs(speedY)
+  const vertical = !horizontal && Math.abs(speedY) > 0.05
+  if (!horizontal && !vertical) return false
+  const ec = Math.floor((enemy.x + enemy.w / 2) / CELL)
+  const er = Math.floor((enemy.y + enemy.h / 2) / CELL)
+  // 用户口径（g41 0:04）：只有「挡住之后才 newly 形成直击位」才算问题。
+  // 敌车当前位置已能直射基地/环墙 ⇒ 它本就是基地攻击者，身体阻挡仍是有效防守，不触发避位。
+  if (cellFiresBaseOrRing(world, ec, er)) return false
+  const eRow = Math.floor(enemy.y / CELL)
+  const eCol = Math.floor(enemy.x / CELL)
+  if (horizontal) {
+    // 敌车车体（2 行）与玩家候选格（2 行）要有重叠才能挡住它。
+    if (Math.abs(row - eRow) > 1) return false
+    const right = speedX > 0
+    // 候选格在敌车前方；敌车还没被挡到就已经在格后 ⇒ 不算。
+    if (right ? cellLeft(col) <= enemy.x : cellLeft(col) + CELL * 2 >= enemy.x + enemy.w)
+      return false
+    const blockedLeft = right ? cellLeft(col) - enemy.w : cellLeft(col) + CELL * 2
+    if (right ? blockedLeft <= enemy.x : blockedLeft >= enemy.x) return false
+    // 中间地形：敌车到被卡位之间必须一路可走，否则它会先撞墙，不是被玩家顶住。
+    const to = Math.floor(blockedLeft / CELL)
+    const step = right ? 1 : -1
+    for (let c = eCol + step; step > 0 ? c <= to : c >= to; c += step) {
+      if (!isPassable(world.tileMap, c, eRow, false)) return false
+    }
+    const centerCol = Math.floor((blockedLeft + enemy.w / 2) / CELL)
+    return cellFiresBaseOrRing(world, centerCol, er)
+  }
+  if (Math.abs(col - eCol) > 1) return false
+  const down = speedY > 0
+  if (down ? cellTop(row) <= enemy.y : cellTop(row) + CELL * 2 >= enemy.y + enemy.h) return false
+  const blockedTop = down ? cellTop(row) - enemy.h : cellTop(row) + CELL * 2
+  if (down ? blockedTop <= enemy.y : blockedTop >= enemy.y) return false
+  const to = Math.floor(blockedTop / CELL)
+  const step = down ? 1 : -1
+  for (let r = eRow + step; step > 0 ? r <= to : r >= to; r += step) {
+    if (!isPassable(world.tileMap, eCol, r, false)) return false
+  }
+  const centerRow = Math.floor((blockedTop + enemy.h / 2) / CELL)
+  return cellFiresBaseOrRing(world, ec, centerRow)
+}
+
+function cellLeft(col: number): number {
+  return col * CELL
+}
+
+function cellTop(row: number): number {
+  return row * CELL
 }
 
 /**

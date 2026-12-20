@@ -70,6 +70,7 @@ import {
   NO_PICKUPS,
   PICKUP_FIRST_TYPES,
   bestPickup,
+  highPriorityPickupBeforeBaseBreak,
   nearestPickup,
   nearestPickupOnWay,
   isCriticalBaseDuel,
@@ -777,7 +778,17 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
   // `pickupRadius: 0` = 战斗期拾取全关：所有分支（近半径 / 高价值 / 顺路）都不进候选。
   // 旧实现只把 `near` / `far` 置 0，`highRadius` 在基地不安静时仍回退到 `pickupFirstRadius`，
   // 于是 `pickupValueBonus > 0` 时「关闭拾取」的 A/B 仍会返回 PICKUP。
-  if (player && pickupRadius > 0 && !criticalBaseDuel && !rushDash) {
+  // 用户口径 2026-12-20（g101 0:02）：基地受威胁（DEFEND / 南下转直击等）时，
+  // 地图上有高优先级道具时，只要赶路捡道具时间 < 敌人可能击毁基地时间，都应优先捡该道具
+  // （不受 rushDash / 半径 / 火线路径安全拦下）。基地安静时仍按既有拾取口径。
+  const baseUnderPressure =
+    defending || southDirectThreat || quickReturn || rushDash || baseThreatTank(world) !== null
+  const racePickup =
+    player && pickupRadius > 0 && !criticalBaseDuel && baseUnderPressure
+      ? highPriorityPickupBeforeBaseBreak(world, player)
+      : null
+  let racePick = false
+  if (player && pickupRadius > 0 && !criticalBaseDuel && (!rushDash || racePickup)) {
     // 基地安静（「高价值道具优先 / 放宽半径」的前提）：
     // 没有车进到 `pickupQuietBase` 以内，且 `baseThreatTank === null`。
     let baseSafe = baseThreatTank(world) === null
@@ -867,6 +878,11 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         }
       }
     }
+    // g101 0:02：高优先级道具的赶路时间 < 敌方拆家时间 ⇒ 直接胜出（priority=1）。
+    if (racePickup) {
+      target = racePickup
+      racePick = true
+    }
     if (target) {
       pickup = { type: GOAL_PICKUP, targetKind: 1, cell: target.cell, slot: 0 }
       // 用户口径（2026-12-13，HUNT 切换规则 4 / 5）：
@@ -877,7 +893,7 @@ function inferGoalsInner(world: World, opts: AutoGoalOptions = {}): GoalTokenLik
         if (target.d <= pickupFirstRadius || (baseSafe && target.d <= pickupWide))
           pickup.priority = 1
       }
-      if (safeValue || defendPick || nearDefendPick) pickup.priority = 1
+      if (safeValue || defendPick || nearDefendPick || racePick) pickup.priority = 1
     }
   }
   // 残血不贴脸：先退到「能打到威胁的基地侧格」，下一份目标集会自然回到 HUNT。
